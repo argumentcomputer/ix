@@ -312,6 +312,69 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
       | _, _ => return (ctx, "ERR sender or receiver entrypoint not loaded", false, false)
     | _, _, _, _, _ => return (ctx, "ERR usage: SPAWNPAIR <acc> <senderHex64> <recvHex64> <typeHex64> <cap>", false, false)
 
+  | ["SPAWNBIDIR", accStr, aTargetHex, bTargetHex, reqTaHex, respTaHex, capStr] =>
+    match accStr.toNat?, parseDigestHex? aTargetHex, parseDigestHex? bTargetHex,
+          parseDigestHex? reqTaHex, parseDigestHex? respTaHex, capStr.toNat? with
+    | some acc, some aTa, some bTa, some reqTa, some respTa, some cap =>
+      match ctx.st.lookupEntry? aTa, ctx.st.lookupEntry? bTa with
+      | some (aMod, aEntry), some (bMod, bEntry) =>
+        let stackSz : Nat := 65536
+        let (st1, resp1) := ctx.st.step (.spawnEntry none acc aTa [] 10000 0 stackSz)
+        match resp1 with
+        | .sipSpawned aSid =>
+          let (st2, resp2) := st1.step (.spawnEntry none acc bTa [] 10000 0 stackSz)
+          match resp2 with
+          | .sipSpawned bSid =>
+            let (st3, resp3) := st2.step (.openChannel aSid bSid reqTa cap)
+            let (st4, resp4) := st3.step (.openChannel bSid aSid respTa cap)
+            match resp3, resp4 with
+            | .chanOpened reqCid, .chanOpened respCid =>
+              let (st5, rAllocA) := st4.step (.allocSlab aSid 1)
+              let (st6, rAllocB) := st5.step (.allocSlab bSid 1)
+              match rAllocA, rAllocB with
+              | .slabAllocated aCtx, .slabAllocated bCtx =>
+                tenderSlabProtect (UInt64.ofNat aCtx) protRW 1
+                tenderSlabProtect (UInt64.ofNat bCtx) protRW 1
+                let aBase := slabAddrOfId ctx.poolBase aCtx
+                let bBase := slabAddrOfId ctx.poolBase bCtx
+                let aEntryAddr := aMod.codeBase + UInt64.ofNat aEntry.textOffset.toNat
+                let bEntryAddr := bMod.codeBase + UInt64.ofNat bEntry.textOffset.toNat
+                let aInitOff := (ctx.initOffsets.find? (fun p => p.1 == aMod.id)).map (·.2) |>.getD 0
+                let bInitOff := (ctx.initOffsets.find? (fun p => p.1 == bMod.id)).map (·.2) |>.getD 0
+                let aInit := if aInitOff != aEntry.textOffset && aInitOff != 0 then aMod.codeBase + UInt64.ofNat aInitOff.toNat else 0
+                let bInit := if bInitOff != bEntry.textOffset && bInitOff != 0 then bMod.codeBase + UInt64.ofNat bInitOff.toNat else 0
+                let sb1 ← tenderPrepareSip (UInt64.ofNat aSid) aEntryAddr aInit aBase
+                  (UInt64.ofNat stackSz) (UInt64.ofNat reqCid) (UInt64.ofNat respCid) (UInt64.ofNat acc) 0 0
+                let sb2 ← tenderPrepareSip (UInt64.ofNat bSid) bEntryAddr bInit bBase
+                  (UInt64.ofNat stackSz) (UInt64.ofNat reqCid) (UInt64.ofNat respCid) (UInt64.ofNat acc) 0 0
+                if sb1 == 0 || sb2 == 0 then
+                  let (stK1, _) := st6.step (.killSip aSid .oom)
+                  let (stK2, _) := stK1.step (.killSip bSid .oom)
+                  syncFreedSlabs st6 stK2
+                  return ({ ctx with st := stK2 }, "ERR failed to allocate bidir coroutine stacks", false, false)
+                let ctx' :=
+                  { ctx with
+                    st := st6
+                    ctxSlabs := (aSid, aCtx) :: (bSid, bCtx) :: ctx.ctxSlabs }
+                return (ctx', s!"OK SPAWNBIDIR client={aSid} server={bSid} reqChan={reqCid} respChan={respCid}", true, false)
+              | _, _ =>
+                let (stK1, _) := st6.step (.killSip aSid .oom)
+                let (stK2, _) := stK1.step (.killSip bSid .oom)
+                syncFreedSlabs st6 stK2
+                return ({ ctx with st := stK2 }, "ERR bidir ctx slab allocation failed", false, false)
+            | _, _ =>
+              let (stK1, _) := st4.step (.killSip aSid .oom)
+              let (stK2, _) := stK1.step (.killSip bSid .oom)
+              return ({ ctx with st := stK2 }, "ERR bidir openChannel failed", false, false)
+          | .rejected r =>
+            let (stK, _) := st1.step (.killSip aSid .oom)
+            return ({ ctx with st := stK }, s!"ERR server spawn failed: {r}", false, false)
+          | _ => return (ctx, "ERR unexpected server spawn response", false, false)
+        | .rejected r => return (ctx, s!"ERR client spawn failed: {r}", false, false)
+        | _ => return (ctx, "ERR unexpected client spawn response", false, false)
+      | _, _ => return (ctx, "ERR client or server entrypoint not loaded", false, false)
+    | _, _, _, _, _, _ => return (ctx, "ERR usage: SPAWNBIDIR <acc> <clientHex64> <serverHex64> <reqTypeHex64> <respTypeHex64> <cap>", false, false)
+
   | ["KILL", sidStr] =>
     match sidStr.toNat? with
     | some sid =>
@@ -492,6 +555,63 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
       tenderDestroySip req.sipId
       ctx := { ctx with st := st' }
       tenderReply req.reqId 0 0 0 0 "" 1
+    else if req.kind == reqLookupEntry then
+      let ta := bytesToDigest req.payload
+      let (_, resp) := ctx.st.step (.lookupEntry ta)
+      match resp with
+      | .entryFound cid e =>
+        tenderReply req.reqId 0 (UInt64.ofNat cid) e.textOffset.toUInt64 0 "" 0
+      | _ =>
+        tenderReply req.reqId (-2) 0 0 0 "" 0 -- ENOENT
+    else if req.kind == reqSpawn then
+      let ta := bytesToDigest req.payload
+      let acc := req.a0.toNat
+      match ctx.st.lookupEntry? ta with
+      | none =>
+        tenderReply req.reqId (-2) 0 0 0 "" 0 -- ENOENT
+      | some (mod, entry) =>
+        let stackSz : Nat := 65536
+        let (st1, resp1) := ctx.st.step (.spawnEntry (some req.sipId.toNat) acc ta [] 10000 0 stackSz)
+        match resp1 with
+        | .sipSpawned childSid =>
+          let (st2, resp2) := st1.step (.allocSlab childSid 1)
+          match resp2 with
+          | .slabAllocated ctxSlabId =>
+            tenderSlabProtect (UInt64.ofNat ctxSlabId) protRW 1
+            let regionBase := slabAddrOfId ctx.poolBase ctxSlabId
+            let entryAddr := mod.codeBase + UInt64.ofNat entry.textOffset.toNat
+            let initOff := (ctx.initOffsets.find? (fun p => p.1 == mod.id)).map (·.2) |>.getD 0
+            let initAddr :=
+              if initOff != entry.textOffset && initOff != 0 then
+                mod.codeBase + UInt64.ofNat initOff.toNat
+              else 0
+            let stBase ← tenderPrepareSip (UInt64.ofNat childSid) entryAddr initAddr regionBase
+              (UInt64.ofNat stackSz) req.a1 req.a2 req.a3 0 0
+            if stBase == 0 then
+              let (stRoll, _) := st2.step (.killSip childSid .oom)
+              syncFreedSlabs st2 stRoll
+              ctx := { ctx with st := stRoll }
+              tenderReply req.reqId (-12) 0 0 0 "" 0
+            else
+              ctx := { ctx with st := st2, ctxSlabs := (childSid, ctxSlabId) :: ctx.ctxSlabs }
+              tenderReply req.reqId 0 (UInt64.ofNat childSid) 0 0 "" 1
+          | _ =>
+            let (stRoll, _) := st1.step (.killSip childSid .oom)
+            ctx := { ctx with st := stRoll }
+            tenderReply req.reqId (-12) 0 0 0 "" 0 -- ENOMEM
+        | _ =>
+          tenderReply req.reqId (-1) 0 0 0 "" 0
+    else if req.kind == reqKillSip then
+      let targetSid := req.a0.toNat
+      let (st', resp) := ctx.st.step (.killSip targetSid .monitorKill)
+      syncFreedSlabs ctx.st st'
+      tenderDestroySip req.a0
+      match resp with
+      | .ok =>
+        ctx := { ctx with st := st' }
+        tenderReply req.reqId 0 0 0 0 "" 1
+      | _ =>
+        tenderReply req.reqId (-3) 0 0 0 "" 0 -- ESRCH
     else
       tenderReply req.reqId (-38) 0 0 0 "" 0
 

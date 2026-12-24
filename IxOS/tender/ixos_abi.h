@@ -18,9 +18,10 @@
 #define IXOS_MSG_FROZEN      1ULL
 #define IXOS_MSG_OWNED       2ULL
 
-#define IXOS_IO_READ  0ULL
-#define IXOS_IO_WRITE 1ULL
-#define IXOS_IO_CLOCK 2ULL
+#define IXOS_IO_READ      0ULL
+#define IXOS_IO_WRITE     1ULL
+#define IXOS_IO_CLOCK     2ULL
+#define IXOS_IO_WRITE_RAW 3ULL
 
 struct ixos_msg {
     uint64_t kind;   /* IXOS_MSG_INLINE_WORD / FROZEN / OWNED */
@@ -28,7 +29,7 @@ struct ixos_msg {
     uint64_t handle; /* 0 for inline, arena_id for frozen, slab_id for owned */
 };
 
-/* The 9 fixed runtime service stubs (StubId 0..8 in IxOS.Format). */
+/* The 12 fixed runtime service stubs (StubId 0..11 in IxOS.Format). */
 extern void    ixos_yield(void);
 extern void   *ixos_slab_alloc(uint64_t size_class);
 extern int64_t ixos_slab_free(void *slab_base);
@@ -40,5 +41,9 @@ extern int64_t ixos_freeze_arena(void *slab_base, const uint64_t type_addr[4]);
 extern int64_t ixos_drop_arena(uint64_t arena_id);
 extern int64_t ixos_io(uint64_t op, uint64_t fd, const void *buf, uint64_t len);
 extern void    ixos_exit(uint64_t code) __attribute__((noreturn));
+extern int64_t ixos_lookup_entry(const uint64_t target_addr[4]);
+extern int64_t ixos_spawn(uint64_t account, const uint64_t target_addr[4],
+                          uint64_t a0, uint64_t a1, uint64_t a2);
+extern int64_t ixos_kill(uint64_t target_sip_id);
 
 #endif /* IXOS_ABI_H */

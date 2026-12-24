@@ -39,6 +39,9 @@ ixos_trampoline_stub_\idx:
     DEFINE_STUB 6
     DEFINE_STUB 7
     DEFINE_STUB 8
+    DEFINE_STUB 9
+    DEFINE_STUB 10
+    DEFINE_STUB 11
 
     .align 16
     .type ixos_stub_common, @function

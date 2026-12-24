@@ -38,7 +38,7 @@ open IxOS.Format
 def alignUp (n align : Nat) : Nat :=
   if align == 0 then n else ((n + align - 1) / align) * align
 
-/-- Map the 9 canonical IxOS runtime stub C symbol names to `StubId`. -/
+/-- Map the 12 canonical IxOS runtime stub C symbol names to `StubId`. -/
 def stubOfSymbol? : String → Option StubId
   | "ixos_yield"        => some .yield
   | "ixos_slab_alloc"   => some .slabAlloc
@@ -49,6 +49,9 @@ def stubOfSymbol? : String → Option StubId
   | "ixos_drop_arena"   => some .dropArena
   | "ixos_io"           => some .io
   | "ixos_exit"         => some .exit
+  | "ixos_lookup_entry" => some .lookupEntry
+  | "ixos_spawn"        => some .spawn
+  | "ixos_kill"         => some .kill
   | _                   => none
 
 /-! ## Little-Endian Helpers Over `ByteArray` -/
@@ -267,6 +270,8 @@ def packElfObject (objBytes : ByteArray) (opts : PackOptions) :
       symIdx? := some i
     else if s.name == ".rela.text" && s.shType == 4 then
       relaTextIdx? := some i
+    else if (s.name == ".rela.rodata" || s.name.startsWith ".rela.rodata.") && s.shType == 4 && s.size > 0 then
+      throw s!"unsupported relocations in '{s.name}' (jump tables or pointer tables in .rodata are forbidden; compile with -fno-jump-tables)"
     else if (s.name == ".rodata" || s.name.startsWith ".rodata.") && s.shType == 1 && s.size > 0 then
       let al := if s.addralign == 0 then 1 else s.addralign
       let padded := alignUp mergedRodata.size al
@@ -305,7 +310,7 @@ def packElfObject (objBytes : ByteArray) (opts : PackOptions) :
         -- Undefined external symbol: must be one of the 9 fixed IxOS runtime stubs!
         match stubOfSymbol? sym.name with
         | none =>
-          throw s!"forbidden external symbol '{sym.name}' (only the 9 ixos_* runtime stubs are allowed)"
+          throw s!"forbidden external symbol '{sym.name}' (only the 12 ixos_* runtime stubs are allowed)"
         | some stub =>
           if rel.offset == 0 then throw s!"stub call to '{sym.name}' at offset 0 lacks 0xE8 opcode"
           let callOff := rel.offset - 1

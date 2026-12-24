@@ -126,7 +126,7 @@ def CompilePolicyTag.ofUInt8? : UInt8 → Option CompilePolicyTag
   | 2 => some .plainRc
   | _ => none
 
-/-- The 9 fixed IxOS living-runtime service stubs callable via direct `call rel32`. -/
+/-- The 12 fixed IxOS living-runtime service stubs callable via direct `call rel32`. -/
 inductive StubId where
   | yield       -- 0: cooperative fuel safepoint / voluntary yield
   | slabAlloc   -- 1: acquire private slab for size class `cls`
@@ -137,6 +137,9 @@ inductive StubId where
   | dropArena   -- 6: release SIP's reference on a frozen arena
   | io          -- 7: capability-checked I/O bridge (Stage 1 Linux → Stage 3 VirtIO)
   | exit        -- 8: clean SIP exit with status code
+  | lookupEntry -- 9: query the Monitor Function Registry by 256-bit `targetAddr`
+  | spawn       -- 10: spawn a child SIP by 256-bit `targetAddr` via `MonitorState.step (.spawnEntry ...)`
+  | kill        -- 11: terminate a SIP by `SipId` via `MonitorState.step (.killSip ...)`
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 def StubId.toUInt8 : StubId → UInt8
@@ -149,6 +152,9 @@ def StubId.toUInt8 : StubId → UInt8
   | .dropArena   => 6
   | .io          => 7
   | .exit        => 8
+  | .lookupEntry => 9
+  | .spawn       => 10
+  | .kill        => 11
 
 def StubId.ofUInt8? : UInt8 → Option StubId
   | 0 => some .yield
@@ -160,6 +166,9 @@ def StubId.ofUInt8? : UInt8 → Option StubId
   | 6 => some .dropArena
   | 7 => some .io
   | 8 => some .exit
+  | 9 => some .lookupEntry
+  | 10 => some .spawn
+  | 11 => some .kill
   | _ => none
 
 /-- Whether a stub is permitted inside a `.pure`-only `.ixsip` module: only cooperative

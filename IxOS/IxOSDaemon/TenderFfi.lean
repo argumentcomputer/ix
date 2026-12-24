@@ -39,6 +39,9 @@ def reqIpcRecv     : UInt32 := 6
 def reqFreezeArena : UInt32 := 7
 def reqDropArena   : UInt32 := 8
 def reqExitSip     : UInt32 := 9
+def reqLookupEntry : UInt32 := 10
+def reqSpawn       : UInt32 := 11
+def reqKillSip     : UInt32 := 12
 def reqCtlLine     : UInt32 := 100
 def reqShutdown    : UInt32 := 255
 

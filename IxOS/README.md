@@ -53,9 +53,10 @@ state machine itself stays within the fragment compilable by `IxCC`.
      `0xFFFFFFFFC0000000+` in Ring 0, matching `IxCC.Ring0.UpperHalf`, or a 2 GiB
      `mmap` reservation on Linux), deduplicated by 256-bit `elfHash`.
    - At load time (while `.text` is RW, before `mprotect` to `RX`), the tender patches
-     direct `call rel32` displacements to the nine fixed runtime service stubs
+     direct `call rel32` displacements to the twelve fixed runtime service stubs
      (`ixos_yield`, `ixos_slab_alloc`, `ixos_slab_free`, `ixos_ipc_send`,
-     `ixos_ipc_recv`, `ixos_freeze_arena`, `ixos_drop_arena`, `ixos_io`, `ixos_exit`).
+     `ixos_ipc_recv`, `ixos_freeze_arena`, `ixos_drop_arena`, `ixos_io`, `ixos_exit`,
+     `ixos_lookup_entry`, `ixos_spawn`, `ixos_kill`).
    - The **only** indirect control transfer is the tender's entry/resume trampoline.
 
 2. **Shared Slab & Arena Memory Manager (No Tracing GC, Zero Cross-Process Stranding)**
@@ -222,7 +223,7 @@ never an unverified shadow copy of the OS logic:
   - *Stage 2:* compiled directly by `IxCC` (zero Lean runtime, zero libc).
 - **Part B — Minimal Swappable Platform Tender (`IxOS/tender/` — C11 + ~165 LOC x86-64 GAS):**
   Implements only the five low-level mechanisms pure Lean cannot emit:
-  1. **2 GiB W^X Code Window (`mmap` / `mprotect`)**: fixed `RX` trampoline table for the 9
+  1. **2 GiB W^X Code Window (`mmap` / `mprotect`)**: fixed `RX` trampoline table for the 12
      `StubId`s at `[windowBase .. windowBase + 4 KiB)`, followed by page-aligned `RX` `.text`
      + `R` `.rodata` slices for each admitted `CodeModule`.
   2. **Stub Trampolines & Coroutine Context Switch (`IxOS/tender/trampoline.S`)**: saves all
@@ -271,7 +272,8 @@ never an unverified shadow copy of the OS logic:
 | `IxOS.StandaloneElf` | Pure-Lean zero-libc static Linux x86-64 ELF64 writer (`emitStandaloneElf`) reusing verified `patchImageText` so any `.ixsip` can also run directly on Linux |
 | `ixos-compile` (`IxOSCompile.Main`) | Pure-Lean CLI: `pack <in.o> -o <out.ixsip> [--entry ...] [--standalone-elf <out.elf>]`, `elf <in.ixsip> -o <out.elf>`, `inspect <in.ixsip>` |
 | `ixosd` (`IxOSDaemon.Main` + `IxOS/tender/`) | Multi-core living runtime daemon (`--cores N`, defaulting to host CPU count; `--slabs N`, `--socket PATH`, `--dev-allow-unsigned`), executing verified `MonitorState.step` on Lean's Monitor thread while $K$ CPU-pinned worker pthreads run native `.ixsip` code |
-| `ixosctl` (`IxOSCtl.Main`) | Control-plane CLI over `ixosd`'s Unix socket: `ping`, `account`, `load`, `lookup`, `spawn`, `spawn-pair`, `open-chan`, `ps`, `memstat`, `kill`, `kill-account`, `shutdown` |
+| `ixosctl` (`IxOSCtl.Main`) | Control-plane CLI over `ixosd`'s Unix socket: `ping`, `account`, `load`, `lookup`, `spawn`, `spawn-pair`, `spawn-bidir`, `open-chan`, `ps`, `memstat`, `kill`, `kill-account`, `shutdown` |
+| `IxOS/demos/` | Live Stage 1 native x86-64 SIP demos: standalone ELF64 + zero-copy IPC (`run_demos.sh`), and interactive/scripted **Shell SIP + Catalog SIP** searching by name/tag/prefix/hash and spawning child SIPs via `ixos_spawn` (`run_shell_demo.sh [--interactive]`) |
 | `IxOSTests.Main` | `#guard_msgs in #print axioms` fences, concrete upper-half non-vacuity witness (`demoInit_wellFormed`), multi-SIP `RtM` Shell+Worker scenario, and `.ixsip` positive/adversarial test suite |
 
 ## 5. Build, Test & Run Live Demos
@@ -289,6 +291,14 @@ nix develop --command lake -d IxOS exe ixos-tests
 #   - runs a 4-core ixosd daemon executing zero-copy FROZEN (PF_R) + OWNED (!) IPC,
 #     6 concurrent cooperative spinners across 4 cores, and isolated forcible kill with 0 leaked slabs
 nix develop --command bash IxOS/demos/run_demos.sh
+
+# Run the Shell SIP + Catalog SIP name-search and process-spawning demo:
+#   - Shell SIP talks to an unprivileged Catalog SIP over zero-copy IPC (FROZEN req / OWNED resp)
+#   - searches by name, tag, summary, unique prefix, or raw 64-hex hash; checks live Monitor
+#     Function Registry status via `ixos_lookup_entry`; spawns child SIPs directly via `ixos_spawn`
+nix develop --command bash IxOS/demos/run_shell_demo.sh
+# Or sit directly at the live interactive `ixos>` prompt in your terminal:
+nix develop --command bash IxOS/demos/run_shell_demo.sh --interactive
 ```
 
 ### Manual Usage
@@ -296,7 +306,7 @@ nix develop --command bash IxOS/demos/run_demos.sh
 ```sh
 # 1. Compile a freestanding x86-64 `.o` into `.ixsip` (+ optional standalone static Linux ELF64)
 cc -c -O2 -ffreestanding -fno-builtin -fno-stack-protector -mno-red-zone \
-   -fno-asynchronous-unwind-tables -fno-optimize-sibling-calls -fPIE \
+   -fno-asynchronous-unwind-tables -fno-optimize-sibling-calls -fno-jump-tables -fPIE \
    -I IxOS/tender IxOS/demos/hello_sip.c -o /tmp/hello.o
 IxOS/.lake/build/bin/ixos-compile pack /tmp/hello.o -o /tmp/hello.ixsip \
    --entry hello_main=1111111111111111111111111111111111111111111111111111111111111111:monadic \

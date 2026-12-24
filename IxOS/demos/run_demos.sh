@@ -31,7 +31,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-CFLAGS="-O2 -ffreestanding -fno-builtin -fno-stack-protector -mno-red-zone -fno-asynchronous-unwind-tables -fno-optimize-sibling-calls -fPIE -I $ROOT/tender"
+CFLAGS="-O2 -ffreestanding -fno-builtin -fno-stack-protector -mno-red-zone -fno-asynchronous-unwind-tables -fno-optimize-sibling-calls -fno-jump-tables -fPIE -I $ROOT/tender"
 
 echo "=== 1. Compile hello_sip.c -> .ixsip + standalone static Linux ELF64 ==="
 HELLO_ADDR="1111111111111111111111111111111111111111111111111111111111111111"

@@ -14,6 +14,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
@@ -44,6 +45,9 @@ extern void ixos_trampoline_stub_5(void);
 extern void ixos_trampoline_stub_6(void);
 extern void ixos_trampoline_stub_7(void);
 extern void ixos_trampoline_stub_8(void);
+extern void ixos_trampoline_stub_9(void);
+extern void ixos_trampoline_stub_10(void);
+extern void ixos_trampoline_stub_11(void);
 extern void ixos_sip_bootstrap_trampoline(void);
 
 #define CODE_WINDOW_BYTES (2ULL * 1024ULL * 1024ULL * 1024ULL) /* 2 GiB */
@@ -62,6 +66,9 @@ extern void ixos_sip_bootstrap_trampoline(void);
 #define REQ_FREEZE_ARENA 7u
 #define REQ_DROP_ARENA   8u
 #define REQ_EXIT_SIP     9u
+#define REQ_LOOKUP_ENTRY 10u
+#define REQ_SPAWN        11u
+#define REQ_KILL_SIP     12u
 #define REQ_CTL_LINE     100u
 #define REQ_SHUTDOWN     255u
 
@@ -233,7 +240,20 @@ static void rpc_call(uint32_t kind, uint64_t core_id, uint64_t sip_id,
 /* Handle `ixos_io` locally on worker core without stalling the Monitor thread. */
 static int64_t handle_sip_io(uint64_t sip_id, uint64_t core_id,
                              uint64_t op, uint64_t fd, uint64_t buf_ptr, uint64_t len) {
-    if (op == IXOS_IO_WRITE) {
+    if (op == IXOS_IO_READ) {
+        if (fd != 0) return -EBADF;
+        if (!buf_ptr || len == 0) return 0;
+        if (len > 4096) len = 4096;
+        struct pollfd pfd;
+        pfd.fd = 0;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        int pr = poll(&pfd, 1, 20);
+        if (pr == 0) return -EAGAIN;
+        if (pr < 0) return -errno;
+        ssize_t n = read(0, (void *)(uintptr_t)buf_ptr, (size_t)len);
+        return (n < 0) ? (int64_t)(-errno) : (int64_t)n;
+    } else if (op == IXOS_IO_WRITE) {
         if (fd != 1 && fd != 2) return -EBADF;
         if (len > 65536) len = 65536;
         char hdr[64];
@@ -242,6 +262,15 @@ static int64_t handle_sip_io(uint64_t sip_id, uint64_t core_id,
         FILE *out = (fd == 2) ? stderr : stdout;
         flockfile(out);
         fwrite(hdr, 1, (size_t)hlen, out);
+        if (buf_ptr && len > 0) fwrite((const void *)(uintptr_t)buf_ptr, 1, (size_t)len, out);
+        fflush(out);
+        funlockfile(out);
+        return (int64_t)len;
+    } else if (op == IXOS_IO_WRITE_RAW) {
+        if (fd != 1 && fd != 2) return -EBADF;
+        if (len > 65536) len = 65536;
+        FILE *out = (fd == 2) ? stderr : stdout;
+        flockfile(out);
         if (buf_ptr && len > 0) fwrite((const void *)(uintptr_t)buf_ptr, 1, (size_t)len, out);
         fflush(out);
         funlockfile(out);
@@ -436,6 +465,36 @@ static void *worker_thread_main(void *arg) {
                 frame->stub_or_ret = (uint64_t)res;
                 break;
             }
+            case 9: { /* ixos_lookup_entry(target_addr_ptr) */
+                int64_t st_code = -EINVAL;
+                uint64_t code_id = 0;
+                if (frame->rdi != 0) {
+                    rpc_call(REQ_LOOKUP_ENTRY, w->core_id, sip_id, 0, 0, 0, 0, 0, 0,
+                             (const uint8_t *)(uintptr_t)frame->rdi, 32,
+                             &st_code, &code_id, NULL, NULL, NULL);
+                }
+                frame->stub_or_ret = (st_code == 0) ? code_id : (uint64_t)st_code;
+                break;
+            }
+            case 10: { /* ixos_spawn(account, target_addr_ptr, a0, a1, a2) */
+                int64_t st_code = -EINVAL;
+                uint64_t child_sid = 0;
+                if (frame->rsi != 0) {
+                    rpc_call(REQ_SPAWN, w->core_id, sip_id,
+                             frame->rdi, frame->rdx, frame->rcx, frame->r8, 0, 0,
+                             (const uint8_t *)(uintptr_t)frame->rsi, 32,
+                             &st_code, &child_sid, NULL, NULL, NULL);
+                }
+                frame->stub_or_ret = (st_code == 0) ? child_sid : (uint64_t)st_code;
+                break;
+            }
+            case 11: { /* ixos_kill(target_sip_id) */
+                int64_t st_code = 0;
+                rpc_call(REQ_KILL_SIP, w->core_id, sip_id, frame->rdi, 0, 0, 0, 0, 0, NULL, 0,
+                         &st_code, NULL, NULL, NULL, NULL);
+                frame->stub_or_ret = (uint64_t)st_code;
+                break;
+            }
             case 8: /* ixos_exit(code) */
             default: {
                 rpc_call(REQ_EXIT_SIP, w->core_id, sip_id, frame->rdi, 0, 0, 0, 0, 0, NULL, 0,
@@ -494,13 +553,14 @@ static void *ctl_thread_main(void *arg) {
 }
 
 static void populate_trampoline_page(uint8_t *page) {
-    void (*targets[9])(void) = {
+    void (*targets[12])(void) = {
         ixos_trampoline_stub_0, ixos_trampoline_stub_1, ixos_trampoline_stub_2,
         ixos_trampoline_stub_3, ixos_trampoline_stub_4, ixos_trampoline_stub_5,
-        ixos_trampoline_stub_6, ixos_trampoline_stub_7, ixos_trampoline_stub_8
+        ixos_trampoline_stub_6, ixos_trampoline_stub_7, ixos_trampoline_stub_8,
+        ixos_trampoline_stub_9, ixos_trampoline_stub_10, ixos_trampoline_stub_11
     };
     memset(page, 0x90, 4096);
-    for (int i = 0; i < 9; i++) {
+    for (int i = 0; i < 12; i++) {
         uint8_t *slot = page + 16 * i;
         uint64_t addr = (uint64_t)(uintptr_t)targets[i];
         /* movabs rax, addr (48 B8 <8B>); jmp rax (FF E0) */
