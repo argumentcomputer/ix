@@ -1,0 +1,558 @@
+import IxOS
+import IxOSDaemon.TenderFfi
+
+/-!
+# `ixosd`: Living Multi-Core IxOS Runtime Daemon (`IxOSDaemon.Main`)
+
+Runs a single long-lived host process executing our **machine-checked Lean `IxOS.Monitor`
+and `IxOS.Format` state machine** on the main Monitor thread while `K` OS worker threads
+(one per CPU core by default, `--cores K`) execute real compiled x86-64 `.ixsip` SIPs
+concurrently inside a shared 2 GiB W^X code window and shared `mmap`/`mprotect` slab pool.
+
+Usage:
+  ixosd [--cores N] [--slabs N] [--sip-quota N] [--socket PATH] [--dev-allow-unsigned]
+-/
+
+set_option autoImplicit false
+
+namespace IxOSDaemon
+
+open IxOS
+open IxOS.Format
+
+private def slabBytes : Nat := 65536
+
+private def hexDigit? (c : Char) : Option Nat :=
+  if '0' ≤ c && c ≤ '9' then some (c.toNat - '0'.toNat)
+  else if 'a' ≤ c && c ≤ 'f' then some (10 + c.toNat - 'a'.toNat)
+  else if 'A' ≤ c && c ≤ 'F' then some (10 + c.toNat - 'A'.toNat)
+  else none
+
+private def parseHexU64? (s : String) : Option UInt64 := Id.run do
+  if s.length != 16 then return none
+  let mut acc : UInt64 := 0
+  for c in s.toList do
+    match hexDigit? c with
+    | none => return none
+    | some d => acc := (acc <<< 4) ||| UInt64.ofNat d
+  return some acc
+
+private def parseDigestHex? (raw : String) : Option Digest := do
+  let s := if raw.startsWith "0x" || raw.startsWith "0X" then (raw.drop 2).toString else raw
+  if s.length != 64 then none
+  let w0 ← parseHexU64? (s.take 16).toString
+  let w1 ← parseHexU64? ((s.drop 16).take 16).toString
+  let w2 ← parseHexU64? ((s.drop 32).take 16).toString
+  let w3 ← parseHexU64? ((s.drop 48).take 16).toString
+  return { w0, w1, w2, w3 }
+
+private def u64ToHex16 (v : UInt64) : String := Id.run do
+  let hex := "0123456789abcdef".toList.toArray
+  let mut out : List Char := []
+  let mut x := v
+  for _ in List.range 16 do
+    let nib := (x &&& 0xF).toNat
+    out := hex[nib]! :: out
+    x := x >>> 4
+  return String.ofList out
+
+private def digestToHex (d : Digest) : String :=
+  u64ToHex16 d.w0 ++ u64ToHex16 d.w1 ++ u64ToHex16 d.w2 ++ u64ToHex16 d.w3
+
+private def bytesToDigest (bs : ByteArray) : Digest :=
+  let getU64 (off : Nat) : UInt64 := Id.run do
+    let mut acc : UInt64 := 0
+    for i in List.range 8 do
+      if off + i < bs.size then
+        acc := acc ||| ((bs.get! (off + i)).toUInt64 <<< UInt64.ofNat (8 * i))
+    return acc
+  { w0 := getU64 0, w1 := getU64 8, w2 := getU64 16, w3 := getU64 24 }
+
+private def slabIdOfAddr (poolBase : UInt64) (numSlabs : Nat) (addr : UInt64) : Option SlabId :=
+  if addr.toNat < poolBase.toNat then none
+  else
+    let rel := addr.toNat - poolBase.toNat
+    let sid := rel / slabBytes
+    if sid < numSlabs && rel % slabBytes == 0 then some sid else none
+
+private def slabAddrOfId (poolBase : UInt64) (sid : SlabId) : UInt64 :=
+  poolBase + UInt64.ofNat (sid * slabBytes)
+
+private def arenaBaseAddr (st : MonitorState) (poolBase : UInt64) (aid : ArenaId) : UInt64 :=
+  match st.mem.findArena? aid with
+  | some a =>
+    match a.slabs.head? with
+    | some sid => slabAddrOfId poolBase sid
+    | none => 0
+  | none => 0
+
+/-- Synchronize hardware `mprotect` permissions after a Monitor transition that may have
+freed slabs (restoring `PROT_READ | PROT_WRITE` + scrubbing every newly `.free` slab). -/
+private def syncFreedSlabs (oldSt newSt : MonitorState) : IO Unit := do
+  for sNew in newSt.mem.slabs do
+    if sNew.owner == .free then
+      match oldSt.mem.findSlab? sNew.id with
+      | some sOld =>
+        if sOld.owner != .free then
+          tenderSlabProtect (UInt64.ofNat sNew.id) protRW 1
+      | none => pure ()
+
+/-- Per-daemon mutable state owned strictly by the single Lean Monitor thread. -/
+structure DaemonCtx where
+  st             : MonitorState
+  cache          : AdmissionCache
+  policy         : AdmissionPolicy
+  windowBase     : UInt64
+  poolBase       : UInt64
+  numSlabs       : Nat
+  numCores       : Nat
+  yieldCount     : Nat := 0
+  dispatchCount  : Nat := 0
+  /-- Remember `initOffset` for each admitted `CodeId`. -/
+  initOffsets    : List (CodeId × UInt32) := []
+  /-- Remember initial `ctx` slab assigned to each spawned `SipId`. -/
+  ctxSlabs       : List (SipId × SlabId) := []
+
+private def stubAddr (windowBase : UInt64) (s : StubId) : UInt64 :=
+  windowBase + UInt64.ofNat (16 * s.toUInt8.toNat)
+
+private def prodVerifiers : AdmissionVerifiers :=
+  { verifyRecheck := fun _ _ _ => false
+    verifyStark   := fun _ _ _ _ => false }
+
+/-- Handle an `ixosctl` control-plane command line on the Monitor thread. -/
+private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × String × Bool × Bool) := do
+  let parts := (line.trimAscii.toString.splitOn " ").filter (fun s => !s.isEmpty)
+  match parts with
+  | [] => return (ctx, "ERR empty command", false, false)
+  | ["PING"] => return (ctx, "OK PONG", false, false)
+  | ["SHUTDOWN"] => return (ctx, "OK SHUTTING_DOWN", false, true)
+  | ["LOAD", path] =>
+    try
+      let raw ← IO.FS.readBinFile path
+      match decodeImage raw.data.toList with
+      | none => return (ctx, s!"ERR invalid .ixsip wire format: {path}", false, false)
+      | some img =>
+        let canon := ByteArray.mk (canonicalImageBytes img).toArray
+        let (w0, w1, w2, w3) ← tenderBlake3 canon
+        let codeHash : Digest := { w0, w1, w2, w3 }
+        -- Check deduplication BEFORE allocating code window space.
+        match ctx.st.findCodeByHash? codeHash with
+        | some existing =>
+          let entryStrs := existing.entries.map fun e => digestToHex e.targetAddr
+          return (ctx, s!"OK LOADED codeId={existing.id} dedup=true entries={String.intercalate "," entryStrs}", false, false)
+        | none =>
+          let loadBase ← tenderNextLoadBase ()
+          match admitImage ctx.policy prodVerifiers ctx.cache codeHash loadBase img with
+          | .rejected reason => return (ctx, s!"ERR admission rejected: {reason}", false, false)
+          | .admittedFromCache mod cache' | .admittedVerified mod cache' =>
+            match patchImageText loadBase (stubAddr ctx.windowBase) img with
+            | none => return (ctx, "ERR patchImageText failed (rel32 overflow or bad reloc)", false, false)
+            | some patchedList =>
+              let patchedBytes := ByteArray.mk patchedList.toArray
+              let rodataBytes := ByteArray.mk img.rodata.toArray
+              let mapped ← tenderMapModule loadBase patchedBytes rodataBytes
+              if mapped == 0 then
+                return (ctx, "ERR failed to map code window slice", false, false)
+              let (st', resp) := ctx.st.step (.admitCode mod)
+              match resp with
+              | .codeAdmitted cid dedup =>
+                let entryStrs := mod.entries.map fun e => digestToHex e.targetAddr
+                let ctx' :=
+                  { ctx with
+                    st := st'
+                    cache := cache'
+                    initOffsets := (cid, img.initOffset) :: ctx.initOffsets }
+                return (ctx', s!"OK LOADED codeId={cid} dedup={dedup} loadBase=0x{u64ToHex16 loadBase} entries={String.intercalate "," entryStrs}", false, false)
+              | .rejected reason => return (ctx, s!"ERR monitor admitCode rejected: {reason}", false, false)
+              | _ => return (ctx, "ERR unexpected admitCode response", false, false)
+    catch e =>
+      return (ctx, s!"ERR reading {path}: {e}", false, false)
+
+  | ["ACCOUNT", pStr, qStr, wStr] =>
+    match pStr.toNat?, qStr.toNat?, wStr.toNat? with
+    | some p, some q, some w =>
+      let (st', resp) := ctx.st.step (.createAccount p (Digest.ofNats p 1 2 3) none q w)
+      match resp with
+      | .accountCreated aid => return ({ ctx with st := st' }, s!"OK ACCOUNT id={aid} principal={p} quota={q}", false, false)
+      | .rejected r => return (ctx, s!"ERR {r}", false, false)
+      | _ => return (ctx, "ERR unexpected response", false, false)
+    | _, _, _ => return (ctx, "ERR usage: ACCOUNT <principal> <slabQuota> <fuelWeight>", false, false)
+
+  | ["LOOKUP", hex] =>
+    match parseDigestHex? hex with
+    | none => return (ctx, "ERR invalid 64-hex targetAddr", false, false)
+    | some ta =>
+      let (_, resp) := ctx.st.step (.lookupEntry ta)
+      match resp with
+      | .entryFound cid e =>
+        return (ctx, s!"OK FOUND codeId={cid} off={e.textOffset} kind={repr e.kind} params={e.params.length}", false, false)
+      | .entryNotFound => return (ctx, "OK NOT_FOUND", false, false)
+      | _ => return (ctx, "ERR unexpected response", false, false)
+
+  | ["OPENCHAN", sStr, rStr, taHex, capStr] =>
+    match sStr.toNat?, rStr.toNat?, parseDigestHex? taHex, capStr.toNat? with
+    | some s, some r, some ta, some cap =>
+      let (st', resp) := ctx.st.step (.openChannel s r ta cap)
+      match resp with
+      | .chanOpened cid => return ({ ctx with st := st' }, s!"OK CHAN id={cid} {s}->{r} cap={cap}", false, false)
+      | .rejected reason => return (ctx, s!"ERR {reason}", false, false)
+      | _ => return (ctx, "ERR unexpected response", false, false)
+    | _, _, _, _ => return (ctx, "ERR usage: OPENCHAN <senderSip> <recvSip> <typeAddrHex64> <cap>", false, false)
+
+  | "SPAWN" :: accStr :: targetHex :: argStrs =>
+    match accStr.toNat?, parseDigestHex? targetHex with
+    | some acc, some ta =>
+      match ctx.st.lookupEntry? ta with
+      | none => return (ctx, "ERR entrypoint not loaded", false, false)
+      | some (mod, entry) =>
+        -- Parse up to 5 optional u64 inline arguments passed to the SIP's rsi..r9 registers.
+        let mut regArgs : Array UInt64 := #[]
+        for s in argStrs do
+          match s.toNat? with
+          | some n => regArgs := regArgs.push (UInt64.ofNat n)
+          | none => return (ctx, s!"ERR invalid numeric spawn arg '{s}'", false, false)
+        let stackSz : Nat := 65536
+        let (st1, resp1) := ctx.st.step (.spawnEntry none acc ta [] 10000 0 stackSz)
+        match resp1 with
+        | .sipSpawned childSid =>
+          -- Allocate an initial private slab (`cls = 1`) for the SIP's `r15 = ctx` block.
+          let (st2, resp2) := st1.step (.allocSlab childSid 1)
+          match resp2 with
+          | .slabAllocated ctxSlabId =>
+            tenderSlabProtect (UInt64.ofNat ctxSlabId) protRW 1
+            let regionBase := slabAddrOfId ctx.poolBase ctxSlabId
+            let entryAddr := mod.codeBase + UInt64.ofNat entry.textOffset.toNat
+            let initOff := (ctx.initOffsets.find? (fun p => p.1 == mod.id)).map (·.2) |>.getD 0
+            let initAddr :=
+              if initOff != entry.textOffset && initOff != 0 then
+                mod.codeBase + UInt64.ofNat initOff.toNat
+              else 0
+            let a0 := regArgs[0]?.getD 0
+            let a1 := regArgs[1]?.getD 0
+            let a2 := regArgs[2]?.getD 0
+            let a3 := regArgs[3]?.getD 0
+            let a4 := regArgs[4]?.getD 0
+            let stBase ← tenderPrepareSip (UInt64.ofNat childSid) entryAddr initAddr regionBase
+              (UInt64.ofNat stackSz) a0 a1 a2 a3 a4
+            if stBase == 0 then
+              let (stRoll, _) := st2.step (.killSip childSid .oom)
+              syncFreedSlabs st2 stRoll
+              return ({ ctx with st := stRoll }, "ERR failed to allocate coroutine stack", false, false)
+            let ctx' := { ctx with st := st2, ctxSlabs := (childSid, ctxSlabId) :: ctx.ctxSlabs }
+            return (ctx', s!"OK SPAWNED sip={childSid} account={acc} codeId={mod.id} ctxSlab={ctxSlabId}", true, false)
+          | .rejected reason =>
+            let (stRoll, _) := st1.step (.killSip childSid .oom)
+            return ({ ctx with st := stRoll }, s!"ERR initial ctx slab failed: {reason}", false, false)
+          | _ => return (ctx, "ERR unexpected slab alloc response", false, false)
+        | .rejected reason => return (ctx, s!"ERR spawn rejected: {reason}", false, false)
+        | _ => return (ctx, "ERR unexpected spawn response", false, false)
+    | _, _ => return (ctx, "ERR usage: SPAWN <account> <targetHex64> [u64_args...]", false, false)
+
+  | ["SPAWNPAIR", accStr, sTargetHex, rTargetHex, taHex, capStr] =>
+    match accStr.toNat?, parseDigestHex? sTargetHex, parseDigestHex? rTargetHex,
+          parseDigestHex? taHex, capStr.toNat? with
+    | some acc, some sTa, some rTa, some chanTa, some cap =>
+      match ctx.st.lookupEntry? sTa, ctx.st.lookupEntry? rTa with
+      | some (sMod, sEntry), some (rMod, rEntry) =>
+        let stackSz : Nat := 65536
+        let (st1, resp1) := ctx.st.step (.spawnEntry none acc sTa [] 10000 0 stackSz)
+        match resp1 with
+        | .sipSpawned sSid =>
+          let (st2, resp2) := st1.step (.spawnEntry none acc rTa [] 10000 0 stackSz)
+          match resp2 with
+          | .sipSpawned rSid =>
+            let (st3, resp3) := st2.step (.openChannel sSid rSid chanTa cap)
+            match resp3 with
+            | .chanOpened cid =>
+              let (st4, resp4) := st3.step (.allocSlab sSid 1)
+              let (st5, resp5) := st4.step (.allocSlab rSid 1)
+              match resp4, resp5 with
+              | .slabAllocated sCtx, .slabAllocated rCtx =>
+                tenderSlabProtect (UInt64.ofNat sCtx) protRW 1
+                tenderSlabProtect (UInt64.ofNat rCtx) protRW 1
+                let sBase := slabAddrOfId ctx.poolBase sCtx
+                let rBase := slabAddrOfId ctx.poolBase rCtx
+                let sEntryAddr := sMod.codeBase + UInt64.ofNat sEntry.textOffset.toNat
+                let rEntryAddr := rMod.codeBase + UInt64.ofNat rEntry.textOffset.toNat
+                let sInitOff := (ctx.initOffsets.find? (fun p => p.1 == sMod.id)).map (·.2) |>.getD 0
+                let rInitOff := (ctx.initOffsets.find? (fun p => p.1 == rMod.id)).map (·.2) |>.getD 0
+                let sInit := if sInitOff != sEntry.textOffset && sInitOff != 0 then sMod.codeBase + UInt64.ofNat sInitOff.toNat else 0
+                let rInit := if rInitOff != rEntry.textOffset && rInitOff != 0 then rMod.codeBase + UInt64.ofNat rInitOff.toNat else 0
+                let sb1 ← tenderPrepareSip (UInt64.ofNat sSid) sEntryAddr sInit sBase
+                  (UInt64.ofNat stackSz) (UInt64.ofNat cid) (UInt64.ofNat rSid) 0 0 0
+                let sb2 ← tenderPrepareSip (UInt64.ofNat rSid) rEntryAddr rInit rBase
+                  (UInt64.ofNat stackSz) (UInt64.ofNat cid) (UInt64.ofNat sSid) 0 0 0
+                if sb1 == 0 || sb2 == 0 then
+                  let (stK1, _) := st5.step (.killSip sSid .oom)
+                  let (stK2, _) := stK1.step (.killSip rSid .oom)
+                  syncFreedSlabs st5 stK2
+                  return ({ ctx with st := stK2 }, "ERR failed to allocate pair coroutine stacks", false, false)
+                let ctx' :=
+                  { ctx with
+                    st := st5
+                    ctxSlabs := (sSid, sCtx) :: (rSid, rCtx) :: ctx.ctxSlabs }
+                return (ctx', s!"OK SPAWNPAIR sender={sSid} receiver={rSid} chan={cid} cap={cap}", true, false)
+              | _, _ =>
+                let (stK1, _) := st5.step (.killSip sSid .oom)
+                let (stK2, _) := stK1.step (.killSip rSid .oom)
+                syncFreedSlabs st5 stK2
+                return ({ ctx with st := stK2 }, "ERR pair initial ctx slab allocation failed", false, false)
+            | .rejected r =>
+              let (stK1, _) := st2.step (.killSip sSid .oom)
+              let (stK2, _) := stK1.step (.killSip rSid .oom)
+              return ({ ctx with st := stK2 }, s!"ERR openChannel failed: {r}", false, false)
+            | _ => return (ctx, "ERR unexpected openChannel response", false, false)
+          | .rejected r =>
+            let (stK, _) := st1.step (.killSip sSid .oom)
+            return ({ ctx with st := stK }, s!"ERR receiver spawn failed: {r}", false, false)
+          | _ => return (ctx, "ERR unexpected receiver spawn response", false, false)
+        | .rejected r => return (ctx, s!"ERR sender spawn failed: {r}", false, false)
+        | _ => return (ctx, "ERR unexpected sender spawn response", false, false)
+      | _, _ => return (ctx, "ERR sender or receiver entrypoint not loaded", false, false)
+    | _, _, _, _, _ => return (ctx, "ERR usage: SPAWNPAIR <acc> <senderHex64> <recvHex64> <typeHex64> <cap>", false, false)
+
+  | ["KILL", sidStr] =>
+    match sidStr.toNat? with
+    | some sid =>
+      let (st', resp) := ctx.st.step (.killSip sid .monitorKill)
+      syncFreedSlabs ctx.st st'
+      tenderDestroySip (UInt64.ofNat sid)
+      match resp with
+      | .ok => return ({ ctx with st := st' }, s!"OK KILLED sip={sid}", true, false)
+      | .rejected r => return (ctx, s!"ERR {r}", false, false)
+      | _ => return (ctx, "ERR unexpected kill response", false, false)
+    | none => return (ctx, "ERR usage: KILL <sipId>", false, false)
+
+  | ["KILLACC", accStr] =>
+    match accStr.toNat? with
+    | some acc =>
+      let victims := ctx.st.liveAccountSips acc
+      let (st', _) := ctx.st.step (.killAccount acc .monitorKill)
+      syncFreedSlabs ctx.st st'
+      for v in victims do
+        tenderDestroySip (UInt64.ofNat v)
+      return ({ ctx with st := st' }, s!"OK KILLED_ACCOUNT acc={acc} count={victims.length}", true, false)
+    | none => return (ctx, "ERR usage: KILLACC <accountId>", false, false)
+
+  | ["PS"] =>
+    let mut lines : List String :=
+      [s!"OK PS cores={ctx.numCores} dispatches={ctx.dispatchCount} yields={ctx.yieldCount} runQueue={ctx.st.sched.runQueue.length}"]
+    for r in ctx.st.sched.sips.reverse do
+      lines := lines ++ [s!"  sip={r.id} code={r.codeId} acc={r.account} state={repr r.state} entry={digestToHex r.entryAddr}"]
+    return (ctx, String.intercalate "\n" lines, false, false)
+
+  | ["MEMSTAT"] =>
+    let total := ctx.st.mem.slabs.length
+    let free := ctx.st.mem.freeSlabCount
+    let frozen := (ctx.st.mem.slabs.filter fun s => match s.owner with | .frozenArena _ => true | _ => false).length
+    let transit := (ctx.st.mem.slabs.filter fun s => match s.owner with | .inTransit _ => true | _ => false).length
+    let priv := total - free - frozen - transit
+    let s := s!"OK MEMSTAT totalSlabs={total} free={free} private={priv} frozen={frozen} inTransit={transit} arenas={ctx.st.mem.arenas.length} channels={ctx.st.ipc.channels.length} modules={ctx.st.codeModules.length}"
+    return (ctx, s, false, false)
+
+  | _ => return (ctx, s!"ERR unknown command: {line}", false, false)
+
+/-- Main verified Monitor reactor loop running on the single Lean main thread. -/
+private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
+  let mut ctx := ctx0
+  let mut running := true
+  while running do
+    let req ← tenderNextReq ()
+    if req.kind == reqShutdown then
+      tenderReply req.reqId 0 0 0 0 "" 1
+      running := false
+    else if req.kind == reqCtlLine then
+      let line := String.fromUTF8! req.payload
+      let (ctx', replyStr, wake, stop) ← handleCtl ctx line
+      ctx := ctx'
+      tenderReply req.reqId 0 0 0 0 replyStr (if wake then 1 else 0)
+      if stop then running := false
+    else if req.kind == reqDispatch then
+      let (st', resp) := ctx.st.step (.dispatch req.coreId.toNat)
+      match resp with
+      | .dispatched sid =>
+        ctx := { ctx with st := st', dispatchCount := ctx.dispatchCount + 1 }
+        tenderReply req.reqId 1 (UInt64.ofNat sid) 0 0 "" 0
+      | _ =>
+        tenderReply req.reqId 0 0 0 0 "" 0
+    else if req.kind == reqYield then
+      let (st', resp) := ctx.st.step (.yieldFuel req.coreId.toNat req.sipId.toNat)
+      match resp with
+      | .ok =>
+        ctx := { ctx with st := st', yieldCount := ctx.yieldCount + 1 }
+        tenderReply req.reqId 0 0 0 0 "" 1
+      | _ =>
+        tenderReply req.reqId (-1) 0 0 0 "" 0
+    else if req.kind == reqSlabAlloc then
+      let cls := if req.a0.toNat == 0 then 1 else req.a0.toNat
+      let (st', resp) := ctx.st.step (.allocSlab req.sipId.toNat cls)
+      match resp with
+      | .slabAllocated sid =>
+        tenderSlabProtect (UInt64.ofNat sid) protRW 1
+        ctx := { ctx with st := st' }
+        tenderReply req.reqId 0 (slabAddrOfId ctx.poolBase sid) (UInt64.ofNat sid) 0 "" 0
+      | _ =>
+        tenderReply req.reqId (-12) 0 0 0 "" 0 -- ENOMEM
+    else if req.kind == reqSlabFree then
+      match slabIdOfAddr ctx.poolBase ctx.numSlabs req.a0 with
+      | none => tenderReply req.reqId (-22) 0 0 0 "" 0 -- EINVAL
+      | some sid =>
+        let (st1, _) := ctx.st.step (.setSlabUsed req.sipId.toNat sid 0)
+        let (st2, resp) := st1.step (.freeSlab req.sipId.toNat sid)
+        match resp with
+        | .ok =>
+          syncFreedSlabs ctx.st st2
+          ctx := { ctx with st := st2 }
+          tenderReply req.reqId 0 0 0 0 "" 0
+        | _ => tenderReply req.reqId (-1) 0 0 0 "" 0
+    else if req.kind == reqFreezeArena then
+      match slabIdOfAddr ctx.poolBase ctx.numSlabs req.a0 with
+      | none => tenderReply req.reqId (-22) 0 0 0 "" 0
+      | some sid =>
+        let ta := bytesToDigest req.payload
+        let (st', resp) := ctx.st.step (.freezeSlab req.sipId.toNat sid ta)
+        match resp with
+        | .arenaFrozen aid =>
+          -- Hardware W^X read-only enforcement across all CPU cores!
+          tenderSlabProtect (UInt64.ofNat sid) protRead 0
+          ctx := { ctx with st := st' }
+          tenderReply req.reqId 0 (UInt64.ofNat aid) 0 0 "" 0
+        | _ => tenderReply req.reqId (-1) 0 0 0 "" 0
+    else if req.kind == reqDropArena then
+      let (st', resp) := ctx.st.step (.dropArena req.sipId.toNat req.a0.toNat)
+      match resp with
+      | .ok =>
+        syncFreedSlabs ctx.st st'
+        ctx := { ctx with st := st' }
+        tenderReply req.reqId 0 0 0 0 "" 0
+      | _ => tenderReply req.reqId (-1) 0 0 0 "" 0
+    else if req.kind == reqIpcSend then
+      -- a0 = chanId, a1 = kind (0=inlineWord, 1=frozen, 2=owned), a2 = arg0, a3 = offset, payload = 32B typeAddr
+      let cid := req.a0.toNat
+      let kind := req.a1.toNat
+      let ta := bytesToDigest req.payload
+      if kind == 0 then
+        let (st', resp) := ctx.st.step (.sendWord req.sipId.toNat cid req.a2 ta)
+        match resp with
+        | .ok =>
+          ctx := { ctx with st := st' }
+          tenderReply req.reqId 0 0 0 0 "" 1
+        | _ => tenderReply req.reqId (-1) 0 0 0 "" 0
+      else if kind == 1 then
+        let (st', resp) := ctx.st.step (.sendFrozen req.sipId.toNat cid req.a2.toNat req.a3.toNat ta)
+        match resp with
+        | .ok =>
+          ctx := { ctx with st := st' }
+          tenderReply req.reqId 0 0 0 0 "" 1
+        | _ => tenderReply req.reqId (-1) 0 0 0 "" 0
+      else if kind == 2 then
+        match slabIdOfAddr ctx.poolBase ctx.numSlabs req.a2 with
+        | none => tenderReply req.reqId (-22) 0 0 0 "" 0
+        | some sid =>
+          let (st', resp) := ctx.st.step (.sendOwned req.sipId.toNat cid sid req.a3.toNat ta)
+          match resp with
+          | .ok =>
+            -- Revoke hardware access while slab is `.inTransit`!
+            tenderSlabProtect (UInt64.ofNat sid) protNone 0
+            ctx := { ctx with st := st' }
+            tenderReply req.reqId 0 0 0 0 "" 1
+          | _ => tenderReply req.reqId (-1) 0 0 0 "" 0
+      else
+        tenderReply req.reqId (-22) 0 0 0 "" 0
+    else if req.kind == reqIpcRecv then
+      -- a0 = chanId, a1 = recvCls
+      let cid := req.a0.toNat
+      let recvCls := if req.a1.toNat == 0 then 1 else req.a1.toNat
+      let (st', resp) := ctx.st.step (.recvMsg req.sipId.toNat cid recvCls)
+      match resp with
+      | .msgReceived payload =>
+        ctx := { ctx with st := st' }
+        match payload with
+        | .inlineWord val _ =>
+          tenderReply req.reqId 0 0 val 0 "" 0
+        | .frozen aid off _ =>
+          let ptr := arenaBaseAddr st' ctx.poolBase aid + UInt64.ofNat off
+          tenderReply req.reqId 0 1 ptr (UInt64.ofNat aid) "" 0
+        | .owned sid off _ =>
+          -- Restore hardware RW access for the exclusive new owner!
+          tenderSlabProtect (UInt64.ofNat sid) protRW 0
+          let ptr := slabAddrOfId ctx.poolBase sid + UInt64.ofNat off
+          tenderReply req.reqId 0 2 ptr (UInt64.ofNat sid) "" 0
+      | .blocked _ =>
+        ctx := { ctx with st := st' }
+        tenderReply req.reqId 1 0 0 0 "" 0 -- status=1 => parked in blockedRecv!
+      | .chanClosedEmpty =>
+        tenderReply req.reqId (-104) 0 0 0 "" 0 -- ECONNRESET
+      | _ =>
+        tenderReply req.reqId (-1) 0 0 0 "" 0
+    else if req.kind == reqExitSip then
+      let (st', _) := ctx.st.step (.exitSip req.sipId.toNat (UInt8.ofNat req.a0.toNat))
+      syncFreedSlabs ctx.st st'
+      tenderDestroySip req.sipId
+      ctx := { ctx with st := st' }
+      tenderReply req.reqId 0 0 0 0 "" 1
+    else
+      tenderReply req.reqId (-38) 0 0 0 "" 0
+
+end IxOSDaemon
+
+def main (args : List String) : IO UInt32 := do
+  let nproc ← IxOSDaemon.tenderNproc ()
+  let mut numCores : Nat := max 1 nproc.toNat
+  let mut numSlabs : Nat := 256
+  let mut sipQuota : Nat := 16
+  let mut socketPath : String := "/tmp/ixosd.sock"
+  let mut devUnsigned : Bool := false
+
+  let mut rem := args
+  while !rem.isEmpty do
+    match rem with
+    | "--cores" :: n :: tl =>
+      match n.toNat? with
+      | some k => numCores := max 1 k; rem := tl
+      | none => IO.eprintln s!"invalid --cores '{n}'"; return 2
+    | "--slabs" :: n :: tl =>
+      match n.toNat? with
+      | some k => numSlabs := max 4 k; rem := tl
+      | none => IO.eprintln s!"invalid --slabs '{n}'"; return 2
+    | "--sip-quota" :: n :: tl =>
+      match n.toNat? with
+      | some k => sipQuota := max 2 k; rem := tl
+      | none => IO.eprintln s!"invalid --sip-quota '{n}'"; return 2
+    | "--socket" :: p :: tl =>
+      socketPath := p; rem := tl
+    | "--dev-allow-unsigned" :: tl =>
+      devUnsigned := true; rem := tl
+    | flag :: _ =>
+      IO.eprintln s!"unknown flag '{flag}'"; return 2
+    | [] => break
+
+  if devUnsigned then
+    IO.eprintln "[ixosd] WARNING: --dev-allow-unsigned enabled (Stage 1 dev mode; NOT a production verification build)"
+
+  let (windowBase, poolBase) ← IxOSDaemon.tenderStart (UInt64.ofNat numCores) (UInt64.ofNat numSlabs) socketPath
+  if windowBase == 0 || poolBase == 0 then
+    IO.eprintln "[ixosd] FATAL: failed to initialize platform tender"
+    return 1
+
+  let mem := IxOS.MemPool.mkUniform poolBase 65536 numSlabs sipQuota
+  let initSt := IxOS.MonitorState.init numCores mem
+  let pol : IxOS.Format.AdmissionPolicy :=
+    { allowDevUnsigned := devUnsigned
+      pinnedVkHash := IxOS.Digest.ofNats 0x51 0x52 0x53 0x54
+      hostIsa := .x86_64_avx2 }
+  let ctx : IxOSDaemon.DaemonCtx :=
+    { st := initSt
+      cache := IxOS.Format.AdmissionCache.empty
+      policy := pol
+      windowBase := windowBase
+      poolBase := poolBase
+      numSlabs := numSlabs
+      numCores := numCores }
+
+  IO.println s!"[ixosd] ready: cores={numCores} slabs={numSlabs} (64 KiB each) socket={socketPath}"
+  IxOSDaemon.reactorLoop ctx
+  IxOSDaemon.tenderStop ()
+  IO.println "[ixosd] shutdown complete"
+  return 0

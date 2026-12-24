@@ -1,0 +1,209 @@
+import IxOS.Format
+import IxOS.ElfPack
+import IxOS.StandaloneElf
+
+/-!
+# `ixos-compile`: `.ixsip` Compiler / Packager & Optional Standalone ELF64 CLI
+
+Usage:
+  ixos-compile pack <input.o> -o <out.ixsip>
+      [--entry <sym>[=<hex64>][:pure|:monadic]]...
+      [--init <sym>] [--min-stack <bytes>]
+      [--isa base|sse42|avx2|scalar] [--policy immortal|zero-rc|plain-rc]
+      [--standalone-elf <out.elf>]
+  ixos-compile elf <in.ixsip> -o <out.elf> [--entry-idx <N>]
+  ixos-compile inspect <in.ixsip>
+-/
+
+set_option autoImplicit false
+
+namespace IxOSCompile
+
+open IxOS
+open IxOS.Format
+open IxOS.ElfPack
+
+private def hexDigit? (c : Char) : Option Nat :=
+  if '0' ≤ c && c ≤ '9' then some (c.toNat - '0'.toNat)
+  else if 'a' ≤ c && c ≤ 'f' then some (10 + c.toNat - 'a'.toNat)
+  else if 'A' ≤ c && c ≤ 'F' then some (10 + c.toNat - 'A'.toNat)
+  else none
+
+private def parseHexU64? (s : String) : Option UInt64 := Id.run do
+  if s.length != 16 then return none
+  let mut acc : UInt64 := 0
+  for c in s.toList do
+    match hexDigit? c with
+    | none => return none
+    | some d => acc := (acc <<< 4) ||| UInt64.ofNat d
+  return some acc
+
+/-- Parse a 64-character hex string (optional `0x` prefix) into a 256-bit `Digest`. -/
+def parseDigestHex? (raw : String) : Option Digest := do
+  let s := if raw.startsWith "0x" || raw.startsWith "0X" then (raw.drop 2).toString else raw
+  if s.length != 64 then none
+  let w0 ← parseHexU64? (s.take 16).toString
+  let w1 ← parseHexU64? ((s.drop 16).take 16).toString
+  let w2 ← parseHexU64? ((s.drop 32).take 16).toString
+  let w3 ← parseHexU64? ((s.drop 48).take 16).toString
+  return { w0, w1, w2, w3 }
+
+private def u64ToHex16 (v : UInt64) : String := Id.run do
+  let hex := "0123456789abcdef".toList.toArray
+  let mut out : List Char := []
+  let mut x := v
+  for _ in List.range 16 do
+    let nib := (x &&& 0xF).toNat
+    out := hex[nib]! :: out
+    x := x >>> 4
+  return String.ofList out
+
+def digestToHex (d : Digest) : String :=
+  u64ToHex16 d.w0 ++ u64ToHex16 d.w1 ++ u64ToHex16 d.w2 ++ u64ToHex16 d.w3
+
+/-- Parse `--entry <sym>[=<hex64>][:pure|:monadic|:step]`. -/
+private def parseEntryArg (spec : String) : Except String ExportRequest := do
+  let (lhs, kind) :=
+    if spec.endsWith ":pure" then ((spec.dropEnd 5).toString, EntryKind.pure)
+    else if spec.endsWith ":monadic" then ((spec.dropEnd 8).toString, EntryKind.monadic)
+    else if spec.endsWith ":step" then ((spec.dropEnd 5).toString, EntryKind.monadicStep)
+    else (spec, EntryKind.monadic)
+  match lhs.splitOn "=" with
+  | [sym] =>
+    return { symbol := sym, targetAddr := devDigestOfName sym, kind := kind }
+  | [sym, hex] =>
+    match parseDigestHex? hex with
+    | some d => return { symbol := sym, targetAddr := d, kind := kind }
+    | none => throw s!"invalid 64-hex targetAddr '{hex}' in --entry {spec}"
+  | _ => throw s!"invalid --entry syntax '{spec}'"
+
+private def chmodExec (path : System.FilePath) : IO Unit := do
+  let _ ← IO.Process.output { cmd := "chmod", args := #["0755", path.toString] }
+
+private def cmdPack (args : List String) : IO UInt32 := do
+  match args with
+  | [] =>
+    IO.eprintln "usage: ixos-compile pack <in.o> -o <out.ixsip> [--entry sym[=hex64][:pure|:monadic]] [--standalone-elf <out.elf>]"
+    return 2
+  | inPath :: rest =>
+    let mut outPath? : Option String := none
+    let mut elfPath? : Option String := none
+    let mut opts : PackOptions := {}
+    let mut rem := rest
+    while !rem.isEmpty do
+      match rem with
+      | "-o" :: p :: tl | "--out" :: p :: tl =>
+        outPath? := some p; rem := tl
+      | "--standalone-elf" :: p :: tl =>
+        elfPath? := some p; rem := tl
+      | "--entry" :: spec :: tl =>
+        match parseEntryArg spec with
+        | .ok req => opts := { opts with exports := opts.exports ++ [req] }; rem := tl
+        | .error e => IO.eprintln s!"error: {e}"; return 2
+      | "--init" :: sym :: tl =>
+        opts := { opts with initSymbol? := some sym }; rem := tl
+      | "--min-stack" :: nStr :: tl =>
+        match nStr.toNat? with
+        | some n => opts := { opts with minStackBytes := UInt32.ofNat n }; rem := tl
+        | none => IO.eprintln s!"error: invalid --min-stack '{nStr}'"; return 2
+      | "--isa" :: isaStr :: tl =>
+        let isa? : Option IsaTier := match isaStr with
+          | "base" => some .x86_64_base
+          | "sse42" => some .x86_64_sse42
+          | "avx2" => some .x86_64_avx2
+          | "scalar" => some .x86_64_scalarOnly
+          | _ => none
+        match isa? with
+        | some isa => opts := { opts with isa := isa }; rem := tl
+        | none => IO.eprintln s!"error: invalid --isa '{isaStr}'"; return 2
+      | "--policy" :: polStr :: tl =>
+        let pol? : Option CompilePolicyTag := match polStr with
+          | "immortal" => some .immortal
+          | "zero-rc" => some .zeroRc
+          | "plain-rc" => some .plainRc
+          | _ => none
+        match pol? with
+        | some p => opts := { opts with policy := p }; rem := tl
+        | none => IO.eprintln s!"error: invalid --policy '{polStr}'"; return 2
+      | flag :: _ =>
+        IO.eprintln s!"error: unknown flag '{flag}'"; return 2
+      | [] => break
+
+    let some outPath := outPath?
+      | do IO.eprintln "error: missing required -o <out.ixsip>"; return 2
+    let objBytes ← IO.FS.readBinFile inPath
+    match packElfObject objBytes opts with
+    | .error e =>
+      IO.eprintln s!"pack failed: {e}"
+      return 1
+    | .ok (img, names) =>
+      let encoded := ByteArray.mk (encodeImage img).toArray
+      IO.FS.writeBinFile outPath encoded
+      IO.println s!"Wrote {outPath} ({encoded.size} bytes, .text={img.text.length}B, .rodata={img.rodata.length}B, relocs={img.relocs.length}, entries={img.entries.length})"
+      for (sym, ta) in names do
+        IO.println s!"  entry {sym} -> {digestToHex ta}"
+      match elfPath? with
+      | none => return 0
+      | some elfPath =>
+        match StandaloneElf.emitStandaloneElf img 0 with
+        | .error e =>
+          IO.eprintln s!"standalone ELF emit failed: {e}"
+          return 1
+        | .ok elfBytes =>
+          IO.FS.writeBinFile elfPath elfBytes
+          chmodExec elfPath
+          IO.println s!"Wrote standalone static ELF64 {elfPath} ({elfBytes.size} bytes)"
+          return 0
+
+private def cmdElf (args : List String) : IO UInt32 := do
+  match args with
+  | inPath :: "-o" :: outPath :: rest =>
+    let entryIdx := match rest with
+      | ["--entry-idx", nStr] => nStr.toNat?.getD 0
+      | _ => 0
+    let raw ← IO.FS.readBinFile inPath
+    match decodeImage raw.data.toList with
+    | none => IO.eprintln s!"error: failed to decode .ixsip '{inPath}'"; return 1
+    | some img =>
+      match StandaloneElf.emitStandaloneElf img entryIdx with
+      | .error e => IO.eprintln s!"error: {e}"; return 1
+      | .ok elfBytes =>
+        IO.FS.writeBinFile outPath elfBytes
+        chmodExec outPath
+        IO.println s!"Wrote standalone static ELF64 {outPath} ({elfBytes.size} bytes)"
+        return 0
+  | _ =>
+    IO.eprintln "usage: ixos-compile elf <in.ixsip> -o <out.elf> [--entry-idx N]"
+    return 2
+
+private def cmdInspect (args : List String) : IO UInt32 := do
+  match args with
+  | [inPath] =>
+    let raw ← IO.FS.readBinFile inPath
+    match decodeImage raw.data.toList with
+    | none => IO.eprintln s!"invalid .ixsip wire format: {inPath}"; return 1
+    | some img =>
+      IO.println s!"file: {inPath} ({raw.size} bytes)"
+      IO.println s!"  valid={validateImage img} version={img.version} isa={repr img.isa} policy={repr img.policy}"
+      IO.println s!"  initOffset={img.initOffset} minStack={img.minStackBytes} .text={img.text.length}B .rodata={img.rodata.length}B"
+      IO.println s!"  relocs={img.relocs.length} boundaryTypes={img.boundaryTypes.length} proofTag={img.proof.tag}"
+      for e in img.entries do
+        IO.println s!"  entry target={digestToHex e.targetAddr} off={e.textOffset} kind={repr e.kind} params={e.params.length}"
+      return 0
+  | _ =>
+    IO.eprintln "usage: ixos-compile inspect <in.ixsip>"
+    return 2
+
+end IxOSCompile
+
+def main (args : List String) : IO UInt32 :=
+  match args with
+  | "pack" :: rest    => IxOSCompile.cmdPack rest
+  | "elf" :: rest     => IxOSCompile.cmdElf rest
+  | "inspect" :: rest => IxOSCompile.cmdInspect rest
+  | _ => do
+    IO.eprintln "ixos-compile: .ixsip compiler & standalone static ELF64 emitter"
+    IO.eprintln "  ixos-compile pack <in.o> -o <out.ixsip> [--entry sym[=hex64][:pure|:monadic]] [--standalone-elf <out.elf>]"
+    IO.eprintln "  ixos-compile elf <in.ixsip> -o <out.elf> [--entry-idx N]"
+    IO.eprintln "  ixos-compile inspect <in.ixsip>"
+    return 2

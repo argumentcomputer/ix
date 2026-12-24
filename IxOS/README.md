@@ -53,8 +53,9 @@ state machine itself stays within the fragment compilable by `IxCC`.
      `0xFFFFFFFFC0000000+` in Ring 0, matching `IxCC.Ring0.UpperHalf`, or a 2 GiB
      `mmap` reservation on Linux), deduplicated by 256-bit `elfHash`.
    - At load time (while `.text` is RW, before `mprotect` to `RX`), the tender patches
-     direct `call rel32` displacements to the five fixed runtime service stubs
-     (`ixos_yield`, `ixos_slab_alloc`, `ixos_slab_free`, `ixos_ipc`, `ixos_io`).
+     direct `call rel32` displacements to the nine fixed runtime service stubs
+     (`ixos_yield`, `ixos_slab_alloc`, `ixos_slab_free`, `ixos_ipc_send`,
+     `ixos_ipc_recv`, `ixos_freeze_arena`, `ixos_drop_arena`, `ixos_io`, `ixos_exit`).
    - The **only** indirect control transfer is the tender's entry/resume trampoline.
 
 2. **Shared Slab & Arena Memory Manager (No Tracing GC, Zero Cross-Process Stranding)**
@@ -215,26 +216,28 @@ never an unverified shadow copy of the OS logic:
 
 - **Part A — Verified Monitor Core (Pure Lean, `IxOS/`):** `MonitorState.step`, `MemPool`,
   `ChannelTable`, `SchedState`, and `Format` (`decodeImage` / `patchImageText` / `admitImage`).
-  - *Stage 1:* compiled directly by Lean (`@[export]` C ABI) — `ixosd` runs the exact proved
-    Lean monitor from day one.
+  - *Stage 1 (implemented in `IxOSDaemon/`):* compiled directly by Lean and executed on a
+    single-owner Monitor reactor thread (`IxOSDaemon.Main`) — `ixosd` runs the exact proved
+    Lean monitor from day one with zero unverified shadow state machine.
   - *Stage 2:* compiled directly by `IxCC` (zero Lean runtime, zero libc).
-- **Part B — Tiny Swappable Platform Tender (~600 LOC C/Rust + ~80 LOC x86-64 asm):**
+- **Part B — Minimal Swappable Platform Tender (`IxOS/tender/` — C11 + ~165 LOC x86-64 GAS):**
   Implements only the five low-level mechanisms pure Lean cannot emit:
   1. **2 GiB W^X Code Window (`mmap` / `mprotect`)**: fixed `RX` trampoline table for the 9
      `StubId`s at `[windowBase .. windowBase + 4 KiB)`, followed by page-aligned `RX` `.text`
      + `R` `.rodata` slices for each admitted `CodeModule`.
-  2. **Stub Trampolines & Coroutine `switch_stack` (~80 LOC x86-64 asm)**: saves callee-saved
-     registers on the SIP stack, reads worker-private TLS `currentSipId` (never from
-     SIP-writable `ctx`!), switches to the monitor stack, and invokes Part A.
-  3. **SIP Context Block (`r15 = ctx`, exact `IxCC.Rt.Layout` compatibility)**: `ctx - 64`
-     `entrySp`, `ctx - 56` `stackLimit`, `ctx - 48` `stackBudget`, `ctx - 40` `bump`,
-     `ctx - 32` `limit`, `ctx - 24` `regionBase`, `ctx - 16` `fuelRemaining`, and
-     `ctx + 8c` (`c = 1..71`) per-class free-list heads.
+  2. **Stub Trampolines & Coroutine Context Switch (`IxOS/tender/trampoline.S`)**: saves all
+     14 SIP GPRs (`SipFrame`) on the SIP stack, reads worker-private initial-exec TLS
+     `ixos_tls_worker` (never from SIP-writable `ctx`!), switches to the worker's monitor
+     stack, and submits the stub RPC to Part A.
+  3. **SIP Context Block (`r15 = ctx`, exact `IxCC.Rt.Layout` compatibility)**: `ctx - 48`
+     `stackBudget`, `ctx - 40` `bump`, `ctx - 32` `limit`, `ctx - 24` `regionBase`,
+     `ctx - 16` `fuelRemaining`.
   4. **Shared Slab Pool (`mmap` + `mprotect`)**: real 64 KiB slabs flipped `PROT_READ` on
-     `freezeSlab` and scrubbed when reassigned across `PrincipalId`s.
-  5. **M:N Workers & I/O Bridge**: $K$ OS threads (`pthread`/`clone` + `futex`) + `epoll`
-     bridging host `stdin`/`stdout` and Unix domain control socket (`ixosctl`) into `Chan`s.
-  - *Stage 3 (bare metal):* swap **only** Part B for a ~600-LOC KVM / x86-64 Ring-0 tender
+     `freezeSlab`, `PROT_NONE` while `.inTransit`, and scrubbed to zero before reuse.
+  5. **One-Thread-Per-Core M:N Workers & Control Plane (`IxOS/tender/tender.c`)**: $K$ OS
+     pthreads pinned via `sched_setaffinity` (defaulting to `sysconf(_SC_NPROCESSORS_ONLN)`),
+     plus a Unix domain socket control server driven by `ixosctl`.
+  - *Stage 3 (bare metal):* swap **only** Part B for a KVM / x86-64 Ring-0 tender
     (4-level page tables, APIC SMP, VirtIO rings) over `IxCC.Ring0.UpperHalf`.
 
 ---
@@ -243,8 +246,8 @@ never an unverified shadow copy of the OS logic:
 
 | Stage | Deliverable | Status |
 | --- | --- | --- |
-| **Stage 0** | Pure-Lean `IxOS` monitor state machine (`Types`, `Memory`, `Ipc`, `Scheduler`, `Monitor`), `.ixsip` wire codec / `rel32` patcher / admission cache (`Format`), and machine-checked proofs (`Proof`, `FormatProof`) | **Implemented here** (`IxOS/`) |
-| **Stage 1** | Living multi-SIP Linux daemon (`ixosd` + `ixosctl`): 2 GiB W^X `.ixsip` loader, `mmap`-backed shared slab pool, `clone`/`futex` M:N worker cores, running 2+ real `ixcc`-compiled SIPs exchanging zero-copy typed pointers | Designed above; next to build |
+| **Stage 0** | Pure-Lean `IxOS` monitor state machine (`Types`, `Memory`, `Ipc`, `Scheduler`, `Monitor`), `.ixsip` wire codec / `rel32` patcher / admission cache (`Format`), `RtM` monad, and machine-checked proofs (`Proof`, `FormatProof`, `RtMBridge`) | **Implemented** (`IxOS/IxOS/`) |
+| **Stage 1** | `.ixsip` compiler & optional standalone static Linux ELF64 emitter (`ixos-compile`), plus living multi-core runtime daemon (`ixosd`, 1 worker pthread per CPU core, cooperative M:N scheduling, 2 GiB W^X code window, hardware `mprotect` slabs, zero-copy typed IPC) + control CLI (`ixosctl`) backed directly by the verified Lean `MonitorState.step` | **Implemented** (`IxOS/IxOS/{ElfPack,StandaloneElf}.lean`, `IxOS/IxOSCompile/`, `IxOS/IxOSDaemon/`, `IxOS/IxOSCtl/`, `IxOS/tender/`, `IxOS/demos/`) |
 | **Stage 2** | Compiler-inserted fuel/yield safepoints and direct `.ixsip` emission in `IxCC` (zero Linux `syscall` shell), canonical cross-SIP type ABI validator in `CompileClaim`, and native `Ring0Sip` admission | Planned |
 | **Stage 3** | Pinned EP1 STARK verifier admission SIP + authenticated persistent admission cache, then swap the Linux-syscall tender for a KVM/VirtIO/bare-metal x86-64 Ring-0 tender over `IxCC.Ring0.UpperHalf` — zero Linux | Planned |
 
@@ -252,7 +255,7 @@ never an unverified shadow copy of the OS logic:
 
 ## 4. Modules & Proved Guarantees
 
-| Module | Contents |
+| Module / Binary | Contents |
 | --- | --- |
 | `IxOS.Types` | 256-bit `Digest` (`4 × UInt64`), IDs, `PrincipalId` / `Account`, explicit capabilities (`LookupCap`, `LoadCap`, `SpawnCap`, `KillCap`, `IoCap`), multi-entrypoint `EntryKind` / `ParamSpec` / `EntrySpec` / `SpawnArg`, 71-class size table, `CodeModule`, `Payload` |
 | `IxOS.Format` | Multi-entrypoint `.ixsip` binary codec (`encodeImage`/`decodeImage`), structural validator (`validateImage` with pure-module stub restriction), load-time `call rel32` patcher (`patchImageText`), tagged `AdmissionProof`, and `AdmissionCache` (`admitImage`) |
@@ -264,11 +267,50 @@ never an unverified shadow copy of the OS logic:
 | `IxOS.Proof` | Machine-checked monitor theorems (standard Lean axioms only): `step_preserves_wellFormed`, `steps_preserves_wellFormed`, `step_conserves_slabs`, `sendOwned_transfers_exclusive_write`, `sendFrozen_preserves_readonly`, `ipc_type_soundness`, `cross_sip_slab_reuse`, `killSip_reclaims_all`, `unadmitted_code_refused`, `spawnEntry_unloaded_rejected`, `init_mkUniform_wellFormed` |
 | `IxOS.FormatProof` | Machine-checked `.ixsip` loader theorems (standard Lean axioms only): `decodeImage_encodeImage`, `validateImage_pure_no_effect_stubs`, `patchImageText_preserves_length`, `patchImageText_only_writes_disp_slots`, `admitImage_prod_rejects_devUnsigned`, `admitImage_rejects_wrong_vkHash`, `admitImage_cache_hit_skips_verifier`, `admitImage_stark_caches_for_reuse` |
 | `IxOS.RtMBridge` | Direct `RtM` → `MonitorState.step` execution bridge (`stepRtM`) + `stepRtM_preserves_wellFormed_and_slabs` |
+| `IxOS.ElfPack` | Pure-Lean ELF64 `ET_REL` `.o` → `.ixsip` packager (`packElfObject`): canonicalizes `ixos_*` calls to `E8 00 00 00 00` + sorted `StubReloc`s, resolves internal `.text`/`.rodata` PC32 relocs with page-aligned `.rodata`, rejects forbidden symbols, validates via `validateImage` |
+| `IxOS.StandaloneElf` | Pure-Lean zero-libc static Linux x86-64 ELF64 writer (`emitStandaloneElf`) reusing verified `patchImageText` so any `.ixsip` can also run directly on Linux |
+| `ixos-compile` (`IxOSCompile.Main`) | Pure-Lean CLI: `pack <in.o> -o <out.ixsip> [--entry ...] [--standalone-elf <out.elf>]`, `elf <in.ixsip> -o <out.elf>`, `inspect <in.ixsip>` |
+| `ixosd` (`IxOSDaemon.Main` + `IxOS/tender/`) | Multi-core living runtime daemon (`--cores N`, defaulting to host CPU count; `--slabs N`, `--socket PATH`, `--dev-allow-unsigned`), executing verified `MonitorState.step` on Lean's Monitor thread while $K$ CPU-pinned worker pthreads run native `.ixsip` code |
+| `ixosctl` (`IxOSCtl.Main`) | Control-plane CLI over `ixosd`'s Unix socket: `ping`, `account`, `load`, `lookup`, `spawn`, `spawn-pair`, `open-chan`, `ps`, `memstat`, `kill`, `kill-account`, `shutdown` |
 | `IxOSTests.Main` | `#guard_msgs in #print axioms` fences, concrete upper-half non-vacuity witness (`demoInit_wellFormed`), multi-SIP `RtM` Shell+Worker scenario, and `.ixsip` positive/adversarial test suite |
 
-## Build & Test
+## 5. Build, Test & Run Live Demos
 
 ```sh
-nix develop --command lake -d IxOS build --wfail IxOS IxOSTests ixos-tests
+# Build all pure-Lean libraries, proofs, compiler, daemon, and CLI (zero warnings)
+nix develop --command lake -d IxOS build --wfail IxOS IxOSTests ixos-tests ixos-compile ixosd ixosctl
+
+# Run the pure-Lean formal & executable monitor test suite
 nix develop --command lake -d IxOS exe ixos-tests
+
+# Run the end-to-end live Stage 1 demo suite:
+#   - compiles hello_sip.c -> hello.ixsip + standalone zero-libc static Linux hello.elf and runs it
+#   - verifies fail-closed packager rejection of libc calls & production rejection of unsigned .ixsip
+#   - runs a 4-core ixosd daemon executing zero-copy FROZEN (PF_R) + OWNED (!) IPC,
+#     6 concurrent cooperative spinners across 4 cores, and isolated forcible kill with 0 leaked slabs
+nix develop --command bash IxOS/demos/run_demos.sh
+```
+
+### Manual Usage
+
+```sh
+# 1. Compile a freestanding x86-64 `.o` into `.ixsip` (+ optional standalone static Linux ELF64)
+cc -c -O2 -ffreestanding -fno-builtin -fno-stack-protector -mno-red-zone \
+   -fno-asynchronous-unwind-tables -fno-optimize-sibling-calls -fPIE \
+   -I IxOS/tender IxOS/demos/hello_sip.c -o /tmp/hello.o
+IxOS/.lake/build/bin/ixos-compile pack /tmp/hello.o -o /tmp/hello.ixsip \
+   --entry hello_main=1111111111111111111111111111111111111111111111111111111111111111:monadic \
+   --standalone-elf /tmp/hello.elf
+/tmp/hello.elf
+
+# 2. Start the living multi-core runtime daemon (defaults to 1 worker thread per online CPU core)
+IxOS/.lake/build/bin/ixosd --cores 4 --slabs 64 --socket /tmp/ixosd.sock --dev-allow-unsigned &
+
+# 3. Load and run `.ixsip` programs via `ixosctl`
+IxOS/.lake/build/bin/ixosctl --socket /tmp/ixosd.sock account 1000 32 100
+IxOS/.lake/build/bin/ixosctl --socket /tmp/ixosd.sock load /tmp/hello.ixsip
+IxOS/.lake/build/bin/ixosctl --socket /tmp/ixosd.sock spawn 0 1111111111111111111111111111111111111111111111111111111111111111
+IxOS/.lake/build/bin/ixosctl --socket /tmp/ixosd.sock ps
+IxOS/.lake/build/bin/ixosctl --socket /tmp/ixosd.sock memstat
+IxOS/.lake/build/bin/ixosctl --socket /tmp/ixosd.sock shutdown
 ```
