@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 380" width="860" height="380" font-family="'Paper Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace" role="img" aria-labelledby="prov-title prov-desc">
+  <title id="prov-title">IxVM zkSTARK Proving Performance</title>
+  <desc id="prov-desc">End-to-end Lean 4 proving wall times on 1x RTX PRO 6000 GPU (96 GiB) alongside Xeon CPU IxCK out-of-circuit kernel checking for Mathlib (684,691 safe constants: IxCK out-of-circuit kernel at 32 threads 4m 40s direct .ixe and 2m 55s ixck-native over 1.17 / 2.24 GiB .ixe anon / full; IxVM-A Aiur zkDSL in green 45m 46s transparent and 47m 56s zero-knowledge, 402.4 / 464.5 KiB; IxVM-C compiled IxCK default in blue 60m 15s transparent and 62m 21s zero-knowledge, 401.8 / 463.3 KiB, with +ZK adding ~4% on Mathlib) and Lean Init + Std (99,465 safe constants: IxCK out-of-circuit kernel at 16 threads 46s direct .ixe and 12.6s ixck-native over 124 / 249 MiB .ixe anon / full; IxVM-A Aiur zkDSL 13m 37s and 15m 45s ZK, 407.7 / 465.2 KiB; IxVM-C compiled IxCK 19m 36s and 21m 47s ZK, 406.8 / 469.5 KiB).</desc>
+  <rect x="1" y="1" width="858" height="378" rx="8" fill="#103c48" stroke="#2d5b69" stroke-width="1.5"/>
+  <text x="24" y="30" font-size="13" font-weight="700" fill="#eef5f5" letter-spacing="0.01em">IxVM zkSTARK Proving Performance</text>
+  <text x="24" y="48" font-size="10" fill="#adbcbc">1× RTX PRO 6000 GPU (96 GiB) · 4-hop CertiFRI zkSTARKs · Xeon CPU (32t Mathlib, 16t Init+Std)</text>
+  <rect x="504" y="20.5" width="11" height="11" rx="2" fill="#1f4d5a" stroke="#7d979c" stroke-width="1.1" stroke-dasharray="2.5 2"/>
+  <text x="521" y="29.5" font-size="9.0" fill="#adbcbc">CPU check</text>
+  <rect x="590" y="20.5" width="11" height="11" rx="2" fill="#75b938"/>
+  <text x="607" y="29.5" font-size="9.0" fill="#d4e1e2">Transparent</text>
+  <rect x="688" y="20.5" width="11" height="11" rx="2" fill="#3d6d33"/>
+  <text x="705" y="29.5" font-size="9.0" fill="#adbcbc">+ZK (~4% Mathlib)</text>
+  <rect x="20" y="60" width="820" height="302" rx="6" fill="#0d333e" stroke="#2d5b69" stroke-width="1"/>
+  <line x1="204" y1="68" x2="204" y2="334" stroke="#1e4957" stroke-width="1"/>
+  <text x="204" y="351" text-anchor="middle" font-size="9.5" fill="#adbcbc">0m</text>
+  <line x1="300" y1="68" x2="300" y2="334" stroke="#1e4957" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="300" y="351" text-anchor="middle" font-size="9.5" fill="#adbcbc">15m</text>
+  <line x1="396" y1="68" x2="396" y2="334" stroke="#1e4957" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="396" y="351" text-anchor="middle" font-size="9.5" fill="#adbcbc">30m</text>
+  <line x1="492" y1="68" x2="492" y2="334" stroke="#1e4957" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="492" y="351" text-anchor="middle" font-size="9.5" fill="#adbcbc">45m</text>
+  <line x1="588" y1="68" x2="588" y2="334" stroke="#1e4957" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="588" y="351" text-anchor="middle" font-size="9.5" fill="#adbcbc">60m</text>
+  <text x="640" y="351" font-size="9.5" fill="#adbcbc">wall time →</text>
+  <text x="34" y="82" font-size="10.4" font-weight="700" fill="#eef5f5">MATHLIB  (684,691 safe constants)</text>
+  <text x="192" y="107" text-anchor="end" font-size="10.4" font-weight="600" fill="#adbcbc">IxCK</text>
+  <text x="192" y="119" text-anchor="end" font-size="8.7" fill="#adbcbc">out-of-circuit kernel</text>
+  <rect x="204" y="99" width="29.8" height="20" rx="3" fill="#1f4d5a" stroke="#7d979c" stroke-width="1.2" stroke-dasharray="3.5 2.5"/>
+  <text x="243.8" y="108" font-size="10.0" font-weight="700" fill="#eef5f5">4m 40s (32t)</text>
+  <text x="243.8" y="119.5" font-size="8.9" fill="#adbcbc">1.17 / 2.24 GiB .ixe (anon / full) · 2m 55s ixck-native (32t)</text>
+  <text x="192" y="142" text-anchor="end" font-size="10.4" font-weight="700" fill="#eef5f5">IxVM-A</text>
+  <text x="192" y="154" text-anchor="end" font-size="8.7" fill="#adbcbc">Aiur zkDSL</text>
+  <rect x="204" y="134" width="306.8" height="20" rx="3" fill="#3d6d33"/>
+  <rect x="204" y="134" width="292.9" height="20" rx="3" fill="#75b938"/>
+  <text x="520.8" y="143" font-size="10.0" font-weight="700" fill="#eef5f5">45m 46s · 47m 56s ZK</text>
+  <text x="520.8" y="154.5" font-size="8.9" fill="#adbcbc">402.4 / 464.5 KiB</text>
+  <text x="192" y="177" text-anchor="end" font-size="10.4" font-weight="700" fill="#eef5f5">IxVM-C</text>
+  <text x="192" y="189" text-anchor="end" font-size="8.7" fill="#adbcbc">compiled IxCK (default)</text>
+  <rect x="204" y="169" width="399" height="20" rx="3" fill="#295d96"/>
+  <rect x="204" y="169" width="385.6" height="20" rx="3" fill="#4695f7"/>
+  <text x="613" y="178" font-size="10.0" font-weight="700" fill="#eef5f5">60m 15s · 62m 21s ZK</text>
+  <text x="613" y="189.5" font-size="8.9" fill="#adbcbc">401.8 / 463.3 KiB</text>
+  <line x1="34" y1="204" x2="826" y2="204" stroke="#2d5b69" stroke-width="1"/>
+  <text x="34" y="222" font-size="10.4" font-weight="700" fill="#eef5f5">LEAN INIT + STD  (99,465 safe constants)</text>
+  <text x="192" y="247" text-anchor="end" font-size="10.4" font-weight="600" fill="#adbcbc">IxCK</text>
+  <text x="192" y="259" text-anchor="end" font-size="8.7" fill="#adbcbc">out-of-circuit kernel</text>
+  <rect x="204" y="239" width="4.9" height="20" rx="3" fill="#1f4d5a" stroke="#7d979c" stroke-width="1.2" stroke-dasharray="3.5 2.5"/>
+  <text x="218.9" y="248" font-size="10.0" font-weight="700" fill="#eef5f5">46s (16t)</text>
+  <text x="218.9" y="259.5" font-size="8.9" fill="#adbcbc">124 / 249 MiB .ixe (anon / full) · 12.6s ixck-native (16t)</text>
+  <text x="192" y="282" text-anchor="end" font-size="10.4" font-weight="700" fill="#eef5f5">IxVM-A</text>
+  <text x="192" y="294" text-anchor="end" font-size="8.7" fill="#adbcbc">Aiur zkDSL</text>
+  <rect x="204" y="274" width="100.8" height="20" rx="3" fill="#3d6d33"/>
+  <rect x="204" y="274" width="87.1" height="20" rx="3" fill="#75b938"/>
+  <text x="314.8" y="283" font-size="10.0" font-weight="700" fill="#eef5f5">13m 37s · 15m 45s ZK</text>
+  <text x="314.8" y="294.5" font-size="8.9" fill="#adbcbc">407.7 / 465.2 KiB</text>
+  <text x="192" y="317" text-anchor="end" font-size="10.4" font-weight="700" fill="#eef5f5">IxVM-C</text>
+  <text x="192" y="329" text-anchor="end" font-size="8.7" fill="#adbcbc">compiled IxCK (default)</text>
+  <rect x="204" y="309" width="139.4" height="20" rx="3" fill="#295d96"/>
+  <rect x="204" y="309" width="125.4" height="20" rx="3" fill="#4695f7"/>
+  <text x="353.4" y="318" font-size="10.0" font-weight="700" fill="#eef5f5">19m 36s · 21m 47s ZK</text>
+  <text x="353.4" y="329.5" font-size="8.9" fill="#adbcbc">406.8 / 469.5 KiB</text>
+</svg>
