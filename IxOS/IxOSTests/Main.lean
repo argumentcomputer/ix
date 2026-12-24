@@ -104,6 +104,27 @@ open IxOS
 /-- info: 'IxOS.RtM.StepReq.encode_lt' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.RtM.StepReq.encode_lt
 
+/-- info: 'IxOS.HeapAbi.sealImmortalHeader_isImmortal' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.HeapAbi.sealImmortalHeader_isImmortal
+
+/-- info: 'IxOS.HeapAbi.sealImmortalHeader_preserves_scan' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.HeapAbi.sealImmortalHeader_preserves_scan
+
+/-- info: 'IxOS.HeapAbi.sealImmortalHeader_preserves_cls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.HeapAbi.sealImmortalHeader_preserves_cls
+
+/-- info: 'IxOS.HeapAbi.sealImmortalHeader_preserves_tag' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.HeapAbi.sealImmortalHeader_preserves_tag
+
+/-- info: 'IxOS.HeapAbi.decodeNatWord_encodeNatWord' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.HeapAbi.decodeNatWord_encodeNatWord
+
+/-- info: 'IxOS.transferSender_wellTyped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.transferSender_wellTyped
+
+/-- info: 'IxOS.halfCloseSipChannels_wellTyped' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.halfCloseSipChannels_wellTyped
+
 /-! ## 2. Concrete Non-Vacuity Witness -/
 
 /-- Concrete upper-half Ring-0 pool: 4 slabs of 64 KiB starting at `0xFFFF888000000000`. -/
@@ -469,6 +490,63 @@ def runAll : IO Unit := do
      RtM.StepReq.decode (RtM.StepReq.yield.encode) == some .yield &&
      RtM.StepReq.decode ((RtM.StepReq.rtOp 6).encode) == some (.rtOp 6) &&
      RtM.StepReq.decode ((RtM.StepReq.bufPut 72).encode) == some (.bufPut 72))
+
+  -- `HeapAbi`: synthetic 2-node IxCC `Expr` slab validation, immortal sealing, and escape refusal
+  let writeU64 (bs : ByteArray) (off : Nat) (v : UInt64) : ByteArray :=
+    (List.range 8).foldl (fun acc i =>
+      acc.set! (off + i) (UInt8.ofNat ((v >>> UInt64.ofNat (8 * i)) &&& 0xFF).toNat)) bs
+  let testBase : UInt64 := 0x00007fff00000000
+  let zeroSlab : ByteArray := ByteArray.mk (Array.replicate 1024 0)
+  -- Leaf cell at +640 (`scan=1, cls=2, tag=0, rc=0`, field0 = Nat immediate 7 = 15)
+  let leafHdr : UInt64 := (1 : UInt64) ||| ((2 : UInt64) <<< 8) ||| ((0 : UInt64) <<< 16)
+  -- Parent cell at +656 (`scan=2, cls=3, tag=1, rc=0`, field0 = leaf ptr, field1 = Nat immediate 9 = 19)
+  let parHdr : UInt64 := (2 : UInt64) ||| ((3 : UInt64) <<< 8) ||| ((1 : UInt64) <<< 16)
+  let goodSlab :=
+    writeU64 (writeU64 (writeU64 (writeU64 (writeU64 zeroSlab
+      640 leafHdr) 648 (HeapAbi.encodeNatWord 7))
+      656 parHdr) 664 (testBase + 640)) 672 (HeapAbi.encodeNatWord 9)
+  let sealedOpt := HeapAbi.sealSlabGraph testBase goodSlab (testBase + 656)
+  check "HeapAbi.sealSlabGraph validates & stamps INT32_MIN preserving scan/cls/tag"
+    (match sealedOpt with
+     | none => false
+     | some sealed =>
+       match HeapAbi.readU64LE? sealed 640, HeapAbi.readU64LE? sealed 656 with
+       | some lh, some ph =>
+         HeapAbi.hdrIsImmortal lh && HeapAbi.hdrScan lh == 1 && HeapAbi.hdrCls lh == 2 && HeapAbi.hdrTag lh == 0 &&
+         HeapAbi.hdrIsImmortal ph && HeapAbi.hdrScan ph == 2 && HeapAbi.hdrCls ph == 3 && HeapAbi.hdrTag ph == 1
+       | _, _ => false)
+  -- Adversarial: pointer escaping slab (`testBase + 64`, inside ctx header < 640) MUST be rejected!
+  let badSlab := writeU64 goodSlab 664 (testBase + 64)
+  check "HeapAbi.sealSlabGraph rejects pointer escaping into ctx header (< 640)"
+    ((HeapAbi.sealSlabGraph testBase badSlab (testBase + 656)).isNone)
+
+  -- Channel transfer (`transferSender`) + clean `exitSip` half-close draining an OWNED reply
+  let hcSt := MonitorState.init 2 (MemPool.mkUniform 0xFFFF880000000000 65536 4 4)
+  let pureEntry : EntrySpec :=
+    { targetAddr := workerAddr
+      textOffset := 0
+      kind := .pure
+      params := [.chanSend typePacket]
+      retType := typePacket }
+  let pureMod : CodeModule :=
+    { id := 0, elfHash := Digest.ofNats 0xAA 0xBB 0xCC 0xDD,
+      envRoot := Digest.ofNats 1 2 3 4, targetAddr := workerAddr,
+      codeBase := 0xFFFFFFFFC0001000, textSize := 4096,
+      ring0Admitted := true, entries := [pureEntry] }
+  let (hcSt1, _) := hcSt.step (.admitCode pureMod)
+  let (hcSt2, _) := hcSt1.step (.createAccount 42 (Digest.ofNats 9 9 9 9) none 4 1)
+  let (hcSt3, _) := hcSt2.step (.spawnSip 0 1000 0xFFFF880000100000 4096) -- parent sip 0
+  let (hcSt4, rCh) := hcSt3.step (.openChannel 0 0 typePacket 1) -- self-channel 0
+  let (hcSt5, rSp) := hcSt4.step (.spawnEntry (some 0) 0 workerAddr [.chanSend 0] 1000 0xFFFF880000200000 4096)
+  let (hcSt6, rAl) := hcSt5.step (.allocSlab 1 4)
+  let (hcSt7, rSd) := hcSt6.step (.sendOwned 1 0 0 704 typePacket)
+  let (hcSt8, rEx) := hcSt7.step (.exitSip 1 0) -- child exits BEFORE parent receives!
+  let (hcSt9, rRv) := hcSt8.step (.recvMsg 0 0 4) -- parent STILL drains the OWNED reply!
+  let (hcSt10, _)  := hcSt9.step (.exitSip 0 0)
+  check "transferSender + exitSip half-close lets parent drain OWNED reply after child exits (0 leaks)"
+    (rCh == .chanOpened 0 && rSp == .sipSpawned 1 && rAl == .slabAllocated 0 &&
+     rSd == .ok && rEx == .ok && rRv == .msgReceived (.owned 0 704 typePacket) &&
+     hcSt10.mem.freeSlabCount == 4)
 
   IO.println "ALL IXOS LIVING-RUNTIME TESTS PASSED!"
 

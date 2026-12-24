@@ -55,6 +55,8 @@ extern void ixos_sip_bootstrap_trampoline(void);
 extern uint64_t ixos_call_ixcc_init(uint64_t fn, uint64_t region, uint64_t size, uint64_t budget);
 extern uint64_t ixos_call_ixcc_step(uint64_t fn, uint64_t region, uint64_t state, uint64_t event,
                                     uint64_t *out_word);
+extern uint64_t ixos_call_ixcc_pure(uint64_t fn, uint64_t region, const uint64_t args[4],
+                                    uint64_t *out_word);
 
 #define CODE_WINDOW_BYTES (2ULL * 1024ULL * 1024ULL * 1024ULL) /* 2 GiB */
 #define SLAB_BYTES        65536ULL
@@ -111,9 +113,10 @@ typedef struct {
     size_t   stack_mmap_len;
     char    *arg_blob;       /* optional NUL/newline-delimited args / channel types for .monadicStep */
     char    *pending_spawn_blob; /* optional argBlob passed by .monadicStep spawnBuf */
-    uint64_t step_a0;        /* chan0 (SPAWNPAIR/SPAWNBIDIR) */
-    uint64_t step_a1;        /* chan1 (SPAWNBIDIR) */
-    uint64_t step_a2;        /* accountId */
+    uint64_t step_a0;        /* chan0 / pure arg0 */
+    uint64_t step_a1;        /* chan1 / pure arg1 */
+    uint64_t step_a2;        /* accountId / pure arg2 */
+    uint64_t step_a3;        /* pure arg3 */
     uint64_t recv_chan;
     uint64_t recv_cls;
     uint64_t recv_out_ptr;
@@ -945,6 +948,199 @@ static int step_parse_hex64(const char *s, uint64_t out[4]) {
     return 1;
 }
 
+static int step_parse_hex16(const char *s, uint64_t *out) {
+    if (!s || strlen(s) < 16) return 0;
+    uint64_t acc = 0;
+    for (int i = 0; i < 16; i++) {
+        char c = s[i];
+        int nib = -1;
+        if (c >= '0' && c <= '9') nib = c - '0';
+        else if (c >= 'a' && c <= 'f') nib = 10 + (c - 'a');
+        else if (c >= 'A' && c <= 'F') nib = 10 + (c - 'A');
+        if (nib < 0) return 0;
+        acc = (acc << 4) | (uint64_t)nib;
+    }
+    *out = acc;
+    return 1;
+}
+
+/*
+ * Exact mirror of verified `IxOS.HeapAbi.walkSlabGraph`: validates that every heap cell
+ * transitively reachable from `root_word` is 8-aligned and strictly contained inside
+ * `[slab_base + 704 .. slab_base + 65536)` (zero escaping pointers). When `do_seal` is true,
+ * stamps every reachable cell's 32-bit `rc` word to `0x80000000` (`INT32_MIN`) so `IxCC`'s
+ * Perceus `inc`/`dec`/`isUnique` perform zero writes on `PROT_READ` (`PF_R`) frozen slabs.
+ */
+static bool ixos_walk_ixcc_slab(uint8_t *slab_base, uint64_t root_word, bool do_seal) {
+    uint64_t base = (uint64_t)(uintptr_t)slab_base;
+    uint64_t stack[4096];
+    uint8_t  visited[1024]; /* 8192 8-byte slots in a 64 KiB slab */
+    memset(visited, 0, sizeof(visited));
+    size_t sp = 0;
+    stack[sp++] = root_word;
+
+    while (sp > 0) {
+        uint64_t w = stack[--sp];
+        if ((w & 1ULL) != 0ULL) continue; /* immediate (Nat < 2^63 or nullary ctor) */
+        if (w < base || w >= base + SLAB_BYTES) return false;
+        uint64_t off = w - base;
+        if ((off & 7ULL) != 0ULL || off < 640ULL || off + 8ULL > SLAB_BYTES) return false;
+
+        uint64_t slot = off >> 3;
+        if (visited[slot >> 3] & (uint8_t)(1u << (slot & 7ULL))) continue;
+        visited[slot >> 3] |= (uint8_t)(1u << (slot & 7ULL));
+
+        uint64_t hdr = *(const uint64_t *)(slab_base + off);
+        uint64_t scan = hdr & 0xFFULL;
+        uint64_t tag  = (hdr >> 16) & 0xFFFFULL;
+
+        if (do_seal) {
+            *(uint32_t *)(slab_base + off + 4) = 0x80000000U; /* INT32_MIN = immortalRc */
+        }
+
+        if (scan == 0xFFULL) {
+            /* Boxed dynamic array cell (`IxCC.Rt.Rc.Array.ElemKind.boxed.tag = 0x7F01`). */
+            if (tag != 0x7F01ULL || off + 24ULL > SLAB_BYTES) return false;
+            uint64_t sz = *(const uint64_t *)(slab_base + off + 8);
+            if (sz > 4096ULL || off + 24ULL + 8ULL * sz > SLAB_BYTES) return false;
+            for (uint64_t j = 0; j < sz; j++) {
+                if (sp >= 4096) return false;
+                stack[sp++] = *(const uint64_t *)(slab_base + off + 24ULL + 8ULL * j);
+            }
+        } else if (tag > 0x7EFFULL) {
+            /* Packed array or big-Nat leaf cell: no pointer fields when `scan == 0`. */
+            if (scan != 0ULL) return false;
+        } else {
+            /* Standard constructor cell: `scan` fields at `+8 .. +8*scan`. */
+            if (off + 8ULL * (1ULL + scan) > SLAB_BYTES) return false;
+            for (uint64_t j = 0; j < scan; j++) {
+                if (sp >= 4096) return false;
+                stack[sp++] = *(const uint64_t *)(slab_base + off + 8ULL + 8ULL * j);
+            }
+        }
+    }
+    return true;
+}
+
+/*
+ * Native `EntryKind.pure` runner for IxCC-compiled `.placed` Lean functions
+ * (`f : A_1 -> ... -> A_k -> B`). Runs on this SIP's coroutine stack, invokes the compiled
+ * Lean function directly on zero-copy `FROZEN` (`PF_R`) or `OWNED` (`!` FBIP in-place)
+ * heap pointers, seals/validates the returned Lean heap graph, and sends the typed result
+ * directly on the caller's transferred reply channel!
+ */
+static uint64_t ixos_pure_entry(void *region_ptr, uint64_t entry_addr,
+                                uint64_t init_addr, uint64_t sip_id,
+                                uint64_t stack_budget) {
+    typedef int64_t (*send_fn)(uint64_t, uint64_t, uint64_t, uint64_t, const uint64_t[4]);
+    typedef int64_t (*freeze_fn)(void *, const uint64_t[4]);
+    typedef int64_t (*drop_fn)(uint64_t);
+
+    send_fn   do_send   = (send_fn)ixos_trampoline_stub_3;
+    freeze_fn do_freeze = (freeze_fn)ixos_trampoline_stub_5;
+    drop_fn   do_drop   = (drop_fn)ixos_trampoline_stub_6;
+
+    char meta[256];
+    meta[0] = '\0';
+    uint64_t raw_args[4] = {0, 0, 0, 0};
+    pthread_mutex_lock(&G.sip_lock);
+    if (sip_id < MAX_SIPS) {
+        if (G.sips[sip_id].arg_blob) {
+            snprintf(meta, sizeof(meta), "%s", G.sips[sip_id].arg_blob);
+        }
+        raw_args[0] = G.sips[sip_id].step_a0;
+        raw_args[1] = G.sips[sip_id].step_a1;
+        raw_args[2] = G.sips[sip_id].step_a2;
+        raw_args[3] = G.sips[sip_id].step_a3;
+    }
+    pthread_mutex_unlock(&G.sip_lock);
+
+    /* Parse metadata: "<retTypeHex64> <hasReply> <replyCid> <retOwned> <nArgs> <inOwnedHex16> <k0> <k1> <k2> <k3>" */
+    uint64_t ret_type[4] = {0, 0, 0, 0};
+    uint64_t has_reply = 0, reply_cid = 0, ret_owned = 0, n_args = 0, in_owned_slab = 0;
+    uint64_t arg_kinds[4] = {0, 0, 0, 0};
+
+    if (!step_parse_hex64(meta, ret_type)) return 74ULL;
+    const char *p = meta + 64;
+    while (*p == ' ') p++;
+    has_reply = step_parse_u64(p); while (*p && *p != ' ') p++; while (*p == ' ') p++;
+    reply_cid = step_parse_u64(p); while (*p && *p != ' ') p++; while (*p == ' ') p++;
+    ret_owned = step_parse_u64(p); while (*p && *p != ' ') p++; while (*p == ' ') p++;
+    n_args    = step_parse_u64(p); while (*p && *p != ' ') p++; while (*p == ' ') p++;
+    (void)step_parse_hex16(p, &in_owned_slab); while (*p && *p != ' ') p++; while (*p == ' ') p++;
+    for (int i = 0; i < 4; i++) {
+        arg_kinds[i] = step_parse_u64(p);
+        while (*p && *p != ' ') p++;
+        while (*p == ' ') p++;
+    }
+    if (n_args > 4) return 74ULL;
+
+    /* Choose heap region: reuse transferred `OWNED` slab in place for Perceus FBIP when valid! */
+    uint8_t *work_region = (uint8_t *)region_ptr;
+    bool reused_owned = false;
+    if (in_owned_slab != 0ULL) {
+        uint8_t *cand = (uint8_t *)(uintptr_t)in_owned_slab;
+        uint64_t cand_limit = *(const uint64_t *)(cand + 32);
+        uint64_t cand_base  = *(const uint64_t *)(cand + 40);
+        if (cand_base == in_owned_slab && cand_limit == in_owned_slab + SLAB_BYTES) {
+            work_region = cand;
+            *(uint64_t *)(work_region + 16) = stack_budget; /* ctx - 48: stackBudget */
+            reused_owned = true;
+        }
+    }
+    if (!reused_owned) {
+        if (init_addr != 0ULL) {
+            uint64_t ist = ixos_call_ixcc_init(init_addr, (uint64_t)(uintptr_t)work_region,
+                                               SLAB_BYTES, stack_budget);
+            if (ist != 0ULL) return (ist <= 4ULL) ? (64ULL + ist) : 70ULL;
+        } else {
+            *(uint64_t *)(work_region + 16) = stack_budget;
+        }
+    }
+
+    /* Marshal arguments for `.placed` entry: tag `.inlineWord` as `2*n+1`, pass pointers raw! */
+    uint64_t call_args[4] = {0, 0, 0, 0};
+    for (uint64_t i = 0; i < n_args; i++) {
+        if (arg_kinds[i] == 0ULL) {
+            if (raw_args[i] >= (1ULL << 63)) return 67ULL; /* natOverflow */
+            call_args[i] = (raw_args[i] << 1) | 1ULL;
+        } else {
+            call_args[i] = raw_args[i];
+        }
+    }
+
+    uint64_t raw_word = 0;
+    uint64_t st = ixos_call_ixcc_pure(entry_addr, (uint64_t)(uintptr_t)work_region,
+                                      call_args, &raw_word);
+    if (st != 0ULL) return (st <= 4ULL) ? (64ULL + st) : 70ULL;
+
+    if (has_reply) {
+        if ((raw_word & 1ULL) != 0ULL) {
+            /* Immediate Nat / nullary constructor: send zero-copy word directly! */
+            int64_t rc = do_send(reply_cid, IXOS_MSG_INLINE_WORD, raw_word >> 1, 0, ret_type);
+            if (rc != 0) return 75ULL;
+        } else {
+            /* Heap pointer inside `work_region`: validate containment, then freeze or transfer! */
+            uint64_t base_u64 = (uint64_t)(uintptr_t)work_region;
+            if (raw_word < base_u64 || raw_word >= base_u64 + SLAB_BYTES) return 73ULL;
+            uint64_t off = raw_word - base_u64;
+            if (ret_owned) {
+                if (!ixos_walk_ixcc_slab(work_region, raw_word, false)) return 73ULL;
+                int64_t rc = do_send(reply_cid, IXOS_MSG_OWNED, base_u64, off, ret_type);
+                if (rc != 0) return 75ULL;
+            } else {
+                if (!ixos_walk_ixcc_slab(work_region, raw_word, true)) return 73ULL;
+                int64_t aid = do_freeze(work_region, ret_type);
+                if (aid < 0) return 76ULL;
+                int64_t rc = do_send(reply_cid, IXOS_MSG_FROZEN, (uint64_t)aid, off, ret_type);
+                (void)do_drop((uint64_t)aid);
+                if (rc != 0) return 75ULL;
+            }
+        }
+    }
+    return 0ULL;
+}
+
 static uint64_t ixos_step_machine_entry(void *region_ptr, uint64_t entry_addr,
                                         uint64_t init_addr, uint64_t sip_id,
                                         uint64_t stack_budget) {
@@ -1293,6 +1489,16 @@ LEAN_EXPORT lean_obj_res ixos_tender_prepare_sip(uint64_t sip_id, uint64_t entry
         f->r9  = 0;
         f->r12 = (uint64_t)(uintptr_t)ixos_step_machine_entry;
         f->r13 = 0; /* runner invokes cx_init before every step call */
+    } else if (entry_kind == 1ULL) {
+        /* `.pure`: run IxCC `.placed` function with zero-copy FROZEN / OWNED FBIP boundary! */
+        f->rdi = region_base;
+        f->rsi = entry_addr;
+        f->rdx = init_addr;
+        f->rcx = sip_id;
+        f->r8  = stack_budget;
+        f->r9  = 0;
+        f->r12 = (uint64_t)(uintptr_t)ixos_pure_entry;
+        f->r13 = 0; /* runner invokes cx_init or reuses transferred OWNED slab in place */
     } else {
         f->rdi = region_base;
         f->rsi = a0;
@@ -1320,6 +1526,7 @@ LEAN_EXPORT lean_obj_res ixos_tender_prepare_sip(uint64_t sip_id, uint64_t entry
     slot->step_a0 = a0;
     slot->step_a1 = a1;
     slot->step_a2 = a2;
+    slot->step_a3 = a3;
     pthread_mutex_unlock(&G.sip_lock);
 
     return lean_io_result_mk_ok(lean_box_uint64((uint64_t)(uintptr_t)(mem + 4096)));

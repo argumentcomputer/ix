@@ -212,4 +212,29 @@ ixos_call_ixcc_step:
     ret
     .size ixos_call_ixcc_step, . - ixos_call_ixcc_step
 
+    .align 16
+    .globl ixos_call_ixcc_pure
+    .type  ixos_call_ixcc_pure, @function
+/* uint64_t ixos_call_ixcc_pure(uint64_t fn [%rdi], uint64_t region [%rsi],
+ *                              const uint64_t args[4] [%rdx], uint64_t *out_word [%rcx])
+ * Invokes an IxCC-compiled `.placed` root with up to 4 placed/tagged arguments in
+ * `rsi, rdx, rcx, r8` (and `rdi = region`), writes returned `%rdx` (raw Lean tagged word
+ * or heap pointer inside `region`) to `*out_word`, and returns `%rax` (0 = ok). */
+ixos_call_ixcc_pure:
+    pushq %rbx
+    movq %rcx, %rbx
+    movq %rdi, %r10
+    movq %rdx, %r11
+    movq %rsi, %rdi
+    movq 0(%r11), %rsi
+    movq 8(%r11), %rdx
+    movq 16(%r11), %rcx
+    movq 24(%r11), %r8
+    xorl %r9d, %r9d
+    call *%r10
+    movq %rdx, 0(%rbx)
+    popq %rbx
+    ret
+    .size ixos_call_ixcc_pure, . - ixos_call_ixcc_pure
+
     .section .note.GNU-stack,"",@progbits

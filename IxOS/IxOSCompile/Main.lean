@@ -100,6 +100,14 @@ private def appendParamToLast (ps : List ExportRequest) (p : ParamSpec) :
     let last' := { last with params := last.params ++ [p] }
     return (last' :: revInit).reverse
 
+private def setRetOnLast (ps : List ExportRequest) (rt : Digest) :
+    Except String (List ExportRequest) :=
+  match ps.reverse with
+  | [] => throw "--ret must follow an --entry flag"
+  | last :: revInit =>
+    let last' := { last with retType := rt }
+    return (last' :: revInit).reverse
+
 private def chmodExec (path : System.FilePath) : IO Unit := do
   let _ ← IO.Process.output { cmd := "chmod", args := #["0755", path.toString] }
 
@@ -128,6 +136,13 @@ private def cmdPack (args : List String) : IO UInt32 := do
         | .error e => IO.eprintln s!"error: {e}"; return 2
         | .ok p =>
           match appendParamToLast opts.exports p with
+          | .ok ex' => opts := { opts with exports := ex' }; rem := tl
+          | .error e => IO.eprintln s!"error: {e}"; return 2
+      | "--ret" :: hex :: tl =>
+        match parseDigestHex? hex with
+        | none => IO.eprintln s!"error: invalid 64-hex typeAddr '{hex}' in --ret"; return 2
+        | some d =>
+          match setRetOnLast opts.exports d with
           | .ok ex' => opts := { opts with exports := ex' }; rem := tl
           | .error e => IO.eprintln s!"error: {e}"; return 2
       | "--init" :: sym :: tl =>

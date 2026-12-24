@@ -684,6 +684,7 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
         -- Deserialize `nargs × 64B` `struct ixos_spawn_arg` entries starting at byte 32.
         let mut parseOk := req.payload.size ≥ 32 + nargs * 64 && nargs ≤ 5
         let mut sargs : List SpawnArg := []
+        let mut lastChanOff : Nat := 0
         for i in List.range nargs do
           let base := 32 + i * 64
           let k := (readU64LE req.payload base).toNat
@@ -700,6 +701,7 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
             | some sid => sargs := sargs ++ [.owned sid off argTa (if cls == 0 then 1 else cls)]
             | none => parseOk := false
           else if k == 3 then
+            lastChanOff := off
             sargs := sargs ++ [.chanSend a0.toNat]
           else if k == 4 then
             sargs := sargs ++ [.chanRecv a0.toNat]
@@ -708,7 +710,8 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
         if !parseOk then
           tenderReply req.reqId (-22) 0 0 0 "" 0
         else
-          let stackSz : Nat := 65536
+          let isPure := entry.kind == .pure
+          let stackSz : Nat := if isPure then 262144 else 65536
           let (st1, resp1) := ctx.st.step (.spawnEntry (some req.sipId.toNat) acc ta sargs 10000 0 stackSz)
           match resp1 with
           | .sipSpawned childSid =>
@@ -720,7 +723,7 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
               let entryAddr := mod.codeBase + UInt64.ofNat entry.textOffset.toNat
               let initOff := (ctx.initOffsets.find? (fun p => p.1 == mod.id)).map (·.2) |>.getD 0
               let initAddr :=
-                if initOff != entry.textOffset && initOff != 0 then
+                if initOff != entry.textOffset && (isPure || initOff != 0) then
                   mod.codeBase + UInt64.ofNat initOff.toNat
                 else 0
               -- Materialize each verified typed SpawnArg into child's entry registers `rsi..r9`!
@@ -731,10 +734,31 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
                 | .owned sid off _ _  => slabAddrOfId ctx.poolBase sid + UInt64.ofNat off
                 | .chanSend cid       => UInt64.ofNat cid
                 | .chanRecv cid       => UInt64.ofNat cid).toArray
+              let (kindTag, pureBlob) : UInt64 × String :=
+                if !isPure then (0, "")
+                else
+                  let (hasReply, replyCid, leanArgs) : Nat × Nat × List SpawnArg :=
+                    match sargs.reverse with
+                    | .chanSend cid :: revRest => (1, cid, revRest.reverse)
+                    | _ => (0, 0, sargs)
+                  let retOwned : Nat := if lastChanOff != 0 then 1 else 0
+                  let inOwnedSlab : UInt64 :=
+                    match leanArgs.head? with
+                    | some (.owned sid _ _ _) => slabAddrOfId ctx.poolBase sid
+                    | _ => 0
+                  let kindOf : SpawnArg → Nat
+                    | .inlineWord _ _ => 0
+                    | .frozen _ _ _   => 1
+                    | .owned _ _ _ _  => 2
+                    | _               => 3
+                  let ks := (leanArgs.map kindOf).toArray
+                  let blob :=
+                    s!"{digestToHex entry.retType} {hasReply} {replyCid} {retOwned} {leanArgs.length} {u64ToHex16 inOwnedSlab} {ks[0]?.getD 0} {ks[1]?.getD 0} {ks[2]?.getD 0} {ks[3]?.getD 0}"
+                  (1, blob)
               let stBase ← tenderPrepareSip (UInt64.ofNat childSid) entryAddr initAddr regionBase
                 (UInt64.ofNat stackSz)
                 (regVals[0]?.getD 0) (regVals[1]?.getD 0) (regVals[2]?.getD 0)
-                (regVals[3]?.getD 0) (regVals[4]?.getD 0) 0 ""
+                (regVals[3]?.getD 0) (regVals[4]?.getD 0) kindTag pureBlob
               if stBase == 0 then
                 let (stRoll, _) := st2.step (.killSip childSid .oom)
                 syncFreedSlabs st2 stRoll

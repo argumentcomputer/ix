@@ -151,10 +151,11 @@ def liveAccountSips (st : MonitorState) (aid : AccountId) : List SipId :=
   (st.sched.sips.filter fun r => r.account == aid && !r.state.isTerminal).map (·.id)
 
 /-- Validate typed `SpawnArg`s against `EntrySpec.params` and atomically apply zero-copy
-frozen-arena reference additions and unique-slab ownership transfers to `child`. -/
+frozen-arena reference additions, unique-slab ownership transfers, and channel-endpoint
+delegations (`transferSender` / `transferReceiver`) to `child`. -/
 def applySpawnArgs (mem : MemPool) (ipc : ChannelTable) (caller? : Option SipId)
-    (child : SipId) : List ParamSpec → List SpawnArg → Option MemPool
-  | [], [] => some mem
+    (child : SipId) : List ParamSpec → List SpawnArg → Option (MemPool × ChannelTable)
+  | [], [] => some (mem, ipc)
   | .inlineWord ta :: ps, .inlineWord _ ta' :: args =>
     if ta == ta' then applySpawnArgs mem ipc caller? child ps args else none
   | .frozen ta :: ps, .frozen aid _ ta' :: args =>
@@ -181,17 +182,31 @@ def applySpawnArgs (mem : MemPool) (ipc : ChannelTable) (caller? : Option SipId)
         | none => none
         | some mem' => applySpawnArgs mem' ipc caller? child ps args
   | .chanSend ta :: ps, .chanSend cid :: args =>
-    match ipc.find? cid with
-    | some ch =>
-      if !ch.closed && ch.typeAddr == ta then applySpawnArgs mem ipc caller? child ps args
-      else none
-    | none => none
+    match caller? with
+    | some caller =>
+      match ipc.transferSender caller child cid ta with
+      | some ipc' => applySpawnArgs mem ipc' caller? child ps args
+      | none => none
+    | none =>
+      match ipc.find? cid with
+      | some ch =>
+        if !ch.closed && !ch.senderClosed && ch.typeAddr == ta then
+          applySpawnArgs mem ipc caller? child ps args
+        else none
+      | none => none
   | .chanRecv ta :: ps, .chanRecv cid :: args =>
-    match ipc.find? cid with
-    | some ch =>
-      if !ch.closed && ch.typeAddr == ta then applySpawnArgs mem ipc caller? child ps args
-      else none
-    | none => none
+    match caller? with
+    | some caller =>
+      match ipc.transferReceiver caller child cid ta with
+      | some ipc' => applySpawnArgs mem ipc' caller? child ps args
+      | none => none
+    | none =>
+      match ipc.find? cid with
+      | some ch =>
+        if !ch.closed && ch.typeAddr == ta then
+          applySpawnArgs mem ipc caller? child ps args
+        else none
+      | none => none
   | _, _ => none
 
 /-- Whether `sip` exists and is not in a terminal state (`.exited` / `.killed`). -/
@@ -205,6 +220,20 @@ def isLiveSip (st : MonitorState) (sip : SipId) : Bool :=
 def isLiveCaller (st : MonitorState) : Option SipId → Bool
   | none => true
   | some c => st.isLiveSip c
+
+/-- Cleanly exit `sip`, half-closing sender-only non-empty channels so still-live receivers
+can drain already-enqueued replies (e.g. `.pure` typed return values), closing receiver and
+empty channels, and reclaiming all of `sip`'s private slabs and `.sip` arena refs. -/
+def exitAndReclaim (st : MonitorState) (sip : SipId) (code : UInt8) :
+    MonitorState × MonitorResp :=
+  match st.sched.terminateSip sip (.exited code) with
+  | none => (st, .rejected "invalid sip or terminal state")
+  | some sched1 =>
+    let (closedCids, ipc') := st.ipc.halfCloseSipChannels sip
+    let sched2 := closedCids.foldl SchedState.wakeChannelClosed sched1
+    let mem1 := closedCids.foldl MemPool.reclaimChannel st.mem
+    let mem2 := mem1.reclaimSip sip
+    ({ st with sched := sched2, mem := mem2, ipc := ipc' }, .ok)
 
 /-- Terminate `sip` into `finalState`, closing all its channels, reclaiming every
 in-flight exchange slab and `.inChannel` arena ref on those channels, waking any peer
@@ -373,7 +402,7 @@ def step (st : MonitorState) (req : MonitorReq) : MonitorState × MonitorResp :=
     | some sched' => ({ st with sched := sched' }, .ok)
 
   | .exitSip sip code =>
-    st.terminateAndReclaim sip (.exited code)
+    st.exitAndReclaim sip code
 
   | .killSip sip reason =>
     st.terminateAndReclaim sip (.killed reason)
@@ -409,8 +438,8 @@ def step (st : MonitorState) (req : MonitorReq) : MonitorState × MonitorResp :=
         | some (childSid, sched') =>
           match applySpawnArgs st.mem st.ipc caller? childSid entry.params args with
           | none => (st, .rejected "spawn argument type or capability mismatch")
-          | some mem' =>
-            ({ st with sched := sched', mem := mem' }, .sipSpawned childSid)
+          | some (mem', ipc') =>
+            ({ st with sched := sched', mem := mem', ipc := ipc' }, .sipSpawned childSid)
 
   | .killAccount account reason =>
     let targets := st.liveAccountSips account

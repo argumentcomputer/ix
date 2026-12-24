@@ -21,13 +21,14 @@ namespace IxOS
 
 /-- A content-addressed typed IPC channel `Chan a_T`. -/
 structure Channel where
-  id       : ChanId
-  typeAddr : Digest
-  sender   : SipId
-  receiver : SipId
-  capacity : Nat
-  queue    : List Payload
-  closed   : Bool := false
+  id           : ChanId
+  typeAddr     : Digest
+  sender       : SipId
+  receiver     : SipId
+  capacity     : Nat
+  queue        : List Payload
+  closed       : Bool := false
+  senderClosed : Bool := false
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Table of all IPC channels managed by the IxOS monitor. -/
@@ -70,7 +71,7 @@ def enqueue (tbl : ChannelTable) (sender : SipId) (cid : ChanId) (payload : Payl
   match tbl.find? cid with
   | none => none
   | some ch =>
-    if ch.closed || ch.sender != sender || payload.typeAddr != ch.typeAddr ||
+    if ch.closed || ch.senderClosed || ch.sender != sender || payload.typeAddr != ch.typeAddr ||
         ch.queue.length ≥ ch.capacity then
       none
     else
@@ -85,7 +86,9 @@ inductive DequeueResult where
   | badCapability
   deriving BEq, DecidableEq, Repr
 
-/-- Attempt to dequeue the next `Payload` from channel `cid` as `receiver`. -/
+/-- Attempt to dequeue the next `Payload` from channel `cid` as `receiver`.
+When the sender has cleanly exited (`senderClosed = true`), the live receiver drains any
+already-enqueued messages and receives `.empty true` (EOF) once `queue` is empty. -/
 def dequeue (tbl : ChannelTable) (receiver : SipId) (cid : ChanId) : DequeueResult :=
   match tbl.find? cid with
   | none => .badCapability
@@ -93,11 +96,37 @@ def dequeue (tbl : ChannelTable) (receiver : SipId) (cid : ChanId) : DequeueResu
     if ch.receiver != receiver then .badCapability
     else
       match ch.queue with
-      | [] => .empty ch.closed
+      | [] => .empty (ch.closed || ch.senderClosed)
       | p :: rest =>
         let ch' := { ch with queue := rest }
         let channels' := tbl.channels.map fun c => if c.id == cid then ch' else c
         .msg p { tbl with channels := channels' }
+
+/-- Atomically transfer the send endpoint of an open channel `cid` from `fromSip` to `toSip`,
+verifying exact 256-bit `typeAddr` match (used for capability delegation at `spawnEntry`). -/
+def transferSender (tbl : ChannelTable) (fromSip toSip : SipId) (cid : ChanId)
+    (typeAddr : Digest) : Option ChannelTable :=
+  match tbl.find? cid with
+  | none => none
+  | some ch =>
+    if ch.closed || ch.senderClosed || ch.sender != fromSip || ch.typeAddr != typeAddr then none
+    else
+      let channels' := tbl.channels.map fun c =>
+        if c.id == cid then { c with sender := toSip } else c
+      some { tbl with channels := channels' }
+
+/-- Atomically transfer the receive endpoint of an open channel `cid` from `fromSip` to `toSip`,
+verifying exact 256-bit `typeAddr` match (used for capability delegation at `spawnEntry`). -/
+def transferReceiver (tbl : ChannelTable) (fromSip toSip : SipId) (cid : ChanId)
+    (typeAddr : Digest) : Option ChannelTable :=
+  match tbl.find? cid with
+  | none => none
+  | some ch =>
+    if ch.closed || ch.receiver != fromSip || ch.typeAddr != typeAddr then none
+    else
+      let channels' := tbl.channels.map fun c =>
+        if c.id == cid then { c with receiver := toSip } else c
+      some { tbl with channels := channels' }
 
 /-- Close a single channel `cid`, clearing its queue and returning the drained payloads
 so the monitor can reclaim all in-transit slabs and `.inChannel` arena refs. -/
@@ -106,16 +135,35 @@ def closeChannel (tbl : ChannelTable) (cid : ChanId) : Option (List Payload × C
   | none => none
   | some ch =>
     let channels' := tbl.channels.map fun c =>
-      if c.id == cid then { c with closed := true, queue := [] } else c
+      if c.id == cid then { c with closed := true, senderClosed := true, queue := [] } else c
     some (ch.queue, { tbl with channels := channels' })
 
 /-- Close every channel where `sip` is either sender or receiver, clearing their queues
-and returning the list of affected `ChanId`s for memory reclamation. -/
+and returning the list of affected `ChanId`s for immediate memory reclamation (`killSip`). -/
 def closeSipChannels (tbl : ChannelTable) (sip : SipId) : List ChanId × ChannelTable :=
   let affected := (tbl.channels.filter fun c => c.sender == sip || c.receiver == sip).map (·.id)
   let channels' := tbl.channels.map fun c =>
-    if c.sender == sip || c.receiver == sip then { c with closed := true, queue := [] } else c
+    if c.sender == sip || c.receiver == sip then
+      { c with closed := true, senderClosed := true, queue := [] }
+    else c
   (affected, { tbl with channels := channels' })
+
+/-- Clean-exit half-close for `exitSip`:
+- Channels where `sip` is the receiver (or where `sip` is the sender and `queue` is already empty)
+  are closed immediately and returned in `closedCids` for reclamation and blocked-waiter wakeup.
+- Channels where `sip` is ONLY the sender and `queue` is non-empty are marked `senderClosed := true`
+  so the still-live receiver can finish draining already-enqueued `WORD`/`FROZEN`/`OWNED` replies
+  without race conditions. -/
+def halfCloseSipChannels (tbl : ChannelTable) (sip : SipId) : List ChanId × ChannelTable :=
+  let closedCids := (tbl.channels.filter fun c =>
+    c.receiver == sip || (c.sender == sip && c.queue.isEmpty)).map (·.id)
+  let channels' := tbl.channels.map fun c =>
+    if c.receiver == sip || (c.sender == sip && c.queue.isEmpty) then
+      { c with closed := true, senderClosed := true, queue := [] }
+    else if c.sender == sip then
+      { c with senderClosed := true }
+    else c
+  (closedCids, { tbl with channels := channels' })
 
 /-! ## Typed Channel Invariant -/
 
