@@ -63,7 +63,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: runs-on/action@4a3bfc79f21a9b97e972e2ba75a2b0b1e9688670 # v2.7.1
         with:
           sccache: s3
           sticky_cache: |
@@ -108,7 +108,7 @@ jobs:
           codegen: native
           use-github-cache: "false"
 
-      - uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596 # v1.6.0
+      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
         with:
           auto-config: false
           use-github-cache: false
@@ -285,7 +285,7 @@ jobs:
 
       - name: Upload benchmark logs
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gpu-compress-bench-${{ inputs.target }}-${{ github.run_id }}
           path: bench-results/
