@@ -35,11 +35,13 @@ namespace IxOS
 
 /-- Complete state of the living IxOS runtime monitor. -/
 structure MonitorState where
-  codeModules : List CodeModule
-  nextCodeId  : Nat
-  sched       : SchedState
-  mem         : MemPool
-  ipc         : ChannelTable
+  codeModules   : List CodeModule
+  nextCodeId    : Nat
+  sched         : SchedState
+  mem           : MemPool
+  ipc           : ChannelTable
+  accounts      : List Account := []
+  nextAccountId : Nat := 0
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Requests delivered by the platform tender (from CLI/control socket or from running SIPs
@@ -80,11 +82,25 @@ inductive MonitorReq where
   | exitSip (sip : SipId) (code : UInt8)
   /-- Forcible SIP termination (fault / OOM / kill) with full memory & channel reclamation. -/
   | killSip (sip : SipId) (reason : KillReason)
+  /-- Create a hierarchical resource-accounting scope for `principal` (zero ambient authority). -/
+  | createAccount (principal : PrincipalId) (principalKey : Digest)
+      (parent? : Option AccountId) (slabQuota : Nat) (fuelWeight : Nat)
+  /-- Query the living runtime's Function Registry for a loaded `targetAddr`. -/
+  | lookupEntry (targetAddr : Digest)
+  /-- Spawn a SIP from any loaded function `targetAddr` in the Function Registry, checking
+  typed `SpawnArg`s against `EntrySpec.params` and atomically transferring frozen/owned refs. -/
+  | spawnEntry (caller? : Option SipId) (account : AccountId) (targetAddr : Digest)
+      (args : List SpawnArg) (fuelBudget : Nat) (stackBase : UInt64) (stackSize : Nat)
+  /-- Tear down every live SIP belonging to `account` and reclaim all of their slabs/refs. -/
+  | killAccount (account : AccountId) (reason : KillReason)
   deriving BEq, DecidableEq, Repr
 
 /-- Typed monitor responses returned to the tender / calling SIP. -/
 inductive MonitorResp where
   | codeAdmitted (codeId : CodeId) (deduplicated : Bool)
+  | accountCreated (accountId : AccountId)
+  | entryFound (codeId : CodeId) (entry : EntrySpec)
+  | entryNotFound
   | sipSpawned (sipId : SipId)
   | slabAllocated (sid : SlabId)
   | arenaFrozen (aid : ArenaId)
@@ -115,11 +131,80 @@ def findCode? (st : MonitorState) (cid : CodeId) : Option CodeModule :=
 def findCodeByHash? (st : MonitorState) (h : Digest) : Option CodeModule :=
   st.codeModules.find? (fun m => m.elfHash == h)
 
+/-- Look up an exported function in the living runtime's Function Registry by its 256-bit
+Ixon content address `targetAddr`. Populated strictly by `admitCode` (`load`). -/
+def lookupEntry? (st : MonitorState) (targetAddr : Digest) : Option (CodeModule × EntrySpec) :=
+  st.codeModules.findSome? fun m =>
+    (m.entries.find? fun e => e.targetAddr == targetAddr).map fun e => (m, e)
+
+/-- Look up a resource account by `AccountId`. -/
+def findAccount? (st : MonitorState) (aid : AccountId) : Option Account :=
+  st.accounts.find? (fun a => a.id == aid)
+
+/-- Whether `parent?` refers to an existing account (or `none` for a root account). -/
+def parentAccountOk (st : MonitorState) : Option AccountId → Bool
+  | none => true
+  | some pid => (st.findAccount? pid).isSome
+
+/-- List all currently live SIPs charged to `aid`. -/
+def liveAccountSips (st : MonitorState) (aid : AccountId) : List SipId :=
+  (st.sched.sips.filter fun r => r.account == aid && !r.state.isTerminal).map (·.id)
+
+/-- Validate typed `SpawnArg`s against `EntrySpec.params` and atomically apply zero-copy
+frozen-arena reference additions and unique-slab ownership transfers to `child`. -/
+def applySpawnArgs (mem : MemPool) (ipc : ChannelTable) (caller? : Option SipId)
+    (child : SipId) : List ParamSpec → List SpawnArg → Option MemPool
+  | [], [] => some mem
+  | .inlineWord ta :: ps, .inlineWord _ ta' :: args =>
+    if ta == ta' then applySpawnArgs mem ipc caller? child ps args else none
+  | .frozen ta :: ps, .frozen aid _ ta' :: args =>
+    if ta != ta' then none
+    else
+      match caller? with
+      | none => none
+      | some caller =>
+        match mem.findArena? aid with
+        | none => none
+        | some arena =>
+          if !arena.refs.contains (.sip caller) || arena.typeAddr != ta then none
+          else
+            match mem.addArenaRef aid (.sip child) with
+            | none => none
+            | some mem' => applySpawnArgs mem' ipc caller? child ps args
+  | .owned ta :: ps, .owned sid _ ta' cls :: args =>
+    if ta != ta' then none
+    else
+      match caller? with
+      | none => none
+      | some caller =>
+        match mem.transferPrivateSlab caller child sid cls with
+        | none => none
+        | some mem' => applySpawnArgs mem' ipc caller? child ps args
+  | .chanSend ta :: ps, .chanSend cid :: args =>
+    match ipc.find? cid with
+    | some ch =>
+      if !ch.closed && ch.typeAddr == ta then applySpawnArgs mem ipc caller? child ps args
+      else none
+    | none => none
+  | .chanRecv ta :: ps, .chanRecv cid :: args =>
+    match ipc.find? cid with
+    | some ch =>
+      if !ch.closed && ch.typeAddr == ta then applySpawnArgs mem ipc caller? child ps args
+      else none
+    | none => none
+  | _, _ => none
+
 /-- Whether `sip` exists and is not in a terminal state (`.exited` / `.killed`). -/
 def isLiveSip (st : MonitorState) (sip : SipId) : Bool :=
   match st.sched.findSip? sip with
   | some r => !r.state.isTerminal
   | none => false
+
+/-- Whether `caller?` is authorized to initiate a spawn (`none` = host bootstrap,
+`some c` = live SIP `c`). -/
+def isLiveCaller (st : MonitorState) : Option SipId → Bool
+  | none => true
+  | some c => st.isLiveSip c
 
 /-- Terminate `sip` into `finalState`, closing all its channels, reclaiming every
 in-flight exchange slab and `.inChannel` arena ref on those channels, waking any peer
@@ -292,6 +377,45 @@ def step (st : MonitorState) (req : MonitorReq) : MonitorState × MonitorResp :=
 
   | .killSip sip reason =>
     st.terminateAndReclaim sip (.killed reason)
+
+  | .createAccount principal principalKey parent? slabQuota fuelWeight =>
+    if fuelWeight == 0 || !st.parentAccountOk parent? then
+      (st, .rejected "invalid fuelWeight or unknown parent account")
+    else
+      let aid := st.nextAccountId
+      let acc : Account :=
+        { id := aid
+          principal := principal
+          principalKey := principalKey
+          parent? := parent?
+          slabQuota := slabQuota
+          fuelWeight := fuelWeight }
+      ({ st with accounts := acc :: st.accounts, nextAccountId := aid + 1 },
+        .accountCreated aid)
+
+  | .lookupEntry targetAddr =>
+    match st.lookupEntry? targetAddr with
+    | some (mod, entry) => (st, .entryFound mod.id entry)
+    | none => (st, .entryNotFound)
+
+  | .spawnEntry caller? account targetAddr args fuelBudget stackBase stackSize =>
+    if !st.isLiveCaller caller? then (st, .rejected "caller sip not live")
+    else
+      match st.lookupEntry? targetAddr with
+      | none => (st, .rejected "entrypoint not loaded")
+      | some (mod, entry) =>
+        match st.sched.spawnInAccount mod.id account targetAddr fuelBudget stackBase stackSize with
+        | none => (st, .rejected "invalid fuelBudget or stackSize")
+        | some (childSid, sched') =>
+          match applySpawnArgs st.mem st.ipc caller? childSid entry.params args with
+          | none => (st, .rejected "spawn argument type or capability mismatch")
+          | some mem' =>
+            ({ st with sched := sched', mem := mem' }, .sipSpawned childSid)
+
+  | .killAccount account reason =>
+    let targets := st.liveAccountSips account
+    let st' := targets.foldl (fun accSt sid => (accSt.terminateAndReclaim sid (.killed reason)).1) st
+    (st', .ok)
 
 /-- Execute a finite sequence of monitor requests, recording every response. -/
 def steps (st : MonitorState) : List MonitorReq → MonitorState × List MonitorResp

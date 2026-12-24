@@ -43,6 +43,8 @@ structure SipRecord where
   fuelRemaining : Nat
   stackBase     : UInt64
   stackSize     : Nat
+  account       : AccountId := 0
+  entryAddr     : Digest := Digest.ofNats 0 0 0 0
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 /-- Scheduler table tracking all SIP records, the round-robin runnable queue, and worker cores. -/
@@ -79,9 +81,11 @@ def pushRunnable (q : List SipId) (sid : SipId) : List SipId :=
 def removeFromQueue (q : List SipId) (sid : SipId) : List SipId :=
   q.filter fun x => x != sid
 
-/-- Spawn a fresh runnable SIP into the scheduler and append it to `runQueue`. -/
-def spawn (sc : SchedState) (codeId : CodeId) (fuelBudget : Nat) (stackBase : UInt64)
-    (stackSize : Nat) : Option (SipId × SchedState) :=
+/-- Spawn a fresh runnable SIP into `account` running `entryAddr` inside `codeId`,
+and append it to `runQueue`. -/
+def spawnInAccount (sc : SchedState) (codeId : CodeId) (account : AccountId)
+    (entryAddr : Digest) (fuelBudget : Nat) (stackBase : UInt64) (stackSize : Nat) :
+    Option (SipId × SchedState) :=
   if fuelBudget == 0 || stackSize == 0 then none
   else
     let sid := sc.nextSipId
@@ -92,11 +96,18 @@ def spawn (sc : SchedState) (codeId : CodeId) (fuelBudget : Nat) (stackBase : UI
         fuelBudget := fuelBudget
         fuelRemaining := fuelBudget
         stackBase := stackBase
-        stackSize := stackSize }
+        stackSize := stackSize
+        account := account
+        entryAddr := entryAddr }
     some (sid, { sc with
       sips := entry :: sc.sips
       nextSipId := sid + 1
       runQueue := sc.runQueue ++ [sid] })
+
+/-- Spawn a fresh runnable SIP into the default account (`0`) and append it to `runQueue`. -/
+def spawn (sc : SchedState) (codeId : CodeId) (fuelBudget : Nat) (stackBase : UInt64)
+    (stackSize : Nat) : Option (SipId × SchedState) :=
+  sc.spawnInAccount codeId 0 (Digest.ofNats 0 0 0 0) fuelBudget stackBase stackSize
 
 /-- Pop the head of `runQueue` and dispatch it onto idle worker `core`. -/
 def dispatch (sc : SchedState) (core : CoreId) : Option (SipId × SchedState) :=

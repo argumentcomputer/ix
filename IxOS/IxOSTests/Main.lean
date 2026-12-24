@@ -80,6 +80,18 @@ open IxOS
 /-- info: 'IxOS.Format.admitImage_stark_caches_for_reuse' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.Format.admitImage_stark_caches_for_reuse
 
+/-- info: 'IxOS.Format.validateImage_pure_no_effect_stubs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Format.validateImage_pure_no_effect_stubs
+
+/-- info: 'IxOS.spawnEntry_unloaded_rejected' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.spawnEntry_unloaded_rejected
+
+/-- info: 'IxOS.RtM.head_usesOnly' does not depend on any axioms -/
+#guard_msgs in #print axioms IxOS.RtM.head_usesOnly
+
+/-- info: 'IxOS.RtM.stepRtM_preserves_wellFormed_and_slabs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.RtM.stepRtM_preserves_wellFormed_and_slabs
+
 /-! ## 2. Concrete Non-Vacuity Witness -/
 
 /-- Concrete upper-half Ring-0 pool: 4 slabs of 64 KiB starting at `0xFFFF888000000000`. -/
@@ -239,10 +251,25 @@ def runAll : IO Unit := do
   check "exit SIP 1 returns all 4 slabs to global .free pool (0 leaks)"
     (resp == .ok && st.mem.freeSlabCount == 4 && st.mem.slabs.length == 4 && st.mem.arenas.isEmpty)
 
-  -- 11. `.ixsip` binary codec roundtrip, load-time `rel32` patching, and content-addressed cache.
+  -- 11. Multi-entrypoint `.ixsip` codec roundtrip, pure-stub confinement, `rel32` patch, and cache.
   let vkPinned : Digest := Digest.ofNats 0x51 0x52 0x53 0x54
   let vkWrong  : Digest := Digest.ofNats 0x99 0x98 0x97 0x96
   let imgCodeHash : Digest := Digest.ofNats 0x71 0x72 0x73 0x74
+  let workerAddr  : Digest := Digest.ofNats 0x50 0x60 0x70 0x80
+  let parserAddr  : Digest := Digest.ofNats 0x50 0x60 0x70 0x81
+  let typeUnit    : Digest := Digest.ofNats 0x00 0x00 0x00 0x01
+  let workerEntry : EntrySpec :=
+    { targetAddr := workerAddr
+      textOffset := 0
+      kind := .monadic
+      params := [.frozen typePacket, .inlineWord typeUnit]
+      retType := typeUnit }
+  let parserEntry : EntrySpec :=
+    { targetAddr := parserAddr
+      textOffset := 6
+      kind := .pure
+      params := [.frozen typePacket]
+      retType := typePacket }
   -- Synthetic `.text`: `nop` (0x90), `call rel32` placeholder at off 1, `nop`, `call rel32` at off 7, `ret` (0xC3)
   let sampleText : List UInt8 :=
     [0x90, 0xE8, 0, 0, 0, 0, 0x90, 0xE8, 0, 0, 0, 0, 0xC3]
@@ -250,10 +277,10 @@ def runAll : IO Unit := do
     { version := Format.currentVersion
       isa := .x86_64_base
       policy := .plainRc
-      entryOffset := 0
+      initOffset := 0
       minStackBytes := 4096
       envRoot := Digest.ofNats 10 20 30 40
-      targetAddr := Digest.ofNats 50 60 70 80
+      entries := [workerEntry, parserEntry]
       text := sampleText
       rodata := [0xDE, 0xAD, 0xBE, 0xEF]
       relocs :=
@@ -262,10 +289,15 @@ def runAll : IO Unit := do
       boundaryTypes := [{ typeAddr := typePacket, firstOrder := true, abiVersion := 1 }]
       proof := .starkProof [1, 2, 3] vkPinned [9, 8, 7, 6] }
   let encoded := Format.encodeImage sampleImg
-  check ".ixsip encode/decode exact roundtrip" (Format.decodeImage encoded == some sampleImg)
+  check ".ixsip multi-entrypoint encode/decode exact roundtrip" (Format.decodeImage encoded == some sampleImg)
   check ".ixsip rejects trailing bytes" (Format.decodeImage (encoded ++ [0]) == none)
   check ".ixsip rejects corrupted magic" (Format.decodeImage (0x00 :: encoded.tail) == none)
   check ".ixsip structural validation succeeds" (Format.validateImage sampleImg == true)
+  -- Adversarial: pure-only module containing `.ipcSend` reloc must fail validation
+  let badPureImg := { sampleImg with entries := [parserEntry] }
+  check ".ixsip pure-only module rejects ipcSend relocation" (Format.validateImage badPureImg == false)
+  let goodPureImg := { badPureImg with relocs := [{ textOffset := 1, stub := .slabAlloc }] }
+  check ".ixsip pure-only module accepts slabAlloc-only relocation" (Format.validateImage goodPureImg == true)
 
   -- Load-time `call rel32` patching into a 2 GiB code window (stubs BEFORE loadBase -> negative rel32!)
   let windowBase : UInt64 := UInt64.ofNat 0xFFFFFFFFC0000000
@@ -332,6 +364,76 @@ def runAll : IO Unit := do
         (mod2.elfHash == imgCodeHash && mod2.codeBase == loadBase + 0x2000)
     | _ => check "repeat admission hits cache and skips STARK verifier" false
   | _ => check "first STARK admission succeeds and populates cache" false
+
+  -- 12. Primitive `RtM` interaction monad + Shell SIP `load` -> Function Registry -> typed `spawn`
+  --     + Principal/Account subtree teardown (`killAccount`).
+  let mut rtSt := demoInit
+  let (s1, r1) := rtSt.step (.createAccount 1 (Digest.ofNats 0xAA 0xBB 0xCC 0xDD) none 4 10)
+  rtSt := s1
+  check "create Alice principal account 0" (r1 == .accountCreated 0)
+  let shellAddr := Digest.ofNats 0x11 0x12 0x13 0x14
+  let shellMod : CodeModule :=
+    { id := 0, elfHash := Digest.ofNats 0x21 0x22 0x23 0x24,
+      envRoot := Digest.ofNats 1 2 3 4, targetAddr := shellAddr,
+      codeBase := 0xFFFFFFFFC0001000, textSize := 256, ring0Admitted := true,
+      entries := [{ targetAddr := shellAddr, textOffset := 0, kind := .monadic,
+                    params := [], retType := typeUnit }] }
+  let (s2, _) := rtSt.step (.admitCode shellMod)
+  let (s3, r3) := s2.step (.spawnEntry none 0 shellAddr [] 1000 0xFFFF880000100000 4096)
+  rtSt := s3
+  check "bootstrap Alice's Shell SIP (sip 0) in account 0" (r3 == .sipSpawned 0)
+  let (s4, _) := rtSt.step (.allocSlab 0 8)
+  rtSt := s4
+
+  -- Write a real `do`-notation `RtM` Shell program that:
+  --   1. checks `lookupEntry` for `workerAddr` (not loaded yet -> `none`),
+  --   2. loads `workerMod` via `loadCode` (populating Function Registry),
+  --   3. checks `lookupEntry` again (now `some`),
+  --   4. freezes its config slab into a zero-copy `FrozenPtr`,
+  --   5. spawns `workerAddr` with typed `[.frozen, .inlineWord]` args into Alice's account!
+  let workerMod := Format.toAdmittedCodeModule imgCodeHash loadBase sampleImg
+  let lookupCap : LookupCap := { holder := 0 }
+  let loadCap   : LoadCap   := { holder := 0 }
+  let spawnCap  : SpawnCap  := { holder := 0, account := 0 }
+  let shellProg : RtM (Bool × Bool × Except RtErr SipId) := do
+    let beforeLoad ← RtM.lookupEntry lookupCap workerAddr
+    let _ ← RtM.loadCode loadCap workerMod
+    let afterLoad ← RtM.lookupEntry lookupCap workerAddr
+    match ← RtM.freeze (ta := typePacket) ({ slab := 0, offset := 64 } : OwnedPtr typePacket) with
+    | .error e => pure (beforeLoad.isNone, afterLoad.isSome, .error e)
+    | .ok frozenCfg =>
+      let child? ← RtM.spawn spawnCap workerAddr
+        [.frozen frozenCfg.arena frozenCfg.offset typePacket, .inlineWord 42 typeUnit]
+      pure (beforeLoad.isNone, afterLoad.isSome, child?)
+
+  -- Step `shellProg` directly on `MonitorState.step` via `RtM.stepRtM`!
+  let rec runRtM {α : Type} : Nat → MonitorState → SipId → CoreId → RtM α → MonitorState × Option α
+    | 0, st, _, _, _ => (st, none)
+    | n + 1, st, sid, core, prog =>
+      match RtM.stepRtM st sid core prog with
+      | .finished st' val => (st', some val)
+      | .exited st' _     => (st', none)
+      | .stepped st' next => runRtM n st' sid core next
+  let (rtSt', shellResult?) := runRtM 16 rtSt 0 0 shellProg
+  rtSt := rtSt'
+
+  check "RtM Shell SIP executed lookup -> load -> freeze -> typed zero-copy spawn"
+    (match shellResult? with | some (true, true, .ok 1) => true | _ => false)
+  -- Verify child SIP 1 received a live `.sip 1` ref on frozen arena 0!
+  check "spawnEntry atomically added .sip 1 ref to frozen arena 0"
+    (match rtSt.mem.findArena? 0 with
+     | some a => a.refs.contains (.sip 0) && a.refs.contains (.sip 1)
+     | none => false)
+  -- Adversarial: spawning with wrong typeAddr fails closed
+  let (_, rBadArg) := rtSt.step (.spawnEntry (some 0) 0 workerAddr
+    [.frozen 0 64 typeWrong, .inlineWord 42 typeUnit] 1000 0xFFFF880000200000 4096)
+  check "spawnEntry rejects mismatched SpawnArg typeAddr"
+    (rBadArg == .rejected "spawn argument type or capability mismatch")
+  -- Account subtree teardown: `killAccount 0` tears down BOTH Shell SIP 0 and Worker SIP 1
+  -- and reclaims frozen arena 0 + all 4 slabs!
+  let (sKillAcc, rKillAcc) := rtSt.step (.killAccount 0 .monitorKill)
+  check "killAccount 0 tears down entire Alice subtree and reclaims all 4 slabs"
+    (rKillAcc == .ok && sKillAcc.mem.freeSlabCount == 4 && sKillAcc.mem.arenas.isEmpty)
 
   IO.println "ALL IXOS LIVING-RUNTIME TESTS PASSED!"
 

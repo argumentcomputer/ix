@@ -920,6 +920,70 @@ theorem attachFromChannel_wellFormed {pool pool' : MemPool} {toSip : SipId} {sid
         exact List.mem_map.mpr ⟨s, hs, by simp [beq_false_of_ne hne]⟩
     · cases h
 
+theorem transferPrivateSlab_wellFormed {pool pool' : MemPool} {fromSip toSip : SipId}
+    {sid : SlabId} {cls : Nat}
+    (hwf : pool.WellFormed) (h : pool.transferPrivateSlab fromSip toSip sid cls = some pool') :
+    pool'.WellFormed ∧ pool'.slabs.length = pool.slabs.length ∧
+    pool'.arenas = pool.arenas ∧
+    (∃ s ∈ pool.slabs, s.id = sid ∧ s.writableBy fromSip = true) ∧
+    (∃ s ∈ pool'.slabs, s.id = sid ∧ s.owner = .sipPrivate toSip cls) ∧
+    (∀ s ∈ pool.slabs, s.id ≠ sid → s ∈ pool'.slabs) := by
+  unfold MemPool.transferPrivateSlab at h
+  split at h; · cases h
+  split at h; · cases h
+  rename_i hcls _
+  have hclsT : isValidSizeClass cls = true := by
+    cases hv : isValidSizeClass cls with
+    | true => rfl
+    | false => simp [hv] at hcls
+  cases hf : pool.findSlab? sid with
+  | none => rw [hf] at h; cases h
+  | some s0 =>
+    rw [hf] at h; dsimp only at h
+    split at h
+    · rename_i hs0Wr
+      cases h
+      obtain ⟨hs0Mem, hs0Id⟩ := mem_of_find?_eq_some hf
+      simp only [beq_iff_eq] at hs0Id
+      have hgeom := updateSlab_preserves_geometry sid
+        (fun s => { s with owner := .sipPrivate toSip cls })
+        hwf.geom (fun _ _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl)
+      refine ⟨?_, List.length_map _, rfl, ⟨s0, hs0Mem, hs0Id, hs0Wr⟩, ?_, ?_⟩
+      · exact
+        { geom := hgeom
+          validPrivateCls := by
+            intro s' hs' o c ho
+            obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+            by_cases heq : s.id = sid
+            · simp only [heq, beq_self_eq_true, ↓reduceIte] at ho; cases ho; exact hclsT
+            · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at ho
+              exact hwf.validPrivateCls s hs o c ho
+          arenaIdsNodup := hwf.arenaIdsNodup
+          arenaIdsLt := hwf.arenaIdsLt
+          arenasLive := hwf.arenasLive
+          slabToArena := by
+            intro s' hs' aid ho
+            obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hs'
+            by_cases heq : s.id = sid
+            · simp only [heq, beq_self_eq_true, ↓reduceIte] at ho; cases ho
+            · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at ho ⊢
+              exact hwf.slabToArena s hs aid ho
+          arenaToSlab := by
+            intro a ha sid' hsid'
+            obtain ⟨s, hs, hsidEq, ho⟩ := hwf.arenaToSlab a ha sid' hsid'
+            have hne : s.id ≠ sid := by
+              intro heq
+              have hseq := findSlab_unique hwf hs hs0Mem (heq.trans hs0Id.symm)
+              rw [hseq] at ho
+              have hnw := MemPool.Slab.frozen_not_writable ho fromSip
+              rw [hs0Wr] at hnw; cases hnw
+            exact ⟨s, List.mem_map.mpr ⟨s, hs, by simp [beq_false_of_ne hne]⟩, hsidEq, ho⟩ }
+      · exact ⟨{ s0 with owner := .sipPrivate toSip cls },
+          List.mem_map.mpr ⟨s0, hs0Mem, by simp [hs0Id]⟩, hs0Id, rfl⟩
+      · intro s hs hne
+        exact List.mem_map.mpr ⟨s, hs, by simp [beq_false_of_ne hne]⟩
+    · cases h
+
 /-- Shared proof helper for `reclaimChannel` and `reclaimSip`. -/
 private theorem reclaimFilter_wellFormed {pool : MemPool}
     (hwf : pool.WellFormed)
@@ -1359,12 +1423,13 @@ private theorem mem_removeFromQueue_iff (q : List SipId) (sid x : SipId) :
     x ∈ SchedState.removeFromQueue q sid ↔ x ∈ q ∧ x ≠ sid := by
   simp [SchedState.removeFromQueue, bne_iff_ne]
 
-theorem spawn_wellFormed {sc sc' : SchedState} {codeId fuelBudget stackSize : Nat}
-    {stackBase : UInt64} {sid : SipId}
-    (hwf : sc.WellFormed) (h : sc.spawn codeId fuelBudget stackBase stackSize = some (sid, sc')) :
+theorem spawnInAccount_wellFormed {sc sc' : SchedState} {codeId account fuelBudget stackSize : Nat}
+    {entryAddr : Digest} {stackBase : UInt64} {sid : SipId}
+    (hwf : sc.WellFormed)
+    (h : sc.spawnInAccount codeId account entryAddr fuelBudget stackBase stackSize = some (sid, sc')) :
     sc'.WellFormed ∧ sid = sc.nextSipId ∧
     (∀ r ∈ sc'.sips, r.codeId = codeId ∨ ∃ r₀ ∈ sc.sips, r₀.codeId = r.codeId) := by
-  unfold SchedState.spawn at h
+  unfold SchedState.spawnInAccount at h
   split at h; · cases h
   rename_i hok
   cases h
@@ -1422,6 +1487,13 @@ theorem spawn_wellFormed {sc sc' : SchedState} {codeId fuelBudget stackSize : Na
     rcases List.mem_cons.mp hr with rfl | ht
     · exact Or.inl rfl
     · exact Or.inr ⟨r, ht, rfl⟩
+
+theorem spawn_wellFormed {sc sc' : SchedState} {codeId fuelBudget stackSize : Nat}
+    {stackBase : UInt64} {sid : SipId}
+    (hwf : sc.WellFormed) (h : sc.spawn codeId fuelBudget stackBase stackSize = some (sid, sc')) :
+    sc'.WellFormed ∧ sid = sc.nextSipId ∧
+    (∀ r ∈ sc'.sips, r.codeId = codeId ∨ ∃ r₀ ∈ sc.sips, r₀.codeId = r.codeId) :=
+  spawnInAccount_wellFormed hwf h
 
 theorem dispatch_wellFormed {sc sc' : SchedState} {core : CoreId} {sid : SipId}
     (hwf : sc.WellFormed) (h : sc.dispatch core = some (sid, sc')) :
@@ -2067,6 +2139,188 @@ private theorem terminateAndReclaim_wellFormed {st st' : MonitorState} {sip : Si
                    then { c with closed := true, queue := [] } else c,
             List.mem_map.mpr ⟨c, hcM, rfl⟩,
             by split <;> exact hcid'⟩ }
+
+private theorem lookupEntry?_mem {st : MonitorState} {targetAddr : Digest}
+    {mod : CodeModule} {entry : EntrySpec}
+    (h : st.lookupEntry? targetAddr = some (mod, entry)) :
+    mod ∈ st.codeModules ∧ entry ∈ mod.entries ∧ entry.targetAddr = targetAddr := by
+  unfold MonitorState.lookupEntry? at h
+  have ⟨m, hm, hmSome⟩ := List.exists_of_findSome?_eq_some h
+  cases hf : m.entries.find? (fun e => e.targetAddr == targetAddr) with
+  | none => simp [hf] at hmSome
+  | some e =>
+    simp only [hf, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hmSome
+    obtain ⟨rfl, rfl⟩ := hmSome
+    obtain ⟨heMem, heEq⟩ := mem_of_find?_eq_some hf
+    simp only [beq_iff_eq] at heEq
+    exact ⟨hm, heMem, heEq⟩
+
+private theorem applySpawnArgs_wellFormed {caller? : Option SipId} {child : SipId}
+    {params : List ParamSpec} {args : List SpawnArg} :
+    ∀ {st : MonitorState} {mem' : MemPool},
+      st.WellFormed →
+      MonitorState.applySpawnArgs st.mem st.ipc caller? child params args = some mem' →
+      ({ st with mem := mem' } : MonitorState).WellFormed ∧
+        mem'.slabs.length = st.mem.slabs.length := by
+  induction params generalizing args with
+  | nil =>
+    intro st mem' hwf h
+    cases args with
+    | nil => cases h; exact ⟨hwf, rfl⟩
+    | cons _ _ => cases h
+  | cons p ps ih =>
+    intro st mem' hwf h
+    cases args with
+    | nil => cases p <;> simp only [MonitorState.applySpawnArgs] at h <;> cases h
+    | cons a rest =>
+      cases p with
+      | inlineWord ta =>
+        cases a with
+        | inlineWord val ta' =>
+          simp only [MonitorState.applySpawnArgs] at h
+          split at h
+          · exact ih hwf h
+          · cases h
+        | frozen _ _ _ | owned _ _ _ _ | chanSend _ | chanRecv _ => cases h
+      | frozen ta =>
+        cases a with
+        | frozen aid off ta' =>
+          simp only [MonitorState.applySpawnArgs] at h
+          split at h; · cases h
+          cases caller? with
+          | none => cases h
+          | some caller =>
+            dsimp only at h
+            cases hf : st.mem.findArena? aid with
+            | none => rw [hf] at h; cases h
+            | some arena =>
+              rw [hf] at h; dsimp only at h
+              split at h; · cases h
+              cases ha : st.mem.addArenaRef aid (.sip child) with
+              | none => rw [ha] at h; cases h
+              | some mem1 =>
+                rw [ha] at h; dsimp only at h
+                obtain ⟨hmem1, hslabs1, harenas1⟩ := addArenaRef_wellFormed hwf.memOk ha
+                have hwf1 : ({ st with mem := mem1 } : MonitorState).WellFormed :=
+                  { codeIdsNodup := hwf.codeIdsNodup
+                    codeHashesNodup := hwf.codeHashesNodup
+                    codeIdsLt := hwf.codeIdsLt
+                    codeAdmitted := hwf.codeAdmitted
+                    sipCodeAdmitted := hwf.sipCodeAdmitted
+                    schedOk := hwf.schedOk
+                    memOk := hmem1
+                    ipcOk := hwf.ipcOk
+                    ownedInTransit := by rw [hslabs1]; exact hwf.ownedInTransit
+                    frozenInQueueLive := by
+                      intro ch hch aid' off' ta'' hp
+                      obtain ⟨ar, har, harId, harTa⟩ := hwf.frozenInQueueLive ch hch aid' off' ta'' hp
+                      refine ⟨if ar.id == aid then { ar with refs := .sip child :: ar.refs } else ar,
+                        by rw [harenas1]; exact List.mem_map.mpr ⟨ar, har, rfl⟩, ?_, ?_⟩
+                      · split <;> exact harId
+                      · split <;> exact harTa
+                    arenaChanRefBalance := by
+                      intro ar' har' ch hch
+                      rw [harenas1] at har'
+                      obtain ⟨ar, har, rfl⟩ := List.mem_map.mp har'
+                      by_cases heq : ar.id = aid
+                      · simp only [heq, beq_self_eq_true, ↓reduceIte]
+                        rw [countOf_cons_ne (by intro hEq; cases hEq)]
+                        simpa [heq] using hwf.arenaChanRefBalance ar har ch hch
+                      · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte]
+                        exact hwf.arenaChanRefBalance ar har ch hch
+                    arenaChanRefExists := by
+                      intro ar' har' cid' hm
+                      rw [harenas1] at har'
+                      obtain ⟨ar, har, rfl⟩ := List.mem_map.mp har'
+                      by_cases heq : ar.id = aid
+                      · simp only [heq, beq_self_eq_true, ↓reduceIte, List.mem_cons] at hm
+                        rcases hm with hEq | ht
+                        · cases hEq
+                        · exact hwf.arenaChanRefExists ar har cid' ht
+                      · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at hm
+                        exact hwf.arenaChanRefExists ar har cid' hm }
+                obtain ⟨hwf2, hlen2⟩ := ih hwf1 h
+                exact ⟨hwf2, hlen2.trans (by rw [hslabs1])⟩
+        | inlineWord _ _ | owned _ _ _ _ | chanSend _ | chanRecv _ => cases h
+      | owned ta =>
+        cases a with
+        | owned sid off ta' cls =>
+          simp only [MonitorState.applySpawnArgs] at h
+          split at h; · cases h
+          cases caller? with
+          | none => cases h
+          | some caller =>
+            dsimp only at h
+            cases ht : st.mem.transferPrivateSlab caller child sid cls with
+            | none => rw [ht] at h; cases h
+            | some mem1 =>
+              rw [ht] at h; dsimp only at h
+              obtain ⟨hmem1, hlen1, harenas1, ⟨s0, hs0M, hs0Id, hs0Wr⟩, _, hkeep1⟩ :=
+                transferPrivateSlab_wellFormed hwf.memOk ht
+              have hwf1 : ({ st with mem := mem1 } : MonitorState).WellFormed :=
+                { codeIdsNodup := hwf.codeIdsNodup
+                  codeHashesNodup := hwf.codeHashesNodup
+                  codeIdsLt := hwf.codeIdsLt
+                  codeAdmitted := hwf.codeAdmitted
+                  sipCodeAdmitted := hwf.sipCodeAdmitted
+                  schedOk := hwf.schedOk
+                  memOk := hmem1
+                  ipcOk := hwf.ipcOk
+                  ownedInTransit := by
+                    intro ch hch sid' off' ta'' hp
+                    obtain ⟨⟨s, hs, hsid', ho⟩, hcnt⟩ := hwf.ownedInTransit ch hch sid' off' ta'' hp
+                    have hne : s.id ≠ sid := by
+                      intro hEq
+                      have hseq := findSlab_unique hwf.memOk hs hs0M (hEq.trans hs0Id.symm)
+                      rw [hseq] at ho
+                      have hnw := MemPool.Slab.inTransit_not_writable ho caller
+                      rw [hs0Wr] at hnw; cases hnw
+                    exact ⟨⟨s, hkeep1 s hs hne, hsid', ho⟩, hcnt⟩
+                  frozenInQueueLive := by rw [harenas1]; exact hwf.frozenInQueueLive
+                  arenaChanRefBalance := by rw [harenas1]; exact hwf.arenaChanRefBalance
+                  arenaChanRefExists := by rw [harenas1]; exact hwf.arenaChanRefExists }
+              obtain ⟨hwf2, hlen2⟩ := ih hwf1 h
+              exact ⟨hwf2, hlen2.trans hlen1⟩
+        | inlineWord _ _ | frozen _ _ _ | chanSend _ | chanRecv _ => cases h
+      | chanSend ta =>
+        cases a with
+        | chanSend cid =>
+          simp only [MonitorState.applySpawnArgs] at h
+          cases hf : st.ipc.find? cid with
+          | none => rw [hf] at h; cases h
+          | some ch =>
+            rw [hf] at h; dsimp only at h
+            split at h
+            · exact ih hwf h
+            · cases h
+        | inlineWord _ _ | frozen _ _ _ | owned _ _ _ _ | chanRecv _ => cases h
+      | chanRecv ta =>
+        cases a with
+        | chanRecv cid =>
+          simp only [MonitorState.applySpawnArgs] at h
+          cases hf : st.ipc.find? cid with
+          | none => rw [hf] at h; cases h
+          | some ch =>
+            rw [hf] at h; dsimp only at h
+            split at h
+            · exact ih hwf h
+            · cases h
+        | inlineWord _ _ | frozen _ _ _ | owned _ _ _ _ | chanSend _ => cases h
+
+private theorem foldl_terminateAndReclaim_wellFormed (sips : List SipId) (reason : KillReason) :
+    ∀ {st : MonitorState}, st.WellFormed →
+      let st' := sips.foldl (fun accSt sid => (accSt.terminateAndReclaim sid (.killed reason)).1) st
+      st'.WellFormed ∧ st'.mem.slabs.length = st.mem.slabs.length := by
+  induction sips with
+  | nil => intro st hwf; exact ⟨hwf, rfl⟩
+  | cons sid rest ih =>
+    intro st hwf
+    simp only [List.foldl_cons]
+    cases ht : st.terminateAndReclaim sid (.killed reason) with
+    | mk st1 resp =>
+      obtain ⟨hw1, hlen1⟩ := terminateAndReclaim_wellFormed hwf ht
+      obtain ⟨hw2, hlen2⟩ := ih hw1
+      exact ⟨hw2, hlen2.trans hlen1⟩
 
 /-! ## 6. Master Soundness & Conservation Theorems (`MonitorState.step`) -/
 
@@ -3145,6 +3399,73 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
     simp only [MonitorState.step] at hstep
     exact terminateAndReclaim_wellFormed hwf hstep
 
+  | createAccount principal principalKey parent? slabQuota fuelWeight =>
+    simp only [MonitorState.step] at hstep
+    split at hstep; · cases hstep; exact ⟨hwf, rfl⟩
+    cases hstep
+    exact
+      ⟨{ codeIdsNodup := hwf.codeIdsNodup
+         codeHashesNodup := hwf.codeHashesNodup
+         codeIdsLt := hwf.codeIdsLt
+         codeAdmitted := hwf.codeAdmitted
+         sipCodeAdmitted := hwf.sipCodeAdmitted
+         schedOk := hwf.schedOk
+         memOk := hwf.memOk
+         ipcOk := hwf.ipcOk
+         ownedInTransit := hwf.ownedInTransit
+         frozenInQueueLive := hwf.frozenInQueueLive
+         arenaChanRefBalance := hwf.arenaChanRefBalance
+         arenaChanRefExists := hwf.arenaChanRefExists }, rfl⟩
+
+  | lookupEntry targetAddr =>
+    simp only [MonitorState.step] at hstep
+    cases hl : st.lookupEntry? targetAddr with
+    | none => rw [hl] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+    | some pair => rw [hl] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+
+  | spawnEntry caller? account targetAddr args fuelBudget stackBase stackSize =>
+    simp only [MonitorState.step] at hstep
+    split at hstep; · cases hstep; exact ⟨hwf, rfl⟩
+    cases hl : st.lookupEntry? targetAddr with
+    | none => rw [hl] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+    | some pair =>
+      rcases pair with ⟨mod, entry⟩
+      rw [hl] at hstep; dsimp only at hstep
+      cases hs : st.sched.spawnInAccount mod.id account targetAddr fuelBudget stackBase stackSize with
+      | none => rw [hs] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+      | some spair =>
+        rcases spair with ⟨childSid, sched'⟩
+        rw [hs] at hstep; dsimp only at hstep
+        cases ha : MonitorState.applySpawnArgs st.mem st.ipc caller? childSid entry.params args with
+        | none => rw [ha] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+        | some mem' =>
+          rw [ha] at hstep; dsimp only at hstep; cases hstep
+          obtain ⟨hmodMem, _, _⟩ := lookupEntry?_mem hl
+          obtain ⟨hsc', _, hcode⟩ := spawnInAccount_wellFormed hwf.schedOk hs
+          have hwfSched : ({ st with sched := sched' } : MonitorState).WellFormed :=
+            { codeIdsNodup := hwf.codeIdsNodup
+              codeHashesNodup := hwf.codeHashesNodup
+              codeIdsLt := hwf.codeIdsLt
+              codeAdmitted := hwf.codeAdmitted
+              sipCodeAdmitted := by
+                intro r hr
+                rcases hcode r hr with hEq | ⟨r₀, hr₀, hEq⟩
+                · exact ⟨mod, hmodMem, hEq.symm⟩
+                · rw [← hEq]; exact hwf.sipCodeAdmitted r₀ hr₀
+              schedOk := hsc'
+              memOk := hwf.memOk
+              ipcOk := hwf.ipcOk
+              ownedInTransit := hwf.ownedInTransit
+              frozenInQueueLive := hwf.frozenInQueueLive
+              arenaChanRefBalance := hwf.arenaChanRefBalance
+              arenaChanRefExists := hwf.arenaChanRefExists }
+          exact applySpawnArgs_wellFormed hwfSched ha
+
+  | killAccount account reason =>
+    simp only [MonitorState.step] at hstep
+    cases hstep
+    exact foldl_terminateAndReclaim_wellFormed (st.liveAccountSips account) reason hwf
+
 /-- Corollary: `MonitorState.step` preserves `MonitorState.WellFormed`. -/
 theorem step_preserves_wellFormed {st st' : MonitorState} {req : MonitorReq} {resp : MonitorResp}
     (hwf : st.WellFormed) (hstep : st.step req = (st', resp)) : st'.WellFormed :=
@@ -3354,6 +3675,21 @@ theorem killSip_reclaims_all {st st' : MonitorState} {sip : SipId} {reason : Kil
     have hnw : s.writableBy sip = false := by
       simp [Slab.writableBy, ho, beq_false_of_ne hne]
     exact hkeep2 s hs1 hnw hnotFr
+
+/-- **Fail-Closed Function Registry (`spawnEntry_unloaded_rejected`)**:
+spawning any `targetAddr` that has not been loaded into the living runtime's Function Registry
+via `admitCode` is unconditionally refused with zero state change. -/
+theorem spawnEntry_unloaded_rejected (st : MonitorState) (caller? : Option SipId)
+    (account : AccountId) (targetAddr : Digest) (args : List SpawnArg)
+    (fuelBudget : Nat) (stackBase : UInt64) (stackSize : Nat)
+    (hnone : st.lookupEntry? targetAddr = none) :
+    ∃ reason,
+      st.step (.spawnEntry caller? account targetAddr args fuelBudget stackBase stackSize) =
+        (st, .rejected reason) := by
+  simp only [MonitorState.step]
+  split
+  · exact ⟨_, rfl⟩
+  · rw [hnone]; exact ⟨_, rfl⟩
 
 /-! ## 8. Non-Vacuity Witness (`init_mkUniform_wellFormed`) -/
 

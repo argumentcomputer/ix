@@ -131,10 +131,42 @@ private theorem getMany_putMany {α : Type} (put : α → List UInt8) (dec : Dec
     dsimp only
     rw [ih (fun y hy => hP y (List.mem_cons_of_mem _ hy))]
 
+private theorem entryKind_roundtrip (k : EntryKind) : EntryKind.ofUInt8? k.toUInt8 = some k := by
+  cases k <;> rfl
+
+private theorem paramSpec_roundtrip (p : ParamSpec) :
+    ParamSpec.ofTag? p.tag p.typeAddr = some p := by
+  cases p <;> rfl
+
+private theorem getParamSpec_putParamSpec (p : ParamSpec) (rest : List UInt8) :
+    getParamSpec (putParamSpec p ++ rest) = some (p, rest) := by
+  unfold putParamSpec getParamSpec
+  simp only [List.cons_append, List.nil_append, getByte]
+  rw [getDigest_putDigest]
+  dsimp only
+  rw [paramSpec_roundtrip]
+
+private theorem getEntrySpec_putEntrySpec (e : EntrySpec) (hpl : e.params.length < 2 ^ 32)
+    (rest : List UInt8) :
+    getEntrySpec (putEntrySpec e ++ rest) = some (e, rest) := by
+  unfold putEntrySpec getEntrySpec
+  simp only [List.append_assoc]
+  rw [getDigest_putDigest]; dsimp only
+  rw [getU32LE_putU32LE]; dsimp only
+  simp only [List.cons_append, List.nil_append, getByte, entryKind_roundtrip]
+  rw [getU32LE_putU32LE]; dsimp only
+  simp only [UInt32.toNat_ofNat', Nat.mod_eq_of_lt hpl]
+  rw [getMany_putMany putParamSpec getParamSpec (fun _ => True)
+    (fun p r _ => getParamSpec_putParamSpec p r) e.params (fun _ _ => trivial)]
+  dsimp only
+  rw [getDigest_putDigest]
+
 /-! ## 2. Lossless `.ixsip` Wire Roundtrip (`decodeImage_encodeImage`) -/
 
 /-- Bounds required for an `IxSipImage` to fit in the 32-bit length fields of `.ixsip` v1. -/
 structure ImageEncodable (img : IxSipImage) : Prop where
+  entriesLt   : img.entries.length < 2 ^ 32
+  paramsLt    : ∀ e ∈ img.entries, e.params.length < 2 ^ 32
   textLt      : img.text.length < 2 ^ 32
   rodataLt    : img.rodata.length < 2 ^ 32
   relocsLt    : img.relocs.length < 2 ^ 32
@@ -198,7 +230,7 @@ theorem decodeImage_encodeImage (img : IxSipImage) (henc : ImageEncodable img) :
   rw [getU32LE_putU32LE]; dsimp only
   rw [getU32LE_putU32LE]; dsimp only
   rw [getDigest_putDigest]; dsimp only
-  rw [getDigest_putDigest]; dsimp only
+  rw [getU32LE_putU32LE]; dsimp only
   rw [getU32LE_putU32LE]; dsimp only
   rw [getU32LE_putU32LE]; dsimp only
   rw [getU32LE_putU32LE]; dsimp only
@@ -207,8 +239,8 @@ theorem decodeImage_encodeImage (img : IxSipImage) (henc : ImageEncodable img) :
       some ([0, 0, 0, 0, 0, 0, 0], tail) := fun tail => rfl
   rw [hrsv]
   dsimp only
-  simp only [UInt32.toNat_ofNat', Nat.mod_eq_of_lt henc.textLt, Nat.mod_eq_of_lt henc.rodataLt,
-    Nat.mod_eq_of_lt henc.relocsLt, Nat.mod_eq_of_lt henc.btypesLt]
+  simp only [UInt32.toNat_ofNat', Nat.mod_eq_of_lt henc.entriesLt, Nat.mod_eq_of_lt henc.textLt,
+    Nat.mod_eq_of_lt henc.rodataLt, Nat.mod_eq_of_lt henc.relocsLt, Nat.mod_eq_of_lt henc.btypesLt]
   rw [takeBytes_append]; dsimp only
   rw [takeBytes_append]; dsimp only
   rw [getMany_putMany putReloc getReloc (fun _ => True)
@@ -217,8 +249,28 @@ theorem decodeImage_encodeImage (img : IxSipImage) (henc : ImageEncodable img) :
   rw [getMany_putMany putBoundaryType getBoundaryType (fun t => t.abiVersion < 2 ^ 32)
     (fun t rest ht => getBoundaryType_putBoundaryType t ht rest) img.boundaryTypes henc.btypesVerLt]
   dsimp only
+  rw [getMany_putMany putEntrySpec getEntrySpec (fun e => e.params.length < 2 ^ 32)
+    (fun e rest he => getEntrySpec_putEntrySpec e he rest) img.entries henc.paramsLt]
+  dsimp only
   rw [getProofBody_putProofBody img.proof henc.proofBounds]
   rfl
+
+/-- **Pure-Module Stub Confinement (`validateImage_pure_no_effect_stubs`)**:
+if a validated `.ixsip` image exports only `.pure` entrypoints, then every relocation in
+`img.relocs` targets exclusively pure-safe stubs (`yield`, `slabAlloc`, `slabFree`) — never
+IPC, arena freezing/dropping, host I/O, or explicit `exit`. -/
+theorem validateImage_pure_no_effect_stubs {img : IxSipImage}
+    (hval : validateImage img = true)
+    (hpure : ∀ e ∈ img.entries, e.kind = .pure) :
+    ∀ r ∈ img.relocs, r.stub.isPureAllowed = true := by
+  unfold validateImage at hval
+  simp only [Bool.and_eq_true] at hval
+  have hpureAll : img.entries.all (fun e => e.kind == .pure) = true :=
+    List.all_eq_true.mpr (fun e he => by simp [hpure e he])
+  have hcond := hval.1.1.2
+  rw [hpureAll] at hcond
+  simp only [↓reduceIte, List.all_eq_true] at hcond
+  exact hcond
 
 /-! ## 3. Load-Time `call rel32` Relocation Confinement Proofs -/
 

@@ -36,21 +36,23 @@ Offset   Size   Field
 4        2      version : u16 (= 1)
 6        1      isa : u8 (0=base, 1=sse42, 2=avx2, 3=scalarOnly)
 7        1      policy : u8 (0=immortal, 1=zeroRc, 2=plainRc)
-8        4      entryOffset : u32 (byte offset in .text, < textLen)
+8        4      initOffset : u32 (`cx_init` byte offset in .text, < textLen)
 12       4      minStackBytes : u32 (> 0, 16-byte aligned)
 16       32     envRoot : Digest (4 × u64 LE)
-48       32     targetAddr : Digest (4 × u64 LE)
-80       4      textLen : u32
-84       4      rodataLen : u32
-88       4      relocCount : u32
-92       4      boundaryTypeCount : u32
-96       1      proofTag : u8 (0=devUnsigned, 1=recheckCert, 2=starkProof)
-97       7      reserved (must be 0x00 × 7)
+48       4      entryCount : u32 (> 0)
+52       4      textLen : u32
+56       4      rodataLen : u32
+60       4      relocCount : u32
+64       4      boundaryTypeCount : u32
+68       1      proofTag : u8 (0=devUnsigned, 1=recheckCert, 2=starkProof)
+69       7      reserved (must be 0x00 × 7)
 ──────
-104      textLen                .text (canonical pre-relocation bytes)
+76       textLen                .text (canonical pre-relocation bytes)
 ...      rodataLen              .rodata
 ...      relocCount × 5         relocs: (textOffset : u32 LE, stubId : u8)
 ...      boundaryTypeCount × 37 boundaryTypes: (typeAddr : 32B, firstOrder : u8, abiVersion : u32)
+...      entryCount × variable  entries: (targetAddr : 32B, textOffset : u32, kind : u8,
+                                          paramCount : u32, params : paramCount × 33B, retType : 32B)
 ...      variable               proof payload (omitted from `canonicalImageBytes`)
 ```
 -/
@@ -69,8 +71,8 @@ def magicBytes : List UInt8 := [0x49, 0x58, 0x53, 0x50]
 /-- Current canonical `.ixsip` format version. -/
 def currentVersion : UInt16 := 1
 
-/-- Fixed header byte length (`104` bytes). -/
-def headerBytes : Nat := 104
+/-- Fixed header byte length (`76` bytes). -/
+def headerBytes : Nat := 76
 
 /-- x86-64 `call rel32` opcode byte (`0xE8`). -/
 def callRel32Opcode : UInt8 := 0xE8
@@ -160,6 +162,13 @@ def StubId.ofUInt8? : UInt8 → Option StubId
   | 8 => some .exit
   | _ => none
 
+/-- Whether a stub is permitted inside a `.pure`-only `.ixsip` module: only cooperative
+fuel yields and allocator slab acquisition/release (`yield`, `slabAlloc`, `slabFree`).
+Pure modules can never invoke IPC, arena freezing/dropping, or host I/O. -/
+def StubId.isPureAllowed : StubId → Bool
+  | .yield | .slabAlloc | .slabFree => true
+  | _ => false
+
 /-! ## 2. Relocations, Admission Proofs & `IxSipImage` -/
 
 /-- A direct `call rel32` relocation site inside `.text`.
@@ -184,16 +193,17 @@ def AdmissionProof.tag : AdmissionProof → UInt8
   | .recheckCert _ _   => 1
   | .starkProof _ _ _  => 2
 
-/-- A complete decoded `.ixsip` binary image. Byte sections use `List UInt8` so
-roundtrip and patching proofs stay cleanly in pure `Init` Lean without `ByteArray` FFI. -/
+/-- A complete decoded `.ixsip` binary image exporting one or more typed functions (`entries`)
+registered into the living runtime's Function Registry on `load`. Byte sections use `List UInt8`
+so roundtrip and patching proofs stay cleanly in pure `Init` Lean without `ByteArray` FFI. -/
 structure IxSipImage where
   version       : UInt16 := currentVersion
   isa           : IsaTier := .x86_64_base
   policy        : CompilePolicyTag := .plainRc
-  entryOffset   : UInt32
+  initOffset    : UInt32 := 0
   minStackBytes : UInt32
   envRoot       : Digest
-  targetAddr    : Digest
+  entries       : List EntrySpec
   text          : List UInt8
   rodata        : List UInt8
   relocs        : List StubReloc
@@ -228,6 +238,17 @@ def putBoundaryType (t : CanonicalTypeAbi) : List UInt8 :=
   [if t.firstOrder then 1 else 0] ++
   putU32LE (UInt32.ofNat t.abiVersion)
 
+def putParamSpec (p : ParamSpec) : List UInt8 :=
+  [p.tag] ++ putDigest p.typeAddr
+
+def putEntrySpec (e : EntrySpec) : List UInt8 :=
+  putDigest e.targetAddr ++
+  putU32LE e.textOffset ++
+  [e.kind.toUInt8] ++
+  putU32LE (UInt32.ofNat e.params.length) ++
+  (e.params.map putParamSpec).flatten ++
+  putDigest e.retType
+
 def putProofBody : AdmissionProof → List UInt8
   | .devUnsigned => []
   | .recheckCert claim cert =>
@@ -245,10 +266,10 @@ def canonicalImageBytes (img : IxSipImage) : List UInt8 :=
   magicBytes ++
   putU16LE img.version ++
   [img.isa.toUInt8, img.policy.toUInt8] ++
-  putU32LE img.entryOffset ++
+  putU32LE img.initOffset ++
   putU32LE img.minStackBytes ++
   putDigest img.envRoot ++
-  putDigest img.targetAddr ++
+  putU32LE (UInt32.ofNat img.entries.length) ++
   putU32LE (UInt32.ofNat img.text.length) ++
   putU32LE (UInt32.ofNat img.rodata.length) ++
   putU32LE (UInt32.ofNat img.relocs.length) ++
@@ -256,17 +277,18 @@ def canonicalImageBytes (img : IxSipImage) : List UInt8 :=
   img.text ++
   img.rodata ++
   (img.relocs.map putReloc).flatten ++
-  (img.boundaryTypes.map putBoundaryType).flatten
+  (img.boundaryTypes.map putBoundaryType).flatten ++
+  (img.entries.map putEntrySpec).flatten
 
 /-- Encode an `IxSipImage` to its complete canonical `.ixsip` wire byte stream. -/
 def encodeImage (img : IxSipImage) : List UInt8 :=
   magicBytes ++
   putU16LE img.version ++
   [img.isa.toUInt8, img.policy.toUInt8] ++
-  putU32LE img.entryOffset ++
+  putU32LE img.initOffset ++
   putU32LE img.minStackBytes ++
   putDigest img.envRoot ++
-  putDigest img.targetAddr ++
+  putU32LE (UInt32.ofNat img.entries.length) ++
   putU32LE (UInt32.ofNat img.text.length) ++
   putU32LE (UInt32.ofNat img.rodata.length) ++
   putU32LE (UInt32.ofNat img.relocs.length) ++
@@ -276,6 +298,7 @@ def encodeImage (img : IxSipImage) : List UInt8 :=
   img.rodata ++
   (img.relocs.map putReloc).flatten ++
   (img.boundaryTypes.map putBoundaryType).flatten ++
+  (img.entries.map putEntrySpec).flatten ++
   putProofBody img.proof
 
 /-- Pure byte-stream decoder monad (`List UInt8 → Option (α × List UInt8)`). -/
@@ -361,6 +384,42 @@ def getMany {α : Type} (dec : Decoder α) : Nat → Decoder (List α)
       | none => none
       | some (xs, r2) => some (x :: xs, r2)
 
+def getParamSpec (bs : List UInt8) : Option (ParamSpec × List UInt8) :=
+  match getByte bs with
+  | none => none
+  | some (tag, r1) =>
+    match getDigest r1 with
+    | none => none
+    | some (ta, r2) =>
+      match ParamSpec.ofTag? tag ta with
+      | none => none
+      | some p => some (p, r2)
+
+def getEntrySpec (bs : List UInt8) : Option (EntrySpec × List UInt8) :=
+  match getDigest bs with
+  | none => none
+  | some (ta, r1) =>
+    match getU32LE r1 with
+    | none => none
+    | some (off, r2) =>
+      match getByte r2 with
+      | none => none
+      | some (kb, r3) =>
+        match EntryKind.ofUInt8? kb with
+        | none => none
+        | some kind =>
+          match getU32LE r3 with
+          | none => none
+          | some (pCnt, r4) =>
+            match getMany getParamSpec pCnt.toNat r4 with
+            | none => none
+            | some (params, r5) =>
+              match getDigest r5 with
+              | none => none
+              | some (retTy, r6) =>
+                some ({ targetAddr := ta, textOffset := off, kind := kind,
+                        params := params, retType := retTy }, r6)
+
 def getProofBody (tag : UInt8) (bs : List UInt8) : Option (AdmissionProof × List UInt8) :=
   match tag with
   | 0 => some (.devUnsigned, bs)
@@ -419,16 +478,16 @@ def decodeImage (bs : List UInt8) : Option IxSipImage :=
             | some pol =>
               match getU32LE r3 with
               | none => none
-              | some (entryOff, r4) =>
+              | some (initOff, r4) =>
                 match getU32LE r4 with
                 | none => none
                 | some (minStack, r5) =>
                   match getDigest r5 with
                   | none => none
                   | some (envRoot, r6) =>
-                    match getDigest r6 with
+                    match getU32LE r6 with
                     | none => none
-                    | some (targetAddr, r7) =>
+                    | some (entryCnt, r7) =>
                       match getU32LE r7 with
                       | none => none
                       | some (textLen, r8) =>
@@ -460,24 +519,27 @@ def decodeImage (bs : List UInt8) : Option IxSipImage :=
                                         match getMany getBoundaryType btCnt.toNat r16 with
                                         | none => none
                                         | some (bts, r17) =>
-                                          match getProofBody proofTag r17 with
+                                          match getMany getEntrySpec entryCnt.toNat r17 with
                                           | none => none
-                                          | some (proof, rest) =>
-                                            if rest.isEmpty then
-                                              some
-                                                { version := ver
-                                                  isa := isa
-                                                  policy := pol
-                                                  entryOffset := entryOff
-                                                  minStackBytes := minStack
-                                                  envRoot := envRoot
-                                                  targetAddr := targetAddr
-                                                  text := text
-                                                  rodata := rodata
-                                                  relocs := relocs
-                                                  boundaryTypes := bts
-                                                  proof := proof }
-                                            else none
+                                          | some (entries, r18) =>
+                                            match getProofBody proofTag r18 with
+                                            | none => none
+                                            | some (proof, rest) =>
+                                              if rest.isEmpty then
+                                                some
+                                                  { version := ver
+                                                    isa := isa
+                                                    policy := pol
+                                                    initOffset := initOff
+                                                    minStackBytes := minStack
+                                                    envRoot := envRoot
+                                                    entries := entries
+                                                    text := text
+                                                    rodata := rodata
+                                                    relocs := relocs
+                                                    boundaryTypes := bts
+                                                    proof := proof }
+                                              else none
 
 /-! ## 4. Structural Validation & Load-Time `call rel32` Patching -/
 
@@ -499,23 +561,39 @@ def relocsStrictlyDisjoint : List StubReloc → Bool
     decide (r1.textOffset.toNat + 5 ≤ r2.textOffset.toNat) &&
     relocsStrictlyDisjoint (r2 :: rest)
 
+/-- Check that all exported `EntrySpec`s in a module have distinct 256-bit `targetAddr`s. -/
+def entriesDistinctAddrs : List EntrySpec → Bool
+  | [] => true
+  | e :: rest =>
+    !(rest.any fun e' => e'.targetAddr == e.targetAddr) &&
+    entriesDistinctAddrs rest
+
 /-- Fail-closed structural validator for an `.ixsip` image (checked before patching or
 admission):
 - `version == currentVersion` (`1`),
 - non-empty `.text` fitting in the 2 GiB code window (`≤ 2^30`),
-- `entryOffset < text.length`,
+- `initOffset < text.length`,
+- non-empty `entries` with distinct `targetAddr`s and every `e.textOffset < text.length`,
 - `minStackBytes > 0` and 16-byte aligned,
 - every declared `boundaryType` is first-order (no closures across SIPs),
+- if all exported entries are `.pure`, every relocation targets only pure-safe stubs
+  (`yield`, `slabAlloc`, `slabFree` — zero IPC, arena, or host I/O stubs),
 - every `StubReloc` sits at a canonical `E8 00 00 00 00` placeholder in `.text`,
 - `relocs` are strictly sorted and non-overlapping. -/
 def validateImage (img : IxSipImage) : Bool :=
   img.version == currentVersion &&
   decide (0 < img.text.length) &&
   decide (img.text.length ≤ 2 ^ 30) &&
-  decide (img.entryOffset.toNat < img.text.length) &&
+  decide (img.initOffset.toNat < img.text.length) &&
+  decide (0 < img.entries.length) &&
+  entriesDistinctAddrs img.entries &&
+  img.entries.all (fun e => decide (e.textOffset.toNat < img.text.length)) &&
   decide (0 < img.minStackBytes.toNat) &&
   decide (img.minStackBytes.toNat % 16 == 0) &&
   img.boundaryTypes.all (fun t => t.firstOrder) &&
+  (if img.entries.all (fun e => e.kind == .pure)
+    then img.relocs.all (fun r => r.stub.isPureAllowed)
+    else true) &&
   relocsStrictlyDisjoint img.relocs &&
   img.relocs.all (relocSiteCanonical img.text)
 
@@ -624,16 +702,18 @@ inductive AdmitOutcome where
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr
 
 /-- Build the `CodeModule` descriptor passed to `MonitorReq.admitCode` once an `.ixsip`
-has passed structural validation and proof/cache admission. -/
+has passed structural validation and proof/cache admission. Registers all `img.entries`
+into the living runtime's Function Registry. -/
 def toAdmittedCodeModule (codeHash : Digest) (loadBase : UInt64) (img : IxSipImage) : CodeModule :=
   { id := 0
     elfHash := codeHash
     envRoot := img.envRoot
-    targetAddr := img.targetAddr
+    targetAddr := (img.entries.head?.map (·.targetAddr)).getD img.envRoot
     codeBase := loadBase
     textSize := img.text.length
     ring0Admitted := true
-    boundaryTypes := img.boundaryTypes }
+    boundaryTypes := img.boundaryTypes
+    entries := img.entries }
 
 /-- **Fail-closed `.ixsip` Admission Gate (`admitImage`)**:
 Given a caller-supplied pre-relocation `codeHash` (`BLAKE3(canonicalImageBytes img)`),

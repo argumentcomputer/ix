@@ -267,6 +267,21 @@ def attachFromChannel (pool : MemPool) (toSip : SipId) (sid : SlabId) (cid : Cha
       else none
     | none => none
 
+/-- Direct zero-copy ownership transfer of a private slab `sid` from `fromSip` to `toSip`
+under size class `cls` (used when passing an `.owned` argument directly at `spawnEntry`). -/
+def transferPrivateSlab (pool : MemPool) (fromSip toSip : SipId) (sid : SlabId) (cls : Nat) :
+    Option MemPool :=
+  if !isValidSizeClass cls then none
+  else if pool.privateSlabCount toSip ≥ pool.sipQuota then none
+  else
+    match pool.findSlab? sid with
+    | some s =>
+      if s.writableBy fromSip then
+        let slabs' := updateSlab pool.slabs sid fun s => { s with owner := .sipPrivate toSip cls }
+        some { pool with slabs := slabs' }
+      else none
+    | none => none
+
 /-- Reclaim every `.inTransit cid` slab (used when channel `cid` closes with unread owned
 messages) and drop every `.inChannel cid` arena reference for `cid`. -/
 def reclaimChannel (pool : MemPool) (cid : ChanId) : MemPool :=

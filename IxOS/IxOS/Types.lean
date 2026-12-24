@@ -53,6 +53,13 @@ abbrev ChanId := Nat
 /-- Worker core / OS thread index in the M:N cooperative scheduler. -/
 abbrev CoreId := Nat
 
+/-- Identity of a human user, tenant, or system principal (ultimately backed by a
+256-bit public key hash `principalKey : Digest`). Grants ZERO ambient authority. -/
+abbrev PrincipalId := Nat
+
+/-- Hierarchical resource-accounting scope (slab quota, fuel weight, teardown subtree). -/
+abbrev AccountId := Nat
+
 /-! ## 71-Class Size Table (Matching `IxCC.Rt.Rc.Classes`) -/
 
 /-- Maximum size class in `IxCC`'s verified RC runtime (`1..71`). -/
@@ -91,10 +98,131 @@ structure CanonicalTypeAbi where
   abiVersion : Nat  := 1
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
+/-! ## Principals, Accounts & Explicit Capabilities (Zero Ambient Authority) -/
+
+/-- Resource-accounting scope owned by a `PrincipalId`.
+Running under an `Account` charges slab allocations and defines the subtree torn down by
+`killAccount`, but NEVER grants ambient IPC, file, or spawn authority: all authority flows
+strictly through explicit typed capability handles (`SpawnCap`, `LoadCap`, `Chan a_T`, etc.). -/
+structure Account where
+  id           : AccountId
+  principal    : PrincipalId
+  principalKey : Digest
+  parent?      : Option AccountId := none
+  slabQuota    : Nat
+  fuelWeight   : Nat := 1
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+/-- Explicit capability to query the Monitor's loaded Function Registry (`targetAddr ↦ EntrySpec`). -/
+structure LookupCap where
+  holder : SipId
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+/-- Explicit capability to submit `.ixsip` images to the Monitor's admission/load gate. -/
+structure LoadCap where
+  holder : SipId
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+/-- Explicit capability to spawn new SIPs charged to `account` (bounded by that account's quota). -/
+structure SpawnCap where
+  holder  : SipId
+  account : AccountId
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+/-- Explicit capability to terminate SIPs belonging to `account`. -/
+structure KillCap where
+  holder  : SipId
+  account : AccountId
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+/-- Explicit capability to invoke a narrow external I/O device/host bridge (Stage 1 Linux /
+Stage 3 VirtIO driver SIPs only; ordinary SIPs use typed `Chan` IPC). -/
+structure IoCap where
+  holder   : SipId
+  deviceId : Nat
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+/-! ## Multi-Entrypoint Signatures (`EntryKind`, `ParamSpec`, `EntrySpec`, `SpawnArg`) -/
+
+/-- Execution discipline of an exported entrypoint inside an `.ixsip` module:
+- `.pure`: side-effect-free function `A₁ → … → Aₖ → B` (only `yield`/`slabAlloc`/`slabFree`
+  stubs permitted; deterministic, memoizable, zero capabilities required);
+- `.monadic`: direct-style `RtM` coroutine running on a SIP stack with `call rel32` stubs;
+- `.monadicStep`: pure `IxCC.Sys.Session` X4 `StepMachine` (`init` + `step` with empty stack
+  between yields, enabling single-root boundary compaction). -/
+inductive EntryKind where
+  | pure
+  | monadic
+  | monadicStep
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+def EntryKind.toUInt8 : EntryKind → UInt8
+  | .pure        => 0
+  | .monadic     => 1
+  | .monadicStep => 2
+
+def EntryKind.ofUInt8? : UInt8 → Option EntryKind
+  | 0 => some .pure
+  | 1 => some .monadic
+  | 2 => some .monadicStep
+  | _ => none
+
+/-- Declared parameter specification for an exported `.ixsip` entrypoint, pinning both
+the passing convention (value vs. zero-copy arena/slab vs. channel endpoint) and the exact
+256-bit Ixon type address `typeAddr`. -/
+inductive ParamSpec where
+  | inlineWord (typeAddr : Digest)
+  | frozen     (typeAddr : Digest)
+  | owned      (typeAddr : Digest)
+  | chanSend   (typeAddr : Digest)
+  | chanRecv   (typeAddr : Digest)
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+def ParamSpec.tag : ParamSpec → UInt8
+  | .inlineWord _ => 0
+  | .frozen _     => 1
+  | .owned _      => 2
+  | .chanSend _   => 3
+  | .chanRecv _   => 4
+
+def ParamSpec.typeAddr : ParamSpec → Digest
+  | .inlineWord ta | .frozen ta | .owned ta | .chanSend ta | .chanRecv ta => ta
+
+def ParamSpec.ofTag? (tag : UInt8) (ta : Digest) : Option ParamSpec :=
+  match tag with
+  | 0 => some (.inlineWord ta)
+  | 1 => some (.frozen ta)
+  | 2 => some (.owned ta)
+  | 3 => some (.chanSend ta)
+  | 4 => some (.chanRecv ta)
+  | _ => none
+
+/-- Exported function descriptor inside an `.ixsip` module's entrypoint table.
+Loading an `.ixsip` registers every `EntrySpec` into the living runtime's Function Registry
+keyed by its 256-bit content address `targetAddr`; spawning selects an entry by `targetAddr`
+(no mandatory `main` name or separate file). -/
+structure EntrySpec where
+  targetAddr : Digest
+  textOffset : UInt32
+  kind       : EntryKind := .monadic
+  params     : List ParamSpec := []
+  retType    : Digest
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+/-- Concrete typed argument supplied when spawning a SIP from a loaded `EntrySpec`. -/
+inductive SpawnArg where
+  | inlineWord (val : UInt64) (typeAddr : Digest)
+  | frozen     (arena : ArenaId) (offset : Nat) (typeAddr : Digest)
+  | owned      (slab : SlabId) (offset : Nat) (typeAddr : Digest) (recvCls : Nat)
+  | chanSend   (chan : ChanId)
+  | chanRecv   (chan : ChanId)
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
 /-! ## Admitted Code Modules (2 GiB W^X Code Window) -/
 
 /-- An admitted, verified `.text` image mapped read-execute inside the living runtime's
-code window. Multiple SIP instances running the same `elfHash` share one `CodeModule`. -/
+code window. Multiple SIP instances running the same `elfHash` share one `CodeModule`.
+Loading a `CodeModule` registers all of its `entries` in the Monitor's Function Registry. -/
 structure CodeModule where
   id            : CodeId
   elfHash       : Digest
@@ -107,6 +235,8 @@ structure CodeModule where
   ring0Admitted : Bool
   /-- Canonical cross-SIP types this module is compiled to produce/consume over channels. -/
   boundaryTypes : List CanonicalTypeAbi := []
+  /-- Exported functions registered into the living runtime's Function Registry on `load`. -/
+  entries       : List EntrySpec := []
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 /-! ## Zero-Copy Typed IPC Payloads -/

@@ -110,13 +110,80 @@ shell (`IxCC.X86.Exe.Shell`), `IxOS` loads a minimal custom position-independent
 **`.ixsip`** (executable codec, validator, relocation patcher, and admission cache in
 `IxOS.Format`; machine-checked proofs in `IxOS.FormatProof`).
 
-### 2.1 Position-Independent `.ixsip` Image & Load-Time `rel32` Patching
+### 2.1 Processes, Entrypoints, `load` vs. `spawn`, and Programmer UX
 
-- **Canonical pre-relocation bytes (`canonicalImageBytes`)**: Contains the 96-byte fixed header
-  (`"IXSP"` magic, `version = 1`, `isa`, `policy`, `entryOffset`, `minStackBytes`, `envRoot`,
-  `targetAddr`, section lengths) followed by `.text`, `.rodata`, strictly sorted non-overlapping
-  `relocs`, and first-order `boundaryTypes`. Every stub call in `.text` is encoded as the
-  canonical 5-byte placeholder `E8 00 00 00 00` (`call rel32`).
+IxOS cleanly separates **immutable verified code** from **live execution domains**:
+
+- **`CodeModule` (`.ixsip` file)** — immutable, verified `.text` + `.rodata` + multi-entrypoint
+  table `entries : List EntrySpec`, content-addressed by `codeHash`. Loading an `.ixsip` does
+  **not** run anything; it maps `.text` `RX` once in the 2 GiB code window and registers every
+  exported function in the living runtime's **Function Registry**:
+  ```
+  targetAddr (256-bit Ixon hash)  ──►  (codeId, textOffset, EntryKind, params, retType)
+  ```
+- **Process / SIP (`SipId`)** — a live isolation, memory, and capability domain instantiated
+  from any loaded `targetAddr` via `spawnEntry(caller?, account, targetAddr, args)`. Because
+  spawning allocates only a small stack + initial slab (no page table, no `.text` copy),
+  a SIP *is* the lightweight concurrency unit (Erlang/Singularity style): zero shared mutable
+  memory, zero data races, zero atomic RC, and 100% crash/kill reclamation.
+- **No mandatory `main` name or separate file:** Programmers mark any function(s) in any module
+  with `@[ixos_entry]` (or select any third-party definition at build time with
+  `ixcc compile --ixos --entry <name|addr>`). One `.ixsip` can export multiple cooperating
+  roles (e.g. `supervisor`, `worker`, `parsePacket`) sharing one `RX` `.text` mapping.
+- **Pure vs. monadic entrypoints (`EntryKind`):**
+  - `.pure` (`A₁ → … → Aₖ → B`): side-effect-free; `validateImage` forbids IPC/arena/IO stubs
+    (`validateImage_pure_no_effect_stubs`), enabling zero-capability safety, deterministic
+    memoization, and fork-join parallelism (`IxCC.Sys.Thread.Model`).
+  - `.monadic` (`A₁ → … → Aₖ → RtM R`): direct-style coroutine over the primitive runtime
+    interaction monad `IxOS.RtM`, lowered to direct `call rel32` into the 9 fixed `StubId`s.
+  - `.monadicStep`: `IxCC.Sys.Session` X4 `StepMachine` (`init` + `step` with an empty stack
+    between yields, enabling trivial single-root boundary compaction).
+- **Typed zero-copy spawn arguments (`SpawnArg`):** Unlike Unix string `argv`, `spawnEntry`
+  typechecks every argument against `EntrySpec.params` (exact 256-bit `typeAddr`), supporting
+  inline scalars, zero-copy `.frozen` pointers (atomically adding `.sip child` to `arena.refs`),
+  zero-copy `.owned` slabs (atomically transferring exclusive write ownership), and typed
+  channel capabilities (`.chanSend` / `.chanRecv`).
+
+### 2.2 Users, Principals & Zero Ambient Authority (`PrincipalId` + `Account`)
+
+Instead of Linux's ambient-authority `uid` / `root` (`uid = 0`):
+
+- **Principals & Hierarchical Accounts (`Account`):** Every user or service principal is
+  identified by a `PrincipalId` + 256-bit `principalKey : Digest` and owns hierarchical
+  `Account` scopes (slab quota, fuel weight, subtree teardown via `killAccount`, and
+  scrub-on-cross-principal slab reuse).
+- **Zero ambient authority:** Belonging to Alice's `PrincipalId` grants a SIP *zero* automatic
+  file, IPC, or spawn rights. All authority flows strictly through explicit typed capability
+  values (`LookupCap`, `LoadCap`, `SpawnCap`, `KillCap`, `IoCap`, `SendChan`, `RecvChan`)
+  passed at `spawnEntry` and double-checked by the Monitor Core.
+- **No `uid = 0` god user:** Boot-time administrative powers are split across minimal isolated
+  system SIPs (`CodeAdmitCap`, `AccountAdminCap`, per-device `IoCap`).
+
+### 2.3 User Input, Shell SIP & Primitive Runtime Monad (`IxOS.RtM`)
+
+User input is captured by an ordinary, unprivileged **Shell SIP** running under the user's
+`PrincipalId` (receiving keystrokes over `Chan ConsoleInput` from a Stage 1 Linux `stdin`/pty
+bridge or a Stage 3 Console Driver SIP). Human command names and `$PATH` stay outside the
+trusted Monitor Core inside a **Catalog / Store SIP**:
+
+1. Shell SIP resolves `"parsePacket" ↦ targetAddr` via the Catalog SIP (or accepts a raw hash);
+2. Shell SIP calls `RtM.lookupEntry lookupCap targetAddr` against the Monitor's Function Registry;
+3. On a miss (`none`), Shell SIP fetches `.ixsip` bytes from the Store SIP and calls
+   `RtM.loadCode loadCap mod` (verified via `AdmissionCache` / `AdmissionProof`);
+4. Shell SIP calls `RtM.spawn spawnCap targetAddr args` to launch the child SIP with typed args.
+
+All runtime communication is exposed to Ix programmers through one **kernel-pure algebraic
+interaction monad** (`IxOS.RtM`, modeled on `IxCC.Sys.Prog` with `Monad`, `LawfulMonad`,
+productive `loop`, static `UsesOnly` confinement, and `IxOS.RtMBridge.stepRtM` executing
+directly on `MonitorState.step`).
+
+### 2.4 Position-Independent `.ixsip` Image & Load-Time `rel32` Patching
+
+- **Canonical pre-relocation bytes (`canonicalImageBytes`)**: Contains the 76-byte fixed header
+  (`"IXSP"` magic, `version = 1`, `isa`, `policy`, `initOffset`, `minStackBytes`, `envRoot`,
+  section counts) followed by `.text`, `.rodata`, strictly sorted non-overlapping `relocs`,
+  first-order `boundaryTypes`, and multi-entrypoint `entries`. Every stub call in `.text` is
+  encoded as the canonical 5-byte placeholder `E8 00 00 00 00` (`call rel32`).
 - **Proof independence from `loadBase`**: `codeHash = BLAKE3(canonicalImageBytes)` deliberately
   excludes the `AdmissionProof` envelope and depends on zero load-time addresses, so one proof
   remains valid at any `loadBase` in the 2 GiB code window on any compatible machine.
@@ -125,7 +192,7 @@ shell (`IxCC.X86.Exe.Shell`), `IxOS` loads a minimal custom position-independent
   `stubAddr - (loadBase + off + 5)` fits in signed `Int32`, writes **only** bytes
   `[off + 1 .. off + 4]`, and immediately flips pages to `PROT_READ | PROT_EXEC` (W^X).
 
-### 2.2 Tagged `AdmissionProof` & Content-Addressed Admission Cache
+### 2.5 Tagged `AdmissionProof` & Content-Addressed Admission Cache
 
 | Tag | Variant | When Used | Cached? |
 | --- | --- | --- | --- |
@@ -141,40 +208,34 @@ shell (`IxCC.X86.Exe.Shell`), `IxOS` loads a minimal custom position-independent
   MAC/signing key (or read-only dm-verity/TPM-sealed store) so disk tampering cannot forge
   admission.
 
-### 2.3 Stage 1 Living-Runtime Host Tender (`ixosd` + `ixosctl`)
+### 2.6 How the Living Runtime Is Implemented (Two-Half Architecture)
 
-The Stage 1 Linux host daemon (`ixosd`) is a single long-lived process that hosts the pure-Lean
-`IxOS.Monitor` + `IxOS.Format` logic over a thin, swappable OS tender:
+The living runtime binary (`ixosd` → bare-metal IxOS) splits into **two halves** so there is
+never an unverified shadow copy of the OS logic:
 
-1. **2 GiB W^X Code Window (`mmap`)**: One contiguous `PROT_NONE` 2 GiB virtual reservation
-   holding:
-   - `[windowBase .. windowBase + 4 KiB)`: fixed `RX` trampoline table for the 9 runtime
-     service stubs (`StubId` 0..8: `yield`, `slabAlloc`, `slabFree`, `ipcSend`, `ipcRecv`,
-     `freezeArena`, `dropArena`, `io`, `exit`). Placing stubs at the start of the 2 GiB window
-     guarantees every SIP `call rel32` displacement fits in signed `Int32`.
-   - `[windowBase + 4 KiB .. )`: page-aligned `RX` `.text` + `R` `.rodata` slices for each
-     admitted `CodeModule`, deduplicated by `codeHash`.
-2. **SIP Context Block (`r15 = ctx`, exact `IxCC.Rt.Layout` compatibility)**:
-   - Reuses `IxCC`'s exact 640-byte context block (`r15 = region + 64`):
-     - `ctx - 64` `entrySp`, `ctx - 56` `stackLimit`, `ctx - 48` `stackBudget`,
-     - `ctx - 40` `bump`, `ctx - 32` `limit`, `ctx - 24` `regionBase`,
-     - `ctx - 16` `fuelRemaining` (currently reserved in `IxCC.Rt.Layout`; decremented at
-       prologue/back-edge safepoints, calling `StubId.yield` when `≤ 0`),
-     - `ctx + 8c` (`c = 1..71`) per-class free-list heads matching `IxCC.Rt.Rc.Classes`.
-   - **Anti-spoofing rule**: `currentSipId` is **never** read from SIP-writable memory (`ctx`);
-     each worker OS thread stores `currentSipId` in monitor-private thread-local storage outside
-     all SIP slabs, so a SIP cannot forge another SIP's identity when calling a stub.
-3. **Shared Slab Pool (`mmap` + `mprotect`)**: One pre-reserved slab arena managed by
-   `IxOS.Memory`. Freezing a slab (`StubId.freezeArena`) flips its backing pages `PROT_READ`
-   (`PF_R`) and marks `rc = INT32_MIN` (`0x80000000`); returning a slab to `.free` zeroes/resets
-   it before handing it to any other SIP or size class.
-4. **M:N Cooperative Worker Pool (`clone` / `futex` + `epoll`)**: $K$ OS worker threads dispatch
-   runnable SIPs via `MonitorReq.dispatch`, enter/resume SIP stacks through the single indirect
-   context-switch trampoline, yield back to `MonitorReq.yieldFuel` on fuel exhaustion, and park
-   in `MonitorReq.blockRecv` on empty channels.
-5. **Control Plane (`ixosctl` over Unix domain socket)**: Thin CLI talking to the living
-   `ixosd` daemon (`load <.ixsip>`, `spawn <codeId>`, `open-chan <src> <dst> <typeAddr>`,
-   `ps`, `memstat`, `kill <sipId>`, `shutdown`).
+- **Part A — Verified Monitor Core (Pure Lean, `IxOS/`):** `MonitorState.step`, `MemPool`,
+  `ChannelTable`, `SchedState`, and `Format` (`decodeImage` / `patchImageText` / `admitImage`).
+  - *Stage 1:* compiled directly by Lean (`@[export]` C ABI) — `ixosd` runs the exact proved
+    Lean monitor from day one.
+  - *Stage 2:* compiled directly by `IxCC` (zero Lean runtime, zero libc).
+- **Part B — Tiny Swappable Platform Tender (~600 LOC C/Rust + ~80 LOC x86-64 asm):**
+  Implements only the five low-level mechanisms pure Lean cannot emit:
+  1. **2 GiB W^X Code Window (`mmap` / `mprotect`)**: fixed `RX` trampoline table for the 9
+     `StubId`s at `[windowBase .. windowBase + 4 KiB)`, followed by page-aligned `RX` `.text`
+     + `R` `.rodata` slices for each admitted `CodeModule`.
+  2. **Stub Trampolines & Coroutine `switch_stack` (~80 LOC x86-64 asm)**: saves callee-saved
+     registers on the SIP stack, reads worker-private TLS `currentSipId` (never from
+     SIP-writable `ctx`!), switches to the monitor stack, and invokes Part A.
+  3. **SIP Context Block (`r15 = ctx`, exact `IxCC.Rt.Layout` compatibility)**: `ctx - 64`
+     `entrySp`, `ctx - 56` `stackLimit`, `ctx - 48` `stackBudget`, `ctx - 40` `bump`,
+     `ctx - 32` `limit`, `ctx - 24` `regionBase`, `ctx - 16` `fuelRemaining`, and
+     `ctx + 8c` (`c = 1..71`) per-class free-list heads.
+  4. **Shared Slab Pool (`mmap` + `mprotect`)**: real 64 KiB slabs flipped `PROT_READ` on
+     `freezeSlab` and scrubbed when reassigned across `PrincipalId`s.
+  5. **M:N Workers & I/O Bridge**: $K$ OS threads (`pthread`/`clone` + `futex`) + `epoll`
+     bridging host `stdin`/`stdout` and Unix domain control socket (`ixosctl`) into `Chan`s.
+  - *Stage 3 (bare metal):* swap **only** Part B for a ~600-LOC KVM / x86-64 Ring-0 tender
+    (4-level page tables, APIC SMP, VirtIO rings) over `IxCC.Ring0.UpperHalf`.
 
 ---
 
@@ -193,15 +254,17 @@ The Stage 1 Linux host daemon (`ixosd`) is a single long-lived process that host
 
 | Module | Contents |
 | --- | --- |
-| `IxOS.Types` | 256-bit `Digest` (`4 × UInt64`), IDs, 71-class size table, `CanonicalTypeAbi`, `CodeModule`, `Payload` (`.frozen`, `.owned`, `.inlineWord`) |
-| `IxOS.Format` | `.ixsip` binary image codec (`encodeImage`/`decodeImage`), structural validator (`validateImage`), load-time `call rel32` patcher (`patchImageText`), tagged `AdmissionProof`, and `AdmissionCache` (`admitImage`) |
-| `IxOS.Memory` | Unified OS slab pool (`allocPrivateSlab`, `setSlabUsedCells`, `releasePrivateSlab`, `freezeSlabToArena`, `addArenaRef`, `releaseArenaRef`, `moveArenaRef`, `detachForChannel`, `attachFromChannel`, `reclaimChannel`, `reclaimSip`) |
+| `IxOS.Types` | 256-bit `Digest` (`4 × UInt64`), IDs, `PrincipalId` / `Account`, explicit capabilities (`LookupCap`, `LoadCap`, `SpawnCap`, `KillCap`, `IoCap`), multi-entrypoint `EntryKind` / `ParamSpec` / `EntrySpec` / `SpawnArg`, 71-class size table, `CodeModule`, `Payload` |
+| `IxOS.Format` | Multi-entrypoint `.ixsip` binary codec (`encodeImage`/`decodeImage`), structural validator (`validateImage` with pure-module stub restriction), load-time `call rel32` patcher (`patchImageText`), tagged `AdmissionProof`, and `AdmissionCache` (`admitImage`) |
+| `IxOS.RtM` | Primitive kernel-pure runtime-interaction monad (`RtOp`, `RtRes`, `RtM`, `Monad`, `LawfulMonad`, productive `loop`, static `UsesOnly` confinement + `head_usesOnly`) |
+| `IxOS.Memory` | Unified OS slab pool (`allocPrivateSlab`, `setSlabUsedCells`, `releasePrivateSlab`, `transferPrivateSlab`, `freezeSlabToArena`, `addArenaRef`, `releaseArenaRef`, `moveArenaRef`, `detachForChannel`, `attachFromChannel`, `reclaimChannel`, `reclaimSip`) |
 | `IxOS.Ipc` | Content-addressed typed channels (`Channel`, `ChannelTable`, `openChannel`, `enqueue`, `dequeue`, `closeChannel`, `closeSipChannels`) |
-| `IxOS.Scheduler` | Cooperative M:N round-robin fuel scheduler (`SipState`, `SipRecord`, `CoreExclusive`) |
-| `IxOS.Monitor` | Complete pure-Lean monitor transition function `MonitorState.step` + `MonitorState.WellFormed` |
-| `IxOS.Proof` | Machine-checked monitor theorems (standard Lean axioms only): `step_preserves_wellFormed`, `steps_preserves_wellFormed`, `step_conserves_slabs`, `sendOwned_transfers_exclusive_write`, `sendFrozen_preserves_readonly`, `ipc_type_soundness`, `cross_sip_slab_reuse`, `killSip_reclaims_all`, `unadmitted_code_refused`, `init_mkUniform_wellFormed` |
-| `IxOS.FormatProof` | Machine-checked `.ixsip` loader theorems (standard Lean axioms only): `decodeImage_encodeImage`, `patchImageText_preserves_length`, `patchImageText_only_writes_disp_slots`, `admitImage_prod_rejects_devUnsigned`, `admitImage_rejects_wrong_vkHash`, `admitImage_cache_hit_skips_verifier`, `admitImage_stark_caches_for_reuse` |
-| `IxOSTests.Main` | `#guard_msgs in #print axioms` fences, concrete upper-half non-vacuity witness (`demoInit_wellFormed`), and live multi-SIP & `.ixsip` positive/adversarial test scenarios |
+| `IxOS.Scheduler` | Cooperative M:N round-robin fuel scheduler (`SipState`, `SipRecord` with `account`/`entryAddr`, `spawnInAccount`, `CoreExclusive`) |
+| `IxOS.Monitor` | Complete pure-Lean monitor state machine `MonitorState.step` (including Function Registry `lookupEntry`, typed `spawnEntry`, `createAccount`, `killAccount`) + `MonitorState.WellFormed` |
+| `IxOS.Proof` | Machine-checked monitor theorems (standard Lean axioms only): `step_preserves_wellFormed`, `steps_preserves_wellFormed`, `step_conserves_slabs`, `sendOwned_transfers_exclusive_write`, `sendFrozen_preserves_readonly`, `ipc_type_soundness`, `cross_sip_slab_reuse`, `killSip_reclaims_all`, `unadmitted_code_refused`, `spawnEntry_unloaded_rejected`, `init_mkUniform_wellFormed` |
+| `IxOS.FormatProof` | Machine-checked `.ixsip` loader theorems (standard Lean axioms only): `decodeImage_encodeImage`, `validateImage_pure_no_effect_stubs`, `patchImageText_preserves_length`, `patchImageText_only_writes_disp_slots`, `admitImage_prod_rejects_devUnsigned`, `admitImage_rejects_wrong_vkHash`, `admitImage_cache_hit_skips_verifier`, `admitImage_stark_caches_for_reuse` |
+| `IxOS.RtMBridge` | Direct `RtM` → `MonitorState.step` execution bridge (`stepRtM`) + `stepRtM_preserves_wellFormed_and_slabs` |
+| `IxOSTests.Main` | `#guard_msgs in #print axioms` fences, concrete upper-half non-vacuity witness (`demoInit_wellFormed`), multi-SIP `RtM` Shell+Worker scenario, and `.ixsip` positive/adversarial test suite |
 
 ## Build & Test
 
