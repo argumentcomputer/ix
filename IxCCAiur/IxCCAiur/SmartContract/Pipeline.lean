@@ -1,4 +1,5 @@
 import IxCCAiur.SmartContract.Types
+import IxCCAiur.SmartContract.Blake3Prelude
 import IxCCAiur.SmartContract.FrontendIxe
 import IxCCAiur.SmartContract.KeyBridge
 import IxCCAiur.TypedLower
@@ -6,6 +7,12 @@ import IxCCAiur.TypedWorld
 import IxCCAiur.TypedBackward
 import IxCCAiur.CompiledCert
 import IxCCAiur.GroundCompose
+import IxCCAiur.CompressionIntrinsics
+import IxCCAiur.BytesPrimLink
+import IxCCAiur.LinkPasses
+import IxCCAiur.BoundSound
+import IxCCAiur.Blake3Spec
+import IxCCAiur.BytesPrimSpec
 import IxCC.Fir.ShapeInfer
 import Ix.Cert.ProgramBridge.Cert
 import Ix.Cert.MultiStark.FormalKey
@@ -384,11 +391,65 @@ theorem encodeCheckedPlanOfCert_eq_package {moduleProg : Aiur.Modules.Program Fp
 
 /-! ## 4. Certified Contract Core & Full Source-to-VK Witnesses -/
 
+/-- Link-mode witness distinguishing unlinked (`TypedLower.linkedProgram`) smart contracts from
+BLAKE3 intrinsic-linked (`CompressionIntrinsics` + `BytesPrimLink`) smart contracts. -/
+inductive ContractLinkEvidence
+    (lpOrig : TypedLower.LoweredProgram)
+    (moduleProg : Aiur.Modules.Program Fp)
+    (prepared : Aiur.Modules.Prepared moduleProg) where
+  | plain
+      (hProg : moduleProg = TypedLower.linkedProgram Fp lpOrig)
+      (hWorld : TypedWorld.checkTypedWorld prepared.environment.source lpOrig = true)
+  | blake3
+      (lpLinked : TypedLower.LoweredProgram)
+      (boundFids : List (IxCC.Fir.FunId × String))
+      (hTierEq : lpLinked.tier = lpOrig.tier)
+      (hExportRepsEq : lpLinked.exportReps = lpOrig.exportReps)
+      (hProg : moduleProg =
+        BytesPrimLink.linkedProgramWithBytesPrim Fp { linkBlake3 := true } lpLinked true)
+      (hTypedWorld : TypedWorld.checkTypedWorld prepared.environment.source lpLinked = true)
+      (hBytesPrimLinked :
+        BytesPrimLink.checkBytesPrimLinkedWorld prepared.environment.source lpLinked none = true)
+      (hBytesPrimWorld : BytesPrimSpec.checkBytesPrimWorld prepared.environment.source = true)
+      (hBlake3World : Blake3Spec.checkBlake3World prepared.environment.source = true)
+      (hRunSub : LinkPasses.checkRunSub lpOrig lpLinked (boundFids.map Prod.fst) = true)
+      (hHelpersClosed : BoundLink.checkHelpersNoUserCalls prepared.environment.source = true)
+
+namespace ContractLinkEvidence
+
+/-- `true` iff `ev` witnesses an unlinked (`.plain`) contract. -/
+def isPlain {lpOrig : TypedLower.LoweredProgram} {moduleProg : Aiur.Modules.Program Fp}
+    {prepared : Aiur.Modules.Prepared moduleProg}
+    (ev : ContractLinkEvidence lpOrig moduleProg prepared) : Bool :=
+  match ev with
+  | .plain _ _ => true
+  | .blake3 _ _ _ _ _ _ _ _ _ _ _ => false
+
+/-- `true` iff `ev` witnesses a BLAKE3-linked (`.blake3`) contract. -/
+def isBlake3 {lpOrig : TypedLower.LoweredProgram} {moduleProg : Aiur.Modules.Program Fp}
+    {prepared : Aiur.Modules.Prepared moduleProg}
+    (ev : ContractLinkEvidence lpOrig moduleProg prepared) : Bool :=
+  match ev with
+  | .plain _ _ => false
+  | .blake3 _ _ _ _ _ _ _ _ _ _ _ => true
+
+/-- Extract `TypedWorld.checkTypedWorld` for any `.plain` link witness. -/
+theorem worldOk_of_isPlain {lpOrig : TypedLower.LoweredProgram}
+    {moduleProg : Aiur.Modules.Program Fp} {prepared : Aiur.Modules.Prepared moduleProg}
+    (ev : ContractLinkEvidence lpOrig moduleProg prepared) (h : ev.isPlain = true) :
+    TypedWorld.checkTypedWorld prepared.environment.source lpOrig = true := by
+  cases ev with
+  | plain _ hWorld => exact hWorld
+  | blake3 _ _ _ _ _ _ _ _ _ _ _ => cases h
+
+end ContractLinkEvidence
+
 /-- Core Ixon-to-VK certified contract witness: connects raw role-bound `.ixe` bytes at
-`targetAddr` through `GroundedFrontResult`, typed Formal Aiur lowering, `TypedWorld`,
-`CompiledCertOf`, CertiFRI formal verifying key (`Key`, `vkBytes`, `vkDigest`), canonical
-`.ixa` package (`ixaBytes`, `packageDigest`), and `ContractAbiWitness`. Reusable both from
-`.ix` source strings and standalone `.ixe` files. -/
+`targetAddr` through `GroundedFrontResult`, typed Formal Aiur lowering, `ContractLinkEvidence`
+(either unlinked `.plain` or BLAKE3 intrinsic-linked `.blake3`), `CompiledCertOf`, CertiFRI
+formal verifying key (`Key`, `vkBytes`, `vkDigest`), canonical `.ixa` package (`ixaBytes`,
+`packageDigest`), and `ContractAbiWitness`. Reusable both from `.ix` source strings and
+standalone `.ixe` files. -/
 structure CertifiedContractCore (ixeBytes : ByteArray) (targetAddr : IxCC.Ixon.Address)
     (opts : CompileOptions) where
   gf : GroundedFrontResult ixeBytes opts
@@ -396,17 +457,17 @@ structure CertifiedContractCore (ixeBytes : ByteArray) (targetAddr : IxCC.Ixon.A
   shapeCert : IxCC.Fir.Shape.ShapeCert
   lp : TypedLower.LoweredProgram
   hNatCore : TypedBackward.natCoreProgram gf.front.levels.fir shapeCert = true
-  hLower : TypedLower.lowerProgram gf.front.levels.fir shapeCert opts.schedule = .ok lp
+  hLower : TypedLower.lowerProgram gf.front.levels.fir shapeCert
+    (Blake3Prelude.effectiveSchedule opts) = .ok lp
   gFun : IxCC.Fir.FunId
   hExport0 : gf.front.levels.fir.exports[0]? = some gFun
   retRep : TypedRep.Rep
   hRetRep : lp.exportReps[0]? = some retRep
   moduleProg : Aiur.Modules.Program Fp
-  hProg : moduleProg = TypedLower.linkedProgram Fp lp
   entryName : String
   hEntryStr : entryName = Lower.qualified (Lower.entryName 0)
   prepared : Aiur.Modules.Prepared moduleProg
-  hWorld : TypedWorld.checkTypedWorld prepared.environment.source lp = true
+  linkEvidence : ContractLinkEvidence lp moduleProg prepared
   hEntries : prepared.entries = [entryName]
   entrySel : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances
   hSelected : prepared.find? entryName = some entrySel
@@ -436,6 +497,23 @@ structure CertifiedContractCore (ixeBytes : ByteArray) (targetAddr : IxCC.Ixon.A
 
 namespace CertifiedContractCore
 
+/-- `true` iff `core` was compiled through the unlinked `.plain` path. -/
+def isPlain {ixeBytes : ByteArray} {targetAddr : IxCC.Ixon.Address}
+    {opts : CompileOptions} (core : CertifiedContractCore ixeBytes targetAddr opts) : Bool :=
+  core.linkEvidence.isPlain
+
+/-- `true` iff `core` was compiled through the BLAKE3-linked `.blake3` path. -/
+def isBlake3 {ixeBytes : ByteArray} {targetAddr : IxCC.Ixon.Address}
+    {opts : CompileOptions} (core : CertifiedContractCore ixeBytes targetAddr opts) : Bool :=
+  core.linkEvidence.isBlake3
+
+/-- Extract `TypedWorld.checkTypedWorld` for any unlinked `.plain` certified core. -/
+theorem worldOk_of_isPlain {ixeBytes : ByteArray} {targetAddr : IxCC.Ixon.Address}
+    {opts : CompileOptions} (core : CertifiedContractCore ixeBytes targetAddr opts)
+    (h : core.isPlain = true) :
+    TypedWorld.checkTypedWorld core.prepared.environment.source core.lp = true :=
+  core.linkEvidence.worldOk_of_isPlain h
+
 /-- `decodeKey core.vkBytes = some core.key` holds unconditionally for every certified core. -/
 theorem vk_decode_roundtrip {ixeBytes : ByteArray} {targetAddr : IxCC.Ixon.Address}
     {opts : CompileOptions} (core : CertifiedContractCore ixeBytes targetAddr opts) :
@@ -457,16 +535,17 @@ theorem entrySel_name_eq_main0 {ixeBytes : ByteArray} {targetAddr : IxCC.Ixon.Ad
     core.entrySel.resolved.name = Lower.qualified (Lower.entryName 0) :=
   core.hEntryNameEq.trans core.hEntryStr
 
-/-- Project a `CertifiedContractCore` directly into a reusable `.program` `CompiledCert.TypedCert`
-for export `0`. -/
+/-- Project an unlinked `.plain` `CertifiedContractCore` directly into a reusable `.program`
+`CompiledCert.TypedCert` for export `0`. -/
 def toTypedCert {ixeBytes : ByteArray} {targetAddr : IxCC.Ixon.Address}
-    {opts : CompileOptions} (core : CertifiedContractCore ixeBytes targetAddr opts) :
+    {opts : CompileOptions} (core : CertifiedContractCore ixeBytes targetAddr opts)
+    (hPlain : core.isPlain = true) :
     CompiledCert.TypedCert (P := core.gf.front.levels.fir) (shapeCert := core.shapeCert)
-      (sched := opts.schedule) (lp := core.lp) core.prepared 0 :=
+      (sched := Blake3Prelude.effectiveSchedule opts) (lp := core.lp) core.prepared 0 :=
   let b := transportCompiledCert core.hEntries core.cert
   { lowered := core.hLower
     natCoreOk := core.hNatCore
-    worldOk := core.hWorld
+    worldOk := core.worldOk_of_isPlain hPlain
     id := core.id
     compiled := ⟨b.1, b.2.1⟩
     physical := b.2.2.1
@@ -598,17 +677,138 @@ private def inferContractShapeCert (src : IxCC.Src.Program) (fir : IxCC.Fir.Prog
   if monoOk && TypedBackward.natCoreProgram fir monoCert then monoCert
   else (TypedRep.inferCheckedShapes src fir).1
 
+/-- Finish building a `CertifiedContractCore` from a prepared Formal Aiur module and its
+verified `ContractLinkEvidence` (shared between unlinked `.plain` and BLAKE3-linked `.blake3`). -/
+private def finishCertifiedCoreFromPrepared {ixeBytes : ByteArray} {opts : CompileOptions}
+    (gf : GroundedFrontResult ixeBytes opts)
+    (shapeCert : IxCC.Fir.Shape.ShapeCert)
+    (lp : TypedLower.LoweredProgram)
+    (hNatCore : TypedBackward.natCoreProgram gf.front.levels.fir shapeCert = true)
+    (hLower : TypedLower.lowerProgram gf.front.levels.fir shapeCert
+      (Blake3Prelude.effectiveSchedule opts) = .ok lp)
+    (gFun : IxCC.Fir.FunId)
+    (hExport0 : gf.front.levels.fir.exports[0]? = some gFun)
+    (retRep : TypedRep.Rep)
+    (hRetRep : lp.exportReps[0]? = some retRep)
+    (moduleProg : Aiur.Modules.Program Fp)
+    (entryName : String)
+    (hEntryStr : entryName = Lower.qualified (Lower.entryName 0))
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (linkEvidence : ContractLinkEvidence lp moduleProg prepared) :
+    Except String (CertifiedContractCore ixeBytes gf.targetAddr opts) :=
+  match hSels : prepared.selections with
+  | [entrySel] =>
+    if hExt : entrySel.external = entryName then
+      if hEntryNameEq : entrySel.resolved.name = entryName then
+        have hEntries : prepared.entries = [entryName] := by
+          have ⟨he, _⟩ := KeyBridge.modules_entries_singleton hSels
+          rw [he, hEntryNameEq]
+        have hSelected : prepared.find? entryName = some entrySel := by
+          have ⟨_, hs⟩ := KeyBridge.modules_entries_singleton hSels
+          rwa [hExt] at hs
+        match hEx : prepared.environment.source.exportExecution [entryName] with
+        | .error e =>
+          .error s!"compileGroundedToCertifiedCore: exportExecution failed: {e}"
+        | .ok ex =>
+          match hFrom : Ix.Cert.ProgramBridge.buildFromExport
+              prepared.environment.source entryName opts.groups ex with
+          | .error e =>
+            .error s!"compileGroundedToCertifiedCore: buildFromExport failed: {e}"
+          | .ok ⟨id, cert⟩ =>
+            have hBuild : Ix.Cert.ProgramBridge.buildExportedOf
+                prepared.environment.source entryName opts.groups = .ok ⟨id, cert⟩ := by
+              unfold Ix.Cert.ProgramBridge.buildExportedOf
+              simp [bind, Except.bind, hEx, hFrom]
+            let bc := Ix.Cert.ProgramBridge.certBytecodeOf cert ex
+            let entryIdx := Ix.Cert.IxVMBridge.callableIndexFast bc entryName
+            match hKey : KeyBridge.formalKeyOfCertOfAny cert ex entryIdx with
+            | .error e =>
+              .error s!"compileGroundedToCertifiedCore: formalKeyOfCertOfAny failed: {e}"
+            | .ok key =>
+              match hSys : key.toPinnedSystem with
+              | none =>
+                .error "compileGroundedToCertifiedCore: key.toPinnedSystem returned none"
+              | some sys =>
+                if hKeySafe : KeyBridge.contractKeySafetyOk key = true then
+                  if hNatRec : IxCC.Grounding.natRecBG
+                      gf.front.input.kernel.acc.env = true then
+                    match buildContractAbiWitness gf shapeCert lp retRep cert ex entryIdx with
+                    | .error e => .error e
+                    | .ok abiWitness =>
+                      let vkBytes := CertiFri.P3.Wire.encodeKey key
+                      let vkDigest := blake3Addr vkBytes
+                      match hIxaBytes : encodeCheckedPlanOfCert prepared hEntries cert with
+                      | .error e =>
+                        .error s!"compileGroundedToCertifiedCore: encodeCheckedPlan failed: {e}"
+                      | .ok ixaBytes =>
+                        let packageDigest := blake3Addr ixaBytes
+                        .ok {
+                          gf
+                          hTarget := rfl
+                          shapeCert
+                          lp
+                          hNatCore
+                          hLower
+                          gFun
+                          hExport0
+                          retRep
+                          hRetRep
+                          moduleProg
+                          entryName
+                          hEntryStr
+                          prepared
+                          linkEvidence
+                          hEntries
+                          entrySel
+                          hSelected
+                          hEntryNameEq
+                          id
+                          cert
+                          hBuild
+                          ex
+                          hEx
+                          entryIdx
+                          key
+                          hKey
+                          sys
+                          hSys
+                          hKeySafe
+                          hNatRec
+                          abiWitness
+                          vkBytes
+                          hVkBytes := rfl
+                          vkDigest
+                          hVkDigest := rfl
+                          ixaBytes
+                          hIxaBytes
+                          packageDigest
+                          hPkgDigest := rfl
+                        }
+                  else
+                    .error "compileGroundedToCertifiedCore: Grounding.natRecBG failed on admitted kernel environment"
+                else
+                  .error "compileGroundedToCertifiedCore: KeyBridge.contractKeySafetyOk failed"
+      else
+        .error s!"compileGroundedToCertifiedCore: entry resolved to '{entrySel.resolved.name}', expected '{entryName}'"
+    else
+      .error s!"compileGroundedToCertifiedCore: entry external name '{entrySel.external}', expected '{entryName}'"
+  | _ =>
+    .error s!"compileGroundedToCertifiedCore: expected 1 prepared selection, got {prepared.selections.length}"
+
 /-- Pure, proof-carrying backend compiler from a kernel-grounded `GroundedFrontResult` to a
-`CertifiedContractCore` (including typed Aiur lowering, `TypedWorld`, `CompiledCertOf`,
-CertiFRI formal verifying key, key-safety checks, ABI root checks, and `.ixa` package bytes). -/
+`CertifiedContractCore` (including typed Aiur lowering, optional certified BLAKE3/BytesPrim
+intrinsic linking for `PreludeMode.certifiedBlake3`, `TypedWorld` / `BytesPrimLink` world checks,
+`CompiledCertOf`, CertiFRI formal verifying key, key-safety checks, ABI root checks, and `.ixa`
+package bytes). -/
 def compileGroundedToCertifiedCore (ixeBytes : ByteArray) (opts : CompileOptions)
     (gf : GroundedFrontResult ixeBytes opts) :
     Except String (CertifiedContractCore ixeBytes gf.targetAddr opts) :=
   let fir := gf.front.levels.fir
   let src := gf.front.levels.src
+  let resolvedSched := Blake3Prelude.effectiveSchedule opts
   let shapeCert := inferContractShapeCert src fir
   if hNatCore : TypedBackward.natCoreProgram fir shapeCert = true then
-    match hLower : TypedLower.lowerProgram fir shapeCert opts.schedule with
+    match hLower : TypedLower.lowerProgram fir shapeCert resolvedSched with
     | .error e => .error s!"compileGroundedToCertifiedCore: TypedLower.lowerProgram failed: {e}"
     | .ok lp =>
       match hExport0 : fir.exports[0]? with
@@ -617,114 +817,103 @@ def compileGroundedToCertifiedCore (ixeBytes : ByteArray) (opts : CompileOptions
         match hRetRep : lp.exportReps[0]? with
         | none => .error "compileGroundedToCertifiedCore: lowered program has no export 0 rep"
         | some retRep =>
-          let moduleProg : Aiur.Modules.Program Fp := TypedLower.linkedProgram Fp lp
           let entryName : String := Lower.qualified (Lower.entryName 0)
-          match Aiur.Modules.prepareWithKey ZMod.val moduleProg [entryName] with
-          | .error e =>
-            .error s!"compileGroundedToCertifiedCore: Aiur.Modules.prepareWithKey failed: {e}"
-          | .ok prepared =>
-            if hWorld : TypedWorld.checkTypedWorld prepared.environment.source lp = true then
-              match hSels : prepared.selections with
-              | [entrySel] =>
-                if hExt : entrySel.external = entryName then
-                  if hEntryNameEq : entrySel.resolved.name = entryName then
-                    have hEntries : prepared.entries = [entryName] := by
-                      have ⟨he, _⟩ := KeyBridge.modules_entries_singleton hSels
-                      rw [he, hEntryNameEq]
-                    have hSelected : prepared.find? entryName = some entrySel := by
-                      have ⟨_, hs⟩ := KeyBridge.modules_entries_singleton hSels
-                      rwa [hExt] at hs
-                    match hEx : prepared.environment.source.exportExecution [entryName] with
-                    | .error e =>
-                      .error s!"compileGroundedToCertifiedCore: exportExecution failed: {e}"
-                    | .ok ex =>
-                      match hFrom : Ix.Cert.ProgramBridge.buildFromExport
-                          prepared.environment.source entryName opts.groups ex with
-                      | .error e =>
-                        .error s!"compileGroundedToCertifiedCore: buildFromExport failed: {e}"
-                      | .ok ⟨id, cert⟩ =>
-                        have hBuild : Ix.Cert.ProgramBridge.buildExportedOf
-                            prepared.environment.source entryName opts.groups = .ok ⟨id, cert⟩ := by
-                          unfold Ix.Cert.ProgramBridge.buildExportedOf
-                          simp [bind, Except.bind, hEx, hFrom]
-                        let bc := Ix.Cert.ProgramBridge.certBytecodeOf cert ex
-                        let entryIdx := Ix.Cert.IxVMBridge.callableIndexFast bc entryName
-                        match hKey : KeyBridge.formalKeyOfCertOfAny cert ex entryIdx with
-                        | .error e =>
-                          .error s!"compileGroundedToCertifiedCore: formalKeyOfCertOfAny failed: {e}"
-                        | .ok key =>
-                          match hSys : key.toPinnedSystem with
-                          | none =>
-                            .error "compileGroundedToCertifiedCore: key.toPinnedSystem returned none"
-                          | some sys =>
-                            if hKeySafe : KeyBridge.contractKeySafetyOk key = true then
-                              if hNatRec : IxCC.Grounding.natRecBG
-                                  gf.front.input.kernel.acc.env = true then
-                                match buildContractAbiWitness gf shapeCert lp retRep cert ex entryIdx with
-                                | .error e => .error e
-                                | .ok abiWitness =>
-                                  let vkBytes := CertiFri.P3.Wire.encodeKey key
-                                  let vkDigest := blake3Addr vkBytes
-                                  match hIxaBytes : encodeCheckedPlanOfCert prepared hEntries cert with
-                                  | .error e =>
-                                    .error s!"compileGroundedToCertifiedCore: encodeCheckedPlan failed: {e}"
-                                  | .ok ixaBytes =>
-                                    let packageDigest := blake3Addr ixaBytes
-                                    .ok {
-                                      gf
-                                      hTarget := rfl
-                                      shapeCert
-                                      lp
-                                      hNatCore
-                                      hLower
-                                      gFun
-                                      hExport0
-                                      retRep
-                                      hRetRep
-                                      moduleProg
-                                      hProg := rfl
-                                      entryName
-                                      hEntryStr := rfl
-                                      prepared
-                                      hWorld
-                                      hEntries
-                                      entrySel
-                                      hSelected
-                                      hEntryNameEq
-                                      id
-                                      cert
-                                      hBuild
-                                      ex
-                                      hEx
-                                      entryIdx
-                                      key
-                                      hKey
-                                      sys
-                                      hSys
-                                      hKeySafe
-                                      hNatRec
-                                      abiWitness
-                                      vkBytes
-                                      hVkBytes := rfl
-                                      vkDigest
-                                      hVkDigest := rfl
-                                      ixaBytes
-                                      hIxaBytes
-                                      packageDigest
-                                      hPkgDigest := rfl
-                                    }
-                              else
-                                .error "compileGroundedToCertifiedCore: Grounding.natRecBG failed on admitted kernel environment"
+          let compBindings :=
+            (CompressionIntrinsics.resolveCompressionBindings src fir resolvedSched
+              lp.program.functions lp.program.enums).filter fun b =>
+                match b.op with
+                | .blake3 _ => true
+                | _ => false
+          let bytesBindings :=
+            BytesPrimLink.resolveBytesPrimBindings src fir resolvedSched
+              lp.program.functions lp.program.enums false
+          if compBindings.isEmpty && bytesBindings.isEmpty then
+            let moduleProg : Aiur.Modules.Program Fp := TypedLower.linkedProgram Fp lp
+            match Aiur.Modules.prepareWithKey ZMod.val moduleProg [entryName] with
+            | .error e =>
+              .error s!"compileGroundedToCertifiedCore: Aiur.Modules.prepareWithKey failed: {e}"
+            | .ok prepared =>
+              if hWorld : TypedWorld.checkTypedWorld prepared.environment.source lp = true then
+                finishCertifiedCoreFromPrepared gf shapeCert lp hNatCore hLower gFun hExport0
+                  retRep hRetRep moduleProg entryName rfl prepared (.plain rfl hWorld)
+              else
+                .error "compileGroundedToCertifiedCore: TypedWorld.checkTypedWorld failed"
+          else
+            match CompressionIntrinsics.validateCompressionBindings src fir resolvedSched
+                lp.program.functions lp.program.enums false true false with
+            | .error e =>
+              .error s!"compileGroundedToCertifiedCore: validateCompressionBindings failed: {e}"
+            | .ok () =>
+              match BytesPrimLink.validateBytesPrimBindings src fir resolvedSched
+                  lp.program.functions lp.program.enums true true false false with
+              | .error e =>
+                .error s!"compileGroundedToCertifiedCore: validateBytesPrimBindings failed: {e}"
+              | .ok () =>
+                let fns1 :=
+                  if compBindings.isEmpty then lp.program.functions
+                  else CompressionIntrinsics.lowerCompressionOps
+                    { bindings := compBindings
+                      enums := lp.program.enums
+                      enableField := false
+                      enableGoldilocks := false
+                      enableBlake3 := true
+                      enableWitnessIO := false
+                      inlineOps := false
+                      pruneRoots := none } lp.program.functions
+                let fns2 :=
+                  if bytesBindings.isEmpty then fns1
+                  else BytesPrimLink.lowerBytesPrimOps
+                    { bindings := bytesBindings
+                      enums := lp.program.enums
+                      enableBytes := true
+                      enableBlake3Fixed := true
+                      inlineOps := false
+                      pruneRoots := none
+                      useIxvmStreamAdapters := false } fns1
+                let lpLinked : TypedLower.LoweredProgram :=
+                  { lp with program := { lp.program with functions := fns2 } }
+                let boundFids : List (IxCC.Fir.FunId × String) :=
+                  fir.funList.filterMap fun (fid, _) =>
+                    let nm := Lower.funName fid
+                    if compBindings.any (·.fnName == nm) || bytesBindings.any (·.fnName == nm) then
+                      some (fid, Lower.qualified nm)
+                    else
+                      none
+                if hRunSub : LinkPasses.checkRunSub lp lpLinked (boundFids.map Prod.fst) = true then
+                  let moduleProg : Aiur.Modules.Program Fp :=
+                    BytesPrimLink.linkedProgramWithBytesPrim Fp { linkBlake3 := true } lpLinked true
+                  match Aiur.Modules.prepareWithKey ZMod.val moduleProg [entryName] with
+                  | .error e =>
+                    .error s!"compileGroundedToCertifiedCore (blake3): Aiur.Modules.prepareWithKey failed: {e}"
+                  | .ok prepared =>
+                    if hTypedWorld :
+                        TypedWorld.checkTypedWorld prepared.environment.source lpLinked = true then
+                      if hBytesPrimLinked :
+                          BytesPrimLink.checkBytesPrimLinkedWorld prepared.environment.source
+                            lpLinked none = true then
+                        if hBytesPrimWorld :
+                            BytesPrimSpec.checkBytesPrimWorld prepared.environment.source = true then
+                          if hBlake3World :
+                              Blake3Spec.checkBlake3World prepared.environment.source = true then
+                            if hHelpersClosed :
+                                BoundLink.checkHelpersNoUserCalls prepared.environment.source = true then
+                              finishCertifiedCoreFromPrepared gf shapeCert lp hNatCore hLower
+                                gFun hExport0 retRep hRetRep moduleProg entryName rfl prepared
+                                (.blake3 lpLinked boundFids rfl rfl rfl hTypedWorld hBytesPrimLinked
+                                  hBytesPrimWorld hBlake3World hRunSub hHelpersClosed)
                             else
-                              .error "compileGroundedToCertifiedCore: KeyBridge.contractKeySafetyOk failed"
-                  else
-                    .error s!"compileGroundedToCertifiedCore: entry resolved to '{entrySel.resolved.name}', expected '{entryName}'"
+                              .error "compileGroundedToCertifiedCore (blake3): checkHelpersNoUserCalls failed"
+                          else
+                            .error "compileGroundedToCertifiedCore (blake3): checkBlake3World failed"
+                        else
+                          .error "compileGroundedToCertifiedCore (blake3): checkBytesPrimWorld failed"
+                      else
+                        .error "compileGroundedToCertifiedCore (blake3): checkBytesPrimLinkedWorld failed"
+                    else
+                      .error "compileGroundedToCertifiedCore (blake3): TypedWorld.checkTypedWorld failed"
                 else
-                  .error s!"compileGroundedToCertifiedCore: entry external name '{entrySel.external}', expected '{entryName}'"
-              | _ =>
-                .error s!"compileGroundedToCertifiedCore: expected 1 prepared selection, got {prepared.selections.length}"
-            else
-              .error "compileGroundedToCertifiedCore: TypedWorld.checkTypedWorld failed"
+                  let missing := LinkPasses.missingUnboundFns lp lpLinked (boundFids.map Prod.fst)
+                  .error s!"compileGroundedToCertifiedCore (blake3): checkRunSub failed (missing: {missing})"
   else
     .error "compileGroundedToCertifiedCore: TypedBackward.natCoreProgram rejected inferred ShapeCert"
 

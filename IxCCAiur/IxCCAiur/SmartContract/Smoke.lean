@@ -12,15 +12,16 @@ fail-closed negative controls:
 - Multi-function contract module (`multiFnContractSrc` via `compileContractFunctionsFromString`)
 - Self-contained table-free enum contract (`tableFreeContractSrc`, `PreludeMode.none`)
 - Certified `Nat` arithmetic contracts (`addOne`, `addMul`)
+- Certified BLAKE3-256 intrinsic-linked contract (`blake3ContractSrc`, `PreludeMode.certifiedBlake3`)
 - Fail-closed negative controls: ill-typed source, non-standard `axiom`, missing target
 
-No top-level `#eval` is executed during `lake build`; run on demand via:
+No top-level `#eval` is executed during `lake build`; run natively on demand via:
 ```bash
-lake -d IxCCAiur env lean \
-  --load-dynlib=.lake/packages/Blake3/.lake/build/lib/libBlake3_Blake3.so \
-  --load-dynlib=.lake/packages/Blake3/.lake/build/lib/libBlake3_Blake3Rust.so \
-  --run IxCCAiur/IxCCAiur/SmartContract/Smoke.lean
+nix develop -c lake -d IxCCAiur build ix-contract-smoke
+IxCCAiur/.lake/build/bin/ix-contract-smoke
 ```
+(or interpreted via `lake -d IxCCAiur env lean --run IxCCAiur/IxCCAiur/SmartContract/Smoke.lean`
+with the `Blake3` shared libraries loaded).
 -/
 
 set_option autoImplicit false
@@ -113,6 +114,25 @@ def tableFreeContractSrc : String :=
 def natArithSrc : String :=
   "def addOne (x : Nat) : Nat := Nat.add x 1\n" ++
   "def addMul (x y : Nat) : Nat := Nat.add (Nat.mul x y) 1\n"
+
+/-- Certified BLAKE3-256 contract exercising `hashLeaf33`, `hashNode65`, `blake3Words`,
+`hashCommitE1`, `merkleStep`, and `digestEq` under `PreludeMode.certifiedBlake3`. -/
+def blake3ContractSrc : String :=
+  "inductive Verdict : Type\n" ++
+  "| reject : Verdict\n" ++
+  "| accept : Verdict\n" ++
+  "\n" ++
+  "def checkLeaf (x : Nat) : Verdict :=\n" ++
+  "  let d := Digest8.mk x 0 0 0 0 0 0 0\n" ++
+  "  let h := hashLeaf33 d\n" ++
+  "  let n := hashNode65 h h\n" ++
+  "  let c := hashCommitE1 d h\n" ++
+  "  match digestEq (merkleStep 0 h h) n with\n" ++
+  "  | Bool.false => Verdict.reject\n" ++
+  "  | Bool.true =>\n" ++
+  "    match digestEq c (hashCommitE1 d h) with\n" ++
+  "    | Bool.true => Verdict.accept\n" ++
+  "    | Bool.false => Verdict.reject\n"
 
 /-! ## Negative Control Fixtures -/
 
@@ -297,7 +317,35 @@ def runSmokeSuite : IO Unit := do
     | _ =>
       throw <| IO.userError s!"[FAIL] multiFn: expected 2 artifacts, got {arts.length}"
 
-  -- 7. Fail-closed negative controls
+  -- 7. Certified BLAKE3-256 intrinsic-linked contract (`PreludeMode.certifiedBlake3`)
+  let b3Opts : CompileOptions := { prelude := .certifiedBlake3 }
+  let tB3_0 ← IO.monoMsNow
+  match compileStringToCertifiedContract blake3ContractSrc "checkLeaf" b3Opts with
+  | .error e =>
+    throw <| IO.userError s!"[FAIL] blake3/checkLeaf: compileStringToCertifiedContract failed: {e}"
+  | .ok cB3 =>
+    let tB3_1 ← IO.monoMsNow
+    assertTrue "blake3/checkLeaf" cB3.core.isBlake3
+      "expected .blake3 linkEvidence on PreludeMode.certifiedBlake3 contract"
+    for (nm, intr) in Blake3Prelude.blake3PreludeIntrinsicNames do
+      let expectedAddr :=
+        match Blake3Prelude.blake3PreludeIntrinsicBindings.find? (·.2 == intr) with
+        | some (a, _) => a
+        | none => IxCC.Ixon.Address.ofFn (fun _ => 0)
+      match cB3.fe.boundIxon.getAddr? (parseDeclName nm) with
+      | some rawAddr =>
+        match ofRootAddr? rawAddr with
+        | some gotAddr =>
+          assertTrue s!"blake3/pin/{nm}" (gotAddr == expectedAddr)
+            s!"pinned address mismatch for {nm}: got {gotAddr}, expected {expectedAddr}"
+        | none => throw <| IO.userError s!"[FAIL] blake3/pin/{nm}: non-32-byte address"
+      | none => throw <| IO.userError s!"[FAIL] blake3/pin/{nm}: missing from boundIxon"
+    let artB3 := cB3.artifact
+    verifyContractArtifact "blake3/checkLeaf" blake3ContractSrc artB3 (.enum 1 2)
+      (expectedHasFixed? := some true)
+    rows := rows.push (formatRow "blake3/checkLeaf" artB3 (tB3_1 - tB3_0))
+
+  -- 8. Fail-closed negative controls
   negLogs := negLogs.push (← runNegativeCase "neg/illTyped" illTypedSrc "bad")
   negLogs := negLogs.push (← runNegativeCase "neg/customAxiom" customAxiomSrc "useMagic")
   negLogs := negLogs.push (← runNegativeCase "neg/missingDecl" missingDeclSrc "doesNotExist")

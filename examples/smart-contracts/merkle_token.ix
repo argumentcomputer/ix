@@ -1,27 +1,24 @@
 /-!
-# Merkle Account Token Ledger (Poseidon2-28)
+# Merkle Account Token Ledger (BLAKE3-256)
 
 Certified cryptographic state-transition validator for an 8-account token ledger
-backed by a real 224-bit Poseidon2-28 depth-3 Merkle state root, supporting
-conservation-preserving `transfer` and supply-accounting `mint`, with embedded
-IxCK-checked formal safety theorems.
+backed by a real 256-bit BLAKE3-256 depth-3 Merkle state root (`--prelude blake3`),
+supporting conservation-preserving `transfer` and supply-accounting `mint`, with
+embedded IxCK-checked formal safety theorems.
 
-## Cryptographic Primitives (Pinned Poseidon2-28)
-- Prime: `P = 268435367` (`2^28 - 89`, `P^2 < 2^56`, `gcd(3, P - 1) = 1`)
-- State: 8 lanes `< P`, `R_F = 8` external rounds + `R_P = 16` internal rounds
-- Rate: 4 lanes = 2 packed `< P^2` Nats; Capacity: 4 lanes = 112 bits
-- Digest: 224-bit `Digest4` (4 packed Nats, each `< P^2 < 2^56`)
+## Cryptographic Primitives (`PreludeMode.certifiedBlake3`)
+- Hash: Standard unkeyed BLAKE3-256 (`blake3Words`, `hashNode65`, `digestEq`)
+  linked to Ix's certified `Aiur.Library.Blake3` and `IxCCAiur.BytesPrimSpec` chips
+- Digest: 256-bit `Digest8` (8 little-endian uint32 words `w0..w7`)
+- Merkle node hash: `hashNode65 l r = BLAKE3(0x01 || l || r)` via `merkleStep`
 - Domain tags: `DOM_MERKLE_NODE = 1`, `DOM_ACCOUNT_LEAF = 2`
-- Account leaf: `accountLeaf acctId balance = hash2 2 acctId balance`
-- Strictly `TableTier.byte256` (zero bitwise operations; Merkle bits via `Nat.mod`/`Nat.div`)
+- Account leaf: `accountLeaf acctId balance = hashDom2 2 acctId balance`
+  (`BLAKE3(0x02 || acctId_u64le || balance_u64le)`), matching `blake3_ref.py` bit-for-bit
 
-## State Layout (6 slots, `predicate(slots=6, accept_tag=1)`)
-- slot 0: `root0`       — account Merkle root word 0 (`< P^2`)
-- slot 1: `root1`       — account Merkle root word 1 (`< P^2`)
-- slot 2: `root2`       — account Merkle root word 2 (`< P^2`)
-- slot 3: `root3`       — account Merkle root word 3 (`< P^2`)
-- slot 4: `totalSupply` — sum of all 8 account balances
-- slot 5: `seqNonce`    — monotonically incrementing transition sequence nonce
+## State Layout (10 slots, `predicate(slots=10, accept_tag=1)`)
+- slots 0..7: `r0..r7`       — 256-bit BLAKE3 depth-3 account Merkle root (8 LE uint32 words)
+- slot 8:     `totalSupply`  — sum of all 8 account balances
+- slot 9:     `seqNonce`     — monotonically incrementing transition sequence nonce
 -/
 
 inductive Verdict : Type
@@ -33,216 +30,32 @@ def verdictOf (ok : Bool) : Verdict :=
   | Bool.false => Verdict.reject
   | Bool.true => Verdict.accept
 
-structure P2State : Type where
-  s0 : Nat
-  s1 : Nat
-  s2 : Nat
-  s3 : Nat
-  s4 : Nat
-  s5 : Nat
-  s6 : Nat
-  s7 : Nat
-
-structure Vec4 : Type where
-  v0 : Nat
-  v1 : Nat
-  v2 : Nat
-  v3 : Nat
-
-structure Digest4 : Type where
-  d0 : Nat
-  d1 : Nat
-  d2 : Nat
-  d3 : Nat
-
 -- ---------------------------------------------------------------------------
--- Pinned Poseidon2-28 permutation & sponge (P = 268435367)
+-- Depth-3 BLAKE3-256 Merkle helpers (matching `blake3_ref.py` bit-for-bit)
 -- ---------------------------------------------------------------------------
 
-def pack2 (lo hi : Nat) : Nat :=
-  Nat.add lo (Nat.mul hi 268435367)
-
-def unpackLo (w : Nat) : Nat :=
-  Nat.mod w 268435367
-
-def unpackHi (w : Nat) : Nat :=
-  Nat.div w 268435367
-
-def mul2 (x : Nat) : Nat := Nat.add x x
-def mul3 (x : Nat) : Nat := Nat.add (mul2 x) x
-def mul4 (x : Nat) : Nat := mul2 (mul2 x)
-def mul5 (x : Nat) : Nat := Nat.add (mul4 x) x
-def mul6 (x : Nat) : Nat := Nat.add (mul4 x) (mul2 x)
-def mul7 (x : Nat) : Nat := Nat.add (mul6 x) x
-def mul8 (x : Nat) : Nat := mul2 (mul4 x)
-
-def m4 (a b c d : Nat) : Vec4 :=
-  let t0 := Nat.add a b
-  let t1 := Nat.add c d
-  let t2 := Nat.add (mul2 b) t1
-  let t3 := Nat.add (mul2 d) t0
-  let t4 := Nat.add (mul4 t1) t3
-  let t5 := Nat.add (mul4 t0) t2
-  let y0 := Nat.add t3 t5
-  let y2 := Nat.add t2 t4
-  Vec4.mk y0 t5 y2 t4
-
-def extMat (s : P2State) : P2State :=
-  match m4 s.s0 s.s1 s.s2 s.s3 with
-  | Vec4.mk a0 a1 a2 a3 =>
-    match m4 s.s4 s.s5 s.s6 s.s7 with
-    | Vec4.mk b0 b1 b2 b3 =>
-      let k0 := Nat.add a0 b0
-      let k1 := Nat.add a1 b1
-      let k2 := Nat.add a2 b2
-      let k3 := Nat.add a3 b3
-      let r0 := Nat.mod (Nat.add a0 k0) 268435367
-      let r1 := Nat.mod (Nat.add a1 k1) 268435367
-      let r2 := Nat.mod (Nat.add a2 k2) 268435367
-      let r3 := Nat.mod (Nat.add a3 k3) 268435367
-      let r4 := Nat.mod (Nat.add b0 k0) 268435367
-      let r5 := Nat.mod (Nat.add b1 k1) 268435367
-      let r6 := Nat.mod (Nat.add b2 k2) 268435367
-      let r7 := Nat.mod (Nat.add b3 k3) 268435367
-      P2State.mk r0 r1 r2 r3 r4 r5 r6 r7
-
-def extRound (s : P2State) (c0 c1 c2 c3 c4 c5 c6 c7 : Nat) : P2State :=
-  let a0 := Nat.mod (Nat.add s.s0 c0) 268435367
-  let x0 := Nat.mod (Nat.mul (Nat.mod (Nat.mul a0 a0) 268435367) a0) 268435367
-  let a1 := Nat.mod (Nat.add s.s1 c1) 268435367
-  let x1 := Nat.mod (Nat.mul (Nat.mod (Nat.mul a1 a1) 268435367) a1) 268435367
-  let a2 := Nat.mod (Nat.add s.s2 c2) 268435367
-  let x2 := Nat.mod (Nat.mul (Nat.mod (Nat.mul a2 a2) 268435367) a2) 268435367
-  let a3 := Nat.mod (Nat.add s.s3 c3) 268435367
-  let x3 := Nat.mod (Nat.mul (Nat.mod (Nat.mul a3 a3) 268435367) a3) 268435367
-  let a4 := Nat.mod (Nat.add s.s4 c4) 268435367
-  let x4 := Nat.mod (Nat.mul (Nat.mod (Nat.mul a4 a4) 268435367) a4) 268435367
-  let a5 := Nat.mod (Nat.add s.s5 c5) 268435367
-  let x5 := Nat.mod (Nat.mul (Nat.mod (Nat.mul a5 a5) 268435367) a5) 268435367
-  let a6 := Nat.mod (Nat.add s.s6 c6) 268435367
-  let x6 := Nat.mod (Nat.mul (Nat.mod (Nat.mul a6 a6) 268435367) a6) 268435367
-  let a7 := Nat.mod (Nat.add s.s7 c7) 268435367
-  let x7 := Nat.mod (Nat.mul (Nat.mod (Nat.mul a7 a7) 268435367) a7) 268435367
-  extMat (P2State.mk x0 x1 x2 x3 x4 x5 x6 x7)
-
-def intRound (s : P2State) (c0 : Nat) : P2State :=
-  let a0 := Nat.mod (Nat.add s.s0 c0) 268435367
-  let x0 := Nat.mod (Nat.mul (Nat.mod (Nat.mul a0 a0) 268435367) a0) 268435367
-  let sum01 := Nat.add x0 s.s1
-  let sum23 := Nat.add s.s2 s.s3
-  let sum45 := Nat.add s.s4 s.s5
-  let sum67 := Nat.add s.s6 s.s7
-  let sum := Nat.add (Nat.add sum01 sum23) (Nat.add sum45 sum67)
-  let r0 := Nat.mod (Nat.add sum x0) 268435367
-  let r1 := Nat.mod (Nat.add sum (mul2 s.s1)) 268435367
-  let r2 := Nat.mod (Nat.add sum (mul3 s.s2)) 268435367
-  let r3 := Nat.mod (Nat.add sum (mul4 s.s3)) 268435367
-  let r4 := Nat.mod (Nat.add sum (mul5 s.s4)) 268435367
-  let r5 := Nat.mod (Nat.add sum (mul6 s.s5)) 268435367
-  let r6 := Nat.mod (Nat.add sum (mul7 s.s6)) 268435367
-  let r7 := Nat.mod (Nat.add sum (mul8 s.s7)) 268435367
-  P2State.mk r0 r1 r2 r3 r4 r5 r6 r7
-
-def p2Perm (s : P2State) : P2State :=
-  let st0 := extMat s
-  let e0 := extRound st0 114687187 214026770 44930986 144270569 243610152 74514368 173853951 4758167
-  let e1 := extRound e0 84769278 184108861 15013077 114352660 213692243 44596459 143936042 243275625
-  let e2 := extRound e1 54851369 154190952 253530535 84434751 183774334 14678550 114018133 213357716
-  let e3 := extRound e2 24933460 124273043 223612626 54516842 153856425 253196008 84100224 183439807
-  let i0 := intRound e3 164111335
-  let i1 := intRound i0 134193426
-  let i2 := intRound i1 104275517
-  let i3 := intRound i2 74357608
-  let i4 := intRound i3 44439699
-  let i5 := intRound i4 14521790
-  let i6 := intRound i5 253039248
-  let i7 := intRound i6 223121339
-  let i8 := intRound i7 193203430
-  let i9 := intRound i8 163285521
-  let i10 := intRound i9 133367612
-  let i11 := intRound i10 103449703
-  let i12 := intRound i11 73531794
-  let i13 := intRound i12 43613885
-  let i14 := intRound i13 13695976
-  let i15 := intRound i14 252213434
-  let f0 := extRound i15 53199741 152539324 251878907 82783123 182122706 13026922 112366505 211706088
-  let f1 := extRound f0 23281832 122621415 221960998 52865214 152204797 251544380 82448596 181788179
-  let f2 := extRound f1 261799290 92703506 192043089 22947305 122286888 221626471 52530687 151870270
-  extRound f2 231881381 62785597 162125180 261464763 92368979 191708562 22612778 121952361
-
-def hash2 (dom w0 w1 : Nat) : Digest4 :=
-  let a0 := Nat.mod (unpackLo w0) 268435367
-  let a1 := Nat.mod (unpackHi w0) 268435367
-  let a2 := Nat.mod (unpackLo w1) 268435367
-  let a3 := Nat.mod (unpackHi w1) 268435367
-  match p2Perm (P2State.mk a0 a1 a2 a3 (Nat.mod dom 268435367) 0 0 0) with
-  | P2State.mk v0 v1 v2 v3 v4 v5 v6 v7 =>
-    let d0 := pack2 v0 v1
-    let d1 := pack2 v2 v3
-    match p2Perm (P2State.mk v0 v1 v2 v3 v4 v5 v6 v7) with
-    | P2State.mk w0_ w1_ w2_ w3_ _ _ _ _ =>
-      let d2 := pack2 w0_ w1_
-      let d3 := pack2 w2_ w3_
-      Digest4.mk d0 d1 d2 d3
-
-def compress2 (dom : Nat) (l r : Digest4) : Digest4 :=
-  let a0 := Nat.mod (unpackLo l.d0) 268435367
-  let a1 := Nat.mod (unpackHi l.d0) 268435367
-  let a2 := Nat.mod (unpackLo l.d1) 268435367
-  let a3 := Nat.mod (unpackHi l.d1) 268435367
-  match p2Perm (P2State.mk a0 a1 a2 a3 (Nat.mod dom 268435367) 0 0 0) with
-  | P2State.mk s0 s1 s2 s3 s4 s5 s6 s7 =>
-    let b0 := Nat.mod (Nat.add s0 (unpackLo l.d2)) 268435367
-    let b1 := Nat.mod (Nat.add s1 (unpackHi l.d2)) 268435367
-    let b2 := Nat.mod (Nat.add s2 (unpackLo l.d3)) 268435367
-    let b3 := Nat.mod (Nat.add s3 (unpackHi l.d3)) 268435367
-    match p2Perm (P2State.mk b0 b1 b2 b3 s4 s5 s6 s7) with
-    | P2State.mk t0 t1 t2 t3 t4 t5 t6 t7 =>
-      let c0 := Nat.mod (Nat.add t0 (unpackLo r.d0)) 268435367
-      let c1 := Nat.mod (Nat.add t1 (unpackHi r.d0)) 268435367
-      let c2 := Nat.mod (Nat.add t2 (unpackLo r.d1)) 268435367
-      let c3 := Nat.mod (Nat.add t3 (unpackHi r.d1)) 268435367
-      match p2Perm (P2State.mk c0 c1 c2 c3 t4 t5 t6 t7) with
-      | P2State.mk u0 u1 u2 u3 u4 u5 u6 u7 =>
-        let e0 := Nat.mod (Nat.add u0 (unpackLo r.d2)) 268435367
-        let e1 := Nat.mod (Nat.add u1 (unpackHi r.d2)) 268435367
-        let e2 := Nat.mod (Nat.add u2 (unpackLo r.d3)) 268435367
-        let e3 := Nat.mod (Nat.add u3 (unpackHi r.d3)) 268435367
-        match p2Perm (P2State.mk e0 e1 e2 e3 u4 u5 u6 u7) with
-        | P2State.mk v0 v1 v2 v3 v4 v5 v6 v7 =>
-          let d0 := pack2 v0 v1
-          let d1 := pack2 v2 v3
-          match p2Perm (P2State.mk v0 v1 v2 v3 v4 v5 v6 v7) with
-          | P2State.mk w0 w1 w2 w3 _ _ _ _ =>
-            let d2 := pack2 w0 w1
-            let d3 := pack2 w2 w3
-            Digest4.mk d0 d1 d2 d3
-
-def digestEq (a b : Digest4) : Bool :=
-  let eq0 := Nat.beq a.d0 b.d0
-  let eq1 := Nat.beq a.d1 b.d1
-  let eq2 := Nat.beq a.d2 b.d2
-  let eq3 := Nat.beq a.d3 b.d3
-  Bool.and eq0 (Bool.and eq1 (Bool.and eq2 eq3))
-
-def merkleStep (bit : Nat) (cur sib : Digest4) : Digest4 :=
-  match Nat.beq (Nat.mod bit 2) 0 with
-  | Bool.true => compress2 1 cur sib
-  | Bool.false => compress2 1 sib cur
-
-def merkleRoot3 (idx : Nat) (leaf sib0 sib1 sib2 : Digest4) : Digest4 :=
+def merkleRoot3 (idx : Nat) (leaf sib0 sib1 sib2 : Digest8) : Digest8 :=
   let h1 := merkleStep idx leaf sib0
   let h2 := merkleStep (Nat.div idx 2) h1 sib1
   merkleStep (Nat.div idx 4) h2 sib2
 
-def accountLeaf (acctId balance : Nat) : Digest4 :=
-  hash2 2 acctId balance
+def accountLeaf (acctId balance : Nat) : Digest8 :=
+  hashDom2 2 acctId balance
 
 -- ---------------------------------------------------------------------------
--- Public contract entry points (`predicate(slots=6, accept_tag=1)`)
+-- Public contract entry points (`predicate(slots=10, accept_tag=1)`)
 -- ---------------------------------------------------------------------------
 
-def transferBody (oldR0 oldR1 oldR2 oldR3 oldSup oldSeq newR0 newR1 newR2 newR3 newSup newSeq fromId fromOldBal toId toOldBal amount fS0_0 fS0_1 fS0_2 fS0_3 fS1_0 fS1_1 fS1_2 fS1_3 fS2_0 fS2_1 fS2_2 fS2_3 tS0_0 tS0_1 tS0_2 tS0_3 tS1_0 tS1_1 tS1_2 tS1_3 tS2_0 tS2_1 tS2_2 tS2_3 : Nat) : Verdict :=
+def transferBody
+    (oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldSup oldSeq : Nat)
+    (newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newSup newSeq : Nat)
+    (fromId fromOldBal toId toOldBal amount : Nat)
+    (fS0_0 fS0_1 fS0_2 fS0_3 fS0_4 fS0_5 fS0_6 fS0_7 : Nat)
+    (fS1_0 fS1_1 fS1_2 fS1_3 fS1_4 fS1_5 fS1_6 fS1_7 : Nat)
+    (fS2_0 fS2_1 fS2_2 fS2_3 fS2_4 fS2_5 fS2_6 fS2_7 : Nat)
+    (tS0_0 tS0_1 tS0_2 tS0_3 tS0_4 tS0_5 tS0_6 tS0_7 : Nat)
+    (tS1_0 tS1_1 tS1_2 tS1_3 tS1_4 tS1_5 tS1_6 tS1_7 : Nat)
+    (tS2_0 tS2_1 tS2_2 tS2_3 tS2_4 tS2_5 tS2_6 tS2_7 : Nat) : Verdict :=
   let balOk := Nat.ble amount fromOldBal
   let fromOk := Nat.ble fromId 7
   let toOk := Nat.ble toId 7
@@ -252,14 +65,14 @@ def transferBody (oldR0 oldR1 oldR2 oldR3 oldSup oldSeq newR0 newR1 newR2 newR3 
   match fastOk with
   | Bool.false => Verdict.reject
   | Bool.true =>
-    let oldRoot := Digest4.mk oldR0 oldR1 oldR2 oldR3
-    let newRoot := Digest4.mk newR0 newR1 newR2 newR3
-    let fS0 := Digest4.mk fS0_0 fS0_1 fS0_2 fS0_3
-    let fS1 := Digest4.mk fS1_0 fS1_1 fS1_2 fS1_3
-    let fS2 := Digest4.mk fS2_0 fS2_1 fS2_2 fS2_3
-    let tS0 := Digest4.mk tS0_0 tS0_1 tS0_2 tS0_3
-    let tS1 := Digest4.mk tS1_0 tS1_1 tS1_2 tS1_3
-    let tS2 := Digest4.mk tS2_0 tS2_1 tS2_2 tS2_3
+    let oldRoot := Digest8.mk oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7
+    let newRoot := Digest8.mk newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7
+    let fS0 := Digest8.mk fS0_0 fS0_1 fS0_2 fS0_3 fS0_4 fS0_5 fS0_6 fS0_7
+    let fS1 := Digest8.mk fS1_0 fS1_1 fS1_2 fS1_3 fS1_4 fS1_5 fS1_6 fS1_7
+    let fS2 := Digest8.mk fS2_0 fS2_1 fS2_2 fS2_3 fS2_4 fS2_5 fS2_6 fS2_7
+    let tS0 := Digest8.mk tS0_0 tS0_1 tS0_2 tS0_3 tS0_4 tS0_5 tS0_6 tS0_7
+    let tS1 := Digest8.mk tS1_0 tS1_1 tS1_2 tS1_3 tS1_4 tS1_5 tS1_6 tS1_7
+    let tS2 := Digest8.mk tS2_0 tS2_1 tS2_2 tS2_3 tS2_4 tS2_5 tS2_6 tS2_7
     let fromOldRoot := merkleRoot3 fromId (accountLeaf fromId fromOldBal) fS0 fS1 fS2
     let midRoot := merkleRoot3 fromId (accountLeaf fromId (Nat.sub fromOldBal amount)) fS0 fS1 fS2
     let toOldRoot := merkleRoot3 toId (accountLeaf toId toOldBal) tS0 tS1 tS2
@@ -268,20 +81,36 @@ def transferBody (oldR0 oldR1 oldR2 oldR3 oldSup oldSeq newR0 newR1 newR2 newR3 
     verdictOf rootsOk
 
 /-- Transfer `amount >= 1` tokens from `fromId` to distinct account `toId` (`0..7`),
-verifying both depth-3 Poseidon2-28 Merkle inclusion/update paths sequentially
+verifying both depth-3 BLAKE3-256 Merkle inclusion/update paths sequentially
 (`oldRoot -> midRoot -> newRoot`), preserving `totalSupply`, and advancing `seqNonce`. -/
-def transfer (oldR0 oldR1 oldR2 oldR3 oldSup oldSeq newR0 newR1 newR2 newR3 newSup newSeq fromId fromOldBal toId toOldBal amount fS0_0 fS0_1 fS0_2 fS0_3 fS1_0 fS1_1 fS1_2 fS1_3 fS2_0 fS2_1 fS2_2 fS2_3 tS0_0 tS0_1 tS0_2 tS0_3 tS1_0 tS1_1 tS1_2 tS1_3 tS2_0 tS2_1 tS2_2 tS2_3 : Nat) : Verdict :=
+def transfer
+    (oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldSup oldSeq : Nat)
+    (newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newSup newSeq : Nat)
+    (fromId fromOldBal toId toOldBal amount : Nat)
+    (fS0_0 fS0_1 fS0_2 fS0_3 fS0_4 fS0_5 fS0_6 fS0_7 : Nat)
+    (fS1_0 fS1_1 fS1_2 fS1_3 fS1_4 fS1_5 fS1_6 fS1_7 : Nat)
+    (fS2_0 fS2_1 fS2_2 fS2_3 fS2_4 fS2_5 fS2_6 fS2_7 : Nat)
+    (tS0_0 tS0_1 tS0_2 tS0_3 tS0_4 tS0_5 tS0_6 tS0_7 : Nat)
+    (tS1_0 tS1_1 tS1_2 tS1_3 tS1_4 tS1_5 tS1_6 tS1_7 : Nat)
+    (tS2_0 tS2_1 tS2_2 tS2_3 tS2_4 tS2_5 tS2_6 tS2_7 : Nat) : Verdict :=
   match Nat.ble 1 amount with
   | Bool.false => Verdict.reject
   | Bool.true =>
     match Nat.beq fromId toId with
     | Bool.true => Verdict.reject
-    | Bool.false => transferBody oldR0 oldR1 oldR2 oldR3 oldSup oldSeq newR0 newR1 newR2 newR3 newSup newSeq fromId fromOldBal toId toOldBal amount fS0_0 fS0_1 fS0_2 fS0_3 fS1_0 fS1_1 fS1_2 fS1_3 fS2_0 fS2_1 fS2_2 fS2_3 tS0_0 tS0_1 tS0_2 tS0_3 tS1_0 tS1_1 tS1_2 tS1_3 tS2_0 tS2_1 tS2_2 tS2_3
+    | Bool.false =>
+      transferBody oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldSup oldSeq newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newSup newSeq fromId fromOldBal toId toOldBal amount fS0_0 fS0_1 fS0_2 fS0_3 fS0_4 fS0_5 fS0_6 fS0_7 fS1_0 fS1_1 fS1_2 fS1_3 fS1_4 fS1_5 fS1_6 fS1_7 fS2_0 fS2_1 fS2_2 fS2_3 fS2_4 fS2_5 fS2_6 fS2_7 tS0_0 tS0_1 tS0_2 tS0_3 tS0_4 tS0_5 tS0_6 tS0_7 tS1_0 tS1_1 tS1_2 tS1_3 tS1_4 tS1_5 tS1_6 tS1_7 tS2_0 tS2_1 tS2_2 tS2_3 tS2_4 tS2_5 tS2_6 tS2_7
 
 /-- Mint `amount >= 1` new tokens into `acctId in 0..7`, verifying the depth-3
-Poseidon2-28 Merkle root update (`oldRoot -> newRoot`), increasing `totalSupply`
+BLAKE3-256 Merkle root update (`oldRoot -> newRoot`), increasing `totalSupply`
 by exactly `amount`, and advancing `seqNonce`. -/
-def mint (oldR0 oldR1 oldR2 oldR3 oldSup oldSeq newR0 newR1 newR2 newR3 newSup newSeq acctId oldBal amount s0_0 s0_1 s0_2 s0_3 s1_0 s1_1 s1_2 s1_3 s2_0 s2_1 s2_2 s2_3 : Nat) : Verdict :=
+def mint
+    (oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldSup oldSeq : Nat)
+    (newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newSup newSeq : Nat)
+    (acctId oldBal amount : Nat)
+    (s0_0 s0_1 s0_2 s0_3 s0_4 s0_5 s0_6 s0_7 : Nat)
+    (s1_0 s1_1 s1_2 s1_3 s1_4 s1_5 s1_6 s1_7 : Nat)
+    (s2_0 s2_1 s2_2 s2_3 s2_4 s2_5 s2_6 s2_7 : Nat) : Verdict :=
   match Nat.ble 1 amount with
   | Bool.false => Verdict.reject
   | Bool.true =>
@@ -292,11 +121,11 @@ def mint (oldR0 oldR1 oldR2 oldR3 oldSup oldSeq newR0 newR1 newR2 newR3 newSup n
     match fastOk with
     | Bool.false => Verdict.reject
     | Bool.true =>
-      let oldRoot := Digest4.mk oldR0 oldR1 oldR2 oldR3
-      let newRoot := Digest4.mk newR0 newR1 newR2 newR3
-      let s0 := Digest4.mk s0_0 s0_1 s0_2 s0_3
-      let s1 := Digest4.mk s1_0 s1_1 s1_2 s1_3
-      let s2 := Digest4.mk s2_0 s2_1 s2_2 s2_3
+      let oldRoot := Digest8.mk oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7
+      let newRoot := Digest8.mk newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7
+      let s0 := Digest8.mk s0_0 s0_1 s0_2 s0_3 s0_4 s0_5 s0_6 s0_7
+      let s1 := Digest8.mk s1_0 s1_1 s1_2 s1_3 s1_4 s1_5 s1_6 s1_7
+      let s2 := Digest8.mk s2_0 s2_1 s2_2 s2_3 s2_4 s2_5 s2_6 s2_7
       let computedOld := merkleRoot3 acctId (accountLeaf acctId oldBal) s0 s1 s2
       let computedNew := merkleRoot3 acctId (accountLeaf acctId (Nat.add oldBal amount)) s0 s1 s2
       verdictOf (Bool.and (digestEq computedOld oldRoot) (digestEq computedNew newRoot))
@@ -316,16 +145,40 @@ theorem reject_if_true (b : Bool) (v : Verdict) (h : b = Bool.true) :
   @Eq.rec Bool Bool.true (fun x _ => (match x with | Bool.true => Verdict.reject | Bool.false => v) = Verdict.reject) (Eq.refl Verdict.reject) b (eq_symm_bool b Bool.true h)
 
 /-- Zero-amount transfers are unconditionally rejected. -/
-theorem transfer_rejects_zero_amount (oldR0 oldR1 oldR2 oldR3 oldSup oldSeq newR0 newR1 newR2 newR3 newSup newSeq fromId fromOldBal toId toOldBal fS0_0 fS0_1 fS0_2 fS0_3 fS1_0 fS1_1 fS1_2 fS1_3 fS2_0 fS2_1 fS2_2 fS2_3 tS0_0 tS0_1 tS0_2 tS0_3 tS1_0 tS1_1 tS1_2 tS1_3 tS2_0 tS2_1 tS2_2 tS2_3 : Nat) :
-    transfer oldR0 oldR1 oldR2 oldR3 oldSup oldSeq newR0 newR1 newR2 newR3 newSup newSeq fromId fromOldBal toId toOldBal 0 fS0_0 fS0_1 fS0_2 fS0_3 fS1_0 fS1_1 fS1_2 fS1_3 fS2_0 fS2_1 fS2_2 fS2_3 tS0_0 tS0_1 tS0_2 tS0_3 tS1_0 tS1_1 tS1_2 tS1_3 tS2_0 tS2_1 tS2_2 tS2_3 = Verdict.reject := by
+theorem transfer_rejects_zero_amount
+    (oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldSup oldSeq : Nat)
+    (newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newSup newSeq : Nat)
+    (fromId fromOldBal toId toOldBal : Nat)
+    (fS0_0 fS0_1 fS0_2 fS0_3 fS0_4 fS0_5 fS0_6 fS0_7 : Nat)
+    (fS1_0 fS1_1 fS1_2 fS1_3 fS1_4 fS1_5 fS1_6 fS1_7 : Nat)
+    (fS2_0 fS2_1 fS2_2 fS2_3 fS2_4 fS2_5 fS2_6 fS2_7 : Nat)
+    (tS0_0 tS0_1 tS0_2 tS0_3 tS0_4 tS0_5 tS0_6 tS0_7 : Nat)
+    (tS1_0 tS1_1 tS1_2 tS1_3 tS1_4 tS1_5 tS1_6 tS1_7 : Nat)
+    (tS2_0 tS2_1 tS2_2 tS2_3 tS2_4 tS2_5 tS2_6 tS2_7 : Nat) :
+    transfer oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldSup oldSeq newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newSup newSeq fromId fromOldBal toId toOldBal 0 fS0_0 fS0_1 fS0_2 fS0_3 fS0_4 fS0_5 fS0_6 fS0_7 fS1_0 fS1_1 fS1_2 fS1_3 fS1_4 fS1_5 fS1_6 fS1_7 fS2_0 fS2_1 fS2_2 fS2_3 fS2_4 fS2_5 fS2_6 fS2_7 tS0_0 tS0_1 tS0_2 tS0_3 tS0_4 tS0_5 tS0_6 tS0_7 tS1_0 tS1_1 tS1_2 tS1_3 tS1_4 tS1_5 tS1_6 tS1_7 tS2_0 tS2_1 tS2_2 tS2_3 tS2_4 tS2_5 tS2_6 tS2_7 = Verdict.reject := by
   rfl
 
 /-- Self-transfers (`fromId = toId`) are unconditionally rejected for all accounts. -/
-theorem transfer_rejects_same_account (oldR0 oldR1 oldR2 oldR3 oldSup oldSeq newR0 newR1 newR2 newR3 newSup newSeq acctId fromOldBal toOldBal amount fS0_0 fS0_1 fS0_2 fS0_3 fS1_0 fS1_1 fS1_2 fS1_3 fS2_0 fS2_1 fS2_2 fS2_3 tS0_0 tS0_1 tS0_2 tS0_3 tS1_0 tS1_1 tS1_2 tS1_3 tS2_0 tS2_1 tS2_2 tS2_3 : Nat) :
-    transfer oldR0 oldR1 oldR2 oldR3 oldSup oldSeq newR0 newR1 newR2 newR3 newSup newSeq acctId fromOldBal acctId toOldBal amount fS0_0 fS0_1 fS0_2 fS0_3 fS1_0 fS1_1 fS1_2 fS1_3 fS2_0 fS2_1 fS2_2 fS2_3 tS0_0 tS0_1 tS0_2 tS0_3 tS1_0 tS1_1 tS1_2 tS1_3 tS2_0 tS2_1 tS2_2 tS2_3 = Verdict.reject :=
-  (@Bool.casesOn (fun b => (match b with | Bool.false => Verdict.reject | Bool.true => match Nat.beq acctId acctId with | Bool.true => Verdict.reject | Bool.false => transferBody oldR0 oldR1 oldR2 oldR3 oldSup oldSeq newR0 newR1 newR2 newR3 newSup newSeq acctId fromOldBal acctId toOldBal amount fS0_0 fS0_1 fS0_2 fS0_3 fS1_0 fS1_1 fS1_2 fS1_3 fS2_0 fS2_1 fS2_2 fS2_3 tS0_0 tS0_1 tS0_2 tS0_3 tS1_0 tS1_1 tS1_2 tS1_3 tS2_0 tS2_1 tS2_2 tS2_3) = Verdict.reject) (Nat.ble 1 amount) (Eq.refl Verdict.reject) (reject_if_true (Nat.beq acctId acctId) (transferBody oldR0 oldR1 oldR2 oldR3 oldSup oldSeq newR0 newR1 newR2 newR3 newSup newSeq acctId fromOldBal acctId toOldBal amount fS0_0 fS0_1 fS0_2 fS0_3 fS1_0 fS1_1 fS1_2 fS1_3 fS2_0 fS2_1 fS2_2 fS2_3 tS0_0 tS0_1 tS0_2 tS0_3 tS1_0 tS1_1 tS1_2 tS1_3 tS2_0 tS2_1 tS2_2 tS2_3) (nat_beq_refl acctId)))
+theorem transfer_rejects_same_account
+    (oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldSup oldSeq : Nat)
+    (newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newSup newSeq : Nat)
+    (acctId fromOldBal toOldBal amount : Nat)
+    (fS0_0 fS0_1 fS0_2 fS0_3 fS0_4 fS0_5 fS0_6 fS0_7 : Nat)
+    (fS1_0 fS1_1 fS1_2 fS1_3 fS1_4 fS1_5 fS1_6 fS1_7 : Nat)
+    (fS2_0 fS2_1 fS2_2 fS2_3 fS2_4 fS2_5 fS2_6 fS2_7 : Nat)
+    (tS0_0 tS0_1 tS0_2 tS0_3 tS0_4 tS0_5 tS0_6 tS0_7 : Nat)
+    (tS1_0 tS1_1 tS1_2 tS1_3 tS1_4 tS1_5 tS1_6 tS1_7 : Nat)
+    (tS2_0 tS2_1 tS2_2 tS2_3 tS2_4 tS2_5 tS2_6 tS2_7 : Nat) :
+    transfer oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldSup oldSeq newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newSup newSeq acctId fromOldBal acctId toOldBal amount fS0_0 fS0_1 fS0_2 fS0_3 fS0_4 fS0_5 fS0_6 fS0_7 fS1_0 fS1_1 fS1_2 fS1_3 fS1_4 fS1_5 fS1_6 fS1_7 fS2_0 fS2_1 fS2_2 fS2_3 fS2_4 fS2_5 fS2_6 fS2_7 tS0_0 tS0_1 tS0_2 tS0_3 tS0_4 tS0_5 tS0_6 tS0_7 tS1_0 tS1_1 tS1_2 tS1_3 tS1_4 tS1_5 tS1_6 tS1_7 tS2_0 tS2_1 tS2_2 tS2_3 tS2_4 tS2_5 tS2_6 tS2_7 = Verdict.reject :=
+  (@Bool.casesOn (fun b => (match b with | Bool.false => Verdict.reject | Bool.true => match Nat.beq acctId acctId with | Bool.true => Verdict.reject | Bool.false => transferBody oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldSup oldSeq newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newSup newSeq acctId fromOldBal acctId toOldBal amount fS0_0 fS0_1 fS0_2 fS0_3 fS0_4 fS0_5 fS0_6 fS0_7 fS1_0 fS1_1 fS1_2 fS1_3 fS1_4 fS1_5 fS1_6 fS1_7 fS2_0 fS2_1 fS2_2 fS2_3 fS2_4 fS2_5 fS2_6 fS2_7 tS0_0 tS0_1 tS0_2 tS0_3 tS0_4 tS0_5 tS0_6 tS0_7 tS1_0 tS1_1 tS1_2 tS1_3 tS1_4 tS1_5 tS1_6 tS1_7 tS2_0 tS2_1 tS2_2 tS2_3 tS2_4 tS2_5 tS2_6 tS2_7) = Verdict.reject) (Nat.ble 1 amount) (Eq.refl Verdict.reject) (reject_if_true (Nat.beq acctId acctId) (transferBody oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldSup oldSeq newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newSup newSeq acctId fromOldBal acctId toOldBal amount fS0_0 fS0_1 fS0_2 fS0_3 fS0_4 fS0_5 fS0_6 fS0_7 fS1_0 fS1_1 fS1_2 fS1_3 fS1_4 fS1_5 fS1_6 fS1_7 fS2_0 fS2_1 fS2_2 fS2_3 fS2_4 fS2_5 fS2_6 fS2_7 tS0_0 tS0_1 tS0_2 tS0_3 tS0_4 tS0_5 tS0_6 tS0_7 tS1_0 tS1_1 tS1_2 tS1_3 tS1_4 tS1_5 tS1_6 tS1_7 tS2_0 tS2_1 tS2_2 tS2_3 tS2_4 tS2_5 tS2_6 tS2_7) (nat_beq_refl acctId)))
 
 /-- Zero-amount mints are unconditionally rejected. -/
-theorem mint_rejects_zero_amount (oldR0 oldR1 oldR2 oldR3 oldSup oldSeq newR0 newR1 newR2 newR3 newSup newSeq acctId oldBal s0_0 s0_1 s0_2 s0_3 s1_0 s1_1 s1_2 s1_3 s2_0 s2_1 s2_2 s2_3 : Nat) :
-    mint oldR0 oldR1 oldR2 oldR3 oldSup oldSeq newR0 newR1 newR2 newR3 newSup newSeq acctId oldBal 0 s0_0 s0_1 s0_2 s0_3 s1_0 s1_1 s1_2 s1_3 s2_0 s2_1 s2_2 s2_3 = Verdict.reject := by
+theorem mint_rejects_zero_amount
+    (oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldSup oldSeq : Nat)
+    (newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newSup newSeq : Nat)
+    (acctId oldBal : Nat)
+    (s0_0 s0_1 s0_2 s0_3 s0_4 s0_5 s0_6 s0_7 : Nat)
+    (s1_0 s1_1 s1_2 s1_3 s1_4 s1_5 s1_6 s1_7 : Nat)
+    (s2_0 s2_1 s2_2 s2_3 s2_4 s2_5 s2_6 s2_7 : Nat) :
+    mint oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldSup oldSeq newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newSup newSeq acctId oldBal 0 s0_0 s0_1 s0_2 s0_3 s0_4 s0_5 s0_6 s0_7 s1_0 s1_1 s1_2 s1_3 s1_4 s1_5 s1_6 s1_7 s2_0 s2_1 s2_2 s2_3 s2_4 s2_5 s2_6 s2_7 = Verdict.reject := by
   rfl

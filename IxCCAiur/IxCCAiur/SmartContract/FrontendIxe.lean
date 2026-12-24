@@ -1,4 +1,5 @@
 import IxCCAiur.SmartContract.Types
+import IxCCAiur.SmartContract.Blake3Prelude
 import IxCCAiur.GroundCompose
 import IxCC.Shape.Src.Produce
 import Ix.Frontend
@@ -1061,6 +1062,19 @@ private def certifiedPreludeElabEnvFull :
 def certifiedPreludeElabEnv : Except String Ix.Frontend.Elab.IxElabEnv :=
   (·.1) <$> certifiedPreludeElabEnvFull
 
+/-- Pure certified axiom-free BLAKE3-256 prelude `IxElabEnv` (elaborated once on top of
+`certifiedPreludeElabEnvFull` with `seedPrelude := false`), preserving every committed
+`RoleData` alignment entry for core `Nat`/`Bool` constants. -/
+private def certifiedBlake3ElabEnvFull :
+    Except String (Ix.Frontend.Elab.IxElabEnv × Array (Ix.Name × _root_.Address) × Ixon.Env) := do
+  let (baseEnv, cmap, preludeIxon) ← certifiedPreludeElabEnvFull
+  let blake3Env ← Blake3Prelude.elaborateBlake3Prelude baseEnv
+  return (blake3Env, cmap, preludeIxon)
+
+/-- Pure certified axiom-free `IxElabEnv` for `PreludeMode.certifiedBlake3`. -/
+def certifiedBlake3ElabEnv : Except String Ix.Frontend.Elab.IxElabEnv :=
+  (·.1) <$> certifiedBlake3ElabEnvFull
+
 /-! ## Bottom-Up Prelude Address Alignment (Committed `defaultTable` Identity) -/
 
 /-- Total, fuel-bounded bottom-up topological ordering of Ixon records (zero `partial`).
@@ -1248,6 +1262,9 @@ private def resolvePreludeEnv (mode : PreludeMode) :
   | .none => .ok (Ix.Frontend.Elab.IxElabEnv.empty, none)
   | .certifiedNatBool => do
     let (env, cmap, preludeIxon) ← certifiedPreludeElabEnvFull
+    .ok (env, some (cmap, preludeIxon))
+  | .certifiedBlake3 => do
+    let (env, cmap, preludeIxon) ← certifiedBlake3ElabEnvFull
     .ok (env, some (cmap, preludeIxon))
   | .custom initEnv => .ok (initEnv, none)
 
@@ -1551,9 +1568,10 @@ private def finishGroundedFront {ixeBytes : ByteArray} {opts : CompileOptions}
 `groundShapeCheckFir`, and root-head identity in one pass. -/
 def ixeToGroundedFront (ixeBytes : ByteArray) (targetAddr : IxCC.Ixon.Address)
     (opts : CompileOptions := {}) : Except String (GroundedFrontResult ixeBytes opts) :=
+  let effSched := Blake3Prelude.effectiveSchedule opts
   let noInline :=
-    (IxCC.AiurBackend.Driver.intrinsicAddresses opts.schedule ++
-      IxCC.AiurBackend.Driver.noInlineAddresses opts.schedule).eraseDups
+    (IxCC.AiurBackend.Driver.intrinsicAddresses effSched ++
+      IxCC.AiurBackend.Driver.noInlineAddresses effSched).eraseDups
   let roots := [toString targetAddr]
   if opts.groundedFront then
     match hFront : IxCC.AiurBackend.Driver.frontAutoGrounded

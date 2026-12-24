@@ -171,24 +171,30 @@ instance : FromJson ContractAbi where
 inductive PreludeTag where
   | none
   | certifiedNatBool
+  | certifiedBlake3
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Convert a serializable `PreludeTag` to the compiler's `PreludeMode`. -/
 def PreludeTag.toPreludeMode : PreludeTag → PreludeMode
   | .none => .none
   | .certifiedNatBool => .certifiedNatBool
+  | .certifiedBlake3 => .certifiedBlake3
 
-/-- Parse a CLI or configuration prelude selector (`"none"`, `"nat-bool"`, `"certifiedNatBool"`). -/
+/-- Parse a CLI or configuration prelude selector (`"none"`, `"nat-bool"`,
+`"certifiedNatBool"`, `"blake3"`, `"certifiedBlake3"`). -/
 def PreludeTag.parse? : String → Option PreludeTag
   | "none" => some .none
   | "nat-bool" => some .certifiedNatBool
   | "certifiedNatBool" => some .certifiedNatBool
+  | "blake3" => some .certifiedBlake3
+  | "certifiedBlake3" => some .certifiedBlake3
   | _ => Option.none
 
 /-- Canonical string name of a `PreludeTag`. -/
 def PreludeTag.toString : PreludeTag → String
   | .none => "none"
   | .certifiedNatBool => "certifiedNatBool"
+  | .certifiedBlake3 => "certifiedBlake3"
 
 instance : ToString PreludeTag := ⟨PreludeTag.toString⟩
 
@@ -201,7 +207,9 @@ instance : FromJson PreludeTag where
     match s with
     | "none" => .ok .none
     | "certifiedNatBool" => .ok .certifiedNatBool
-    | other => .error s!"PreludeTag: expected 'none' or 'certifiedNatBool', got '{other}'"
+    | "certifiedBlake3" => .ok .certifiedBlake3
+    | other =>
+      .error s!"PreludeTag: expected 'none', 'certifiedNatBool', or 'certifiedBlake3', got '{other}'"
 
 /-! ## `ContractBinding`, `FunctionManifest`, `ContractManifest`, `ProofMetadata` -/
 
@@ -602,6 +610,11 @@ private def sampleProofMeta : ProofMetadata := {
 #guard jsonRoundtrip sampleFnNat
 #guard jsonRoundtrip sampleFnEnum
 #guard jsonRoundtrip sampleManifest
+#guard PreludeTag.parse? "blake3" == some .certifiedBlake3
+#guard PreludeTag.parse? "certifiedBlake3" == some .certifiedBlake3
+#guard PreludeTag.certifiedBlake3.toString == "certifiedBlake3"
+#guard match PreludeTag.certifiedBlake3.toPreludeMode with | .certifiedBlake3 => true | _ => false
+#guard jsonRoundtrip PreludeTag.certifiedBlake3
 #guard sampleManifest.findFn? "transfer" == some sampleFnEnum
 #guard sampleManifest.findFn? "missing" == none
 #guard jsonRoundtrip sampleProofMeta

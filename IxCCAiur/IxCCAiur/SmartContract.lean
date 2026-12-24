@@ -1,9 +1,11 @@
 import IxCCAiur.SmartContract.Types
+import IxCCAiur.SmartContract.Blake3Prelude
 import IxCCAiur.SmartContract.FrontendIxe
 import IxCCAiur.SmartContract.KeyBridge
 import IxCCAiur.SmartContract.Pipeline
 import IxCCAiur.SmartContract.ProbSoundness
 import IxCCAiur.SmartContract.Soundness
+import IxCCAiur.SmartContract.Blake3Soundness
 import IxCCAiur.SmartContract.Smoke
 import IxCCAiur.SmartContract.Verify
 import IxCCAiur.SmartContract.Manifest
@@ -31,10 +33,10 @@ with machine-checked theorems binding contract source code to its verifying key:
 4. `IxCCAiur.SmartContract.Pipeline`: proof-carrying `CertifiedContractCore` / `CertifiedContract`
    and pure executable entrypoints `compileStringToCertifiedContract`, `compileStringToVk`,
    `compileIxeToCertifiedCore`, and `compileContractFunctionsFromString`.
-5. `IxCCAiur.SmartContract.ProbSoundness` & `IxCCAiur.SmartContract.Soundness`: deterministic
-   trace-to-kernel (`StrongModel` / `VSet.{u}` / `DefEq`) and ~124-bit CertiFRI Byte-ROM
-   probabilistic soundness theorems linking accepted batch proofs under `vkBytes` (`vkDigest`)
-   back to the compiled Ixon constant in `IxCK`'s model.
+5. `IxCCAiur.SmartContract.ProbSoundness`, `IxCCAiur.SmartContract.Soundness`, and
+   `IxCCAiur.SmartContract.Blake3Soundness`: deterministic trace-to-kernel (`StrongModel` /
+   `VSet.{u}` / `DefEq`) and ~124-bit CertiFRI Byte-ROM probabilistic soundness theorems
+   covering both unlinked and `PreludeMode.certifiedBlake3` intrinsic-linked contracts.
 6. `IxCCAiur.SmartContract.Smoke`: executable verification suite covering constant-product AMM,
    payment-channel escrow, rate-limited treasury, multi-function, table-free, and negative-control
    contracts.

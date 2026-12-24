@@ -108,6 +108,11 @@ inductive PreludeMode where
       and `Ix.Kernel.Reader.defaultTable` (`Nat`, `Nat.*`, `Bool`, `Bool.*`, `Eq`, `True`,
       `False`, `Unit`, `PUnit`, `Empty`, `And`, `Quot`) with zero non-standard axioms. -/
   | certifiedNatBool
+  /-- Pure certified axiom-free `Nat`/`Bool` prelude extended with pinned BLAKE3-256 types
+      (`Digest8`, `ByteList`), intrinsic-linked primitives (`digestEq`, `hashLeaf33`,
+      `hashNode65`, `blake3Words`), and standard domain-separated helpers backed by
+      `Aiur.Library.Blake3` and `IxCCAiur.BytesPrimSpec`. -/
+  | certifiedBlake3
   /-- Caller-provided pre-hydrated `IxElabEnv`. -/
   | custom (initElabEnv : Ix.Frontend.Elab.IxElabEnv)
   deriving Inhabited

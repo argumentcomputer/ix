@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end live demonstration of all six certified Ix smart contracts
-# (three financial contracts + three Poseidon2-28 / WOTS post-quantum contracts)
+# (three financial contracts + three BLAKE3-256 / WOTS post-quantum contracts)
 # against a live `ix-contract-server` instance.
 #
 # For every contract this script exercises the complete trustless lifecycle:
@@ -62,8 +62,8 @@ section() {
   echo "========================================================================"
 }
 
-py_p2() {
-  python3 -c "import sys; sys.path.insert(0, '$SCRIPT_DIR'); import poseidon2 as p; $1"
+py_b3() {
+  python3 -c "import sys; sys.path.insert(0, '$SCRIPT_DIR'); import blake3_ref as p; $1"
 }
 
 extract_contract_id() {
@@ -277,12 +277,12 @@ assert_server_rejects "treasury-over-cap" "$TREAS_ID" executeSpend \
 assert_state "$TREAS_ID" 3 "[93000, 2, 25000, 0, 3]"
 
 # ----------------------------------------------------------------------------
-# 4. Sealed-Bid Vickrey Auction (vickrey_auction.ix — Poseidon2-28)
+# 4. Sealed-Bid Vickrey Auction (vickrey_auction.ix — BLAKE3-256)
 # ----------------------------------------------------------------------------
-section "4. Sealed-Bid Vickrey Auction (vickrey_auction.ix — Poseidon2-28, 3 theorems)"
+section "4. Sealed-Bid Vickrey Auction (vickrey_auction.ix — BLAKE3-256, 3 theorems)"
 IFS=$'\t' read -r V_INIT V_S0_NEW V_S0_ARGS V_S1_NEW V_S1_ARGS V_S2_NEW V_S2_ARGS \
-  V_SETTLE_NEW V_SETTLE_ARGS V_BAD_SALT_FULL V_EXP_S2 V_EXP_FINAL <<<"$(py_p2 '
-leaves = [p.ZERO_DIGEST] * 4
+  V_SETTLE_NEW V_SETTLE_ARGS V_BAD_SALT_FULL V_EXP_S2 V_EXP_FINAL <<<"$(py_b3 '
+leaves = [p.ZERO_DIGEST8] * 4
 r0 = p.merkle_root(2, leaves)
 init_st = [0, *r0, 100, 0, 0]
 
@@ -313,9 +313,10 @@ print("\t".join([
 ')"
 
 VICK_PUB="$("$IX_CONTRACT" publish "$SCRIPT_DIR/vickrey_auction.ix" \
-  --fn commitBid:pred:8:1 \
-  --fn settleAuction:pred:8:1 \
-  --state-slots 8 \
+  --prelude blake3 \
+  --fn commitBid:pred:12:1 \
+  --fn settleAuction:pred:12:1 \
+  --state-slots 12 \
   --init "$V_INIT" \
   --server "$SERVER_URL" \
   --prover "$PROVER")"
@@ -348,11 +349,11 @@ assert_server_rejects "vickrey-bad-salt" "$VICK_ID" settleAuction \
 assert_state "$VICK_ID" 4 "$V_EXP_FINAL"
 
 # ----------------------------------------------------------------------------
-# 5. Merkle Account Token Ledger (merkle_token.ix — Poseidon2-28 depth-3)
+# 5. Merkle Account Token Ledger (merkle_token.ix — BLAKE3-256 depth-3)
 # ----------------------------------------------------------------------------
-section "5. Merkle Account Token Ledger (merkle_token.ix — Poseidon2-28, 3 theorems)"
+section "5. Merkle Account Token Ledger (merkle_token.ix — BLAKE3-256, 3 theorems)"
 IFS=$'\t' read -r M_INIT M_MINT_NEW M_MINT_ARGS M_XFER_NEW M_XFER_ARGS \
-  M_BAD_SIB_FULL M_EXP_XFER <<<"$(py_p2 '
+  M_BAD_SIB_FULL M_EXP_XFER <<<"$(py_b3 '
 bals = [0] * 8
 leaves = p.account_leaves(bals)
 r0 = p.merkle_root(3, leaves)
@@ -398,9 +399,10 @@ print("\t".join([
 ')"
 
 TOK_PUB="$("$IX_CONTRACT" publish "$SCRIPT_DIR/merkle_token.ix" \
-  --fn transfer:pred:6:1 \
-  --fn mint:pred:6:1 \
-  --state-slots 6 \
+  --prelude blake3 \
+  --fn transfer:pred:10:1 \
+  --fn mint:pred:10:1 \
+  --state-slots 10 \
   --init "$M_INIT" \
   --server "$SERVER_URL" \
   --prover "$PROVER")"
@@ -425,11 +427,11 @@ assert_server_rejects "merkle-bad-sibling" "$TOK_ID" transfer \
   "$M_BAD_SIB_FULL" 2 "$M_EXP_XFER"
 
 # ----------------------------------------------------------------------------
-# 6. Post-Quantum 2-of-4 Multi-Sig Treasury Vault (pq_multisig.ix — WOTS-P2)
+# 6. Post-Quantum 2-of-4 Multi-Sig Treasury Vault (pq_multisig.ix — WOTS-BLAKE3)
 # ----------------------------------------------------------------------------
-section "6. Post-Quantum 2-of-4 Multi-Sig Vault (pq_multisig.ix — WOTS-P2, 6 theorems)"
+section "6. Post-Quantum 2-of-4 Multi-Sig Vault (pq_multisig.ix — WOTS-BLAKE3, 6 theorems)"
 IFS=$'\t' read -r PQ_INIT PQ_SPEND_NEW PQ_SPEND_ARGS PQ_DUP_FULL \
-  PQ_RESET_NEW PQ_RESET_ARGS PQ_EXP_SPEND PQ_EXP_RESET <<<"$(py_p2 '
+  PQ_RESET_NEW PQ_RESET_ARGS PQ_EXP_SPEND PQ_EXP_RESET <<<"$(py_b3 '
 seeds = [1001, 2002, 3003, 4004]
 pks = [p.wots_keygen(s)[2] for s in seeds]
 sroot = p.merkle_root(2, pks)
@@ -459,7 +461,7 @@ dup_full = [
 ]
 
 # Reset epoch cap to 800 at nonce 1, signed by signers 1 and 3
-msg_reset = p.hash4(p.DOM_SPEND_MSG, 0, 800, 1, 1)
+msg_reset = p.spend_msg_digest(0, 800, 1, tag=1)
 sig1 = p.wots_sign(seeds[1], msg_reset)
 sig3 = p.wots_sign(seeds[3], msg_reset)
 reset_new = [*sroot, 750, 800, 0, 2]
@@ -478,9 +480,10 @@ print("\t".join([
 ')"
 
 PQ_PUB="$("$IX_CONTRACT" publish "$SCRIPT_DIR/pq_multisig.ix" \
-  --fn executeSpend:pred:8:1 \
-  --fn resetEpoch:pred:8:1 \
-  --state-slots 8 \
+  --prelude blake3 \
+  --fn executeSpend:pred:12:1 \
+  --fn resetEpoch:pred:12:1 \
+  --state-slots 12 \
   --init "$PQ_INIT" \
   --server "$SERVER_URL" \
   --prover "$PROVER")"

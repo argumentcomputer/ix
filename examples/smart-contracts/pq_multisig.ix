@@ -1,34 +1,35 @@
 /-!
-# Post-Quantum 2-of-4 Multi-Sig Rate-Limited Treasury Vault
+# Post-Quantum 2-of-4 Multi-Sig Rate-Limited Treasury Vault (BLAKE3-256)
 
 Certified state-transition validator for a quantum-resistant 2-of-4 treasury
-vault backed by:
-- **Poseidon2-28** (`P = 268435367 = 2^28 - 89`, `t = 8`, `R_F = 8`, `R_P = 16`,
-  cubic S-box `x^3 mod P`, 4-lane rate / 4-lane capacity sponge, 224-bit
-  `Digest4` outputs packed into four `< P^2 < 2^56` field words).
-- **Winternitz One-Time Signatures with Checksum (WOTS-Poseidon2-28)**:
+vault backed by real certified **BLAKE3-256** (`--prelude blake3`, linked to
+Ix's certified `Aiur.Library.Blake3` and `IxCCAiur.BytesPrimSpec` chips):
+- **Standard BLAKE3-256 (`Digest8`)**: canonical 256-bit digests represented as
+  8 little-endian `uint32` words matching `blake3_ref.py` and `Blake3.Pure`.
+- **Winternitz One-Time Signatures with Checksum (WOTS-BLAKE3-256)**:
   4 base-16 message nibbles + 2 checksum nibbles (`w = 16`, chain length `15`)
   evaluated via a constant-depth binary-doubling chain (`wotsChain15`, zero
-  recursion, at most 4 conditional branches per chain).
-- **224-bit 4-Signer Merkle Root** (depth 2) committing the four authorized
-  post-quantum signer public-key leaves.
+  recursion, at most 4 conditional levels per chain).
+- **256-bit 4-Signer Merkle Root** (depth 2) committing the four authorized
+  post-quantum signer public-key leaves via `merkleStep` (`hashNode65`).
 - **Per-Epoch Rate Limiting & Replay Protection**: enforces positive spend
   amounts, balance conservation, cumulative epoch cap (`newSpent <= oldCap`),
-  strictly incrementing nonce (`newNonce = oldNonce + 1`), and two distinct
-  authorized signers (`idxA != idxB`) on both `executeSpend` and `resetEpoch`.
+  strictly incrementing nonce (`newNonce = oldNonce + 1`), unchanged
+  `signersRoot`, and two distinct authorized signers (`idxA != idxB`) on both
+  `executeSpend` and `resetEpoch`.
 
-## State Layout (8 slots, `predicate(slots=8, accept_tag=1)`)
-- slots 0..3: `signersRoot0..signersRoot3` — 224-bit Merkle root of 4 WOTS signers
-- slot 4:     `balance`                    — remaining treasury balance
-- slot 5:     `epochCap`                   — maximum spend allowed in current epoch
-- slot 6:     `spentInEpoch`               — cumulative spend in current epoch
-- slot 7:     `nonce`                      — monotonic replay-protection nonce
+## State Layout (12 slots, `predicate(slots=12, accept_tag=1)`)
+- slots 0..7: `signersRoot0..signersRoot7` — 256-bit BLAKE3 Merkle root of 4 WOTS signers
+- slot 8:     `balance`                    — remaining treasury balance
+- slot 9:     `epochCap`                   — maximum spend allowed in current epoch
+- slot 10:    `spentInEpoch`               — cumulative spend in current epoch
+- slot 11:    `nonce`                      — monotonic replay-protection nonce
 
-## Domain Separation Tags (pinned to `poseidon2.py`)
-- `1`: `DOM_MERKLE_NODE` (2-to-1 Merkle internal node compression)
-- `4`: `DOM_WOTS_CHAIN`  (Winternitz hash-chain step)
-- `5`: `DOM_SPEND_MSG`   (spend / epoch-reset message digest)
-- `6`: `DOM_SIGNER_LEAF` (6-chain WOTS public-key leaf compression)
+## Domain Separation Tags (pinned to `blake3_ref.py`)
+- `0x00`: `DOM_MERKLE_LEAF` (`hashLeaf33(d) = BLAKE3(0x00 || d)`, 33 B)
+- `0x01`: `DOM_MERKLE_NODE` (`hashNode65(l, r) = BLAKE3(0x01 || l || r)`, 65 B)
+- `0x04`: `DOM_WOTS_CHAIN`  (`wotsStep(d) = hashDomDigest 4 d = BLAKE3(0x04 || d)`, 33 B)
+- `0x05`: `DOM_SPEND_MSG`   (`hashDom4 5 recipient amount oldNonce tag`, 33 B)
 -/
 
 inductive Verdict : Type
@@ -40,216 +41,37 @@ def verdictOf (ok : Bool) : Verdict :=
   | Bool.false => Verdict.reject
   | Bool.true => Verdict.accept
 
-structure P2State : Type where
-  s0 : Nat
-  s1 : Nat
-  s2 : Nat
-  s3 : Nat
-  s4 : Nat
-  s5 : Nat
-  s6 : Nat
-  s7 : Nat
-
-structure Vec4 : Type where
-  v0 : Nat
-  v1 : Nat
-  v2 : Nat
-  v3 : Nat
-
-structure Digest4 : Type where
-  d0 : Nat
-  d1 : Nat
-  d2 : Nat
-  d3 : Nat
-
 -- ---------------------------------------------------------------------------
--- Pinned Poseidon2-28 sponge (P = 268435367 = 2^28 - 89, P^2 < 2^56)
+-- 256-bit BLAKE3 Merkle Tree (depth 2) & Winternitz OTS (WOTS-BLAKE3-256)
 -- ---------------------------------------------------------------------------
 
-def pack2 (lo hi : Nat) : Nat :=
-  Nat.add lo (Nat.mul hi 268435367)
-
-def unpackLo (w : Nat) : Nat :=
-  Nat.mod w 268435367
-
-def unpackHi (w : Nat) : Nat :=
-  Nat.div w 268435367
-
-/-- Fast modular addition for operands strictly below `P = 268435367`. -/
-def addModP (a b : Nat) : Nat :=
-  let s := Nat.add a b
-  match Nat.ble 268435367 s with
-  | Bool.true => Nat.sub s 268435367
-  | Bool.false => s
-
-/-- Cubic S-box `x^3 mod P` for `x < P` (every product `< P^2 < 2^56`). -/
-def sbox (x : Nat) : Nat :=
-  let x2 := Nat.mod (Nat.mul x x) 268435367
-  Nat.mod (Nat.mul x2 x) 268435367
-
-/-- Poseidon2 4x4 external MDS block via pure addition chains. -/
-def m4 (a b c d : Nat) : Vec4 :=
-  let t0 := Nat.add a b
-  let t1 := Nat.add c d
-  let t2 := Nat.add (Nat.add b b) t1
-  let t3 := Nat.add (Nat.add d d) t0
-  let t1_2 := Nat.add t1 t1
-  let t4 := Nat.add (Nat.add t1_2 t1_2) t3
-  let t0_2 := Nat.add t0 t0
-  let t5 := Nat.add (Nat.add t0_2 t0_2) t2
-  Vec4.mk (Nat.add t3 t5) t5 (Nat.add t2 t4) t4
-
-/-- Half-state external MDS mix `(2 * a_i + b_i) mod P`. -/
-def extMix4 (a b : Vec4) : Vec4 :=
-  let r0 := Nat.mod (Nat.add (Nat.add a.v0 a.v0) b.v0) 268435367
-  let r1 := Nat.mod (Nat.add (Nat.add a.v1 a.v1) b.v1) 268435367
-  let r2 := Nat.mod (Nat.add (Nat.add a.v2 a.v2) b.v2) 268435367
-  let r3 := Nat.mod (Nat.add (Nat.add a.v3 a.v3) b.v3) 268435367
-  Vec4.mk r0 r1 r2 r3
-
-/-- Poseidon2 8x8 external MDS linear layer. -/
-def extMat (s : P2State) : P2State :=
-  let a := m4 s.s0 s.s1 s.s2 s.s3
-  let b := m4 s.s4 s.s5 s.s6 s.s7
-  let lo := extMix4 a b
-  let hi := extMix4 b a
-  P2State.mk lo.v0 lo.v1 lo.v2 lo.v3 hi.v0 hi.v1 hi.v2 hi.v3
-
-/-- Half-state internal diagonal step `(total + (k * x + extra)) mod P` for
-`k in [1, 2, 3, 4]` with `extra = 0` (low lanes) or `extra = 4 * x` (high lanes). -/
-def intQuadStep (total a b c d e0 e1 e2 e3 : Nat) : Vec4 :=
-  let b2 := Nat.add b b
-  let c2 := Nat.add c c
-  let d2 := Nat.add d d
-  let r0 := Nat.mod (Nat.add total (Nat.add a e0)) 268435367
-  let r1 := Nat.mod (Nat.add total (Nat.add b2 e1)) 268435367
-  let r2 := Nat.mod (Nat.add total (Nat.add (Nat.add c2 c) e2)) 268435367
-  let r3 := Nat.mod (Nat.add total (Nat.add (Nat.add d2 d2) e3)) 268435367
-  Vec4.mk r0 r1 r2 r3
-
-/-- Poseidon2 8x8 internal linear layer with diagonal `[1, 2, 3, 4, 5, 6, 7, 8]`. -/
-def intMat (s : P2State) : P2State :=
-  let sum01 := Nat.add s.s0 s.s1
-  let sum23 := Nat.add s.s2 s.s3
-  let sum45 := Nat.add s.s4 s.s5
-  let sum67 := Nat.add s.s6 s.s7
-  let total := Nat.add (Nat.add sum01 sum23) (Nat.add sum45 sum67)
-  let lo := intQuadStep total s.s0 s.s1 s.s2 s.s3 0 0 0 0
-  let s4_2 := Nat.add s.s4 s.s4
-  let s5_2 := Nat.add s.s5 s.s5
-  let s6_2 := Nat.add s.s6 s.s6
-  let s7_2 := Nat.add s.s7 s.s7
-  let hi := intQuadStep total s.s4 s.s5 s.s6 s.s7 (Nat.add s4_2 s4_2) (Nat.add s5_2 s5_2) (Nat.add s6_2 s6_2) (Nat.add s7_2 s7_2)
-  P2State.mk lo.v0 lo.v1 lo.v2 lo.v3 hi.v0 hi.v1 hi.v2 hi.v3
-
-def sbox4 (v0 v1 v2 v3 c0 c1 c2 c3 : Nat) : Vec4 :=
-  let y0 := sbox (addModP v0 c0)
-  let y1 := sbox (addModP v1 c1)
-  let y2 := sbox (addModP v2 c2)
-  let y3 := sbox (addModP v3 c3)
-  Vec4.mk y0 y1 y2 y3
-
-def extRound (s : P2State) (c0 c1 c2 c3 c4 c5 c6 c7 : Nat) : P2State :=
-  let lo := sbox4 s.s0 s.s1 s.s2 s.s3 c0 c1 c2 c3
-  let hi := sbox4 s.s4 s.s5 s.s6 s.s7 c4 c5 c6 c7
-  extMat (P2State.mk lo.v0 lo.v1 lo.v2 lo.v3 hi.v0 hi.v1 hi.v2 hi.v3)
-
-def intRound (s : P2State) (c0 : Nat) : P2State :=
-  let y0 := sbox (addModP s.s0 c0)
-  intMat (P2State.mk y0 s.s1 s.s2 s.s3 s.s4 s.s5 s.s6 s.s7)
-
-def ext4Front (s : P2State) : P2State :=
-  let s1 := extRound s  114687187 214026770  44930986 144270569 243610152  74514368 173853951   4758167
-  let s2 := extRound s1  84769278 184108861  15013077 114352660 213692243  44596459 143936042 243275625
-  let s3 := extRound s2  54851369 154190952 253530535  84434751 183774334  14678550 114018133 213357716
-  extRound s3  24933460 124273043 223612626  54516842 153856425 253196008  84100224 183439807
-
-def int4 (s : P2State) (c0 c1 c2 c3 : Nat) : P2State :=
-  let s1 := intRound s c0
-  let s2 := intRound s1 c1
-  let s3 := intRound s2 c2
-  intRound s3 c3
-
-def int16 (s : P2State) : P2State :=
-  let s1 := int4 s  164111335 134193426 104275517  74357608
-  let s2 := int4 s1  44439699  14521790 253039248 223121339
-  let s3 := int4 s2 193203430 163285521 133367612 103449703
-  int4 s3  73531794  43613885  13695976 252213434
-
-def ext4Back (s : P2State) : P2State :=
-  let s1 := extRound s   53199741 152539324 251878907  82783123 182122706  13026922 112366505 211706088
-  let s2 := extRound s1  23281832 122621415 221960998  52865214 152204797 251544380  82448596 181788179
-  let s3 := extRound s2 261799290  92703506 192043089  22947305 122286888 221626471  52530687 151870270
-  extRound s3 231881381  62785597 162125180 261464763  92368979 191708562  22612778 121952361
-
-def p2Perm (s : P2State) : P2State :=
-  ext4Back (int16 (ext4Front (extMat s)))
-
-def initState (dom : Nat) : P2State :=
-  P2State.mk 0 0 0 0 (Nat.mod dom 268435367) 0 0 0
-
-def absorb2 (st : P2State) (w0 w1 : Nat) : P2State :=
-  let x0 := Nat.mod (Nat.add st.s0 (unpackLo w0)) 268435367
-  let x1 := Nat.mod (Nat.add st.s1 (unpackHi w0)) 268435367
-  let x2 := Nat.mod (Nat.add st.s2 (unpackLo w1)) 268435367
-  let x3 := Nat.mod (Nat.add st.s3 (unpackHi w1)) 268435367
-  p2Perm (P2State.mk x0 x1 x2 x3 st.s4 st.s5 st.s6 st.s7)
-
-def squeeze4 (st : P2State) : Digest4 :=
-  let d0 := pack2 st.s0 st.s1
-  let d1 := pack2 st.s2 st.s3
-  let st2 := p2Perm st
-  Digest4.mk d0 d1 (pack2 st2.s0 st2.s1) (pack2 st2.s2 st2.s3)
-
-def hash4 (dom w0 w1 w2 w3 : Nat) : Digest4 :=
-  squeeze4 (absorb2 (absorb2 (initState dom) w0 w1) w2 w3)
-
-def compress2 (dom : Nat) (l r : Digest4) : Digest4 :=
-  let st1 := absorb2 (initState dom) l.d0 l.d1
-  let st2 := absorb2 st1 l.d2 l.d3
-  let st3 := absorb2 st2 r.d0 r.d1
-  let st4 := absorb2 st3 r.d2 r.d3
-  squeeze4 st4
-
-def digestEq (a b : Digest4) : Bool :=
-  let eq01 := Bool.and (Nat.beq a.d0 b.d0) (Nat.beq a.d1 b.d1)
-  let eq23 := Bool.and (Nat.beq a.d2 b.d2) (Nat.beq a.d3 b.d3)
-  Bool.and eq01 eq23
-
--- ---------------------------------------------------------------------------
--- 224-bit Merkle Tree (depth 2) & Winternitz OTS (WOTS-Poseidon2-28)
--- ---------------------------------------------------------------------------
-
-def merkleStep (bit : Nat) (cur sib : Digest4) : Digest4 :=
-  match Nat.beq (Nat.mod bit 2) 0 with
-  | Bool.true => compress2 1 cur sib
-  | Bool.false => compress2 1 sib cur
-
-def merkleRoot2 (idx : Nat) (leaf sib0 sib1 : Digest4) : Digest4 :=
+/-- Recompute a depth-2 256-bit BLAKE3 Merkle root from `(idx, leaf, sib0, sib1)`. -/
+def merkleRoot2 (idx : Nat) (leaf sib0 sib1 : Digest8) : Digest8 :=
   let h1 := merkleStep idx leaf sib0
   let idx1 := Nat.div idx 2
   merkleStep idx1 h1 sib1
 
-def wotsStep (d : Digest4) : Digest4 :=
-  hash4 4 d.d0 d.d1 d.d2 d.d3
+/-- Single Winternitz hash-chain step `BLAKE3(0x04 || d)` (33 bytes, 1 BLAKE3 block). -/
+def wotsStep (d : Digest8) : Digest8 :=
+  hashDomDigest 4 d
 
-def wotsMaybeStep (bit : Nat) (d : Digest4) : Digest4 :=
+def wotsMaybeStep (bit : Nat) (d : Digest8) : Digest8 :=
   match Nat.beq bit 1 with
   | Bool.true => wotsStep d
   | Bool.false => d
 
-def wotsMaybe2 (bit : Nat) (d : Digest4) : Digest4 :=
+def wotsMaybe2 (bit : Nat) (d : Digest8) : Digest8 :=
   wotsMaybeStep bit (wotsMaybeStep bit d)
 
-def wotsMaybe4 (bit : Nat) (d : Digest4) : Digest4 :=
+def wotsMaybe4 (bit : Nat) (d : Digest8) : Digest8 :=
   wotsMaybe2 bit (wotsMaybe2 bit d)
 
-def wotsMaybe8 (bit : Nat) (d : Digest4) : Digest4 :=
+def wotsMaybe8 (bit : Nat) (d : Digest8) : Digest8 :=
   wotsMaybe4 bit (wotsMaybe4 bit d)
 
 /-- Constant-depth Winternitz chain evaluator applying `wotsStep` exactly `n`
 times for `0 <= n <= 15` via 4-bit binary doubling (zero recursion). -/
-def wotsChain15 (d : Digest4) (n : Nat) : Digest4 :=
+def wotsChain15 (d : Digest8) (n : Nat) : Digest8 :=
   let b0 := Nat.mod n 2
   let n1 := Nat.div n 2
   let b1 := Nat.mod n1 2
@@ -261,119 +83,128 @@ def wotsChain15 (d : Digest4) (n : Nat) : Digest4 :=
   let d3 := wotsMaybe4 b2 d2
   wotsMaybe8 b3 d3
 
-/-- Reconstruct a signer's 224-bit WOTS public-key leaf from 6 signature chain
+/-- Fold 6 WOTS chain endpoints into one 256-bit canonical signer public-key leaf
+matching `blake3_ref.wots_pk_leaf` bit-for-bit. -/
+def wotsPkLeaf (pk0 pk1 pk2 pk3 pk4 pk5 : Digest8) : Digest8 :=
+  hashLeaf33 (hashNode65 (hashNode65 pk0 pk1) (hashNode65 (hashNode65 pk2 pk3) (hashNode65 pk4 pk5)))
+
+/-- Reconstruct a signer's 256-bit WOTS public-key leaf from 6 signature chain
 elements and verify its depth-2 Merkle inclusion in `root` at leaf `idx`. -/
 def verifySigner
-    (root : Digest4)
+    (root : Digest8)
     (n0 n1 n2 n3 c0 c1 idx : Nat)
-    (sig0 sig1 sig2 sig3 sig4 sig5 sib0 sib1 : Digest4) : Bool :=
+    (sig0 sig1 sig2 sig3 sig4 sig5 sib0 sib1 : Digest8) : Bool :=
   let pk0 := wotsChain15 sig0 n0
   let pk1 := wotsChain15 sig1 n1
   let pk2 := wotsChain15 sig2 n2
   let pk3 := wotsChain15 sig3 n3
   let pk4 := wotsChain15 sig4 c0
   let pk5 := wotsChain15 sig5 c1
-  let left := compress2 6 pk0 pk1
-  let mid := compress2 6 pk2 pk3
-  let right := compress2 6 pk4 pk5
-  let pkLeaf := compress2 6 left (compress2 6 mid right)
+  let pkLeaf := wotsPkLeaf pk0 pk1 pk2 pk3 pk4 pk5
   let computedRoot := merkleRoot2 idx pkLeaf sib0 sib1
   digestEq computedRoot root
 
-/-- Extract 4 base-16 message nibbles + 2 Winternitz checksum nibbles from `msg`
-and verify two WOTS-Poseidon2-28 signatures + Merkle paths against `root`. -/
+/-- Extract 4 base-16 message nibbles + 2 Winternitz checksum nibbles from `msg`'s
+first 32-bit word (`w0`) and verify two WOTS-BLAKE3-256 signatures + depth-2
+Merkle paths against `root`. -/
 def verifyWotsPair
-    (root msg : Digest4)
+    (root msg : Digest8)
     (idxA : Nat)
-    (a0 a1 a2 a3 a4 a5 aSib0 aSib1 : Digest4)
+    (a0 a1 a2 a3 a4 a5 aSib0 aSib1 : Digest8)
     (idxB : Nat)
-    (b0 b1 b2 b3 b4 b5 bSib0 bSib1 : Digest4) : Bool :=
-  let n0 := Nat.mod msg.d0 16
-  let q1 := Nat.div msg.d0 16
-  let n1 := Nat.mod q1 16
-  let q2 := Nat.div q1 16
-  let n2 := Nat.mod q2 16
-  let q3 := Nat.div q2 16
-  let n3 := Nat.mod q3 16
-  let cs01 := Nat.add (Nat.sub 15 n0) (Nat.sub 15 n1)
-  let cs23 := Nat.add (Nat.sub 15 n2) (Nat.sub 15 n3)
-  let cs := Nat.add cs01 cs23
-  let c0 := Nat.mod cs 16
-  let c1 := Nat.div cs 16
-  match verifySigner root n0 n1 n2 n3 c0 c1 idxA a0 a1 a2 a3 a4 a5 aSib0 aSib1 with
-  | Bool.false => Bool.false
-  | Bool.true => verifySigner root n0 n1 n2 n3 c0 c1 idxB b0 b1 b2 b3 b4 b5 bSib0 bSib1
+    (b0 b1 b2 b3 b4 b5 bSib0 bSib1 : Digest8) : Bool :=
+  match msg with
+  | Digest8.mk m0 _ _ _ _ _ _ _ =>
+    let n0 := Nat.mod m0 16
+    let q1 := Nat.div m0 16
+    let n1 := Nat.mod q1 16
+    let q2 := Nat.div q1 16
+    let n2 := Nat.mod q2 16
+    let q3 := Nat.div q2 16
+    let n3 := Nat.mod q3 16
+    let cs01 := Nat.add (Nat.sub 15 n0) (Nat.sub 15 n1)
+    let cs23 := Nat.add (Nat.sub 15 n2) (Nat.sub 15 n3)
+    let cs := Nat.add cs01 cs23
+    let c0 := Nat.mod cs 16
+    let c1 := Nat.div cs 16
+    match verifySigner root n0 n1 n2 n3 c0 c1 idxA a0 a1 a2 a3 a4 a5 aSib0 aSib1 with
+    | Bool.false => Bool.false
+    | Bool.true => verifySigner root n0 n1 n2 n3 c0 c1 idxB b0 b1 b2 b3 b4 b5 bSib0 bSib1
 
 -- ---------------------------------------------------------------------------
--- Public State-Transition Functions (`predicate(slots=8, accept_tag=1)`)
+-- Public State-Transition Functions (`predicate(slots=12, accept_tag=1)`)
 -- ---------------------------------------------------------------------------
 
 def executeSpendBody
-    (oldR0 oldR1 oldR2 oldR3 oldBal oldCap oldSpent oldNonce : Nat)
-    (newR0 newR1 newR2 newR3 newBal newCap newSpent newNonce : Nat)
+    (oldRoot newRoot : Digest8)
+    (oldBal oldCap oldSpent oldNonce : Nat)
+    (newBal newCap newSpent newNonce : Nat)
     (recipient amount : Nat)
     (idxA : Nat)
-    (a0_0 a0_1 a0_2 a0_3 a1_0 a1_1 a1_2 a1_3 a2_0 a2_1 a2_2 a2_3 : Nat)
-    (a3_0 a3_1 a3_2 a3_3 a4_0 a4_1 a4_2 a4_3 a5_0 a5_1 a5_2 a5_3 : Nat)
-    (aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib1_0 aSib1_1 aSib1_2 aSib1_3 : Nat)
+    (sigA0 sigA1 sigA2 sigA3 sigA4 sigA5 sibA0 sibA1 : Digest8)
     (idxB : Nat)
-    (b0_0 b0_1 b0_2 b0_3 b1_0 b1_1 b1_2 b1_3 b2_0 b2_1 b2_2 b2_3 : Nat)
-    (b3_0 b3_1 b3_2 b3_3 b4_0 b4_1 b4_2 b4_3 b5_0 b5_1 b5_2 b5_3 : Nat)
-    (bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib1_0 bSib1_1 bSib1_2 bSib1_3 : Nat) : Verdict :=
+    (sigB0 sigB1 sigB2 sigB3 sigB4 sigB5 sibB0 sibB1 : Digest8) : Verdict :=
   let idxBOk := Nat.ble idxB 3
   let balOk := Nat.beq (Nat.add newBal amount) oldBal
   let capOk := Nat.beq newCap oldCap
   let spentEq := Nat.beq newSpent (Nat.add oldSpent amount)
   let capBound := Nat.ble newSpent oldCap
   let nonceOk := Nat.beq newNonce (Nat.add oldNonce 1)
-  let rootOk0 := Bool.and (Nat.beq newR0 oldR0) (Nat.beq newR1 oldR1)
-  let rootOk1 := Bool.and (Nat.beq newR2 oldR2) (Nat.beq newR3 oldR3)
-  let rootOk := Bool.and rootOk0 rootOk1
+  let rootOk := digestEq newRoot oldRoot
   let stateOk0 := Bool.and (Bool.and balOk capOk) (Bool.and spentEq capBound)
   let stateOk := Bool.and idxBOk (Bool.and stateOk0 (Bool.and nonceOk rootOk))
   match stateOk with
   | Bool.false => Verdict.reject
   | Bool.true =>
-    let root := Digest4.mk oldR0 oldR1 oldR2 oldR3
-    let msg := hash4 5 recipient amount oldNonce 0
-    let sigA0 := Digest4.mk a0_0 a0_1 a0_2 a0_3
-    let sigA1 := Digest4.mk a1_0 a1_1 a1_2 a1_3
-    let sigA2 := Digest4.mk a2_0 a2_1 a2_2 a2_3
-    let sigA3 := Digest4.mk a3_0 a3_1 a3_2 a3_3
-    let sigA4 := Digest4.mk a4_0 a4_1 a4_2 a4_3
-    let sigA5 := Digest4.mk a5_0 a5_1 a5_2 a5_3
-    let sibA0 := Digest4.mk aSib0_0 aSib0_1 aSib0_2 aSib0_3
-    let sibA1 := Digest4.mk aSib1_0 aSib1_1 aSib1_2 aSib1_3
-    let sigB0 := Digest4.mk b0_0 b0_1 b0_2 b0_3
-    let sigB1 := Digest4.mk b1_0 b1_1 b1_2 b1_3
-    let sigB2 := Digest4.mk b2_0 b2_1 b2_2 b2_3
-    let sigB3 := Digest4.mk b3_0 b3_1 b3_2 b3_3
-    let sigB4 := Digest4.mk b4_0 b4_1 b4_2 b4_3
-    let sigB5 := Digest4.mk b5_0 b5_1 b5_2 b5_3
-    let sibB0 := Digest4.mk bSib0_0 bSib0_1 bSib0_2 bSib0_3
-    let sibB1 := Digest4.mk bSib1_0 bSib1_1 bSib1_2 bSib1_3
-    let verified := verifyWotsPair root msg idxA sigA0 sigA1 sigA2 sigA3 sigA4 sigA5 sibA0 sibA1 idxB sigB0 sigB1 sigB2 sigB3 sigB4 sigB5 sibB0 sibB1
+    let msg := hashDom4 5 recipient amount oldNonce 0
+    let verified := verifyWotsPair oldRoot msg idxA sigA0 sigA1 sigA2 sigA3 sigA4 sigA5 sibA0 sibA1 idxB sigB0 sigB1 sigB2 sigB3 sigB4 sigB5 sibB0 sibB1
     verdictOf verified
+
+def spendTail48
+    (oldRoot newRoot : Digest8)
+    (oldBal oldCap oldSpent oldNonce : Nat)
+    (newBal newCap newSpent newNonce : Nat)
+    (recipient amount idxA : Nat)
+    (sigA0 sigA1 sigA2 sigA3 sigA4 sigA5 sibA0 sibA1 : Digest8)
+    (idxB : Nat)
+    (sigB0 sigB1 : Digest8)
+    (b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 : Nat)
+    (b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 : Nat)
+    (b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 : Nat)
+    (b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 : Nat)
+    (bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 : Nat)
+    (bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7 : Nat) : Verdict :=
+  executeSpendBody oldRoot newRoot oldBal oldCap oldSpent oldNonce newBal newCap newSpent newNonce recipient amount idxA sigA0 sigA1 sigA2 sigA3 sigA4 sigA5 sibA0 sibA1 idxB sigB0 sigB1 (Digest8.mk b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7) (Digest8.mk b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7) (Digest8.mk b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7) (Digest8.mk b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7) (Digest8.mk bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7) (Digest8.mk bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7)
 
 /-- Execute a 2-of-4 post-quantum signed treasury spend:
 - Requires `amount >= 1`, `newBal + amount == oldBal`, `newCap == oldCap`,
   `newSpent == oldSpent + amount <= oldCap`, `newNonce == oldNonce + 1`,
-  and unchanged `signersRoot`.
+  and unchanged 256-bit `signersRoot`.
 - Requires two distinct signers `idxA != idxB` in `{0..3}`, each providing a
-  valid WOTS-Poseidon2-28 signature over `hash4 5 recipient amount oldNonce 0`
-  and a valid depth-2 Merkle path into `signersRoot`. -/
+  valid WOTS-BLAKE3-256 signature over `hashDom4 5 recipient amount oldNonce 0`
+  and a valid depth-2 BLAKE3 Merkle path into `signersRoot`. -/
 def executeSpend
-    (oldR0 oldR1 oldR2 oldR3 oldBal oldCap oldSpent oldNonce : Nat)
-    (newR0 newR1 newR2 newR3 newBal newCap newSpent newNonce : Nat)
+    (oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldBal oldCap oldSpent oldNonce : Nat)
+    (newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newBal newCap newSpent newNonce : Nat)
     (recipient amount : Nat)
     (idxA : Nat)
-    (a0_0 a0_1 a0_2 a0_3 a1_0 a1_1 a1_2 a1_3 a2_0 a2_1 a2_2 a2_3 : Nat)
-    (a3_0 a3_1 a3_2 a3_3 a4_0 a4_1 a4_2 a4_3 a5_0 a5_1 a5_2 a5_3 : Nat)
-    (aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib1_0 aSib1_1 aSib1_2 aSib1_3 : Nat)
+    (a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7 : Nat)
+    (a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7 : Nat)
+    (a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7 : Nat)
+    (a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7 : Nat)
+    (a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7 : Nat)
+    (a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7 : Nat)
+    (aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7 : Nat)
+    (aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7 : Nat)
     (idxB : Nat)
-    (b0_0 b0_1 b0_2 b0_3 b1_0 b1_1 b1_2 b1_3 b2_0 b2_1 b2_2 b2_3 : Nat)
-    (b3_0 b3_1 b3_2 b3_3 b4_0 b4_1 b4_2 b4_3 b5_0 b5_1 b5_2 b5_3 : Nat)
-    (bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib1_0 bSib1_1 bSib1_2 bSib1_3 : Nat) : Verdict :=
+    (b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7 : Nat)
+    (b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7 : Nat)
+    (b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 : Nat)
+    (b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 : Nat)
+    (b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 : Nat)
+    (b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 : Nat)
+    (bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 : Nat)
+    (bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7 : Nat) : Verdict :=
   match Nat.ble 1 amount with
   | Bool.false => Verdict.reject
   | Bool.true =>
@@ -383,68 +214,68 @@ def executeSpend
       match Nat.ble idxA 3 with
       | Bool.false => Verdict.reject
       | Bool.true =>
-        executeSpendBody oldR0 oldR1 oldR2 oldR3 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newBal newCap newSpent newNonce recipient amount idxA a0_0 a0_1 a0_2 a0_3 a1_0 a1_1 a1_2 a1_3 a2_0 a2_1 a2_2 a2_3 a3_0 a3_1 a3_2 a3_3 a4_0 a4_1 a4_2 a4_3 a5_0 a5_1 a5_2 a5_3 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib1_0 aSib1_1 aSib1_2 aSib1_3 idxB b0_0 b0_1 b0_2 b0_3 b1_0 b1_1 b1_2 b1_3 b2_0 b2_1 b2_2 b2_3 b3_0 b3_1 b3_2 b3_3 b4_0 b4_1 b4_2 b4_3 b5_0 b5_1 b5_2 b5_3 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib1_0 bSib1_1 bSib1_2 bSib1_3
+        spendTail48 (Digest8.mk oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7) (Digest8.mk newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7) oldBal oldCap oldSpent oldNonce newBal newCap newSpent newNonce recipient amount idxA (Digest8.mk a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7) (Digest8.mk a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7) (Digest8.mk a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7) (Digest8.mk a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7) (Digest8.mk a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7) (Digest8.mk a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7) (Digest8.mk aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7) (Digest8.mk aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7) idxB (Digest8.mk b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7) (Digest8.mk b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7) b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7
 
 def resetEpochBody
-    (oldR0 oldR1 oldR2 oldR3 oldBal oldCap oldSpent oldNonce : Nat)
-    (newR0 newR1 newR2 newR3 newBal newCap newSpent newNonce : Nat)
-    (newCapArg : Nat)
+    (oldRoot newRoot : Digest8)
+    (oldBal oldNonce newBal newCap newNonce newCapArg : Nat)
     (idxA : Nat)
-    (a0_0 a0_1 a0_2 a0_3 a1_0 a1_1 a1_2 a1_3 a2_0 a2_1 a2_2 a2_3 : Nat)
-    (a3_0 a3_1 a3_2 a3_3 a4_0 a4_1 a4_2 a4_3 a5_0 a5_1 a5_2 a5_3 : Nat)
-    (aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib1_0 aSib1_1 aSib1_2 aSib1_3 : Nat)
+    (sigA0 sigA1 sigA2 sigA3 sigA4 sigA5 sibA0 sibA1 : Digest8)
     (idxB : Nat)
-    (b0_0 b0_1 b0_2 b0_3 b1_0 b1_1 b1_2 b1_3 b2_0 b2_1 b2_2 b2_3 : Nat)
-    (b3_0 b3_1 b3_2 b3_3 b4_0 b4_1 b4_2 b4_3 b5_0 b5_1 b5_2 b5_3 : Nat)
-    (bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib1_0 bSib1_1 bSib1_2 bSib1_3 : Nat) : Verdict :=
+    (sigB0 sigB1 sigB2 sigB3 sigB4 sigB5 sibB0 sibB1 : Digest8) : Verdict :=
   let idxAOk := Nat.ble idxA 3
   let idxBOk := Nat.ble idxB 3
   let balOk := Nat.beq newBal oldBal
   let capOk := Nat.beq newCap newCapArg
   let nonceOk := Nat.beq newNonce (Nat.add oldNonce 1)
-  let rootOk0 := Bool.and (Nat.beq newR0 oldR0) (Nat.beq newR1 oldR1)
-  let rootOk1 := Bool.and (Nat.beq newR2 oldR2) (Nat.beq newR3 oldR3)
-  let rootOk := Bool.and rootOk0 rootOk1
+  let rootOk := digestEq newRoot oldRoot
   let stateOk := Bool.and (Bool.and idxAOk idxBOk) (Bool.and (Bool.and balOk capOk) (Bool.and nonceOk rootOk))
   match stateOk with
   | Bool.false => Verdict.reject
   | Bool.true =>
-    let root := Digest4.mk oldR0 oldR1 oldR2 oldR3
-    let msg := hash4 5 0 newCapArg oldNonce 1
-    let sigA0 := Digest4.mk a0_0 a0_1 a0_2 a0_3
-    let sigA1 := Digest4.mk a1_0 a1_1 a1_2 a1_3
-    let sigA2 := Digest4.mk a2_0 a2_1 a2_2 a2_3
-    let sigA3 := Digest4.mk a3_0 a3_1 a3_2 a3_3
-    let sigA4 := Digest4.mk a4_0 a4_1 a4_2 a4_3
-    let sigA5 := Digest4.mk a5_0 a5_1 a5_2 a5_3
-    let sibA0 := Digest4.mk aSib0_0 aSib0_1 aSib0_2 aSib0_3
-    let sibA1 := Digest4.mk aSib1_0 aSib1_1 aSib1_2 aSib1_3
-    let sigB0 := Digest4.mk b0_0 b0_1 b0_2 b0_3
-    let sigB1 := Digest4.mk b1_0 b1_1 b1_2 b1_3
-    let sigB2 := Digest4.mk b2_0 b2_1 b2_2 b2_3
-    let sigB3 := Digest4.mk b3_0 b3_1 b3_2 b3_3
-    let sigB4 := Digest4.mk b4_0 b4_1 b4_2 b4_3
-    let sigB5 := Digest4.mk b5_0 b5_1 b5_2 b5_3
-    let sibB0 := Digest4.mk bSib0_0 bSib0_1 bSib0_2 bSib0_3
-    let sibB1 := Digest4.mk bSib1_0 bSib1_1 bSib1_2 bSib1_3
-    let verified := verifyWotsPair root msg idxA sigA0 sigA1 sigA2 sigA3 sigA4 sigA5 sibA0 sibA1 idxB sigB0 sigB1 sigB2 sigB3 sigB4 sigB5 sibB0 sibB1
+    let msg := hashDom4 5 0 newCapArg oldNonce 1
+    let verified := verifyWotsPair oldRoot msg idxA sigA0 sigA1 sigA2 sigA3 sigA4 sigA5 sibA0 sibA1 idxB sigB0 sigB1 sigB2 sigB3 sigB4 sigB5 sibB0 sibB1
     verdictOf verified
 
+def resetTail48
+    (oldRoot newRoot : Digest8)
+    (oldBal oldNonce newBal newCap newNonce newCapArg idxA : Nat)
+    (sigA0 sigA1 sigA2 sigA3 sigA4 sigA5 sibA0 sibA1 : Digest8)
+    (idxB : Nat)
+    (sigB0 sigB1 : Digest8)
+    (b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 : Nat)
+    (b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 : Nat)
+    (b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 : Nat)
+    (b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 : Nat)
+    (bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 : Nat)
+    (bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7 : Nat) : Verdict :=
+  resetEpochBody oldRoot newRoot oldBal oldNonce newBal newCap newNonce newCapArg idxA sigA0 sigA1 sigA2 sigA3 sigA4 sigA5 sibA0 sibA1 idxB sigB0 sigB1 (Digest8.mk b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7) (Digest8.mk b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7) (Digest8.mk b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7) (Digest8.mk b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7) (Digest8.mk bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7) (Digest8.mk bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7)
+
 /-- Rotate the epoch spending cap and reset `spentInEpoch = 0` under 2-of-4
-post-quantum signatures over `hash4 5 0 newCapArg oldNonce 1`, preserving
-`signersRoot` and `balance` while incrementing `nonce`. -/
+post-quantum WOTS-BLAKE3-256 signatures over `hashDom4 5 0 newCapArg oldNonce 1`,
+preserving 256-bit `signersRoot` and `balance` while incrementing `nonce`. -/
 def resetEpoch
-    (oldR0 oldR1 oldR2 oldR3 oldBal oldCap oldSpent oldNonce : Nat)
-    (newR0 newR1 newR2 newR3 newBal newCap newSpent newNonce : Nat)
+    (oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldBal oldCap oldSpent oldNonce : Nat)
+    (newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newBal newCap newSpent newNonce : Nat)
     (newCapArg : Nat)
     (idxA : Nat)
-    (a0_0 a0_1 a0_2 a0_3 a1_0 a1_1 a1_2 a1_3 a2_0 a2_1 a2_2 a2_3 : Nat)
-    (a3_0 a3_1 a3_2 a3_3 a4_0 a4_1 a4_2 a4_3 a5_0 a5_1 a5_2 a5_3 : Nat)
-    (aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib1_0 aSib1_1 aSib1_2 aSib1_3 : Nat)
+    (a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7 : Nat)
+    (a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7 : Nat)
+    (a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7 : Nat)
+    (a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7 : Nat)
+    (a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7 : Nat)
+    (a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7 : Nat)
+    (aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7 : Nat)
+    (aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7 : Nat)
     (idxB : Nat)
-    (b0_0 b0_1 b0_2 b0_3 b1_0 b1_1 b1_2 b1_3 b2_0 b2_1 b2_2 b2_3 : Nat)
-    (b3_0 b3_1 b3_2 b3_3 b4_0 b4_1 b4_2 b4_3 b5_0 b5_1 b5_2 b5_3 : Nat)
-    (bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib1_0 bSib1_1 bSib1_2 bSib1_3 : Nat) : Verdict :=
+    (b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7 : Nat)
+    (b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7 : Nat)
+    (b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 : Nat)
+    (b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 : Nat)
+    (b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 : Nat)
+    (b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 : Nat)
+    (bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 : Nat)
+    (bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7 : Nat) : Verdict :=
   match Nat.beq newSpent 0 with
   | Bool.false => Verdict.reject
   | Bool.true =>
@@ -454,21 +285,57 @@ def resetEpoch
       match Nat.ble 1 newCapArg with
       | Bool.false => Verdict.reject
       | Bool.true =>
-        resetEpochBody oldR0 oldR1 oldR2 oldR3 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newBal newCap newSpent newNonce newCapArg idxA a0_0 a0_1 a0_2 a0_3 a1_0 a1_1 a1_2 a1_3 a2_0 a2_1 a2_2 a2_3 a3_0 a3_1 a3_2 a3_3 a4_0 a4_1 a4_2 a4_3 a5_0 a5_1 a5_2 a5_3 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib1_0 aSib1_1 aSib1_2 aSib1_3 idxB b0_0 b0_1 b0_2 b0_3 b1_0 b1_1 b1_2 b1_3 b2_0 b2_1 b2_2 b2_3 b3_0 b3_1 b3_2 b3_3 b4_0 b4_1 b4_2 b4_3 b5_0 b5_1 b5_2 b5_3 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib1_0 bSib1_1 bSib1_2 bSib1_3
+        resetTail48 (Digest8.mk oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7) (Digest8.mk newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7) oldBal oldNonce newBal newCap newNonce newCapArg idxA (Digest8.mk a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7) (Digest8.mk a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7) (Digest8.mk a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7) (Digest8.mk a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7) (Digest8.mk a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7) (Digest8.mk a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7) (Digest8.mk aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7) (Digest8.mk aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7) idxB (Digest8.mk b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7) (Digest8.mk b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7) b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7
 
 -- ---------------------------------------------------------------------------
 -- Embedded IxCK-checked formal safety theorems
 -- ---------------------------------------------------------------------------
 
+def Tail16 : Type :=
+  Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Verdict
+
+def Tail32 : Type :=
+  Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Tail16
+
+def Tail48 : Type :=
+  Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Tail32
+
+def constReject48
+    (x0 x1 x2 x3 x4 x5 x6 x7 : Nat)
+    (x8 x9 x10 x11 x12 x13 x14 x15 : Nat)
+    (x16 x17 x18 x19 x20 x21 x22 x23 : Nat)
+    (x24 x25 x26 x27 x28 x29 x30 x31 : Nat)
+    (x32 x33 x34 x35 x36 x37 x38 x39 : Nat)
+    (x40 x41 x42 x43 x44 x45 x46 x47 : Nat) : Verdict :=
+  Verdict.reject
+
+theorem eq_trans_verdict (a b c : Verdict) (h1 : @Eq Verdict a b) (h2 : @Eq Verdict b c) : @Eq Verdict a c :=
+  @Eq.rec Verdict b (fun v _ => @Eq Verdict a v) h1 c h2
+
+theorem congrTail48 (fn1 fn2 : Tail48) (h : @Eq Tail48 fn1 fn2)
+    (x0 x1 x2 x3 x4 x5 x6 x7 : Nat)
+    (x8 x9 x10 x11 x12 x13 x14 x15 : Nat)
+    (x16 x17 x18 x19 x20 x21 x22 x23 : Nat)
+    (x24 x25 x26 x27 x28 x29 x30 x31 : Nat)
+    (x32 x33 x34 x35 x36 x37 x38 x39 : Nat)
+    (x40 x41 x42 x43 x44 x45 x46 x47 : Nat) :
+    @Eq Verdict (fn1 x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 x36 x37 x38 x39 x40 x41 x42 x43 x44 x45 x46 x47) (fn2 x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 x36 x37 x38 x39 x40 x41 x42 x43 x44 x45 x46 x47) :=
+  @Eq.rec Tail48 fn1 (fun fn _ => @Eq Verdict (fn1 x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 x36 x37 x38 x39 x40 x41 x42 x43 x44 x45 x46 x47) (fn x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 x36 x37 x38 x39 x40 x41 x42 x43 x44 x45 x46 x47)) (@Eq.refl Verdict (fn1 x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 x36 x37 x38 x39 x40 x41 x42 x43 x44 x45 x46 x47)) fn2 h
+
+theorem finishTail48 (fn : Tail48) (h : @Eq Tail48 fn constReject48)
+    (x0 x1 x2 x3 x4 x5 x6 x7 : Nat)
+    (x8 x9 x10 x11 x12 x13 x14 x15 : Nat)
+    (x16 x17 x18 x19 x20 x21 x22 x23 : Nat)
+    (x24 x25 x26 x27 x28 x29 x30 x31 : Nat)
+    (x32 x33 x34 x35 x36 x37 x38 x39 : Nat)
+    (x40 x41 x42 x43 x44 x45 x46 x47 : Nat) :
+    @Eq Verdict (fn x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 x36 x37 x38 x39 x40 x41 x42 x43 x44 x45 x46 x47) Verdict.reject :=
+  let h1 := congrTail48 fn constReject48 h x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 x36 x37 x38 x39 x40 x41 x42 x43 x44 x45 x46 x47
+  let h2 : @Eq Verdict (constReject48 x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 x36 x37 x38 x39 x40 x41 x42 x43 x44 x45 x46 x47) Verdict.reject := @Eq.refl Verdict Verdict.reject
+  eq_trans_verdict (fn x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 x36 x37 x38 x39 x40 x41 x42 x43 x44 x45 x46 x47) (constReject48 x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 x36 x37 x38 x39 x40 x41 x42 x43 x44 x45 x46 x47) Verdict.reject h1 h2
+
 theorem nat_beq_self (n : Nat) : Nat.beq n n = Bool.true :=
   @Nat.rec (fun k => Nat.beq k k = Bool.true) (Eq.refl Bool.true) (fun _ ih => ih) n
-
-theorem gate2_reject_true (b1 b2 : Bool) (h : b2 = Bool.true) (k : Verdict) :
-    (match b1 with | Bool.false => Verdict.reject | Bool.true => match Bool.not b2 with | Bool.false => Verdict.reject | Bool.true => k) = Verdict.reject := by
-  rw [h]
-  cases b1 with
-  | false => rfl
-  | true => rfl
 
 theorem eq_trans_bool (a b c : Bool) (h1 : a = b) (h2 : b = c) : a = c := by
   rw [h1]
@@ -486,8 +353,48 @@ theorem nat_ble_add4_3 (extra : Nat) : Nat.ble (Nat.add extra 4) 3 = Bool.false 
   let h24 := eq_trans_bool (Nat.ble (Nat.add extra 3) 2) (Nat.ble (Nat.add extra 2) 1) Bool.false h2 h34
   eq_trans_bool (Nat.ble (Nat.add extra 4) 3) (Nat.ble (Nat.add extra 3) 2) Bool.false h1 h24
 
-theorem gate3_reject_eq (b1 b2 b3 : Bool) (h : b3 = Bool.false) (k : Verdict) :
-    (match b1 with | Bool.false => Verdict.reject | Bool.true => match b2 with | Bool.false => Verdict.reject | Bool.true => match b3 with | Bool.false => Verdict.reject | Bool.true => k) = Verdict.reject := by
+def gate2WrapTail48 (b1 b2 : Bool) (k : Tail48)
+    (x0 x1 x2 x3 x4 x5 x6 x7 : Nat)
+    (x8 x9 x10 x11 x12 x13 x14 x15 : Nat)
+    (x16 x17 x18 x19 x20 x21 x22 x23 : Nat)
+    (x24 x25 x26 x27 x28 x29 x30 x31 : Nat)
+    (x32 x33 x34 x35 x36 x37 x38 x39 : Nat)
+    (x40 x41 x42 x43 x44 x45 x46 x47 : Nat) : Verdict :=
+  match b1 with
+  | Bool.false => Verdict.reject
+  | Bool.true =>
+    match Bool.not b2 with
+    | Bool.false => Verdict.reject
+    | Bool.true =>
+      k x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 x36 x37 x38 x39 x40 x41 x42 x43 x44 x45 x46 x47
+
+def gate3WrapTail48 (b1 b2 b3 : Bool) (k : Tail48)
+    (x0 x1 x2 x3 x4 x5 x6 x7 : Nat)
+    (x8 x9 x10 x11 x12 x13 x14 x15 : Nat)
+    (x16 x17 x18 x19 x20 x21 x22 x23 : Nat)
+    (x24 x25 x26 x27 x28 x29 x30 x31 : Nat)
+    (x32 x33 x34 x35 x36 x37 x38 x39 : Nat)
+    (x40 x41 x42 x43 x44 x45 x46 x47 : Nat) : Verdict :=
+  match b1 with
+  | Bool.false => Verdict.reject
+  | Bool.true =>
+    match b2 with
+    | Bool.false => Verdict.reject
+    | Bool.true =>
+      match b3 with
+      | Bool.false => Verdict.reject
+      | Bool.true =>
+        k x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 x36 x37 x38 x39 x40 x41 x42 x43 x44 x45 x46 x47
+
+theorem gate2_reject_true_tail48 (b1 b2 : Bool) (h : b2 = Bool.true) (k : Tail48) :
+    @Eq Tail48 (gate2WrapTail48 b1 b2 k) constReject48 := by
+  rw [h]
+  cases b1 with
+  | false => rfl
+  | true => rfl
+
+theorem gate3_reject_eq_tail48 (b1 b2 b3 : Bool) (h : b3 = Bool.false) (k : Tail48) :
+    @Eq Tail48 (gate3WrapTail48 b1 b2 b3 k) constReject48 := by
   rw [h]
   cases b1 with
   | false => rfl
@@ -497,85 +404,145 @@ theorem gate3_reject_eq (b1 b2 b3 : Bool) (h : b3 = Bool.false) (k : Verdict) :
     | true => rfl
 
 theorem spend_rejects_zero_amount
-    (oldR0 oldR1 oldR2 oldR3 oldBal oldCap oldSpent oldNonce : Nat)
-    (newR0 newR1 newR2 newR3 newBal newCap newSpent newNonce : Nat)
+    (oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldBal oldCap oldSpent oldNonce : Nat)
+    (newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newBal newCap newSpent newNonce : Nat)
     (recipient : Nat)
     (idxA : Nat)
-    (a0_0 a0_1 a0_2 a0_3 a1_0 a1_1 a1_2 a1_3 a2_0 a2_1 a2_2 a2_3 : Nat)
-    (a3_0 a3_1 a3_2 a3_3 a4_0 a4_1 a4_2 a4_3 a5_0 a5_1 a5_2 a5_3 : Nat)
-    (aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib1_0 aSib1_1 aSib1_2 aSib1_3 : Nat)
+    (a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7 : Nat)
+    (a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7 : Nat)
+    (a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7 : Nat)
+    (a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7 : Nat)
+    (a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7 : Nat)
+    (a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7 : Nat)
+    (aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7 : Nat)
+    (aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7 : Nat)
     (idxB : Nat)
-    (b0_0 b0_1 b0_2 b0_3 b1_0 b1_1 b1_2 b1_3 b2_0 b2_1 b2_2 b2_3 : Nat)
-    (b3_0 b3_1 b3_2 b3_3 b4_0 b4_1 b4_2 b4_3 b5_0 b5_1 b5_2 b5_3 : Nat)
-    (bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib1_0 bSib1_1 bSib1_2 bSib1_3 : Nat) :
-    executeSpend oldR0 oldR1 oldR2 oldR3 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newBal newCap newSpent newNonce recipient 0 idxA a0_0 a0_1 a0_2 a0_3 a1_0 a1_1 a1_2 a1_3 a2_0 a2_1 a2_2 a2_3 a3_0 a3_1 a3_2 a3_3 a4_0 a4_1 a4_2 a4_3 a5_0 a5_1 a5_2 a5_3 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib1_0 aSib1_1 aSib1_2 aSib1_3 idxB b0_0 b0_1 b0_2 b0_3 b1_0 b1_1 b1_2 b1_3 b2_0 b2_1 b2_2 b2_3 b3_0 b3_1 b3_2 b3_3 b4_0 b4_1 b4_2 b4_3 b5_0 b5_1 b5_2 b5_3 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib1_0 bSib1_1 bSib1_2 bSib1_3 = Verdict.reject := by
-  rfl
+    (b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7 : Nat)
+    (b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7 : Nat)
+    (b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 : Nat)
+    (b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 : Nat)
+    (b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 : Nat)
+    (b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 : Nat)
+    (bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 : Nat)
+    (bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7 : Nat) :
+    @Eq Verdict (executeSpend oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newBal newCap newSpent newNonce recipient 0 idxA a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7 a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7 a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7 a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7 a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7 a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7 aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7 idxB b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7 b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7 b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7) Verdict.reject :=
+  finishTail48 (executeSpend oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newBal newCap newSpent newNonce recipient 0 idxA a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7 a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7 a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7 a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7 a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7 a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7 aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7 idxB b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7 b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7) (@Eq.refl Tail48 constReject48) b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7
 
 theorem spend_rejects_duplicate_signer
-    (oldR0 oldR1 oldR2 oldR3 oldBal oldCap oldSpent oldNonce : Nat)
-    (newR0 newR1 newR2 newR3 newBal newCap newSpent newNonce : Nat)
+    (oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldBal oldCap oldSpent oldNonce : Nat)
+    (newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newBal newCap newSpent newNonce : Nat)
     (recipient amount idx : Nat)
-    (a0_0 a0_1 a0_2 a0_3 a1_0 a1_1 a1_2 a1_3 a2_0 a2_1 a2_2 a2_3 : Nat)
-    (a3_0 a3_1 a3_2 a3_3 a4_0 a4_1 a4_2 a4_3 a5_0 a5_1 a5_2 a5_3 : Nat)
-    (aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib1_0 aSib1_1 aSib1_2 aSib1_3 : Nat)
-    (b0_0 b0_1 b0_2 b0_3 b1_0 b1_1 b1_2 b1_3 b2_0 b2_1 b2_2 b2_3 : Nat)
-    (b3_0 b3_1 b3_2 b3_3 b4_0 b4_1 b4_2 b4_3 b5_0 b5_1 b5_2 b5_3 : Nat)
-    (bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib1_0 bSib1_1 bSib1_2 bSib1_3 : Nat) :
-    executeSpend oldR0 oldR1 oldR2 oldR3 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newBal newCap newSpent newNonce recipient amount idx a0_0 a0_1 a0_2 a0_3 a1_0 a1_1 a1_2 a1_3 a2_0 a2_1 a2_2 a2_3 a3_0 a3_1 a3_2 a3_3 a4_0 a4_1 a4_2 a4_3 a5_0 a5_1 a5_2 a5_3 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib1_0 aSib1_1 aSib1_2 aSib1_3 idx b0_0 b0_1 b0_2 b0_3 b1_0 b1_1 b1_2 b1_3 b2_0 b2_1 b2_2 b2_3 b3_0 b3_1 b3_2 b3_3 b4_0 b4_1 b4_2 b4_3 b5_0 b5_1 b5_2 b5_3 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib1_0 bSib1_1 bSib1_2 bSib1_3 = Verdict.reject :=
-  gate2_reject_true (Nat.ble 1 amount) (Nat.beq idx idx) (nat_beq_self idx) (match Nat.ble idx 3 with | Bool.false => Verdict.reject | Bool.true => executeSpendBody oldR0 oldR1 oldR2 oldR3 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newBal newCap newSpent newNonce recipient amount idx a0_0 a0_1 a0_2 a0_3 a1_0 a1_1 a1_2 a1_3 a2_0 a2_1 a2_2 a2_3 a3_0 a3_1 a3_2 a3_3 a4_0 a4_1 a4_2 a4_3 a5_0 a5_1 a5_2 a5_3 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib1_0 aSib1_1 aSib1_2 aSib1_3 idx b0_0 b0_1 b0_2 b0_3 b1_0 b1_1 b1_2 b1_3 b2_0 b2_1 b2_2 b2_3 b3_0 b3_1 b3_2 b3_3 b4_0 b4_1 b4_2 b4_3 b5_0 b5_1 b5_2 b5_3 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib1_0 bSib1_1 bSib1_2 bSib1_3)
+    (a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7 : Nat)
+    (a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7 : Nat)
+    (a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7 : Nat)
+    (a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7 : Nat)
+    (a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7 : Nat)
+    (a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7 : Nat)
+    (aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7 : Nat)
+    (aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7 : Nat)
+    (b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7 : Nat)
+    (b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7 : Nat)
+    (b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 : Nat)
+    (b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 : Nat)
+    (b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 : Nat)
+    (b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 : Nat)
+    (bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 : Nat)
+    (bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7 : Nat) :
+    @Eq Verdict (executeSpend oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newBal newCap newSpent newNonce recipient amount idx a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7 a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7 a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7 a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7 a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7 a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7 aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7 idx b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7 b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7 b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7) Verdict.reject :=
+  finishTail48 (executeSpend oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newBal newCap newSpent newNonce recipient amount idx a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7 a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7 a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7 a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7 a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7 a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7 aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7 idx b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7 b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7) (gate2_reject_true_tail48 (Nat.ble 1 amount) (Nat.beq idx idx) (nat_beq_self idx) (fun (x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 x36 x37 x38 x39 x40 x41 x42 x43 x44 x45 x46 x47 : Nat) => match Nat.ble idx 3 with | Bool.false => Verdict.reject | Bool.true => spendTail48 (Digest8.mk oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7) (Digest8.mk newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7) oldBal oldCap oldSpent oldNonce newBal newCap newSpent newNonce recipient amount idx (Digest8.mk a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7) (Digest8.mk a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7) (Digest8.mk a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7) (Digest8.mk a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7) (Digest8.mk a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7) (Digest8.mk a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7) (Digest8.mk aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7) (Digest8.mk aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7) idx (Digest8.mk b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7) (Digest8.mk b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7) x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 x36 x37 x38 x39 x40 x41 x42 x43 x44 x45 x46 x47)) b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7
 
 theorem spend_rejects_idxA_out_of_range
-    (oldR0 oldR1 oldR2 oldR3 oldBal oldCap oldSpent oldNonce : Nat)
-    (newR0 newR1 newR2 newR3 newBal newCap newSpent newNonce : Nat)
+    (oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldBal oldCap oldSpent oldNonce : Nat)
+    (newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newBal newCap newSpent newNonce : Nat)
     (recipient amount extra : Nat)
-    (a0_0 a0_1 a0_2 a0_3 a1_0 a1_1 a1_2 a1_3 a2_0 a2_1 a2_2 a2_3 : Nat)
-    (a3_0 a3_1 a3_2 a3_3 a4_0 a4_1 a4_2 a4_3 a5_0 a5_1 a5_2 a5_3 : Nat)
-    (aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib1_0 aSib1_1 aSib1_2 aSib1_3 : Nat)
+    (a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7 : Nat)
+    (a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7 : Nat)
+    (a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7 : Nat)
+    (a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7 : Nat)
+    (a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7 : Nat)
+    (a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7 : Nat)
+    (aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7 : Nat)
+    (aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7 : Nat)
     (idxB : Nat)
-    (b0_0 b0_1 b0_2 b0_3 b1_0 b1_1 b1_2 b1_3 b2_0 b2_1 b2_2 b2_3 : Nat)
-    (b3_0 b3_1 b3_2 b3_3 b4_0 b4_1 b4_2 b4_3 b5_0 b5_1 b5_2 b5_3 : Nat)
-    (bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib1_0 bSib1_1 bSib1_2 bSib1_3 : Nat) :
-    executeSpend oldR0 oldR1 oldR2 oldR3 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newBal newCap newSpent newNonce recipient amount (Nat.add extra 4) a0_0 a0_1 a0_2 a0_3 a1_0 a1_1 a1_2 a1_3 a2_0 a2_1 a2_2 a2_3 a3_0 a3_1 a3_2 a3_3 a4_0 a4_1 a4_2 a4_3 a5_0 a5_1 a5_2 a5_3 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib1_0 aSib1_1 aSib1_2 aSib1_3 idxB b0_0 b0_1 b0_2 b0_3 b1_0 b1_1 b1_2 b1_3 b2_0 b2_1 b2_2 b2_3 b3_0 b3_1 b3_2 b3_3 b4_0 b4_1 b4_2 b4_3 b5_0 b5_1 b5_2 b5_3 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib1_0 bSib1_1 bSib1_2 bSib1_3 = Verdict.reject :=
-  gate3_reject_eq (Nat.ble 1 amount) (Bool.not (Nat.beq (Nat.add extra 4) idxB)) (Nat.ble (Nat.add extra 4) 3) (nat_ble_add4_3 extra) (executeSpendBody oldR0 oldR1 oldR2 oldR3 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newBal newCap newSpent newNonce recipient amount (Nat.add extra 4) a0_0 a0_1 a0_2 a0_3 a1_0 a1_1 a1_2 a1_3 a2_0 a2_1 a2_2 a2_3 a3_0 a3_1 a3_2 a3_3 a4_0 a4_1 a4_2 a4_3 a5_0 a5_1 a5_2 a5_3 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib1_0 aSib1_1 aSib1_2 aSib1_3 idxB b0_0 b0_1 b0_2 b0_3 b1_0 b1_1 b1_2 b1_3 b2_0 b2_1 b2_2 b2_3 b3_0 b3_1 b3_2 b3_3 b4_0 b4_1 b4_2 b4_3 b5_0 b5_1 b5_2 b5_3 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib1_0 bSib1_1 bSib1_2 bSib1_3)
+    (b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7 : Nat)
+    (b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7 : Nat)
+    (b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 : Nat)
+    (b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 : Nat)
+    (b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 : Nat)
+    (b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 : Nat)
+    (bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 : Nat)
+    (bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7 : Nat) :
+    @Eq Verdict (executeSpend oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newBal newCap newSpent newNonce recipient amount (Nat.add extra 4) a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7 a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7 a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7 a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7 a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7 a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7 aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7 idxB b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7 b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7 b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7) Verdict.reject :=
+  finishTail48 (executeSpend oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newBal newCap newSpent newNonce recipient amount (Nat.add extra 4) a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7 a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7 a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7 a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7 a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7 a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7 aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7 idxB b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7 b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7) (gate3_reject_eq_tail48 (Nat.ble 1 amount) (Bool.not (Nat.beq (Nat.add extra 4) idxB)) (Nat.ble (Nat.add extra 4) 3) (nat_ble_add4_3 extra) (spendTail48 (Digest8.mk oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7) (Digest8.mk newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7) oldBal oldCap oldSpent oldNonce newBal newCap newSpent newNonce recipient amount (Nat.add extra 4) (Digest8.mk a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7) (Digest8.mk a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7) (Digest8.mk a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7) (Digest8.mk a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7) (Digest8.mk a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7) (Digest8.mk a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7) (Digest8.mk aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7) (Digest8.mk aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7) idxB (Digest8.mk b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7) (Digest8.mk b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7))) b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7
 
 theorem resetEpoch_rejects_nonzero_spent
-    (oldR0 oldR1 oldR2 oldR3 oldBal oldCap oldSpent oldNonce : Nat)
-    (newR0 newR1 newR2 newR3 newBal newCap k newNonce : Nat)
+    (oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldBal oldCap oldSpent oldNonce : Nat)
+    (newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newBal newCap k newNonce : Nat)
     (newCapArg : Nat)
     (idxA : Nat)
-    (a0_0 a0_1 a0_2 a0_3 a1_0 a1_1 a1_2 a1_3 a2_0 a2_1 a2_2 a2_3 : Nat)
-    (a3_0 a3_1 a3_2 a3_3 a4_0 a4_1 a4_2 a4_3 a5_0 a5_1 a5_2 a5_3 : Nat)
-    (aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib1_0 aSib1_1 aSib1_2 aSib1_3 : Nat)
+    (a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7 : Nat)
+    (a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7 : Nat)
+    (a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7 : Nat)
+    (a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7 : Nat)
+    (a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7 : Nat)
+    (a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7 : Nat)
+    (aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7 : Nat)
+    (aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7 : Nat)
     (idxB : Nat)
-    (b0_0 b0_1 b0_2 b0_3 b1_0 b1_1 b1_2 b1_3 b2_0 b2_1 b2_2 b2_3 : Nat)
-    (b3_0 b3_1 b3_2 b3_3 b4_0 b4_1 b4_2 b4_3 b5_0 b5_1 b5_2 b5_3 : Nat)
-    (bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib1_0 bSib1_1 bSib1_2 bSib1_3 : Nat) :
-    resetEpoch oldR0 oldR1 oldR2 oldR3 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newBal newCap (Nat.succ k) newNonce newCapArg idxA a0_0 a0_1 a0_2 a0_3 a1_0 a1_1 a1_2 a1_3 a2_0 a2_1 a2_2 a2_3 a3_0 a3_1 a3_2 a3_3 a4_0 a4_1 a4_2 a4_3 a5_0 a5_1 a5_2 a5_3 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib1_0 aSib1_1 aSib1_2 aSib1_3 idxB b0_0 b0_1 b0_2 b0_3 b1_0 b1_1 b1_2 b1_3 b2_0 b2_1 b2_2 b2_3 b3_0 b3_1 b3_2 b3_3 b4_0 b4_1 b4_2 b4_3 b5_0 b5_1 b5_2 b5_3 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib1_0 bSib1_1 bSib1_2 bSib1_3 = Verdict.reject := by
-  rfl
+    (b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7 : Nat)
+    (b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7 : Nat)
+    (b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 : Nat)
+    (b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 : Nat)
+    (b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 : Nat)
+    (b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 : Nat)
+    (bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 : Nat)
+    (bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7 : Nat) :
+    @Eq Verdict (resetEpoch oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newBal newCap (Nat.succ k) newNonce newCapArg idxA a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7 a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7 a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7 a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7 a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7 a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7 aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7 idxB b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7 b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7 b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7) Verdict.reject :=
+  finishTail48 (resetEpoch oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newBal newCap (Nat.succ k) newNonce newCapArg idxA a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7 a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7 a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7 a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7 a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7 a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7 aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7 idxB b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7 b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7) (@Eq.refl Tail48 constReject48) b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7
 
 theorem resetEpoch_rejects_duplicate_signer
-    (oldR0 oldR1 oldR2 oldR3 oldBal oldCap oldSpent oldNonce : Nat)
-    (newR0 newR1 newR2 newR3 newBal newCap newSpent newNonce : Nat)
+    (oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldBal oldCap oldSpent oldNonce : Nat)
+    (newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newBal newCap newSpent newNonce : Nat)
     (newCapArg idx : Nat)
-    (a0_0 a0_1 a0_2 a0_3 a1_0 a1_1 a1_2 a1_3 a2_0 a2_1 a2_2 a2_3 : Nat)
-    (a3_0 a3_1 a3_2 a3_3 a4_0 a4_1 a4_2 a4_3 a5_0 a5_1 a5_2 a5_3 : Nat)
-    (aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib1_0 aSib1_1 aSib1_2 aSib1_3 : Nat)
-    (b0_0 b0_1 b0_2 b0_3 b1_0 b1_1 b1_2 b1_3 b2_0 b2_1 b2_2 b2_3 : Nat)
-    (b3_0 b3_1 b3_2 b3_3 b4_0 b4_1 b4_2 b4_3 b5_0 b5_1 b5_2 b5_3 : Nat)
-    (bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib1_0 bSib1_1 bSib1_2 bSib1_3 : Nat) :
-    resetEpoch oldR0 oldR1 oldR2 oldR3 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newBal newCap newSpent newNonce newCapArg idx a0_0 a0_1 a0_2 a0_3 a1_0 a1_1 a1_2 a1_3 a2_0 a2_1 a2_2 a2_3 a3_0 a3_1 a3_2 a3_3 a4_0 a4_1 a4_2 a4_3 a5_0 a5_1 a5_2 a5_3 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib1_0 aSib1_1 aSib1_2 aSib1_3 idx b0_0 b0_1 b0_2 b0_3 b1_0 b1_1 b1_2 b1_3 b2_0 b2_1 b2_2 b2_3 b3_0 b3_1 b3_2 b3_3 b4_0 b4_1 b4_2 b4_3 b5_0 b5_1 b5_2 b5_3 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib1_0 bSib1_1 bSib1_2 bSib1_3 = Verdict.reject :=
-  gate2_reject_true (Nat.beq newSpent 0) (Nat.beq idx idx) (nat_beq_self idx) (match Nat.ble 1 newCapArg with | Bool.false => Verdict.reject | Bool.true => resetEpochBody oldR0 oldR1 oldR2 oldR3 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newBal newCap newSpent newNonce newCapArg idx a0_0 a0_1 a0_2 a0_3 a1_0 a1_1 a1_2 a1_3 a2_0 a2_1 a2_2 a2_3 a3_0 a3_1 a3_2 a3_3 a4_0 a4_1 a4_2 a4_3 a5_0 a5_1 a5_2 a5_3 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib1_0 aSib1_1 aSib1_2 aSib1_3 idx b0_0 b0_1 b0_2 b0_3 b1_0 b1_1 b1_2 b1_3 b2_0 b2_1 b2_2 b2_3 b3_0 b3_1 b3_2 b3_3 b4_0 b4_1 b4_2 b4_3 b5_0 b5_1 b5_2 b5_3 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib1_0 bSib1_1 bSib1_2 bSib1_3)
+    (a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7 : Nat)
+    (a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7 : Nat)
+    (a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7 : Nat)
+    (a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7 : Nat)
+    (a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7 : Nat)
+    (a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7 : Nat)
+    (aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7 : Nat)
+    (aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7 : Nat)
+    (b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7 : Nat)
+    (b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7 : Nat)
+    (b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 : Nat)
+    (b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 : Nat)
+    (b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 : Nat)
+    (b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 : Nat)
+    (bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 : Nat)
+    (bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7 : Nat) :
+    @Eq Verdict (resetEpoch oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newBal newCap newSpent newNonce newCapArg idx a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7 a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7 a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7 a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7 a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7 a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7 aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7 idx b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7 b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7 b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7) Verdict.reject :=
+  finishTail48 (resetEpoch oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newBal newCap newSpent newNonce newCapArg idx a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7 a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7 a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7 a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7 a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7 a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7 aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7 idx b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7 b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7) (gate2_reject_true_tail48 (Nat.beq newSpent 0) (Nat.beq idx idx) (nat_beq_self idx) (fun (x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 x36 x37 x38 x39 x40 x41 x42 x43 x44 x45 x46 x47 : Nat) => match Nat.ble 1 newCapArg with | Bool.false => Verdict.reject | Bool.true => resetTail48 (Digest8.mk oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7) (Digest8.mk newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7) oldBal oldNonce newBal newCap newNonce newCapArg idx (Digest8.mk a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7) (Digest8.mk a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7) (Digest8.mk a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7) (Digest8.mk a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7) (Digest8.mk a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7) (Digest8.mk a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7) (Digest8.mk aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7) (Digest8.mk aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7) idx (Digest8.mk b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7) (Digest8.mk b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7) x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 x36 x37 x38 x39 x40 x41 x42 x43 x44 x45 x46 x47)) b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7
 
 theorem resetEpoch_rejects_zero_cap
-    (oldR0 oldR1 oldR2 oldR3 oldBal oldCap oldSpent oldNonce : Nat)
-    (newR0 newR1 newR2 newR3 newBal newCap newSpent newNonce : Nat)
+    (oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldBal oldCap oldSpent oldNonce : Nat)
+    (newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newBal newCap newSpent newNonce : Nat)
     (idxA : Nat)
-    (a0_0 a0_1 a0_2 a0_3 a1_0 a1_1 a1_2 a1_3 a2_0 a2_1 a2_2 a2_3 : Nat)
-    (a3_0 a3_1 a3_2 a3_3 a4_0 a4_1 a4_2 a4_3 a5_0 a5_1 a5_2 a5_3 : Nat)
-    (aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib1_0 aSib1_1 aSib1_2 aSib1_3 : Nat)
+    (a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7 : Nat)
+    (a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7 : Nat)
+    (a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7 : Nat)
+    (a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7 : Nat)
+    (a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7 : Nat)
+    (a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7 : Nat)
+    (aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7 : Nat)
+    (aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7 : Nat)
     (idxB : Nat)
-    (b0_0 b0_1 b0_2 b0_3 b1_0 b1_1 b1_2 b1_3 b2_0 b2_1 b2_2 b2_3 : Nat)
-    (b3_0 b3_1 b3_2 b3_3 b4_0 b4_1 b4_2 b4_3 b5_0 b5_1 b5_2 b5_3 : Nat)
-    (bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib1_0 bSib1_1 bSib1_2 bSib1_3 : Nat) :
-    resetEpoch oldR0 oldR1 oldR2 oldR3 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newBal newCap newSpent newNonce 0 idxA a0_0 a0_1 a0_2 a0_3 a1_0 a1_1 a1_2 a1_3 a2_0 a2_1 a2_2 a2_3 a3_0 a3_1 a3_2 a3_3 a4_0 a4_1 a4_2 a4_3 a5_0 a5_1 a5_2 a5_3 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib1_0 aSib1_1 aSib1_2 aSib1_3 idxB b0_0 b0_1 b0_2 b0_3 b1_0 b1_1 b1_2 b1_3 b2_0 b2_1 b2_2 b2_3 b3_0 b3_1 b3_2 b3_3 b4_0 b4_1 b4_2 b4_3 b5_0 b5_1 b5_2 b5_3 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib1_0 bSib1_1 bSib1_2 bSib1_3 = Verdict.reject :=
-  gate3_reject_eq (Nat.beq newSpent 0) (Bool.not (Nat.beq idxA idxB)) (Nat.ble 1 0) (Eq.refl Bool.false) (resetEpochBody oldR0 oldR1 oldR2 oldR3 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newBal newCap newSpent newNonce 0 idxA a0_0 a0_1 a0_2 a0_3 a1_0 a1_1 a1_2 a1_3 a2_0 a2_1 a2_2 a2_3 a3_0 a3_1 a3_2 a3_3 a4_0 a4_1 a4_2 a4_3 a5_0 a5_1 a5_2 a5_3 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib1_0 aSib1_1 aSib1_2 aSib1_3 idxB b0_0 b0_1 b0_2 b0_3 b1_0 b1_1 b1_2 b1_3 b2_0 b2_1 b2_2 b2_3 b3_0 b3_1 b3_2 b3_3 b4_0 b4_1 b4_2 b4_3 b5_0 b5_1 b5_2 b5_3 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib1_0 bSib1_1 bSib1_2 bSib1_3)
+    (b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7 : Nat)
+    (b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7 : Nat)
+    (b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 : Nat)
+    (b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 : Nat)
+    (b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 : Nat)
+    (b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 : Nat)
+    (bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 : Nat)
+    (bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7 : Nat) :
+    @Eq Verdict (resetEpoch oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newBal newCap newSpent newNonce 0 idxA a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7 a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7 a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7 a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7 a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7 a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7 aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7 idxB b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7 b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7 b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7) Verdict.reject :=
+  finishTail48 (resetEpoch oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7 oldBal oldCap oldSpent oldNonce newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7 newBal newCap newSpent newNonce 0 idxA a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7 a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7 a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7 a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7 a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7 a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7 aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7 aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7 idxB b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7 b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7) (gate3_reject_eq_tail48 (Nat.beq newSpent 0) (Bool.not (Nat.beq idxA idxB)) (Nat.ble 1 0) (Eq.refl Bool.false) (resetTail48 (Digest8.mk oldR0 oldR1 oldR2 oldR3 oldR4 oldR5 oldR6 oldR7) (Digest8.mk newR0 newR1 newR2 newR3 newR4 newR5 newR6 newR7) oldBal oldNonce newBal newCap newNonce 0 idxA (Digest8.mk a0_0 a0_1 a0_2 a0_3 a0_4 a0_5 a0_6 a0_7) (Digest8.mk a1_0 a1_1 a1_2 a1_3 a1_4 a1_5 a1_6 a1_7) (Digest8.mk a2_0 a2_1 a2_2 a2_3 a2_4 a2_5 a2_6 a2_7) (Digest8.mk a3_0 a3_1 a3_2 a3_3 a3_4 a3_5 a3_6 a3_7) (Digest8.mk a4_0 a4_1 a4_2 a4_3 a4_4 a4_5 a4_6 a4_7) (Digest8.mk a5_0 a5_1 a5_2 a5_3 a5_4 a5_5 a5_6 a5_7) (Digest8.mk aSib0_0 aSib0_1 aSib0_2 aSib0_3 aSib0_4 aSib0_5 aSib0_6 aSib0_7) (Digest8.mk aSib1_0 aSib1_1 aSib1_2 aSib1_3 aSib1_4 aSib1_5 aSib1_6 aSib1_7) idxB (Digest8.mk b0_0 b0_1 b0_2 b0_3 b0_4 b0_5 b0_6 b0_7) (Digest8.mk b1_0 b1_1 b1_2 b1_3 b1_4 b1_5 b1_6 b1_7))) b2_0 b2_1 b2_2 b2_3 b2_4 b2_5 b2_6 b2_7 b3_0 b3_1 b3_2 b3_3 b3_4 b3_5 b3_6 b3_7 b4_0 b4_1 b4_2 b4_3 b4_4 b4_5 b4_6 b4_7 b5_0 b5_1 b5_2 b5_3 b5_4 b5_5 b5_6 b5_7 bSib0_0 bSib0_1 bSib0_2 bSib0_3 bSib0_4 bSib0_5 bSib0_6 bSib0_7 bSib1_0 bSib1_1 bSib1_2 bSib1_3 bSib1_4 bSib1_5 bSib1_6 bSib1_7

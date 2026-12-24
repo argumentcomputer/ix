@@ -175,6 +175,7 @@ set-theoretic model `V`)**: works uniformly for both fixed-table and table-free 
 theorem certifiedContract_nat_trace_sound_model (V : Type w) [Ix.Kernel.SetTheory V]
     {src declName : String} {opts : CompileOptions}
     (c : CertifiedContract src declName opts)
+    (hPlain : c.core.isPlain = true)
     (hNat : c.core.gf.correctAbi.result = .nat)
     {B : CertiFri.Stark.BatchBounds}
     {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
@@ -201,9 +202,11 @@ theorem certifiedContract_nat_trace_sound_model (V : Type w) [Ix.Kernel.SetTheor
           ((p.1.1.map ZMod.val).map fun n => (IxCC.Grounding.litE n : IxCC.Grounding.KExpr)))
         (IxCC.Grounding.litE p.2.val) := by
   have ⟨hArity, hRetNat, hRootCheck⟩ := natAbiWitness_extract c.core hNat
+  have hWorld : TypedWorld.checkTypedWorld c.core.prepared.environment.source c.core.lp = true :=
+    c.core.worldOk_of_isPlain hPlain
   rcases c with ⟨fe, hFe, core⟩
   rcases core with ⟨gf, hTarget, shapeCert, lp, hNatCore, hLower, gFun, hExport0, retRep, hRetRep,
-    moduleProg, hProg, entryName, hEntryStr, prepared, hWorld, hEntries, entrySel, hSelected,
+    moduleProg, entryName, hEntryStr, prepared, linkEvidence, hEntries, entrySel, hSelected,
     hEntryNameEq, id, cert, hBuild, ex, hEx, entryIdx, key, hKey, sys, hSys, hKeySafe, hNatRec,
     abiWitness, vkBytes, hVkBytes, vkDigest, hVkDigest, ixaBytes, hIxaBytes, packageDigest,
     hPkgDigest⟩
@@ -219,6 +222,7 @@ theorem certifiedContract_nat_trace_sound_model (V : Type w) [Ix.Kernel.SetTheor
 theorem certifiedContract_nat_trace_sound_VSet (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {src declName : String} {opts : CompileOptions}
     (c : CertifiedContract src declName opts)
+    (hPlain : c.core.isPlain = true)
     (hNat : c.core.gf.correctAbi.result = .nat)
     {B : CertiFri.Stark.BatchBounds}
     {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
@@ -245,7 +249,7 @@ theorem certifiedContract_nat_trace_sound_VSet (hΩ : Ix.Kernel.VSet.OmegaUniver
           ((p.1.1.map ZMod.val).map fun n => (IxCC.Grounding.litE n : IxCC.Grounding.KExpr)))
         (IxCC.Grounding.litE p.2.val) := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
-  exact certifiedContract_nat_trace_sound_model Ix.Kernel.VSet.{u} c hNat h hmsg hrows hheights
+  exact certifiedContract_nat_trace_sound_model Ix.Kernel.VSet.{u} c hPlain hNat h hmsg hrows hheights
     htwo hlk hclaims
 
 /-- **Exact numerical equality against kernel `DefEq` on `CertifiedContract` (`Nat^k → Nat`,
@@ -254,6 +258,7 @@ literally `p.2.val = n`. -/
 theorem certifiedContract_nat_trace_sound_defEq_eq (V : Type w) [Ix.Kernel.SetTheory V]
     {src declName : String} {opts : CompileOptions}
     (c : CertifiedContract src declName opts)
+    (hPlain : c.core.isPlain = true)
     (hNat : c.core.gf.correctAbi.result = .nat)
     {B : CertiFri.Stark.BatchBounds}
     {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
@@ -286,9 +291,11 @@ theorem certifiedContract_nat_trace_sound_defEq_eq (V : Type w) [Ix.Kernel.SetTh
       (IxCC.Grounding.litE n)) :
     p.2.val = n := by
   have ⟨hArity, hRetNat, hRootCheck⟩ := natAbiWitness_extract c.core hNat
+  have hWorld : TypedWorld.checkTypedWorld c.core.prepared.environment.source c.core.lp = true :=
+    c.core.worldOk_of_isPlain hPlain
   rcases c with ⟨fe, hFe, core⟩
   rcases core with ⟨gf, hTarget, shapeCert, lp, hNatCore, hLower, gFun, hExport0, retRep, hRetRep,
-    moduleProg, hProg, entryName, hEntryStr, prepared, hWorld, hEntries, entrySel, hSelected,
+    moduleProg, entryName, hEntryStr, prepared, linkEvidence, hEntries, entrySel, hSelected,
     hEntryNameEq, id, cert, hBuild, ex, hEx, entryIdx, key, hKey, sys, hSys, hKeySafe, hNatRec,
     abiWitness, vkBytes, hVkBytes, vkDigest, hVkDigest, ixaBytes, hIxaBytes, packageDigest,
     hPkgDigest⟩
@@ -305,6 +312,7 @@ theorem certifiedContract_nat_trace_sound_defEq_eq (V : Type w) [Ix.Kernel.SetTh
 theorem certifiedContract_nat_trace_sound_defEq_eq_VSet (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {src declName : String} {opts : CompileOptions}
     (c : CertifiedContract src declName opts)
+    (hPlain : c.core.isPlain = true)
     (hNat : c.core.gf.correctAbi.result = .nat)
     {B : CertiFri.Stark.BatchBounds}
     {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
@@ -337,7 +345,7 @@ theorem certifiedContract_nat_trace_sound_defEq_eq_VSet (hΩ : Ix.Kernel.VSet.Om
       (IxCC.Grounding.litE n)) :
     p.2.val = n := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
-  exact certifiedContract_nat_trace_sound_defEq_eq Ix.Kernel.VSet.{u} c hNat h hmsg hrows hheights
+  exact certifiedContract_nat_trace_sound_defEq_eq Ix.Kernel.VSet.{u} c hPlain hNat h hmsg hrows hheights
     htwo hlk hclaims hi₁ hi₂ hde
 
 /-- **Deterministic trace-to-kernel soundness on `CertifiedContract` (`Nat^k → Enum`, arbitrary
@@ -346,6 +354,7 @@ set-theoretic model `V`)**: works uniformly for both fixed-table and table-free 
 theorem certifiedContract_enum_trace_sound_model (V : Type w) [Ix.Kernel.SetTheory V]
     {src declName : String} {opts : CompileOptions}
     (c : CertifiedContract src declName opts)
+    (hPlain : c.core.isPlain = true)
     {arity : Nat} {hArity : c.core.gf.correctAbi.arity = arity}
     {ind : IxCC.Src.CId}
     {hResEnum : IxCC.Correct.resTy c.core.gf.front.levels.src c.core.gf.rootCid = some (.enum ind)}
@@ -384,9 +393,11 @@ theorem certifiedContract_enum_trace_sound_model (V : Type w) [Ix.Kernel.SetTheo
         (.const (IxCC.Correct.keyMap c.core.gf.front.input.kernel.rd (ctors.cidAt p.2)) []) := by
   clear _hEnum
   rw [callableIndexFast_eq] at hRootCheck
+  have hWorld : TypedWorld.checkTypedWorld c.core.prepared.environment.source c.core.lp = true :=
+    c.core.worldOk_of_isPlain hPlain
   rcases c with ⟨fe, hFe, core⟩
   rcases core with ⟨gf, hTarget, shapeCert, lp, hNatCore, hLower, gFun, hExport0, retRep, hRetRep,
-    moduleProg, hProg, entryName, hEntryStr, prepared, hWorld, hEntries, entrySel, hSelected,
+    moduleProg, entryName, hEntryStr, prepared, linkEvidence, hEntries, entrySel, hSelected,
     hEntryNameEq, id, cert, hBuild, ex, hEx, entryIdx, key, hKey, sys, hSys, hKeySafe, hNatRec,
     abiWitness, vkBytes, hVkBytes, vkDigest, hVkDigest, ixaBytes, hIxaBytes, packageDigest,
     hPkgDigest⟩
@@ -405,6 +416,7 @@ theorem certifiedContract_enum_trace_sound_model (V : Type w) [Ix.Kernel.SetTheo
 theorem certifiedContract_enum_trace_sound_VSet (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {src declName : String} {opts : CompileOptions}
     (c : CertifiedContract src declName opts)
+    (hPlain : c.core.isPlain = true)
     {arity : Nat} {hArity : c.core.gf.correctAbi.arity = arity}
     {ind : IxCC.Src.CId}
     {hResEnum : IxCC.Correct.resTy c.core.gf.front.levels.src c.core.gf.rootCid = some (.enum ind)}
@@ -442,7 +454,7 @@ theorem certifiedContract_enum_trace_sound_VSet (hΩ : Ix.Kernel.VSet.OmegaUnive
           ((p.1.1.map ZMod.val).map fun n => (IxCC.Grounding.litE n : IxCC.Grounding.KExpr)))
         (.const (IxCC.Correct.keyMap c.core.gf.front.input.kernel.rd (ctors.cidAt p.2)) []) := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
-  exact certifiedContract_enum_trace_sound_model Ix.Kernel.VSet.{u} c hEnum h hmsg hrows hheights
+  exact certifiedContract_enum_trace_sound_model Ix.Kernel.VSet.{u} c hPlain hEnum h hmsg hrows hheights
     htwo hlk hclaims
 
 end DeterministicContract
@@ -456,6 +468,7 @@ fixed-table keys `noFixedOk c.core.key = false`, arbitrary set-theoretic model `
 theorem certifiedContract_nat_vk_soundness_prob_fixed_model (V : Type w) [Ix.Kernel.SetTheory V]
     {src declName : String} {opts : CompileOptions}
     (c : CertifiedContract src declName opts)
+    (hPlain : c.core.isPlain = true)
     (hNat : c.core.gf.correctAbi.result = .nat)
     (hfix : Pinned.noFixedOk c.core.key = false)
     (s₀ : Digest) :
@@ -496,14 +509,16 @@ theorem certifiedContract_nat_vk_soundness_prob_fixed_model (V : Type w) [Ix.Ker
               fun p => (p.1, pinnedBatchOf (output p.2).2.2)) [] ≤
           tightBound P.bounds.shards NT N SQ Q W := by
   have ⟨hArity, hRetNat, hRootCheck⟩ := natAbiWitness_extract c.core hNat
+  have hWorld : TypedWorld.checkTypedWorld c.core.prepared.environment.source c.core.lp = true :=
+    c.core.worldOk_of_isPlain hPlain
   rcases c with ⟨fe, hFe, core⟩
   rcases core with ⟨gf, hTarget, shapeCert, lp, hNatCore, hLower, gFun, hExport0, retRep, hRetRep,
-    moduleProg, hProg, entryName, hEntryStr, prepared, hWorld, hEntries, entrySel, hSelected,
+    moduleProg, entryName, hEntryStr, prepared, linkEvidence, hEntries, entrySel, hSelected,
     hEntryNameEq, id, cert, hBuild, ex, hEx, entryIdx, key, hKey, sys, hSys, hKeySafe, hNatRec,
     abiWitness, vkBytes, hVkBytes, vkDigest, hVkDigest, ixaBytes, hIxaBytes, packageDigest,
     hPkgDigest⟩
   dsimp only [CertifiedContract.binding, CertifiedContractCore.toBinding,
-    CertifiedContractCore.fixedSource] at hArity hRetNat hRootCheck ⊢
+    CertifiedContractCore.fixedSource] at hArity hRetNat hRootCheck hWorld ⊢
   subst hEntryNameEq
   obtain ⟨hVer, hKd, hRest⟩ :=
     contract_nat_vk_soundness_prob_fixed_model V gf hNat hNatCore hLower prepared hWorld hExport0
@@ -518,6 +533,7 @@ theorem certifiedContract_nat_vk_soundness_prob_fixed_VSet
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {src declName : String} {opts : CompileOptions}
     (c : CertifiedContract src declName opts)
+    (hPlain : c.core.isPlain = true)
     (hNat : c.core.gf.correctAbi.result = .nat)
     (hfix : Pinned.noFixedOk c.core.key = false)
     (s₀ : Digest) :
@@ -558,13 +574,14 @@ theorem certifiedContract_nat_vk_soundness_prob_fixed_VSet
               fun p => (p.1, pinnedBatchOf (output p.2).2.2)) [] ≤
           tightBound P.bounds.shards NT N SQ Q W := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
-  exact certifiedContract_nat_vk_soundness_prob_fixed_model Ix.Kernel.VSet.{u} c hNat hfix s₀
+  exact certifiedContract_nat_vk_soundness_prob_fixed_model Ix.Kernel.VSet.{u} c hPlain hNat hfix s₀
 
 /-- **Probabilistic ~124-bit Byte-ROM soundness on `CertifiedContract` (`Nat^k → Enum`,
 fixed-table keys `noFixedOk c.core.key = false`, arbitrary set-theoretic model `V`)**. -/
 theorem certifiedContract_enum_vk_soundness_prob_fixed_model (V : Type w) [Ix.Kernel.SetTheory V]
     {src declName : String} {opts : CompileOptions}
     (c : CertifiedContract src declName opts)
+    (hPlain : c.core.isPlain = true)
     {arity : Nat} {hArity : c.core.gf.correctAbi.arity = arity}
     {ind : IxCC.Src.CId}
     {hResEnum : IxCC.Correct.resTy c.core.gf.front.levels.src c.core.gf.rootCid = some (.enum ind)}
@@ -620,9 +637,11 @@ theorem certifiedContract_enum_vk_soundness_prob_fixed_model (V : Type w) [Ix.Ke
           tightBound P.bounds.shards NT N SQ Q W := by
   clear _hEnum
   rw [callableIndexFast_eq] at hRootCheck
+  have hWorld : TypedWorld.checkTypedWorld c.core.prepared.environment.source c.core.lp = true :=
+    c.core.worldOk_of_isPlain hPlain
   rcases c with ⟨fe, hFe, core⟩
   rcases core with ⟨gf, hTarget, shapeCert, lp, hNatCore, hLower, gFun, hExport0, retRep, hRetRep,
-    moduleProg, hProg, entryName, hEntryStr, prepared, hWorld, hEntries, entrySel, hSelected,
+    moduleProg, entryName, hEntryStr, prepared, linkEvidence, hEntries, entrySel, hSelected,
     hEntryNameEq, id, cert, hBuild, ex, hEx, entryIdx, key, hKey, sys, hSys, hKeySafe, hNatRec,
     abiWitness, vkBytes, hVkBytes, vkDigest, hVkDigest, ixaBytes, hIxaBytes, packageDigest,
     hPkgDigest⟩
@@ -643,6 +662,7 @@ theorem certifiedContract_enum_vk_soundness_prob_fixed_VSet
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {src declName : String} {opts : CompileOptions}
     (c : CertifiedContract src declName opts)
+    (hPlain : c.core.isPlain = true)
     {arity : Nat} {hArity : c.core.gf.correctAbi.arity = arity}
     {ind : IxCC.Src.CId}
     {hResEnum : IxCC.Correct.resTy c.core.gf.front.levels.src c.core.gf.rootCid = some (.enum ind)}
@@ -697,7 +717,7 @@ theorem certifiedContract_enum_vk_soundness_prob_fixed_VSet
               fun p => (p.1, pinnedBatchOf (output p.2).2.2)) [] ≤
           tightBound P.bounds.shards NT N SQ Q W := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
-  exact certifiedContract_enum_vk_soundness_prob_fixed_model Ix.Kernel.VSet.{u} c hEnum hfix s₀
+  exact certifiedContract_enum_vk_soundness_prob_fixed_model Ix.Kernel.VSet.{u} c hPlain hEnum hfix s₀
 
 end ProbabilisticContractFixed
 
@@ -709,6 +729,7 @@ stated directly on `c.core.vkBytes` (with `blake3Addr c.core.vkBytes = c.binding
 theorem certifiedContract_nat_vk_soundness_prob_noFixed_model (V : Type w) [Ix.Kernel.SetTheory V]
     {src declName : String} {opts : CompileOptions}
     (c : CertifiedContract src declName opts)
+    (hPlain : c.core.isPlain = true)
     (hNat : c.core.gf.correctAbi.result = .nat)
     (hnf : Pinned.noFixedOk c.core.key = true)
     (s₀ : Digest) :
@@ -748,9 +769,11 @@ theorem certifiedContract_nat_vk_soundness_prob_noFixed_model (V : Type w) [Ix.K
               [] ≤
           tightBound P.bounds.shards 0 N SQ Q W := by
   have ⟨hArity, hRetNat, hRootCheck⟩ := natAbiWitness_extract c.core hNat
+  have hWorld : TypedWorld.checkTypedWorld c.core.prepared.environment.source c.core.lp = true :=
+    c.core.worldOk_of_isPlain hPlain
   rcases c with ⟨fe, hFe, core⟩
   rcases core with ⟨gf, hTarget, shapeCert, lp, hNatCore, hLower, gFun, hExport0, retRep, hRetRep,
-    moduleProg, hProg, entryName, hEntryStr, prepared, hWorld, hEntries, entrySel, hSelected,
+    moduleProg, entryName, hEntryStr, prepared, linkEvidence, hEntries, entrySel, hSelected,
     hEntryNameEq, id, cert, hBuild, ex, hEx, entryIdx, key, hKey, sys, hSys, hKeySafe, hNatRec,
     abiWitness, vkBytes, hVkBytes, vkDigest, hVkDigest, ixaBytes, hIxaBytes, packageDigest,
     hPkgDigest⟩
@@ -769,6 +792,7 @@ theorem certifiedContract_nat_vk_soundness_prob_noFixed_VSet
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {src declName : String} {opts : CompileOptions}
     (c : CertifiedContract src declName opts)
+    (hPlain : c.core.isPlain = true)
     (hNat : c.core.gf.correctAbi.result = .nat)
     (hnf : Pinned.noFixedOk c.core.key = true)
     (s₀ : Digest) :
@@ -808,7 +832,7 @@ theorem certifiedContract_nat_vk_soundness_prob_noFixed_VSet
               [] ≤
           tightBound P.bounds.shards 0 N SQ Q W := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
-  exact certifiedContract_nat_vk_soundness_prob_noFixed_model Ix.Kernel.VSet.{u} c hNat hnf s₀
+  exact certifiedContract_nat_vk_soundness_prob_noFixed_model Ix.Kernel.VSet.{u} c hPlain hNat hnf s₀
 
 /-- **Probabilistic ~124-bit Byte-ROM soundness on `CertifiedContract` (`Nat^k → Enum`,
 table-free keys `noFixedOk c.core.key = true`, arbitrary set-theoretic model `V`)**:
@@ -816,6 +840,7 @@ stated directly on `c.core.vkBytes` (with `blake3Addr c.core.vkBytes = c.binding
 theorem certifiedContract_enum_vk_soundness_prob_noFixed_model (V : Type w) [Ix.Kernel.SetTheory V]
     {src declName : String} {opts : CompileOptions}
     (c : CertifiedContract src declName opts)
+    (hPlain : c.core.isPlain = true)
     {arity : Nat} {hArity : c.core.gf.correctAbi.arity = arity}
     {ind : IxCC.Src.CId}
     {hResEnum : IxCC.Correct.resTy c.core.gf.front.levels.src c.core.gf.rootCid = some (.enum ind)}
@@ -870,9 +895,11 @@ theorem certifiedContract_enum_vk_soundness_prob_noFixed_model (V : Type w) [Ix.
           tightBound P.bounds.shards 0 N SQ Q W := by
   clear _hEnum
   rw [callableIndexFast_eq] at hRootCheck
+  have hWorld : TypedWorld.checkTypedWorld c.core.prepared.environment.source c.core.lp = true :=
+    c.core.worldOk_of_isPlain hPlain
   rcases c with ⟨fe, hFe, core⟩
   rcases core with ⟨gf, hTarget, shapeCert, lp, hNatCore, hLower, gFun, hExport0, retRep, hRetRep,
-    moduleProg, hProg, entryName, hEntryStr, prepared, hWorld, hEntries, entrySel, hSelected,
+    moduleProg, entryName, hEntryStr, prepared, linkEvidence, hEntries, entrySel, hSelected,
     hEntryNameEq, id, cert, hBuild, ex, hEx, entryIdx, key, hKey, sys, hSys, hKeySafe, hNatRec,
     abiWitness, vkBytes, hVkBytes, vkDigest, hVkDigest, ixaBytes, hIxaBytes, packageDigest,
     hPkgDigest⟩
@@ -892,6 +919,7 @@ theorem certifiedContract_enum_vk_soundness_prob_noFixed_VSet
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {src declName : String} {opts : CompileOptions}
     (c : CertifiedContract src declName opts)
+    (hPlain : c.core.isPlain = true)
     {arity : Nat} {hArity : c.core.gf.correctAbi.arity = arity}
     {ind : IxCC.Src.CId}
     {hResEnum : IxCC.Correct.resTy c.core.gf.front.levels.src c.core.gf.rootCid = some (.enum ind)}
@@ -945,7 +973,7 @@ theorem certifiedContract_enum_vk_soundness_prob_noFixed_VSet
               [] ≤
           tightBound P.bounds.shards 0 N SQ Q W := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
-  exact certifiedContract_enum_vk_soundness_prob_noFixed_model Ix.Kernel.VSet.{u} c hEnum hnf s₀
+  exact certifiedContract_enum_vk_soundness_prob_noFixed_model Ix.Kernel.VSet.{u} c hPlain hEnum hnf s₀
 
 end ProbabilisticContractNoFixed
 
@@ -960,6 +988,7 @@ Byte-ROM soundness bounds. -/
 theorem certifiedContract_nat_vk_soundness_VSet (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {src declName : String} {opts : CompileOptions}
     (c : CertifiedContract src declName opts)
+    (hPlain : c.core.isPlain = true)
     (hNat : c.core.gf.correctAbi.result = .nat)
     (s₀ : Digest) :
     ContractBindingFacts.{u + 1} src declName opts c ∧
@@ -1037,8 +1066,8 @@ theorem certifiedContract_nat_vk_soundness_VSet (hΩ : Ix.Kernel.VSet.OmegaUnive
                 [] ≤
             tightBound P.bounds.shards 0 N SQ Q W) :=
   ⟨certifiedContract_bindingFacts.{u + 1} c,
-   fun hfix => certifiedContract_nat_vk_soundness_prob_fixed_VSet hΩ c hNat hfix s₀,
-   fun hnf => certifiedContract_nat_vk_soundness_prob_noFixed_VSet hΩ c hNat hnf s₀⟩
+   fun hfix => certifiedContract_nat_vk_soundness_prob_fixed_VSet hΩ c hPlain hNat hfix s₀,
+   fun hnf => certifiedContract_nat_vk_soundness_prob_noFixed_VSet hΩ c hPlain hNat hnf s₀⟩
 
 /-- **Unified end-to-end ~124-bit Byte-ROM soundness for any `Nat^k → Enum` `CertifiedContract`
 in concrete `Ix.Kernel.VSet.{u}`**: bundles `ContractBindingFacts` together with BOTH the
@@ -1047,6 +1076,7 @@ Byte-ROM soundness bounds. -/
 theorem certifiedContract_enum_vk_soundness_VSet (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {src declName : String} {opts : CompileOptions}
     (c : CertifiedContract src declName opts)
+    (hPlain : c.core.isPlain = true)
     {arity : Nat} {hArity : c.core.gf.correctAbi.arity = arity}
     {ind : IxCC.Src.CId}
     {hResEnum : IxCC.Correct.resTy c.core.gf.front.levels.src c.core.gf.rootCid = some (.enum ind)}
@@ -1142,8 +1172,8 @@ theorem certifiedContract_enum_vk_soundness_VSet (hΩ : Ix.Kernel.VSet.OmegaUniv
                 [] ≤
             tightBound P.bounds.shards 0 N SQ Q W) :=
   ⟨certifiedContract_bindingFacts.{u + 1} c,
-   fun hfix => certifiedContract_enum_vk_soundness_prob_fixed_VSet hΩ c hEnum hfix s₀,
-   fun hnf => certifiedContract_enum_vk_soundness_prob_noFixed_VSet hΩ c hEnum hnf s₀⟩
+   fun hfix => certifiedContract_enum_vk_soundness_prob_fixed_VSet hΩ c hPlain hEnum hfix s₀,
+   fun hnf => certifiedContract_enum_vk_soundness_prob_noFixed_VSet hΩ c hPlain hEnum hnf s₀⟩
 
 /-- **Top-level compiler entrypoint soundness (`compileStringToCertifiedContract`, `Nat^k → Nat`,
 concrete `Ix.Kernel.VSet.{u}`)**: whenever `compileStringToCertifiedContract src declName opts`
@@ -1156,6 +1186,7 @@ theorem compileStringToCertifiedContract_nat_soundness_VSet
     {src declName : String} {opts : CompileOptions}
     {c : CertifiedContract src declName opts}
     (hCompile : compileStringToCertifiedContract src declName opts = .ok c)
+    (hPlain : c.core.isPlain = true)
     (hNat : c.core.gf.correctAbi.result = .nat)
     (s₀ : Digest) :
     compileStringToVk src declName opts = .ok c.artifact ∧
@@ -1234,7 +1265,7 @@ theorem compileStringToCertifiedContract_nat_soundness_VSet
                 [] ≤
             tightBound P.bounds.shards 0 N SQ Q W) :=
   ⟨by simp [compileStringToVk, hCompile],
-   certifiedContract_nat_vk_soundness_VSet hΩ c hNat s₀⟩
+   certifiedContract_nat_vk_soundness_VSet hΩ c hPlain hNat s₀⟩
 
 /-- **Top-level compiler entrypoint soundness (`compileStringToCertifiedContract`, `Nat^k → Enum`,
 concrete `Ix.Kernel.VSet.{u}`)**: whenever `compileStringToCertifiedContract src declName opts`
@@ -1247,6 +1278,7 @@ theorem compileStringToCertifiedContract_enum_soundness_VSet
     {src declName : String} {opts : CompileOptions}
     {c : CertifiedContract src declName opts}
     (hCompile : compileStringToCertifiedContract src declName opts = .ok c)
+    (hPlain : c.core.isPlain = true)
     {arity : Nat} {hArity : c.core.gf.correctAbi.arity = arity}
     {ind : IxCC.Src.CId}
     {hResEnum : IxCC.Correct.resTy c.core.gf.front.levels.src c.core.gf.rootCid = some (.enum ind)}
@@ -1343,7 +1375,7 @@ theorem compileStringToCertifiedContract_enum_soundness_VSet
                 [] ≤
             tightBound P.bounds.shards 0 N SQ Q W) :=
   ⟨by simp [compileStringToVk, hCompile],
-   certifiedContract_enum_vk_soundness_VSet hΩ c hEnum s₀⟩
+   certifiedContract_enum_vk_soundness_VSet hΩ c hPlain hEnum s₀⟩
 
 end UnifiedHeadlines
 

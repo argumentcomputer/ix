@@ -34,7 +34,7 @@ open Lean (Json ToJson FromJson toJson fromJson?)
 def topUsage : String :=
   "usage: ix-contract <subcommand> [options]\n\n" ++
   "subcommands:\n" ++
-  "  compile <file.ix> --fn <name[:spec]>... [--prelude none|nat-bool|certifiedNatBool]\n" ++
+  "  compile <file.ix> --fn <name[:spec]>... [--prelude none|nat-bool|certifiedNatBool|blake3|certifiedBlake3]\n" ++
   "          [--state-slots N] [--init N,N,...] --out <dir>\n" ++
   "  verify-bundle <dir> [--store DIR]\n" ++
   "  list [--store DIR]\n" ++
@@ -44,7 +44,7 @@ def topUsage : String :=
   "  verify <contract-or-dir> <proof-dir> [--fn NAME] [--store DIR]\n" ++
   "  check-transition <contract-or-dir> <fn> --state <csv> --claims <claims.bin>\n" ++
   "                   --proof <proof.bin> [--store DIR] [--json]\n" ++
-  "  publish <file.ix> --fn <name[:spec]>... [--prelude none|nat-bool|certifiedNatBool]\n" ++
+  "  publish <file.ix> --fn <name[:spec]>... [--prelude none|nat-bool|certifiedNatBool|blake3|certifiedBlake3]\n" ++
   "          [--state-slots N] [--init N,N,...] [--server URL] [--prover BIN]\n" ++
   "  import <contractId> [--store DIR] [--server URL] [--prover BIN]\n" ++
   "  state <contractId> [--store DIR] [--server URL] [--prover BIN]\n" ++
@@ -255,7 +255,7 @@ def parseCompileArgs : List String → CompileOpts → Except String CompileOpts
   | "--prelude" :: pStr :: rest, o =>
     match PreludeTag.parse? pStr with
     | some tag => parseCompileArgs rest { o with prelude := tag }
-    | none => .error s!"compile: invalid --prelude '{pStr}' (expected none, nat-bool, or certifiedNatBool)"
+    | none => .error s!"compile: invalid --prelude '{pStr}' (expected none, nat-bool, certifiedNatBool, blake3, or certifiedBlake3)"
   | "--prelude" :: [], _ => .error "compile: missing value for --prelude"
   | "--state-slots" :: nStr :: rest, o =>
     match nStr.toNat? with
@@ -416,7 +416,7 @@ def parsePublishArgs : List String → PublishOpts → Except String PublishOpts
   | "--prelude" :: pStr :: rest, o =>
     match PreludeTag.parse? pStr with
     | some tag => parsePublishArgs rest { o with prelude := tag }
-    | none => .error s!"publish: invalid --prelude '{pStr}' (expected none, nat-bool, or certifiedNatBool)"
+    | none => .error s!"publish: invalid --prelude '{pStr}' (expected none, nat-bool, certifiedNatBool, blake3, or certifiedBlake3)"
   | "--prelude" :: [], _ => .error "publish: missing value for --prelude"
   | "--state-slots" :: nStr :: rest, o =>
     match nStr.toNat? with
@@ -1371,6 +1371,15 @@ section Tests
     o.stateSlots? == some 2 &&
     o.init? == some [1000, 2000] &&
     o.out? == some "/tmp/b"
+  | .error _ => false
+
+#guard match parseCompileArgs
+    ["merkle.ix", "--fn", "verify:stateless", "--prelude", "blake3", "--out", "/tmp/m"] {} with
+  | .ok o =>
+    o.file? == some "merkle.ix" &&
+    o.fnsRev.reverse == [{ name := "verify", stateMode? := some .stateless }] &&
+    o.prelude == .certifiedBlake3 &&
+    o.out? == some "/tmp/m"
   | .error _ => false
 
 #guard match parseCheckTransitionArgs
