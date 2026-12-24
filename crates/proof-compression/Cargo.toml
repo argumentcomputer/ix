@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 aiur = { path = "../aiur", default-features = false, features = ["stark"] }
 multi-stark = { workspace = true }
+record-pool = { workspace = true }
 stark-key = { path = "../stark-key" }
 stark-verifier = { path = "../stark-verifier" }
 ark-bls12-381 = { version = "0.5", features = ["curve"] }
@@ -26,21 +27,14 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
-tracing-texray = { workspace = true }
 rayon = { workspace = true, optional = true }
 blst = { version = "=0.3.16", features = ["portable"], optional = true }
-p3-blake3 = { git = "https://github.com/Plonky3/Plonky3", rev = "3152b14a89067c83775a8076cc262ffc48a1fd7c" }
-p3-challenger = { git = "https://github.com/Plonky3/Plonky3", rev = "3152b14a89067c83775a8076cc262ffc48a1fd7c" }
-p3-commit = { git = "https://github.com/Plonky3/Plonky3", rev = "3152b14a89067c83775a8076cc262ffc48a1fd7c" }
 p3-field = { git = "https://github.com/Plonky3/Plonky3", rev = "3152b14a89067c83775a8076cc262ffc48a1fd7c" }
-p3-goldilocks = { git = "https://github.com/Plonky3/Plonky3", rev = "3152b14a89067c83775a8076cc262ffc48a1fd7c" }
 p3-matrix = { git = "https://github.com/Plonky3/Plonky3", rev = "3152b14a89067c83775a8076cc262ffc48a1fd7c" }
 p3-maybe-rayon = { git = "https://github.com/Plonky3/Plonky3", rev = "3152b14a89067c83775a8076cc262ffc48a1fd7c" }
-p3-symmetric = { git = "https://github.com/Plonky3/Plonky3", rev = "3152b14a89067c83775a8076cc262ffc48a1fd7c" }
 p3-util = { git = "https://github.com/Plonky3/Plonky3", rev = "3152b14a89067c83775a8076cc262ffc48a1fd7c" }
 
 [build-dependencies]
-bindgen = { version = "=0.72.1", optional = true }
 blake3 = { workspace = true }
 
 [dev-dependencies]
@@ -57,25 +51,12 @@ optional = true
 features = ["cuda"]
 
 [features]
-plonk = ["dep:bindgen"]
-groth16 = ["dep:bindgen"]
 default = ["parallel"]
 # GPU proving: multi-stark's Goldilocks backend for FRI compression and the
-# KZG kernels here, plus acceleration for the enabled gnark backends. Needs
-# the CUDA toolkit at build time and a visible GPU at runtime; CPU-only
-# builds neither compile sppark nor link CUDA.
+# KZG and PLONK kernels here. Needs the CUDA toolkit at build time and a
+# visible GPU at runtime; CPU-only builds neither compile sppark nor link CUDA.
 cuda = ["multi-stark/cuda", "dep:rayon", "dep:sppark", "dep:blst"]
 parallel = ["multi-stark/parallel", "aiur/parallel", "p3-maybe-rayon/parallel", "dep:rayon", "ark-ec/parallel", "ark-ff/parallel", "ark-poly/parallel"]
-# Shared fixed slots (`System::new_shared`), which exist only in the
-# multi-stark fork `formal-aiur/shared-fixed`. Enable this feature only
-# together with the fork patched over the pinned multi-stark, as
-# `tools/cargo-shared-fixed.sh` does; the pin itself stays upstream. Without
-# it, a system with no shared slot is built by the pinned multi-stark.
-shared-fixed = []
-
-[[test]]
-name = "aiur_kzg_packed_shared_fixed"
-required-features = ["shared-fixed"]
 
 [lints]
 workspace = true

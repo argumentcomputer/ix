@@ -1,0 +1,286 @@
+import Ix.Ledger.AcceptPaths
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMClosureManifest
+import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedAggrE2E
+import IxCCAiur.Compression.Refine.EndToEnd.StreamDriverFixedE2E
+import IxVM_A_Refinement.Endpoint.ConditionalShards
+import IxVM_A_Refinement.Endpoint.EvalSound
+import Ix.Cert.MultiStark.BatchLogDeg23
+import Ix.Cert.MultiStark.OuterZkSound
+import Ix.Cert.MultiStark.OuterCompiledPinnedSound
+import Ix.Cert.MultiStark.OuterTiling2CompiledPinnedSound
+import Ix.Cert.MultiStark.OuterClaimPinnedSound
+import Ix.Cert.MultiStark.OuterClaimTiling2PinnedSound
+import Ix.Cert.Aggr.RecursionPcdDepth
+import Ix.Cert.Aggr.EndToEnd
+import Ix.HostAdmission.Theorems
+import Ix.Cert.CompileCorrectProof
+import Ix.Cert.Security.GuardedField
+import Ix.Cert.Security.GuardedCounts
+import Ix.Cert.Security.GuardedArity
+import Ix.Cert.Security.GuardedPerChannel
+import Ix.Cert.ProgramBridge.OuterTiling2Sound
+import IxCCCorrect.CellsGroundedSound
+import IxCCCorrect.CellsGroundedBytesSound
+import IxCCCorrect.Ep1Bridge.CellsShipped
+
+/-! Check the CLI's theorem references against the built declarations.
+This complements CheckDocs, which also accepts module names and source files.
+The CLI sometimes gives the enclosing namespace once for a list of names.
+
+The default command checks the committed index. Set IX_CLAIM_BINDERS_WRITE
+to the target path when regenerating after reviewing changes. Set
+IX_CLAIM_BINDERS_FULL to an additional output path for the expanded lists. -/
+
+open Lean
+
+private def theoremReference? (s : String) : Option Name := do
+  let base := if s.endsWith "." then (s.dropEnd 1).toString else s
+  let short := (base.splitOn ".").getLast!
+  if base.startsWith "OuterCompact.outerVerify_" && !base.endsWith "_hypotheses" then
+    return `Ix.Cert.MultiStark ++ base.toName
+  if short.startsWith "compiled_ixvm_" then
+    if base.contains '.' then return base.toName
+    if short.startsWith "compiled_ixvm_certified_" then
+      return `IxCCAiur.IxVM.CompiledEndToEnd ++ short.toName
+    if short.startsWith "compiled_ixvm_driver_" then
+      return `Refine.EndToEnd.CompiledIxVMAggrE2E ++ short.toName
+    if short.startsWith "compiled_ixvm_outer_" then
+      return `Refine.EndToEnd.CompiledIxVMOuterE2E ++ short.toName
+    return short.toName
+  if short.startsWith "ixVmC2p23_" then
+    if base.contains '.' then return base.toName
+    return `Ix.Cert.MultiStark.BatchLogDeg23 ++ short.toName
+  if ["IxVM.Refinement.Endpoint.", "Ix.Cert.Aggr.aggregated_root_",
+      "Ix.Cert.Aggr.RecursionPcdDepth.", "Ix.Cert.MultiStark.OuterCompact.outerVerify_"].any
+      (base.startsWith ·) then
+    return base.toName
+  if ["Refine.EndToEnd.StreamDriverFixedE2E.", "Refine.EndToEnd.CompiledIxVMFixedAggrE2E."].any
+      (base.startsWith ·) && short.toList.head?.any Char.isLower then
+    return base.toName
+  none
+
+open Lean.Meta Lean.Elab.Command
+
+private def binderLine (decl : Name) (localCondition : Bool) (x : Expr) : MetaM String := do
+  let d ← x.fvarId!.getDecl
+  let raw := d.userName.eraseMacroScopes
+  let n := if raw.isImplementationDetail || raw.isAnonymous || raw.isInaccessibleUserName then "_"
+    else toString raw
+  let name := match d.binderInfo with
+    | .default => n
+    | .implicit => "{" ++ n ++ "}"
+    | .strictImplicit => "⦃" ++ n ++ "⦄"
+    | .instImplicit => "[" ++ n ++ "]"
+  -- An abstract implementation certificate must never replace the
+  -- executable binding check on the compiled stream route.
+  if decl.toString.contains "_fused_stream_" && (d.type.find? fun t =>
+      t.isConstOf ``IxCC.AiurBackend.CodecBytesBoundSound.BigBoundHookBelow ||
+      t.isConstOf ``IxCC.AiurBackend.CertifiedBindings23.CertifiedBindings23Cert).isSome then
+    throwError "{decl} still takes an abstract binding premise {n}"
+  let kind := if (n == "hLinked" || n == "hLinkedV") &&
+      d.type.isAppOfArity ``Eq 3 && d.type.appArg!.isConstOf ``Bool.true &&
+      d.type.appFn!.appArg!.isAppOf `IxCC.AiurBackend.StreamBindings.checkLinked then
+      "CI"
+    else if localCondition then "open (local)" else "open"
+  let type := (← ppExpr d.type).pretty 100000
+  return s!"{kind}  {name} : {type}"
+
+-- Do not descend into the *domain* of an implication. Its entire type is
+-- already recorded as one premise. Follow the positive result branches,
+-- including bounds quantified after existentially supplied verifier witnesses.
+private partial def binderLines (decl : Name) (e : Expr) (localCondition := false) :
+    MetaM (Array String) := do
+  let e := e.consumeMData
+  if e.isForall then
+    return ← forallTelescope e fun xs rest => do
+      let lines ← xs.mapM (binderLine decl localCondition)
+      return lines ++ (← binderLines decl rest localCondition)
+  if e.isAppOfArity ``And 2 || e.isAppOfArity ``Or 2 then
+    return (← binderLines decl e.appFn!.appArg! true) ++ (← binderLines decl e.appArg! true)
+  if e.isAppOfArity ``Exists 2 then
+    if let .lam n ty body bi := e.appArg!.consumeMData then
+      return ← withLocalDecl n bi ty fun x => binderLines decl (body.instantiate1 x) true
+  if let .letE n ty v body _ := e then
+    return ← withLetDecl n ty v fun x => binderLines decl (body.instantiate1 x) localCondition
+  -- E.g. compileCorrect : CompileCorrect and circuitComposed : CircuitComposed.
+  -- These names hide the entire statement behind a definition.
+  if !e.isAppOf ``Not then
+    if let some n := e.getAppFn.constName? then
+      if (← getEnv).find? n matches some (.defnInfo _) then
+        let ty ← whnf e
+        if ty.isForall || ty.isAppOf ``Exists || ty.isAppOf ``And || ty.isAppOf ``Or then
+          return ← binderLines decl ty localCondition
+  return #[]
+
+private def ranges (ids : Array Nat) : String := Id.run do
+  let some first := ids[0]? | return "none"
+  let mut start := first
+  let mut last := first
+  let mut result := #[]
+  let display := fun i j : Nat => if i == j then toString i else s!"{i}–{j}"
+  for i in ids[1:] do
+    if i != last + 1 then
+      result := result.push (display start last)
+      start := i
+    last := i
+  return String.intercalate ", " (result.push (display start last)).toList
+
+private def preface : String :=
+  "Generated from the built Lean declarations by [CheckClaimTheorems](../Scripts/CheckClaimTheorems.lean). " ++
+  "Scope includes the [claims table](claims.md#2-machine-checked-theorems), the CLI theorem citations " ++
+  "and all theorem roots in the compiled IxVM manifest.\n\n" ++
+  "Numbers in each row are inclusive ranges in declaration order. " ++
+  "Look up the number in the binder key below. Repeated entries are shared by displayed name, type and status. " ++
+  "Braces denote implicit parameters and brackets denote instance arguments.\n\n" ++
+  "* **open** means the theorem caller chooses the input or must supply the evidence. " ++
+  "It includes data and adversary parameters as well as logical premises. " ++
+  "A runnable predicate stays open unless this index identifies a check for that exact instance.\n" ++
+  "* **open (local)** applies inside a result branch or after a witness has been supplied. " ++
+  "The local names refer to that branch. Existential outputs and facts inside a bad event are not inputs.\n" ++
+  "* **CI** means discharged by [CheckIxvmFir](../Scripts/CheckIxvmFirDriver.lean) in the IxCCAiur job " ++
+  "for the linked program reconstructed from the pinned closure and equations only. " ++
+  "It stays open for any other linked value.\n\n" ++
+  "Read the Lean declaration for the conclusion, definitions, branch structure and implicit arguments " ++
+  "suppressed by the pretty printer. The index records hypotheses without asserting that a CLI route " ++
+  "satisfies them.\n"
+
+private def inventory (names : NameSet) (full : Bool) : MetaM String := do
+  let env ← getEnv
+  let mut table : Std.HashMap String Nat := {}
+  let mut key : Array String := #[]
+  let mut rows := #[]
+  let mut count := 0
+  for n in names.toList.toArray.qsort (fun a b => a.toString < b.toString) do
+    let some info := env.find? n | throwError "Missing claim inventory declaration {n}"
+    unless info matches .thmInfo _ do continue
+    let lines ← binderLines n info.type
+    if n == `Ix.Cert.ReaderStreamsTrace.compileCorrect && !lines.any (·.contains "SourceAcceptsQ") then
+      throwError "Missing compiler premises under CompileCorrect"
+    if n == `Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth &&
+        !(lines.any (·.contains "IxVMLink") && lines.any (·.contains "ChildKnowledgeAfter")) then
+      throwError "Missing link or nested child knowledge premise"
+    count := count + lines.size
+    if full then
+      rows := rows.push s!"### `{n}`\n\n```text\n{String.intercalate "\n" lines.toList}\n```\n"
+    else
+      let mut ids := #[]
+      for line in lines do
+        if let some id := table[line]? then
+          ids := ids.push id
+        else
+          let id := key.size + 1
+          table := table.insert line id
+          ids := ids.push id
+          key := key.push s!"[{id}] {line}"
+      rows := rows.push s!"* `{n}` — {ranges ids}"
+  let title := s!"# Claim binder inventory\n\n{rows.size} theorems, {count} binder occurrences.\n\n"
+  if full then return title ++ String.intercalate "\n" rows.toList
+  return title ++ preface ++ "\n## Theorem index\n\n" ++ String.intercalate "\n" rows.toList ++
+    "\n\n## Binder key\n\n```text\n" ++ String.intercalate "\n" key.toList ++ "\n```\n"
+
+set_option maxHeartbeats 0 in
+run_cmd do
+  let env ← getEnv
+  let mut checked : NameSet := {}
+  for file in ["ClaimPolicy", "CatalogAggregate", "BatchVerifier", "CompressCmd", "VerifyCmd"] do
+    let path := s!"Ix/Cli/{file}.lean"
+    let source ← IO.FS.readFile path
+    for (line, index) in (source.splitOn "\n").zipIdx do
+      for s in line.splitToList (fun c => !(c.isAlphanum || c == '_' || c == '.' || c == '\'')) do
+        let some n := theoremReference? s | continue
+        if checked.contains n then continue
+        unless (env.find? n).any (· matches .thmInfo _) do
+          throwError "{path}:{index + 1} references missing theorem {n}"
+        checked := checked.insert n
+  for required in [`IxVM.Refinement.Endpoint.circuitComposed,
+      `Ix.Cert.Aggr.aggregated_root_catalog_sound,
+      `IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked,
+      `Ix.Cert.MultiStark.BatchLogDeg23.ixVmC2p23_4096sh_logDeg23_keyedFieldPlainBase_stdQro64_uncond] do
+    unless checked.contains required do
+      throwError "Missing CLI coverage for {required}"
+  logInfo m!"Resolved {checked.toList.length} CLI theorem citations against compiled declarations"
+
+  -- Fail-closed enforcement of the 84-accept-path theorem ledger (`Ix.Ledger.AcceptPaths`, R20).
+  let ledgerSummary ← match Ix.Ledger.AcceptPaths.validateLedger with
+    | .ok s => pure s
+    | .error err => throwError "84-accept-path ledger invariant violation: {err}"
+  let ledgerTheorems := Ix.Ledger.AcceptPaths.allCitedTheorems
+  for thmStr in ledgerTheorems do
+    let n := thmStr.toName
+    unless (env.find? n).any (· matches .thmInfo _) do
+      throwError "Ix/Ledger/AcceptPaths.lean cites missing or non-theorem declaration {n}"
+  -- Live CLI source guards tied to the ledger's Track B guarantees.
+  let batchSrc ← IO.FS.readFile "Ix/Cli/BatchVerifier.lean"
+  unless batchSrc.contains "initialize modeRef : IO.Ref Mode ← IO.mkRef .lean" do
+    throwError "Ix/Cli/BatchVerifier.lean: modeRef must default to .lean"
+  if batchSrc.contains "IO.getEnv \"IX_KEY_CHECK_CACHE\"" || batchSrc.contains "cachedKeyCheck" then
+    throwError "Ix/Cli/BatchVerifier.lean: removed IX_KEY_CHECK_CACHE bypass reappeared"
+  let tableAdmSrc ← IO.FS.readFile "Ix/Cli/TableAdmission.lean"
+  if tableAdmSrc.contains "IO.getEnv \"IX_TABLE_ADMISSION_CACHE\"" || tableAdmSrc.contains "tableAdmissionCacheDisabled" then
+    throwError "Ix/Cli/TableAdmission.lean: removed IX_TABLE_ADMISSION_CACHE bypass reappeared"
+  let formalAiurSrc ← IO.FS.readFile "Ix/Cli/FormalAiur.lean"
+  for banned in ["IO.getEnv \"IX_AGGR_FIXED_IXVM_VK\"",
+      "IO.getEnv \"IX_IXVM_COMPILED_PIN\"",
+      "IO.getEnv \"IX_IXVM_COMPILED_PIN_DIGEST\"",
+      "IO.getEnv \"IX_IXVM_COMPILED_DIGEST\"",
+      "IO.getEnv \"IX_IXVM_COMPILED_VK_DIGEST\""] do
+    if formalAiurSrc.contains banned then
+      throwError "Ix/Cli/FormalAiur.lean: removed trust-altering env lookup `{banned}` reappeared"
+  unless formalAiurSrc.contains "def devKeysForFrontend" do
+    throwError "Ix/Cli/FormalAiur.lean: L3 devKeysForFrontend guard missing"
+  let checkLeanSrc ← IO.FS.readFile "Ix/Cli/CheckLeanCmd.lean"
+  unless checkLeanSrc.contains "theorem runExit_zero" do
+    throwError "Ix/Cli/CheckLeanCmd.lean: L2 theorem runExit_zero missing"
+  let ixccCliSrc ← IO.FS.readFile "IxCC/IxCC/Cli.lean"
+  let cellsGroundedSrc ← IO.FS.readFile "IxCC/IxCC/Exe/Cert/CellsGrounded.lean"
+  unless cellsGroundedSrc.contains "claim.roleTable.isSome" ||
+      ixccCliSrc.contains "vg.claim.roleTable.isSome" do
+    throwError "IxCC Mode 0x03 R16 roleTable=none fail-closed guard missing (expected in CellsGrounded.lean or Cli.lean)"
+  logInfo m!"Validated 84-accept-path ledger ({ledgerSummary.total} paths: {ledgerSummary.releaseCount} release [{ledgerSummary.provedReleaseCount} proved, {ledgerSummary.pendingReleaseCount} pending tracks, {ledgerSummary.zkInProgressCount} ZK in-progress], {ledgerSummary.devCount} dev, {ledgerSummary.relabelCount} relabel, {ledgerSummary.removeCount} remove; {ledgerTheorems.size} ledger theorems resolved)"
+
+  -- In the theorem table, lower-case final components denote declarations.
+  -- Module references are checked separately by CheckDocs.
+  let claims ← IO.FS.readFile "docs/claims.md"
+  unless claims.contains "(claim-binders.md)" do
+    throwError "The claims guide must link the checked binder inventory"
+  let some sectionText := (claims.splitOn "## 2. Machine-Checked Theorems")[1]?
+    | throwError "Missing claims theorem section"
+  let claimsNonTheoremAllowlist : List Name := [
+    `Ix.Cert.compileReport,
+    `Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict
+  ]
+  let mut documented : NameSet := {}
+  for line in sectionText.splitOn "\n" do
+    if line.startsWith "### " then break
+    for (item, pos) in (line.splitOn "`").zipIdx do
+      unless pos % 2 == 1 && item.contains '.' && item.toList.all
+          (fun c => c.isAlphanum || c == '_' || c == '.') do continue
+      unless ["Ix.", "IxVM.", "IxCC.", "IxCCAiur.", "CertiFri.", "Refine."].any
+          (item.startsWith ·) do continue
+      let short := (item.splitOn ".").getLast!
+      if short.toList.head?.any Char.isLower then
+        let n := item.toName
+        match env.find? n with
+        | some (.thmInfo _) => documented := documented.insert n
+        | some (.defnInfo _) =>
+          unless claimsNonTheoremAllowlist.contains n do
+            throwError "docs/claims.md cites non-theorem definition {item} (not in claimsNonTheoremAllowlist)"
+          documented := documented.insert n
+        | some _ =>
+          throwError "docs/claims.md cites non-theorem/non-def declaration {item}"
+        | none =>
+          throwError "docs/claims.md cites missing declaration {item}"
+  unless documented.contains `Ix.Cert.ReaderStreamsTrace.compileCorrect do
+    throwError "Missing compiler theorem from the claims table"
+  logInfo m!"Resolved {documented.toList.length} documented declarations in the theorem table"
+  let mut cited := documented
+  for n in checked do cited := cited.insert n
+  for n in Refine.EndToEnd.CompiledIxVMClosureManifest.roots do cited := cited.insert n
+  let data ← liftTermElabM <| inventory cited false
+  if let some path ← IO.getEnv "IX_CLAIM_BINDERS_WRITE" then
+    IO.FS.writeFile path data
+  else
+    unless (← IO.FS.readFile "docs/claim-binders.md") == data do
+      throwError "Stale claim inventory. Review changes after regenerating with IX_CLAIM_BINDERS_WRITE=docs/claim-binders.md lake -d IxCCAiur env lean Scripts/CheckClaimTheorems.lean"
+  if let some path ← IO.getEnv "IX_CLAIM_BINDERS_FULL" then
+    IO.FS.writeFile path (← liftTermElabM <| inventory cited true)

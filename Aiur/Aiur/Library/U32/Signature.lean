@@ -37,6 +37,10 @@ signature U32Signature {
     fn rotr16(a: U32) -> U32;
     fn xor_rotr7(a: U32, b: U32) -> U32;
     fn xor_rotr12(a: U32, b: U32) -> U32;
+    fn add3_xor_rotr16(a: U32, b: U32, c: U32, d: U32) -> (U32, U32);
+    fn add3_xor_rotr8(a: U32, b: U32, c: U32, d: U32) -> (U32, U32);
+    fn add_xor_rotr12(c: U32, d: U32, b: U32) -> (U32, U32);
+    fn add_xor_rotr7(c: U32, d: U32, b: U32) -> (U32, U32);
 }
 ⟧
 

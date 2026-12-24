@@ -76,7 +76,7 @@ structure ScopedChip (F : Type) where
   calls : Array (Call F)
   cells : Array (Cell F)
   choices : Array Choice := #[]
-  deriving Repr, BEq
+  deriving Repr, BEq, DecidableEq
 
 structure ColumnLayout where
   /-- `none` identifies a witness eliminated by an affine definition. -/

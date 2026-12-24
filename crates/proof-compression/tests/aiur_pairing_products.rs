@@ -5,9 +5,9 @@ use aiur::{
 use ark_bn254::Fq;
 use ark_ff::{BigInteger, PrimeField};
 use ix_proof_compression::{
+  aiur_backend::native_field::integer,
   aiur_backend::{Bn254, fq, pairing},
   kzg::Scalar,
-  recursive::native_field::integer,
 };
 use num_bigint::BigUint;
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
@@ -51,7 +51,7 @@ fn combined_product_advice_and_source_match_integer_reduction() {
   let plan = plan();
   let channels = channels();
   let executor = plan.program().prepare_hint_channels(&[], &channels).unwrap();
-  let p = ix_proof_compression::recursive::native_field::modulus::<
+  let p = ix_proof_compression::aiur_backend::native_field::modulus::<
     ix_proof_compression::kzg::curve::Bn254,
   >();
   let radix = BigUint::from(1u8) << 80usize;

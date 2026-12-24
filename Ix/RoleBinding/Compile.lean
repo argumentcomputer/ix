@@ -5,7 +5,8 @@ public import Ix.Cert.Compile
 public import Ix.EnvScope
 public import Ix.LeanExport
 public import Ix.Meta
-public import IxC.Kernel.PinGen.Certs
+public import Ix.Common
+public import IxCK.Kernel.PinGen.Certs
 
 /-! Artifact-specific support and evidence for the production compiler.
 
@@ -342,6 +343,64 @@ def roleBindingError (ixe : Ixon.Env)
                 some s!"the bound address {b} of the literal-support role {repr s} is not published under {(Ix.Cert.literalRoleIxName s).pretty}"
               | none => none
 
+/-- Structural source-address map over lazy §5 rows (`(row.name, row.addr)`),
+    avoiding §5 metadata materialization. -/
+def sourceAddressesOfRows (rows : Array Ixon.NamedRow) (workers : Nat := 32) :
+    Except String (Std.HashMap Ix.Kernel.Name Address) := do
+  let entries := Ix.Compile.Parallel.map (Nat.max 1 workers)
+    (fun (r : Ixon.NamedRow) => (Ix.LeanIngress.ingressName r.name, r.addr))
+    rows
+  let mut out : Std.HashMap Ix.Kernel.Name Address := Std.HashMap.emptyWithCapacity entries.size
+  for (key, addr) in entries do
+    if out.contains key then throw s!"role generation: duplicate source spelling {key}"
+    out := out.insert key addr
+  return out
+
+/-- Same binding checks as `roleBindingError`, reading `(row.name, row.addr)`
+    directly from `LazyEnvParts.namedRows` without materializing §5 metadata. -/
+def roleBindingErrorOfRows (ixe : Ixon.Env) (rows : Array Ixon.NamedRow)
+    (rowIdx : Std.HashMap Ix.Name Nat) (workers : Nat := 32) : Option String :=
+  match sourceAddressesOfRows rows workers with
+  | .error e => some e
+  | .ok existing =>
+    match ixe.roleBinding with
+    | none => none
+    | some binding =>
+      match Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨binding.address, binding.bytes⟩ with
+      | .error e => some (toString (Ix.Kernel.Admission.Error.binding e))
+      | .ok table =>
+        let hasRoleMismatch := Role.all.any fun r =>
+          match existing[r.leanName]? with
+          | some addr => table.addressOf? r != some addr
+          | none => false
+        let roleMismatch := if !hasRoleMismatch then none else
+          (Ix.Compile.Parallel.map (Nat.max 1 workers) (fun (r : Ixon.NamedRow) =>
+            match Role.ofLeanName? (Ix.LeanIngress.ingressName r.name) with
+            | some role =>
+              if table.addressOf? role == some r.addr then none
+              else some s!"the published role {r.name.pretty} ({repr role}) is at {r.addr}, not its bound address"
+            | none => none) rows).findSome? id
+        if let some msg := roleMismatch then some msg
+        else
+          let kindMismatch := table.bound.toList.findSome? fun (r, p) =>
+            match (ixe.consts.get? p).bind (·.get?) with
+            | some c =>
+              if Ix.Cert.roleRecordKindOk r c then none
+              else some s!"the record at {p}, the bound address of {repr r}, is not of its role's kind"
+            | none => some s!"the bound address {p} of {repr r} holds no readable record"
+          if let some msg := kindMismatch then some msg
+          else
+            let unnamed := table.bound.toList.filter fun (s, b) =>
+              Ix.Cert.literalSupportRoles.contains s && ixe.consts.contains b &&
+                ((rowIdx.get? (Ix.Cert.literalRoleIxName s)).bind (fun i => rows[i]?.map (·.addr))) != some b
+            if unnamed.isEmpty then none
+            else
+              let roles := Ix.Cert.storedLiteralRoles ixe
+              match unnamed.find? fun (s, _) => roles.contains s with
+              | some (s, b) =>
+                some s!"the bound address {b} of the literal-support role {repr s} is not published under {(Ix.Cert.literalRoleIxName s).pretty}"
+              | none => none
+
 /-- Fast check for `Ix.Cert.roleRecordKind`: probes only the bound addresses in
 `ixe.consts` before falling back to `Ix.Cert.roleRecordKind` on a mismatch. -/
 def fastRoleRecordKind (ixe : Ixon.Env) : Option (Ix.Kernel.Role × Address) :=
@@ -638,53 +697,67 @@ def compileRequired (backend : Backend) (source : Lean.Environment)
 initialize cachedNativeCertSource : IO.Ref (Option Lean.Environment) ← IO.mkRef none
 
 def nativeCertSourceText : String :=
-  include_str "../../IxC/Kernel/PinGen/Certs.lean"
+  include_str "../../IxCK/Kernel/PinGen/Certs.lean"
 
-/-- Elaborate the embedded `IxC/Kernel/PinGen/Certs.lean` source against the
-toolchain's `Init` when the prebuilt `.olean` is not available on disk (for
-example when `ix` runs as a standalone binary outside a built root workspace). -/
-def elaborateNativeCertSource : IO Lean.Environment := do
+end Ix.RoleBinding.Compile
+end
+
+public section
+
+namespace Ix.RoleBinding.Compile
+
+/-- Elaborate the embedded `IxCK/Kernel/PinGen/Certs.lean` source against the
+toolchain's `Init`, initializing `Lean.searchPathRef` via `Lean.initSearchPath`
+only if `Init.olean` is not yet resolvable. Caller must hold
+`_root_.Ix.withImportLock`. -/
+private def elaborateNativeCertSourceUnlocked : IO Lean.Environment := do
+  if (← (← Lean.searchPathRef.get).findWithExt "olean" `Init).isNone then
+    Lean.initSearchPath (← Lean.findSysroot)
   let opts := Lean.Options.empty.setBool `linter.deprecated false
-  let inputCtx := Lean.Parser.mkInputContext nativeCertSourceText "IxC/Kernel/PinGen/Certs.lean"
+  let inputCtx := Lean.Parser.mkInputContext nativeCertSourceText "IxCK/Kernel/PinGen/Certs.lean"
   let (header, _, _) ← Lean.Parser.parseHeader inputCtx
   unsafe Lean.enableInitializersExecution
   let some certElabEnv ← Lean.Elab.runFrontend nativeCertSourceText opts
-      "IxC/Kernel/PinGen/Certs.lean" `IxC.Kernel.PinGen.Certs
-    | throw (IO.userError "nativeCertSource: failed to elaborate embedded IxC.Kernel.PinGen.Certs")
+      "IxCK/Kernel/PinGen/Certs.lean" `IxCK.Kernel.PinGen.Certs
+    | throw (IO.userError "nativeCertSource: failed to elaborate embedded IxCK.Kernel.PinGen.Certs")
   unsafe Lean.enableInitializersExecution
   let baseEnv ← Lean.importModules (Lean.Elab.HeaderSyntax.imports header) default (loadExts := false)
   let baseConsts := baseEnv.constants.fold (init := #[]) fun acc n ci => acc.push (n, ci)
   let certConsts := certElabEnv.constants.map₂.foldl (init := #[]) fun acc n ci => acc.push (n, ci)
   Ix.LeanExport.environment (baseConsts ++ certConsts)
 
+/-- Elaborate the embedded `IxCK/Kernel/PinGen/Certs.lean` source against the
+toolchain's `Init` without loading a prebuilt `IxCK.Kernel.PinGen.Certs`
+`.olean` or invoking `lake`. -/
+def elaborateNativeCertSource : IO Lean.Environment :=
+  _root_.Ix.withImportLock elaborateNativeCertSourceUnlocked
+
 /-- The certificate theorems of the toolchain ix runs on: its own
-`IxC.Kernel.PinGen.Certs`, elaborated against its own `Init`. Uses the
-prebuilt `.olean` when present on the search path or in a local `.lake/kernel`
-build directory, and otherwise elaborates the embedded source against `Init`
-without invoking `lake`. -/
+`IxCK.Kernel.PinGen.Certs`, always elaborated from the embedded
+`nativeCertSourceText` source against the toolchain's `Init` without probing
+CWD-relative directories, loading a prebuilt `IxCK.Kernel.PinGen.Certs`
+`.olean` from the search path, or invoking `lake`. Initializes
+`Lean.searchPathRef` via `Lean.initSearchPath` only if `Init.olean` is not yet
+on the search path, and caches the resulting environment in
+`cachedNativeCertSource` for the lifetime of the process. -/
 def nativeCertSource : IO Lean.Environment := do
   if let some env ← cachedNativeCertSource.get then
     return env
-  if (← (← Lean.searchPathRef.get).findWithExt "olean" `Init).isNone then
-    Lean.initSearchPath (← Lean.findSysroot)
-  if (← (← Lean.searchPathRef.get).findModuleWithExt "olean" `IxC.Kernel.PinGen.Certs).isNone then
-    let mut localDirs : List System.FilePath := []
-    for dir in ([".lake/kernel/lib/lean", "../.lake/kernel/lib/lean",
-        "../../.lake/kernel/lib/lean"] : List System.FilePath) do
-      if ← dir.pathExists then
-        localDirs := localDirs ++ [dir]
-    unless localDirs.isEmpty do
-      let current ← Lean.searchPathRef.get
-      Lean.searchPathRef.set (localDirs ++ current)
-  let hasOlean ← match ← (← Lean.searchPathRef.get).findModuleWithExt "olean" `IxC.Kernel.PinGen.Certs with
-    | some path => System.FilePath.pathExists (System.FilePath.mk (path.toString ++ ".private"))
-    | none => pure false
-  let env ← if hasOlean then
-      Lean.importModules #[{ module := `IxC.Kernel.PinGen.Certs }] default (loadExts := false)
-    else
-      elaborateNativeCertSource
-  cachedNativeCertSource.set (some env)
-  return env
+  _root_.Ix.withImportLock do
+    if let some env ← cachedNativeCertSource.get then
+      return env
+    let env ← elaborateNativeCertSourceUnlocked
+    cachedNativeCertSource.set (some env)
+    return env
+
+end Ix.RoleBinding.Compile
+end
+
+@[expose] public section
+
+namespace Ix.RoleBinding.Compile
+
+open Ix.Kernel (Role)
 
 /-- Release a `CheckedStore`'s decoded record map on a background task after
 emission has finished reading it. -/
@@ -848,6 +921,15 @@ def sliceSupportRoles? (source : Lean.Environment) (artifact : Ixon.Env)
 def certTheoremsOf (roles : List Role) : List Lean.Name :=
   (Ix.RoleEvidence.allCertTheorems.filter (fun (role, _) => roles.contains role)).flatMap (·.2)
 
+/-- The roles whose constants the certificate closure of `required` contains: the
+closure `compileCertificates` compiles for `certTheoremsOf required`, read from
+`certSource`. When `generate` retains that closure (`retainsCertificates`), its
+records enter the artifact, so these are roles the artifact publishes. -/
+def certificateRoles (certSource : Lean.Environment) (required : List Role) : List Role :=
+  let constants := Ix.EnvScope.collectSelectedDeps certSource (certTheoremsOf required)
+  let found := constants.filterMap fun (name, _) => Role.ofLeanName? (Ix.Kernel.Name.ofLeanName name)
+  Role.all.filter found.contains
+
 /-- The certificate closure of `theorems`, read from `certSource` and compiled
 by `backend` (empty for no theorems). -/
 def compileCertificates (backend : Backend) (certSource : IO Lean.Environment)
@@ -884,7 +966,9 @@ toolchain's environment as `source`: `nativeCertSource` for a compile of ix's ow
 toolchain, and the imported environment itself for a compile of another
 toolchain's export (`Ix.LeanExport`). It is only run when a role with
 certificate evidence (a well-founded operation, or a definition specified by
-equations that hold by a certificate) is published. A `prefetched` compile
+equations that hold by a certificate) is published; role selection reads it
+too when the artifact retains the certificate closure (`certificateRoles`).
+A `prefetched` compile
 (`prefetchCertificates`, from the same `backend` and `certSource`) stands in
 for it when its theorems are the ones needed.
 
@@ -904,17 +988,37 @@ def finalize (backend : Backend) (source : Lean.Environment)
     | some m => pure m
     | none => IO.ofExcept (sourceAddresses artifact)
   let initialRoles := publishedRolesFrom existing
-  let initRoles := closeRoles (alwaysBoundFor source ++ initialRoles)
-  -- The roles to support, and how: `initRoles`, sliced from the artifact when
-  -- it can be; otherwise `supportInput`'s closure, from its selected input.
-  let sliced? := if initialRoles == initRoles then
-      sliceSupportRoles? source artifact existing initRoles
-    else none
-  let (required, plan) ← match sliced? with
-    | some sliced => pure (initRoles, Sum.inl sliced)
-    | none => do
-      let (required, selected) ← IO.ofExcept (supportInput source artifact (some initialRoles))
-      pure (required, Sum.inr selected)
+  -- The roles to support, and how, to a fixpoint over the role domain. From the
+  -- roles `seed` (first the artifact's published roles): `closeRoles` over
+  -- `alwaysBoundFor source ++ seed`, sliced from the artifact when that is the artifact's
+  -- own role closure; otherwise `supportInput`'s closure, from its selected input.
+  -- When the emitted artifact retains the certificate closure (`retainsCertificates`),
+  -- every role whose constant that closure contains (`certificateRoles`) joins
+  -- the seed: those records enter the artifact, and a checker reads a role's
+  -- constant as its role only when the table binds it (an unbound
+  -- `Classical.choice` is an axiom the checker does not admit).
+  let mut seed := initialRoles
+  let mut selection? : Option (List Role × (Ixon.Env ⊕ Ix.Compile.CompileInput)) := none
+  for _ in [:Role.all.length + 1] do
+    let initRoles := closeRoles (alwaysBoundFor source ++ seed)
+    let sliced? := if seed == initialRoles && initialRoles == initRoles then
+        sliceSupportRoles? source artifact existing initRoles
+      else none
+    let (required, plan) ← match sliced? with
+      | some sliced => pure (initRoles, Sum.inl sliced)
+      | none => do
+        let (required, selected) ← IO.ofExcept (supportInput source artifact (some seed))
+        pure (required, Sum.inr selected)
+    let mut extra : List Role := []
+    if retainsCertificates required && required.length < Role.all.length then
+      let certEnv ← certSource
+      extra := (certificateRoles certEnv required).filter (!required.contains ·)
+    if extra.isEmpty then
+      selection? := some (required, plan)
+      break
+    seed := Role.all.filter (required ++ extra).contains
+  let some (required, plan) := selection?
+    | throw (IO.userError "artifact support: role selection exceeded its finite domain")
   -- Their certificates: the prefetched compile when it compiles exactly these
   -- theorems, otherwise our own, joined in the `finally` below.
   let theorems := certTheoremsOf required
@@ -961,8 +1065,7 @@ def finalize (backend : Backend) (source : Lean.Environment)
     let emitted ← IO.ofExcept (generated.emit limits merged
       (roleStore? := some (supportStore.records[·]?))
       (sourceAddrs? := some mergedNames))
-    -- A dedicated task that only drops the store: it waits on no other task.
-    let _ ← IO.asTask (prio := .dedicated) (dropCheckedStore supportStore)
+    let _ ← IO.wait (← IO.asTask (prio := .dedicated) (dropCheckedStore supportStore))
     unless emitted.roleBinding.isSome do
       throw (IO.userError "artifact finalization: missing emitted role binding")
     -- `Generated.emit` does not modify `named`, so `mergedNames` remains current
@@ -988,6 +1091,24 @@ def writeAtomic (path : System.FilePath) (bytes : ByteArray) : IO Unit := do
     handle.write bytes
     handle.flush
     IO.FS.rename temporary path
+  finally
+    if ← temporary.pathExists then IO.FS.removeFile temporary
+
+/-- Stream an `Ixon.Env` (with optional §7 `CircuitMeta`) directly into a
+temporary file beside `path`, flushing and atomically renaming on success. -/
+def writeEnvAtomic (path : System.FilePath) (env : Ixon.Env)
+    (circuitMeta? : Option Ixon.CircuitMeta := none) (workers : Nat := 16) :
+    IO (Except String Nat) := do
+  let nonce ← IO.rand 0 18446744073709551615
+  let temporary := System.FilePath.mk (path.toString ++ s!".binding-{nonce}")
+  let handle ← IO.FS.Handle.mk temporary .writeNew
+  try
+    match ← Ixon.writeEnvWithCircuitMeta handle env circuitMeta? workers with
+    | .error e => return .error e
+    | .ok n =>
+      handle.flush
+      IO.FS.rename temporary path
+      return .ok n
   finally
     if ← temporary.pathExists then IO.FS.removeFile temporary
 

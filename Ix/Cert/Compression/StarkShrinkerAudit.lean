@@ -154,11 +154,7 @@ info: @Ix.Cert.Aggr.MonolithicRom.monolithic_aggrTree_rom_sound : ∀
                                       Ix.Cert.Aggr.MonolithicRom.MultiSupports inst tr l' ∧ ¬doomed inst (r inst) tr) →
                           CertiFri.Oracle.OracleComp.prob (fun b l' => ∃ k, NodeForges b k l') (adv.bind verifyAll) [] ≤
                               ↑(Q + M_verif) * εmax + c * ↑(Q + M_verif) ^ 2 / ↑(Fintype.card D) ∧
-                            Aggr.AggrNodeHolds sem rootStmt ∧
-                              (t.HasTreeCollision ∨
-                                ∀ vp ∈ t.childProofs,
-                                  ∃ proofBytes,
-                                    Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true)
+                            Aggr.AggrNodeHolds sem rootStmt
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.Aggr.MonolithicRom.monolithic_aggrTree_rom_sound
@@ -168,31 +164,31 @@ info: Ix.Cert.Aggr.MonolithicRom.goldilocksExt3_card_ge_two_pow_191 : 2 ^ 191 �
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.Aggr.MonolithicRom.goldilocksExt3_card_ge_two_pow_191
 /--
-info: Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_xof48_rate_128 : ∀ (Q M_verif : ℕ),
+info: Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_blake2b512_rate_128 : ∀ (Q M_verif : ℕ),
   M_verif ≤ 2 ^ 20 →
     Q + M_verif ≤ 2 ^ 128 →
       ∀ {εmax : ℝ},
         εmax ≤ 1 / 2 / 2 ^ 128 →
-          Ix.Cert.Aggr.MonolithicRom.monolithicRomBound Q M_verif εmax (3 / 2) (2 ^ 384) ≤ ↑(Q + M_verif) / 2 ^ 128
+          Ix.Cert.Aggr.MonolithicRom.monolithicRomBound Q M_verif εmax (3 / 2) (2 ^ 512) ≤ ↑(Q + M_verif) / 2 ^ 128
 -/
 #guard_msgs (whitespace := lax) in
-#check @Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_xof48_rate_128
+#check @Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_blake2b512_rate_128
 /--
-info: Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_xof48_concrete_prob_128 : ∀ (Q M_verif : ℕ),
+info: Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_blake2b512_concrete_prob_128 : ∀ (Q M_verif : ℕ),
   M_verif ≤ 2 ^ 20 →
     Q + M_verif ≤ 2 ^ 127 →
       ∀ {εmax : ℝ},
         ↑(Q + M_verif) * εmax ≤ 1 / 2 / 2 ^ 128 →
-          Ix.Cert.Aggr.MonolithicRom.monolithicRomBound Q M_verif εmax (3 / 2) (2 ^ 384) ≤ 1 / 2 ^ 128
+          Ix.Cert.Aggr.MonolithicRom.monolithicRomBound Q M_verif εmax (3 / 2) (2 ^ 512) ≤ 1 / 2 ^ 128
 -/
 #guard_msgs (whitespace := lax) in
-#check @Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_xof48_concrete_prob_128
+#check @Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_blake2b512_concrete_prob_128
 /--
 info: Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_field_128 : ∀ (Q M_verif : ℕ),
   Q ≤ 2 ^ 61 →
     M_verif ≤ 2 ^ 20 →
       Ix.Cert.Aggr.MonolithicRom.monolithicRomBound Q M_verif (1 / ↑CertiFri.P3.Goldilocks.order ^ 3) (3 / 2)
-          (2 ^ 384) ≤
+          (2 ^ 512) ≤
         1 / 2 ^ 128
 -/
 #guard_msgs (whitespace := lax) in
@@ -205,7 +201,7 @@ info: Ix.Cert.Aggr.MonolithicRom.monolithic_strictly_tighter_than_union_bound : 
 #check @Ix.Cert.Aggr.MonolithicRom.monolithic_strictly_tighter_than_union_bound
 /--
 info: Ix.Cert.Aggr.MonolithicRom.monolithic_beats_union_bound_2_pow_20 : ↑(2 ^ 20) * ↑(2 ^ 108) * (1 / 2 ^ 128) = 1 ∧
-  Ix.Cert.Aggr.MonolithicRom.monolithicRomBound (2 ^ 108) (2 ^ 20) (1 / 2 ^ 128) (3 / 2) (2 ^ 384) < 1 / 2 ^ 19
+  Ix.Cert.Aggr.MonolithicRom.monolithicRomBound (2 ^ 108) (2 ^ 20) (1 / 2 ^ 128) (3 / 2) (2 ^ 512) < 1 / 2 ^ 19
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.Aggr.MonolithicRom.monolithic_beats_union_bound_2_pow_20
@@ -292,136 +288,6 @@ info: @Ix.Cert.Compression.StarkShrinker.starkShrinker_publicBinding_injective :
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.Compression.StarkShrinker.starkShrinker_publicBinding_injective
 /--
-info: Ix.Cert.Compression.StarkShrinker.starkShrinker_v6_sound_128 : ∀
-  (cfg : Ix.Cert.Compression.StarkShrinker.StarkShrinkerV6Config),
-  Ix.Cert.Compression.StarkShrinker.StarkShrinkerV6ProfileOk cfg →
-    ∀ {Inst Msg : Type} {Chal : ℕ → Type} {X' : Type} {Y' : X' → Type} [inst : DecidableEq Inst]
-      [inst_1 : DecidableEq Msg] [inst_2 : (i : ℕ) → DecidableEq (Chal i)] [inst_3 : DecidableEq X']
-      [inst_4 : (i : ℕ) → Fintype (Chal i)] [∀ (i : ℕ), Nonempty (Chal i)] [inst_6 : (x : X') → Fintype (Y' x)]
-      [∀ (x : X'), Nonempty (Y' x)] {D : Type} [inst_8 : Fintype D] [Nonempty D],
-      Fintype.card D = 2 ^ (8 * cfg.digestBytes) →
-        ∀ {r : Inst → ℕ} {doomed : Inst → (i : ℕ) → CertiFri.Oracle.Transcript Msg Chal i → Prop} {ε : Inst → ℕ → ℝ}
-          {εmax : ℝ},
-          Ix.Cert.Aggr.MonolithicRom.MultiRbrSound r doomed ε →
-            (∀ (inst : Inst), ∀ i < r inst, ε inst i ≤ εmax) →
-              0 ≤ εmax →
-                εmax ≤ 1 / 2 / 2 ^ 128 →
-                  ∀
-                    (hashBad :
-                      CertiFri.Oracle.Log (Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y') →
-                        (x : Ix.Cert.Aggr.MonolithicRom.MultiQuery Inst Msg Chal X') →
-                          Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y' x → Prop),
-                    (∀ (l : CertiFri.Oracle.Log (Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y'))
-                        (x : Ix.Cert.Aggr.MonolithicRom.MultiQuery Inst Msg Chal X'),
-                        List.dlookup x l = none →
-                          CertiFri.Oracle.FractionLE (hashBad l x)
-                            (2 * (3 / 2) * ↑(List.length l) / ↑(Fintype.card D))) →
-                      ∀ (friBase : Ix.Cert.Compression.Plonkish.Circuit Ix.Cert.Compression.Foreign.GoldilocksF)
-                        (friLayout : Ix.Cert.Compression.FriVerifier.FriVerifierLayout),
-                        (∀ s ∈ friLayout.merkleSteps, List.length s.2.1 = List.length s.2.2.1) →
-                          ∀ (friPub : List Ix.Cert.Compression.Foreign.GoldilocksF)
-                            (wFri : Ix.Cert.Compression.Plonkish.Wire → Ix.Cert.Compression.Foreign.GoldilocksF),
-                            (Ix.Cert.Compression.FriVerifier.buildFriVerifierCircuit friBase friLayout).Satisfies friPub
-                                wFri →
-                              ∀
-                                {sem :
-                                  Aggr.AggrSemantics Address Address Ix.DynamicLink.EvalAssumption Address
-                                    Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
-                                    Ix.DynamicLink.LinkedCircuitEntry}
-                                {batchClaim :
-                                  ℕ →
-                                    Aggr.ValidatorMode Address →
-                                      (Address → Prop) →
-                                        (Address → Prop) →
-                                          (Address → Prop) → (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
-                                {rootStmt :
-                                  Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address
-                                    Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
-                                    Ix.DynamicLink.LinkedCircuitEntry}
-                                (t : Ix.Cert.Aggr.AcceptedAggrTree sem batchClaim rootStmt)
-                                (stmt : Ix.Cert.Compression.StarkShrinker.StarkShrinkerPublicStatement)
-                                (outClaimDig : Fin 8 → Ix.Cert.MultiStark.Fp),
-                                Ix.Cert.Compression.StarkShrinker.StarkShrinkerPublicBinding cfg stmt friPub
-                                    outClaimDig →
-                                  ∀ {A B : Type}
-                                    (adv :
-                                      CertiFri.Oracle.OracleComp (Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y') A)
-                                    {Q M_verif : ℕ},
-                                    adv.QueryBound Q →
-                                      ∀
-                                        (verifyAll :
-                                          A →
-                                            CertiFri.Oracle.OracleComp (Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y')
-                                              B),
-                                        (∀ (a : A), (verifyAll a).QueryBound M_verif) →
-                                          M_verif ≤ 2 ^ 20 →
-                                            Q + M_verif ≤ 2 ^ 128 →
-                                              ∀
-                                                (NodeForges :
-                                                  B →
-                                                    Fin (1 + t.verificationCount) →
-                                                      CertiFri.Oracle.Log
-                                                          (Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y') →
-                                                        Prop),
-                                                ⋯ → ⋯
--/
-#guard_msgs (whitespace := lax) in
-#check @Ix.Cert.Compression.StarkShrinker.starkShrinker_v6_sound_128
-/--
-info: Ix.Cert.Compression.StarkShrinker.starkShrinker_v6_concrete_prob_128 : ∀
-  (cfg : Ix.Cert.Compression.StarkShrinker.StarkShrinkerV6Config),
-  Ix.Cert.Compression.StarkShrinker.StarkShrinkerV6ProfileOk cfg →
-    ∀ {Inst Msg : Type} {Chal : ℕ → Type} {X' : Type} {Y' : X' → Type} [inst : DecidableEq Inst]
-      [inst_1 : DecidableEq Msg] [inst_2 : (i : ℕ) → DecidableEq (Chal i)] [inst_3 : DecidableEq X']
-      [inst_4 : (i : ℕ) → Fintype (Chal i)] [∀ (i : ℕ), Nonempty (Chal i)] [inst_6 : (x : X') → Fintype (Y' x)]
-      [∀ (x : X'), Nonempty (Y' x)] {D : Type} [inst_8 : Fintype D] [Nonempty D],
-      Fintype.card D = 2 ^ (8 * cfg.digestBytes) →
-        ∀ {r : Inst → ℕ} {doomed : Inst → (i : ℕ) → CertiFri.Oracle.Transcript Msg Chal i → Prop} {ε : Inst → ℕ → ℝ}
-          {εmax : ℝ},
-          Ix.Cert.Aggr.MonolithicRom.MultiRbrSound r doomed ε →
-            (∀ (inst : Inst), ∀ i < r inst, ε inst i ≤ εmax) →
-              0 ≤ εmax →
-                ∀
-                  (hashBad :
-                    CertiFri.Oracle.Log (Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y') →
-                      (x : Ix.Cert.Aggr.MonolithicRom.MultiQuery Inst Msg Chal X') →
-                        Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y' x → Prop),
-                  (∀ (l : CertiFri.Oracle.Log (Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y'))
-                      (x : Ix.Cert.Aggr.MonolithicRom.MultiQuery Inst Msg Chal X'),
-                      List.dlookup x l = none →
-                        CertiFri.Oracle.FractionLE (hashBad l x) (2 * (3 / 2) * ↑(List.length l) / ↑(Fintype.card D))) →
-                    ∀ {A B : Type} {M : ℕ}
-                      (adv : CertiFri.Oracle.OracleComp (Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y') A)
-                      {Q M_verif : ℕ},
-                      adv.QueryBound Q →
-                        ∀
-                          (verifyAll :
-                            A → CertiFri.Oracle.OracleComp (Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y') B),
-                          (∀ (a : A), (verifyAll a).QueryBound M_verif) →
-                            M_verif ≤ 2 ^ 20 →
-                              Q + M_verif ≤ 2 ^ 127 →
-                                ↑(Q + M_verif) * εmax ≤ 1 / 2 / 2 ^ 128 →
-                                  ∀
-                                    (NodeForges :
-                                      B →
-                                        Fin M →
-                                          CertiFri.Oracle.Log (Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y') → Prop),
-                                    (∀ (b : B)
-                                        (l' : CertiFri.Oracle.Log (Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y')),
-                                        (adv.bind verifyAll).Outcome [] b l' →
-                                          (∃ k, NodeForges b k l') →
-                                            ¬CertiFri.Oracle.HasBad hashBad l' →
-                                              ∃ inst tr,
-                                                doomed inst 0 CertiFri.Oracle.Transcript.nil ∧
-                                                  Ix.Cert.Aggr.MonolithicRom.MultiSupports inst tr l' ∧
-                                                    ¬doomed inst (r inst) tr) →
-                                      CertiFri.Oracle.OracleComp.prob (fun b l' => ∃ k, NodeForges b k l')
-                                          (adv.bind verifyAll) [] ≤
-                                        1 / 2 ^ 128
--/
-#guard_msgs (whitespace := lax) in
-#check @Ix.Cert.Compression.StarkShrinker.starkShrinker_v6_concrete_prob_128
-/--
 info: Ix.Cert.Compression.StarkShrinker.negControl_shrinker_v6_rejects_v5 : ¬Ix.Cert.Compression.StarkShrinker.StarkShrinkerV6ProfileOk
       (have __src := Ix.Cert.Compression.StarkShrinker.v6ShrinkerUd128;
       { version := Ix.Cert.Compression.StarkShrinker.ProtocolVersion.v5, extDegree := __src.extDegree,
@@ -463,26 +329,33 @@ info: Ix.Cert.Compression.StarkShrinker.negControl_shrinker_v6_rejects_weak_para
         pinnedVkDigest := __src.pinnedVkDigest }) ∧
   ¬Ix.Cert.Compression.StarkShrinker.StarkShrinkerV6ProfileOk
         (have __src := Ix.Cert.Compression.StarkShrinker.v6ShrinkerUd128;
-        { version := __src.version, extDegree := __src.extDegree, digestBytes := __src.digestBytes,
-          batching := Ix.Cert.Compression.StarkShrinker.FriBatchingMode.powers, regime := __src.regime,
-          logBlowup := __src.logBlowup, numQueries := __src.numQueries, queryPowBits := __src.queryPowBits,
-          numCircuits := __src.numCircuits, leafDomain := __src.leafDomain, compressDomain := __src.compressDomain,
-          transcriptDomain := __src.transcriptDomain, vkDomain := __src.vkDomain,
+        { version := __src.version, extDegree := __src.extDegree, digestBytes := 48, batching := __src.batching,
+          regime := __src.regime, logBlowup := __src.logBlowup, numQueries := __src.numQueries,
+          queryPowBits := __src.queryPowBits, numCircuits := __src.numCircuits, leafDomain := __src.leafDomain,
+          compressDomain := __src.compressDomain, transcriptDomain := __src.transcriptDomain, vkDomain := __src.vkDomain,
           pinnedVkDigest := __src.pinnedVkDigest }) ∧
     ¬Ix.Cert.Compression.StarkShrinker.StarkShrinkerV6ProfileOk
           (have __src := Ix.Cert.Compression.StarkShrinker.v6ShrinkerUd128;
           { version := __src.version, extDegree := __src.extDegree, digestBytes := __src.digestBytes,
-            batching := __src.batching, regime := __src.regime, logBlowup := __src.logBlowup, numQueries := 159,
-            queryPowBits := __src.queryPowBits, numCircuits := __src.numCircuits, leafDomain := __src.leafDomain,
-            compressDomain := __src.compressDomain, transcriptDomain := __src.transcriptDomain,
-            vkDomain := __src.vkDomain, pinnedVkDigest := __src.pinnedVkDigest }) ∧
+            batching := Ix.Cert.Compression.StarkShrinker.FriBatchingMode.powers, regime := __src.regime,
+            logBlowup := __src.logBlowup, numQueries := __src.numQueries, queryPowBits := __src.queryPowBits,
+            numCircuits := __src.numCircuits, leafDomain := __src.leafDomain, compressDomain := __src.compressDomain,
+            transcriptDomain := __src.transcriptDomain, vkDomain := __src.vkDomain,
+            pinnedVkDigest := __src.pinnedVkDigest }) ∧
       ¬Ix.Cert.Compression.StarkShrinker.StarkShrinkerV6ProfileOk
-          (have __src := Ix.Cert.Compression.StarkShrinker.v6ShrinkerJohnsonLb2;
-          { version := __src.version, extDegree := __src.extDegree, digestBytes := __src.digestBytes,
-            batching := __src.batching, regime := __src.regime, logBlowup := __src.logBlowup, numQueries := 117,
-            queryPowBits := __src.queryPowBits, numCircuits := __src.numCircuits, leafDomain := __src.leafDomain,
-            compressDomain := __src.compressDomain, transcriptDomain := __src.transcriptDomain,
-            vkDomain := __src.vkDomain, pinnedVkDigest := __src.pinnedVkDigest })
+            (have __src := Ix.Cert.Compression.StarkShrinker.v6ShrinkerUd128;
+            { version := __src.version, extDegree := __src.extDegree, digestBytes := __src.digestBytes,
+              batching := __src.batching, regime := __src.regime, logBlowup := __src.logBlowup, numQueries := 159,
+              queryPowBits := __src.queryPowBits, numCircuits := __src.numCircuits, leafDomain := __src.leafDomain,
+              compressDomain := __src.compressDomain, transcriptDomain := __src.transcriptDomain,
+              vkDomain := __src.vkDomain, pinnedVkDigest := __src.pinnedVkDigest }) ∧
+        ¬Ix.Cert.Compression.StarkShrinker.StarkShrinkerV6ProfileOk
+            (have __src := Ix.Cert.Compression.StarkShrinker.v6ShrinkerJohnsonLb2;
+            { version := __src.version, extDegree := __src.extDegree, digestBytes := __src.digestBytes,
+              batching := __src.batching, regime := __src.regime, logBlowup := __src.logBlowup, numQueries := 117,
+              queryPowBits := __src.queryPowBits, numCircuits := __src.numCircuits, leafDomain := __src.leafDomain,
+              compressDomain := __src.compressDomain, transcriptDomain := __src.transcriptDomain,
+              vkDomain := __src.vkDomain, pinnedVkDigest := __src.pinnedVkDigest })
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.Compression.StarkShrinker.negControl_shrinker_v6_rejects_weak_params
@@ -672,136 +545,6 @@ info: Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerJohnsonLb4_ok : Ix.Cert.Comp
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerJohnsonLb4_ok
-/--
-info: Ix.Cert.Compression.StarkShrinkerZk.starkShrinker_v6zk_sound_128 : ∀
-  (cfg : Ix.Cert.Compression.StarkShrinkerZk.StarkShrinkerZkConfig),
-  Ix.Cert.Compression.StarkShrinkerZk.StarkShrinkerZkGuardrailsOk cfg →
-    ∀ {Inst Msg : Type} {Chal : ℕ → Type} {X' : Type} {Y' : X' → Type} [inst : DecidableEq Inst]
-      [inst_1 : DecidableEq Msg] [inst_2 : (i : ℕ) → DecidableEq (Chal i)] [inst_3 : DecidableEq X']
-      [inst_4 : (i : ℕ) → Fintype (Chal i)] [∀ (i : ℕ), Nonempty (Chal i)] [inst_6 : (x : X') → Fintype (Y' x)]
-      [∀ (x : X'), Nonempty (Y' x)] {D : Type} [inst_8 : Fintype D] [Nonempty D],
-      Fintype.card D = 2 ^ (8 * cfg.digestBytes) →
-        ∀ {r : Inst → ℕ} {doomed : Inst → (i : ℕ) → CertiFri.Oracle.Transcript Msg Chal i → Prop} {ε : Inst → ℕ → ℝ}
-          {εmax : ℝ},
-          Ix.Cert.Aggr.MonolithicRom.MultiRbrSound r doomed ε →
-            (∀ (inst : Inst), ∀ i < r inst, ε inst i ≤ εmax) →
-              0 ≤ εmax →
-                εmax ≤ 1 / 2 / 2 ^ 128 →
-                  ∀
-                    (hashBad :
-                      CertiFri.Oracle.Log (Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y') →
-                        (x : Ix.Cert.Aggr.MonolithicRom.MultiQuery Inst Msg Chal X') →
-                          Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y' x → Prop),
-                    (∀ (l : CertiFri.Oracle.Log (Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y'))
-                        (x : Ix.Cert.Aggr.MonolithicRom.MultiQuery Inst Msg Chal X'),
-                        List.dlookup x l = none →
-                          CertiFri.Oracle.FractionLE (hashBad l x)
-                            (2 * (3 / 2) * ↑(List.length l) / ↑(Fintype.card D))) →
-                      ∀ (friBase : Ix.Cert.Compression.Plonkish.Circuit Ix.Cert.Compression.Foreign.GoldilocksF)
-                        (friLayout : Ix.Cert.Compression.FriVerifier.FriVerifierLayout),
-                        (∀ s ∈ friLayout.merkleSteps, List.length s.2.1 = List.length s.2.2.1) →
-                          ∀ (friPub : List Ix.Cert.Compression.Foreign.GoldilocksF)
-                            (wFri : Ix.Cert.Compression.Plonkish.Wire → Ix.Cert.Compression.Foreign.GoldilocksF),
-                            (Ix.Cert.Compression.FriVerifier.buildFriVerifierCircuit friBase friLayout).Satisfies friPub
-                                wFri →
-                              ∀
-                                {sem :
-                                  Aggr.AggrSemantics Address Address Ix.DynamicLink.EvalAssumption Address
-                                    Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
-                                    Ix.DynamicLink.LinkedCircuitEntry}
-                                {batchClaim :
-                                  ℕ →
-                                    Aggr.ValidatorMode Address →
-                                      (Address → Prop) →
-                                        (Address → Prop) →
-                                          (Address → Prop) → (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
-                                {rootStmt :
-                                  Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address
-                                    Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
-                                    Ix.DynamicLink.LinkedCircuitEntry}
-                                (t : Ix.Cert.Aggr.AcceptedAggrTree sem batchClaim rootStmt)
-                                (stmt : Ix.Cert.Compression.StarkShrinker.StarkShrinkerPublicStatement)
-                                (outClaimDig : Fin 8 → Ix.Cert.MultiStark.Fp),
-                                Ix.Cert.Compression.StarkShrinkerZk.StarkShrinkerZkPublicBinding cfg stmt friPub
-                                    outClaimDig →
-                                  ∀ {A B : Type}
-                                    (adv :
-                                      CertiFri.Oracle.OracleComp (Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y') A)
-                                    {Q M_verif : ℕ},
-                                    adv.QueryBound Q →
-                                      ∀
-                                        (verifyAll :
-                                          A →
-                                            CertiFri.Oracle.OracleComp (Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y')
-                                              B),
-                                        (∀ (a : A), (verifyAll a).QueryBound M_verif) →
-                                          M_verif ≤ 2 ^ 20 →
-                                            Q + M_verif ≤ 2 ^ 128 →
-                                              ∀
-                                                (NodeForges :
-                                                  B →
-                                                    Fin (1 + t.verificationCount) →
-                                                      CertiFri.Oracle.Log
-                                                          (Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y') →
-                                                        Prop),
-                                                ⋯ → ⋯
--/
-#guard_msgs (whitespace := lax) in
-#check @Ix.Cert.Compression.StarkShrinkerZk.starkShrinker_v6zk_sound_128
-/--
-info: Ix.Cert.Compression.StarkShrinkerZk.starkShrinker_v6zk_concrete_prob_128 : ∀
-  (cfg : Ix.Cert.Compression.StarkShrinkerZk.StarkShrinkerZkConfig),
-  Ix.Cert.Compression.StarkShrinkerZk.StarkShrinkerZkGuardrailsOk cfg →
-    ∀ {Inst Msg : Type} {Chal : ℕ → Type} {X' : Type} {Y' : X' → Type} [inst : DecidableEq Inst]
-      [inst_1 : DecidableEq Msg] [inst_2 : (i : ℕ) → DecidableEq (Chal i)] [inst_3 : DecidableEq X']
-      [inst_4 : (i : ℕ) → Fintype (Chal i)] [∀ (i : ℕ), Nonempty (Chal i)] [inst_6 : (x : X') → Fintype (Y' x)]
-      [∀ (x : X'), Nonempty (Y' x)] {D : Type} [inst_8 : Fintype D] [Nonempty D],
-      Fintype.card D = 2 ^ (8 * cfg.digestBytes) →
-        ∀ {r : Inst → ℕ} {doomed : Inst → (i : ℕ) → CertiFri.Oracle.Transcript Msg Chal i → Prop} {ε : Inst → ℕ → ℝ}
-          {εmax : ℝ},
-          Ix.Cert.Aggr.MonolithicRom.MultiRbrSound r doomed ε →
-            (∀ (inst : Inst), ∀ i < r inst, ε inst i ≤ εmax) →
-              0 ≤ εmax →
-                ∀
-                  (hashBad :
-                    CertiFri.Oracle.Log (Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y') →
-                      (x : Ix.Cert.Aggr.MonolithicRom.MultiQuery Inst Msg Chal X') →
-                        Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y' x → Prop),
-                  (∀ (l : CertiFri.Oracle.Log (Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y'))
-                      (x : Ix.Cert.Aggr.MonolithicRom.MultiQuery Inst Msg Chal X'),
-                      List.dlookup x l = none →
-                        CertiFri.Oracle.FractionLE (hashBad l x) (2 * (3 / 2) * ↑(List.length l) / ↑(Fintype.card D))) →
-                    ∀ {A B : Type} {M : ℕ}
-                      (adv : CertiFri.Oracle.OracleComp (Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y') A)
-                      {Q M_verif : ℕ},
-                      adv.QueryBound Q →
-                        ∀
-                          (verifyAll :
-                            A → CertiFri.Oracle.OracleComp (Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y') B),
-                          (∀ (a : A), (verifyAll a).QueryBound M_verif) →
-                            M_verif ≤ 2 ^ 20 →
-                              Q + M_verif ≤ 2 ^ 127 →
-                                ↑(Q + M_verif) * εmax ≤ 1 / 2 / 2 ^ 128 →
-                                  ∀
-                                    (NodeForges :
-                                      B →
-                                        Fin M →
-                                          CertiFri.Oracle.Log (Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y') → Prop),
-                                    (∀ (b : B)
-                                        (l' : CertiFri.Oracle.Log (Ix.Cert.Aggr.MonolithicRom.MultiAnswer Chal Y')),
-                                        (adv.bind verifyAll).Outcome [] b l' →
-                                          (∃ k, NodeForges b k l') →
-                                            ¬CertiFri.Oracle.HasBad hashBad l' →
-                                              ∃ inst tr,
-                                                doomed inst 0 CertiFri.Oracle.Transcript.nil ∧
-                                                  Ix.Cert.Aggr.MonolithicRom.MultiSupports inst tr l' ∧
-                                                    ¬doomed inst (r inst) tr) →
-                                      CertiFri.Oracle.OracleComp.prob (fun b l' => ∃ k, NodeForges b k l')
-                                          (adv.bind verifyAll) [] ≤
-                                        1 / 2 ^ 128
--/
-#guard_msgs (whitespace := lax) in
-#check @Ix.Cert.Compression.StarkShrinkerZk.starkShrinker_v6zk_concrete_prob_128
 /--
 info: Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_wr3 : ¬Ix.Cert.Compression.StarkShrinkerZk.StarkShrinkerZkGuardrailsOk
       (have __src := Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerUd128;
@@ -1010,19 +753,19 @@ info: 'Ix.Cert.Aggr.MonolithicRom.goldilocksExt3_card_ge_two_pow_191' depends on
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.MonolithicRom.goldilocksExt3_card_ge_two_pow_191
 /--
-info: 'Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_xof48_rate_128' depends on axioms: [propext,
+info: 'Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_blake2b512_rate_128' depends on axioms: [propext,
  Classical.choice,
  Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_xof48_rate_128
+#print axioms Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_blake2b512_rate_128
 /--
-info: 'Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_xof48_concrete_prob_128' depends on axioms: [propext,
+info: 'Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_blake2b512_concrete_prob_128' depends on axioms: [propext,
  Classical.choice,
  Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_xof48_concrete_prob_128
+#print axioms Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_blake2b512_concrete_prob_128
 /--
 info: 'Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_field_128' depends on axioms: [propext,
  Classical.choice,
@@ -1110,20 +853,6 @@ info: 'Ix.Cert.Compression.StarkShrinker.starkShrinker_publicBinding_injective' 
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Compression.StarkShrinker.starkShrinker_publicBinding_injective
-/--
-info: 'Ix.Cert.Compression.StarkShrinker.starkShrinker_v6_sound_128' depends on axioms: [propext,
- Classical.choice,
- Quot.sound]
--/
-#guard_msgs (whitespace := lax) in
-#print axioms Ix.Cert.Compression.StarkShrinker.starkShrinker_v6_sound_128
-/--
-info: 'Ix.Cert.Compression.StarkShrinker.starkShrinker_v6_concrete_prob_128' depends on axioms: [propext,
- Classical.choice,
- Quot.sound]
--/
-#guard_msgs (whitespace := lax) in
-#print axioms Ix.Cert.Compression.StarkShrinker.starkShrinker_v6_concrete_prob_128
 /--
 info: 'Ix.Cert.Compression.StarkShrinker.negControl_shrinker_v6_rejects_v5' does not depend on any axioms
 -/
@@ -1286,20 +1015,6 @@ info: 'Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerJohnsonLb4_ok' depends on a
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerJohnsonLb4_ok
-/--
-info: 'Ix.Cert.Compression.StarkShrinkerZk.starkShrinker_v6zk_sound_128' depends on axioms: [propext,
- Classical.choice,
- Quot.sound]
--/
-#guard_msgs (whitespace := lax) in
-#print axioms Ix.Cert.Compression.StarkShrinkerZk.starkShrinker_v6zk_sound_128
-/--
-info: 'Ix.Cert.Compression.StarkShrinkerZk.starkShrinker_v6zk_concrete_prob_128' depends on axioms: [propext,
- Classical.choice,
- Quot.sound]
--/
-#guard_msgs (whitespace := lax) in
-#print axioms Ix.Cert.Compression.StarkShrinkerZk.starkShrinker_v6zk_concrete_prob_128
 /--
 info: 'Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_wr3' depends on axioms: [propext,
  Classical.choice,

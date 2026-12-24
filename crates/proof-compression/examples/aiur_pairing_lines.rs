@@ -4,7 +4,7 @@ use ark_bn254::G2Affine;
 use ark_ec::AffineRepr;
 use ark_serialize::CanonicalSerialize;
 use ix_proof_compression::{
-  aiur_backend::pairing, recursive::native_field::integer,
+  aiur_backend::native_field::integer, aiur_backend::pairing,
 };
 use std::{fs, path::PathBuf};
 
@@ -15,7 +15,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   fs::create_dir(&directory)?;
   let ignition = std::env::args().any(|arg| arg == "--ignition");
   let parameters = if ignition {
-    Some(ix_proof_compression::pipeline::ignition_parameters()?)
+    Some(ix_proof_compression::kzg::srs::ignition::ignition_parameters())
   } else {
     None
   };

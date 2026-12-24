@@ -34,7 +34,12 @@ mutual
         (sliced : sliceValue input start stop = .ok result) :
         EvalExpr world calls types locals (.slice expr start stop) before result after
     | builtin (items : EvalArgs world calls types locals exprs before values after)
-        (applied : operation.apply values = .ok result) :
+        (applied : Builtin.rec (motive := fun _ => Prop)
+          (fun t => (Builtin.ascribe t).apply values = .ok result)
+          (fun l => (Builtin.debug l).apply values = .ok result)
+          (fun a => (Builtin.assertEq a).apply values = .ok result)
+          (Builtin.ptrEqEval after values result)
+          operation) :
         EvalExpr world calls types locals (.builtin operation exprs) before result after
     | update (items : EvalArgs world calls types locals exprs before values after)
         (updated : Update.value types paths values = .ok result) :
@@ -275,5 +280,54 @@ theorem exit_closed_iff :
     EvalExit world (SourceSemantics.EvalFn world) types locals expr before target result after ↔
       SourceSemantics.EvalExit world types locals expr before target result after :=
   ⟨EvalExit.close, exit_of_closed⟩
+
+/-- Call-depth-bounded source evaluation: at depth `0` no nested function calls occur;
+at depth `d + 1` every call inside the body evaluates within depth `d`. -/
+def EvalFnBounded (world : SourceSemantics.World F) : Nat → CallRelation F
+  | 0, name, args, before, result, after =>
+      ∃ types locals expr, world.prepare name args = .ok (types, locals, expr) ∧
+        (EvalExpr world (fun _ _ _ _ _ => False) types locals expr before result after ∨
+         EvalExit world (fun _ _ _ _ _ => False) types locals expr before .function result after)
+  | d + 1, name, args, before, result, after =>
+      ∃ types locals expr, world.prepare name args = .ok (types, locals, expr) ∧
+        (EvalExpr world (EvalFnBounded world d) types locals expr before result after ∨
+         EvalExit world (EvalFnBounded world d) types locals expr before .function result after)
+
+theorem EvalFnBounded.mono {d₁ d₂ : Nat} (hle : d₁ ≤ d₂) :
+    ∀ {name args before result after},
+      EvalFnBounded world d₁ name args before result after →
+      EvalFnBounded world d₂ name args before result after := by
+  induction d₁ generalizing d₂ with
+  | zero =>
+      cases d₂ with
+      | zero => intro _ _ _ _ _ h; exact h
+      | succ d₂ =>
+          intro _ _ _ _ _ ⟨types, locals, expr, prep, body⟩
+          refine ⟨types, locals, expr, prep, ?_⟩
+          rcases body with normal | abrupt
+          · exact Or.inl (normal.mapCalls fun _ _ _ _ _ h => False.elim h)
+          · exact Or.inr (abrupt.mapCalls fun _ _ _ _ _ h => False.elim h)
+  | succ d₁ ih =>
+      cases d₂ with
+      | zero => omega
+      | succ d₂ =>
+          intro _ _ _ _ _ ⟨types, locals, expr, prep, body⟩
+          refine ⟨types, locals, expr, prep, ?_⟩
+          rcases body with normal | abrupt
+          · exact Or.inl (normal.mapCalls fun _ _ _ _ _ h => ih (Nat.le_of_succ_le_succ hle) h)
+          · exact Or.inr (abrupt.mapCalls fun _ _ _ _ _ h => ih (Nat.le_of_succ_le_succ hle) h)
+
+theorem EvalFnBounded.toEvalFn :
+    ∀ {d name args before result after},
+      EvalFnBounded world d name args before result after →
+      SourceSemantics.EvalFn world name args before result after
+  | 0, _, _, _, _, _, ⟨_, _, _, prep, body⟩ => by
+      rcases body with normal | abrupt
+      · exact .intro prep (normal.mapCalls fun _ _ _ _ _ h => False.elim h).close
+      · exact .returned prep (abrupt.mapCalls fun _ _ _ _ _ h => False.elim h).close
+  | _ + 1, _, _, _, _, _, ⟨_, _, _, prep, body⟩ => by
+      rcases body with normal | abrupt
+      · exact .intro prep (normal.mapCalls fun _ _ _ _ _ h => EvalFnBounded.toEvalFn h).close
+      · exact .returned prep (abrupt.mapCalls fun _ _ _ _ _ h => EvalFnBounded.toEvalFn h).close
 
 end Aiur.Generic.OpenSource

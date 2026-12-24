@@ -8,9 +8,90 @@ use super::io::{StreamAdvice, metadata_entry};
 use crate::{
   bytecode::Type,
   field::FieldBackend,
-  hints::{ArenaData, DeviceArenas, HintChannels, HintEntry},
+  hints::{ArenaData, DeviceArenas, DirectReadArenas, HintChannels, HintEntry},
 };
-use std::{borrow::Cow, collections::HashSet, sync::Arc};
+use std::{
+  borrow::Cow,
+  collections::HashSet,
+  sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+  },
+};
+
+/// Lock-free tracker recording the first queried arena offset per IO channel
+/// (`< 64`) read via [`Advice::register_read_observed`].
+pub struct ReadChannelObserver {
+  first_offset: [AtomicUsize; 64],
+}
+
+impl Default for ReadChannelObserver {
+  fn default() -> Self {
+    Self::new()
+  }
+}
+
+impl ReadChannelObserver {
+  pub fn new() -> Self {
+    Self { first_offset: std::array::from_fn(|_| AtomicUsize::new(usize::MAX)) }
+  }
+
+  /// Record a read of `(channel, offset)`. Keeps the first observed offset per
+  /// channel (`< 64`).
+  pub fn record(&self, channel: usize, offset: usize) {
+    if let Some(slot) = self.first_offset.get(channel)
+      && offset != usize::MAX
+    {
+      let _ = slot.compare_exchange(
+        usize::MAX,
+        offset,
+        Ordering::Relaxed,
+        Ordering::Relaxed,
+      );
+    }
+  }
+
+  /// First queried arena offset on `channel`, or `None` if never read.
+  pub fn first_offset(&self, channel: u64) -> Option<usize> {
+    let idx = usize::try_from(channel).ok()?;
+    let val = self.first_offset.get(idx)?.load(Ordering::Relaxed);
+    (val != usize::MAX).then_some(val)
+  }
+
+  /// Bitmask of channels (`< 64`) that experienced at least one read.
+  pub fn channel_mask(&self) -> u64 {
+    let mut mask = 0u64;
+    for (ch, slot) in self.first_offset.iter().enumerate() {
+      if slot.load(Ordering::Relaxed) != usize::MAX {
+        mask |= 1u64 << ch;
+      }
+    }
+    mask
+  }
+
+  /// Map the first observed read offset on `channel` back to its
+  /// `(arena_offset, stream_index, value_index)` inside `streams` (matching
+  /// [`Advice::from_streams`]'s cumulative per-channel arena layout).
+  pub fn locate_stream_byte(
+    &self,
+    streams: &super::io::Streams,
+    channel: u64,
+  ) -> Option<(usize, usize, usize)> {
+    let target = self.first_offset(channel)?;
+    let mut cursor = 0usize;
+    for (stream_idx, stream) in streams.0.iter().enumerate() {
+      if stream.channel != channel {
+        continue;
+      }
+      let end = cursor.checked_add(stream.values.len())?;
+      if target < end {
+        return Some((target, stream_idx, target - cursor));
+      }
+      cursor = end;
+    }
+    None
+  }
+}
 
 /// Channels are numbered below this limit, as for the JSON stream adapter.
 pub const CHANNEL_LIMIT: u64 = 256;
@@ -34,7 +115,7 @@ pub struct Entry<'a> {
 /// A channel stays in byte form until a numeric stream is appended to it;
 /// it is then widened once, preserving every earlier value and offset.
 #[derive(Clone, Debug)]
-enum Arena<E> {
+pub(crate) enum Arena<E> {
   Bytes(Vec<u8>),
   Words(Vec<E>),
 }
@@ -61,7 +142,8 @@ impl<E: Copy> Arena<E> {
     }
   }
 
-  fn read<B: FieldBackend<Element = E>, const N: usize>(
+  #[inline(always)]
+  pub(crate) fn read<B: FieldBackend<Element = E>, const N: usize>(
     &self,
     field: B,
     offset: usize,
@@ -261,6 +343,52 @@ impl<B: FieldBackend> Advice<B> {
     )
   }
 
+  /// Like [`StreamAdvice::register_read`], additionally recording the first
+  /// queried arena offset per channel (`channel < 64`) in `observer`.
+  pub fn register_read_observed<const N: usize>(
+    &self,
+    name: &str,
+    scalar: bool,
+    observer: Arc<ReadChannelObserver>,
+    channels: &mut HintChannels<B::Element>,
+  ) -> Result<(), String> {
+    if scalar && N != 1 {
+      return Err("scalar IO read must have width one".into());
+    }
+    let arenas = self.arenas.clone();
+    let field = self.field;
+    let device = Arc::new(PayloadArenas { field, arenas: arenas.clone() });
+    channels.insert_fixed::<2, N>(
+      name,
+      Type::Tuple { items: vec![Type::Field; 2] },
+      if scalar {
+        Type::Field
+      } else {
+        Type::Tuple { items: vec![Type::Field; N] }
+      },
+      move |[channel, offset]| {
+        let channel = usize::try_from(
+          field.try_to_u64(channel).map_err(|_error| "IO channel overflow")?,
+        )
+        .ok()
+        .ok_or("IO channel overflow")?;
+        let offset = usize::try_from(
+          field.try_to_u64(offset).map_err(|_error| "IO offset overflow")?,
+        )
+        .ok()
+        .ok_or("IO offset overflow")?;
+        offset.checked_add(N).ok_or("IO offset overflow")?;
+        let row = arenas
+          .get(channel)
+          .and_then(|arena| arena.read::<B, N>(field, offset))
+          .ok_or("missing hint data: IO read out of bounds")?;
+        observer.record(channel, offset);
+        Ok(row)
+      },
+    )?;
+    channels.set_device_arenas(name, device)
+  }
+
   pub fn retained_bytes(&self) -> AdviceBytes {
     let payload = self.arenas.iter().map(Arena::retained_bytes).sum::<usize>()
       + self.arenas.len() * size_of::<Arena<B::Element>>();
@@ -327,6 +455,7 @@ impl<B: FieldBackend> StreamAdvice<B> for Advice<B> {
       return Err("scalar IO read must have width one".into());
     }
     let arenas = self.arenas.clone();
+    let direct_arenas = DirectReadArenas::Advice(self.arenas.clone());
     let field = self.field;
     let device = Arc::new(PayloadArenas { field, arenas: arenas.clone() });
     channels.insert_fixed::<2, N>(
@@ -355,6 +484,7 @@ impl<B: FieldBackend> StreamAdvice<B> for Advice<B> {
           .ok_or_else(|| "missing hint data: IO read out of bounds".into())
       },
     )?;
+    channels.set_direct_read_arenas(name, direct_arenas)?;
     channels.set_device_arenas(name, device)
   }
 

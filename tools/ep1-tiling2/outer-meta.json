@@ -1,0 +1,112 @@
+{
+  "entrypoint": "FixedHop::verify_root",
+  "hop_pins": [
+    {
+      "entry_call_channel": 1,
+      "entry_fn_index": 0,
+      "tiling2_claim_shape": null,
+      "vk_digest": "836727cfe1aed549aa927e934cc53056d41e7a448a37be92ca8833a5faefd8f1"
+    },
+    {
+      "entry_call_channel": 17179869185,
+      "entry_fn_index": 0,
+      "tiling2_claim_shape": {
+        "request_template": [
+          [
+            17179869185,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            34359738369,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        ],
+        "shard_width": 12
+      },
+      "vk_digest": "1476274568a7c61824ea1d936dfc990783ee443283e0be9f88e53f8fd333c2be"
+    },
+    {
+      "entry_call_channel": 17179869185,
+      "entry_fn_index": 0,
+      "tiling2_claim_shape": {
+        "request_template": [
+          [
+            17179869185,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            34359738369,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        ],
+        "shard_width": 12
+      },
+      "vk_digest": "a08cb2a4cbc97d564d094d0e2d4fb13b9d18ccbb1bb5fd720ad65e258ffcac76"
+    }
+  ],
+  "request_template": [
+    [
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  ],
+  "shard_width": 20
+}

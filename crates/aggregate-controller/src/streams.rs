@@ -151,21 +151,49 @@ pub struct Transport<'a> {
   pub claims: &'a [u8],
 }
 
-fn child<'a>(
+/// How `kind = 0` (`ChildKind::Ixvm`) verifying keys are supplied to `ix_aggr`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum IxvmVkMode {
+  /// Dynamic-VK `ix_aggr`: stream raw `IxVM` VK bytes on IO channel 1 key 0
+  /// whenever a `kind = 0` child is verified.
+  #[default]
+  Dynamic,
+  /// Fixed-`IxVM`-VK `ix_aggr` (`MultiStark.FixedIxvmKey`): the `IxVM` VK is
+  /// baked into `FixedIxvmKey`'s tables; omit channel 1 key 0 while still
+  /// streaming `kind = 1` (`aggr`) VK bytes on channel 1 key 1.
+  FixedInCircuit,
+}
+
+fn child_with_mode<'a>(
   streams: &mut Streams<'a>,
   keys: Keys<'a>,
+  mode: IxvmVkMode,
   slot: u64,
   c: Transport<'a>,
 ) {
-  streams.vk(c.kind, keys.key(c.kind));
+  if !(mode == IxvmVkMode::FixedInCircuit && c.kind == ChildKind::Ixvm) {
+    streams.vk(c.kind, keys.key(c.kind));
+  }
   streams.child(slot, c.proof, c.claims);
 }
 
-/// Shape 0 or 1: one child, passed through.
+/// Shape 0 or 1: one child, passed through (dynamic-VK channel-1 layout).
 pub fn wrap<'a>(keys: Keys<'a>, shape: u8, left: Transport<'a>) -> Streams<'a> {
+  wrap_with_mode(keys, IxvmVkMode::Dynamic, shape, left)
+}
+
+/// Shape 0 or 1: one child, passed through with explicit `kind = 0` VK mode.
+/// Under [`IxvmVkMode::FixedInCircuit`], channel 1 key 0 is omitted while
+/// `kind = 1` (`ChildKind::Aggr`) still streams channel 1 key 1.
+pub fn wrap_with_mode<'a>(
+  keys: Keys<'a>,
+  mode: IxvmVkMode,
+  shape: u8,
+  left: Transport<'a>,
+) -> Streams<'a> {
   let mut streams = Streams::default();
   streams.identity(keys.allowed, shape);
-  child(&mut streams, keys, 0, left);
+  child_with_mode(&mut streams, keys, mode, 0, left);
   streams
 }
 
@@ -181,10 +209,33 @@ pub fn pair<'a>(
   structural: bool,
   owner_by_address: &FxHashMap<Address, usize>,
 ) -> Result<Streams<'a>, String> {
+  pair_with_mode(
+    keys,
+    IxvmVkMode::Dynamic,
+    shape,
+    left,
+    right,
+    output,
+    structural,
+    owner_by_address,
+  )
+}
+
+/// Shapes 2 to 9 with explicit `kind = 0` VK mode.
+pub fn pair_with_mode<'a>(
+  keys: Keys<'a>,
+  mode: IxvmVkMode,
+  shape: u8,
+  left: Child<'a>,
+  right: Child<'a>,
+  output: &'a Statement,
+  structural: bool,
+  owner_by_address: &FxHashMap<Address, usize>,
+) -> Result<Streams<'a>, String> {
   let mut streams = Streams::default();
   streams.identity(keys.allowed, shape);
-  child(&mut streams, keys, 0, left.transport());
-  child(&mut streams, keys, 1, right.transport());
+  child_with_mode(&mut streams, keys, mode, 0, left.transport());
+  child_with_mode(&mut streams, keys, mode, 1, right.transport());
   streams.output_claim(&output.claim_bytes);
   streams.preimage(&left.statement.claim_bytes);
   streams.preimage(&right.statement.claim_bytes);
@@ -201,7 +252,24 @@ pub fn pair<'a>(
       let owner = owner_by_address.get(&candidate).ok_or_else(|| {
         format!("aggregate assumption {} has no owning shard", candidate.hex())
       })?;
-      let path = output.subjects.merkle_proof(&candidate, *owner);
+      let in_left_asm = left
+        .statement
+        .assumptions
+        .as_ref()
+        .is_some_and(|tree| tree.leaves.binary_search(&candidate).is_ok());
+      let in_right_asm = right
+        .statement
+        .assumptions
+        .as_ref()
+        .is_some_and(|tree| tree.leaves.binary_search(&candidate).is_ok());
+      let path = if !in_left_asm
+        && in_right_asm
+        && left.statement.subjects.shards.contains(*owner)
+      {
+        output.subjects.merkle_proof(&candidate, *owner)
+      } else {
+        None
+      };
       streams.extend(6, address_key(&candidate), path_payload(path.as_ref())?);
     }
   }
@@ -221,13 +289,34 @@ pub fn discharge<'a>(
   binding_claim: &'a [u8],
   output: &'a [u8],
 ) -> Result<Streams<'a>, String> {
+  discharge_with_mode(
+    keys,
+    IxvmVkMode::Dynamic,
+    child_proof,
+    child_claim,
+    binding,
+    binding_claim,
+    output,
+  )
+}
+
+/// Shapes 13 and 14 with explicit `kind = 0` VK mode.
+pub fn discharge_with_mode<'a>(
+  keys: Keys<'a>,
+  mode: IxvmVkMode,
+  child_proof: Transport<'a>,
+  child_claim: &'a [u8],
+  binding: Transport<'a>,
+  binding_claim: &'a [u8],
+  output: &'a [u8],
+) -> Result<Streams<'a>, String> {
   if binding.kind != ChildKind::Ixvm {
     return Err("a binding proof is an IxVM proof".into());
   }
   let mut streams = Streams::default();
   streams.identity(keys.allowed, discharge_shape_code(child_proof.kind));
-  child(&mut streams, keys, 0, child_proof);
-  child(&mut streams, keys, 1, binding);
+  child_with_mode(&mut streams, keys, mode, 0, child_proof);
+  child_with_mode(&mut streams, keys, mode, 1, binding);
   streams.output_claim(output);
   streams.preimage(child_claim);
   streams.preimage(binding_claim);
@@ -248,7 +337,7 @@ pub fn catalog<'a>(
   let mut streams = Streams::default();
   streams.identity(keys.allowed, shape);
   for (slot, c) in (0u64..).zip(children) {
-    child(&mut streams, keys, slot, c);
+    child_with_mode(&mut streams, keys, IxvmVkMode::Dynamic, slot, c);
   }
   streams.output_claim(output);
   for preimage in preimages {
@@ -512,5 +601,193 @@ mod tests {
       None,
     );
     assert!(Statement::join(&bare_l, &bare_r, true, &owners).is_err());
+  }
+
+  #[test]
+  fn fixed_ixvm_vk_mode_omits_channel_1_key_0_and_keeps_key_1() {
+    use crate::statement::{ShardSet, SubjectTree};
+    let address = |label: &str| Address::hash(label.as_bytes());
+    let (a, b) = (address("left-a"), address("right-b"));
+    let owners: FxHashMap<Address, usize> =
+      [(a.clone(), 0), (b.clone(), 1)].into_iter().collect();
+    let left = Statement::new(
+      crate::tests::ctx(),
+      SubjectTree::canonical(vec![a], ShardSet::singleton(0, 2)).unwrap(),
+      None,
+    );
+    let right = Statement::new(
+      crate::tests::ctx(),
+      SubjectTree::canonical(vec![b], ShardSet::singleton(1, 2)).unwrap(),
+      None,
+    );
+    let output = Statement::join(&left, &right, true, &owners).unwrap();
+    let keys = Keys { allowed: b"allowed", ixvm: b"ixvm-vk", aggr: b"aggr-vk" };
+    let vk_keys = |streams: &Streams<'_>| -> Vec<u64> {
+      streams
+        .entries()
+        .iter()
+        .filter(|(c, _, _)| *c == 1)
+        .map(|(_, k, _)| k[0])
+        .collect()
+    };
+    let non_vk_entries =
+      |streams: &Streams<'_>| -> Vec<(u64, Vec<u64>, Vec<u8>)> {
+        streams
+          .entries()
+          .iter()
+          .filter(|(c, _, _)| *c != 1)
+          .map(|(c, k, p)| (*c, k.clone(), p.to_vec()))
+          .collect()
+      };
+
+    // Wrap shape 0 (Ixvm): FixedInCircuit omits channel 1 key 0; Dynamic keeps it.
+    let ixvm_t =
+      Transport { kind: ChildKind::Ixvm, proof: b"p0", claims: b"c0" };
+    let aggr_t =
+      Transport { kind: ChildKind::Aggr, proof: b"p1", claims: b"c1" };
+    let dyn_w0 = wrap_with_mode(keys, IxvmVkMode::Dynamic, 0, ixvm_t);
+    let fix_w0 = wrap_with_mode(keys, IxvmVkMode::FixedInCircuit, 0, ixvm_t);
+    assert_eq!(vk_keys(&dyn_w0), vec![0]);
+    assert_eq!(vk_keys(&fix_w0), Vec::<u64>::new());
+    assert_eq!(non_vk_entries(&dyn_w0), non_vk_entries(&fix_w0));
+
+    // Wrap shape 1 (Aggr): channel 1 key 1 is required in BOTH modes.
+    let dyn_w1 = wrap_with_mode(keys, IxvmVkMode::Dynamic, 1, aggr_t);
+    let fix_w1 = wrap_with_mode(keys, IxvmVkMode::FixedInCircuit, 1, aggr_t);
+    assert_eq!(vk_keys(&dyn_w1), vec![1]);
+    assert_eq!(vk_keys(&fix_w1), vec![1]);
+    assert_eq!(non_vk_entries(&dyn_w1), non_vk_entries(&fix_w1));
+
+    // Pair joins across all 4 (left_kind, right_kind) combinations.
+    for (lk, rk, expected_dyn, expected_fix) in [
+      (ChildKind::Ixvm, ChildKind::Ixvm, vec![0], vec![]),
+      (ChildKind::Ixvm, ChildKind::Aggr, vec![0, 1], vec![1]),
+      (ChildKind::Aggr, ChildKind::Ixvm, vec![1, 0], vec![1]),
+      (ChildKind::Aggr, ChildKind::Aggr, vec![1], vec![1]),
+    ] {
+      let shape = crate::protocol::structural_shape_code(lk, rk);
+      let lc =
+        Child { kind: lk, statement: &left, proof: b"lp", claims: b"lc" };
+      let rc =
+        Child { kind: rk, statement: &right, proof: b"rp", claims: b"rc" };
+      let dyn_p = pair_with_mode(
+        keys,
+        IxvmVkMode::Dynamic,
+        shape,
+        lc,
+        rc,
+        &output,
+        true,
+        &owners,
+      )
+      .unwrap();
+      let fix_p = pair_with_mode(
+        keys,
+        IxvmVkMode::FixedInCircuit,
+        shape,
+        lc,
+        rc,
+        &output,
+        true,
+        &owners,
+      )
+      .unwrap();
+      assert_eq!(vk_keys(&dyn_p), expected_dyn);
+      assert_eq!(vk_keys(&fix_p), expected_fix);
+      assert_eq!(non_vk_entries(&dyn_p), non_vk_entries(&fix_p));
+    }
+
+    // Discharge shapes 13 (Ixvm + Ixvm binding) & 14 (Aggr + Ixvm binding).
+    let dyn_d13 = discharge_with_mode(
+      keys,
+      IxvmVkMode::Dynamic,
+      ixvm_t,
+      b"child",
+      ixvm_t,
+      b"bind",
+      b"out",
+    )
+    .unwrap();
+    let fix_d13 = discharge_with_mode(
+      keys,
+      IxvmVkMode::FixedInCircuit,
+      ixvm_t,
+      b"child",
+      ixvm_t,
+      b"bind",
+      b"out",
+    )
+    .unwrap();
+    assert_eq!(vk_keys(&dyn_d13), vec![0]);
+    assert_eq!(vk_keys(&fix_d13), Vec::<u64>::new());
+    assert_eq!(non_vk_entries(&dyn_d13), non_vk_entries(&fix_d13));
+
+    let dyn_d14 = discharge_with_mode(
+      keys,
+      IxvmVkMode::Dynamic,
+      aggr_t,
+      b"child",
+      ixvm_t,
+      b"bind",
+      b"out",
+    )
+    .unwrap();
+    let fix_d14 = discharge_with_mode(
+      keys,
+      IxvmVkMode::FixedInCircuit,
+      aggr_t,
+      b"child",
+      ixvm_t,
+      b"bind",
+      b"out",
+    )
+    .unwrap();
+    assert_eq!(vk_keys(&dyn_d14), vec![1, 0]);
+    assert_eq!(vk_keys(&fix_d14), vec![1]);
+    assert_eq!(non_vk_entries(&dyn_d14), non_vk_entries(&fix_d14));
+  }
+
+  #[test]
+  fn unidirectional_dag_discharge_keeps_left_assumptions() {
+    use crate::advice::structural_path_advice;
+    use crate::statement::{CanonicalTree, ShardSet, SubjectTree};
+    let address = |label: &str| Address::hash(label.as_bytes());
+    let (a, b) = (address("left-subj"), address("right-subj"));
+    let owners: FxHashMap<Address, usize> =
+      [(a.clone(), 0), (b.clone(), 1)].into_iter().collect();
+    // Right depends on left (`a`): discharged! Left depends on right (`b`): NOT discharged!
+    let left = Statement::new(
+      crate::tests::ctx(),
+      SubjectTree::canonical(vec![a.clone()], ShardSet::singleton(0, 2))
+        .unwrap(),
+      CanonicalTree::from_sorted(vec![b.clone()]).unwrap(),
+    );
+    let right = Statement::new(
+      crate::tests::ctx(),
+      SubjectTree::canonical(vec![b.clone()], ShardSet::singleton(1, 2))
+        .unwrap(),
+      CanonicalTree::from_sorted(vec![a.clone()]).unwrap(),
+    );
+    for structural in [false, true] {
+      let out = Statement::join(&left, &right, structural, &owners).unwrap();
+      let rem: Vec<Address> =
+        out.assumptions.as_ref().map(|t| t.leaves.to_vec()).unwrap_or_default();
+      assert_eq!(
+        rem,
+        vec![b.clone()],
+        "left assumption b must survive; right assumption a must discharge"
+      );
+      if structural {
+        let paths =
+          structural_path_advice(&left, &right, &out, &owners).unwrap();
+        let by_addr: FxHashMap<Address, Vec<u8>> = paths.into_iter().collect();
+        assert_eq!(by_addr[&b], vec![0], "left assumption must get choice 0");
+        assert_eq!(
+          by_addr[&a].first(),
+          Some(&1),
+          "right assumption owned by left must get choice 1"
+        );
+      }
+    }
   }
 }

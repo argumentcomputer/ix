@@ -6,9 +6,9 @@ use ark_bn254::{Fq, Fr, G1Affine};
 use ark_ec::AffineRepr;
 use ark_ff::{BigInteger, PrimeField};
 use ix_proof_compression::{
+  aiur_backend::native_field::integer,
   aiur_backend::{Bn254, fq, g1, pairing},
   kzg::Scalar,
-  recursive::native_field::integer,
 };
 use num_bigint::BigUint;
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
@@ -52,7 +52,7 @@ fn canonical_four_chunk_encoding_matches_compressed_point_convention() {
     [Bn254.zero(), power(126), Bn254.zero(), power(126)]
   );
   let parameters =
-    ix_proof_compression::pipeline::ignition_parameters().unwrap();
+    ix_proof_compression::kzg::srs::ignition::ignition_parameters();
   let (powers, _) = pairing::verifier_anchors(&parameters);
   for points in [
     [g, -g],

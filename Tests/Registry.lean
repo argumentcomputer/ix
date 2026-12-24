@@ -109,10 +109,10 @@ def Tier.parse? (s : String) : Option (Tier → Bool) :=
 
 /-- What an entry runs. -/
 inductive Body where
-  /-- LSpec suites (values; built when their module initializes, as before). -/
-  | suite (tests : List LSpec.TestSeq)
-  /-- LSpec suites built by an IO action when the entry is selected. -/
-  | suiteIO (tests : IO (List LSpec.TestSeq))
+  /-- LSpec v3 specification (deferred; zero work at module initialization). -/
+  | suite (spec : LSpec.Spec)
+  /-- LSpec v3 specification built by an IO action when the entry is selected. -/
+  | suiteIO (spec : IO LSpec.Spec)
   /-- A runner; its result is the exit code. -/
   | runner (run : IO UInt32)
   /-- A runner that takes the test binary's Lean environment. -/
@@ -123,35 +123,15 @@ structure Entry where
   tier : Tier
   body : Body
 
-/-- Smart constructors, so that a registration reads `.suite "name" tier tests`. -/
-def Entry.suite (name : String) (tier : Tier) (tests : List LSpec.TestSeq) : Entry :=
-  ⟨name, tier, .suite tests⟩
-def Entry.suiteIO (name : String) (tier : Tier) (tests : IO (List LSpec.TestSeq)) : Entry :=
-  ⟨name, tier, .suiteIO tests⟩
+/-- Smart constructors, so that a registration reads `.suite "name" tier spec`. -/
+def Entry.suite (name : String) (tier : Tier) (spec : LSpec.Spec) : Entry :=
+  ⟨name, tier, .suite spec⟩
+def Entry.suiteIO (name : String) (tier : Tier) (spec : IO LSpec.Spec) : Entry :=
+  ⟨name, tier, .suiteIO spec⟩
 def Entry.runner (name : String) (tier : Tier) (run : IO UInt32) : Entry :=
   ⟨name, tier, .runner run⟩
 def Entry.env (name : String) (tier : Tier) (run : Lean.Environment → IO UInt32) : Entry :=
   ⟨name, tier, .env run⟩
-
-/-- `tests` with every `individualIO` check started now, each on a thread of
-its own with its output captured; each check of the result waits for its
-thread and then prints that output, so results and output keep their order.
-For a suite of independent long checks, the suite takes as long as its
-longest check rather than their sum. -/
-def startChecks : LSpec.TestSeq → IO LSpec.TestSeq
-  | .individualIO descr shown check next => do
-    let task ← IO.asTask (IO.FS.withIsolatedStreams check) .dedicated
-    return .individualIO descr shown (do
-      let (output, result) ← IO.ofExcept (← IO.wait task)
-      IO.print output
-      return result) (← startChecks next)
-  | .individual descr p shown inst next => return .individual descr p shown inst (← startChecks next)
-  | .group descr tests next => return .group descr (← startChecks tests) (← startChecks next)
-  | .done => return .done
-
-/-- `suites`, their checks started at once (`startChecks`). -/
-def concurrently (suites : List LSpec.TestSeq) : IO (List LSpec.TestSeq) :=
-  suites.mapM startChecks
 
 /-- A workflow line without its YAML comment: from the first `#` at the line's
 start or after a space or a tab. A `#` inside a quoted string after a space is
@@ -306,6 +286,7 @@ structure Options where
   exclude : List String := []
   list : Bool := false
   listGate : Option (Tier → Bool) := none
+  threads : Nat := 1
 
 def parseArgs : List String → Options → Except String Options
   | [], o => .ok o
@@ -318,10 +299,24 @@ def parseArgs : List String → Options → Except String Options
   | "--list" :: rest, o => parseArgs rest { o with list := true }
   | "--ignored" :: rest, o => parseArgs rest { o with ignored := true }
   | "--include-ignored" :: rest, o => parseArgs rest { o with includeIgnored := true }
+  | "-j" :: val :: rest, o | "--threads" :: val :: rest, o =>
+    match val.toNat? with
+    | some n => if n == 0 then .error "--threads must be at least 1" else parseArgs rest { o with threads := n }
+    | none => .error s!"expected natural number for --threads, got '{val}'"
   | a :: rest, o =>
     if a.startsWith "--exclude=" then
       let xs := ((a.drop "--exclude=".length).toString.splitOn ",").filter (!·.isEmpty)
       parseArgs rest { o with exclude := o.exclude ++ xs }
+    else if a.startsWith "--threads=" then
+      let val := (a.drop "--threads=".length).toString
+      match val.toNat? with
+      | some n => if n == 0 then .error "--threads must be at least 1" else parseArgs rest { o with threads := n }
+      | none => .error s!"expected natural number for --threads, got '{val}'"
+    else if a.startsWith "-j" && a.length > 2 then
+      let val := (a.drop 2).toString
+      match val.toNat? with
+      | some n => if n == 0 then .error "-j must be at least 1" else parseArgs rest { o with threads := n }
+      | none => .error s!"expected natural number for -j, got '{val}'"
     else if a.startsWith "-" then .error s!"unknown option '{a}'"
     else parseArgs rest { o with names := o.names ++ [a] }
 
@@ -345,12 +340,115 @@ def select (entries : List Entry) (o : Options) : Except String (List Entry) := 
   if out.isEmpty then throw "nothing selected"
   return out
 
-def runEntry (getEnv : IO Lean.Environment) (e : Entry) : IO UInt32 := do
+/-- Escape `%`, `\r`, and `\n` for GitHub Actions workflow commands (`::error::`). -/
+def escapeGithubAnnotation (s : String) : String :=
+  ((s.replace "%" "%25").replace "\r" "%0D").replace "\n" "%0A"
+
+private def containsSubstr (haystack needle : String) : Bool :=
+  (haystack.splitOn needle).length > 1
+
+private def truncateSingleLine (maxChars : Nat) (s : String) : String :=
+  if s.length ≤ maxChars then s else (s.take maxChars).toString ++ "..."
+
+/-- Pick the first meaningful failing line from captured stdout/stderr:
+checks explicit failure markers first (so passing negative-control lines mentioning
+`error` do not shadow a later `FAILED` / `× ` line), then general error/exception
+markers, and finally the last non-empty line. -/
+def firstFailureLineInOutput (output : String) : Option String :=
+  let lines := (output.splitOn "\n").map (fun l => l.trimAscii.toString) |>.filter (!·.isEmpty)
+  let explicitFail (l : String) : Bool :=
+    containsSubstr l "FAILED" || containsSubstr l "FAIL:" ||
+    containsSubstr l "[FAIL]" || containsSubstr l "× "
+  let errorMarker (l : String) : Bool :=
+    containsSubstr l "uncaught" || containsSubstr l "exception" ||
+    containsSubstr l "error:" || containsSubstr l "Error:" ||
+    containsSubstr l "mismatch" || containsSubstr l "unexpected"
+  match lines.find? explicitFail with
+  | some l => some l
+  | none =>
+    match lines.find? errorMarker with
+    | some l => some l
+    | none => lines.getLast?
+
+/-- Extract a concise one-line failure summary from a failing `ReportTree`. -/
+def firstFailureSubline (entryName : String) (rep : LSpec.ReportTree) : String :=
+  let raw := match rep.failures[0]? with
+    | none => "failed"
+    | some leaf =>
+      let firstDetailLine :=
+        ((leaf.result.details.splitOn "\n").map (fun l => l.trimAscii.toString) |>.filter (!·.isEmpty)).head?
+      if leaf.name == entryName then
+        match firstFailureLineInOutput leaf.capturedOutput with
+        | some l => l
+        | none =>
+          match firstDetailLine with
+          | some d => d
+          | none => if leaf.result.summary.isEmpty then "failed" else leaf.result.summary
+      else
+        let label := if leaf.path.isEmpty then leaf.name else "/".intercalate leaf.path.toList
+        if !leaf.result.summary.isEmpty then s!"{label}: {leaf.result.summary}"
+        else match firstDetailLine with
+          | some d => s!"{label}: {d}"
+          | none => label
+  truncateSingleLine 300 raw
+
+/-- Format a GitHub Actions `::error::` annotation for a failing `IxTests` entry. -/
+def githubErrorAnnotation (entryName detail : String) : String :=
+  s!"::error::[ixtests] {escapeGithubAnnotation entryName}: FAILED — {escapeGithubAnnotation detail}"
+
+private def runSuiteTreeDetailed (entryName : String) (tree : LSpec.TestTree) (threads : Nat) :
+    IO (UInt32 × Option String) := do
+  let useColor := (← IO.getEnv "NO_COLOR").isNone
+  let (report, summary) ← LSpec.runTree tree { threads }
+  let body := LSpec.Processors.formatReport report useColor false
+  unless body.isEmpty do
+    IO.println body
+  IO.println (LSpec.Processors.formatSummary report summary useColor)
+  if summary.allPassed then
+    return (0, none)
+  else
+    return (1, some (firstFailureSubline entryName report))
+
+private def runEntryDetailed (getEnv : IO Lean.Environment) (threads : Nat) (e : Entry) :
+    IO (UInt32 × Option String) := do
   match e.body with
-  | .suite tests => LSpec.lspecIO (.ofList [(e.name, tests)]) []
-  | .suiteIO tests => LSpec.lspecIO (.ofList [(e.name, ← tests)]) []
-  | .runner run => run
-  | .env run => run (← getEnv)
+  | .suite spec =>
+    let tree ← spec.toTestTree e.name
+    runSuiteTreeDetailed e.name tree threads
+  | .suiteIO mkSpec =>
+    let spec ← mkSpec
+    let tree ← spec.toTestTree e.name
+    runSuiteTreeDetailed e.name tree threads
+  | .runner run => return (← run, none)
+  | .env run => return (← run (← getEnv), none)
+
+def runEntry (getEnv : IO Lean.Environment) (threads : Nat) (e : Entry) : IO UInt32 := do
+  return (← runEntryDetailed getEnv threads e).1
+
+/-- Convert an `Entry` into a `TestTree` so all selected entries can share a
+    single bounded LSpec v3 `WorkerPool` when `threads > 1`. -/
+private def entryToTestTree (getEnv : IO Lean.Environment) (e : Entry) : IO LSpec.TestTree := do
+  match e.body with
+  | .suite spec => spec.toTestTree e.name
+  | .suiteIO mkSpec =>
+    let spec ← mkSpec
+    spec.toTestTree e.name
+  | .runner run =>
+    return .leaf e.name #[] fun _ => do
+      let code ← run
+      if code == 0 then return .pass
+      else return .fail s!"exited with code {code}"
+  | .env run =>
+    return .leaf e.name #[] fun _ => do
+      let env ← getEnv
+      let code ← run env
+      if code == 0 then return .pass
+      else return .fail s!"exited with code {code}"
+
+/-- Total duration across all leaves of a `ReportTree`. -/
+private partial def reportTreeDuration : LSpec.ReportTree → Nat
+  | .leaf r => r.durationMs
+  | .group _ cs => cs.foldl (fun acc c => acc + reportTreeDuration c) 0
 
 /-- Internal dispatch shared by `run`, `runScoped`, and `runManual`. -/
 private def runEntries (entries : List Entry) (loadEnv : IO Lean.Environment)
@@ -371,24 +469,58 @@ private def runEntries (entries : List Entry) (loadEnv : IO Lean.Environment)
   -- Non-primary entries ran after the dispatcher's `get_env!`, which also
   -- set the Lean search path; keep the search path without the import.
   if selected.any (!isPrimary ·) then initLeanSearchPath
-  let envRef ← IO.mkRef (none : Option Lean.Environment)
-  let getEnv : IO Lean.Environment := do
-    if let some env ← envRef.get then return env
-    let env ← loadEnv
-    envRef.set (some env)
-    return env
+  let envMutex ← Std.Mutex.new (none : Option Lean.Environment)
+  let getEnv : IO Lean.Environment :=
+    envMutex.atomically do
+      if let some env ← get then return env
+      let env ← loadEnv
+      set (some env)
+      return env
+  let ghActions := (← IO.getEnv "GITHUB_ACTIONS") == some "true"
+  if o.threads > 1 && selected.length > 1 then
+    -- Run ALL selected entries inside one shared bounded LSpec v3 WorkerPool!
+    let mut children := Array.mkEmpty selected.length
+    for e in selected do
+      children := children.push (← entryToTestTree getEnv e)
+    let combined : LSpec.TestTree := .group "" children
+    let (report, summary) ← LSpec.runTree combined { threads := o.threads }
+    let useColor := (← IO.getEnv "NO_COLOR").isNone
+    let entryReports := match report with
+      | .group _ cs => cs
+      | other => #[other]
+    let mut failed : Array String := #[]
+    for h : i in [:selected.length] do
+      let e := selected[i]
+      let rep := entryReports.getD i (.group e.name #[])
+      let s := rep.summarize
+      let ms := reportTreeDuration rep
+      if s.allPassed then
+        IO.println s!"[ixtests] {e.name}: ok {ms} ms ({s.passed} tests)"
+      else
+        let rendered := LSpec.Processors.formatReport rep useColor false
+        unless rendered.isEmpty do IO.eprintln rendered
+        IO.println s!"[ixtests] {e.name}: FAILED ({s.failed} failed) {ms} ms"
+        if ghActions then
+          IO.println (githubErrorAnnotation e.name (firstFailureSubline e.name rep))
+        failed := failed.push e.name
+    IO.println s!"[ixtests] {selected.length - failed.size} of {selected.length} passed\
+      {if failed.isEmpty then "" else s!"; failed: {", ".intercalate failed.toList}"} \
+      ({summary.totalDurationMs} ms wall, threads={o.threads})"
+    return if failed.isEmpty then 0 else 1
   let mut first : UInt32 := 0
   let mut failed : Array String := #[]
   for e in selected do
     let start ← IO.monoMsNow
-    let code ← try runEntry getEnv e catch ex => do
+    let (code, detail?) ← try runEntryDetailed getEnv o.threads e catch ex => do
       IO.eprintln s!"[ixtests] {e.name}: uncaught exception: {ex}"
-      pure 1
+      pure (1, some s!"uncaught exception: {ex}")
     let ms := (← IO.monoMsNow) - start
     if code == 0 then
       IO.println s!"[ixtests] {e.name}: ok {ms} ms"
     else
       IO.println s!"[ixtests] {e.name}: FAILED (exit {code}) {ms} ms"
+      if ghActions then
+        IO.println (githubErrorAnnotation e.name (detail?.getD s!"exit {code}"))
       failed := failed.push e.name
       if first == 0 then first := code
   IO.println s!"[ixtests] {selected.length - failed.size} of {selected.length} passed\
@@ -479,5 +611,45 @@ private def picks (args : List String) : List String :=
 -- a longer key that a job's key is a prefix of does not run that job
 #guard (problems demo [("w", "--tier ci:misc-extra")]).contains
   "no workflow runs '--tier ci:misc'"
+
+-- GitHub Actions failure annotation formatting and sub-line extraction
+private def sampleRunnerFailure : LSpec.ReportTree :=
+  .leaf {
+    name := "kernel-depth"
+    path := #["kernel-depth"]
+    tags := #[]
+    result := LSpec.TestResult.fail "exited with code 1"
+    durationMs := 12
+    capturedOutput := "  control 1000000: aborted\n  walk-spine 16384: 900 ms (bound 500 ms)  FAILED\n"
+  }
+
+private def sampleSuiteFailure : LSpec.ReportTree :=
+  .group "claim-policy" #[
+    .leaf {
+      name := "pass-case"
+      path := #["claim-policy", "pass-case"]
+      tags := #[]
+      result := LSpec.TestResult.pass
+      durationMs := 1
+    },
+    .leaf {
+      name := "fail-case"
+      path := #["claim-policy", "fail-case"]
+      tags := #[]
+      result := LSpec.TestResult.fail "expected true, got false"
+      durationMs := 2
+    }
+  ]
+
+#guard escapeGithubAnnotation "100% ok\r\nline2" == "100%25 ok%0D%0Aline2"
+#guard githubErrorAnnotation "kernel-depth" "nested0 32000: 1500 ms (bound 1000 ms)  FAILED" ==
+  "::error::[ixtests] kernel-depth: FAILED — nested0 32000: 1500 ms (bound 1000 ms)  FAILED"
+#guard firstFailureLineInOutput
+  "  delta 150000: declined: internal error: fuel exhausted\n  nested0 32000: slow in 1500 ms (bound 1000 ms)  FAILED\nkernel-depth: 1 cases failed" ==
+  some "nested0 32000: slow in 1500 ms (bound 1000 ms)  FAILED"
+#guard firstFailureSubline "kernel-depth" sampleRunnerFailure ==
+  "walk-spine 16384: 900 ms (bound 500 ms)  FAILED"
+#guard firstFailureSubline "claim-policy" sampleSuiteFailure ==
+  "claim-policy/fail-case: expected true, got false"
 
 end Tests.Registry

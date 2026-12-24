@@ -101,6 +101,70 @@ theorem System.ProvenanceModel.sound_encoded (model : system.ProvenanceModel pro
   subst otherResult
   exact evaluated
 
+/-- Height-bounded counterpart of `derivation_sound`: a derivation tree of height
+`tree.height` yields a ROM evaluation of call depth at most `tree.height`. -/
+theorem System.ProvenanceModel.derivation_sound_bounded (model : system.ProvenanceModel program)
+    (valid : rom.Valid) {message : Message F} (tree : Derivation system rom message)
+    {args : List (Value F)} (arguments : DecodesValues program.enums message.args args)
+    (trusted : ∀ value ∈ args, (rom.decode program.enums).Provenance value) :
+    ∃ result, message.result.decode program.enums = some result ∧
+      ROMEvalCallN (rom.decode program.enums) program tree.height message.channel args result ∧
+      (rom.decode program.enums).Provenance result := by
+  suffices ∀ args, DecodesValues program.enums message.args args →
+      (∀ value ∈ args, (rom.decode program.enums).Provenance value) →
+      ∃ result, message.result.decode program.enums = some result ∧
+        ROMEvalCallN (rom.decode program.enums) program tree.height message.channel args result ∧
+        (rom.decode program.enums).Provenance result from this args arguments trusted
+  clear arguments trusted args
+  induction tree using Derivation.rec
+    (motive_2 := fun messages ts => ∀ message ∈ messages, ∀ args,
+      DecodesValues program.enums message.args args →
+      (∀ value ∈ args, (rom.decode program.enums).Provenance value) →
+      ∃ result, message.result.decode program.enums = some result ∧
+        ROMEvalCallN (rom.decode program.enums) program ts.height message.channel args result ∧
+        (rom.decode program.enums).Provenance result) with
+  | node chip row lookup rowValid children ih =>
+      intro args arguments trusted
+      obtain ⟨result, decoded, ⟨locals, body, prepared, evaluated⟩, resultTrusted⟩ :=
+        model.sound rom valid (.node chip row lookup rowValid)
+          (ROMEvalCallN (rom.decode program.enums) program children.height) (by
+            intro premise member args arguments trusted
+            obtain ⟨value, decoded, evaluated, _⟩ := ih premise member args arguments trusted
+            exact ⟨value, decoded, evaluated⟩)
+          (fun _ _ _ evaluated trusted =>
+            evaluated.toROMEvalCall.provenance (WireROM.decode_valid valid) trusted)
+          args arguments trusted
+      exact ⟨result, decoded, ⟨locals, body, prepared, evaluated⟩, resultTrusted⟩
+  | table member =>
+      intro args arguments trusted
+      obtain ⟨result, decoded, ⟨locals, body, prepared, evaluated⟩, resultTrusted⟩ :=
+        model.sound rom valid (.table _ member) (fun _ _ _ => False)
+          (by simp [RuleInstance.premises])
+          (fun _ _ _ evaluated _ => False.elim evaluated)
+          args arguments trusted
+      exact ⟨result, decoded, ⟨locals, body, prepared, evaluated⟩, resultTrusted⟩
+  | nil => simp_all
+  | cons _ _ head tail =>
+      rename_i message member args arguments trusted
+      rcases List.mem_cons.mp member with rfl | member
+      · obtain ⟨result, decoded, evaluated, resultTrusted⟩ := head args arguments trusted
+        exact ⟨result, decoded, evaluated.mono (Nat.le_max_left _ _), resultTrusted⟩
+      · obtain ⟨result, decoded, evaluated, resultTrusted⟩ := tail message member args arguments trusted
+        exact ⟨result, decoded, evaluated.mono (Nat.le_max_right _ _), resultTrusted⟩
+
+theorem System.ProvenanceModel.sound_encoded_bounded (model : system.ProvenanceModel program)
+    (valid : rom.Valid) {bound : Nat} {name : String} {wires : List (WireValue F)} {output : WireValue F}
+    (derived : DerivesBounded system rom bound ⟨name, wires, output⟩)
+    {args : List (Value F)} {result : Value F}
+    (arguments : DecodesValues program.enums wires args) (decoded : output.decode program.enums = some result)
+    (trusted : ∀ value ∈ args, (rom.decode program.enums).Provenance value) :
+    ROMEvalCallN (rom.decode program.enums) program bound name args result := by
+  obtain ⟨tree, hbound⟩ := derived
+  obtain ⟨otherResult, otherDecoded, evaluated, _⟩ := model.derivation_sound_bounded valid tree arguments trusted
+  have sameResult := Option.some.inj (decoded.symm.trans otherDecoded)
+  subst otherResult
+  exact evaluated.mono hbound
+
 /-- Validated pointer-free public inputs start the induction. The decoded
 return is a conclusion, not a public-input assumption. -/
 theorem System.ProvenanceModel.derivation_evaluates (model : system.ProvenanceModel program)
@@ -322,5 +386,61 @@ theorem System.ProvenanceModel.heap_sound (model : system.ProvenanceModel progra
     exact List.forall₂_same.mpr (fun value member => Represents.of_pointerFree value (free value member) _)
   obtain ⟨source, heap, evaluated, _, related⟩ := evaluated.realize (WireROM.decode_valid valid) relatedArgs
   exact ⟨source, heap, evaluated, related⟩
+
+end Aiur.Circuit
+
+namespace Aiur.Circuit
+
+variable {F : Type} [Field F] [DecidableEq F] {program : Program F} {system : System F}
+
+/-- Heap completeness exposing the concrete encoded ROM together with both
+`HeapCells` and `Represents` on pointer-bearing return values. -/
+theorem System.ProvenanceModel.heap_complete_represents (model : system.ProvenanceModel program)
+    (checked : typecheck program = .ok ()) (tags : program.enums.tagsValid F = true)
+    (enums : system.enums = program.enums)
+    {name : String} {args : List (SourceValue F)} {value : SourceValue F} {heap : Heap F}
+    (entry : checkEntry program name = .ok ()) (evaluated : ExactEvalFn program name args [] value heap)
+    (encode : Nat → F)
+    (distinct : ∀ i j, i < heap.length → j < heap.length → encode i = encode j → i = j) :
+    let rom := (ROM.ofHeap heap encode).encode program.enums
+    ∃ wires output,
+      DecodesValues system.enums wires (entryValues args) ∧
+      output.decode system.enums = some (value.mapAddress encode) ∧
+      Message.WellFormed system.enums ⟨name, wires, output⟩ ∧
+      Message.PublicArguments system.enums ⟨name, wires, output⟩ ∧
+      rom.Valid ∧
+      Derives system rom ⟨name, wires, output⟩ ∧
+      HeapCells (rom.decode program.enums) encode heap ∧
+      Represents (rom.decode program.enums) heap value (value.mapAddress encode) := by
+  have baseEval := evaluated.toEvalFn
+  have free := baseEval.public_pointerFree entry
+  have heapGood := (baseEval.heap_good checked (by simp [Heap.Good])
+    (fun arg member => Value.pointerNames_of_free (free arg member))).2
+  let table := ROM.ofHeap heap encode
+  have good := ROM.ofHeap_good heapGood encode
+  have decodeTable := ROM.decode_encode model.declarations tags good
+  have body := evaluated.toROM (ROM.ofHeap_cells heap encode) distinct
+  have encodedBody : ROMEvalCall ((table.encode program.enums).decode program.enums) program name
+      (args.map (Value.mapAddress encode)) (value.mapAddress encode) := by
+    rw [decodeTable]; exact body
+  obtain ⟨wires, output, arguments, decoded, derives⟩ := model.evaluation_complete encodedBody
+  rw [entryValues_eq free encode] at arguments
+  have argsFree : ∀ arg ∈ entryValues args, arg.type.pointerFree program.enums = true := by
+    intro arg member
+    obtain ⟨source, sourceMember, rfl⟩ := List.mem_map.mp member
+    simpa using (baseEval.publicArguments entry source sourceMember).1
+  have tableValid := ROM.encode_valid model.declarations good (ROM.ofHeap_valid heap encode distinct)
+  obtain ⟨cells, represents⟩ := represents_of_ofHeap_encode checked tags entry baseEval encode
+  refine ⟨wires, output, ?_, ?_, ?_, ?_, tableValid, derives, cells, represents⟩
+  · simpa only [enums] using arguments
+  · simpa only [enums] using decoded
+  · exact ⟨by simpa only [enums] using arguments.each,
+      by simpa only [enums] using
+        (show ∃ value, output.decode program.enums = some value from ⟨_, decoded⟩)⟩
+  · simpa only [enums, Message.PublicArguments] using provenance_public_arguments arguments argsFree
+
+/-- info: 'Aiur.Circuit.System.ProvenanceModel.heap_complete_represents' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms System.ProvenanceModel.heap_complete_represents
 
 end Aiur.Circuit

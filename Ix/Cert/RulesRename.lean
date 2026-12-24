@@ -1,8 +1,8 @@
-import IxC.Kernel.Rules.Rel
-import IxC.Kernel.Rules.NatOffset
-import IxC.Kernel.Verify.Rename.Core7
-import IxC.Kernel.Verify.Rename.Native3
-import IxC.Kernel.Verify.Leaves
+import IxCK.Kernel.Rules.Rel
+import IxCK.Kernel.Rules.NatOffset
+import IxCK.Kernel.Verify.Rename.Core7
+import IxCK.Kernel.Verify.Rename.Native3
+import IxCK.Kernel.Verify.Leaves
 
 /-! # The rules tier commutes with renaming
 
@@ -10,7 +10,7 @@ The six relations of the rules tier (`Rules.Red`, `Rules.DefEq`, `Rules.Infer`,
 `Rules.Certs`, `Rules.DefEqList`, `Rules.EtaProjCerts`) are preserved by a renaming
 of the input keys, `Expr.mapKeys f`, between environments related as the renaming
 walk relates them (`EnvRelG`). This is the derivation-level counterpart of the
-run-level simulations (`IxC/Kernel/Verify/Rename/Core*.lean`), and it reuses their
+run-level simulations (`IxCK/Kernel/Verify/Rename/Core*.lean`), and it reuses their
 per-helper commutations.
 
 **The hypotheses (`Renaming`).**
@@ -330,6 +330,16 @@ theorem infer_good (found : ∀ (k : Key md) (c : ConstantInfo md), env.find? k 
       · exact hty
       · exact hl l (by simp only [Expr.fvarLeaves, List.mem_append]; exact Or.inl h')
   | _, _, _, _, .lam hs _ hbt _ _ _ _, hg, hl => by
+    have hty := infer_good found roles (hs hg) rfl
+      (fun l h => hl l (by simp only [Expr.fvarLeaves, List.mem_append]; exact Or.inl h))
+    refine ⟨hty, good_of_instantiate1 _ 0 (infer_good found roles hbt hg fun l h => ?_)⟩
+    rcases Expr.fvarLeaves_instantiate1 _ 0 h with h' | h'
+    · exact hl l (by simp only [Expr.fvarLeaves, List.mem_append]; exact Or.inr h')
+    · simp only [Expr.fvarLeaves, List.mem_cons] at h'
+      rcases h' with rfl | h'
+      · exact hty
+      · exact hl l (by simp only [Expr.fvarLeaves, List.mem_append]; exact Or.inl h')
+  | _, _, _, _, .lamPW hs _ hbt _ _, hg, hl => by
     have hty := infer_good found roles (hs hg) rfl
       (fun l h => hl l (by simp only [Expr.fvarLeaves, List.mem_append]; exact Or.inl h))
     refine ⟨hty, good_of_instantiate1 _ 0 (infer_good found roles hbt hg fun l h => ?_)⟩
@@ -914,6 +924,17 @@ theorem infer_rename (hR : Renaming P f env env') :
       (fun h => (infer_rename hR (hbtt (hn h)) gbt).2)
       (fun h => (red_rename hR (hv (hn h)) (infer_rename hR (hbtt (hn h)) gbt).1).2)
       (fun h => hz (hn h))
+    simpa using key
+  | _, _, _, _, .lamPW hs hu hbt hnone htspw, he => by
+    obtain ⟨gbt, ibt⟩ := infer_rename hR hbt (good_inst_fvar he.2 he.1)
+    simp only [Expr.mapKeys_instantiate1, Expr.mapKeys] at ibt
+    refine ⟨⟨he.1, Expr.Good.abstract1 gbt _ _⟩, ?_⟩
+    have key := Infer.lamPW (env := env')
+      (fun hg => (infer_rename hR (hs hg) he.1).2)
+      (fun hg => (red_rename hR (hu hg) (infer_rename hR (hs hg) he.1).1).2)
+      ibt
+      (by rw [Expr.lamPw_mapKeys]; exact hnone)
+      (by rw [typeSortPW_ren hR.rel gbt]; exact htspw)
     simpa using key
   | _, _, _, _, .app htf hw hta hd, he => by
     obtain ⟨gtf, itf⟩ := infer_rename hR htf he.1

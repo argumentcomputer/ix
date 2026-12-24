@@ -4,7 +4,7 @@ import Ix.IxVM.ClaimHarness
 import Ix.Shard.Environment
 import Ix.KernelCheck.Step
 import Tests.Ix.IxVM.Harness
-import IxVM.Fixture
+import IxVM_A.Fixture
 
 /-!
 # The binder-data annotator
@@ -345,7 +345,7 @@ private def pre (n : Nat) (s : String) : String := String.ofList (s.toList.take 
 
 /-- The extended diagnosis of one witness (`IX_PW_DIAG2=1`): the store's
 recursor-index conflicts (records filed under one block's motive), the role
-bindings of the `Bool` roles, the install order at each refusal, and IxC's own
+bindings of the `Bool` roles, the install order at each refusal, and IxCK's own
 record check (`checkLoop`, phase B included, no lenient install) over the same
 records in the same order. -/
 def diagnose2 (env : Ixon.Env) (io : Aiur.IOBuffer) : IO Unit := do
@@ -397,12 +397,12 @@ def diagnose2 (env : Ixon.Env) (io : Aiur.IOBuffer) : IO Unit := do
   IO.println s!"PWDIAG2 install order: {addresses.size} records"
   for (a, why) in k.failures.extract 0 30 do
     IO.println s!"PWDIAG2 refused at {(pos[a]?).getD 0}: {nameOf a}: {cut why}"
-  -- IxC's own record check over the same records, in the same order
+  -- IxCK's own record check over the same records, in the same order
   let rows ← IO.mkRef (#[] : Array Benchmarks.Kernel.CheckIxeStep.Row)
   let out ← Benchmarks.Kernel.CheckIxeStep.checkLoop s (fun a => #[nameOf a]) addresses {}
     (fun row => if row.outcome == "accept" || row.outcome == "typed" then pure ()
       else rows.modify (·.push row)) (tier := true)
-  IO.println s!"PWDIAG2 strict IxC over the same records: {out.counts.toList}"
+  IO.println s!"PWDIAG2 strict IxCK over the same records: {out.counts.toList}"
   for (why, n) in (histogram ((← rows.get).map (cut ·.reason))).extract 0 12 do
     IO.println s!"PWDIAG2 strict reason {n}: {why}"
   for row in (← rows.get).extract 0 40 do
@@ -457,7 +457,7 @@ fixture (`verify_constant`, `verify_transitive`) run with the binding assumed, s
 they read neither the evidence nor the bound roles outside that closure, which a
 claim's witness carries (`IxVM.ClaimHarness.closureFrom`). -/
 def fixture (env : Lean.Environment) : IO UInt32 := do
-  let outPath := (← IO.getEnv "IX_FIXTURE_OUT").getD "IxVM/IxVM/fixtures/nat-add-comm.ixf"
+  let outPath := (← IO.getEnv "IX_FIXTURE_OUT").getD "IxVM_A/IxVM_A/fixtures/nat-add-comm.ixf"
   let name := ``Nat.add_comm
   let ixon ← _root_.IxVM.ClaimHarness.loadIxonEnv name env
   let target ← _root_.IxVM.ClaimHarness.lookupAddr ixon name
@@ -470,7 +470,7 @@ def fixture (env : Lean.Environment) : IO UInt32 := do
     | some .abbrev => 0xFFFFFFFF
     | some (.regular n) => min (1 + n.toNat) 0xFFFFFFFE
     | none => 0
-  let mut constants : Array _root_.IxVM.Serialized := #[]
+  let mut constants : Array _root_.IxVM_A.Serialized := #[]
   let mut named : Std.HashSet Address := {}
   for a in (closure.toArray.qsort fun x y => x.cmpBytes y == .lt) do
     let some lc := ixon.consts[a]? | continue
@@ -478,7 +478,7 @@ def fixture (env : Lean.Environment) : IO UInt32 := do
     if let some c := lc.get? then
       for r in c.refs do named := named.insert r
   let blobs := (ixon.blobs.toArray.filter (named.contains ·.1)).qsort (fun x y => x.1.cmpBytes y.1 == .lt)
-    |>.map fun (a, b) => ({ address := words a, bytes := b.data.map (·.toNat), hint := 0 } : _root_.IxVM.Serialized)
+    |>.map fun (a, b) => ({ address := words a, bytes := b.data.map (·.toNat), hint := 0 } : _root_.IxVM_A.Serialized)
   -- the invalid proof: the theorem's statement with `Sort 0` as its proof
   let some c := ixon.getConst? target | throw (IO.userError s!"{name}'s record is missing")
   let .defn d := c.info | throw (IO.userError s!"{name}'s record is not a definition")
@@ -488,9 +488,9 @@ def fixture (env : Lean.Environment) : IO UInt32 := do
     -- the proof's block goes with the proof (root 1)
     binders := c.binders.filter fun b => b.shared || b.index != 1 }
   let invalidBytes := Ixon.ser invalidC
-  let invalid : _root_.IxVM.Serialized :=
+  let invalid : _root_.IxVM_A.Serialized :=
     { address := words (Address.blake3 invalidBytes), bytes := invalidBytes.data.map (·.toNat), hint := 0 }
-  let f : _root_.IxVM.Fixture := {
+  let f : _root_.IxVM_A.Fixture := {
     format := Ixon.wireFormatId, name := name.toString, address := words target,
     invalidProof := invalid, constants, blobs,
     roles := #[{ address := words binding.address, bytes := binding.bytes.data.map (·.toNat), hint := 0 }] }

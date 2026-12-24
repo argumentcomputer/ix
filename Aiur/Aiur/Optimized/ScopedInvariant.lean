@@ -66,7 +66,7 @@ mutual
               obtain ⟨ctorExtension, finalLayout⟩ := validateConstructors_scoped ctorRun
                 (choice_scoped choiceRun scopeLayout) (choice_child_bound choiceRun)
               exact ⟨(choice_extends choiceRun).trans ctorExtension, finalLayout⟩
-  termination_by sizeOf layout
+  termination_by structural layout
 
   theorem validateList_scoped {layouts : List Layout} {scope : ScopeId} {words : List (Polynomial F)}
       {before after : State F} (compiled : validateList scope layouts words before = .ok ((), after))
@@ -91,7 +91,7 @@ mutual
           obtain ⟨tailExtension, finalLayout⟩ := validateList_scoped tailRun middleLayout
             (headExtension.scopeValid scopeValid)
           exact ⟨headExtension.trans tailExtension, finalLayout⟩
-  termination_by sizeOf layouts
+  termination_by structural layouts
 
   theorem validateConstructors_scoped {constructors : List (String × Layout)} {branches : List ScopeId}
       {tag : Polynomial F} {payload : List (Polynomial F)} {index : Nat} {before after : State F}
@@ -106,12 +106,12 @@ mutual
             exact ⟨.refl _, scopeLayout⟩
         | cons => simp [validateConstructors] at compiled
     | cons ctor rest =>
-        cases hctor : ctor with
+        cases ctor with
         | mk ctorName ctorLayout =>
             cases branches with
             | nil => simp [validateConstructors] at compiled
             | cons branch branches =>
-                simp only [hctor, validateConstructors] at compiled
+                simp only [validateConstructors] at compiled
                 obtain ⟨⟨⟩, s₁, tagRun, payloadBind⟩ := bind_ok.mp compiled
                 obtain ⟨⟨⟩, s₂, payloadRun, paddingBind⟩ := bind_ok.mp payloadBind
                 obtain ⟨⟨⟩, s₃, paddingRun, tailRun⟩ := bind_ok.mp paddingBind
@@ -128,8 +128,7 @@ mutual
                 obtain ⟨tailExtension, finalLayout⟩ := validateConstructors_scoped tailRun paddingLayout
                   (fun child member => prefixExtension.scopeValid (branchesValid child (by simp [member])))
                 exact ⟨prefixExtension.trans tailExtension, finalLayout⟩
-  termination_by sizeOf constructors
-  decreasing_by all_goals simp_all only [List.cons.sizeOf_spec, Prod.mk.sizeOf_spec]; omega
+  termination_by structural constructors
 end
 
 theorem validateValue_scoped {decls : Declarations} {scope : ScopeId} {value : Symbolic F}
@@ -203,6 +202,89 @@ theorem failure_scoped {scope : ScopeId} {conditions : List (Polynomial F)} {bef
   obtain ⟨termsExtension, middleLayout⟩ := failure_terms_scoped termsRun scopeLayout
   exact ⟨termsExtension.trans (equation_grow equationRun),
     equation_scoped equationRun middleLayout (termsExtension.scopeValid scopeValid)⟩
+
+theorem compileFailures_scoped {scope : ScopeId} {previous : List (List (Polynomial F))}
+    {before after : State F} (compiled : compileFailures scope previous before = .ok ((), after))
+    (scopeLayout : before.Scoped) (scopeValid : scope < before.scopes.size) :
+    before.Extends after ∧ after.Scoped := by
+  have prove : ∀ n (previous : List (List (Polynomial F))), previous.length ≤ n →
+      ∀ {before after : State F}, compileFailures scope previous before = .ok ((), after) →
+      before.Scoped → scope < before.scopes.size → before.Extends after ∧ after.Scoped := by
+    intro n
+    induction n with
+    | zero =>
+        intro previous hlen before after hcomp hsc hsv
+        cases previous with
+        | nil =>
+            obtain ⟨_, rfl⟩ := pure_ok.mp (by simpa only [compileFailures] using hcomp)
+            exact ⟨.refl _, hsc⟩
+        | cons => simp at hlen
+    | succ n ih =>
+        intro previous hlen before after hcomp hsc hsv
+        match previous with
+        | [] =>
+            obtain ⟨_, rfl⟩ := pure_ok.mp (by simpa only [compileFailures] using hcomp)
+            exact ⟨.refl _, hsc⟩
+        | [d₁] :: [d₂] :: rest =>
+            unfold compileFailures at hcomp
+            split at hcomp
+            · obtain ⟨⟨⟩, middle, headRun, tailRun⟩ := bind_ok.mp hcomp
+              obtain ⟨hext, hmid⟩ := failure_scoped headRun hsc hsv
+              obtain ⟨text, hfin⟩ := ih rest (by simp at hlen; omega) tailRun hmid (hext.scopeValid hsv)
+              exact ⟨hext.trans text, hfin⟩
+            · obtain ⟨⟨⟩, middle, headRun, tailRun⟩ := bind_ok.mp hcomp
+              obtain ⟨hext, hmid⟩ := failure_scoped headRun hsc hsv
+              obtain ⟨text, hfin⟩ := ih ([d₂] :: rest) (by simp at hlen ⊢; omega) tailRun hmid (hext.scopeValid hsv)
+              exact ⟨hext.trans text, hfin⟩
+        | earlier :: rest =>
+            have hstep : ∀ {before after : State F},
+                (do failure scope earlier; compileFailures scope rest) before = .ok ((), after) →
+                before.Scoped → scope < before.scopes.size → before.Extends after ∧ after.Scoped := by
+              intro before after hrun hsc hsv
+              obtain ⟨⟨⟩, middle, headRun, tailRun⟩ := bind_ok.mp hrun
+              obtain ⟨hext, hmid⟩ := failure_scoped headRun hsc hsv
+              obtain ⟨text, hfin⟩ := ih rest (by simp at hlen; omega) tailRun hmid (hext.scopeValid hsv)
+              exact ⟨hext.trans text, hfin⟩
+            cases earlier with
+            | nil => exact hstep (by simpa only [compileFailures] using hcomp) hsc hsv
+            | cons d₁ ds₁ =>
+                cases ds₁ with
+                | cons => exact hstep (by simpa only [compileFailures] using hcomp) hsc hsv
+                | nil =>
+                    cases rest with
+                    | nil => exact hstep (by simpa only [compileFailures] using hcomp) hsc hsv
+                    | cons r₁ rs =>
+                        cases r₁ with
+                        | nil => exact hstep (by simpa only [compileFailures] using hcomp) hsc hsv
+                        | cons d₂ ds₂ =>
+                            cases ds₂ with
+                            | cons => exact hstep (by simpa only [compileFailures] using hcomp) hsc hsv
+                            | nil =>
+                                unfold compileFailures at hcomp
+                                split at hcomp
+                                · obtain ⟨⟨⟩, middle, headRun, tailRun⟩ := bind_ok.mp hcomp
+                                  obtain ⟨hext, hmid⟩ := failure_scoped headRun hsc hsv
+                                  obtain ⟨text, hfin⟩ := ih rs (by simp at hlen; omega) tailRun hmid (hext.scopeValid hsv)
+                                  exact ⟨hext.trans text, hfin⟩
+                                · obtain ⟨⟨⟩, middle, headRun, tailRun⟩ := bind_ok.mp hcomp
+                                  obtain ⟨hext, hmid⟩ := failure_scoped headRun hsc hsv
+                                  obtain ⟨text, hfin⟩ := ih ([d₂] :: rs) (by simp at hlen ⊢; omega) tailRun hmid (hext.scopeValid hsv)
+                                  exact ⟨hext.trans text, hfin⟩
+  exact prove previous.length previous le_rfl compiled scopeLayout scopeValid
+
+theorem compileArmFailures_scoped {decls : Declarations} {scrutinee : Symbolic F} {scope : ScopeId}
+    {previous : List (List (Polynomial F))} {before after : State F}
+    (compiled : compileArmFailures decls scrutinee scope previous before = .ok ((), after))
+    (scopeLayout : before.Scoped) (scopeValid : scope < before.scopes.size) :
+    before.Extends after ∧ after.Scoped := by
+  unfold compileArmFailures at compiled
+  cases hcomp : enumComplement? decls scrutinee previous with
+  | none =>
+      simp only [hcomp] at compiled
+      exact compileFailures_scoped compiled scopeLayout scopeValid
+  | some poly =>
+      simp only [hcomp] at compiled
+      exact ⟨equation_grow compiled, equation_scoped compiled scopeLayout scopeValid⟩
 
 theorem forIn_scoped {α : Type} {items : List α} {action : α → Build F Unit}
     {scope : ScopeId} {before after : State F}
@@ -604,7 +686,7 @@ mutual
         subst after
         obtain ⟨equalExtension, finalLayout⟩ := equalValue_structural equalRun step.2 (step.1.scopeValid scopeValid)
         exact ⟨step.1.trans equalExtension, finalLayout⟩
-  termination_by sizeOf expr
+  termination_by structural expr
 
   theorem lowerArgs_scoped {program : Program F} {function : String} {locals : Locals F}
       {scope : ScopeId} {args : List (Expr F)} {output : List (Symbolic F)} {before after : State F}
@@ -625,7 +707,7 @@ mutual
         obtain ⟨headExtension, headLayout⟩ := lower_scoped headRun scopeLayout scopeValid
         obtain ⟨tailExtension, finalLayout⟩ := lowerArgs_scoped tailRun headLayout (headExtension.scopeValid scopeValid)
         exact ⟨headExtension.trans tailExtension, finalLayout⟩
-  termination_by sizeOf args
+  termination_by structural args
 
   theorem lowerArms_scoped {program : Program F} {function : String} {locals : Locals F}
       {scrutinee : Symbolic F} {result : WireValue Witness} {branches : List ScopeId}
@@ -645,9 +727,9 @@ mutual
         cases arms with
         | nil => simp [lowerArms] at compiled
         | cons arm rest =>
-            cases armEq : arm with
+            cases arm with
             | mk pat body =>
-                simp only [armEq, lowerArms] at compiled
+                simp only [lowerArms] at compiled
                 obtain ⟨⟨conditions, bindings⟩, s₁, patternRun, equationsBind⟩ := bind_ok.mp compiled
                 have stateEq := pattern_unchanged patternRun
                 subst s₁
@@ -659,9 +741,8 @@ mutual
                     before = .ok ((), s₂) := bind_ok.mpr ⟨PUnit.unit, s₂, equationsRun, rfl⟩
                 have equationExtension := equations_grow equationsRun'
                 have equationLayout := equations_scoped equationsRun' scopeLayout branchValid
-                obtain ⟨failuresExtension, failuresLayout⟩ := forIn_scoped failuresRun equationLayout
+                obtain ⟨failuresExtension, failuresLayout⟩ := compileArmFailures_scoped failuresRun equationLayout
                   (equationExtension.scopeValid branchValid)
-                  (fun earlier _ {_ _} run layout bound => failure_scoped run layout bound)
                 have prefixExtension := equationExtension.trans failuresExtension
                 obtain ⟨bodyExtension, bodyLayout⟩ := lower_scoped bodyRun failuresLayout
                   (prefixExtension.scopeValid branchValid)
@@ -673,8 +754,7 @@ mutual
                 · obtain ⟨tailExtension, finalLayout⟩ := lowerArms_scoped tailRun bodyLayout
                     (fun child member => armsExtension.scopeValid (branchesValid child (by simp [member])))
                   exact ⟨armsExtension.trans tailExtension, finalLayout⟩
-  termination_by sizeOf arms
-  decreasing_by all_goals simp_all only [List.cons.sizeOf_spec, Prod.mk.sizeOf_spec]; omega
+  termination_by structural arms
 end
 
 end Aiur.Optimized.Compiler

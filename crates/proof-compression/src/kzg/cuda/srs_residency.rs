@@ -145,6 +145,15 @@ impl Cache {
       .min_by_key(|(_, entry)| entry.used)
       .map(|(i, _)| i)
   }
+
+  /// Evicts every cached SRS range and drops the persistent MSM workspace on
+  /// `device`.
+  pub(super) fn release<C: KzgCurve>(&mut self, device: &Device<'_>) {
+    while !self.entries.is_empty() {
+      self.evict::<C>(device, 0);
+    }
+    self.drop_workspace::<C>(device);
+  }
 }
 
 fn caches<C: KzgCurve>() -> &'static [Mutex<Cache>] {
@@ -155,6 +164,22 @@ fn caches<C: KzgCurve>() -> &'static [Mutex<Cache>] {
       .map(|_| Mutex::new(Cache::default()))
       .collect()
   })
+}
+
+/// Evicts all cached SRS ranges and persistent MSM workspaces for curve `C`
+/// across every initialized CUDA device without initializing CUDA if the cache
+/// was never used.
+pub(super) fn release<C: KzgCurve>() {
+  let Some(caches) = C::srs_caches_slot().get() else {
+    return;
+  };
+  let devices = Devices::get::<C>();
+  for (index, slot) in caches.iter().enumerate() {
+    let device = devices.acquire_at(index);
+    let mut cache =
+      slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    cache.release::<C>(&device);
+  }
 }
 
 pub(super) fn reclaimable<C: KzgCurve>(index: usize) -> usize {

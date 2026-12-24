@@ -1,11 +1,11 @@
-import IxC.Kernel.Admission.Theorems
+import IxCK.Kernel.Admission.Theorems
 import Ix.Ixon.Authenticated.Theorems
 import Tests.Ix.Kernel.Reader
 
 /-! # Binder modes in the checker
 
 An Ixon record keeps its binders' modes in its binder-data section and a
-`let`'s mode in the `let`'s header (`IxC/Ixon/Types/Modes.lean`). The checker
+`let`'s mode in the `let`'s header (`IxCK/Ixon/Types/Modes.lean`). The checker
 is mode-blind:
 
 * **The reader does not read modes.** A definition whose section gives
@@ -147,5 +147,42 @@ def foldOutcome (ds : Array (Ix.Kernel.Declaration .anon)) : Option String :=
 #guard Ix.Kernel.ConstantVal.matchesPin (md := .anon) Ix.Kernel.propextA Ix.Kernel.propextA
 #guard Ix.Kernel.ConstantVal.matchesPin
   { Ix.Kernel.propextA with type := withFirstPw (.ifAllZero []) Ix.Kernel.propextA.type } Ix.Kernel.propextA
+
+/-! ## `quickDefEq` binder `pw` discipline -/
+
+private def stubCoreFns : Ix.Kernel.CoreFns .source (Ix.Kernel.CheckM .source) where
+  whnfCore _ _ e := pure e
+  whnf _ e := pure e
+  infer _ _ := pure (.sort (.succ .zero))
+  defeq _ a b := pure (a == b)
+  annotate _ e := pure e
+  inferIO _ _ := pure (.sort (.succ .zero))
+
+private def pwForall (pw : Ix.Kernel.PropWhen) : Ix.Kernel.Expr .source :=
+  .forallE (.sort .zero) (.sort .zero) { pw }
+
+private def pwLam (pw : Ix.Kernel.PropWhen) : Ix.Kernel.Expr .source :=
+  .lam (.sort .zero) (.bvar 0) { pw }
+
+-- Inequivalent binder `pw` annotations on otherwise defeq `∀`s decline at `.verified` …
+#guard Ix.Kernel.quickDefEq .verified stubCoreFns 0
+    (pwForall (.ifAllZero [])) (pwForall .never)
+  matches .error (.notImplemented _)
+-- … and pass at `.trusted`.
+#guard Ix.Kernel.quickDefEq .trusted stubCoreFns 0
+    (pwForall (.ifAllZero [])) (pwForall .never)
+  matches .ok (some true)
+-- Equivalent `PropWhen` annotations (duplicate parameter indices deduplicated) pass at `.verified`.
+#guard Ix.Kernel.quickDefEq .verified stubCoreFns 0
+    (pwForall (.ifAllZero [0, 0]))
+    (pwForall (.ifAllZero [0]))
+  matches .ok (some true)
+-- Same discipline on `λ` congruence.
+#guard Ix.Kernel.quickDefEq .verified stubCoreFns 0
+    (pwLam (.ifAllZero [])) (pwLam .never)
+  matches .error (.notImplemented _)
+#guard Ix.Kernel.quickDefEq .trusted stubCoreFns 0
+    (pwLam (.ifAllZero [])) (pwLam .never)
+  matches .ok (some true)
 
 end Tests.Ix.Kernel.Contracts

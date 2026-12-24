@@ -816,8 +816,7 @@ fn get_mdata_stack_indexed(
 //   writes no child references at all.
 // * Every other reference (a structural slot whose bit is clear, and every
 //   call-site reference) is **explicit**: TagN (`f = 0`) of the backward
-//   delta `(i - 1 - c) mod 2^64`. Forward references are representable
-//   (wrapping), so every arena of `u64` indices has an encoding.
+//   delta `i - 1 - c`. Only children in [0, i) are accepted.
 //
 // The writer marks a slot implicit exactly when its child is `top - 1`, and
 // the reader rejects an explicit slot equal to `top - 1` and an implicit
@@ -877,7 +876,11 @@ fn put_em_ref(i: u64, c: u64, buf: &mut Vec<u8>) {
 }
 
 fn get_em_ref(i: u64, buf: &mut &[u8]) -> Result<u64, String> {
-  Ok(i.wrapping_sub(1).wrapping_sub(get_u64(buf)?))
+  let delta = get_u64(buf)?;
+  if delta >= i {
+    return Err(format!("metadata child must precede node {i}"));
+  }
+  Ok(i - 1 - delta)
 }
 
 /// Structural slot `s` of node `i`: written only when not implicit.
@@ -1310,6 +1313,21 @@ mod tests {
   use super::*;
 
   #[test]
+  fn metadata_children_must_precede_parent() {
+    for (i, delta, expected) in [
+      (0, 0, None),
+      (3, 0, Some(2)),
+      (3, 2, Some(0)),
+      (3, 3, None),
+      (3, u64::MAX, None),
+    ] {
+      let mut bytes = Vec::new();
+      put_u64(delta, &mut bytes);
+      assert_eq!(get_em_ref(i, &mut bytes.as_slice()).ok(), expected);
+    }
+  }
+
+  #[test]
   fn test_binder_info_roundtrip() {
     for bi in [
       BinderInfo::Default,
@@ -1524,27 +1542,16 @@ mod tests {
     );
   }
 
-  /// A forward reference wraps to a 9-byte TagN delta.
+  /// An otherwise canonical TagN must not wrap to a forward child.
   #[test]
-  fn arena_vector_forward() {
-    let (a, _, _, _) = vec_names();
-    let arena = ExprMeta {
-      nodes: vec![
-        ExprMetaData::Leaf,
-        ExprMetaData::Leaf,
-        ExprMetaData::Leaf,
-        // Δ = 3 - 1 - 7 wraps to 2^64 - 5.
-        ExprMetaData::Prj { struct_name: a, child: 7 },
-      ],
-    };
-    check_vector(
-      &arena,
-      &[
-        0x04, 0x00, 0x00, 0x00, // three leaves
-        0x40, 0x00, 0xC3, 0x7B, 0xBF, 0xFE, 0xFE, 0xFE, 0xFF, 0xFF,
-        0xFF, // prj (TagN f = 0 rung 6: 2^64 - 5 - R5 = 0xFFFFFFFE_FEFEBF7B)
-      ],
-    );
+  fn arena_rejects_wrapped_reference() {
+    let (_, _, _, rev) = vec_names();
+    let bytes = [
+      0x04, 0x00, 0x00, 0x00, // three leaves
+      0x40, 0x00, 0xC3, 0x7B, 0xBF, 0xFE, 0xFE, 0xFE, 0xFF, 0xFF,
+      0xFF, // prj child 7 encoded as 2^64 - 5 at node 3
+    ];
+    assert!(arena_from(&bytes, &rev).is_err());
   }
 
   /// The retired call-site kinds (10 `CallSite`, 11 `EtaCallSite`)
@@ -1576,8 +1583,8 @@ mod tests {
     assert!(arena_from(&[0x02, 0x00, 0x0A, 0x00], &rev).is_ok());
   }
 
-  /// Pseudo-random arenas (every kind, arbitrary references including
-  /// forward and self references) roundtrip, and re-encoding the decoded
+  /// Pseudo-random arenas with backward references of every kind
+  /// roundtrip, and re-encoding the decoded
   /// arena reproduces the bytes.
   #[test]
   fn arena_random_roundtrip() {
@@ -1591,13 +1598,13 @@ mod tests {
       let n = next(24);
       let mut nodes = Vec::new();
       for i in 0..n {
-        // Mostly post-order-ish (just below), sometimes anywhere.
+        // Mix nearby and distant references. Node zero has no children.
         let r = |next: &mut dyn FnMut(u64) -> u64| match next(4) {
-          0 => next(n + 2),
+          0 => next(i),
           _ => i.saturating_sub(1 + next(3)),
         };
         let name = if next(2) == 0 { a.clone() } else { b.clone() };
-        let node = match next(7) {
+        let node = match if i == 0 { 0 } else { next(7) } {
           0 => ExprMetaData::Leaf,
           1 => ExprMetaData::App { children: [r(&mut next), r(&mut next)] },
           2 => ExprMetaData::Binder {

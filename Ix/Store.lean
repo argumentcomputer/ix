@@ -26,25 +26,62 @@ def StoreIO.toIO (sio: StoreIO α) : IO α :=
 
 namespace Store
 
+/-- Process-level override for the content-addressed store directory, set by the
+global `--store <dir>` CLI flag. Takes precedence over `IX_STORE_DIR` and the
+default `$HOME/.ix/store`. -/
+private initialize storeDirOverrideRef : IO.Ref (Option FilePath) ← IO.mkRef none
+
+/-- Set or clear the process-level store directory override (`--store`). -/
+def setStoreDirOverride (dir? : Option FilePath) : IO Unit :=
+  storeDirOverrideRef.set dir?
+
+/-- Read the current process-level store directory override, if any. -/
+def getStoreDirOverride : IO (Option FilePath) :=
+  storeDirOverrideRef.get
+
 def getHomeDir : StoreIO FilePath := do
   match ← IO.getEnv "HOME" with
   | .some path => return ⟨path⟩
   | .none => throw .noHome
 
--- TODO: make this the default dir for the store, but customizable
+/-- Return the explicit custom store directory if `--store` or non-empty
+`IX_STORE_DIR` is active, else `none` (default `$HOME/.ix/store`). -/
+def customStoreDir? : BaseIO (Option FilePath) := do
+  match ← storeDirOverrideRef.get with
+  | some p => return some p
+  | none =>
+    match ← IO.getEnv "IX_STORE_DIR" with
+    | some s => if s.isEmpty then return none else return some ⟨s⟩
+    | none => return none
+
+/-- Resolve the store directory in order: `--store` override, `IX_STORE_DIR`
+environment variable, then `$HOME/.ix/store`. Creates the directory if absent. -/
 def storeDir : StoreIO FilePath := do
-  let home ← getHomeDir
-  let path := home / ".ix" / "store"
+  let path ←
+    match ← customStoreDir? with
+    | some p => pure p
+    | none => pure ((← getHomeDir) / ".ix" / "store")
   if !(<- path.pathExists) then
     IO.toEIO .ioError (IO.FS.createDirAll path)
   return path
 
-/-- `~/.ix/cache/<namespace>` holds wipeable, keyed indexes into the
-content-addressed store. Unlike `storeDir`, filenames here are caller-defined
-lookup keys and their contents must always be treated as untrusted hints. -/
+/-- Resolve the cache root directory:
+1. `IX_CACHE_DIR` (if set and non-empty),
+2. `<store>/.cache` when `--store` or `IX_STORE_DIR` is active (so an isolated
+   store does not read from or pollute `$HOME/.ix/cache`),
+3. `$HOME/.ix/cache` otherwise. -/
+def cacheRoot : StoreIO FilePath := do
+  if let some s ← IO.getEnv "IX_CACHE_DIR" then
+    if !s.isEmpty then return ⟨s⟩
+  if let some custom ← customStoreDir? then
+    return custom / ".cache"
+  return (← getHomeDir) / ".ix" / "cache"
+
+/-- Resolve the cache directory for `namespace'` under `cacheRoot`. Filenames
+here are caller-defined lookup keys and their contents must always be treated
+as untrusted hints. -/
 def cacheDir (namespace' : String) : StoreIO FilePath := do
-  let home ← getHomeDir
-  let path := home / ".ix" / "cache" / namespace'
+  let path := (← cacheRoot) / namespace'
   if !(<- path.pathExists) then
     IO.toEIO .ioError (IO.FS.createDirAll path)
   return path

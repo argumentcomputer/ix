@@ -85,7 +85,37 @@ def Certificate (chip : ScopedChip F) (values : Array (Polynomial F)) : Prop :=
           Polynomial.Identical (chip.activation equation.scope) (.const 1) ∧
           Polynomial.Identical equation.polynomial (.sub expression (.var id))
 
+private def unitScopeNormalForms (chip : ScopedChip F) : List (Polynomial F) :=
+  (chip.equations.toList.filter (fun eq =>
+    decide (Polynomial.Identical (chip.activation eq.scope) (.const 1)))).map
+    (fun eq => eq.polynomial.normalForm)
+
+private theorem aliasEquation_iff_indexed (chip : ScopedChip F) (target : Polynomial F) :
+    (∃ equation ∈ chip.equations.toList,
+      Polynomial.Identical (chip.activation equation.scope) (.const 1) ∧
+      Polynomial.Identical equation.polynomial target) ↔
+    target.normalForm ∈
+      (Index.build EquationIndex.expressionKey (unitScopeNormalForms chip)).getD
+        (EquationIndex.expressionKey target.normalForm) [] := by
+  rw [Index.mem_build]
+  simp only [unitScopeNormalForms, List.mem_map, List.mem_filter, decide_eq_true_eq]
+  constructor
+  · rintro ⟨eq, hmem, hact, hsame⟩
+    exact ⟨eq, ⟨hmem, hact⟩, hsame⟩
+  · rintro ⟨eq, ⟨hmem, hact⟩, hsame⟩
+    exact ⟨eq, hmem, hact, hsame⟩
+
+set_option synthInstance.maxSize 4096 in
 instance (chip : ScopedChip F) (values : Array (Polynomial F)) : Decidable (Certificate chip values) := by
+  letI : BEq (Polynomial F) := instBEqOfDecidableEq
+  let index := Index.build EquationIndex.expressionKey (unitScopeNormalForms chip)
+  letI (target : Polynomial F) : Decidable
+      (∃ equation ∈ chip.equations.toList,
+        Polynomial.Identical (chip.activation equation.scope) (.const 1) ∧
+        Polynomial.Identical equation.polynomial target) :=
+    decidable_of_iff
+      (target.normalForm ∈ index.getD (EquationIndex.expressionKey target.normalForm) [])
+      (aliasEquation_iff_indexed chip target).symm
   unfold Certificate
   refine @instDecidableAnd _ _ inferInstance ?_
   refine @instDecidableAnd _ _ inferInstance ?_

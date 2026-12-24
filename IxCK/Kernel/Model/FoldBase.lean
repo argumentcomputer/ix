@@ -1,0 +1,212 @@
+module
+
+public import IxCK.Kernel.Model.AxiomPin
+import IxCK.Kernel.Model.DeclInd
+import IxCK.Kernel.Model.Inductives.DeclStruct
+import IxCK.Kernel.Semantics.IndBlockFacts
+public import IxCK.Kernel.Semantics.Inductives.DeclNative
+import IxCK.Kernel.Semantics.Inductives.DeclSumEta
+import IxCK.Kernel.Model.Inductives.DeclSum
+public import IxCK.Kernel.Model.Inductives.DeclNative
+import IxCK.Kernel.Model.BasisFalse
+public section
+
+/-!
+# The P declaration fold and consistency capstone
+
+`foldPM` carries `EnvModelOk` — the P invariant plus the η-family
+closure — through an accepted stream, and
+`no_proof_of_Empty_pure` closes the consistency statement with
+input-level hypotheses only (`no_proof_of_Empty_pure_of` is kept beside
+it as a convenience form, also carrying no extra bundle).
+
+The η half of the fold invariant is `declEtaStepRun`
+(`SetBase/DeclEta.lean`) and is **model-free at every
+kind**: `declIndEtaClosed` (`SetBase/IndBlockR.lean`) proves it for
+`indDecl` from `DeclIndRun` alone.  No install
+obligation is consulted for the η half; the harvests keep their own
+uses of `divModPinS` and `reducePinS`, which are value-kind
+obligations, not fold ones.  The v1 base at every prefix is
+`EnvModelM.base`, the S3 residue.
+
+The routed bundles, by tier:
+
+* (`LitStabilityP` is GONE: the guard equality it asserted is
+  refutable at a support-completing install, and the monotone
+  crossing + `natLitSupported_cons_back` made the harvests
+  premise-free on the literal guards — the census shrank here);
+* nothing.  `AxiomStepPB` (ENDGAME D, `axiomStepPB_of`),
+  `BasisStepPB` (ENDGAME H, `basisStepPB_of`) and `IndStepPB`
+  (IND TIER part 10, `indStepPB_of`) are all discharged; the census
+  is `hμ` alone.
+-/
+
+namespace Ix.Kernel.Model
+open Ix.Kernel.Semantics
+open Ix.Kernel.SetModel
+
+open Ix.Kernel.Term Ix.Kernel.Verify SetTheory
+open Ix.Kernel.Semantics Ix.Kernel.SetModel
+open Ix.Kernel (CheckMode Env Expr Key Level ConstantInfo ConstantVal
+  Declaration)
+
+universe w
+
+variable {V : Type w} [SetTheory V]
+variable {μ : CheckMode}
+variable {ev : Ix.Kernel.Evidences md}
+
+/-- The axiom kind's whole step — **no longer routed** (ENDGAME D):
+`axiomStepPB_of` below discharges it.  The definition is kept because
+the pin tier's branches are stated against it and the census is
+read off these signatures. -/
+def AxiomStepPB (V : Type w) [SetTheory V] (μ : CheckMode) : Prop :=
+  -- the relation premise is now the run projection
+  -- (`DeclAxiomRun`), which names no valuation — so the carrier `_mp`
+  -- no longer appears in the premise's *type*.  It stays as the
+  -- invariant the branches consume.
+  ∀ {F : Nat} {env : Env md} (_mp : EnvModelM V μ env)
+    {cv : ConstantVal md} {env₂ : Env md},
+    DeclAxiomRun μ F env cv env₂ →
+    Nonempty (EnvModelM V μ env₂)
+
+/-- **`AxiomStepPB`, discharged — THE PIN BUNDLE IS CLOSED.**  Both
+`DeclAxiomRun` branches: the two standard axioms (`axiomStd`, ENDGAME C)
+and the tolerated skip (`axiomSkip`, which stores nothing); there is no
+compiler-trust branch. -/
+theorem axiomStepPB_of (hμ : μ.verifiedChecks = true) : (AxiomStepPB (md := md)) V μ := by
+  intro _F _env mp _cv _env₂ hR
+  -- the `Quot.sound` arm installs nothing
+  rcases hR with ⟨-, rfl⟩ | hR
+  · exact ⟨mp⟩
+  obtain ⟨type', hcv, hbranch⟩ := hR
+  rcases hbranch with ⟨hok, rfl⟩ | ⟨-, -, -, -, rfl⟩
+  · exact axiomStd hμ mp hcv hok
+  · exact axiomSkip mp
+
+/-- The basis kind's whole step, routed (basis tier). -/
+def BasisStepPB (V : Type w) [SetTheory V] (μ : CheckMode) : Prop :=
+  ∀ {env : Env md}, EnvModelM V μ env →
+    ∀ {kind : Ix.Kernel.BasisKind} {env₂ : Env md},
+      DeclBasisRun env kind env₂ →
+      Nonempty (EnvModelM V μ env₂)
+
+/-- **`BasisStepPB`, discharged** (ENDGAME H; the `False` block
+too): all pinned basis blocks install at the P tier.  Exactly `declBasisS`'s
+dispatch shape, and — as there — `quotK` is the one branch whose
+`DeclBasisRun` guard is not vacuous: it needs `Eq` in the prefix, which
+is what the block's `Eq` bridge consumes. -/
+theorem basisStepPB_of : (BasisStepPB (md := md)) V μ := by
+  intro env mp kind env₂ h
+  obtain ⟨hEq, hchain⟩ := h
+  cases kind with
+  | eqK => exact (declBasisPB_eqK mp hchain).elim fun mp₂ _ => ⟨mp₂⟩
+  | natK => exact (declBasisPB_natK mp hchain).elim fun mp₂ _ => ⟨mp₂⟩
+  | punitK => exact (declBasisPB_punitK mp hchain).elim fun mp₂ _ => ⟨mp₂⟩
+  | emptyK => exact (declBasisPB_emptyK mp hchain).elim fun mp₂ _ => ⟨mp₂⟩
+  | falseK => exact (declBasisPB_falseK mp hchain).elim fun mp₂ _ => ⟨mp₂⟩
+  | quotK => exact (declBasisPB_quotK mp (hEq rfl) hchain).elim fun mp₂ _ => ⟨mp₂⟩
+
+/-- The inductive kind's whole step — **no longer routed** (
+IND TIER part 10): `indStepPB_of` below discharges it.  The definition
+is kept because the census is read off these signatures.
+
+The `EtaFamiliesClosed` premise is part of the bundle's *shape*, not a
+residue: `declStep_preserves` carries it as the v1 fold's second half and hands
+it over at the call site, and the inductive install genuinely consumes
+it (`EtaFamiliesClosedO` at the block, the member fold's η side
+condition).  It is an environment fact the fold already owns, never a
+hypothesis of the capstone. -/
+def IndStepPB (V : Type w) [SetTheory V] (μ : CheckMode) : Prop :=
+  -- the input carrier is the bundle's *subject*, not a datum the
+  -- premise mentions: since S11b the ind premise is the **run**
+  -- record, which names no valuation, so `_mp` appears only in the
+  -- conclusion's shape ("a carrier here gives a carrier there").
+  ∀ {F : Nat} {env : Env md} (_mp : EnvModelM V μ env)
+    {block : List (ConstantInfo md)} {env₂ : Env md},
+    Ix.Kernel.EtaFamiliesClosed env →
+    DeclIndRun μ F env block env₂ →
+    Nonempty (EnvModelM V μ env₂)
+
+/-- **`IndStepPB`, discharged — THE INDUCTIVE TIER IS CLOSED**
+(`declInd`, `Interp/DeclIndP.lean`): the member fold, the recursor
+group (provision/fire/swap) and the projection functions, all three at
+the reading. -/
+theorem indStepPB_of (hμ : μ.verifiedChecks = true) : (IndStepPB (md := md)) V μ := by
+  intro _F _env mp _block _env₂ hE h
+  exact declInd hμ mp hE h
+
+/-- **The P fold invariant**: the P environment invariant plus the
+η-family closure (the v1 fold's second half, reused verbatim). -/
+@[expose] def EnvModelOk (V : Type w) [SetTheory V] (μ : CheckMode) (env : Env md) :
+    Prop :=
+  Nonempty (EnvModelM V μ env) ∧ EtaFamiliesClosed env
+
+/-- **The per-declaration P step, by dispatch.**
+
+**The premise is the RUN record, not `DeclR`.**  Since
+S4 this theorem took `DeclR` and projected (`DeclR.toRun`) on its first
+line, which made every P step's *statement* valuation-free while its
+*proof path* still ran through the derivation bridge: the S10 seal's
+residual B ("a projection composed with a bridge is not a projection").
+The projection is now done by the *producer* instead — the five
+non-`ind` kinds have run-only bridges (`checkDeclRun_of`,
+`SetBase/Bridge/DeclRun.lean`) and the `ind` kind arrives through
+`DeclRun`'s `Ind` parameter — so this step consumes exactly what it
+reads, and no step below changed a line. -/
+theorem declStep_preserves (hμ : μ.verifiedChecks = true) {F : Nat} {env env₂ : Env md} {d : Declaration md}
+    (mp : EnvModelM V μ env) (hE : EtaFamiliesClosed env)
+    (hrun : DeclRun μ F (Ix.Kernel.Semantics.DeclIndRunDispatch μ F env)
+      env d env₂) :
+    EnvModelOk V μ env₂ := by
+  -- the η half: `declEtaStepRun` (the census's C4), now
+  -- MODEL-FREE at every kind.  S3's stop-and-name left `indDecl`'s
+  -- η-closure premised on `declIndS memberKeyS mp.base`; S5's ind unit
+  -- (`SetBase/IndBlockR.lean`) proves it from `DeclIndRun` alone, so the
+  -- fold consults no install obligation for its η half at all.
+  -- the η half is FLAG-AGNOSTIC — the `.indDecl`
+  -- dispatch's own case split (`declIndRunDispatchEtaClosed`)
+  refine ⟨?_, Ix.Kernel.Semantics.declEtaStepRun
+    (fun h' => Ix.Kernel.Semantics.declIndRunDispatchEtaClosed hE h') hE hrun⟩
+  cases d with
+  | defnDecl cv value hint =>
+    have hsh := hrun
+    obtain ⟨type', value', hcv, -, henv2, -, -⟩ := hsh
+    subst henv2
+    exact harvestDefn hμ mp hrun
+  | thmDecl cv value =>
+    have hsh := hrun
+    -- one dash fewer than the `DeclR` pattern: the run record has no
+    -- is-a-proposition derivation row
+    obtain ⟨type', value', hcv, -, -, henv2⟩ := hsh
+    subst henv2
+    exact harvestThm hμ mp hrun
+  | opaqueDecl cv value => exact harvestOpaque hμ mp hrun
+  | axiomDecl cv => exact axiomStepPB_of hμ mp hrun
+  | basisDecl kind => exact basisStepPB_of mp hrun
+  | quotDecl k cv =>
+    -- the quotient package's `type` record installs the
+    -- pinned block; its other records install nothing
+    cases k with
+    | type => exact basisStepPB_of mp hrun
+    | _ => exact (show env₂ = env from hrun) ▸ ⟨mp⟩
+  | indDecl block nP =>
+    -- a block the fold recognises as one of the five pinned
+    -- ones installs the PIN; everything else takes the `.indDecl`
+    -- dispatch — a RECOGNISED block directly (ONE ROUTE),
+    -- the rest through the modeled path, the kernel's own two-way case
+    -- split
+    simp only [Ix.Kernel.Semantics.DeclRun] at hrun
+    split at hrun
+    · exact basisStepPB_of mp hrun
+    · have hrun' : Ix.Kernel.Semantics.DeclIndRunDispatch μ F env block nP env₂ := hrun
+      unfold Ix.Kernel.Semantics.DeclIndRunDispatch at hrun'
+      cases hdf : Ix.Kernel.nativeParts? nP block with
+      | some p =>
+        rw [hdf] at hrun'
+        exact declNative hμ mp hE hdf hrun'
+      | none =>
+        rw [hdf] at hrun'
+        exact indStepPB_of hμ mp hE hrun'
+
+end Ix.Kernel.Model

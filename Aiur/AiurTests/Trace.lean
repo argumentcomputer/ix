@@ -330,11 +330,22 @@ def runPtrEq : IO Unit := do
   IO.println s!"Trace: {cases.length * 2} ptr_eq executions accepted by Rust FFI + Lean checkMemo"
 
 private instance : Fact (Nat.Prime 2) := ⟨by decide⟩
+private instance : Fact (Nat.Prime 3) := ⟨by decide⟩
 
 def runSmallField : IO Unit := do
+  -- Negative control over F₂: width-2 memory allocation (`&(x, 0)`) meets modulus 2 and must be
+  -- rejected by `allMemWidthsBelowModulus` in `Trace.exportPreparedPlan`.
+  let wcPrep2 ← IO.ofExcept (Modules.prepare (extras.toField (ZMod 2)) ["Extra::width_capacity"])
+  let wcExp2 ← IO.ofExcept wcPrep2.exportExecution
+  let wcComp2 ← IO.ofExcept (wcPrep2.compileOptimized {})
+  let wcPhys2 ← IO.ofExcept (Optimized.Physical.prepare wcComp2.circuit.artifact)
+  match Trace.exportPreparedPlan 2 ZMod.val wcComp2.circuit.inlined.program wcComp2.circuit.artifact wcPhys2 wcExp2 with
+  | .ok _ => throw (IO.userError "expected Extra::width_capacity export over F₂ to fail modulus check")
+  | .error _ => pure ()
+  -- Positive small-field check over F₂ for circuits whose memory widths stay strictly below 2.
   let prepared ← IO.ofExcept (Modules.prepare (extras.toField (ZMod 2))
     ["Extra::high", "Extra::branches", "Extra::disjoint", "Extra::partial_overlap", "Extra::overlap",
-      "Extra::conflicting_component", "Extra::repeated", "Extra::width_capacity"])
+      "Extra::conflicting_component", "Extra::repeated"])
   let exported ← IO.ofExcept prepared.exportExecution
   let compiled ← IO.ofExcept (prepared.compileOptimized {})
   let artifact := compiled.circuit.artifact
@@ -343,7 +354,6 @@ def runSmallField : IO Unit := do
   let (cfg, _) ← IO.ofExcept (Trace.depthConfig 2 compiled.circuit.inlined.program physical)
   let depthSystem := Optimized.Depth.system cfg physical.system
   let cases : List (String × Array Nat) := [
-    ("Extra::width_capacity", #[0]), ("Extra::width_capacity", #[1]),
     ("Extra::high", #[1,1]), ("Extra::branches", #[0,0]),
       ("Extra::branches", #[0,1]), ("Extra::branches", #[1,0]), ("Extra::branches", #[1,1])] ++
     ["Extra::disjoint", "Extra::partial_overlap", "Extra::overlap", "Extra::conflicting_component",
@@ -367,6 +377,34 @@ def runSmallField : IO Unit := do
       let root ← IO.ofExcept (depthRoot cfg depthSystem rows (Circuit.Erasure.message artifact.system root))
       IO.ofExcept ((depthSystem.checkMemo (Circuit.Erasure.rawROM rom) root rows).mapError reprStr)
   IO.println s!"Trace: {cases.length * 2} executions accepted by Lean checkMemo over F₂"
+  -- Positive small-field check of `Extra::width_capacity` (widths 0, 1, 2) over F₃ (2 < 3).
+  let wcPrep3 ← IO.ofExcept (Modules.prepare (extras.toField (ZMod 3)) ["Extra::width_capacity"])
+  let wcExp3 ← IO.ofExcept wcPrep3.exportExecution
+  let wcComp3 ← IO.ofExcept (wcPrep3.compileOptimized {})
+  let wcArt3 := wcComp3.circuit.artifact
+  let wcPhys3 ← IO.ofExcept (Optimized.Physical.prepare wcArt3)
+  let (wcTraced3, wcPlan3) ← IO.ofExcept (Trace.exportPreparedPlan 3 ZMod.val wcComp3.circuit.inlined.program wcArt3 wcPhys3 wcExp3)
+  let (wcCfg3, _) ← IO.ofExcept (Trace.depthConfig 3 wcComp3.circuit.inlined.program wcPhys3)
+  let wcDepth3 := Optimized.Depth.system wcCfg3 wcPhys3.system
+  for x in [0, 1, 2] do
+    for pad in [false, true] do
+      let result ← IO.ofExcept (← Trace.run wcTraced3 wcPlan3 "Extra::width_capacity" #[x] #[] pad)
+      let rows ← IO.ofExcept (result.rows 3)
+      let rom ← IO.ofExcept (result.widthROM 3)
+      for weighted in ← IO.ofExcept (result.paddedRows 3) do
+        let some source := wcDepth3.findChip? weighted.row.chip
+          | throw (IO.userError "unknown padded F₃ chip")
+        let padded := Optimized.Activation.compile source
+        let _ ← IO.ofExcept ((padded.checkRow (Circuit.Erasure.rawROM rom) weighted.row).mapError reprStr)
+      let root := Circuit.Message.mk "Extra::width_capacity" [WireValue.field (x : ZMod 3)]
+        (WireValue.field ((result.execution.output[0]?.getD 0 : Nat) : ZMod 3))
+      let some original := wcArt3.system.findChip? "Extra::width_capacity"
+        | throw (IO.userError "missing F₃ entry circuit")
+      unless Circuit.Erasure.messageShape root == Circuit.Erasure.signature original do
+        throw (IO.userError "wrong F₃ entrypoint signature")
+      let root ← IO.ofExcept (depthRoot wcCfg3 wcDepth3 rows (Circuit.Erasure.message wcArt3.system root))
+      IO.ofExcept ((wcDepth3.checkMemo (Circuit.Erasure.rawROM rom) root rows).mapError reprStr)
+  IO.println "Trace: 6 Extra::width_capacity executions accepted by Lean checkMemo over F₃"
   runPtrEq
 
 end AiurTraceTests

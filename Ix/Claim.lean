@@ -2,8 +2,8 @@
   # Claim: ZK claim types and serialization
 
   Defines the claim types used in Ix's zero-knowledge proof system:
-  - `EvalClaim`: asserts that a constant evaluates to a given output
-  - `CheckClaim`: asserts that a constant is well-typed
+  - `EvalClaim`: asserts that a constant evaluates to a given output (no soundness theorem states this)
+  - `CheckClaim`: asserts that a constant type-checks under Ix's kernel rules (which include equality reflection, not Lean's kernel)
   - `RevealClaim`: selectively reveals fields of a committed constant
 
   `RevealConstantInfo` and `RevealMutConstInfo` use bitmask-based serialization
@@ -13,6 +13,8 @@
 
 module
 public import Ix.Ixon
+public import Ix.ElabClaimTypes
+import all IxCK.Ixon.Codec
 
 public section
 
@@ -64,14 +66,16 @@ private def getQuotKind : GetM QuotKind := do
   | 0 => return .type | 1 => return .ctor | 2 => return .lift | 3 => return .ind
   | v => throw s!"getQuotKind: invalid {v}"
 
-private def putDefAsserts (a : DefAsserts) : PutM Unit :=
+private def putDefAsserts (a : DefAsserts) : PutM Unit := do
   putU8 a.toCode
+  putDefAssertsExt a
 
 private def getDefAsserts : GetM DefAsserts := do
   let v ← getU8
-  match DefAsserts.ofCode? v with
+  let ext ← getDefAssertsExt v
+  match DefAsserts.ofCodes? v ext with
   | some a => return a
-  | none => throw s!"getDefAsserts: invalid {v}"
+  | none => throw s!"getDefAsserts: invalid {v} {ext}"
 
 private def getTagN0Value : GetM UInt64 := return (← getTagN 0).value
 
@@ -156,8 +160,12 @@ inductive RevealConstantInfo where
   deriving BEq, Repr, Inhabited
 
 /-- What a typing claim is relative to. The typing claims (`eval`, `check`,
-`checkEnv`) state that constants are well-typed in Lean's theory with its
-primitives read through a role binding, and these three fields say which:
+`checkEnv`) state that constants type-check under Ix's kernel rules (which
+include equality reflection — proved equations as conversions — rather than
+Lean's kernel) with primitives read through a role binding; for unconditional
+`check`/`checkEnv` claims paired with a `binding` claim, the proved theorem
+(`IxVM.Refinement.Endpoint.circuitComposed`) gives a set-theoretic model of the
+claimed environment, not typing by Lean's kernel. These three fields say which:
 
 - `spec`: the specification digest (`Ix.SpecDigest.specDigest`), naming the
   specifications every bound role is validated against;
@@ -169,7 +177,7 @@ primitives read through a role binding, and these three fields say which:
   built from an environment with user axioms names their tree
   (`Ix.ClaimContext.ofEnv`); IxVM admits exactly the tree's leaves, each a
   safe axiom the role table does not bind (`KernelRoles::load_role_ctx`), and
-  IxC states such a claim with its fold under `allowUser`
+  IxCK states such a claim with its fold under `allowUser`
   (`Ix.Kernel.Cached.AcceptsRefUnder`, `Ix.Cert.IxonAcceptsRefUnder`).
 
 Typing assumptions (`assumptions` on the claims themselves) are a different
@@ -205,18 +213,41 @@ structure ClaimContext where
   literalClass : Bool := false
   deriving BEq, Repr, Inhabited
 
+/-- Memory-management policy under which an x86-64 ELF object was compiled. -/
+inductive CompilePolicy where
+  | immortal
+  | zeroRc
+  | plainRc
+  deriving BEq, Repr, Inhabited, DecidableEq
+
+/-- Asserts that `target` in the Ixon environment with Merkle root `env`, read
+under the role table with binding hash `roleTable` (`none` for an environment
+without a role binding), compiles under `policy` with ABI parameter count
+`abiArity` to an x86-64 ELF64 object whose BLAKE3 digest is `elfHash`. A
+typing claim about the same artifact names the same pair: its `root` and its
+context's `binding`. -/
+structure CompileClaim where
+  env       : Address
+  roleTable : Option Address
+  target    : Address
+  policy    : CompilePolicy
+  abiArity  : UInt64
+  elfHash   : Address
+  deriving BEq, Repr, Inhabited, DecidableEq
+
 /--
 A claim that can be proven.
 
-Eight variants in five families:
+Eight active variants in six families (variant 9 `resource` is retired):
 
 - **Typechecking claims** (`eval`, `check`, `checkEnv`): assert that a
-  constant evaluates, a constant is well-typed, or every constant in an env
-  is well-typed, relative to their `ClaimContext`. Each carries
+  constant evaluates, a constant type-checks, or every constant in an env
+  type-checks under Ix's kernel rules (which include equality reflection, not
+  Lean's kernel), relative to their `ClaimContext`. Each carries
   `assumptions : Option Address`:
   - `none` → unconditional.
   - `some root` → conditional on every leaf in the merkle tree rooted
-    at `root` being well-typed.
+    at `root` being discharged by other claims.
 - **`catalog`**: a conjunction of unconditional `checkEnv` claims, each under
   its own context, so members compiled under different role bindings (from
   different Lean toolchains) meet in one statement. `members` is the
@@ -232,6 +263,15 @@ Eight variants in five families:
   each bound constant meets its specification in `spec`. It discharges the
   condition of the typing claims that assume their binding
   (`ClaimContext.bindingAssumed`), once per aggregate.
+- **`compile`**: certified compilation claim asserting that `target` in the
+  environment with Merkle root `env` and role table `roleTable` compiles under
+  `policy` with ABI parameter count `abiArity` to an x86-64 ELF64 object with
+  BLAKE3 digest `elfHash` (tag 13, 2-byte header `E8 05`, object format `04`,
+  validator `07`, followed by `env` (32B), `roleTable` (`00`, or `01` and 32B),
+  `target` (32B), `policy` (1B), `putTagN 0 0 abiArity`, and `elfHash` (32B)).
+  The former format (validator `06`, without `roleTable`) is refused. Values 11
+  and 12 of the tag space are the role-binding section (`E8 03`) and the
+  literal-class preimage (`E8 04`).
 
 A `catalog` claim is formed only by aggregation (`ix_aggr` shape 16), from
 unconditional `checkEnv` claims (validator `erased-lean-v2` or
@@ -253,8 +293,81 @@ inductive Claim where
   | catalog  (members : Address)
   /-- The role table with hash `binding` binds every role, and each bound
   constant meets its specification in the set with digest `spec`. -/
-  | binding (spec binding : Address)
+  | binding  (spec binding : Address)
+  /-- Certified compilation claim connecting an environment Merkle root `env`,
+  role table `roleTable`, and target constant `target` under `policy` and
+  `abiArity` to `elfHash`. -/
+  | compile  (c : CompileClaim)
+  /-- Certified frontend elaboration claim (`0xE8 0x0B | 04 03`) binding a
+  UTF-8 source digest to its parsed syntax or elaborated output. -/
+  | elab     (e : Ixon.ElabClaim)
   deriving BEq, Repr, Inhabited
+
+-- ============================================================================
+-- CompilePolicy and CompileClaim serialization
+-- ============================================================================
+
+namespace CompilePolicy
+
+def toUInt8 : CompilePolicy → UInt8
+  | .immortal => 0
+  | .zeroRc   => 1
+  | .plainRc  => 2
+
+def put (p : CompilePolicy) : PutM Unit :=
+  putU8 p.toUInt8
+
+def get : GetM CompilePolicy := do
+  match (← getU8) with
+  | 0 => return .immortal
+  | 1 => return .zeroRc
+  | 2 => return .plainRc
+  | v => throw s!"CompilePolicy.get: invalid {v}"
+
+instance : Serialize CompilePolicy where
+  put := put
+  get := get
+
+instance : ToString CompilePolicy where
+  toString
+    | .immortal => "immortal"
+    | .zeroRc   => "zeroRc"
+    | .plainRc  => "plainRc"
+
+end CompilePolicy
+
+namespace CompileClaim
+
+def put (c : CompileClaim) : PutM Unit := do
+  Serialize.put c.env
+  match c.roleTable with
+  | none => putU8 0
+  | some a => do putU8 1; Serialize.put a
+  Serialize.put c.target
+  CompilePolicy.put c.policy
+  putTagN 0 0 c.abiArity
+  Serialize.put c.elfHash
+
+def get : GetM CompileClaim := do
+  let env ← Serialize.get
+  let roleTable ← match ← getU8 with
+    | 0 => pure none
+    | 1 => some <$> Serialize.get
+    | t => throw s!"CompileClaim.get: invalid role table tag {t}"
+  let target ← Serialize.get
+  let policy ← CompilePolicy.get
+  let abiArity ← getTagN0Value
+  let elfHash ← Serialize.get
+  return { env, roleTable, target, policy, abiArity, elfHash }
+
+instance : Serialize CompileClaim where
+  put := put
+  get := get
+
+instance : ToString CompileClaim where
+  toString c := s!"CompileClaim({c.env}, {c.roleTable}, {c.target}, {c.policy}, {c.abiArity}, {c.elfHash})"
+
+end CompileClaim
 
 -- ============================================================================
 -- RevealConstructorInfo serialization
@@ -555,6 +668,7 @@ def get : GetM RevealConstantInfo := do
   | 8 => do -- Muts
     let components ← if mask &&& 1 != 0 then do
       let count ← getTagN0Value
+      if count == 0 then throw "RevealConstantInfo.get: empty Muts requires mask 0"
       let mut comps : Array (UInt64 × RevealMutConstInfo) := #[]
       for _ in [:count.toNat] do
         let idx ← getTagN0Value
@@ -594,32 +708,42 @@ is 8). A claim's scope is two bytes: the object format's version
 | 0xE | 10 (`E8 02`) | binding claim |
 | 0xE | 11 (`E8 03`) | role-table section preimage |
 | 0xE | 12 (`E8 04`) | literal-class preimage (`Ix.ClaimContext`) |
-| 0xE | 13 (`E8 05`) | reserved: IxCC compile claim (not implemented here) |
+| 0xE | 13 (`E8 05`) | IxCC compile claim (Lean-only; refused by Rust `crates/ixon`) |
 | 0xE | 14 (`E8 06`) | reserved: frontend `.ixsp` header |
 | 0xE | 15–18 (`E8 07`–`E8 0A`) | reserved: frontend `.ixc`, `.ixes`, `.ixprof` and host-admission tags (this tree's files of those kinds use ASCII magic) |
-| 0xE | 19 (`E8 0B`) | reserved: frontend elaboration claim |
+| 0xE | 19 (`E8 0B`) | frontend elaboration claim (Lean-only; refused by Rust `crates/ixon`) |
 | 0xE | 20 (`E8 0C`) | reserved: frontend `.ixs` header |
+| 0xE | 21 (`E8 0D`) | `DynamicLinkStatement` (Tier 1 Shape 17 output; `Ix.DynamicLink.Codec`, refused by `Ix.Claim.de`) |
+| 0xE | 22 (`E8 0E`) | `EvalAssumption` leaf preimage (Tier 2 Merkle leaf; `Ix.DynamicLink.Codec`, refused by `Ix.Claim.de`) |
+| 0xE | 23 (`E8 0F`) | `LinkedCircuitEntry` leaf preimage (Mode 3a Merkle leaf; `Ix.DynamicLink.Codec`, refused by `Ix.Claim.de`) |
 | 0xF | 0–5, 7 (`F0`–`F5`, `F7`) | eval, check, checkEnv, reveal, contains, catalog, binding proofs |
 | 0xF | 6 (`F6`) | **retired** (resource proof): refused |
-| 0xF | 8 (`F8 00`) | reserved: IxCC compile proof |
+| 0xF | 8 (`F8 00`) | IxCC compile proof (Lean-only; refused by Rust `crates/ixon`) |
+| 0xF | 9 (`F8 01`) | `DynamicLinkProof` envelope (`Ix.DynamicLink.Codec`, refused by `Ixon.Proof.get`) |
+| 0xF | 10 (`F8 02`) | frontend elaboration proof (Lean-only; refused by Rust `crates/ixon`) |
 | validator | 0, 3, 4, 5 | structural-v1, erased-lean-v2, erased-lean-v2-assumed, erased-lean-v2-class |
 | validator | 1 | retired (erased-lean-v1): refused |
 | validator | 2 | **retired** (resource-v1): refused |
-| validator | 6 | reserved: IxCC compile-v1 (retired there): refused |
-| validator | 7 | reserved: IxCC compile-v2: refused |
+| validator | 6 | **retired** (IxCC compile-v1, without role table): refused |
+| validator | 7 | IxCC compile-v2 (`compile` claim, Lean-only; reserved/refused by Rust) |
 | validator | 8 | reserved: erased-lean-v2-modes (claims about modes): refused until a validator for it exists |
-| validator | 9 | reserved: IxCC compile-v3 (its next compile-claim version): refused |
+| validator | 9 | reserved: IxCC compile-v3 (future compile-claim version): refused |
+| validator | 10–17 | dynamic circuit linking validators (`erased-lean-v2-{,binding-}{eval-assumed,linked,eval-discharged,eval-mode2-partial}`; see `Ix/DynamicLink/Codec.lean:12-23`, strictly refused by `Ix.Claim.de`) |
 
 `E9` is not a tag value: under TagN `E9` opens a two-byte header. -/
 
--- TagN (`f = 4`) value dispatch (mirrors crates/ixon/src/proof.rs).
+-- TagN (`f = 4`) value dispatch (variants 2–10 mirror crates/ixon/src/proof.rs;
+-- variant 13 `compile` is Lean-only for IxCC).
 -- Flag 0xE holds Comm, AssumptionTree, and claims. Variants 0–7 are in
 -- rung 1, the single bytes 0xE0–0xE7; from 8 on the header is two bytes,
--- so catalog is `E8 00` and binding `E8 02` on the wire (`E8 01`, the
--- resource claim, is retired: refused). The `.ixe` header also uses flag 0xE, with the format version as the value
--- (`0xE4` for version 4, the same byte as the check claim tag).
--- Flag 0xF holds proofs (single-byte tags 0xF0–0xF7; 0xF6, the resource
--- proof, is retired: refused).
+-- so catalog is `E8 00`, binding `E8 02`, and compile `E8 05` (`E8 01`, the
+-- resource claim, is retired: refused). The `.ixe` header also uses flag 0xE,
+-- with the format version as the value (`0xE4` for version 4, the same byte as
+-- the check claim tag).
+-- Flag 0xF holds proofs (single-byte tags 0xF0–0xF7 for variants 0–7, where
+-- 0xF6 is retired/refused, and two-byte tag `F8 00` for variant 8 `compile`).
+-- Proof variant `v` wraps claim variant `v + 3`, except `compile`'s
+-- (`claimVariantOfProof`).
 
 def FLAG_CLAIM : UInt8 := 0xE
 def FLAG_PROOF : UInt8 := 0xF
@@ -634,6 +758,8 @@ def VARIANT_CONTAINS_CLAIM   : UInt64 := 7
 def VARIANT_CATALOG_CLAIM    : UInt64 := 8
 def VARIANT_RESOURCE_CLAIM_RETIRED : UInt64 := 9
 def VARIANT_BINDING_CLAIM    : UInt64 := 10
+def VARIANT_COMPILE_CLAIM    : UInt64 := 13
+def VARIANT_ELAB_CLAIM       : UInt64 := 19
 
 def VARIANT_EVAL_PROOF       : UInt64 := 0
 def VARIANT_CHECK_PROOF      : UInt64 := 1
@@ -643,6 +769,15 @@ def VARIANT_CONTAINS_PROOF   : UInt64 := 4
 def VARIANT_CATALOG_PROOF    : UInt64 := 5
 def VARIANT_RESOURCE_PROOF_RETIRED : UInt64 := 6
 def VARIANT_BINDING_PROOF    : UInt64 := 7
+def VARIANT_COMPILE_PROOF    : UInt64 := 8
+def VARIANT_ELAB_PROOF       : UInt64 := 10
+
+/-- The claim variant a proof variant wraps: `v + 3`, except the compile proof
+(`8` → `13`) and the elaboration proof (`10` → `19`). -/
+def claimVariantOfProof (variant : UInt64) : UInt64 :=
+  if variant == VARIANT_COMPILE_PROOF then VARIANT_COMPILE_CLAIM
+  else if variant == VARIANT_ELAB_PROOF then VARIANT_ELAB_CLAIM
+  else variant + 3
 
 /-- Encode an `Option Address` as `[0x00]` (none) or `[0x01][addr:32]`
     (some). Mirrors `put_opt_addr` in crates/ixon/src/proof.rs. -/
@@ -664,9 +799,10 @@ def getOptAddr : GetM (Option Address) := do
   refuse it rather than read such a claim as a newer one;
 - `2`, resource-v1: retired with the resource claim; refused;
 - `3`, erased-lean-v2: the typing claims, relative to their `ClaimContext`
-  (Lean's theory over the standard axioms, primitives read through the
-  committed role binding and validated against the committed
-  specifications), and the `binding` claim;
+  (Ix's kernel rules — which include equality reflection — over the standard
+  axioms, primitives read through the committed role binding and validated
+  against the committed specifications; paired with a `binding` claim,
+  `circuitComposed` gives a set-theoretic model), and the `binding` claim;
 - `4`, erased-lean-v2-assumed: a `check` or `checkEnv` claim that assumes
   its binding meets the specifications instead of validating it
   (`ClaimContext.bindingAssumed`); its typing holds if the `binding` claim
@@ -674,20 +810,28 @@ def getOptAddr : GetM (Option Address) := do
 - `5`, erased-lean-v2-class: a `checkEnv` claim relative to a literal class
   instead of one binding (`ClaimContext.literalClass`): its typing holds
   under every binding of that class that meets the specifications;
-- `6`, `7`: reserved for IxCC's compile-v1 (retired there) and compile-v2;
-  refused;
+- `6`, compile-v1: the former `compile` format, without the role table;
+  retired and refused;
+- `7`, compile-v2: `compile`;
 - `8`, erased-lean-v2-modes: reserved for claims about a record's modes;
-  refused until a validator for it exists. -/
+  refused until a validator for it exists;
+- `9`, compile-v3: reserved for a future compile-claim version; refused. -/
 def VALIDATOR_STRUCTURAL : UInt8 := 0
 def VALIDATOR_ERASED_LEAN_RETIRED : UInt8 := 1
 def VALIDATOR_RESOURCE_RETIRED : UInt8 := 2
 def VALIDATOR_ERASED_LEAN : UInt8 := 3
 def VALIDATOR_ERASED_LEAN_ASSUMED : UInt8 := 4
 def VALIDATOR_ERASED_LEAN_CLASS : UInt8 := 5
+def VALIDATOR_COMPILE_V1_RETIRED : UInt8 := 6
+def VALIDATOR_COMPILE_V2 : UInt8 := 7
+def VALIDATOR_ERASED_LEAN_MODES_RESERVED : UInt8 := 8
+def VALIDATOR_COMPILE_V3_RESERVED : UInt8 := 9
 
 def validatorForVariant (variant : UInt64) : UInt8 :=
   if variant == VARIANT_REVEAL_CLAIM || variant == VARIANT_CONTAINS_CLAIM then
     VALIDATOR_STRUCTURAL
+  else if variant == VARIANT_COMPILE_CLAIM then
+    VALIDATOR_COMPILE_V2
   else VALIDATOR_ERASED_LEAN
 
 /-- Whether claims of variant `variant` may assume their binding: `check`
@@ -703,6 +847,8 @@ def variantOf : Claim → UInt64
   | .contains .. => VARIANT_CONTAINS_CLAIM
   | .catalog .. => VARIANT_CATALOG_CLAIM
   | .binding .. => VARIANT_BINDING_CLAIM
+  | .compile .. => VARIANT_COMPILE_CLAIM
+  | .elab .. => VARIANT_ELAB_CLAIM
 
 /-- The validator a claim's scope names: its variant's,
     erased-lean-v2-assumed for a `check` or `checkEnv` claim that assumes
@@ -736,6 +882,12 @@ def getScope (variant : UInt64) : GetM UInt8 := do
   if found == VALIDATOR_ERASED_LEAN_CLASS && variant == VARIANT_CHECK_ENV_CLAIM then return found
   if validator == VALIDATOR_ERASED_LEAN && found == VALIDATOR_ERASED_LEAN_RETIRED then
     throw "claim: validator erased-lean-v1 is retired — regenerate the claim"
+  if validator == VALIDATOR_COMPILE_V2 && found == VALIDATOR_COMPILE_V1_RETIRED then
+    throw "claim: validator compile-v1 is retired (the compile claim now names its role table) — regenerate the claim"
+  if found == VALIDATOR_RESOURCE_RETIRED then
+    throw "claim: validator resource-v1 is retired"
+  if found == VALIDATOR_ERASED_LEAN_MODES_RESERVED || found == VALIDATOR_COMPILE_V3_RESERVED then
+    throw s!"claim: validator {found} is reserved, not read"
   throw "claim: wrong validator identity"
 
 def putContext (ctx : ClaimContext) : PutM Unit := do
@@ -748,6 +900,49 @@ def getContext : GetM ClaimContext := do
   let binding ← Serialize.get
   let axioms ← getOptAddr
   return { spec, binding, axioms }
+
+def putFlagOptAddr (o : Option Address) : PutM Unit :=
+  match o with
+  | some a => Serialize.put a
+  | none => pure ()
+
+def getFlagOptAddr (present : Bool) : GetM (Option Address) :=
+  if present then some <$> Serialize.get else pure none
+
+def putElabPayload (c : Ixon.ElabClaim) : PutM Unit := do
+  putU8 c.kind.toU8
+  putU8 c.flagsByte
+  Serialize.put c.sourceAddr
+  Serialize.put c.outputAddr
+  putFlagOptAddr c.importsAddr
+  putFlagOptAddr c.syntaxAddr
+  putFlagOptAddr c.exportsAddr
+
+def getElabPayload : GetM Ixon.ElabClaim := do
+  let kindByte ← getU8
+  let some kind := Ixon.ElabOutputKind.ofU8? kindByte
+    | throw s!"ElabClaim.get: invalid output kind {kindByte}"
+  let flags ← getU8
+  if (flags &&& 0xE0) != 0 then
+    throw s!"ElabClaim.get: reserved flag bits set in {flags}"
+  let fullCompiler := (flags &&& Ixon.ElabClaim.FLAG_FULL_COMPILER) != 0
+  if fullCompiler && (kind == .parseOnly || kind == .alphaEnv) then
+    throw s!"ElabClaim.get: FLAG_FULL_COMPILER (0x10) is invalid for kind {repr kind}"
+  let sourceAddr ← Serialize.get
+  let outputAddr ← Serialize.get
+  let importsAddr ← getFlagOptAddr ((flags &&& Ixon.ElabClaim.FLAG_HAS_IMPORTS) != 0)
+  let syntaxAddr ← getFlagOptAddr ((flags &&& Ixon.ElabClaim.FLAG_HAS_SYNTAX) != 0)
+  let exportsAddr ← getFlagOptAddr ((flags &&& Ixon.ElabClaim.FLAG_HAS_EXPORTS) != 0)
+  return {
+    kind
+    seedPrelude := (flags &&& Ixon.ElabClaim.FLAG_SEED_PRELUDE) != 0
+    fullCompiler
+    sourceAddr
+    outputAddr
+    importsAddr
+    syntaxAddr
+    exportsAddr
+  }
 
 /-- The bytes after the scope, shared by claims and proofs. -/
 def putPayload : Claim → PutM Unit
@@ -778,6 +973,12 @@ def putPayload : Claim → PutM Unit
     -- A two-byte claim tag: `E8 02` on the wire.
     Serialize.put spec
     Serialize.put bound
+  | .compile cc => do
+    -- A two-byte claim tag: `E8 05` on the wire.
+    CompileClaim.put cc
+  | .elab ec => do
+    -- A two-byte claim tag: `E8 0B` on the wire.
+    putElabPayload ec
 
 /-- Read the bytes after the scope of the claim variant `variant`;
     `validator` is what the scope said (`getScope`). -/
@@ -808,6 +1009,10 @@ def getPayload (variant : UInt64) (validator : UInt8) : GetM Claim := do
     return .catalog (← Serialize.get)
   else if variant == VARIANT_BINDING_CLAIM then
     return .binding (← Serialize.get) (← Serialize.get)
+  else if variant == VARIANT_COMPILE_CLAIM then
+    return .compile (← CompileClaim.get)
+  else if variant == VARIANT_ELAB_CLAIM then
+    return .elab (← getElabPayload)
   else
     throw s!"Claim.get: invalid claim variant {variant}"
 
@@ -826,8 +1031,1351 @@ def get : GetM Claim := do
   getPayload tag.value validator
 
 def ser (c : Claim) : ByteArray := runPut (put c)
+
+/-- Wire identity between `Ix.Claim.ser (.elab c)` and standalone `ElabClaim.put`. -/
+theorem ser_elab_eq (c : Ixon.ElabClaim) :
+    ser (.elab c) = runPut (do
+      putTagN 4 FLAG_CLAIM VARIANT_ELAB_CLAIM
+      putScope VALIDATOR_ERASED_LEAN
+      putElabPayload c) := by
+  rfl
 def de (bytes : ByteArray) : Except String Claim := runGetExact get bytes
 def commit (c : Claim) : Address := Address.blake3 (ser c)
+
+/-! ## Wire well-formedness and round-trip theorem (`IX-61`) -/
+
+/-- Well-formedness of revealed constructor fields on the wire: any present
+address has width 32 and any present field-mode array length fits in `UInt64`. -/
+def _root_.Ix.RevealConstructorInfo.WF (info : RevealConstructorInfo) : Prop :=
+  (∀ a, info.typ = some a → a.hash.size = 32) ∧
+  (∀ ms, info.fieldModes = some ms → ms.size < UInt64.size)
+
+/-- Well-formedness of a revealed recursor rule on the wire: its RHS address
+has width 32. -/
+def _root_.Ix.RevealRecursorRule.WF (rule : RevealRecursorRule) : Prop :=
+  rule.rhs.hash.size = 32
+
+/-- Well-formedness of revealed mutual-block component fields on the wire. -/
+def _root_.Ix.RevealMutConstInfo.WF : RevealMutConstInfo → Prop
+  | .defn _ _ _ typ value _ =>
+    (∀ a, typ = some a → a.hash.size = 32) ∧
+    (∀ a, value = some a → a.hash.size = 32)
+  | .indc _ _ _ _ typ ctors =>
+    (∀ a, typ = some a → a.hash.size = 32) ∧
+    (∀ cs, ctors = some cs → cs.size < UInt64.size ∧ ∀ p ∈ cs.toList, p.2.WF)
+  | .recr _ _ _ _ _ _ _ typ rules =>
+    (∀ a, typ = some a → a.hash.size = 32) ∧
+    (∀ rs, rules = some rs → rs.size < UInt64.size ∧ ∀ r ∈ rs.toList, r.WF)
+
+/-- Well-formedness of revealed constant fields on the wire. -/
+def _root_.Ix.RevealConstantInfo.WF : RevealConstantInfo → Prop
+  | .defn _ _ _ typ value _ =>
+    (∀ a, typ = some a → a.hash.size = 32) ∧
+    (∀ a, value = some a → a.hash.size = 32)
+  | .recr _ _ _ _ _ _ _ typ rules =>
+    (∀ a, typ = some a → a.hash.size = 32) ∧
+    (∀ rs, rules = some rs → rs.size < UInt64.size ∧ ∀ r ∈ rs.toList, r.WF)
+  | .axio _ _ typ => ∀ a, typ = some a → a.hash.size = 32
+  | .quot _ _ typ => ∀ a, typ = some a → a.hash.size = 32
+  | .cPrj _ _ block => ∀ a, block = some a → a.hash.size = 32
+  | .rPrj _ block => ∀ a, block = some a → a.hash.size = 32
+  | .iPrj _ block => ∀ a, block = some a → a.hash.size = 32
+  | .dPrj _ block => ∀ a, block = some a → a.hash.size = 32
+  | .muts comps => comps.size < UInt64.size ∧ ∀ p ∈ comps.toList, p.2.WF
+
+/-- Well-formedness of a `ClaimContext`'s addresses on the wire. -/
+def _root_.Ix.ClaimContext.WF (ctx : ClaimContext) : Prop :=
+  ctx.spec.hash.size = 32 ∧
+  ctx.binding.hash.size = 32 ∧
+  (∀ a, ctx.axioms = some a → a.hash.size = 32)
+
+/-- Well-formedness of a `CompileClaim`'s addresses on the wire. -/
+def _root_.Ix.CompileClaim.WF (cc : CompileClaim) : Prop :=
+  cc.env.hash.size = 32 ∧
+  (∀ a, cc.roleTable = some a → a.hash.size = 32) ∧
+  cc.target.hash.size = 32 ∧
+  cc.elfHash.hash.size = 32
+
+/-- Well-formedness of a `Claim` on the wire: every embedded `Address` has
+width 32, every reveal array length fits in `UInt64`, and the validator-encoded
+context flags (`bindingAssumed`, `literalClass`) match the variants that carry
+them on the wire (`.eval` carries neither; `.check` carries `bindingAssumed`
+only; `.checkEnv` carries at most one of `literalClass` and `bindingAssumed`). -/
+def WF : Claim → Prop
+  | .eval ctx input output asm =>
+    ctx.WF ∧ ctx.bindingAssumed = false ∧ ctx.literalClass = false ∧
+    input.hash.size = 32 ∧ output.hash.size = 32 ∧ (∀ a, asm = some a → a.hash.size = 32)
+  | .check ctx const asm =>
+    ctx.WF ∧ ctx.literalClass = false ∧
+    const.hash.size = 32 ∧ (∀ a, asm = some a → a.hash.size = 32)
+  | .checkEnv ctx root asm =>
+    ctx.WF ∧ (ctx.literalClass = true → ctx.bindingAssumed = false) ∧
+    root.hash.size = 32 ∧ (∀ a, asm = some a → a.hash.size = 32)
+  | .reveal comm info binders =>
+    comm.hash.size = 32 ∧ info.WF ∧ (∀ a, binders = some a → a.hash.size = 32)
+  | .contains tree const =>
+    tree.hash.size = 32 ∧ const.hash.size = 32
+  | .catalog members =>
+    members.hash.size = 32
+  | .binding spec bound =>
+    spec.hash.size = 32 ∧ bound.hash.size = 32
+  | .compile cc => cc.WF
+  | .elab ec => ec.WF
+
+section RoundTripProof
+
+private theorem uint64_eq_of_toNat {a b : UInt64} (h : a.toNat = b.toNat) : a = b :=
+  UInt64.eq_of_toBitVec_eq (BitVec.eq_of_toNat_eq h)
+
+private theorem nat_toUInt64_toNat_of_lt {n : Nat} (h : n < 2 ^ 64) :
+    n.toUInt64.toNat = n :=
+  UInt64.toNat_ofNat_of_lt h
+
+private theorem nat_toUInt64_toNat (v : UInt64) : v.toNat.toUInt64 = v :=
+  UInt64.ofNat_toNat
+
+private def Writes (putm : PutM Unit) (bytes : ByteArray) : Prop :=
+  ∀ before, putm.run before = ((), before ++ bytes)
+
+private def Reads (getm : GetM α) (bytes : ByteArray) (value : α) : Prop :=
+  ∀ before after,
+    getm { idx := before.size, bytes := before ++ bytes ++ after } =
+      .ok value { idx := before.size + bytes.size, bytes := before ++ bytes ++ after }
+
+private theorem Writes.pure : Writes (Pure.pure () : PutM Unit) ByteArray.empty := fun before => by
+  simp [StateT.run, Pure.pure, StateT.pure]
+
+private theorem Writes.bind {p₁ p₂ : PutM Unit} {b₁ b₂ : ByteArray}
+    (h₁ : Writes p₁ b₁) (h₂ : Writes p₂ b₂) :
+    Writes (p₁ >>= fun _ => p₂) (b₁ ++ b₂) := fun before => by
+  change StateT.bind p₁ (fun _ => p₂) before = _
+  have hb₁ := h₁ before
+  change p₁ before = ((), before ++ b₁) at hb₁
+  have hb₂ := h₂ (before ++ b₁)
+  change p₂ (before ++ b₁) = ((), (before ++ b₁) ++ b₂) at hb₂
+  rw [StateT.bind, hb₁]
+  change p₂ (before ++ b₁) = _
+  rw [hb₂]
+  simp [ByteArray.append_assoc]
+
+private theorem Writes.runPut {p : PutM Unit} {bs : ByteArray} (h : Writes p bs) :
+    Ixon.runPut p = bs := by
+  unfold Ixon.runPut
+  rw [h ByteArray.empty]
+  simp
+
+private theorem Reads.pure (v : α) : Reads (Pure.pure v : GetM α) ByteArray.empty v :=
+  fun before after => by
+    change EStateM.pure v _ = _
+    simp [EStateM.pure]
+
+private theorem Reads.bind {g : GetM α} {k : α → GetM β} {b₁ b₂ : ByteArray} {v₁ : α} {v₂ : β}
+    (h₁ : Reads g b₁ v₁) (h₂ : Reads (k v₁) b₂ v₂) :
+    Reads (g >>= k) (b₁ ++ b₂) v₂ := fun before after => by
+  change EStateM.bind g k _ = _
+  rw [show before ++ (b₁ ++ b₂) ++ after = before ++ b₁ ++ (b₂ ++ after) by
+    simp [ByteArray.append_assoc]]
+  rw [EStateM.bind, h₁ before (b₂ ++ after)]
+  simpa [ByteArray.append_assoc, Nat.add_assoc] using h₂ (before ++ b₁) after
+
+private theorem Reads.map {g : GetM α} {bs : ByteArray} {v : α} (f : α → β)
+    (h : Reads g bs v) : Reads (f <$> g) bs (f v) := fun before after => by
+  change EStateM.map f g _ = _
+  simp only [EStateM.map, h before after]
+
+private theorem Reads.runGetExact {g : GetM α} {bs : ByteArray} {v : α}
+    (h : Reads g bs v) : Ixon.runGetExact g bs = .ok v := by
+  unfold Ixon.runGetExact EStateM.run
+  have hr := h ByteArray.empty ByteArray.empty
+  simp only [ByteArray.size_empty, ByteArray.empty_append, ByteArray.append_empty, Nat.zero_add] at hr
+  simp only [hr, ↓reduceIte]
+
+private theorem byteArray_push_eq_append (before : ByteArray) (b : UInt8) :
+    before.push b = before ++ [b].toByteArray := by
+  apply ByteArray.ext
+  change before.data.push b = (before ++ ByteArray.mk #[b]).data
+  simp
+
+private theorem putU8_writes (b : UInt8) : Writes (putU8 b) [b].toByteArray := fun before => by
+  unfold putU8
+  change StateT.modifyGet _ before = _
+  simp only [StateT.modifyGet, Pure.pure]
+  exact congrArg ((), ·) (byteArray_push_eq_append before b)
+
+private theorem getU8_reads (b : UInt8) : Reads getU8 [b].toByteArray b := fun before after => by
+  unfold getU8
+  change (EStateM.bind EStateM.get _) _ = _
+  simp only [EStateM.bind, EStateM.get]
+  have hlt : before.size < (before ++ [b].toByteArray ++ after).size := by
+    simp only [ByteArray.size_append, List.size_toByteArray, List.length_cons, List.length_nil]
+    omega
+  rw [ite_eq_left hlt]
+  change (EStateM.bind (EStateM.set _) _) _ = _
+  simp only [EStateM.bind, EStateM.set]
+  change EStateM.pure _ _ = _
+  simp only [EStateM.pure, EStateM.Result.ok.injEq]
+  refine ⟨?_, by simp⟩
+  have h1 : (before ++ [b].toByteArray ++ after)[before.size]! =
+      (before ++ ([b].toByteArray ++ after))[before.size]! := by
+    rw [ByteArray.append_assoc]
+  rw [h1, getElem!_pos _ _ (by
+      simp only [ByteArray.size_append, List.size_toByteArray, List.length_cons, List.length_nil]; omega),
+    ByteArray.getElem_append_right (Nat.le_refl _)]
+  simp only [Nat.sub_self]
+  rw [ByteArray.getElem_append_left (by simp)]
+  rfl
+
+private theorem putBytes_writes (bs : ByteArray) : Writes (putBytes bs) bs := fun before => by
+  unfold putBytes
+  change StateT.modifyGet _ before = _
+  rfl
+
+private theorem getBytes_reads (bs : ByteArray) : Reads (getBytes bs.size) bs bs :=
+  fun before after => by
+    unfold getBytes
+    change (EStateM.bind EStateM.get _) _ = _
+    simp only [EStateM.bind, EStateM.get]
+    rw [ite_eq_left (by simp [ByteArray.size_append])]
+    change (EStateM.bind (EStateM.set _) _) _ = _
+    simp only [EStateM.bind, EStateM.set]
+    change EStateM.pure _ _ = _
+    simp only [EStateM.pure, EStateM.Result.ok.injEq]
+    refine ⟨?_, by simp⟩
+    calc (before ++ bs ++ after).extract before.size (before.size + bs.size)
+      _ = (bs ++ after).extract 0 bs.size := by
+          rw [show before ++ bs ++ after = before ++ (bs ++ after) by simp [ByteArray.append_assoc]]
+          simpa using ByteArray.extract_append_size_add (a := before) (b := bs ++ after) (i := 0) (j := bs.size)
+      _ = bs := ByteArray.extract_append_eq_left rfl
+
+private def RoundTrips (p : PutM Unit) (g : GetM α) (v : α) : Prop :=
+  ∃ bs, Writes p bs ∧ Reads g bs v
+
+private theorem RoundTrips.pure (v : α) : RoundTrips (Pure.pure ()) (Pure.pure v) v :=
+  ⟨ByteArray.empty, Writes.pure, Reads.pure v⟩
+
+private theorem RoundTrips.seq {p₁ p₂ : PutM Unit} {g₁ : GetM α} {k : α → GetM β}
+    {v₁ : α} {v₂ : β} (h₁ : RoundTrips p₁ g₁ v₁) (h₂ : RoundTrips p₂ (k v₁) v₂) :
+    RoundTrips (p₁ >>= fun _ => p₂) (g₁ >>= k) v₂ := by
+  obtain ⟨bs₁, hw₁, hr₁⟩ := h₁
+  obtain ⟨bs₂, hw₂, hr₂⟩ := h₂
+  exact ⟨bs₁ ++ bs₂, hw₁.bind hw₂, hr₁.bind hr₂⟩
+
+private theorem RoundTrips.seq_pure {p : PutM Unit} {g : GetM α} {k : α → GetM β}
+    {v₁ : α} {v₂ : β} (h₁ : RoundTrips p g v₁) (h₂ : Reads (k v₁) ByteArray.empty v₂) :
+    RoundTrips p (g >>= k) v₂ := by
+  obtain ⟨bs, hw, hr⟩ := h₁
+  exact ⟨bs, hw, by simpa using hr.bind h₂⟩
+
+private theorem RoundTrips.seq_right {p : PutM Unit} {g₁ : GetM α} {k : α → GetM β}
+    {v₁ : α} {v₂ : β} (h₁ : Reads g₁ ByteArray.empty v₁) (h₂ : RoundTrips p (k v₁) v₂) :
+    RoundTrips p (g₁ >>= k) v₂ := by
+  obtain ⟨bs, hw, hr⟩ := h₂
+  refine ⟨bs, hw, ?_⟩
+  simpa using h₁.bind hr
+
+private theorem RoundTrips.map {p : PutM Unit} {g : GetM α} {v : α} (f : α → β)
+    (h : RoundTrips p g v) : RoundTrips p (f <$> g) (f v) := by
+  obtain ⟨bs, hw, hr⟩ := h
+  exact ⟨bs, hw, hr.map f⟩
+
+private theorem RoundTrips.u8 (b : UInt8) : RoundTrips (putU8 b) getU8 b :=
+  ⟨[b].toByteArray, putU8_writes b, getU8_reads b⟩
+
+private theorem u64Trimmed_roundTrips (len : Nat) (x : UInt64)
+    (hlen : len ≤ 8) (hx : x.toNat < 2 ^ (8 * len)) :
+    RoundTrips (putU64TrimmedLEAux x len) (getU64TrimmedLEAux len) x := by
+  induction len generalizing x with
+  | zero =>
+    have hx0 : x = 0 := uint64_eq_of_toNat (by simpa using hx)
+    subst hx0
+    exact RoundTrips.pure 0
+  | succ len ih =>
+    unfold putU64TrimmedLEAux getU64TrimmedLEAux
+    have hshift : (x >>> 8).toNat = x.toNat / 256 := by
+      simp [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow]
+    have hlt' : (x >>> 8).toNat < 2 ^ (8 * len) := by
+      rw [hshift]
+      have hpow : 2 ^ (8 * (len + 1)) = 256 * 2 ^ (8 * len) := by
+        rw [Nat.mul_add, Nat.pow_add, Nat.mul_comm]
+      rw [hpow] at hx
+      exact Nat.div_lt_of_lt_mul hx
+    refine (RoundTrips.u8 x.toUInt8).seq ?_
+    refine (ih (x >>> 8) (by omega) hlt').seq_pure ?_
+    have hre : x.toUInt8.toUInt64 ||| ((x >>> 8) <<< 8) = x := by
+      apply uint64_eq_of_toNat
+      have hhi : (x >>> 8).toNat * 256 < 2 ^ 64 := by
+        have h1 : 2 ^ (8 * len) * 256 ≤ 2 ^ 64 := by
+          have : 8 * len + 8 ≤ 64 := by omega
+          calc 2 ^ (8 * len) * 256 = 2 ^ (8 * len + 8) := by rw [Nat.pow_add]
+            _ ≤ 2 ^ 64 := Nat.pow_le_pow_right (by decide) this
+        omega
+      have hshl : ((x >>> 8) <<< 8).toNat = (x.toNat / 256) * 256 := by
+        simp only [UInt64.toNat_shiftLeft, UInt64.reduceToNat, Nat.reduceMod, Nat.shiftLeft_eq]
+        rw [show 2 ^ 8 = 256 from rfl, Nat.mod_eq_of_lt hhi, hshift]
+      have hlo : x.toUInt8.toUInt64.toNat = x.toNat % 256 := by
+        simp
+      rw [UInt64.toNat_or, hlo, hshl, Nat.or_comm,
+        show (x.toNat / 256) * 256 = (x.toNat / 256) <<< 8 by rw [Nat.shiftLeft_eq],
+        ← Nat.shiftLeft_add_eq_or_of_lt (Nat.mod_lt x.toNat (show 0 < 2 ^ 8 by decide)),
+        Nat.shiftLeft_eq]
+      exact Nat.div_add_mod' x.toNat 256
+    rw [hre]
+    exact Reads.pure x
+
+private theorem tagN_roundTrips (f : Nat) (hf : f = 0 ∨ f = 4) (flag : UInt8) (v : UInt64)
+    (hflag : flag.toNat < 2 ^ f) :
+    RoundTrips (putTagN f flag v) (getTagN f) ⟨flag, v⟩ := by
+  have hhdr : ∀ p, p < 2 ^ (8 - f) →
+      (tagNHeader f flag p).toNat / 2 ^ (8 - f) = flag.toNat ∧
+      (tagNHeader f flag p).toNat % 2 ^ (8 - f) = p := by
+    intro p hp
+    have hlt256 : flag.toNat * 2 ^ (8 - f) + p < 256 := by
+      rcases hf with rfl | rfl <;> omega
+    have hval : (tagNHeader f flag p).toNat = flag.toNat * 2 ^ (8 - f) + p := by
+      unfold tagNHeader
+      exact UInt8.toNat_ofNat_of_lt hlt256
+    rw [hval, Nat.mul_comm, Nat.mul_add_div (Nat.two_pow_pos _), Nat.div_eq_of_lt hp, Nat.add_zero,
+      Nat.mul_add_mod, Nat.mod_eq_of_lt hp]
+    exact ⟨rfl, rfl⟩
+  have hflagEq : ∀ p, p < 2 ^ (8 - f) →
+      ((tagNHeader f flag p).toNat / 2 ^ (8 - f)).toUInt8 = flag := fun p hp => by
+    rw [(hhdr p hp).1]; exact UInt8.ofNat_toNat
+  have hvlt : v.toNat < 2 ^ 64 := UInt64.toNat_lt v
+  unfold putTagN getTagN
+  dsimp only
+  by_cases h1 : v.toNat < tagNEnd1 f
+  · simp only [h1, ↓reduceIte]
+    have hp : v.toNat < 2 ^ (8 - f) := by rcases hf with rfl | rfl <;> simp [tagNEnd1] at h1 ⊢ <;> omega
+    have hp1 : v.toNat < 2 ^ (8 - f - 1) := by simpa [tagNEnd1] using h1
+    refine (RoundTrips.u8 (tagNHeader f flag v.toNat)).seq_pure ?_
+    rw [hflagEq _ hp, (hhdr _ hp).2, ite_eq_left hp1, nat_toUInt64_toNat]
+    exact Reads.pure (TagN.mk flag v)
+  simp only [h1, ↓reduceIte]
+  by_cases h2 : v.toNat < tagNEnd2 f
+  · simp only [h2, ↓reduceIte]
+    let hi := (v.toNat - tagNEnd1 f) / 256
+    let lo := (v.toNat - tagNEnd1 f) % 256
+    have hp : 2 ^ (8 - f - 1) + hi < 2 ^ (8 - f) := by
+      rcases hf with rfl | rfl <;> simp [tagNEnd1, tagNEnd2, hi] at h1 h2 ⊢ <;> omega
+    have hp1 : ¬ (2 ^ (8 - f - 1) + hi < 2 ^ (8 - f - 1)) := by omega
+    have hp2 : 2 ^ (8 - f - 1) + hi - 2 ^ (8 - f - 1) < 2 ^ (8 - f - 2) := by
+      rcases hf with rfl | rfl <;> simp [tagNEnd1, tagNEnd2, hi] at h1 h2 ⊢ <;> omega
+    refine (RoundTrips.u8 (tagNHeader f flag (2 ^ (8 - f - 1) + hi))).seq ?_
+    rw [hflagEq _ hp, (hhdr _ hp).2, ite_eq_right hp1, ite_eq_left hp2]
+    refine (RoundTrips.u8 lo.toUInt8).seq_pure ?_
+    have hlo : lo.toUInt8.toNat = lo := UInt8.toNat_ofNat_of_lt (Nat.mod_lt _ (by decide))
+    have hrec : tagNEnd1 f + (2 ^ (8 - f - 1) + hi - 2 ^ (8 - f - 1)) * 256 + lo.toUInt8.toNat = v.toNat := by
+      rw [hlo, Nat.add_sub_cancel_left]
+      have := Nat.div_add_mod (v.toNat - tagNEnd1 f) 256
+      omega
+    rw [hrec, nat_toUInt64_toNat]
+    exact Reads.pure (TagN.mk flag v)
+  simp only [h2, ↓reduceIte]
+  by_cases h3 : v.toNat < tagNEnd3 f
+  · simp only [h3, ↓reduceIte]
+    have hp : 2 ^ (8 - f - 1) + 2 ^ (8 - f - 2) < 2 ^ (8 - f) := by rcases hf with rfl | rfl <;> decide
+    have hlt : (v.toNat - tagNEnd2 f).toUInt64.toNat < 2 ^ (8 * 2) := by
+      have : v.toNat - tagNEnd2 f < 2 ^ 16 := by unfold tagNEnd3 at h3; omega
+      rw [nat_toUInt64_toNat_of_lt (by omega)]; exact this
+    refine (RoundTrips.u8 (tagNHeader f flag (2 ^ (8 - f - 1) + 2 ^ (8 - f - 2)))).seq ?_
+    rw [hflagEq _ hp, (hhdr _ hp).2]
+    have hcond : ¬ (2 ^ (8 - f - 1) + 2 ^ (8 - f - 2) < 2 ^ (8 - f - 1)) ∧
+        ¬ (2 ^ (8 - f - 1) + 2 ^ (8 - f - 2) - 2 ^ (8 - f - 1) < 2 ^ (8 - f - 2)) := by
+      rcases hf with rfl | rfl <;> decide
+    rw [ite_eq_right hcond.1, ite_eq_right hcond.2]
+    have hc0 : 2 ^ (8 - f - 1) + 2 ^ (8 - f - 2) - 2 ^ (8 - f - 1) - 2 ^ (8 - f - 2) = 0 := by omega
+    rw [hc0]; unfold getTagNWide; rw [ite_eq_left rfl]
+    refine (u64Trimmed_roundTrips 2 _ (by decide) hlt).seq_pure ?_
+    have hrec : tagNEnd2 f + (v.toNat - tagNEnd2 f).toUInt64.toNat = v.toNat := by
+      rw [nat_toUInt64_toNat_of_lt (by omega)]; omega
+    rw [hrec, nat_toUInt64_toNat]
+    exact Reads.pure (TagN.mk flag v)
+  simp only [h3, ↓reduceIte]
+  by_cases h4 : v.toNat < tagNEnd4 f
+  · simp only [h4, ↓reduceIte]
+    have hp : 2 ^ (8 - f - 1) + 2 ^ (8 - f - 2) + 1 < 2 ^ (8 - f) := by rcases hf with rfl | rfl <;> decide
+    have hlt : (v.toNat - tagNEnd3 f).toUInt64.toNat < 2 ^ (8 * 3) := by
+      have : v.toNat - tagNEnd3 f < 2 ^ 24 := by unfold tagNEnd4 at h4; omega
+      rw [nat_toUInt64_toNat_of_lt (by omega)]; exact this
+    refine (RoundTrips.u8 (tagNHeader f flag (2 ^ (8 - f - 1) + 2 ^ (8 - f - 2) + 1))).seq ?_
+    rw [hflagEq _ hp, (hhdr _ hp).2]
+    have hcond : ¬ (2 ^ (8 - f - 1) + 2 ^ (8 - f - 2) + 1 < 2 ^ (8 - f - 1)) ∧
+        ¬ (2 ^ (8 - f - 1) + 2 ^ (8 - f - 2) + 1 - 2 ^ (8 - f - 1) < 2 ^ (8 - f - 2)) := by
+      rcases hf with rfl | rfl <;> decide
+    rw [ite_eq_right hcond.1, ite_eq_right hcond.2]
+    have hc1 : 2 ^ (8 - f - 1) + 2 ^ (8 - f - 2) + 1 - 2 ^ (8 - f - 1) - 2 ^ (8 - f - 2) = 1 := by omega
+    rw [hc1]; unfold getTagNWide; rw [ite_eq_right (by decide), ite_eq_left rfl]
+    refine (u64Trimmed_roundTrips 3 _ (by decide) hlt).seq_pure ?_
+    have hrec : tagNEnd3 f + (v.toNat - tagNEnd3 f).toUInt64.toNat = v.toNat := by
+      rw [nat_toUInt64_toNat_of_lt (by omega)]; omega
+    rw [hrec, nat_toUInt64_toNat]
+    exact Reads.pure (TagN.mk flag v)
+  simp only [h4, ↓reduceIte]
+  by_cases h5 : v.toNat < tagNEnd5 f
+  · simp only [h5, ↓reduceIte]
+    have hp : 2 ^ (8 - f - 1) + 2 ^ (8 - f - 2) + 2 < 2 ^ (8 - f) := by rcases hf with rfl | rfl <;> decide
+    have hlt : (v.toNat - tagNEnd4 f).toUInt64.toNat < 2 ^ (8 * 4) := by
+      have : v.toNat - tagNEnd4 f < 2 ^ 32 := by unfold tagNEnd5 at h5; omega
+      rw [nat_toUInt64_toNat_of_lt (by omega)]; exact this
+    refine (RoundTrips.u8 (tagNHeader f flag (2 ^ (8 - f - 1) + 2 ^ (8 - f - 2) + 2))).seq ?_
+    rw [hflagEq _ hp, (hhdr _ hp).2]
+    have hcond : ¬ (2 ^ (8 - f - 1) + 2 ^ (8 - f - 2) + 2 < 2 ^ (8 - f - 1)) ∧
+        ¬ (2 ^ (8 - f - 1) + 2 ^ (8 - f - 2) + 2 - 2 ^ (8 - f - 1) < 2 ^ (8 - f - 2)) := by
+      rcases hf with rfl | rfl <;> decide
+    rw [ite_eq_right hcond.1, ite_eq_right hcond.2]
+    have hc2 : 2 ^ (8 - f - 1) + 2 ^ (8 - f - 2) + 2 - 2 ^ (8 - f - 1) - 2 ^ (8 - f - 2) = 2 := by omega
+    rw [hc2]; unfold getTagNWide; rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left rfl]
+    refine (u64Trimmed_roundTrips 4 _ (by decide) hlt).seq_pure ?_
+    have hrec : tagNEnd4 f + (v.toNat - tagNEnd4 f).toUInt64.toNat = v.toNat := by
+      rw [nat_toUInt64_toNat_of_lt (by omega)]; omega
+    rw [hrec, nat_toUInt64_toNat]
+    exact Reads.pure (TagN.mk flag v)
+  simp only [h5, ↓reduceIte]
+  have hp : 2 ^ (8 - f - 1) + 2 ^ (8 - f - 2) + 3 < 2 ^ (8 - f) := by rcases hf with rfl | rfl <;> decide
+  have hlt : (v.toNat - tagNEnd5 f).toUInt64.toNat < 2 ^ (8 * 8) := UInt64.toNat_lt _
+  refine (RoundTrips.u8 (tagNHeader f flag (2 ^ (8 - f - 1) + 2 ^ (8 - f - 2) + 3))).seq ?_
+  rw [hflagEq _ hp, (hhdr _ hp).2]
+  have hcond : ¬ (2 ^ (8 - f - 1) + 2 ^ (8 - f - 2) + 3 < 2 ^ (8 - f - 1)) ∧
+      ¬ (2 ^ (8 - f - 1) + 2 ^ (8 - f - 2) + 3 - 2 ^ (8 - f - 1) < 2 ^ (8 - f - 2)) := by
+    rcases hf with rfl | rfl <;> decide
+  rw [ite_eq_right hcond.1, ite_eq_right hcond.2]
+  have hc3 : 2 ^ (8 - f - 1) + 2 ^ (8 - f - 2) + 3 - 2 ^ (8 - f - 1) - 2 ^ (8 - f - 2) = 3 := by omega
+  rw [hc3]; unfold getTagNWide
+  rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left rfl]
+  refine (u64Trimmed_roundTrips 8 _ (by decide) hlt).seq_pure ?_
+  have hrec : tagNEnd5 f + (v.toNat - tagNEnd5 f).toUInt64.toNat = v.toNat := by
+    rw [nat_toUInt64_toNat_of_lt (by omega)]; omega
+  rw [hrec, ite_eq_left hvlt, nat_toUInt64_toNat]
+  exact Reads.pure (TagN.mk flag v)
+
+private theorem RoundTrips.tag0 (n : UInt64) :
+    RoundTrips (putTagN 0 0 n) getTagN0Value n :=
+  (tagN_roundTrips 0 (Or.inl rfl) 0 n (by decide)).seq_pure (Reads.pure n)
+
+private theorem RoundTrips.addr {a : Address} (h : a.hash.size = 32) :
+    RoundTrips (Serialize.put a) Serialize.get a := by
+  refine ⟨a.hash, putBytes_writes a.hash, ?_⟩
+  change Reads (Address.mk <$> getBytes 32) a.hash a
+  rw [← h]
+  simpa using (getBytes_reads a.hash).map Address.mk
+
+private theorem RoundTrips.optAddr {oa : Option Address} (h : ∀ a, oa = some a → a.hash.size = 32) :
+    RoundTrips (putOptAddr oa) getOptAddr oa := by
+  cases oa with
+  | none =>
+    unfold putOptAddr getOptAddr
+    exact (RoundTrips.u8 0).seq_pure (Reads.pure none)
+  | some a =>
+    unfold putOptAddr getOptAddr
+    refine (RoundTrips.u8 1).seq ?_
+    exact (RoundTrips.addr (h a rfl)).seq_pure (Reads.pure (some a))
+
+private theorem RoundTrips.boolField (b : Bool) :
+    RoundTrips (putBoolField b) getBoolField b := by
+  cases b with
+  | false =>
+    unfold putBoolField getBoolField
+    exact (RoundTrips.u8 0).seq_pure (Reads.pure false)
+  | true =>
+    unfold putBoolField getBoolField
+    exact (RoundTrips.u8 1).seq_pure (Reads.pure true)
+
+private theorem RoundTrips.defKind (k : DefKind) :
+    RoundTrips (putDefKind k) getDefKind k := by
+  cases k <;> (unfold putDefKind getDefKind; exact (RoundTrips.u8 _).seq_pure (Reads.pure _))
+
+private theorem RoundTrips.defSafety (s : DefinitionSafety) :
+    RoundTrips (putDefSafety s) getDefSafety s := by
+  cases s <;> (unfold putDefSafety getDefSafety; exact (RoundTrips.u8 _).seq_pure (Reads.pure _))
+
+private theorem RoundTrips.quotKind (k : QuotKind) :
+    RoundTrips (putQuotKind k) getQuotKind k := by
+  cases k <;> (unfold putQuotKind getQuotKind; exact (RoundTrips.u8 _).seq_pure (Reads.pure _))
+
+private theorem RoundTrips.defAsserts (a : DefAsserts) :
+    RoundTrips (putDefAsserts a) getDefAsserts a := by
+  unfold putDefAsserts getDefAsserts
+  refine (RoundTrips.u8 a.toCode).seq ?_
+  simp only [putDefAssertsExt, getDefAssertsExt, DefAsserts.toCode_ext]
+  by_cases hx : (a.extCode != 0) = true
+  · simp only [hx, ↓reduceIte]
+    refine (RoundTrips.u8 a.extCode).seq_pure ?_
+    simp only [DefAsserts.ofCodes?_toCode]
+    exact Reads.pure a
+  · simp only [hx]
+    have he : a.extCode = 0 := by simpa [bne] using hx
+    have hdec : DefAsserts.ofCodes? a.toCode 0 = some a := by
+      rw [← he]; exact DefAsserts.ofCodes?_toCode a
+    refine RoundTrips.seq_right (Reads.pure 0) ?_
+    simp only [hdec]
+    exact RoundTrips.pure a
+
+private theorem RoundTrips.compilePolicy (p : CompilePolicy) :
+    RoundTrips (CompilePolicy.put p) CompilePolicy.get p := by
+  cases p <;> (unfold CompilePolicy.put CompilePolicy.get; exact (RoundTrips.u8 _).seq_pure (Reads.pure _))
+
+private theorem requireMask_reads {mask : UInt64} {width : Nat} (h : mask.toNat < 2 ^ width) :
+    Reads (requireMask mask width) ByteArray.empty () := by
+  unfold requireMask
+  simp [h]
+  exact Reads.pure ()
+
+/-- Handles intermediate `if let some a := o then p a` join points in `do` blocks. -/
+private theorem RoundTrips.optThen {mask bit : UInt64} {p : α → PutM Unit} {g : GetM α}
+    {k : Option α → GetM β} {pOpt rest : PutM Unit} {o : Option α} {v : β}
+    (hp : pOpt = match o with | some a => (p a >>= fun _ => rest) | none => rest)
+    (hbit : (mask &&& bit != 0) = o.isSome)
+    (h : ∀ a, o = some a → RoundTrips (p a) g a)
+    (hrest : RoundTrips rest (k o) v) :
+    RoundTrips pOpt (getOpt mask bit g >>= k) v := by
+  rw [hp]
+  cases o with
+  | none =>
+    simp only [Option.isSome_none] at hbit
+    unfold getOpt
+    simp only [hbit, Bool.false_eq_true, ↓reduceIte]
+    exact RoundTrips.seq_right (Reads.pure none) hrest
+  | some a =>
+    simp only [Option.isSome_some] at hbit
+    unfold getOpt
+    simp only [hbit, ↓reduceIte]
+    exact ((h a rfl).map some).seq hrest
+
+/-- Handles the trailing `if let some a := o then p a` field before `pure result`. -/
+private theorem RoundTrips.optLast {mask bit : UInt64} {p : α → PutM Unit} {g : GetM α}
+    {k : Option α → GetM β} {pOpt : PutM Unit} {o : Option α} {v : β}
+    (hp : pOpt = match o with | some a => p a | none => Pure.pure ())
+    (hbit : (mask &&& bit != 0) = o.isSome)
+    (h : ∀ a, o = some a → RoundTrips (p a) g a)
+    (hret : Reads (k o) ByteArray.empty v) :
+    RoundTrips pOpt (getOpt mask bit g >>= k) v := by
+  rw [hp]
+  cases o with
+  | none =>
+    simp only [Option.isSome_none] at hbit
+    unfold getOpt
+    simp only [hbit, Bool.false_eq_true, ↓reduceIte]
+    exact ⟨ByteArray.empty, Writes.pure, by simpa using (Reads.pure none).bind hret⟩
+  | some a =>
+    simp only [Option.isSome_some] at hbit
+    unfold getOpt
+    simp only [hbit, ↓reduceIte]
+    exact ((h a rfl).map some).seq_pure hret
+
+private theorem computeMask_step (flags : List Bool) (mask : UInt64) (i : Nat)
+    (hi : i + flags.length ≤ 16) (hmask : mask.toNat < 2 ^ i) :
+    let res := flags.foldl (fun (st : UInt64 × UInt64) f =>
+      (if f then st.1 ||| (1 <<< st.2) else st.1, st.2 + 1)) (mask, i.toUInt64)
+    res.1.toNat < 2 ^ (i + flags.length) ∧
+    (∀ k, k < i → res.1.toNat.testBit k = mask.toNat.testBit k) ∧
+    (∀ (j : Nat) (hj : j < flags.length), res.1.toNat.testBit (i + j) = flags[j]) := by
+  induction flags generalizing mask i with
+  | nil =>
+    simp only [List.foldl_nil, List.length_nil, Nat.add_zero]
+    exact ⟨hmask, fun _ _ => trivial, fun _ hj => nomatch hj⟩
+  | cons f fs ih =>
+    simp only [List.foldl_cons, List.length_cons] at hi ⊢
+    have hi64 : i < 64 := by omega
+    have hpow64 : 2 ^ i < 2 ^ 64 := Nat.pow_lt_pow_right (by decide) hi64
+    have hi_toNat : i.toUInt64.toNat = i := nat_toUInt64_toNat_of_lt (by omega)
+    have hsucc_eq : i.toUInt64 + 1 = (i + 1).toUInt64 := by
+      apply uint64_eq_of_toNat
+      simp [UInt64.toNat_add, hi_toNat, Nat.mod_eq_of_lt (show i + 1 < 2 ^ 64 by omega)]
+    have hbit_self : ((1 : UInt64) <<< i.toUInt64).toNat = 2 ^ i := by
+      simp [UInt64.toNat_shiftLeft, hi_toNat, Nat.mod_eq_of_lt hi64, Nat.shiftLeft_eq,
+        Nat.mod_eq_of_lt hpow64]
+    let mask' : UInt64 := if f then mask ||| (1 <<< i.toUInt64) else mask
+    have hmask'_lt : mask'.toNat < 2 ^ (i + 1) := by
+      cases f
+      · simp only [mask', Bool.false_eq_true, ↓reduceIte]
+        have : 2 ^ i ≤ 2 ^ (i + 1) := Nat.pow_le_pow_right (by decide) (by omega)
+        omega
+      · simp only [mask', ↓reduceIte, UInt64.toNat_or, hbit_self]
+        have hdisj : mask.toNat ||| 2 ^ i = mask.toNat + 2 ^ i := by
+          rw [Nat.or_comm, ← Nat.one_mul (2 ^ i), ← Nat.shiftLeft_eq,
+            ← Nat.shiftLeft_add_eq_or_of_lt hmask, Nat.add_comm]
+        rw [hdisj, Nat.pow_succ]
+        omega
+    have hmask'_test : ∀ k, mask'.toNat.testBit k =
+        if k = i then f else mask.toNat.testBit k := by
+      intro k
+      cases f
+      · simp only [mask', Bool.false_eq_true, ↓reduceIte]
+        by_cases hk : k = i
+        · subst hk; simp [Nat.testBit_lt_two_pow hmask]
+        · simp [hk]
+      · simp only [mask', ↓reduceIte, UInt64.toNat_or, hbit_self, Nat.testBit_or,
+          Nat.testBit_two_pow]
+        by_cases hk : k = i
+        · subst hk; simp
+        · have hne : i ≠ k := Ne.symm hk
+          simp [hk, hne]
+    rw [hsucc_eq]
+    obtain ⟨hlt, hprev, hnext⟩ := ih mask' (i + 1) (by omega) hmask'_lt
+    refine ⟨?_, ?_, ?_⟩
+    · simpa [mask', show i + (fs.length + 1) = i + 1 + fs.length by omega] using hlt
+    · intro k hk
+      rw [hprev k (by omega), hmask'_test k, ite_eq_right (by omega)]
+    · intro j hj
+      cases j with
+      | zero =>
+        simp only [Nat.add_zero, List.getElem_cons_zero]
+        rw [hprev i (by omega), hmask'_test i, ite_eq_left rfl]
+      | succ j' =>
+        have hidx : i + (j' + 1) = (i + 1) + j' := by omega
+        rw [hidx]
+        simpa [mask'] using hnext j' (by omega)
+
+private theorem computeMask_eq_foldl (flags : List Bool) :
+    computeMask flags =
+      (flags.foldl (fun (st : UInt64 × UInt64) f =>
+        (if f then st.1 ||| (1 <<< st.2) else st.1, st.2 + 1)) (0, 0)).1 := by
+  have haux : ∀ (l : List Bool) (m₀ i₀ : UInt64),
+      (Id.run do
+        let mut mask : UInt64 := m₀
+        let mut i : UInt64 := i₀
+        for f in l do
+          if f then mask := mask ||| (1 <<< i)
+          i := i + 1
+        return mask) =
+      (l.foldl (fun (st : UInt64 × UInt64) f =>
+        (if f then st.1 ||| (1 <<< st.2) else st.1, st.2 + 1)) (m₀, i₀)).1 := by
+    intro l
+    induction l with
+    | nil => intro m₀ i₀; rfl
+    | cons f fs ih =>
+      intro m₀ i₀
+      cases f
+      · simpa [Id.run, List.forIn_cons, List.foldl_cons] using ih m₀ (i₀ + 1)
+      · simpa [Id.run, List.forIn_cons, List.foldl_cons] using ih (m₀ ||| (1 <<< i₀)) (i₀ + 1)
+  exact haux flags 0 0
+
+private theorem computeMask_spec (flags : List Bool) (hlen : flags.length ≤ 16) :
+    (computeMask flags).toNat < 2 ^ flags.length ∧
+    ∀ (j : Nat) (hj : j < flags.length),
+      ((computeMask flags &&& (1 <<< j.toUInt64)) != 0) = flags[j] := by
+  rw [computeMask_eq_foldl]
+  obtain ⟨hlt, _, hbits⟩ := computeMask_step flags 0 0 (by omega) (by decide)
+  refine ⟨by simpa using hlt, fun j hj => ?_⟩
+  have hj64 : j < 64 := by omega
+  have hj_toNat : j.toUInt64.toNat = j := nat_toUInt64_toNat_of_lt (by omega)
+  have hpow64 : 2 ^ j < 2 ^ 64 := Nat.pow_lt_pow_right (by decide) hj64
+  have hbit : ((1 : UInt64) <<< j.toUInt64).toNat = 2 ^ j := by
+    simp [UInt64.toNat_shiftLeft, hj_toNat, Nat.mod_eq_of_lt hj64, Nat.shiftLeft_eq,
+      Nat.mod_eq_of_lt hpow64]
+  let m := (flags.foldl (fun (st : UInt64 × UInt64) f =>
+      (if f then st.1 ||| (1 <<< st.2) else st.1, st.2 + 1)) (0, 0)).1
+  have htb : m.toNat.testBit j = flags[j] := by
+    simpa [m] using hbits j hj
+  have hand : (m &&& (1 <<< j.toUInt64)).toNat = if m.toNat.testBit j then 2 ^ j else 0 := by
+    rw [UInt64.toNat_and, hbit]
+    apply Nat.eq_of_testBit_eq
+    intro k
+    rw [Nat.testBit_and, Nat.testBit_two_pow]
+    cases hb : m.toNat.testBit j with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte, Nat.zero_testBit]
+      by_cases hjk : j = k
+      · subst hjk; simp [hb]
+      · simp [hjk]
+    | true =>
+      simp only [↓reduceIte, Nat.testBit_two_pow]
+      by_cases hjk : j = k
+      · subst hjk; simp [hb]
+      · simp [hjk]
+  rw [htb] at hand
+  change (m &&& (1 <<< j.toUInt64) != 0) = flags[j]
+  cases hf : flags[j]
+  · rw [hf] at hand
+    have hz : (m &&& (1 <<< j.toUInt64)) = 0 := uint64_eq_of_toNat hand
+    simp [hz]
+  · rw [hf] at hand
+    have hpos : (m &&& (1 <<< j.toUInt64)).toNat > 0 := by
+      rw [hand]; exact Nat.two_pow_pos j
+    have hne : (m &&& (1 <<< j.toUInt64)) ≠ 0 := fun h => by
+      rw [h] at hpos; exact Nat.lt_irrefl 0 hpos
+    simp [bne_iff_ne, hne]
+
+private theorem computeMask_bit {flags : List Bool} (hlen : flags.length ≤ 16)
+    (j : Nat) (hj : j < flags.length) (bit : UInt64)
+    (hbit : (1 : UInt64) <<< j.toUInt64 = bit) :
+    ((computeMask flags &&& bit) != 0) = flags[j] := by
+  rw [← hbit]
+  exact (computeMask_spec flags hlen).2 j hj
+
+private def listBytes (enc : α → ByteArray) : List α → ByteArray
+  | [] => ByteArray.empty
+  | x :: xs => enc x ++ listBytes enc xs
+
+private theorem rangeForIn_reads (enc : α → ByteArray) (P : α → Prop)
+    (body : Nat → Array α → GetM (ForInStep (Array α)))
+    (hbody : ∀ x, P x → ∀ k acc, Reads (body k acc) (enc x) (.yield (acc.push x)))
+    (start : Nat) (acc : Array α) (xs : List α) (hP : ∀ x ∈ xs, P x) :
+    Reads (forIn (List.range' start xs.length) acc body) (listBytes enc xs) (acc ++ xs.toArray) := by
+  induction xs generalizing start acc with
+  | nil =>
+    simpa [listBytes] using Reads.pure acc
+  | cons x xs ih =>
+    simp only [List.length_cons, List.range'_succ, List.forIn_cons, listBytes]
+    have hhead := hbody x (hP x (by simp)) start acc
+    have htail := ih (start + 1) (acc.push x) (fun y hy => hP y (by simp [hy]))
+    have hacc : acc ++ (x :: xs).toArray = acc.push x ++ xs.toArray := by simp
+    rw [hacc]
+    exact hhead.bind htail
+
+private theorem arrayPut_writes (p : α → PutM Unit) (enc : α → ByteArray) (P : α → Prop)
+    (xs : Array α) (hP : ∀ x ∈ xs.toList, P x) (hw : ∀ x, P x → Writes (p x) (enc x)) :
+    Writes (do for x in xs do p x) (listBytes enc xs.toList) := by
+  have heq : (do for x in xs do p x) = xs.toList.foldlM (fun _ x => p x) () := by
+    rw [← Array.forIn_toList]; simp
+  rw [heq]
+  generalize hl : xs.toList = l at hP ⊢
+  clear heq hl xs
+  induction l with
+  | nil => simpa [listBytes] using Writes.pure
+  | cons x xs ih =>
+    have hh := hw x (hP x (by simp))
+    have ht := ih (fun y hy => hP y (by simp [hy]))
+    simpa [listBytes] using hh.bind ht
+
+private theorem forIn_range_eq_list (n : Nat) (init : σ) (f : Nat → σ → GetM (ForInStep σ)) :
+    forIn [:n] init f = forIn (List.range' 0 n) init f := by
+  rw [Std.Legacy.Range.forIn_eq_forIn_range']
+  simp
+
+private theorem roundTrips_array {p : α → PutM Unit} {g : GetM α} {P : α → Prop}
+    (xs : Array α) (hsize : xs.size < UInt64.size)
+    (hElem : ∀ x ∈ xs.toList, P x)
+    (hRT : ∀ x, P x → RoundTrips (p x) g x) :
+    ∃ bs, Writes (do for x in xs do p x) bs ∧
+      Reads (do
+        let mut acc := #[]
+        for _ in [:xs.size.toUInt64.toNat] do acc := acc.push (← g)
+        return acc) bs xs := by
+  classical
+  have hEx : ∀ x, ∃ bs, P x → Writes (p x) bs ∧ Reads g bs x := fun x =>
+    if hx : P x then
+      let ⟨bs, hw, hr⟩ := hRT x hx
+      ⟨bs, fun _ => ⟨hw, hr⟩⟩
+    else ⟨ByteArray.empty, fun h => absurd h hx⟩
+  let enc : α → ByteArray := fun x => Classical.choose (hEx x)
+  have hEnc : ∀ x, P x → Writes (p x) (enc x) ∧ Reads g (enc x) x :=
+    fun x => Classical.choose_spec (hEx x)
+  refine ⟨listBytes enc xs.toList, ?_, ?_⟩
+  · exact arrayPut_writes p enc P xs hElem (fun x hx => (hEnc x hx).1)
+  · rw [nat_toUInt64_toNat_of_lt hsize]
+    have hr := rangeForIn_reads enc P
+      (fun _ s => do let v ← g; pure (ForInStep.yield (s.push v)))
+      (fun x hx _ acc => by
+        simpa using (hEnc x hx).2.bind (k := fun v => pure (ForInStep.yield (acc.push v))) (Reads.pure (ForInStep.yield (acc.push x))))
+      0 #[] xs.toList hElem
+    have hfor : (do
+        let mut acc := #[]
+        for _ in [:xs.size] do acc := acc.push (← g)
+        return acc) =
+      (forIn (List.range' 0 xs.toList.length) #[] fun _ s => do let v ← g; pure (.yield (s.push v))) := by
+      simp only [forIn_range_eq_list, Array.length_toList, bind_pure]
+    rw [hfor]
+    simpa [Array.toArray_toList] using hr
+
+private theorem revealFieldModes_roundTrips (ms : Array FieldMode) (hsize : ms.size < UInt64.size) :
+    RoundTrips (putRevealFieldModes ms) getRevealFieldModes ms := by
+  have hLen : ∀ l : List FieldMode,
+      (listBytes (fun m => [m.toCode].toByteArray) l).size = l.length := by
+    intro l
+    induction l with
+    | nil => simp [listBytes]
+    | cons m l ih => simp [listBytes, ByteArray.size_append, ih]; omega
+  let bs := listBytes (fun m => [m.toCode].toByteArray) ms.toList
+  have hwArr : Writes (do for m in ms do putU8 m.toCode) bs :=
+    arrayPut_writes (fun m : FieldMode => putU8 m.toCode)
+      (fun m => [m.toCode].toByteArray) (fun _ => True) ms
+      (fun _ _ => trivial) (fun m _ => putU8_writes m.toCode)
+  let body : Nat → Array FieldMode → GetM (ForInStep (Array FieldMode)) := fun _ s =>
+    getU8 >>= fun b =>
+      match FieldMode.ofCode? b with
+      | some m => pure (ForInStep.yield (s.push m))
+      | none => (fun (_ : PUnit) => ForInStep.yield s) <$> throw s!"getRevealFieldModes: invalid field mode {b}"
+  have hBody : ∀ (m : FieldMode), True → ∀ k acc,
+      Reads (body k acc) [m.toCode].toByteArray (ForInStep.yield (acc.push m)) := fun m _ k acc => by
+    dsimp only [body]
+    have h1 := (getU8_reads m.toCode).bind
+      (k := fun b => match FieldMode.ofCode? b with
+        | some m => pure (ForInStep.yield (acc.push m))
+        | none => (fun (_ : PUnit) => ForInStep.yield acc) <$> throw s!"getRevealFieldModes: invalid field mode {b}")
+      (by simp only [FieldMode.ofCode?_toCode]; exact Reads.pure (ForInStep.yield (acc.push m)))
+    simpa using h1
+  have hrLoop : Reads (forIn (List.range' 0 ms.toList.length) #[] body) bs ms := by
+    simpa [bs, Array.toArray_toList] using
+      rangeForIn_reads (fun m => [m.toCode].toByteArray) (fun _ => True) body hBody 0 #[] ms.toList (fun _ _ => trivial)
+  refine (RoundTrips.tag0 ms.size.toUInt64).seq ?_
+  refine ⟨bs, hwArr, ?_⟩
+  intro before after
+  have hcount : ms.size.toUInt64.toNat = ms.size := nat_toUInt64_toNat_of_lt hsize
+  have hbsSize : bs.size = ms.size := hLen ms.toList
+  have hcheck : ¬ (ms.size.toUInt64.toNat > (before ++ bs ++ after).size - before.size) := by
+    simp only [ByteArray.size_append, hcount, hbsSize]; omega
+  change (EStateM.bind EStateM.get _) _ = _
+  simp only [EStateM.bind, EStateM.get, ite_eq_right hcheck]
+  rw [hcount]
+  have hstep : (do
+      let mut modes := Array.mkEmpty ms.size
+      for _ in [:ms.size] do
+        let b ← getU8
+        match FieldMode.ofCode? b with
+        | some m => modes := modes.push m
+        | none => throw s!"getRevealFieldModes: invalid field mode {b}"
+      return modes) = forIn (List.range' 0 ms.toList.length) #[] body := by
+    rw [Array.mkEmpty_eq]
+    change (forIn [:ms.size] #[] body >>= fun s => pure s) = _
+    rw [forIn_range_eq_list, bind_pure]
+    rfl
+  exact (congrFun hstep _).trans (hrLoop before after)
+
+private theorem revealCtor_roundTrips (info : RevealConstructorInfo) (h : info.WF) :
+    RoundTrips (RevealConstructorInfo.put info) RevealConstructorInfo.get info := by
+  unfold RevealConstructorInfo.put RevealConstructorInfo.get
+  let flags := [info.isUnsafe.isSome, info.lvls.isSome, info.cidx.isSome, info.params.isSome, info.fields.isSome, info.typ.isSome, info.fieldModes.isSome]
+  obtain ⟨hmaskLt, _⟩ := computeMask_spec flags (by dsimp [flags]; decide)
+  have h0 : (computeMask flags &&& 1 != 0) = info.isUnsafe.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 0 (by dsimp [flags]; decide) _ rfl
+  have h1 : (computeMask flags &&& 2 != 0) = info.lvls.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 1 (by dsimp [flags]; decide) _ rfl
+  have h2 : (computeMask flags &&& 4 != 0) = info.cidx.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 2 (by dsimp [flags]; decide) _ rfl
+  have h3 : (computeMask flags &&& 8 != 0) = info.params.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 3 (by dsimp [flags]; decide) _ rfl
+  have h4 : (computeMask flags &&& 16 != 0) = info.fields.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 4 (by dsimp [flags]; decide) _ rfl
+  have h5 : (computeMask flags &&& 32 != 0) = info.typ.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 5 (by dsimp [flags]; decide) _ rfl
+  have h6 : (computeMask flags &&& 64 != 0) = info.fieldModes.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 6 (by dsimp [flags]; decide) _ rfl
+  refine (tagN_roundTrips 0 (Or.inl rfl) 0 (computeMask flags) (by decide)).seq ?_
+  refine RoundTrips.seq_right (requireMask_reads hmaskLt) ?_
+  refine RoundTrips.optThen (by cases info.isUnsafe <;> rfl) h0 (fun b _ => RoundTrips.boolField b) ?_
+  refine RoundTrips.optThen (by cases info.lvls <;> rfl) h1 (fun n _ => RoundTrips.tag0 n) ?_
+  refine RoundTrips.optThen (by cases info.cidx <;> rfl) h2 (fun n _ => RoundTrips.tag0 n) ?_
+  refine RoundTrips.optThen (by cases info.params <;> rfl) h3 (fun n _ => RoundTrips.tag0 n) ?_
+  refine RoundTrips.optThen (by cases info.fields <;> rfl) h4 (fun n _ => RoundTrips.tag0 n) ?_
+  refine RoundTrips.optThen (by cases info.typ <;> rfl) h5 (fun a ha => RoundTrips.addr (h.1 a ha)) ?_
+  refine RoundTrips.optLast (by cases info.fieldModes <;> rfl) h6 (fun ms hms => revealFieldModes_roundTrips ms (h.2 ms hms)) ?_
+  exact Reads.pure info
+
+private theorem revealRule_roundTrips (rule : RevealRecursorRule) (h : rule.WF) :
+    RoundTrips (RevealRecursorRule.put rule) RevealRecursorRule.get rule := by
+  unfold RevealRecursorRule.put RevealRecursorRule.get
+  refine (RoundTrips.tag0 rule.ruleIdx).seq ?_
+  refine (RoundTrips.tag0 rule.fields).seq ?_
+  refine (RoundTrips.addr h).seq_pure ?_
+  exact Reads.pure rule
+
+private theorem rules_roundTrips (rs : Array RevealRecursorRule)
+    (hsize : rs.size < UInt64.size) (hElem : ∀ r ∈ rs.toList, r.WF) :
+    RoundTrips (putRules rs) getRules rs := by
+  unfold putRules getRules
+  refine (RoundTrips.tag0 rs.size.toUInt64).seq ?_
+  exact roundTrips_array rs hsize hElem revealRule_roundTrips
+
+private theorem roundTrips_pair_array {p₁ : α → PutM Unit} {p₂ : β → PutM Unit}
+    {g₁ : GetM α} {g₂ : GetM β} {P : α × β → Prop}
+    (xs : Array (α × β)) (hsize : xs.size < UInt64.size)
+    (hElem : ∀ x ∈ xs.toList, P x)
+    (hRT₁ : ∀ a, RoundTrips (p₁ a) g₁ a)
+    (hRT₂ : ∀ a b, P (a, b) → RoundTrips (p₂ b) g₂ b) :
+    ∃ bs,
+      Writes (do for (a, b) in xs do p₁ a; p₂ b) bs ∧
+      Reads (do
+        let mut acc := #[]
+        for _ in [:xs.size.toUInt64.toNat] do
+          let a ← g₁
+          let b ← g₂
+          acc := acc.push (a, b)
+        return acc) bs xs := by
+  classical
+  have hEx : ∀ x : α × β, ∃ bs, P x →
+      Writes (do p₁ x.1; p₂ x.2) bs ∧
+      (∀ acc : Array (α × β), Reads (do let a ← g₁; let b ← g₂; pure (ForInStep.yield (acc.push (a, b)))) bs (ForInStep.yield (acc.push x))) := by
+    intro ⟨a, b⟩
+    if hx : P (a, b) then
+      obtain ⟨bs₁, hw₁, hr₁⟩ := hRT₁ a
+      obtain ⟨bs₂, hw₂, hr₂⟩ := hRT₂ a b hx
+      refine ⟨bs₁ ++ bs₂, fun _ => ⟨hw₁.bind hw₂, fun acc => ?_⟩⟩
+      have h2 : Reads (do let b' ← g₂; pure (ForInStep.yield (acc.push (a, b')))) bs₂ (ForInStep.yield (acc.push (a, b))) := by
+        simpa using hr₂.bind (k := fun b' => pure (ForInStep.yield (acc.push (a, b')))) (Reads.pure (ForInStep.yield (acc.push (a, b))))
+      exact hr₁.bind h2
+    else
+      exact ⟨ByteArray.empty, fun h => absurd h hx⟩
+  let enc : α × β → ByteArray := fun x => Classical.choose (hEx x)
+  have hEnc := fun x => Classical.choose_spec (hEx x)
+  refine ⟨listBytes enc xs.toList, ?_, ?_⟩
+  · have hw := arrayPut_writes (fun x : α × β => do p₁ x.1; p₂ x.2) enc P xs hElem (fun x hx => (hEnc x hx).1)
+    have hpeq : (do for (a, b) in xs do p₁ a; p₂ b) = (do for x in xs do p₁ x.1; p₂ x.2) := rfl
+    rw [hpeq]
+    exact hw
+  · rw [nat_toUInt64_toNat_of_lt hsize]
+    have hr := rangeForIn_reads enc P
+      (fun _ s => do let a ← g₁; let b ← g₂; pure (.yield (s.push (a, b))))
+      (fun x hx _ acc => (hEnc x hx).2 acc)
+      0 #[] xs.toList hElem
+    have hfor : (do
+        let mut acc := #[]
+        for _ in [:xs.size] do
+          let a ← g₁
+          let b ← g₂
+          acc := acc.push (a, b)
+        return acc) =
+      forIn (List.range' 0 xs.toList.length) #[] (fun _ s => do let a ← g₁; let b ← g₂; pure (.yield (s.push (a, b)))) := by
+      simp only [forIn_range_eq_list, Array.length_toList, bind_pure]
+    rw [hfor]
+    simpa [Array.toArray_toList] using hr
+
+private theorem ctors_roundTrips (cs : Array (UInt64 × RevealConstructorInfo))
+    (hsize : cs.size < UInt64.size) (hElem : ∀ p ∈ cs.toList, p.2.WF) :
+    RoundTrips (putCtors cs) getCtors cs := by
+  unfold putCtors getCtors
+  refine (RoundTrips.tag0 cs.size.toUInt64).seq ?_
+  exact roundTrips_pair_array cs hsize hElem RoundTrips.tag0 (fun _ info h => revealCtor_roundTrips info h)
+
+private theorem revealMut_roundTrips (info : RevealMutConstInfo) (h : info.WF) :
+    RoundTrips (RevealMutConstInfo.put info) RevealMutConstInfo.get info := by
+  cases info with
+  | defn kind safety lvls typ value asserts =>
+    unfold RevealMutConstInfo.put RevealMutConstInfo.get
+    let flags := [kind.isSome, safety.isSome, lvls.isSome, typ.isSome, value.isSome, asserts.isSome]
+    obtain ⟨hmaskLt, _⟩ := computeMask_spec flags (by dsimp [flags]; decide)
+    have h0 : (computeMask flags &&& 1 != 0) = kind.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 0 (by dsimp [flags]; decide) _ rfl
+    have h1 : (computeMask flags &&& 2 != 0) = safety.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 1 (by dsimp [flags]; decide) _ rfl
+    have h2 : (computeMask flags &&& 4 != 0) = lvls.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 2 (by dsimp [flags]; decide) _ rfl
+    have h3 : (computeMask flags &&& 8 != 0) = typ.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 3 (by dsimp [flags]; decide) _ rfl
+    have h4 : (computeMask flags &&& 16 != 0) = value.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 4 (by dsimp [flags]; decide) _ rfl
+    have h5 : (computeMask flags &&& 32 != 0) = asserts.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 5 (by dsimp [flags]; decide) _ rfl
+    refine (RoundTrips.u8 0).seq ?_
+    refine (RoundTrips.tag0 (computeMask flags)).seq ?_
+    refine RoundTrips.seq_right (requireMask_reads hmaskLt) ?_
+    refine RoundTrips.optThen (by cases kind <;> rfl) h0 (fun k _ => RoundTrips.defKind k) ?_
+    refine RoundTrips.optThen (by cases safety <;> rfl) h1 (fun s _ => RoundTrips.defSafety s) ?_
+    refine RoundTrips.optThen (by cases lvls <;> rfl) h2 (fun n _ => RoundTrips.tag0 n) ?_
+    refine RoundTrips.optThen (by cases typ <;> rfl) h3 (fun a ha => RoundTrips.addr (h.1 a ha)) ?_
+    refine RoundTrips.optThen (by cases value <;> rfl) h4 (fun a ha => RoundTrips.addr (h.2 a ha)) ?_
+    refine RoundTrips.optLast (by cases asserts <;> rfl) h5 (fun a _ => RoundTrips.defAsserts a) ?_
+    exact Reads.pure _
+  | indc isUnsafe lvls params indices typ ctors =>
+    unfold RevealMutConstInfo.put RevealMutConstInfo.get
+    let flags := [isUnsafe.isSome, lvls.isSome, params.isSome, indices.isSome, typ.isSome, ctors.isSome]
+    obtain ⟨hmaskLt, _⟩ := computeMask_spec flags (by dsimp [flags]; decide)
+    have h0 : (computeMask flags &&& 1 != 0) = isUnsafe.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 0 (by dsimp [flags]; decide) _ rfl
+    have h1 : (computeMask flags &&& 2 != 0) = lvls.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 1 (by dsimp [flags]; decide) _ rfl
+    have h2 : (computeMask flags &&& 4 != 0) = params.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 2 (by dsimp [flags]; decide) _ rfl
+    have h3 : (computeMask flags &&& 8 != 0) = indices.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 3 (by dsimp [flags]; decide) _ rfl
+    have h4 : (computeMask flags &&& 16 != 0) = typ.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 4 (by dsimp [flags]; decide) _ rfl
+    have h5 : (computeMask flags &&& 32 != 0) = ctors.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 5 (by dsimp [flags]; decide) _ rfl
+    refine (RoundTrips.u8 1).seq ?_
+    refine (RoundTrips.tag0 (computeMask flags)).seq ?_
+    refine RoundTrips.seq_right (requireMask_reads hmaskLt) ?_
+    refine RoundTrips.optThen (by cases isUnsafe <;> rfl) h0 (fun b _ => RoundTrips.boolField b) ?_
+    refine RoundTrips.optThen (by cases lvls <;> rfl) h1 (fun n _ => RoundTrips.tag0 n) ?_
+    refine RoundTrips.optThen (by cases params <;> rfl) h2 (fun n _ => RoundTrips.tag0 n) ?_
+    refine RoundTrips.optThen (by cases indices <;> rfl) h3 (fun n _ => RoundTrips.tag0 n) ?_
+    refine RoundTrips.optThen (by cases typ <;> rfl) h4 (fun a ha => RoundTrips.addr (h.1 a ha)) ?_
+    refine RoundTrips.optLast (by cases ctors <;> rfl) h5 (fun cs hcs => ctors_roundTrips cs (h.2 cs hcs).1 (h.2 cs hcs).2) ?_
+    exact Reads.pure _
+  | recr k isUnsafe lvls params indices motives minors typ rules =>
+    unfold RevealMutConstInfo.put RevealMutConstInfo.get
+    let flags := [k.isSome, isUnsafe.isSome, lvls.isSome, params.isSome, indices.isSome, motives.isSome, minors.isSome, typ.isSome, rules.isSome]
+    obtain ⟨hmaskLt, _⟩ := computeMask_spec flags (by dsimp [flags]; decide)
+    have h0 : (computeMask flags &&& 1 != 0) = k.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 0 (by dsimp [flags]; decide) _ rfl
+    have h1 : (computeMask flags &&& 2 != 0) = isUnsafe.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 1 (by dsimp [flags]; decide) _ rfl
+    have h2 : (computeMask flags &&& 4 != 0) = lvls.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 2 (by dsimp [flags]; decide) _ rfl
+    have h3 : (computeMask flags &&& 8 != 0) = params.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 3 (by dsimp [flags]; decide) _ rfl
+    have h4 : (computeMask flags &&& 16 != 0) = indices.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 4 (by dsimp [flags]; decide) _ rfl
+    have h5 : (computeMask flags &&& 32 != 0) = motives.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 5 (by dsimp [flags]; decide) _ rfl
+    have h6 : (computeMask flags &&& 64 != 0) = minors.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 6 (by dsimp [flags]; decide) _ rfl
+    have h7 : (computeMask flags &&& 128 != 0) = typ.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 7 (by dsimp [flags]; decide) _ rfl
+    have h8 : (computeMask flags &&& 256 != 0) = rules.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 8 (by dsimp [flags]; decide) _ rfl
+    refine (RoundTrips.u8 2).seq ?_
+    refine (RoundTrips.tag0 (computeMask flags)).seq ?_
+    refine RoundTrips.seq_right (requireMask_reads hmaskLt) ?_
+    refine RoundTrips.optThen (by cases k <;> rfl) h0 (fun b _ => RoundTrips.boolField b) ?_
+    refine RoundTrips.optThen (by cases isUnsafe <;> rfl) h1 (fun b _ => RoundTrips.boolField b) ?_
+    refine RoundTrips.optThen (by cases lvls <;> rfl) h2 (fun n _ => RoundTrips.tag0 n) ?_
+    refine RoundTrips.optThen (by cases params <;> rfl) h3 (fun n _ => RoundTrips.tag0 n) ?_
+    refine RoundTrips.optThen (by cases indices <;> rfl) h4 (fun n _ => RoundTrips.tag0 n) ?_
+    refine RoundTrips.optThen (by cases motives <;> rfl) h5 (fun n _ => RoundTrips.tag0 n) ?_
+    refine RoundTrips.optThen (by cases minors <;> rfl) h6 (fun n _ => RoundTrips.tag0 n) ?_
+    refine RoundTrips.optThen (by cases typ <;> rfl) h7 (fun a ha => RoundTrips.addr (h.1 a ha)) ?_
+    refine RoundTrips.optLast (by cases rules <;> rfl) h8 (fun rs hrs => rules_roundTrips rs (h.2 rs hrs).1 (h.2 rs hrs).2) ?_
+    exact Reads.pure _
+
+private theorem revealConst_roundTrips (info : RevealConstantInfo) (h : info.WF) :
+    RoundTrips (RevealConstantInfo.put info) RevealConstantInfo.get info := by
+  cases info with
+  | defn kind safety lvls typ value asserts =>
+    unfold RevealConstantInfo.put RevealConstantInfo.get
+    let flags := [kind.isSome, safety.isSome, lvls.isSome, typ.isSome, value.isSome, asserts.isSome]
+    obtain ⟨hmaskLt, _⟩ := computeMask_spec flags (by dsimp [flags]; decide)
+    have h0 : (computeMask flags &&& 1 != 0) = kind.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 0 (by dsimp [flags]; decide) _ rfl
+    have h1 : (computeMask flags &&& 2 != 0) = safety.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 1 (by dsimp [flags]; decide) _ rfl
+    have h2 : (computeMask flags &&& 4 != 0) = lvls.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 2 (by dsimp [flags]; decide) _ rfl
+    have h3 : (computeMask flags &&& 8 != 0) = typ.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 3 (by dsimp [flags]; decide) _ rfl
+    have h4 : (computeMask flags &&& 16 != 0) = value.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 4 (by dsimp [flags]; decide) _ rfl
+    have h5 : (computeMask flags &&& 32 != 0) = asserts.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 5 (by dsimp [flags]; decide) _ rfl
+    refine (RoundTrips.u8 0).seq ?_
+    refine (RoundTrips.tag0 (computeMask flags)).seq ?_
+    refine RoundTrips.seq_right (requireMask_reads hmaskLt) ?_
+    refine RoundTrips.optThen (by cases kind <;> rfl) h0 (fun k _ => RoundTrips.defKind k) ?_
+    refine RoundTrips.optThen (by cases safety <;> rfl) h1 (fun s _ => RoundTrips.defSafety s) ?_
+    refine RoundTrips.optThen (by cases lvls <;> rfl) h2 (fun n _ => RoundTrips.tag0 n) ?_
+    refine RoundTrips.optThen (by cases typ <;> rfl) h3 (fun a ha => RoundTrips.addr (h.1 a ha)) ?_
+    refine RoundTrips.optThen (by cases value <;> rfl) h4 (fun a ha => RoundTrips.addr (h.2 a ha)) ?_
+    refine RoundTrips.optLast (by cases asserts <;> rfl) h5 (fun a _ => RoundTrips.defAsserts a) ?_
+    exact Reads.pure _
+  | recr k isUnsafe lvls params indices motives minors typ rules =>
+    unfold RevealConstantInfo.put RevealConstantInfo.get
+    let flags := [k.isSome, isUnsafe.isSome, lvls.isSome, params.isSome, indices.isSome, motives.isSome, minors.isSome, typ.isSome, rules.isSome]
+    obtain ⟨hmaskLt, _⟩ := computeMask_spec flags (by dsimp [flags]; decide)
+    have h0 : (computeMask flags &&& 1 != 0) = k.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 0 (by dsimp [flags]; decide) _ rfl
+    have h1 : (computeMask flags &&& 2 != 0) = isUnsafe.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 1 (by dsimp [flags]; decide) _ rfl
+    have h2 : (computeMask flags &&& 4 != 0) = lvls.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 2 (by dsimp [flags]; decide) _ rfl
+    have h3 : (computeMask flags &&& 8 != 0) = params.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 3 (by dsimp [flags]; decide) _ rfl
+    have h4 : (computeMask flags &&& 16 != 0) = indices.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 4 (by dsimp [flags]; decide) _ rfl
+    have h5 : (computeMask flags &&& 32 != 0) = motives.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 5 (by dsimp [flags]; decide) _ rfl
+    have h6 : (computeMask flags &&& 64 != 0) = minors.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 6 (by dsimp [flags]; decide) _ rfl
+    have h7 : (computeMask flags &&& 128 != 0) = typ.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 7 (by dsimp [flags]; decide) _ rfl
+    have h8 : (computeMask flags &&& 256 != 0) = rules.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 8 (by dsimp [flags]; decide) _ rfl
+    refine (RoundTrips.u8 1).seq ?_
+    refine (RoundTrips.tag0 (computeMask flags)).seq ?_
+    refine RoundTrips.seq_right (requireMask_reads hmaskLt) ?_
+    refine RoundTrips.optThen (by cases k <;> rfl) h0 (fun b _ => RoundTrips.boolField b) ?_
+    refine RoundTrips.optThen (by cases isUnsafe <;> rfl) h1 (fun b _ => RoundTrips.boolField b) ?_
+    refine RoundTrips.optThen (by cases lvls <;> rfl) h2 (fun n _ => RoundTrips.tag0 n) ?_
+    refine RoundTrips.optThen (by cases params <;> rfl) h3 (fun n _ => RoundTrips.tag0 n) ?_
+    refine RoundTrips.optThen (by cases indices <;> rfl) h4 (fun n _ => RoundTrips.tag0 n) ?_
+    refine RoundTrips.optThen (by cases motives <;> rfl) h5 (fun n _ => RoundTrips.tag0 n) ?_
+    refine RoundTrips.optThen (by cases minors <;> rfl) h6 (fun n _ => RoundTrips.tag0 n) ?_
+    refine RoundTrips.optThen (by cases typ <;> rfl) h7 (fun a ha => RoundTrips.addr (h.1 a ha)) ?_
+    refine RoundTrips.optLast (by cases rules <;> rfl) h8 (fun rs hrs => rules_roundTrips rs (h.2 rs hrs).1 (h.2 rs hrs).2) ?_
+    exact Reads.pure _
+  | axio isUnsafe lvls typ =>
+    unfold RevealConstantInfo.put RevealConstantInfo.get
+    let flags := [isUnsafe.isSome, lvls.isSome, typ.isSome]
+    obtain ⟨hmaskLt, _⟩ := computeMask_spec flags (by dsimp [flags]; decide)
+    have h0 : (computeMask flags &&& 1 != 0) = isUnsafe.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 0 (by dsimp [flags]; decide) _ rfl
+    have h1 : (computeMask flags &&& 2 != 0) = lvls.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 1 (by dsimp [flags]; decide) _ rfl
+    have h2 : (computeMask flags &&& 4 != 0) = typ.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 2 (by dsimp [flags]; decide) _ rfl
+    refine (RoundTrips.u8 2).seq ?_
+    refine (RoundTrips.tag0 (computeMask flags)).seq ?_
+    refine RoundTrips.seq_right (requireMask_reads hmaskLt) ?_
+    refine RoundTrips.optThen (by cases isUnsafe <;> rfl) h0 (fun b _ => RoundTrips.boolField b) ?_
+    refine RoundTrips.optThen (by cases lvls <;> rfl) h1 (fun n _ => RoundTrips.tag0 n) ?_
+    refine RoundTrips.optLast (by cases typ <;> rfl) h2 (fun a ha => RoundTrips.addr (h a ha)) ?_
+    exact Reads.pure _
+  | quot kind lvls typ =>
+    unfold RevealConstantInfo.put RevealConstantInfo.get
+    let flags := [kind.isSome, lvls.isSome, typ.isSome]
+    obtain ⟨hmaskLt, _⟩ := computeMask_spec flags (by dsimp [flags]; decide)
+    have h0 : (computeMask flags &&& 1 != 0) = kind.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 0 (by dsimp [flags]; decide) _ rfl
+    have h1 : (computeMask flags &&& 2 != 0) = lvls.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 1 (by dsimp [flags]; decide) _ rfl
+    have h2 : (computeMask flags &&& 4 != 0) = typ.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 2 (by dsimp [flags]; decide) _ rfl
+    refine (RoundTrips.u8 3).seq ?_
+    refine (RoundTrips.tag0 (computeMask flags)).seq ?_
+    refine RoundTrips.seq_right (requireMask_reads hmaskLt) ?_
+    refine RoundTrips.optThen (by cases kind <;> rfl) h0 (fun k _ => RoundTrips.quotKind k) ?_
+    refine RoundTrips.optThen (by cases lvls <;> rfl) h1 (fun n _ => RoundTrips.tag0 n) ?_
+    refine RoundTrips.optLast (by cases typ <;> rfl) h2 (fun a ha => RoundTrips.addr (h a ha)) ?_
+    exact Reads.pure _
+  | cPrj idx cidx block =>
+    unfold RevealConstantInfo.put RevealConstantInfo.get
+    let flags := [idx.isSome, cidx.isSome, block.isSome]
+    obtain ⟨hmaskLt, _⟩ := computeMask_spec flags (by dsimp [flags]; decide)
+    have h0 : (computeMask flags &&& 1 != 0) = idx.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 0 (by dsimp [flags]; decide) _ rfl
+    have h1 : (computeMask flags &&& 2 != 0) = cidx.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 1 (by dsimp [flags]; decide) _ rfl
+    have h2 : (computeMask flags &&& 4 != 0) = block.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 2 (by dsimp [flags]; decide) _ rfl
+    refine (RoundTrips.u8 4).seq ?_
+    refine (RoundTrips.tag0 (computeMask flags)).seq ?_
+    refine RoundTrips.seq_right (requireMask_reads hmaskLt) ?_
+    refine RoundTrips.optThen (by cases idx <;> rfl) h0 (fun n _ => RoundTrips.tag0 n) ?_
+    refine RoundTrips.optThen (by cases cidx <;> rfl) h1 (fun n _ => RoundTrips.tag0 n) ?_
+    refine RoundTrips.optLast (by cases block <;> rfl) h2 (fun a ha => RoundTrips.addr (h a ha)) ?_
+    exact Reads.pure _
+  | rPrj idx block =>
+    unfold RevealConstantInfo.put RevealConstantInfo.get
+    let flags := [idx.isSome, block.isSome]
+    obtain ⟨hmaskLt, _⟩ := computeMask_spec flags (by dsimp [flags]; decide)
+    have h0 : (computeMask flags &&& 1 != 0) = idx.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 0 (by dsimp [flags]; decide) _ rfl
+    have h1 : (computeMask flags &&& 2 != 0) = block.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 1 (by dsimp [flags]; decide) _ rfl
+    refine (RoundTrips.u8 5).seq ?_
+    refine (RoundTrips.tag0 (computeMask flags)).seq ?_
+    refine RoundTrips.seq_right (requireMask_reads hmaskLt) ?_
+    refine RoundTrips.optThen (by cases idx <;> rfl) h0 (fun n _ => RoundTrips.tag0 n) ?_
+    refine RoundTrips.optLast (by cases block <;> rfl) h1 (fun a ha => RoundTrips.addr (h a ha)) ?_
+    exact Reads.pure _
+  | iPrj idx block =>
+    unfold RevealConstantInfo.put RevealConstantInfo.get
+    let flags := [idx.isSome, block.isSome]
+    obtain ⟨hmaskLt, _⟩ := computeMask_spec flags (by dsimp [flags]; decide)
+    have h0 : (computeMask flags &&& 1 != 0) = idx.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 0 (by dsimp [flags]; decide) _ rfl
+    have h1 : (computeMask flags &&& 2 != 0) = block.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 1 (by dsimp [flags]; decide) _ rfl
+    refine (RoundTrips.u8 6).seq ?_
+    refine (RoundTrips.tag0 (computeMask flags)).seq ?_
+    refine RoundTrips.seq_right (requireMask_reads hmaskLt) ?_
+    refine RoundTrips.optThen (by cases idx <;> rfl) h0 (fun n _ => RoundTrips.tag0 n) ?_
+    refine RoundTrips.optLast (by cases block <;> rfl) h1 (fun a ha => RoundTrips.addr (h a ha)) ?_
+    exact Reads.pure _
+  | dPrj idx block =>
+    unfold RevealConstantInfo.put RevealConstantInfo.get
+    let flags := [idx.isSome, block.isSome]
+    obtain ⟨hmaskLt, _⟩ := computeMask_spec flags (by dsimp [flags]; decide)
+    have h0 : (computeMask flags &&& 1 != 0) = idx.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 0 (by dsimp [flags]; decide) _ rfl
+    have h1 : (computeMask flags &&& 2 != 0) = block.isSome := computeMask_bit (flags := flags) (by dsimp [flags]; decide) 1 (by dsimp [flags]; decide) _ rfl
+    refine (RoundTrips.u8 7).seq ?_
+    refine (RoundTrips.tag0 (computeMask flags)).seq ?_
+    refine RoundTrips.seq_right (requireMask_reads hmaskLt) ?_
+    refine RoundTrips.optThen (by cases idx <;> rfl) h0 (fun n _ => RoundTrips.tag0 n) ?_
+    refine RoundTrips.optLast (by cases block <;> rfl) h1 (fun a ha => RoundTrips.addr (h a ha)) ?_
+    exact Reads.pure _
+  | muts components =>
+    unfold RevealConstantInfo.put RevealConstantInfo.get
+    dsimp only
+    refine (RoundTrips.u8 8).seq ?_
+    by_cases hemp : components.isEmpty
+    · have hnil : components = #[] := Array.isEmpty_iff.mp hemp
+      subst hnil
+      simp only [Array.isEmpty_empty, ↓reduceIte]
+      refine (RoundTrips.tag0 0).seq ?_
+      refine RoundTrips.seq_right (requireMask_reads (by decide)) ?_
+      simpa using RoundTrips.pure (RevealConstantInfo.muts #[])
+    · simp only [hemp, ↓reduceIte, Bool.not_false]
+      refine (RoundTrips.tag0 1).seq ?_
+      refine RoundTrips.seq_right (requireMask_reads (by decide)) ?_
+      refine (RoundTrips.tag0 components.size.toUInt64).seq ?_
+      have hne : components.size.toUInt64 ≠ 0 := by
+        intro hz
+        have hs := nat_toUInt64_toNat_of_lt (n := components.size) h.1
+        rw [hz] at hs
+        exact hemp (by simp [Array.isEmpty, ← hs])
+      simp only [beq_eq_false_iff_ne.mpr hne, Bool.false_eq_true, ↓reduceIte]
+      obtain ⟨bs, hw, hr⟩ := roundTrips_pair_array components h.1 h.2 RoundTrips.tag0 (fun _ info hw => revealMut_roundTrips info hw)
+      exact ⟨bs, hw, by simpa using hr.bind (k := fun cs => pure (RevealConstantInfo.muts cs)) (Reads.pure (RevealConstantInfo.muts components))⟩
+
+private theorem compileClaim_roundTrips (cc : CompileClaim) (h : cc.WF) :
+    RoundTrips (CompileClaim.put cc) CompileClaim.get cc := by
+  unfold CompileClaim.put CompileClaim.get
+  refine (RoundTrips.addr h.1).seq ?_
+  cases hrole : cc.roleTable with
+  | none =>
+    dsimp only
+    refine (RoundTrips.u8 0).seq ?_
+    refine RoundTrips.seq_right (Reads.pure none) ?_
+    refine (RoundTrips.addr h.2.2.1).seq ?_
+    refine (RoundTrips.compilePolicy cc.policy).seq ?_
+    refine (RoundTrips.tag0 cc.abiArity).seq ?_
+    refine (RoundTrips.addr h.2.2.2).seq_pure ?_
+    cases cc; simp at hrole; subst hrole; exact Reads.pure _
+  | some a =>
+    dsimp only
+    refine (RoundTrips.u8 1).seq ?_
+    refine ((RoundTrips.addr (h.2.1 a hrole)).map some).seq ?_
+    refine (RoundTrips.addr h.2.2.1).seq ?_
+    refine (RoundTrips.compilePolicy cc.policy).seq ?_
+    refine (RoundTrips.tag0 cc.abiArity).seq ?_
+    refine (RoundTrips.addr h.2.2.2).seq_pure ?_
+    cases cc; simp at hrole; subst hrole; exact Reads.pure _
+
+private theorem context_roundTrips (ctx : ClaimContext) (h : ctx.WF) :
+    RoundTrips (putContext ctx) getContext
+      { spec := ctx.spec, binding := ctx.binding, axioms := ctx.axioms } := by
+  unfold putContext getContext
+  refine (RoundTrips.addr h.1).seq ?_
+  refine (RoundTrips.addr h.2.1).seq ?_
+  refine (RoundTrips.optAddr h.2.2).seq_pure ?_
+  exact Reads.pure _
+
+private theorem elabFlags_bits (sp imp stx exp fc : Bool) :
+    let f : UInt8 :=
+      (if sp then Ixon.ElabClaim.FLAG_SEED_PRELUDE else 0) |||
+      (if imp then Ixon.ElabClaim.FLAG_HAS_IMPORTS else 0) |||
+      (if stx then Ixon.ElabClaim.FLAG_HAS_SYNTAX else 0) |||
+      (if exp then Ixon.ElabClaim.FLAG_HAS_EXPORTS else 0) |||
+      (if fc then Ixon.ElabClaim.FLAG_FULL_COMPILER else 0)
+    ((f &&& 0xE0) != 0) = false ∧
+    ((f &&& Ixon.ElabClaim.FLAG_SEED_PRELUDE) != 0) = sp ∧
+    ((f &&& Ixon.ElabClaim.FLAG_HAS_IMPORTS) != 0) = imp ∧
+    ((f &&& Ixon.ElabClaim.FLAG_HAS_SYNTAX) != 0) = stx ∧
+    ((f &&& Ixon.ElabClaim.FLAG_HAS_EXPORTS) != 0) = exp ∧
+    ((f &&& Ixon.ElabClaim.FLAG_FULL_COMPILER) != 0) = fc := by
+  cases sp <;> cases imp <;> cases stx <;> cases exp <;> cases fc <;> decide
+
+private theorem elabPayload_roundTrips (ec : Ixon.ElabClaim) (h : ec.WF) :
+    RoundTrips (putElabPayload ec) getElabPayload ec := by
+  rcases ec with ⟨kind, sp, fc, src, out, imp, stx, exp⟩
+  obtain ⟨hfc, hsrc, hout, himp, hstx, hexp⟩ := h
+  unfold putElabPayload getElabPayload Ixon.ElabClaim.flagsByte
+  dsimp only
+  have hbits := elabFlags_bits sp imp.isSome stx.isSome exp.isSome fc
+  dsimp only at hbits
+  obtain ⟨hres, hsp, himpb, hstxb, hexpb, hfcb⟩ := hbits
+  have hfcOk : (fc && (kind == .parseOnly || kind == .alphaEnv)) = false := by
+    cases fc with
+    | false => rfl
+    | true =>
+      have ⟨h1, h2⟩ := hfc rfl
+      cases kind with
+      | parseOnly => exact absurd rfl h1
+      | alphaEnv => exact absurd rfl h2
+      | ixonEnv => rfl
+      | singleConst => rfl
+  refine (RoundTrips.u8 kind.toU8).seq ?_
+  rw [Ixon.ElabOutputKind.ofU8?_toU8]
+  dsimp only
+  refine (RoundTrips.u8 _).seq ?_
+  rw [hres, hfcb, hfcOk, himpb, hstxb, hexpb, hsp]
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  refine (RoundTrips.addr hsrc).seq ?_
+  refine (RoundTrips.addr hout).seq ?_
+  have rOpt : ∀ (o : Option Address) (_ : ∀ a, o = some a → a.hash.size = 32),
+      RoundTrips (putFlagOptAddr o) (getFlagOptAddr o.isSome) o := by
+    intro o ho
+    cases o with
+    | none => exact RoundTrips.pure none
+    | some a =>
+      unfold putFlagOptAddr getFlagOptAddr
+      simp only [Option.isSome_some, ↓reduceIte]
+      exact (RoundTrips.addr (ho a rfl)).map some
+  refine (rOpt imp himp).seq ?_
+  refine (rOpt stx hstx).seq ?_
+  refine (rOpt exp hexp).seq_pure ?_
+  exact Reads.pure _
+
+private theorem scope_roundTrips (c : Claim) :
+    RoundTrips (putScope (validatorOf c)) (getScope (variantOf c)) (validatorOf c) := by
+  unfold putScope getScope
+  refine (RoundTrips.u8 Ixon.Env.OBJECT_FORMAT).seq ?_
+  have hfmt : (Ixon.Env.OBJECT_FORMAT == Ixon.Env.OBJECT_FORMAT) = true := BEq.rfl
+  simp only [hfmt, ↓reduceIte]
+  refine (RoundTrips.u8 (validatorOf c)).seq_pure ?_
+  cases c with
+  | check ctx _ _ =>
+    cases h : ctx.bindingAssumed <;>
+      (simp only [validatorOf, variantOf, validatorForVariant, variantMayAssume, h,
+        Bool.false_eq_true, ↓reduceIte, BEq.rfl,
+        VALIDATOR_ERASED_LEAN, VALIDATOR_ERASED_LEAN_ASSUMED, VARIANT_CHECK_CLAIM];
+       try (rw [ite_eq_right (by decide)]);
+       exact Reads.pure _)
+  | checkEnv ctx _ _ =>
+    cases hl : ctx.literalClass <;> cases hb : ctx.bindingAssumed <;>
+      (simp only [validatorOf, variantOf, validatorForVariant, variantMayAssume, hl, hb,
+        Bool.false_eq_true, ↓reduceIte, BEq.rfl, Bool.and_self,
+        VALIDATOR_ERASED_LEAN, VALIDATOR_ERASED_LEAN_ASSUMED, VALIDATOR_ERASED_LEAN_CLASS,
+        VARIANT_CHECK_ENV_CLAIM];
+       repeat (rw [ite_eq_right (by decide)]);
+       exact Reads.pure _)
+  | eval _ _ _ _ =>
+    simp only [validatorOf, variantOf, validatorForVariant, BEq.rfl, ↓reduceIte]
+    exact Reads.pure _
+  | reveal _ _ _ =>
+    simp only [validatorOf, variantOf, validatorForVariant, BEq.rfl, ↓reduceIte]
+    exact Reads.pure _
+  | contains _ _ =>
+    simp only [validatorOf, variantOf, validatorForVariant, BEq.rfl, ↓reduceIte]
+    exact Reads.pure _
+  | catalog _ =>
+    simp only [validatorOf, variantOf, validatorForVariant, BEq.rfl, ↓reduceIte]
+    exact Reads.pure _
+  | binding _ _ =>
+    simp only [validatorOf, variantOf, validatorForVariant, BEq.rfl, ↓reduceIte]
+    exact Reads.pure _
+  | compile _ =>
+    simp only [validatorOf, variantOf, validatorForVariant, BEq.rfl, ↓reduceIte]
+    exact Reads.pure _
+  | «elab» _ =>
+    simp only [validatorOf, variantOf, validatorForVariant, BEq.rfl, ↓reduceIte]
+    exact Reads.pure _
+
+private theorem put_get_roundTrips (c : Claim) (hwf : c.WF) :
+    RoundTrips (put c) get c := by
+  unfold put get
+  refine (tagN_roundTrips 4 (Or.inr rfl) FLAG_CLAIM (variantOf c) (by decide)).seq ?_
+  have hflag : (FLAG_CLAIM != FLAG_CLAIM) = false := by decide
+  have hret : (variantOf c == VARIANT_RESOURCE_CLAIM_RETIRED) = false := by
+    cases c <;> simp [variantOf, VARIANT_RESOURCE_CLAIM_RETIRED,
+      VARIANT_EVAL_CLAIM, VARIANT_CHECK_CLAIM, VARIANT_CHECK_ENV_CLAIM,
+      VARIANT_REVEAL_CLAIM, VARIANT_CONTAINS_CLAIM, VARIANT_CATALOG_CLAIM,
+      VARIANT_BINDING_CLAIM, VARIANT_COMPILE_CLAIM, VARIANT_ELAB_CLAIM]
+  simp only [hflag, hret, Bool.false_eq_true, ↓reduceIte]
+  refine (scope_roundTrips c).seq ?_
+  cases c with
+  | eval ctx input output asm =>
+    rcases ctx with ⟨spec, binding, axioms, bAssumed, lClass⟩
+    obtain ⟨hctx, rfl, rfl, hin, hout, hasm⟩ := hwf
+    unfold putPayload getPayload variantOf validatorOf
+    simp only [BEq.rfl, ↓reduceIte]
+    refine (context_roundTrips _ hctx).seq ?_
+    refine (RoundTrips.addr hin).seq ?_
+    refine (RoundTrips.addr hout).seq ?_
+    refine (RoundTrips.optAddr hasm).seq_pure ?_
+    exact Reads.pure _
+  | check ctx const asm =>
+    rcases ctx with ⟨spec, binding, axioms, bAssumed, lClass⟩
+    obtain ⟨hctx, rfl, hconst, hasm⟩ := hwf
+    unfold putPayload getPayload variantOf validatorOf
+    have hne : (VARIANT_CHECK_CLAIM == VARIANT_EVAL_CLAIM) = false := by decide
+    simp only [hne, BEq.rfl, Bool.false_eq_true, ↓reduceIte]
+    refine (context_roundTrips _ hctx).seq ?_
+    refine (RoundTrips.addr hconst).seq ?_
+    refine (RoundTrips.optAddr hasm).seq_pure ?_
+    cases bAssumed <;> exact Reads.pure _
+  | checkEnv ctx root asm =>
+    rcases ctx with ⟨spec, binding, axioms, bAssumed, lClass⟩
+    obtain ⟨hctx, hflags, hroot, hasm⟩ := hwf
+    unfold putPayload getPayload variantOf validatorOf
+    have hne1 : (VARIANT_CHECK_ENV_CLAIM == VARIANT_EVAL_CLAIM) = false := by decide
+    have hne2 : (VARIANT_CHECK_ENV_CLAIM == VARIANT_CHECK_CLAIM) = false := by decide
+    simp only [hne1, hne2, BEq.rfl, Bool.false_eq_true, ↓reduceIte]
+    refine (context_roundTrips _ hctx).seq ?_
+    refine (RoundTrips.addr hroot).seq ?_
+    refine (RoundTrips.optAddr hasm).seq_pure ?_
+    cases lClass with
+    | false => cases bAssumed <;> exact Reads.pure _
+    | true =>
+      obtain rfl : bAssumed = false := hflags rfl
+      exact Reads.pure _
+  | reveal comm info binders =>
+    obtain ⟨hcomm, hinfo, hbind⟩ := hwf
+    unfold putPayload getPayload variantOf validatorOf
+    refine (RoundTrips.addr hcomm).seq ?_
+    refine (revealConst_roundTrips info hinfo).seq ?_
+    refine (RoundTrips.optAddr hbind).seq_pure ?_
+    exact Reads.pure _
+  | contains tree const =>
+    obtain ⟨htree, hconst⟩ := hwf
+    unfold putPayload getPayload variantOf validatorOf
+    refine (RoundTrips.addr htree).seq ?_
+    refine (RoundTrips.addr hconst).seq_pure ?_
+    exact Reads.pure _
+  | catalog members =>
+    unfold putPayload getPayload variantOf validatorOf
+    refine (RoundTrips.addr hwf).seq_pure ?_
+    exact Reads.pure _
+  | binding spec bound =>
+    obtain ⟨hspec, hbound⟩ := hwf
+    unfold putPayload getPayload variantOf validatorOf
+    refine (RoundTrips.addr hspec).seq ?_
+    refine (RoundTrips.addr hbound).seq_pure ?_
+    exact Reads.pure _
+  | compile cc =>
+    unfold putPayload getPayload variantOf validatorOf
+    refine (compileClaim_roundTrips cc hwf).seq_pure ?_
+    exact Reads.pure _
+  | «elab» ec =>
+    unfold putPayload getPayload variantOf validatorOf
+    refine (elabPayload_roundTrips ec hwf).seq_pure ?_
+    exact Reads.pure _
+
+end RoundTripProof
+
+/-- **Serialization round-trip theorem for `Ix.Claim` (`IX-61`)**:
+every wire-well-formed claim `c` (32-byte addresses, array lengths fitting in
+`UInt64`, and validator-compatible context flags) decodes back to itself from
+its canonical serialization `ser c`. -/
+theorem de_ser (c : Claim) (hwf : c.WF) : de (ser c) = .ok c := by
+  obtain ⟨bs, hw, hr⟩ := put_get_roundTrips c hwf
+  unfold de ser
+  rw [hw.runPut]
+  exact hr.runGetExact
 
 /-- The claim assuming its binding meets the specifications: `check` and
     `checkEnv` with validator 4; any other claim unchanged, since only those
@@ -859,6 +2407,8 @@ instance : ToString Claim where
     | .contains t c => s!"Contains({t}, {c})"
     | .catalog m => s!"Catalog({m})"
     | .binding spec bound => s!"Binding({bound} meets spec {spec})"
+    | .compile cc => s!"Compile({cc.env}, {cc.target}, {cc.policy}, {cc.abiArity}, {cc.elfHash})"
+    | .elab ec => s!"Elab(kind={repr ec.kind}, source={ec.sourceAddr}, output={ec.outputAddr})"
 
 end Claim
 
@@ -998,6 +2548,8 @@ def variantOf : Ix.Claim → UInt64
   | .contains .. => Ix.Claim.VARIANT_CONTAINS_PROOF
   | .catalog ..  => Ix.Claim.VARIANT_CATALOG_PROOF
   | .binding ..  => Ix.Claim.VARIANT_BINDING_PROOF
+  | .compile ..  => Ix.Claim.VARIANT_COMPILE_PROOF
+  | .elab ..     => Ix.Claim.VARIANT_ELAB_PROOF
 
 def put (p : Proof) : PutM Unit := do
   putTagN 4 Ix.Claim.FLAG_PROOF (variantOf p.claim)
@@ -1010,15 +2562,20 @@ def get : GetM Proof := do
   let tag ← getTagN 4
   if tag.flag != Ix.Claim.FLAG_PROOF then
     throw s!"Ixon.Proof.get: expected flag 0xF, got {tag.flag}"
-  if tag.value > Ix.Claim.VARIANT_BINDING_PROOF then
+  if tag.value > Ix.Claim.VARIANT_COMPILE_PROOF && tag.value != Ix.Claim.VARIANT_ELAB_PROOF then
     throw s!"Ixon.Proof.get: invalid proof variant {tag.value}"
   if tag.value == Ix.Claim.VARIANT_RESOURCE_PROOF_RETIRED then
     throw s!"proof: variant {tag.value} (the resource proof) is retired"
-  let validator ← Ix.Claim.getScope (tag.value + 3)
-  let claim ← Ix.Claim.getPayload (tag.value + 3) validator
+  let variant := Ix.Claim.claimVariantOfProof tag.value
+  let validator ← Ix.Claim.getScope variant
+  let claim ← Ix.Claim.getPayload variant validator
   let lenTag ← getTagN 0
   let bytes ← getBytes lenTag.value.toNat
   pure { claim, proof := bytes }
+
+instance : Serialize Proof where
+  put := put
+  get := get
 
 def ser (p : Proof) : ByteArray := runPut (put p)
 def de (bytes : ByteArray) : Except String Proof := runGetExact get bytes

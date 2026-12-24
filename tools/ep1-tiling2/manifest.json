@@ -1,0 +1,32 @@
+{
+  "entries": {
+    "stark-balanced-lb5": {
+      "vk_blake3": "f75a0f2218388ce42fa7301af8253f39a65e8e407aacf42072f262b4f0ea6f4a",
+      "vk_file": "outer-stark-balanced-lb5.vk"
+    },
+    "stark-compact-lb5": {
+      "vk_blake3": "4b44be68708334de802facfb0a3e8949d7ea6fc3f5767eb0cbafe48e543a5405",
+      "vk_file": "outer-stark-compact-lb5.vk"
+    },
+    "stark-fast-lb5": {
+      "vk_blake3": "9d896e43b5b1efe77a3b85b2ece9f791c2dd8cba6edde2b4d6322ad9957a04db",
+      "vk_file": "outer-stark-fast-lb5.vk"
+    },
+    "stark-zk-balanced-lb5": {
+      "vk_blake3": "f6b0c9e7dd4be17a7a62f6a51489b5257189d2079866a5556a234b5737616620",
+      "vk_file": "outer-stark-zk-balanced-lb5.vk"
+    },
+    "stark-zk-compact-lb5": {
+      "vk_blake3": "5925553b1fff03e5aa553645e378e3cd56e5d8c0ce5040810e489bc406851ef1",
+      "vk_file": "outer-stark-zk-compact-lb5.vk"
+    },
+    "stark-zk-fast-lb5": {
+      "vk_blake3": "bae32d633ab79527b7bfb042f9fed812c72a153052a5b77dbbb508c5c9b179a3",
+      "vk_file": "outer-stark-zk-fast-lb5.vk"
+    }
+  },
+  "hops": 4,
+  "meta_blake3": "ed9c8201dd591b5995d2aebfc5d66e9f92c222a41e06de3be255ace669e82a6c",
+  "meta_file": "outer-meta.json",
+  "version": 1
+}

@@ -197,10 +197,10 @@ def select (s : Setup) (preludeRoots : Array Address) (inventory : Array Candida
 /-- Keys observed in the actual reading for each producer. A caller starts
 with an empty map for each run and records only the Read/TierDecl it hands
 to that run; this is untrusted execution evidence, not a theorem premise. -/
-abbrev Produced := Std.HashMap Address (Std.HashSet (Key .anon))
+abbrev Produced := Std.HashMap Address (Array (Key .anon))
 
 def noteKeys (seen : Produced) (producer : Address) (keys : List (Key .anon)) : Produced :=
-  seen.insert producer (keys.foldl (·.insert ·) {})
+  seen.insert producer keys.toArray
 
 def noteRead (erase : Key md → Key .anon) (seen : Produced) (producer : Address) (rd : Read md) : Produced :=
   noteKeys seen producer ((rd.decls.toList.flatMap Benchmarks.Kernel.CheckIxeMeta.declaredKeys).map erase)
@@ -234,7 +234,7 @@ def results (plan : Plan) (rows : Array Row) (produced : Produced) : Except Erro
     unless ["accept", "typed", "reject", "decline", "blocked"].contains row.outcome do
       throw (.coverage t.label s!"unknown producer outcome {row.outcome}")
     if row.outcome == "accept" || row.outcome == "typed" then
-      unless (produced.getD t.producer {}).contains t.key do
+      unless (produced.getD t.producer #[]).contains t.key do
         throw (.coverage t.label "selected key was not emitted by its actual producer")
     return { target := t, outcome := row.outcome, reason := row.reason, micros := row.micros }
 

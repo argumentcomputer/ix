@@ -219,8 +219,17 @@ def cases : List Case := [
   { label := "nested-behind-definition", seeds := [seed "BD1", seed "BD2", `bd1Iota, `bd2Iota],
     expected := .accept },
   -- a nested block whose field mentions a member only where whnf erases it
-  -- (`KE Nat (EA α)`, the member under-applied), with an ι reduction through it
-  { label := "nested-erased", seeds := [seed "EA", seed "eaIota"], expected := .accept },
+  -- (`KE Nat (EA α)`, the member under-applied): legacy host `InModel.substMembers`
+  -- wraps `aux` in `(λ α' x => aux α' ...)`, which the uniform checked inductive
+  -- installer's Gate G2 (`nestUniform`) conservatively declines before `whnf` erases
+  -- `KE` (host `InModel` retirement is deferred to 0.5.1).
+  { label := "nested-erased", seeds := [seed "EA", seed "eaIota"],
+    expected := .fail .declined "checker" fun _ e => match e with
+      | .kernel (.invalid m) _ =>
+        let msg := Ix.Kernel.Msg.render toString m
+        msg.startsWith "invalid occurrence of a datatype being declared in the type of " &&
+          msg.endsWith "._model._impl.aux.0.ctor_1: it must be applied to the parameters and universe levels of the mutual declaration"
+      | _ => false },
   -- formers declared at a definition (a nested block's sort and index telescope; a mutual
   -- block's sorts), read after whnf, with ι reductions through their recursors
   { label := "former-at-definition", seeds := [seed "GA", seed "GI", seed "GE", `gaIota, `giIota, `geIota],
@@ -230,6 +239,18 @@ def cases : List Case := [
   -- canonical form, equal at every valuation (only the Géran fallback of the
   -- level comparison equates them; the shape of `RatFunc.liftOn_def`)
   { label := "level-comparison", seeds := [seed "levelCanon"], expected := .accept },
+  -- cheap projection of an expensive structure (`whnfCore true` + lazy delta)
+  { label := "proj-cheap-struct", seeds := [seed "projCheapStruct"], expected := .accept },
+  -- lazy delta projection reduction on distinct-body scrutinees (`lazyDeltaProjReduction` + `reduceProjCore`)
+  { label := "proj-lazy-struct-distinct", seeds := [seed "projLazyStructDistinct"], expected := .accept },
+  -- verbatim identical-body `proj_lazy_struct`: Ixon content-addressing merges
+  -- `projLazyP` and `projLazyQ` to the same constant address, so `lazyDeltaStep`'s
+  -- same-head argument check unfolds `projLazySlow 100000 =?= projLazySlow 100001`
+  -- and exhausts `checkFuel = 100_000` (distinct from `defeqLoopFuel = 2^62`).
+  { label := "proj-lazy-struct-verbatim", seeds := [seed "projLazyStructVerbatim"],
+    expected := .fail .declined "checker" fun _ e => match e with
+      | .kernel (.internal m) _ => Ix.Kernel.Msg.render toString m == "fuel exhausted: whnfCore"
+      | _ => false },
   -- rejected: malformed input
   -- a truncated record under its own hash: it fails to decode
   { label := "malformed-bytes", seeds := [seed "twiceId"],
@@ -348,11 +369,16 @@ def cases : List Case := [
     expected := .fail .declined "checker" fun input e => match e, keyOf input `bd2CtorFalse with
       | .kernel (.invalid m) _, some key => Ix.Kernel.Msg.render toString m == s!"type mismatch in theorem {key}"
       | _, _ => false },
-  -- a false ι equation through `EA`'s erasing field
+  -- a false ι equation through `EA`'s erasing field (declined fail-closed at
+  -- `EA`'s legacy `InModel` auxiliary block by Gate G2 `nestUniform` before reaching
+  -- `eaIotaFalse`; host `InModel` retirement is deferred to 0.5.1)
   { label := "nested-erased-false-iota", seeds := [`eaIotaFalse],
-    expected := .fail .declined "checker" fun input e => match e, keyOf input `eaIotaFalse with
-      | .kernel (.invalid m) _, some key => Ix.Kernel.Msg.render toString m == s!"type mismatch in theorem {key}"
-      | _, _ => false },
+    expected := .fail .declined "checker" fun _ e => match e with
+      | .kernel (.invalid m) _ =>
+        let msg := Ix.Kernel.Msg.render toString m
+        msg.startsWith "invalid occurrence of a datatype being declared in the type of " &&
+          msg.endsWith "._model._impl.aux.0.ctor_1: it must be applied to the parameters and universe levels of the mutual declaration"
+      | _ => false },
   -- false ι equations at formers declared at a definition (nested; mutual)
   { label := "former-at-definition-false-iota", seeds := [`gaIotaFalse],
     expected := .fail .declined "checker" fun input e => match e, keyOf input `gaIotaFalse with
@@ -365,9 +391,28 @@ def cases : List Case := [
   { label := "former-at-definition-mutual-false-iota", seeds := [`geIotaFalse],
     expected := .fail .declined "checker" fun input e => match e, keyOf input `geIotaFalse with
       | .kernel (.invalid m) _, some key => Ix.Kernel.Msg.render toString m == s!"type mismatch in theorem {key}"
+      | _, _ => false },
+  -- adversarial projection mismatches: differing projected fields or swapped slots
+  { label := "proj-lazy-field-diff", seeds := [`projLazyFieldDiff],
+    expected := .fail .declined "checker" fun input e => match e, keyOf input `projLazyFieldDiff with
+      | .kernel (.invalid m) _, some key => Ix.Kernel.Msg.render toString m == s!"type mismatch in theorem {key}"
+      | _, _ => false },
+  { label := "proj-lazy-same-def-diff", seeds := [`projLazySameDefDiff],
+    expected := .fail .declined "checker" fun input e => match e, keyOf input `projLazySameDefDiff with
+      | .kernel (.invalid m) _, some key => Ix.Kernel.Msg.render toString m == s!"type mismatch in theorem {key}"
+      | _, _ => false },
+  { label := "proj-lazy-swapped-slot", seeds := [`projLazySwappedSlot],
+    expected := .fail .declined "checker" fun input e => match e, keyOf input `projLazySwappedSlot with
+      | .kernel (.invalid m) _, some key => Ix.Kernel.Msg.render toString m == s!"type mismatch in theorem {key}"
+      | _, _ => false },
+  { label := "proj-cheap-swapped-field", seeds := [`projCheapSwappedField],
+    expected := .fail .declined "checker" fun input e => match e, keyOf input `projCheapSwappedField with
+      | .kernel (.invalid m) _, some key => Ix.Kernel.Msg.render toString m == s!"type mismatch in theorem {key}"
       | _, _ => false } ]
 
-def limits : Ix.Kernel.Admission.Limits := ⟨1 <<< 14, 1 <<< 14, 1 <<< 26, 1 <<< 22, 1 <<< 20⟩
+def limits : Ix.Kernel.Admission.Limits :=
+  { maxRecords := 1 <<< 14, maxBlobs := 1 <<< 14, maxTotalBytes := 1 <<< 26,
+    maxRecordBytes := 1 <<< 22, maxRecordUnivNodes := 1 <<< 20 }
 
 /-- The names the seeds are installed under. -/
 def seedNames (input : Input) : List (Lean.Name × Option (CName .anon)) :=

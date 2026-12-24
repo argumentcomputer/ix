@@ -5,7 +5,7 @@ open Lake DSL
 open System
 
 package truthmines where
-  version := v!"0.1.0"
+  version := v!"0.5.0"
   leanOptions := #[⟨`warningAsError, false⟩]
 
 require «Cli» from git "https://github.com/leanprover/lean4-cli" @ "e92c9f15fdfacc8536f31cfb3b7ad26c3c8cd204"

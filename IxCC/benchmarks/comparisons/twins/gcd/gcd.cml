@@ -1,0 +1,21 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `gcd`, rung K1.
+
+   Ports K1.gcd (Euclid, well-founded on b) and `entry` from
+   IxCC/benchmarks/fixtures/gcd/Gcd.lean; `entry a b = gcd a b`.
+
+   Numbers: Lean `Nat` is CakeML `int` (exact; `mod` is Lean's `%` on
+   naturals). The bench operands F(91) = 4660046610375530309 and
+   F(90) = 2880067194370816120 are at least 2^61, outside CakeML's tagged
+   small ints on x64 (|i| < 2^61), so the first steps run on CakeML
+   bignums; Lean's unboxed Nat reaches 2^63, so Lean runs every step on
+   scalars. The twin keeps `int`, as Lean keeps `Nat`.
+
+   Deviations: none (Euclid's loop, not the basis Int.gcd). Not standalone:
+   compile as `cat ../cakeml/bench_entry.cml gcd.cml` (see
+   bench_entry.cml). *)
+
+fun gcd a b = if b = 0 then a else gcd b (a mod b);
+
+fun entry a b = gcd a b;
+
+val _ = bench_main2 "gcd A B" entry;

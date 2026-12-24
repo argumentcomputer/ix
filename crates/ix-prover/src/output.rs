@@ -1,6 +1,8 @@
-use crate::protocol::{Kind, atomic_json};
-use aiur::field::NativeField;
-use aiur::trace::stark::{Backend, BatchProof};
+use crate::{
+  protocol::{Kind, atomic_json},
+  system::System,
+};
+use aiur::trace::stark::BatchProof;
 use multi_stark::{p3_field::PrimeField64, types::Val};
 use serde_json::Value;
 use std::path::Path;
@@ -30,12 +32,14 @@ pub(crate) fn proof(
   output: &Path,
   export_input: bool,
   kind: Kind,
-  backend: &Backend<'_, '_, NativeField<Val>>,
+  system: &System,
   entry: &str,
   args: &[Val],
   proof: &BatchProof,
   mut result: Value,
 ) -> Result<Value, String> {
+  system.check_proof_row_cap(proof)?;
+  let backend = system.verifier();
   backend
     .verify_batch(entry, args, &[], proof)
     .map_err(|e| format!("generated proof failed verification: {e}"))?;

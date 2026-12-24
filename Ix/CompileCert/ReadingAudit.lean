@@ -64,8 +64,12 @@ Each root must exist, occur once, and depend on no axiom but `propext`, `Classic
 traversal `Ix.Kernel.Audit.collectCached`, so `sorryAx` fails it).
 
 The proofs are about the definitions that run: the production functions
-they unfold carry no `@[csimp]` replacement and no `@[implemented_by]`, and
-are safe definitions (`Ix.CompileCert.UniverseAudit.checkRuntime`). -/
+they unfold are safe definitions with no `@[implemented_by]` and no unreviewed
+`@[csimp]` replacement (`Ix.CompileCert.UniverseAudit.checkRuntime`), while the
+reviewed literal-memoization `@[csimp]` replacements in `IxCK/Kernel/Ixon/Reader.lean`
+(`convExpr`, `MemberReader.mk'`, `readRecord`) are verified by
+`checkReviewedCSimps` (safe source and target, exact `@[csimp]` target,
+no `@[implemented_by]`, equality theorem type, and standard axioms only). -/
 
 namespace Ix.CompileCert.ReadingAudit
 
@@ -308,7 +312,7 @@ def spineRoots : Array Lean.Name :=
     `lastHead_expand, `carrier_expand, `carriers_expand, `analyse_expand,
     `build_analyse].map (`Ix.CompileCert.ReaderSpines ++ ·)) ++
   (#[`read_outer, `read_forall, `read_bvar, `piTypes_zero, `piTypes_forall, `read_stripAll, `read_appDepth,
-    `read_appHead, `read_variable_head, `withContract_shape, `withContract_depth, `withContract_head,
+    `read_appHead, `read_variable_head, `withContract_eq, `withContract_depth,
     `withContract_piTypes, `related_appDepth, `source_appDepth, `related_variable_head, `source_variable_head,
     `related_constant_head, `read_constant_head, `source_constant_head, `sourceStrip_zero, `related_strip,
     `pairs_match, `source_stripAll, `source_telescope_variable, `withContract_nonForall,
@@ -455,10 +459,23 @@ def tableRuntime : Array Lean.Name :=
     ``Ix.CompileM.compileDataValue, ``Ix.CompileM.compileKVMap, ``Ix.CompileM.checkPreseedUnivs,
     ``Ix.CompileM.BlockState.cacheUniv, ``Ix.Compile.ExactKey.nameIndex, ``Ix.CompileM.compileUniv]
 
+/-- The reader functions the reading proofs unfold that carry no `@[csimp]`
+replacement (`convExpr` and `MemberReader.mk'` run as their proved-equal
+literal-memoizing `@[csimp]` replacements and are audited by
+`readerReviewedCSimps` below). -/
 def readerRuntime : Array Lean.Name :=
-  #[``Ix.Kernel.Reader.convExpr, ``Ix.Kernel.Reader.MemberReader.mk',
-    ``Ix.Kernel.Reader.MemberReader.read, ``Ix.Kernel.Reader.ECx.keyAt,
+  #[``Ix.Kernel.Reader.MemberReader.read, ``Ix.Kernel.Reader.ECx.keyAt,
     ``Ix.Kernel.Reader.ECx.blobAt, ``Ix.Kernel.Reader.ECx.levels, ``Ix.Kernel.Reader.Ctx.keyAt]
+
+/-- Reviewed `@[csimp]`-accelerated reader definitions (`src`, `target`, `proof`):
+each source and target must be safe with no `@[implemented_by]`, `src` must map
+in `CSimp.ext` to `target`, and `proof` must prove `@src = @target` on standard
+Lean axioms only. -/
+def readerReviewedCSimps : Array (Lean.Name × Lean.Name × Lean.Name) :=
+  #[(``Ix.Kernel.Reader.convExpr, ``Ix.Kernel.Reader.convExprFast,
+      ``Ix.Kernel.Reader.convExpr_eq_fast),
+    (``Ix.Kernel.Reader.MemberReader.mk', ``Ix.Kernel.Reader.MemberReader.mk'Fast,
+      ``Ix.Kernel.Reader.MemberReader.mk'_eq_fast)]
 
 /-- The payload emitters, their finishers and drains, which the emission
 proofs unfold. -/
@@ -513,10 +530,18 @@ def dispatchRuntime : Array Lean.Name :=
     ``Ix.CompileM.standaloneMutConstInfo?, ``Ix.CompileM.buildCompiledMutualBlock,
     ``Ix.CompileM.finishMutualCompilation, ``Ix.CompileM.compileMutualPayload, ``Ix.CompileM.compileMutualBlock]
 
-/-- The record reader's functions the reading proofs unfold. -/
+/-- The record reader's functions the reading proofs unfold that carry no
+`@[csimp]` replacement (`readRecord` runs as its proved-equal literal-memoizing
+`@[csimp]` replacement and is audited by `recordReaderReviewedCSimps` below). -/
 def recordReaderRuntime : Array Lean.Name :=
-  #[``Ix.Kernel.Reader.readRecord, ``Ix.Kernel.Reader.readDefinition, ``Ix.Kernel.Reader.lowerDefinition,
+  #[``Ix.Kernel.Reader.readDefinition, ``Ix.Kernel.Reader.lowerDefinition,
     ``Ix.Kernel.Reader.safetyDeclineOf, ``Ix.Kernel.Reader.Ctx.memberKey]
+
+/-- Reviewed `@[csimp]`-accelerated record-reader definition (`readRecord` ->
+`readRecordFast` via `readRecord_eq_fast`). -/
+def recordReaderReviewedCSimps : Array (Lean.Name × Lean.Name × Lean.Name) :=
+  #[(``Ix.Kernel.Reader.readRecord, ``Ix.Kernel.Reader.readRecordFast,
+      ``Ix.Kernel.Reader.readRecord_eq_fast)]
 
 /-- The reader's syntactic walks and the recursor analysis the spine proofs
 unfold, and the kernel term views their statements use. -/
@@ -558,6 +583,71 @@ def canonRuntime : Array Lean.Name :=
     ``SOrder.cmpM, ``SOrder.zipM]
 
 
+/-- Verify reviewed `@[csimp]` replacements `(src, target, thm)`:
+- `src` is a safe definition with no `@[implemented_by]`;
+- across `CSimp.ext` and every imported module's `CSimp` entries, `src` maps
+  uniquely to `(target, thm)` (no shadowed or extra `@[csimp]` on `src`);
+- `target` is a safe definition with no `@[csimp]` and no `@[implemented_by]`;
+- `thm` is registered in `CSimp.ext.thmNames`, has equality type
+  `@src = @target`, and depends only on standard Lean axioms (`checkRoots`). -/
+def checkReviewedCSimps (label : String)
+    (entries : Array (Lean.Name × Lean.Name × Lean.Name))
+    (tag : String := "reading-audit") :
+    Lean.Elab.Command.CommandElabM Unit := do
+  let env ← Lean.getEnv
+  let csimpState := Lean.Compiler.CSimp.ext.getState env
+  let mut allEntries : Array Lean.Compiler.CSimp.Entry := #[]
+  for idx in [0:env.header.moduleNames.size] do
+    for s in Lean.Compiler.CSimp.ext.ext.getModuleEntries env (idx : Lean.ModuleIdx) do
+      let e := match s with
+        | .global e => e
+        | .scoped _ e => e
+      unless allEntries.any (·.thmName == e.thmName) do
+        allEntries := allEntries.push e
+  for (_, e) in csimpState.map do
+    unless allEntries.any (·.thmName == e.thmName) do
+      allEntries := allEntries.push e
+  let mut thms : Array Lean.Name := #[]
+  for (src, target, thm) in entries do
+    unless (Lean.Compiler.getImplementedBy? env src).isNone do
+      throwError m!"{label}: unexpected implemented_by on {src}"
+    let some (.defnInfo srcDef) := env.find? src
+      | throwError m!"{label}: not a definition: {src}"
+    unless srcDef.safety == .safe do
+      throwError m!"{label}: not a safe definition: {src}"
+    match csimpState.map.find? src with
+    | some entry =>
+      unless entry.toDeclName == target && entry.thmName == thm do
+        throwError m!"{label}: csimp mismatch for {src}: expected ({target}, {thm}), got ({entry.toDeclName}, {entry.thmName})"
+    | none =>
+      throwError m!"{label}: expected reviewed csimp on {src} -> {target}, but none is registered"
+    let extraForSrc := allEntries.filter fun e =>
+      e.fromDeclName == src && (e.toDeclName != target || e.thmName != thm)
+    unless extraForSrc.isEmpty do
+      throwError m!"{label}: unexpected extra csimp entries for {src}: {extraForSrc.map (·.thmName)}"
+    let entriesForTarget := allEntries.filter fun e => e.fromDeclName == target
+    unless (csimpState.map.find? target).isNone &&
+        entriesForTarget.isEmpty &&
+        (Lean.Compiler.getImplementedBy? env target).isNone do
+      throwError m!"{label}: unreviewed runtime substitution on csimp target: {target}"
+    let some (.defnInfo targetDef) := env.find? target
+      | throwError m!"{label}: csimp target is not a definition: {target}"
+    unless targetDef.safety == .safe do
+      throwError m!"{label}: csimp target is not a safe definition: {target}"
+    unless csimpState.thmNames.contains thm do
+      throwError m!"{label}: theorem {thm} is not registered as @[csimp]"
+    let some (.thmInfo thmInfo) := env.find? thm
+      | throwError m!"{label}: csimp proof is not a theorem: {thm}"
+    match thmInfo.type.eq? with
+    | some (_, lhs, rhs) =>
+      unless lhs.constName? == some src && rhs.constName? == some target do
+        throwError m!"{label}: csimp theorem {thm} proves {lhs} = {rhs}, expected {src} = {target}"
+    | none =>
+      throwError m!"{label}: csimp theorem {thm} does not have an equality type"
+    thms := thms.push thm
+  Ix.CompileCert.UniverseAudit.checkRoots (tag := tag) s!"{label} csimp proofs" thms
+  Lean.logInfo m!"[{tag}] {label}: {entries.size} reviewed @[csimp] safe definitions verified"
+
 end Ix.CompileCert.ReadingAudit
 
 open Ix.CompileCert.UniverseAudit (checkRoots checkRuntime) in
@@ -592,6 +682,7 @@ run_cmd do
   checkRuntime (tag := "reading-audit") "tables, blobs and serializers"
     Ix.CompileCert.ReadingAudit.tableRuntime
   checkRuntime (tag := "reading-audit") "reader" Ix.CompileCert.ReadingAudit.readerRuntime
+  Ix.CompileCert.ReadingAudit.checkReviewedCSimps "reader" Ix.CompileCert.ReadingAudit.readerReviewedCSimps
   checkRuntime (tag := "reading-audit") "expression compiler" Ix.CompileCert.ReadingAudit.expressionRuntime
   checkRuntime (tag := "reading-audit") "preseed" Ix.CompileCert.ReadingAudit.preseedRuntime
   checkRuntime (tag := "reading-audit") "emission" Ix.CompileCert.ReadingAudit.emissionRuntime
@@ -599,6 +690,7 @@ run_cmd do
   checkRuntime (tag := "reading-audit") "blocks" Ix.CompileCert.ReadingAudit.blockRuntime
   checkRuntime (tag := "reading-audit") "dispatch" Ix.CompileCert.ReadingAudit.dispatchRuntime
   checkRuntime (tag := "reading-audit") "record reader" Ix.CompileCert.ReadingAudit.recordReaderRuntime
+  Ix.CompileCert.ReadingAudit.checkReviewedCSimps "record reader" Ix.CompileCert.ReadingAudit.recordReaderReviewedCSimps
   checkRuntime (tag := "reading-audit") "reader walks" Ix.CompileCert.ReadingAudit.spineRuntime
   checkRuntime (tag := "reading-audit") "mutual layout" Ix.CompileCert.ReadingAudit.layoutRuntime
   checkRuntime (tag := "reading-audit") "reader index" Ix.CompileCert.ReadingAudit.indexRuntime
@@ -608,7 +700,7 @@ run_cmd do
 
 /-! ## Levels read syntactically
 
-Since IxC's U lowers Source levels to the compiler's canonical form
+Since IxCK's U lowers Source levels to the compiler's canonical form
 (`Ix.LeanIngress.canonLevelIn`), the reader's level is the Source level in that
 form, not only equal to it in value (`CanonLevelReading.related_ingress_canon`). -/
 

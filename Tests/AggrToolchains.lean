@@ -3,7 +3,7 @@ module
 public import LSpec
 public import Ix.ClaimContext
 public import Ix.Ixon
-public import IxC.Kernel.Ixon.RoleTable
+public import IxCK.Kernel.Ixon.RoleTable
 
 /-!
 # Libraries from several Lean toolchains in one aggregate
@@ -11,13 +11,16 @@ public import IxC.Kernel.Ixon.RoleTable
 End to end through the `ix` binary, over the toolchain fixtures
 (`Tests/Fixtures/toolchains/lean-<version>.ndjson.zst`, exports of the roles,
 the certificate theorems and a few library theorems from Lean 4.29.0, 4.33.1,
-4.34.1 and 4.35.0):
+4.34.1, 4.35.0 and 4.36.0):
 
 1. each export is compiled (`ix compile-export`) into a piece with its own
    toolchain's role binding, and the role tables are compared with 4.34.1's:
    4.33.1 binds `Nat.land`, `Nat.lor`, `Nat.xor` and `String.back` to other constants but has
    4.34.1's literal class; 4.35.0 has another class. 4.29.0 leaves `String.back`
    unbound and keeps its own binding context, with different literal support;
+   4.36.0 omits the five compiler-trust roles removed from `Init`
+   (`Lean.trustCompiler`, `Lean.reduceBool`, `Lean.reduceNat`, `Lean.ofReduceBool`,
+   `Lean.ofReduceNat`) and likewise keeps its own binding context;
 2. each piece's binding is proven (`ix prove-binding`), its shards are proven
    assuming the binding (`ix prove --assume-binding`) and aggregated with the
    binding proof (`ix aggregate --binding-proof`), and the root verifies;
@@ -41,26 +44,99 @@ public section
 
 namespace Tests.Aggr.Toolchains
 
+open LSpec
+
 private def isAddressHex (s : String) : Bool :=
   s.length == 64 && s.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')
 
 private def lines (s : String) : List String :=
   (s.splitOn "\n").map (·.trimAscii.toString) |>.filter (!·.isEmpty)
 
+/-- Trust-affecting environment variables refused by `ix verify` on release paths
+(matching `Ix.Cli.FormalAiur.verifyForbiddenEnvVars`). -/
+private def verifyEnvScrub : Array (String × Option String) := #[
+  ("IX_IXVM_COMPILED_ARTIFACT", none),
+  ("IX_IXVM_COMPILED_PIN", none),
+  ("IX_IXVM_COMPILED_PIN_DIGEST", none),
+  ("IX_IXVM_COMPILED_DIGEST", none),
+  ("IX_IXVM_COMPILED_VK_DIGEST", none),
+  ("IX_AIUR_ARTIFACT", none),
+  ("IX_AIUR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_ARTIFACT", none),
+  ("IX_AGGR_ARTIFACT_DIGEST", none),
+  ("IX_AGGR_FIXED_IXVM_VK", none),
+  ("IX_VERIFIER_ARTIFACT", none),
+  ("IX_VERIFIER_ARTIFACT_DIGEST", none),
+  ("IX_AIUR_PIN", none),
+  ("IX_AIUR_PIN_DIGEST", none),
+  ("IX_AIUR_ALLOW_UNSIGNED_PIN", none),
+  ("IX_AIUR_ADVICE", none),
+  ("IX_AIUR_CIRCUIT_VERDICT", none),
+  ("IX_PROVER_EXECUTOR", none),
+  ("IX_FRONTEND_PARSE_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_STX_ARTIFACT", none),
+  ("IX_FRONTEND_ELAB_ARTIFACT", none),
+  ("IX_FRONTEND_IXON_LITE_ARTIFACT", none)
+]
+
+/-- Translate inherited artifact/mode environment variables for `ix verify` into explicit CLI
+flags without combining `--ixvm-compiled*` and `--aiur-artifact*` or conflicting with
+`--backend ixvm-a`. -/
+private def verifyEnvFlags (ixvmA aggregate : Bool) : IO (Array String) := do
+  let mut flags : Array String := #[]
+  let pairs : Array (String × String) :=
+    if ixvmA then
+      #[("IX_AIUR_ARTIFACT", "--aiur-artifact"),
+        ("IX_AIUR_ARTIFACT_DIGEST", "--aiur-artifact-digest")]
+    else
+      #[("IX_IXVM_COMPILED_ARTIFACT", "--ixvm-compiled"),
+        ("IX_IXVM_COMPILED_PIN", "--ixvm-compiled-pin"),
+        ("IX_IXVM_COMPILED_PIN_DIGEST", "--ixvm-compiled-pin-digest"),
+        ("IX_IXVM_COMPILED_DIGEST", "--ixvm-compiled-digest"),
+        ("IX_IXVM_COMPILED_VK_DIGEST", "--ixvm-compiled-vk-digest")]
+  for (envVar, flag) in pairs do
+    if let some val ← IO.getEnv envVar then
+      if !val.isEmpty then
+        flags := flags ++ #[flag, val]
+  if aggregate then
+    if let some raw ← IO.getEnv "IX_AGGR_FIXED_IXVM_VK" then
+      match raw.trimAscii.toString.toLower with
+      | "0" | "false" | "no" => flags := flags ++ #["--aggr-mode", "dynamic"]
+      | "1" | "true" | "yes" => flags := flags ++ #["--aggr-mode", "fixed"]
+      | _ => pure ()
+    for (envVar, flag) in #[("IX_AGGR_ARTIFACT", "--aggr-artifact"),
+        ("IX_AGGR_ARTIFACT_DIGEST", "--aggr-artifact-digest")] do
+      if let some val ← IO.getEnv envVar then
+        if !val.isEmpty then
+          flags := flags ++ #[flag, val]
+  return flags
+
 /-- Run `ix` with `HOME` set to `home`, logging the command, its exit code
     and time, and on failure the end of its output. -/
-private def ix (exe : String) (home : System.FilePath) (args : Array String) :
+private def ix (exe : String) (home : System.FilePath) (args : Array String)
+    (extraEnv : Array (String × Option String) := #[]) :
     IO IO.Process.Output := do
   IO.eprintln s!"[toolchains] ix {" ".intercalate args.toList}"
   let started ← IO.monoMsNow
-  let out ← IO.Process.output { cmd := "env", args := #[s!"HOME={home}", exe] ++ args }
+  let out ← IO.Process.output {
+    cmd := "env", args := #[s!"HOME={home}", exe] ++ args, env := extraEnv }
   IO.eprintln s!"[toolchains]   exit {out.exitCode} in {(← IO.monoMsNow) - started} ms"
   if out.exitCode != 0 then
     IO.eprintln s!"{(out.stdout.takeEnd 2000).toString}\n{(out.stderr.takeEnd 2000).toString}"
   pure out
 
+/-- Run `ix verify` with trust-affecting environment variables unset and forwarded as CLI flags. -/
+private def ixVerify (exe : String) (home : System.FilePath) (args : Array String)
+    (ixvmA : Bool := false) (aggregate : Bool := false) : IO IO.Process.Output := do
+  let envFlags ← verifyEnvFlags ixvmA aggregate
+  ix exe home (#["verify"] ++ envFlags ++ args) verifyEnvScrub
+
 /-- The fixture toolchains, 4.34.1 (ix's own) first. -/
-def versions : List String := ["4.34.1", "4.33.1", "4.29.0", "4.35.0"]
+def versions : List String := ["4.34.1", "4.33.1", "4.29.0", "4.35.0", "4.36.0"]
+
+/-- The five compiler-trust roles removed from `Init` in Lean 4.36.0. -/
+private def compilerTrustRoles : List Ix.Kernel.Role :=
+  [.trustCompiler, .reduceBool, .reduceNat, .ofReduceBool, .ofReduceNat]
 
 /-- A compiled piece's role table and binding hash. -/
 private def tableOf (piece : System.FilePath) : IO (Ix.Kernel.RoleTable × Address × ByteArray) := do
@@ -82,22 +158,22 @@ private def member (exe : String) (home dir : System.FilePath) (maxRam : Nat) (v
   let piece := dir / s!"lean-{v}.ixe"
   let ixes := dir / s!"lean-{v}.ixes"
   let bindingProof := dir / s!"binding-{v}.proof"
-  let proved ← ix exe home #["prove-binding", piece.toString,
+  let proved ← ix exe home #["prove", "binding", piece.toString,
     "--max-ram", toString maxRam, "--out", bindingProof.toString]
-  if proved.exitCode != 0 then return .error s!"{v}: ix prove-binding"
-  let sharded ← ix exe home #["shard", piece.toString, "--max-ram", "64", "--out", ixes.toString]
-  if sharded.exitCode != 0 then return .error s!"{v}: ix shard"
+  if proved.exitCode != 0 then return .error s!"{v}: ix prove binding"
+  let sharded ← ix exe home #["shard", "split", piece.toString, "--max-ram", "64", "--out", ixes.toString]
+  if sharded.exitCode != 0 then return .error s!"{v}: ix shard split"
   let envArgs := #["--ixe", piece.toString, "--ixes", ixes.toString]
-  let shards ← ix exe home (#["prove"] ++ envArgs ++
+  let shards ← ix exe home (#["prove", "env", piece.toString, "--ixes", ixes.toString] ++
     #["--assume-binding", "--max-ram", "64"])
   let proofs := (lines shards.stdout).filter isAddressHex
-  if shards.exitCode != 0 || proofs.isEmpty then return .error s!"{v}: ix prove --assume-binding"
+  if shards.exitCode != 0 || proofs.isEmpty then return .error s!"{v}: ix prove env --assume-binding"
   let aggregated ← ix exe home (#["aggregate"] ++ envArgs ++ proofs.toArray ++
-    #["--binding-proof", bindingProof.toString, "--max-ram", toString maxRam, "--jobs", "1",
-      "--trace-shards"])
+    #["--binding-proof", bindingProof.toString, "--max-ram", toString maxRam, "--jobs", "1"])
   let some root := (lines aggregated.stdout).getLast? | return .error s!"{v}: no root"
   if aggregated.exitCode != 0 || !isAddressHex root then return .error s!"{v}: ix aggregate"
-  let verified ← ix exe home (#["verify", "--aggregate", root, "--allow-custom-binding"] ++ envArgs)
+  let verified ← ixVerify exe home (#["--aggregate", root, "--allow-custom-binding"] ++ envArgs)
+    (aggregate := true)
   if verified.exitCode != 0 then return .error s!"{v}: ix verify --aggregate"
   return .ok root
 
@@ -121,7 +197,7 @@ def run : IO UInt32 := do
         IO.eprintln s!"zstd: {out.stderr}"
         return 1
       let piece := dir / s!"lean-{v}.ixe"
-      let compiled ← ix exe home #["compile-export", export_.toString, "--out", piece.toString]
+      let compiled ← ix exe home #["dev", "compile-export", export_.toString, "--out", piece.toString]
       if compiled.exitCode != 0 then return 1
       IO.FS.removeFile export_
       let (table, binding, bytes) ← tableOf piece
@@ -129,6 +205,12 @@ def run : IO UInt32 := do
           unless table.bound.toList.map (·.1) == Ix.Kernel.Role.all.filter (· != .stringBack) &&
               !(Ix.ClaimContext.literalClassOfBytes bytes).isOk do
             throw (IO.userError "4.29.0 must leave only String.back unbound and refuse class promotion")
+          pure none
+        else if v == "4.36.0" then do
+          unless table.bound.toList.map (·.1) ==
+                Ix.Kernel.Role.all.filter (!compilerTrustRoles.contains ·) &&
+              !(Ix.ClaimContext.literalClassOfBytes bytes).isOk do
+            throw (IO.userError "4.36.0 must leave only the five compiler-trust roles unbound and refuse class promotion")
           pure none
         else some <$> IO.ofExcept (Ix.ClaimContext.literalClassOfBytes bytes)
       tables := tables.push (v, table, binding, klass)
@@ -154,10 +236,15 @@ def run : IO UInt32 := do
     let some (_, t429, _, k429) := tables.find? (·.1 == "4.29.0") | return 1
     checks := checks.push ("4.29.0 leaves only String.back unbound and cannot promote to a class",
       t429.bound.toList.map (·.1) == Ix.Kernel.Role.all.filter (· != .stringBack) && k429.isNone)
+    let some (_, t436, _, k436) := tables.find? (·.1 == "4.36.0") | return 1
+    checks := checks.push ("4.36.0 leaves only the five compiler-trust roles unbound and cannot promote to a class",
+      t436.bound.toList.map (·.1) == Ix.Kernel.Role.all.filter (!compilerTrustRoles.contains ·) && k436.isNone)
     let literalAddresses := fun (table : Ix.Kernel.RoleTable) =>
       Ix.ClaimContext.classRoles.mapM table.addressOf?
     checks := checks.push ("4.29.0 binds every implicit literal role, differently from 4.34.1",
       (literalAddresses t429).isSome && literalAddresses t429 != literalAddresses base)
+    checks := checks.push ("4.36.0 binds every implicit literal role, differently from 4.34.1",
+      (literalAddresses t436).isSome && literalAddresses t436 != literalAddresses base)
     -- 2. Each member proven and aggregated with its own binding proof.
     let mut roots : Array String := #[]
     for v in versions do
@@ -168,13 +255,13 @@ def run : IO UInt32 := do
           root verifies", true)
       | .error e =>
         checks := checks.push (s!"{v}: {e}", false)
-    -- 3. The catalog of the four, the join and its verification.
+    -- 3. The catalog of the toolchain pieces, the join and its verification.
     let labels := versions.map fun v => s!"lean-{v}"
     let pieces := labels.map fun l => (dir / s!"{l}.ixe").toString
     let ixc := dir / "toolchains.ixc"
-    let assembled ← ix exe home (#["catalog", "assemble", ixc.toString] ++ pieces.toArray ++
+    let assembled ← ix exe home (#["catalog", "assemble", "--out", ixc.toString] ++ pieces.toArray ++
       #["--labels", ",".intercalate labels, "--toolchains", ",".intercalate versions])
-    checks := checks.push ("the four pieces assemble into a catalog", assembled.exitCode == 0)
+    checks := checks.push ("all toolchain pieces assemble into a catalog", assembled.exitCode == 0)
     for l in labels do
       IO.FS.writeBinFile (ixc / s!"{l}.ixes") (← IO.FS.readBinFile (dir / s!"{l}.ixes"))
     let joined ← ix exe home (#["aggregate", "--ixc", ixc.toString] ++ roots ++
@@ -183,8 +270,8 @@ def run : IO UInt32 := do
     checks := checks.push ("the member roots join into one root",
       joined.exitCode == 0 && isAddressHex root)
     IO.println s!"{joined.stderr}"
-    let verified ← ix exe home #["verify", "--aggregate", root, "--ixc", ixc.toString,
-      "--allow-custom-binding"]
+    let verified ← ixVerify exe home #["--aggregate", root, "--ixc", ixc.toString,
+      "--allow-custom-binding"] (aggregate := true)
     IO.println verified.stdout
     checks := checks.push ("the root verifies against the catalog", verified.exitCode == 0)
     checks := checks.push ("verification prints every member's context",
@@ -193,19 +280,22 @@ def run : IO UInt32 := do
     -- join refuses to run without a member's root.
     let partialCatalog := dir / "partial.ixc"
     let partialLabels := labels.filter (· != "lean-4.29.0")
-    let assembledPartial ← ix exe home (#["catalog", "assemble", partialCatalog.toString] ++
+    let assembledPartial ← ix exe home (#["catalog", "assemble", "--out", partialCatalog.toString] ++
       (partialLabels.map fun l => (dir / s!"{l}.ixe").toString).toArray ++
       #["--labels", ",".intercalate partialLabels])
-    let refusedVerify ← ix exe home
-      #["verify", "--aggregate", root, "--ixc", partialCatalog.toString, "--allow-custom-binding"]
+    let refusedVerify ← ixVerify exe home
+      #["--aggregate", root, "--ixc", partialCatalog.toString, "--allow-custom-binding"]
+      (aggregate := true)
     checks := checks.push ("a catalog without a member does not verify the root",
-      assembledPartial.exitCode == 0 && refusedVerify.exitCode != 0)
+      assembledPartial.exitCode == 0 && refusedVerify.exitCode != 0 &&
+        !refusedVerify.stderr.contains "verify refused environment variable")
     let refusedJoin ← ix exe home (#["aggregate", "--ixc", ixc.toString] ++ roots.pop ++
       #["--max-ram", toString maxRam])
     checks := checks.push ("the join refuses a catalog with a member root missing",
       refusedJoin.exitCode != 0)
-    LSpec.lspecIO (.ofList [("aggregate-toolchains",
-      checks.toList.map fun (label, ok) => LSpec.test label ok)]) []
+    LSpec.lspecMain (describe "aggregate-toolchains" do
+      for (label, ok) in checks do
+        itBool label ok) []
   finally
     IO.FS.removeDirAll home
     IO.FS.removeDirAll dir

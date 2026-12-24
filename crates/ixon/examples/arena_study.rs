@@ -19,7 +19,7 @@
 //!   node is the one the post-order cursor expects is "fresh" and costs no
 //!   bytes (one bit in the node tag); every other child reference is an
 //!   explicit backward delta `i - 1 - c` (wrapping) as TagN
-//!   (`docs/sharing-minimum-arena.md`);
+//!   (`docs/archive/sharing-minimum-arena.md`);
 //! * `implicit + hash-consing`: `implicit` after hash-consing each arena
 //!   (identical nodes with identical children merged, first occurrence kept;
 //!   nodes carrying a level-spelling patch are never merged).

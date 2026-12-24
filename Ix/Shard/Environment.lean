@@ -53,7 +53,7 @@ def ownedConstsPer (ixonEnv : Ixon.Env) (lists : Array (Array Address))
     (init := (Array.replicate lists.size (#[] : Array (Address × Address)),
       ({} : Std.HashSet Address)))
     fun (owned, aside) addr lc =>
-      match lc.get? with
+      match lc.getWithin? Ixon.loadMaxDepth with
       | none => (owned, aside)
       | some c =>
         let aside := if c.outsideLogic then aside.insert addr else aside
@@ -79,7 +79,7 @@ def partitionOwned (ixonEnv : Ixon.Env) (owned : Array Address)
     (parts : Array (Array Address)) : Array (Array Address) :=
   let blockTo := blockIndexOf parts
   owned.foldl (init := Array.replicate parts.size #[]) fun acc a =>
-    match (ixonEnv.consts.get? a).bind (·.get?) with
+    match (ixonEnv.consts.get? a).bind (·.getWithin? Ixon.loadMaxDepth) with
     | none => acc
     | some c =>
       match blockTo.get? (blockAddrOf a c) with
@@ -151,7 +151,10 @@ def loadEnvAndShards (manifestPath ixePath : String) :
   | .error e => return .error s!"manifest parse failed: {e}"
   | .ok shards => match Ixon.deEnvAnon (← IO.FS.readBinFile ixePath) with
     | .error e => return .error s!"deserialize {ixePath} failed: {e}"
-    | .ok env => return .ok (env, shards)
+    | .ok env =>
+      match env.checkDepthWithin Ixon.loadMaxDepth with
+      | .error e => return .error s!"{ixePath}: {e}"
+      | .ok () => return .ok (env, shards)
 
 /-- Coverage check over already-loaded env + shards: every constant in Lean's
     logic has its check-schedule block owned by **exactly one** shard. That is
@@ -173,9 +176,11 @@ def coveredOwnersWithGraph (ixonEnv : Ixon.Env) (shards : Array (Array Address))
       | some _ => dup := dup + 1
       | none => blockToShard := blockToShard.insert blk k
   -- Single parallel pass over `ixonEnv.consts`: decode each record once for
-  -- unparsed detection, `outsideLogic`, `blockAddrOf`, `walkEdges`, and `closureEdgesOf`.
+  -- unparsed detection, `outsideLogic`, `blockAddrOf`, `walkEdges`, literal-implicit
+  -- role edges, and `closureEdgesOf`.
   let inertRoots := (IxVM.ClaimHarness.inertRoots ixonEnv).toArray
   let trackInert := !inertRoots.isEmpty
+  let litIdx := IxVM.ClaimHarness.LitRoleIndex.ofEnv ixonEnv
   let entries := ixonEnv.consts.toArray
   let numTasks := if entries.size < 4096 then 1 else 32
   let chunk := (entries.size + numTasks - 1) / numTasks
@@ -187,19 +192,26 @@ def coveredOwnersWithGraph (ixonEnv : Ixon.Env) (shards : Array (Array Address))
       some <| Task.spawn fun _ => Id.run do
         let mut blockOf : Array (Address × Address) := Array.mkEmpty (hi - lo)
         let mut aside : Array Address := #[]
+        let mut explicitWalkList : Array (Address × Array Address) :=
+          if trackInert then Array.mkEmpty (hi - lo) else #[]
         let mut walkList : Array (Address × Array Address) := Array.mkEmpty (hi - lo)
         let mut closureList : Array (Address × Array Address) := Array.mkEmpty (hi - lo)
         let mut unparsed : Nat := 0
         for i in [lo:hi] do
           let (addr, lc) := entries[i]!
-          let some c := lc.get? | unparsed := unparsed + 1; continue
+          let some c := lc.getWithin? Ixon.loadMaxDepth | unparsed := unparsed + 1; continue
           if c.outsideLogic then aside := aside.push addr
           blockOf := blockOf.push (addr, blockAddrOf addr c)
-          let wes := IxVM.ClaimHarness.walkEdges c
+          let explicitWes := IxVM.ClaimHarness.walkEdges c
+          if trackInert && !explicitWes.isEmpty then
+            explicitWalkList := explicitWalkList.push (addr, explicitWes)
+          let litEs := IxVM.ClaimHarness.litImplicitEdges addr c litIdx
+          let wes := if litEs.isEmpty then explicitWes else explicitWes ++ litEs
           unless wes.isEmpty do walkList := walkList.push (addr, wes)
-          let ces := IxVM.ClaimHarness.closureEdgesOf addr c
+          let baseCes := IxVM.ClaimHarness.closureEdgesOf addr c
+          let ces := if litEs.isEmpty then baseCes else baseCes ++ litEs
           unless ces.isEmpty do closureList := closureList.push (addr, ces)
-        return (blockOf, aside, walkList, closureList, unparsed)
+        return (blockOf, aside, explicitWalkList, walkList, closureList, unparsed)
   let mut blockOf : Array (Address × Address) := Array.mkEmpty entries.size
   let mut aside : Std.HashSet Address := {}
   let mut walkMap : Std.HashMap Address (Array Address) := Std.HashMap.emptyWithCapacity entries.size
@@ -208,14 +220,15 @@ def coveredOwnersWithGraph (ixonEnv : Ixon.Env) (shards : Array (Array Address))
     if trackInert then Std.HashMap.emptyWithCapacity entries.size else {}
   let mut unparsed : Nat := 0
   for t in tasks do
-    let (pBlocks, pAside, pWalks, pClosures, pUnparsed) := t.get
+    let (pBlocks, pAside, pExplicitWalks, pWalks, pClosures, pUnparsed) := t.get
     blockOf := blockOf ++ pBlocks
     for a in pAside do aside := aside.insert a
-    for (a, es) in pWalks do
-      walkMap := walkMap.insert a es
-      if trackInert then
+    if trackInert then
+      for (a, es) in pExplicitWalks do
         for e in es do
           users := users.alter e (fun xs => some ((xs.getD #[]).push a))
+    for (a, es) in pWalks do
+      walkMap := walkMap.insert a es
     for (a, es) in pClosures do
       closureMap := closureMap.insert a es
     unparsed := unparsed + pUnparsed
@@ -265,10 +278,14 @@ def coveredOwnersWithGraph (ixonEnv : Ixon.Env) (shards : Array (Array Address))
   if unparsed != 0 then
     IO.eprintln s!"[shards] FAIL: {unparsed} const(s) whose bytes do not parse \
       (cannot be assigned to a shard)"
-  let ok := dup == 0 && unowned == 0 && unparsed == 0
+  let coverOk := dup == 0 && unowned == 0 && unparsed == 0
+  let dagOk := if coverOk then shardPartitionDagOk shards.size owned closureMap else false
+  if coverOk && !dagOk then
+    IO.eprintln "[shards] FAIL: shard partition dependency graph has a cycle (not DAG-closed)"
+  let ok := coverOk && dagOk
   if ok then
     IO.println s!"[shards] OK: partition covers all \
-      {ixonEnv.consts.size - setAside - inertAside} claimable consts, disjoint"
+      {ixonEnv.consts.size - setAside - inertAside} claimable consts, disjoint, DAG-closed"
   return if ok then some (owned, { walkEdges := walkMap, closureRefs := closureMap }) else none
 
 def coveredOwners (ixonEnv : Ixon.Env) (shards : Array (Array Address)) :

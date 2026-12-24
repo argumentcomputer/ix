@@ -1,0 +1,74 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `pi-digits`, rung K5.
+
+   Ports PiDigitsBench.spigotLoop (the unbounded Lambert/Gibbons spigot on
+   natural numbers with a sign-magnitude accumulator, tail-recursive with
+   fuel 16 n + 256), piDigits and `entry` from
+   IxCC/benchmarks/fixtures/pi-digits/PiDigits.lean, step for step:
+   next_term, the readiness test, the d3 / d4 digit test, and the digit
+   emission that updates last9, the hash and the accumulator.
+
+   Numbers: Lean `Nat` is CakeML `int` (arbitrary precision, exact); Lean's
+   `Bool` is `bool`. Every Nat subtraction is guarded by a comparison, as
+   in Lean, so `int` subtraction equals Lean's. No bit operations are
+   involved. The sign-magnitude pairs are tuples, as Lean's.
+
+   Deviations: none.
+
+   I/O: ./pi_digits N prints `entry N`, as the Lean `main`. Build (from
+   IxCC/benchmarks/comparisons):
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/pi-digits/pi_digits.cml > pi_digits.S
+     $BENCH_GCC -O2 -o pi_digits pi_digits.S $BENCH_CAKE_FFI -lm *)
+
+fun spigot_loop target fuel num den acc_neg acc_mag k emitted last9 h =
+  if fuel = 0 then (if emitted = target then last9 * 1000000007 + h else 0)
+  else if emitted >= target then last9 * 1000000007 + h
+  else
+    let
+      (* next_term(k + 1) *)
+      val k1 = k + 1
+      val k2 = 2 * k1 + 1
+      val add = 2 * num
+      val (acc_neg1, acc_mag1) =
+        if not acc_neg then (False, (acc_mag + add) * k2)
+        else if add >= acc_mag then (False, (add - acc_mag) * k2)
+        else (True, (acc_mag - add) * k2)
+      val den1 = den * k2
+      val num1 = num * k1
+    in
+      (* check ready: acc >= num (requires acc >= 0) *)
+      if acc_neg1 orelse num1 > acc_mag1 then
+        spigot_loop target (fuel - 1) num1 den1 acc_neg1 acc_mag1 k1 emitted last9 h
+      else
+        let
+          val d3 = (3 * num1 + acc_mag1) div den1
+          val d4 = (4 * num1 + acc_mag1) div den1
+        in
+          if d3 <> d4 then
+            spigot_loop target (fuel - 1) num1 den1 acc_neg1 acc_mag1 k1 emitted last9 h
+          else
+            (* emit digit d3 and eliminate_digit(d3) *)
+            let
+              val last9' = (last9 * 10 + d3) mod 1000000000
+              val h' = (h * 31 + d3) mod 1000000007
+              val sub = den1 * d3
+              val (acc_neg2, acc_mag2) =
+                if acc_mag1 >= sub then (False, (acc_mag1 - sub) * 10)
+                else (True, (sub - acc_mag1) * 10)
+              val num2 = num1 * 10
+            in
+              spigot_loop target (fuel - 1) num2 den1 acc_neg2 acc_mag2 k1 (emitted + 1) last9' h'
+            end
+        end
+    end;
+
+fun pi_digits n = spigot_loop n (16 * n + 256) 1 1 False 0 0 0 0 0;
+
+fun entry n = pi_digits n;
+
+val _ =
+  case CommandLine.arguments () of
+    [s] =>
+      (case Int.fromNatString s of
+         Some n => let val r = entry n in TextIO.print (Int.toString r ^ "\n") end
+       | None => (TextIO.print_err "usage: pi-digits N\n"; Runtime.exit 1))
+  | _ => (TextIO.print_err "usage: pi-digits N\n"; Runtime.exit 1);

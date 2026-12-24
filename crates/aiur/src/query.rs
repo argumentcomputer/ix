@@ -2,21 +2,82 @@
 //! outputs live in flat arenas; hash buckets contain stable row numbers. No
 //! pointer into a hash table is held while recursive calls can grow it.
 use crate::budget::StorageError;
-use crate::chunks::Chunks;
+use crate::chunks::{Chunks, DynamicChunks, QueryChunk};
 use crate::execute::QueryInput;
 use crate::field::{FieldBackend, PrimeField};
+#[cfg(feature = "native")]
+use crate::index::Probe;
 use crate::index::{RowIndex, tag};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
+use std::sync::{Arc, OnceLock};
 
-// Arity belongs to the table. Hash field elements rather than their raw memory
-// so equal field values always share a key, even with redundant representations.
-#[inline]
-pub(crate) fn hash_words<F: Hash>(words: &[F]) -> u64 {
+/// Page shift (`2^10 = 1024` entries = 4 KiB/page) for the unary 2-level
+/// paged direct index (`direct_pages` -> `direct_data`).
+const DIRECT_PAGE_SHIFT: usize = 10;
+const DIRECT_PAGE_SIZE: usize = 1 << DIRECT_PAGE_SHIFT;
+const DIRECT_PAGE_MASK: usize = DIRECT_PAGE_SIZE - 1;
+/// Maximum unary key eligible for direct paging (`64M` keys -> at most 64K
+/// directory entries = 256 KiB). Covers all ROM addresses on Mathlib shards
+/// while leaving hash-like 64-bit keys in `RowIndex`.
+const DIRECT_MAX_KEY: usize = 1 << 26;
+const DIRECT_MAX_PAGES: usize = DIRECT_MAX_KEY >> DIRECT_PAGE_SHIFT;
+/// Unconditional startup allowance in direct pages (`16 * 4 KiB = 64 KiB`,
+/// fitting in the first `Chunks` allocation).
+const DIRECT_MIN_PAGES: usize = 16;
+/// Maximum average sparsity (`allocated_slots <= rows * 6`, i.e., `<= 24 B/row`
+/// ceiling, `4–10 B/row` on dense codec/ROM-pointer functions).
+const DIRECT_MAX_SPARSITY: usize = 6;
+/// Directory sentinel: no key in this 1024-key page has ever been inserted.
+const PAGE_UNALLOCATED: u32 = u32::MAX;
+/// Directory sentinel: keys in this 1024-key page live exclusively in `index`.
+const PAGE_HASH_OWNED: u32 = u32::MAX - 1;
+
+#[cfg(feature = "native")]
+#[inline(always)]
+fn hash_u64s<const N: usize>(words: &[u64; N]) -> u64 {
   let mut hash = rustc_hash::FxHasher::default();
-  for word in words {
-    word.hash(&mut hash);
+  for &word in words {
+    hash.write_u64(word);
+  }
+  hash.finish()
+}
+
+// Arity belongs to the table. Hash canonical `B::Word` values so equal field
+// values always share a key and `lookup`/`prefetch` always produce the exact
+// same hash as `lookup_fixed`/`lookup_or_start_fixed` (even when `B::Element`
+// hashes differently from `B::Word`, e.g., a `u32` element with `Word = u64`).
+#[inline(always)]
+pub(crate) fn hash_words<B: FieldBackend>(
+  field: B,
+  words: &[B::Element],
+) -> u64 {
+  let mut hash = rustc_hash::FxHasher::default();
+  match words {
+    [w0] => {
+      field.to_word(*w0).hash(&mut hash);
+    },
+    [w0, w1] => {
+      field.to_word(*w0).hash(&mut hash);
+      field.to_word(*w1).hash(&mut hash);
+    },
+    [w0, w1, w2] => {
+      field.to_word(*w0).hash(&mut hash);
+      field.to_word(*w1).hash(&mut hash);
+      field.to_word(*w2).hash(&mut hash);
+    },
+    [w0, w1, w2, w3] => {
+      field.to_word(*w0).hash(&mut hash);
+      field.to_word(*w1).hash(&mut hash);
+      field.to_word(*w2).hash(&mut hash);
+      field.to_word(*w3).hash(&mut hash);
+    },
+    _ => {
+      for word in words {
+        field.to_word(*word).hash(&mut hash);
+      }
+    },
   }
   hash.finish()
 }
@@ -57,22 +118,55 @@ pub(crate) const NARROW_OVERFLOW: &str =
 /// of each field-element column in the same order. A column is then read or
 /// compared in one pass in row order, joining its low word with the high
 /// word `high` locates (masked to zero for `u32` columns).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StorageKind {
+  /// Non-packable (>64-bit) field elements or zero-stride rows in `wide`.
+  Wide,
+  /// Statically all-`u32` rows (pointers/enum tags) in `packed`.
+  AllNarrow,
+  /// All-`Field` rows on a `u64`-packable backend stored dynamically per chunk
+  /// as `u32` (`Narrow`) or `u64` (`Wide`) in `dynamic`.
+  DynamicWide,
+  /// Mixed statically-`u32` and `Field` rows on a `u64`-packable backend stored
+  /// dynamically per chunk as `u32` (`Narrow`) or high/low `u32` (`Mixed`) in
+  /// `dynamic`.
+  DynamicMixed,
+}
+
 #[derive(Clone, Debug)]
 struct Columns {
-  packed: bool,
+  kind: StorageKind,
   // Each column's high word in a packed row and its mask: `u32::MAX` for a
   // field-element column, and for a `u32` column `0` (its slot is then any
-  // valid one).
-  high: Box<[(u32, u32)]>,
-  // Words per packed row.
+  // valid one). Empty unless `kind == StorageKind::DynamicMixed`.
+  high: Arc<[(u32, u32)]>,
+  // Words per packed row (`stride` for `AllNarrow`, `stride + wide_cols` for
+  // `DynamicMixed`, `0` otherwise).
   words: usize,
 }
 
 impl Columns {
   fn new(narrow: &[bool]) -> Self {
     let stride = narrow.len();
+    if stride == 0 {
+      return Self { kind: StorageKind::Wide, high: Arc::from([]), words: 0 };
+    }
+    if narrow.iter().all(|&is_narrow| is_narrow) {
+      return Self {
+        kind: StorageKind::AllNarrow,
+        high: Arc::from([]),
+        words: stride,
+      };
+    }
+    if !narrow.contains(&true) {
+      return Self {
+        kind: StorageKind::DynamicWide,
+        high: Arc::from([]),
+        words: 0,
+      };
+    }
     let mut next = stride;
-    let high = narrow
+    let high: Vec<(u32, u32)> = narrow
       .iter()
       .map(|&narrow| {
         if narrow {
@@ -83,19 +177,79 @@ impl Columns {
         }
       })
       .collect();
-    let packed = narrow.contains(&true);
-    Self { packed, high, words: if packed { next } else { 0 } }
+    Self { kind: StorageKind::DynamicMixed, high: Arc::from(high), words: next }
   }
 }
 
-/// A row's or a table's storage when it holds whole rows of `stride` words:
-/// every column is a `u32`, or every column is a field element.
+/// Precomputed immutable row layout for one function's [`QueryTable`].
+#[derive(Clone, Debug)]
+pub(crate) struct QueryTableTemplate {
+  input_width: usize,
+  stride: usize,
+  columns: Columns,
+}
+
+impl QueryTableTemplate {
+  pub(crate) fn new(
+    input_width: usize,
+    narrow: &[bool],
+    packable: bool,
+  ) -> Self {
+    let stride = narrow.len();
+    let columns = if packable {
+      Columns::new(narrow)
+    } else {
+      Columns { kind: StorageKind::Wide, high: Arc::from([]), words: 0 }
+    };
+    Self { input_width, stride, columns }
+  }
+}
+
+/// A row's storage when accessed directly by CUDA gather helpers.
 #[cfg(feature = "cuda")]
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Stored<'a, N: ?Sized, W: ?Sized> {
   Narrow(&'a N),
   Wide(&'a W),
+  WideU64(&'a [u64]),
   Mixed,
+}
+
+/// Bulk chunk view of a query table's rows for CUDA staged upload.
+#[cfg(feature = "cuda")]
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum RowChunks<'a, E> {
+  Narrow(&'a [Vec<u32>]),
+  Wide(&'a [Vec<E>]),
+  Dynamic(&'a [QueryChunk]),
+}
+
+/// Failure modes when bumping a cached query row in [`QueryTable::bump_completed_and_depth`].
+#[cfg(feature = "native")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HitError {
+  /// The row has count 0, so a recursive call hit a pending query.
+  Pending,
+  /// Incrementing the row's multiplicity would overflow `u32`.
+  Overflow,
+}
+
+/// Outcome of [`QueryTable::lookup_or_start_fixed`].
+#[cfg(feature = "native")]
+pub(crate) enum FixedStep {
+  Cached(usize, u64),
+  Started(usize),
+  HitErr(HitError),
+  StorageErr(StorageError),
+}
+
+/// Outcome of [`QueryTable::lookup_or_start_demand_fixed`].
+#[cfg(feature = "native")]
+pub(crate) enum DemandFixedStep {
+  Cached(usize),
+  Started { row: usize, evicted: bool },
+  HitErr(HitError),
+  StorageErr(StorageError),
 }
 
 #[derive(Clone, Debug)]
@@ -106,10 +260,12 @@ pub(crate) struct QueryTable<B: FieldBackend = PrimeField> {
   output_width: usize,
   stride: usize,
   columns: Columns,
-  // Packed rows, or rows of field elements when no column is a `u32`
-  // ([`Columns`]); the other store has no columns.
+  // Statically all-narrow `u32` rows (`AllNarrow`), non-packable/zero-stride
+  // field-element rows (`Wide`), or dynamically narrowed per-chunk rows
+  // (`DynamicWide` / `DynamicMixed`); inactive stores have stride 0.
   packed: Chunks<u32>,
   wide: Chunks<B::Element>,
+  dynamic: DynamicChunks,
   // Each row's multiplicity and, when tracked, its honest height (depth
   // pass), as `u32`s: a count fails loudly rather than wrap, and a height
   // saturates at `u32::MAX`, which record validation rejects.
@@ -117,10 +273,20 @@ pub(crate) struct QueryTable<B: FieldBackend = PrimeField> {
   meta: Chunks<u32>,
   index: RowIndex,
   index_bytes: usize,
-  // A bounded front index for dense unary keys (especially ROM addresses).
-  // Sparse or large keys still use the exact hash index. Entries are row IDs,
-  // including pending rows, so this cannot bypass cycle detection.
-  dense_index: Vec<u32>,
+  index_dropped: bool,
+  rebuilt_index: OnceLock<RowIndex>,
+  // 3-state 2-level paged direct index for unary keys `k < DIRECT_MAX_KEY`
+  // (especially ROM addresses, which often begin at non-zero offsets and reach
+  // 13M–35M on Mathlib shards). Each 1024-key page `p = k >> 10` is in one of
+  // three permanent states (reset only by `clear_storage`):
+  // - `PAGE_UNALLOCATED` (or `p >= direct_pages.len()`): no key in page `p` has
+  //   ever been inserted (proves absence without probing `index`);
+  // - `slot < PAGE_HASH_OWNED`: every inserted key in page `p` lives
+  //   exclusively in `direct_data.row(slot)[k & 1023]` (`u32::MAX` = absent);
+  // - `PAGE_HASH_OWNED`: every inserted key in page `p` lives exclusively in
+  //   `index`.
+  direct_pages: Vec<u32>,
+  direct_data: Chunks<u32>,
   // Each row's references, when this function's rows record them.
   pub(crate) refs: Option<crate::refs::TableRefs>,
   // Storage drops before its reservation can admit another allocation.
@@ -128,41 +294,59 @@ pub(crate) struct QueryTable<B: FieldBackend = PrimeField> {
 }
 
 impl<B: FieldBackend> QueryTable<B> {
-  /// A table of `input_width` inputs, then outputs, whose columns
-  /// `narrow` marks hold values below 2^32.
-  fn new(input_width: usize, narrow: &[bool], field: B) -> Self {
+  /// A table built from a precomputed [`QueryTableTemplate`] with zero
+  /// layout recomputation or metadata allocation.
+  fn from_template(template: &QueryTableTemplate, field: B) -> Self {
     fn store<T: Copy>(values: usize) -> Chunks<T> {
       let bytes = size_of::<T>().max(1);
       let chunk = (CHUNK_ROWS * values * bytes).next_power_of_two();
       Chunks::new(values, chunk.min(CHUNK_BYTES))
     }
-    let stride = narrow.len();
-    // Packed rows hold a field-element column in two `u32` words, so a
-    // field whose elements exceed 64 bits keeps every row as elements.
-    let packable = field.try_to_u64(field.neg(field.one())).is_ok();
-    let columns = if packable {
-      Columns::new(narrow)
-    } else {
-      Columns::new(&vec![false; stride])
-    };
-    let wide = if columns.packed { 0 } else { stride };
+    let columns = template.columns.clone();
+    let stride = template.stride;
+    let (packed_stride, wide_stride, dyn_stride, dyn_packed) =
+      match columns.kind {
+        StorageKind::AllNarrow => (stride, 0, 0, 0),
+        StorageKind::Wide => (0, stride, 0, 0),
+        StorageKind::DynamicWide => (0, 0, stride, 0),
+        StorageKind::DynamicMixed => (0, 0, stride, columns.words),
+      };
+    let dyn_chunk = (CHUNK_ROWS * dyn_stride.max(1) * size_of::<u32>())
+      .next_power_of_two()
+      .min(CHUNK_BYTES);
     Self {
       budget: Default::default(),
       field,
       track_depth: false,
       meta: Chunks::new(1, CHUNK_BYTES),
       static_map: None,
-      input_width,
-      output_width: stride - input_width,
+      input_width: template.input_width,
+      output_width: stride - template.input_width,
       stride,
-      packed: store(columns.words),
-      wide: store(wide),
+      packed: store(packed_stride),
+      wide: store(wide_stride),
+      dynamic: DynamicChunks::new(dyn_stride, dyn_packed, dyn_chunk),
       columns,
       index: RowIndex::default(),
       index_bytes: 0,
-      dense_index: vec![],
+      index_dropped: false,
+      rebuilt_index: OnceLock::new(),
+      direct_pages: vec![],
+      direct_data: Chunks::new(
+        if template.input_width == 1 { DIRECT_PAGE_SIZE } else { 0 },
+        CHUNK_BYTES,
+      ),
       refs: None,
     }
+  }
+
+  /// A table of `input_width` inputs, then outputs, whose columns
+  /// `narrow` marks hold values below 2^32.
+  #[cfg(test)]
+  fn new(input_width: usize, narrow: &[bool], field: B) -> Self {
+    let packable = field.try_to_u64(field.neg(field.one())).is_ok();
+    let template = QueryTableTemplate::new(input_width, narrow, packable);
+    Self::from_template(&template, field)
   }
 
   /// A table whose columns all hold field elements.
@@ -180,36 +364,42 @@ impl<B: FieldBackend> QueryTable<B> {
   #[cfg(feature = "cuda")]
   #[inline(always)]
   pub(crate) fn stored(&self, row: usize) -> Stored<'_, [u32], [B::Element]> {
-    if !self.columns.packed {
-      Stored::Wide(self.wide.row(row))
-    } else if self.columns.words == self.stride {
-      Stored::Narrow(self.packed.row(row))
-    } else {
-      Stored::Mixed
+    match self.columns.kind {
+      StorageKind::Wide => Stored::Wide(self.wide.row(row)),
+      StorageKind::AllNarrow => Stored::Narrow(self.packed.row(row)),
+      StorageKind::DynamicWide | StorageKind::DynamicMixed => {
+        let (chunk, at) = self.dynamic.row_chunk(row);
+        let s = at * self.stride;
+        match chunk {
+          QueryChunk::Narrow(v) => Stored::Narrow(&v[s..s + self.stride]),
+          QueryChunk::Wide(v) => Stored::WideU64(&v[s..s + self.stride]),
+          QueryChunk::Mixed(_) => Stored::Mixed,
+        }
+      },
     }
   }
 
-  /// Recorded rows in storage order for bulk transfer, when stored whole:
-  /// chunks of `rows_per_chunk` rows of `stride` words (inputs, then
-  /// outputs). Static maps keep their rows elsewhere and have none here.
+  /// Recorded rows in storage order for bulk transfer: chunks of
+  /// `rows_per_chunk` rows of `stride` words (inputs, then outputs). Static
+  /// maps keep their rows elsewhere and have none here.
   #[cfg(feature = "cuda")]
-  pub(crate) fn row_chunks(
-    &self,
-  ) -> (Stored<'_, [Vec<u32>], [Vec<B::Element>]>, usize, usize) {
-    if !self.columns.packed {
-      (
-        Stored::Wide(self.wide.chunks()),
+  pub(crate) fn row_chunks(&self) -> (RowChunks<'_, B::Element>, usize, usize) {
+    match self.columns.kind {
+      StorageKind::Wide => (
+        RowChunks::Wide(self.wide.chunks()),
         self.stride,
         self.wide.rows_per_chunk(),
-      )
-    } else if self.columns.words == self.stride {
-      (
-        Stored::Narrow(self.packed.chunks()),
+      ),
+      StorageKind::AllNarrow => (
+        RowChunks::Narrow(self.packed.chunks()),
         self.stride,
         self.packed.rows_per_chunk(),
-      )
-    } else {
-      (Stored::Mixed, self.stride, 0)
+      ),
+      StorageKind::DynamicWide | StorageKind::DynamicMixed => (
+        RowChunks::Dynamic(self.dynamic.chunks()),
+        self.stride,
+        self.dynamic.rows_per_chunk(),
+      ),
     }
   }
 
@@ -246,7 +436,7 @@ impl<B: FieldBackend> QueryTable<B> {
     }
   }
 
-  /// The canonical values of packed `row`'s columns `start..start +
+  /// The canonical values of packed or dynamic `row`'s columns `start..start +
   /// out.len()`, mapped by `f` into `out`.
   #[inline(always)]
   fn unpack<T>(
@@ -256,47 +446,682 @@ impl<B: FieldBackend> QueryTable<B> {
     out: &mut [T],
     f: impl Fn(u64) -> T,
   ) {
-    let words = self.packed.row(row);
     let columns = start..start + out.len();
-    let high = &self.columns.high[columns.clone()];
-    for ((out, &low), &(slot, mask)) in
-      out.iter_mut().zip(&words[columns]).zip(high)
-    {
-      *out = f(u64::from(low) | u64::from(words[slot as usize] & mask) << 32);
+    match self.columns.kind {
+      StorageKind::AllNarrow => {
+        let words = self.packed.row(row);
+        for (out, &low) in out.iter_mut().zip(&words[columns]) {
+          *out = f(u64::from(low));
+        }
+      },
+      StorageKind::DynamicWide | StorageKind::DynamicMixed => {
+        let (chunk, at) = self.dynamic.row_chunk(row);
+        match chunk {
+          QueryChunk::Narrow(v) => {
+            let base = at * self.stride;
+            for (out, &low) in
+              out.iter_mut().zip(&v[base + columns.start..base + columns.end])
+            {
+              *out = f(u64::from(low));
+            }
+          },
+          QueryChunk::Wide(v) => {
+            let base = at * self.stride;
+            for (out, &val) in
+              out.iter_mut().zip(&v[base + columns.start..base + columns.end])
+            {
+              *out = f(val);
+            }
+          },
+          QueryChunk::Mixed(v) => {
+            let words =
+              &v[at * self.columns.words..(at + 1) * self.columns.words];
+            let high = &self.columns.high[columns.clone()];
+            for ((out, &low), &(slot, mask)) in
+              out.iter_mut().zip(&words[columns]).zip(high)
+            {
+              *out = f(
+                u64::from(low) | u64::from(words[slot as usize] & mask) << 32
+              );
+            }
+          },
+        }
+      },
+      StorageKind::Wide => unreachable!("unpack called on Wide table"),
     }
   }
 
-  /// Pack `values` into the pending last row's columns from `start` on.
-  /// A value of 2^32 or more in a `u32` column is reported, and its high
-  /// bits dropped.
+  /// Write `row`'s outputs directly into `regs[dest_regs[i]]` without an
+  /// intermediate buffer.
   #[inline(always)]
-  #[allow(clippy::cast_possible_truncation)] // Overflow is reported.
-  fn pack(
-    columns: &Columns,
-    field: B,
-    words: &mut [u32],
-    start: usize,
-    values: &[B::Element],
-  ) -> Result<(), StorageError> {
-    let mut overflow = 0;
-    let high = &columns.high[start..start + values.len()];
-    for ((&value, low), &(slot, mask)) in
-      values.iter().zip(start..start + values.len()).zip(high)
-    {
-      let value = field
-        .try_to_u64(value)
-        .map_err(|_err| StorageError::Invalid(NARROW_OVERFLOW))?;
-      words[low] = value as u32;
-      if mask == 0 {
-        overflow |= value >> 32;
-      } else {
-        words[slot as usize] = (value >> 32) as u32;
-      }
+  pub(crate) fn write_output_to_regs(
+    &self,
+    row: usize,
+    dest_regs: &[u32],
+    regs: &mut [B::Element],
+  ) {
+    debug_assert_eq!(dest_regs.len(), self.output_width);
+    debug_assert!(self.static_map.is_none());
+    let field = self.field;
+    match self.columns.kind {
+      StorageKind::Wide => {
+        let output = &self.wide.row(row)[self.input_width..];
+        if let ([reg], [val]) = (dest_regs, output) {
+          regs[*reg as usize] = *val;
+        } else {
+          for (&reg, &val) in dest_regs.iter().zip(output) {
+            regs[reg as usize] = val;
+          }
+        }
+      },
+      StorageKind::AllNarrow => {
+        let words = &self.packed.row(row)
+          [self.input_width..self.input_width + self.output_width];
+        if let ([reg], [low]) = (dest_regs, words) {
+          regs[*reg as usize] = field.from_canonical_u64(u64::from(*low));
+        } else {
+          for (&reg, &low) in dest_regs.iter().zip(words) {
+            regs[reg as usize] = field.from_canonical_u64(u64::from(low));
+          }
+        }
+      },
+      StorageKind::DynamicWide | StorageKind::DynamicMixed => {
+        let (chunk, at) = self.dynamic.row_chunk(row);
+        match chunk {
+          QueryChunk::Narrow(v) => {
+            let base = at * self.stride + self.input_width;
+            let words = &v[base..base + self.output_width];
+            if let ([reg], [low]) = (dest_regs, words) {
+              regs[*reg as usize] = field.from_canonical_u64(u64::from(*low));
+            } else {
+              for (&reg, &low) in dest_regs.iter().zip(words) {
+                regs[reg as usize] = field.from_canonical_u64(u64::from(low));
+              }
+            }
+          },
+          QueryChunk::Wide(v) => {
+            let base = at * self.stride + self.input_width;
+            let words = &v[base..base + self.output_width];
+            if let ([reg], [val]) = (dest_regs, words) {
+              regs[*reg as usize] = field.from_canonical_u64(*val);
+            } else {
+              for (&reg, &val) in dest_regs.iter().zip(words) {
+                regs[reg as usize] = field.from_canonical_u64(val);
+              }
+            }
+          },
+          QueryChunk::Mixed(v) => {
+            let words =
+              &v[at * self.columns.words..(at + 1) * self.columns.words];
+            let columns =
+              self.input_width..self.input_width + self.output_width;
+            let high = &self.columns.high[columns.clone()];
+            for ((&reg, &low), &(slot, mask)) in
+              dest_regs.iter().zip(&words[columns]).zip(high)
+            {
+              regs[reg as usize] = field.from_canonical_u64(
+                u64::from(low) | u64::from(words[slot as usize] & mask) << 32,
+              );
+            }
+          },
+        }
+      },
     }
-    if overflow == 0 {
-      Ok(())
-    } else {
-      Err(StorageError::Invalid(NARROW_OVERFLOW))
+  }
+
+  /// Expected per-row byte size used for [`crate::budget::Budget::row`] overflow
+  /// error reporting.
+  #[inline(always)]
+  fn approx_row_bytes(&self) -> usize {
+    match self.columns.kind {
+      StorageKind::Wide => self.stride * size_of::<B::Element>(),
+      StorageKind::AllNarrow | StorageKind::DynamicWide => {
+        self.stride * size_of::<u32>()
+      },
+      StorageKind::DynamicMixed => self.columns.words * size_of::<u32>(),
+    }
+  }
+
+  /// Reserve and append one pending row from pre-canonicalized `u64` inputs
+  /// (`args` is used only on non-packable `Wide` tables).
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)]
+  fn push_row_u64s<const N: usize>(
+    &mut self,
+    canon: &[u64; N],
+    args: &[B::Element; N],
+  ) -> Result<(), StorageError> {
+    match self.columns.kind {
+      StorageKind::Wide => {
+        self.wide.reserve(&self.budget)?;
+        self.wide.push_padded(args, self.field.zero());
+        Ok(())
+      },
+      StorageKind::AllNarrow => {
+        let mut overflow = 0u64;
+        for &w in canon {
+          overflow |= w >> 32;
+        }
+        if overflow != 0 {
+          return Err(StorageError::Invalid(NARROW_OVERFLOW));
+        }
+        self.packed.reserve(&self.budget)?;
+        let words = self.packed.push_row(0);
+        for i in 0..N {
+          words[i] = canon[i] as u32;
+        }
+        Ok(())
+      },
+      StorageKind::DynamicWide => {
+        let mut hi = 0u64;
+        for &w in canon {
+          hi |= w;
+        }
+        self.dynamic.reserve_for_push((hi >> 32) != 0, &self.budget)?;
+        let stride = self.stride;
+        let (chunk, at) = self.dynamic.push_zero_row();
+        match chunk {
+          QueryChunk::Narrow(v) => {
+            let dst = &mut v[at * stride..at * stride + N];
+            for i in 0..N {
+              dst[i] = canon[i] as u32;
+            }
+          },
+          QueryChunk::Wide(v) => {
+            v[at * stride..at * stride + N].copy_from_slice(canon);
+          },
+          QueryChunk::Mixed(_) => unreachable!(),
+        }
+        Ok(())
+      },
+      StorageKind::DynamicMixed => {
+        let high = &self.columns.high[..N];
+        let mut overflow = 0u64;
+        let mut wide_bits = 0u64;
+        for i in 0..N {
+          let hi32 = canon[i] >> 32;
+          if high[i].1 == 0 {
+            overflow |= hi32;
+          } else {
+            wide_bits |= hi32;
+          }
+        }
+        if overflow != 0 {
+          return Err(StorageError::Invalid(NARROW_OVERFLOW));
+        }
+        self.dynamic.reserve_for_push(wide_bits != 0, &self.budget)?;
+        let stride = self.stride;
+        let packed_words = self.columns.words;
+        let (chunk, at) = self.dynamic.push_zero_row();
+        match chunk {
+          QueryChunk::Narrow(v) => {
+            let dst = &mut v[at * stride..at * stride + N];
+            for i in 0..N {
+              dst[i] = canon[i] as u32;
+            }
+          },
+          QueryChunk::Mixed(v) => {
+            let words = &mut v[at * packed_words..(at + 1) * packed_words];
+            for i in 0..N {
+              let value = canon[i];
+              let (slot, mask) = high[i];
+              words[i] = value as u32;
+              if mask != 0 {
+                words[slot as usize] = (value >> 32) as u32;
+              }
+            }
+          },
+          QueryChunk::Wide(_) => unreachable!(),
+        }
+        Ok(())
+      },
+    }
+  }
+
+  /// Reserve and append one pending row from field elements `args`.
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)]
+  fn push_row_elements(
+    &mut self,
+    args: &[B::Element],
+  ) -> Result<(), StorageError> {
+    let field = self.field;
+    match self.columns.kind {
+      StorageKind::Wide => {
+        self.wide.reserve(&self.budget)?;
+        self.wide.push_padded(args, field.zero());
+        Ok(())
+      },
+      StorageKind::AllNarrow => {
+        let mut stack_buf = [0u32; 32];
+        if args.len() <= stack_buf.len() {
+          let mut overflow = 0u64;
+          for (i, &arg) in args.iter().enumerate() {
+            let v = field
+              .try_to_u64(arg)
+              .map_err(|_err| StorageError::Invalid(NARROW_OVERFLOW))?;
+            stack_buf[i] = v as u32;
+            overflow |= v >> 32;
+          }
+          if overflow != 0 {
+            return Err(StorageError::Invalid(NARROW_OVERFLOW));
+          }
+          self.packed.reserve(&self.budget)?;
+          let words = self.packed.push_row(0);
+          words[..args.len()].copy_from_slice(&stack_buf[..args.len()]);
+          return Ok(());
+        }
+        self.packed.reserve(&self.budget)?;
+        let words = self.packed.push_row(0);
+        let mut overflow = 0u64;
+        for (&arg, dst) in args.iter().zip(&mut words[..args.len()]) {
+          let Ok(v) = field.try_to_u64(arg) else {
+            self.packed.pop();
+            return Err(StorageError::Invalid(NARROW_OVERFLOW));
+          };
+          *dst = v as u32;
+          overflow |= v >> 32;
+        }
+        if overflow != 0 {
+          self.packed.pop();
+          return Err(StorageError::Invalid(NARROW_OVERFLOW));
+        }
+        Ok(())
+      },
+      StorageKind::DynamicWide => {
+        let mut wide = false;
+        for &arg in args {
+          let v = field
+            .try_to_u64(arg)
+            .map_err(|_err| StorageError::Invalid(NARROW_OVERFLOW))?;
+          if v >> 32 != 0 {
+            wide = true;
+          }
+        }
+        self.dynamic.reserve_for_push(wide, &self.budget)?;
+        let stride = self.stride;
+        let (chunk, at) = self.dynamic.push_zero_row();
+        match chunk {
+          QueryChunk::Narrow(v) => {
+            let dst = &mut v[at * stride..at * stride + args.len()];
+            for (d, &arg) in dst.iter_mut().zip(args) {
+              *d = field.try_to_u64(arg).unwrap() as u32;
+            }
+          },
+          QueryChunk::Wide(v) => {
+            let dst = &mut v[at * stride..at * stride + args.len()];
+            for (d, &arg) in dst.iter_mut().zip(args) {
+              *d = field.try_to_u64(arg).unwrap();
+            }
+          },
+          QueryChunk::Mixed(_) => unreachable!(),
+        }
+        Ok(())
+      },
+      StorageKind::DynamicMixed => {
+        let high = &self.columns.high[..args.len()];
+        let mut overflow = 0u64;
+        let mut wide_bits = 0u64;
+        for (&arg, &(_, mask)) in args.iter().zip(high) {
+          let v = field
+            .try_to_u64(arg)
+            .map_err(|_err| StorageError::Invalid(NARROW_OVERFLOW))?;
+          let hi32 = v >> 32;
+          if mask == 0 {
+            overflow |= hi32;
+          } else {
+            wide_bits |= hi32;
+          }
+        }
+        if overflow != 0 {
+          return Err(StorageError::Invalid(NARROW_OVERFLOW));
+        }
+        self.dynamic.reserve_for_push(wide_bits != 0, &self.budget)?;
+        let stride = self.stride;
+        let packed_words = self.columns.words;
+        let (chunk, at) = self.dynamic.push_zero_row();
+        match chunk {
+          QueryChunk::Narrow(v) => {
+            let dst = &mut v[at * stride..at * stride + args.len()];
+            for (d, &arg) in dst.iter_mut().zip(args) {
+              *d = field.try_to_u64(arg).unwrap() as u32;
+            }
+          },
+          QueryChunk::Mixed(v) => {
+            let words = &mut v[at * packed_words..(at + 1) * packed_words];
+            for ((i, &arg), &(slot, mask)) in args.iter().enumerate().zip(high)
+            {
+              let val = field.try_to_u64(arg).unwrap();
+              words[i] = val as u32;
+              if mask != 0 {
+                words[slot as usize] = (val >> 32) as u32;
+              }
+            }
+          },
+          QueryChunk::Wide(_) => unreachable!(),
+        }
+        Ok(())
+      },
+    }
+  }
+
+  #[inline(always)]
+  fn pop_last_row(&mut self) {
+    match self.columns.kind {
+      StorageKind::Wide => self.wide.pop(),
+      StorageKind::AllNarrow => self.packed.pop(),
+      StorageKind::DynamicWide | StorageKind::DynamicMixed => {
+        self.dynamic.pop()
+      },
+    }
+  }
+
+  /// Write outputs into pending `row`, validating `u32` columns and widening
+  /// the row's chunk if a `Field` output exceeds `u32::MAX`.
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)]
+  fn write_outputs(
+    &mut self,
+    row: usize,
+    output: &[B::Element],
+  ) -> Result<(), StorageError> {
+    let field = self.field;
+    match self.columns.kind {
+      StorageKind::Wide => {
+        self.wide.row_mut(row)[self.input_width..].copy_from_slice(output);
+        Ok(())
+      },
+      StorageKind::AllNarrow => {
+        let words = self.packed.row_mut(row);
+        let mut overflow = 0u64;
+        for (&value, dst) in output
+          .iter()
+          .zip(&mut words[self.input_width..self.input_width + output.len()])
+        {
+          let value = field
+            .try_to_u64(value)
+            .map_err(|_err| StorageError::Invalid(NARROW_OVERFLOW))?;
+          *dst = value as u32;
+          overflow |= value >> 32;
+        }
+        if overflow == 0 {
+          Ok(())
+        } else {
+          Err(StorageError::Invalid(NARROW_OVERFLOW))
+        }
+      },
+      StorageKind::DynamicWide => {
+        let stride = self.stride;
+        let inp = self.input_width;
+        let mut buf = [0u64; 32];
+        if output.len() <= buf.len() {
+          let mut hi = 0u64;
+          for (i, &val) in output.iter().enumerate() {
+            let w = field
+              .try_to_u64(val)
+              .map_err(|_err| StorageError::Invalid(NARROW_OVERFLOW))?;
+            buf[i] = w;
+            hi |= w;
+          }
+          if hi >> 32 != 0 {
+            self.dynamic.ensure_wide_row(row, &self.budget)?;
+          }
+          let (chunk, at) = self.dynamic.row_chunk_mut(row);
+          match chunk {
+            QueryChunk::Narrow(v) => {
+              let dst =
+                &mut v[at * stride + inp..at * stride + inp + output.len()];
+              for (i, d) in dst.iter_mut().enumerate() {
+                *d = buf[i] as u32;
+              }
+            },
+            QueryChunk::Wide(v) => {
+              let dst =
+                &mut v[at * stride + inp..at * stride + inp + output.len()];
+              dst.copy_from_slice(&buf[..output.len()]);
+            },
+            QueryChunk::Mixed(_) => unreachable!(),
+          }
+          return Ok(());
+        }
+        let mut hi = 0u64;
+        for &val in output {
+          let w = field
+            .try_to_u64(val)
+            .map_err(|_err| StorageError::Invalid(NARROW_OVERFLOW))?;
+          hi |= w;
+        }
+        if hi >> 32 != 0 {
+          self.dynamic.ensure_wide_row(row, &self.budget)?;
+        }
+        let (chunk, at) = self.dynamic.row_chunk_mut(row);
+        match chunk {
+          QueryChunk::Narrow(v) => {
+            let dst =
+              &mut v[at * stride + inp..at * stride + inp + output.len()];
+            for (d, &val) in dst.iter_mut().zip(output) {
+              *d = field.try_to_u64(val).unwrap() as u32;
+            }
+          },
+          QueryChunk::Wide(v) => {
+            let dst =
+              &mut v[at * stride + inp..at * stride + inp + output.len()];
+            for (d, &val) in dst.iter_mut().zip(output) {
+              *d = field.try_to_u64(val).unwrap();
+            }
+          },
+          QueryChunk::Mixed(_) => unreachable!(),
+        }
+        Ok(())
+      },
+      StorageKind::DynamicMixed => {
+        let stride = self.stride;
+        let inp = self.input_width;
+        let packed_words = self.columns.words;
+        let high = &self.columns.high[inp..inp + output.len()];
+        let mut buf = [0u64; 32];
+        if output.len() <= buf.len() {
+          let mut overflow = 0u64;
+          let mut wide_bits = 0u64;
+          for (i, (&val, &(_, mask))) in output.iter().zip(high).enumerate() {
+            let w = field
+              .try_to_u64(val)
+              .map_err(|_err| StorageError::Invalid(NARROW_OVERFLOW))?;
+            buf[i] = w;
+            let hi32 = w >> 32;
+            if mask == 0 {
+              overflow |= hi32;
+            } else {
+              wide_bits |= hi32;
+            }
+          }
+          if overflow != 0 {
+            return Err(StorageError::Invalid(NARROW_OVERFLOW));
+          }
+          if wide_bits != 0 {
+            self.dynamic.ensure_wide_row(row, &self.budget)?;
+          }
+          let (chunk, at) = self.dynamic.row_chunk_mut(row);
+          match chunk {
+            QueryChunk::Narrow(v) => {
+              let dst =
+                &mut v[at * stride + inp..at * stride + inp + output.len()];
+              for (i, d) in dst.iter_mut().enumerate() {
+                *d = buf[i] as u32;
+              }
+            },
+            QueryChunk::Mixed(v) => {
+              let words = &mut v[at * packed_words..(at + 1) * packed_words];
+              for (i, &(slot, mask)) in high.iter().enumerate() {
+                let val = buf[i];
+                words[inp + i] = val as u32;
+                if mask != 0 {
+                  words[slot as usize] = (val >> 32) as u32;
+                }
+              }
+            },
+            QueryChunk::Wide(_) => unreachable!(),
+          }
+          return Ok(());
+        }
+        let mut overflow = 0u64;
+        let mut wide_bits = 0u64;
+        for (&val, &(_, mask)) in output.iter().zip(high) {
+          let w = field
+            .try_to_u64(val)
+            .map_err(|_err| StorageError::Invalid(NARROW_OVERFLOW))?;
+          let hi32 = w >> 32;
+          if mask == 0 {
+            overflow |= hi32;
+          } else {
+            wide_bits |= hi32;
+          }
+        }
+        if overflow != 0 {
+          return Err(StorageError::Invalid(NARROW_OVERFLOW));
+        }
+        if wide_bits != 0 {
+          self.dynamic.ensure_wide_row(row, &self.budget)?;
+        }
+        let (chunk, at) = self.dynamic.row_chunk_mut(row);
+        match chunk {
+          QueryChunk::Narrow(v) => {
+            let dst =
+              &mut v[at * stride + inp..at * stride + inp + output.len()];
+            for (d, &val) in dst.iter_mut().zip(output) {
+              *d = field.try_to_u64(val).unwrap() as u32;
+            }
+          },
+          QueryChunk::Mixed(v) => {
+            let words = &mut v[at * packed_words..(at + 1) * packed_words];
+            for ((i, &val), &(slot, mask)) in
+              output.iter().enumerate().zip(high)
+            {
+              let w = field.try_to_u64(val).unwrap();
+              words[inp + i] = w as u32;
+              if mask != 0 {
+                words[slot as usize] = (w >> 32) as u32;
+              }
+            }
+          },
+          QueryChunk::Wide(_) => unreachable!(),
+        }
+        Ok(())
+      },
+    }
+  }
+
+  /// Fixed-width variant of [`Self::write_outputs`] for native `finish::<M>`,
+  /// keeping stack buffers sized to `M` and letting LLVM fully unroll small
+  /// outputs (`M = 1..4`).
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)]
+  fn write_outputs_fixed<const M: usize>(
+    &mut self,
+    row: usize,
+    output: &[B::Element; M],
+  ) -> Result<(), StorageError>
+  where
+    B: FieldBackend<Word = u64>,
+  {
+    let field = self.field;
+    match self.columns.kind {
+      StorageKind::Wide => {
+        self.wide.row_mut(row)[self.input_width..].copy_from_slice(output);
+        Ok(())
+      },
+      StorageKind::AllNarrow => {
+        let words = self.packed.row_mut(row);
+        let dst = &mut words[self.input_width..self.input_width + M];
+        let mut overflow = 0u64;
+        for i in 0..M {
+          let value = field.to_u64(output[i]);
+          dst[i] = value as u32;
+          overflow |= value >> 32;
+        }
+        if overflow == 0 {
+          Ok(())
+        } else {
+          Err(StorageError::Invalid(NARROW_OVERFLOW))
+        }
+      },
+      StorageKind::DynamicWide => {
+        let stride = self.stride;
+        let inp = self.input_width;
+        let mut buf = [0u64; M];
+        let mut hi = 0u64;
+        for i in 0..M {
+          let w = field.to_u64(output[i]);
+          buf[i] = w;
+          hi |= w;
+        }
+        if hi >> 32 != 0 {
+          self.dynamic.ensure_wide_row(row, &self.budget)?;
+        }
+        let (chunk, at) = self.dynamic.row_chunk_mut(row);
+        match chunk {
+          QueryChunk::Narrow(v) => {
+            let dst = &mut v[at * stride + inp..at * stride + inp + M];
+            for i in 0..M {
+              dst[i] = buf[i] as u32;
+            }
+          },
+          QueryChunk::Wide(v) => {
+            v[at * stride + inp..at * stride + inp + M].copy_from_slice(&buf);
+          },
+          QueryChunk::Mixed(_) => unreachable!(),
+        }
+        Ok(())
+      },
+      StorageKind::DynamicMixed => {
+        let stride = self.stride;
+        let inp = self.input_width;
+        let packed_words = self.columns.words;
+        let high = &self.columns.high[inp..inp + M];
+        let mut buf = [0u64; M];
+        let mut overflow = 0u64;
+        let mut wide_bits = 0u64;
+        for i in 0..M {
+          let w = field.to_u64(output[i]);
+          buf[i] = w;
+          let hi32 = w >> 32;
+          if high[i].1 == 0 {
+            overflow |= hi32;
+          } else {
+            wide_bits |= hi32;
+          }
+        }
+        if overflow != 0 {
+          return Err(StorageError::Invalid(NARROW_OVERFLOW));
+        }
+        if wide_bits != 0 {
+          self.dynamic.ensure_wide_row(row, &self.budget)?;
+        }
+        let (chunk, at) = self.dynamic.row_chunk_mut(row);
+        match chunk {
+          QueryChunk::Narrow(v) => {
+            let dst = &mut v[at * stride + inp..at * stride + inp + M];
+            for i in 0..M {
+              dst[i] = buf[i] as u32;
+            }
+          },
+          QueryChunk::Mixed(v) => {
+            let words = &mut v[at * packed_words..(at + 1) * packed_words];
+            for i in 0..M {
+              let val = buf[i];
+              let (slot, mask) = high[i];
+              words[inp + i] = val as u32;
+              if mask != 0 {
+                words[slot as usize] = (val >> 32) as u32;
+              }
+            }
+          },
+          QueryChunk::Wide(_) => unreachable!(),
+        }
+        Ok(())
+      },
     }
   }
 
@@ -309,7 +1134,7 @@ impl<B: FieldBackend> QueryTable<B> {
     B: FieldBackend<Word = u64>,
   {
     debug_assert!(self.static_map.is_none());
-    if self.columns.packed {
+    if self.columns.kind != StorageKind::Wide {
       self.unpack(row, 0, out, |value| value);
     } else {
       for (out, &value) in out.iter_mut().zip(self.wide.row(row)) {
@@ -328,7 +1153,7 @@ impl<B: FieldBackend> QueryTable<B> {
       output.copy_from_slice(map.binding.output(row));
       return;
     }
-    if self.columns.packed {
+    if self.columns.kind != StorageKind::Wide {
       let field = self.field;
       self.unpack(row, 0, out, |value| field.from_canonical_u64(value));
     } else {
@@ -343,7 +1168,7 @@ impl<B: FieldBackend> QueryTable<B> {
       out.copy_from_slice(map.binding.output(row));
       return;
     }
-    if self.columns.packed {
+    if self.columns.kind != StorageKind::Wide {
       let field = self.field;
       self.unpack(row, self.input_width, out, |value| {
         field.from_canonical_u64(value)
@@ -353,13 +1178,70 @@ impl<B: FieldBackend> QueryTable<B> {
     }
   }
 
+  /// Fixed-width output read for non-map function tables, skipping the
+  /// `static_map` branch and exposing constant length `M` to the optimizer.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  pub(crate) fn read_output_fixed<const M: usize>(
+    &self,
+    row: usize,
+    out: &mut [B::Element; M],
+  ) {
+    debug_assert!(self.static_map.is_none());
+    debug_assert_eq!(M, self.output_width);
+    let field = self.field;
+    let inp = self.input_width;
+    match self.columns.kind {
+      StorageKind::Wide => {
+        out.copy_from_slice(&self.wide.row(row)[inp..inp + M]);
+      },
+      StorageKind::AllNarrow => {
+        let words = &self.packed.row(row)[inp..inp + M];
+        for i in 0..M {
+          out[i] = field.from_canonical_u64(u64::from(words[i]));
+        }
+      },
+      StorageKind::DynamicWide | StorageKind::DynamicMixed => {
+        let (chunk, at) = self.dynamic.row_chunk(row);
+        match chunk {
+          QueryChunk::Narrow(v) => {
+            let base = at * self.stride + inp;
+            let words = &v[base..base + M];
+            for i in 0..M {
+              out[i] = field.from_canonical_u64(u64::from(words[i]));
+            }
+          },
+          QueryChunk::Wide(v) => {
+            let base = at * self.stride + inp;
+            let words = &v[base..base + M];
+            for i in 0..M {
+              out[i] = field.from_canonical_u64(words[i]);
+            }
+          },
+          QueryChunk::Mixed(v) => {
+            let words =
+              &v[at * self.columns.words..(at + 1) * self.columns.words];
+            let high = &self.columns.high[inp..inp + M];
+            for i in 0..M {
+              let (slot, mask) = high[i];
+              let val = u64::from(words[inp + i])
+                | (u64::from(words[slot as usize] & mask) << 32);
+              out[i] = field.from_canonical_u64(val);
+            }
+          },
+        }
+      },
+    }
+  }
+
   /// `row`'s inputs, when stored as field elements (or held by a map).
   #[inline(always)]
   fn stored_input(&self, row: usize) -> Option<&[B::Element]> {
     if let Some(map) = &self.static_map {
       return Some(map.binding.input(row));
     }
-    (!self.columns.packed).then(|| &self.wide.row(row)[..self.input_width])
+    (self.columns.kind == StorageKind::Wide)
+      .then(|| &self.wide.row(row)[..self.input_width])
   }
 
   /// `row`'s outputs, when stored as field elements (or held by a map).
@@ -368,7 +1250,8 @@ impl<B: FieldBackend> QueryTable<B> {
     if let Some(map) = &self.static_map {
       return Some(map.binding.output(row));
     }
-    (!self.columns.packed).then(|| &self.wide.row(row)[self.input_width..])
+    (self.columns.kind == StorageKind::Wide)
+      .then(|| &self.wide.row(row)[self.input_width..])
   }
 
   /// `row`'s inputs, borrowed when stored as field elements and otherwise
@@ -433,29 +1316,160 @@ impl<B: FieldBackend> QueryTable<B> {
     QueryOutputRef { output, multiplicity }
   }
 
+  /// Whether stored `row`'s inputs equal canonical `canon` words.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  #[allow(clippy::cast_possible_truncation)] // Both halves are compared.
+  fn matches_u64<const N: usize>(&self, row: usize, canon: &[u64; N]) -> bool
+  where
+    B: FieldBackend<Word = u64>,
+  {
+    match self.columns.kind {
+      StorageKind::Wide => {
+        let stored = self.wide.row(row);
+        for i in 0..N {
+          if self.field.to_u64(stored[i]) != canon[i] {
+            return false;
+          }
+        }
+        true
+      },
+      StorageKind::AllNarrow => {
+        let words = self.packed.row(row);
+        for i in 0..N {
+          if canon[i] != u64::from(words[i]) {
+            return false;
+          }
+        }
+        true
+      },
+      StorageKind::DynamicWide | StorageKind::DynamicMixed => {
+        let (chunk, at) = self.dynamic.row_chunk(row);
+        match chunk {
+          QueryChunk::Narrow(v) => {
+            let words = &v[at * self.stride..at * self.stride + N];
+            for i in 0..N {
+              if canon[i] != u64::from(words[i]) {
+                return false;
+              }
+            }
+            true
+          },
+          QueryChunk::Wide(v) => {
+            let words = &v[at * self.stride..at * self.stride + N];
+            for i in 0..N {
+              if canon[i] != words[i] {
+                return false;
+              }
+            }
+            true
+          },
+          QueryChunk::Mixed(v) => {
+            let words =
+              &v[at * self.columns.words..(at + 1) * self.columns.words];
+            let high = &self.columns.high[..N];
+            for i in 0..N {
+              let value = canon[i];
+              let (slot, mask) = high[i];
+              if words[i] != value as u32
+                || (words[slot as usize] & mask) != (value >> 32) as u32
+              {
+                return false;
+              }
+            }
+            true
+          },
+        }
+      },
+    }
+  }
+
   /// Whether stored `row`'s inputs equal `args`, which has the input width.
   /// An argument of 2^32 or more in a `u32` column matches no row, since
   /// its high word is compared with zero.
   #[inline(always)]
   #[allow(clippy::cast_possible_truncation)] // Both halves are compared.
   fn matches(&self, row: usize, args: &[B::Element]) -> bool {
-    if !self.columns.packed {
-      return self.wide.row(row)[..self.input_width] == *args;
-    }
-    let words = self.packed.row(row);
-    let high = &self.columns.high[..args.len()];
-    args.iter().zip(words).zip(high).fold(
-      true,
-      |equal, ((&arg, &low), &(slot, mask))| {
-        // A value beyond 64 bits was never packed, so it matches no row.
-        let Ok(value) = self.field.try_to_u64(arg) else {
-          return false;
-        };
-        equal
-          & (low == value as u32)
-          & (words[slot as usize] & mask == (value >> 32) as u32)
+    match self.columns.kind {
+      StorageKind::Wide => self.wide.row(row)[..self.input_width] == *args,
+      StorageKind::AllNarrow => {
+        let words = self.packed.row(row);
+        for (&arg, &low) in args.iter().zip(words) {
+          let Ok(value) = self.field.try_to_u64(arg) else {
+            return false;
+          };
+          if value != u64::from(low) {
+            return false;
+          }
+        }
+        true
       },
-    )
+      StorageKind::DynamicWide | StorageKind::DynamicMixed => {
+        let (chunk, at) = self.dynamic.row_chunk(row);
+        match chunk {
+          QueryChunk::Narrow(v) => {
+            let words = &v[at * self.stride..at * self.stride + args.len()];
+            for (&arg, &low) in args.iter().zip(words) {
+              let Ok(value) = self.field.try_to_u64(arg) else {
+                return false;
+              };
+              if value != u64::from(low) {
+                return false;
+              }
+            }
+            true
+          },
+          QueryChunk::Wide(v) => {
+            let words = &v[at * self.stride..at * self.stride + args.len()];
+            for (&arg, &word) in args.iter().zip(words) {
+              let Ok(value) = self.field.try_to_u64(arg) else {
+                return false;
+              };
+              if value != word {
+                return false;
+              }
+            }
+            true
+          },
+          QueryChunk::Mixed(v) => {
+            let words =
+              &v[at * self.columns.words..(at + 1) * self.columns.words];
+            let high = &self.columns.high[..args.len()];
+            for ((&arg, &low), &(slot, mask)) in
+              args.iter().zip(words).zip(high)
+            {
+              // A value beyond 64 bits was never packed, so it matches no row.
+              let Ok(value) = self.field.try_to_u64(arg) else {
+                return false;
+              };
+              if low != value as u32
+                || (words[slot as usize] & mask) != (value >> 32) as u32
+              {
+                return false;
+              }
+            }
+            true
+          },
+        }
+      },
+    }
+  }
+
+  #[inline(always)]
+  fn direct_page_state(&self, key: usize) -> Option<u32> {
+    if key >= DIRECT_MAX_KEY {
+      return None;
+    }
+    let page = key >> DIRECT_PAGE_SHIFT;
+    Some(self.direct_pages.get(page).copied().unwrap_or(PAGE_UNALLOCATED))
+  }
+
+  #[inline(always)]
+  fn allow_new_direct_page(&self, row: usize) -> bool {
+    let allocated = self.direct_data.len();
+    allocated < DIRECT_MIN_PAGES
+      || allocated.saturating_mul(DIRECT_PAGE_SIZE)
+        <= row.saturating_mul(DIRECT_MAX_SPARSITY)
   }
 
   #[inline(always)]
@@ -464,16 +1478,34 @@ impl<B: FieldBackend> QueryTable<B> {
       self.static_map.is_none(),
       "static maps use their prepared row index"
     );
+    if self.index_dropped {
+      let hash = hash_words(self.field, args);
+      if args.len() != self.input_width {
+        return (hash, None);
+      }
+      let index = self.rebuilt_index.get_or_init(|| self.rebuild_index());
+      let found = index.find(tag(hash), |row| self.matches(row as usize, args));
+      return (hash, found.map(|row| row as usize));
+    }
     if let [key] = args
       && self.input_width == 1
       && let Ok(key) = self.field.try_to_u64(*key)
       && let Ok(key) = usize::try_from(key)
-      && let Some(&row) = self.dense_index.get(key)
-      && row != u32::MAX
+      && let Some(state) = self.direct_page_state(key)
     {
-      return (0, Some(row as usize));
+      if state < PAGE_HASH_OWNED {
+        let row = self.direct_data.row(state as usize)[key & DIRECT_PAGE_MASK];
+        return if row != u32::MAX {
+          (0, Some(row as usize))
+        } else {
+          (0, None)
+        };
+      }
+      if state == PAGE_UNALLOCATED {
+        return (0, None);
+      }
     }
-    let hash = hash_words(args);
+    let hash = hash_words(self.field, args);
     if args.len() != self.input_width {
       return (hash, None);
     }
@@ -482,20 +1514,463 @@ impl<B: FieldBackend> QueryTable<B> {
     (hash, found.map(|row| row as usize))
   }
 
+  /// Fixed-arity lookup for native tests: eliminates the paged-direct branch
+  /// at compile time when `N != 1`.
+  #[cfg(all(test, feature = "native"))]
+  #[inline(always)]
+  pub(crate) fn lookup_fixed<const N: usize>(
+    &mut self,
+    args: &[B::Element; N],
+  ) -> (u64, Option<usize>)
+  where
+    B: FieldBackend<Word = u64>,
+  {
+    debug_assert!(
+      self.static_map.is_none(),
+      "static maps use their prepared row index"
+    );
+    debug_assert_eq!(N, self.input_width);
+    let canon: [u64; N] = std::array::from_fn(|i| self.field.to_u64(args[i]));
+    if N == 1
+      && let Ok(key) = usize::try_from(canon[0])
+      && let Some(state) = self.direct_page_state(key)
+    {
+      if state < PAGE_HASH_OWNED {
+        let row = self.direct_data.row(state as usize)[key & DIRECT_PAGE_MASK];
+        return if row != u32::MAX {
+          (0, Some(row as usize))
+        } else {
+          (0, None)
+        };
+      }
+      if state == PAGE_UNALLOCATED {
+        return (0, None);
+      }
+    }
+    let hash = hash_u64s(&canon);
+    let found =
+      self.index.find(tag(hash), |row| self.matches_u64(row as usize, &canon));
+    (hash, found.map(|row| row as usize))
+  }
+
+  /// Fused lookup + hit-bump (+ optional output read) / miss-insert for native
+  /// `begin` and `begin_or_read`: canonicalizes `args` once, inlines
+  /// `matches_u64`, uses the 3-state paged direct index for `N == 1`, and
+  /// inserts misses directly at the empty `(bucket, slot)` found during the
+  /// probe without re-probing `RowIndex`.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  pub(crate) fn lookup_or_start_fixed<const N: usize, const M: usize>(
+    &mut self,
+    args: &[B::Element; N],
+    output: Option<&mut [B::Element; M]>,
+  ) -> FixedStep
+  where
+    B: FieldBackend<Word = u64>,
+  {
+    debug_assert!(self.static_map.is_none());
+    debug_assert_eq!(N, self.input_width);
+    debug_assert_eq!(M, self.output_width);
+    let canon: [u64; N] = std::array::from_fn(|i| self.field.to_u64(args[i]));
+    if N == 1
+      && let Ok(key) = usize::try_from(canon[0])
+      && let Some(state) = self.direct_page_state(key)
+    {
+      if state < PAGE_HASH_OWNED {
+        let slot = state as usize;
+        let row = self.direct_data.row(slot)[key & DIRECT_PAGE_MASK];
+        if row != u32::MAX {
+          let row = row as usize;
+          return match self.bump_completed_and_depth(row) {
+            Ok(height) => {
+              if let Some(out) = output {
+                self.read_output_fixed(row, out);
+              }
+              FixedStep::Cached(row, height)
+            },
+            Err(e) => FixedStep::HitErr(e),
+          };
+        }
+        return match self.start_direct_slot_u64(slot, key, &canon, args) {
+          Ok(row) => FixedStep::Started(row),
+          Err(e) => FixedStep::StorageErr(e),
+        };
+      }
+      if state == PAGE_UNALLOCATED {
+        return match self.start_unallocated_direct_u64(key, &canon, args) {
+          Ok(row) => FixedStep::Started(row),
+          Err(e) => FixedStep::StorageErr(e),
+        };
+      }
+    }
+    let hash = hash_u64s(&canon);
+    let probe = self
+      .index
+      .find_or_slot(tag(hash), |row| self.matches_u64(row as usize, &canon));
+    match probe {
+      Probe::Found(row) => {
+        let row = row as usize;
+        match self.bump_completed_and_depth(row) {
+          Ok(height) => {
+            if let Some(out) = output {
+              self.read_output_fixed(row, out);
+            }
+            FixedStep::Cached(row, height)
+          },
+          Err(e) => FixedStep::HitErr(e),
+        }
+      },
+      Probe::Empty { bucket, slot } => {
+        match self.start_index_miss_u64(&canon, args, hash, bucket, slot) {
+          Ok(row) => FixedStep::Started(row),
+          Err(e) => FixedStep::StorageErr(e),
+        }
+      },
+    }
+  }
+
+  /// Fused lookup + hit/miss insert for untrusted native Pass-1 demand
+  /// execution (`MemoRetained`, `MemoKeep`, `MemoAdaptive`): single hash probe
+  /// via `find_or_slot` + `insert_at`, O(1) paged direct index for `N == 1`,
+  /// read-only cache hits when `bump_hit == false`, and optional window
+  /// eviction before inserting a miss.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  pub(crate) fn lookup_or_start_demand_fixed<const N: usize, const M: usize>(
+    &mut self,
+    args: &[B::Element; N],
+    output: Option<&mut [B::Element; M]>,
+    bump_hit: bool,
+    check_pending: bool,
+    should_evict: impl FnOnce(usize) -> bool,
+  ) -> DemandFixedStep
+  where
+    B: FieldBackend<Word = u64>,
+  {
+    debug_assert!(self.static_map.is_none());
+    debug_assert_eq!(N, self.input_width);
+    debug_assert_eq!(M, self.output_width);
+    let canon: [u64; N] = std::array::from_fn(|i| self.field.to_u64(args[i]));
+    if N == 1
+      && let Ok(key) = usize::try_from(canon[0])
+      && let Some(state) = self.direct_page_state(key)
+    {
+      if state < PAGE_HASH_OWNED {
+        let slot = state as usize;
+        let row = self.direct_data.row(slot)[key & DIRECT_PAGE_MASK];
+        if row != u32::MAX {
+          return self.finish_demand_hit(
+            row as usize,
+            output,
+            bump_hit,
+            check_pending,
+          );
+        }
+        if should_evict(self.rows_len()) {
+          self.clear_storage();
+          return match self.start_unallocated_direct_u64(key, &canon, args) {
+            Ok(row) => DemandFixedStep::Started { row, evicted: true },
+            Err(e) => DemandFixedStep::StorageErr(e),
+          };
+        }
+        return match self.start_direct_slot_u64(slot, key, &canon, args) {
+          Ok(row) => DemandFixedStep::Started { row, evicted: false },
+          Err(e) => DemandFixedStep::StorageErr(e),
+        };
+      }
+      if state == PAGE_UNALLOCATED {
+        let evicted = if should_evict(self.rows_len()) {
+          self.clear_storage();
+          true
+        } else {
+          false
+        };
+        return match self.start_unallocated_direct_u64(key, &canon, args) {
+          Ok(row) => DemandFixedStep::Started { row, evicted },
+          Err(e) => DemandFixedStep::StorageErr(e),
+        };
+      }
+    }
+    let hash = hash_u64s(&canon);
+    let probe = self
+      .index
+      .find_or_slot(tag(hash), |row| self.matches_u64(row as usize, &canon));
+    match probe {
+      Probe::Found(row) => {
+        self.finish_demand_hit(row as usize, output, bump_hit, check_pending)
+      },
+      Probe::Empty { bucket, slot } => {
+        if should_evict(self.rows_len()) {
+          self.clear_storage();
+          if N == 1
+            && let Ok(key) = usize::try_from(canon[0])
+            && key < DIRECT_MAX_KEY
+          {
+            return match self.start_unallocated_direct_u64(key, &canon, args) {
+              Ok(row) => DemandFixedStep::Started { row, evicted: true },
+              Err(e) => DemandFixedStep::StorageErr(e),
+            };
+          }
+          return match self.start_fresh_index_u64(&canon, args, hash) {
+            Ok(row) => DemandFixedStep::Started { row, evicted: true },
+            Err(e) => DemandFixedStep::StorageErr(e),
+          };
+        }
+        match self.start_index_miss_u64(&canon, args, hash, bucket, slot) {
+          Ok(row) => DemandFixedStep::Started { row, evicted: false },
+          Err(e) => DemandFixedStep::StorageErr(e),
+        }
+      },
+    }
+  }
+
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  fn finish_demand_hit<const M: usize>(
+    &mut self,
+    row: usize,
+    output: Option<&mut [B::Element; M]>,
+    bump_hit: bool,
+    check_pending: bool,
+  ) -> DemandFixedStep {
+    if bump_hit {
+      let count = &mut self.meta.row_mut(row)[0];
+      if *count == 0 {
+        return DemandFixedStep::HitErr(HitError::Pending);
+      }
+      let Some(next) = count.checked_add(1) else {
+        return DemandFixedStep::HitErr(HitError::Overflow);
+      };
+      *count = next;
+    } else if check_pending && self.meta.row(row)[0] == 0 {
+      return DemandFixedStep::HitErr(HitError::Pending);
+    }
+    if let Some(out) = output {
+      self.read_output_fixed(row, out);
+    }
+    DemandFixedStep::Cached(row)
+  }
+
+  /// Fast-path unary insert into an already-materialized direct page `slot`.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  fn start_direct_slot_u64<const N: usize>(
+    &mut self,
+    slot: usize,
+    key: usize,
+    canon: &[u64; N],
+    args: &[B::Element; N],
+  ) -> Result<usize, StorageError> {
+    let row = self.rows_len();
+    let entry = self.budget.row(row, self.approx_row_bytes())?;
+    self.meta.reserve(&self.budget)?;
+    self.push_row_u64s(canon, args)?;
+    self.meta.push_padded(&[], 0);
+    self.direct_data.row_mut(slot)[key & DIRECT_PAGE_MASK] = entry;
+    Ok(row)
+  }
+
+  /// Unary miss on an `UNALLOCATED` page: materializes a direct page when
+  /// within the sparsity budget, otherwise marks the page `PAGE_HASH_OWNED`
+  /// and inserts into `self.index`.
+  #[cfg(feature = "native")]
+  #[inline]
+  fn start_unallocated_direct_u64<const N: usize>(
+    &mut self,
+    key: usize,
+    canon: &[u64; N],
+    args: &[B::Element; N],
+  ) -> Result<usize, StorageError> {
+    let row = self.rows_len();
+    let page = key >> DIRECT_PAGE_SHIFT;
+    let entry = self.budget.row(row, self.approx_row_bytes())?;
+    self.meta.reserve(&self.budget)?;
+    if page >= self.direct_pages.len() {
+      let new_len = (page + 1).next_power_of_two().min(DIRECT_MAX_PAGES);
+      let extra = new_len - self.direct_pages.len();
+      self.budget.vector(&mut self.direct_pages, extra)?;
+      self.direct_pages.resize(new_len, PAGE_UNALLOCATED);
+    }
+    if self.allow_new_direct_page(row) {
+      self.direct_data.reserve(&self.budget)?;
+      self.push_row_u64s(canon, args)?;
+      self.meta.push_padded(&[], 0);
+      let slot = self.direct_data.len();
+      let page_slice = self.direct_data.push_row(u32::MAX);
+      page_slice[key & DIRECT_PAGE_MASK] = entry;
+      #[allow(clippy::cast_possible_truncation)]
+      {
+        self.direct_pages[page] = slot as u32;
+      }
+      return Ok(row);
+    }
+    self.push_row_u64s(canon, args)?;
+    let replaced =
+      match self.budget.index(self.index.growth(), &mut self.index_bytes) {
+        Ok(replaced) => replaced,
+        Err(e) => {
+          self.pop_last_row();
+          return Err(e.into());
+        },
+      };
+    self.meta.push_padded(&[], 0);
+    self.direct_pages[page] = PAGE_HASH_OWNED;
+    let hash = hash_u64s(canon);
+    self.index.insert(tag(hash), entry);
+    drop(replaced);
+    Ok(row)
+  }
+
+  /// Fixed-arity miss insert into `self.index` after clearing storage.
+  #[cfg(feature = "native")]
+  #[inline]
+  fn start_fresh_index_u64<const N: usize>(
+    &mut self,
+    canon: &[u64; N],
+    args: &[B::Element; N],
+    hash: u64,
+  ) -> Result<usize, StorageError> {
+    let row = self.rows_len();
+    let entry = self.budget.row(row, self.approx_row_bytes())?;
+    self.meta.reserve(&self.budget)?;
+    self.push_row_u64s(canon, args)?;
+    let replaced =
+      match self.budget.index(self.index.growth(), &mut self.index_bytes) {
+        Ok(replaced) => replaced,
+        Err(e) => {
+          self.pop_last_row();
+          return Err(e.into());
+        },
+      };
+    self.meta.push_padded(&[], 0);
+    self.index.insert(tag(hash), entry);
+    drop(replaced);
+    Ok(row)
+  }
+
+  /// Fixed-arity miss insert using pre-canonicalized `canon` and the empty
+  /// `(bucket, slot)` reported by [`RowIndex::find_or_slot`].
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  fn start_index_miss_u64<const N: usize>(
+    &mut self,
+    canon: &[u64; N],
+    args: &[B::Element; N],
+    hash: u64,
+    bucket: usize,
+    slot: usize,
+  ) -> Result<usize, StorageError> {
+    let row = self.rows_len();
+    let entry = self.budget.row(row, self.approx_row_bytes())?;
+    self.meta.reserve(&self.budget)?;
+    self.push_row_u64s(canon, args)?;
+    let replaced =
+      match self.budget.index(self.index.growth(), &mut self.index_bytes) {
+        Ok(replaced) => replaced,
+        Err(e) => {
+          self.pop_last_row();
+          return Err(e.into());
+        },
+      };
+    self.meta.push_padded(&[], 0);
+    self.index.insert_at(tag(hash), entry, bucket, slot);
+    drop(replaced);
+    Ok(row)
+  }
+
+  /// Check that `row` is completed (non-zero count), increment its
+  /// multiplicity, and read its honest depth in one metadata lookup.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  pub(crate) fn bump_completed_and_depth(
+    &mut self,
+    row: usize,
+  ) -> Result<u64, HitError> {
+    debug_assert!(self.static_map.is_none());
+    let meta = self.meta.row_mut(row);
+    let count = meta[0];
+    if count == 0 {
+      return Err(HitError::Pending);
+    }
+    let Some(next) = count.checked_add(1) else {
+      return Err(HitError::Overflow);
+    };
+    meta[0] = next;
+    Ok(if self.track_depth { u64::from(meta[1]) } else { 0 })
+  }
+
+  /// Record the outputs of pending `row`, mark it complete (`count = 1`), and
+  /// optionally store its depth in the same metadata lookup.
+  #[cfg(all(test, feature = "native"))]
+  #[inline(always)]
+  pub(crate) fn finish_with_depth(
+    &mut self,
+    row: usize,
+    output: &[B::Element],
+    depth: Option<u64>,
+  ) -> Result<(), StorageError> {
+    debug_assert_eq!(self.count(row), 0);
+    debug_assert_eq!(output.len(), self.output_width);
+    self.write_outputs(row, output)?;
+    let meta = self.meta.row_mut(row);
+    meta[0] = 1;
+    if self.track_depth
+      && let Some(d) = depth
+    {
+      meta[1] = u32::try_from(d).unwrap_or(u32::MAX);
+    }
+    Ok(())
+  }
+
+  /// Fixed-width variant of [`Self::finish_with_depth`] for native
+  /// `Runtime::finish::<M>`.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  pub(crate) fn finish_with_depth_fixed<const M: usize>(
+    &mut self,
+    row: usize,
+    output: &[B::Element; M],
+    depth: Option<u64>,
+  ) -> Result<(), StorageError>
+  where
+    B: FieldBackend<Word = u64>,
+  {
+    debug_assert_eq!(self.count(row), 0);
+    debug_assert_eq!(M, self.output_width);
+    self.write_outputs_fixed(row, output)?;
+    let meta = self.meta.row_mut(row);
+    meta[0] = 1;
+    if self.track_depth
+      && let Some(d) = depth
+    {
+      meta[1] = u32::try_from(d).unwrap_or(u32::MAX);
+    }
+    Ok(())
+  }
+
   /// Start loading the index entry [`Self::lookup`] reads first for
   /// `args`.
   #[cfg(feature = "native")]
   #[inline(always)]
   pub(crate) fn prefetch(&self, args: &[B::Element]) {
     if let [key] = args
+      && self.input_width == 1
       && let Ok(key) = self.field.try_to_u64(*key)
       && let Ok(key) = usize::try_from(key)
-      && key < self.dense_index.len()
+      && let Some(state) = self.direct_page_state(key)
     {
-      crate::index::prefetch(&raw const self.dense_index[key]);
-      return;
+      if state < PAGE_HASH_OWNED {
+        crate::index::prefetch(
+          &raw const self.direct_data.row(state as usize)
+            [key & DIRECT_PAGE_MASK],
+        );
+        return;
+      }
+      if state == PAGE_UNALLOCATED {
+        return;
+      }
     }
-    self.index.prefetch(tag(hash_words(args)));
+    self.index.prefetch(tag(hash_words(self.field, args)));
   }
 
   /// A zero count marks a pending query, which must never supply an output.
@@ -521,52 +1996,71 @@ impl<B: FieldBackend> QueryTable<B> {
     );
     let field = self.field;
     let row = self.len();
-    let row_bytes = if self.columns.packed {
-      self.columns.words * size_of::<u32>()
-    } else {
-      self.stride * size_of::<B::Element>()
-    };
-    let entry = self.budget.row(row, row_bytes)?;
-    if self.columns.packed {
-      self.packed.reserve(&self.budget)?;
-    } else {
-      self.wide.reserve(&self.budget)?;
-    }
+    let entry = self.budget.row(row, self.approx_row_bytes())?;
     self.meta.reserve(&self.budget)?;
-    let replaced =
-      self.budget.index(self.index.growth(), &mut self.index_bytes)?;
-    if self.columns.packed {
-      let words = self.packed.push_row(0);
-      if let Err(e) = Self::pack(&self.columns, field, words, 0, args) {
-        self.packed.pop();
-        return Err(e);
-      }
-    } else {
-      self.wide.push_padded(args, field.zero());
-    }
-    self.meta.push_padded(&[], 0);
-    self.index.insert(tag(hash), entry);
-    drop(replaced);
     if let [key] = args
       && let Ok(key) = field.try_to_u64(*key)
       && let Ok(key) = usize::try_from(key)
+      && let Some(state) = self.direct_page_state(key)
     {
-      // Bound space by observed table size, with a small startup allowance
-      // and an absolute 4 MiB ceiling. Never allocate in
-      // proportion to an arbitrary field element supplied as a key.
-      let limit = row.saturating_mul(2).clamp(64, 1 << 20);
-      if key < limit {
-        if key >= self.dense_index.len() {
-          let extra =
-            (key + 1).next_power_of_two().min(limit) - self.dense_index.len();
-          self.budget.vector(&mut self.dense_index, extra)?;
-          self
-            .dense_index
-            .resize((key + 1).next_power_of_two().min(limit), u32::MAX);
+      if state < PAGE_HASH_OWNED {
+        self.push_row_elements(args)?;
+        self.meta.push_padded(&[], 0);
+        self.direct_data.row_mut(state as usize)[key & DIRECT_PAGE_MASK] =
+          entry;
+        return Ok(row);
+      }
+      if state == PAGE_UNALLOCATED {
+        let page = key >> DIRECT_PAGE_SHIFT;
+        if page >= self.direct_pages.len() {
+          let new_len = (page + 1).next_power_of_two().min(DIRECT_MAX_PAGES);
+          let extra = new_len - self.direct_pages.len();
+          self.budget.vector(&mut self.direct_pages, extra)?;
+          self.direct_pages.resize(new_len, PAGE_UNALLOCATED);
         }
-        self.dense_index[key] = entry;
+        if self.allow_new_direct_page(row) {
+          self.direct_data.reserve(&self.budget)?;
+          self.push_row_elements(args)?;
+          self.meta.push_padded(&[], 0);
+          let slot = self.direct_data.len();
+          let page_slice = self.direct_data.push_row(u32::MAX);
+          page_slice[key & DIRECT_PAGE_MASK] = entry;
+          #[allow(clippy::cast_possible_truncation)]
+          {
+            self.direct_pages[page] = slot as u32;
+          }
+          return Ok(row);
+        }
+        self.push_row_elements(args)?;
+        let replaced =
+          match self.budget.index(self.index.growth(), &mut self.index_bytes) {
+            Ok(replaced) => replaced,
+            Err(e) => {
+              self.pop_last_row();
+              return Err(e.into());
+            },
+          };
+        self.meta.push_padded(&[], 0);
+        self.direct_pages[page] = PAGE_HASH_OWNED;
+        // `lookup` returned `(0, None)` on `PAGE_UNALLOCATED` without hashing.
+        let actual_hash = hash_words(field, args);
+        self.index.insert(tag(actual_hash), entry);
+        drop(replaced);
+        return Ok(row);
       }
     }
+    self.push_row_elements(args)?;
+    let replaced =
+      match self.budget.index(self.index.growth(), &mut self.index_bytes) {
+        Ok(replaced) => replaced,
+        Err(e) => {
+          self.pop_last_row();
+          return Err(e.into());
+        },
+      };
+    self.meta.push_padded(&[], 0);
+    self.index.insert(tag(hash), entry);
+    drop(replaced);
     Ok(row)
   }
   /// Size the index for `rows` rows, so growing to them does not rehash.
@@ -584,6 +2078,21 @@ impl<B: FieldBackend> QueryTable<B> {
     Ok(())
   }
 
+  /// Bytes [`Self::reserve_index`] would allocate for `rows` entries, if any.
+  pub(crate) fn index_reservation_bytes(&self, rows: usize) -> usize {
+    if self.static_map.is_some() {
+      0
+    } else {
+      self.index.reservation(rows).unwrap_or(0)
+    }
+  }
+
+  /// Number of entries currently stored in this table's hash [`RowIndex`]
+  /// (excluding rows served solely by the unary direct-paged index).
+  pub(crate) fn hash_index_len(&self) -> usize {
+    if self.static_map.is_some() { 0 } else { self.index.len() }
+  }
+
   /// Record the outputs of the pending `row`. An output in a `u32` column
   /// of 2^32 or more is an invalid value, not truncated, and leaves the row
   /// pending.
@@ -595,12 +2104,7 @@ impl<B: FieldBackend> QueryTable<B> {
   ) -> Result<(), StorageError> {
     debug_assert_eq!(self.count(row), 0);
     debug_assert_eq!(output.len(), self.output_width);
-    if self.columns.packed {
-      let words = self.packed.row_mut(row);
-      Self::pack(&self.columns, self.field, words, self.input_width, output)?;
-    } else {
-      self.wide.row_mut(row)[self.input_width..].copy_from_slice(output);
-    }
+    self.write_outputs(row, output)?;
     self.meta.row_mut(row)[0] = 1;
     Ok(())
   }
@@ -629,21 +2133,106 @@ impl<B: FieldBackend> QueryTable<B> {
     self.packed.drop_prefetched(&self.budget);
     self.wide.drop_prefetched(&self.budget);
     self.meta.drop_prefetched(&self.budget);
+    self.direct_data.drop_prefetched(&self.budget);
+  }
+
+  /// Drop this table's hash and direct-paged lookup indexes after host
+  /// preparation when no host-populated circuit probes this table, releasing
+  /// every freed byte back to `self.budget`. Any subsequent host fallback
+  /// `lookup` rebuilds a temporary `RowIndex` lazily on demand.
+  #[cfg_attr(not(feature = "stark"), allow(dead_code))]
+  pub(crate) fn drop_index(&mut self) -> usize {
+    if self.static_map.is_some() || self.index_dropped {
+      return 0;
+    }
+    let mut freed = 0usize;
+    let direct_bytes = self.direct_data.capacity_bytes();
+    if direct_bytes > 0 {
+      self.direct_data.clear_and_release(&self.budget);
+      freed += direct_bytes;
+    }
+    let pages_bytes =
+      self.direct_pages.capacity().saturating_mul(size_of::<u32>());
+    if pages_bytes > 0 {
+      self.direct_pages = Vec::new();
+      self.budget.release(pages_bytes);
+      freed += pages_bytes;
+    }
+    let index_bytes = std::mem::take(&mut self.index_bytes);
+    self.index = RowIndex::default();
+    if index_bytes > 0 {
+      self.budget.release(index_bytes);
+      freed += index_bytes;
+    }
+    self.index_dropped = true;
+    self.rebuilt_index = OnceLock::new();
+    freed
+  }
+
+  fn rebuild_index(&self) -> RowIndex {
+    let rows = self.rows_len();
+    let mut index = RowIndex::default();
+    if rows == 0 {
+      return index;
+    }
+    index.reserve(rows);
+    let mut buffer = Vec::with_capacity(self.input_width);
+    for row in 0..rows {
+      let key = self.input_in(row, &mut buffer);
+      let hash = hash_words(self.field, key);
+      #[allow(clippy::cast_possible_truncation)]
+      index.insert(tag(hash), row as u32);
+    }
+    index
+  }
+
+  /// Drop all recorded rows and indexes for a non-static table, releasing its
+  /// exact charged storage back to `self.budget`. Used only by untrusted
+  /// demand-extraction passes when evicting low-hit-rate non-locator tables.
+  pub(crate) fn clear_storage(&mut self) {
+    debug_assert!(self.static_map.is_none());
+    debug_assert!(self.refs.is_none());
+    self.packed.clear_and_release(&self.budget);
+    self.wide.clear_and_release(&self.budget);
+    self.dynamic.clear_and_release(&self.budget);
+    self.meta.clear_and_release(&self.budget);
+    self.direct_data.clear_and_release(&self.budget);
+    let pages_bytes =
+      self.direct_pages.capacity().saturating_mul(size_of::<u32>());
+    self.direct_pages = Vec::new();
+    self.budget.release(pages_bytes);
+    let index_bytes = std::mem::take(&mut self.index_bytes);
+    self.index = RowIndex::default();
+    self.budget.release(index_bytes);
+    self.index_dropped = false;
+    self.rebuilt_index = OnceLock::new();
   }
 
   pub(crate) fn storage_usage(&self) -> (usize, usize, usize) {
-    let payload = self.packed.payload_bytes() + self.wide.payload_bytes();
+    let payload = self.packed.payload_bytes()
+      + self.wide.payload_bytes()
+      + self.dynamic.payload_bytes();
     let vectors = self.packed.capacity_bytes()
       + self.wide.capacity_bytes()
+      + self.dynamic.capacity_bytes()
       + self.meta.capacity_bytes()
-      + self.dense_index.capacity() * size_of::<u32>()
+      + self.direct_data.capacity_bytes()
+      + self.direct_pages.capacity() * size_of::<u32>()
       + self.static_map.as_ref().map_or(0, |map| map.counts.len() * 8);
-    (payload, vectors, self.index.allocated_bytes())
+    (
+      payload,
+      vectors,
+      self.index.allocated_bytes()
+        + self.rebuilt_index.get().map_or(0, RowIndex::allocated_bytes),
+    )
   }
 
   #[inline(always)]
   pub(crate) fn bump(&mut self, row: usize) -> Option<()> {
     if let Some(map) = &mut self.static_map {
+      if !map.track_counts {
+        return Some(());
+      }
       let count = &mut map.counts[row];
       *count = count.checked_add(1)?;
       return Some(());
@@ -666,8 +2255,24 @@ pub struct QueryMap<B: FieldBackend = PrimeField> {
 }
 
 impl<B: FieldBackend> QueryMap<B> {
+  /// Tables built from precomputed [`QueryTableTemplate`]s (zero per-execution
+  /// layout recomputation).
+  pub(crate) fn from_templates(
+    templates: &[QueryTableTemplate],
+    field: B,
+  ) -> Self {
+    Self {
+      tables: templates
+        .iter()
+        .map(|template| QueryTable::from_template(template, field))
+        .collect(),
+      budget: Default::default(),
+    }
+  }
+
   /// Tables of the given input widths whose row columns (inputs, then
   /// outputs) are `u32`s where marked, else field elements.
+  #[cfg(test)]
   pub(crate) fn new<'a>(
     tables: impl Iterator<Item = (usize, &'a [bool])>,
     field: B,
@@ -688,6 +2293,18 @@ impl<B: FieldBackend> QueryMap<B> {
   /// Free the chunks prefetched for rows that never came.
   pub(crate) fn drop_prefetched(&mut self) {
     self.tables.iter_mut().for_each(QueryTable::drop_prefetched);
+  }
+  /// Drop lookup indexes for every non-static table not marked in `keep_table`,
+  /// returning total bytes released back to the record reservation.
+  #[cfg_attr(not(feature = "stark"), allow(dead_code))]
+  pub(crate) fn drop_indexes(&mut self, keep_table: &[bool]) -> usize {
+    let mut freed = 0usize;
+    for (idx, table) in self.tables.iter_mut().enumerate() {
+      if !keep_table.get(idx).copied().unwrap_or(false) {
+        freed += table.drop_index();
+      }
+    }
+    freed
   }
   /// Regroup every table's recorded references by block of rows
   /// ([`crate::refs`]).
@@ -758,6 +2375,54 @@ impl<B: FieldBackend> QueryMap<B> {
   pub fn callable_rows(&self, callable: usize) -> Option<usize> {
     self.tables.get(callable).map(QueryTable::len)
   }
+  /// Iterate over the recorded `(args, output)` rows of one callable without
+  /// scanning other tables. Fixed maps omit unused rows.
+  pub fn callable_iter(
+    &self,
+    callable: usize,
+  ) -> impl Iterator<Item = (Cow<'_, [B::Element]>, QueryOutputRef<'_, B::Element>)>
+  {
+    self.tables.get(callable).into_iter().flat_map(|table| {
+      (0..table.len())
+        .filter(move |&row| table.static_map.is_none() || table.count(row) != 0)
+        .map(move |row| (table.input(row), table.output(row)))
+    })
+  }
+  /// Visit every recorded `(args, output, multiplicity)` row of `callable`
+  /// reusing caller-supplied `in_buf` and `out_buf` so packed/dynamic tables
+  /// incur zero per-row heap allocations. Fixed maps omit unused rows.
+  pub fn for_each_row_in<F>(
+    &self,
+    callable: usize,
+    in_buf: &mut Vec<B::Element>,
+    out_buf: &mut Vec<B::Element>,
+    mut f: F,
+  ) where
+    F: FnMut(&[B::Element], &[B::Element], u64),
+  {
+    let Some(table) = self.tables.get(callable) else {
+      return;
+    };
+    let rows = table.len();
+    if table.static_map.is_some() {
+      for row in 0..rows {
+        let mult = table.count(row);
+        if mult == 0 {
+          continue;
+        }
+        let args = table.input_in(row, in_buf);
+        let out = table.output_in(row, out_buf);
+        f(args, out, mult);
+      }
+    } else {
+      for row in 0..rows {
+        let mult = table.count(row);
+        let args = table.input_in(row, in_buf);
+        let out = table.output_in(row, out_buf);
+        f(args, out, mult);
+      }
+    }
+  }
   pub fn get(
     &self,
     key: &QueryInput<B::Element>,
@@ -782,11 +2447,23 @@ impl<B: FieldBackend> QueryMap<B> {
   }
   pub(crate) fn bind_maps(
     &mut self,
-    maps: &[std::sync::Arc<crate::maps::PreparedMap<B>>],
+    maps: &[Arc<crate::maps::PreparedMap<B>>],
   ) {
     let offset = self.tables.len() - maps.len();
     for (table, binding) in self.tables[offset..].iter_mut().zip(maps) {
       table.static_map = Some(crate::maps::MapRecord::new(binding.clone()));
+    }
+  }
+  /// Bind static maps without allocating multiplicity count buffers (used by
+  /// pure advice evaluation where only the return value is consumed).
+  pub(crate) fn bind_maps_uncounted(
+    &mut self,
+    maps: &[Arc<crate::maps::PreparedMap<B>>],
+  ) {
+    let offset = self.tables.len() - maps.len();
+    for (table, binding) in self.tables[offset..].iter_mut().zip(maps) {
+      table.static_map =
+        Some(crate::maps::MapRecord::new_uncounted(binding.clone()));
     }
   }
   pub fn iter(
@@ -899,7 +2576,7 @@ mod tests {
     assert_eq!(table.lookup(&[u64::MAX]).1, Some(large));
     assert!(table.lookup(&[0, 1]).1.is_none());
     assert!(table.lookup(&[]).1.is_none());
-    assert!(table.dense_index.len() <= 2 * table.len());
+    assert_eq!(table.direct_data.len(), 1);
   }
 
   #[test]
@@ -1024,5 +2701,275 @@ mod tests {
     table.meta.row_mut(first)[0] = u32::MAX;
     assert_eq!(table.bump(first), None);
     assert_eq!(table.count(first), u64::from(u32::MAX));
+  }
+
+  #[test]
+  fn clear_storage_releases_exact_budget_and_allows_reuse() {
+    use crate::budget::{Budget, RecordPool};
+    let pool = RecordPool::new(1 << 24, 8);
+    let reservation = pool.try_admit().unwrap().unwrap();
+    let mut table =
+      QueryTable::new(1, &[true, false], PrimeField::new(97).unwrap());
+    table.budget = Budget(Some(reservation.clone()));
+    for i in 0..2048u64 {
+      let args = [i];
+      let row = table.start(&args, 1, table.lookup(&args).0).unwrap();
+      table.finish(row, &[i % 97]).unwrap();
+    }
+    assert!(reservation.bytes() > 0);
+    assert_eq!(table.len(), 2048);
+    table.clear_storage();
+    assert_eq!(table.len(), 0);
+    assert_eq!(reservation.bytes(), 0);
+    assert_eq!(table.lookup(&[42]).1, None);
+    // Table remains usable if written again.
+    let row = table.start(&[42], 1, table.lookup(&[42]).0).unwrap();
+    table.finish(row, &[7]).unwrap();
+    assert_eq!(table.lookup(&[42]).1, Some(0));
+    assert_eq!(*table.output(0).output, [7]);
+    table.clear_storage();
+    assert_eq!(reservation.bytes(), 0);
+  }
+
+  #[test]
+  fn paged_direct_index_handles_nonzero_offset_sparsity_and_clear() {
+    let field = PrimeField::new(0xffff_ffff_0000_0001).unwrap();
+    let mut table = QueryTable::new(1, &[true, true], field);
+    // Keys starting at a large non-zero ROM offset (e.g. 10M) land in a direct
+    // page without `min_skipped_key` poisoning or touching `RowIndex`.
+    let base = 10_000_000u64;
+    for offset in [100u64, 0, 50, 1023, 2048] {
+      let key = base + offset;
+      let (h, found) = table.lookup(&[key]);
+      assert_eq!(found, None);
+      let r = table.start(&[key], 1, h).unwrap();
+      table.finish(r, &[key * 3]).unwrap();
+    }
+    assert_eq!(table.index.allocated_bytes(), 0);
+    for offset in [100u64, 0, 50, 1023, 2048] {
+      let key = base + offset;
+      let row = table.lookup(&[key]).1.unwrap();
+      assert_eq!(*table.output(row).output, [key * 3]);
+    }
+
+    // Exceeding `DIRECT_MIN_PAGES` with strictly 1 key per page switches new
+    // pages to `PAGE_HASH_OWNED` (`index`) without shadowing earlier direct
+    // pages.
+    for p in 0..(DIRECT_MIN_PAGES + 8) {
+      let key = ((p + 50) * DIRECT_PAGE_SIZE + 7) as u64;
+      let (h, found) = table.lookup(&[key]);
+      assert_eq!(found, None);
+      let r = table.start(&[key], 1, h).unwrap();
+      table.finish(r, &[key * 5]).unwrap();
+    }
+    assert!(table.index.allocated_bytes() > 0);
+    assert_eq!(table.direct_data.len(), DIRECT_MIN_PAGES);
+    for p in 0..(DIRECT_MIN_PAGES + 8) {
+      let key = ((p + 50) * DIRECT_PAGE_SIZE + 7) as u64;
+      let row = table.lookup(&[key]).1.unwrap();
+      assert_eq!(*table.output(row).output, [key * 5]);
+    }
+
+    // `clear_storage` resets direct pages and index cleanly.
+    table.clear_storage();
+    assert!(table.direct_pages.is_empty());
+    assert_eq!(table.direct_data.len(), 0);
+    assert_eq!(table.index.allocated_bytes(), 0);
+    for key in 0..300u64 {
+      let (h, found) = table.lookup(&[key]);
+      assert_eq!(found, None);
+      let r = table.start(&[key], 1, h).unwrap();
+      table.finish(r, &[key]).unwrap();
+    }
+    assert_eq!(table.direct_data.len(), 1);
+    assert_eq!(table.index.allocated_bytes(), 0);
+  }
+
+  #[cfg(feature = "native")]
+  #[test]
+  fn lookup_and_fixed_paths_share_hashes_for_u32_element_backend() {
+    // A `FieldBackend<Word = u64>` whose `Element` is a `u32` (whose `Hash`
+    // writes a `u32`, NOT a `u64`), exercising hash agreement between
+    // `lookup_or_start_fixed` / `lookup_fixed` and `lookup` / `start`.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+    struct Small(u32);
+    impl std::fmt::Display for Small {
+      fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+      }
+    }
+    #[derive(Clone, Copy, Debug)]
+    struct SmallField;
+    impl FieldBackend for SmallField {
+      type Word = u64;
+      type Element = Small;
+      fn modulus(self) -> u64 {
+        97
+      }
+      fn from_word(self, x: u64) -> Small {
+        Small(u32::try_from(x % 97).unwrap())
+      }
+      fn to_word(self, x: Small) -> u64 {
+        u64::from(x.0)
+      }
+      fn add(self, a: Small, b: Small) -> Small {
+        Small((a.0 + b.0) % 97)
+      }
+      fn sub(self, a: Small, b: Small) -> Small {
+        Small((a.0 + 97 - b.0) % 97)
+      }
+      fn neg(self, a: Small) -> Small {
+        Small((97 - a.0) % 97)
+      }
+      fn mul(self, a: Small, b: Small) -> Small {
+        Small((a.0 * b.0) % 97)
+      }
+      fn inverse(self, a: Small) -> Option<Small> {
+        (1..97).map(Small).find(|&b| self.mul(a, b) == Small(1))
+      }
+    }
+
+    let mut table = QueryTable::wide(2, 1, SmallField);
+    // Populate via `lookup_or_start_fixed`, verify `lookup` & `lookup_fixed` hit.
+    for a in 0..10u32 {
+      for b in 0..10u32 {
+        let args = [Small(a), Small(b)];
+        let FixedStep::Started(row) =
+          table.lookup_or_start_fixed::<2, 1>(&args, None)
+        else {
+          panic!("expected miss for ({a}, {b})");
+        };
+        table.finish_with_depth(row, &[Small((a + b) % 97)], None).unwrap();
+        let (h_lookup, found_lookup) = table.lookup(&args);
+        let (h_fixed, found_fixed) = table.lookup_fixed(&args);
+        assert_eq!(h_lookup, h_fixed);
+        assert_eq!(found_lookup, Some(row));
+        assert_eq!(found_fixed, Some(row));
+      }
+    }
+    // Populate via `lookup` + `start`, verify `lookup_or_start_fixed` hits and reads output.
+    let extra_args = [Small(42), Small(55)];
+    let (h, found) = table.lookup(&extra_args);
+    assert_eq!(found, None);
+    let row = table.start(&extra_args, 1, h).unwrap();
+    table.finish(row, &[Small(0)]).unwrap();
+    let mut out = [Small(96)];
+    let step = table.lookup_or_start_fixed::<2, 1>(&extra_args, Some(&mut out));
+    assert!(matches!(step, FixedStep::Cached(r, 0) if r == row));
+    assert_eq!(out, [Small(0)]);
+  }
+
+  #[test]
+  fn drop_index_releases_budget_and_rebuilds_lazily_on_lookup() {
+    use crate::budget::RecordPool;
+
+    let field = PrimeField::new(0xffff_ffff_0000_0001).unwrap();
+    let pool = RecordPool::new(1 << 26, 8);
+    let reservation = pool.try_admit().unwrap().unwrap();
+    let mut table = QueryTable::wide(2, 1, field);
+    table.budget = crate::budget::Budget(Some(reservation.clone()));
+    for i in 0..512u64 {
+      let args = [i, i * 3 + 1];
+      let (hash, found) = table.lookup(&args);
+      assert_eq!(found, None);
+      let row = table.start(&args, 1, hash).unwrap();
+      table.finish(row, &[i + 7]).unwrap();
+    }
+    table.drop_prefetched();
+    let before = reservation.bytes();
+    let freed = table.drop_index();
+    assert!(freed > 0);
+    assert_eq!(reservation.bytes(), before - freed);
+    assert_eq!(table.len(), 512);
+    // Row reads still work without rebuilding the index.
+    let mut out = [0u64; 1];
+    table.read_output(42, &mut out);
+    assert_eq!(out, [49]);
+    // Fallback lookup lazily rebuilds the index and finds every row.
+    for i in 0..512u64 {
+      let row = usize::try_from(i).unwrap();
+      assert_eq!(table.lookup(&[i, i * 3 + 1]).1, Some(row));
+    }
+    assert_eq!(table.lookup(&[9999, 0]).1, None);
+  }
+
+  #[test]
+  fn dynamic_chunks_pack_u32_and_widen_selectively_with_exact_budget() {
+    use crate::budget::{Budget, RecordPool};
+
+    let field = PrimeField::new(0xffff_ffff_0000_0001).unwrap();
+    let big = 0xffff_ffff_0000_0000u64;
+    let pool = RecordPool::new(1 << 28, 8);
+    let reservation = pool.try_admit().unwrap().unwrap();
+
+    // All-field table (`DynamicWide`): narrow rows stay 4 B/word; only a chunk
+    // receiving a value >= 2^32 (either in `start` or `finish`) widens to 8 B.
+    let mut wide_tbl = QueryTable::wide(2, 1, field);
+    wide_tbl.budget = Budget(Some(reservation.clone()));
+    let rows_per_chunk = wide_tbl.dynamic.rows_per_chunk();
+    let total_rows = rows_per_chunk * 2 + 5;
+    for i in 0..total_rows {
+      let args = [i as u64, (i * 3) as u64];
+      let (h, found) = wide_tbl.lookup(&args);
+      assert_eq!(found, None);
+      let row = wide_tbl.start(&args, 1, h).unwrap();
+      // Only chunk 1 gets a wide value, written on `finish`.
+      let out = if i == rows_per_chunk + 7 { big - 1 } else { (i + 11) as u64 };
+      wide_tbl.finish(row, &[out]).unwrap();
+    }
+    let (payload, vectors, index) = wide_tbl.storage_usage();
+    assert_eq!(reservation.bytes(), vectors + index);
+    // Chunks 0 and 2 stayed `Narrow` (12 B/row); chunk 1 widened (24 B/row).
+    let expected_payload =
+      (rows_per_chunk + 5) * 3 * 4 + rows_per_chunk * 3 * 8;
+    assert_eq!(payload, expected_payload);
+    for i in 0..total_rows {
+      let args = [i as u64, (i * 3) as u64];
+      let row = wide_tbl.lookup(&args).1.unwrap();
+      assert_eq!(row, i);
+      let expected_out =
+        if i == rows_per_chunk + 7 { big - 1 } else { (i + 11) as u64 };
+      assert_eq!(*wide_tbl.output(row).output, [expected_out]);
+    }
+    wide_tbl.clear_storage();
+    assert_eq!(reservation.bytes(), 0);
+
+    // Mixed `(u32, field) -> (field, u32)` table (`DynamicMixed`): stays narrow
+    // when field columns hold < 2^32 values, widens selectively to `Mixed`
+    // only on chunks that see a wide field value, and still rejects u32
+    // column overflow.
+    let mut mixed_tbl = QueryTable::new(2, &[true, false, false, true], field);
+    mixed_tbl.budget = Budget(Some(reservation.clone()));
+    let mixed_per_chunk = mixed_tbl.dynamic.rows_per_chunk();
+    for i in 0..(mixed_per_chunk + 4) {
+      let wide_arg =
+        if i == mixed_per_chunk + 1 { big } else { (i * 5) as u64 };
+      let args = [i as u64, wide_arg];
+      let (h, found) = mixed_tbl.lookup(&args);
+      assert_eq!(found, None);
+      let row = mixed_tbl.start(&args, 2, h).unwrap();
+      mixed_tbl.finish(row, &[wide_arg.saturating_sub(1), i as u64]).unwrap();
+    }
+    let (payload, vectors, index) = mixed_tbl.storage_usage();
+    assert_eq!(reservation.bytes(), vectors + index);
+    // Chunk 0 stayed `Narrow` (4*4 = 16 B/row); chunk 1 widened to `Mixed` (6*4 = 24 B/row).
+    assert_eq!(payload, mixed_per_chunk * 16 + 4 * 24);
+    assert!(matches!(
+      mixed_tbl.start(&[1u64 << 32, 0], 2, 0),
+      Err(StorageError::Invalid(NARROW_OVERFLOW))
+    ));
+    mixed_tbl.drop_index();
+    for i in 0..(mixed_per_chunk + 4) {
+      let wide_arg =
+        if i == mixed_per_chunk + 1 { big } else { (i * 5) as u64 };
+      let row = mixed_tbl.lookup(&[i as u64, wide_arg]).1.unwrap();
+      assert_eq!(row, i);
+      assert_eq!(
+        *mixed_tbl.output(row).output,
+        [wide_arg.saturating_sub(1), i as u64]
+      );
+    }
+    mixed_tbl.clear_storage();
+    assert_eq!(reservation.bytes(), 0);
   }
 }

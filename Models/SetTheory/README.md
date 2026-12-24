@@ -31,11 +31,11 @@ constructor fields of each of the three theorems above and permits exactly
 remain an explicit theorem hypothesis.
 
 The package imports the actual interfaces by a path dependency on the
-`IxC` package, which builds `Ix.Kernel`, the `Ix.Kernel` subtree and the
+`IxCK` package, which builds `Ix.Kernel`, the `Ix.Kernel` subtree and the
 certified Ixon entry from the repository sources with no other dependencies. Mathlib is confined to this package; ordinary Ix and
 `Ix.Kernel` builds do not depend on it. This construction supplies the
 set-theoretic assumption of the certified kernel's theorems
-([`docs/kernel.md`](../../docs/kernel.md), "Assumptions").
+([`IxCK/Kernel.lean`](../../IxCK/Kernel.lean)).
 A converse from the interface to inaccessible cardinals is a separate proof
 obligation.
 

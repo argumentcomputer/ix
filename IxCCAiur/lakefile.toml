@@ -1,0 +1,210 @@
+name = "ix-cc-aiur"
+defaultTargets = ["IxCCAiur", "IxCCAiurCompression", "IxCCAiurExamples"]
+# The lowering from the compiler's first-order IR (`IxCC.Fir`) to Formal Aiur,
+# with its backward simulation. It is a package of its own because it needs
+# both sides: `ix-cc` (which must not depend on Mathlib) and `aiur` (which
+# does). Nothing in `IxCC` or in the root package imports it.
+# `IxCCAiur.Fib` imports one generated artifact of `ix-cc`'s test library
+# (`IxCCTests.Recheck.Artifacts.Fib`, the K1 `fib` closure as Lean terms), and
+# `IxCCAiurCompression` / `IxCCAiurExamples` import `Ix.Compile.CircuitContract`,
+# `Ix.Aiur.Parameters`, and `Ix.Cert.*` from the root `ix` package.
+#
+# Shares the root package's packages directory, so the Mathlib and Blake3
+# checkouts and builds that the root package (through `aiur`) uses serve this
+# package too. Build from the repository root with
+# `lake -d IxCCAiur build`, after the root package's dependencies are in
+# place; this package fetches nothing of its own.
+packagesDir = "../.lake/packages"
+
+[[require]]
+name = "ix-cc"
+path = "../IxCC"
+
+[[require]]
+name = "aiur"
+path = "../Aiur"
+
+[[require]]
+name = "ix"
+path = ".."
+
+# Warnings in this package's own modules are errors (matching `Models/KernelBridge`).
+# `lake build --wfail` would also fail on the deprecation warnings IxCC's modules emit today.
+# Single-source IxVM circuit modules (`IxCCAiur.IxVM.*`) live under
+# `IxCCAiur/IxVM/` inside the `IxCCAiur` library; `IxCCAiur.IxVM.Soundness` is
+# imported by `IxCCAiur.Audit`, `IxCCAiur.IxVM.Fixtures` is listed as a root so
+# its `#guard` suite runs on every `lake -d IxCCAiur build`,
+# `IxCCAiur.IxVM.RuntimeAudit` is listed as a root (and never imported by
+# `IxCCAiur.lean` or `IxCCAiur.Main`, since `IxCK.Kernel.Audit.Runtime`'s
+# negative controls declare an undefined `@[extern]` control symbol), and
+# `IxCCAiur.IxVM.Schedule` and `IxCCAiur.Frontend.Schedule` (which import root
+# `Ix.Compile.CircuitContract`) are intentionally omitted from `roots` and
+# compiled from the root workspace / explicitly listed in CI.
+[[lean_lib]]
+name = "IxCCAiur"
+roots = ["IxCCAiur", "IxCCAiur.GroundCompose", "IxCCAiur.GeneralDriverSound", "IxCCAiur.TypedBackward.Peephole", "IxCCAiur.TypedBackward.WordBase", "IxCCAiur.TypedBackward.WordPrims", "IxCCAiur.TypedBackward.WordCoerce", "IxCCAiur.TypedBackward.WordSim", "IxCCAiur.TypedForward.World", "IxCCAiur.TypedForward.Coerce", "IxCCAiur.TypedForward.Prim", "IxCCAiur.TypedForward.Case", "IxCCAiur.TypedForward", "IxCCAiur.BigNatClaim", "IxCCAiur.BigNatForward.World", "IxCCAiur.BigNatForward.Sim", "IxCCAiur.BigNatForward", "IxCCAiur.BigNatWordBackward", "IxCCAiur.CertifiedBuildBridges", "IxCCAiur.SourceForward", "IxCCAiur.BoundHookBelow", "IxCCAiur.PrimLinkBridges", "IxCCAiur.BoundAdapters", "IxCCAiur.PartialEvalNonVac", "IxCCAiur.InlineFuseNonVac", "IxCCAiur.OptimizedForwardBridge", "IxCCAiur.MultiStarkForwardBridge", "IxCCAiur.PartitionCoherence", "IxCCAiur.GroundedClaim", "IxCCAiur.FibCert", "IxCCAiur.IxVMCert", "IxCCAiur.ConcreteArtifactWitness", "IxCCAiur.BidirectionalClaim", "IxCCAiur.IxVM.Blake3Linear", "IxCCAiur.IxVM.PureVerify", "IxCCAiur.IxVM.Fixtures", "IxCCAiur.IxVM.EvalSound", "IxCCAiur.IxVM.PrimEqnsBridge", "IxCCAiur.IxVM.WireLift", "IxCCAiur.IxVM.VerifySemantics", "IxCCAiur.IxVM.AxiomsTreeSemantics", "IxCCAiur.IxVM.MutualMemberSemantics", "IxCCAiur.IxVM.ConsistencyCorollary", "IxCCAiur.IxVM.ConditionalSound", "IxCCAiur.IxVM.PartitionGlue", "IxCCAiur.IxVM.Fidelity", "IxCCAiur.IxVM.RuntimeAudit", "IxCCAiur.IxVM.CompiledChain", "IxCCAiur.IxVM.CompiledVerifyBridge", "IxCCAiur.IxVM.CompiledEndToEnd", "IxCCAiur.IxVM.CompiledDriverBridge", "IxCCAiur.InlineFuseDriverBridge", "IxCCAiur.BoundSound", "IxCCAiur.CodecBytesBoundSound", "IxCCAiur.CertifiedBindings23", "IxCCAiur.CertifiedBindings23Concrete", "IxCCAiur.CertifiedBindingsCodecBytes", "IxCCAiur.BigNatWholeProof", "IxCCAiur.BigNatChainBridge", "IxCCAiur.ParamsEntrySound", "IxCCAiur.StreamElimBridge", "IxCCAiur.StreamElimStageB", "IxCCAiur.StreamElimStageBBridge", "IxCCAiur.IxVMCertChain", "IxCCAiur.LinkPasses", "IxCCAiur.CertifiedBuild", "IxCCAiur.ClosureManifest", "IxCCAiur.CompressionIntrinsicsStarkWireProof", "IxCCAiur.Translate.PureVerifyBridge", "IxCCAiur.Translate.Slice.Root", "IxCCAiur.Translate.Tool", "IxCCAiur.Translate.CheckSlice"]
+leanOptions = { warningAsError = true }
+
+[[lean_lib]]
+name = "IxCCAiurCompression"
+roots = ["IxCCAiur.Compression"]
+# Every module of `IxCCAiur/IxCCAiur/Compression/` except `Refine/`, whose refinement proofs of the
+# deployed MultiStark programs are the library `IxCCAiurRefine` below, built on request.
+globs = ["IxCCAiur.Compression.AggrPairEntry", "IxCCAiur.Compression.AggrPairEntrySound", "IxCCAiur.Compression.AggrRangeEntry", "IxCCAiur.Compression.AggrRangeEntrySound", "IxCCAiur.Compression.AggrWrapEntry", "IxCCAiur.Compression.AggrWrapEntrySound", "IxCCAiur.Compression.AggregatePure", "IxCCAiur.Compression.AggrEnvelope", "IxCCAiur.Compression.AggrEnvelopeSound", "IxCCAiur.Compression.AggregateSpec", "IxCCAiur.Compression.AggrFidelityCore", "IxCCAiur.Compression.ChainAudit", "IxCCAiur.Compression.ChainModels", "IxCCAiur.Compression.CompressWrapPure", "IxCCAiur.Compression.CompressWrapCoreSpec", "IxCCAiur.Compression.CompressWrapSpec", "IxCCAiur.Compression.EndToEndChain", "IxCCAiur.Compression.Groth16X86", "IxCCAiur.Compression.KzgPackedPure", "IxCCAiur.Compression.KzgPairingSpec", "IxCCAiur.Compression.KzgWire", "IxCCAiur.Compression.PairingBilinear", "IxCCAiur.Compression.PairingPure", "IxCCAiur.Compression.PipelineAudit", "IxCCAiur.Compression.PipelineClosureManifest", "IxCCAiur.Compression.PipelineConsumer", "IxCCAiur.Compression.PlonkTranscript", "IxCCAiur.Compression.PlonkVerifier", "IxCCAiur.Compression.PlonkVerifierNative", "IxCCAiur.Compression.PlonkVerifierNativeTest", "IxCCAiur.Compression.PlonkVerifierPairing", "IxCCAiur.Compression.PlonkVerifierTest", "IxCCAiur.Compression.RecursionEntryPure", "IxCCAiur.Compression.VerifierEntries", "IxCCAiur.Compression.RowBudgetSpec", "IxCCAiur.Compression.RunChainBls", "IxCCAiur.Compression.RunChainChildren", "IxCCAiur.Compression.RunChain", "IxCCAiur.Compression.Sha256Pure", "IxCCAiur.Compression.ShplonkAgm", "IxCCAiur.Compression.ShplonkStageKs", "IxCCAiur.Compression.ShplonkTerms", "IxCCAiur.Compression.StarkWire", "IxCCAiur.Compression.TerminalChain", "IxCCAiur.Compression.WireBridgeAudit", "IxCCAiur.Compression.WireBridge", "IxCCAiur.Compression.WireBridge.+", "IxCCAiur.Compression.Oracle.+"]
+leanOptions = { warningAsError = true }
+
+# The refinement of the deployed MultiStark Aiur programs to the pure mirror
+# (`docs/recursion-soundness.md` §7). Not a default target: build it with
+# `lake -d IxCCAiur build IxCCAiurRefine` or by module.
+[[lean_lib]]
+name = "IxCCAiurRefine"
+globs = ["IxCCAiur.Compression.Refine.+"]
+leanOptions = { warningAsError = true }
+
+[[lean_lib]]
+name = "IxCCAiurExamples"
+roots = ["IxCCAiur.Examples"]
+globs = ["IxCCAiur.Examples.+"]
+leanOptions = { warningAsError = true }
+
+# Cross-TCB environment compatibility check verifying that the compiled IxVM-C
+# headline bundle and the independent IxVM-A two-run theorem import together
+# without declaration name conflicts.
+[[lean_lib]]
+name = "TogetherCompat"
+srcDir = ".."
+roots = ["Tests.Ix.TogetherCompat"]
+leanOptions = { warningAsError = true }
+
+# The driver: one root of a closure through `Recheck.runFir`, the lowering and
+# Formal Aiur's preparation to an execution package for the Rust host
+# (`crates/aiur/examples/ixcc_prove.rs`).
+[[lean_exe]]
+name = "ixcc-aiur"
+root = "IxCCAiur.Main"
+leanOptions = { warningAsError = true }
+
+# The proof-producing translator's tools on the driver's front half (`IxCC/IxCCTranslate`):
+# `ixvm-translate` writes census tables and data modules from the checked source program
+# `Recheck.runFir` returns; `ixvm-translate-check` runs the slice manifest's decided check on it.
+# Isolated CLI targets, not imported by `IxCCAiur.lean` or `IxCCAiur.Main`.
+[[lean_exe]]
+name = "ixvm-translate"
+root = "IxCCAiur.Translate.Tool"
+leanOptions = { warningAsError = true }
+
+[[lean_exe]]
+name = "ixvm-translate-check"
+root = "IxCCAiur.Translate.CheckSlice"
+leanOptions = { warningAsError = true }
+
+# Whole-closure translation proof (`hRunTrans` / `IxccAll.*_instantiated`).
+# Generated into the gitignored `.lake/translate-closure` source tree by
+# `Scripts/VerifyIxvmTranslateClosure.sh --install-lake` (over 117 MB of generated
+# `Data/P1..N.lean`, not committed to git). Non-default targets under the dedicated
+# `IxTranslateClosure.*` module namespace; once generated,
+# `lake -d IxCCAiur build IxTranslateClosure` and
+# `lake -d IxCCAiur build ixvm-translate-check-all` build and install the kernel-checked
+# `.olean`s (`IxTranslateClosure.{Data,Hand,All,RootUse,CheckAll}`) directly into Lake's
+# library path so downstream modules can `import IxTranslateClosure.RootUse` and cite every
+# `IxccAll.*_instantiated` capstone.
+[[lean_lib]]
+name = "IxTranslateClosure"
+srcDir = ".lake/translate-closure"
+roots = ["IxTranslateClosure.Data", "IxTranslateClosure.Hand", "IxTranslateClosure.All", "IxTranslateClosure.RootUse", "IxTranslateClosure.CheckAll"]
+globs = ["IxTranslateClosure.Data", "IxTranslateClosure.Data.+", "IxTranslateClosure.Hand", "IxTranslateClosure.All", "IxTranslateClosure.RootUse", "IxTranslateClosure.CheckAll"]
+leanOptions = { maxHeartbeats = 40000000 }
+
+# The same check for the whole-closure manifest (plus root arity 9 and VerifyParams
+# structured-constructor checks). Its root and `IxTranslateClosure.Data*` are generated
+# into `.lake/translate-closure` by `Scripts/VerifyIxvmTranslateClosure.sh --install-lake`.
+[[lean_exe]]
+name = "ixvm-translate-check-all"
+srcDir = ".lake/translate-closure"
+root = "IxTranslateClosure.CheckAll"
+leanOptions = { warningAsError = true }
+
+# Link order of the two Rust archives. An executable here that imports root `Ix.*` modules
+# and `Blake3.Rust` links two Rust static libraries: the root package's `ix_rs`
+# (`libix_ffi_default.a`, the `Ix` library's `moreLinkObjs`) and Blake3's `blake3_rs`
+# (`libblake3_rs.a`). Each carries a Rust allocator shim (`__rust_alloc`, `__rust_dealloc`,
+# `__rust_realloc`, `__rust_alloc_zeroed`): `ix_rs`'s calls its mimalloc
+# `#[global_allocator]`, Blake3's the system allocator. Lake links an executable's own
+# `moreLinkObjs` before the archives of the libraries it imports, which come in import order,
+# so such an executable names `@ix/ix_rs` itself, as the root package's `ixck` and
+# `formal-package-tests` do. With `ix_rs` first the linker takes the shim from it, never
+# pulls Blake3's shim object, and every Rust allocation in the binary goes to mimalloc. With
+# Blake3's archive first both shims are pulled and `ld.lld` reports duplicate
+# `__rustc::__rust_alloc`. `--allow-multiple-definition` is not a fix: it would bind
+# `__rust_alloc` to Blake3's system shim while `ix_rs`'s own code still calls mimalloc
+# directly, so memory could be freed by the other allocator.
+
+# `Scripts/CheckIxvmChildKeys.lean` compiled: its `main` evaluates the fixed-child key
+# premise (`WireBridge.FixedChild.keyChecks`, including `!keyHasUnsegmentedRom`) and the
+# static policy on IxVM-C and aggregation-c key bytes, too slow to run interpreted on the
+# IxVM-C key. CI runs it on the keys `formal-keys --export` writes; `lake -d IxCCAiur env
+# lean Scripts/CheckIxvmChildKeys.lean` still elaborates the script on its own. The script
+# imports both `IxCCAiur.Compression.*` and root `Ix.*` modules, so it is built here. It
+# links `ix_rs` first (see above).
+[[lean_exe]]
+name = "check-ixvm-child-keys"
+srcDir = ".."
+root = "Scripts.CheckIxvmChildKeys"
+moreLinkObjs = ["@ix/ix_rs"]
+leanOptions = { warningAsError = true }
+
+# `Scripts/CheckTiling2Links.lean` compiled: the run hypotheses of a tiling2 hop of the
+# shipped ladder (`tiling2PinnedHop_of_run`, `tiling2TransparentHop_of_run`). Interpreted,
+# hops 2 and 3 take over five hours. It imports `IxCCAiur.Compression.Refine.*` and root
+# `Ix.*` modules, so it is built here, like `check-ixvm-child-keys`, and links `ix_rs`
+# first (see above).
+[[lean_exe]]
+name = "check-tiling2-links"
+srcDir = ".."
+root = "Scripts.CheckTiling2Links"
+moreLinkObjs = ["@ix/ix_rs"]
+leanOptions = { warningAsError = true }
+
+# `Scripts/CheckFrontendFir.lean` compiled: evaluates the run-evaluable bridge
+# and R6 2-binding gate hypotheses (`certifiedFrontendLinkedBelow_of_driverCertified`)
+# on a linked frontend circuit closure.
+[[lean_exe]]
+name = "check-frontend-fir"
+srcDir = ".."
+root = "Scripts.CheckFrontendFir"
+moreLinkObjs = ["@ix/ix_rs"]
+leanOptions = { warningAsError = true }
+
+# `Scripts/CheckIxvmFir.lean` compiled: the shipped-link gate evaluating every
+# run-evaluable hypothesis of the pinned IxVM-C theorem on the PGO link and
+# emitting the linked binding bodies for kernel reduction against
+# `Scripts/CheckIxvmFir.lean.in`.
+[[lean_exe]]
+name = "check-ixvm-fir"
+srcDir = ".."
+root = "Scripts.CheckIxvmFir"
+moreLinkObjs = ["@ix/ix_rs"]
+leanOptions = { warningAsError = true }
+
+# Sharded per-function compile-chain & per-circuit `CircuitSemRefines` certificates for
+# `ixvm-c` (`W7` / Phase C2-C, eliminating native trust in `ShippedLinkGate.ok`).
+# Generated into the gitignored `.lake/ixvmc-chain-certs` source tree by
+# `emit-ixvmc-chain-certs` (`Scripts/EmitIxvmCChainCerts.lean`, pure Lean, never committed
+# to git). Non-default library target; clean-checkout `lake -d IxCCAiur build` succeeds
+# without `.lake/ixvmc-chain-certs` present.
+[[lean_lib]]
+name = "IxvmCChainCerts"
+srcDir = ".lake/ixvmc-chain-certs"
+roots = ["IxvmCChainCerts.All"]
+globs = ["IxvmCChainCerts.All", "IxvmCChainCerts.Circuits.+", "IxvmCChainCerts.Functions.+"]
+leanOptions = { warningAsError = true, maxHeartbeats = 40000000, maxRecDepth = 65536 }
+
+# `Scripts/EmitIxvmCChainCerts.lean` compiled: pure-Lean sharded certificate emitter for
+# `ixvm-c` generating `IxvmCChainCerts.{Functions.*,Circuits.*,All}` into
+# `IxCCAiur/.lake/ixvmc-chain-certs` (links `ix_rs` first, matching `check-ixvm-fir`).
+[[lean_exe]]
+name = "emit-ixvmc-chain-certs"
+srcDir = ".."
+root = "Scripts.EmitIxvmCChainCerts"
+moreLinkObjs = ["@ix/ix_rs"]
+leanOptions = { warningAsError = true }

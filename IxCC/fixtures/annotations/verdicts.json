@@ -1,0 +1,205 @@
+{
+  "format": "ixcc/annot-verdicts/1",
+  "description": "Lean-source annotation suite: each source is compiled by ix (the producer command below) into a frozen named closure, then by `ixcc compile CLOSURE --rc on --exe OUT` at the default certification level. `expect` is the behaviour that should hold; `known_failure` records an entry whose current behaviour differs, with the reason. `tests-annot` fails on an unexpected result and on a known failure that now passes.",
+  "source_root": "fixtures/annotations/src",
+  "producer": {
+    "command": ["ix", "compile", "--no-build", "--consts", "{consts}", "--equations", "--word-equations",
+      "--out", "{ixe}", "{src}"]
+  },
+  "ixcc": {
+    "command": ["ixcc", "compile", "{ixe}", "--rc", "on", "--exe", "{out}"]
+  },
+  "verdicts": [
+    {
+      "id": "A-NR1", "annotation": "@[no_rc]", "source": "NR1/Source.lean", "consts": ["runLoop"],
+      "fixture": "NR1",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "known_failure": "ix refuses the valid source in its mode check (IxCK.Resource, the certified reading): `revokedUse: a value that may be shared, at a unique position: a call`, reading `loop` from `loop.eq_def` through the run table. `step`'s two-discriminant `match s, m` reads as a matcher tree (`IxCK.Resource.matchTree`, A-NA2 passes); the refusal is in the recursion through the run table"
+    },
+    {
+      "id": "A-NR2", "annotation": "@[no_rc]", "source": "NR2/Source.lean", "consts": ["runLoop"],
+      "fixture": "NR2",
+      "expect": { "outcome": "refused", "code": "assert.no_rc", "message_contains": ["@[no_rc] refused: it reaches runtime procedure", "(the count increment procedure)"] }
+    },
+    {
+      "id": "A-NA1", "annotation": "@[no_alloc]", "source": "NA1/Source.lean", "consts": ["entry"],
+      "fixture": "NA1",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "objects": [ { "twin": "A-GCD0", "object": "same" } ]
+    },
+    {
+      "id": "A-NA2", "annotation": "@[no_alloc]", "source": "NA2/Source.lean", "consts": ["entry"],
+      "fixture": "NA2",
+      "expect": { "outcome": "refused", "code": "assert.no_alloc", "message_contains": ["@[no_alloc] refused: it reaches runtime procedure", "(the count release wrapper)"] }
+    },
+    {
+      "id": "A-BS1", "annotation": "@[bounded_stack]", "source": "BS1/Source.lean", "consts": ["entry"],
+      "fixture": "BS1",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "objects": [ { "twin": "A-GCD0", "object": "same" } ]
+    },
+    {
+      "id": "A-BS2", "annotation": "@[bounded_stack]", "source": "BS2/Source.lean", "consts": ["entry"],
+      "fixture": "BS2",
+      "expect": { "outcome": "refused", "code": "assert.bounded_stack", "message_contains": ["@[bounded_stack] violated (non-tail call cycle"] }
+    },
+    {
+      "id": "A-W1", "annotation": "@[unique] parameter and result", "source": "W1/Source.lean", "consts": ["entry"],
+      "fixture": "W1",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
+    },
+    {
+      "id": "A-W2", "annotation": "@[unique] parameter", "source": "W2/Source.lean", "consts": ["entry"],
+      "fixture": "W2",
+      "note": "the source of OS-14 (fixtures/ownership/src/OS14/Annotated.lean)",
+      "expect": { "outcome": "refused", "code": "assert.contract.written", "message_contains": ["@[unique]"] }
+    },
+    {
+      "id": "A-WR1", "annotation": "@[unique] parameter of a recursive definition", "source": "WR1/Source.lean", "consts": ["entry"],
+      "fixture": "WR1",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
+    },
+    {
+      "id": "A-WR2", "annotation": "@[unique] parameter of a recursive definition", "source": "WR2/Source.lean", "consts": ["accum"],
+      "fixture": "WR2",
+      "note": "the recursive definition is itself the root, so its @[unique] parameter is the external caller's: refused exactly as A-W2 when the mode survives compilation through the equation body",
+      "expect": { "outcome": "refused", "code": "assert.contract.written", "message_contains": ["accum (#", "@[unique]"] }
+    },
+    {
+      "id": "A-SH0", "annotation": "@[no_rc] over an unmarked field", "source": "SH0/Source.lean", "consts": ["entry"],
+      "fixture": "SH0",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "known_failure": "ixcc refuses the valid program: `assert.no_rc: bumpCell (#c804…3c) @[no_rc]: RC operation reachable in call graph (function 7 is a reference-counting procedure; semantic check: f1: no_rc: dynamic inc of v1 disallowed)`; reading a field of a unique cell incs it"
+    },
+    {
+      "id": "A-SH1", "annotation": "field @[shared]", "source": "SH1/Source.lean", "consts": ["entry"],
+      "fixture": "SH1",
+      "note": "A-SH0 with `item` marked @[shared]: releasing the unique Cell must count down a shared field, which @[no_rc] forbids",
+      "expect": { "outcome": "refused", "code": "assert.no_rc", "message_contains": ["bumpCell (#", "@[no_rc]: ", "shared field"] },
+      "known_failure": "field modes are not ingested: Fir field kinds are always .shared (IxCC/Fir/Syntax.lean:59, IxCC/Fir/Rep.lean:51), so @[shared] cannot change the verdict (design G3, waits for onechecker C2). Today it is refused with exactly A-SH0's message (`dynamic inc of v1 disallowed`), so the refusal is not evidence that the field mode is read; `expect` asks for a refusal that names the shared field"
+    },
+    {
+      "id": "A-SC1", "annotation": "@[unique] on a `where` helper's binder", "source": "SC1/Source.lean", "consts": ["entry"],
+      "fixture": "SC1",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "known_failure": "ix does not parse a mode on a `where` (let rec) helper's binder: `unexpected token '@['; expected '_' or identifier` at the binder. The mode syntax replaces only the binders of `def`/`abbrev`/`opaque`/`axiom` signatures (Ix/Compile/SourceContract/Syntax.lean); `whereDecls` keeps Lean's own `letRecDecl` binders, so supporting it needs a mode-aware `whereDecls` and per-helper contract registration in Elab.lean"
+    },
+    {
+      "id": "A-SC2", "annotation": "@[unique] on a root-namespace `insert`", "source": "SC2/Source.lean", "consts": ["entry"],
+      "fixture": "SC2",
+      "note": "before declaredConst (Ix/Compile/SourceContract/Elab.lean) the elaborator resolved the declared name as a reference, which is ambiguous against the exported Insert.insert",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "known_failure": "ixcc refuses the valid program: `assert.contract.written: insert (#4045…0b) parameter 0 (v0): @[unique] not honoured`, although `insert` is called on a fresh State, as A-W1's `bump` (accepted); unlike A-W1, State has one field"
+    },
+    {
+      "id": "A-IN1", "annotation": "@[no_rc] loop called from unasserted callers", "source": "IN1/Source.lean", "consts": ["entry"],
+      "fixture": "IN1",
+      "note": "entry calls the unasserted a and b, which call the asserted loop. FirOpt's copy gate keeps loop out of the unasserted callers (without the gate it was inlined into a root and refused assert.inline by checkFirInline; before that, assert.erased), so loop is checked in its own body, where reading the fields of its unannotated State incs them: the verdict is the honest one for this source",
+      "expect": { "outcome": "refused", "code": "assert.no_rc", "message_contains": ["loop (#", "@[no_rc]: ", "dynamic inc"] },
+      "known_failure": "checkPreAnfAsserts counts a FirOpt trap stub of an asserted constant as erasure: ixcc refuses `assert.erased` naming it. FirOpt left the constant's code in a worker of its own (ArityRaise flattens the State parameter into a `.spec` worker and redirects the calls; SmallInline's pruneUnreachable then stubs the unreachable original; inferred by reading, not dumped). Admitting the stub needs a FirOpt provenance theorem, proved on neither branch: under copy gate A every copy of c's code lands in a function whose assertions subsume c's, and those functions are checked on the raw program"
+    },
+    {
+      "id": "A-IN2", "annotation": "@[no_rc] helper applied through a closure", "source": "IN2/Source.lean", "consts": ["entry"],
+      "fixture": "IN2",
+      "note": "the small non-recursive asserted bump is applied through apply (a closure, so a dispatcher) from a and directly from b. FirOpt's copy gate inlines bump into neither the dispatcher nor b (without the gate: refused assert.inline by checkFirInline; before it, assert.erased), and bump passes @[no_rc] in its own body",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "known_failure": "checkPreAnfAsserts counts a FirOpt trap stub of an asserted constant as erasure: ixcc refuses `assert.erased` naming it. FirOpt left the constant's code in a worker of its own (ArityRaise flattens the State parameter into a `.spec` worker and redirects the calls; SmallInline's pruneUnreachable then stubs the unreachable original; inferred by reading, not dumped). Admitting the stub needs a FirOpt provenance theorem, proved on neither branch: under copy gate A every copy of c's code lands in a function whose assertions subsume c's, and those functions are checked on the raw program"
+    },
+    {
+      "id": "A-IN3", "annotation": "@[no_rc] helper called twice from an unasserted caller", "source": "IN3/Source.lean", "consts": ["entry"],
+      "fixture": "IN3",
+      "note": "the shape of the inlining hole: entry calls the small asserted mix at two sites, so an inliner could copy one and keep the other, leaving entry calling mix while holding an unchecked copy. FirOpt's copy gate inlines neither site, mix is checked in its own body, and checkFirInline refuses any loss of a call site into mix from entry (unit test: IxCCTests/Own/Plain/CopyGateTests.lean)",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "objects": [ { "twin": "A-IN3P", "object": "differs" }, { "twin": "A-IN3P", "object": "differs", "flags": ["--opt"] } ]
+    },
+    {
+      "id": "A-NR3", "annotation": "@[no_rc] loop inlined into an @[no_rc] caller", "source": "NR3/Source.lean", "consts": ["runLoop"],
+      "fixture": "NR3",
+      "note": "the A-NR2 source of 469f6db81: FirOpt inlines loop into runLoop, whose @[no_rc] subsumes loop's, so the copy is checked there and the stub of loop is not erasure",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "known_failure": "the scalar-path Nat count issue (Nat parameters stay tagged objects; the fix, immediate-parameter signatures, is designed on another lane): runLoop owns its Nat parameter n, passes it to loop's specialisation (which borrows it and peels it with Nat.casesOn), and must then dec it, since a tagged Nat may be a heap bignum; that dec is the refusal: `assert.no_rc: runLoop (#443a…0841) @[no_rc]: RC operation reachable in call graph (function 9 is a reference-counting procedure; semantic check: f0: no_rc: dec of non-deeply-unique v0 requires dynamic RC)`; before checkFirInline it was refused assert.erased (the stub of loop counted as erasure)"
+    },
+    {
+      "id": "A-ER1", "annotation": "@[no_rc] on a constant with no code left", "source": "ER1/Source.lean", "consts": ["entry"],
+      "fixture": "ER1",
+      "note": "helper is called only from a branch the middle end removes: every function of helper is a stub unreachable before FirOpt, so no function carries its assertion",
+      "expect": { "outcome": "refused", "code": "assert.erased", "message_contains": ["helper (#"] }
+    },
+    {
+      "id": "A-NR4", "annotation": "@[no_rc]", "source": "NR4/Source.lean", "consts": ["entry"],
+      "fixture": "NR4",
+      "note": "A-NA1's gcdFuel with @[no_rc]: a check only, so the bare executable is byte-identical to the unannotated twin's",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "objects": [ { "twin": "A-GCD0", "object": "same" } ]
+    },
+    {
+      "id": "A-GCD0", "annotation": "none (twin of A-NA1, A-BS1, A-NR4)", "source": "GCD0/Source.lean", "consts": ["entry"],
+      "fixture": "GCD0",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
+    },
+    {
+      "id": "A-IN3P", "annotation": "none (twin of A-IN3)", "source": "IN3P/Source.lean", "consts": ["entry"],
+      "fixture": "IN3P",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
+    },
+    {
+      "id": "A-IP1", "annotation": "@[in_place]", "source": "IP1/Source.lean", "consts": ["entry"],
+      "fixture": "IP1",
+      "note": "a loop of set! on an Array UInt64 the caller passes fresh (uniqueness inferred by IxCC's ownership pass): a check only, so the bare executable is byte-identical to the unannotated twin's",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "objects": [ { "twin": "A-IP1P", "object": "same" } ]
+    },
+    {
+      "id": "A-IP1P", "annotation": "none (twin of A-IP1)", "source": "IP1P/Source.lean", "consts": ["entry"],
+      "fixture": "IP1P",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
+    },
+    {
+      "id": "A-IP1U", "annotation": "@[in_place] with @[unique] parameter and result", "source": "IP1U/Source.lean", "consts": ["entry"],
+      "fixture": "IP1U",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "known_failure": "ix refuses the valid source in its mode check: `revokedUse: a value that may be shared, at a unique position: a call` (the result of `Array.set!` on the unique array, passed to fill's @[unique] parameter, reads as shared). The caller passes a `let`-bound index: a numeral there carries a copy of fill's binder marker into entry's body, which ix's source contract refuses as `misplacedAnnotation`."
+    },
+    {
+      "id": "A-IP2a", "annotation": "@[in_place]", "source": "IP2A/Source.lean", "consts": ["entry"],
+      "fixture": "IP2A",
+      "note": "the caller reads the array after passing it to fill: @[in_place] is a contract on fill's reach, which updates only a cell its ownership signature makes unique (accepting it asserts no copy or uniqueness test in fill's reach); the plain-RC certificate makes the caller pass a unique array, so the caller copies the shared one outside fill's reach (A-IP2b)",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
+    },
+    {
+      "id": "A-IP2b", "annotation": "@[in_place]", "source": "IP2B/Source.lean", "consts": ["entry"],
+      "fixture": "IP2B",
+      "note": "A-IP2a's aliasing caller, itself @[in_place]: the copy it makes is in its reach",
+      "expect": { "outcome": "refused", "code": "assert.in_place", "message_contains": ["both (#", "@[in_place]: "] }
+    },
+    {
+      "id": "A-IP3", "annotation": "@[in_place]", "source": "IP3/Source.lean", "consts": ["entry"],
+      "fixture": "IP3",
+      "expect": { "outcome": "refused", "code": "assert.in_place", "message_contains": ["grow (#", "growth"] }
+    },
+    {
+      "id": "A-UB1", "annotation": "@[unboxed]", "source": "UB1/Source.lean", "consts": ["entry"],
+      "fixture": "UB1",
+      "note": "UInt64 words over a packed Array UInt64 on the array route. The assertion is a check, but the copy gate keeps the asserted, non-recursive mix out of the unasserted entry (the unannotated twin inlines it), so the executables differ, as A-IN3 and A-IN3P do",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" },
+      "objects": [ { "twin": "A-UB1P", "object": "differs" } ]
+    },
+    {
+      "id": "A-UB1P", "annotation": "none (twin of A-UB1)", "source": "UB1P/Source.lean", "consts": ["entry"],
+      "fixture": "UB1P",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
+    },
+    {
+      "id": "A-UB2", "annotation": "@[unboxed]", "source": "UB2/Source.lean", "consts": ["entry"],
+      "fixture": "UB2",
+      "note": "A-UB1 over Nat: an unbounded Nat and a boxed Array Nat",
+      "expect": { "outcome": "refused", "code": "assert.unboxed", "message_contains": ["mix (#", "@[unboxed]: "] }
+    },
+    {
+      "id": "A-UB3", "annotation": "@[unboxed]", "source": "UB3/Source.lean", "consts": ["entry"],
+      "fixture": "UB3",
+      "note": "UInt64 words with no array, checked on the raw program of the plain-RC lowering: mixW is 64-bit word arithmetic in raw registers, with no natOverflow exit and no runtime procedure, so it is unboxed. The refusal of tagged Nat arithmetic (a natOverflow exit on the raw program) is tested in memory: IxCCTests/Recheck/PerfContractTests.lean section 6",
+      "expect": { "outcome": "accepted", "stdout_prefix": "certification: grounded" }
+    }
+  ]
+}

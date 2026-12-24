@@ -1,5 +1,16 @@
 # Constrained BN254 pairings
 
+> **Legacy demonstration status (NOT supported in production):** BN254 pairing
+> compression endpoints are retained only as legacy academic demonstrations
+> under `ix legacy` and refused by `ix verify` unless `--allow-legacy` is
+> explicitly passed
+> ([docs/legacy-pairing.md](../../../../../../docs/legacy-pairing.md)).
+> Classical security is capped at **~100 bits** (limited by the exTNFS
+> target-group field sieve; ~113.5 bits Cheon on Aztec Ignition — **not**
+> 128 bits), with **0 bits post-quantum** (Shor's algorithm). Production Ix 0.5
+> proofs use transparent hash-based Endpoint 1 STARKs
+> (`ix compress --stark` / `--stark-zk`).
+
 The tower is `Fq2 = Fq[u]/(u²+1)`, `Fq6 = Fq2[v]/(v³-(9+u))`, and
 `Fq12 = Fq6[w]/(w²-v)`. Components use the Fq library's canonical four
 radix-2^80 limbs. Arithmetic, inverse checks and range checks run as Aiur

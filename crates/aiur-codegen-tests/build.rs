@@ -27,4 +27,192 @@ fn main() {
   let source = aiur_codegen::native_executor(&program, "Depth")
     .expect("the depth fixture generates");
   std::fs::write(out.join("depth.rs"), source).unwrap();
+
+  // Synthetic 68-function call chain exercising submodule-chunked codegen
+  // (>= 64 functions) through full rustc compilation and execution.
+  let n = 68usize;
+  let mut functions = Vec::with_capacity(n);
+  for i in 0..n {
+    let code = if i + 1 < n {
+      vec![
+        aiur::bytecode::Instruction::Call {
+          function: i + 1,
+          args: vec![0],
+          dest: vec![1],
+        },
+        aiur::bytecode::Instruction::Literal { dest: 2, value: 1 },
+        aiur::bytecode::Instruction::Binary {
+          operator: aiur::bytecode::Binary::Add,
+          dest: 3,
+          left: 1,
+          right: 2,
+        },
+        aiur::bytecode::Instruction::Ret { value: vec![3] },
+      ]
+    } else {
+      vec![aiur::bytecode::Instruction::Ret { value: vec![0] }]
+    };
+    functions.push(aiur::bytecode::Function {
+      name: format!("fn_{i}"),
+      params: vec![aiur::bytecode::Type::Field],
+      result: aiur::bytecode::Type::Field,
+      registers: 4,
+      code,
+    });
+  }
+  let chunked = aiur::Program {
+    version: aiur::bytecode::VERSION,
+    modulus: 0xffff_ffff_0000_0001,
+    functions,
+    enums: vec![],
+    tables: vec![],
+    maps: vec![],
+    entries: vec![aiur::bytecode::Entry {
+      name: "chain".into(),
+      function: 0,
+      inputs: vec![aiur::value::IoType::Field],
+      output: Some(aiur::value::IoType::Field),
+    }],
+  }
+  .check()
+  .expect("chunked fixture checks");
+  let source = aiur_codegen::native_executor(&chunked, "Chunked")
+    .expect("chunked fixture generates");
+  std::fs::write(out.join("chunked.rs"), source).unwrap();
+
+  // Synthetic optimizer soundness regressions:
+  // 1. In-place `r = r - y; _ = 1 / r` and `r = y - r; _ = 1 / r` must not
+  //    rewrite `CheckNonZero(r)` into `CheckNe(r, y)` / `CheckNe(y, r)`.
+  // 2. Duplicate-dest `Copy` must clear stale aliases from overwritten lanes.
+  let opt_regressions = aiur::Program {
+    version: aiur::bytecode::VERSION,
+    modulus: 0xffff_ffff_0000_0001,
+    functions: vec![
+      aiur::bytecode::Function {
+        name: "inplace_sub_left".into(),
+        params: vec![aiur::bytecode::Type::Field, aiur::bytecode::Type::Field],
+        result: aiur::bytecode::Type::Field,
+        registers: 4,
+        code: vec![
+          aiur::bytecode::Instruction::Literal { dest: 2, value: 1 },
+          aiur::bytecode::Instruction::Binary {
+            operator: aiur::bytecode::Binary::Sub,
+            dest: 0,
+            left: 0,
+            right: 1,
+          },
+          aiur::bytecode::Instruction::Binary {
+            operator: aiur::bytecode::Binary::Div,
+            dest: 3,
+            left: 2,
+            right: 0,
+          },
+          aiur::bytecode::Instruction::Ret { value: vec![1] },
+        ],
+      },
+      aiur::bytecode::Function {
+        name: "inplace_sub_right".into(),
+        params: vec![aiur::bytecode::Type::Field, aiur::bytecode::Type::Field],
+        result: aiur::bytecode::Type::Field,
+        registers: 4,
+        code: vec![
+          aiur::bytecode::Instruction::Literal { dest: 2, value: 1 },
+          aiur::bytecode::Instruction::Binary {
+            operator: aiur::bytecode::Binary::Sub,
+            dest: 0,
+            left: 1,
+            right: 0,
+          },
+          aiur::bytecode::Instruction::Binary {
+            operator: aiur::bytecode::Binary::Div,
+            dest: 3,
+            left: 2,
+            right: 0,
+          },
+          aiur::bytecode::Instruction::Ret { value: vec![0] },
+        ],
+      },
+      aiur::bytecode::Function {
+        name: "dup_copy_self".into(),
+        params: vec![aiur::bytecode::Type::Field, aiur::bytecode::Type::Field],
+        result: aiur::bytecode::Type::Field,
+        registers: 3,
+        code: vec![
+          aiur::bytecode::Instruction::Copy {
+            dest: vec![0, 0],
+            source: vec![1, 0],
+          },
+          aiur::bytecode::Instruction::Binary {
+            operator: aiur::bytecode::Binary::Add,
+            dest: 2,
+            left: 0,
+            right: 0,
+          },
+          aiur::bytecode::Instruction::Ret { value: vec![2] },
+        ],
+      },
+      aiur::bytecode::Function {
+        name: "dup_copy_clobbered_src".into(),
+        params: vec![
+          aiur::bytecode::Type::Field,
+          aiur::bytecode::Type::Field,
+          aiur::bytecode::Type::Field,
+        ],
+        result: aiur::bytecode::Type::Field,
+        registers: 4,
+        code: vec![
+          aiur::bytecode::Instruction::Copy {
+            dest: vec![0, 2, 0],
+            source: vec![1, 1, 2],
+          },
+          aiur::bytecode::Instruction::Binary {
+            operator: aiur::bytecode::Binary::Add,
+            dest: 3,
+            left: 0,
+            right: 2,
+          },
+          aiur::bytecode::Instruction::Ret { value: vec![3] },
+        ],
+      },
+    ],
+    enums: vec![],
+    tables: vec![],
+    maps: vec![],
+    entries: vec![
+      aiur::bytecode::Entry {
+        name: "inplace_sub_left".into(),
+        function: 0,
+        inputs: vec![aiur::value::IoType::Field, aiur::value::IoType::Field],
+        output: Some(aiur::value::IoType::Field),
+      },
+      aiur::bytecode::Entry {
+        name: "inplace_sub_right".into(),
+        function: 1,
+        inputs: vec![aiur::value::IoType::Field, aiur::value::IoType::Field],
+        output: Some(aiur::value::IoType::Field),
+      },
+      aiur::bytecode::Entry {
+        name: "dup_copy_self".into(),
+        function: 2,
+        inputs: vec![aiur::value::IoType::Field, aiur::value::IoType::Field],
+        output: Some(aiur::value::IoType::Field),
+      },
+      aiur::bytecode::Entry {
+        name: "dup_copy_clobbered_src".into(),
+        function: 3,
+        inputs: vec![
+          aiur::value::IoType::Field,
+          aiur::value::IoType::Field,
+          aiur::value::IoType::Field,
+        ],
+        output: Some(aiur::value::IoType::Field),
+      },
+    ],
+  }
+  .check()
+  .expect("opt_regressions fixture checks");
+  let source =
+    aiur_codegen::native_executor(&opt_regressions, "OptRegressions")
+      .expect("opt_regressions fixture generates");
+  std::fs::write(out.join("opt_regressions.rs"), source).unwrap();
 }

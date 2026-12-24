@@ -1234,8 +1234,11 @@ pub mod tests {
   #[test]
   fn modes_canonical_refuses_asserts_on_theorems() {
     use crate::modes::AllocAssert;
-    let asserts =
-      DefAsserts { alloc: AllocAssert::NoAlloc, bounded_stack: true };
+    let asserts = DefAsserts {
+      alloc: AllocAssert::NoAlloc,
+      bounded_stack: true,
+      ..Default::default()
+    };
     let defn = |kind, asserts| Definition {
       kind,
       safety: DefinitionSafety::Safe,

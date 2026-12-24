@@ -32,8 +32,8 @@ use ix_proof_compression::{
     },
     plonk::{TERMINAL_FORMAT, scs},
   },
+  kzg::setup::SetupConfig,
   kzg::{Scalar, VerifierParams, curve::G1Affine},
-  pipeline::SetupConfig,
 };
 use std::{path::PathBuf, sync::Arc};
 

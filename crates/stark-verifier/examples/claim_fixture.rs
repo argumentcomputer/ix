@@ -1,5 +1,9 @@
 //! Small real proofs for testing recursive statement bindings. These systems
 //! intentionally accept arbitrary digest arguments; they are not IxVM keys.
+//! They use the production FRI parameters, as `stark-verifier fixture` does:
+//! the recursive verifier refuses a child key below its security floors
+//! (`StarkVerifier::verify_shard`, `aggr_assert_security_envelope`).
+use aiur::trace::stark::Parameters;
 use multi_stark::{
   batch::ShardInput,
   expr::Expr,
@@ -7,7 +11,7 @@ use multi_stark::{
   p3_field::{PrimeCharacteristicRing, PrimeField64},
   p3_matrix::dense::RowMajorMatrix,
   system::{CircuitInputs, System, SystemWitness},
-  types::{CommitmentParameters, FriParameters, GoldilocksBlake3V6Config, Val},
+  types::{GoldilocksBlake3V6Config, Val},
 };
 use std::{error::Error, path::Path};
 
@@ -24,14 +28,7 @@ fn main() -> Result<(), Box<dyn Error>> {
   }
   let out = Path::new(cli.get(2).ok_or("missing output directory")?);
   std::fs::create_dir_all(out)?;
-  let cp = CommitmentParameters { log_blowup: 1, cap_height: 0 };
-  let fp = FriParameters {
-    log_final_poly_len: 0,
-    max_log_arity: 1,
-    num_queries: 4,
-    commit_proof_of_work_bits: 0,
-    query_proof_of_work_bits: 0,
-  };
+  let (cp, fp) = (Parameters::DEFAULT.commitment(), Parameters::DEFAULT.fri());
   let one = Expr::constant(Val::ONE);
   let mut lookup = vec![one.clone(), Expr::constant(Val::ZERO)];
   lookup.extend((0..u32::try_from(args.len())?).map(Expr::main));
@@ -41,7 +38,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     lookups: vec![Lookup::pull(one, lookup)],
     ..Default::default()
   }];
-  let (system, pk) = System::new(GoldilocksBlake3V6Config::new(cp, fp), inputs);
+  let (system, pk) = System::new(
+    GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+    inputs,
+  );
   let args: Vec<_> = args.into_iter().map(Val::from_u64).collect();
   let mut claim = vec![Val::ONE, Val::ZERO];
   claim.extend(&args);

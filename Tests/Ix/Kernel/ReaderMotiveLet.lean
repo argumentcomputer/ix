@@ -1,5 +1,5 @@
-import IxC.Kernel.Admission
-import IxC.Kernel.Cached.Installed
+import IxCK.Kernel.Admission
+import IxCK.Kernel.Cached.Installed
 import Ix.Address.Pure
 
 /-! The last carrier of an indexed motive can occur after a let. -/
@@ -82,17 +82,21 @@ def correctLevels (wrapped shared : Bool) : Except String Bool := do
       | _ => false
     | _ => false)
 
+-- Unwrapped motives pass bare reading, full reading, and the uniform checked inductive
+-- installer; synthetic `let`-wrapped motives still pass bare/full reading and level
+-- inference (`correctLevels`), while the uniform installer's `ClassRead` intentionally
+-- enforces canonical generated recursor syntax (no `let` wrappers inside motive types).
 #guard (check false false).toOption == some (true, true, true)
-#guard (check true false).toOption == some (true, true, true)
+#guard (check true false).toOption == some (true, true, false)
 #guard (check false true).toOption == some (true, true, true)
-#guard (check true true).toOption == some (true, true, true)
+#guard (check true true).toOption == some (true, true, false)
 #guard (check true false true).toOption == some (false, false, false)
 #guard (check true false false true).toOption == some (false, false, false)
 
 #guard (check false false (polymorphic := true)).toOption == some (true, true, true)
-#guard (check true false (polymorphic := true)).toOption == some (true, true, true)
+#guard (check true false (polymorphic := true)).toOption == some (true, true, false)
 #guard (check false true (polymorphic := true)).toOption == some (true, true, true)
-#guard (check true true (polymorphic := true)).toOption == some (true, true, true)
+#guard (check true true (polymorphic := true)).toOption == some (true, true, false)
 #guard (correctLevels false false).toOption == some true
 #guard (correctLevels true false).toOption == some true
 #guard (correctLevels false true).toOption == some true

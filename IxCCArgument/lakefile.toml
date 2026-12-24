@@ -1,0 +1,52 @@
+name = "ix-cc-argument"
+defaultTargets = ["IxCCArgument"]
+# The argument package: where IxVM's certificates meet IxCC's statements. It is a package of
+# its own because it needs both sides: the root package `ix` (IxVM's frozen consistency
+# statement `IxVM.Consistency.CircuitComposed`, the claim formats) and `ix-cc` (the statements
+# library `IxCCCorrect`). It is meant to become the home of the end-to-end product theorem: an
+# IxVM `checkEnv` certificate of the source plus a `check` certificate of a compile run imply
+# `IxCC.Correct.Correct`. Nothing in `ix` or `ix-cc` imports it, so their trust-ledger closures
+# are unchanged.
+#
+# Shares the root package's packages directory (as `IxCCAiur`), so Mathlib and the other
+# checkouts and builds the root package uses serve this package too. Build from the repository
+# root with `lake -d IxCCArgument build`, after the root package's dependencies are in place;
+# this package fetches nothing of its own.
+packagesDir = "../.lake/packages"
+
+[[require]]
+name = "ix"
+path = ".."
+
+[[require]]
+name = "ix-cc"
+path = "../IxCC"
+
+[[lean_lib]]
+name = "IxCCArgument"
+
+# The argument package's checks on committed data (not a default target):
+# `lake -d IxCCArgument build IxCCArgumentTests`.
+[[lean_lib]]
+name = "IxCCArgumentTests"
+
+# The census and lemma B's data hypotheses over every committed closure, compiled (the interpreted
+# loop takes hours): from the repository root, `lake build ix_rs` (the root package's Rust library,
+# which code the checks import references), then `lake -d IxCCArgument exe argument-corpus`. The
+# archive path is relative to the repository root, where Lake runs the link.
+[[lean_exe]]
+name = "argument-corpus"
+root = "IxCCArgumentTests.CorpusMain"
+moreLinkArgs = [".lake/build/lib/libix_ffi_default.a"]
+
+# The stored-form census (a measurement for the bridge's design): same build as argument-corpus.
+[[lean_exe]]
+name = "argument-stored"
+root = "IxCCArgumentTests.StoredMain"
+moreLinkArgs = [".lake/build/lib/libix_ffi_default.a"]
+
+# The Bridge V3 aligned reading and grounding corpus measurement: same build as argument-corpus.
+[[lean_exe]]
+name = "argument-aligned"
+root = "IxCCArgumentTests.AlignedMain"
+moreLinkArgs = [".lake/build/lib/libix_ffi_default.a"]

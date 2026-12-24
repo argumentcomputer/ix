@@ -12,7 +12,7 @@ for each toolchain in `toolchains`, or for the versions given. For each one it:
 1. fetches the official release `lean-<version>-linux.tar.zst` into the work directory;
 2. builds `lean4export` at the commit pinned below, with that toolchain's `lake`,
    after two small changes (`exporterPatches`);
-3. compiles the certificate theorems (`IxC/Kernel/PinGen/Certs.lean`, or the
+3. compiles the certificate theorems (`IxCK/Kernel/PinGen/Certs.lean`, or the
    variant named below) and `Primitives.lean` with that toolchain's `lean`, under
    the module names ix compiles them under;
 4. exports the closure of `rootsFor` with `lean4export --export-mdata
@@ -31,7 +31,9 @@ The script also checks that the 4.35.0 certificate variant is still
 `Certs.lean` under the substitution `certificateVariant` describes, so the two
 cannot drift apart.
 Lean 4.29 omits the final `String.back` certificate section and its three
-export roots; all other role and certificate roots remain requested.
+export roots; Lean 4.36.0 omits the five removed compiler-trust roles
+(`Lean.trustCompiler`, `Lean.reduceBool`, `Lean.reduceNat`, `Lean.ofReduceBool`,
+`Lean.ofReduceNat`); all other role and certificate roots remain requested.
 -/
 
 /-- A fixture toolchain: its release version, the `lean4export` commit that
@@ -41,8 +43,9 @@ structure Toolchain where
   version : String
   exporterTag : String
   exporterCommit : String
-  certificates : System.FilePath := "IxC/Kernel/PinGen/Certs.lean"
+  certificates : System.FilePath := "IxCK/Kernel/PinGen/Certs.lean"
   omitStringBack : Bool := false
+  omitCompilerTrust : Bool := false
 
 def fixtureDir : System.FilePath := "Tests/Fixtures/toolchains"
 
@@ -57,7 +60,13 @@ def toolchains : List Toolchain := [
   -- `Decidable` became a structure: the certificate proofs case on it differently.
   { version := "4.35.0", exporterTag := "v4.35.0"
     exporterCommit := "5a9a355dc6c5fd82b69058d433e2ae2e8dfbf8fe"
-    certificates := fixtureDir / "Certs-4.35.0.lean" }]
+    certificates := fixtureDir / "Certs-4.35.0.lean" },
+  -- Lean 4.36.0 removed the five `Lean.trustCompiler` / `reduce{Bool,Nat}` / `ofReduce{Bool,Nat}`
+  -- constants from `Init`; all other roles and the 4.35.0 certificate variant remain intact.
+  { version := "4.36.0", exporterTag := "v4.36.0-rc1"
+    exporterCommit := "df81913eee5519d5a88ae5b0fd701b5298cc29ab"
+    certificates := fixtureDir / "Certs-4.35.0.lean"
+    omitCompilerTrust := true }]
 
 /-- The roles' constants (`Ix.Kernel.Role.all`). -/
 def roleNames : List String :=
@@ -105,12 +114,19 @@ def literalFactNames : List String :=
 def roots : List String := roleNames ++ certificateNames ++ libraryNames ++ literalFactNames
 
 /-- Lean 4.29 keeps `String.back` unbound: its implementation needs different
-certificate proofs. The other roles and their certificates remain requested. -/
+certificate proofs. Lean 4.36.0 removed the five compiler-trust roles from
+`Init` (`Lean.trustCompiler`, `Lean.reduceBool`, `Lean.reduceNat`,
+`Lean.ofReduceBool`, `Lean.ofReduceNat`). All other roles and certificates
+remain requested. -/
 def rootsFor (t : Toolchain) : List String :=
-  if t.omitStringBack then roots.filter fun name =>
-    !["String.back", "Ix.Kernel.PinGen.stringBackOneCert",
-      "Ix.Kernel.PinGen.stringBackConsCert"].contains name
-  else roots
+  let r := if t.omitStringBack then roots.filter fun name =>
+      !["String.back", "Ix.Kernel.PinGen.stringBackOneCert",
+        "Ix.Kernel.PinGen.stringBackConsCert"].contains name
+    else roots
+  if t.omitCompilerTrust then r.filter fun name =>
+    !["Lean.trustCompiler", "Lean.reduceBool", "Lean.reduceNat",
+      "Lean.ofReduceBool", "Lean.ofReduceNat"].contains name
+  else r
 
 /-- Omit exactly the final helper and two `String.back` certificates for the
 older toolchain. Refuse a changed source layout instead of dropping other
@@ -218,7 +234,7 @@ def regenerate (work : System.FilePath) (t : Toolchain) : IO Unit := do
   let src := work / s!"src-{v}"
   let olean := work / s!"olean-{v}"
   let modules : List (System.FilePath × System.FilePath) := [
-    (t.certificates, "IxC/Kernel/PinGen/Certs.lean"),
+    (t.certificates, "IxCK/Kernel/PinGen/Certs.lean"),
     (fixtureDir / "Primitives.lean", "Tests/Fixtures/toolchains/Primitives.lean")]
   for (from_, to) in modules do
     IO.FS.createDirAll ((src / to).parent.get!)
@@ -236,7 +252,7 @@ def regenerate (work : System.FilePath) (t : Toolchain) : IO Unit := do
   IO.println s!"[{v}] exporting {selectedRoots.length} roots"
   let out ← IO.Process.output {
     cmd := (exporter / ".lake" / "build" / "bin" / "lean4export").toString
-    args := #["--export-mdata", "--export-unsafe", "Init", "IxC.Kernel.PinGen.Certs",
+    args := #["--export-mdata", "--export-unsafe", "Init", "IxCK.Kernel.PinGen.Certs",
       "Tests.Fixtures.toolchains.Primitives", "--"] ++ selectedRoots.toArray
     env := #[("LEAN_PATH", some s!"{olean}:{sysroot}/lib/lean")] }
   if out.exitCode != 0 || (out.stderr.splitOn "PANIC").length > 1 then
@@ -251,7 +267,7 @@ def main (args : List String) : IO UInt32 := do
   let some work := args.head? | do
     IO.eprintln "usage: lean --run Tests/Fixtures/toolchains/Regenerate.lean <work dir> [<version>…]"
     return 2
-  let variant := certificateVariant (← IO.FS.readFile "IxC/Kernel/PinGen/Certs.lean")
+  let variant := certificateVariant (← IO.FS.readFile "IxCK/Kernel/PinGen/Certs.lean")
   unless variant == (← IO.FS.readFile (fixtureDir / "Certs-4.35.0.lean")) do
     IO.eprintln "Certs-4.35.0.lean is not Certs.lean under `certificateVariant`: rewrite it from Certs.lean"
     return 1

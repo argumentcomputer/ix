@@ -53,7 +53,7 @@ def verdict (label : String) (ixe : Ixon.Env) : Array String × Array String :=
     | .error e => #[s!"{label}: the typing half declines: {e} (names: {named e})"]
     | .ok _ => #[]
   (errors, #[s!"{label}: {ixe.consts.size} records, {uncertifiedSize ixe} in the initial uncertified split, \
-    IxC {if ixc.toOption.isSome then "accepts" else "declines"}"])
+    IxCK {if ixc.toOption.isSome then "accepts" else "declines"}"])
 
 def fixtureVerdict : IO (Array String × Array String) := do
   let leanEnv ← getCompileEnv #[defsModule, ownModule]
@@ -68,7 +68,7 @@ def compiledVerdicts : IO (Array String × Array String) := do
   let mut lines : Array String := #[]
   -- the contract pipeline's input: an assumption axiom and an identity under the
   -- ordinary contract
-  match Tests.ContractPipeline.input .many .shared .shared with
+  match Tests.ContractPipeline.input .many .shared with
   | .error e => errors := errors.push s!"contract pipeline: input: {e}"
   | .ok input =>
     match ← Tests.ContractPipeline.compileInput input with
@@ -89,16 +89,15 @@ def compiledVerdicts : IO (Array String × Array String) := do
     lines := lines ++ ls
   return (errors, lines)
 
-def report (name : String) (action : IO (Array String × Array String)) : TestSeq :=
-  .individualIO name none (do
+def report (name : String) (action : IO (Array String × Array String)) : Spec :=
+  it name do
     let (errors, lines) ← action
     for l in lines do IO.println l
-    let msg := if errors.isEmpty then none else some ("\n".intercalate (errors.toList.take 20))
-    return (errors.isEmpty, 1, 0, msg)) .done
+    expect errors.isEmpty ("\n".intercalate (errors.toList.take 20))
 
-def suite : List TestSeq := [
-  report "the typing half's verdict on the compiled fixtures" fixtureVerdict,
+def suite : LSpec.Spec := do
+  report "the typing half's verdict on the compiled fixtures" fixtureVerdict
   report "actual typing verdicts: an ordinary contract input, an assumption axiom, unsafe inductives"
-    compiledVerdicts]
+    compiledVerdicts
 
 end Tests.ResourceHints

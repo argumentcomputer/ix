@@ -267,23 +267,70 @@ theorem fewestParents_mem (parents : Array (Array Nat)) (cs : Array Nat) (h : 0 
     · exact hl c (List.mem_cons_self ..)
     · exact hb
 
+/-- All nodes of the DAG to their last position (built lazily only on high-fanout lookups). -/
+def nodeIndex (dag : Dag) : Std.HashMap Node Nat :=
+  dag.nodes.zipIdx.foldl (fun m (n, i) => m.insert n i) (Std.HashMap.emptyWithCapacity dag.nodes.size)
+
+theorem nodeIndex_get? (dag : Dag) (k : Node) (u : Nat) :
+    (nodeIndex dag)[k]? = some u ↔
+      (u < dag.nodes.size ∧ dag.nodes[u]! = k ∧ ∀ v, u < v → v < dag.nodes.size → dag.nodes[v]! ≠ k) := by
+  unfold nodeIndex
+  have := Array.foldl_induction (as := dag.nodes.zipIdx)
+    (motive := fun j (m : Std.HashMap Node Nat) => ∀ u, m[k]? = some u ↔
+      (u < j ∧ dag.nodes[u]! = k ∧ ∀ v, u < v → v < j → dag.nodes[v]! ≠ k))
+    (init := Std.HashMap.emptyWithCapacity dag.nodes.size) (f := fun m (n, i) => m.insert n i)
+    (by intro u; simp)
+    (by
+      intro i m ih u
+      have hi' : i.1 < dag.nodes.size := by simpa using i.2
+      have hz : dag.nodes.zipIdx[i] = (dag.nodes[i.1], i.1) := by simp [Array.getElem_zipIdx]
+      rw [hz]
+      dsimp only
+      rw [Std.HashMap.getElem?_insert]
+      have hni : dag.nodes[i.1]! = dag.nodes[i.1] := getElem!_pos dag.nodes i.1 hi'
+      by_cases hk : dag.nodes[i.1] = k
+      · rw [ite_eq_left ((Node.beq_iff _ _).mpr hk), Option.some.injEq]
+        constructor
+        · rintro rfl
+          exact ⟨by omega, by rw [hni, hk], fun v h1 h2 => by omega⟩
+        · rintro ⟨h1, h2, h3⟩
+          by_cases hui : u = i.1
+          · exact hui.symm
+          · exact absurd (by rw [hni, hk]) (h3 i.1 (by omega) (by omega))
+      · rw [ite_eq_right (fun h => hk ((Node.beq_iff _ _).mp h)), ih u]
+        constructor
+        · rintro ⟨h1, h2, h3⟩
+          refine ⟨by omega, h2, fun v h4 h5 => ?_⟩
+          by_cases hvi : v = i.1
+          · subst hvi; rw [hni]; exact hk
+          · exact h3 v h4 (by omega)
+        · rintro ⟨h1, h2, h3⟩
+          have hui : u ≠ i.1 := fun h => hk (by subst h; rw [← hni]; exact h2)
+          exact ⟨by omega, h2, fun v h4 h5 => h3 v h4 (by omega)⟩)
+  simpa [Array.size_zipIdx] using this u
+
 /-- The tables `ReIndex.lookup` finds nodes with. -/
 structure ReIndex where
   parents : Array (Array Nat)
   leaves : Std.HashMap Head Nat
+  nodes : Thunk (Std.HashMap Node Nat)
 
-/-- The parent lists and leaf heads of a DAG. -/
+/-- The parent lists and leaf heads of a DAG (plus a lazy full node map for high-fanout lookups). -/
 def ReIndex.ofDag (dag : Dag) : ReIndex :=
-  { parents := parentEdgeLists dag, leaves := leafIndex dag }
+  { parents := parentEdgeLists dag, leaves := leafIndex dag, nodes := Thunk.mk fun _ => nodeIndex dag }
 
 /-- The ID of `n` in the DAG, if it occurs there (its last position): a leaf
 by its head, any other node among the parents of its child with the fewest
-parents. -/
+parents (falling back to the lazy O(1) node map when that parent list exceeds 16 entries). -/
 def ReIndex.lookup (ix : ReIndex) (dag : Dag) (n : Node) : Option Nat :=
   if n.children.isEmpty then ix.leaves[n.head]?
   else
     let c := fewestParents ix.parents n.children
-    if c < dag.size then lastMatch dag n (ix.parents[c]?.getD #[]) else none
+    if c < dag.size then
+      let ps := ix.parents[c]?.getD #[]
+      if ps.size > 16 then ix.nodes.get[n]?
+      else lastMatch dag n ps
+    else none
 
 theorem dag_node_eq_getElem! (dag : Dag) (u : Nat) (hu : u < dag.size) :
     dag.node u = dag.nodes[u]! := by
@@ -311,19 +358,21 @@ theorem lookup_sound (dag : Dag) (n : Node) (u : Nat)
     simp only at h
     split at h
     · rename_i hc
-      obtain ⟨hu, hus, hun, hmax⟩ := lastMatch_spec dag n _ u h
-      have hcs : 0 < n.children.size := by
-        cases hcs : n.children.size
-        · exfalso; apply he; simpa [Array.isEmpty_iff, Array.size_eq_zero_iff] using hcs
-        · omega
-      have hcm := fewestParents_mem (parentEdgeLists dag) n.children hcs
-      refine ⟨hus, by rw [← dag_node_eq_getElem! dag u hus, hun], fun v h1 h2 h3 => ?_⟩
-      have hv : dag.node v = n := by rw [dag_node_eq_getElem! dag v h2, h3]
-      have hok := parentEdgeLists_ok dag
-      unfold ParentsOK at hok
-      have hp := (hok _ hc v).mpr ⟨h2, by rw [hv]; exact hcm⟩
-      have := hmax v hp h2 hv
-      omega
+      split at h
+      · exact (nodeIndex_get? dag n u).mp (by simpa [Thunk.get] using h)
+      · obtain ⟨hu, hus, hun, hmax⟩ := lastMatch_spec dag n _ u h
+        have hcs : 0 < n.children.size := by
+          cases hcs : n.children.size
+          · exfalso; apply he; simpa [Array.isEmpty_iff, Array.size_eq_zero_iff] using hcs
+          · omega
+        have hcm := fewestParents_mem (parentEdgeLists dag) n.children hcs
+        refine ⟨hus, by rw [← dag_node_eq_getElem! dag u hus, hun], fun v h1 h2 h3 => ?_⟩
+        have hv : dag.node v = n := by rw [dag_node_eq_getElem! dag v h2, h3]
+        have hok := parentEdgeLists_ok dag
+        unfold ParentsOK at hok
+        have hp := (hok _ hc v).mpr ⟨h2, by rw [hv]; exact hcm⟩
+        have := hmax v hp h2 hv
+        omega
     · cases h
 
 /-! ## The re-expansion walk with explicit state -/

@@ -1,0 +1,1090 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `stark-key-validate`, rung K4 / Self-Hosted.
+
+   Ports StarkKeyValidateBench from
+   IxCC/benchmarks/fixtures/stark-key-validate/StarkKeyValidate.lean:
+   Protocol `v6` Multi-STARK verifying-key structural + BLAKE3 validation kernel
+   modeled directly on `Ix/Cert/MultiStark/StarkKey.lean`.
+
+   Numbers: Lean `Nat` is CakeML `int` (exact); BLAKE3 `UInt32` uses masked
+   `Word64.word` as in `blake3.cml`. Test n = 50 (40984426704),
+   bench n = 4000 (3200901068857).
+
+   I/O: ./stark_key_validate N prints `entry N`, as the Lean `main`. Build (from
+   IxCC/benchmarks/comparisons):
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/stark-key-validate/stark_key_validate.cml > skv.S
+     $BENCH_GCC -O2 -o stark_key_validate skv.S $BENCH_CAKE_FFI -lm *)
+
+(* 1. Pure BLAKE3 (hash_bytes + derive_key_bytes) *)
+
+val w0 = Word64.fromInt 0;
+val w1 = Word64.fromInt 1;
+val w2 = Word64.fromInt 2;
+val w4 = Word64.fromInt 4;
+val w8 = Word64.fromInt 8;
+val w32 = Word64.fromInt 32;
+val w64 = Word64.fromInt 64;
+val mask32 = Word64.fromInt 4294967295;
+val b0_w8 = Word8.fromInt 0;
+
+val iv = Array.fromList (List.map Word64.fromInt
+  [0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
+   0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19]);
+
+val sched0 = Vector.fromList [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+val sched1 = Vector.fromList [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8];
+val sched2 = Vector.fromList [3, 4, 10, 12, 13, 2, 7, 14, 6, 5, 9, 0, 11, 15, 8, 1];
+val sched3 = Vector.fromList [10, 7, 12, 9, 14, 3, 13, 15, 4, 0, 11, 2, 5, 8, 1, 6];
+val sched4 = Vector.fromList [12, 13, 9, 11, 15, 10, 14, 8, 7, 2, 5, 3, 0, 1, 6, 4];
+val sched5 = Vector.fromList [9, 14, 11, 5, 8, 12, 15, 1, 13, 3, 0, 10, 2, 6, 4, 7];
+val sched6 = Vector.fromList [11, 15, 5, 0, 1, 9, 8, 6, 14, 10, 2, 12, 3, 4, 7, 13];
+
+fun mk_w8_array xs =
+  let
+    val n = List.length xs
+    val a = Word8Array.array n b0_w8
+    fun fill i ys =
+      case ys of
+        [] => a
+      | y :: rest => (Word8Array.update a i (Word8.fromInt y); fill (i + 1) rest)
+  in
+    fill 0 xs
+  end;
+
+val vk_ctx_bytes = mk_w8_array [
+  0x6d, 0x75, 0x6c, 0x74, 0x69, 0x2d, 0x73, 0x74, 0x61, 0x72, 0x6b,
+  0x2f, 0x76, 0x36, 0x2f, 0x76, 0x6b
+];
+
+fun add32 a b = Word64.andb (Word64.+ a b) mask32;
+fun add32_3 a b c = Word64.andb (Word64.+ (Word64.+ a b) c) mask32;
+fun rotr32 w c = Word64.andb (Word64.orb (Word64.>> w c) (Word64.<< w (32 - c))) mask32;
+
+fun g st a b c d mx my =
+  let
+    val va = Array.sub st a
+    val vb = Array.sub st b
+    val vc = Array.sub st c
+    val vd = Array.sub st d
+    val va = add32_3 va vb mx
+    val vd = rotr32 (Word64.xorb vd va) 16
+    val vc = add32 vc vd
+    val vb = rotr32 (Word64.xorb vb vc) 12
+    val va = add32_3 va vb my
+    val vd = rotr32 (Word64.xorb vd va) 8
+    val vc = add32 vc vd
+    val vb = rotr32 (Word64.xorb vb vc) 7
+  in
+    (Array.update st a va; Array.update st b vb;
+     Array.update st c vc; Array.update st d vd)
+  end;
+
+fun msg_word msg s i = Array.sub msg (Vector.sub s i);
+
+fun b3_round st msg s =
+  (g st 0 4 8 12 (msg_word msg s 0) (msg_word msg s 1);
+   g st 1 5 9 13 (msg_word msg s 2) (msg_word msg s 3);
+   g st 2 6 10 14 (msg_word msg s 4) (msg_word msg s 5);
+   g st 3 7 11 15 (msg_word msg s 6) (msg_word msg s 7);
+   g st 0 5 10 15 (msg_word msg s 8) (msg_word msg s 9);
+   g st 1 6 11 12 (msg_word msg s 10) (msg_word msg s 11);
+   g st 2 7 8 13 (msg_word msg s 12) (msg_word msg s 13);
+   g st 3 4 9 14 (msg_word msg s 14) (msg_word msg s 15));
+
+fun xor_halves st out i =
+  if i = 8 then out
+  else (Array.update out i (Word64.xorb (Array.sub st i) (Array.sub st (i + 8)));
+        xor_halves st out (i + 1));
+
+fun compress cv msg counter block_len flags =
+  let
+    val st = Array.array 16 w0
+    val _ = Array.update st 0 (Array.sub cv 0)
+    val _ = Array.update st 1 (Array.sub cv 1)
+    val _ = Array.update st 2 (Array.sub cv 2)
+    val _ = Array.update st 3 (Array.sub cv 3)
+    val _ = Array.update st 4 (Array.sub cv 4)
+    val _ = Array.update st 5 (Array.sub cv 5)
+    val _ = Array.update st 6 (Array.sub cv 6)
+    val _ = Array.update st 7 (Array.sub cv 7)
+    val _ = Array.update st 8 (Array.sub iv 0)
+    val _ = Array.update st 9 (Array.sub iv 1)
+    val _ = Array.update st 10 (Array.sub iv 2)
+    val _ = Array.update st 11 (Array.sub iv 3)
+    val _ = Array.update st 12 (Word64.andb counter mask32)
+    val _ = Array.update st 13 (Word64.andb (Word64.>> counter 32) mask32)
+    val _ = Array.update st 14 block_len
+    val _ = Array.update st 15 flags
+    val _ = b3_round st msg sched0
+    val _ = b3_round st msg sched1
+    val _ = b3_round st msg sched2
+    val _ = b3_round st msg sched3
+    val _ = b3_round st msg sched4
+    val _ = b3_round st msg sched5
+    val _ = b3_round st msg sched6
+  in xor_halves st (Array.array 8 w0) 0 end;
+
+fun get_byte_or_zero buf offset len idx =
+  if idx < len then Word64.fromInt (Word8.toInt (Word8Array.sub buf (offset + idx))) else w0;
+
+fun block_words_loop buf offset len out w =
+  if w = 16 then out
+  else
+    let
+      val base = w * 4
+      val b0 = get_byte_or_zero buf offset len base
+      val b1 = get_byte_or_zero buf offset len (base + 1)
+      val b2 = get_byte_or_zero buf offset len (base + 2)
+      val b3 = get_byte_or_zero buf offset len (base + 3)
+    in
+      Array.update out w
+        (Word64.orb (Word64.orb (Word64.orb b0 (Word64.<< b1 8)) (Word64.<< b2 16)) (Word64.<< b3 24));
+      block_words_loop buf offset len out (w + 1)
+    end;
+
+fun block_words buf offset len = block_words_loop buf offset len (Array.array 16 w0) 0;
+
+fun cv_bytes_loop cv out i =
+  if i = 8 then out
+  else
+    let val w = Array.sub cv i in
+      Word8Array.update out (4 * i) (Word8.fromInt (Word64.toInt w));
+      Word8Array.update out (4 * i + 1) (Word8.fromInt (Word64.toInt (Word64.>> w 8)));
+      Word8Array.update out (4 * i + 2) (Word8.fromInt (Word64.toInt (Word64.>> w 16)));
+      Word8Array.update out (4 * i + 3) (Word8.fromInt (Word64.toInt (Word64.>> w 24)));
+      cv_bytes_loop cv out (i + 1)
+    end;
+
+fun cv_bytes cv = cv_bytes_loop cv (Word8Array.array 32 b0_w8) 0;
+
+datatype b3_output =
+  B3Out (Word64.word Array.array) (Word64.word Array.array) Word64.word Word64.word Word64.word;
+
+fun chaining_value out =
+  case out of B3Out cv block block_len counter flags => compress cv block counter block_len flags;
+
+fun start_flag is_start = if is_start then w1 else w0;
+
+fun chunk_loop flags buf counter fuel offset rem cv is_start =
+  let val sf = start_flag is_start in
+    if fuel = 0 orelse rem <= 64 then
+      B3Out cv (block_words buf offset rem) (Word64.andb (Word64.fromInt rem) mask32) counter
+            (Word64.orb (Word64.orb flags sf) w2)
+    else
+      let val next = compress cv (block_words buf offset 64) counter w64 (Word64.orb flags sf) in
+        chunk_loop flags buf counter (fuel - 1) (offset + 64) (rem - 64) next False
+      end
+  end;
+
+fun copy8 src dst off i =
+  if i = 8 then () else (Array.update dst (off + i) (Array.sub src i); copy8 src dst off (i + 1));
+
+fun parent_output key flags left right =
+  let
+    val block = Array.array 16 w0
+    val _ = copy8 left block 0 0
+    val _ = copy8 right block 8 0
+  in B3Out key block w64 w0 (Word64.orb flags w4) end;
+
+fun largest_pow2_lt_go n p = if p * 2 < n then largest_pow2_lt_go n (p * 2) else p;
+fun largest_pow2_lt n = largest_pow2_lt_go n 1;
+
+fun subtree key flags buf fuel offset len counter =
+  if fuel = 0 orelse len <= 1024 then
+    chunk_loop flags buf (Word64.fromInt counter) 16 offset len key True
+  else
+    let
+      val split = largest_pow2_lt len
+      val left = subtree key flags buf (fuel - 1) offset split counter
+      val right = subtree key flags buf (fuel - 1) (offset + split) (len - split) (counter + split div 1024)
+    in
+      parent_output key flags (chaining_value left) (chaining_value right)
+    end;
+
+fun digest_cv_len key flags buf len =
+  case subtree key flags buf 64 0 len 0 of
+    B3Out cv block block_len _ fl => compress cv block w0 block_len (Word64.orb fl w8);
+
+fun hash_bytes_len buf len = cv_bytes (digest_cv_len iv w0 buf len);
+fun hash_bytes buf = hash_bytes_len buf (Word8Array.length buf);
+
+fun derive_key_bytes_len ctx buf len =
+  let
+    val ctx_cv = digest_cv_len iv w32 ctx (Word8Array.length ctx)
+  in
+    cv_bytes (digest_cv_len ctx_cv w64 buf len)
+  end;
+
+(* 2. Growable byte buffer *)
+
+datatype 'a bbuf = BBuf 'a int;
+
+fun copy_w8_range src soff dst doff n i =
+  if i = n then ()
+  else (Word8Array.update dst (doff + i) (Word8Array.sub src (soff + i));
+        copy_w8_range src soff dst doff n (i + 1));
+
+fun bbuf_new cap = BBuf (Word8Array.array cap b0_w8) 0;
+
+fun bbuf_ensure bb need =
+  case bb of
+    BBuf arr len =>
+      let val cap = Word8Array.length arr in
+        if len + need <= cap then bb
+        else
+          let
+            fun grow c = if c >= len + need then c else grow (c * 2)
+            val ncap = grow (if cap = 0 then 256 else cap)
+            val narr = Word8Array.array ncap b0_w8
+            val _ = copy_w8_range arr 0 narr 0 len 0
+          in BBuf narr len end
+      end;
+
+fun push_u8 bb v =
+  case bbuf_ensure bb 1 of
+    BBuf arr len =>
+      (Word8Array.update arr len (Word8.fromInt (v mod 256));
+       BBuf arr (len + 1));
+
+fun push_u16le bb v =
+  let val bb1 = push_u8 bb (v mod 256) in push_u8 bb1 ((v div 256) mod 256) end;
+
+fun push_u32le bb v =
+  let
+    val b0 = v mod 256
+    val v1 = v div 256
+    val b1 = v1 mod 256
+    val v2 = v1 div 256
+    val b2 = v2 mod 256
+    val b3 = (v2 div 256) mod 256
+  in
+    push_u8 (push_u8 (push_u8 (push_u8 bb b0) b1) b2) b3
+  end;
+
+fun push_u64le bb v =
+  let
+    val lo = v mod 4294967296
+    val hi = v div 4294967296
+  in push_u32le (push_u32le bb lo) hi end;
+
+fun push_bytes bb src =
+  let val n = Word8Array.length src in
+    case bbuf_ensure bb n of
+      BBuf arr len =>
+        (copy_w8_range src 0 arr len n 0;
+         BBuf arr (len + n))
+  end;
+
+fun bbuf_to_bytes bb =
+  case bb of
+    BBuf arr len =>
+      let
+        val out = Word8Array.array len b0_w8
+        val _ = copy_w8_range arr 0 out 0 len 0
+      in out end;
+
+(* 3. Protocol v6 AST *)
+
+val max_lookup_group = 8;
+val lookup_num_publics = 12;
+val max_node_degree = 4294967295;
+val max_proof_of_work_bits = 32;
+val no_prep_index = 65535;
+
+datatype stark_params = StarkParams int int int int int int int;
+datatype col_source = Preprocessed | Main | Stage2;
+datatype row_offset = Current | Next;
+
+datatype graph_node =
+    Const int int
+  | Var col_source row_offset int
+  | PublicInput int
+  | IsFirstRow
+  | IsLastRow
+  | IsTransition
+  | Add int int
+  | Sub int int
+  | Mul int int
+  | Neg int;
+
+datatype compiled_lookup = CompiledLookup int (int Array.array);
+
+datatype sys_circuit =
+  SysCircuit int int int int int int (graph_node Array.array) (int Array.array) (compiled_lookup Array.array);
+
+datatype 'b stark_system =
+  StarkSystem 'b stark_params (sys_circuit Array.array)
+              (('b Array.array) option) ((int option) Array.array);
+
+fun nat_log2_go x acc = if x <= 1 then acc else nat_log2_go (x div 2) (acc + 1);
+fun nat_log2 n = nat_log2_go n 0;
+
+fun is_pow2 n =
+  if n <= 0 then False
+  else
+    let fun go x = if x = 1 then True else if x mod 2 <> 0 then False else go (x div 2)
+    in go n end;
+
+fun pow2 k = if k <= 0 then 1 else 2 * pow2 (k - 1);
+fun max_int a b = if a >= b then a else b;
+fun min_int a b = if a <= b then a else b;
+
+fun logup_group_count lgs n_lk =
+  let val k = if lgs = 0 then 1 else lgs in (n_lk + k - 1) div k end;
+
+fun stage2_width lgs n_lk =
+  let val gc = logup_group_count lgs n_lk in (if gc = 0 then 1 else gc) * 3 end;
+
+fun constraint_count lgs n_lk n_z =
+  let val gc = logup_group_count lgs n_lk in n_z + (if gc = 0 then 1 else gc) * 3 end;
+
+fun respects_blowup_budget log_blowup max_deg =
+  let
+    val m = if max_deg < 2 then 2 else max_deg
+    val n = m - 1
+  in
+    n <= 1 orelse nat_log2 (n - 1) < log_blowup
+  end;
+
+fun is_lookup_plain nd =
+  case nd of
+    Const _ _ => True
+  | Add _ _ => True
+  | Sub _ _ => True
+  | Mul _ _ => True
+  | Neg _ => True
+  | Var Stage2 _ _ => False
+  | Var _ _ _ => True
+  | _ => False;
+
+fun children_lt idx nd =
+  case nd of
+    Add a b => a < idx andalso b < idx
+  | Sub a b => a < idx andalso b < idx
+  | Mul a b => a < idx andalso b < idx
+  | Neg a => a < idx
+  | _ => True;
+
+(* 4. Wire Decoder *)
+
+fun read_u8 b len pos =
+  if pos < len then Some (Word8.toInt (Word8Array.sub b pos), pos + 1) else None;
+
+fun read_u16le b len pos =
+  if pos + 2 <= len then
+    let
+      val b0 = Word8.toInt (Word8Array.sub b pos)
+      val b1 = Word8.toInt (Word8Array.sub b (pos + 1))
+    in Some (b0 + b1 * 256, pos + 2) end
+  else None;
+
+fun read_u32le b len pos =
+  if pos + 4 <= len then
+    let
+      val b0 = Word8.toInt (Word8Array.sub b pos)
+      val b1 = Word8.toInt (Word8Array.sub b (pos + 1))
+      val b2 = Word8.toInt (Word8Array.sub b (pos + 2))
+      val b3 = Word8.toInt (Word8Array.sub b (pos + 3))
+    in Some (b0 + b1 * 256 + b2 * 65536 + b3 * 16777216, pos + 4) end
+  else None;
+
+fun read_bytes_n b len pos n =
+  if pos + n <= len then
+    let
+      val out = Word8Array.array n b0_w8
+      val _ = copy_w8_range b pos out 0 n 0
+    in Some (out, pos + n) end
+  else None;
+
+fun read_graph_node b len pos idx =
+  case read_u8 b len pos of
+    None => None
+  | Some (tag, p1) =>
+      if tag = 0 then
+        (case read_u16le b len p1 of Some (v, p2) => Some (Const v 0, p2) | None => None)
+      else if tag = 1 then
+        (case read_u32le b len p1 of
+           None => None
+         | Some (lo, p2) =>
+             (case read_u32le b len p2 of
+                None => None
+              | Some (hi, p3) =>
+                  if hi = 0 andalso lo <= 65535 then None
+                  else if hi = 4294967295 andalso lo >= 1 then None
+                  else Some (Const lo hi, p3)))
+      else if tag = 2 then
+        (case read_u8 b len p1 of Some (pi, p2) => Some (PublicInput pi, p2) | None => None)
+      else if tag = 3 then Some (IsFirstRow, p1)
+      else if tag = 4 then Some (IsLastRow, p1)
+      else if tag = 5 then Some (IsTransition, p1)
+      else if tag >= 6 andalso tag <= 8 then
+        (case read_u16le b len p1 of
+           None => None
+         | Some (x, p2) =>
+             (case read_u16le b len p2 of
+                None => None
+              | Some (y, p3) =>
+                  if x < idx andalso y < idx then
+                    Some (if tag = 6 then Add x y else if tag = 7 then Sub x y else Mul x y, p3)
+                  else None))
+      else if tag = 9 then
+        (case read_u16le b len p1 of
+           Some (x, p2) => if x < idx then Some (Neg x, p2) else None
+         | None => None)
+      else if tag >= 10 andalso tag <= 15 then
+        let
+          val code = tag - 10
+          val src = if code div 2 = 0 then Preprocessed else if code div 2 = 1 then Main else Stage2
+          val off = if code mod 2 = 0 then Current else Next
+        in
+          case read_u16le b len p1 of
+            Some (col, p2) => Some (Var src off col, p2)
+          | None => None
+        end
+      else None;
+
+fun read_u16_array_loop b len pos arr i n =
+  if i = n then Some (arr, pos)
+  else
+    case read_u16le b len pos of
+      None => None
+    | Some (v, p') => (Array.update arr i v; read_u16_array_loop b len p' arr (i + 1) n);
+
+fun read_nodes_loop b len pos arr i n =
+  if i = n then Some (arr, pos)
+  else
+    case read_graph_node b len pos i of
+      None => None
+    | Some (nd, p') => (Array.update arr i nd; read_nodes_loop b len p' arr (i + 1) n);
+
+fun read_lookups_loop b len pos arr i n =
+  if i = n then Some (arr, pos)
+  else
+    case read_u16le b len pos of
+      None => None
+    | Some (mult, p1) =>
+        (case read_u16le b len p1 of
+           None => None
+         | Some (argc, p2) =>
+             if argc > len - p2 then None
+             else
+               case read_u16_array_loop b len p2 (Array.array argc 0) 0 argc of
+                 None => None
+               | Some (args, p3) =>
+                   (Array.update arr i (CompiledLookup mult args);
+                    read_lookups_loop b len p3 arr (i + 1) n));
+
+val dummy_lookup = CompiledLookup 0 (Array.array 0 0);
+val dummy_circuit = SysCircuit 0 0 0 0 1 0 (Array.array 0 IsFirstRow) (Array.array 0 0) (Array.array 0 dummy_lookup);
+
+fun read_sys_circuit b len pos =
+  case read_u16le b len pos of None => None | Some (mw, p1) =>
+  case read_u16le b len p1 of None => None | Some (pw, p2) =>
+  case read_u32le b len p2 of None => None | Some (ph, p3) =>
+  case read_u16le b len p3 of None => None | Some (mcd, p4) =>
+  case read_u8 b len p4 of None => None | Some (lgs, p5) =>
+  case read_u16le b len p5 of None => None | Some (nc, p6) =>
+  case read_u16le b len p6 of None => None | Some (lpl, p7) =>
+    if lpl > nc orelse nc > len - p7 then None
+    else
+      case read_nodes_loop b len p7 (Array.array nc IsFirstRow) 0 nc of
+        None => None
+      | Some (nodes, p8) =>
+      case read_u16le b len p8 of None => None | Some (zc, p9) =>
+        if zc > len - p9 then None
+        else
+          case read_u16_array_loop b len p9 (Array.array zc 0) 0 zc of
+            None => None
+          | Some (zeros, p10) =>
+          case read_u16le b len p10 of None => None | Some (lc, p11) =>
+            if lc > len - p11 then None
+            else
+              case read_lookups_loop b len p11 (Array.array lc dummy_lookup) 0 lc of
+                None => None
+              | Some (lookups, p12) =>
+                  Some (SysCircuit mw pw ph mcd lgs lpl nodes zeros lookups, p12);
+
+fun read_circuits_loop b len pos arr i n =
+  if i = n then Some (arr, pos)
+  else
+    case read_sys_circuit b len pos of
+      None => None
+    | Some (c, p') => (Array.update arr i c; read_circuits_loop b len p' arr (i + 1) n);
+
+fun read_digests_loop b len pos arr i n =
+  if i = n then Some (arr, pos)
+  else
+    case read_bytes_n b len pos 32 of
+      None => None
+    | Some (d, p') => (Array.update arr i d; read_digests_loop b len p' arr (i + 1) n);
+
+fun read_prep_indices_loop b len pos arr i n =
+  if i = n then Some (arr, pos)
+  else
+    case read_u16le b len pos of
+      None => None
+    | Some (idx, p') =>
+        (Array.update arr i (if idx = no_prep_index then None else Some idx);
+         read_prep_indices_loop b len p' arr (i + 1) n);
+
+fun decode_raw b =
+  let val len = Word8Array.length b in
+    case read_u16le b len 0 of None => None | Some (pv, p1) =>
+    if pv <> 6 then None else
+    case read_u16le b len p1 of None => None | Some (ed, p2) =>
+    if ed <> 3 then None else
+    case read_u16le b len p2 of None => None | Some (fb, p3) =>
+    if fb <> 1 then None else
+    case read_bytes_n b len p3 32 of None => None | Some (vkd, p4) =>
+    case read_u16le b len p4 of None => None | Some (lb, p5) =>
+    case read_u16le b len p5 of None => None | Some (ch, p6) =>
+    case read_u16le b len p6 of None => None | Some (lfp, p7) =>
+    case read_u16le b len p7 of None => None | Some (mla, p8) =>
+    case read_u16le b len p8 of None => None | Some (nq, p9) =>
+    case read_u16le b len p9 of None => None | Some (cpb, p10) =>
+    case read_u16le b len p10 of None => None | Some (qpb, p11) =>
+    case read_u16le b len p11 of None => None | Some (cc, p12) =>
+    if cc > len - p12 then None else
+    case read_circuits_loop b len p12 (Array.array cc dummy_circuit) 0 cc of
+      None => None
+    | Some (circuits, p13) =>
+    case read_u8 b len p13 of None => None | Some (ot, p14) =>
+      let
+        val commit_res =
+          if ot = 0 then Some (None, p14)
+          else if ot = 1 then
+            (case read_u16le b len p14 of
+               None => None
+             | Some (cap_len, p15) =>
+                 if not (is_pow2 cap_len) orelse cap_len * 32 > len - p15 then None
+                 else
+                   case read_digests_loop b len p15 (Array.array cap_len (Word8Array.array 0 b0_w8)) 0 cap_len of
+                     None => None
+                   | Some (cap, p16) => Some (Some cap, p16))
+          else None
+      in
+        case commit_res of
+          None => None
+        | Some (pcomm, p17) =>
+            case read_prep_indices_loop b len p17 (Array.array cc None) 0 cc of
+              None => None
+            | Some (pidxs, p18) =>
+                if p18 <> len then None
+                else Some (StarkSystem vkd (StarkParams lb ch lfp mla nq cpb qpb) circuits pcomm pidxs)
+      end
+  end;
+
+(* 5. Structural, Security-Floor & Cryptographic Validation *)
+
+fun check_security_floor params =
+  case params of
+    StarkParams lb ch lfp mla nq cpb qpb =>
+      if ch <> 0 orelse lfp <> 0 orelse mla <> 1 then False
+      else if lb < 1 orelse lb > 4 then False
+      else if cpb > max_proof_of_work_bits orelse qpb > max_proof_of_work_bits then False
+      else
+        let val min_q = if lb = 1 then 128 else if lb = 2 then 64 else if lb = 3 then 43 else 32 in
+          nq >= min_q andalso nq * lb + qpb >= 128
+        end;
+
+fun sweep_degrees_loop nodes degs i n =
+  if i = n then Some degs
+  else
+    case Array.sub nodes i of
+      Const _ _ => (Array.update degs i 0; sweep_degrees_loop nodes degs (i + 1) n)
+    | PublicInput _ => (Array.update degs i 0; sweep_degrees_loop nodes degs (i + 1) n)
+    | IsTransition => (Array.update degs i 0; sweep_degrees_loop nodes degs (i + 1) n)
+    | Var _ _ _ => (Array.update degs i 1; sweep_degrees_loop nodes degs (i + 1) n)
+    | IsFirstRow => (Array.update degs i 1; sweep_degrees_loop nodes degs (i + 1) n)
+    | IsLastRow => (Array.update degs i 1; sweep_degrees_loop nodes degs (i + 1) n)
+    | Add a b =>
+        if a < i andalso b < i then
+          (Array.update degs i (max_int (Array.sub degs a) (Array.sub degs b));
+           sweep_degrees_loop nodes degs (i + 1) n)
+        else None
+    | Sub a b =>
+        if a < i andalso b < i then
+          (Array.update degs i (max_int (Array.sub degs a) (Array.sub degs b));
+           sweep_degrees_loop nodes degs (i + 1) n)
+        else None
+    | Mul a b =>
+        if a < i andalso b < i then
+          let val s = Array.sub degs a + Array.sub degs b in
+            if s > max_node_degree then None
+            else (Array.update degs i s; sweep_degrees_loop nodes degs (i + 1) n)
+          end
+        else None
+    | Neg a =>
+        if a < i then (Array.update degs i (Array.sub degs a); sweep_degrees_loop nodes degs (i + 1) n)
+        else None;
+
+fun sweep_degrees nodes =
+  let val n = Array.length nodes in sweep_degrees_loop nodes (Array.array n 0) 0 n end;
+
+fun check_zeros_no_stage2 nodes zeros =
+  let
+    val n = Array.length nodes
+    val nz = Array.length zeros
+    val reached = Array.array n False
+    fun mark_zeros i =
+      if i = nz then True
+      else
+        let val z = Array.sub zeros i in
+          if z < n then (Array.update reached z True; mark_zeros (i + 1)) else False
+        end
+    fun sweep k =
+      if k = n then True
+      else
+        let val id = n - 1 - k in
+          if not (Array.sub reached id) then sweep (k + 1)
+          else
+            case Array.sub nodes id of
+              Var Stage2 _ _ => False
+            | Add a b => (if a < n then Array.update reached a True else ();
+                          if b < n then Array.update reached b True else ();
+                          sweep (k + 1))
+            | Sub a b => (if a < n then Array.update reached a True else ();
+                          if b < n then Array.update reached b True else ();
+                          sweep (k + 1))
+            | Mul a b => (if a < n then Array.update reached a True else ();
+                          if b < n then Array.update reached b True else ();
+                          sweep (k + 1))
+            | Neg a => (if a < n then Array.update reached a True else (); sweep (k + 1))
+            | _ => sweep (k + 1)
+        end
+  in
+    mark_zeros 0 andalso sweep 0
+  end;
+
+fun derive_lookup_degree degs lookups lgs =
+  let
+    val k = if lgs = 0 then 1 else lgs
+    val n_lk = Array.length lookups
+    val num_groups = (n_lk + k - 1) div k
+    fun arg_max args ai n_a acc =
+      if ai = n_a then acc
+      else arg_max args (ai + 1) n_a (max_int acc (Array.sub degs (Array.sub args ai)))
+    fun group_loop g ldeg =
+      if g = num_groups then ldeg
+      else
+        let
+          val start = g * k
+          val stop = min_int (start + k) n_lk
+          val glen = stop - start
+          val m_degs = Array.array glen 0
+          fun pass1 j sum =
+            if j = stop then sum
+            else
+              case Array.sub lookups j of
+                CompiledLookup _ args =>
+                  let val md = arg_max args 0 (Array.length args) 0 in
+                    Array.update m_degs (j - start) md;
+                    pass1 (j + 1) (sum + md)
+                  end
+          val sum = pass1 start 0
+          val ldeg1 = max_int ldeg (sum + 1)
+          fun pass2 off acc =
+            if off = glen then acc
+            else
+              case Array.sub lookups (start + off) of
+                CompiledLookup mult _ =>
+                  let val mt = Array.sub degs mult + (sum - Array.sub m_degs off) in
+                    pass2 (off + 1) (max_int acc mt)
+                  end
+        in
+          group_loop (g + 1) (pass2 0 ldeg1)
+        end
+  in
+    group_loop 0 1
+  end;
+
+fun validate_circuit log_blowup c =
+  case c of
+    SysCircuit mw pw ph mcd lgs lpl nodes zeros lookups =>
+      let
+        val n = Array.length nodes
+        val nz = Array.length zeros
+        val nlk = Array.length lookups
+      in
+        if ph = 0 andalso pw <> 0 then 2
+        else if ph <> 0 andalso (pw = 0 orelse not (is_pow2 ph)) then 2
+        else if lgs < 1 orelse lgs > max_lookup_group then 2
+        else if lpl > n then 2
+        else
+          let
+            fun chk_topo i =
+              if i = n then True
+              else children_lt i (Array.sub nodes i) andalso chk_topo (i + 1)
+          in
+            if not (chk_topo 0) then 3
+            else
+              case sweep_degrees nodes of
+                None => 3
+              | Some degs =>
+                  let
+                    val s2w = stage2_width lgs nlk
+                    fun chk_bounds i =
+                      if i = n then True
+                      else
+                        let val ok =
+                          case Array.sub nodes i of
+                            PublicInput idx => idx < lookup_num_publics
+                          | Var Preprocessed _ col => col < pw
+                          | Var Main _ col => col < mw
+                          | Var Stage2 _ col => col < s2w
+                          | _ => True
+                        in ok andalso chk_bounds (i + 1) end
+                    fun chk_zeros i umd =
+                      if i = nz then Some umd
+                      else
+                        let val z = Array.sub zeros i in
+                          if z >= n then None else chk_zeros (i + 1) (max_int umd (Array.sub degs z))
+                        end
+                    fun chk_plain i =
+                      if i = lpl then True
+                      else is_lookup_plain (Array.sub nodes i) andalso chk_plain (i + 1)
+                    fun chk_lk_args args ai na =
+                      if ai = na then True
+                      else Array.sub args ai < lpl andalso chk_lk_args args (ai + 1) na
+                    fun chk_lks i =
+                      if i = nlk then True
+                      else
+                        case Array.sub lookups i of
+                          CompiledLookup mult args =>
+                            mult < lpl andalso chk_lk_args args 0 (Array.length args) andalso chk_lks (i + 1)
+                  in
+                    if not (chk_bounds 0) then 4
+                    else
+                      case chk_zeros 0 0 of
+                        None => 4
+                      | Some user_max_deg =>
+                          if not (chk_plain 0) orelse not (chk_lks 0) then 5
+                          else if not (check_zeros_no_stage2 nodes zeros) then 6
+                          else
+                            let
+                              val ldeg = derive_lookup_degree degs lookups lgs
+                              val exp_max = max_int user_max_deg ldeg
+                            in
+                              if exp_max <> mcd then 7
+                              else if not (respects_blowup_budget log_blowup mcd) then 7
+                              else 0
+                            end
+                  end
+          end
+      end;
+
+fun vk_digest_preimage circuits =
+  let
+    val nc = Array.length circuits
+    val bb0 = push_u64le (push_u8 (push_u64le (bbuf_new 1024) 3) 2) nc
+    fun ser_nodes nodes i n bb =
+      if i = n then bb
+      else
+        let val bb1 =
+          case Array.sub nodes i of
+            Const lo hi => push_u32le (push_u32le (push_u8 bb 0) lo) hi
+          | Var src off col =>
+              let
+                val st = case src of Preprocessed => 0 | Main => 1 | Stage2 => 2
+                val ot = case off of Current => 0 | Next => 1
+              in push_u32le (push_u8 (push_u8 (push_u8 bb 1) st) ot) col end
+          | PublicInput idx => push_u32le (push_u8 bb 2) idx
+          | IsFirstRow => push_u8 bb 3
+          | IsLastRow => push_u8 bb 4
+          | IsTransition => push_u8 bb 5
+          | Add a b => push_u32le (push_u32le (push_u8 bb 6) a) b
+          | Sub a b => push_u32le (push_u32le (push_u8 bb 7) a) b
+          | Mul a b => push_u32le (push_u32le (push_u8 bb 8) a) b
+          | Neg a => push_u32le (push_u8 bb 9) a
+        in ser_nodes nodes (i + 1) n bb1 end
+    fun ser_u32s arr i n bb =
+      if i = n then bb else ser_u32s arr (i + 1) n (push_u32le bb (Array.sub arr i))
+    fun ser_lookups lks i n bb =
+      if i = n then bb
+      else
+        case Array.sub lks i of
+          CompiledLookup mult args =>
+            let
+              val na = Array.length args
+              val bb1 = push_u64le (push_u32le bb mult) na
+              val bb2 = ser_u32s args 0 na bb1
+            in ser_lookups lks (i + 1) n bb2 end
+    fun ser_circuits ci bb =
+      if ci = nc then bb
+      else
+        case Array.sub circuits ci of
+          SysCircuit mw pw ph mcd lgs lpl nodes zeros lookups =>
+            let
+              val nn = Array.length nodes
+              val nz = Array.length zeros
+              val nlk = Array.length lookups
+              val degs = case sweep_degrees nodes of Some d => d | None => Array.array 0 0
+              val ndegs = Array.length degs
+              fun max_z i acc =
+                if i = nz then acc
+                else
+                  let
+                    val z = Array.sub zeros i
+                    val d = if z < ndegs then Array.sub degs z else 0
+                  in max_z (i + 1) (max_int acc d) end
+              val umd = max_z 0 0
+              val b1 = push_u64le bb mw
+              val b2 = push_u64le b1 pw
+              val b3 = push_u64le b2 ph
+              val b4 = push_u64le b3 nlk
+              val b5 = push_u64le b4 (stage2_width lgs nlk)
+              val b6 = push_u64le b5 lookup_num_publics
+              val b7 = push_u64le b6 lgs
+              val b8 = push_u64le b7 (constraint_count lgs nlk nz)
+              val b9 = push_u64le b8 mcd
+              val b10 = push_u64le b9 lpl
+              val b11 = push_u32le b10 umd
+              val b12 = push_u64le b11 nn
+              val b13 = ser_nodes nodes 0 nn b12
+              val b14 = push_u64le b13 nz
+              val b15 = ser_u32s zeros 0 nz b14
+              val b16 = push_u64le b15 nlk
+              val b17 = ser_lookups lookups 0 nlk b16
+            in ser_circuits (ci + 1) b17 end
+  in
+    ser_circuits 0 bb0
+  end;
+
+fun check_preprocessed_trailer sys =
+  case sys of
+    StarkSystem _ (StarkParams lb ch _ _ _ _ _) circuits pcomm pidxs =>
+      let
+        val nc = Array.length circuits
+        fun walk ci ranked mpl =
+          if ci = nc then Some (ranked, mpl)
+          else
+            case Array.sub circuits ci of
+              SysCircuit _ _ ph _ _ _ _ _ _ =>
+                let val has_prep = ph > 0 in
+                  case Array.sub pidxs ci of
+                    None => if has_prep then None else walk (ci + 1) ranked mpl
+                  | Some v =>
+                      if not has_prep orelse v <> ranked then None
+                      else walk (ci + 1) (ranked + 1) (max_int mpl (nat_log2 ph))
+                end
+      in
+        if Array.length pidxs <> nc then False
+        else
+          case walk 0 0 0 of
+            None => False
+          | Some (ranked, mpl) =>
+              (case (pcomm, ranked <> 0) of
+                 (Some cap, True) =>
+                   let
+                     val cap_len = Array.length cap
+                     val shift = min_int ch (mpl + lb)
+                   in
+                     is_pow2 cap_len andalso shift < 32 andalso cap_len = pow2 shift
+                   end
+               | (None, False) => True
+               | _ => False)
+      end;
+
+fun bytes_eq32_loop a b i =
+  if i = 32 then True
+  else if Word8Array.sub a i <> Word8Array.sub b i then False
+  else bytes_eq32_loop a b (i + 1);
+
+fun first_word_le b =
+  Word8.toInt (Word8Array.sub b 0)
+  + Word8.toInt (Word8Array.sub b 1) * 256
+  + Word8.toInt (Word8Array.sub b 2) * 65536
+  + Word8.toInt (Word8Array.sub b 3) * 16777216;
+
+fun validate_circuits_loop lb circuits i n =
+  if i = n then 0
+  else
+    let val rc = validate_circuit lb (Array.sub circuits i) in
+      if rc <> 0 then rc else validate_circuits_loop lb circuits (i + 1) n
+    end;
+
+fun validate_v6 raw =
+  case decode_raw raw of
+    None => (False, 1)
+  | Some sys =>
+      (case sys of
+         StarkSystem vkd params circuits _ _ =>
+           if not (check_security_floor params) then (False, 2)
+           else
+             let
+               val lb = case params of StarkParams x _ _ _ _ _ _ => x
+               val rc = validate_circuits_loop lb circuits 0 (Array.length circuits)
+             in
+               if rc <> 0 then (False, rc)
+               else if not (check_preprocessed_trailer sys) then (False, 8)
+               else
+                 let
+                   val pre = vk_digest_preimage circuits
+                   val exp_d = case pre of BBuf arr plen => derive_key_bytes_len vk_ctx_bytes arr plen
+                 in
+                   if not (bytes_eq32_loop exp_d vkd 0) then (False, 9)
+                   else (True, first_word_le (hash_bytes raw))
+                 end
+             end);
+
+(* 6. Deterministic Synthetic Protocol v6 VK Stream *)
+
+fun encode_node bb nd =
+  case nd of
+    Const lo hi =>
+      if hi = 0 andalso lo <= 65535 then push_u16le (push_u8 bb 0) lo
+      else push_u32le (push_u32le (push_u8 bb 1) lo) hi
+  | PublicInput idx => push_u8 (push_u8 bb 2) idx
+  | IsFirstRow => push_u8 bb 3
+  | IsLastRow => push_u8 bb 4
+  | IsTransition => push_u8 bb 5
+  | Add a b => push_u16le (push_u16le (push_u8 bb 6) a) b
+  | Sub a b => push_u16le (push_u16le (push_u8 bb 7) a) b
+  | Mul a b => push_u16le (push_u16le (push_u8 bb 8) a) b
+  | Neg a => push_u16le (push_u8 bb 9) a
+  | Var src off col =>
+      let
+        val s = case src of Preprocessed => 0 | Main => 1 | Stage2 => 2
+        val ot = case off of Current => 0 | Next => 1
+      in push_u16le (push_u8 bb (10 + s * 2 + ot)) col end;
+
+fun mk_circuit seed ci tamper_kind =
+  let
+    val mw = 8 + (seed + ci) mod 4
+    val has_prep = (ci = 0)
+    val pw = if has_prep then 4 else 0
+    val ph = if has_prep then 64 else 0
+    val extra = 8 + (seed + ci) mod 5
+    val nn = 23 + extra * 4
+    val nodes = Array.array nn IsFirstRow
+    val zeros = Array.array extra 0
+    val big_lo0 = 65537 + (seed * 97 + ci * 13) mod 60000
+    val big_hi0 = 305419776 + (seed + ci) mod 200
+    val big_lo = if tamper_kind = 3 andalso ci = 0 then 1 else big_lo0
+    val big_hi = if tamper_kind = 3 andalso ci = 0 then 4294967295 else big_hi0
+    val _ = Array.update nodes 0 (Const ((seed * 17 + ci * 3 + 1) mod 65000) 0)
+    val _ = Array.update nodes 1 (Const big_lo big_hi)
+    val _ = Array.update nodes 2 (Var Main Current 0)
+    val _ = Array.update nodes 3 (Var Main Current 1)
+    val _ = Array.update nodes 4 (Var Main Current 2)
+    val _ = Array.update nodes 5 (Var Main Current 3)
+    val _ = Array.update nodes 6 (Var Main Next 0)
+    val _ = Array.update nodes 7 (Var Main Next 1)
+    val _ = Array.update nodes 8 (Var Main Next 2)
+    val _ = Array.update nodes 9 (Var Main Next 3)
+    val _ = if has_prep then
+              (Array.update nodes 10 (Var Preprocessed Current 0);
+               Array.update nodes 11 (Var Preprocessed Current 1))
+            else
+              (Array.update nodes 10 (Var Main Current 4);
+               Array.update nodes 11 (Var Main Current 5))
+    val _ = Array.update nodes 12 (Add 2 3)
+    val _ = Array.update nodes 13 (Sub 4 0)
+    val _ = Array.update nodes 14 (Add 5 1)
+    val _ = Array.update nodes 15 (Neg 12)
+    val _ = Array.update nodes 16 (Add 13 10)
+    val _ = Array.update nodes 17 (Sub 14 11)
+    val _ = Array.update nodes 18 (PublicInput ((seed + ci) mod 12))
+    val _ = Array.update nodes 19 IsFirstRow
+    val _ = Array.update nodes 20 IsLastRow
+    val _ = Array.update nodes 21 IsTransition
+    val _ = Array.update nodes 22 (Var Stage2 Current 0)
+    fun fill_extra k =
+      if k = extra then ()
+      else
+        let
+          val base = 23 + k * 4
+          val lhs = 2 + k mod 4
+          val rhs = 6 + k mod 4
+          val sel = if k mod 3 = 0 then 19 else if k mod 3 = 1 then 20 else 21
+          val a = if tamper_kind = 2 andalso ci = 0 andalso k = 0 then 22 else lhs
+        in
+          Array.update nodes base (Sub a rhs);
+          Array.update nodes (base + 1) (Mul base (12 + k mod 4));
+          Array.update nodes (base + 2) (Mul (base + 1) sel);
+          Array.update nodes (base + 3) (Sub (base + 2) 18);
+          Array.update zeros k (base + 3);
+          fill_extra (k + 1)
+        end
+    val _ = fill_extra 0
+    val lookups = Array.fromList [
+      CompiledLookup 0 (Array.fromList [12, 13]),
+      CompiledLookup 1 (Array.fromList [14, 15]),
+      CompiledLookup 0 (Array.fromList [16, 17])
+    ]
+  in
+    SysCircuit mw pw ph 3 2 18 nodes zeros lookups
+  end;
+
+fun mk_synthetic_vk idx =
+  let
+    val tamper_kind = if idx mod 5 = 4 then ((idx div 5) mod 4) + 1 else 0
+    val circuits = Array.fromList [
+      mk_circuit idx 0 tamper_kind,
+      mk_circuit idx 1 tamper_kind,
+      mk_circuit idx 2 tamper_kind
+    ]
+    val pre = vk_digest_preimage circuits
+    val vkd = case pre of BBuf arr plen => derive_key_bytes_len vk_ctx_bytes arr plen
+    val _ = if tamper_kind = 1 then
+              Word8Array.update vkd 0 (Word8.xorb (Word8Array.sub vkd 0) (Word8.fromInt 128))
+            else ()
+    val bb0 = push_u16le (push_u16le (push_u16le (bbuf_new 1024) 6) 3) 1
+    val bb1 = push_bytes bb0 vkd
+    val bb2 = push_u16le (push_u16le (push_u16le (push_u16le (push_u16le (push_u16le (push_u16le bb1 2) 0) 0) 1) 64) 16) 16
+    val bb3 = push_u16le bb2 3
+    fun enc_nodes nodes i n bb =
+      if i = n then bb else enc_nodes nodes (i + 1) n (encode_node bb (Array.sub nodes i))
+    fun enc_u16s arr i n bb =
+      if i = n then bb else enc_u16s arr (i + 1) n (push_u16le bb (Array.sub arr i))
+    fun enc_lks lks i n bb =
+      if i = n then bb
+      else
+        case Array.sub lks i of
+          CompiledLookup mult args =>
+            let
+              val na = Array.length args
+              val b1 = push_u16le (push_u16le bb mult) na
+            in enc_lks lks (i + 1) n (enc_u16s args 0 na b1) end
+    fun enc_circuits ci bb =
+      if ci = 3 then bb
+      else
+        case Array.sub circuits ci of
+          SysCircuit mw pw ph mcd lgs lpl nodes zeros lookups =>
+            let
+              val nn = Array.length nodes
+              val nz = Array.length zeros
+              val nlk = Array.length lookups
+              val b1 = push_u16le (push_u16le (push_u8 (push_u16le (push_u32le (push_u16le (push_u16le bb mw) pw) ph) mcd) lgs) nn) lpl
+              val b2 = enc_nodes nodes 0 nn b1
+              val b3 = enc_u16s zeros 0 nz (push_u16le b2 nz)
+              val b4 = enc_lks lookups 0 nlk (push_u16le b3 nlk)
+            in enc_circuits (ci + 1) b4 end
+    val bb4 = enc_circuits 0 bb3
+    val bb5 = push_bytes (push_u16le (push_u8 bb4 1) 1) (hash_bytes vkd)
+    val bb6 = push_u16le (push_u16le (push_u16le bb5 0) no_prep_index) no_prep_index
+    val bb7 = if tamper_kind = 4 then push_u8 bb6 0 else bb6
+  in
+    bbuf_to_bytes bb7
+  end;
+
+fun run_loop count idx vc acc =
+  if idx = count then vc * 1000000007 + acc
+  else
+    let
+      val (ok, v) = validate_v6 (mk_synthetic_vk idx)
+      val vc' = if ok then vc + 1 else vc
+      val acc' = (acc * 131 + v) mod 1000000007
+    in
+      run_loop count (idx + 1) vc' acc'
+    end;
+
+fun entry n =
+  let val count = if n = 0 then 1 else n in run_loop count 0 0 0 end;
+
+val _ =
+  case CommandLine.arguments () of
+    [s] =>
+      (case Int.fromNatString s of
+         Some n => TextIO.print (Int.toString (entry n) ^ "\n")
+       | None => (TextIO.print_err "usage: stark_key_validate N\n"; Runtime.exit 1))
+  | _ => (TextIO.print_err "usage: stark_key_validate N\n"; Runtime.exit 1);

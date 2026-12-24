@@ -1,0 +1,441 @@
+import IxCC.Cfg.Rc.NatCells
+import IxCC.Own.Plain.AlphaRename
+import IxCC.Own.Plain.NatDemand
+import IxCC.Own.Plain.Check
+
+/-! # Explicit word boxing and big literals under cells (`IxCC.Cfg.Rc.NatCells.Box`)
+
+An untrusted producer step of the cells route, run on the optimized `Fir` program before the
+ownership analysis. Under `NatCells.cellsLayout` a word-defined register (`WordDefs`) holds a raw
+64-bit word, and the source holds a literal below `2^64` there. A tagged position holds a natural
+from `2^63` on only as a cell, which the model holds as a counted `.loc` unless the value is a
+program literal. So every tagged use of a word-defined register gets an explicit coercion
+`y := UInt64.toNat x`: the model places its result with `placeNat`, and the lowering builds the
+matching counted cell. Every store into a `.packed .w64` array of a value that is neither a word
+source nor certified below `2^64` gets the inverse `y := UInt64.ofNat v`, a word result that the
+array stores raw. Both coercions are the identity on every value the shape certificate admits
+there (a natural below `2^64`).
+
+A natural literal from `2^63` on (`bigLit`) at a position the cells lowering may coerce tagged
+gets `y := n + 0` (`litRhs`, by `litCode`): the model places that sum with `placeNat` as a counted
+natural, the ownership analysis treats it as any owned primitive result, and the lowering folds
+the all-literal sum into a counted leaf cell (`Rt.NatCells.litFold`). So no register and no heap
+field holds a big literal. `n + 0` is `n` on every value, so this rewrite needs no certificate;
+where a position cannot be told raw, it is rewritten.
+
+The word-defined registers are found here by a transcription of `WordDefs.wordDefs` on `Fir`; the
+gates on the consumed program (`NatCells.wordBoxingRefusal`, the big-literal gate) and
+`WordDefs.checkPackedStores` (on the lowered `Fir`) check the outcome, and nothing here is
+trusted. -/
+
+set_option autoImplicit false
+
+namespace IxCC.Cfg.Rc.NatCells.Box
+
+open IxCC.Fir (Var FunId JoinId Arg Rhs Code Alt)
+open IxCC.Cfg.Rc.WordDefs (WordDefs wordArg wordResult)
+
+/-! ## The word-defined registers on `Fir` -/
+
+/-- `WordDefs.wordRhs` on a `Fir` right-hand side: a word-result operation, a packed element
+read, a copy of a word source, or a call of a function in `W.rets`. -/
+def wordRhs (L : Raw.ArrLayout) (W : WordDefs) (f : FunId) : Rhs → Bool
+  | .prim (.word _ op) _ => wordResult op
+  | .prim (.arr .get) (a :: _) => !(L.argArrKind f a).isBoxed
+  | .arg a => wordArg W f a
+  | .call g _ => W.ret g
+  | _ => false
+
+/-- The member parameters of `g` that a call from `f` passes something other than a word
+source. -/
+def callBad (F : Fir.Program) (W : WordDefs) (f g : FunId) (as : List Arg) :
+    List (Nat × Nat) :=
+  match F.fun? g with
+  | some gd => (((gd.params.map (·.1)).zip as).filter fun (p, a) =>
+      W.mem g p && !wordArg W f a).map fun (p, _) => (g, p)
+  | none => []
+
+/-- Members to drop, and functions to drop from `W.rets`. -/
+abbrev Drops := List (Nat × Nat) × List Nat
+
+def Drops.join (a b : Drops) : Drops := (a.1 ++ b.1, a.2 ++ b.2)
+
+mutual
+/-- `WordDefs.violations` of one body of `f` (`jps`: the join points in scope with their
+parameters). -/
+def dropsCode (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId)
+    (jps : List (JoinId × List Var)) : Code → Drops
+  | .bind x rhs k =>
+    let here := (if W.mem f x && !wordRhs L W f rhs then [(f, x)] else []) ++
+      match rhs with
+      | .call g as => callBad F W f g as
+      | _ => []
+    Drops.join (here, []) (dropsCode F L W f jps k)
+  | .jp j ps _ b k =>
+    Drops.join (dropsCode F L W f ((j, ps) :: jps) b) (dropsCode F L W f ((j, ps) :: jps) k)
+  | .jmp j as =>
+    match jps.lookup j with
+    | some ps => (((ps.zip as).filter fun (p, a) => W.mem f p && !wordArg W f a).map
+        fun (p, _) => (f, p), [])
+    | none => ([], [])
+  | .case _ alts d => Drops.join (dropsAlts F L W f jps alts) (dropsOpt F L W f jps d)
+  | .ret a => ([], if W.ret f && !wordArg W f a then [f] else [])
+  | .tcall g as => (callBad F W f g as, if W.ret f && !W.ret g then [f] else [])
+  | .trap => ([], [])
+def dropsAlts (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId)
+    (jps : List (JoinId × List Var)) : List Alt → Drops
+  | [] => ([], [])
+  | .mk _ b :: rest => Drops.join (dropsCode F L W f jps b) (dropsAlts F L W f jps rest)
+def dropsOpt (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId)
+    (jps : List (JoinId × List Var)) : Option Code → Drops
+  | none => ([], [])
+  | some c => dropsCode F L W f jps c
+end
+
+/-- The members dropped in one round: the roots' parameters and results, and every violation of
+a body. -/
+def violations (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) : Drops :=
+  let roots := F.exports.flatMap fun r =>
+    match F.fun? r with
+    | some rd => rd.params.map fun p => (r, p.1)
+    | none => []
+  Drops.join (roots, F.exports)
+    (F.funs.toList.foldl (fun acc (f, fd) => Drops.join acc (dropsCode F L W f [] fd.body))
+      ([], []))
+
+/-- `WordDefs.wordDefs` on `Fir`: the greatest set the rounds reach from the candidates of `L`. -/
+def wordDefs (F : Fir.Program) (L : Raw.ArrLayout) : WordDefs :=
+  let W₀ := WordDefs.candidates L
+  go (W₀.vars.toList.foldl (fun n (_, s) => n + s.toList.length) W₀.rets.toList.length + 1) W₀
+where
+  go : Nat → WordDefs → WordDefs
+    | 0, _ => {}
+    | fuel + 1, W =>
+      let (vs, rs) := violations F L W
+      let vs := vs.filter fun (f, x) => W.mem f x
+      let rs := rs.filter W.ret
+      if vs.isEmpty && rs.isEmpty then W else go fuel (W.drop vs rs)
+
+/-! ## The coercions -/
+
+/-- `y := UInt64.toNat a`: the natural of a word, placed as a counted natural. -/
+def toNatRhs (a : Arg) : Rhs := .prim (.word .w64 .toNat) [a]
+
+/-- `y := UInt64.ofNat a`: the word of a natural below `2^64`. -/
+def ofNatRhs (a : Arg) : Rhs := .prim (.word .w64 .ofNat) [a]
+
+/-- What the rewrite of function `f` reads: the program, the cells layout `L` over `W`, and the
+certified shapes of `f`'s registers. -/
+structure Ctx where
+  F : Fir.Program
+  L : Raw.ArrLayout
+  W : WordDefs
+  f : FunId
+  shapes : Src.NatMap IxCC.Shape.Shape
+
+namespace Ctx
+
+def isW (c : Ctx) : Arg → Bool
+  | .var y => c.W.mem c.f y
+  | _ => false
+
+def tagged (c : Ctx) (x : Var) : Bool := (c.L.varWidth c.f x).isNone
+
+/-- Which parameters of `g` are tagged. -/
+def paramsTagged (c : Ctx) (g : FunId) : List Bool :=
+  match c.F.fun? g with
+  | some gd => gd.params.map fun p => (c.L.varWidth g p.1).isNone
+  | none => []
+
+/-- Whether a value stored into a `.packed .w64` array needs `ofNat`: it is not
+`WordDefs.packedValueOk`, and its certified shape is below `2^64`. -/
+def needsUnbox (c : Ctx) (v : Arg) : Bool :=
+  let fs := c.L.cert.fn c.f
+  !WordDefs.packedValueOk fs c.W c.f v && (Fir.Shape.argShape fs v).le (.natLt (2 ^ 64))
+
+end Ctx
+
+/-- Bindings, in order, then `k`. -/
+def wrap (bs : List (Var × Rhs)) (k : Code) : Code :=
+  bs.foldr (fun (y, r) k => .bind y r k) k
+
+/-- `a` as it reaches a position that needs `rhs a` exactly when `need a` (the next fresh
+variable `n`): the binding to emit, the operand, and the next fresh variable. -/
+def coerceIf (need : Bool) (rhs : Arg → Rhs) (a : Arg) (n : Nat) :
+    List (Var × Rhs) × Arg × Nat :=
+  if need then ([(n, rhs a)], .var n, n + 1) else ([], a, n)
+
+/-- `as` with each word-defined operand at a tagged position (`tagged`, by position; an operand
+past its end is left as it is) coerced by `toNat`. -/
+def boxArgs (c : Ctx) : List Bool → List Arg → Nat → List (Var × Rhs) × List Arg × Nat
+  | _, [], n => ([], [], n)
+  | ts, a :: as, n =>
+    let (b, a', n) := coerceIf (ts.headD false && c.isW a) toNatRhs a n
+    let (bs, as', n) := boxArgs c ts.tail as n
+    (b ++ bs, a' :: as', n)
+
+/-- Which operand positions of the array operation `x := op as` are tagged in the cells wrapper of
+element kind `k`: every position when `k` is boxed or for `empty`/`size`/`toLimbs`/`ofLimbs`
+(whose wrapper width list is empty), and the `none` positions of the packed wrapper otherwise
+(`get`, `set`, `push`, `pop`, `append`, `extract`, `copySlice`, `ofList`, `toList`, `replicate`). -/
+def arrOpTagged (k : Rt.Rc.Array.ElemKind) (op : Src.ArrOp) (as : List Arg) : List Bool :=
+  match k with
+  | .boxed => as.map fun _ => true
+  | .packed _ =>
+    match op with
+    | .empty | .size | .toLimbs | .ofLimbs => as.map fun _ => true
+    | .replicate => [false, false]
+    | .get => [true, false]
+    | .set => [true, false, false]
+    | .push => [true, false]
+    | .pop => [true]
+    | .append => [true, true]
+    | .extract => [true, false, false]
+    | .copySlice => [true, false, true, false, false]
+    | .ofList => [true]
+    | .toList => [true]
+
+/-- For a `.packed .w64` store (`set`, `push`, `replicate`), coerce the stored element by
+`UInt64.ofNat` when `c.needsUnbox`; leave every other array operation unchanged. -/
+def arrUnbox (c : Ctx) (k : Rt.Rc.Array.ElemKind) (op : Src.ArrOp) (as : List Arg) (n : Nat) :
+    List (Var × Rhs) × List Arg × Nat :=
+  if k == .packed .w64 then
+    match op, as with
+    | .set, [a, i, v] =>
+      let (bs, v', n) := coerceIf (c.needsUnbox v) ofNatRhs v n
+      (bs, [a, i, v'], n)
+    | .push, [a, v] =>
+      let (bs, v', n) := coerceIf (c.needsUnbox v) ofNatRhs v n
+      (bs, [a, v'], n)
+    | .replicate, [m, v] =>
+      let (bs, v', n) := coerceIf (c.needsUnbox v) ofNatRhs v n
+      (bs, [m, v'], n)
+    | _, _ => ([], as, n)
+  else ([], as, n)
+
+/-- The bindings replacing `x := rhs` of `c.f`. For `.prim (.arr op) as`, derives the element kind
+`k` from `ArrayNative.arrOpKind c.L c.f x op as true`, coerces every word-defined operand at a
+tagged wrapper position (`arrOpTagged k op as`: all positions for boxed ops and for
+`empty`/`size`/`toLimbs`/`ofLimbs`, and the `none` positions of `runtimeParamWidths` otherwise) by
+`UInt64.toNat`, and then coerces the stored element of `.packed .w64` `set`/`push`/`replicate` by
+`UInt64.ofNat` when `c.needsUnbox`. -/
+def boxBind (c : Ctx) (x : Var) (rhs : Rhs) (n : Nat) : List (Var × Rhs) × Nat :=
+  let all (as : List Arg) : List Bool := as.map fun _ => true
+  match rhs with
+  | .ctor ci as =>
+    let (bs, as', n) := boxArgs c (all as) as n
+    (bs ++ [(x, .ctor ci as')], n)
+  | .prim (.arr op) as =>
+    let k := ArrayNative.arrOpKind c.L c.f x op as true
+    let (bs1, as1, n) := boxArgs c (arrOpTagged k op as) as n
+    let (bs2, as2, n) := arrUnbox c k op as1 n
+    (bs1 ++ bs2 ++ [(x, .prim (.arr op) as2)], n)
+  | .prim (.word ..) _ => ([(x, rhs)], n)
+  | .prim op as =>
+    if rawLowered c.L c.shapes c.f x op as then ([(x, rhs)], n)
+    else
+      let (bs, as', n) := boxArgs c (all as) as n
+      (bs ++ [(x, .prim op as')], n)
+  | .arg a =>
+    let (bs, a', n) := coerceIf (c.tagged x && c.isW a) toNatRhs a n
+    (bs ++ [(x, .arg a')], n)
+  | .call g as =>
+    let (bs, as', n) := boxArgs c (c.paramsTagged g) as n
+    if c.tagged x && c.W.ret g then (bs ++ [(n, .call g as'), (x, toNatRhs (.var n))], n + 1)
+    else (bs ++ [(x, .call g as')], n)
+  | .proj .. => ([(x, rhs)], n)
+
+mutual
+/-- A body of `c.f` with every coercion in place (`jps`: the join points in scope with their
+parameters; `n`: the next fresh variable). -/
+def boxCode (c : Ctx) (jps : List (JoinId × List Var)) : Code → Nat → Code × Nat
+  | .bind x rhs k, n =>
+    let (bs, n) := boxBind c x rhs n
+    let (k', n) := boxCode c jps k n
+    (wrap bs k', n)
+  | .jp j ps r b k, n =>
+    let (b', n) := boxCode c ((j, ps) :: jps) b n
+    let (k', n) := boxCode c ((j, ps) :: jps) k n
+    (.jp j ps r b' k', n)
+  | .jmp j as, n =>
+    let ts := ((jps.lookup j).getD []).map c.tagged
+    let (bs, as', n) := boxArgs c ts as n
+    (wrap bs (.jmp j as'), n)
+  | .case x alts d, n =>
+    let (alts', n) := boxAlts c jps alts n
+    let (d', n) := boxOpt c jps d n
+    (.case x alts' d', n)
+  | .ret a, n =>
+    let (bs, a', n) := coerceIf ((c.L.retWidth c.f).isNone && c.isW a) toNatRhs a n
+    (wrap bs (.ret a'), n)
+  | .tcall g as, n =>
+    let (bs, as', n) := boxArgs c (c.paramsTagged g) as n
+    if (c.L.retWidth c.f).isNone && c.W.ret g then
+      (wrap (bs ++ [(n, .call g as'), (n + 1, toNatRhs (.var n))]) (.ret (.var (n + 1))), n + 2)
+    else (wrap bs (.tcall g as'), n)
+  | .trap, n => (.trap, n)
+def boxAlts (c : Ctx) (jps : List (JoinId × List Var)) : List Alt → Nat → List Alt × Nat
+  | [], n => ([], n)
+  | .mk key b :: rest, n =>
+    let (b', n) := boxCode c jps b n
+    let (rest', n) := boxAlts c jps rest n
+    (.mk key b' :: rest', n)
+def boxOpt (c : Ctx) (jps : List (JoinId × List Var)) : Option Code → Nat → Option Code × Nat
+  | none, n => (none, n)
+  | some b, n =>
+    let (b', n) := boxCode c jps b n
+    (some b', n)
+end
+
+/-- Function `f` with every coercion in place, and whether it changed. Fresh variables start
+above every variable of `fd` (`NatDemand.freshBase`) and `fd.vars`. -/
+def boxFun (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId) (fd : Fir.Fun) :
+    Fir.Fun × Bool :=
+  let c : Ctx := { F, L, W, f, shapes := regShapes L f fd }
+  let base := max fd.vars (Own.Plain.NatDemand.freshBase fd)
+  let (body, n) := boxCode c [] fd.body base
+  if n == base then (fd, false) else ({ fd with body, vars := n }, true)
+
+/-! ## Big literals -/
+
+/-- `y := n + 0`: the natural `n`, placed by the model as a counted natural and folded by the
+lowering into the counted leaf cell of `n`. -/
+def litRhs (n : Nat) : Rhs := .prim .natAdd [.lit (.nat n), .lit (.nat 0)]
+
+/-- Whether `a` is a natural literal with no immediate word (from `2^63` on). -/
+def bigLit : Arg → Bool
+  | .lit (.nat n) => (Rt.natWord n).isNone
+  | _ => false
+
+/-- The binding that replaces an operand: `litRhs` of a natural literal, a copy of any other
+operand. -/
+def litOf : Arg → Rhs
+  | .lit (.nat n) => litRhs n
+  | a => .arg a
+
+/-- `as` with each big literal at a tagged position (`ts`, by position; an operand past its end is
+left as it is) bound first by `litOf`. -/
+def litArgs : List Bool → List Arg → Nat → List (Var × Rhs) × List Arg × Nat
+  | _, [], n => ([], [], n)
+  | ts, a :: as, n =>
+    let (b, a', n) := coerceIf (ts.headD false && bigLit a) litOf a n
+    let (bs, as', n) := litArgs ts.tail as n
+    (b ++ bs, a' :: as', n)
+
+/-- Which arguments of the array operation `x := op as` of `c.f` may reach the lowering tagged:
+every one (array, index, size or boxed element), except the element of a store into an array
+whose elements are not boxed, which is raw. -/
+def arrTagged (c : Ctx) (x : Var) (op : Src.ArrOp) (as : List Arg) : List Bool :=
+  match op, as with
+  | .set, [a, _, _] => [true, true, (c.L.argArrKind c.f a).isBoxed]
+  | .push, [a, _] => [true, (c.L.argArrKind c.f a).isBoxed]
+  | .replicate, [_, _] => [true, (c.L.arrKind c.f x).isBoxed]
+  | _, _ => as.map fun _ => true
+
+/-- The bindings replacing `x := rhs` of `c.f`: every big literal the lowering may coerce tagged
+bound first. The operands of a primitive the lowering reads raw (`rawLowered`) or folds
+(`Rt.NatCells.litFold`) and of a word operation are raw or folded, and stay. -/
+def litBind (c : Ctx) (x : Var) (rhs : Rhs) (n : Nat) : List (Var × Rhs) × Nat :=
+  let all (as : List Arg) : List Bool := as.map fun _ => true
+  match rhs with
+  | .ctor ci as =>
+    let (bs, as', n) := litArgs (all as) as n
+    (bs ++ [(x, .ctor ci as')], n)
+  | .prim (.arr op) as =>
+    let (bs, as', n) := litArgs (arrTagged c x op as) as n
+    (bs ++ [(x, .prim (.arr op) as')], n)
+  | .prim (.word ..) _ => ([(x, rhs)], n)
+  | .prim op as =>
+    if (Rt.NatCells.litFold op as).isSome || rawLowered c.L c.shapes c.f x op as then
+      ([(x, rhs)], n)
+    else
+      let (bs, as', n) := litArgs (all as) as n
+      (bs ++ [(x, .prim op as')], n)
+  | .arg a =>
+    let (bs, a', n) := coerceIf (c.tagged x && bigLit a) litOf a n
+    (bs ++ [(x, .arg a')], n)
+  | .call g as =>
+    let (bs, as', n) := litArgs (c.paramsTagged g) as n
+    (bs ++ [(x, .call g as')], n)
+  | .proj .. => ([(x, rhs)], n)
+
+mutual
+/-- A body of `c.f` with every big literal at a tagged position bound first (`jps`: the join
+points in scope with their parameters; `n`: the next fresh variable). -/
+def litCode (c : Ctx) (jps : List (JoinId × List Var)) : Code → Nat → Code × Nat
+  | .bind x rhs k, n =>
+    let (bs, n) := litBind c x rhs n
+    let (k', n) := litCode c jps k n
+    (wrap bs k', n)
+  | .jp j ps r b k, n =>
+    let (b', n) := litCode c ((j, ps) :: jps) b n
+    let (k', n) := litCode c ((j, ps) :: jps) k n
+    (.jp j ps r b' k', n)
+  | .jmp j as, n =>
+    let ts := ((jps.lookup j).getD []).map c.tagged
+    let (bs, as', n) := litArgs ts as n
+    (wrap bs (.jmp j as'), n)
+  | .case x alts d, n =>
+    let (alts', n) := litAlts c jps alts n
+    let (d', n) := litOpt c jps d n
+    (.case x alts' d', n)
+  | .ret a, n =>
+    let (bs, a', n) := coerceIf ((c.L.retWidth c.f).isNone && bigLit a) litOf a n
+    (wrap bs (.ret a'), n)
+  | .tcall g as, n =>
+    let (bs, as', n) := litArgs (c.paramsTagged g) as n
+    (wrap bs (.tcall g as'), n)
+  | .trap, n => (.trap, n)
+def litAlts (c : Ctx) (jps : List (JoinId × List Var)) : List Alt → Nat → List Alt × Nat
+  | [], n => ([], n)
+  | .mk key b :: rest, n =>
+    let (b', n) := litCode c jps b n
+    let (rest', n) := litAlts c jps rest n
+    (.mk key b' :: rest', n)
+def litOpt (c : Ctx) (jps : List (JoinId × List Var)) : Option Code → Nat → Option Code × Nat
+  | none, n => (none, n)
+  | some b, n =>
+    let (b', n) := litCode c jps b n
+    (some b', n)
+end
+
+/-- Function `f` with its big literals bound (`litCode`), and whether any was (otherwise the body
+is `fd`'s). Fresh variables start above every variable of `fd` (`NatDemand.freshBase`) and
+`fd.vars`, which becomes the next fresh variable. -/
+def litFun (F : Fir.Program) (L : Raw.ArrLayout) (W : WordDefs) (f : FunId) (fd : Fir.Fun) :
+    Fir.Fun × Bool :=
+  let c : Ctx := { F, L, W, f, shapes := regShapes L f fd }
+  let base := max fd.vars (Own.Plain.NatDemand.freshBase fd)
+  let (body, n) := litCode c [] fd.body base
+  ({ fd with body, vars := n }, n != base)
+
+/-! ## Rounds -/
+
+/-- One round: the layout of `P` as `ArrayInline.lowerNative` computes it and its word-defined
+registers; every function with its coercions (`boxFun`), then with its big literals bound
+(`litFun`, under the same layout); and whether anything changed. The function tables are mapped
+in place, so each function id keeps exactly its own entry whatever the shape of the table's
+trie. -/
+def round (P : Fir.Program) : Fir.Program × Bool :=
+  let F := Own.Plain.plainLowerFir P
+  let L := ArrayNative.verifiedArrLayoutCells F
+  let W := wordDefs F L
+  let L' := cellsLayout W L
+  let fs := Own.Plain.AlphaRename.mapWithKeyAux (boxFun F L' W) 0 1 P.funs
+  let gs := Own.Plain.AlphaRename.mapWithKeyAux (litFun F L' W) 0 1 (fs.map (·.1))
+  ({ P with funs := gs.map (·.1) },
+    fs.toList.any (fun (_, (_, changed)) => changed) ||
+      gs.toList.any fun (_, (_, changed)) => changed)
+
+/-- **The pass**: rounds until one changes nothing (each round only adds coercions; a round can
+change the layout, and so the word-defined registers, of the next), binders renumbered after
+each round that changed something (`AlphaRename.run`). -/
+def run (P : Fir.Program) : Fir.Program := go 4 P
+where
+  go : Nat → Fir.Program → Fir.Program
+    | 0, P => P
+    | fuel + 1, P =>
+      let (P', changed) := round P
+      if changed then go fuel (Own.Plain.AlphaRename.run P') else P
+
+end IxCC.Cfg.Rc.NatCells.Box

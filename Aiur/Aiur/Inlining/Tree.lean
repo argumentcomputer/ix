@@ -263,4 +263,85 @@ decreasing_by
   all_goals simp_wf
   all_goals first | omega | have h := List.sizeOf_lt_of_mem ‹_ ∈ _›; first | omega | cases ‹_ × _›; simp_all only [Prod.mk.sizeOf_spec]; omega
 
+/-- Maximum of a list of natural numbers (`0` on empty). -/
+def maxNatList : List Nat → Nat
+  | [] => 0
+  | x :: xs => max x (maxNatList xs)
+
+theorem le_maxNatList {x : Nat} {xs : List Nat} (member : x ∈ xs) : x ≤ maxNatList xs := by
+  induction xs with
+  | nil => cases member
+  | cons y ys ih =>
+      rcases List.mem_cons.mp member with rfl | member
+      · exact Nat.le_max_left _ _
+      · exact (ih member).trans (Nat.le_max_right _ _)
+
+theorem maxNatList_eq_zero {xs : List Nat} (allZero : ∀ x ∈ xs, x = 0) : maxNatList xs = 0 := by
+  induction xs with
+  | nil => rfl
+  | cons y ys ih =>
+      simp only [maxNatList, allZero y (by simp), ih (fun x hx => allZero x (by simp [hx]))]
+      rfl
+
+/-- Maximum nesting depth of mandatory inline expansions along any path in `t`. -/
+def Tree.expandDepth : Tree F → Nat
+  | .literal _ | .var _ => 0
+  | .tuple xs | .construct _ _ xs | .call _ xs => maxNatList (xs.map Tree.expandDepth)
+  | .project x _ | .store x | .load x | .hint _ x _ | .neg x => x.expandDepth
+  | .binary _ x y | .assertEq _ x y | .ptrEq x y | .letValue _ x y =>
+      max x.expandDepth y.expandDepth
+  | .expand _ xs b => max (maxNatList (xs.map Tree.expandDepth)) (b.expandDepth + 1)
+  | .matchValue x arms => max x.expandDepth (maxNatList (arms.map fun a => a.2.expandDepth))
+termination_by t => sizeOf t
+decreasing_by
+  all_goals simp_wf
+  all_goals first | omega | have h := List.sizeOf_lt_of_mem ‹_ ∈ _›; first | omega | cases ‹_ × _›; simp_all only [Prod.mk.sizeOf_spec]; omega
+
+theorem Tree.expandDepth_eq_zero_of_safe_nil {p : Aiur.Program F} (t : Tree F)
+    (hsafe : t.Safe p []) : t.expandDepth = 0 := by
+  have sub (x : Tree F) (smaller : sizeOf x < sizeOf t) (hx : x.Safe p []) : x.expandDepth = 0 :=
+    Tree.expandDepth_eq_zero_of_safe_nil x hx
+  cases t with
+  | literal _ | var _ => simp [Tree.expandDepth]
+  | tuple xs | construct _ _ xs =>
+      simp only [Tree.Safe] at hsafe
+      simp only [Tree.expandDepth]
+      apply maxNatList_eq_zero
+      intro d hd
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hd
+      exact sub x (by simp_wf; have := List.sizeOf_lt_of_mem hx; omega) (hsafe x hx)
+  | call _ xs =>
+      simp only [Tree.Safe] at hsafe
+      simp only [Tree.expandDepth]
+      apply maxNatList_eq_zero
+      intro d hd
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hd
+      exact sub x (by simp_wf; have := List.sizeOf_lt_of_mem hx; omega) (hsafe.2 x hx)
+  | project x _ | store x | load x | hint _ x _ | neg x =>
+      simp only [Tree.Safe] at hsafe
+      simp only [Tree.expandDepth]
+      exact sub x (by simp_wf; try omega) hsafe
+  | binary _ x y | assertEq _ x y | ptrEq x y | letValue _ x y =>
+      simp only [Tree.Safe] at hsafe
+      simp only [Tree.expandDepth,
+        sub x (by simp_wf; try omega) hsafe.1,
+        sub y (by simp_wf; try omega) hsafe.2]
+      rfl
+  | expand _ _ _ =>
+      simp only [Tree.Safe] at hsafe
+      cases hsafe.2.1
+  | matchValue x arms =>
+      simp only [Tree.Safe] at hsafe
+      have hA : maxNatList (arms.map fun a => a.2.expandDepth) = 0 := by
+        apply maxNatList_eq_zero
+        intro d hd
+        obtain ⟨⟨pat, branch⟩, ha, rfl⟩ := List.mem_map.mp hd
+        exact sub branch
+          (by simp_wf; have h := List.sizeOf_lt_of_mem ha; simp only [Prod.mk.sizeOf_spec] at h; omega)
+          (hsafe.2 (pat, branch) ha)
+      simp only [Tree.expandDepth, sub x (by simp_wf; try omega) hsafe.1, hA]
+      rfl
+termination_by sizeOf t
+decreasing_by exact smaller
+
 end Aiur.Inlining

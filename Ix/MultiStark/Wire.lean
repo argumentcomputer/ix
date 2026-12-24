@@ -1,5 +1,5 @@
 module
-public import Blake3.Rust
+public import Ix.Address
 public import Ix.Aiur.Protocol
 
 /-! Host encoding for the generic verifier's digest-bound inputs. -/
@@ -26,7 +26,7 @@ def serializeClaims (claims : Array (Array Aiur.G)) : ByteArray := Id.run do
 and claims (`serializeClaims`): vk digest ++ claims digest, each as 8
 packed-4-byte field elements (the entrypoint's format). -/
 def digestGs (bytes : ByteArray) : Array Aiur.G :=
-  let h := (Blake3.Rust.hash bytes).val.data
+  let h := (Address.blake3 bytes).hash.data
   (Array.range 8).map fun i =>
     .ofNat (h[4*i]!.toNat + 256 * h[4*i+1]!.toNat
       + 65536 * h[4*i+2]!.toNat + 16777216 * h[4*i+3]!.toNat)

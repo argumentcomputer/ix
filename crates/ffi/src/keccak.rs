@@ -7,7 +7,7 @@ use lean_ffi::object::{
 };
 
 static KECCAK_CLASS: LazyLock<ExternalClass> =
-  LazyLock::new(ExternalClass::register_with_drop::<Keccak>);
+  LazyLock::new(crate::register_external::<Keccak>);
 
 /// `Keccak.Hasher.init : Unit → Hasher`
 #[unsafe(no_mangle)]

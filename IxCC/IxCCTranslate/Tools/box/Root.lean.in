@@ -1,0 +1,56 @@
+
+/-! ## The root
+
+Appended by `mkall.sh` after the per-function commands: the theorem of the pure verifier entry
+(`IxCCAiur.IxVM.verify`) in the form the chain consumes, from its generated body theorem
+(`IxccAll.sat.IxCCAiur.IxVM.verify`), the manifest's fact for the constant, `run_ok_of_evC` and
+`run_unique`. -/
+
+/-- A source run of `IxCCAiur.IxVM.verify` on a related `VerifyParams` value and eight literals
+returns the literal of its Lean value. -/
+theorem IxccAll.verify_run (P : IxCC.Src.Program) (H : IxccAll.Facts P)
+    (p : IxCCAiur.IxVM.VerifyParams) (vp : IxCC.Src.Value)
+    (hp : IxccAll.rel.IxCCAiur.IxVM.VerifyParams P p vp)
+    (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) :
+    ∃ k, IxCC.Src.run P k (ixcc_cid% IxccAll IxCCAiur.IxVM.verify)
+      [vp, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)) := by
+  have hsat := IxccAll.sat.IxCCAiur.IxVM.verify P H p d0 d1 d2 d3 d4 d5 d6 d7
+  have hev := by
+    first
+    | exact IxCC.Translate.EvC.of_def_sat (ls := [])
+        (ixcc_fact% IxccAll H IxCCAiur.IxVM.verify) rfl hsat
+    | exact IxCC.Translate.EvC.of_eqn_sat (ls := [])
+        (ixcc_fact% IxccAll H IxCCAiur.IxVM.verify) rfl hsat
+  obtain ⟨k, w, hw, hq⟩ := IxCC.Translate.run_ok_of_evC
+    (vs := [vp, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7]) hev
+    ⟨hp, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, True.intro⟩
+  have e : w = .lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7) := hq
+  subst e
+  exact ⟨k, hw⟩
+
+/-- Any run of the pure verifier entry that returns `.lit 1` gives the Lean equation. -/
+theorem IxccAll.verify_eq_one (P : IxCC.Src.Program) (H : IxccAll.Facts P)
+    (p : IxCCAiur.IxVM.VerifyParams) (vp : IxCC.Src.Value)
+    (hp : IxccAll.rel.IxCCAiur.IxVM.VerifyParams P p vp)
+    (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) {k : Nat}
+    (h : IxCC.Src.run P k (ixcc_cid% IxccAll IxCCAiur.IxVM.verify)
+      [vp, .lit d0, .lit d1, .lit d2, .lit d3, .lit d4, .lit d5, .lit d6, .lit d7] = .ok (.lit 1)) :
+    IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1 := by
+  obtain ⟨k0, h0⟩ := IxccAll.verify_run P H p vp hp d0 d1 d2 d3 d4 d5 d6 d7
+  have hu := IxCC.Translate.run_unique h0 h (by intro e; cases e)
+  exact (IxCC.Src.Value.lit.inj (IxCC.Sem.Result.ok.inj hu)).symm
+
+/-- The constant the theorems run is the program's first root. -/
+theorem IxccAll.verify_is_root (P : IxCC.Src.Program) (H : IxccAll.Facts P) :
+    IxCC.Translate.HasRoot P (ixcc_cid% IxccAll IxCCAiur.IxVM.verify) := H.root
+
+/-- info: 'IxccAll.verify_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms IxccAll.verify_run
+
+/-- info: 'IxccAll.verify_eq_one' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms IxccAll.verify_eq_one
+
+ixcc_uses IxccAll IxccAll.verify_run

@@ -12,12 +12,12 @@ public import Ix.Meta
 public import Ix.Compile.Parallel
 -- The checker-support ground is derived from the kernel's role table
 -- along the layering fence's allowed host → kernel direction
--- (`Ix/SpecDigest.lean` does the same). This links `IxC.Kernel.Roles`'s
+-- (`Ix/SpecDigest.lean` does the same). This links `IxCK.Kernel.Roles`'s
 -- import closure into the `ix` binary.
-import IxC.Kernel.Roles
+import IxCK.Kernel.Roles
 -- The string-literal support (`strLitSupportNames`), from the certified
 -- reader's own list, the same direction.
-import IxC.Kernel.Ixon.Reader
+import IxCK.Kernel.Ixon.Reader
 
 public section
 
@@ -57,32 +57,46 @@ inductive UnitOwnerKind where
   | induct | ctor | defn
   deriving BEq
 
-/-- `s` is `pre` followed by a non-empty run of digits. -/
+/-- `s` is `pre` followed by a non-empty run of ASCII digits (zero-allocation byte check). -/
 private def numberedComponent (s pre : String) : Bool :=
-  if s.startsWith pre then
-    let r := s.toList.drop pre.length
-    !r.isEmpty && r.all Char.isDigit
-  else false
+  let bs := s.toUTF8
+  let bp := pre.toUTF8
+  if bs.size ≤ bp.size then false
+  else Id.run do
+    for i in [:bp.size] do
+      if bs[i]! != bp[i]! then return false
+    for i in [bp.size:bs.size] do
+      let b := bs[i]!
+      if b < 48 || b > 57 then return false
+    return true
+
+private def inductAuxSet : Std.HashSet String :=
+  ["rec", "casesOn", "recOn", "below", "brecOn", "binductionOn", "ibelow",
+    "noConfusionType", "noConfusion", "_sizeOf_inst", "ctorIdx", "toCtorIdx", "ctorElim",
+    "ctorElimType", "congr_simp", "enumToBitVec", "eq_iff_enumToBitVec_eq",
+    "enumToBitVec_le"].foldl (·.insert ·) {}
+
+private def ctorAuxSet : Std.HashSet String :=
+  ["elim", "inj", "injEq", "hinj", "sizeOf_spec", "noConfusion", "congr_simp"].foldl (·.insert ·) {}
+
+private def defnAuxSet : Std.HashSet String :=
+  ["eq_def", "eq_unfold", "_unary", "_binary", "_mutual", "mutual", "_f", "_sunfold",
+    "_unsafe_rec", "induct", "mutual_induct", "fun_cases", "induct_unfolding",
+    "fixpoint_induct", "partial_correctness", "congr_simp", "_arg_pusher", "splitter",
+    "match_eq_cond"].foldl (·.insert ·) {}
 
 /-- Is `s`, directly under a constant of kind `k`, the first component of a
 Lean-generated auxiliary of it? -/
 def unitAuxComponent (k : UnitOwnerKind) (s : String) : Bool :=
   match k with
   | .induct =>
-    ["rec", "casesOn", "recOn", "below", "brecOn", "binductionOn", "ibelow",
-      "noConfusionType", "noConfusion", "_sizeOf_inst", "ctorIdx", "toCtorIdx", "ctorElim",
-      "ctorElimType", "congr_simp", "enumToBitVec", "eq_iff_enumToBitVec_eq",
-      "enumToBitVec_le"].contains s ||
+    inductAuxSet.contains s ||
     ["rec_", "below_", "brecOn_", "_sizeOf_", "_sparseCasesOn_", "hcongr_"].any
       (numberedComponent s ·)
   | .ctor =>
-    ["elim", "inj", "injEq", "hinj", "sizeOf_spec", "noConfusion", "congr_simp"].contains s ||
-    numberedComponent s "hcongr_"
+    ctorAuxSet.contains s || numberedComponent s "hcongr_"
   | .defn =>
-    ["eq_def", "eq_unfold", "_unary", "_binary", "_mutual", "mutual", "_f", "_sunfold",
-      "_unsafe_rec", "induct", "mutual_induct", "fun_cases", "induct_unfolding",
-      "fixpoint_induct", "partial_correctness", "congr_simp", "_arg_pusher", "splitter",
-      "match_eq_cond"].contains s ||
+    defnAuxSet.contains s ||
     ["eq_", "match_", "_proof_", "proof_", "hcongr_", "congr_eq_"].any (numberedComponent s ·)
 
 /-- The kind of a constant as an owner of auxiliaries. -/
@@ -168,11 +182,16 @@ def unitKey (consts : Lean.ConstMap) (o : Lean.Name) : Lean.Name :=
 once per closure walk (a pass over the constants). -/
 abbrev UnitIndex := Std.HashMap Lean.Name (Array Lean.Name)
 
-/-- Build the `UnitIndex` of an environment. -/
+/-- Build the `UnitIndex` of an environment, pre-filtering auxiliary name
+candidates in a direct fold without materializing `consts.toList`. -/
 def unitIndex (consts : Lean.ConstMap) : UnitIndex := Id.run do
-  let pairs := (Ix.Compile.Parallel.map 256 (fun (n, _) =>
+  let candidates : Array Lean.Name := consts.fold (init := #[]) fun acc n _ =>
+    if hasAuxComponent n || (Lean.privateToUserName? n).any hasAuxComponent then
+      acc.push n
+    else acc
+  let pairs := (Ix.Compile.Parallel.map 256 (fun n =>
     (unitAuxOwner? consts n).map fun o => (unitKey consts o, n))
-    consts.toList.toArray).filterMap id
+    candidates).filterMap id
   let mut idx : UnitIndex := Std.HashMap.emptyWithCapacity pairs.size
   for (k, n) in pairs do
     let members := idx.getD k #[]
@@ -199,7 +218,7 @@ private def kernelNameToLean : Ix.Kernel.Name → Lean.Name
 `r.leanName`, the constants of the roles its validation needs (`Role.deps
 r`) with their blocks (`Role.block`), the roots of the fold's evidence
 closure (`Ix.Kernel.evidenceDepKeys`), without `r` itself. Derived from
-`IxC/Kernel/Roles.lean`, not a copy: a superset of the old Nat-operation
+`IxCK/Kernel/Roles.lean`, not a copy: a superset of the old Nat-operation
 table (`997088e9`), and exactly what `RoleTable.wf` requires of a table
 that binds `r`. -/
 private def checkerSupportTable : Std.HashMap Lean.Name (List Lean.Name) :=
@@ -384,7 +403,7 @@ def introducedSupport (env : Lean.Environment) : List Lean.Name :=
   [``And, ``And.intro, ``True, ``True.intro, ``PProd, ``PProd.mk, ``PProd.fst,
     ``PProd.snd, ``PUnit, ``PUnit.unit, ``Eq, ``Eq.refl].filter env.contains
 
-/-- **The string-literal support**, as Lean names: the constants IxC types a
+/-- **The string-literal support**, as Lean names: the constants IxCK types a
 `String` literal with (`Ix.Kernel.Reader.strLitSupportNames`, `Nat`'s
 included), spelled by their roles' Lean names. A literal references none of
 them, so a closure carries them only by asking. -/
@@ -408,7 +427,7 @@ checker-support ground close to the same fixed point as ordinary
 references, mutual `all` members and auxiliary-family siblings, seeded with
 the always-carried library support (`introducedSupport`) and their units.
 
-The closure is **self-contained for IxC**: when a closed constant holds a
+The closure is **self-contained for IxCK**: when a closed constant holds a
 `String` literal and the closure lacks some of the string-literal support
 (`literalSupportLeanNames`), it is closed again with that support as seeds
 (the certified checker declines a string literal before `String.ofList` and
@@ -441,7 +460,7 @@ set plus everything the file itself elaborates — closed as a selected input
 `_private.*` proof auxiliaries are pulled in (their content is mandatory for
 groundedness and their named rows for decompile/tc lookups), with every
 inductive's recursor, whole logical units, checker support and the
-string-literal support (so the output is self-contained for IxC), while
+string-literal support (so the output is self-contained for IxCK), while
 unreferenced foreign privates stay out — the qualified-package isolation the
 `module` header asks for. Content always comes from `fe.env` (full,
 private-level); the exported view contributes names only. -/

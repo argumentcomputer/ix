@@ -4,6 +4,8 @@ public import Ix.Benchmark.Estimate
 
 public section
 
+namespace Ix.Benchmark
+
 structure Distribution where
   d : Array Float
   deriving Repr, Inhabited, Lean.ToJson, Lean.FromJson
@@ -194,5 +196,7 @@ def outlierVariance (meanEst stdDevEst : Estimate) (numSamples : Float) : Outlie
     else if varOutMin < 0.5 then (OutlierEffect.moderate, "moderately inflated")
     else (OutlierEffect.severe, "severely inflated")
   { effect, desc, fraction := varOutMin }
+
+end Ix.Benchmark
 
 end

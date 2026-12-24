@@ -1097,8 +1097,8 @@ theorem declIndRun_nodup {μ : CheckMode} {F : Nat} {env env₂ : Env .source}
       · exact provisionRecs_nodup prov ci hm
 
 /-- **An installed inductive block that is not pinned has its type formers' and recursors' level
-positions distinct**: the modeled route checks every member's, the native route its one
-former's and its one recursor's. -/
+positions distinct**: the uniform checked route runs `ConstantValCheckJ` on every member former
+and every stream recursor. -/
 theorem unpinned_nodup {μ : CheckMode} {F : Nat} {ev : Evidences .source} {env env₂ : Env .source}
     {block : List (Ix.Kernel.ConstantInfo .source)} {nP : Nat}
     (h : checkDecl μ (fueledOps μ F) ev env (.indDecl block nP) = .ok env₂) (hpin : basisPinHit block = none)
@@ -1107,32 +1107,88 @@ theorem unpinned_nodup {μ : CheckMode} {F : Nat} {ev : Evidences .source} {env 
     LevelParam.nodup ci.toConstantVal.levelParams = true := by
   have run := Semantics.checkDeclRun_ofEnvFactsE h
   simp only [Semantics.DeclRun, hpin] at run
-  unfold Semantics.DeclIndRunDispatch at run
-  cases hnp : nativeParts? nP block with
-  | none =>
-    rw [hnp] at run
-    exact declIndRun_nodup run ci hci
-  | some p₀ =>
-    rw [hnp] at run
-    obtain ⟨-, isRec, env₁, cvTa, p₁, p, ctorsA, sortss, kinds, cvRa, rhss, tfvs, trest, isorts,
-      hind, hp, -, -, -, -, -, -, -, -, hrec, -⟩ := run
-    obtain ⟨cvT, s, -, hlpsT, hccv, hp₁, -, -⟩ := checkSumInd_shape hind
-    obtain ⟨cvRi, -, -, -, hccvR, -⟩ := checkNativeRec_shape hrec
-    obtain ⟨hshape, -⟩ := nativeParts?_inv hnp
-    obtain ⟨caps, rest, cs, mI, rP, rules, hblock, hsplit⟩ := nativeShape?_block hshape
-    rw [hblock] at hci
-    rcases List.mem_cons.mp hci with rfl | hci
-    · show LevelParam.nodup p₀.cvT.levelParams = true
-      rw [← hlpsT]
-      exact (checkConstantVal_inv hccv).2.2.2.1
-    · rcases SourceInstalls.sumSplit_cover hsplit ci hci with rfl | ⟨c, -, rfl⟩
-      · have hR : p.cvR = p₀.cvR := by
-          rw [hp, hp₁]
-          rfl
-        show LevelParam.nodup p₀.cvR.levelParams = true
-        rw [← hR]
-        exact (checkConstantVal_inv hccvR).2.2.2.1
-      · rcases hkind with ⟨_, _, h⟩ | ⟨_, _, _, _, h⟩ <;> cases h
+  obtain ⟨w, hw⟩ := run
+  have hp := hw.parts_ok
+  simp only [blockParts?, Option.map_eq_some_iff] at hp
+  obtain ⟨s, hs, hp0⟩ := hp
+  unfold blockShape? at hs
+  cases hsp : blockSplit block with
+  | none => rw [hsp] at hs; exact nomatch hs
+  | some t =>
+    obtain ⟨cvTs, cs, rs⟩ := t
+    rw [hsp] at hs
+    cases cvTs with
+    | nil => exact nomatch hs
+    | cons cvT0 restTs =>
+      cases rs with
+      | nil => exact nomatch hs
+      | cons r0 restRs =>
+        cases hmc : blockMemberCounts? nP (cvT0 :: restTs).length cs.length
+            ((cvT0 :: restTs).map (·.name)) (r0 :: restRs) 0 (cvT0 :: restTs) with
+        | none => simp only [hmc] at hs; exact nomatch hs
+        | some nIdxs =>
+          simp only [hmc] at hs
+          split at hs
+          case isFalse => exact nomatch hs
+          case isTrue hcond =>
+            have hmem_len : nIdxs.length = (cvT0 :: restTs).length :=
+              SourceInstalls.blockMemberCounts?_length hmc
+            have hgrp_len : (blockGroups ((cvT0 :: restTs).map (·.name)) cvT0.levelParams nP
+                (cvT0 :: restTs).length (cs.map fun c => (c.1, c.2.2))).length = (cvT0 :: restTs).length :=
+              SourceInstalls.blockGroups_length _ _ _ _ _
+            have hmem_cvTs :
+                ((((cvT0 :: restTs).zip nIdxs).zip
+                  (blockGroups ((cvT0 :: restTs).map (·.name)) cvT0.levelParams nP
+                    (cvT0 :: restTs).length (cs.map fun c => (c.1, c.2.2)))).map
+                  fun a => (⟨a.1.1, a.1.2, a.2⟩ : MemberShape .source)).map (·.cvT) =
+                  cvT0 :: restTs := by
+              rw [List.map_map]
+              have h1 := RenPost.zip_map_fst (fun a : Ix.Kernel.ConstantVal .source × Nat => a.1)
+                ((cvT0 :: restTs).zip nIdxs)
+                (blockGroups ((cvT0 :: restTs).map (·.name)) cvT0.levelParams nP
+                  (cvT0 :: restTs).length (cs.map fun c => (c.1, c.2.2)))
+                (by rw [List.length_zip]; omega)
+              have h2 := RenPost.zip_map_fst (fun c : Ix.Kernel.ConstantVal .source => c)
+                (cvT0 :: restTs) nIdxs (by omega)
+              simpa only [Function.comp_def, List.map_id'] using h1.trans h2
+            have hrec_cvRs :
+                ((r0 :: restRs).map (fun r => (⟨r.1, r.2.2.1, r.2.1,
+                  recTargetOf ((cvT0 :: restTs).map (·.name)) r.2.1 r.1.type, r.2.2.2⟩ : RecShape .source))).map
+                  (·.cvR) = (r0 :: restRs).map (·.1) := by
+              rw [List.map_map]; rfl
+            have hEqM : w.p₀.members.map (·.cvT) = cvT0 :: restTs := by
+              rw [← hp0]
+              split at hs
+              · injection hs with hs'; subst hs'; exact hmem_cvTs
+              · injection hs with hs'; subst hs'; exact hmem_cvTs
+            have hEqR : w.p₁.recs.map (·.cvR) = (r0 :: restRs).map (·.1) := by
+              rw [hw.inds_ok.head_sort, BlockShape.withSort_recs, ← hp0]
+              split at hs
+              · injection hs with hs'; subst hs'; exact hrec_cvRs
+              · injection hs with hs'; subst hs'; exact hrec_cvRs
+            rcases SourceInstalls.blockSplit_mem hsp ci hci with
+              ⟨cv, caps, rfl, hm⟩ | ⟨cv, nP', nF', rfl, _⟩ | ⟨cv, mI, rP, rules, rfl, hm⟩
+            · have hm' : cv ∈ w.p₀.members.map (·.cvT) := hEqM ▸ hm
+              obtain ⟨ms, hms, rfl⟩ := List.mem_map.mp hm'
+              obtain ⟨i, hi, hget⟩ := List.mem_iff_getElem.mp hms
+              have hi_c : i < w.cvTas.length := by rw [hw.inds_ok.len_eq]; exact hi
+              have hi_s : i < w.sorts.length := by rw [hw.inds_ok.sorts_len]; exact hi
+              obtain ⟨rawTy, _, ⟨type', hcvr, _⟩, _, _⟩ :=
+                hw.inds_ok.members_ok i ms w.cvTas[i] w.sorts[i]
+                  (by rw [List.getElem?_eq_getElem hi, hget])
+                  (List.getElem?_eq_getElem hi_c) (List.getElem?_eq_getElem hi_s)
+              exact hcvr.2.2.2.1
+            · rcases hkind with ⟨_, _, h⟩ | ⟨_, _, _, _, h⟩ <;> cases h
+            · have hm' : cv ∈ w.p₁.recs.map (·.cvR) :=
+                hEqR ▸ List.mem_map_of_mem (f := fun x : Ix.Kernel.ConstantVal .source × Nat × Nat × List (RecRule .source) => x.1) hm
+              obtain ⟨rc, hrc, rfl⟩ := List.mem_map.mp hm'
+              obtain ⟨i, hi, hget⟩ := List.mem_iff_getElem.mp hrc
+              have hi_r : i < w.cvRis.length := by rw [hw.recs_ok.gen.cvRis_len]; exact hi
+              obtain ⟨type', hcvr, _⟩ :=
+                hw.recs_ok.gen.cvRis_ok i rc w.cvRis[i]
+                  (by rw [List.getElem?_eq_getElem hi, hget])
+                  (List.getElem?_eq_getElem hi_r)
+              exact hcvr.2.2.2.1
 
 /-- **A type former or recursor of an installed inductive block, numbered under its names, has
 distinct names**, pinned or not. -/

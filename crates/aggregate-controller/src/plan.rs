@@ -1,4 +1,20 @@
-//! Aggregation plan.
+//! Aggregation plan and machine-derived resource sizing defaults.
+//!
+//! ### Resource-Sizing Principles
+//! - **Detect, then derive:** effective host RAM `H` is `min(MemTotal, cgroup limit)`
+//!   (`crates/record-pool/src/host.rs`, ignoring fluctuating `MemAvailable`); usable
+//!   cores `C` come from `sched_getaffinity`; visible GPUs `G` and free VRAM `D`
+//!   come from CUDA (`G = 0` on CPU-only hosts).
+//! - **Joint host/device budget:** host budget is `B = 0.8 * H - R` (one 20% OS/allocator
+//!   reserve after resident program/key bytes `R`); GPU cell ceiling is
+//!   `c_dev = max{c : Dev(c) <= 0.85 * D}` (`∞` on CPU). Record memory is enforced at
+//!   runtime via `RecordPool` reservations plus the live OS `VmRSS` guard in `lanes.rs`;
+//!   prover workspaces and device peaks follow calibrated monotone models.
+//! - **Lanes & executor cap:** `L = G` (or `1` on CPU), defaulting to
+//!   `min(max(C / L, 1), EXECUTIONS_PER_GPU)` (`EXECUTIONS_PER_GPU = 3`) concurrent
+//!   CPU executors per GPU lane so many-core hosts do not thrash `RecordPool`.
+//! - Explicit CLI flags (`--max-ram`, `--exec-jobs`, `--lanes`, `--jobs`,
+//!   `--shard-rows`) always override derived defaults.
 
 use crate::{
   GIB,
@@ -319,4 +335,149 @@ pub fn subtree_plan(
   }
   let upper: Vec<usize> = (0..ops.len()).filter(|&i| above[i]).collect();
   (frontier, upper)
+}
+
+fn node_height(tree: &AggNode) -> usize {
+  match tree {
+    AggNode::Leaf(_) => 0,
+    AggNode::Internal(left, right) => {
+      1 + node_height(left).max(node_height(right))
+    },
+  }
+}
+
+fn subtree_stats(
+  tree: &AggNode,
+  leaf_cost: &FxHashMap<u32, u64>,
+) -> (u64, u32) {
+  match tree {
+    AggNode::Leaf(id) => (leaf_cost.get(id).copied().unwrap_or(1).max(1), *id),
+    AggNode::Internal(left, right) => {
+      let (lc, lmin) = subtree_stats(left, leaf_cost);
+      let (rc, rmin) = subtree_stats(right, leaf_cost);
+      (lc.saturating_add(rc), lmin.min(rmin))
+    },
+  }
+}
+
+fn collect_bottom_subtrees(
+  tree: &AggNode,
+  keep_bottom_levels: usize,
+  out: &mut Vec<AggNode>,
+) {
+  if node_height(tree) <= keep_bottom_levels {
+    out.push(tree.clone());
+    return;
+  }
+  match tree {
+    AggNode::Leaf(_) => out.push(tree.clone()),
+    AggNode::Internal(left, right) => {
+      collect_bottom_subtrees(left, keep_bottom_levels, out);
+      collect_bottom_subtrees(right, keep_bottom_levels, out);
+    },
+  }
+}
+
+/// Reshapes only the top levels of `tree` above `keep_bottom_levels` by
+/// predicted leaf cost using order-preserving adjacent pair merging, keeping
+/// every bottom subtree of height `<= keep_bottom_levels` intact and preserving
+/// the exact left-to-right leaf order required by F52 unidirectional DAG
+/// assumption discharge (`AL ⊆ Aout`, `AR \ Aout ⊆ SL`). The heaviest / slowest
+/// subtree still rises toward the root to shorten the serial top-of-tree tail.
+///
+/// Deterministic: ties break by leftmost adjacent pair index. Note that
+/// changing the tree shape changes structural root statement bytes, so callers
+/// must opt in explicitly and persist the reshaped manifest for verification.
+pub fn reshape_top_levels_by_cost(
+  tree: &AggNode,
+  leaf_cost: &FxHashMap<u32, u64>,
+  keep_bottom_levels: usize,
+) -> AggNode {
+  let mut subtrees = Vec::new();
+  collect_bottom_subtrees(tree, keep_bottom_levels, &mut subtrees);
+  if subtrees.len() <= 2 {
+    return tree.clone();
+  }
+  let mut items: Vec<(u64, AggNode)> = subtrees
+    .into_iter()
+    .map(|node| {
+      let (cost, _) = subtree_stats(&node, leaf_cost);
+      (cost, node)
+    })
+    .collect();
+  while items.len() > 1 {
+    let mut best_i = 0usize;
+    let mut best_cost = items[0].0.saturating_add(items[1].0);
+    for i in 1..(items.len() - 1) {
+      let c = items[i].0.saturating_add(items[i + 1].0);
+      if c < best_cost {
+        best_cost = c;
+        best_i = i;
+      }
+    }
+    let (rc, right) = items.remove(best_i + 1);
+    let (lc, left) =
+      std::mem::replace(&mut items[best_i], (0, AggNode::Leaf(0)));
+    items[best_i] = (
+      lc.saturating_add(rc),
+      AggNode::Internal(Box::new(left), Box::new(right)),
+    );
+  }
+  items.pop().unwrap().1
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn balanced(ids: &[u32]) -> AggNode {
+    if ids.len() == 1 {
+      return AggNode::Leaf(ids[0]);
+    }
+    let (l, r) = ids.split_at(ids.len() / 2);
+    AggNode::Internal(Box::new(balanced(l)), Box::new(balanced(r)))
+  }
+
+  fn leaves(tree: &AggNode, out: &mut Vec<u32>) {
+    match tree {
+      AggNode::Leaf(id) => out.push(*id),
+      AggNode::Internal(l, r) => {
+        leaves(l, out);
+        leaves(r, out);
+      },
+    }
+  }
+
+  #[test]
+  fn reshape_top_levels_preserves_bottom_subtrees_and_lifts_straggler() {
+    let ids: Vec<u32> = (0..16).collect();
+    let tree = balanced(&ids);
+    let mut costs: FxHashMap<u32, u64> =
+      ids.iter().map(|&id| (id, 10u64)).collect();
+    // Make the last 2-leaf bottom subtree (14, 15) a heavy straggler.
+    costs.insert(14, 500);
+    costs.insert(15, 500);
+
+    // Keep bottom 1 level (each 2-leaf min-cut pair intact), reshape above.
+    let reshaped = reshape_top_levels_by_cost(&tree, &costs, 1);
+
+    // Exact same leaf sequence in left-to-right F52 DAG order.
+    let mut got = Vec::new();
+    leaves(&reshaped, &mut got);
+    assert_eq!(got, ids);
+
+    // The heavy bottom pair (14, 15) must sit directly as a child of the root
+    // (depth 1 instead of depth 3), cutting serial top-of-tree tail depth.
+    let AggNode::Internal(left, right) = &reshaped else {
+      panic!("expected internal root");
+    };
+    let expected_heavy = AggNode::Internal(
+      Box::new(AggNode::Leaf(14)),
+      Box::new(AggNode::Leaf(15)),
+    );
+    assert!(
+      left.as_ref() == &expected_heavy || right.as_ref() == &expected_heavy,
+      "heavy bottom pair should join directly at the root: {reshaped:?}"
+    );
+  }
 }

@@ -7,7 +7,7 @@ public import Ix.CompileCertified
 public import Ix.Common
 public import Ix.PrimAddrs
 public import Ix.ClaimContext
-public import Ix.IxVM.Model
+public import Aiur.Ixon
 public import Ix.IxVM.ClaimSeeds
 
 public section
@@ -46,7 +46,7 @@ def roleNames : Array Lean.Name :=
   Ix.Kernel.Role.all.toArray.map fun r => r.leanName.toString.toName
 
 /-- The records, blobs and hints the default role table's roles and evidence
-    are validated against (`IxC/Kernel/Ixon/RoleData.lean`): the prelude's
+    are validated against (`IxCK/Kernel/Ixon/RoleData.lean`): the prelude's
     basis records, the evidence theorems and the well-founded operations'
     dependency closure in the compiled `Init`. -/
 def defaultTableSupport : Except String (Array (Address × Ixon.Constant) ×
@@ -113,12 +113,14 @@ def withRoleTable (env : Ixon.Env) (bytes : ByteArray) : Except String Ixon.Env 
 
 /-- `env` with the default role table (`Ix.Kernel.Reader.defaultTable`) as its
     role binding when it carries none (`withRoleTable`). -/
-def withDefaultRoleBinding (env : Ixon.Env) : Except String Ixon.Env := do
-  let env ← if env.roleBinding.isSome then pure env
-    else withRoleTable env (← Ix.Kernel.Reader.defaultTableBytes)
-  -- the prover-side models of the mutual and nested blocks (witness only:
-  -- `IxVM.Model`; neither `consts` nor any claim changes)
-  IxVM.Model.attach env
+def withDefaultRoleBindingVerify (env : Ixon.Env) : Except String Ixon.Env := do
+  if env.roleBinding.isSome then pure env
+  else withRoleTable env (← Ix.Kernel.Reader.defaultTableBytes)
+
+/-- `env` with the default role table (`Ix.Kernel.Reader.defaultTable`) as its
+    role binding when it carries none (`withRoleTable`). -/
+def withDefaultRoleBinding (env : Ixon.Env) : Except String Ixon.Env :=
+  withDefaultRoleBindingVerify env
 
 /-- Close `roots` under `Lean.collectDependenciesMany` and every collected
     inductive's recursors (`<ind>.rec` and nested `<all0>.rec_N`) so
@@ -137,7 +139,7 @@ private def dedupConstList (entries : List (Lean.Name × Lean.ConstantInfo)) :
 
 /-- The dependency closure of `roots` with the recursors of every inductive in it (and
 of the inductives those bring in): the compile input on which the binder-data
-annotator can install every inductive block, which IxC installs only with its
+annotator can install every inductive block, which IxCK installs only with its
 recursor. A definition typed over a block the annotator could not install gets
 undecided data. -/
 def collectCertifiedClosure (roots : Array Lean.Name)
@@ -163,10 +165,8 @@ def collectCertifiedClosure (roots : Array Lean.Name)
 
 /-- `roots` with the recursors of every mutual or nested inductive family in
     their dependency closure and, when there is one, the recursors of every
-    inductive in that closure (a nested block's containers among them): IxVM's
-    modeled route validates such a block together with its whole recursor
-    family (`KernelModeled::check_family`), and the model advice is generated
-    from it, using the containers' recursors (`IxVM.Model`). -/
+    inductive in that closure (a nested block's containers among them), so the
+    compiled closure carries the full recursor families needed to check them. -/
 def withModeledRecursors (roots : Array Lean.Name) (leanEnv : Lean.Environment) :
     Array Lean.Name := Id.run do
   let mut roots := roots
@@ -191,16 +191,16 @@ def withModeledRecursors (roots : Array Lean.Name) (leanEnv : Lean.Environment) 
 /-- `env`, a canonicalized compile input (`Ix.CompileM.canonInput`), with the compile's
 binder-data annotator over it, installed as `Ix.CompileM.compileCertifiedPrepared` installs
 it: a compile of `env` (`Ix.Cert.compileUnchecked`, `compileReport`) then writes each
-record's binder data, as `ix compile` does. Fails if IxC's environment does not install. -/
+record's binder data, as `ix compile` does. Fails if IxCK's environment does not install. -/
 def withKernelAnnotator (env : Ix.Environment) (workers : Nat := 32) : IO Ix.Environment := do
   let pre ← match Ix.Compile.KernelAnnotate.prelude? with
     | .ok pre => pure pre
-    | .error e => throw (IO.userError s!"binder data: IxC's prelude is not installed: {e}")
+    | .error e => throw (IO.userError s!"binder data: IxCK's prelude is not installed: {e}")
   match ← Ix.Compile.KernelAnnotate.installInput env pre workers with
   | .ok installed =>
     pure { env with
       binderAnnotator? := some (Ix.Compile.KernelAnnotate.annotator env (Task.pure (.ok installed))) }
-  | .error e => throw (IO.userError s!"binder data: IxC's environment is not installed: {e}")
+  | .error e => throw (IO.userError s!"binder data: IxCK's environment is not installed: {e}")
 
 /-- Variant of loadIxonEnv: also seeds the constants the kernel
     fabricates during reduction (Bool.true/false + Nat.zero/succ), so
@@ -244,39 +244,12 @@ def loadSharedIxonEnv (names : Array Lean.Name) (leanEnv : Lean.Environment) :
         {Ix.CompileM.recordedFailures fMap}")
     IO.ofExcept (withDefaultRoleBinding out.env)
 
-/-- Content address of a synthesized projection wrapper. -/
-def projWrapperAddr (info : Ixon.ConstantInfo) : Address :=
-  Address.blake3 (Ixon.ser (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant))
-
 /-- Precomputed per-constant adjacency lists for fast sharded witness construction
 without re-deserializing `LazyConstant`s per shard. -/
 structure EnvGraph where
   walkEdges : Std.HashMap Address (Array Address) := {}
   closureRefs : Std.HashMap Address (Array Address) := {}
   deriving Inhabited
-
-/-- Exact closure edges `closureFromRoots` follows out of `(addr, c)`. -/
-def closureEdgesOf (addr : Address) (c : Ixon.Constant) : Array Address := Id.run do
-  let mut out := c.refs
-  match c.info with
-  | .iPrj p | .cPrj p => out := out.push p.block
-  | .rPrj p | .dPrj p => out := out.push p.block
-  | .muts members =>
-    let mut i : UInt64 := 0
-    for m in members do
-      let info : Ixon.ConstantInfo := match m with
-        | .defn _ => .dPrj ⟨i, addr⟩
-        | .indc _ => .iPrj ⟨i, addr⟩
-        | .recr _ => .rPrj ⟨i, addr⟩
-      out := out.push (projWrapperAddr info)
-      if let .indc ind := m then
-        let mut cidx : UInt64 := 0
-        for _ in ind.ctors do
-          out := out.push (projWrapperAddr (.cPrj ⟨i, cidx, addr⟩))
-          cidx := cidx + 1
-      i := i + 1
-  | _ => pure ()
-  return out
 
 /-- Walk the Constant ref-graph from `roots` using a precomputed `EnvGraph`. -/
 def closureFromRootsWithGraph (env : Ixon.Env) (graph : EnvGraph) (roots : Array Address) :
@@ -349,12 +322,12 @@ private def hintToG : Lean.ReducibilityHints → Aiur.G
   | .abbrev => .ofNat 0xFFFFFFFF
   | .regular n => .ofNat (min (1 + n.toNat) 0xFFFFFFFE)
 
-/-- The model advice of `env` (`IxVM.Model.attach`) in the encoding the
-    Rust prover decodes (`ixon::model_advice`): "IXVMMDL\x00", version 1,
-    then the records, hints, blobs, payloads and dependencies, each a
-    little-endian `u64` count followed by its entries in address order. A
-    record is its `Ixon.ser` bytes, a hint its `hintToG` tag. -/
+/-- Legacy model advice of `env` in the encoding the Rust prover decodes
+    (`ixon::model_advice`), returning empty bytes when `env` carries none. -/
 def modelAdviceBytes (env : Ixon.Env) : ByteArray := Id.run do
+  if env.models.isEmpty && env.modelRecords.isEmpty && env.modelHints.isEmpty &&
+      env.modelBlobs.isEmpty && env.modelDeps.isEmpty then
+    return ByteArray.empty
   let u64 (b : ByteArray) (n : Nat) : ByteArray :=
     (List.range 8).foldl (fun b i => b.push (n >>> (8 * i)).toUInt8) b
   let bytes (b : ByteArray) (x : ByteArray) : ByteArray := u64 b x.size ++ x
@@ -399,8 +372,8 @@ def addEntries (ixonEnv : Ixon.Env) (keep : Address → Bool)
     if !keep addr then continue
     let key : Array Aiur.G := addr.hash.data.map .ofUInt8
     ioBuffer := ioBuffer.extend 3 key #[hintToG hints]
-  -- the model records (witness, `IxVM.Model`): served like any record on
-  -- channels 2 and 3, and the unbound advice that finds them on channel 7
+  -- any legacy model records: served like any record on
+  -- channels 2 and 3, and payloads on channel 7
   for (addr, c) in ixonEnv.modelRecords do
     if !keep addr || ixonEnv.consts.contains addr then continue
     let key : Array Aiur.G := addr.hash.data.map .ofUInt8
@@ -484,6 +457,25 @@ def bindingRoots (env : Ixon.Env) (assumeBinding : Bool := false) : Array Addres
         if let .proof a := e then roots := roots.push a
   return roots.filter env.consts.contains
 
+/-- Proof evidence roots for role-bound operations (`Nat.div`, `Nat.mod`, etc.) that are
+    reached in `scope` and NOT assumed in `asm?`, so owned `Nat.div`/`Nat.mod` checks always
+    receive their recurrence proof certificates on channel 2 even when `bindingAssumed = true`. -/
+def ownedEvidenceRoots (env : Ixon.Env) (scope : Std.HashSet Address)
+    (asm? : Option Ix.AssumptionTree) : Array Address := Id.run do
+  let some binding := env.roleBinding | return #[]
+  let some table := Ix.Kernel.RoleTable.ofBytes binding.bytes | return #[]
+  let asmSet : Std.HashSet Address := match asm? with
+    | some t => t.leaves.foldl (·.insert ·) {}
+    | none => {}
+  let mut roots : Array Address := #[]
+  for (role, entries) in table.evidence do
+    if let some roleAddr := table.addressOf? role then
+      if scope.contains roleAddr && !asmSet.contains roleAddr then
+        for e in entries do
+          if let .proof a := e then
+            if env.consts.contains a then roots := roots.push a
+  return roots
+
 /-- Seed the environment's role binding on channel 6, keyed by its hash: the
     circuit reads a claim's roles there. -/
 def seedBinding (env : Ixon.Env) (ioBuffer : Aiur.IOBuffer) : Aiur.IOBuffer :=
@@ -532,7 +524,7 @@ def seedClaimTrees (env : Ixon.Env) (claim : Ix.Claim)
   | .check ctx _ asm | .eval ctx _ _ asm => seedAsm asm (← seedAxioms ctx ioBuffer)
   | .checkEnv ctx root asm => seedAsm asm (← seedAxioms ctx (← seedTreeAt root trees ioBuffer))
   | .contains tree _ => seedTreeAt tree trees ioBuffer
-  | .reveal .. | .catalog .. | .binding .. => pure ioBuffer
+  | .reveal .. | .catalog .. | .binding .. | .compile .. | .elab .. => pure ioBuffer
 
 /-- Serializes `claim`, seeds its bytes at `key = blake3(claim)`, and
     populates the IOBuffer with the `closureFrom` byte scope of every
@@ -549,10 +541,14 @@ def buildClaimWitness (env : Ixon.Env) (claim : Ix.Claim)
   let customAxiomsOf (ctx : Ix.ClaimContext) : Array Address :=
     (ctx.axioms.bind trees.get?).map (·.leaves) |>.getD #[]
   match claim with
-  | .check ctx addr _ =>
+  | .check ctx addr asm =>
+    let evRoots := if ctx.bindingAssumed then
+        ownedEvidenceRoots env (closureFromRoots env #[addr]) (asm.bind trees.get?)
+      else #[]
     let roots := #[addr]
       ++ Ix.primAddrSet.toArray.filter env.consts.contains
       ++ bindingRoots env ctx.bindingAssumed
+      ++ evRoots
       ++ Ix.ClaimContext.userAxioms env
       ++ customAxiomsOf ctx
     ioBuffer := addScopedEntries env (closureFromRoots env roots) ioBuffer
@@ -565,12 +561,16 @@ def buildClaimWitness (env : Ixon.Env) (claim : Ix.Claim)
       ++ Ix.ClaimContext.userAxioms env
       ++ customAxiomsOf ctx
     ioBuffer := addScopedEntries env (closureFromRoots env roots) ioBuffer
-  | .checkEnv ctx root _ =>
+  | .checkEnv ctx root asm =>
     let some ownedTree := trees.get? root
       | throw s!"no assumption tree supplied for root {root}"
+    let evRoots := if ctx.bindingAssumed then
+        ownedEvidenceRoots env (closureFromRoots env ownedTree.leaves) (asm.bind trees.get?)
+      else #[]
     let roots := ownedTree.leaves
       ++ Ix.primAddrSet.toArray.filter env.consts.contains
       ++ bindingRoots env ctx.bindingAssumed
+      ++ evRoots
       ++ Ix.ClaimContext.userAxioms env
       ++ customAxiomsOf ctx
     ioBuffer := addScopedEntries env (closureFromRoots env roots) ioBuffer
@@ -585,6 +585,15 @@ def buildClaimWitness (env : Ixon.Env) (claim : Ix.Claim)
   | .catalog .. =>
     throw "catalog claims have no single-run witness; they are formed by \
 aggregating their members' check-env claims"
+  | .compile .. =>
+    -- A compile claim is formed and verified by the IxCC certificate checker
+    -- (`compile-v2`), never by an IxVM circuit run.
+    throw "compile claims have no IxVM witness; they are verified by the \
+IxCC certificate checker"
+  | .elab .. =>
+    -- An elaboration claim is proved and verified by one of the four certified
+    -- frontend circuits (`Ix.Frontend.Circuit.Witness`), never by IxVM.
+    throw "elab claims have no IxVM witness; use `ix prove elab` with a certified frontend circuit"
   ioBuffer ← seedClaimTrees env claim trees ioBuffer
   return { funcName := `verify_claim
            input := digestKey, inputIOBuffer := ioBuffer }
@@ -612,13 +621,14 @@ private def shardTrees (env : Ixon.Env) (owned : Array Address)
     (ctx : Ix.ClaimContext) (axioms : Option Ix.AssumptionTree) :
     Except String (Ix.Claim × Std.HashMap Address Ix.AssumptionTree) := do
   let ownedSet : Std.HashSet Address := owned.foldl (·.insert ·) {}
+  let litIdx := LitRoleIndex.ofEnv env
   let frontier : Array Address := Id.run do
     let mut fs : Std.HashSet Address := {}
     for o in owned do
       match env.getConst? o with
       | none => pure ()
       | some c =>
-        for r in walkEdges c do
+        for r in walkEdgesWithLits o c litIdx do
           if !ownedSet.contains r && env.consts.contains r then fs := fs.insert r
     return fs.toArray
   let some ownedTree := Ix.AssumptionTree.canonical owned
@@ -674,8 +684,12 @@ def shardCheckEnvClaim (env : Ixon.Env) (owned : Array Address)
   let owned ← claimableOwned env owned inert
   let (claim, trees) ← shardCheckEnvClaimTreesOf env owned assumeBinding
   let primitiveRoots := Ix.primAddrSet.toArray.filter env.consts.contains
+  let asm? := match claim with | .checkEnv _ _ a => a.bind trees.get? | _ => none
+  let evRoots := if assumeBinding then
+      ownedEvidenceRoots env (closureFromRoots env owned) asm?
+    else #[]
   let closure := closureFromRoots env
-    (owned ++ primitiveRoots ++ bindingRoots env assumeBinding ++ Ix.ClaimContext.userAxioms env)
+    (owned ++ primitiveRoots ++ bindingRoots env assumeBinding ++ evRoots ++ Ix.ClaimContext.userAxioms env)
   pure (claim, closure, trees)
 
 @[inline] private def pushByteAsTagN0 (out : ByteArray) (b : UInt8) : ByteArray :=

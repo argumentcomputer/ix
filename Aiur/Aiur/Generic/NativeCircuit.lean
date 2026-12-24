@@ -9,25 +9,28 @@ variable {s : Source F} {entries : List String}
 /-- Completeness starts at the independent predicate on the original generic
 source, before const expansion, array lowering, or function specialization. -/
 theorem Specialized.heap_complete (q : Specialized s entries)
+    (hfree : q.program.ptrEqFree = true)
     (selected : name ∈ entries) {system : Aiur.Circuit.System F}
     (compiled : Aiur.Circuit.compile q.program = .ok system)
     (evaluated : SourceSemantics.EvalFn s.world name args [] value heap) (encode : Nat → F)
     (distinct : ∀ i j, i < heap.length → j < heap.length → encode i = encode j → i = j) :
     Aiur.Circuit.EncodedEntryDerives system name (entryValues args) (value.mapAddress encode) := by
   have root := q.valid.2.2.2.2.2.2.2 name selected
-  exact q.core_heap_complete selected compiled (q.native_complete root.1 evaluated) encode distinct
+  exact q.core_heap_complete hfree selected compiled (q.native_complete root.1 evaluated) encode distinct
 
 theorem Specialized.run_complete [Fintype F] (q : Specialized s entries)
+    (hfree : q.program.ptrEqFree = true)
     (selected : name ∈ entries) {system : Aiur.Circuit.System F}
     (compiled : Aiur.Circuit.compile q.program = .ok system) {hints : s.HintProvider}
     (executed : s.run name args fuel hints = .ok (value, heap)) (capacity : heap.length ≤ Fintype.card F) :
     ∃ encode : Nat → F, Aiur.Circuit.EncodedEntryDerives system name (entryValues args) (value.mapAddress encode) := by
   obtain ⟨encode, distinct⟩ := heap_address_embedding heap capacity
-  exact ⟨encode, q.heap_complete selected compiled (Source.run_spec executed).2 encode distinct⟩
+  exact ⟨encode, q.heap_complete hfree selected compiled (Source.run_spec executed).2 encode distinct⟩
 
 /-- Native evaluation produces a finite sequence accepted by the integer
 one-for-one row checker, under the finite-field address-capacity condition. -/
 theorem Specialized.checker_heap_complete [Fintype F] (q : Specialized s entries)
+    (hfree : q.program.ptrEqFree = true)
     (selected : name ∈ entries) {system : Aiur.Circuit.System F}
     (compiled : Aiur.Circuit.compile q.program = .ok system) (wellFormed : system.WellFormed)
     (evaluated : SourceSemantics.EvalFn s.world name args [] value heap)
@@ -37,13 +40,14 @@ theorem Specialized.checker_heap_complete [Fintype F] (q : Specialized s entries
       output.decode system.enums = some (value.mapAddress encode) ∧
       system.check rom ⟨name, wires, output⟩ rows = .ok () := by
   obtain ⟨encode, distinct⟩ := heap_address_embedding heap capacity
-  obtain ⟨wires, output, arguments, decoded, derived⟩ := q.heap_complete selected compiled evaluated encode distinct
+  obtain ⟨wires, output, arguments, decoded, derived⟩ := q.heap_complete hfree selected compiled evaluated encode distinct
   obtain ⟨rom, rows, checked⟩ := (system.check_entry_iff wellFormed).mpr derived
   exact ⟨encode, wires, output, rom, rows, arguments, decoded, checked⟩
 
 /-- The same native evaluation also produces accepted memoized rows. Cycles
 are permitted by that checker; completeness needs no acyclicity assumption. -/
 theorem Specialized.checkerMemo_heap_complete [Fintype F] (q : Specialized s entries)
+    (hfree : q.program.ptrEqFree = true)
     (selected : name ∈ entries) {system : Aiur.Circuit.System F}
     (compiled : Aiur.Circuit.compile q.program = .ok system) (wellFormed : system.WellFormed)
     (evaluated : SourceSemantics.EvalFn s.world name args [] value heap)
@@ -54,11 +58,12 @@ theorem Specialized.checkerMemo_heap_complete [Fintype F] (q : Specialized s ent
       system.checkMemo rom ⟨name, wires, output⟩ rows = .ok () := by
   obtain ⟨encode, distinct⟩ := heap_address_embedding heap capacity
   obtain ⟨wires, output, arguments, decoded, derived⟩ :=
-    (q.heap_complete selected compiled evaluated encode distinct).memo
+    (q.heap_complete hfree selected compiled evaluated encode distinct).memo
   obtain ⟨rom, rows, checked⟩ := (system.checkMemo_entry_iff wellFormed).mpr derived
   exact ⟨encode, wires, output, rom, rows, arguments, decoded, checked⟩
 
 theorem Specialized.checker_run_complete [Fintype F] (q : Specialized s entries)
+    (hfree : q.program.ptrEqFree = true)
     (selected : name ∈ entries) {system : Aiur.Circuit.System F}
     (compiled : Aiur.Circuit.compile q.program = .ok system) (wellFormed : system.WellFormed)
     {hints : s.HintProvider}
@@ -67,9 +72,10 @@ theorem Specialized.checker_run_complete [Fintype F] (q : Specialized s entries)
       DecodesValues system.enums wires (entryValues args) ∧
       output.decode system.enums = some (value.mapAddress encode) ∧
       system.check rom ⟨name, wires, output⟩ rows = .ok () :=
-  q.checker_heap_complete selected compiled wellFormed (Source.run_spec executed).2 capacity
+  q.checker_heap_complete hfree selected compiled wellFormed (Source.run_spec executed).2 capacity
 
 theorem Specialized.checkerMemo_run_complete [Fintype F] (q : Specialized s entries)
+    (hfree : q.program.ptrEqFree = true)
     (selected : name ∈ entries) {system : Aiur.Circuit.System F}
     (compiled : Aiur.Circuit.compile q.program = .ok system) (wellFormed : system.WellFormed)
     {hints : s.HintProvider}
@@ -78,7 +84,7 @@ theorem Specialized.checkerMemo_run_complete [Fintype F] (q : Specialized s entr
       DecodesValues system.enums wires (entryValues args) ∧
       output.decode system.enums = some (value.mapAddress encode) ∧
       system.checkMemo rom ⟨name, wires, output⟩ rows = .ok () :=
-  q.checkerMemo_heap_complete selected compiled wellFormed (Source.run_spec executed).2 capacity
+  q.checkerMemo_heap_complete hfree selected compiled wellFormed (Source.run_spec executed).2 capacity
 
 /-- A circuit derivation realizes an evaluation of the original generic source.
 Pointer addresses are related through the ROM, not equated with source addresses. -/
@@ -149,13 +155,14 @@ theorem Compiled.native_entry_iff {q : Specialized s entries} (c : Compiled q)
   (q.native_entry_iff selected).trans (c.inlined.entry_iff selected)
 
 theorem Compiled.heap_complete {q : Specialized s entries} (c : Compiled q)
+    (hfree : q.program.ptrEqFree = true)
     (selected : name ∈ entries)
     (evaluated : SourceSemantics.EvalFn s.world name args [] value heap) (encode : Nat → F)
     (distinct : ∀ i j, i < heap.length → j < heap.length → encode i = encode j → i = j) :
     Aiur.Circuit.EncodedEntryDerives c.system name (entryValues args) (value.mapAddress encode) :=
   have coreEval := (c.native_entry_iff selected).mp evaluated
   compiler_heap_complete c.compiled (c.inlined.valid.2.2 name selected).2
-    (coreEval.toExact_of_ptrEqFree (c.inlined.program_ptrEqFree q.program_ptrEqFree))
+    (coreEval.toExact_of_ptrEqFree (c.inlined.program_ptrEqFree hfree))
     encode distinct
 
 theorem Compiled.heap_sound {q : Specialized s entries} (c : Compiled q) (selected : name ∈ entries)
@@ -171,6 +178,7 @@ theorem Compiled.heap_sound {q : Specialized s entries} (c : Compiled q) (select
   exact ⟨value,heap,(c.native_entry_iff selected).mpr evaluated,related⟩
 
 theorem Compiled.checker_heap_complete [Fintype F] {q : Specialized s entries} (c : Compiled q)
+    (hfree : q.program.ptrEqFree = true)
     (selected : name ∈ entries) (wellFormed : c.system.WellFormed)
     (evaluated : SourceSemantics.EvalFn s.world name args [] value heap) (capacity : heap.length ≤ Fintype.card F) :
     ∃ (encode : Nat → F), ∃ wires output rom rows,
@@ -178,11 +186,12 @@ theorem Compiled.checker_heap_complete [Fintype F] {q : Specialized s entries} (
       output.decode c.system.enums = some (value.mapAddress encode) ∧
       c.system.check rom ⟨name,wires,output⟩ rows = .ok () := by
   obtain ⟨encode,distinct⟩ := heap_address_embedding heap capacity
-  obtain ⟨wires,output,arguments,decoded,derived⟩ := c.heap_complete selected evaluated encode distinct
+  obtain ⟨wires,output,arguments,decoded,derived⟩ := c.heap_complete hfree selected evaluated encode distinct
   obtain ⟨rom,rows,checked⟩ := (c.system.check_entry_iff wellFormed).mpr derived
   exact ⟨encode,wires,output,rom,rows,arguments,decoded,checked⟩
 
 theorem Compiled.checkerMemo_heap_complete [Fintype F] {q : Specialized s entries} (c : Compiled q)
+    (hfree : q.program.ptrEqFree = true)
     (selected : name ∈ entries) (wellFormed : c.system.WellFormed)
     (evaluated : SourceSemantics.EvalFn s.world name args [] value heap) (capacity : heap.length ≤ Fintype.card F) :
     ∃ (encode : Nat → F), ∃ wires output rom rows,
@@ -190,7 +199,7 @@ theorem Compiled.checkerMemo_heap_complete [Fintype F] {q : Specialized s entrie
       output.decode c.system.enums = some (value.mapAddress encode) ∧
       c.system.checkMemo rom ⟨name,wires,output⟩ rows = .ok () := by
   obtain ⟨encode,distinct⟩ := heap_address_embedding heap capacity
-  obtain ⟨wires,output,arguments,decoded,derived⟩ := (c.heap_complete selected evaluated encode distinct).memo
+  obtain ⟨wires,output,arguments,decoded,derived⟩ := (c.heap_complete hfree selected evaluated encode distinct).memo
   obtain ⟨rom,rows,checked⟩ := (c.system.checkMemo_entry_iff wellFormed).mpr derived
   exact ⟨encode,wires,output,rom,rows,arguments,decoded,checked⟩
 

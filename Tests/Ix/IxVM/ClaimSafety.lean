@@ -185,20 +185,27 @@ private def nativeParameterFixture (betaDomain withField : Bool) :
   let (env, _) := storeSafetyRecord env ⟨.cPrj ⟨0, 0, block⟩, #[], #[], #[], #[]⟩
   return (env, target)
 
-private def nativeParameterCases : Array Tests.Ix.IxVM.Builder :=
+/-- When `compiled` is true (`IxVM-C`), Gate G2 (`nestUniformOk` / `Expr.piDomsOcc`,
+matching Lean 4's `check_uniform_ind_occs`) rejects syntactic occurrences of the
+inductive being declared inside a constructor's parameter binder domains even
+under a beta-erased redex (`betaDomain = true`), while accepting `betaDomain = false`. -/
+private def nativeParameterCases (compiled : Bool) : Array Tests.Ix.IxVM.Builder :=
   [(false, false), (true, false), (false, true), (true, true)].toArray.map
     fun (betaDomain, withField) _ => do
       let (env, target) ← nativeParameterFixture betaDomain withField
       let ctx := { (← Ix.ClaimContext.ofDefaultTable) with bindingAssumed := true }
+      let accept := !compiled || !betaDomain
       let c ← Tests.Ix.IxVM.Case.ofClaim
-        s!"accept native parameter domain: beta={betaDomain}, field={withField}"
-        env (.check ctx target none)
-      return { c with exercises := some (if !betaDomain && !withField then
-        "KernelCheck::projection_addr_ctor" else "KernelCheck::check_param_agreement") }
+        s!"{if accept then "accept" else "refuse"} native parameter domain: beta={betaDomain}, field={withField}"
+        env (.check ctx target none) {} accept
+      return { c with exercises := if accept then some (if !betaDomain && !withField then
+        "KernelCheck::projection_addr_ctor" else "KernelCheck::check_param_agreement") else none }
 
 /-- Checking the beta-erased argument of the second parameter requires the unit-like
-capability of `T A B`, whose only constructor has no fields. -/
-private def nativeUnitParameterCase : Tests.Ix.IxVM.Builder := fun _ => do
+capability of `T A B`, whose only constructor has no fields. On `IxVM-C` (`compiled = true`),
+Gate G2 (`nestUniformOk` / `Expr.piDomsOcc`) rejects the block-member occurrence inside the
+second parameter's binder domain before conversion. -/
+private def nativeUnitParameterCase (compiled : Bool) : Tests.Ix.IxVM.Builder := fun _ => do
   let family (a b : UInt64) : Ixon.Expr := .app (.app (.recur 0 #[]) (.var a)) (.var b)
   let argumentType : Ixon.Expr :=
     .all (.sort 1)
@@ -227,13 +234,17 @@ private def nativeUnitParameterCase : Tests.Ix.IxVM.Builder := fun _ => do
   let (env, target) := storeSafetyRecord env ⟨.iPrj ⟨0, addr⟩, #[], #[], #[], #[]⟩
   let (env, _) := storeSafetyRecord env ⟨.cPrj ⟨0, 0, addr⟩, #[], #[], #[], #[]⟩
   let ctx := { (← Ix.ClaimContext.ofDefaultTable) with bindingAssumed := true }
-  let c ← Tests.Ix.IxVM.Case.ofClaim "accept native parameter domain requiring unit-like conversion"
-    env (.check ctx target none)
-  return { c with exercises := some "KernelDefEq::is_unit_like_type" }
+  let accept := !compiled
+  let c ← Tests.Ix.IxVM.Case.ofClaim
+    s!"{if accept then "accept" else "refuse"} native parameter domain requiring unit-like conversion"
+    env (.check ctx target none) {} accept
+  return { c with exercises := if accept then some "KernelDefEq::is_unit_like_type" else none }
 
 /-- Focused reference-safety cases, usable with a verdict-only execution artifact. -/
-def runReferenceSafety : IO UInt32 :=
-  Tests.Ix.IxVM.runCases "ixvm-reference-safety" (ruleSafetyCases ++ nativeParameterCases ++ #[nativeUnitParameterCase])
+def runReferenceSafety : IO UInt32 := do
+  let compiled ← Tests.Ix.IxVM.useIxvmC
+  Tests.Ix.IxVM.runCases "ixvm-reference-safety"
+    (ruleSafetyCases ++ nativeParameterCases compiled ++ #[nativeUnitParameterCase compiled])
 
 /-- The walk edges of `env` from a constant in Lean's logic to one outside it,
 with the number of constants outside it. None means that an owned set without
@@ -361,6 +372,48 @@ def hostChecks (leanEnv : Lean.Environment) (env : Ixon.Env)
   unless bad.isEmpty do
     throw s!"{bad.size} walk edge(s) from a constant in Lean's logic reach one outside it \
       (first {(bad[0]!).1} → {(bad[0]!).2})"
+  -- Literal-implicit frontier parity (`IxVM-C` `litImplicitRoles` + cycle-safety):
+  -- an owned constant carrying `Expr.str` without an explicit `Expr.ref` to `String.ofList`
+  -- must pull `String.ofList` into the shard's assumption tree, while constants inside
+  -- `String.ofList`'s own closure must not get cyclic back-edges.
+  let litTest ← do
+    let natA := Address.blake3 "lit-safety-nat".toUTF8
+    let strA := Address.blake3 "lit-safety-string".toUTF8
+    let strMkDepA := Address.blake3 "lit-safety-string-mk-dep".toUTF8
+    let strMkA := Address.blake3 "lit-safety-string-mk".toUTF8
+    let strBlobA := Address.blake3 "lit-safety-blob".toUTF8
+    let strUserA := Address.blake3 "lit-safety-str-user".toUTF8
+    let mkAx (refs : Array Address) (typ : Ixon.Expr) : Ixon.Constant :=
+      ⟨.axio ⟨false, 0, typ⟩, #[], refs, #[], #[]⟩
+    let mut lEnv : Ixon.Env := {}
+    lEnv := lEnv.storeConst natA (mkAx #[] (.sort 0))
+    lEnv := lEnv.storeConst strA (mkAx #[] (.sort 0))
+    lEnv := lEnv.storeConst strMkDepA (mkAx #[strBlobA] (.str 0))
+    lEnv := lEnv.storeConst strMkA (mkAx #[strMkDepA, strA] (.app (.ref 0 #[]) (.ref 1 #[])))
+    lEnv := lEnv.storeConst strUserA (mkAx #[strBlobA] (.str 0))
+    let table : Ix.Kernel.RoleTable :=
+      { version := 0
+        bound := #[(.nat, natA), (.string, strA), (.stringOfList, strMkA)]
+        evidence := #[] }
+    let tableBytes := table.toBytes
+    lEnv := { lEnv with roleBinding := some { address := Address.blake3 tableBytes, bytes := tableBytes } }
+    let (claim, trees) ← shardCheckEnvClaimTrees lEnv #[strUserA] true
+    match claim with
+    | .checkEnv _ _ (some asmRoot) =>
+      let some asmTree := trees.get? asmRoot
+        | throw "litImplicitFrontierCheck: missing assumption tree"
+      unless asmTree.leaves.contains strMkA do
+        throw "litImplicitFrontierCheck: String.ofList missing from Str-literal shard frontier"
+      unless asmTree.leaves.contains natA && asmTree.leaves.contains strA do
+        throw "litImplicitFrontierCheck: Nat/String missing from Str-literal shard frontier"
+    | _ => throw "litImplicitFrontierCheck: expected CheckEnv with non-empty assumptions"
+    let litIdx := LitRoleIndex.ofEnv lEnv
+    let some depC := lEnv.getConst? strMkDepA
+      | throw "litImplicitFrontierCheck: missing strMkDep"
+    if (walkEdgesWithLits strMkDepA depC litIdx).contains strMkA then
+      throw "litImplicitFrontierCheck: cyclic back-edge into String.ofList closure"
+    pure ()
+  pure litTest
 
 def run : IO UInt32 := do
   let leanEnv ← getCompileEnv #[`Tests.Ix.Kernel.EntryCaseDefs, `Tests.Ix.IxVMFixtures]
@@ -443,7 +496,9 @@ def run : IO UInt32 := do
     let (_, witness) ← buildShardCheckEnvWitness env #[loopA, trustA] (assumeBinding := true)
     return { label := "accept the builder's shard over loop and Lean.trustCompiler", accept := true,
              witness }
-  Tests.Ix.IxVM.runCases "ixvm-claim-safety" (cases ++ ruleSafetyCases ++ nativeParameterCases ++ #[nativeUnitParameterCase])
+  let compiled ← Tests.Ix.IxVM.useIxvmC
+  Tests.Ix.IxVM.runCases "ixvm-claim-safety"
+    (cases ++ ruleSafetyCases ++ nativeParameterCases compiled ++ #[nativeUnitParameterCase compiled])
 
 /-- The closure of what stays owned on a compiled corpus (`IX_SAFETY_IXE`, an
 `.ixe`): every walk edge from a constant in Lean's logic lands on one, so a

@@ -3,133 +3,199 @@ public import Cli
 public import Ix.Cli.FormalAiur
 public import Ix.Cli.FormalAggregate
 public import Ix.Cli.CompressCmd
+public import Ix.Cli.ProveBindingCmd
+public import Ix.Cli.ProveElabCmd
+public import Ix.Cli.Options
+public import Ix.TracingTexray
 
-/-!
-  `ix prove`: generate a STARK proof against an `Ix.Claim`. Mirrors
-  the CLI shape of `ix check`.
+/-! # `ix prove <claim|env|binding>`: Symmetric ZK Proof Generation CLI
 
-  With `--ixe` and `--ixes`, every manifest shard's claim is proven and its
-  proof address printed: one leaf proof per shard, which `ix verify --ixes`
-  checks and `ix aggregate` joins. `--aggregate`, `--lanes` or `--compress`
-  instead prove the leaves and their recursive joins through one resident
-  controller and print the verified root: one lane per visible GPU by
-  default, or `--jobs` CPU lanes on a host without GPUs.
--/
+Symmetric subcommand group:
+- `ix prove claim [flags] [names...]` — prove a persisted `Ix.Claim` (`--claim`) or constant(s)
+- `ix prove env <ixe> --ixes <manifest> [flags]` — prove a sharded environment, optionally
+  aggregating (`--aggregate` / `--lanes`) and shrinking (`--compress` with the exact same
+  `--mode`, `--profile`, `--hops` defaults as `ix compress`)
+- `ix prove binding <ixe>` — prove the role-table `Binding` claim for a bound `.ixe` -/
 
 public section
 
 namespace Ix.Cli.ProveCmd
 
-/-- Flags the aggregation pipeline does not read. -/
-private def nonAggregateFlags : Array String :=
-  #["shards-only", "assume-binding", "keep-going", "claim", "cells"]
+open Ix.Cli.Options
 
-def runProveCmd (p : Cli.Parsed) : IO UInt32 := do
+/-- Install the texray subscriber when `--texray`, `IX_TEXRAY=1`, or `IX_TEXRAY_JSON`
+is configured; a no-op otherwise. -/
+def initTexray (p : Cli.Parsed) : IO Unit := do
+  let streaming ← TracingTexray.enabled (p.hasFlag "texray")
+  let jsonPath? ← match ← IO.getEnv "IX_TEXRAY_JSON" with
+    | some path => pure (if path.isEmpty then none else some path)
+    | none => pure none
+  if !streaming && jsonPath?.isNone then return
+  TracingTexray.init {
+    namePrefixes := "aiur/,stark/,cuda/"
+    trackRam := streaming
+    streaming := streaming
+  }
+  if let some path := jsonPath? then
+    TracingTexray.jsonSink path
+
+def runProveClaimCmd (p : Cli.Parsed) : IO UInt32 := do
+  try
+    FormalAiur.rejectIxvmACompiledConflict p
+    FormalAiur.checkDevKeysIxvmGuard p
+  catch e =>
+    IO.eprintln s!"{e}"; return exitUsage
+  if p.hasFlag "fresh" && p.hasFlag "skip-proven" then
+    IO.eprintln "--fresh cannot be combined with --skip-proven"
+    return exitUsage
+  if p.hasFlag "fresh" then
+    IO.eprintln "[prove] fresh: bypassing earlier proof checkpoints"
+  initTexray p
+  FormalAiur.run p true
+
+def runProveEnvCmd (p : Cli.Parsed) : IO UInt32 := do
+  try
+    FormalAiur.rejectIxvmACompiledConflict p
+  catch e =>
+    IO.eprintln s!"{e}"; return exitUsage
+  unless p.hasPositionalArg "ixe" do
+    p.printError "error: must specify <ixe> path"; return exitUsage
+  unless p.hasFlag "ixes" do
+    p.printError "error: --ixes <manifest.ixes> is required"; return exitUsage
   let fresh := p.hasFlag "fresh"
   if fresh && p.hasFlag "skip-proven" then
     IO.eprintln "--fresh cannot be combined with --skip-proven"
-    return 1
+    return exitUsage
   if fresh then IO.eprintln "[prove] fresh: bypassing earlier proof checkpoints"
   let aggregate := p.hasFlag "lanes" || p.hasFlag "aggregate" || p.hasFlag "compress"
   if aggregate then
-    for flag in nonAggregateFlags do
+    for flag in #["shards-only", "assume-binding", "keep-going"] do
       if p.hasFlag flag then
         IO.eprintln s!"--{flag} cannot be combined with --aggregate, --lanes or --compress"
-        return 1
-  let ixePath : Option String := (p.flag? "ixe").map (·.as! String)
-  -- Compression continues from a whole environment's aggregate root. The
-  -- controller discharges `--assume-binding` at the root before it is wrapped.
-  let canCompress := ixePath.isSome && p.hasFlag "ixes" && !p.hasFlag "shards-only"
-    && !p.hasFlag "shard" && !p.hasFlag "shards" && !p.hasFlag "exec-only"
-  let compress? ← match (p.flag? "compress").map (·.as! String) with
-    | none =>
-      if p.hasFlag "dev-kzg-srs" || p.hasFlag "dev-final-srs" || p.hasFlag "compression-out"
-          || p.hasFlag "curve" || p.hasFlag "bn254" || p.hasFlag "bls12-381" then
-        IO.eprintln "--dev-kzg-srs, --dev-final-srs, --compression-out, --curve, --bn254 and --bls12-381 require --compress"; return 1
-      pure none
-    | some output =>
+        return exitUsage
+    if p.hasFlag "no-assume-binding" && p.hasFlag "binding-proof" then
+      IO.eprintln "--no-assume-binding cannot be combined with --binding-proof"
+      return exitUsage
+  else if p.hasFlag "no-assume-binding" then
+    IO.eprintln "--no-assume-binding requires --aggregate, --lanes or --compress"
+    return exitUsage
+  let canCompress := !p.hasFlag "shards-only" && !p.hasFlag "shard" && !p.hasFlag "shards"
+    && !p.hasFlag "exec-only" && !p.hasFlag "plan-only"
+  let compress? ← if p.hasFlag "compress" then do
       if !canCompress then
-        IO.eprintln "--compress requires aggregating a whole environment (--ixe and --ixes)"; return 1
-      let curve ← match Ix.Cli.CompressCmd.resolveCurve p with
-        | .error e => IO.eprintln s!"--compress: {e}"; return 1
-        | .ok c => pure c
-      match Ix.Cli.CompressCmd.finalOf output with
-      | .error e => IO.eprintln s!"--compress: {e}"; return 1
-      | .ok finalProof =>
-        let opts : Ix.Cli.CompressCmd.Options := {
-          curve
-          finalProof
-          fresh
-          out := (p.flag? "compression-out").map (·.as! String)
-          devKzgSrs := p.hasFlag "dev-kzg-srs"
-          devFinalSrs := p.hasFlag "dev-final-srs" }
-        try
-          IO.eprintln s!"Compression will use {← Ix.Cli.CompressCmd.preflight p opts}."
-          pure (some opts)
-        catch e => IO.eprintln s!"--compress: {e}"; return 1
-  if p.hasFlag "lanes" || p.hasFlag "aggregate" || compress?.isSome then
-    let onRoot : Address → IO Unit := match compress? with
-      | none => fun _ => pure ()
-      | some opts => fun addr => do
-        IO.println (toString (← Ix.Cli.CompressCmd.compressRoot p addr opts))
+        IO.eprintln "--compress requires aggregating a whole environment (incompatible with --shards-only, --shard, --shards, --exec-only, --plan-only)"
+        return exitUsage
+      let ep1 ← match Ep1CompressOptions.parse p with
+        | .ok o => pure o
+        | .error e => IO.eprintln s!"--compress: {e}"; return exitUsage
+      let opts ← (Ix.Cli.CompressCmd.Options.ofEp1 ep1).resolveDefaultHops
+      if ep1.mode.isZk then
+        IO.eprintln BatchVerifier.zkInProgressNotice
+      try
+        let setup ← Ix.Cli.CompressCmd.preflight p opts
+        Ix.Cli.CompressCmd.checkTiling2Bundle opts
+        IO.eprintln s!"Compression will use {setup}."
+        pure (some opts)
+      catch e =>
+        IO.eprintln s!"--compress: {e}"; return exitError
+    else do
+      for flag in #["mode", "profile", "hops", "tiling2-bundle", "spill-dir"] do
+        if p.hasFlag flag then
+          IO.eprintln s!"--{flag} requires --compress"
+          return exitUsage
+      pure none
+  try
+    FormalAiur.checkDevKeysIxvmGuard p (allowOuterDevKeys := compress?.isSome)
+  catch e =>
+    IO.eprintln s!"{e}"; return exitUsage
+  initTexray p
+  if aggregate then
+    let onRoot : Address → FormalAggregate.VerifyContext → IO Unit := match compress? with
+      | none => fun _ _ => pure ()
+      | some opts => fun addr vctx => do
+        IO.println (toString (← Ix.Cli.CompressCmd.compressRoot p addr opts (some vctx)))
     FormalAggregate.runPipeline p onRoot
   else
     FormalAiur.run p true
 
+def proveClaimCmd : Cli.Cmd :=
+  withFlags `[Cli|
+    claim VIA runProveClaimCmd;
+    "Prove a persisted `Ix.Claim` (`--claim`) or individual Lean constant(s) against `--ixe` (or compiled-in env)."
+
+    FLAGS:
+      "ixe"   : String;   "Path to a bound `.ixe` env (omit to use compiled-in Lean env)."
+      "claim" : String;   "64-hex address of a persisted `Ix.Claim` in the store (requires `--ixe`)."
+      "assume-binding";   "Prove assuming the environment's role binding meets specifications."
+      "keep-going";       "Continue past failures and report them at the end."
+      "skip-proven";      "Reuse verified proofs already recorded in the shard-proof index."
+      "fresh";            "Bypass prior proof checkpoints (incompatible with `--skip-proven`)."
+      "no-index";         "Neither read nor write the shard-proof index."
+      "max-ram" : Nat;    "Positive RAM budget in GiB (omit for default: 80% of physical/cgroup RAM)."
+      "gpu-device" : Nat; "CUDA device index (requires a CUDA build)."
+      "shard-rows" : Nat; "Maximum rows per chip per trace shard (power of two; default 0)."
+      "retention" : String; "Trace-shard retention policy: `auto`, `retain`, or `regenerate`."
+      "texray";           "Stream per-phase `[texray]` timing/RSS lines to stderr."
+
+    ARGS:
+      ...names : String; "Fully-qualified Lean.Name(s) to prove (omit to iterate all named constants)."
+  ] ixvmBackendFlags
+
+def proveEnvCmd : Cli.Cmd :=
+  withFlags `[Cli|
+    env VIA runProveEnvCmd;
+    "Prove a sharded `.ixe` / `.ixes` environment (leaf claims by default; pass `--aggregate`, `--lanes`, or `--compress` to fold into a verified root)."
+
+    FLAGS:
+      "ixes"  : String;        "Path to the `.ixes` shard manifest (required)."
+      "aggregate";             "Prove leaves and fold joins on the aggregate controller into one verified root (`--lanes` and `--compress` imply this)."
+      "compress";              "Also shrink the verified aggregate root into an Endpoint 1 STARK (uses `--mode`, `--profile`, `--hops`, same defaults as `ix compress`)."
+      "lanes" : Nat;           "Prove on N GPU lanes using a shared execution pool (default with `--aggregate`: all visible GPUs)."
+      "jobs" : Nat;            "CPU prover lanes for manifest claims, or for `--aggregate` without GPUs (default 1; 0 uses available cores)."
+      "exec-jobs" : Nat;       "Optional cap on concurrent executions per lane (default 0: uncapped)."
+      "max-ram" : Nat;         "Positive process-wide RAM budget in GiB (omit for default: 80% of physical/cgroup RAM)."
+      "shard" : Nat;           "0-based shard index K (claims-only mode): prove only shard K."
+      "shards" : String;       "Claims-only leaf selector: `K`, `a-b`, or comma list."
+      "shards-only";           "Explicitly prove each shard claim and stop (rejects `--aggregate`/`--lanes`/`--compress`)."
+      "out-ixes" : String;     "Write the actually proved partition (splits included) to this `.ixes` manifest."
+      "binding-proof" : String; "Proof of the `binding` claim (`ix prove binding`) discharged once at the aggregate root."
+      "no-assume-binding";     "Validate the role binding inside every shard proof instead of auto-amortizing (the default from 2 shards on IxVM-C and from 8 shards with --backend ixvm-a)."
+      "assume-binding";        "Claims-only: prove each shard assuming its role binding."
+      "structural-above" : Nat; "With `--aggregate`: use structural joins above N subject leaves (default 0)."
+      "exec-only";             "Execute and plan shards without starting a STARK prover."
+      "plan-only";             "Print selected manifest leaves and RAM reservations without execution."
+      "trace-shards";          "Claims-only / `--exec-only`: keep over-budget shards as trace-shard batches instead of splitting."
+      "shard-rows" : Nat;      "Maximum rows per chip per trace shard (power of two; default 0)."
+      "retention" : String;    "Trace-shard retention policy: `auto`, `retain`, or `regenerate`."
+      "keep-going";            "With `--exec-only`: continue past failures."
+      "skip-proven";           "Reuse verified proofs already recorded in the shard-proof index."
+      "fresh";                 "Bypass prior leaf and aggregation checkpoints (incompatible with `--skip-proven`)."
+      "no-cache";              "With `--aggregate`: bypass aggregate cache reads and writes."
+      "no-index";              "Neither read nor write the shard-proof index."
+      "report" : String;       "Write JSON pipeline/run report to this path."
+      "texray";                "Stream per-phase `[texray]` timing/RSS lines to stderr."
+
+    ARGS:
+      ixe : String; "Path to the bound `.ixe` environment."
+  ] (ep1CompressFlags ++ ixvmBackendFlags ++ aggrBackendFlags ++ verifierArtifactFlags)
+
 end Ix.Cli.ProveCmd
 
-open Ix.Cli.ProveCmd in
-def proveCmd : Cli.Cmd := `[Cli|
-  prove VIA runProveCmd;
-  "Generate a STARK proof for an `Ix.Claim` (mirrors `ix check`'s CLI shape)"
+open Ix.Cli.ProveCmd Ix.Cli.Options in
+def proveCmd : Cli.Cmd :=
+  mkGroupCmd
+    "prove"
+    "Generate STARK proofs for claims (`claim`), sharded environments (`env`), role bindings (`binding`), or frontend elaboration (`elab`)."
+    #[proveClaimCmd, proveEnvCmd, proveBindingCmd, proveElabCmd]
 
-  FLAGS:
-    "gpu-device" : Nat; "Use this CUDA device with the Aiur host (requires a CUDA build)."
-    "aiur-artifact" : String; "Trusted exported formal IxVM artifact; otherwise compile/cache local sources."
-    "aiur-artifact-digest" : String; "Refuse an IxVM artifact whose BLAKE3 digest is not this one."
-    "aggr-artifact" : String; "Trusted formal aggregation artifact for --aggregate/--lanes; otherwise compile/cache local sources."
-    "aggr-artifact-digest" : String; "Refuse an aggregation artifact whose BLAKE3 digest is not this one."
-    "verifier-artifact" : String; "Trusted formal recursive verifier artifact for --compress stark-128 / stark-128-zk; otherwise compile/cache local sources."
-    "verifier-artifact-digest" : String; "Refuse a recursive verifier artifact whose BLAKE3 digest is not this one."
-    "direct-joins"; "With --aggregate/--lanes: accepted for compatibility; claims always join directly."
-    "structural-above" : Nat; "With --aggregate/--lanes: use structural joins above N subject leaves (default 0: every join). Verify with the same value."
-    "range" : Nat; "Rejected: the aggregate controller never wraps a single claim; claims join directly."
-    "no-cache"; "With --aggregate/--lanes: bypass aggregate cache reads and writes; leaf proofs still follow --no-index."
-    "fresh"; "Bypass prior leaf, aggregation and compression proofs, replacing their cache entries with newly verified results. Reuse parameters, proving keys and fixed preprocessing. Incompatible with --skip-proven."
-    "jobs" : Nat; "Aiur: CPU prover lanes for manifest claims, or for --aggregate on a host without GPUs (default 1; 0 uses available cores). With --aggregate, passing it proves on the CPU even when GPUs are present. One shared execution pool; prover threads are divided among lanes."
-    "aggregate"; "Aiur: prove manifest claims and their joins on the aggregate controller (one lane per visible GPU, or --jobs CPU lanes without GPUs), check the root against the manifest's expected statement, and print it. Requires --ixe and --ixes. --lanes and --compress imply it."
-    "report" : String; "Aiur: write per-part plans, timings and persisted proof addresses to this JSON file (with --ixes). With --aggregate/--lanes only the verified root is written; progress is the controller's `[lanes]` log."
-    "shard-rows" : Nat; "Aiur: maximum rows per function/memory chip per trace shard (power of two; default 0, which lets the planner choose the largest shards within the RAM budget and, on CUDA, the device cell budget AIUR_TRACE_SHARD_MAX_CELLS, default 1.5e9, and 2^23 rows). Small caps multiply recursive verification work."
-    "keep-going";       "Continue past failures and report them at the end instead of halting on the first."
-    "texray";           "Stream per-phase `[texray]` timing/RSS lines (execute, witness, STARK stages) to stderr as each span closes."
-    "ixe"   : String;   "Path to a serialized `.ixe` env. When set, the binary reads the env from disk instead of using the compiled-in Lean env. The file must carry a role binding: its claims are relative to it."
-    "claim" : String;   "32-byte hex address of a persisted `Ix.Claim` in `~/.ix/store/`. When set, proves the persisted claim against the `--ixe` env (single proof, skips per-const iteration)."
-    "ixes"  : String;   "Path to a `.ixes` shard manifest (with --ixe). By default, prove every shard's claim and print each proof's address; `ix verify --ixes` checks them and `ix aggregate` joins them. With --shard K or --shards: prove only those shards. With --aggregate, --lanes or --compress: also join the shard proofs into one root and print its address."
-    "shard" : Nat;      "0-based shard index K (with --ixes and --ixe): prove that one shard's CheckEnv claim."
-    "shards" : String;  "With --ixes and no --shard: prove only these leaves — `K`, `a-b`, or a comma list of those — in one process (one env load); every other leaf is carried over unchanged by --out-ixes."
-    "shards-only";      "With --ixe and --ixes: prove each shard's claim and stop. This is the default; the flag makes it explicit and rejects --aggregate, --lanes and --compress."
-    "out-ixes" : String; "Write the partition this run actually proved — splits included — as a `.ixes` manifest to this path: the manifest `ix verify --ixes` checks these proofs against, and the one the next run of this env should start from. Skipped if any shard failed."
-    "binding-proof" : String; "With --lanes, --aggregate or --compress: a proof of the `binding` claim for the env's role binding (`ix prove-binding`), as a file or store address. Every claim then assumes its binding instead of validating it, and the controller discharges that condition once, at the root and before the root is wrapped, so the binding's roles are validated once per aggregate rather than in every claim."
-    "assume-binding";  "With --ixes: prove each shard's claim assuming the env's role binding meets the specifications (validator 4) instead of validating its roles in every shard proof. With --lanes, --aggregate or --compress it requires --binding-proof, which discharges the assumption at the root; otherwise `ix aggregate --binding-proof` discharges it, and `ix verify --binding-proof` checks the claims beside a proof of the binding claim."
-    "exec-only";        "Execute each shard and measure its projected prover peak, splitting over-budget shards as usual, but never start a STARK. The cheap way to audit a partition's split behavior at scale."
-    "trace-shards";     "With --shards-only, --shard or --shards (always on when aggregating): prove an over-budget shard as a batch of trace shards that each fit --max-ram, from one execution, instead of cutting it into parts; a shard no trace-shard count can fit stops the run rather than being cut. With --exec-only, reports the planned shard count and the heaviest shard's projected peak without proving."
-    "retention" : String; "With --trace-shards: what the batch keeps between its two rounds — `retain` (every shard's stage 1, nothing recomputed), `regenerate` (headers only; each shard rebuilt for round two), or `auto` (default: retain when the RAM model says the retained batch fits --max-ram). Fixing it lets one plan be measured under both policies."
-    "lanes" : Nat;      "With --ixes: prove on N GPUs using a shared execution pool (default with --aggregate or --compress: every visible GPU). --max-ram is the whole process's budget. Environment claims exceeding the 128 GiB record ceiling (AIUR_RECORD_MAX_BYTES overrides it) are bisected automatically. Rerunning resumes the checkpointed partition and completed proofs. --out-ixes writes the final partition. Prints the verified root address on stdout."
-    "exec-jobs" : Nat;  "Optional cap on concurrent executions per lane (default 0: no cap beyond the available cores divided among the lanes). Memory decides how many run: with --aggregate/--lanes, up to 3 per GPU lane start as before; more start only while their predicted records (the `ix shard` record model, or the record --out-ixes measured last time), the records awaiting proof and one record share kept free for overshoot fit the record pool. Records and prover workspaces share --max-ram."
-    "plan-only";        "Aiur: print selected manifest leaves and RAM reservations without execution."
-    "skip-proven";      "With --ixes: before executing a leaf, look its claim up in the shard-proof index (`~/.ix/cache/formal-shard-proofs/<claim-digest>`); a recorded proof that decodes, bundles exactly that claim and verifies natively is reused — its address printed, nothing executed — instead of proving again. How a partially proved partition resumes after a refinement. Aggregation always resumes this way."
-    "no-index";         "Neither read nor write the shard-proof index (every persisted proof is normally recorded there under its claim digest)."
-    "compress" : String; "With --ixe and --ixes: compress the aggregate root to `kzg`, `plonk`, `groth16`, `stark-128` (transparent v6) or `stark-128-zk` (hiding v6-zk) and print the new proof's address after the root's. The setup is checked before proving."
-    "curve" : String; "With --compress: pairing curve backend `bn254` (~100b classical / 0b PQ, Ignition SRS) or `bls12-381` (~126–128b classical / 0b PQ, EIP-2537, Filecoin challenge_19 SRS)."
-    "bn254"; "With --compress: select BN254 (default, ~100b classical / 0b PQ, Ignition SRS)."
-    "bls12-381"; "With --compress: select BLS12-381 (~126–128b classical / 0b PQ, EIP-2537, Filecoin challenge_19 SRS)."
-    "compression-out" : String; "With --compress: directory for compression stage files; --fresh replaces prior stages there."
-    "dev-kzg-srs";      "With --compress: generate local development inner KZG parameters. Final Groth16/PLONK proofs also require --dev-final-srs."
-    "dev-final-srs"; "With --compress groth16 or plonk: generate and cache local development final keys. With --dev-kzg-srs, no Ignition parameters are required."
-    "max-ram" : Nat;    "Aiur: the whole process's RAM budget in GiB, across all --jobs or --lanes (default: MemTotal less 20%). Pass it only to prove under less, such as a harness's cgroup limit."
-
-  ARGS:
-    ...names : String; "Fully-qualified Lean.Name(s) to prove. With none, iterate every named constant in the env (sorted)."
-]
+open Ix.Cli.ProveCmd Ix.Cli.Options in
+def devProveCmd : Cli.Cmd :=
+  mkGroupCmd
+    "prove"
+    "DEV ONLY: generate STARK proofs with developer bypass flags (--dev-keys, --allow-uncertified-ixvm)."
+    #[withFlags proveClaimCmd ixvmDevFlags,
+      withFlags proveEnvCmd ixvmDevFlags,
+      withFlags proveBindingCmd ixvmDevFlags,
+      devProveElabCmd]
 
 end

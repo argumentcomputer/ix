@@ -29,11 +29,12 @@ fn fixture() -> (CheckedProgram, TraceArtifact) {
 }
 
 fn parameters() -> Parameters {
+  // At the proved inner preset (query proof of work 20), which the key floor requires.
   Parameters {
     log_blowup: 2,
     num_queries: 135,
     commit_proof_of_work_bits: 0,
-    query_proof_of_work_bits: 0,
+    query_proof_of_work_bits: 20,
   }
 }
 

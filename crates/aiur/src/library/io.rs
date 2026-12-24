@@ -3,7 +3,7 @@
 use crate::{
   bytecode::Type,
   field::FieldBackend,
-  hints::{ArenaData, DeviceArenas, HintChannels, HintEntry},
+  hints::{ArenaData, DeviceArenas, DirectReadArenas, HintChannels, HintEntry},
 };
 use std::{borrow::Cow, sync::Arc};
 
@@ -188,6 +188,7 @@ impl<B: FieldBackend> StreamAdvice<B> for Arenas<'_, B> {
       return Err("scalar IO read must have width one".into());
     }
     let values = self.values.clone();
+    let direct_arenas = DirectReadArenas::Values(self.values.clone());
     let field = self.field;
     let device = Arc::new(Values { field, values: values.clone() });
     channels.insert_fixed::<2, N>(
@@ -217,6 +218,7 @@ impl<B: FieldBackend> StreamAdvice<B> for Arenas<'_, B> {
         Ok(std::array::from_fn(|i| row[i]))
       },
     )?;
+    channels.set_direct_read_arenas(name, direct_arenas)?;
     channels.set_device_arenas(name, device)
   }
 

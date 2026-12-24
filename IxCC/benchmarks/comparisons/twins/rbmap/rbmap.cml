@@ -1,0 +1,87 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `rbmap`, rung K3.
+
+   Ports Color, Tree, fold, balance1, balance2, isRed, ins, setBlack,
+   insert, mkMapAux, mkMap and `entry` from
+   IxCC/benchmarks/fixtures/rbmap/Rbmap.lean (Lean
+   tests/compile_bench/rbmap.lean, unchanged above `entry`), clause for
+   clause: the same constructors, nested patterns and recursion shape
+   (ins and fold not tail-recursive, mkMapAux tail-recursive).
+   balance1 and balance2 are `@[inline]` in Lean; here they are ordinary
+   functions, left to the CakeML compiler.
+
+   Numbers: Lean `Nat` keys are CakeML `int` (exact); `Bool` is `bool`.
+   `fold` takes the closure `fn _ => fn v => fn r => ...`, as Lean's
+   `fold` takes its lambda.
+
+   Deviations: none. CakeML has no in-place reuse of unshared cells (Lean
+   reuses them through reference counting); the twin allocates fresh
+   nodes and its garbage goes to CakeML's copying GC.
+
+   I/O: ./rbmap N prints `entry N`, as the Lean `main`. Build (from
+   IxCC/benchmarks/comparisons):
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/rbmap/rbmap.cml > rbmap.S
+     $BENCH_GCC -O2 -o rbmap rbmap.S $BENCH_CAKE_FFI -lm *)
+
+datatype color = Red | Black;
+
+datatype tree = Leaf | Node color tree int bool tree;
+
+fun fold f t b =
+  case t of
+    Leaf => b
+  | Node _ l k v r => fold f r (f k v (fold f l b));
+
+fun balance1 kv vv t n =
+  case n of
+    Node _ (Node Red l kx vx r1) ky vy r2 =>
+      Node Red (Node Black l kx vx r1) ky vy (Node Black r2 kv vv t)
+  | Node _ l1 ky vy (Node Red l2 kx vx r) =>
+      Node Red (Node Black l1 ky vy l2) kx vx (Node Black r kv vv t)
+  | Node _ l ky vy r => Node Black (Node Red l ky vy r) kv vv t
+  | _ => Leaf;
+
+fun balance2 t kv vv n =
+  case n of
+    Node _ (Node Red l kx1 vx1 r1) ky vy r2 =>
+      Node Red (Node Black t kv vv l) kx1 vx1 (Node Black r1 ky vy r2)
+  | Node _ l1 ky vy (Node Red l2 kx2 vx2 r2) =>
+      Node Red (Node Black t kv vv l1) ky vy (Node Black l2 kx2 vx2 r2)
+  | Node _ l ky vy r => Node Black t kv vv (Node Red l ky vy r)
+  | _ => Leaf;
+
+fun is_red t = case t of Node Red _ _ _ _ => True | _ => False;
+
+fun ins kx vx t =
+  case t of
+    Leaf => Node Red Leaf kx vx Leaf
+  | Node Red a ky vy b =>
+      if kx < ky then Node Red (ins kx vx a) ky vy b
+      else if kx = ky then Node Red a kx vx b
+      else Node Red a ky vy (ins kx vx b)
+  | Node Black a ky vy b =>
+      if kx < ky then
+        (if is_red a then balance1 ky vy b (ins kx vx a)
+         else Node Black (ins kx vx a) ky vy b)
+      else if kx = ky then Node Black a kx vx b
+      else if is_red b then balance2 a ky vy (ins kx vx b)
+      else Node Black a ky vy (ins kx vx b);
+
+fun set_black t = case t of Node _ l k v r => Node Black l k v r | e => e;
+
+fun insert k v t = if is_red t then set_black (ins k v t) else ins k v t;
+
+fun mk_map_aux n m =
+  if n = 0 then m
+  else mk_map_aux (n - 1) (insert (n - 1) ((n - 1) mod 10 = 0) m);
+
+fun mk_map n = mk_map_aux n Leaf;
+
+fun entry n = fold (fn _ => fn v => fn r => if v then r + 1 else r) (mk_map n) 0;
+
+val _ =
+  case CommandLine.arguments () of
+    s :: _ =>
+      (case Int.fromNatString s of
+         Some n => let val r = entry n in TextIO.print (Int.toString r ^ "\n") end
+       | None => (TextIO.print_err "usage: rbmap N\n"; Runtime.exit 1))
+  | [] => (TextIO.print_err "usage: rbmap N\n"; Runtime.exit 1);

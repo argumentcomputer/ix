@@ -101,4 +101,111 @@ theorem mergeMemory_valid {ctx : Context F} (slots : List (Payload ctx))
       tauto
   simpa only [mergeMemory, memoryValid, List.not_mem_nil, false_implies, implies_true, true_and] using fold slots []
 
+/-- A merged memory bucket retaining both the combined payload and its original
+members, allowing `≥ minSize`-way (or degree-`≤ 1`) selective merging. -/
+structure MemoryGroup (ctx : Context F) where
+  merged : Payload ctx
+  members : List (Payload ctx)
+  valid_iff : ∀ a, ctx.Valid a → ∀ rom, merged.emitMemory.Valid rom a ↔ memoryValid rom a members
+
+def MemoryGroup.single {ctx : Context F} (slot : Payload ctx) : MemoryGroup ctx where
+  merged := slot
+  members := [slot]
+  valid_iff _ _ _ := by simp [memoryValid]
+
+def MemoryGroup.join {ctx : Context F} (left : MemoryGroup ctx) (right : Payload ctx)
+    (different : left.merged.guard.exclusive right.guard = true)
+    (shape : left.merged.wires.map wireShape = right.wires.map wireShape) : MemoryGroup ctx where
+  merged := left.merged.join right different
+  members := left.members ++ [right]
+  valid_iff a valid rom := by
+    rw [Payload.join_memory different shape valid rom, left.valid_iff a valid rom]
+    simp only [memoryValid, List.mem_append, List.mem_singleton]
+    constructor
+    · rintro ⟨hl, hr⟩ s (hs | rfl)
+      · exact hl s hs
+      · exact hr
+    · intro h
+      exact ⟨fun s hs => h s (Or.inl hs), h right (Or.inr rfl)⟩
+
+def Payload.maxArgDeg {ctx : Context F} (p : Payload ctx) : Nat :=
+  p.wires.foldl (fun acc w => w.words.foldl (fun d q => max d q.degree) acc) 0
+
+def MemoryGroup.select {ctx : Context F} (minSize : Nat) (g : MemoryGroup ctx) : List (Payload ctx) :=
+  if g.members.length ≥ minSize || g.merged.maxArgDeg ≤ 1 then [g.merged] else g.members
+
+theorem MemoryGroup.select_valid {ctx : Context F} (minSize : Nat) (g : MemoryGroup ctx)
+    {a : Witness → F} (valid : ctx.Valid a) (rom : WireROM F) :
+    memoryValid rom a (g.select minSize) ↔ g.merged.emitMemory.Valid rom a := by
+  unfold MemoryGroup.select
+  split
+  · simp [memoryValid]
+  · exact (g.valid_iff a valid rom).symm
+
+def memoryGroupsValid {ctx : Context F} (rom : WireROM F) (a : Witness → F)
+    (groups : List (MemoryGroup ctx)) : Prop :=
+  ∀ g ∈ groups, g.merged.emitMemory.Valid rom a
+
+def insertMemoryGroup {ctx : Context F} (right : Payload ctx) :
+    List (MemoryGroup ctx) → List (MemoryGroup ctx)
+  | [] => [MemoryGroup.single right]
+  | left :: rest =>
+    if shape : left.merged.wires.map wireShape = right.wires.map wireShape then
+      if different : left.merged.guard.exclusive right.guard = true then
+        left.join right different shape :: rest
+      else left :: insertMemoryGroup right rest
+    else left :: insertMemoryGroup right rest
+
+theorem insertMemoryGroup_valid {ctx : Context F} (right : Payload ctx)
+    (groups : List (MemoryGroup ctx)) {a : Witness → F} (valid : ctx.Valid a) (rom : WireROM F) :
+    memoryGroupsValid rom a (insertMemoryGroup right groups) ↔
+      memoryGroupsValid rom a groups ∧ right.emitMemory.Valid rom a := by
+  induction groups with
+  | nil => simp [insertMemoryGroup, MemoryGroup.single, memoryGroupsValid]
+  | cons left rest ih =>
+    unfold insertMemoryGroup
+    split
+    · split
+      · rename_i shape different
+        simp only [memoryGroupsValid, List.forall_mem_cons, MemoryGroup.join]
+        rw [Payload.join_memory different shape valid rom]
+        tauto
+      · simp only [memoryGroupsValid, List.forall_mem_cons] at ih ⊢; tauto
+    · simp only [memoryGroupsValid, List.forall_mem_cons] at ih ⊢; tauto
+
+def mergeMemoryMin {ctx : Context F} (minSize : Nat) (slots : List (Payload ctx)) :
+    List (Payload ctx) :=
+  (slots.foldl (fun acc slot => insertMemoryGroup slot acc) []).flatMap (MemoryGroup.select minSize)
+
+theorem mergeMemoryMin_valid {ctx : Context F} (minSize : Nat) (slots : List (Payload ctx))
+    {a : Witness → F} (valid : ctx.Valid a) (rom : WireROM F) :
+    memoryValid rom a (mergeMemoryMin minSize slots) ↔ memoryValid rom a slots := by
+  have flat : ∀ groups : List (MemoryGroup ctx),
+      memoryValid rom a (groups.flatMap (MemoryGroup.select minSize)) ↔
+        memoryGroupsValid rom a groups := by
+    intro groups
+    induction groups with
+    | nil => simp [memoryValid, memoryGroupsValid]
+    | cons g gs ih =>
+        simp only [List.flatMap_cons, memoryValid, List.mem_append, forall_eq_or_imp,
+          memoryGroupsValid, List.forall_mem_cons] at ih ⊢
+        constructor
+        · intro h
+          refine ⟨(MemoryGroup.select_valid minSize g valid rom).mp (fun s hs => h s (Or.inl hs)), ?_⟩
+          exact ih.mp (fun s hs => h s (Or.inr hs))
+        · rintro ⟨hg, hgs⟩ s (hs | hs)
+          · exact (MemoryGroup.select_valid minSize g valid rom).mpr hg s hs
+          · exact ih.mpr hgs s hs
+  have fold (rest : List (Payload ctx)) (acc : List (MemoryGroup ctx)) :
+      memoryGroupsValid rom a (rest.foldl (fun acc slot => insertMemoryGroup slot acc) acc) ↔
+        memoryGroupsValid rom a acc ∧ memoryValid rom a rest := by
+    induction rest generalizing acc with
+    | nil => simp [memoryValid]
+    | cons slot rest ih =>
+      rw [List.foldl_cons, ih, insertMemoryGroup_valid slot acc valid rom, memoryValid_cons]
+      tauto
+  unfold mergeMemoryMin
+  rw [flat, fold]
+  simp [memoryGroupsValid]
+
 end Aiur.Optimized.LookupMerging

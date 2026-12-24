@@ -1,77 +1,67 @@
-import Ix.Cli.AddrOfCmd
-import Ix.FormalCompiler
-import Ix.Cli.AggregateCmd
-import Ix.Cli.BenchReport
-import Ix.Cli.CheckCmd
-import Ix.Cli.CodegenCmd
-import Ix.Cli.CheckLeanCmd
-import Ix.Cli.CompileLeanCmd
-import Ix.Cli.CompileExportCmd
-import Ix.Cli.ValidateLeanCmd
-import Ix.Cli.ClaimCmd
-import Ix.Cli.CatalogCmd
+import Ix.Prover.Compiler
+import Ix.Cli.Options
 import Ix.Cli.CompileCmd
-import Ix.Cli.DecompileCmd
-import Ix.Cli.DiffCmd
-import Ix.Cli.MergeCmd
-import Ix.Cli.NameOfCmd
-import Ix.Cli.PackCmd
-import Ix.Cli.CompressCmd
-import Ix.Cli.AiurStages
+import Ix.Cli.ElabCmd
+import Ix.Cli.CheckCmd
 import Ix.Cli.ProveCmd
-import Ix.Cli.ProveBindingCmd
-import Ix.Cli.ShardCmd
-import Ix.Cli.TreeCmd
+import Ix.Cli.AggregateCmd
+import Ix.Cli.CompressCmd
 import Ix.Cli.VerifyCmd
-import Ix.Cli.VerifyHostCmd
-import Ix.Cli.ServeCmd
-import Ix.Cli.ConnectCmd
+import Ix.Cli.EnvCmd
+import Ix.Cli.ShardCmd
+import Ix.Cli.ClaimCmd
+import Ix.Cli.TreeCmd
+import Ix.Cli.MarginCmd
+import Ix.Cli.CatalogCmd
+import Ix.Cli.DevCmd
+import Ix.Cli.LegacyCmd
 import Ix.Runtime.Allocator
 import Ix.Cli.TableAdmissionKernel
+import Ix.Cli.BatchVerifierLean
+import Ix.Cli.PureStarkVerifierKernel
 import Ix
 
 /-! CLI entry point for the `ix` executable. -/
 
 def VERSION : String := Ix.versionString
 
-def ixCmd : Cli.Cmd := `[Cli|
+private def ixCmdRaw : Cli.Cmd := `[Cli|
   ix NOOP; [VERSION]
   "A tool for generating content-addressed ZK proofs of Lean 4 code"
 
   SUBCOMMANDS:
-    benchCmd;
-    aggregateCmd;
-    catalogCmd;
     compileCmd;
-    decompileCmd;
-    mergeCmd;
+    elabCmd;
     checkCmd;
-    checkLeanCmd;
-    compileLeanCmd;
-    compileExportCmd;
-    validateLeanCmd;
-    claimCmd;
-    diffCmd;
-    packCmd;
-    treeCmd;
     proveCmd;
-    proveBindingCmd;
-    Ix.Cli.AiurStages.compressCmd;
-    shardCmd;
-    codegenCmd;
+    aggregateCmd;
+    compressCmd;
     verifyCmd;
-    verifyHostCmd;
-    addrOfCmd;
-    nameOfCmd;
-    serveCmd;
-    connectCmd
+    envCmd;
+    shardCmd;
+    claimCmd;
+    treeCmd;
+    marginCmd;
+    catalogCmd;
+    devCmd;
+    legacyCmd
 ]
 
+def ixCmd : Cli.Cmd := Ix.Cli.Options.withGlobalStoreFlag ixCmdRaw
+
 def main (args : List String) : IO UInt32 := do
-  Ix.Runtime.configureAllocator ()
+  -- Immediate mimalloc page purging (`MI_OPTION_PURGE_DELAY=0`) caps RSS between
+  -- prover execution records, but adds unnecessary madvise/page-fault churn during
+  -- pure-Lean verification (which allocates no record pool).
+  unless Ix.Cli.Options.isVerifyInvocation args do
+    Ix.Runtime.configureAllocator ()
   if args.isEmpty then
     ixCmd.printHelp
     return 0
   -- the kernel's admission of a claim's role table, for `verify` and `compress`
   Ix.Cli.TableAdmissionKernel.install
-  ixCmd.validate args
+  -- the Lean batch verifier, which decides acceptance in `verify`
+  Ix.Cli.BatchVerifierLean.install
+  -- the pure-Lean production verifier (`--ixvm-vk`, `--aggr-vk`), the second path of `verify`
+  Ix.Cli.PureStarkVerifierKernel.install
+  Ix.Cli.Options.runCli ixCmd args

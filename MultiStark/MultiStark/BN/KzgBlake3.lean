@@ -55,7 +55,7 @@ module KzgBlake3 {
       block[0], block[1], block[2], block[3], block[4], block[5], block[6], block[7],
       block[8], block[9], block[10], block[11], block[12], block[13], block[14], block[15]
     ];
-    let first = Blake3::compress(0, state);
+    let first = Blake3::compress(cv, block, counter, length, flags);
     let second = rounds(0, state);
     [first[0], first[1], first[2], first[3], first[4], first[5], first[6], first[7], UInt32::xor(second[0], cv[0]), UInt32::xor(second[1], cv[1]), UInt32::xor(second[2], cv[2]), UInt32::xor(second[3], cv[3]), UInt32::xor(second[4], cv[4]), UInt32::xor(second[5], cv[5]), UInt32::xor(second[6], cv[6]), UInt32::xor(second[7], cv[7])]
   }
@@ -269,6 +269,63 @@ module KzgBlake3 {
   fn xof96_words(words: KzgIO::Words, length: Field, tail_length: Field, tail: [UInt8::U8; 3]) -> (Block, CV) {
     let (cv, block, block_length, flags) = word_root(words, length, tail_length, tail);
     xof_output(cv, block, block_length, flags)
+  }
+
+  fn chunk_with(input: Bytes::Stream, counter: U64, index: Field, cv: CV, flags_base: Field)
+      -> (&CV, Bytes::Stream, Field, Field, Bytes::Stream) {
+    let (reverse, length, rest) = read_block(input, 0, &(Lists::Node::Nil));
+    let start = Fields::is_zero(index);
+    let last = 1 - (1 - Lists::is_empty(rest)) * (1 - Fields::is_zero(index - 15));
+    match last {
+      1 => (&(cv), reverse, length, flags_base + start + 2, rest),
+      0 => chunk_with(rest, counter, index + 1,
+        Blake3::compress_init(cv, last_block(reverse, length), counter, length, flags_base + start), flags_base),
+    }
+  }
+
+  fn chunks_with(input: Bytes::Stream, counter: U64, key_cv: CV, flags_base: Field) -> Lists::List<&CV> {
+    let (cv, reverse, length, flags, rest) = chunk_with(input, counter, 0, key_cv, flags_base);
+    let value = &(Blake3::compress_init(*cv, last_block(reverse, length), counter, length, flags));
+    match *rest {
+      Lists::Node::Nil => &(Lists::Node::Cons(value, &(Lists::Node::Nil))),
+      _ => &(Lists::Node::Cons(value, chunks_with(rest, UInt64::wrapping_succ(counter), key_cv, flags_base))),
+    }
+  }
+
+  fn parent_with(left: &CV, right: &CV, key_cv: CV, flags_base: Field) -> &CV {
+    &(Blake3::compress_init(key_cv, join(left, right), [UInt8::BYTE_0; 8], 64, flags_base + 4))
+  }
+
+  fn next_layer_with(layer: Lists::List<&CV>, key_cv: CV, flags_base: Field) -> Lists::List<&CV> {
+    match *layer {
+      Lists::Node::Nil => layer,
+      Lists::Node::Cons(first, rest) => match *rest {
+        Lists::Node::Nil => layer,
+        Lists::Node::Cons(second, tail) => &(Lists::Node::Cons(parent_with(first, second, key_cv, flags_base), next_layer_with(tail, key_cv, flags_base))),
+      },
+    }
+  }
+
+  fn root_with(layer: Lists::List<&CV>, key_cv: CV, flags_base: Field) -> (&CV, &CV) {
+    let Lists::Node::Cons(first, rest) = *layer;
+    let Lists::Node::Cons(second, tail) = *rest;
+    match *tail { Lists::Node::Nil => (first, second), _ => root_with(next_layer_with(layer, key_cv, flags_base), key_cv, flags_base) }
+  }
+
+  -- Full BLAKE3 stream hash parameterized by initial chaining value `key_cv` and `flags_base`
+  -- (`(Blake3::iv(), 0)` for plain BLAKE3; `(context_cv, 64)` for `BLAKE3_derive_key`).
+  fn hash_stream_with(key_cv: CV, flags_base: Field, input: Bytes::Stream) -> CV {
+    let counter = [UInt8::BYTE_0; 8];
+    let (cv, reverse, length, flags, rest) = chunk_with(input, counter, 0, key_cv, flags_base);
+    let last = last_block(reverse, length);
+    match *rest {
+      Lists::Node::Nil => Blake3::compress_init(*cv, last, counter, length, flags + 8),
+      _ => {
+        let first = &(Blake3::compress_init(*cv, last, counter, length, flags));
+        let (left, right) = root_with(&(Lists::Node::Cons(first, chunks_with(rest, UInt64::wrapping_succ(counter), key_cv, flags_base))), key_cv, flags_base);
+        Blake3::compress_init(key_cv, join(left, right), [UInt8::BYTE_0; 8], 64, flags_base + 12)
+      },
+    }
   }
 
   fn xof96(input: Bytes::Stream) -> (Block, CV) {

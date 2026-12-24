@@ -1,4 +1,4 @@
-import IxVM
+import IxVM_A
 import Aiur.Artifact
 
 /-! Export helper for `Tests.Ix.IxVM.SafeReferences.runUnsafeOrigins`.
@@ -12,9 +12,9 @@ namespace Tests.Ix.IxVM.SafeReferencesWalk
 def exportWalkArtifact : IO UInt32 := do
   let some path ← IO.getEnv "IX_AIUR_WALK_ARTIFACT"
     | throw (IO.userError "IX_AIUR_WALK_ARTIFACT must name the output path")
-  IO.eprintln s!"IxVM program {_root_.IxVM.programDigest}"
-  let exported ← IO.ofExcept (_root_.IxVM.source.exportExecution ["IxVM::verify_transitive"])
-  Aiur.Artifact.write path (← IO.ofExcept (Aiur.Artifact.package exported _root_.IxVM.modulus ZMod.val))
+  IO.eprintln s!"IxVM program {_root_.IxVM_A.programDigest}"
+  let exported ← IO.ofExcept (_root_.IxVM_A.source.exportExecution ["IxVM::verify_transitive"])
+  Aiur.Artifact.write path (← IO.ofExcept (Aiur.Artifact.package exported _root_.IxVM_A.modulus ZMod.val))
   IO.eprintln s!"Wrote compiled walk package {path}"
   return 0
 

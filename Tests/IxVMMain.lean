@@ -4,6 +4,9 @@ import Tests.Ix.Compile.Mutual
 import Tests.Ix.IxVM
 import Tests.Ix.IxVM.Eval
 import Tests.Ix.IxVM.Exploits
+import Tests.Ix.IxVM.MustReject
+import Tests.Ix.IxVM.BackendDiff
+import Tests.Ix.IxVM.PrimitiveChips
 import Tests.Ix.IxVM.DefinitionDependencies
 import Tests.Ix.IxVM.BindingAnchors
 import Tests.Ix.IxVM.BindingFrontier
@@ -17,7 +20,6 @@ import Tests.Ix.IxVM.SafeReferences
 import Tests.Ix.IxVM.RecursorParentRoute
 import Tests.Ix.IxVM.ShapeGuards
 import Tests.Ix.IxVM.PwHints
-import Tests.Ix.IxVM.ModelAdvice
 import Tests.Ix.IxVM.ModeledProj
 import Tests.Ix.IxVM.FieldReduction
 import Tests.Ix.IxVM.SyntheticRegressions
@@ -44,18 +46,30 @@ def registry : List Entry := [
   -- FFT cost pins, and Rust-host/FFI/circuit-verdict boundary checks.
   -- Kernel verdicts and exact FFT costs for constants, the binding claim and a shard.
   .env "ixvm-kernel-checks" (.ci .ixvm) Tests.Ix.IxVM.kernelChecks,
+  -- Always runs on the pinned compiled IxVM-C package and checks actual function rows.
+  .env "ixvm-primitive-chips" (.ci .ixvm) Tests.Ix.IxVM.PrimitiveChips.run,
   -- Prover-authored malformed Ixon, each exploit with its controls (PR subset
   -- focused on unproved boundaries, positive controls, and host smokes).
   .env "ixvm-exploits" (.ci .ixvm) Tests.Ix.IxVM.Exploits.run,
-  -- Opt-in full `.binding` exploit sweep: formally covered unconditionally by
-  -- `IxVM.Refinement.Endpoint.circuitComposed` (`ClosureManifest.lean`) plus
-  -- `ixvm-kernel-checks` completeness and PR `ixvm-exploits` host smoke.
-  .env "ixvm-exploits-full" (.manual "opt-in `.binding` exploit sweep; formally covered by `circuitComposed` (`ClosureManifest.lean`) + `ixvm-kernel-checks`") Tests.Ix.IxVM.Exploits.runFull,
+  -- Full exploit sweep, every `.binding` case included (about 90 s), nightly.
+  -- `IxVM.Refinement.Endpoint.circuitComposed` proves that an accepted in-scope
+  -- claim's closure has a model; it does not imply that the program refuses
+  -- every input Lean refuses, so the sweep stays automated.
+  .env "ixvm-exploits-full" (.ci .nightlyIxvm) Tests.Ix.IxVM.Exploits.runFull,
+  -- Hand-built inputs the program must refuse, among them the closed proofs of
+  -- `False` of two historical acceptances (a recursor family that splits its
+  -- elimination levels; a negative occurrence behind a mutual container's peer),
+  -- each with the controls that show it reaches the code it targets.
+  .env "ixvm-must-reject" (.ci .ixvm) Tests.Ix.IxVM.MustReject.run,
+  -- Differential gate comparing IxVM-A (circuit verdict) against IxVM-C across MustReject,
+  -- mutual/nested, and Init controls against Tests.Ix.IxVM.Divergences.backendDivergences.
+  .env "ixvm-backend-diff" (.ci .ixvm) Tests.Ix.IxVM.BackendDiff.run,
   -- The lean-kernel-arena tutorial fixtures: good + native_decide + bad smokes on PR.
   .env "ixvm-arena" (.ci .ixvm) Tests.Ix.Kernel.Arena.run,
-  -- Opt-in full 100+ `bad_*` arena sweep: PR `ixvm-arena` + `ixvm-exploits`
-  -- probe the `asm = some _` boundary while subject type-checking is proved in
-  -- `KernelCheck::check_const`.
+  -- Opt-in full 100+ `bad_*` arena sweep: `IxVM.Refinement.Endpoint.circuitComposed`
+  -- proves model existence for accepted in-scope claims (under a `binding` run)
+  -- rather than completeness against every `bad_*` input Lean rejects; PR
+  -- `ixvm-arena` + `ixvm-exploits` cover the `asm = some _` boundary and fast smokes.
   .env "ixvm-arena-full" (.manual "opt-in 100+ `bad_*` lean-kernel-arena sweep; PR `ixvm-arena` + `ixvm-exploits` probe `asm = some _`") Tests.Ix.Kernel.Arena.runFull,
   -- The program's TagN codec against the host's (`Ixon.putTagN`/`getTagN`).
   .runner "ixvm-tagn" (.ci .ixvm) Tests.Ix.IxVM.TagN.run,
@@ -82,11 +96,7 @@ def registry : List Entry := [
   .runner "ixvm-binding-frontier" (.ci .ixvm) Tests.Ix.IxVM.BindingFrontier.run,
   -- A constant byte out of range is refused.
   .runner "ixvm-io-ingress" (.ci .ixvm) Tests.IOIngress.run,
-  .env "ixvm-model-advice" (.ci .ixvm) Tests.Ix.IxVM.ModelAdvice.run,
   .env "ixvm-modeled-proj" (.ci .ixvm) Tests.Ix.IxVM.ModeledProj.run,
-  .env "ixvm-model-report" (.manual "model advice per mutual or nested block of IX_MODEL_IXE") Tests.Ix.IxVM.ModelAdvice.report,
-  .env "ixvm-model-coverage" (.manual "every modeled block of IX_MODEL_IXE through IxVM") Tests.Ix.IxVM.ModelAdvice.coverage,
-  .env "ixvm-model-proj" (.manual "records of IX_MODEL_IXE that project at a modeled block") Tests.Ix.IxVM.ModelAdvice.projUse,
   -- Execution with every assertion checked gives the circuit's verdict on a witness;
   -- default execution skips the deferred range checks and can accept what the
   -- circuit cannot prove.
@@ -108,7 +118,7 @@ def registry : List Entry := [
   -- The declaration checker's shape guards: one kind of member per inductive block, no later
   -- use of a recursive field, a recursor header free of `let`.
   .env "ixvm-shape-guards" (.ci .ixvm) Tests.Ix.IxVM.ShapeGuards.run,
-  -- Corpus-driven and synthetic 3-way IxVM / IxC regressions: modeled extract closure,
+  -- Corpus-driven and synthetic 3-way IxVM / IxCK regressions: modeled extract closure,
   -- Lean 4.34 native_decide inert classification, dead-let universe bounds, multi-container
   -- and mutual AST modeled families, semantic imax, and adversarial boundary controls.
   .env "ixvm-synthetic-regressions" (.ci .ixvm) Tests.Ix.IxVM.SyntheticRegressions.run,
@@ -116,7 +126,7 @@ def registry : List Entry := [
   -- A wrong datum is rejected and a missing one a host error, through the program
   -- (runs once the program reads the data).
   .runner "ixvm-pw-circuit" (.ci .ixvm) Tests.Ix.IxVM.PwHints.circuit,
-  .env "ixvm-fixture" (.manual "rebuild the dev fixture IxVM/IxVM/fixtures/nat-add-comm.ixf; IX_FIXTURE_OUT") Tests.Ix.IxVM.PwHints.fixture,
+  .env "ixvm-fixture" (.manual "rebuild the dev fixture IxVM_A/IxVM_A/fixtures/nat-add-comm.ixf; IX_FIXTURE_OUT") Tests.Ix.IxVM.PwHints.fixture,
   .env "ixvm-pw-diag" (.manual "why the kernel refuses records of a claim; IX_PW_NAME") Tests.Ix.IxVM.PwHints.diag,
   .runner "ixvm-pw-corpus" (.manual "the binder-data annotator on a compiled corpus; IX_PW_IXE, IX_PW_IXES") Tests.Ix.IxVM.PwHints.corpus,
   .runner "binder-data-corpus" (.manual "a compiled artifact's binder-data sections: canonical, recomputed equal; IX_BD_IXE") Tests.Ix.IxVM.BinderData.corpus
@@ -125,7 +135,11 @@ def registry : List Entry := [
 /-- The IxVM entries that must stay registered once, in their tier. -/
 def required : List (String × String) := [
   ("ixvm-kernel-checks", "ci:ixvm"),
+  ("ixvm-primitive-chips", "ci:ixvm"),
   ("ixvm-exploits", "ci:ixvm"),
+  ("ixvm-exploits-full", "ci:nightly-ixvm"),
+  ("ixvm-must-reject", "ci:ixvm"),
+  ("ixvm-backend-diff", "ci:ixvm"),
   ("ixvm-arena", "ci:ixvm"),
   ("ixvm-tagn", "ci:ixvm"),
   ("ixvm-codec", "ci:ixvm"),
@@ -133,7 +147,6 @@ def required : List (String × String) := [
   ("ixvm-user-axioms", "ci:ixvm"),
   ("ixvm-decision-roles", "ci:ixvm"),
   ("ixvm-io-ingress", "ci:ixvm"),
-  ("ixvm-model-advice", "ci:ixvm"),
   ("ixvm-modeled-proj", "ci:ixvm"),
   ("ixvm-circuit-verdict", "ci:ixvm"),
   ("ixvm-field-reduction", "ci:ixvm"),

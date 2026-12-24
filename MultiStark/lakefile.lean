@@ -2,7 +2,7 @@ import Lake
 open System Lake DSL
 
 package multiStark where
-  version := v!"0.1.0"
+  version := v!"0.5.0"
 
 require aiur from "../Aiur"
 
@@ -24,6 +24,8 @@ lean_exe kzg_source_fixture where
   root := `Examples.KzgSource
 lean_exe compress_gl_export where
   root := `Examples.CompressGL
+lean_exe compress_gl_bls_export where
+  root := `Examples.CompressGLBLS
 lean_exe compress_bn_export where
   root := `Examples.CompressBN
 lean_exe bn_grouping where
@@ -36,12 +38,16 @@ lean_exe kzg_packed_terminal_export where
   root := `Examples.KzgPackedTerminal
 lean_exe compress_final_narrow_export where
   root := `Examples.CompressFinalNarrow
+lean_exe compress_final_narrow_bls_export where
+  root := `Examples.CompressFinalNarrowBLS
 lean_exe tiling_export where
   root := `Examples.TilingExport
 lean_exe tiling_export2 where
   root := `Examples.TilingExport2
 lean_exe compress_narrow_fixed_export where
   root := `Examples.CompressNarrowFixed
+lean_exe compress_narrow_fixed_bls_export where
+  root := `Examples.CompressNarrowFixedBLS
 lean_exe compress_gl_fixed_export where
   root := `Examples.CompressGLFixed
 lean_exe wide_export where

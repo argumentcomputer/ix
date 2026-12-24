@@ -1,7 +1,7 @@
 import Ix.LeanIngress.Rename
-import IxC.Kernel.Verify.Frontend.InModelProjRec
-import IxC.Kernel.Verify.Frontend.InModelMutualRename
-import IxC.Kernel.Ixon.Prelude
+import IxCK.Kernel.Verify.Frontend.InModelProjRec
+import IxCK.Kernel.Verify.Frontend.InModelMutualRename
+import IxCK.Kernel.Ixon.Prelude
 
 /-! # The committed prelude read at both modes agrees under every renaming
 
@@ -84,10 +84,15 @@ theorem rules_map_congr (hfg : ∀ i, P i → f i = g i) {rs : List (RecRule md)
 theorem caps_mapKeys_congr (hfg : ∀ i, P i → f i = g i) {c : IndCaps md} (h : c.Good P) :
     c.mapKeys f = c.mapKeys g := by
   simp only [IndCaps.mapKeys]
-  congr 1
-  cases hk : c.etaCtor with
-  | none => rfl
-  | some k => simp only [Option.map_some]; rw [key_map_congr hfg (h k hk)]
+  have hec : c.etaCtor.map (Key.map f) = c.etaCtor.map (Key.map g) := by
+    cases hk : c.etaCtor with
+    | none => rfl
+    | some k => simp only [Option.map_some]; rw [key_map_congr hfg (h.1 k hk)]
+  have hal : c.all.map (Key.map f) = c.all.map (Key.map g) :=
+    List.map_congr_left fun k hk => key_map_congr hfg (h.2.1 k hk)
+  have hct : c.ctors.map (Key.map f) = c.ctors.map (Key.map g) :=
+    List.map_congr_left fun k hk => key_map_congr hfg (h.2.2 k hk)
+  rw [hec, hal, hct]
 
 theorem cinfo_mapKeys_congr (hfg : ∀ i, P i → f i = g i) {c : Ix.Kernel.ConstantInfo md} (h : c.Good P) :
     c.mapKeys f = c.mapKeys g := by

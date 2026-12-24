@@ -18,7 +18,7 @@ shards: the binding of `agg-med`, the closure of `Array.extract_append` and
 `Array.extract_append._proof_1_1`.
 
 No native rule answers a decision, so the specification gives the decisions no
-dependency on the `of_decide_eq_*` roles (`IxC/Kernel/Roles.lean`), and a binding
+dependency on the `of_decide_eq_*` roles (`IxCK/Kernel/Roles.lean`), and a binding
 may bind a decision without them.
 
 The case compiles that constant's closure as `ix compile --consts` does
@@ -56,7 +56,7 @@ def run (env : Lean.Environment) : IO UInt32 := do
   let constants := Ix.EnvScope.collectSelectedDeps env [leaf]
   let started ← IO.monoMsNow
   let artifact ← match ← Ix.CompileM.compileAndFinalize env constants 8 (allowPartial := false) with
-    | .ok (_, .done artifact _) => pure artifact
+    | .ok (_, .done artifact _) | .ok (_, .written artifact _) => pure artifact
     | .ok (out, .refused) =>
       throw (IO.userError s!"{out.failures.toMap.size} constants failed to compile")
     | .ok (_, .failed e) => throw (IO.userError s!"finalization failed: {e}")

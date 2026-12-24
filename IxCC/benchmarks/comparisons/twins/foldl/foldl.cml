@@ -1,0 +1,50 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `foldl`, rung K2.
+
+   Upstream: CakeML compiler/benchmarks/cakeml_benchmarks/cakeml/foldl.cml
+   (CakeML/cakeml 530c7deec135ad421cce7ca768eed2f5801261b2; BSD-3-Clause,
+   see IxCC/benchmarks/fixtures/LICENSES/cakeml-LICENSE), vendored in
+   IxCC/benchmarks/fixtures/foldl/upstream/foldl.cml. Modified for IxCC as
+   listed below. Its Lean port is fixtures/foldl/Foldl.lean (Foldl.foldl,
+   Foldl.repeat, Foldl.test, `entry`).
+
+   Numbers: `int` throughout (Lean `Nat`), exact.
+
+   Changes from upstream (`foldl` and `repeat` are verbatim):
+   1. `val test = foldl ... (repeat (repeat 1 40000) 40000)` becomes
+      `fun test n = ...` with 40000 replaced by n, the size from the
+      command line (bench argument 40000, the upstream value), as Lean's
+      `Foldl.test n`. The outer list holds n references to one shared inner
+      list in both programs.
+   2. Upstream discards `test`; the program prints `test n` and a newline,
+      as the Lean `main`.
+
+   I/O: ./foldl N prints `entry N`. Build (from
+   IxCC/benchmarks/comparisons):
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/foldl/foldl.cml > foldl.S
+     $BENCH_GCC -O2 -o foldl foldl.S $BENCH_CAKE_FFI -lm *)
+
+(*
+  foldl benchmark program
+*)
+fun foldl f e xs =
+  case xs of [] => e
+  | (x::xs) => foldl f (f e x) xs;
+
+fun repeat x n =
+  if (n = 0)
+  then []
+  else (x::(repeat x (n - 1)));
+
+(* IxCC: change 1. *)
+fun test n = foldl (fn x => fn y => x + (foldl (fn x => fn y => x+y) 0 y)) 0
+           (repeat (repeat 1 n) n);
+
+fun entry n = test n;
+
+val _ =
+  case CommandLine.arguments () of
+    [s] =>
+      (case Int.fromNatString s of
+         Some n => let val r = entry n in TextIO.print (Int.toString r ^ "\n") end
+       | None => (TextIO.print_err "usage: foldl N\n"; Runtime.exit 1))
+  | _ => (TextIO.print_err "usage: foldl N\n"; Runtime.exit 1);

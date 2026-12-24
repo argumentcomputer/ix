@@ -2,8 +2,8 @@ module
 
 public import Ix.CompileDriver
 public import Ix.Compile.FrontEnd
-public import IxC.Kernel.Ixon.Reader
-public import IxC.Kernel.Ixon.Prelude
+public import IxCK.Kernel.Ixon.Reader
+public import IxCK.Kernel.Ixon.Prelude
 public import Ix.LeanIngress
 import all Ix.Ground
 import all Init.Util
@@ -409,8 +409,9 @@ inductive Head where
   let flags ← getU8
   if (flags >>> 2) &&& 3 > 2 || (flags &&& 3) > 2 then
     throw "invalid definition kind/safety"
-  let some _ := DefAsserts.ofCode? (flags >>> 4)
-    | throw s!"invalid definition assertions {flags >>> 4}"
+  let ext ← getDefAssertsExt (flags >>> 4)
+  let some _ := DefAsserts.ofCodes? (flags >>> 4) ext
+    | throw s!"invalid definition assertions {flags >>> 4} {ext}"
   let _ ← getTagN 0
   skipExpr
   skipExpr
@@ -2048,52 +2049,268 @@ theorem parFindSomeArr?_toArray {α β : Type} (f : α → Option β) (l : List 
     parFindSomeArr? f l.toArray = l.findSome? f :=
   parFindSome?_eq f l
 
-/-- `mutsMismatch` computed on tasks (`parFindSomeArr?`). -/
+/-- Collect only the member name hashes referenced by `.muts` entries (~1% of `namedArr`). -/
+@[expose] def mutsNeededHashes (namedArr : Array (Ix.Name × Ixon.Named)) : Std.HashSet Address :=
+  namedArr.foldl (init := {}) fun s (_, named) =>
+    match named.constMeta.info with
+    | .muts all _ => all.foldl (fun s cls => cls.foldl (fun s h => s.insert h) s) s
+    | _ => s
+
+/-- `mutsMismatch` computed on tasks (`parFindSomeArr?`), indexing only the hashes
+queried by `.muts` entries instead of the entire `ixe.named` table. -/
 @[expose] def mutsMismatchPar (ixe : Ixon.Env)
     (namedArr : Array (Ix.Name × Ixon.Named) := ixe.named.toList.toArray) :
     Option (Ix.Name × Nat × Address) :=
-  let byHash : Std.HashMap Address Ix.Name :=
-    ixe.named.fold (init := Std.HashMap.emptyWithCapacity ixe.named.size) fun m n _ => m.insert n.getHash n
-  parFindSomeArr? (fun (entry, named) =>
-    match named.constMeta.info with
-    | .muts all _ =>
-      all.toList.zipIdx.findSome? fun (cls, i) =>
-        (cls.toList.find? fun h => !publishedAtMember ixe byHash named.addr i h).map fun h => (entry, i, h)
-    | _ => none) namedArr
+  let needed := mutsNeededHashes namedArr
+  if needed.isEmpty then none
+  else
+    let byHash : Std.HashMap Address Ix.Name :=
+      ixe.named.fold (init := Std.HashMap.emptyWithCapacity needed.size) fun m n _ =>
+        if needed.contains n.getHash then m.insert n.getHash n else m
+    parFindSomeArr? (fun (entry, named) =>
+      match named.constMeta.info with
+      | .muts all _ =>
+        all.toList.zipIdx.findSome? fun (cls, i) =>
+          (cls.toList.find? fun h => !publishedAtMember ixe byHash named.addr i h).map fun h => (entry, i, h)
+      | _ => none) namedArr
 
-private theorem byHash_foldl_get? (l : List (Ix.Name × Ixon.Named))
-    (m₁ m₂ : Std.HashMap Address Ix.Name) (hm : ∀ k, m₁.get? k = m₂.get? k) :
-    ∀ k, (l.foldl (fun (m : Std.HashMap Address Ix.Name) p => m.insert p.1.getHash p.1) m₁).get? k =
-      (l.foldl (fun (m : Std.HashMap Address Ix.Name) p => m.insert p.1.getHash p.1) m₂).get? k := by
+private theorem byHash_filtered_foldl_get? (needed : Std.HashSet Address)
+    (l : List (Ix.Name × Ixon.Named))
+    (m₁ m₂ : Std.HashMap Address Ix.Name) (k : Address) (hk : needed.contains k = true)
+    (hm : m₁.get? k = m₂.get? k) :
+    (l.foldl (fun (m : Std.HashMap Address Ix.Name) p =>
+      if needed.contains p.1.getHash then m.insert p.1.getHash p.1 else m) m₁).get? k =
+    (l.foldl (fun (m : Std.HashMap Address Ix.Name) p => m.insert p.1.getHash p.1) m₂).get? k := by
   induction l generalizing m₁ m₂ with
   | nil => exact hm
   | cons p l ih =>
     simp only [List.foldl_cons]
-    refine ih _ _ fun k => ?_
+    refine ih _ _ ?_
+    by_cases hp : needed.contains p.1.getHash = true
+    · simp only [hp, ↓reduceIte, Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert] at hm ⊢
+      split <;> simp_all
+    · have hne : (p.1.getHash == k) = false := by
+        cases hbeq : (p.1.getHash == k) with
+        | false => rfl
+        | true =>
+          have heq : p.1.getHash = k := beq_iff_eq.mp hbeq
+          rw [heq] at hp
+          exact absurd hk hp
+      simp only [hp, Bool.false_eq_true, ↓reduceIte, Std.HashMap.get?_eq_getElem?,
+        Std.HashMap.getElem?_insert, hne] at hm ⊢
+      exact hm
+
+private theorem foldl_insert_contains_mono (xs : List Address) (s : Std.HashSet Address)
+    (h : Address) (hs : s.contains h = true) :
+    (xs.foldl (fun (s : Std.HashSet Address) x => s.insert x) s).contains h = true := by
+  induction xs generalizing s with
+  | nil => exact hs
+  | cons x xs ih =>
+    simp only [List.foldl_cons]
+    refine ih _ ?_
+    simp [Std.HashSet.contains_insert, hs]
+
+private theorem foldl_insert_mem_contains (xs : List Address) (s : Std.HashSet Address)
+    (h : Address) (hm : h ∈ xs) :
+    (xs.foldl (fun (s : Std.HashSet Address) x => s.insert x) s).contains h = true := by
+  induction xs generalizing s with
+  | nil => cases hm
+  | cons x xs ih =>
+    simp only [List.foldl_cons]
+    rcases List.mem_cons.mp hm with rfl | hm'
+    · exact foldl_insert_contains_mono xs (s.insert h) h (by simp [Std.HashSet.contains_insert])
+    · exact ih (s.insert x) hm'
+
+private theorem foldl_cls_contains_mono (clss : List (Array Address)) (s : Std.HashSet Address)
+    (h : Address) (hs : s.contains h = true) :
+    (clss.foldl (fun s (cls : Array Address) => cls.foldl (fun s x => s.insert x) s) s).contains h = true := by
+  induction clss generalizing s with
+  | nil => exact hs
+  | cons cls clss ih =>
+    simp only [List.foldl_cons]
+    refine ih _ ?_
+    rw [← Array.foldl_toList]
+    exact foldl_insert_contains_mono cls.toList s h hs
+
+private theorem foldl_cls_mem_contains (clss : List (Array Address)) (s : Std.HashSet Address)
+    (cls : Array Address) (h : Address) (hcls : cls ∈ clss) (hm : h ∈ cls.toList) :
+    (clss.foldl (fun s (cls : Array Address) => cls.foldl (fun s x => s.insert x) s) s).contains h = true := by
+  induction clss generalizing s with
+  | nil => cases hcls
+  | cons c clss ih =>
+    simp only [List.foldl_cons]
+    rcases List.mem_cons.mp hcls with rfl | hcls'
+    · refine foldl_cls_contains_mono clss _ h ?_
+      rw [← Array.foldl_toList]
+      exact foldl_insert_mem_contains cls.toList s h hm
+    · exact ih _ hcls'
+
+private theorem foldl_named_contains_mono (l : List (Ix.Name × Ixon.Named)) (s : Std.HashSet Address)
+    (h : Address) (hs : s.contains h = true) :
+    (l.foldl (fun s (p : Ix.Name × Ixon.Named) =>
+      match p.2.constMeta.info with
+      | .muts all _ => all.foldl (fun s cls => cls.foldl (fun s x => s.insert x) s) s
+      | _ => s) s).contains h = true := by
+  induction l generalizing s with
+  | nil => exact hs
+  | cons p l ih =>
+    simp only [List.foldl_cons]
+    refine ih _ ?_
+    cases p.2.constMeta.info with
+    | muts all _ =>
+      dsimp only
+      rw [← Array.foldl_toList]
+      exact foldl_cls_contains_mono all.toList s h hs
+    | _ => exact hs
+
+private theorem mem_mutsNeededHashes {l : List (Ix.Name × Ixon.Named)}
+    {entry : Ix.Name} {named : Ixon.Named} {all : Array (Array Address)}
+    {aux : Option Ixon.AuxLayout} {cls : Array Address} {h : Address}
+    (hp : (entry, named) ∈ l) (hi : named.constMeta.info = .muts all aux)
+    (hcls : cls ∈ all.toList) (hh : h ∈ cls.toList) :
+    (mutsNeededHashes l.toArray).contains h = true := by
+  unfold mutsNeededHashes
+  rw [← Array.foldl_toList]
+  have hto : l.toArray.toList = l := rfl
+  rw [hto]
+  clear hto
+  generalize ({} : Std.HashSet Address) = s
+  induction l generalizing s with
+  | nil => cases hp
+  | cons p l ih =>
+    simp only [List.foldl_cons]
+    rcases List.mem_cons.mp hp with rfl | hp'
+    · simp only [hi]
+      refine foldl_named_contains_mono l _ h ?_
+      rw [← Array.foldl_toList]
+      exact foldl_cls_mem_contains all.toList s cls h hcls hh
+    · exact ih hp' _
+
+private theorem list_find?_congr_mem {α : Type} {l : List α} {p q : α → Bool}
+    (h : ∀ x ∈ l, p x = q x) : l.find? p = l.find? q := by
+  induction l with
+  | nil => rfl
+  | cons a l ih =>
+    simp only [List.find?_cons, h a (List.mem_cons_self ..)]
+    cases q a
+    · exact ih fun x hx => h x (List.mem_cons_of_mem _ hx)
+    · rfl
+
+private theorem list_findSome?_congr_mem {α β : Type} {l : List α} {f g : α → Option β}
+    (h : ∀ x ∈ l, f x = g x) : l.findSome? f = l.findSome? g := by
+  induction l with
+  | nil => rfl
+  | cons a l ih =>
+    simp only [List.findSome?_cons, h a (List.mem_cons_self ..)]
+    cases g a
+    · exact ih fun x hx => h x (List.mem_cons_of_mem _ hx)
+    · rfl
+
+private theorem mem_of_mem_zipIdx_aux {α : Type} (l : List α) (n : Nat) {a : α} {i : Nat}
+    (h : (a, i) ∈ l.zipIdx n) : a ∈ l := by
+  induction l generalizing n with
+  | nil => simp [List.zipIdx] at h
+  | cons x xs ih =>
+    simp only [List.zipIdx_cons, List.mem_cons, Prod.mk.injEq] at h
+    rcases h with ⟨rfl, _⟩ | h'
+    · exact List.mem_cons_self ..
+    · exact List.mem_cons_of_mem _ (ih (n + 1) h')
+
+private theorem mem_of_mem_zipIdx {α : Type} {l : List α} {a : α} {i : Nat}
+    (h : (a, i) ∈ l.zipIdx) : a ∈ l :=
+  mem_of_mem_zipIdx_aux l 0 h
+
+theorem mutsMismatchPar_eq (ixe : Ixon.Env) : mutsMismatchPar ixe = mutsMismatch ixe := by
+  unfold mutsMismatchPar mutsMismatch
+  dsimp only
+  cases hempty : (mutsNeededHashes ixe.named.toList.toArray).isEmpty with
+  | true =>
+    simp only [↓reduceIte]
+    symm
+    refine List.findSome?_eq_none_iff.mpr fun ⟨entry, named⟩ hp => ?_
+    cases hi : named.constMeta.info with
+    | muts all aux =>
+      refine List.findSome?_eq_none_iff.mpr fun ⟨cls, i⟩ hci => ?_
+      have hcls : cls ∈ all.toList := mem_of_mem_zipIdx hci
+      have hclsEmpty : cls.toList = [] := by
+        cases hcl : cls.toList with
+        | nil => rfl
+        | cons h _ =>
+          have hmem := mem_mutsNeededHashes hp hi hcls (by rw [hcl]; exact List.mem_cons_self ..)
+          have hfalse : (mutsNeededHashes ixe.named.toList.toArray).isEmpty = false :=
+            Std.HashSet.isEmpty_eq_false_iff_exists_mem.mpr ⟨h, Std.HashSet.mem_iff_contains.mpr hmem⟩
+          rw [hempty] at hfalse
+          cases hfalse
+      rw [hclsEmpty]; rfl
+    | _ => rfl
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte, parFindSomeArr?_toArray]
+    refine list_findSome?_congr_mem fun ⟨entry, named⟩ hp => ?_
+    cases hi : named.constMeta.info with
+    | muts all aux =>
+      refine list_findSome?_congr_mem fun ⟨cls, i⟩ hci => ?_
+      have hcls : cls ∈ all.toList := mem_of_mem_zipIdx hci
+      congr 1
+      refine list_find?_congr_mem fun h hh => ?_
+      have hneed : (mutsNeededHashes ixe.named.toList.toArray).contains h = true :=
+        mem_mutsNeededHashes hp hi hcls hh
+      have hGet := byHash_filtered_foldl_get? (mutsNeededHashes ixe.named.toList.toArray)
+        ixe.named.toList
+        (Std.HashMap.emptyWithCapacity (mutsNeededHashes ixe.named.toList.toArray).size) {} h hneed
+        (by simp [Std.HashMap.get?_eq_getElem?])
+      simp only [publishedAtMember, Std.HashMap.fold_eq_foldl_toList]
+      rw [hGet]
+    | _ => rfl
+
+/-- Pre-sized address-to-index map without allocating `addrs.toList.zipIdx`. -/
+@[expose] def buildAddrIndexGo (addrs : Array Address) (i : Nat)
+    (acc : Std.HashMap Address Nat) : Std.HashMap Address Nat :=
+  if h : i < addrs.size then
+    buildAddrIndexGo addrs (i + 1) (acc.insert addrs[i] i)
+  else acc
+termination_by addrs.size - i
+
+@[expose] def buildAddrIndex (addrs : Array Address) : Std.HashMap Address Nat :=
+  buildAddrIndexGo addrs 0 (Std.HashMap.emptyWithCapacity addrs.size)
+
+private theorem buildAddrIndexGo_get? (addrs : Array Address) (i : Nat)
+    (m₁ m₂ : Std.HashMap Address Nat) (hm : ∀ k, m₁.get? k = m₂.get? k) :
+    ∀ k, (buildAddrIndexGo addrs i m₁).get? k =
+      (m₂.insertMany ((addrs.toList.drop i).zipIdx i)).get? k := by
+  unfold buildAddrIndexGo
+  split
+  · next h =>
+    have hdrop : addrs.toList.drop i = addrs[i] :: addrs.toList.drop (i + 1) := by
+      have hi : i < addrs.toList.length := by simpa using h
+      rw [List.drop_eq_getElem_cons hi]
+      rfl
+    rw [hdrop, List.zipIdx_cons, Std.HashMap.insertMany_cons]
+    refine buildAddrIndexGo_get? addrs (i + 1) (m₁.insert addrs[i] i) (m₂.insert addrs[i] i) ?_
+    intro k
     have hmk := hm k
     simp only [Std.HashMap.get?_eq_getElem?] at hmk ⊢
     simp only [Std.HashMap.getElem?_insert, hmk]
+  · next h =>
+    have hge : addrs.toList.length ≤ i := by simpa using Nat.le_of_not_lt h
+    rw [List.drop_eq_nil_of_le hge, List.zipIdx_nil, Std.HashMap.insertMany_nil]
+    exact hm
+termination_by addrs.size - i
 
-theorem mutsMismatchPar_eq (ixe : Ixon.Env) : mutsMismatchPar ixe = mutsMismatch ixe := by
-  have hPub :
-      publishedAtMember ixe (ixe.named.fold (init := Std.HashMap.emptyWithCapacity ixe.named.size) fun m n _ => m.insert n.getHash n) =
-      publishedAtMember ixe (ixe.named.fold (init := {}) fun m n _ => m.insert n.getHash n) := by
-    funext block i h
-    unfold publishedAtMember
-    have hGet := byHash_foldl_get? ixe.named.toList
-      (Std.HashMap.emptyWithCapacity ixe.named.size) {}
-      (fun k => by simp [Std.HashMap.get?_eq_getElem?]) h
-    simp only [Std.HashMap.fold_eq_foldl_toList] at hGet ⊢
-    rw [hGet]
-  simp only [mutsMismatchPar, mutsMismatch, parFindSomeArr?_toArray, hPub]
+private theorem buildAddrIndex_get? (addrs : Array Address) :
+    (buildAddrIndex addrs).get? = (Std.HashMap.ofList addrs.toList.zipIdx).get? := by
+  funext k
+  unfold buildAddrIndex
+  have h := buildAddrIndexGo_get? addrs 0 (Std.HashMap.emptyWithCapacity addrs.size) ∅
+    (fun k => by simp [Std.HashMap.get?_eq_getElem?]) k
+  rw [Std.HashMap.ofList_eq_insertMany_empty]
+  simpa only [List.drop_zero] using h
 
-/-- `recordGraph` reading `ixe.consts.toList` in one pass instead of looking up
-each key of `ixe.consts.keys` in `ixe.consts`. -/
+/-- `recordGraph` reading `ixe.consts.toList` in one pass with a pre-sized address index. -/
 @[expose] def recordGraphPar (ixe : Ixon.Env)
     (entries : Array (Address × Ixon.LazyConstant) := ixe.consts.toList.toArray) :
     Array Address × Array (Array Nat) :=
   let addrs := entries.map Prod.fst
-  let index : Std.HashMap Address Nat := Std.HashMap.ofList addrs.toList.zipIdx
+  let index : Std.HashMap Address Nat := buildAddrIndex addrs
   let info := recordRefs (entries.map fun (a, lc) => (a, some lc))
   let ownerAt : Address → Option Address := fun r => do
     let j ← index.get? r
@@ -2116,7 +2333,7 @@ theorem recordGraphPar_eq (ixe : Ixon.Env) : recordGraphPar ixe = recordGraph ix
     simp only [Function.comp_apply, Prod.mk.injEq, true_and]
     rw [Std.HashMap.get?_eq_getElem?]
     exact (Std.HashMap.mem_toList_iff_getElem?_eq_some.mp hmem).symm
-  simp only [recordGraphPar, recordGraph, hAddrs, hEntries]
+  simp only [recordGraphPar, recordGraph, hAddrs, hEntries, buildAddrIndex_get?]
 
 /-- `referenceCycle` over `recordGraphPar`. -/
 @[expose] def referenceCyclePar (ixe : Ixon.Env)
@@ -2439,11 +2656,78 @@ snapshots across checks. -/
       recursorShapeErrorWith env out.1 recRecords.get envConstsDirectArr
     unhintedDefinition := Task.spawn fun _ => unhintedDefinitionPar env out.1 ixeNamedArr }
 
-/-- `checkReport` with every check started as a task before any result is read. -/
+/-- `checkReport` executed in three bounded waves so whole-environment collection
+snapshots are reclaimed between waves: Wave 1 runs `env`-indexed checks and frees
+`env.consts` snapshots, Wave 2 runs `ixe`/`named`/`blobs` checks and frees their
+snapshots, and Wave 3 runs `referenceCyclePar` alone on `ixeConstsArr`. -/
 @[expose] def checkReportPar (env : Ix.Environment)
     (cenv : Ix.CompileM.CompileEnv) (out : Ixon.Env × Failures)
     (blocks : Ix.CondensedBlocks := compileBlocks env) : Except String Unit :=
-  checkReportOf out (CheckTasks.spawn env cenv out blocks)
+  let (uncoveredRes, misnamedRes, strayCtorRes, unstoredFamRes, misplacedCtorRes,
+       strayLpRes, strayFamRes, recShapeRes, nameHashRes, recRecordsVal, famRecsVal) :=
+    let envConstsList := env.consts.toList
+    let envConstsArr := envConstsList.toArray
+    let envConstsDirectArr := env.consts.toArray
+    let envConstsKeys := env.consts.keys
+    let envConstsKeysArr := envConstsKeys.toArray
+    let recRecords := Task.spawn fun _ => storedRecursorRecords out.1
+    let famRecs := Task.spawn fun _ => familyRecursors env
+    let tUncovered := Task.spawn fun _ => uncoveredPar env out.1 out.2 envConstsKeysArr
+    let tNameHash := Task.spawn fun _ => nameHashCollisionFast env out.1 envConstsKeys
+    let tMisnamed := Task.spawn fun _ => misnamedInputPar env envConstsArr
+    let tStrayCtor := Task.spawn fun _ => strayConstructorPar env envConstsArr
+    let tUnstoredFam := Task.spawn fun _ => unstoredFamilyNamePar env envConstsArr
+    let tMisplacedCtor := Task.spawn fun _ => misplacedConstructorPar env envConstsArr
+    let tStrayLp := Task.spawn fun _ => strayLevelParamsPar env envConstsArr
+    let tStrayFam := Task.spawn fun _ => strayFamilyMemberWith env blocks famRecs.get
+    let tRecShape := Task.spawn fun _ => recursorShapeErrorWith env out.1 recRecords.get envConstsDirectArr
+    (tUncovered.get, tMisnamed.get, tStrayCtor.get, tUnstoredFam.get, tMisplacedCtor.get,
+     tStrayLp.get, tStrayFam.get, tRecShape.get, tNameHash.get, recRecords.get, famRecs.get)
+  let ixeConstsList := out.1.consts.toList
+  let ixeConstsArr := ixeConstsList.toArray
+  let (unauthRes, mutsRes, resMisRes, unresPubRes, projColRes, unreadPubRes,
+       blobColRes, unownedRecRes, roleKindRes, litRoleRes, unhintedRes) :=
+    let ixeNamedList := out.1.named.toList
+    let ixeNamedArr := ixeNamedList.toArray
+    let ixeBlobsList := out.1.blobs.toList
+    let ixeBlobsArr := ixeBlobsList.toArray
+    let tUnauth := Task.spawn fun _ => unauthenticPar out.1 ixeConstsArr ixeBlobsArr
+    let tMuts := Task.spawn fun _ => mutsMismatchPar out.1 ixeNamedArr
+    let tResMis := Task.spawn fun _ => resolutionMismatchPar cenv.nameToAddr out.1
+    let tUnresPub := Task.spawn fun _ => unresolvedPublishedPar env cenv.nameToAddr out.1 ixeNamedArr
+    let tProjCol := Task.spawn fun _ => projectionCollisionPar out.1 ixeConstsArr
+    let tUnreadPub := Task.spawn fun _ => unreadablePublishedPar env out.1 ixeNamedArr
+    let tBlobCol := Task.spawn fun _ => blobRecordCollisionPar out.1 ixeBlobsArr
+    let tUnownedRec := Task.spawn fun _ =>
+      unownedRecursorWith env out.1 recRecordsVal famRecsVal ixeNamedArr
+    let tRoleKind := Task.spawn fun _ => roleRecordKindWith out.1 ixeConstsList
+    let tLitRole := Task.spawn fun _ => Ix.Cert.literalRoleUnnamed env out.1
+    let tUnhinted := Task.spawn fun _ => unhintedDefinitionPar env out.1 ixeNamedArr
+    (tUnauth.get, tMuts.get, tResMis.get, tUnresPub.get, tProjCol.get, tUnreadPub.get,
+     tBlobCol.get, tUnownedRec.get, tRoleKind.get, tLitRole.get, tUnhinted.get)
+  let refCycleRes := referenceCyclePar out.1 ixeConstsArr
+  checkReportOf out
+    { uncovered := Task.pure uncoveredRes
+      unauthentic := Task.pure unauthRes
+      referenceCycle := Task.pure refCycleRes
+      nameHashCollision := Task.pure nameHashRes
+      mutsMismatch := Task.pure mutsRes
+      resolutionMismatch := Task.pure resMisRes
+      unresolvedPublished := Task.pure unresPubRes
+      misnamedInput := Task.pure misnamedRes
+      strayConstructor := Task.pure strayCtorRes
+      projectionCollision := Task.pure projColRes
+      unreadablePublished := Task.pure unreadPubRes
+      blobRecordCollision := Task.pure blobColRes
+      unownedRecursor := Task.pure unownedRecRes
+      roleRecordKind := Task.pure roleKindRes
+      literalRoleUnnamed := Task.pure litRoleRes
+      unstoredFamilyName := Task.pure unstoredFamRes
+      misplacedConstructor := Task.pure misplacedCtorRes
+      strayLevelParams := Task.pure strayLpRes
+      strayFamilyMember := Task.pure strayFamRes
+      recursorShapeError := Task.pure recShapeRes
+      unhintedDefinition := Task.pure unhintedRes }
 
 private theorem checkReport_eq_of (env : Ix.Environment)
     (cenv : Ix.CompileM.CompileEnv) (out : Ixon.Env × Failures)
@@ -2541,8 +2825,6 @@ function's (`Task.spawn`), so the two are the same function. -/
   funext env cenv out blocks
   rw [checkReport_eq_of, checkReportPar]
   apply congrArg (checkReportOf out)
-  unfold CheckTasks.spawn
-  dsimp only
   congr 1
   · exact congrArg Task.pure (uncoveredPar_eq env out.1 out.2).symm
   · exact congrArg Task.pure (unauthenticPar_eq out.1).symm
@@ -2562,6 +2844,14 @@ function's (`Task.spawn`), so the two are the same function. -/
   · exact congrArg Task.pure (strayLevelParamsPar_eq env).symm
   · exact congrArg Task.pure (strayFamilyMemberPar_eq env blocks).symm
   · exact congrArg Task.pure (unhintedDefinitionPar_eq env out.1).symm
+
+/-- `checkReport` reads only `cenv.nameToAddr` from the compile environment. -/
+theorem checkReport_slimCenv (env : Ix.Environment) (cenv : Ix.CompileM.CompileEnv)
+    (out : Ixon.Env × Failures) (blocks : Ix.CondensedBlocks) :
+    checkReport env { Ix.CompileM.CompileEnv.new { consts := {} } with nameToAddr := cenv.nameToAddr } out blocks =
+      checkReport env cenv out blocks := by
+  unfold checkReport
+  rfl
 
 /-- **The pure compiler, with its failures.** A block that fails to compile
 is recorded, with its dependents, and left out of the environment; the

@@ -1,0 +1,1554 @@
+{
+  "artifact": "../hop2-fixed.ixa",
+  "artifact_blake3": "292fa7f4c22d743a9ea72bc7bc3c1b9c4c52957fe72cba2ffd38e3ab0dab40bd",
+  "circuits": [
+    {
+      "chip": "FixedHop::verify_root",
+      "cap": 1
+    },
+    {
+      "chip": "StarkIO::read_byte_stream",
+      "cap": 4
+    },
+    {
+      "chip": "Blake3::compress_layer",
+      "cap": 2
+    },
+    {
+      "chip": "Blake3::next_layer",
+      "cap": 166
+    },
+    {
+      "chip": "Blake3::hash_blocks",
+      "cap": 1319
+    },
+    {
+      "chip": "Blake3::take4_u32",
+      "cap": 26617
+    },
+    {
+      "chip": "Blake3::compress_chunks",
+      "cap": 15
+    },
+    {
+      "chip": "Blake3::finish",
+      "cap": 1
+    },
+    {
+      "chip": "UInt64::is_zero",
+      "cap": 157
+    },
+    {
+      "chip": "Blake3::bytes_to_block",
+      "cap": 6
+    },
+    {
+      "chip": "Blake3::pad_block",
+      "cap": 176
+    },
+    {
+      "chip": "UInt64::wrapping_succ",
+      "cap": 157
+    },
+    {
+      "chip": "FixedHop::skip_bytes",
+      "cap": 1
+    },
+    {
+      "chip": "FixedHop::key_stream",
+      "cap": 21084
+    },
+    {
+      "chip": "SystemDeserialize::read_vk_u64",
+      "cap": 117
+    },
+    {
+      "chip": "SystemDeserialize::read_vk_u16_limb",
+      "cap": 60
+    },
+    {
+      "chip": "StarkVerifier::pow2",
+      "cap": 5
+    },
+    {
+      "chip": "SystemDeserialize::read_sys_circuits_n",
+      "cap": 20
+    },
+    {
+      "chip": "SystemDeserialize::read_vk_u32_limb",
+      "cap": 20
+    },
+    {
+      "chip": "SystemDeserialize::read_vk_tag",
+      "cap": 14649
+    },
+    {
+      "chip": "SystemDeserialize::read_field",
+      "cap": 113
+    },
+    {
+      "chip": "SystemDeserialize::read_sys_lookups_n",
+      "cap": 431
+    },
+    {
+      "chip": "SystemDeserialize::lookup_groups_count",
+      "cap": 229
+    },
+    {
+      "chip": "SystemDeserialize::validate_sys_circuit",
+      "cap": 20
+    },
+    {
+      "chip": "StarkVerifier::quotient_degree_of",
+      "cap": 1
+    },
+    {
+      "chip": "SystemDeserialize::build_degs",
+      "cap": 14648
+    },
+    {
+      "chip": "StarkVerifier::field_max",
+      "cap": 94
+    },
+    {
+      "chip": "${\"name\":\"Lists::lookup\",\"types\":[\"field\"]}",
+      "cap": 29106
+    },
+    {
+      "chip": "VkDigest::drop_power",
+      "cap": 150884
+    },
+    {
+      "chip": "SystemDeserialize::build_tdegs",
+      "cap": 14646
+    },
+    {
+      "chip": "SystemDeserialize::check_zeros",
+      "cap": 2934
+    },
+    {
+      "chip": "SystemDeserialize::derive_lookup_deg",
+      "cap": 130
+    },
+    {
+      "chip": "SystemDeserialize::lookup_group_pass1",
+      "cap": 521
+    },
+    {
+      "chip": "SystemDeserialize::lookup_group_pass2",
+      "cap": 521
+    },
+    {
+      "chip": "SystemDeserialize::circuit_zeta_ub",
+      "cap": 4
+    },
+    {
+      "chip": "StarkVerifier::checked_mul",
+      "cap": 6
+    },
+    {
+      "chip": "UInt64::mul",
+      "cap": 6
+    },
+    {
+      "chip": "StarkVerifier::checked_add",
+      "cap": 41
+    },
+    {
+      "chip": "UInt64::add",
+      "cap": 41
+    },
+    {
+      "chip": "SystemDeserialize::u64_max",
+      "cap": 13
+    },
+    {
+      "chip": "StarkVerifier::bytes8_le",
+      "cap": 17
+    },
+    {
+      "chip": "StarkVerifier::le_step",
+      "cap": 20
+    },
+    {
+      "chip": "StarkVerifier::lookup_args_max",
+      "cap": 653
+    },
+    {
+      "chip": "${\"name\":\"Lists::length\",\"types\":[\"field\"]}",
+      "cap": 6373
+    },
+    {
+      "chip": "VkDigest::circuit_onto",
+      "cap": 20
+    },
+    {
+      "chip": "${\"name\":\"Lists::length\",\"types\":[{\"named\":{\"args\":[],\"name\":\"SystemDeserialize::SysLookup\"}}]}",
+      "cap": 412
+    },
+    {
+      "chip": "StarkVerifier::count_onto",
+      "cap": 1080
+    },
+    {
+      "chip": "VkDigest::lookups_onto",
+      "cap": 431
+    },
+    {
+      "chip": "VkDigest::nodes_onto",
+      "cap": 14649
+    },
+    {
+      "chip": "VkDigest::assert_digest",
+      "cap": 1
+    },
+    {
+      "chip": "StarkHash::b3_dk_compress_layer",
+      "cap": 855
+    },
+    {
+      "chip": "StarkHash::b3_dk_compress_chunks",
+      "cap": 187
+    },
+    {
+      "chip": "StarkHash::b3_dk_finish",
+      "cap": 6
+    },
+    {
+      "chip": "StarkHash::digest_eq",
+      "cap": 25
+    },
+    {
+      "chip": "SystemDeserialize::assert_circuits_qd_ok",
+      "cap": 20
+    },
+    {
+      "chip": "SystemDeserialize::assert_pinning_budget",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::budget_le",
+      "cap": 2
+    },
+    {
+      "chip": "UInt64::sub_with_borrow",
+      "cap": 2
+    },
+    {
+      "chip": "SystemDeserialize::read_opt_commit",
+      "cap": 1
+    },
+    {
+      "chip": "SystemDeserialize::read_vk_cap_n",
+      "cap": 1
+    },
+    {
+      "chip": "SystemDeserialize::read_opt_idx_n",
+      "cap": 20
+    },
+    {
+      "chip": "SystemDeserialize::trailer_ranked",
+      "cap": 20
+    },
+    {
+      "chip": "${\"name\":\"Lists::concat\",\"types\":[{\"array\":{\"element\":\"field\",\"length\":8}}]}",
+      "cap": 2
+    },
+    {
+      "chip": "ProofDeserialize::read_count",
+      "cap": 1
+    },
+    {
+      "chip": "UInt64::to_field",
+      "cap": 28
+    },
+    {
+      "chip": "StarkVerifier::read_claims_n",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::read_claim_vals_n",
+      "cap": 3
+    },
+    {
+      "chip": "ProofDeserialize::read_count_at",
+      "cap": 3557
+    },
+    {
+      "chip": "ProofDeserialize::read_header_vec_n",
+      "cap": 1
+    },
+    {
+      "chip": "ProofDeserialize::read_active_n",
+      "cap": 78
+    },
+    {
+      "chip": "ProofDeserialize::read_u8_at",
+      "cap": 80
+    },
+    {
+      "chip": "ProofDeserialize::read_u64_vec_vec_n",
+      "cap": 3251
+    },
+    {
+      "chip": "ProofDeserialize::read_u64_vec",
+      "cap": 3222
+    },
+    {
+      "chip": "ProofDeserialize::assert_u64_list_list_lt_p",
+      "cap": 1
+    },
+    {
+      "chip": "ProofDeserialize::assert_u64_list_lt_p",
+      "cap": 13
+    },
+    {
+      "chip": "ProofDeserialize::read_message_vec_n",
+      "cap": 5
+    },
+    {
+      "chip": "ProofDeserialize::read_proof_vec_n",
+      "cap": 1
+    },
+    {
+      "chip": "ProofDeserialize::read_proof",
+      "cap": 1
+    },
+    {
+      "chip": "ProofDeserialize::read_ext_vec",
+      "cap": 233
+    },
+    {
+      "chip": "ProofDeserialize::read_merkle_cap_vec_n",
+      "cap": 3
+    },
+    {
+      "chip": "ProofDeserialize::read_batch_opening_vec_n",
+      "cap": 1
+    },
+    {
+      "chip": "ProofDeserialize::read_u64_vec_vec_vec_n",
+      "cap": 34
+    },
+    {
+      "chip": "ProofDeserialize::read_digest_vec_at",
+      "cap": 3
+    },
+    {
+      "chip": "ProofDeserialize::read_digest_vec_at_n",
+      "cap": 2121
+    },
+    {
+      "chip": "ProofDeserialize::read_commit_phase_step_vec_n",
+      "cap": 3
+    },
+    {
+      "chip": "ProofDeserialize::read_ext_vec_vec",
+      "cap": 61
+    },
+    {
+      "chip": "ProofDeserialize::read_ext_vec_vec_n",
+      "cap": 294
+    },
+    {
+      "chip": "ProofDeserialize::read_opened_round",
+      "cap": 1
+    },
+    {
+      "chip": "ProofDeserialize::read_opened_round_n",
+      "cap": 60
+    },
+    {
+      "chip": "ProofDeserialize::read_preprocessed",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::verify_batch",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::assert_shard_count_ok",
+      "cap": 1
+    },
+    {
+      "chip": "${\"name\":\"Lists::length\",\"types\":[{\"named\":{\"args\":[],\"name\":\"ProofDeserialize::ShardHeader\"}}]}",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::assert_batch_bounds",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::lookups_ok",
+      "cap": 20
+    },
+    {
+      "chip": "StarkVerifier::circuit_row_weights",
+      "cap": 20
+    },
+    {
+      "chip": "StarkVerifier::aff_lookup_small",
+      "cap": 83043
+    },
+    {
+      "chip": "StarkVerifier::aff_drop_power",
+      "cap": 135014
+    },
+    {
+      "chip": "StarkVerifier::aff_terms_scale",
+      "cap": 1491
+    },
+    {
+      "chip": "StarkVerifier::circuit_memseg_width",
+      "cap": 20
+    },
+    {
+      "chip": "StarkVerifier::find_memseg_cand_w",
+      "cap": 413
+    },
+    {
+      "chip": "StarkVerifier::rom_lanes_of",
+      "cap": 2
+    },
+    {
+      "chip": "StarkVerifier::has_lookup_rom_pull",
+      "cap": 22
+    },
+    {
+      "chip": "StarkVerifier::rom_payload_match",
+      "cap": 67
+    },
+    {
+      "chip": "StarkVerifier::has_lookup_memseg",
+      "cap": 21
+    },
+    {
+      "chip": "StarkVerifier::aff_terms_match_actives",
+      "cap": 8
+    },
+    {
+      "chip": "StarkVerifier::has_zero_rom_eq",
+      "cap": 200
+    },
+    {
+      "chip": "${\"name\":\"Lists::lookup\",\"types\":[{\"named\":{\"args\":[],\"name\":\"SystemDeserialize::SysNode\"}}]}",
+      "cap": 14630
+    },
+    {
+      "chip": "StarkVerifier::node_is_trans_and_next",
+      "cap": 33
+    },
+    {
+      "chip": "StarkVerifier::node_is_addr_step",
+      "cap": 33
+    },
+    {
+      "chip": "StarkVerifier::check_vec_rom_lookups",
+      "cap": 8
+    },
+    {
+      "chip": "StarkVerifier::check_vec_rom_zeros",
+      "cap": 8
+    },
+    {
+      "chip": "StarkVerifier::node_is_neg_main_cur",
+      "cap": 127
+    },
+    {
+      "chip": "StarkVerifier::node_is_main_cur",
+      "cap": 19
+    },
+    {
+      "chip": "StarkVerifier::build_bool_facts_lite",
+      "cap": 17
+    },
+    {
+      "chip": "StarkVerifier::aff_nodes_append",
+      "cap": 4019
+    },
+    {
+      "chip": "StarkVerifier::node_nonneg_ub",
+      "cap": 219
+    },
+    {
+      "chip": "StarkVerifier::aff_nonneg_ub",
+      "cap": 217
+    },
+    {
+      "chip": "StarkVerifier::aff_nonneg_ub_core",
+      "cap": 227
+    },
+    {
+      "chip": "StarkVerifier::aff_drop_zeros",
+      "cap": 737
+    },
+    {
+      "chip": "StarkVerifier::push_copies",
+      "cap": 76
+    },
+    {
+      "chip": "StarkVerifier::build_cliques",
+      "cap": 1460
+    },
+    {
+      "chip": "StarkVerifier::insert_clique",
+      "cap": 1437
+    },
+    {
+      "chip": "StarkVerifier::all_disj_with",
+      "cap": 3231
+    },
+    {
+      "chip": "StarkVerifier::anc_disj_lists",
+      "cap": 2394
+    },
+    {
+      "chip": "StarkVerifier::anc_disj_one",
+      "cap": 1899
+    },
+    {
+      "chip": "StarkVerifier::sum_cliques_ub",
+      "cap": 717
+    },
+    {
+      "chip": "StarkVerifier::all_pairs_disjoint",
+      "cap": 25
+    },
+    {
+      "chip": "StarkVerifier::has_zwo_aff",
+      "cap": 27
+    },
+    {
+      "chip": "StarkVerifier::expand_pos_buckets",
+      "cap": 241
+    },
+    {
+      "chip": "StarkVerifier::push_buckets",
+      "cap": 481
+    },
+    {
+      "chip": "StarkVerifier::match_all_negs",
+      "cap": 90
+    },
+    {
+      "chip": "StarkVerifier::place_neg_in_buckets",
+      "cap": 369
+    },
+    {
+      "chip": "StarkVerifier::peel_mbools_loop",
+      "cap": 15
+    },
+    {
+      "chip": "StarkVerifier::pick_best_mbool",
+      "cap": 369
+    },
+    {
+      "chip": "StarkVerifier::build_bool_facts",
+      "cap": 10
+    },
+    {
+      "chip": "StarkVerifier::scan_zeros_facts",
+      "cap": 1969
+    },
+    {
+      "chip": "StarkVerifier::process_pair",
+      "cap": 1155
+    },
+    {
+      "chip": "StarkVerifier::check_mbool_pair",
+      "cap": 2175
+    },
+    {
+      "chip": "StarkVerifier::aff_node_in_list",
+      "cap": 1277
+    },
+    {
+      "chip": "StarkVerifier::aff_uniform_vars",
+      "cap": 432
+    },
+    {
+      "chip": "StarkVerifier::aff_drop_all_cols",
+      "cap": 201
+    },
+    {
+      "chip": "StarkVerifier::aff_drop_term",
+      "cap": 1710
+    },
+    {
+      "chip": "StarkVerifier::check_le_sum_pair",
+      "cap": 845
+    },
+    {
+      "chip": "StarkVerifier::lift_zaffs_zwo",
+      "cap": 204
+    },
+    {
+      "chip": "StarkVerifier::all_in_list",
+      "cap": 430
+    },
+    {
+      "chip": "StarkVerifier::add_zwo_list",
+      "cap": 357
+    },
+    {
+      "chip": "StarkVerifier::zwo_close",
+      "cap": 49
+    },
+    {
+      "chip": "StarkVerifier::zwo_step",
+      "cap": 479
+    },
+    {
+      "chip": "StarkVerifier::lift_triples",
+      "cap": 413
+    },
+    {
+      "chip": "StarkVerifier::aff_terms_zwo",
+      "cap": 1152
+    },
+    {
+      "chip": "StarkVerifier::lift_lins",
+      "cap": 10
+    },
+    {
+      "chip": "StarkVerifier::add_clique_pairs",
+      "cap": 218
+    },
+    {
+      "chip": "StarkVerifier::add_pairs_with",
+      "cap": 1151
+    },
+    {
+      "chip": "StarkVerifier::lift_mbools_cliques",
+      "cap": 101
+    },
+    {
+      "chip": "StarkVerifier::lift_excls",
+      "cap": 398
+    },
+    {
+      "chip": "StarkVerifier::lift_m_excls",
+      "cap": 104
+    },
+    {
+      "chip": "StarkVerifier::cols_in_list",
+      "cap": 751
+    },
+    {
+      "chip": "StarkVerifier::cols_eq",
+      "cap": 749
+    },
+    {
+      "chip": "StarkVerifier::add_cross_pairs",
+      "cap": 111
+    },
+    {
+      "chip": "StarkVerifier::lift_tags",
+      "cap": 852
+    },
+    {
+      "chip": "StarkVerifier::lift_le_sums",
+      "cap": 32
+    },
+    {
+      "chip": "StarkVerifier::lift_le_sums_inner",
+      "cap": 524
+    },
+    {
+      "chip": "StarkVerifier::call_pull_weight",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::circuit_unseg_rom_loop",
+      "cap": 17
+    },
+    {
+      "chip": "StarkVerifier::batch_rows",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::shard_rows",
+      "cap": 20
+    },
+    {
+      "chip": "StarkVerifier::log_degree_ok",
+      "cap": 3
+    },
+    {
+      "chip": "StarkVerifier::at_most_row_bound",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::assert_row_budget",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::headers_claims_stats",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::claims_stats",
+      "cap": 1
+    },
+    {
+      "chip": "${\"name\":\"Lists::length\",\"types\":[{\"array\":{\"element\":\"field\",\"length\":8}}]}",
+      "cap": 15
+    },
+    {
+      "chip": "StarkVerifier::message_len_max",
+      "cap": 20
+    },
+    {
+      "chip": "SystemDeserialize::assert_pinning_ok",
+      "cap": 1
+    },
+    {
+      "chip": "SystemDeserialize::circuits_pinning_stats",
+      "cap": 20
+    },
+    {
+      "chip": "${\"name\":\"Lists::length\",\"types\":[{\"named\":{\"args\":[],\"name\":\"SystemDeserialize::SysCircuit\"}}]}",
+      "cap": 20
+    },
+    {
+      "chip": "StarkVerifier::batch_budget_rows",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::shard_budget_rows",
+      "cap": 20
+    },
+    {
+      "chip": "UInt64::from_field",
+      "cap": 12
+    },
+    {
+      "chip": "StarkVerifier::rows_budget_le_preset",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::rows_budget_le_10",
+      "cap": 1
+    },
+    {
+      "chip": "${\"name\":\"Lists::length\",\"types\":[{\"named\":{\"args\":[],\"name\":\"ProofDeserialize::Proof\"}}]}",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::assert_closure_pairs",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::assert_closure_pairs_n",
+      "cap": 3
+    },
+    {
+      "chip": "StarkVerifier::three_limbs",
+      "cap": 4
+    },
+    {
+      "chip": "StarkVerifier::assert_no_forbidden_memseg",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::sys_has_canon_rom",
+      "cap": 18
+    },
+    {
+      "chip": "StarkVerifier::sys_has_forbidden_memseg_loop",
+      "cap": 20
+    },
+    {
+      "chip": "StarkVerifier::circuit_forbidden_memseg_loop",
+      "cap": 417
+    },
+    {
+      "chip": "StarkVerifier::assert_closure_widths_ok",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::system_rom_widths",
+      "cap": 20
+    },
+    {
+      "chip": "StarkVerifier::assert_closure_widths_loop",
+      "cap": 3
+    },
+    {
+      "chip": "StarkVerifier::assert_unsegmented_rom_shards_ok",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::messages_onto",
+      "cap": 1
+    },
+    {
+      "chip": "${\"name\":\"Lists::length\",\"types\":[{\"named\":{\"args\":[],\"name\":\"ProofDeserialize::BatchMessage\"}}]}",
+      "cap": 5
+    },
+    {
+      "chip": "StarkVerifier::messages_onto_each",
+      "cap": 5
+    },
+    {
+      "chip": "StarkVerifier::limbs_onto",
+      "cap": 157
+    },
+    {
+      "chip": "StarkVerifier::headers_onto",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::header_onto",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::active_onto",
+      "cap": 20
+    },
+    {
+      "chip": "StarkVerifier::log_degrees_onto",
+      "cap": 20
+    },
+    {
+      "chip": "StarkVerifier::claims_onto",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::claims_onto_each",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::cap_onto",
+      "cap": 1
+    },
+    {
+      "chip": "Transcript::ch_sample_ext",
+      "cap": 6
+    },
+    {
+      "chip": "Transcript::ch_sample_field",
+      "cap": 18
+    },
+    {
+      "chip": "Transcript::ch_sample8",
+      "cap": 27
+    },
+    {
+      "chip": "StarkVerifier::rev_onto",
+      "cap": 2718
+    },
+    {
+      "chip": "StarkVerifier::pins_ok",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::shard_pins_ok",
+      "cap": 20
+    },
+    {
+      "chip": "${\"name\":\"Lists::length\",\"types\":[{\"array\":{\"element\":\"field\",\"length\":3}}]}",
+      "cap": 5801
+    },
+    {
+      "chip": "StarkVerifier::pinned_width",
+      "cap": 20
+    },
+    {
+      "chip": "Transcript::pinned_fiat_shamir",
+      "cap": 1
+    },
+    {
+      "chip": "Transcript::pins_onto",
+      "cap": 1
+    },
+    {
+      "chip": "Pcs::round_onto",
+      "cap": 60
+    },
+    {
+      "chip": "Pcs::points_onto",
+      "cap": 196
+    },
+    {
+      "chip": "StarkVerifier::messages_acc",
+      "cap": 5
+    },
+    {
+      "chip": "StarkVerifier::fingerprint_vals",
+      "cap": 13
+    },
+    {
+      "chip": "Pcs::eg3_inv_nonzero",
+      "cap": 355
+    },
+    {
+      "chip": "StarkVerifier::verify_shards",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::next_pins",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::verify_shard",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::assert_u64s_zero",
+      "cap": 3
+    },
+    {
+      "chip": "StarkVerifier::assert_bits",
+      "cap": 20
+    },
+    {
+      "chip": "StarkVerifier::select_active_circuits",
+      "cap": 20
+    },
+    {
+      "chip": "StarkVerifier::select_active_prep",
+      "cap": 20
+    },
+    {
+      "chip": "StarkVerifier::assert_same_bits",
+      "cap": 39
+    },
+    {
+      "chip": "StarkVerifier::assert_same_cap",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::assert_log_degrees_ok",
+      "cap": 20
+    },
+    {
+      "chip": "StarkVerifier::count_ones",
+      "cap": 20
+    },
+    {
+      "chip": "Transcript::shard_fiat_shamir",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::snoc_b8",
+      "cap": 3
+    },
+    {
+      "chip": "StarkVerifier::snoc_cap",
+      "cap": 3
+    },
+    {
+      "chip": "StarkVerifier::claims_acc",
+      "cap": 1
+    },
+    {
+      "chip": "StarkVerifier::ood_loop",
+      "cap": 20
+    },
+    {
+      "chip": "StarkVerifier::ext_exp_pow2",
+      "cap": 113
+    },
+    {
+      "chip": "StarkVerifier::two_adic_gen",
+      "cap": 4
+    },
+    {
+      "chip": "StarkVerifier::fold_roots",
+      "cap": 2935
+    },
+    {
+      "chip": "${\"name\":\"Lists::lookup\",\"types\":[{\"array\":{\"element\":\"field\",\"length\":3}}]}",
+      "cap": 2023
+    },
+    {
+      "chip": "${\"name\":\"Lists::drop\",\"types\":[{\"array\":{\"element\":\"field\",\"length\":3}}]}",
+      "cap": 2030
+    },
+    {
+      "chip": "StarkVerifier::ood_fold",
+      "cap": 3202
+    },
+    {
+      "chip": "StarkVerifier::logup_steps_fold",
+      "cap": 411
+    },
+    {
+      "chip": "StarkVerifier::reconstruct_ext_row",
+      "cap": 72
+    },
+    {
+      "chip": "StarkVerifier::from_ext_basis",
+      "cap": 71
+    },
+    {
+      "chip": "StarkVerifier::quotient_eval",
+      "cap": 79
+    },
+    {
+      "chip": "StarkVerifier::pinning_heights_ok",
+      "cap": 3
+    },
+    {
+      "chip": "StarkVerifier::ext_is_one",
+      "cap": 5
+    },
+    {
+      "chip": "Pcs::collect_heights_desc",
+      "cap": 39
+    },
+    {
+      "chip": "Pcs::insert_height_desc",
+      "cap": 81
+    },
+    {
+      "chip": "StarkVerifier::split_pins",
+      "cap": 20
+    },
+    {
+      "chip": "Pcs::take_ext_list",
+      "cap": 64
+    },
+    {
+      "chip": "Pcs::append_pin_rows",
+      "cap": 20
+    },
+    {
+      "chip": "Pcs::prep_count",
+      "cap": 1
+    },
+    {
+      "chip": "Pcs::extract_log_arities",
+      "cap": 3
+    },
+    {
+      "chip": "Pcs::round_max_width",
+      "cap": 59
+    },
+    {
+      "chip": "Pcs::max_openings_across_heights",
+      "cap": 3
+    },
+    {
+      "chip": "Pcs::openings_at_height",
+      "cap": 273
+    },
+    {
+      "chip": "Pcs::tensor_num_challenges_loop",
+      "cap": 4
+    },
+    {
+      "chip": "Pcs::sample_ext_n",
+      "cap": 4
+    },
+    {
+      "chip": "Pcs::tensor_weights_loop",
+      "cap": 4
+    },
+    {
+      "chip": "Pcs::scale_ext_list",
+      "cap": 407
+    },
+    {
+      "chip": "${\"name\":\"Lists::concat\",\"types\":[{\"array\":{\"element\":\"field\",\"length\":3}}]}",
+      "cap": 695
+    },
+    {
+      "chip": "Pcs::pcs_betas",
+      "cap": 3
+    },
+    {
+      "chip": "Pcs::pcs_check_witness",
+      "cap": 3
+    },
+    {
+      "chip": "Transcript::ch_sample_bits",
+      "cap": 9
+    },
+    {
+      "chip": "StarkVerifier::take_bits",
+      "cap": 223
+    },
+    {
+      "chip": "Pcs::bits_to_num",
+      "cap": 182
+    },
+    {
+      "chip": "Pcs::obs_log_arities",
+      "cap": 3
+    },
+    {
+      "chip": "Pcs::heights_fit",
+      "cap": 20
+    },
+    {
+      "chip": "Pcs::nat_list_eq",
+      "cap": 3
+    },
+    {
+      "chip": "Pcs::fold_schedule",
+      "cap": 1
+    },
+    {
+      "chip": "Pcs::fold_schedule_from",
+      "cap": 3
+    },
+    {
+      "chip": "Pcs::min2",
+      "cap": 2
+    },
+    {
+      "chip": "Pcs::sample_query_indices",
+      "cap": 9
+    },
+    {
+      "chip": "Pcs::heights_all",
+      "cap": 20
+    },
+    {
+      "chip": "Mmcs::mmcs_verify_multi",
+      "cap": 3
+    },
+    {
+      "chip": "Mmcs::frontier_sort",
+      "cap": 295
+    },
+    {
+      "chip": "Mmcs::frontier_split",
+      "cap": 528
+    },
+    {
+      "chip": "Mmcs::frontier_merge",
+      "cap": 965
+    },
+    {
+      "chip": "StarkVerifier::assert_same_claims",
+      "cap": 794
+    },
+    {
+      "chip": "Mmcs::frontier_leaves",
+      "cap": 151
+    },
+    {
+      "chip": "Pcs::leaf_hash_at",
+      "cap": 487
+    },
+    {
+      "chip": "Pcs::rows_pop",
+      "cap": 123883
+    },
+    {
+      "chip": "Mmcs::frontier_fold",
+      "cap": 57
+    },
+    {
+      "chip": "Mmcs::frontier_level",
+      "cap": 2170
+    },
+    {
+      "chip": "Pcs::inject_maybe",
+      "cap": 2136
+    },
+    {
+      "chip": "Pcs::compress_ordered",
+      "cap": 2119
+    },
+    {
+      "chip": "Pcs::heights_prep",
+      "cap": 20
+    },
+    {
+      "chip": "Pcs::heights_max",
+      "cap": 1
+    },
+    {
+      "chip": "Pcs::drop_index_bits",
+      "cap": 125
+    },
+    {
+      "chip": "Pcs::build_init_buckets",
+      "cap": 3
+    },
+    {
+      "chip": "Pcs::build_height_infos",
+      "cap": 3
+    },
+    {
+      "chip": "Pcs::extract_step_sibs",
+      "cap": 3
+    },
+    {
+      "chip": "Pcs::query_loop",
+      "cap": 9
+    },
+    {
+      "chip": "Pcs::peel_step_sibs",
+      "cap": 116
+    },
+    {
+      "chip": "Pcs::verify_one_query",
+      "cap": 9
+    },
+    {
+      "chip": "Pcs::open_batch_2pt",
+      "cap": 1073
+    },
+    {
+      "chip": "Pcs::bucket_update_2pt",
+      "cap": 10115
+    },
+    {
+      "chip": "Pcs::open_batch_3pt",
+      "cap": 1073
+    },
+    {
+      "chip": "Pcs::bucket_update_3pt",
+      "cap": 10395
+    },
+    {
+      "chip": "Pcs::open_quotient",
+      "cap": 1073
+    },
+    {
+      "chip": "Pcs::ro_fold_1pt",
+      "cap": 11564
+    },
+    {
+      "chip": "Pcs::open_prep_3pt",
+      "cap": 1073
+    },
+    {
+      "chip": "Pcs::finalize_buckets",
+      "cap": 124
+    },
+    {
+      "chip": "Pcs::exp_by_bits",
+      "cap": 2471
+    },
+    {
+      "chip": "Pcs::verify_query",
+      "cap": 124
+    },
+    {
+      "chip": "Pcs::insert_at",
+      "cap": 220
+    },
+    {
+      "chip": "Pcs::fri_fold2_list",
+      "cap": 116
+    },
+    {
+      "chip": "Pcs::fri_fold2",
+      "cap": 116
+    },
+    {
+      "chip": "Pcs::rollin",
+      "cap": 116
+    },
+    {
+      "chip": "Pcs::flatten_ext_list",
+      "cap": 232
+    },
+    {
+      "chip": "Pcs::eval_final_poly",
+      "cap": 2121
+    },
+    {
+      "chip": "Pcs::verify_commit_multi",
+      "cap": 3
+    },
+    {
+      "chip": "Pcs::peel_round_rows",
+      "cap": 116
+    },
+    {
+      "chip": "StarkVerifier::last_acc",
+      "cap": 20
+    },
+    {
+      "chip": "StarkVerifier::batch_claims",
+      "cap": 1
+    }
+  ],
+  "entry": "FixedHop::verify_root",
+  "format": "ix-tiling-v2-input-2",
+  "rom": [
+    [
+      3,
+      3791373
+    ],
+    [
+      4,
+      106899
+    ],
+    [
+      5,
+      184341
+    ],
+    [
+      6,
+      147191
+    ],
+    [
+      7,
+      18
+    ],
+    [
+      8,
+      4476
+    ],
+    [
+      10,
+      944128
+    ],
+    [
+      11,
+      33
+    ],
+    [
+      12,
+      156
+    ],
+    [
+      13,
+      245010
+    ],
+    [
+      26,
+      3
+    ],
+    [
+      32,
+      200050
+    ],
+    [
+      34,
+      23762
+    ]
+  ],
+  "shards": 7,
+  "width": 12,
+  "wide": [
+    {
+      "chip": "Blake3::compress",
+      "cap": 177548
+    },
+    {
+      "chip": "Blake3::g_function",
+      "cap": 9937842
+    },
+    {
+      "chip": "Blake3::take_block",
+      "cap": 46597
+    },
+    {
+      "chip": "Blake3::take_u32",
+      "cap": 745255
+    },
+    {
+      "chip": "StarkHash::b3_w4_onto",
+      "cap": 234926
+    },
+    {
+      "chip": "StarkVerifier::b8_onto",
+      "cap": 165910
+    },
+    {
+      "chip": "SystemDeserialize::read_vk_u16",
+      "cap": 240020
+    },
+    {
+      "chip": "SystemDeserialize::read_vk_u8",
+      "cap": 590498
+    },
+    {
+      "chip": "UInt32::less_than_fields",
+      "cap": 315877
+    },
+    {
+      "chip": "SystemDeserialize::read_nodes_n",
+      "cap": 102543
+    },
+    {
+      "chip": "SystemDeserialize::read_node_ids_n",
+      "cap": 47123
+    },
+    {
+      "chip": "SystemDeserialize::node_deg",
+      "cap": 100929
+    },
+    {
+      "chip": "VkDigest::lookup_jumps",
+      "cap": 2755807
+    },
+    {
+      "chip": "${\"name\":\"Lists::drop\",\"types\":[\"field\"]}",
+      "cap": 533458
+    },
+    {
+      "chip": "SystemDeserialize::node_tdeg",
+      "cap": 91430
+    },
+    {
+      "chip": "SystemDeserialize::plain_prefix_len",
+      "cap": 102512
+    },
+    {
+      "chip": "SystemDeserialize::args_max_deg",
+      "cap": 43391
+    },
+    {
+      "chip": "VkDigest::ids_onto",
+      "cap": 47123
+    },
+    {
+      "chip": "VkDigest::degree",
+      "cap": 99931
+    },
+    {
+      "chip": "VkDigest::node_onto",
+      "cap": 102408
+    },
+    {
+      "chip": "StarkHash::b3_dk_next_layer",
+      "cap": 16168
+    },
+    {
+      "chip": "StarkHash::b3_dk_hash_blocks",
+      "cap": 37368
+    },
+    {
+      "chip": "UInt64::eq",
+      "cap": 155137
+    },
+    {
+      "chip": "ProofDeserialize::read_u64_vec_n",
+      "cap": 437299
+    },
+    {
+      "chip": "ProofDeserialize::read_ext_vec_n",
+      "cap": 43245
+    },
+    {
+      "chip": "StarkVerifier::build_affs",
+      "cap": 102543
+    },
+    {
+      "chip": "StarkVerifier::aff_lookup_jumps",
+      "cap": 1635079
+    },
+    {
+      "chip": "StarkVerifier::aff_terms_add",
+      "cap": 90193
+    },
+    {
+      "chip": "${\"name\":\"Lists::drop\",\"types\":[{\"named\":{\"args\":[],\"name\":\"SystemDeserialize::SysNode\"}}]}",
+      "cap": 102408
+    },
+    {
+      "chip": "StarkVerifier::circuit_lane_pulls_loop",
+      "cap": 2919
+    },
+    {
+      "chip": "StarkVerifier::scan_vbool_lite",
+      "cap": 20153
+    },
+    {
+      "chip": "StarkVerifier::collect_mul_factors",
+      "cap": 38760
+    },
+    {
+      "chip": "StarkVerifier::field_in_list",
+      "cap": 103745
+    },
+    {
+      "chip": "StarkVerifier::partition_aff_terms",
+      "cap": 5596
+    },
+    {
+      "chip": "StarkVerifier::collect_ancestors",
+      "cap": 114091
+    },
+    {
+      "chip": "StarkVerifier::pair_in_list",
+      "cap": 3266702
+    },
+    {
+      "chip": "StarkVerifier::aff_terms_eq",
+      "cap": 21762
+    },
+    {
+      "chip": "StarkVerifier::score_mbool_peel",
+      "cap": 10796
+    },
+    {
+      "chip": "StarkVerifier::process_pair_dir",
+      "cap": 16158
+    },
+    {
+      "chip": "StarkVerifier::zwo_step_inner",
+      "cap": 318877
+    },
+    {
+      "chip": "StarkVerifier::try_lift_triple_perm",
+      "cap": 8458
+    },
+    {
+      "chip": "StarkVerifier::lift_tags_inner",
+      "cap": 340136
+    },
+    {
+      "chip": "${\"name\":\"Lists::concat\",\"types\":[\"field\"]}",
+      "cap": 98426
+    },
+    {
+      "chip": "Pcs::ext_row_onto",
+      "cap": 53180
+    },
+    {
+      "chip": "StarkVerifier::eval_at",
+      "cap": 102408
+    },
+    {
+      "chip": "StarkVerifier::logup_fingerprint",
+      "cap": 22859
+    },
+    {
+      "chip": "StarkVerifier::triple_mul",
+      "cap": 24194
+    },
+    {
+      "chip": "StarkVerifier::assert_same_limbs",
+      "cap": 158928
+    },
+    {
+      "chip": "StarkHash::b3_rows_chunks",
+      "cap": 106722
+    },
+    {
+      "chip": "Pcs::select_rows",
+      "cap": 314234
+    },
+    {
+      "chip": "Pcs::select_rows_le",
+      "cap": 45825
+    },
+    {
+      "chip": "Mmcs::mmcs_compress",
+      "cap": 17315
+    },
+    {
+      "chip": "Pcs::ro_fold_2pt",
+      "cap": 125994
+    },
+    {
+      "chip": "Pcs::ro_fold_3pt",
+      "cap": 615869
+    },
+    {
+      "chip": "Pcs::bucket_update_1pt",
+      "cap": 70802
+    }
+  ]
+}

@@ -1,11 +1,22 @@
 //! The committed IxVM witness fixture (`IxVM/IxVM/fixtures/*.ixf`), in Ixon
 //! serialization. `IxVM/IxVM/Fixture.lean` documents the grammar and builds
 //! the execution package's hints from it.
-use aiur::ixon::Reader;
+use aiur::{
+  artifact::Case,
+  ixon::Reader,
+  library::io::{Invocation, Stream, Streams},
+};
 use std::path::Path;
 
 pub const MAGIC: &[u8; 8] = b"IXVMFIX\0";
 pub const VERSION: u64 = 3;
+
+/// `KernelRoleSpec::spec_digest` for `IxVM::verify_claim` (`Check` / `CheckEnv`
+/// / `Eval` / `Binding` claim context).
+const SPEC_DIGEST: [u8; 32] = [
+  124, 137, 75, 130, 182, 185, 131, 200, 17, 155, 228, 250, 112, 242, 86, 223,
+  44, 118, 202, 139, 203, 208, 15, 211, 39, 86, 197, 36, 97, 141, 222, 162,
+];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Serialized {
@@ -86,6 +97,98 @@ impl Fixture {
   pub fn address_words(&self) -> Vec<u64> {
     words(&self.address)
   }
+
+  /// Build an `IxVM::verify_claim` (`Check`, validator 3) invocation for either
+  /// the fixture's valid target (`invalid == false`) or its `invalid_proof`
+  /// negative control (`invalid == true`).
+  pub fn check_claim_invocation(
+    &self,
+    invalid: bool,
+  ) -> Result<Invocation, String> {
+    let role = self
+      .roles
+      .first()
+      .ok_or("IxVM fixture has no role-table entry for Check claim")?;
+    let target =
+      if invalid { &self.invalid_proof.address } else { &self.address };
+    let mut claim_bytes = Vec::with_capacity(101);
+    // TagN(4) flag=14, size=4 (0xE4 = 228), format=4, validator=3 (Check).
+    claim_bytes.extend_from_slice(&[228, 4, 3]);
+    claim_bytes.extend_from_slice(&SPEC_DIGEST);
+    claim_bytes.extend_from_slice(&role.address);
+    claim_bytes.push(0); // opt_axioms = None
+    claim_bytes.extend_from_slice(target);
+    claim_bytes.push(0); // opt_assumptions = None
+
+    let digest = blake3::hash(&claim_bytes);
+    let args: Vec<u64> = digest
+      .as_bytes()
+      .as_chunks::<4>()
+      .0
+      .iter()
+      .map(|chunk| u64::from(u32::from_le_bytes(*chunk)))
+      .collect();
+
+    let mut streams = Vec::with_capacity(
+      1 + self.constants.len() * 2 + 2 + self.blobs.len() + self.roles.len(),
+    );
+    streams.push(Stream {
+      channel: 0,
+      key: args.clone(),
+      values: claim_bytes.into_iter().map(u64::from).collect(),
+    });
+    for entry in
+      self.constants.iter().chain(std::iter::once(&self.invalid_proof))
+    {
+      let key = entry.address_words();
+      streams.push(Stream {
+        channel: 2,
+        key: key.clone(),
+        values: entry.bytes.iter().copied().map(u64::from).collect(),
+      });
+      streams.push(Stream { channel: 3, key, values: vec![entry.hint] });
+    }
+    for entry in &self.blobs {
+      streams.push(Stream {
+        channel: 4,
+        key: entry.address_words(),
+        values: entry.bytes.iter().copied().map(u64::from).collect(),
+      });
+    }
+    for entry in &self.roles {
+      streams.push(Stream {
+        channel: 6,
+        key: entry.address_words(),
+        values: entry.bytes.iter().copied().map(u64::from).collect(),
+      });
+    }
+    Ok(Invocation {
+      entry: "IxVM::verify_claim".to_owned(),
+      args,
+      streams: Streams(streams),
+    })
+  }
+
+  /// Positive (`accept: true`) and `invalidProof` negative (`accept: false`)
+  /// `IxVM::verify_claim` `Check` cases constructed from this fixture.
+  pub fn check_claim_cases(&self) -> Result<Vec<Case>, String> {
+    Ok(vec![
+      Case {
+        label: format!("Fixture Check ({})", self.name),
+        accept: true,
+        rejects_with: None,
+        exercises: None,
+        invocation: self.check_claim_invocation(false)?,
+      },
+      Case {
+        label: format!("Fixture Check invalidProof ({})", self.name),
+        accept: false,
+        rejects_with: None,
+        exercises: None,
+        invocation: self.check_claim_invocation(true)?,
+      },
+    ])
+  }
 }
 
 #[cfg(test)]
@@ -98,7 +201,7 @@ mod tests {
   fn committed_fixture_is_well_formed() {
     let path = concat!(
       env!("CARGO_MANIFEST_DIR"),
-      "/../../IxVM/IxVM/fixtures/nat-add-comm.ixf"
+      "/../../IxVM_A/IxVM_A/fixtures/nat-add-comm.ixf"
     );
     let fixture = Fixture::load(Path::new(path)).unwrap();
     assert_eq!(fixture.format, "ixon-v5");
@@ -112,6 +215,22 @@ mod tests {
       .chain([&fixture.invalid_proof])
     {
       assert_eq!(*blake3::hash(&entry.bytes).as_bytes(), entry.address);
+    }
+    let cases = fixture.check_claim_cases().unwrap();
+    assert_eq!(cases.len(), 2);
+    assert!(cases[0].accept);
+    assert!(!cases[1].accept);
+    assert_eq!(cases[0].invocation.entry, "IxVM::verify_claim");
+    assert_eq!(cases[0].invocation.args.len(), 8);
+    assert_ne!(cases[0].invocation.args, cases[1].invocation.args);
+    let field = aiur::field::NativeField::<multi_stark::types::Val>::new();
+    for case in &cases {
+      assert_eq!(case.invocation.streams.0[0].values.len(), 101);
+      aiur::library::advice::Advice::from_streams(
+        field,
+        &case.invocation.streams,
+      )
+      .unwrap();
     }
     let bytes = std::fs::read(path).unwrap();
     for end in [0, 8, 9, bytes.len() - 1] {

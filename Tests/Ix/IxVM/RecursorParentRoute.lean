@@ -1,6 +1,6 @@
 import Tests.Ix.IxVM.Harness
-import IxC.Kernel.Admission
-import IxC.Kernel.Cached.Installed
+import IxCK.Kernel.Admission
+import IxCK.Kernel.Cached.Installed
 import Ix.Address.Pure
 
 /-! # Native recursor dispatch uses the actual major-premise parent
@@ -64,9 +64,6 @@ def build : Except String (Ixon.Env × _root_.Address × Ixon.Constant × Ixon.C
   let rq : Ixon.Constant := ⟨.rPrj ⟨1, canonicalAddress⟩, #[], #[], #[], #[]⟩
   let env := (env.storeConst (_root_.Address.blake3 (Ixon.ser rp)) rp).storeConst
     (_root_.Address.blake3 (Ixon.ser rq)) rq
-  let (env, report) ← IxVM.Model.generateReport env
-  unless report.advice.size > 0 do
-    throw s!"no model advice: {reprStr (report.blocks.map (fun (_, answer) => answer))}"
   let standaloneRaw : Ixon.Constant :=
     ⟨.recr (recursor 1 (standaloneType false)), #[], #[pAddress, qAddress, nat, zero],
       #[.succ .zero, .var 0], #[]⟩
@@ -90,7 +87,7 @@ def makeCaseFrom (built : Ixon.Env × _root_.Address × Ixon.Constant × Ixon.Co
       "motive-Let standalone one-motive recursor of modeled parent"
     accept := variant == 0
     rejectsWith := if variant == 0 then none else if variant == 1 then
-      some "model advice: the payload names another recursor family" else
+      some "modeled recursor family record does not have one recursor per member of the flattened block" else
       some "native recursor: the major premise belongs to a modeled block"
     witness := witness }
 

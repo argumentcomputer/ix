@@ -1,4 +1,5 @@
 //! Emission from the grouped fixture shared with `aiur`'s own tests.
+#![cfg(feature = "emit")]
 use aiur_tracegen::cuda::{Selection, emit};
 
 use aiur::trace::TraceArtifact;
@@ -182,4 +183,228 @@ fn fingerprint_covers_depth_sections() {
     aiur::trace::describe::compiled_fingerprint(&changed),
     original.fingerprint
   );
+}
+
+#[test]
+fn arena_read_circuits_compile_with_device_arenas() {
+  use serde_json::json;
+  const GOLDILOCKS: u64 = 0xffff_ffff_0000_0001;
+  let f = || json!({"kind":"field"});
+  let pair = || json!({"kind":"tuple","items":[f(),f()]});
+  let program: aiur::Program = serde_json::from_value(json!({
+    "version": 1,
+    "modulus": GOLDILOCKS,
+    "enums": [],
+    "maps": [],
+    "tables": [],
+    "functions": [{
+      "name": "root",
+      "params": [f(), f()],
+      "result": f(),
+      "registers": 6,
+      "code": [
+        {"op":"hint","channel":"ixvm.io.read","type":f(),"key_type":pair(),"key":[0,1],"dest":[2]},
+        {"op":"hint","channel":"ixvm.io.read2","type":pair(),"key_type":pair(),"key":[0,1],"dest":[3,4]},
+        {"op":"literal","dest":5,"value":0},
+        {"op":"ret","value":[5]}
+      ]
+    }],
+    "entries": [{"name":"root","function":0,"inputs":[f(),f()],"output":f()}]
+  }))
+  .unwrap();
+  let writes: Vec<_> = (0..6)
+    .map(|i| json!({"column": i, "source": i, "guard": {"const": 1}}))
+    .collect();
+  let artifact: TraceArtifact = serde_json::from_value(json!({
+    "version": 3,
+    "modulus": GOLDILOCKS,
+    "functions": [{
+      "name": "root",
+      "chip": "root",
+      "witnesses": 6,
+      "inputs": [0, 1],
+      "output": [5],
+      "steps": [
+        {
+          "guard": {"const": 1},
+          "action": {
+            "op": "hint",
+            "channel": "ixvm.io.read",
+            "instruction": 0,
+            "type": f(),
+            "key_type": pair(),
+            "key": [{"var": 0}, {"var": 1}],
+            "dest": [2]
+          }
+        },
+        {
+          "guard": {"const": 1},
+          "action": {
+            "op": "hint",
+            "channel": "ixvm.io.read2",
+            "instruction": 1,
+            "type": pair(),
+            "key_type": pair(),
+            "key": [{"var": 0}, {"var": 1}],
+            "dest": [3, 4]
+          }
+        }
+      ],
+      "writes": writes
+    }],
+    "chips": [{
+      "name": "root",
+      "width": 7,
+      "activation": 6,
+      "inputs": [0, 1],
+      "output": [{"var": 5}],
+      "constraints": [{"mul": [{"var": 6}, {"sub": [{"const": 1}, {"var": 6}]}]}],
+      "sends": [],
+      "memory": []
+    }]
+  }))
+  .unwrap();
+  let described = describe((program, artifact));
+  let emitted = emit(&described, &Selection::All, "arena").unwrap();
+  assert!(emitted.skipped.is_empty(), "{:?}", emitted.skipped);
+  assert_eq!(emitted.circuits.len(), 1);
+  let src = &emitted.circuits[0].source;
+  assert!(src.contains("struct AiurArena {"), "{src}");
+  assert!(src.contains("const AiurArena* arenas"), "{src}");
+  assert!(src.contains("uint64_t arena_count"), "{src}");
+  assert!(src.contains("arenas.arenas[channel]"), "{src}");
+  assert!(src.contains("1ull > arena->len - offset"), "{src}");
+  assert!(src.contains("2ull > arena->len - offset"), "{src}");
+  assert!(src.contains("arena->words[offset + 1u]"), "{src}");
+  assert!(src.contains("arena->bytes[offset + 1u]"), "{src}");
+  assert!(src.contains("ERROR_HINT_DOMAIN"), "{src}");
+  let files =
+    aiur_tracegen::bundle::sources(&described, "arena", "// Arena test.\n")
+      .unwrap();
+  let (_, binding) = files.last().unwrap();
+  assert!(
+    binding.contains("arenas: *const ::core::ffi::c_void, arena_count: u64"),
+    "{binding}"
+  );
+}
+
+#[test]
+fn vectorized_circuits_emit_lane_loops_and_validate_shapes() {
+  use aiur::trace::VectorizedChip;
+  let path =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../aiur/tests/fixtures/depth.ixa");
+  let (package, _) =
+    aiur::artifact::Package::load(std::path::Path::new(path)).unwrap();
+  let (program, scalar_trace) = package.traced().unwrap();
+  let mut program = program.check().unwrap();
+  program.track_depth(&scalar_trace).unwrap();
+  let scalar = aiur_tracegen::describe(&program, scalar_trace.clone()).unwrap();
+
+  let mut vec_trace = scalar_trace;
+  vec_trace.version = 4;
+  vec_trace.vectorized = vec![
+    VectorizedChip { chip: "Depth::fib".into(), lanes: 4 },
+    VectorizedChip { chip: "Depth::even".into(), lanes: 2 },
+    VectorizedChip { chip: "Depth::odd".into(), lanes: 2 },
+  ];
+  let described = aiur_tracegen::describe(&program, vec_trace).unwrap();
+  assert_ne!(described.fingerprint, scalar.fingerprint);
+
+  let lanes_of = |name: &str| {
+    described
+      .description
+      .circuits
+      .iter()
+      .find(|c| c.name == name)
+      .unwrap()
+      .lanes
+  };
+  assert_eq!(lanes_of("Depth::fib"), 4);
+  assert_eq!(lanes_of("Depth::even"), 2);
+  assert_eq!(lanes_of("Depth::odd"), 2);
+  assert_eq!(lanes_of("Depth::run"), 1);
+
+  let emitted = emit(&described, &Selection::All, "vecdepth").unwrap();
+  assert!(emitted.skipped.is_empty(), "{:?}", emitted.skipped);
+
+  let fib_desc = described
+    .description
+    .circuits
+    .iter()
+    .find(|c| c.name == "Depth::fib")
+    .unwrap();
+  let fib_lane_width = fib_desc.width / 4 - 1;
+  let fib_mult_base = 4 * fib_lane_width;
+  let fib = emitted.circuits.iter().find(|c| c.name == "Depth::fib").unwrap();
+  assert!(fib.source.contains("uint32_t lanes;"), "{}", fib.source);
+  assert!(
+    fib.source.contains("const uint64_t logical_base = phys_index * 4ull;"),
+    "{}",
+    fib.source
+  );
+  assert!(
+    fib.source.contains("for (uint32_t lane = 0; lane < 4u; ++lane)"),
+    "{}",
+    fib.source
+  );
+  assert!(
+    fib.source.contains(&format!(
+      "uint64_t* lane_row = row + uint64_t(lane) * {fib_lane_width}ull;"
+    )),
+    "{}",
+    fib.source
+  );
+  assert!(
+    fib.source.contains(&format!(
+      "uint64_t* lane_mult = row + {fib_mult_base}ull + uint64_t(lane);"
+    )),
+    "{}",
+    fib.source
+  );
+  assert!(
+    fib.source.contains("(circuit->lanes > 1u ? circuit->lanes : 1u) != 4u"),
+    "{}",
+    fib.source
+  );
+  assert!(
+    fib.source.contains("*multiplicity = f.multiplicities[query];"),
+    "{}",
+    fib.source
+  );
+
+  // Invalid lane count / width / out-of-lane placements are rejected.
+  let fib_idx = described
+    .description
+    .circuits
+    .iter()
+    .position(|c| c.name == "Depth::fib")
+    .unwrap();
+
+  let clone_described = || aiur_tracegen::Described {
+    program: described.program.clone(),
+    description: described.description.clone(),
+    fingerprint: described.fingerprint.clone(),
+  };
+
+  let mut zero_lanes = clone_described();
+  zero_lanes.description.circuits[fib_idx].lanes = 0;
+  let err =
+    emit(&zero_lanes, &Selection::Named(vec!["Depth::fib".into()]), "bad")
+      .unwrap_err();
+  assert!(err.contains("invalid lane count"), "{err}");
+
+  let mut indivisible = clone_described();
+  indivisible.description.circuits[fib_idx].width += 1;
+  let err =
+    emit(&indivisible, &Selection::Named(vec!["Depth::fib".into()]), "bad")
+      .unwrap_err();
+  assert!(err.contains("incompatible with lane count"), "{err}");
+
+  let mut out_of_lane = clone_described();
+  out_of_lane.description.circuits[fib_idx].members[0].selector =
+    fib_lane_width;
+  let err =
+    emit(&out_of_lane, &Selection::Named(vec!["Depth::fib".into()]), "bad")
+      .unwrap_err();
+  assert!(err.contains("placement outside the circuit"), "{err}");
 }

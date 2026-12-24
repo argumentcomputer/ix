@@ -3,7 +3,6 @@ import Ix.Check
 import Ix.KernelCheck
 import Ix.Compile.BinderData
 import Ix.Shard.Environment
-import Ix.IxVM.Model
 import Ix.IxVM.ClaimHarness
 import Ix.ClaimContext
 import Ix.AssumptionTree
@@ -11,13 +10,13 @@ import Tests.Ix.IxVM.Harness
 import Tests.Ix.Kernel.SourceIngressCompare
 import Tests.Ix.IxVM.SyntheticRegressionsDefs
 
-/-! # Corpus-driven and synthetic 3-way IxVM / IxC regressions
+/-! # Corpus-driven and synthetic 3-way IxVM / IxCK regressions
 
 End-to-end regressions covering:
 1. **`ix shard extract` modeled-family closure (`extractCases`)**: extracting a leaf that
    references a modeled inductive (`autoParam` → `Lean.Syntax`, 8-member mutual+nested
    `AstExpr`, and nested-in-nested `NestedInNested`) without naming its recursors carries
-   the recursor families and container recursors needed by `IxVM.Model` and `ix check`.
+   the recursor families and container recursors needed by uniform inductive checking and `ix check`.
 2. **Lean 4.34 `native_decide` inert compiler-trust classification (`nativeDecideCases`)**:
    per-theorem `_native.native_decide.ax_*` axioms are classified as inert compiler-trust
    axioms rather than custom user axioms, so `native_decide` theorems and their dependents
@@ -25,14 +24,14 @@ End-to-end regressions covering:
    `ctx.axioms = none`, while explicit custom user axioms stay in `ClaimContext.userAxioms`.
 3. **Dead-`let` out-of-range universe parameters (`deadLetUnivCases`)**: `lvls = 0`
    definitions, theorems, opaques, types, and inductive constructors carrying an undeclared
-   universe parameter inside an unused `let` are rejected by BOTH IxC and IxVM.
+   universe parameter inside an unused `let` are rejected by BOTH IxCK and IxVM.
 4. **Large multi-container & mutual AST and synthetic positive 3-way regressions
    (`positiveCases`)**: 5-container `MultiContDoc`, 8-member 19-motive mutual+nested
    `AstMod`..`AstType`, `NestedInMut`, `NestedInNested`, `TriM1`..`TriM3`, `KS1Clean`/
    `KS2Clean`/`kitchenSinkCleanThm`, `AliasParamDep`, `Nat.pow` at `2^24`, and 4-byte
-   UTF-8 `String.ofList` — all verified accepted by BOTH IxC and IxVM.
+   UTF-8 `String.ofList` — all verified accepted by BOTH IxCK and IxVM.
 5. **Semantic `imax` universe algebra (`imaxCases`)**: 5 valid `imax` identities accepted
-   by BOTH IxC and IxVM, paired with 2 false negative controls rejected by BOTH.
+   by BOTH IxCK and IxVM, paired with 2 false negative controls rejected by BOTH.
 6. **Adversarial boundary controls (`adversarialCases`)**: forged large eliminator on a
    2-constructor `Prop` inductive (UTF-8, non-canonical `Nat` literal blobs, unused-sharing
    unsafe refs, and the retired `resource-v1` claim are covered by `Exploits`, `Eval`,
@@ -82,18 +81,18 @@ private def checkIxcOutcome (verdicts : Std.HashMap (Ix.Kernel.Key .source) (Str
   let key := Ix.LeanIngress.ingressKey (Ix.Name.fromLeanName nm)
   match verdicts[key]? with
   | none =>
-    throw (IO.userError s!"[ixvm-synthetic-regressions] IxC produced no verdict for {nm}")
+    throw (IO.userError s!"[ixvm-synthetic-regressions] IxCK produced no verdict for {nm}")
   | some (outcome, reason) =>
     if expectAccept then
       unless outcome == "accept" do
-        throw (IO.userError s!"[ixvm-synthetic-regressions] IxC unexpectedly did not accept {nm}: \
+        throw (IO.userError s!"[ixvm-synthetic-regressions] IxCK unexpectedly did not accept {nm}: \
           {outcome} ({reason})")
     else
       if outcome == "accept" then
-        throw (IO.userError s!"[ixvm-synthetic-regressions] IxC unexpectedly ACCEPTED {nm}!")
+        throw (IO.userError s!"[ixvm-synthetic-regressions] IxCK unexpectedly ACCEPTED {nm}!")
       if let some needle := expectReasonSubstr then
         unless (reason.splitOn needle).length > 1 do
-          throw (IO.userError s!"[ixvm-synthetic-regressions] IxC rejected {nm} with '{reason}', \
+          throw (IO.userError s!"[ixvm-synthetic-regressions] IxCK rejected {nm} with '{reason}', \
             expected substring '{needle}'")
 
 /-! ## 1. `ix shard extract` modeled-family & container-recursor closure -/
@@ -112,17 +111,9 @@ private def extractCases (leanEnv : Lean.Environment) : IO (Array Builder) := do
     -- Extract ONLY `SynReg.autoParamLeaf` (touches `Lean.Syntax` via `autoParam`, naming no rec).
     Ix.KernelCheck.rsEnvExtractFFI fullPath #["SynReg.autoParamLeaf"] autoPath true
     let autoRaw ← IO.ofExcept (Ixon.deEnvAnon (← IO.FS.readBinFile autoPath))
-    let (autoEnv, autoRep) ← IO.ofExcept
-      (IxVM.Model.generateReport (← IO.ofExcept (withDefaultRoleBinding autoRaw)))
-    if autoRep.blocks.isEmpty then
-      throw (IO.userError "[ixvm-synthetic-regressions] extract(autoParamLeaf): expected modeled \
-        Lean.Syntax block in extracted env")
-    for (b, r) in autoRep.blocks do
-      match r with
-      | .ok _ => pure ()
-      | .error e =>
-        throw (IO.userError s!"[ixvm-synthetic-regressions] extract(autoParamLeaf): model advice \
-          failed for block {b}: {e}")
+    let autoEnv ← IO.ofExcept (withDefaultRoleBinding autoRaw)
+    let autoVerdicts ← Tests.Ix.Kernel.SourceIngressCompare.ixonVerdicts autoEnv
+    checkIxcOutcome autoVerdicts `SynReg.autoParamLeaf true
     let autoLeafA ← lookupAddr autoEnv `SynReg.autoParamLeaf
     let autoCtx ← IO.ofExcept (Ix.ClaimContext.ofEnv autoEnv true)
     let autoClaimable := claimableConsts autoEnv
@@ -131,23 +122,20 @@ private def extractCases (leanEnv : Lean.Environment) : IO (Array Builder) := do
     Ix.KernelCheck.rsEnvExtractFFI fullPath
       #["SynReg.usesAstType", "SynReg.NestedInNested"] modeledPath true
     let modRaw ← IO.ofExcept (Ixon.deEnvAnon (← IO.FS.readBinFile modeledPath))
-    let (modEnv, modRep) ← IO.ofExcept
-      (IxVM.Model.generateReport (← IO.ofExcept (withDefaultRoleBinding modRaw)))
-    if modRep.blocks.size < 3 then
-      throw (IO.userError s!"[ixvm-synthetic-regressions] extract(usesAstType,NestedInNested): \
-        expected >= 3 modeled blocks (AstMod, NestedInNested, RoseCont), got {modRep.blocks.size}")
-    for (b, r) in modRep.blocks do
-      match r with
-      | .ok _ => pure ()
-      | .error e =>
+    let modEnv ← IO.ofExcept (withDefaultRoleBinding modRaw)
+    for recName in #[`SynReg.AstExpr.rec, `SynReg.NestedInNested.rec] do
+      let recA ← lookupAddr env recName
+      unless modEnv.consts.contains recA do
         throw (IO.userError s!"[ixvm-synthetic-regressions] extract(usesAstType,NestedInNested): \
-          model advice failed for block {b}: {e}")
+          expected {recName} in extracted env")
+    let modVerdicts ← Tests.Ix.Kernel.SourceIngressCompare.ixonVerdicts modEnv
+    checkIxcOutcome modVerdicts `SynReg.usesAstType true
+    checkIxcOutcome modVerdicts `SynReg.NestedInNested true
     let usesAstA ← lookupAddr modEnv `SynReg.usesAstType
     let nestNestA ← lookupAddr modEnv `SynReg.NestedInNested
     let modCtx ← IO.ofExcept (Ix.ClaimContext.ofEnv modEnv true)
-    IO.println s!"[ixvm-synthetic-regressions] extract checks passed \
-      (autoParamLeaf: {autoRep.blocks.size} modeled block(s), \
-      usesAstType+NestedInNested: {modRep.blocks.size} modeled block(s))"
+    IO.println "[ixvm-synthetic-regressions] extract checks passed \
+      (autoParamLeaf, usesAstType, NestedInNested accepted by IxCK)"
     return #[
       fun _ => Case.ofClaim "extract-autoparam-leaf-check" autoEnv
         (.check autoCtx autoLeafA none) {} true,
@@ -229,7 +217,7 @@ private def nativeDecideCases (leanEnv : Lean.Environment) : IO (Array Builder) 
       (.check ctx ndDownA none) {} false
       (some "an axiom that is not one of Lean's standard axioms")]
 
-/-! ## 3. Dead-`let` out-of-range universe parameters (IxC + IxVM) -/
+/-! ## 3. Dead-`let` out-of-range universe parameters (IxCK + IxVM) -/
 
 private def deadLetUnivCases (leanEnv : Lean.Environment) : IO (Array Builder) := do
   let env ← loadSharedIxonEnv #[``Nat, ``Nat.zero, ``True, ``True.intro] leanEnv
@@ -263,14 +251,14 @@ private def deadLetUnivCases (leanEnv : Lean.Environment) : IO (Array Builder) :
   let (env, _) := storeNamed env `SynReg.Raw.deadLetInd.mk
     ⟨.cPrj ⟨0, 0, deadLetIndBlockA⟩, #[], #[], #[], #[]⟩
 
-  -- Verify IxC rejects ALL 5!
+  -- Verify IxCK rejects ALL 5!
   let verdicts ← Tests.Ix.Kernel.SourceIngressCompare.ixonVerdicts env
   checkIxcOutcome verdicts `SynReg.Raw.deadLetDefnVal false (some "undeclared universe parameter")
   checkIxcOutcome verdicts `SynReg.Raw.deadLetThmVal false (some "undeclared universe parameter")
   checkIxcOutcome verdicts `SynReg.Raw.deadLetDefnType false (some "undeclared universe parameter")
   checkIxcOutcome verdicts `SynReg.Raw.deadLetOpaqueVal false (some "undeclared universe parameter")
   checkIxcOutcome verdicts `SynReg.Raw.deadLetInd false
-  IO.println "[ixvm-synthetic-regressions] IxC rejected all 5 dead-let OOB universe param probes"
+  IO.println "[ixvm-synthetic-regressions] IxCK rejected all 5 dead-let OOB universe param probes"
 
   let ctx ← IO.ofExcept (Ix.ClaimContext.ofEnv env true)
   let msg := some "universe param index out of range"
@@ -303,29 +291,12 @@ private def positiveNames : Array Lean.Name := #[
 
 private def positiveCases (leanEnv : Lean.Environment) : IO (Array Builder) := do
   let env ← loadSharedIxonEnv positiveNames leanEnv
-  -- Confirm `IxVM.Model.generateReport` models the multi-container and 8-member AST blocks cleanly.
-  let (env, rep) ← IO.ofExcept (IxVM.Model.generateReport { env with modelsAttached := false })
-  let mut maxContainerRecs := 0
-  let mut maxAdviceRecs := 0
-  for (b, r) in rep.blocks do
-    match r with
-    | .ok (nRecs, outside) =>
-      let cRecs := (outside.filter (·.2 == 2)).size
-      maxContainerRecs := max maxContainerRecs cRecs
-      maxAdviceRecs := max maxAdviceRecs nRecs
-    | .error e =>
-      throw (IO.userError s!"[ixvm-synthetic-regressions] positive modeled block {b} failed: {e}")
-  -- `MultiContDoc` nests through `List` (role-bound), `Array`, `Option`, `Prod`, and `Sum`
-  -- (4 non-role kind-2 container recursors alongside `List.rec`).
-  unless maxContainerRecs ≥ 4 do
-    throw (IO.userError s!"[ixvm-synthetic-regressions] expected >= 4 non-role container recursors \
-      on MultiContDoc, observed max {maxContainerRecs}")
-  -- Verify IxC accepts every single positive regression!
+  -- Verify IxCK accepts every single positive regression!
   let verdicts ← Tests.Ix.Kernel.SourceIngressCompare.ixonVerdicts env
   for nm in positiveNames do
     checkIxcOutcome verdicts nm true
-  IO.println s!"[ixvm-synthetic-regressions] IxC accepted all {positiveNames.size} positive \
-    regressions (max {maxContainerRecs} container recs, max {maxAdviceRecs} advice records)"
+  IO.println s!"[ixvm-synthetic-regressions] IxCK accepted all {positiveNames.size} positive \
+    regressions"
 
   let ctx ← IO.ofExcept (Ix.ClaimContext.ofEnv env true)
   let mut cases : Array Builder := #[]
@@ -334,7 +305,7 @@ private def positiveCases (leanEnv : Lean.Environment) : IO (Array Builder) := d
     cases := cases.push fun _ => Case.ofClaim s!"pos-{nm}" env (.check ctx a none) {} true
   return cases
 
-/-! ## 5. Semantic `imax` universe algebra (IxC + IxVM) -/
+/-! ## 5. Semantic `imax` universe algebra (IxCK + IxVM) -/
 
 private def imaxThm (eqA eqReflA : Address) (lvls : UInt64) (l1 l2 : Ixon.Univ) : Ixon.Constant :=
   let univs : Array Ixon.Univ := #[l1, l2, .succ l1, .succ (.succ l1)]
@@ -373,7 +344,7 @@ private def imaxCases (leanEnv : Lean.Environment) : IO (Array Builder) := do
   let verdicts ← Tests.Ix.Kernel.SourceIngressCompare.ixonVerdicts env
   for (_, nm, _, ok) in addrs do
     checkIxcOutcome verdicts nm ok
-  IO.println "[ixvm-synthetic-regressions] IxC agreed on all 7 semantic imax cases (5 accept, 2 reject)"
+  IO.println "[ixvm-synthetic-regressions] IxCK agreed on all 7 semantic imax cases (5 accept, 2 reject)"
   let ctx ← IO.ofExcept (Ix.ClaimContext.ofEnv env true)
   return addrs.map fun (label, _, a, ok) => fun _ =>
     Case.ofClaim label env (.check ctx a none) {} ok
@@ -400,7 +371,7 @@ private def adversarialCases (leanEnv : Lean.Environment) : IO (Array Builder) :
     ⟨.recr ⟨false, false, 1, 0, 0, 1, 2, recTy, #[mkRule 1, mkRule 0]⟩,
       #[], #[twoA, twoLA, twoRA], #[.var 0], #[]⟩
   let (env, forgedLargeRecA) ← storeNamedAnnot env `SynReg.Raw.forgedLargeRec forgedLargeRec
-  -- Verify IxC also rejects the forged large eliminator.
+  -- Verify IxCK also rejects the forged large eliminator.
   let forgedLargeVerdicts ← Tests.Ix.Kernel.SourceIngressCompare.ixonVerdicts env
   checkIxcOutcome forgedLargeVerdicts `SynReg.Raw.forgedLargeRec false
 

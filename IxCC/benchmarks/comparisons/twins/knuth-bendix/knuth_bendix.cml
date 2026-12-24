@@ -1,0 +1,417 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `knuth-bendix`, rung K3.
+
+   Ports KnuthBendixBench from IxCC/benchmarks/fixtures/knuth-bendix/KnuthBendix.lean:
+   exception-free Knuth-Bendix completion (`kb_no_exc`) of the free-group axioms
+   under RPO (`U < * < I`, left-to-right lexicographic status).
+
+   Numbers: Lean `Nat` is CakeML `int` (exact). Test n = 10 (118896),
+   bench n = 1500 (17834500).
+
+   I/O: ./knuth_bendix N prints `entry N`, as the Lean `main`. Build (from
+   IxCC/benchmarks/comparisons):
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/knuth-bendix/knuth_bendix.cml > kb.S
+     $BENCH_GCC -O2 -o knuth_bendix kb.S $BENCH_CAKE_FFI -lm *)
+
+val sym_u = 0;
+val sym_mul = 1;
+val sym_inv = 2;
+val sym_a = 3;
+val sym_b = 4;
+val sym_c = 5;
+
+datatype term =
+    Var int
+  | App int (term list);
+
+datatype rule = Rule term term;
+
+fun max_int a b = if a >= b then a else b;
+
+fun rev_acc xs acc =
+  case xs of
+    [] => acc
+  | x :: rest => rev_acc rest (x :: acc);
+
+fun rev_list xs = rev_acc xs [];
+
+fun term_eq a b =
+  case (a, b) of
+    (Var x, Var y) => x = y
+  | (App f1 a1, App f2 a2) => f1 = f2 andalso terms_eq a1 a2
+  | _ => False
+and terms_eq a b =
+  case (a, b) of
+    ([], []) => True
+  | (x :: xs, y :: ys) => term_eq x y andalso terms_eq xs ys
+  | _ => False;
+
+fun term_size t =
+  case t of
+    Var _ => 1
+  | App _ args => 1 + terms_size args
+and terms_size ts =
+  case ts of
+    [] => 0
+  | t :: rest => term_size t + terms_size rest;
+
+fun occurs v t =
+  case t of
+    Var w => v = w
+  | App _ args => occurs_list v args
+and occurs_list v ts =
+  case ts of
+    [] => False
+  | t :: rest => occurs v t orelse occurs_list v rest;
+
+fun max_var t =
+  case t of
+    Var v => v + 1
+  | App _ args => max_var_list args
+and max_var_list ts =
+  case ts of
+    [] => 0
+  | t :: rest => max_int (max_var t) (max_var_list rest);
+
+fun shift_vars d t =
+  case t of
+    Var v => Var (v + d)
+  | App f args => App f (shift_vars_list d args)
+and shift_vars_list d ts =
+  case ts of
+    [] => []
+  | t :: rest => shift_vars d t :: shift_vars_list d rest;
+
+fun lookup_subst v s =
+  case s of
+    [] => None
+  | (w, t) :: rest => if v = w then Some t else lookup_subst v rest;
+
+fun apply_subst s t =
+  case t of
+    Var v => (case lookup_subst v s of Some r => r | None => Var v)
+  | App f args => App f (apply_subst_list s args)
+and apply_subst_list s ts =
+  case ts of
+    [] => []
+  | t :: rest => apply_subst s t :: apply_subst_list s rest;
+
+fun subst_one v rep t =
+  case t of
+    Var w => if v = w then rep else Var w
+  | App f args => App f (subst_one_list v rep args)
+and subst_one_list v rep ts =
+  case ts of
+    [] => []
+  | t :: rest => subst_one v rep t :: subst_one_list v rep rest;
+
+fun match_term s pat t =
+  case (pat, t) of
+    (Var v, t) =>
+      (case lookup_subst v s of
+         None => Some ((v, t) :: s)
+       | Some t' => if term_eq t t' then Some s else None)
+  | (App f1 a1, App f2 a2) => if f1 = f2 then match_args s a1 a2 else None
+  | _ => None
+and match_args s ps ts =
+  case (ps, ts) of
+    ([], []) => Some s
+  | (p :: ps, t :: ts) =>
+      (case match_term s p t of
+         Some s' => match_args s' ps ts
+       | None => None)
+  | _ => None;
+
+fun zip_terms a b =
+  case (a, b) of
+    ([], []) => Some []
+  | (x :: xs, y :: ys) =>
+      (case zip_terms xs ys of
+         Some rest => Some ((x, y) :: rest)
+       | None => None)
+  | _ => None;
+
+fun map_subst_pairs v rep ps =
+  case ps of
+    [] => []
+  | (a, b) :: rest => (subst_one v rep a, subst_one v rep b) :: map_subst_pairs v rep rest;
+
+fun map_subst_env v rep s =
+  case s of
+    [] => []
+  | (w, t) :: rest => (w, subst_one v rep t) :: map_subst_env v rep rest;
+
+fun unify_loop fuel wl s =
+  if fuel = 0 then None
+  else
+    case wl of
+      [] => Some s
+    | (t1, t2) :: rest =>
+        if term_eq t1 t2 then unify_loop (fuel - 1) rest s
+        else
+          case (t1, t2) of
+            (Var v, t) =>
+              if occurs v t then None
+              else unify_loop (fuel - 1) (map_subst_pairs v t rest) ((v, t) :: map_subst_env v t s)
+          | (t, Var v) =>
+              if occurs v t then None
+              else unify_loop (fuel - 1) (map_subst_pairs v t rest) ((v, t) :: map_subst_env v t s)
+          | (App f1 a1, App f2 a2) =>
+              if f1 = f2 then
+                case zip_terms a1 a2 of
+                  Some pairs => unify_loop (fuel - 1) (pairs @ rest) s
+                | None => None
+              else None;
+
+fun unify t1 t2 = unify_loop 128 [(t1, t2)] [];
+
+fun rpo_gt fuel s0 t0 =
+  if fuel = 0 then False
+  else
+    case s0 of
+      Var _ => False
+    | App fs sargs =>
+        let
+          fun any_sub xs =
+            case xs of
+              [] => False
+            | si :: sis => term_eq si t0 orelse rpo_gt (fuel - 1) si t0 orelse any_sub sis
+        in
+          if any_sub sargs then True
+          else
+            case t0 of
+              Var _ => False
+            | App ft targs =>
+                let
+                  fun all_gt ys =
+                    case ys of
+                      [] => True
+                    | tj :: tjs => rpo_gt (fuel - 1) s0 tj andalso all_gt tjs
+                  fun lex_gt xs ys =
+                    case (xs, ys) of
+                      (x :: xs, y :: ys) =>
+                        if term_eq x y then lex_gt xs ys else rpo_gt (fuel - 1) x y
+                    | _ => False
+                in
+                  if fs > ft then all_gt targs
+                  else if fs = ft then lex_gt sargs targs andalso all_gt targs
+                  else False
+                end
+        end;
+
+fun try_rules rules t =
+  case rules of
+    [] => None
+  | (Rule lhs rhs) :: rs =>
+      (case match_term [] lhs t of
+         Some s => Some (apply_subst s rhs)
+       | None => try_rules rs t);
+
+fun rewrite_once rules t =
+  case t of
+    Var _ => None
+  | App f args =>
+      (case rewrite_args rules args of
+         Some args' => Some (App f args')
+       | None => try_rules rules t)
+and rewrite_args rules ts =
+  case ts of
+    [] => None
+  | a :: rest =>
+      (case rewrite_once rules a of
+         Some a' => Some (a' :: rest)
+       | None =>
+           (case rewrite_args rules rest of
+              Some rest' => Some (a :: rest')
+            | None => None));
+
+fun normalize rules fuel t =
+  if fuel = 0 then t
+  else
+    case rewrite_once rules t of
+      Some t' => normalize rules (fuel - 1) t'
+    | None => t;
+
+fun is_reducible rules t =
+  case rewrite_once rules t of Some _ => True | None => False;
+
+fun replace_at t path rep =
+  case (t, path) of
+    (_, []) => rep
+  | (App f args, idx :: rest) =>
+      let
+        fun go i xs =
+          case xs of
+            [] => []
+          | a :: tl => if i = 0 then replace_at a rest rep :: tl else a :: go (i - 1) tl
+      in
+        App f (go idx args)
+      end
+  | _ => t;
+
+fun superpose_aux l1 r1 l2 r2 skip_root sub path acc =
+  case sub of
+    Var _ => acc
+  | App _ args =>
+      let
+        val acc1 =
+          if skip_root andalso path = [] then acc
+          else
+            case unify sub l2 of
+              Some sigma =>
+                let
+                  val left = apply_subst sigma (replace_at l1 (rev_list path) r2)
+                  val right = apply_subst sigma r1
+                in
+                  if term_eq left right then acc else (left, right) :: acc
+                end
+            | None => acc
+        fun walk_args idx xs a =
+          case xs of
+            [] => a
+          | arg :: rest =>
+              walk_args (idx + 1) rest (superpose_aux l1 r1 l2 r2 skip_root arg (idx :: path) a)
+      in
+        walk_args 0 args acc1
+      end;
+
+fun critical_pairs r1 r2 same_rule =
+  case (r1, r2) of
+    (Rule l1 r1t, Rule l2 r2t) =>
+      let
+        val shift = max_int (max_var l1) (max_var r1t)
+        val l2s = shift_vars shift l2
+        val r2s = shift_vars shift r2t
+        val p1 = superpose_aux l1 r1t l2s r2s same_rule l1 [] []
+      in
+        if same_rule then p1
+        else
+          let
+            val shift2 = max_int (max_var l2) (max_var r2t)
+            val l1s = shift_vars shift2 l1
+            val r1s = shift_vars shift2 r1t
+          in
+            superpose_aux l2 r2t l1s r1s False l2 [] p1
+          end
+      end;
+
+fun all_critical_pairs r_new rules acc =
+  case rules of
+    [] => acc
+  | r :: rs => all_critical_pairs r_new rs (critical_pairs r_new r False @ acc);
+
+fun inter_reduce r_new all_rules rules kept requeued =
+  case rules of
+    [] => (rev_list kept, requeued)
+  | (Rule lhs rhs) :: rs =>
+      if is_reducible [r_new] lhs then
+        inter_reduce r_new all_rules rs kept ((lhs, rhs) :: requeued)
+      else
+        let
+          val rhs' = normalize all_rules 64 rhs
+        in
+          inter_reduce r_new all_rules rs (Rule lhs rhs' :: kept) requeued
+        end;
+
+fun pair_weight p =
+  case p of (a, b) => term_size a + term_size b;
+
+fun insert_eq_sorted p qs =
+  case qs of
+    [] => [p]
+  | q :: rest =>
+      if pair_weight p <= pair_weight q then p :: q :: rest
+      else q :: insert_eq_sorted p rest;
+
+fun enqueue_eqs ps queue =
+  case ps of
+    [] => queue
+  | p :: rest => enqueue_eqs rest (insert_eq_sorted p queue);
+
+fun kb_loop fuel rules queue =
+  if fuel = 0 then rules
+  else
+    case queue of
+      [] => rules
+    | (m, n) :: rest =>
+        let
+          val m' = normalize rules 64 m
+          val n' = normalize rules 64 n
+        in
+          if term_eq m' n' then kb_loop (fuel - 1) rules rest
+          else
+            let
+              val oriented =
+                if rpo_gt 48 m' n' then Some (Rule m' n')
+                else if rpo_gt 48 n' m' then Some (Rule n' m')
+                else None
+            in
+              case oriented of
+                None => kb_loop (fuel - 1) rules rest
+              | Some r_new =>
+                  let
+                    val all_rules = r_new :: rules
+                    val (kept, requeued) = inter_reduce r_new all_rules rules [] []
+                    val rules' = r_new :: kept
+                    val cps_self = critical_pairs r_new r_new True
+                    val cps_other = all_critical_pairs r_new kept cps_self
+                    val queue' = enqueue_eqs (requeued @ cps_other) rest
+                  in
+                    kb_loop (fuel - 1) rules' queue'
+                  end
+            end
+        end;
+
+val t_u = App sym_u [];
+fun t_mul a b = App sym_mul [a, b];
+fun t_inv a = App sym_inv [a];
+val t_a = App sym_a [];
+val t_b = App sym_b [];
+val t_c = App sym_c [];
+
+fun group_axioms v0 =
+  let
+    val x = Var v0
+    val y = Var (v0 + 1)
+    val z = Var (v0 + 2)
+  in
+    [(t_mul t_u x, x),
+     (t_mul (t_inv x) x, t_u),
+     (t_mul (t_mul x y) z, t_mul x (t_mul y z))]
+  end;
+
+fun rules_total_size rs =
+  case rs of
+    [] => 0
+  | (Rule lhs rhs) :: rest => term_size lhs + term_size rhs + rules_total_size rest;
+
+fun mk_test_word k =
+  case k mod 3 of
+    0 => t_mul (t_inv (t_mul t_a (t_mul t_b t_c))) (t_mul t_a (t_mul t_b (t_mul t_c t_a)))
+  | 1 => t_inv (t_mul (t_inv t_a) (t_mul t_b (t_inv (t_mul t_c t_b))))
+  | _ => t_mul (t_mul (t_inv t_b) (t_inv t_a)) (t_mul (t_mul t_a t_b) (t_inv (t_inv t_c)));
+
+fun run_iters fuel idx acc =
+  if fuel = 0 then acc
+  else
+    let
+      val rules = kb_loop 512 [] (group_axioms (idx mod 4))
+      val w = normalize rules 128 (mk_test_word idx)
+      val step = List.length rules * 1009 + rules_total_size rules * 31 + term_size w
+    in
+      run_iters (fuel - 1) (idx + 1) (acc + step)
+    end;
+
+fun entry n =
+  let
+    val iters = if n = 0 then 1 else n
+  in
+    run_iters iters 0 0
+  end;
+
+val _ =
+  case CommandLine.arguments () of
+    [s] =>
+      (case Int.fromNatString s of
+         Some n => TextIO.print (Int.toString (entry n) ^ "\n")
+       | None => (TextIO.print_err "usage: knuth_bendix N\n"; Runtime.exit 1))
+  | _ => (TextIO.print_err "usage: knuth_bendix N\n"; Runtime.exit 1);

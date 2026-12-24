@@ -1,8 +1,8 @@
 module
 public import Ix.Claim
 public import Ix.ClaimContext
-public import IxC.Kernel.Ixon.RoleTable
-public import IxC.Kernel.Ixon.Prelude
+public import IxCK.Kernel.Ixon.RoleTable
+public import IxCK.Kernel.Ixon.Prelude
 
 public section
 
@@ -70,6 +70,152 @@ def inertRoleAddrs (env : Ixon.Env) : Std.HashSet Address :=
   | none => {}
   | some t => t.bound.foldl (fun s (r, a) => if r.inert then s.insert a else s) {}
 
+/-- Content address of a synthesized projection wrapper. -/
+def projWrapperAddr (info : Ixon.ConstantInfo) : Address :=
+  Address.blake3 (Ixon.ser (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant))
+
+/-- Exact closure edges `closureFromRoots` follows out of `(addr, c)`. -/
+def closureEdgesOf (addr : Address) (c : Ixon.Constant) : Array Address := Id.run do
+  let mut out := c.refs
+  match c.info with
+  | .iPrj p | .cPrj p => out := out.push p.block
+  | .rPrj p | .dPrj p => out := out.push p.block
+  | .muts members =>
+    let mut i : UInt64 := 0
+    for m in members do
+      let info : Ixon.ConstantInfo := match m with
+        | .defn _ => .dPrj ⟨i, addr⟩
+        | .indc _ => .iPrj ⟨i, addr⟩
+        | .recr _ => .rPrj ⟨i, addr⟩
+      out := out.push (projWrapperAddr info)
+      if let .indc ind := m then
+        let mut cidx : UInt64 := 0
+        for _ in ind.ctors do
+          out := out.push (projWrapperAddr (.cPrj ⟨i, cidx, addr⟩))
+          cidx := cidx + 1
+      i := i + 1
+  | _ => pure ()
+  return out
+
+/-- Implicit roles required by `IxVM-C` (`ClaimVerify.litImplicitRoles`) when
+    an owned constant contains a `Nat` or `Str` literal. -/
+private def natImplicitRoles : Array Ix.Kernel.Role := #[.nat]
+private def strImplicitRoles : Array Ix.Kernel.Role :=
+  #[.nat, .string, .stringOfList, .list, .listNil, .listCons, .char, .charOfNat]
+
+/-- Scan an `Ixon.Expr` for `Nat` and `Str` literal nodes, mirroring
+    `ClaimVerify.usedRefIdxsOfWConst` and `shard_claim::expr_has_lits`. -/
+private partial def collectExprLits (acc : Bool × Bool) : Ixon.Expr → Bool × Bool
+  | e =>
+    if acc.1 && acc.2 then acc
+    else match e with
+      | .nat _ => (true, acc.2)
+      | .str _ => (acc.1, true)
+      | .prj _ _ inner => collectExprLits acc inner
+      | .app a b | .lam a b | .all a b => collectExprLits (collectExprLits acc a) b
+      | .letE _ _ t v b => collectExprLits (collectExprLits (collectExprLits acc t) v) b
+      | _ => acc
+
+/-- Whether `c` contains any `Nat` or `Str` literal across its `sharing` table
+    and `ConstantInfo` expressions. Mirror of `shard_claim::const_has_lits`. -/
+def constHasLits (c : Ixon.Constant) : Bool × Bool :=
+  let acc := c.sharing.foldl collectExprLits (false, false)
+  if acc.1 && acc.2 then acc
+  else
+    let ofDefn (s : Bool × Bool) (d : Ixon.Definition) :=
+      collectExprLits (collectExprLits s d.typ) d.value
+    let ofRecr (s : Bool × Bool) (r : Ixon.Recursor) :=
+      r.rules.foldl (fun a rule => collectExprLits a rule.rhs) (collectExprLits s r.typ)
+    let ofIndc (s : Bool × Bool) (i : Ixon.Inductive) :=
+      i.ctors.foldl (fun a ctor => collectExprLits a ctor.typ) (collectExprLits s i.typ)
+    match c.info with
+    | .defn d => ofDefn acc d
+    | .recr r => ofRecr acc r
+    | .axio a => collectExprLits acc a.typ
+    | .quot q => collectExprLits acc q.typ
+    | .muts members => members.foldl (fun s m =>
+        if s.1 && s.2 then s
+        else match m with
+          | .defn d => ofDefn s d
+          | .indc i => ofIndc s i
+          | .recr r => ofRecr s r) acc
+    | _ => acc
+
+/-- Precomputed literal-implicit role targets for an environment, together with
+    each role's transitive closure (over `closureEdgesOf` and literal role
+    edges) so emitting `a -> r` can never introduce a block-level cycle.
+    Mirror of `ixon::shard_claim::LitRoleIndex`. -/
+structure LitRoleIndex where
+  natRoles : Array Address := #[]
+  strRoles : Array Address := #[]
+  blockedByRole : Std.HashMap Address (Std.HashSet Address) := {}
+  deriving Inhabited
+
+def LitRoleIndex.isEmpty (idx : LitRoleIndex) : Bool :=
+  idx.natRoles.isEmpty && idx.strRoles.isEmpty
+
+/-- Build the literal-implicit role index from `env`'s role binding (falling
+    back to the default table when `env.roleBinding` is `none`, matching
+    `inertRoleAddrs`). -/
+def LitRoleIndex.ofEnv (env : Ixon.Env) : LitRoleIndex := Id.run do
+  let bytes := match env.roleBinding with
+    | some b => some b.bytes
+    | none => Ix.Kernel.Reader.defaultTableBytes.toOption
+  let some t := bytes.bind Ix.Kernel.RoleTable.ofBytes | return {}
+  let resolve (roles : Array Ix.Kernel.Role) : Array Address := Id.run do
+    let mut out : Array Address := #[]
+    for r in roles do
+      if let some (_, a) := t.bound.find? (fun p => p.1 == r) then
+        if env.consts.contains a && !out.contains a then
+          out := out.push a
+    return out
+  let natRoles := resolve natImplicitRoles
+  let strRoles := resolve strImplicitRoles
+  if natRoles.isEmpty && strRoles.isEmpty then return {}
+  let mut distinct : Array Address := #[]
+  for a in natRoles do
+    if !distinct.contains a then distinct := distinct.push a
+  for a in strRoles do
+    if !distinct.contains a then distinct := distinct.push a
+  let mut blockedByRole : Std.HashMap Address (Std.HashSet Address) := {}
+  for roleAddr in distinct do
+    let mut seen : Std.HashSet Address := ({} : Std.HashSet Address).insert roleAddr
+    let mut stack : Array Address := #[roleAddr]
+    repeat
+      match stack.back? with
+      | none => break
+      | some curr =>
+        stack := stack.pop
+        if let some c := env.getConst? curr then
+          for next in closureEdgesOf curr c do
+            unless seen.contains next do
+              seen := seen.insert next
+              stack := stack.push next
+          let (hasNat, hasStr) := constHasLits c
+          let litTargets := if hasStr then strRoles else if hasNat then natRoles else #[]
+          for next in litTargets do
+            unless seen.contains next do
+              seen := seen.insert next
+              stack := stack.push next
+    blockedByRole := blockedByRole.insert roleAddr seen
+  return { natRoles, strRoles, blockedByRole }
+
+/-- Cycle-safe literal-implicit role targets for constant `(addr, c)`.
+    Mirror of `LitRoleIndex::append_lit_edges`. -/
+def litImplicitEdges (addr : Address) (c : Ixon.Constant) (litIdx : LitRoleIndex) :
+    Array Address := Id.run do
+  if litIdx.isEmpty then return #[]
+  let (hasNat, hasStr) := constHasLits c
+  let candidates := if hasStr then litIdx.strRoles else if hasNat then litIdx.natRoles else #[]
+  if candidates.isEmpty then return #[]
+  let mut out : Array Address := #[]
+  for roleAddr in candidates do
+    let blocked := match litIdx.blockedByRole.get? roleAddr with
+      | some s => s.contains addr
+      | none => false
+    if !blocked then out := out.push roleAddr
+  return out
+
 /-- The walk edges of the record `c`: the references it uses as constants
     (`constIdxsOf`) and, for a projection, its block. These are the edges the
     claim walk follows (`KernelClaim::walk_refs_transitive`; `walk_edges` in
@@ -84,6 +230,14 @@ def walkEdges (c : Ixon.Constant) : Array Address := Id.run do
   | .rPrj p | .dPrj p => out := out.push p.block
   | _ => pure ()
   return out
+
+/-- Claim walk edges of `(addr, c)` including cycle-safe implicit literal role
+    dependencies. Mirror of `ixon::shard_claim::walk_edges_with_lits`. -/
+def walkEdgesWithLits (addr : Address) (c : Ixon.Constant) (litIdx : LitRoleIndex) :
+    Array Address :=
+  let base := walkEdges c
+  let lits := litImplicitEdges addr c litIdx
+  if lits.isEmpty then base else base ++ lits
 
 /-- The stored inert root addresses of `env`: inert roles bound by `env`'s
     role binding (or the default table) plus Lean 4's native-evaluation
@@ -162,10 +316,14 @@ def dropUnclaimable (env : Ixon.Env) (addrs : Array Address)
     (inert : Std.HashSet Address := inertUsers env) : Array Address :=
   (env.dropOutsideLogic addrs).filter (!inert.contains ·)
 
+/-- Constants in Lean's logic that do not depend on an inert axiom, reusing a
+    precomputed `inertUsers env` set. -/
+def claimableConstsWithInert (env : Ixon.Env) (inert : Std.HashSet Address) : Array Address :=
+  env.inLogicConsts.filter (!inert.contains ·)
+
 /-- The constants of `env` a typing claim may name, in `env.consts` order: those
     in Lean's logic (`Ixon.Env.inLogicConsts`) that use no inert axiom. -/
 def claimableConsts (env : Ixon.Env) : Array Address :=
-  let inert := inertUsers env
-  env.inLogicConsts.filter (!inert.contains ·)
+  claimableConstsWithInert env (inertUsers env)
 
 end IxVM.ClaimHarness

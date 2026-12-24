@@ -770,11 +770,12 @@ mod host {
   /// Verify a catalog directory against its own piece files: both
   /// roots recomputed (`members` from the entries — already enforced
   /// by `from_bytes` — and `content` by the k-way sweep), every
-  /// storage unit's env root, const count, and file size checked, and
-  /// the profile's dedup rule enforced (chunked: an address in two
-  /// chunks is a hard error naming both). A chunked catalog is then
-  /// refused: its members are not tied to its chunks. `deep` additionally
-  /// re-hashes every file against its manifest `file_hash` and fully
+  /// storage unit's env root, const count, file size, and full-file
+  /// `file_hash` unconditionally checked (and for fat catalogs, every
+  /// piece enforced self-contained with empty `assumptions`), and the
+  /// profile's dedup rule enforced (chunked: an address in two chunks
+  /// is a hard error naming both). A chunked catalog is then refused:
+  /// its members are not tied to its chunks. `deep` additionally fully
   /// loads each unit through `get_anon_mmap` (per-constant blake3
   /// verification).
   ///
@@ -801,6 +802,14 @@ mod host {
         for (m, p) in cat.members.iter().zip(pieces) {
           let path = piece_path(dir, &m.label, None);
           let piece = open_piece(&path)?;
+          if !piece.index.assumptions.is_empty() {
+            return Err(format!(
+              "catalog: {} is a thin bundle ({} assumptions); fat members \
+               must be self-contained",
+              path.display(),
+              piece.index.assumptions.len()
+            ));
+          }
           if piece.env_root != m.env_root {
             return Err(format!(
               "catalog: {}: env root {} does not match the manifest's {}",
@@ -834,7 +843,7 @@ mod host {
               p.file_bytes
             ));
           }
-          if deep && piece.file_hash != p.file_hash {
+          if piece.file_hash != p.file_hash {
             return Err(format!(
               "catalog: {}: file hash {} does not match the manifest's {}",
               path.display(),
@@ -866,7 +875,7 @@ mod host {
               ch.file_bytes
             ));
           }
-          if deep && piece.file_hash != ch.file_hash {
+          if piece.file_hash != ch.file_hash {
             return Err(format!(
               "catalog: {}: file hash {} does not match the manifest's {}",
               path.display(),
@@ -1531,6 +1540,83 @@ mod tests {
       },
       Ok(_) => panic!("corrupt piece must not merge"),
     }
+    std::fs::remove_dir_all(&dir).ok();
+  }
+
+  #[test]
+  fn verify_non_deep_rejects_tampered_piece_file_hash() {
+    // Replace A.ixe with a structurally valid .ixe carrying identical
+    // constants (env_root, const_count), identical role_binding, and
+    // identical file_bytes, differing only in a same-length §1 blob so
+    // parse_lazy_index passes while file_hash changes: non-deep verify
+    // MUST reject via the unconditional file_hash check.
+    let dir = tmp_dir("tamper-filehash");
+    let build_with_blob = |path: &std::path::Path, blob: &[u8]| {
+      let mut env = Env::new();
+      for s in [b"aaaa".as_slice(), b"bbbb".as_slice()] {
+        let (addr, bytes) = fab(s);
+        env.store_const_lazy(addr, bytes);
+      }
+      env.blobs.insert(Address::hash(blob), blob.to_vec());
+      env.role_binding = Some(test_binding());
+      env.put_file(path).unwrap();
+    };
+    let a = dir.join("A.ixe");
+    build_with_blob(&a, b"blobAAAA");
+    let cat_dir = dir.join("cat.ixc");
+    let cat = assemble_into(&cat_dir, &[spec(&a, "A", vec![])]).unwrap();
+    let piece_file = cat_dir.join("A.ixe");
+    let orig_len = std::fs::metadata(&piece_file).unwrap().len();
+    std::fs::remove_file(&piece_file).unwrap();
+    build_with_blob(&piece_file, b"blobBBBB");
+    assert_eq!(std::fs::metadata(&piece_file).unwrap().len(), orig_len);
+    let err = verify(&cat, &cat_dir, false).unwrap_err();
+    assert!(err.contains("file hash"), "{err}");
+    std::fs::remove_dir_all(&dir).ok();
+  }
+
+  #[test]
+  fn verify_non_deep_rejects_thin_piece() {
+    // A hand-crafted fat catalog manifest whose file_hash, file_bytes,
+    // env_root, binding, and const_count all match a thin piece carrying
+    // non-empty assumptions MUST still be rejected by both non-deep and
+    // deep verify (matching assemble_into's fat self-containment invariant).
+    let dir = tmp_dir("thin-piece");
+    let cat_dir = dir.join("cat.ixc");
+    std::fs::create_dir_all(&cat_dir).unwrap();
+    let mut env = Env::new();
+    let (addr, bytes) = fab(b"thin-const");
+    env.store_const_lazy(addr, bytes);
+    env.assumptions.insert(Address::hash(b"assumed-dependency"));
+    let binding = test_binding();
+    env.role_binding = Some(binding.clone());
+    let piece_file = cat_dir.join("Thin.ixe");
+    env.put_file(&piece_file).unwrap();
+    let opened = open_piece(&piece_file).unwrap();
+    assert!(!opened.index.assumptions.is_empty());
+    let member = CatalogMember {
+      env_root: opened.env_root.clone(),
+      binding: binding.address,
+      const_count: opened.index.consts.len() as u64,
+      label: "Thin".to_string(),
+      toolchain: "test".to_string(),
+      source_pin: String::new(),
+      deps: vec![],
+      preimage: None,
+    };
+    let cat = Catalog {
+      members_root: members_root_of(std::slice::from_ref(&member)),
+      content_root: opened.env_root.clone(),
+      members: vec![member],
+      storage: CatalogStorage::Fat(vec![FatPiece {
+        file_hash: opened.file_hash.clone(),
+        file_bytes: opened.file_bytes,
+      }]),
+    };
+    let err_non_deep = verify(&cat, &cat_dir, false).unwrap_err();
+    assert!(err_non_deep.contains("thin bundle"), "{err_non_deep}");
+    let err_deep = verify(&cat, &cat_dir, true).unwrap_err();
+    assert!(err_deep.contains("thin bundle"), "{err_deep}");
     std::fs::remove_dir_all(&dir).ok();
   }
 

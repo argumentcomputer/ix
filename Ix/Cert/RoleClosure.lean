@@ -1,9 +1,10 @@
 import Ix.Cert.RoleClosurePrepare
 import Ix.Cert.PreludeAgree
+import IxCK.Kernel.Admission.Theorems
 
 /-! # The role table's certificates check on their own closure
 
-The default role table (`IxC/Kernel/Ixon/RoleData.lean`) is the verifier's pinned
+The default role table (`IxCK/Kernel/Ixon/RoleData.lean`) is the verifier's pinned
 configuration. For each well-founded `Nat` operation (`Ix.Kernel.natDivModNames`)
 its proof evidence must pass the fold's gate (`Ix.Kernel.checkDivModEvidence`,
 reached from `checkDecl`'s definition arm) in the environment that holds the
@@ -132,6 +133,76 @@ binding. -/
 theorem defaultAdmits_sound (h : defaultAdmits = true) : DefaultAdmits :=
   admitsOf_sound h
 
+/-- **Default-table consistency (`IX-17` / `IX-56`)**: whenever `Admission.defaultBinding`
+admits a role table `t` under any hash function, `Reader.defaultTable` decodes to that exact
+same table `t`. The committed hex bytes and address are abstracted first so Lean never
+evaluates them. -/
+theorem defaultTable_of_admitBinding_default {binding : Admission.Binding} {t : RoleTable}
+    {hash : ByteArray → Address}
+    (hb : Admission.defaultBinding = .ok binding)
+    (hadm : Admission.admitBinding hash binding = .ok t) :
+    defaultTable = .ok t := by
+  unfold Admission.defaultBinding at hb
+  unfold defaultTable
+  generalize defaultTableAddress = addrE at hb
+  generalize defaultTableBytes = bytesE at hb ⊢
+  cases addrE with
+  | error e => simp [bind, Except.bind] at hb
+  | ok addr =>
+    cases bytesE with
+    | error e => simp [bind, Except.bind] at hb
+    | ok bytes =>
+      simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hb
+      subst hb
+      unfold Admission.admitBinding at hadm
+      by_cases ha : hash bytes = addr
+      · simp only [ha, decide_true, ite_true] at hadm
+        cases hd : RoleTable.ofBytes bytes with
+        | none => simp [hd, throw, throwThe, MonadExceptOf.throw] at hadm
+        | some t₀ =>
+          simp only [hd] at hadm
+          cases hc : t₀.check with
+          | error e => simp [hc, Except.mapError, bind, Except.bind] at hadm
+          | ok u =>
+            simp only [hc, Except.mapError, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hadm
+            subst hadm
+            simp only [hd, hc, Except.mapError, bind, Except.bind, pure, Except.pure]
+      · simp [ha, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hadm
+
+/-- Any table decoded by `defaultTable` equals any table admitted from `defaultBinding`. -/
+theorem defaultTable_admitBinding_eq {binding : Admission.Binding} {t₁ t₂ : RoleTable}
+    {hash : ByteArray → Address}
+    (hb : Admission.defaultBinding = .ok binding)
+    (ht : defaultTable = .ok t₁)
+    (hadm : Admission.admitBinding hash binding = .ok t₂) :
+    t₁ = t₂ := by
+  have ht2 : defaultTable = .ok t₂ := defaultTable_of_admitBinding_default hb hadm
+  rw [ht] at ht2
+  exact Except.ok.inj ht2
+
+/-- **`DefaultAdmits` binds the committed `defaultTable` (`IX-17` / `IX-56`)**:
+the committed default binding admits under `Address.admissionHash` as the exact table
+returned by `Reader.defaultTable`, satisfying `t.check = .ok ()` and
+`Admission.BindingAdmitted Address.admissionHash binding t`. -/
+theorem DefaultAdmits.defaultTable_bindingAdmitted (h : DefaultAdmits) :
+    ∃ binding t,
+      Admission.defaultBinding = .ok binding ∧
+      defaultTable = .ok t ∧
+      t.check = .ok () ∧
+      Admission.BindingAdmitted Address.admissionHash binding t := by
+  obtain ⟨binding, t, hb, hadm⟩ := h
+  have hba := (Admission.admitBinding_ok_iff Address.admissionHash binding t).mp hadm
+  exact ⟨binding, t, hb, defaultTable_of_admitBinding_default hb hadm, hba.wellFormed, hba⟩
+
+/-- Executable `defaultAdmits = true` implies full default-table binding admission. -/
+theorem defaultAdmits_bindingAdmitted (h : defaultAdmits = true) :
+    ∃ binding t,
+      Admission.defaultBinding = .ok binding ∧
+      defaultTable = .ok t ∧
+      t.check = .ok () ∧
+      Admission.BindingAdmitted Address.admissionHash binding t :=
+  (defaultAdmits_sound h).defaultTable_bindingAdmitted
+
 /-- **The committed prelude reads alike at both modes**: under the default table it reads in
 Source and in anonymous mode, and the two readings agree with names erased
 (`PreludeAgree.preludeAgreeB`, a check on the two concrete readings). The agreement lifts to
@@ -190,7 +261,7 @@ with its dependency closure installed and runs its evidence gate there
 (`checkDivModEvidence`), so every gate passed. And every committed prelude and evidence
 row is stored at the admission hash of its bytes (`FallbackHashed`), and the default binding
 admits under the admission hash (`DefaultAdmits`), and the committed prelude reads alike at
-both modes (`PreludeAgrees`). A closed proposition about `IxC/Kernel/Ixon/RoleData.lean`, the verifier's pinned configuration:
+both modes (`PreludeAgrees`). A closed proposition about `IxCK/Kernel/Ixon/RoleData.lean`, the verifier's pinned configuration:
 it mentions no input. -/
 def RoleEvidenceChecks : Prop :=
   (∃ ev ds env, preparedDefault = .ok (ev, ds) ∧ DefinesAll ds ∧ Cached.AcceptsRef .verified ev ds env) ∧

@@ -50,17 +50,6 @@ theorem MemoDerivation.exists_acyclic_of_ranked
   exact fun i j => (Classical.choose_spec (targets i j)).2
 
 mutual
-  /-- Height of a finite rule derivation. -/
-  def Derivation.height {message : Message F} : Derivation system rom message → Nat
-    | .node _ _ _ _ children => children.height + 1
-    | .table _ => 0
-
-  def Derivations.height {messages : List (Message F)} : Derivations system rom messages → Nat
-    | .nil => 0
-    | .cons head tail => max head.height tail.height
-end
-
-mutual
   /-- Every occurrence is accompanied by its subtree height. -/
   def Derivation.rankedInstances {message : Message F} :
       Derivation system rom message → List (RuleInstance system rom × Nat)

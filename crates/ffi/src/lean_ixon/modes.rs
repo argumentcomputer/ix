@@ -1,13 +1,13 @@
-//! Ixon resource modes (`IxC/Ixon/Types/Modes.lean`) build/decode.
+//! Ixon resource modes (`IxCK/Ixon/Types/Modes.lean`) build/decode.
 //!
 //! Lean representations:
 //! - `BinderMode`, `ResultMode`, `FieldMode`, `AllocAssert`: enums of
 //!   nullary constructors, so `uint8` scalars in a structure and `lean_box`ed
 //!   in an `Array` or an object field; the value is the constructor index,
 //!   which is the wire code.
-//! - `AllMode` (`input`, `result`) and `DefAsserts` (`alloc`, `boundedStack`):
-//!   a constructor object with no object field and two `uint8` scalars, in
-//!   declaration order.
+//! - `AllMode` (`input`, `result`) and `DefAsserts` (`alloc`, `boundedStack`,
+//!   `inPlace`, `unboxed`): a constructor object with no object field and two
+//!   (four) `uint8` scalars, in declaration order.
 //! - `LetMode`: `value m` is constructor 0 with one `uint8` scalar (`m`);
 //!   `borrow` is `lean_box(1)`.
 //! - `FieldModes n`: `inherited` is `lean_box(0)`; `listed modes _` is
@@ -123,6 +123,8 @@ impl LeanIxonDefAsserts<LeanOwned> {
     let ctor = Self::alloc(0);
     ctor.set_num_8(0, a.alloc.to_code());
     ctor.set_num_8(1, u8::from(a.bounded_stack));
+    ctor.set_num_8(2, u8::from(a.in_place));
+    ctor.set_num_8(3, u8::from(a.unboxed));
     ctor
   }
 }
@@ -133,6 +135,8 @@ impl<R: LeanRef> LeanIxonDefAsserts<R> {
       alloc: AllocAssert::of_code(self.get_num_8(0))
         .expect("invalid Ixon.AllocAssert tag"),
       bounded_stack: self.get_num_8(1) != 0,
+      in_place: self.get_num_8(2) != 0,
+      unboxed: self.get_num_8(3) != 0,
     }
   }
 }

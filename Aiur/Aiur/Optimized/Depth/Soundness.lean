@@ -384,6 +384,83 @@ theorem derives_of_checkMemo (facts : Facts cfg source) {root : Message F}
   obtain ⟨graph, card⟩ := System.checkMemo_graph checked
   exact graph.derives_of_acyclic (acyclic facts graph (card.trans bound) characteristic)
 
+/-- Height-preserving erasure of a finite derivation from the depth system to the source system. -/
+theorem derives_erase_bounded (facts : Facts cfg source) {bound : Nat} {message : Message F}
+    (derived : DerivesBounded (system cfg source) rom bound message)
+    (outside : message.channel ∉ cfg.names) :
+    DerivesBounded source rom bound (erase cfg message) := by
+  obtain ⟨tree, hbound⟩ := derived
+  have lift : ∀ {m : Message F} (t : Derivation (system cfg source) rom m),
+      m.channel ∉ cfg.names → DerivesBounded source rom t.height (erase cfg m) := by
+    intro m t
+    induction t using Derivation.rec
+      (motive_2 := fun messages ts => ∀ m ∈ messages, m.channel ∉ cfg.names →
+        DerivesBounded source rom ts.height (erase cfg m)) with
+    | node compiled row lookup valid children ih =>
+        intro _
+        obtain ⟨chip, found, rfl⟩ := found_compiled lookup
+        have member := List.mem_of_find?_eq_some found
+        have formed := facts.formed chip member
+        have name := System.findChip_name found
+        have validAssignment : chip.ValidAssignment rom row.assignment := ⟨valid.2.2.1, valid.2.2.2⟩
+        have finite := chip.finiteAssignment formed row.assignment rom
+        have valid₀ : chip.ValidRow rom (Row.ofAssignment chip.name chip.numVars row.assignment) :=
+          ⟨formed, Row.ofAssignment_length _ _ _, finite.1.mp validAssignment⟩
+        have lookup₀ : source.findChip? (Row.ofAssignment chip.name chip.numVars row.assignment).chip =
+            some chip := by
+          simpa [Row.ofAssignment, name] using found
+        have kinds : ∀ pair ∈ chip.sends.zip (cfg.plan chip.name).slots,
+            (pair.2 = .plain ↔ cfg.recursive pair.1.channel = false) :=
+          fun pair present => (slot_spec (facts.slot chip member pair present)).1
+        have premises : chip.premises (Row.ofAssignment chip.name chip.numVars row.assignment) =
+            ((mainSends cfg.limbs (.var chip.numVars) ((cfg.plan chip.name).base chip)
+              (chip.sends.zip (cfg.plan chip.name).slots)).filterMap (enabled row.assignment)).map
+              (erase cfg) := by
+          rw [← finite.2.2, requirements_eq, mainSends_erase cfg _ row.assignment _ _ kinds,
+            List.map_fst_zip (facts.length chip member).symm.le]
+        have premBounded : ∀ q ∈ chip.premises (Row.ofAssignment chip.name chip.numVars row.assignment),
+            DerivesBounded source rom children.height q := by
+          rw [premises]
+          intro q present
+          obtain ⟨p, pMember, rfl⟩ := List.mem_map.mp present
+          apply ih p (by rw [compileChip_premises]; exact List.mem_append_left _ pMember)
+          obtain ⟨send, _, _, pair, _, rfl, _⟩ := mainSends_mem _ _ _ _ _ p pMember
+          rw [extend_channel]
+          exact facts.sendName chip member send (List.of_mem_zip pair).1
+        obtain ⟨forest, hforest⟩ := derivations_bounded_iff.mpr premBounded
+        rw [compileChip_erase]
+        have conclusion : chip.receive row =
+            chip.receive (Row.ofAssignment chip.name chip.numVars row.assignment) := finite.2.1
+        rw [conclusion]
+        exact ⟨.node chip _ lookup₀ valid₀ forest, Nat.add_le_add_right hforest 1⟩
+    | table member =>
+        intro outside
+        have claim := mapClaim_source facts member outside
+        obtain ⟨map, mapMember, _, _, encoded⟩ := (mapClaim_iff _ _).mp claim
+        have channel := (encodeMapEntry_some encoded).1
+        rw [erase_plain cfg _ (by rw [channel]; exact facts.mapPlain map mapMember)]
+        exact ⟨.table claim, Nat.zero_le _⟩
+    | nil =>
+        rename_i _ member _
+        cases member
+    | cons _ _ headIH tailIH =>
+        rename_i m member outside
+        rcases List.mem_cons.mp member with rfl | member
+        · exact (headIH outside).mono (Nat.le_max_left _ _)
+        · exact (tailIH m member outside).mono (Nat.le_max_right _ _)
+  exact (lift tree outside).mono hbound
+
+/-- Memo-checker acceptance over the certified depth system and the row bound give a
+finite derivation of height at most `rows.length`. -/
+theorem derives_of_checkMemo_bounded (facts : Facts cfg source) {root : Message F}
+    {rows : List (WeightedRow F)} {N : Nat} (bound : rows.length ≤ N)
+    (characteristic : ∀ n : Nat, 0 < n → n ≤ N * 2 ^ cfg.bits → (n : F) ≠ 0)
+    (checked : (system cfg source).checkMemo rom root rows = .ok ()) :
+    DerivesBounded (system cfg source) rom rows.length root := by
+  obtain ⟨graph, card⟩ := System.checkMemo_graph checked
+  exact (graph.derives_bounded_of_acyclic
+    (acyclic facts graph (card.trans bound) characteristic)).mono card
+
 /-- Memo-checker acceptance over the certified depth system and the row bound
 give a finite derivation of the erased root in the source system. -/
 theorem checkMemo_sound (certified : Certified cfg source) {root : Message F}
@@ -393,6 +470,17 @@ theorem checkMemo_sound (certified : Certified cfg source) {root : Message F}
     (outside : root.channel ∉ cfg.names) : Derives source rom (erase cfg root) :=
   derives_erase certified.facts (derives_of_checkMemo certified.facts bound characteristic checked)
     outside
+
+/-- Memo-checker acceptance over the certified depth system and the row bound
+give a finite derivation of the erased root of height at most `rows.length`. -/
+theorem checkMemo_sound_bounded (certified : Certified cfg source) {root : Message F}
+    {rows : List (WeightedRow F)} {N : Nat} (bound : rows.length ≤ N)
+    (characteristic : ∀ n : Nat, 0 < n → n ≤ N * 2 ^ cfg.bits → (n : F) ≠ 0)
+    (checked : (system cfg source).checkMemo rom root rows = .ok ())
+    (outside : root.channel ∉ cfg.names) :
+    DerivesBounded source rom rows.length (erase cfg root) :=
+  derives_erase_bounded certified.facts
+    (derives_of_checkMemo_bounded certified.facts bound characteristic checked) outside
 
 /-! ## Goldilocks -/
 

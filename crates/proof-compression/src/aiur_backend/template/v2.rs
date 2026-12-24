@@ -1,5 +1,5 @@
 //! Narrow template layout (`aiur-structural-gap.md` §7.2 S4b; soundness
-//! obligations in `docs/aiur-template-backend.md`).
+//! obligations in `docs/archive/aiur-template-backend.md`).
 //!
 //! - **Lowering.** Products are hash-consed on normalized operands, and a
 //!   product used once linearly is fused into that relation. A relation is a
@@ -39,10 +39,11 @@
 //!   values, so the key does not depend on the execution's memory.
 
 use super::{
-  CALL, CHUNK_STRIDE, CircuitCount, ROM, canonical, count, group_size,
+  CALL, CHUNK_STRIDE, CircuitCount, ROM, canonical_for, count_for,
+  group_size_for,
 };
-use crate::kzg::{KzgConfig, Scalar};
-use aiur::{Execution, field::FieldBackend, trace::TracePlan};
+use crate::kzg::{CurveScalar, KzgConfig, Scalar, curve::Bn254 as Bn254Curve};
+use aiur::{Execution, trace::TracePlan};
 use multi_stark::{
   expr::{Expr, RowOffset, Source},
   graph::{ConstraintGraph, Node, NodeId},
@@ -54,7 +55,7 @@ use p3_matrix::{Matrix, dense::RowMajorMatrix};
 use p3_maybe_rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::aiur_backend::{Bn254, kzg::Compiler};
+use crate::aiur_backend::{AiurCurve, AiurField, Bn254, kzg::Compiler};
 
 pub mod lean;
 
@@ -71,8 +72,8 @@ pub const COMPRESS: &str = "Blake3::compress";
 /// trusted: a body count other than the program's leaves the unrolled
 /// template unsatisfiable, and the unrolling is checked either way
 /// (`Unroll.check`).
-pub fn program_compress_stages(
-  plan: &TracePlan<'_, Bn254>,
+pub fn program_compress_stages<F: AiurField>(
+  plan: &TracePlan<'_, F>,
 ) -> Result<Option<usize>, String> {
   let program = plan.program().program();
   program
@@ -99,6 +100,9 @@ pub fn compress_stages<W: aiur::field::Word>(
       _ => None,
     })
     .collect();
+  if arms.is_empty() {
+    return Ok(1);
+  }
   let [k] = arms[..] else {
     return Err(format!(
       "{}: expected one branch on the stage argument, found {}",
@@ -122,8 +126,9 @@ fn index(i: usize) -> u32 {
   u32::try_from(i).expect("template index exceeds u32")
 }
 
-fn ts(tag: u64, sub: u64) -> Scalar {
-  Scalar::from_u64(tag) + Scalar::from_u64(4) * Scalar::from_u64(sub)
+fn ts<C: AiurCurve>(tag: u64, sub: u64) -> CurveScalar<C> {
+  CurveScalar::<C>::from_u64(tag)
+    + CurveScalar::<C>::from_u64(4) * CurveScalar::<C>::from_u64(sub)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -134,24 +139,24 @@ enum Atom {
   Prod(u32),
 }
 
-type Lin = Vec<(Atom, Scalar)>;
+type Lin<C> = Vec<(Atom, CurveScalar<C>)>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct Form {
-  terms: Lin,
-  k: Scalar,
+struct Form<C: AiurCurve> {
+  terms: Lin<C>,
+  k: CurveScalar<C>,
 }
 
-impl Form {
-  fn constant(k: Scalar) -> Self {
+impl<C: AiurCurve> Form<C> {
+  fn constant(k: CurveScalar<C>) -> Self {
     Self { terms: vec![], k }
   }
 
-  fn atom(a: Atom, c: Scalar) -> Self {
-    Self { terms: vec![(a, c)], k: Scalar::ZERO }
+  fn atom(a: Atom, c: CurveScalar<C>) -> Self {
+    Self { terms: vec![(a, c)], k: CurveScalar::<C>::ZERO }
   }
 
-  fn combine(&self, other: &Self, scale: Scalar) -> Self {
+  fn combine(&self, other: &Self, scale: CurveScalar<C>) -> Self {
     let mut terms = Vec::with_capacity(self.terms.len() + other.terms.len());
     let (mut i, mut j) = (0, 0);
     while i < self.terms.len() || j < other.terms.len() {
@@ -167,14 +172,14 @@ impl Form {
         },
         std::cmp::Ordering::Greater => {
           let c = other.terms[j].1 * scale;
-          if c != Scalar::ZERO {
+          if c != CurveScalar::<C>::ZERO {
             terms.push((other.terms[j].0, c));
           }
           j += 1;
         },
         std::cmp::Ordering::Equal => {
           let c = self.terms[i].1 + other.terms[j].1 * scale;
-          if c != Scalar::ZERO {
+          if c != CurveScalar::<C>::ZERO {
             terms.push((self.terms[i].0, c));
           }
           i += 1;
@@ -185,9 +190,9 @@ impl Form {
     Self { terms, k: self.k + other.k * scale }
   }
 
-  fn scale(&self, c: Scalar) -> Self {
-    if c == Scalar::ZERO {
-      return Self::constant(Scalar::ZERO);
+  fn scale(&self, c: CurveScalar<C>) -> Self {
+    if c == CurveScalar::<C>::ZERO {
+      return Self::constant(CurveScalar::<C>::ZERO);
     }
     Self {
       terms: self.terms.iter().map(|&(a, v)| (a, v * c)).collect(),
@@ -197,19 +202,19 @@ impl Form {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Term {
-  Linear(Scalar, Slot),
-  Product(Scalar, Slot, Slot),
+pub enum Term<C: AiurCurve = Bn254Curve> {
+  Linear(CurveScalar<C>, Slot),
+  Product(CurveScalar<C>, Slot, Slot),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SlotDef {
+pub enum SlotDef<C: AiurCurve = Bn254Curve> {
   /// Wide main column of a stage body (body 0 unless unrolled).
   Column {
     body: usize,
     col: usize,
   },
-  Sum(Vec<Term>, Scalar),
+  Sum(Vec<Term<C>>, CurveScalar<C>),
   /// Callee invocation id or table row of a chunked send: chosen by the
   /// prover and bound only through the keyed chunk messages.
   Key(usize),
@@ -217,41 +222,41 @@ pub enum SlotDef {
 
 /// One lane of a gate row.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LaneUse {
+pub enum LaneUse<C: AiurCurve = Bn254Curve> {
   Empty,
   /// `qm·x0·x1 + q·x + qc`; `qm` is nonzero only in a span's first lane.
   Gate {
-    qm: Scalar,
-    q: [Scalar; 4],
-    qc: Scalar,
+    qm: CurveScalar<C>,
+    q: [CurveScalar<C>; 4],
+    qc: CurveScalar<C>,
     cells: [Option<Slot>; 4],
   },
   /// Lookup `push(mk + mc·x0, [ts, x1, x2, x3])`.
   Message {
-    ts: Scalar,
-    mk: Scalar,
-    mc: Scalar,
+    ts: CurveScalar<C>,
+    mk: CurveScalar<C>,
+    mc: CurveScalar<C>,
     cells: [Option<Slot>; 4],
   },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Row {
+pub enum Row<C: AiurCurve = Bn254Curve> {
   /// `spans` are `(first lane, lanes)`; each is one constraint.
-  Gate { lanes: Vec<LaneUse>, spans: Vec<(usize, usize)> },
+  Gate { lanes: Vec<LaneUse<C>>, spans: Vec<(usize, usize)> },
   /// Lookup `push(mk + mc·x0, [ts, x1 + key, x2..x_{W−1}])`, where `key` is
   /// the instance's global invocation id on a chunked receive's rows (whose
   /// `x1` is then constrained to zero) and 0 elsewhere.
   Message {
-    ts: Scalar,
-    mk: Scalar,
-    mc: Scalar,
+    ts: CurveScalar<C>,
+    mk: CurveScalar<C>,
+    mc: CurveScalar<C>,
     receive_key: bool,
     cells: Vec<Option<Slot>>,
   },
 }
 
-impl Row {
+impl<C: AiurCurve> Row<C> {
   pub fn cells(&self) -> Vec<Option<Slot>> {
     match self {
       Row::Gate { lanes, .. } => lanes
@@ -284,39 +289,40 @@ pub enum Placement {
 }
 
 #[derive(Clone, Debug)]
-pub struct Message {
+pub struct Message<C: AiurCurve = Bn254Curve> {
   pub target: Target,
   /// Multiplicity `mk + mc·mult`.
-  pub mk: Scalar,
-  pub mc: Scalar,
+  pub mk: CurveScalar<C>,
+  pub mc: CurveScalar<C>,
   pub mult: Option<Slot>,
   /// The original payload after `[tag, id]` (ROM: address first).
   pub payload: Vec<Slot>,
   /// The first payload value when it is a constant (a call's stage
   /// argument, checked for unrolled callees).
-  pub first_const: Option<Scalar>,
+  pub first_const: Option<CurveScalar<C>>,
   pub placement: Placement,
   pub chunks: usize,
   pub key: Option<Slot>,
 }
 
-impl Message {
-  pub fn multiplicity(&self, v: &[Scalar]) -> Scalar {
-    self.mk + self.mult.map_or(Scalar::ZERO, |m| self.mc * v[m as usize])
+impl<C: AiurCurve> Message<C> {
+  pub fn multiplicity(&self, v: &[CurveScalar<C>]) -> CurveScalar<C> {
+    self.mk
+      + self.mult.map_or(CurveScalar::<C>::ZERO, |m| self.mc * v[m as usize])
   }
 
   /// Whether the verified layout gives this message a virtual multiplicity
   /// slot (`Template2.virtual`).
   pub fn is_virtual(&self) -> bool {
-    self.mk != Scalar::ZERO || self.mult.is_none()
+    self.mk != CurveScalar::<C>::ZERO || self.mult.is_none()
   }
 }
 
 #[derive(Clone, Debug)]
-pub struct Template {
+pub struct Template<C: AiurCurve = Bn254Curve> {
   pub width: usize,
-  pub rows: Vec<Row>,
-  pub slots: Vec<SlotDef>,
+  pub rows: Vec<Row<C>>,
+  pub slots: Vec<SlotDef<C>>,
   /// Slots of the verified layout (`Lower2.lean`): `slots`, then one
   /// invocation slot if the receive is chunked, then one virtual slot per
   /// message with a constant or offset multiplicity (`mk ≠ 0` or no cell).
@@ -324,16 +330,16 @@ pub struct Template {
   /// per-instance label stride.
   pub logical_slots: usize,
   pub occurrences: Vec<u32>,
-  pub messages: Vec<Message>,
+  pub messages: Vec<Message<C>>,
   pub bodies: usize,
   pub stats: BTreeMap<&'static str, u64>,
 }
 
 /// One compiled circuit instance inside a template.
-pub struct Body<'g> {
-  pub graph: &'g ConstraintGraph<Scalar>,
+pub struct Body<'g, C: AiurCurve = Bn254Curve> {
+  pub graph: &'g ConstraintGraph<CurveScalar<C>>,
   /// Columns fixed to constants.
-  pub subst: HashMap<u32, Scalar>,
+  pub subst: HashMap<u32, CurveScalar<C>>,
   /// `(col, lookup, arg)`: column `col` equals argument `arg` of the
   /// previous body's lookup `lookup`.
   pub alias: Vec<(u32, usize, usize)>,
@@ -342,12 +348,21 @@ pub struct Body<'g> {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Item {
-  Product { c: Scalar, a: Slot, b: Slot, ca: Scalar, cb: Scalar },
-  Linear { c: Scalar, s: Slot },
+enum Item<C: AiurCurve> {
+  Product {
+    c: CurveScalar<C>,
+    a: Slot,
+    b: Slot,
+    ca: CurveScalar<C>,
+    cb: CurveScalar<C>,
+  },
+  Linear {
+    c: CurveScalar<C>,
+    s: Slot,
+  },
 }
 
-impl Item {
+impl<C: AiurCurve> Item<C> {
   fn cells(&self) -> usize {
     match self {
       Self::Product { .. } => 2,
@@ -355,14 +370,14 @@ impl Item {
     }
   }
 
-  fn terms(&self) -> Vec<Term> {
+  fn terms(&self) -> Vec<Term<C>> {
     match *self {
       Self::Product { c, a, b, ca, cb } => {
         let mut t = vec![Term::Product(c, a, b)];
-        if ca != Scalar::ZERO {
+        if ca != CurveScalar::<C>::ZERO {
           t.push(Term::Linear(ca, a));
         }
-        if cb != Scalar::ZERO {
+        if cb != CurveScalar::<C>::ZERO {
           t.push(Term::Linear(cb, b));
         }
         t
@@ -372,51 +387,51 @@ impl Item {
   }
 }
 
-struct GateRowBuild {
-  lanes: Vec<LaneUse>,
+struct GateRowBuild<C: AiurCurve> {
+  lanes: Vec<LaneUse<C>>,
   spans: Vec<(usize, usize)>,
 }
 
-struct Lowerer {
+struct Lowerer<C: AiurCurve> {
   width: usize,
   lanes: usize,
   functions: usize,
-  lins: Vec<Lin>,
-  lin_ids: HashMap<Lin, u32>,
+  lins: Vec<Lin<C>>,
+  lin_ids: HashMap<Lin<C>, u32>,
   prods: Vec<(u32, u32)>,
   prod_ids: HashMap<(u32, u32), u32>,
   uses_lin: HashMap<Atom, u32>,
   uses_cell: HashMap<Atom, u32>,
   done: HashSet<u32>,
   need_lin: HashSet<u32>,
-  need_exact: HashSet<Form>,
+  need_exact: HashSet<Form<C>>,
   inline: HashSet<u32>,
-  slots: Vec<SlotDef>,
+  slots: Vec<SlotDef<C>>,
   cell_memo: HashMap<Atom, Slot>,
   lin_memo: HashMap<u32, Slot>,
-  exact_memo: HashMap<Form, Slot>,
-  gate_rows: Vec<GateRowBuild>,
+  exact_memo: HashMap<Form<C>, Slot>,
+  gate_rows: Vec<GateRowBuild<C>>,
   /// Gate rows with free lanes.
   open: Vec<usize>,
-  msg_rows: Vec<Row>,
-  messages: Vec<Message>,
+  msg_rows: Vec<Row<C>>,
+  messages: Vec<Message<C>>,
   stats: BTreeMap<&'static str, u64>,
 }
 
-struct Demand {
+struct Demand<C: AiurCurve> {
   lookup: usize,
-  args: Vec<Form>,
-  mult: Form,
+  args: Vec<Form<C>>,
+  mult: Form<C>,
 }
 
 /// Lower one function (one body) or one unrolled function (several bodies)
 /// to a template of `width`-cell rows. `functions` is the number of function
 /// callables; callables at or above it are fixed maps.
-pub fn lower(
-  bodies: &[Body<'_>],
+pub fn lower<C: AiurCurve>(
+  bodies: &[Body<'_, C>],
   width: usize,
   functions: usize,
-) -> Result<Template, String> {
+) -> Result<Template<C>, String> {
   if width < 8 || !width.is_multiple_of(4) {
     return Err("v2 template width must be a multiple of 4, at least 8".into());
   }
@@ -445,8 +460,8 @@ pub fn lower(
     stats: BTreeMap::new(),
   };
   let mut zeros = vec![];
-  let mut demands: Vec<Demand> = vec![];
-  let mut prev: Option<Vec<Form>> = None;
+  let mut demands: Vec<Demand<C>> = vec![];
+  let mut prev: Option<Vec<Form<C>>> = None;
   for (bi, body) in bodies.iter().enumerate() {
     let bi = u32::try_from(bi).map_err(|e| format!("body {bi}: {e}"))?;
     let forms = b.forms(body, bi, prev.as_deref())?;
@@ -457,7 +472,7 @@ pub fn lower(
       if body.drop.contains(&j) {
         continue;
       }
-      let args: Vec<Form> =
+      let args: Vec<Form<C>> =
         l.args.iter().map(|a| forms[a.index()].clone()).collect();
       demands.push(Demand {
         lookup: j,
@@ -469,16 +484,17 @@ pub fn lower(
   }
   // Identical unchunked lookups merge by adding multiplicities (LogUp is
   // additive in the multiplicity of a tuple).
-  let mut merged: Vec<Demand> = vec![];
-  let mut seen: HashMap<Vec<Form>, usize> = HashMap::new();
+  let mut merged: Vec<Demand<C>> = vec![];
+  let mut seen: HashMap<Vec<Form<C>>, usize> = HashMap::new();
   for d in demands {
-    if d.mult.terms.is_empty() && d.mult.k == Scalar::ZERO {
+    if d.mult.terms.is_empty() && d.mult.k == CurveScalar::<C>::ZERO {
       continue;
     }
     let unchunked = d.args.len() <= width + 1;
     if d.lookup != 0 && unchunked {
       if let Some(&at) = seen.get(&d.args) {
-        merged[at].mult = merged[at].mult.combine(&d.mult, Scalar::ONE);
+        merged[at].mult =
+          merged[at].mult.combine(&d.mult, CurveScalar::<C>::ONE);
         *b.stats.entry("merged_lookups").or_default() += 1;
         continue;
       }
@@ -509,7 +525,7 @@ pub fn lower(
     .collect();
   for z in &zeros {
     if z.terms.is_empty() {
-      if z.k != Scalar::ZERO {
+      if z.k != CurveScalar::<C>::ZERO {
         return Err("unsatisfiable constant constraint".into());
       }
       continue;
@@ -520,7 +536,7 @@ pub fn lower(
   for d in &merged {
     b.message(d)?;
   }
-  let mut rows: Vec<Row> = b
+  let mut rows: Vec<Row<C>> = b
     .gate_rows
     .drain(..)
     .map(|r| {
@@ -563,8 +579,8 @@ pub fn lower(
   })
 }
 
-impl Lowerer {
-  fn intern(&mut self, lin: Lin) -> u32 {
+impl<C: AiurCurve> Lowerer<C> {
+  fn intern(&mut self, lin: Lin<C>) -> u32 {
     if let Some(&id) = self.lin_ids.get(&lin) {
       return id;
     }
@@ -575,18 +591,18 @@ impl Lowerer {
   }
 
   /// `(α, β, g)` with `form = α·g + β` and `g`'s first coefficient 1.
-  fn norm(&mut self, f: &Form) -> (Scalar, Scalar, u32) {
+  fn norm(&mut self, f: &Form<C>) -> (CurveScalar<C>, CurveScalar<C>, u32) {
     let al = f.terms[0].1;
     let ia = al.inverse();
-    let g: Lin = f.terms.iter().map(|&(a, c)| (a, c * ia)).collect();
+    let g: Lin<C> = f.terms.iter().map(|&(a, c)| (a, c * ia)).collect();
     (al, f.k, self.intern(g))
   }
 
-  fn lin_form(&self, id: u32) -> Form {
-    Form { terms: self.lins[id as usize].clone(), k: Scalar::ZERO }
+  fn lin_form(&self, id: u32) -> Form<C> {
+    Form { terms: self.lins[id as usize].clone(), k: CurveScalar::<C>::ZERO }
   }
 
-  fn mul(&mut self, a: &Form, b: &Form) -> Form {
+  fn mul(&mut self, a: &Form<C>, b: &Form<C>) -> Form<C> {
     if a.terms.is_empty() {
       return b.scale(a.k);
     }
@@ -614,14 +630,14 @@ impl Lowerer {
 
   fn forms(
     &mut self,
-    body: &Body<'_>,
+    body: &Body<'_, C>,
     bi: u32,
-    prev: Option<&[Form]>,
-  ) -> Result<Vec<Form>, String> {
+    prev: Option<&[Form<C>]>,
+  ) -> Result<Vec<Form<C>>, String> {
     let g = body.graph;
     let alias: HashMap<u32, (usize, usize)> =
       body.alias.iter().map(|&(c, l, a)| (c, (l, a))).collect();
-    let mut forms: Vec<Form> = Vec::with_capacity(g.nodes.len());
+    let mut forms: Vec<Form<C>> = Vec::with_capacity(g.nodes.len());
     for node in &g.nodes {
       let f = match *node {
         Node::Const(k) => Form::constant(k),
@@ -636,7 +652,7 @@ impl Lowerer {
             // The previous body has the same graph.
             prev[g.lookups[l].args[a].index()].clone()
           } else {
-            Form::atom(Atom::Col(bi, c.index), Scalar::ONE)
+            Form::atom(Atom::Col(bi, c.index), CurveScalar::<C>::ONE)
           }
         },
         Node::Public(_)
@@ -646,12 +662,12 @@ impl Lowerer {
           return Err("template input uses a row selector or public".into());
         },
         Node::Add(x, y) => {
-          forms[x.index()].combine(&forms[y.index()], Scalar::ONE)
+          forms[x.index()].combine(&forms[y.index()], CurveScalar::<C>::ONE)
         },
         Node::Sub(x, y) => {
-          forms[x.index()].combine(&forms[y.index()], -Scalar::ONE)
+          forms[x.index()].combine(&forms[y.index()], -CurveScalar::<C>::ONE)
         },
-        Node::Neg(x) => forms[x.index()].scale(-Scalar::ONE),
+        Node::Neg(x) => forms[x.index()].scale(-CurveScalar::<C>::ONE),
         Node::Mul(x, y) => {
           let (fx, fy) = (forms[x.index()].clone(), forms[y.index()].clone());
           self.mul(&fx, &fy)
@@ -686,10 +702,12 @@ impl Lowerer {
     }
   }
 
-  fn exact_demand(&mut self, f: &Form) {
+  fn exact_demand(&mut self, f: &Form<C>) {
     match (&f.terms[..], f.k) {
       ([], _) => {},
-      ([(a, c)], k) if *c == Scalar::ONE && k == Scalar::ZERO => {
+      ([(a, c)], k)
+        if *c == CurveScalar::<C>::ONE && k == CurveScalar::<C>::ZERO =>
+      {
         self.use_atom(*a, true)
       },
       _ => {
@@ -702,7 +720,7 @@ impl Lowerer {
     }
   }
 
-  fn new_slot(&mut self, def: SlotDef) -> Slot {
+  fn new_slot(&mut self, def: SlotDef<C>) -> Slot {
     self.slots.push(def);
     index(self.slots.len() - 1)
   }
@@ -710,12 +728,12 @@ impl Lowerer {
   /// A slot defined as `Σ items + k`, with its defining relation emitted.
   fn define(
     &mut self,
-    mut items: Vec<Item>,
-    k: Scalar,
+    mut items: Vec<Item<C>>,
+    k: CurveScalar<C>,
   ) -> Result<Slot, String> {
     let terms = items.iter().flat_map(Item::terms).collect();
     let out = self.new_slot(SlotDef::Sum(terms, k));
-    items.push(Item::Linear { c: -Scalar::ONE, s: out });
+    items.push(Item::Linear { c: -CurveScalar::<C>::ONE, s: out });
     self.relation(items, k)?;
     Ok(out)
   }
@@ -736,13 +754,13 @@ impl Lowerer {
         *self.stats.entry("product_cells").or_default() += 1;
         self.define(
           vec![Item::Product {
-            c: Scalar::ONE,
+            c: CurveScalar::<C>::ONE,
             a,
             b,
-            ca: Scalar::ZERO,
-            cb: Scalar::ZERO,
+            ca: CurveScalar::<C>::ZERO,
+            cb: CurveScalar::<C>::ZERO,
           }],
-          Scalar::ZERO,
+          CurveScalar::<C>::ZERO,
         )?
       },
     };
@@ -759,15 +777,15 @@ impl Lowerer {
       return Ok(s);
     }
     let items = self.items(&g)?;
-    let s = self.define(items, Scalar::ZERO)?;
+    let s = self.define(items, CurveScalar::<C>::ZERO)?;
     self.lin_memo.insert(lid, s);
     Ok(s)
   }
 
-  fn exact_cell(&mut self, f: &Form) -> Result<Slot, String> {
+  fn exact_cell(&mut self, f: &Form<C>) -> Result<Slot, String> {
     if let ([(a, c)], k) = (&f.terms[..], f.k)
-      && *c == Scalar::ONE
-      && k == Scalar::ZERO
+      && *c == CurveScalar::<C>::ONE
+      && k == CurveScalar::<C>::ZERO
     {
       return self.cell(*a);
     }
@@ -780,7 +798,7 @@ impl Lowerer {
     Ok(s)
   }
 
-  fn items(&mut self, terms: &Lin) -> Result<Vec<Item>, String> {
+  fn items(&mut self, terms: &Lin<C>) -> Result<Vec<Item<C>>, String> {
     let mut items = vec![];
     for &(a, c) in terms {
       match a {
@@ -791,8 +809,8 @@ impl Lowerer {
             c,
             a,
             b,
-            ca: Scalar::ZERO,
-            cb: Scalar::ZERO,
+            ca: CurveScalar::<C>::ZERO,
+            cb: CurveScalar::<C>::ZERO,
           });
         },
         _ => {
@@ -806,12 +824,14 @@ impl Lowerer {
 
   /// Merge repeated linear slots and absorb linear terms on a product's
   /// operands into that product's lane.
-  fn normalize(items: Vec<Item>) -> Vec<Item> {
-    let mut linear: BTreeMap<Slot, Scalar> = BTreeMap::new();
+  fn normalize(items: Vec<Item<C>>) -> Vec<Item<C>> {
+    let mut linear: BTreeMap<Slot, CurveScalar<C>> = BTreeMap::new();
     let mut products = vec![];
     for item in items {
       match item {
-        Item::Linear { c, s } => *linear.entry(s).or_insert(Scalar::ZERO) += c,
+        Item::Linear { c, s } => {
+          *linear.entry(s).or_insert(CurveScalar::<C>::ZERO) += c
+        },
         p @ Item::Product { .. } => products.push(p),
       }
     }
@@ -829,7 +849,7 @@ impl Lowerer {
     out.extend(
       linear
         .into_iter()
-        .filter(|&(_, c)| c != Scalar::ZERO)
+        .filter(|&(_, c)| c != CurveScalar::<C>::ZERO)
         .map(|(s, c)| Item::Linear { c, s }),
     );
     out
@@ -837,10 +857,14 @@ impl Lowerer {
 
   /// Emit `Σ items + k = 0` as one span, or as full-row spans chained by
   /// carry slots. Every span holds at most one product, in its first lane.
-  fn relation(&mut self, items: Vec<Item>, k: Scalar) -> Result<(), String> {
+  fn relation(
+    &mut self,
+    items: Vec<Item<C>>,
+    k: CurveScalar<C>,
+  ) -> Result<(), String> {
     let items = Self::normalize(items);
     if items.is_empty() {
-      return if k == Scalar::ZERO {
+      return if k == CurveScalar::<C>::ZERO {
         Ok(())
       } else {
         Err("unsatisfiable relation".into())
@@ -857,7 +881,7 @@ impl Lowerer {
       if prods <= 1 && cells <= cap {
         let mut piece = std::mem::take(&mut rest);
         if let Some(c) = carry {
-          piece.push(Item::Linear { c: Scalar::ONE, s: c });
+          piece.push(Item::Linear { c: CurveScalar::<C>::ONE, s: c });
         }
         self.span(&piece, k, cells.div_ceil(4).max(1));
         return Ok(());
@@ -883,29 +907,42 @@ impl Lowerer {
         return Err("relation item does not fit a row".into());
       }
       if let Some(c) = carry {
-        piece.push(Item::Linear { c: Scalar::ONE, s: c });
+        piece.push(Item::Linear { c: CurveScalar::<C>::ONE, s: c });
       }
       let terms = piece.iter().flat_map(Item::terms).collect();
       let next = self.new_slot(SlotDef::Sum(terms, k));
-      piece.push(Item::Linear { c: -Scalar::ONE, s: next });
+      piece.push(Item::Linear { c: -CurveScalar::<C>::ONE, s: next });
       self.span(&piece, k, self.lanes);
       *self.stats.entry("carries").or_default() += 1;
-      k = Scalar::ZERO;
+      k = CurveScalar::<C>::ZERO;
       carry = Some(next);
     }
   }
 
-  fn span(&mut self, items: &[Item], k: Scalar, n: usize) {
-    let mut lanes: Vec<(Scalar, [Scalar; 4], Scalar, [Option<Slot>; 4])> =
-      vec![(Scalar::ZERO, [Scalar::ZERO; 4], Scalar::ZERO, [None; 4]); n];
+  fn span(&mut self, items: &[Item<C>], k: CurveScalar<C>, n: usize) {
+    #[allow(clippy::type_complexity)]
+    let mut lanes: Vec<(
+      CurveScalar<C>,
+      [CurveScalar<C>; 4],
+      CurveScalar<C>,
+      [Option<Slot>; 4],
+    )> = vec![
+      (
+        CurveScalar::<C>::ZERO,
+        [CurveScalar::<C>::ZERO; 4],
+        CurveScalar::<C>::ZERO,
+        [None; 4],
+      );
+      n
+    ];
     let mut free: Vec<(usize, usize)> = vec![];
     let mut product = false;
     for item in items {
       if let Item::Product { c, a, b, ca, cb } = *item {
         lanes[0] = (
           c,
-          [ca, cb, Scalar::ZERO, Scalar::ZERO],
-          Scalar::ZERO,
+          [ca, cb, CurveScalar::<C>::ZERO, CurveScalar::<C>::ZERO],
+          CurveScalar::<C>::ZERO,
           [Some(a), Some(b), None, None],
         );
         product = true;
@@ -924,7 +961,7 @@ impl Lowerer {
       }
     }
     lanes[0].2 = k;
-    let lanes: Vec<LaneUse> = lanes
+    let lanes: Vec<LaneUse<C>> = lanes
       .into_iter()
       .map(|(qm, q, qc, cells)| LaneUse::Gate { qm, q, qc, cells })
       .collect();
@@ -933,7 +970,7 @@ impl Lowerer {
   }
 
   /// First-fit placement of a span (or a lane message) into gate rows.
-  fn place(&mut self, lanes: Vec<LaneUse>) {
+  fn place(&mut self, lanes: Vec<LaneUse<C>>) {
     let n = lanes.len();
     let found = self
       .open
@@ -958,19 +995,19 @@ impl Lowerer {
     }
   }
 
-  fn message(&mut self, d: &Demand) -> Result<(), String> {
+  fn message(&mut self, d: &Demand<C>) -> Result<(), String> {
     let w = self.width;
     if d.args.len() < 2 {
       return Err("lookup without [tag, id] prefix".into());
     }
-    let tag = canonical(
+    let tag = canonical_for::<C>(
       d.args[0]
         .terms
         .is_empty()
         .then_some(d.args[0].k)
         .ok_or("non-constant lookup tag")?,
     )?;
-    let id = canonical(
+    let id = canonical_for::<C>(
       d.args[1]
         .terms
         .is_empty()
@@ -994,9 +1031,13 @@ impl Lowerer {
       return Err("unknown lookup tag".into());
     };
     let (mk, mc, mult) = match (&d.mult.terms[..], d.mult.k) {
-      ([], k) => (k, Scalar::ZERO, None),
+      ([], k) => (k, CurveScalar::<C>::ZERO, None),
       ([(a, c)], k) => (k, *c, Some(self.cell(*a)?)),
-      _ => (Scalar::ZERO, Scalar::ONE, Some(self.exact_cell(&d.mult)?)),
+      _ => (
+        CurveScalar::<C>::ZERO,
+        CurveScalar::<C>::ONE,
+        Some(self.exact_cell(&d.mult)?),
+      ),
     };
     let first_const =
       d.args.get(2).and_then(|f| f.terms.is_empty().then_some(f.k));
@@ -1011,8 +1052,8 @@ impl Lowerer {
     }
     let mcell = mult;
     let base_ts = match target {
-      Target::Rom(_) => ts(ROM, id),
-      _ => ts(CALL, id),
+      Target::Rom(_) => ts::<C>(ROM, id),
+      _ => ts::<C>(CALL, id),
     };
     let (placement, chunks, key) = if p <= 3 {
       let mut cells = [None; 4];
@@ -1053,21 +1094,21 @@ impl Lowerer {
         // when its multiplicity is 0 or 1: `M² − M = 0` with `M = mk + mc·x`.
         match mcell {
           None => {
-            if mk != Scalar::ZERO && mk != Scalar::ONE {
+            if mk != CurveScalar::<C>::ZERO && mk != CurveScalar::<C>::ONE {
               return Err(
                 "chunked send with a non-boolean constant multiplicity".into(),
               );
             }
           },
           Some(x) => {
-            let two = Scalar::from_u64(2);
+            let two = CurveScalar::<C>::from_u64(2);
             self.relation(
               vec![Item::Product {
                 c: mc * mc,
                 a: x,
                 b: x,
                 ca: two * mk * mc - mc,
-                cb: Scalar::ZERO,
+                cb: CurveScalar::<C>::ZERO,
               }],
               mk * mk - mk,
             )?;
@@ -1089,7 +1130,7 @@ impl Lowerer {
         } else {
           id + (c as u64 + 1) * CHUNK_STRIDE
         };
-        let t = ts(if rom { ROM } else { CALL }, sub);
+        let t = ts::<C>(if rom { ROM } else { CALL }, sub);
         self.msg_rows.push(Row::Message {
           ts: t,
           mk,
@@ -1117,7 +1158,11 @@ impl Lowerer {
 }
 
 /// Evaluate `terms + k` from already-known slot values.
-pub fn evaluate(terms: &[Term], k: Scalar, values: &[Scalar]) -> Scalar {
+pub fn evaluate<C: AiurCurve>(
+  terms: &[Term<C>],
+  k: CurveScalar<C>,
+  values: &[CurveScalar<C>],
+) -> CurveScalar<C> {
   terms.iter().fold(k, |acc, t| match *t {
     Term::Linear(c, s) => acc + c * values[s as usize],
     Term::Product(c, a, b) => acc + c * values[a as usize] * values[b as usize],
@@ -1125,12 +1170,12 @@ pub fn evaluate(terms: &[Term], k: Scalar, values: &[Scalar]) -> Scalar {
 }
 
 /// Evaluate every node of a one-row graph on a wide row.
-fn eval_graph(
-  g: &ConstraintGraph<Scalar>,
-  row: &[Scalar],
+fn eval_graph<C: AiurCurve>(
+  g: &ConstraintGraph<CurveScalar<C>>,
+  row: &[CurveScalar<C>],
   nodes: &[NodeId],
-) -> Vec<Scalar> {
-  let mut v: Vec<Scalar> = Vec::with_capacity(g.nodes.len());
+) -> Vec<CurveScalar<C>> {
+  let mut v: Vec<CurveScalar<C>> = Vec::with_capacity(g.nodes.len());
   let last = nodes.iter().map(|n| n.index()).max().unwrap_or(0);
   for node in &g.nodes[..=last] {
     let x = match *node {
@@ -1140,7 +1185,7 @@ fn eval_graph(
       Node::Sub(a, b) => v[a.index()] - v[b.index()],
       Node::Mul(a, b) => v[a.index()] * v[b.index()],
       Node::Neg(a) => -v[a.index()],
-      _ => Scalar::ZERO,
+      _ => CurveScalar::<C>::ZERO,
     };
     v.push(x);
   }
@@ -1181,17 +1226,17 @@ struct Region {
   label_base: u64,
 }
 
-struct LeanFixed {
-  fixed: RowMajorMatrix<Scalar>,
-  request: Vec<Vec<Scalar>>,
+struct LeanFixed<C: AiurCurve> {
+  fixed: RowMajorMatrix<CurveScalar<C>>,
+  request: Vec<Vec<CurveScalar<C>>>,
   /// The map and ROM tables of `Periodic.narrow_heap_sound_compact`, when the
   /// export has them; otherwise the tables are [`Backend::stacked`].
-  compact: Option<[CompactTable; 2]>,
+  compact: Option<[CompactTable<C>; 2]>,
   /// The exported shard circuits (`S.circuit k`), one per shard, and the
   /// compact table circuits (`Compact.circuit W`), map table first: the
   /// circuits proved, read literally.
-  narrow: Vec<lean::Graph>,
-  compact_circuits: Vec<lean::Graph>,
+  narrow: Vec<lean::Graph<C>>,
+  compact_circuits: Vec<lean::Graph<C>>,
 }
 
 /// A compact table exported by the Lean pass (`Periodic.Compact`,
@@ -1202,23 +1247,23 @@ struct LeanFixed {
 /// `selW`, the row's code and cells `0 … n − 1`, exactly the exported
 /// matrix. The map table has `n = W − 1`, the ROM table `n = 1`.
 #[derive(Clone)]
-pub struct CompactTable {
+pub struct CompactTable<C: AiurCurve = Bn254Curve> {
   pub n_fixed: usize,
   pub main_width: usize,
   pub rows: usize,
   /// The exported fixed rows, zero-padded to [`Self::height`].
-  pub fixed: RowMajorMatrix<Scalar>,
+  pub fixed: RowMajorMatrix<CurveScalar<C>>,
 }
 
-impl CompactTable {
+impl<C: AiurCurve> CompactTable<C> {
   pub fn height(&self) -> usize {
     self.rows.next_power_of_two().max(MIN_TABLE_HEIGHT)
   }
 }
 
-struct MapInfo {
+struct MapInfo<C: AiurCurve> {
   callable: usize,
-  rows: Vec<Vec<Scalar>>,
+  rows: Vec<Vec<CurveScalar<C>>>,
 }
 
 /// Rows of a stacked table, padded to a power of two, at least
@@ -1266,18 +1311,21 @@ impl Stacked {
   pub fn height(&self) -> usize {
     self.rows.next_power_of_two().max(MIN_TABLE_HEIGHT)
   }
-  fn fixed_width(&self, data: &[Vec<Scalar>]) -> usize {
+  fn fixed_width<C: AiurCurve>(&self, data: &[Vec<CurveScalar<C>>]) -> usize {
     2 + data.first().map_or(0, Vec::len)
   }
   /// `subOf`: chunk subs are `sub + (c+1)·2^32` on calls and `sub + c·2^32`
   /// on the ROM.
-  pub fn code(&self, c: usize) -> Scalar {
+  pub fn code_for<C: AiurCurve>(&self, c: usize) -> CurveScalar<C> {
     let sub = match (self.chunked(), self.tag == ROM) {
       (false, _) => self.sub,
       (true, true) => self.sub + c as u64 * CHUNK_STRIDE,
       (true, false) => self.sub + (c as u64 + 1) * CHUNK_STRIDE,
     };
-    ts(self.tag, sub)
+    ts::<C>(self.tag, sub)
+  }
+  pub fn code(&self, c: usize) -> Scalar {
+    self.code_for::<Bn254Curve>(c)
   }
 }
 
@@ -1304,10 +1352,10 @@ struct Unrolled {
 /// `s` cancel body `s − 1`'s dropped self-call (multiplicities `−1` and `+1`
 /// on identical tuples), which the soundness argument for the unrolled
 /// circuit pairs up (`aiur-template-lean-plan.md` §5e).
-fn compress_bodies<'g>(
-  g: &'g ConstraintGraph<Scalar>,
+fn compress_bodies<'g, C: AiurCurve>(
+  g: &'g ConstraintGraph<CurveScalar<C>>,
   u: &Unrolled,
-) -> Result<Vec<Body<'g>>, String> {
+) -> Result<Vec<Body<'g, C>>, String> {
   let rvars: Vec<u32> = g.lookups[0].args[2..]
     .iter()
     .map(|a| match g.nodes[a.index()] {
@@ -1324,12 +1372,12 @@ fn compress_bodies<'g>(
     (0..u.stages)
       .map(|s| {
         let mut subst = HashMap::new();
-        subst.insert(sel_col, Scalar::from_bool(s + 1 < u.stages));
-        subst.insert(act_col, Scalar::ONE);
+        subst.insert(sel_col, CurveScalar::<C>::from_bool(s + 1 < u.stages));
+        subst.insert(act_col, CurveScalar::<C>::ONE);
         if s == 0 {
-          subst.insert(stage_col, Scalar::ZERO);
+          subst.insert(stage_col, CurveScalar::<C>::ZERO);
         } else {
-          subst.insert(recv_mult_col, Scalar::ONE);
+          subst.insert(recv_mult_col, CurveScalar::<C>::ONE);
         }
         let alias = if s == 0 {
           vec![]
@@ -1351,13 +1399,13 @@ fn compress_bodies<'g>(
   )
 }
 
-pub struct Backend<'c, 'p, 'a> {
-  compiler: &'c Compiler<'p, 'a>,
-  plan: &'p TracePlan<'a, Bn254>,
+pub struct Backend<'c, 'p, 'a, F: AiurField = Bn254> {
+  compiler: &'c Compiler<'p, 'a, F>,
+  plan: &'p TracePlan<'a, F>,
   pub config: Config,
-  pub templates: Vec<Template>,
+  pub templates: Vec<Template<F::Curve>>,
   /// The graph each function circuit's template is lowered from.
-  graphs: Vec<ConstraintGraph<Scalar>>,
+  graphs: Vec<ConstraintGraph<CurveScalar<F::Curve>>>,
   unrolled: Option<Unrolled>,
   regions: Vec<Region>,
   /// Instances of each function per shard.
@@ -1367,7 +1415,7 @@ pub struct Backend<'c, 'p, 'a> {
   pub height: usize,
   ids_per_shard: u64,
   labels_per_shard: u64,
-  maps: Vec<MapInfo>,
+  maps: Vec<MapInfo<F::Curve>>,
   memory_widths: Vec<usize>,
   callee_circuit: Vec<usize>,
   /// The entry function's circuit when [`Config::entry`] is set.
@@ -1375,7 +1423,7 @@ pub struct Backend<'c, 'p, 'a> {
   /// Function circuits in region order.
   order: Vec<usize>,
   /// The shared fixed matrix and request of an adopted Lean export.
-  lean: Option<LeanFixed>,
+  lean: Option<LeanFixed<F::Curve>>,
   /// Whether padding instances must copy a real instance (a template that
   /// all-zero cells do not satisfy).
   copy_padding: Vec<bool>,
@@ -1413,13 +1461,13 @@ impl Columns {
   }
 }
 
-impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
+impl<'c, 'p, 'a, F: AiurField> Backend<'c, 'p, 'a, F> {
   /// The backend over this crate's own lowering of the compiler circuits
   /// (`compile_graph`): for sizing a configuration, for the backend's tests
   /// and as a cross-check of a Lean export ([`Self::from_lean`] proves).
   pub fn new(
-    compiler: &'c Compiler<'p, 'a>,
-    plan: &'p TracePlan<'a, Bn254>,
+    compiler: &'c Compiler<'p, 'a, F>,
+    plan: &'p TracePlan<'a, F>,
     config: Config,
   ) -> Result<Self, String> {
     Self::with_graphs(compiler, plan, config, None)
@@ -1428,11 +1476,12 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
   /// The backend over `graphs`, one per function circuit in compiler
   /// circuit order, or over `compile_graph` of the compiler circuits.
   pub fn with_graphs(
-    compiler: &'c Compiler<'p, 'a>,
-    plan: &'p TracePlan<'a, Bn254>,
+    compiler: &'c Compiler<'p, 'a, F>,
+    plan: &'p TracePlan<'a, F>,
     config: Config,
-    graphs: Option<Vec<ConstraintGraph<Scalar>>>,
+    graphs: Option<Vec<ConstraintGraph<CurveScalar<F::Curve>>>>,
   ) -> Result<Self, String> {
+    let field = F::default();
     let w = config.width;
     let nf = compiler.function_circuits();
     if config.capacities.len() != nf {
@@ -1440,7 +1489,7 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
     }
     let program = plan.program().program();
     let functions = program.functions.len();
-    let params = extension_params::<KzgConfig>();
+    let params = extension_params::<KzgConfig<F::Curve>>();
     let layout = plan.layout()?;
     let callee_circuit: Vec<usize> = plan
       .function_chips()
@@ -1467,7 +1516,7 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
       let g = &graphs[circuit];
       let var = |n: NodeId| match g.nodes[n.index()] {
         Node::Var(c) => Some(c.index as usize),
-        Node::Sub(z, x) if matches!(g.nodes[z.index()], Node::Const(k) if k == Scalar::ZERO) => {
+        Node::Sub(z, x) if matches!(g.nodes[z.index()], Node::Const(k) if k == CurveScalar::<F::Curve>::ZERO) => {
           match g.nodes[x.index()] {
             Node::Var(c) => Some(c.index as usize),
             _ => None,
@@ -1486,33 +1535,35 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
       let calls: Vec<usize> = (1..g.lookups.len())
         .filter(|&j| constant(g.lookups[j].args[1]) == Some(function as u64))
         .collect();
-      let [selfcall] = calls[..] else {
-        return Err("Blake3::compress: expected one self-call".into());
-      };
-      let sel_col = var(g.lookups[selfcall].multiplicity)
-        .ok_or("self-call multiplicity is not a column")?;
-      let stage_col =
-        var(g.lookups[0].args[2]).ok_or("stage argument is not a column")?;
-      let recv_mult_col = var(g.lookups[0].multiplicity)
-        .ok_or("compress receive multiplicity is not a column")?;
-      let main_width = compiler.inputs()[circuit].main_width;
-      let stages = compress_stages(&program.functions[function])?;
-      unrolled = Some(Unrolled {
-        circuit,
-        function,
-        selfcall,
-        stage_col,
-        sel_col,
-        act_col: main_width - 2,
-        stages,
-        recv_mult_col,
-      });
+      if !calls.is_empty() {
+        let [selfcall] = calls[..] else {
+          return Err("Blake3::compress: expected one self-call".into());
+        };
+        let sel_col = var(g.lookups[selfcall].multiplicity)
+          .ok_or("self-call multiplicity is not a column")?;
+        let stage_col =
+          var(g.lookups[0].args[2]).ok_or("stage argument is not a column")?;
+        let recv_mult_col = var(g.lookups[0].multiplicity)
+          .ok_or("compress receive multiplicity is not a column")?;
+        let main_width = compiler.inputs()[circuit].main_width;
+        let stages = compress_stages(&program.functions[function])?;
+        unrolled = Some(Unrolled {
+          circuit,
+          function,
+          selfcall,
+          stage_col,
+          sel_col,
+          act_col: main_width - 2,
+          stages,
+          recv_mult_col,
+        });
+      }
     }
     let templates = (0..nf)
       .into_par_iter()
       .map(|c| {
         let name = &compiler.names()[c];
-        let bodies: Vec<Body<'_>> = match &unrolled {
+        let bodies: Vec<Body<'_, F::Curve>> = match &unrolled {
           Some(u) if u.circuit == c => compress_bodies(&graphs[c], u)?,
           _ => vec![Body {
             graph: &graphs[c],
@@ -1533,7 +1584,7 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
           }
           if let Some(u) = &unrolled
             && u.function == c
-            && m.first_const != Some(Scalar::ZERO)
+            && m.first_const != Some(CurveScalar::<F::Curve>::ZERO)
           {
             return Err("a caller enters Blake3::compress at a stage other than a constant 0".into());
           }
@@ -1623,7 +1674,7 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
           program.tables[def.input].rows[r]
             .iter()
             .chain(&program.tables[def.output].rows[r])
-            .map(|&x| Bn254.from_word(x))
+            .map(|&x| field.from_word(x))
             .collect()
         })
         .collect();
@@ -1689,7 +1740,7 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
   /// message multiplicity.
   fn zero_instance_ok(&self, f: usize) -> bool {
     let t = &self.templates[f];
-    let mut v = vec![Scalar::ZERO; t.slots.len()];
+    let mut v = vec![CurveScalar::<F::Curve>::ZERO; t.slots.len()];
     for (s, def) in t.slots.iter().enumerate() {
       if let SlotDef::Sum(terms, k) = def {
         v[s] = evaluate(terms, *k, &v);
@@ -1699,24 +1750,28 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
       Row::Gate { lanes, spans } => spans.iter().all(|&(start, n)| {
         lanes[start..start + n]
           .iter()
-          .fold(Scalar::ZERO, |acc, l| acc + lane_value(l, &v))
-          == Scalar::ZERO
+          .fold(CurveScalar::<F::Curve>::ZERO, |acc, l| acc + lane_value(l, &v))
+          == CurveScalar::<F::Curve>::ZERO
       }),
       Row::Message { .. } => true,
     });
-    lanes_ok && t.messages.iter().all(|m| m.multiplicity(&v) == Scalar::ZERO)
+    lanes_ok
+      && t
+        .messages
+        .iter()
+        .all(|m| m.multiplicity(&v) == CurveScalar::<F::Curve>::ZERO)
   }
 
   fn narrow_circuit(
     &self,
     shard: usize,
-    fixed: Option<RowMajorMatrix<Scalar>>,
-  ) -> CircuitInputs<Scalar> {
+    fixed: Option<RowMajorMatrix<CurveScalar<F::Curve>>>,
+  ) -> CircuitInputs<CurveScalar<F::Curve>> {
     let c = self.cols();
     let (w, l) = (c.w, c.l);
     let x = |i: usize| Expr::main(index(i));
     let q = |i: usize| Expr::preprocessed(index(i));
-    let k = |v: Scalar| Expr::constant(v);
+    let k = |v: CurveScalar<F::Curve>| Expr::constant(v);
     let lin = |m: usize| {
       let b = c.lane(m);
       q(b + 1) * x(4 * m)
@@ -1734,13 +1789,18 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
         e
       })
       .collect();
-    let copy_base = Scalar::from_u64(COPY)
-      + Scalar::from_u64(4) * Scalar::from_u64(self.label_offset(shard));
+    let copy_base = CurveScalar::<F::Curve>::from_u64(COPY)
+      + CurveScalar::<F::Curve>::from_u64(4)
+        * CurveScalar::<F::Curve>::from_u64(self.label_offset(shard));
     let mut lookups: Vec<_> = (0..w)
       .map(|j| {
         Lookup::push(
           q(c.mults() + j),
-          vec![k(copy_base) + k(Scalar::from_u64(4)) * q(c.labels() + j), x(j)],
+          vec![
+            k(copy_base)
+              + k(CurveScalar::<F::Curve>::from_u64(4)) * q(c.labels() + j),
+            x(j),
+          ],
         )
       })
       .collect();
@@ -1752,7 +1812,7 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
       ));
     }
     let r = c.row_msg();
-    let offset = Scalar::from_u64(self.id_offset(shard));
+    let offset = CurveScalar::<F::Curve>::from_u64(self.id_offset(shard));
     let mut args = vec![q(r), x(1) + q(r + 3) + q(r + 4) * k(offset)];
     args.extend((2..w).map(x));
     lookups.push(Lookup::push(q(r + 1) + q(r + 2) * x(0), args));
@@ -1761,14 +1821,15 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
     let mut input = CircuitInputs {
       main_width: w,
       preprocessed: Some(RowMajorMatrix::new(
-        vec![Scalar::ZERO; c.width()],
+        vec![CurveScalar::<F::Curve>::ZERO; c.width()],
         c.width(),
       )),
       constraints,
       lookups,
       ..Default::default()
     };
-    input.lookup_group_size = group_size(&input, self.config.lookup_budget);
+    input.lookup_group_size =
+      group_size_for::<F::Curve>(&input, self.config.lookup_budget);
     input.preprocessed = fixed;
     input
   }
@@ -1792,11 +1853,11 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
 
   /// Channel code of every bus and whether its messages occupy a lane, in
   /// first-use order over the templates in region order (`busesOf`).
-  pub fn buses(&self) -> Vec<(Scalar, bool)> {
-    let mut buses: Vec<(Scalar, bool)> = vec![];
+  pub fn buses(&self) -> Vec<(CurveScalar<F::Curve>, bool)> {
+    let mut buses: Vec<(CurveScalar<F::Curve>, bool)> = vec![];
     for &f in &self.order {
       for row in &self.templates[f].rows {
-        let uses: Vec<(Scalar, bool)> = match row {
+        let uses: Vec<(CurveScalar<F::Curve>, bool)> = match row {
           Row::Gate { lanes, .. } => lanes
             .iter()
             .filter_map(|l| match l {
@@ -1867,16 +1928,19 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
 
   /// Fixed columns of a stacked table: `sel`, `key = key_base + r`, then the
   /// map row's payload; zero on padding rows.
-  fn stacked_fixed(&self, t: &Stacked) -> RowMajorMatrix<Scalar> {
-    let data: &[Vec<Scalar>] = match t.source {
+  fn stacked_fixed(
+    &self,
+    t: &Stacked,
+  ) -> RowMajorMatrix<CurveScalar<F::Curve>> {
+    let data: &[Vec<CurveScalar<F::Curve>>] = match t.source {
       TableSource::Map(mi) => &self.maps[mi].rows,
       TableSource::Rom(_) => &[],
     };
     let fw = t.fixed_width(data);
-    let mut values = vec![Scalar::ZERO; t.height() * fw];
+    let mut values = vec![CurveScalar::<F::Curve>::ZERO; t.height() * fw];
     values.par_chunks_mut(fw).take(t.rows).enumerate().for_each(|(r, out)| {
-      out[0] = Scalar::ONE;
-      out[1] = Scalar::from_u64(t.key_base + r as u64);
+      out[0] = CurveScalar::<F::Curve>::ONE;
+      out[1] = CurveScalar::<F::Curve>::from_u64(t.key_base + r as u64);
       if let Some(d) = data.get(r) {
         out[2..2 + d.len()].copy_from_slice(d);
       }
@@ -1890,9 +1954,9 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
   fn stacked_circuit(
     &self,
     t: &Stacked,
-    buses: &[(Scalar, bool)],
-    fixed: RowMajorMatrix<Scalar>,
-  ) -> CircuitInputs<Scalar> {
+    buses: &[(CurveScalar<F::Curve>, bool)],
+    fixed: RowMajorMatrix<CurveScalar<F::Curve>>,
+  ) -> CircuitInputs<CurveScalar<F::Curve>> {
     let w = self.config.width;
     let var = |v: usize| {
       if v < t.main_width {
@@ -1903,7 +1967,7 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
     };
     let lookups = (0..t.slices.len())
       .map(|c| {
-        let code = t.code(c);
+        let code = t.code_for::<F::Curve>(c);
         let lane = buses.iter().find(|b| b.0 == code).is_some_and(|b| b.1);
         let len = if lane { 4 } else { w };
         let mut args = vec![Expr::constant(code)];
@@ -1911,7 +1975,10 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
           args.push(var(t.key_col()));
         }
         args.extend(t.slices[c].iter().map(|&v| var(v)));
-        args.resize(len.max(args.len()), Expr::constant(Scalar::ZERO));
+        args.resize(
+          len.max(args.len()),
+          Expr::constant(CurveScalar::<F::Curve>::ZERO),
+        );
         Lookup::pull(var(t.sel_col()) * var(0), args)
       })
       .collect();
@@ -1921,15 +1988,16 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
       lookups,
       ..Default::default()
     };
-    input.lookup_group_size = group_size(&input, self.config.lookup_budget);
+    input.lookup_group_size =
+      group_size_for::<F::Curve>(&input, self.config.lookup_budget);
     input
   }
 
   /// The shared narrow fixed matrix (local ids and labels).
-  pub fn narrow_fixed(&self) -> RowMajorMatrix<Scalar> {
+  pub fn narrow_fixed(&self) -> RowMajorMatrix<CurveScalar<F::Curve>> {
     let c = self.cols();
     let fw = c.width();
-    let mut values = vec![Scalar::ZERO; fw * self.height];
+    let mut values = vec![CurveScalar::<F::Curve>::ZERO; fw * self.height];
     for (f, (t, region)) in self.templates.iter().zip(&self.regions).enumerate()
     {
       let tr = t.rows.len();
@@ -1938,12 +2006,17 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
       // cells (each carries its slot's copy label, `System.labelAt`), and
       // whether the row holds the receive key.
       let roles = copy_roles(t);
-      let rows: Vec<(Vec<Scalar>, Vec<(usize, u64)>, bool)> = t
+      #[allow(clippy::type_complexity)]
+      let rows: Vec<(
+        Vec<CurveScalar<F::Curve>>,
+        Vec<(usize, u64)>,
+        bool,
+      )> = t
         .rows
         .iter()
         .enumerate()
         .map(|(r, row)| {
-          let mut out = vec![Scalar::ZERO; fw];
+          let mut out = vec![CurveScalar::<F::Curve>::ZERO; fw];
           let mut key = false;
           match row {
             Row::Gate { lanes, spans } => {
@@ -1966,7 +2039,7 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
               }
               for &(start, len) in spans {
                 for n in start..start + len {
-                  out[c.flag(start, n)] = Scalar::ONE;
+                  out[c.flag(start, n)] = CurveScalar::<F::Curve>::ONE;
                 }
               }
             },
@@ -1977,10 +2050,10 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
               out[b + 2] = *mc;
               if *receive_key {
                 key = true;
-                out[b + 4] = Scalar::ONE;
+                out[b + 4] = CurveScalar::<F::Curve>::ONE;
                 // `x1 = 0`: lane 0's linear part is `x1`, its own span.
-                out[c.lane(0) + 2] = Scalar::ONE;
-                out[c.flag(0, 0)] = Scalar::ONE;
+                out[c.lane(0) + 2] = CurveScalar::<F::Curve>::ONE;
+                out[c.flag(0, 0)] = CurveScalar::<F::Curve>::ONE;
               }
             },
           }
@@ -2005,11 +2078,13 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
           let label0 =
             region.label_base + instance as u64 * t.logical_slots as u64;
           for &(j, slot) in labels {
-            out[c.labels() + j] = Scalar::from_u64(label0 + slot);
+            out[c.labels() + j] =
+              CurveScalar::<F::Curve>::from_u64(label0 + slot);
           }
           if *key {
-            out[c.row_msg() + 3] =
-              Scalar::from_u64(region.id_base + instance as u64);
+            out[c.row_msg() + 3] = CurveScalar::<F::Curve>::from_u64(
+              region.id_base + instance as u64,
+            );
           }
         });
     }
@@ -2035,7 +2110,7 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
   /// stacked tables.
   pub fn circuit_inputs(
     &self,
-  ) -> (Vec<CircuitInputs<Scalar>>, Vec<Option<usize>>) {
+  ) -> (Vec<CircuitInputs<CurveScalar<F::Curve>>>, Vec<Option<usize>>) {
     let fixed = match &self.lean {
       Some(l) => l.fixed.clone(),
       None => self.narrow_fixed(),
@@ -2047,7 +2122,7 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
   /// the backend instead of copying it.
   pub fn take_circuit_inputs(
     &mut self,
-  ) -> (Vec<CircuitInputs<Scalar>>, Vec<Option<usize>>) {
+  ) -> (Vec<CircuitInputs<CurveScalar<F::Curve>>>, Vec<Option<usize>>) {
     let fixed = match self.lean.as_mut() {
       Some(l) => {
         std::mem::replace(&mut l.fixed, RowMajorMatrix::new(vec![], 1))
@@ -2059,13 +2134,15 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
 
   fn inputs_with(
     &self,
-    fixed: RowMajorMatrix<Scalar>,
-  ) -> (Vec<CircuitInputs<Scalar>>, Vec<Option<usize>>) {
+    fixed: RowMajorMatrix<CurveScalar<F::Curve>>,
+  ) -> (Vec<CircuitInputs<CurveScalar<F::Curve>>>, Vec<Option<usize>>) {
     let budget = self.config.lookup_budget;
     let narrow =
-      |s: usize, fixed: Option<RowMajorMatrix<Scalar>>| match &self.lean {
-        Some(l) => l.narrow[s].circuit_inputs(fixed, budget),
-        None => self.narrow_circuit(s, fixed),
+      |s: usize, fixed: Option<RowMajorMatrix<CurveScalar<F::Curve>>>| {
+        match &self.lean {
+          Some(l) => l.narrow[s].circuit_inputs(fixed, budget),
+          None => self.narrow_circuit(s, fixed),
+        }
       };
     let mut out = vec![narrow(0, Some(fixed))];
     let mut shared = vec![None];
@@ -2094,7 +2171,7 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
   }
 
   /// The adopted compact tables, if the Lean export has them.
-  pub fn compact(&self) -> Option<&[CompactTable; 2]> {
+  pub fn compact(&self) -> Option<&[CompactTable<F::Curve>; 2]> {
     self.lean.as_ref().and_then(|l| l.compact.as_ref())
   }
 
@@ -2104,9 +2181,9 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
   /// fixed column `3 + j` for `j < n` and main column `1 + j − n` otherwise.
   fn compact_circuit(
     &self,
-    t: &CompactTable,
-    fixed: RowMajorMatrix<Scalar>,
-  ) -> CircuitInputs<Scalar> {
+    t: &CompactTable<F::Curve>,
+    fixed: RowMajorMatrix<CurveScalar<F::Curve>>,
+  ) -> CircuitInputs<CurveScalar<F::Curve>> {
     let w = self.config.width;
     let n = t.n_fixed;
     let cell = |j: usize| {
@@ -2130,7 +2207,8 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
       lookups,
       ..Default::default()
     };
-    input.lookup_group_size = group_size(&input, self.config.lookup_budget);
+    input.lookup_group_size =
+      group_size_for::<F::Curve>(&input, self.config.lookup_budget);
     input
   }
 
@@ -2143,7 +2221,7 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
   /// about which entry a row holds.
   pub fn compact_traces(
     &self,
-    traces: &mut Vec<RowMajorMatrix<Scalar>>,
+    traces: &mut Vec<RowMajorMatrix<CurveScalar<F::Curve>>>,
   ) -> Result<(), String> {
     let Some([map, rom]) = self.compact() else { return Ok(()) };
     let stacked = self.stacked();
@@ -2151,9 +2229,13 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
       .len()
       .checked_sub(stacked.len())
       .ok_or("fewer traces than stacked tables")?;
-    let tables: Vec<RowMajorMatrix<Scalar>> = traces.split_off(start);
+    let tables: Vec<RowMajorMatrix<CurveScalar<F::Curve>>> =
+      traces.split_off(start);
     let w = self.config.width;
-    fn fixed_row(t: &CompactTable, r: usize) -> Result<&[Scalar], String> {
+    fn fixed_row<C: AiurCurve>(
+      t: &CompactTable<C>,
+      r: usize,
+    ) -> Result<&[CurveScalar<C>], String> {
       if r >= t.rows {
         return Err("compact table has fewer rows than its parts".into());
       }
@@ -2161,7 +2243,7 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
       Ok(&t.fixed.values[r * fw..(r + 1) * fw])
     }
     // Map table: one count column.
-    let mut counts = vec![Scalar::ZERO; map.height()];
+    let mut counts = vec![CurveScalar::<F::Curve>::ZERO; map.height()];
     let mut r = 0;
     for (t, trace) in stacked.iter().zip(&tables) {
       let TableSource::Map(mi) = t.source else { continue };
@@ -2177,8 +2259,10 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
           None => {
             let f = fixed_row(map, r)?;
             let mut cells = payload.clone();
-            cells.resize(w - 1, Scalar::ZERO);
-            if f[2] != ts(CALL, t.sub) || f[3..3 + w - 1] != cells[..] {
+            cells.resize(w - 1, CurveScalar::<F::Curve>::ZERO);
+            if f[2] != ts::<F::Curve>(CALL, t.sub)
+              || f[3..3 + w - 1] != cells[..]
+            {
               return Err(format!(
                 "compact map row {r} is not claim {i} of map {}",
                 t.sub
@@ -2188,13 +2272,15 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
             r += 1;
           },
           Some(chunks) => {
-            let key = Scalar::from_u64(t.key_base + i as u64);
+            let key = CurveScalar::<F::Curve>::from_u64(t.key_base + i as u64);
             for (c, chunk) in chunks.iter().enumerate() {
               let f = fixed_row(map, r)?;
               let mut cells = vec![key];
               cells.extend_from_slice(chunk);
-              cells.resize(w - 1, Scalar::ZERO);
-              if f[2] != t.code(c) || f[3..3 + w - 1] != cells[..] {
+              cells.resize(w - 1, CurveScalar::<F::Curve>::ZERO);
+              if f[2] != t.code_for::<F::Curve>(c)
+                || f[3..3 + w - 1] != cells[..]
+              {
                 return Err(format!(
                   "compact map row {r} is not chunk {c} of claim {i} of map {}",
                   t.sub
@@ -2218,7 +2304,7 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
     if mw != w - 1 || rom.n_fixed != 1 {
       return Err("compact ROM table shape".into());
     }
-    let mut values = vec![Scalar::ZERO; rom.height() * mw];
+    let mut values = vec![CurveScalar::<F::Curve>::ZERO; rom.height() * mw];
     let mut r = 0;
     for (t, trace) in stacked.iter().zip(&tables) {
       let TableSource::Rom(_) = t.source else { continue };
@@ -2229,8 +2315,13 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
         let words = &src[1..];
         for c in 0..nrows {
           let f = fixed_row(rom, r)?;
-          let code = if nrows == 1 { ts(ROM, t.sub) } else { t.code(c) };
-          if f[2] != code || f[3] != Scalar::from_u64(a as u64) {
+          let code = if nrows == 1 {
+            ts::<F::Curve>(ROM, t.sub)
+          } else {
+            t.code_for::<F::Curve>(c)
+          };
+          if f[2] != code || f[3] != CurveScalar::<F::Curve>::from_u64(a as u64)
+          {
             return Err(format!(
               "compact ROM row {r} is not chunk {c} of address {a} of width {width}"
             ));
@@ -2261,8 +2352,9 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
   /// Dimensions without materializing fixed columns; the shared fixed
   /// matrix is counted once.
   pub fn counts(&self) -> Vec<CircuitCount> {
-    let dummy = |w: usize| RowMajorMatrix::new(vec![Scalar::ZERO; w], w);
-    let mut narrow = count(
+    let dummy =
+      |w: usize| RowMajorMatrix::new(vec![CurveScalar::<F::Curve>::ZERO; w], w);
+    let mut narrow = count_for::<F::Curve>(
       "narrow",
       &self.narrow_circuit(0, Some(dummy(self.cols().width()))),
       self.rows_per_shard * self.shards,
@@ -2279,7 +2371,7 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
         TableSource::Map(mi) => t.fixed_width(&self.maps[mi].rows),
         TableSource::Rom(_) => 2,
       };
-      out.push(count(
+      out.push(count_for::<F::Curve>(
         name,
         &self.stacked_circuit(t, &buses, dummy(fw)),
         t.rows,
@@ -2291,7 +2383,7 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
 
   fn instances(
     &self,
-    wide: &[RowMajorMatrix<Scalar>],
+    wide: &[RowMajorMatrix<CurveScalar<F::Curve>>],
     raw: &[usize],
   ) -> Result<Vec<Vec<Vec<usize>>>, String> {
     let nf = self.templates.len();
@@ -2301,20 +2393,21 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
     if let Some(u) = &self.unrolled {
       let g = &self.graphs[u.circuit];
       let m = &wide[u.circuit];
-      let rows: Vec<&[Scalar]> = (0..raw[u.circuit].min(m.height()))
+      let rows: Vec<&[CurveScalar<F::Curve>]> = (0..raw[u.circuit]
+        .min(m.height()))
         .map(|r| &m.values[r * m.width..(r + 1) * m.width])
         .collect();
       let recv: Vec<NodeId> = g.lookups[0].args[2..].to_vec();
       let call: Vec<NodeId> = g.lookups[u.selfcall].args[2..].to_vec();
-      let by_payload: HashMap<Vec<Scalar>, usize> = rows
+      let by_payload: HashMap<Vec<CurveScalar<F::Curve>>, usize> = rows
         .par_iter()
         .enumerate()
-        .map(|(r, row)| (eval_graph(g, row, &recv), r))
+        .map(|(r, row)| (eval_graph::<F::Curve>(g, row, &recv), r))
         .collect();
       let starts: Vec<usize> = (0..rows.len())
         .filter(|&r| {
-          rows[r][u.stage_col] == Scalar::ZERO
-            && rows[r][u.act_col] == Scalar::ONE
+          rows[r][u.stage_col] == CurveScalar::<F::Curve>::ZERO
+            && rows[r][u.act_col] == CurveScalar::<F::Curve>::ONE
         })
         .collect();
       let chains = starts
@@ -2323,16 +2416,18 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
           let mut chain = vec![r0];
           for s in 0..u.stages {
             let r = *chain.last().unwrap();
-            if rows[r][u.sel_col] != Scalar::from_bool(s + 1 < u.stages)
-              || rows[r][u.act_col] != Scalar::ONE
-              || (s > 0 && rows[r][u.recv_mult_col] != Scalar::ONE)
+            if rows[r][u.sel_col]
+              != CurveScalar::<F::Curve>::from_bool(s + 1 < u.stages)
+              || rows[r][u.act_col] != CurveScalar::<F::Curve>::ONE
+              || (s > 0
+                && rows[r][u.recv_mult_col] != CurveScalar::<F::Curve>::ONE)
             {
               return Err(format!(
                 "compression stage {s} does not match its unrolled body"
               ));
             }
             if s + 1 < u.stages {
-              let next = eval_graph(g, rows[r], &call);
+              let next = eval_graph::<F::Curve>(g, rows[r], &call);
               chain.push(
                 *by_payload
                   .get(&next)
@@ -2351,22 +2446,22 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
   fn slot_values(
     &self,
     f: usize,
-    rows: &[&[Scalar]],
+    rows: &[&[CurveScalar<F::Curve>]],
     zero: bool,
-  ) -> Vec<Scalar> {
+  ) -> Vec<CurveScalar<F::Curve>> {
     let t = &self.templates[f];
-    let mut v = vec![Scalar::ZERO; t.slots.len()];
+    let mut v = vec![CurveScalar::<F::Curve>::ZERO; t.slots.len()];
     for (s, def) in t.slots.iter().enumerate() {
       v[s] = match def {
         SlotDef::Column { body, col } => {
           if zero {
-            Scalar::ZERO
+            CurveScalar::<F::Curve>::ZERO
           } else {
             rows[*body][*col]
           }
         },
         SlotDef::Sum(terms, k) => evaluate(terms, *k, &v),
-        SlotDef::Key(_) => Scalar::ZERO,
+        SlotDef::Key(_) => CurveScalar::<F::Curve>::ZERO,
       };
     }
     v
@@ -2376,7 +2471,7 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
   pub fn admit(
     &self,
     instances: &[Vec<Vec<usize>>],
-    record: &Execution<Bn254>,
+    record: &Execution<F>,
   ) -> Result<(), String> {
     for (f, inst) in instances.iter().enumerate() {
       if inst.len() > self.per_shard[f] * self.shards {
@@ -2405,18 +2500,24 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
     (n / self.per_shard[f], n % self.per_shard[f])
   }
 
-  pub fn global_id(&self, f: usize, n: usize) -> Scalar {
+  pub fn global_id(&self, f: usize, n: usize) -> CurveScalar<F::Curve> {
     let (s, i) = self.place_of(f, n);
-    Scalar::from_u64(self.id_offset(s) + self.regions[f].id_base + i as u64)
+    CurveScalar::<F::Curve>::from_u64(
+      self.id_offset(s) + self.regions[f].id_base + i as u64,
+    )
   }
 
   /// Public claims in narrow tuple form: `[CALL + 4f, payload]`, or keyed
   /// chunks under `key` (the entry instance's global id).
-  pub fn claims(&self, claim: &[Scalar], key: Scalar) -> Vec<Vec<Scalar>> {
+  pub fn claims(
+    &self,
+    claim: &[CurveScalar<F::Curve>],
+    key: CurveScalar<F::Curve>,
+  ) -> Vec<Vec<CurveScalar<F::Curve>>> {
     let w = self.config.width;
     let f = claim[1].canonical_u64().unwrap_or(u64::MAX);
     if claim.len() - 2 < w {
-      let mut c = vec![ts(CALL, f)];
+      let mut c = vec![ts::<F::Curve>(CALL, f)];
       c.extend_from_slice(&claim[2..]);
       return vec![c];
     }
@@ -2424,7 +2525,8 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
       .chunks(w - 2)
       .enumerate()
       .map(|(j, chunk)| {
-        let mut c = vec![ts(CALL, f + (j as u64 + 1) * CHUNK_STRIDE), key];
+        let mut c =
+          vec![ts::<F::Curve>(CALL, f + (j as u64 + 1) * CHUNK_STRIDE), key];
         c.extend_from_slice(chunk);
         c
       })
@@ -2433,29 +2535,37 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
 
   /// Narrow main traces (in [`Self::circuit_inputs`] order) and the entry
   /// instance's global id.
+  #[allow(clippy::type_complexity)]
   pub fn witness(
     &self,
-    record: &Execution<Bn254>,
+    record: &Execution<F>,
     entry: &str,
-    args: &[Scalar],
-  ) -> Result<(Vec<RowMajorMatrix<Scalar>>, Scalar), String> {
+    args: &[CurveScalar<F::Curve>],
+  ) -> Result<
+    (Vec<RowMajorMatrix<CurveScalar<F::Curve>>>, CurveScalar<F::Curve>),
+    String,
+  > {
     let wide = self.compiler.generate(record, entry, args)?;
     self.witness_from_wide(&wide, entry, args, record)
   }
 
+  #[allow(clippy::type_complexity)]
   pub fn witness_from_wide(
     &self,
-    wide: &[RowMajorMatrix<Scalar>],
+    wide: &[RowMajorMatrix<CurveScalar<F::Curve>>],
     entry: &str,
-    args: &[Scalar],
-    record: &Execution<Bn254>,
-  ) -> Result<(Vec<RowMajorMatrix<Scalar>>, Scalar), String> {
+    args: &[CurveScalar<F::Curve>],
+    record: &Execution<F>,
+  ) -> Result<
+    (Vec<RowMajorMatrix<CurveScalar<F::Curve>>>, CurveScalar<F::Curve>),
+    String,
+  > {
     let w = self.config.width;
     let nf = self.templates.len();
     let raw = self.compiler.raw_row_counts(record)?;
     let mut instances = self.instances(wide, &raw)?;
     self.admit(&instances, record)?;
-    let row_of = |f: usize, rows: &[usize]| -> Vec<&[Scalar]> {
+    let row_of = |f: usize, rows: &[usize]| -> Vec<&[CurveScalar<F::Curve>]> {
       let m = &wide[f];
       rows.iter().map(|&r| &m.values[r * m.width..(r + 1) * m.width]).collect()
     };
@@ -2476,7 +2586,7 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
         .iter()
         .position(|rows| {
           let v = self.slot_values(f, &row_of(f, rows), false);
-          recv.multiplicity(&v) != Scalar::ZERO
+          recv.multiplicity(&v) != CurveScalar::<F::Curve>::ZERO
             && recv
               .payload
               .iter()
@@ -2487,8 +2597,10 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
       instances[f].swap(0, root);
     }
     // Receive payload → global id, for every chunked receive.
-    let mut call_keys: HashMap<usize, HashMap<Vec<Scalar>, Scalar>> =
-      HashMap::new();
+    let mut call_keys: HashMap<
+      usize,
+      HashMap<Vec<CurveScalar<F::Curve>>, CurveScalar<F::Curve>>,
+    > = HashMap::new();
     for (f, (t, instances)) in self.templates.iter().zip(&instances).enumerate()
     {
       if t.messages[0].target != Target::Receive
@@ -2502,7 +2614,7 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
         .enumerate()
         .filter_map(|(n, rows)| {
           let v = self.slot_values(f, &row_of(f, rows), false);
-          (m.multiplicity(&v) != Scalar::ZERO).then(|| {
+          (m.multiplicity(&v) != CurveScalar::<F::Curve>::ZERO).then(|| {
             (
               m.payload.iter().map(|&p| v[p as usize]).collect::<Vec<_>>(),
               self.global_id(f, n),
@@ -2512,7 +2624,10 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
         .collect();
       call_keys.insert(f, h);
     }
-    let map_index: HashMap<usize, (usize, HashMap<&[Scalar], usize>)> = self
+    let map_index: HashMap<
+      usize,
+      (usize, HashMap<&[CurveScalar<F::Curve>], usize>),
+    > = self
       .maps
       .iter()
       .enumerate()
@@ -2529,70 +2644,74 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
     let map_ids = self.map_id_bases();
     // Values of every instance, padding included; the padding copy of a
     // real instance receives nothing.
-    let per_instance = |f: usize, n: usize| -> Result<Vec<Scalar>, String> {
-      let t = &self.templates[f];
-      let mut v = if n < instances[f].len() {
-        self.slot_values(f, &row_of(f, &instances[f][n]), false)
-      } else if self.copy_padding[f] {
-        let rows = instances[f].first().ok_or_else(|| {
-          format!(
-            "{}: padding needs one real instance",
-            self.compiler.names()[f]
-          )
-        })?;
-        let mut v = self.slot_values(f, &row_of(f, rows), false);
-        if let Some(m) = t.messages[0].mult {
-          v[m as usize] = Scalar::ZERO;
-          for (s, def) in t.slots.iter().enumerate() {
-            if let SlotDef::Sum(terms, k) = def {
-              v[s] = evaluate(terms, *k, &v);
+    let per_instance =
+      |f: usize, n: usize| -> Result<Vec<CurveScalar<F::Curve>>, String> {
+        let t = &self.templates[f];
+        let mut v = if n < instances[f].len() {
+          self.slot_values(f, &row_of(f, &instances[f][n]), false)
+        } else if self.copy_padding[f] {
+          let rows = instances[f].first().ok_or_else(|| {
+            format!(
+              "{}: padding needs one real instance",
+              self.compiler.names()[f]
+            )
+          })?;
+          let mut v = self.slot_values(f, &row_of(f, rows), false);
+          if let Some(m) = t.messages[0].mult {
+            v[m as usize] = CurveScalar::<F::Curve>::ZERO;
+            for (s, def) in t.slots.iter().enumerate() {
+              if let SlotDef::Sum(terms, k) = def {
+                v[s] = evaluate(terms, *k, &v);
+              }
             }
           }
-        }
-        if t.messages.iter().any(|m| {
-          matches!(m.target, Target::Call(_) | Target::Rom(_))
-            && m.multiplicity(&v) != Scalar::ZERO
-        }) {
-          return Err("copy padding would send calls".into());
-        }
-        v
-      } else {
-        self.slot_values(f, &[], true)
-      };
-      for (mi, m) in t.messages.iter().enumerate() {
-        let Some(k) = m.key else { continue };
-        if !matches!(t.slots[k as usize], SlotDef::Key(x) if x == mi)
-          || m.multiplicity(&v) == Scalar::ZERO
-        {
-          continue;
-        }
-        let payload: Vec<Scalar> =
-          m.payload.iter().map(|&p| v[p as usize]).collect();
-        v[k as usize] = match m.target {
-          Target::Call(c) => *call_keys
-            .get(&self.callee_circuit[c])
-            .and_then(|h| h.get(&payload))
-            .ok_or("chunked call without a callee instance")?,
-          Target::Map(c) => {
-            let (mi, h) =
-              map_index.get(&c).ok_or("chunked map call without a table")?;
-            let r = h
-              .get(payload.as_slice())
-              .ok_or("chunked map call outside its table")?;
-            Scalar::from_u64(map_ids[*mi] + *r as u64)
-          },
-          _ => return Err("unexpected key target".into()),
+          if t.messages.iter().any(|m| {
+            matches!(m.target, Target::Call(_) | Target::Rom(_))
+              && m.multiplicity(&v) != CurveScalar::<F::Curve>::ZERO
+          }) {
+            return Err("copy padding would send calls".into());
+          }
+          v
+        } else {
+          self.slot_values(f, &[], true)
         };
-      }
-      Ok(v)
-    };
-    let mut table_counts: Vec<Vec<Scalar>> =
-      self.maps.iter().map(|m| vec![Scalar::ZERO; m.rows.len()]).collect();
-    let mut rom_counts: Vec<HashMap<u64, Scalar>> =
+        for (mi, m) in t.messages.iter().enumerate() {
+          let Some(k) = m.key else { continue };
+          if !matches!(t.slots[k as usize], SlotDef::Key(x) if x == mi)
+            || m.multiplicity(&v) == CurveScalar::<F::Curve>::ZERO
+          {
+            continue;
+          }
+          let payload: Vec<CurveScalar<F::Curve>> =
+            m.payload.iter().map(|&p| v[p as usize]).collect();
+          v[k as usize] = match m.target {
+            Target::Call(c) => *call_keys
+              .get(&self.callee_circuit[c])
+              .and_then(|h| h.get(&payload))
+              .ok_or("chunked call without a callee instance")?,
+            Target::Map(c) => {
+              let (mi, h) =
+                map_index.get(&c).ok_or("chunked map call without a table")?;
+              let r = h
+                .get(payload.as_slice())
+                .ok_or("chunked map call outside its table")?;
+              CurveScalar::<F::Curve>::from_u64(map_ids[*mi] + *r as u64)
+            },
+            _ => return Err("unexpected key target".into()),
+          };
+        }
+        Ok(v)
+      };
+    let mut table_counts: Vec<Vec<CurveScalar<F::Curve>>> = self
+      .maps
+      .iter()
+      .map(|m| vec![CurveScalar::<F::Curve>::ZERO; m.rows.len()])
+      .collect();
+    let mut rom_counts: Vec<HashMap<u64, CurveScalar<F::Curve>>> =
       vec![HashMap::new(); self.memory_widths.len()];
     let mut traces = vec![];
     for s in 0..self.shards {
-      let mut values = vec![Scalar::ZERO; self.height * w];
+      let mut values = vec![CurveScalar::<F::Curve>::ZERO; self.height * w];
       for f in 0..nf {
         let t = &self.templates[f];
         let tr = t.rows.len();
@@ -2602,11 +2721,14 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
           .into_par_iter()
           .map(
             |i| -> Result<
-              (Vec<Scalar>, Vec<(usize, Vec<Scalar>, Scalar)>),
+              (
+                Vec<CurveScalar<F::Curve>>,
+                Vec<(usize, Vec<CurveScalar<F::Curve>>, CurveScalar<F::Curve>)>,
+              ),
               String,
             > {
               let v = per_instance(f, s * per + i)?;
-              let mut cells = vec![Scalar::ZERO; tr * w];
+              let mut cells = vec![CurveScalar::<F::Curve>::ZERO; tr * w];
               for (r, row) in t.rows.iter().enumerate() {
                 for (j, cell) in row.cells().iter().enumerate() {
                   if let Some(x) = cell {
@@ -2620,7 +2742,7 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
                 .filter(|m| matches!(m.target, Target::Map(_) | Target::Rom(_)))
                 .filter_map(|m| {
                   let mult = m.multiplicity(&v);
-                  (mult != Scalar::ZERO).then(|| {
+                  (mult != CurveScalar::<F::Curve>::ZERO).then(|| {
                     let id = match m.target {
                       Target::Map(c) | Target::Rom(c) => c,
                       _ => unreachable!(),
@@ -2652,7 +2774,9 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
               let addr = payload[0]
                 .canonical_u64()
                 .ok_or("non-canonical ROM address")?;
-              *rom_counts[b].entry(addr).or_insert(Scalar::ZERO) += mult;
+              *rom_counts[b]
+                .entry(addr)
+                .or_insert(CurveScalar::<F::Curve>::ZERO) += mult;
             } else {
               let (mi, h) = map_index.get(&id).ok_or("map without a table")?;
               let r = h
@@ -2670,20 +2794,21 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
       let height = t.height();
       match t.source {
         TableSource::Map(mi) => {
-          let mut counts = vec![Scalar::ZERO; height];
+          let mut counts = vec![CurveScalar::<F::Curve>::ZERO; height];
           counts[..t.rows].copy_from_slice(&table_counts[mi]);
           traces.push(RowMajorMatrix::new(counts, 1));
         },
         TableSource::Rom(b) => {
           let width = self.memory_widths[b];
           let m = &wide[rom_start + b];
-          let mut rom = vec![Scalar::ZERO; height * t.main_width];
+          let mut rom =
+            vec![CurveScalar::<F::Curve>::ZERO; height * t.main_width];
           rom.par_chunks_mut(t.main_width).take(t.rows).enumerate().for_each(
             |(addr, out)| {
               out[0] = rom_counts[b]
                 .get(&(addr as u64))
                 .copied()
-                .unwrap_or(Scalar::ZERO);
+                .unwrap_or(CurveScalar::<F::Curve>::ZERO);
               if addr < m.height() {
                 let src = &m.values[addr * m.width..(addr + 1) * m.width];
                 for (k, &x) in src[3..].iter().take(width).enumerate() {
@@ -2704,7 +2829,7 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
         .get(&f)
         .and_then(|h| h.get(&claim[2..]))
         .copied()
-        .unwrap_or(Scalar::ZERO)
+        .unwrap_or(CurveScalar::<F::Curve>::ZERO)
     };
     Ok((traces, claim_key))
   }
@@ -2742,10 +2867,14 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
   }
 }
 
-fn lane_value(l: &LaneUse, v: &[Scalar]) -> Scalar {
+fn lane_value<C: AiurCurve>(
+  l: &LaneUse<C>,
+  v: &[CurveScalar<C>],
+) -> CurveScalar<C> {
   match l {
     LaneUse::Gate { qm, q, qc, cells } => {
-      let x = |i: usize| cells[i].map_or(Scalar::ZERO, |s| v[s as usize]);
+      let x =
+        |i: usize| cells[i].map_or(CurveScalar::<C>::ZERO, |s| v[s as usize]);
       *qm * x(0) * x(1)
         + q[0] * x(0)
         + q[1] * x(1)
@@ -2753,13 +2882,13 @@ fn lane_value(l: &LaneUse, v: &[Scalar]) -> Scalar {
         + q[3] * x(3)
         + *qc
     },
-    _ => Scalar::ZERO,
+    _ => CurveScalar::<C>::ZERO,
   }
 }
 
 /// Copy multiplicity of every template cell: a slot with `o > 1` cells has
 /// `o − 1` at its first cell and `−1` at the others; single cells have 0.
-fn copy_roles(t: &Template) -> Vec<Vec<Scalar>> {
+fn copy_roles<C: AiurCurve>(t: &Template<C>) -> Vec<Vec<CurveScalar<C>>> {
   let mut seen = vec![false; t.slots.len()];
   t.rows
     .iter()
@@ -2770,12 +2899,14 @@ fn copy_roles(t: &Template) -> Vec<Vec<Scalar>> {
         .map(|cell| match cell {
           Some(s) if t.occurrences[*s as usize] > 1 => {
             if std::mem::replace(&mut seen[*s as usize], true) {
-              -Scalar::ONE
+              -CurveScalar::<C>::ONE
             } else {
-              Scalar::from_u64(u64::from(t.occurrences[*s as usize] - 1))
+              CurveScalar::<C>::from_u64(u64::from(
+                t.occurrences[*s as usize] - 1,
+              ))
             }
           },
-          _ => Scalar::ZERO,
+          _ => CurveScalar::<C>::ZERO,
         })
         .collect()
     })

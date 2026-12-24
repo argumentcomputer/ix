@@ -147,14 +147,74 @@ theorem choice_sound {parent count : Nat} {children : List ScopeId} {before afte
     apply List.mem_append_left
     apply List.mem_flatMap.mpr
     exact ⟨i, List.mem_range.mpr bounded, by simp⟩
-  have pair (i j : Nat) (iBound : i < count) (less : j < i) :
-      assignment (before.roles.size + i) * assignment (before.roles.size + j) = 0 := by
-    apply imposed (.mul (.var (before.roles.size + i)) (.var (before.roles.size + j)))
-    apply List.mem_append_left
-    apply List.mem_flatMap.mpr
-    exact ⟨i, List.mem_range.mpr iBound, by simp [less]⟩
-  have cover := imposed (.sub ((choiceSelectors before count).foldl Polynomial.add (.const 0))
-    enclosing.activation) (by simp [choiceEquations])
+  have prefixZero (i : Nat) (bounded : i < count) :
+      assignment (before.roles.size + i) * ∑ j : Fin i, assignment (before.roles.size + j) = 0 := by
+    cases i with
+    | zero => simp
+    | succ k =>
+      have hEq := imposed (.mul (.var (before.roles.size + (k + 1))) (choicePrefix before (k + 1))) (by
+        apply List.mem_append_left
+        apply List.mem_flatMap.mpr
+        exact ⟨k + 1, List.mem_range.mpr bounded, by simp⟩)
+      change assignment (before.roles.size + (k + 1)) *
+        ((choiceSelectors before (k + 1)).foldl Polynomial.add (.const 0)).denote assignment = 0 at hEq
+      rwa [choice_total_denote] at hEq
+  have hprefix : ∀ n, n ≤ count →
+      (∑ j : Fin n, assignment (before.roles.size + j) = 0 ∨
+       ∑ j : Fin n, assignment (before.roles.size + j) = 1) ∧
+      (∀ i j : Fin n, i ≠ j →
+        assignment (before.roles.size + i) * assignment (before.roles.size + j) = 0) ∧
+      (∑ j : Fin n, assignment (before.roles.size + j) = 0 →
+        ∀ j : Fin n, assignment (before.roles.size + j) = 0) := by
+    intro n
+    induction n with
+    | zero =>
+      intro _
+      exact ⟨Or.inl (by simp), fun i => i.elim0, fun _ i => i.elim0⟩
+    | succ n ih =>
+      intro hle
+      obtain ⟨hsumN, hexclN, hzeroN⟩ := ih (Nat.le_of_succ_le hle)
+      have hnLt : n < count := hle
+      have hbn : assignment (before.roles.size + n) = 0 ∨ assignment (before.roles.size + n) = 1 :=
+        (selector_boolean _).mp (bool n hnLt)
+      have hpn := prefixZero n hnLt
+      have hsumSucc :
+          ∑ j : Fin (n + 1), assignment (before.roles.size + j) =
+          (∑ j : Fin n, assignment (before.roles.size + j)) + assignment (before.roles.size + n) := by
+        simpa using Fin.sum_univ_castSucc (fun j : Fin (n + 1) => assignment (before.roles.size + j.val))
+      rcases hbn with hn0 | hn1
+      · refine ⟨?_, ?_, ?_⟩
+        · rw [hsumSucc, hn0, add_zero]; exact hsumN
+        · intro i j hne
+          by_cases hi : i.val < n
+          · by_cases hj : j.val < n
+            · exact hexclN ⟨i.val, hi⟩ ⟨j.val, hj⟩ (fun h => hne (Fin.ext (Fin.mk.inj h)))
+            · have hjEq : j.val = n := by omega
+              rw [hjEq, hn0, mul_zero]
+          · have hiEq : i.val = n := by omega
+            rw [hiEq, hn0, zero_mul]
+        · intro htot j
+          rw [hsumSucc, hn0, add_zero] at htot
+          by_cases hj : j.val < n
+          · exact hzeroN htot ⟨j.val, hj⟩
+          · have hjEq : j.val = n := by omega
+            rw [hjEq]; exact hn0
+      · have hprevZero : ∑ j : Fin n, assignment (before.roles.size + j) = 0 := by
+          simpa [hn1] using hpn
+        have hallPrev : ∀ j : Fin n, assignment (before.roles.size + j) = 0 := hzeroN hprevZero
+        refine ⟨Or.inr (by rw [hsumSucc, hprevZero, zero_add, hn1]), ?_, ?_⟩
+        · intro i j hne
+          by_cases hi : i.val < n
+          · rw [hallPrev ⟨i.val, hi⟩, zero_mul]
+          · have hj : j.val < n := by
+              have hneV : i.val ≠ j.val := fun h => hne (Fin.ext h)
+              omega
+            rw [hallPrev ⟨j.val, hj⟩, mul_zero]
+        · intro htot
+          rw [hsumSucc, hprevZero, zero_add, hn1] at htot
+          exact False.elim (one_ne_zero htot)
+  have cover := imposed (.sub (choicePrefix before count) enclosing.activation)
+    (by simp [choiceEquations])
   change ((choiceSelectors before count).foldl Polynomial.add (.const 0)).denote assignment -
     enclosing.activation.denote assignment = 0 at cover
   rw [choice_total_denote] at cover
@@ -165,11 +225,8 @@ theorem choice_sound {parent count : Nat} {children : List ScopeId} {before afte
   · intro i j different
     simp only [Fin.getElem_fin, choiceChildren_getElem, choiceState_child (by simpa using i.isLt),
       choiceState_child (by simpa using j.isLt), Circuit.ArithExpr.denote, Scalar.Circuit.ArithExpr.denote]
-    have distinct : i.val ≠ j.val := fun same => different (Fin.ext same)
-    rcases lt_or_gt_of_ne distinct with less | greater
-    · rw [mul_comm]
-      exact pair j i (by simpa using j.isLt) less
-    · exact pair i j (by simpa using i.isLt) greater
+    exact (hprefix count (le_refl _)).2.1 ⟨i.val, by simpa using i.isLt⟩ ⟨j.val, by simpa using j.isLt⟩
+      (fun h => different (Fin.ext (Fin.mk.inj h)))
   · have pointwise (i : Fin (choiceChildren before count).length) :
         (choiceState before parent enclosing count).activation (before.scopes.size + i) =
           .var (before.roles.size + i) := choiceState_child (by simpa using i.isLt)

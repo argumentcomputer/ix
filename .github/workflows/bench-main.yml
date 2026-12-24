@@ -49,7 +49,7 @@ env:
 
 jobs:
   # Skip spawning 15+ 32-CPU r8i.8xlarge benchmark runners on docs-only,
-  # workflow-only, or pure-proof (`IxVMRefinement/`) pushes to main.
+  # workflow-only, or pure-proof (`IxVM_A_Refinement/`) pushes to main.
   changes:
     runs-on: ubuntu-latest
     outputs:
@@ -66,11 +66,18 @@ jobs:
             bench:
               - 'Ix.lean'
               - 'Ix/**'
-              - 'IxC/**'
+              - 'IxCK/**'
               - 'Main.lean'
+              - 'FormalAiurKeys.lean'
+              - 'FormalCodegen.lean'
+              - 'tools/formal-aiur.keys'
+              - 'tools/ixvm-c.pin.json'
+              - 'tools/ixvm-c.certified-bindings.json'
+              - 'tools/ixvm-c-pgo.json'
               - 'Aiur/**'
-              - 'IxVM/**'
+              - 'IxVM_A/**'
               - 'MultiStark/**'
+              - 'IxCCAiur/**'
               - 'crates/**'
               - 'Benchmarks/**'
               - 'lean-toolchain'
@@ -79,7 +86,11 @@ jobs:
               - 'rust-toolchain.toml'
               - 'Cargo.toml'
               - 'Cargo.lock'
+              - '.cargo/**'
               - '.github/workflows/bench-main.yml'
+              # The measurement wrappers and the toolchain setup.
+              - '.github/scripts/**'
+              - '.github/actions/**'
       - id: plan
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -114,7 +125,7 @@ jobs:
           sccache: s3
           sticky_cache: |
             rust
-            custom,path=.lake,path=target
+            custom,path=.lake,path=Aiur/.lake,path=IxVM_A/.lake,path=MultiStark/.lake,path=IxCC/.lake,path=IxCCAiur/.lake,path=target
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - name: Log build CPU
         uses: $/.github/actions/log-cpu
@@ -126,10 +137,15 @@ jobs:
       - uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596 # v1.6.0
         with:
           auto-config: false
-          build: true
-          build-args: "ix bench-ixvm --wfail -v"
+          build: false
           use-github-cache: false
-          use-mathlib-cache: false
+          use-mathlib-cache: true
+      - name: Ensure certified IxVM-C artifact
+        uses: $/.github/actions/ensure-ixvm-c
+        with:
+          stage-dir: ${{ env.IX_AIUR_CACHE }}
+      - name: Build benchmark binaries
+        run: lake build ix bench-ixvm --wfail -v
       - run: |
           mkdir -p ~/.local/bin
           echo | lake run install            # copies ix -> ~/.local/bin/ix
@@ -178,7 +194,7 @@ jobs:
           use-mathlib-cache: false
       - id: matrix
         run: |
-          ix bench ci matrix > matrix.json
+          ix dev bench ci matrix > matrix.json
           cat matrix.json
           # Drop the compile entries: they run as their own job below,
           # because they produce the `.ixe` files everything else consumes
@@ -254,7 +270,7 @@ jobs:
           auto-config: false
           use-github-cache: false
           use-mathlib-cache: ${{ matrix.mathlib && 'true' || 'false' }}
-      - run: lake build Compile${{ matrix.env }} IxC.Kernel.PinGen.Certs
+      - run: lake build Compile${{ matrix.env }} IxCK.Kernel.PinGen.Certs
         working-directory: ${{ env.COMPILE_DIR }}
       # The measured compile: serializes the env to `<env>.ixe` at the
       # workspace root and writes one results row keyed by the env name.
@@ -263,8 +279,8 @@ jobs:
       # row to bencher's upload format.
       - name: Run ix compile benchmark
         run: |
-          .github/scripts/memory-cap ix bench run --backend compile --env ${{ matrix.env }} --out bench.json
-          ix bench bmf --in bench.json --out benchmark.json
+          .github/scripts/memory-cap ix dev bench run --backend compile --env ${{ matrix.env }} --out bench.json
+          ix dev bench bmf --in bench.json --out benchmark.json
           cat benchmark.json
       # Ask the registry for this env's metadata (instead of keeping
       # hand-written env lists here):
@@ -274,7 +290,7 @@ jobs:
       - id: gates
         name: Read this env's registry metadata
         run: |
-          ix bench ci matrix > matrix.json
+          ix dev bench ci matrix > matrix.json
           gate() { jq --arg env "${{ matrix.env }}" "[.[] | select($1).env] | index(\$env) >= 0" matrix.json; }
           echo "consumed=$(gate '.backend == "compile" | not')" >> "$GITHUB_OUTPUT"
           meta() { jq -r --arg env "${{ matrix.env }}" "first(.[] | select(.backend == \"compile\" and .env == \$env)).$1" matrix.json; }
@@ -388,7 +404,7 @@ jobs:
       # swap off: an OOM kill lands on the measured tool, not `ix bench run`.
       - name: Run ${{ matrix.params.label }} benchmark
         run: >-
-          .github/scripts/memory-cap ix bench run --backend ${{ matrix.params.backend }}
+          .github/scripts/memory-cap ix dev bench run --backend ${{ matrix.params.backend }}
           --env ${{ matrix.params.env }}
           --ixe ${{ matrix.params.env }}.ixe --out bench.json
       # The measurement host, by (SHA, parameters), for bench-pr to label a
@@ -418,7 +434,7 @@ jobs:
         id: bmf
         if: ${{ !cancelled() }}
         run: |
-          if ix bench bmf --in bench.json --out bench-bmf.json; then
+          if ix dev bench bmf --in bench.json --out bench-bmf.json; then
             echo "nonempty=true" >> "$GITHUB_OUTPUT"
           else
             echo "nonempty=false" >> "$GITHUB_OUTPUT"

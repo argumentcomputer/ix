@@ -4,7 +4,9 @@
 //! `IX_PROVER_EXECUTOR=interpreter`, on the interpreter. Both produce
 //! identical records, including the call heights depth circuits read.
 use crate::Field;
-use aiur::{Execution, ExecutionError, hints::PreparedHints};
+use aiur::{
+  DemandExecution, DemandPlan, Execution, ExecutionError, hints::PreparedHints,
+};
 use record_pool::RecordReservation;
 
 type Element = <Field as aiur::field::FieldBackend>::Element;
@@ -23,6 +25,7 @@ pub(crate) enum Kernel {
   Ixvm,
   Verifier,
   Aggregation,
+  AggregationFixed,
 }
 
 impl Executor {
@@ -50,11 +53,29 @@ impl Executor {
   pub(crate) fn available() -> &'static [&'static str] {
     #[cfg(feature = "native")]
     {
-      &["interpreter", "native-ixvm", "native-verifier", "native-aggregation"]
+      &[
+        "interpreter",
+        "native-ixvm",
+        "native-verifier",
+        "native-aggregation",
+        "native-aggregation-fixed",
+      ]
     }
     #[cfg(not(feature = "native"))]
     {
       &["interpreter"]
+    }
+  }
+
+  pub(crate) fn is_native(self) -> bool {
+    #[cfg(feature = "native")]
+    {
+      matches!(self, Self::Native(_))
+    }
+    #[cfg(not(feature = "native"))]
+    {
+      let _ = self;
+      false
     }
   }
 
@@ -67,6 +88,8 @@ impl Executor {
       Self::Native(Kernel::Verifier) => "native-verifier",
       #[cfg(feature = "native")]
       Self::Native(Kernel::Aggregation) => "native-aggregation",
+      #[cfg(feature = "native")]
+      Self::Native(Kernel::AggregationFixed) => "native-aggregation-fixed",
     }
   }
 
@@ -89,6 +112,55 @@ impl Executor {
     }
     (hints.execute_reserved(entry, args, reservation), Self::Interpreter.name())
   }
+
+  /// Execute `entry` using a linked native kernel matching `program`, if one
+  /// is compiled in and not disabled by `IX_PROVER_EXECUTOR=interpreter`.
+  /// Returns `None` when no matching native kernel is available or binding
+  /// declines.
+  pub(crate) fn try_execute_native(
+    program: &crate::Program,
+    hints: &PreparedHints<'_, Field>,
+    entry: &str,
+    args: Vec<Element>,
+  ) -> Option<Result<Execution<Field>, ExecutionError>> {
+    if std::env::var("IX_PROVER_EXECUTOR").as_deref() == Ok("interpreter") {
+      return None;
+    }
+    #[cfg(feature = "native")]
+    {
+      let kernel = Kernel::matching(program)?;
+      kernel.execute_unreserved(hints, entry, args)
+    }
+    #[cfg(not(feature = "native"))]
+    {
+      let _ = (program, hints, entry, args);
+      None
+    }
+  }
+
+  /// Execute `entry` in untrusted Pass-1 demand mode under `reservation`, and
+  /// name the executor that ran. Uses the linked native kernel's demand mode
+  /// when available, falling back to the demand interpreter otherwise.
+  pub(crate) fn execute_demand(
+    self,
+    hints: &PreparedHints<'_, Field>,
+    entry: &str,
+    args: Vec<Element>,
+    plan: &DemandPlan,
+    reservation: &RecordReservation,
+  ) -> (Result<DemandExecution<Field>, ExecutionError>, &'static str) {
+    #[cfg(feature = "native")]
+    if let Self::Native(kernel) = self
+      && let Some(result) =
+        kernel.execute_demand(hints, entry, args.clone(), plan, reservation)
+    {
+      return (result, self.name());
+    }
+    (
+      hints.execute_demand_reserved(entry, args, plan, reservation),
+      Self::Interpreter.name(),
+    )
+  }
 }
 
 #[cfg(feature = "native")]
@@ -100,6 +172,7 @@ impl Kernel {
       (formal_generated::Ixvm::FINGERPRINT, Self::Ixvm),
       (formal_generated::Verifier::FINGERPRINT, Self::Verifier),
       (formal_generated::Aggregation::FINGERPRINT, Self::Aggregation),
+      (formal_generated::AggregationFixed::FINGERPRINT, Self::AggregationFixed),
     ]
     .into_iter()
     .find_map(|(k, kernel)| (k == fingerprint).then_some(kernel))
@@ -112,24 +185,87 @@ impl Kernel {
     args: Vec<Element>,
     reservation: &RecordReservation,
   ) -> Option<Result<Execution<Field>, ExecutionError>> {
-    fn run<K: aiur::native::Kernel>(
-      hints: &PreparedHints<'_, Field>,
-      entry: &str,
-      args: Vec<Element>,
-      reservation: &RecordReservation,
-    ) -> Option<Result<Execution<Field>, ExecutionError>> {
-      let native = hints.bind_native::<K>().ok()?;
-      Some(native.execute_reserved(entry, args, reservation))
-    }
     match self {
       Self::Ixvm => {
-        run::<formal_generated::Ixvm>(hints, entry, args, reservation)
+        formal_generated::execute_ixvm(hints, entry, args, reservation)
       },
       Self::Verifier => {
-        run::<formal_generated::Verifier>(hints, entry, args, reservation)
+        formal_generated::execute_verifier(hints, entry, args, reservation)
       },
       Self::Aggregation => {
-        run::<formal_generated::Aggregation>(hints, entry, args, reservation)
+        formal_generated::execute_aggregation(hints, entry, args, reservation)
+      },
+      Self::AggregationFixed => formal_generated::execute_aggregation_fixed(
+        hints,
+        entry,
+        args,
+        reservation,
+      ),
+    }
+  }
+
+  fn execute_unreserved(
+    self,
+    hints: &PreparedHints<'_, Field>,
+    entry: &str,
+    args: Vec<Element>,
+  ) -> Option<Result<Execution<Field>, ExecutionError>> {
+    match self {
+      Self::Ixvm => {
+        formal_generated::execute_unreserved_ixvm(hints, entry, args)
+      },
+      Self::Verifier => {
+        formal_generated::execute_unreserved_verifier(hints, entry, args)
+      },
+      Self::Aggregation => {
+        formal_generated::execute_unreserved_aggregation(hints, entry, args)
+      },
+      Self::AggregationFixed => {
+        formal_generated::execute_unreserved_aggregation_fixed(
+          hints, entry, args,
+        )
+      },
+    }
+  }
+
+  fn execute_demand(
+    self,
+    hints: &PreparedHints<'_, Field>,
+    entry: &str,
+    args: Vec<Element>,
+    plan: &DemandPlan,
+    reservation: &RecordReservation,
+  ) -> Option<Result<DemandExecution<Field>, ExecutionError>> {
+    match self {
+      Self::Ixvm => formal_generated::execute_demand_ixvm(
+        hints,
+        entry,
+        args,
+        plan,
+        reservation,
+      ),
+      Self::Verifier => formal_generated::execute_demand_verifier(
+        hints,
+        entry,
+        args,
+        plan,
+        reservation,
+      ),
+      Self::Aggregation => formal_generated::execute_demand_aggregation(
+        hints,
+        entry,
+        args,
+        plan,
+        reservation,
+      ),
+      Self::AggregationFixed => {
+        formal_generated::execute_demand_aggregation_fixed(
+          hints,
+          entry,
+          args,
+          plan,
+          reservation,
+        )
       },
     }
   }

@@ -63,6 +63,123 @@ def compile [Field F] [DecidableEq F] (program : Program F) (entries : List Stri
     }
   else throw "optimized degree bound failed"
 
+/-- Per-function compilation validity witness: the function lowers via the certified
+`Compiler.function` at some admissible configuration `cfg` (`3 ≤ cfg.maxDegree ≤ maxDegree`)
+and is realized by a certified `CheckedLayout` whose `toLaidOutChip` equals `layout`. -/
+def FunctionValid [Field F] [DecidableEq F] (program : Program F) (entries : List String)
+    (maxDegree : Nat) (fn : Function F) (layout : LaidOutChip F) : Prop :=
+  ∃ (cfg : Config) (logical : ScopedChip F) (cl : CheckedLayout logical),
+    3 ≤ cfg.maxDegree ∧ cfg.maxDegree ≤ maxDegree ∧
+    Compiler.function program cfg fn (entries.contains fn.name) = .ok logical ∧
+    cl.toLaidOutChip = layout
+
+/-- What the soundness and completeness proofs need of an optimized artifact:
+`program` typechecks with valid enum tags, `entries` match `artifact.entries` and each
+names a function of `program`, every function's layout realizes its certified lowering at
+some admissible per-chip degree cap (`3 ≤ cfg.maxDegree ≤ artifact.config.maxDegree`), and
+`artifact.unmerged` is the unmerged circuit system built from `artifact.layouts`. -/
+structure ArtifactValid [Field F] [DecidableEq F] (program : Program F) (entries : List String)
+    (artifact : Artifact F) : Prop where
+  typechecked : typecheck program = .ok ()
+  tags : program.enums.tagsValid F = true
+  entries_eq : artifact.entries = entries
+  entriesPresent : ∀ name ∈ entries, (program.findFunction? name).isSome = true
+  layouts : List.Forall₂ (FunctionValid program entries artifact.config.maxDegree)
+    program.functions artifact.layouts
+  unmerged : artifact.unmerged = ⟨artifact.layouts.map (·.chip), program.enums, program.tables, program.maps⟩
+
+private theorem forall₂_of_mapM_ok' {f : α → Except ε β} {xs : List α} {ys : List β}
+    (mapped : xs.mapM f = .ok ys) : List.Forall₂ (fun x y => f x = .ok y) xs ys := by
+  induction xs generalizing ys with
+  | nil => simp only [List.mapM_nil] at mapped; cases mapped; exact .nil
+  | cons x xs ih =>
+      cases hx : f x with
+      | error error => simp [hx] at mapped; cases mapped
+      | ok y =>
+          cases hxs : xs.mapM f with
+          | error error => simp [hx, hxs] at mapped; cases mapped
+          | ok rest =>
+              simp [hx, hxs] at mapped
+              cases mapped
+              exact .cons hx (ih hxs)
+
+private theorem forIn_yield_ok' {ε α : Type} {f : α → PUnit → Except ε (ForInStep PUnit)} :
+    ∀ {items : List α}, forIn items PUnit.unit f = .ok PUnit.unit →
+      (∀ x s, f x PUnit.unit = .ok s → s = .yield PUnit.unit) →
+      ∀ x ∈ items, ∃ s, f x PUnit.unit = .ok s
+  | [], _, _, x, hx => by simp at hx
+  | y :: ys, h, yields, x, hx => by
+      rw [List.forIn_cons] at h
+      cases hy : f y PUnit.unit with
+      | error e => simp [hy, bind, Except.bind] at h
+      | ok s =>
+          rcases List.mem_cons.mp hx with rfl | hx
+          · exact ⟨s, hy⟩
+          · obtain rfl := yields y s hy
+            simp only [hy, bind, Except.bind] at h
+            exact forIn_yield_ok' h yields x hx
+
+theorem compile_valid [Field F] [DecidableEq F]
+    {program : Program F} {entries : List String} {config : Config} {artifact : Artifact F}
+    (compiled : compile program entries config = .ok artifact) :
+    ArtifactValid program entries artifact := by
+  unfold compile at compiled
+  dsimp only at compiled
+  split at compiled
+  · simp [bind, Except.bind] at compiled
+  · rename_i hdeg
+    have hdeg3 : 3 ≤ config.maxDegree := by omega
+    simp only [pure_bind] at compiled
+    obtain ⟨⟨⟩, checked, rest₁⟩ := except_bind_ok.mp compiled
+    have htc : typecheck program = .ok () := by
+      cases found : typecheck program with
+      | error error => simp [found, Except.mapError] at checked
+      | ok unit => cases unit; rfl
+    obtain ⟨⟨⟩, entryLoop, rest₂⟩ := except_bind_ok.mp rest₁
+    have hentries : ∀ name ∈ entries, (program.findFunction? name).isSome = true := by
+      intro name entry
+      obtain ⟨_, step⟩ := forIn_yield_ok' entryLoop (by
+        intro x s h
+        split at h
+        · simp [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
+        · cases e : Except.mapError reprStr (checkEntry program x) <;>
+            simp [e, bind, Except.bind, pure, Except.pure] at h
+          exact h.symm) name entry
+      cases found : program.findFunction? name with
+      | some _ => rfl
+      | none => simp [found, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at step
+    obtain ⟨⟨⟩, tagsLoop, rest₃⟩ := except_bind_ok.mp rest₂
+    have htags : program.enums.tagsValid F = true := by
+      apply (Declarations.tagsValid_spec program.enums).mpr
+      have each := forIn_ok (items := program.enums)
+        (action := fun declaration => (Circuit.checkEnumTags F declaration).mapError reprStr) (by
+          have combined := congrArg (fun result : Except String PUnit => result >>= fun _ =>
+            (pure () : Except String Unit)) tagsLoop
+          simpa only [bind, Except.bind, pure, Except.pure] using combined)
+      intro declaration member
+      have accepted := each declaration member
+      cases found : Circuit.checkEnumTags F declaration with
+      | error error => simp [found, Except.mapError] at accepted
+      | ok unit =>
+          unfold Circuit.checkEnumTags at found
+          split at found
+          · assumption
+          · cases found
+    obtain ⟨layouts, mapped, rest₄⟩ := except_bind_ok.mp rest₃
+    rw [parMapM_eq_mapM] at mapped
+    obtain ⟨result, _, rest₅⟩ := except_bind_ok.mp rest₄
+    obtain ⟨⟨⟩, _, finished⟩ := except_bind_ok.mp rest₅
+    split at finished
+    · obtain rfl := except_pure_ok.mp finished
+      refine ⟨htc, htags, rfl, hentries, ?_, rfl⟩
+      have hfor := forall₂_of_mapM_ok' mapped
+      apply hfor.imp
+      intro fn layout run
+      obtain ⟨logical, lowered, laidOut⟩ := except_bind_ok.mp run
+      obtain ⟨cl, hcl⟩ := layOut_checked laidOut
+      exact ⟨config, logical, cl, hdeg3, Nat.le_refl _, lowered, hcl⟩
+    · cases finished
+
 def Artifact.check [Field F] [DecidableEq F] (compiled : Artifact F) (rom : WireROM F)
     (root : Circuit.Message F) (rows : List (Circuit.Row F)) : Except String Unit := do
   unless compiled.entries.contains root.channel do throw s!"unselected entrypoint {root.channel}"
@@ -80,7 +197,7 @@ structure GenericArtifact (prepared : Generic.Specialized source entries) where
   inlined : Inlining.Prepared prepared.program prepared.inlineNames entries
   artifact : Artifact F
   config : Config
-  compiled : compile inlined.program entries config = .ok artifact
+  valid : ArtifactValid inlined.program entries artifact
 
 def GenericArtifact.system {prepared : Generic.Specialized source entries}
     (compiled : GenericArtifact prepared) : Circuit.System F := compiled.artifact.system
@@ -112,7 +229,7 @@ def Specialized.compileOptimized {F : Type} [Field F] [DecidableEq F]
   let inlined ← Inlining.prepare prepared.program prepared.inlineNames entries
   match compiled : Optimized.compile inlined.program entries config with
   | .error error => throw error
-  | .ok artifact => return ⟨inlined, artifact, config, compiled⟩
+  | .ok artifact => return ⟨inlined, artifact, config, Optimized.compile_valid compiled⟩
 
 end Aiur.Generic
 

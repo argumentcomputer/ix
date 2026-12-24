@@ -21,7 +21,9 @@ structure RunConfig where
   workers : Option Nat := none
   tier : Bool := false
   allowUserAxioms : Bool := false
+  persist : Bool := false
   skip : Std.HashSet String := {}
+  core : Ix.Kernel.Cached.CoreConfig := {}
 
 /-- The path actually taken. Tier fallback records the original request;
 no caller should describe that run as parallel tier checking. -/
@@ -59,7 +61,9 @@ def runRecords (src : LoopSource σ md) (ev : Ix.Kernel.Evidences md)
     (emit : Row → IO Unit := fun _ => pure ()) (log : String → IO Unit := fun _ => pure ())
     (progress : Nat → Std.HashMap String Nat → IO Unit := fun _ _ => pure ())
     (onRead : Address → Except ReadError (Read md) → Nat → IO Unit := fun _ _ _ => pure ())
-    (spell : Ix.Kernel.Key md → String := toString) : IO RunReport := do
+    (spell : Ix.Kernel.Key md → String := toString)
+    (onPhaseADone : Bool → IO Unit := fun _ => pure ())
+    (resolveThmVal : Option (Address → Option (Except ReadError (Ix.Kernel.Expr md))) := none) : IO RunReport := do
   if cfg.workers == some 0 then throw (IO.userError "record check: the pool needs a worker")
   let rows ← IO.mkRef (#[] : Array Row)
   let note := fun row => do rows.modify (·.push row); emit row
@@ -72,12 +76,16 @@ def runRecords (src : LoopSource σ md) (ev : Ix.Kernel.Evidences md)
       CheckIxePool.runOutcome src ev names addresses cfg.skip slots note log progress onRead spell
         (tier := if cfg.tier then src.tierHook else none)
         (allowUserAxioms := cfg.allowUserAxioms)
-        (persist := false)
+        (persist := cfg.persist)
+        (core := cfg.core)
+        (onPhaseADone := onPhaseADone)
+        (resolveThmVal := resolveThmVal)
     | .serial | .serialTier _ => do
       let out ← checkLoopWith src.view src.read src.commit (← src.init)
-        (Checker.stepRecordWithUserAxioms ev cfg.allowUserAxioms) {}
+        (Checker.stepRecordWithUserAxioms ev cfg.allowUserAxioms) { cs := { core := cfg.core } }
         names addresses cfg.skip note (progress := fun i o => progress i o.counts)
         (onRead := onRead) (spell := spell) (tier := if cfg.tier then src.tierHook else none)
+        (core := cfg.core)
       pure { checker := (), counts := out.counts, reasons := out.reasons, failed := out.failed }
   return { rows := ← rows.get, counts := out.counts, reasons := out.reasons,
            failed := out.failed, execution }

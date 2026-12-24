@@ -1,8 +1,9 @@
 import Cli
 import Ix.Cli.BenchCmd
 import Ix.Cli.FormalAggregate
+import Ix.Cli.Options
 import Ix.KernelCheck
-import Ix.FormalCompiler
+import Ix.Prover.Compiler
 
 /-!
 # `bench-ixvm`: one constant's IxVM benchmark row, measured in process
@@ -50,13 +51,33 @@ def measured {α : Type} (act : IO α) : IO (α × Float × Nat) := do
   return (result, seconds, ← TracingTexray.peakTreeRssBytes)
 
 /-- The aggregation context over already loaded programs: the same systems
-and pinned identity `FormalAggregate.context` builds. -/
-def aggregateContext (ixvm aggregation : Selected) : IO FormalAggregate.Context := do
+and pinned identity `FormalAggregate.context` builds (supporting both default
+compiled `IxVM-C` and isolated `--ixvm-a`). -/
+def aggregateContext (p : Cli.Parsed) (ixvm aggregation : Selected) : IO FormalAggregate.Context := do
   let ixvmSystem ← ixvm.system
   let aggrSystem ← aggregation.system
   let aggr ← FormalAggregate.identity aggrSystem true
   let ixvmId ← FormalAggregate.identity ixvmSystem false
-  let allowed ← Ix.Cli.FormalKeys.pinnedAllowed ixvmId.key ixvmId.index aggr.key aggr.index
+  if compiledIxvmSelected p then
+    let some pin := ixvm.compiledPin?
+      | throw (IO.userError "bench-ixvm: missing compiled IxVM pin metadata")
+    let allowUncertified := p.hasFlag "allow-uncertified-ixvm"
+    let allowDevKeys ← devKeysForIxvm p
+    let aggrUncertified ← FormalAggregate.checkAggregatorRowCapHfuel pin allowUncertified allowDevKeys
+    let explicitPkg? ← resolveExplicitCompiledPkgDigest p
+    let explicitVk? ← resolveExplicitCompiledVkDigest p
+    let expectedEntry? ← resolveCompiledEntryIndex p pin.entryIndex?
+    let allowed ← Ix.Cli.FormalKeys.pinnedAllowedCompiledIxvm pin.packageBlake3
+      ixvmId.key ixvmId.index aggr.key aggr.index
+      (explicitVkDigest? := explicitVk?) (explicitEntry? := expectedEntry?)
+      (explicitPkgDigest? := explicitPkg?) (pinVkDigest? := pin.vkBlake3?.map toString)
+      (allowDevKeys := allowDevKeys)
+    let uncertified := allowUncertified || allowDevKeys || !pin.certifiedOk ||
+      !pin.pinAuthenticated || aggrUncertified
+    return { ixvmArtifact := ixvm.path, aggrArtifact := aggregation.path, ixvmSystem,
+             aggrSystem, ixvm := ixvmId, aggr, allowed, compiledIxvm := true,
+             uncertified, rowCap? := pin.rowCap? }
+  let allowed ← Ix.Cli.FormalKeys.pinnedAllowedIxvmA ixvmId.key ixvmId.index aggr.key aggr.index
   return { ixvmArtifact := ixvm.path, aggrArtifact := aggregation.path, ixvmSystem,
            aggrSystem, ixvm := ixvmId, aggr, allowed }
 
@@ -85,11 +106,12 @@ def prove (p : Cli.Parsed) (ctx : FormalAggregate.Context) (ixe name out : Strin
   let (_, handle) ← Ix.Check.loadBoundIxe one
   let options ← hostOptions p
   let lanes := Ix.Cli.BenchCmd.proveShards
+  let storeDir := (← Store.customStoreDir?).map (·.toString)
   let config : FormalProver.LaneConfig := {
     manifest, lanes, device := options.device
     maxRamBytes := ((p.flag? "max-ram").map (·.as! Nat)).map (· * 1024^3) |>.getD 0
     execJobs := 0, structuralAbove := defaultStructuralAbove, outManifest := some proven
-    select := none, bindingProof := none, options := options.job
+    select := none, bindingProof := none, options := options.job, storeDir
     useCache := false, useIndex := false, claimsOnly := false, assumeBinding := false }
   let (result, proveSeconds, provePeak) ← measured
     (FormalProver.proveLanes ctx.ixvmSystem ctx.aggrSystem handle config)
@@ -109,6 +131,11 @@ def prove (p : Cli.Parsed) (ctx : FormalAggregate.Context) (ixe name out : Strin
   return address
 
 def run (p : Cli.Parsed) : IO UInt32 := do
+  try
+    rejectIxvmACompiledConflict p
+    checkDevKeysIxvmGuard p
+  catch e =>
+    p.printError s!"error: {e}"; return exitUsage
   let some ixe := (p.flag? "ixe").map (·.as! String)
     | p.printError "error: --ixe is required"; return exitUsage
   let some name := (p.flag? "const").map (·.as! String)
@@ -129,6 +156,7 @@ def run (p : Cli.Parsed) : IO UInt32 := do
         | throw (IO.userError "missing selected programs")
       pure (ixvm, some aggregation)
     else pure (← artifact p registry, none)
+  checkCompiledProvingIdentity p ixvm
   let (ixonEnv, handle) ← Ix.Check.loadBoundIxe ixe
   let some addr := Ix.Cli.NameResolve.resolveIxeAddr ixonEnv name
     | p.printError s!"error: {name} not found in {ixe}"; return exitUsage
@@ -151,7 +179,7 @@ def run (p : Cli.Parsed) : IO UInt32 := do
     return exitRejected
   writeEntry out name row
   let some aggregation := aggregation | return 0
-  let ctx ← aggregateContext ixvm aggregation
+  let ctx ← aggregateContext p ixvm aggregation
   try
     let root ← IO.FS.withTempDir fun dir => prove p ctx ixe name out constants dir
     if let some path := (p.flag? "root-out").map (·.as! String) then
@@ -164,7 +192,7 @@ def run (p : Cli.Parsed) : IO UInt32 := do
 end Benchmarks.IxVM
 
 open Benchmarks.IxVM in
-def benchIxvmCmd : Cli.Cmd := `[Cli|
+private def benchIxvmCmdBase : Cli.Cmd := `[Cli|
   "bench-ixvm" VIA run;
   "Measure one constant's IxVM execution, and with --mode prove its aggregate proof and root verification, in one process; merge the fields into its row of a benchmark results JSON."
 
@@ -175,8 +203,10 @@ def benchIxvmCmd : Cli.Cmd := `[Cli|
     mode            : String; "execute (default) or prove"
     "root-out"      : String; "With --mode prove: write the verified root's store address here"
     "max-ram"       : Nat;    "Total RAM budget in GiB for execution and the controller's lanes (default: MemTotal less 20%)"
-    "aiur-artifact" : String; "Trusted exported formal IxVM artifact; otherwise compile/cache local sources"
-    "aggr-artifact" : String; "Trusted formal aggregation artifact; otherwise compile/cache local sources"
 ]
 
-def main (args : List String) : IO UInt32 := benchIxvmCmd.validate args
+def benchIxvmCmd : Cli.Cmd :=
+  Ix.Cli.Options.withFlags benchIxvmCmdBase
+    (Ix.Cli.Options.ixvmBackendFlags ++ Ix.Cli.Options.aggrBackendFlags)
+
+def main (args : List String) : IO UInt32 := Ix.Cli.Options.runCli benchIxvmCmd args

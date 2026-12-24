@@ -1,0 +1,22 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `sfib`, rung K1.
+
+   Ports Scalar.sfibGo (the Koka sfib-int tail loop on x^2 + x + 2,
+   restarted at 1 above 10^9), Scalar.sfib and `entry` from
+   IxCC/benchmarks/fixtures/sfib/Sfib.lean.
+
+   Numbers: Lean `Nat` is CakeML `int` (exact; every value is below
+   10^18 + 10^9 + 2 < 2^61, inside CakeML's tagged small ints).
+
+   Deviations: none. Not standalone: compile as
+   `cat ../cakeml/bench_entry.cml sfib.cml` (see bench_entry.cml). *)
+
+fun sfib_go n x =
+  if n = 0 then x
+  else if x > 1000000000 then sfib_go (n - 1) 1
+  else sfib_go (n - 1) (x * x + x + 2);
+
+fun sfib n = sfib_go n 1;
+
+fun entry n = sfib n;
+
+val _ = bench_main1 "sfib N" entry;

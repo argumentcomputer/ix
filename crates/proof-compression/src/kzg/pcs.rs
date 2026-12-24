@@ -431,7 +431,7 @@ impl<C: KzgCurve> KzgProverData<C> {
     if reader.read(&mut tail)? != 0 {
       return Err(SerializationError::InvalidData);
     }
-    crate::pipeline::storage::fadvise_dontneed(reader.get_ref(), 0, 0);
+    crate::storage::fadvise_dontneed(reader.get_ref(), 0, 0);
     Ok(Self { commitment, matrices })
   }
 
@@ -981,272 +981,10 @@ impl<C: KzgCurve> KzgPcs<C> {
         }
         all_equal
       })
-      .reduce(|| true, |a, b| a && b);
-    is_constant.then_some(first)
-  }
-
-  /// Stream-commit each column of `matrix` over `domain`, returning only the
-  /// normalized KZG commitments without keeping all column vectors resident.
-  #[cfg(not(feature = "cuda"))]
-  pub(crate) fn commit_matrix_commitment_only(
-    &self,
-    domain: Radix2Coset<C>,
-    matrix: RowMajorMatrix<CurveScalar<C>>,
-  ) -> KzgCommitment<C> {
-    assert_eq!(matrix.height(), domain.size(), "matrix height != domain size");
-    let width = matrix.width();
-    let height = domain.size();
-    let ark = Self::ark_domain(domain);
-    let mut commits = Vec::with_capacity(width);
-    if width == 1 {
-      let first = matrix.values[0].0;
-      if matrix.values.par_iter().all(|v| v.0 == first) {
-        drop(matrix);
-        commits.push(
-          self.commit_column(&Column::Constant { value: first, len: height }),
-        );
-      } else {
-        let mut coeffs: Vec<C::Fr> =
-          matrix.values.into_iter().map(|v| v.0).collect();
-        ark.ifft_in_place(&mut coeffs);
-        commits.push(self.msm(&coeffs));
-      }
-    } else {
-      let mut coeffs = Vec::new();
-      for column in 0..width {
-        if let Some(value) =
-          Self::extract_column_into(&matrix, column, &mut coeffs)
-        {
-          commits
-            .push(self.commit_column(&Column::Constant { value, len: height }));
-        } else {
-          ark.ifft_in_place(&mut coeffs);
-          commits.push(self.msm(&coeffs));
-        }
-      }
-      drop(coeffs);
-      drop(matrix);
-    }
-    KzgCommitment(vec![G1ProjectiveOf::<C>::normalize_batch(&commits)])
-  }
-
-  /// Stream-commit `matrix` one column at a time directly into a checkpoint
-  /// file in the exact [`KzgProverData::write_checkpoint`] format, avoiding a
-  /// full transposed copy in memory and avoiding re-reading the written file
-  /// to compute per-column digests.
-  #[cfg(not(feature = "cuda"))]
-  pub(crate) fn commit_matrix_to_checkpoint(
-    &self,
-    domain: Radix2Coset<C>,
-    matrix: RowMajorMatrix<CurveScalar<C>>,
-    temp_path: &std::path::Path,
-  ) -> Result<
-    (KzgCommitment<C>, Vec<StreamedColumn<C>>),
-    ark_serialize::SerializationError,
-  > {
-    use std::{
-      fs::File,
-      io::{BufWriter, Seek, SeekFrom, Write},
-    };
-    struct HashingWriter<'a, W> {
-      inner: &'a mut W,
-      hasher: blake3::Hasher,
-    }
-    impl<W: Write> Write for HashingWriter<'_, W> {
-      fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let n = self.inner.write(buf)?;
-        if n >= 128 << 10 {
-          self.hasher.update_rayon(&buf[..n]);
-        } else {
-          self.hasher.update(&buf[..n]);
-        }
-        Ok(n)
-      }
-      fn flush(&mut self) -> std::io::Result<()> {
-        self.inner.flush()
-      }
-    }
-
-    assert_eq!(matrix.height(), domain.size(), "matrix height != domain size");
-    let width = matrix.width();
-    let height = domain.size();
-    let encode_header = |commitment: &KzgCommitment<C>| -> Result<
-      Vec<u8>,
-      ark_serialize::SerializationError,
-    > {
-      let mut header = Vec::new();
-      header.extend_from_slice(C::CHECKPOINT_MAGIC);
-      commitment.0.serialize_compressed(&mut header)?;
-      1u64.serialize_compressed(&mut header)?;
-      (domain.log_size as u64).serialize_compressed(&mut header)?;
-      domain.shift.0.serialize_compressed(&mut header)?;
-      (width as u64).serialize_compressed(&mut header)?;
-      Ok(header)
-    };
-
-    let placeholder =
-      KzgCommitment::<C>(vec![vec![G1AffineOf::<C>::default(); width]]);
-    let placeholder_header = encode_header(&placeholder)?;
-    let mut writer =
-      BufWriter::with_capacity(1 << 20, File::create(temp_path)?);
-    writer.write_all(&placeholder_header)?;
-    let mut file_offset = u64::try_from(placeholder_header.len())
-      .map_err(|_error| ark_serialize::SerializationError::InvalidData)?;
-    let column_bytes = u64::try_from(height)
-      .ok()
-      .and_then(|h| h.checked_mul(32))
-      .ok_or(ark_serialize::SerializationError::InvalidData)?;
-
-    let ark = Self::ark_domain(domain);
-    let mut commits = Vec::with_capacity(width);
-    let mut columns = Vec::with_capacity(width);
-
-    let write_constant =
-      |writer: &mut BufWriter<File>,
-       value: C::Fr,
-       file_offset: &mut u64|
-       -> Result<StreamedColumn<C>, ark_serialize::SerializationError> {
-        (height as u64).serialize_compressed(&mut *writer)?;
-        *file_offset += 8;
-        let column = Column::<C>::Constant { value, len: height };
-        let mut result = Ok(());
-        column.visit(|_, values| {
-          if result.is_err() {
-            return;
-          }
-          result =
-            super::encoding::write_fields::<C, _>(&mut *writer, values, |v| *v)
-              .map_err(ark_serialize::SerializationError::from);
-        })?;
-        result?;
-        *file_offset += column_bytes;
-        Ok(StreamedColumn::Constant(value))
-      };
-
-    let write_dense =
-      |writer: &mut BufWriter<File>,
-       coeffs: &[C::Fr],
-       file_offset: &mut u64|
-       -> Result<StreamedColumn<C>, ark_serialize::SerializationError> {
-        (height as u64).serialize_compressed(&mut *writer)?;
-        *file_offset += 8;
-        let offset = *file_offset;
-        let mut hashing =
-          HashingWriter { inner: writer, hasher: blake3::Hasher::new() };
-        super::encoding::write_fields::<C, _>(&mut hashing, coeffs, |v| *v)?;
-        let digest = hashing.hasher.finalize();
-        *file_offset += column_bytes;
-        Ok(StreamedColumn::Disk { offset, digest })
-      };
-
-    if width == 1 {
-      let first = matrix.values[0].0;
-      if matrix.values.par_iter().all(|v| v.0 == first) {
-        drop(matrix);
-        commits.push(
-          self.commit_column(&Column::Constant { value: first, len: height }),
-        );
-        columns.push(write_constant(&mut writer, first, &mut file_offset)?);
-      } else {
-        let mut coeffs: Vec<C::Fr> =
-          matrix.values.into_iter().map(|v| v.0).collect();
-        ark.ifft_in_place(&mut coeffs);
-        commits.push(self.msm(&coeffs));
-        columns.push(write_dense(&mut writer, &coeffs, &mut file_offset)?);
-      }
-    } else {
-      let mut coeffs = Vec::new();
-      for column in 0..width {
-        if let Some(value) =
-          Self::extract_column_into(&matrix, column, &mut coeffs)
-        {
-          commits
-            .push(self.commit_column(&Column::Constant { value, len: height }));
-          columns.push(write_constant(&mut writer, value, &mut file_offset)?);
-        } else {
-          ark.ifft_in_place(&mut coeffs);
-          commits.push(self.msm(&coeffs));
-          columns.push(write_dense(&mut writer, &coeffs, &mut file_offset)?);
-        }
-      }
-      drop(coeffs);
-      drop(matrix);
-    }
-
-    let commitment =
-      KzgCommitment(vec![G1ProjectiveOf::<C>::normalize_batch(&commits)]);
-    let real_header = encode_header(&commitment)?;
-    assert_eq!(
-      real_header.len(),
-      placeholder_header.len(),
-      "checkpoint header length changed after commitment"
-    );
-    writer.flush()?;
-    let mut file = writer.into_inner().map_err(|error| {
-      ark_serialize::SerializationError::from(error.into_error())
-    })?;
-    file.seek(SeekFrom::Start(0))?;
-    file.write_all(&real_header)?;
-    file.flush()?;
-    Ok((commitment, columns))
-  }
-
-  /// Open a persisted streamed checkpoint without re-reading its coefficient
-  /// payload to recompute column digests.
-  #[cfg(not(feature = "cuda"))]
-  pub(crate) fn open_streamed_checkpoint(
-    path: &std::path::Path,
-    domain: Radix2Coset<C>,
-    commitment: KzgCommitment<C>,
-    columns: Vec<StreamedColumn<C>>,
-  ) -> std::io::Result<KzgProverData<C>> {
-    let height = domain.size();
-    let needs_file = columns
-      .iter()
-      .any(|column| matches!(column, StreamedColumn::Disk { .. }));
-    let file = if needs_file {
-      Some(Arc::new(std::sync::Mutex::new(DiskFile::persistent(
-        std::fs::File::open(path)?,
-      ))))
-    } else {
-      None
-    };
-    let columns = columns
+      .collect::<Vec<bool>>()
       .into_iter()
-      .map(|column| match column {
-        StreamedColumn::Constant(value) => {
-          Column::Constant { value, len: height }
-        },
-        StreamedColumn::Disk { offset, digest } => Column::from_disk(
-          Arc::clone(file.as_ref().expect("file opened for disk columns")),
-          offset,
-          height,
-          digest,
-        ),
-      })
-      .collect();
-    Ok(KzgProverData {
-      commitment,
-      matrices: vec![CommittedMatrix::new(domain, columns)],
-    })
-  }
-
-  /// Stream-commit `matrix` one column at a time on CPU and spill non-constant
-  /// coefficient columns to a temporary disk file in `spill_dir`.
-  #[cfg(not(feature = "cuda"))]
-  pub(crate) fn commit_matrix_spilled(
-    &self,
-    domain: Radix2Coset<C>,
-    matrix: RowMajorMatrix<CurveScalar<C>>,
-    spill_dir: &std::path::Path,
-  ) -> std::io::Result<(KzgCommitment<C>, KzgProverData<C>)> {
-    self.commit_matrix_spilled_with_options(
-      domain,
-      matrix,
-      spill_dir,
-      super::coefficients::CHUNK,
-      false,
-    )
+      .all(core::convert::identity);
+    is_constant.then_some(first)
   }
 
   #[cfg(not(feature = "cuda"))]
@@ -1260,27 +998,6 @@ impl<C: KzgCurve> KzgPcs<C> {
   ) -> std::io::Result<(KzgCommitment<C>, KzgProverData<C>)> {
     self.commit_matrix_spilled_with_options(
       domain, matrix, spill_dir, chunk, false,
-    )
-  }
-
-  /// Like [`Self::commit_matrix_spilled`], optionally spilling the input
-  /// natural-domain evaluations to a temporary raw-Montgomery file when
-  /// `retain_evaluations` is true and at least one column is non-constant, so
-  /// lookup construction can reload them without redundant forward FFTs.
-  #[cfg(not(feature = "cuda"))]
-  pub(crate) fn commit_matrix_spilled_with_evaluations(
-    &self,
-    domain: Radix2Coset<C>,
-    matrix: RowMajorMatrix<CurveScalar<C>>,
-    spill_dir: &std::path::Path,
-    retain_evaluations: bool,
-  ) -> std::io::Result<(KzgCommitment<C>, KzgProverData<C>)> {
-    self.commit_matrix_spilled_with_options(
-      domain,
-      matrix,
-      spill_dir,
-      super::coefficients::CHUNK,
-      retain_evaluations,
     )
   }
 
@@ -1566,13 +1283,6 @@ impl<C: KzgCurve> KzgPcs<C> {
     }
     columns
   }
-}
-
-/// Column metadata recorded while streaming a matrix into a checkpoint file.
-#[cfg(not(feature = "cuda"))]
-pub(crate) enum StreamedColumn<C: KzgCurve = Bn254> {
-  Constant(C::Fr),
-  Disk { offset: u64, digest: blake3::Hash },
 }
 
 impl<C: KzgCurve> Pcs for KzgPcs<C> {
@@ -1863,6 +1573,7 @@ impl<C: KzgCurve> Pcs for KzgPcs<C> {
       if commitment.0.len() != matrices.len()
         || matrices.iter().any(|(domain, _)| {
           domain.log_size > self.verifier.max_trace_len().ilog2() as usize
+            || domain.shift.0 != C::FR_ONE
         })
       {
         return Err(KzgError::ShapeMismatch);
@@ -1870,6 +1581,13 @@ impl<C: KzgCurve> Pcs for KzgPcs<C> {
     }
     // Mirror `open`'s traversal exactly: observe claimed values and
     // batch (commitment, value) pairs per distinct point.
+    //
+    // Note: opening points `z` are intentionally not re-observed into
+    // `challenger` here so the transcript stays byte-compatible with
+    // `MultiStark/MultiStark/BN/KzgPcs.lean` and the Aiur KZG verifier circuits.
+    // In the enclosing MultiSTARK protocol, every opening point (`zeta` or
+    // `zeta * g`) is deterministically fixed by the already-absorbed `zeta`,
+    // `domain.log_size`, and `domain.shift == 1` (enforced above).
     struct PointBatch<C: KzgCurve> {
       z: C::Fr,
       commitments: Vec<G1AffineOf<C>>,
@@ -2244,6 +1962,273 @@ mod tests {
   fn kzg_pcs_suite_passes_for_both_curves() {
     check_pcs_suite::<Bn254>();
     check_pcs_suite::<Bls12381>();
+  }
+
+  fn check_verify_rejects_non_unit_domain_shift<C: KzgCurve>() {
+    let pcs = KzgPcs::<C>::new(
+      Arc::new(Srs::<C>::unsafe_dev_setup(16, b"unit-shift-check")),
+      2,
+    );
+    let domain = pcs.natural_domain_for_degree(8);
+    let (commitment, data) = pcs.commit(vec![(
+      domain,
+      RowMajorMatrix::new_col(
+        (0..8).map(|i| CurveScalar::<C>::from_u8(i + 1)).collect(),
+      ),
+    )]);
+    let z = CurveScalar::<C>::from_u8(19);
+    let (values, proof) = pcs
+      .open(vec![(&data, vec![vec![z]])], &mut KzgTranscript::<C>::default());
+    let verifier = KzgPcs::<C>::verifier_only(pcs.verifier.clone(), 2);
+    // Sanity check: unshifted domain verifies.
+    verifier
+      .verify(
+        vec![(
+          commitment.clone(),
+          vec![(domain, vec![(z, values[0][0][0].clone())])],
+        )],
+        &proof,
+        &mut KzgTranscript::<C>::default(),
+      )
+      .unwrap();
+    // Non-unit coset shifts (including zero) must be rejected.
+    for bad_shift in [CurveScalar::<C>::from_u8(7), CurveScalar::<C>::ZERO] {
+      let shifted = Radix2Coset { shift: bad_shift, ..domain };
+      let err = verifier
+        .verify(
+          vec![(
+            commitment.clone(),
+            vec![(shifted, vec![(z, values[0][0][0].clone())])],
+          )],
+          &proof,
+          &mut KzgTranscript::<C>::default(),
+        )
+        .unwrap_err();
+      assert!(
+        matches!(err, KzgError::ShapeMismatch),
+        "expected ShapeMismatch, got {err:?}"
+      );
+    }
+  }
+
+  #[test]
+  fn kzg_pcs_verify_rejects_non_unit_domain_shift() {
+    check_verify_rejects_non_unit_domain_shift::<Bn254>();
+    check_verify_rejects_non_unit_domain_shift::<Bls12381>();
+  }
+
+  fn check_verify_negative_tamper_controls<C: KzgCurve>() {
+    use ark_ec::PrimeGroup;
+
+    let pcs = KzgPcs::<C>::new(
+      Arc::new(Srs::<C>::unsafe_dev_setup(16, b"kzg-verify-tamper")),
+      2,
+    );
+    let domain = pcs.natural_domain_for_degree(8);
+    let (commitment, data) = pcs.commit(vec![(
+      domain,
+      RowMajorMatrix::new(
+        (0..8)
+          .flat_map(|i| {
+            [CurveScalar::<C>::from_u8(i + 1), CurveScalar::<C>::from_u8(3 * i)]
+          })
+          .collect(),
+        2,
+      ),
+    )]);
+    let z = CurveScalar::<C>::from_u8(23);
+    let (values, proof) = pcs
+      .open(vec![(&data, vec![vec![z]])], &mut KzgTranscript::<C>::default());
+    let verifier = KzgPcs::<C>::verifier_only(pcs.verifier.clone(), 2);
+    let honest_vals = values[0][0][0].clone();
+    verifier
+      .verify(
+        vec![(
+          commitment.clone(),
+          vec![(domain, vec![(z, honest_vals.clone())])],
+        )],
+        &proof,
+        &mut KzgTranscript::<C>::default(),
+      )
+      .expect("honest opening verifies");
+
+    // 1. Mutated opened value fails pairing check.
+    let mut bad_vals = honest_vals.clone();
+    bad_vals[0] += CurveScalar::<C>::ONE;
+    assert!(matches!(
+      verifier.verify(
+        vec![(commitment.clone(), vec![(domain, vec![(z, bad_vals)])])],
+        &proof,
+        &mut KzgTranscript::<C>::default(),
+      ),
+      Err(KzgError::PairingCheckFailed)
+    ));
+
+    // 2. Mutated opening witness G1 point fails pairing check.
+    let shift_g1 = |p: G1AffineOf<C>| {
+      (G1ProjectiveOf::<C>::from(p) + G1ProjectiveOf::<C>::generator())
+        .into_affine()
+    };
+    let bad_witness = KzgProof(vec![shift_g1(proof.0[0])]);
+    assert!(matches!(
+      verifier.verify(
+        vec![(
+          commitment.clone(),
+          vec![(domain, vec![(z, honest_vals.clone())])]
+        )],
+        &bad_witness,
+        &mut KzgTranscript::<C>::default(),
+      ),
+      Err(KzgError::PairingCheckFailed)
+    ));
+
+    // 3. Mutated commitment G1 point fails pairing check.
+    let mut bad_comm = commitment.clone();
+    bad_comm.0[0][0] = shift_g1(bad_comm.0[0][0]);
+    assert!(matches!(
+      verifier.verify(
+        vec![(bad_comm, vec![(domain, vec![(z, honest_vals.clone())])])],
+        &proof,
+        &mut KzgTranscript::<C>::default(),
+      ),
+      Err(KzgError::PairingCheckFailed)
+    ));
+
+    // 4. Diverged Fiat-Shamir transcript fails pairing check.
+    let mut diverged = KzgTranscript::<C>::default();
+    diverged.observe_challenge(CurveScalar::<C>::from_u8(99));
+    assert!(matches!(
+      verifier.verify(
+        vec![(
+          commitment.clone(),
+          vec![(domain, vec![(z, honest_vals.clone())])]
+        )],
+        &proof,
+        &mut diverged,
+      ),
+      Err(KzgError::PairingCheckFailed)
+    ));
+
+    // 5. Shape mismatches: wrong witness count, wrong opened value count,
+    //    oversized domain.log_size.
+    assert!(matches!(
+      verifier.verify(
+        vec![(
+          commitment.clone(),
+          vec![(domain, vec![(z, honest_vals.clone())])]
+        )],
+        &KzgProof(vec![]),
+        &mut KzgTranscript::<C>::default(),
+      ),
+      Err(KzgError::ShapeMismatch)
+    ));
+    let mut short_vals = honest_vals.clone();
+    short_vals.pop();
+    assert!(matches!(
+      verifier.verify(
+        vec![(commitment.clone(), vec![(domain, vec![(z, short_vals)])])],
+        &proof,
+        &mut KzgTranscript::<C>::default(),
+      ),
+      Err(KzgError::ShapeMismatch)
+    ));
+    let huge_domain = Radix2Coset { log_size: 5, ..domain };
+    assert!(matches!(
+      verifier.verify(
+        vec![(commitment, vec![(huge_domain, vec![(z, honest_vals)])])],
+        &proof,
+        &mut KzgTranscript::<C>::default(),
+      ),
+      Err(KzgError::ShapeMismatch)
+    ));
+  }
+
+  #[test]
+  fn kzg_pcs_verify_negative_tamper_controls_both_curves_and_invalid_points() {
+    check_verify_negative_tamper_controls::<Bn254>();
+    check_verify_negative_tamper_controls::<Bls12381>();
+
+    // Off-curve BN254 G1 point rejected as InvalidPoint.
+    let off_curve_bn = ark_bn254::G1Affine::new_unchecked(
+      ark_bn254::Fq::from(1u64),
+      ark_bn254::Fq::from(3u64), // 3^2 != 1^3 + 3 = 4
+    );
+    assert!(!off_curve_bn.is_on_curve());
+    let bn_pcs = KzgPcs::<Bn254>::new(
+      Arc::new(Srs::<Bn254>::unsafe_dev_setup(8, b"kzg-off-curve")),
+      2,
+    );
+    let bn_domain = bn_pcs.natural_domain_for_degree(4);
+    let (bn_comm, bn_data) = bn_pcs.commit(vec![(
+      bn_domain,
+      RowMajorMatrix::new_col(vec![CurveScalar::<Bn254>::ONE; 4]),
+    )]);
+    let z_bn = CurveScalar::<Bn254>::from_u8(5);
+    let (bn_vals, _bn_proof) = bn_pcs.open(
+      vec![(&bn_data, vec![vec![z_bn]])],
+      &mut KzgTranscript::<Bn254>::default(),
+    );
+    let bn_ver = KzgPcs::<Bn254>::verifier_only(bn_pcs.verifier.clone(), 2);
+    assert!(matches!(
+      bn_ver.verify(
+        vec![(
+          bn_comm,
+          vec![(bn_domain, vec![(z_bn, bn_vals[0][0][0].clone())])]
+        )],
+        &KzgProof(vec![off_curve_bn]),
+        &mut KzgTranscript::<Bn254>::default(),
+      ),
+      Err(KzgError::InvalidPoint)
+    ));
+
+    // On-curve non-subgroup BLS12-381 torsion point (0, 2) rejected as InvalidPoint
+    // in both commitment and witness positions.
+    let torsion_bls = ark_bls12_381::G1Affine::new_unchecked(
+      ark_bls12_381::Fq::from(0u64),
+      ark_bls12_381::Fq::from(2u64),
+    );
+    assert!(torsion_bls.is_on_curve());
+    assert!(!torsion_bls.is_in_correct_subgroup_assuming_on_curve());
+    let bls_pcs = KzgPcs::<Bls12381>::new(
+      Arc::new(Srs::<Bls12381>::unsafe_dev_setup(8, b"kzg-bls-torsion")),
+      2,
+    );
+    let bls_domain = bls_pcs.natural_domain_for_degree(4);
+    let (bls_comm, bls_data) = bls_pcs.commit(vec![(
+      bls_domain,
+      RowMajorMatrix::new_col(vec![CurveScalar::<Bls12381>::ONE; 4]),
+    )]);
+    let z_bls = CurveScalar::<Bls12381>::from_u8(5);
+    let (bls_vals, bls_proof) = bls_pcs.open(
+      vec![(&bls_data, vec![vec![z_bls]])],
+      &mut KzgTranscript::<Bls12381>::default(),
+    );
+    let bls_ver =
+      KzgPcs::<Bls12381>::verifier_only(bls_pcs.verifier.clone(), 2);
+    let mut bad_bls_comm = bls_comm.clone();
+    bad_bls_comm.0[0][0] = torsion_bls;
+    assert!(matches!(
+      bls_ver.verify(
+        vec![(
+          bad_bls_comm,
+          vec![(bls_domain, vec![(z_bls, bls_vals[0][0][0].clone())])]
+        )],
+        &bls_proof,
+        &mut KzgTranscript::<Bls12381>::default(),
+      ),
+      Err(KzgError::InvalidPoint)
+    ));
+    assert!(matches!(
+      bls_ver.verify(
+        vec![(
+          bls_comm,
+          vec![(bls_domain, vec![(z_bls, bls_vals[0][0][0].clone())])]
+        )],
+        &KzgProof(vec![torsion_bls]),
+        &mut KzgTranscript::<Bls12381>::default(),
+      ),
+      Err(KzgError::InvalidPoint)
+    ));
   }
 
   #[test]
