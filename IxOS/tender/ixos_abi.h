@@ -11,7 +11,7 @@
  *   - r15 = ctx = region_base + 64 (exact IxCC.Rt.Layout compatibility)
  *   - rsi..r9 = up to 5 initial u64 spawn arguments
  *   - zero `syscall` instructions and zero indirect calls inside SIP `.text`;
- *     all runtime interactions go through direct `call rel32` to the 9 stubs below.
+ *     all runtime interactions go through direct `call rel32` to the 15 stubs below.
  */
 
 #define IXOS_MSG_INLINE_WORD 0ULL
@@ -29,6 +29,9 @@
 #define IXOS_SPAWN_ARG_OWNED     2ULL
 #define IXOS_SPAWN_ARG_CHAN_SEND 3ULL
 #define IXOS_SPAWN_ARG_CHAN_RECV 4ULL
+
+/* Sentinel passed as `receiver_sip` to `ixos_open_chan` to open a self-channel to caller. */
+#define IXOS_SELF_SIP (~0ULL)
 
 struct ixos_msg {
     uint64_t kind;   /* IXOS_MSG_INLINE_WORD / FROZEN / OWNED */
@@ -65,5 +68,33 @@ extern int64_t ixos_load_code(const void *ixsip_bytes, uint64_t len);
 extern int64_t ixos_open_chan(uint64_t receiver_sip, const uint64_t type_addr[4], uint64_t cap);
 extern int64_t ixos_spawn_typed(uint64_t account, const uint64_t target_addr[4],
                                 const struct ixos_spawn_arg *args, uint64_t nargs);
+
+/*
+ * Direct isolated typed call helper: opens a self-typed reply channel (`IXOS_SELF_SIP`),
+ * atomically delegates its send endpoint to the spawned `.pure` SIP via verified
+ * `MonitorState.step (.spawnEntry ...)`, and blocks until the typed `WORD`/`FROZEN`/`OWNED`
+ * result arrives. Fails closed (< 0) without blocking if admission/typecheck rejects.
+ */
+static inline int64_t ixos_call_typed(uint64_t account, const uint64_t target_addr[4],
+                                      const struct ixos_spawn_arg *in_args, uint64_t n_in,
+                                      const uint64_t ret_type[4], uint64_t ret_owned,
+                                      struct ixos_msg *out_msg) {
+    if (n_in > 4) return -22;
+    int64_t reply_cid = ixos_open_chan(IXOS_SELF_SIP, ret_type, 1);
+    if (reply_cid < 0) return reply_cid;
+
+    struct ixos_spawn_arg full[5];
+    for (uint64_t i = 0; i < n_in; i++) full[i] = in_args[i];
+    full[n_in].kind   = IXOS_SPAWN_ARG_CHAN_SEND;
+    full[n_in].arg0   = (uint64_t)reply_cid;
+    full[n_in].offset = ret_owned; /* 0 = seal & freeze PF_R, 1 = transfer OWNED (!) */
+    full[n_in].cls    = 0;
+    for (int w = 0; w < 4; w++) full[n_in].type_addr[w] = ret_type[w];
+
+    int64_t child = ixos_spawn_typed(account, target_addr, full, n_in + 1);
+    if (child < 0) return child;
+
+    return ixos_ipc_recv((uint64_t)reply_cid, 4, out_msg);
+}
 
 #endif /* IXOS_ABI_H */

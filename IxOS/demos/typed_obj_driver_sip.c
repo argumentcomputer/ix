@@ -92,32 +92,23 @@ static void copy_digest(uint64_t dst[4], const uint64_t src[4]) {
 
 uint64_t driver_main(void *region_base, uint64_t account, uint64_t self_sid) {
     (void)region_base;
+    (void)self_sid;
     struct line_buf lb;
     lb.len = 0;
 
     /* ========================================================================
-     * 1. Pure Lean `ProdMod.buildExpr(5)` -> FROZEN (`PF_R`, `rc = INT32_MIN`)
+     * 1. Direct `ixos_call_typed`: `ProdMod.buildExpr(5)` -> FROZEN (`PF_R`)
      * ======================================================================== */
-    int64_t ch_build = ixos_open_chan(self_sid, EXPR_TYPE, 1);
-    if (ch_build < 0) return 10;
-
-    struct ixos_spawn_arg args[2];
-    args[0].kind = IXOS_SPAWN_ARG_WORD;
-    args[0].arg0 = 5ULL;
-    args[0].offset = 0;
-    args[0].cls = 0;
-    copy_digest(args[0].type_addr, NAT_TYPE);
-
-    args[1].kind = IXOS_SPAWN_ARG_CHAN_SEND;
-    args[1].arg0 = (uint64_t)ch_build;
-    args[1].offset = 0; /* 0 = seal & freeze PF_R */
-    args[1].cls = 0;
-    copy_digest(args[1].type_addr, EXPR_TYPE);
-
-    if (ixos_spawn_typed(account, BUILD_EXPR_ADDR, args, 2) < 0) return 11;
+    struct ixos_spawn_arg in_arg;
+    in_arg.kind = IXOS_SPAWN_ARG_WORD;
+    in_arg.arg0 = 5ULL;
+    in_arg.offset = 0;
+    in_arg.cls = 0;
+    copy_digest(in_arg.type_addr, NAT_TYPE);
 
     struct ixos_msg m_expr = {0, 0, 0};
-    if (ixos_ipc_recv((uint64_t)ch_build, 4, &m_expr) != 0 || m_expr.kind != IXOS_MSG_FROZEN) {
+    if (ixos_call_typed(account, BUILD_EXPR_ADDR, &in_arg, 1, EXPR_TYPE, 0, &m_expr) != 0 ||
+        m_expr.kind != IXOS_MSG_FROZEN) {
         return 12;
     }
     uint64_t expr_ptr = m_expr.value;
@@ -134,29 +125,21 @@ uint64_t driver_main(void *region_base, uint64_t account, uint64_t self_sid) {
     /* ========================================================================
      * 2. Adversarial: pass `ProdMod.Expr` to `BadMod.evalBad` (different hash!)
      * ======================================================================== */
-    int64_t ch_bad = ixos_open_chan(self_sid, NAT_TYPE, 1);
-    if (ch_bad < 0) return 20;
+    in_arg.kind = IXOS_SPAWN_ARG_FROZEN;
+    in_arg.arg0 = expr_aid;
+    in_arg.offset = expr_off;
+    in_arg.cls = 0;
+    copy_digest(in_arg.type_addr, EXPR_TYPE); /* actual arena type != BAD_TYPE */
 
-    args[0].kind = IXOS_SPAWN_ARG_FROZEN;
-    args[0].arg0 = expr_aid;
-    args[0].offset = expr_off;
-    args[0].cls = 0;
-    copy_digest(args[0].type_addr, EXPR_TYPE); /* actual arena type != BAD_TYPE */
-
-    args[1].kind = IXOS_SPAWN_ARG_CHAN_SEND;
-    args[1].arg0 = (uint64_t)ch_bad;
-    args[1].offset = 0;
-    args[1].cls = 0;
-    copy_digest(args[1].type_addr, NAT_TYPE);
-
-    if (ixos_spawn_typed(account, BAD_EVAL_ADDR, args, 2) >= 0) {
+    struct ixos_msg m_bad = {0, 0, 0};
+    if (ixos_call_typed(account, BAD_EVAL_ADDR, &in_arg, 1, NAT_TYPE, 0, &m_bad) >= 0) {
         lb_str(&lb, "FAIL: Monitor accepted ProdMod.Expr for BadMod.BadExpr!\n");
         lb_flush(&lb);
         return 21;
     }
     /* Also verify forging `BAD_TYPE` on the SpawnArg fails against arena's true `typeAddr`! */
-    copy_digest(args[0].type_addr, BAD_TYPE);
-    if (ixos_spawn_typed(account, BAD_EVAL_ADDR, args, 2) >= 0) {
+    copy_digest(in_arg.type_addr, BAD_TYPE);
+    if (ixos_call_typed(account, BAD_EVAL_ADDR, &in_arg, 1, NAT_TYPE, 0, &m_bad) >= 0) {
         lb_str(&lb, "FAIL: Monitor accepted forged BAD_TYPE on ProdMod.Expr arena!\n");
         lb_flush(&lb);
         return 22;
@@ -168,10 +151,11 @@ uint64_t driver_main(void *region_base, uint64_t account, uint64_t self_sid) {
      * 3. Concurrent multi-core `FROZEN` (`PF_R`) sharing: `ConsMod.evalArith`
      *    AND `ConsMod.doubleArith` reading the EXACT SAME `PF_R` pointer!
      * ======================================================================== */
-    int64_t ch_eval = ixos_open_chan(self_sid, NAT_TYPE, 1);
-    int64_t ch_dbl  = ixos_open_chan(self_sid, EXPR_TYPE, 1);
+    int64_t ch_eval = ixos_open_chan(IXOS_SELF_SIP, NAT_TYPE, 1);
+    int64_t ch_dbl  = ixos_open_chan(IXOS_SELF_SIP, EXPR_TYPE, 1);
     if (ch_eval < 0 || ch_dbl < 0) return 30;
 
+    struct ixos_spawn_arg args[2];
     args[0].kind = IXOS_SPAWN_ARG_FROZEN;
     args[0].arg0 = expr_aid;
     args[0].offset = expr_off;
@@ -210,25 +194,18 @@ uint64_t driver_main(void *region_base, uint64_t account, uint64_t self_sid) {
     lb_flush(&lb);
 
     /* Evaluate the doubled FROZEN AST produced by `ConsMod.doubleArith`! */
-    int64_t ch_eval2 = ixos_open_chan(self_sid, NAT_TYPE, 1);
-    if (ch_eval2 < 0) return 36;
-    args[0].kind = IXOS_SPAWN_ARG_FROZEN;
-    args[0].arg0 = m_dbl.handle;
-    args[0].offset = m_dbl.value & 0xFFFFULL;
-    args[0].cls = 0;
-    copy_digest(args[0].type_addr, EXPR_TYPE);
-    args[1].kind = IXOS_SPAWN_ARG_CHAN_SEND;
-    args[1].arg0 = (uint64_t)ch_eval2;
-    args[1].offset = 0;
-    args[1].cls = 0;
-    copy_digest(args[1].type_addr, NAT_TYPE);
-    if (ixos_spawn_typed(account, EVAL_FROZEN_ADDR, args, 2) < 0) return 37;
-    if (ixos_drop_arena(m_dbl.handle) != 0) return 38;
+    in_arg.kind = IXOS_SPAWN_ARG_FROZEN;
+    in_arg.arg0 = m_dbl.handle;
+    in_arg.offset = m_dbl.value & 0xFFFFULL;
+    in_arg.cls = 0;
+    copy_digest(in_arg.type_addr, EXPR_TYPE);
 
     struct ixos_msg m_eval2 = {0, 0, 0};
-    if (ixos_ipc_recv((uint64_t)ch_eval2, 4, &m_eval2) != 0 || m_eval2.kind != IXOS_MSG_INLINE_WORD) {
+    if (ixos_call_typed(account, EVAL_FROZEN_ADDR, &in_arg, 1, NAT_TYPE, 0, &m_eval2) != 0 ||
+        m_eval2.kind != IXOS_MSG_INLINE_WORD) {
         return 39;
     }
+    if (ixos_drop_arena(m_dbl.handle) != 0) return 38;
     lb_str(&lb, "3b. ConsMod.evalArith(doubleArith FROZEN ptr=");
     lb_hex64(&lb, m_dbl.value);
     lb_str(&lb, ") = ");
@@ -239,22 +216,15 @@ uint64_t driver_main(void *region_base, uint64_t account, uint64_t self_sid) {
     /* ========================================================================
      * 4. Unique (`!`) OWNED transfer + ZERO-ALLOCATION Perceus FBIP in place!
      * ======================================================================== */
-    int64_t ch_own = ixos_open_chan(self_sid, EXPR_TYPE, 1);
-    if (ch_own < 0) return 40;
-    args[0].kind = IXOS_SPAWN_ARG_WORD;
-    args[0].arg0 = 5ULL;
-    args[0].offset = 0;
-    args[0].cls = 0;
-    copy_digest(args[0].type_addr, NAT_TYPE);
-    args[1].kind = IXOS_SPAWN_ARG_CHAN_SEND;
-    args[1].arg0 = (uint64_t)ch_own;
-    args[1].offset = 1; /* 1 = return OWNED unique slab (`rc = 0`)! */
-    args[1].cls = 0;
-    copy_digest(args[1].type_addr, EXPR_TYPE);
-    if (ixos_spawn_typed(account, BUILD_EXPR_ADDR, args, 2) < 0) return 41;
+    in_arg.kind = IXOS_SPAWN_ARG_WORD;
+    in_arg.arg0 = 5ULL;
+    in_arg.offset = 0;
+    in_arg.cls = 0;
+    copy_digest(in_arg.type_addr, NAT_TYPE);
 
     struct ixos_msg m_own = {0, 0, 0};
-    if (ixos_ipc_recv((uint64_t)ch_own, 4, &m_own) != 0 || m_own.kind != IXOS_MSG_OWNED) {
+    if (ixos_call_typed(account, BUILD_EXPR_ADDR, &in_arg, 1, EXPR_TYPE, 1, &m_own) != 0 ||
+        m_own.kind != IXOS_MSG_OWNED) {
         return 42;
     }
     uint64_t own_ptr  = m_own.value;
@@ -263,22 +233,15 @@ uint64_t driver_main(void *region_base, uint64_t account, uint64_t self_sid) {
     uint64_t bump_before = *(const uint64_t *)(uintptr_t)(own_slab + 24ULL); /* ctx - 40 = bump */
 
     /* Transfer exclusive slab ownership directly to `ConsMod.doubleArith` for FBIP! */
-    int64_t ch_fbip = ixos_open_chan(self_sid, EXPR_TYPE, 1);
-    if (ch_fbip < 0) return 43;
-    args[0].kind = IXOS_SPAWN_ARG_OWNED;
-    args[0].arg0 = own_slab;
-    args[0].offset = own_off;
-    args[0].cls = 4;
-    copy_digest(args[0].type_addr, EXPR_TYPE);
-    args[1].kind = IXOS_SPAWN_ARG_CHAN_SEND;
-    args[1].arg0 = (uint64_t)ch_fbip;
-    args[1].offset = 1; /* return OWNED mutated slab */
-    args[1].cls = 0;
-    copy_digest(args[1].type_addr, EXPR_TYPE);
-    if (ixos_spawn_typed(account, DOUBLE_OWNED_ADDR, args, 2) < 0) return 44;
+    in_arg.kind = IXOS_SPAWN_ARG_OWNED;
+    in_arg.arg0 = own_slab;
+    in_arg.offset = own_off;
+    in_arg.cls = 4;
+    copy_digest(in_arg.type_addr, EXPR_TYPE);
 
     struct ixos_msg m_fbip = {0, 0, 0};
-    if (ixos_ipc_recv((uint64_t)ch_fbip, 4, &m_fbip) != 0 || m_fbip.kind != IXOS_MSG_OWNED) {
+    if (ixos_call_typed(account, DOUBLE_OWNED_ADDR, &in_arg, 1, EXPR_TYPE, 1, &m_fbip) != 0 ||
+        m_fbip.kind != IXOS_MSG_OWNED) {
         return 45;
     }
     uint64_t fbip_ptr  = m_fbip.value;
@@ -298,22 +261,15 @@ uint64_t driver_main(void *region_base, uint64_t account, uint64_t self_sid) {
     lb_flush(&lb);
 
     /* Pass the exact in-place-mutated OWNED slab directly to `ConsMod.evalArith`! */
-    int64_t ch_eval3 = ixos_open_chan(self_sid, NAT_TYPE, 1);
-    if (ch_eval3 < 0) return 46;
-    args[0].kind = IXOS_SPAWN_ARG_OWNED;
-    args[0].arg0 = fbip_slab;
-    args[0].offset = fbip_off;
-    args[0].cls = 4;
-    copy_digest(args[0].type_addr, EXPR_TYPE);
-    args[1].kind = IXOS_SPAWN_ARG_CHAN_SEND;
-    args[1].arg0 = (uint64_t)ch_eval3;
-    args[1].offset = 0;
-    args[1].cls = 0;
-    copy_digest(args[1].type_addr, NAT_TYPE);
-    if (ixos_spawn_typed(account, EVAL_OWNED_ADDR, args, 2) < 0) return 47;
+    in_arg.kind = IXOS_SPAWN_ARG_OWNED;
+    in_arg.arg0 = fbip_slab;
+    in_arg.offset = fbip_off;
+    in_arg.cls = 4;
+    copy_digest(in_arg.type_addr, EXPR_TYPE);
 
     struct ixos_msg m_eval3 = {0, 0, 0};
-    if (ixos_ipc_recv((uint64_t)ch_eval3, 4, &m_eval3) != 0 || m_eval3.kind != IXOS_MSG_INLINE_WORD) {
+    if (ixos_call_typed(account, EVAL_OWNED_ADDR, &in_arg, 1, NAT_TYPE, 0, &m_eval3) != 0 ||
+        m_eval3.kind != IXOS_MSG_INLINE_WORD) {
         return 48;
     }
 

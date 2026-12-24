@@ -224,14 +224,16 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
       | none => return (ctx, "ERR entrypoint not loaded", false, false)
       | some (mod, entry) =>
         let isStep := entry.kind == .monadicStep
+        let isActor := entry.kind == .actor
+        let isBlob := isStep || isActor
         let mut regArgs : Array UInt64 := #[]
-        let argBlob := if isStep then String.intercalate "\n" argStrs else ""
-        if !isStep then
+        let argBlob := if isBlob then String.intercalate "\n" argStrs else ""
+        if !isBlob then
           for s in argStrs do
             match s.toNat? with
             | some n => regArgs := regArgs.push (UInt64.ofNat n)
             | none => return (ctx, s!"ERR invalid numeric spawn arg '{s}'", false, false)
-        let stackSz : Nat := if isStep then 262144 else 65536
+        let stackSz : Nat := if isBlob then 262144 else 65536
         let (st1, resp1) := ctx.st.step (.spawnEntry none acc ta [] 10000 0 stackSz)
         match resp1 with
         | .sipSpawned childSid =>
@@ -244,15 +246,15 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
             let entryAddr := mod.codeBase + UInt64.ofNat entry.textOffset.toNat
             let initOff := (ctx.initOffsets.find? (fun p => p.1 == mod.id)).map (·.2) |>.getD 0
             let initAddr :=
-              if initOff != entry.textOffset && (isStep || initOff != 0) then
+              if initOff != entry.textOffset && (isBlob || initOff != 0) then
                 mod.codeBase + UInt64.ofNat initOff.toNat
               else 0
             let a0 := regArgs[0]?.getD 0
             let a1 := regArgs[1]?.getD 0
-            let a2 := if isStep then UInt64.ofNat acc else regArgs[2]?.getD 0
+            let a2 := if isBlob then UInt64.ofNat acc else regArgs[2]?.getD 0
             let a3 := regArgs[3]?.getD 0
             let a4 := regArgs[4]?.getD 0
-            let kindTag : UInt64 := if isStep then 2 else 0
+            let kindTag : UInt64 := if isActor then 3 else if isStep then 2 else 0
             let stBase ← tenderPrepareSip (UInt64.ofNat childSid) entryAddr initAddr regionBase
               (UInt64.ofNat stackSz) a0 a1 a2 a3 a4 kindTag argBlob
             if stBase == 0 then
@@ -337,7 +339,7 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
       | _, _ => return (ctx, "ERR sender or receiver entrypoint not loaded", false, false)
     | _, _, _, _, _ => return (ctx, "ERR usage: SPAWNPAIR <acc> <senderHex64> <recvHex64> <typeHex64> <cap>", false, false)
 
-  | ["SPAWNBIDIR", accStr, aTargetHex, bTargetHex, reqTaHex, respTaHex, capStr] =>
+  | "SPAWNBIDIR" :: accStr :: aTargetHex :: bTargetHex :: reqTaHex :: respTaHex :: capStr :: extraArgs =>
     match accStr.toNat?, parseDigestHex? aTargetHex, parseDigestHex? bTargetHex,
           parseDigestHex? reqTaHex, parseDigestHex? respTaHex, capStr.toNat? with
     | some acc, some aTa, some bTa, some reqTa, some respTa, some cap =>
@@ -345,8 +347,12 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
       | some (aMod, aEntry), some (bMod, bEntry) =>
         let aStep := aEntry.kind == .monadicStep
         let bStep := bEntry.kind == .monadicStep
-        let aStackSz : Nat := if aStep then 262144 else 65536
-        let bStackSz : Nat := if bStep then 262144 else 65536
+        let aActor := aEntry.kind == .actor
+        let bActor := bEntry.kind == .actor
+        let aBlob := aStep || aActor
+        let bBlob := bStep || bActor
+        let aStackSz : Nat := if aBlob then 262144 else 65536
+        let bStackSz : Nat := if bBlob then 262144 else 65536
         let (st1, resp1) := ctx.st.step (.spawnEntry none acc aTa [] 10000 0 aStackSz)
         match resp1 with
         | .sipSpawned aSid =>
@@ -369,15 +375,18 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
                 let bEntryAddr := bMod.codeBase + UInt64.ofNat bEntry.textOffset.toNat
                 let aInitOff := (ctx.initOffsets.find? (fun p => p.1 == aMod.id)).map (·.2) |>.getD 0
                 let bInitOff := (ctx.initOffsets.find? (fun p => p.1 == bMod.id)).map (·.2) |>.getD 0
-                let aInit := if aInitOff != aEntry.textOffset && (aStep || aInitOff != 0) then aMod.codeBase + UInt64.ofNat aInitOff.toNat else 0
-                let bInit := if bInitOff != bEntry.textOffset && (bStep || bInitOff != 0) then bMod.codeBase + UInt64.ofNat bInitOff.toNat else 0
-                let bidirBlob := digestToHex reqTa ++ "\n" ++ digestToHex respTa
+                let aInit := if aInitOff != aEntry.textOffset && (aBlob || aInitOff != 0) then aMod.codeBase + UInt64.ofNat aInitOff.toNat else 0
+                let bInit := if bInitOff != bEntry.textOffset && (bBlob || bInitOff != 0) then bMod.codeBase + UInt64.ofNat bInitOff.toNat else 0
+                let extraLines := if extraArgs.isEmpty then "" else "\n" ++ String.intercalate "\n" extraArgs
+                let bidirBlob := digestToHex reqTa ++ "\n" ++ digestToHex respTa ++ extraLines
+                let aKind : UInt64 := if aActor then 3 else if aStep then 2 else 0
+                let bKind : UInt64 := if bActor then 3 else if bStep then 2 else 0
                 let sb1 ← tenderPrepareSip (UInt64.ofNat aSid) aEntryAddr aInit aBase
                   (UInt64.ofNat aStackSz) (UInt64.ofNat reqCid) (UInt64.ofNat respCid) (UInt64.ofNat acc) 0 0
-                  (if aStep then 2 else 0) (if aStep then bidirBlob else "")
+                  aKind (if aBlob then bidirBlob else "")
                 let sb2 ← tenderPrepareSip (UInt64.ofNat bSid) bEntryAddr bInit bBase
                   (UInt64.ofNat bStackSz) (UInt64.ofNat reqCid) (UInt64.ofNat respCid) (UInt64.ofNat acc) 0 0
-                  (if bStep then 2 else 0) (if bStep then bidirBlob else "")
+                  bKind (if bBlob then bidirBlob else "")
                 if sb1 == 0 || sb2 == 0 then
                   let (stK1, _) := st6.step (.killSip aSid .oom)
                   let (stK2, _) := stK1.step (.killSip bSid .oom)
@@ -664,7 +673,8 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
       | .error _ =>
         tenderReply req.reqId (-13) 0 0 0 "" 0 -- EACCES / EINVAL
     else if req.kind == reqOpenChan then
-      let receiver := req.a0.toNat
+      let receiver :=
+        if req.a0 == UInt64.ofNat (2 ^ 64 - 1) then req.sipId.toNat else req.a0.toNat
       let cap := req.a1.toNat
       let ta := bytesToDigest req.payload
       let (st', resp) := ctx.st.step (.openChannel req.sipId.toNat receiver ta cap)

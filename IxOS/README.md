@@ -143,6 +143,11 @@ IxOS cleanly separates **immutable verified code** from **live execution domains
     between yields, enabling trivial single-root boundary compaction and pure-Lean zero-copy
     IPC / lookup / dynamic spawn via `StepReq` kinds `0..7`: `arg`, `write`, `writeErr`,
     `exit`, `read`, `yield`, `rtOp`, `bufPut`).
+  - `.actor`: persistent-heap pure-Lean stateful service (`cx_init` runs once at SIP startup
+    so live Lean algebraic data structures and held `PF_R` frozen pointers persist across
+    IPC messages and direct isolated `.pure` calls via `ixos_call_typed` / `IXOS_SELF_SIP`).
+    Held `FROZEN` arenas and exclusive `OWNED` slabs forward zero-copy, while newly
+    constructed Lean return values evacuate into fresh isolated slabs at the boundary.
 - **Typed zero-copy spawn arguments (`SpawnArg`):** Unlike Unix string `argv`, `spawnEntry`
   typechecks every argument against `EntrySpec.params` (exact 256-bit `typeAddr`), supporting
   inline scalars, zero-copy `.frozen` pointers (atomically adding `.sip child` to `arena.refs`),
@@ -306,9 +311,9 @@ and raw persistent-memory (`mmap`-of-live-pointers) storage:
 | `IxOS.ElfPack` | Pure-Lean ELF64 `ET_REL` `.o` → `.ixsip` packager (`packElfObject`): canonicalizes `ixos_*` calls to `E8 00 00 00 00` + sorted `StubReloc`s, resolves internal `.text`/`.rodata` PC32 relocs with page-aligned `.rodata`, rejects forbidden symbols, validates via `validateImage` |
 | `IxOS.StandaloneElf` | Pure-Lean zero-libc static Linux x86-64 ELF64 writer (`emitStandaloneElf`) reusing verified `patchImageText` so any `.ixsip` can also run directly on Linux |
 | `ixos-compile` (`IxOSCompile.Main`) | Pure-Lean CLI: `pack <in.o> -o <out.ixsip> [--entry ...] [--param <word\|frozen\|owned\|chan-send\|chan-recv>:<hex64>] [--ret <hex64>] [--standalone-elf <out.elf>]`, `elf <in.ixsip> -o <out.elf>`, `inspect <in.ixsip>` |
-| `ixosd` (`IxOSDaemon.Main` + `IxOS/tender/`) | Multi-core living runtime daemon (`--cores N`, defaulting to host CPU count; `--slabs N`, `--socket PATH`, `--store-dir PATH`, `--dev-allow-unsigned`), executing verified `MonitorState.step` on Lean's Monitor thread while $K$ CPU-pinned worker pthreads run native `.pure`, `.monadic`, and `.monadicStep` `.ixsip` code |
+| `ixosd` (`IxOSDaemon.Main` + `IxOS/tender/`) | Multi-core living runtime daemon (`--cores N`, defaulting to host CPU count; `--slabs N`, `--socket PATH`, `--store-dir PATH`, `--dev-allow-unsigned`), executing verified `MonitorState.step` on Lean's Monitor thread while $K$ CPU-pinned worker pthreads run native `.pure`, `.monadic`, `.monadicStep`, and persistent-heap `.actor` `.ixsip` code |
 | `ixosctl` (`IxOSCtl.Main`) | Control-plane CLI over `ixosd`'s Unix socket: `ping`, `account`, `load`, `lookup`, `spawn`, `spawn-pair`, `spawn-bidir`, `open-chan`, `ps`, `memstat`, `kill`, `kill-account`, `shutdown` |
-| `IxOS/demos/` | Live Stage 1 native x86-64 SIP demos: standalone ELF64 + zero-copy IPC + typed `ixos_spawn_typed` / dynamic `ixos_open_chan` (`run_demos.sh`), **zero-C Lean → `ix` → `ixcc` (grounded) → `.ixsip` → 4-core `ixosd`** (`LeanStepApps.lean`, `LeanIpcApps.lean`, `run_lean_ixcc_demo.sh`), **real zero-copy Lean-to-Lean typed heap object sharing + Perceus FBIP in-place mutation across separately compiled `EntryKind.pure` SIPs** (`ExprProducer.lean`, `ExprConsumer.lean`, `BadConsumer.lean`, `run_lean_typed_obj_demo.sh`), and interactive/scripted **Shell SIP + Catalog/Store SIP** with on-demand `ixos_load_code` (`run_shell_demo.sh [--interactive]`) |
+| `IxOS/demos/` | Live Stage 1 native x86-64 SIP demos: standalone ELF64 + zero-copy IPC + typed `ixos_spawn_typed` / dynamic `ixos_open_chan` (`run_demos.sh`), **zero-C Lean → `ix` → `ixcc` (grounded) → `.ixsip` → 4-core `ixosd`** (`LeanStepApps.lean`, `LeanIpcApps.lean`, `run_lean_ixcc_demo.sh`), **real zero-copy Lean-to-Lean typed heap object sharing + Perceus FBIP in-place mutation across separately compiled `EntryKind.pure` SIPs** via `ixos_call_typed` / `IXOS_SELF_SIP` (`ExprProducer.lean`, `ExprConsumer.lean`, `BadConsumer.lean`, `run_lean_typed_obj_demo.sh`), **100% zero-C persistent-heap pure-Lean typed actors + FBIP** (`AstCacheService.lean`, `TypedOrchestrator.lean`, `run_lean_actors_demo.sh`), and interactive/scripted **Shell SIP + Catalog/Store SIP** with on-demand `ixos_load_code` (`run_shell_demo.sh [--interactive]`) |
 | `IxOSTests.Main` | `#guard_msgs in #print axioms` fences, concrete upper-half non-vacuity witness (`demoInit_wellFormed`), multi-SIP `RtM` Shell+Worker scenario, and `.ixsip` positive/adversarial test suite |
 
 ## 5. Build, Test & Run Live Demos
@@ -345,6 +350,15 @@ nix develop --command bash IxOS/demos/run_lean_ixcc_demo.sh
 #     pattern-matching with zero copies/faults, and unique (`!`) `OWNED` Perceus FBIP in-place
 #     mutation (`out_ptr == in_ptr`, `bump_delta == 0B`)
 nix develop --command bash IxOS/demos/run_lean_typed_obj_demo.sh
+
+# Run the 100% ZERO-C persistent-heap pure-Lean typed actors + FBIP demo:
+#   - compiles FIVE completely separate Lean files (`ExprProducer.lean`, `ExprConsumer.lean`,
+#     `BadConsumer.lean`, stateful `AstCacheService.lean`, and `TypedOrchestrator.lean`) via
+#     `ix` -> replay-verified `ixcc` -> `.ixsip` (`:pure` & `:actor`) with ZERO C anywhere
+#   - verifies live persistent-heap caching of `PF_R` AST pointers across IPC calls, direct
+#     isolated `.pure` calls via `IXOS_SELF_SIP`, fail-closed adversarial hash rejection,
+#     Perceus FBIP in-place mutation (`fbipOk == 1`), and 64/64 slab reclamation
+nix develop --command bash IxOS/demos/run_lean_actors_demo.sh
 
 # Run the Shell SIP + Catalog/Store SIP name-search, dynamic load, and spawning demo:
 #   - Shell SIP talks to an unprivileged Catalog/Store SIP over zero-copy IPC

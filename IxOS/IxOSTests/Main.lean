@@ -323,6 +323,16 @@ def runAll : IO Unit := do
       proof := .starkProof [1, 2, 3] vkPinned [9, 8, 7, 6] }
   let encoded := Format.encodeImage sampleImg
   check ".ixsip multi-entrypoint encode/decode exact roundtrip" (Format.decodeImage encoded == some sampleImg)
+  let actorEntry : EntrySpec :=
+    { targetAddr := Digest.ofNats 0x50 0x60 0x70 0x82
+      textOffset := 0
+      kind := .actor
+      params := []
+      retType := typePacket }
+  let actorImg := { sampleImg with entries := [actorEntry] }
+  check ".ixsip EntryKind.actor encode/decode exact roundtrip"
+    (Format.decodeImage (Format.encodeImage actorImg) == some actorImg &&
+     Format.validateImage actorImg == true)
   check ".ixsip rejects trailing bytes" (Format.decodeImage (encoded ++ [0]) == none)
   check ".ixsip rejects corrupted magic" (Format.decodeImage (0x00 :: encoded.tail) == none)
   check ".ixsip structural validation succeeds" (Format.validateImage sampleImg == true)

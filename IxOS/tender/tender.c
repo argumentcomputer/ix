@@ -1141,6 +1141,764 @@ static uint64_t ixos_pure_entry(void *region_ptr, uint64_t entry_addr,
     return 0ULL;
 }
 
+/* ---------- Persistent-Heap Pure-Lean Actor Runner (`EntryKind.actor`) ---------- */
+
+static uint64_t ixos_ixcc_alloc_cell(uint8_t *region, uint8_t scan, uint8_t cls,
+                                     uint16_t tag, uint32_t rc) {
+    uint64_t *ctx = (uint64_t *)(region + 64);
+    uint64_t ptr = ctx[cls]; /* free-list head for small class `cls` (1..32) */
+    if (ptr != 0ULL) {
+        ctx[cls] = *(const uint64_t *)(uintptr_t)ptr;
+    } else {
+        uint64_t bump  = ctx[-5];
+        uint64_t limit = ctx[-4];
+        uint64_t bytes = (uint64_t)cls * 8ULL;
+        if (bump + bytes > limit) return 0ULL;
+        ptr = bump;
+        ctx[-5] = bump + bytes;
+    }
+    uint64_t hdr = (uint64_t)scan | ((uint64_t)cls << 8) |
+                   ((uint64_t)tag << 16) | ((uint64_t)rc << 32);
+    *(uint64_t *)(uintptr_t)ptr = hdr;
+    return ptr;
+}
+
+/*
+ * Single-slab graph evacuation (`src_slabs[]` -> fresh `dst_slab`):
+ * Copies every heap cell reachable from `root_word` into `dst_slab` starting at `+640`,
+ * rewriting all internal pointers to `dst_slab` and preserving DAG sharing 1-to-1.
+ * Stamps `rc = INT32_MIN` (`0x80000000`) when `do_seal` is true (`PF_R` frozen), or exact
+ * reference counts starting at `rc = 0` when `do_seal` is false (`OWNED` `!`).
+ * Fails closed (`false`) on any escaping pointer, invalid header, or slab overflow.
+ */
+static bool ixos_evacuate_ixcc_graph(uint8_t *dst_slab, uint64_t root_word,
+                                     const uint64_t *src_bases, size_t n_src,
+                                     bool do_seal, uint64_t *out_root) {
+    if ((root_word & 1ULL) != 0ULL) {
+        *out_root = root_word;
+        return true;
+    }
+    /* Initialize clean IxCC context header in `dst_slab`. */
+    memset(dst_slab, 0, 640);
+    uint64_t dst_base = (uint64_t)(uintptr_t)dst_slab;
+    uint64_t *dctx = (uint64_t *)(dst_slab + 64);
+    dctx[-6] = 65536ULL;               /* stackBudget */
+    dctx[-5] = dst_base + 640ULL;      /* bump */
+    dctx[-4] = dst_base + SLAB_BYTES;  /* limit */
+    dctx[-3] = dst_base;               /* regionBase */
+
+    /* Open-addressed relocation table `(src_ptr -> dst_ptr)` for up to 1024 unique cells. */
+    struct { uint64_t src; uint64_t dst; } reloc[2048];
+    memset(reloc, 0, sizeof(reloc));
+
+    struct { uint64_t src_ptr; uint64_t dst_ptr; } work[2048];
+    size_t wp = 0;
+
+    uint64_t dst_bump = dst_base + 640ULL;
+
+    /* Helper macro to allocate/lookup a cell in `dst_slab`. */
+    #define EVAC_MAP_WORD(IN_W, OUT_W) do { \
+        uint64_t _w = (IN_W); \
+        if ((_w & 1ULL) != 0ULL) { (OUT_W) = _w; break; } \
+        bool _in_src = false; \
+        uint64_t _sb = 0; \
+        for (size_t _si = 0; _si < n_src; _si++) { \
+            if (_w >= src_bases[_si] + 640ULL && _w + 8ULL <= src_bases[_si] + SLAB_BYTES) { \
+                _in_src = true; _sb = src_bases[_si]; break; \
+            } \
+        } \
+        if (!_in_src || ((_w - _sb) & 7ULL) != 0ULL) return false; \
+        uint64_t _h = ((_w >> 3) * 11400714819323198485ULL) & 2047ULL; \
+        uint64_t _mapped = 0ULL; \
+        for (size_t _pr = 0; _pr < 2048; _pr++) { \
+            uint64_t _idx = (_h + _pr) & 2047ULL; \
+            if (reloc[_idx].src == _w) { \
+                _mapped = reloc[_idx].dst; \
+                if (!do_seal) { \
+                    int32_t _rc = *(int32_t *)(uintptr_t)(_mapped + 4ULL); \
+                    *(int32_t *)(uintptr_t)(_mapped + 4ULL) = _rc + 1; \
+                } \
+                break; \
+            } \
+            if (reloc[_idx].src == 0ULL) { \
+                uint64_t _hdr = *(const uint64_t *)(uintptr_t)_w; \
+                uint64_t _scan = _hdr & 0xFFULL; \
+                uint64_t _cls  = (_hdr >> 8) & 0xFFULL; \
+                uint64_t _tag  = (_hdr >> 16) & 0xFFFFULL; \
+                uint64_t _cbytes = 0; \
+                if (_scan == 0xFFULL) { \
+                    if (_tag != 0x7F01ULL || _w + 24ULL > _sb + SLAB_BYTES) return false; \
+                    uint64_t _cap = *(const uint64_t *)(uintptr_t)(_w + 16ULL); \
+                    if (_cap > 4096ULL || _w + 24ULL + 8ULL * _cap > _sb + SLAB_BYTES) return false; \
+                    _cbytes = 24ULL + 8ULL * _cap; \
+                } else if (_tag > 0x7EFFULL) { \
+                    if (_scan != 0ULL || _cls == 0ULL || _cls > 32ULL) return false; \
+                    _cbytes = 8ULL * _cls; \
+                    if (_w + _cbytes > _sb + SLAB_BYTES) return false; \
+                } else { \
+                    if (_w + 8ULL * (1ULL + _scan) > _sb + SLAB_BYTES) return false; \
+                    _cbytes = (_cls >= 1ULL && _cls <= 32ULL && _cls >= 1ULL + _scan) ? (8ULL * _cls) : (8ULL * (1ULL + _scan)); \
+                } \
+                if (dst_bump + _cbytes > dst_base + SLAB_BYTES || wp >= 2048) return false; \
+                _mapped = dst_bump; \
+                dst_bump += _cbytes; \
+                memcpy((void *)(uintptr_t)_mapped, (const void *)(uintptr_t)_w, (size_t)_cbytes); \
+                *(uint32_t *)(uintptr_t)(_mapped + 4ULL) = do_seal ? 0x80000000U : 0U; \
+                reloc[_idx].src = _w; \
+                reloc[_idx].dst = _mapped; \
+                work[wp].src_ptr = _w; \
+                work[wp].dst_ptr = _mapped; \
+                wp++; \
+                break; \
+            } \
+        } \
+        if (_mapped == 0ULL) return false; \
+        (OUT_W) = _mapped; \
+    } while (0)
+
+    uint64_t dst_root = 0ULL;
+    EVAC_MAP_WORD(root_word, dst_root);
+
+    for (size_t qi = 0; qi < wp; qi++) {
+        uint64_t sp_ptr = work[qi].src_ptr;
+        uint64_t dp_ptr = work[qi].dst_ptr;
+        uint64_t hdr    = *(const uint64_t *)(uintptr_t)sp_ptr;
+        uint64_t scan   = hdr & 0xFFULL;
+        uint64_t tag    = (hdr >> 16) & 0xFFFFULL;
+        if (scan == 0xFFULL && tag == 0x7F01ULL) {
+            uint64_t sz = *(const uint64_t *)(uintptr_t)(sp_ptr + 8ULL);
+            for (uint64_t j = 0; j < sz; j++) {
+                uint64_t cw = *(const uint64_t *)(uintptr_t)(sp_ptr + 24ULL + 8ULL * j);
+                uint64_t nw = 0ULL;
+                EVAC_MAP_WORD(cw, nw);
+                *(uint64_t *)(uintptr_t)(dp_ptr + 24ULL + 8ULL * j) = nw;
+            }
+        } else if (tag <= 0x7EFFULL) {
+            for (uint64_t j = 0; j < scan; j++) {
+                uint64_t cw = *(const uint64_t *)(uintptr_t)(sp_ptr + 8ULL + 8ULL * j);
+                uint64_t nw = 0ULL;
+                EVAC_MAP_WORD(cw, nw);
+                *(uint64_t *)(uintptr_t)(dp_ptr + 8ULL + 8ULL * j) = nw;
+            }
+        }
+    }
+    #undef EVAC_MAP_WORD
+
+    dctx[-5] = dst_bump;
+    *out_root = dst_root;
+    return true;
+}
+
+typedef struct {
+    uint64_t target[4];
+    uint64_t arg_type[4];
+    uint64_t ret_type[4];
+} ActorCallSlot;
+
+typedef struct {
+    bool     used;
+    uint64_t base;
+    uint64_t aid;
+    uint64_t type_addr[4];
+} HeldArena;
+
+typedef struct {
+    bool     used;
+    uint64_t base;
+    uint64_t root;
+    uint64_t type_addr[4];
+} HeldOwned;
+
+static bool actor_in_writable_slab(uint64_t region_base, const HeldOwned *owned, size_t no,
+                                   uint64_t ptr) {
+    if ((ptr & 1ULL) != 0ULL) return false;
+    if (ptr >= region_base + 640ULL && ptr + 8ULL <= region_base + SLAB_BYTES) return true;
+    uint64_t sb  = ptr & ~0xFFFFULL;
+    uint64_t off = ptr & 0xFFFFULL;
+    if (off < 640ULL || off + 8ULL > SLAB_BYTES) return false;
+    for (size_t i = 0; i < no; i++) {
+        if (owned[i].used && owned[i].base == sb) return true;
+    }
+    return false;
+}
+
+static void ixos_ixcc_recycle_cell_w(uint8_t *region, const HeldOwned *owned, size_t no,
+                                     uint64_t ptr) {
+    uint64_t base = (uint64_t)(uintptr_t)region;
+    if (!actor_in_writable_slab(base, owned, no, ptr)) return;
+    uint64_t hdr = *(const uint64_t *)(uintptr_t)ptr;
+    uint64_t cls = (hdr >> 8) & 0xFFULL;
+    if (cls == 0ULL || cls > 71ULL) return;
+    uint64_t *ctx = (uint64_t *)(region + 64);
+    *(uint64_t *)(uintptr_t)ptr = ctx[cls];
+    ctx[cls] = ptr;
+}
+
+/* Exact iterative Perceus `dec` for cells inside `region` or any `held_owned` slab. */
+static void ixos_ixcc_dec_in_writable(uint8_t *region, const HeldOwned *owned, size_t no,
+                                      uint64_t root) {
+    uint64_t base = (uint64_t)(uintptr_t)region;
+    uint64_t *ctx = (uint64_t *)(region + 64);
+    uint64_t stack[1024];
+    size_t sp = 0;
+    stack[sp++] = root;
+    while (sp > 0) {
+        uint64_t w = stack[--sp];
+        if (!actor_in_writable_slab(base, owned, no, w)) continue;
+        int32_t rc = *(int32_t *)(uintptr_t)(w + 4ULL);
+        if (rc < 0) continue; /* immortal / frozen: zero writes */
+        if (rc > 0) {
+            *(int32_t *)(uintptr_t)(w + 4ULL) = rc - 1;
+            continue;
+        }
+        uint64_t hdr  = *(const uint64_t *)(uintptr_t)w;
+        uint64_t scan = hdr & 0xFFULL;
+        uint64_t cls  = (hdr >> 8) & 0xFFULL;
+        uint64_t tag  = (hdr >> 16) & 0xFFFFULL;
+        if (scan == 0xFFULL && tag == 0x7F01ULL) {
+            uint64_t sz = *(const uint64_t *)(uintptr_t)(w + 8ULL);
+            for (uint64_t j = 0; j < sz && sp < 1024; j++) {
+                stack[sp++] = *(const uint64_t *)(uintptr_t)(w + 24ULL + 8ULL * j);
+            }
+        } else if (tag <= 0x7EFFULL) {
+            for (uint64_t j = 0; j < scan && sp < 1024; j++) {
+                stack[sp++] = *(const uint64_t *)(uintptr_t)(w + 8ULL + 8ULL * j);
+            }
+        }
+        if (cls >= 1ULL && cls <= 71ULL) {
+            *(uint64_t *)(uintptr_t)w = ctx[cls];
+            ctx[cls] = w;
+        }
+    }
+}
+
+/*
+ * Check whether `held_owned[oi]` is still exclusively owned for zero-copy transfer/freeze
+ * of `val` (matching root + typeAddr, unreferenced by `state_word`, and with zero cells
+ * recycled onto `region`'s free lists). Otherwise the caller safely evacuates `val`.
+ */
+static bool actor_owned_is_exclusive(uint8_t *region, const HeldOwned *owned, size_t no,
+                                     int oi, uint64_t val, const uint64_t cta[4],
+                                     uint64_t state_word) {
+    if (oi < 0 || (size_t)oi >= no || !owned[oi].used) return false;
+    uint64_t target_base = owned[oi].base;
+    if (val != owned[oi].root) return false;
+    if (memcmp(cta, owned[oi].type_addr, 32) != 0) return false;
+
+    /* Ensure no cell from `target_base` sits on any of `region`'s free lists. */
+    uint64_t *ctx = (uint64_t *)(region + 64);
+    for (size_t cls = 1; cls <= 71; cls++) {
+        uint64_t p = ctx[cls];
+        for (size_t steps = 0; p != 0ULL && steps < 4096; steps++) {
+            if ((p & ~0xFFFFULL) == target_base) return false;
+            p = *(const uint64_t *)(uintptr_t)p;
+        }
+    }
+
+    /* Ensure `state_word` holds no reference into `target_base`. */
+    uint64_t base = (uint64_t)(uintptr_t)region;
+    uint64_t stack[1024];
+    size_t sp = 0;
+    stack[sp++] = state_word;
+    size_t visited = 0;
+    while (sp > 0 && visited < 4096) {
+        uint64_t w = stack[--sp];
+        if ((w & 1ULL) != 0ULL) continue;
+        if ((w & ~0xFFFFULL) == target_base) return false;
+        if (!actor_in_writable_slab(base, owned, no, w)) continue;
+        visited++;
+        uint64_t hdr  = *(const uint64_t *)(uintptr_t)w;
+        uint64_t scan = hdr & 0xFFULL;
+        uint64_t tag  = (hdr >> 16) & 0xFFFFULL;
+        if (scan == 0xFFULL && tag == 0x7F01ULL) {
+            uint64_t sz = *(const uint64_t *)(uintptr_t)(w + 8ULL);
+            for (uint64_t j = 0; j < sz && sp < 1024; j++) {
+                stack[sp++] = *(const uint64_t *)(uintptr_t)(w + 24ULL + 8ULL * j);
+            }
+        } else if (tag <= 0x7EFFULL) {
+            for (uint64_t j = 0; j < scan && sp < 1024; j++) {
+                stack[sp++] = *(const uint64_t *)(uintptr_t)(w + 8ULL + 8ULL * j);
+            }
+        }
+    }
+    return visited < 4096;
+}
+
+static int actor_find_arena(const HeldArena *arr, size_t n, uint64_t ptr) {
+    uint64_t sb = ptr & ~0xFFFFULL;
+    for (size_t i = 0; i < n; i++) {
+        if (arr[i].used && arr[i].base == sb) return (int)i;
+    }
+    return -1;
+}
+
+static int actor_find_owned(const HeldOwned *arr, size_t n, uint64_t ptr) {
+    uint64_t sb = ptr & ~0xFFFFULL;
+    for (size_t i = 0; i < n; i++) {
+        if (arr[i].used && arr[i].base == sb) return (int)i;
+    }
+    return -1;
+}
+
+static void actor_add_arena(HeldArena *arr, size_t n, uint64_t base, uint64_t aid,
+                            const uint64_t ta[4]) {
+    for (size_t i = 0; i < n; i++) {
+        if (!arr[i].used) {
+            arr[i].used = true;
+            arr[i].base = base;
+            arr[i].aid  = aid;
+            memcpy(arr[i].type_addr, ta, 32);
+            return;
+        }
+    }
+}
+
+static void actor_add_owned(HeldOwned *arr, size_t n, uint64_t base, uint64_t root,
+                            const uint64_t ta[4]) {
+    for (size_t i = 0; i < n; i++) {
+        if (!arr[i].used) {
+            arr[i].used = true;
+            arr[i].base = base;
+            arr[i].root = root;
+            memcpy(arr[i].type_addr, ta, 32);
+            return;
+        }
+    }
+}
+
+static size_t actor_collect_src_slabs(uint64_t region_base,
+                                      const HeldArena *arenas, size_t na,
+                                      const HeldOwned *owned, size_t no,
+                                      uint64_t *out, size_t cap) {
+    size_t k = 0;
+    if (k < cap) out[k++] = region_base;
+    for (size_t i = 0; i < na && k < cap; i++) {
+        if (arenas[i].used) out[k++] = arenas[i].base;
+    }
+    for (size_t i = 0; i < no && k < cap; i++) {
+        if (owned[i].used) out[k++] = owned[i].base;
+    }
+    return k;
+}
+
+/*
+ * Native `EntryKind.actor` runner for persistent-heap pure-Lean typed actors:
+ *   `step (st : S) (ev : ActorEvent A B) : ActorStep S Out`
+ *
+ * Calls `cx_init` ONCE at SIP startup so `st : S` (including live Lean inductives and
+ * held `FROZEN` `PF_R` pointers) persists across every IPC message and isolated `.pure`
+ * call. Passes held `FROZEN` arenas and `OWNED` slabs zero-copy, and evacuates newly
+ * constructed Lean values into fresh isolated slabs when crossing SIP boundaries.
+ */
+static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
+                                 uint64_t init_addr, uint64_t sip_id,
+                                 uint64_t stack_budget) {
+    typedef void     (*yield_fn)(void);
+    typedef void    *(*alloc_fn)(uint64_t);
+    typedef int64_t  (*free_fn)(void *);
+    typedef int64_t  (*send_fn)(uint64_t, uint64_t, uint64_t, uint64_t, const uint64_t[4]);
+    typedef int64_t  (*recv_fn)(uint64_t, uint64_t, struct ixos_msg *);
+    typedef int64_t  (*freeze_fn)(void *, const uint64_t[4]);
+    typedef int64_t  (*drop_fn)(uint64_t);
+    typedef int64_t  (*io_fn)(uint64_t, uint64_t, const void *, uint64_t);
+    typedef int64_t  (*open_chan_fn)(uint64_t, const uint64_t[4], uint64_t);
+    typedef int64_t  (*spawn_typed_fn)(uint64_t, const uint64_t[4],
+                                       const struct ixos_spawn_arg *, uint64_t);
+
+    yield_fn       do_yield       = (yield_fn)ixos_trampoline_stub_0;
+    alloc_fn       do_alloc       = (alloc_fn)ixos_trampoline_stub_1;
+    free_fn        do_free        = (free_fn)ixos_trampoline_stub_2;
+    send_fn        do_send        = (send_fn)ixos_trampoline_stub_3;
+    recv_fn        do_recv        = (recv_fn)ixos_trampoline_stub_4;
+    freeze_fn      do_freeze      = (freeze_fn)ixos_trampoline_stub_5;
+    drop_fn        do_drop        = (drop_fn)ixos_trampoline_stub_6;
+    io_fn          do_io          = (io_fn)ixos_trampoline_stub_7;
+    open_chan_fn   do_open_chan   = (open_chan_fn)ixos_trampoline_stub_13;
+    spawn_typed_fn do_spawn_typed = (spawn_typed_fn)ixos_trampoline_stub_14;
+
+    uint8_t *region = (uint8_t *)region_ptr;
+    uint64_t region_base = (uint64_t)(uintptr_t)region;
+
+    /* Initialize persistent IxCC heap ONCE at actor startup! */
+    if (init_addr != 0ULL) {
+        uint64_t ist = ixos_call_ixcc_init(init_addr, region_base, SLAB_BYTES, stack_budget);
+        if (ist != 0ULL) return (ist <= 4ULL) ? (64ULL + ist) : 70ULL;
+    } else {
+        *(uint64_t *)(region + 16) = stack_budget;
+    }
+
+    /* Copy spawn metadata & capability call slots onto coroutine stack. */
+    char arg_storage[2048];
+    arg_storage[0] = '\0';
+    uint64_t chan0 = 0, chan1 = 0, account = 0;
+    pthread_mutex_lock(&G.sip_lock);
+    if (sip_id < MAX_SIPS) {
+        if (G.sips[sip_id].arg_blob) {
+            snprintf(arg_storage, sizeof(arg_storage), "%s", G.sips[sip_id].arg_blob);
+        }
+        chan0   = G.sips[sip_id].step_a0;
+        chan1   = G.sips[sip_id].step_a1;
+        account = G.sips[sip_id].step_a2;
+    }
+    pthread_mutex_unlock(&G.sip_lock);
+
+    uint64_t chan0_type[4] = {0, 0, 0, 0};
+    uint64_t chan1_type[4] = {0, 0, 0, 0};
+    ActorCallSlot slots[16];
+    size_t n_slots = 0;
+    memset(slots, 0, sizeof(slots));
+
+    char *line = arg_storage;
+    size_t line_idx = 0;
+    while (*line != '\0') {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = '\0';
+        if (line_idx == 0) {
+            (void)step_parse_hex64(line, chan0_type);
+        } else if (line_idx == 1) {
+            (void)step_parse_hex64(line, chan1_type);
+        } else if (strncmp(line, "slot=", 5) == 0 && n_slots < 16) {
+            const char *s = line + 5;
+            if (strlen(s) >= 64 + 1 + 64 + 1 + 64 && s[64] == ':' && s[129] == ':') {
+                if (step_parse_hex64(s, slots[n_slots].target) &&
+                    step_parse_hex64(s + 65, slots[n_slots].arg_type) &&
+                    step_parse_hex64(s + 130, slots[n_slots].ret_type)) {
+                    n_slots++;
+                }
+            }
+        }
+        line_idx++;
+        if (!nl) break;
+        line = nl + 1;
+    }
+
+    HeldArena held_arenas[32];
+    HeldOwned held_owned[32];
+    memset(held_arenas, 0, sizeof(held_arenas));
+    memset(held_owned, 0, sizeof(held_owned));
+
+    /* Initial state = ctor0Word(0) = 1; initial event = ActorEvent.init (ctor0Word(0) = 1). */
+    uint64_t state_word = 1ULL;
+    uint64_t event_word = 1ULL;
+    uint64_t exit_code  = 0ULL;
+
+    for (;;) {
+        *(uint64_t *)(region + 16) = stack_budget;
+        uint64_t call_args[4] = { state_word, event_word, 0ULL, 0ULL };
+        uint64_t res_word = 0ULL;
+        uint64_t st = ixos_call_ixcc_pure(entry_addr, region_base, call_args, &res_word);
+        if (st != 0ULL) { exit_code = (st <= 4ULL) ? (64ULL + st) : 70ULL; break; }
+
+        if (!actor_in_writable_slab(region_base, held_owned, 32, res_word)) {
+            exit_code = 77ULL;
+            break;
+        }
+        uint64_t hdr  = *(const uint64_t *)(uintptr_t)res_word;
+        uint64_t scan = hdr & 0xFFULL;
+        uint64_t tag  = (hdr >> 16) & 0xFFFFULL;
+
+        uint64_t f0 = (scan >= 1) ? *(const uint64_t *)(uintptr_t)(res_word + 8ULL)  : 0ULL;
+        uint64_t f1 = (scan >= 2) ? *(const uint64_t *)(uintptr_t)(res_word + 16ULL) : 0ULL;
+        uint64_t f2 = (scan >= 3) ? *(const uint64_t *)(uintptr_t)(res_word + 24ULL) : 0ULL;
+        uint64_t f3 = (scan >= 4) ? *(const uint64_t *)(uintptr_t)(res_word + 32ULL) : 0ULL;
+
+        /* Recycle the consumed 1-cell `ActorStep` wrapper back onto `region`'s free list. */
+        ixos_ixcc_recycle_cell_w(region, held_owned, 32, res_word);
+
+        if (tag == 0ULL) { /* exit(code) */
+            exit_code = (f0 >> 1) & 0xFFULL;
+            break;
+        } else if (tag == 1ULL) { /* yield(next) */
+            state_word = f0;
+            do_yield();
+            event_word = 1ULL; /* ActorEvent.init */
+        } else if (tag == 2ULL) { /* log(code, v0, v1, next) */
+            uint64_t lc = f0 >> 1;
+            uint64_t v0 = f1 >> 1;
+            uint64_t v1 = f2 >> 1;
+            state_word  = f3;
+            char lbuf[160];
+            int ln = snprintf(lbuf, sizeof(lbuf), "actor-log tag=%llu v0=%llu v1=%llu\n",
+                              (unsigned long long)lc, (unsigned long long)v0,
+                              (unsigned long long)v1);
+            if (ln > 0) (void)do_io(IXOS_IO_WRITE, 1, lbuf, (uint64_t)ln);
+            event_word = 1ULL;
+        } else if (tag == 3ULL || tag == 4ULL) { /* sendFrozen(3) / sendOwned(4)(chanIdx, val, next) */
+            bool want_owned = (tag == 4ULL);
+            uint64_t ch_idx = f0 >> 1;
+            uint64_t val    = f1;
+            state_word      = f2;
+            uint64_t ch     = (ch_idx == 1ULL) ? chan1 : chan0;
+            const uint64_t *cta = (ch_idx == 1ULL) ? chan1_type : chan0_type;
+            int64_t rc = -1;
+
+            int ai = actor_find_arena(held_arenas, 32, val);
+            int oi = actor_find_owned(held_owned, 32, val);
+            bool oi_excl = actor_owned_is_exclusive(region, held_owned, 32, oi, val, cta, state_word);
+            if (!want_owned && ai >= 0) {
+                /* 100% ZERO-COPY forwarding of an already-frozen `PF_R` arena! */
+                rc = do_send(ch, IXOS_MSG_FROZEN, held_arenas[ai].aid,
+                             val - held_arenas[ai].base, cta);
+            } else if (want_owned && oi_excl) {
+                /* 100% ZERO-COPY forwarding of an exclusive unique `!` `OWNED` slab! */
+                uint8_t *ob = (uint8_t *)(uintptr_t)held_owned[oi].base;
+                if (ixos_walk_ixcc_slab(ob, val, false)) {
+                    rc = do_send(ch, IXOS_MSG_OWNED, held_owned[oi].base,
+                                 val - held_owned[oi].base, cta);
+                    if (rc == 0) held_owned[oi].used = false;
+                }
+            } else if (!want_owned && oi_excl) {
+                /* Seal & freeze an exclusive held `OWNED` slab in place and send zero-copy `PF_R`! */
+                uint8_t *ob = (uint8_t *)(uintptr_t)held_owned[oi].base;
+                if (ixos_walk_ixcc_slab(ob, val, true)) {
+                    int64_t aid = do_freeze(ob, cta);
+                    if (aid >= 0) {
+                        rc = do_send(ch, IXOS_MSG_FROZEN, (uint64_t)aid,
+                                     val - held_owned[oi].base, cta);
+                        (void)do_drop((uint64_t)aid);
+                        held_owned[oi].used = false;
+                    }
+                }
+            } else if ((val & 1ULL) != 0ULL) {
+                rc = do_send(ch, IXOS_MSG_INLINE_WORD, val >> 1, 0, cta);
+            } else {
+                /* Evacuate newly constructed Lean object from `region` into a fresh outbound slab! */
+                uint8_t *dst = (uint8_t *)do_alloc(4);
+                if (dst) {
+                    uint64_t srcs[66];
+                    size_t nsrc = actor_collect_src_slabs(region_base, held_arenas, 32,
+                                                          held_owned, 32, srcs, 66);
+                    uint64_t out_root = 0ULL;
+                    if (ixos_evacuate_ixcc_graph(dst, val, srcs, nsrc, !want_owned, &out_root)) {
+                        uint64_t db = (uint64_t)(uintptr_t)dst;
+                        if (want_owned) {
+                            rc = do_send(ch, IXOS_MSG_OWNED, db, out_root - db, cta);
+                            if (rc != 0) (void)do_free(dst);
+                        } else {
+                            int64_t aid = do_freeze(dst, cta);
+                            if (aid >= 0) {
+                                rc = do_send(ch, IXOS_MSG_FROZEN, (uint64_t)aid,
+                                             out_root - db, cta);
+                                (void)do_drop((uint64_t)aid);
+                            } else {
+                                (void)do_free(dst);
+                            }
+                        }
+                    } else {
+                        (void)do_free(dst);
+                    }
+                }
+                ixos_ixcc_dec_in_writable(region, held_owned, 32, val);
+            }
+
+            if (rc == 0) {
+                uint64_t ev = ixos_ixcc_alloc_cell(region, 1, 2, 1, 0); /* okWord 0 */
+                if (!ev) { exit_code = 65ULL; break; }
+                *(uint64_t *)(uintptr_t)(ev + 8ULL) = 1ULL;
+                event_word = ev;
+            } else {
+                uint64_t ev = ixos_ixcc_alloc_cell(region, 1, 2, 3, 0); /* err 1 */
+                if (!ev) { exit_code = 65ULL; break; }
+                *(uint64_t *)(uintptr_t)(ev + 8ULL) = 3ULL;
+                event_word = ev;
+            }
+        } else if (tag == 5ULL) { /* recv(chanIdx, next) */
+            uint64_t ch_idx = f0 >> 1;
+            state_word      = f1;
+            uint64_t ch     = (ch_idx == 1ULL) ? chan1 : chan0;
+            const uint64_t *cta = (ch_idx == 1ULL) ? chan1_type : chan0_type;
+            uint16_t ev_tag = (ch_idx == 1ULL) ? 4 : 2; /* okReply(4) on chan1, okObj(2) on chan0 */
+
+            struct ixos_msg m = {0, 0, 0};
+            int64_t rc = do_recv(ch, 4, &m);
+            if (rc != 0) {
+                uint64_t ev = ixos_ixcc_alloc_cell(region, 1, 2, 3, 0); /* err 1 */
+                if (!ev) { exit_code = 65ULL; break; }
+                *(uint64_t *)(uintptr_t)(ev + 8ULL) = 3ULL;
+                event_word = ev;
+            } else if (m.kind == IXOS_MSG_INLINE_WORD) {
+                uint64_t ev = ixos_ixcc_alloc_cell(region, 1, 2, 1, 0); /* okWord */
+                if (!ev) { exit_code = 65ULL; break; }
+                *(uint64_t *)(uintptr_t)(ev + 8ULL) = (m.value << 1) | 1ULL;
+                event_word = ev;
+            } else {
+                if (m.kind == IXOS_MSG_FROZEN) {
+                    actor_add_arena(held_arenas, 32, m.value & ~0xFFFFULL, m.handle, cta);
+                } else if (m.kind == IXOS_MSG_OWNED) {
+                    actor_add_owned(held_owned, 32, m.value & ~0xFFFFULL, m.value, cta);
+                }
+                uint64_t ev = ixos_ixcc_alloc_cell(region, 2, 3, ev_tag, 0); /* okObj / okReply */
+                if (!ev) { exit_code = 65ULL; break; }
+                *(uint64_t *)(uintptr_t)(ev + 8ULL)  = m.value;
+                *(uint64_t *)(uintptr_t)(ev + 16ULL) = ((m.kind) << 1) | 1ULL;
+                event_word = ev;
+            }
+        } else if (tag == 6ULL || tag == 7ULL || tag == 8ULL) {
+            /* callWord(6) / callFrozen(7) / callOwned(8)(slotIdx, arg, retOwned, next) */
+            uint64_t sidx      = f0 >> 1;
+            uint64_t arg_raw   = f1;
+            uint64_t ret_owned = f2 >> 1;
+            state_word         = f3;
+
+            bool call_ok = false;
+            struct ixos_msg m = {0, 0, 0};
+            uint64_t fbip_meta = 0ULL;
+
+            if (sidx < n_slots) {
+                const ActorCallSlot *sl = &slots[sidx];
+                int64_t reply_cid = do_open_chan(IXOS_SELF_SIP, sl->ret_type, 1);
+                if (reply_cid >= 0) {
+                    struct ixos_spawn_arg sa[2];
+                    memset(sa, 0, sizeof(sa));
+                    sa[1].kind   = IXOS_SPAWN_ARG_CHAN_SEND;
+                    sa[1].arg0   = (uint64_t)reply_cid;
+                    sa[1].offset = ret_owned;
+                    sa[1].cls    = 0;
+                    memcpy(sa[1].type_addr, sl->ret_type, 32);
+
+                    bool arg_ready = false;
+                    uint64_t in_ptr = 0ULL, bump_before = 0ULL;
+                    int oi_transfer = -1;
+                    int64_t tmp_aid = -1;
+
+                    if (tag == 6ULL) { /* callWord */
+                        sa[0].kind = IXOS_SPAWN_ARG_WORD;
+                        sa[0].arg0 = arg_raw >> 1;
+                        memcpy(sa[0].type_addr, sl->arg_type, 32);
+                        arg_ready = true;
+                    } else if (tag == 7ULL) { /* callFrozen */
+                        int ai = actor_find_arena(held_arenas, 32, arg_raw);
+                        if (ai >= 0) {
+                            sa[0].kind   = IXOS_SPAWN_ARG_FROZEN;
+                            sa[0].arg0   = held_arenas[ai].aid;
+                            sa[0].offset = arg_raw - held_arenas[ai].base;
+                            /* Pass the arena's true typeAddr so Monitor rejects mismatches! */
+                            memcpy(sa[0].type_addr, held_arenas[ai].type_addr, 32);
+                            arg_ready = true;
+                        } else {
+                            uint8_t *dst = (uint8_t *)do_alloc(4);
+                            if (dst) {
+                                uint64_t srcs[66];
+                                size_t nsrc = actor_collect_src_slabs(region_base, held_arenas, 32,
+                                                                      held_owned, 32, srcs, 66);
+                                uint64_t out_root = 0ULL;
+                                if (ixos_evacuate_ixcc_graph(dst, arg_raw, srcs, nsrc, true, &out_root)) {
+                                    tmp_aid = do_freeze(dst, sl->arg_type);
+                                    if (tmp_aid >= 0) {
+                                        sa[0].kind   = IXOS_SPAWN_ARG_FROZEN;
+                                        sa[0].arg0   = (uint64_t)tmp_aid;
+                                        sa[0].offset = out_root - (uint64_t)(uintptr_t)dst;
+                                        memcpy(sa[0].type_addr, sl->arg_type, 32);
+                                        arg_ready = true;
+                                    } else {
+                                        (void)do_free(dst);
+                                    }
+                                } else {
+                                    (void)do_free(dst);
+                                }
+                            }
+                            ixos_ixcc_dec_in_writable(region, held_owned, 32, arg_raw);
+                        }
+                    } else { /* callOwned (8) */
+                        int oi = actor_find_owned(held_owned, 32, arg_raw);
+                        if (oi >= 0 && actor_owned_is_exclusive(region, held_owned, 32, oi,
+                                                                arg_raw, held_owned[oi].type_addr,
+                                                                state_word)) {
+                            uint64_t sb = held_owned[oi].base;
+                            in_ptr = arg_raw;
+                            bump_before = *(const uint64_t *)(uintptr_t)(sb + 24ULL);
+                            sa[0].kind   = IXOS_SPAWN_ARG_OWNED;
+                            sa[0].arg0   = sb;
+                            sa[0].offset = arg_raw - sb;
+                            sa[0].cls    = 4;
+                            memcpy(sa[0].type_addr, held_owned[oi].type_addr, 32);
+                            oi_transfer = oi;
+                            arg_ready = true;
+                        } else if ((arg_raw & 1ULL) == 0ULL) {
+                            uint8_t *dst = (uint8_t *)do_alloc(4);
+                            if (dst) {
+                                uint64_t srcs[66];
+                                size_t nsrc = actor_collect_src_slabs(region_base, held_arenas, 32,
+                                                                      held_owned, 32, srcs, 66);
+                                uint64_t out_root = 0ULL;
+                                if (ixos_evacuate_ixcc_graph(dst, arg_raw, srcs, nsrc, false, &out_root)) {
+                                    uint64_t db = (uint64_t)(uintptr_t)dst;
+                                    in_ptr = out_root;
+                                    bump_before = *(const uint64_t *)(uintptr_t)(db + 24ULL);
+                                    sa[0].kind   = IXOS_SPAWN_ARG_OWNED;
+                                    sa[0].arg0   = db;
+                                    sa[0].offset = out_root - db;
+                                    sa[0].cls    = 4;
+                                    memcpy(sa[0].type_addr, sl->arg_type, 32);
+                                    arg_ready = true;
+                                } else {
+                                    (void)do_free(dst);
+                                }
+                            }
+                            ixos_ixcc_dec_in_writable(region, held_owned, 32, arg_raw);
+                        }
+                    }
+
+                    if (arg_ready) {
+                        int64_t child = do_spawn_typed(account, sl->target, sa, 2);
+                        if (tmp_aid >= 0) (void)do_drop((uint64_t)tmp_aid);
+                        if (child < 0 && tag == 8ULL && oi_transfer < 0) {
+                            (void)do_free((void *)(uintptr_t)sa[0].arg0);
+                        }
+                        if (child >= 0) {
+                            if (oi_transfer >= 0) held_owned[oi_transfer].used = false;
+                            if (do_recv((uint64_t)reply_cid, 4, &m) == 0) {
+                                call_ok = true;
+                                if (m.kind == IXOS_MSG_FROZEN) {
+                                    actor_add_arena(held_arenas, 32, m.value & ~0xFFFFULL,
+                                                    m.handle, sl->ret_type);
+                                } else if (m.kind == IXOS_MSG_OWNED) {
+                                    uint64_t sb2 = m.value & ~0xFFFFULL;
+                                    actor_add_owned(held_owned, 32, sb2, m.value, sl->ret_type);
+                                    if (tag == 8ULL && in_ptr != 0ULL) {
+                                        uint64_t bump_after =
+                                            *(const uint64_t *)(uintptr_t)(sb2 + 24ULL);
+                                        fbip_meta = (m.value == in_ptr &&
+                                                     bump_after == bump_before) ? 1ULL : 0ULL;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!call_ok) {
+                uint64_t ev = ixos_ixcc_alloc_cell(region, 1, 2, 3, 0); /* err 1 */
+                if (!ev) { exit_code = 65ULL; break; }
+                *(uint64_t *)(uintptr_t)(ev + 8ULL) = 3ULL;
+                event_word = ev;
+            } else if (m.kind == IXOS_MSG_INLINE_WORD) {
+                uint64_t ev = ixos_ixcc_alloc_cell(region, 1, 2, 1, 0); /* okWord */
+                if (!ev) { exit_code = 65ULL; break; }
+                *(uint64_t *)(uintptr_t)(ev + 8ULL) = (m.value << 1) | 1ULL;
+                event_word = ev;
+            } else {
+                uint64_t ev = ixos_ixcc_alloc_cell(region, 2, 3, 2, 0); /* okObj */
+                if (!ev) { exit_code = 65ULL; break; }
+                *(uint64_t *)(uintptr_t)(ev + 8ULL)  = m.value;
+                *(uint64_t *)(uintptr_t)(ev + 16ULL) = (fbip_meta << 1) | 1ULL;
+                event_word = ev;
+            }
+        } else {
+            exit_code = 78ULL;
+            break;
+        }
+    }
+
+    /* Cleanly drop all held FROZEN arenas and free all held OWNED slabs on actor exit! */
+    for (size_t i = 0; i < 32; i++) {
+        if (held_arenas[i].used) (void)do_drop(held_arenas[i].aid);
+        if (held_owned[i].used)  (void)do_free((void *)(uintptr_t)held_owned[i].base);
+    }
+    return exit_code;
+}
+
 static uint64_t ixos_step_machine_entry(void *region_ptr, uint64_t entry_addr,
                                         uint64_t init_addr, uint64_t sip_id,
                                         uint64_t stack_budget) {
@@ -1489,6 +2247,16 @@ LEAN_EXPORT lean_obj_res ixos_tender_prepare_sip(uint64_t sip_id, uint64_t entry
         f->r9  = 0;
         f->r12 = (uint64_t)(uintptr_t)ixos_step_machine_entry;
         f->r13 = 0; /* runner invokes cx_init before every step call */
+    } else if (entry_kind == 3ULL) {
+        /* `.actor`: persistent-heap pure-Lean typed actor (`cx_init` once at startup)! */
+        f->rdi = region_base;
+        f->rsi = entry_addr;
+        f->rdx = init_addr;
+        f->rcx = sip_id;
+        f->r8  = stack_budget;
+        f->r9  = 0;
+        f->r12 = (uint64_t)(uintptr_t)ixos_actor_entry;
+        f->r13 = 0;
     } else if (entry_kind == 1ULL) {
         /* `.pure`: run IxCC `.placed` function with zero-copy FROZEN / OWNED FBIP boundary! */
         f->rdi = region_base;

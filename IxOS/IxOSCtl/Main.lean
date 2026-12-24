@@ -35,8 +35,9 @@ def main (args : List String) : IO UInt32 := do
       some ("SPAWN " ++ acc ++ " " ++ target ++ (if rest.isEmpty then "" else " " ++ String.intercalate " " rest))
     | ["spawn-pair", acc, sHex, rHex, taHex, cap] =>
       some s!"SPAWNPAIR {acc} {sHex} {rHex} {taHex} {cap}"
-    | ["spawn-bidir", acc, aHex, bHex, reqHex, respHex, cap] =>
-      some s!"SPAWNBIDIR {acc} {aHex} {bHex} {reqHex} {respHex} {cap}"
+    | "spawn-bidir" :: acc :: aHex :: bHex :: reqHex :: respHex :: cap :: rest =>
+      some (s!"SPAWNBIDIR {acc} {aHex} {bHex} {reqHex} {respHex} {cap}" ++
+        (if rest.isEmpty then "" else " " ++ String.intercalate " " rest))
     | ["ps"] => some "PS"
     | ["memstat"] => some "MEMSTAT"
     | ["kill", sid] => some s!"KILL {sid}"

@@ -149,22 +149,27 @@ structure IoCap where
   stubs permitted; deterministic, memoizable, zero capabilities required);
 - `.monadic`: direct-style `RtM` coroutine running on a SIP stack with `call rel32` stubs;
 - `.monadicStep`: pure `IxCC.Sys.Session` X4 `StepMachine` (`init` + `step` with empty stack
-  between yields, enabling single-root boundary compaction). -/
+  between yields, enabling single-root boundary compaction);
+- `.actor`: persistent-heap pure-Lean typed actor (`cx_init` once at startup; holds live Lean
+  inductive state across IPC/call steps and exchanges real `FROZEN`/`OWNED` Lean heap pointers). -/
 inductive EntryKind where
   | pure
   | monadic
   | monadicStep
+  | actor
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 def EntryKind.toUInt8 : EntryKind → UInt8
   | .pure        => 0
   | .monadic     => 1
   | .monadicStep => 2
+  | .actor       => 3
 
 def EntryKind.ofUInt8? : UInt8 → Option EntryKind
   | 0 => some .pure
   | 1 => some .monadic
   | 2 => some .monadicStep
+  | 3 => some .actor
   | _ => none
 
 /-- Declared parameter specification for an exported `.ixsip` entrypoint, pinning both

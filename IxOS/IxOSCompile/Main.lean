@@ -61,12 +61,13 @@ private def u64ToHex16 (v : UInt64) : String := Id.run do
 def digestToHex (d : Digest) : String :=
   u64ToHex16 d.w0 ++ u64ToHex16 d.w1 ++ u64ToHex16 d.w2 ++ u64ToHex16 d.w3
 
-/-- Parse `--entry <sym>[=<hex64>][:pure|:monadic|:step]`. -/
+/-- Parse `--entry <sym>[=<hex64>][:pure|:monadic|:step|:actor]`. -/
 private def parseEntryArg (spec : String) : Except String ExportRequest := do
   let (lhs, kind) :=
     if spec.endsWith ":pure" then ((spec.dropEnd 5).toString, EntryKind.pure)
     else if spec.endsWith ":monadic" then ((spec.dropEnd 8).toString, EntryKind.monadic)
     else if spec.endsWith ":step" then ((spec.dropEnd 5).toString, EntryKind.monadicStep)
+    else if spec.endsWith ":actor" then ((spec.dropEnd 6).toString, EntryKind.actor)
     else (spec, EntryKind.monadic)
   match lhs.splitOn "=" with
   | [sym] =>
