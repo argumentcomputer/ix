@@ -1,0 +1,362 @@
+import IxOS.Types
+import IxOS.Memory
+import IxOS.Ipc
+import IxOS.Scheduler
+
+/-!
+# IxOS Living-Runtime Monitor State Machine (`IxOS.Monitor`)
+
+Pure, total, universe-0 (`Type 0`, `Init`-only) state machine of the **IxOS Monitor**
+(`step : MonitorState → MonitorReq → MonitorState × MonitorResp`), designed to be compiled
+directly by `IxCC` (`IxOS-2`) and driven by a tiny swappable platform tender (Linux `mmap` /
+`mprotect` / `clone` / `futex` / `epoll` in Stage 1; bare-metal Ring-0 tender in Stage 3).
+
+Coordinates all four living-runtime subsystems under one master invariant (`WellFormed`):
+1. **Ring-0 code admission & `elfHash` deduplication** (`admitCode`): refuses any module
+   with `ring0Admitted = false` or `textSize = 0`; shares one `.text` mapping across all
+   SIP instances running the same `elfHash`.
+2. **Unified OS slab & arena allocator** (`allocSlab`, `freeSlab`, `freezeSlab`, `dropArena`):
+   eliminates cross-class and cross-SIP fragmentation without a tracing GC.
+3. **Content-addressed zero-copy typed IPC** (`openChannel`, `sendFrozen`, `sendOwned`,
+   `recvMsg`, `closeChannel`): checks 256-bit Ixon type addresses `a_T` on every send,
+   supporting both zero-copy shared frozen arenas (`rc < 0`, `PF_R`) and zero-copy unique
+   (`!`) exchange-slab ownership transfers.
+4. **Cooperative M:N fuel-metered scheduling & isolated teardown** (`spawnSip`, `dispatch`,
+   `yieldFuel`, `exitSip`, `killSip`): enforces round-robin fairness via compiler fuel
+   safepoints and reclaims 100% of a terminated SIP's private slabs, channel-in-flight
+   exchange slabs, and arena references without disturbing any peer SIP.
+-/
+
+set_option autoImplicit false
+
+namespace IxOS
+
+/-! ## Monitor State, Requests & Responses -/
+
+/-- Complete state of the living IxOS runtime monitor. -/
+structure MonitorState where
+  codeModules : List CodeModule
+  nextCodeId  : Nat
+  sched       : SchedState
+  mem         : MemPool
+  ipc         : ChannelTable
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Requests delivered by the platform tender (from CLI/control socket or from running SIPs
+via direct `call rel32` runtime service stubs). -/
+inductive MonitorReq where
+  /-- Admit a verified Ring-0 `.text` module into the 2 GiB code window (dedup by `elfHash`). -/
+  | admitCode (mod : CodeModule)
+  /-- Spawn a new runnable SIP running an already-admitted `CodeId`. -/
+  | spawnSip (codeId : CodeId) (fuelBudget : Nat) (stackBase : UInt64) (stackSize : Nat)
+  /-- Allocate a `.free` slab for `sip` and size class `cls` (`1..71`). -/
+  | allocSlab (sip : SipId) (cls : Nat)
+  /-- Return an empty (`usedCells = 0`) private slab back to the global `.free` pool. -/
+  | freeSlab (sip : SipId) (sid : SlabId)
+  /-- Update tracked `usedCells` on a private slab owned by `sip`. -/
+  | setSlabUsed (sip : SipId) (sid : SlabId) (used : Nat)
+  /-- Seal a private slab into a read-only `FrozenArena` (`rc < 0`, `PF_R`) of type `typeAddr`. -/
+  | freezeSlab (sip : SipId) (sid : SlabId) (typeAddr : Digest)
+  /-- Drop one read-only reference to `aid` held by `sip` (reclaims slabs when last ref drops). -/
+  | dropArena (sip : SipId) (aid : ArenaId)
+  /-- Open a content-addressed typed channel `Chan a_T` between two live SIPs. -/
+  | openChannel (sender receiver : SipId) (typeAddr : Digest) (capacity : Nat)
+  /-- Zero-copy send of a read-only frozen pointer (`rc < 0`) over channel `cid`. -/
+  | sendFrozen (sender : SipId) (cid : ChanId) (aid : ArenaId) (offset : Nat) (typeAddr : Digest)
+  /-- Zero-copy unique (`!`) ownership transfer of an exchange slab over channel `cid`. -/
+  | sendOwned (sender : SipId) (cid : ChanId) (sid : SlabId) (offset : Nat) (typeAddr : Digest)
+  /-- Zero-copy inline scalar send over channel `cid`. -/
+  | sendWord (sender : SipId) (cid : ChanId) (val : UInt64) (typeAddr : Digest)
+  /-- Receive next message from `cid` (attaching any `.owned` slab to `receiver` under `recvCls`,
+  or moving `.frozen` arena ref from `.inChannel cid` to `.sip receiver`). -/
+  | recvMsg (receiver : SipId) (cid : ChanId) (recvCls : Nat)
+  /-- Close channel `cid`, reclaiming any unread in-transit slabs and `.inChannel` arena refs. -/
+  | closeChannel (cid : ChanId)
+  /-- Dispatch the head of `runQueue` onto idle worker `core`. -/
+  | dispatch (core : CoreId)
+  /-- Handle a compiler-inserted prologue/back-edge fuel safepoint yield. -/
+  | yieldFuel (core : CoreId) (sip : SipId)
+  /-- Clean SIP exit with full memory & channel reclamation. -/
+  | exitSip (sip : SipId) (code : UInt8)
+  /-- Forcible SIP termination (fault / OOM / kill) with full memory & channel reclamation. -/
+  | killSip (sip : SipId) (reason : KillReason)
+  deriving BEq, DecidableEq, Repr
+
+/-- Typed monitor responses returned to the tender / calling SIP. -/
+inductive MonitorResp where
+  | codeAdmitted (codeId : CodeId) (deduplicated : Bool)
+  | sipSpawned (sipId : SipId)
+  | slabAllocated (sid : SlabId)
+  | arenaFrozen (aid : ArenaId)
+  | chanOpened (cid : ChanId)
+  | msgReceived (payload : Payload)
+  | blocked (cid : ChanId)
+  | chanClosedEmpty
+  | dispatched (sipId : SipId)
+  | ok
+  | rejected (reason : String)
+  deriving BEq, DecidableEq, Repr
+
+namespace MonitorState
+
+/-- Initialize a fresh living IxOS monitor with `numCores` worker cores and `mem` slab pool. -/
+def init (numCores : Nat) (mem : MemPool) : MonitorState :=
+  { codeModules := []
+    nextCodeId := 0
+    sched := SchedState.empty numCores
+    mem := mem
+    ipc := ChannelTable.empty }
+
+/-- Look up an admitted code module by `CodeId`. -/
+def findCode? (st : MonitorState) (cid : CodeId) : Option CodeModule :=
+  st.codeModules.find? (fun m => m.id == cid)
+
+/-- Look up an admitted code module by its 256-bit `elfHash` (for `.text` deduplication). -/
+def findCodeByHash? (st : MonitorState) (h : Digest) : Option CodeModule :=
+  st.codeModules.find? (fun m => m.elfHash == h)
+
+/-- Whether `sip` exists and is not in a terminal state (`.exited` / `.killed`). -/
+def isLiveSip (st : MonitorState) (sip : SipId) : Bool :=
+  match st.sched.findSip? sip with
+  | some r => !r.state.isTerminal
+  | none => false
+
+/-- Terminate `sip` into `finalState`, closing all its channels, reclaiming every
+in-flight exchange slab and `.inChannel` arena ref on those channels, waking any peer
+SIPs blocked on those channels, and reclaiming all private slabs and `.sip` arena refs. -/
+def terminateAndReclaim (st : MonitorState) (sip : SipId) (finalState : SipState) :
+    MonitorState × MonitorResp :=
+  match st.sched.terminateSip sip finalState with
+  | none => (st, .rejected "invalid sip or terminal state")
+  | some sched1 =>
+    let (closedCids, ipc') := st.ipc.closeSipChannels sip
+    let sched2 := closedCids.foldl SchedState.wakeChannelClosed sched1
+    let mem1 := closedCids.foldl MemPool.reclaimChannel st.mem
+    let mem2 := mem1.reclaimSip sip
+    ({ st with sched := sched2, mem := mem2, ipc := ipc' }, .ok)
+
+/-- **Executed IxOS Monitor Transition Function (`Monitor.step`)**:
+total, pure, fail-closed state transition handling every runtime request. -/
+def step (st : MonitorState) (req : MonitorReq) : MonitorState × MonitorResp :=
+  match req with
+  | .admitCode mod =>
+    if !mod.ring0Admitted || mod.textSize == 0 then
+      (st, .rejected "ring0 admission failed")
+    else
+      match st.findCodeByHash? mod.elfHash with
+      | some existing =>
+        -- Deduplicate identical `.text` images by `elfHash`.
+        (st, .codeAdmitted existing.id true)
+      | none =>
+        let cid := st.nextCodeId
+        let mod' := { mod with id := cid }
+        ({ st with codeModules := mod' :: st.codeModules, nextCodeId := cid + 1 },
+          .codeAdmitted cid false)
+
+  | .spawnSip codeId fuelBudget stackBase stackSize =>
+    match st.findCode? codeId with
+    | none => (st, .rejected "unknown or unadmitted codeId")
+    | some _ =>
+      match st.sched.spawn codeId fuelBudget stackBase stackSize with
+      | none => (st, .rejected "invalid fuelBudget or stackSize")
+      | some (sid, sched') => ({ st with sched := sched' }, .sipSpawned sid)
+
+  | .allocSlab sip cls =>
+    if !st.isLiveSip sip then (st, .rejected "sip not live")
+    else
+      match st.mem.allocPrivateSlab sip cls with
+      | none => (st, .rejected "oom, quota exceeded, or invalid size class")
+      | some (sid, mem') => ({ st with mem := mem' }, .slabAllocated sid)
+
+  | .freeSlab sip sid =>
+    if !st.isLiveSip sip then (st, .rejected "sip not live")
+    else
+      match st.mem.releasePrivateSlab sip sid with
+      | none => (st, .rejected "slab not empty or not owned by sip")
+      | some mem' => ({ st with mem := mem' }, .ok)
+
+  | .setSlabUsed sip sid used =>
+    if !st.isLiveSip sip then (st, .rejected "sip not live")
+    else
+      match st.mem.setSlabUsedCells sip sid used with
+      | none => (st, .rejected "slab not owned by sip")
+      | some mem' => ({ st with mem := mem' }, .ok)
+
+  | .freezeSlab sip sid typeAddr =>
+    if !st.isLiveSip sip then (st, .rejected "sip not live")
+    else
+      match st.mem.freezeSlabToArena sip sid typeAddr with
+      | none => (st, .rejected "slab not owned by sip")
+      | some (aid, mem') => ({ st with mem := mem' }, .arenaFrozen aid)
+
+  | .dropArena sip aid =>
+    if !st.isLiveSip sip then (st, .rejected "sip not live")
+    else
+      match st.mem.releaseArenaRef aid (.sip sip) with
+      | none => (st, .rejected "sip does not hold arena")
+      | some mem' => ({ st with mem := mem' }, .ok)
+
+  | .openChannel sender receiver typeAddr cap =>
+    if !st.isLiveSip sender || !st.isLiveSip receiver then
+      (st, .rejected "endpoint sip not live")
+    else
+      match st.ipc.openChannel sender receiver typeAddr cap with
+      | none => (st, .rejected "invalid channel capacity")
+      | some (cid, ipc') => ({ st with ipc := ipc' }, .chanOpened cid)
+
+  | .sendFrozen sender cid aid offset typeAddr =>
+    if !st.isLiveSip sender then (st, .rejected "sender not live")
+    else
+      match st.mem.findArena? aid with
+      | none => (st, .rejected "unknown frozen arena")
+      | some arena =>
+        if !arena.refs.contains (.sip sender) || arena.typeAddr != typeAddr then
+          (st, .rejected "arena capability or typeAddr mismatch")
+        else
+          let payload : Payload := .frozen aid offset typeAddr
+          match st.ipc.enqueue sender cid payload with
+          | none => (st, .rejected "channel closed, full, wrong sender, or typeAddr mismatch")
+          | some (ch', ipc') =>
+            match st.mem.addArenaRef aid (.inChannel cid) with
+            | none => (st, .rejected "arena disappeared")
+            | some mem' =>
+              let sched' := st.sched.wakeBlockedRecv ch'.receiver cid
+              ({ st with mem := mem', ipc := ipc', sched := sched' }, .ok)
+
+  | .sendOwned sender cid sid offset typeAddr =>
+    if !st.isLiveSip sender then (st, .rejected "sender not live")
+    else
+      let payload : Payload := .owned sid offset typeAddr
+      match st.ipc.enqueue sender cid payload with
+      | none => (st, .rejected "channel closed, full, wrong sender, or typeAddr mismatch")
+      | some (ch', ipc') =>
+        match st.mem.detachForChannel sender sid cid with
+        | none => (st, .rejected "slab not exclusively owned by sender")
+        | some mem' =>
+          let sched' := st.sched.wakeBlockedRecv ch'.receiver cid
+          ({ st with mem := mem', ipc := ipc', sched := sched' }, .ok)
+
+  | .sendWord sender cid val typeAddr =>
+    if !st.isLiveSip sender then (st, .rejected "sender not live")
+    else
+      let payload : Payload := .inlineWord val typeAddr
+      match st.ipc.enqueue sender cid payload with
+      | none => (st, .rejected "channel closed, full, wrong sender, or typeAddr mismatch")
+      | some (ch', ipc') =>
+        let sched' := st.sched.wakeBlockedRecv ch'.receiver cid
+        ({ st with ipc := ipc', sched := sched' }, .ok)
+
+  | .recvMsg receiver cid recvCls =>
+    if !st.isLiveSip receiver then (st, .rejected "receiver not live")
+    else
+      match st.ipc.dequeue receiver cid with
+      | .badCapability => (st, .rejected "unknown channel or wrong receiver")
+      | .empty true => (st, .chanClosedEmpty)
+      | .empty false =>
+        match st.sched.blockRecv receiver cid with
+        | some sched' => ({ st with sched := sched' }, .blocked cid)
+        | none => (st, .blocked cid)
+      | .msg payload ipc' =>
+        match payload with
+        | .inlineWord _ _ =>
+          ({ st with ipc := ipc' }, .msgReceived payload)
+        | .frozen aid _ _ =>
+          match st.mem.moveArenaRef aid (.inChannel cid) (.sip receiver) with
+          | none => (st, .rejected "internal: missing channel arena ref")
+          | some mem' => ({ st with mem := mem', ipc := ipc' }, .msgReceived payload)
+        | .owned sid _ _ =>
+          match st.mem.attachFromChannel receiver sid cid recvCls with
+          | none => (st, .rejected "receiver quota exceeded, invalid class, or slab not in transit")
+          | some mem' => ({ st with mem := mem', ipc := ipc' }, .msgReceived payload)
+
+  | .closeChannel cid =>
+    match st.ipc.closeChannel cid with
+    | none => (st, .rejected "unknown channel")
+    | some (_, ipc') =>
+      let mem' := st.mem.reclaimChannel cid
+      let sched' := st.sched.wakeChannelClosed cid
+      ({ st with mem := mem', ipc := ipc', sched := sched' }, .ok)
+
+  | .dispatch core =>
+    match st.sched.dispatch core with
+    | none => (st, .rejected "core busy, out of range, or empty runQueue")
+    | some (sid, sched') => ({ st with sched := sched' }, .dispatched sid)
+
+  | .yieldFuel core sip =>
+    match st.sched.yieldFuel core sip with
+    | none => (st, .rejected "sip not running on core")
+    | some sched' => ({ st with sched := sched' }, .ok)
+
+  | .exitSip sip code =>
+    st.terminateAndReclaim sip (.exited code)
+
+  | .killSip sip reason =>
+    st.terminateAndReclaim sip (.killed reason)
+
+/-- Execute a finite sequence of monitor requests, recording every response. -/
+def steps (st : MonitorState) : List MonitorReq → MonitorState × List MonitorResp
+  | [] => (st, [])
+  | r :: rs =>
+    let (st₁, resp) := st.step r
+    let (st₂, resps) := st₁.steps rs
+    (st₂, resp :: resps)
+
+/-! ## Master System Invariant (`MonitorState.WellFormed`) -/
+
+/-- Exact count of queued `.frozen aid` messages inside channel `ch`. -/
+def queuedFrozenCount (ch : Channel) (aid : ArenaId) : Nat :=
+  (ch.queue.filter fun p =>
+    match p with
+    | .frozen a _ _ => a == aid
+    | _ => false).length
+
+/-- Exact count of queued `.owned sid` messages across `ch.queue`. -/
+def queuedOwnedCount (ch : Channel) (sid : SlabId) : Nat :=
+  (ch.queue.filter fun p =>
+    match p with
+    | .owned s _ _ => s == sid
+    | _ => false).length
+
+/-- **Master System Invariant of the Living IxOS Runtime (`MonitorState.WellFormed`)**:
+1. **Code admission safety:** every loaded `CodeModule` passed Ring-0 admission
+   (`ring0Admitted = true`, `textSize > 0`), has unique `CodeId < nextCodeId`, and unique
+   `elfHash` (deduplicated `.text`).
+2. **SIP provenance:** every SIP runs an admitted `CodeId`, and scheduler well-formedness
+   (`CoreExclusive`, unique IDs, runnable queue soundness) holds.
+3. **Memory isolation:** `MemPool.WellFormed` holds (pairwise disjoint non-wrapping slabs,
+   exclusive write ownership, valid size classes, exact slab↔arena consistency).
+4. **Channel type safety:** `ChannelTable.WellTyped` holds (every queued payload carries
+   exact `ch.typeAddr`).
+5. **Cross-layer IPC↔Memory coherence (zero dangling pointers, zero double ownership):**
+   - Every queued `.owned sid` payload in channel `ch` corresponds to a slab in `mem.slabs`
+     with `owner = .inTransit ch.id` and appears at most once across all queues;
+   - Conversely, every `.inTransit cid` slab belongs to some live channel;
+   - Every queued `.frozen aid` payload in channel `ch` references a live `FrozenArena`
+     whose `typeAddr = ch.typeAddr` and whose `.inChannel ch.id` ref count matches
+     `queuedFrozenCount ch aid`;
+   - Conversely, every `.inChannel cid` reference on any arena is backed by a queued
+     `.frozen` message on an open channel `cid`. -/
+structure WellFormed (st : MonitorState) : Prop where
+  codeIdsNodup : (st.codeModules.map (·.id)).Nodup
+  codeHashesNodup : (st.codeModules.map (·.elfHash)).Nodup
+  codeIdsLt : ∀ m ∈ st.codeModules, m.id < st.nextCodeId
+  codeAdmitted : ∀ m ∈ st.codeModules, m.ring0Admitted = true ∧ 0 < m.textSize
+  sipCodeAdmitted : ∀ r ∈ st.sched.sips, ∃ m ∈ st.codeModules, m.id = r.codeId
+  schedOk : st.sched.WellFormed
+  memOk : st.mem.WellFormed
+  ipcOk : st.ipc.WellTyped
+  ownedInTransit : ∀ ch ∈ st.ipc.channels, ∀ sid off ta,
+    Payload.owned sid off ta ∈ ch.queue →
+    (∃ s ∈ st.mem.slabs, s.id = sid ∧ s.owner = .inTransit ch.id) ∧
+    queuedOwnedCount ch sid = 1
+  frozenInQueueLive : ∀ ch ∈ st.ipc.channels, ∀ aid off ta,
+    Payload.frozen aid off ta ∈ ch.queue →
+    ∃ a ∈ st.mem.arenas, a.id = aid ∧ a.typeAddr = ta
+  arenaChanRefBalance : ∀ a ∈ st.mem.arenas, ∀ ch ∈ st.ipc.channels,
+    countOf (.inChannel ch.id) a.refs = queuedFrozenCount ch a.id
+  arenaChanRefExists : ∀ a ∈ st.mem.arenas, ∀ cid,
+    .inChannel cid ∈ a.refs → ∃ ch ∈ st.ipc.channels, ch.id = cid
+
+end MonitorState
+
+end IxOS
