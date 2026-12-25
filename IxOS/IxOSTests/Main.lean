@@ -173,6 +173,18 @@ open IxOS
 /-- info: 'IxOS.Shell.runShellActor' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.Shell.runShellActor
 
+/-- info: 'IxOS.Util.bytesEq_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.bytesEq_iff
+
+/-- info: 'IxOS.Util.u64ToHex16Bytes_length' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.u64ToHex16Bytes_length
+
+/-- info: 'IxOS.Util.sanitizeAscii_idem' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.sanitizeAscii_idem
+
+/-- info: 'IxOS.Util.strOfBytes_toByteArray' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.strOfBytes_toByteArray
+
 /-- info: 'IxOS.NativeMonitor.takeBytesFast_eq' does not depend on any axioms -/
 #guard_msgs in #print axioms IxOS.NativeMonitor.takeBytesFast_eq
 
@@ -896,6 +908,20 @@ def runFsTests : IO Unit := do
   check "IxOS.Stream grepStepChunk/grepAll matches across mid-token chunk boundary + EOF carry"
     (gStreamed == gDirect && gDirect == gExpected &&
      Stream.grepAll "NO_MATCH".toByteArray.data.toList mixed == [])
+
+  -- `IxOS.Util.Common` zero-NatLib helpers
+  check "IxOS.Util.Common parseU64/u64ToDec/hex/strOfBytes/bytesEq"
+    (Util.parseU64Str "0" == some 0 &&
+     Util.parseU64Str "42" == some 42 &&
+     Util.parseU64Str "" == none &&
+     Util.parseU64Str "12a" == none &&
+     Util.strOfBytes (Util.u64ToDecBytes 0) == "0" &&
+     Util.strOfBytes (Util.u64ToDecBytes 123456) == "123456" &&
+     Util.strOfBytes (Util.u64ToHex16Bytes 0x0123456789abcdef) == "0123456789abcdef" &&
+     Util.strOfBytes (Util.u32ToHex8Bytes 0xdeadbeef) == "deadbeef" &&
+     Util.strOfBytes [65, 200, 66] == "A?B" &&
+     Util.bytesEq [1, 2, 3] [1, 2, 3] == true &&
+     Util.bytesEq [1, 2, 3] [1, 2, 4] == false)
 
 end IxOSTests
 

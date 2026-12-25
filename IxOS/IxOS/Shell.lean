@@ -721,7 +721,7 @@ private def shellMsgPack : PackStr := pk!"EPERM~ENOENT~ENOMEM~EACCES~EEXIST~ENOT
 ~  usage: pipe <src> [-> <xform>] -> tee <sinkA> , <sinkB> [--rw]
 ~  error: tee needs two sinks separated by ','
 ~  error: pipeline needs at least 2 stages
-~  error: pipeline supports at most 4 stages
+~  error: pipeline supports at most 6 stages
 ~  type error: first stage '^' is not a Stream source
 ~  type error: middle stage '^' is not a Stream transform
 ~  type error: '^' is not a Stream tee
@@ -773,7 +773,9 @@ private def shellMsgPack : PackStr := pk!"EPERM~ENOENT~ENOMEM~EACCES~EEXIST~ENOT
 ~  ^^^^  ^
 ~ => (^(sip=^)~, ^(sip=^))~^^(sip=^)~ -> ~  [pipe] ^ [Chan StreamMsg cap=2^]
 ~, sink=^~  [pipe-done]^
-~ ^=^^^~(^)~ls~enter~info~mkdir~remove~mv~write~read~analyze read~MockFS(virtual-ram, ro)~source~sink~ix-analyze~ix_analyze.ixsip~<hash>~ix-tee~loaded   ~in-store ~missing  ~rw~ro~dir~file~,"
+~ ^=^^^~(^)~ls~enter~info~mkdir~remove~mv~write~read~analyze read~MockFS(virtual-ram, ro)~source~sink~ix-analyze~ix_analyze.ixsip~<hash>~ix-tee~loaded   ~in-store ~missing  ~rw~ro~dir~file~,~[ix:xfm-pair] ~StreamIn + StreamConfig(pair) -> StreamOut
+~  error: stage '^' requires two arguments
+"
 
 private def fmtSplitRev (args : List String) (curRev : List UInt8) (acc : List String) :
     List UInt8 → List String
@@ -930,6 +932,9 @@ private def mRo              : UInt64 := 162
 private def mDir             : UInt64 := 163
 private def mFile            : UInt64 := 164
 private def mComma           : UInt64 := 165
+private def mBadgeXfmPair    : UInt64 := 166
+private def mDescXfmPair     : UInt64 := 167
+private def mPairNeedArgs    : UInt64 := 168
 
 private def errnoNameGo (f : Step2) (e : UInt64) : String :=
   match f with
@@ -1285,10 +1290,11 @@ structure ShellCtx where
   sessionRw  : Bool
   scope      : String
 
-/-- Parsed stage name + optional runtime parameter (`ix-cat <file>`, `ix-grep <pat>`, etc.). -/
+/-- Parsed stage name + optional runtime parameters (`ix-cat <file>`, `ix-replace <old> <new>`, etc.). -/
 structure PipeStageReq where
   name : String
   arg  : String
+  arg2 : String := ""
 
 /-- Structural role of a stage inside a linear or zero-copy `tee` pipeline. -/
 inductive PipeRole where
@@ -1303,6 +1309,7 @@ inductive PipeRole where
 structure PipeStage where
   role  : PipeRole
   arg   : String
+  arg2  : String
   entry : CatalogEntry
 
 /-- Compact immutable pipeline configuration (3 fields). -/
@@ -1588,12 +1595,18 @@ private def actRecvChan (cid hid evTag : UInt64) (next : ShellState) : ShellStep
 
 /-! ### Shell Formatting & Capability Helpers -/
 
-private def capKindBadge (k : UInt64) : String := shellMsg (11 + if u64Lt k 11 then k else 0)
-private def capKindDesc  (k : UInt64) : String := shellMsg (22 + if u64Lt k 11 then k else 0)
+private def capKindBadge (k : UInt64) : String :=
+  if u64Eq k capStreamXformPair then shellMsg mBadgeXfmPair
+  else shellMsg (11 + if u64Lt k 11 then k else 0)
 
-private def isStreamCapKind (k : UInt64) : Bool := u64Lt 2 k && u64Lt k 11
+private def capKindDesc (k : UInt64) : String :=
+  if u64Eq k capStreamXformPair then shellMsg mDescXfmPair
+  else shellMsg (22 + if u64Lt k 11 then k else 0)
+
+private def isStreamCapKind (k : UInt64) : Bool := u64Lt 2 k && u64Lt k 12
 private def isSrcCapKind    (k : UInt64) : Bool := u64Eq k capStreamSrc || u64Eq k capStreamSrcDyn
-private def isXformCapKind  (k : UInt64) : Bool := u64Eq k capStreamXform || u64Eq k capStreamXformDyn
+private def isXformCapKind  (k : UInt64) : Bool :=
+  u64Eq k capStreamXform || u64Eq k capStreamXformDyn || u64Eq k capStreamXformPair
 private def isSinkCapKind   (k : UInt64) : Bool :=
   u64Eq k capStreamWc || u64Eq k capStreamFsSink || u64Eq k capStreamSinkDyn
 private def isFsSinkCapKind (k : UInt64) : Bool := u64Eq k capStreamFsSink || u64Eq k capStreamSinkDyn
@@ -1673,8 +1686,9 @@ private def splitByWord8 (sepW : UInt64) (curRev : List String) (acc : List (Lis
     else splitByWord8 sepW (t :: curRev) acc rest
 
 private def parseStageReq : List String → Option PipeStageReq
-  | [n] => some { name := n, arg := shellMsg mEmpty }
-  | [n, a] => some { name := n, arg := a }
+  | [n] => some { name := n, arg := shellMsg mEmpty, arg2 := shellMsg mEmpty }
+  | [n, a] => some { name := n, arg := a, arg2 := shellMsg mEmpty }
+  | [n, a, b] => some { name := n, arg := a, arg2 := b }
   | _ => none
 
 private def parseStageReqs (asLinear isFirst : Bool) (acc : List (PipeRole × PipeStageReq)) :
@@ -1718,7 +1732,7 @@ private def parsePipeCmd (ctx : ShellCtx) (toksAfterPipe : List String) :
             match parseStageReqs false true [] upSegs, parseStageReq segA, parseStageReq segB with
             | some upReqs, some reqA, some reqB =>
               let teeReq : PipeRole × PipeStageReq :=
-                (PipeRole.tee, { name := shellMsg mIxTeeName, arg := shellMsg mEmpty })
+                (PipeRole.tee, { name := shellMsg mIxTeeName, arg := shellMsg mEmpty, arg2 := shellMsg mEmpty })
               let allReqs :=
                 listApp upReqs [teeReq, (PipeRole.teeSinkA, reqA), (PipeRole.teeSinkB, reqB)]
               Sum.inl ({ wantRw, isTee := true, fullDir }, allReqs)
@@ -1727,7 +1741,7 @@ private def parsePipeCmd (ctx : ShellCtx) (toksAfterPipe : List String) :
       else
         let nSegs := listLenU64 segs
         if u64Lt nSegs 2 then Sum.inr mErrPipeMin
-        else if u64Lt 4 nSegs then Sum.inr mErrPipeMax
+        else if u64Lt 6 nSegs then Sum.inr mErrPipeMax
         else
           match parseStageReqs true true [] segs with
           | none => Sum.inr mUsePipeLin
@@ -1767,7 +1781,9 @@ private def validatePipeStages : List PipeStage → Option (UInt64 × String)
     match roleErr with
     | some e => some e
     | none =>
-      if isDynCapKind k && strIsEmpty s.arg then some (mDynNeedArg, s.entry.name)
+      if u64Eq k capStreamXformPair && (strIsEmpty s.arg || strIsEmpty s.arg2) then
+        some (mPairNeedArgs, s.entry.name)
+      else if isDynCapKind k && strIsEmpty s.arg then some (mDynNeedArg, s.entry.name)
       else validatePipeStages rest
 
 private def buildSinkArgs (inCh fsReq fsResp : UInt64) (doneArg : DynSpawnArg)
@@ -1794,7 +1810,9 @@ private def buildStageArgs (caps : PipeCaps) (streamChs doneChs : List UInt64)
   | PipeRole.xform =>
     let base := [argRecv (nthU64 streamChs (idx - 1)) hStreamMsg,
                  argSend (nthU64 streamChs idx) hStreamMsg]
-    if u64Eq k capStreamXformDyn then
+    if u64Eq k capStreamXformPair then
+      listApp base [DynSpawnArg.frozen (StreamConfig.pair s.arg s.arg2) (hashById hStreamCfg), doneArg]
+    else if u64Eq k capStreamXformDyn then
       listApp base [DynSpawnArg.frozen (StreamConfig.pattern s.arg) (hashById hStreamCfg), doneArg]
     else listApp base [doneArg]
   | PipeRole.tee =>
@@ -2059,7 +2077,7 @@ private def handleCatRespGo (f : Step2) (ctx : ShellCtx) (k : CatCont) (resp : C
         match resp with
         | CatalogResp.entries st note [e] =>
           if u64Eq st 0 then
-            pipeResolveNext ctx cfg rest ({ role, arg := sr.arg, entry := e } :: resolvedRev)
+            pipeResolveNext ctx cfg rest ({ role, arg := sr.arg, arg2 := sr.arg2, entry := e } :: resolvedRev)
           else actSay2 ctx mUnkStageFmt sr.name note
         | CatalogResp.entries _ note _ => actSay2 ctx mUnkStageFmt sr.name note
         | _ => actSayM ctx mErrCatIpc
