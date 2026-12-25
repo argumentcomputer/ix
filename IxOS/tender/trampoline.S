@@ -89,9 +89,14 @@ ixos_stub_common:
     /* Load `stub_id` into %rax before switching stacks (112 + 256 = 368). */
     movq 368(%rsp), %rax
 
+#ifdef IXOS_NOLIBC
+    /* Direct Variant-II TCB slot at %fs:16 (set via arch_prctl / CLONE_SETTLS). */
+    movq %fs:16, %rcx
+#else
     /* Fetch worker-private TLS `WorkerCtx *ixos_tls_worker` (PIE-safe initial-exec TLS). */
     movq ixos_tls_worker@GOTTPOFF(%rip), %rcx
     movq %fs:(%rcx), %rcx
+#endif
 
     /* Save SIP stack pointer (`SipFrame *`) into `worker->saved_sip_rsp` (offset 0). */
     movq %rsp, 0(%rcx)

@@ -4,9 +4,10 @@ set -euo pipefail
 # Self-Hosted Verified IxOS Native Monitor (`ixosd-native`) End-to-End Verification Suite
 #
 # Proves that the living IxOS runtime daemon compiled directly via IxCC (`IxOS.Monitor` +
-# `IxOS.Format` + `IxOS.NativeMonitor` -> `monitor_core.o`, linked with ZERO Lean C runtime,
-# ZERO `libleanshared`, ZERO `libInit`, ZERO `mimalloc`) passes the FULL live E2E test suite:
-#   1. Dynamic linkage gate (`ldd`): ZERO Lean/mimalloc/GMP/libuv/libstdc++ runtime libs!
+# `IxOS.Format` + `IxOS.NativeMonitor` -> `monitor_core.o`, linked as a 100% static
+# zero-libc ELF with ZERO `libc.so.6`, ZERO `libpthread`, ZERO `ld.so`, ZERO Lean C runtime)
+# passes the FULL live E2E test suite:
+#   1. Static zero-libc gate (`readelf -l` + `ldd`): ZERO INTERP/DYNAMIC & ZERO `.so` libs!
 #   2. `run_demos.sh`: fail-closed production rejection, multi-core IPC, deduplication, kill/reclaim
 #   3. `run_linux_fs_demo.sh`: kernel-enforced `--mount` Linux FS SIP + MockFS capability swap
 #   4. `run_lean_actors_demo.sh`: persistent-heap pure-Ix typed actors + FBIP pure calls
@@ -22,15 +23,27 @@ if [[ ! -x "$NATIVE_DAEMON" ]]; then
     bash "$ROOT/scripts/build_native_ixosd.sh"
 fi
 
-echo "=== 1. Verifying ZERO Lean C Runtime Linkage (ldd) ==="
-LDD_OUT="$(ldd "$NATIVE_DAEMON")"
-echo "$LDD_OUT"
-FILTERED="$(printf '%s\n' "$LDD_OUT" | sed -E 's|/nix/store/[a-z0-9]{32}-|/nix/store/<hash>-|g')"
-if printf '%s\n' "$FILTERED" | grep -Eqi 'lean|mimalloc|libgmp|libuv|stdc\+\+'; then
-    echo "FAIL: ixosd-native links forbidden runtime library!" >&2
+echo "=== 1. Verifying 100% Static Zero-Libc Executable (readelf -l + ldd) ==="
+PHDRS="$(readelf -lW "$NATIVE_DAEMON")"
+if printf '%s\n' "$PHDRS" | grep -Eq '^[[:space:]]*(INTERP|DYNAMIC)[[:space:]]'; then
+    echo "FAIL: ixosd-native contains INTERP or DYNAMIC program headers (not 100% static)!" >&2
+    printf '%s\n' "$PHDRS" >&2
     exit 1
 fi
-echo "OK: ixosd-native ($(stat -c%s "$NATIVE_DAEMON") bytes) links ZERO Lean runtime libraries!"
+LDD_OUT="$(ldd "$NATIVE_DAEMON" 2>&1 || true)"
+echo "$LDD_OUT"
+if ! printf '%s\n' "$LDD_OUT" | grep -Eqi 'not a dynamic executable|statically linked'; then
+    echo "FAIL: expected ldd to report a static zero-libc executable!" >&2
+    exit 1
+fi
+if printf '%s\n' "$LDD_OUT" | grep -Eq '\.so([.0-9]|[^a-zA-Z0-9_]|$)'; then
+    echo "FAIL: ixosd-native links a shared library (.so)!" >&2
+    exit 1
+fi
+if command -v file >/dev/null 2>&1; then
+    file "$NATIVE_DAEMON"
+fi
+echo "OK: ixosd-native ($(stat -c%s "$NATIVE_DAEMON") bytes) is 100% static & zero-libc (ZERO libc, ZERO libpthread, ZERO ld.so, ZERO Lean runtime)!"
 
 export IXOSD_BIN="$NATIVE_DAEMON"
 
@@ -59,4 +72,4 @@ echo "=== 7. Running run_ixos_shell_demo.sh (100% Pure-Ix Shell + Catalog + Stre
 bash "$ROOT/demos/run_ixos_shell_demo.sh"
 
 echo ""
-echo "ALL 7 SELF-HOSTED NATIVE MONITOR SUITES PASSED ON ixosd-native (ZERO LEAN RUNTIME)!"
+echo "ALL 7 SELF-HOSTED NATIVE MONITOR SUITES PASSED ON ixosd-native (100% STATIC ZERO-LIBC, ZERO LEAN RUNTIME)!"

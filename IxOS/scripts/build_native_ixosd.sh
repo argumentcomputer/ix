@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build self-hosted `IxOS/.lake/build/bin/ixosd-native` with ZERO Lean C runtime!
+# Build self-hosted 100% static zero-libc `IxOS/.lake/build/bin/ixosd-native`!
 #
 # Pipeline:
 #   IxOS.NativeMonitor.{nativeMonitorInit,nativeMonitorStep} + IxCC.Nat.Proof.LibEqns
 #     -> `ix compile --no-build --equations` -> `IxOS/.lake/build/native/monitor.ixe`
 #     -> `ixcc compile --ixos-slab --replay-only` -> `monitor_core.o` (sole undef: `ixos_slab_alloc`)
-#     -> link with `native_daemon.o`, `tender_core.o` (`-DIXOS_TENDER_NO_LEAN`),
-#        `blake3_mini.o`, `trampoline.o` via plain `cc -pthread`
-#     -> fail-closed `ldd` check asserting zero Lean / mimalloc / GMP / libuv / libstdc++ deps.
+#     -> freestanding `-nostdinc -ffreestanding -DIXOS_NOLIBC` build of `start_x86_64.S`,
+#        `nolibc_pthread.c`, `nolibc_libc.c`, `tender.c`, `native_daemon.c`, `blake3_mini.c`,
+#        `trampoline.S` linked via `cc -static -nostdlib -no-pie`
+#     -> fail-closed `readelf -l` + `ldd` check asserting ZERO `INTERP`/`DYNAMIC`,
+#        ZERO `libc.so.6`, ZERO `libpthread`, ZERO `ld.so`, and ZERO Lean runtime deps.
 #
 # Usage:
 #   IxOS/scripts/build_native_ixosd.sh [--force]
@@ -140,20 +142,46 @@ if [[ "$UNDEFS" != "ixos_slab_alloc" ]]; then
 fi
 echo "Verified monitor_core.o undefined symbols: ixos_slab_alloc (sole extern)"
 
-# 4. Compile zero-Lean C11 + x86-64 GAS objects.
-echo "=== 3. Compiling C11/ASM runtime objects (ZERO Lean runtime) ==="
-cc -DIXOS_TENDER_NO_LEAN -O2 -fPIC -Wall -Wextra -Werror -pthread \
-    -I"$IXOS_DIR/tender" -c "$IXOS_DIR/tender/tender.c" -o "$BUILD/tender_core.o"
-cc -O2 -fPIC -Wall -Wextra -Werror -pthread \
-    -I"$IXOS_DIR/tender" -c "$IXOS_DIR/tender/native_daemon.c" -o "$BUILD/native_daemon.o"
-cc -O2 -fPIC -Wall -Wextra -Werror \
+# 4. Compile zero-libc freestanding C11 + x86-64 GAS objects.
+echo "=== 3. Compiling freestanding zero-libc C11/ASM runtime objects ==="
+GCC_INC="$(cc -print-file-name=include)"
+if [[ ! -d "$GCC_INC" ]]; then
+    echo "FAIL: could not locate compiler freestanding include dir (got '$GCC_INC')" >&2
+    exit 1
+fi
+
+NOLIBC_CFLAGS=(
+    -nostdinc -isystem "$GCC_INC"
+    -I"$IXOS_DIR/tender/nolibc/include"
+    -I"$IXOS_DIR/tender/nolibc"
+    -I"$IXOS_DIR/tender"
+    -ffreestanding -fno-pie -fno-pic -fno-stack-protector -fno-builtin
+    -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0
+    -DIXOS_NOLIBC -DIXOS_TENDER_NO_LEAN
+    -O2 -Wall -Wextra -Werror
+)
+
+cc -x assembler-with-cpp -DIXOS_NOLIBC \
+    -c "$IXOS_DIR/tender/nolibc/start_x86_64.S" -o "$BUILD/start_x86_64.o"
+cc "${NOLIBC_CFLAGS[@]}" \
+    -c "$IXOS_DIR/tender/nolibc/nolibc_pthread.c" -o "$BUILD/nolibc_pthread.o"
+cc "${NOLIBC_CFLAGS[@]}" \
+    -c "$IXOS_DIR/tender/nolibc/nolibc_libc.c" -o "$BUILD/nolibc_libc.o"
+cc "${NOLIBC_CFLAGS[@]}" \
+    -c "$IXOS_DIR/tender/tender.c" -o "$BUILD/tender_core.o"
+cc "${NOLIBC_CFLAGS[@]}" \
+    -c "$IXOS_DIR/tender/native_daemon.c" -o "$BUILD/native_daemon.o"
+cc "${NOLIBC_CFLAGS[@]}" \
     -c "$IXOS_DIR/tender/blake3_mini.c" -o "$BUILD/blake3_mini.o"
-cc -fPIC \
+cc -x assembler-with-cpp -DIXOS_NOLIBC \
     -c "$IXOS_DIR/tender/trampoline.S" -o "$BUILD/trampoline.o"
 
-# 5. Link standalone `ixosd-native` binary with plain `cc -pthread`.
-echo "=== 4. Linking $OUT_BIN ==="
-cc -pthread \
+# 5. Link 100% static zero-libc `ixosd-native` binary (no libc, no libpthread, no crt, no ld.so).
+echo "=== 4. Linking 100% static zero-libc $OUT_BIN ==="
+cc -static -nostdlib -no-pie -Wl,--build-id=none -Wl,-z,noexecstack \
+    "$BUILD/start_x86_64.o" \
+    "$BUILD/nolibc_pthread.o" \
+    "$BUILD/nolibc_libc.o" \
     "$BUILD/native_daemon.o" \
     "$BUILD/monitor_core.o" \
     "$BUILD/tender_core.o" \
@@ -161,12 +189,25 @@ cc -pthread \
     "$BUILD/trampoline.o" \
     -o "$OUT_BIN"
 
-# 6. Fail-closed dynamic linkage check (ZERO Lean / mimalloc / GMP / libuv / libstdc++!).
-echo "=== 5. Verifying zero Lean runtime dependencies (ldd) ==="
-LDD_OUT="$(ldd "$OUT_BIN")"
-LDD_SANITIZED="$(printf '%s\n' "$LDD_OUT" | sed -E 's|/nix/store/[a-z0-9]{32}-|/nix/store/HASH-|g')"
-if printf '%s\n' "$LDD_SANITIZED" | grep -iEq 'lean|mimalloc|gmp|libuv|[^a-zA-Z0-9]uv[^a-zA-Z0-9]|stdc\+\+'; then
-    echo "FAIL: $OUT_BIN links forbidden runtime libraries!" >&2
+# 6. Fail-closed 100% static zero-libc verification (readelf -l + ldd).
+echo "=== 5. Verifying 100% static zero-libc ELF (readelf -l + ldd) ==="
+PHDRS="$(readelf -lW "$OUT_BIN")"
+if printf '%s\n' "$PHDRS" | grep -Eq '^[[:space:]]*(INTERP|DYNAMIC)[[:space:]]'; then
+    echo "FAIL: $OUT_BIN contains INTERP or DYNAMIC program headers (not 100% static)!" >&2
+    printf '%s\n' "$PHDRS" >&2
+    rm -f "$OUT_BIN"
+    exit 1
+fi
+
+LDD_OUT="$(ldd "$OUT_BIN" 2>&1 || true)"
+if ! printf '%s\n' "$LDD_OUT" | grep -Eqi 'not a dynamic executable|statically linked'; then
+    echo "FAIL: expected ldd to report a static zero-libc executable, got:" >&2
+    printf '%s\n' "$LDD_OUT" >&2
+    rm -f "$OUT_BIN"
+    exit 1
+fi
+if printf '%s\n' "$LDD_OUT" | grep -Eq '\.so([.0-9]|[^a-zA-Z0-9_]|$)'; then
+    echo "FAIL: $OUT_BIN references a shared library (.so)!" >&2
     printf '%s\n' "$LDD_OUT" >&2
     rm -f "$OUT_BIN"
     exit 1
@@ -175,4 +216,7 @@ fi
 BIN_BYTES="$(stat -c%s "$OUT_BIN")"
 BIN_HUMAN="$(du -h "$OUT_BIN" | awk '{print $1}')"
 echo "Built $OUT_BIN (${BIN_BYTES} bytes / ${BIN_HUMAN})"
+if command -v file >/dev/null 2>&1; then
+    file "$OUT_BIN"
+fi
 printf '%s\n' "$LDD_OUT"

@@ -95,8 +95,14 @@ typedef struct WorkerCtx {
 
 extern uint64_t ixos_ctx_enter(WorkerCtx *worker, uint64_t sip_rsp);
 
+#ifdef IXOS_NOLIBC
+/* Variant-II %fs:16 TCB slot (no glibc TLS / GOTTPOFF in zero-libc static build). */
+typedef WorkerCtx *ixos_worker_slot_alias_t __attribute__((__may_alias__));
+#define ixos_tls_worker (*(ixos_worker_slot_alias_t *)ixos_nolibc_worker_slot_ptr())
+#else
 /* Worker-private TLS pointer (initial-exec model matching GOTTPOFF in `trampoline.S`). */
 __thread WorkerCtx *ixos_tls_worker __attribute__((tls_model("initial-exec"))) = NULL;
+#endif
 
 typedef struct {
     bool     active;

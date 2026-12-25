@@ -409,17 +409,19 @@ nix develop --command bash IxOS/demos/run_lean_multislab_demo.sh
 #     and swaps the exact same worker binary onto an unprivileged in-memory Overlay/Mock FS SIP!
 nix develop --command bash IxOS/demos/run_linux_fs_demo.sh
 
-# Run the Self-Hosted Native IxCC Monitor (`ixosd-native`, ZERO Lean C runtime!) E2E suite:
+# Run the 100% Static Zero-Libc Self-Hosted Native IxCC Monitor (`ixosd-native`) E2E suite:
 #   - compiles `IxOS.NativeMonitor` (wrapping the exact verified `IxOS.Monitor` + `IxOS.Format`
 #     with 6 kernel-replayed O(N), O(1)-stack fast-path equality theorems) via `ix compile` ->
 #     `ixcc compile --ixos-slab --replay-only` -> `monitor_core.o` (sole extern: `ixos_slab_alloc`)
-#   - links `IxOS/.lake/build/bin/ixosd-native` (~3.2 MB) with plain `cc -pthread` against pure-C
-#     `tender.c` (`-DIXOS_TENDER_NO_LEAN`), `native_daemon.c`, `blake3_mini.c`, and `trampoline.S`
-#   - asserts `ldd ixosd-native` links ONLY `libc.so.6` (ZERO `libleanshared`, `libInit`, `mimalloc`,
-#     `libgmp`, `libuv`, or `libstdc++`) and runs all 6 live E2E demo suites (`run_demos`,
-#     `run_linux_fs_demo`, `run_lean_actors_demo`, `run_lean_multislab_demo`, `run_lean_preempt_demo`,
-#     and the 100% pure-Ix Shell + Catalog + FS + 10-stage Streams v2 + `tee` fan-out demo)
-#     directly on `ixosd-native` with 64/64 slab reclamation!
+#   - links `IxOS/.lake/build/bin/ixosd-native` (~3.2 MB) with `-static -nostdlib -no-pie` against
+#     freestanding raw-syscall `nolibc/` (`start_x86_64.S`, `nolibc_pthread.c`, `nolibc_libc.c`),
+#     `tender.c` (`-DIXOS_NOLIBC -DIXOS_TENDER_NO_LEAN`), `native_daemon.c`, `blake3_mini.c`, and
+#     `trampoline.S` (`%fs:16` direct TCB TLS)
+#   - asserts `ixosd-native` has zero `INTERP`/`DYNAMIC` segments (`ldd`: `not a dynamic executable`
+#     — ZERO `libc.so.6`, `libpthread`, `ld.so`, `libleanshared`, `mimalloc`, or `libgmp`) and runs
+#     all 6 live E2E demo suites (`run_demos`, `run_linux_fs_demo`, `run_lean_actors_demo`,
+#     `run_lean_multislab_demo`, `run_lean_preempt_demo`, and the 100% pure-Ix Shell + Catalog +
+#     FS + 10-stage Streams v2 + `tee` fan-out demo) directly on `ixosd-native` with 64/64 slabs free!
 nix develop --command bash IxOS/scripts/build_native_ixosd.sh
 nix develop --command bash IxOS/demos/run_native_monitor_demo.sh
 
