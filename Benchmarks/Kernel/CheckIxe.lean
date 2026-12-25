@@ -85,6 +85,9 @@ open Ix.Kernel (ConstRef)
 open Ix.Kernel.Reader
 open Benchmarks.Kernel.CheckIxeStep
 
+-- Lean v4.37.1 requires a closed `Nonempty` witness for `unsafe Runtime.markPersistent`.
+local instance {α : Type} : Nonempty (α → BaseIO α) := ⟨pure⟩
+
 /-- A dot-separated name as the rows print it: `«n»` is the numeric
 component `n`, every other component a string. -/
 def rootName (n : String) : Lean.Name :=

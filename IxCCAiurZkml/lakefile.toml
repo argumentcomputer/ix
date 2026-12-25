@@ -1,0 +1,32 @@
+name = "ix-cc-aiur-zkml"
+allowNonModules = true
+defaultTargets = ["IxCCAiurZkml"]
+packagesDir = "../.lake/packages"
+
+[[require]]
+name = "aiur"
+path = "../Aiur"
+
+[[require]]
+name = "ix"
+path = ".."
+
+[[lean_lib]]
+name = "IxCCAiurZkml"
+srcDir = ".."
+roots = [
+  "IxCCAiurZkml.Common",
+  "IxCCAiurZkml.Blake2bCore",
+  "IxCCAiurZkml.Blake2b512",
+  "IxCCAiurZkml.Float.Int8Quire",
+  "IxCCAiurZkml.Float.Fp8Quire",
+  "IxCCAiurZkml.Float.Fp32Spec",
+  "IxCCAiurZkml.Float.Fp32Hinted"
+]
+leanOptions = { warningAsError = true }
+
+[[lean_exe]]
+name = "zkml-tests"
+srcDir = ".."
+root = "IxCCAiurZkml.Tests"
+leanOptions = { warningAsError = true }

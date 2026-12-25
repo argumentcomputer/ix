@@ -42,6 +42,9 @@ open Ix.Kernel (ConstRef)
 open Ix.Kernel.Reader
 open Benchmarks.Kernel.CheckIxeStep
 
+-- Lean v4.37.1 requires a closed `Nonempty` witness for `unsafe Runtime.markPersistent`.
+local instance {α : Type} : Nonempty (α → BaseIO α) := ⟨pure⟩
+
 /-- The records the environment check would accept or check (in check order), and
 every recursor and projection record of their blocks. Any missing primary block,
 declined/failed primary block, or unkept/orphan projection record increments `dropped`. -/
