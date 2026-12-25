@@ -87,9 +87,15 @@ theorem built_binders {limits : Limits} {info : Ixon.ConstantInfo}
     {refs : Array Address} {univs : Array Ixon.Univ} {c : Ixon.Constant}
     (h : buildConstantWithSharing limits info refs univs = .ok c) : c.binders = #[] := by
   unfold buildConstantWithSharing at h
-  split at h
-  · cases h; rfl
-  · cases h
+  dsimp only at h
+  cases hd : dagShareRoots (constantInfoRootExprs info) with
+  | none => rw [hd] at h; cases h
+  | some p =>
+    rw [hd] at h
+    obtain ⟨info', _, h⟩ := except_bind_eq_ok h
+    split at h
+    · cases h; rfl
+    · cases h
 
 /-- A built record with its section, without the section, is what the builder produced. -/
 theorem built_strip {limits : Limits} {info : Ixon.ConstantInfo}

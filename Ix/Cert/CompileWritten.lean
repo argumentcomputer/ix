@@ -1639,7 +1639,7 @@ theorem compileAndFinalize_done
     {onBinders : Ix.Compile.BinderData.Report → Ixon.Env → IO Unit}
     {modeCheck : Ix.CompileM.ModeChecker} {limits : Ix.Kernel.Admission.Limits}
     {circuitMeta : Ix.CompileM.CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta)}
-    {allowedAliases : List (Ix.Name × Ix.Name)}
+    {allowedAliases : Option (List (Ix.Name × Ix.Name))}
     {rw rw' : ST.Internal.Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
     {artifact : Ixon.Env} {bytes : ByteArray}
     (h : Ix.CompileM.compileAndFinalize source constants workers allowPartial log certSource
@@ -1661,7 +1661,7 @@ theorem compileAndFinalize_done
       Ix.CompileM.LiveChecks.checkDecodedRoundTrip artifact cm? bytes = .ok () ∧
       (allowPartial = false → defaultRoles = true → binderData = .inline →
         let canon := Ix.CompileM.canonInput out.prepared.toArray workers
-        let roots := out.prepared.map (fun (n, _) => Ix.Name.fromLeanName n)
+        let roots := Ix.CompileM.LiveChecks.logicalRoots out.prepared
         let sub := Ix.CompileM.LiveChecks.closure canon roots
         Ix.CompileM.finalizedExtends out.env preStrip = true ∧
         ∃ t envQ,
@@ -1669,7 +1669,8 @@ theorem compileAndFinalize_done
           Ix.CompileM.LiveChecks.roleEvidenceCheck = true ∧
           Ix.CompileM.LiveChecks.artifactCheck t out.env = .ok () ∧
           Ix.LeanIngress.checkSourceCollapsedBundledAt out.env t sub (blocksOf sub) = .ok envQ ∧
-          Ix.CompileM.LiveChecks.aliasFiberAuditCheck preStrip sub allowedAliases = .ok () ∧
+          (∀ allowed, allowedAliases = some allowed →
+            Ix.CompileM.LiveChecks.aliasFiberAuditCheck preStrip sub allowed = .ok ()) ∧
           Ix.CompileM.LiveChecks.finalizeExtendsCheck t out.env preStrip = .ok ()) := by
   unfold Ix.CompileM.compileAndFinalize at h
   obtain ⟨_, _, h⟩ := io_prefetch_ok h
@@ -1699,7 +1700,7 @@ theorem compileAndFinalize_done
             Ix.CompileM.LiveChecks.checkDecodedRoundTrip artifact cm? bytes = .ok () ∧
             (allowPartial = false → defaultRoles = true → binderData = .inline →
               let canon := Ix.CompileM.canonInput out.prepared.toArray workers
-              let roots := out.prepared.map (fun (n, _) => Ix.Name.fromLeanName n)
+              let roots := Ix.CompileM.LiveChecks.logicalRoots out.prepared
               let sub := Ix.CompileM.LiveChecks.closure canon roots
               Ix.CompileM.finalizedExtends out.env preStrip = true ∧
               ∃ t envQ,
@@ -1707,7 +1708,8 @@ theorem compileAndFinalize_done
                 Ix.CompileM.LiveChecks.roleEvidenceCheck = true ∧
                 Ix.CompileM.LiveChecks.artifactCheck t out.env = .ok () ∧
                 Ix.LeanIngress.checkSourceCollapsedBundledAt out.env t sub (blocksOf sub) = .ok envQ ∧
-                Ix.CompileM.LiveChecks.aliasFiberAuditCheck preStrip sub allowedAliases = .ok () ∧
+                (∀ allowed, allowedAliases = some allowed →
+                  Ix.CompileM.LiveChecks.aliasFiberAuditCheck preStrip sub allowed = .ok ()) ∧
                 Ix.CompileM.LiveChecks.finalizeExtendsCheck t out.env preStrip = .ok ()) := by
           have hTail : ∀ (preStrip : Ixon.Env) {s1 s2 : ST.Internal.Void IO.RealWorld}
               (hjt : (do
@@ -1832,13 +1834,14 @@ theorem compileAndFinalize_done
                     Ix.CompileM.LiveChecks.artifactCheck t out₀.env = .ok () ∧
                     Ix.LeanIngress.checkSourceCollapsedBundledAt out₀.env t
                       (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
-                        (List.map (fun (x : Lean.Name × Lean.ConstantInfo) => Ix.Name.fromLeanName x.fst) out₀.prepared))
+                        (Ix.CompileM.LiveChecks.logicalRoots out₀.prepared))
                       (blocksOf (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
-                        (List.map (fun (x : Lean.Name × Lean.ConstantInfo) => Ix.Name.fromLeanName x.fst) out₀.prepared))) = .ok envQ ∧
-                    Ix.CompileM.LiveChecks.aliasFiberAuditCheck art
-                      (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
-                        (List.map (fun (x : Lean.Name × Lean.ConstantInfo) => Ix.Name.fromLeanName x.fst) out₀.prepared))
-                      allowedAliases = .ok () ∧
+                        (Ix.CompileM.LiveChecks.logicalRoots out₀.prepared))) = .ok envQ ∧
+                    (∀ allowed, allowedAliases = some allowed →
+                      Ix.CompileM.LiveChecks.aliasFiberAuditCheck art
+                        (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
+                          (Ix.CompileM.LiveChecks.logicalRoots out₀.prepared))
+                        allowed = .ok ()) ∧
                     Ix.CompileM.LiveChecks.finalizeExtendsCheck t out₀.env art = .ok ())
                 (ht : (do
                   let cm? ← IO.ofExcept (circuitMeta out₀ art)
@@ -1862,7 +1865,7 @@ theorem compileAndFinalize_done
                   Ix.CompileM.LiveChecks.checkDecodedRoundTrip artifact cm? bytes = .ok () ∧
                   (allowPartial = false → defaultRoles = true → Ix.CompileM.BinderDataMode.inline = .inline →
                     let canon := Ix.CompileM.canonInput out.prepared.toArray workers
-                    let roots := out.prepared.map (fun (n, _) => Ix.Name.fromLeanName n)
+                    let roots := Ix.CompileM.LiveChecks.logicalRoots out.prepared
                     let sub := Ix.CompileM.LiveChecks.closure canon roots
                     Ix.CompileM.finalizedExtends out.env preStrip = true ∧
                     ∃ t envQ,
@@ -1870,7 +1873,8 @@ theorem compileAndFinalize_done
                       Ix.CompileM.LiveChecks.roleEvidenceCheck = true ∧
                       Ix.CompileM.LiveChecks.artifactCheck t out.env = .ok () ∧
                       Ix.LeanIngress.checkSourceCollapsedBundledAt out.env t sub (blocksOf sub) = .ok envQ ∧
-                      Ix.CompileM.LiveChecks.aliasFiberAuditCheck preStrip sub allowedAliases = .ok () ∧
+                      (∀ allowed, allowedAliases = some allowed →
+                        Ix.CompileM.LiveChecks.aliasFiberAuditCheck preStrip sub allowed = .ok ()) ∧
                       Ix.CompileM.LiveChecks.finalizeExtendsCheck t out.env preStrip = .ok ()) := by
               intro _ _ hfe hlive ht
               obtain ⟨cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt⟩ := hTail art ht
@@ -1890,14 +1894,21 @@ theorem compileAndFinalize_done
                   obtain ⟨uArt, _, hArt, h1⟩ := io_bind_ok h1; cases uArt
                   cases hq : Ix.LeanIngress.checkSourceCollapsedBundledAt out₀.env t
                       (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
-                        (List.map (fun x => Ix.Name.fromLeanName x.fst) out₀.prepared))
+                        (Ix.CompileM.LiveChecks.logicalRoots out₀.prepared))
                       (blocksOf (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
-                        (List.map (fun x => Ix.Name.fromLeanName x.fst) out₀.prepared))) with
+                        (Ix.CompileM.LiveChecks.logicalRoots out₀.prepared))) with
                   | ok envQ =>
                     rw [hq] at h1; dsimp only at h1
-                    obtain ⟨uAl, _, hAl, h1⟩ := io_bind_ok h1; cases uAl
-                    obtain ⟨uFin, _, hFin, h1⟩ := io_bind_ok h1; cases uFin
-                    exact hGetRes hfe (fun _ => ⟨t, envQ, io_ofExcept_ok ht, hrec, io_ofExcept_ok hArt, hq, io_ofExcept_ok hAl, io_ofExcept_ok hFin⟩) h1
+                    cases hAlOpt : allowedAliases with
+                    | none =>
+                      simp only [hAlOpt] at h1
+                      obtain ⟨uFin, _, hFin, h1⟩ := io_bind_ok h1; cases uFin
+                      simpa only [hAlOpt] using hGetRes hfe (fun _ => ⟨t, envQ, io_ofExcept_ok ht, hrec, io_ofExcept_ok hArt, hq, (fun _ ha => by rw [hAlOpt] at ha; cases ha), io_ofExcept_ok hFin⟩) h1
+                    | some allowed =>
+                      simp only [hAlOpt] at h1
+                      obtain ⟨uAl, _, hAl, h1⟩ := io_bind_ok h1; cases uAl
+                      obtain ⟨uFin, _, hFin, h1⟩ := io_bind_ok h1; cases uFin
+                      simpa only [hAlOpt] using hGetRes hfe (fun _ => ⟨t, envQ, io_ofExcept_ok ht, hrec, io_ofExcept_ok hArt, hq, (fun _ ha => by rw [hAlOpt] at ha; cases ha; exact io_ofExcept_ok hAl), io_ofExcept_ok hFin⟩) h1
                   | error _ =>
                     rw [hq] at h1; exact (io_bind_throw_ne_ok h1).elim
                 · exact hGetRes hfe (fun h2 => by rw [h2] at hcond; cases hcond) h1
@@ -1915,14 +1926,21 @@ theorem compileAndFinalize_done
                     obtain ⟨uArt, _, hArt, h1⟩ := io_bind_ok h1; cases uArt
                     cases hq : Ix.LeanIngress.checkSourceCollapsedBundledAt out₀.env t
                         (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
-                          (List.map (fun x => Ix.Name.fromLeanName x.fst) out₀.prepared))
+                          (Ix.CompileM.LiveChecks.logicalRoots out₀.prepared))
                         (blocksOf (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
-                          (List.map (fun x => Ix.Name.fromLeanName x.fst) out₀.prepared))) with
+                          (Ix.CompileM.LiveChecks.logicalRoots out₀.prepared))) with
                     | ok envQ =>
                       rw [hq] at h1; dsimp only at h1
-                      obtain ⟨uAl, _, hAl, h1⟩ := io_bind_ok h1; cases uAl
-                      obtain ⟨uFin, _, hFin, h1⟩ := io_bind_ok h1; cases uFin
-                      exact hGetRes hfe (fun _ => ⟨t, envQ, io_ofExcept_ok ht, hrec, io_ofExcept_ok hArt, hq, io_ofExcept_ok hAl, io_ofExcept_ok hFin⟩) h1
+                      cases hAlOpt : allowedAliases with
+                      | none =>
+                        simp only [hAlOpt] at h1
+                        obtain ⟨uFin, _, hFin, h1⟩ := io_bind_ok h1; cases uFin
+                        simpa only [hAlOpt] using hGetRes hfe (fun _ => ⟨t, envQ, io_ofExcept_ok ht, hrec, io_ofExcept_ok hArt, hq, (fun _ ha => by rw [hAlOpt] at ha; cases ha), io_ofExcept_ok hFin⟩) h1
+                      | some allowed =>
+                        simp only [hAlOpt] at h1
+                        obtain ⟨uAl, _, hAl, h1⟩ := io_bind_ok h1; cases uAl
+                        obtain ⟨uFin, _, hFin, h1⟩ := io_bind_ok h1; cases uFin
+                        simpa only [hAlOpt] using hGetRes hfe (fun _ => ⟨t, envQ, io_ofExcept_ok ht, hrec, io_ofExcept_ok hArt, hq, (fun _ ha => by rw [hAlOpt] at ha; cases ha; exact io_ofExcept_ok hAl), io_ofExcept_ok hFin⟩) h1
                     | error _ =>
                       rw [hq] at h1; exact (io_bind_throw_ne_ok h1).elim
                   · exact hGetRes hfe (fun h2 => by rw [h2] at hcond; cases hcond) h1
@@ -1939,14 +1957,21 @@ theorem compileAndFinalize_done
                       obtain ⟨uArt, _, hArt, h1⟩ := io_bind_ok h1; cases uArt
                       cases hq : Ix.LeanIngress.checkSourceCollapsedBundledAt out₀.env t
                           (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
-                            (List.map (fun x => Ix.Name.fromLeanName x.fst) out₀.prepared))
+                            (Ix.CompileM.LiveChecks.logicalRoots out₀.prepared))
                           (blocksOf (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
-                            (List.map (fun x => Ix.Name.fromLeanName x.fst) out₀.prepared))) with
+                            (Ix.CompileM.LiveChecks.logicalRoots out₀.prepared))) with
                       | ok envQ =>
                         rw [hq] at h1; dsimp only at h1
-                        obtain ⟨uAl, _, hAl, h1⟩ := io_bind_ok h1; cases uAl
-                        obtain ⟨uFin, _, hFin, h1⟩ := io_bind_ok h1; cases uFin
-                        exact hGetRes hfe (fun _ => ⟨t, envQ, io_ofExcept_ok ht, hrec, io_ofExcept_ok hArt, hq, io_ofExcept_ok hAl, io_ofExcept_ok hFin⟩) h1
+                        cases hAlOpt : allowedAliases with
+                        | none =>
+                          simp only [hAlOpt] at h1
+                          obtain ⟨uFin, _, hFin, h1⟩ := io_bind_ok h1; cases uFin
+                          simpa only [hAlOpt] using hGetRes hfe (fun _ => ⟨t, envQ, io_ofExcept_ok ht, hrec, io_ofExcept_ok hArt, hq, (fun _ ha => by rw [hAlOpt] at ha; cases ha), io_ofExcept_ok hFin⟩) h1
+                        | some allowed =>
+                          simp only [hAlOpt] at h1
+                          obtain ⟨uAl, _, hAl, h1⟩ := io_bind_ok h1; cases uAl
+                          obtain ⟨uFin, _, hFin, h1⟩ := io_bind_ok h1; cases uFin
+                          simpa only [hAlOpt] using hGetRes hfe (fun _ => ⟨t, envQ, io_ofExcept_ok ht, hrec, io_ofExcept_ok hArt, hq, (fun _ ha => by rw [hAlOpt] at ha; cases ha; exact io_ofExcept_ok hAl), io_ofExcept_ok hFin⟩) h1
                       | error _ =>
                         rw [hq] at h1; exact (io_bind_throw_ne_ok h1).elim
                     · exact hGetRes hfe (fun h2 => by rw [h2] at hcond; cases hcond) h1
@@ -1959,14 +1984,21 @@ theorem compileAndFinalize_done
                       obtain ⟨uArt, _, hArt, h1⟩ := io_bind_ok h1; cases uArt
                       cases hq : Ix.LeanIngress.checkSourceCollapsedBundledAt out₀.env t
                           (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
-                            (List.map (fun x => Ix.Name.fromLeanName x.fst) out₀.prepared))
+                            (Ix.CompileM.LiveChecks.logicalRoots out₀.prepared))
                           (blocksOf (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
-                            (List.map (fun x => Ix.Name.fromLeanName x.fst) out₀.prepared))) with
+                            (Ix.CompileM.LiveChecks.logicalRoots out₀.prepared))) with
                       | ok envQ =>
                         rw [hq] at h1; dsimp only at h1
-                        obtain ⟨uAl, _, hAl, h1⟩ := io_bind_ok h1; cases uAl
-                        obtain ⟨uFin, _, hFin, h1⟩ := io_bind_ok h1; cases uFin
-                        exact hGetRes hfe (fun _ => ⟨t, envQ, io_ofExcept_ok ht, hrec, io_ofExcept_ok hArt, hq, io_ofExcept_ok hAl, io_ofExcept_ok hFin⟩) h1
+                        cases hAlOpt : allowedAliases with
+                        | none =>
+                          simp only [hAlOpt] at h1
+                          obtain ⟨uFin, _, hFin, h1⟩ := io_bind_ok h1; cases uFin
+                          simpa only [hAlOpt] using hGetRes hfe (fun _ => ⟨t, envQ, io_ofExcept_ok ht, hrec, io_ofExcept_ok hArt, hq, (fun _ ha => by rw [hAlOpt] at ha; cases ha), io_ofExcept_ok hFin⟩) h1
+                        | some allowed =>
+                          simp only [hAlOpt] at h1
+                          obtain ⟨uAl, _, hAl, h1⟩ := io_bind_ok h1; cases uAl
+                          obtain ⟨uFin, _, hFin, h1⟩ := io_bind_ok h1; cases uFin
+                          simpa only [hAlOpt] using hGetRes hfe (fun _ => ⟨t, envQ, io_ofExcept_ok ht, hrec, io_ofExcept_ok hArt, hq, (fun _ ha => by rw [hAlOpt] at ha; cases ha; exact io_ofExcept_ok hAl), io_ofExcept_ok hFin⟩) h1
                       | error _ =>
                         rw [hq] at h1; exact (io_bind_throw_ne_ok h1).elim
                     · exact hGetRes hfe (fun h2 => by rw [h2] at hcond; cases hcond) h1
@@ -1979,14 +2011,21 @@ theorem compileAndFinalize_done
                 obtain ⟨uArt, _, hArt, h1⟩ := io_bind_ok h1; cases uArt
                 cases hq : Ix.LeanIngress.checkSourceCollapsedBundledAt out₀.env t
                     (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
-                      (List.map (fun x => Ix.Name.fromLeanName x.fst) out₀.prepared))
+                      (Ix.CompileM.LiveChecks.logicalRoots out₀.prepared))
                     (blocksOf (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
-                      (List.map (fun x => Ix.Name.fromLeanName x.fst) out₀.prepared))) with
+                      (Ix.CompileM.LiveChecks.logicalRoots out₀.prepared))) with
                 | ok envQ =>
                   rw [hq] at h1; dsimp only at h1
-                  obtain ⟨uAl, _, hAl, h1⟩ := io_bind_ok h1; cases uAl
-                  obtain ⟨uFin, _, hFin, h1⟩ := io_bind_ok h1; cases uFin
-                  exact hGetRes hfe (fun _ => ⟨t, envQ, io_ofExcept_ok ht, hrec, io_ofExcept_ok hArt, hq, io_ofExcept_ok hAl, io_ofExcept_ok hFin⟩) h1
+                  cases hAlOpt : allowedAliases with
+                  | none =>
+                    simp only [hAlOpt] at h1
+                    obtain ⟨uFin, _, hFin, h1⟩ := io_bind_ok h1; cases uFin
+                    simpa only [hAlOpt] using hGetRes hfe (fun _ => ⟨t, envQ, io_ofExcept_ok ht, hrec, io_ofExcept_ok hArt, hq, (fun _ ha => by rw [hAlOpt] at ha; cases ha), io_ofExcept_ok hFin⟩) h1
+                  | some allowed =>
+                    simp only [hAlOpt] at h1
+                    obtain ⟨uAl, _, hAl, h1⟩ := io_bind_ok h1; cases uAl
+                    obtain ⟨uFin, _, hFin, h1⟩ := io_bind_ok h1; cases uFin
+                    simpa only [hAlOpt] using hGetRes hfe (fun _ => ⟨t, envQ, io_ofExcept_ok ht, hrec, io_ofExcept_ok hArt, hq, (fun _ ha => by rw [hAlOpt] at ha; cases ha; exact io_ofExcept_ok hAl), io_ofExcept_ok hFin⟩) h1
                 | error _ =>
                   rw [hq] at h1; exact (io_bind_throw_ne_ok h1).elim
               · exact hGetRes hfe (fun h2 => by rw [h2] at hcond; cases hcond) h1
@@ -2027,10 +2066,18 @@ theorem compileAndFinalize_done
                   | error _ => rw [hq] at hbody; exact (io_bind_throw_ne_ok hbody).elim
                   | ok _ =>
                     rw [hq] at hbody; dsimp only at hbody
-                    obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
-                    obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
-                    obtain ⟨cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt⟩ := hTail art hbody
-                    exact ⟨art, cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt, fun _ _ h => by cases h⟩
+                    cases hAlOpt : allowedAliases with
+                    | none =>
+                      simp only [hAlOpt] at hbody
+                      obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+                      obtain ⟨cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt⟩ := hTail art hbody
+                      exact ⟨art, cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt, fun _ _ h => by cases h⟩
+                    | some _ =>
+                      simp only [hAlOpt] at hbody
+                      obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+                      obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+                      obtain ⟨cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt⟩ := hTail art hbody
+                      exact ⟨art, cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt, fun _ _ h => by cases h⟩
               · obtain ⟨cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt⟩ := hTail art hbody
                 exact ⟨art, cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt, fun _ _ h => by cases h⟩
             · exact (io_bind_throw_ne_ok hbody).elim
@@ -2119,13 +2166,14 @@ theorem compileWritten_sound_anon
     {onBinders : Ix.Compile.BinderData.Report → Ixon.Env → IO Unit}
     {modeCheck : Ix.CompileM.ModeChecker} {limits : Ix.Kernel.Admission.Limits}
     {circuitMeta : Ix.CompileM.CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta)}
+    {allowedAliases : Option (List (Ix.Name × Ix.Name))}
     {rw rw' : ST.Internal.Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
     {artifact : Ixon.Env} {bytes : ByteArray}
     {roots : List Ix.Name} {sub : Ix.Environment} {t : Ix.Kernel.RoleTable}
     {envQ : Ix.Kernel.Env .source}
     (hdone : Ix.CompileM.compileAndFinalize source constants workers allowPartial log certSource
                 strip defaultRoles prefetch binderData onBinders modeCheck limits
-                circuitMeta [] rw = EST.Out.ok (.ok (out, .done artifact bytes)) rw')
+                circuitMeta allowedAliases rw = EST.Out.ok (.ok (out, .done artifact bytes)) rw')
     (table : Ix.Kernel.Reader.defaultTable = .ok t)
     (sourceQ : SourceAcceptsQ blocksOf (Ix.CompileM.canonInput out.prepared.toArray workers)
       roots sub out.env t envQ)
@@ -2157,13 +2205,14 @@ theorem compileWritten_sound
     {onBinders : Ix.Compile.BinderData.Report → Ixon.Env → IO Unit}
     {modeCheck : Ix.CompileM.ModeChecker} {limits : Ix.Kernel.Admission.Limits}
     {circuitMeta : Ix.CompileM.CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta)}
+    {allowedAliases : Option (List (Ix.Name × Ix.Name))}
     {rw rw' : ST.Internal.Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
     {artifact : Ixon.Env} {bytes : ByteArray}
     {roots : List Ix.Name} {sub : Ix.Environment} {t : Ix.Kernel.RoleTable}
     {envQ : Ix.Kernel.Env .source}
     (hdone : Ix.CompileM.compileAndFinalize source constants workers allowPartial log certSource
                 strip defaultRoles prefetch binderData onBinders modeCheck limits
-                circuitMeta [] rw = EST.Out.ok (.ok (out, .done artifact bytes)) rw')
+                circuitMeta allowedAliases rw = EST.Out.ok (.ok (out, .done artifact bytes)) rw')
     (table : Ix.Kernel.Reader.defaultTable = .ok t)
     (sourceQ : SourceAcceptsQ blocksOf (Ix.CompileM.canonInput out.prepared.toArray workers)
       roots sub out.env t envQ)
@@ -2202,12 +2251,13 @@ theorem compileWritten_sound_checked (V : Type w) [SetTheory V]
     {onBinders : Ix.Compile.BinderData.Report → Ixon.Env → IO Unit}
     {modeCheck : Ix.CompileM.ModeChecker} {limits : Ix.Kernel.Admission.Limits}
     {circuitMeta : Ix.CompileM.CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta)}
+    {allowedAliases : Option (List (Ix.Name × Ix.Name))}
     {rw rw' : ST.Internal.Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
     {artifact : Ixon.Env} {bytes : ByteArray}
     {roots : List Ix.Name} {t : Ix.Kernel.RoleTable} {envQ : Ix.Kernel.Env .source}
     (hdone : Ix.CompileM.compileAndFinalize source constants workers false log certSource
                 strip defaultRoles prefetch binderData onBinders modeCheck limits
-                circuitMeta [] rw = EST.Out.ok (.ok (out, .done artifact bytes)) rw')
+                circuitMeta allowedAliases rw = EST.Out.ok (.ok (out, .done artifact bytes)) rw')
     (table : Ix.Kernel.Reader.defaultTable = .ok t)
     (quotient :
       let canon := Ix.CompileM.canonInput out.prepared.toArray workers
@@ -2772,26 +2822,18 @@ theorem liveChecks_finalizeExtendsCheck_sound {t : Ix.Kernel.RoleTable} {ixe ixe
     exact hi.2
   have hRB : PublishedRolesBound t ixeFinal := (publishedRolesBound_iff t ixeFinal).mp h9c
   have hBun : ∀ b, Ix.RoleEvidence.quotientBundle () = .ok b →
-      Ix.LeanIngress.bundleDisjointB ixeFinal b = true ∧
-      ∀ (x : Ix.Kernel.Name), Ix.LeanIngress.BundleOnly ixe b x → (Ix.LeanIngress.sourceAddrs ixeFinal)[x]? = none := by
+      Ix.LeanIngress.bundleDisjointB ixeFinal b = true := by
     intro b hb
     rw [hb] at h
-    obtain ⟨h10a, h⟩ := liveCheckStep_bind_ok h
-    obtain ⟨h10b, _⟩ := liveCheckStep_bind_ok h
-    refine ⟨h10a, fun x ⟨_, hnone, hbun⟩ => ?_⟩
-    obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp hbun
-    have hmem : (x, a) ∈ (Ix.LeanIngress.bundleAddrs b).toList :=
-      Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr ha
-    have hi := List.all_eq_true.mp h10b (x, a) hmem
-    simp only [hnone, Option.isNone_none, ↓reduceIte, Option.isNone_iff_eq_none] at hi
-    exact hi
+    obtain ⟨h10a, _⟩ := liveCheckStep_bind_ok h
+    exact h10a
   exact ⟨hConsts, hSeeds, hOwner, hRefs, hGround, hRecs, hBlobsP, hBlobsC, hHints, hNamed,
     Or.inr ⟨hSA, hFA, hRB, hBun⟩⟩
 
 /-- **Closed live written-artifact soundness (`compileWritten_sound_live`)**:
 derives EVERY `CompileCorrect.finalizedCheckedFull` premise (`defaultTable`,
 `roleEvidenceCheck`, `artifactCheck`, `checkSourceCollapsedBundledAt`,
-`NoFailure`, `FinalizedExtends`, `aliasFiberAuditCheck`, `finalizedExtends`,
+`NoFailure`, `FinalizedExtends`, optional `aliasFiberAuditCheck`, `finalizedExtends`,
 and `deEnvWithCircuitMeta` round-trip equality) directly from
 `hdone : Ix.CompileM.compileAndFinalize ... false ... true ... .inline ... = .ok (out, .done artifact bytes)`. -/
 theorem compileWritten_sound_live (V : Type w) [SetTheory V]
@@ -2802,14 +2844,14 @@ theorem compileWritten_sound_live (V : Type w) [SetTheory V]
     {onBinders : Ix.Compile.BinderData.Report → Ixon.Env → IO Unit}
     {modeCheck : Ix.CompileM.ModeChecker} {limits : Ix.Kernel.Admission.Limits}
     {circuitMeta : Ix.CompileM.CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta)}
-    {allowedAliases : List (Ix.Name × Ix.Name)}
+    {allowedAliases : Option (List (Ix.Name × Ix.Name))}
     {rw rw' : ST.Internal.Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
     {artifact : Ixon.Env} {bytes : ByteArray}
     (hdone : Ix.CompileM.compileAndFinalize source constants workers false log certSource
                 strip true prefetch .inline onBinders modeCheck limits
                 circuitMeta allowedAliases rw = EST.Out.ok (.ok (out, .done artifact bytes)) rw') :
     let canon := Ix.CompileM.canonInput out.prepared.toArray workers
-    let roots := out.prepared.map (fun (n, _) => Ix.Name.fromLeanName n)
+    let roots := Ix.CompileM.LiveChecks.logicalRoots out.prepared
     let sub := closure canon roots
     Ix.CompileM.prepareCertified source constants = .ok (out.prepared, out.annotated) ∧
     out.failures.isEmpty = true ∧
@@ -2818,12 +2860,13 @@ theorem compileWritten_sound_live (V : Type w) [SetTheory V]
       RoleClosure.roleEvidenceCheck = true ∧
       artifactCheck t out.env = .ok () ∧
       Ix.LeanIngress.checkSourceCollapsedBundledAt out.env t sub (blocksOf sub) = .ok envQ ∧
-      aliasFiberAuditCheck preStrip sub allowedAliases = .ok () ∧
+      (∀ allowed, allowedAliases = some allowed →
+        aliasFiberAuditCheck preStrip sub allowed = .ok () ∧
+        AliasFiberAuditContract preStrip sub allowed) ∧
       FinalizedExtends t out.env preStrip ∧
       Ix.CompileM.finalizedExtends out.env preStrip = true ∧
       Published preStrip sub ∧
       IxonCommutesCovering.{w} preStrip sub t envQ ∧
-      AliasFiberAuditContract preStrip sub allowedAliases ∧
       PreservesPublishedClosure.{w} out.env preStrip sub t envQ ∧
       (∀ members : List (Ix.Name × Ix.ConstantInfo),
         ∃ binding, Ix.Kernel.Admission.defaultBinding = .ok binding ∧
@@ -2842,19 +2885,23 @@ theorem compileWritten_sound_live (V : Type w) [SetTheory V]
   have hemp : out.failures.isEmpty = true := hap.resolve_left Bool.false_ne_true
   obtain ⟨hfe, t, envQ, ht, hrev, hart, hq, hal, hfin⟩ := hlive rfl rfl rfl
   let canon := Ix.CompileM.canonInput out.prepared.toArray workers
-  let roots := out.prepared.map (fun (n, _) => Ix.Name.fromLeanName n)
+  let roots := Ix.CompileM.LiveChecks.logicalRoots out.prepared
   let sub := closure canon roots
   have hrev' : RoleClosure.roleEvidenceCheck = true := by
     rw [liveChecks_roleEvidenceCheck_eq] at hrev; exact hrev
   have hart' : artifactCheck t out.env = .ok () := by
     rw [liveChecks_artifactCheck_eq t out.env] at hart; exact hart
-  have hal' : aliasFiberAuditCheck preStrip sub allowedAliases = .ok () := by
+  have hal' : ∀ allowed, allowedAliases = some allowed →
+      aliasFiberAuditCheck preStrip sub allowed = .ok () ∧
+      AliasFiberAuditContract preStrip sub allowed := by
+    intro allowed hall
     have h1 : Ix.CompileM.LiveChecks.closure canon roots = sub := liveChecks_closure_eq canon roots
-    have h2 : Ix.CompileM.LiveChecks.aliasFiberAuditCheck preStrip sub allowedAliases =
-        aliasFiberAuditCheck preStrip sub allowedAliases :=
-      liveChecks_aliasFiberAuditCheck_eq preStrip sub allowedAliases
-    rw [h1] at hal
-    rw [h2] at hal; exact hal
+    have h2 : Ix.CompileM.LiveChecks.aliasFiberAuditCheck preStrip sub allowed =
+        aliasFiberAuditCheck preStrip sub allowed :=
+      liveChecks_aliasFiberAuditCheck_eq preStrip sub allowed
+    have hok := hal allowed hall
+    rw [h1, h2] at hok
+    exact ⟨hok, aliasFiberAuditCheck_sound hok⟩
   have hq' : Ix.LeanIngress.checkSourceCollapsedBundledAt out.env t sub (blocksOf sub) = .ok envQ := by
     have h1 : Ix.CompileM.LiveChecks.closure canon roots = sub := liveChecks_closure_eq canon roots
     rw [h1] at hq; exact hq
@@ -2871,15 +2918,14 @@ theorem compileWritten_sound_live (V : Type w) [SetTheory V]
   obtain ⟨hbound, hagree, hevAgrees⟩ := artifactCheck_sound hart'
   obtain ⟨hpub0, hcov0, _, _⟩ :=
     ReaderStreamsTrace.compileCorrect.artifactChecked.{w} ht hsrc hcompiled hnone hevChecks
-  obtain ⟨hpubFinal, hcovFinal⟩ := hcov0.finalized ht hpub0 hfinExt
+  obtain ⟨hpubFinal, hcovFinal⟩ := hcov0.finalized ht hpub0 (sourceAcceptsQ_consts_good hsrc) hfinExt
   have hmutFinal := fun members => hcovFinal.mutualBlockAligned members
-  have halias := aliasFiberAuditCheck_sound hal'
   have hpres := compileCorrect_transfer_anon.{w} ht hsrc hrep hnone hbound hagree hevAgrees hevChecks
     (by unfold Ix.CompileM.finalizedExtends at hfe; exact ((Bool.and_eq_true _ _).mp hfe).1)
   obtain ⟨decoded, cm?', hde, hwire, hcmEq⟩ := checkDecodedRoundTrip_ok hRt
   exact ⟨hprep, hemp,
     ⟨t, envQ, preStrip, ht, hrev', hart', hq', hal', hfinExt, hfe,
-      hpubFinal, hcovFinal, halias, hpres, hmutFinal⟩,
+      hpubFinal, hcovFinal, hpres, hmutFinal⟩,
     writtenBytesSpec_of_done hCm hVal hStrip hAnon hSer,
     ⟨cm?, decoded, cm?', hSer, hde, hwire, hcmEq⟩⟩
 

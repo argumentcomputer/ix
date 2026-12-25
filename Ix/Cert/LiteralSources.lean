@@ -458,17 +458,73 @@ theorem forall₂_right {α β : Type} {R : α → β → Prop} :
     · obtain ⟨x', hx', r'⟩ := forall₂_right rest y hy
       exact ⟨x', List.mem_cons_of_mem _ hx', r'⟩
 
-/-- **The unshared builder keeps literals**: every expression in the built
-constant's table or roots is an input root. -/
+theorem has_subst (k : Bool) (σ : Nat → Ixon.Expr) :
+    ∀ e, has k e = true → has k (Ix.CompileCert.SharingRoots.substShares σ e) = true
+  | .share _, h => by cases k <;> simp [has, ixLits, Ix.Kernel.Reader.literalKinds.go] at h
+  | .prj _ _ v, h => by
+    simp only [Ix.CompileCert.SharingRoots.substShares, has_prj] at h ⊢
+    exact has_subst k σ v h
+  | .app f a, h => by
+    have hf := has_subst k σ f
+    have ha := has_subst k σ a
+    simp only [Ix.CompileCert.SharingRoots.substShares, has_app, Bool.or_eq_true] at h ⊢
+    exact h.imp hf ha
+  | .lam t b, h => by
+    have ht := has_subst k σ t
+    have hb := has_subst k σ b
+    simp only [Ix.CompileCert.SharingRoots.substShares, has_lam, Bool.or_eq_true] at h ⊢
+    exact h.imp ht hb
+  | .all t b, h => by
+    have ht := has_subst k σ t
+    have hb := has_subst k σ b
+    simp only [Ix.CompileCert.SharingRoots.substShares, has_all, Bool.or_eq_true] at h ⊢
+    exact h.imp ht hb
+  | .letE _ _ t v b, h => by
+    have ht := has_subst k σ t
+    have hv := has_subst k σ v
+    have hb := has_subst k σ b
+    simp only [Ix.CompileCert.SharingRoots.substShares, has_letE, Bool.or_eq_true] at h ⊢
+    exact h.imp (fun h => h.imp ht hv) hb
+  | .sort _, h | .var _, h | .ref _ _, h | .recur _ _, h | .str _, h | .nat _, h => h
+
+theorem has_of_subterm (k : Bool) {c p : Ixon.Expr}
+    (hs : Ix.CompileCert.SharingRoots.Subterm c p) (hc : has k c = true) :
+    has k p = true := by
+  induction hs with
+  | refl => exact hc
+  | prj _ ih => simpa [has_prj] using ih hc
+  | appL _ ih => simp [has_app, ih hc]
+  | appR _ ih => simp [has_app, ih hc]
+  | lamL _ ih => simp [has_lam, ih hc]
+  | lamR _ ih => simp [has_lam, ih hc]
+  | allL _ ih => simp [has_all, ih hc]
+  | allR _ ih => simp [has_all, ih hc]
+  | letT _ ih => simp [has_letE, ih hc]
+  | letV _ ih => simp [has_letE, ih hc]
+  | letB _ ih => simp [has_letE, ih hc]
+
+/-- **The DAG sharing builder keeps literals**: every literal in the built
+constant's table or roots comes from an input root. -/
 theorem build_has (k : Bool) {limits : Ix.CompileM.Limits} {info : Ixon.ConstantInfo}
     {refs : Array Address} {univs : Array Ixon.Univ} {out : Ixon.Constant}
     (ran : buildConstantWithSharing limits info refs univs = .ok out) :
     ∀ e ∈ out.sharing.toList ++ (constantInfoRootExprs out.info).toList, has k e = true →
       ∃ src ∈ (constantInfoRootExprs info).toList, has k src = true := by
-  obtain ⟨_, rfl⟩ := Ix.CompileCert.SharingRoots.buildConstantWithSharing_eq_ok ran
+  obtain ⟨_, _, _, _, _, _, _, σ, entries, _, same⟩ :=
+    Ix.CompileCert.SharingRoots.buildConstantWithSharing_meaning ran
   intro e he hh
-  simp only [List.nil_append] at he
-  exact ⟨e, he, hh⟩
+  rcases List.mem_append.mp he with he | he
+  · obtain ⟨i, hi, rfl⟩ := Array.getElem_of_mem (Array.mem_toList_iff.mp he)
+    obtain ⟨heq, _, src, hsrc, hsub⟩ := entries i hi
+    have hs := has_subst k σ out.sharing[i] hh
+    have heq' : σ i = Ix.CompileCert.SharingRoots.substShares σ out.sharing[i] := by
+      simpa [getElem!_def, hi] using heq
+    rw [← heq'] at hs
+    exact ⟨src, hsrc, has_of_subterm k hsub hs⟩
+  · have hmem : Ix.CompileCert.SharingRoots.substShares σ e ∈ (constantInfoRootExprs info).toList := by
+      rw [← same, Array.toList_map]
+      exact List.mem_map_of_mem he
+    exact ⟨Ix.CompileCert.SharingRoots.substShares σ e, hmem, has_subst k σ e hh⟩
 
 
 /-! ## A record's literal kinds come from its table and roots -/

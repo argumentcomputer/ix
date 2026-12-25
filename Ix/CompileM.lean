@@ -1612,13 +1612,135 @@ def withRootExprs (info : Ixon.ConstantInfo) (rewrittenExprs : Array Ixon.Expr) 
     Except CompileError Ixon.ConstantInfo :=
   (withRoots info rewrittenExprs).mapError sharingCompileError
 
-/-- Assemble an unshared block `Constant` (`sharing := #[]`) after checking
-    `Ixon.WireCheck.validInfo info`. -/
+/-- State for lightweight bottom-up DAG interning of compound `Ixon.Expr` nodes. -/
+structure DagState where
+  nodes : Array Ixon.Expr := #[]
+  index : Std.HashMap Ixon.Expr Nat := {}
+
+/-- Intern an O(1)-depth compound `Ixon.Expr` node into `st`, returning `.share idx`
+when deduplicated or freshly pushed (within `UInt64.size`). -/
+@[expose] def dagPush (node : Ixon.Expr) (st : DagState) : Ixon.Expr × DagState :=
+  match st.index[node]? with
+  | some idx =>
+    if h : idx < st.nodes.size ∧ idx < UInt64.size then
+      if st.nodes[idx]'(h.1) == node then
+        (.share idx.toUInt64, st)
+      else if st.nodes.size < UInt64.size then
+        let n := st.nodes.size
+        (.share n.toUInt64, { nodes := st.nodes.push node, index := st.index.insert node n })
+      else
+        (node, st)
+    else if st.nodes.size < UInt64.size then
+      let n := st.nodes.size
+      (.share n.toUInt64, { nodes := st.nodes.push node, index := st.index.insert node n })
+    else
+      (node, st)
+  | none =>
+    if st.nodes.size < UInt64.size then
+      let n := st.nodes.size
+      (.share n.toUInt64, { nodes := st.nodes.push node, index := st.index.insert node n })
+    else
+      (node, st)
+
+/-- Bottom-up structural interning of an unshared `Ixon.Expr` into `DagState`.
+Returns `none` if the input already contains a `.share` node. -/
+@[expose] def dagIntern : Ixon.Expr → DagState → Option (Ixon.Expr × DagState)
+  | .share _, _ => none
+  | .prj t f v, st => do
+    let (v', st) ← dagIntern v st
+    some (dagPush (.prj t f v') st)
+  | .app f a, st => do
+    let (f', st) ← dagIntern f st
+    let (a', st) ← dagIntern a st
+    some (dagPush (.app f' a') st)
+  | .lam t b, st => do
+    let (t', st) ← dagIntern t st
+    let (b', st) ← dagIntern b st
+    some (dagPush (.lam t' b') st)
+  | .all t b, st => do
+    let (t', st) ← dagIntern t st
+    let (b', st) ← dagIntern b st
+    some (dagPush (.all t' b') st)
+  | .letE nd m t v b, st => do
+    let (t', st) ← dagIntern t st
+    let (v', st) ← dagIntern v st
+    let (b', st) ← dagIntern b st
+    some (dagPush (.letE nd m t' v' b') st)
+  | e, st => some (e, st)
+
+/-- Intern a list of unshared roots in order. -/
+@[expose] def dagInternRootsList : List Ixon.Expr → DagState → Option (List Ixon.Expr × DagState)
+  | [], st => some ([], st)
+  | e :: rest, st => do
+    let (e', st1) ← dagIntern e st
+    let (rest', st2) ← dagInternRootsList rest st1
+    some (e' :: rest', st2)
+
+/-- Increment reference counts for direct `.share` references in `e`. -/
+@[expose] def addChildUses : Ixon.Expr → Array Nat → Array Nat
+  | .share i, uses =>
+    let k := i.toNat
+    if h : k < uses.size then uses.set k (uses[k] + 1) else uses
+  | .prj _ _ v, uses => addChildUses v uses
+  | .app f a, uses => addChildUses a (addChildUses f uses)
+  | .lam t b, uses => addChildUses b (addChildUses t uses)
+  | .all t b, uses => addChildUses b (addChildUses t uses)
+  | .letE _ _ t v b, uses => addChildUses b (addChildUses v (addChildUses t uses))
+  | _, uses => uses
+
+/-- Substitute `.share i` slots using `remap`. -/
+@[expose] def remapExpr (remap : Array Ixon.Expr) : Ixon.Expr → Ixon.Expr
+  | .share i => remap.getD i.toNat (.share i)
+  | .prj t f v => .prj t f (remapExpr remap v)
+  | .app f a => .app (remapExpr remap f) (remapExpr remap a)
+  | .lam t b => .lam (remapExpr remap t) (remapExpr remap b)
+  | .all t b => .all (remapExpr remap t) (remapExpr remap b)
+  | .letE nd m t v b => .letE nd m (remapExpr remap t) (remapExpr remap v) (remapExpr remap b)
+  | e => e
+
+/-- One compaction step: share nodes used at least twice, inline single-use nodes. -/
+@[expose] def dagCompactStep (uses : Array Nat) (node : Ixon.Expr)
+    (acc : Array Ixon.Expr × Array Ixon.Expr) (i : Nat) : Array Ixon.Expr × Array Ixon.Expr :=
+  let (sharing, remap) := acc
+  let e' := remapExpr remap node
+  if uses.getD i 0 ≥ 2 && sharing.size < UInt64.size then
+    let slot := sharing.size
+    (sharing.push e', remap.push (.share slot.toUInt64))
+  else
+    (sharing, remap.push e')
+
+/-- Tail-recursive compaction pass over `nodes[i .. i + rem)`. -/
+@[expose] def dagCompactLoop (nodes : Array Ixon.Expr) (uses : Array Nat) :
+    Nat → Nat → Array Ixon.Expr × Array Ixon.Expr → Array Ixon.Expr × Array Ixon.Expr
+  | _, 0, acc => acc
+  | i, rem + 1, acc =>
+    let acc' := dagCompactStep uses (nodes.getD i default) acc i
+    dagCompactLoop nodes uses (i + 1) rem acc'
+
+/-- Pure, total 2-pass bottom-up DAG sharing over an array of unshared roots:
+Pass 1 hash-conses compound subexpressions into O(1)-depth nodes; Pass 2 keeps
+only nodes used at least twice in `sharing` and inlines single-use nodes. -/
+@[expose] def dagShareRoots (roots : Array Ixon.Expr) : Option (Array Ixon.Expr × Array Ixon.Expr) := do
+  let (dagRootsList, st) ← dagInternRootsList roots.toList {}
+  let dagRoots := dagRootsList.toArray
+  let uses0 := Array.replicate st.nodes.size 0
+  let uses1 := st.nodes.foldl (fun u e => addChildUses e u) uses0
+  let uses := dagRoots.foldl (fun u e => addChildUses e u) uses1
+  let (sharing, remap) := dagCompactLoop st.nodes uses 0 st.nodes.size (#[], #[])
+  some (sharing, dagRoots.map (remapExpr remap))
+
+/-- Assemble a block `Constant` with lightweight bottom-up DAG sharing after
+    checking `Ixon.WireCheck.validInfo` and `Ixon.WireCheck.validExpr`. -/
 @[expose] def buildConstantWithSharing (_limits : Limits)
     (info : Ixon.ConstantInfo) (refs : Array Address) (univs : Array Ixon.Univ) :
-    Except CompileError Ixon.Constant :=
-  if Ixon.WireCheck.validInfo info then
-    .ok { info, sharing := #[], refs, univs }
+    Except CompileError Ixon.Constant := do
+  let roots := constantInfoRootExprs info
+  let some (sharing, shRoots) := dagShareRoots roots
+    | throw (.sharingConstruction "share in expanded input")
+  let info' ← withRootExprs info shRoots
+  if Ixon.WireCheck.validInfo info' && sharing.size < UInt64.size &&
+      sharing.all Ixon.WireCheck.validExpr then
+    .ok { info := info', sharing, refs, univs }
   else
     .error (.sharingConstruction "constant payload failed wire-format check")
 

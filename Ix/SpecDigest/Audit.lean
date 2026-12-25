@@ -35,7 +35,7 @@ literal-support group: one byte more. -/
   | .ok b => s!"{b.size} bytes"
   | .error e => s!"error: {e}"
 
-/-- info: "7c894b82b6b983c8119be4fa70f256df2c76ca8bcbd00fd32756c524618ddea2" -/
+/-- info: "318c988abcca319a6f749bc9076cb257f60813380e5d774b920f3dacababd452d6847bf62293062e25b2d795bd5f724596aaa3934959ec5d5d6d452768acd527" -/
 #guard_msgs in
 #eval match Ix.SpecDigest.specDigest with
   | .ok a => toString a

@@ -1062,10 +1062,27 @@ open Ix.Kernel Ix.Kernel.Reader
   | .ok b => do
     checkStep (Ix.LeanIngress.bundleDisjointB ixeFinal b)
       "finalize check: finalized artifact is not disjoint from the quotient bundle"
-    checkStep ((Ix.LeanIngress.bundleAddrs b).toList.all fun (x, _) =>
-        if saOld[x]?.isNone then saNew[x]?.isNone else true)
-      "finalize check: finalized artifact published a bundle-only name"
     pure ()
+
+/-- Safe/logical declarations accepted by the logical-tier quotient checker
+(`checkSourceCollapsedBundledAt`): excludes `partial` (`*_unsafe_rec`) and
+`unsafe` (`*.ctorIdx._impl`, `getObjTagNat`, `unsafeCast`) runtime auxiliaries
+pulled in by `collectSelectedDeps`. Any safe declaration referencing an unsafe
+or partial constant still pulls that dependency into `LiveChecks.closure` and
+fails closed in `checkSourceCollapsedBundledAt`. -/
+@[expose] def isLogicalDecl : Lean.ConstantInfo → Bool
+  | .defnInfo v => v.safety == .safe
+  | .opaqueInfo v => !v.isUnsafe
+  | .axiomInfo v => !v.isUnsafe
+  | .inductInfo v => !v.isUnsafe
+  | .ctorInfo v => !v.isUnsafe
+  | .recInfo v => !v.isUnsafe
+  | .thmInfo _ => true
+  | .quotInfo _ => true
+
+@[expose] def logicalRoots (prepared : List (Lean.Name × Lean.ConstantInfo)) : List Ix.Name :=
+  prepared.filterMap fun (n, ci) =>
+    if isLogicalDecl ci then some (Ix.Name.fromLeanName n) else none
 
 /-! ### Live decoded round-trip equality (`Ixon.deEnvWithCircuitMeta`) -/
 
@@ -1150,7 +1167,7 @@ def compileAndFinalize (source : Lean.Environment)
     (limits : Ix.Kernel.Admission.Limits := Ix.Typing.typingLimits)
     (circuitMeta : CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta) :=
       fun _ _ => .ok none)
-    (allowedAliases : List (Ix.Name × Ix.Name) := []) :
+    (allowedAliases : Option (List (Ix.Name × Ix.Name)) := none) :
     IO (Except String (CertifiedOut × Finalization)) := do
   let inline := binderData == .inline
   let backend := Ix.RoleBinding.Compile.certifiedBackend workers defaultRoles inline modeCheck
@@ -1228,13 +1245,14 @@ def compileAndFinalize (source : Lean.Environment)
           throw (IO.userError "live cert check: roleEvidenceCheck failed")
         IO.ofExcept (LiveChecks.artifactCheck t baseEnv)
         let canon := canonInput out.prepared.toArray workers
-        let roots := out.prepared.map (fun (n, _) => Ix.Name.fromLeanName n)
+        let roots := LiveChecks.logicalRoots out.prepared
         let sub := LiveChecks.closure canon roots
         match Ix.LeanIngress.checkSourceCollapsedBundledAt baseEnv t sub (Ix.Cert.blocksOf sub) with
         | .ok _ => pure ()
-        | .error _ =>
-          throw (IO.userError "live cert check: checkSourceCollapsedBundledAt failed")
-        IO.ofExcept (LiveChecks.aliasFiberAuditCheck artifact sub allowedAliases)
+        | .error e =>
+          throw (IO.userError s!"live cert check: checkSourceCollapsedBundledAt failed: {e}")
+        if let some allowed := allowedAliases then
+          IO.ofExcept (LiveChecks.aliasFiberAuditCheck artifact sub allowed)
         IO.ofExcept (LiveChecks.finalizeExtendsCheck t baseEnv artifact)
       let cm? ← IO.ofExcept (circuitMeta out artifact)
       IO.ofExcept (validateFinalized out.annotated modeCheck artifact cm?)

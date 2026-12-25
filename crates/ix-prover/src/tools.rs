@@ -755,7 +755,7 @@ fn bind_and_run(
           >= effective_scope
             .saturating_mul(crate::lazy_assumed::EAGER_REEXEC_MAX_CLOSED_PCT)
         && {
-          let unique_owned: std::collections::HashSet<&[u8; 32]> =
+          let unique_owned: std::collections::HashSet<&[u8; 64]> =
             owned.iter().map(Address::as_bytes).collect();
           unique_owned.len().saturating_mul(100)
             >= effective_scope

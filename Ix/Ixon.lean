@@ -985,7 +985,7 @@ def idxVecByteSize (addrs : Array Address) (idx : NameIndex) : Nat :=
 /-- Exact byte length written by `putDataValueIndexed dv idx`. -/
 @[inline] def dataValueIndexedByteSize (dv : DataValue) (idx : NameIndex) : Nat :=
   match dv with
-  | .ofString _ | .ofNat _ | .ofInt _ | .ofSyntax _ => 1 + 32
+  | .ofString _ | .ofNat _ | .ofInt _ | .ofSyntax _ => 1 + 64
   | .ofBool _ => 1 + 1
   | .ofName a => 1 + idxByteSize a idx
 
@@ -1596,8 +1596,8 @@ def tagN0? (c : DeserCursor) : Option (UInt64 × DeserCursor) :=
   | .error _ _ => none
 
 def addr? (c : DeserCursor) : Option (Address × DeserCursor) :=
-  if c.pos + 32 ≤ c.bytes.size then
-    some (⟨c.bytes.extract c.pos (c.pos + 32)⟩, { c with pos := c.pos + 32 })
+  if c.pos + 64 ≤ c.bytes.size then
+    some (⟨c.bytes.extract c.pos (c.pos + 64)⟩, { c with pos := c.pos + 64 })
   else none
 
 end DeserCursor
@@ -2073,7 +2073,7 @@ def putNamedEntries (named : Array (Ix.Name × Named)) (lo hi : Nat)
       putU8 0
     | some (origAddr, origMeta) =>
       let (origMasks, origBytes) := constantMetaMasksAndByteSize origMeta nameIdx
-      let blobLen := constBytes + 1 + 32 + origBytes
+      let blobLen := constBytes + 1 + 64 + origBytes
       putTagN 0 0 blobLen.toUInt64
       putConstantMetaWithMasks namedEntry.constMeta constMasks nameIdx
       putU8 1
@@ -3145,12 +3145,12 @@ def getEnvVerifiedForVerify (maxDepth : Nat := loadMaxDepth) (workers : Nat := 3
   -- building name tables or running topological sort.
   let numNames := (← getTagN 0).value
   for _ in [:numNames.toNat] do
-    let _ ← skipBytes 32
+    let _ ← skipBytes 64
     let tag ← getU8
     match tag with
     | 0 => pure ()
     | 1 | 2 =>
-      let _ ← skipBytes 32
+      let _ ← skipBytes 64
       let len := (← getTagN 0).value
       let _ ← skipBytes len.toNat
     | t => throw s!"getNameComponent: invalid tag {t}"

@@ -464,7 +464,7 @@ struct ShardExecRow {
   shard_id: u32,
   owned_constants: usize,
   claim_digest: String,
-  claim_digest_bytes: [u8; 32],
+  claim_digest_bytes: [u8; 64],
   compiled_fft: FftSummary,
   handwritten_fft: FftSummary,
   compiled_demand_exec_ms: f64,
@@ -480,7 +480,7 @@ struct ShardExecRow {
   /// Per-function unique query counts (populated only when `--dump-profile` is set).
   compiled_fn_rows: Vec<usize>,
   /// Sorted Channel-8 allowlist addresses (populated only when `--dump-lazy-assumed` is set).
-  lazy_assumed_addrs: Vec<[u8; 32]>,
+  lazy_assumed_addrs: Vec<[u8; 64]>,
   /// Up to 4 representative Lean declaration names owned by this shard.
   decl_sample: Vec<String>,
 }
@@ -838,7 +838,7 @@ fn owned_for_task(
   }
 }
 
-fn describe_const_kind(env: &ixon::Env, raw: &[u8; 32]) -> &'static str {
+fn describe_const_kind(env: &ixon::Env, raw: &[u8; 64]) -> &'static str {
   let Ok(addr) = Address::from_slice(raw) else {
     return "invalid-addr";
   };
@@ -869,7 +869,7 @@ fn describe_const_kind(env: &ixon::Env, raw: &[u8; 32]) -> &'static str {
   "missing"
 }
 
-fn short_addr_hex(bytes: &[u8; 32]) -> String {
+fn short_addr_hex(bytes: &[u8; 64]) -> String {
   let mut out = String::with_capacity(12);
   for b in &bytes[..6] {
     let _ = write!(out, "{b:02x}");
@@ -882,17 +882,17 @@ fn short_addr_hex(bytes: &[u8; 32]) -> String {
 /// blocks (via `check_block`), and synthetic `env.models` advice records.
 #[derive(Default)]
 struct NameIndex {
-  by_addr: HashMap<[u8; 32], Vec<String>>,
-  by_block: HashMap<[u8; 32], Vec<String>>,
-  model_owner: HashMap<[u8; 32], [u8; 32]>,
+  by_addr: HashMap<[u8; 64], Vec<String>>,
+  by_block: HashMap<[u8; 64], Vec<String>>,
+  model_owner: HashMap<[u8; 64], [u8; 64]>,
 }
 
 impl NameIndex {
   const MAX_ALIASES: usize = 4;
 
   fn push_capped(
-    map: &mut HashMap<[u8; 32], Vec<String>>,
-    key: [u8; 32],
+    map: &mut HashMap<[u8; 64], Vec<String>>,
+    key: [u8; 64],
     name: String,
   ) {
     let slot = map.entry(key).or_default();
@@ -988,7 +988,7 @@ impl NameIndex {
     idx
   }
 
-  fn label(&self, raw: &[u8; 32]) -> Option<String> {
+  fn label(&self, raw: &[u8; 64]) -> Option<String> {
     if let Some(names) = self.by_addr.get(raw)
       && !names.is_empty()
     {
@@ -1229,8 +1229,8 @@ fn execute_demand_with_budget(
 
 fn run_compiled_exec(
   ctx: &CompiledCtx<'_, '_, '_>,
-  needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
-  needed_blobs: Option<&HashSet<[u8; 32]>>,
+  needed_assumed: Option<Arc<HashSet<[u8; 64]>>>,
+  needed_blobs: Option<&HashSet<[u8; 64]>>,
   collect_fn_rows: bool,
 ) -> Result<CompiledExecResult, String> {
   let obs = Arc::new(ixvm::InfoKeyObserver::new());
@@ -1303,7 +1303,7 @@ fn run_compiled_shard(
   collect_fn_rows: bool,
   collect_lazy_cache: bool,
   comp_ctx: &CompiledCtx<'_, '_, '_>,
-) -> Result<(CompiledExecResult, Vec<[u8; 32]>), String> {
+) -> Result<(CompiledExecResult, Vec<[u8; 64]>), String> {
   if !lazy_assumed {
     let res = run_compiled_exec(comp_ctx, None, None, collect_fn_rows)?;
     return Ok((res, Vec::new()));
@@ -1535,7 +1535,7 @@ fn run_compiled_shard(
     (extracted.needed, None)
   };
   let lazy_assumed_addrs = if collect_lazy_cache {
-    let mut list: Vec<[u8; 32]> = lean_consts.iter().copied().collect();
+    let mut list: Vec<[u8; 64]> = lean_consts.iter().copied().collect();
     list.sort_unstable();
     list
   } else {
@@ -1977,8 +1977,8 @@ fn prove_side(
   program: &CheckedProgram<NativeField<Val>>,
   backend: &Backend<'_, '_, NativeField<Val>>,
   shared_advice: Option<&PreparedAdviceProgram<NativeField<Val>>>,
-  needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
-  needed_blobs: Option<&HashSet<[u8; 32]>>,
+  needed_assumed: Option<Arc<HashSet<[u8; 64]>>>,
+  needed_blobs: Option<&HashSet<[u8; 64]>>,
   demand_exec_ms: f64,
   advice: &aiur::library::advice::Advice<NativeField<Val>>,
   args: &[Val],
@@ -4365,7 +4365,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
     )?;
   }
   if let Some(cache_path) = &cfg.dump_lazy_assumed {
-    let entries: Vec<([u8; 32], Vec<[u8; 32]>)> = rows_only
+    let entries: Vec<([u8; 64], Vec<[u8; 64]>)> = rows_only
       .iter()
       .map(|r| (r.claim_digest_bytes, r.lazy_assumed_addrs.clone()))
       .collect();
@@ -4976,7 +4976,7 @@ mod tests {
       shard_id: 42,
       owned_constants: 3,
       claim_digest: "deadbeef".into(),
-      claim_digest_bytes: [0u8; 32],
+      claim_digest_bytes: [0u8; 64],
       compiled_fft: comp,
       handwritten_fft: hand,
       compiled_demand_exec_ms: 4.5,

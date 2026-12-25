@@ -298,7 +298,7 @@ def info (limit : Nat) : ScanM Nat := do
   else throw .unreadable
 
 /-- `Ixon.getConstantWithUnivs`: the payload, the sharing table, the
-references (32 bytes each, skipped), the universe table. The trailing v5
+references (64 bytes each, skipped), the universe table. The trailing v5
 binder-data section holds no expressions or universes and is validated by the
 decoder. -/
 def constant (limit : Nat) : ScanM Nat := do
@@ -306,7 +306,7 @@ def constant (limit : Nat) : ScanM Nat := do
   let sharing := (← lift (getTagN 0)).value.toNat
   let deepest := max deepest (← exprs limit sharing)
   let refs := (← lift (getTagN 0)).value.toNat
-  skip (32 * refs)
+  skip (64 * refs)
   let count := (← lift (getTagN 0)).value.toNat
   return max deepest (← univs limit count)
 

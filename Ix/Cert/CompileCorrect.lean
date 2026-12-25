@@ -1,6 +1,7 @@
 import Ix.Cert.StrongCommutation
 import Ix.LeanIngress.Rename
 import Ix.LeanIngress.NominalQuotient
+import IxCK.Kernel.Verify.Rename.Frame
 import Ix.Cert.EvidenceCheck
 import Ix.Cert.Quotient
 import Ix.Cert.RoleClosure
@@ -1867,8 +1868,7 @@ structure FinalizedExtends (t : Ix.Kernel.RoleTable) (ixe ixeFinal : Ixon.Env) :
           Ix.LeanIngress.Key.subst (Ix.LeanIngress.fiberAliasAt ixe (Ix.LeanIngress.roleAtMap t)) (.id x)) ∧
      PublishedRolesBound t ixeFinal ∧
      ∀ b, Ix.RoleEvidence.quotientBundle () = .ok b →
-       Ix.LeanIngress.bundleDisjointB ixeFinal b = true ∧
-       ∀ (x : Ix.Kernel.Name), Ix.LeanIngress.BundleOnly ixe b x → (Ix.LeanIngress.sourceAddrs ixeFinal)[x]? = none)
+       Ix.LeanIngress.bundleDisjointB ixeFinal b = true)
 
 /-- Convenience constructor for covered `Generated.emit` runs (`ixeFinal.named = ixe.named`). -/
 theorem FinalizedExtends.ofEmit {t : Ix.Kernel.RoleTable} {ixe ixeFinal : Ixon.Env}
@@ -2112,6 +2112,153 @@ private theorem finalized_blobsOf_perm {t : Ix.Kernel.RoleTable} {ixe ixeFinal :
     cases hbf0
     exact ⟨hbs0, hcontainOrig⟩
 
+private theorem env_mapKeys_id {md : Ix.Kernel.Mode} (env : Env md) :
+    env.mapKeys (fun i => i) = env := by
+  cases env with
+  | mk cs =>
+    simp only [Ix.Kernel.Env.mapKeys, Ix.Kernel.ConstantInfo.mapKeys_id_fun, List.map_id]
+
+private theorem except_bind_pure_eq {ε α β : Type} {m : Except ε α} {a b : β}
+    (h : (m >>= fun _ => pure a) = .ok b) : b = a := by
+  cases m with
+  | error _ => cases h
+  | ok _ => cases h; rfl
+
+private theorem checkDecl_consts_good {μ : Ix.Kernel.CheckMode} {F : Nat}
+    {P : Ix.Kernel.Mode.Id .source → Prop} {ev : Ix.Kernel.Evidences .source}
+    {env env' : Env .source} {d : Ix.Kernel.Declaration .source}
+    (hall : ∀ c ∈ env.consts, c.Good (Ix.Kernel.KeyScope.ofId P))
+    (hd : d.Good (Ix.Kernel.KeyScope.ofId P))
+    (h : Ix.Kernel.checkDecl μ (Ix.Kernel.fueledOps μ F) ev env d = .ok env') :
+    ∀ c ∈ env'.consts, c.Good (Ix.Kernel.KeyScope.ofId P) := by
+  have hRel : Ix.Kernel.EnvRel P (fun i => i) env env :=
+    ⟨fun _ _ _ _ heq => heq, hall, (env_mapKeys_id env).symm⟩
+  have hE := hRel.toG
+  have hops := Ix.Kernel.fueledOps_sim
+    (P := Ix.Kernel.KeyScope.ofId P) (f := fun i => i)
+    (L := Ix.Kernel.LitLink (Ix.Kernel.KeyScope.ofId P) (fun i => i)) μ F
+  have hEmptyEv : (∅ : Ix.Kernel.Evidences .source).Good (Ix.Kernel.KeyScope.ofId P) :=
+    fun _ hp => by simp at hp
+  cases d with
+  | defnDecl cv value hint =>
+    obtain ⟨hcv, hv⟩ := hd
+    simp only [Ix.Kernel.checkDecl] at h
+    split at h
+    · cases h
+    cases hcvRun : Ix.Kernel.checkConstantVal (Ix.Kernel.fueledOps μ F) env cv with
+    | error _ => rw [hcvRun] at h; cases h
+    | ok cvA =>
+      rw [hcvRun] at h
+      simp only [bind, Except.bind] at h
+      cases hdefRun : Ix.Kernel.checkDefnVal (Ix.Kernel.fueledOps μ F) env cvA value hint with
+      | error _ => rw [hdefRun] at h; cases h
+      | ok env2 =>
+        rw [hdefRun] at h
+        dsimp only at h
+        have henvEq : env' = env2 := by
+          split at h
+          · split at h
+            · split at h
+              · cases hfd : env2.find? cvA.name with
+                | none => rw [hfd] at h; cases h
+                | some c =>
+                  rw [hfd] at h
+                  cases c with
+                  | defnInfo val value' hint' =>
+                    dsimp only at h
+                    cases hcert : Ix.Kernel.certifyNatEqs (Ix.Kernel.fueledOps μ F) env
+                        ((Ix.Kernel.natOpEquations 0 cvA.name).map fun eq =>
+                          (Ix.Kernel.Expr.substConst0 cvA.name value' eq.1,
+                           Ix.Kernel.Expr.substConst0 cvA.name value' eq.2)) with
+                    | error _ => rw [hcert] at h; cases h
+                    | ok okb =>
+                      rw [hcert] at h
+                      dsimp only at h
+                      split at h
+                      · split at h
+                        · cases hdm : Ix.Kernel.checkDivModEvidence (Ix.Kernel.fueledOps μ F) ev env env2 cvA.name with
+                          | error _ => rw [hdm] at h; cases h
+                          | ok _ => rw [hdm] at h; cases h; rfl
+                        · cases h; rfl
+                      · cases h
+                  | _ => cases h
+              · cases h
+            · cases h
+          · split at h
+            · cases hdm : Ix.Kernel.checkDivModEvidence (Ix.Kernel.fueledOps μ F) ev env env2 cvA.name with
+              | error _ => rw [hdm] at h; cases h
+              | ok _ => rw [hdm] at h; cases h; rfl
+            · cases h; rfl
+        rw [henvEq]
+        obtain ⟨hcvAG, _⟩ := Ix.Kernel.checkConstantVal_sim_name hops hE hcv cvA hcvRun
+        obtain ⟨_, _, hE2⟩ := Ix.Kernel.checkDefnVal_sim hops hE hcvAG.1 hv hint env2 hdefRun
+        exact hE2.toLit.all
+  | thmDecl cv value =>
+    have h0 : Ix.Kernel.checkDecl μ (Ix.Kernel.fueledOps μ F) ∅ env (.thmDecl cv value) = .ok env' := h
+    obtain ⟨_, _, hE'⟩ := Ix.Kernel.checkDecl_sim μ hops hEmptyEv hE hd
+      (Or.inr (Ix.Kernel.KeyScope.ofId_all P)) env' h0
+    exact hE'.toLit.all
+  | opaqueDecl cv value =>
+    have h0 : Ix.Kernel.checkDecl μ (Ix.Kernel.fueledOps μ F) ∅ env (.opaqueDecl cv value) = .ok env' := h
+    obtain ⟨_, _, hE'⟩ := Ix.Kernel.checkDecl_sim μ hops hEmptyEv hE hd
+      (Or.inr (Ix.Kernel.KeyScope.ofId_all P)) env' h0
+    exact hE'.toLit.all
+  | axiomDecl cv =>
+    have h0 : Ix.Kernel.checkDecl μ (Ix.Kernel.fueledOps μ F) ∅ env (.axiomDecl cv) = .ok env' := h
+    obtain ⟨_, _, hE'⟩ := Ix.Kernel.checkDecl_sim μ hops hEmptyEv hE hd
+      (Or.inr (Ix.Kernel.KeyScope.ofId_all P)) env' h0
+    exact hE'.toLit.all
+  | basisDecl kind =>
+    have h0 : Ix.Kernel.checkDecl μ (Ix.Kernel.fueledOps μ F) ∅ env (.basisDecl kind) = .ok env' := h
+    obtain ⟨_, _, hE'⟩ := Ix.Kernel.checkDecl_sim μ hops hEmptyEv hE hd
+      (Or.inr (Ix.Kernel.KeyScope.ofId_all P)) env' h0
+    exact hE'.toLit.all
+  | indDecl block nP =>
+    have h0 : Ix.Kernel.checkDecl μ (Ix.Kernel.fueledOps μ F) ∅ env (.indDecl block nP) = .ok env' := h
+    obtain ⟨_, _, hE'⟩ := Ix.Kernel.checkDecl_sim μ hops hEmptyEv hE hd
+      (Or.inr (Ix.Kernel.KeyScope.ofId_all P)) env' h0
+    exact hE'.toLit.all
+  | quotDecl k cv =>
+    have h0 : Ix.Kernel.checkDecl μ (Ix.Kernel.fueledOps μ F) ∅ env (.quotDecl k cv) = .ok env' := h
+    obtain ⟨_, _, hE'⟩ := Ix.Kernel.checkDecl_sim μ hops hEmptyEv hE hd
+      (Or.inr (Ix.Kernel.KeyScope.ofId_all P)) env' h0
+    exact hE'.toLit.all
+
+private theorem foldlM_checkDecl_consts_good {μ : Ix.Kernel.CheckMode} {F : Nat}
+    {P : Ix.Kernel.Mode.Id .source → Prop} {ev : Ix.Kernel.Evidences .source} :
+    ∀ {ds : List (Ix.Kernel.Declaration .source)} {env env' : Env .source},
+      (∀ c ∈ env.consts, c.Good (Ix.Kernel.KeyScope.ofId P)) →
+      (∀ d ∈ ds, d.Good (Ix.Kernel.KeyScope.ofId P)) →
+      ds.foldlM (Ix.Kernel.checkDecl μ (Ix.Kernel.fueledOps μ F) ev) env = .ok env' →
+      ∀ c ∈ env'.consts, c.Good (Ix.Kernel.KeyScope.ofId P)
+  | [], _, _, hall, _, h => by cases h; exact hall
+  | d :: rest, env, env', hall, hds, h => by
+    simp only [List.foldlM_cons, bind, Except.bind] at h
+    cases hdRun : Ix.Kernel.checkDecl μ (Ix.Kernel.fueledOps μ F) ev env d with
+    | error _ => rw [hdRun] at h; cases h
+    | ok env1 =>
+      rw [hdRun] at h
+      exact foldlM_checkDecl_consts_good
+        (checkDecl_consts_good hall (hds d List.mem_cons_self) hdRun)
+        (fun x hx => hds x (List.mem_cons_of_mem _ hx)) h
+
+/-- Every constant installed in `envQ` by a `SourceAcceptsQ` run is good over the
+artifact's quotient representatives `QRepAt ixe (roleAtMap t)` (bundle-only names
+appear only in the evidence proofs, never in declarations installed into `envQ`). -/
+theorem sourceAcceptsQ_consts_good {condense : Ix.Environment → Ix.CondensedBlocks}
+    {env : Ix.Environment} {roots : List Ix.Name} {sub : Ix.Environment}
+    {ixe : Ixon.Env} {t : Ix.Kernel.RoleTable} {envQ : Env .source}
+    (h : SourceAcceptsQ condense env roots sub ixe t envQ) :
+    ∀ c ∈ envQ.consts,
+      c.Good (Ix.Kernel.KeyScope.ofId (Ix.LeanIngress.QRepAt ixe (Ix.LeanIngress.roleAtMap t))) := by
+  obtain ⟨_, pre, ds, _, hprep, hacc⟩ := h
+  obtain ⟨_, _, _, hdsGood, _, _, _⟩ := Ix.LeanIngress.prepareSourceCollapsedAt_good hprep
+  obtain ⟨F, hF⟩ := Ix.Kernel.Cached.AcceptsRef.iff.mp hacc
+  exact foldlM_checkDecl_consts_good
+    (fun _ hc => by simp [Ix.Kernel.Env.empty] at hc)
+    (fun d hd => hdsGood d (Array.mem_toList_iff.mp hd))
+    hF
+
 /-- **Preservation of `IxonCommutesCovering` under `FinalizedExtends`:** any finalized extension
 of a compiled artifact (display metadata, `roleBinding`, evidence/support records, blobs, hints,
 and compatible role-support publications) preserves `Published`, `IxonAcceptsRef`,
@@ -2121,6 +2268,8 @@ theorem IxonCommutesCovering.finalized {ixe ixeFinal : Ixon.Env} {sub : Ix.Envir
     {t : Ix.Kernel.RoleTable} {envQ : Env .source}
     (table : Ix.Kernel.Reader.defaultTable = .ok t)
     (hpub : Published ixe sub)
+    (hgoodQ : ∀ c ∈ envQ.consts,
+      c.Good (Ix.Kernel.KeyScope.ofId (Ix.LeanIngress.QRepAt ixe (Ix.LeanIngress.roleAtMap t))))
     (hcov : IxonCommutesCovering.{w} ixe sub t envQ)
     (hf : FinalizedExtends t ixe ixeFinal) :
     Published ixeFinal sub ∧ IxonCommutesCovering.{w} ixeFinal sub t envQ := by
@@ -2221,36 +2370,31 @@ theorem IxonCommutesCovering.finalized {ixe ixeFinal : Ixon.Env} {sub : Ix.Envir
       · rw [hkaEq, hnamedEq]; exact haddr
       · rw [hratEq]; exact hsome
   · -- General uncovered case (`mergeSupport` added role-support names to `named`)
-    obtain ⟨hbdF, hboNone⟩ := hbDisj b hb
-    let Pold : Ix.Kernel.Mode.Id .source → Prop := fun n =>
-      Ix.LeanIngress.QRepAt ixe (Ix.LeanIngress.roleAtMap t) n ∨ Ix.LeanIngress.BundleOnly ixe b n
+    have hbdF : Ix.LeanIngress.bundleDisjointB ixeFinal b = true := hbDisj b hb
+    let Pq : Ix.Kernel.Mode.Id .source → Prop :=
+      Ix.LeanIngress.QRepAt ixe (Ix.LeanIngress.roleAtMap t)
     let Pnew : Ix.Kernel.Mode.Id .source → Prop := fun n =>
       Ix.LeanIngress.QRepAt ixeFinal (Ix.LeanIngress.roleAtMap t) n ∨ Ix.LeanIngress.BundleOnly ixeFinal b n
-    have hPmono : ∀ n, Pold n → Pnew n := by
-      intro n hn
-      rcases hn with ⟨⟨hrn, hsome⟩, hfix⟩ | ⟨hrn, hnone, hbun⟩
-      · obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp hsome
-        have haF := hsaPres n a ha
-        refine Or.inl ⟨⟨hrn, by rw [haF]; rfl⟩, ?_⟩
-        rw [hfaPres n hsome, hfix]
-      · exact Or.inr ⟨hrn, hboNone n ⟨hrn, hnone, hbun⟩, hbun⟩
-    have hevAgree : ∀ n, Pold n → Ix.LeanIngress.evAddr ixeFinal b n = Ix.LeanIngress.evAddr ixe b n := by
-      intro n hn
-      rcases hn with ⟨⟨_, hsome⟩, _⟩ | ⟨hrn, hnone, hbun⟩
-      · obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp hsome
-        simp only [Ix.LeanIngress.evAddr, ha, hsaPres n a ha]
-      · simp only [Ix.LeanIngress.evAddr, hnone, hboNone n ⟨hrn, hnone, hbun⟩]
+    have hPmono : ∀ n, Pq n → Pnew n := by
+      rintro n ⟨⟨hrn, hsome⟩, hfix⟩
+      obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp hsome
+      have haF := hsaPres n a ha
+      refine Or.inl ⟨⟨hrn, by rw [haF]; rfl⟩, ?_⟩
+      rw [hfaPres n hsome, hfix]
+    have hevAgree : ∀ n, Pq n → Ix.LeanIngress.evAddr ixeFinal b n = Ix.LeanIngress.evAddr ixe b n := by
+      rintro n ⟨⟨_, hsome⟩, _⟩
+      obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp hsome
+      simp only [Ix.LeanIngress.evAddr, ha, hsaPres n a ha]
     have hkaAgree : ∀ c ∈ envQ.consts, keyAddress ixeFinal t c.name = keyAddress ixe t c.name := by
       intro c hc
-      have hgood : c.name.Good (Ix.Kernel.KeyScope.ofId Pold) := (hrel.all c hc).name
+      have hgood : c.name.Good (Ix.Kernel.KeyScope.ofId Pq) := (hgoodQ c hc).name
       cases hcn : c.name with
       | id x =>
         rw [hcn] at hgood
         simp only [Ix.Kernel.Key.good_id] at hgood
-        rcases hgood with ⟨⟨_, hsome⟩, _⟩ | ⟨hrx, hnone, hbun⟩
-        · obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp hsome
-          simp only [keyAddress, ha, hsaPres x a ha]
-        · simp only [keyAddress, hnone, hboNone x ⟨hrx, hnone, hbun⟩]
+        obtain ⟨⟨_, hsome⟩, _⟩ := hgood
+        obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp hsome
+        simp only [keyAddress, ha, hsaPres x a ha]
       | role r => rfl
       | aux _ _ => rfl
     have hratAgree : ∀ c ∈ envQ.consts, readingAt ixeFinal t cxF c = readingAt ixe t cx c := by
@@ -2260,15 +2404,15 @@ theorem IxonCommutesCovering.finalized {ixe ixeFinal : Ixon.Env} {sub : Ix.Envir
     have hrelF : Ix.Kernel.EnvRel Pnew (Ix.LeanIngress.evAddr ixeFinal b) envQ envA := by
       refine ⟨Ix.LeanIngress.evAddr_injOn (tableBound_of (defaultTable_check table) hrbF) hbdF, ?_, ?_⟩
       · intro c hc
-        exact constantInfo_good_mono hPmono (hrel.all c hc)
+        exact constantInfo_good_mono hPmono (hgoodQ c hc)
       · rw [hrel.eq]
-        exact (env_mapKeys_congr hevAgree hrel.all).symm
+        exact (env_mapKeys_congr hevAgree hgoodQ).symm
     refine ⟨hpubF, binding, hbind, limits, order, envA, cxF, haccF, hcxFEq, ?_, ?_, ?_⟩
     · refine ⟨b, hb, hrelF, fun c hc e hre => ?_⟩
       rw [hratAgree c hc] at hre
       obtain ⟨he, hfind⟩ := hrenRead c hc e hre
-      have hkc := key_map_congr hevAgree (hrel.all c hc).name
-      have hcc := constantInfo_mapKeys_congr hevAgree (hrel.all c hc)
+      have hkc := key_map_congr hevAgree (hgoodQ c hc).name
+      have hcc := constantInfo_mapKeys_congr hevAgree (hgoodQ c hc)
       rw [hkc, hcc]
       exact ⟨he, hfind⟩
     · intro V _ M
@@ -2338,7 +2482,7 @@ theorem CompileCorrect.finalized (h : CompileCorrect.{w})
   obtain ⟨hpub, hcov⟩ :=
     h env roots sub ixe failures t envQ table quotient compiled none bound
       agree evidenceAgrees evidence
-  exact hcov.finalized table hpub hf
+  exact hcov.finalized table hpub (sourceAcceptsQ_consts_good quotient) hf
 
 /-! ### Executable, kernel-checked `FinalizedExtends` verifier (`finalizeExtendsCheck`) -/
 
@@ -2768,9 +2912,6 @@ def finalizeExtendsCheck (t : Ix.Kernel.RoleTable) (ixe ixeFinal : Ixon.Env) : E
   | .ok b => do
     checkStep (Ix.LeanIngress.bundleDisjointB ixeFinal b)
       "finalize check: finalized artifact is not disjoint from the quotient bundle"
-    checkStep ((Ix.LeanIngress.bundleAddrs b).toList.all fun (x, _) =>
-        if saOld[x]?.isNone then saNew[x]?.isNone else true)
-      "finalize check: finalized artifact published a bundle-only name"
     pure ()
 
 /-- **Soundness of `finalizeExtendsCheck`:** whenever the default role table is `t` and
@@ -3043,19 +3184,11 @@ theorem finalizeExtendsCheck_sound {t : Ix.Kernel.RoleTable} {ixe ixeFinal : Ixo
     exact hi.2
   have hRB : PublishedRolesBound t ixeFinal := (publishedRolesBound_iff t ixeFinal).mp h9c
   have hBun : ∀ b, Ix.RoleEvidence.quotientBundle () = .ok b →
-      Ix.LeanIngress.bundleDisjointB ixeFinal b = true ∧
-      ∀ (x : Ix.Kernel.Name), Ix.LeanIngress.BundleOnly ixe b x → (Ix.LeanIngress.sourceAddrs ixeFinal)[x]? = none := by
+      Ix.LeanIngress.bundleDisjointB ixeFinal b = true := by
     intro b hb
     rw [hb] at h
-    obtain ⟨h10a, h⟩ := checkStep_bind_ok h
-    obtain ⟨h10b, _⟩ := checkStep_bind_ok h
-    refine ⟨h10a, fun x ⟨_, hnone, hbun⟩ => ?_⟩
-    obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp hbun
-    have hmem : (x, a) ∈ (Ix.LeanIngress.bundleAddrs b).toList :=
-      Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr ha
-    have hi := List.all_eq_true.mp h10b (x, a) hmem
-    simp only [hnone, Option.isNone_none, ↓reduceIte, Option.isNone_iff_eq_none] at hi
-    exact hi
+    obtain ⟨h10a, _⟩ := checkStep_bind_ok h
+    exact h10a
   exact ⟨hConsts, hSeeds, hOwner, hRefs, hGround, hRecs, hBlobsP, hBlobsC, hHints, hNamed,
     Or.inr ⟨hSA, hFA, hRB, hBun⟩⟩
 
@@ -3078,7 +3211,8 @@ theorem CompileCorrect.finalizedChecked (h : CompileCorrect.{w}) (V : Type w) [S
   have source := sourceAcceptsQ_of_check V (closureCorrect env roots) quotient
   obtain ⟨published, covering, _, _⟩ := h.artifactChecked table source compiled
     ((noFailure_iff failures _).mpr none) (RoleClosure.roleEvidenceChecks_of_check V evidence)
-  exact covering.finalized table published (finalizeExtendsCheck_sound table hfin)
+  exact covering.finalized table published (sourceAcceptsQ_consts_good source)
+    (finalizeExtendsCheck_sound table hfin)
 
 /-- **Full executable-check finalization corollary of `CompileCorrect`:** returns
 `Published`, `IxonCommutesCovering`, and `MutualBlockAligned` for every requested

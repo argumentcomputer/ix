@@ -346,15 +346,49 @@ theorem analyse_expand (store : Store) (owner : Address) (constant flat : Ixon.C
     heads]
 
 open Ix.CompileM in
-/-- **The unshared builder preserves standalone recursor analysis** identically. -/
+/-- **The DAG sharing builder preserves standalone recursor analysis.** -/
 theorem build_analyse (store : Store) (owner : Address) (limits : Ix.CompileM.Limits)
     (source : Ixon.Recursor) (refs : Array Address) (univs : Array Ixon.Univ) (output : Ixon.Constant)
     (ran : buildConstantWithSharing limits (.recr source) refs univs = .ok output)
-    (_enough : AnalysisBounds { info := .recr source, sharing := #[], refs, univs } source) :
+    (enough : AnalysisBounds { info := .recr source, sharing := #[], refs, univs } source) :
     ∃ target, output.info = .recr target ∧
       analyseRecursor store owner output target =
         analyseRecursor store owner { info := .recr source, sharing := #[], refs, univs } source := by
-  obtain ⟨_, rfl⟩ := Ix.CompileCert.SharingRoots.buildConstantWithSharing_eq_ok ran
-  exact ⟨source, rfl, rfl⟩
+  obtain ⟨_, _, _, hrefs, hunivs, _, erased, expand, entries, bounded, same⟩ :=
+    Ix.CompileCert.SharingRoots.buildConstantWithSharing_meaning ran
+  cases hinfo : output.info with
+  | recr target =>
+    rw [hinfo] at erased bounded same
+    have fields := Ixon.ConstantInfo.recr.inj (show Ixon.ConstantInfo.recr
+      { target with typ := .sort 0, rules := target.rules.map fun rule => { rule with rhs := .sort 0 } } =
+        .recr { source with typ := .sort 0, rules := source.rules.map fun rule => { rule with rhs := .sort 0 } }
+      from erased)
+    have params : target.params = source.params := by simpa using congrArg Ixon.Recursor.params fields
+    have motives : target.motives = source.motives := by simpa using congrArg Ixon.Recursor.motives fields
+    have minors : target.minors = source.minors := by simpa using congrArg Ixon.Recursor.minors fields
+    have indices : target.indices = source.indices := by simpa using congrArg Ixon.Recursor.indices fields
+    have lists := congrArg Array.toList same
+    simp only [constantInfoRootExprs, mutConstRootExprs, List.toList_toArray, Array.toList_map,
+      List.map_cons, List.cons.injEq] at lists
+    have typeEq : substShares expand target.typ = source.typ := lists.1
+    have typeBound : SharesIn (fun slot => slot < output.sharing.size) target.typ :=
+      bounded target.typ (by simp [constantInfoRootExprs, mutConstRootExprs])
+    have fits : AnalysisBounds { info := .recr source, sharing := #[], refs, univs }
+        { target with typ := substShares expand target.typ } := by
+      unfold AnalysisBounds depth at enough ⊢
+      simpa only [params, motives, minors, indices, typeEq] using enough
+    have hEntries : Entries output expand := fun i hi =>
+      let ⟨heq, hsh, _⟩ := entries i hi; ⟨heq, hsh⟩
+    have analysed := analyse_expand store owner output
+      { info := .recr source, sharing := #[], refs, univs } rfl hrefs
+      (fun _ => by simp only [resolveShapeHead, hinfo])
+      expand hEntries target typeBound fits
+    refine ⟨target, rfl, ?_⟩
+    rw [analysed]
+    unfold analyseRecursor Shape.analyse Shape.analysePrepared Shape.telescopePrepared
+    simp only [params, motives, minors, indices, typeEq]
+  | _ =>
+    rw [hinfo] at erased
+    cases erased
 
 end Ix.CompileCert.ReaderSpines

@@ -3037,7 +3037,7 @@ impl Backend for Formal {
             >= effective_scope
               .saturating_mul(crate::lazy_assumed::EAGER_REEXEC_MAX_CLOSED_PCT)
           && {
-            let unique_owned: FxHashSet<&[u8; 32]> =
+            let unique_owned: FxHashSet<&[u8; 64]> =
               owned.iter().map(Address::as_bytes).collect();
             unique_owned.len().saturating_mul(100)
               >= effective_scope.saturating_mul(

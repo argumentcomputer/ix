@@ -417,13 +417,13 @@ fn decode_refinements(
     let mut part_peaks = Vec::with_capacity(nparts);
     for _ in 0..nparts {
       let nblocks = c.u32()?;
-      let raw_len = nblocks.checked_mul(32).ok_or_else(|| {
+      let raw_len = nblocks.checked_mul(64).ok_or_else(|| {
         format!("refinements blob: nblocks overflow {nblocks}")
       })?;
       let raw = c.take(raw_len)?;
       parts.push(
         raw
-          .as_chunks::<32>()
+          .as_chunks::<64>()
           .0
           .iter()
           .map(|chunk| Address::from_slice(chunk).unwrap())

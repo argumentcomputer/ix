@@ -93,17 +93,17 @@ pub fn resolve_invocation_entry<'a, B: FieldBackend>(
 /// Host hint channel for optional lazy-assumed skip hints (`ixvm.io.tag(8, ...)`).
 pub const LAZY_ASSUMED_CHANNEL: u64 = 8;
 
-/// Activation sentinel key for Channel 8 (`ixvm.io.tag(8, [0u8; 32])`):
+/// Activation sentinel key for Channel 8 (`ixvm.io.tag(8, [0u8; 64])`):
 /// `0` disables lazy skipping (eager fallback), `1` enables skipping assumed
 /// constants absent from the prover's allowlist.
-pub const LAZY_ASSUMED_SENTINEL: [u8; 32] = [0u8; 32];
+pub const LAZY_ASSUMED_SENTINEL: [u8; 64] = [0u8; 64];
 
-/// Thread-safe collector recording every 32-byte constant address queried on
+/// Thread-safe collector recording every 64-byte constant address queried on
 /// channel 2 via `"ixvm.io.info"`. Used by the prover to observe the minimal
 /// set of constants demanded during checking for Channel-8 lazy-assumed hints.
 #[derive(Default)]
 pub struct InfoKeyObserver {
-  ch2_addrs: Mutex<HashSet<[u8; 32]>>,
+  ch2_addrs: Mutex<HashSet<[u8; 64]>>,
 }
 
 impl InfoKeyObserver {
@@ -111,13 +111,13 @@ impl InfoKeyObserver {
     Self::default()
   }
 
-  pub fn record_ch2(&self, addr: [u8; 32]) {
+  pub fn record_ch2(&self, addr: [u8; 64]) {
     if let Ok(mut guard) = self.ch2_addrs.lock() {
       guard.insert(addr);
     }
   }
 
-  pub fn snapshot_ch2(&self) -> HashSet<[u8; 32]> {
+  pub fn snapshot_ch2(&self) -> HashSet<[u8; 64]> {
     self.ch2_addrs.lock().ok().map_or_else(HashSet::new, |g| g.clone())
   }
 
@@ -173,10 +173,10 @@ pub struct AdviceConfig<'a> {
   ///
   /// When `None`, every `(8, _)` query returns `0` and `ixvm.params.*` exposes
   /// all entries unfiltered.
-  pub needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
+  pub needed_assumed: Option<Arc<HashSet<[u8; 64]>>>,
   /// Optional `ixvm.params.*` channel-4 blob allowlist. When `Some(blobs)`,
   /// `ixvm.params.*` exposes only channel-4 blob entries in `blobs`.
-  pub needed_blobs: Option<Arc<HashSet<[u8; 32]>>>,
+  pub needed_blobs: Option<Arc<HashSet<[u8; 64]>>>,
   /// Optional observer recording every 32-byte constant address queried on
   /// channel 2 via `"ixvm.io.info"`.
   pub info_observer: Option<Arc<InfoKeyObserver>>,
@@ -290,7 +290,7 @@ pub fn prepare_advice_with_shared_and_lazy<'a, B: FieldBackend<Word = u64>>(
   program: &'a CheckedProgram<B>,
   advice: &Advice<B>,
   shared_advice: Option<&PreparedAdviceProgram<B>>,
-  needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
+  needed_assumed: Option<Arc<HashSet<[u8; 64]>>>,
   info_observer: Option<Arc<InfoKeyObserver>>,
 ) -> Result<PreparedHints<'a, B>, String> {
   prepare_advice_with_shared_and_params(
@@ -312,8 +312,8 @@ pub fn prepare_advice_with_shared_and_params<
   program: &'a CheckedProgram<B>,
   advice: &Advice<B>,
   shared_advice: Option<&PreparedAdviceProgram<B>>,
-  needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
-  needed_blobs: Option<&HashSet<[u8; 32]>>,
+  needed_assumed: Option<Arc<HashSet<[u8; 64]>>>,
+  needed_blobs: Option<&HashSet<[u8; 64]>>,
   info_observer: Option<Arc<InfoKeyObserver>>,
 ) -> Result<PreparedHints<'a, B>, String> {
   let mut channels = HintChannels::new();
@@ -348,18 +348,18 @@ pub fn prepare_streams_reference<'a, B: FieldBackend>(
 
 fn address_key_type() -> aiur::bytecode::Type {
   use aiur::bytecode::Type;
-  let address = Type::Tuple { items: vec![Type::Field; 32] };
+  let address = Type::Tuple { items: vec![Type::Field; 64] };
   Type::Tuple { items: vec![Type::Field, address] }
 }
 
 fn decode_address_bytes<B: FieldBackend>(
   field: B,
   words: &[B::Element],
-) -> Result<[u8; 32], String> {
-  if words.len() != 32 {
-    return Err("invalid 32-byte address key length".into());
+) -> Result<[u8; 64], String> {
+  if words.len() != 64 {
+    return Err("invalid 64-byte address key length".into());
   }
-  let mut addr = [0u8; 32];
+  let mut addr = [0u8; 64];
   for (slot, &elem) in addr.iter_mut().zip(words) {
     let word = field.try_to_u64(elem)?;
     *slot = u8::try_from(word)
@@ -371,24 +371,24 @@ fn decode_address_bytes<B: FieldBackend>(
 fn register_tag_channel<'a, B: FieldBackend>(
   field: B,
   tag_entries: impl IntoIterator<Item = &'a HintEntry>,
-  needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
+  needed_assumed: Option<Arc<HashSet<[u8; 64]>>>,
   channels: &mut HintChannels<B::Element>,
 ) -> Result<(), String> {
   use aiur::bytecode::Type;
   let key_type = address_key_type();
-  let mut static_tags: FxHashMap<(B::Element, [B::Element; 32]), B::Element> =
+  let mut static_tags: FxHashMap<(B::Element, [B::Element; 64]), B::Element> =
     FxHashMap::default();
   for entry in tag_entries {
     if entry.key_type != key_type
       || entry.r#type != Type::Field
-      || entry.key.len() != 33
+      || entry.key.len() != 65
       || entry.output.len() != 1
     {
       return Err("invalid ixvm.io.tag hint entry signature".into());
     }
     let decoded_key = field.decode(&entry.key)?;
     let decoded_out = field.decode(&entry.output)?;
-    let addr: [B::Element; 32] = std::array::from_fn(|i| decoded_key[i + 1]);
+    let addr: [B::Element; 64] = std::array::from_fn(|i| decoded_key[i + 1]);
     let map_key = (decoded_key[0], addr);
     if let Some(&prev) = static_tags.get(&map_key)
       && prev != decoded_out[0]
@@ -401,18 +401,18 @@ fn register_tag_channel<'a, B: FieldBackend>(
   let zero = field.zero();
   let one = field.one();
   channels.insert("ixvm.io.tag", key_type, Type::Field, move |key, output| {
-    if key.len() != 33 {
+    if key.len() != 65 {
       return Err("invalid ixvm.io.tag key length".into());
     }
     if key[0] == ch8 {
       output[0] = match &needed_assumed {
         None => {
-          let addr_elems: [B::Element; 32] =
+          let addr_elems: [B::Element; 64] =
             std::array::from_fn(|i| key[i + 1]);
           static_tags.get(&(key[0], addr_elems)).copied().unwrap_or(zero)
         },
         Some(needed) => {
-          let addr = decode_address_bytes(field, &key[1..33])?;
+          let addr = decode_address_bytes(field, &key[1..65])?;
           if addr == LAZY_ASSUMED_SENTINEL || !needed.contains(&addr) {
             one
           } else {
@@ -422,7 +422,7 @@ fn register_tag_channel<'a, B: FieldBackend>(
       };
       return Ok(());
     }
-    let addr_elems: [B::Element; 32] = std::array::from_fn(|i| key[i + 1]);
+    let addr_elems: [B::Element; 64] = std::array::from_fn(|i| key[i + 1]);
     let val = static_tags
       .get(&(key[0], addr_elems))
       .copied()
@@ -441,19 +441,19 @@ fn register_observed_info_channel<'a, B: FieldBackend>(
   use aiur::bytecode::Type;
   let key_type = address_key_type();
   let out_type = Type::Tuple { items: vec![Type::Field; 2] };
-  let mut info_map: FxHashMap<(B::Element, [B::Element; 32]), [B::Element; 2]> =
+  let mut info_map: FxHashMap<(B::Element, [B::Element; 64]), [B::Element; 2]> =
     FxHashMap::default();
   for entry in info_entries {
     if entry.key_type != key_type
       || entry.r#type != out_type
-      || entry.key.len() != 33
+      || entry.key.len() != 65
       || entry.output.len() != 2
     {
       return Err("invalid ixvm.io.info hint entry signature".into());
     }
     let decoded_key = field.decode(&entry.key)?;
     let decoded_out = field.decode(&entry.output)?;
-    let addr: [B::Element; 32] = std::array::from_fn(|i| decoded_key[i + 1]);
+    let addr: [B::Element; 64] = std::array::from_fn(|i| decoded_key[i + 1]);
     let map_key = (decoded_key[0], addr);
     let out = [decoded_out[0], decoded_out[1]];
     if let Some(&prev) = info_map.get(&map_key)
@@ -465,16 +465,16 @@ fn register_observed_info_channel<'a, B: FieldBackend>(
   }
   let ch2 = field.from_u64(2);
   channels.insert("ixvm.io.info", key_type, out_type, move |key, output| {
-    if key.len() != 33 {
+    if key.len() != 65 {
       return Err("invalid ixvm.io.info key length".into());
     }
-    let addr_elems: [B::Element; 32] = std::array::from_fn(|i| key[i + 1]);
+    let addr_elems: [B::Element; 64] = std::array::from_fn(|i| key[i + 1]);
     let val = info_map
       .get(&(key[0], addr_elems))
       .copied()
       .ok_or("missing hint data")?;
     if key[0] == ch2 {
-      let addr = decode_address_bytes(field, &key[1..33])?;
+      let addr = decode_address_bytes(field, &key[1..65])?;
       observer.record_ch2(addr);
     }
     output[0] = val[0];
@@ -542,8 +542,8 @@ fn register_guess_channels<B: FieldBackend<Word = u64>>(
 fn bind_stream_metadata<B: FieldBackend>(
   program: &CheckedProgram<B>,
   arenas: &impl StreamAdvice<B>,
-  needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
-  needed_blobs: Option<&HashSet<[u8; 32]>>,
+  needed_assumed: Option<Arc<HashSet<[u8; 64]>>>,
+  needed_blobs: Option<&HashSet<[u8; 64]>>,
   info_observer: Option<Arc<InfoKeyObserver>>,
   channels: &mut HintChannels<B::Element>,
 ) -> Result<Vec<HintEntry>, String> {

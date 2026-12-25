@@ -241,16 +241,16 @@ pub fn verify_demand_parity(
 /// roles; takes `< 0.1 ms`).
 #[derive(Clone, Debug, Default)]
 pub struct RoleMaps {
-  pub role_by_addr: HashMap<[u8; 32], Role>,
-  pub addr_by_role: HashMap<Role, [u8; 32]>,
-  pub ev_proofs_by_role: HashMap<Role, Vec<[u8; 32]>>,
+  pub role_by_addr: HashMap<[u8; 64], Role>,
+  pub addr_by_role: HashMap<Role, [u8; 64]>,
+  pub ev_proofs_by_role: HashMap<Role, Vec<[u8; 64]>>,
 }
 
 impl RoleMaps {
   pub fn extract(env: &ixon::Env) -> Self {
     let mut role_by_addr = HashMap::new();
     let mut addr_by_role = HashMap::new();
-    let mut ev_proofs_by_role: HashMap<Role, Vec<[u8; 32]>> = HashMap::new();
+    let mut ev_proofs_by_role: HashMap<Role, Vec<[u8; 64]>> = HashMap::new();
     if let Some(binding) = &env.role_binding
       && let Ok(table) = RoleTable::from_bytes(&binding.bytes)
     {
@@ -260,7 +260,7 @@ impl RoleMaps {
         addr_by_role.insert(*role, raw);
       }
       for (role, entries) in &table.evidence {
-        let proofs: Vec<[u8; 32]> = entries
+        let proofs: Vec<[u8; 64]> = entries
           .iter()
           .filter_map(|entry| match entry {
             Evidence::Proof(addr) => Some(*addr.as_bytes()),
@@ -280,7 +280,7 @@ impl RoleMaps {
 #[derive(Clone, Debug)]
 pub struct DemandExtract {
   /// Closed Channel-8 allowlist ready for `ixvm::prepare_advice_with_shared_and_lazy`.
-  pub needed: HashSet<[u8; 32]>,
+  pub needed: HashSet<[u8; 64]>,
   /// Distinct assumed/owned constants strictly demanded by compiled `IxCK`
   /// before structural closure.
   pub demanded_raw: usize,
@@ -376,13 +376,13 @@ pub struct FinalTrieLocator {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum RootKey {
-  Id([u8; 32]),
+  Id([u8; 64]),
   Role(u8),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum DecodedKey {
-  Id([u8; 32]),
+  Id([u8; 64]),
   Role(u8),
   Aux { base: Box<DecodedKey>, derived: Option<(u64, Option<u64>)> },
 }
@@ -1659,7 +1659,7 @@ impl FinalTrieLocator {
     }
   }
 
-  /// Decode an `IxCK` 32-byte `Address` (`Bytes::AddressRef` = `&[UInt8::U8; 32]`,
+  /// Decode an `IxCK` 32-byte `Address` (`Bytes::AddressRef` = `&[UInt8::U8; 64]`,
   /// `DigestWords` 8-u32 tuple/struct, or `List UInt8` / `Bytes::Stream` spine)
   /// from `mem`.
   fn decode_address<B: FieldBackend<Word = u64>>(
@@ -1668,11 +1668,11 @@ impl FinalTrieLocator {
     mem: &Memory<B::Element>,
     ty: &Type,
     words: &[B::Element],
-  ) -> Option<[u8; 32]> {
+  ) -> Option<[u8; 64]> {
     let (mut cur_ty, mut cur_words) =
       self.deref_and_unwrap(field, mem, ty, words)?;
 
-    // Fast path: flat 32-byte (`[UInt8::U8; 32]` / `[Field; 32]`) or 8x32-bit
+    // Fast path: flat 32-byte (`[UInt8::U8; 64]` / `[Field; 64]`) or 8x32-bit
     // (`[Field; 8]` / 1-ctor `DigestWords`) representation.
     let flat_fields: Option<&[Type]> = match cur_ty {
       Type::Tuple { items } => Some(items.as_slice()),
@@ -1685,13 +1685,13 @@ impl FinalTrieLocator {
     if let Some(items) = flat_fields {
       let live_items: Vec<&Type> =
         items.iter().filter(|t| self.type_width(t) > 0).collect();
-      if live_items.len() == 32
+      if live_items.len() == 64
         && live_items.iter().all(|t| self.type_width(t) == 1)
       {
-        if cur_words.len() < 32 {
+        if cur_words.len() < 64 {
           return None;
         }
-        let mut out = [0u8; 32];
+        let mut out = [0u8; 64];
         for (i, item_ty) in live_items.iter().enumerate() {
           let v = self.decode_scalar_u64(
             field,
@@ -1703,9 +1703,9 @@ impl FinalTrieLocator {
         }
         return Some(out);
       }
-      if live_items.len() == 8 {
+      if live_items.len() == 16 {
         let mut off = 0usize;
-        let mut out = [0u8; 32];
+        let mut out = [0u8; 64];
         let mut ok = true;
         for (i, item_ty) in live_items.iter().enumerate() {
           let iw = self.type_width(item_ty);
@@ -1736,7 +1736,7 @@ impl FinalTrieLocator {
     }
 
     // Standard `List UInt8` spine (works for both typed `D<d>` and `Prog::Obj`).
-    let mut bytes = [0u8; 32];
+    let mut bytes = [0u8; 64];
     let mut len = 0usize;
     loop {
       let (ty_now, words_now) =
@@ -1754,7 +1754,7 @@ impl FinalTrieLocator {
       };
       match ctor.fields.len() {
         0 => {
-          return (len == 32).then_some(bytes);
+          return (len == 64).then_some(bytes);
         },
         1 => {
           // Single-field constructor inside a multi-ctor enum (e.g. `Prog::Obj`).
@@ -1766,7 +1766,7 @@ impl FinalTrieLocator {
           cur_words = &payload[..w0];
         },
         2 => {
-          if len >= 32 {
+          if len >= 64 {
             return None;
           }
           let w0 = self.type_width(&ctor.fields[0]);
@@ -2105,7 +2105,7 @@ impl FinalTrieLocator {
     root_ty: &'a Type,
     root_words: &'a [B::Element],
     visited_ptrs: &mut FxHashSet<(usize, usize)>,
-    out: &mut HashSet<[u8; 32]>,
+    out: &mut HashSet<[u8; 64]>,
   ) {
     const MAX_STEPS: usize = 2_000_000;
     let mut stack: Vec<(&'a Type, &'a [B::Element])> =
@@ -2255,7 +2255,7 @@ impl FinalTrieLocator {
     mut cur_ty: &'a Type,
     mut cur_words: &'a [B::Element],
     visited_ptrs: &mut FxHashSet<(usize, usize)>,
-    out: &mut HashSet<[u8; 32]>,
+    out: &mut HashSet<[u8; 64]>,
   ) {
     let bucket_core = strip_ptr(cur_ty).clone();
     for _ in 0..4096 {
@@ -2359,7 +2359,7 @@ impl FinalTrieLocator {
     field: B,
     queries: &QueryMap<B>,
     memory: &Memory<B::Element>,
-  ) -> HashSet<[u8; 32]> {
+  ) -> HashSet<[u8; 64]> {
     let mut out = HashSet::new();
     let Some(pv) = &self.pure_verify_store else {
       return out;
@@ -2786,7 +2786,7 @@ impl FinalTrieLocator {
     let mut direct_aux_installed: FxHashMap<RootKey, u64> =
       FxHashMap::default();
     let mut overlay_demanded: FxHashSet<RootKey> = FxHashSet::default();
-    let mut overlay_queried: FxHashSet<[u8; 32]> = FxHashSet::default();
+    let mut overlay_queried: FxHashSet<[u8; 64]> = FxHashSet::default();
 
     for (pos, (h_idx, final_trie_words, _)) in active_handles.iter().enumerate()
     {
@@ -2894,7 +2894,7 @@ impl FinalTrieLocator {
     }
 
     // Resolve all installed base keys to their 32-byte Ixon addresses.
-    let mut installed_addrs: FxHashMap<[u8; 32], (RootKey, u64)> =
+    let mut installed_addrs: FxHashMap<[u8; 64], (RootKey, u64)> =
       FxHashMap::default();
     for (root, mult) in &base_counts {
       if let Some(raw) = root_to_addr(root, roles) {
@@ -2919,7 +2919,7 @@ impl FinalTrieLocator {
     // single-inductive blocks whose recursor was installed in `FinalTrie`.
     let rec_ctor_bumps = compute_rec_ctor_bumps(env, &installed_addrs);
 
-    let mut demanded: HashSet<[u8; 32]> = HashSet::new();
+    let mut demanded: HashSet<[u8; 64]> = HashSet::new();
     let mut overlay_hits = 0usize;
     for (&raw, (root, mult)) in &installed_addrs {
       let rec_bump = rec_ctor_bumps.get(&raw).copied().unwrap_or(0);
@@ -2977,7 +2977,7 @@ impl FinalTrieLocator {
     if let Some(max_pct) = eager_keep_pct
       && installed_count > 0
     {
-      let mut extra_owned: FxHashSet<&[u8; 32]> = FxHashSet::default();
+      let mut extra_owned: FxHashSet<&[u8; 64]> = FxHashSet::default();
       for addr in owned {
         let raw = addr.as_bytes();
         if !demanded.contains(raw) {
@@ -3017,7 +3017,7 @@ impl FinalTrieLocator {
     if let Some(max_pct) = eager_keep_pct
       && installed_count > 0
     {
-      let mut extra_owned: FxHashSet<&[u8; 32]> = FxHashSet::default();
+      let mut extra_owned: FxHashSet<&[u8; 64]> = FxHashSet::default();
       for addr in owned {
         let raw = addr.as_bytes();
         if !demanded.contains(raw) {
@@ -3053,7 +3053,7 @@ impl FinalTrieLocator {
   }
 }
 
-fn root_to_addr(root: &RootKey, roles: &RoleMaps) -> Option<[u8; 32]> {
+fn root_to_addr(root: &RootKey, roles: &RoleMaps) -> Option<[u8; 64]> {
   match root {
     RootKey::Id(raw) => Some(*raw),
     RootKey::Role(idx) => {
@@ -3070,9 +3070,9 @@ fn root_to_addr(root: &RootKey, roles: &RoleMaps) -> Option<[u8; 32]> {
 /// lower bound: never causes a false negative).
 fn compute_rec_ctor_bumps(
   env: &ixon::Env,
-  installed: &FxHashMap<[u8; 32], (RootKey, u64)>,
-) -> FxHashMap<[u8; 32], u64> {
-  let mut block_to_installed_cprjs: FxHashMap<[u8; 32], Vec<[u8; 32]>> =
+  installed: &FxHashMap<[u8; 64], (RootKey, u64)>,
+) -> FxHashMap<[u8; 64], u64> {
+  let mut block_to_installed_cprjs: FxHashMap<[u8; 64], Vec<[u8; 64]>> =
     FxHashMap::default();
   for &raw in installed.keys() {
     if let Ok(addr) = Address::from_slice(&raw)
@@ -3087,7 +3087,7 @@ fn compute_rec_ctor_bumps(
     }
   }
 
-  let mut bumps: FxHashMap<[u8; 32], u64> = FxHashMap::default();
+  let mut bumps: FxHashMap<[u8; 64], u64> = FxHashMap::default();
   for &raw in installed.keys() {
     let Ok(addr) = Address::from_slice(&raw) else {
       continue;
@@ -3552,8 +3552,8 @@ fn overlay_edges_of(
   env: &ixon::Env,
   roles: &RoleMaps,
   addr: &Address,
-) -> Vec<[u8; 32]> {
-  let mut out: Vec<[u8; 32]> = Vec::new();
+) -> Vec<[u8; 64]> {
+  let mut out: Vec<[u8; 64]> = Vec::new();
   let Some(constant) = env
     .consts
     .get(addr)
@@ -3563,7 +3563,7 @@ fn overlay_edges_of(
     return out;
   };
   let collect_const_edges =
-    |owner_addr: &Address, c: &Constant, out: &mut Vec<[u8; 32]>| {
+    |owner_addr: &Address, c: &Constant, out: &mut Vec<[u8; 64]>| {
       let mut edges = Vec::new();
       ixon::Env::closure_edges(owner_addr, c, &mut edges);
       for e in &edges {
@@ -3837,8 +3837,8 @@ pub fn close_compiled_demanded(
   env: &ixon::Env,
   roles: &RoleMaps,
   owned: &[Address],
-  demanded: &HashSet<[u8; 32]>,
-) -> HashSet<[u8; 32]> {
+  demanded: &HashSet<[u8; 64]>,
+) -> HashSet<[u8; 64]> {
   close_compiled_demanded_with_overlay(env, roles, owned, demanded, None)
 }
 
@@ -3846,21 +3846,21 @@ fn close_compiled_demanded_with_overlay(
   env: &ixon::Env,
   roles: &RoleMaps,
   owned: &[Address],
-  demanded: &HashSet<[u8; 32]>,
-  overlay_queried: Option<&FxHashSet<[u8; 32]>>,
-) -> HashSet<[u8; 32]> {
-  let asm_set: HashSet<[u8; 32]> = ixon::shard_claim::thin_frontier(env, owned)
+  demanded: &HashSet<[u8; 64]>,
+  overlay_queried: Option<&FxHashSet<[u8; 64]>>,
+) -> HashSet<[u8; 64]> {
+  let asm_set: HashSet<[u8; 64]> = ixon::shard_claim::thin_frontier(env, owned)
     .into_iter()
     .map(|a| *a.as_bytes())
     .collect();
-  let mut needed: HashSet<[u8; 32]> =
+  let mut needed: HashSet<[u8; 64]> =
     HashSet::with_capacity(demanded.len() + owned.len() * 2);
-  let mut queue: Vec<[u8; 32]> = Vec::with_capacity(needed.capacity());
-  let mut full_ref_roots: HashSet<[u8; 32]> =
+  let mut queue: Vec<[u8; 64]> = Vec::with_capacity(needed.capacity());
+  let mut full_ref_roots: HashSet<[u8; 64]> =
     HashSet::with_capacity(owned.len());
-  let mut native_major_roots: HashSet<[u8; 32]> = HashSet::new();
-  let mut model_roots: HashSet<[u8; 32]> = HashSet::new();
-  let mut ev_roots: HashSet<[u8; 32]> = HashSet::new();
+  let mut native_major_roots: HashSet<[u8; 64]> = HashSet::new();
+  let mut model_roots: HashSet<[u8; 64]> = HashSet::new();
+  let mut ev_roots: HashSet<[u8; 64]> = HashSet::new();
 
   for &raw in demanded {
     if needed.insert(raw) {
@@ -3886,24 +3886,24 @@ fn close_compiled_demanded_with_overlay(
     }
   }
 
-  let mut defn_queue: Vec<([u8; 32], u8)> = Vec::new();
-  let mut defn_best_depth: HashMap<[u8; 32], u8> = HashMap::new();
-  let mut overlay_queue: Vec<[u8; 32]> = Vec::new();
-  let mut overlay_visited: HashSet<[u8; 32]> = HashSet::new();
-  let mut expanded: HashSet<[u8; 32]> = HashSet::new();
+  let mut defn_queue: Vec<([u8; 64], u8)> = Vec::new();
+  let mut defn_best_depth: HashMap<[u8; 64], u8> = HashMap::new();
+  let mut overlay_queue: Vec<[u8; 64]> = Vec::new();
+  let mut overlay_visited: HashSet<[u8; 64]> = HashSet::new();
+  let mut expanded: HashSet<[u8; 64]> = HashSet::new();
 
-  let push_needed = |raw: [u8; 32],
-                     needed: &mut HashSet<[u8; 32]>,
-                     queue: &mut Vec<[u8; 32]>| {
+  let push_needed = |raw: [u8; 64],
+                     needed: &mut HashSet<[u8; 64]>,
+                     queue: &mut Vec<[u8; 64]>| {
     if needed.insert(raw) {
       queue.push(raw);
     }
   };
-  let promote = |raw: [u8; 32],
-                 set: &mut HashSet<[u8; 32]>,
-                 expanded: &mut HashSet<[u8; 32]>,
-                 needed: &mut HashSet<[u8; 32]>,
-                 queue: &mut Vec<[u8; 32]>| {
+  let promote = |raw: [u8; 64],
+                 set: &mut HashSet<[u8; 64]>,
+                 expanded: &mut HashSet<[u8; 64]>,
+                 needed: &mut HashSet<[u8; 64]>,
+                 queue: &mut Vec<[u8; 64]>| {
     if set.insert(raw) && expanded.remove(&raw) {
       queue.push(raw);
     }
@@ -3911,10 +3911,10 @@ fn close_compiled_demanded_with_overlay(
       queue.push(raw);
     }
   };
-  let push_defn = |raw: [u8; 32],
+  let push_defn = |raw: [u8; 64],
                    depth: u8,
-                   defn_best_depth: &mut HashMap<[u8; 32], u8>,
-                   defn_queue: &mut Vec<([u8; 32], u8)>| {
+                   defn_best_depth: &mut HashMap<[u8; 64], u8>,
+                   defn_queue: &mut Vec<([u8; 64], u8)>| {
     if depth == 0 {
       return;
     }
@@ -3924,9 +3924,9 @@ fn close_compiled_demanded_with_overlay(
       defn_queue.push((raw, depth));
     }
   };
-  let push_overlay = |raw: [u8; 32],
-                      overlay_visited: &mut HashSet<[u8; 32]>,
-                      overlay_queue: &mut Vec<[u8; 32]>| {
+  let push_overlay = |raw: [u8; 64],
+                      overlay_visited: &mut HashSet<[u8; 64]>,
+                      overlay_queue: &mut Vec<[u8; 64]>| {
     if overlay_visited.insert(raw) {
       overlay_queue.push(raw);
     }
@@ -4267,10 +4267,10 @@ fn close_compiled_demanded_for_params(
   env: &ixon::Env,
   roles: &RoleMaps,
   owned: &[Address],
-  demanded: &HashSet<[u8; 32]>,
-  is_installed: impl Fn(&[u8; 32]) -> bool,
-  overlay_queried: &FxHashSet<[u8; 32]>,
-) -> HashSet<[u8; 32]> {
+  demanded: &HashSet<[u8; 64]>,
+  is_installed: impl Fn(&[u8; 64]) -> bool,
+  overlay_queried: &FxHashSet<[u8; 64]>,
+) -> HashSet<[u8; 64]> {
   let mut seeds = demanded.clone();
   let mut needed = close_compiled_demanded_with_overlay(
     env,
@@ -4454,13 +4454,13 @@ fn assumed_role_implicit_roles(role: Role) -> &'static [Role] {
   }
 }
 
-fn read_addr32(buf: &mut &[u8]) -> Option<[u8; 32]> {
-  if buf.len() < 32 {
+fn read_addr32(buf: &mut &[u8]) -> Option<[u8; 64]> {
+  if buf.len() < 64 {
     return None;
   }
-  let mut out = [0u8; 32];
-  out.copy_from_slice(&buf[..32]);
-  *buf = &buf[32..];
+  let mut out = [0u8; 64];
+  out.copy_from_slice(&buf[..64]);
+  *buf = &buf[64..];
   Some(out)
 }
 
@@ -4553,7 +4553,7 @@ fn walk_model_dep_path(
   env: &ixon::Env,
   start_blk: &Address,
   steps: &[usize],
-  out: &mut Vec<[u8; 32]>,
+  out: &mut Vec<[u8; 64]>,
 ) -> Option<Address> {
   if steps.is_empty() {
     return None;
@@ -4585,7 +4585,7 @@ fn collect_model_payload_witness_consts(
   env: &ixon::Env,
   blk: &Address,
   payload: &[u8],
-  out: &mut Vec<[u8; 32]>,
+  out: &mut Vec<[u8; 64]>,
 ) {
   let mut buf = payload;
   let Some(rec_block) = read_addr32(&mut buf) else {
@@ -4708,8 +4708,8 @@ fn collect_model_payload_witness_consts(
 ///    kept constant (from `env.consts` or `env.models.records`).
 pub fn expand_params_filter(
   env: &ixon::Env,
-  needed: HashSet<[u8; 32]>,
-) -> (HashSet<[u8; 32]>, HashSet<[u8; 32]>) {
+  needed: HashSet<[u8; 64]>,
+) -> (HashSet<[u8; 64]>, HashSet<[u8; 64]>) {
   let roles = RoleMaps::extract(env);
   expand_params_filter_with_roles(env, &roles, needed)
 }
@@ -4717,11 +4717,11 @@ pub fn expand_params_filter(
 pub fn expand_params_filter_with_roles(
   env: &ixon::Env,
   roles: &RoleMaps,
-  mut needed: HashSet<[u8; 32]>,
-) -> (HashSet<[u8; 32]>, HashSet<[u8; 32]>) {
-  let mut queue: Vec<[u8; 32]> = needed.iter().copied().collect();
-  let mut blobs: HashSet<[u8; 32]> = HashSet::new();
-  let mut wit_buf: Vec<[u8; 32]> = Vec::new();
+  mut needed: HashSet<[u8; 64]>,
+) -> (HashSet<[u8; 64]>, HashSet<[u8; 64]>) {
+  let mut queue: Vec<[u8; 64]> = needed.iter().copied().collect();
+  let mut blobs: HashSet<[u8; 64]> = HashSet::new();
+  let mut wit_buf: Vec<[u8; 64]> = Vec::new();
   while let Some(raw) = queue.pop() {
     let Ok(addr) = Address::from_slice(&raw) else {
       continue;
@@ -4875,9 +4875,9 @@ pub fn pure_verify_static_scope(
   env: &ixon::Env,
   roles: &RoleMaps,
   roots: &[Address],
-) -> (HashSet<[u8; 32]>, HashSet<[u8; 32]>) {
-  let mut consts: HashSet<[u8; 32]> = HashSet::with_capacity(roots.len() * 4);
-  let mut blobs: HashSet<[u8; 32]> = HashSet::new();
+) -> (HashSet<[u8; 64]>, HashSet<[u8; 64]>) {
+  let mut consts: HashSet<[u8; 64]> = HashSet::with_capacity(roots.len() * 4);
+  let mut blobs: HashSet<[u8; 64]> = HashSet::new();
   let mut queue: Vec<Address> = Vec::with_capacity(roots.len() * 4);
   for r in roots {
     if consts.insert(*r.as_bytes()) {
@@ -4885,7 +4885,7 @@ pub fn pure_verify_static_scope(
     }
   }
   let mut edges: Vec<Address> = Vec::new();
-  let mut wit_buf: Vec<[u8; 32]> = Vec::new();
+  let mut wit_buf: Vec<[u8; 64]> = Vec::new();
   while let Some(addr) = queue.pop() {
     let raw = *addr.as_bytes();
     if let Some(deps) = env.models.deps.get(&addr) {
@@ -5043,26 +5043,26 @@ pub fn pure_verify_shard_static_scope(
   env: &ixon::Env,
   roles: &RoleMaps,
   owned: &[Address],
-) -> (HashSet<[u8; 32]>, HashSet<[u8; 32]>) {
-  let mut ev_proofs: FxHashSet<[u8; 32]> = FxHashSet::default();
+) -> (HashSet<[u8; 64]>, HashSet<[u8; 64]>) {
+  let mut ev_proofs: FxHashSet<[u8; 64]> = FxHashSet::default();
   for proofs in roles.ev_proofs_by_role.values() {
     for &p in proofs {
       ev_proofs.insert(p);
     }
   }
-  let mut consts: HashSet<[u8; 32]> = HashSet::with_capacity(owned.len() * 4);
-  let mut visited_assumed: FxHashSet<[u8; 32]> =
+  let mut consts: HashSet<[u8; 64]> = HashSet::with_capacity(owned.len() * 4);
+  let mut visited_assumed: FxHashSet<[u8; 64]> =
     FxHashSet::with_capacity_and_hasher(owned.len() * 4, Default::default());
-  let mut full_walk: FxHashSet<[u8; 32]> =
+  let mut full_walk: FxHashSet<[u8; 64]> =
     FxHashSet::with_capacity_and_hasher(owned.len() * 2, Default::default());
-  let mut blobs: HashSet<[u8; 32]> = HashSet::new();
+  let mut blobs: HashSet<[u8; 64]> = HashSet::new();
   let mut queue: Vec<(Address, bool)> = Vec::with_capacity(owned.len() * 4);
 
   let enqueue = |addr: Address,
                  want_full: bool,
-                 consts: &mut HashSet<[u8; 32]>,
-                 visited_assumed: &mut FxHashSet<[u8; 32]>,
-                 full_walk: &mut FxHashSet<[u8; 32]>,
+                 consts: &mut HashSet<[u8; 64]>,
+                 visited_assumed: &mut FxHashSet<[u8; 64]>,
+                 full_walk: &mut FxHashSet<[u8; 64]>,
                  queue: &mut Vec<(Address, bool)>| {
     let raw = *addr.as_bytes();
     consts.insert(raw);
@@ -5088,7 +5088,7 @@ pub fn pure_verify_shard_static_scope(
   }
 
   let mut edges: Vec<Address> = Vec::new();
-  let mut wit_buf: Vec<[u8; 32]> = Vec::new();
+  let mut wit_buf: Vec<[u8; 64]> = Vec::new();
   let mut ref_idxs: Vec<usize> = Vec::new();
   let mut rec_idxs: Vec<u64> = Vec::new();
   while let Some((addr, mut is_full)) = queue.pop() {
@@ -5487,9 +5487,9 @@ mod tests {
   ///   2x on `addr_unused`, 3x on `Role::NatAdd`, 2x on `addr_aux_base` + 3x on
   ///   `.aux(addr_aux_base, 0)`.
   fn synthetic_key_trie_program(
-    addr_used: [u8; 32],
-    addr_unused: [u8; 32],
-    addr_aux_base: [u8; 32],
+    addr_used: [u8; 64],
+    addr_unused: [u8; 64],
+    addr_aux_base: [u8; 64],
   ) -> CheckedProgram<NativeField<Val>> {
     let ty_cur = Type::Enum { name: "D_Cur".into() };
     let ty_cur_ptr = Type::Ptr { target: Box::new(ty_cur.clone()) };
@@ -5704,8 +5704,8 @@ mod tests {
       dest: r_atrie,
     });
 
-    // Helper to build a 32-byte `D_List` pointer from `[u8; 32]`.
-    let build_list = |bytes: [u8; 32],
+    // Helper to build a 32-byte `D_List` pointer from `[u8; 64]`.
+    let build_list = |bytes: [u8; 64],
                       code: &mut Vec<Instruction>,
                       next_reg: &mut usize|
      -> usize {
@@ -5851,13 +5851,13 @@ mod tests {
 
   #[test]
   fn locator_finds_key_trie_and_extracts_exact_demanded_keys() {
-    let addr_used: [u8; 32] =
+    let addr_used: [u8; 64] =
       std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(1));
-    let addr_unused: [u8; 32] =
+    let addr_unused: [u8; 64] =
       std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(65));
-    let addr_aux_base: [u8; 32] =
+    let addr_aux_base: [u8; 64] =
       std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(129));
-    let addr_role_nat_add: [u8; 32] = [0xAA; 32];
+    let addr_role_nat_add: [u8; 64] = [0xAA; 64];
 
     let program =
       synthetic_key_trie_program(addr_used, addr_unused, addr_aux_base);
@@ -5902,7 +5902,7 @@ mod tests {
   fn locator_handles_byte_crumbs_adapter_id_trie_hop_mode_param_and_u8_array_address()
    {
     let ty_u8 = Type::Enum { name: "UInt8::U8".into() };
-    let ty_addr = Type::Tuple { items: vec![ty_u8; 32] };
+    let ty_addr = Type::Tuple { items: vec![ty_u8; 64] };
     let ty_addr_ptr = Type::Ptr { target: Box::new(ty_addr.clone()) };
     let ty_mode = Type::Enum { name: "E_Mode".into() };
     let ty_cur = Type::Enum { name: "D_Cur".into() };
@@ -6161,11 +6161,11 @@ mod tests {
       ],
     };
 
-    let addr_used: [u8; 32] =
+    let addr_used: [u8; 64] =
       std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(11));
-    let addr_unused: [u8; 32] =
+    let addr_unused: [u8; 64] =
       std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(77));
-    let addr_role_nat_add: [u8; 32] = [0xBB; 32];
+    let addr_role_nat_add: [u8; 64] = [0xBB; 64];
 
     let mut code = Vec::new();
     let mut next_reg = 0usize;
@@ -6194,7 +6194,7 @@ mod tests {
       dest: r_atrie,
     });
 
-    let store_addr = |bytes: [u8; 32],
+    let store_addr = |bytes: [u8; 64],
                       code: &mut Vec<Instruction>,
                       next_reg: &mut usize|
      -> usize {
@@ -6313,7 +6313,7 @@ mod tests {
   fn locator_handles_multiple_specialized_key_trie_pairs_and_filters_unit_tries()
    {
     let ty_u8 = Type::Enum { name: "UInt8::U8".into() };
-    let ty_addr = Type::Tuple { items: vec![ty_u8; 32] };
+    let ty_addr = Type::Tuple { items: vec![ty_u8; 64] };
     let ty_addr_ptr = Type::Ptr { target: Box::new(ty_addr.clone()) };
     let ty_mode = Type::Enum { name: "E_Mode".into() };
     let ty_cur = Type::Enum { name: "D_Cur".into() };
@@ -6618,15 +6618,15 @@ mod tests {
       ],
     };
 
-    let addr_split: [u8; 32] =
+    let addr_split: [u8; 64] =
       std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(1));
-    let addr_unused: [u8; 32] =
+    let addr_unused: [u8; 64] =
       std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(41));
-    let addr_aux_base: [u8; 32] =
+    let addr_aux_base: [u8; 64] =
       std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(81));
-    let addr_empty_payload: [u8; 32] =
+    let addr_empty_payload: [u8; 64] =
       std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(121));
-    let addr_unit_only: [u8; 32] =
+    let addr_unit_only: [u8; 64] =
       std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(161));
 
     let mut code = Vec::new();
@@ -6658,7 +6658,7 @@ mod tests {
       dest: r_atrie,
     });
 
-    let store_addr = |bytes: [u8; 32],
+    let store_addr = |bytes: [u8; 64],
                       code: &mut Vec<Instruction>,
                       next_reg: &mut usize|
      -> usize {
@@ -6896,13 +6896,13 @@ mod tests {
 
   #[test]
   fn fast_demand_matches_full_eager_needed_set_bit_identically() {
-    let addr_used: [u8; 32] =
+    let addr_used: [u8; 64] =
       std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(1));
-    let addr_unused: [u8; 32] =
+    let addr_unused: [u8; 64] =
       std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(65));
-    let addr_aux_base: [u8; 32] =
+    let addr_aux_base: [u8; 64] =
       std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(129));
-    let addr_role_nat_add: [u8; 32] = [0xAA; 32];
+    let addr_role_nat_add: [u8; 64] = [0xAA; 64];
 
     let program =
       synthetic_key_trie_program(addr_used, addr_unused, addr_aux_base);
@@ -7102,10 +7102,10 @@ mod tests {
     use std::sync::Arc;
 
     let env = ixon::Env::default();
-    let owned_lit = Address::from_slice(&[0x31u8; 32]).unwrap();
-    let blob_addr = Address::from_slice(&[0x32u8; 32]).unwrap();
-    let impl_role_addr = Address::from_slice(&[0x33u8; 32]).unwrap();
-    let impl_dep_addr = Address::from_slice(&[0x34u8; 32]).unwrap();
+    let owned_lit = Address::from_slice(&[0x31u8; 64]).unwrap();
+    let blob_addr = Address::from_slice(&[0x32u8; 64]).unwrap();
+    let impl_role_addr = Address::from_slice(&[0x33u8; 64]).unwrap();
+    let impl_dep_addr = Address::from_slice(&[0x34u8; 64]).unwrap();
 
     // `impl_dep_addr`: sub-frontier dep of the `Nat` literal's implicit role constant.
     env.store_const(
@@ -7181,13 +7181,13 @@ mod tests {
     use std::sync::Arc;
 
     let env = ixon::Env::default();
-    let param_blk = Address::from_slice(&[0x41u8; 32]).unwrap();
-    let param_iprj = Address::from_slice(&[0x42u8; 32]).unwrap();
-    let param_cprj = Address::from_slice(&[0x43u8; 32]).unwrap();
-    let major_blk = Address::from_slice(&[0x44u8; 32]).unwrap();
-    let major_iprj = Address::from_slice(&[0x45u8; 32]).unwrap();
-    let major_cprj = Address::from_slice(&[0x46u8; 32]).unwrap();
-    let rec_addr = Address::from_slice(&[0x47u8; 32]).unwrap();
+    let param_blk = Address::from_slice(&[0x41u8; 64]).unwrap();
+    let param_iprj = Address::from_slice(&[0x42u8; 64]).unwrap();
+    let param_cprj = Address::from_slice(&[0x43u8; 64]).unwrap();
+    let major_blk = Address::from_slice(&[0x44u8; 64]).unwrap();
+    let major_iprj = Address::from_slice(&[0x45u8; 64]).unwrap();
+    let major_cprj = Address::from_slice(&[0x46u8; 64]).unwrap();
+    let rec_addr = Address::from_slice(&[0x47u8; 64]).unwrap();
 
     let mk_one_ctor_blk = || {
       Constant::with_tables(
@@ -7294,7 +7294,7 @@ mod tests {
       ),
     );
 
-    let mut installed: FxHashMap<[u8; 32], (RootKey, u64)> =
+    let mut installed: FxHashMap<[u8; 64], (RootKey, u64)> =
       FxHashMap::default();
     for a in [&rec_addr, &param_cprj, &major_cprj] {
       let raw = *a.as_bytes();
@@ -7324,16 +7324,16 @@ mod tests {
     use std::sync::Arc;
 
     let env = ixon::Env::default();
-    let prop_blk = Address::from_slice(&[0x51u8; 32]).unwrap();
-    let prop_iprj = Address::from_slice(&[0x52u8; 32]).unwrap();
-    let d1 = Address::from_slice(&[0x53u8; 32]).unwrap();
-    let d2 = Address::from_slice(&[0x54u8; 32]).unwrap();
-    let muts_blk = Address::from_slice(&[0x55u8; 32]).unwrap();
-    let d3 = Address::from_slice(&[0x56u8; 32]).unwrap();
-    let sib = Address::from_slice(&[0x57u8; 32]).unwrap();
-    let d4 = Address::from_slice(&[0x58u8; 32]).unwrap();
-    let leaf_ax = Address::from_slice(&[0x59u8; 32]).unwrap();
-    let unrelated = Address::from_slice(&[0x5au8; 32]).unwrap();
+    let prop_blk = Address::from_slice(&[0x51u8; 64]).unwrap();
+    let prop_iprj = Address::from_slice(&[0x52u8; 64]).unwrap();
+    let d1 = Address::from_slice(&[0x53u8; 64]).unwrap();
+    let d2 = Address::from_slice(&[0x54u8; 64]).unwrap();
+    let muts_blk = Address::from_slice(&[0x55u8; 64]).unwrap();
+    let d3 = Address::from_slice(&[0x56u8; 64]).unwrap();
+    let sib = Address::from_slice(&[0x57u8; 64]).unwrap();
+    let d4 = Address::from_slice(&[0x58u8; 64]).unwrap();
+    let leaf_ax = Address::from_slice(&[0x59u8; 64]).unwrap();
+    let unrelated = Address::from_slice(&[0x5au8; 64]).unwrap();
 
     let mk_ax = || {
       Constant::with_tables(
@@ -7451,7 +7451,7 @@ mod tests {
     );
 
     let demanded = HashSet::from([*prop_iprj.as_bytes()]);
-    let overlay_queried: FxHashSet<[u8; 32]> =
+    let overlay_queried: FxHashSet<[u8; 64]> =
       [&d1, &d2, &d3, &d4, &leaf_ax].iter().map(|a| *a.as_bytes()).collect();
 
     let needed = close_compiled_demanded_with_overlay(
@@ -7490,10 +7490,10 @@ mod tests {
     use std::sync::Arc;
 
     let mut env = ixon::Env::default();
-    let dep_addr = Address::from_slice(&[0x61u8; 32]).unwrap();
-    let blk_addr = Address::from_slice(&[0x62u8; 32]).unwrap();
-    let iprj_addr = Address::from_slice(&[0x63u8; 32]).unwrap();
-    let proj_addr = Address::from_slice(&[0x64u8; 32]).unwrap();
+    let dep_addr = Address::from_slice(&[0x61u8; 64]).unwrap();
+    let blk_addr = Address::from_slice(&[0x62u8; 64]).unwrap();
+    let iprj_addr = Address::from_slice(&[0x63u8; 64]).unwrap();
+    let proj_addr = Address::from_slice(&[0x64u8; 64]).unwrap();
 
     env.store_const(
       dep_addr.clone(),
@@ -7594,14 +7594,14 @@ mod tests {
     use std::sync::Arc;
 
     let mut env = ixon::Env::default();
-    let dep_addr = Address::from_slice(&[0x71u8; 32]).unwrap();
-    let blk_addr = Address::from_slice(&[0x72u8; 32]).unwrap();
-    let iprj_addr = Address::from_slice(&[0x73u8; 32]).unwrap();
-    let proj_addr = Address::from_slice(&[0x74u8; 32]).unwrap();
-    let root_defn_addr = Address::from_slice(&[0x75u8; 32]).unwrap();
-    let muts_proj_addr = Address::from_slice(&[0x76u8; 32]).unwrap();
-    let dprj_addr = Address::from_slice(&[0x77u8; 32]).unwrap();
-    let root_dprj_addr = Address::from_slice(&[0x78u8; 32]).unwrap();
+    let dep_addr = Address::from_slice(&[0x71u8; 64]).unwrap();
+    let blk_addr = Address::from_slice(&[0x72u8; 64]).unwrap();
+    let iprj_addr = Address::from_slice(&[0x73u8; 64]).unwrap();
+    let proj_addr = Address::from_slice(&[0x74u8; 64]).unwrap();
+    let root_defn_addr = Address::from_slice(&[0x75u8; 64]).unwrap();
+    let muts_proj_addr = Address::from_slice(&[0x76u8; 64]).unwrap();
+    let dprj_addr = Address::from_slice(&[0x77u8; 64]).unwrap();
+    let root_dprj_addr = Address::from_slice(&[0x78u8; 64]).unwrap();
 
     env.store_const(
       dep_addr.clone(),
@@ -8069,7 +8069,7 @@ mod tests {
     );
 
     // expand_params_filter adds parent block of DPrj and its referenced blobs.
-    let base: HashSet<[u8; 32]> = [*dprj_addr.as_bytes()].into_iter().collect();
+    let base: HashSet<[u8; 64]> = [*dprj_addr.as_bytes()].into_iter().collect();
     let (ec, eb) = expand_params_filter(&env, base);
     assert!(ec.contains(dprj_addr.as_bytes()));
     assert!(
@@ -8086,18 +8086,18 @@ mod tests {
   #[test]
   fn pure_verify_store_locator_extracts_collector_const_trie_and_preload_refs()
   {
-    let addr_used: [u8; 32] =
+    let addr_used: [u8; 64] =
       std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(1));
-    let addr_unused: [u8; 32] =
+    let addr_unused: [u8; 64] =
       std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(65));
-    let addr_aux_base: [u8; 32] =
+    let addr_aux_base: [u8; 64] =
       std::array::from_fn(|i| u8::try_from(i).unwrap().wrapping_add(129));
     // Collector-only addresses never queried in `KeyTrie.find?`:
-    let addr_preload_ind: [u8; 32] = [0xA1; 32];
-    let addr_ev_parent: [u8; 32] = [0xA2; 32];
-    let addr_wit_leaf: [u8; 32] = [0xB1; 32];
-    let addr_wit_bucket: [u8; 32] = [0xB2; 32];
-    let addr_preload_blk: [u8; 32] = [0xC1; 32];
+    let addr_preload_ind: [u8; 64] = [0xA1; 64];
+    let addr_ev_parent: [u8; 64] = [0xA2; 64];
+    let addr_wit_leaf: [u8; 64] = [0xB1; 64];
+    let addr_wit_bucket: [u8; 64] = [0xB2; 64];
+    let addr_preload_blk: [u8; 64] = [0xC1; 64];
 
     // Extend the synthetic KeyTrie program with PureVerify's `Store`,
     // `LoadedEnv`, `ConstTrie` (leaf + branch + bucket with shuffled tags),
@@ -8479,7 +8479,7 @@ mod tests {
     };
     let emit_dw = |code: &mut Vec<Instruction>,
                    next_reg: &mut usize,
-                   raw: [u8; 32]|
+                   raw: [u8; 64]|
      -> usize {
       let mut word_regs = Vec::with_capacity(8);
       for chunk in raw.as_chunks::<4>().0 {
@@ -8676,8 +8676,8 @@ mod tests {
       .unwrap();
 
     let mut roles = RoleMaps::default();
-    roles.addr_by_role.insert(Role::NatAdd, [0xAA; 32]);
-    roles.role_by_addr.insert([0xAA; 32], Role::NatAdd);
+    roles.addr_by_role.insert(Role::NatAdd, [0xAA; 64]);
+    roles.role_by_addr.insert([0xAA; 64], Role::NatAdd);
     let env = ixon::Env::default();
 
     let eager_ext = locator.extract_needed_assumed(
@@ -9041,7 +9041,7 @@ mod tests {
       bytes: Arc::from(role_bytes),
     });
 
-    let base: HashSet<[u8; 32]> = [
+    let base: HashSet<[u8; 64]> = [
       *d1.as_bytes(),
       *model_blk.as_bytes(),
       *solo_rec.as_bytes(),
@@ -9263,7 +9263,7 @@ mod tests {
     let nat_sub = addr_by_role[&Role::NatSub].clone();
     let nat_pred = addr_by_role[&Role::NatPred].clone();
     let nat_ty = addr_by_role[&Role::Nat].clone();
-    let demanded: HashSet<[u8; 32]> =
+    let demanded: HashSet<[u8; 64]> =
       [*nat_sub.as_bytes()].into_iter().collect();
     let closed = close_compiled_demanded(&env, &roles, &[], &demanded);
     assert!(closed.contains(nat_pred.as_bytes()));
@@ -9279,7 +9279,7 @@ mod tests {
 
     // Demanding assumed Role::NatBle must pull Bool, BoolTrue, BoolFalse, Nat.
     let nat_ble = addr_by_role[&Role::NatBle].clone();
-    let ble_dem: HashSet<[u8; 32]> =
+    let ble_dem: HashSet<[u8; 64]> =
       [*nat_ble.as_bytes()].into_iter().collect();
     let ble_closed = close_compiled_demanded(&env, &roles, &[], &ble_dem);
     for req in [Role::Nat, Role::Bool, Role::BoolTrue, Role::BoolFalse] {
@@ -9389,7 +9389,7 @@ mod tests {
     );
 
     let demanded = HashSet::from([*ind_iprj.as_bytes()]);
-    let installed: HashSet<[u8; 32]> = [
+    let installed: HashSet<[u8; 64]> = [
       *ind_iprj.as_bytes(),
       *alias_def.as_bytes(),
       *prod_iprj.as_bytes(),
@@ -9397,7 +9397,7 @@ mod tests {
     ]
     .into_iter()
     .collect();
-    let overlay_queried: FxHashSet<[u8; 32]> =
+    let overlay_queried: FxHashSet<[u8; 64]> =
       [*prod_iprj.as_bytes()].into_iter().collect();
 
     let needed = close_compiled_demanded_for_params(

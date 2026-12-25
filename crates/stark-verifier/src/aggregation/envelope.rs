@@ -42,7 +42,7 @@ pub struct Witness {
   pub assumption_trees: [Vec<u8>; 3],
   pub axiom_trees: [Vec<u8>; 3],
   pub range: Range,
-  pub paths: Vec<([u8; 32], Vec<u8>)>,
+  pub paths: Vec<([u8; 64], Vec<u8>)>,
 }
 
 fn length(value: usize) -> Result<u64, String> {
@@ -110,7 +110,7 @@ impl Witness {
       }
       length(payload.len())?;
       size = size
-        .checked_add(40)
+        .checked_add(72)
         .and_then(|n| n.checked_add(payload.len()))
         .ok_or("aggregation envelope too large")?;
     }
@@ -156,7 +156,7 @@ fn claim_digest(bytes: &[u8], kind: u64) -> Result<[u64; 8], String> {
   Ok(digest)
 }
 
-fn leaf_addresses(bytes: &[u8]) -> Result<Vec<[u8; 32]>, String> {
+fn leaf_addresses(bytes: &[u8]) -> Result<Vec<[u8; 64]>, String> {
   let mut rest = bytes;
   let parsed = ixon::assumption_tree::AssumptionTree::get(&mut rest)?;
   if !rest.is_empty() {
@@ -240,12 +240,12 @@ impl<'a> Ordinary<'a> {
     Ok(())
   }
 
-  fn tree(&self, address: [u8; 32]) -> Result<Vec<u8>, String> {
+  fn tree(&self, address: [u8; 64]) -> Result<Vec<u8>, String> {
     self.keyed(5, &address.map(u64::from))
   }
 
-  fn address_preimage(&self, address: [u8; 32]) -> Result<Vec<u8>, String> {
-    let mut digest = [0u64; 8];
+  fn address_preimage(&self, address: [u8; 64]) -> Result<Vec<u8>, String> {
+    let mut digest = [0u64; 16];
     for (out, bytes) in digest.iter_mut().zip(address.as_chunks::<4>().0) {
       *out = u64::from(u32::from_le_bytes(*bytes));
     }
@@ -254,9 +254,9 @@ impl<'a> Ordinary<'a> {
 
   fn axiom_merge(
     &self,
-    left: Option<[u8; 32]>,
-    right: Option<[u8; 32]>,
-    output: Option<[u8; 32]>,
+    left: Option<[u8; 64]>,
+    right: Option<[u8; 64]>,
+    output: Option<[u8; 64]>,
   ) -> Result<[Vec<u8>; 3], String> {
     // Only two distinct nonempty axiom sets require opening any tree.
     if let (Some(l), Some(r)) = (left, right)
@@ -363,7 +363,7 @@ mod tests {
     shape: u8,
     aux: [u8; 2],
     blobs: &[Vec<u8>],
-    paths: &[([u8; 32], Vec<u8>)],
+    paths: &[([u8; 64], Vec<u8>)],
   ) -> Vec<u8> {
     assert_eq!(blobs.len(), 25);
     let mut bytes = vec![1, shape, aux[0], aux[1]];
@@ -383,8 +383,8 @@ mod tests {
   #[test]
   fn all_blob_positions_and_path_order_match_the_v1_wire_layout() {
     let field = |n: u8| vec![n, n + 1];
-    let lo = ([0u8; 32], vec![0]);
-    let hi = ([255u8; 32], vec![1, 9]);
+    let lo = ([0u8; 64], vec![0]);
+    let hi = ([255u8; 64], vec![1, 9]);
     let mut w = Witness {
       shape: 18,
       aux_kinds: [3, 4],
@@ -413,7 +413,7 @@ mod tests {
     );
     w.paths.push(lo);
     assert!(w.encode().unwrap_err().contains("duplicate"));
-    w.paths = vec![([9; 32], vec![])];
+    w.paths = vec![([9; 64], vec![])];
     assert!(w.encode().unwrap_err().contains("empty"));
     w.shape = 19;
     assert!(w.encode().unwrap_err().contains("unknown"));

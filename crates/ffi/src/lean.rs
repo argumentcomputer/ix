@@ -320,7 +320,7 @@ use rustc_hash::FxHashMap;
 #[derive(Default)]
 pub struct LeanBuildCache {
   /// Cached `Ix.Name` objects keyed by content hash.
-  pub names: FxHashMap<blake3::Hash, LeanIxName<LeanOwned>>,
+  pub names: FxHashMap<Address, LeanIxName<LeanOwned>>,
 }
 
 impl LeanBuildCache {
@@ -358,7 +358,7 @@ impl<R: LeanRef> LeanIxAddress<R> {
     let bytes = self.as_bytes();
     Address::from_slice(bytes).map_err(|e| {
       format!(
-        "invalid Lean Address length ({e}): expected 32 bytes, got {}",
+        "invalid Lean Address length ({e}): expected 64 bytes, got {}",
         bytes.len()
       )
     })
@@ -389,7 +389,7 @@ impl LeanIxName<LeanOwned> {
     let built = match name.as_data() {
       NameData::Anonymous(h) => {
         let ctor = LeanIxName::alloc(0);
-        ctor.set_obj(0, LeanIxAddress::build_hash(h));
+        ctor.set_obj(0, LeanIxAddress::build(h));
         ctor
       },
       NameData::Str(parent, s, h) => {
@@ -397,7 +397,7 @@ impl LeanIxName<LeanOwned> {
         let ctor = LeanIxName::alloc(1);
         ctor.set_obj(0, p_obj);
         ctor.set_obj(1, LeanString::new(s));
-        ctor.set_obj(2, LeanIxAddress::build_hash(h));
+        ctor.set_obj(2, LeanIxAddress::build(h));
         ctor
       },
       NameData::Num(parent, n, h) => {
@@ -405,7 +405,7 @@ impl LeanIxName<LeanOwned> {
         let ctor = LeanIxName::alloc(2);
         ctor.set_obj(0, p_obj);
         ctor.set_obj(1, LeanNat::from_nat(n));
-        ctor.set_obj(2, LeanIxAddress::build_hash(h));
+        ctor.set_obj(2, LeanIxAddress::build(h));
         ctor
       },
     };

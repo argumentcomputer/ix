@@ -21,6 +21,8 @@
 //!   `assumption_tree`, `role_table`, `host_admission`):** content-addressed
 //!   commitments and envelopes for IxVM, aggregation, and `ixck` replay.
 
+pub use ix_common::address::Address;
+
 pub mod assumption_tree;
 #[cfg(not(target_arch = "riscv64"))]
 mod binding_support;

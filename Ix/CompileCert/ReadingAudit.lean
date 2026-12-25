@@ -495,9 +495,12 @@ def emissionRuntime : Array Lean.Name :=
     ``Ix.CompileM.compileMutConstMember, ``Ix.CompileM.compileMutConstMembers,
     ``Ix.CompileM.compileMutConsts]
 
-/-- The builder's root extraction and write-back, which the reading proofs unfold. -/
+/-- The builder's root extraction, lightweight DAG sharing, and write-back, which the reading proofs unfold. -/
 def sharingRuntime : Array Lean.Name :=
-  #[``Ix.CompileM.buildConstantWithSharing, ``Ix.CompileM.withRootExprs,
+  #[``Ix.CompileM.buildConstantWithSharing, ``Ix.CompileM.dagShareRoots,
+    ``Ix.CompileM.dagInternRootsList, ``Ix.CompileM.dagIntern, ``Ix.CompileM.dagPush,
+    ``Ix.CompileM.addChildUses, ``Ix.CompileM.remapExpr, ``Ix.CompileM.dagCompactStep,
+    ``Ix.CompileM.dagCompactLoop, ``Ix.CompileM.withRootExprs,
     ``Ix.CompileM.constantInfoRootExprs, ``Ix.CompileM.mutConstRootExprs,
     ``Ix.CompileM.withRoots, ``Ix.CompileM.withMutConstRoots, ``Ix.CompileM.takeRoot,
     ``Ix.CompileM.takeRoots, ``Ix.CompileM.constantInfoRoots, ``Ix.CompileM.mutConstRoots]

@@ -6,10 +6,10 @@ use ixon::proof::Claim;
 use std::collections::BTreeSet;
 
 struct Roots {
-  subject: [u8; 32],
-  assumptions: Option<[u8; 32]>,
-  axioms: Option<[u8; 32]>,
-  binding: [u8; 32],
+  subject: [u8; 64],
+  assumptions: Option<[u8; 64]>,
+  axioms: Option<[u8; 64]>,
+  binding: [u8; 64],
   binding_assumed: bool,
   literal_class: bool,
 }
@@ -76,17 +76,17 @@ pub(super) fn project(
     }
   }
   if structural && witness.shape != 15 {
-    let left_asm: BTreeSet<[u8; 32]> = if roots[0].assumptions.is_some() {
+    let left_asm: BTreeSet<[u8; 64]> = if roots[0].assumptions.is_some() {
       leaf_addresses(&witness.assumption_trees[0])?.into_iter().collect()
     } else {
       BTreeSet::new()
     };
-    let right_asm: BTreeSet<[u8; 32]> = if roots[1].assumptions.is_some() {
+    let right_asm: BTreeSet<[u8; 64]> = if roots[1].assumptions.is_some() {
       leaf_addresses(&witness.assumption_trees[1])?.into_iter().collect()
     } else {
       BTreeSet::new()
     };
-    let out_asm: BTreeSet<[u8; 32]> = if roots[2].assumptions.is_some() {
+    let out_asm: BTreeSet<[u8; 64]> = if roots[2].assumptions.is_some() {
       leaf_addresses(&witness.assumption_trees[2])?.into_iter().collect()
     } else {
       BTreeSet::new()
@@ -185,16 +185,16 @@ mod tests {
     axioms: Option<u8>,
   ) -> Vec<u8> {
     let mut c = vec![0xe5, 4, 3];
-    c.extend([31; 32]);
-    c.extend([61; 32]);
+    c.extend([31; 64]);
+    c.extend([61; 64]);
     let optional = |out: &mut Vec<u8>, v: Option<u8>| {
       out.push(u8::from(v.is_some()));
       if let Some(x) = v {
-        out.extend([x; 32]);
+        out.extend([x; 64]);
       }
     };
     optional(&mut c, axioms);
-    c.extend([subject; 32]);
+    c.extend([subject; 64]);
     optional(&mut c, assumptions);
     c
   }
@@ -236,7 +236,7 @@ mod tests {
         stream(4, crate::digest_words(&right), &right),
       ];
       for i in 1..=9 {
-        data.push(stream(5, vec![u64::from(i); 32], &[i]));
+        data.push(stream(5, vec![u64::from(i); 64], &[i]));
       }
       let streams = Streams(data);
       let slots = Ordinary::new(&streams).unwrap();
@@ -263,7 +263,7 @@ mod tests {
     class_output[2] = 5;
     let catalog_claim = |root: u8| {
       let mut bytes = vec![0xe8, 0, 4, 3];
-      bytes.extend([root; 32]);
+      bytes.extend([root; 64]);
       bytes
     };
     let member_catalog = catalog_claim(18);
@@ -284,15 +284,15 @@ mod tests {
       ]);
       let mut w = Witness { shape, ..Default::default() };
       if shape == 15 {
-        // The standard child's binding address is [61; 32], packed as eight little-endian words.
-        data.0.push(stream(4, vec![0x3d3d3d3d; 8], &[88]));
+        // The standard child's binding address is [61; 64], packed as sixteen little-endian words.
+        data.0.push(stream(4, vec![0x3d3d3d3d; 16], &[88]));
         project(&Ordinary::new(&data).unwrap(), &mut w).unwrap();
         assert_eq!(w.extra_preimages, [vec![88], vec![], vec![]]);
         assert!(w.subject_trees.iter().all(Vec::is_empty));
       } else {
         data.0.extend([
-          stream(5, vec![18; 32], &[77]),
-          stream(5, vec![19; 32], &[78]),
+          stream(5, vec![18; 64], &[77]),
+          stream(5, vec![19; 64], &[78]),
         ]);
         catalog(&Ordinary::new(&data).unwrap(), &mut w).unwrap();
         assert_eq!(w.subject_trees, [vec![77], vec![], vec![78]]);
@@ -307,7 +307,7 @@ mod tests {
     let out = claim(3, Some(6), None);
     let leaf = |key: u8| {
       let mut bytes = vec![0xe2, 0];
-      bytes.extend([key; 32]);
+      bytes.extend([key; 64]);
       bytes
     };
     for shape in 6..=9u8 {
@@ -323,19 +323,19 @@ mod tests {
         stream(2, vec![2], &out),
         stream(4, crate::digest_words(&left), &left),
         stream(4, crate::digest_words(&right), &right),
-        stream(5, vec![4; 32], &leaf(21)),
-        stream(5, vec![5; 32], &leaf(77)),
-        stream(5, vec![6; 32], &leaf(21)),
-        stream(6, vec![66; 32], &[1]),
-        stream(6, vec![77; 32], &[1, 99]),
-        stream(6, vec![21; 32], &[0]),
+        stream(5, vec![4; 64], &leaf(21)),
+        stream(5, vec![5; 64], &leaf(77)),
+        stream(5, vec![6; 64], &leaf(21)),
+        stream(6, vec![66; 64], &[1]),
+        stream(6, vec![77; 64], &[1, 99]),
+        stream(6, vec![21; 64], &[0]),
       ]);
       let mut witness = Witness { shape, ..Default::default() };
       project(&Ordinary::new(&data).unwrap(), &mut witness).unwrap();
       assert!(witness.subject_trees.iter().all(Vec::is_empty));
       assert_eq!(
         witness.paths,
-        vec![([21; 32], vec![0]), ([77; 32], vec![1, 99])]
+        vec![([21; 64], vec![0]), ([77; 64], vec![1, 99])]
       );
       let mut missing = data;
       missing.0.pop();
@@ -356,7 +356,7 @@ mod tests {
     let out_drops_left = claim(3, Some(6), None);
     let leaf = |key: u8| {
       let mut bytes = vec![0xe2, 0];
-      bytes.extend([key; 32]);
+      bytes.extend([key; 64]);
       bytes
     };
     // Case 1: source == 0 (left-only leaf 77) dropped from output assumptions.
@@ -370,11 +370,11 @@ mod tests {
       stream(2, vec![2], &out_drops_left),
       stream(4, crate::digest_words(&left), &left),
       stream(4, crate::digest_words(&right), &right),
-      stream(5, vec![4; 32], &leaf(77)),
-      stream(5, vec![5; 32], &leaf(21)),
-      stream(5, vec![6; 32], &leaf(21)),
-      stream(6, vec![77; 32], &[1, 99]),
-      stream(6, vec![21; 32], &[0]),
+      stream(5, vec![4; 64], &leaf(77)),
+      stream(5, vec![5; 64], &leaf(21)),
+      stream(5, vec![6; 64], &leaf(21)),
+      stream(6, vec![77; 64], &[1, 99]),
+      stream(6, vec![21; 64], &[0]),
     ]);
     assert!(
       project(
@@ -396,9 +396,9 @@ mod tests {
       stream(2, vec![2], &out_empty),
       stream(4, crate::digest_words(&left), &left),
       stream(4, crate::digest_words(&right), &right),
-      stream(5, vec![4; 32], &leaf(21)),
-      stream(5, vec![5; 32], &leaf(21)),
-      stream(6, vec![21; 32], &[1, 99]),
+      stream(5, vec![4; 64], &leaf(21)),
+      stream(5, vec![5; 64], &leaf(21)),
+      stream(6, vec![21; 64], &[1, 99]),
     ]);
     assert!(
       project(
@@ -420,11 +420,11 @@ mod tests {
       stream(2, vec![2], &out_keeps_left),
       stream(4, crate::digest_words(&left), &left),
       stream(4, crate::digest_words(&right), &right),
-      stream(5, vec![4; 32], &leaf(21)),
-      stream(5, vec![5; 32], &leaf(77)),
-      stream(5, vec![6; 32], &leaf(21)),
-      stream(6, vec![21; 32], &[1, 99]),
-      stream(6, vec![77; 32], &[1, 99]),
+      stream(5, vec![4; 64], &leaf(21)),
+      stream(5, vec![5; 64], &leaf(77)),
+      stream(5, vec![6; 64], &leaf(21)),
+      stream(6, vec![21; 64], &[1, 99]),
+      stream(6, vec![77; 64], &[1, 99]),
     ]);
     assert!(
       project(
@@ -457,7 +457,7 @@ mod tests {
         stream(2, vec![2], &output),
         stream(4, crate::digest_words(&left), &left),
         stream(4, crate::digest_words(&right), &right),
-        stream(4, vec![0x3d3d3d3d; 8], &[88]),
+        stream(4, vec![0x3d3d3d3d; 16], &[88]),
       ]);
       assert!(
         project(
@@ -483,9 +483,9 @@ mod tests {
       stream(2, vec![2], &out),
       stream(4, crate::digest_words(&left), &left),
       stream(4, crate::digest_words(&right), &right),
-      stream(5, vec![1; 32], &[1]),
-      stream(5, vec![2; 32], &[2]),
-      stream(5, vec![3; 32], &[3]),
+      stream(5, vec![1; 64], &[1]),
+      stream(5, vec![2; 64], &[2]),
+      stream(5, vec![3; 64], &[3]),
     ]);
     let mut w = Witness { shape: 2, ..Default::default() };
     project(&Ordinary::new(&streams).unwrap(), &mut w).unwrap();

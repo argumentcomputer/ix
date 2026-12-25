@@ -7,7 +7,7 @@ use ixon::merkle::MerklePath;
 use rustc_hash::FxHashMap;
 
 pub struct OwnedTreeAdvice {
-  pub root: [u8; 32],
+  pub root: [u8; 64],
   pub bytes: Vec<u8>,
 }
 
@@ -32,7 +32,7 @@ pub fn path_payload(path: Option<&MerklePath>) -> Result<Vec<u8>, String> {
       "aggregate Merkle path has {length} steps (maximum 64)"
     ));
   }
-  let mut out = Vec::with_capacity(2 + path.len() * 33);
+  let mut out = Vec::with_capacity(2 + path.len() * 65);
   out.extend([1, length]);
   for (sibling, is_left) in path {
     out.push(if *is_left { 0 } else { 1 });
