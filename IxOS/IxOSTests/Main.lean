@@ -173,6 +173,24 @@ open IxOS
 /-- info: 'IxOS.Shell.runShellActor' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.Shell.runShellActor
 
+/-- info: 'IxOS.NativeMonitor.takeBytesFast_eq' does not depend on any axioms -/
+#guard_msgs in #print axioms IxOS.NativeMonitor.takeBytesFast_eq
+
+/-- info: 'IxOS.NativeMonitor.decodeImageFast_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NativeMonitor.decodeImageFast_eq
+
+/-- info: 'IxOS.NativeMonitor.canonicalImageBytesFast_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NativeMonitor.canonicalImageBytesFast_eq
+
+/-- info: 'IxOS.NativeMonitor.validateImageFast_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NativeMonitor.validateImageFast_eq
+
+/-- info: 'IxOS.NativeMonitor.admitImageFast_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NativeMonitor.admitImageFast_eq
+
+/-- info: 'IxOS.NativeMonitor.patchImageTextFast_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NativeMonitor.patchImageTextFast_eq
+
 /-- info: 'IxOS.HeapAbi.sealImmortalHeader_preserves_scan' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.HeapAbi.sealImmortalHeader_preserves_scan
 

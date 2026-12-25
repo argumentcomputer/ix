@@ -33,11 +33,16 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifndef IXOS_TENDER_NO_LEAN
 #include <lean/lean.h>
+#endif
 #include "ixos_abi.h"
+#include "tender_core.h"
 
+#ifndef IXOS_TENDER_NO_LEAN
 /* From blake3_mini.c */
 extern void ixos_blake3_256(const uint8_t *input, size_t len, uint8_t out[32]);
+#endif
 
 /* From trampoline.S */
 extern void ixos_trampoline_stub_0(void);
@@ -65,31 +70,10 @@ extern uint64_t ixos_call_ixcc_pure(uint64_t fn, uint64_t region, const uint64_t
                                     uint64_t *out_word);
 
 #define CODE_WINDOW_BYTES (2ULL * 1024ULL * 1024ULL * 1024ULL) /* 2 GiB */
-#define SLAB_BYTES        65536ULL
+#define SLAB_BYTES        IXOS_SLAB_BYTES
 #define MAX_SIPS          4096
 #define MAX_CORES         256
 #define MAX_RPC_SLOTS     512
-
-/* Request kind constants matching `IxOSDaemon/TenderFfi.lean`. */
-#define REQ_DISPATCH     1u
-#define REQ_YIELD        2u
-#define REQ_SLAB_ALLOC   3u
-#define REQ_SLAB_FREE    4u
-#define REQ_IPC_SEND     5u
-#define REQ_IPC_RECV     6u
-#define REQ_FREEZE_ARENA 7u
-#define REQ_DROP_ARENA   8u
-#define REQ_EXIT_SIP     9u
-#define REQ_LOOKUP_ENTRY 10u
-#define REQ_SPAWN        11u
-#define REQ_KILL_SIP     12u
-#define REQ_LOAD_CODE    13u
-#define REQ_OPEN_CHAN     14u
-#define REQ_SPAWN_TYPED   15u
-#define REQ_IPC_RECV_ANY  16u
-#define REQ_OPEN_CHAN_PEER 17u
-#define REQ_CTL_LINE      100u
-#define REQ_SHUTDOWN      255u
 
 /* Exact layout matching `trampoline.S`! (384 bytes: 14 GPRs + 16 XMMs + stub_or_ret + ret_rip) */
 typedef struct {
@@ -1203,8 +1187,9 @@ static void *ctl_thread_main(void *arg) {
                      (const uint8_t *)buf, (size_t)n, NULL, NULL, NULL, NULL, &reply);
             if (reply) {
                 size_t rlen = strlen(reply);
-                (void)write(cfd, reply, rlen);
-                (void)write(cfd, "\n", 1);
+                if (write(cfd, reply, rlen) < 0 || write(cfd, "\n", 1) < 0) {
+                    /* Client disconnected before reading reply. */
+                }
                 bool was_shutdown = (strncmp(reply, "OK SHUTTING_DOWN", 16) == 0);
                 free(reply);
                 if (was_shutdown) {
@@ -1240,17 +1225,16 @@ static void populate_trampoline_page(uint8_t *page) {
     }
 }
 
-/* ========================= Lean FFI Exports ========================= */
+/* ========================= Pure-C Tender Core API ========================= */
 
-LEAN_EXPORT lean_obj_res ixos_tender_nproc(lean_obj_arg u) {
-    (void)u;
+uint64_t ixos_tender_nproc_c(void) {
     long n = sysconf(_SC_NPROCESSORS_ONLN);
-    return lean_io_result_mk_ok(lean_box_uint64((uint64_t)(n > 0 ? n : 1)));
+    return (uint64_t)(n > 0 ? n : 1);
 }
 
-LEAN_EXPORT lean_obj_res ixos_tender_start(uint64_t num_cores, uint64_t num_slabs,
-                                           b_lean_obj_arg sock_path_obj,
-                                           b_lean_obj_arg store_dir_obj) {
+bool ixos_tender_start_c(uint64_t num_cores, uint64_t num_slabs,
+                         const char *sock_path, const char *store_dir,
+                         uint64_t *out_window_base, uint64_t *out_pool_base) {
     signal(SIGPIPE, SIG_IGN);
     memset(&G, 0, sizeof(G));
     if (num_cores == 0) num_cores = 1;
@@ -1260,9 +1244,8 @@ LEAN_EXPORT lean_obj_res ixos_tender_start(uint64_t num_cores, uint64_t num_slab
     G.fuel_quantum = 4096ULL;
     G.mount_root_fd = -1;
     G.listen_fd = -1;
-    const char *sdir = lean_string_cstr(store_dir_obj);
-    if (sdir && sdir[0] != '\0') {
-        snprintf(G.store_dir, sizeof(G.store_dir), "%s", sdir);
+    if (store_dir && store_dir[0] != '\0') {
+        snprintf(G.store_dir, sizeof(G.store_dir), "%s", store_dir);
     }
 
     pthread_mutex_init(&G.sip_lock, NULL);
@@ -1300,15 +1283,17 @@ LEAN_EXPORT lean_obj_res ixos_tender_start(uint64_t num_cores, uint64_t num_slab
     G.slab_pool = (uint8_t *)aligned_u;
 
     /* 3. Bind Unix domain socket for `ixosctl`. */
-    const char *spath = lean_string_cstr(sock_path_obj);
-    snprintf(G.socket_path, sizeof(G.socket_path), "%s", spath);
+    if (!sock_path || sock_path[0] == '\0') goto fail;
+    size_t spath_len = strlen(sock_path);
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    if (spath_len >= sizeof(addr.sun_path) || spath_len >= sizeof(G.socket_path)) goto fail;
+    memcpy(G.socket_path, sock_path, spath_len + 1);
     unlink(G.socket_path);
     G.listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (G.listen_fd < 0) goto fail;
-    struct sockaddr_un addr;
-    memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", G.socket_path);
+    memcpy(addr.sun_path, G.socket_path, spath_len + 1);
     if (bind(G.listen_fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) goto fail;
     if (listen(G.listen_fd, 64) != 0) goto fail;
 
@@ -1320,43 +1305,37 @@ LEAN_EXPORT lean_obj_res ixos_tender_start(uint64_t num_cores, uint64_t num_slab
     }
     if (pthread_create(&G.ctl_thread, NULL, ctl_thread_main, NULL) != 0) goto fail;
 
-    lean_object *pair = lean_alloc_ctor(0, 2, 0);
-    lean_ctor_set(pair, 0, lean_box_uint64((uint64_t)(uintptr_t)G.code_window));
-    lean_ctor_set(pair, 1, lean_box_uint64((uint64_t)(uintptr_t)G.slab_pool));
-    return lean_io_result_mk_ok(pair);
+    if (out_window_base) *out_window_base = (uint64_t)(uintptr_t)G.code_window;
+    if (out_pool_base)   *out_pool_base   = (uint64_t)(uintptr_t)G.slab_pool;
+    return true;
 
-fail: ;
-    lean_object *z = lean_alloc_ctor(0, 2, 0);
-    lean_ctor_set(z, 0, lean_box_uint64(0));
-    lean_ctor_set(z, 1, lean_box_uint64(0));
-    return lean_io_result_mk_ok(z);
+fail:
+    if (out_window_base) *out_window_base = 0;
+    if (out_pool_base)   *out_pool_base   = 0;
+    return false;
 }
 
-LEAN_EXPORT lean_obj_res ixos_tender_set_fuel_quantum(uint64_t quantum) {
+void ixos_tender_set_fuel_quantum_c(uint64_t quantum) {
     G.fuel_quantum = (quantum > 0ULL) ? quantum : 1ULL;
-    return lean_io_result_mk_ok(lean_box(0));
 }
 
-LEAN_EXPORT lean_obj_res ixos_tender_set_mount(b_lean_obj_arg mount_dir_obj, uint8_t read_only) {
-    const char *mdir = lean_string_cstr(mount_dir_obj);
-    if (!mdir || mdir[0] == '\0') return lean_io_result_mk_ok(lean_box(0));
-    int fd = open(mdir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (fd < 0) return lean_io_result_mk_ok(lean_box(0));
+bool ixos_tender_set_mount_c(const char *mount_dir, bool read_only) {
+    if (!mount_dir || mount_dir[0] == '\0') return false;
+    int fd = open(mount_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return false;
     if (G.mount_root_fd >= 0) close(G.mount_root_fd);
     G.mount_root_fd = fd;
-    G.mount_ro = (read_only != 0);
-    return lean_io_result_mk_ok(lean_box(1));
+    G.mount_ro = read_only;
+    return true;
 }
 
-LEAN_EXPORT lean_obj_res ixos_tender_set_fs_holder(uint8_t has_holder, uint64_t sip_id) {
+void ixos_tender_set_fs_holder_c(bool has_holder, uint64_t sip_id) {
     G.fs_holder_sip = sip_id;
     __sync_synchronize();
-    G.has_fs_holder = (has_holder != 0);
-    return lean_io_result_mk_ok(lean_box(0));
+    G.has_fs_holder = has_holder;
 }
 
-LEAN_EXPORT lean_obj_res ixos_tender_next_req(lean_obj_arg u) {
-    (void)u;
+void ixos_tender_next_req_c(IxosTenderReq *out) {
     pthread_mutex_lock(&G.mbox_lock);
     while (!G.q_head) {
         pthread_cond_wait(&G.mbox_cv, &G.mbox_lock);
@@ -1366,17 +1345,163 @@ LEAN_EXPORT lean_obj_res ixos_tender_next_req(lean_obj_arg u) {
     if (!G.q_head) G.q_tail = NULL;
     slot->next = NULL;
 
-    uint64_t req_id = slot->req_id;
-    uint32_t kind   = slot->kind;
-    uint64_t core   = slot->core_id;
-    uint64_t sip    = slot->sip_id;
-    uint64_t a0 = slot->a0, a1 = slot->a1, a2 = slot->a2;
-    uint64_t a3 = slot->a3, a4 = slot->a4, a5 = slot->a5;
-    lean_object *ba = lean_alloc_sarray(1, slot->payload_len, slot->payload_len);
+    out->req_id  = slot->req_id;
+    out->kind    = slot->kind;
+    out->core_id = slot->core_id;
+    out->sip_id  = slot->sip_id;
+    out->a0      = slot->a0;
+    out->a1      = slot->a1;
+    out->a2      = slot->a2;
+    out->a3      = slot->a3;
+    out->a4      = slot->a4;
+    out->a5      = slot->a5;
     if (slot->payload && slot->payload_len > 0) {
-        memcpy(lean_sarray_cptr(ba), slot->payload, slot->payload_len);
+        uint8_t *copy = (uint8_t *)malloc(slot->payload_len);
+        if (copy) {
+            memcpy(copy, slot->payload, slot->payload_len);
+            out->payload     = copy;
+            out->payload_len = slot->payload_len;
+        } else {
+            out->payload     = NULL;
+            out->payload_len = 0;
+        }
+    } else {
+        out->payload     = NULL;
+        out->payload_len = 0;
     }
     pthread_mutex_unlock(&G.mbox_lock);
+}
+
+void ixos_tender_reply_c(uint64_t req_id, int64_t status,
+                         uint64_t r0, uint64_t r1, uint64_t r2,
+                         const char *text, bool wake_workers) {
+    pthread_mutex_lock(&G.mbox_lock);
+    for (int i = 0; i < MAX_RPC_SLOTS; i++) {
+        if (G.slots[i].in_use && G.slots[i].req_id == req_id) {
+            G.slots[i].resp_status = status;
+            G.slots[i].resp_r0 = r0;
+            G.slots[i].resp_r1 = r1;
+            G.slots[i].resp_r2 = r2;
+            if (text && text[0] != '\0') G.slots[i].resp_text = strdup(text);
+            G.slots[i].done = true;
+            pthread_cond_signal(&G.slots[i].reply_cv);
+            break;
+        }
+    }
+    if (wake_workers) {
+        G.runnable_epoch++;
+        pthread_cond_broadcast(&G.runnable_cv);
+    }
+    pthread_mutex_unlock(&G.mbox_lock);
+}
+
+uint64_t ixos_tender_next_load_base_c(void) {
+    return (uint64_t)(uintptr_t)(G.code_window + G.code_bump);
+}
+
+bool ixos_tender_map_module_c(uint64_t load_base,
+                              const uint8_t *text, size_t text_len,
+                              const uint8_t *rodata, size_t rodata_len) {
+    if ((text_len > 0 && !text) || (rodata_len > 0 && !rodata)) {
+        return false;
+    }
+    size_t text_pages = align_up_sz(text_len, 4096);
+    size_t rodata_pages = align_up_sz(rodata_len, 4096);
+    size_t total = text_pages + rodata_pages;
+
+    uint64_t expected = (uint64_t)(uintptr_t)(G.code_window + G.code_bump);
+    if (load_base != expected || G.code_bump + total > CODE_WINDOW_BYTES) {
+        return false;
+    }
+
+    uint8_t *dst = G.code_window + G.code_bump;
+    if (mprotect(dst, total, PROT_READ | PROT_WRITE) != 0) {
+        return false;
+    }
+    memset(dst, 0x90, text_pages);
+    if (text_len > 0) {
+        memcpy(dst, text, text_len);
+    }
+    if (rodata_pages > 0) {
+        memset(dst + text_pages, 0, rodata_pages);
+        if (rodata_len > 0) {
+            memcpy(dst + text_pages, rodata, rodata_len);
+        }
+    }
+    /* Enforce W^X: .text = RX, .rodata = R (non-executable, non-writable). */
+    if (mprotect(dst, text_pages, PROT_READ | PROT_EXEC) != 0) {
+        return false;
+    }
+    if (rodata_pages > 0) {
+        if (mprotect(dst + text_pages, rodata_pages, PROT_READ) != 0) {
+            return false;
+        }
+    }
+    G.code_bump += total;
+    return true;
+}
+
+void ixos_tender_slab_protect_c(uint64_t slab_idx, uint64_t prot_mode, bool scrub) {
+    if (slab_idx < G.num_slabs && G.slab_pool) {
+        uint8_t *addr = G.slab_pool + slab_idx * SLAB_BYTES;
+        if (scrub) {
+            (void)mprotect(addr, SLAB_BYTES, PROT_READ | PROT_WRITE);
+            memset(addr, 0, SLAB_BYTES);
+        }
+        int prot = PROT_NONE;
+        if (prot_mode == IXOS_PROT_READ) prot = PROT_READ;
+        else if (prot_mode == IXOS_PROT_RW) prot = PROT_READ | PROT_WRITE;
+        (void)mprotect(addr, SLAB_BYTES, prot);
+    }
+}
+
+#ifndef IXOS_TENDER_NO_LEAN
+/* ========================= Lean FFI Exports ========================= */
+
+LEAN_EXPORT lean_obj_res ixos_tender_nproc(lean_obj_arg u) {
+    (void)u;
+    return lean_io_result_mk_ok(lean_box_uint64(ixos_tender_nproc_c()));
+}
+
+LEAN_EXPORT lean_obj_res ixos_tender_start(uint64_t num_cores, uint64_t num_slabs,
+                                           b_lean_obj_arg sock_path_obj,
+                                           b_lean_obj_arg store_dir_obj) {
+    uint64_t win_base = 0, pool_base = 0;
+    (void)ixos_tender_start_c(num_cores, num_slabs,
+                              lean_string_cstr(sock_path_obj),
+                              lean_string_cstr(store_dir_obj),
+                              &win_base, &pool_base);
+    lean_object *pair = lean_alloc_ctor(0, 2, 0);
+    lean_ctor_set(pair, 0, lean_box_uint64(win_base));
+    lean_ctor_set(pair, 1, lean_box_uint64(pool_base));
+    return lean_io_result_mk_ok(pair);
+}
+
+LEAN_EXPORT lean_obj_res ixos_tender_set_fuel_quantum(uint64_t quantum) {
+    ixos_tender_set_fuel_quantum_c(quantum);
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+LEAN_EXPORT lean_obj_res ixos_tender_set_mount(b_lean_obj_arg mount_dir_obj, uint8_t read_only) {
+    bool ok = ixos_tender_set_mount_c(lean_string_cstr(mount_dir_obj), read_only != 0);
+    return lean_io_result_mk_ok(lean_box(ok ? 1 : 0));
+}
+
+LEAN_EXPORT lean_obj_res ixos_tender_set_fs_holder(uint8_t has_holder, uint64_t sip_id) {
+    ixos_tender_set_fs_holder_c(has_holder != 0, sip_id);
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+LEAN_EXPORT lean_obj_res ixos_tender_next_req(lean_obj_arg u) {
+    (void)u;
+    IxosTenderReq r;
+    ixos_tender_next_req_c(&r);
+
+    lean_object *ba = lean_alloc_sarray(1, r.payload_len, r.payload_len);
+    if (r.payload && r.payload_len > 0) {
+        memcpy(lean_sarray_cptr(ba), r.payload, r.payload_len);
+    }
+    free(r.payload);
 
     /*
      * Lean 4 structure layout for `TenderReq`:
@@ -1398,102 +1523,47 @@ LEAN_EXPORT lean_obj_res ixos_tender_next_req(lean_obj_arg u) {
      */
     lean_object *obj = lean_alloc_ctor(0, 1, 9 * 8 + 4);
     lean_ctor_set(obj, 0, ba);
-    lean_ctor_set_uint64(obj, sizeof(void *) + 0,  req_id);
-    lean_ctor_set_uint64(obj, sizeof(void *) + 8,  core);
-    lean_ctor_set_uint64(obj, sizeof(void *) + 16, sip);
-    lean_ctor_set_uint64(obj, sizeof(void *) + 24, a0);
-    lean_ctor_set_uint64(obj, sizeof(void *) + 32, a1);
-    lean_ctor_set_uint64(obj, sizeof(void *) + 40, a2);
-    lean_ctor_set_uint64(obj, sizeof(void *) + 48, a3);
-    lean_ctor_set_uint64(obj, sizeof(void *) + 56, a4);
-    lean_ctor_set_uint64(obj, sizeof(void *) + 64, a5);
-    lean_ctor_set_uint32(obj, sizeof(void *) + 72, kind);
+    lean_ctor_set_uint64(obj, sizeof(void *) + 0,  r.req_id);
+    lean_ctor_set_uint64(obj, sizeof(void *) + 8,  r.core_id);
+    lean_ctor_set_uint64(obj, sizeof(void *) + 16, r.sip_id);
+    lean_ctor_set_uint64(obj, sizeof(void *) + 24, r.a0);
+    lean_ctor_set_uint64(obj, sizeof(void *) + 32, r.a1);
+    lean_ctor_set_uint64(obj, sizeof(void *) + 40, r.a2);
+    lean_ctor_set_uint64(obj, sizeof(void *) + 48, r.a3);
+    lean_ctor_set_uint64(obj, sizeof(void *) + 56, r.a4);
+    lean_ctor_set_uint64(obj, sizeof(void *) + 64, r.a5);
+    lean_ctor_set_uint32(obj, sizeof(void *) + 72, r.kind);
     return lean_io_result_mk_ok(obj);
 }
 
 LEAN_EXPORT lean_obj_res ixos_tender_reply(uint64_t req_id, uint64_t status_u64,
                                            uint64_t r0, uint64_t r1, uint64_t r2,
                                            b_lean_obj_arg text_obj, uint8_t wake_workers) {
-    pthread_mutex_lock(&G.mbox_lock);
-    for (int i = 0; i < MAX_RPC_SLOTS; i++) {
-        if (G.slots[i].in_use && G.slots[i].req_id == req_id) {
-            G.slots[i].resp_status = (int64_t)status_u64;
-            G.slots[i].resp_r0 = r0;
-            G.slots[i].resp_r1 = r1;
-            G.slots[i].resp_r2 = r2;
-            const char *s = lean_string_cstr(text_obj);
-            if (s && s[0] != '\0') G.slots[i].resp_text = strdup(s);
-            G.slots[i].done = true;
-            pthread_cond_signal(&G.slots[i].reply_cv);
-            break;
-        }
-    }
-    if (wake_workers) {
-        G.runnable_epoch++;
-        pthread_cond_broadcast(&G.runnable_cv);
-    }
-    pthread_mutex_unlock(&G.mbox_lock);
+    ixos_tender_reply_c(req_id, (int64_t)status_u64, r0, r1, r2,
+                        lean_string_cstr(text_obj), wake_workers != 0);
     return lean_io_result_mk_ok(lean_box(0));
 }
 
 LEAN_EXPORT lean_obj_res ixos_tender_next_load_base(lean_obj_arg u) {
     (void)u;
-    uint64_t addr = (uint64_t)(uintptr_t)(G.code_window + G.code_bump);
-    return lean_io_result_mk_ok(lean_box_uint64(addr));
+    return lean_io_result_mk_ok(lean_box_uint64(ixos_tender_next_load_base_c()));
 }
 
 LEAN_EXPORT lean_obj_res ixos_tender_map_module(uint64_t load_base,
                                                 b_lean_obj_arg text_ba,
                                                 b_lean_obj_arg rodata_ba) {
-    size_t text_len = lean_sarray_size(text_ba);
-    size_t rodata_len = lean_sarray_size(rodata_ba);
-    size_t text_pages = align_up_sz(text_len, 4096);
-    size_t rodata_pages = align_up_sz(rodata_len, 4096);
-    size_t total = text_pages + rodata_pages;
-
-    uint64_t expected = (uint64_t)(uintptr_t)(G.code_window + G.code_bump);
-    if (load_base != expected || G.code_bump + total > CODE_WINDOW_BYTES) {
-        return lean_io_result_mk_ok(lean_box(0));
-    }
-
-    uint8_t *dst = G.code_window + G.code_bump;
-    if (mprotect(dst, total, PROT_READ | PROT_WRITE) != 0) {
-        return lean_io_result_mk_ok(lean_box(0));
-    }
-    memset(dst, 0x90, text_pages);
-    memcpy(dst, lean_sarray_cptr(text_ba), text_len);
-    if (rodata_pages > 0) {
-        memset(dst + text_pages, 0, rodata_pages);
-        memcpy(dst + text_pages, lean_sarray_cptr(rodata_ba), rodata_len);
-    }
-    /* Enforce W^X: .text = RX, .rodata = R (non-executable, non-writable). */
-    if (mprotect(dst, text_pages, PROT_READ | PROT_EXEC) != 0) {
-        return lean_io_result_mk_ok(lean_box(0));
-    }
-    if (rodata_pages > 0) {
-        if (mprotect(dst + text_pages, rodata_pages, PROT_READ) != 0) {
-            return lean_io_result_mk_ok(lean_box(0));
-        }
-    }
-    G.code_bump += total;
-    return lean_io_result_mk_ok(lean_box(1));
+    bool ok = ixos_tender_map_module_c(load_base,
+                                       lean_sarray_cptr(text_ba), lean_sarray_size(text_ba),
+                                       lean_sarray_cptr(rodata_ba), lean_sarray_size(rodata_ba));
+    return lean_io_result_mk_ok(lean_box(ok ? 1 : 0));
 }
 
 LEAN_EXPORT lean_obj_res ixos_tender_slab_protect(uint64_t slab_idx, uint64_t prot_mode,
                                                   uint8_t scrub) {
-    if (slab_idx < G.num_slabs && G.slab_pool) {
-        uint8_t *addr = G.slab_pool + slab_idx * SLAB_BYTES;
-        if (scrub) {
-            (void)mprotect(addr, SLAB_BYTES, PROT_READ | PROT_WRITE);
-            memset(addr, 0, SLAB_BYTES);
-        }
-        int prot = PROT_NONE;
-        if (prot_mode == 1) prot = PROT_READ;
-        else if (prot_mode == 2) prot = PROT_READ | PROT_WRITE;
-        (void)mprotect(addr, SLAB_BYTES, prot);
-    }
+    ixos_tender_slab_protect_c(slab_idx, prot_mode, scrub != 0);
     return lean_io_result_mk_ok(lean_box(0));
 }
+#endif /* IXOS_TENDER_NO_LEAN */
 
 /*
  * Native `.monadicStep` coroutine runner for IxCC-compiled Lean `StepMachine` roots
@@ -1504,7 +1574,8 @@ LEAN_EXPORT lean_obj_res ixos_tender_slab_protect(uint64_t slab_idx, uint64_t pr
 static void step_flush_buf(uint64_t fd, char *buf, size_t *len) {
     if (*len > 0) {
         typedef int64_t (*io_stub_fn)(uint64_t, uint64_t, const void *, uint64_t);
-        ((io_stub_fn)ixos_trampoline_stub_7)(IXOS_IO_WRITE, fd, buf, (uint64_t)(*len));
+        io_stub_fn do_io = (io_stub_fn)ixos_trampoline_stub_7;
+        (void)do_io(IXOS_IO_WRITE, fd, buf, (uint64_t)(*len));
         *len = 0;
     }
 }
@@ -4019,19 +4090,18 @@ static uint64_t ixos_step_machine_entry(void *region_ptr, uint64_t entry_addr,
     return exit_code;
 }
 
-LEAN_EXPORT lean_obj_res ixos_tender_prepare_sip(uint64_t sip_id, uint64_t entry_addr,
-                                                 uint64_t init_addr, uint64_t region_base,
-                                                 uint64_t stack_size,
-                                                 uint64_t a0, uint64_t a1, uint64_t a2,
-                                                 uint64_t a3, uint64_t a4,
-                                                 uint64_t entry_kind,
-                                                 b_lean_obj_arg arg_blob_obj) {
-    if (sip_id >= MAX_SIPS) return lean_io_result_mk_ok(lean_box_uint64(0));
+uint64_t ixos_tender_prepare_sip_c(uint64_t sip_id, uint64_t entry_addr,
+                                   uint64_t init_addr, uint64_t region_base,
+                                   uint64_t stack_size,
+                                   uint64_t a0, uint64_t a1, uint64_t a2,
+                                   uint64_t a3, uint64_t a4,
+                                   uint64_t entry_kind, const char *arg_blob) {
+    if (sip_id >= MAX_SIPS) return 0;
     size_t ssz = align_up_sz((size_t)(stack_size < 16384 ? 16384 : stack_size), 4096);
     size_t total = ssz + 4096; /* bottom 4 KiB PROT_NONE guard page */
     uint8_t *mem = (uint8_t *)mmap(NULL, total, PROT_READ | PROT_WRITE,
                                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (mem == MAP_FAILED) return lean_io_result_mk_ok(lean_box_uint64(0));
+    if (mem == MAP_FAILED) return 0;
     (void)mprotect(mem, 4096, PROT_NONE);
 
     /* Initialize IxCC.Rt.Layout ctx block at `region_base + 64`. */
@@ -4045,8 +4115,7 @@ LEAN_EXPORT lean_obj_res ixos_tender_prepare_sip(uint64_t sip_id, uint64_t entry
         ctx[-2] = G.fuel_quantum;        /* ctx - 16: fuelRemaining */
     }
 
-    const char *blob_cstr = lean_string_cstr(arg_blob_obj);
-    char *blob_dup = (blob_cstr && blob_cstr[0] != '\0') ? strdup(blob_cstr) : NULL;
+    char *blob_dup = (arg_blob && arg_blob[0] != '\0') ? strdup(arg_blob) : NULL;
 
     /* Build initial 128-byte SipFrame at top of coroutine stack. */
     uint8_t *stack_top = mem + total;
@@ -4117,10 +4186,10 @@ LEAN_EXPORT lean_obj_res ixos_tender_prepare_sip(uint64_t sip_id, uint64_t entry
     slot->step_a3 = a3;
     pthread_mutex_unlock(&G.sip_lock);
 
-    return lean_io_result_mk_ok(lean_box_uint64((uint64_t)(uintptr_t)(mem + 4096)));
+    return (uint64_t)(uintptr_t)(mem + 4096);
 }
 
-LEAN_EXPORT lean_obj_res ixos_tender_destroy_sip(uint64_t sip_id) {
+void ixos_tender_destroy_sip_c(uint64_t sip_id) {
     if (sip_id < MAX_SIPS) {
         pthread_mutex_lock(&G.sip_lock);
         G.sips[sip_id].active = false;
@@ -4129,29 +4198,9 @@ LEAN_EXPORT lean_obj_res ixos_tender_destroy_sip(uint64_t sip_id) {
         G.sips[sip_id].fuel_debt_pending = false;
         pthread_mutex_unlock(&G.sip_lock);
     }
-    return lean_io_result_mk_ok(lean_box(0));
 }
 
-LEAN_EXPORT lean_obj_res ixos_tender_blake3(b_lean_obj_arg ba) {
-    uint8_t out[32];
-    ixos_blake3_256(lean_sarray_cptr(ba), lean_sarray_size(ba), out);
-    uint64_t w[4];
-    memcpy(w, out, 32);
-    /* Return nested pair (w0, (w1, (w2, w3))) */
-    lean_object *p3 = lean_alloc_ctor(0, 2, 0);
-    lean_ctor_set(p3, 0, lean_box_uint64(w[2]));
-    lean_ctor_set(p3, 1, lean_box_uint64(w[3]));
-    lean_object *p2 = lean_alloc_ctor(0, 2, 0);
-    lean_ctor_set(p2, 0, lean_box_uint64(w[1]));
-    lean_ctor_set(p2, 1, p3);
-    lean_object *p1 = lean_alloc_ctor(0, 2, 0);
-    lean_ctor_set(p1, 0, lean_box_uint64(w[0]));
-    lean_ctor_set(p1, 1, p2);
-    return lean_io_result_mk_ok(p1);
-}
-
-LEAN_EXPORT lean_obj_res ixos_tender_stop(lean_obj_arg u) {
-    (void)u;
+void ixos_tender_stop_c(void) {
     pthread_mutex_lock(&G.mbox_lock);
     G.shutting_down = true;
     G.q_head = G.q_tail = NULL;
@@ -4203,6 +4252,49 @@ LEAN_EXPORT lean_obj_res ixos_tender_stop(lean_obj_arg u) {
         G.mount_root_fd = -1;
     }
     if (G.socket_path[0] != '\0') unlink(G.socket_path);
+}
+
+#ifndef IXOS_TENDER_NO_LEAN
+LEAN_EXPORT lean_obj_res ixos_tender_prepare_sip(uint64_t sip_id, uint64_t entry_addr,
+                                                 uint64_t init_addr, uint64_t region_base,
+                                                 uint64_t stack_size,
+                                                 uint64_t a0, uint64_t a1, uint64_t a2,
+                                                 uint64_t a3, uint64_t a4,
+                                                 uint64_t entry_kind,
+                                                 b_lean_obj_arg arg_blob_obj) {
+    uint64_t stack_base = ixos_tender_prepare_sip_c(sip_id, entry_addr, init_addr,
+                                                    region_base, stack_size,
+                                                    a0, a1, a2, a3, a4, entry_kind,
+                                                    lean_string_cstr(arg_blob_obj));
+    return lean_io_result_mk_ok(lean_box_uint64(stack_base));
+}
+
+LEAN_EXPORT lean_obj_res ixos_tender_destroy_sip(uint64_t sip_id) {
+    ixos_tender_destroy_sip_c(sip_id);
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+LEAN_EXPORT lean_obj_res ixos_tender_blake3(b_lean_obj_arg ba) {
+    uint8_t out[32];
+    ixos_blake3_256(lean_sarray_cptr(ba), lean_sarray_size(ba), out);
+    uint64_t w[4];
+    memcpy(w, out, 32);
+    /* Return nested pair (w0, (w1, (w2, w3))) */
+    lean_object *p3 = lean_alloc_ctor(0, 2, 0);
+    lean_ctor_set(p3, 0, lean_box_uint64(w[2]));
+    lean_ctor_set(p3, 1, lean_box_uint64(w[3]));
+    lean_object *p2 = lean_alloc_ctor(0, 2, 0);
+    lean_ctor_set(p2, 0, lean_box_uint64(w[1]));
+    lean_ctor_set(p2, 1, p3);
+    lean_object *p1 = lean_alloc_ctor(0, 2, 0);
+    lean_ctor_set(p1, 0, lean_box_uint64(w[0]));
+    lean_ctor_set(p1, 1, p2);
+    return lean_io_result_mk_ok(p1);
+}
+
+LEAN_EXPORT lean_obj_res ixos_tender_stop(lean_obj_arg u) {
+    (void)u;
+    ixos_tender_stop_c();
     return lean_io_result_mk_ok(lean_box(0));
 }
 
@@ -4222,8 +4314,9 @@ LEAN_EXPORT lean_obj_res ixos_ctl_send(b_lean_obj_arg sock_path_obj, b_lean_obj_
         return lean_io_result_mk_ok(lean_mk_string("ERR connect() failed (is ixosd running?)"));
     }
     size_t len = strlen(line);
-    (void)write(fd, line, len);
-    (void)write(fd, "\n", 1);
+    if (write(fd, line, len) < 0 || write(fd, "\n", 1) < 0) {
+        /* Proceed to shutdown/read so caller gets any error/EOF cleanly. */
+    }
     shutdown(fd, SHUT_WR);
 
     char resp[16384];
@@ -4238,3 +4331,4 @@ LEAN_EXPORT lean_obj_res ixos_ctl_send(b_lean_obj_arg sock_path_obj, b_lean_obj_
     close(fd);
     return lean_io_result_mk_ok(lean_mk_string(resp));
 }
+#endif /* IXOS_TENDER_NO_LEAN */

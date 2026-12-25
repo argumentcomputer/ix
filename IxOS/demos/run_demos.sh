@@ -15,6 +15,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="$ROOT/.lake/build/bin"
+DAEMON="${IXOSD_BIN:-$BIN/ixosd}"
 TMP="$(mktemp -d /tmp/ixos-demo.XXXXXX)"
 SOCK="$TMP/ixosd.sock"
 PROD_SOCK="$TMP/ixosd-prod.sock"
@@ -77,7 +78,7 @@ cc -c $CFLAGS "$ROOT/demos/multicore_ipc_sip.c" -o "$TMP/ipc_demo.o"
 
 echo ""
 echo "=== 5. Negative control: default production ixosd rejects unsigned .ixsip ==="
-"$BIN/ixosd" --cores 2 --slabs 16 --socket "$PROD_SOCK" &
+"$DAEMON" --cores 2 --slabs 16 --socket "$PROD_SOCK" &
 DAEMON_PID=$!
 for _ in $(seq 1 50); do [[ -S "$PROD_SOCK" ]] && break; sleep 0.05; done
 if "$BIN/ixosctl" --socket "$PROD_SOCK" load "$TMP/hello.ixsip"; then
@@ -91,7 +92,7 @@ DAEMON_PID=""
 echo ""
 echo "=== 6. Start living multi-core ixosd daemon (4 CPU cores, 64 slabs) ==="
 DAEMON_LOG="$TMP/daemon.log"
-"$BIN/ixosd" --cores 4 --slabs 64 --socket "$SOCK" --dev-allow-unsigned > >(tee "$DAEMON_LOG") 2>&1 &
+"$DAEMON" --cores 4 --slabs 64 --socket "$SOCK" --dev-allow-unsigned > >(tee "$DAEMON_LOG") 2>&1 &
 DAEMON_PID=$!
 for _ in $(seq 1 50); do [[ -S "$SOCK" ]] && break; sleep 0.05; done
 

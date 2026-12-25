@@ -13,3 +13,4 @@ import IxOS.Monitor
 import IxOS.Proof
 import IxOS.FormatProof
 import IxOS.RtMBridge
+import IxOS.NativeMonitor

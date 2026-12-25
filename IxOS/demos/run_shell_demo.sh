@@ -14,6 +14,7 @@ fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="$ROOT/.lake/build/bin"
+DAEMON="${IXOSD_BIN:-$BIN/ixosd}"
 TMP="$(mktemp -d /tmp/ixos-shell.XXXXXX)"
 SOCK="$TMP/ixosd.sock"
 DAEMON_PID=""
@@ -90,7 +91,7 @@ bootstrap_runtime() {
 if [[ "$INTERACTIVE" -eq 1 ]]; then
     echo "=== Starting interactive 4-core IxOS runtime + Shell SIP + Catalog/Store SIP ==="
     bootstrap_runtime &
-    "$BIN/ixosd" --cores 4 --slabs 64 --socket "$SOCK" --store-dir "$TMP/store" --dev-allow-unsigned &
+    "$DAEMON" --cores 4 --slabs 64 --socket "$SOCK" --store-dir "$TMP/store" --dev-allow-unsigned &
     DAEMON_PID=$!
     # Wait until the Shell SIP exits (`quit` or Ctrl-D), then shut down ixosd cleanly.
     sleep 0.5
@@ -108,7 +109,7 @@ echo "=== Starting 4-core ixosd with Shell SIP (sip=0) + Catalog/Store SIP (sip=
 DAEMON_LOG="$TMP/daemon.log"
 mkfifo "$TMP/in.fifo"
 # Keep FIFO open for writing on fd 3 while ixosd reads from it as stdin.
-"$BIN/ixosd" --cores 4 --slabs 64 --socket "$SOCK" --store-dir "$TMP/store" --dev-allow-unsigned < "$TMP/in.fifo" > >(tee "$DAEMON_LOG") 2>&1 &
+"$DAEMON" --cores 4 --slabs 64 --socket "$SOCK" --store-dir "$TMP/store" --dev-allow-unsigned < "$TMP/in.fifo" > >(tee "$DAEMON_LOG") 2>&1 &
 DAEMON_PID=$!
 exec 3>"$TMP/in.fifo"
 

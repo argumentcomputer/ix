@@ -27,7 +27,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PACK="$ROOT/.lake/build/bin/ixos-compile"
-DAEMON="$ROOT/.lake/build/bin/ixosd"
+DAEMON="${IXOSD_BIN:-$ROOT/.lake/build/bin/ixosd}"
 CTL="$ROOT/.lake/build/bin/ixosctl"
 
 TMP="$(mktemp -d /tmp/ixos-linux-fs.XXXXXX)"

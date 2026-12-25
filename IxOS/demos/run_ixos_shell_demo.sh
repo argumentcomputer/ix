@@ -30,7 +30,7 @@ BIN="$ROOT/.lake/build/bin"
 IX="$REPO_ROOT/.lake/build/bin/ix"
 IXCC="$REPO_ROOT/IxCC/.lake/build/bin/ixcc"
 PACK="$BIN/ixos-compile"
-DAEMON="$BIN/ixosd"
+DAEMON="${IXOSD_BIN:-$BIN/ixosd}"
 CTL="$BIN/ixosctl"
 
 if [[ ! -x "$IX" || ! -x "$IXCC" ]]; then
