@@ -727,6 +727,7 @@ import IxCC.X86.Exe.Thread.IxckNativeElf
 import IxCC.X86.Exe.Thread.ConIxNativeElf
 import IxCC.Verifiers.ConIxVerify
 import IxCC.Bootstrap.Capstone
+import IxCC.Bootstrap.VerifyExeMiniLir
 import IxCC.X86.Exe.Thread.WhirProverElf
 
 /-! Production API: Ixon v3 ingress, the shared semantic vocabulary, the Src
