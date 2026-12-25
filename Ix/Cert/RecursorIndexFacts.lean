@@ -625,7 +625,7 @@ theorem lone_header {r : Ix.RecursorVal} {context : CompileEnv × BlockEnv} {bef
 
 theorem recHeader_erase {r : Ix.RecursorVal} {t t' : Ixon.Recursor} (h : BlockEmission.RecHeader r t)
     (e : SharingRoots.eraseMut (.recr t') = SharingRoots.eraseMut (.recr t)) : BlockEmission.RecHeader r t' := by
-  simp only [SharingRoots.eraseMut, Ix.Sharing.Exact.mapMutConstRoots, Ixon.MutConst.recr.injEq,
+  simp only [SharingRoots.eraseMut, Ix.CompileM.mapMutConstRoots, Ixon.MutConst.recr.injEq,
     Ixon.Recursor.mk.injEq] at e
   obtain ⟨-, -, hl, hp, hi, hm, hn, -, -⟩ := e
   obtain ⟨lvls, params, indices, motives, minors, bounded⟩ := h
@@ -633,7 +633,7 @@ theorem recHeader_erase {r : Ix.RecursorVal} {t t' : Ixon.Recursor} (h : BlockEm
 
 theorem indHeader_erase {i : Ix.Ind} {t t' : Ixon.Inductive} (h : ProjectionLayout.IndHeader i t)
     (e : SharingRoots.eraseMut (.indc t') = SharingRoots.eraseMut (.indc t)) : ProjectionLayout.IndHeader i t' := by
-  simp only [SharingRoots.eraseMut, Ix.Sharing.Exact.mapMutConstRoots, Ixon.MutConst.indc.injEq,
+  simp only [SharingRoots.eraseMut, Ix.CompileM.mapMutConstRoots, Ixon.MutConst.indc.injEq,
     Ixon.Inductive.mk.injEq] at e
   obtain ⟨-, hl, hp, hi, -, hc⟩ := e
   have hsize : t'.ctors.size = t.ctors.size := by

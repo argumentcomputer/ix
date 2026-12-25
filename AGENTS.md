@@ -7,7 +7,7 @@ Concise working rules and invariants for contributors and coding agents.
 | Path | Package / Role | Entry / Spec Docstrings |
 | --- | --- | --- |
 | `IxCK/` | Certified Ixon kernel (`«ix-ck»`, model existence, reader, admission, resource checker) | [IxCK/Kernel.lean](IxCK/Kernel.lean), [IxCK/Kernel/Admission.lean](IxCK/Kernel/Admission.lean), [IxCK/Resource.lean](IxCK/Resource.lean) |
-| `Ix/` | CLI (`ix`), Lean→Ixon compiler, sharing, formal STARK/aggr certs | [Ix/HostAdmission.lean](Ix/HostAdmission.lean), [Ix/Sharing/Exact.lean](Ix/Sharing/Exact.lean), [Ix/Cert/Aggr/Recursion.lean](Ix/Cert/Aggr/Recursion.lean) |
+| `Ix/` | CLI (`ix`), Lean→Ixon compiler, formal STARK/aggr certs | [Ix/HostAdmission.lean](Ix/HostAdmission.lean), [Ix/CompileM.lean](Ix/CompileM.lean), [Ix/Cert/Aggr/Recursion.lean](Ix/Cert/Aggr/Recursion.lean) |
 | `Aiur/` | Formal Aiur zkDSL, compiler, depth checker, tiling2 exporter | [Aiur/Aiur/Modules.lean](Aiur/Aiur/Modules.lean) |
 | `IxVM_A/` | Hand-authored Aiur IxVM (`ixvm-a`) and refinement proofs | [docs/claims.md](docs/claims.md), [Ix/Cert/IxVMBridge/EndToEnd.lean](Ix/Cert/IxVMBridge/EndToEnd.lean) |
 | `MultiStark/` | Recursive verifier, aggregation (`aggregation-c`), EP1 `FixedHop` / `CompressWrap`, `tiling_export2` | [docs/stark-parameters.md](docs/stark-parameters.md) |

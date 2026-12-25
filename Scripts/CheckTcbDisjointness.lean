@@ -51,7 +51,7 @@ abbrev ImportGraph := Std.HashMap String (Array String)
 
 /-- Top-level module prefixes belonging to this repository. -/
 def projectRoots : List String :=
-  ["Ix", "IxCK", "IxSharingVerify", "Aiur", "IxVM_A", "MultiStark", "IxVM_A_Refinement",
+  ["Ix", "IxCK", "Aiur", "IxVM_A", "MultiStark", "IxVM_A_Refinement",
    "Models", "IxSetTheoryModel", "IxKernelBridge",
    "IxCC", "IxCCTests", "IxCCGrounding", "IxCCCorrect", "IxCCTranslate", "IxMP", "IxCCAiur",
    "Tests"]

@@ -142,9 +142,7 @@ symbol that no library defines, so a binary that links them fails. -/
  Ix.Kernel.Name.casesOn._override,
  Ix.Kernel.Name.hashData._override,
  Ix.Kernel.Name.num._override,
- Ix.Kernel.Name.str._override,
- _private.Ix.Sharing.Exact.Basic.0.Ix.Sharing.Exact.exprPtr.unsafe_1,
- _private.Ix.Sharing.Exact.Basic.0.Ix.Sharing.Exact.exprPtr.unsafe_impl_2] -/
+ Ix.Kernel.Name.str._override] -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.Cert.compile] #[`Init, `Std] { csimpModules := #[`Ix] }
 
@@ -242,9 +240,7 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.Cert.compile] #[`Init, `Std] { c
  Ix.Kernel.Name.casesOn._override,
  Ix.Kernel.Name.hashData._override,
  Ix.Kernel.Name.num._override,
- Ix.Kernel.Name.str._override,
- _private.Ix.Sharing.Exact.Basic.0.Ix.Sharing.Exact.exprPtr.unsafe_1,
- _private.Ix.Sharing.Exact.Basic.0.Ix.Sharing.Exact.exprPtr.unsafe_impl_2] -/
+ Ix.Kernel.Name.str._override] -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.Compile.ReadyCompile.reportIO] #[`Init, `Std] { csimpModules := #[`Ix] }
 
@@ -279,8 +275,7 @@ These are the rulings of the authenticated entries
   names and keys, admitted in every kernel closure.
 
 The list that remains is a strict subset of `compile`'s list above: its
-`partial` definitions plus the inlined `unsafeImplOf` pointer helper in
-`Ix.Sharing.Exact.Basic` surfaced by `Runtime.lean`'s logical-body walk. -/
+`partial` definitions. -/
 
 /-- error: project-level execution replacements reached from [Ix.LeanIngress.checkSourceCollapsedBundledAt,
  Ix.Cert.compileChecked,
@@ -299,9 +294,7 @@ The list that remains is a strict subset of `compile`'s list above: its
  Ix.Name.toStringAux,
  Ixon.RawEnv.addNameComponentsWithBlobs,
  _private.Ix.Environment.0.Address.mutsName.go,
- _private.Ix.Environment.0.Ix.Expr.hashSyntax,
- _private.Ix.Sharing.Exact.Basic.0.Ix.Sharing.Exact.exprPtr.unsafe_1,
- _private.Ix.Sharing.Exact.Basic.0.Ix.Sharing.Exact.exprPtr.unsafe_impl_2] -/
+ _private.Ix.Environment.0.Ix.Expr.hashSyntax] -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
   Ix.Kernel.Audit.checkRuntimeWith
@@ -363,9 +356,7 @@ role-evidence and role-binding synthesis, frozen here. -/
  _private.Ix.Compile.KernelAnnotate.0.Ix.Compile.KernelAnnotate.phaseAWorkers.unsafe_10,
  _private.Ix.Compile.KernelAnnotate.0.Ix.Compile.KernelAnnotate.phaseAWorkers.unsafe_5,
  _private.Ix.Compile.KernelAnnotate.0.Ix.Compile.KernelAnnotate.phaseAWorkers.unsafe_impl_11,
- _private.Ix.Compile.KernelAnnotate.0.Ix.Compile.KernelAnnotate.phaseAWorkers.unsafe_impl_6,
- _private.Ix.Sharing.Exact.Basic.0.Ix.Sharing.Exact.exprPtr.unsafe_1,
- _private.Ix.Sharing.Exact.Basic.0.Ix.Sharing.Exact.exprPtr.unsafe_impl_2] -/
+ _private.Ix.Compile.KernelAnnotate.0.Ix.Compile.KernelAnnotate.phaseAWorkers.unsafe_impl_6] -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
   Ix.Kernel.Audit.checkRuntimeWith

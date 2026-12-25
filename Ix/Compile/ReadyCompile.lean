@@ -42,13 +42,13 @@ def validate (env : Ix.Environment) (blocks : Ix.CondensedBlocks) : Except Strin
     cases validateInductiveFlags env <;> rfl
 
 def initialWith (env : Ix.Environment) (blocks : Ix.CondensedBlocks)
-    (sched : FoldSchedule) (limits : Ix.Sharing.Exact.Limits) : FoldState :=
+    (sched : FoldSchedule) (limits : Limits) : FoldState :=
   let view : Ix.Environment := env.lookupView
   let cenv := { CompileEnv.new view with sharingLimits := limits }
   FoldState.init cenv blocks sched
 
 def initial (env : Ix.Environment) (blocks : Ix.CondensedBlocks)
-    (limits : Ix.Sharing.Exact.Limits) : FoldState :=
+    (limits : Limits) : FoldState :=
   initialWith env blocks (FoldSchedule.of blocks) limits
 
 def finish (env : Ix.Environment) (result : Except String FoldState) : DriverResult := do
@@ -57,7 +57,7 @@ def finish (env : Ix.Environment) (result : Except String FoldState) : DriverRes
   return (artifact, bytes, { cenv with env })
 
 theorem driver_decomposition (env : Ix.Environment) (blocks : Ix.CondensedBlocks)
-    (dbg : Bool) (limits : Ix.Sharing.Exact.Limits) (width : Nat) :
+    (dbg : Bool) (limits : Limits) (width : Nat) :
     compileEnvFold env blocks dbg limits width = (do
       validate env blocks
       finish env (foldWaves blocks (FoldSchedule.of blocks) width dbg
@@ -71,7 +71,7 @@ theorem driver_decomposition (env : Ix.Environment) (blocks : Ix.CondensedBlocks
 
 def driverIO (config : ReadyQueue.Config) (env : Ix.Environment)
     (blocks : Ix.CondensedBlocks) (dbg : Bool := false)
-    (limits : Ix.Sharing.Exact.Limits := compilerSharingLimits)
+    (limits : Limits := compilerSharingLimits)
     (width : Nat := foldWaveTasks) :
     IO ({ result : DriverResult // result = compileEnvFold env blocks dbg limits width } ×
       ReadyQueue.Metrics) := do

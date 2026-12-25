@@ -1,12 +1,11 @@
 import Ix.CompileM
 import IxCK.Ixon.Verify.WireCheck
-import IxSharingVerify.Builder
 
 /-! # A built record with its binder data
 
-The compiler gives a block record its binder-data section after the canonical
-sharing built it (`Ix.CompileM.withBinderSection`): the record is the built one
-with an admissible section (`Sectioned`), so every other field is the built
+The compiler gives a block record its binder-data section after the constant
+builder produces it (`Ix.CompileM.withBinderSection`): the record is the built
+one with an admissible section (`Sectioned`), so every other field is the built
 record's, definitionally. This module transfers what the certification knows of
 the built record to the record with its section: it is in the wire domain when
 the built one is, its section is canonical and complete, and without its
@@ -15,6 +14,13 @@ section it is the built record. -/
 namespace Ix.CompileCert.Sectioned
 
 open Ix.CompileM
+
+/-- Invert a successful `Except.bind`. -/
+theorem except_bind_eq_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {b : β}
+    (h : (x >>= f) = .ok b) : ∃ a, x = .ok a ∧ f a = .ok b := by
+  cases x with
+  | error e => simp [bind, Except.bind] at h
+  | ok a => exact ⟨a, rfl, h⟩
 
 /-- `c` is `c₀` with a section the compiler admits. -/
 def Sectioned (c₀ c : Ixon.Constant) : Prop :=
@@ -76,15 +82,17 @@ theorem strip {c₀ c : Ixon.Constant} (h : Sectioned c₀ c) (empty : c₀.bind
   subst empty
   rfl
 
-/-- The canonical sharing builds a record without binder data. -/
-theorem built_binders {limits : Ix.Sharing.Exact.Limits} {info : Ixon.ConstantInfo}
+/-- The constant builder produces a record without binder data. -/
+theorem built_binders {limits : Limits} {info : Ixon.ConstantInfo}
     {refs : Array Address} {univs : Array Ixon.Univ} {c : Ixon.Constant}
     (h : buildConstantWithSharing limits info refs univs = .ok c) : c.binders = #[] := by
-  obtain ⟨_, _, _, _, _, rfl⟩ := Ix.Sharing.Verify.buildConstantWithSharing_eq_ok h
-  rfl
+  unfold buildConstantWithSharing at h
+  split at h
+  · cases h; rfl
+  · cases h
 
-/-- A built record with its section, without the section, is what the sharing built. -/
-theorem built_strip {limits : Ix.Sharing.Exact.Limits} {info : Ixon.ConstantInfo}
+/-- A built record with its section, without the section, is what the builder produced. -/
+theorem built_strip {limits : Limits} {info : Ixon.ConstantInfo}
     {refs : Array Address} {univs : Array Ixon.Univ} {c₀ c : Ixon.Constant}
     (h : buildConstantWithSharing limits info refs univs = .ok c₀) (s : Sectioned c₀ c) :
     buildConstantWithSharing limits info refs univs = .ok { c with binders := #[] } := by
@@ -92,17 +100,17 @@ theorem built_strip {limits : Ix.Sharing.Exact.Limits} {info : Ixon.ConstantInfo
   exact h
 
 /-- **A build followed by its section**, as the compiler's mutual builder runs
-them: the sharing built the record without its section, and the section is an
+them: the builder produced the record without its section, and the section is an
 admitted one. -/
-theorem bind_sectioned {β : Type} {limits : Ix.Sharing.Exact.Limits} {info : Ixon.ConstantInfo}
+theorem bind_sectioned {β : Type} {limits : Limits} {info : Ixon.ConstantInfo}
     {refs : Array Address} {univs : Array Ixon.Univ} {annotator? : Option Ix.BinderAnnotator}
     {names : Array Ix.Name} {f : Ixon.Constant → Except CompileError β} {y : β}
     (h : (buildConstantWithSharing limits info refs univs >>= fun built =>
       withBinderSection annotator? names built >>= f) = .ok y) :
     ∃ block, buildConstantWithSharing limits info refs univs = .ok { block with binders := #[] } ∧
       Sectioned { block with binders := #[] } block ∧ f block = .ok y := by
-  obtain ⟨built, hb, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok h
-  obtain ⟨block, hsec, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok rest
+  obtain ⟨built, hb, rest⟩ := except_bind_eq_ok h
+  obtain ⟨block, hsec, returned⟩ := except_bind_eq_ok rest
   have sec := of_withBinderSection hsec
   have strip' := strip sec (built_binders hb)
   refine ⟨block, by rw [strip']; exact hb, by rw [strip']; exact sec, returned⟩

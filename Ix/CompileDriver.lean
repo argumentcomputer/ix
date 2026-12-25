@@ -852,7 +852,7 @@ blocks - circular dependency?"
     `CompileEnv` holds `env` again. -/
 def compileEnvFold (env : Ix.Environment) (blocks : Ix.CondensedBlocks)
     (dbg : Bool := false)
-    (sharingLimits : Ix.Sharing.Exact.Limits := compilerSharingLimits)
+    (sharingLimits : Limits := compilerSharingLimits)
     (width : Nat := foldWaveTasks)
     : Except String (Ixon.Env × Nat × CompileEnv) := do
   if let some msg := missingBlockRefs? blocks then throw msg

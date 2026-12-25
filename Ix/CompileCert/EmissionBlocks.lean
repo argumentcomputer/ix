@@ -20,7 +20,7 @@ axiom, quotient, recursor and standalone inductive-family blocks:
   (`PreseedState.preseed_good`), so every block theorem holds from a clean
   state;
 * the codec: a successful block from a state whose tables are on the wire
-  decodes exactly (`Ix.Sharing.Verify.BlockResultCodecWF`), through the
+  decodes exactly (`Ix.CompileCert.SharingRoots.BlockResultCodecWF`), through the
   success-only wire traversal (`EmissionWire`) and the builder's
   `buildConstantWithSharing_wireWF_headers`.
 
@@ -33,7 +33,8 @@ namespace Ix.CompileCert.EmissionBlocks
 open Ix.CompileM Ix.CompileCert Ix.CompileCert.ExpressionState Ix.CompileCert.UniversePipeline
 open Ix.Kernel (Mode LevelParam)
 open Ix.Kernel.Reader (Ctx CName CExpr ReadM MemberReader)
-open Ix.Sharing.Verify (BlockWireTablesWF ConstantInfoHeaderWF BlockResultCodecWF)
+open Ix.CompileCert.WireTables (BlockWireTablesWF)
+open Ix.CompileCert.SharingRoots (ConstantInfoHeaderWF BlockResultCodecWF)
 
 /-! ## The block finisher -/
 
@@ -61,7 +62,7 @@ theorem build_block_run (info : Ixon.ConstantInfo) (refs : Array Address) (univs
     withBinderSection context.1.env.binderAnnotator? names <;> rfl
 
 /-- A built record with its section: what the sharing built, with an admitted section. -/
-theorem sectioned_of_bind {limits : Ix.Sharing.Exact.Limits} {info : Ixon.ConstantInfo}
+theorem sectioned_of_bind {limits : Ix.CompileM.Limits} {info : Ixon.ConstantInfo}
     {refs : Array Address} {univs : Array Ixon.Univ} {annotator? : Option Ix.BinderAnnotator}
     {names : Array Ix.Name} {block : Ixon.Constant}
     (h : (buildConstantWithSharing limits info refs univs >>= withBinderSection annotator? names) = .ok block) :
@@ -119,14 +120,14 @@ theorem block_section {action : CompileM α} {next : α → CompileM BlockResult
 
 /-- A built block with header-valid payload and wire-valid tables decodes
 exactly. -/
-theorem block_codec {limits : Ix.Sharing.Exact.Limits} {info : Ixon.ConstantInfo} {state : BlockState}
+theorem block_codec {limits : Ix.CompileM.Limits} {info : Ixon.ConstantInfo} {state : BlockState}
     {block : Ixon.Constant} (header : ConstantInfoHeaderWF info) (tables : BlockWireTablesWF state)
     (built : buildConstantWithSharing limits info state.refs state.univs = .ok { block with binders := #[] })
     (sec : Sectioned.Sectioned { block with binders := #[] } block)
     (blockMeta : Ixon.ConstantMeta) (projections : Array (Ix.Name × Ixon.Constant × Ixon.ConstantMeta)) :
     BlockResultCodecWF (BlockResult.mk' block blockMeta projections) :=
-  Ix.Sharing.Verify.BlockResult.mk'_codecWF _ _ _
-    (Sectioned.wireWF sec (Ix.Sharing.Verify.buildConstantWithSharing_wireWF_headers header tables built))
+  Ix.CompileCert.SharingRoots.BlockResult.mk'_codecWF _ _ _
+    (Sectioned.wireWF sec (Ix.CompileCert.SharingRoots.buildConstantWithSharing_wireWF_headers header tables built))
 
 /-! ## Skeletons: what the source fixes of each payload -/
 
@@ -207,7 +208,7 @@ theorem recursor_erase (source : RecursorVal) (type : Ixon.Expr) (rules : Array 
     (fields : rules.toList.map (·.fields) = source.rules.toList.map (fun rule => rule.nfields.toUInt64)) :
     SharingRoots.erase (.recr (Emission.recursorPayload source type rules)) =
       SharingRoots.erase (recursorSkeleton source) := by
-  simp only [SharingRoots.erase, Ix.Sharing.Exact.mapRoots, recursorSkeleton, Emission.recursorPayload,
+  simp only [SharingRoots.erase, Ix.CompileM.mapRoots, recursorSkeleton, Emission.recursorPayload,
     rules_skeleton fields, Array.map_map]
   rfl
 
@@ -216,8 +217,8 @@ theorem inductive_erase (source : Ix.Ind) (type : Ixon.Expr) (ctors : Array Ixon
       source.ctors.toList ctors.toList) :
     SharingRoots.erase (.muts #[.indc (Emission.inductivePayload source type ctors)]) =
       SharingRoots.erase (inductiveSkeleton source) := by
-  simp only [SharingRoots.erase, Ix.Sharing.Exact.mapRoots, inductiveSkeleton, Emission.inductivePayload,
-    List.map_toArray, List.map_cons, List.map_nil, Ix.Sharing.Exact.mapMutConstRoots, ctors_skeleton shapes,
+  simp only [SharingRoots.erase, Ix.CompileM.mapRoots, inductiveSkeleton, Emission.inductivePayload,
+    List.map_toArray, List.map_cons, List.map_nil, Ix.CompileM.mapMutConstRoots, ctors_skeleton shapes,
     Array.map_map]
   rfl
 

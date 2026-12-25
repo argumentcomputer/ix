@@ -222,7 +222,8 @@ theorem mkIndc_constructors (context : CompileEnv × BlockEnv) (source : Inducti
 section Reading
 
 open Ix.Kernel.Reader (State BlockShape readRecord lowerInductive)
-open Ix.Sharing.Verify (BlockWireTablesWF BlockResultCodecWF)
+open Ix.CompileCert.WireTables (BlockWireTablesWF)
+open Ix.CompileCert.SharingRoots (BlockResultCodecWF)
 
 variable {md : Mode} (cx : Ctx md) (names : Ix.Name → CName md → Prop) (σ : Ix.Name → LevelParam)
   (bindings : Bindings)

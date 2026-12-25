@@ -2049,12 +2049,12 @@ metadata serializers write only names and blobs, and keep every readable blob
 #print axioms Ix.CompileCert.Serializers.NamesBlobs.compileKVMap
 
 -- The interners keep the primary tables on the wire (the sharing builder's
--- table hypothesis, `Ix.Sharing.Verify.BlockWireTablesWF`).
+-- table hypothesis, `Ix.CompileCert.WireTables.BlockWireTablesWF`).
 /-- info: Ix.CompileCert.WireTables.internUniv_preserves : ∀ (context : Ix.CompileM.CompileEnv × Ix.CompileM.BlockEnv)
   (state : Ix.CompileM.BlockState) (univ : Ixon.Univ),
-  Ix.Sharing.Verify.BlockWireTablesWF state →
+  Ix.CompileCert.WireTables.BlockWireTablesWF state →
     univ.wireWF →
-      Ix.Sharing.Verify.BlockWireTablesWF (Ix.CompileCert.rawRun (Ix.CompileM.internUniv univ) context state).snd -/
+      Ix.CompileCert.WireTables.BlockWireTablesWF (Ix.CompileCert.rawRun (Ix.CompileM.internUniv univ) context state).snd -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.CompileCert.WireTables.internUniv_preserves
 
@@ -2458,9 +2458,9 @@ table final, after which universe compilation does not grow it
 
 /-- info: Ix.CompileCert.PreseedWire.preseed_wire : ∀ (context : Ix.CompileM.CompileEnv × Ix.CompileM.BlockEnv)
   (roots : Array (Ix.Expr × List Ix.Name)) {before after : Ix.CompileM.BlockState},
-  Ix.Sharing.Verify.BlockWireTablesWF before →
+  Ix.CompileCert.WireTables.BlockWireTablesWF before →
     Ix.CompileCert.rawRun (Ix.CompileM.preseedExprTables roots) context before = (Except.ok (), after) →
-      Ix.Sharing.Verify.BlockWireTablesWF after -/
+      Ix.CompileCert.WireTables.BlockWireTablesWF after -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.CompileCert.PreseedWire.preseed_wire
 
@@ -2502,7 +2502,7 @@ write before its guard fires. Every lemma behind them is audited in
 `Ix.CompileCert.ReadingAudit`. -/
 
 /-- info: def Ix.CompileCert.EmissionWire.Valid : Ix.CompileM.BlockState → Prop :=
-fun state => Ix.Sharing.Verify.BlockWireTablesWF state ∧ state.univsFinal = true -/
+fun state => Ix.CompileCert.WireTables.BlockWireTablesWF state ∧ state.univsFinal = true -/
 #guard_msgs (whitespace := lax) in
 #print Ix.CompileCert.EmissionWire.Valid
 
@@ -2529,7 +2529,7 @@ fun {α} action post =>
 
 /-- info: Ix.CompileCert.EmissionWire.seeded_valid : ∀ (roots : Array (Ix.Expr × List Ix.Name))
   (context : Ix.CompileM.CompileEnv × Ix.CompileM.BlockEnv) {before after : Ix.CompileM.BlockState},
-  Ix.Sharing.Verify.BlockWireTablesWF before →
+  Ix.CompileCert.WireTables.BlockWireTablesWF before →
     Ix.CompileCert.rawRun (Ix.CompileM.preseedExprTables roots) context before = (Except.ok (), after) →
       Ix.CompileCert.EmissionWire.Valid after -/
 #guard_msgs (whitespace := lax) in
@@ -2561,7 +2561,7 @@ every root-by-root relation transfers (`SharingRoots.build_read`,
 `Ix.CompileCert.ReadingAudit`. -/
 
 /-- info: def Ix.CompileCert.SharingRoots.erase : Ixon.ConstantInfo → Ixon.ConstantInfo :=
-fun info => Ix.Sharing.Exact.mapRoots (fun x => Ixon.Expr.sort 0) info -/
+fun info => Ix.CompileM.mapRoots (fun x => Ixon.Expr.sort 0) info -/
 #guard_msgs (whitespace := lax) in
 #print Ix.CompileCert.SharingRoots.erase
 
@@ -2574,13 +2574,13 @@ fun {md} reader related sources roots =>
 #print Ix.CompileCert.SharingRoots.RootsRead
 
 /-- info: @Ix.CompileCert.SharingRoots.withRoots_inv : ∀ {info info' : Ixon.ConstantInfo} {roots : Array Ixon.Expr},
-  Ix.Sharing.Exact.withRoots info roots = Except.ok info' →
-    Ix.Sharing.Exact.constantInfoRoots info' = roots ∧
+  Ix.CompileM.withRoots info roots = Except.ok info' →
+    Ix.CompileM.constantInfoRoots info' = roots ∧
       Ix.CompileCert.SharingRoots.erase info' = Ix.CompileCert.SharingRoots.erase info -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.CompileCert.SharingRoots.withRoots_inv
 
-/-- info: @Ix.CompileCert.SharingRoots.build_roots : ∀ {md : Ix.Kernel.Mode} (limits : Ix.Sharing.Exact.Limits)
+/-- info: @Ix.CompileCert.SharingRoots.build_roots : ∀ {md : Ix.Kernel.Mode} (limits : Ix.CompileM.Limits)
   (info : Ixon.ConstantInfo) (refs : Array Address) (univs : Array Ixon.Univ) (out : Ixon.Constant),
   Ix.CompileM.buildConstantWithSharing limits info refs univs = Except.ok out →
     Ix.CompileCert.SharingRoots.erase out.info = Ix.CompileCert.SharingRoots.erase info ∧
@@ -2599,7 +2599,7 @@ fun {md} reader related sources roots =>
 
 /-- info: @Ix.CompileCert.SharingRoots.build_read : ∀ {md : Ix.Kernel.Mode} (context : Ix.Kernel.Reader.Ctx md)
   (param : Nat → Ix.Kernel.LevelParam) (self : Nat → Option (Ix.Kernel.Reader.ReadM (Ix.Kernel.Reader.CName md)))
-  (state : Ix.CompileM.BlockState) (limits : Ix.Sharing.Exact.Limits) (info : Ixon.ConstantInfo) (out : Ixon.Constant),
+  (state : Ix.CompileM.BlockState) (limits : Ix.CompileM.Limits) (info : Ixon.ConstantInfo) (out : Ixon.Constant),
   Ix.CompileM.buildConstantWithSharing limits info state.refs state.univs = Except.ok out →
     ∀ {related : Ix.Expr → Ix.Kernel.Reader.CExpr md → Prop} {sources : List Ix.Expr},
       Ix.CompileCert.SharingRoots.RootsRead (Ix.CompileCert.ExpressionRead.blockReader context param self state) related
@@ -2744,7 +2744,7 @@ the expression roots) and whose actual member reader (the block's blobs
 overlaid on the context's) reads the roots as terms `Related` to the
 source's, in order; and, from tables on the wire, a block that decodes
 exactly
-(`Ix.Sharing.Verify.BlockResultCodecWF`). Every lemma behind them is
+(`Ix.CompileCert.SharingRoots.BlockResultCodecWF`). Every lemma behind them is
 audited in `Ix.CompileCert.ReadingAudit`. -/
 
 /-- info: def Ix.CompileCert.EmissionBlocks.definitionSkeleton : Ix.Def → Ixon.ConstantInfo :=
@@ -2786,9 +2786,9 @@ fun source =>
 
 /-- info: Ix.CompileCert.EmissionBlocks.definitionInfo_codec : ∀ (context : Ix.CompileM.CompileEnv × Ix.CompileM.BlockEnv)
   (source : Ix.Def) {before after : Ix.CompileM.BlockState} {output : Ix.CompileM.BlockResult},
-  Ix.Sharing.Verify.BlockWireTablesWF before →
+  Ix.CompileCert.WireTables.BlockWireTablesWF before →
     Ix.CompileCert.rawRun (Ix.CompileM.compileDefinitionDataInfo source) context before = (Except.ok output, after) →
-      Ix.Sharing.Verify.BlockResultCodecWF output -/
+      Ix.CompileCert.SharingRoots.BlockResultCodecWF output -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.CompileCert.EmissionBlocks.definitionInfo_codec
 
@@ -2827,17 +2827,17 @@ block that decodes exactly. Every lemma behind them is audited in
 
 /-- info: Ix.CompileCert.EmissionDispatch.constant_codec : ∀ (context : Ix.CompileM.CompileEnv × Ix.CompileM.BlockEnv)
   (info : Ix.ConstantInfo) {before after : Ix.CompileM.BlockState} {output : Ix.CompileM.BlockResult},
-  Ix.Sharing.Verify.BlockWireTablesWF before →
+  Ix.CompileCert.WireTables.BlockWireTablesWF before →
     Ix.CompileCert.rawRun (Ix.CompileM.compileConstantInfo info) context before = (Except.ok output, after) →
-      Ix.Sharing.Verify.BlockResultCodecWF output -/
+      Ix.CompileCert.SharingRoots.BlockResultCodecWF output -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.CompileCert.EmissionDispatch.constant_codec
 
 /-- info: Ix.CompileCert.EmissionDispatch.mutualBlock_codec : ∀ (context : Ix.CompileM.CompileEnv × Ix.CompileM.BlockEnv)
   (classes : List Ix.MutConst) {before after : Ix.CompileM.BlockState} {output : Ix.CompileM.BlockResult},
-  Ix.Sharing.Verify.BlockWireTablesWF before →
+  Ix.CompileCert.WireTables.BlockWireTablesWF before →
     Ix.CompileCert.rawRun (Ix.CompileM.compileMutualBlock classes) context before = (Except.ok output, after) →
-      Ix.Sharing.Verify.BlockResultCodecWF output -/
+      Ix.CompileCert.SharingRoots.BlockResultCodecWF output -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.CompileCert.EmissionDispatch.mutualBlock_codec
 
@@ -2885,11 +2885,11 @@ declined. Every lemma behind them is audited in
               cx.memberKey (Ix.Kernel.ConstRef.member output.blockAddr 0) = Except.ok key →
                 Ix.CompileCert.DefinitionReading.SelfAliases source.name key names →
                   Ix.CompileCert.Emission.Clean bindings before →
-                    Ix.Sharing.Verify.BlockWireTablesWF before →
+                    Ix.CompileCert.WireTables.BlockWireTablesWF before →
                       Ix.Kernel.Reader.safetyDeclineOf source.kind source.safety = none →
                         Ix.CompileCert.rawRun (Ix.CompileM.compileConstantInfo info) context before =
                             (Except.ok output, after) →
-                          Ix.Sharing.Verify.BlockResultCodecWF output ∧
+                          Ix.CompileCert.SharingRoots.BlockResultCodecWF output ∧
                             (∃ blockMeta, output = Ix.CompileM.BlockResult.mk' output.block blockMeta) ∧
                               ∃ result declaration type value,
                                 Ix.Kernel.Reader.readRecord (Ix.CompileCert.ExpressionRead.withBlockBlobs cx after)
@@ -2923,12 +2923,12 @@ declined. Every lemma behind them is audited in
                   (Ix.CompileCert.EmissionDispatch.singletonContext source.cnst.name context).snd (fun x => none) names)
                 source.cnst.type →
               Ix.CompileCert.Emission.Clean bindings before →
-                Ix.Sharing.Verify.BlockWireTablesWF before →
+                Ix.CompileCert.WireTables.BlockWireTablesWF before →
                   source.isUnsafe = false →
                     Ix.CompileCert.rawRun (Ix.CompileM.compileConstantInfo (Ix.ConstantInfo.axiomInfo source)) context
                           before =
                         (Except.ok output, after) →
-                      Ix.Sharing.Verify.BlockResultCodecWF output ∧
+                      Ix.CompileCert.SharingRoots.BlockResultCodecWF output ∧
                         (∃ blockMeta, output = Ix.CompileM.BlockResult.mk' output.block blockMeta) ∧
                           ∃ type,
                             Ix.CompileCert.ExpressionState.Related names
@@ -2980,7 +2980,7 @@ recursor's result-variable walk is the source's
 `Ix.CompileCert.ReadingAudit`. -/
 
 /-- info: Ix.CompileCert.ReaderSpines.build_analyse : ∀ (store : Ix.Kernel.Reader.Store) (owner : Address)
-  (limits : Ix.Sharing.Exact.Limits) (source : Ixon.Recursor) (refs : Array Address) (univs : Array Ixon.Univ)
+  (limits : Ix.CompileM.Limits) (source : Ixon.Recursor) (refs : Array Address) (univs : Array Ixon.Univ)
   (output : Ixon.Constant),
   Ix.CompileM.buildConstantWithSharing limits (Ixon.ConstantInfo.recr source) refs univs = Except.ok output →
     Ix.CompileCert.ReaderSpines.AnalysisBounds
@@ -3148,11 +3148,11 @@ behind them is audited in `Ix.CompileCert.ReadingAudit`. -/
 
 /-- info: Ix.CompileCert.MutualArtifact.mutual_correct : ∀ (context : Ix.CompileM.CompileEnv × Ix.CompileM.BlockEnv)
   (sources : List Ix.MutConst) {before after : Ix.CompileM.BlockState} {output : Ix.CompileM.BlockResult},
-  Ix.Sharing.Verify.BlockWireTablesWF before →
+  Ix.CompileCert.WireTables.BlockWireTablesWF before →
     (∀ (source : Ix.MutConst),
         source ∈ sources → Ix.CompileCert.MutualProjections.ConstructorPositions source) →
           Ix.CompileCert.rawRun (Ix.CompileM.compileMutualBlock sources) context before = (Except.ok output, after) →
-            Ix.Sharing.Verify.BlockResultCodecWF output ∧
+            Ix.CompileCert.SharingRoots.BlockResultCodecWF output ∧
               Ix.CompileCert.MutualProjections.ProjectionWire output ∧
                 ∀ (store : Ix.Kernel.Reader.Store),
                   store output.blockAddr = some output.block →
@@ -3326,12 +3326,12 @@ fun constructors =>
                                                   some (types, body) ∧
                                                 Ix.CompileCert.ReaderSourceSpines.SourceNonForall body) →
                                         Ix.CompileCert.Emission.Clean bindings before →
-                                          Ix.Sharing.Verify.BlockWireTablesWF before →
+                                          Ix.CompileCert.WireTables.BlockWireTablesWF before →
                                             Ix.CompileCert.rawRun
                                                   (Ix.CompileM.compileConstantInfo (Ix.ConstantInfo.inductInfo source))
                                                   context before =
                                                 (Except.ok output, after) →
-                                              Ix.Sharing.Verify.BlockResultCodecWF output ∧
+                                              Ix.CompileCert.SharingRoots.BlockResultCodecWF output ∧
                                                 Ix.CompileCert.ProjectionLayout.InductiveLayout source constructors
                                                     output ∧
                                                   ∃ type ctorTypes,
@@ -3535,14 +3535,14 @@ fun snapshot ready acc =>
 #print Ix.Cert.Schedule.applySeq
 
 /-- info: Ix.Cert.Schedule.compileEnvFold_eq_seq : ∀ (env : Ix.Environment) (blocks : Ix.CondensedBlocks) (dbg : Bool)
-  (sharingLimits : Ix.Sharing.Exact.Limits) (width : Nat),
+  (sharingLimits : Ix.CompileM.Limits) (width : Nat),
   Ix.CompileM.compileEnvFold env blocks dbg sharingLimits width =
     Ix.Cert.Schedule.compileEnvFoldSeq env blocks sharingLimits -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.Schedule.compileEnvFold_eq_seq
 
 /-- info: Ix.Cert.Schedule.compileEnvFold_width : ∀ (env : Ix.Environment) (blocks : Ix.CondensedBlocks) (dbg dbg' : Bool)
-  (sharingLimits : Ix.Sharing.Exact.Limits) (width width' : Nat),
+  (sharingLimits : Ix.CompileM.Limits) (width width' : Nat),
   Ix.CompileM.compileEnvFold env blocks dbg sharingLimits width =
     Ix.CompileM.compileEnvFold env blocks dbg' sharingLimits width' -/
 #guard_msgs (whitespace := lax) in
@@ -3625,7 +3625,7 @@ fun codeConsts leanByIx =>
   (∀ (n : Ix.Name), e₁.get? n = e₂.get? n) →
     e₁.binderAnnotator? = e₂.binderAnnotator? →
       Ix.Cert.Hybrid.groupOrder e₁ = Ix.Cert.Hybrid.groupOrder e₂ →
-        ∀ (blocks : Ix.CondensedBlocks) (dbg dbg' : Bool) (sharingLimits : Ix.Sharing.Exact.Limits)
+        ∀ (blocks : Ix.CondensedBlocks) (dbg dbg' : Bool) (sharingLimits : Ix.CompileM.Limits)
           (width width' : Nat),
           Ix.CompileM.compileEnvFold e₁ blocks dbg sharingLimits width =
             Ix.Cert.Hybrid.restore e₁ <$> Ix.CompileM.compileEnvFold e₂ blocks dbg' sharingLimits width' -/
@@ -3644,7 +3644,7 @@ fun codeConsts leanByIx =>
           (n, Ix.ConstantInfo.inductInfo v) ∈ codeConsts.toList ↔
             (n, Ix.ConstantInfo.inductInfo v) ∈ full.consts.toList) →
         full.binderAnnotator? = none →
-          ∀ (blocks : Ix.CondensedBlocks) (dbg : Bool) (sharingLimits : Ix.Sharing.Exact.Limits) (width : Nat),
+          ∀ (blocks : Ix.CondensedBlocks) (dbg : Bool) (sharingLimits : Ix.CompileM.Limits) (width : Nat),
             Ix.CompileM.compileEnvFold (Ix.Cert.Hybrid.hybridEnv codeConsts leanByIx) blocks dbg sharingLimits width =
               Ix.Cert.Hybrid.restore (Ix.Cert.Hybrid.hybridEnv codeConsts leanByIx) <$>
                 Ix.CompileM.compileEnvFold full blocks false sharingLimits -/

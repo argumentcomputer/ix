@@ -24,7 +24,7 @@ and declaration docstrings (`.lean` `/-! ... -/` and `.rs` `//! ...`).
 ## Subsystem Entry Modules (In-Source Docstrings)
 
 - **Ixon & IxCK:** [IxCK/Kernel.lean](../IxCK/Kernel.lean), [IxCK/Kernel/Admission.lean](../IxCK/Kernel/Admission.lean), [IxCK/Resource.lean](../IxCK/Resource.lean), [crates/ixon/src/lib.rs](../crates/ixon/src/lib.rs)
-- **Host, Compiler & Sharing:** [Ix/HostAdmission.lean](../Ix/HostAdmission.lean), [Ix/Compile/SourceContract.lean](../Ix/Compile/SourceContract.lean), [Ix/Sharing/Exact.lean](../Ix/Sharing/Exact.lean), [Ix/Cert/Canon.lean](../Ix/Cert/Canon.lean)
+- **Host & Compiler:** [Ix/HostAdmission.lean](../Ix/HostAdmission.lean), [Ix/Compile/SourceContract.lean](../Ix/Compile/SourceContract.lean), [Ix/CompileM.lean](../Ix/CompileM.lean), [Ix/Cert/Canon.lean](../Ix/Cert/Canon.lean)
 - **Formal Soundness & Keys:** [Ix/Cert/Security/SecurityAudit.lean](../Ix/Cert/Security/SecurityAudit.lean), [Ix/Cert/Aggr/Recursion.lean](../Ix/Cert/Aggr/Recursion.lean), [Ix/Cert/MultiStark/FormalKey.lean](../Ix/Cert/MultiStark/FormalKey.lean), [Ix/Cert/IxVMBridge/EndToEnd.lean](../Ix/Cert/IxVMBridge/EndToEnd.lean), [Ix/IxEval.lean](../Ix/IxEval.lean)
 - **Aiur & Rust Prover:** [Aiur/Aiur/Modules.lean](../Aiur/Aiur/Modules.lean), [crates/ix-prover/src/lib.rs](../crates/ix-prover/src/lib.rs), [crates/aggregate-controller/src/lib.rs](../crates/aggregate-controller/src/lib.rs), [crates/aiur/src/trace.rs](../crates/aiur/src/trace.rs), [crates/aiur/src/trace/stark/gpu.rs](../crates/aiur/src/trace/stark/gpu.rs), [crates/ffi/src/lib.rs](../crates/ffi/src/lib.rs)
 - **IxCC & IxCCAiur:** [IxCC/README.md](../IxCC/README.md), [IxCCAiur/README.md](../IxCCAiur/README.md), [IxCCAiur/IxCCAiur.lean](../IxCCAiur/IxCCAiur.lean)

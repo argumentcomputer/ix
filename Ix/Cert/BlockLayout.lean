@@ -28,7 +28,7 @@ open Ix.Cert.BlockRecords (Returns)
 
 /-- **Every block the compiler returns is in the wire domain.** Not `buildConstantWithSharing`'s
 wire validity for arbitrary tables: the builder passes the reference and universe tables through,
-so its output is wire-valid only for wire-valid tables (`Ix.Sharing.Verify.BlockWireTablesWF`, which
+so its output is wire-valid only for wire-valid tables (`Ix.CompileCert.WireTables.BlockWireTablesWF`, which
 the compile keeps from its empty start, `EmissionWire.Safe`) and a well-formed header
 (`ConstantInfoHeaderWF`). -/
 def BlocksWire : Prop :=
@@ -76,7 +76,7 @@ theorem Built.owner {c : Ixon.Constant} (h : Built c) (a : Address) : ownerOf a 
     | rfl
     | (rename_i p hp
        rw [hp] at erased
-       cases info <;> simp_all [SharingRoots.erase, Ix.Sharing.Exact.mapRoots, NotPrj])
+       cases info <;> simp_all [SharingRoots.erase, Ix.CompileM.mapRoots, NotPrj])
 
 /-- A projection record without binder data has a canonical and complete section. -/
 theorem projection_section {c : Ixon.Constant} (roots : c.info.binderRoots = #[])
@@ -297,7 +297,7 @@ theorem standalone_notPrj (payloads : Array Ixon.MutConst) {info : Ixon.Constant
     | recr r => cases h; trivial
   · cases h
 
-theorem buildMutual_shape {limits : Ix.Sharing.Exact.Limits} {classes : List MutConst}
+theorem buildMutual_shape {limits : Ix.CompileM.Limits} {classes : List MutConst}
     {payloads : Array Ixon.MutConst} {metas : Array (Ix.Name × Ixon.ConstantMeta)} {cache : BlockState}
     {out : BlockResult} {annotator? : Option Ix.BinderAnnotator}
     (ran : buildCompiledMutualBlock limits annotator? classes payloads metas cache = .ok out) :
@@ -306,8 +306,8 @@ theorem buildMutual_shape {limits : Ix.Sharing.Exact.Limits} {classes : List Mut
   cases hs : standaloneMutConstInfo? payloads with
   | some info =>
     rw [hs] at ran
-    obtain ⟨c₀, hb₀, ran⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
-    obtain ⟨block, hsec, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
+    obtain ⟨c₀, hb₀, ran⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
+    obtain ⟨block, hsec, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
     cases Except.ok.inj returned
     have hinfo : NotPrj info := standalone_notPrj payloads hs
     have sec := Sectioned.of_withBinderSection hsec
@@ -325,8 +325,8 @@ theorem buildMutual_shape {limits : Ix.Sharing.Exact.Limits} {classes : List Mut
       fun p hp => by rw [same p hp]; exact canon⟩
   | none =>
     rw [hs] at ran
-    obtain ⟨c₀, hb₀, ran⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
-    obtain ⟨block, hsec, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
+    obtain ⟨c₀, hb₀, ran⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
+    obtain ⟨block, hsec, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
     cases Except.ok.inj returned
     have sec := Sectioned.of_withBinderSection hsec
     exact ⟨rfl, rfl, ⟨_, _, _, _, Sectioned.built_strip hb₀ sec, trivial⟩, fun p hp => .inr

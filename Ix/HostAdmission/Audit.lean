@@ -99,30 +99,17 @@ run_cmd do
   Ix.Kernel.Audit.checkRuntimeWith #[``Ix.HostAdmission.certify, ``Ix.HostAdmission.verifyAddressed]
     #[`Init, `Std] Ix.RoleBinding.Artifact.Audit.rulings
 
--- Pin the exact generated implementation pair of the sharing interner's
--- pointer hint. The hint selects a bucket. A hit also requires structural
--- equality of the retained expression (Ix.Sharing.Exact.ExprCache.get?).
--- Check the implementing body itself, including the argument and result,
--- so this exception cannot cover any other code under the same name.
+-- Retired K16 pointer-hint exception removed: V2 now normalizes constants
+-- by pure backward-share expansion with zero `implemented_by` or sharing
+-- `csimp` overrides.
 open Lean in
 /-- info: runtime closure of [Ix.HostAdmission.V2.issue,
  Ix.HostAdmission.V2.verifyAddressed]: 14661 compiled functions; inherited externs 136, implemented_by 0, unsafe 44, csimp 23; ruled assumed 6, computed_field 31, implemented_by 2, csimp 77 -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
-  let env ← getEnv
-  let base := mkPrivateNameCore `Ix.Sharing.Exact.Basic ``Ix.Sharing.Exact.exprPtr
-  let source := base.str "unsafe_impl_2"
-  let target := base.str "unsafe_1"
-  let ty := mkConst ``Ixon.Expr
-  let body := mkLambda `e .default ty (mkApp2 (mkConst ``ptrAddrUnsafe [.zero]) ty (mkBVar 0))
-  unless Compiler.getImplementedBy? env source == some target &&
-      ((env.find? target).bind (·.value?)) == some body do
-    throwError "sharing cache selector differs from the audited pointer hint"
   let r := Ix.RoleBinding.Artifact.Audit.rulings
   Ix.Kernel.Audit.checkRuntimeWith
-    #[``Ix.HostAdmission.V2.issue, ``Ix.HostAdmission.V2.verifyAddressed] #[`Init, `Std]
-    { r with csimpModules := r.csimpModules.push `Ix.Sharing
-             implementations := r.implementations.push (source, target) }
+    #[``Ix.HostAdmission.V2.issue, ``Ix.HostAdmission.V2.verifyAddressed] #[`Init, `Std] r
 
 #guard_kernel_axioms Ix.HostAdmission.Merkle.next_length_lt [propext, Quot.sound]
 #guard_kernel_axioms Ix.HostAdmission.Merkle.tree_some_of_nonempty [propext, Quot.sound]

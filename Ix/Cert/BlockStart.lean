@@ -29,7 +29,7 @@ theorem clean_empty : Emission.Clean ({} : ExpressionState.Bindings) ({} : Block
   · exact Interning.refIndexSound_empty ({} : BlockState)
 
 /-- **The empty block state's wire tables are well formed.** -/
-theorem wire_empty : Ix.Sharing.Verify.BlockWireTablesWF ({} : BlockState) :=
+theorem wire_empty : Ix.CompileCert.WireTables.BlockWireTablesWF ({} : BlockState) :=
   WireTables.empty ({} : BlockState)
 
 end Ix.Cert.BlockStart

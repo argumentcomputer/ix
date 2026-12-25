@@ -425,7 +425,7 @@ theorem sourceData_facts {ci : Ix.ConstantInfo} {source : Ix.Def}
 section Definition
 
 open Ix.CompileM Ix.CompileCert Ix.CompileCert.ExpressionState Ix.CompileCert.UniversePipeline
-open Ix.Sharing.Verify (BlockWireTablesWF)
+open Ix.CompileCert.WireTables (BlockWireTablesWF)
 
 set_option maxRecDepth 8192 in
 /-- **A compiled definition reads, in a closure's context and from any state related to

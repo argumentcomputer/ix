@@ -751,7 +751,7 @@ theorem Holds.mutConsts (sources : List MutConst) (cov : ∀ c ∈ sources, MutC
 
 /-! ## The block finishers: the block's table is the state's -/
 
-theorem build_refs {limits : Ix.Sharing.Exact.Limits} {info : Ixon.ConstantInfo} {refs : Array Address}
+theorem build_refs {limits : Ix.CompileM.Limits} {info : Ixon.ConstantInfo} {refs : Array Address}
     {univs : Array Ixon.Univ} {c : Ixon.Constant} (h : buildConstantWithSharing limits info refs univs = .ok c) :
     c.refs = refs :=
   (SharingRoots.build_roots (md := .anon) limits info refs univs c h).2.1
@@ -779,7 +779,7 @@ theorem Holds.finishInductiveFamily (source : InductiveVal) (ind : Ixon.Inductiv
   have refs := build_refs built
   exact ⟨hI, refs⟩
 
-theorem mutual_refs {limits : Ix.Sharing.Exact.Limits} {classes : List MutConst}
+theorem mutual_refs {limits : Ix.CompileM.Limits} {classes : List MutConst}
     {payloads : Array Ixon.MutConst} {metas : Array (Ix.Name × Ixon.ConstantMeta)} {cache : BlockState}
     {out : BlockResult} {annotator? : Option Ix.BinderAnnotator}
     (ran : buildCompiledMutualBlock limits annotator? classes payloads metas cache = .ok out) :

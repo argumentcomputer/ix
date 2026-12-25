@@ -100,7 +100,7 @@ theorem indFacts_payload {i : Ix.Ind} {p : Ixon.MutConst} (h : PayloadOf (.indc 
 
 theorem indFacts_erase {i : Ix.Ind} {t t' : Ixon.Inductive} (h : IndFacts i t)
     (e : SharingRoots.eraseMut (.indc t') = SharingRoots.eraseMut (.indc t)) : IndFacts i t' := by
-  simp only [SharingRoots.eraseMut, Ix.Sharing.Exact.mapMutConstRoots, Ixon.MutConst.indc.injEq,
+  simp only [SharingRoots.eraseMut, Ix.CompileM.mapMutConstRoots, Ixon.MutConst.indc.injEq,
     Ixon.Inductive.mk.injEq] at e
   obtain ⟨hu, hl, hp, hi, -, hc⟩ := e
   obtain ⟨unsafeEq, ⟨lvls, params, indices, size⟩, ctors⟩ := h
@@ -137,8 +137,8 @@ theorem indcs_of_erase : ∀ (ms : List Ixon.MutConst) (ts : List Ixon.Inductive
     obtain ⟨ts', rfl, hr⟩ := indcs_of_erase ms ts h₂
     cases m with
     | indc t' => exact ⟨t' :: ts', rfl, .cons h₁ hr⟩
-    | defn d => simp [SharingRoots.eraseMut, Ix.Sharing.Exact.mapMutConstRoots] at h₁
-    | recr r => simp [SharingRoots.eraseMut, Ix.Sharing.Exact.mapMutConstRoots] at h₁
+    | defn d => simp [SharingRoots.eraseMut, Ix.CompileM.mapMutConstRoots] at h₁
+    | recr r => simp [SharingRoots.eraseMut, Ix.CompileM.mapMutConstRoots] at h₁
   | [], _ :: _, h => by simp at h
   | _ :: _, [], h => by simp at h
 
@@ -154,14 +154,14 @@ theorem erase_indcs {info : Ixon.ConstantInfo} {ts : List Ixon.Inductive}
   rw [blockInfo_indcs] at same
   cases info with
   | muts ms =>
-    simp only [SharingRoots.erase, Ix.Sharing.Exact.mapRoots, Ixon.ConstantInfo.muts.injEq] at same
+    simp only [SharingRoots.erase, Ix.CompileM.mapRoots, Ixon.ConstantInfo.muts.injEq] at same
     have hl : ms.toList.map SharingRoots.eraseMut = ts.map (fun t => SharingRoots.eraseMut (.indc t)) := by
       have := congrArg Array.toList same
       simp only [Array.toList_map, List.map_map, Function.comp_def] at this
       exact this
     obtain ⟨ts', hms, hr⟩ := indcs_of_erase ms.toList ts hl
     exact ⟨ts', by rw [← hms], hr⟩
-  | _ => simp [SharingRoots.erase, Ix.Sharing.Exact.mapRoots] at same
+  | _ => simp [SharingRoots.erase, Ix.CompileM.mapRoots] at same
 
 theorem forall₂_map_map {α β γ δ : Type} {R : γ → δ → Prop} {g : α → γ} {k : β → δ} :
     ∀ {l : List α} {m : List β}, List.Forall₂ R (l.map g) (m.map k) ↔ List.Forall₂ (fun a b => R (g a) (k b)) l m
@@ -321,7 +321,7 @@ theorem recPayload_of {r : Ix.RecursorVal} {p : Ixon.MutConst} (h : PayloadOf (.
 
 theorem recPayload_erase {r : Ix.RecursorVal} {t t' : Ixon.Recursor} (h : RecPayload r t)
     (e : SharingRoots.eraseMut (.recr t') = SharingRoots.eraseMut (.recr t)) : RecPayload r t' := by
-  simp only [SharingRoots.eraseMut, Ix.Sharing.Exact.mapMutConstRoots, Ixon.MutConst.recr.injEq,
+  simp only [SharingRoots.eraseMut, Ix.CompileM.mapMutConstRoots, Ixon.MutConst.recr.injEq,
     Ixon.Recursor.mk.injEq] at e
   obtain ⟨hk, hu, hl, hp, hi, hm, hn, -, hr⟩ := e
   obtain ⟨unsafeEq, kEq, ⟨lvls, params, indices, motives, minors, bounded⟩, fields⟩ := h
@@ -345,8 +345,8 @@ theorem recrs_of_erase : ∀ (ms : List Ixon.MutConst) (ts : List Ixon.Recursor)
     obtain ⟨ts', rfl, hr⟩ := recrs_of_erase ms ts h₂
     cases m with
     | recr t' => exact ⟨t' :: ts', rfl, .cons h₁ hr⟩
-    | defn d => simp [SharingRoots.eraseMut, Ix.Sharing.Exact.mapMutConstRoots] at h₁
-    | indc i => simp [SharingRoots.eraseMut, Ix.Sharing.Exact.mapMutConstRoots] at h₁
+    | defn d => simp [SharingRoots.eraseMut, Ix.CompileM.mapMutConstRoots] at h₁
+    | indc i => simp [SharingRoots.eraseMut, Ix.CompileM.mapMutConstRoots] at h₁
   | [], _ :: _, h => by simp at h
   | _ :: _, [], h => by simp at h
 
@@ -361,24 +361,24 @@ theorem erase_recrs {info : Ixon.ConstantInfo} {ts : List Ixon.Recursor}
     rw [hb] at same
     cases info with
     | muts ms =>
-      simp only [SharingRoots.erase, Ix.Sharing.Exact.mapRoots, Ixon.ConstantInfo.muts.injEq] at same
+      simp only [SharingRoots.erase, Ix.CompileM.mapRoots, Ixon.ConstantInfo.muts.injEq] at same
       have : ms = #[] := by simpa using congrArg Array.size same
       exact ⟨[], by rw [this]; rfl, .nil⟩
-    | _ => simp [SharingRoots.erase, Ix.Sharing.Exact.mapRoots] at same
+    | _ => simp [SharingRoots.erase, Ix.CompileM.mapRoots] at same
   · have hb : blockInfo [Ixon.MutConst.recr t] = .recr t := rfl
     rw [List.map_singleton, hb] at same
     cases info with
     | recr t' =>
       refine ⟨[t'], rfl, .cons ?_ .nil⟩
-      simp only [SharingRoots.erase, Ix.Sharing.Exact.mapRoots, Ixon.ConstantInfo.recr.injEq] at same
-      simp only [SharingRoots.eraseMut, Ix.Sharing.Exact.mapMutConstRoots, same]
-    | _ => simp [SharingRoots.erase, Ix.Sharing.Exact.mapRoots] at same
+      simp only [SharingRoots.erase, Ix.CompileM.mapRoots, Ixon.ConstantInfo.recr.injEq] at same
+      simp only [SharingRoots.eraseMut, Ix.CompileM.mapMutConstRoots, same]
+    | _ => simp [SharingRoots.erase, Ix.CompileM.mapRoots] at same
   · have hb : blockInfo ((t :: t₂ :: rest).map Ixon.MutConst.recr) =
         .muts ((t :: t₂ :: rest).map Ixon.MutConst.recr).toArray := rfl
     rw [hb] at same
     cases info with
     | muts ms =>
-      simp only [SharingRoots.erase, Ix.Sharing.Exact.mapRoots, Ixon.ConstantInfo.muts.injEq] at same
+      simp only [SharingRoots.erase, Ix.CompileM.mapRoots, Ixon.ConstantInfo.muts.injEq] at same
       have hl : ms.toList.map SharingRoots.eraseMut =
           (t :: t₂ :: rest).map (fun t => SharingRoots.eraseMut (.recr t)) := by
         have := congrArg Array.toList same
@@ -392,7 +392,7 @@ theorem erase_recrs {info : Ixon.ConstantInfo} {ts : List Ixon.Recursor}
       refine ⟨u :: u₂ :: rest', ?_, hr⟩
       rw [show blockInfo ((u :: u₂ :: rest').map Ixon.MutConst.recr) =
         .muts ((u :: u₂ :: rest').map Ixon.MutConst.recr).toArray from rfl, ← hms]
-    | _ => simp [SharingRoots.erase, Ix.Sharing.Exact.mapRoots] at same
+    | _ => simp [SharingRoots.erase, Ix.CompileM.mapRoots] at same
 
 /-- The self references of a recursor family of `n` members in the closure's context, as the
 reader reads them (`RecursorReads.recSelf`): a lone recursor is its key, a member of a family of

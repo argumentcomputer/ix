@@ -192,7 +192,6 @@
                     ./Apps
                     ./Benchmarks
                     ./IxCCArgument
-                    ./IxSharingVerify
                     ./IxSpec
                     ./IxVM_A_Refinement
                     ./ModeRepairTests

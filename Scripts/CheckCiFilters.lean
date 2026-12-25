@@ -150,7 +150,7 @@ def parseCiFilters (yaml : String) : Except String (Std.HashMap String (Array St
 /-- Top-level module prefixes belonging to this repository (external dependencies such as
 `Init`, `Std`, `Lean`, `Mathlib`, `Batteries`, `Blake3` are excluded). -/
 def projectRoots : List String :=
-  ["Ix", "IxCK", "IxSharingVerify", "Aiur", "IxVM_A", "MultiStark", "IxVM_A_Refinement",
+  ["Ix", "IxCK", "Aiur", "IxVM_A", "MultiStark", "IxVM_A_Refinement",
    "Models", "IxSetTheoryModel", "IxKernelBridge",
    "IxCC", "IxCCTests", "IxCCGrounding", "IxCCCorrect", "IxCCTranslate", "IxMP", "IxCCAiur",
    "Tests"]
@@ -318,7 +318,6 @@ def selfCheck : IO Unit := do
     ("IxVM_A.Source", "IxVM_A/IxVM_A/Source.lean"),
     ("MultiStark.Basic", "MultiStark/MultiStark/Basic.lean"),
     ("IxVM_A_Refinement.Endpoint.ComposedResidual", "IxVM_A_Refinement/Endpoint/ComposedResidual.lean"),
-    ("IxSharingVerify.CanonicalMeaning", "IxSharingVerify/CanonicalMeaning.lean"),
     ("Models.SetTheory.IxSetTheoryModel.Carneiro", "Models/SetTheory/IxSetTheoryModel/Carneiro.lean"),
     ("IxSetTheoryModel.Audit", "Models/SetTheory/IxSetTheoryModel/Audit.lean"),
     ("IxKernelBridge.Audit", "Models/KernelBridge/IxKernelBridge/Audit.lean"),
@@ -489,15 +488,12 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("Ix/HostAdmission.lean", "kernel"),
   ("Ix/HostAdmission.lean", "refinement"),
   ("Ix/HostAdmission.lean", "formal"),
-  ("IxSharingVerify.lean", "kernel"),
-  ("IxSharingVerify.lean", "refinement"),
   ("Benchmarks/Kernel/CheckIxeEntry.lean", "kernel"),
   ("Tests/Fixtures/trust-surface/lexer.lean", "kernel"),
   ("Ix/Aggr/Verification.lean", "refinement"),
   ("Ix/Compile/FrontEnd.lean", "refinement"),
   ("Ix/CompileCert/Emission.lean", "refinement"),
   ("Ix/LeanIngress/Expr.lean", "refinement"),
-  ("Ix/Sharing/Canon.lean", "refinement"),
   ("IxCC/IxCC/Anf/Specialize.lean", "ixcc"),
   ("IxCC/IxCC/Anf/Specialize.lean", "ixcc-aiur"),
   ("IxCC/IxCC/Ground/Pipeline.lean", "ixcc"),
@@ -680,9 +676,6 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "Ix.Cert.ModuleAudit",
     "Ix.Cert.Audit",
     "Ix.Cert.RuntimeAudit",
-    "IxSharingVerify.Audit.Statements",
-    "IxSharingVerify.Audit.CompiledCode",
-    "IxSharingVerify.Audit.SorryFrontier",
     "IxSetTheoryModel.Audit"]),
   ("ixvm-refinement leanchecker roots", "refinement", #[
     "IxVM_A_Refinement.Endpoint.ComposedResidual",

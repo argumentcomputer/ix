@@ -39,12 +39,12 @@ theorem lone_resolves {c : Ixon.Constant} (h : BlockContext.lone c.info = true) 
   cases hi : c.info <;> simp_all [BlockContext.lone, resolveSource]
 
 /-- The canonical sharing keeps a lone info lone. -/
-theorem built_lone {limits : Ix.Sharing.Exact.Limits} {info : Ixon.ConstantInfo} {refs : Array Address}
+theorem built_lone {limits : Ix.CompileM.Limits} {info : Ixon.ConstantInfo} {refs : Array Address}
     {univs : Array Ixon.Univ} {out : Ixon.Constant} (ran : buildConstantWithSharing limits info refs univs = .ok out)
     (h : BlockContext.lone info = true) : BlockContext.lone out.info = true := by
   have erased := (SharingRoots.build_roots (md := .anon) limits info refs univs out ran).1
   cases info <;> cases hi : out.info <;>
-    simp_all [BlockContext.lone, SharingRoots.erase, Ix.Sharing.Exact.mapRoots]
+    simp_all [BlockContext.lone, SharingRoots.erase, Ix.CompileM.mapRoots]
 
 /-- A block finished from a lone info is a lone record with no projection. -/
 theorem finish_lone {info : Ixon.ConstantInfo} (h : BlockContext.lone info = true) (blockMeta : Ixon.ConstantMeta) :
@@ -152,7 +152,7 @@ theorem built_notPrj {c : Ixon.Constant} (h : BlockLayout.Built c) : BlockLayout
   obtain ⟨limits, info, refs, univs, ran, hinfo⟩ := h
   have erased := (SharingRoots.build_roots (md := .anon) limits info refs univs _ ran).1
   cases info <;> cases hc : c.info <;>
-    simp_all [BlockLayout.NotPrj, SharingRoots.erase, Ix.Sharing.Exact.mapRoots]
+    simp_all [BlockLayout.NotPrj, SharingRoots.erase, Ix.CompileM.mapRoots]
 
 /-- Every source-indexed reference is a reference. -/
 theorem expectedReferences_some {owner : Address} {sources : List MutConst} :

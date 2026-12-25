@@ -159,7 +159,7 @@ schedule; the result's `CompileEnv` holds the environment it was given. -/
 theorem compileEnvFold_lookups {e₁ e₂ : Ix.Environment} (lookups : ∀ n, e₁.get? n = e₂.get? n)
     (annotators : e₁.binderAnnotator? = e₂.binderAnnotator?)
     (groups : groupOrder e₁ = groupOrder e₂)
-    (blocks : Ix.CondensedBlocks) (dbg dbg' : Bool) (sharingLimits : Ix.Sharing.Exact.Limits)
+    (blocks : Ix.CondensedBlocks) (dbg dbg' : Bool) (sharingLimits : Ix.CompileM.Limits)
     (width width' : Nat) :
     compileEnvFold e₁ blocks dbg sharingLimits width =
       restore e₁ <$> compileEnvFold e₂ blocks dbg' sharingLimits width' := by
@@ -249,7 +249,7 @@ theorem pipeline_fold (full : Ix.Environment) (codeConsts : Std.HashMap Ix.Name 
     (inductives : ∀ n v, (n, Ix.ConstantInfo.inductInfo v) ∈ codeConsts.toList ↔
       (n, Ix.ConstantInfo.inductInfo v) ∈ full.consts.toList)
     (unannotated : full.binderAnnotator? = none)
-    (blocks : Ix.CondensedBlocks) (dbg : Bool) (sharingLimits : Ix.Sharing.Exact.Limits) (width : Nat) :
+    (blocks : Ix.CondensedBlocks) (dbg : Bool) (sharingLimits : Ix.CompileM.Limits) (width : Nat) :
     compileEnvFold (hybridEnv codeConsts leanByIx) blocks dbg sharingLimits width =
       restore (hybridEnv codeConsts leanByIx) <$>
         compileEnvFold full blocks false sharingLimits foldWaveTasks :=

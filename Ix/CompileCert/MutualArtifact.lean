@@ -26,11 +26,11 @@ theorem standalone_erase (info : Ixon.ConstantInfo) : Standalone (SharingRoots.e
 
 /-- The write-back keeps a standalone record standalone. -/
 theorem writeback_standalone (source target : Ixon.ConstantInfo) (roots : Array Ixon.Expr)
-    (standalone : Standalone source) (ran : Ix.Sharing.Exact.withRoots source roots = .ok target) :
+    (standalone : Standalone source) (ran : Ix.CompileM.withRoots source roots = .ok target) :
     Standalone target :=
   (standalone_erase target).mp ((SharingRoots.withRoots_inv ran).2 ▸ (standalone_erase source).mpr standalone)
 
-theorem sharing_standalone (limits : Ix.Sharing.Exact.Limits) (source : Ixon.ConstantInfo)
+theorem sharing_standalone (limits : Ix.CompileM.Limits) (source : Ixon.ConstantInfo)
     (refs : Array Address) (univs : Array Ixon.Univ) (block : Ixon.Constant)
     (standalone : Standalone source) (ran : buildConstantWithSharing limits source refs univs = .ok block) :
     Standalone block.info :=
@@ -74,7 +74,7 @@ def CollapsedRows (sources : List MutConst) (members : Array Ixon.MutConst) (out
     logicalRows output.projections = sources.map (fun source => (source.name, output.block))
 
 /-- **The mutual builder's two cases**, with the block's address. -/
-theorem build_cases (limits : Ix.Sharing.Exact.Limits) (sources : List MutConst)
+theorem build_cases (limits : Ix.CompileM.Limits) (sources : List MutConst)
     (members : Array Ixon.MutConst) (metadata : Array (Ix.Name × Ixon.ConstantMeta)) (state : BlockState)
     (output : BlockResult) {annotator? : Option Ix.BinderAnnotator}
     (ran : buildCompiledMutualBlock limits annotator? sources members metadata state = .ok output) :
@@ -126,7 +126,7 @@ theorem standalone_resolves (store : Store) (owner : Address) (block : Ixon.Cons
   all_goals simp [resolveSource, info]
 
 /-- **The built block's rows read as their sources**, in either case. -/
-theorem build_resolves (limits : Ix.Sharing.Exact.Limits) (sources : List MutConst)
+theorem build_resolves (limits : Ix.CompileM.Limits) (sources : List MutConst)
     (members : Array Ixon.MutConst) (metadata : Array (Ix.Name × Ixon.ConstantMeta)) (state : BlockState)
     (output : BlockResult) {annotator? : Option Ix.BinderAnnotator}
     (ran : buildCompiledMutualBlock limits annotator? sources members metadata state = .ok output)
@@ -183,10 +183,10 @@ resolve to source-indexed references, provided constructors declare their
 positions. -/
 theorem mutual_correct (context : CompileEnv × BlockEnv)
     (sources : List MutConst) {before after : BlockState} {output : BlockResult}
-    (wire : Ix.Sharing.Verify.BlockWireTablesWF before)
+    (wire : Ix.CompileCert.WireTables.BlockWireTablesWF before)
     (positions : ∀ source ∈ sources, MutualProjections.ConstructorPositions source)
     (ran : rawRun (compileMutualBlock sources) context before = (.ok output, after)) :
-    Ix.Sharing.Verify.BlockResultCodecWF output ∧ MutualProjections.ProjectionWire output ∧
+    Ix.CompileCert.SharingRoots.BlockResultCodecWF output ∧ MutualProjections.ProjectionWire output ∧
       ∀ store : Store, store output.blockAddr = some output.block →
         readRows store (logicalRows output.projections) = expectedReferences output.blockAddr sources := by
   have codec := MutualProjections.mutual_codec context sources wire ran

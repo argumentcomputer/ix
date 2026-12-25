@@ -1,7 +1,4 @@
 import Ix.Cert.RefTables
-import IxSharingVerify.FamilyDomain
-import IxSharingVerify.CanonicalProduction
-import IxSharingVerify.ReexpandSuccess
 import Ix.CompileCert.SharingRoots
 
 /-! # A compiled record's literals come from its source terms
@@ -452,89 +449,6 @@ theorem has_letE (k : Bool) (nd : Bool) (c : Ixon.LetMode) (t v b : Ixon.Expr) :
 
 theorem has_prj (k : Bool) (r f : UInt64) (v : Ixon.Expr) : has k (.prj r f v) = has k v := rfl
 
-theorem has_subst (k : Bool) (σ : Nat → Ixon.Expr) :
-    ∀ e, has k e = true → has k (Ix.Sharing.Verify.SharingExact.substShares σ e) = true
-  | .share i, h => by cases k <;> simp [has, ixLits, Ix.Kernel.Reader.literalKinds.go] at h
-  | .prj t f v, h => by
-    simp only [Ix.Sharing.Verify.SharingExact.substShares, has_prj] at h ⊢
-    exact has_subst k σ v h
-  | .app f a, h => by
-    have hf := has_subst k σ f
-    have ha := has_subst k σ a
-    simp only [Ix.Sharing.Verify.SharingExact.substShares, has_app, Bool.or_eq_true] at h ⊢
-    exact h.imp hf ha
-  | .lam t b, h => by
-    have ht := has_subst k σ t
-    have hb := has_subst k σ b
-    simp only [Ix.Sharing.Verify.SharingExact.substShares, has_lam, Bool.or_eq_true] at h ⊢
-    exact h.imp ht hb
-  | .all t b, h => by
-    have ht := has_subst k σ t
-    have hb := has_subst k σ b
-    simp only [Ix.Sharing.Verify.SharingExact.substShares, has_all, Bool.or_eq_true] at h ⊢
-    exact h.imp ht hb
-  | .letE nd c t v b, h => by
-    have ht := has_subst k σ t
-    have hv := has_subst k σ v
-    have hb := has_subst k σ b
-    simp only [Ix.Sharing.Verify.SharingExact.substShares, has_letE, Bool.or_eq_true] at h ⊢
-    exact h.imp (fun h => h.imp ht hv) hb
-  | .sort _, h => h
-  | .var _, h => h
-  | .ref _ _, h => h
-  | .recur _ _, h => h
-  | .str _, h => h
-  | .nat _, h => h
-
-open Ix.Sharing.Exact (Dag Node Head) in
-/-- In a model of a well-formed DAG, a node's term has its children's literals. -/
-theorem has_child (k : Bool) {dag : Dag} {E : Nat → Ixon.Expr}
-    (model : Ix.Sharing.Verify.SharingExact.DagModel dag E)
-    (arity : Ix.Sharing.Verify.SharingExact.NodeArity dag.nodes) {t c : Nat}
-    (hc : c < (dag.node t).children.size) (h : has k (E ((dag.node t).child c)) = true) :
-    has k (E t) = true := by
-  have ht : t < dag.size := by
-    by_contra hn
-    have hd : dag.node t = default := by
-      simp only [Dag.node, Dag.size] at hn ⊢
-      rw [Array.getElem?_eq_none (by omega)]
-      rfl
-    rw [hd] at hc
-    have hz : (default : Node).children.size = 0 := rfl
-    omega
-  have harity := arity t ht
-  rw [← Ix.Sharing.Verify.UniformModel.dag_node_eq ht] at harity
-  rw [model t]
-  generalize dag.node t = n at hc h harity
-  obtain ⟨head, children⟩ := n
-  simp only at hc harity
-  rw [harity] at hc
-  cases head <;> simp only [Head.arity] at hc
-  all_goals first
-    | omega
-    | (simp only [Node.toExpr, has_prj]
-       obtain rfl : c = 0 := by omega
-       exact h)
-    | (simp only [Node.toExpr, has_app, has_lam, has_all, Bool.or_eq_true]
-       rcases (by omega : c = 0 ∨ c = 1) with rfl | rfl
-       · exact .inl h
-       · exact .inr h)
-    | (simp only [Node.toExpr, has_letE, Bool.or_eq_true]
-       rcases (by omega : c = 0 ∨ c = 1 ∨ c = 2) with rfl | rfl | rfl
-       · exact .inl (.inl h)
-       · exact .inl (.inr h)
-       · exact .inr h)
-
-open Ix.Sharing.Exact (Dag) in
-/-- A descendant's literals are its ancestor's. -/
-theorem has_desc (k : Bool) {dag : Dag} {E : Nat → Ixon.Expr}
-    (model : Ix.Sharing.Verify.SharingExact.DagModel dag E)
-    (arity : Ix.Sharing.Verify.SharingExact.NodeArity dag.nodes) {r y : Nat}
-    (desc : Ix.Sharing.Verify.SharingExact.Desc dag r y) (h : has k (E y) = true) : has k (E r) = true := by
-  induction desc with
-  | refl => exact h
-  | child c hc _ ih => exact has_child k model arity hc (ih h)
-
 theorem forall₂_right {α β : Type} {R : α → β → Prop} :
     ∀ {l₁ : List α} {l₂ : List β}, List.Forall₂ R l₁ l₂ → ∀ y ∈ l₂, ∃ x ∈ l₁, R x y
   | _, _, .nil, _, h => nomatch h
@@ -544,59 +458,17 @@ theorem forall₂_right {α β : Type} {R : α → β → Prop} :
     · obtain ⟨x', hx', r'⟩ := forall₂_right rest y hy
       exact ⟨x', List.mem_cons_of_mem _ hx', r'⟩
 
-/-- **The canonical sharing keeps literals**: a literal of the built constant's sharing table
-or roots is a literal of one of the input roots. Every table entry expands to the term of a
-DAG node, every node descends from a root (`ExpandedDomain.reachable`), and the roots expand
-to the inputs. -/
-theorem build_has (k : Bool) {limits : Ix.Sharing.Exact.Limits} {info : Ixon.ConstantInfo}
+/-- **The unshared builder keeps literals**: every expression in the built
+constant's table or roots is an input root. -/
+theorem build_has (k : Bool) {limits : Ix.CompileM.Limits} {info : Ixon.ConstantInfo}
     {refs : Array Address} {univs : Array Ixon.Univ} {out : Ixon.Constant}
     (ran : buildConstantWithSharing limits info refs univs = .ok out) :
     ∀ e ∈ out.sharing.toList ++ (constantInfoRootExprs out.info).toList, has k e = true →
       ∃ src ∈ (constantInfoRootExprs info).toList, has k src = true := by
-  obtain ⟨r, info', sharedRan, -, written, rfl⟩ := Ix.Sharing.Verify.buildConstantWithSharing_eq_ok ran
-  have rewritten : Ix.Sharing.Exact.withRoots info r.result.roots = .ok info' := by
-    simp only [Ix.CompileM.withRootExprs] at written
-    cases w : Ix.Sharing.Exact.withRoots info r.result.roots with
-    | error error => rw [w] at written; cases written
-    | ok value => rw [w] at written; cases written; rfl
-  have roots' : constantInfoRootExprs info' = r.result.roots := by
-    rw [Ix.Sharing.Verify.constantInfoRootExprs_eq_roots info', (SharingRoots.withRoots_inv rewritten).1]
-  obtain ⟨expanded, before, after⟩ := Ix.Sharing.Verify.CanonicalProduction.canonicalSharingTiered_parts sharedRan
-  have domain := Ix.Sharing.Family.familyExpanded_domain after
-  have output := Ix.Sharing.Family.familyExpanded_output_of_success after
-  have model := Ix.Sharing.Verify.CanonicalMeaning.dagModel_termOf domain.wf
-  obtain ⟨entries, rootsMeaning⟩ := output.meaning _ model
-  have sources := Ix.Sharing.Verify.CanonicalMeaning.expand_root_terms limits _ expanded before
-  have rootSrc : ∀ x ∈ expanded.roots.toList,
-      has k (Ix.Sharing.Verify.SharingExact.termOf expanded.dag.nodes x) = true →
-        ∃ src ∈ (constantInfoRootExprs info).toList, has k src = true := by
-    intro x hx hh
-    refine ⟨_, ?_, hh⟩
-    rw [← sources, Array.toList_map]
-    exact List.mem_map_of_mem hx
+  obtain ⟨_, rfl⟩ := Ix.CompileCert.SharingRoots.buildConstantWithSharing_eq_ok ran
   intro e he hh
-  rw [Array.toList_append.symm, roots'] at he
-  rcases (by simpa using he : e ∈ r.result.sharing ∨ e ∈ r.result.roots) with he | he
-  · obtain ⟨j, hj', rfl⟩ := Array.getElem_of_mem he
-    have hsub := has_subst k
-      (fun i => Ix.Sharing.Verify.SharingExact.termOf expanded.dag.nodes r.result.tableTerms[i]!) _ hh
-    rw [entries j hj'] at hsub
-    by_cases hin : r.result.tableTerms[j]! < expanded.dag.size
-    · obtain ⟨root, hroot, hdesc⟩ := domain.reachable _ hin
-      exact rootSrc root hroot (has_desc k model domain.wf.arity hdesc hsub)
-    · exfalso
-      rw [model] at hsub
-      have hd : expanded.dag.node r.result.tableTerms[j]! = default := by
-        simp only [Ix.Sharing.Exact.Dag.node, Ix.Sharing.Exact.Dag.size] at hin ⊢
-        rw [Array.getElem?_eq_none (by omega)]
-        rfl
-      rw [hd, show ∀ F, (default : Ix.Sharing.Exact.Node).toExpr F = Ixon.Expr.sort 0 from fun _ => rfl] at hsub
-      cases k <;> simp [has, ixLits, Ix.Kernel.Reader.literalKinds.go] at hsub
-  · obtain ⟨x, hx, hxe⟩ := forall₂_right rootsMeaning e (Array.mem_toList_iff.mpr he)
-    have hsub := has_subst k
-      (fun i => Ix.Sharing.Verify.SharingExact.termOf expanded.dag.nodes r.result.tableTerms[i]!) _ hh
-    rw [hxe] at hsub
-    exact rootSrc x hx hsub
+  simp only [List.nil_append] at he
+  exact ⟨e, he, hh⟩
 
 
 /-! ## A record's literal kinds come from its table and roots -/
@@ -1052,7 +924,7 @@ theorem compiledMembers_lits {T : Ix.Expr → Prop} (sources : List MutConst) (i
 abbrev BlockLits (T : Ix.Expr → Prop) (r : BlockResult) : Prop :=
   ∀ k, kindOf k (Ix.Kernel.Reader.literalKinds r.block) = true → ∃ s, T s ∧ hasK k s = true
 
-theorem built_lits {T : Ix.Expr → Prop} {limits : Ix.Sharing.Exact.Limits} {info : Ixon.ConstantInfo}
+theorem built_lits {T : Ix.Expr → Prop} {limits : Ix.CompileM.Limits} {info : Ixon.ConstantInfo}
     {refs : Array Address} {univs : Array Ixon.Univ} {block : Ixon.Constant}
     (ran : buildConstantWithSharing limits info refs univs = .ok block)
     (roots : ∀ e ∈ (constantInfoRootExprs info).toList, LitsIn T e) :
@@ -1077,7 +949,7 @@ theorem finishConstant_lits {T : Ix.Expr → Prop} (info : Ixon.ConstantInfo) (b
     have lits := built_lits (Ix.CompileCert.EmissionBlocks.sectioned_of_bind built).1 roots
     exact ⟨hI, lits⟩
 
-theorem mutual_lits {T : Ix.Expr → Prop} {limits : Ix.Sharing.Exact.Limits} {classes : List MutConst}
+theorem mutual_lits {T : Ix.Expr → Prop} {limits : Ix.CompileM.Limits} {classes : List MutConst}
     {payloads : Array Ixon.MutConst} {metas : Array (Ix.Name × Ixon.ConstantMeta)} {cache : BlockState}
     {out : BlockResult} {annotator? : Option Ix.BinderAnnotator}
     (ran : buildCompiledMutualBlock limits annotator? classes payloads metas cache = .ok out)

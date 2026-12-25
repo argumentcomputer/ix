@@ -285,12 +285,10 @@ binaries in 0.5.0 and are targeted for retirement in 1.0:
   `Blake3.Pure.hash`. (Separately, three unused default-argument `native_decide`
   sites in generic `Blake3.lean` signatures remain audited and uncalled in
   [trusted-externs.json](../IxCC/docs/trusted-externs.json).)
-- **`Ix.Sharing.Exact.exprPtr`:** Uses `unsafe ptrAddrUnsafe` strictly as a
-  hash-cache bucket hint checked by structural equality
-  ([Basic.lean](../Ix/Sharing/Exact/Basic.lean)), AST-audited in
-  [Audit.lean](../Ix/HostAdmission/Audit.lean) and
-  [CompiledCode.lean](../IxSharingVerify/Audit/CompiledCode.lean). Replaced in
-  1.0 by SoA arena indices / pointer-equality reflection.
+- **Retired K16 sharing pointer hint:** Formerly used `unsafe ptrAddrUnsafe`
+  as a hash-cache bucket hint, audited in
+  [Audit.lean](../Ix/HostAdmission/Audit.lean). Removed when K16 sharing search
+  was deleted in favor of `IxON v6` `ConstantV6` + `WireCheckV6` bijectivity.
 - **Host runtime hooks:** `Ix.Kernel.withExclusiveUnsafe`
   ([Exclusive.lean](../IxCK/Kernel/Exclusive.lean)), `unsafe
   Runtime.markPersistent` ([KernelAnnotate.lean](../Ix/Compile/KernelAnnotate.lean),

@@ -331,13 +331,13 @@ theorem exprsOf_spec {items : Array (Numbering × Ix.Expr)} {ks : Array (Ix.Kern
     (ran : exprsOf items = .ok ks) : List.Forall₂ Converts items.toList ks.toList := by
   unfold exprsOf at ran
   simp only at ran
-  obtain ⟨s, loop, final⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
+  obtain ⟨s, loop, final⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
   have inv := forIn_inv_array ExprsInv _ items ?step ⟨[], [], rfl, .nil, rfl⟩ loop
   · obtain ⟨done, pend, whole, prior, pending⟩ := inv
     split at final
     · rename_i τ es run
       rw [run] at pending
-      obtain ⟨out, flushed, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok final
+      obtain ⟨out, flushed, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok final
       cases returned
       rw [whole]
       exact flush_ok prior pending flushed
@@ -360,7 +360,7 @@ theorem exprsOf_spec {items : Array (Numbering × Ix.Expr)} {ks : Array (Ix.Kern
         show (pend ++ [x]).map Prod.snd = (es.push x.2).toList
         rw [List.map_append, pending]
         simp
-      · obtain ⟨out, flushed, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok stepped
+      · obtain ⟨out, flushed, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok stepped
         cases returned
         refine ⟨_, rfl, done ++ pend, [x], by rw [whole], flush_ok prior pending flushed, rfl⟩
     · rename_i run
@@ -491,11 +491,11 @@ theorem convertInductive_spec (types : Array Ix.InductiveVal) (ctors : Array (Ar
     · rename_i safe
       split at ran
       · rename_i params
-        obtain ⟨ks, convertedEq, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
+        obtain ⟨ks, convertedEq, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
         obtain ⟨items, more, itemsEq, layout⟩ := items_layout convertedEq
         have converted := exprsOf_spec itemsEq
-        obtain ⟨s₁, typesLoop, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok rest
-        obtain ⟨s₂, ctorsLoop, _⟩ := Ix.Sharing.Verify.except_bind_eq_ok rest
+        obtain ⟨s₁, typesLoop, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok rest
+        obtain ⟨s₂, ctorsLoop, _⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok rest
         have typesCount := forIn_inv_array (fun (pre : List Ix.InductiveVal) (s : Nat × _) => s.1 = pre.length)
           _ types (by
             intro pre v post st r _ holds stepped
@@ -523,7 +523,7 @@ theorem convertInductive_spec (types : Array Ix.InductiveVal) (ctors : Array (Ar
         · intro pre cs post st r whole holds stepped
           obtain ⟨cursor, checkedAll⟩ := holds
           rw [drop_of_append whole] at cursor
-          obtain ⟨inner, innerLoop, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok stepped
+          obtain ⟨inner, innerLoop, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok stepped
           cases returned
           have innerInv := forIn_inv_array (InnerInv items.toList first.numParams cs.toList (ctorItems post ++ more))
             _ cs (by inner_step)
@@ -563,37 +563,37 @@ theorem strip_of_ingress (σ : Ix.Name → Ix.Kernel.LevelParam) :
   | mvar _ _ => intro k n ran; cases ran
   | sort u h =>
     intro k n ran count
-    obtain ⟨_, _, ran⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
+    obtain ⟨_, _, ran⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
     cases ran
     subst count
     exact ⟨[], _, sourceStrip_zero _, trivial⟩
   | const c us h =>
     intro k n ran count
-    obtain ⟨_, _, ran⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
+    obtain ⟨_, _, ran⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
     cases ran
     subst count
     exact ⟨[], _, sourceStrip_zero _, trivial⟩
   | app f a h _ _ =>
     intro k n ran count
     rw [Ix.LeanIngress.ingressExpr_app] at ran
-    obtain ⟨_, _, ran⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
-    obtain ⟨_, _, ran⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
+    obtain ⟨_, _, ran⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
+    obtain ⟨_, _, ran⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
     cases ran
     subst count
     exact ⟨[], _, sourceStrip_zero _, trivial⟩
   | lam name t b bi h _ _ =>
     intro k n ran count
     rw [Ix.LeanIngress.ingressExpr_lam] at ran
-    obtain ⟨_, _, ran⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
-    obtain ⟨_, _, ran⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
+    obtain ⟨_, _, ran⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
+    obtain ⟨_, _, ran⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
     cases ran
     subst count
     exact ⟨[], _, sourceStrip_zero _, trivial⟩
   | forallE name t b bi h _ ihb =>
     intro k n ran count
     rw [Ix.LeanIngress.ingressExpr_forallE] at ran
-    obtain ⟨x, _, ran⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
-    obtain ⟨y, body, ran⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
+    obtain ⟨x, _, ran⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
+    obtain ⟨y, body, ran⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
     cases ran
     subst count
     obtain ⟨types, residual, strip, last⟩ := ihb y (piTeleLen y) body rfl
@@ -603,9 +603,9 @@ theorem strip_of_ingress (σ : Ix.Name → Ix.Kernel.LevelParam) :
   | letE name t v b nd h _ _ _ =>
     intro k n ran count
     rw [Ix.LeanIngress.ingressExpr_letE] at ran
-    obtain ⟨_, _, ran⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
-    obtain ⟨_, _, ran⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
-    obtain ⟨_, _, ran⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
+    obtain ⟨_, _, ran⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
+    obtain ⟨_, _, ran⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
+    obtain ⟨_, _, ran⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
     cases ran
     subst count
     exact ⟨[], _, sourceStrip_zero _, trivial⟩
@@ -617,8 +617,8 @@ theorem strip_of_ingress (σ : Ix.Name → Ix.Kernel.LevelParam) :
     rw [Ix.LeanIngress.ingressExpr_mdata] at ran
     unfold Ix.LeanIngress.ingressMData at ran
     split at ran
-    · obtain ⟨c, _, ran⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
-      obtain ⟨x, inner, ran⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
+    · obtain ⟨c, _, ran⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
+      obtain ⟨x, inner, ran⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
       unfold Ix.LeanIngress.withContract at ran
       split at ran
       · cases ran
@@ -640,7 +640,7 @@ theorem strip_of_ingress (σ : Ix.Name → Ix.Kernel.LevelParam) :
   | proj s i b h _ =>
     intro k n ran count
     rw [Ix.LeanIngress.ingressExpr_proj] at ran
-    obtain ⟨_, _, ran⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
+    obtain ⟨_, _, ran⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
     cases ran
     subst count
     exact ⟨[], _, sourceStrip_zero _, trivial⟩
@@ -930,7 +930,8 @@ section Reading
 open Ix.CompileM Ix.CompileCert.ExpressionState Ix.CompileCert.InductiveReading
 open Ix.Kernel (Mode LevelParam ConstRef)
 open Ix.Kernel.Reader
-open Ix.Sharing.Verify (BlockWireTablesWF BlockResultCodecWF)
+open Ix.CompileCert.WireTables (BlockWireTablesWF)
+open Ix.CompileCert.SharingRoots (BlockResultCodecWF)
 
 variable {md : Mode} (cx : Ctx md) (names : Ix.Name → CName md → Prop) (σ : Ix.Name → LevelParam)
   (bindings : Bindings)

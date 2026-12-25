@@ -217,7 +217,7 @@ theorem standalone_rows_wire (sources : List MutConst) (block : Ixon.Constant) (
 /-- Every projection row of a block result is wire-valid. -/
 def ProjectionWire (output : BlockResult) : Prop := ∀ row ∈ output.projections, row.2.1.wireWF
 
-theorem build_projection_wire (limits : Ix.Sharing.Exact.Limits) (classes : List MutConst)
+theorem build_projection_wire (limits : Ix.CompileM.Limits) (classes : List MutConst)
     (members : Array Ixon.MutConst) (metadata : Array (Ix.Name × Ixon.ConstantMeta)) (state : BlockState)
     (output : BlockResult) {annotator? : Option Ix.BinderAnnotator}
     (ran : buildCompiledMutualBlock limits annotator? classes members metadata state = .ok output)
@@ -259,9 +259,9 @@ compile environment, a successful compile from a state
 whose tables are on the wire. -/
 theorem mutual_codec (context : CompileEnv × BlockEnv)
     (sources : List MutConst) {before after : BlockState} {output : BlockResult}
-    (wire : Ix.Sharing.Verify.BlockWireTablesWF before)
+    (wire : Ix.CompileCert.WireTables.BlockWireTablesWF before)
     (ran : rawRun (compileMutualBlock sources) context before = (.ok output, after)) :
-    Ix.Sharing.Verify.BlockResultCodecWF output ∧ ProjectionWire output ∧
+    Ix.CompileCert.SharingRoots.BlockResultCodecWF output ∧ ProjectionWire output ∧
       ∀ row ∈ output.projections, Ixon.deConstant (Ixon.ser row.2.1) = .ok row.2.1 := by
   have main := EmissionDispatch.mutualBlock_codec context sources wire ran
   have projections := mutual_projection_wire sources context before output after ran main.1

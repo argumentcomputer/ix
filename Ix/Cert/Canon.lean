@@ -48,7 +48,7 @@ sides of `CompileCorrect` read the same `Ix.Environment`.
   sharing table, and v5 binder-data/mode bytes). Declaration names, source order, and display
   metadata never affect addresses; `ix compile` / `ix check` / `ix prove` / `ix addr-of` all
   compile through `Ix.CompileM.compileCertified` (`Ix.Cert.compileReport`) with canonical
-  `Ix.Sharing.Exact.canonicalSharingTiered .tagN` (`sharing-k16-greedy-v1`).
+  unshared (`sharing := #[]`, validated by `Ixon.WireCheck.validInfo`).
 * **Decompilation boundary:** Names and metadata live outside the certified address; metadata
   supports roundtrip display/decompilation and is outside `CompileCorrect`.
 -/

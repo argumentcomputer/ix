@@ -426,7 +426,7 @@ def canonMemberRoots : Array Lean.Name :=
 /-- The preseed's definitions the preseed proofs unfold. `preseedExprTables` and
 `collectExprTables` run as their proved-equal worklists (the `@[csimp]`
 theorems `preseedExprTables_eq_worklist`, `collectExprTables_eq_worklist`,
-roots of `IxSharingVerify.Audit.Statements`), so they are not listed. -/
+roots), so they are not listed. -/
 def preseedRuntime : Array Lean.Name :=
   #[``Ix.CompileM.collectPreseedExprs,
     ``Ix.CompileM.collectExprTablesStructural, ``Ix.CompileM.collectExprTableUnivs,
@@ -495,14 +495,12 @@ def emissionRuntime : Array Lean.Name :=
     ``Ix.CompileM.compileMutConstMember, ``Ix.CompileM.compileMutConstMembers,
     ``Ix.CompileM.compileMutConsts]
 
-/-- The sharing builder's root extraction and write-back, which the sharing
-proofs unfold (the construction itself, `canonicalSharingTiered`, is audited
-by `IxSharingVerify`). -/
+/-- The builder's root extraction and write-back, which the reading proofs unfold. -/
 def sharingRuntime : Array Lean.Name :=
   #[``Ix.CompileM.buildConstantWithSharing, ``Ix.CompileM.withRootExprs,
     ``Ix.CompileM.constantInfoRootExprs, ``Ix.CompileM.mutConstRootExprs,
-    ``Ix.Sharing.Exact.withRoots, ``Ix.Sharing.Exact.withMutConstRoots, ``Ix.Sharing.Exact.takeRoot,
-    ``Ix.Sharing.Exact.takeRoots, ``Ix.Sharing.Exact.constantInfoRoots, ``Ix.Sharing.Exact.mutConstRoots]
+    ``Ix.CompileM.withRoots, ``Ix.CompileM.withMutConstRoots, ``Ix.CompileM.takeRoot,
+    ``Ix.CompileM.takeRoots, ``Ix.CompileM.constantInfoRoots, ``Ix.CompileM.mutConstRoots]
 
 /-- The block finishers and the preseeded singleton block compilers, which
 the block proofs unfold. -/

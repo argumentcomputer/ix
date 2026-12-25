@@ -65,8 +65,6 @@ jobs:
               - 'Ix.lean'
               - 'Ix/**'
               - 'IxCK/**'
-              - 'IxSharingVerify.lean'
-              - 'IxSharingVerify/**'
               - 'Main.lean'
               - 'Apps.lean'
               - 'Apps/**'

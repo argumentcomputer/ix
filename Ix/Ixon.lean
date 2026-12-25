@@ -74,7 +74,7 @@ certified checker's runtime-closure audits count (`Ix.Ixon.Audit`,
     putU64TrimmedLEAux (v - tagNEnd5I f).toUInt64 8
 
 /-- Compiled host code writes TagN integers with the inlined copy. Audit root
-in `Ix.Sharing.Verify.Audit.Statements`. -/
+in `Ix.CompileCert.SharingRoots`. -/
 @[csimp] theorem putTagN_eq_I : @putTagN = @putTagNI := by
   funext f flag value
   rfl

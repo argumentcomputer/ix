@@ -6,7 +6,6 @@ public import IxCK.Ixon.WireCheck
 public import Ix.Environment
 public import Ix.SemanticContract
 public import Ix.Compile.SourceContract.Transport
-public import Ix.Sharing.Exact
 public import Ix.Common
 public import Ix.Store
 public import Ix.Mutual
@@ -31,6 +30,145 @@ public import Ix.CanonM
 
 namespace Ix.CompileM
 public section
+
+/-! ## Unshared constant root helpers (retired K16 sharing search)
+
+`IxON v6` (`ConstantV6` + `WireCheckV6` bijectivity) replaced K16 subset
+search. These pure, total helpers operate on `Ixon.ConstantInfo` roots
+directly and emit unshared records (`sharing := #[]`) validated by
+`Ixon.WireCheck.validInfo`. -/
+
+/-- Pure structural limits carried on `CompileEnv` (no K16 search budgets). -/
+structure Limits where
+  maxDepth : Nat := 100000
+  maxOutputBytes : Nat := 1073741824
+  deriving Repr, BEq, Inhabited
+
+/-- Errors from root write-back or constant expansion. -/
+inductive SharingError where
+  | rootCountMismatch (expected got : Nat)
+  | resourceExhausted (reason : String) (limit : Nat)
+  | shareInExpandedInput (root : Nat) (idx : UInt64)
+  | nonBackwardShare (entry : Nat) (idx : UInt64)
+  | shareOutOfRange (entry : Option Nat) (idx : UInt64) (tableSize : Nat)
+  | internal (reason : String)
+  deriving Repr, BEq, Inhabited
+
+instance : ToString SharingError where
+  toString
+    | .rootCountMismatch e g => s!"root count mismatch: expected {e}, got {g}"
+    | .resourceExhausted r l => s!"resource exhausted: {r} (limit {l})"
+    | .shareInExpandedInput root idx => s!"share {idx} in expanded input root {root}"
+    | .nonBackwardShare entry idx => s!"non-backward share {idx} at entry {entry}"
+    | .shareOutOfRange (some entry) idx sz => s!"share {idx} out of range (size {sz}) at entry {entry}"
+    | .shareOutOfRange none idx sz => s!"share {idx} out of range (size {sz}) at root"
+    | .internal r => s!"internal error: {r}"
+
+/-- Roots of one mutual member, in `mutConstRootExprs` order. -/
+def mutConstRoots : Ixon.MutConst → List Ixon.Expr
+  | .defn d => [d.typ, d.value]
+  | .indc i => i.typ :: i.ctors.toList.map (·.typ)
+  | .recr r => r.typ :: r.rules.toList.map (·.rhs)
+
+/-- All ordered expression roots of a `ConstantInfo`. -/
+def constantInfoRoots : Ixon.ConstantInfo → Array Ixon.Expr
+  | .defn d => (mutConstRoots (.defn d)).toArray
+  | .recr r => (mutConstRoots (.recr r)).toArray
+  | .axio a => #[a.typ]
+  | .quot q => #[q.typ]
+  | .cPrj _ | .rPrj _ | .iPrj _ | .dPrj _ => #[]
+  | .muts ms => (ms.toList.flatMap mutConstRoots).toArray
+
+/-- Apply `f` to every root of a mutual member, in `mutConstRoots` order. -/
+def mapMutConstRoots (f : Ixon.Expr → Ixon.Expr) : Ixon.MutConst → Ixon.MutConst
+  | .defn d => .defn { d with typ := f d.typ, value := f d.value }
+  | .indc i => .indc { i with typ := f i.typ, ctors := i.ctors.map fun c => { c with typ := f c.typ } }
+  | .recr r => .recr { r with typ := f r.typ, rules := r.rules.map fun rl => { rl with rhs := f rl.rhs } }
+
+/-- Apply `f` to every root of a `ConstantInfo`, in `constantInfoRoots` order. -/
+def mapRoots (f : Ixon.Expr → Ixon.Expr) : Ixon.ConstantInfo → Ixon.ConstantInfo
+  | .defn d => .defn { d with typ := f d.typ, value := f d.value }
+  | .recr r => .recr { r with typ := f r.typ, rules := r.rules.map fun rl => { rl with rhs := f rl.rhs } }
+  | .axio a => .axio { a with typ := f a.typ }
+  | .quot q => .quot { q with typ := f q.typ }
+  | .cPrj p => .cPrj p
+  | .rPrj p => .rPrj p
+  | .iPrj p => .iPrj p
+  | .dPrj p => .dPrj p
+  | .muts ms => .muts (ms.map (mapMutConstRoots f))
+
+/-- Pop the next root from the cursor. -/
+def takeRoot : List Ixon.Expr → Except SharingError (Ixon.Expr × List Ixon.Expr)
+  | e :: rest => .ok (e, rest)
+  | [] => .error (.internal "root cursor underflow")
+
+/-- Pop the next `k` roots from the cursor. -/
+def takeRoots : Nat → List Ixon.Expr →
+    Except SharingError (List Ixon.Expr × List Ixon.Expr)
+  | 0, rest => .ok ([], rest)
+  | k + 1, rest => do
+    let (e, rest) ← takeRoot rest
+    let (es, rest) ← takeRoots k rest
+    return (e :: es, rest)
+
+/-- Replace the roots of one mutual member from the cursor. -/
+def withMutConstRoots (m : Ixon.MutConst) (rs : List Ixon.Expr) :
+    Except SharingError (Ixon.MutConst × List Ixon.Expr) :=
+  match m with
+  | .defn d => do
+    let (typ, rs) ← takeRoot rs
+    let (value, rs) ← takeRoot rs
+    return (.defn { d with typ, value }, rs)
+  | .indc i => do
+    let (typ, rs) ← takeRoot rs
+    let (tys, rs) ← takeRoots i.ctors.size rs
+    let ctors := (i.ctors.toList.zip tys).toArray.map fun (c, t) => { c with typ := t }
+    return (.indc { i with typ, ctors }, rs)
+  | .recr r => do
+    let (typ, rs) ← takeRoot rs
+    let (rhss, rs) ← takeRoots r.rules.size rs
+    let rules := (r.rules.toList.zip rhss).toArray.map fun (rule, rhs) => { rule with rhs }
+    return (.recr { r with typ, rules }, rs)
+
+/-- Replace the roots of `info` by `roots`, requiring an exact root-count match. -/
+def withRoots (info : Ixon.ConstantInfo) (roots : Array Ixon.Expr) :
+    Except SharingError Ixon.ConstantInfo := do
+  let expected := (constantInfoRoots info).size
+  if roots.size != expected then
+    throw (.rootCountMismatch expected roots.size)
+  let rs := roots.toList
+  let (info', rest) ← match info with
+    | .defn d => do
+      let (m, rest) ← withMutConstRoots (.defn d) rs
+      match m with
+      | .defn d' => pure (Ixon.ConstantInfo.defn d', rest)
+      | _ => throw (.internal "member kind changed")
+    | .recr r => do
+      let (m, rest) ← withMutConstRoots (.recr r) rs
+      match m with
+      | .recr r' => pure (Ixon.ConstantInfo.recr r', rest)
+      | _ => throw (.internal "member kind changed")
+    | .axio a => do
+      let (typ, rest) ← takeRoot rs
+      pure (Ixon.ConstantInfo.axio { a with typ }, rest)
+    | .quot q => do
+      let (typ, rest) ← takeRoot rs
+      pure (Ixon.ConstantInfo.quot { q with typ }, rest)
+    | .cPrj p => pure (Ixon.ConstantInfo.cPrj p, rs)
+    | .rPrj p => pure (Ixon.ConstantInfo.rPrj p, rs)
+    | .iPrj p => pure (Ixon.ConstantInfo.iPrj p, rs)
+    | .dPrj p => pure (Ixon.ConstantInfo.dPrj p, rs)
+    | .muts ms => do
+      let mut out : Array Ixon.MutConst := #[]
+      let mut rest := rs
+      for m in ms do
+        let (m', rest') ← withMutConstRoots m rest
+        out := out.push m'
+        rest := rest'
+      pure (Ixon.ConstantInfo.muts out, rest)
+  unless rest.isEmpty do
+    throw (.internal "root cursor not exhausted")
+  return info'
 
 /-- Global compilation environment shared across all blocks. -/
 structure CompileEnv where
@@ -65,10 +203,9 @@ structure CompileEnv where
       (Rust `stt.blocks`; the driver merges each block's
       `BlockResult.classNames` here on completion). -/
   blocks : Std.HashMap Name (Array (Array Name)) := {}
-  /-- Resource limits of the canonical sharing construction
-      (`buildBlockConstant`, `finishMutualCompilation`): `compilerSharingLimits`
-      by default. Limits decide only whether a block compiles, never its bytes. -/
-  sharingLimits : Ix.Sharing.Exact.Limits := {}
+  /-- Structural limits carried on the compile environment (`compilerSharingLimits`
+      by default). Limits decide only whether a block compiles, never its bytes. -/
+  sharingLimits : Limits := {}
 
 /-- Initialize global state from canonicalization result. -/
 def CompileEnv.new (env: Ix.Environment) : CompileEnv :=
@@ -1440,10 +1577,9 @@ def mutConstRootExprs : Ixon.MutConst → List Ixon.Expr
   | .recr recursor =>
     recursor.typ :: recursor.rules.toList.map (·.rhs)
 
-/-- Canonical production sharing roots for a `ConstantInfo`.  Projection
+/-- Canonical production roots for a `ConstantInfo`. Projection
 payloads contain no expressions, while mutual members are flattened in member
-order. This is the order of `Ix.Sharing.Exact.constantInfoRoots`, which
-`withRootExprs` consumes. -/
+order. Matches `Ix.CompileM.constantInfoRoots`, which `withRootExprs` consumes. -/
 def constantInfoRootExprs : Ixon.ConstantInfo → Array Ixon.Expr
   | .defn definition =>
     (mutConstRootExprs (.defn definition)).toArray
@@ -1455,51 +1591,36 @@ def constantInfoRootExprs : Ixon.ConstantInfo → Array Ixon.Expr
   | .muts members =>
     (members.toList.flatMap mutConstRootExprs).toArray
 
-/-! ## Canonical sharing
+/-! ## Unshared constant assembly
 
-The compiler builds every block Constant with the canonical sharing
-construction `Ix.Sharing.Exact.canonicalSharingTiered .tagN`, under the
-limits of `CompileEnv.sharingLimits`.
-There is no fallback: every construction failure is a compile error. -/
+K16 subset search is retired; the compiler builds every block `Constant` with
+`sharing := #[]` after validating its payload with `Ixon.WireCheck.validInfo`.
+Every validation failure is a compile error. -/
 
-/-- Resource limits of the compiler's canonical sharing construction: the
-    library defaults (`Ix.Sharing.Exact.Limits`), a safety net far above every
-    corpus maximum. `CompileEnv.sharingLimits` carries the limits a compile
-    runs under. -/
-def compilerSharingLimits : Ix.Sharing.Exact.Limits := {}
+/-- Default structural limits carried on `CompileEnv`. -/
+def compilerSharingLimits : Limits := {}
 
-/-- A sharing-construction failure as a compile error: resource exhaustion is
-    `resourceLimit` (naming the limit), every other kind
-    `sharingConstruction`. -/
-def sharingCompileError : Ix.Sharing.Exact.SharingError → CompileError
-  | .resourceExhausted r limit =>
-    .resourceLimit s!"canonical sharing: resource exhausted: {r.key} (limit {limit})"
+/-- A root-writeback or validation failure as a compile error. -/
+def sharingCompileError : SharingError → CompileError
+  | .resourceExhausted reason limit =>
+    .resourceLimit s!"canonical sharing: resource exhausted: {reason} (limit {limit})"
   | e => .sharingConstruction s!"canonical sharing: {e}"
 
 /-- Write `rewrittenExprs` back into the root slots of `info`, in
-    `constantInfoRootExprs` order: `Ix.Sharing.Exact.withRoots`, which fails
-    unless there is exactly one expression per root, so no slot keeps its old
-    value. -/
+    `constantInfoRootExprs` order (`Ix.CompileM.withRoots`). -/
 def withRootExprs (info : Ixon.ConstantInfo) (rewrittenExprs : Array Ixon.Expr) :
     Except CompileError Ixon.ConstantInfo :=
-  (Ix.Sharing.Exact.withRoots info rewrittenExprs).mapError sharingCompileError
+  (withRoots info rewrittenExprs).mapError sharingCompileError
 
-/-- Build a block Constant with the canonical sharing of its payload: the
-    roots are `constantInfoRootExprs info`, shared by
-    `Ix.Sharing.Exact.canonicalSharingTiered .tagN` under `limits`, and written
-    back by `withRootExprs` (the construction must return one root per input
-    root). There is no fallback: every failure is a compile error. -/
-def buildConstantWithSharing (limits : Ix.Sharing.Exact.Limits)
+/-- Assemble an unshared block `Constant` (`sharing := #[]`) after checking
+    `Ixon.WireCheck.validInfo info`. -/
+@[expose] def buildConstantWithSharing (_limits : Limits)
     (info : Ixon.ConstantInfo) (refs : Array Address) (univs : Array Ixon.Univ) :
-    Except CompileError Ixon.Constant := do
-  let roots := constantInfoRootExprs info
-  let r ← (Ix.Sharing.Exact.canonicalSharingTiered .tagN roots limits).mapError
-    sharingCompileError
-  unless r.result.roots.size == roots.size do
-    throw (.sharingConstruction
-      s!"canonical sharing: {r.result.roots.size} roots returned for {roots.size}")
-  let info ← withRootExprs info r.result.roots
-  pure { info, sharing := r.result.sharing, refs, univs }
+    Except CompileError Ixon.Constant :=
+  if Ixon.WireCheck.validInfo info then
+    .ok { info, sharing := #[], refs, univs }
+  else
+    .error (.sharingConstruction "constant payload failed wire-format check")
 
 /-- Lift a sharing result into `CompileM`. -/
 def liftSharing (r : Except CompileError Ixon.Constant) : CompileM Ixon.Constant :=
@@ -2386,7 +2507,7 @@ def buildMutualProjections (sources : List MutConst)
 under `limits`; fails exactly when the construction does. Projection arrays do
 not affect the serialized main-block codec but remain part of the exact
 production result. -/
-@[expose] def buildCompiledMutualBlock (limits : Ix.Sharing.Exact.Limits)
+@[expose] def buildCompiledMutualBlock (limits : Limits)
     (annotator? : Option BinderAnnotator)
     (sources : List MutConst) (payloads : Array Ixon.MutConst)
     (metas : Array (Name × Ixon.ConstantMeta))

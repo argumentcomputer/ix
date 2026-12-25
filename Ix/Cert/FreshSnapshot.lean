@@ -903,7 +903,7 @@ theorem waveStart_provenanceFresh {blocks : Ix.CondensedBlocks} {sched : FoldSch
 
 /-- `Resolution.compileEnvFold_final`, with the returned environment's blobs the fold's. -/
 theorem compileEnvFold_final_blobs {env : Ix.Environment} {blocks : Ix.CondensedBlocks} {dbg : Bool}
-    {sharingLimits : Ix.Sharing.Exact.Limits} {width : Nat} {ixe : Ixon.Env}
+    {sharingLimits : Ix.CompileM.Limits} {width : Nat} {ixe : Ixon.Env}
     {bytes : Nat} {cenv : CompileEnv}
     (h : compileEnvFold env blocks dbg sharingLimits width = .ok (ixe, bytes, cenv)) :
     ∃ (cenv₀ : CompileEnv) (sched : FoldSchedule) (st : FoldState),
@@ -933,7 +933,7 @@ with each claim's block fresh at its snapshot, when the condensation's blocks ar
 and every wave's ready blocks claim, among block members, only their own. Every record a
 state of the run stores is the artifact's. -/
 theorem compileEnvFold_provenanceFresh {env : Ix.Environment} {blocks : Ix.CondensedBlocks} {dbg : Bool}
-    {sharingLimits : Ix.Sharing.Exact.Limits} {width : Nat} {ixe : Ixon.Env}
+    {sharingLimits : Ix.CompileM.Limits} {width : Nat} {ixe : Ixon.Env}
     {bytes : Nat} {cenv : CompileEnv}
     (h : compileEnvFold env blocks dbg sharingLimits width = .ok (ixe, bytes, cenv))
     (hd : Disjoint blocks)

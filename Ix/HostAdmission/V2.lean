@@ -1,7 +1,7 @@
 module
 
 public import Ix.HostAdmission
-public import Ix.Sharing.Exact
+public import Ix.CompileM
 
 /-! Optional IXHC v2 envelope. The replay caller supplies the trusted checker
 identity, limits and pin mode independently. Untrusted bytes never select a
@@ -54,12 +54,61 @@ def header (checker : Address) (limits : Limits) (pins : RolePins) :
     | none => putU8 0
     | some n => putU8 1 *> putU64LE n.toUInt64
 
-/-- The frozen compiler rule works on the expression roots and clears
-binder sections, which are indexed by the old table. -/
-def normalizedBody (c : Ixon.Constant) (limits : Ix.Sharing.Exact.Limits) :
-    Except Error Ixon.Constant :=
-  (Ix.Sharing.Exact.normalizeConstantSharingTiered .tagN c limits).mapError fun e =>
+/-- Pure structural expansion of an `Ixon.Expr` against resolved backward
+sharing entries, enforcing `maxDepth`. -/
+def expandExprBounded (maxDepth : Nat) (resolved : Array Ixon.Expr)
+    (entry : Option Nat) (root : Nat) : Nat → Ixon.Expr → Except Ix.CompileM.SharingError Ixon.Expr
+  | 0, _ => .error (.resourceExhausted "depth" maxDepth)
+  | fuel + 1, e =>
+    match e with
+    | .share idx =>
+      match resolved[idx.toNat]? with
+      | some expanded => .ok expanded
+      | none =>
+        match entry with
+        | some i =>
+          if idx.toNat < resolved.size then .error (.nonBackwardShare i idx)
+          else .error (.shareOutOfRange (some i) idx resolved.size)
+        | none => .error (.shareOutOfRange none idx resolved.size)
+    | .prj t f v => .prj t f <$> expandExprBounded maxDepth resolved entry root fuel v
+    | .app f a =>
+      .app <$> expandExprBounded maxDepth resolved entry root fuel f
+           <*> expandExprBounded maxDepth resolved entry root fuel a
+    | .lam t b =>
+      .lam <$> expandExprBounded maxDepth resolved entry root fuel t
+           <*> expandExprBounded maxDepth resolved entry root fuel b
+    | .all t b =>
+      .all <$> expandExprBounded maxDepth resolved entry root fuel t
+           <*> expandExprBounded maxDepth resolved entry root fuel b
+    | .letE nd m t v b =>
+      .letE nd m <$> expandExprBounded maxDepth resolved entry root fuel t
+                 <*> expandExprBounded maxDepth resolved entry root fuel v
+                 <*> expandExprBounded maxDepth resolved entry root fuel b
+    | leaf => .ok leaf
+
+/-- Canonical unshared normalization (K16 sharing search retired): expands
+every backward sharing reference into the expression roots, drops `sharing`
+and `binders`, and checks `maxDepth` and `maxOutputBytes`. -/
+def normalizedBody (c : Ixon.Constant) (limits : Ix.CompileM.Limits) :
+    Except Error Ixon.Constant := do
+  let mut resolved : Array Ixon.Expr := Array.mkEmpty c.sharing.size
+  for h : i in [:c.sharing.size] do
+    let e ← (expandExprBounded limits.maxDepth resolved (some i) i (limits.maxDepth + 1)
+      c.sharing[i]).mapError fun e => .identity s!"v2 sharing normalization failed ({e})"
+    resolved := resolved.push e
+  let roots := Ix.CompileM.constantInfoRoots c.info
+  let mut expanded : Array Ixon.Expr := Array.mkEmpty roots.size
+  for h : r in [:roots.size] do
+    let e ← (expandExprBounded limits.maxDepth resolved none r (limits.maxDepth + 1)
+      roots[r]).mapError fun e => .identity s!"v2 sharing normalization failed ({e})"
+    expanded := expanded.push e
+  let info ← (Ix.CompileM.withRoots c.info expanded).mapError fun e =>
     .identity s!"v2 sharing normalization failed ({e})"
+  let out : Ixon.Constant := { info, sharing := #[], refs := c.refs, univs := c.univs, binders := #[] }
+  let raw := Ixon.serConstant out
+  if raw.size > limits.maxOutputBytes then
+    throw (.identity s!"v2 sharing normalization failed (output {raw.size} > {limits.maxOutputBytes})")
+  pure out
 
 /-- Role evidence is written by the separate closed-proof writer. Index
 the committed records by their normalized bodies so *only* the committed

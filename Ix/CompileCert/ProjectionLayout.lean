@@ -105,7 +105,7 @@ theorem finish_mutual_ok (context : CompileEnv × BlockEnv) (classes : List MutC
     (members : Array Ixon.MutConst) (metadata : Array (Ix.Name × Ixon.ConstantMeta)) {before after : BlockState}
     {output : BlockResult}
     (ran : rawRun (finishMutualCompilation classes members metadata) context before = (.ok output, after)) :
-    after = before ∧ Ix.Sharing.Verify.ConstantInfoHeaderWF (.muts members) ∧
+    after = before ∧ Ix.CompileCert.SharingRoots.ConstantInfoHeaderWF (.muts members) ∧
       buildCompiledMutualBlock context.1.sharingLimits context.1.env.binderAnnotator? classes members metadata before = .ok output := by
   unfold finishMutualCompilation at ran
   obtain ⟨done, middle, guarded, rest⟩ := bind_ok ran
@@ -278,7 +278,7 @@ theorem payload_shapes (sources : List MutConst) : Emission.Yields (compileMutCo
 theorem memberShape_erase (member : Ixon.MutConst) :
     memberShape (SharingRoots.eraseMut member) = memberShape member := by
   cases member <;>
-    simp [memberShape, SharingRoots.eraseMut, Ix.Sharing.Exact.mapMutConstRoots, Function.comp_def]
+    simp [memberShape, SharingRoots.eraseMut, Ix.CompileM.mapMutConstRoots, Function.comp_def]
 
 def blockShape : Ixon.ConstantInfo → Option (List MemberShape)
   | .defn _ => some [.defn]
@@ -291,9 +291,9 @@ theorem blockShape_erase (info : Ixon.ConstantInfo) :
   cases info with
   | muts members =>
     have each : ∀ member ∈ members.toList,
-        memberShape (Ix.Sharing.Exact.mapMutConstRoots (fun _ => Ixon.Expr.sort 0) member) = memberShape member :=
+        memberShape (Ix.CompileM.mapMutConstRoots (fun _ => Ixon.Expr.sort 0) member) = memberShape member :=
       fun member _ => memberShape_erase member
-    simp only [blockShape, SharingRoots.erase, Ix.Sharing.Exact.mapRoots, Array.toList_map, List.map_map,
+    simp only [blockShape, SharingRoots.erase, Ix.CompileM.mapRoots, Array.toList_map, List.map_map,
       Option.some.injEq]
     exact List.map_congr_left each
   | _ => rfl
@@ -301,12 +301,12 @@ theorem blockShape_erase (info : Ixon.ConstantInfo) :
 /-- Replacing shared expression roots preserves the member kind and every
 constructor index consulted by the anonymous reference resolver. -/
 theorem writeback_member_shape (source target : Ixon.MutConst) (roots rest : List Ixon.Expr)
-    (ran : Ix.Sharing.Exact.withMutConstRoots source roots = .ok (target, rest)) :
+    (ran : Ix.CompileM.withMutConstRoots source roots = .ok (target, rest)) :
     memberShape target = memberShape source := by
   rw [← memberShape_erase target, (SharingRoots.withMutConstRoots_inv ran).2, memberShape_erase]
 
 theorem writeback_shape (source target : Ixon.ConstantInfo) (roots : Array Ixon.Expr)
-    (ran : Ix.Sharing.Exact.withRoots source roots = .ok target) :
+    (ran : Ix.CompileM.withRoots source roots = .ok target) :
     blockShape target = blockShape source := by
   rw [← blockShape_erase target, (SharingRoots.withRoots_inv ran).2, blockShape_erase]
 
@@ -319,20 +319,20 @@ theorem erase_muts {info : Ixon.ConstantInfo} {sources : Array Ixon.MutConst}
 
 theorem writeback_mutual_shape (sources : Array Ixon.MutConst) (roots : Array Ixon.Expr)
     (info : Ixon.ConstantInfo)
-    (ran : Ix.Sharing.Exact.withRoots (.muts sources) roots = .ok info) :
+    (ran : Ix.CompileM.withRoots (.muts sources) roots = .ok info) :
     ∃ targets, info = .muts targets ∧ targets.toList.map memberShape = sources.toList.map memberShape := by
   obtain ⟨targets, rfl⟩ := erase_muts (SharingRoots.withRoots_inv ran).2
   exact ⟨targets, rfl, Option.some.inj (writeback_shape _ _ roots ran)⟩
 
 /-- **The sharing build keeps the block's shape.** -/
-theorem sharing_shape (limits : Ix.Sharing.Exact.Limits) (source : Ixon.ConstantInfo)
+theorem sharing_shape (limits : Ix.CompileM.Limits) (source : Ixon.ConstantInfo)
     (refs : Array Address) (univs : Array Ixon.Univ) (block : Ixon.Constant)
     (ran : buildConstantWithSharing limits source refs univs = .ok block) :
     blockShape block.info = blockShape source := by
   rw [← blockShape_erase block.info, (SharingRoots.build_roots (md := .anon) limits source refs univs block ran).1,
     blockShape_erase]
 
-theorem sharing_mutual_shape (limits : Ix.Sharing.Exact.Limits) (sources : Array Ixon.MutConst)
+theorem sharing_mutual_shape (limits : Ix.CompileM.Limits) (sources : Array Ixon.MutConst)
     (refs : Array Address) (univs : Array Ixon.Univ) (block : Ixon.Constant)
     (ran : buildConstantWithSharing limits (.muts sources) refs univs = .ok block) :
     ∃ targets, block.info = .muts targets ∧ targets.toList.map memberShape = sources.toList.map memberShape := by
@@ -365,7 +365,7 @@ theorem standalone_shape (members : Array Ixon.MutConst) (info : Ixon.ConstantIn
         cases Option.some.inj chosen
         rfl
 
-theorem build_mutual_shape (limits : Ix.Sharing.Exact.Limits) (classes : List MutConst)
+theorem build_mutual_shape (limits : Ix.CompileM.Limits) (classes : List MutConst)
     (members : Array Ixon.MutConst) (metadata : Array (Ix.Name × Ixon.ConstantMeta)) (state : BlockState)
     (output : BlockResult) {annotator? : Option Ix.BinderAnnotator}
     (ran : buildCompiledMutualBlock limits annotator? classes members metadata state = .ok output) :
@@ -374,8 +374,8 @@ theorem build_mutual_shape (limits : Ix.Sharing.Exact.Limits) (classes : List Mu
   cases chosen : standaloneMutConstInfo? members with
   | some info =>
     simp only [chosen] at ran
-    obtain ⟨raw, built, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
-    obtain ⟨block, sectioned, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok rest
+    obtain ⟨raw, built, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
+    obtain ⟨block, sectioned, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok rest
     have both : (buildConstantWithSharing limits info state.refs state.univs >>=
         withBinderSection annotator? (classes.map MutConst.name).toArray) = .ok block := by
       rw [built]
@@ -385,8 +385,8 @@ theorem build_mutual_shape (limits : Ix.Sharing.Exact.Limits) (classes : List Mu
       (standalone_shape members info chosen)
   | none =>
     simp only [chosen] at ran
-    obtain ⟨raw, built, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
-    obtain ⟨block, sectioned, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok rest
+    obtain ⟨raw, built, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
+    obtain ⟨block, sectioned, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok rest
     have both : (buildConstantWithSharing limits (.muts members) state.refs state.univs >>=
         withBinderSection annotator? (classes.map MutConst.name).toArray) = .ok block := by
       rw [built]
@@ -435,7 +435,7 @@ theorem singleton_inductive_shape (members : Array Ixon.MutConst) (indices : Lis
       | indc value =>
         exact ⟨value, rfl, by simpa [memberShape] using shape⟩
 
-theorem shared_inductive_shape (limits : Ix.Sharing.Exact.Limits) (source : Ixon.Inductive)
+theorem shared_inductive_shape (limits : Ix.CompileM.Limits) (source : Ixon.Inductive)
     (refs : Array Address) (univs : Array Ixon.Univ) (block : Ixon.Constant)
     (ran : buildConstantWithSharing limits (.muts #[.indc source]) refs univs = .ok block) :
     ∃ target, block.info = .muts #[.indc target] ∧

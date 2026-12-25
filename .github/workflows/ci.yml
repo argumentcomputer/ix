@@ -113,8 +113,6 @@ jobs:
               - 'Ix.lean'
               - 'Ix/**'
               - 'IxCK/**'
-              - 'IxSharingVerify.lean'
-              - 'IxSharingVerify/**'
               - 'Main.lean'
               - 'Tests.lean'
               - 'Tests/**'
@@ -170,8 +168,6 @@ jobs:
               - 'tools/ep1-tiling2/**'
               - 'FormalTiling2Keys.lean'
               - 'Models/SetTheory/**'
-              - 'IxSharingVerify.lean'
-              - 'IxSharingVerify/**'
               - 'Benchmarks/Kernel/**'
               - 'Tests/Ix/Kernel/**'
               - 'Tests/Ix/Cert/**'
@@ -224,7 +220,6 @@ jobs:
               - 'Ix/DynamicLink/**'
               - 'Ix/HostAdmission.lean'
               - 'Ix/HostAdmission/**'
-              - 'Ix/Sharing/**'
               - 'Ix/Store.lean'
               - 'Ix/TagRegistry.lean'
               - 'Ix/Version.lean'
@@ -233,8 +228,6 @@ jobs:
               - 'Ix/AssumptionTree.lean'
               - 'Ix/Address/**'
               - 'Ix/Address.lean'
-              - 'IxSharingVerify.lean'
-              - 'IxSharingVerify/**'
               - 'Tests/Ix/Kernel/ModelLaws.lean'
               - 'Tests/Fixtures/circuit-composed-closure-manifest.txt'
               - 'Tests/Fixtures/security-128-closure-manifest.txt'
@@ -339,8 +332,6 @@ jobs:
               - 'Scripts/CheckTcbDisjointness.lean'
               - 'Scripts/CheckAiurCompressionFixtures.lean'
               - 'Scripts/CheckVerifierLinkage.lean'
-              - 'IxSharingVerify.lean'
-              - 'IxSharingVerify/**'
               - 'Scripts/KernelReplay.lean'
               - 'crates/**'
             ixcc:
@@ -434,7 +425,6 @@ jobs:
               - 'Ix/RoleEvidence.lean'
               - 'Ix/SOrder.lean'
               - 'Ix/SemanticContract.lean'
-              - 'Ix/Sharing/**'
               - 'Ix/SpecDigest.lean'
               - 'Ix/SpecDigest/**'
               - 'Ix/Store.lean'
@@ -493,8 +483,6 @@ jobs:
               - 'Ix/TracingTexray.lean'
               - 'Ix/Typing.lean'
               - 'Ix/Unsigned.lean'
-              - 'IxSharingVerify.lean'
-              - 'IxSharingVerify/**'
               - 'IxVM_A_Refinement/**'
               - 'crates/ixvm/**'
               - 'Scripts/KernelReplay.lean'
@@ -1220,7 +1208,7 @@ jobs:
           lake -d IxCK build --wfail
           lake -d Models/SetTheory build --wfail
           lake build --wfail \
-            Ix.Cert.Audit Ix.Cert.RuntimeAudit Ix.Ixon.BlockOrder.Audit IxSharingVerify \
+            Ix.Cert.Audit Ix.Cert.RuntimeAudit Ix.Ixon.BlockOrder.Audit \
             kernel-layering kernel-trust-surface kernel-entry-cases kernel-meta-names
       # The merged tree is re-checked by the kernel, not only built: the same
       # full-closure replay `check-kernel` runs on pull requests.
@@ -1232,7 +1220,7 @@ jobs:
         run: |
           lake env lean --run Scripts/CheckCiFilters.lean
           lake run check-kernel --with-model
-          lake build --wfail Ix.Cert.Audit Ix.Cert.RuntimeAudit Ix.Ixon.BlockOrder.Audit IxSharingVerify
+          lake build --wfail Ix.Cert.Audit Ix.Cert.RuntimeAudit Ix.Ixon.BlockOrder.Audit
           pinned_cb=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' IxCK/Kernel/Admission/ClosureManifest.lean)
           test -n "$pinned_cb"
           printf '%s  Tests/Fixtures/check-bytes-closure-manifest.txt\n' "$pinned_cb" | sha256sum -c -
@@ -1259,10 +1247,7 @@ jobs:
             Ix.HostAdmission.Audit \
             Ix.Cert.ModuleAudit \
             Ix.Cert.Audit \
-            Ix.Cert.RuntimeAudit \
-            IxSharingVerify.Audit.Statements \
-            IxSharingVerify.Audit.CompiledCode \
-            IxSharingVerify.Audit.SorryFrontier
+            Ix.Cert.RuntimeAudit
           lake -d Models/SetTheory env leanchecker IxSetTheoryModel.Audit
       - name: Check literal arithmetic guards on both checker paths
         run: lake env lean -DwarningAsError=true Scripts/CheckLiteralGuards.lean

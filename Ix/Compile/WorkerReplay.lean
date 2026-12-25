@@ -91,7 +91,7 @@ theorem runBlock_success (left right : CompileEnv) (same : SameInputs left right
 /-- Inputs that stay fixed while the driver publishes blocks. -/
 structure FixedInput where
   env : Ix.Environment
-  sharingLimits : Ix.Sharing.Exact.Limits
+  sharingLimits : Limits
 
 def FixedInput.ofEnv (env : CompileEnv) : FixedInput := ⟨env.env, env.sharingLimits⟩
 
@@ -777,7 +777,7 @@ theorem foldWaves_eq_windowed : @foldWaves = @foldWavesWindowed := by
 publication, finalization and returned environment are the original driver's. -/
 def compileEnvFoldWindowedWith (config : WindowConfig) (env : Ix.Environment)
     (blocks : Ix.CondensedBlocks) (dbg : Bool := false)
-    (sharingLimits : Ix.Sharing.Exact.Limits := compilerSharingLimits)
+    (sharingLimits : Limits := compilerSharingLimits)
     (width : Nat := foldWaveTasks) : Except String (Ixon.Env × Nat × CompileEnv) := do
   if let some message := missingBlockRefs? blocks then throw message
   validateInductiveFlags env
@@ -791,7 +791,7 @@ def compileEnvFoldWindowedWith (config : WindowConfig) (env : Ix.Environment)
   return (artifact, bytes, { final with env })
 
 theorem compileEnvFoldWindowedWith_eq (config : WindowConfig) (env : Ix.Environment)
-    (blocks : Ix.CondensedBlocks) (dbg : Bool) (sharingLimits : Ix.Sharing.Exact.Limits) (width : Nat) :
+    (blocks : Ix.CondensedBlocks) (dbg : Bool) (sharingLimits : Limits) (width : Nat) :
     compileEnvFoldWindowedWith config env blocks dbg sharingLimits width =
       compileEnvFold env blocks dbg sharingLimits width := by
   unfold compileEnvFoldWindowedWith compileEnvFold
@@ -799,7 +799,7 @@ theorem compileEnvFoldWindowedWith_eq (config : WindowConfig) (env : Ix.Environm
   rfl
 
 def compileEnvFoldWindowed (env : Ix.Environment) (blocks : Ix.CondensedBlocks)
-    (dbg : Bool := false) (sharingLimits : Ix.Sharing.Exact.Limits := compilerSharingLimits)
+    (dbg : Bool := false) (sharingLimits : Limits := compilerSharingLimits)
     (width : Nat := foldWaveTasks) : Except String (Ixon.Env × Nat × CompileEnv) :=
   compileEnvFoldWindowedWith {} env blocks dbg sharingLimits width
 

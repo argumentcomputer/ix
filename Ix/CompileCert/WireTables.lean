@@ -1,21 +1,28 @@
 import Ix.CompileCert.Interning
 import Ix.Ixon.Authenticated.Theorems
-import IxSharingVerify.BlockTables
+import IxCK.Ixon.Verify.Basic
 
 /-! # The primary tables stay on the wire
 
 The table interners keep the primary tables representable by the constant
-wire format (`Ix.Sharing.Verify.BlockWireTablesWF`, the sharing builder's
-table hypothesis), failing runs included. The count guards bound the
-resulting table size; an interned address's width and an interned universe's
-wire validity are the caller's (`width`, `valid`). An admission-hash address
-is 32 bytes (`Ixon.Authenticated.admissionHash_width`). A full table refuses
-a new entry with a resource-limit error and no state change. -/
+wire format (`BlockWireTablesWF`, the constant builder's table hypothesis),
+failing runs included. The count guards bound the resulting table size; an
+interned address's width and an interned universe's wire validity are the
+caller's (`width`, `valid`). An admission-hash address is 64 bytes
+(`Ixon.Authenticated.admissionHash_width`). A full table refuses a new entry
+with a resource-limit error and no state change. -/
 
 namespace Ix.CompileCert.WireTables
 
 open Ix.CompileM Ix.CompileCert Ix.CompileCert.Interning
-open Ix.Sharing.Verify (BlockWireTablesWF)
+
+/-- The primary reference and universe tables in a production block state are
+representable by the constant wire format. -/
+structure BlockWireTablesWF (state : Ix.CompileM.BlockState) : Prop where
+  refsCount : state.refs.size < UInt64.size
+  refs : ∀ ref ∈ state.refs, ref.hash.size = 64
+  univsCount : state.univs.size < UInt64.size
+  univs : ∀ univ ∈ state.univs, Ixon.Verify.Codec.Univ.WireWF univ
 
 theorem of_same {before after : BlockState} (wire : BlockWireTablesWF before)
     (refs : after.refs = before.refs) (univs : after.univs = before.univs) : BlockWireTablesWF after := by

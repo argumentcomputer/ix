@@ -56,10 +56,6 @@ import Tests.Ix.Kernel.Depth
 import Tests.Ix.Kernel.CheckLeanTargets
 import Tests.Ix.Kernel.CheckLeanCli
 import Tests.Ix.Kernel.ValidateReaderCli
-import Tests.Ix.SharingExact
-import Tests.Ix.SharingUniform
-import Tests.Ix.SharingComponents
-import Tests.Ix.SharingTiered
 import Tests.Ix.SourceContract
 import Tests.Ix.SourceContract.ImportCheck
 import Tests.Ix.SourceContract.SyntaxCheck
@@ -146,8 +142,6 @@ def registry : List Entry := [
   .suite "margin" .primary Tests.Ix.Margin.suite,
   .suite "assumption-tree" .primary Tests.AssumptionTree.suite,
   .suite "commit" .primary Tests.Commit.suite,
-  .suite "exact-sharing" .primary (do Tests.SharingExact.suite; Tests.SharingUniform.suite; Tests.SharingTiered.suite),
-  .suite "sharing-components" .primary Tests.SharingComponents.suite,
   .suite "source-contract" .primary (do Tests.Ix.SourceContract.suite; Tests.Ix.SourceContract.Driver.suite),
   .suite "aiur-statistics" .primary Tests.Ix.AiurStatistics.suite,
   .suite "bench-measures" .primary Tests.Ix.BenchMeasures.suite,
@@ -298,11 +292,7 @@ def registry : List Entry := [
   -- Address.blake3, Address.blake3Pure and Address.admissionHash on every
   -- record, blob and the binding of the artifact `initstd-reference` leaves
   -- (253 MB pure-Lean hash sweep; runs nightly after `initstd-reference`).
-  .runner "admission-hash-diff-initstd" (.ci .nightly) Tests.Ix.Kernel.AdmissionHashDiff.runInitStd,
-  -- Full brute-force exact-sharing oracle (`witness2` 3M-candidate sweep,
-  -- 13.7k tied-minima tables, and 400/600-input uniform search sweeps).
-  .suite "exact-sharing-full" (.ci .nightly)
-    (do Tests.SharingExact.nightlySuite; Tests.SharingUniform.nightlySuite)
+  .runner "admission-hash-diff-initstd" (.ci .nightly) Tests.Ix.Kernel.AdmissionHashDiff.runInitStd
 ]
 
 /-- The host entries that must stay registered once, in their tier
@@ -327,7 +317,6 @@ def required : List (String × String) := [
   ("lean-batch-verifier", "primary"),
   ("key-check-cache", "primary"),
   ("role-table-wire", "primary"),
-  ("exact-sharing", "primary"),
   ("ixon-reject-parity", "primary"),
   ("ixon-rust-parity", "primary"),
   ("role-equations", "primary"),
@@ -366,8 +355,7 @@ def required : List (String × String) := [
   ("fidelity-initstd", "ci:landing-initstd-cli"),
   ("initstd-stack", "ci:landing-initstd-cli"),
   ("ixvm-reader-coverage", "ci:landing-initstd-cli"),
-  ("admission-hash-diff-initstd", "ci:nightly"),
-  ("exact-sharing-full", "ci:nightly")]
+  ("admission-hash-diff-initstd", "ci:nightly")]
 
 def main (args : List String) : IO UInt32 := do
   Tests.Registry.runScoped "ixtests-registry" .primary true ownedJobs registry required get_env! args

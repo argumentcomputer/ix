@@ -69,7 +69,7 @@ structure ClosureOut where
   cenv : Ix.CompileM.CompileEnv
 
 /-- The compiler's default sharing limits (`Ix.CompileM.compilerSharingLimits`). -/
-def compilerLimits : IO Ix.Sharing.Exact.Limits :=
+def compilerLimits : IO Ix.CompileM.Limits :=
   pure Ix.CompileM.compilerSharingLimits
 
 /-- Compile `closure` through the unvalidated Lean entry

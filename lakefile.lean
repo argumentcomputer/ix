@@ -524,7 +524,7 @@ lean_lib FormalTiling2Keys where
 /-- The main library, with Lake's default root: the module `Ix` (`Ix.lean`) and
 its imports, not every module under `Ix/`. A module that `Ix.lean` does not
 import, such as `Ix.Cert.Audit`, is built only when named, as the
-`check-kernel` gate and `lake lint`'s module coverage name it. Nothing the `ix-ck` dependency or `IxSharingVerify` owns
+`check-kernel` gate and `lake lint`'s module coverage name it. Nothing the `ix-ck` dependency owns
 is under the `Ix.` module root (their declaration namespaces are, their module
 names are not), so this library never shadows them. Keep new modules of theirs
 under their roots. -/
@@ -795,29 +795,6 @@ end Tests
 
 section Benchmarks
 
-lean_exe «uniform-hard» where
-  root := `Benchmarks.UniformHard
-  moreLinkObjs := #[ix_rs]
-  moreLinkArgs := gcSectionsLinkArgs
-
-/-- Offline component-family traces; no production artifacts are emitted. -/
-lean_exe «sharing-family-trace» where
-  root := `Benchmarks.SharingFamilyTrace
-  moreLinkObjs := #[ix_rs]
-  moreLinkArgs := gcSectionsLinkArgs
-
-/-- Offline captured-input normalization, using the proved production evaluator. -/
-lean_exe «sharing-family-normalize» where
-  root := `Benchmarks.SharingFamilyNormalize
-  moreLinkObjs := #[ix_rs]
-  moreLinkArgs := gcSectionsLinkArgs
-
-/-- Fixed component work with independently scaled full-DAG scratch buffers. -/
-lean_exe «sharing-scratch» where
-  root := `Benchmarks.SharingScratch
-  moreLinkObjs := #[ix_rs]
-  moreLinkArgs := gcSectionsLinkArgs
-
 /-- One constant's IxVM benchmark row: execution and, with `--mode prove`, its
 aggregate proof and root verification, measured in one process
 (`Benchmarks/IxVM.lean`). `ix bench run --backend ixvm` runs it per constant. -/
@@ -828,19 +805,6 @@ lean_exe «bench-ixvm» where
 
 lean_exe «bench-compile-init» where
   root := `Benchmarks.CompileInit
-
-lean_exe «lean-sharing-prof» where
-  root := `Benchmarks.LeanSharingProf
-  moreLinkObjs := #[ix_rs]
-  moreLinkArgs := gcSectionsLinkArgs
-
-/-- Corpus measurement for canonical sharing (`docs/sharing-minimum.md`):
-expands every stored sharing table in an `.ixe`, checks the production
-rebuild and reports subterm, candidate and MSS statistics. -/
-lean_exe «sharing-study» where
-  root := `Benchmarks.SharingStudy
-  moreLinkObjs := #[ix_rs]
-  moreLinkArgs := gcSectionsLinkArgs
 
 /-- The binder-data sections of compiled environments: sizes, and two compiles compared. -/
 lean_exe «binder-data-stats» where
@@ -954,7 +918,7 @@ def moduleExclusions : Array ModuleExclusion := #[
 
 /-- The directories whose modules `check-modules` builds, with the root files.
 `IxCK/` (its own package, globbed, `lake -d IxCK build --wfail`) and
-`IxSharingVerify/` (a globbed library, built by `lake lint`) are covered by
+all covered by
 their own targets, and `IxVMRefinement/` (a globbed library) by the refinement
 step only; `Models/` and every directory with its own lakefile are
 other workspaces. The nested Aiur, IxVM and MultiStark packages are built
@@ -1211,25 +1175,6 @@ script "check-ixtests-registry" := do
 
 end Scripts
 
-section IxSharingVerify
-
-/- Proofs of the canonical sharing construction (`Ix.Sharing`) and their
-audits: `IxSharingVerify` and every module under `IxSharingVerify/`. They
-declare the `Ix.Sharing.Verify` namespace, and the `Family*` modules extend
-the production rule's namespace `Ix.Sharing.Family`. Not a default target;
-`lake build IxSharingVerify` and `lake lint` build all of it. The module root
-is outside `Ix.`, so the `Ix` library's root never claims these modules; the
-runtime modules under `Ix.Sharing` belong to `Ix`. The dependency is not
-one-way: the certification modules `Ix.CompileCert.SharingRoots` and
-`Ix.CompileCert.WireTables` import `IxSharingVerify.{CanonicalMeaning,Builder,
-BlockTables}`, so every target that builds them (for example `IxTests`) also
-builds those proof modules and their imports. -/
-lean_lib IxSharingVerify where
-  roots := #[`IxSharingVerify]
-  globs := #[.andSubmodules `IxSharingVerify]
-
-end IxSharingVerify
-
 section IxVM_A_Refinement
 
 /-- **The IxVM-A refinement proofs**: every module under `IxVM_A_Refinement/`. They are
@@ -1347,9 +1292,9 @@ def runChecked (cmd : String) (args : Array String) : IO Unit := do
 
 /-- The certified kernel gate's roots for the full-closure kernel replay: its
 audit and freeze modules (the modules CI's kernel job also names to
-`leanchecker`) and the certified sharing library. The replay re-checks every
-project module in their import closure, so a lemma below them that entered an
-`.olean` without a kernel check fails the gate. -/
+`leanchecker`). The replay re-checks every project module in their import
+closure, so a lemma below them that entered an `.olean` without a kernel check
+fails the gate. -/
 def kernelReplayRoots : Array String := #[
   "IxCK.Kernel.Audit.Roots",
   "IxCK.Kernel.Audit.RebaseAudit",
@@ -1368,17 +1313,14 @@ def kernelReplayRoots : Array String := #[
   "Ix.Ixon.Projection.Audit", "Ix.Ixon.BlockOrder.Audit", "Ix.Ixon.Authenticated.Audit",
   "Ix.HostAdmission.Audit", "Ix.Cert.RuntimeAudit", "Ix.Cert.ModuleAudit", "Ix.Cert.Audit",
   "Ix.Cert.ClosureManifest", "Ix.SpecDigest",
-  "IxSharingVerify", "IxSharingVerify.Audit.Statements", "IxSharingVerify.Audit.CompiledCode",
-  "IxSharingVerify.Audit.SorryFrontier",
   "IxCK.Kernel", "IxCK.Resource", "IxCK.Address.Core"]
 
 /-- Every module of the certified kernel package (its libraries glob these
-directories) and of the certified sharing library, replayed whether or not an
-audit root imports it: the kernel theory only IxVM's consistency proof uses is
-here too. -/
+directories), replayed whether or not an audit root imports it: the kernel
+theory only IxVM's consistency proof uses is here too. -/
 def kernelReplayTrees : Array String := #[
   "IxCK/Kernel:IxCK.Kernel", "IxCK/Ixon:IxCK.Ixon", "IxCK/Resource:IxCK.Resource",
-  "IxCK/Fixtures:IxCK.Fixtures", "IxSharingVerify:IxSharingVerify"]
+  "IxCK/Fixtures:IxCK.Fixtures"]
 
 /-- Build the kernel replay's roots, then replay their closure (and, with the
 model, the set-theory model's) with Lean's kernel (`Scripts/KernelReplay.lean`). -/

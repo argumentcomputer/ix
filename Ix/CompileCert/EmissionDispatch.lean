@@ -19,7 +19,8 @@ This module proves:
 namespace Ix.CompileCert.EmissionDispatch
 
 open Ix.CompileM Ix.CompileCert
-open Ix.Sharing.Verify (BlockWireTablesWF ConstantInfoHeaderWF MutConstHeaderWF BlockResultCodecWF)
+open Ix.CompileCert.WireTables (BlockWireTablesWF)
+open Ix.CompileCert.SharingRoots (ConstantInfoHeaderWF MutConstHeaderWF BlockResultCodecWF)
 
 /-! ## Dispatch -/
 
@@ -297,7 +298,7 @@ theorem standalone_header (members : Array Ixon.MutConst) (info : Ixon.ConstantI
 
 /-- The pure mutual builder's result decodes exactly, given header-valid
 members and wire-valid tables. -/
-theorem build_mutual_codec (limits : Ix.Sharing.Exact.Limits) (classes : List MutConst)
+theorem build_mutual_codec (limits : Ix.CompileM.Limits) (classes : List MutConst)
     (members : Array Ixon.MutConst) (metadata : Array (Ix.Name × Ixon.ConstantMeta)) (state : BlockState)
     (bounds : ConstantInfoHeaderWF (.muts members)) (tables : BlockWireTablesWF state) (output : BlockResult)
     {annotator? : Option Ix.BinderAnnotator}
@@ -307,8 +308,8 @@ theorem build_mutual_codec (limits : Ix.Sharing.Exact.Limits) (classes : List Mu
   cases chosen : standaloneMutConstInfo? members with
   | some info =>
     simp only [chosen] at ran
-    obtain ⟨raw, built, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
-    obtain ⟨block, sectioned, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok rest
+    obtain ⟨raw, built, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
+    obtain ⟨block, sectioned, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok rest
     have both : (buildConstantWithSharing limits info state.refs state.univs >>=
         withBinderSection annotator? (classes.map MutConst.name).toArray) = .ok block := by
       rw [built]
@@ -318,8 +319,8 @@ theorem build_mutual_codec (limits : Ix.Sharing.Exact.Limits) (classes : List Mu
       (EmissionBlocks.sectioned_of_bind both).1 (EmissionBlocks.sectioned_of_bind both).2 _ _
   | none =>
     simp only [chosen] at ran
-    obtain ⟨raw, built, rest⟩ := Ix.Sharing.Verify.except_bind_eq_ok ran
-    obtain ⟨block, sectioned, returned⟩ := Ix.Sharing.Verify.except_bind_eq_ok rest
+    obtain ⟨raw, built, rest⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok ran
+    obtain ⟨block, sectioned, returned⟩ := Ix.CompileCert.SharingRoots.except_bind_eq_ok rest
     have both : (buildConstantWithSharing limits (.muts members) state.refs state.univs >>=
         withBinderSection annotator? (classes.map MutConst.name).toArray) = .ok block := by
       rw [built]
