@@ -3730,15 +3730,16 @@ def empty {md : Mode} (pow2Cap : Nat := 65536) : LiftCache md :=
     mask   := UInt32.ofNat (cap - 1)
     clock  := (0 : UInt32) }
 
-/-- O(1) shallow tag/param hash for `Level` (zero recursion; uses `mixHash`). -/
+/-- O(1) shallow tag/param hash for `Level` (zero recursion; uses `mixHash` + full-limb `hHashNat`). -/
 def levelShallowHash : Level → UInt64
   | .zero => (17 : UInt64)
   | .succ _ => (19 : UInt64)
   | .max _ _ => (23 : UInt64)
   | .imax _ _ => (29 : UInt64)
-  | .param n => mixHash (31 : UInt64) (UInt64.ofNat n)
+  | .param n => mixHash (31 : UInt64) (hHashNat n)
 
-/-- Depth-0 O(1) structural hash for raw `Expr md` (never walks `.fvar` type annotations). -/
+/-- Depth-0 O(1) structural hash for raw `Expr md` (never walks `.fvar` type annotations;
+uses uncapped full-limb `hHashNat` for `.lit (.natVal n)` so `k * 2^64` literals never collide). -/
 def exprShallowHash0 {md : Mode} : Expr md → UInt64
   | .bvar i => mixHash (3 : UInt64) (UInt64.ofNat i)
   | .fvar idx _ => mixHash (5 : UInt64) (UInt64.ofNat idx)
@@ -3748,7 +3749,7 @@ def exprShallowHash0 {md : Mode} : Expr md → UInt64
       | [] => (13 : UInt64)
       | u :: _ => levelShallowHash u
     mixHash (11 : UInt64) (mixHash (hHashKey n) uh)
-  | .lit (.natVal n) => mixHash (31 : UInt64) (UInt64.ofNat n)
+  | .lit (.natVal n) => mixHash (31 : UInt64) (hHashNat n)
   | .lit (.strVal s) => mixHash (33 : UInt64) (hHashString s)
   | .app _ _ => (17 : UInt64)
   | .lam _ _ _ => (19 : UInt64)
@@ -4501,7 +4502,10 @@ def checkBlockWithTrie {md : Mode} (trie₀ : FinalTrie md) (block : List (Const
 
 /-- State threaded through `checkDeclNative` / `checkDeclsNativeBatch`.
 `ctx` is read-only after prelude capability flags settle (`mprotect(PROT_READ)` safe!).
-`indTrie` is a persistent O(1)-overlay `FinalTrie` agreeing with `env`, eliminating `mkTrieOfEnv`. -/
+`indTrie` is a persistent O(1)-overlay `FinalTrie` agreeing with `env`, eliminating `mkTrieOfEnv`.
+`arena` is the live `DualArena` separating long-lived persistent environment terms
+(`envLevels`, `envExprs`) from ephemeral per-decl scratch allocations (`locLevels`,
+`locExprs`) reset in `O(1)` at every declaration boundary via `DualArena.resetLocal`. -/
 structure CachedCheckState (md : Mode) where
   ctx     : FinalHEnv md
   limit   : Nat
@@ -4510,6 +4514,7 @@ structure CachedCheckState (md : Mode) where
   cache   : CheckCache md
   lc      : LiftCache md := LiftCache.empty 16384
   uc      : UnliftCache md := UnliftCache.empty 16384
+  arena   : DualArena md := DualArena.ofEmpty 128
 
 def installBasisDeclH {md : Mode} (ctx : FinalHEnv md)
     (st : Nat × Env md × FinalTrie md) (ci : ConstantInfo md) :
@@ -4533,7 +4538,7 @@ def installBasisListH {md : Mode} (ctx : FinalHEnv md) :
 def checkBasisDeclCached {md : Mode} (st : CachedCheckState md) (kind : BasisKind) :
     SilentM md (CachedCheckState md) :=
   match st with
-  | ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ =>
+  | ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩ =>
     let res : SilentM md (Nat × Env md × FinalTrie md) :=
       if basisKindIsQuotFO kind then
         if hOptIsEqA (ctx.indexedFind? limit eqName) then
@@ -4543,17 +4548,19 @@ def checkBasisDeclCached {md : Mode} (st : CachedCheckState md) (kind : BasisKin
     match res with
     | .error _ => .error ()
     | .ok (limit', env', indTrie') =>
-      .ok ⟨ctx.refreshCaps limit', limit', env', indTrie', cache, lc, uc⟩
+      .ok ⟨ctx.refreshCaps limit', limit', env', indTrie', cache, lc, uc, arena⟩
 
 /-- Check one declaration against immortal read-only `st.ctx` (`FinalHEnv`) while keeping
-thread-local `st.cache` warm across declarations. -/
+thread-local flat `.packed` `st.cache` warm (bounded by `bumpIntern`) and resetting
+`st.arena`'s ephemeral local overlay in `O(1)` per declaration. -/
 def checkDeclNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
     (st : CachedCheckState md) (d : Declaration md) : SilentM md (CachedCheckState md) :=
   if !declAnchorOkFO d then .error ()
   else
   match st with
-  | ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ =>
+  | ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩ =>
   let cache := cache.bumpIntern
+  let arena := arena.resetLocal
   match d with
   | .defnDecl cv value hint =>
     if keyIsCompilerTrustFO cv.name then .error ()
@@ -4608,9 +4615,9 @@ def checkDeclNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidenc
                       if keyListContainsFO natDivModNames cv'.name then
                         match checkDivModEvidenceCached fuel preAnnotated ev ctx ctx indTrie limit limit2
                             cv'.name jv c5 with
-                        | .ok c6 => .ok ⟨ctx2, limit2, env2, indTrie2, c6, lc2, uc2⟩
+                        | .ok c6 => .ok ⟨ctx2, limit2, env2, indTrie2, c6, lc2, uc2, arena⟩
                         | .error _ => .error ()
-                      else .ok ⟨ctx2, limit2, env2, indTrie2, c5, lc2, uc2⟩
+                      else .ok ⟨ctx2, limit2, env2, indTrie2, c5, lc2, uc2, arena⟩
                 | _ => .error ()
   | .thmDecl cv value =>
     if keyIsCompilerTrustFO cv.name then .error ()
@@ -4650,7 +4657,7 @@ def checkDeclNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidenc
                         match hSlotAdvance? ctx limit ci with
                         | some limit' =>
                           .ok ⟨ctx.refreshCaps limit', limit', ⟨ci :: env.consts⟩,
-                               indTrie.overlay ci, c6, lc2, uc2⟩
+                               indTrie.overlay ci, c6, lc2, uc2, arena⟩
                         | none => .error ()
                       | _ => .error ()
   | .opaqueDecl cv value =>
@@ -4664,7 +4671,7 @@ def checkDeclNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidenc
           else if !hAllLevelParamsDefined cv.levelParams valH then .error ()
           else
             match checkConstantValCached fuel preAnnotated ctx limit cv cache lc1 uc with
-            | .ok ⟨_, _, c1, lc2, uc1⟩ => .ok ⟨ctx, limit, env, indTrie, c1, lc2, uc1⟩
+            | .ok ⟨_, _, c1, lc2, uc1⟩ => .ok ⟨ctx, limit, env, indTrie, c1, lc2, uc1, arena⟩
             | .error _ => .error ()
       else .error ()
     else if keyIsCompilerTrustAxiomFO cv.name then .error ()
@@ -4695,18 +4702,18 @@ def checkDeclNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidenc
                   match hSlotAdvance? ctx limit ci with
                   | some limit' =>
                     .ok ⟨ctx.refreshCaps limit', limit', ⟨ci :: env.consts⟩,
-                         indTrie.overlay ci, c4, lc2, uc1⟩
+                         indTrie.overlay ci, c4, lc2, uc1, arena⟩
                   | none => .error ()
                 | _ => .error ()
   | .axiomDecl cv =>
     if keyEqArr cv.name quotSoundName then
-      if quotSoundAxiomCanonEqFO cv then .ok ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ else .error ()
+      if quotSoundAxiomCanonEqFO cv then .ok ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩ else .error ()
     else if keyIsCompilerTrustAxiomFO cv.name then
       if (anchorMismatch?FO cv).isNone then
         if (ctx.indexedFind? limit cv.name).isSome then .error ()
         else if keyIsTrustCompilerFO cv.name then
           match checkConstantValCached fuel preAnnotated ctx limit cv cache lc uc with
-          | .ok ⟨_, _, c1, lc1, uc1⟩ => .ok ⟨ctx, limit, env, indTrie, c1, lc1, uc1⟩
+          | .ok ⟨_, _, c1, lc1, uc1⟩ => .ok ⟨ctx, limit, env, indTrie, c1, lc1, uc1, arena⟩
           | .error _ => .error ()
         else if !natListNodupFO cv.levelParams then .error ()
         else
@@ -4714,7 +4721,7 @@ def checkDeclNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidenc
           if !HExpr.looseBVarsBounded 0 tyH then .error ()
           else if HExpr.hasFvar tyH then .error ()
           else if !hAllLevelParamsDefined cv.levelParams tyH then .error ()
-          else .ok ⟨ctx, limit, env, indTrie, cache, lc1, uc⟩
+          else .ok ⟨ctx, limit, env, indTrie, cache, lc1, uc, arena⟩
       else .error ()
     else if keyIsCompilerTrustOpaqueFO cv.name then .error ()
     else
@@ -4726,18 +4733,18 @@ def checkDeclNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidenc
           match hSlotAdvance? ctx limit ci with
           | some limit' =>
             .ok ⟨ctx.refreshCaps limit', limit', ⟨ci :: env.consts⟩,
-                 indTrie.overlay ci, c1, lc1, uc1⟩
+                 indTrie.overlay ci, c1, lc1, uc1, arena⟩
           | none => .error ()
         else if keyEqArr cvA.name propextName || keyEqArr cvA.name choiceName then .error ()
-        else if keyEqArr cvA.name sorryAxName then .ok ⟨ctx, limit, env, indTrie, c1, lc1, uc1⟩
+        else if keyEqArr cvA.name sorryAxName then .ok ⟨ctx, limit, env, indTrie, c1, lc1, uc1, arena⟩
         else .error ()
-  | .basisDecl kind => checkBasisDeclCached ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ kind
+  | .basisDecl kind => checkBasisDeclCached ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩ kind
   | .indDecl block nP =>
     let (shapeOk, cache0, lc0) := hIndShapeOkC ctx limit block cache lc
     if !shapeOk then .error ()
     else
       match basisPinHitFO block with
-      | some kind => checkBasisDeclCached ⟨ctx, limit, env, indTrie, cache0, lc0, uc⟩ kind
+      | some kind => checkBasisDeclCached ⟨ctx, limit, env, indTrie, cache0, lc0, uc, arena⟩ kind
       | none =>
         if indParamsOkFO nP block then
           let res : SilentM md (List (ConstantInfo md)) :=
@@ -4753,15 +4760,15 @@ def checkDeclNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidenc
               | some limit' =>
                 if hAddedRecCtorsOk ctx limit' added then
                   let indTrie' := overlayListChrono indTrie added.reverse
-                  .ok ⟨ctx.refreshCaps limit', limit', ⟨added ++ env.consts⟩, indTrie', cache0, lc0, uc⟩
+                  .ok ⟨ctx.refreshCaps limit', limit', ⟨added ++ env.consts⟩, indTrie', cache0, lc0, uc, arena⟩
                 else .error ()
               | none => .error ()
         else .error ()
   | .quotDecl k cv =>
     if quotPinHitFO k cv then
       match k with
-      | .type => checkBasisDeclCached ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ .quotK
-      | .ctor | .lift | .ind | .sound => .ok ⟨ctx, limit, env, indTrie, cache, lc, uc⟩
+      | .type => checkBasisDeclCached ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩ .quotK
+      | .ctor | .lift | .ind | .sound => .ok ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩
     else .error ()
 
 /-- Phase-B batch loop checking `ds` sequentially against immortal `st.ctx`, keeping
@@ -4785,7 +4792,8 @@ def checkDeclsNativeFrom {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Ev
   if !hAddedRecCtorsOk ctx0 lim0 env₀.consts then .error ()
   else
     let st0 : CachedCheckState md :=
-      ⟨ctx0, lim0, env₀, mkTrieOfEnv env₀, CheckCache.empty, lc0, UnliftCache.empty⟩
+      ⟨ctx0, lim0, env₀, mkTrieOfEnv env₀, CheckCache.empty, lc0, UnliftCache.empty,
+       DualArena.ofEmpty 128⟩
     match checkDeclsNativeBatch fuel preAnnotated ev st0 ds with
     | .error _ => .error ()
     | .ok st' =>
@@ -4815,26 +4823,28 @@ def seqInstallList {md : Mode} :
 def seqInstallBasis {md : Mode} (st : CachedCheckState md) (kind : BasisKind) :
     SilentM md (CachedCheckState md) :=
   match st with
-  | ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ =>
+  | ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩ =>
     let okQuot := !basisKindIsQuotFO kind || hOptIsEqA (ctx.indexedFind? limit eqName)
     if !okQuot then .error ()
     else
       match seqInstallList ctx limit env indTrie lc kind.declsA with
       | .error _ => .error ()
       | .ok (ctx', limit', env', indTrie', lc') =>
-        .ok ⟨ctx', limit', env', indTrie', cache, lc', uc⟩
+        .ok ⟨ctx', limit', env', indTrie', cache, lc', uc, arena⟩
 
 /-- Sequential incremental declaration checker: checks `d` via `Native`, inserts the
 newly checked `HConstInfo` directly into `st.ctx` (no upfront `planned` list required!),
-and preserves `st.cache` warm across declarations (`CacheOk` weakens monotonically by `EnvExt`!). -/
+preserves flat `.packed` `st.cache` warm (bounded by `bumpIntern`), and resets
+`st.arena`'s ephemeral local overlay in `O(1)` per declaration. -/
 def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
     (st : CachedCheckState md) (d : Declaration md) : SilentM md (CachedCheckState md) :=
   if Nat.ble 1073741823 st.limit then .error ()
   else if !declAnchorOkFO d then .error ()
   else
   match st with
-  | ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ =>
+  | ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩ =>
   let cache := cache.bumpIntern
+  let arena := arena.resetLocal
   match d with
   | .defnDecl cv value hint =>
     if keyIsCompilerTrustFO cv.name then .error ()
@@ -4870,7 +4880,7 @@ def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evid
                   -- Fast path for 99.998% of definitions: `ctx` is dead after `insertSlot` (RC=1, zero KeyTable copy!).
                   if !(keyListContainsFO natOpNames cv'.name || keyListContainsFO natDivModNames cv'.name) then
                     let ctx2 := (ctx.insertSlot (UInt32.ofNat limit2) hci).refreshCaps limit2
-                    .ok ⟨ctx2, limit2, env2, indTrie2, c4, lc2, uc2⟩
+                    .ok ⟨ctx2, limit2, env2, indTrie2, c4, lc2, uc2, arena⟩
                   else
                     let ctx2 := (ctx.insertSlot (UInt32.ofNat limit2) hci).refreshCaps limit2
                     let natStep : SilentM md (CheckCache md) :=
@@ -4893,9 +4903,9 @@ def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evid
                       if keyListContainsFO natDivModNames cv'.name then
                         match checkDivModEvidenceCached fuel preAnnotated ev ctx ctx2 indTrie limit limit2
                             cv'.name jv c5 with
-                        | .ok c6 => .ok ⟨ctx2, limit2, env2, indTrie2, c6, lc2, uc2⟩
+                        | .ok c6 => .ok ⟨ctx2, limit2, env2, indTrie2, c6, lc2, uc2, arena⟩
                         | .error _ => .error ()
-                      else .ok ⟨ctx2, limit2, env2, indTrie2, c5, lc2, uc2⟩
+                      else .ok ⟨ctx2, limit2, env2, indTrie2, c5, lc2, uc2, arena⟩
                 | _ => .error ()
   | .thmDecl cv value =>
     if keyIsCompilerTrustFO cv.name then .error ()
@@ -4935,7 +4945,7 @@ def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evid
                         let hci : HConstInfo md := .thmInfo ⟨cv'.name, cv'.levelParams, tyH'⟩ jvH
                         let limit' := limit + 1
                         let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
-                        .ok ⟨ctx', limit', ⟨ci :: env.consts⟩, indTrie.overlay ci, c6, lc2, uc2⟩
+                        .ok ⟨ctx', limit', ⟨ci :: env.consts⟩, indTrie.overlay ci, c6, lc2, uc2, arena⟩
                       | _ => .error ()
   | .opaqueDecl cv value =>
     if keyIsCompilerTrustOpaqueFO cv.name then
@@ -4948,7 +4958,7 @@ def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evid
           else if !hAllLevelParamsDefined cv.levelParams valH then .error ()
           else
             match checkConstantValCached fuel preAnnotated ctx limit cv cache lc1 uc with
-            | .ok ⟨_, _, c1, lc2, uc1⟩ => .ok ⟨ctx, limit, env, indTrie, c1, lc2, uc1⟩
+            | .ok ⟨_, _, c1, lc2, uc1⟩ => .ok ⟨ctx, limit, env, indTrie, c1, lc2, uc1, arena⟩
             | .error _ => .error ()
       else .error ()
     else if keyIsCompilerTrustAxiomFO cv.name then .error ()
@@ -4979,17 +4989,17 @@ def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evid
                   let hci : HConstInfo md := .axiomInfo ⟨cv'.name, cv'.levelParams, tyH'⟩
                   let limit' := limit + 1
                   let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
-                  .ok ⟨ctx', limit', ⟨ci :: env.consts⟩, indTrie.overlay ci, c4, lc2, uc1⟩
+                  .ok ⟨ctx', limit', ⟨ci :: env.consts⟩, indTrie.overlay ci, c4, lc2, uc1, arena⟩
                 | _ => .error ()
   | .axiomDecl cv =>
     if keyEqArr cv.name quotSoundName then
-      if quotSoundAxiomCanonEqFO cv then .ok ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ else .error ()
+      if quotSoundAxiomCanonEqFO cv then .ok ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩ else .error ()
     else if keyIsCompilerTrustAxiomFO cv.name then
       if (anchorMismatch?FO cv).isNone then
         if (ctx.indexedFind? limit cv.name).isSome then .error ()
         else if keyIsTrustCompilerFO cv.name then
           match checkConstantValCached fuel preAnnotated ctx limit cv cache lc uc with
-          | .ok ⟨_, _, c1, lc1, uc1⟩ => .ok ⟨ctx, limit, env, indTrie, c1, lc1, uc1⟩
+          | .ok ⟨_, _, c1, lc1, uc1⟩ => .ok ⟨ctx, limit, env, indTrie, c1, lc1, uc1, arena⟩
           | .error _ => .error ()
         else if !natListNodupFO cv.levelParams then .error ()
         else
@@ -4997,7 +5007,7 @@ def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evid
           if !HExpr.looseBVarsBounded 0 tyH then .error ()
           else if HExpr.hasFvar tyH then .error ()
           else if !hAllLevelParamsDefined cv.levelParams tyH then .error ()
-          else .ok ⟨ctx, limit, env, indTrie, cache, lc1, uc⟩
+          else .ok ⟨ctx, limit, env, indTrie, cache, lc1, uc, arena⟩
       else .error ()
     else if keyIsCompilerTrustOpaqueFO cv.name then .error ()
     else
@@ -5009,17 +5019,17 @@ def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evid
           let hci : HConstInfo md := .axiomInfo ⟨cvA.name, cvA.levelParams, tyH'⟩
           let limit' := limit + 1
           let ctx' := (ctx.insertSlot (UInt32.ofNat limit') hci).refreshCaps limit'
-          .ok ⟨ctx', limit', ⟨ci :: env.consts⟩, indTrie.overlay ci, c1, lc1, uc1⟩
+          .ok ⟨ctx', limit', ⟨ci :: env.consts⟩, indTrie.overlay ci, c1, lc1, uc1, arena⟩
         else if keyEqArr cvA.name propextName || keyEqArr cvA.name choiceName then .error ()
-        else if keyEqArr cvA.name sorryAxName then .ok ⟨ctx, limit, env, indTrie, c1, lc1, uc1⟩
+        else if keyEqArr cvA.name sorryAxName then .ok ⟨ctx, limit, env, indTrie, c1, lc1, uc1, arena⟩
         else .error ()
-  | .basisDecl kind => seqInstallBasis ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ kind
+  | .basisDecl kind => seqInstallBasis ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩ kind
   | .indDecl block nP =>
     let (shapeOk, cache0, lc0) := hIndShapeOkC ctx limit block cache lc
     if !shapeOk then .error ()
     else
       match basisPinHitFO block with
-      | some kind => seqInstallBasis ⟨ctx, limit, env, indTrie, cache0, lc0, uc⟩ kind
+      | some kind => seqInstallBasis ⟨ctx, limit, env, indTrie, cache0, lc0, uc, arena⟩ kind
       | none =>
         if indParamsOkFO nP block then
           match blockParts?FO nP block with
@@ -5033,15 +5043,15 @@ def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evid
                 | .error _ => .error ()
                 | .ok (ctx', limit', env', indTrie', lc') =>
                   if hAddedRecCtorsOk ctx' limit' added then
-                    .ok ⟨ctx', limit', env', indTrie', cache0, lc', uc⟩
+                    .ok ⟨ctx', limit', env', indTrie', cache0, lc', uc, arena⟩
                   else .error ()
           | none => .error ()
         else .error ()
   | .quotDecl k cv =>
     if quotPinHitFO k cv then
       match k with
-      | .type => seqInstallBasis ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ .quotK
-      | .ctor | .lift | .ind | .sound => .ok ⟨ctx, limit, env, indTrie, cache, lc, uc⟩
+      | .type => seqInstallBasis ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩ .quotK
+      | .ctor | .lift | .ind | .sound => .ok ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩
     else .error ()
 
 def checkDeclsNativeSeqLoop {md : Mode} (fuel : Nat) (preAnnotated : Bool)
@@ -5058,7 +5068,7 @@ def checkDeclsNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evi
     (ds : List (Declaration md)) : SilentM md (Env md) :=
   let st0 : CachedCheckState md :=
     ⟨FinalHEnv.empty 256 true, 0, Env.empty, KeyTrie.empty, CheckCache.empty,
-     LiftCache.empty 65536, UnliftCache.empty 65536⟩
+     LiftCache.empty 65536, UnliftCache.empty 65536, DualArena.ofEmpty 128⟩
   match checkDeclsNativeSeqLoop fuel preAnnotated ev st0 ds with
   | .error _ => .error ()
   | .ok st' => .ok st'.env

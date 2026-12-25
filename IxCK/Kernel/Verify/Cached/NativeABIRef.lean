@@ -920,11 +920,11 @@ private theorem seqInstallList_env_irrel {md : Mode} :
 
 private theorem seqInstallBasis_env_irrel {md : Mode}
     (ctx : FinalHEnv md) (limit : Nat) (env₁ env₂ : Env md) (indTrie : FinalTrie md)
-    (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md) (kind : BasisKind)
-    (st' : CachedCheckState md)
-    (h : seqInstallBasis ⟨ctx, limit, env₁, indTrie, cache, lc, uc⟩ kind = .ok st') :
+    (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md) (arena : DualArena md)
+    (kind : BasisKind) (st' : CachedCheckState md)
+    (h : seqInstallBasis ⟨ctx, limit, env₁, indTrie, cache, lc, uc, arena⟩ kind = .ok st') :
     ∃ added, st'.env.consts = added ++ env₁.consts ∧
-      seqInstallBasis ⟨ctx, limit, env₂, indTrie, cache, lc, uc⟩ kind =
+      seqInstallBasis ⟨ctx, limit, env₂, indTrie, cache, lc, uc, arena⟩ kind =
         .ok { st' with env := ⟨added ++ env₂.consts⟩ } := by
   unfold seqInstallBasis at h ⊢
   dsimp only at h ⊢
@@ -945,10 +945,11 @@ theorem checkDeclNativeSeq_env_irrel {md : Mode}
     (fuel : Nat) (pre : Bool) (ev : Evidences md)
     (ctx : FinalHEnv md) (limit : Nat) (env₁ env₂ : Env md)
     (indTrie : FinalTrie md) (cache : CheckCache md) (lc : LiftCache md) (uc : UnliftCache md)
+    (arena : DualArena md)
     (d : Declaration md) (st' : CachedCheckState md)
-    (h : checkDeclNativeSeq fuel pre ev ⟨ctx, limit, env₁, indTrie, cache, lc, uc⟩ d = .ok st') :
+    (h : checkDeclNativeSeq fuel pre ev ⟨ctx, limit, env₁, indTrie, cache, lc, uc, arena⟩ d = .ok st') :
     ∃ added, st'.env.consts = added ++ env₁.consts ∧
-      checkDeclNativeSeq fuel pre ev ⟨ctx, limit, env₂, indTrie, cache, lc, uc⟩ d =
+      checkDeclNativeSeq fuel pre ev ⟨ctx, limit, env₂, indTrie, cache, lc, uc, arena⟩ d =
         .ok { st' with env := ⟨added ++ env₂.consts⟩ } := by
   unfold checkDeclNativeSeq at h ⊢
   by_cases hlim : Nat.ble 1073741823 limit = true
@@ -1009,18 +1010,18 @@ theorem checkDeclNativeSeq_env_irrel {md : Mode}
                     | SilentM.ok c5 =>
                       if keyListContainsFO natDivModNames cv'.name then
                         match checkDivModEvidenceCached fuel pre ev ctx ctx2 indTrie limit (limit + 1) cv'.name jv c5 with
-                        | SilentM.ok c6 => SilentM.ok ⟨ctx2, limit + 1, ⟨ci :: env₁.consts⟩, indTrie.overlay ci, c6, (hLiftExprIC value lc1 c1).2.1, (hUnliftIfChanged value (hLiftExprIC value lc1 c1).1 jvH uc1).2⟩
+                        | SilentM.ok c6 => SilentM.ok ⟨ctx2, limit + 1, ⟨ci :: env₁.consts⟩, indTrie.overlay ci, c6, (hLiftExprIC value lc1 c1).2.1, (hUnliftIfChanged value (hLiftExprIC value lc1 c1).1 jvH uc1).2, arena.resetLocal⟩
                         | SilentM.error _ => SilentM.error ()
-                      else SilentM.ok ⟨ctx2, limit + 1, ⟨ci :: env₁.consts⟩, indTrie.overlay ci, c5, (hLiftExprIC value lc1 c1).2.1, (hUnliftIfChanged value (hLiftExprIC value lc1 c1).1 jvH uc1).2⟩) : SilentM md (CachedCheckState md)) = SilentM.ok st' →
+                      else SilentM.ok ⟨ctx2, limit + 1, ⟨ci :: env₁.consts⟩, indTrie.overlay ci, c5, (hLiftExprIC value lc1 c1).2.1, (hUnliftIfChanged value (hLiftExprIC value lc1 c1).1 jvH uc1).2, arena.resetLocal⟩) : SilentM md (CachedCheckState md)) = SilentM.ok st' →
                   ∃ added, st'.env.consts = added ++ env₁.consts ∧
                     ((match step with
                       | SilentM.error _ => SilentM.error ()
                       | SilentM.ok c5 =>
                         if keyListContainsFO natDivModNames cv'.name then
                           match checkDivModEvidenceCached fuel pre ev ctx ctx2 indTrie limit (limit + 1) cv'.name jv c5 with
-                          | SilentM.ok c6 => SilentM.ok ⟨ctx2, limit + 1, ⟨ci :: env₂.consts⟩, indTrie.overlay ci, c6, (hLiftExprIC value lc1 c1).2.1, (hUnliftIfChanged value (hLiftExprIC value lc1 c1).1 jvH uc1).2⟩
+                          | SilentM.ok c6 => SilentM.ok ⟨ctx2, limit + 1, ⟨ci :: env₂.consts⟩, indTrie.overlay ci, c6, (hLiftExprIC value lc1 c1).2.1, (hUnliftIfChanged value (hLiftExprIC value lc1 c1).1 jvH uc1).2, arena.resetLocal⟩
                           | SilentM.error _ => SilentM.error ()
-                        else SilentM.ok ⟨ctx2, limit + 1, ⟨ci :: env₂.consts⟩, indTrie.overlay ci, c5, (hLiftExprIC value lc1 c1).2.1, (hUnliftIfChanged value (hLiftExprIC value lc1 c1).1 jvH uc1).2⟩) : SilentM md (CachedCheckState md)) = SilentM.ok { st' with env := ⟨added ++ env₂.consts⟩ } := by
+                        else SilentM.ok ⟨ctx2, limit + 1, ⟨ci :: env₂.consts⟩, indTrie.overlay ci, c5, (hLiftExprIC value lc1 c1).2.1, (hUnliftIfChanged value (hLiftExprIC value lc1 c1).1 jvH uc1).2, arena.resetLocal⟩) : SilentM md (CachedCheckState md)) = SilentM.ok { st' with env := ⟨added ++ env₂.consts⟩ } := by
                 intro step hs0
                 cases step with
                 | error _ => exact nomatch hs0
@@ -1192,7 +1193,7 @@ theorem checkDeclNativeSeq_env_irrel {md : Mode}
           · rw [ite_eq_left hsa] at h ⊢; obtain rfl := SilentM.ok.inj h; exact ⟨[], rfl, rfl⟩
           · rw [ite_eq_right hsa] at h; exact nomatch h
   | basisDecl kind =>
-    exact seqInstallBasis_env_irrel ctx limit env₁ env₂ indTrie cache.bumpIntern lc uc kind st' h
+    exact seqInstallBasis_env_irrel ctx limit env₁ env₂ indTrie cache.bumpIntern lc uc arena.resetLocal kind st' h
   | indDecl block nP =>
     dsimp only at h ⊢
     cases hsh : hIndShapeOkC ctx limit block cache.bumpIntern lc with
@@ -1206,7 +1207,7 @@ theorem checkDeclNativeSeq_env_irrel {md : Mode}
       cases hpin : basisPinHitFO block with
       | some kind =>
         rw [hpin] at h; dsimp only at h ⊢
-        exact seqInstallBasis_env_irrel ctx limit env₁ env₂ indTrie cache0 lc0 uc kind st' h
+        exact seqInstallBasis_env_irrel ctx limit env₁ env₂ indTrie cache0 lc0 uc arena.resetLocal kind st' h
       | none =>
         rw [hpin] at h; dsimp only at h ⊢
         by_cases hno : indParamsOkFO nP block = true
@@ -1241,7 +1242,7 @@ theorem checkDeclNativeSeq_env_irrel {md : Mode}
     by_cases hq : quotPinHitFO k cv = true
     · rw [ite_eq_left hq] at h ⊢
       cases k with
-      | type => exact seqInstallBasis_env_irrel ctx limit env₁ env₂ indTrie cache.bumpIntern lc uc .quotK st' h
+      | type => exact seqInstallBasis_env_irrel ctx limit env₁ env₂ indTrie cache.bumpIntern lc uc arena.resetLocal .quotK st' h
       | ctor | lift | ind | sound =>
         obtain rfl := SilentM.ok.inj h
         exact ⟨[], rfl, rfl⟩
@@ -1864,7 +1865,7 @@ inductive PhaseAStep : PhaseAGhost → Declaration .anon → PhaseAGhost → Pro
   | sync (ev : Evidences .anon) (d : Declaration .anon) (g : PhaseAGhost)
       (st' : CachedCheckState .anon)
       (hrun : checkDeclNativeSeq cfPhaseAFuel false ev
-        ⟨g.ctx, g.limit, Env.empty, g.indTrie, g.cache, g.lc, g.uc⟩ d = .ok st') :
+        ⟨g.ctx, g.limit, Env.empty, g.indTrie, g.cache, g.lc, g.uc, DualArena.ofEmpty 128⟩ d = .ok st') :
       PhaseAStep g d
         ⟨st'.ctx, st'.limit,
          if cfkIsNatOpDefnDecl d then g.natOpCount + 1 else g.natOpCount,
@@ -2024,7 +2025,7 @@ private theorem cfkRunSyncDecl_trace (ev : Evidences .anon) (w : CfkPhaseAWork)
   rcases w with ⟨ok, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, pos⟩
   unfold cfkRunSyncDecl at h
   dsimp only at h
-  cases hr : checkDeclNativeSeq cfPhaseAFuel false ev ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩ d with
+  cases hr : checkDeclNativeSeq cfPhaseAFuel false ev ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc, DualArena.ofEmpty 128⟩ d with
   | error _ => rw [hr] at h; subst h; exact nomatch hok
   | ok st1 => rw [hr] at h; subst h; exact .sync ev d _ st1 hr
 
@@ -3903,7 +3904,7 @@ private theorem seqInstallBasis_prefix {st st' : CachedCheckState .anon} {kind :
     (∀ k p, st'.ctx.findSlot? k = some p → p.1.toNat ≤ st'.limit) ∧
     st'.ctx.table.len.toNat ≤ st'.limit ∧
     FinalHEnvPrefix st.ctx st.limit st'.ctx := by
-  rcases st with ⟨ctx, limit, env, indTrie, cache, lc, uc⟩
+  rcases st with ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩
   unfold seqInstallBasis at h; dsimp only at h
   split at h; · exact nomatch h
   cases hs : seqInstallList ctx limit env indTrie lc kind.declsA with
@@ -4103,11 +4104,12 @@ private theorem seqInstallList_prefix_of_noBackAux {cs : List (ConstantInfo .ano
 private theorem phaseAStep_sync_prefix {ev : Evidences .anon} {d : Declaration .anon}
     {ctx : FinalHEnv .anon} {limit : Nat} {env : Env .anon} {indTrie : FinalTrie .anon}
     {cache : CheckCache .anon} {lc : LiftCache .anon} {uc : UnliftCache .anon}
+    {arena : DualArena .anon}
     {st' : CachedCheckState .anon}
     (hinv : FinalHEnvShapeInv ctx)
     (hbd : ∀ k q, ctx.findSlot? k = some q → q.1.toNat ≤ limit)
     (hlen : ctx.table.len.toNat ≤ limit)
-    (h : checkDeclNativeSeq cfPhaseAFuel false ev ⟨ctx, limit, env, indTrie, cache, lc, uc⟩ d = .ok st') :
+    (h : checkDeclNativeSeq cfPhaseAFuel false ev ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩ d = .ok st') :
     FinalHEnvShapeInv st'.ctx ∧ limit ≤ st'.limit ∧
     (∀ k q, st'.ctx.findSlot? k = some q → q.1.toNat ≤ st'.limit) ∧
     st'.ctx.table.len.toNat ≤ st'.limit ∧
@@ -4174,7 +4176,7 @@ private theorem phaseAStep_sync_prefix {ev : Evidences .anon} {d : Declaration .
                   let ci : ConstantInfo .anon := .defnInfo cv' jv hint
                   let hci : HConstInfo .anon := .defnInfo ⟨cv'.name, cv'.levelParams, tyH'⟩ jvH hint
                   let ctx2 := (ctx.insertSlot (UInt32.ofNat (limit + 1)) hci).refreshCaps (limit + 1)
-                  st' = ⟨ctx2, limit + 1, ⟨ci :: env.consts⟩, indTrie.overlay ci, c5, (hLiftExprIC value lc1 c1).2.1, (hUnliftIfChanged value (hLiftExprIC value lc1 c1).1 jvH uc1).2⟩ →
+                  st' = ⟨ctx2, limit + 1, ⟨ci :: env.consts⟩, indTrie.overlay ci, c5, (hLiftExprIC value lc1 c1).2.1, (hUnliftIfChanged value (hLiftExprIC value lc1 c1).1 jvH uc1).2, arena.resetLocal⟩ →
                   FinalHEnvShapeInv st'.ctx ∧ limit ≤ st'.limit ∧
                   (∀ k q, st'.ctx.findSlot? k = some q → q.1.toNat ≤ st'.limit) ∧
                   st'.ctx.table.len.toNat ≤ st'.limit ∧
@@ -5914,7 +5916,7 @@ private theorem checkDeclNativeSeq_indDecl_rulesJND {md : Mode}
     (h : checkDeclNativeSeq fuel pre ev st (.indDecl block nP) = .ok st') :
     ∃ added, st'.env = ⟨added ++ st.env.consts⟩ ∧
       DeclUniformRunJ Semantics.rulesJND Rules.RedND st.env block nP ⟨added ++ st.env.consts⟩ := by
-  rcases st with ⟨ctx, limit, env, indTrie, cache, lc, uc⟩
+  rcases st with ⟨ctx, limit, env, indTrie, cache, lc, uc, arena⟩
   dsimp only at htrie hSC ⊢
   unfold checkDeclNativeSeq at h; dsimp only at h
   split at h; · exact nomatch h
@@ -6143,7 +6145,7 @@ theorem phaseATrace_replay_envModelT {V : Type w} [SetTheory V]
       | sync ev d _ st' hrun =>
         dsimp only at *
         obtain ⟨added, _, hrunCtx⟩ := checkDeclNativeSeq_env_irrel cfPhaseAFuel false ev
-          g1.ctx g1.limit Env.empty envCtx1 g1.indTrie g1.cache g1.lc g1.uc d st' hrun
+          g1.ctx g1.limit Env.empty envCtx1 g1.indTrie g1.cache g1.lc g1.uc (DualArena.ofEmpty 128) d st' hrun
         obtain ⟨hinv', _, hle', hbd', hlen', hag', htrie', hcaps', hrc', hc', hlc', huc', hstep⟩ :=
           checkDeclNativeSeq_step rulesPack_rulesJ hinv1 hbd1 hlen1 hag1 htrie1 hcaps1
             hwf1 hrc1 (fun _ => hnop1) hc1 hlc1 huc1 hrunCtx

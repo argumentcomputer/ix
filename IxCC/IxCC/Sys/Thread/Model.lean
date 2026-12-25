@@ -789,4 +789,804 @@ theorem forkJoin_lift_soundness {β γ : Type} (sys : ParSystem n ro σ) {initMe
 
 end ParSystem
 
+/-! ## Canonical Deterministic `leftSplit` Binary Tree & Exact Integer Quire Reducers
+
+Matches the fixed `K_TILE = 16`, `C = 256` chunk geometry shared by `IxNN` and `B2M16`:
+1. **`leftSplitFold` / `LeftSplitTree`**: splits any list of length `n ≥ 2` at the largest
+   power of 2 strictly less than `n` (`leftSplitMid n`). Even when `op` is non-associative
+   and non-commutative (e.g. IEEE-754 rounded addition or `combineSoftmaxPair`), splitting
+   aligned chunks across any number of workers and merging at parent nodes produces the
+   **bit-identical** result of sequential canonical evaluation.
+2. **`bottomUpLeftSplit`**: iterative power-of-two doubling (`stride = 1, 2, 4, ...`, matching
+   `ThreadShell`'s in-place `TB.lsInit..TB.lsDone` reduction loop), proved equal to
+   `leftSplitFold` for **every** `n : Nat` and **every** binary operation `op`.
+3. **`QuireI32` / `QuireI64`**: exact signed integer superaccumulators in `ℤ` for `INT8`
+   (`Int32`) and `FP8 E4M3FN` (`Int64`), proved associative, commutative, invariant under
+   `leftSplit` vs `foldl`, and overflow-bounded.
+-/
+
+/-- Canonical SIMD tile width matching `IxNN` and `B2M16` (`K_TILE = 16`). -/
+def kTile : Nat := 16
+
+/-- Canonical chunk size matching `IxNN` and `B2M16` (`C = 256 = 16 * K_TILE`). -/
+def chunkSize : Nat := 256
+
+theorem chunkSize_eq_16_kTile : chunkSize = 16 * kTile := rfl
+
+/-- Helper computing the largest power of 2 strictly less than `n` starting from `acc = 2^k`. -/
+def largestPow2LtAux : Nat → Nat → Nat → Nat
+  | 0, acc, _ => acc
+  | fuel + 1, acc, n =>
+      if 2 * acc < n then largestPow2LtAux fuel (2 * acc) n else acc
+
+/-- Canonical `leftSplit` pivot: largest power of 2 strictly less than `n` (returns `1` for `n ≤ 2`). -/
+def leftSplitMid (n : Nat) : Nat :=
+  if n ≤ 2 then 1 else largestPow2LtAux n 1 n
+
+/-- Exact specification of `leftSplitMid`: `m = leftSplitMid n` satisfies `m = 2^k`, `m < n`,
+and `n ≤ 2 * m` for every `n ≥ 2`. -/
+theorem leftSplitMid_spec_aux : ∀ (fuel acc n : Nat),
+    0 < acc → acc < n → n ≤ acc * 2 ^ (fuel + 1) →
+    (∃ k, largestPow2LtAux fuel acc n = acc * 2 ^ k) ∧
+    largestPow2LtAux fuel acc n < n ∧
+    n ≤ 2 * largestPow2LtAux fuel acc n
+  | 0, acc, n, _, hlt, hle => by
+      simp only [largestPow2LtAux]
+      refine ⟨⟨0, by simp⟩, hlt, ?_⟩
+      simpa [Nat.mul_comm] using hle
+  | fuel + 1, acc, n, hpos, hlt, hle => by
+      simp only [largestPow2LtAux]
+      by_cases h2 : 2 * acc < n
+      · simp only [h2, ↓reduceIte]
+        have hle' : n ≤ (2 * acc) * 2 ^ (fuel + 1) := by
+          have heq : acc * 2 ^ (fuel + 2) = (2 * acc) * 2 ^ (fuel + 1) := by
+            rw [Nat.pow_succ (2 : Nat) (fuel + 1)]
+            simp [Nat.mul_assoc, Nat.mul_comm]
+          exact Nat.le_trans hle (Nat.le_of_eq heq)
+        obtain ⟨⟨k, hk⟩, hlt', hle''⟩ :=
+          leftSplitMid_spec_aux fuel (2 * acc) n (by omega) h2 hle'
+        refine ⟨⟨k + 1, ?_⟩, hlt', hle''⟩
+        rw [hk, Nat.pow_succ]
+        simp [Nat.mul_assoc, Nat.mul_comm]
+      · simp only [h2, ↓reduceIte]
+        exact ⟨⟨0, by simp⟩, hlt, by omega⟩
+
+theorem leftSplitMid_spec {n : Nat} (hn : 2 ≤ n) :
+    (∃ k, leftSplitMid n = 2 ^ k) ∧ leftSplitMid n < n ∧ n ≤ 2 * leftSplitMid n := by
+  unfold leftSplitMid
+  by_cases h2 : n ≤ 2
+  · simp only [h2, ↓reduceIte]
+    exact ⟨⟨0, rfl⟩, Nat.lt_of_lt_of_le (by decide : 1 < 2) hn, trivial⟩
+  · simp only [h2, ↓reduceIte]
+    have hpow : n ≤ 1 * 2 ^ (n + 1) := by
+      rw [Nat.one_mul]
+      have hlt_pow : ∀ m, m < 2 ^ m := fun m => by
+        induction m with
+        | zero => decide
+        | succ k ih => rw [Nat.pow_succ]; omega
+      have h1 : n < 2 ^ n := hlt_pow n
+      have h2' : 2 ^ n ≤ 2 ^ (n + 1) := Nat.pow_le_pow_right (by decide) (by omega)
+      omega
+    have h1lt : 1 < n := by omega
+    obtain ⟨⟨k, hk⟩, hlt, hle⟩ := leftSplitMid_spec_aux n 1 n (by decide) h1lt hpow
+    exact ⟨⟨k, by simpa using hk⟩, hlt, hle⟩
+
+theorem leftSplitMid_pos (n : Nat) : 1 ≤ leftSplitMid n := by
+  unfold leftSplitMid
+  by_cases h2 : n ≤ 2
+  · simp [h2]
+  · simp only [h2, ↓reduceIte]
+    have hpow : ∀ fuel acc, 1 ≤ acc → 1 ≤ largestPow2LtAux fuel acc n := by
+      intro fuel
+      induction fuel with
+      | zero => intro acc ha; exact ha
+      | succ f ih =>
+          intro acc ha
+          simp only [largestPow2LtAux]
+          split
+          · exact ih (2 * acc) (by omega)
+          · exact ha
+    exact hpow n 1 (by decide)
+
+theorem leftSplitMid_unique {n m : Nat} (hn : 2 ≤ n)
+    (hpow : ∃ k, m = 2 ^ k) (hlt : m < n) (hle : n ≤ 2 * m) :
+    m = leftSplitMid n := by
+  obtain ⟨⟨k₂, hm₂⟩, hlt₂, hle₂⟩ := leftSplitMid_spec hn
+  obtain ⟨k₁, hm₁⟩ := hpow
+  have hlt_pow : ∀ a b, 2 ^ a < 2 ^ b → 2 * 2 ^ a ≤ 2 ^ b := by
+    intro a b h
+    have hab : a < b := by
+      match Nat.lt_or_ge a b with
+      | .inl hlt' => exact hlt'
+      | .inr hge =>
+          have : 2 ^ b ≤ 2 ^ a := Nat.pow_le_pow_right (by decide) hge
+          omega
+    have hstep : 2 ^ (a + 1) ≤ 2 ^ b := Nat.pow_le_pow_right (by decide) hab
+    rw [Nat.pow_succ] at hstep
+    omega
+  rw [hm₂] at hlt₂ hle₂
+  rw [hm₁] at hlt hle ⊢
+  rw [hm₂]
+  by_cases h12 : 2 ^ k₁ < 2 ^ k₂
+  · have := hlt_pow k₁ k₂ h12; omega
+  · by_cases h21 : 2 ^ k₂ < 2 ^ k₁
+    · have := hlt_pow k₂ k₁ h21; omega
+    · omega
+
+/-- Key halving identity enabling iterative bottom-up `leftSplit` reduction:
+for every `n ≥ 3`, `leftSplitMid ((n + 1) / 2) = leftSplitMid n / 2`. -/
+theorem leftSplitMid_half {n : Nat} (hn : 3 ≤ n) :
+    leftSplitMid ((n + 1) / 2) = leftSplitMid n / 2 := by
+  obtain ⟨⟨k, hk⟩, hlt, hle⟩ := leftSplitMid_spec (by omega : 2 ≤ n)
+  have hk_pos : 1 ≤ k := by
+    cases k with
+    | zero => simp at hk; omega
+    | succ k' => omega
+  have heven : leftSplitMid n = 2 * 2 ^ (k - 1) := by
+    rw [hk]
+    cases k with
+    | zero => omega
+    | succ k' =>
+        simp only [Nat.add_sub_cancel, Nat.pow_succ]
+        omega
+  have hdiv : leftSplitMid n / 2 = 2 ^ (k - 1) := by omega
+  rw [hdiv]
+  symm
+  apply leftSplitMid_unique (by omega : 2 ≤ (n + 1) / 2)
+  · exact ⟨k - 1, rfl⟩
+  · omega
+  · omega
+
+/-- Fuel-indexed canonical `leftSplit` binary tree reduction. -/
+def leftSplitReduce {α : Type} (op : α → α → α) (zero : α) : Nat → List α → α
+  | _, [] => zero
+  | _, [x] => x
+  | 0, x :: _ => x
+  | fuel + 1, xs =>
+      let mid := leftSplitMid xs.length
+      op (leftSplitReduce op zero fuel (xs.take mid))
+         (leftSplitReduce op zero fuel (xs.drop mid))
+
+/-- Canonical deterministic `leftSplit` binary tree reduction over `xs`. -/
+def leftSplitFold {α : Type} (op : α → α → α) (zero : α) (xs : List α) : α :=
+  leftSplitReduce op zero xs.length xs
+
+theorem leftSplitReduce_fuel_indep {α : Type} (op : α → α → α) (zero : α) :
+    ∀ (f₁ f₂ : Nat) (xs : List α),
+      xs.length ≤ f₁ → xs.length ≤ f₂ →
+      leftSplitReduce op zero f₁ xs = leftSplitReduce op zero f₂ xs
+  | f₁, f₂, [], _, _ => by cases f₁ <;> cases f₂ <;> rfl
+  | f₁, f₂, [_], _, _ => by cases f₁ <;> cases f₂ <;> rfl
+  | 0, _, _ :: _ :: _, h1, _ => by simp at h1
+  | _, 0, _ :: _ :: _, _, h2 => by simp at h2
+  | f₁ + 1, f₂ + 1, a :: b :: rest, h1, h2 => by
+      simp only [leftSplitReduce]
+      have hlen : 2 ≤ (a :: b :: rest).length := by simp
+      have ⟨_, hmidLt, _⟩ := leftSplitMid_spec hlen
+      have hmidPos := leftSplitMid_pos (a :: b :: rest).length
+      have htLen : ((a :: b :: rest).take (leftSplitMid (a :: b :: rest).length)).length =
+          leftSplitMid (a :: b :: rest).length := List.length_take_of_le (by omega)
+      have hdLen : ((a :: b :: rest).drop (leftSplitMid (a :: b :: rest).length)).length =
+          (a :: b :: rest).length - leftSplitMid (a :: b :: rest).length := List.length_drop
+      rw [leftSplitReduce_fuel_indep op zero f₁ f₂ _ (by omega) (by omega),
+          leftSplitReduce_fuel_indep op zero f₁ f₂ _ (by omega) (by omega)]
+
+@[simp] theorem leftSplitFold_nil {α : Type} (op : α → α → α) (zero : α) :
+    leftSplitFold op zero [] = zero := rfl
+
+@[simp] theorem leftSplitFold_singleton {α : Type} (op : α → α → α) (zero : α) (x : α) :
+    leftSplitFold op zero [x] = x := rfl
+
+theorem leftSplitFold_pair {α : Type} (op : α → α → α) (zero : α) (x y : α) :
+    leftSplitFold op zero [x, y] = op x y := rfl
+
+theorem leftSplitFold_split {α : Type} (op : α → α → α) (zero : α) (xs : List α)
+    (hlen : 2 ≤ xs.length) :
+    let mid := leftSplitMid xs.length
+    leftSplitFold op zero xs =
+      op (leftSplitFold op zero (xs.take mid)) (leftSplitFold op zero (xs.drop mid)) := by
+  cases xs with
+  | nil => simp at hlen
+  | cons a rest =>
+      cases rest with
+      | nil => simp at hlen
+      | cons b rest' =>
+          have ⟨_, hmidLt, _⟩ := leftSplitMid_spec hlen
+          have hmidPos := leftSplitMid_pos (a :: b :: rest').length
+          unfold leftSplitFold
+          simp only [List.length_cons, leftSplitReduce]
+          have h1 := leftSplitReduce_fuel_indep op zero (rest'.length + 1)
+            ((a :: b :: rest').take (leftSplitMid (a :: b :: rest').length)).length
+            ((a :: b :: rest').take (leftSplitMid (a :: b :: rest').length))
+            (by rw [List.length_take_of_le (by simp at hmidLt ⊢; omega)]; simp at hmidLt ⊢; omega)
+            (Nat.le_refl _)
+          have h2 := leftSplitReduce_fuel_indep op zero (rest'.length + 1)
+            ((a :: b :: rest').drop (leftSplitMid (a :: b :: rest').length)).length
+            ((a :: b :: rest').drop (leftSplitMid (a :: b :: rest').length))
+            (by rw [List.length_drop]; simp at hmidPos ⊢; omega)
+            (Nat.le_refl _)
+          have hlen_eq : rest'.length + 1 + 1 = (a :: b :: rest').length := rfl
+          rw [hlen_eq, h1, h2]
+
+/-- Explicit binary tree representing the canonical `leftSplit` reduction schedule. -/
+inductive LeftSplitTree (α : Type) where
+  | empty
+  | leaf (val : α)
+  | node (left right : LeftSplitTree α)
+  deriving Repr, DecidableEq, Inhabited
+
+/-- Evaluate a `LeftSplitTree` bottom-up using any binary operation `op` (no associativity required). -/
+def LeftSplitTree.eval {α : Type} (op : α → α → α) (zero : α) : LeftSplitTree α → α
+  | .empty => zero
+  | .leaf v => v
+  | .node l r => op (l.eval op zero) (r.eval op zero)
+
+def buildLeftSplitTreeAux {α : Type} : Nat → List α → LeftSplitTree α
+  | _, [] => .empty
+  | _, [x] => .leaf x
+  | 0, x :: _ => .leaf x
+  | fuel + 1, xs =>
+      let mid := leftSplitMid xs.length
+      .node (buildLeftSplitTreeAux fuel (xs.take mid))
+            (buildLeftSplitTreeAux fuel (xs.drop mid))
+
+/-- Build the canonical `LeftSplitTree` for `xs`. -/
+def buildLeftSplitTree {α : Type} (xs : List α) : LeftSplitTree α :=
+  buildLeftSplitTreeAux xs.length xs
+
+theorem buildLeftSplitTreeAux_eval {α : Type} (op : α → α → α) (zero : α) :
+    ∀ (fuel : Nat) (xs : List α),
+      (buildLeftSplitTreeAux fuel xs).eval op zero = leftSplitReduce op zero fuel xs
+  | f, [] => by cases f <;> rfl
+  | f, [_] => by cases f <;> rfl
+  | 0, _ :: _ :: _ => rfl
+  | fuel + 1, _ :: _ :: _ => by
+      simp only [buildLeftSplitTreeAux, LeftSplitTree.eval, leftSplitReduce]
+      rw [buildLeftSplitTreeAux_eval, buildLeftSplitTreeAux_eval]
+
+theorem buildLeftSplitTree_eval_eq_leftSplitFold {α : Type} (op : α → α → α) (zero : α)
+    (xs : List α) :
+    (buildLeftSplitTree xs).eval op zero = leftSplitFold op zero xs :=
+  buildLeftSplitTreeAux_eval op zero xs.length xs
+
+/-! ### Iterative Bottom-Up `leftSplit` Reduction (Matches `ThreadShell` `TB.lsInit..TB.lsDone`) -/
+
+/-- One bottom-up pairing pass doubling the subtree span (`stride *= 2`). -/
+def pairPass {α : Type} (op : α → α → α) : List α → List α
+  | [] => []
+  | [x] => [x]
+  | x :: y :: rest => op x y :: pairPass op rest
+
+theorem pairPass_length {α : Type} (op : α → α → α) :
+    ∀ xs : List α, (pairPass op xs).length = (xs.length + 1) / 2
+  | [] => by simp [pairPass]
+  | [_] => by simp [pairPass]
+  | _ :: _ :: rest => by
+      simp only [pairPass, List.length_cons, pairPass_length op rest]
+      omega
+
+theorem pairPass_append_even {α : Type} (op : α → α → α) :
+    ∀ (xs ys : List α), xs.length % 2 = 0 →
+      pairPass op (xs ++ ys) = pairPass op xs ++ pairPass op ys
+  | [], ys, _ => rfl
+  | [_], _, h => by simp at h
+  | x :: y :: rest, ys, h => by
+      have hr : rest.length % 2 = 0 := by simp at h; omega
+      simp only [List.cons_append, pairPass, pairPass_append_even op rest ys hr]
+
+theorem pairPass_take_even {α : Type} (op : α → α → α) (xs : List α) {m : Nat}
+    (heven : m % 2 = 0) :
+    (pairPass op xs).take (m / 2) = pairPass op (xs.take m) := by
+  by_cases hle : m ≤ xs.length
+  · have hsp : xs = xs.take m ++ xs.drop m := (List.take_append_drop m xs).symm
+    have htm : (xs.take m).length = m := List.length_take_of_le hle
+    have hpm : (pairPass op (xs.take m)).length = m / 2 := by
+      rw [pairPass_length, htm]; omega
+    calc (pairPass op xs).take (m / 2)
+        = (pairPass op (xs.take m ++ xs.drop m)).take (m / 2) := by rw [← hsp]
+      _ = (pairPass op (xs.take m) ++ pairPass op (xs.drop m)).take (m / 2) := by
+            rw [pairPass_append_even op (xs.take m) (xs.drop m) (by rw [htm]; exact heven)]
+      _ = pairPass op (xs.take m) := by rw [← hpm, List.take_left]
+  · have htm : xs.take m = xs := List.take_of_length_le (by omega)
+    rw [htm, List.take_of_length_le]
+    rw [pairPass_length]; omega
+
+theorem pairPass_drop_even {α : Type} (op : α → α → α) (xs : List α) {m : Nat}
+    (heven : m % 2 = 0) :
+    (pairPass op xs).drop (m / 2) = pairPass op (xs.drop m) := by
+  by_cases hle : m ≤ xs.length
+  · have hsp : xs = xs.take m ++ xs.drop m := (List.take_append_drop m xs).symm
+    have htm : (xs.take m).length = m := List.length_take_of_le hle
+    have hpm : (pairPass op (xs.take m)).length = m / 2 := by
+      rw [pairPass_length, htm]; omega
+    calc (pairPass op xs).drop (m / 2)
+        = (pairPass op (xs.take m ++ xs.drop m)).drop (m / 2) := by rw [← hsp]
+      _ = (pairPass op (xs.take m) ++ pairPass op (xs.drop m)).drop (m / 2) := by
+            rw [pairPass_append_even op (xs.take m) (xs.drop m) (by rw [htm]; exact heven)]
+      _ = pairPass op (xs.drop m) := by rw [← hpm, List.drop_left]
+  · have hdm : xs.drop m = [] := List.drop_eq_nil_of_le (by omega)
+    rw [hdm, pairPass, List.drop_eq_nil_of_le]
+    rw [pairPass_length]; omega
+
+def bottomUpAux {α : Type} (op : α → α → α) (zero : α) : Nat → List α → α
+  | _, [] => zero
+  | _, [x] => x
+  | 0, x :: _ => x
+  | fuel + 1, xs => bottomUpAux op zero fuel (pairPass op xs)
+
+/-- Iterative bottom-up `leftSplit` reduction (exact match for `TB.lsInit..TB.lsDone`). -/
+def bottomUpLeftSplit {α : Type} (op : α → α → α) (zero : α) (xs : List α) : α :=
+  bottomUpAux op zero xs.length xs
+
+theorem bottomUpAux_fuel_indep {α : Type} (op : α → α → α) (zero : α) :
+    ∀ (f₁ f₂ : Nat) (xs : List α),
+      xs.length ≤ f₁ → xs.length ≤ f₂ →
+      bottomUpAux op zero f₁ xs = bottomUpAux op zero f₂ xs
+  | f₁, f₂, [], _, _ => by cases f₁ <;> cases f₂ <;> rfl
+  | f₁, f₂, [_], _, _ => by cases f₁ <;> cases f₂ <;> rfl
+  | 0, _, _ :: _ :: _, h1, _ => by simp at h1
+  | _, 0, _ :: _ :: _, _, h2 => by simp at h2
+  | f₁ + 1, f₂ + 1, a :: b :: rest, h1, h2 => by
+      simp only [bottomUpAux]
+      have hp : (pairPass op (a :: b :: rest)).length = (rest.length + 3) / 2 := by
+        rw [pairPass_length]; simp
+      simp only [List.length_cons] at h1 h2
+      exact bottomUpAux_fuel_indep op zero f₁ f₂ _ (by omega) (by omega)
+
+theorem bottomUpLeftSplit_split {α : Type} (op : α → α → α) (zero : α) :
+    ∀ (n : Nat) (xs : List α), xs.length = n → 2 ≤ n →
+      let mid := leftSplitMid n
+      bottomUpLeftSplit op zero xs =
+        op (bottomUpLeftSplit op zero (xs.take mid)) (bottomUpLeftSplit op zero (xs.drop mid)) := by
+  intro n
+  induction n using Nat.strongRecOn with
+  | ind n ih =>
+    intro xs hlen hn
+    by_cases h2 : n = 2
+    · subst h2
+      cases xs with
+      | nil => simp at hlen
+      | cons a rest =>
+        cases rest with
+        | nil => simp at hlen
+        | cons b rest' =>
+          cases rest' with
+          | nil => rfl
+          | cons _ _ => simp at hlen
+    · have hge3 : 3 ≤ n := by omega
+      have ⟨⟨k, hk⟩, hmidLt, _⟩ := leftSplitMid_spec hn
+      have hk_pos : 1 ≤ k := by
+        cases k with
+        | zero => simp at hk; omega
+        | succ _ => omega
+      have heven : leftSplitMid n % 2 = 0 := by
+        rw [hk, show k = (k - 1) + 1 by omega, Nat.pow_succ]; omega
+      have hpLen : (pairPass op xs).length = (n + 1) / 2 := by
+        rw [pairPass_length, hlen]
+      have hmidHalf : leftSplitMid ((n + 1) / 2) = leftSplitMid n / 2 := leftSplitMid_half hge3
+      have hstep : bottomUpLeftSplit op zero xs = bottomUpLeftSplit op zero (pairPass op xs) := by
+        unfold bottomUpLeftSplit
+        cases hxs : xs with
+        | nil => subst hxs; simp at hlen; omega
+        | cons a rest =>
+          cases rest with
+          | nil => subst hxs; simp at hlen; omega
+          | cons b rest' =>
+            simp only [List.length_cons, bottomUpAux]
+            exact bottomUpAux_fuel_indep op zero (rest'.length + 1)
+              (pairPass op (a :: b :: rest')).length _
+              (by rw [pairPass_length]; simp; omega) (Nat.le_refl _)
+      have hih := ih ((n + 1) / 2) (by omega) (pairPass op xs) hpLen (by omega)
+      dsimp only at hih ⊢
+      rw [hstep, hih, hmidHalf, pairPass_take_even op xs heven, pairPass_drop_even op xs heven]
+      have htakeStep : bottomUpLeftSplit op zero (xs.take (leftSplitMid n)) =
+          bottomUpLeftSplit op zero (pairPass op (xs.take (leftSplitMid n))) := by
+        have htLen : (xs.take (leftSplitMid n)).length = leftSplitMid n :=
+          List.length_take_of_le (by omega)
+        unfold bottomUpLeftSplit
+        cases htx : xs.take (leftSplitMid n) with
+        | nil => rw [htx] at htLen; simp at htLen; omega
+        | cons a rest =>
+          cases rest with
+          | nil => rw [htx] at htLen; simp at htLen; omega
+          | cons b rest' =>
+            simp only [List.length_cons, bottomUpAux]
+            exact bottomUpAux_fuel_indep op zero (rest'.length + 1)
+              (pairPass op (a :: b :: rest')).length _
+              (by rw [pairPass_length]; simp; omega) (Nat.le_refl _)
+      rw [← htakeStep]
+      congr 1
+      have hdLen : (xs.drop (leftSplitMid n)).length = n - leftSplitMid n := by
+        rw [List.length_drop, hlen]
+      cases hdx : xs.drop (leftSplitMid n) with
+      | nil => rw [hdx] at hdLen; simp at hdLen; omega
+      | cons a rest =>
+        cases rest with
+        | nil => rfl
+        | cons b rest' =>
+          unfold bottomUpLeftSplit
+          simp only [List.length_cons, bottomUpAux]
+          exact (bottomUpAux_fuel_indep op zero (rest'.length + 1)
+            (pairPass op (a :: b :: rest')).length _
+            (by rw [pairPass_length]; simp; omega) (Nat.le_refl _)).symm
+
+/-- **Exact Equivalence Theorem (`bottomUpLeftSplit_eq_leftSplitFold`)**:
+for EVERY `xs : List α` and ANY binary operation `op` (no associativity or commutativity
+required!), iterative power-of-two doubling (`TB.lsInit..TB.lsDone`) equals `leftSplitFold`. -/
+theorem bottomUpLeftSplit_eq_leftSplitFold {α : Type} (op : α → α → α) (zero : α) :
+    ∀ xs : List α, bottomUpLeftSplit op zero xs = leftSplitFold op zero xs := by
+  intro xs
+  have haux : ∀ n (ys : List α), ys.length = n →
+      bottomUpLeftSplit op zero ys = leftSplitFold op zero ys := by
+    intro n
+    induction n using Nat.strongRecOn with
+    | ind n ih =>
+      intro ys hlen
+      cases ys with
+      | nil => rfl
+      | cons a rest =>
+        cases rest with
+        | nil => rfl
+        | cons b rest' =>
+          have hge2 : 2 ≤ n := by simp at hlen; omega
+          have ⟨_, hmidLt, _⟩ := leftSplitMid_spec hge2
+          have hmidPos := leftSplitMid_pos n
+          have htLen : ((a :: b :: rest').take (leftSplitMid n)).length = leftSplitMid n :=
+            List.length_take_of_le (by omega)
+          have hdLen : ((a :: b :: rest').drop (leftSplitMid n)).length = n - leftSplitMid n := by
+            rw [List.length_drop, hlen]
+          rw [bottomUpLeftSplit_split op zero n (a :: b :: rest') hlen hge2]
+          rw [leftSplitFold_split op zero (a :: b :: rest') (by omega)]
+          rw [hlen]
+          rw [ih (leftSplitMid n) hmidLt _ htLen,
+              ih (n - leftSplitMid n) (by omega) _ hdLen]
+  exact haux xs.length xs rfl
+
+/-! ### Chunked `K_TILE = 16, C = 256` `leftSplit` Reduction & Parallel Fork-Join Theorem -/
+
+/-- Partition a list into contiguous chunks of at most `sz` elements (last chunk may be shorter). -/
+def chunkBySize {α : Type} (sz : Nat) : Nat → List α → List (List α)
+  | _, [] => []
+  | 0, xs => [xs]
+  | fuel + 1, xs =>
+      if xs.length ≤ sz then [xs]
+      else xs.take sz :: chunkBySize sz fuel (xs.drop sz)
+
+/-- Canonical `K_TILE = 16, C = 256` chunked `leftSplit` reduction: groups elements into
+aligned chunks of `chunkSize = 256`, reduces each chunk via `leftSplitFold`, and reduces
+the chunk partials via `leftSplitFold` (matching `IxNN` & `B2M16`). -/
+def leftSplitChunked {α : Type} (op : α → α → α) (zero : α) (xs : List α) : α :=
+  let chunks := chunkBySize chunkSize xs.length xs
+  leftSplitFold op zero (chunks.map (leftSplitFold op zero))
+
+/-- Evaluate an aligned chunk range `[lo, hi)` of `chunks` via `leftSplitFold` (what worker `tid`
+computes over its disjoint slice of canonical `C = 256` chunk subtrees). -/
+def leftSplitChunkRange {α : Type} (op : α → α → α) (zero : α)
+    (chunks : List (List α)) (lo hi : Nat) : α :=
+  leftSplitFold op zero (((chunks.drop lo).take (hi - lo)).map (leftSplitFold op zero))
+
+/-- **Canonical `leftSplit` Tree Fork-Join Theorem (`leftSplit_forkJoin_eq_seq`)**:
+given ANY `n`-thread `ParSystem` (`n ≥ 1`), ANY (even **non-associative, non-commutative**!)
+binary operation `op`, ANY completing parallel interleaving schedule `sched`, and per-worker
+isolated runs matching the canonical `leftSplit` subtree partition `subtrees i`, merging the
+workers' outputs with `bottomUpLeftSplit` (as `ThreadShell` `TB.lsInit..TB.lsDone` does) yields
+the **EXACT bit-identical** result of sequential `leftSplitFold` — regardless of `nThreads`
+or OS thread scheduling! -/
+theorem leftSplit_forkJoin_eq_seq {n : Nat} {ro : Nat → Prop} {σ α : Type}
+    (sys : ParSystem n ro σ) (op : α → α → α) (zero : α)
+    {initMem : Mem} {steps : Fin n → Nat}
+    (hterm : sys.TerminatesIn initMem steps)
+    {sched : Schedule n} (hcomp : ParSystem.Completes steps sched)
+    (extract : Fin n → σ → Mem → α)
+    (hExtLocal : ∀ i s m₁ m₂,
+      MemAgreeOn (fun a => (sys.regions i).contains a ∨ ro a) m₁ m₂ →
+      extract i s m₁ = extract i s m₂)
+    (subtrees : Fin n → α)
+    (hSeqSound : ∀ i : Fin n,
+      let p := sys.isolatedRun initMem i (steps i)
+      extract i p.1 p.2 = subtrees i) :
+    let final := sys.runSchedule (sys.initState initMem) sched
+    bottomUpLeftSplit op zero (List.ofFn fun i : Fin n => extract i (final.locals i) final.mem) =
+      leftSplitFold op zero (List.ofFn subtrees) := by
+  have h1 := sys.forkJoin_lift_soundness hterm hcomp extract hExtLocal
+    (fun f => bottomUpLeftSplit op zero (List.ofFn f))
+    subtrees hSeqSound
+  dsimp only at h1 ⊢
+  rw [h1, bottomUpLeftSplit_eq_leftSplitFold]
+
+/-- **Split-K Aligned Subtree Invariance (`leftSplit_aligned_split_eq`)**:
+splitting a canonical `leftSplit` evaluation at `mid = leftSplitMid chunks.length` into two
+independent worker halves equals sequential `leftSplitChunked` evaluation (works for ANY
+non-associative FP32 `op`!). -/
+theorem leftSplit_aligned_split_eq {α : Type} (op : α → α → α) (zero : α)
+    (xs : List α) (hlen : 2 ≤ (chunkBySize chunkSize xs.length xs).length) :
+    let chunks := chunkBySize chunkSize xs.length xs
+    let mid := leftSplitMid chunks.length
+    op (leftSplitChunkRange op zero chunks 0 mid)
+       (leftSplitChunkRange op zero chunks mid chunks.length) =
+      leftSplitChunked op zero xs := by
+  dsimp only [leftSplitChunked, leftSplitChunkRange]
+  rw [leftSplitFold_split op zero ((chunkBySize chunkSize xs.length xs).map (leftSplitFold op zero))
+    (by rw [List.length_map]; exact hlen)]
+  rw [List.length_map, ← List.map_take, ← List.map_drop]
+  simp only [Nat.sub_zero, List.drop_zero]
+  congr 1
+  congr 2
+  rw [List.take_of_length_le (by rw [List.length_drop]; omega)]
+
+/-! ### Exact Integer Quire Superaccumulators (`QuireI32` for `INT8`, `QuireI64` for `FP8 E4M3FN`) -/
+
+private theorem int_mul_bound {M a b : Int}
+    (ha : -M ≤ a ∧ a ≤ M) (hb : -M ≤ b ∧ b ≤ M) :
+    -(M * M) ≤ a * b ∧ a * b ≤ M * M := by
+  have h0a : 0 ≤ M - a := by omega
+  have h0b : 0 ≤ M - b := by omega
+  have hpa : 0 ≤ M + a := by omega
+  have hpb : 0 ≤ M + b := by omega
+  have h1 : 0 ≤ (M - a) * (M - b) := Int.mul_nonneg h0a h0b
+  have h2 : 0 ≤ (M + a) * (M + b) := Int.mul_nonneg hpa hpb
+  have h3 : 0 ≤ (M - a) * (M + b) := Int.mul_nonneg h0a hpb
+  have h4 : 0 ≤ (M + a) * (M - b) := Int.mul_nonneg hpa h0b
+  have e1 : (M - a) * (M - b) + (M + a) * (M + b) = 2 * (M * M) + 2 * (a * b) := by
+    simp only [Int.sub_mul, Int.mul_sub, Int.add_mul, Int.mul_add]; omega
+  have e2 : (M - a) * (M + b) + (M + a) * (M - b) = 2 * (M * M) - 2 * (a * b) := by
+    simp only [Int.sub_mul, Int.mul_sub, Int.add_mul, Int.mul_add]; omega
+  omega
+
+/-- Exact signed integer quire superaccumulator for `INT8` dot products (`Int32` target range). -/
+structure QuireI32 where
+  acc : Int
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Exact signed integer quire superaccumulator for `FP8 E4M3FN` dot products (`Int64` target range). -/
+structure QuireI64 where
+  acc : Int
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+namespace QuireI32
+
+def zero : QuireI32 := ⟨0⟩
+def add (a b : QuireI32) : QuireI32 := ⟨a.acc + b.acc⟩
+def ofInt8Prod (a b : Int) : QuireI32 := ⟨a * b⟩
+def inRange (q : QuireI32) : Bool := decide (-(2 ^ 31 : Int) ≤ q.acc ∧ q.acc < (2 ^ 31 : Int))
+def toInt64Wrap (q : QuireI32) : UInt64 := UInt64.ofInt q.acc
+
+theorem add_assoc (a b c : QuireI32) : add (add a b) c = add a (add b c) := by
+  cases a; cases b; cases c; simp [add, Int.add_assoc]
+
+theorem add_comm (a b : QuireI32) : add a b = add b a := by
+  cases a; cases b; simp [add, Int.add_comm]
+
+theorem zero_add (a : QuireI32) : add zero a = a := by
+  cases a; simp [add, zero]
+
+theorem add_zero (a : QuireI32) : add a zero = a := by
+  cases a; simp [add, zero]
+
+theorem int8_prod_bound {a b : Int}
+    (ha : -128 ≤ a ∧ a ≤ 127) (hb : -128 ≤ b ∧ b ≤ 127) :
+    -16384 ≤ a * b ∧ a * b ≤ 16384 := by
+  have h := int_mul_bound (M := 128) ⟨ha.1, by omega⟩ ⟨hb.1, by omega⟩
+  change -(16384 : Int) ≤ a * b ∧ a * b ≤ 16384 at h
+  exact h
+
+theorem int8_dot_fits_i32 {k : Nat} (hk : k ≤ 131071)
+    (terms : List (Int × Int)) (hlen : terms.length = k)
+    (hbounds : ∀ p ∈ terms, (-128 ≤ p.1 ∧ p.1 ≤ 127) ∧ (-128 ≤ p.2 ∧ p.2 ≤ 127)) :
+    (terms.foldl (fun q p => add q (ofInt8Prod p.1 p.2)) zero).inRange = true := by
+  have hsum : ∀ (ts : List (Int × Int)) (init : Int),
+      (∀ p ∈ ts, (-128 ≤ p.1 ∧ p.1 ≤ 127) ∧ (-128 ≤ p.2 ∧ p.2 ≤ 127)) →
+      init - 16384 * ts.length ≤ (ts.foldl (fun q p => add q (ofInt8Prod p.1 p.2)) ⟨init⟩).acc ∧
+      (ts.foldl (fun q p => add q (ofInt8Prod p.1 p.2)) ⟨init⟩).acc ≤ init + 16384 * ts.length := by
+    intro ts
+    induction ts with
+    | nil => intro init _; simp
+    | cons p rest ih =>
+        intro init hb
+        have hp := int8_prod_bound (hb p List.mem_cons_self).1 (hb p List.mem_cons_self).2
+        have hrest := ih (init + p.1 * p.2) (fun q hq => hb q (List.mem_cons_of_mem _ hq))
+        simp only [List.foldl_cons, add, ofInt8Prod, List.length_cons] at hrest ⊢
+        omega
+  have hs := hsum terms 0 hbounds
+  rw [hlen] at hs
+  unfold inRange zero
+  simp only [decide_eq_true_eq]
+  omega
+
+theorem leftSplitReduce_eq_foldl : ∀ (fuel : Nat) (xs : List QuireI32),
+    xs.length ≤ fuel →
+    leftSplitReduce add zero fuel xs = xs.foldl add zero
+  | f, [], _ => by cases f <;> rfl
+  | f, [x], _ => by cases f <;> simp [leftSplitReduce, zero_add]
+  | 0, _ :: _ :: _, h => by simp at h
+  | fuel + 1, a :: b :: rest, h => by
+      have hlen : 2 ≤ (a :: b :: rest).length := by simp
+      have ⟨_, hmidLt, _⟩ := leftSplitMid_spec hlen
+      have hmidPos := leftSplitMid_pos (a :: b :: rest).length
+      have hshift : ∀ (ys : List QuireI32) (init : QuireI32),
+          ys.foldl add init = add init (ys.foldl add zero) := by
+        intro ys
+        induction ys with
+        | nil => intro init; exact (add_zero init).symm
+        | cons y ys' ih =>
+            intro init
+            simp only [List.foldl_cons, zero_add]
+            rw [ih (add init y), ih y, add_assoc]
+      simp only [leftSplitReduce]
+      rw [leftSplitReduce_eq_foldl fuel _ (by rw [List.length_take_of_le (by omega)]; omega),
+          leftSplitReduce_eq_foldl fuel _ (by rw [List.length_drop]; omega)]
+      let xs := a :: b :: rest
+      let m := leftSplitMid xs.length
+      calc add ((xs.take m).foldl add zero) ((xs.drop m).foldl add zero)
+          = (xs.drop m).foldl add ((xs.take m).foldl add zero) := (hshift _ _).symm
+        _ = (xs.take m ++ xs.drop m).foldl add zero := (List.foldl_append).symm
+        _ = xs.foldl add zero := by rw [List.take_append_drop]
+
+theorem leftSplitFold_eq_foldl (xs : List QuireI32) :
+    leftSplitFold add zero xs = xs.foldl add zero :=
+  leftSplitReduce_eq_foldl xs.length xs (Nat.le_refl _)
+
+theorem foldl_perm_eq {xs ys : List QuireI32} (hp : xs.Perm ys) (init : QuireI32) :
+    xs.foldl add init = ys.foldl add init := by
+  induction hp generalizing init with
+  | nil => rfl
+  | cons x _ ih => simp only [List.foldl_cons]; exact ih (add init x)
+  | swap x y _ =>
+      simp only [List.foldl_cons]
+      rw [add_assoc, add_comm y x, ← add_assoc]
+  | trans _ _ ih1 ih2 => exact (ih1 init).trans (ih2 init)
+
+end QuireI32
+
+namespace QuireI64
+
+def zero : QuireI64 := ⟨0⟩
+def add (a b : QuireI64) : QuireI64 := ⟨a.acc + b.acc⟩
+/-- Exact integer product of two `FP8 E4M3FN` values scaled by `2^9` (`|scaled| ≤ 229376`). -/
+def ofFp8ScaledProd (a b : Int) : QuireI64 := ⟨a * b⟩
+def inRange (q : QuireI64) : Bool := decide (-(2 ^ 63 : Int) ≤ q.acc ∧ q.acc < (2 ^ 63 : Int))
+def toInt64Wrap (q : QuireI64) : UInt64 := UInt64.ofInt q.acc
+
+theorem add_assoc (a b c : QuireI64) : add (add a b) c = add a (add b c) := by
+  cases a; cases b; cases c; simp [add, Int.add_assoc]
+
+theorem add_comm (a b : QuireI64) : add a b = add b a := by
+  cases a; cases b; simp [add, Int.add_comm]
+
+theorem zero_add (a : QuireI64) : add zero a = a := by
+  cases a; simp [add, zero]
+
+theorem add_zero (a : QuireI64) : add a zero = a := by
+  cases a; simp [add, zero]
+
+/-- Maximum magnitude of a `2^9`-scaled `FP8 E4M3FN` value (`448 * 512 = 229376`). -/
+def fp8MaxScaled : Int := 229376
+
+theorem fp8_prod_bound {a b : Int}
+    (ha : -fp8MaxScaled ≤ a ∧ a ≤ fp8MaxScaled)
+    (hb : -fp8MaxScaled ≤ b ∧ b ≤ fp8MaxScaled) :
+    -52613349376 ≤ a * b ∧ a * b ≤ 52613349376 := by
+  have h := int_mul_bound (M := 229376) ha hb
+  change -(52613349376 : Int) ≤ a * b ∧ a * b ≤ 52613349376 at h
+  exact h
+
+theorem fp8_dot_fits_i64 {k : Nat} (hk : k ≤ 175304785)
+    (terms : List (Int × Int)) (hlen : terms.length = k)
+    (hbounds : ∀ p ∈ terms,
+      (-fp8MaxScaled ≤ p.1 ∧ p.1 ≤ fp8MaxScaled) ∧
+      (-fp8MaxScaled ≤ p.2 ∧ p.2 ≤ fp8MaxScaled)) :
+    (terms.foldl (fun q p => add q (ofFp8ScaledProd p.1 p.2)) zero).inRange = true := by
+  have hsum : ∀ (ts : List (Int × Int)) (init : Int),
+      (∀ p ∈ ts, (-fp8MaxScaled ≤ p.1 ∧ p.1 ≤ fp8MaxScaled) ∧
+                 (-fp8MaxScaled ≤ p.2 ∧ p.2 ≤ fp8MaxScaled)) →
+      init - 52613349376 * ts.length ≤ (ts.foldl (fun q p => add q (ofFp8ScaledProd p.1 p.2)) ⟨init⟩).acc ∧
+      (ts.foldl (fun q p => add q (ofFp8ScaledProd p.1 p.2)) ⟨init⟩).acc ≤ init + 52613349376 * ts.length := by
+    intro ts
+    induction ts with
+    | nil => intro init _; simp
+    | cons p rest ih =>
+        intro init hb
+        have hp := fp8_prod_bound (hb p List.mem_cons_self).1 (hb p List.mem_cons_self).2
+        have hrest := ih (init + p.1 * p.2) (fun q hq => hb q (List.mem_cons_of_mem _ hq))
+        simp only [List.foldl_cons, add, ofFp8ScaledProd, List.length_cons] at hrest ⊢
+        omega
+  have hs := hsum terms 0 hbounds
+  rw [hlen] at hs
+  unfold inRange zero
+  simp only [decide_eq_true_eq]
+  omega
+
+theorem leftSplitReduce_eq_foldl : ∀ (fuel : Nat) (xs : List QuireI64),
+    xs.length ≤ fuel →
+    leftSplitReduce add zero fuel xs = xs.foldl add zero
+  | f, [], _ => by cases f <;> rfl
+  | f, [x], _ => by cases f <;> simp [leftSplitReduce, zero_add]
+  | 0, _ :: _ :: _, h => by simp at h
+  | fuel + 1, a :: b :: rest, h => by
+      have hlen : 2 ≤ (a :: b :: rest).length := by simp
+      have ⟨_, hmidLt, _⟩ := leftSplitMid_spec hlen
+      have hmidPos := leftSplitMid_pos (a :: b :: rest).length
+      have hshift : ∀ (ys : List QuireI64) (init : QuireI64),
+          ys.foldl add init = add init (ys.foldl add zero) := by
+        intro ys
+        induction ys with
+        | nil => intro init; exact (add_zero init).symm
+        | cons y ys' ih =>
+            intro init
+            simp only [List.foldl_cons, zero_add]
+            rw [ih (add init y), ih y, add_assoc]
+      simp only [leftSplitReduce]
+      rw [leftSplitReduce_eq_foldl fuel _ (by rw [List.length_take_of_le (by omega)]; omega),
+          leftSplitReduce_eq_foldl fuel _ (by rw [List.length_drop]; omega)]
+      let xs := a :: b :: rest
+      let m := leftSplitMid xs.length
+      calc add ((xs.take m).foldl add zero) ((xs.drop m).foldl add zero)
+          = (xs.drop m).foldl add ((xs.take m).foldl add zero) := (hshift _ _).symm
+        _ = (xs.take m ++ xs.drop m).foldl add zero := (List.foldl_append).symm
+        _ = xs.foldl add zero := by rw [List.take_append_drop]
+
+theorem leftSplitFold_eq_foldl (xs : List QuireI64) :
+    leftSplitFold add zero xs = xs.foldl add zero :=
+  leftSplitReduce_eq_foldl xs.length xs (Nat.le_refl _)
+
+theorem foldl_perm_eq {xs ys : List QuireI64} (hp : xs.Perm ys) (init : QuireI64) :
+    xs.foldl add init = ys.foldl add init := by
+  induction hp generalizing init with
+  | nil => rfl
+  | cons x _ ih => simp only [List.foldl_cons]; exact ih (add init x)
+  | swap x y _ =>
+      simp only [List.foldl_cons]
+      rw [add_assoc, add_comm y x, ← add_assoc]
+  | trans _ _ ih1 ih2 => exact (ih1 init).trans (ih2 init)
+
+end QuireI64
+
+/-- **Exact `QuireI32` Fork-Join = Sequential Canonical Evaluation (`quireI32_forkJoin_eq_seq`)**:
+under ANY completing OS thread interleaving `sched`, parallel reduction over `QuireI32` partials
+equals sequential `foldl` (and `leftSplitFold`) in `ℤ`. -/
+theorem quireI32_forkJoin_eq_seq {n : Nat} {ro : Nat → Prop} {σ : Type}
+    (sys : ParSystem n ro σ) {initMem : Mem} {steps : Fin n → Nat}
+    (hterm : sys.TerminatesIn initMem steps)
+    {sched : Schedule n} (hcomp : ParSystem.Completes steps sched)
+    (extract : Fin n → σ → Mem → QuireI32)
+    (hExtLocal : ∀ i s m₁ m₂,
+      MemAgreeOn (fun a => (sys.regions i).contains a ∨ ro a) m₁ m₂ →
+      extract i s m₁ = extract i s m₂)
+    (spec : Fin n → QuireI32)
+    (hSeqSound : ∀ i : Fin n,
+      let p := sys.isolatedRun initMem i (steps i)
+      extract i p.1 p.2 = spec i) :
+    let final := sys.runSchedule (sys.initState initMem) sched
+    bottomUpLeftSplit QuireI32.add QuireI32.zero
+        (List.ofFn fun i : Fin n => extract i (final.locals i) final.mem) =
+      (List.ofFn spec).foldl QuireI32.add QuireI32.zero := by
+  have h := leftSplit_forkJoin_eq_seq sys QuireI32.add QuireI32.zero hterm hcomp extract
+    hExtLocal spec hSeqSound
+  dsimp only at h ⊢
+  rw [h, QuireI32.leftSplitFold_eq_foldl]
+
+/-- **Exact `QuireI64` Fork-Join = Sequential Canonical Evaluation (`quireI64_forkJoin_eq_seq`)**:
+under ANY completing OS thread interleaving `sched`, parallel reduction over `QuireI64` partials
+equals sequential `foldl` (and `leftSplitFold`) in `ℤ`. -/
+theorem quireI64_forkJoin_eq_seq {n : Nat} {ro : Nat → Prop} {σ : Type}
+    (sys : ParSystem n ro σ) {initMem : Mem} {steps : Fin n → Nat}
+    (hterm : sys.TerminatesIn initMem steps)
+    {sched : Schedule n} (hcomp : ParSystem.Completes steps sched)
+    (extract : Fin n → σ → Mem → QuireI64)
+    (hExtLocal : ∀ i s m₁ m₂,
+      MemAgreeOn (fun a => (sys.regions i).contains a ∨ ro a) m₁ m₂ →
+      extract i s m₁ = extract i s m₂)
+    (spec : Fin n → QuireI64)
+    (hSeqSound : ∀ i : Fin n,
+      let p := sys.isolatedRun initMem i (steps i)
+      extract i p.1 p.2 = spec i) :
+    let final := sys.runSchedule (sys.initState initMem) sched
+    bottomUpLeftSplit QuireI64.add QuireI64.zero
+        (List.ofFn fun i : Fin n => extract i (final.locals i) final.mem) =
+      (List.ofFn spec).foldl QuireI64.add QuireI64.zero := by
+  have h := leftSplit_forkJoin_eq_seq sys QuireI64.add QuireI64.zero hterm hcomp extract
+    hExtLocal spec hSeqSound
+  dsimp only at h ⊢
+  rw [h, QuireI64.leftSplitFold_eq_foldl]
+
 end IxCC.Sys.Thread

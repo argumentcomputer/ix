@@ -144,7 +144,7 @@ theorem checkDeclsNativeFrom_envModelTU {V : Type w} [SetTheory V]
     RecCtorsResolved.of_hAdded hag0 RecCtorsResolved.empty (List.append_nil _).symm
       (fun _ hk => nomatch hk) hrcOk
   cases hb : checkDeclsNativeBatch fuel pre ev
-      ⟨ctx0, env₀.consts.length, env₀, mkTrieOfEnv env₀, CheckCache.empty, lc0, UnliftCache.empty⟩ ds with
+      ⟨ctx0, env₀.consts.length, env₀, mkTrieOfEnv env₀, CheckCache.empty, lc0, UnliftCache.empty, DualArena.ofEmpty 128⟩ ds with
   | error _ => simp only [hb] at h; exact nomatch h
   | ok st' =>
     simp only [hb] at h
@@ -157,7 +157,7 @@ theorem checkDeclsNativeFrom_envModelTU {V : Type w} [SetTheory V]
         HNoLateAux.of_bound (fun k p hp => hlimVal ▸ hbd0 k p hp)
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, hm'⟩ :=
         checkDeclsNativeBatch_envModelTU
-          (st := ⟨ctx0, env₀.consts.length, env₀, mkTrieOfEnv env₀, CheckCache.empty, lc0, UnliftCache.empty⟩)
+          (st := ⟨ctx0, env₀.consts.length, env₀, mkTrieOfEnv env₀, CheckCache.empty, lc0, UnliftCache.empty, DualArena.ofEmpty 128⟩)
           hinv0 hag0 hnlaEnd rfl hcaps0 hrc0
           (CheckCache.Ok.empty env₀) hlc0 (UnliftCache.empty_sound 65536) h0 hb
       exact hm'
@@ -290,7 +290,7 @@ theorem checkDeclsNativeSeq_envModelTU {V : Type w} [SetTheory V]
   unfold checkDeclsNativeSeq at h
   cases hl : checkDeclsNativeSeqLoop fuel pre ev
       ⟨FinalHEnv.empty 256 true, 0, Env.empty, KeyTrie.empty, CheckCache.empty,
-       LiftCache.empty 65536, UnliftCache.empty 65536⟩ ds with
+       LiftCache.empty 65536, UnliftCache.empty 65536, DualArena.ofEmpty 128⟩ ds with
   | error _ => simp only [hl] at h; exact nomatch h
   | ok st' =>
     simp only [hl] at h
@@ -307,7 +307,7 @@ theorem checkDeclsNativeSeq_envModelTU {V : Type w} [SetTheory V]
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hm'⟩ :=
       checkDeclsNativeSeqLoop_envModelTU (V := V)
         (st := ⟨FinalHEnv.empty 256 true, 0, Env.empty, KeyTrie.empty, CheckCache.empty,
-          LiftCache.empty 65536, UnliftCache.empty 65536⟩)
+          LiftCache.empty 65536, UnliftCache.empty 65536, DualArena.ofEmpty 128⟩)
         hinv0 hbd0 (by rw [hlen0]; exact Nat.le_refl 0)
         hag0 rfl hcaps0 RecCtorsResolved.empty (CheckCache.Ok.empty Env.empty)
         (LiftCache.empty_sound 65536) (UnliftCache.empty_sound 65536) EnvModelTU.empty hl

@@ -48,6 +48,7 @@ pub mod proof;
 pub mod role_table;
 pub mod serialize;
 pub mod shard_claim;
+pub mod soa_radix;
 pub mod syntax;
 pub mod tag;
 pub mod tag_registry;

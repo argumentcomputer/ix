@@ -903,6 +903,779 @@ theorem instantiateListClosedGo0FO_eq {vs : List (Expr md)}
         (Nat.le_of_eq (Nat.eq_of_beq_eq_true hz))).symm
     · rw [if_neg hz]; dsimp only; rw [Expr.instantiateList, ihs]
 
+/-! ## Okasaki skew-binary random-access list (`SkewRAL` / `SubstRAL`) proofs -/
+
+private theorem nat_ge_of_blt_false' {a b : Nat} (h : ¬ Nat.blt a b = true) : b ≤ a := by
+  cases Nat.lt_or_ge a b with
+  | inl hlt => exact absurd (Nat.ble_eq_true_of_le (Nat.succ_le_of_lt hlt)) h
+  | inr hge => exact hge
+
+private theorem nat_lt_of_blt_true' {a b : Nat} (h : Nat.blt a b = true) : a < b :=
+  Nat.le_of_ble_eq_true h
+
+private theorem nat_pow2_inj {a b : Nat} (h : 2 ^ a = 2 ^ b) : a = b := by
+  cases Nat.lt_trichotomy a b with
+  | inl hlt =>
+    have := Nat.pow_lt_pow_right (by decide : 1 < 2) hlt
+    omega
+  | inr hr =>
+    cases hr with
+    | inl heq => exact heq
+    | inr hgt =>
+      have := Nat.pow_lt_pow_right (by decide : 1 < 2) hgt
+      omega
+
+private theorem list_drop_append_of_le {α : Type u} (l₁ l₂ : List α) {k : Nat}
+    (hle : l₁.length ≤ k) : (l₁ ++ l₂).drop k = l₂.drop (k - l₁.length) := by
+  rw [List.drop_append]
+  have h1 : l₁.drop k = [] := List.drop_eq_nil_of_le hle
+  simp [h1]
+
+private theorem list_set_append_left' {α : Type u} (l₁ l₂ : List α) {i : Nat} (v : α)
+    (hi : i < l₁.length) : (l₁ ++ l₂).set i v = l₁.set i v ++ l₂ := by
+  induction l₁ generalizing i with
+  | nil => cases hi
+  | cons x xs ih =>
+    cases i with
+    | zero => rfl
+    | succ k =>
+      simp only [List.cons_append, List.set_cons_succ, List.length_cons] at hi ⊢
+      rw [ih (Nat.lt_of_succ_lt_succ hi)]
+
+private theorem list_set_append_right' {α : Type u} (l₁ l₂ : List α) {i : Nat} (v : α)
+    (hi : l₁.length ≤ i) : (l₁ ++ l₂).set i v = l₁ ++ l₂.set (i - l₁.length) v := by
+  induction l₁ generalizing i with
+  | nil => simp
+  | cons x xs ih =>
+    cases i with
+    | zero => simp at hi
+    | succ k =>
+      simp only [List.cons_append, List.set_cons_succ, List.length_cons] at hi ⊢
+      have hk : xs.length ≤ k := Nat.le_of_succ_le_succ hi
+      rw [ih hk]
+      have hsub : k + 1 - (xs.length + 1) = k - xs.length := by omega
+      rw [hsub]
+
+/-- Well-formedness of a complete binary tree of weight `w = 2^(h+1) - 1`. -/
+def SkewTree.Wf : Nat → SkewTree α → Prop
+  | w, .leaf _ => w = 1
+  | w, .node _ l r => ∃ m, w = 2 * m + 1 ∧ l.Wf m ∧ r.Wf m
+
+theorem SkewTree.wf_toList_length : ∀ {w : Nat} {t : SkewTree α}, t.Wf w → t.toList.length = w
+  | _, .leaf _, hw => by simp only [SkewTree.toList, List.length_singleton]; exact hw.symm
+  | _, .node _ l r, ⟨m, hw, hl, hr⟩ => by
+    simp only [SkewTree.toList, List.length_cons, List.length_append,
+      SkewTree.wf_toList_length hl, SkewTree.wf_toList_length hr]
+    omega
+
+theorem SkewTree.wf_pow2 :
+    ∀ {w : Nat} {t : SkewTree α}, t.Wf w → w = 2 ^ (t.height + 1) - 1 ∧ 0 < w
+  | _, .leaf _, hw => by
+    change _ = 1 at hw
+    rw [hw]; exact ⟨rfl, Nat.zero_lt_one⟩
+  | _, .node x l r, ⟨m, hw, hl, hr⟩ => by
+    obtain ⟨hpl, _⟩ := SkewTree.wf_pow2 hl
+    obtain ⟨hpr, _⟩ := SkewTree.wf_pow2 hr
+    have hh : l.height = r.height := by
+      have heq : 2 ^ (l.height + 1) - 1 = 2 ^ (r.height + 1) - 1 := hpl.symm.trans hpr
+      have h1 : 1 ≤ 2 ^ (l.height + 1) := Nat.one_le_pow _ _ (by decide)
+      have h2 : 1 ≤ 2 ^ (r.height + 1) := Nat.one_le_pow _ _ (by decide)
+      have heq2 : 2 ^ (l.height + 1) = 2 ^ (r.height + 1) := by omega
+      have := nat_pow2_inj heq2
+      omega
+    have hmax : (SkewTree.node x l r).height = l.height + 1 := by
+      simp [SkewTree.height, natMaxFO_eq, hh]; omega
+    constructor
+    · rw [hmax, hw, hpl]
+      have h1 : 1 ≤ 2 ^ (l.height + 1) := Nat.one_le_pow _ _ (by decide)
+      have hp : 2 ^ (l.height + 1 + 1) = 2 ^ (l.height + 1) * 2 := Nat.pow_succ 2 (l.height + 1)
+      omega
+    · omega
+
+theorem SkewTree.lookup?_eq_getElem? :
+    ∀ {w : Nat} {t : SkewTree α}, t.Wf w → ∀ (i : Nat), t.lookup? w i = t.toList[i]?
+  | _, .leaf x, _, i => by
+    cases i with
+    | zero => simp [SkewTree.lookup?, SkewTree.toList]
+    | succ k => simp [SkewTree.lookup?, SkewTree.toList]
+  | _, .node x l r, ⟨m, hw, hl, hr⟩, i => by
+    have hhalf : (2 * m + 1) / 2 = m := by omega
+    have hllen : l.toList.length = m := SkewTree.wf_toList_length hl
+    cases i with
+    | zero => simp [SkewTree.lookup?, SkewTree.toList]
+    | succ i' =>
+      simp only [SkewTree.lookup?, hw, hhalf, SkewTree.toList, List.getElem?_cons_succ]
+      by_cases hlt : Nat.blt i' m = true
+      · rw [if_pos hlt]
+        have hi : i' < m := nat_lt_of_blt_true' hlt
+        rw [List.getElem?_append_left (by omega)]
+        exact SkewTree.lookup?_eq_getElem? hl i'
+      · rw [if_neg hlt]
+        have hge : m ≤ i' := nat_ge_of_blt_false' hlt
+        rw [List.getElem?_append_right (by omega), hllen]
+        exact SkewTree.lookup?_eq_getElem? hr (i' - m)
+
+theorem SkewTree.update?_spec :
+    ∀ {w : Nat} {t : SkewTree α}, t.Wf w → ∀ (i : Nat) (v : α),
+      match t.update? w i v with
+      | some t' => t'.Wf w ∧ t'.toList = t.toList.set i v ∧ i < w
+      | none => w ≤ i
+  | _, .leaf x, hw, i, v => by
+    subst hw
+    cases i with
+    | zero => simp [SkewTree.update?, SkewTree.Wf, SkewTree.toList]
+    | succ k => simp [SkewTree.update?]
+  | _, .node x l r, ⟨m, hw, hl, hr⟩, i, v => by
+    have hhalf : (2 * m + 1) / 2 = m := by omega
+    have hllen : l.toList.length = m := SkewTree.wf_toList_length hl
+    cases i with
+    | zero =>
+      simp only [SkewTree.update?, SkewTree.toList, List.set_cons_zero]
+      exact ⟨⟨m, hw, hl, hr⟩, trivial, by omega⟩
+    | succ i' =>
+      simp only [SkewTree.update?, hw, hhalf, SkewTree.toList]
+      by_cases hlt : Nat.blt i' m = true
+      · rw [if_pos hlt]
+        have hi : i' < m := nat_lt_of_blt_true' hlt
+        have ih := SkewTree.update?_spec hl i' v
+        cases hu : l.update? m i' v with
+        | none => rw [hu] at ih; omega
+        | some l' =>
+          rw [hu] at ih
+          obtain ⟨hwl', htl', _⟩ := ih
+          refine ⟨⟨m, rfl, hwl', hr⟩, ?_, by omega⟩
+          simp only [SkewTree.toList, List.set_cons_succ,
+            list_set_append_left' l.toList r.toList v (by omega : i' < l.toList.length), htl']
+      · rw [if_neg hlt]
+        have hge : m ≤ i' := nat_ge_of_blt_false' hlt
+        have ih := SkewTree.update?_spec hr (i' - m) v
+        cases hu : r.update? m (i' - m) v with
+        | none => rw [hu] at ih; omega
+        | some r' =>
+          rw [hu] at ih
+          obtain ⟨hwr', htr', hltR⟩ := ih
+          refine ⟨⟨m, rfl, hl, hwr'⟩, ?_, by omega⟩
+          simp only [SkewTree.toList, List.set_cons_succ,
+            list_set_append_right' l.toList r.toList v (by omega : l.toList.length ≤ i'), hllen, htr']
+
+/-- Strictly increasing digit weights strictly greater than `minW`. -/
+def SkewRAL.StrictFrom : Nat → SkewRAL α → Prop
+  | _, .nil => True
+  | minW, .digit w t rest => minW < w ∧ t.Wf w ∧ rest.StrictFrom w
+
+/-- Okasaki skew-binary RAL invariant: every digit is a complete tree of weight
+`2^(h+1) - 1`, at most the front two weights are equal, and all remaining weights
+strictly increase. -/
+def SkewRAL.Wf : SkewRAL α → Prop
+  | .nil => True
+  | .digit w t .nil => t.Wf w
+  | .digit w1 t1 (.digit w2 t2 rest) =>
+    t1.Wf w1 ∧ t2.Wf w2 ∧ w1 ≤ w2 ∧ rest.StrictFrom w2
+
+theorem SkewRAL.strictFrom_mono {m₁ m₂ : Nat} (hle : m₁ ≤ m₂) :
+    ∀ {s : SkewRAL α}, s.StrictFrom m₂ → s.StrictFrom m₁
+  | .nil, _ => trivial
+  | .digit _ _ _, ⟨h1, ht, hr⟩ => ⟨Nat.lt_of_le_of_lt hle h1, ht, hr⟩
+
+theorem SkewRAL.strictFrom_wf : ∀ {m : Nat} {s : SkewRAL α}, s.StrictFrom m → s.Wf
+  | _, .nil, _ => trivial
+  | _, .digit _ _ .nil, ⟨_, ht, _⟩ => ht
+  | _, .digit _ _ (.digit _ _ _), ⟨_, ht1, hlt, ht2, hr⟩ => ⟨ht1, ht2, Nat.le_of_lt hlt, hr⟩
+
+theorem SkewRAL.wf_empty : (SkewRAL.empty (α := α)).Wf := trivial
+
+theorem SkewRAL.toList_empty : (SkewRAL.empty (α := α)).toList = [] := rfl
+
+theorem SkewRAL.toList_cons (x : α) (s : SkewRAL α) : (s.cons x).toList = x :: s.toList := by
+  cases s with
+  | nil => simp [SkewRAL.cons, SkewRAL.toList, SkewTree.toList]
+  | digit w1 t1 rest =>
+    cases rest with
+    | nil => simp [SkewRAL.cons, SkewRAL.toList, SkewTree.toList]
+    | digit w2 t2 r2 =>
+      unfold SkewRAL.cons
+      by_cases h : Nat.beq w1 w2 = true
+      · rw [if_pos h]; simp [SkewRAL.toList, SkewTree.toList, List.append_assoc]
+      · rw [if_neg h]; simp [SkewRAL.toList, SkewTree.toList]
+
+theorem SkewRAL.wf_cons (x : α) : ∀ {s : SkewRAL α}, s.Wf → (s.cons x).Wf
+  | .nil, _ => rfl
+  | .digit w1 t1 .nil, ht1 => ⟨rfl, ht1, (SkewTree.wf_pow2 ht1).2, trivial⟩
+  | .digit w1 t1 (.digit w2 t2 rest), ⟨ht1, ht2, hle, hrest⟩ => by
+    unfold SkewRAL.cons
+    dsimp only
+    by_cases h : Nat.beq w1 w2 = true
+    · rw [if_pos h]
+      have heq : w1 = w2 := Nat.eq_of_beq_eq_true h
+      subst heq
+      have ht' : (SkewTree.node x t1 t2).Wf (1 + w1 + w1) := ⟨w1, by omega, ht1, ht2⟩
+      cases rest with
+      | nil => exact ht'
+      | digit w3 t3 r3 =>
+        obtain ⟨h23, ht3, hr3⟩ := hrest
+        obtain ⟨hp1, _⟩ := SkewTree.wf_pow2 ht1
+        obtain ⟨hp3, _⟩ := SkewTree.wf_pow2 ht3
+        have hltH : t1.height < t3.height := by
+          cases Nat.lt_or_ge t1.height t3.height with
+          | inl hlt => exact hlt
+          | inr hge =>
+            have hpow : 2 ^ (t3.height + 1) ≤ 2 ^ (t1.height + 1) :=
+              Nat.pow_le_pow_right (by decide) (by omega)
+            omega
+        have hpowLe : 2 ^ (t1.height + 2) ≤ 2 ^ (t3.height + 1) :=
+          Nat.pow_le_pow_right (by decide) (by omega)
+        have h1w : 1 + w1 + w1 = 2 ^ (t1.height + 2) - 1 := by
+          have h1 : 1 ≤ 2 ^ (t1.height + 1) := Nat.one_le_pow (t1.height + 1) 2 (by decide)
+          have hp : 2 ^ (t1.height + 2) = 2 ^ (t1.height + 1) * 2 := by
+            rw [show t1.height + 2 = (t1.height + 1) + 1 from rfl]
+            exact Nat.pow_succ 2 (t1.height + 1)
+          rw [hp1, hp]; omega
+        have hleW : 1 + w1 + w1 ≤ w3 := by
+          rw [h1w, hp3]
+          exact Nat.sub_le_sub_right hpowLe 1
+        exact ⟨ht', ht3, hleW, hr3⟩
+    · rw [if_neg h]
+      have hlt : w1 < w2 := by
+        have hne : w1 ≠ w2 := fun heq => h (heq ▸ Nat.beq_refl w1)
+        omega
+      exact ⟨rfl, ht1, (SkewTree.wf_pow2 ht1).2, hlt, ht2, hrest⟩
+
+theorem SkewRAL.toList_head? (s : SkewRAL α) : s.head? = s.toList.head? := by
+  cases s with
+  | nil => rfl
+  | digit _ t _ => cases t <;> rfl
+
+theorem SkewRAL.toList_tail (s : SkewRAL α) : s.tail.toList = s.toList.tail := by
+  cases s with
+  | nil => rfl
+  | digit _ t rest =>
+    cases t <;> simp [SkewRAL.tail, SkewRAL.toList, SkewTree.toList, List.append_assoc]
+
+theorem SkewRAL.wf_tail : ∀ {s : SkewRAL α}, s.Wf → s.tail.Wf
+  | .nil, _ => trivial
+  | .digit _ (.leaf _) .nil, _ => trivial
+  | .digit _ (.leaf _) (.digit _ _ .nil), ⟨_, ht2, _, _⟩ => ht2
+  | .digit _ (.leaf _) (.digit _ _ (.digit _ _ _)), ⟨_, ht2, _, hlt, ht3, hr3⟩ =>
+    ⟨ht2, ht3, Nat.le_of_lt hlt, hr3⟩
+  | .digit w (.node _ l r) .nil, ⟨m, hw, hl, hr⟩ => by
+    have hhalf : w / 2 = m := by omega
+    simp only [SkewRAL.tail, hhalf]
+    exact ⟨hl, hr, Nat.le_refl m, trivial⟩
+  | .digit w (.node _ l r) (.digit w2 t2 rest), ⟨⟨m, hw, hl, hr⟩, ht2, hle, hrest⟩ => by
+    have hhalf : w / 2 = m := by omega
+    simp only [SkewRAL.tail, hhalf]
+    have hlt : m < w2 := by omega
+    exact ⟨hl, hr, Nat.le_refl m, hlt, ht2, hrest⟩
+
+theorem SkewRAL.totalWeight_eq_length : ∀ {s : SkewRAL α}, s.Wf → s.totalWeight = s.toList.length
+  | .nil, _ => rfl
+  | .digit _ t .nil, ht => by
+    simp [SkewRAL.totalWeight, SkewRAL.toList, SkewTree.wf_toList_length ht]
+  | .digit _ t1 (.digit w2 t2 rest), ⟨ht1, ht2, _, hrest⟩ => by
+    have hwf' : (SkewRAL.digit w2 t2 rest).Wf :=
+      SkewRAL.strictFrom_wf ⟨(SkewTree.wf_pow2 ht2).2, ht2, hrest⟩
+    have ih := SkewRAL.totalWeight_eq_length hwf'
+    simp only [SkewRAL.totalWeight, SkewRAL.toList, List.length_append,
+      SkewTree.wf_toList_length ht1] at ih ⊢
+    omega
+
+theorem SkewRAL.wf_rest : ∀ {w : Nat} {t : SkewTree α} {rest : SkewRAL α},
+    (SkewRAL.digit w t rest).Wf → t.Wf w ∧ rest.Wf
+  | _, _, .nil, ht => ⟨ht, trivial⟩
+  | _, _, .digit _ _ _, ⟨ht, ht2, _, hrest⟩ =>
+    ⟨ht, SkewRAL.strictFrom_wf ⟨(SkewTree.wf_pow2 ht2).2, ht2, hrest⟩⟩
+
+theorem SkewRAL.lookup?_eq_getElem? :
+    ∀ {s : SkewRAL α}, s.Wf → ∀ (i : Nat), s.lookup? i = s.toList[i]?
+  | .nil, _, _ => rfl
+  | .digit w t rest, hwf, i => by
+    obtain ⟨ht, hrest⟩ := SkewRAL.wf_rest hwf
+    have htlen : t.toList.length = w := SkewTree.wf_toList_length ht
+    unfold SkewRAL.lookup? SkewRAL.toList
+    by_cases hlt : Nat.blt i w = true
+    · rw [if_pos hlt]
+      have hi : i < w := nat_lt_of_blt_true' hlt
+      rw [List.getElem?_append_left (by omega)]
+      exact SkewTree.lookup?_eq_getElem? ht i
+    · rw [if_neg hlt]
+      have hge : w ≤ i := nat_ge_of_blt_false' hlt
+      rw [List.getElem?_append_right (by omega), htlen]
+      exact SkewRAL.lookup?_eq_getElem? hrest (i - w)
+
+theorem SkewRAL.update?_spec :
+    ∀ {s : SkewRAL α}, s.Wf → ∀ (i : Nat) (v : α),
+      match s.update? i v with
+      | some s' => s'.Wf ∧ s'.toList = s.toList.set i v ∧ i < s.toList.length
+      | none => s.toList.length ≤ i
+  | .nil, _, _, _ => Nat.zero_le _
+  | .digit w t rest, hwf, i, v => by
+    obtain ⟨ht, hrest⟩ := SkewRAL.wf_rest hwf
+    have htlen : t.toList.length = w := SkewTree.wf_toList_length ht
+    unfold SkewRAL.update?
+    by_cases hlt : Nat.blt i w = true
+    · rw [if_pos hlt]
+      have hi : i < w := nat_lt_of_blt_true' hlt
+      have ihT := SkewTree.update?_spec ht i v
+      cases hu : t.update? w i v with
+      | none => rw [hu] at ihT; omega
+      | some t' =>
+        rw [hu] at ihT
+        obtain ⟨ht', htl', _⟩ := ihT
+        have hwf' : (SkewRAL.digit w t' rest).Wf := by
+          cases rest with
+          | nil => exact ht'
+          | digit _ _ _ => exact ⟨ht', hwf.2.1, hwf.2.2.1, hwf.2.2.2⟩
+        refine ⟨hwf', ?_, by simp [SkewRAL.toList, htlen]; omega⟩
+        simp only [SkewRAL.toList,
+          list_set_append_left' t.toList rest.toList v (by omega : i < t.toList.length), htl']
+    · rw [if_neg hlt]
+      have hge : w ≤ i := nat_ge_of_blt_false' hlt
+      have ihR := SkewRAL.update?_spec hrest (i - w) v
+      cases hu : rest.update? (i - w) v with
+      | none =>
+        rw [hu] at ihR
+        simp only [SkewRAL.toList, List.length_append, htlen]; omega
+      | some rest' =>
+        rw [hu] at ihR
+        obtain ⟨hwr', hrl', hltR⟩ := ihR
+        have hwf' : (SkewRAL.digit w t rest').Wf := by
+          cases rest with
+          | nil => simp [SkewRAL.update?] at hu
+          | digit w2 t2 r2 =>
+            obtain ⟨ht1, ht2, hle, hr2⟩ := hwf
+            unfold SkewRAL.update? at hu
+            by_cases h2 : Nat.blt (i - w) w2 = true
+            · rw [if_pos h2] at hu
+              cases hu2 : t2.update? w2 (i - w) v with
+              | none => rw [hu2] at hu; exact nomatch hu
+              | some t2' =>
+                rw [hu2] at hu; obtain rfl := Option.some.inj hu
+                have ht2' := SkewTree.update?_spec ht2 (i - w) v
+                rw [hu2] at ht2'
+                exact ⟨ht1, ht2'.1, hle, hr2⟩
+            · rw [if_neg h2] at hu
+              cases hu2 : r2.update? (i - w - w2) v with
+              | none => rw [hu2] at hu; exact nomatch hu
+              | some r2' =>
+                rw [hu2] at hu; obtain rfl := Option.some.inj hu
+                have hr2' : r2'.StrictFrom w2 := by
+                  have hupd : ∀ {a b : SkewRAL α} {m j : Nat},
+                      a.StrictFrom m → a.update? j v = some b → b.StrictFrom m := by
+                    intro a
+                    induction a with
+                    | nil => intro b m j _ h; exact nomatch h
+                    | digit wa ta ra ihA =>
+                      intro b m j ⟨hm, hta, hra⟩ h
+                      unfold SkewRAL.update? at h
+                      by_cases hj : Nat.blt j wa = true
+                      · rw [if_pos hj] at h
+                        cases hut : ta.update? wa j v with
+                        | none => rw [hut] at h; exact nomatch h
+                        | some ta' =>
+                          rw [hut] at h; obtain rfl := Option.some.inj h
+                          have hta' := SkewTree.update?_spec hta j v
+                          rw [hut] at hta'
+                          exact ⟨hm, hta'.1, hra⟩
+                      · rw [if_neg hj] at h
+                        cases hur : ra.update? (j - wa) v with
+                        | none => rw [hur] at h; exact nomatch h
+                        | some ra' =>
+                          rw [hur] at h; obtain rfl := Option.some.inj h
+                          exact ⟨hm, hta, ihA hra hur⟩
+                  exact hupd hr2 hu2
+                exact ⟨ht1, ht2, hle, hr2'⟩
+        refine ⟨hwf', ?_, by simp [SkewRAL.toList, htlen]; omega⟩
+        simp only [SkewRAL.toList,
+          list_set_append_right' t.toList rest.toList v (by omega : t.toList.length ≤ i), htlen, hrl']
+
+theorem SkewRAL.dropTree_spec :
+    ∀ {k w : Nat} {t : SkewTree α} {rest : SkewRAL α},
+      t.Wf w → rest.StrictFrom (w - 1) → k < w →
+      (SkewRAL.dropTree k w t rest).Wf ∧
+      (SkewRAL.dropTree k w t rest).toList = (t.toList ++ rest.toList).drop k
+  | k, _, .leaf x, rest, hw, hrest, hk => by
+    subst hw
+    have hk0 : k = 0 := by omega
+    subst hk0
+    refine ⟨?_, by simp [SkewRAL.dropTree, SkewRAL.toList, SkewTree.toList]⟩
+    cases rest with
+    | nil => exact rfl
+    | digit w2 t2 r2 =>
+      exact ⟨rfl, hrest.2.1, by have := hrest.1; omega, hrest.2.2⟩
+  | k, _, .node x l r, rest, ⟨m, hw, hl, hr⟩, hrest, hk => by
+    subst hw
+    have hhalf : (2 * m + 1) / 2 = m := by omega
+    have hllen : l.toList.length = m := SkewTree.wf_toList_length hl
+    have hmpos : 0 < m := (SkewTree.wf_pow2 hl).2
+    cases k with
+    | zero =>
+      refine ⟨?_, by simp [SkewRAL.dropTree, SkewRAL.toList, SkewTree.toList]⟩
+      simp only [SkewRAL.dropTree]
+      cases rest with
+      | nil => exact ⟨m, rfl, hl, hr⟩
+      | digit w2 t2 r2 =>
+        have hw' : (SkewTree.node x l r).Wf (2 * m + 1) := ⟨m, rfl, hl, hr⟩
+        exact ⟨hw', hrest.2.1, by have := hrest.1; omega, hrest.2.2⟩
+    | succ k' =>
+      simp only [SkewRAL.dropTree, hhalf, SkewTree.toList, List.cons_append, List.drop_succ_cons]
+      by_cases hlt : Nat.blt k' m = true
+      · rw [if_pos hlt]
+        have hk' : k' < m := nat_lt_of_blt_true' hlt
+        have hrest' : (SkewRAL.digit m r rest).StrictFrom (m - 1) :=
+          ⟨by omega, hr, SkewRAL.strictFrom_mono (by omega : m ≤ 2 * m + 1 - 1) hrest⟩
+        have ih := SkewRAL.dropTree_spec hl hrest' hk'
+        simpa [SkewRAL.toList, List.append_assoc] using ih
+      · rw [if_neg hlt]
+        have hge : m ≤ k' := nat_ge_of_blt_false' hlt
+        have hrest' : rest.StrictFrom (m - 1) :=
+          SkewRAL.strictFrom_mono (by omega : m - 1 ≤ 2 * m + 1 - 1) hrest
+        have ih := SkewRAL.dropTree_spec (k := k' - m) hr hrest' (by omega)
+        refine ⟨ih.1, ?_⟩
+        have hdrop := list_drop_append_of_le l.toList (r.toList ++ rest.toList)
+          (by rw [hllen]; exact hge)
+        rw [hllen] at hdrop
+        rw [ih.2, List.append_assoc, hdrop]
+
+theorem SkewRAL.drop_spec :
+    ∀ {s : SkewRAL α}, s.Wf → ∀ (k : Nat),
+      (s.drop k).Wf ∧ (s.drop k).toList = s.toList.drop k
+  | .nil, _, _ => ⟨trivial, by simp [SkewRAL.drop, SkewRAL.toList]⟩
+  | .digit w t rest, hwf, k => by
+    obtain ⟨ht, hrest⟩ := SkewRAL.wf_rest hwf
+    have htlen : t.toList.length = w := SkewTree.wf_toList_length ht
+    have hwpos : 0 < w := (SkewTree.wf_pow2 ht).2
+    unfold SkewRAL.drop
+    by_cases hk0 : Nat.beq k 0 = true
+    · rw [if_pos hk0]
+      have hkEq : k = 0 := Nat.eq_of_beq_eq_true hk0
+      subst hkEq; exact ⟨hwf, rfl⟩
+    · rw [if_neg hk0]
+      by_cases hwk : Nat.ble w k = true
+      · rw [if_pos hwk]
+        have hle : w ≤ k := Nat.le_of_ble_eq_true hwk
+        obtain ⟨hwf', htl'⟩ := SkewRAL.drop_spec hrest (k - w)
+        refine ⟨hwf', ?_⟩
+        rw [htl', SkewRAL.toList,
+          list_drop_append_of_le t.toList rest.toList (by omega), htlen]
+      · rw [if_neg hwk]
+        have hlt : k < w := nat_lt_of_blt_true' (by
+          cases Nat.lt_or_ge k w with
+          | inl h => exact Nat.ble_eq_true_of_le (Nat.succ_le_of_lt h)
+          | inr h => exact absurd (Nat.ble_eq_true_of_le h) hwk)
+        have hsf : rest.StrictFrom (w - 1) := by
+          cases rest with
+          | nil => trivial
+          | digit w2 t2 r2 => exact ⟨by have := hwf.2.2.1; omega, hwf.2.1, hwf.2.2.2⟩
+        exact SkewRAL.dropTree_spec ht hsf hlt
+
+/-- Tail-recursive `ofListRev` preserves `toList` and `Wf`. -/
+theorem SkewRAL.ofListRev_spec :
+    ∀ (xs : List α) {acc : SkewRAL α}, acc.Wf →
+      (SkewRAL.ofListRev xs acc).Wf ∧ (SkewRAL.ofListRev xs acc).toList = xs.reverse ++ acc.toList
+  | [], acc, hwf => ⟨hwf, by simp [SkewRAL.ofListRev]⟩
+  | x :: xs, acc, hwf => by
+    obtain ⟨hwf', htl'⟩ := SkewRAL.ofListRev_spec xs (SkewRAL.wf_cons x hwf)
+    exact ⟨hwf', by simpa [SkewRAL.ofListRev, SkewRAL.toList_cons, List.reverse_cons, List.append_assoc] using htl'⟩
+
+theorem SkewRAL.ofList_spec (xs : List α) :
+    (SkewRAL.ofList xs).Wf ∧ (SkewRAL.ofList xs).toList = xs := by
+  obtain ⟨hwf, htl⟩ := SkewRAL.ofListRev_spec xs.reverse (acc := .nil) trivial
+  exact ⟨hwf, by simpa [SkewRAL.ofList, SkewRAL.toList] using htl⟩
+
+/-- Logarithmic tree height bound: every tree in a `Wf` `SkewRAL` has
+`2 ^ s.maxTreeHeight ≤ s.toList.length + 1` (and `2^(h+1) ≤ w + 1`). -/
+theorem SkewRAL.pow2_maxTreeHeight_le :
+    ∀ {s : SkewRAL α}, s.Wf → 2 ^ s.maxTreeHeight ≤ s.toList.length + 1
+  | .nil, _ => by simp [SkewRAL.maxTreeHeight, SkewRAL.toList]
+  | .digit w t rest, hwf => by
+    obtain ⟨ht, hrest⟩ := SkewRAL.wf_rest hwf
+    obtain ⟨hpt, _⟩ := SkewTree.wf_pow2 ht
+    have htlen : t.toList.length = w := SkewTree.wf_toList_length ht
+    have ih := SkewRAL.pow2_maxTreeHeight_le hrest
+    simp only [SkewRAL.maxTreeHeight, natMaxFO_eq, SkewRAL.toList, List.length_append, htlen]
+    cases Nat.lt_or_ge rest.maxTreeHeight t.height with
+    | inl h =>
+      rw [Nat.max_eq_left (Nat.le_of_lt h)]
+      have hp : 2 ^ (t.height + 1) = 2 ^ t.height * 2 := Nat.pow_succ 2 t.height
+      omega
+    | inr h =>
+      rw [Nat.max_eq_right h]; omega
+
+/-- Strict logarithmic spine-length bound for strictly increasing skew digits. -/
+theorem SkewRAL.pow2_strictFrom_le :
+    ∀ {k : Nat} {s : SkewRAL α}, s.StrictFrom (2 ^ k - 1) →
+      2 ^ (k + s.spineLen) ≤ s.toList.length + s.spineLen + 2 ^ k
+  | k, .nil, _ => by simp [SkewRAL.spineLen, SkewRAL.toList]
+  | k, .digit w t rest, ⟨hgt, ht, hrest⟩ => by
+    obtain ⟨hpt, _⟩ := SkewTree.wf_pow2 ht
+    have htlen : t.toList.length = w := SkewTree.wf_toList_length ht
+    have hgeK : k + 1 ≤ t.height + 1 := by
+      cases Nat.lt_or_ge k (t.height + 1) with
+      | inl hlt => exact Nat.succ_le_of_lt hlt
+      | inr hge =>
+        have hpow : 2 ^ (t.height + 1) ≤ 2 ^ k := Nat.pow_le_pow_right (by decide) hge
+        omega
+    have ih := SkewRAL.pow2_strictFrom_le (k := t.height + 1) (hpt ▸ hrest)
+    have hpowLe : 2 ^ (k + (1 + rest.spineLen)) ≤ 2 ^ (t.height + 1 + rest.spineLen) :=
+      Nat.pow_le_pow_right (by decide) (by omega)
+    have h1 : 1 ≤ 2 ^ (t.height + 1) := Nat.one_le_pow _ _ (by decide)
+    have h1k : 1 ≤ 2 ^ k := Nat.one_le_pow _ _ (by decide)
+    simp only [SkewRAL.spineLen, SkewRAL.toList, List.length_append, htlen]
+    have h1a : 2 ^ (k + (1 + rest.spineLen)) ≤ rest.toList.length + rest.spineLen + 2 ^ (t.height + 1) :=
+      Nat.le_trans hpowLe ih
+    have h1b : 2 ^ (t.height + 1) = w + 1 := by omega
+    omega
+
+/-- Logarithmic spine-length bound for any well-formed Okasaki skew-binary RAL:
+`2 ^ (s.spineLen - 1) ≤ s.toList.length + s.spineLen + 1`. -/
+theorem SkewRAL.pow2_spineLen_le :
+    ∀ {s : SkewRAL α}, s.Wf → 2 ^ (s.spineLen - 1) ≤ s.toList.length + s.spineLen + 1
+  | .nil, _ => by simp [SkewRAL.spineLen, SkewRAL.toList]
+  | .digit w t .nil, ht => by
+    have hlen := SkewTree.wf_toList_length ht
+    simp only [SkewRAL.spineLen, SkewRAL.toList, List.append_nil, hlen]
+    omega
+  | .digit w1 t1 (.digit w2 t2 rest), ⟨ht1, ht2, _, hrest⟩ => by
+    obtain ⟨hpt2, _⟩ := SkewTree.wf_pow2 ht2
+    have h1len := SkewTree.wf_toList_length ht1
+    have h2len := SkewTree.wf_toList_length ht2
+    have h1pos := (SkewTree.wf_pow2 ht1).2
+    have ih := SkewRAL.pow2_strictFrom_le (k := t2.height + 1) (hpt2 ▸ hrest)
+    have h2pos := Nat.one_le_pow (t2.height + 1) 2 (by decide)
+    have hstep : 2 ^ (1 + rest.spineLen) ≤ 2 ^ (t2.height + 1 + rest.spineLen) :=
+      Nat.pow_le_pow_right (by decide) (by omega)
+    simp only [SkewRAL.spineLen, SkewRAL.toList, List.length_append, h1len, h2len]
+    have heq : 1 + (1 + rest.spineLen) - 1 = 1 + rest.spineLen := by omega
+    rw [heq]; omega
+
+/-! ### `SubstRAL` invariants & exact equivalence proofs -/
+
+structure SubstRAL.Wf (s : SubstRAL α) : Prop where
+  data_wf   : s.data.Wf
+  length_eq : s.toList.length = s.len
+
+theorem SubstRAL.wf_empty : (SubstRAL.empty (α := α)).Wf := ⟨trivial, rfl⟩
+
+theorem SubstRAL.toList_empty : (SubstRAL.empty (α := α)).toList = [] := rfl
+
+theorem SubstRAL.wf_cons (x : α) {s : SubstRAL α} (hwf : s.Wf) : (s.cons x).Wf :=
+  ⟨SkewRAL.wf_cons x hwf.data_wf, by
+    show (s.data.cons x).toList.length = s.len + 1
+    rw [SkewRAL.toList_cons, List.length_cons, show s.data.toList.length = s.len from hwf.length_eq]⟩
+
+theorem SubstRAL.toList_cons (x : α) (s : SubstRAL α) : (s.cons x).toList = x :: s.toList :=
+  SkewRAL.toList_cons x s.data
+
+theorem SubstRAL.toList_head? (s : SubstRAL α) : s.head? = s.toList.head? :=
+  SkewRAL.toList_head? s.data
+
+theorem SubstRAL.wf_tail {s : SubstRAL α} (hwf : s.Wf) : s.tail.Wf :=
+  ⟨SkewRAL.wf_tail hwf.data_wf, by
+    show s.data.tail.toList.length = s.len - 1
+    rw [SkewRAL.toList_tail, List.length_tail, show s.data.toList.length = s.len from hwf.length_eq]⟩
+
+theorem SubstRAL.toList_tail (s : SubstRAL α) : s.tail.toList = s.toList.tail :=
+  SkewRAL.toList_tail s.data
+
+theorem SubstRAL.shift_spec {s : SubstRAL α} (hwf : s.Wf) (k : Nat) :
+    (s.shift k).Wf ∧ (s.shift k).toList = s.toList.drop k := by
+  unfold SubstRAL.shift
+  by_cases hk0 : Nat.beq k 0 = true
+  · rw [if_pos hk0]
+    have : k = 0 := Nat.eq_of_beq_eq_true hk0
+    subst this; exact ⟨hwf, rfl⟩
+  · rw [if_neg hk0]
+    by_cases hle : Nat.ble s.len k = true
+    · rw [if_pos hle]
+      have : s.toList.length ≤ k := hwf.length_eq.symm ▸ Nat.le_of_ble_eq_true hle
+      exact ⟨SubstRAL.wf_empty, (List.drop_eq_nil_of_le this).symm⟩
+    · rw [if_neg hle]
+      obtain ⟨hdwf, hdtl⟩ := SkewRAL.drop_spec hwf.data_wf k
+      refine ⟨⟨hdwf, ?_⟩, hdtl⟩
+      show (s.data.drop k).toList.length = s.len - k
+      rw [hdtl, List.length_drop, show s.data.toList.length = s.len from hwf.length_eq]
+
+theorem SubstRAL.Wf.lookup?_eq_getElem? {s : SubstRAL α} (hwf : s.Wf) (i : Nat) :
+    s.lookup? i = s.toList[i]? :=
+  SkewRAL.lookup?_eq_getElem? hwf.data_wf i
+
+theorem SubstRAL.ofListRevGo_spec :
+    ∀ (xs : List α) {n : Nat} {acc : SkewRAL α}, acc.Wf → acc.toList.length = n →
+      (SubstRAL.ofListRevGo xs n acc).Wf ∧
+      (SubstRAL.ofListRevGo xs n acc).toList = xs.reverse ++ acc.toList
+  | [], _, acc, hwf, hlen => ⟨⟨hwf, hlen⟩, by simp [SubstRAL.ofListRevGo, SubstRAL.toList]⟩
+  | x :: xs, n, acc, hwf, hlen => by
+    have hlen' : (acc.cons x).toList.length = n + 1 := by
+      simp [SkewRAL.toList_cons, hlen]
+    obtain ⟨hwf', htl'⟩ := SubstRAL.ofListRevGo_spec xs (SkewRAL.wf_cons x hwf) hlen'
+    exact ⟨hwf', by simpa [SubstRAL.ofListRevGo, SkewRAL.toList_cons, List.reverse_cons, List.append_assoc] using htl'⟩
+
+theorem SubstRAL.ofList_spec (xs : List α) :
+    (SubstRAL.ofList xs).Wf ∧ (SubstRAL.ofList xs).toList = xs := by
+  obtain ⟨hwf, htl⟩ := SubstRAL.ofListRevGo_spec xs.reverse (n := 0) (acc := .nil) trivial rfl
+  exact ⟨hwf, by simpa [SubstRAL.ofList, SubstRAL.ofListRev, SubstRAL.empty, SkewRAL.toList] using htl⟩
+
+theorem SubstRAL.lookupOpt_eq {s : SubstRAL (Expr md)} (hwf : s.Wf) (k : Nat) :
+    s.lookupOpt k =
+      match s.toList[k]? with
+      | some r => .hit r
+      | none => .miss (k - s.toList.length) := by
+  unfold SubstRAL.lookupOpt
+  rw [show s.data.lookup? k = s.toList[k]? from hwf.lookup?_eq_getElem? k, hwf.length_eq]
+  cases s.toList[k]? <;> rfl
+
+theorem SubstRAL.lookupOrBvar0_eq {s : SubstRAL (Expr md)} (hwf : s.Wf) (k : Nat) :
+    s.lookupOrBvar0 k =
+      match s.toList[k]? with
+      | some r => r
+      | none => .bvar (k - s.toList.length) := by
+  unfold SubstRAL.lookupOrBvar0
+  rw [show s.data.lookup? k = s.toList[k]? from hwf.lookup?_eq_getElem? k, hwf.length_eq]
+  cases s.toList[k]? <;> rfl
+
+theorem SubstRAL.lookupOrBvar_eq (d : Nat) {s : SubstRAL (Expr md)} (hwf : s.Wf) (k : Nat) :
+    s.lookupOrBvar d k =
+      match s.toList[k]? with
+      | some r => r
+      | none => .bvar (d + (k - s.toList.length)) := by
+  unfold SubstRAL.lookupOrBvar
+  rw [show s.data.lookup? k = s.toList[k]? from hwf.lookup?_eq_getElem? k, hwf.length_eq]
+  cases s.toList[k]? <;> rfl
+
+theorem SubstRAL.instClosedGo_eq {vs : SubstRAL (Expr md)} (hwf : vs.Wf)
+    (hvs : ∀ v ∈ vs.toList, v.bvarBound = 0) :
+    ∀ (e : Expr md) (d : Nat), SubstRAL.instClosedGo vs d e = e.instantiateList vs.toList d := by
+  intro e
+  induction e with
+  | bvar i =>
+    intro d
+    unfold SubstRAL.instClosedGo
+    by_cases hle : Nat.ble (bvarBoundFO (.bvar i : Expr md)) d = true
+    · rw [if_pos hle]; rw [bvarBoundFO_eq] at hle
+      exact (Expr.instantiateList_of_bvarBound_le (.bvar i : Expr md) vs.toList d
+        (Nat.le_of_ble_eq_true hle)).symm
+    · rw [if_neg hle]; dsimp only
+      have hlt := gt_of_not_natBle hle
+      rw [bvarBoundFO_eq] at hlt
+      simp only [Expr.bvarBound] at hlt
+      have hl : vs.data.lookup? (i - d) = vs.toList[i - d]? := SkewRAL.lookup?_eq_getElem? hwf.data_wf (i - d)
+      rw [Expr.instantiateList, if_neg (by omega), hl]
+      by_cases hlen : i - d < vs.toList.length
+      · rw [dif_pos hlen, List.getElem?_eq_getElem hlen]
+        have hmem : vs.toList[i - d] ∈ vs.toList := List.getElem_mem hlen
+        have hbb : vs.toList[i - d].bvarBound ≤ d := by rw [hvs _ hmem]; omega
+        exact (Expr.instantiateList_of_bvarBound_le vs.toList[i - d] (vs.toList.take (i - d)) d hbb).symm
+      · rw [dif_neg hlen, List.getElem?_eq_none (Nat.le_of_not_lt hlen)]
+        dsimp only [mkBvarAddCold]
+        congr 1; have := hwf.length_eq; omega
+  | fvar _ _ | sort _ | const _ _ | lit _ =>
+    intro d; unfold SubstRAL.instClosedGo; split <;> rw [Expr.instantiateList]
+  | app f a ihf iha =>
+    intro d; unfold SubstRAL.instClosedGo
+    by_cases hle : Nat.ble (bvarBoundFO (.app f a)) d = true
+    · rw [if_pos hle]; rw [bvarBoundFO_eq] at hle
+      exact (Expr.instantiateList_of_bvarBound_le _ _ _ (Nat.le_of_ble_eq_true hle)).symm
+    · rw [if_neg hle]; dsimp only; rw [Expr.instantiateList, ihf d, iha d]
+  | lam ty body m iht ihb =>
+    intro d; unfold SubstRAL.instClosedGo
+    by_cases hle : Nat.ble (bvarBoundFO (.lam ty body m)) d = true
+    · rw [if_pos hle]; rw [bvarBoundFO_eq] at hle
+      exact (Expr.instantiateList_of_bvarBound_le _ _ _ (Nat.le_of_ble_eq_true hle)).symm
+    · rw [if_neg hle]; dsimp only; rw [Expr.instantiateList, iht d, ihb (d + 1)]
+  | forallE ty body m iht ihb =>
+    intro d; unfold SubstRAL.instClosedGo
+    by_cases hle : Nat.ble (bvarBoundFO (.forallE ty body m)) d = true
+    · rw [if_pos hle]; rw [bvarBoundFO_eq] at hle
+      exact (Expr.instantiateList_of_bvarBound_le _ _ _ (Nat.le_of_ble_eq_true hle)).symm
+    · rw [if_neg hle]; dsimp only; rw [Expr.instantiateList, iht d, ihb (d + 1)]
+  | letE ty val body lmeta iht ihv ihb =>
+    intro d; unfold SubstRAL.instClosedGo
+    by_cases hle : Nat.ble (bvarBoundFO (.letE ty val body lmeta)) d = true
+    · rw [if_pos hle]; rw [bvarBoundFO_eq] at hle
+      exact (Expr.instantiateList_of_bvarBound_le _ _ _ (Nat.le_of_ble_eq_true hle)).symm
+    · rw [if_neg hle]; dsimp only; rw [Expr.instantiateList, iht d, ihv d, ihb (d + 1)]
+  | proj s i sub ihs =>
+    intro d; unfold SubstRAL.instClosedGo
+    by_cases hle : Nat.ble (bvarBoundFO (.proj s i sub)) d = true
+    · rw [if_pos hle]; rw [bvarBoundFO_eq] at hle
+      exact (Expr.instantiateList_of_bvarBound_le _ _ _ (Nat.le_of_ble_eq_true hle)).symm
+    · rw [if_neg hle]; dsimp only; rw [Expr.instantiateList, ihs d]
+
+theorem SubstRAL.instClosedGo0_eq {vs : SubstRAL (Expr md)} (hwf : vs.Wf)
+    (hvs : ∀ v ∈ vs.toList, v.bvarBound = 0) :
+    ∀ (e : Expr md), SubstRAL.instClosedGo0 vs e = e.instantiateList vs.toList 0 := by
+  intro e
+  induction e with
+  | bvar i =>
+    unfold SubstRAL.instClosedGo0
+    by_cases hz : Nat.beq (bvarBoundFO (.bvar i : Expr md)) 0 = true
+    · rw [if_pos hz]; rw [bvarBoundFO_eq] at hz
+      exact (Expr.instantiateList_of_bvarBound_le _ _ _ (Nat.le_of_eq (Nat.eq_of_beq_eq_true hz))).symm
+    · rw [if_neg hz]; dsimp only
+      have hl : vs.data.lookup? i = vs.toList[i]? := SkewRAL.lookup?_eq_getElem? hwf.data_wf i
+      rw [Expr.instantiateList, if_neg (Nat.not_lt_zero i), hl]
+      simp only [Nat.sub_zero]
+      by_cases hlen : i < vs.toList.length
+      · rw [dif_pos hlen, List.getElem?_eq_getElem hlen]
+        have hmem : vs.toList[i] ∈ vs.toList := List.getElem_mem hlen
+        have hbb : vs.toList[i].bvarBound ≤ 0 := by rw [hvs _ hmem]; exact Nat.le_refl 0
+        exact (Expr.instantiateList_of_bvarBound_le vs.toList[i] (vs.toList.take i) 0 hbb).symm
+      · rw [dif_neg hlen, List.getElem?_eq_none (Nat.le_of_not_lt hlen)]
+        simp [mkBvarCold, hwf.length_eq]
+  | fvar _ _ | sort _ | const _ _ | lit _ =>
+    unfold SubstRAL.instClosedGo0; split <;> rw [Expr.instantiateList]
+  | app f a ihf iha =>
+    unfold SubstRAL.instClosedGo0
+    by_cases hz : Nat.beq (bvarBoundFO (.app f a)) 0 = true
+    · rw [if_pos hz]; rw [bvarBoundFO_eq] at hz
+      exact (Expr.instantiateList_of_bvarBound_le _ _ _ (Nat.le_of_eq (Nat.eq_of_beq_eq_true hz))).symm
+    · rw [if_neg hz]; dsimp only; rw [Expr.instantiateList, ihf, iha]
+  | lam ty body m iht _ =>
+    unfold SubstRAL.instClosedGo0
+    by_cases hz : Nat.beq (bvarBoundFO (.lam ty body m)) 0 = true
+    · rw [if_pos hz]; rw [bvarBoundFO_eq] at hz
+      exact (Expr.instantiateList_of_bvarBound_le _ _ _ (Nat.le_of_eq (Nat.eq_of_beq_eq_true hz))).symm
+    · rw [if_neg hz]; dsimp only; rw [Expr.instantiateList, Nat.zero_add, iht, SubstRAL.instClosedGo_eq hwf hvs]
+  | forallE ty body m iht _ =>
+    unfold SubstRAL.instClosedGo0
+    by_cases hz : Nat.beq (bvarBoundFO (.forallE ty body m)) 0 = true
+    · rw [if_pos hz]; rw [bvarBoundFO_eq] at hz
+      exact (Expr.instantiateList_of_bvarBound_le _ _ _ (Nat.le_of_eq (Nat.eq_of_beq_eq_true hz))).symm
+    · rw [if_neg hz]; dsimp only; rw [Expr.instantiateList, Nat.zero_add, iht, SubstRAL.instClosedGo_eq hwf hvs]
+  | letE ty val body lmeta iht ihv _ =>
+    unfold SubstRAL.instClosedGo0
+    by_cases hz : Nat.beq (bvarBoundFO (.letE ty val body lmeta)) 0 = true
+    · rw [if_pos hz]; rw [bvarBoundFO_eq] at hz
+      exact (Expr.instantiateList_of_bvarBound_le _ _ _ (Nat.le_of_eq (Nat.eq_of_beq_eq_true hz))).symm
+    · rw [if_neg hz]; dsimp only; rw [Expr.instantiateList, Nat.zero_add, iht, ihv, SubstRAL.instClosedGo_eq hwf hvs]
+  | proj s i sub ihs =>
+    unfold SubstRAL.instClosedGo0
+    by_cases hz : Nat.beq (bvarBoundFO (.proj s i sub)) 0 = true
+    · rw [if_pos hz]; rw [bvarBoundFO_eq] at hz
+      exact (Expr.instantiateList_of_bvarBound_le _ _ _ (Nat.le_of_eq (Nat.eq_of_beq_eq_true hz))).symm
+    · rw [if_neg hz]; dsimp only; rw [Expr.instantiateList, ihs]
+
+theorem SubstRAL.instClosed_eq (e : Expr md) {vs : SubstRAL (Expr md)} (hwf : vs.Wf)
+    (hvs : ∀ v ∈ vs.toList, v.bvarBound = 0) (d : Nat) :
+    SubstRAL.instClosed e vs d = e.instantiateList vs.toList d := by
+  unfold SubstRAL.instClosed
+  by_cases hem : Nat.beq vs.len 0 = true
+  · rw [if_pos hem]
+    have hnil : vs.toList = [] := List.eq_nil_of_length_eq_zero (hwf.length_eq.trans (Nat.eq_of_beq_eq_true hem))
+    rw [hnil, Expr.instantiateList_nil]
+  · rw [if_neg hem]
+    cases d with
+    | zero =>
+      by_cases hz : Nat.beq (bvarBoundFO e) 0 = true
+      · rw [if_pos hz]; rw [bvarBoundFO_eq] at hz
+        exact (Expr.instantiateList_of_bvarBound_le _ _ _ (Nat.le_of_eq (Nat.eq_of_beq_eq_true hz))).symm
+      · rw [if_neg hz]; exact SubstRAL.instClosedGo0_eq hwf hvs e
+    | succ d' =>
+      by_cases hle : Nat.ble (bvarBoundFO e) (d' + 1) = true
+      · rw [if_pos hle]; rw [bvarBoundFO_eq] at hle
+        exact (Expr.instantiateList_of_bvarBound_le _ _ _ (Nat.le_of_ble_eq_true hle)).symm
+      · rw [if_neg hle]; exact SubstRAL.instClosedGo_eq hwf hvs e (d' + 1)
+
 theorem instantiateListClosedFO_eq (e : Expr md) (vs : List (Expr md))
     (hvs : allBVarClosedFO vs = true) (d : Nat) :
     instantiateListClosedFO e vs d = e.instantiateList vs d := by
@@ -910,6 +1683,7 @@ theorem instantiateListClosedFO_eq (e : Expr md) (vs : List (Expr md))
   cases vs with
   | nil => exact (Expr.instantiateList_nil e d).symm
   | cons v rest =>
+    have hcl := (allBVarClosedFO_iff _).mp hvs
     cases d with
     | zero =>
       dsimp only
@@ -924,25 +1698,49 @@ theorem instantiateListClosedFO_eq (e : Expr md) (vs : List (Expr md))
           dsimp only
           rw [Expr.instantiateList_cons, Expr.instantiateList_nil]
           exact instantiate1Go0FO_eq v e
-        | cons _ _ =>
+        | cons v2 r2 =>
           dsimp only
-          exact instantiateListClosedGo0FO_eq ((allBVarClosedFO_iff _).mp hvs) e
+          by_cases hlong : listLongerThanFO 16 (v2 :: r2) = true
+          · rw [if_pos hlong]
+            obtain ⟨hwfR, htoR⟩ := SubstRAL.ofList_spec (v :: v2 :: r2)
+            have h0 := SubstRAL.instClosedGo0_eq hwfR (htoR.symm ▸ hcl) e
+            rw [htoR] at h0
+            simpa using h0
+          · rw [if_neg hlong]
+            exact instantiateListClosedGo0FO_eq hcl e
     | succ d' =>
-      dsimp only
-      by_cases hle : Nat.ble (bvarBoundFO e) (d' + 1) = true
-      · rw [if_pos hle]
-        rw [bvarBoundFO_eq] at hle
-        exact (Expr.instantiateList_of_bvarBound_le e (v :: rest) (d' + 1)
-          (Nat.le_of_ble_eq_true hle)).symm
-      · rw [if_neg hle]
-        cases rest with
-        | nil =>
-          dsimp only
+      cases rest with
+      | nil =>
+        change (if Nat.ble (bvarBoundFO e) (d' + 1) = true then e
+          else instantiate1GoFO v (d' + 1) e) = e.instantiateList [v] (d' + 1)
+        by_cases hle : Nat.ble (bvarBoundFO e) (d' + 1) = true
+        · rw [if_pos hle]
+          rw [bvarBoundFO_eq] at hle
+          exact (Expr.instantiateList_of_bvarBound_le e [v] (d' + 1)
+            (Nat.le_of_ble_eq_true hle)).symm
+        · rw [if_neg hle]
           rw [Expr.instantiateList_cons, Expr.instantiateList_nil]
           exact instantiate1GoFO_eq v e (d' + 1)
-        | cons _ _ =>
-          dsimp only
-          exact instantiateListClosedGoFO_eq ((allBVarClosedFO_iff _).mp hvs) e (d' + 1)
+      | cons v2 r2 =>
+        change (if Nat.ble (bvarBoundFO e) (d' + 1) = true then e
+          else if listLongerThanFO 16 (v2 :: r2) = true
+            then SubstRAL.instClosedGo (SubstRAL.ofList (v :: v2 :: r2)) (d' + 1) e
+            else instantiateListClosedGoFO (v :: v2 :: r2) (d' + 1) e) =
+          e.instantiateList (v :: v2 :: r2) (d' + 1)
+        by_cases hle : Nat.ble (bvarBoundFO e) (d' + 1) = true
+        · rw [if_pos hle]
+          rw [bvarBoundFO_eq] at hle
+          exact (Expr.instantiateList_of_bvarBound_le e (v :: v2 :: r2) (d' + 1)
+            (Nat.le_of_ble_eq_true hle)).symm
+        · rw [if_neg hle]
+          by_cases hlong : listLongerThanFO 16 (v2 :: r2) = true
+          · rw [if_pos hlong]
+            obtain ⟨hwfR, htoR⟩ := SubstRAL.ofList_spec (v :: v2 :: r2)
+            have h1 := SubstRAL.instClosedGo_eq hwfR (htoR.symm ▸ hcl) e (d' + 1)
+            rw [htoR] at h1
+            exact h1
+          · rw [if_neg hlong]
+            exact instantiateListClosedGoFO_eq hcl e (d' + 1)
 
 @[simp] theorem liftLooseBVarsGoFO_eq (amount : Nat) :
     ∀ (e : Expr md) (c : Nat), liftLooseBVarsGoFO amount c e = Expr.liftLooseBVars amount c e := by

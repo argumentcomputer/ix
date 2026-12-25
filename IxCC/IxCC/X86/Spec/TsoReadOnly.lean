@@ -589,6 +589,92 @@ theorem tso_readOnly_lift_soundness {n : Nat} {ro : Nat → Prop} {σ β γ : Ty
   rw [hloc, hmem]
   exact hlift
 
+/-- **Immutable Read-Only Shared-Input Window Preservation (`tso_readOnly_sharedWindow_unchanged`)**:
+when `[roBase, roBase + roSize)` lies in `ro` (e.g. `sharedInputBase = 0x0200_0000_0000`),
+every byte is preserved verbatim across arbitrary drained or un-drained x86-TSO traces. -/
+theorem tso_readOnly_sharedWindow_unchanged {n : Nat} {ro : Nat → Prop} {σ : Type}
+    (sys : TsoSystem n ro σ) (initMem : Mem) (trace : List (TsoEvent n))
+    {roBase roSize a : Nat}
+    (hwin : ∀ x, roBase ≤ x ∧ x < roBase + roSize → ro x)
+    (ha : roBase ≤ a ∧ a < roBase + roSize) :
+    drainMem (runTso sys (sys.initState initMem) trace) a = initMem a :=
+  tso_ro_unchanged sys initMem trace (hwin a ha)
+
+/-- **TSO Lift for Canonical Deterministic `leftSplit` Tree Reducers (`tso_readOnly_leftSplit_lift_soundness`)**:
+even when `op` is **non-associative and non-commutative** (e.g. IEEE-754 FP32 addition or
+`combineSoftmaxPair`), any completing, drained x86-TSO execution over immutable `PF_R` shared
+input and disjoint per-worker arenas reduces via `bottomUpLeftSplit` to the exact canonical
+sequential `leftSplitFold`! -/
+theorem tso_readOnly_leftSplit_lift_soundness {n : Nat} {ro : Nat → Prop} {σ α : Type}
+    (sys : TsoSystem n ro σ) (op : α → α → α) (zero : α)
+    {initMem : Mem} {steps : Fin n → Nat}
+    (hterm : sys.toParSystem.TerminatesIn initMem steps)
+    {trace : List (TsoEvent n)} (hcomp : ParSystem.Completes steps (extractSchedule trace))
+    (hdrained : AllDrained (runTso sys (sys.initState initMem) trace))
+    (extract : Fin n → σ → Mem → α)
+    (hExtLocal : ∀ i s m₁ m₂,
+      MemAgreeOn (fun a => (sys.regions i).contains a ∨ ro a) m₁ m₂ →
+      extract i s m₁ = extract i s m₂)
+    (subtrees : Fin n → α)
+    (hSeqSound : ∀ i : Fin n,
+      let p := sys.toParSystem.isolatedRun initMem i (steps i)
+      extract i p.1 p.2 = subtrees i) :
+    let final := runTso sys (sys.initState initMem) trace
+    bottomUpLeftSplit op zero (List.ofFn fun i : Fin n => extract i (final.locals i) final.mem) =
+      leftSplitFold op zero (List.ofFn subtrees) := by
+  have h := tso_readOnly_lift_soundness sys hterm hcomp hdrained extract hExtLocal
+    (fun f => bottomUpLeftSplit op zero (List.ofFn f)) subtrees hSeqSound
+  dsimp only at h ⊢
+  rw [h, bottomUpLeftSplit_eq_leftSplitFold]
+
+/-- **TSO Lift for Exact Integer `QuireI32` Reducers (`tso_readOnly_quireI32_lift_soundness`)**:
+any completing, drained x86-TSO execution reduces `QuireI32` partials to the exact sum in `ℤ`. -/
+theorem tso_readOnly_quireI32_lift_soundness {n : Nat} {ro : Nat → Prop} {σ : Type}
+    (sys : TsoSystem n ro σ) {initMem : Mem} {steps : Fin n → Nat}
+    (hterm : sys.toParSystem.TerminatesIn initMem steps)
+    {trace : List (TsoEvent n)} (hcomp : ParSystem.Completes steps (extractSchedule trace))
+    (hdrained : AllDrained (runTso sys (sys.initState initMem) trace))
+    (extract : Fin n → σ → Mem → QuireI32)
+    (hExtLocal : ∀ i s m₁ m₂,
+      MemAgreeOn (fun a => (sys.regions i).contains a ∨ ro a) m₁ m₂ →
+      extract i s m₁ = extract i s m₂)
+    (spec : Fin n → QuireI32)
+    (hSeqSound : ∀ i : Fin n,
+      let p := sys.toParSystem.isolatedRun initMem i (steps i)
+      extract i p.1 p.2 = spec i) :
+    let final := runTso sys (sys.initState initMem) trace
+    bottomUpLeftSplit QuireI32.add QuireI32.zero
+        (List.ofFn fun i : Fin n => extract i (final.locals i) final.mem) =
+      (List.ofFn spec).foldl QuireI32.add QuireI32.zero := by
+  have h := tso_readOnly_leftSplit_lift_soundness sys QuireI32.add QuireI32.zero
+    hterm hcomp hdrained extract hExtLocal spec hSeqSound
+  dsimp only at h ⊢
+  rw [h, QuireI32.leftSplitFold_eq_foldl]
+
+/-- **TSO Lift for Exact Integer `QuireI64` Reducers (`tso_readOnly_quireI64_lift_soundness`)**:
+any completing, drained x86-TSO execution reduces `QuireI64` partials to the exact sum in `ℤ`. -/
+theorem tso_readOnly_quireI64_lift_soundness {n : Nat} {ro : Nat → Prop} {σ : Type}
+    (sys : TsoSystem n ro σ) {initMem : Mem} {steps : Fin n → Nat}
+    (hterm : sys.toParSystem.TerminatesIn initMem steps)
+    {trace : List (TsoEvent n)} (hcomp : ParSystem.Completes steps (extractSchedule trace))
+    (hdrained : AllDrained (runTso sys (sys.initState initMem) trace))
+    (extract : Fin n → σ → Mem → QuireI64)
+    (hExtLocal : ∀ i s m₁ m₂,
+      MemAgreeOn (fun a => (sys.regions i).contains a ∨ ro a) m₁ m₂ →
+      extract i s m₁ = extract i s m₂)
+    (spec : Fin n → QuireI64)
+    (hSeqSound : ∀ i : Fin n,
+      let p := sys.toParSystem.isolatedRun initMem i (steps i)
+      extract i p.1 p.2 = spec i) :
+    let final := runTso sys (sys.initState initMem) trace
+    bottomUpLeftSplit QuireI64.add QuireI64.zero
+        (List.ofFn fun i : Fin n => extract i (final.locals i) final.mem) =
+      (List.ofFn spec).foldl QuireI64.add QuireI64.zero := by
+  have h := tso_readOnly_leftSplit_lift_soundness sys QuireI64.add QuireI64.zero
+    hterm hcomp hdrained extract hExtLocal spec hSeqSound
+  dsimp only at h ⊢
+  rw [h, QuireI64.leftSplitFold_eq_foldl]
+
 /-! ## Axiom Fences -/
 
 /-- info: 'IxCC.X86.Spec.TsoReadOnly.tso_readOnly_sc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -602,5 +688,20 @@ theorem tso_readOnly_lift_soundness {n : Nat} {ro : Nat → Prop} {σ β γ : Ty
 
 /-- info: 'IxCC.X86.Spec.TsoReadOnly.tso_readOnly_lift_soundness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Spec.TsoReadOnly.tso_readOnly_lift_soundness
+
+/-- info: 'IxCC.X86.Spec.TsoReadOnly.tso_readOnly_leftSplit_lift_soundness' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Spec.TsoReadOnly.tso_readOnly_leftSplit_lift_soundness
+
+/-- info: 'IxCC.X86.Spec.TsoReadOnly.tso_readOnly_quireI32_lift_soundness' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Spec.TsoReadOnly.tso_readOnly_quireI32_lift_soundness
+
+/-- info: 'IxCC.X86.Spec.TsoReadOnly.tso_readOnly_quireI64_lift_soundness' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Spec.TsoReadOnly.tso_readOnly_quireI64_lift_soundness
 
 end IxCC.X86.Spec.TsoReadOnly

@@ -45,8 +45,8 @@ across `N` OS threads (`1 ≤ N ≤ maxThreads`) under the C1/C2 shared-nothing 
        `X86.Driver.CanonicalOk` (`threadDriver_canonicalOk`, `certified_threadDriver_canonicalOk`),
        static AST syscall-block confinement (`threadShell_syscall_blocks_confined`), independent
        multi-phdr ELF & byte-decoder verification (`checkThreadFor_sound`, `Shell.Valid`), and
-       real x86-64 `ByteEval` machine-code simulation for **all 78/78** shell blocks
-       (`all_78_blocks_byteEval_verified` in `IxCC/IxCC/X86/Exe/Thread/Proof.lean:4596`).
+       real x86-64 `ByteEval` machine-code simulation for **all 92/92** shell blocks
+       (`all_92_blocks_byteEval_verified` in `IxCC/IxCC/X86/Exe/Thread/Proof.lean`).
    - **Unproved TCB boundary (current):**
      - Concrete instantiation of `LocalThread.writeLocal`/`readLocal` from `X86.LinkedAt` plus
        the Linux kernel ELF loader (`fs/binfmt_elf.c`), `CLONE_CHILD_CLEARTID`/`futex`
@@ -64,11 +64,102 @@ open IxCC.Sys.Thread.Syscall
 
 /-! ## Reduction Operator & Multi-Thread Memory Layout -/
 
-/-- Wrapping 64-bit reduction applied across per-thread `Nat` outputs `results[0..nThreads-1]`. -/
+/-- Wrapping 64-bit reduction applied across per-thread `Nat` outputs `results[0..nThreads-1]`.
+Kept at 2 constructors for full compatibility with `IxCC.Cli.Thread` and `ThreadWrap`;
+see `ReduceMode` for generalized canonical `leftSplit` tree & exact integer quire reducers. -/
 inductive ReduceOp where
   | sum
   | xor
   deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Generalized deterministic reduction mode for `ThreadShell`:
+- `.sum` / `.xor`: flat wrapping 64-bit fold over `resultSlot[0..nThreads-1]`.
+- `.quireI32` / `.quireI64`: exact signed integer superaccumulator (`QuireI32` for `INT8`,
+  `QuireI64` for `FP8 E4M3FN`, associative in `ℤ`, identical wrapping `add` on x86-64).
+- `.leftSplitSum` / `.leftSplitMix`: executable in-place bottom-up `leftSplit` binary tree
+  reduction over `resultSlot[0..nThreads-1]` (`TB.lsInit..TB.lsDone`, proved equal to
+  `IxCC.Sys.Thread.leftSplitFold`; `.leftSplitMix` uses non-associative, non-commutative
+  `3 * left + right` to distinguish tree shape empirically across `1T` / `2T` / `8T`). -/
+inductive ReduceMode where
+  | sum
+  | xor
+  | quireI32
+  | quireI64
+  | leftSplitSum
+  | leftSplitMix
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+def ReduceOp.toMode : ReduceOp → ReduceMode
+  | .sum => .sum
+  | .xor => .xor
+
+def ReduceMode.isLeftSplit : ReduceMode → Bool
+  | .leftSplitSum | .leftSplitMix => true
+  | _ => false
+
+def ReduceMode.isExactQuire : ReduceMode → Bool
+  | .quireI32 | .quireI64 => true
+  | _ => false
+
+/-- Deterministic IEEE-754 MXCSR control word (`0x00001F80`):
+round-to-nearest-even (`RC = 00`), all 6 SIMD FP exceptions masked (`0x1F80`),
+`FTZ = 0` (bit 15), `DAZ = 0` (bit 6). -/
+def defaultMxcsr : Nat := 0x1F80
+
+theorem defaultMxcsr_fields :
+    defaultMxcsr = 0x1F80 ∧
+    (defaultMxcsr &&& 0x6000) = 0 ∧
+    (defaultMxcsr &&& 0x1F80) = 0x1F80 ∧
+    (defaultMxcsr &&& 0x8000) = 0 ∧
+    (defaultMxcsr &&& 0x0040) = 0 := by
+  decide
+
+/-- Synthetic internal call symbol resolved to `ldmxcsrStubBytes` inside the RX `PT_LOAD` segment.
+Cleanly factored so hooking `ByteEval.State.mxcsr` after merge is a single-line substitution. -/
+def mxcsrInitSymbol : String := "__ixcc_ldmxcsr"
+
+/-- Raw 3-byte `ldmxcsr dword ptr [rax]` encoding (`0F AE /2`, ModRM `0x10`). -/
+def ldmxcsrAtRaxBytes : ByteArray := ⟨#[0x0F, 0xAE, 0x10]⟩
+
+/-- Self-contained, position-independent, zero-GPR-clobbering 20-byte `ldmxcsr 0x1F80` stub:
+- `48 83 EC 08`: `sub rsp, 8`
+- `C7 04 24 80 1F 00 00`: `mov dword ptr [rsp], 0x00001F80`
+- `0F AE 14 24`: `ldmxcsr dword ptr [rsp]` (`0F AE /2`, SIB `[rsp]`)
+- `48 83 C4 08`: `add rsp, 8`
+- `C3`: `ret` -/
+def ldmxcsrStubBytes : ByteArray :=
+  ⟨#[0x48, 0x83, 0xEC, 0x08,
+     0xC7, 0x04, 0x24, 0x80, 0x1F, 0x00, 0x00,
+     0x0F, 0xAE, 0x14, 0x24,
+     0x48, 0x83, 0xC4, 0x08,
+     0xC3]⟩
+
+theorem ldmxcsrStubBytes_size : ldmxcsrStubBytes.size = 20 := rfl
+
+theorem ldmxcsrStubBytes_spec :
+    ELFRead.slice ldmxcsrStubBytes 7 4 = some ⟨(le32 defaultMxcsr).toArray⟩ ∧
+    ELFRead.slice ldmxcsrStubBytes 11 4 = some ⟨#[0x0F, 0xAE, 0x14, 0x24]⟩ ∧
+    ldmxcsrStubBytes[19]? = some 0xC3 := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide
+
+/-- File offset of `ldmxcsrStubBytes`, placed immediately after `pl.shell` inside RX `PT_LOAD`. -/
+def mxcsrStubOffset (p : Placement) : Nat :=
+  p.fileSize
+
+/-- Total mapped byte size of the RX `PT_LOAD` segment (`[0, p.fileSize + ldmxcsrStubBytes.size)`). -/
+def rxFileSize (p : Placement) : Nat :=
+  p.fileSize + ldmxcsrStubBytes.size
+
+/-- Resolve `mxcsrInitSymbol` to `ldmxcsrStubBytes` and all other symbols via `exportAt`. -/
+def threadExportAt (object : ByteArray) (p : Placement) (symbol : String) : Option Nat :=
+  if symbol == mxcsrInitSymbol then some (mxcsrStubOffset p)
+  else exportAt object p symbol
+
+/-- Exact expected `pl.calls.map (·.symbol)` order matching `threadShell` block indices:
+`TB.start` (`mxcsrInitSymbol`), `TB.workerRun` (`mxcsrInitSymbol`), `TB.workerCallRoot` (`root`),
+`TB.workerCallInit` (`cx_init`). -/
+def expectedThreadCalls (exports : List String) : List String :=
+  [mxcsrInitSymbol, mxcsrInitSymbol] ++ exports.reverse
 
 /-- Maximum supported thread slots in one `ThreadLayout` (fits in 1–2 control pages and
 well under Linux's `PT_LOAD` program-header limit). -/
@@ -261,19 +352,34 @@ def ThreadMessage.status : ThreadMessage → Nat
   | .futexErr => 77
 
 /-- Read-only shell data placed at absolute address `addr`:
-1. 24-instruction argument-checking classic-BPF filter (`threadSeccompFilter`, 192 bytes);
-2. `struct sock_fprog` (`len = 24`, 6 zero bytes, `le64 addr`, 16 bytes);
-3. Error diagnostic strings (`ThreadMessage.all`). -/
+1. 29-instruction argument-checking classic-BPF filter (`threadSeccompFilter`, 232 bytes);
+2. `struct sock_fprog` (`len = 29`, 6 zero bytes, `le64 addr`, 16 bytes);
+3. 4-byte LE `defaultMxcsr` constant (`0x00001F80`);
+4. Error diagnostic strings (`ThreadMessage.all`).
+Marked `@[irreducible]` so `isDefEq` over `ThreadInput.frame` / `Certified` does not unfold
+the 232-byte filter list during elaboration; use `threadDataBytes_def` if unfolding in proofs. -/
+@[irreducible]
 def threadDataBytes (arity addr : Nat) : ByteArray :=
   ⟨(threadSeccompFilter ++ le16 threadSeccompBpf.length ++ List.replicate 6 (0 : UInt8) ++ le64 addr ++
+    le32 defaultMxcsr ++
     (ThreadMessage.all.flatMap fun (m : ThreadMessage) => (m.text arity).toUTF8.toList)).toArray⟩
+
+theorem threadDataBytes_def (arity addr : Nat) :
+    threadDataBytes arity addr =
+      ⟨(threadSeccompFilter ++ le16 threadSeccompBpf.length ++ List.replicate 6 (0 : UInt8) ++
+        le64 addr ++ le32 defaultMxcsr ++
+        (ThreadMessage.all.flatMap fun (m : ThreadMessage) => (m.text arity).toUTF8.toList)).toArray⟩ := by
+  unfold threadDataBytes; rfl
 
 def threadFprogAddr (addr : Nat) : Nat :=
   addr + 8 * threadSeccompBpf.length
 
+def threadMxcsrAddr (addr : Nat) : Nat :=
+  threadFprogAddr addr + 16
+
 def threadMessageAt (arity addr : Nat) (m : ThreadMessage) : Nat × Nat :=
   let before := ThreadMessage.all.takeWhile (· != m)
-  (threadFprogAddr addr + 16 +
+  (threadMxcsrAddr addr + 4 +
     (before.map fun (m' : ThreadMessage) => (m'.text arity).utf8ByteSize).sum,
    (m.text arity).utf8ByteSize)
 
@@ -285,8 +391,11 @@ structure ThreadSpec where
   arity : Nat
   /-- Exported worker symbol (`cx_<root>`). -/
   root : String
-  /-- Reduction across `results[0..nThreads-1]`. -/
+  /-- Reduction across worker results (`sum` or `xor`). -/
   reduce : ReduceOp := .sum
+  /-- Optional generalized reduction mode (`leftSplit` tree or exact integer quire);
+  defaults to `reduce.toMode`. -/
+  reduceMode : Option ReduceMode := none
   /-- Multi-thread disjoint memory layout. -/
   layout : ThreadLayout := {}
   /-- Absolute virtual address of `threadDataBytes`. -/
@@ -294,6 +403,9 @@ structure ThreadSpec where
   /-- Byte length of optional C2 read-only shared input mapped at `sharedInputBase` (`0` = absent). -/
   sharedInputSize : Nat := 0
   deriving Inhabited
+
+def ThreadSpec.effectiveReduceMode (s : ThreadSpec) : ReduceMode :=
+  s.reduceMode.getD s.reduce.toMode
 
 section Builders
 
@@ -408,6 +520,20 @@ def fail70 := 63
 def fail71 := 64
 def report := 65
 def message (m : ThreadMessage) : Nat := 66 + (ThreadMessage.all.takeWhile (· != m)).length
+def madviseSharedCheck := 78
+def madviseSharedSys := 79
+def workerMadviseHeapCheck := 80
+def workerMadviseHeapSys := 81
+def workerMadviseStackCheck := 82
+def workerMadviseStackSys := 83
+def workerCallInit := 84
+def lsInit := 85
+def lsOuter := 86
+def lsInnerInit := 87
+def lsInner := 88
+def lsCombine := 89
+def lsStepStride := 90
+def lsDone := 91
 end TB
 
 private def messageBlock (s : ThreadSpec) (m : ThreadMessage) : Shell.Block :=
@@ -419,8 +545,7 @@ private def messageBlock (s : ThreadSpec) (m : ThreadMessage) : Shell.Block :=
 def joinSlotInstrs : Array Shell.Instr :=
   #[movR .rbp .r12, shlI .rbp 6, movI .rcx slotBase, addR .rbp .rcx]
 
-/-- Public instruction array of `TB.reduceCombine` (`blocks[38]`): loads `rdx := [rbp + 16]`,
-combines into `r15` via `op`, and increments `r12`. -/
+/-- Public instruction array of `TB.reduceCombine` (`blocks[38]`) for legacy `ReduceOp`. -/
 def reduceCombineInstrs (op : ReduceOp) : Array Shell.Instr :=
   let reduceInstr : Shell.Instr :=
     match op with
@@ -428,24 +553,56 @@ def reduceCombineInstrs (op : ReduceOp) : Array Shell.Instr :=
     | .xor => xorR .r15 .rdx
   #[ld .rdx (addr .rbp 16), reduceInstr, addI .r12 1]
 
-/-- **Certified multi-core C1/C2 `ThreadShell` program**:
-- Startup: `prctl(PR_SET_NO_NEW_PRIVS, 1)` + `seccomp(SECCOMP_SET_MODE_FILTER, 0, fprog)`
-  (inherited by all worker threads).
-- Parses `<nThreads>` (`1..L.maxThreads`) and `arg1..arg_{arity-2}` into `[ctrlBase + 0..24]`.
+/-- Generalized instruction array of `TB.reduceCombine` (`blocks[38]`) for any `ReduceMode`:
+for `.sum`, `.quireI32`, `.quireI64` uses wrapping 64-bit `add`; for `.xor` uses `xor`;
+for `.leftSplitSum`/`.leftSplitMix` advances `r12` (reduction executes in `TB.lsInit..TB.lsDone`
+after verifying every worker's `statusSlot[i] == 0`). -/
+def reduceCombineModeInstrs : ReduceMode → Array Shell.Instr
+  | .sum | .quireI32 | .quireI64 => reduceCombineInstrs .sum
+  | .xor => reduceCombineInstrs .xor
+  | .leftSplitSum | .leftSplitMix => #[addI .r12 1]
+
+/-- Combine instructions inside `TB.lsCombine` (`blocks[89]`) for bottom-up `leftSplit` reduction:
+`.leftSplitMix` computes `rdx := 3 * left + right` (non-associative, non-commutative). -/
+def lsCombineInstrs : ReduceMode → Array Shell.Instr
+  | .leftSplitMix =>
+      #[movR .rbp .r15, shlI .rbp 6, movI .rcx slotBase, addR .rbp .rcx,
+        movR .rbx .rax, shlI .rbx 6, movI .rcx slotBase, addR .rbx .rcx,
+        ld .rdx (addr .rbp 16), ld .rcx (addr .rbx 16),
+        movR .r8 .rdx, shlI .r8 1, addR .r8 .rdx, addR .r8 .rcx, movR .rdx .r8,
+        st (addr .rbp 16) .rdx, addR .r15 .r12, addR .r15 .r12]
+  | _ =>
+      #[movR .rbp .r15, shlI .rbp 6, movI .rcx slotBase, addR .rbp .rcx,
+        movR .rbx .rax, shlI .rbx 6, movI .rcx slotBase, addR .rbx .rcx,
+        ld .rdx (addr .rbp 16), ld .rcx (addr .rbx 16),
+        addR .rdx .rcx,
+        st (addr .rbp 16) .rdx, addR .r15 .r12, addR .r15 .r12]
+
+/-- **Certified multi-core C1/C2 `ThreadShell` program (92 blocks)**:
+- Startup: `ldmxcsr 0x1F80` (via `mxcsrInitSymbol`), then `prctl(PR_SET_NO_NEW_PRIVS, 1)` +
+  `seccomp(SECCOMP_SET_MODE_FILTER, 0, fprog)` (inherited by all worker threads).
+- Parses `<nThreads>` (`1..L.maxThreads`) and `arg1..arg_{arity-2}` into `[ctrlBase + 0..24]`,
+  and emits advisory `madvise(addr, len, MADV_HUGEPAGE)` on C2 shared input `≥ 2 MiB`.
 - Spawns `nThreads - 1` OS threads via raw `clone(0x00210F00, shellTop(i), 0, &tidSlot[i], 0)`.
-- Runs slice `0` directly on the parent thread (shared `workerRun` code: one `cx_init` call site,
+- Runs slice `0` directly on the parent thread (shared `workerRun` code: `ldmxcsr 0x1F80`,
+  `madvise(MADV_HUGEPAGE)` on heap/stack arenas `≥ 2 MiB`, one `cx_init` call site,
   one `s.root` call site, zero `clone`/`futex` at `nThreads = 1`).
 - Workers finish with `exit(0)` (syscall `60`), triggering kernel `CLONE_CHILD_CLEARTID`
   atomic zero-and-wake on `tidSlot[i]`.
 - Parent joins workers `1..nThreads-1` via `futex(&tidSlot[i], FUTEX_WAIT, val, 0, 0, 0)`,
   verifies every worker's `statusSlot[i] == 0`, reduces `resultSlot[0..nThreads-1]` via
-  `s.reduce`, prints the decimal result to `stdout`, and terminates via `exit_group(0)`. -/
+  `s.effectiveReduceMode` (flat `sum`/`xor`/`quireI32`/`quireI64` or exact in-place
+  bottom-up `leftSplit` tree `TB.lsInit..TB.lsDone`), prints the decimal result to `stdout`,
+  and terminates via `exit_group(0)`. -/
 def threadShell (s : ThreadSpec) : Shell.Program :=
   let L := s.layout
   let sharedPtr := if 0 < s.sharedInputSize then sharedInputBase else 0
+  let mode := s.effectiveReduceMode
+  let afterStatus := if mode.isLeftSplit then TB.lsInit else TB.render
   { blocks := #[
-      -- 0 start: prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
-      blk #[movI .rax nrPrctl, movI .rdi 38, movI .rsi 1, movI .rdx 0, movI .r10 0, movI .r8 0, .syscall]
+      -- 0 start: ldmxcsr 0x1F80, then prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
+      blk #[.callExport mxcsrInitSymbol,
+            movI .rax nrPrctl, movI .rdi 38, movI .rsi 1, movI .rdx 0, movI .r10 0, movI .r8 0, .syscall]
         (ifNonzero .rax (TB.message .confine) TB.seccomp),
       -- 1 seccomp: seccomp(SECCOMP_SET_MODE_FILTER, 0, &fprog)
       blk #[movI .rax nrSeccomp, movI .rdi 1, movI .rsi 0, movI .rdx (threadFprogAddr s.data), .syscall]
@@ -458,7 +615,7 @@ def threadShell (s : ThreadSpec) : Shell.Program :=
             st (addr .r14 16) .rax, st (addr .r14 24) .rax,
             movI .rax sharedPtr, st (addr .r14 sharedInputPtrOff) .rax,
             movI .rax s.sharedInputSize, st (addr .r14 sharedInputLenOff) .rax]
-        (cmpI .rbx s.arity .ne (TB.message .count) TB.loopInit),
+        (cmpI .rbx s.arity .ne (TB.message .count) TB.madviseSharedCheck),
       -- 3 loopInit: parse CLI args argv[1 .. arity-1] into [ctrlBase + 8*i]
       blk #[movI .r15 0] (jump TB.loopHead),
       -- 4 loopHead
@@ -495,17 +652,16 @@ def threadShell (s : ThreadSpec) : Shell.Program :=
       blk #[movI .r12 0, movI .rcx slotBase, movI .rax 0,
             st (addr .rcx 0) .rax, st (addr .rcx 8) .rax, st (addr .rcx 16) .rax]
         (jump TB.workerRun),
-      -- 16 workerRun: compute disjoint (slot, stackTop, regionStart) from tid = r12, call cx_init
-      blk #[movR .rbp .r12, shlI .rbp 6, movI .rcx slotBase, addR .rbp .rcx,
+      -- 16 workerRun: ldmxcsr 0x1F80, compute disjoint (slot, stackTop, regionStart) from tid = r12,
+      -- store budget, then madvise large arenas before cx_init
+      blk #[.callExport mxcsrInitSymbol,
+            movR .rbp .r12, shlI .rbp 6, movI .rcx slotBase, addR .rbp .rcx,
             movR .rax .r12, movI .rcx L.sliceStride, imulR .rax .rcx,
             movI .rcx L.slicesBase, addR .rax .rcx,
             movR .r15 .rax, movI .rcx (L.stackArea - scratch), addR .r15 .rcx,
             movR .rbx .rax, movI .rcx (L.stackArea + guardGap), addR .rbx .rcx,
-            movI .rax L.budget, st (addr .rbx 16) .rax,
-            movR .rdi .rbx, movI .rsi L.region, movI .rdx L.budget,
-            movI .rcx 0, movI .r8 0, movI .r9 0,
-            movR .rsp .r15, .callExport initSymbol]
-        (cmpR .rsp .r15 .ne TB.workerAbiErr TB.workerInitBack),
+            movI .rax L.budget, st (addr .rbx 16) .rax]
+        (jump TB.workerMadviseHeapCheck),
       -- 17 workerInitBack
       blk #[movR .rsp .r15, addI .rsp scratch] (ifNonzero .rax TB.workerStatusErr TB.workerCallRoot),
       -- 18 workerCallRoot: root(regionStart_i, nThreads, tid, arg1, arg2, arg3)
@@ -552,14 +708,14 @@ def threadShell (s : ThreadSpec) : Shell.Program :=
       blk #[addI .r12 1] (jump TB.joinHead),
       -- 35 reduceInit: r12 := 0, r15 := 0
       blk #[movI .r12 0, movI .r15 0] (jump TB.reduceHead),
-      -- 36 reduceHead
-      blk #[] (cmpR .r12 .r13 .unsignedGe TB.render TB.reduceStep),
+      -- 36 reduceHead: check all worker statuses, then render (flat) or run leftSplit tree
+      blk #[] (cmpR .r12 .r13 .unsignedGe afterStatus TB.reduceStep),
       -- 37 reduceStep: check statusSlot[r12] == 0
       blk #[movR .rbp .r12, shlI .rbp 6, movI .rcx slotBase, addR .rbp .rcx,
             ld .rax (addr .rbp 8)]
         (ifNonzero .rax TB.fail TB.reduceCombine),
-      -- 38 reduceCombine: fold resultSlot[r12] into r15 and advance r12
-      blk (reduceCombineInstrs s.reduce) (jump TB.reduceHead),
+      -- 38 reduceCombine: fold resultSlot[r12] into r15 and advance r12 (or skip for leftSplit)
+      blk (reduceCombineModeInstrs mode) (jump TB.reduceHead),
       -- 39 render: format r15 in decimal into parent scratch [stackTop(0)+40 .. stackTop(0)+104)
       blk #[movI .rbp (L.stackTop 0), movR .rax .r15,
             ins (X86.Instr.lea .rsi (addr .rbp 103)), movI .r8 10, st8 (addr .rsi) .r8]
@@ -620,7 +776,49 @@ def threadShell (s : ThreadSpec) : Shell.Program :=
       messageBlock s .notValue,
       messageBlock s .confine,
       messageBlock s .cloneErr,
-      messageBlock s .futexErr
+      messageBlock s .futexErr,
+      -- 78 madviseSharedCheck: advise C2 shared input iff sharedInputSize ≥ 2 MiB
+      blk #[movI .rsi s.sharedInputSize, movI .rcx hugepageThreshold]
+        (cmpR .rsi .rcx .unsignedLt TB.loopInit TB.madviseSharedSys),
+      -- 79 madviseSharedSys: advisory madvise(sharedInputBase, sharedInputSize, MADV_HUGEPAGE)
+      blk #[movI .rdi sharedInputBase, movI .rsi s.sharedInputSize,
+            movI .rdx madvHugepage, movI .rax nrMadvise, .syscall]
+        (jump TB.loopInit),
+      -- 80 workerMadviseHeapCheck: advise worker heap arena iff regionArea ≥ 2 MiB
+      blk #[movI .rsi L.regionArea, movI .rcx hugepageThreshold]
+        (cmpR .rsi .rcx .unsignedLt TB.workerMadviseStackCheck TB.workerMadviseHeapSys),
+      -- 81 workerMadviseHeapSys: advisory madvise(regionStart, regionArea, MADV_HUGEPAGE)
+      blk #[movR .rdi .rbx, movI .rsi L.regionArea,
+            movI .rdx madvHugepage, movI .rax nrMadvise, .syscall]
+        (jump TB.workerMadviseStackCheck),
+      -- 82 workerMadviseStackCheck: advise worker stack arena iff stackArea ≥ 2 MiB
+      blk #[movI .rsi L.stackArea, movI .rcx hugepageThreshold]
+        (cmpR .rsi .rcx .unsignedLt TB.workerCallInit TB.workerMadviseStackSys),
+      -- 83 workerMadviseStackSys: advisory madvise(stackStart, stackArea, MADV_HUGEPAGE)
+      blk #[movR .rdi .r15, movI .rcx (L.stackArea - scratch), subR .rdi .rcx,
+            movI .rsi L.stackArea, movI .rdx madvHugepage, movI .rax nrMadvise, .syscall]
+        (jump TB.workerCallInit),
+      -- 84 workerCallInit: cx_init(regionStart_i, L.region, L.budget, 0, 0, 0)
+      blk #[movR .rdi .rbx, movI .rsi L.region, movI .rdx L.budget,
+            movI .rcx 0, movI .r8 0, movI .r9 0,
+            movR .rsp .r15, .callExport initSymbol]
+        (cmpR .rsp .r15 .ne TB.workerAbiErr TB.workerInitBack),
+      -- 85..91 iterative bottom-up leftSplit tree reduction over resultSlot[0..r13-1]
+      -- 85 lsInit: stride r12 := 1
+      blk #[movI .r12 1] (jump TB.lsOuter),
+      -- 86 lsOuter: while stride < nThreads
+      blk #[] (cmpR .r12 .r13 .unsignedGe TB.lsDone TB.lsInnerInit),
+      -- 87 lsInnerInit: pair left index r15 := 0
+      blk #[movI .r15 0] (jump TB.lsInner),
+      -- 88 lsInner: rax := i + stride; while i + stride < nThreads
+      blk #[movR .rax .r15, addR .rax .r12]
+        (cmpR .rax .r13 .unsignedGe TB.lsStepStride TB.lsCombine),
+      -- 89 lsCombine: resultSlot[i] := op(resultSlot[i], resultSlot[i + stride]); i += 2 * stride
+      blk (lsCombineInstrs mode) (jump TB.lsInner),
+      -- 90 lsStepStride: stride <<= 1
+      blk #[shlI .r12 1] (jump TB.lsOuter),
+      -- 91 lsDone: r15 := resultSlot[0]; render
+      blk #[movI .rbp slotBase, ld .r15 (addr .rbp 16)] (jump TB.render)
     ] }
 
 theorem threadShell_valid_default :
@@ -631,12 +829,16 @@ theorem threadShell_valid_xor :
     (threadShell { arity := 3, root := "cx_worker", reduce := .xor, layout := {}, data := fileBase }).valid = true := by
   decide +kernel
 
+theorem threadShell_valid_leftSplitMix :
+    (threadShell { arity := 3, root := "cx_worker", reduceMode := some .leftSplitMix, layout := {}, data := fileBase }).valid = true := by
+  decide +kernel
+
 theorem threadShell_valid_sharedInput :
     (threadShell { arity := 3, root := "cx_worker", reduce := .sum, layout := {}, data := fileBase,
                    sharedInputSize := 4096 }).valid = true := by
   decide +kernel
 
-theorem threadShell_blocks_size (s : ThreadSpec) : (threadShell s).blocks.size = 78 := rfl
+theorem threadShell_blocks_size (s : ThreadSpec) : (threadShell s).blocks.size = 92 := rfl
 
 theorem threadShell_joinSlot_instrs (s : ThreadSpec) :
     ((threadShell s).blocks[TB.joinSlot]'(by rw [threadShell_blocks_size]; decide)).instructions =
@@ -644,7 +846,7 @@ theorem threadShell_joinSlot_instrs (s : ThreadSpec) :
 
 theorem threadShell_reduceCombine_instrs (s : ThreadSpec) :
     ((threadShell s).blocks[TB.reduceCombine]'(by rw [threadShell_blocks_size]; decide)).instructions =
-      reduceCombineInstrs s.reduce := rfl
+      reduceCombineModeInstrs s.effectiveReduceMode := rfl
 
 /-- Whether a `Shell.Instr` is `.syscall`. -/
 def isSyscallInstr : Shell.Instr → Bool
@@ -655,36 +857,42 @@ def isSyscallInstr : Shell.Instr → Bool
 def blockHasSyscall (b : Shell.Block) : Bool :=
   b.instructions.toList.any isSyscallInstr
 
-/-- The exact 7 block indices in `threadShell` permitted to contain a `.syscall` instruction:
+/-- The exact 10 block indices in `threadShell` permitted to contain a `.syscall` instruction:
 startup confinement (`TB.start` = `prctl`, `TB.seccomp` = `seccomp`) and post-confinement
 (`TB.spawnOne` = `clone`, `TB.threadExit` = `exit`, `TB.joinFutex` = `futex`,
-`TB.exitGroup` = `exit_group`, `TB.writeSys` = `write`). -/
+`TB.exitGroup` = `exit_group`, `TB.writeSys` = `write`, and the three advisory
+`madvise(MADV_HUGEPAGE)` blocks `TB.madviseSharedSys`, `TB.workerMadviseHeapSys`,
+`TB.workerMadviseStackSys`). -/
 def allowedSyscallBlocks : List Nat :=
-  [TB.start, TB.seccomp, TB.spawnOne, TB.threadExit, TB.joinFutex, TB.exitGroup, TB.writeSys]
+  [TB.start, TB.seccomp, TB.spawnOne, TB.threadExit, TB.joinFutex, TB.exitGroup, TB.writeSys,
+   TB.madviseSharedSys, TB.workerMadviseHeapSys, TB.workerMadviseStackSys]
 
 /-- **Static AST Syscall-Block Confinement (`threadShell_syscall_blocks_confined`)**:
 for ANY `ThreadSpec`, EVERY block at index `idx` in `(threadShell s).blocks` containing a
-`.syscall` instruction is one of the exact 7 documented syscall blocks in `allowedSyscallBlocks`
+`.syscall` instruction is one of the exact 10 documented syscall blocks in `allowedSyscallBlocks`
 (zero stray syscalls anywhere in the emitted shell). -/
 theorem threadShell_syscall_blocks_confined (s : ThreadSpec) (idx : Nat)
     (hi : idx < (threadShell s).blocks.size)
     (hsys : blockHasSyscall ((threadShell s).blocks[idx]'hi) = true) :
     idx ∈ allowedSyscallBlocks := by
-  have hlt : idx < 78 := hi
-  have hnot : ∀ (v : Nat) (hv : v < 78),
+  have hlt : idx < 92 := hi
+  have hnot : ∀ (v : Nat) (hv : v < 92),
       v ∉ allowedSyscallBlocks →
       blockHasSyscall ((threadShell s).blocks[v]'hv) = false := by
     intro v hv hni
-    rcases s with ⟨arity, root, red, L, data, shSz⟩
-    have hreduce_false : ∀ op : ReduceOp, blockHasSyscall (blk (reduceCombineInstrs op) (jump TB.reduceHead)) = false := by
-      intro op; cases op <;> rfl
+    rcases s with ⟨arity, root, red, redM, L, data, shSz⟩
+    have hreduce_false : ∀ m : ReduceMode, blockHasSyscall (blk (reduceCombineModeInstrs m) (jump TB.reduceHead)) = false := by
+      intro m; cases m <;> rfl
+    have hls_false : ∀ m : ReduceMode, blockHasSyscall (blk (lsCombineInstrs m) (jump TB.lsInner)) = false := by
+      intro m; cases m <;> rfl
     have hmsg_false : ∀ m : ThreadMessage,
-        blockHasSyscall (messageBlock { arity, root, reduce := red, layout := L, data, sharedInputSize := shSz } m) = false := by
+        blockHasSyscall (messageBlock { arity, root, reduce := red, reduceMode := redM, layout := L, data, sharedInputSize := shSz } m) = false := by
       intro m; rfl
     match v, hv with
-    | 0, _ | 1, _ | 12, _ | 26, _ | 31, _ | 42, _ | 44, _ =>
+    | 0, _ | 1, _ | 12, _ | 26, _ | 31, _ | 42, _ | 44, _ | 79, _ | 81, _ | 83, _ =>
         exact False.elim (hni (by decide))
-    | 38, _ => exact hreduce_false red
+    | 38, _ => exact hreduce_false (ThreadSpec.effectiveReduceMode { arity, root, reduce := red, reduceMode := redM, layout := L, data, sharedInputSize := shSz })
+    | 89, _ => exact hls_false (ThreadSpec.effectiveReduceMode { arity, root, reduce := red, reduceMode := redM, layout := L, data, sharedInputSize := shSz })
     | 66, _ => exact hmsg_false .count
     | 67, _ => exact hmsg_false .numeral
     | 68, _ => exact hmsg_false .threads
@@ -703,12 +911,243 @@ theorem threadShell_syscall_blocks_confined (s : ThreadSpec) (idx : Nat)
     | 33, _ | 34, _ | 35, _ | 36, _ | 37, _ | 39, _ | 40, _ | 41, _
     | 43, _ | 45, _ | 46, _ | 47, _ | 48, _ | 49, _ | 50, _ | 51, _ | 52, _
     | 53, _ | 54, _ | 55, _ | 56, _ | 57, _ | 58, _ | 59, _ | 60, _ | 61, _
-    | 62, _ | 63, _ | 64, _ | 65, _ => rfl
-    | _ + 78, hv => exact absurd hv (by omega)
+    | 62, _ | 63, _ | 64, _ | 65, _ | 78, _ | 80, _ | 82, _ | 84, _ | 85, _
+    | 86, _ | 87, _ | 88, _ | 90, _ | 91, _ => rfl
+    | _ + 92, hv => exact absurd hv (by omega)
   by_cases hmem : idx ∈ allowedSyscallBlocks
   · exact hmem
   · have hf := hnot idx hlt hmem
     exact False.elim (Bool.noConfusion (hsys.symm.trans hf))
+
+/-- Whether a `Shell.Instr` invokes `mxcsrInitSymbol` (`__ixcc_ldmxcsr`). -/
+def isMxcsrInitCall : Shell.Instr → Bool
+  | .callExport sym => sym == mxcsrInitSymbol
+  | _ => false
+
+/-- Check whether a `Shell.Instr` belongs to the integer-only non-MXCSR opcode subset.
+Checking the opcode mnemonic (rather than raw 64-bit immediate data bytes) matches decoded
+x86-64 instruction boundaries. -/
+def isSafeNonMxcsrInstr : Shell.Instr → Bool
+  | .syscall | .ud2 | .callExport _ => true
+  | .instr (.call _) => true
+  | .instr (.op op _) =>
+      match op.mn with
+      | .mov | .movzx | .lea | .add | .sub | .xor | .or | .and | .imul | .mul | .div | .shl | .shr
+      | .cmp | .test | .ret => true
+      | _ => false
+  | .instr _ => false
+
+private theorem isSafe_mov (w : Width) (r : GPR) (src : MoveSource) :
+    isSafeNonMxcsrInstr (ins (X86.Instr.mov w r src)) = true := by
+  cases src with
+  | reg => cases w <;> rfl
+  | imm v =>
+      cases w <;> simp only [ins, X86.Instr.mov, X86.Instr.ofRow, movImmRow] <;>
+        (repeat' split) <;> rfl
+
+private theorem isSafe_alu (op : AluOp) (w : Width) (r : GPR) (src : AluSource) :
+    isSafeNonMxcsrInstr (ins (X86.Instr.alu op w r src)) = true := by
+  cases src with
+  | reg => cases op <;> cases w <;> rfl
+  | imm v =>
+      cases op <;> cases w <;> simp only [ins, X86.Instr.alu, X86.Instr.ofRow, aluImmRow] <;>
+        (repeat' split) <;> rfl
+
+private theorem isSafe_ld (w : Width) (d : GPR) (a : MemAddr) :
+    isSafeNonMxcsrInstr (ins (X86.Instr.load w d a)) = true := by
+  cases w <;> rfl
+
+private theorem isSafe_st (w : Width) (a : MemAddr) (s : GPR) :
+    isSafeNonMxcsrInstr (ins (X86.Instr.store w a s)) = true := by
+  cases w <;> rfl
+
+private theorem isSafe_list_all {xs : List Shell.Instr}
+    (h : xs.all isSafeNonMxcsrInstr = true) :
+    xs.toArray.all isSafeNonMxcsrInstr = true := by
+  simp only [Array.all_eq_true, List.all_eq_true] at h ⊢
+  intro i hi
+  exact h _ (List.getElem_mem hi)
+
+private theorem isSafe_cons {x : Shell.Instr} {xs : List Shell.Instr}
+    (hx : isSafeNonMxcsrInstr x = true) (hxs : xs.all isSafeNonMxcsrInstr = true) :
+    (x :: xs).all isSafeNonMxcsrInstr = true := by
+  simp [List.all_cons, hx, hxs]
+
+private theorem isSafe_nil : ([] : List Shell.Instr).all isSafeNonMxcsrInstr = true := rfl
+
+private theorem isSafe_lea (d : GPR) (a : MemAddr) :
+    isSafeNonMxcsrInstr (ins (X86.Instr.lea d a)) = true := rfl
+
+private theorem isSafe_imul (d r : GPR) :
+    isSafeNonMxcsrInstr (ins (X86.Instr.imul .w64 d r)) = true := rfl
+
+private theorem isMxcsr_cons {x : Shell.Instr} {xs : List Shell.Instr}
+    (hx : isMxcsrInitCall x = false) (hxs : xs.any isMxcsrInitCall = false) :
+    (x :: xs).any isMxcsrInitCall = false := by
+  simp [List.any_cons, hx, hxs]
+
+private theorem isMxcsr_list_false {xs : List Shell.Instr}
+    (h : xs.any isMxcsrInitCall = false) :
+    xs.toArray.any isMxcsrInitCall = false := by
+  cases ha : xs.toArray.any isMxcsrInitCall with
+  | false => rfl
+  | true =>
+      obtain ⟨i, hi, hti⟩ := Array.any_eq_true.mp ha
+      have hmem : xs.toArray[i]'hi ∈ xs := List.getElem_mem hi
+      rw [List.any_eq_false] at h
+      exact False.elim (h _ hmem hti)
+
+private theorem isSafe_movI (r : GPR) (v : Nat) : isSafeNonMxcsrInstr (movI r v) = true := isSafe_mov ..
+private theorem isSafe_movR (d s : GPR) : isSafeNonMxcsrInstr (movR d s) = true := isSafe_mov ..
+private theorem isSafe_ld' (d : GPR) (a : MemAddr) : isSafeNonMxcsrInstr (ld d a) = true := isSafe_ld ..
+private theorem isSafe_ld32 (d : GPR) (a : MemAddr) : isSafeNonMxcsrInstr (ld32 d a) = true := isSafe_ld ..
+private theorem isSafe_ld8 (d : GPR) (a : MemAddr) : isSafeNonMxcsrInstr (ld8 d a) = true := isSafe_ld ..
+private theorem isSafe_st' (a : MemAddr) (s : GPR) : isSafeNonMxcsrInstr (st a s) = true := isSafe_st ..
+private theorem isSafe_st8 (a : MemAddr) (s : GPR) : isSafeNonMxcsrInstr (st8 a s) = true := isSafe_st ..
+private theorem isSafe_addI (r : GPR) (v : Nat) : isSafeNonMxcsrInstr (addI r v) = true := isSafe_alu ..
+private theorem isSafe_subI (r : GPR) (v : Nat) : isSafeNonMxcsrInstr (subI r v) = true := isSafe_alu ..
+private theorem isSafe_addR (d s : GPR) : isSafeNonMxcsrInstr (addR d s) = true := isSafe_alu ..
+private theorem isSafe_subR (d s : GPR) : isSafeNonMxcsrInstr (subR d s) = true := isSafe_alu ..
+private theorem isSafe_xorR (d s : GPR) : isSafeNonMxcsrInstr (xorR d s) = true := isSafe_alu ..
+private theorem isSafe_imulR (d s : GPR) : isSafeNonMxcsrInstr (imulR d s) = true := isSafe_imul ..
+private theorem isSafe_shlI (r : GPR) (n : Nat) : isSafeNonMxcsrInstr (shlI r n) = true := rfl
+private theorem isSafe_shrI (r : GPR) (n : Nat) : isSafeNonMxcsrInstr (shrI r n) = true := rfl
+private theorem isSafe_callBlk (b : Nat) : isSafeNonMxcsrInstr (callBlk b) = true := rfl
+
+private theorem isSafe_messageBlock (s : ThreadSpec) (m : ThreadMessage) :
+    (messageBlock s m).instructions.all isSafeNonMxcsrInstr = true := by
+  unfold messageBlock blk
+  apply isSafe_list_all
+  exact isSafe_cons (isSafe_movI ..) (isSafe_cons (isSafe_movI ..) (isSafe_cons (isSafe_movI ..) isSafe_nil))
+
+private theorem isSafe_syscall : isSafeNonMxcsrInstr .syscall = true := rfl
+private theorem isSafe_ud2 : isSafeNonMxcsrInstr .ud2 = true := rfl
+private theorem isSafe_callExport (s : String) : isSafeNonMxcsrInstr (.callExport s) = true := rfl
+
+local macro "prove_safe_instrs" : tactic =>
+  `(tactic| (
+    apply isSafe_list_all
+    simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true,
+      isSafe_movI, isSafe_movR, isSafe_ld', isSafe_ld32, isSafe_ld8, isSafe_st', isSafe_st8,
+      isSafe_addI, isSafe_subI, isSafe_addR, isSafe_subR, isSafe_xorR, isSafe_imulR,
+      isSafe_shlI, isSafe_shrI, isSafe_callBlk, isSafe_lea, isSafe_mov, isSafe_alu,
+      isSafe_ld, isSafe_st, isSafe_syscall, isSafe_ud2, isSafe_callExport, and_self]
+    try decide))
+
+/-- Every instruction in every block of `threadShell s` belongs strictly to the integer-only
+non-FPU opcode subset (never mutating `MXCSR` or x87/AMX state directly), and `ldmxcsrStubBytes`
+is the sole `0F AE /2` (`ldmxcsr 0x00001F80`) emitter in the executable. -/
+theorem threadShell_no_inline_mxcsr_mutation (s : ThreadSpec) :
+    (threadShell s).blocks.all (fun b =>
+      b.instructions.all isSafeNonMxcsrInstr) = true := by
+  have hok : ∀ i : Nat, (hi : i < (threadShell s).blocks.size) →
+      ((threadShell s).blocks[i]'hi).instructions.all isSafeNonMxcsrInstr = true := by
+    intro i hi
+    have hlt : i < 92 := hi
+    rcases s with ⟨arity, root, red, redM, L, data, shSz⟩
+    have hred : ∀ m : ReduceMode,
+        (reduceCombineModeInstrs m).all isSafeNonMxcsrInstr = true := by
+      intro m; cases m <;> prove_safe_instrs
+    have hls : ∀ m : ReduceMode,
+        (lsCombineInstrs m).all isSafeNonMxcsrInstr = true := by
+      intro m; cases m <;> prove_safe_instrs
+    match i, hlt with
+    | 38, _ => exact hred _
+    | 89, _ => exact hls _
+    | 66, _ => exact isSafe_messageBlock _ .count
+    | 67, _ => exact isSafe_messageBlock _ .numeral
+    | 68, _ => exact isSafe_messageBlock _ .threads
+    | 69, _ => exact isSafe_messageBlock _ .heap
+    | 70, _ => exact isSafe_messageBlock _ .stack
+    | 71, _ => exact isSafe_messageBlock _ .overflow
+    | 72, _ => exact isSafe_messageBlock _ .trap
+    | 73, _ => exact isSafe_messageBlock _ .abi
+    | 74, _ => exact isSafe_messageBlock _ .notValue
+    | 75, _ => exact isSafe_messageBlock _ .confine
+    | 76, _ => exact isSafe_messageBlock _ .cloneErr
+    | 77, _ => exact isSafe_messageBlock _ .futexErr
+    | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ | 8, _ | 9, _ | 10, _ | 11, _
+    | 12, _ | 13, _ | 14, _ | 15, _ | 16, _ | 17, _ | 18, _ | 19, _ | 20, _ | 21, _
+    | 22, _ | 23, _ | 24, _ | 25, _ | 26, _ | 27, _ | 28, _ | 29, _ | 30, _ | 31, _
+    | 32, _ | 33, _ | 34, _ | 35, _ | 36, _ | 37, _ | 39, _ | 40, _ | 41, _ | 42, _
+    | 43, _ | 44, _ | 45, _ | 46, _ | 47, _ | 48, _ | 49, _ | 50, _ | 51, _ | 52, _
+    | 53, _ | 54, _ | 55, _ | 56, _ | 57, _ | 58, _ | 59, _ | 60, _ | 61, _ | 62, _
+    | 63, _ | 64, _ | 65, _ | 78, _ | 79, _ | 80, _ | 81, _ | 82, _ | 83, _ | 84, _
+    | 85, _ | 86, _ | 87, _ | 88, _ | 90, _ | 91, _ => prove_safe_instrs
+    | _ + 92, hv => exact absurd hv (by omega)
+  rw [Array.all_eq_true]
+  intro i hi
+  exact hok i hi
+
+/-- Both `TB.start` (main thread entry) and `TB.workerRun` (every worker thread entry)
+execute `.callExport mxcsrInitSymbol` (`ldmxcsr 0x1F80`) as instruction `0`. -/
+theorem threadShell_mxcsr_init_at_entries (s : ThreadSpec) :
+    ((threadShell s).blocks[TB.start]'(by rw [threadShell_blocks_size]; decide)).instructions[0]? =
+      some (.callExport mxcsrInitSymbol) ∧
+    ((threadShell s).blocks[TB.workerRun]'(by rw [threadShell_blocks_size]; decide)).instructions[0]? =
+      some (.callExport mxcsrInitSymbol) :=
+  ⟨rfl, rfl⟩
+
+/-- `TB.start` and `TB.workerRun` are the sole call sites of `mxcsrInitSymbol` in `threadShell`
+(provided `s.root ≠ mxcsrInitSymbol`, enforced by `writeChecked`). -/
+theorem threadShell_mxcsr_init_only_at_entries (s : ThreadSpec) (hrootNe : s.root ≠ mxcsrInitSymbol)
+    (idx : Nat) (hi : idx < (threadShell s).blocks.size)
+    (hcall : ((threadShell s).blocks[idx]'hi).instructions.any isMxcsrInitCall = true) :
+    idx = TB.start ∨ idx = TB.workerRun := by
+  have hlt : idx < 92 := hi
+  have hnot : ∀ (v : Nat) (hv : v < 92), v ≠ TB.start → v ≠ TB.workerRun →
+      ((threadShell s).blocks[v]'hv).instructions.any isMxcsrInitCall = false := by
+    intro v hv h0 h16
+    rcases s with ⟨arity, root, red, redM, L, data, shSz⟩
+    have hrootBeq : isMxcsrInitCall (.callExport root) = false := beq_false_of_ne hrootNe
+    have hred : ∀ m : ReduceMode, (reduceCombineModeInstrs m).any isMxcsrInitCall = false := by
+      intro m; cases m <;> apply isMxcsr_list_false <;>
+        repeat (first | exact isMxcsr_cons rfl _ | rfl)
+    have hls : ∀ m : ReduceMode, (lsCombineInstrs m).any isMxcsrInitCall = false := by
+      intro m; cases m <;> apply isMxcsr_list_false <;>
+        repeat (first | exact isMxcsr_cons rfl _ | rfl)
+    have hm : ∀ m : ThreadMessage,
+        (messageBlock { arity, root, reduce := red, reduceMode := redM, layout := L, data, sharedInputSize := shSz } m).instructions.any isMxcsrInitCall = false := by
+      intro m; apply isMxcsr_list_false
+      repeat (first | exact isMxcsr_cons rfl _ | rfl)
+    match v, hv with
+    | 0, _ => exact absurd rfl h0
+    | 16, _ => exact absurd rfl h16
+    | 38, _ => exact hred _
+    | 89, _ => exact hls _
+    | 66, _ => exact hm .count
+    | 67, _ => exact hm .numeral
+    | 68, _ => exact hm .threads
+    | 69, _ => exact hm .heap
+    | 70, _ => exact hm .stack
+    | 71, _ => exact hm .overflow
+    | 72, _ => exact hm .trap
+    | 73, _ => exact hm .abi
+    | 74, _ => exact hm .notValue
+    | 75, _ => exact hm .confine
+    | 76, _ => exact hm .cloneErr
+    | 77, _ => exact hm .futexErr
+    | 18, _ =>
+        apply isMxcsr_list_false
+        dsimp only
+        simp [isMxcsrInitCall, movR, movI, ld, ins, addr]
+        exact hrootNe
+    | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ | 8, _ | 9, _ | 10, _ | 11, _
+    | 12, _ | 13, _ | 14, _ | 15, _ | 17, _ | 19, _ | 20, _ | 21, _ | 22, _ | 23, _
+    | 24, _ | 25, _ | 26, _ | 27, _ | 28, _ | 29, _ | 30, _ | 31, _ | 32, _ | 33, _
+    | 34, _ | 35, _ | 36, _ | 37, _ | 39, _ | 40, _ | 41, _ | 42, _ | 43, _ | 44, _
+    | 45, _ | 46, _ | 47, _ | 48, _ | 49, _ | 50, _ | 51, _ | 52, _ | 53, _ | 54, _
+    | 55, _ | 56, _ | 57, _ | 58, _ | 59, _ | 60, _ | 61, _ | 62, _ | 63, _ | 64, _
+    | 65, _ | 78, _ | 79, _ | 80, _ | 81, _ | 82, _ | 83, _ | 84, _ | 85, _ | 86, _
+    | 87, _ | 88, _ | 90, _ | 91, _ =>
+        apply isMxcsr_list_false
+        repeat (first | exact isMxcsr_cons rfl _ | rfl)
+    | _ + 92, hv => exact absurd hv (by omega)
+  by_cases h0 : idx = TB.start
+  · exact .inl h0
+  · by_cases h16 : idx = TB.workerRun
+    · exact .inr h16
+    · exact False.elim (Bool.noConfusion (hcall.symm.trans (hnot idx hlt h0 h16)))
 
 /-! ## Multi-PHDR ELF64 Independent Reader, Frame & Certified Emitter -/
 
@@ -863,11 +1302,12 @@ def threadHeadersSize (segments : Nat) (hasRodata hasShared : Bool) : Nat :=
 
 /-- Program headers for a multi-thread executable with optional `.rodata` (`PF_R` at `rodataBase`)
 and optional C2 frozen read-only shared input (`PF_R = 4` at `sharedInputBase`, strictly
-non-writable and non-executable). When `shared? = none`, identical to `programHeadersFor`. -/
+non-writable and non-executable). The RX file `PT_LOAD` segment spans `rxFileSize p` so it maps
+both `pl.shell` and the immediately following verified `ldmxcsrStubBytes`. -/
 def threadProgramHeaders (segments : List (Nat × Nat)) (p : Placement)
     (shared? : Option SharedInputPlan := none) :
     List (Nat × Nat × Nat × Nat × Nat × Nat × Nat) :=
-  [(1, 5, 0, fileBase, p.fileSize, p.fileSize, 0x1000)] ++
+  [(1, 5, 0, fileBase, rxFileSize p, rxFileSize p, 0x1000)] ++
     (if p.hasRodata then [(1, 4, p.rodataOffset, rodataBase, p.rodataSize, p.rodataSize, 0x1000)] else []) ++
     (match shared? with
      | some sh => [(1, 4, sh.offset, sharedInputBase, sh.size, sh.size, 0x1000)]
@@ -883,20 +1323,13 @@ def expectedThreadPrograms (segments : List (Nat × Nat)) (p : Placement)
     fun (kind, flags, offset, address, fileSize, memorySize, alignment) =>
       ⟨kind, flags, offset, address, address, fileSize, memorySize, alignment⟩
 
-theorem threadProgramHeaders_none (segments : List (Nat × Nat)) (p : Placement) :
-    threadProgramHeaders segments p none = programHeadersFor segments p := by
-  simp [threadProgramHeaders, programHeadersFor]
-
-theorem expectedThreadPrograms_none (segments : List (Nat × Nat)) (p : Placement) :
-    expectedThreadPrograms segments p none = expectedProgramsFor segments p := by
-  simp [expectedThreadPrograms, expectedProgramsFor, threadProgramHeaders_none]
-
-/-- Complete membership characterization of `threadProgramHeaders`, covering RX file, optional
-`.rodata`, optional C2 `PF_R` shared input, all RW segments, `PT_NOTE`, and `PT_GNU_STACK`. -/
+/-- Complete membership characterization of `threadProgramHeaders`, covering RX file (including
+`ldmxcsrStubBytes`), optional `.rodata`, optional C2 `PF_R` shared input, all RW segments,
+`PT_NOTE`, and `PT_GNU_STACK`. -/
 theorem threadProgramHeaders_mem_iff {segments : List (Nat × Nat)} {p : Placement}
     {shared? : Option SharedInputPlan} {h : Nat × Nat × Nat × Nat × Nat × Nat × Nat} :
     h ∈ threadProgramHeaders segments p shared? ↔
-      h = (1, 5, 0, fileBase, p.fileSize, p.fileSize, 0x1000) ∨
+      h = (1, 5, 0, fileBase, rxFileSize p, rxFileSize p, 0x1000) ∨
       (p.hasRodata = true ∧ h = (1, 4, p.rodataOffset, rodataBase, p.rodataSize, p.rodataSize, 0x1000)) ∨
       (∃ sh, shared? = some sh ∧ h = (1, 4, sh.offset, sharedInputBase, sh.size, sh.size, 0x1000)) ∨
       (∃ seg ∈ segments, h = (1, 6, 0, seg.1, 0, seg.2, 0x1000)) ∨
@@ -909,86 +1342,95 @@ theorem threadProgramHeaders_mem_iff {segments : List (Nat × Nat)} {p : Placeme
   cases hro : p.hasRodata <;> cases shared? <;>
     simp [List.mem_append, List.mem_cons, List.mem_map, hseg]
 
-/-- Plan a multi-thread executable with optional C2 frozen read-only shared input `ByteArray`.
-When `normalizeSharedInput sharedInput = none`, delegates identically to `planFor`. -/
+/-- Plan a multi-thread executable with `ldmxcsrStubBytes` (mapped at `mxcsrStubOffset p`) and
+optional C2 frozen read-only shared input `ByteArray`. -/
 def planThreadFor (f : Frame) (parts : ObjectParts) (sharedInput : Option ByteArray := none) :
     Except Error (Plan × Option SharedInputPlan) := do
-  match normalizeSharedInput sharedInput with
-  | none =>
-      let pl ← planFor f parts
-      return (pl, none)
-  | some shBytes =>
-      unless segmentsOk f.segments do throw .segments
-      unless shBytes.size ≤ maxSharedInputBytes &&
-          sharedInputBase + alignUp shBytes.size 0x1000 ≤ sharedInputEnd do
-        throw (.tooLarge shBytes.size)
-      let roSize := (parts.rodata.map ByteArray.size).getD 0
-      let hasRodata := decide (0 < roSize)
-      let noteOffset := threadHeadersSize f.segments.length hasRodata true
-      let textOffset := alignUp (noteOffset + parts.note.size) 64
-      let rodataOffset := rodataOffsetFor hasRodata (textOffset + parts.text.size)
-      let dataOffset := dataOffsetFor hasRodata (rodataOffset + roSize)
-      let data := f.data (fileBase + dataOffset)
-      let shellOffset := alignUp (dataOffset + data.size) 16
-      let program := f.code (fileBase + dataOffset)
-      let encoded ← (Shell.encode program).mapError Error.shell
-      let placement : Placement :=
-        { noteOffset, noteSize := parts.note.size, textOffset, textSize := parts.text.size,
-          rodataOffset, rodataSize := roSize,
-          dataOffset, dataSize := data.size, shellOffset, shellSize := encoded.text.size }
-      let sharedOffset := alignUp placement.fileSize 0x1000
-      unless f.segments.all (apart placement.fileSize) &&
-          decide (fileBase + placement.fileSize ≤ rodataBase) &&
-          f.segments.all (sharedInputApart shBytes.size) do
-        throw (.tooLarge placement.fileSize)
-      unless !hasRodata || (decide (rodataBase + alignUp roSize 0x1000 ≤ dataBase) &&
-          f.segments.all (rodataApart roSize)) do
-        throw (.tooLarge placement.fileSize)
-      let mut text := encoded.text
-      let mut calls := []
-      for (field, symbol) in encoded.exportCalls do
-        let some target := parts.offsets.lookup symbol | throw (.missingExport symbol)
-        let displacement := Int.ofNat (textOffset + target) - Int.ofNat (shellOffset + field + 4)
-        unless Encode.fitsSigned32 displacement do throw .contract
-        text ← (Encode.patchSigned32 text field displacement).mapError fun _ => .contract
-        calls := calls ++ [{ symbol, field := shellOffset + field, ret := fileBase + shellOffset + field + 4 }]
-      let syscalls := (Shell.syscallOffsets program encoded).map (shellOffset + ·)
-      return ({ placement, shell := text, calls, syscalls },
-              some { offset := sharedOffset, size := shBytes.size })
+  let shNorm := normalizeSharedInput sharedInput
+  let hasShared := shNorm.isSome
+  unless segmentsOk f.segments do throw .segments
+  if let some shBytes := shNorm then
+    unless shBytes.size ≤ maxSharedInputBytes &&
+        sharedInputBase + alignUp shBytes.size 0x1000 ≤ sharedInputEnd do
+      throw (.tooLarge shBytes.size)
+  let roSize := (parts.rodata.map ByteArray.size).getD 0
+  let hasRodata := decide (0 < roSize)
+  let noteOffset := threadHeadersSize f.segments.length hasRodata hasShared
+  let textOffset := alignUp (noteOffset + parts.note.size) 64
+  let rodataOffset := rodataOffsetFor hasRodata (textOffset + parts.text.size)
+  let dataOffset := dataOffsetFor hasRodata (rodataOffset + roSize)
+  let data := f.data (fileBase + dataOffset)
+  let shellOffset := alignUp (dataOffset + data.size) 16
+  let program := f.code (fileBase + dataOffset)
+  let encoded ← (Shell.encode program).mapError Error.shell
+  let placement : Placement :=
+    { noteOffset, noteSize := parts.note.size, textOffset, textSize := parts.text.size,
+      rodataOffset, rodataSize := roSize,
+      dataOffset, dataSize := data.size, shellOffset, shellSize := encoded.text.size }
+  let rxSize := rxFileSize placement
+  unless f.segments.all (apart rxSize) &&
+      decide (fileBase + rxSize ≤ rodataBase) do
+    throw (.tooLarge rxSize)
+  if let some shBytes := shNorm then
+    unless f.segments.all (sharedInputApart shBytes.size) do
+      throw (.tooLarge shBytes.size)
+  unless !hasRodata || (decide (rodataBase + alignUp roSize 0x1000 ≤ dataBase) &&
+      f.segments.all (rodataApart roSize)) do
+    throw (.tooLarge rxSize)
+  let mut text := encoded.text
+  let mut calls := []
+  for (field, symbol) in encoded.exportCalls do
+    let targetAbs :=
+      if symbol == mxcsrInitSymbol then some (mxcsrStubOffset placement)
+      else (parts.offsets.lookup symbol).map (textOffset + ·)
+    let some targetFile := targetAbs | throw (.missingExport symbol)
+    let displacement := Int.ofNat targetFile - Int.ofNat (shellOffset + field + 4)
+    unless Encode.fitsSigned32 displacement do throw .contract
+    text ← (Encode.patchSigned32 text field displacement).mapError fun _ => .contract
+    calls := calls ++ [{ symbol, field := shellOffset + field, ret := fileBase + shellOffset + field + 4 }]
+  let syscalls := (Shell.syscallOffsets program encoded).map (shellOffset + ·)
+  let shPlan? := shNorm.map fun shBytes =>
+    { offset := alignUp rxSize 0x1000, size := shBytes.size }
+  return ({ placement, shell := text, calls, syscalls }, shPlan?)
 
-/-- Assemble a multi-thread executable with optional C2 read-only shared input segment appended
-on a 4 KiB page boundary strictly past the RX file `PT_LOAD`. -/
+/-- Assemble a multi-thread executable with `ldmxcsrStubBytes` placed right after `pl.shell`
+and optional C2 read-only shared input segment appended on a 4 KiB page boundary strictly past
+the RX file `PT_LOAD`. -/
 def assembleThreadFor (f : Frame) (parts : ObjectParts) (pl : Plan)
     (shared? : Option (SharedInputPlan × ByteArray) := none) : ByteArray :=
+  let p := pl.placement
+  let hasShared := shared?.isSome
+  let shPlan? := shared?.map Prod.fst
+  let headers := headerBytesFor (threadProgramCount f.segments.length p.hasRodata hasShared) p ++
+    (threadProgramHeaders f.segments p shPlan?).flatMap programHeaderBytes
+  let withNote := padTo headers p.noteOffset ++ parts.note.toList
+  let withText := padTo withNote p.textOffset ++ parts.text.toList
+  let withRodata := match parts.rodata with
+    | some ro => if 0 < ro.size then padTo withText p.rodataOffset ++ ro.toList else withText
+    | none => withText
+  let withData := padTo withRodata p.dataOffset ++ (f.data (fileBase + p.dataOffset)).toList
+  let withShell := padTo withData p.shellOffset ++ pl.shell.toList
+  let withStub := withShell ++ ldmxcsrStubBytes.toList
   match shared? with
-  | none => assembleFor f parts pl
+  | none => ⟨withStub.toArray⟩
   | some (shPlan, shBytes) =>
-      let p := pl.placement
-      let headers := headerBytesFor (threadProgramCount f.segments.length p.hasRodata true) p ++
-        (threadProgramHeaders f.segments p (some shPlan)).flatMap programHeaderBytes
-      let withNote := padTo headers p.noteOffset ++ parts.note.toList
-      let withText := padTo withNote p.textOffset ++ parts.text.toList
-      let withRodata := match parts.rodata with
-        | some ro => if 0 < ro.size then padTo withText p.rodataOffset ++ ro.toList else withText
-        | none => withText
-      let withData := padTo withRodata p.dataOffset ++ (f.data (fileBase + p.dataOffset)).toList
-      let withShell := padTo withData p.shellOffset ++ pl.shell.toList
-      let withShared := padTo withShell shPlan.offset ++ shBytes.toList
-      ⟨withShared.toArray⟩
+      ⟨(padTo withStub shPlan.offset ++ shBytes.toList).toArray⟩
 
-/-- Check that the optional C2 read-only shared input `PT_LOAD` placement, bounds, zero gap,
-and byte slice match `sharedInput` exactly. -/
+/-- Check that the RX stub bound and optional C2 read-only shared input `PT_LOAD` placement,
+bounds, zero gap, and byte slice match `sharedInput` exactly. -/
 def sharedInputMatches (segments : List (Nat × Nat)) (sharedInput : Option ByteArray)
     (sharedPlan? : Option SharedInputPlan) (p : Placement) (bytes : ByteArray) : Bool :=
   match normalizeSharedInput sharedInput, sharedPlan? with
-  | none, none => bytes.size == p.fileSize
+  | none, none =>
+      bytes.size == rxFileSize p &&
+      decide (fileBase + rxFileSize p ≤ rodataBase)
   | some shBytes, some sh =>
       decide (0 < sh.size) &&
-      sh.offset == alignUp p.fileSize 0x1000 &&
+      sh.offset == alignUp (rxFileSize p) 0x1000 &&
       sh.offset % 0x1000 == 0 &&
       bytes.size == sh.offset + sh.size &&
-      zerosBetween bytes p.fileSize sh.offset &&
-      decide (fileBase + p.fileSize ≤ rodataBase) &&
+      zerosBetween bytes (rxFileSize p) sh.offset &&
+      decide (fileBase + rxFileSize p ≤ rodataBase) &&
       (!p.hasRodata || decide (rodataBase + alignUp p.rodataSize 0x1000 ≤ dataBase)) &&
       decide (sharedInputBase + alignUp sh.size 0x1000 ≤ sharedInputEnd) &&
       segments.all (sharedInputApart sh.size) &&
@@ -999,14 +1441,16 @@ def sharedInputMatches (segments : List (Nat × Nat)) (sharedInput : Option Byte
 def SharedInputValid (segments : List (Nat × Nat)) (sharedInput : Option ByteArray)
     (sharedPlan? : Option SharedInputPlan) (p : Placement) (bytes : ByteArray) : Prop :=
   match normalizeSharedInput sharedInput, sharedPlan? with
-  | none, none => bytes.size = p.fileSize
+  | none, none =>
+      bytes.size = rxFileSize p ∧
+      fileBase + rxFileSize p ≤ rodataBase
   | some shBytes, some sh =>
       0 < sh.size ∧
-      sh.offset = alignUp p.fileSize 0x1000 ∧
+      sh.offset = alignUp (rxFileSize p) 0x1000 ∧
       sh.offset % 0x1000 = 0 ∧
       bytes.size = sh.offset + sh.size ∧
-      zerosBetween bytes p.fileSize sh.offset = true ∧
-      fileBase + p.fileSize ≤ rodataBase ∧
+      zerosBetween bytes (rxFileSize p) sh.offset = true ∧
+      fileBase + rxFileSize p ≤ rodataBase ∧
       (p.hasRodata = true → rodataBase + alignUp p.rodataSize 0x1000 ≤ dataBase) ∧
       sharedInputBase + alignUp sh.size 0x1000 ≤ sharedInputEnd ∧
       segments.all (sharedInputApart sh.size) = true ∧
@@ -1021,7 +1465,8 @@ theorem sharedInputMatches_sound {segments : List (Nat × Nat)} {sharedInput : O
   unfold SharedInputValid
   cases hnorm : normalizeSharedInput sharedInput <;> cases hsp : sharedPlan? <;>
     simp only [hnorm, hsp] at h ⊢
-  · exact beq_iff_eq.mp h
+  · simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+    exact h
   · simp at h
   · simp at h
   · rename_i shBytes sh
@@ -1034,7 +1479,16 @@ theorem sharedInputMatches_sound {segments : List (Nat × Nat)} {sharedInput : O
     · rw [hpr] at hfalse; cases hfalse
     · exact hle
 
-/-- Full structural check of a multi-thread ELF64 file with optional C2 read-only shared input. -/
+/-- Verify that a `call rel32` lands on `ldmxcsrStubBytes` (for `mxcsrInitSymbol`) or on the
+object's exported symbol offset (for `cx_init` and `cx_<root>`). -/
+def callLandsThread (object bytes : ByteArray) (p : Placement) (c : Call) : Bool :=
+  if c.symbol == mxcsrInitSymbol then
+    Read.callTarget bytes fileBase c.field == some ((fileBase + mxcsrStubOffset p : Nat) : Int)
+  else
+    callLands object bytes p c
+
+/-- Full structural check of a multi-thread ELF64 file including `ldmxcsrStubBytes`, optional
+C2 read-only shared input, and all `call rel32` landing addresses. -/
 def checkThreadForWith (f : Frame) (object : ByteArray) (pl : Plan)
     (sharedInput : Option ByteArray) (sharedPlan? : Option SharedInputPlan) (bytes : ByteArray) : Bool :=
   let p := pl.placement
@@ -1049,11 +1503,13 @@ def checkThreadForWith (f : Frame) (object : ByteArray) (pl : Plan)
       rodataMatches f.segments parsed p bytes &&
       ELFRead.slice bytes p.dataOffset p.dataSize == some (f.data (fileBase + p.dataOffset)) &&
       ELFRead.slice bytes p.shellOffset p.shellSize == some pl.shell &&
-      pl.calls.map (·.symbol) == f.exports &&
-      pl.calls.all (callLands object bytes p)
+      ELFRead.slice bytes (mxcsrStubOffset p) ldmxcsrStubBytes.size == some ldmxcsrStubBytes &&
+      pl.calls.map (·.symbol) == expectedThreadCalls f.exports &&
+      pl.calls.all (callLandsThread object bytes p)
   | _, _ => false
 
-/-- Facts established by `checkThreadForWith`, including verified C2 `PF_R` shared input segment. -/
+/-- Facts established by `checkThreadForWith`, including verified `ldmxcsrStubBytes` and C2
+`PF_R` shared input segment. -/
 structure FieldsThreadWith (f : Frame) (object : ByteArray) (pl : Plan)
     (sharedInput : Option ByteArray) (sharedPlan? : Option SharedInputPlan) (bytes : ByteArray) : Prop where
   header : ∃ view, parseMultiPhdr bytes = some view ∧
@@ -1067,9 +1523,13 @@ structure FieldsThreadWith (f : Frame) (object : ByteArray) (pl : Plan)
   data : ELFRead.slice bytes pl.placement.dataOffset pl.placement.dataSize =
     some (f.data (fileBase + pl.placement.dataOffset))
   shell : ELFRead.slice bytes pl.placement.shellOffset pl.placement.shellSize = some pl.shell
-  calls : pl.calls.map (·.symbol) = f.exports
-  lands : ∀ c ∈ pl.calls, ∃ offset, ELF.symbol? object c.symbol = some offset ∧
-    Read.callTarget bytes fileBase c.field = some ((fileBase + pl.placement.textOffset + offset : Nat) : Int)
+  mxcsrStub : ELFRead.slice bytes (mxcsrStubOffset pl.placement) ldmxcsrStubBytes.size = some ldmxcsrStubBytes
+  calls : pl.calls.map (·.symbol) = expectedThreadCalls f.exports
+  lands : ∀ c ∈ pl.calls,
+    (c.symbol = mxcsrInitSymbol ∧
+      Read.callTarget bytes fileBase c.field = some ((fileBase + mxcsrStubOffset pl.placement : Nat) : Int)) ∨
+    (∃ offset, ELF.symbol? object c.symbol = some offset ∧
+      Read.callTarget bytes fileBase c.field = some ((fileBase + pl.placement.textOffset + offset : Nat) : Int))
 
 theorem checkThreadForWith_sound {f : Frame} {object : ByteArray} {pl : Plan}
     {sharedInput : Option ByteArray} {sharedPlan? : Option SharedInputPlan} {bytes : ByteArray}
@@ -1079,16 +1539,25 @@ theorem checkThreadForWith_sound {f : Frame} {object : ByteArray} {pl : Plan}
   split at h
   · rename_i view parsed hv ho
     simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hh, hp⟩, hshIn⟩, hg⟩, _⟩, ht⟩, hro⟩, hd⟩, hsh⟩, hc⟩, hl⟩ := h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hh, hp⟩, hshIn⟩, hg⟩, _⟩, ht⟩, hro⟩, hd⟩, hsh⟩, hmx⟩, hc⟩, hl⟩ := h
     refine ⟨⟨view, hv, hh, hp⟩, sharedInputMatches_sound hshIn, hg, ⟨parsed, ho, ht⟩,
-      rodataMatches_sound ho hro, hd, hsh, hc, ?_⟩
+      rodataMatches_sound ho hro, hd, hsh, hmx, hc, ?_⟩
     intro c hm
-    have := hl c hm
-    unfold callLands at this
-    split at this
-    · rename_i offset hsym
-      exact ⟨offset, hsym, by simpa using this⟩
-    · simp at this
+    have hlc := hl c hm
+    unfold callLandsThread at hlc
+    by_cases hsym : c.symbol = mxcsrInitSymbol
+    · left
+      have hbeq : (c.symbol == mxcsrInitSymbol) = true := beq_iff_eq.mpr hsym
+      simp only [hbeq, ↓reduceIte, beq_iff_eq] at hlc
+      exact ⟨hsym, hlc⟩
+    · right
+      have hbeq : (c.symbol == mxcsrInitSymbol) = false := beq_false_of_ne hsym
+      simp only [hbeq, Bool.false_eq_true, ↓reduceIte] at hlc
+      unfold callLands at hlc
+      split at hlc
+      · rename_i offset hoff
+        exact ⟨offset, hoff, by simpa using hlc⟩
+      · simp at hlc
   · simp at h
 
 /-- A checked multi-PHDR executable of frame `f` for `object` with optional C2 shared input. -/
@@ -1129,6 +1598,9 @@ structure ThreadInput where
   arity : Nat
   /-- Reduction across worker results (`sum` or `xor`). -/
   reduce : ReduceOp := .sum
+  /-- Optional generalized reduction mode (`leftSplit` tree or exact integer quire);
+  defaults to `reduce.toMode`. -/
+  reduceMode : Option ReduceMode := none
   /-- Disjoint multi-thread memory layout. -/
   layout : ThreadLayout := {}
   /-- Optional C2 frozen read-only shared input `ByteArray` mapped `PF_R` at `sharedInputBase`
@@ -1147,49 +1619,62 @@ def ThreadInput.frame (input : ThreadInput) : Frame where
   data := threadDataBytes input.arity
   code := fun data =>
     threadShell { arity := input.arity, root := input.root, reduce := input.reduce,
-                  layout := input.layout, data, sharedInputSize := input.sharedInputSize }
+                  reduceMode := input.reduceMode, layout := input.layout, data,
+                  sharedInputSize := input.sharedInputSize }
   exports := [initSymbol, input.root]
   segments := input.layout.segments
 
+/-- Shell byte-decode check for `ThreadShell` resolving `mxcsrInitSymbol` to `ldmxcsrStubBytes`
+and all object exports via `exportAt`. -/
+def threadShellOk (f : Frame) (object : ByteArray) (pl : Plan) (bytes : ByteArray) : Bool :=
+  Shell.check (f.code (fileBase + pl.placement.dataOffset)) bytes pl.placement.shellOffset
+    (threadExportAt object pl.placement)
+
 /-- A certified standalone multi-core ELF64 executable:
 - ELF64 headers, separate per-thread stack/heap `PT_LOAD` segments (with unmapped 4 KiB MMU
-  guard pages), `.text`, `.rodata`, optional C2 read-only `PF_R` shared input segment at
-  `sharedInputBase`, and patched `call rel32` displacements verified by
+  guard pages), `.text`, `.rodata`, `ldmxcsrStubBytes` (`0x1F80`), optional C2 read-only `PF_R`
+  shared input segment at `sharedInputBase`, and patched `call rel32` displacements verified by
   `writeThreadForWith` (`FieldsThreadWith`);
 - `2 ≤ input.arity ≤ 5` and `input.layout.check = true`;
 - Every call return address lies between `.text` and `dataBase`;
-- Every x86-64 instruction, branch target, `syscall`, and export call byte-decoded and verified
-  by `Shell.check_sound` (`Shell.Valid`). -/
+- Every x86-64 instruction, branch target, `syscall`, and export/`__ixcc_ldmxcsr` call
+  byte-decoded and verified by `Shell.check_sound` (`Shell.Valid`). -/
 structure Certified (input : ThreadInput) where
   checked : ThreadCheckedWith input.frame input.object input.sharedInput
   arityOk : 2 ≤ input.arity ∧ input.arity ≤ 5
   layoutOk : input.layout.check = true
+  rootNotMxcsr : input.root ≠ mxcsrInitSymbol
   callsInText : ∀ c ∈ checked.plan.calls,
     fileBase + checked.plan.placement.textOffset + checked.plan.placement.textSize ≤ c.ret ∧
     c.ret < dataBase
   shell : Shell.Valid (input.frame.code (fileBase + checked.plan.placement.dataOffset))
-    checked.bytes checked.plan.placement.shellOffset (exportAt input.object checked.plan.placement)
+    checked.bytes checked.plan.placement.shellOffset
+    (threadExportAt input.object checked.plan.placement)
 
 /-- Build and formally certify a standalone multi-core Linux x86-64 ELF64 executable from
-any compiled IxCC worker `.o` (with optional C2 read-only shared input `ByteArray`).
-Refuses invalid arity, invalid layout, oversized shared input, missing exports, relocations,
-or any structural/byte-decoding check failure. -/
+any compiled IxCC worker `.o` (with `ldmxcsr 0x1F80` in both `TB.start` and `TB.workerRun`,
+advisory `madvise(MADV_HUGEPAGE)` on arenas `≥ 2 MiB`, and optional C2 read-only shared input
+`ByteArray`). Refuses invalid arity, invalid layout, oversized shared input, missing exports,
+relocations, or any structural/byte-decoding check failure. -/
 def writeChecked (input : ThreadInput) : Except Error (Certified input) :=
   if ha : 2 ≤ input.arity ∧ input.arity ≤ 5 then
     if hL : input.layout.check = true then
-      match writeThreadForWith input.frame input.object input.sharedInput with
-      | .error e => .error e
-      | .ok c =>
-          if hc : ∀ call ∈ c.plan.calls,
-              fileBase + c.plan.placement.textOffset + c.plan.placement.textSize ≤ call.ret ∧
-              call.ret < dataBase then
-            if hs : shellOk input.frame input.object c.plan c.bytes = true then
-              .ok { checked := c, arityOk := ha, layoutOk := hL,
-                    callsInText := hc, shell := Shell.check_sound hs }
+      if hr : input.root ≠ mxcsrInitSymbol then
+        match writeThreadForWith input.frame input.object input.sharedInput with
+        | .error e => .error e
+        | .ok c =>
+            if hc : ∀ call ∈ c.plan.calls,
+                fileBase + c.plan.placement.textOffset + c.plan.placement.textSize ≤ call.ret ∧
+                call.ret < dataBase then
+              if hs : threadShellOk input.frame input.object c.plan c.bytes = true then
+                .ok { checked := c, arityOk := ha, layoutOk := hL, rootNotMxcsr := hr,
+                      callsInText := hc, shell := Shell.check_sound hs }
+              else
+                .error .invalidExecutable
             else
-              .error .invalidExecutable
-          else
-            .error .contract
+              .error .contract
+      else
+        .error .contract
     else
       .error .layout
   else

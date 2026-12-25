@@ -98,6 +98,17 @@ lean_lib IxMP where
   roots := #[`IxMP]
   globs := #[.andSubmodules `IxMP]
 
+/- IxFP, the single-carrier deterministic IEEE-754 and ML floating-point library (`IxFP/`):
+its specification `IxFP.Spec` imports nothing beyond Lean's `Init` (checked at build time by
+`IxCCTests.Fences.IxFPGuards`); the word layer `IxFP.Word` provides pure `UInt64`/`UInt32`
+SoftFloat proved equivalent to `IxFP.Spec`; `IxFP.Transcendental` provides branchless pure-Lean
+FMA polynomials and CORE-MATH `expf`; and `IxFP.Bridge` aligns bit patterns and `TensorDType`
+codes with `IxCC` and `crates/ixon/src/tensor_blob.rs`. Every module under `IxFP/` is built
+with it. -/
+lean_lib IxFP where
+  roots := #[`IxFP]
+  globs := #[.andSubmodules `IxFP]
+
 lean_exe «translate-dump» where
   root := `IxCCTranslate.Tools.DumpMain
 

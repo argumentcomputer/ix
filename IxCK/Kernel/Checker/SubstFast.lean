@@ -451,9 +451,330 @@ def instantiateListClosedGo0FO (vs : List (Expr md)) (e : Expr md) : Expr md :=
     | .lit _ => e
     | .proj s i sub => .proj s i (instantiateListClosedGo0FO vs sub)
 
+/-! ## Okasaki skew-binary random-access list (`SkewRAL` / `SubstRAL`)
+
+Pure, total, structurally-recursive / tail-recursive skew-binary random-access
+list supporting:
+* `empty`, `cons`, `head?`, `tail`: `O(1)` worst-case;
+* `lookup?`, `lookupRes`, `lookupOrBvar`, `lookupOrBvar0`: `O(log L)` time and
+  `O(1)` stack depth (tail-recursive spine and tree descent, zero stack overflow
+  even at binder depth `L = 2^24`);
+* `drop` / `shift`: `O(log L)` worst-case (skips complete `2^(h+1) - 1` trees in
+  one step);
+* `ofListRev` / `ofList`: `O(n)` tail-recursive (`O(1)` stack depth).
+
+Exact equivalence theorems with `List` / `Expr.instantiateList` live in
+`IxCK/Kernel/Verify/SubstFast.lean`. -/
+
+/-- Complete binary leaf-value tree used in `SkewRAL` (`w = 2^(h+1) - 1`). -/
+inductive SkewTree (α : Type u) where
+  | leaf (x : α)
+  | node (x : α) (l r : SkewTree α)
+  deriving Inhabited
+
+namespace SkewTree
+
+/-- Preorder list representation of a `SkewTree`. -/
+def toList : SkewTree α → List α
+  | .leaf x => [x]
+  | .node x l r => x :: (l.toList ++ r.toList)
+
+/-- Node count of a `SkewTree`. -/
+def count : SkewTree α → Nat
+  | .leaf _ => 1
+  | .node _ l r => 1 + l.count + r.count
+
+/-- Height (max depth in edges from root to leaf; `0` for `leaf`). -/
+def height : SkewTree α → Nat
+  | .leaf _ => 0
+  | .node _ l r => 1 + natMaxFO l.height r.height
+
+/-- Tail-recursive `O(log w)` lookup inside a complete binary tree of weight `w`
+(`O(1)` stack depth). -/
+def lookup? (w : Nat) : SkewTree α → Nat → Option α
+  | .leaf x, i => if Nat.beq i 0 then some x else none
+  | .node x l r, i =>
+    match i with
+    | 0 => some x
+    | i' + 1 =>
+      let half := w / 2
+      if Nat.blt i' half then lookup? half l i'
+      else lookup? half r (i' - half)
+
+/-- Persistent `O(log w)` point update inside a complete binary tree of weight `w`. -/
+def update? (w : Nat) : SkewTree α → Nat → α → Option (SkewTree α)
+  | .leaf _, i, v => if Nat.beq i 0 then some (.leaf v) else none
+  | .node x l r, i, v =>
+    match i with
+    | 0 => some (.node v l r)
+    | i' + 1 =>
+      let half := w / 2
+      if Nat.blt i' half then
+        match update? half l i' v with
+        | some l' => some (.node x l' r)
+        | none => none
+      else
+        match update? half r (i' - half) v with
+        | some r' => some (.node x l r')
+        | none => none
+
+end SkewTree
+
+/-- Okasaki skew-binary random-access list: spine of `(weight, tree)` digits where
+weights follow the skew-binary number system (`w = 2^k - 1`, at most the front
+two weights equal, strictly increasing thereafter). -/
+inductive SkewRAL (α : Type u) where
+  | nil
+  | digit (w : Nat) (t : SkewTree α) (rest : SkewRAL α)
+  deriving Inhabited
+
+namespace SkewRAL
+
+/-- Empty skew-binary RAL (`O(1)`). -/
+@[inline] def empty : SkewRAL α := .nil
+
+/-- Exact list representation of a `SkewRAL` (head at index `0`). -/
+def toList : SkewRAL α → List α
+  | .nil => []
+  | .digit _ t rest => t.toList ++ rest.toList
+
+/-- Number of digits (trees) along the spine (`≤ log₂(L + 1)`). -/
+def spineLen : SkewRAL α → Nat
+  | .nil => 0
+  | .digit _ _ rest => 1 + rest.spineLen
+
+/-- Maximum tree height across all digits (`≤ log₂(L + 1) - 1`). -/
+def maxTreeHeight : SkewRAL α → Nat
+  | .nil => 0
+  | .digit _ t rest => natMaxFO t.height rest.maxTreeHeight
+
+/-- Total weight sum stored on the spine (`O(log L)`). -/
+def totalWeight : SkewRAL α → Nat
+  | .nil => 0
+  | .digit w _ rest => w + rest.totalWeight
+
+/-- `O(1)` worst-case prepend (`cons`). -/
+@[inline] def cons (x : α) : SkewRAL α → SkewRAL α
+  | .digit w1 t1 (.digit w2 t2 rest) =>
+    if Nat.beq w1 w2 then .digit (1 + w1 + w2) (.node x t1 t2) rest
+    else .digit 1 (.leaf x) (.digit w1 t1 (.digit w2 t2 rest))
+  | s => .digit 1 (.leaf x) s
+
+/-- `O(1)` worst-case head lookup. -/
+@[inline] def head? : SkewRAL α → Option α
+  | .nil => none
+  | .digit _ (.leaf x) _ => some x
+  | .digit _ (.node x _ _) _ => some x
+
+/-- `O(1)` worst-case tail. -/
+@[inline] def tail : SkewRAL α → SkewRAL α
+  | .nil => .nil
+  | .digit _ (.leaf _) rest => rest
+  | .digit w (.node _ l r) rest =>
+    let half := w / 2
+    .digit half l (.digit half r rest)
+
+/-- Tail-recursive `O(log L)` lookup (`O(1)` stack depth). -/
+def lookup? : SkewRAL α → Nat → Option α
+  | .nil, _ => none
+  | .digit w t rest, i =>
+    if Nat.blt i w then SkewTree.lookup? w t i
+    else lookup? rest (i - w)
+
+/-- Persistent `O(log L)` point update. -/
+def update? : SkewRAL α → Nat → α → Option (SkewRAL α)
+  | .nil, _, _ => none
+  | .digit w t rest, i, v =>
+    if Nat.blt i w then
+      match SkewTree.update? w t i v with
+      | some t' => some (.digit w t' rest)
+      | none => none
+    else
+      match update? rest (i - w) v with
+      | some rest' => some (.digit w t rest')
+      | none => none
+
+/-- Tail-recursive `O(log w)` drop inside one `SkewTree`, prepending surviving
+right-hand subtrees onto `rest` (`O(1)` stack depth). -/
+def dropTree (k w : Nat) : SkewTree α → SkewRAL α → SkewRAL α
+  | .leaf x, rest => if Nat.beq k 0 then .digit w (.leaf x) rest else rest
+  | .node x l r, rest =>
+    match k with
+    | 0 => .digit w (.node x l r) rest
+    | k' + 1 =>
+      let half := w / 2
+      if Nat.blt k' half then dropTree k' half l (.digit half r rest)
+      else dropTree (k' - half) half r rest
+
+/-- `O(log L)` drop of the first `k` bindings (`shift`), skipping complete trees
+and whole left subtrees in one step each (`O(1)` stack depth). -/
+def drop (k : Nat) : SkewRAL α → SkewRAL α
+  | .nil => .nil
+  | .digit w t rest =>
+    if Nat.beq k 0 then .digit w t rest
+    else if Nat.ble w k then drop (k - w) rest
+    else dropTree k w t rest
+
+/-- Tail-recursive `O(n)` builder from a reversed list (`ofListRev xs acc`
+represents `xs.reverse ++ acc.toList`, `O(1)` stack depth). -/
+def ofListRev : List α → SkewRAL α → SkewRAL α
+  | [], acc => acc
+  | x :: xs, acc => ofListRev xs (acc.cons x)
+
+/-- `O(n)` tail-recursive builder preserving list order (`(ofList xs).toList = xs`). -/
+@[inline] def ofList (xs : List α) : SkewRAL α :=
+  ofListRev xs.reverse .nil
+
+/-- Measure `(spineSteps, treeSteps)` for looking up `i` (diagnostic / test helper). -/
+def lookupStepsTree (w : Nat) : SkewTree α → Nat → Nat → Nat
+  | .leaf _, _, acc => acc + 1
+  | .node _ l r, i, acc =>
+    match i with
+    | 0 => acc + 1
+    | i' + 1 =>
+      let half := w / 2
+      if Nat.blt i' half then lookupStepsTree half l i' (acc + 1)
+      else lookupStepsTree half r (i' - half) (acc + 1)
+
+def lookupSteps : SkewRAL α → Nat → Nat → Nat
+  | .nil, _, acc => acc
+  | .digit w t rest, i, acc =>
+    if Nat.blt i w then lookupStepsTree w t i (acc + 1)
+    else lookupSteps rest (i - w) (acc + 1)
+
+end SkewRAL
+
+/-- Okasaki skew-binary random-access substitution environment with cached `O(1)`
+length (for `O(1)` past-the-end de Bruijn index offset and `O(log L)` lookup/shift). -/
+structure SubstRAL (α : Type u) where
+  len  : Nat
+  data : SkewRAL α
+  deriving Inhabited
+
+namespace SubstRAL
+
+@[inline] def empty : SubstRAL α := ⟨0, .nil⟩
+
+@[inline] def isEmpty (s : SubstRAL α) : Bool := Nat.beq s.len 0
+
+@[inline] def toList (s : SubstRAL α) : List α := s.data.toList
+
+@[inline] def cons (x : α) (s : SubstRAL α) : SubstRAL α :=
+  ⟨s.len + 1, s.data.cons x⟩
+
+@[inline] def head? (s : SubstRAL α) : Option α := s.data.head?
+
+@[inline] def tail (s : SubstRAL α) : SubstRAL α :=
+  ⟨s.len - 1, s.data.tail⟩
+
+/-- `O(log L)` lookup returning `Option α` (`O(1)` stack depth). -/
+@[inline] def lookup? (s : SubstRAL α) (i : Nat) : Option α :=
+  s.data.lookup? i
+
+/-- `O(log L)` shift dropping the first `k` bindings (`O(1)` stack depth). -/
+@[inline] def shift (k : Nat) (s : SubstRAL α) : SubstRAL α :=
+  if Nat.beq k 0 then s
+  else if Nat.ble s.len k then empty
+  else ⟨s.len - k, s.data.drop k⟩
+
+/-- Persistent `O(log L)` update. -/
+@[inline] def update? (s : SubstRAL α) (i : Nat) (v : α) : Option (SubstRAL α) :=
+  match s.data.update? i v with
+  | some d' => some ⟨s.len, d'⟩
+  | none => none
+
+/-- Tail-recursive builder from a reversed list (`ofListRev xs acc` prepends
+`xs.reverse` onto `acc`, `O(1)` stack depth). -/
+def ofListRevGo : List α → Nat → SkewRAL α → SubstRAL α
+  | [], n, acc => ⟨n, acc⟩
+  | x :: xs, n, acc => ofListRevGo xs (n + 1) (acc.cons x)
+
+@[inline] def ofListRev (xs : List α) (acc : SubstRAL α := empty) : SubstRAL α :=
+  ofListRevGo xs acc.len acc.data
+
+/-- `O(n)` tail-recursive builder preserving list order (`(ofList xs).toList = xs`). -/
+@[inline] def ofList (xs : List α) : SubstRAL α :=
+  ofListRev xs.reverse empty
+
+/-- `O(log L)` lookup returning `.hit v` or `.miss (i - s.len)` (zero `Option` alloc). -/
+@[inline] def lookupOpt (s : SubstRAL (Expr md)) (i : Nat) : ListNthRes md :=
+  match s.data.lookup? i with
+  | some r => .hit r
+  | none => .miss (i - s.len)
+
+/-- `O(log L)` lookup returning `.bvar (i - s.len)` past the end of `s`. -/
+@[inline] def lookupOrBvar0 (s : SubstRAL (Expr md)) (i : Nat) : Expr md :=
+  match s.data.lookup? i with
+  | some r => r
+  | none => mkBvarCold (i - s.len)
+
+/-- `O(log L)` lookup returning `.bvar (d + (i - s.len))` past the end of `s`. -/
+@[inline] def lookupOrBvar (d : Nat) (s : SubstRAL (Expr md)) (i : Nat) : Expr md :=
+  match s.data.lookup? i with
+  | some r => r
+  | none => mkBvarAddCold d (i - s.len)
+
+/-- Guarded structurally-recursive bulk instantiation for a `bvar`-closed `SubstRAL`
+at depth `d ≥ 1` (`O(1)` closed skip + `O(log L)` `bvar` lookup). -/
+def instClosedGo (vs : SubstRAL (Expr md)) (d : Nat) (e : Expr md) : Expr md :=
+  if Nat.ble (bvarBoundFO e) d then e
+  else
+    match e with
+    | .bvar i =>
+      match vs.data.lookup? (i - d) with
+      | some r => r
+      | none => mkBvarAddCold d (i - d - vs.len)
+    | .fvar _ _ => e
+    | .sort _ => e
+    | .const _ _ => e
+    | .app f a => .app (instClosedGo vs d f) (instClosedGo vs d a)
+    | .lam ty body m => .lam (instClosedGo vs d ty) (instClosedGo vs (d + 1) body) m
+    | .forallE ty body m => .forallE (instClosedGo vs d ty) (instClosedGo vs (d + 1) body) m
+    | .letE ty val body lmeta =>
+      .letE (instClosedGo vs d ty) (instClosedGo vs d val) (instClosedGo vs (d + 1) body) lmeta
+    | .lit _ => e
+    | .proj s i sub => .proj s i (instClosedGo vs d sub)
+
+/-- Specialized `d = 0` guarded bulk instantiation for a `bvar`-closed `SubstRAL`. -/
+def instClosedGo0 (vs : SubstRAL (Expr md)) (e : Expr md) : Expr md :=
+  if Nat.beq (bvarBoundFO e) 0 then e
+  else
+    match e with
+    | .bvar i =>
+      match vs.data.lookup? i with
+      | some r => r
+      | none => mkBvarCold (i - vs.len)
+    | .fvar _ _ => e
+    | .sort _ => e
+    | .const _ _ => e
+    | .app f a => .app (instClosedGo0 vs f) (instClosedGo0 vs a)
+    | .lam ty body m => .lam (instClosedGo0 vs ty) (instClosedGo vs 1 body) m
+    | .forallE ty body m => .forallE (instClosedGo0 vs ty) (instClosedGo vs 1 body) m
+    | .letE ty val body lmeta =>
+      .letE (instClosedGo0 vs ty) (instClosedGo0 vs val) (instClosedGo vs 1 body) lmeta
+    | .lit _ => e
+    | .proj s i sub => .proj s i (instClosedGo0 vs sub)
+
+/-- Guarded bulk instantiation over a `bvar`-closed `SubstRAL` substitution. -/
+@[inline] def instClosed (e : Expr md) (vs : SubstRAL (Expr md)) (d : Nat := 0) : Expr md :=
+  if Nat.beq vs.len 0 then e
+  else match d with
+    | 0 => if Nat.beq (bvarBoundFO e) 0 then e else instClosedGo0 vs e
+    | _ => if Nat.ble (bvarBoundFO e) d then e else instClosedGo vs d e
+
+end SubstRAL
+
+/-- `O(1)`-bounded check that `xs.length > rem` (zero full-list scan). -/
+def listLongerThanFO {α : Type u} : Nat → List α → Bool
+  | _, [] => false
+  | 0, _ :: _ => true
+  | rem + 1, _ :: rest => listLongerThanFO rem rest
+
 /-- Guarded bulk instantiation for a `bvar`-closed replacement list `vs`:
 O(1) short-circuit on `vs = []` or `bvarBoundFO e ≤ d`, dispatching `d = 0`
-directly to zero-`sub_borrow_56` `instantiate1Go0FO` / `instantiateListClosedGo0FO`. -/
+directly to zero-`sub_borrow_56` `instantiate1Go0FO` / `instantiateListClosedGo0FO`,
+and promoting deep replacement spines (`vs.length > 16`) to an Okasaki skew-binary
+`SubstRAL` (`O(log L)` lookup, `O(1)` stack depth). -/
 @[inline] def instantiateListClosedFO (e : Expr md) (vs : List (Expr md))
     (d : Nat := 0) : Expr md :=
   match vs with
@@ -465,13 +786,17 @@ directly to zero-`sub_borrow_56` `instantiate1Go0FO` / `instantiateListClosedGo0
       else
         match rest with
         | [] => instantiate1Go0FO v e
-        | _ :: _ => instantiateListClosedGo0FO vs e
+        | _ :: _ =>
+          if listLongerThanFO 16 rest then SubstRAL.instClosedGo0 (SubstRAL.ofList vs) e
+          else instantiateListClosedGo0FO vs e
     | _ =>
       if Nat.ble (bvarBoundFO e) d then e
       else
         match rest with
         | [] => instantiate1GoFO v d e
-        | _ :: _ => instantiateListClosedGoFO vs d e
+        | _ :: _ =>
+          if listLongerThanFO 16 rest then SubstRAL.instClosedGo (SubstRAL.ofList vs) d e
+          else instantiateListClosedGoFO vs d e
 
 /-- Guarded first-order `Expr.liftLooseBVars`: single top-of-function `bvarBoundFO`
 short-circuit with flat 1-level structural recursion. -/

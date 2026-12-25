@@ -66,16 +66,6 @@ def hHashMul2 : UInt64 := 0x5851f42d4c957f2d
   let y := (x ^^^ (x >>> (29 : UInt64))) * hHashMul2
   hNonZeroHash (y ^^^ (y >>> (31 : UInt64)))
 
-/-- Hash all 63-bit limbs of a `Nat` (handles arbitrary-precision `2^64`/`2^128`/`2^256`
-without low-bit truncation collisions; structural on `fuel`). -/
-def hHashNatLimbs : Nat → Nat → UInt64 → UInt64
-  | 0, _, acc => hNonZeroHash acc
-  | fuel + 1, n, acc =>
-    if Nat.beq n 0 then hNonZeroHash acc
-    else
-      let lo := UInt64.ofNat n &&& hHashMask63
-      hHashNatLimbs fuel (n >>> 63) (hMixHash acc (lo + (1 : UInt64)))
-
 /-- Uncapped full-limb hash of all remaining 63-bit limbs of a `Nat`
 (handles arbitrarily large integers beyond 4,032 bits). -/
 def hHashNatLimbsAll (n : Nat) (acc : UInt64) : UInt64 :=
@@ -88,6 +78,11 @@ decreasing_by
   have hne : n ≠ 0 := by intro hz; subst hz; simp at _h
   rw [Nat.shiftRight_eq_div_pow]
   exact Nat.div_lt_self (Nat.pos_of_ne_zero hne) (by decide)
+
+/-- Legacy 3-arg limb hash entry point forwarding directly to uncapped
+`hHashNatLimbsAll` so zero fuel-capped `Nat` truncation exists in `NativeTypes`. -/
+@[inline] def hHashNatLimbs (_fuel : Nat) (n : Nat) (acc : UInt64) : UInt64 :=
+  hHashNatLimbsAll n acc
 
 /-- Hash a `Nat` into a non-zero 63-bit `UInt64` (O(1) for `< 2^63`, uncapped
 full-limb for arbitrarily large `Nat`). -/
@@ -3173,9 +3168,14 @@ def setRuleBody {md : Mode} : CheckCache md → Key md → Key md → List Level
   | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, rk, ck, us, v =>
     ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb.set rk ck us v, sm, ic⟩
 
+/-- Advance `InternCache` epoch and bound every flat `.packed` `ExprCache`/`AnnotCache`/
+`DefEqCache` table at declaration boundaries (sound by `ExprCache.maybeReset_sound`,
+`AnnotCache.maybeReset_sound`, `DefEqCache.maybeReset_sound`, `InternCache.bump_wf`). -/
 @[inline] def bumpIntern {md : Mode} : CheckCache md → CheckCache md
   | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩ =>
-    ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic.bump⟩
+    ⟨wc.maybeReset 262144, wcc.maybeReset 131072, wf.maybeReset 262144,
+     inf.maybeReset 262144, iio.maybeReset 131072, ann.maybeReset 131072,
+     deq.maybeReset 262144, lvl, cty, cval, rb, sm, ic.bump⟩
 
 @[inline] def internAppC {md : Mode} : CheckCache md → HExpr md → HExpr md → HSubstCacheRes md
   | ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩, f, a =>
@@ -5471,10 +5471,143 @@ def internExpr {md : Mode} (d : DualArena md) : Expr md → DualArena md × Aren
     let (d1, idSub) := d.internExpr sub
     if idSub == notFound32 then (d1, notFound32) else d1.mkProj s i idSub
 
-/-- Intern any `Ix.Kernel.HExpr md` into `DualArena md`. -/
-def internHExpr {md : Mode} (d : DualArena md) (e : HExpr md) : DualArena md × ArenaExprId :=
-  d.internExpr e.toExpr
+/-- Intern any `Ix.Kernel.HExpr md` directly into the ephemeral overlay of `DualArena md`
+without materializing `HExpr.toExpr`. -/
+def internHExprDirect {md : Mode} (d : DualArena md) : HExpr md → DualArena md × ArenaExprId
+  | .bvar _ _ i => d.mkBVar i
+  | .fvar _ _ idx ty =>
+    let (d1, idTy) := d.internHExprDirect ty
+    if idTy == notFound32 then (d1, notFound32) else d1.mkFVar idx idTy
+  | .sort _ _ u =>
+    let (d1, idU) := d.internLevel u
+    if idU == notFound32 then (d1, notFound32) else d1.mkSort idU
+  | .const _ _ k us =>
+    let (d1, ids, ok) := internLevelsList d us (Array.emptyWithCapacity us.length)
+    if !ok then (d1, notFound32) else d1.mkConst k ids
+  | .app _ _ f a =>
+    let (d1, idF) := d.internHExprDirect f
+    if idF == notFound32 then (d1, notFound32)
+    else
+      let (d2, idA) := d1.internHExprDirect a
+      if idA == notFound32 then (d2, notFound32) else d2.mkApp idF idA
+  | .lam _ _ ty b bm =>
+    let (d1, idTy) := d.internHExprDirect ty
+    if idTy == notFound32 then (d1, notFound32)
+    else
+      let (d2, idB) := d1.internHExprDirect b
+      if idB == notFound32 then (d2, notFound32) else d2.mkLam idTy idB bm
+  | .forallE _ _ ty b bm =>
+    let (d1, idTy) := d.internHExprDirect ty
+    if idTy == notFound32 then (d1, notFound32)
+    else
+      let (d2, idB) := d1.internHExprDirect b
+      if idB == notFound32 then (d2, notFound32) else d2.mkForallE idTy idB bm
+  | .letE _ _ ty v b lm =>
+    let (d1, idTy) := d.internHExprDirect ty
+    if idTy == notFound32 then (d1, notFound32)
+    else
+      let (d2, idV) := d1.internHExprDirect v
+      if idV == notFound32 then (d2, notFound32)
+      else
+        let (d3, idB) := d2.internHExprDirect b
+        if idB == notFound32 then (d3, notFound32) else d3.mkLetE idTy idV idB lm
+  | .lit _ _ (.natVal n) => d.mkNatLit n
+  | .lit _ _ (.strVal s) => d.mkStrLit s
+  | .proj _ _ s i sub =>
+    let (d1, idSub) := d.internHExprDirect sub
+    if idSub == notFound32 then (d1, notFound32) else d1.mkProj s i idSub
+
+/-- Intern any `Ix.Kernel.HExpr md` into `DualArena md` (direct, zero `toExpr` blowup). -/
+@[inline] def internHExpr {md : Mode} (d : DualArena md) (e : HExpr md) :
+    DualArena md × ArenaExprId :=
+  d.internHExprDirect e
+
+/-- O(1) per-declaration reset of the ephemeral thread-local overlay (`locLevels`,
+`locExprs`), leaving the long-lived immutable environment region (`envLevels`,
+`envExprs`, `lvlBase32`, `exprBase32`) completely untouched. -/
+@[inline] def resetLocal {md : Mode} (d : DualArena md) (locCap : Nat := 128) : DualArena md :=
+  { d with locLevels := LevelArena.emptyLocal 32, locExprs := ExprArena.empty locCap }
+
+/-- Intern a persistent level directly into the `envLevels` base of a `DualArena md`
+while `locLevels` is empty (returns unchanged `d` if `locLevels` is non-empty). -/
+def internEnvLevel {md : Mode} (d : DualArena md) (u : Level) :
+    DualArena md × ArenaLevelId :=
+  if !Nat.beq d.locLevels.size 0 then (d, notFound32)
+  else
+    let ⟨el, ee, ll, le, _, eb⟩ := d
+    let (el', id) := el.internLevel u
+    let lb' := if LevelArena.fitsU31Idx el'.size then UInt32.ofNat el'.size else notFound32
+    (⟨el', ee, ll, le, lb', eb⟩, id)
+
+/-- Promote a scratch `DualArena` built with an empty persistent base (`lvlBase32 = 1`,
+`exprBase32 = 0`) into a new read-only environment base with an empty local overlay. -/
+def sealLocalAsEnv {md : Mode} (d : DualArena md) (locCap : Nat := 128) : DualArena md :=
+  ofEnv d.locLevels d.locExprs locCap
+
+/-- Build a persistent `DualArena` holding a `List (HExpr md)` in its immutable base
+(`envLevels`/`envExprs`) by staging into a local overlay and sealing it, ready for
+O(1) per-declaration `resetLocal`. -/
+def internEnvHExprsGo {md : Mode} : DualArena md → List (HExpr md) → DualArena md
+  | d, [] => d
+  | d, e :: rest =>
+    let (d1, _) := d.internHExprDirect e
+    internEnvHExprsGo d1 rest
+
+def ofEnvHExprs {md : Mode} (envExprs : List (HExpr md)) (locCap : Nat := 128) : DualArena md :=
+  let staged := internEnvHExprsGo (ofEnv (LevelArena.emptyLocal 32) (ExprArena.empty 128) locCap) envExprs
+  if Nat.beq staged.locLevels.size 0 then
+    ofEnv (LevelArena.empty 16) staged.locExprs locCap
+  else
+    staged.sealLocalAsEnv locCap
 
 end DualArena
+
+/-! ## `SubstRAL`-backed `HExpr` closed substitution helpers -/
+
+/-- Guarded `HExpr` bulk instantiation for a `bvar`-closed `SubstRAL` at `d ≥ 1`
+(`O(1)` closed skip + `O(log L)` lookup + `O(1)` stack depth). -/
+def hInstRALClosedGo {md : Mode} (vs : SubstRAL (HExpr md)) (d : Nat) (e : HExpr md) : HExpr md :=
+  if Nat.ble (HExpr.bvarBound e) d then e
+  else
+    match e with
+    | .bvar _ _ i =>
+      match vs.data.lookup? (i - d) with
+      | some r => r
+      | none => HExpr.mkBVar (d + (i - d - vs.len))
+    | .fvar _ _ _ _ | .sort _ _ _ | .const _ _ _ _ | .lit _ _ _ => e
+    | .app _ _ f a => HExpr.mkApp (hInstRALClosedGo vs d f) (hInstRALClosedGo vs d a)
+    | .lam _ _ ty b bm => HExpr.mkLam (hInstRALClosedGo vs d ty) (hInstRALClosedGo vs (d + 1) b) bm
+    | .forallE _ _ ty b bm =>
+      HExpr.mkForallE (hInstRALClosedGo vs d ty) (hInstRALClosedGo vs (d + 1) b) bm
+    | .letE _ _ ty val b lm =>
+      HExpr.mkLetE (hInstRALClosedGo vs d ty) (hInstRALClosedGo vs d val)
+        (hInstRALClosedGo vs (d + 1) b) lm
+    | .proj _ _ s i sub => HExpr.mkProj s i (hInstRALClosedGo vs d sub)
+
+/-- Specialized `d = 0` guarded `HExpr` bulk instantiation over `SubstRAL`. -/
+def hInstRALClosedGo0 {md : Mode} (vs : SubstRAL (HExpr md)) (e : HExpr md) : HExpr md :=
+  if Nat.beq (HExpr.bvarBound e) 0 then e
+  else
+    match e with
+    | .bvar _ _ i =>
+      match vs.data.lookup? i with
+      | some r => r
+      | none => HExpr.mkBVar (i - vs.len)
+    | .fvar _ _ _ _ | .sort _ _ _ | .const _ _ _ _ | .lit _ _ _ => e
+    | .app _ _ f a => HExpr.mkApp (hInstRALClosedGo0 vs f) (hInstRALClosedGo0 vs a)
+    | .lam _ _ ty b bm => HExpr.mkLam (hInstRALClosedGo0 vs ty) (hInstRALClosedGo vs 1 b) bm
+    | .forallE _ _ ty b bm =>
+      HExpr.mkForallE (hInstRALClosedGo0 vs ty) (hInstRALClosedGo vs 1 b) bm
+    | .letE _ _ ty val b lm =>
+      HExpr.mkLetE (hInstRALClosedGo0 vs ty) (hInstRALClosedGo0 vs val)
+        (hInstRALClosedGo vs 1 b) lm
+    | .proj _ _ s i sub => HExpr.mkProj s i (hInstRALClosedGo0 vs sub)
+
+@[inline] def hInstRALClosed {md : Mode} (e : HExpr md) (vs : SubstRAL (HExpr md))
+    (d : Nat := 0) : HExpr md :=
+  if Nat.beq vs.len 0 then e
+  else match d with
+    | 0 => if Nat.beq (HExpr.bvarBound e) 0 then e else hInstRALClosedGo0 vs e
+    | _ => if Nat.ble (HExpr.bvarBound e) d then e else hInstRALClosedGo vs d e
 
 end Ix.Kernel

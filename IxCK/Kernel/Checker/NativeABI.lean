@@ -927,7 +927,8 @@ def cfkRunSyncDecl (ev : Evidences .anon) (w : CfkPhaseAWork) (d : Declaration .
     (nextPos : Nat) : CfkPhaseAWork :=
   match w with
   | ⟨_, ctx, limit, natOpCount, indTrie, tasks, cache, lc, uc, _⟩ =>
-    let st0 : CachedCheckState .anon := ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc⟩
+    let st0 : CachedCheckState .anon :=
+      ⟨ctx, limit, Env.empty, indTrie, cache, lc, uc, DualArena.ofEmpty 128⟩
     match checkDeclNativeSeq cfPhaseAFuel false ev st0 d with
     | .error _ => cfkFailWork nextPos
     | .ok st1 =>

@@ -30,6 +30,7 @@ import IxCCTests.Fences.OwnReuse
 import IxCCTests.Fences.LirOpt
 import IxCCTests.Fences.IxMP
 import IxCCTests.Fences.IxMPGuards
+import IxCCTests.Fences.IxFPGuards
 import IxCCTests.Own.Plain.Suite
 import IxCCTests.Cfg.Rc.Proofs
 import IxCCTests.Recheck.Audit

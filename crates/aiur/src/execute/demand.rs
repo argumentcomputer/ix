@@ -1130,6 +1130,17 @@ impl DemandPlan {
       .count()
   }
 
+  /// Mark `fn_id` as `NoMemo` so tail calls between `NoMemo` frames run in
+  /// constant stack space via in-place frame reuse (TCO). Does not override
+  /// `MemoRetained` or `MemoKeep` functions.
+  pub fn mark_no_memo(&mut self, fn_id: usize) {
+    if let Some(slot) = self.policies.get_mut(fn_id)
+      && !matches!(slot, CallPolicy::MemoRetained | CallPolicy::MemoKeep)
+    {
+      *slot = CallPolicy::NoMemo;
+    }
+  }
+
   pub(crate) fn resolve_io_read_arenas<F>(
     &self,
     sites: &[Vec<Option<HintSite<F>>>],
@@ -3620,6 +3631,7 @@ struct DemandMachine<'a, 'b, B: FieldBackend> {
   hits: Vec<u32>,
   active: Vec<u32>,
   epochs: Vec<u32>,
+  max_frame_depth: usize,
   profile: bool,
   scratch: DemandScratch<B::Element>,
   record: DemandExecution<B>,
@@ -3663,6 +3675,9 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
     track_active: bool,
     destination: FrameDest<'a>,
   ) -> Result<(), ExecutionError> {
+    if self.frames.len() >= self.max_frame_depth {
+      return Err(self.error("demand frame depth limit exceeded"));
+    }
     let budget = &self.record.queries.budget;
     let table = &mut self.record.queries.tables[function_id];
     let num_regs = self.program.function_registers[function_id];
@@ -3707,7 +3722,7 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
     function_id: usize,
     destination: FrameDest<'a>,
   ) -> Result<(), ExecutionError> {
-    if self.frames.len() >= MAX_DEMAND_FRAME_DEPTH {
+    if self.frames.len() >= self.max_frame_depth {
       return Err(self.error("demand frame depth limit exceeded"));
     }
     let budget = &self.record.queries.budget;
@@ -3738,6 +3753,40 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
       cursor: 0,
       destination,
     });
+    Ok(())
+  }
+
+  fn tail_replace_no_memo(
+    &mut self,
+    callee: usize,
+    tail_ret_instructions: u64,
+  ) -> Result<(), ExecutionError> {
+    let frame_idx = self.frames.len() - 1;
+    let old_fn = self.frames[frame_idx].function;
+    let reg_base = self.frames[frame_idx].reg_base;
+    self.record.instructions =
+      self.record.instructions.wrapping_add(tail_ret_instructions);
+    if self.profile {
+      self.record.stats.fn_steps[old_fn] += tail_ret_instructions;
+      self.record.stats.fn_calls[callee] += 1;
+    }
+    let callee_regs = self.program.function_registers[callee];
+    let callee_end = reg_base + callee_regs;
+    if callee_end > self.reg_stack.len() {
+      let extra = callee_end - self.reg_stack.len();
+      self.record.queries.budget.vector(&mut self.reg_stack, extra)?;
+      self.reg_stack.resize(callee_end, self.program.field.zero());
+    }
+    let child_regs = &mut self.reg_stack[reg_base..callee_end];
+    for &(reg, value) in &self.program.initial_registers[callee] {
+      child_regs[reg] = value;
+    }
+    child_regs[..self.arguments.len()].copy_from_slice(&self.arguments);
+    let frame = &mut self.frames[frame_idx];
+    frame.function = callee;
+    frame.reg_end = callee_end;
+    frame.pc = 0;
+    frame.cursor = 0;
     Ok(())
   }
 
@@ -3897,6 +3946,7 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
         let hits = &mut self.hits;
         let active = &mut self.active;
         let epochs = &mut self.epochs;
+        let max_frame_depth = self.max_frame_depth;
         let scratch = &mut self.scratch;
 
         let mut frame_idx = frames.len() - 1;
@@ -4257,6 +4307,8 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                 },
               };
 
+              let is_tco = step.tail_ret_instructions > 0
+                && frames[frame_idx].query == NO_MEMO_QUERY;
               let query = match policies[callee] {
                 CallPolicy::Intercept(ic) => {
                   match try_intercept(
@@ -4275,7 +4327,7 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                     },
                     InterceptOutcome::Fallback => {
                       stats.intercept_fallbacks += 1;
-                      if frames.len() >= MAX_DEMAND_FRAME_DEPTH {
+                      if !is_tco && frames.len() >= max_frame_depth {
                         return Err(site_error(
                           program,
                           cur_fn,
@@ -4288,7 +4340,7 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                   }
                 },
                 CallPolicy::NoMemo => {
-                  if frames.len() >= MAX_DEMAND_FRAME_DEPTH {
+                  if !is_tco && frames.len() >= max_frame_depth {
                     return Err(site_error(
                       program,
                       cur_fn,
@@ -4313,6 +4365,14 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                     table.write_output_to_regs(id, dest_regs, regs);
                     cursor = step.next;
                     continue;
+                  }
+                  if frames.len() >= max_frame_depth {
+                    return Err(site_error(
+                      program,
+                      cur_fn,
+                      step.pc,
+                      "demand frame depth limit exceeded",
+                    ));
                   }
                   let outputs = table.widths().1;
                   let query = match table.start(call_args, outputs, hash) {
@@ -4351,6 +4411,14 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                     cursor = step.next;
                     continue;
                   }
+                  if frames.len() >= max_frame_depth {
+                    return Err(site_error(
+                      program,
+                      cur_fn,
+                      step.pc,
+                      "demand frame depth limit exceeded",
+                    ));
+                  }
                   let outputs = table.widths().1;
                   match table.start(call_args, outputs, hash) {
                     Ok(query) => query,
@@ -4379,7 +4447,7 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                     cursor = step.next;
                     continue;
                   }
-                  if frames.len() >= MAX_DEMAND_FRAME_DEPTH {
+                  if frames.len() >= max_frame_depth {
                     return Err(site_error(
                       program,
                       cur_fn,
@@ -4411,6 +4479,34 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
 
               if PROFILE {
                 stats.fn_calls[callee] += 1;
+              }
+              if is_tco && query == NO_MEMO_QUERY {
+                *instructions =
+                  instructions.wrapping_add(step.tail_ret_instructions);
+                if PROFILE {
+                  stats.fn_steps[cur_fn] += step.tail_ret_instructions;
+                }
+                let callee_regs = function_registers[callee];
+                let callee_end = cur_reg_base + callee_regs;
+                if callee_end > reg_stack.len() {
+                  let extra = callee_end - reg_stack.len();
+                  budget.vector(reg_stack, extra)?;
+                  reg_stack.resize(callee_end, field.zero());
+                }
+                let child_regs = &mut reg_stack[cur_reg_base..callee_end];
+                for &(reg, value) in &initial_registers[callee] {
+                  child_regs[reg] = value;
+                }
+                child_regs[..call_args.len()].copy_from_slice(call_args);
+                frames[frame_idx].function = callee;
+                frames[frame_idx].reg_end = callee_end;
+                frames[frame_idx].pc = 0;
+                frames[frame_idx].cursor = 0;
+                cur_fn = callee;
+                cur_reg_end = callee_end;
+                cursor = 0;
+                code = dispatch_fns[callee].as_slice();
+                continue;
               }
               frames[frame_idx].pc = step.pc + 1;
               frames[frame_idx].cursor = step.next;
@@ -4648,6 +4744,11 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
               let regs = &self.reg_stack[reg_base..reg_end];
               self.arguments.clear();
               self.arguments.extend(args.iter().map(|r| regs[*r]));
+              let bc_tail_ret =
+                self.dispatch.functions[cur_fn][self.frames[frame_idx].cursor]
+                  .tail_ret_instructions;
+              let is_bc_tco = bc_tail_ret > 0
+                && self.frames[frame_idx].query == NO_MEMO_QUERY;
               match self.policies[*function] {
                 CallPolicy::Intercept(ic) => {
                   match try_intercept(
@@ -4675,6 +4776,10 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                     },
                     InterceptOutcome::Fallback => {
                       self.record.stats.intercept_fallbacks += 1;
+                      if is_bc_tco {
+                        self.tail_replace_no_memo(*function, bc_tail_ret)?;
+                        continue;
+                      }
                       self.start_frame_no_memo(
                         *function,
                         FrameDest::Wide(dest),
@@ -4683,6 +4788,10 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                   }
                 },
                 CallPolicy::NoMemo => {
+                  if is_bc_tco {
+                    self.tail_replace_no_memo(*function, bc_tail_ret)?;
+                    continue;
+                  }
                   self.start_frame_no_memo(*function, FrameDest::Wide(dest))?;
                 },
                 CallPolicy::MemoKeep => {
@@ -4761,7 +4870,7 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                     );
                   } else {
                     let table_len = table.len();
-                    if self.frames.len() >= MAX_DEMAND_FRAME_DEPTH {
+                    if self.frames.len() >= self.max_frame_depth {
                       return Err(
                         self.error("demand frame depth limit exceeded"),
                       );
@@ -4885,6 +4994,24 @@ pub(super) fn execute_demand_inner<B: FieldBackend>(
   plan: &DemandPlan,
   reservation: Option<&RecordReservation>,
 ) -> Result<DemandExecution<B>, ExecutionError> {
+  execute_demand_with_max_depth(
+    hints,
+    entry,
+    args,
+    plan,
+    reservation,
+    MAX_DEMAND_FRAME_DEPTH,
+  )
+}
+
+fn execute_demand_with_max_depth<B: FieldBackend>(
+  hints: &PreparedHints<'_, B>,
+  entry: &str,
+  args: Vec<B::Element>,
+  plan: &DemandPlan,
+  reservation: Option<&RecordReservation>,
+  max_frame_depth: usize,
+) -> Result<DemandExecution<B>, ExecutionError> {
   let error = |message| ExecutionError {
     function: entry.into(),
     instruction: 0,
@@ -4938,6 +5065,7 @@ pub(super) fn execute_demand_inner<B: FieldBackend>(
     hits: vec![0; num_functions],
     active: vec![0; num_functions],
     epochs: vec![0; num_functions],
+    max_frame_depth,
     profile,
     scratch: DemandScratch::new(
       hints.program.field.zero(),
@@ -6240,5 +6368,412 @@ mod tests {
       retained_rows <= ADAPTIVE_EVICT_ACTIVE_ROWS,
       "MemoAdaptive table should stay bounded, got {retained_rows}"
     );
+  }
+
+  #[test]
+  fn no_memo_tail_call_200k_runs_on_tiny_stack_and_matches_instructions() {
+    // fn 0: sum_loop(n, acc) = if n == 0 then acc else sum_loop(n - 1, acc + n)
+    let prog = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      functions: vec![Function {
+        name: "sum_loop".into(),
+        params: vec![Type::Field, Type::Field],
+        result: Type::Field,
+        registers: 6,
+        code: vec![
+          Instruction::Branch { tests: vec![(0, 0)], otherwise: 2 },
+          Instruction::Ret { value: vec![1] },
+          Instruction::Literal { dest: 2, value: 1 },
+          Instruction::Binary {
+            dest: 3,
+            operator: BinOp::Sub,
+            left: 0,
+            right: 2,
+          },
+          Instruction::Binary {
+            dest: 4,
+            operator: BinOp::Add,
+            left: 1,
+            right: 0,
+          },
+          Instruction::Call { function: 0, args: vec![3, 4], dest: vec![5] },
+          Instruction::Ret { value: vec![5] },
+        ],
+      }],
+      entries: vec![Entry {
+        name: "sum_loop".into(),
+        function: 0,
+        inputs: vec![IoType::Field, IoType::Field],
+        output: Some(IoType::Field),
+      }],
+    }
+    .check()
+    .unwrap();
+
+    let hints = prog.prepare_hints(&[]).unwrap();
+    let mut plan = DemandPlan::prepare(&prog, &[]);
+    plan.mark_no_memo(0);
+
+    // Exact instruction count & output parity vs non-TCO oracle at n = 500.
+    let full = hints.execute("sum_loop", vec![500, 0]).unwrap();
+    let tco_500 = hints.execute_demand("sum_loop", vec![500, 0], &plan).unwrap();
+    assert_eq!(tco_500.output, full.output);
+    assert_eq!(tco_500.instructions, full.instructions);
+
+    // 200,000 tail calls on a tiny 256 KiB stack with max_frame_depth = 4 and
+    // a tiny 64 KiB RecordPool budget: proves strictly O(1) frame & stack usage.
+    let n: u64 = 200_000;
+    let expected = n * (n + 1) / 2;
+    let result = std::thread::Builder::new()
+      .stack_size(256 * 1024)
+      .spawn(move || {
+        let hints = prog.prepare_hints(&[]).unwrap();
+        let mut plan = DemandPlan::prepare(&prog, &[]);
+        plan.mark_no_memo(0);
+        let pool = crate::budget::RecordPool::new(64 * 1024, 1);
+        let reservation = pool.try_admit().unwrap().unwrap();
+        let exec = execute_demand_with_max_depth(
+          &hints,
+          "sum_loop",
+          vec![n, 0],
+          &plan,
+          Some(&reservation),
+          4,
+        )
+        .unwrap();
+        (exec.output, exec.instructions, exec.queries.callable_rows(0))
+      })
+      .unwrap()
+      .join()
+      .unwrap();
+    assert_eq!(result.0, vec![expected]);
+    // Per iteration: Branch(1) + Lit(1) + Sub(1) + Add(1) + Call(1) + Ret(1) = 6;
+    // base case: Branch(1) + Ret(1) = 2.
+    assert_eq!(result.1, n * 6 + 2);
+    assert_eq!(result.2, Some(0));
+  }
+
+  #[test]
+  fn no_memo_mutual_tail_call_200k_with_different_reg_counts() {
+    // fn 0 (12 regs): even(n, acc) -> if n == 0 then acc else odd(n - 1, acc + 1)
+    // fn 1 (24 regs): odd(n, acc)  -> if n == 0 then acc else even(n - 1, acc + 2)
+    let prog = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      functions: vec![
+        Function {
+          name: "even".into(),
+          params: vec![Type::Field, Type::Field],
+          result: Type::Field,
+          registers: 12,
+          code: vec![
+            Instruction::Branch { tests: vec![(0, 0)], otherwise: 2 },
+            Instruction::Ret { value: vec![1] },
+            Instruction::Literal { dest: 2, value: 1 },
+            Instruction::Binary { dest: 3, operator: BinOp::Sub, left: 0, right: 2 },
+            Instruction::Binary { dest: 4, operator: BinOp::Add, left: 1, right: 2 },
+            Instruction::Call { function: 1, args: vec![3, 4], dest: vec![5] },
+            Instruction::Ret { value: vec![5] },
+          ],
+        },
+        Function {
+          name: "odd".into(),
+          params: vec![Type::Field, Type::Field],
+          result: Type::Field,
+          registers: 24,
+          code: vec![
+            Instruction::Branch { tests: vec![(0, 0)], otherwise: 2 },
+            Instruction::Ret { value: vec![1] },
+            Instruction::Literal { dest: 2, value: 1 },
+            Instruction::Literal { dest: 10, value: 2 },
+            Instruction::Binary { dest: 3, operator: BinOp::Sub, left: 0, right: 2 },
+            Instruction::Binary { dest: 4, operator: BinOp::Add, left: 1, right: 10 },
+            Instruction::Call { function: 0, args: vec![3, 4], dest: vec![20] },
+            Instruction::Copy { dest: vec![23], source: vec![20] },
+            Instruction::Jump { target: 9 },
+            Instruction::Ret { value: vec![23] },
+          ],
+        },
+      ],
+      entries: vec![Entry {
+        name: "even".into(),
+        function: 0,
+        inputs: vec![IoType::Field, IoType::Field],
+        output: Some(IoType::Field),
+      }],
+    }
+    .check()
+    .unwrap();
+
+    let n: u64 = 200_000;
+    let res = std::thread::Builder::new()
+      .stack_size(256 * 1024)
+      .spawn(move || {
+        let hints = prog.prepare_hints(&[]).unwrap();
+        let mut plan = DemandPlan::prepare(&prog, &[]);
+        plan.mark_no_memo(0);
+        plan.mark_no_memo(1);
+        execute_demand_with_max_depth(&hints, "even", vec![n, 0], &plan, None, 2)
+          .unwrap()
+          .output
+      })
+      .unwrap()
+      .join()
+      .unwrap();
+    // 100,000 even steps (+1) + 100,000 odd steps (+2) = 300,000.
+    assert_eq!(res, vec![300_000]);
+  }
+
+  #[test]
+  fn no_memo_deep_store_build_and_collect_200k_iterative() {
+    let node_enum = Type::Enum { name: "StoreNode".into() };
+    let node_ptr = Type::Ptr { target: Box::new(node_enum.clone()) };
+    let prog = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      enums: vec![Enum {
+        name: "StoreNode".into(),
+        constructors: vec![
+          Constructor { name: "Nil".into(), fields: vec![] },
+          Constructor {
+            name: "Cons".into(),
+            fields: vec![Type::Field, node_ptr.clone()],
+          },
+        ],
+      }],
+      tables: vec![],
+      maps: vec![],
+      functions: vec![
+        // fn 0: build_list(n, head) -> tail-recursive Store builder
+        Function {
+          name: "build_list".into(),
+          params: vec![Type::Field, node_ptr.clone()],
+          result: node_ptr.clone(),
+          registers: 8,
+          code: vec![
+            Instruction::Branch { tests: vec![(0, 0)], otherwise: 2 },
+            Instruction::Ret { value: vec![1] },
+            Instruction::Literal { dest: 2, value: 1 },
+            Instruction::Store {
+              r#type: node_enum.clone(),
+              value: vec![2, 0, 1],
+              dest: 3,
+            },
+            Instruction::Binary { dest: 4, operator: BinOp::Sub, left: 0, right: 2 },
+            Instruction::Call { function: 0, args: vec![4, 3], dest: vec![5] },
+            Instruction::Ret { value: vec![5] },
+          ],
+        },
+        // fn 1: collect_list(head, acc) -> tail-recursive Load collector
+        Function {
+          name: "collect_list".into(),
+          params: vec![node_ptr.clone(), Type::Field],
+          result: Type::Field,
+          registers: 8,
+          code: vec![
+            Instruction::Load {
+              r#type: node_enum.clone(),
+              pointer: 0,
+              dest: vec![2, 3, 4],
+            },
+            Instruction::Branch { tests: vec![(2, 0)], otherwise: 3 },
+            Instruction::Ret { value: vec![1] },
+            Instruction::Binary { dest: 5, operator: BinOp::Add, left: 1, right: 3 },
+            Instruction::Call { function: 1, args: vec![4, 5], dest: vec![6] },
+            Instruction::Ret { value: vec![6] },
+          ],
+        },
+        // fn 2: main(n) -> build_list then collect_list
+        Function {
+          name: "main".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 6,
+          code: vec![
+            Instruction::Literal { dest: 1, value: 0 },
+            Instruction::Store {
+              r#type: node_enum,
+              value: vec![1, 1, 1],
+              dest: 2,
+            },
+            Instruction::Call { function: 0, args: vec![0, 2], dest: vec![3] },
+            Instruction::Call { function: 1, args: vec![3, 1], dest: vec![4] },
+            Instruction::Ret { value: vec![4] },
+          ],
+        },
+      ],
+      entries: vec![Entry {
+        name: "main".into(),
+        function: 2,
+        inputs: vec![IoType::Field],
+        output: Some(IoType::Field),
+      }],
+    }
+    .check()
+    .unwrap();
+
+    let n: u64 = 200_000;
+    let expected = n * (n + 1) / 2;
+    let got = std::thread::Builder::new()
+      .stack_size(256 * 1024)
+      .spawn(move || {
+        let hints = prog.prepare_hints(&[]).unwrap();
+        let mut plan = DemandPlan::prepare(&prog, &[]);
+        plan.mark_no_memo(0);
+        plan.mark_no_memo(1);
+        plan.mark_no_memo(2);
+        execute_demand_with_max_depth(&hints, "main", vec![n], &plan, None, 4)
+          .unwrap()
+          .output
+      })
+      .unwrap()
+      .join()
+      .unwrap();
+    assert_eq!(got, vec![expected]);
+  }
+
+  #[test]
+  fn no_memo_tail_call_over_8_args() {
+    // 10-argument tail-recursive loop exercises the heap `arguments` buffer.
+    let params = vec![Type::Field; 10];
+    let io_params = vec![IoType::Field; 10];
+    let prog = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      functions: vec![Function {
+        name: "wide_tail".into(),
+        params,
+        result: Type::Field,
+        registers: 16,
+        code: vec![
+          Instruction::Branch { tests: vec![(0, 0)], otherwise: 2 },
+          Instruction::Ret { value: vec![9] },
+          Instruction::Literal { dest: 10, value: 1 },
+          Instruction::Binary { dest: 11, operator: BinOp::Sub, left: 0, right: 10 },
+          Instruction::Binary { dest: 12, operator: BinOp::Add, left: 9, right: 1 },
+          Instruction::Call {
+            function: 0,
+            args: vec![11, 1, 2, 3, 4, 5, 6, 7, 8, 12],
+            dest: vec![13],
+          },
+          Instruction::Ret { value: vec![13] },
+        ],
+      }],
+      entries: vec![Entry {
+        name: "wide_tail".into(),
+        function: 0,
+        inputs: io_params,
+        output: Some(IoType::Field),
+      }],
+    }
+    .check()
+    .unwrap();
+
+    let hints = prog.prepare_hints(&[]).unwrap();
+    let mut plan = DemandPlan::prepare(&prog, &[]);
+    plan.mark_no_memo(0);
+    let exec = execute_demand_with_max_depth(
+      &hints,
+      "wide_tail",
+      vec![50_000, 3, 0, 0, 0, 0, 0, 0, 0, 10],
+      &plan,
+      None,
+      2,
+    )
+    .unwrap();
+    assert_eq!(exec.output, vec![10 + 50_000 * 3]);
+  }
+
+  #[test]
+  fn memo_retained_and_memo_keep_enforce_depth_guard() {
+    let prog = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      functions: vec![
+        Function {
+          name: "retained_rec".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 5,
+          code: vec![
+            Instruction::Branch { tests: vec![(0, 0)], otherwise: 3 },
+            Instruction::Literal { dest: 1, value: 0 },
+            Instruction::Ret { value: vec![1] },
+            Instruction::Literal { dest: 1, value: 1 },
+            Instruction::Binary { dest: 2, operator: BinOp::Sub, left: 0, right: 1 },
+            Instruction::Call { function: 0, args: vec![2], dest: vec![3] },
+            Instruction::Binary { dest: 4, operator: BinOp::Add, left: 3, right: 1 },
+            Instruction::Ret { value: vec![4] },
+          ],
+        },
+        Function {
+          name: "keep_wrapper".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 5,
+          code: vec![
+            Instruction::Branch { tests: vec![(0, 0)], otherwise: 3 },
+            Instruction::Call { function: 0, args: vec![0], dest: vec![1] },
+            Instruction::Ret { value: vec![1] },
+            Instruction::Literal { dest: 1, value: 1 },
+            Instruction::Binary { dest: 2, operator: BinOp::Sub, left: 0, right: 1 },
+            Instruction::Call { function: 1, args: vec![2], dest: vec![3] },
+            Instruction::Binary { dest: 4, operator: BinOp::Add, left: 3, right: 1 },
+            Instruction::Ret { value: vec![4] },
+          ],
+        },
+      ],
+      entries: vec![
+        Entry {
+          name: "retained_rec".into(),
+          function: 0,
+          inputs: vec![IoType::Field],
+          output: Some(IoType::Field),
+        },
+        Entry {
+          name: "keep_wrapper".into(),
+          function: 1,
+          inputs: vec![IoType::Field],
+          output: Some(IoType::Field),
+        },
+      ],
+    }
+    .check()
+    .unwrap();
+
+    let hints = prog.prepare_hints(&[]).unwrap();
+    let plan = DemandPlan::prepare(&prog, &[0]);
+
+    // Within depth limit succeeds.
+    assert_eq!(
+      execute_demand_with_max_depth(&hints, "retained_rec", vec![20], &plan, None, 32)
+        .unwrap()
+        .output,
+      vec![20]
+    );
+    // Exceeding depth limit under MemoRetained fails closed.
+    let err_ret =
+      execute_demand_with_max_depth(&hints, "retained_rec", vec![40], &plan, None, 32)
+        .unwrap_err();
+    assert_eq!(err_ret.message, "demand frame depth limit exceeded");
+
+    // Exceeding depth limit under MemoKeep fails closed.
+    let err_keep =
+      execute_demand_with_max_depth(&hints, "keep_wrapper", vec![40], &plan, None, 32)
+        .unwrap_err();
+    assert_eq!(err_keep.message, "demand frame depth limit exceeded");
   }
 }

@@ -1,5 +1,6 @@
 import IxCC.X86.Exe.ThreadShell
 import IxCC.X86.Exe.Machine.Proof.Steps
+import IxCC.X86.Spec.TsoReadOnly
 
 /-!
 # Formal Correctness, Unmapped Guard-Page Isolation, C2 Shared Input, Seccomp Confinement & `ByteEval` Proofs (`IxCC.X86.Exe.Thread.Proof`)
@@ -389,7 +390,7 @@ private theorem inGuardGap_lt_dataEnd (L : ThreadLayout) (hL : L.check = true)
 
 theorem guardGaps_unmapped_withShared (L : ThreadLayout) (hL : L.check = true) (p : Placement)
     (shared? : Option SharedInputPlan)
-    (hFile : fileBase + p.fileSize ≤ dataBase)
+    (hFile : fileBase + rxFileSize p ≤ dataBase)
     (hRo : p.hasRodata = true → rodataBase + p.rodataSize ≤ dataBase)
     (hSh : ∀ sh, shared? = some sh → sharedInputBase + sh.size ≤ sharedInputEnd)
     {ph : Read.ProgramHeader} (hph : ph ∈ expectedThreadPrograms L.segments p shared?)
@@ -423,7 +424,7 @@ shared-input segment: non-writable (`(ph.flags &&& 2) = 0`) and non-executable
 (`(ph.flags &&& 1) = 0`). -/
 theorem sharedInput_phdr_readonly (L : ThreadLayout) (hL : L.check = true)
     (p : Placement) (sh : SharedInputPlan)
-    (hFile : fileBase + p.fileSize ≤ rodataBase)
+    (hFile : fileBase + rxFileSize p ≤ rodataBase)
     (hRo : p.hasRodata = true → rodataBase + p.rodataSize ≤ dataBase)
     (hSh : sharedInputBase + sh.size ≤ sharedInputEnd)
     {ph : Read.ProgramHeader} (hph : ph ∈ expectedThreadPrograms L.segments p (some sh))
@@ -718,8 +719,9 @@ theorem certified_threadDriver_canonicalOk {input : ThreadInput} (cert : ThreadS
 /-! ## 4. Seccomp Confinement Agreement -/
 
 /-- Every post-confinement syscall emitted by `threadShell` (`clone` with `safeCloneFlags`,
-`futex` with `futexWait`, `exit`, `exit_group`, `write` to stdout/stderr) is permitted by
-`threadSeccompBpf`. -/
+`futex` with `futexWait`, `madvise` with `MADV_HUGEPAGE`, `exit`, `exit_group`, `write` to
+stdout/stderr) is permitted by `threadSeccompBpf`, while unauthorized `madvise` advice values
+(e.g. `MADV_DONTNEED = 4`) are killed. -/
 theorem threadShell_postConfine_seccomp_allowed :
     evalSeccomp threadSeccompBpf
       { arch := auditArchX8664, nr := nrClone, arg0Lo := safeCloneFlags, arg0Hi := 0, arg1Lo := 0, arg1Hi := 0 } =
@@ -727,6 +729,14 @@ theorem threadShell_postConfine_seccomp_allowed :
     evalSeccomp threadSeccompBpf
       { arch := auditArchX8664, nr := nrFutex, arg0Lo := 0, arg0Hi := 0, arg1Lo := futexWait, arg1Hi := 0 } =
       some seccompRetAllow ∧
+    evalSeccomp threadSeccompBpf
+      { arch := auditArchX8664, nr := nrMadvise, arg0Lo := 0, arg0Hi := 0, arg1Lo := 0, arg1Hi := 0,
+        arg2Lo := madvHugepage, arg2Hi := 0 } =
+      some seccompRetAllow ∧
+    evalSeccomp threadSeccompBpf
+      { arch := auditArchX8664, nr := nrMadvise, arg0Lo := 0, arg0Hi := 0, arg1Lo := 0, arg1Hi := 0,
+        arg2Lo := 4, arg2Hi := 0 } =
+      some seccompRetKillProcess ∧
     evalSeccomp threadSeccompBpf
       { arch := auditArchX8664, nr := nrExit, arg0Lo := 0, arg0Hi := 0, arg1Lo := 0, arg1Hi := 0 } =
       some seccompRetAllow ∧
@@ -739,7 +749,19 @@ theorem threadShell_postConfine_seccomp_allowed :
     evalSeccomp threadSeccompBpf
       { arch := auditArchX8664, nr := nrWrite, arg0Lo := 2, arg0Hi := 0, arg1Lo := 0, arg1Hi := 0 } =
       some seccompRetAllow := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> (rw [threadSeccompBpf_sound]; decide)
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> (rw [threadSeccompBpf_sound]; decide)
+
+/-- Every `ThreadShell.Certified` executable carries the exact verified 20-byte
+`ldmxcsrStubBytes` (`0F AE 14 24`, constant `0x00001F80`) in its RX `PT_LOAD` segment. -/
+theorem certified_mxcsrStub_verified {input : ThreadInput} (cert : ThreadShell.Certified input) :
+    ∃ parts, objectPartsFor input.object input.frame.exports = .ok parts ∧
+      planThreadFor input.frame parts input.sharedInput = .ok (cert.checked.plan, cert.checked.sharedPlan) ∧
+      ELFRead.slice cert.checked.bytes (mxcsrStubOffset cert.checked.plan.placement)
+        ldmxcsrStubBytes.size = some ldmxcsrStubBytes ∧
+      ELFRead.slice ldmxcsrStubBytes 7 4 = some ⟨(le32 defaultMxcsr).toArray⟩ ∧
+      ELFRead.slice ldmxcsrStubBytes 11 4 = some ⟨#[0x0F, 0xAE, 0x14, 0x24]⟩ := by
+  obtain ⟨parts, hp, hq, hfv⟩ := cert.checked.valid
+  exact ⟨parts, hp, hq, hfv.mxcsrStub, ldmxcsrStubBytes_spec.1, ldmxcsrStubBytes_spec.2.1⟩
 
 /-! ## 5. Real x86-64 `ByteEval` Machine-Code Simulation of Key `ThreadShell` Blocks -/
 
@@ -764,15 +786,17 @@ private theorem joinSlotBytes_eq (s : ThreadSpec) : joinSlotBytes s = joinSlotRe
   unfold joinSlotBytes joinSlotRef
   rw [threadShell_joinSlot_instrs]
 
-private theorem reduceCombineBytes_sum (s : ThreadSpec) (hr : s.reduce = .sum) :
+private theorem reduceCombineBytes_sum (s : ThreadSpec) (hr : s.effectiveReduceMode = .sum) :
     reduceCombineBytes s = reduceSumRef := by
   unfold reduceCombineBytes reduceSumRef
   rw [threadShell_reduceCombine_instrs, hr]
+  rfl
 
-private theorem reduceCombineBytes_xor (s : ThreadSpec) (hr : s.reduce = .xor) :
+private theorem reduceCombineBytes_xor (s : ThreadSpec) (hr : s.effectiveReduceMode = .xor) :
     reduceCombineBytes s = reduceXorRef := by
   unfold reduceCombineBytes reduceXorRef
   rw [threadShell_reduceCombine_instrs, hr]
+  rfl
 
 private theorem rip_sub_toNat (base : Word) (n : Nat) (hn : n < 2 ^ 64) :
     ((base + UInt64.ofNat n) - base).toNat = n := by
@@ -965,7 +989,8 @@ def reduceEval (op : ReduceOp) (vals : List Word) : Word :=
 for BOTH `ReduceOp.sum` and `ReduceOp.xor`, decoding and executing all 3 encoded x86-64
 instructions (11 bytes) loads `v := [rbp + 16]` (`resultSlot[i]`), updates `r15' = reduceStep s.reduce r15 v`,
 advances `r12' = r12 + 1`, preserves memory and `r13`/`r14`/`rbp`, and advances `rip` by 11. -/
-theorem reduceCombine_byteEval (s : ThreadSpec) (textBase : Word) (st : ByteEval.State) (v : Word)
+theorem reduceCombine_byteEval (s : ThreadSpec) (hrm : s.reduceMode = none)
+    (textBase : Word) (st : ByteEval.State) (v : Word)
     (hrip : st.rip = textBase)
     (hread : st.core.memory.read? .w64 (st.core.readReg .rbp + 16) = .ok v) :
     ∃ st',
@@ -990,7 +1015,7 @@ theorem reduceCombine_byteEval (s : ThreadSpec) (textBase : Word) (st : ByteEval
   have hc1_r15 : c1.readReg .r15 = st.core.readReg .r15 := readReg_setReg_ne st.core (by decide) v
   cases hred : s.reduce with
   | sum =>
-      rw [reduceCombineBytes_sum s hred]
+      rw [reduceCombineBytes_sum s (by simp [ThreadSpec.effectiveReduceMode, hrm, hred, ReduceOp.toMode])]
       let c2 := c1.setReg .r15 (st.core.readReg .r15 + v)
       let c3 := c2.setReg .r12 (st.core.readReg .r12 + 1)
       have hs0 : ByteEval.step reduceSumRef textBase st =
@@ -1034,7 +1059,7 @@ theorem reduceCombine_byteEval (s : ThreadSpec) (textBase : Word) (st : ByteEval
       · simp [c3, c2, c1, readReg_setReg_ne]
       · simp [c3, c2, c1, readReg_setReg_ne]
   | xor =>
-      rw [reduceCombineBytes_xor s hred]
+      rw [reduceCombineBytes_xor s (by simp [ThreadSpec.effectiveReduceMode, hrm, hred, ReduceOp.toMode])]
       let c2 := c1.setReg .r15 (st.core.readReg .r15 ^^^ v)
       let c3 := c2.setReg .r12 (st.core.readReg .r12 + 1)
       have hs0 : ByteEval.step reduceXorRef textBase st =
@@ -1288,14 +1313,33 @@ private theorem eval_addr_disp (b : GPR) (d : Imm32) (c : Core) :
 
 /-! ### 5b.1 Seccomp Prologue Blocks (`TB.start`, `TB.seccomp`) -/
 
-/-- **Seccomp Prologue 1 (`TB.start` = `blocks[0]`)**:
-on ANY certified `ThreadShell` image, executing 6 real x86-64 instructions from entry
-(`blockAddr (threadShell s) origin TB.start`) loads the exact `prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)`
-ABI registers, preserves memory, satisfies `ThreadDocumented`, and lands directly on `.syscall` (`0F 05`). -/
-theorem start_prologue_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
+/-- **`TB.start` Entry `ldmxcsr 0x1F80` Call (`start_mxcsr_call_byteEval`)**:
+instruction `0` of `TB.start` invokes `mxcsrInitSymbol` (`__ixcc_ldmxcsr`), landing directly on
+the verified 20-byte `ldmxcsrStubBytes` (`0F AE 14 24`, `0x00001F80`). -/
+theorem start_mxcsr_call_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
     {ex : String → Option Nat} (hv : Shell.Valid (threadShell s) image origin ex)
     (hfit : fileBase + image.size < 2 ^ 64) (st : ByteEval.State)
     (hrip : st.rip = blockAddr (threadShell s) origin TB.start) :
+    ∃ stubOff,
+      ex mxcsrInitSymbol = some stubOff ∧
+      Process.CallsTo image st (UInt64.ofNat (fileBase + stubOff)) := by
+  let p := threadShell s
+  let blk := p.blocks[TB.start]'(by rw [threadShell_blocks_size]; decide)
+  have hb : p.blocks[TB.start]? = some blk := by simp [blk, p]
+  have hrip0 : st.rip = instrAddr p origin TB.start blk 0 :=
+    hrip.trans (blockAddr_eq_instrAddr0 p origin TB.start blk)
+  exact hv.callsTo hfit hb (j := 0) (name := mxcsrInitSymbol) rfl (s := st) hrip0
+
+/-- **Seccomp Prologue 1 (`TB.start` = `blocks[0]`, after `ldmxcsr 0x1F80` call)**:
+on ANY certified `ThreadShell` image, executing 6 real x86-64 instructions from
+`instrAddr (threadShell s) origin TB.start blk 1` loads the exact
+`prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)` ABI registers, preserves memory, satisfies
+`ThreadDocumented`, and lands directly on `.syscall` (`0F 05`). -/
+theorem start_prologue_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
+    {ex : String → Option Nat} (hv : Shell.Valid (threadShell s) image origin ex)
+    (hfit : fileBase + image.size < 2 ^ 64) (st : ByteEval.State)
+    (hrip : st.rip = instrAddr (threadShell s) origin TB.start
+      ((threadShell s).blocks[TB.start]'(by rw [threadShell_blocks_size]; decide)) 1) :
     ∃ st',
       ByteEval.run image Process.fetchBase 6 st = .ok st' ∧
       st'.core.memory = st.core.memory ∧
@@ -1313,22 +1357,20 @@ theorem start_prologue_byteEval (s : ThreadSpec) {image : ByteArray} {origin : N
   have hb : p.blocks[TB.start]? = some blk := by simp [blk, p]
   cases st with
   | mk c rip fl =>
-    have hrip0 : rip = instrAddr p origin TB.start blk 0 :=
-      hrip.trans (blockAddr_eq_instrAddr0 p origin TB.start blk)
-    subst hrip0
-    have hs0 := step_mov_imm hv hfit hb .rax (UInt64.ofNat nrPrctl) (j := 0) rfl (c := c) (fl := fl)
+    subst hrip
+    have hs0 := step_mov_imm hv hfit hb .rax (UInt64.ofNat nrPrctl) (j := 1) rfl (c := c) (fl := fl)
     let c1 := c.setReg .rax (UInt64.ofNat nrPrctl)
-    have hs1 := step_mov_imm hv hfit hb .rdi (UInt64.ofNat 38) (j := 1) rfl (c := c1) (fl := fl)
+    have hs1 := step_mov_imm hv hfit hb .rdi (UInt64.ofNat 38) (j := 2) rfl (c := c1) (fl := fl)
     let c2 := c1.setReg .rdi (UInt64.ofNat 38)
-    have hs2 := step_mov_imm hv hfit hb .rsi (UInt64.ofNat 1) (j := 2) rfl (c := c2) (fl := fl)
+    have hs2 := step_mov_imm hv hfit hb .rsi (UInt64.ofNat 1) (j := 3) rfl (c := c2) (fl := fl)
     let c3 := c2.setReg .rsi (UInt64.ofNat 1)
-    have hs3 := step_mov_imm hv hfit hb .rdx (UInt64.ofNat 0) (j := 3) rfl (c := c3) (fl := fl)
+    have hs3 := step_mov_imm hv hfit hb .rdx (UInt64.ofNat 0) (j := 4) rfl (c := c3) (fl := fl)
     let c4 := c3.setReg .rdx (UInt64.ofNat 0)
-    have hs4 := step_mov_imm hv hfit hb .r10 (UInt64.ofNat 0) (j := 4) rfl (c := c4) (fl := fl)
+    have hs4 := step_mov_imm hv hfit hb .r10 (UInt64.ofNat 0) (j := 5) rfl (c := c4) (fl := fl)
     let c5 := c4.setReg .r10 (UInt64.ofNat 0)
-    have hs5 := step_mov_imm hv hfit hb .r8 (UInt64.ofNat 0) (j := 5) rfl (c := c5) (fl := fl)
-    let st' : ByteEval.State := ⟨c5.setReg .r8 (UInt64.ofNat 0), instrAddr p origin TB.start blk 6, fl⟩
-    have hsys := hv.syscall_at hfit hb (j := 6) rfl (s := st') rfl
+    have hs5 := step_mov_imm hv hfit hb .r8 (UInt64.ofNat 0) (j := 6) rfl (c := c5) (fl := fl)
+    let st' : ByteEval.State := ⟨c5.setReg .r8 (UInt64.ofNat 0), instrAddr p origin TB.start blk 7, fl⟩
+    have hsys := hv.syscall_at hfit hb (j := 7) rfl (s := st') rfl
     refine ⟨st',
       byteEval_run_succ hs0 (byteEval_run_succ hs1 (byteEval_run_succ hs2
         (byteEval_run_succ hs3 (byteEval_run_succ hs4 (byteEval_run_succ hs5 rfl))))),
@@ -1350,7 +1392,7 @@ theorem start_branch_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat
     {ex : String → Option Nat} (hv : Shell.Valid (threadShell s) image origin ex)
     (hfit : fileBase + image.size < 2 ^ 64) (st : ByteEval.State)
     (hrip : st.rip = instrAddr (threadShell s) origin TB.start
-      ((threadShell s).blocks[TB.start]'(by rw [threadShell_blocks_size]; decide)) 7) :
+      ((threadShell s).blocks[TB.start]'(by rw [threadShell_blocks_size]; decide)) 8) :
     let nonzero := st.core.readReg .rax != 0
     ∃ fl', ByteEval.run image Process.fetchBase (if nonzero then 2 else 3) st =
       .ok ⟨st.core, blockAddr (threadShell s) origin (if nonzero then TB.message .confine else TB.seccomp), fl'⟩ := by
@@ -1519,6 +1561,23 @@ private theorem byteEval_run_add {text : ByteArray} {base : Word} {m n : Nat}
           rw [hs] at h1
           exact ih h1
 
+/-- **`TB.workerRun` Entry `ldmxcsr 0x1F80` Call (`workerRun_mxcsr_call_byteEval`)**:
+instruction `0` of `TB.workerRun` invokes `mxcsrInitSymbol` (`__ixcc_ldmxcsr`) on every worker
+thread (and the parent executing slice `0`), landing directly on `ldmxcsrStubBytes`. -/
+theorem workerRun_mxcsr_call_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
+    {ex : String → Option Nat} (hv : Shell.Valid (threadShell s) image origin ex)
+    (hfit : fileBase + image.size < 2 ^ 64) (st : ByteEval.State)
+    (hrip : st.rip = blockAddr (threadShell s) origin TB.workerRun) :
+    ∃ stubOff,
+      ex mxcsrInitSymbol = some stubOff ∧
+      Process.CallsTo image st (UInt64.ofNat (fileBase + stubOff)) := by
+  let p := threadShell s
+  let blk := p.blocks[TB.workerRun]'(by rw [threadShell_blocks_size]; decide)
+  have hb : p.blocks[TB.workerRun]? = some blk := by simp [blk, p]
+  have hrip0 : st.rip = instrAddr p origin TB.workerRun blk 0 :=
+    hrip.trans (blockAddr_eq_instrAddr0 p origin TB.workerRun blk)
+  exact hv.callsTo hfit hb (j := 0) (name := mxcsrInitSymbol) rfl (s := st) hrip0
+
 private theorem workerRun_part1 (s : ThreadSpec) {image : ByteArray} {origin : Nat}
     {ex : String → Option Nat} (hv : Shell.Valid (threadShell s) image origin ex)
     (hfit : fileBase + image.size < 2 ^ 64) (c : Core) (fl : ByteEval.Flags) :
@@ -1529,8 +1588,8 @@ private theorem workerRun_part1 (s : ThreadSpec) {image : ByteArray} {origin : N
     let slotW := (tid <<< 6) + UInt64.ofNat slotBase
     let sliceBase := tid * UInt64.ofNat L.sliceStride + UInt64.ofNat L.slicesBase
     ∃ c9 fl9,
-      ByteEval.run image Process.fetchBase 9 ⟨c, instrAddr p origin TB.workerRun blk 0, fl⟩ =
-        .ok ⟨c9, instrAddr p origin TB.workerRun blk 9, fl9⟩ ∧
+      ByteEval.run image Process.fetchBase 9 ⟨c, instrAddr p origin TB.workerRun blk 1, fl⟩ =
+        .ok ⟨c9, instrAddr p origin TB.workerRun blk 10, fl9⟩ ∧
       c9.memory = c.memory ∧
       c9.readReg .rax = sliceBase ∧
       c9.readReg .rbp = slotW ∧
@@ -1544,15 +1603,15 @@ private theorem workerRun_part1 (s : ThreadSpec) {image : ByteArray} {origin : N
   let tid := c.readReg .r12
   let slotW := (tid <<< 6) + UInt64.ofNat slotBase
   let sliceBase := tid * UInt64.ofNat L.sliceStride + UInt64.ofNat L.slicesBase
-  have hs0 := step_mov_reg hv hfit hb .rbp .r12 (j := 0) rfl (c := c) (fl := fl)
+  have hs0 := step_mov_reg hv hfit hb .rbp .r12 (j := 1) rfl (c := c) (fl := fl)
   let c1 := c.setReg .rbp tid
-  obtain ⟨fl2, hs1⟩ := step_shl64_6 hv hfit hb .rbp (j := 1) rfl (c := c1) (fl := fl)
+  obtain ⟨fl2, hs1⟩ := step_shl64_6 hv hfit hb .rbp (j := 2) rfl (c := c1) (fl := fl)
   have hc1_rbp : c1.readReg .rbp = tid := readReg_setReg_eq c .rbp tid
   rw [hc1_rbp] at hs1
   let c2 := c1.setReg .rbp (tid <<< 6)
-  have hs2 := step_mov_imm hv hfit hb .rcx (UInt64.ofNat slotBase) (j := 2) rfl (c := c2) (fl := fl2)
+  have hs2 := step_mov_imm hv hfit hb .rcx (UInt64.ofNat slotBase) (j := 3) rfl (c := c2) (fl := fl2)
   let c3 := c2.setReg .rcx (UInt64.ofNat slotBase)
-  obtain ⟨fl4, hs3⟩ := step_add_reg hv hfit hb .rbp .rcx (j := 3) rfl (c := c3) (fl := fl2)
+  obtain ⟨fl4, hs3⟩ := step_add_reg hv hfit hb .rbp .rcx (j := 4) rfl (c := c3) (fl := fl2)
   have hc3_rbp : c3.readReg .rbp = tid <<< 6 := by simp [c3, c2, readReg_setReg_ne, readReg_setReg_eq]
   have hc3_rcx : c3.readReg .rcx = UInt64.ofNat slotBase := readReg_setReg_eq c2 .rcx _
   rw [hc3_rbp, hc3_rcx] at hs3
@@ -1561,19 +1620,19 @@ private theorem workerRun_part1 (s : ThreadSpec) {image : ByteArray} {origin : N
   have hc4_r12 : c4.readReg .r12 = tid := by simp [c4, c3, c2, c1, tid, readReg_setReg_ne]
   have hc4_r13 : c4.readReg .r13 = c.readReg .r13 := by simp [c4, c3, c2, c1, readReg_setReg_ne]
   have hc4_r14 : c4.readReg .r14 = c.readReg .r14 := by simp [c4, c3, c2, c1, readReg_setReg_ne]
-  have hs4 := step_mov_reg hv hfit hb .rax .r12 (j := 4) rfl (c := c4) (fl := fl4)
+  have hs4 := step_mov_reg hv hfit hb .rax .r12 (j := 5) rfl (c := c4) (fl := fl4)
   rw [hc4_r12] at hs4
   let c5 := c4.setReg .rax tid
-  have hs5 := step_mov_imm hv hfit hb .rcx (UInt64.ofNat L.sliceStride) (j := 5) rfl (c := c5) (fl := fl4)
+  have hs5 := step_mov_imm hv hfit hb .rcx (UInt64.ofNat L.sliceStride) (j := 6) rfl (c := c5) (fl := fl4)
   let c6 := c5.setReg .rcx (UInt64.ofNat L.sliceStride)
-  obtain ⟨fl7, hs6⟩ := step_imul64 hv hfit hb .rax .rcx (j := 6) rfl (c := c6) (fl := fl4)
+  obtain ⟨fl7, hs6⟩ := step_imul64 hv hfit hb .rax .rcx (j := 7) rfl (c := c6) (fl := fl4)
   have hc6_rax : c6.readReg .rax = tid := by simp [c6, c5, readReg_setReg_ne, readReg_setReg_eq]
   have hc6_rcx : c6.readReg .rcx = UInt64.ofNat L.sliceStride := readReg_setReg_eq c5 .rcx _
   rw [hc6_rax, hc6_rcx] at hs6
   let c7 := c6.setReg .rax (tid * UInt64.ofNat L.sliceStride)
-  have hs7 := step_mov_imm hv hfit hb .rcx (UInt64.ofNat L.slicesBase) (j := 7) rfl (c := c7) (fl := fl7)
+  have hs7 := step_mov_imm hv hfit hb .rcx (UInt64.ofNat L.slicesBase) (j := 8) rfl (c := c7) (fl := fl7)
   let c8 := c7.setReg .rcx (UInt64.ofNat L.slicesBase)
-  obtain ⟨fl9, hs8⟩ := step_add_reg hv hfit hb .rax .rcx (j := 8) rfl (c := c8) (fl := fl7)
+  obtain ⟨fl9, hs8⟩ := step_add_reg hv hfit hb .rax .rcx (j := 9) rfl (c := c8) (fl := fl7)
   have hc8_rax : c8.readReg .rax = tid * UInt64.ofNat L.sliceStride := by
     simp [c8, c7, readReg_setReg_ne, readReg_setReg_eq]
   have hc8_rcx : c8.readReg .rcx = UInt64.ofNat L.slicesBase := readReg_setReg_eq c7 .rcx _
@@ -1602,8 +1661,8 @@ private theorem workerRun_part2 (s : ThreadSpec) {image : ByteArray} {origin : N
     let stackTopW := c9.readReg .rax + UInt64.ofNat (L.stackArea - scratch)
     let regionW := c9.readReg .rax + UInt64.ofNat (L.stackArea + guardGap)
     ∃ c17 fl17,
-      ByteEval.run image Process.fetchBase 8 ⟨c9, instrAddr p origin TB.workerRun blk 9, fl9⟩ =
-        .ok ⟨c17, instrAddr p origin TB.workerRun blk 17, fl17⟩ ∧
+      ByteEval.run image Process.fetchBase 8 ⟨c9, instrAddr p origin TB.workerRun blk 10, fl9⟩ =
+        .ok ⟨c17, instrAddr p origin TB.workerRun blk 18, fl17⟩ ∧
       c17.memory = m' ∧
       c17.readReg .r15 = stackTopW ∧
       c17.readReg .rbx = regionW ∧
@@ -1618,34 +1677,34 @@ private theorem workerRun_part2 (s : ThreadSpec) {image : ByteArray} {origin : N
   let sliceBase := c9.readReg .rax
   let stackTopW := sliceBase + UInt64.ofNat (L.stackArea - scratch)
   let regionW := sliceBase + UInt64.ofNat (L.stackArea + guardGap)
-  have hs9 := step_mov_reg hv hfit hb .r15 .rax (j := 9) rfl (c := c9) (fl := fl9)
+  have hs9 := step_mov_reg hv hfit hb .r15 .rax (j := 10) rfl (c := c9) (fl := fl9)
   let c10 := c9.setReg .r15 sliceBase
-  have hs10 := step_mov_imm hv hfit hb .rcx (UInt64.ofNat (L.stackArea - scratch)) (j := 10) rfl
+  have hs10 := step_mov_imm hv hfit hb .rcx (UInt64.ofNat (L.stackArea - scratch)) (j := 11) rfl
     (c := c10) (fl := fl9)
   let c11 := c10.setReg .rcx (UInt64.ofNat (L.stackArea - scratch))
-  obtain ⟨fl12, hs11⟩ := step_add_reg hv hfit hb .r15 .rcx (j := 11) rfl (c := c11) (fl := fl9)
+  obtain ⟨fl12, hs11⟩ := step_add_reg hv hfit hb .r15 .rcx (j := 12) rfl (c := c11) (fl := fl9)
   have hc11_r15 : c11.readReg .r15 = sliceBase := by simp [c11, c10, readReg_setReg_ne, readReg_setReg_eq]
   have hc11_rcx : c11.readReg .rcx = UInt64.ofNat (L.stackArea - scratch) := readReg_setReg_eq c10 .rcx _
   rw [hc11_r15, hc11_rcx] at hs11
   let c12 := c11.setReg .r15 stackTopW
   have hc12_rax : c12.readReg .rax = sliceBase := by simp [c12, c11, c10, sliceBase, readReg_setReg_ne]
   have hc12_r15 : c12.readReg .r15 = stackTopW := readReg_setReg_eq c11 .r15 _
-  have hs12 := step_mov_reg hv hfit hb .rbx .rax (j := 12) rfl (c := c12) (fl := fl12)
+  have hs12 := step_mov_reg hv hfit hb .rbx .rax (j := 13) rfl (c := c12) (fl := fl12)
   rw [hc12_rax] at hs12
   let c13 := c12.setReg .rbx sliceBase
-  have hs13 := step_mov_imm hv hfit hb .rcx (UInt64.ofNat (L.stackArea + guardGap)) (j := 13) rfl
+  have hs13 := step_mov_imm hv hfit hb .rcx (UInt64.ofNat (L.stackArea + guardGap)) (j := 14) rfl
     (c := c13) (fl := fl12)
   let c14 := c13.setReg .rcx (UInt64.ofNat (L.stackArea + guardGap))
-  obtain ⟨fl15, hs14⟩ := step_add_reg hv hfit hb .rbx .rcx (j := 14) rfl (c := c14) (fl := fl12)
+  obtain ⟨fl15, hs14⟩ := step_add_reg hv hfit hb .rbx .rcx (j := 15) rfl (c := c14) (fl := fl12)
   have hc14_rbx : c14.readReg .rbx = sliceBase := by simp [c14, c13, readReg_setReg_ne, readReg_setReg_eq]
   have hc14_rcx : c14.readReg .rcx = UInt64.ofNat (L.stackArea + guardGap) := readReg_setReg_eq c13 .rcx _
   rw [hc14_rbx, hc14_rcx] at hs14
   let c15 := c14.setReg .rbx regionW
-  have hs15 := step_mov_imm hv hfit hb .rax (UInt64.ofNat L.budget) (j := 15) rfl (c := c15) (fl := fl15)
+  have hs15 := step_mov_imm hv hfit hb .rax (UInt64.ofNat L.budget) (j := 16) rfl (c := c15) (fl := fl15)
   let c16 := c15.setReg .rax (UInt64.ofNat L.budget)
   have hc16_rbx : c16.readReg .rbx = regionW := by simp [c16, c15, readReg_setReg_ne, readReg_setReg_eq]
   have hc16_rax : c16.readReg .rax = UInt64.ofNat L.budget := readReg_setReg_eq c15 .rax _
-  have hs16 := step_store64 hv hfit hb { base := some .rbx, displacement := 16 } .rax (j := 16) rfl
+  have hs16 := step_store64 hv hfit hb { base := some .rbx, displacement := 16 } .rax (j := 17) rfl
     (c := c16) (fl := fl15) (m' := m')
     (by simp only [eval_addr_disp, hc16_rbx, hc16_rax]; exact hwBud)
   let c17 := { c16 with memory := m' }
@@ -1662,88 +1721,120 @@ private theorem workerRun_part2 (s : ThreadSpec) {image : ByteArray} {origin : N
     by rw [hc17_eq]; simp [c16, c15, c14, c13, c12, c11, c10, readReg_setReg_ne],
     by rw [hc17_eq]; simp [c16, c15, c14, c13, c12, c11, c10, readReg_setReg_ne]⟩
 
-private theorem workerRun_part3 (s : ThreadSpec) {image : ByteArray} {origin : Nat}
+private theorem exec_shl64_1 (st : ByteEval.State) (r : GPR) (len : Nat) :
+    ∃ fl, ByteEval.execute
+        ⟨Encode.instructionOperation (.op { mn := .shl, w := .w64, form := .MI } [.reg r, .imm 1]), len⟩ st =
+      .ok ⟨st.core.setReg r (st.core.readReg r <<< 1), st.rip + UInt64.ofNat len, fl⟩ := by
+  rw [Encode.instructionOperation, Encode.execute_linear rfl]
+  have hstep : ∃ fl', ({ mn := .shl, w := .w64, form := .MI } : Op).exec [.reg r, .imm 1] st.core st.flags =
+      .ok (st.core.setReg r (st.core.readReg r <<< 1), fl') := ⟨_, rfl⟩
+  obtain ⟨fl', hstep⟩ := hstep
+  rw [hstep]
+  exact ⟨fl', rfl⟩
+
+private theorem step_shl64_1 {p : Shell.Program} {image : ByteArray} {origin : Nat}
+    {ex : String → Option Nat} (hv : Shell.Valid p image origin ex)
+    (hfit : fileBase + image.size < 2 ^ 64)
+    {b : Nat} {blk : Shell.Block} (hb : p.blocks[b]? = some blk) {j : Nat}
+    (r : GPR)
+    (hi : blk.instructions[j]? = some (.instr (.op { mn := .shl, w := .w64, form := .MI } [.reg r, .imm 1])))
+    {c : Core} {fl : ByteEval.Flags} :
+    ∃ fl', ByteEval.step image Process.fetchBase ⟨c, instrAddr p origin b blk j, fl⟩ =
+      .ok ⟨c.setReg r (c.readReg r <<< 1), instrAddr p origin b blk (j + 1), fl'⟩ := by
+  obtain ⟨fl', hex⟩ := exec_shl64_1 ⟨c, instrAddr p origin b blk j, fl⟩ r _
+  exact ⟨fl', hv.step_ok hfit hb hi (by intro _ h; cases h) rfl hex⟩
+
+/-- **Worker `cx_init` Call Trampoline (`TB.workerCallInit` = `blocks[84]`)**:
+populates the exact `cx_init(regionStart, L.region, L.budget, 0, 0, 0)` SysV ABI registers,
+sets `rsp = r15`, and lands directly on `.callExport "cx_init"`. -/
+theorem workerCallInit_trampoline_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
     {ex : String → Option Nat} (hv : Shell.Valid (threadShell s) image origin ex)
-    (hfit : fileBase + image.size < 2 ^ 64) (c17 : Core) (fl17 : ByteEval.Flags) :
-    let p := threadShell s
+    (hfit : fileBase + image.size < 2 ^ 64) (st : ByteEval.State)
+    (hrip : st.rip = blockAddr (threadShell s) origin TB.workerCallInit) :
     let L := s.layout
-    let blk := p.blocks[TB.workerRun]'(by rw [threadShell_blocks_size]; decide)
     ∃ st' initOff,
-      ByteEval.run image Process.fetchBase 7 ⟨c17, instrAddr p origin TB.workerRun blk 17, fl17⟩ = .ok st' ∧
-      st'.core.memory = c17.memory ∧
-      st'.core.readReg .rdi = c17.readReg .rbx ∧
+      ByteEval.run image Process.fetchBase 7 st = .ok st' ∧
+      st'.core.memory = st.core.memory ∧
+      st'.core.readReg .rdi = st.core.readReg .rbx ∧
       st'.core.readReg .rsi = UInt64.ofNat L.region ∧
       st'.core.readReg .rdx = UInt64.ofNat L.budget ∧
       st'.core.readReg .rcx = 0 ∧
       st'.core.readReg .r8 = 0 ∧
       st'.core.readReg .r9 = 0 ∧
-      st'.core.readReg .rsp = c17.readReg .r15 ∧
-      st'.core.readReg .rbx = c17.readReg .rbx ∧
-      st'.core.readReg .rbp = c17.readReg .rbp ∧
-      st'.core.readReg .r12 = c17.readReg .r12 ∧
-      st'.core.readReg .r13 = c17.readReg .r13 ∧
-      st'.core.readReg .r14 = c17.readReg .r14 ∧
-      st'.core.readReg .r15 = c17.readReg .r15 ∧
+      st'.core.readReg .rsp = st.core.readReg .r15 ∧
+      st'.core.readReg .rbx = st.core.readReg .rbx ∧
+      st'.core.readReg .rbp = st.core.readReg .rbp ∧
+      st'.core.readReg .r12 = st.core.readReg .r12 ∧
+      st'.core.readReg .r13 = st.core.readReg .r13 ∧
+      st'.core.readReg .r14 = st.core.readReg .r14 ∧
+      st'.core.readReg .r15 = st.core.readReg .r15 ∧
       ex initSymbol = some initOff ∧
       Process.CallsTo image st' (UInt64.ofNat (fileBase + initOff)) := by
   let p := threadShell s
   let L := s.layout
-  let blk := p.blocks[TB.workerRun]'(by rw [threadShell_blocks_size]; decide)
-  have hb : p.blocks[TB.workerRun]? = some blk := by simp [blk, p]
-  have hs17 := step_mov_reg hv hfit hb .rdi .rbx (j := 17) rfl (c := c17) (fl := fl17)
-  let c18 := c17.setReg .rdi (c17.readReg .rbx)
-  have hs18 := step_mov_imm hv hfit hb .rsi (UInt64.ofNat L.region) (j := 18) rfl (c := c18) (fl := fl17)
-  let c19 := c18.setReg .rsi (UInt64.ofNat L.region)
-  have hs19 := step_mov_imm hv hfit hb .rdx (UInt64.ofNat L.budget) (j := 19) rfl (c := c19) (fl := fl17)
-  let c20 := c19.setReg .rdx (UInt64.ofNat L.budget)
-  have hs20 := step_mov_imm hv hfit hb .rcx (UInt64.ofNat 0) (j := 20) rfl (c := c20) (fl := fl17)
-  let c21 := c20.setReg .rcx 0
-  have hs21 := step_mov_imm hv hfit hb .r8 (UInt64.ofNat 0) (j := 21) rfl (c := c21) (fl := fl17)
-  let c22 := c21.setReg .r8 0
-  have hs22 := step_mov_imm hv hfit hb .r9 (UInt64.ofNat 0) (j := 22) rfl (c := c22) (fl := fl17)
-  let c23 := c22.setReg .r9 0
-  have hs23 := step_mov_reg hv hfit hb .rsp .r15 (j := 23) rfl (c := c23) (fl := fl17)
-  have hc23_r15 : c23.readReg .r15 = c17.readReg .r15 := by
-    simp [c23, c22, c21, c20, c19, c18, readReg_setReg_ne]
-  rw [hc23_r15] at hs23
-  let c24 := c23.setReg .rsp (c17.readReg .r15)
-  let st' : ByteEval.State := ⟨c24, instrAddr p origin TB.workerRun blk 24, fl17⟩
-  obtain ⟨initOff, hexInit, hcalls⟩ := hv.callsTo hfit hb (j := 24) (name := initSymbol) rfl (s := st') rfl
-  refine ⟨st', initOff,
-    byteEval_run_succ hs17 (byteEval_run_succ hs18 (byteEval_run_succ hs19
-      (byteEval_run_succ hs20 (byteEval_run_succ hs21 (byteEval_run_succ hs22
-        (byteEval_run_succ hs23 rfl)))))),
-    rfl,
-    by simp [st', c24, c23, c22, c21, c20, c19, c18, readReg_setReg_ne, readReg_setReg_eq],
-    by simp [st', c24, c23, c22, c21, c20, c19, readReg_setReg_ne, readReg_setReg_eq]; rfl,
-    by simp [st', c24, c23, c22, c21, c20, readReg_setReg_ne, readReg_setReg_eq]; rfl,
-    by simp [st', c24, c23, c22, c21, readReg_setReg_ne, readReg_setReg_eq],
-    by simp [st', c24, c23, c22, readReg_setReg_ne, readReg_setReg_eq],
-    by simp [st', c24, c23, readReg_setReg_ne, readReg_setReg_eq],
-    readReg_setReg_eq c23 .rsp _,
-    by simp [st', c24, c23, c22, c21, c20, c19, c18, readReg_setReg_ne],
-    by simp [st', c24, c23, c22, c21, c20, c19, c18, readReg_setReg_ne],
-    by simp [st', c24, c23, c22, c21, c20, c19, c18, readReg_setReg_ne],
-    by simp [st', c24, c23, c22, c21, c20, c19, c18, readReg_setReg_ne],
-    by simp [st', c24, c23, c22, c21, c20, c19, c18, readReg_setReg_ne],
-    by simp [st', c24, readReg_setReg_ne, hc23_r15],
-    hexInit, hcalls⟩
+  let blk := p.blocks[TB.workerCallInit]'(by rw [threadShell_blocks_size]; decide)
+  have hb : p.blocks[TB.workerCallInit]? = some blk := by simp [blk, p]
+  cases st with
+  | mk c rip fl =>
+    have hrip0 : rip = instrAddr p origin TB.workerCallInit blk 0 :=
+      hrip.trans (blockAddr_eq_instrAddr0 p origin TB.workerCallInit blk)
+    subst hrip0
+    have hs0 := step_mov_reg hv hfit hb .rdi .rbx (j := 0) rfl (c := c) (fl := fl)
+    let c1 := c.setReg .rdi (c.readReg .rbx)
+    have hs1 := step_mov_imm hv hfit hb .rsi (UInt64.ofNat L.region) (j := 1) rfl (c := c1) (fl := fl)
+    let c2 := c1.setReg .rsi (UInt64.ofNat L.region)
+    have hs2 := step_mov_imm hv hfit hb .rdx (UInt64.ofNat L.budget) (j := 2) rfl (c := c2) (fl := fl)
+    let c3 := c2.setReg .rdx (UInt64.ofNat L.budget)
+    have hs3 := step_mov_imm hv hfit hb .rcx (UInt64.ofNat 0) (j := 3) rfl (c := c3) (fl := fl)
+    let c4 := c3.setReg .rcx 0
+    have hs4 := step_mov_imm hv hfit hb .r8 (UInt64.ofNat 0) (j := 4) rfl (c := c4) (fl := fl)
+    let c5 := c4.setReg .r8 0
+    have hs5 := step_mov_imm hv hfit hb .r9 (UInt64.ofNat 0) (j := 5) rfl (c := c5) (fl := fl)
+    let c6 := c5.setReg .r9 0
+    have hs6 := step_mov_reg hv hfit hb .rsp .r15 (j := 6) rfl (c := c6) (fl := fl)
+    have hc6_r15 : c6.readReg .r15 = c.readReg .r15 := by
+      simp [c6, c5, c4, c3, c2, c1, readReg_setReg_ne]
+    rw [hc6_r15] at hs6
+    let c7 := c6.setReg .rsp (c.readReg .r15)
+    let st' : ByteEval.State := ⟨c7, instrAddr p origin TB.workerCallInit blk 7, fl⟩
+    obtain ⟨initOff, hexInit, hcalls⟩ := hv.callsTo hfit hb (j := 7) (name := initSymbol) rfl (s := st') rfl
+    refine ⟨st', initOff,
+      byteEval_run_succ hs0 (byteEval_run_succ hs1 (byteEval_run_succ hs2
+        (byteEval_run_succ hs3 (byteEval_run_succ hs4 (byteEval_run_succ hs5
+          (byteEval_run_succ hs6 rfl)))))),
+      rfl,
+      by simp [st', c7, c6, c5, c4, c3, c2, c1, readReg_setReg_ne, readReg_setReg_eq],
+      by simp [st', c7, c6, c5, c4, c3, c2, readReg_setReg_ne, readReg_setReg_eq]; rfl,
+      by simp [st', c7, c6, c5, c4, c3, c2, readReg_setReg_ne, readReg_setReg_eq]; rfl,
+      by simp [st', c7, c6, c5, c4, c3, c2, readReg_setReg_ne, readReg_setReg_eq],
+      by simp [st', c7, c6, c5, c4, c3, c2, readReg_setReg_ne, readReg_setReg_eq],
+      by simp [st', c7, c6, c5, c4, c3, c2, readReg_setReg_ne, readReg_setReg_eq],
+      readReg_setReg_eq c6 .rsp _,
+      by simp [st', c7, c6, c5, c4, c3, c2, c1, readReg_setReg_ne],
+      by simp [st', c7, c6, c5, c4, c3, c2, c1, readReg_setReg_ne],
+      by simp [st', c7, c6, c5, c4, c3, c2, c1, readReg_setReg_ne],
+      by simp [st', c7, c6, c5, c4, c3, c2, c1, readReg_setReg_ne],
+      by simp [st', c7, c6, c5, c4, c3, c2, c1, readReg_setReg_ne],
+      by simp [st', c7, readReg_setReg_ne, hc6_r15],
+      hexInit, hcalls⟩
 
-/-- **Worker Trampoline & Stack/TLS/Region Init (`TB.workerRun` = `blocks[16]`)**:
-for ANY `ThreadSpec s` and ANY certified `Shell.Valid` image, executing all **24 real x86-64
-instructions** of `TB.workerRun` from `tid = r12`:
+/-- **Worker Trampoline & Stack/TLS/Region Init (`TB.workerRun` = `blocks[16]`, post-`ldmxcsr`)**:
+for ANY `ThreadSpec s` and ANY certified `Shell.Valid` image, executing instructions `1..18`
+of `TB.workerRun` (immediately after instruction `0`'s `workerRun_mxcsr_call_byteEval` calling
+`mxcsrInitSymbol` to load `0x1F80`) from `tid = r12`:
 1. Computes per-thread TLS/control slot `rbp = (tid <<< 6) + slotBase`;
 2. Computes disjoint per-thread slice base `tid * L.sliceStride + L.slicesBase`;
-3. Sets per-thread program stack top `r15 = rsp = sliceBase + (L.stackArea - scratch)`;
-4. Sets per-thread heap region base `rbx = rdi = sliceBase + (L.stackArea + guardGap)`;
+3. Sets per-thread program stack top `r15 = sliceBase + (L.stackArea - scratch)`;
+4. Sets per-thread heap region base `rbx = sliceBase + (L.stackArea + guardGap)`;
 5. Stores `L.budget` into `[regionStart + 16]` (the `X86.Driver` budget word);
-6. Populates the exact `cx_init(regionStart, L.region, L.budget, 0, 0, 0)` SysV ABI registers;
-7. Preserves `r12` (`tid`), `r13` (`nThreads`), `r14` (`ctrlBase`);
-8. Lands directly on `.callExport "cx_init"` (`CallsTo image st' (UInt64.ofNat (fileBase + initOff))`). -/
+6. Preserves `r12` (`tid`), `r13` (`nThreads`), `r14` (`ctrlBase`);
+7. Jumps directly to `TB.workerMadviseHeapCheck` (which advises `MADV_HUGEPAGE` on large arenas
+   before reaching `TB.workerCallInit`). -/
 theorem workerRun_trampoline_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
     {ex : String → Option Nat} (hv : Shell.Valid (threadShell s) image origin ex)
     (hfit : fileBase + image.size < 2 ^ 64) (st : ByteEval.State) {m' : Memory}
-    (hrip : st.rip = blockAddr (threadShell s) origin TB.workerRun)
+    (hrip : st.rip = instrAddr (threadShell s) origin TB.workerRun
+      ((threadShell s).blocks[TB.workerRun]'(by rw [threadShell_blocks_size]; decide)) 1)
     (hwBud :
       let L := s.layout
       let tid := st.core.readReg .r12
@@ -1756,31 +1847,22 @@ theorem workerRun_trampoline_byteEval (s : ThreadSpec) {image : ByteArray} {orig
     let sliceBase := tid * UInt64.ofNat L.sliceStride + UInt64.ofNat L.slicesBase
     let stackTopW := sliceBase + UInt64.ofNat (L.stackArea - scratch)
     let regionW := sliceBase + UInt64.ofNat (L.stackArea + guardGap)
-    ∃ st' initOff,
-      ByteEval.run image Process.fetchBase 24 st = .ok st' ∧
+    ∃ st',
+      ByteEval.run image Process.fetchBase 18 st = .ok st' ∧
+      st'.rip = blockAddr (threadShell s) origin TB.workerMadviseHeapCheck ∧
       st'.core.memory = m' ∧
       st'.core.readReg .rbp = slotW ∧
       st'.core.readReg .r15 = stackTopW ∧
       st'.core.readReg .rbx = regionW ∧
-      st'.core.readReg .rsp = stackTopW ∧
-      st'.core.readReg .rdi = regionW ∧
-      st'.core.readReg .rsi = UInt64.ofNat L.region ∧
-      st'.core.readReg .rdx = UInt64.ofNat L.budget ∧
-      st'.core.readReg .rcx = 0 ∧
-      st'.core.readReg .r8 = 0 ∧
-      st'.core.readReg .r9 = 0 ∧
       st'.core.readReg .r12 = tid ∧
       st'.core.readReg .r13 = st.core.readReg .r13 ∧
-      st'.core.readReg .r14 = st.core.readReg .r14 ∧
-      ex initSymbol = some initOff ∧
-      Process.CallsTo image st' (UInt64.ofNat (fileBase + initOff)) := by
+      st'.core.readReg .r14 = st.core.readReg .r14 := by
   let p := threadShell s
   let blk := p.blocks[TB.workerRun]'(by rw [threadShell_blocks_size]; decide)
+  have hb : p.blocks[TB.workerRun]? = some blk := by simp [blk, p]
   cases st with
   | mk c rip fl =>
-    have hrip0 : rip = instrAddr p origin TB.workerRun blk 0 :=
-      hrip.trans (blockAddr_eq_instrAddr0 p origin TB.workerRun blk)
-    subst hrip0
+    subst hrip
     obtain ⟨c9, fl9, hr1, hm9, hrax9, hrbp9, hr12_9, hr13_9, hr14_9⟩ := workerRun_part1 s hv hfit c fl
     have hwBud9 :
         c9.memory.write64? (c9.readReg .rax + UInt64.ofNat (s.layout.stackArea + guardGap) + 16)
@@ -1788,22 +1870,23 @@ theorem workerRun_trampoline_byteEval (s : ThreadSpec) {image : ByteArray} {orig
       rw [hm9, hrax9]; exact hwBud
     obtain ⟨c17, fl17, hr2, hm17, hr15_17, hrbx17, hrbp17, hr12_17, hr13_17, hr14_17⟩ :=
       workerRun_part2 s hv hfit c9 fl9 hwBud9
-    obtain ⟨st', initOff, hr3, hm', hrdi, hrsi, hrdx, hrcx, hr8, hr9, hrsp, hrbx, hrbp, hr12, hr13, hr14, hr15,
-        hexInit, hcalls⟩ := workerRun_part3 s hv hfit c17 fl17
-    have hrun : ByteEval.run image Process.fetchBase 24 ⟨c, instrAddr p origin TB.workerRun blk 0, fl⟩ = .ok st' :=
-      byteEval_run_add (byteEval_run_add hr1 hr2) hr3
-    refine ⟨st', initOff, hrun,
-      hm'.trans hm17,
-      hrbp.trans (hrbp17.trans hrbp9),
-      hr15.trans (by rw [hr15_17, hrax9]),
-      hrbx.trans (by rw [hrbx17, hrax9]),
-      hrsp.trans (by rw [hr15_17, hrax9]),
-      hrdi.trans (by rw [hrbx17, hrax9]),
-      hrsi, hrdx, hrcx, hr8, hr9,
-      hr12.trans (hr12_17.trans hr12_9),
-      hr13.trans (hr13_17.trans hr13_9),
-      hr14.trans (hr14_17.trans hr14_9),
-      hexInit, hcalls⟩
+    have hjmp := hv.step_jump hfit hb (t := UInt32.ofNat TB.workerMadviseHeapCheck) rfl
+      (s := ⟨c17, instrAddr p origin TB.workerRun blk 18, fl17⟩) rfl
+    have hrun18 : ByteEval.run image Process.fetchBase 18 ⟨c, instrAddr p origin TB.workerRun blk 1, fl⟩ =
+        .ok ⟨c17, blockAddr p origin TB.workerMadviseHeapCheck, fl17⟩ := by
+      have h0 : ByteEval.run image Process.fetchBase 0
+          ⟨c17, blockAddr (threadShell s) origin (UInt32.ofNat TB.workerMadviseHeapCheck).toNat, fl17⟩ =
+          .ok ⟨c17, blockAddr (threadShell s) origin (UInt32.ofNat TB.workerMadviseHeapCheck).toNat, fl17⟩ := rfl
+      have h := byteEval_run_add (byteEval_run_add hr1 hr2) (byteEval_run_succ hjmp h0)
+      simpa [p, blk, TB.workerMadviseHeapCheck] using h
+    refine ⟨⟨c17, blockAddr p origin TB.workerMadviseHeapCheck, fl17⟩, hrun18, rfl,
+      hm17,
+      hrbp17.trans hrbp9,
+      by rw [hr15_17, hrax9],
+      by rw [hrbx17, hrax9],
+      hr12_17.trans hr12_9,
+      hr13_17.trans hr13_9,
+      hr14_17.trans hr14_9⟩
 
 /-- **Worker Post-`cx_init` Stack Restore & Status Check (`TB.workerInitBack` = `blocks[17]`)**:
 restores shell stack `rsp' = r15 + scratch` (`= shellTop tid`), preserves memory and callee-saved
@@ -2118,7 +2201,7 @@ theorem threadExit_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
       hsys.1, hsys.2.1, hud2.2⟩
     · simp [st', c1, readReg_setReg_ne, readReg_setReg_eq]
     · simp [st', readReg_setReg_eq]
-    · right; right; right; right; right; left
+    · right; right; right; right; right; right; left
       simp [st', readReg_setReg_eq]
 
 /-- **Process Exit (`TB.exitGroup` = `blocks[42]`)**:
@@ -2213,7 +2296,7 @@ theorem joinFutex_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
     · simp [st', c5, c4, readReg_setReg_ne, readReg_setReg_eq]
     · simp [st', c5, readReg_setReg_ne, readReg_setReg_eq]
     · simp [st', readReg_setReg_eq]
-    · right; right; right; right; left
+    · right; right; right; right; right; left
       exact ⟨by simp [st', readReg_setReg_eq],
              .inl (by simp [st', c5, c4, c3, c2, readReg_setReg_ne, readReg_setReg_eq]),
              by simp [st', c5, c4, c3, readReg_setReg_ne, readReg_setReg_eq]⟩
@@ -2648,7 +2731,7 @@ theorem args_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
       (UInt64.ofNat s.sharedInputSize) = .ok m6) :
     let taken := Condition.holds .ne .w64 argc (signExtend32 (UInt32.ofNat s.arity))
     ∃ c' fl', ByteEval.run image Process.fetchBase (13 + if taken then 2 else 3) st =
-      .ok ⟨c', blockAddr (threadShell s) origin (if taken then TB.message .count else TB.loopInit), fl'⟩ ∧
+      .ok ⟨c', blockAddr (threadShell s) origin (if taken then TB.message .count else TB.madviseSharedCheck), fl'⟩ ∧
       c'.memory = m6 ∧
       c'.readReg .rsp = UInt64.ofNat (s.layout.shellTop 0) ∧
       c'.readReg .r14 = UInt64.ofNat ctrlBase ∧
@@ -2712,7 +2795,7 @@ theorem args_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
     have hbr' : ByteEval.run image Process.fetchBase
         (if Condition.holds .ne .w64 argc (signExtend32 (UInt32.ofNat s.arity)) then 2 else 3)
         ⟨c13, instrAddr p origin TB.args blk blk.instructions.size, fl⟩ =
-        .ok ⟨c13, blockAddr p origin (if Condition.holds .ne .w64 argc (signExtend32 (UInt32.ofNat s.arity)) then TB.message .count else TB.loopInit), fl'⟩ := by
+        .ok ⟨c13, blockAddr p origin (if Condition.holds .ne .w64 argc (signExtend32 (UInt32.ofNat s.arity)) then TB.message .count else TB.madviseSharedCheck), fl'⟩ := by
       simpa [hrbx, AluSource.eval] using hbr
     refine ⟨c13, fl', by simpa [p] using byteEval_run_add hrun13 hbr', rfl,
       by simp [c13, c12, c11, c10, c9, c8, c7, c6, c5, c4, c3, readReg_setReg_ne, readReg_setReg_eq, readReg_with_mem],
@@ -3345,21 +3428,51 @@ theorem reduceInit_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
     (byteEval_run_succ (step_mov_imm hv hfit hb .r15 0 (j := 1) rfl (c := c.setReg .r12 0) (fl := fl))
       (byteEval_run_succ (step_term_jump hv hfit hb rfl (by decide) (c := (c.setReg .r12 0).setReg .r15 0) (fl := fl)) (run_zero _ _)))
 
-/-- Block 36 (`TB.reduceHead`): branch on `r12 ≥ᵘ r13`. -/
+/-- Block 36 (`TB.reduceHead`): branch on `r12 ≥ᵘ r13` (routes to `TB.lsInit` for `leftSplit`
+modes, or `TB.render` for flat modes). -/
 theorem reduceHead_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
     {ex : String → Option Nat} (hv : Shell.Valid (threadShell s) image origin ex)
     (hfit : fileBase + image.size < 2 ^ 64) (st : ByteEval.State)
     (hrip : st.rip = blockAddr (threadShell s) origin TB.reduceHead) :
     let taken := Condition.holds .unsignedGe .w64 (st.core.readReg .r12) (st.core.readReg .r13)
+    let after := if s.effectiveReduceMode.isLeftSplit then TB.lsInit else TB.render
     ∃ fl', ByteEval.run image Process.fetchBase (if taken then 2 else 3) st =
-      .ok ⟨st.core, blockAddr (threadShell s) origin (if taken then TB.render else TB.reduceStep), fl'⟩ := by
+      .ok ⟨st.core, blockAddr (threadShell s) origin (if taken then after else TB.reduceStep), fl'⟩ := by
   let p := threadShell s
   let blk := p.blocks[TB.reduceHead]'(by rw [threadShell_blocks_size]; decide)
   have hb : p.blocks[TB.reduceHead]? = some blk := by simp [blk, p]
   cases st with | mk c rip fl =>
   have hrip0 := hrip.trans (blockAddr_eq_instrAddr0 p origin TB.reduceHead blk)
   subst hrip0
-  exact step_term_cmp hv hfit hb rfl (by decide) (by decide)
+  cases hm : s.effectiveReduceMode.isLeftSplit
+  · have ht : blk.terminator = Terminator.compare { width := .w64, left := .r12, right := .reg .r13 }
+        .unsignedGe (UInt32.ofNat TB.render) (UInt32.ofNat TB.reduceStep) := by
+      change Terminator.compare { width := .w64, left := .r12, right := .reg .r13 } .unsignedGe
+          (UInt32.ofNat (if s.effectiveReduceMode.isLeftSplit then TB.lsInit else TB.render))
+          (UInt32.ofNat TB.reduceStep) = _
+      simp [hm]
+    have hstep := step_term_cmp hv hfit hb ht (by decide) (by decide) (c := c) (fl := fl)
+    have hsz : blk.instructions.size = 0 := rfl
+    rw [hsz] at hstep
+    obtain ⟨fl', hf'⟩ := hstep
+    refine ⟨fl', ?_⟩
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    dsimp only [AluSource.eval, p] at hf' ⊢
+    exact hf'
+  · have ht : blk.terminator = Terminator.compare { width := .w64, left := .r12, right := .reg .r13 }
+        .unsignedGe (UInt32.ofNat TB.lsInit) (UInt32.ofNat TB.reduceStep) := by
+      change Terminator.compare { width := .w64, left := .r12, right := .reg .r13 } .unsignedGe
+          (UInt32.ofNat (if s.effectiveReduceMode.isLeftSplit then TB.lsInit else TB.render))
+          (UInt32.ofNat TB.reduceStep) = _
+      simp [hm]
+    have hstep := step_term_cmp hv hfit hb ht (by decide) (by decide) (c := c) (fl := fl)
+    have hsz : blk.instructions.size = 0 := rfl
+    rw [hsz] at hstep
+    obtain ⟨fl', hf'⟩ := hstep
+    refine ⟨fl', ?_⟩
+    simp only [↓reduceIte]
+    dsimp only [AluSource.eval, p] at hf' ⊢
+    exact hf'
 
 /-- Block 37 (`TB.reduceStep`): computes `rbp := slotAddr(r12)`, loads `statusSlot[r12]`,
 and branches to `TB.fail` iff nonzero. -/
@@ -3402,32 +3515,53 @@ theorem reduceStep_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
     byteEval_run_succ hs0 (byteEval_run_succ hs1 (byteEval_run_succ hs2 (byteEval_run_succ hs3 (byteEval_run_succ hs4 (run_zero _ _)))))
   exact ⟨fl', by simpa [hc5, readReg_setReg_eq] using byteEval_run_add hrun5 hbr⟩
 
-/-- Block 38 (`TB.reduceCombine`) on ANY certified `Shell.Valid` image (both `.sum` and `.xor`). -/
+/-- Block 38 (`TB.reduceCombine`) on ANY certified `Shell.Valid` image for ALL 6 `ReduceMode`s
+(`.sum`, `.quireI32`, `.quireI64` use wrapping `add`; `.xor` uses `xor`;
+`.leftSplitSum`/`.leftSplitMix` advance `r12` so `TB.lsInit..TB.lsDone` runs after status checks). -/
 theorem reduceCombine_img_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
     {ex : String → Option Nat} (hv : Shell.Valid (threadShell s) image origin ex)
     (hfit : fileBase + image.size < 2 ^ 64) (st : ByteEval.State)
     (hrip : st.rip = blockAddr (threadShell s) origin TB.reduceCombine) {v : Word}
     (hr : st.core.memory.read64? (st.core.readReg .rbp + 16) = .ok v) :
-    ∃ fl', ByteEval.run image Process.fetchBase 4 st =
-      .ok ⟨((st.core.setReg .rdx v).setReg .r15 (reduceStep s.reduce (st.core.readReg .r15) v)).setReg
-             .r12 (st.core.readReg .r12 + 1),
-           blockAddr (threadShell s) origin TB.reduceHead, fl'⟩ := by
+    match s.effectiveReduceMode with
+    | .sum | .quireI32 | .quireI64 =>
+        ∃ fl', ByteEval.run image Process.fetchBase 4 st =
+          .ok ⟨((st.core.setReg .rdx v).setReg .r15 (st.core.readReg .r15 + v)).setReg
+                 .r12 (st.core.readReg .r12 + 1),
+               blockAddr (threadShell s) origin TB.reduceHead, fl'⟩
+    | .xor =>
+        ∃ fl', ByteEval.run image Process.fetchBase 4 st =
+          .ok ⟨((st.core.setReg .rdx v).setReg .r15 (st.core.readReg .r15 ^^^ v)).setReg
+                 .r12 (st.core.readReg .r12 + 1),
+               blockAddr (threadShell s) origin TB.reduceHead, fl'⟩
+    | .leftSplitSum | .leftSplitMix =>
+        ∃ fl', ByteEval.run image Process.fetchBase 2 st =
+          .ok ⟨st.core.setReg .r12 (st.core.readReg .r12 + 1),
+               blockAddr (threadShell s) origin TB.reduceHead, fl'⟩ := by
   let p := threadShell s
   let blk := p.blocks[TB.reduceCombine]'(by rw [threadShell_blocks_size]; decide)
   have hb : p.blocks[TB.reduceCombine]? = some blk := by simp [blk, p]
   cases st with | mk c rip fl =>
   have hrip0 := hrip.trans (blockAddr_eq_instrAddr0 p origin TB.reduceCombine blk)
   subst hrip0
-  cases hop : s.reduce with
-  | sum =>
+  have ht0 : blk.terminator = .jump (UInt32.ofNat TB.reduceHead) := rfl
+  have hsum : ∀ (hm : s.effectiveReduceMode = .sum ∨ s.effectiveReduceMode = .quireI32 ∨
+      s.effectiveReduceMode = .quireI64),
+      ∃ fl', ByteEval.run image Process.fetchBase 4 ⟨c, instrAddr p origin TB.reduceCombine blk 0, fl⟩ =
+        .ok ⟨((c.setReg .rdx v).setReg .r15 (c.readReg .r15 + v)).setReg
+               .r12 (c.readReg .r12 + 1),
+             blockAddr p origin TB.reduceHead, fl'⟩ := by
+    intro hm
+    have hbi : blk.instructions = reduceCombineInstrs .sum := by
+      rw [show blk.instructions = reduceCombineModeInstrs s.effectiveReduceMode from rfl]
+      rcases hm with h | h | h <;> simp [h, reduceCombineModeInstrs]
     have hi0 : blk.instructions[0]? = some (.instr (X86.Instr.load .w64 .rdx { base := some .rbp, index := none, scale := .one, displacement := UInt32.ofNat 16 })) := by
-      rcases s with ⟨ar, rt, red, L, dt, sh⟩; cases hop; rfl
+      rw [hbi]; rfl
     have hi1 : blk.instructions[1]? = some (.instr (X86.Instr.alu .add .w64 .r15 (.reg .rdx))) := by
-      rcases s with ⟨ar, rt, red, L, dt, sh⟩; cases hop; rfl
+      rw [hbi]; rfl
     have hi2 : blk.instructions[2]? = some (.instr (X86.Instr.alu .add .w64 .r12 (.imm (UInt32.ofNat 1)))) := by
-      rcases s with ⟨ar, rt, red, L, dt, sh⟩; cases hop; rfl
-    have ht0 : blk.terminator = .jump (UInt32.ofNat TB.reduceHead) := by
-      rcases s with ⟨ar, rt, red, L, dt, sh⟩; cases hop; rfl
+      rw [hbi]; rfl
+    have hsz : blk.instructions.size = 3 := by rw [hbi]; rfl
     have hs0 := step_load64 hv hfit hb .rdx { base := some .rbp, index := none, scale := .one, displacement := UInt32.ofNat 16 } (j := 0) hi0 (c := c) (fl := fl)
       (by simpa [MemAddr.eval] using hr)
     obtain ⟨fl2, hs1⟩ := step_add_reg hv hfit hb .r15 .rdx (j := 1) hi1 (c := c.setReg .rdx v) (fl := fl)
@@ -3437,17 +3571,38 @@ theorem reduceCombine_img_byteEval (s : ThreadSpec) {image : ByteArray} {origin 
       (c := ((c.setReg .rdx v).setReg .r15 ((c.setReg .rdx v).readReg .r15 + (c.setReg .rdx v).readReg .rdx)).setReg
               .r12 (((c.setReg .rdx v).setReg .r15 ((c.setReg .rdx v).readReg .r15 + (c.setReg .rdx v).readReg .rdx)).readReg .r12 + signExtend32 1))
       (fl := fl3)
-    exact ⟨fl3, by simpa [reduceStep, readReg_setReg_ne, readReg_setReg_eq] using
+    rw [hsz] at hs3
+    exact ⟨fl3, by simpa [readReg_setReg_ne, readReg_setReg_eq] using
       byteEval_run_succ hs0 (byteEval_run_succ hs1 (byteEval_run_succ hs2 (byteEval_run_succ hs3 (run_zero _ _))))⟩
+  have hls : ∀ (hm : s.effectiveReduceMode = .leftSplitSum ∨ s.effectiveReduceMode = .leftSplitMix),
+      ∃ fl', ByteEval.run image Process.fetchBase 2 ⟨c, instrAddr p origin TB.reduceCombine blk 0, fl⟩ =
+        .ok ⟨c.setReg .r12 (c.readReg .r12 + 1), blockAddr p origin TB.reduceHead, fl'⟩ := by
+    intro hm
+    have hbi : blk.instructions = #[.instr (X86.Instr.alu .add .w64 .r12 (.imm (UInt32.ofNat 1)))] := by
+      rw [show blk.instructions = reduceCombineModeInstrs s.effectiveReduceMode from rfl]
+      rcases hm with h | h <;> rw [h] <;> rfl
+    have hi0 : blk.instructions[0]? = some (.instr (X86.Instr.alu .add .w64 .r12 (.imm (UInt32.ofNat 1)))) := by
+      rw [hbi]; rfl
+    have hsz : blk.instructions.size = 1 := by rw [hbi]; rfl
+    obtain ⟨fl1, hs0⟩ := step_add_imm hv hfit hb .r12 (UInt32.ofNat 1) (j := 0) hi0 (c := c) (fl := fl)
+    have hs1 := step_term_jump hv hfit hb ht0 (by decide)
+      (c := c.setReg .r12 (c.readReg .r12 + signExtend32 1)) (fl := fl1)
+    rw [hsz] at hs1
+    exact ⟨fl1, by simpa using byteEval_run_succ hs0 (byteEval_run_succ hs1 (run_zero _ _))⟩
+  cases hmode : s.effectiveReduceMode with
+  | sum => exact hsum (.inl hmode)
+  | quireI32 => exact hsum (.inr (.inl hmode))
+  | quireI64 => exact hsum (.inr (.inr hmode))
   | xor =>
+    have hbi : blk.instructions = reduceCombineInstrs .xor := by
+      rw [show blk.instructions = reduceCombineModeInstrs s.effectiveReduceMode from rfl, hmode]; rfl
     have hi0 : blk.instructions[0]? = some (.instr (X86.Instr.load .w64 .rdx { base := some .rbp, index := none, scale := .one, displacement := UInt32.ofNat 16 })) := by
-      rcases s with ⟨ar, rt, red, L, dt, sh⟩; cases hop; rfl
+      rw [hbi]; rfl
     have hi1 : blk.instructions[1]? = some (.instr (X86.Instr.alu .xor .w64 .r15 (.reg .rdx))) := by
-      rcases s with ⟨ar, rt, red, L, dt, sh⟩; cases hop; rfl
+      rw [hbi]; rfl
     have hi2 : blk.instructions[2]? = some (.instr (X86.Instr.alu .add .w64 .r12 (.imm (UInt32.ofNat 1)))) := by
-      rcases s with ⟨ar, rt, red, L, dt, sh⟩; cases hop; rfl
-    have ht0 : blk.terminator = .jump (UInt32.ofNat TB.reduceHead) := by
-      rcases s with ⟨ar, rt, red, L, dt, sh⟩; cases hop; rfl
+      rw [hbi]; rfl
+    have hsz : blk.instructions.size = 3 := by rw [hbi]; rfl
     have hs0 := step_load64 hv hfit hb .rdx { base := some .rbp, index := none, scale := .one, displacement := UInt32.ofNat 16 } (j := 0) hi0 (c := c) (fl := fl)
       (by simpa [MemAddr.eval] using hr)
     obtain ⟨fl2, hs1⟩ := step_xor_reg hv hfit hb .r15 .rdx (j := 1) hi1 (c := c.setReg .rdx v) (fl := fl)
@@ -3457,8 +3612,11 @@ theorem reduceCombine_img_byteEval (s : ThreadSpec) {image : ByteArray} {origin 
       (c := ((c.setReg .rdx v).setReg .r15 ((c.setReg .rdx v).readReg .r15 ^^^ (c.setReg .rdx v).readReg .rdx)).setReg
               .r12 (((c.setReg .rdx v).setReg .r15 ((c.setReg .rdx v).readReg .r15 ^^^ (c.setReg .rdx v).readReg .rdx)).readReg .r12 + signExtend32 1))
       (fl := fl3)
-    exact ⟨fl3, by simpa [reduceStep, readReg_setReg_ne, readReg_setReg_eq] using
+    rw [hsz] at hs3
+    exact ⟨fl3, by simpa [readReg_setReg_ne, readReg_setReg_eq] using
       byteEval_run_succ hs0 (byteEval_run_succ hs1 (byteEval_run_succ hs2 (byteEval_run_succ hs3 (run_zero _ _))))⟩
+  | leftSplitSum => exact hls (.inl hmode)
+  | leftSplitMix => exact hls (.inr hmode)
 
 /-- Block 39 (`TB.render`): writes trailing newline byte at `stackTop 0 + 103`, jumps `TB.digit`. -/
 theorem render_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
@@ -4083,7 +4241,7 @@ theorem messageBlock_byteEval (s : ThreadSpec) (m : ThreadMessage)
              .r15 (UInt64.ofNat m.status),
            blockAddr (threadShell s) origin TB.report, st.flags⟩ := by
   let p := threadShell s
-  have hlt : TB.message m < 78 := by cases m <;> decide
+  have hlt : TB.message m < 92 := by cases m <;> decide
   let blk := p.blocks[TB.message m]'(by rw [threadShell_blocks_size]; exact hlt)
   have hb : p.blocks[TB.message m]? = some blk := by simp [blk, p]
   have hblk_i0 : blk.instructions[0]? = some (.instr (X86.Instr.mov .w64 .rsi (.imm (UInt64.ofNat (threadMessageAt s.arity s.data m).1)))) := by
@@ -4108,20 +4266,615 @@ theorem messageBlock_byteEval (s : ThreadSpec) (m : ThreadMessage)
   rw [hsz] at hs3
   simpa [c2, c1] using byteEval_run_succ hs0 (byteEval_run_succ hs1 (byteEval_run_succ hs2 (byteEval_run_succ hs3 (run_zero _ _))))
 
-/-! ### 5c.2 Master 78/78 Block Coverage Witness -/
+/-! ### 5c.1b Blocks `78..83` (`madvise(MADV_HUGEPAGE)`) and `85..91` (`leftSplit` Reduction Tree) -/
+
+theorem madviseSharedCheck_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
+    {ex : String → Option Nat} (hv : Shell.Valid (threadShell s) image origin ex)
+    (hfit : fileBase + image.size < 2 ^ 64) (st : ByteEval.State)
+    (hrip : st.rip = blockAddr (threadShell s) origin TB.madviseSharedCheck) :
+    let taken := Condition.holds .unsignedLt .w64 (UInt64.ofNat s.sharedInputSize) (UInt64.ofNat hugepageThreshold)
+    ∃ fl', ByteEval.run image Process.fetchBase (2 + if taken then 2 else 3) st =
+      .ok ⟨(st.core.setReg .rsi (UInt64.ofNat s.sharedInputSize)).setReg .rcx (UInt64.ofNat hugepageThreshold),
+           blockAddr (threadShell s) origin (if taken then TB.loopInit else TB.madviseSharedSys), fl'⟩ := by
+  let p := threadShell s
+  let blk := p.blocks[TB.madviseSharedCheck]'(by rw [threadShell_blocks_size]; decide)
+  have hb : p.blocks[TB.madviseSharedCheck]? = some blk := by simp [blk, p]
+  cases st with | mk c rip fl =>
+  have hrip0 := hrip.trans (blockAddr_eq_instrAddr0 p origin TB.madviseSharedCheck blk)
+  subst hrip0
+  have hs0 := step_mov_imm hv hfit hb .rsi (UInt64.ofNat s.sharedInputSize) (j := 0) rfl (c := c) (fl := fl)
+  let c1 := c.setReg .rsi (UInt64.ofNat s.sharedInputSize)
+  have hs1 := step_mov_imm hv hfit hb .rcx (UInt64.ofNat hugepageThreshold) (j := 1) rfl (c := c1) (fl := fl)
+  let c2 := c1.setReg .rcx (UInt64.ofNat hugepageThreshold)
+  have hterm := step_term_cmp hv hfit hb (cmp := { width := .w64, left := .rsi, right := .reg .rcx }) (cond := .unsignedLt)
+    (yes := TB.loopInit) (no := TB.madviseSharedSys) rfl (by decide) (by decide) (c := c2) (fl := fl)
+  have hl : c2.readReg .rsi = UInt64.ofNat s.sharedInputSize := by simp [c2, c1, readReg_setReg_ne, readReg_setReg_eq]
+  have hr : c2.readReg .rcx = UInt64.ofNat hugepageThreshold := readReg_setReg_eq c1 .rcx _
+  simp only [AluSource.eval, hl, hr] at hterm
+  obtain ⟨fl', hrt⟩ := hterm
+  refine ⟨fl', ?_⟩
+  have h := byteEval_run_succ hs0 (byteEval_run_succ hs1 hrt)
+  rw [Nat.add_assoc, Nat.add_comm] at h
+  exact h
+
+theorem madviseSharedSys_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
+    {ex : String → Option Nat} (hv : Shell.Valid (threadShell s) image origin ex)
+    (hfit : fileBase + image.size < 2 ^ 64) (st : ByteEval.State)
+    (hrip : st.rip = blockAddr (threadShell s) origin TB.madviseSharedSys) :
+    ∃ st',
+      ByteEval.run image Process.fetchBase 4 st = .ok st' ∧
+      st'.core.readReg .rax = UInt64.ofNat nrMadvise ∧
+      st'.core.readReg .rdi = UInt64.ofNat sharedInputBase ∧
+      st'.core.readReg .rsi = UInt64.ofNat s.sharedInputSize ∧
+      st'.core.readReg .rdx = UInt64.ofNat madvHugepage ∧
+      ThreadDocumented st' ∧
+      Process.syscallAt image st'.rip := by
+  let p := threadShell s
+  let blk := p.blocks[TB.madviseSharedSys]'(by rw [threadShell_blocks_size]; decide)
+  have hb : p.blocks[TB.madviseSharedSys]? = some blk := by simp [blk, p]
+  cases st with | mk c rip fl =>
+  have hrip0 := hrip.trans (blockAddr_eq_instrAddr0 p origin TB.madviseSharedSys blk)
+  subst hrip0
+  have hs0 := step_mov_imm hv hfit hb .rdi (UInt64.ofNat sharedInputBase) (j := 0) rfl (c := c) (fl := fl)
+  let c1 := c.setReg .rdi (UInt64.ofNat sharedInputBase)
+  have hs1 := step_mov_imm hv hfit hb .rsi (UInt64.ofNat s.sharedInputSize) (j := 1) rfl (c := c1) (fl := fl)
+  let c2 := c1.setReg .rsi (UInt64.ofNat s.sharedInputSize)
+  have hs2 := step_mov_imm hv hfit hb .rdx (UInt64.ofNat madvHugepage) (j := 2) rfl (c := c2) (fl := fl)
+  let c3 := c2.setReg .rdx (UInt64.ofNat madvHugepage)
+  have hs3 := step_mov_imm hv hfit hb .rax (UInt64.ofNat nrMadvise) (j := 3) rfl (c := c3) (fl := fl)
+  let c4 := c3.setReg .rax (UInt64.ofNat nrMadvise)
+  let st' : ByteEval.State := ⟨c4, instrAddr p origin TB.madviseSharedSys blk 4, fl⟩
+  have hsys := hv.syscall_at hfit hb (j := 4) rfl (s := st') rfl
+  refine ⟨st', byteEval_run_succ hs0 (byteEval_run_succ hs1 (byteEval_run_succ hs2 (byteEval_run_succ hs3 rfl))),
+    readReg_setReg_eq c3 .rax _,
+    by simp [st', c4, c3, c2, c1, readReg_setReg_ne, readReg_setReg_eq],
+    by simp [st', c4, c3, c2, c1, readReg_setReg_ne, readReg_setReg_eq],
+    by simp [st', c4, c3, c2, readReg_setReg_ne, readReg_setReg_eq],
+    .inr (.inr (.inr (.inl ⟨readReg_setReg_eq c3 .rax _,
+      by simp [st', c4, c3, c2, c1, readReg_setReg_ne, readReg_setReg_eq]⟩))),
+    hsys.2.1⟩
+
+theorem workerMadviseHeapCheck_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
+    {ex : String → Option Nat} (hv : Shell.Valid (threadShell s) image origin ex)
+    (hfit : fileBase + image.size < 2 ^ 64) (st : ByteEval.State)
+    (hrip : st.rip = blockAddr (threadShell s) origin TB.workerMadviseHeapCheck) :
+    let taken := Condition.holds .unsignedLt .w64 (UInt64.ofNat s.layout.regionArea) (UInt64.ofNat hugepageThreshold)
+    ∃ fl', ByteEval.run image Process.fetchBase (2 + if taken then 2 else 3) st =
+      .ok ⟨(st.core.setReg .rsi (UInt64.ofNat s.layout.regionArea)).setReg .rcx (UInt64.ofNat hugepageThreshold),
+           blockAddr (threadShell s) origin (if taken then TB.workerMadviseStackCheck else TB.workerMadviseHeapSys), fl'⟩ := by
+  let p := threadShell s
+  let blk := p.blocks[TB.workerMadviseHeapCheck]'(by rw [threadShell_blocks_size]; decide)
+  have hb : p.blocks[TB.workerMadviseHeapCheck]? = some blk := by simp [blk, p]
+  cases st with | mk c rip fl =>
+  have hrip0 := hrip.trans (blockAddr_eq_instrAddr0 p origin TB.workerMadviseHeapCheck blk)
+  subst hrip0
+  have hs0 := step_mov_imm hv hfit hb .rsi (UInt64.ofNat s.layout.regionArea) (j := 0) rfl (c := c) (fl := fl)
+  let c1 := c.setReg .rsi (UInt64.ofNat s.layout.regionArea)
+  have hs1 := step_mov_imm hv hfit hb .rcx (UInt64.ofNat hugepageThreshold) (j := 1) rfl (c := c1) (fl := fl)
+  let c2 := c1.setReg .rcx (UInt64.ofNat hugepageThreshold)
+  have hterm := step_term_cmp hv hfit hb (cmp := { width := .w64, left := .rsi, right := .reg .rcx }) (cond := .unsignedLt)
+    (yes := TB.workerMadviseStackCheck) (no := TB.workerMadviseHeapSys) rfl (by decide) (by decide) (c := c2) (fl := fl)
+  have hl : c2.readReg .rsi = UInt64.ofNat s.layout.regionArea := by simp [c2, c1, readReg_setReg_ne, readReg_setReg_eq]
+  have hr : c2.readReg .rcx = UInt64.ofNat hugepageThreshold := readReg_setReg_eq c1 .rcx _
+  simp only [AluSource.eval, hl, hr] at hterm
+  obtain ⟨fl', hrt⟩ := hterm
+  refine ⟨fl', ?_⟩
+  have h := byteEval_run_succ hs0 (byteEval_run_succ hs1 hrt)
+  rw [Nat.add_assoc, Nat.add_comm] at h
+  exact h
+
+theorem workerMadviseHeapSys_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
+    {ex : String → Option Nat} (hv : Shell.Valid (threadShell s) image origin ex)
+    (hfit : fileBase + image.size < 2 ^ 64) (st : ByteEval.State)
+    (hrip : st.rip = blockAddr (threadShell s) origin TB.workerMadviseHeapSys) :
+    ∃ st',
+      ByteEval.run image Process.fetchBase 4 st = .ok st' ∧
+      st'.core.readReg .rax = UInt64.ofNat nrMadvise ∧
+      st'.core.readReg .rdi = st.core.readReg .rbx ∧
+      st'.core.readReg .rsi = UInt64.ofNat s.layout.regionArea ∧
+      st'.core.readReg .rdx = UInt64.ofNat madvHugepage ∧
+      ThreadDocumented st' ∧
+      Process.syscallAt image st'.rip := by
+  let p := threadShell s
+  let blk := p.blocks[TB.workerMadviseHeapSys]'(by rw [threadShell_blocks_size]; decide)
+  have hb : p.blocks[TB.workerMadviseHeapSys]? = some blk := by simp [blk, p]
+  cases st with | mk c rip fl =>
+  have hrip0 := hrip.trans (blockAddr_eq_instrAddr0 p origin TB.workerMadviseHeapSys blk)
+  subst hrip0
+  have hs0 := step_mov_reg hv hfit hb .rdi .rbx (j := 0) rfl (c := c) (fl := fl)
+  let c1 := c.setReg .rdi (c.readReg .rbx)
+  have hs1 := step_mov_imm hv hfit hb .rsi (UInt64.ofNat s.layout.regionArea) (j := 1) rfl (c := c1) (fl := fl)
+  let c2 := c1.setReg .rsi (UInt64.ofNat s.layout.regionArea)
+  have hs2 := step_mov_imm hv hfit hb .rdx (UInt64.ofNat madvHugepage) (j := 2) rfl (c := c2) (fl := fl)
+  let c3 := c2.setReg .rdx (UInt64.ofNat madvHugepage)
+  have hs3 := step_mov_imm hv hfit hb .rax (UInt64.ofNat nrMadvise) (j := 3) rfl (c := c3) (fl := fl)
+  let c4 := c3.setReg .rax (UInt64.ofNat nrMadvise)
+  let st' : ByteEval.State := ⟨c4, instrAddr p origin TB.workerMadviseHeapSys blk 4, fl⟩
+  have hsys := hv.syscall_at hfit hb (j := 4) rfl (s := st') rfl
+  refine ⟨st', byteEval_run_succ hs0 (byteEval_run_succ hs1 (byteEval_run_succ hs2 (byteEval_run_succ hs3 rfl))),
+    readReg_setReg_eq c3 .rax _,
+    by simp [st', c4, c3, c2, c1, readReg_setReg_ne, readReg_setReg_eq],
+    by simp [st', c4, c3, c2, c1, readReg_setReg_ne, readReg_setReg_eq],
+    by simp [st', c4, c3, c2, c1, readReg_setReg_ne, readReg_setReg_eq],
+    .inr (.inr (.inr (.inl ⟨readReg_setReg_eq c3 .rax _,
+      by simp [st', c4, c3, c2, c1, readReg_setReg_ne, readReg_setReg_eq]⟩))),
+    hsys.2.1⟩
+
+theorem workerMadviseStackCheck_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
+    {ex : String → Option Nat} (hv : Shell.Valid (threadShell s) image origin ex)
+    (hfit : fileBase + image.size < 2 ^ 64) (st : ByteEval.State)
+    (hrip : st.rip = blockAddr (threadShell s) origin TB.workerMadviseStackCheck) :
+    let taken := Condition.holds .unsignedLt .w64 (UInt64.ofNat s.layout.stackArea) (UInt64.ofNat hugepageThreshold)
+    ∃ fl', ByteEval.run image Process.fetchBase (2 + if taken then 2 else 3) st =
+      .ok ⟨(st.core.setReg .rsi (UInt64.ofNat s.layout.stackArea)).setReg .rcx (UInt64.ofNat hugepageThreshold),
+           blockAddr (threadShell s) origin (if taken then TB.workerCallInit else TB.workerMadviseStackSys), fl'⟩ := by
+  let p := threadShell s
+  let blk := p.blocks[TB.workerMadviseStackCheck]'(by rw [threadShell_blocks_size]; decide)
+  have hb : p.blocks[TB.workerMadviseStackCheck]? = some blk := by simp [blk, p]
+  cases st with | mk c rip fl =>
+  have hrip0 := hrip.trans (blockAddr_eq_instrAddr0 p origin TB.workerMadviseStackCheck blk)
+  subst hrip0
+  have hs0 := step_mov_imm hv hfit hb .rsi (UInt64.ofNat s.layout.stackArea) (j := 0) rfl (c := c) (fl := fl)
+  let c1 := c.setReg .rsi (UInt64.ofNat s.layout.stackArea)
+  have hs1 := step_mov_imm hv hfit hb .rcx (UInt64.ofNat hugepageThreshold) (j := 1) rfl (c := c1) (fl := fl)
+  let c2 := c1.setReg .rcx (UInt64.ofNat hugepageThreshold)
+  have hterm := step_term_cmp hv hfit hb (cmp := { width := .w64, left := .rsi, right := .reg .rcx }) (cond := .unsignedLt)
+    (yes := TB.workerCallInit) (no := TB.workerMadviseStackSys) rfl (by decide) (by decide) (c := c2) (fl := fl)
+  have hl : c2.readReg .rsi = UInt64.ofNat s.layout.stackArea := by simp [c2, c1, readReg_setReg_ne, readReg_setReg_eq]
+  have hr : c2.readReg .rcx = UInt64.ofNat hugepageThreshold := readReg_setReg_eq c1 .rcx _
+  simp only [AluSource.eval, hl, hr] at hterm
+  obtain ⟨fl', hrt⟩ := hterm
+  refine ⟨fl', ?_⟩
+  have h := byteEval_run_succ hs0 (byteEval_run_succ hs1 hrt)
+  rw [Nat.add_assoc, Nat.add_comm] at h
+  exact h
+
+theorem workerMadviseStackSys_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
+    {ex : String → Option Nat} (hv : Shell.Valid (threadShell s) image origin ex)
+    (hfit : fileBase + image.size < 2 ^ 64) (st : ByteEval.State)
+    (hrip : st.rip = blockAddr (threadShell s) origin TB.workerMadviseStackSys) :
+    ∃ st',
+      ByteEval.run image Process.fetchBase 6 st = .ok st' ∧
+      st'.core.readReg .rax = UInt64.ofNat nrMadvise ∧
+      st'.core.readReg .rdi = st.core.readReg .r15 - UInt64.ofNat (s.layout.stackArea - scratch) ∧
+      st'.core.readReg .rsi = UInt64.ofNat s.layout.stackArea ∧
+      st'.core.readReg .rdx = UInt64.ofNat madvHugepage ∧
+      ThreadDocumented st' ∧
+      Process.syscallAt image st'.rip := by
+  let p := threadShell s
+  let blk := p.blocks[TB.workerMadviseStackSys]'(by rw [threadShell_blocks_size]; decide)
+  have hb : p.blocks[TB.workerMadviseStackSys]? = some blk := by simp [blk, p]
+  cases st with | mk c rip fl =>
+  have hrip0 := hrip.trans (blockAddr_eq_instrAddr0 p origin TB.workerMadviseStackSys blk)
+  subst hrip0
+  have hs0 := step_mov_reg hv hfit hb .rdi .r15 (j := 0) rfl (c := c) (fl := fl)
+  let c1 := c.setReg .rdi (c.readReg .r15)
+  have hs1 := step_mov_imm hv hfit hb .rcx (UInt64.ofNat (s.layout.stackArea - scratch)) (j := 1) rfl (c := c1) (fl := fl)
+  let c2 := c1.setReg .rcx (UInt64.ofNat (s.layout.stackArea - scratch))
+  obtain ⟨fl3, hs2⟩ := step_sub_reg hv hfit hb .rdi .rcx (j := 2) rfl (c := c2) (fl := fl)
+  have hc2_rdi : c2.readReg .rdi = c.readReg .r15 := by simp [c2, c1, readReg_setReg_ne, readReg_setReg_eq]
+  have hc2_rcx : c2.readReg .rcx = UInt64.ofNat (s.layout.stackArea - scratch) := readReg_setReg_eq c1 .rcx _
+  rw [hc2_rdi, hc2_rcx] at hs2
+  let c3 := c2.setReg .rdi (c.readReg .r15 - UInt64.ofNat (s.layout.stackArea - scratch))
+  have hs3 := step_mov_imm hv hfit hb .rsi (UInt64.ofNat s.layout.stackArea) (j := 3) rfl (c := c3) (fl := fl3)
+  let c4 := c3.setReg .rsi (UInt64.ofNat s.layout.stackArea)
+  have hs4 := step_mov_imm hv hfit hb .rdx (UInt64.ofNat madvHugepage) (j := 4) rfl (c := c4) (fl := fl3)
+  let c5 := c4.setReg .rdx (UInt64.ofNat madvHugepage)
+  have hs5 := step_mov_imm hv hfit hb .rax (UInt64.ofNat nrMadvise) (j := 5) rfl (c := c5) (fl := fl3)
+  let c6 := c5.setReg .rax (UInt64.ofNat nrMadvise)
+  let st' : ByteEval.State := ⟨c6, instrAddr p origin TB.workerMadviseStackSys blk 6, fl3⟩
+  have hsys := hv.syscall_at hfit hb (j := 6) rfl (s := st') rfl
+  refine ⟨st', byteEval_run_succ hs0 (byteEval_run_succ hs1 (byteEval_run_succ hs2
+    (byteEval_run_succ hs3 (byteEval_run_succ hs4 (byteEval_run_succ hs5 rfl))))),
+    readReg_setReg_eq c5 .rax _,
+    by simp [st', c6, c5, c4, c3, readReg_setReg_ne, readReg_setReg_eq],
+    by simp [st', c6, c5, c4, c3, readReg_setReg_ne, readReg_setReg_eq],
+    by simp [st', c6, c5, c4, c3, readReg_setReg_ne, readReg_setReg_eq],
+    .inr (.inr (.inr (.inl ⟨readReg_setReg_eq c5 .rax _,
+      by simp [st', c6, c5, c4, c3, readReg_setReg_ne, readReg_setReg_eq]⟩))),
+    hsys.2.1⟩
+
+theorem lsInit_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
+    {ex : String → Option Nat} (hv : Shell.Valid (threadShell s) image origin ex)
+    (hfit : fileBase + image.size < 2 ^ 64) (st : ByteEval.State)
+    (hrip : st.rip = blockAddr (threadShell s) origin TB.lsInit) :
+    ByteEval.run image Process.fetchBase 2 st =
+      .ok ⟨st.core.setReg .r12 1, blockAddr (threadShell s) origin TB.lsOuter, st.flags⟩ := by
+  let p := threadShell s
+  let blk := p.blocks[TB.lsInit]'(by rw [threadShell_blocks_size]; decide)
+  have hb : p.blocks[TB.lsInit]? = some blk := by simp [blk, p]
+  cases st with | mk c rip fl =>
+  have hrip0 := hrip.trans (blockAddr_eq_instrAddr0 p origin TB.lsInit blk)
+  subst hrip0
+  have hs0 := step_mov_imm hv hfit hb .r12 1 (j := 0) rfl (c := c) (fl := fl)
+  have hs1 := step_term_jump hv hfit hb (t := TB.lsOuter) rfl (by decide) (c := c.setReg .r12 1) (fl := fl)
+  exact byteEval_run_succ hs0 (byteEval_run_succ hs1 rfl)
+
+theorem lsOuter_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
+    {ex : String → Option Nat} (hv : Shell.Valid (threadShell s) image origin ex)
+    (hfit : fileBase + image.size < 2 ^ 64) (st : ByteEval.State)
+    (hrip : st.rip = blockAddr (threadShell s) origin TB.lsOuter) :
+    let taken := Condition.holds .unsignedGe .w64 (st.core.readReg .r12) (st.core.readReg .r13)
+    ∃ fl', ByteEval.run image Process.fetchBase (if taken then 2 else 3) st =
+      .ok ⟨st.core, blockAddr (threadShell s) origin (if taken then TB.lsDone else TB.lsInnerInit), fl'⟩ := by
+  let p := threadShell s
+  let blk := p.blocks[TB.lsOuter]'(by rw [threadShell_blocks_size]; decide)
+  have hb : p.blocks[TB.lsOuter]? = some blk := by simp [blk, p]
+  cases st with | mk c rip fl =>
+  have hrip0 := hrip.trans (blockAddr_eq_instrAddr0 p origin TB.lsOuter blk)
+  subst hrip0
+  exact step_term_cmp hv hfit hb (cmp := { width := .w64, left := .r12, right := .reg .r13 }) (cond := .unsignedGe)
+    (yes := TB.lsDone) (no := TB.lsInnerInit) rfl (by decide) (by decide) (c := c) (fl := fl)
+
+theorem lsInnerInit_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
+    {ex : String → Option Nat} (hv : Shell.Valid (threadShell s) image origin ex)
+    (hfit : fileBase + image.size < 2 ^ 64) (st : ByteEval.State)
+    (hrip : st.rip = blockAddr (threadShell s) origin TB.lsInnerInit) :
+    ByteEval.run image Process.fetchBase 2 st =
+      .ok ⟨st.core.setReg .r15 0, blockAddr (threadShell s) origin TB.lsInner, st.flags⟩ := by
+  let p := threadShell s
+  let blk := p.blocks[TB.lsInnerInit]'(by rw [threadShell_blocks_size]; decide)
+  have hb : p.blocks[TB.lsInnerInit]? = some blk := by simp [blk, p]
+  cases st with | mk c rip fl =>
+  have hrip0 := hrip.trans (blockAddr_eq_instrAddr0 p origin TB.lsInnerInit blk)
+  subst hrip0
+  have hs0 := step_mov_imm hv hfit hb .r15 0 (j := 0) rfl (c := c) (fl := fl)
+  have hs1 := step_term_jump hv hfit hb (t := TB.lsInner) rfl (by decide) (c := c.setReg .r15 0) (fl := fl)
+  exact byteEval_run_succ hs0 (byteEval_run_succ hs1 rfl)
+
+theorem lsInner_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
+    {ex : String → Option Nat} (hv : Shell.Valid (threadShell s) image origin ex)
+    (hfit : fileBase + image.size < 2 ^ 64) (st : ByteEval.State)
+    (hrip : st.rip = blockAddr (threadShell s) origin TB.lsInner) :
+    let idxR := st.core.readReg .r15 + st.core.readReg .r12
+    let taken := Condition.holds .unsignedGe .w64 idxR (st.core.readReg .r13)
+    ∃ fl', ByteEval.run image Process.fetchBase (2 + if taken then 2 else 3) st =
+      .ok ⟨(st.core.setReg .rax (st.core.readReg .r15)).setReg .rax idxR,
+           blockAddr (threadShell s) origin (if taken then TB.lsStepStride else TB.lsCombine), fl'⟩ := by
+  let p := threadShell s
+  let blk := p.blocks[TB.lsInner]'(by rw [threadShell_blocks_size]; decide)
+  have hb : p.blocks[TB.lsInner]? = some blk := by simp [blk, p]
+  cases st with | mk c rip fl =>
+  have hrip0 := hrip.trans (blockAddr_eq_instrAddr0 p origin TB.lsInner blk)
+  subst hrip0
+  have hs0 := step_mov_reg hv hfit hb .rax .r15 (j := 0) rfl (c := c) (fl := fl)
+  let c1 := c.setReg .rax (c.readReg .r15)
+  obtain ⟨fl2, hs1⟩ := step_add_reg hv hfit hb .rax .r12 (j := 1) rfl (c := c1) (fl := fl)
+  have hc1_rax : c1.readReg .rax = c.readReg .r15 := readReg_setReg_eq c .rax _
+  have hc1_r12 : c1.readReg .r12 = c.readReg .r12 := readReg_setReg_ne c (by decide) _
+  rw [hc1_rax, hc1_r12] at hs1
+  let c2 := c1.setReg .rax (c.readReg .r15 + c.readReg .r12)
+  have hterm := step_term_cmp hv hfit hb (cmp := { width := .w64, left := .rax, right := .reg .r13 }) (cond := .unsignedGe)
+    (yes := TB.lsStepStride) (no := TB.lsCombine) rfl (by decide) (by decide) (c := c2) (fl := fl2)
+  have hl : c2.readReg .rax = c.readReg .r15 + c.readReg .r12 := readReg_setReg_eq c1 .rax _
+  have hr : c2.readReg .r13 = c.readReg .r13 := by simp [c2, c1, readReg_setReg_ne]
+  simp only [AluSource.eval, hl, hr] at hterm
+  obtain ⟨fl', hrt⟩ := hterm
+  refine ⟨fl', ?_⟩
+  have h := byteEval_run_succ hs0 (byteEval_run_succ hs1 hrt)
+  rw [Nat.add_assoc, Nat.add_comm] at h
+  exact h
+
+set_option maxHeartbeats 800000 in
+theorem lsCombine_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
+    {ex : String → Option Nat} (hv : Shell.Valid (threadShell s) image origin ex)
+    (hfit : fileBase + image.size < 2 ^ 64) (st : ByteEval.State)
+    (hrip : st.rip = blockAddr (threadShell s) origin TB.lsCombine)
+    {vl vr : Word} {m' : Memory}
+    (hrl : st.core.memory.read64? ((st.core.readReg .r15 <<< 6) + UInt64.ofNat slotBase + 16) = .ok vl)
+    (hrr : st.core.memory.read64? ((st.core.readReg .rax <<< 6) + UInt64.ofNat slotBase + 16) = .ok vr)
+    (hw : st.core.memory.write64? ((st.core.readReg .r15 <<< 6) + UInt64.ofNat slotBase + 16)
+      (if s.effectiveReduceMode == .leftSplitMix then (vl <<< 1) + vl + vr else vl + vr) = .ok m') :
+    let steps := if s.effectiveReduceMode == .leftSplitMix then 19 else 15
+    ∃ c' fl', ByteEval.run image Process.fetchBase steps st =
+      .ok ⟨c', blockAddr (threadShell s) origin TB.lsInner, fl'⟩ ∧
+      c'.memory = m' ∧
+      c'.readReg .r15 = st.core.readReg .r15 + st.core.readReg .r12 + st.core.readReg .r12 ∧
+      c'.readReg .r12 = st.core.readReg .r12 ∧
+      c'.readReg .r13 = st.core.readReg .r13 := by
+  let p := threadShell s
+  let blk := p.blocks[TB.lsCombine]'(by rw [threadShell_blocks_size]; decide)
+  have hb : p.blocks[TB.lsCombine]? = some blk := by simp [blk, p]
+  cases st with | mk c rip fl =>
+  have hrip0 := hrip.trans (blockAddr_eq_instrAddr0 p origin TB.lsCombine blk)
+  subst hrip0
+  have ht0 : blk.terminator = .jump (UInt32.ofNat TB.lsInner) := rfl
+  let slotL := (c.readReg .r15 <<< 6) + UInt64.ofNat slotBase
+  let slotR := (c.readReg .rax <<< 6) + UInt64.ofNat slotBase
+  have hprefix : ∀ (hbi : blk.instructions.toList.take 10 =
+      [.instr (X86.Instr.mov .w64 .rbp (.reg .r15)),
+       .instr (.op { mn := .shl, w := .w64, form := .MI } [.reg .rbp, .imm 6]),
+       .instr (X86.Instr.mov .w64 .rcx (.imm (UInt64.ofNat slotBase))),
+       .instr (X86.Instr.alu .add .w64 .rbp (.reg .rcx)),
+       .instr (X86.Instr.mov .w64 .rbx (.reg .rax)),
+       .instr (.op { mn := .shl, w := .w64, form := .MI } [.reg .rbx, .imm 6]),
+       .instr (X86.Instr.mov .w64 .rcx (.imm (UInt64.ofNat slotBase))),
+       .instr (X86.Instr.alu .add .w64 .rbx (.reg .rcx)),
+       .instr (X86.Instr.load .w64 .rdx { base := some .rbp, displacement := 16 }),
+       .instr (X86.Instr.load .w64 .rcx { base := some .rbx, displacement := 16 })]),
+      ∃ c10 fl10,
+        ByteEval.run image Process.fetchBase 10 ⟨c, instrAddr p origin TB.lsCombine blk 0, fl⟩ =
+          .ok ⟨c10, instrAddr p origin TB.lsCombine blk 10, fl10⟩ ∧
+        c10.memory = c.memory ∧
+        c10.readReg .rbp = slotL ∧
+        c10.readReg .rbx = slotR ∧
+        c10.readReg .rdx = vl ∧
+        c10.readReg .rcx = vr ∧
+        c10.readReg .r15 = c.readReg .r15 ∧
+        c10.readReg .r12 = c.readReg .r12 ∧
+        c10.readReg .r13 = c.readReg .r13 := by
+    intro hbi
+    have hidx : ∀ (k : Nat) (hk : k < 10),
+        blk.instructions[k]? = (blk.instructions.toList.take 10)[k]? := by
+      intro k hk
+      rw [List.getElem?_take_of_lt hk]
+      simp [Array.getElem?_toList]
+    have hi0 := (hidx 0 (by decide)).trans (by rw [hbi])
+    have hi1 := (hidx 1 (by decide)).trans (by rw [hbi])
+    have hi2 := (hidx 2 (by decide)).trans (by rw [hbi])
+    have hi3 := (hidx 3 (by decide)).trans (by rw [hbi])
+    have hi4 := (hidx 4 (by decide)).trans (by rw [hbi])
+    have hi5 := (hidx 5 (by decide)).trans (by rw [hbi])
+    have hi6 := (hidx 6 (by decide)).trans (by rw [hbi])
+    have hi7 := (hidx 7 (by decide)).trans (by rw [hbi])
+    have hi8 := (hidx 8 (by decide)).trans (by rw [hbi])
+    have hi9 := (hidx 9 (by decide)).trans (by rw [hbi])
+    have hs0 := step_mov_reg hv hfit hb .rbp .r15 (j := 0) hi0 (c := c) (fl := fl)
+    let c1 := c.setReg .rbp (c.readReg .r15)
+    obtain ⟨fl2, hs1⟩ := step_shl64_6 hv hfit hb .rbp (j := 1) hi1 (c := c1) (fl := fl)
+    have hc1_rbp : c1.readReg .rbp = c.readReg .r15 := readReg_setReg_eq c .rbp _
+    rw [hc1_rbp] at hs1
+    let c2 := c1.setReg .rbp (c.readReg .r15 <<< 6)
+    have hs2 := step_mov_imm hv hfit hb .rcx (UInt64.ofNat slotBase) (j := 2) hi2 (c := c2) (fl := fl2)
+    let c3 := c2.setReg .rcx (UInt64.ofNat slotBase)
+    obtain ⟨fl4, hs3⟩ := step_add_reg hv hfit hb .rbp .rcx (j := 3) hi3 (c := c3) (fl := fl2)
+    have hc3_rbp : c3.readReg .rbp = c.readReg .r15 <<< 6 := by simp [c3, c2, readReg_setReg_ne, readReg_setReg_eq]
+    have hc3_rcx : c3.readReg .rcx = UInt64.ofNat slotBase := readReg_setReg_eq c2 .rcx _
+    rw [hc3_rbp, hc3_rcx] at hs3
+    let c4 := c3.setReg .rbp slotL
+    have hc4_rax : c4.readReg .rax = c.readReg .rax := by simp [c4, c3, c2, c1, readReg_setReg_ne]
+    have hs4 := step_mov_reg hv hfit hb .rbx .rax (j := 4) hi4 (c := c4) (fl := fl4)
+    rw [hc4_rax] at hs4
+    let c5 := c4.setReg .rbx (c.readReg .rax)
+    obtain ⟨fl6, hs5⟩ := step_shl64_6 hv hfit hb .rbx (j := 5) hi5 (c := c5) (fl := fl4)
+    have hc5_rbx : c5.readReg .rbx = c.readReg .rax := readReg_setReg_eq c4 .rbx _
+    rw [hc5_rbx] at hs5
+    let c6 := c5.setReg .rbx (c.readReg .rax <<< 6)
+    have hs6 := step_mov_imm hv hfit hb .rcx (UInt64.ofNat slotBase) (j := 6) hi6 (c := c6) (fl := fl6)
+    let c7 := c6.setReg .rcx (UInt64.ofNat slotBase)
+    obtain ⟨fl8, hs7⟩ := step_add_reg hv hfit hb .rbx .rcx (j := 7) hi7 (c := c7) (fl := fl6)
+    have hc7_rbx : c7.readReg .rbx = c.readReg .rax <<< 6 := by simp [c7, c6, readReg_setReg_ne, readReg_setReg_eq]
+    have hc7_rcx : c7.readReg .rcx = UInt64.ofNat slotBase := readReg_setReg_eq c6 .rcx _
+    rw [hc7_rbx, hc7_rcx] at hs7
+    let c8 := c7.setReg .rbx slotR
+    have hc8_rbp : c8.readReg .rbp = slotL := by simp [c8, c7, c6, c5, c4, readReg_setReg_ne, readReg_setReg_eq]
+    have hs8 := step_load64 hv hfit hb .rdx { base := some .rbp, displacement := 16 } (j := 8) hi8
+      (c := c8) (fl := fl8) (v := vl) (by simp only [eval_addr_disp, hc8_rbp]; exact hrl)
+    let c9 := c8.setReg .rdx vl
+    have hc9_rbx : c9.readReg .rbx = slotR := by simp [c9, c8, readReg_setReg_ne, readReg_setReg_eq]
+    have hs9 := step_load64 hv hfit hb .rcx { base := some .rbx, displacement := 16 } (j := 9) hi9
+      (c := c9) (fl := fl8) (v := vr) (by simp only [eval_addr_disp, hc9_rbx]; exact hrr)
+    let c10 := c9.setReg .rcx vr
+    refine ⟨c10, fl8,
+      byteEval_run_succ hs0 (byteEval_run_succ hs1 (byteEval_run_succ hs2 (byteEval_run_succ hs3
+        (byteEval_run_succ hs4 (byteEval_run_succ hs5 (byteEval_run_succ hs6 (byteEval_run_succ hs7
+          (byteEval_run_succ hs8 (byteEval_run_succ hs9 rfl))))))))),
+      rfl,
+      by simp [c10, c9, readReg_setReg_ne, hc8_rbp],
+      by simp [c10, readReg_setReg_ne, hc9_rbx],
+      by simp [c10, c9, readReg_setReg_ne, readReg_setReg_eq],
+      readReg_setReg_eq c9 .rcx _,
+      by simp [c10, c9, c8, c7, c6, c5, c4, c3, c2, c1, readReg_setReg_ne],
+      by simp [c10, c9, c8, c7, c6, c5, c4, c3, c2, c1, readReg_setReg_ne],
+      by simp [c10, c9, c8, c7, c6, c5, c4, c3, c2, c1, readReg_setReg_ne]⟩
+  have hpre : blk.instructions.toList.take 10 =
+      [.instr (X86.Instr.mov .w64 .rbp (.reg .r15)),
+       .instr (.op { mn := .shl, w := .w64, form := .MI } [.reg .rbp, .imm 6]),
+       .instr (X86.Instr.mov .w64 .rcx (.imm (UInt64.ofNat slotBase))),
+       .instr (X86.Instr.alu .add .w64 .rbp (.reg .rcx)),
+       .instr (X86.Instr.mov .w64 .rbx (.reg .rax)),
+       .instr (.op { mn := .shl, w := .w64, form := .MI } [.reg .rbx, .imm 6]),
+       .instr (X86.Instr.mov .w64 .rcx (.imm (UInt64.ofNat slotBase))),
+       .instr (X86.Instr.alu .add .w64 .rbx (.reg .rcx)),
+       .instr (X86.Instr.load .w64 .rdx { base := some .rbp, displacement := 16 }),
+       .instr (X86.Instr.load .w64 .rcx { base := some .rbx, displacement := 16 })] := by
+    have hbi : blk.instructions = lsCombineInstrs s.effectiveReduceMode := rfl
+    rw [hbi]
+    cases s.effectiveReduceMode <;> rfl
+  obtain ⟨c10, fl10, hrun10, hm10, hrbp10, _hrbx10, hrdx10, hrcx10, hr15_10, hr12_10, hr13_10⟩ := hprefix hpre
+  have hadd : ∀ (hbi : blk.instructions = lsCombineInstrs .sum)
+      (hw' : c.memory.write64? (slotL + 16) (vl + vr) = .ok m'),
+      ∃ c' fl', ByteEval.run image Process.fetchBase 15 ⟨c, instrAddr p origin TB.lsCombine blk 0, fl⟩ =
+        .ok ⟨c', blockAddr p origin TB.lsInner, fl'⟩ ∧
+        c'.memory = m' ∧
+        c'.readReg .r15 = c.readReg .r15 + c.readReg .r12 + c.readReg .r12 ∧
+        c'.readReg .r12 = c.readReg .r12 ∧
+        c'.readReg .r13 = c.readReg .r13 := by
+    intro hbi hw'
+    have hi10 : blk.instructions[10]? = some (.instr (X86.Instr.alu .add .w64 .rdx (.reg .rcx))) := by rw [hbi]; rfl
+    have hi11 : blk.instructions[11]? = some (.instr (X86.Instr.store .w64 { base := some .rbp, displacement := 16 } .rdx)) := by rw [hbi]; rfl
+    have hi12 : blk.instructions[12]? = some (.instr (X86.Instr.alu .add .w64 .r15 (.reg .r12))) := by rw [hbi]; rfl
+    have hi13 : blk.instructions[13]? = some (.instr (X86.Instr.alu .add .w64 .r15 (.reg .r12))) := by rw [hbi]; rfl
+    have hsz : blk.instructions.size = 14 := by rw [hbi]; rfl
+    obtain ⟨fl11, hs10⟩ := step_add_reg hv hfit hb .rdx .rcx (j := 10) hi10 (c := c10) (fl := fl10)
+    rw [hrdx10, hrcx10] at hs10
+    let c11 := c10.setReg .rdx (vl + vr)
+    have hc11_rbp : c11.readReg .rbp = slotL := by rw [readReg_setReg_ne _ (by decide), hrbp10]
+    have hc11_rdx : c11.readReg .rdx = vl + vr := readReg_setReg_eq c10 .rdx _
+    have hs11 := step_store64 hv hfit hb { base := some .rbp, displacement := 16 } .rdx (j := 11) hi11
+      (c := c11) (fl := fl11) (m' := m')
+      (by rw [eval_addr_disp, hc11_rbp, hc11_rdx]; exact hm10.symm ▸ hw')
+    let c12 := { c11 with memory := m' }
+    obtain ⟨fl13, hs12⟩ := step_add_reg hv hfit hb .r15 .r12 (j := 12) hi12 (c := c12) (fl := fl11)
+    have hc12_r15 : c12.readReg .r15 = c.readReg .r15 := by
+      change c11.readReg .r15 = c.readReg .r15
+      rw [readReg_setReg_ne _ (by decide), hr15_10]
+    have hc12_r12 : c12.readReg .r12 = c.readReg .r12 := by
+      change c11.readReg .r12 = c.readReg .r12
+      rw [readReg_setReg_ne _ (by decide), hr12_10]
+    have hc12_r13 : c12.readReg .r13 = c.readReg .r13 := by
+      change c11.readReg .r13 = c.readReg .r13
+      rw [readReg_setReg_ne _ (by decide), hr13_10]
+    rw [hc12_r15, hc12_r12] at hs12
+    let c13 := c12.setReg .r15 (c.readReg .r15 + c.readReg .r12)
+    obtain ⟨fl14, hs13⟩ := step_add_reg hv hfit hb .r15 .r12 (j := 13) hi13 (c := c13) (fl := fl13)
+    have hc13_r15 : c13.readReg .r15 = c.readReg .r15 + c.readReg .r12 := readReg_setReg_eq c12 .r15 _
+    have hc13_r12 : c13.readReg .r12 = c.readReg .r12 := by rw [readReg_setReg_ne _ (by decide), hc12_r12]
+    have hc13_r13 : c13.readReg .r13 = c.readReg .r13 := by rw [readReg_setReg_ne _ (by decide), hc12_r13]
+    rw [hc13_r15, hc13_r12] at hs13
+    let c14 := c13.setReg .r15 (c.readReg .r15 + c.readReg .r12 + c.readReg .r12)
+    have hs14 := step_term_jump hv hfit hb ht0 (by decide) (c := c14) (fl := fl14)
+    rw [hsz] at hs14
+    refine ⟨c14, fl14, ?_, rfl, readReg_setReg_eq c13 .r15 _,
+      by rw [readReg_setReg_ne _ (by decide), hc13_r12],
+      by rw [readReg_setReg_ne _ (by decide), hc13_r13]⟩
+    exact byteEval_run_add hrun10 (byteEval_run_succ hs10 (byteEval_run_succ hs11
+      (byteEval_run_succ hs12 (byteEval_run_succ hs13 (byteEval_run_succ hs14 (run_zero _ _))))))
+  cases hmode : s.effectiveReduceMode
+  · simp only [hmode] at hw ⊢
+    exact hadd (by change lsCombineInstrs s.effectiveReduceMode = lsCombineInstrs .sum; rw [hmode]) hw
+  · simp only [hmode] at hw ⊢
+    exact hadd (by change lsCombineInstrs s.effectiveReduceMode = lsCombineInstrs .sum; rw [hmode]; rfl) hw
+  · simp only [hmode] at hw ⊢
+    exact hadd (by change lsCombineInstrs s.effectiveReduceMode = lsCombineInstrs .sum; rw [hmode]; rfl) hw
+  · simp only [hmode] at hw ⊢
+    exact hadd (by change lsCombineInstrs s.effectiveReduceMode = lsCombineInstrs .sum; rw [hmode]; rfl) hw
+  · simp only [hmode] at hw ⊢
+    exact hadd (by change lsCombineInstrs s.effectiveReduceMode = lsCombineInstrs .sum; rw [hmode]; rfl) hw
+  · -- leftSplitMix: rdx := (vl <<< 1) + vl + vr
+    simp only [hmode] at hw ⊢
+    have hbi : blk.instructions = lsCombineInstrs .leftSplitMix := by
+      change lsCombineInstrs s.effectiveReduceMode = lsCombineInstrs .leftSplitMix; rw [hmode]
+    have hi10 : blk.instructions[10]? = some (.instr (X86.Instr.mov .w64 .r8 (.reg .rdx))) := by rw [hbi]; rfl
+    have hi11 : blk.instructions[11]? = some (.instr (.op { mn := .shl, w := .w64, form := .MI } [.reg .r8, .imm 1])) := by rw [hbi]; rfl
+    have hi12 : blk.instructions[12]? = some (.instr (X86.Instr.alu .add .w64 .r8 (.reg .rdx))) := by rw [hbi]; rfl
+    have hi13 : blk.instructions[13]? = some (.instr (X86.Instr.alu .add .w64 .r8 (.reg .rcx))) := by rw [hbi]; rfl
+    have hi14 : blk.instructions[14]? = some (.instr (X86.Instr.mov .w64 .rdx (.reg .r8))) := by rw [hbi]; rfl
+    have hi15 : blk.instructions[15]? = some (.instr (X86.Instr.store .w64 { base := some .rbp, displacement := 16 } .rdx)) := by rw [hbi]; rfl
+    have hi16 : blk.instructions[16]? = some (.instr (X86.Instr.alu .add .w64 .r15 (.reg .r12))) := by rw [hbi]; rfl
+    have hi17 : blk.instructions[17]? = some (.instr (X86.Instr.alu .add .w64 .r15 (.reg .r12))) := by rw [hbi]; rfl
+    have hsz : blk.instructions.size = 18 := by rw [hbi]; rfl
+    have hs10 := step_mov_reg hv hfit hb .r8 .rdx (j := 10) hi10 (c := c10) (fl := fl10)
+    rw [hrdx10] at hs10
+    let c11 := c10.setReg .r8 vl
+    obtain ⟨fl12, hs11⟩ := step_shl64_1 hv hfit hb .r8 (j := 11) hi11 (c := c11) (fl := fl10)
+    have hc11_r8 : c11.readReg .r8 = vl := readReg_setReg_eq c10 .r8 _
+    rw [hc11_r8] at hs11
+    let c12 := c11.setReg .r8 (vl <<< 1)
+    obtain ⟨fl13, hs12⟩ := step_add_reg hv hfit hb .r8 .rdx (j := 12) hi12 (c := c12) (fl := fl12)
+    have hc12_r8 : c12.readReg .r8 = vl <<< 1 := readReg_setReg_eq c11 .r8 _
+    have hc12_rdx : c12.readReg .rdx = vl := by rw [readReg_setReg_ne _ (by decide), readReg_setReg_ne _ (by decide), hrdx10]
+    rw [hc12_r8, hc12_rdx] at hs12
+    let c13 := c12.setReg .r8 ((vl <<< 1) + vl)
+    obtain ⟨fl14, hs13⟩ := step_add_reg hv hfit hb .r8 .rcx (j := 13) hi13 (c := c13) (fl := fl13)
+    have hc13_r8 : c13.readReg .r8 = (vl <<< 1) + vl := readReg_setReg_eq c12 .r8 _
+    have hc13_rcx : c13.readReg .rcx = vr := by rw [readReg_setReg_ne _ (by decide), readReg_setReg_ne _ (by decide), readReg_setReg_ne _ (by decide), hrcx10]
+    rw [hc13_r8, hc13_rcx] at hs13
+    let c14 := c13.setReg .r8 ((vl <<< 1) + vl + vr)
+    have hs14 := step_mov_reg hv hfit hb .rdx .r8 (j := 14) hi14 (c := c14) (fl := fl14)
+    have hc14_r8 : c14.readReg .r8 = (vl <<< 1) + vl + vr := readReg_setReg_eq c13 .r8 _
+    rw [hc14_r8] at hs14
+    let c15 := c14.setReg .rdx ((vl <<< 1) + vl + vr)
+    have hc15_rbp : c15.readReg .rbp = slotL := by
+      rw [readReg_setReg_ne _ (by decide), readReg_setReg_ne _ (by decide),
+          readReg_setReg_ne _ (by decide), readReg_setReg_ne _ (by decide),
+          readReg_setReg_ne _ (by decide), hrbp10]
+    have hc15_rdx : c15.readReg .rdx = (vl <<< 1) + vl + vr := readReg_setReg_eq c14 .rdx _
+    have hs15 := step_store64 hv hfit hb { base := some .rbp, displacement := 16 } .rdx (j := 15) hi15
+      (c := c15) (fl := fl14) (m' := m')
+      (by rw [eval_addr_disp, hc15_rbp, hc15_rdx]; exact hm10.symm ▸ hw)
+    let c16 := { c15 with memory := m' }
+    obtain ⟨fl17, hs16⟩ := step_add_reg hv hfit hb .r15 .r12 (j := 16) hi16 (c := c16) (fl := fl14)
+    have hc16_r15 : c16.readReg .r15 = c.readReg .r15 := by
+      change c15.readReg .r15 = c.readReg .r15
+      rw [readReg_setReg_ne _ (by decide), readReg_setReg_ne _ (by decide),
+          readReg_setReg_ne _ (by decide), readReg_setReg_ne _ (by decide),
+          readReg_setReg_ne _ (by decide), hr15_10]
+    have hc16_r12 : c16.readReg .r12 = c.readReg .r12 := by
+      change c15.readReg .r12 = c.readReg .r12
+      rw [readReg_setReg_ne _ (by decide), readReg_setReg_ne _ (by decide),
+          readReg_setReg_ne _ (by decide), readReg_setReg_ne _ (by decide),
+          readReg_setReg_ne _ (by decide), hr12_10]
+    have hc16_r13 : c16.readReg .r13 = c.readReg .r13 := by
+      change c15.readReg .r13 = c.readReg .r13
+      rw [readReg_setReg_ne _ (by decide), readReg_setReg_ne _ (by decide),
+          readReg_setReg_ne _ (by decide), readReg_setReg_ne _ (by decide),
+          readReg_setReg_ne _ (by decide), hr13_10]
+    rw [hc16_r15, hc16_r12] at hs16
+    let c17 := c16.setReg .r15 (c.readReg .r15 + c.readReg .r12)
+    obtain ⟨fl18, hs17⟩ := step_add_reg hv hfit hb .r15 .r12 (j := 17) hi17 (c := c17) (fl := fl17)
+    have hc17_r15 : c17.readReg .r15 = c.readReg .r15 + c.readReg .r12 := readReg_setReg_eq c16 .r15 _
+    have hc17_r12 : c17.readReg .r12 = c.readReg .r12 := by rw [readReg_setReg_ne _ (by decide), hc16_r12]
+    have hc17_r13 : c17.readReg .r13 = c.readReg .r13 := by rw [readReg_setReg_ne _ (by decide), hc16_r13]
+    rw [hc17_r15, hc17_r12] at hs17
+    let c18 := c17.setReg .r15 (c.readReg .r15 + c.readReg .r12 + c.readReg .r12)
+    have hs18 := step_term_jump hv hfit hb ht0 (by decide) (c := c18) (fl := fl18)
+    rw [hsz] at hs18
+    refine ⟨c18, fl18, ?_, rfl, readReg_setReg_eq c17 .r15 _,
+      by rw [readReg_setReg_ne _ (by decide), hc17_r12],
+      by rw [readReg_setReg_ne _ (by decide), hc17_r13]⟩
+    exact byteEval_run_add hrun10 (byteEval_run_succ hs10 (byteEval_run_succ hs11
+      (byteEval_run_succ hs12 (byteEval_run_succ hs13 (byteEval_run_succ hs14 (byteEval_run_succ hs15
+        (byteEval_run_succ hs16 (byteEval_run_succ hs17 (byteEval_run_succ hs18 (run_zero _ _))))))))))
+
+theorem lsStepStride_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
+    {ex : String → Option Nat} (hv : Shell.Valid (threadShell s) image origin ex)
+    (hfit : fileBase + image.size < 2 ^ 64) (st : ByteEval.State)
+    (hrip : st.rip = blockAddr (threadShell s) origin TB.lsStepStride) :
+    ∃ fl', ByteEval.run image Process.fetchBase 2 st =
+      .ok ⟨st.core.setReg .r12 (st.core.readReg .r12 <<< 1),
+           blockAddr (threadShell s) origin TB.lsOuter, fl'⟩ := by
+  let p := threadShell s
+  let blk := p.blocks[TB.lsStepStride]'(by rw [threadShell_blocks_size]; decide)
+  have hb : p.blocks[TB.lsStepStride]? = some blk := by simp [blk, p]
+  cases st with | mk c rip fl =>
+  have hrip0 := hrip.trans (blockAddr_eq_instrAddr0 p origin TB.lsStepStride blk)
+  subst hrip0
+  obtain ⟨fl1, hs0⟩ := step_shl64_1 hv hfit hb .r12 (j := 0) rfl (c := c) (fl := fl)
+  have hs1 := step_term_jump hv hfit hb (t := TB.lsOuter) rfl (by decide)
+    (c := c.setReg .r12 (c.readReg .r12 <<< 1)) (fl := fl1)
+  exact ⟨fl1, byteEval_run_succ hs0 (byteEval_run_succ hs1 rfl)⟩
+
+theorem lsDone_byteEval (s : ThreadSpec) {image : ByteArray} {origin : Nat}
+    {ex : String → Option Nat} (hv : Shell.Valid (threadShell s) image origin ex)
+    (hfit : fileBase + image.size < 2 ^ 64) (st : ByteEval.State)
+    (hrip : st.rip = blockAddr (threadShell s) origin TB.lsDone) {res : Word}
+    (hr : st.core.memory.read64? (UInt64.ofNat slotBase + 16) = .ok res) :
+    ByteEval.run image Process.fetchBase 3 st =
+      .ok ⟨(st.core.setReg .rbp (UInt64.ofNat slotBase)).setReg .r15 res,
+           blockAddr (threadShell s) origin TB.render, st.flags⟩ := by
+  let p := threadShell s
+  let blk := p.blocks[TB.lsDone]'(by rw [threadShell_blocks_size]; decide)
+  have hb : p.blocks[TB.lsDone]? = some blk := by simp [blk, p]
+  cases st with | mk c rip fl =>
+  have hrip0 := hrip.trans (blockAddr_eq_instrAddr0 p origin TB.lsDone blk)
+  subst hrip0
+  have hs0 := step_mov_imm hv hfit hb .rbp (UInt64.ofNat slotBase) (j := 0) rfl (c := c) (fl := fl)
+  let c1 := c.setReg .rbp (UInt64.ofNat slotBase)
+  have hs1 := step_load64 hv hfit hb .r15 { base := some .rbp, displacement := 16 } (j := 1) rfl
+    (c := c1) (fl := fl) (v := res) (by simp only [eval_addr_disp, c1, readReg_setReg_eq]; exact hr)
+  have hs2 := step_term_jump hv hfit hb (t := TB.render) rfl (by decide) (c := c1.setReg .r15 res) (fl := fl)
+  exact byteEval_run_succ hs0 (byteEval_run_succ hs1 (byteEval_run_succ hs2 rfl))
+
+/-! ### 5c.2 Master 92/92 Block Coverage Witness -/
 
 /-- Total count of `threadShell` basic blocks verified at real x86-64 `ByteEval` machine-code level. -/
-def verifiedByteEvalBlockCount : Nat := 78
+def verifiedByteEvalBlockCount : Nat := 92
 
-/-- Explicit non-vacuous `ByteEval` machine-code coverage predicate for every block `b ∈ 0..77`
+/-- Explicit non-vacuous `ByteEval` machine-code coverage predicate for every block `b ∈ 0..91`
 of `threadShell s`: maps every block index `b` to its real `Shell.Valid` `ByteEval.run`
 contract (zero placeholders, zero `True`). -/
 def BlockByteEvalCovered (s : ThreadSpec) (b : Nat) : Prop :=
   match b with
   | 0 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
-      (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 0),
-      ∃ st', ByteEval.run image Process.fetchBase 6 st = .ok st' ∧
-        st'.core.readReg .rax = UInt64.ofNat nrPrctl ∧ Process.syscallAt image st'.rip
+      (_ : fileBase + image.size < 2 ^ 64),
+      (∀ st (_ : st.rip = blockAddr (threadShell s) origin 0),
+        ∃ stubOff, ex mxcsrInitSymbol = some stubOff ∧
+          Process.CallsTo image st (UInt64.ofNat (fileBase + stubOff))) ∧
+      (∀ st (_ : st.rip = instrAddr (threadShell s) origin TB.start
+          ((threadShell s).blocks[TB.start]'(by rw [threadShell_blocks_size]; decide)) 1),
+        ∃ st', ByteEval.run image Process.fetchBase 6 st = .ok st' ∧
+          st'.core.readReg .rax = UInt64.ofNat nrPrctl ∧ Process.syscallAt image st'.rip)
   | 1 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
       (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 1),
       ∃ st', ByteEval.run image Process.fetchBase 4 st = .ok st' ∧
@@ -4140,7 +4893,7 @@ def BlockByteEvalCovered (s : ThreadSpec) (b : Nat) : Prop :=
         (UInt64.ofNat s.sharedInputSize) = .ok m6 →
       let taken := Condition.holds .ne .w64 argc (signExtend32 (UInt32.ofNat s.arity))
       ∃ c' fl', ByteEval.run image Process.fetchBase (13 + if taken then 2 else 3) st =
-        .ok ⟨c', blockAddr (threadShell s) origin (if taken then TB.message .count else TB.loopInit), fl'⟩ ∧
+        .ok ⟨c', blockAddr (threadShell s) origin (if taken then TB.message .count else TB.madviseSharedCheck), fl'⟩ ∧
         c'.memory = m6
   | 3 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
       (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 3),
@@ -4216,14 +4969,19 @@ def BlockByteEvalCovered (s : ThreadSpec) (b : Nat) : Prop :=
       ∃ st', ByteEval.run image Process.fetchBase 7 st = .ok st' ∧
         st'.rip = blockAddr (threadShell s) origin TB.workerRun ∧ st'.core.memory = m3
   | 16 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
-      (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 16) {m'},
-      st.core.memory.write64?
-        (st.core.readReg .r12 * UInt64.ofNat s.layout.sliceStride + UInt64.ofNat s.layout.slicesBase +
-          UInt64.ofNat (s.layout.stackArea + guardGap) + 16)
-        (UInt64.ofNat s.layout.budget) = .ok m' →
-      ∃ st' initOff, ByteEval.run image Process.fetchBase 24 st = .ok st' ∧
-        st'.core.memory = m' ∧ ex initSymbol = some initOff ∧
-        Process.CallsTo image st' (UInt64.ofNat (fileBase + initOff))
+      (_ : fileBase + image.size < 2 ^ 64),
+      (∀ st (_ : st.rip = blockAddr (threadShell s) origin 16),
+        ∃ stubOff, ex mxcsrInitSymbol = some stubOff ∧
+          Process.CallsTo image st (UInt64.ofNat (fileBase + stubOff))) ∧
+      (∀ st (_ : st.rip = instrAddr (threadShell s) origin TB.workerRun
+          ((threadShell s).blocks[TB.workerRun]'(by rw [threadShell_blocks_size]; decide)) 1) {m'},
+        st.core.memory.write64?
+          (st.core.readReg .r12 * UInt64.ofNat s.layout.sliceStride + UInt64.ofNat s.layout.slicesBase +
+            UInt64.ofNat (s.layout.stackArea + guardGap) + 16)
+          (UInt64.ofNat s.layout.budget) = .ok m' →
+        ∃ st', ByteEval.run image Process.fetchBase 18 st = .ok st' ∧
+          st'.rip = blockAddr (threadShell s) origin TB.workerMadviseHeapCheck ∧
+          st'.core.memory = m')
   | 17 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
       (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 17),
       let nonzero := st.core.readReg .rax != 0
@@ -4331,8 +5089,9 @@ def BlockByteEvalCovered (s : ThreadSpec) (b : Nat) : Prop :=
   | 36 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
       (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 36),
       let taken := Condition.holds .unsignedGe .w64 (st.core.readReg .r12) (st.core.readReg .r13)
+      let after := if s.effectiveReduceMode.isLeftSplit then TB.lsInit else TB.render
       ∃ fl', ByteEval.run image Process.fetchBase (if taken then 2 else 3) st =
-        .ok ⟨st.core, blockAddr (threadShell s) origin (if taken then TB.render else TB.reduceStep), fl'⟩
+        .ok ⟨st.core, blockAddr (threadShell s) origin (if taken then after else TB.reduceStep), fl'⟩
   | 37 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
       (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 37) {status},
       st.core.memory.read64? ((st.core.readReg .r12 <<< 6) + UInt64.ofNat slotBase + 8) = .ok status →
@@ -4344,10 +5103,21 @@ def BlockByteEvalCovered (s : ThreadSpec) (b : Nat) : Prop :=
   | 38 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
       (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 38) {v},
       st.core.memory.read64? (st.core.readReg .rbp + 16) = .ok v →
-      ∃ fl', ByteEval.run image Process.fetchBase 4 st =
-        .ok ⟨((st.core.setReg .rdx v).setReg .r15 (reduceStep s.reduce (st.core.readReg .r15) v)).setReg
-               .r12 (st.core.readReg .r12 + 1),
-             blockAddr (threadShell s) origin TB.reduceHead, fl'⟩
+      match s.effectiveReduceMode with
+      | .sum | .quireI32 | .quireI64 =>
+          ∃ fl', ByteEval.run image Process.fetchBase 4 st =
+            .ok ⟨((st.core.setReg .rdx v).setReg .r15 (st.core.readReg .r15 + v)).setReg
+                   .r12 (st.core.readReg .r12 + 1),
+                 blockAddr (threadShell s) origin TB.reduceHead, fl'⟩
+      | .xor =>
+          ∃ fl', ByteEval.run image Process.fetchBase 4 st =
+            .ok ⟨((st.core.setReg .rdx v).setReg .r15 (st.core.readReg .r15 ^^^ v)).setReg
+                   .r12 (st.core.readReg .r12 + 1),
+                 blockAddr (threadShell s) origin TB.reduceHead, fl'⟩
+      | .leftSplitSum | .leftSplitMix =>
+          ∃ fl', ByteEval.run image Process.fetchBase 2 st =
+            .ok ⟨st.core.setReg .r12 (st.core.readReg .r12 + 1),
+                 blockAddr (threadShell s) origin TB.reduceHead, fl'⟩
   | 39 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
       (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 39) {m'},
       st.core.memory.write? .w8 (UInt64.ofNat (s.layout.stackTop 0) + 103) 10 = .ok m' →
@@ -4587,20 +5357,105 @@ def BlockByteEvalCovered (s : ThreadSpec) (b : Nat) : Prop :=
         .ok ⟨((st.core.setReg .rsi (UInt64.ofNat a)).setReg .rdx (UInt64.ofNat n)).setReg
                .r15 (UInt64.ofNat ThreadMessage.futexErr.status),
              blockAddr (threadShell s) origin TB.report, st.flags⟩
+  | 78 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
+      (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 78),
+      let taken := Condition.holds .unsignedLt .w64 (UInt64.ofNat s.sharedInputSize) (UInt64.ofNat hugepageThreshold)
+      ∃ fl', ByteEval.run image Process.fetchBase (2 + if taken then 2 else 3) st =
+        .ok ⟨(st.core.setReg .rsi (UInt64.ofNat s.sharedInputSize)).setReg .rcx (UInt64.ofNat hugepageThreshold),
+             blockAddr (threadShell s) origin (if taken then TB.loopInit else TB.madviseSharedSys), fl'⟩
+  | 79 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
+      (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 79),
+      ∃ st', ByteEval.run image Process.fetchBase 4 st = .ok st' ∧
+        st'.core.readReg .rax = UInt64.ofNat nrMadvise ∧
+        st'.core.readReg .rdx = UInt64.ofNat madvHugepage ∧
+        ThreadDocumented st' ∧ Process.syscallAt image st'.rip
+  | 80 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
+      (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 80),
+      let taken := Condition.holds .unsignedLt .w64 (UInt64.ofNat s.layout.regionArea) (UInt64.ofNat hugepageThreshold)
+      ∃ fl', ByteEval.run image Process.fetchBase (2 + if taken then 2 else 3) st =
+        .ok ⟨(st.core.setReg .rsi (UInt64.ofNat s.layout.regionArea)).setReg .rcx (UInt64.ofNat hugepageThreshold),
+             blockAddr (threadShell s) origin (if taken then TB.workerMadviseStackCheck else TB.workerMadviseHeapSys), fl'⟩
+  | 81 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
+      (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 81),
+      ∃ st', ByteEval.run image Process.fetchBase 4 st = .ok st' ∧
+        st'.core.readReg .rax = UInt64.ofNat nrMadvise ∧
+        st'.core.readReg .rdx = UInt64.ofNat madvHugepage ∧
+        ThreadDocumented st' ∧ Process.syscallAt image st'.rip
+  | 82 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
+      (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 82),
+      let taken := Condition.holds .unsignedLt .w64 (UInt64.ofNat s.layout.stackArea) (UInt64.ofNat hugepageThreshold)
+      ∃ fl', ByteEval.run image Process.fetchBase (2 + if taken then 2 else 3) st =
+        .ok ⟨(st.core.setReg .rsi (UInt64.ofNat s.layout.stackArea)).setReg .rcx (UInt64.ofNat hugepageThreshold),
+             blockAddr (threadShell s) origin (if taken then TB.workerCallInit else TB.workerMadviseStackSys), fl'⟩
+  | 83 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
+      (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 83),
+      ∃ st', ByteEval.run image Process.fetchBase 6 st = .ok st' ∧
+        st'.core.readReg .rax = UInt64.ofNat nrMadvise ∧
+        st'.core.readReg .rdx = UInt64.ofNat madvHugepage ∧
+        ThreadDocumented st' ∧ Process.syscallAt image st'.rip
+  | 84 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
+      (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 84),
+      ∃ st' initOff, ByteEval.run image Process.fetchBase 7 st = .ok st' ∧
+        st'.core.memory = st.core.memory ∧ ex initSymbol = some initOff ∧
+        Process.CallsTo image st' (UInt64.ofNat (fileBase + initOff))
+  | 85 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
+      (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 85),
+      ByteEval.run image Process.fetchBase 2 st =
+        .ok ⟨st.core.setReg .r12 1, blockAddr (threadShell s) origin TB.lsOuter, st.flags⟩
+  | 86 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
+      (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 86),
+      let taken := Condition.holds .unsignedGe .w64 (st.core.readReg .r12) (st.core.readReg .r13)
+      ∃ fl', ByteEval.run image Process.fetchBase (if taken then 2 else 3) st =
+        .ok ⟨st.core, blockAddr (threadShell s) origin (if taken then TB.lsDone else TB.lsInnerInit), fl'⟩
+  | 87 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
+      (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 87),
+      ByteEval.run image Process.fetchBase 2 st =
+        .ok ⟨st.core.setReg .r15 0, blockAddr (threadShell s) origin TB.lsInner, st.flags⟩
+  | 88 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
+      (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 88),
+      let idxR := st.core.readReg .r15 + st.core.readReg .r12
+      let taken := Condition.holds .unsignedGe .w64 idxR (st.core.readReg .r13)
+      ∃ fl', ByteEval.run image Process.fetchBase (2 + if taken then 2 else 3) st =
+        .ok ⟨(st.core.setReg .rax (st.core.readReg .r15)).setReg .rax idxR,
+             blockAddr (threadShell s) origin (if taken then TB.lsStepStride else TB.lsCombine), fl'⟩
+  | 89 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
+      (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 89)
+      {vl vr m'},
+      st.core.memory.read64? ((st.core.readReg .r15 <<< 6) + UInt64.ofNat slotBase + 16) = .ok vl →
+      st.core.memory.read64? ((st.core.readReg .rax <<< 6) + UInt64.ofNat slotBase + 16) = .ok vr →
+      st.core.memory.write64? ((st.core.readReg .r15 <<< 6) + UInt64.ofNat slotBase + 16)
+        (if s.effectiveReduceMode == .leftSplitMix then (vl <<< 1) + vl + vr else vl + vr) = .ok m' →
+      let steps := if s.effectiveReduceMode == .leftSplitMix then 19 else 15
+      ∃ c' fl', ByteEval.run image Process.fetchBase steps st =
+        .ok ⟨c', blockAddr (threadShell s) origin TB.lsInner, fl'⟩ ∧ c'.memory = m'
+  | 90 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
+      (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 90),
+      ∃ fl', ByteEval.run image Process.fetchBase 2 st =
+        .ok ⟨st.core.setReg .r12 (st.core.readReg .r12 <<< 1),
+             blockAddr (threadShell s) origin TB.lsOuter, fl'⟩
+  | 91 => ∀ {image origin ex} (_ : Shell.Valid (threadShell s) image origin ex)
+      (_ : fileBase + image.size < 2 ^ 64) st (_ : st.rip = blockAddr (threadShell s) origin 91) {res},
+      st.core.memory.read64? (UInt64.ofNat slotBase + 16) = .ok res →
+      ByteEval.run image Process.fetchBase 3 st =
+        .ok ⟨(st.core.setReg .rbp (UInt64.ofNat slotBase)).setReg .r15 res,
+             blockAddr (threadShell s) origin TB.render, st.flags⟩
   | _ => False
 
 set_option maxHeartbeats 800000 in
-/-- **Master 78/78 Block Coverage Theorem (`all_78_blocks_byteEval_verified`)**:
+/-- **Master 92/92 Block Coverage Theorem (`all_92_blocks_byteEval_verified`)**:
 discharges the exact real x86-64 `ByteEval` machine-code simulation theorem for **every single
-block `0..77`** of `threadShell s` (zero `True`, zero placeholders, zero `sorry`). -/
-theorem all_78_blocks_byteEval_verified (s : ThreadSpec) :
+block `0..91`** of `threadShell s` (including `ldmxcsr` calls in `TB.start`/`TB.workerRun`,
+`madvise(MADV_HUGEPAGE)` guards/syscalls `78..83`, `TB.workerCallInit` `84`, and bottom-up
+`leftSplit` tree reduction `85..91` — zero `True`, zero placeholders, zero `sorry`). -/
+theorem all_92_blocks_byteEval_verified (s : ThreadSpec) :
     (threadShell s).blocks.size = verifiedByteEvalBlockCount ∧
-    (∀ b : Fin 78, BlockByteEvalCovered s b.val) := by
+    (∀ b : Fin 92, BlockByteEvalCovered s b.val) := by
   refine ⟨threadShell_blocks_size s, ?_⟩
   rintro ⟨b, hb⟩
   match b, hb with
   | 0, _ =>
-    intro image origin ex hv hfit st hrip
+    intro image origin ex hv hfit
+    refine ⟨fun st hrip => start_mxcsr_call_byteEval s hv hfit st hrip, fun st hrip => ?_⟩
     obtain ⟨st', hr, _, hrax, _, _, _, _, _, _, _, hsys⟩ := start_prologue_byteEval s hv hfit st hrip
     exact ⟨st', hr, hrax, hsys⟩
   | 1, _ =>
@@ -4631,10 +5486,11 @@ theorem all_78_blocks_byteEval_verified (s : ThreadSpec) :
     obtain ⟨st', hr, hrip', hm, _, _, _⟩ := parentEntry_byteEval s hv hfit st hrip hw1 hw2 hw3
     exact ⟨st', hr, hrip', hm⟩
   | 16, _ =>
-    intro _ _ _ hv hfit st hrip _ hwBud
-    obtain ⟨st', initOff, hr, hm, _, _, _, _, _, _, _, _, _, _, _, _, _, hex, hct⟩ :=
+    intro _ _ _ hv hfit
+    refine ⟨fun st hrip => workerRun_mxcsr_call_byteEval s hv hfit st hrip, fun st hrip _ hwBud => ?_⟩
+    obtain ⟨st', hr, hrip', hm, _, _, _, _, _, _⟩ :=
       workerRun_trampoline_byteEval s hv hfit st hrip hwBud
-    exact ⟨st', initOff, hr, hm, hex, hct⟩
+    exact ⟨st', hr, hrip', hm⟩
   | 17, _ =>
     intro _ _ _ hv hfit st hrip
     obtain ⟨st', hr, hrip', _, _, _, _, _, _, _⟩ := workerInitBack_byteEval s hv hfit st hrip
@@ -4721,7 +5577,37 @@ theorem all_78_blocks_byteEval_verified (s : ThreadSpec) :
   | 75, _ => intro _ _ _ hv hfit st hrip; exact messageBlock_byteEval s .confine hv hfit st hrip
   | 76, _ => intro _ _ _ hv hfit st hrip; exact messageBlock_byteEval s .cloneErr hv hfit st hrip
   | 77, _ => intro _ _ _ hv hfit st hrip; exact messageBlock_byteEval s .futexErr hv hfit st hrip
-  | _ + 78, hlt => exact absurd hlt (by omega)
+  | 78, _ => intro _ _ _ hv hfit st hrip; exact madviseSharedCheck_byteEval s hv hfit st hrip
+  | 79, _ =>
+    intro _ _ _ hv hfit st hrip
+    obtain ⟨st', hr, hrax, _, _, hrdx, hdoc, hsys⟩ := madviseSharedSys_byteEval s hv hfit st hrip
+    exact ⟨st', hr, hrax, hrdx, hdoc, hsys⟩
+  | 80, _ => intro _ _ _ hv hfit st hrip; exact workerMadviseHeapCheck_byteEval s hv hfit st hrip
+  | 81, _ =>
+    intro _ _ _ hv hfit st hrip
+    obtain ⟨st', hr, hrax, _, _, hrdx, hdoc, hsys⟩ := workerMadviseHeapSys_byteEval s hv hfit st hrip
+    exact ⟨st', hr, hrax, hrdx, hdoc, hsys⟩
+  | 82, _ => intro _ _ _ hv hfit st hrip; exact workerMadviseStackCheck_byteEval s hv hfit st hrip
+  | 83, _ =>
+    intro _ _ _ hv hfit st hrip
+    obtain ⟨st', hr, hrax, _, _, hrdx, hdoc, hsys⟩ := workerMadviseStackSys_byteEval s hv hfit st hrip
+    exact ⟨st', hr, hrax, hrdx, hdoc, hsys⟩
+  | 84, _ =>
+    intro _ _ _ hv hfit st hrip
+    obtain ⟨st', initOff, hr, hm, _, _, _, _, _, _, _, _, _, _, _, _, _, hex, hct⟩ :=
+      workerCallInit_trampoline_byteEval s hv hfit st hrip
+    exact ⟨st', initOff, hr, hm, hex, hct⟩
+  | 85, _ => intro _ _ _ hv hfit st hrip; exact lsInit_byteEval s hv hfit st hrip
+  | 86, _ => intro _ _ _ hv hfit st hrip; exact lsOuter_byteEval s hv hfit st hrip
+  | 87, _ => intro _ _ _ hv hfit st hrip; exact lsInnerInit_byteEval s hv hfit st hrip
+  | 88, _ => intro _ _ _ hv hfit st hrip; exact lsInner_byteEval s hv hfit st hrip
+  | 89, _ =>
+    intro _ _ _ hv hfit st hrip _ _ _ hrl hrr hw
+    obtain ⟨c', fl', hr, hm, _, _, _⟩ := lsCombine_byteEval s hv hfit st hrip hrl hrr hw
+    exact ⟨c', fl', hr, hm⟩
+  | 90, _ => intro _ _ _ hv hfit st hrip; exact lsStepStride_byteEval s hv hfit st hrip
+  | 91, _ => intro _ _ _ hv hfit st hrip _ hr; exact lsDone_byteEval s hv hfit st hrip hr
+  | _ + 92, hlt => exact absurd hlt (by omega)
 
 /-! ### 5c.3 Static Call-Graph DAG & Stack-Depth Bound vs. the 4 KiB Guard Page -/
 
@@ -4750,10 +5636,13 @@ theorem threadShell_callTargets_exact (s : ThreadSpec) (b : Nat)
       if b = TB.parseArg then [TB.parse]
       else if b = TB.output ∨ b = TB.report then [TB.write]
       else [] := by
-  have hlt : b < 78 := by simpa [threadShell_blocks_size] using hb
-  rcases s with ⟨arity, root, red, L, data, shSz⟩
-  have hred : ∀ op : ReduceOp,
-      blockCallTargets { instructions := reduceCombineInstrs op, terminator := .jump (UInt32.ofNat TB.reduceHead) } = [] := by
+  have hlt : b < 92 := by simpa [threadShell_blocks_size] using hb
+  rcases s with ⟨arity, root, red, redM, L, data, shSz⟩
+  have hred : ∀ op : ReduceMode,
+      blockCallTargets { instructions := reduceCombineModeInstrs op, terminator := .jump (UInt32.ofNat TB.reduceHead) } = [] := by
+    intro op; cases op <;> rfl
+  have hls : ∀ op : ReduceMode,
+      blockCallTargets { instructions := lsCombineInstrs op, terminator := .jump (UInt32.ofNat TB.lsInner) } = [] := by
     intro op; cases op <;> rfl
   have hmsg : ∀ m : ThreadMessage,
       let (a, n) := threadMessageAt arity data m
@@ -4766,7 +5655,8 @@ theorem threadShell_callTargets_exact (s : ThreadSpec) (b : Nat)
   | 5, _ => rfl
   | 41, _ => rfl
   | 65, _ => rfl
-  | 38, _ => exact hred red
+  | 38, _ => exact hred _
+  | 89, _ => exact hls _
   | 66, _ => exact hmsg .count
   | 67, _ => exact hmsg .numeral
   | 68, _ => exact hmsg .threads
@@ -4785,8 +5675,9 @@ theorem threadShell_callTargets_exact (s : ThreadSpec) (b : Nat)
   | 32, _ | 33, _ | 34, _ | 35, _ | 36, _ | 37, _ | 39, _ | 40, _ | 42, _ | 43, _
   | 44, _ | 45, _ | 46, _ | 47, _ | 48, _ | 49, _ | 50, _ | 51, _ | 52, _ | 53, _
   | 54, _ | 55, _ | 56, _ | 57, _ | 58, _ | 59, _ | 60, _ | 61, _ | 62, _ | 63, _
-  | 64, _ => rfl
-  | _ + 78, hv => exact absurd hv (by omega)
+  | 64, _ | 78, _ | 79, _ | 80, _ | 81, _ | 82, _ | 83, _ | 84, _ | 85, _ | 86, _
+  | 87, _ | 88, _ | 90, _ | 91, _ => rfl
+  | _ + 92, hv => exact absurd hv (by omega)
 
 /-- **Strict DAG Property (`shellCallEdge_rank_decreases`)**:
 every internal call edge strictly decreases `shellCallRank`, proving the static call graph is a
@@ -4840,6 +5731,114 @@ theorem workerStackBudget_within_segment (L : ThreadLayout) (hL : L.check = true
     omega
 
 end AllBlocks78
+
+/-! ## 6. x86-TSO Read-Only Lift Bridge for `ThreadShell` -/
+
+section TsoBridge
+
+open IxCC.X86.Spec.TsoReadOnly
+
+/-- Read-only predicate for a `ThreadShell` shared-input window `[sharedInputBase, sharedInputBase + sharedInputSize)`. -/
+def sharedInputRo (s : ThreadSpec) (a : Nat) : Prop :=
+  sharedInputBase ≤ a ∧ a < sharedInputBase + s.sharedInputSize
+
+/-- Lift any `TsoSystem` running `n` workers over `ThreadShell`'s immutable `PF_R` shared-input
+window at `sharedInputBase = 0x0200_0000_0000` and disjoint per-worker arenas to full x86-TSO
+soundness. -/
+theorem threadShell_tso_readOnly_lift_soundness {n : Nat} {σ β γ : Type}
+    (s : ThreadSpec) (sys : TsoSystem n (sharedInputRo s) σ)
+    {initMem : Mem} {steps : Fin n → Nat}
+    (hterm : sys.toParSystem.TerminatesIn initMem steps)
+    {trace : List (TsoEvent n)} (hcomp : ParSystem.Completes steps (extractSchedule trace))
+    (hdrained : AllDrained (runTso sys (sys.initState initMem) trace))
+    (extract : Fin n → σ → Mem → β)
+    (hExtLocal : ∀ i st m₁ m₂,
+      MemAgreeOn (fun a => (sys.regions i).contains a ∨ sharedInputRo s a) m₁ m₂ →
+      extract i st m₁ = extract i st m₂)
+    (reduce : (Fin n → β) → γ)
+    (spec : Fin n → β)
+    (hSeqSound : ∀ i : Fin n,
+      let p := sys.toParSystem.isolatedRun initMem i (steps i)
+      extract i p.1 p.2 = spec i) :
+    let final := runTso sys (sys.initState initMem) trace
+    reduce (fun i => extract i (final.locals i) final.mem) = reduce spec ∧
+    (∀ a, sharedInputRo s a → final.mem a = initMem a) := by
+  refine ⟨tso_readOnly_lift_soundness sys hterm hcomp hdrained extract hExtLocal reduce spec hSeqSound,
+    fun a ha => ?_⟩
+  have h := tso_readOnly_sharedWindow_unchanged sys initMem trace
+    (roBase := sharedInputBase) (roSize := s.sharedInputSize) (fun _ hx => hx) ha
+  have hdrain : drainMem (runTso sys (sys.initState initMem) trace) a =
+      (runTso sys (sys.initState initMem) trace).mem a := by
+    have := drain_of_allDrained hdrained
+    exact congrFun (congrArg ParState.mem this) a
+  exact hdrain.symm.trans h
+
+/-- Corollary: `ThreadShell`'s bottom-up `leftSplit` tree reducer over any completing, drained
+x86-TSO execution equals the canonical sequential `leftSplitFold` (even for non-associative,
+non-commutative operators such as `leftSplitMix`). -/
+theorem threadShell_tso_leftSplit_eq_seq {n : Nat} {σ α : Type}
+    (s : ThreadSpec) (sys : TsoSystem n (sharedInputRo s) σ)
+    (op : α → α → α) (zero : α)
+    {initMem : Mem} {steps : Fin n → Nat}
+    (hterm : sys.toParSystem.TerminatesIn initMem steps)
+    {trace : List (TsoEvent n)} (hcomp : ParSystem.Completes steps (extractSchedule trace))
+    (hdrained : AllDrained (runTso sys (sys.initState initMem) trace))
+    (extract : Fin n → σ → Mem → α)
+    (hExtLocal : ∀ i st m₁ m₂,
+      MemAgreeOn (fun a => (sys.regions i).contains a ∨ sharedInputRo s a) m₁ m₂ →
+      extract i st m₁ = extract i st m₂)
+    (subtrees : Fin n → α)
+    (hSeqSound : ∀ i : Fin n,
+      let p := sys.toParSystem.isolatedRun initMem i (steps i)
+      extract i p.1 p.2 = subtrees i) :
+    let final := runTso sys (sys.initState initMem) trace
+    bottomUpLeftSplit op zero (List.ofFn fun i : Fin n => extract i (final.locals i) final.mem) =
+      leftSplitFold op zero (List.ofFn subtrees) :=
+  tso_readOnly_leftSplit_lift_soundness sys op zero hterm hcomp hdrained extract hExtLocal subtrees hSeqSound
+
+/-- Corollary: `ThreadShell` `QuireI32` exact integer reduction over x86-TSO equals sequential `foldl`. -/
+theorem threadShell_tso_quireI32_eq_seq {n : Nat} {σ : Type}
+    (s : ThreadSpec) (sys : TsoSystem n (sharedInputRo s) σ)
+    {initMem : Mem} {steps : Fin n → Nat}
+    (hterm : sys.toParSystem.TerminatesIn initMem steps)
+    {trace : List (TsoEvent n)} (hcomp : ParSystem.Completes steps (extractSchedule trace))
+    (hdrained : AllDrained (runTso sys (sys.initState initMem) trace))
+    (extract : Fin n → σ → Mem → QuireI32)
+    (hExtLocal : ∀ i st m₁ m₂,
+      MemAgreeOn (fun a => (sys.regions i).contains a ∨ sharedInputRo s a) m₁ m₂ →
+      extract i st m₁ = extract i st m₂)
+    (spec : Fin n → QuireI32)
+    (hSeqSound : ∀ i : Fin n,
+      let p := sys.toParSystem.isolatedRun initMem i (steps i)
+      extract i p.1 p.2 = spec i) :
+    let final := runTso sys (sys.initState initMem) trace
+    bottomUpLeftSplit QuireI32.add QuireI32.zero
+        (List.ofFn fun i : Fin n => extract i (final.locals i) final.mem) =
+      (List.ofFn spec).foldl QuireI32.add QuireI32.zero :=
+  tso_readOnly_quireI32_lift_soundness sys hterm hcomp hdrained extract hExtLocal spec hSeqSound
+
+/-- Corollary: `ThreadShell` `QuireI64` exact integer reduction over x86-TSO equals sequential `foldl`. -/
+theorem threadShell_tso_quireI64_eq_seq {n : Nat} {σ : Type}
+    (s : ThreadSpec) (sys : TsoSystem n (sharedInputRo s) σ)
+    {initMem : Mem} {steps : Fin n → Nat}
+    (hterm : sys.toParSystem.TerminatesIn initMem steps)
+    {trace : List (TsoEvent n)} (hcomp : ParSystem.Completes steps (extractSchedule trace))
+    (hdrained : AllDrained (runTso sys (sys.initState initMem) trace))
+    (extract : Fin n → σ → Mem → QuireI64)
+    (hExtLocal : ∀ i st m₁ m₂,
+      MemAgreeOn (fun a => (sys.regions i).contains a ∨ sharedInputRo s a) m₁ m₂ →
+      extract i st m₁ = extract i st m₂)
+    (spec : Fin n → QuireI64)
+    (hSeqSound : ∀ i : Fin n,
+      let p := sys.toParSystem.isolatedRun initMem i (steps i)
+      extract i p.1 p.2 = spec i) :
+    let final := runTso sys (sys.initState initMem) trace
+    bottomUpLeftSplit QuireI64.add QuireI64.zero
+        (List.ofFn fun i : Fin n => extract i (final.locals i) final.mem) =
+      (List.ofFn spec).foldl QuireI64.add QuireI64.zero :=
+  tso_readOnly_quireI64_lift_soundness sys hterm hcomp hdrained extract hExtLocal spec hSeqSound
+
+end TsoBridge
 
 end IxCC.X86.Exe.Thread.Proof
 

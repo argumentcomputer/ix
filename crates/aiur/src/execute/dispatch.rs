@@ -21,6 +21,12 @@ pub(crate) struct Dispatch<F> {
   pub(crate) pc: usize,
   pub(crate) next: usize,
   pub(crate) instructions: u64,
+  /// Non-zero when `action` is a `Call` whose continuation at `pc + 1` is a
+  /// pure copy/jump/ret suffix returning the exact call `dest` registers.
+  /// Holds the exact instruction count of that folded return suffix so a
+  /// `NoMemo -> NoMemo` tail call can reuse the caller's frame in place while
+  /// preserving exact instruction counts.
+  pub(crate) tail_ret_instructions: u64,
   pub(crate) action: Action<F>,
 }
 
@@ -642,6 +648,7 @@ pub(crate) fn prepare<B: FieldBackend>(
               pc: ret.pc,
               next: usize::MAX,
               instructions: step.skipped + ret.instructions,
+              tail_ret_instructions: 0,
               action,
             };
           }
@@ -900,10 +907,34 @@ pub(crate) fn prepare<B: FieldBackend>(
               _ => usize::MAX,
             },
           });
+          let tail_ret_instructions = match op {
+            Instruction::Call { function: callee, dest, .. }
+              if *callee < num_functions =>
+            {
+              let distinct = !dest
+                .iter()
+                .enumerate()
+                .any(|(i, d)| dest[i + 1..].contains(d));
+              if distinct {
+                steps
+                  .get(step.pc + 1)
+                  .and_then(|next_step| {
+                    let ret = returns.get(next_step.pc)?.as_ref()?;
+                    (ret.values == *dest)
+                      .then_some(next_step.skipped + ret.instructions)
+                  })
+                  .unwrap_or(0)
+              } else {
+                0
+              }
+            },
+            _ => 0,
+          };
           Dispatch {
             pc: step.pc,
             next: entries.get(step.pc + 1).copied().unwrap_or(usize::MAX),
             instructions: step.skipped + 1,
+            tail_ret_instructions,
             action,
           }
         })

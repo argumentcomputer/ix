@@ -3244,8 +3244,14 @@ theorem CheckCache.Ok.weaken {md : Mode} {env env' : Env md} {c : CheckCache md}
 theorem CheckCache.Ok.bumpIntern {md : Mode} {env : Env md} {c : CheckCache md}
     (hc : c.Ok env) : c.bumpIntern.Ok env := by
   rcases c with ⟨wc, wcc, wf, inf, iio, ann, deq, lvl, cty, cval, rb, sm, ic⟩
-  exact ⟨hc.whnfCoreOk, hc.whnfCoreCheapOk, hc.whnfOk, hc.inferOk, hc.inferIOOk, hc.annotOk,
-    hc.defeqOk, hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk,
+  exact ⟨ExprCache.maybeReset_sound 262144 hc.whnfCoreOk,
+    ExprCache.maybeReset_sound 131072 hc.whnfCoreCheapOk,
+    ExprCache.maybeReset_sound 262144 hc.whnfOk,
+    ExprCache.maybeReset_sound 262144 hc.inferOk,
+    ExprCache.maybeReset_sound 131072 hc.inferIOOk,
+    AnnotCache.maybeReset_sound 131072 hc.annotOk,
+    DefEqCache.maybeReset_sound 262144 hc.defeqOk,
+    hc.lvlEquivOk, hc.constTyOk, hc.constValOk, hc.ruleBodyOk, hc.substOk,
     InternCache.bump_wf hc.internOk⟩
 
 theorem CheckCache.Ok.setWhnfCore {md : Mode} {env : Env md} {c : CheckCache md}
@@ -9409,5 +9415,350 @@ theorem DualArena.toLevel_ofEmpty_zero {md : Mode} (fuel capHint : Nat) :
   unfold DualArena.toLevel
   rw [htag]
   rfl
+
+/-! ### `DualArena.resetLocal`, `internHExprDirect`, and `hInstRALClosed` Proofs -/
+
+theorem DualArena.resetLocal_envLevels {md : Mode} (d : DualArena md) (locCap : Nat := 128) :
+    (d.resetLocal locCap).envLevels = d.envLevels := rfl
+
+theorem DualArena.resetLocal_envExprs {md : Mode} (d : DualArena md) (locCap : Nat := 128) :
+    (d.resetLocal locCap).envExprs = d.envExprs := rfl
+
+theorem DualArena.resetLocal_lvlBase32 {md : Mode} (d : DualArena md) (locCap : Nat := 128) :
+    (d.resetLocal locCap).lvlBase32 = d.lvlBase32 := rfl
+
+theorem DualArena.resetLocal_exprBase32 {md : Mode} (d : DualArena md) (locCap : Nat := 128) :
+    (d.resetLocal locCap).exprBase32 = d.exprBase32 := rfl
+
+theorem DualArena.resetLocal_locLevels_size {md : Mode} (d : DualArena md) (locCap : Nat := 128) :
+    (d.resetLocal locCap).locLevels.size = 0 := by
+  simp [DualArena.resetLocal, LevelArena.size, LevelArena.emptyLocal]
+
+theorem DualArena.resetLocal_locExprs_size {md : Mode} (d : DualArena md) (locCap : Nat := 128) :
+    (d.resetLocal locCap).locExprs.size = 0 := by
+  simp [DualArena.resetLocal, ExprArena.size, ExprArena.empty]
+
+theorem DualArena.resetLocal_idem {md : Mode} (d : DualArena md) (locCap : Nat := 128) :
+    (d.resetLocal locCap).resetLocal locCap = d.resetLocal locCap := rfl
+
+theorem DualArena.resetLocal_lvlWf {md : Mode} {d : DualArena md}
+    (hwf : d.LvlWf) (locCap : Nat := 128) :
+    (d.resetLocal locCap).LvlWf := by
+  have hle : d.lvlBase32.toNat ≤ 0x80000000 := by
+    have := hwf.loc_wf.bound; omega
+  refine ⟨hwf.base_eq, hwf.env_wf, ⟨rfl, rfl, rfl, ?_, ?_, ?_, ?_, ArenaMap64.allSat_empty _ _⟩⟩
+  · change d.lvlBase32.toNat + 0 ≤ 0x80000000; omega
+  · intro i hi; simp [DualArena.resetLocal, LevelArena.emptyLocal] at hi
+  · intro i hi; simp [DualArena.resetLocal, LevelArena.emptyLocal] at hi
+  · intro i hi; simp [DualArena.resetLocal, LevelArena.emptyLocal] at hi
+
+theorem DualArena.toLevel_resetLocal_base {md : Mode} {d : DualArena md}
+    (hwf : d.LvlWf) (locCap : Nat := 128) :
+    ∀ (fuel : Nat) (u : ArenaLevelId),
+      u.toNat < d.lvlBase32.toNat →
+      (d.resetLocal locCap).toLevel fuel u = d.toLevel fuel u
+  | 0, _, _ => rfl
+  | fuel + 1, u, hlt => by
+    have hblt : arenaU32Lt u d.lvlBase32 = true := Nat.ble_eq_true_of_le (by omega)
+    have htag : (d.resetLocal locCap).lvlTag u = d.lvlTag u := by
+      simp [DualArena.lvlTag, DualArena.resetLocal, hblt]
+    have h0 : (d.resetLocal locCap).lvlArg0 u = d.lvlArg0 u := by
+      simp [DualArena.lvlArg0, DualArena.resetLocal, hblt]
+    have h1 : (d.resetLocal locCap).lvlArg1 u = d.lvlArg1 u := by
+      simp [DualArena.lvlArg1, DualArena.resetLocal, hblt]
+    have hlt_env : u.toNat < d.envLevels.tags.size := hwf.base_eq ▸ hlt
+    unfold DualArena.toLevel
+    dsimp only
+    rw [htag, h0, h1]
+    by_cases hz : (d.lvlTag u == ltagZero) = true
+    · rw [if_pos hz, if_pos hz]
+    · rw [if_neg hz, if_neg hz]
+      by_cases hs : (d.lvlTag u == ltagSucc) = true
+      · rw [if_pos hs, if_pos hs]
+        have hs' : d.envLevels.tagAt u.toNat = ltagSucc := by
+          have := beq_iff_eq.mp hs; simpa [DualArena.lvlTag, hblt] using this
+        have ha := hwf.env_wf.acyc_succ u.toNat hlt_env hs'
+        have ha' : (d.lvlArg0 u).toNat < d.lvlBase32.toNat := by
+          simp only [DualArena.lvlArg0, hblt, ↓reduceIte]; omega
+        rw [DualArena.toLevel_resetLocal_base hwf locCap fuel _ ha']
+      · rw [if_neg hs, if_neg hs]
+        by_cases hm : (d.lvlTag u == ltagMax) = true
+        · rw [if_pos hm, if_pos hm]
+          have hm' : d.envLevels.tagAt u.toNat = ltagMax := by
+            have := beq_iff_eq.mp hm; simpa [DualArena.lvlTag, hblt] using this
+          have ha := hwf.env_wf.acyc_bin u.toNat hlt_env (Or.inl hm')
+          have ha0 : (d.lvlArg0 u).toNat < d.lvlBase32.toNat := by
+            simp only [DualArena.lvlArg0, hblt, ↓reduceIte]; omega
+          have ha1 : (d.lvlArg1 u).toNat < d.lvlBase32.toNat := by
+            simp only [DualArena.lvlArg1, hblt, ↓reduceIte]; omega
+          rw [DualArena.toLevel_resetLocal_base hwf locCap fuel _ ha0,
+              DualArena.toLevel_resetLocal_base hwf locCap fuel _ ha1]
+        · rw [if_neg hm, if_neg hm]
+          by_cases hi : (d.lvlTag u == ltagIMax) = true
+          · rw [if_pos hi, if_pos hi]
+            have hi' : d.envLevels.tagAt u.toNat = ltagIMax := by
+              have := beq_iff_eq.mp hi; simpa [DualArena.lvlTag, hblt] using this
+            have ha := hwf.env_wf.acyc_bin u.toNat hlt_env (Or.inr hi')
+            have ha0 : (d.lvlArg0 u).toNat < d.lvlBase32.toNat := by
+              simp only [DualArena.lvlArg0, hblt, ↓reduceIte]; omega
+            have ha1 : (d.lvlArg1 u).toNat < d.lvlBase32.toNat := by
+              simp only [DualArena.lvlArg1, hblt, ↓reduceIte]; omega
+            rw [DualArena.toLevel_resetLocal_base hwf locCap fuel _ ha0,
+                DualArena.toLevel_resetLocal_base hwf locCap fuel _ ha1]
+          · rw [if_neg hi, if_neg hi]
+
+/-- Direct `HExpr` interning produces the exact same `DualArena` state and ID as
+erasing to `Expr` and calling `DualArena.internExpr`. -/
+theorem DualArena.internHExprDirect_eq_internExpr {md : Mode} :
+    ∀ (e : HExpr md) (d : DualArena md),
+      d.internHExprDirect e = d.internExpr e.toExpr
+  | .bvar _ _ i, _ => rfl
+  | .fvar _ _ idx ty, d => by
+    simp only [DualArena.internHExprDirect, DualArena.internExpr, HExpr.toExpr,
+      DualArena.internHExprDirect_eq_internExpr ty d]
+  | .sort _ _ _, _ => rfl
+  | .const _ _ _ _, _ => rfl
+  | .app _ _ f a, d => by
+    simp only [DualArena.internHExprDirect, DualArena.internExpr, HExpr.toExpr,
+      DualArena.internHExprDirect_eq_internExpr f d]
+    cases d.internExpr f.toExpr with
+    | mk d1 idF =>
+      by_cases h : (idF == notFound32) = true
+      · simp [h]
+      · simp only [h, Bool.false_eq_true, ↓reduceIte,
+          DualArena.internHExprDirect_eq_internExpr a d1]
+  | .lam _ _ ty b bm, d => by
+    simp only [DualArena.internHExprDirect, DualArena.internExpr, HExpr.toExpr,
+      DualArena.internHExprDirect_eq_internExpr ty d]
+    cases d.internExpr ty.toExpr with
+    | mk d1 idTy =>
+      by_cases h : (idTy == notFound32) = true
+      · simp [h]
+      · simp only [h, Bool.false_eq_true, ↓reduceIte,
+          DualArena.internHExprDirect_eq_internExpr b d1]
+  | .forallE _ _ ty b bm, d => by
+    simp only [DualArena.internHExprDirect, DualArena.internExpr, HExpr.toExpr,
+      DualArena.internHExprDirect_eq_internExpr ty d]
+    cases d.internExpr ty.toExpr with
+    | mk d1 idTy =>
+      by_cases h : (idTy == notFound32) = true
+      · simp [h]
+      · simp only [h, Bool.false_eq_true, ↓reduceIte,
+          DualArena.internHExprDirect_eq_internExpr b d1]
+  | .letE _ _ ty v b lm, d => by
+    simp only [DualArena.internHExprDirect, DualArena.internExpr, HExpr.toExpr,
+      DualArena.internHExprDirect_eq_internExpr ty d]
+    cases d.internExpr ty.toExpr with
+    | mk d1 idTy =>
+      by_cases h1 : (idTy == notFound32) = true
+      · simp [h1]
+      · simp only [h1, Bool.false_eq_true, ↓reduceIte,
+          DualArena.internHExprDirect_eq_internExpr v d1]
+        cases d1.internExpr v.toExpr with
+        | mk d2 idV =>
+          by_cases h2 : (idV == notFound32) = true
+          · simp [h2]
+          · simp only [h2, Bool.false_eq_true, ↓reduceIte,
+              DualArena.internHExprDirect_eq_internExpr b d2]
+  | .lit _ _ (.natVal _), _ => rfl
+  | .lit _ _ (.strVal _), _ => rfl
+  | .proj _ _ s i sub, d => by
+    simp only [DualArena.internHExprDirect, DualArena.internExpr, HExpr.toExpr,
+      DualArena.internHExprDirect_eq_internExpr sub d]
+
+/-- Exact equivalence and well-formedness for `hInstRALClosedGo` against `Expr.instantiateList`. -/
+theorem hInstRALClosedGo_spec {md : Mode} {vs : SubstRAL (HExpr md)}
+    (hwf : vs.Wf) (hvsWf : ∀ v ∈ vs.toList, v.Wf)
+    (hvsCl : ∀ v ∈ vs.toList, v.toExpr.bvarBound = 0) :
+    ∀ (d : Nat) {e : Expr md} {h : HExpr md}, h.Wf → h.toExpr = e →
+      (hInstRALClosedGo vs d h).Wf ∧
+      (hInstRALClosedGo vs d h).toExpr = e.instantiateList (vs.toList.map HExpr.toExpr) d
+  | d, _, h, hh, hto => by
+    subst hto
+    unfold hInstRALClosedGo
+    by_cases hle : Nat.ble (HExpr.bvarBound h) d = true
+    · rw [if_pos hle]
+      have hbb : h.toExpr.bvarBound ≤ d := by
+        rw [← hh.bvarBound_eq]; exact Nat.le_of_ble_eq_true hle
+      exact ⟨hh, (Expr.instantiateList_of_bvarBound_le h.toExpr _ d hbb).symm⟩
+    · rw [if_neg hle]
+      have hgt : d < h.toExpr.bvarBound := by
+        have : ¬ (h.bvarBound ≤ d) := fun hle' => hle (Nat.ble_eq_true_of_le hle')
+        rw [hh.bvarBound_eq] at this; omega
+      cases h with
+      | bvar _ _ i =>
+        dsimp only [HExpr.toExpr, Expr.bvarBound] at hgt ⊢
+        have hl : vs.data.lookup? (i - d) = vs.toList[i - d]? := hwf.lookup?_eq_getElem? (i - d)
+        have hmapLen : (vs.toList.map HExpr.toExpr).length = vs.len := by
+          simp [hwf.length_eq]
+        rw [Expr.instantiateList, if_neg (by omega), hl]
+        cases hopt : vs.toList[i - d]? with
+        | some r =>
+          have hlt : i - d < vs.toList.length := by
+            cases Nat.lt_or_ge (i - d) vs.toList.length with
+            | inl h => exact h
+            | inr hge =>
+              rw [List.getElem?_eq_none hge] at hopt
+              exact nomatch hopt
+          have hltM : i - d < (vs.toList.map HExpr.toExpr).length := by simpa using hlt
+          rw [dif_pos hltM]
+          have heqGet : vs.toList[i - d] = r := Option.some.inj (by rwa [List.getElem?_eq_getElem hlt] at hopt)
+          have hmem : r ∈ vs.toList := heqGet ▸ List.getElem_mem hlt
+          have hgetM : (vs.toList.map HExpr.toExpr)[i - d] = r.toExpr := by simp [heqGet]
+          rw [hgetM]
+          have hbbR : r.toExpr.bvarBound ≤ d := by rw [hvsCl r hmem]; omega
+          exact ⟨hvsWf r hmem,
+            (Expr.instantiateList_of_bvarBound_le r.toExpr ((vs.toList.map HExpr.toExpr).take (i - d)) d hbbR).symm⟩
+        | none =>
+          have hge : vs.toList.length ≤ i - d := by
+            cases Nat.lt_or_ge (i - d) vs.toList.length with
+            | inl hlt =>
+              rw [List.getElem?_eq_getElem hlt] at hopt
+              exact nomatch hopt
+            | inr h => exact h
+          have hgeM : ¬ (i - d < (vs.toList.map HExpr.toExpr).length) := by simp; omega
+          rw [dif_neg hgeM]
+          refine ⟨.bvar _, ?_⟩
+          simp only [HExpr.toExpr_mkBVar, hmapLen, hwf.length_eq]
+          congr 1; omega
+      | fvar _ _ _ _ => dsimp only; exact ⟨hh, by rw [Expr.instantiateList.eq_def]; rfl⟩
+      | sort _ _ _ => dsimp only; exact ⟨hh, by rw [Expr.instantiateList.eq_def]; rfl⟩
+      | const _ _ _ _ => dsimp only; exact ⟨hh, by rw [Expr.instantiateList.eq_def]; rfl⟩
+      | lit _ _ _ => dsimp only; exact ⟨hh, by rw [Expr.instantiateList.eq_def]; rfl⟩
+      | app _ _ f a =>
+        obtain ⟨hf, ha⟩ := hh.inv_app
+        obtain ⟨hfw, hft⟩ := hInstRALClosedGo_spec hwf hvsWf hvsCl d hf rfl
+        obtain ⟨haw, hat⟩ := hInstRALClosedGo_spec hwf hvsWf hvsCl d ha rfl
+        exact ⟨.app hfw haw, by simp [HExpr.toExpr, Expr.instantiateList, hft, hat]⟩
+      | lam _ _ ty b bm =>
+        obtain ⟨hty, hb⟩ := hh.inv_lam
+        obtain ⟨htw, htt⟩ := hInstRALClosedGo_spec hwf hvsWf hvsCl d hty rfl
+        obtain ⟨hbw, hbt⟩ := hInstRALClosedGo_spec hwf hvsWf hvsCl (d + 1) hb rfl
+        exact ⟨.lam bm htw hbw, by simp [HExpr.toExpr, Expr.instantiateList, htt, hbt]⟩
+      | forallE _ _ ty b bm =>
+        obtain ⟨hty, hb⟩ := hh.inv_forallE
+        obtain ⟨htw, htt⟩ := hInstRALClosedGo_spec hwf hvsWf hvsCl d hty rfl
+        obtain ⟨hbw, hbt⟩ := hInstRALClosedGo_spec hwf hvsWf hvsCl (d + 1) hb rfl
+        exact ⟨.forallE bm htw hbw, by simp [HExpr.toExpr, Expr.instantiateList, htt, hbt]⟩
+      | letE _ _ ty v b lm =>
+        obtain ⟨hty, hv, hb⟩ := hh.inv_letE
+        obtain ⟨htw, htt⟩ := hInstRALClosedGo_spec hwf hvsWf hvsCl d hty rfl
+        obtain ⟨hvw, hvt⟩ := hInstRALClosedGo_spec hwf hvsWf hvsCl d hv rfl
+        obtain ⟨hbw, hbt⟩ := hInstRALClosedGo_spec hwf hvsWf hvsCl (d + 1) hb rfl
+        exact ⟨.letE lm htw hvw hbw,
+          by simp [HExpr.toExpr, Expr.instantiateList, htt, hvt, hbt]⟩
+      | proj _ _ s i sub =>
+        obtain ⟨hsw, hst⟩ := hInstRALClosedGo_spec hwf hvsWf hvsCl d hh.inv_proj rfl
+        exact ⟨.proj s i hsw, by simp [HExpr.toExpr, Expr.instantiateList, hst]⟩
+
+theorem hInstRALClosedGo0_spec {md : Mode} {vs : SubstRAL (HExpr md)}
+    (hwf : vs.Wf) (hvsWf : ∀ v ∈ vs.toList, v.Wf)
+    (hvsCl : ∀ v ∈ vs.toList, v.toExpr.bvarBound = 0) :
+    ∀ {e : Expr md} {h : HExpr md}, h.Wf → h.toExpr = e →
+      (hInstRALClosedGo0 vs h).Wf ∧
+      (hInstRALClosedGo0 vs h).toExpr = e.instantiateList (vs.toList.map HExpr.toExpr) 0
+  | _, h, hh, hto => by
+    subst hto
+    unfold hInstRALClosedGo0
+    by_cases hz : Nat.beq (HExpr.bvarBound h) 0 = true
+    · rw [if_pos hz]
+      have hbb : h.toExpr.bvarBound ≤ 0 := by
+        rw [← hh.bvarBound_eq, Nat.eq_of_beq_eq_true hz]; exact Nat.le_refl 0
+      exact ⟨hh, (Expr.instantiateList_of_bvarBound_le h.toExpr _ 0 hbb).symm⟩
+    · rw [if_neg hz]
+      cases h with
+      | bvar _ _ i =>
+        dsimp only [HExpr.toExpr]
+        have hl : vs.data.lookup? i = vs.toList[i]? := hwf.lookup?_eq_getElem? i
+        have hmapLen : (vs.toList.map HExpr.toExpr).length = vs.len := by simp [hwf.length_eq]
+        rw [Expr.instantiateList, if_neg (Nat.not_lt_zero i), hl]
+        simp only [Nat.sub_zero]
+        cases hopt : vs.toList[i]? with
+        | some r =>
+          have hlt : i < vs.toList.length := by
+            cases Nat.lt_or_ge i vs.toList.length with
+            | inl h => exact h
+            | inr hge =>
+              rw [List.getElem?_eq_none hge] at hopt
+              exact nomatch hopt
+          have hltM : i < (vs.toList.map HExpr.toExpr).length := by simpa using hlt
+          rw [dif_pos hltM]
+          have heqGet : vs.toList[i] = r := Option.some.inj (by rwa [List.getElem?_eq_getElem hlt] at hopt)
+          have hmem : r ∈ vs.toList := heqGet ▸ List.getElem_mem hlt
+          have hgetM : (vs.toList.map HExpr.toExpr)[i] = r.toExpr := by simp [heqGet]
+          rw [hgetM]
+          have hbbR : r.toExpr.bvarBound ≤ 0 := by rw [hvsCl r hmem]; exact Nat.le_refl 0
+          exact ⟨hvsWf r hmem,
+            (Expr.instantiateList_of_bvarBound_le r.toExpr ((vs.toList.map HExpr.toExpr).take i) 0 hbbR).symm⟩
+        | none =>
+          have hge : vs.toList.length ≤ i := by
+            cases Nat.lt_or_ge i vs.toList.length with
+            | inl hlt =>
+              rw [List.getElem?_eq_getElem hlt] at hopt
+              exact nomatch hopt
+            | inr h => exact h
+          have hgeM : ¬ (i < (vs.toList.map HExpr.toExpr).length) := by simp; omega
+          rw [dif_neg hgeM]
+          exact ⟨.bvar _, by simp [HExpr.toExpr_mkBVar, hmapLen, hwf.length_eq]⟩
+      | fvar _ _ _ _ => dsimp only; exact ⟨hh, by rw [Expr.instantiateList.eq_def]; rfl⟩
+      | sort _ _ _ => dsimp only; exact ⟨hh, by rw [Expr.instantiateList.eq_def]; rfl⟩
+      | const _ _ _ _ => dsimp only; exact ⟨hh, by rw [Expr.instantiateList.eq_def]; rfl⟩
+      | lit _ _ _ => dsimp only; exact ⟨hh, by rw [Expr.instantiateList.eq_def]; rfl⟩
+      | app _ _ f a =>
+        obtain ⟨hf, ha⟩ := hh.inv_app
+        obtain ⟨hfw, hft⟩ := hInstRALClosedGo0_spec hwf hvsWf hvsCl hf rfl
+        obtain ⟨haw, hat⟩ := hInstRALClosedGo0_spec hwf hvsWf hvsCl ha rfl
+        exact ⟨.app hfw haw, by simp [HExpr.toExpr, Expr.instantiateList, hft, hat]⟩
+      | lam _ _ ty b bm =>
+        obtain ⟨hty, hb⟩ := hh.inv_lam
+        obtain ⟨htw, htt⟩ := hInstRALClosedGo0_spec hwf hvsWf hvsCl hty rfl
+        obtain ⟨hbw, hbt⟩ := hInstRALClosedGo_spec hwf hvsWf hvsCl 1 hb rfl
+        exact ⟨.lam bm htw hbw, by simp [HExpr.toExpr, Expr.instantiateList, htt, hbt]⟩
+      | forallE _ _ ty b bm =>
+        obtain ⟨hty, hb⟩ := hh.inv_forallE
+        obtain ⟨htw, htt⟩ := hInstRALClosedGo0_spec hwf hvsWf hvsCl hty rfl
+        obtain ⟨hbw, hbt⟩ := hInstRALClosedGo_spec hwf hvsWf hvsCl 1 hb rfl
+        exact ⟨.forallE bm htw hbw, by simp [HExpr.toExpr, Expr.instantiateList, htt, hbt]⟩
+      | letE _ _ ty v b lm =>
+        obtain ⟨hty, hv, hb⟩ := hh.inv_letE
+        obtain ⟨htw, htt⟩ := hInstRALClosedGo0_spec hwf hvsWf hvsCl hty rfl
+        obtain ⟨hvw, hvt⟩ := hInstRALClosedGo0_spec hwf hvsWf hvsCl hv rfl
+        obtain ⟨hbw, hbt⟩ := hInstRALClosedGo_spec hwf hvsWf hvsCl 1 hb rfl
+        exact ⟨.letE lm htw hvw hbw,
+          by simp [HExpr.toExpr, Expr.instantiateList, htt, hvt, hbt]⟩
+      | proj _ _ s i sub =>
+        obtain ⟨hsw, hst⟩ := hInstRALClosedGo0_spec hwf hvsWf hvsCl hh.inv_proj rfl
+        exact ⟨.proj s i hsw, by simp [HExpr.toExpr, Expr.instantiateList, hst]⟩
+
+theorem hInstRALClosed_spec {md : Mode} {vs : SubstRAL (HExpr md)}
+    (hwf : vs.Wf) (hvsWf : ∀ v ∈ vs.toList, v.Wf)
+    (hvsCl : ∀ v ∈ vs.toList, v.toExpr.bvarBound = 0)
+    (d : Nat) {e : Expr md} {h : HExpr md} (hh : h.Wf) (hto : h.toExpr = e) :
+    (hInstRALClosed h vs d).Wf ∧
+    (hInstRALClosed h vs d).toExpr = e.instantiateList (vs.toList.map HExpr.toExpr) d := by
+  subst hto
+  unfold hInstRALClosed
+  by_cases hem : Nat.beq vs.len 0 = true
+  · rw [if_pos hem]
+    have hnil : vs.toList = [] := List.eq_nil_of_length_eq_zero (hwf.length_eq.trans (Nat.eq_of_beq_eq_true hem))
+    rw [hnil]; simp [Expr.instantiateList_nil]; exact hh
+  · rw [if_neg hem]
+    cases d with
+    | zero =>
+      by_cases hz : Nat.beq (HExpr.bvarBound h) 0 = true
+      · rw [if_pos hz]
+        have hbb : h.toExpr.bvarBound ≤ 0 := by
+          rw [← hh.bvarBound_eq, Nat.eq_of_beq_eq_true hz]; exact Nat.le_refl 0
+        exact ⟨hh, (Expr.instantiateList_of_bvarBound_le h.toExpr _ 0 hbb).symm⟩
+      · rw [if_neg hz]
+        exact hInstRALClosedGo0_spec hwf hvsWf hvsCl hh rfl
+    | succ d' =>
+      by_cases hle : Nat.ble (HExpr.bvarBound h) (d' + 1) = true
+      · rw [if_pos hle]
+        have hbb : h.toExpr.bvarBound ≤ d' + 1 := by
+          rw [← hh.bvarBound_eq]; exact Nat.le_of_ble_eq_true hle
+        exact ⟨hh, (Expr.instantiateList_of_bvarBound_le h.toExpr _ (d' + 1) hbb).symm⟩
+      · rw [if_neg hle]
+        exact hInstRALClosedGo_spec hwf hvsWf hvsCl (d' + 1) hh rfl
 
 end Ix.Kernel
