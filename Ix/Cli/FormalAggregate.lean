@@ -1167,7 +1167,7 @@ def parseWideHop1PinFromBanner (banner : String) : Except String (ByteArray × N
     let rest := (line.drop pfx.length).trimAscii.toString
     match rest.splitOn " " with
     | [vkHex, chanField, fnField] =>
-      let some vkAddr := Address.fromString vkHex
+      let some vkAddr := AddressV05.fromString vkHex
         | throw s!"malformed Hop-1 VK digest in outer verifier report: '{vkHex}'"
       unless chanField == "chan=1" && fnField.startsWith "fn=" do
         throw s!"malformed Hop-1 pin fields in outer verifier report: '{rest}'"
@@ -1223,9 +1223,9 @@ def checkOuterInputPin (proofLabel inputFlag digestFlag : String) (bytes : ByteA
     Except String ByteArray := do
   match digestHex? with
   | some hex =>
-    let some want := Address.fromString hex
+    let some want := AddressV05.fromString hex
       | throw s!"--{digestFlag}: expected 64 lowercase hex digits, got '{hex}'"
-    let got := Address.blake3 bytes
+    let got := AddressV05.blake3 bytes
     unless got == want do
       throw s!"--{inputFlag} bytes hash to {got}, not --{digestFlag} {want}"
     pure want.hash

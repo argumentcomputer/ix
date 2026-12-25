@@ -707,11 +707,11 @@ theorem aggrClaimMeaning_cyclic_pair_sound {Env : Type u} {α β γ δ ι : Type
 `ixvmVkDigest (32B) ‖ verifyIdx (8B LE) ‖ selfVkDigest (32B) ‖ aggrIdx (8B LE)`. -/
 structure AllowedParams where
   /-- 32-byte BLAKE3 digest of the allowed `kind = 0` IxVM verifying key. -/
-  ixvmVkDigest : Address
+  ixvmVkDigest : AddressV05
   /-- Entrypoint index of `verify_claim` in the allowed IxVM system (`u64` LE). -/
   verifyIdx : UInt64
   /-- 32-byte BLAKE3 digest of the allowed `kind = 1` recursive aggregator verifying key. -/
-  selfVkDigest : Address
+  selfVkDigest : AddressV05
   /-- Entrypoint index of `ix_aggr` in the recursive aggregator system (`u64` LE). -/
   aggrIdx : UInt64
   deriving BEq, DecidableEq, Repr
@@ -1007,9 +1007,9 @@ theorem decodeAllowed_encodeAllowed {p : AllowedParams} (hp : p.WellFormed) :
   have hb := allowedOfDigests_byte hp.1 hp.2 p.verifyIdx.toNat p.aggrIdx.toNat
   unfold decodeAllowed
   simp only [hs, beq_self_eq_true, ↓reduceIte, Option.some.injEq]
-  have hix : (⟨(encodeAllowed p).extract 0 32⟩ : Address) = p.ixvmVkDigest := by
+  have hix : (⟨(encodeAllowed p).extract 0 32⟩ : AddressV05) = p.ixvmVkDigest := by
     rw [encodeAllowed_extract_ixvmVkDigest hp]
-  have hself : (⟨(encodeAllowed p).extract 40 72⟩ : Address) = p.selfVkDigest := by
+  have hself : (⟨(encodeAllowed p).extract 40 72⟩ : AddressV05) = p.selfVkDigest := by
     rw [encodeAllowed_extract_selfVkDigest hp]
   have hv : readU64LE (encodeAllowed p) 32 = p.verifyIdx := by
     apply readU64LE_eq_of_bytes
@@ -1113,15 +1113,15 @@ theorem encodeAllowed_decodeAllowed {b : ByteArray} {p : AllowedParams}
 def IsBlake3Collision (b₁ b₂ : ByteArray) : Prop :=
   b₁ ≠ b₂ ∧ Blake3.Pure.hash b₁ = Blake3.Pure.hash b₂
 
-/-- `IsBlake3Collision` is equivalent to distinct preimages with equal `Address.blake3Pure`. -/
+/-- `IsBlake3Collision` is equivalent to distinct preimages with equal `AddressV05.blake3Pure`. -/
 theorem isBlake3Collision_iff_address {b₁ b₂ : ByteArray} :
-    IsBlake3Collision b₁ b₂ ↔ b₁ ≠ b₂ ∧ Address.blake3Pure b₁ = Address.blake3Pure b₂ := by
+    IsBlake3Collision b₁ b₂ ↔ b₁ ≠ b₂ ∧ AddressV05.blake3Pure b₁ = AddressV05.blake3Pure b₂ := by
   constructor
   · rintro ⟨hne, heq⟩
-    exact ⟨hne, by simp [Address.blake3Pure, heq]⟩
+    exact ⟨hne, by simp [AddressV05.blake3Pure, heq]⟩
   · rintro ⟨hne, heq⟩
     refine ⟨hne, Subtype.ext ?_⟩
-    exact congrArg Address.hash heq
+    exact congrArg AddressV05.hash heq
 
 /-- Finite aggregation derivation tree recording each `kind = 0` leaf's pinned IxVM verifying-key
 digest and each `kind = 1` `ix_aggr` node's public `allowedDigest`, witness `allowedBlob`, and
@@ -1130,20 +1130,20 @@ verified children (matching `MultiStark::ix_aggr`, `Aggregation::aggr_load_sys`,
 inductive AllowedAggrTree where
   /-- A `kind = 0` IxVM leaf (including Shape 10 `aggr_range_leaf` / Shape 12 `aggr_range_root`
   leaf-system loads) verified under `leafVkDigest`. -/
-  | leaf (leafVkDigest : Address)
+  | leaf (leafVkDigest : AddressV05)
   /-- A `kind = 1` recursive `ix_aggr` node parameterized by public `allowedDigest`, reading
   witness `allowedBlob` and verifying `children`. -/
-  | node (allowedDigest : Address) (allowedBlob : ByteArray) (children : List AllowedAggrTree)
+  | node (allowedDigest : AddressV05) (allowedBlob : ByteArray) (children : List AllowedAggrTree)
   deriving Repr
 
 mutual
   /-- Collect every `kind = 0` leaf verifying-key digest occurring in `t` (left-to-right). -/
-  def AllowedAggrTree.leafVkDigests : AllowedAggrTree → List Address
+  def AllowedAggrTree.leafVkDigests : AllowedAggrTree → List AddressV05
     | .leaf vk => [vk]
     | .node _ _ children => AllowedAggrTree.leafVkDigestsList children
 
   /-- Helper collecting `leafVkDigests` across a list of child trees. -/
-  def AllowedAggrTree.leafVkDigestsList : List AllowedAggrTree → List Address
+  def AllowedAggrTree.leafVkDigestsList : List AllowedAggrTree → List AddressV05
     | [] => []
     | c :: cs => c.leafVkDigests ++ AllowedAggrTree.leafVkDigestsList cs
 
@@ -1166,11 +1166,11 @@ mutual
     | .node allowedDigest allowedBlob children =>
         ∃ params : AllowedParams,
           decodeAllowed allowedBlob = some params ∧
-          Address.blake3Pure allowedBlob = allowedDigest ∧
+          AddressV05.blake3Pure allowedBlob = allowedDigest ∧
           AllowedAggrTree.ValidChildren allowedDigest params.ixvmVkDigest children
 
   /-- Validity of a child list under parent digest `allowedDigest` and pinned `ixvmVkDigest`. -/
-  def AllowedAggrTree.ValidChildren (allowedDigest ixvmVkDigest : Address) :
+  def AllowedAggrTree.ValidChildren (allowedDigest ixvmVkDigest : AddressV05) :
       List AllowedAggrTree → Prop
     | [] => True
     | .leaf vk :: rest =>
@@ -1204,7 +1204,7 @@ mutual
 end
 
 /-- `AllowedAggrTree.ValidChildren` written as a universal quantification over list members. -/
-theorem validChildren_iff_forall (allowedDigest ixvmVkDigest : Address)
+theorem validChildren_iff_forall (allowedDigest ixvmVkDigest : AddressV05)
     (children : List AllowedAggrTree) :
     AllowedAggrTree.ValidChildren allowedDigest ixvmVkDigest children ↔
       ∀ c ∈ children,
@@ -1263,8 +1263,8 @@ end
 mutual
   private theorem findAllowedCollision_none_uniform_node
       {rootAllowed : AllowedParams} (hRootWf : rootAllowed.WellFormed) :
-      ∀ (d : Address) (blob : ByteArray) (children : List AllowedAggrTree),
-        d = Address.blake3Pure (encodeAllowed rootAllowed) →
+      ∀ (d : AddressV05) (blob : ByteArray) (children : List AllowedAggrTree),
+        d = AddressV05.blake3Pure (encodeAllowed rootAllowed) →
         (AllowedAggrTree.node d blob children).Valid →
         findAllowedCollision (encodeAllowed rootAllowed) (.node d blob children) = none →
         (∀ b ∈ (AllowedAggrTree.node d blob children).allowedBlobs,
@@ -1277,7 +1277,7 @@ mutual
       unfold findAllowedCollision at hNone
       have hHashEq : (Blake3.Pure.hash blob).val =
           (Blake3.Pure.hash (encodeAllowed rootAllowed)).val :=
-        congrArg Address.hash hHash
+        congrArg AddressV05.hash hHash
       split at hNone
       · cases hNone
       · next hnot =>
@@ -1299,7 +1299,7 @@ mutual
       {rootAllowed : AllowedParams} (hRootWf : rootAllowed.WellFormed) :
       ∀ (cs : List AllowedAggrTree),
         AllowedAggrTree.ValidChildren
-          (Address.blake3Pure (encodeAllowed rootAllowed)) rootAllowed.ixvmVkDigest cs →
+          (AddressV05.blake3Pure (encodeAllowed rootAllowed)) rootAllowed.ixvmVkDigest cs →
         findAllowedCollisionList (encodeAllowed rootAllowed) cs = none →
         (∀ b ∈ AllowedAggrTree.allowedBlobsList cs, b = encodeAllowed rootAllowed) ∧
         (∀ vk ∈ AllowedAggrTree.leafVkDigestsList cs, vk = rootAllowed.ixvmVkDigest)
@@ -1362,8 +1362,8 @@ keys such as IxVM-A and IxVM-C) — or `findAllowedCollision` outputs a concrete
 in `t.allowedBlobs`. -/
 theorem aggr_no_mixed_backends_of_allowed
     {rootAllowed : AllowedParams} (hRootWf : rootAllowed.WellFormed)
-    {rootDigest : Address} {rootBlob : ByteArray} {children : List AllowedAggrTree}
-    (hRootDigest : rootDigest = Address.blake3Pure (encodeAllowed rootAllowed))
+    {rootDigest : AddressV05} {rootBlob : ByteArray} {children : List AllowedAggrTree}
+    (hRootDigest : rootDigest = AddressV05.blake3Pure (encodeAllowed rootAllowed))
     (hValid : (AllowedAggrTree.node rootDigest rootBlob children).Valid) :
     AllowedNonMixingOutcome rootAllowed (.node rootDigest rootBlob children) := by
   unfold AllowedNonMixingOutcome
@@ -1380,10 +1380,10 @@ distinct verifying-key digests `vk₁ ≠ vk₂` (e.g., an IxVM-A leaf and an Ix
 `findAllowedCollision` explicitly returns a concrete `Blake3.Pure.hash` collision pair. -/
 theorem aggr_no_mixed_backends_of_distinct_leaves
     {rootAllowed : AllowedParams} (hRootWf : rootAllowed.WellFormed)
-    {rootDigest : Address} {rootBlob : ByteArray} {children : List AllowedAggrTree}
-    (hRootDigest : rootDigest = Address.blake3Pure (encodeAllowed rootAllowed))
+    {rootDigest : AddressV05} {rootBlob : ByteArray} {children : List AllowedAggrTree}
+    (hRootDigest : rootDigest = AddressV05.blake3Pure (encodeAllowed rootAllowed))
     (hValid : (AllowedAggrTree.node rootDigest rootBlob children).Valid)
-    {vk₁ vk₂ : Address}
+    {vk₁ vk₂ : AddressV05}
     (hMem₁ : vk₁ ∈ (AllowedAggrTree.node rootDigest rootBlob children).leafVkDigests)
     (hMem₂ : vk₂ ∈ (AllowedAggrTree.node rootDigest rootBlob children).leafVkDigests)
     (hNe : vk₁ ≠ vk₂) :
@@ -1541,7 +1541,7 @@ theorem allowedNonMixing_nonVacuity_witness :
         selfVkDigest := ⟨⟨Array.replicate 32 2⟩⟩
         aggrIdx := 13 }
     let blob := encodeAllowed p
-    let dig := Address.blake3Pure blob
+    let dig := AddressV05.blake3Pure blob
     let t := AllowedAggrTree.node dig blob
       [.leaf p.ixvmVkDigest, AllowedAggrTree.node dig blob [.leaf p.ixvmVkDigest]]
     p.WellFormed ∧

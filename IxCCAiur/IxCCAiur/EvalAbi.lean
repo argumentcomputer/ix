@@ -66,10 +66,25 @@ open IxCC.AiurBackend.WitnessIO
    witness_stream_exists)
 open IxCC.AiurBackend.Claim (G)
 
-/-! ## Section 1: 32-Byte Address ↔ 8-Word `u32` Packing & Canonical 18-Word Claim -/
+/-! ## Section 1: 32-Byte BLAKE3 Address ↔ 8-Word `u32` Packing & Canonical 18-Word Claim -/
 
-/-- Extensionality for 32-byte `IxCC.Ixon.Address` values. -/
-theorem address_ext {a b : IxCC.Ixon.Address}
+/-- Typed 32-byte BLAKE3 address for the v0.5 8-word `ixonAddrPair` ABI
+(`Blake3::hash` + `Blake3::pack_digest`), distinct from 64-byte `B2M16` `IxCC.Ixon.Address`. -/
+structure Blake3Addr where
+  hash : ByteArray
+  size_eq : hash.size = 32
+  deriving DecidableEq, Repr
+
+/-- Indexed byte access into a 32-byte `Blake3Addr`. -/
+def Blake3Addr.get (a : Blake3Addr) (i : Fin 32) : UInt8 :=
+  a.hash.data[i.val]'(by have h := a.size_eq; change a.hash.data.size = 32 at h; omega)
+
+/-- Pure 32-byte BLAKE3 hash returning a `Blake3Addr`. -/
+def Blake3Addr.blake3Pure (x : ByteArray) : Blake3Addr :=
+  ⟨(Blake3.Pure.hash x).val, (Blake3.Pure.hash x).property⟩
+
+/-- Extensionality for 32-byte `Blake3Addr` values. -/
+theorem address_ext {a b : Blake3Addr}
     (h : ∀ i : Fin 32, a.get i = b.get i) : a = b := by
   cases a with
   | mk ha hsa =>
@@ -85,8 +100,8 @@ theorem address_ext {a b : IxCC.Ixon.Address}
       cases hba
       rfl
 
-/-- Convert a 32-byte `Blake3.Pure.Digest` into a typed `IxCC.Ixon.Address`. -/
-def digestToAddress (d : Blake3.Pure.Digest) : IxCC.Ixon.Address :=
+/-- Convert a 32-byte `Blake3.Pure.Digest` into a typed `Blake3Addr`. -/
+def digestToAddress (d : Blake3.Pure.Digest) : Blake3Addr :=
   ⟨⟨d.toArray⟩, by simp [ByteArray.size]⟩
 
 theorem digestToAddress_get (d : Blake3.Pure.Digest) (i : Fin 32) :
@@ -99,47 +114,47 @@ theorem digestToAddress_inj : Function.Injective digestToAddress := by
   have hg := congrArg (fun a => a.get ⟨i, hi⟩) h
   simpa [digestToAddress_get] using hg
 
-/-- `IxCC.Ixon.Address.blake3Pure` on a byte list agrees definitionally with
+/-- `Blake3Addr.blake3Pure` on a byte list agrees definitionally with
 `digestToAddress (Blake3.Pure.digest bs)`. -/
 theorem blake3Pure_ofList (bs : List UInt8) :
-    IxCC.Ixon.Address.blake3Pure ⟨bs.toArray⟩ = digestToAddress (Blake3.Pure.digest bs) := by
-  simp [IxCC.Ixon.Address.blake3Pure, Blake3.Pure.hash, digestToAddress]
+    Blake3Addr.blake3Pure ⟨bs.toArray⟩ = digestToAddress (Blake3.Pure.digest bs) := by
+  simp [Blake3Addr.blake3Pure, Blake3.Pure.hash, digestToAddress]
 
-/-- Extract the `i`-th little-endian 32-bit word (`4i .. 4i+3`) of an `IxCC.Ixon.Address`. -/
-def pack32Word (a : IxCC.Ixon.Address) (i : Fin 8) : UInt32 :=
+/-- Extract the `i`-th little-endian 32-bit word (`4i .. 4i+3`) of a `Blake3Addr`. -/
+def pack32Word (a : Blake3Addr) (i : Fin 8) : UInt32 :=
   Aiur.Library.Blake3.wordOfBytes
     (a.get ⟨4 * i.val, by omega⟩)
     (a.get ⟨4 * i.val + 1, by omega⟩)
     (a.get ⟨4 * i.val + 2, by omega⟩)
     (a.get ⟨4 * i.val + 3, by omega⟩)
 
-/-- Pack a 32-byte `IxCC.Ixon.Address` into its 8 little-endian `UInt32` words
+/-- Pack a 32-byte `Blake3Addr` into its 8 little-endian `UInt32` words
 (a BLAKE3 `CV`), matching `Blake3::pack_digest`. -/
-def pack32CV (a : IxCC.Ixon.Address) : Blake3.Pure.CV :=
+def pack32CV (a : Blake3Addr) : Blake3.Pure.CV :=
   Vector.ofFn (pack32Word a)
 
-/-- Pack a 32-byte `IxCC.Ixon.Address` into 8 `UInt64` words (each `< 2^32`),
+/-- Pack a 32-byte `Blake3Addr` into 8 `UInt64` words (each `< 2^32`),
 matching `Ix.DynamicLink.CodecTag.ixonAddrPair`. -/
-def pack32 (a : IxCC.Ixon.Address) : Array UInt64 :=
+def pack32 (a : Blake3Addr) : Array UInt64 :=
   (pack32CV a).toArray.map UInt32.toUInt64
 
-/-- Pack a 32-byte `IxCC.Ixon.Address` into 8 field elements over `F`,
+/-- Pack a 32-byte `Blake3Addr` into 8 field elements over `F`,
 matching `Aiur.Library.Blake3.packDigest F (pack32CV a)`. -/
-def pack32Fields (F : Type) [Field F] (a : IxCC.Ixon.Address) : List F :=
+def pack32Fields (F : Type) [Field F] (a : Blake3Addr) : List F :=
   (Aiur.Library.Blake3.packDigest F (pack32CV a)).toList
 
-theorem pack32_size (a : IxCC.Ixon.Address) : (pack32 a).size = 8 := by
+theorem pack32_size (a : Blake3Addr) : (pack32 a).size = 8 := by
   simp [pack32]
 
-theorem pack32Fields_length (F : Type) [Field F] (a : IxCC.Ixon.Address) :
+theorem pack32Fields_length (F : Type) [Field F] (a : Blake3Addr) :
     (pack32Fields F a).length = 8 := by
   simp [pack32Fields]
 
-theorem pack32_getElem (a : IxCC.Ixon.Address) (i : Fin 8) :
+theorem pack32_getElem (a : Blake3Addr) (i : Fin 8) :
     (pack32 a)[i.val]'(by rw [pack32_size]; exact i.isLt) = (pack32Word a i).toUInt64 := by
   simp [pack32, pack32CV]
 
-theorem pack32_lt_u32 (a : IxCC.Ixon.Address) (i : Fin 8) :
+theorem pack32_lt_u32 (a : Blake3Addr) (i : Fin 8) :
     ((pack32 a)[i.val]'(by rw [pack32_size]; exact i.isLt)).toNat < 2 ^ 32 := by
   rw [pack32_getElem]
   simpa using (pack32Word a i).toNat_lt
@@ -162,9 +177,9 @@ theorem pack32CV_cvBytes (cv : Blake3.Pure.CV) :
   simp only [Blake3.Pure.cvBytes, Vector.getElem_ofFn,
     hd0, hm0, hd1, hm1, hd2, hm2, hd3, hm3, Aiur.Library.Blake3.wordOfBytes_wordBytes]
 
-/-- Right inverse: packing an `IxCC.Ixon.Address` to 8 `UInt32` words and
+/-- Right inverse: packing a `Blake3Addr` to 8 `UInt32` words and
 converting back via `Blake3.Pure.cvBytes` recovers the exact address. -/
-theorem cvBytes_pack32CV (a : IxCC.Ixon.Address) :
+theorem cvBytes_pack32CV (a : Blake3Addr) :
     digestToAddress (Blake3.Pure.cvBytes (pack32CV a)) = a := by
   apply address_ext
   intro j
@@ -219,11 +234,11 @@ theorem pack32Fields_eq_packDigest (F : Type) [Field F] (cv : Blake3.Pure.CV) :
 
 theorem pack32Fields_blake3Pure (F : Type) [Field F] {bs : List UInt8}
     (hNat : Blake3.Pure.NativeInput bs) :
-    pack32Fields F (IxCC.Ixon.Address.blake3Pure ⟨bs.toArray⟩) =
+    pack32Fields F (Blake3Addr.blake3Pure ⟨bs.toArray⟩) =
       (Aiur.Library.Blake3.packDigest F (Aiur.Library.Blake3.hashModel bs)).toList := by
   rw [blake3Pure_ofList, ← Aiur.Library.Blake3.hash_model_spec bs hNat, pack32Fields_eq_packDigest]
 
-theorem pack32_map_toField (F : Type) [Field F] (a : IxCC.Ixon.Address) :
+theorem pack32_map_toField (F : Type) [Field F] (a : Blake3Addr) :
     (pack32 a).toList.map (fun w => (w.toNat : F)) = pack32Fields F a := by
   apply List.ext_getElem
   · simp [pack32, pack32Fields]
@@ -243,13 +258,13 @@ def codecTagIxonAddrPair : UInt64 := 1
 `[1, entryIdx, pack32(inAddr)[0..7], pack32(outAddr)[0..7]]`, matching
 `Ix.DynamicLink.DynamicLinkStatement.expectedMultiStarkClaim` under
 `Ix.DynamicLink.CodecTag.ixonAddrPair`. -/
-def ixonAddrPairClaim (entryIdx : UInt64) (inAddr outAddr : IxCC.Ixon.Address) :
+def ixonAddrPairClaim (entryIdx : UInt64) (inAddr outAddr : Blake3Addr) :
     Array UInt64 :=
   #[evalAbiCallChannel, entryIdx] ++ pack32 inAddr ++ pack32 outAddr
 
 /-- Field-element view of the canonical 18-word `ixonAddrPair` Multi-STARK claim. -/
 def ixonAddrPairClaimFields (F : Type) [Field F] (entryIdx : UInt64)
-    (inAddr outAddr : IxCC.Ixon.Address) : List F :=
+    (inAddr outAddr : Blake3Addr) : List F :=
   [(evalAbiCallChannel.toNat : F), (entryIdx.toNat : F)] ++
     pack32Fields F inAddr ++ pack32Fields F outAddr
 
@@ -257,7 +272,7 @@ def ixonAddrPairClaimFields (F : Type) [Field F] (entryIdx : UInt64)
 `ixonAddrPair` codec (`codecTag = 1`, `pubInputs = pack32 inAddr`,
 `pubOutputs = pack32 outAddr`, `expectedMultiStarkClaim = #[1, entryIdx] ++ pubInputs ++ pubOutputs`). -/
 structure EvalAbiStatement where
-  vkDigest : IxCC.Ixon.Address
+  vkDigest : Blake3Addr
   entryIdx : UInt64
   codecTag : UInt64 := codecTagIxonAddrPair
   pubInputs : Array UInt64
@@ -270,8 +285,8 @@ def EvalAbiStatement.expectedMultiStarkClaim (s : EvalAbiStatement) : Array UInt
   #[evalAbiCallChannel, s.entryIdx] ++ s.pubInputs ++ s.pubOutputs
 
 /-- Construct the canonical `EvalAbiStatement` under `Codec.ixonAddrPair` (`codecTag = 1`). -/
-def mkIxonAddrPairStatement (vkDigest : IxCC.Ixon.Address) (entryIdx : UInt64)
-    (inAddr outAddr : IxCC.Ixon.Address) : EvalAbiStatement :=
+def mkIxonAddrPairStatement (vkDigest : Blake3Addr) (entryIdx : UInt64)
+    (inAddr outAddr : Blake3Addr) : EvalAbiStatement :=
   { vkDigest
     entryIdx
     codecTag := codecTagIxonAddrPair
@@ -286,8 +301,8 @@ has exact length 18, matches `EvalAbiStatement.expectedMultiStarkClaim` (mirrori
 indices `[2..10)` and `pack32(outAddr)` at indices `[10..18)`, bounds every packed
 address word strictly below `2^32`, and casts word-for-word to `ixonAddrPairClaimFields F`
 (matching `Blake3::pack_digest`). -/
-theorem evalAbi_claim_format (F : Type) [Field F] (vkDigest : IxCC.Ixon.Address)
-    (entryIdx : UInt64) (inAddr outAddr : IxCC.Ixon.Address) :
+theorem evalAbi_claim_format (F : Type) [Field F] (vkDigest : Blake3Addr)
+    (entryIdx : UInt64) (inAddr outAddr : Blake3Addr) :
     let stmt := mkIxonAddrPairStatement vkDigest entryIdx inAddr outAddr
     let claim := ixonAddrPairClaim entryIdx inAddr outAddr
     claim.size = 18 ∧
@@ -466,7 +481,7 @@ def WellFormedEvalPair {Arg Res : Type} (targetAddr : IxCC.Ixon.Address)
 
 /-- Explicit pure-Lean BLAKE3 collision witness (zero cryptographic axioms). -/
 def Blake3Collision (b₁ b₂ : ByteArray) : Prop :=
-  b₁ ≠ b₂ ∧ IxCC.Ixon.Address.blake3Pure b₁ = IxCC.Ixon.Address.blake3Pure b₂
+  b₁ ≠ b₂ ∧ Blake3Addr.blake3Pure b₁ = Blake3Addr.blake3Pure b₂
 
 /-- Determinism of `WellFormedEvalPair`: for a deterministic relation `Rel` and fixed
 canonical input bytes `bytesIn`, the output bytes `bytesOut` are uniquely determined. -/
@@ -541,7 +556,7 @@ section WrapperOperational
 variable {F : Type} [Field F] [DecidableEq F]
 
 omit [DecidableEq F] in
-private theorem pack32Fields_expand (a : IxCC.Ixon.Address) :
+private theorem pack32Fields_expand (a : Blake3Addr) :
     (pack32Fields F a).map (Aiur.Value.field : F → SourceValue F) =
       [.field ((pack32CV a)[0].toNat : F),
        .field ((pack32CV a)[1].toNat : F),
@@ -596,10 +611,10 @@ theorem evalAbiWrapper_eval_inv
     (hchkQual : hasDoubleColon checkFnName.toList = true)
     (hwrap : WorldHasFn world wrapperEntry inParamNames
       (qualifyExprF F (evalAbiWrapperBody chKind chIn chOut checkFnName)))
-    {inAddr : IxCC.Ixon.Address} {h h' : Heap F} {r : SourceValue F}
+    {inAddr : Blake3Addr} {h h' : Heap F} {r : SourceValue F}
     (ev : EvalFn world wrapperEntry ((pack32Fields F inAddr).map .field) h r h') :
     ∃ (bsIn bsOut : List UInt8) (ptrIn ptrOut : SourceValue F)
-      (hMid hCheck : Heap F) (outAddr : IxCC.Ixon.Address),
+      (hMid hCheck : Heap F) (outAddr : Blake3Addr),
       Heap.Extends h hMid ∧
       Heap.Extends hMid hCheck ∧
       Heap.Extends hCheck h' ∧
@@ -608,10 +623,10 @@ theorem evalAbiWrapper_eval_inv
       ByteStreamRel hMid bsIn ptrIn ∧
       ByteStreamRel hMid bsOut ptrOut ∧
       Aiur.Library.Blake3.hashModel bsIn = pack32CV inAddr ∧
-      (Blake3.Pure.NativeInput bsIn → IxCC.Ixon.Address.blake3Pure ⟨bsIn.toArray⟩ = inAddr) ∧
+      (Blake3.Pure.NativeInput bsIn → Blake3Addr.blake3Pure ⟨bsIn.toArray⟩ = inAddr) ∧
       EvalFn world checkFnName [ptrIn, ptrOut] hMid (.field 1) hCheck ∧
       outAddr = digestToAddress (Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bsOut)) ∧
-      (Blake3.Pure.NativeInput bsOut → IxCC.Ixon.Address.blake3Pure ⟨bsOut.toArray⟩ = outAddr) ∧
+      (Blake3.Pure.NativeInput bsOut → Blake3Addr.blake3Pure ⟨bsOut.toArray⟩ = outAddr) ∧
       r = .tuple ((pack32Fields F outAddr).map .field) := by
   have hplain : isPlainExpr
       (qualifyExprF F (evalAbiWrapperBody chKind chIn chOut checkFnName)) = true := by
@@ -674,7 +689,7 @@ theorem evalAbiWrapper_eval_inv
   have hModelIn : Aiur.Library.Blake3.hashModel bsIn = pack32CV inAddr :=
     Aiur.Library.Blake3.pack_digest_inj hc (packDigest_eq_of_tuple_field_eq hEqIn)
   have hNativeIn :
-      Blake3.Pure.NativeInput bsIn → IxCC.Ixon.Address.blake3Pure ⟨bsIn.toArray⟩ = inAddr := by
+      Blake3.Pure.NativeInput bsIn → Blake3Addr.blake3Pure ⟨bsIn.toArray⟩ = inAddr := by
     intro hNat
     rw [blake3Pure_ofList, ← Aiur.Library.Blake3.hash_model_spec bsIn hNat,
       hModelIn, cvBytes_pack32CV]
@@ -705,10 +720,10 @@ theorem evalAbiWrapper_eval_inv
   obtain ⟨vHOutArg, _, evHOutVar, evPackOut⟩ := evalExpr_call1_inv k8
   obtain ⟨hlHOut, rfl⟩ := evalExpr_var_inv evHOutVar; simp at hlHOut; subst hlHOut
   obtain ⟨rfl, rfl⟩ := hblake3.pack_digest evPackOut
-  let outAddr : IxCC.Ixon.Address :=
+  let outAddr : Blake3Addr :=
     digestToAddress (Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bsOut))
   have hNativeOut :
-      Blake3.Pure.NativeInput bsOut → IxCC.Ixon.Address.blake3Pure ⟨bsOut.toArray⟩ = outAddr := by
+      Blake3.Pure.NativeInput bsOut → Blake3Addr.blake3Pure ⟨bsOut.toArray⟩ = outAddr := by
     intro hNat
     rw [blake3Pure_ofList, ← Aiur.Library.Blake3.hash_model_spec bsOut hNat]
   refine ⟨bsIn, bsOut, ptrIn, ptrOut, _, _, outAddr,
@@ -747,7 +762,7 @@ circuits accept weighted rows (`≤ 2^39`) for `wrapperEntry` on depth-free publ
 `ixonAddrPair` claim `[1, entry_idx, in_u32[0..7], out_u32[0..7]]`). -/
 def EvalAbiAccepted {moduleProg : Aiur.Modules.Program G}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (wrapperEntry : String) (inAddr outAddr : IxCC.Ixon.Address) : Prop :=
+    (wrapperEntry : String) (inAddr outAddr : Blake3Addr) : Prop :=
   ∃ (id : String → Except String Nat)
     (compiled : Aiur.Optimized.ModulesArtifact prepared)
     (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
@@ -781,7 +796,7 @@ def EvalAbiAccepted {moduleProg : Aiur.Modules.Program G}
 circuit run via `Aiur.Modules.Prepared.depth_grouped_activated_heap_sound_goldilocks`. -/
 theorem evalAbiAccepted_evalFn {moduleProg : Aiur.Modules.Program G}
     {prepared : Aiur.Modules.Prepared moduleProg}
-    {wrapperEntry : String} {inAddr outAddr : IxCC.Ixon.Address}
+    {wrapperEntry : String} {inAddr outAddr : Blake3Addr}
     (acc : EvalAbiAccepted prepared wrapperEntry inAddr outAddr) :
     ∃ h' : Heap G,
       EvalFn prepared.environment.source.world wrapperEntry
@@ -820,13 +835,13 @@ def InnerEvalAbiSound {F : Type} [Field F] [DecidableEq F] {Arg Res : Type}
 `bsIn` to `inAddr` and `bsOut` to `outAddr` (for streams of native BLAKE3 length), and the inner
 checker `checkFnName` returned `1` on pointers to the two streams. -/
 def EvalAbiWitnessStreams {F : Type} [Field F] [DecidableEq F]
-    (world : World F) (checkFnName : String) (inAddr outAddr : IxCC.Ixon.Address)
+    (world : World F) (checkFnName : String) (inAddr outAddr : Blake3Addr)
     (bsIn bsOut : List UInt8) : Prop :=
   ∃ (ptrIn ptrOut : SourceValue F) (hMid hCheck : Heap F),
     ByteStreamRel hMid bsIn ptrIn ∧
     ByteStreamRel hMid bsOut ptrOut ∧
-    (Blake3.Pure.NativeInput bsIn → IxCC.Ixon.Address.blake3Pure ⟨bsIn.toArray⟩ = inAddr) ∧
-    (Blake3.Pure.NativeInput bsOut → IxCC.Ixon.Address.blake3Pure ⟨bsOut.toArray⟩ = outAddr) ∧
+    (Blake3.Pure.NativeInput bsIn → Blake3Addr.blake3Pure ⟨bsIn.toArray⟩ = inAddr) ∧
+    (Blake3.Pure.NativeInput bsOut → Blake3Addr.blake3Pure ⟨bsOut.toArray⟩ = outAddr) ∧
     SourceSemantics.EvalFn world checkFnName [ptrIn, ptrOut] hMid (.field 1) hCheck
 
 /-- An accepted Goldilocks `ixonAddrPair` wrapper run on `(inAddr, outAddr)` read witness
@@ -842,7 +857,7 @@ theorem evalAbiAccepted_witnessStreams
     (hchkQual : hasDoubleColon checkFnName.toList = true)
     (hwrap : WorldHasFn prepared.environment.source.world wrapperEntry inParamNames
       (qualifyExprF G (evalAbiWrapperBody chKind chIn chOut checkFnName)))
-    {inAddr outAddr : IxCC.Ixon.Address}
+    {inAddr outAddr : Blake3Addr}
     (acc : EvalAbiAccepted prepared wrapperEntry inAddr outAddr) :
     ∃ bsIn bsOut : List UInt8,
       EvalAbiWitnessStreams prepared.environment.source.world checkFnName inAddr outAddr
@@ -879,17 +894,17 @@ theorem evalAbiWitnessStreams_sound {F : Type} [Field F] [DecidableEq F] {Arg Re
     {world : World F} {checkFnName : String}
     {targetAddr : IxCC.Ixon.Address} {codec : ValueCodec Arg Res} {Rel : Arg → Res → Prop}
     (hInner : InnerEvalAbiSound world checkFnName targetAddr codec Rel)
-    {inAddr outAddr : IxCC.Ixon.Address} {bsIn bsOut : List UInt8}
+    {inAddr outAddr : Blake3Addr} {bsIn bsOut : List UInt8}
     (hw : EvalAbiWitnessStreams world checkFnName inAddr outAddr bsIn bsOut)
     {bytesInRef : ByteArray}
-    (hRefAddr : IxCC.Ixon.Address.blake3Pure bytesInRef = inAddr) :
-    IxCC.Ixon.Address.blake3Pure ⟨bsIn.toArray⟩ = inAddr ∧
-    IxCC.Ixon.Address.blake3Pure ⟨bsOut.toArray⟩ = outAddr ∧
+    (hRefAddr : Blake3Addr.blake3Pure bytesInRef = inAddr) :
+    Blake3Addr.blake3Pure ⟨bsIn.toArray⟩ = inAddr ∧
+    Blake3Addr.blake3Pure ⟨bsOut.toArray⟩ = outAddr ∧
     (Blake3Collision ⟨bsIn.toArray⟩ bytesInRef ∨
       WellFormedEvalPair targetAddr codec Rel bytesInRef ⟨bsOut.toArray⟩) := by
   obtain ⟨ptrIn, ptrOut, hMid, hCheck, hInRel, hOutRel, hNativeIn, hNativeOut, evChk⟩ := hw
   obtain ⟨hNatIn, hNatOut, hWF⟩ := hInner bsIn bsOut ptrIn ptrOut hMid hCheck hInRel hOutRel evChk
-  have hInHash : IxCC.Ixon.Address.blake3Pure ⟨bsIn.toArray⟩ = inAddr := hNativeIn hNatIn
+  have hInHash : Blake3Addr.blake3Pure ⟨bsIn.toArray⟩ = inAddr := hNativeIn hNatIn
   refine ⟨hInHash, hNativeOut hNatOut, ?_⟩
   by_cases hEq : (⟨bsIn.toArray⟩ : ByteArray) = bytesInRef
   · exact Or.inr (hEq ▸ hWF)
@@ -923,15 +938,15 @@ theorem evalAbi_sound {Arg Res : Type}
       (qualifyExprF G (evalAbiWrapperBody chKind chIn chOut checkFnName)))
     {targetAddr : IxCC.Ixon.Address} {codec : ValueCodec Arg Res} {Rel : Arg → Res → Prop}
     (hInner : InnerEvalAbiSound prepared.environment.source.world checkFnName targetAddr codec Rel)
-    {inAddr outAddr : IxCC.Ixon.Address}
+    {inAddr outAddr : Blake3Addr}
     (acc : EvalAbiAccepted prepared wrapperEntry inAddr outAddr)
     {bytesInRef : ByteArray}
-    (hRefAddr : IxCC.Ixon.Address.blake3Pure bytesInRef = inAddr) :
+    (hRefAddr : Blake3Addr.blake3Pure bytesInRef = inAddr) :
     ∃ bsIn bsOut : List UInt8,
       EvalAbiWitnessStreams prepared.environment.source.world checkFnName inAddr outAddr
         bsIn bsOut ∧
-      IxCC.Ixon.Address.blake3Pure ⟨bsIn.toArray⟩ = inAddr ∧
-      IxCC.Ixon.Address.blake3Pure ⟨bsOut.toArray⟩ = outAddr ∧
+      Blake3Addr.blake3Pure ⟨bsIn.toArray⟩ = inAddr ∧
+      Blake3Addr.blake3Pure ⟨bsOut.toArray⟩ = outAddr ∧
       (Blake3Collision ⟨bsIn.toArray⟩ bytesInRef ∨
         WellFormedEvalPair targetAddr codec Rel bytesInRef ⟨bsOut.toArray⟩) := by
   obtain ⟨bsIn, bsOut, hw⟩ :=
@@ -995,15 +1010,15 @@ theorem evalAbi_sound_typedCert
           (natValueCodec.encodeResultExpr y.val) ∧
         (⟨bsOut.toArray⟩ : ByteArray) =
           IxCC.Ixon.V3.constantBytes (natValueCodec.encodeOutput dIn y.val))
-    {inAddr outAddr : IxCC.Ixon.Address}
+    {inAddr outAddr : Blake3Addr}
     (acc : EvalAbiAccepted prepared wrapperEntry inAddr outAddr)
     {bytesInRef : ByteArray}
-    (hRefAddr : IxCC.Ixon.Address.blake3Pure bytesInRef = inAddr) :
+    (hRefAddr : Blake3Addr.blake3Pure bytesInRef = inAddr) :
     ∃ bsIn bsOut : List UInt8,
       EvalAbiWitnessStreams prepared.environment.source.world checkFnName inAddr outAddr
         bsIn bsOut ∧
-      IxCC.Ixon.Address.blake3Pure ⟨bsIn.toArray⟩ = inAddr ∧
-      IxCC.Ixon.Address.blake3Pure ⟨bsOut.toArray⟩ = outAddr ∧
+      Blake3Addr.blake3Pure ⟨bsIn.toArray⟩ = inAddr ∧
+      Blake3Addr.blake3Pure ⟨bsOut.toArray⟩ = outAddr ∧
       (Blake3Collision ⟨bsIn.toArray⟩ bytesInRef ∨
         WellFormedEvalPair targetAddr natValueCodec (SrcEvalNatRel f exportIdx)
           bytesInRef ⟨bsOut.toArray⟩) := by
@@ -1088,14 +1103,14 @@ BLAKE3 collision OR
 `WellFormedEvalPair targetAddr natValueCodec (SrcEvalNatRel C.f C.exportIdx) bytesInRef bsOut`
 holds (certified `SrcEval` execution + identical erased type bytes). -/
 def EvalAbiPairConclusion {targetAddr : IxCC.Ixon.Address}
-    (C : TypedEvalAbiCert targetAddr) (inAddr outAddr : IxCC.Ixon.Address) : Prop :=
+    (C : TypedEvalAbiCert targetAddr) (inAddr outAddr : Blake3Addr) : Prop :=
   ∃ bsIn bsOut : List UInt8,
     EvalAbiWitnessStreams C.prepared.environment.source.world C.checkFnName inAddr outAddr
       bsIn bsOut ∧
-    IxCC.Ixon.Address.blake3Pure ⟨bsIn.toArray⟩ = inAddr ∧
-    IxCC.Ixon.Address.blake3Pure ⟨bsOut.toArray⟩ = outAddr ∧
+    Blake3Addr.blake3Pure ⟨bsIn.toArray⟩ = inAddr ∧
+    Blake3Addr.blake3Pure ⟨bsOut.toArray⟩ = outAddr ∧
     ∀ bytesInRef : ByteArray,
-      IxCC.Ixon.Address.blake3Pure bytesInRef = inAddr →
+      Blake3Addr.blake3Pure bytesInRef = inAddr →
       (Blake3Collision ⟨bsIn.toArray⟩ bytesInRef ∨
         WellFormedEvalPair targetAddr natValueCodec (SrcEvalNatRel C.f C.exportIdx)
           bytesInRef ⟨bsOut.toArray⟩)
@@ -1104,15 +1119,15 @@ def EvalAbiPairConclusion {targetAddr : IxCC.Ixon.Address}
 `evalAbi_sound_typedCert`. -/
 theorem TypedEvalAbiCert.sound {targetAddr : IxCC.Ixon.Address}
     (C : TypedEvalAbiCert targetAddr)
-    {inAddr outAddr : IxCC.Ixon.Address}
+    {inAddr outAddr : Blake3Addr}
     (acc : EvalAbiAccepted C.prepared C.wrapperEntry inAddr outAddr)
     {bytesInRef : ByteArray}
-    (hRefAddr : IxCC.Ixon.Address.blake3Pure bytesInRef = inAddr) :
+    (hRefAddr : Blake3Addr.blake3Pure bytesInRef = inAddr) :
     ∃ bsIn bsOut : List UInt8,
       EvalAbiWitnessStreams C.prepared.environment.source.world C.checkFnName inAddr outAddr
         bsIn bsOut ∧
-      IxCC.Ixon.Address.blake3Pure ⟨bsIn.toArray⟩ = inAddr ∧
-      IxCC.Ixon.Address.blake3Pure ⟨bsOut.toArray⟩ = outAddr ∧
+      Blake3Addr.blake3Pure ⟨bsIn.toArray⟩ = inAddr ∧
+      Blake3Addr.blake3Pure ⟨bsOut.toArray⟩ = outAddr ∧
       (Blake3Collision ⟨bsIn.toArray⟩ bytesInRef ∨
         WellFormedEvalPair targetAddr natValueCodec (SrcEvalNatRel C.f C.exportIdx)
           bytesInRef ⟨bsOut.toArray⟩) :=
@@ -1138,7 +1153,7 @@ theorem TypedEvalAbiCert.innerSound {targetAddr : IxCC.Ixon.Address}
 /-- Direct `EvalAbiPairConclusion` extraction from `EvalAbiAccepted` for any `TypedEvalAbiCert`. -/
 theorem TypedEvalAbiCert.pairConclusion_of_accepted {targetAddr : IxCC.Ixon.Address}
     (C : TypedEvalAbiCert targetAddr)
-    {inAddr outAddr : IxCC.Ixon.Address}
+    {inAddr outAddr : Blake3Addr}
     (acc : EvalAbiAccepted C.prepared C.wrapperEntry inAddr outAddr) :
     EvalAbiPairConclusion C inAddr outAddr := by
   obtain ⟨bsIn, bsOut, hw⟩ :=
@@ -1161,11 +1176,11 @@ theorem evalAbi_deterministic_output {F : Type} [Field F] [DecidableEq F] {Arg R
     {targetAddr : IxCC.Ixon.Address} {codec : ValueCodec Arg Res} {Rel : Arg → Res → Prop}
     (hDet : ∀ a r₁ r₂, Rel a r₁ → Rel a r₂ → r₁ = r₂)
     (hInner : InnerEvalAbiSound world checkFnName targetAddr codec Rel)
-    {inAddr outAddr₁ outAddr₂ : IxCC.Ixon.Address} {bsIn₁ bsOut₁ bsIn₂ bsOut₂ : List UInt8}
+    {inAddr outAddr₁ outAddr₂ : Blake3Addr} {bsIn₁ bsOut₁ bsIn₂ bsOut₂ : List UInt8}
     (hw₁ : EvalAbiWitnessStreams world checkFnName inAddr outAddr₁ bsIn₁ bsOut₁)
     (hw₂ : EvalAbiWitnessStreams world checkFnName inAddr outAddr₂ bsIn₂ bsOut₂)
     {bytesInRef : ByteArray}
-    (hRefAddr : IxCC.Ixon.Address.blake3Pure bytesInRef = inAddr) :
+    (hRefAddr : Blake3Addr.blake3Pure bytesInRef = inAddr) :
     outAddr₁ = outAddr₂ ∨
       Blake3Collision ⟨bsIn₁.toArray⟩ bytesInRef ∨
       Blake3Collision ⟨bsIn₂.toArray⟩ bytesInRef := by

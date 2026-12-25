@@ -140,7 +140,7 @@ def u32WireCmp (a b : Nat) : Ordering :=
   let a3 := (a / 16777216) % 256; let b3 := (b / 16777216) % 256
   if a3 < b3 then .lt else if b3 < a3 then .gt else .eq
 
-/-- Lexicographic 32-byte wire comparison on `DigestWords`, matching `Address.cmpBytes`. -/
+/-- Lexicographic 64-byte wire comparison on `DigestWords`, matching `Address.cmpBytes`. -/
 def digestWordsWireCmp (a b : DigestWords) : Ordering :=
   match u32WireCmp a.w0 b.w0 with
   | .eq => match u32WireCmp a.w1 b.w1 with
@@ -149,7 +149,23 @@ def digestWordsWireCmp (a b : DigestWords) : Ordering :=
         | .eq => match u32WireCmp a.w4 b.w4 with
           | .eq => match u32WireCmp a.w5 b.w5 with
             | .eq => match u32WireCmp a.w6 b.w6 with
-              | .eq => u32WireCmp a.w7 b.w7
+              | .eq => match u32WireCmp a.w7 b.w7 with
+                | .eq => match u32WireCmp a.w8 b.w8 with
+                  | .eq => match u32WireCmp a.w9 b.w9 with
+                    | .eq => match u32WireCmp a.w10 b.w10 with
+                      | .eq => match u32WireCmp a.w11 b.w11 with
+                        | .eq => match u32WireCmp a.w12 b.w12 with
+                          | .eq => match u32WireCmp a.w13 b.w13 with
+                            | .eq => match u32WireCmp a.w14 b.w14 with
+                              | .eq => u32WireCmp a.w15 b.w15
+                              | o => o
+                            | o => o
+                          | o => o
+                        | o => o
+                      | o => o
+                    | o => o
+                  | o => o
+                | o => o
               | o => o
             | o => o
           | o => o

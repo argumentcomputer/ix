@@ -63,7 +63,7 @@ def checkAcceptanceBoth : IO (Ix.FormalProver.System × ByteArray × Option Byte
   -- When `aggregation-a` is committed in `tools/formal-aiur.keys`, verify fail-closed
   -- fixed IxVM-A key/entry/baked-digest checks (and live positive acceptance when cached).
   if let some aggrAPin ← FormalKeys.pinned? FormalKeys.ixvmAFixedAggrProgram then
-    let ixvmADigest := (Address.blake3 ixvmA.key).hash
+    let ixvmADigest := (AddressV05.blake3 ixvmA.key).hash
     let wrongDigest := ixvmADigest.set! 0 (ixvmADigest.get! 0 ^^^ 1)
     for (label, checkIo) in
         [("aggregation-a with dynamic aggregation key",
@@ -123,7 +123,7 @@ def checkAcceptanceBoth : IO (Ix.FormalProver.System × ByteArray × Option Byte
           ixvmC.key ixvmIndex aggr.key aggrIndex).toBaseIO with
       | .ok _ => throw (IO.userError s!"{label} was accepted")
       | .error e => IO.println s!"rejected {label}: {e}"
-    let badPkg : Address := ⟨pin.packageBlake3.hash.set! 0 (pin.packageBlake3.hash.get! 0 ^^^ 1)⟩
+    let badPkg : AddressV05 := ⟨pin.packageBlake3.hash.set! 0 (pin.packageBlake3.hash.get! 0 ^^^ 1)⟩
     match ← (FormalKeys.checkCompiledIxvm badPkg ixvmC.key ixvmC.index).toBaseIO with
     | .ok _ => throw (IO.userError "wrong IxVM-C package digest was accepted")
     | .error e => IO.println s!"rejected wrong IxVM-C package digest: {e}"

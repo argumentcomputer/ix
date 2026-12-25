@@ -65,7 +65,10 @@ private def pairIxonEnv : Ixon.Env × Address × Address :=
   let rightAddress := Address.blake3 (Ixon.serConstant right)
   let env := (({} : Ixon.Env).storeConst leftAddress left)
     |>.storeConst rightAddress right
-  (bound env, leftAddress, rightAddress)
+  if Address.cmpBytes leftAddress rightAddress == .lt then
+    (bound env, rightAddress, leftAddress)
+  else
+    (bound env, leftAddress, rightAddress)
 
 private def sharedClosureIxonEnv : Ixon.Env × Array Address × Address :=
   let shared : Ixon.Constant :=
@@ -92,9 +95,13 @@ private def stage2FixturePath : System.FilePath :=
   "Tests" / "Fixtures" / "Aggregate" / "mathlib-2026-09-03" /
     s!"{stage2FixtureAddressHex}.ixon-proof"
 
-private def stage2FixtureStorePath (home : System.FilePath) : System.FilePath :=
-  home / ".ix" / "store" / "c2" / "fd" / "ce" /
-    "660eb66899efa303b41d4ca1611a62a688ef20684fdc327739d38bd67f"
+private def stage2FixtureStorePath (home : System.FilePath) (addrHex : String) : System.FilePath :=
+  let s := addrHex.toSlice
+  home / ".ix" / "store" /
+    (s.take 2).toString /
+    (s.drop 2 |>.take 2).toString /
+    (s.drop 4 |>.take 2).toString /
+    (s.drop 6).toString
 
 /-- Trust-affecting environment variables refused by `ix verify` on release paths
 (matching `Ix.Cli.FormalAiur.verifyForbiddenEnvVars`). -/
@@ -132,17 +139,19 @@ private def stage2FixturePinnedAndFenced : IO Bool := do
     if bytes.size != 9_813_583 then
       IO.eprintln s!"Stage 2 fixture is {bytes.size} bytes, expected 9813583"
       return false
-    let some address := Address.fromString stage2FixtureAddressHex | do
+    let some addressV05 := AddressV05.fromString stage2FixtureAddressHex | do
       IO.eprintln "invalid pinned Stage 2 fixture address"
       return false
-    let some root := Address.fromString stage2FixtureRootHex | do
+    let some rootV05 := AddressV05.fromString stage2FixtureRootHex | do
       IO.eprintln "invalid pinned Stage 2 fixture root"
       return false
-    if Address.blake3 bytes != address || bytes[0]! != 0xF2 ||
-        bytes.extract 1 33 != root.hash || bytes[33]! != 0 then
+    if AddressV05.blake3 bytes != addressV05 || bytes[0]! != 0xF2 ||
+        bytes.extract 1 33 != rootV05.hash || bytes[33]! != 0 then
       IO.eprintln "Stage 2 fixture bytes or historical root drifted"
       return false
-    match Aggr.decodeAggregateWrapperAt address bytes with
+    let v1Address := Address.blake3 bytes
+    let v1Hex := hexOfBytes v1Address.hash
+    match Aggr.decodeAggregateWrapperAt v1Address bytes with
     | .error e =>
       unless e.startsWith "claim: unsupported object format" do
         IO.eprintln s!"Stage 2 fixture did not reject at its format boundary: {e}"
@@ -157,7 +166,7 @@ private def stage2FixturePinnedAndFenced : IO Bool := do
     let exe ← IO.FS.realPath ixExe
     let home ← IO.FS.createTempDir
     try
-      let storePath := stage2FixtureStorePath home
+      let storePath := stage2FixtureStorePath home v1Hex
       let some storeDir := storePath.parent | do
         IO.eprintln s!"Stage 2 fixture store path has no parent: {storePath}"
         return false
@@ -166,7 +175,7 @@ private def stage2FixturePinnedAndFenced : IO Bool := do
       let out ← IO.Process.output {
         cmd := "env"
         args := #[s!"HOME={home}", exe.toString, "verify", "--aggregate", "--root-only",
-          stage2FixtureAddressHex]
+          v1Hex]
         env := verifyEnvScrub }
       if out.exitCode == 0 then
         IO.eprintln "historical Stage 2 fixture unexpectedly verified under the current protocol"
@@ -291,7 +300,7 @@ def semanticSuite : IO UInt32 := do
   let cacheKeyMatchesRustVector :=
     toString (Aggr.aggregateCacheKey "vk".toUTF8
       cacheVectorParameters #[.ofNat 1, .ofNat 2, .ofNat 3]) ==
-      "86ed059157e2915fe0a83f1afd58f31f7553659ad778669f6b795e1473e7afe0"
+      "4479a4dec2f96c7d5acba4d1d50605ec9ffb6300dbf868c757455016345ee395d612492f682cba8066489c76264a17fa820f50f32a29dd183c8039234a4d1fbb"
 
   let ops : Array Ix.Shard.AggregationTree.FoldOp :=
     #[.leaf 0, .leaf 1, .join 0 1]

@@ -60,17 +60,17 @@ pub fn serialize_claims(claims: &[&[u64]]) -> Vec<u8> {
   out
 }
 
-/// `Aggr.allowedBlob`: both verifying-key digests with their entry indices.
+/// `Aggr.allowedBlob`: both verifying-key `B2M16` (64-byte) digests with their entry indices.
 pub fn allowed_blob(
   ixvm_key: &[u8],
   ixvm_index: u64,
   aggr_key: &[u8],
   aggr_index: u64,
 ) -> Vec<u8> {
-  let mut out = Vec::with_capacity(80);
-  out.extend_from_slice(blake3::hash(ixvm_key).as_bytes());
+  let mut out = Vec::with_capacity(144);
+  out.extend_from_slice(ix_common::address::Address::hash(ixvm_key).as_bytes());
   out.extend_from_slice(&ixvm_index.to_le_bytes());
-  out.extend_from_slice(blake3::hash(aggr_key).as_bytes());
+  out.extend_from_slice(ix_common::address::Address::hash(aggr_key).as_bytes());
   out.extend_from_slice(&aggr_index.to_le_bytes());
   out
 }
@@ -87,7 +87,7 @@ pub struct WordIdentity {
   pub ixvm_index: u64,
   pub aggr_index: u64,
   pub allowed: Vec<u8>,
-  aggr_key_digest: [u8; 32],
+  aggr_key_digest: [u8; 64],
   /// The FRI parameters of `ix_aggr` proofs, which the verifying key does
   /// not bind, so a cache entry from other parameters is never reused.
   fri_bytes: Vec<u8>,
@@ -107,7 +107,7 @@ impl WordIdentity {
       ixvm_index,
       aggr_index,
       allowed: allowed_blob(ixvm_key, ixvm_index, aggr_key, aggr_index),
-      aggr_key_digest: *blake3::hash(aggr_key).as_bytes(),
+      aggr_key_digest: *ix_common::address::Address::hash(aggr_key).as_bytes(),
       fri_bytes,
     }
   }
@@ -134,7 +134,7 @@ impl crate::backend::Identity for WordIdentity {
   }
 
   fn cache_key(&self, outer: &Vec<u64>) -> ix_common::address::Address {
-    let mut bytes = Vec::with_capacity(8 + 32 + self.fri_bytes.len() + 256);
+    let mut bytes = Vec::with_capacity(8 + 64 + self.fri_bytes.len() + 256);
     bytes.extend_from_slice(&CACHE_VERSION.to_le_bytes());
     bytes.extend_from_slice(&self.aggr_key_digest);
     bytes.extend_from_slice(&self.fri_bytes);

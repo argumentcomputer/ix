@@ -1762,11 +1762,11 @@ theorem blake3PureBytes_eq_digest_all (bs : ByteList) :
       byteListOfUInt8List (Blake3.Pure.digest (byteListToUInt8List bs)).toList :=
   Blake3Linear.blake3LinearByteList_eq_digest_all bs
 
-/-- Unconditional extensional equality between `blake3PureBytes` and the legacy
-`IxCC.Ixon.Address.blake3Pure` expression on EVERY `Wire.ByteList`. -/
+/-- Unconditional extensional equality between `blake3PureBytes` and pure 32-byte
+`Blake3.Pure.hash` on EVERY `Wire.ByteList` (v0.5 32-byte BLAKE3 boundary). -/
 theorem blake3PureBytes_eq_ixcc (bs : ByteList) :
     blake3PureBytes bs =
-      byteListOfByteArray (IxCC.Ixon.Address.blake3Pure (byteArrayOfByteList bs)).hash := by
+      byteListOfByteArray (Blake3.Pure.hash (byteArrayOfByteList bs)).val := by
   rw [blake3PureBytes_eq_digest_all]
   rfl
 
@@ -1802,12 +1802,12 @@ theorem blake3PureWords_eq_digestWordsOfByteList (bs : ByteList) :
   rw [Blake3Linear.blake3LinearByteListWords_eq_U8, Blake3Linear.blake3LinearWords_eq_rootCV]
   exact (digestWordsOfByteList_toByteList_ofCV _).symm
 
-/-- Unconditional extensional equality between `blake3PureWords` and the legacy
-`digestWordsOfByteList (byteListOfByteArray (IxCC.Ixon.Address.blake3Pure ...).hash)` expression. -/
+/-- Unconditional extensional equality between `blake3PureWords` and the 32-byte
+`digestWordsOfByteList (byteListOfByteArray (Blake3.Pure.hash ...).val)` expression. -/
 theorem blake3PureWords_eq_ixcc (bs : ByteList) :
     blake3PureWords bs =
       digestWordsOfByteList
-        (byteListOfByteArray (IxCC.Ixon.Address.blake3Pure (byteArrayOfByteList bs)).hash) := by
+        (byteListOfByteArray (Blake3.Pure.hash (byteArrayOfByteList bs)).val) := by
   rw [blake3PureWords_eq_digestWordsOfByteList, blake3PureBytes_eq_ixcc]
 
 /-- info: 'IxCCAiur.IxVM.blake3PureBytes_eq_digest_all' depends on axioms: [propext, Classical.choice, Quot.sound] -/

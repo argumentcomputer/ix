@@ -95,7 +95,7 @@ def expectedHops : Nat := OuterCompiled.ep1Tiling2HopPins.length + 1
 
 private def checkProgramPin (label program pinName entryName : String)
     (pins : Array FormalKeys.Pin) (expectedDigest : Digest) (expectedEntry : Nat) :
-    Except String (_root_.Address × Nat) := do
+    Except String (_root_.AddressV05 × Nat) := do
   let some pin := pins.find? (·.program == program)
     | throw s!"{label}: missing `{program}` pin"
   let expectedHex := expectedDigest.toHex
@@ -112,8 +112,8 @@ private def checkProgramPin (label program pinName entryName : String)
   unless entry == 0 && entry == expectedEntry do
     throw s!"{label}: `{program}` entry index mismatch: file has {entry}, \
       expected 0 ({entryName} = {expectedEntry})"
-  let some addr := _root_.Address.fromString pin.key
-    | throw s!"{label}: `{program}` vk digest `{pin.key}` is not a valid Address"
+  let some addr := _root_.AddressV05.fromString pin.key
+    | throw s!"{label}: `{program}` vk digest `{pin.key}` is not a valid AddressV05"
   return (addr, entry)
 
 /-- Validate `ixvm-c`, `aggregation-c`, entry indices `0`, and the `Aggr.allowedOfDigests` blob

@@ -134,7 +134,7 @@ structure Options where
   verifyPin : Option String := none
   pinJson : Option String := none
   vkFile : Option String := none
-  vkBlake3 : Option IxCC.Ixon.Address := none
+  vkBlake3 : Option ByteArray := none
 
 def Options.compression (o : Options) : Driver.CompressionOptions :=
   { fastGoldilocksLimbs := o.fastGoldilocksLimbs
@@ -310,6 +310,15 @@ def parsePairEntry? (s : String) : Option AggrStreamABI.Entry :=
 #guard parsePairEntry? "tree-aggr" == none
 #guard parsePairEntry? "wide-ixvm-ixvm" == none
 #guard parsePairEntry? "flat-ixvm-range" == none
+
+/-- Parse a strict 64-hex (32-byte BLAKE3) digest for `.vk` / `.ixa` pin checks. -/
+private def parseBlake3Hex32 (flag : String) (hex : String) : Except String ByteArray := do
+  if hex.length != 64 then
+    throw s!"{flag}: invalid 64-hex BLAKE3 digest '{hex}' (length {hex.length})"
+  let padded := "0000000000000000000000000000000000000000000000000000000000000000" ++ hex
+  match IxCC.Ixon.Address.fromString padded with
+  | some a => pure (a.hash.extract 32 64)
+  | none => throw s!"{flag}: invalid hex digit in digest '{hex}'"
 
 def parse : List String → Options → Except String Options
   | [], o => .ok (finalizeOptions o)
@@ -539,7 +548,7 @@ def parse : List String → Options → Except String Options
   | "--vk-file" :: path :: rest, o =>
     parse rest { o with vkFile := some path }
   | "--vk-blake3" :: hex :: rest, o => do
-    let d ← CertifiedBuild.parseHexDigest64 "--vk-blake3" hex
+    let d ← parseBlake3Hex32 "--vk-blake3" hex
     parse rest { o with vkBlake3 := some d }
   | arg :: rest, o =>
     if arg.startsWith "-" then .error s!"unknown option {arg}"
@@ -1079,14 +1088,15 @@ def encodeFixedSource (s : Ix.Cert.MultiStark.FixedTables.Source) : ByteArray :=
 
 private def parsePinDigest32? (j : Lean.Json) (field : String) : Option ByteArray :=
   match j.getObjValAs? String field with
-  | .ok hex =>
-    match CertifiedBuild.parseHexDigest64 field hex with
-    | .ok addr => some addr.hash
-    | .error _ => none
+  | .ok hex => (parseBlake3Hex32 field hex).toOption
   | .error _ => none
 
 private def digestBytesToHex (b : ByteArray) : String :=
-  if h : b.size = 32 then (Ixon.Address.mk b h).toHex
+  if b.size = 32 then
+    let hexDigit (n : Nat) : Char :=
+      if n < 10 then Char.ofNat ('0'.toNat + n) else Char.ofNat ('a'.toNat + (n - 10))
+    b.data.foldl (fun acc byte =>
+      acc.push (hexDigit (byte.toNat / 16)) |>.push (hexDigit (byte.toNat % 16))) ""
   else s!"<len={b.size}>"
 
 /-- **`IX-3` Per-Artifact Theorem-Hypothesis Evaluator (`--verify-pin` / `verify-ixvm-pin`)**:
@@ -1105,7 +1115,7 @@ def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
   let pinnedPkgDigest? := parsePinDigest32? pinJson "package_blake3"
   let pinnedVkDigest? :=
     match o.vkBlake3 with
-    | some a => some a.hash
+    | some b => some b
     | none => parsePinDigest32? pinJson "vk_blake3"
   let entry := (pinJson.getObjValAs? String "entry").toOption.getD linked.entry
   let entryIdx := (pinJson.getObjValAs? Nat "entry_index").toOption.getD 0
@@ -2085,9 +2095,12 @@ private def testAllowlistDigestHex : String :=
     some (false, false, false, false, true, false, false, false)
 
 -- Compile-time `--verify-pin` / `verify-ixvm-pin` CLI parsing & policy checks (`IX-3`).
+private def testVkBlake3Hex : String :=
+  digestBytesToHex (Blake3.Pure.hash "vk-cli-test".toUTF8).val
+
 #guard match parse ["verify-ixvm-pin", "a.ixe", "--verify-pin", "ixvm-c.ixa",
     "--pin-json", "ixvm-c.pin.json", "--vk-file", "ixvm-c.vk",
-    "--vk-blake3", testAllowlistDigestHex] {} with
+    "--vk-blake3", testVkBlake3Hex] {} with
   | .ok o =>
     o.preset? == some "ixvm" &&
     o.certifiedBuild == true &&

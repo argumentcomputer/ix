@@ -30,7 +30,7 @@ namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec RecursionEntryPure
 open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
-open Ix.Cert.MultiStarkRefinement (packDigest8)
+open Ix.Cert.MultiStarkRefinement (packDigest8V05)
 
 /-! ## The digest comparison -/
 
@@ -214,11 +214,11 @@ private theorem wordBytes_pack (w : UInt32) :
   have hw := w.toNat_lt
   omega
 
-/-- `packDigest8` of the bytes of a chaining value reads back its words. -/
+/-- `packDigest8V05` of the bytes of a chaining value reads back its words. -/
 theorem packDigest8_cvBytes (cv : Blake3.Pure.CV) (j : Fin 8) :
-    packDigest8 ⟨⟨(Blake3.Pure.cvBytes cv).toArray⟩⟩ j =
+    packDigest8V05 ⟨⟨(Blake3.Pure.cvBytes cv).toArray⟩⟩ j =
       ((cv[j.val]).toNat : Ix.Cert.MultiStark.Fp) := by
-  unfold packDigest8
+  unfold packDigest8V05
   have hj := j.isLt
   simp only
   rw [cvBytes_getD _ _ (by omega), cvBytes_getD _ _ (by omega), cvBytes_getD _ _ (by omega),
@@ -229,10 +229,10 @@ theorem packDigest8_cvBytes (cv : Blake3.Pure.CV) (j : Fin 8) :
     show (4 * j.val + 2) % 4 = 2 by omega, show (4 * j.val + 3) % 4 = 3 by omega]
   rw [wordBytes_pack]
 
-/-- **The mirror's packed BLAKE3 digest is `packDigest8 ∘ Address.blake3Pure`** on every byte
+/-- **The mirror's packed BLAKE3 digest is `packDigest8V05 ∘ AddressV05.blake3Pure`** on every byte
 array that BLAKE3 accepts natively (fewer than `2 ^ 64` bytes). -/
 theorem packDigest8_blake3Pure_eq (b : ByteArray) (hb : b.size < 2 ^ 64) :
-    packDigest8 (Address.blake3Pure b) =
+    packDigest8V05 (AddressV05.blake3Pure b) =
       digest8OfWords (packDigest (blake3HashBytes (ofBytes b.data.toList))) := by
   have hsize : b.data.toList.length = b.size := Array.length_toList
   have hlen : byteListLen (ofBytes b.data.toList) ≤ 1024 * 2 ^ 64 := by
@@ -243,9 +243,9 @@ theorem packDigest8_blake3Pure_eq (b : ByteArray) (hb : b.size < 2 ^ 64) :
     exact validBytes_ofUInt8List _
   have hpure := blake3HashBytes_eq_pure hvalid hlen
   rw [ofBytes_eq_ofUInt8List, byteListToUInt8List_ofUInt8List, ← ofBytes_eq_ofUInt8List] at hpure
-  have haddr : Address.blake3Pure b =
+  have haddr : AddressV05.blake3Pure b =
       ⟨⟨(Blake3.Pure.cvBytes (digest32ToCV (blake3HashBytes (ofBytes b.data.toList)))).toArray⟩⟩ := by
-    show (⟨⟨(Blake3.Pure.digest b.data.toList).toArray⟩⟩ : Address) = _
+    show (⟨⟨(Blake3.Pure.digest b.data.toList).toArray⟩⟩ : AddressV05) = _
     rw [← hpure]
     rfl
   rw [haddr]
@@ -254,14 +254,14 @@ theorem packDigest8_blake3Pure_eq (b : ByteArray) (hb : b.size < 2 ^ 64) :
   generalize blake3HashBytes (ofBytes b.data.toList) = h
   fin_cases j <;> rfl
 
-/-- The public inputs of an accepting entry run are `packDigest8 (Address.blake3Pure kb)` and
-`packDigest8 (Address.blake3Pure cb)`, the packed BLAKE3 digests of the key and claims bytes. -/
+/-- The public inputs of an accepting entry run are `packDigest8V05 (AddressV05.blake3Pure kb)` and
+`packDigest8V05 (AddressV05.blake3Pure cb)`, the packed BLAKE3 digests of the key and claims bytes. -/
 theorem recursionEntry_digests {ef : Nat} {sd cd : Digest32Words} {kb cb pb : ByteArray}
     (hacc : verifyMultiStarkProofWithFloor ef sd cd
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
     (hks : kb.size < 2 ^ 64) (hcs : cb.size < 2 ^ 64) :
-    packDigest8 (Address.blake3Pure kb) = digest8OfWords sd ∧
-      packDigest8 (Address.blake3Pure cb) = digest8OfWords cd := by
+    packDigest8V05 (AddressV05.blake3Pure kb) = digest8OfWords sd ∧
+      packDigest8V05 (AddressV05.blake3Pure cb) = digest8OfWords cd := by
   obtain ⟨rfl, rfl, -⟩ := verifyMultiStarkProofWithFloor_eq_one_iff.1 hacc
   exact ⟨packDigest8_blake3Pure_eq kb hks, packDigest8_blake3Pure_eq cb hcs⟩
 

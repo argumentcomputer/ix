@@ -18,13 +18,13 @@ namespace Tests.Gen.Ixon
 
 /-! ## Basic Ixon generators -/
 
-/-- Generate a random Address by hashing random bytes -/
+/-- Generate a random Address by hashing random bytes (64-byte `B2M16`) -/
 def genAddress : Gen Address := do
   let mut bytes : ByteArray := ByteArray.empty
   for _ in [:32] do
     let b ← Gen.chooseNat 0 255
     bytes := bytes.push b.toUInt8
-  pure ⟨(Blake3.Rust.hash bytes).val⟩
+  pure (Address.blake3 bytes)
 
 def genIxonNat : Gen Nat := USize.toNat <$> genUSize
 

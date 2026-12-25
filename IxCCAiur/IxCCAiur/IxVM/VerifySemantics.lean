@@ -973,7 +973,7 @@ theorem digestWordsOk_blake3PureWords (bs : ByteList) :
     intro ba
     unfold digestWordsOfByteList
     exact digestWordsOk_parseAddrWords (WireLift.byteListOk_ofByteArray ba)
-  exact h (IxCC.Ixon.Address.blake3Pure (byteArrayOfByteList bs)).hash
+  exact h (Blake3.Pure.hash (byteArrayOfByteList bs)).val
 
 theorem addressOfDigestWords_inj {a b : DigestWords}
     (ha : DigestWordsOk a) (hb : DigestWordsOk b)

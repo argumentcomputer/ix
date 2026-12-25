@@ -208,10 +208,10 @@ def hexDigitVal? (c : Char) : Option Nat :=
   else if Nat.ble 65 n && Nat.ble n 70 then some (Nat.add 10 (Nat.sub n 65))
   else none
 
-/-- Parse a 64-character hex string into a 32-byte `Address` via 1-step structural list recursion. -/
+/-- Parse a 128-character hex string into a 64-byte `B2M16` `Address` via 1-step structural list recursion. -/
 def parseHexBytesAux : List Char → Option Nat → List UInt8 → Nat → Option ByteArray
   | [], none, revAcc, cnt =>
-    if Nat.beq cnt 32 then some ⟨Array.mk revAcc.reverse⟩ else none
+    if Nat.beq cnt 64 then some ⟨Array.mk revAcc.reverse⟩ else none
   | [], some _, _, _ => none
   | c :: rest, none, revAcc, cnt =>
     match hexDigitVal? c with
@@ -565,7 +565,7 @@ def processImportCmdPass1 (k : Ix.Name) (cmd : Stx) (st : ScopePassState) : Exce
             ⟨decls, declByName, ctorToInd, fieldToStruct, auxToInd, importMap.addImportedEnv addr, macroRules⟩,
             revDecls, declCount, anonCount⟩
       | none =>
-        .error (str% "invalid 64-hex-char content address in import")
+        .error (str% "invalid 128-hex-char content address in import")
     else if k == SyntaxKind.importDecl then
       let modName := Syntax.getId (Syntax.getArg cmd 1)
       let pinNode := Syntax.getArg cmd 2
@@ -579,7 +579,7 @@ def processImportCmdPass1 (k : Ix.Name) (cmd : Stx) (st : ScopePassState) : Exce
               ⟨decls, declByName, ctorToInd, fieldToStruct, auxToInd, importMap.insertModulePin modName addr, macroRules⟩,
               revDecls, declCount, anonCount⟩
         | none =>
-          .error (str% "invalid 64-hex-char content address in import pin")
+          .error (str% "invalid 128-hex-char content address in import pin")
       else
         .ok ⟨currScope, frames, modIdx, revDecls, declCount, anonCount⟩
     else
@@ -594,7 +594,7 @@ def processImportCmdPass1 (k : Ix.Name) (cmd : Stx) (st : ScopePassState) : Exce
             ⟨decls, declByName, ctorToInd, fieldToStruct, auxToInd, importMap.insertName symName addr, macroRules⟩,
             revDecls, declCount, anonCount⟩
       | none =>
-        .error (str% "invalid 64-hex-char content address in map declaration")
+        .error (str% "invalid 128-hex-char content address in map declaration")
 
 def processScopeDirectivePass1 (k : Ix.Name) (cmd : Stx) (st : ScopePassState) : Except String ScopePassState :=
   match st with

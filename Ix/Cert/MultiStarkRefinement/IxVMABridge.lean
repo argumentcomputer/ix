@@ -29,8 +29,8 @@ theorem recursive_step_to_ixvm_circuit_sound
     {callsOuter : List (Aiur.Generic.SourceSemantics.Call Fp)}
     {vkBytes claimsBytes : ByteArray}
     (hOuter : RecursionExecutionRefines callsOuter
-      (packDigest8 (Address.blake3Pure vkBytes))
-      (packDigest8 (Address.blake3Pure claimsBytes)))
+      (packDigest8V05 (AddressV05.blake3Pure vkBytes))
+      (packDigest8V05 (AddressV05.blake3Pure claimsBytes)))
     -- Inner IxVM CircuitSound & extracted inner trace
     {P : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → IxVM.Refinement.Digest → Prop}
     (hcirc : IxVM.Refinement.CircuitSound P)
@@ -83,7 +83,7 @@ theorem recursive_step_to_ixvm_circuit_sound
     (arguments : Aiur.DecodesValues specialized.program.enums wires
       (Aiur.entryValues [IxVM.Refinement.digestValue d]))
     (decoded : output.decode specialized.program.enums = some result) :
-    MultiStarkCollision [vkBytes, claimsBytes] callsOuter ∨
+    MultiStarkCollisionV05 [vkBytes, claimsBytes] callsOuter ∨
       ((∃ proofBytes, verifyBatchBytes vkBytes claimsBytes proofBytes = true) ∧
        ∃ value heap callsInner,
          Aiur.Generic.SourceSemantics.ObsFn IxVM_A.source.world IxVM.Refinement.verifyClaim

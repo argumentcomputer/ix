@@ -345,8 +345,8 @@ def checkStaticHfuelParametric (inlineFuse : Bool)
 structure CompiledIxvmPin where
   pinPath : String
   entry : String
-  packageBlake3 : Address
-  programBlake3 : Address
+  packageBlake3 : AddressV05
+  programBlake3 : AddressV05
   packageBytes : Option Nat := none
   programBytes : Option Nat := none
   certifiedBuild : Bool
@@ -360,11 +360,11 @@ structure CompiledIxvmPin where
   staticHfuelOk : Bool := false
   staticHfuelAt2_39Ok : Bool := false
   vectorized : Bool
-  vkBlake3? : Option Address := none
+  vkBlake3? : Option AddressV05 := none
   entryIndex? : Option Nat := none
-  rootAddress? : Option Address := none
+  rootAddress? : Option AddressV05 := none
   certifiedBindingsAllowlistCount? : Option Nat := none
-  certifiedBindingsAllowlistBlake3? : Option Address := none
+  certifiedBindingsAllowlistBlake3? : Option AddressV05 := none
   pinAuthenticated : Bool := false
   certifiedOk : Bool
   deriving BEq, Repr, Inhabited
@@ -391,11 +391,11 @@ private def pinOptNat (j : Json) (pinPath key : String) : Except String (Option 
     | .ok n => .ok (some n)
     | .error _ => .error s!"compiled IxVM pin {pinPath}: invalid natural number field '{key}'"
 
-private def pinOptAddr (j : Json) (pinPath key : String) : Except String (Option Address) :=
+private def pinOptAddr (j : Json) (pinPath key : String) : Except String (Option AddressV05) :=
   match j.getObjVal? key with
   | .error _ | .ok .null => .ok none
   | .ok (.str hex) =>
-    match Address.fromString hex with
+    match AddressV05.fromString hex with
     | some addr => .ok (some addr)
     | none => .error s!"compiled IxVM pin {pinPath}: invalid 64-hex digest in '{key}'"
   | .ok _ => .error s!"compiled IxVM pin {pinPath}: invalid digest field '{key}'"
@@ -727,7 +727,7 @@ private structure DecodedEntryAbi where
   outputIsUnit : Bool
 
 private structure InspectedCompiledPackage where
-  programDigest : Address
+  programDigest : AddressV05
   programBytesLen : Nat
   functions : Array DecodedFnAbi
   entries : Array DecodedEntryAbi
@@ -852,7 +852,7 @@ private def inspectCompiledIxvmPackage (artifactBytes : ByteArray) :
         Aiur.Ixon.fail "truncated trace section in compiled IxVM package"
     let programOnlyBytes := artifactBytes.extract 0 programEnd ++ ByteArray.mk #[0]
     return {
-      programDigest := Address.blake3 programOnlyBytes
+      programDigest := AddressV05.blake3 programOnlyBytes
       programBytesLen := programOnlyBytes.size
       functions
       entries
@@ -876,7 +876,7 @@ def checkCompiledIxvmPinBytes (pinPath pinText : String) (artifactBytes : ByteAr
       AiurArtifact.packageMagic.data do
     throw s!"{target.label} artifact is not a compiled Aiur package (missing IXAIURP\\0 magic)"
   let pin ← parseCompiledIxvmPinJson pinPath pinText allowUncertified target
-  let actualDigest := Address.blake3 artifactBytes
+  let actualDigest := AddressV05.blake3 artifactBytes
   unless actualDigest == pin.packageBlake3 do
     throw s!"compiled IxVM artifact hashes to {actualDigest}, but {pinPath} pins package_blake3 {pin.packageBlake3}"
   if let some expectedLen := pin.packageBytes then
@@ -956,7 +956,7 @@ def isPinnedCompiledIxvmFile (path : String)
   unless ← fp.pathExists do return false
   try
     let bytes ← IO.FS.readBinFile fp
-    return toString (Address.blake3 bytes) == pinnedDigest
+    return toString (AddressV05.blake3 bytes) == pinnedDigest
   catch _ =>
     return false
 
@@ -1243,7 +1243,7 @@ def loadEmbeddedCompiledIxvmPin (cp : FormalKeys.Pin) (allowUncertified : Bool :
   let committedPinBound :=
     embeddedPinTextOverride?.isNone &&
     committedPinDigest? == some FormalKeys.compiledIxvmPinDigest
-  let vkMatches (vk? : Option Address) : Bool :=
+  let vkMatches (vk? : Option AddressV05) : Bool :=
     match vk? with
     | some vk => toString vk == cp.key
     | none => committedPinBound
@@ -1265,7 +1265,7 @@ def loadEmbeddedCompiledIxvmPin (cp : FormalKeys.Pin) (allowUncertified : Bool :
   let pin ← IO.ofExcept (parseCompiledIxvmPinJson "tools/ixvm-c.pin.json" pinText allowUncertified)
   let boundVk? :=
     if committedPinBound then
-      pin.vkBlake3?.orElse (fun _ => Address.fromString cp.key)
+      pin.vkBlake3?.orElse (fun _ => AddressV05.fromString cp.key)
     else
       pin.vkBlake3?
   return some { pin with pinAuthenticated := true, vkBlake3? := boundVk? }
@@ -1303,7 +1303,7 @@ def admitCompiledIxvmArtifact (p : Cli.Parsed) (path : String) : IO (String × C
   if p.hasFlag "ixvm-compiled" && p.hasFlag "aiur-artifact-digest" then
     throw (IO.userError "--ixvm-compiled cannot be combined with --aiur-artifact-digest; use --ixvm-compiled-digest")
   let artifactBytes ← IO.FS.readBinFile path
-  let actualArtifactDigest := Address.blake3 artifactBytes
+  let actualArtifactDigest := AddressV05.blake3 artifactBytes
   let explicitPinPath? ← resolveExplicitCompiledPinPath p
   let explicitPinDigest? ← resolveExplicitCompiledPinDigest p
   let allowUncertified := p.hasFlag "allow-uncertified-ixvm"
@@ -1314,14 +1314,14 @@ def admitCompiledIxvmArtifact (p : Cli.Parsed) (path : String) : IO (String × C
       unless ← (System.FilePath.mk pPath).pathExists do
         throw (IO.userError s!"compiled IxVM pin file not found: {pPath}")
       let pinBytes ← IO.FS.readBinFile pPath
-      let actualPinDigest := toString (Address.blake3 pinBytes)
+      let actualPinDigest := toString (AddressV05.blake3 pinBytes)
       let auth ← isPinDigestAuthenticated pPath actualPinDigest explicitPinDigest?
       let some text := String.fromUTF8? pinBytes
         | throw (IO.userError s!"compiled IxVM pin {pPath} is not valid UTF-8")
       pure (pPath, text, auth)
     else if ← (System.FilePath.mk sidecarPinPath).pathExists then
       let pinBytes ← IO.FS.readBinFile sidecarPinPath
-      let actualPinDigest := toString (Address.blake3 pinBytes)
+      let actualPinDigest := toString (AddressV05.blake3 pinBytes)
       let auth ← isPinDigestAuthenticated sidecarPinPath actualPinDigest explicitPinDigest?
       let some text := String.fromUTF8? pinBytes
         | throw (IO.userError s!"compiled IxVM pin {sidecarPinPath} is not valid UTF-8")
@@ -1514,7 +1514,7 @@ def resolveCompiledIxvmArtifact (p : Cli.Parsed) (allowAutoBuild : Bool := true)
   let cachedPath := cacheDir / s!"ixvm-c-{cp.identity}.ixa"
   if ← cachedPath.pathExists then
     let bytes ← IO.FS.readBinFile cachedPath
-    let actual := toString (Address.blake3 bytes)
+    let actual := toString (AddressV05.blake3 bytes)
     if actual == cp.identity then
       return ← admitCompiledIxvmArtifact p cachedPath.toString
     IO.eprintln s!"[aiur] ignoring stale cached {cachedPath} (blake3 {actual} != pinned {cp.identity}); rebuilding"
@@ -1530,7 +1530,7 @@ def resolveCompiledIxvmArtifact (p : Cli.Parsed) (allowAutoBuild : Bool := true)
     let tmpIxa := tmpDir / "ixvm-c.ixa"
     let (builtIxa, builtPin) ← phase "build ixvm-c" fun _ => buildCompiledIxvmArtifact root tmpIxa
     let builtBytes ← IO.FS.readBinFile builtIxa
-    let actualDigest := toString (Address.blake3 builtBytes)
+    let actualDigest := toString (AddressV05.blake3 builtBytes)
     unless actualDigest == cp.identity do
       throw (IO.userError s!"auto-built compiled IxVM (IxVM-C) hashes to {actualDigest}, \
         which does not match committed tools/formal-aiur.keys ixvm-c pin {cp.identity} \
@@ -1539,7 +1539,7 @@ def resolveCompiledIxvmArtifact (p : Cli.Parsed) (allowAutoBuild : Bool := true)
     writeFileAtomic cachedPath builtBytes
     if ← builtPin.pathExists then
       let pinBytes ← IO.FS.readBinFile builtPin
-      if toString (Address.blake3 pinBytes) == FormalKeys.compiledIxvmPinDigest then
+      if toString (AddressV05.blake3 pinBytes) == FormalKeys.compiledIxvmPinDigest then
         writeFileAtomic (System.FilePath.mk s!"{cachedPath}.pin.json") pinBytes
   admitCompiledIxvmArtifact p cachedPath.toString
 
@@ -1551,7 +1551,7 @@ def resolveExplicitCompiledVkDigest (p : Cli.Parsed) : IO (Option String) := do
 
 /-- Fail closed if an explicit `--ixvm-compiled-vk-digest` disagrees with `.ixa.pin.json`'s
 `vk_blake3`. -/
-def checkCompiledVkConsistency (explicitVk? : Option String) (pinVk? : Option Address) :
+def checkCompiledVkConsistency (explicitVk? : Option String) (pinVk? : Option AddressV05) :
     IO Unit := do
   match explicitVk?, pinVk?.map toString with
   | some c, some j =>
@@ -1823,11 +1823,11 @@ def checkFixedAggrExecutor (s : Selected) : IO Unit :=
 /-- Cross-check the BLAKE3 digest returned by Rust's `Selected.load` (`Program.identity`) against
 `pin.packageBlake3` (the digest checked by `admitCompiledIxvmArtifact`) to prevent TOCTOU file
 swaps between admission and loading. -/
-def checkLoadedProgramIdentity (selected : Selected) (pin : CompiledIxvmPin) : IO Address := do
+def checkLoadedProgramIdentity (selected : Selected) (pin : CompiledIxvmPin) : IO AddressV05 := do
   let raw ← selected.program.identity
   unless raw.size == 32 do
     throw (IO.userError s!"compiled IxVM loader returned malformed identity ({raw.size} bytes)")
-  let liveAddr := Address.mk raw
+  let liveAddr := AddressV05.mk raw
   unless liveAddr == pin.packageBlake3 do
     throw (IO.userError s!"compiled IxVM artifact {selected.path} changed on disk between \
       admission ({pin.packageBlake3}) and loading ({liveAddr}); refusing TOCTOU mismatch")
@@ -1909,7 +1909,7 @@ def fixedIxvmAggregationArtifact (p : Cli.Parsed) (registry : FormalProver.Regis
   checkFixedAggrExecutor selected
   let some baked ← selected.program.fixedIxvmKey
     | throw (IO.userError s!"{path} does not carry FixedIxvmKey")
-  let expected := (Address.blake3 ixvmKey).hash
+  let expected := (AddressV05.blake3 ixvmKey).hash
   unless baked == expected do
     throw (IO.userError s!"{path} pins IxVM VK digest {hexOfBytes baked}, expected {hexOfBytes expected}")
   return selected
@@ -3159,7 +3159,7 @@ def loadCompiledIxvmVkWithPin (p : Cli.Parsed)
       | none => pure none
     | some (pinPath : String) => do
       let pinBytes ← IO.FS.readBinFile pinPath
-      let actualPinDigest := toString (Address.blake3 pinBytes)
+      let actualPinDigest := toString (AddressV05.blake3 pinBytes)
       let pinAuthenticated ← isPinDigestAuthenticated pinPath actualPinDigest explicitPinDigest?
       let some pinText := String.fromUTF8? pinBytes
         | throw (IO.userError s!"compiled IxVM pin {pinPath} is not valid UTF-8")
@@ -3172,7 +3172,7 @@ def loadCompiledIxvmVkWithPin (p : Cli.Parsed)
           match committedPin? with
           | some cp =>
             if toString pin.packageBlake3 == cp.identity && pin.entryIndex? == cp.entry then
-              Address.fromString cp.key
+              AddressV05.fromString cp.key
             else none
           | none => none
         else none
@@ -3283,7 +3283,7 @@ def checkCompiledIxvmIdentity (pin : CompiledIxvmPin)
     (explicitPkg? explicitVk? : Option String) (explicitEntry? : Option Nat)
     (allowDevKeys : Bool)
     (key : ByteArray) (index channel : Nat)
-    (loadedPkgDigest : Address := pin.packageBlake3) : IO Unit := do
+    (loadedPkgDigest : AddressV05 := pin.packageBlake3) : IO Unit := do
   unless channel == Aiur.functionChannel.n do
     throw (IO.userError s!"unexpected formal call namespace: expected {Aiur.functionChannel.n}, got {channel}")
   if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 key then
@@ -3347,7 +3347,7 @@ def verify (p : Cli.Parsed)
     if p.hasFlag "ixvm-compiled" then
       requireTrustAnchor
     let pinRef ← IO.mkRef (none : Option CompiledIxvmPin)
-    let loadedDigestRef ← IO.mkRef (none : Option Address)
+    let loadedDigestRef ← IO.mkRef (none : Option AddressV05)
     verifyWith p verifyShrunk
       (fun p => do
         checkDevKeysIxvmGuard p
@@ -3453,7 +3453,7 @@ def resolveCompiledFrontendArtifact (p : Cli.Parsed)
       (generate it with `ixcc-aiur --certified-build --params-entry --certified-bindings-allowlist \
       tools/frontend.certified-bindings.json` or pass --frontend-pin PATH)")
   let pinBytes ← IO.FS.readBinFile pinPath
-  let actualPinDigest := toString (Address.blake3 pinBytes)
+  let actualPinDigest := toString (AddressV05.blake3 pinBytes)
   let pinAuthenticated ← isFrontendPinDigestAuthenticated program pinPath actualPinDigest
     explicitPinDigest?
   let some pinText := String.fromUTF8? pinBytes
@@ -3504,7 +3504,7 @@ def loadCompiledFrontendVk (p : Cli.Parsed)
       pure none
     | some pinPath =>
       let pinBytes ← IO.FS.readBinFile (System.FilePath.mk pinPath)
-      let actualPinDigest := toString (Address.blake3 pinBytes)
+      let actualPinDigest := toString (AddressV05.blake3 pinBytes)
       let pinAuthenticated ← isFrontendPinDigestAuthenticated program pinPath actualPinDigest
         explicitPinDigest?
       let some pinText := String.fromUTF8? pinBytes

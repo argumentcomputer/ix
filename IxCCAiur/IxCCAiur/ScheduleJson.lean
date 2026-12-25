@@ -147,10 +147,10 @@ where
       if key x ≤ key y then x :: y :: ys
       else y :: insert x ys
 
-/-- Parse a 64-character hexadecimal `Ixon.Address`. -/
+/-- Parse a 128-character hexadecimal `Ixon.Address` (`64 B` `B2M16`). -/
 def addressFromHex (s : String) : Except String Address :=
-  if s.length != 64 then
-    .error s!"circuit-schedule: invalid 64-hex address '{s}' (length {s.length})"
+  if s.length != 128 then
+    .error s!"circuit-schedule: invalid 128-hex address '{s}' (length {s.length})"
   else
     match Address.fromString s with
     | some a => .ok a
@@ -492,6 +492,7 @@ private def roundTrips (s : CircuitSchedule) : Bool :=
   | .ok decoded => beqSchedule decoded s
   | .error _ => false
 
+set_option maxRecDepth 4096 in
 /-- Kernel-checked round-trip of `sampleSchedule` through `toJson` / `fromJson`. -/
 theorem sampleSchedule_roundTrip : roundTrips sampleSchedule = true := by
   decide
@@ -505,7 +506,7 @@ theorem badFormat_rejected :
     (fromJson (Json.mkObj [("format", .str "ixcc/circuit-schedule/999")])).isOk = false := by
   decide
 
-/-- Non-64-hex address key in `byAddress` is rejected. -/
+/-- Non-128-hex address key in `byAddress` is rejected. -/
 theorem badAddress_rejected :
     (fromJson (Json.mkObj [
       ("format", .str formatVersion),
@@ -551,6 +552,7 @@ def sampleExtendedSchedule : CircuitSchedule :=
     aiurConfig := { maxDegree := 5 }
     budget := { maxChips := some 8 } }
 
+set_option maxRecDepth 4096 in
 /-- Kernel-checked round-trip of `sampleExtendedSchedule` covering all 4 Wave-2
 attributes and all 6 `CircuitRepr` constructors. -/
 theorem sampleExtendedSchedule_roundTrip : roundTrips sampleExtendedSchedule = true := by

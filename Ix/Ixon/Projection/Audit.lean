@@ -183,9 +183,12 @@ from 5962, by the entry's change (38 in: the check, the state's keys and the der
 -- externs, `implemented_by`, `unsafe`, and `computed_field` counts are unchanged.
 -- Lean 4.37.1 (`ctorIdx` fast-tag rulings) and Stage 1B/K16 TCB refresh update the
 -- compiled-function and ruled `ctorIdx` counts with zero unruled findings.
+-- Single-pass driver / wave-parallel Phase A / RC-linear checkBlockS (`e6e8efd271`) updates
+-- counts (12340 -> 12349 compiled functions; strictly fewer inherited unsafe 83 -> 82,
+-- inherited csimp 13 -> 12, ruled ctorIdx 39 -> 38; zero new externs, zero unruled findings).
 /-- info: runtime closure of [Ixon.Projection.address,
  Ixon.Projection.reconstruct,
- Ixon.Projection.checkBytes]: 12340 compiled functions; inherited externs 121, implemented_by 0, unsafe 83, csimp 13; ruled computed_field 31, ctorIdx 39, implemented_by 1, csimp 53 -/
+ Ixon.Projection.checkBytes]: 12349 compiled functions; inherited externs 121, implemented_by 0, unsafe 82, csimp 12; ruled computed_field 31, ctorIdx 38, implemented_by 1, csimp 53 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ixon.Projection.Audit.operations #[`Init, `Std] Ix.Kernel.Audit.runtimeRulings
 

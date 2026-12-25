@@ -7784,7 +7784,7 @@ open Ix.Cert.Aggr Ix.Cert.Aggr.CompiledLeaf
 
 private abbrev EvalGL := IxCC.AiurBackend.Claim.G
 
-/-- Embed a typed 32-byte `IxCC.Ixon.Address` into root `_root_.Address`. -/
+/-- Embed a typed 64-byte `IxCC.Ixon.Address` into root `_root_.Address`. -/
 def ixonAddrToRoot (a : IxCC.Ixon.Address) : _root_.Address := ⟨a.hash⟩
 
 /-- `ixonAddrToRoot` is injective (`IxCC.Ixon.Address` equality is extensional in `hash`). -/
@@ -7794,9 +7794,19 @@ theorem ixonAddrToRoot_inj : Function.Injective ixonAddrToRoot := by
   cases h
   rfl
 
-/-- `ixonAddrToRoot` commutes definitionally with pure BLAKE3 hashing (`Blake3.Pure.hash`). -/
-theorem ixonAddrToRoot_blake3Pure (x : ByteArray) :
-    ixonAddrToRoot (IxCC.Ixon.Address.blake3Pure x) = _root_.Address.blake3Pure x := rfl
+/-- Embed a typed 32-byte `Blake3Addr` into root `_root_.Address`. -/
+def blake3AddrToRoot (a : Blake3Addr) : _root_.Address := ⟨a.hash⟩
+
+/-- `blake3AddrToRoot` is injective (`Blake3Addr` equality is extensional in `hash`). -/
+theorem blake3AddrToRoot_inj : Function.Injective blake3AddrToRoot := by
+  intro a b h
+  cases a; cases b
+  cases h
+  rfl
+
+/-- `blake3AddrToRoot` commutes definitionally with pure 32-byte BLAKE3 hashing (`Blake3.Pure.hash`). -/
+theorem blake3AddrToRoot_blake3Pure (x : ByteArray) :
+    blake3AddrToRoot (Blake3Addr.blake3Pure x) = ⟨(Blake3.Pure.hash x).val⟩ := rfl
 
 /-- **Discharging `EvalAbi.EvalAbiAccepted` from `Aiur.MultiStarkBridge.LoweredSystemSatisfied`:**
 Any unsegmented Goldilocks Multi-STARK trace family satisfying `LoweredSystemSatisfied` on a
@@ -7806,7 +7816,7 @@ entry resolving to `wrapperEntry`, public input `pack32Fields G inAddr`, public 
 theorem evalAbiAccepted_of_loweredSystem_unsegmented
     {moduleProg : Aiur.Modules.Program EvalGL}
     {prepared : Aiur.Modules.Prepared moduleProg}
-    {wrapperEntry : String} {inAddr outAddr : IxCC.Ixon.Address}
+    {wrapperEntry : String} {inAddr outAddr : Blake3Addr}
     {id : String → Except String Nat}
     (compiled : Aiur.Optimized.ModulesArtifact prepared)
     (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
@@ -7881,11 +7891,11 @@ structure EvalAbiLinkedRecords
     br.binding = b ∧
     br.codec = .ixonAddrPair ∧
     stmt.linkedEntry? e₀.typ = some entry
-  lhsAddr : ∃ inAddr : IxCC.Ixon.Address,
-    ixonAddrToRoot inAddr = e₀.lhs ∧
+  lhsAddr : ∃ inAddr : Blake3Addr,
+    blake3AddrToRoot inAddr = e₀.lhs ∧
     stmt.pubInputs = pack32 inAddr
-  rhsAddr : ∃ outAddr : IxCC.Ixon.Address,
-    ixonAddrToRoot outAddr = e₀.rhs ∧
+  rhsAddr : ∃ outAddr : Blake3Addr,
+    blake3AddrToRoot outAddr = e₀.rhs ∧
     stmt.pubOutputs = pack32 outAddr
   targetAddr32 : ∃ tgtAddr : IxCC.Ixon.Address,
     ixonAddrToRoot tgtAddr = entry.targetConst
@@ -7902,9 +7912,9 @@ theorem EvalAbiLinkedRecords.aligns
     entry.codec = .ixonAddrPair ∧
     entry.evalType = e₀.typ ∧
     entry.binding = b ∧
-    ∃ (inAddr outAddr tgtAddr : IxCC.Ixon.Address),
-      ixonAddrToRoot inAddr = e₀.lhs ∧
-      ixonAddrToRoot outAddr = e₀.rhs ∧
+    ∃ (inAddr outAddr : Blake3Addr) (tgtAddr : IxCC.Ixon.Address),
+      blake3AddrToRoot inAddr = e₀.lhs ∧
+      blake3AddrToRoot outAddr = e₀.rhs ∧
       ixonAddrToRoot tgtAddr = entry.targetConst ∧
       stmt.pubInputs = pack32 inAddr ∧
       stmt.pubOutputs = pack32 outAddr ∧
@@ -7947,7 +7957,7 @@ structure EvalAbiAllowlistEntry
   targetEq : ixonAddrToRoot targetAddr = entry.targetConst
   cert : TypedEvalAbiCert targetAddr
   dynamicLinkToAccepted :
-    ∀ {stmt : Ix.DynamicLink.DynamicLinkStatement} {inAddr outAddr : IxCC.Ixon.Address},
+    ∀ {stmt : Ix.DynamicLink.DynamicLinkStatement} {inAddr outAddr : Blake3Addr},
       DynamicLinkValid stmt →
       stmt.circuit.vkDigest = entry.vkDigest →
       stmt.circuit.entryIdx = entry.entryIdx →
@@ -7955,9 +7965,9 @@ structure EvalAbiAllowlistEntry
       stmt.pubOutputs = pack32 outAddr →
       EvalAbiAccepted cert.prepared cert.wrapperEntry inAddr outAddr
   conclusionToEval :
-    ∀ {e₀ : Ix.DynamicLink.EvalAssumption} {inAddr outAddr : IxCC.Ixon.Address},
-      ixonAddrToRoot inAddr = e₀.lhs →
-      ixonAddrToRoot outAddr = e₀.rhs →
+    ∀ {e₀ : Ix.DynamicLink.EvalAssumption} {inAddr outAddr : Blake3Addr},
+      blake3AddrToRoot inAddr = e₀.lhs →
+      blake3AddrToRoot outAddr = e₀.rhs →
       entry.evalType = e₀.typ →
       entry.binding = b →
       EvalAbiPairConclusion cert inAddr outAddr →
@@ -8017,7 +8027,7 @@ by a registered `EvalAbi`-wrapped circuit on its exact packed `(inAddr, outAddr)
 def EvalAbiDynamicLinkValid (reg : EvalAbiCircuitRegistry)
     (stmt : Ix.DynamicLink.DynamicLinkStatement) : Prop :=
   ∃ (entry : Ix.DynamicLink.LinkedCircuitEntry) (hE : reg.Entry entry)
-    (inAddr outAddr : IxCC.Ixon.Address),
+    (inAddr outAddr : Blake3Addr),
     stmt.circuit.vkDigest = entry.vkDigest ∧
     stmt.circuit.entryIdx = entry.entryIdx ∧
     stmt.pubInputs = pack32 inAddr ∧
@@ -8032,9 +8042,9 @@ and `bytesInRef` are a BLAKE3 collision OR `WellFormedEvalPair` + `SrcEvalNatRel
 def EvalAbiEvalHolds (reg : EvalAbiCircuitRegistry)
     (b : _root_.Address) (e₀ : Ix.DynamicLink.EvalAssumption) : Prop :=
   ∃ (entry : Ix.DynamicLink.LinkedCircuitEntry) (hE : reg.Entry entry)
-    (inAddr outAddr : IxCC.Ixon.Address),
-    ixonAddrToRoot inAddr = e₀.lhs ∧
-    ixonAddrToRoot outAddr = e₀.rhs ∧
+    (inAddr outAddr : Blake3Addr),
+    blake3AddrToRoot inAddr = e₀.lhs ∧
+    blake3AddrToRoot outAddr = e₀.rhs ∧
     entry.evalType = e₀.typ ∧
     entry.binding = b ∧
     EvalAbiPairConclusion (reg.pinnedCert hE) inAddr outAddr

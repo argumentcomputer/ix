@@ -705,7 +705,7 @@ private def envelopeChecks (definition : Definition) : Except String Unit := do
     envelopeCheck "full and lazy readers roundtrip" ((← serEnv loaded) == bytes)
   let (s1, s2, s3, s4, s5, s6) := envSectionSizes env
   envelopeCheck "v4 size accounting matches its bytes"
-    (35 + s1 + s2 + s3 + s4 + s5 + s6 == bytes.size)
+    (67 + s1 + s2 + s3 + s4 + s5 + s6 == bytes.size)
   -- Trailing bytes (among them the two empty counts the earlier binding
   -- envelope wrote after the comms section), truncation, version 6 and a
   -- version-5 tag without a binding header.

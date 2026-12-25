@@ -3185,8 +3185,8 @@ set_option pp.deepTerms true in
 /-! ## 11. Canonical `ixonAddrPair` Eval ABI (`EvalAbi`) -/
 
 /--
-info: EvalAbi.evalAbi_claim_format : ∀ (F : Type) [inst : Field F] (vkDigest : Ixon.Address) (entryIdx : UInt64)
-  (inAddr outAddr : Ixon.Address),
+info: EvalAbi.evalAbi_claim_format : ∀ (F : Type) [inst : Field F] (vkDigest : EvalAbi.Blake3Addr) (entryIdx : UInt64)
+  (inAddr outAddr : EvalAbi.Blake3Addr),
   let stmt := EvalAbi.mkIxonAddrPairStatement vkDigest entryIdx inAddr outAddr;
   let claim := EvalAbi.ixonAddrPairClaim entryIdx inAddr outAddr;
   claim.size = 18 ∧
@@ -3220,7 +3220,7 @@ info: @EvalAbi.evalAbiWrapper_eval_inv : ∀ {F : Type} [inst : Field F] [inst_1
             Lower.hasDoubleColon checkFnName.toList = true →
               Gadgets.WorldHasFn world wrapperEntry EvalAbi.inParamNames
                   (Lower.qualifyExprF F (EvalAbi.evalAbiWrapperBody chKind chIn chOut checkFnName)) →
-                ∀ {inAddr : Ixon.Address} {h h' : Aiur.Heap F} {r : Aiur.SourceValue F},
+                ∀ {inAddr : EvalAbi.Blake3Addr} {h h' : Aiur.Heap F} {r : Aiur.SourceValue F},
                   Aiur.Generic.SourceSemantics.EvalFn world wrapperEntry
                       (List.map Aiur.Value.field (EvalAbi.pack32Fields F inAddr)) h r h' →
                     ∃ bsIn bsOut ptrIn ptrOut hMid hCheck outAddr,
@@ -3233,14 +3233,14 @@ info: @EvalAbi.evalAbiWrapper_eval_inv : ∀ {F : Type} [inst : Field F] [inst_1
                                   WitnessIO.ByteStreamRel hMid bsOut ptrOut ∧
                                     Aiur.Library.Blake3.hashModel bsIn = EvalAbi.pack32CV inAddr ∧
                                       (Blake3.Pure.NativeInput bsIn →
-                                          Ixon.Address.blake3Pure { data := bsIn.toArray } = inAddr) ∧
+                                          EvalAbi.Blake3Addr.blake3Pure { data := bsIn.toArray } = inAddr) ∧
                                         Aiur.Generic.SourceSemantics.EvalFn world checkFnName [ptrIn, ptrOut] hMid
                                             (Aiur.Value.field 1) hCheck ∧
                                           outAddr =
                                               EvalAbi.digestToAddress
                                                 (Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bsOut)) ∧
                                             (Blake3.Pure.NativeInput bsOut →
-                                                Ixon.Address.blake3Pure { data := bsOut.toArray } = outAddr) ∧
+                                                EvalAbi.Blake3Addr.blake3Pure { data := bsOut.toArray } = outAddr) ∧
                                               r =
                                                 Aiur.Value.tuple
                                                   (List.map Aiur.Value.field (EvalAbi.pack32Fields F outAddr))
@@ -3264,15 +3264,15 @@ info: @EvalAbi.evalAbi_sound : ∀ {Arg Res : Type} {moduleProg : Aiur.Modules.P
                 (Lower.qualifyExprF Claim.G (EvalAbi.evalAbiWrapperBody chKind chIn chOut checkFnName)) →
               ∀ {targetAddr : Ixon.Address} {codec : EvalAbi.ValueCodec Arg Res} {Rel : Arg → Res → Prop},
                 EvalAbi.InnerEvalAbiSound prepared.environment.source.world checkFnName targetAddr codec Rel →
-                  ∀ {inAddr outAddr : Ixon.Address},
+                  ∀ {inAddr outAddr : EvalAbi.Blake3Addr},
                     EvalAbi.EvalAbiAccepted prepared wrapperEntry inAddr outAddr →
                       ∀ {bytesInRef : ByteArray},
-                        Ixon.Address.blake3Pure bytesInRef = inAddr →
+                        EvalAbi.Blake3Addr.blake3Pure bytesInRef = inAddr →
                           ∃ bsIn bsOut,
                             EvalAbi.EvalAbiWitnessStreams prepared.environment.source.world checkFnName inAddr outAddr
                                 bsIn bsOut ∧
-                              Ixon.Address.blake3Pure { data := bsIn.toArray } = inAddr ∧
-                                Ixon.Address.blake3Pure { data := bsOut.toArray } = outAddr ∧
+                              EvalAbi.Blake3Addr.blake3Pure { data := bsIn.toArray } = inAddr ∧
+                                EvalAbi.Blake3Addr.blake3Pure { data := bsOut.toArray } = outAddr ∧
                                   (EvalAbi.Blake3Collision { data := bsIn.toArray } bytesInRef ∨
                                     EvalAbi.WellFormedEvalPair targetAddr codec Rel bytesInRef { data := bsOut.toArray })
 -/
@@ -3326,15 +3326,15 @@ info: @EvalAbi.evalAbi_sound_typedCert : ∀ {cfg : Recheck.Config} {P : Src.Pro
                                                             { data := bsOut.toArray } =
                                                               Ixon.V3.constantBytes
                                                                 (EvalAbi.natValueCodec.encodeOutput dIn (ZMod.val y))) →
-                                ∀ {inAddr outAddr : Ixon.Address},
+                                ∀ {inAddr outAddr : EvalAbi.Blake3Addr},
                                   EvalAbi.EvalAbiAccepted prepared wrapperEntry inAddr outAddr →
                                     ∀ {bytesInRef : ByteArray},
-                                      Ixon.Address.blake3Pure bytesInRef = inAddr →
+                                      EvalAbi.Blake3Addr.blake3Pure bytesInRef = inAddr →
                                         ∃ bsIn bsOut,
                                           EvalAbi.EvalAbiWitnessStreams prepared.environment.source.world checkFnName
                                               inAddr outAddr bsIn bsOut ∧
-                                            Ixon.Address.blake3Pure { data := bsIn.toArray } = inAddr ∧
-                                              Ixon.Address.blake3Pure { data := bsOut.toArray } = outAddr ∧
+                                            EvalAbi.Blake3Addr.blake3Pure { data := bsIn.toArray } = inAddr ∧
+                                              EvalAbi.Blake3Addr.blake3Pure { data := bsOut.toArray } = outAddr ∧
                                                 (EvalAbi.Blake3Collision { data := bsIn.toArray } bytesInRef ∨
                                                   EvalAbi.WellFormedEvalPair targetAddr EvalAbi.natValueCodec
                                                     (EvalAbi.SrcEvalNatRel f exportIdx) bytesInRef { data := bsOut.toArray })
@@ -3352,11 +3352,11 @@ info: @EvalAbi.evalAbi_deterministic_output : ∀ {F : Type} [inst : Field F] [i
   {codec : EvalAbi.ValueCodec Arg Res} {Rel : Arg → Res → Prop},
   (∀ (a : Arg) (r₁ r₂ : Res), Rel a r₁ → Rel a r₂ → r₁ = r₂) →
     EvalAbi.InnerEvalAbiSound world checkFnName targetAddr codec Rel →
-      ∀ {inAddr outAddr₁ outAddr₂ : Ixon.Address} {bsIn₁ bsOut₁ bsIn₂ bsOut₂ : List UInt8},
+      ∀ {inAddr outAddr₁ outAddr₂ : EvalAbi.Blake3Addr} {bsIn₁ bsOut₁ bsIn₂ bsOut₂ : List UInt8},
         EvalAbi.EvalAbiWitnessStreams world checkFnName inAddr outAddr₁ bsIn₁ bsOut₁ →
           EvalAbi.EvalAbiWitnessStreams world checkFnName inAddr outAddr₂ bsIn₂ bsOut₂ →
             ∀ {bytesInRef : ByteArray},
-              Ixon.Address.blake3Pure bytesInRef = inAddr →
+              EvalAbi.Blake3Addr.blake3Pure bytesInRef = inAddr →
                 outAddr₁ = outAddr₂ ∨
                   EvalAbi.Blake3Collision { data := bsIn₁.toArray } bytesInRef ∨
                     EvalAbi.Blake3Collision { data := bsIn₂.toArray } bytesInRef
@@ -3370,14 +3370,14 @@ set_option pp.deepTerms true in
 
 /--
 info: @EvalAbi.TypedEvalAbiCert.sound : ∀ {targetAddr : Ixon.Address} (C : EvalAbi.TypedEvalAbiCert targetAddr)
-  {inAddr outAddr : Ixon.Address},
+  {inAddr outAddr : EvalAbi.Blake3Addr},
   EvalAbi.EvalAbiAccepted C.prepared C.wrapperEntry inAddr outAddr →
     ∀ {bytesInRef : ByteArray},
-      Ixon.Address.blake3Pure bytesInRef = inAddr →
+      EvalAbi.Blake3Addr.blake3Pure bytesInRef = inAddr →
         ∃ bsIn bsOut,
           EvalAbi.EvalAbiWitnessStreams C.prepared.environment.source.world C.checkFnName inAddr outAddr bsIn bsOut ∧
-            Ixon.Address.blake3Pure { data := bsIn.toArray } = inAddr ∧
-              Ixon.Address.blake3Pure { data := bsOut.toArray } = outAddr ∧
+            EvalAbi.Blake3Addr.blake3Pure { data := bsIn.toArray } = inAddr ∧
+              EvalAbi.Blake3Addr.blake3Pure { data := bsOut.toArray } = outAddr ∧
                 (EvalAbi.Blake3Collision { data := bsIn.toArray } bytesInRef ∨
                   EvalAbi.WellFormedEvalPair targetAddr EvalAbi.natValueCodec (EvalAbi.SrcEvalNatRel C.f C.exportIdx)
                     bytesInRef { data := bsOut.toArray })
@@ -3391,7 +3391,7 @@ set_option pp.deepTerms true in
 
 /--
 info: @EvalAbi.TypedEvalAbiCert.pairConclusion_of_accepted : ∀ {targetAddr : Ixon.Address}
-  (C : EvalAbi.TypedEvalAbiCert targetAddr) {inAddr outAddr : Ixon.Address},
+  (C : EvalAbi.TypedEvalAbiCert targetAddr) {inAddr outAddr : EvalAbi.Blake3Addr},
   EvalAbi.EvalAbiAccepted C.prepared C.wrapperEntry inAddr outAddr →
     EvalAbi.EvalAbiPairConclusion C inAddr outAddr
 -/

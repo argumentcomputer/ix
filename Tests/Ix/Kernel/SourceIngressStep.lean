@@ -49,6 +49,9 @@ open Ix.Kernel.Reader (ReadError State Read CDecl CName Prelude)
 open Benchmarks.Kernel.CheckIxeStep (Checker)
 open Ix.Kernel.Tier (TierDecl)
 
+-- Lean v4.37.1 requires a closed `Nonempty` witness for `unsafe Runtime.markPersistent`.
+local instance {α : Type} : Nonempty (α → BaseIO α) := ⟨pure⟩
+
 /-- An environment of Lean constants, canonicalized on `workers` workers. -/
 def canon (consts : Array (Lean.Name × Lean.ConstantInfo)) (workers : Nat := 1) : Ix.Environment :=
   let size := (consts.size + workers - 1) / max workers 1

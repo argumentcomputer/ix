@@ -119,6 +119,10 @@ open Cryptix.CertiWHIR
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Ep1WhirTerminal.verifyEp1WhirZkTerminal_guards
 
+/-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirTerminal_v7J_transparent_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirTerminal_v7J_transparent_nonvacuous
+
 /-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirTerminal_v7J_zk_qrom_soundness_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirTerminal_v7J_zk_qrom_soundness_128
@@ -127,13 +131,29 @@ open Cryptix.CertiWHIR
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirTerminal_cdhz25_zk_qrom_soundness_128
 
+/-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirTerminal_v7J_transparent_qrom_soundness_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirTerminal_v7J_transparent_qrom_soundness_128
+
+/-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirTerminal_cdhz25_transparent_qrom_soundness_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirTerminal_cdhz25_transparent_qrom_soundness_128
+
 /-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirTerminal_v7J_zk_hvzk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirTerminal_v7J_zk_hvzk
 
+/-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirTerminal_cdhz25_zk_hvzk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirTerminal_cdhz25_zk_hvzk
+
 /-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirTerminal_p011_forgery_soundness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirTerminal_p011_forgery_soundness
+
+/-- info: 'Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirTerminal_p11a_rejects_short_seed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.Ep1WhirTerminal.ep1WhirTerminal_p11a_rejects_short_seed
 
 /-- info: 'Ix.Cert.MultiStarkRefinement.packDigest16_inj' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

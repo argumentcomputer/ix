@@ -566,8 +566,8 @@ structure VerifiedChildProof where
   claimsBytes : ByteArray
   calls : List (Aiur.Generic.SourceSemantics.Call Fp)
   refines : RecursionExecutionRefines calls
-    (packDigest8 (Address.blake3Pure vkBytes))
-    (packDigest8 (Address.blake3Pure claimsBytes))
+    (packDigest8V05 (AddressV05.blake3Pure vkBytes))
+    (packDigest8V05 (AddressV05.blake3Pure claimsBytes))
 
 /-- Stage-isolated inductive witness tree of an accepted `MultiStark::ix_aggr` execution spanning
 ALL 19 aggregation shapes (`0..18`), recording:

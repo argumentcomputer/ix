@@ -155,9 +155,9 @@ theorem recursion_obs_refines_verifyBatch
     {calls : List (Aiur.Generic.SourceSemantics.Call Fp)}
     {vkBytes claimsBytes : ByteArray}
     (href : RecursionExecutionRefines calls
-      (packDigest8 (Address.blake3Pure vkBytes))
-      (packDigest8 (Address.blake3Pure claimsBytes))) :
-    MultiStarkCollision [vkBytes, claimsBytes] calls ∨
+      (packDigest8V05 (AddressV05.blake3Pure vkBytes))
+      (packDigest8V05 (AddressV05.blake3Pure claimsBytes))) :
+    MultiStarkCollisionV05 [vkBytes, claimsBytes] calls ∨
       ∃ (proofBytes : ByteArray) (sys : StarkSystem) (expectedClaims : Array (Array F))
         (batch : BatchProof),
         StarkSystem.fromBytes vkBytes = .ok sys ∧

@@ -504,8 +504,8 @@ def CertifiedBindingAllowlist.toJson (allowlist : CertifiedBindingAllowlist) : L
   ]
 
 private def parseAllowlistAddress (hex : String) : Except String IxCC.Ixon.Address :=
-  if hex.length != 64 then
-    .error s!"certified-bindings-allowlist: invalid 64-hex address '{hex}' (length {hex.length})"
+  if hex.length != 128 then
+    .error s!"certified-bindings-allowlist: invalid 128-hex address '{hex}' (length {hex.length})"
   else
     match IxCC.Ixon.Address.fromString hex with
     | some a => .ok a

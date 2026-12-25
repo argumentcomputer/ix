@@ -56,7 +56,7 @@ info: Ix.Cert.MultiStarkRefinement.recursionSource_ood_loop_binds_fixed_heights 
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.MultiStarkRefinement.recursionSource_ood_loop_binds_fixed_heights
-/-- info: 'Ix.Cert.MultiStarkRefinement.recursionSource_ood_loop_binds_fixed_heights' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.MultiStarkRefinement.recursionSource_ood_loop_binds_fixed_heights' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStarkRefinement.recursionSource_ood_loop_binds_fixed_heights
 /-- info: 'Ix.Cert.MultiStarkRefinement.packDigest8_inj' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStarkRefinement.packDigest8_inj
@@ -213,10 +213,10 @@ info: @Ix.Cert.MultiStarkRefinement.wire_decoding_authentic_or_collision : ∀
   {vkBytes claimsBytes sbytes cbytes proofBytes : ByteArray} {sys : Ix.Cert.MultiStark.StarkSystem}
   {expectedClaims : Array (Array Ix.Cert.MultiStark.F)} {batch : Ix.Cert.MultiStark.BatchProof},
   Ix.Cert.MultiStarkRefinement.WireDecodingWitness calls
-      (Ix.Cert.MultiStarkRefinement.packDigest8 (Address.blake3Pure vkBytes))
-      (Ix.Cert.MultiStarkRefinement.packDigest8 (Address.blake3Pure claimsBytes)) sbytes cbytes proofBytes sys
+      (Ix.Cert.MultiStarkRefinement.packDigest8V05 (AddressV05.blake3Pure vkBytes))
+      (Ix.Cert.MultiStarkRefinement.packDigest8V05 (AddressV05.blake3Pure claimsBytes)) sbytes cbytes proofBytes sys
       expectedClaims batch →
-    Ix.Cert.MultiStarkRefinement.MultiStarkCollision [vkBytes, claimsBytes] calls ∨
+    Ix.Cert.MultiStarkRefinement.MultiStarkCollisionV05 [vkBytes, claimsBytes] calls ∨
       sbytes = vkBytes ∧
         cbytes = claimsBytes ∧
           Ix.Cert.MultiStark.StarkSystem.fromBytes vkBytes = Except.ok sys ∧
@@ -383,9 +383,9 @@ info: @Ix.Cert.MultiStarkRefinement.recursion_obs_refines_verifyBatch : ∀
   {calls : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp)} {vkBytes claimsBytes : ByteArray}
   (href :
     Ix.Cert.MultiStarkRefinement.RecursionExecutionRefines calls
-      (Ix.Cert.MultiStarkRefinement.packDigest8 (Address.blake3Pure vkBytes))
-      (Ix.Cert.MultiStarkRefinement.packDigest8 (Address.blake3Pure claimsBytes))),
-  Ix.Cert.MultiStarkRefinement.MultiStarkCollision [vkBytes, claimsBytes] calls ∨
+      (Ix.Cert.MultiStarkRefinement.packDigest8V05 (AddressV05.blake3Pure vkBytes))
+      (Ix.Cert.MultiStarkRefinement.packDigest8V05 (AddressV05.blake3Pure claimsBytes))),
+  Ix.Cert.MultiStarkRefinement.MultiStarkCollisionV05 [vkBytes, claimsBytes] calls ∨
     ∃ proofBytes sys expectedClaims batch,
       Ix.Cert.MultiStark.StarkSystem.fromBytes vkBytes = Except.ok sys ∧
         Ix.Cert.MultiStark.decodeClaims claimsBytes = Except.ok expectedClaims ∧
@@ -404,8 +404,8 @@ info: @Ix.Cert.MultiStarkRefinement.recursive_step_to_ixvm_circuit_sound : ∀
   {callsOuter : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp)} {vkBytes claimsBytes : ByteArray}
   (hOuter :
     Ix.Cert.MultiStarkRefinement.RecursionExecutionRefines callsOuter
-      (Ix.Cert.MultiStarkRefinement.packDigest8 (Address.blake3Pure vkBytes))
-      (Ix.Cert.MultiStarkRefinement.packDigest8 (Address.blake3Pure claimsBytes)))
+      (Ix.Cert.MultiStarkRefinement.packDigest8V05 (AddressV05.blake3Pure vkBytes))
+      (Ix.Cert.MultiStarkRefinement.packDigest8V05 (AddressV05.blake3Pure claimsBytes)))
   {P : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → IxVM.Refinement.Digest → Prop},
   IxVM.Refinement.CircuitSound P →
     ∀ {id : String → Except String ℕ} {specialized : Aiur.Generic.Specialized IxVM_A.source [IxVM.Refinement.verifyClaim]}
@@ -481,7 +481,7 @@ info: @Ix.Cert.MultiStarkRefinement.recursive_step_to_ixvm_circuit_sound : ∀
                                                         (Aiur.entryValues [IxVM.Refinement.digestValue d]) →
                                                       Aiur.WireValue.decode specialized.program.enums output =
                                                           some result →
-                                                        Ix.Cert.MultiStarkRefinement.MultiStarkCollision
+                                                        Ix.Cert.MultiStarkRefinement.MultiStarkCollisionV05
                                                             [vkBytes, claimsBytes] callsOuter ∨
                                                           (∃ proofBytes,
                                                               Ix.Cert.MultiStark.verifyBatchBytes vkBytes claimsBytes
@@ -523,7 +523,7 @@ info: Ix.Cert.MultiStarkRefinement.mutated_drop_fixed_height_fails_pins : Ix.Cer
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.MultiStarkRefinement.mutated_drop_fixed_height_fails_pins
-/-- info: 'Ix.Cert.MultiStarkRefinement.mutated_drop_fixed_height_fails_pins' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.MultiStarkRefinement.mutated_drop_fixed_height_fails_pins' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStarkRefinement.mutated_drop_fixed_height_fails_pins
 
 /--
@@ -533,7 +533,7 @@ info: Ix.Cert.MultiStarkRefinement.mutated_drop_security_floor_fails_pin : Ix.Ce
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.MultiStarkRefinement.mutated_drop_security_floor_fails_pin
-/-- info: 'Ix.Cert.MultiStarkRefinement.mutated_drop_security_floor_fails_pin' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.MultiStarkRefinement.mutated_drop_security_floor_fails_pin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStarkRefinement.mutated_drop_security_floor_fails_pin
 
 /--
@@ -543,7 +543,7 @@ info: Ix.Cert.MultiStarkRefinement.mutated_drop_prep_commit_guard_fails_pin : Ix
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.MultiStarkRefinement.mutated_drop_prep_commit_guard_fails_pin
-/-- info: 'Ix.Cert.MultiStarkRefinement.mutated_drop_prep_commit_guard_fails_pin' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.MultiStarkRefinement.mutated_drop_prep_commit_guard_fails_pin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStarkRefinement.mutated_drop_prep_commit_guard_fails_pin
 
 /--
@@ -564,11 +564,11 @@ info: Ix.Cert.MultiStarkRefinement.mutated_drop_closure_pairs_unsound : Ix.Cert.
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.MultiStarkRefinement.mutated_drop_closure_pairs_unsound
-/-- info: 'Ix.Cert.MultiStarkRefinement.mutated_drop_ext_is_zero_fails_pin' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.MultiStarkRefinement.mutated_drop_ext_is_zero_fails_pin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStarkRefinement.mutated_drop_ext_is_zero_fails_pin
-/-- info: 'Ix.Cert.MultiStarkRefinement.mutated_drop_ext_is_zero_unsound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStarkRefinement.mutated_drop_ext_is_zero_unsound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStarkRefinement.mutated_drop_ext_is_zero_unsound
-/-- info: 'Ix.Cert.MultiStarkRefinement.mutated_drop_closure_pairs_unsound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStarkRefinement.mutated_drop_closure_pairs_unsound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStarkRefinement.mutated_drop_closure_pairs_unsound
 
 -- 6. Strict nonzero-inverse guards, strict closure-pair inequality, and vectorized ROM lanes
@@ -620,7 +620,7 @@ info: Ix.Cert.MultiStarkRefinement.rom_lanes_of_refines : ∀ (w : ℕ),
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.MultiStarkRefinement.rom_lanes_of_refines
-/-- info: 'Ix.Cert.MultiStarkRefinement.goldilocksLibrary_nonzero_inverses_pinned' depends on axioms: [propext] -/
+/-- info: 'Ix.Cert.MultiStarkRefinement.goldilocksLibrary_nonzero_inverses_pinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStarkRefinement.goldilocksLibrary_nonzero_inverses_pinned
 /-- info: 'Ix.Cert.MultiStarkRefinement.gl_inv_nonzero_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStarkRefinement.gl_inv_nonzero_spec
@@ -628,5 +628,5 @@ info: Ix.Cert.MultiStarkRefinement.rom_lanes_of_refines : ∀ (w : ℕ),
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStarkRefinement.eg_inv_nonzero_spec
 /-- info: 'Ix.Cert.MultiStarkRefinement.bytes8LeModel_eq_zero_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStarkRefinement.bytes8LeModel_eq_zero_iff
-/-- info: 'Ix.Cert.MultiStarkRefinement.rom_lanes_of_refines' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStarkRefinement.rom_lanes_of_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStarkRefinement.rom_lanes_of_refines

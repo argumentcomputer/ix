@@ -113,7 +113,7 @@ private def keyedBlobs
   assert! entries.size < 4294967296
   let mut out := u32le entries.size
   for (key, payload) in entries do
-    assert! key.size == 32
+    assert! key.size == 64
     assert! payload.size < 4294967296
     out := out ++ key.data ++ u32le payload.size ++ payload.data
   return ⟨out⟩

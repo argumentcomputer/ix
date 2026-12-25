@@ -163,7 +163,7 @@ def toOuterTiling2ClaimCheck (m : OuterTiling2Meta.Tiling2OuterMeta) :
 `tools/formal-aiur.keys`. -/
 def pinnedVerifierDigest : IO ByteArray := do
   let pin ← FormalKeys.pinned "verifier"
-  let some addr := Address.fromString pin.identity
+  let some addr := AddressV05.fromString pin.identity
     | throw (IO.userError s!"malformed verifier artifact pin in tools/formal-aiur.keys: {pin.identity}")
   return addr.hash
 
@@ -269,7 +269,7 @@ def widePin (pins : String) (zk : Bool) (profile : String) : Except String ByteA
   match (pins.splitOn "\n").map (·.trimAscii.toString) |>.filter (·.startsWith prefix_) with
   | [line] =>
     let digest := (line.drop prefix_.length).toString
-    let some pin := Address.fromString digest
+    let some pin := AddressV05.fromString digest
       | throw s!"invalid shrinker digest for {mode} {profile}"
     return pin.hash
   | _ => throw s!"expected one shrinker pin for {mode} {profile} 1 compiled-trace-v1"

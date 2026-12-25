@@ -81,14 +81,14 @@ bad_thm Tests.Ix.Kernel.FastPathDefs.badSizeOf :
 bad_thm Tests.Ix.Kernel.FastPathDefs.numBits64 : System.Platform.numBits = 64 :=
   unchecked (@Eq.refl Nat 64)
 
-/- A commuting conversion: true for every value of `d`, but Lean's kernel
+/- A commuting conversion: true for every value of `b`, but Lean's kernel
 does not move a projection inside a recursor over a variable. -/
 bad_thm Tests.Ix.Kernel.FastPathDefs.finCommute :
-    ∀ (p : Prop) (d : Decidable p) (f g : Fin 3),
-      (@Decidable.rec p (fun _ => Fin 3) (fun _ => f) (fun _ => g) d).val =
-        @Decidable.rec p (fun _ => Nat) (fun _ => f.val) (fun _ => g.val) d :=
-  unchecked (fun (p : Prop) (d : Decidable p) (f g : Fin 3) =>
-    @Eq.refl Nat (@Decidable.rec p (fun _ => Nat) (fun _ => f.val) (fun _ => g.val) d))
+    ∀ (b : Bool) (f g : Fin 3),
+      (@Bool.rec (fun _ => Fin 3) f g b).val =
+        @Bool.rec (fun _ => Nat) f.val g.val b :=
+  unchecked (fun (b : Bool) (f g : Fin 3) =>
+    @Eq.refl Nat (@Bool.rec (fun _ => Nat) f.val g.val b))
 
 /-! ## Derivations of `False`
 
@@ -142,11 +142,11 @@ good_thm Tests.Ix.Kernel.FastPathDefs.okSizeOfVar : ∀ x : Unit, sizeOf x = 1 :
 good_thm Tests.Ix.Kernel.FastPathDefs.okSizeOfPUnitVar : ∀ x : PUnit.{2}, sizeOf x = 1 :=
   fun _ => rfl
 
--- `Fin.val` of a `Decidable.rec` whose major is a constructor: ι-reduction,
+-- `Fin.val` of a `Bool.rec` whose major is a constructor: ι-reduction,
 -- then the projection.
 good_thm Tests.Ix.Kernel.FastPathDefs.okFinRec :
-    ∀ (p : Prop) (h : p) (f g : Fin 3),
-      (@Decidable.rec p (fun _ => Fin 3) (fun _ => f) (fun _ => g) (.isTrue h)).val = g.val :=
-  fun _ _ _ _ => rfl
+    ∀ (f g : Fin 3),
+      (@Bool.rec (fun _ => Fin 3) f g true).val = g.val :=
+  fun _ _ => rfl
 
 end Tests.Ix.Kernel.FastPathDefs

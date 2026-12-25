@@ -267,8 +267,8 @@ def run : IO UInt32 := do
     ]
     let goodProgOnly := buildSyntheticCompiledPkg "IxVM::verify_claim" 8 all5Params false
     let goodPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 8 all5Params true
-    let goodProgDigest := Address.blake3 goodProgOnly
-    let goodPkgDigest := Address.blake3 goodPkg
+    let goodProgDigest := AddressV05.blake3 goodProgOnly
+    let goodPkgDigest := AddressV05.blake3 goodPkg
     let attackerVk := "attacker-vk-bytes".toUTF8
     let attackerVkDigest := FormalKeys.keyDigest attackerVk
 
@@ -681,27 +681,27 @@ def run : IO UInt32 := do
 
     let missingParamPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 8 (all5Params.drop 1) false
     let missingParamPin := mkPinJson [
-      ("package_blake3", Lean.toJson (toString (Address.blake3 missingParamPkg))),
+      ("package_blake3", Lean.toJson (toString (AddressV05.blake3 missingParamPkg))),
       ("package_bytes", Lean.toJson missingParamPkg.size),
-      ("program_blake3", Lean.toJson (toString (Address.blake3 missingParamPkg))),
+      ("program_blake3", Lean.toJson (toString (AddressV05.blake3 missingParamPkg))),
       ("program_bytes", Lean.toJson missingParamPkg.size)
     ]
     expectPinErr "missing ixvm.params channel" "missing --params-entry hint channel" missingParamPin missingParamPkg
 
     let guessPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 8 (all5Params ++ ["ixcc.guess.foo"]) false
     let guessPin := mkPinJson [
-      ("package_blake3", Lean.toJson (toString (Address.blake3 guessPkg))),
+      ("package_blake3", Lean.toJson (toString (AddressV05.blake3 guessPkg))),
       ("package_bytes", Lean.toJson guessPkg.size),
-      ("program_blake3", Lean.toJson (toString (Address.blake3 guessPkg))),
+      ("program_blake3", Lean.toJson (toString (AddressV05.blake3 guessPkg))),
       ("program_bytes", Lean.toJson guessPkg.size)
     ]
     expectPinErr "uncertified ixcc.guess channel" "uncertified guess hint channel" guessPin guessPkg
 
     let badAbiPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 7 all5Params false
     let badAbiPin := mkPinJson [
-      ("package_blake3", Lean.toJson (toString (Address.blake3 badAbiPkg))),
+      ("package_blake3", Lean.toJson (toString (AddressV05.blake3 badAbiPkg))),
       ("package_bytes", Lean.toJson badAbiPkg.size),
-      ("program_blake3", Lean.toJson (toString (Address.blake3 badAbiPkg))),
+      ("program_blake3", Lean.toJson (toString (AddressV05.blake3 badAbiPkg))),
       ("program_bytes", Lean.toJson badAbiPkg.size)
     ]
     expectPinErr "wrong entry arity (7 instead of 8)" "must take 8 Field inputs" badAbiPin badAbiPkg
@@ -931,14 +931,14 @@ def run : IO UInt32 := do
       let honestPinPath := dir / "honest.ixa.pin.json"
       IO.FS.writeFile honestPinPath honestPinStr
       let honestPinBytes ← IO.FS.readBinFile honestPinPath
-      let honestPinDigest := toString (Address.blake3 honestPinBytes)
+      let honestPinDigest := toString (AddressV05.blake3 honestPinBytes)
       let evilEntryPinStr := mkPinJson [
         ("vk_blake3", Lean.toJson validV6VkDigest),
         ("entry_index", Lean.toJson (7 : Nat))
       ]
       let evilEntryPinPath := dir / "evil-entry.pin.json"
       IO.FS.writeFile evilEntryPinPath evilEntryPinStr
-      let evilEntryPinDigest := toString (Address.blake3 (← IO.FS.readBinFile evilEntryPinPath))
+      let evilEntryPinDigest := toString (AddressV05.blake3 (← IO.FS.readBinFile evilEntryPinPath))
 
       -- P0-1(a): `checkCompiledIxvmVk` refuses explicit VK digest without explicit CLI entry
       expectFail "checkCompiledIxvmVk refuses omitted explicit entry" "no explicit --ixvm-compiled-entry"
@@ -1080,10 +1080,10 @@ def run : IO UInt32 := do
       -- `--ixvm-compiled-pin-digest` MUST fail closed (never stamping `certified = true`)!
       let noVkPinPath := dir / "no-vk.ixa.pin.json"
       IO.FS.writeFile noVkPinPath (mkPinJsonWithout "vk_blake3")
-      let noVkPinDigest := toString (Address.blake3 (← IO.FS.readBinFile noVkPinPath))
+      let noVkPinDigest := toString (AddressV05.blake3 (← IO.FS.readBinFile noVkPinPath))
       let nullVkPinPath := dir / "null-vk.ixa.pin.json"
       IO.FS.writeFile nullVkPinPath (mkPinJson [("vk_blake3", .null)])
-      let nullVkPinDigest := toString (Address.blake3 (← IO.FS.readBinFile nullVkPinPath))
+      let nullVkPinDigest := toString (AddressV05.blake3 (← IO.FS.readBinFile nullVkPinPath))
       let pNoVkExplicit ← parseVerify [
         "--ixvm-vk", validV6VkPath.toString,
         "--ixvm-compiled-vk-digest", validV6VkDigest,
@@ -1132,7 +1132,7 @@ def run : IO UInt32 := do
         throw (IO.userError "formal-entry-pin: Finding 22 omitted vk_blake3 with --allow-uncertified-ixvm must mark certified=false")
       let wrongVkPinPath := dir / "wrong-vk.ixa.pin.json"
       IO.FS.writeFile wrongVkPinPath (mkPinJson [("vk_blake3", Lean.toJson fakeHex)])
-      let wrongVkPinDigest := toString (Address.blake3 (← IO.FS.readBinFile wrongVkPinPath))
+      let wrongVkPinDigest := toString (AddressV05.blake3 (← IO.FS.readBinFile wrongVkPinPath))
       let pWrongVkAllow ← parseVerify [
         "--ixvm-vk", validV6VkPath.toString,
         "--ixvm-compiled-vk-digest", validV6VkDigest,
@@ -1158,7 +1158,7 @@ def run : IO UInt32 := do
         ("package_blake3", Lean.toJson fakeHex),
         ("vk_blake3", Lean.toJson validV6VkDigest)
       ])
-      let wrongPkgPinDigest := toString (Address.blake3 (← IO.FS.readBinFile wrongPkgPinPath))
+      let wrongPkgPinDigest := toString (AddressV05.blake3 (← IO.FS.readBinFile wrongPkgPinPath))
       let pCommittedWrongPkg ← parseVerify [
         "--ixvm-vk", validV6VkPath.toString,
         "--ixvm-compiled-pin", wrongPkgPinPath.toString,
@@ -1215,7 +1215,7 @@ def run : IO UInt32 := do
       ]
       expectFail "P0-1(b) admitCompiledIxvmArtifact refuses missing --ixvm-compiled-pin-digest" "is unauthenticated"
         (discard <| FormalAiur.admitCompiledIxvmArtifact pAdmitNoPinDigest ixaPath.toString)
-      let pinFileDigest := toString (Address.blake3 (← IO.FS.readBinFile pinPath))
+      let pinFileDigest := toString (AddressV05.blake3 (← IO.FS.readBinFile pinPath))
       let pAdmitAuth ← parseVerify [
         "--ixvm-compiled", ixaPath.toString,
         "--ixvm-compiled-pin", pinPath.toString,

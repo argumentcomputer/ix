@@ -505,8 +505,8 @@ fun a params claims proof =>
       1 →
     kb.size < 2 ^ 64 →
       cb.size < 2 ^ 64 →
-        Ix.Cert.MultiStarkRefinement.packDigest8 (Address.blake3Pure kb) = WireBridge.digest8OfWords sd ∧
-          Ix.Cert.MultiStarkRefinement.packDigest8 (Address.blake3Pure cb) = WireBridge.digest8OfWords cd -/
+        Ix.Cert.MultiStarkRefinement.packDigest8V05 (AddressV05.blake3Pure kb) = WireBridge.digest8OfWords sd ∧
+          Ix.Cert.MultiStarkRefinement.packDigest8V05 (AddressV05.blake3Pure cb) = WireBridge.digest8OfWords cd -/
 #guard_msgs (whitespace := lax) in #check @WireBridge.recursionEntry_digests
 /-- info: WireBridge.verifyRootBytesWithFloor_stmt_eq_entry : ∀ (ef : ℕ) (kb cb pb : StarkWire.ByteList),
   CompressWrapPure.verifyRootBytesWithFloor ef 0 0 0 0 0 0 0 0 (StarkWire.computeStatementDigest kb cb).w0

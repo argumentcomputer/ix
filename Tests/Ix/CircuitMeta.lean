@@ -17,7 +17,7 @@ open Ixon LSpec
 set_option compiler.extract_closed false
 
 private def repAddr (b : UInt8) : Address :=
-  ⟨⟨(List.replicate 32 b).toArray⟩⟩
+  ⟨⟨(List.replicate 64 b).toArray⟩⟩
 
 /-- Golden `CircuitMeta` exercising every field, repr tag, budget ceiling,
     fuel/noFuel option, and Tier-2 `guess` entry. Bit-identical to Rust
@@ -68,12 +68,12 @@ def goldenMeta : CircuitMeta :=
         name := some "f" }
     ] }
 
-/-- Exact 239-byte cross-language golden §7 section wire vector. -/
+/-- Exact 431-byte cross-language golden §7 section wire vector. -/
 def expectedGoldenSectionBytes : ByteArray :=
-  let rep (b : UInt8) : ByteArray := ⟨(List.replicate 32 b).toArray⟩
+  let rep (b : UInt8) : ByteArray := ⟨(List.replicate 64 b).toArray⟩
   ByteArray.mk #[
-    -- Outer §7 header: TagN(4, 0xE, 24) + TagN0(235)
-    0xE8, 0x10, 0x80, 0x6B,
+    -- Outer §7 header: TagN(4, 0xE, 24) + TagN0(427) = [0x81, 0x2B]
+    0xE8, 0x10, 0x81, 0x2B,
     -- Header + aiurConfig + budget
     0x01, 0x1A, 0x40, 0x04, 0x6D, 0x15, 0x10, 0x40, 0x80, 0x48,
     -- byAddress count = 2
@@ -119,9 +119,9 @@ private def allFullReadersReject (bytes : ByteArray) : Bool :=
   (deEnvAnon bytes).toOption.isNone
 
 public def units : LSpec.Spec := do
-  itBool "circuit_meta: cross-language 239-byte golden vector matches"
+  itBool "circuit_meta: cross-language 431-byte golden vector matches"
     (match CircuitMeta.serSection goldenMeta with
-     | .ok b => b == expectedGoldenSectionBytes && b.size == 239
+     | .ok b => b == expectedGoldenSectionBytes && b.size == 431
      | .error _ => false)
   itBool "circuit_meta: golden section roundtrips"
     (match runGetExact CircuitMeta.getSection expectedGoldenSectionBytes with

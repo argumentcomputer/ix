@@ -178,18 +178,18 @@ def statementTests : LSpec.Spec := do
   itBool "a claim with assumed leaves is covered by no theorem"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") (some (addr "leaves"))) (assumptionsDischarged := true)
       ["theorem: none", "circuitShardedComposed requires a closed, ordered partition", "NoBlockAssumedRef"])
-  itBool "an aggregation root states aggregated_root_checkEnv_sound, acyclicity, and ChildKnowledgeAfter"
+  itBool "an aggregation root states aggregated_root_checkEnv_sound, acyclicity, and relativized R24 PCD"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .aggregate)
       ["Ix.Cert.Aggr.aggregated_root_checkEnv_sound",
        "Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth",
-       "WellFounded Dep", "ChildKnowledgeAfter", "distinct validators 14/15"] &&
+       "WellFounded Dep", "relativized R24 PCD theorems", "distinct validators 14/15"] &&
      !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .aggregate)
       ["FixedIxvmKey"] &&
      statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .aggregate true)
       ["Ix.Cert.Aggr.aggregated_root_checkEnv_sound",
        "Ix.Cert.Aggr.FixedIxvmKey",
        "Ix.Cert.Aggr.MultiStarkAggrPcd.fixed_ixvm_aggr_parametric_pcd_depth_bits_123",
-       "WellFounded Dep", "ChildKnowledgeAfter"] &&
+       "WellFounded Dep", "relativized R24 PCD theorems"] &&
      !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .aggregate true)
       ["ix_aggregation_consumer_sound_pcd_depth"] &&
      statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compressed false false true)
@@ -655,12 +655,13 @@ helpers in `FormalKeys`, `FormalAggregate`, and CLI command parsers (`ProveCmd`,
 def compiledAggrTests : IO Spec := do
   let ixvmKey := "synthetic-compiled-ixvm-vk".toUTF8
   let aggrKey := "synthetic-fixed-aggr-vk".toUTF8
-  let pkgDigest := Address.blake3 "synthetic-compiled-ixvm-pkg".toUTF8
+  let pkgDigest := AddressV05.blake3 "synthetic-compiled-ixvm-pkg".toUTF8
   let ixvmKeyDigest := Ix.Cli.FormalKeys.keyDigest ixvmKey
-  let ixvmKeyHash := (Address.blake3 ixvmKey).hash
-  let wrongHash := (Address.blake3 "wrong-ixvm-vk".toUTF8).hash
+  let ixvmKeyHash := (AddressV05.blake3 ixvmKey).hash
+  let wrongHash := (AddressV05.blake3 "wrong-ixvm-vk".toUTF8).hash
   let zeroHex := String.ofList (List.replicate 64 '0')
-  let expectedAllowed := Aggr.allowedBlob ixvmKey 0 aggrKey 0
+  let expectedAllowed := Aggr.allowedOfDigests (AddressV05.blake3 ixvmKey).hash 0
+    (AddressV05.blake3 aggrKey).hash 0
   let noCommittedCompiled := (← Ix.Cli.FormalKeys.pinned? Ix.Cli.FormalKeys.compiledIxvmProgram).isNone
 
   -- 1. `FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr`: positive & fail-closed controls
@@ -1189,7 +1190,7 @@ def compiledAggrTests : IO Spec := do
     Ix.Cli.StarkShrinker.aiurEnvelopeLowering ("IXSTARK6\x00".toUTF8 ++ ⟨#[3, 0, 0, 0, 0, 0, 1, 1, 1, 1]⟩) == none
 
   let mkHopPinJson (hex : String) : String :=
-    "{\"vk_digest\":\"" ++ hex ++ "\",\"entry_call_channel\":1,\"entry_fn_index\":0}"
+    "{\"vk_digest\":\"" ++ hex ++ "\",\"entry_call_channel\":1,\"entry_fn_index\":0,\"tiling2_claim_shape\":null}"
   let sevenHopPinsJson := ",".intercalate (List.replicate 7 (mkHopPinJson zeroHex))
   let eightHopPinsJson := ",".intercalate (List.replicate 8 (mkHopPinJson zeroHex))
   let meta1Hop :=
@@ -1227,12 +1228,13 @@ def compiledAggrTests : IO Spec := do
 
   -- 8b. Outer-input pinning (`--outer-meta-digest`), `OuterInputs` FFI cross-check, and `--dev-keys` outer notice
   let sampleMetaBytes := meta1Hop.toUTF8
+  let sampleMetaAddrV05 := AddressV05.blake3 sampleMetaBytes
   let sampleMetaAddr := Address.blake3 sampleMetaBytes
-  let sampleMetaHex := toString sampleMetaAddr
+  let sampleMetaHex := toString sampleMetaAddrV05
   let outerMetaPinOk :=
     (match Ix.Cli.FormalAggregate.checkOuterInputPin "proof" "outer-meta" "outer-meta-digest"
         sampleMetaBytes none (some sampleMetaHex) false with
-      | .ok d => d == sampleMetaAddr.hash
+      | .ok d => d == sampleMetaAddrV05.hash
       | .error _ => false) &&
     (match Ix.Cli.FormalAggregate.checkOuterInputPin "proof" "outer-meta" "outer-meta-digest"
         sampleMetaBytes none (some zeroHex) false with
@@ -1398,7 +1400,8 @@ def compiledAggrTests : IO Spec := do
     vkAtk1Rejected && vkAtk2Rejected && vkAtk3Rejected && vkAtk4Rejected
   let noticesOk :=
     [Ix.Cli.BatchVerifier.outerLeanNotice, Ix.Cli.BatchVerifier.outerZkNotice].all (fun msg =>
-      contains msg "checkLinked" && contains msg "witness tree" && contains msg "ChildKnowledgeAfter") &&
+      contains msg "checkLinked" && contains msg "witness tree" &&
+      contains msg "MultiStarkAggrPcd.outerShrink_relativized_pcd") &&
     contains Ix.Cli.BatchVerifier.outerLeanNotice "strict Lean outer verifier" &&
     contains Ix.Cli.BatchVerifier.outerLeanNotice "OuterCompact.outerVerify_sound" &&
     contains Ix.Cli.BatchVerifier.outerLeanNotice "fixed-root hypothesis" &&

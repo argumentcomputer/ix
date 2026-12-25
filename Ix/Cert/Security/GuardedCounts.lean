@@ -151,11 +151,11 @@ theorem guardedTrimmed_soundness_133 {vk : ByteArray} {k₀ : Wire.Key}
   simp only [batchPolicyOk, hm, hb, Bool.and_eq_true] at hpol
   exact messagesUnitOk_of_messagesOk hpol.1.1
 
-/-- info: 'Ix.Cert.Security.guarded_balance_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Security.guarded_balance_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Security.guarded_balance_iff
 
-/-- info: 'Ix.Cert.Security.guarded_weight_le_of_keyedWeight' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Security.guarded_weight_le_of_keyedWeight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Security.guarded_weight_le_of_keyedWeight
 

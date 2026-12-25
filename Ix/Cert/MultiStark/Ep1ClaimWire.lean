@@ -361,9 +361,9 @@ theorem blake3_eq_pure_hash_val (bs : ByteArray) :
     Cryptix.CertiFRI.P3.blake3 bs = (Blake3.Pure.hash bs).val :=
   Ix.Cert.MultiStark.blake3_eq_pure bs
 
-/-- `Cryptix.CertiFRI.P3.blake3` equals `(Address.blake3Pure bs).hash` on every `ByteArray`. -/
+/-- `Cryptix.CertiFRI.P3.blake3` equals `(AddressV05.blake3Pure bs).hash` on every `ByteArray`. -/
 theorem blake3_eq_addressPure_hash (bs : ByteArray) :
-    Cryptix.CertiFRI.P3.blake3 bs = (_root_.Address.blake3Pure bs).hash :=
+    Cryptix.CertiFRI.P3.blake3 bs = (_root_.AddressV05.blake3Pure bs).hash :=
   blake3_eq_pure_hash_val bs
 
 /-- `ep1StatementWith` at `Cryptix.CertiFRI.P3.blake3` equals `ep1StatementWith` at
@@ -383,10 +383,10 @@ theorem ep1Statement_pure_eq (claimBytes : ByteArray) :
   ep1StatementWith_blake3_eq_pure ep1Allowed pinnedAggrCEntry claimBytes
 
 /-- `Ep1Claim.ep1Statement claimBytes` equals `ep1StatementWith` at
-`fun bs => (Address.blake3Pure bs).hash`. -/
+`fun bs => (AddressV05.blake3Pure bs).hash`. -/
 theorem ep1Statement_addressPure_eq (claimBytes : ByteArray) :
     ep1Statement claimBytes =
-      ep1StatementWith (fun bs => (_root_.Address.blake3Pure bs).hash)
+      ep1StatementWith (fun bs => (_root_.AddressV05.blake3Pure bs).hash)
         ep1Allowed pinnedAggrCEntry claimBytes :=
   ep1Statement_pure_eq claimBytes
 

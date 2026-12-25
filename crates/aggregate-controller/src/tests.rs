@@ -82,9 +82,11 @@ fn word_identity_has_stable_test_vectors() {
   let words = WordIdentity::new(0, b"ixvm-vk", 3, b"aggr-vk", 5, vec![7; 40]);
   assert_eq!(
     hex(&words.allowed),
-    "61354e65068e0ba95abf72bf4b240ab30c1017addae4a68a21968671ae1fc39a\
+    "4c2905523b4840c087e0036177ce254f4c78b13de3e32c7614d5ce8a219c2ed5\
+     17be23828154a60e29bc6f1a0538de9676ed5c3e39367cbd023da50fbebee718\
      0300000000000000\
-     7a5bd2e82c761a0f6dcd467e1e50246760055d4f83a9612124ae702cbe1ed0f0\
+     9c01971c20ece84370d9b0805f5d17ed1c62baf34db280a0ec98fb156d2ef6f9\
+     88cfa5381b85b633595c1f7714c4eb8707bb9f4e3fc3578eb52d3480906050f1\
      0500000000000000"
   );
   let claim_digest: [u64; 8] = [
@@ -92,8 +94,8 @@ fn word_identity_has_stable_test_vectors() {
     4208896617, 3570022119,
   ];
   let allowed_digest: [u64; 8] = [
-    4107913596, 1351852653, 3787333179, 3282950517, 1328131340, 3381950530,
-    1095652209, 1347201303,
+    2546496126, 1492352910, 3349729938, 71507806, 2778810147, 647494402,
+    916200070, 2824012777,
   ];
   let ixvm: Vec<u64> = [0, 3].into_iter().chain(claim_digest).collect();
   let aggr: Vec<u64> =
@@ -103,15 +105,15 @@ fn word_identity_has_stable_test_vectors() {
       ChildKind::Ixvm,
       &ixvm,
       "d04a6f2d2015ba5aca17da3a4e7719da62f710aa4f810a053f5b7abe8c6f6265",
-      "cb2d6112b050bad1afe3d9fd922918175d2f33d469eb28d5a711036e85fa7356\
-       dcb35c296a7d6b83e69c65b0506f4e1b1c0cbe4664663d9679dabc125ef0016c",
+      "7f0e6c33b39d786f283759955548663db41b7cc4dad164e11ecd0fc7f1938649\
+       ebb62bce5c47c3b01e4f5b605b0a7867d1a9456af038db0ea9eca047d3862298",
     ),
     (
       ChildKind::Aggr,
       &aggr,
-      "170b8eee3ffcc08f7b7e9b96bd39cd473cbe083f658206a0ef49e8847c760f3e",
-      "06ebe021e58f229654a22daa146c0563b7e7571d3d477a2c4c2328ba95d6d8bd\
-       bf391cfc32a1c6048c0b788ce078bfd1b146657d4856550ec4cd7e276ad4e74a",
+      "b4e08313ba1500933074df49f7a0d64c8cc355991ba1da268e8f1f849ab340ea",
+      "9de304fe2f43bad4c25b5fef55e6346188e8c5048b797ce58aef05436fe53f93\
+       774a5f1d4bd3bf0851cbd6da937250618b8ec7db57c30bcbff604d0002576896",
     ),
   ] {
     assert_eq!(&words.outer_claim(kind, b"claim bytes"), outer);
@@ -121,11 +123,11 @@ fn word_identity_has_stable_test_vectors() {
     );
     assert_eq!(words.cache_key(outer).hex(), key);
   }
-  // The cache-key layout of the earlier aggregate cache, kept unchanged.
+  // Matches Lean `Aggr.aggregateCacheKey` (`Tests/AggrSemantics.lean`).
   assert_eq!(
     words_cache_key(b"vk", &[1, 2, 3]),
-    "dea6b152635c04309bcbf7d4bb4b001c2296135e4236f892adeb26f8d948a432\
-     a361e348f165a37c6863ef6ad3dadd93b815762216a026ffe168e30fd5c45ff4"
+    "4479a4dec2f96c7d5acba4d1d50605ec9ffb6300dbf868c757455016345ee395\
+     d612492f682cba8066489c76264a17fa820f50f32a29dd183c8039234a4d1fbb"
   );
 }
 

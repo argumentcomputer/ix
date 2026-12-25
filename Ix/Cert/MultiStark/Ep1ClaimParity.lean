@@ -196,7 +196,7 @@ theorem serializeClaims_buildClaim_blake3_eq_ep1Statement (claimBytes : ByteArra
 /-! ## Section 3: Concrete Adversarial Claim-Binding & Rust-Parity Checks (D2 §6.1) -/
 
 private def mkAddr (tag : UInt8) : Address :=
-  ⟨ByteArray.mk (Array.replicate 32 tag)⟩
+  ⟨ByteArray.mk (Array.replicate 64 tag)⟩
 
 private def baseClaim : Ix.Claim :=
   .checkEnv
@@ -228,22 +228,28 @@ private def withBindingAssumedClaim : Ix.Claim :=
       bindingAssumed := true, literalClass := false }
     (mkAddr 0x33) none
 
--- Executable differential parity: `ix verify`'s Rust-BLAKE3 `Aggr.pubInput` agrees byte-for-byte
+-- Executable differential parity: Rust 32-byte BLAKE3 (`AddressV05.blake3`, matching the
+-- committed v0.5 EP1 Multi-STARK circuits) unpacked via `digestGsOf` agrees byte-for-byte
 -- with pure-Lean `Ep1Claim.ep1Statement` across all 5 adversarial claim variants.
+-- (`MultiStark.digestGs` itself uses `Address.blake3` `B2M16[..32]` matching
+-- `crates/aggregate-controller/src/streams.rs::digest_key`.)
+private def v05PubInput (allowed claimBytes : ByteArray) : Array Aiur.G :=
+  digestGsOf (AddressV05.blake3 allowed).hash ++ digestGsOf (AddressV05.blake3 claimBytes).hash
+
 #guard MultiStark.serializeClaims
-    #[Aiur.buildClaim pinnedAggrCEntry (Aggr.pubInput ep1Allowed (Ix.Claim.ser baseClaim)) #[]] ==
+    #[Aiur.buildClaim pinnedAggrCEntry (v05PubInput ep1Allowed (Ix.Claim.ser baseClaim)) #[]] ==
   ep1Statement (Ix.Claim.ser baseClaim)
 #guard MultiStark.serializeClaims
-    #[Aiur.buildClaim pinnedAggrCEntry (Aggr.pubInput ep1Allowed (Ix.Claim.ser diffRootClaim)) #[]] ==
+    #[Aiur.buildClaim pinnedAggrCEntry (v05PubInput ep1Allowed (Ix.Claim.ser diffRootClaim)) #[]] ==
   ep1Statement (Ix.Claim.ser diffRootClaim)
 #guard MultiStark.serializeClaims
-    #[Aiur.buildClaim pinnedAggrCEntry (Aggr.pubInput ep1Allowed (Ix.Claim.ser withAxiomsClaim)) #[]] ==
+    #[Aiur.buildClaim pinnedAggrCEntry (v05PubInput ep1Allowed (Ix.Claim.ser withAxiomsClaim)) #[]] ==
   ep1Statement (Ix.Claim.ser withAxiomsClaim)
 #guard MultiStark.serializeClaims
-    #[Aiur.buildClaim pinnedAggrCEntry (Aggr.pubInput ep1Allowed (Ix.Claim.ser withAssumptionsClaim)) #[]] ==
+    #[Aiur.buildClaim pinnedAggrCEntry (v05PubInput ep1Allowed (Ix.Claim.ser withAssumptionsClaim)) #[]] ==
   ep1Statement (Ix.Claim.ser withAssumptionsClaim)
 #guard MultiStark.serializeClaims
-    #[Aiur.buildClaim pinnedAggrCEntry (Aggr.pubInput ep1Allowed (Ix.Claim.ser withBindingAssumedClaim)) #[]] ==
+    #[Aiur.buildClaim pinnedAggrCEntry (v05PubInput ep1Allowed (Ix.Claim.ser withBindingAssumedClaim)) #[]] ==
   ep1Statement (Ix.Claim.ser withBindingAssumedClaim)
 
 -- 1-hop: mutating root, axioms, assumptions, or validator byte changes `ep1OuterClaims`.

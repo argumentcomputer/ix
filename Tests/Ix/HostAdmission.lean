@@ -10,8 +10,8 @@ open _root_.Ix.HostAdmission
 private def ensure (ok : Bool) (message : String) : IO Unit :=
   unless ok do throw (IO.userError message)
 
-private def zero : Address := ⟨ByteArray.mk (Array.replicate 32 0)⟩
-private def one : Address := ⟨ByteArray.mk (Array.replicate 32 1)⟩
+private def zero : Address := ⟨ByteArray.mk (Array.replicate 64 0)⟩
+private def one : Address := ⟨ByteArray.mk (Array.replicate 64 1)⟩
 private def other : Address := Address.admissionHash "different identity".toUTF8
 
 private def samples : Array (String × Statement) := #[
@@ -29,7 +29,7 @@ private def codecChecks : Except String Unit := do
     if (Statement.decode (bytes.push 0)).isOk then throw "host codec accepted trailing data"
     for n in [:bytes.size] do
       if (Statement.decode (bytes.extract 0 n)).isOk then throw "host codec accepted truncation"
-    for (index, value) in #[(0, (0xE5 : UInt8)), (4, 2), (5, 3), (6, 2), (7, 1), (104, 2)] do
+    for (index, value) in #[(0, (0xE5 : UInt8)), (4, 2), (5, 3), (6, 2), (7, 1), (200, 2)] do
       if (Statement.decode (bytes.set! index value)).isOk then
         throw "host codec accepted wrong domain/version/object/kind/policy"
   if (({ logical with main := some ⟨ByteArray.empty⟩ } : Statement).bytes).isOk then
@@ -65,7 +65,7 @@ private def vectors : IO Unit := do
         for id in ids.splitOn "," do
           let some n := id.toNat? | throw (IO.userError "bad reference leaf")
           ensure (n < 256) "bad reference leaf width"
-          addresses := addresses.push (⟨ByteArray.mk (Array.replicate 32 n.toUInt8)⟩ : Address)
+          addresses := addresses.push (⟨ByteArray.mk (Array.replicate 64 n.toUInt8)⟩ : Address)
       let root ← IO.ofExcept (Merkle.root addresses)
       ensure ((root.map toString).getD "none" == hash && root == _root_.Ix.Merkle.merkleRootCanonical addresses)
         "total host/legacy Merkle root differs from independent reference vector"

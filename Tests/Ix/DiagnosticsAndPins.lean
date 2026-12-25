@@ -125,7 +125,7 @@ private def checkOuterMetaMatchesDisk : IO Unit := do
   -- 2. Compare committedOuterMeta bit-for-bit against tools/ep1-tiling2/outer-meta.json.
   let metaPath : System.FilePath := "tools/ep1-tiling2/outer-meta.json"
   let metaRaw ← IO.FS.readBinFile metaPath
-  let metaHashHex := toString (Address.blake3Pure metaRaw)
+  let metaHashHex := toString (AddressV05.blake3Pure metaRaw)
   assertTrue s!"outer-meta.json BLAKE3 matches committedManifest ({metaHashHex})"
     (metaHashHex == bytesToHex committedManifest.metaDigest)
   let some metaText := String.fromUTF8? metaRaw
@@ -151,7 +151,7 @@ private def checkOuterMetaMatchesDisk : IO Unit := do
     assertTrue s!"manifest {key} vk_file matches" (bPin.vkFile == vkFile)
     assertTrue s!"manifest {key} vk_blake3 matches" (toString bPin.vkDigest == vkHex)
     let vkBytes ← IO.FS.readBinFile ("tools/ep1-tiling2" / vkFile)
-    let actualVkHex := toString (Address.blake3Pure vkBytes)
+    let actualVkHex := toString (AddressV05.blake3Pure vkBytes)
     assertTrue s!"on-disk {vkFile} BLAKE3 matches committed pin" (actualVkHex == vkHex)
   assertTrue "bundledTiling2Pin rejects wrong hops"
     (isErr (StarkShrinker.bundledTiling2Pin 3 false "compact-lb5"))

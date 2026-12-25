@@ -65,10 +65,10 @@ private def getBinStr (ctx : String) : _root_.Ixon.GetM String := do
   | none => throw s!"ixon-schedule: invalid UTF-8 in {ctx}"
 
 private def getIxCCAddress (ctx : String) : _root_.Ixon.GetM IxCC.Ixon.Address := do
-  let bytes ← _root_.Ixon.getBytes 32
+  let bytes ← _root_.Ixon.getBytes 64
   match IxCC.Ixon.Address.ofBytes? bytes with
   | some a => return a
-  | none => throw s!"ixon-schedule: truncated 32-byte {ctx} address"
+  | none => throw s!"ixon-schedule: truncated 64-byte {ctx} address"
 
 private def skipBytes (n : Nat) : _root_.Ixon.GetM Unit := do
   let st ← get
@@ -367,7 +367,7 @@ private def getPayloadM : _root_.Ixon.GetM (CircuitSchedule × List Src.Proposal
 
   -- byAddress
   let numByAddr := (← _root_.Ixon.getTagN 0).value
-  _root_.Ixon.checkCount numByAddr 33
+  _root_.Ixon.checkCount numByAddr 65
   let mut byAddress : Array (IxCC.Ixon.Address × FnSchedule) :=
     Array.emptyWithCapacity numByAddr.toNat
   for _ in [0:numByAddr.toNat] do
@@ -412,7 +412,7 @@ private def getPayloadM : _root_.Ixon.GetM (CircuitSchedule × List Src.Proposal
 
   -- guesses
   let numGuesses := (← _root_.Ixon.getTagN 0).value
-  _root_.Ixon.checkCount numGuesses 97
+  _root_.Ixon.checkCount numGuesses 193
   let mut guesses : Array Src.Proposal := Array.emptyWithCapacity numGuesses.toNat
   for _ in [0:numGuesses.toNat] do
     let gflags ← _root_.Ixon.getU8
@@ -494,16 +494,16 @@ def decodeSection (bytes : ByteArray) : Except String (CircuitSchedule × List S
 
 private def skipMetadataPrefixAndGetSection :
     _root_.Ixon.GetM (Option (CircuitSchedule × List Src.Proposal)) := do
-  -- §4: names (numNames × (32-byte addr, tag, [parent 32-byte, len, bytes]))
+  -- §4: names (numNames × (64-byte addr, tag, [parent 64-byte, len, bytes]))
   let numNames := (← _root_.Ixon.getTagN 0).value
-  _root_.Ixon.checkCount numNames 33
+  _root_.Ixon.checkCount numNames 65
   for _ in [0:numNames.toNat] do
-    skipBytes 32
+    skipBytes 64
     let tag ← _root_.Ixon.getU8
     match tag with
     | 0 => pure ()
     | 1 | 2 =>
-      skipBytes 32
+      skipBytes 64
       let len := (← _root_.Ixon.getTagN 0).value
       _root_.Ixon.checkCount len 1
       skipBytes len.toNat
@@ -520,10 +520,10 @@ private def skipMetadataPrefixAndGetSection :
     _root_.Ixon.checkCount metaLen 1
     skipBytes metaLen.toNat
 
-  -- §6: comms (numComms × 96 fixed bytes: addr(32) + secret(32) + payload(32))
+  -- §6: comms (numComms × 192 fixed bytes: addr(64) + secret(64) + payload(64))
   let numComms := (← _root_.Ixon.getTagN 0).value
-  _root_.Ixon.checkCount numComms 96
-  skipBytes (numComms.toNat * 96)
+  _root_.Ixon.checkCount numComms 192
+  skipBytes (numComms.toNat * 192)
 
   -- Optional §7: circuit metadata (`0xE8 0x10`), followed immediately by EOF
   let st ← get
@@ -554,9 +554,9 @@ def fromEnv (env : Ixon.V3.Env) :
 
 private def skipObjectTableFast : _root_.Ixon.GetM Unit := do
   let count := (← _root_.Ixon.getTagN 0).value
-  _root_.Ixon.checkCount count 33
+  _root_.Ixon.checkCount count 65
   for _ in [0:count.toNat] do
-    skipBytes 32
+    skipBytes 64
     let len := (← _root_.Ixon.getTagN 0).value
     _root_.Ixon.checkCount len 1
     skipBytes len.toNat
@@ -566,17 +566,17 @@ private def getFromIxeBytesFastM :
   let tag ← _root_.Ixon.getTagN 4
   unless tag.flag == 0xE && (tag.value == Ixon.V3.envVersion || tag.value == Ixon.V3.boundEnvVersion) do
     throw s!"ixon-schedule: unsupported .ixe envelope version {tag.value} (expected 4 or 5)"
-  -- Header: merkle root (32B), optional main, assumptions, optional v5 binding
-  skipBytes 32
+  -- Header: merkle root (64B), optional main, assumptions, optional v5 binding
+  skipBytes 64
   match ← _root_.Ixon.getU8 with
   | 0 => pure ()
-  | 1 => skipBytes 32
+  | 1 => skipBytes 64
   | b => throw s!"ixon-schedule: invalid optional main tag {b}"
   let numAssump := (← _root_.Ixon.getTagN 0).value
-  _root_.Ixon.checkCount numAssump 32
-  skipBytes (numAssump.toNat * 32)
+  _root_.Ixon.checkCount numAssump 64
+  skipBytes (numAssump.toNat * 64)
   if tag.value == Ixon.V3.boundEnvVersion then
-    skipBytes 32
+    skipBytes 64
     let bindingLen := (← _root_.Ixon.getTagN 0).value
     _root_.Ixon.checkCount bindingLen 1
     skipBytes bindingLen.toNat
@@ -695,14 +695,14 @@ private def sampleTwoGuesses : List Src.Proposal :=
 #guard roundTripsBoth sampleFuelAndGuessesSched sampleTwoGuesses
 #guard matchesScheduleJson sampleFuelAndGuessesSched
 
-/-- Cross-language golden §7 section bytes (239 bytes), bit-identical to
+/-- Cross-language golden §7 section bytes (431 bytes), bit-identical to
     `Ix/Ixon/CircuitMeta.lean` (`Tests/Ix/CircuitMeta.lean`) and Rust
     `crates/ixon/src/circuit_meta.rs`. -/
 def expectedGoldenSectionBytes : ByteArray :=
-  let rep (b : UInt8) : ByteArray := ⟨(List.replicate 32 b).toArray⟩
+  let rep (b : UInt8) : ByteArray := ⟨(List.replicate 64 b).toArray⟩
   ByteArray.mk #[
-    -- Outer §7 header: TagN(4, 0xE, 24) + TagN0(235)
-    0xE8, 0x10, 0x80, 0x6B,
+    -- Outer §7 header: TagN(4, 0xE, 24) + TagN0(427) = [0x81, 0x2B]
+    0xE8, 0x10, 0x81, 0x2B,
     -- Header + aiurConfig + budget
     0x01, 0x1A, 0x40, 0x04, 0x6D, 0x15, 0x10, 0x40, 0x80, 0x48,
     -- byAddress count = 2
@@ -725,7 +725,7 @@ def expectedGoldenSectionBytes : ByteArray :=
   rep 0x10 ++ rep 0x20 ++ rep 0x30 ++ rep 0x40 ++
   ByteArray.mk #[0x01, 0x66]
 
-#guard expectedGoldenSectionBytes.size == 239
+#guard expectedGoldenSectionBytes.size == 431
 #guard match encodeSection sampleFuelAndGuessesSched sampleGoldenGuesses with
   | .ok bytes => bytes == expectedGoldenSectionBytes
   | .error _ => false
@@ -754,14 +754,14 @@ private def sampleGuessJsonMatches : Bool :=
 
 -- Metadata prefix (§4 + §5 + §6) tests
 private def sampleLegacyMetadata : ByteArray :=
-  let rep (b : UInt8) : ByteArray := ⟨(List.replicate 32 b).toArray⟩
+  let rep (b : UInt8) : ByteArray := ⟨(List.replicate 64 b).toArray⟩
   -- §4: 2 names: anon (tag 0) and Str "foo" (tag 1)
   ByteArray.mk #[0x02] ++
   rep 0x00 ++ ByteArray.mk #[0x00] ++
   rep 0xAA ++ ByteArray.mk #[0x01] ++ rep 0x00 ++ ByteArray.mk #[0x03, 0x66, 0x6F, 0x6F] ++
   -- §5: 1 named entry with 2-byte opaque metadata blob
   ByteArray.mk #[0x01, 0x01, 0x00, 0x00, 0x02, 0xDE, 0xAD] ++
-  -- §6: 1 comm (96 bytes)
+  -- §6: 1 comm (192 bytes)
   ByteArray.mk #[0x01] ++ rep 0x11 ++ rep 0x22 ++ rep 0x33
 
 #guard (decodeMetadata ByteArray.empty).isOk
@@ -776,7 +776,7 @@ private def sampleLegacyMetadata : ByteArray :=
 
 -- Fast full-.ixe skip tests (both v4 0xE4 and v5 0xE5 with role binding)
 private def synthIxe (v5 : Bool) (metaBytes : ByteArray) : ByteArray :=
-  let rep (b : UInt8) : ByteArray := ⟨(List.replicate 32 b).toArray⟩
+  let rep (b : UInt8) : ByteArray := ⟨(List.replicate 64 b).toArray⟩
   let hdr :=
     ByteArray.mk #[if v5 then 0xE5 else 0xE4] ++
     rep 0x00 ++ -- root

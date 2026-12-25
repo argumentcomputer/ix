@@ -1685,7 +1685,7 @@ def testE2FailClosedResult : Except String Bool := do
   let outPre := hashByteListHost (encodeAlphaEnv envPre)
   let expPre := hashExportsHost envPre
   let dummyAddr := Address.blake3Pure "dummy".toUTF8
-  let zeroAddr : Address := ⟨ByteArray.mk (Array.replicate 32 0)⟩
+  let zeroAddr : Address := ⟨ByteArray.mk (Array.replicate 64 0)⟩
 
   -- 1. `verifyParseWith` positive + fail-closed negative matrix
   let validParseClaim : Ixon.ElabClaim := {
