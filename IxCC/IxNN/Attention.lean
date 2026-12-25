@@ -314,8 +314,10 @@ def dotLaneAux (q k : Array UInt32) (headDim : Nat) : Nat → Nat → UInt32 →
   | 0, _, acc => acc
   | fuel + 1, idx, acc =>
     if idx < headDim then
-      dotLaneAux q k headDim fuel (idx + K_TILE)
-        (fma32v (q.getD idx f32PosZero) (k.getD idx f32PosZero) acc)
+      let nextAcc :=
+        if h : idx < q.size ∧ idx < k.size then fma32v (q[idx]'h.1) (k[idx]'h.2) acc
+        else acc
+      dotLaneAux q k headDim fuel (idx + K_TILE) nextAcc
     else acc
 
 def dotLaneF32 (q k : Array UInt32) (headDim l : Nat) : UInt32 :=
@@ -361,8 +363,19 @@ def computeAttnBlockStats (fetchK fetchV : Nat → Array UInt32)
   let accBlock : Array UInt32 :=
     Array.ofFn (n := headDim) fun d =>
       leftSplitFold add32v f32NegZero (List.ofFn (n := count) fun i =>
-        mul32v (weights[i.val]'(by omega)) ((fetchV (kStart + i.val)).getD d.val f32PosZero))
+        let vRow := fetchV (kStart + i.val)
+        if h : d.val < vRow.size then mul32v (weights[i.val]'(by omega)) (vRow[d.val]'h)
+        else f32NegZero)
   ⟨mBlock, lBlock, accBlock⟩
+
+/-- Carbon Pass-2 `P1-5.A` witness: out-of-bounds indices in `dotF32KTile16` and
+`computeAttnBlockStats` skip OOB entries / emit `-0.0f`, NEVER flipping `-0.0f` accumulators
+to `+0.0f` on short `q`, `k`, or `v` inputs. -/
+theorem attention_oob_preserves_negZero :
+    dotF32KTile16 #[] #[] 8 = f32NegZero ∧
+    dotF32KTile16 #[f32NegZero] #[f32One] 8 = f32NegZero ∧
+    (computeAttnBlockStats (fun _ => #[]) (fun _ => #[]) #[] f32One 0 1 4).acc =
+      Array.replicate 4 f32NegZero := by decide
 
 /-- Canonical deferred-division online-softmax merge operator (zero division, portable `detMaxU32`). -/
 def combineSoftmaxPair (left right : AttnBlockStats) : AttnBlockStats :=

@@ -7,6 +7,9 @@ import IxNN.RMSNorm
 import IxNN.Softmax
 import IxNN.RoPE
 import IxNN.Attention
+import IxNN.Transformer
+import IxNN.Capstones
+import IxNN.ElfEmit
 
 /-!
 # IxNN
