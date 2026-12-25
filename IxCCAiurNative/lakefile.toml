@@ -1,0 +1,26 @@
+name = "ix-cc-aiur-native"
+allowNonModules = true
+defaultTargets = ["IxCCAiurNative"]
+
+# Standalone native IxCC-compiled Aiur execution package (Track 2 MVP).
+# Acyclic by construction: requires ONLY `../IxCC` and `../Aiur` — ZERO root `ix`
+# dependency, ZERO `Ix.*` imports, ZERO `IxVM_A*` imports, ZERO Rust FFI!
+packagesDir = "../.lake/packages"
+
+[[require]]
+name = "ix-cc"
+path = "../IxCC"
+
+[[require]]
+name = "aiur"
+path = "../Aiur"
+
+[[lean_lib]]
+name = "IxCCAiurNative"
+roots = ["IxCCAiurNative"]
+leanOptions = { warningAsError = true }
+
+[[lean_exe]]
+name = "native-exec-tests"
+root = "Tests.NativeExecTests"
+leanOptions = { warningAsError = true }
