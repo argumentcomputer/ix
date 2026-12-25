@@ -1112,7 +1112,7 @@ mod tests {
   fn sample_certified_program() -> Program {
     let pair = Type::Tuple { items: vec![Type::Field; 2] };
     let words8 = Type::Tuple { items: vec![Type::Field; 8] };
-    let bytes32 = Type::Tuple { items: vec![Type::Field; 32] };
+    let bytes64 = Type::Tuple { items: vec![Type::Field; 64] };
     let code = vec![
       Instruction::Literal { dest: 8, value: 0 },
       Instruction::Literal { dest: 9, value: 2 },
@@ -1148,9 +1148,9 @@ mod tests {
       Instruction::Hint {
         channel: PARAMS_TAGKEY_CHANNEL.into(),
         key_type: pair,
-        r#type: bytes32,
+        r#type: bytes64,
         key: vec![10, 8],
-        dest: (23..55).collect(),
+        dest: (23..87).collect(),
       },
       Instruction::Ret { value: vec![] },
     ];
@@ -1161,7 +1161,7 @@ mod tests {
         name: "IxVM::verify_claim".into(),
         params: vec![Type::Field; 8],
         result: Type::Tuple { items: vec![] },
-        registers: 55,
+        registers: 87,
         code,
       }],
       enums: vec![],

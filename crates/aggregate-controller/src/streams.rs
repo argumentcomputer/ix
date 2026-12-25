@@ -36,16 +36,16 @@ pub struct Streams<'a> {
   position: FxHashMap<(u64, Vec<u64>), usize>,
 }
 
-/// A 32-byte address as a key: one word per byte.
+/// A 64-byte address as a key: one word per byte.
 pub fn address_key(address: &Address) -> Vec<u64> {
   address.as_bytes().iter().map(|&byte| u64::from(byte)).collect()
 }
 
-/// The packed Blake3 digest of `bytes` as a key: eight little-endian `u32`
-/// words (`MultiStark.digestGs`).
+/// The packed `B2M16` digest of `bytes` as a key: the first eight
+/// little-endian `u32` words (`MultiStark.digestGs`,
+/// `ixon::witness::packed_digest_words`).
 pub fn digest_key(bytes: &[u8]) -> Vec<u64> {
-  blake3::hash(bytes)
-    .as_bytes()
+  Address::hash(bytes).as_bytes()[..32]
     .as_chunks::<4>()
     .0
     .iter()
@@ -376,11 +376,11 @@ mod tests {
   fn keys_widen_bytes_and_digest_words() {
     let address = Address::hash(b"key");
     let key = address_key(&address);
-    assert_eq!(key.len(), 32);
+    assert_eq!(key.len(), 64);
     assert_eq!(key[0], u64::from(address.as_bytes()[0]));
     let digest = digest_key(b"preimage");
     assert_eq!(digest.len(), 8);
-    let hash = blake3::hash(b"preimage");
+    let hash = Address::hash(b"preimage");
     assert_eq!(
       digest[1],
       u64::from(u32::from_le_bytes(hash.as_bytes()[4..8].try_into().unwrap()))

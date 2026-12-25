@@ -116,19 +116,19 @@ impl Builder {
   }
 }
 
-fn addr_from_seed(seed: u8) -> [u8; 32] {
+fn addr_from_seed(seed: u8) -> [u8; 64] {
   std::array::from_fn(|i| {
-    let step = u8::try_from(i).expect("index < 32");
+    let step = u8::try_from(i).expect("index < 64");
     seed.wrapping_add(step.wrapping_mul(7))
   })
 }
 
-fn expected_le_words(addr: &[u8; 32]) -> [u64; 8] {
+fn expected_le_words(addr: &[u8; 64]) -> [u64; 8] {
   let (chunks, _) = addr.as_chunks::<4>();
   std::array::from_fn(|j| u64::from(u32::from_le_bytes(chunks[j])))
 }
 
-fn addr_key_u64s(addr: &[u8; 32]) -> Vec<u64> {
+fn addr_key_u64s(addr: &[u8; 64]) -> Vec<u64> {
   addr.iter().map(|&b| u64::from(b)).collect()
 }
 
@@ -190,8 +190,8 @@ fn params_channels_serve_multi_entry_offsets_empty_channels_and_tags() {
 
   let pair = Type::Tuple { items: vec![Type::Field; 2] };
   let words8 = Type::Tuple { items: vec![Type::Field; 8] };
-  let bytes32 = Type::Tuple { items: vec![Type::Field; 32] };
-  let addr_key = Type::Tuple { items: vec![Type::Field, bytes32.clone()] };
+  let bytes64 = Type::Tuple { items: vec![Type::Field; 64] };
+  let addr_key = Type::Tuple { items: vec![Type::Field, bytes64.clone()] };
 
   let mut b = Builder::new(8);
   // 1. claim_len(0) == 3, read claim bytes 0..3.
@@ -275,11 +275,11 @@ fn params_channels_serve_multi_entry_offsets_empty_channels_and_tags() {
     let tk = b.hint(
       PARAMS_TAGKEY_CHANNEL,
       pair.clone(),
-      bytes32.clone(),
+      bytes64.clone(),
       vec![ch3, idx_r],
-      32,
+      64,
     );
-    let mut tag_in = Vec::with_capacity(33);
+    let mut tag_in = Vec::with_capacity(65);
     tag_in.push(ch3);
     tag_in.extend(tk);
     let tag = b.hint1("ixvm.io.tag", addr_key.clone(), tag_in);
@@ -420,7 +420,7 @@ fn params_channels_serve_multi_entry_offsets_empty_channels_and_tags() {
 fn params_channels_fail_closed_on_missing_and_out_of_bounds() {
   let pair = Type::Tuple { items: vec![Type::Field; 2] };
   let words8 = Type::Tuple { items: vec![Type::Field; 8] };
-  let bytes32 = Type::Tuple { items: vec![Type::Field; 32] };
+  let bytes64 = Type::Tuple { items: vec![Type::Field; 64] };
   let addr = addr_from_seed(7);
 
   let no_claim_streams = Streams(vec![
@@ -507,8 +507,8 @@ fn params_channels_fail_closed_on_missing_and_out_of_bounds() {
     (PARAMS_KEY_CHANNEL, words8, 8, [2, 1]),
     (PARAMS_SPAN_CHANNEL, pair.clone(), 2, [3, 0]),
     (PARAMS_SPAN_CHANNEL, pair.clone(), 2, [2, 1]),
-    (PARAMS_TAGKEY_CHANNEL, bytes32.clone(), 32, [2, 0]),
-    (PARAMS_TAGKEY_CHANNEL, bytes32, 32, [3, 1]),
+    (PARAMS_TAGKEY_CHANNEL, bytes64.clone(), 64, [2, 0]),
+    (PARAMS_TAGKEY_CHANNEL, bytes64, 64, [3, 1]),
   ] {
     let prog =
       probe_single_hint(channel, pair.clone(), out_ty, &key_vals, width);
@@ -529,12 +529,12 @@ fn params_metadata_rejects_nonbyte_keys_and_conflicting_spans() {
   let info = HintEntry {
     channel: "ixvm.io.info".into(),
     key_type: crate::address_key_type(),
-    key: std::iter::once(2).chain([0; 32]).collect(),
+    key: std::iter::once(2).chain([0; 64]).collect(),
     r#type: pair,
     output: vec![0, 1],
   };
   let mut bad = info.clone();
-  bad.key[32] = 256;
+  bad.key[64] = 256;
   let err = prepare(&program, &[bad]).err().unwrap();
   assert!(err.contains("non-byte address"), "{err}");
   let mut conflict = info.clone();
@@ -631,7 +631,7 @@ fn params_allowlists_filter_consts_hints_models_and_blobs_preserving_spans() {
 
   let pair = Type::Tuple { items: vec![Type::Field; 2] };
   let words8 = Type::Tuple { items: vec![Type::Field; 8] };
-  let bytes32 = Type::Tuple { items: vec![Type::Field; 32] };
+  let bytes64 = Type::Tuple { items: vec![Type::Field; 64] };
 
   let mut b = Builder::new(0);
   // Only c1 (at ch2 offset 3, len 2), its hint tag, its ch7 model (offset 1, len 2),
@@ -661,9 +661,9 @@ fn params_allowlists_filter_consts_hints_models_and_blobs_preserving_spans() {
   let tk = b.hint(
     PARAMS_TAGKEY_CHANNEL,
     pair.clone(),
-    bytes32.clone(),
+    bytes64.clone(),
     vec![ch3, i0],
-    32,
+    64,
   );
   for (reg, &expected) in tk.iter().zip(&addr_c1) {
     b.assert_eq_lit(*reg, u64::from(expected), "kept ch3 tagkey mismatch");
@@ -675,8 +675,8 @@ fn params_allowlists_filter_consts_hints_models_and_blobs_preserving_spans() {
 
   let program = b.finish(IXVM_ENTRY, 0).check_field::<Val>().unwrap();
   let advice = Advice::from_streams(field, &streams).unwrap();
-  let needed_consts: HashSet<[u8; 32]> = [addr_c1].into_iter().collect();
-  let needed_blobs: HashSet<[u8; 32]> = [addr_b1].into_iter().collect();
+  let needed_consts: HashSet<[u8; 64]> = [addr_c1].into_iter().collect();
+  let needed_blobs: HashSet<[u8; 64]> = [addr_b1].into_iter().collect();
   let hints = crate::prepare_advice_with_shared_and_params(
     &program,
     &advice,

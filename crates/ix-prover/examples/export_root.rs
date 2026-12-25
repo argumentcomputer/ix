@@ -82,7 +82,8 @@ fn proof_bytes(
   store: Option<&String>,
 ) -> Result<Vec<u8>, Box<dyn Error>> {
   if let Some(store) = store {
-    let address = Address::from_blake3_hash(blake3::Hash::from_hex(source)?);
+    let address = Address::from_hex(source)
+      .ok_or("proof address must be 128 lowercase/uppercase hex digits")?;
     let bytes = read_store(store.as_ref(), &address)?;
     if Address::hash(&bytes) != address {
       return Err("proof store object differs from its content address".into());

@@ -185,7 +185,7 @@ fn bound_support_keeps_original_provenance_and_anonymous_policy() {
   let original_address = definition(vec![], 42).commit().0;
   assert!(!f.env.consts.contains_key(&original_address));
   let name = Name::str(Name::anon(), "BoundRoot".into());
-  f.env.store_name(Address::from_blake3_hash(*name.get_hash()), name.clone());
+  f.env.store_name(*name.get_hash(), name.clone());
   let mut named = Named::new(f.main.clone(), ConstantMeta::default());
   named.set_original(original_address.clone(), ConstantMeta::default());
   f.env.register_name(name.clone(), named);
@@ -343,8 +343,8 @@ fn metadata_discovered_support_cannot_reuse_an_earlier_assumption_cut() {
   let main = store(&f.env, definition(vec![cut.clone()], 24));
   let root_name = Name::str(Name::anon(), "Root".into());
   let late_name = Name::str(Name::anon(), "Late".into());
-  let root_hash = Address::from_blake3_hash(*root_name.get_hash());
-  let late_hash = Address::from_blake3_hash(*late_name.get_hash());
+  let root_hash = *root_name.get_hash();
+  let late_hash = *late_name.get_hash();
   f.env.store_name(root_hash.clone(), root_name.clone());
   f.env.store_name(late_hash.clone(), late_name.clone());
   f.env.register_name(

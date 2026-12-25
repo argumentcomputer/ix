@@ -4398,7 +4398,7 @@ mod tests {
     let make_compiled_ixvm = |entry_name: &str| -> System {
       let pair = Type::Tuple { items: vec![Type::Field; 2] };
       let words8 = Type::Tuple { items: vec![Type::Field; 8] };
-      let addr32 = Type::Tuple { items: vec![Type::Field; 32] };
+      let addr64 = Type::Tuple { items: vec![Type::Field; 64] };
       let mut code = Vec::new();
       let mut next = 8usize;
       fn push_lit(
@@ -4500,9 +4500,9 @@ mod tests {
       helper_code.push(Instruction::Hint {
         channel: ixvm::PARAMS_TAGKEY_CHANNEL.into(),
         key_type: pair,
-        r#type: addr32,
+        r#type: addr64,
         key: vec![hz, hz],
-        dest: (1..33).collect(),
+        dest: (1..65).collect(),
       });
       helper_code.push(Instruction::Ret { value: vec![] });
 
@@ -4521,7 +4521,7 @@ mod tests {
             name: "tagkey_ref".into(),
             params: vec![],
             result: Type::Tuple { items: vec![] },
-            registers: 33,
+            registers: 65,
             code: helper_code,
           },
         ],

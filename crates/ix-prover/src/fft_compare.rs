@@ -4909,7 +4909,7 @@ mod tests {
     bytes.extend_from_slice(&0u64.to_le_bytes()); // hints
     bytes.extend_from_slice(&0u64.to_le_bytes()); // blobs
     bytes.extend_from_slice(&1u64.to_le_bytes()); // payloads
-    let addr = Address::from_slice(&[7u8; 32]).unwrap();
+    let addr = Address::from_slice(&[7u8; 64]).unwrap();
     bytes.extend_from_slice(addr.as_bytes());
     bytes.extend_from_slice(&3u64.to_le_bytes());
     bytes.extend_from_slice(b"mdl");

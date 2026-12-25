@@ -88,12 +88,12 @@ fn word_identity_has_stable_test_vectors() {
      0500000000000000"
   );
   let claim_digest: [u64; 8] = [
-    2220387823, 1153400518, 375520072, 2758343986, 2009813318, 2070912879,
-    1014261555, 2685601472,
+    2887434467, 2755698809, 766022211, 3625753977, 1449584145, 823879279,
+    4208896617, 3570022119,
   ];
   let allowed_digest: [u64; 8] = [
-    2334286298, 4229521692, 1751805623, 313404058, 276664792, 774388594,
-    1694600667, 448945970,
+    4107913596, 1351852653, 3787333179, 3282950517, 1328131340, 3381950530,
+    1095652209, 1347201303,
   ];
   let ixvm: Vec<u64> = [0, 3].into_iter().chain(claim_digest).collect();
   let aggr: Vec<u64> =
@@ -102,14 +102,16 @@ fn word_identity_has_stable_test_vectors() {
     (
       ChildKind::Ixvm,
       &ixvm,
-      "39eb1475a036be33bc87d2d1b7fbdbc9cd3187708bc1080d6a8e8afc7706454e",
-      "0a8ef1ce295fdde5d4194290d936666072055d0286aff6f53750ab146319cf74",
+      "d04a6f2d2015ba5aca17da3a4e7719da62f710aa4f810a053f5b7abe8c6f6265",
+      "cb2d6112b050bad1afe3d9fd922918175d2f33d469eb28d5a711036e85fa7356\
+       dcb35c296a7d6b83e69c65b0506f4e1b1c0cbe4664663d9679dabc125ef0016c",
     ),
     (
       ChildKind::Aggr,
       &aggr,
-      "9a76a486563ff1e22fe365d4b9bbda12623b6128ee198e8d72dd941e9080e240",
-      "42dae1b84f1abe701e28567ce8dac2bfb950c3a984c9ce167d7477c25adba4f2",
+      "170b8eee3ffcc08f7b7e9b96bd39cd473cbe083f658206a0ef49e8847c760f3e",
+      "06ebe021e58f229654a22daa146c0563b7e7571d3d477a2c4c2328ba95d6d8bd\
+       bf391cfc32a1c6048c0b788ce078bfd1b146657d4856550ec4cd7e276ad4e74a",
     ),
   ] {
     assert_eq!(&words.outer_claim(kind, b"claim bytes"), outer);
@@ -122,7 +124,8 @@ fn word_identity_has_stable_test_vectors() {
   // The cache-key layout of the earlier aggregate cache, kept unchanged.
   assert_eq!(
     words_cache_key(b"vk", &[1, 2, 3]),
-    "86ed059157e2915fe0a83f1afd58f31f7553659ad778669f6b795e1473e7afe0"
+    "dea6b152635c04309bcbf7d4bb4b001c2296135e4236f892adeb26f8d948a432\
+     a361e348f165a37c6863ef6ad3dadd93b815762216a026ffe168e30fd5c45ff4"
   );
 }
 

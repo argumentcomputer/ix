@@ -781,7 +781,7 @@ fn is_digest_words_ty_with(
   else {
     return false;
   };
-  fields.len() == 8
+  fields.len() == 16
     && fields
       .iter()
       .all(|f| is_scalar_nat_ty_with(f, enums, enum_index, enum_widths))
@@ -8149,7 +8149,7 @@ mod tests {
         name: "D_DigestWords".into(),
         constructors: vec![Constructor {
           name: "Mk".into(),
-          fields: vec![Type::Field; 8],
+          fields: vec![Type::Field; 16],
         }],
       },
       // Compiled `ByteList` (`Nil | Cons(Field, Ptr self)`) — must NOT be
@@ -8481,7 +8481,7 @@ mod tests {
                    next_reg: &mut usize,
                    raw: [u8; 64]|
      -> usize {
-      let mut word_regs = Vec::with_capacity(8);
+      let mut word_regs = Vec::with_capacity(16);
       for chunk in raw.as_chunks::<4>().0 {
         let w = u32::from_le_bytes(*chunk);
         let r = alloc(next_reg);

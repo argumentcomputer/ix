@@ -882,19 +882,19 @@ mod tests {
     }
   }
 
-  fn addr_from_seed(seed: u8) -> [u8; 32] {
+  fn addr_from_seed(seed: u8) -> [u8; 64] {
     std::array::from_fn(|i| {
-      let step = u8::try_from(i).expect("index < 32");
+      let step = u8::try_from(i).expect("index < 64");
       seed.wrapping_add(step.wrapping_mul(7))
     })
   }
 
-  fn expected_le_words(addr: &[u8; 32]) -> [u64; 8] {
+  fn expected_le_words(addr: &[u8; 64]) -> [u64; 8] {
     let (chunks, _) = addr.as_chunks::<4>();
     std::array::from_fn(|j| u64::from(u32::from_le_bytes(chunks[j])))
   }
 
-  fn addr_key_u64s(addr: &[u8; 32]) -> Vec<u64> {
+  fn addr_key_u64s(addr: &[u8; 64]) -> Vec<u64> {
     addr.iter().map(|&b| u64::from(b)).collect()
   }
 
@@ -955,8 +955,8 @@ mod tests {
 
     let pair = Type::Tuple { items: vec![Type::Field; 2] };
     let words8 = Type::Tuple { items: vec![Type::Field; 8] };
-    let bytes32 = Type::Tuple { items: vec![Type::Field; 32] };
-    let addr_key = Type::Tuple { items: vec![Type::Field, bytes32.clone()] };
+    let bytes64 = Type::Tuple { items: vec![Type::Field; 64] };
+    let addr_key = Type::Tuple { items: vec![Type::Field, bytes64.clone()] };
 
     let mut b = Builder::new(8);
     // 1. claim_len(0) == 3, read claim bytes 0..3.
@@ -1055,11 +1055,11 @@ mod tests {
       let tk = b.hint(
         PARAMS_TAGKEY_CHANNEL,
         pair.clone(),
-        bytes32.clone(),
+        bytes64.clone(),
         vec![ch3, idx_r],
-        32,
+        64,
       );
-      let mut tag_in = Vec::with_capacity(33);
+      let mut tag_in = Vec::with_capacity(65);
       tag_in.push(ch3);
       tag_in.extend(tk);
       let tag = b.hint1("ixvm.io.tag", addr_key.clone(), tag_in);
@@ -1194,7 +1194,7 @@ mod tests {
   fn params_channels_fail_closed_on_missing_and_out_of_bounds() {
     let pair = Type::Tuple { items: vec![Type::Field; 2] };
     let words8 = Type::Tuple { items: vec![Type::Field; 8] };
-    let bytes32 = Type::Tuple { items: vec![Type::Field; 32] };
+    let bytes64 = Type::Tuple { items: vec![Type::Field; 64] };
     let addr = addr_from_seed(7);
 
     let no_claim_streams = Streams(vec![
@@ -1281,8 +1281,8 @@ mod tests {
       (PARAMS_KEY_CHANNEL, words8, 8, [2, 1]),
       (PARAMS_SPAN_CHANNEL, pair.clone(), 2, [3, 0]),
       (PARAMS_SPAN_CHANNEL, pair.clone(), 2, [2, 1]),
-      (PARAMS_TAGKEY_CHANNEL, bytes32.clone(), 32, [2, 0]),
-      (PARAMS_TAGKEY_CHANNEL, bytes32, 32, [3, 1]),
+      (PARAMS_TAGKEY_CHANNEL, bytes64.clone(), 64, [2, 0]),
+      (PARAMS_TAGKEY_CHANNEL, bytes64, 64, [3, 1]),
     ] {
       let prog =
         probe_single_hint(channel, pair.clone(), out_ty, &key_vals, width);

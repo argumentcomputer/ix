@@ -67,9 +67,8 @@ fn hex_encode(bytes: &[u8]) -> String {
 }
 
 fn blake3_hex(bytes: &[u8]) -> String {
-  let h = blake3::hash(bytes);
   let a = Address::hash(bytes);
-  assert_eq!(h.as_bytes(), a.as_bytes());
+  debug_assert_eq!(a.as_bytes(), &ix_common::b2m16::root(bytes));
   a.hex()
 }
 
@@ -1299,7 +1298,7 @@ fn ixon_v5_cross_language_parity_vectors() {
   );
   // Adversarial address starting with `[OBJECT_FORMAT (0x04), VALIDATOR_ERASED_LEAN (0x03)]`
   // so `get_scope` succeeds and rejection is proven at `get_payload` for variants 21 & 22!
-  let mut scope_prefix_bytes = [0x11u8; 32];
+  let mut scope_prefix_bytes = [0x11u8; 64];
   scope_prefix_bytes[0] = Env::OBJECT_FORMAT;
   scope_prefix_bytes[1] = 3;
   let scope_prefix_addr = Address::from_slice(&scope_prefix_bytes).unwrap();

@@ -8,7 +8,7 @@ const VECTORS: &str =
   include_str!("../../../Tests/Fixtures/host-admission-v1/vectors.tsv");
 
 fn address(byte: u8) -> Address {
-  Address::from_slice(&[byte; 32]).unwrap()
+  Address::from_slice(&[byte; 64]).unwrap()
 }
 
 fn sample(name: &str) -> Statement {
@@ -92,7 +92,7 @@ fn strict_envelope_and_option_tags() {
     let mut trailing = raw.clone();
     trailing.push(0);
     assert!(Statement::decode(&trailing).is_err());
-    for (index, value) in [(0, 0xe5), (4, 2), (5, 3), (6, 2), (7, 1), (104, 2)]
+    for (index, value) in [(0, 0xe5), (4, 2), (5, 3), (6, 2), (7, 1), (200, 2)]
     {
       let mut bad = raw.clone();
       bad[index] = value;

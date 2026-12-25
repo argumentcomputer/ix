@@ -122,11 +122,11 @@ fn addr_v1_from_u64(x: u64) -> AddressV1 {
 
 #[inline]
 fn addr32_from_u64(x: u64) -> Address {
-  let mut bytes = [0u8; 32];
+  let mut bytes = [0u8; 64];
   let b = x.to_le_bytes();
   bytes[0..8].copy_from_slice(&b);
-  bytes[24..32].copy_from_slice(&b.map(|v| v ^ 0x5A));
-  Address::from_slice(&bytes).expect("32 bytes")
+  bytes[56..64].copy_from_slice(&b.map(|v| v ^ 0x5A));
+  Address::from_slice(&bytes).expect("64 bytes")
 }
 
 fn put_str(buf: &mut Vec<u8>, s: &str) {
