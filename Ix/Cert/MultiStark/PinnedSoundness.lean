@@ -1,14 +1,14 @@
 import Ix.Cert.MultiStark.Verifier
-import CertiFriProofs.P3.VerifyBytesPinnedSound
-import CertiFriProofs.P3.VerifyBytesPinnedKeyedChecked
-import CertiFriProofs.P3.VerifyBytesPinnedNoFixed
-import CertiFriProofs.P3.VerifyBytesPinnedKeyedField
-import CertiFriProofs.P3.VerifyBytesPinnedNoFixedField
-import CertiFriProofs.Exec.Stark.StatementFieldTrim
-import CertiFriProofs.P3.PinnedKeyCoverage
-import CertiFriProofs.P3.Goldilocks
-import CertiFriProofs.P3.VerifyBytesPinnedKeyedTight
-import CertiFriProofs.P3.VerifyBytesPinnedTight
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedSound
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedKeyedChecked
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedNoFixed
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedKeyedField
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedNoFixedField
+import CryptixProofs.CertiFRI.Exec.Stark.StatementFieldTrim
+import CryptixProofs.CertiFRI.P3.PinnedKeyCoverage
+import CryptixProofs.CertiFRI.P3.Goldilocks
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedKeyedTight
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedTight
 
 /-! # Soundness of the Ix batch verifier on pinned keys (`Ix.Cert.MultiStark.PinnedSoundness`)
 
@@ -49,7 +49,7 @@ only the root of their fixed traces, which the Aiur compiler builds from the pro
 
 ## The fixed-key statement (`soundness_verifyBatchBytes_pinned_v6_569`)
 
-`CertiFri.P3.VerifyBytesPinnedSound.verifyBytesPinned_soundness_v6_569_final` is about a key
+`Cryptix.CertiFRI.P3.VerifyBytesPinnedSound.verifyBytesPinned_soundness_v6_569_final` is about a key
 fixed in advance, with conclusion `BatchViolatesPinnedJ` (the batch is good for some ideal log),
 under `Pinned.keyOk` only, the checks the verifier runs. It applies to every key the verifier
 accepts. Its leading term grows with the shard bound: `(S + 11)(Q + N) / 2 ^ 128`.
@@ -65,16 +65,16 @@ Ix's verifier over to it for a statement that passes them (`statementOkBytes`).
 
 namespace Ix.Cert.MultiStark.Pinned
 
-open CertiFri CertiFri.P3
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned Encoding
-open CertiFri.P3.ByteLinkPinnedFixed
-open CertiFri.Stark (Profile System)
-open CertiFri.P3.Wire (Key decodeKey encodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned Encoding
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
+open Cryptix.CertiFRI.Stark (Profile System)
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey)
 
 /-- The Aiur security floor fixes binary folding and at most `32` bits of commit-phase
 grinding. -/
-theorem keyFloorOk_spec {p : CertiFri.P3.Wire.KeyParams} (h : keyFloorOk p = true) :
+theorem keyFloorOk_spec {p : Cryptix.CertiFRI.P3.Wire.KeyParams} (h : keyFloorOk p = true) :
     p.maxLogArity = 1 ∧ p.commitPowBits ≤ 32 := by
   simp only [keyFloorOk, Aiur.meetsSecurityFloor, Bool.and_eq_true, beq_iff_eq,
     decide_eq_true_eq] at h
@@ -87,7 +87,7 @@ theorem keyFloorOk_spec {p : CertiFri.P3.Wire.KeyParams} (h : keyFloorOk p = tru
 theorem aiurProfile_multiArity {key : Key} (h : keyFloorOk key.params = true) :
     (aiurProfile key).multiArity = false := by
   have h1 := (keyFloorOk_spec h).1
-  simp [Profile.multiArity, aiurProfile, CertiFri.P3.Wire.KeyParams.toFriParams, h1]
+  simp [Profile.multiArity, aiurProfile, Cryptix.CertiFRI.P3.Wire.KeyParams.toFriParams, h1]
 
 /-- **The executable verifier and the verifier of the soundness statements**: on a key with
 stage-1 pinning, acceptance by `verifyBatchBytes` is acceptance by
@@ -427,7 +427,7 @@ Every adversary with at most `Q` queries has load at most `Q (S + 1)`. The hypot
 `soundness_verifyBatchBytes_pinned_keyed_field` and `_noFixed_field`, which `ix verify` checks
 (`ixVerifyAccepts_spec`, `FixedTables.programKeyCheck_spec`, CertiFRI's bundled key checker). -/
 
-open CertiFri.P3.TranscriptSim CertiFri.P3.TightBound in
+open Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound in
 /-- **Field-balance soundness of `verifyBatchBytes` for pinned keys generated from fixed traces,
 with base-field tables, at the tight bound.** The hypotheses of
 `soundness_verifyBatchBytes_pinned_keyed_field`; the bound `tightBound`. -/
@@ -477,7 +477,7 @@ theorem soundness_verifyBatchBytes_pinned_keyed_field_tight {key : Key}
       (by have := (keyFloorOk_spec hfloor).2; show key.params.commitPowBits ≤ 64; omega)
       hadm hpinOk hmainOk hpl s₀
 
-open CertiFri.P3.TranscriptSim CertiFri.P3.TightBound in
+open Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound in
 /-- **Field-balance soundness of `verifyBatchBytes` for pinned keys without fixed traces, with
 base-field tables, at the tight bound.** The hypotheses of
 `soundness_verifyBatchBytes_pinned_noFixed_field`; the bound `tightBound S 0 N SQ Q W`. -/
@@ -546,7 +546,7 @@ are equal multisets. -/
 
 section Counting
 
-open CertiFri.Exec.Stark CertiFri.Stark.Model
+open Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark.Model
 
 /-- The weight check of a key is `Model.balanceKeyOk'` on the system of its family. -/
 theorem keyedWeightOk_spec {key : Key} {sys : System Goldilocks Digest}
@@ -585,7 +585,7 @@ theorem tableBalanceFp_of_field {key : Key} {sys : System Goldilocks Digest}
         (S.map fun it => it.1.natAbs).sum ≤ balanceWeight (aiurProfile key).bounds sys ∧
         TableBalanceBy hornerPoly S
           (receiversOf (batchItemsJT GoldilocksExt3.starkModel sys (keyRecv sys) pre w)) := by
-  have : CharP Fp3Model Goldilocks.order := CertiFri.P3.Exec.charP_fp3Model
+  have : CharP Fp3Model Goldilocks.order := Cryptix.CertiFRI.P3.Exec.charP_fp3Model
   obtain ⟨w, hw⟩ := h
   exact ⟨w, hw, hw.tableBalanceFp (keyedWeightOk_spec hfam hW) hu⟩
 
@@ -617,7 +617,7 @@ theorem intBalancedTrim_of_field {key : Key} {sys : System Goldilocks Digest}
         IntBalancedBy id ((S.map fun it => (it.1, trimZeros it.2)) ++ R) ∧
         sentMsgs ((S.map fun it => (it.1, trimZeros it.2)) ++ R) =
           receivedMsgs ((S.map fun it => (it.1, trimZeros it.2)) ++ R) := by
-  have : CharP Fp3Model Goldilocks.order := CertiFri.P3.Exec.charP_fp3Model
+  have : CharP Fp3Model Goldilocks.order := Cryptix.CertiFRI.P3.Exec.charP_fp3Model
   obtain ⟨w, hw⟩ := h
   exact ⟨w, hw, hw.intBalancedTrim (keyedWeightOk_spec hfam hW) hu⟩
 

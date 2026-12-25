@@ -75,12 +75,12 @@ private def allByteFlipsDistinct (f : ByteArray → ByteArray) (bs : ByteArray) 
   !bs.isEmpty && (List.range bs.size).all (fun i => f (flipByte bs i) != base)
 
 private def wideClaimOk (c : ByteArray) : Bool :=
-  let stmtDigest := (CertiFri.P3.Blake3.hash (ep1Statement32 c)).toBytes
+  let stmtDigest := (Cryptix.CertiFRI.P3.Blake3.hash (ep1Statement32 c)).toBytes
   OuterCompact.outerClaimOkWideWithEntry 0 (ep1OuterClaims32 c)
     Ep1Claim.pinnedAggrCVkDigest.toBytes stmtDigest
 
 private def tiling2ClaimOk (c : ByteArray) : Bool :=
-  let stmtDigest := (CertiFri.P3.Blake3.hash (ep1Statement32 c)).toBytes
+  let stmtDigest := (Cryptix.CertiFRI.P3.Blake3.hash (ep1Statement32 c)).toBytes
   OuterCompact.outerClaimOkTiling2Checked OuterCompiled.ep1Tiling2TerminalSpec true
     OuterCompiled.ep1Tiling2HopPins (OuterCompiled.ep1Tiling2OuterClaims32 c)
     Ep1Claim.pinnedAggrCVkDigest.toBytes stmtDigest
@@ -138,8 +138,8 @@ def run : IO UInt32 := do
   let sample := "sample-claim".toUTF8
   let singleZero := ByteArray.mk #[0x00]
   let aggrVkBytes := Ep1Claim.pinnedAggrCVkDigest.toBytes
-  let emptyStmtDigest := (CertiFri.P3.Blake3.hash (ep1Statement32 empty)).toBytes
-  let sampleStmtDigest := (CertiFri.P3.Blake3.hash (ep1Statement32 sample)).toBytes
+  let emptyStmtDigest := (Cryptix.CertiFRI.P3.Blake3.hash (ep1Statement32 empty)).toBytes
+  let sampleStmtDigest := (Cryptix.CertiFRI.P3.Blake3.hash (ep1Statement32 sample)).toBytes
 
   -- 1. Claim/statement assembly, sizes, parity, and distinctness
   let claimChecks : List (String × Bool × String) := [
@@ -290,12 +290,12 @@ def run : IO UInt32 := do
   let unpinnedClaims ← IO.FS.readBinFile (balancedUnpinnedDir / "claims.bin")
 
   let t2CompactPinOk :=
-    CertiFri.P3.Blake3.hash t2CompactVk == OuterCompiled.pinnedTiling2CompactVkDigest &&
+    Cryptix.CertiFRI.P3.Blake3.hash t2CompactVk == OuterCompiled.pinnedTiling2CompactVkDigest &&
       OuterCompiled.blake3KeyDigest32 t2CompactVk == OuterCompiled.pinnedTiling2CompactVkDigest
   let t2BalancedPinOk :=
-    CertiFri.P3.Blake3.hash t2BalancedVk == OuterCompiled.pinnedTiling2BalancedVkDigest &&
+    Cryptix.CertiFRI.P3.Blake3.hash t2BalancedVk == OuterCompiled.pinnedTiling2BalancedVkDigest &&
       OuterCompiled.blake3KeyDigest32 t2BalancedVk == OuterCompiled.pinnedTiling2BalancedVkDigest
-  let unpinnedDigest := CertiFri.P3.Blake3.hash unpinnedVk
+  let unpinnedDigest := Cryptix.CertiFRI.P3.Blake3.hash unpinnedVk
   let unpinnedDistinctOk :=
     unpinnedDigest != OuterCompiled.pinnedCompactVkDigest &&
       unpinnedDigest != OuterCompiled.pinnedBalancedVkDigest &&

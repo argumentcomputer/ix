@@ -1,14 +1,14 @@
 import Ix.Cert.MultiStarkSource.Blake3KeyedLoop
 import Ix.Cert.MultiStarkSource.Mmcs
 import Ix.Cert.MultiStarkSource.Obs.Gadgets
-import CertiFriP3.Challenger
+import Cryptix.CertiFRI.P3.Challenger
 
 set_option autoImplicit false
 
 /-! # The transcript's byte sampler `Transcript::ch_sample8`
 
 `Transcript::ch_sample8(input, output)` holds the two buffers of CertiFRI's byte challenger
-(`CertiFri.P3.ChallengerState`): the input buffer `input`, first byte first, and the output
+(`Cryptix.CertiFRI.P3.ChallengerState`): the input buffer `input`, first byte first, and the output
 buffer `output`, the next byte to sample first. It samples eight bytes:
 
 * with bytes left in `output`, the first eight of them;
@@ -24,7 +24,7 @@ hash is joined to CertiFRI's through `Keyed.hash_obs`, `hashModelK_spec` and BLA
 
 namespace MultiStarkSource.Sample
 
-open CertiFri.P3
+open Cryptix.CertiFRI.P3
 
 theorem toList_loop (bs : ByteArray) :
     ∀ (k i : ℕ) (r : List UInt8), bs.size - i = k →
@@ -373,12 +373,12 @@ theorem rev_onto_obs : ∀ (xs : List UInt8) {acc : List UInt8} {lp ap r : Sourc
 
 /-- The keyed hash of the transcript's input is CertiFRI's `v6` batch transcript hash. -/
 theorem transcript_hash_bytes (inp : List UInt8) (native : inp.length < 2 ^ 64) :
-    CertiFri.P3.blake3Transcript .v6Batch ⟨inp.toArray⟩ =
+    Cryptix.CertiFRI.P3.blake3Transcript .v6Batch ⟨inp.toArray⟩ =
       ByteArray.mk (cvBytes (MultiStarkSource.Keyed.hashModelK
-        (Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.transcriptBatch.keyWords)
+        (Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.transcriptBatch.keyWords)
         inp)).toArray := by
   rw [blake3Transcript_v6Batch, Ix.Cert.MultiStark.blake3Domain_hash_eq_digestWith,
-    show CertiFri.P3.Blake3Domain.transcriptBatch.domainFlags = 64 by decide,
+    show Cryptix.CertiFRI.P3.Blake3Domain.transcriptBatch.domainFlags = 64 by decide,
     Ix.Cert.MultiStark.digestWith_eq_cvBytes_digestCVWith,
     MultiStarkSource.Keyed.hashModelK_spec _ _ native]
 
@@ -391,13 +391,13 @@ theorem ch_sample8_spec {inp out : List UInt8} (e : Bool) {ip op r : SourceValue
     {h h' : Heap F} (ev : EvalFn W "Transcript::ch_sample8" [ip, op] h r h')
     (hi : Leaf.Stream h inp ip) (ho : Leaf.Stream h out op) (native : inp.length < 2 ^ 64) :
     Heap.Extends h h' ∧ ∃ i' o', r = .tuple [.tuple
-        ((sampleByteN (CertiFri.P3.blake3Transcript .v6Batch) 8 ⟨⟨inp.toArray⟩, out, e⟩).1.map bv),
+        ((sampleByteN (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch) 8 ⟨⟨inp.toArray⟩, out, e⟩).1.map bv),
         i', o'] ∧
       Leaf.Stream h'
-        (sampleByteN (CertiFri.P3.blake3Transcript .v6Batch) 8
+        (sampleByteN (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch) 8
           ⟨⟨inp.toArray⟩, out, e⟩).2.input.data.toList i' ∧
       Leaf.Stream h'
-        (sampleByteN (CertiFri.P3.blake3Transcript .v6Batch) 8
+        (sampleByteN (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch) 8
           ⟨⟨inp.toArray⟩, out, e⟩).2.output o' := by
   obtain ⟨_, ob⟩ := ev.observe
   rcases Obs.«Transcript::ch_sample8».obs ob with
@@ -412,7 +412,7 @@ theorem ch_sample8_spec {inp out : List UInt8} (e : Bool) {ip op r : SourceValue
     obtain ⟨rfl, rfl⟩ := Keyed.transcript_batch_cv_spec evk
     subst hm2
     obtain ⟨-, rfl⟩ := Keyed.hash_obs
-      (Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.transcriptBatch.keyWords)
+      (Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.transcriptBatch.keyWords)
       (loadValue_snoc _ _) (stream_mono (Heap.Extends.snoc _ _) hi) evh
     subst hm4
     obtain ⟨-, hfwd⟩ := flatten_onto_spec (stream_nil_snoc _) evf
@@ -424,7 +424,7 @@ theorem ch_sample8_spec {inp out : List UInt8} (e : Bool) {ip op r : SourceValue
     rw [List.append_nil] at hrev
     obtain ⟨-, hbytes, htail⟩ := stream_take8 hrev l0 l1 l2 l3 l4 l5 l6 l7
     have hdig := transcript_hash_bytes inp native
-    have hsize : 7 + 1 ≤ (CertiFri.P3.blake3Transcript .v6Batch ⟨inp.toArray⟩).size := by
+    have hsize : 7 + 1 ≤ (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch ⟨inp.toArray⟩).size := by
       rw [hdig]
       simp [ByteArray.size]
     rw [show (8 : Nat) = 7 + 1 from rfl, sampleByteN_hash _ 7 _ e hsize, hdig]

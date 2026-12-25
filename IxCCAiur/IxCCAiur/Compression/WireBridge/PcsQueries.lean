@@ -1,5 +1,5 @@
 import IxCCAiur.Compression.WireBridge.TensorWeights
-import CertiFriProofs.Exec.Stark.VerifierZkBin
+import CryptixProofs.CertiFRI.Exec.Stark.VerifierZkBin
 
 /-! # One query of CertiFRI's tensor check from the mirror's (`WireBridge.PcsQueries`)
 
@@ -22,7 +22,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Encoding
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Encoding
 
 /-! ## Index bits -/
 

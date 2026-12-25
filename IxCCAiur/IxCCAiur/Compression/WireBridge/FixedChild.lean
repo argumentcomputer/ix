@@ -16,7 +16,7 @@ set_option autoImplicit false
 
 namespace WireBridge.FixedChild
 
-open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.BatchLogDeg23
 
 /-- The key check is reusable across all children of a fixed key. -/

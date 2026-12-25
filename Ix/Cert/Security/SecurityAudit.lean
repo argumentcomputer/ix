@@ -2,12 +2,12 @@ import Ix.Aiur.Parameters
 import Ix.Cert.MultiStark.PinnedVerifier
 import Ix.Cert.MultiStark.OuterCompact
 import Ix.Cert.MultiStark.OuterZkCompact
-import CertiFriProofs.P3.GoldilocksExt3QromFull
-import CertiFriProofs.P3.GoldilocksExt3Qrom64
-import CertiFriProofs.P3.GoldilocksExt3QromFixed
-import CertiFriProofs.P3.GoldilocksExt3QromCompact
-import CertiFriProofs.P3.VerifyBytesPinnedMultiKeyed
-import CertiFriProofs.Audit05Qrom64
+import CryptixProofs.CertiFRI.P3.GoldilocksExt3QromFull
+import CryptixProofs.CertiFRI.P3.GoldilocksExt3Qrom64
+import CryptixProofs.CertiFRI.P3.GoldilocksExt3QromFixed
+import CryptixProofs.CertiFRI.P3.GoldilocksExt3QromCompact
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedMultiKeyed
+import CryptixProofs.CertiFRI.Audit05Qrom64
 
 set_option maxRecDepth 2000
 
@@ -23,7 +23,7 @@ from **tightened `≤ 2^23` batch-degree (`64.0`-bit)** guarantees on concrete I
 - **Base field:** Goldilocks `Fp`, `p = 2^64 - 2^32 + 1` (2-adicity `32`).
 - **Extension field:** `Goldilocks^3 = Fp[X] / (X^3 - X - 1)` (`|Fp3Model| = p^3 ≈ 2^192.00`).
 - **Hash / Merkle / Transcript:** 32-byte `BLAKE3-256` with native `derive_key` domain separation
-  (`Fintype.card CertiFri.P3.Digest = 2^256`).
+  (`Fintype.card Cryptix.CertiFRI.P3.Digest = 2^256`).
 - **FRI batching:** `FriBatching::Tensor` (multilinear tensor batching).
 - **Multi-shard LogUp:** Mandatory **Stage-1 pinning** (`stage_1_pinning = 1`), closing
   Johnson-regime lookup balance in the extension field. Ix derives integer memo counts
@@ -140,9 +140,9 @@ from **tightened `≤ 2^23` batch-degree (`64.0`-bit)** guarantees on concrete I
 
 namespace Ix.Cert.Security
 
-open CertiFri CertiFri.P3 CertiFri.P3.GoldilocksExt3 CertiFri.P3.VerifyBytesPinnedMultiKeyed
-  CertiFri.Qrom CertiFri.Stark CertiFri.Stark.Model CertiFri.Exec.Stark CertiFri.Oracle
-  CertiFri.Oracle.OracleComp CertiFri.Fri CertiFri.Audit05Qrom64
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.GoldilocksExt3 Cryptix.CertiFRI.P3.VerifyBytesPinnedMultiKeyed
+  Cryptix.CertiFRI.Qrom Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Oracle
+  Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Audit05Qrom64
 
 /-! ## 1. Release `0.5` Parameter Profile Predicates & Honest Negative Controls -/
 
@@ -190,16 +190,16 @@ theorem release05_ep1_balanced_ok :
 rejected fail-closed by the shipped runtime key check (`Pinned.keyOk`), system builder
 (`Key.toPinnedSystem`), and byte-level verifier (`Pinned.verifyBatchBytesPinned`). -/
 theorem negControl_release05_rejects_unpinned
-    (k : CertiFri.P3.Wire.Key) (hpin : k.params.stage1Pinning = false) :
+    (k : Cryptix.CertiFRI.P3.Wire.Key) (hpin : k.params.stage1Pinning = false) :
     Ix.Cert.MultiStark.Pinned.keyOk k = false ∧
     k.toPinnedSystem = none ∧
     ∀ (vkBytes claimsBytes proofBytes : ByteArray),
-      CertiFri.P3.Wire.decodeKey vkBytes = some k →
+      Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some k →
       Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes = false := by
   have hk : Ix.Cert.MultiStark.Pinned.keyOk k = false := by
     simp [Ix.Cert.MultiStark.Pinned.keyOk, hpin]
   have hs : k.toPinnedSystem = none := by
-    simp [CertiFri.P3.Wire.Key.toPinnedSystem, hpin]
+    simp [Cryptix.CertiFRI.P3.Wire.Key.toPinnedSystem, hpin]
   refine ⟨hk, hs, fun vkBytes claimsBytes proofBytes hdec => ?_⟩
   simp [Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned,
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWith, hdec, hk]
@@ -208,10 +208,10 @@ theorem negControl_release05_rejects_unpinned
 mathematically FAILS CertiFRI's `128`-bit Schwartz-Zippel round check (`Admissible.securityOk`)
 for EVERY non-trivial round (`x ≥ 1`, because `3 * p^2 < 4 * 2^128`), whereas `Fp^3` clears it. -/
 theorem negControl_release05_rejects_fp2 :
-    (∀ x : ℕ, 1 ≤ x → CertiFri.Stark.Admissible.securityOk Goldilocks.order 2 x = false) ∧
-    CertiFri.Stark.Admissible.securityOk Goldilocks.order 3 1 = true := by
+    (∀ x : ℕ, 1 ≤ x → Cryptix.CertiFRI.Stark.Admissible.securityOk Goldilocks.order 2 x = false) ∧
+    Cryptix.CertiFRI.Stark.Admissible.securityOk Goldilocks.order 3 1 = true := by
   refine ⟨fun x hx => ?_, by decide⟩
-  simp only [CertiFri.Stark.Admissible.securityOk, decide_eq_false_iff_not]
+  simp only [Cryptix.CertiFRI.Stark.Admissible.securityOk, decide_eq_false_iff_not]
   have h1 : 3 * Goldilocks.order ^ 2 < 4 * 2 ^ 128 := by
     unfold Goldilocks.order; decide
   have hmul : 4 * 2 ^ 128 ≤ 4 * 2 ^ 128 * x := Nat.le_mul_of_pos_right _ (by omega)
@@ -221,7 +221,7 @@ theorem negControl_release05_rejects_fp2 :
 fails BOTH `Aiur.meetsSecurityFloor` AND the shipped runtime key checks (`Pinned.keyFloorOk`
 and `Pinned.keyOk`). -/
 theorem negControl_release05_rejects_v5_default
-    (k : CertiFri.P3.Wire.Key)
+    (k : Cryptix.CertiFRI.P3.Wire.Key)
     (hp : k.params = ⟨2, 0, 0, 1, 100, 0, 20, true⟩) :
     Aiur.meetsSecurityFloor ⟨2, 0⟩ ⟨0, 1, 100, 0, 20⟩ = false ∧
     Ix.Cert.MultiStark.Pinned.keyFloorOk k.params = false ∧
@@ -236,7 +236,7 @@ theorem negControl_release05_rejects_v5_default
 50.2 UD) fails BOTH `Aiur.meetsSecurityFloor` AND the shipped runtime key checks
 (`Pinned.keyFloorOk` and `Pinned.keyOk`). -/
 theorem negControl_release05_rejects_deceptive_4_55_0
-    (k : CertiFri.P3.Wire.Key)
+    (k : Cryptix.CertiFRI.P3.Wire.Key)
     (hp : k.params = ⟨4, 0, 0, 1, 55, 0, 0, true⟩) :
     Aiur.meetsSecurityFloor ⟨4, 0⟩ ⟨0, 1, 55, 0, 0⟩ = false ∧
     Ix.Cert.MultiStark.Pinned.keyFloorOk k.params = false ∧
@@ -295,7 +295,7 @@ variable {fslots slots width : ℕ} {W_aux : Type} [Fintype W_aux]
 /-- Extract EVERY FRI, admissibility, numeric-pinning (`L = 5`, `2^128`), and main-width
 hypothesis of CertiFRI's full-cap inner `v6` QROM and classical ROM theorems directly from
 `Ix.Cert.MultiStark.Pinned.keyOk key = true` (the runnable key check executed by Ix's verifier). -/
-theorem keyOk_to_innerV6_checked {key : CertiFri.P3.Wire.Key} {sys : System Goldilocks Digest}
+theorem keyOk_to_innerV6_checked {key : Cryptix.CertiFRI.P3.Wire.Key} {sys : System Goldilocks Digest}
     (hkey : Ix.Cert.MultiStark.Pinned.keyOk key = true)
     (hsys : key.toPinnedSystem = some sys) :
     sys.fri.logBlowup = 2 ∧
@@ -303,9 +303,9 @@ theorem keyOk_to_innerV6_checked {key : CertiFri.P3.Wire.Key} {sys : System Gold
     sys.fri.queryPowBits = 20 ∧
     sys.fri.commitPowBits ≤ 32 ∧
     sys.admissible = true ∧
-    CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 5
+    Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 5
       (Ix.Cert.MultiStark.Pinned.aiurProfile key).bounds sys = true ∧
-    CertiFri.Stark.Admissible.mainWidthOk sys = true := by
+    Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sys = true := by
   obtain ⟨_, hfloor, sys', hsys', _, hfri, hadm, hpinOk, hmainOk⟩ :=
     Ix.Cert.MultiStark.Pinned.keyOk_checks hkey
   rw [hsys] at hsys'
@@ -314,14 +314,14 @@ theorem keyOk_to_innerV6_checked {key : CertiFri.P3.Wire.Key} {sys : System Gold
     Aiur.maxProofOfWorkBits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hfloor
   have hpre := hfloor.2
   rw [hfri]
-  simp only [CertiFri.P3.Wire.KeyParams.toFriParams]
+  simp only [Cryptix.CertiFRI.P3.Wire.KeyParams.toFriParams]
   exact ⟨hpre.1.1.1.2, hpre.1.1.2, hpre.2, of_decide_eq_true hpre.1.2, hadm, hpinOk, hmainOk⟩
 
 /-- **Unconditional full-cap (`~61.7`-bit) concrete-bridge standard-QRO soundness for ANY inner
 `v6` key passing `Ix.Cert.MultiStark.Pinned.keyOk`** (up to `2^30` trace rows, ZERO
 `BatchLogDegLE 23`, ZERO `hk`, ZERO `hpreH`, ZERO `hAcc`, ZERO `CompInDomain`). -/
 theorem innerV6_keyOk_stdQroFull
-    (s₀ : Digest) (key : CertiFri.P3.Wire.Key) (sys : System Goldilocks Digest)
+    (s₀ : Digest) (key : Cryptix.CertiFRI.P3.Wire.Key) (sys : System Goldilocks Digest)
     (hkey : Ix.Cert.MultiStark.Pinned.keyOk key = true)
     (hsys : key.toPinnedSystem = some sys)
     (hfslots : 32 ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots) (hwidth : 32 ≤ width)
@@ -373,7 +373,7 @@ theorem innerV6_keyOk_stdQroFull
 /-- **Clean `61.5`-bit corollary (`≤ (7 / 8) * ((Q + Nv)^2 / 2^123)`) for ANY inner `v6` key
 passing `Ix.Cert.MultiStark.Pinned.keyOk`** whenever `(Q + Nv)^2 ≤ 2^123`. -/
 theorem innerV6_keyOk_stdQro61_5
-    (s₀ : Digest) (key : CertiFri.P3.Wire.Key) (sys : System Goldilocks Digest)
+    (s₀ : Digest) (key : Cryptix.CertiFRI.P3.Wire.Key) (sys : System Goldilocks Digest)
     (hkey : Ix.Cert.MultiStark.Pinned.keyOk key = true)
     (hsys : key.toPinnedSystem = some sys)
     (hfslots : 32 ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots) (hwidth : 32 ≤ width)
@@ -423,7 +423,7 @@ theorem innerV6_keyOk_stdQro61_5
 /-- **Clean `61`-bit corollary (`≤ ((Q + Nv) / 2^61)^2`) for ANY inner `v6` key passing
 `Ix.Cert.MultiStark.Pinned.keyOk`** whenever `Q + Nv ≤ 2^61`. -/
 theorem innerV6_keyOk_stdQro61
-    (s₀ : Digest) (key : CertiFri.P3.Wire.Key) (sys : System Goldilocks Digest)
+    (s₀ : Digest) (key : Cryptix.CertiFRI.P3.Wire.Key) (sys : System Goldilocks Digest)
     (hkey : Ix.Cert.MultiStark.Pinned.keyOk key = true)
     (hsys : key.toPinnedSystem = some sys)
     (hfslots : 32 ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots) (hwidth : 32 ≤ width)
@@ -473,7 +473,7 @@ theorem innerV6_keyOk_stdQro61
 /-- **Strict sub-unit (`< 1`) `61.5`-bit corollary for ANY inner `v6` key passing
 `Ix.Cert.MultiStark.Pinned.keyOk`** whenever `(Q + Nv)^2 ≤ 2^123`. -/
 theorem innerV6_keyOk_stdQro61_5_sub_one
-    (s₀ : Digest) (key : CertiFri.P3.Wire.Key) (sys : System Goldilocks Digest)
+    (s₀ : Digest) (key : Cryptix.CertiFRI.P3.Wire.Key) (sys : System Goldilocks Digest)
     (hkey : Ix.Cert.MultiStark.Pinned.keyOk key = true)
     (hsys : key.toPinnedSystem = some sys)
     (hfslots : 32 ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots) (hwidth : 32 ≤ width)
@@ -523,7 +523,7 @@ theorem innerV6_keyOk_stdQro61_5_sub_one
 ideal sponge) for ANY inner `v6` key passing `Ix.Cert.MultiStark.Pinned.keyOk`** (zero
 `sys.maxLogDegree ≤ 23` restriction). -/
 theorem innerV6_keyOk_classical_rom_569
-    (s₀ : Digest) (key : CertiFri.P3.Wire.Key) (sys : System Goldilocks Digest)
+    (s₀ : Digest) (key : Cryptix.CertiFRI.P3.Wire.Key) (sys : System Goldilocks Digest)
     (hkey : Ix.Cert.MultiStark.Pinned.keyOk key = true)
     (hsys : key.toPinnedSystem = some sys)
     (hfslots : 32 ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots) (hwidth : 32 ≤ width)
@@ -558,8 +558,8 @@ theorem ep1Balanced_checked_stdQroFull
     (s₀ : Digest) (sys : System Goldilocks Digest) (B : BatchBounds)
     (hfri : sys.fri = FriParams.compact400KBBalanced)
     (hadm : sys.admissible = true)
-    (hpinOk : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 8 B sys = true)
-    (hmainOk : CertiFri.Stark.Admissible.mainWidthOk sys = true)
+    (hpinOk : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 8 B sys = true)
+    (hmainOk : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sys = true)
     (hfslots : 32 ≤ fslots) (hslots : 59 ≤ slots) (hwidth : 32 ≤ width)
     {advU : ℕ →
       QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
@@ -597,8 +597,8 @@ theorem ep1Balanced_checked_stdQro61_5
     (s₀ : Digest) (sys : System Goldilocks Digest) (B : BatchBounds)
     (hfri : sys.fri = FriParams.compact400KBBalanced)
     (hadm : sys.admissible = true)
-    (hpinOk : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 8 B sys = true)
-    (hmainOk : CertiFri.Stark.Admissible.mainWidthOk sys = true)
+    (hpinOk : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 8 B sys = true)
+    (hmainOk : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sys = true)
     (hfslots : 32 ≤ fslots) (hslots : 59 ≤ slots) (hwidth : 32 ≤ width)
     {advU : ℕ →
       QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
@@ -634,8 +634,8 @@ theorem ep1Balanced_checked_stdQro61_5_sub_one
     (s₀ : Digest) (sys : System Goldilocks Digest) (B : BatchBounds)
     (hfri : sys.fri = FriParams.compact400KBBalanced)
     (hadm : sys.admissible = true)
-    (hpinOk : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 8 B sys = true)
-    (hmainOk : CertiFri.Stark.Admissible.mainWidthOk sys = true)
+    (hpinOk : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 8 B sys = true)
+    (hmainOk : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sys = true)
     (hfslots : 32 ≤ fslots) (hslots : 59 ≤ slots) (hwidth : 32 ≤ width)
     {advU : ℕ →
       QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
@@ -670,8 +670,8 @@ theorem ep1Fast_checked_stdQro61
     (s₀ : Digest) (sys : System Goldilocks Digest) (B : BatchBounds)
     (hfri : sys.fri = FriParams.compact400KBFast)
     (hadm : sys.admissible = true)
-    (hpinOk : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 7 B sys = true)
-    (hmainOk : CertiFri.Stark.Admissible.mainWidthOk sys = true)
+    (hpinOk : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 7 B sys = true)
+    (hmainOk : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sys = true)
     (hfslots : 32 ≤ fslots) (hslots : 63 ≤ slots) (hwidth : 32 ≤ width)
     {advU : ℕ →
       QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
@@ -707,8 +707,8 @@ theorem ep1Compact_checked_stdQro61
     (s₀ : Digest) (sys : System Goldilocks Digest) (B : BatchBounds)
     (hfri : sys.fri = FriParams.ultraCompact400KBZk)
     (hadm : sys.admissible = true)
-    (hpinOk : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 10 B sys = true)
-    (hmainOk : CertiFri.Stark.Admissible.mainWidthOk sys = true)
+    (hpinOk : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 10 B sys = true)
+    (hmainOk : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sys = true)
     (hfslots : 32 ≤ fslots) (hslots : 56 ≤ slots) (hwidth : 32 ≤ width)
     {advU : ℕ →
       QState (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux)) →
@@ -753,7 +753,7 @@ structure InnerV6ShapeBounds (sys : System Goldilocks Digest) (B : BatchBounds)
   hnumQueries : 128 ≤ sys.fri.numQueries
   hqueryPow : sys.fri.queryPowBits = 20
   hadm : sys.admissible = true
-  hmainOk : CertiFri.Stark.Admissible.mainWidthOk sys = true
+  hmainOk : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sys = true
   hpreH : ∀ ci, Nat.log2 (sys.circuits.getD ci default).preprocessedHeight ≤ maxPreDeg
   hcircs : sys.circuits.size ≤ maxCircs
   hmaxWidth : maxWidthBound sys 3 ≤ maxWidth
@@ -763,7 +763,7 @@ structure InnerV6ShapeBounds (sys : System Goldilocks Digest) (B : BatchBounds)
   hrows : B.toBounds.rows ≤ maxRows
   hrowItem : rowItemBound B.toBounds ≤ maxItems
   hlen : lenBound sys B.toBounds ≤ maxLen
-  hNp : CertiFri.Stark.Admissible.boundsMax sys B < Goldilocks.order
+  hNp : Cryptix.CertiFRI.Stark.Admissible.boundsMax sys B < Goldilocks.order
 
 /-- Honest concrete Endpoint 1 shape ceiling for shipped transparent 8-ary pinned FRI
 (`FriParams.compact400KBBalanced`, `θ = 289 / 1024`, `L = 13`, `C(13, 2) = 78`), compatible with
@@ -773,7 +773,7 @@ structure Ep1V6ShapeBounds (sys : System Goldilocks Digest) (B : BatchBounds)
     (maxPreDeg maxCircs maxWidth maxC maxZ maxCoset maxRows maxItems maxLen : ℕ) : Prop where
   hfri : sys.fri = FriParams.compact400KBBalanced
   hadm : sys.admissible = true
-  hmainOk : CertiFri.Stark.Admissible.mainWidthOk sys = true
+  hmainOk : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sys = true
   hpreH : ∀ ci, Nat.log2 (sys.circuits.getD ci default).preprocessedHeight ≤ maxPreDeg
   hcircs : sys.circuits.size ≤ maxCircs
   hmaxWidth : maxWidthBound sys 3 ≤ maxWidth
@@ -783,7 +783,7 @@ structure Ep1V6ShapeBounds (sys : System Goldilocks Digest) (B : BatchBounds)
   hrows : B.toBounds.rows ≤ maxRows
   hrowItem : rowItemBound B.toBounds ≤ maxItems
   hlen : lenBound sys B.toBounds ≤ maxLen
-  hNp : CertiFri.Stark.Admissible.boundsMax sys B < Goldilocks.order
+  hNp : Cryptix.CertiFRI.Stark.Admissible.boundsMax sys B < Goldilocks.order
 
 /-- Pure-kernel master arithmetic inequality for Release `0.5` (`(3 / 4) / 2 ^ 133` over
 `Goldilocks^3`): `4 * 2 ^ 133 * x ≤ 3 * Goldilocks.order ^ 3` for every `x ≤ 2 ^ 56`
@@ -1562,7 +1562,7 @@ soundness for keys passing both `Pinned.keyOk` and `balanceKeyOk`** (up to `2^30
 starkModel sys T B`** (full fixed-trace agreement `T` + integer `IntBalancedBy` + base-field
 `TuplesBase`!). -/
 theorem innerV6_keyOk_fixedKeygenBase_stdQroFull
-    (s₀ : Digest) (key : CertiFri.P3.Wire.Key) (sys : System Goldilocks Digest)
+    (s₀ : Digest) (key : Cryptix.CertiFRI.P3.Wire.Key) (sys : System Goldilocks Digest)
     (T : FixedKeygen.FixedTrace Goldilocks)
     (hkey : Ix.Cert.MultiStark.Pinned.keyOk key = true)
     (hsys : key.toPinnedSystem = some sys)
@@ -1633,7 +1633,7 @@ theorem innerV6_keyOk_fixedKeygenBase_stdQroFull
 `v6` key passing `Pinned.keyOk` and `balanceKeyOk`** binding `BatchStatementHoldsBase` (fixed-trace `T` +
 integer `IntBalancedBy` + base-field `TuplesBase`). -/
 theorem innerV6_keyOk_fixedKeygenBase_stdQro61_5
-    (s₀ : Digest) (key : CertiFri.P3.Wire.Key) (sys : System Goldilocks Digest)
+    (s₀ : Digest) (key : Cryptix.CertiFRI.P3.Wire.Key) (sys : System Goldilocks Digest)
     (T : FixedKeygen.FixedTrace Goldilocks)
     (hkey : Ix.Cert.MultiStark.Pinned.keyOk key = true)
     (hsys : key.toPinnedSystem = some sys)
@@ -1701,7 +1701,7 @@ theorem innerV6_keyOk_fixedKeygenBase_stdQro61_5
 /-- Strict sub-unit (`< 1`) full-cap pre-adversary honest classical keygen corollary for ANY
 inner `v6` key passing `Pinned.keyOk` and `balanceKeyOk` binding `BatchStatementHoldsBase`. -/
 theorem innerV6_keyOk_fixedKeygenBase_stdQro61_5_sub_one
-    (s₀ : Digest) (key : CertiFri.P3.Wire.Key) (sys : System Goldilocks Digest)
+    (s₀ : Digest) (key : Cryptix.CertiFRI.P3.Wire.Key) (sys : System Goldilocks Digest)
     (T : FixedKeygen.FixedTrace Goldilocks)
     (hkey : Ix.Cert.MultiStark.Pinned.keyOk key = true)
     (hsys : key.toPinnedSystem = some sys)
@@ -1902,14 +1902,14 @@ theorem stdQro_verifyBatchPinned_fixedKeygenFieldPlainBase_concrete_uncond
       i < B.toBounds.shards →
       (V d).shard (.ext γ :: ([observeNat i] ++ secondMessage proof)) = i)
     (hplain : ∀ c ∈ sys.circuits.toList, c.LookupsPlain)
-    (hplainC : CertiFri.Stark.Admissible.constraintsPlainOk sys = true)
+    (hplainC : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true)
     (hmainW : ∀ c ∈ sys.circuits.toList, 0 < c.mainWidth)
     (hfixed : sys.FixedOk) (hheightOk : sys.HeightOk)
     (hθ0 : 0 < θ) (hθ1 : θ ≤ 1) (hgap : (1 / 2 : ℝ) ^ sys.fri.logBlowup < θ ^ 2)
     {εmax : ℝ} (h0 : 0 ≤ εmax)
     (hstepFam : ∀ d msgs chals, chals.length = msgs.length → doomedFam d msgs chals →
       ∀ m : IMsg Goldilocks GoldilocksExt3 Digest Fp3Model,
-        CertiFri.Oracle.FractionLE (fun u : UTensorAns Fp3Model fslots slots width =>
+        Cryptix.CertiFRI.Oracle.FractionLE (fun u : UTensorAns Fp3Model fslots slots width =>
           ¬ doomedFam d (msgs ++ [m]) (chals ++ [u])) εmax)
     (hT : fixedTraceOk sys T = true)
     {advU : Digest → ℕ →
@@ -2011,7 +2011,7 @@ theorem stdQro_verifyBatchPinned_fixedKeygenFieldPlainBase_concrete_uncond
   have hrbr : RbrSound stepMax (collapseDoomed (doomedAll doomedFam)) (fun _ => εmax) :=
     rbrSound_collapseDoomed h0 (hstep_doomedAll hkeyed h0 hstepFam) stepMax
   have hcardD : (Fintype.card Digest : ℝ) = (2 : ℝ) ^ 256 := by
-    rw [CertiFri.P3.card_digest]; norm_num
+    rw [Cryptix.CertiFRI.P3.card_digest]; norm_num
   have hBad : ∀ (W_co : Type) [Fintype W_co]
       (alg : QQueryAlgorithm
         (PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_co))
@@ -2305,7 +2305,7 @@ binding `BatchStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod B`
 pre-adversary honest classical keygen with **ZERO `balanceKeyOk`** and **ZERO `statementOk`**
 (matching real compiled `IxVM-C` keys). -/
 theorem ixVmC2p23_4096sh_keyedFieldPlainBase_stdQro64_uncond
-    (s₀ : Digest) (key : CertiFri.P3.Wire.Key) (sys : System Goldilocks Digest)
+    (s₀ : Digest) (key : Cryptix.CertiFRI.P3.Wire.Key) (sys : System Goldilocks Digest)
     (T : FixedKeygen.FixedTrace Goldilocks) (B : BatchBounds)
     (hkey : Ix.Cert.MultiStark.Pinned.keyOk key = true)
     (hsys : key.toPinnedSystem = some sys)
@@ -2361,7 +2361,7 @@ theorem ixVmC2p23_4096sh_keyedFieldPlainBase_stdQro64_uncond
 /-- Strict sub-unit (`< 1`) keyed field-plain-base `64.0`-bit QROM corollary for compiled
 `IxVM-C` (`IxVmC2p23_4096ShShape`, `Pinned.keyOk key = true`, `Q + Nv + 2 * NT ≤ 2^64`). -/
 theorem ixVmC2p23_4096sh_keyedFieldPlainBase_stdQro64_uncond_sub_one
-    (s₀ : Digest) (key : CertiFri.P3.Wire.Key) (sys : System Goldilocks Digest)
+    (s₀ : Digest) (key : Cryptix.CertiFRI.P3.Wire.Key) (sys : System Goldilocks Digest)
     (T : FixedKeygen.FixedTrace Goldilocks) (B : BatchBounds)
     (hkey : Ix.Cert.MultiStark.Pinned.keyOk key = true)
     (hsys : key.toPinnedSystem = some sys)
@@ -2416,8 +2416,8 @@ theorem outerCompact_imported_stdQroFull
     (hpre : pre = .balanced ∨ pre = .fast ∨ pre = .ultraZk)
     {vkBytes : ByteArray} {T : FixedKeygen.FixedTrace Goldilocks}
     (hchk : P.keyChecksOneShardImported pre vkBytes T false true = true) :
-    ∃ k sys, CertiFri.P3.Wire.decodeKey vkBytes = some k ∧ k.toSystem = some sys ∧
-      CertiFri.P3.ByteLinkPinnedFixed.keyWith k (FixedKeygen.fixedRoot sys T) = k ∧
+    ∃ k sys, Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some k ∧ k.toSystem = some sys ∧
+      Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k (FixedKeygen.fixedRoot sys T) = k ∧
       ∀ (s₀ : Digest) (fslots slots width : ℕ)
         (_hfslots : fslotsBound sys 3 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots)
         (_hwidth : 32 ≤ width)
@@ -2437,10 +2437,10 @@ theorem outerCompact_imported_stdQroFull
           DecidablePred (fun a =>
             let d := singleFixedRootH s₀ sys T P.bounds.toBounds H
             verifyCompactSingleSpongeAccepts P s₀ (singleSpongeOracle sys P.bounds.toBounds H)
-              (CertiFri.P3.Wire.encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+              (Cryptix.CertiFRI.P3.Wire.encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
               (output d a).1 (output d a).2 = true ∧
             ¬ OneShardStatementHoldsFieldPlain starkModel sys T P.bounds
-                (CertiFri.P3.Wire.compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+                (Cryptix.CertiFRI.P3.Wire.compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
                   (output d a).1 (output d a).2).preamble)],
         let NT := fixedRootQueries starkModel sys T
         (1 / (Fintype.card (SingleSpongeQuery sys P.bounds.toBounds →
@@ -2449,10 +2449,10 @@ theorem outerCompact_imported_stdQroFull
             measProb (fun a =>
               let d := singleFixedRootH s₀ sys T P.bounds.toBounds H
               verifyCompactSingleSpongeAccepts P s₀ (singleSpongeOracle sys P.bounds.toBounds H)
-                (CertiFri.P3.Wire.encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+                (Cryptix.CertiFRI.P3.Wire.encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
                 (output d a).1 (output d a).2 = true ∧
               ¬ OneShardStatementHoldsFieldPlain starkModel sys T P.bounds
-                  (CertiFri.P3.Wire.compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+                  (Cryptix.CertiFRI.P3.Wire.compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
                     (output d a).1 (output d a).2).preamble)
               (runWithOracle H (advU (singleFixedRootH s₀ sys T P.bounds.toBounds H))
                 (permOracleV pinnedOpY) ψ0 Q) ≤
@@ -2466,8 +2466,8 @@ for ANY profile `P` (covering `claims = 1` and `claims = 4`). -/
 theorem outerCompact_noFixed_stdQroFull
     {P : Profile} (pre : Preset)
     (hpre : pre = .balanced ∨ pre = .fast ∨ pre = .ultraZk)
-    {vkBytes : ByteArray} {k : CertiFri.P3.Wire.Key}
-    (hdec : CertiFri.P3.Wire.decodeKey vkBytes = some k)
+    {vkBytes : ByteArray} {k : Cryptix.CertiFRI.P3.Wire.Key}
+    (hdec : Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some k)
     (hchk : P.keyChecksOneShardNoFixed pre k true = true) :
     ∃ sys, k.toSystem = some sys ∧
       ∀ (s₀ : Digest) (fslots slots width : ℕ)
@@ -2489,8 +2489,8 @@ theorem outerCompact_noFixed_stdQroFull
             verifyCompactSingleSpongeAccepts P s₀ (singleSpongeOracle sys P.bounds.toBounds H)
               vkBytes (output a).1 (output a).2 = true ∧
             ¬ OneShardStatementHoldsFieldPlain starkModel sys
-                (CertiFri.P3.VerifyBytesPinnedNoFixed.emptyTrace sys) P.bounds
-                (CertiFri.P3.Wire.compactSingleOf k.compactShape (output a).1 (output a).2).preamble)],
+                (Cryptix.CertiFRI.P3.VerifyBytesPinnedNoFixed.emptyTrace sys) P.bounds
+                (Cryptix.CertiFRI.P3.Wire.compactSingleOf k.compactShape (output a).1 (output a).2).preamble)],
         (1 / (Fintype.card (SingleSpongeQuery sys P.bounds.toBounds →
             PinnedSpongeAns fslots slots width) : ℝ)) *
           ∑ H : SingleSpongeQuery sys P.bounds.toBounds → PinnedSpongeAns fslots slots width,
@@ -2498,8 +2498,8 @@ theorem outerCompact_noFixed_stdQroFull
               verifyCompactSingleSpongeAccepts P s₀ (singleSpongeOracle sys P.bounds.toBounds H)
                 vkBytes (output a).1 (output a).2 = true ∧
               ¬ OneShardStatementHoldsFieldPlain starkModel sys
-                  (CertiFri.P3.VerifyBytesPinnedNoFixed.emptyTrace sys) P.bounds
-                  (CertiFri.P3.Wire.compactSingleOf k.compactShape (output a).1 (output a).2).preamble)
+                  (Cryptix.CertiFRI.P3.VerifyBytesPinnedNoFixed.emptyTrace sys) P.bounds
+                  (Cryptix.CertiFRI.P3.Wire.compactSingleOf k.compactShape (output a).1 (output a).2).preamble)
               (runWithOracle H advU (permOracleV pinnedOpY) ψ0 Q) ≤
           24 * ((Q + Nv : ℕ) : ℝ) ^ 2 / (2 : ℝ) ^ 128 +
             96 * ((Q + Nv : ℕ) : ℝ) ^ 3 / (2 : ℝ) ^ 256 +
@@ -2518,7 +2518,7 @@ theorem outerCompact_outerKeyCheck_stdQro61_5
       Ix.Cert.MultiStark.OuterCompact.outerPreset profile = some pre ∧
       ((pre = .balanced ∨ pre = .fast ∨ pre = .ultraZk) ∨
         (pre = .balancedLb5 ∨ pre = .fastLb5 ∨ pre = .ultraZkLb5)) ∧
-      CertiFri.P3.Wire.decodeKey key = some k ∧
+      Cryptix.CertiFRI.P3.Wire.decodeKey key = some k ∧
       (P.keyChecksOneShardNoFixed pre k true = true ∨
         ∃ T, Ix.Cert.MultiStark.OuterCompact.fixedTraceOfBytes fixed = some T ∧
           P.keyChecksOneShardImported pre key T false true = true) := by
@@ -2535,7 +2535,7 @@ theorem outerCompact_outerKeyCheck_stdQro61_5
             (pre = .balancedLb5 ∨ pre = .fastLb5 ∨ pre = .ultraZkLb5) := by
         unfold Ix.Cert.MultiStark.OuterCompact.outerPreset at hpre
         split at hpre <;> cases hpre <;> simp
-      cases hd : CertiFri.P3.Wire.decodeKey key with
+      cases hd : Cryptix.CertiFRI.P3.Wire.decodeKey key with
       | none => simp [hP, hpre, hd] at hk
       | some k =>
         simp only [hP, hpre, hd] at hk
@@ -2556,59 +2556,59 @@ theorem outerCompactZk_imported_stdQroFull
     {P : Profile} (pre : HidingPreset)
     {vkBytes : ByteArray} {T : FixedKeygen.FixedTrace Goldilocks}
     (hchk : P.zkKeyChecksSingleImported pre vkBytes T false true = true) :
-    ∃ k sys, CertiFri.P3.Wire.decodeZkKey vkBytes = some k ∧ k.toSystem = some sys ∧
-      CertiFri.P3.KeygenZk.zkKeyWith k (CertiFri.P3.KeygenZk.fixedRootZk sys T) = k ∧
+    ∃ k sys, Cryptix.CertiFRI.P3.Wire.decodeZkKey vkBytes = some k ∧ k.toSystem = some sys ∧
+      Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k (Cryptix.CertiFRI.P3.KeygenZk.fixedRootZk sys T) = k ∧
       ∀ (s₀ : Digest) (fslots slots width : ℕ)
         (_hfslots : defaultTensorChallengeCap ≤ fslots)
         (_hslots : sys.fri.numQueries + 1 ≤ slots)
         (_hwidth : 32 ≤ width)
         {W_aux : Type} [Fintype W_aux]
         {advU : Digest → ℕ →
-          QState (SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds ×
+          QState (SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds ×
             (PinnedSpongeAns fslots slots width × W_aux)) →
-          QState (SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds ×
+          QState (SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds ×
             (PinnedSpongeAns fslots slots width × W_aux))}
         (_hAdvU : ∀ d j, IsUnitary (advU d j))
-        {ψ0 : QState (SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds ×
+        {ψ0 : QState (SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds ×
           (PinnedSpongeAns fslots slots width × W_aux))}
         (_hψ0 : IsUnitState ψ0)
         (Q Nv : ℕ)
         (_hNv : shardQueriesPrunedSponge sys P.bounds.toBounds 32 ≤ Nv)
         (output : Digest →
-          SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds ×
+          SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds ×
             (PinnedSpongeAns fslots slots width × W_aux) →
           ByteArray × ByteArray)
-        [∀ H : SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds →
+        [∀ H : SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds →
             PinnedSpongeAns fslots slots width,
           DecidablePred (fun a =>
             let d := singleFixedRootZkH sys T k.hidingParams
-              CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H
+              Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H
             verifyCompactZkSpongeAccepts P s₀
-              (singleZkSpongeOracle sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds H)
-              (CertiFri.P3.Wire.encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+              (singleZkSpongeOracle sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds H)
+              (Cryptix.CertiFRI.P3.Wire.encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
               (output d a).1 (output d a).2 = true ∧
             ¬ OneShardStatementHoldsFieldPlainFixedZk starkModel sys T
-                (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-                  (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+                (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+                  (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
                   (output d a).1 (output d a).2).preamble)],
         let NT := fixedRootQueriesZk starkModel sys T
-        (1 / (Fintype.card (SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds →
+        (1 / (Fintype.card (SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds →
             PinnedSpongeAns fslots slots width) : ℝ)) *
-          ∑ H : SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds →
+          ∑ H : SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds →
               PinnedSpongeAns fslots slots width,
             measProb (fun a =>
               let d := singleFixedRootZkH sys T k.hidingParams
-                CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H
+                Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H
               verifyCompactZkSpongeAccepts P s₀
-                (singleZkSpongeOracle sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds H)
-                (CertiFri.P3.Wire.encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+                (singleZkSpongeOracle sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds H)
+                (Cryptix.CertiFRI.P3.Wire.encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
                 (output d a).1 (output d a).2 = true ∧
               ¬ OneShardStatementHoldsFieldPlainFixedZk starkModel sys T
-                  (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-                    (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+                  (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+                    (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
                     (output d a).1 (output d a).2).preamble)
               (runWithOracle H (advU (singleFixedRootZkH sys T k.hidingParams
-                  CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H))
+                  Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H))
                 (permOracleV pinnedOpY) ψ0 Q) ≤
           24 * ((Q + Nv + 2 * NT : ℕ) : ℝ) ^ 2 / (2 : ℝ) ^ 128 +
             96 * ((Q + Nv + 2 * NT : ℕ) : ℝ) ^ 3 / (2 : ℝ) ^ 256 +
@@ -2627,61 +2627,61 @@ theorem outerCompactZk_outerZkKeyCheck_stdQro61_5
       Ix.Cert.MultiStark.OuterCompact.outerProfile true profile = some P ∧
       Ix.Cert.MultiStark.OuterCompact.outerHidingPreset profile = some pre ∧
       Ix.Cert.MultiStark.OuterCompact.fixedTraceOfBytes fixed = some T ∧
-      CertiFri.P3.Wire.decodeZkKey key = some k ∧
+      Cryptix.CertiFRI.P3.Wire.decodeZkKey key = some k ∧
       k.toSystem = some sys ∧
-      CertiFri.P3.KeygenZk.zkKeyWith k (CertiFri.P3.KeygenZk.fixedRootZk sys T) = k ∧
+      Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k (Cryptix.CertiFRI.P3.KeygenZk.fixedRootZk sys T) = k ∧
       ∀ (s₀ : Digest) (fslots slots width : ℕ)
         (_hfslots : defaultTensorChallengeCap ≤ fslots)
         (_hslots : sys.fri.numQueries + 1 ≤ slots)
         (_hwidth : 32 ≤ width)
         {W_aux : Type} [Fintype W_aux]
         {advU : Digest → ℕ →
-          QState (SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds ×
+          QState (SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds ×
             (PinnedSpongeAns fslots slots width × W_aux)) →
-          QState (SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds ×
+          QState (SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds ×
             (PinnedSpongeAns fslots slots width × W_aux))}
         (_hAdvU : ∀ d j, IsUnitary (advU d j))
-        {ψ0 : QState (SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds ×
+        {ψ0 : QState (SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds ×
           (PinnedSpongeAns fslots slots width × W_aux))}
         (_hψ0 : IsUnitState ψ0)
         {Q Nv : ℕ}
         (_hQ : (Q + Nv + 2 * fixedRootQueriesZk starkModel sys T) ^ 2 ≤ 2 ^ 123)
         (_hNv : shardQueriesPrunedSponge sys P.bounds.toBounds 32 ≤ Nv)
         (output : Digest →
-          SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds ×
+          SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds ×
             (PinnedSpongeAns fslots slots width × W_aux) →
           ByteArray × ByteArray)
-        [∀ H : SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds →
+        [∀ H : SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds →
             PinnedSpongeAns fslots slots width,
           DecidablePred (fun a =>
             let d := singleFixedRootZkH sys T k.hidingParams
-              CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H
+              Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H
             verifyCompactZkSpongeAccepts P s₀
-              (singleZkSpongeOracle sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds H)
-              (CertiFri.P3.Wire.encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+              (singleZkSpongeOracle sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds H)
+              (Cryptix.CertiFRI.P3.Wire.encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
               (output d a).1 (output d a).2 = true ∧
             ¬ OneShardStatementHoldsFieldPlainFixedZk starkModel sys T
-                (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-                  (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+                (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+                  (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
                   (output d a).1 (output d a).2).preamble)],
         let NT := fixedRootQueriesZk starkModel sys T
-        (1 / (Fintype.card (SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds →
+        (1 / (Fintype.card (SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds →
             PinnedSpongeAns fslots slots width) : ℝ)) *
-          ∑ H : SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds →
+          ∑ H : SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds →
               PinnedSpongeAns fslots slots width,
             measProb (fun a =>
               let d := singleFixedRootZkH sys T k.hidingParams
-                CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H
+                Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H
               verifyCompactZkSpongeAccepts P s₀
-                (singleZkSpongeOracle sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds H)
-                (CertiFri.P3.Wire.encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+                (singleZkSpongeOracle sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds H)
+                (Cryptix.CertiFRI.P3.Wire.encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
                 (output d a).1 (output d a).2 = true ∧
               ¬ OneShardStatementHoldsFieldPlainFixedZk starkModel sys T
-                  (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-                    (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+                  (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+                    (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
                     (output d a).1 (output d a).2).preamble)
               (runWithOracle H (advU (singleFixedRootZkH sys T k.hidingParams
-                  CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H))
+                  Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H))
                 (permOracleV pinnedOpY) ψ0 Q) ≤
           (7 / 8 : ℝ) * (((Q + Nv + 2 * NT : ℝ) ^ 2) / (2 : ℝ) ^ 123) := by
   unfold Ix.Cert.MultiStark.OuterCompact.outerZkKeyCheck at hk
@@ -2710,10 +2710,10 @@ directly into the full-cap (`~61.7`-bit) and `61.5`-bit standard-QRO soundness t
 
 private theorem keyChecksOneShardImported_of_outerKeyCheckPinnedVk_local
     {profile : String} {key : ByteArray}
-    {k : CertiFri.P3.Wire.Key} {sys : System Goldilocks Digest}
+    {k : Cryptix.CertiFRI.P3.Wire.Key} {sys : System Goldilocks Digest}
     {T : FixedKeygen.FixedTrace Goldilocks}
     (hk : Ix.Cert.MultiStark.OuterCompact.outerKeyCheckPinnedVk profile key = true)
-    (hdec : CertiFri.P3.Wire.decodeKey key = some k)
+    (hdec : Cryptix.CertiFRI.P3.Wire.decodeKey key = some k)
     (hsys : k.toSystem = some sys)
     (hT : KeyChecks.fixedTraceOk sys T = true)
     (hRoot : k.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T]) :
@@ -2738,13 +2738,13 @@ private theorem keyChecksOneShardImported_of_outerKeyCheckPinnedVk_local
 
 private theorem zkKeyChecksSingleImported_of_outerZkKeyCheckPinnedVk_local
     {profile : String} {key : ByteArray}
-    {k : CertiFri.P3.Wire.ZkKey} {sys : System Goldilocks Digest}
+    {k : Cryptix.CertiFRI.P3.Wire.ZkKey} {sys : System Goldilocks Digest}
     {T : FixedKeygen.FixedTrace Goldilocks}
     (hk : Ix.Cert.MultiStark.OuterCompact.outerZkKeyCheckPinnedVk profile key = true)
-    (hdec : CertiFri.P3.Wire.decodeZkKey key = some k)
+    (hdec : Cryptix.CertiFRI.P3.Wire.decodeZkKey key = some k)
     (hsys : k.toSystem = some sys)
     (hT : KeyChecks.fixedTraceOk (ZkKeyChecks.zkFixedView sys) T = true)
-    (hRoot : k.key.preprocessedCommit = some #[CertiFri.P3.KeygenZk.fixedRootZk sys T]) :
+    (hRoot : k.key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.KeygenZk.fixedRootZk sys T]) :
     ∃ P pre,
       Ix.Cert.MultiStark.OuterCompact.outerProfile true profile = some P ∧
       Ix.Cert.MultiStark.OuterCompact.outerHidingPreset profile = some pre ∧
@@ -2772,17 +2772,17 @@ discharged directly from `OuterCompact.outerKeyCheckPinnedVk` + offline-certifie
 pre-adversary honest classical keygen. -/
 theorem outerCompact_outerKeyCheckPinnedVk_stdQroFull
     {profile : String} {key : ByteArray}
-    {k : CertiFri.P3.Wire.Key} {sys : System Goldilocks Digest}
+    {k : Cryptix.CertiFRI.P3.Wire.Key} {sys : System Goldilocks Digest}
     {T : FixedKeygen.FixedTrace Goldilocks}
     (hk : Ix.Cert.MultiStark.OuterCompact.outerKeyCheckPinnedVk profile key = true)
-    (hdec : CertiFri.P3.Wire.decodeKey key = some k)
+    (hdec : Cryptix.CertiFRI.P3.Wire.decodeKey key = some k)
     (hsys : k.toSystem = some sys)
     (hT : KeyChecks.fixedTraceOk sys T = true)
     (hRoot : k.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T]) :
     ∃ P pre,
       Ix.Cert.MultiStark.OuterCompact.outerProfile false profile = some P ∧
       Ix.Cert.MultiStark.OuterCompact.outerPreset profile = some pre ∧
-      CertiFri.P3.ByteLinkPinnedFixed.keyWith k (FixedKeygen.fixedRoot sys T) = k ∧
+      Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k (FixedKeygen.fixedRoot sys T) = k ∧
       ∀ (s₀ : Digest) (fslots slots width : ℕ)
         (_hfslots : fslotsBound sys 3 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots)
         (_hwidth : 32 ≤ width)
@@ -2802,10 +2802,10 @@ theorem outerCompact_outerKeyCheckPinnedVk_stdQroFull
           DecidablePred (fun a =>
             let d := singleFixedRootH s₀ sys T P.bounds.toBounds H
             verifyCompactSingleSpongeAccepts P s₀ (singleSpongeOracle sys P.bounds.toBounds H)
-              (CertiFri.P3.Wire.encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+              (Cryptix.CertiFRI.P3.Wire.encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
               (output d a).1 (output d a).2 = true ∧
             ¬ OneShardStatementHoldsFieldPlain starkModel sys T P.bounds
-                (CertiFri.P3.Wire.compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+                (Cryptix.CertiFRI.P3.Wire.compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
                   (output d a).1 (output d a).2).preamble)],
         let NT := fixedRootQueries starkModel sys T
         (1 / (Fintype.card (SingleSpongeQuery sys P.bounds.toBounds →
@@ -2814,10 +2814,10 @@ theorem outerCompact_outerKeyCheckPinnedVk_stdQroFull
             measProb (fun a =>
               let d := singleFixedRootH s₀ sys T P.bounds.toBounds H
               verifyCompactSingleSpongeAccepts P s₀ (singleSpongeOracle sys P.bounds.toBounds H)
-                (CertiFri.P3.Wire.encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+                (Cryptix.CertiFRI.P3.Wire.encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
                 (output d a).1 (output d a).2 = true ∧
               ¬ OneShardStatementHoldsFieldPlain starkModel sys T P.bounds
-                  (CertiFri.P3.Wire.compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+                  (Cryptix.CertiFRI.P3.Wire.compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
                     (output d a).1 (output d a).2).preamble)
               (runWithOracle H (advU (singleFixedRootH s₀ sys T P.bounds.toBounds H))
                 (permOracleV pinnedOpY) ψ0 Q) ≤
@@ -2844,17 +2844,17 @@ discharged directly from `OuterCompact.outerKeyCheckPinnedVk` + offline-certifie
 `(Q + Nv + 2 * NT)^2 ≤ 2^123`. -/
 theorem outerCompact_outerKeyCheckPinnedVk_stdQro61_5
     {profile : String} {key : ByteArray}
-    {k : CertiFri.P3.Wire.Key} {sys : System Goldilocks Digest}
+    {k : Cryptix.CertiFRI.P3.Wire.Key} {sys : System Goldilocks Digest}
     {T : FixedKeygen.FixedTrace Goldilocks}
     (hk : Ix.Cert.MultiStark.OuterCompact.outerKeyCheckPinnedVk profile key = true)
-    (hdec : CertiFri.P3.Wire.decodeKey key = some k)
+    (hdec : Cryptix.CertiFRI.P3.Wire.decodeKey key = some k)
     (hsys : k.toSystem = some sys)
     (hT : KeyChecks.fixedTraceOk sys T = true)
     (hRoot : k.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T]) :
     ∃ P pre,
       Ix.Cert.MultiStark.OuterCompact.outerProfile false profile = some P ∧
       Ix.Cert.MultiStark.OuterCompact.outerPreset profile = some pre ∧
-      CertiFri.P3.ByteLinkPinnedFixed.keyWith k (FixedKeygen.fixedRoot sys T) = k ∧
+      Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k (FixedKeygen.fixedRoot sys T) = k ∧
       ∀ (s₀ : Digest) (fslots slots width : ℕ)
         (_hfslots : fslotsBound sys 3 ≤ fslots) (_hslots : sys.fri.numQueries + 1 ≤ slots)
         (_hwidth : 32 ≤ width)
@@ -2875,10 +2875,10 @@ theorem outerCompact_outerKeyCheckPinnedVk_stdQro61_5
           DecidablePred (fun a =>
             let d := singleFixedRootH s₀ sys T P.bounds.toBounds H
             verifyCompactSingleSpongeAccepts P s₀ (singleSpongeOracle sys P.bounds.toBounds H)
-              (CertiFri.P3.Wire.encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+              (Cryptix.CertiFRI.P3.Wire.encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
               (output d a).1 (output d a).2 = true ∧
             ¬ OneShardStatementHoldsFieldPlain starkModel sys T P.bounds
-                (CertiFri.P3.Wire.compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+                (Cryptix.CertiFRI.P3.Wire.compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
                   (output d a).1 (output d a).2).preamble)],
         let NT := fixedRootQueries starkModel sys T
         (1 / (Fintype.card (SingleSpongeQuery sys P.bounds.toBounds →
@@ -2887,10 +2887,10 @@ theorem outerCompact_outerKeyCheckPinnedVk_stdQro61_5
             measProb (fun a =>
               let d := singleFixedRootH s₀ sys T P.bounds.toBounds H
               verifyCompactSingleSpongeAccepts P s₀ (singleSpongeOracle sys P.bounds.toBounds H)
-                (CertiFri.P3.Wire.encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+                (Cryptix.CertiFRI.P3.Wire.encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
                 (output d a).1 (output d a).2 = true ∧
               ¬ OneShardStatementHoldsFieldPlain starkModel sys T P.bounds
-                  (CertiFri.P3.Wire.compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+                  (Cryptix.CertiFRI.P3.Wire.compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
                     (output d a).1 (output d a).2).preamble)
               (runWithOracle H (advU (singleFixedRootH s₀ sys T P.bounds.toBounds H))
                 (permOracleV pinnedOpY) ψ0 Q) ≤
@@ -2915,68 +2915,68 @@ hiding fixed traces `(hT, hRoot)`, binding `OneShardStatementHoldsFieldPlainFixe
 under pre-adversary honest classical hiding keygen. -/
 theorem outerCompactZk_outerZkKeyCheckPinnedVk_stdQroFull
     {profile : String} {key : ByteArray}
-    {k : CertiFri.P3.Wire.ZkKey} {sys : System Goldilocks Digest}
+    {k : Cryptix.CertiFRI.P3.Wire.ZkKey} {sys : System Goldilocks Digest}
     {T : FixedKeygen.FixedTrace Goldilocks}
     (hk : Ix.Cert.MultiStark.OuterCompact.outerZkKeyCheckPinnedVk profile key = true)
-    (hdec : CertiFri.P3.Wire.decodeZkKey key = some k)
+    (hdec : Cryptix.CertiFRI.P3.Wire.decodeZkKey key = some k)
     (hsys : k.toSystem = some sys)
     (hT : KeyChecks.fixedTraceOk (ZkKeyChecks.zkFixedView sys) T = true)
-    (hRoot : k.key.preprocessedCommit = some #[CertiFri.P3.KeygenZk.fixedRootZk sys T]) :
+    (hRoot : k.key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.KeygenZk.fixedRootZk sys T]) :
     ∃ P pre,
       Ix.Cert.MultiStark.OuterCompact.outerProfile true profile = some P ∧
       Ix.Cert.MultiStark.OuterCompact.outerHidingPreset profile = some pre ∧
-      CertiFri.P3.KeygenZk.zkKeyWith k (CertiFri.P3.KeygenZk.fixedRootZk sys T) = k ∧
+      Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k (Cryptix.CertiFRI.P3.KeygenZk.fixedRootZk sys T) = k ∧
       ∀ (s₀ : Digest) (fslots slots width : ℕ)
         (_hfslots : defaultTensorChallengeCap ≤ fslots)
         (_hslots : sys.fri.numQueries + 1 ≤ slots)
         (_hwidth : 32 ≤ width)
         {W_aux : Type} [Fintype W_aux]
         {advU : Digest → ℕ →
-          QState (SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds ×
+          QState (SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds ×
             (PinnedSpongeAns fslots slots width × W_aux)) →
-          QState (SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds ×
+          QState (SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds ×
             (PinnedSpongeAns fslots slots width × W_aux))}
         (_hAdvU : ∀ d j, IsUnitary (advU d j))
-        {ψ0 : QState (SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds ×
+        {ψ0 : QState (SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds ×
           (PinnedSpongeAns fslots slots width × W_aux))}
         (_hψ0 : IsUnitState ψ0)
         (Q Nv : ℕ)
         (_hNv : shardQueriesPrunedSponge sys P.bounds.toBounds 32 ≤ Nv)
         (output : Digest →
-          SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds ×
+          SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds ×
             (PinnedSpongeAns fslots slots width × W_aux) →
           ByteArray × ByteArray)
-        [∀ H : SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds →
+        [∀ H : SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds →
             PinnedSpongeAns fslots slots width,
           DecidablePred (fun a =>
             let d := singleFixedRootZkH sys T k.hidingParams
-              CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H
+              Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H
             verifyCompactZkSpongeAccepts P s₀
-              (singleZkSpongeOracle sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds H)
-              (CertiFri.P3.Wire.encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+              (singleZkSpongeOracle sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds H)
+              (Cryptix.CertiFRI.P3.Wire.encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
               (output d a).1 (output d a).2 = true ∧
             ¬ OneShardStatementHoldsFieldPlainFixedZk starkModel sys T
-                (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-                  (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+                (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+                  (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
                   (output d a).1 (output d a).2).preamble)],
         let NT := fixedRootQueriesZk starkModel sys T
-        (1 / (Fintype.card (SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds →
+        (1 / (Fintype.card (SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds →
             PinnedSpongeAns fslots slots width) : ℝ)) *
-          ∑ H : SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds →
+          ∑ H : SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds →
               PinnedSpongeAns fslots slots width,
             measProb (fun a =>
               let d := singleFixedRootZkH sys T k.hidingParams
-                CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H
+                Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H
               verifyCompactZkSpongeAccepts P s₀
-                (singleZkSpongeOracle sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds H)
-                (CertiFri.P3.Wire.encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+                (singleZkSpongeOracle sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds H)
+                (Cryptix.CertiFRI.P3.Wire.encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
                 (output d a).1 (output d a).2 = true ∧
               ¬ OneShardStatementHoldsFieldPlainFixedZk starkModel sys T
-                  (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-                    (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+                  (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+                    (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
                     (output d a).1 (output d a).2).preamble)
               (runWithOracle H (advU (singleFixedRootZkH sys T k.hidingParams
-                  CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H))
+                  Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H))
                 (permOracleV pinnedOpY) ψ0 Q) ≤
           24 * ((Q + Nv + 2 * NT : ℕ) : ℝ) ^ 2 / (2 : ℝ) ^ 128 +
             96 * ((Q + Nv + 2 * NT : ℕ) : ℝ) ^ 3 / (2 : ℝ) ^ 256 +
@@ -2995,69 +2995,69 @@ traces `(hT, hRoot)`, yielding `≤ (7 / 8) * ((Q + Nv + 2 * NT)^2 / 2^123)` whe
 `(Q + Nv + 2 * NT)^2 ≤ 2^123`. -/
 theorem outerCompactZk_outerZkKeyCheckPinnedVk_stdQro61_5
     {profile : String} {key : ByteArray}
-    {k : CertiFri.P3.Wire.ZkKey} {sys : System Goldilocks Digest}
+    {k : Cryptix.CertiFRI.P3.Wire.ZkKey} {sys : System Goldilocks Digest}
     {T : FixedKeygen.FixedTrace Goldilocks}
     (hk : Ix.Cert.MultiStark.OuterCompact.outerZkKeyCheckPinnedVk profile key = true)
-    (hdec : CertiFri.P3.Wire.decodeZkKey key = some k)
+    (hdec : Cryptix.CertiFRI.P3.Wire.decodeZkKey key = some k)
     (hsys : k.toSystem = some sys)
     (hT : KeyChecks.fixedTraceOk (ZkKeyChecks.zkFixedView sys) T = true)
-    (hRoot : k.key.preprocessedCommit = some #[CertiFri.P3.KeygenZk.fixedRootZk sys T]) :
+    (hRoot : k.key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.KeygenZk.fixedRootZk sys T]) :
     ∃ P pre,
       Ix.Cert.MultiStark.OuterCompact.outerProfile true profile = some P ∧
       Ix.Cert.MultiStark.OuterCompact.outerHidingPreset profile = some pre ∧
-      CertiFri.P3.KeygenZk.zkKeyWith k (CertiFri.P3.KeygenZk.fixedRootZk sys T) = k ∧
+      Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k (Cryptix.CertiFRI.P3.KeygenZk.fixedRootZk sys T) = k ∧
       ∀ (s₀ : Digest) (fslots slots width : ℕ)
         (_hfslots : defaultTensorChallengeCap ≤ fslots)
         (_hslots : sys.fri.numQueries + 1 ≤ slots)
         (_hwidth : 32 ≤ width)
         {W_aux : Type} [Fintype W_aux]
         {advU : Digest → ℕ →
-          QState (SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds ×
+          QState (SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds ×
             (PinnedSpongeAns fslots slots width × W_aux)) →
-          QState (SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds ×
+          QState (SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds ×
             (PinnedSpongeAns fslots slots width × W_aux))}
         (_hAdvU : ∀ d j, IsUnitary (advU d j))
-        {ψ0 : QState (SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds ×
+        {ψ0 : QState (SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds ×
           (PinnedSpongeAns fslots slots width × W_aux))}
         (_hψ0 : IsUnitState ψ0)
         {Q Nv : ℕ}
         (_hQ : (Q + Nv + 2 * fixedRootQueriesZk starkModel sys T) ^ 2 ≤ 2 ^ 123)
         (_hNv : shardQueriesPrunedSponge sys P.bounds.toBounds 32 ≤ Nv)
         (output : Digest →
-          SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds ×
+          SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds ×
             (PinnedSpongeAns fslots slots width × W_aux) →
           ByteArray × ByteArray)
-        [∀ H : SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds →
+        [∀ H : SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds →
             PinnedSpongeAns fslots slots width,
           DecidablePred (fun a =>
             let d := singleFixedRootZkH sys T k.hidingParams
-              CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H
+              Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H
             verifyCompactZkSpongeAccepts P s₀
-              (singleZkSpongeOracle sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds H)
-              (CertiFri.P3.Wire.encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+              (singleZkSpongeOracle sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds H)
+              (Cryptix.CertiFRI.P3.Wire.encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
               (output d a).1 (output d a).2 = true ∧
             ¬ OneShardStatementHoldsFieldPlainFixedZk starkModel sys T
-                (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-                  (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+                (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+                  (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
                   (output d a).1 (output d a).2).preamble)],
         let NT := fixedRootQueriesZk starkModel sys T
-        (1 / (Fintype.card (SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds →
+        (1 / (Fintype.card (SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds →
             PinnedSpongeAns fslots slots width) : ℝ)) *
-          ∑ H : SingleZkSpongeQuery sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds →
+          ∑ H : SingleZkSpongeQuery sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds →
               PinnedSpongeAns fslots slots width,
             measProb (fun a =>
               let d := singleFixedRootZkH sys T k.hidingParams
-                CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H
+                Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H
               verifyCompactZkSpongeAccepts P s₀
-                (singleZkSpongeOracle sys k.hidingParams CertiFri.P3.DomainSep.saltLen P.bounds.toBounds H)
-                (CertiFri.P3.Wire.encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+                (singleZkSpongeOracle sys k.hidingParams Cryptix.CertiFRI.P3.DomainSep.saltLen P.bounds.toBounds H)
+                (Cryptix.CertiFRI.P3.Wire.encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
                 (output d a).1 (output d a).2 = true ∧
               ¬ OneShardStatementHoldsFieldPlainFixedZk starkModel sys T
-                  (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-                    (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+                  (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+                    (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
                     (output d a).1 (output d a).2).preamble)
               (runWithOracle H (advU (singleFixedRootZkH sys T k.hidingParams
-                  CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H))
+                  Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk P.bounds.toBounds H))
                 (permOracleV pinnedOpY) ψ0 Q) ≤
           (7 / 8 : ℝ) * (((Q + Nv + 2 * NT : ℝ) ^ 2) / (2 : ℝ) ^ 123) := by
   obtain ⟨P, pre, hP, hpre, hchk⟩ :=
@@ -3210,73 +3210,73 @@ section AxiomAudit
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.ep1V6Hop4_stdQro64_uncond_sub_one
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.verifyBytesPinned_soundness_v6_553_keyed_133_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.verifyBytesPinned_soundness_v6_553_keyed_133_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.verifyBytesPinned_soundness_v6_553_keyed_133_bounded
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.verifyBytesPinned_soundness_v6_553_keyed_133_bounded
 
-/-- info: 'CertiFri.P3.VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Balanced_keyed_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Balanced_keyed_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Balanced_keyed_checked
+#print axioms Cryptix.CertiFRI.P3.VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Balanced_keyed_checked
 
-/-- info: 'CertiFri.P3.VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Balanced_keyed_133_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Balanced_keyed_133_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Balanced_keyed_133_bounded
+#print axioms Cryptix.CertiFRI.P3.VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Balanced_keyed_133_bounded
 
-/-- info: 'CertiFri.P3.VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Fast_keyed_133_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Fast_keyed_133_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Fast_keyed_133_bounded
+#print axioms Cryptix.CertiFRI.P3.VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Fast_keyed_133_bounded
 
-/-- info: 'CertiFri.P3.VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Compact_keyed_133_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Compact_keyed_133_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Compact_keyed_133_bounded
+#print axioms Cryptix.CertiFRI.P3.VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Compact_keyed_133_bounded
 
-/-- info: 'CertiFri.Qrom.compInDomain_batchComp_of_accepts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.Qrom.compInDomain_batchComp_of_accepts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.Qrom.compInDomain_batchComp_of_accepts
+#print axioms Cryptix.CertiFRI.Qrom.compInDomain_batchComp_of_accepts
 
-/-- info: 'CertiFri.Qrom.stdQro_verifyBatchPinned_concrete_uncond_of_pinPcsStep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.Qrom.stdQro_verifyBatchPinned_concrete_uncond_of_pinPcsStep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.Qrom.stdQro_verifyBatchPinned_concrete_uncond_of_pinPcsStep
+#print axioms Cryptix.CertiFRI.Qrom.stdQro_verifyBatchPinned_concrete_uncond_of_pinPcsStep
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.stdQroFull_verifyBatchTensorPinned_v6_uncond_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.stdQroFull_verifyBatchTensorPinned_v6_uncond_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.stdQroFull_verifyBatchTensorPinned_v6_uncond_checked
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.stdQroFull_verifyBatchTensorPinned_v6_uncond_checked
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.stdQro61_5_verifyBatchTensorPinned_v6_uncond_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro61_5_verifyBatchTensorPinned_v6_uncond_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.stdQro61_5_verifyBatchTensorPinned_v6_uncond_checked
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro61_5_verifyBatchTensorPinned_v6_uncond_checked
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.stdQro61_verifyBatchTensorPinned_v6_uncond_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro61_verifyBatchTensorPinned_v6_uncond_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.stdQro61_verifyBatchTensorPinned_v6_uncond_checked
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro61_verifyBatchTensorPinned_v6_uncond_checked
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.stdQroFull_verifyBatchTensorMultiArityPinned_ep1_uncond_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.stdQroFull_verifyBatchTensorMultiArityPinned_ep1_uncond_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.stdQroFull_verifyBatchTensorMultiArityPinned_ep1_uncond_checked
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.stdQroFull_verifyBatchTensorMultiArityPinned_ep1_uncond_checked
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.stdQroFull_verifyBatchTensorMultiArityPinned_ep1Fast_uncond_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.stdQroFull_verifyBatchTensorMultiArityPinned_ep1Fast_uncond_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.stdQroFull_verifyBatchTensorMultiArityPinned_ep1Fast_uncond_checked
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.stdQroFull_verifyBatchTensorMultiArityPinned_ep1Fast_uncond_checked
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.stdQroFull_verifyBatchTensorMultiArityPinned_ep1Compact_uncond_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.stdQroFull_verifyBatchTensorMultiArityPinned_ep1Compact_uncond_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.stdQroFull_verifyBatchTensorMultiArityPinned_ep1Compact_uncond_checked
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.stdQroFull_verifyBatchTensorMultiArityPinned_ep1Compact_uncond_checked
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorPinned_v6_concrete_uncond_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro64_verifyBatchTensorPinned_v6_concrete_uncond_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorPinned_v6_concrete_uncond_checked
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro64_verifyBatchTensorPinned_v6_concrete_uncond_checked
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1_concrete_uncond_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1_concrete_uncond_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1_concrete_uncond_checked
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1_concrete_uncond_checked
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1Fast_concrete_uncond_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1Fast_concrete_uncond_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1Fast_concrete_uncond_checked
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1Fast_concrete_uncond_checked
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1Compact_concrete_uncond_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1Compact_concrete_uncond_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1Compact_concrete_uncond_checked
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1Compact_concrete_uncond_checked
 
 /-- info: 'Ix.Cert.Security.innerV6_keyOk_fixedKeygenBase_stdQroFull' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
@@ -3342,53 +3342,53 @@ section AxiomAudit
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Security.outerCompactZk_outerZkKeyCheckPinnedVk_stdQro61_5
 
-/-- info: 'CertiFri.Qrom.stdQro_verifyBatchPinned_fixedKeygenBase_concrete_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.Qrom.stdQro_verifyBatchPinned_fixedKeygenBase_concrete_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.Qrom.stdQro_verifyBatchPinned_fixedKeygenBase_concrete_uncond
+#print axioms Cryptix.CertiFRI.Qrom.stdQro_verifyBatchPinned_fixedKeygenBase_concrete_uncond
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.stdQro61_5_verifyBatchTensorPinned_v6_fixedKeygenBase_keyChecksPinnedImported' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro61_5_verifyBatchTensorPinned_v6_fixedKeygenBase_keyChecksPinnedImported' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.stdQro61_5_verifyBatchTensorPinned_v6_fixedKeygenBase_keyChecksPinnedImported
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro61_5_verifyBatchTensorPinned_v6_fixedKeygenBase_keyChecksPinnedImported
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1_fixedKeygen_uncond_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1_fixedKeygen_uncond_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1_fixedKeygen_uncond_checked
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1_fixedKeygen_uncond_checked
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.stdQro61_5_verifyCompactSingle_imported_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro61_5_verifyCompactSingle_imported_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.stdQro61_5_verifyCompactSingle_imported_checked
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro61_5_verifyCompactSingle_imported_checked
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.stdQro61_5_verifyCompactSingle_noFixed_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro61_5_verifyCompactSingle_noFixed_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.stdQro61_5_verifyCompactSingle_noFixed_checked
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro61_5_verifyCompactSingle_noFixed_checked
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.stdQro64_verifySingleMulti_compact400KBBalanced_fixedKeygen_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro64_verifySingleMulti_compact400KBBalanced_fixedKeygen_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.stdQro64_verifySingleMulti_compact400KBBalanced_fixedKeygen_uncond
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro64_verifySingleMulti_compact400KBBalanced_fixedKeygen_uncond
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.stdQro64_verifySingleMulti_compact400KBFast_fixedKeygen_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro64_verifySingleMulti_compact400KBFast_fixedKeygen_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.stdQro64_verifySingleMulti_compact400KBFast_fixedKeygen_uncond
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro64_verifySingleMulti_compact400KBFast_fixedKeygen_uncond
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.stdQro64_verifySingleMulti_ultraCompact400KBZk_fixedKeygen_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro64_verifySingleMulti_ultraCompact400KBZk_fixedKeygen_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.stdQro64_verifySingleMulti_ultraCompact400KBZk_fixedKeygen_uncond
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro64_verifySingleMulti_ultraCompact400KBZk_fixedKeygen_uncond
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.stdQro61_5_verifyCompactZk_imported_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro61_5_verifyCompactZk_imported_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.stdQro61_5_verifyCompactZk_imported_checked
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro61_5_verifyCompactZk_imported_checked
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.stdQro64_verifySingleMultiZk_compact400KBBalanced_fixedKeygen_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro64_verifySingleMultiZk_compact400KBBalanced_fixedKeygen_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.stdQro64_verifySingleMultiZk_compact400KBBalanced_fixedKeygen_uncond
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro64_verifySingleMultiZk_compact400KBBalanced_fixedKeygen_uncond
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.stdQro64_verifySingleMultiZk_compact400KBFast_fixedKeygen_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro64_verifySingleMultiZk_compact400KBFast_fixedKeygen_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.stdQro64_verifySingleMultiZk_compact400KBFast_fixedKeygen_uncond
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro64_verifySingleMultiZk_compact400KBFast_fixedKeygen_uncond
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.stdQro64_verifySingleMultiZk_ultraCompact400KBZk_fixedKeygen_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro64_verifySingleMultiZk_ultraCompact400KBZk_fixedKeygen_uncond' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs(whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.stdQro64_verifySingleMultiZk_ultraCompact400KBZk_fixedKeygen_uncond
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.stdQro64_verifySingleMultiZk_ultraCompact400KBZk_fixedKeygen_uncond
 
 end AxiomAudit
 

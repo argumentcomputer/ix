@@ -1,11 +1,11 @@
 import Ix.Cert.ProgramBridge.OuterTiling2FixedRoot
-import CertiFriP3.KeygenZk
+import Cryptix.CertiFRI.P3.KeygenZk
 
 set_option autoImplicit false
 
 /-! # Coset-factored streaming `v6-zk` fixed-trace root & equivalence (`FixedRootStreamZk`)
 
-`CertiFri.P3.KeygenZk.fixedRootZk sys T` commits to the fixed traces of a `v6-zk` hiding key by
+`Cryptix.CertiFRI.P3.KeygenZk.fixedRootZk sys T` commits to the fixed traces of a `v6-zk` hiding key by
 extending every preprocessed matrix to blowup `2 ^ (sys.fri.logBlowup + 1)` (twice the height of a
 transparent key) and appending one public salt column `KeygenZk.preprocessedSalt h j` to each
 active height group `h` before hashing under `DomainSep.v6ZkBatch`.
@@ -24,8 +24,8 @@ active height group `h` before hashing under `DomainSep.v6ZkBatch`.
 
 namespace Ix.Cert.ProgramBridge.FixedRootStreamZk
 
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.Merkle CertiFri.P3.FixedKeygen
-open CertiFri.P3.KeygenZk CertiFri.P3.DomainSep
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Merkle Cryptix.CertiFRI.P3.FixedKeygen
+open Cryptix.CertiFRI.P3.KeygenZk Cryptix.CertiFRI.P3.DomainSep
 open Ix.Cert.ProgramBridge.FixedRootStream
 
 /-- Push one little-endian 64-bit word (exact match to `Goldilocks.pushBytes`). -/
@@ -165,7 +165,7 @@ private theorem flatMap_filterMap_eq {α β γ : Type} (l : List α)
   | cons a rest ih =>
     cases hf : f a <;> simp [List.filterMap_cons, hf, ih]
 
-/-! ## Equivalence to `CertiFri.P3.KeygenZk.fixedRootZk` -/
+/-! ## Equivalence to `Cryptix.CertiFRI.P3.KeygenZk.fixedRootZk` -/
 
 private theorem packRowBytes_eq_rowBytes (cols : Array ByteArray) (r : Nat)
     (row : Array Goldilocks) (hsz : cols.size = row.size)
@@ -657,7 +657,7 @@ private theorem foldZkSubtree_eq_nodeFrom (H : MerkleHasher (Goldilocks ⊕ Doma
       simp only [lvlGet, hs, Option.getD_some] at hg
       simp [hh, hg]
 
-/-- **Main Theorem:** `fixedRootZkStreamed` equals `CertiFri.P3.KeygenZk.fixedRootZk` for every
+/-- **Main Theorem:** `fixedRootZkStreamed` equals `Cryptix.CertiFRI.P3.KeygenZk.fixedRootZk` for every
 `StreamPar` and every `logBlowup` (including `lb ∈ {4, 5, 6}`). -/
 theorem fixedRootZkStreamed_eq {D : Type} (p : StreamPar) {sys : System Goldilocks D}
     {T : FixedTrace Goldilocks} {logRows : Nat → Nat} {col : Nat → Nat → Array Goldilocks}

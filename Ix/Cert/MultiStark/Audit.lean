@@ -21,14 +21,14 @@ zero `bv_decide`, zero custom axioms).
 
 -- Gap 1a: Goldilocks field model & WellFormed
 /--
-info: Ix.Cert.MultiStark.goldilocksFieldModel : CertiFri.Exec.FieldModel CertiFri.P3.Goldilocks CertiFri.P3.GoldilocksExt3
+info: Ix.Cert.MultiStark.goldilocksFieldModel : Cryptix.CertiFRI.Exec.FieldModel Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.GoldilocksExt3
   Ix.Cert.MultiStark.K
 -/
 #guard_msgs in #check @Ix.Cert.MultiStark.goldilocksFieldModel
 /--
-info: Ix.Cert.MultiStark.goldilocksWellFormed : ∀ (params : CertiFri.FriParams) (shape : CertiFri.Fri.ClaimShape),
-  CertiFri.Fri.logMaxHeight params.logBlowup shape ≤ 32 →
-    CertiFri.Exec.WellFormed Ix.Cert.MultiStark.goldilocksFieldModel params shape
+info: Ix.Cert.MultiStark.goldilocksWellFormed : ∀ (params : Cryptix.CertiFRI.FriParams) (shape : Cryptix.CertiFRI.Fri.ClaimShape),
+  Cryptix.CertiFRI.Fri.logMaxHeight params.logBlowup shape ≤ 32 →
+    Cryptix.CertiFRI.Exec.WellFormed Ix.Cert.MultiStark.goldilocksFieldModel params shape
 -/
 #guard_msgs in #check @Ix.Cert.MultiStark.goldilocksWellFormed
 /-- info: 'Ix.Cert.MultiStark.goldilocksWellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -37,31 +37,31 @@ info: Ix.Cert.MultiStark.goldilocksWellFormed : ∀ (params : CertiFri.FriParams
 -- BLAKE3 pure-specification parity (plain mode only; the keyed `derive_key` hashers of v6 are not covered)
 /--
 info: Ix.Cert.MultiStark.blake3_eq_pure : ∀ (bytes : ByteArray),
-  CertiFri.P3.blake3 bytes = { data := (Blake3.Pure.digest bytes.data.toList).toArray }
+  Cryptix.CertiFRI.P3.blake3 bytes = { data := (Blake3.Pure.digest bytes.data.toList).toArray }
 -/
 #guard_msgs in #check @Ix.Cert.MultiStark.blake3_eq_pure
 /--
-info: Ix.Cert.MultiStark.hashPair_eq_pure : ∀ (a b : CertiFri.P3.Digest),
-  (CertiFri.P3.Blake3.hashPair a b).toBytes =
+info: Ix.Cert.MultiStark.hashPair_eq_pure : ∀ (a b : Cryptix.CertiFRI.P3.Digest),
+  (Cryptix.CertiFRI.P3.Blake3.hashPair a b).toBytes =
     { data := (Blake3.Pure.digest (a.toBytes ++ b.toBytes).data.toList).toArray }
 -/
 #guard_msgs in #check @Ix.Cert.MultiStark.hashPair_eq_pure
 /--
-info: Ix.Cert.MultiStark.baseHasher_hashRows_eq_pure : ∀ (row : Array CertiFri.P3.Goldilocks),
-  (CertiFri.P3.baseHasher.hashRows row).toBytes =
-    { data := (Blake3.Pure.digest (CertiFri.P3.Hashers.rowBytes row).data.toList).toArray }
+info: Ix.Cert.MultiStark.baseHasher_hashRows_eq_pure : ∀ (row : Array Cryptix.CertiFRI.P3.Goldilocks),
+  (Cryptix.CertiFRI.P3.baseHasher.hashRows row).toBytes =
+    { data := (Blake3.Pure.digest (Cryptix.CertiFRI.P3.Hashers.rowBytes row).data.toList).toArray }
 -/
 #guard_msgs in #check @Ix.Cert.MultiStark.baseHasher_hashRows_eq_pure
 /--
-info: Ix.Cert.MultiStark.extHasher_hashRows_eq_pure : ∀ (row : Array CertiFri.P3.GoldilocksExt),
-  (CertiFri.P3.extHasher.hashRows row).toBytes =
-    { data := (Blake3.Pure.digest (CertiFri.P3.Hashers.extRowBytes row).data.toList).toArray }
+info: Ix.Cert.MultiStark.extHasher_hashRows_eq_pure : ∀ (row : Array Cryptix.CertiFRI.P3.GoldilocksExt),
+  (Cryptix.CertiFRI.P3.extHasher.hashRows row).toBytes =
+    { data := (Blake3.Pure.digest (Cryptix.CertiFRI.P3.Hashers.extRowBytes row).data.toList).toArray }
 -/
 #guard_msgs in #check @Ix.Cert.MultiStark.extHasher_hashRows_eq_pure
 /--
-info: Ix.Cert.MultiStark.ext3Hasher_hashRows_eq_pure : ∀ (row : Array CertiFri.P3.GoldilocksExt3),
-  (CertiFri.P3.ext3Hasher.hashRows row).toBytes =
-    { data := (Blake3.Pure.digest (CertiFri.P3.Hashers.ext3RowBytes row).data.toList).toArray }
+info: Ix.Cert.MultiStark.ext3Hasher_hashRows_eq_pure : ∀ (row : Array Cryptix.CertiFRI.P3.GoldilocksExt3),
+  (Cryptix.CertiFRI.P3.ext3Hasher.hashRows row).toBytes =
+    { data := (Blake3.Pure.digest (Cryptix.CertiFRI.P3.Hashers.ext3RowBytes row).data.toList).toArray }
 -/
 #guard_msgs in #check @Ix.Cert.MultiStark.ext3Hasher_hashRows_eq_pure
 /-- info: 'Ix.Cert.MultiStark.blake3_eq_pure' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -80,65 +80,65 @@ info: Ix.Cert.MultiStark.ext3Hasher_hashRows_eq_pure : ∀ (row : Array CertiFri
 info: @Ix.Cert.MultiStark.fractionLE_projectQueryIndex : ∀ {M h : ℕ},
   h ≤ M →
     ∀ {P : Fin (2 ^ h) → Prop} {ε : ℝ},
-      CertiFri.Oracle.FractionLE P ε →
-        CertiFri.Oracle.FractionLE (fun x => P (Ix.Cert.MultiStark.projectQueryIndex x)) ε
+      Cryptix.CertiFRI.Oracle.FractionLE P ε →
+        Cryptix.CertiFRI.Oracle.FractionLE (fun x => P (Ix.Cert.MultiStark.projectQueryIndex x)) ε
 -/
 #guard_msgs in #check @Ix.Cert.MultiStark.fractionLE_projectQueryIndex
 /--
 info: @Ix.Cert.MultiStark.settles_of_depends_on_digests : ∀ {Msg : Type} {Chal : ℕ → Type} {T D : Type}
-  [inst : DecidableEq (CertiFri.Oracle.FSQuery Msg Chal (CertiFri.Oracle.HashQuery T D))] {Msg₂ : Type}
+  [inst : DecidableEq (Cryptix.CertiFRI.Oracle.FSQuery Msg Chal (Cryptix.CertiFRI.Oracle.HashQuery T D))] {Msg₂ : Type}
   (digestsOf : ℕ → Msg → List D) (r : ℕ)
-  (interp : CertiFri.Oracle.Log (CertiFri.Oracle.MerkleAnswer Msg Chal T D) → ℕ → Msg → Msg₂),
-  (∀ (l₁ l₂ : CertiFri.Oracle.Log (CertiFri.Oracle.MerkleAnswer Msg Chal T D)) (j : ℕ) (m : Msg),
+  (interp : Cryptix.CertiFRI.Oracle.Log (Cryptix.CertiFRI.Oracle.MerkleAnswer Msg Chal T D) → ℕ → Msg → Msg₂),
+  (∀ (l₁ l₂ : Cryptix.CertiFRI.Oracle.Log (Cryptix.CertiFRI.Oracle.MerkleAnswer Msg Chal T D)) (j : ℕ) (m : Msg),
       r ≤ j → interp l₁ j m = interp l₂ j m) →
-    (∀ (l₁ l₂ : CertiFri.Oracle.Log (CertiFri.Oracle.MerkleAnswer Msg Chal T D)) (j : ℕ) (m : Msg),
+    (∀ (l₁ l₂ : Cryptix.CertiFRI.Oracle.Log (Cryptix.CertiFRI.Oracle.MerkleAnswer Msg Chal T D)) (j : ℕ) (m : Msg),
         j < r →
           (∀ root ∈ digestsOf j m,
-              ∀ (dims : Array CertiFri.Dimensions) (index : ℕ) (rows : Array (Array T)),
-                CertiFri.Oracle.Opens l₁ root dims index rows ↔ CertiFri.Oracle.Opens l₂ root dims index rows) →
+              ∀ (dims : Array Cryptix.CertiFRI.Dimensions) (index : ℕ) (rows : Array (Array T)),
+                Cryptix.CertiFRI.Oracle.Opens l₁ root dims index rows ↔ Cryptix.CertiFRI.Oracle.Opens l₂ root dims index rows) →
             interp l₁ j m = interp l₂ j m) →
-      CertiFri.Oracle.Settles interp (CertiFri.Oracle.Hit digestsOf r)
+      Cryptix.CertiFRI.Oracle.Settles interp (Cryptix.CertiFRI.Oracle.Hit digestsOf r)
 -/
 #guard_msgs in #check @Ix.Cert.MultiStark.settles_of_depends_on_digests
 /--
 info: @Ix.Cert.MultiStark.soundness_dynamic_rom : ∀ {Msg Msg₂ : Type} {Chal : ℕ → Type} {T D : Type}
-  [inst : DecidableEq (CertiFri.Oracle.FSQuery Msg Chal (CertiFri.Oracle.HashQuery T D))]
+  [inst : DecidableEq (Cryptix.CertiFRI.Oracle.FSQuery Msg Chal (Cryptix.CertiFRI.Oracle.HashQuery T D))]
   [inst_1 : (i : ℕ) → Fintype (Chal i)] [∀ (i : ℕ), Nonempty (Chal i)] [inst_3 : Fintype D] [Nonempty D] {α β : Type}
   {r M : ℕ} {digestsOf : ℕ → Msg → List D},
-  (∀ (x : CertiFri.Oracle.FSQuery Msg Chal (CertiFri.Oracle.HashQuery T D)),
-      (CertiFri.Oracle.chalDigests digestsOf r x).length ≤ M) →
-    ∀ {doomed : (i : ℕ) → CertiFri.Oracle.Transcript Msg₂ Chal i → Prop}
-      {interp : CertiFri.Oracle.Log (CertiFri.Oracle.MerkleAnswer Msg Chal T D) → ℕ → Msg → Msg₂} {ε : ℕ → ℝ}
+  (∀ (x : Cryptix.CertiFRI.Oracle.FSQuery Msg Chal (Cryptix.CertiFRI.Oracle.HashQuery T D)),
+      (Cryptix.CertiFRI.Oracle.chalDigests digestsOf r x).length ≤ M) →
+    ∀ {doomed : (i : ℕ) → Cryptix.CertiFRI.Oracle.Transcript Msg₂ Chal i → Prop}
+      {interp : Cryptix.CertiFRI.Oracle.Log (Cryptix.CertiFRI.Oracle.MerkleAnswer Msg Chal T D) → ℕ → Msg → Msg₂} {ε : ℕ → ℝ}
       {εmax : ℝ},
-      CertiFri.Oracle.RbrSound r doomed ε →
+      Cryptix.CertiFRI.Oracle.RbrSound r doomed ε →
         (∀ i < r, ε i ≤ εmax) →
           0 ≤ εmax →
-            doomed 0 CertiFri.Oracle.Transcript.nil →
-              CertiFri.Oracle.Settles interp (CertiFri.Oracle.Hit digestsOf r) →
-                ∀ {adv : CertiFri.Oracle.OracleComp (CertiFri.Oracle.MerkleAnswer Msg Chal T D) α} {Q : ℕ},
+            doomed 0 Cryptix.CertiFRI.Oracle.Transcript.nil →
+              Cryptix.CertiFRI.Oracle.Settles interp (Cryptix.CertiFRI.Oracle.Hit digestsOf r) →
+                ∀ {adv : Cryptix.CertiFRI.Oracle.OracleComp (Cryptix.CertiFRI.Oracle.MerkleAnswer Msg Chal T D) α} {Q : ℕ},
                   adv.QueryBound Q →
                     ∀ (msgs : α → ℕ → Msg)
                       {rest :
-                        α × CertiFri.Oracle.Transcript Msg Chal r →
-                          CertiFri.Oracle.OracleComp (CertiFri.Oracle.MerkleAnswer Msg Chal T D) β}
+                        α × Cryptix.CertiFRI.Oracle.Transcript Msg Chal r →
+                          Cryptix.CertiFRI.Oracle.OracleComp (Cryptix.CertiFRI.Oracle.MerkleAnswer Msg Chal T D) β}
                       {R : ℕ},
-                      (∀ (out : α × CertiFri.Oracle.Transcript Msg Chal r), (rest out).QueryBound R) →
-                        ∀ {E : β → CertiFri.Oracle.Log (CertiFri.Oracle.MerkleAnswer Msg Chal T D) → Prop},
-                          (∀ (out : α × CertiFri.Oracle.Transcript Msg Chal r)
-                              (l : CertiFri.Oracle.Log (CertiFri.Oracle.FSAnswer Chal fun x => D)) (b : β)
-                              (l' : CertiFri.Oracle.Log (CertiFri.Oracle.MerkleAnswer Msg Chal T D)),
-                              (CertiFri.Oracle.fsExperiment r adv msgs).Outcome [] out l →
+                      (∀ (out : α × Cryptix.CertiFRI.Oracle.Transcript Msg Chal r), (rest out).QueryBound R) →
+                        ∀ {E : β → Cryptix.CertiFRI.Oracle.Log (Cryptix.CertiFRI.Oracle.MerkleAnswer Msg Chal T D) → Prop},
+                          (∀ (out : α × Cryptix.CertiFRI.Oracle.Transcript Msg Chal r)
+                              (l : Cryptix.CertiFRI.Oracle.Log (Cryptix.CertiFRI.Oracle.FSAnswer Chal fun x => D)) (b : β)
+                              (l' : Cryptix.CertiFRI.Oracle.Log (Cryptix.CertiFRI.Oracle.MerkleAnswer Msg Chal T D)),
+                              (Cryptix.CertiFRI.Oracle.fsExperiment r adv msgs).Outcome [] out l →
                                 (rest out).Outcome l b l' →
                                   E b l' →
-                                    ¬CertiFri.Oracle.HasBad (CertiFri.Oracle.Hit digestsOf r) l' →
-                                      ¬doomed r (CertiFri.Oracle.Transcript.mapIdx (interp l') out.2)) →
-                            CertiFri.Oracle.OracleComp.prob E ((CertiFri.Oracle.fsExperiment r adv msgs).bind rest) [] ≤
+                                    ¬Cryptix.CertiFRI.Oracle.HasBad (Cryptix.CertiFRI.Oracle.Hit digestsOf r) l' →
+                                      ¬doomed r (Cryptix.CertiFRI.Oracle.Transcript.mapIdx (interp l') out.2)) →
+                            Cryptix.CertiFRI.Oracle.OracleComp.prob E ((Cryptix.CertiFRI.Oracle.fsExperiment r adv msgs).bind rest) [] ≤
                               (↑Q + ↑r + ↑R) * εmax + ↑(max M 3 + 3) * (↑Q + ↑r + ↑R) ^ 2 / (4 * ↑(Fintype.card D))
 -/
 #guard_msgs in #check @Ix.Cert.MultiStark.soundness_dynamic_rom
 /--
 info: Ix.Cert.MultiStark.fractionLE_zeta_in_domain_or_shift : ∀ (D : Finset Ix.Cert.MultiStark.K) {g : Ix.Cert.MultiStark.K},
-  g ≠ 0 → CertiFri.Oracle.FractionLE (fun ζ => ζ ∈ D ∨ ζ * g ∈ D) (2 * ↑D.card / ↑(Fintype.card Ix.Cert.MultiStark.K))
+  g ≠ 0 → Cryptix.CertiFRI.Oracle.FractionLE (fun ζ => ζ ∈ D ∨ ζ * g ∈ D) (2 * ↑D.card / ↑(Fintype.card Ix.Cert.MultiStark.K))
 -/
 #guard_msgs in #check @Ix.Cert.MultiStark.fractionLE_zeta_in_domain_or_shift
 /--
@@ -147,7 +147,7 @@ info: Ix.Cert.MultiStark.fractionLE_zeta_ood : ∀ (D : Finset Ix.Cert.MultiStar
     ∀ {P : Polynomial Ix.Cert.MultiStark.K} {d : ℕ},
       P ≠ 0 →
         P.natDegree ≤ d →
-          CertiFri.Oracle.FractionLE (fun ζ => (ζ ∈ D ∨ ζ * g ∈ D) ∨ Polynomial.eval ζ P = 0)
+          Cryptix.CertiFRI.Oracle.FractionLE (fun ζ => (ζ ∈ D ∨ ζ * g ∈ D) ∨ Polynomial.eval ζ P = 0)
             (↑(2 * D.card + d) / ↑(Fintype.card Ix.Cert.MultiStark.K))
 -/
 #guard_msgs in #check @Ix.Cert.MultiStark.fractionLE_zeta_ood
@@ -157,7 +157,7 @@ info: @Ix.Cert.MultiStark.fractionLE_logup_beta : ∀ {α : Type u_1} [Decidable
   m₀ ∈ S →
     w m₀ ≠ 0 →
       (∀ m' ∈ S, m' ≠ m₀ → fp m' ≠ fp m₀) →
-        CertiFri.Oracle.FractionLE (fun β => (∀ m ∈ S, β + fp m ≠ 0) ∧ ∑ m ∈ S, w m * (β + fp m)⁻¹ = 0)
+        Cryptix.CertiFRI.Oracle.FractionLE (fun β => (∀ m ∈ S, β + fp m ≠ 0) ∧ ∑ m ∈ S, w m * (β + fp m)⁻¹ = 0)
           (↑(S.card - 1) / ↑(Fintype.card Ix.Cert.MultiStark.K))
 -/
 #guard_msgs in #check @Ix.Cert.MultiStark.fractionLE_logup_beta
@@ -169,7 +169,7 @@ info: @Ix.Cert.MultiStark.fractionLE_logup_pair : ∀ {α : Type u_1} [Decidable
       (∀ m ∈ S, (args m).length ≤ maxArity) →
         (∀ m' ∈ S,
             m' ≠ m₀ → Ix.Cert.MultiStark.fingerprintPoly (args m') ≠ Ix.Cert.MultiStark.fingerprintPoly (args m₀)) →
-          CertiFri.Oracle.FractionLE
+          Cryptix.CertiFRI.Oracle.FractionLE
             (fun p =>
               (∀ m ∈ S, p.1 + Ix.Cert.MultiStark.fingerprintEval p.2 (args m) ≠ 0) ∧
                 ∑ m ∈ S, w m * (p.1 + Ix.Cert.MultiStark.fingerprintEval p.2 (args m))⁻¹ = 0)
@@ -191,145 +191,145 @@ info: @Ix.Cert.MultiStark.fractionLE_logup_pair : ∀ {α : Type u_1} [Decidable
 
 -- Gap 3: Unconditional ROM soundness for Plonky3 pruned MMCS
 /--
-info: @Ix.Cert.MultiStark.soundness_pruned_uniqueDecoding : ∀ {F EF D K : Type} [inst : CertiFri.FieldOps F]
-  [inst_1 : CertiFri.FieldOps EF] [inst_2 : CertiFri.TwoAdicOps F] [inst_3 : CertiFri.ExtensionOps F EF]
+info: @Ix.Cert.MultiStark.soundness_pruned_uniqueDecoding : ∀ {F EF D K : Type} [inst : Cryptix.CertiFRI.FieldOps F]
+  [inst_1 : Cryptix.CertiFRI.FieldOps EF] [inst_2 : Cryptix.CertiFRI.TwoAdicOps F] [inst_3 : Cryptix.CertiFRI.ExtensionOps F EF]
   [inst_4 : Field K] [inst_5 : DecidableEq K] [inst_6 : DecidableEq D] [inst_7 : Inhabited D]
-  (m : CertiFri.Exec.FieldModel F EF K) (params : CertiFri.FriParams) (shape : CertiFri.Fri.ClaimShape)
-  (wf : CertiFri.Exec.WellFormed m params shape) [inst_8 : DecidableEq F] [inst_9 : DecidableEq EF]
+  (m : Cryptix.CertiFRI.Exec.FieldModel F EF K) (params : Cryptix.CertiFRI.FriParams) (shape : Cryptix.CertiFRI.Fri.ClaimShape)
+  (wf : Cryptix.CertiFRI.Exec.WellFormed m params shape) [inst_8 : DecidableEq F] [inst_9 : DecidableEq EF]
   [inst_10 : Fintype K] [inst_11 : Fintype D],
-  params.logFinalHeight ≤ CertiFri.Fri.logMaxHeight params.logBlowup shape →
+  params.logFinalHeight ≤ Cryptix.CertiFRI.Fri.logMaxHeight params.logBlowup shape →
     ∀ {δ : ℝ},
       0 ≤ δ →
         2 * δ + (1 / 2) ^ params.logBlowup ≤ 1 →
           ∀ {εmax : ℝ},
-            ↑(CertiFri.Fri.claimRefs params.logBlowup shape).length *
-                    ((1 + δ) * 2 ^ CertiFri.Fri.logMaxHeight params.logBlowup shape) /
+            ↑(Cryptix.CertiFRI.Fri.claimRefs params.logBlowup shape).length *
+                    ((1 + δ) * 2 ^ Cryptix.CertiFRI.Fri.logMaxHeight params.logBlowup shape) /
                   ↑(Fintype.card K) ≤
                 εmax →
-              (1 + δ) * 2 ^ CertiFri.Fri.logMaxHeight params.logBlowup shape / ↑(Fintype.card K) /
+              (1 + δ) * 2 ^ Cryptix.CertiFRI.Fri.logMaxHeight params.logBlowup shape / ↑(Fintype.card K) /
                     2 ^ params.commitPowBits ≤
                   εmax →
                 (1 - δ) ^ params.numQueries / 2 ^ params.queryPowBits ≤ εmax →
-                  ∀ {A : Type u_1} {adv : CertiFri.Oracle.OracleComp (CertiFri.Exec.OracleAnswer m params shape wf) A}
+                  ∀ {A : Type u_1} {adv : Cryptix.CertiFRI.Oracle.OracleComp (Cryptix.CertiFRI.Exec.OracleAnswer m params shape wf) A}
                     {Q : ℕ},
                     adv.QueryBound Q →
                       ∀ (attempt : A → Ix.Cert.MultiStark.PrunedAttempt F EF D),
-                        CertiFri.Oracle.OracleComp.prob
+                        Cryptix.CertiFRI.Oracle.OracleComp.prob
                             (fun res l =>
                               (∃ f,
                                   (∀
                                       (x :
-                                        CertiFri.Oracle.FSQuery (CertiFri.Exec.RawMsg F EF D)
-                                          (CertiFri.PcsRbr.GrindChal (CertiFri.Exec.powBits params shape)
-                                            (CertiFri.PcsRbr.Chal (CertiFri.Exec.modelParams m params shape wf).ldt
-                                              (CertiFri.Exec.modelParams m params shape wf).queries))
-                                          (CertiFri.Oracle.HashQuery K D))
-                                      (y : CertiFri.Exec.OracleAnswer m params shape wf x),
+                                        Cryptix.CertiFRI.Oracle.FSQuery (Cryptix.CertiFRI.Exec.RawMsg F EF D)
+                                          (Cryptix.CertiFRI.PcsRbr.GrindChal (Cryptix.CertiFRI.Exec.powBits params shape)
+                                            (Cryptix.CertiFRI.PcsRbr.Chal (Cryptix.CertiFRI.Exec.modelParams m params shape wf).ldt
+                                              (Cryptix.CertiFRI.Exec.modelParams m params shape wf).queries))
+                                          (Cryptix.CertiFRI.Oracle.HashQuery K D))
+                                      (y : Cryptix.CertiFRI.Exec.OracleAnswer m params shape wf x),
                                       List.dlookup x l = some y → f x = y) ∧
                                     Ix.Cert.MultiStark.acceptsPruned m params shape wf f (attempt res.1) = true) ∧
-                                CertiFri.PcsRbr.ClaimsFail (CertiFri.Exec.modelParams m params shape wf).ldt
-                                  (CertiFri.Exec.modelParams m params shape wf).shift (1 - δ)
-                                  ((CertiFri.Exec.modelParams m params shape wf).claims
-                                    (CertiFri.Exec.view m params shape
-                                      (CertiFri.Fri.firstMessage (attempt res.1).commitments (attempt res.1).points
+                                Cryptix.CertiFRI.PcsRbr.ClaimsFail (Cryptix.CertiFRI.Exec.modelParams m params shape wf).ldt
+                                  (Cryptix.CertiFRI.Exec.modelParams m params shape wf).shift (1 - δ)
+                                  ((Cryptix.CertiFRI.Exec.modelParams m params shape wf).claims
+                                    (Cryptix.CertiFRI.Exec.view m params shape
+                                      (Cryptix.CertiFRI.Fri.firstMessage (attempt res.1).commitments (attempt res.1).points
                                         (attempt res.1).values))
-                                    (CertiFri.Oracle.committedRow l)))
+                                    (Cryptix.CertiFRI.Oracle.committedRow l)))
                             (Ix.Cert.MultiStark.experimentPruned m params shape wf adv attempt) [] ≤
-                          (↑Q + (↑(CertiFri.Exec.modelParams m params shape wf).rounds + 2) +
-                                2 * ↑(CertiFri.Exec.modelParams m params shape wf).verifierQueries) *
+                          (↑Q + (↑(Cryptix.CertiFRI.Exec.modelParams m params shape wf).rounds + 2) +
+                                2 * ↑(Cryptix.CertiFRI.Exec.modelParams m params shape wf).verifierQueries) *
                               εmax +
                             ↑(max
-                                      ((CertiFri.Exec.modelParams m params shape wf).batches +
-                                        (CertiFri.Exec.modelParams m params shape wf).rounds)
+                                      ((Cryptix.CertiFRI.Exec.modelParams m params shape wf).batches +
+                                        (Cryptix.CertiFRI.Exec.modelParams m params shape wf).rounds)
                                       3 +
                                     3) *
-                                (↑Q + (↑(CertiFri.Exec.modelParams m params shape wf).rounds + 2) +
-                                    2 * ↑(CertiFri.Exec.modelParams m params shape wf).verifierQueries) ^
+                                (↑Q + (↑(Cryptix.CertiFRI.Exec.modelParams m params shape wf).rounds + 2) +
+                                    2 * ↑(Cryptix.CertiFRI.Exec.modelParams m params shape wf).verifierQueries) ^
                                   2 /
                               (4 * ↑(Fintype.card D))
 -/
 #guard_msgs in #check @Ix.Cert.MultiStark.soundness_pruned_uniqueDecoding
 /--
-info: Ix.Cert.MultiStark.goldilocks_pruned_fri_soundness : ∀ (params : CertiFri.FriParams) (shape : CertiFri.Fri.ClaimShape)
-  (hlog : CertiFri.Fri.logMaxHeight params.logBlowup shape ≤ 32),
-  params.logFinalHeight ≤ CertiFri.Fri.logMaxHeight params.logBlowup shape →
+info: Ix.Cert.MultiStark.goldilocks_pruned_fri_soundness : ∀ (params : Cryptix.CertiFRI.FriParams) (shape : Cryptix.CertiFRI.Fri.ClaimShape)
+  (hlog : Cryptix.CertiFRI.Fri.logMaxHeight params.logBlowup shape ≤ 32),
+  params.logFinalHeight ≤ Cryptix.CertiFRI.Fri.logMaxHeight params.logBlowup shape →
     ∀ {δ : ℝ},
       0 ≤ δ →
         2 * δ + (1 / 2) ^ params.logBlowup ≤ 1 →
           ∀ {εmax : ℝ},
-            ↑(CertiFri.Fri.claimRefs params.logBlowup shape).length *
-                    ((1 + δ) * 2 ^ CertiFri.Fri.logMaxHeight params.logBlowup shape) /
+            ↑(Cryptix.CertiFRI.Fri.claimRefs params.logBlowup shape).length *
+                    ((1 + δ) * 2 ^ Cryptix.CertiFRI.Fri.logMaxHeight params.logBlowup shape) /
                   ↑(Fintype.card Ix.Cert.MultiStark.K) ≤
                 εmax →
-              (1 + δ) * 2 ^ CertiFri.Fri.logMaxHeight params.logBlowup shape / ↑(Fintype.card Ix.Cert.MultiStark.K) /
+              (1 + δ) * 2 ^ Cryptix.CertiFRI.Fri.logMaxHeight params.logBlowup shape / ↑(Fintype.card Ix.Cert.MultiStark.K) /
                     2 ^ params.commitPowBits ≤
                   εmax →
                 (1 - δ) ^ params.numQueries / 2 ^ params.queryPowBits ≤ εmax →
                   ∀ {D : Type} [inst : DecidableEq D] [inst_1 : Inhabited D] [inst_2 : Fintype D] {A : Type u_1}
                     {adv :
-                      CertiFri.Oracle.OracleComp
-                        (CertiFri.Exec.OracleAnswer Ix.Cert.MultiStark.goldilocksFieldModel params shape ⋯) A}
+                      Cryptix.CertiFRI.Oracle.OracleComp
+                        (Cryptix.CertiFRI.Exec.OracleAnswer Ix.Cert.MultiStark.goldilocksFieldModel params shape ⋯) A}
                     {Q : ℕ},
                     adv.QueryBound Q →
                       ∀
                         (attempt :
-                          A → Ix.Cert.MultiStark.PrunedAttempt CertiFri.P3.Goldilocks CertiFri.P3.GoldilocksExt3 D),
-                        CertiFri.Oracle.OracleComp.prob
+                          A → Ix.Cert.MultiStark.PrunedAttempt Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.GoldilocksExt3 D),
+                        Cryptix.CertiFRI.Oracle.OracleComp.prob
                             (fun res l =>
                               (∃ f,
                                   (∀
                                       (x :
-                                        CertiFri.Oracle.FSQuery
-                                          (CertiFri.Exec.RawMsg CertiFri.P3.Goldilocks CertiFri.P3.GoldilocksExt3 D)
-                                          (CertiFri.PcsRbr.GrindChal (CertiFri.Exec.powBits params shape)
-                                            (CertiFri.PcsRbr.Chal
-                                              (CertiFri.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params
+                                        Cryptix.CertiFRI.Oracle.FSQuery
+                                          (Cryptix.CertiFRI.Exec.RawMsg Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.GoldilocksExt3 D)
+                                          (Cryptix.CertiFRI.PcsRbr.GrindChal (Cryptix.CertiFRI.Exec.powBits params shape)
+                                            (Cryptix.CertiFRI.PcsRbr.Chal
+                                              (Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params
                                                   shape ⋯).ldt
-                                              (CertiFri.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params
+                                              (Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params
                                                   shape ⋯).queries))
-                                          (CertiFri.Oracle.HashQuery Ix.Cert.MultiStark.K D))
+                                          (Cryptix.CertiFRI.Oracle.HashQuery Ix.Cert.MultiStark.K D))
                                       (y :
-                                        CertiFri.Exec.OracleAnswer Ix.Cert.MultiStark.goldilocksFieldModel params shape
+                                        Cryptix.CertiFRI.Exec.OracleAnswer Ix.Cert.MultiStark.goldilocksFieldModel params shape
                                           ⋯ x),
                                       List.dlookup x l = some y → f x = y) ∧
                                     Ix.Cert.MultiStark.acceptsPruned Ix.Cert.MultiStark.goldilocksFieldModel params
                                         shape ⋯ f (attempt res.1) =
                                       true) ∧
-                                CertiFri.PcsRbr.ClaimsFail
-                                  (CertiFri.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape ⋯).ldt
-                                  (CertiFri.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
+                                Cryptix.CertiFRI.PcsRbr.ClaimsFail
+                                  (Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape ⋯).ldt
+                                  (Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
                                       ⋯).shift
                                   (1 - δ)
-                                  ((CertiFri.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
+                                  ((Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
                                         ⋯).claims
-                                    (CertiFri.Exec.view Ix.Cert.MultiStark.goldilocksFieldModel params shape
-                                      (CertiFri.Fri.firstMessage (attempt res.1).commitments (attempt res.1).points
+                                    (Cryptix.CertiFRI.Exec.view Ix.Cert.MultiStark.goldilocksFieldModel params shape
+                                      (Cryptix.CertiFRI.Fri.firstMessage (attempt res.1).commitments (attempt res.1).points
                                         (attempt res.1).values))
-                                    (CertiFri.Oracle.committedRow l)))
+                                    (Cryptix.CertiFRI.Oracle.committedRow l)))
                             (Ix.Cert.MultiStark.experimentPruned Ix.Cert.MultiStark.goldilocksFieldModel params shape ⋯
                               adv attempt)
                             [] ≤
                           (↑Q +
-                                  (↑(CertiFri.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
+                                  (↑(Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
                                           ⋯).rounds +
                                     2) +
                                 2 *
-                                  ↑(CertiFri.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
+                                  ↑(Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
                                         ⋯).verifierQueries) *
                               εmax +
                             ↑(max
-                                      ((CertiFri.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
+                                      ((Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
                                             ⋯).batches +
-                                        (CertiFri.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
+                                        (Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
                                             ⋯).rounds)
                                       3 +
                                     3) *
                                 (↑Q +
-                                      (↑(CertiFri.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
+                                      (↑(Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
                                               ⋯).rounds +
                                         2) +
                                     2 *
-                                      ↑(CertiFri.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
+                                      ↑(Cryptix.CertiFRI.Exec.modelParams Ix.Cert.MultiStark.goldilocksFieldModel params shape
                                             ⋯).verifierQueries) ^
                                   2 /
                               (4 * ↑(Fintype.card D))
@@ -338,14 +338,14 @@ info: Ix.Cert.MultiStark.goldilocks_pruned_fri_soundness : ∀ (params : CertiFr
 /--
 info: @Ix.Cert.MultiStark.basePoly_of_eval_c1_c2_zero : ∀ {P : Polynomial Ix.Cert.MultiStark.K} {d : ℕ},
   P.degree < ↑(d + 1) →
-    ∀ {B : Finset CertiFri.P3.GoldilocksField},
+    ∀ {B : Finset Cryptix.CertiFRI.P3.GoldilocksField},
       d + 1 ≤ B.card →
         (∀ x ∈ B,
-            (Polynomial.eval (CertiFri.P3.Fp3Model.embedHom x) P).c1 = 0 ∧
-              (Polynomial.eval (CertiFri.P3.Fp3Model.embedHom x) P).c2 = 0) →
+            (Polynomial.eval (Cryptix.CertiFRI.P3.Fp3Model.embedHom x) P).c1 = 0 ∧
+              (Polynomial.eval (Cryptix.CertiFRI.P3.Fp3Model.embedHom x) P).c2 = 0) →
           Ix.Cert.MultiStark.polyC1 P = 0 ∧
             Ix.Cert.MultiStark.polyC2 P = 0 ∧
-              P = Polynomial.map CertiFri.P3.Fp3Model.embedHom (Ix.Cert.MultiStark.polyC0 P)
+              P = Polynomial.map Cryptix.CertiFRI.P3.Fp3Model.embedHom (Ix.Cert.MultiStark.polyC0 P)
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.basePoly_of_eval_c1_c2_zero
 /-- info: 'Ix.Cert.MultiStark.soundness_pruned_uniqueDecoding' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -362,8 +362,8 @@ info: @Ix.Cert.MultiStark.decodeMarginOff_blowup2_all_heights : ∀ {F : Type u_
 /--
 info: @Ix.Cert.MultiStark.eval_decodeOff_of_claimsHoldOff : ∀ {F : Type u_1} [inst : Field F] {D : Finset F} {d : ℕ} {θ : ℝ},
   Ix.Cert.MultiStark.DecodeMarginOff D d θ →
-    ∀ {m : ℕ} {claims : Fin m → CertiFri.Claim F},
-      CertiFri.PcsRbr.ClaimsHoldOff D d θ claims →
+    ∀ {m : ℕ} {claims : Fin m → Cryptix.CertiFRI.Claim F},
+      Cryptix.CertiFRI.PcsRbr.ClaimsHoldOff D d θ claims →
         ∀ (k : Fin m),
           (claims k).z ∉ D →
             Polynomial.eval (claims k).z (Ix.Cert.MultiStark.decodeOff D d θ (claims k).f) = (claims k).y ∧
@@ -436,7 +436,7 @@ info: @Ix.Cert.MultiStark.card_logup_pair_bad_le : ∀ {α : Type u_1} [Decidabl
 info: @Ix.Cert.MultiStark.memseg_balance_implies_unique : ∀ {ivls : List (ℕ × ℕ)},
   Ix.Cert.MultiStark.DisjointIntervals ivls →
     ∀ {m : Ix.Cert.MultiStark.Fp → ℕ},
-      ∑ x, m x + 1 < CertiFri.P3.Goldilocks.order →
+      ∑ x, m x + 1 < Cryptix.CertiFRI.P3.Goldilocks.order →
         (∀ (x : Ix.Cert.MultiStark.Fp), ↑(m x) - ↑(m (x - 1)) + Ix.Cert.MultiStark.memsegBoundary ivls x = 0) →
           ∀ (x : Ix.Cert.MultiStark.Fp), m x = Ix.Cert.MultiStark.intervalCover ivls (ZMod.val x) ∧ m x ≤ 1
 -/
@@ -451,7 +451,7 @@ info: @Ix.Cert.MultiStark.plan_checkMemo_of_field_balance : ∀ {source : Aiur.C
     List.mapM (plan.inspectRow rom) rows = Except.ok inspected →
       (Aiur.Circuit.Balance.required (fun c => decide (source.MapClaim c)) root
               (Aiur.Optimized.Grouping.activeRules inspected)).length <
-          CertiFri.P3.Goldilocks.order →
+          Cryptix.CertiFRI.P3.Goldilocks.order →
         ∀ (provWeight : Aiur.Circuit.RuleClaims (Aiur.Circuit.Message Ix.Cert.MultiStark.Fp) → Ix.Cert.MultiStark.Fp),
           (∀
               claim ∈
@@ -480,7 +480,7 @@ info: @Ix.Cert.MultiStark.prepared_eval_of_extracted_trace : ∀ {program : Aiur
                 (∀ (w : ℕ), Ix.Cert.MultiStark.DisjointIntervals (ivlsOf w)) →
                   (∀ (w : ℕ),
                       ∑ x, (List.filter (fun e => decide (e.2.length = w ∧ e.1 = x)) rom.entries).length + 1 <
-                        CertiFri.P3.Goldilocks.order) →
+                        Cryptix.CertiFRI.P3.Goldilocks.order) →
                     (∀ (w : ℕ) (x : Ix.Cert.MultiStark.Fp),
                         ↑(List.filter (fun e => decide (e.2.length = w ∧ e.1 = x)) rom.entries).length -
                               ↑(List.filter (fun e => decide (e.2.length = w ∧ e.1 = x - 1)) rom.entries).length +
@@ -514,7 +514,7 @@ info: @Ix.Cert.MultiStark.prepared_eval_of_extracted_trace : ∀ {program : Aiur
                                                     decide
                                                       ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim c))
                                                   root (Aiur.Optimized.Grouping.activeRules inspected)).length <
-                                              CertiFri.P3.Goldilocks.order →
+                                              Cryptix.CertiFRI.P3.Goldilocks.order →
                                             ∀
                                               (provWeight :
                                                 Aiur.Circuit.RuleClaims (Aiur.Circuit.Message Ix.Cert.MultiStark.Fp) →
@@ -568,7 +568,7 @@ info: @Ix.Cert.MultiStark.ixvm_circuit_sound_of_extracted_trace : ∀
                     (∀ (w : ℕ), Ix.Cert.MultiStark.DisjointIntervals (ivlsOf w)) →
                       (∀ (w : ℕ),
                           ∑ x, (List.filter (fun e => decide (e.2.length = w ∧ e.1 = x)) rom.entries).length + 1 <
-                            CertiFri.P3.Goldilocks.order) →
+                            Cryptix.CertiFRI.P3.Goldilocks.order) →
                         (∀ (w : ℕ) (x : Ix.Cert.MultiStark.Fp),
                             ↑(List.filter (fun e => decide (e.2.length = w ∧ e.1 = x)) rom.entries).length -
                                   ↑(List.filter (fun e => decide (e.2.length = w ∧ e.1 = x - 1)) rom.entries).length +
@@ -599,7 +599,7 @@ info: @Ix.Cert.MultiStark.ixvm_circuit_sound_of_extracted_trace : ∀
                                                           ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim
                                                             c))
                                                       root (Aiur.Optimized.Grouping.activeRules inspected)).length <
-                                                  CertiFri.P3.Goldilocks.order →
+                                                  Cryptix.CertiFRI.P3.Goldilocks.order →
                                                 ∀
                                                   (provWeight :
                                                     Aiur.Circuit.RuleClaims (Aiur.Circuit.Message IxVM_A.F) →
@@ -675,7 +675,7 @@ info: @Ix.Cert.MultiStark.fractionLE_logup_pair_or_zero_denom : ∀ {α : Type u
         (∀ m ∈ S, (args m).length ≤ maxArity) →
           (∀ m' ∈ S,
               m' ≠ m₀ → Ix.Cert.MultiStark.fingerprintPoly (args m') ≠ Ix.Cert.MultiStark.fingerprintPoly (args m₀)) →
-            CertiFri.Oracle.FractionLE
+            Cryptix.CertiFRI.Oracle.FractionLE
               (fun p =>
                 (∃ m ∈ S_all, p.1 + Ix.Cert.MultiStark.fingerprintEval p.2 (args m) = 0) ∨
                   ∑ m ∈ S, w m * (p.1 + Ix.Cert.MultiStark.fingerprintEval p.2 (args m))⁻¹ = 0)
@@ -688,7 +688,7 @@ info: Ix.Cert.MultiStark.vectorized_rom_widthROM_valid : ∀ (rom : Aiur.WidthRO
   (∀ (w : ℕ), Ix.Cert.MultiStark.DisjointIntervals (ivlsOf w)) →
     (∀ (w : ℕ),
         ∑ x, (List.filter (fun e => decide (e.2.length = w ∧ e.1 = x)) rom.entries).length + 1 <
-          CertiFri.P3.Goldilocks.order) →
+          Cryptix.CertiFRI.P3.Goldilocks.order) →
       (∀ (w : ℕ),
           (∀ (x : Ix.Cert.MultiStark.Fp),
               ↑(List.filter (fun e => decide (e.2.length = w ∧ e.1 = x)) rom.entries).length -
@@ -737,8 +737,8 @@ info: @Ix.Cert.MultiStark.verifyBatch : (sys : Ix.Cert.MultiStark.StarkSystem) �
 -- Which verifier `verifyBatchBytes` runs, what acceptance means, the row budgets of a pinned key,
 -- and the soundness statements on pinned keys (CertiFRI `e397580`)
 /--
-info: @Ix.Cert.MultiStark.verifyBatchBytes_of_pinned : ∀ {vkBytes : ByteArray} {key : CertiFri.P3.Wire.Key},
-  CertiFri.P3.Wire.decodeKey vkBytes = some key →
+info: @Ix.Cert.MultiStark.verifyBatchBytes_of_pinned : ∀ {vkBytes : ByteArray} {key : Cryptix.CertiFRI.P3.Wire.Key},
+  Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some key →
     key.params.stage1Pinning = true →
       ∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option ℕ),
         Ix.Cert.MultiStark.verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? =
@@ -781,7 +781,7 @@ info: @Ix.Cert.MultiStark.verifyBatchBytesUnpinned_eq_true : ∀ {vkBytes claims
 info: @Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_eq_true : ∀ {vkBytes claimsBytes proofBytes : ByteArray},
   Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes = true →
     ∃ key,
-      CertiFri.P3.Wire.decodeKey vkBytes = some key ∧
+      Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some key ∧
         Ix.Cert.MultiStark.Pinned.keyOk key = true ∧
           Ix.Cert.MultiStark.Pinned.batchPolicyOk key (Ix.Cert.MultiStark.Pinned.proofMessagesBytes proofBytes)
                 proofBytes =
@@ -795,67 +795,67 @@ info: @Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_eq_true : ∀ {vkBytes c
 info: @Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_messages : ∀ {vkBytes claimsBytes proofBytes : ByteArray},
   Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes = true →
     ∃ key pb,
-      CertiFri.P3.Wire.decodeKey vkBytes = some key ∧
-        CertiFri.P3.Wire.decodeBatchPinned proofBytes = some pb ∧
-          CertiFri.P3.Wire.decodeMessages (Ix.Cert.MultiStark.Pinned.proofMessagesBytes proofBytes) =
+      Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some key ∧
+        Cryptix.CertiFRI.P3.Wire.decodeBatchPinned proofBytes = some pb ∧
+          Cryptix.CertiFRI.P3.Wire.decodeMessages (Ix.Cert.MultiStark.Pinned.proofMessagesBytes proofBytes) =
               some pb.batch.preamble.messages ∧
             Ix.Cert.MultiStark.Pinned.messagesOk key pb.batch.preamble.headers.size pb.batch.preamble.messages = true
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_messages
 /--
-info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field : ∀ {key : CertiFri.P3.Wire.Key}
-  {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
-  {T : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks},
+info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field : ∀ {key : Cryptix.CertiFRI.P3.Wire.Key}
+  {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
+  {T : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks},
   Ix.Cert.MultiStark.Pinned.keyOk key = true →
     Ix.Cert.MultiStark.Pinned.keyedBaseOk key = true →
       Ix.Cert.MultiStark.Pinned.keyedPlainOk key = true →
         Ix.Cert.MultiStark.Pinned.noFixedOk key = false →
           (Ix.Cert.MultiStark.Pinned.templateKey key).toPinnedSystem = some sys →
-            CertiFri.Exec.Stark.fixedTraceOk sys T = true →
+            Cryptix.CertiFRI.Exec.Stark.fixedTraceOk sys T = true →
               key.params.logBlowup = 2 →
                 128 ≤ key.params.numQueries →
                   key.params.queryPowBits = 20 →
-                    ∀ (s₀ : CertiFri.P3.Digest),
-                      (∀ (d : CertiFri.P3.Digest) (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option ℕ),
+                    ∀ (s₀ : Cryptix.CertiFRI.P3.Digest),
+                      (∀ (d : Cryptix.CertiFRI.P3.Digest) (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option ℕ),
                           Ix.Cert.MultiStark.verifyBatchBytes
-                                (CertiFri.P3.Wire.encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith key d)) claimsBytes
+                                (Cryptix.CertiFRI.P3.Wire.encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith key d)) claimsBytes
                                 proofBytes maxLogDeg? =
                               true →
                             (Ix.Cert.MultiStark.Pinned.aiurProfile key).verifyBytesPinnedOf
-                                CertiFri.P3.Encoding.keyedDigest
-                                (CertiFri.P3.Wire.encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith key d)) claimsBytes
+                                Cryptix.CertiFRI.P3.Encoding.keyedDigest
+                                (Cryptix.CertiFRI.P3.Wire.encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith key d)) claimsBytes
                                 (Ix.Cert.MultiStark.Pinned.proofMessagesBytes proofBytes) proofBytes =
                               true) ∧
                         have P := Ix.Cert.MultiStark.Pinned.aiurProfile key;
-                        have N := CertiFri.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards;
-                        have NT := CertiFri.Exec.Stark.fixedRootQueries CertiFri.P3.GoldilocksExt3.starkModel sys T;
+                        have N := Cryptix.CertiFRI.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards;
+                        have NT := Cryptix.CertiFRI.Exec.Stark.fixedRootQueries Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys T;
                         have SQ :=
-                          P.bounds.shards * CertiFri.Exec.Stark.shardQueriesPinnedSponge sys P.bounds.toBounds 32;
+                          P.bounds.shards * Cryptix.CertiFRI.Exec.Stark.shardQueriesPinnedSponge sys P.bounds.toBounds 32;
                         have c := P.bounds.shards + 11;
                         ∃ verifyM,
-                          CertiFri.P3.ByteLink.ComputesByteVerifier
-                              (CertiFri.P3.ByteLinkPinnedFixed.fixedCheckOf P key sys T) (NT + N) verifyM ∧
-                            ∀ (A : Type) (adv : ByteArray → CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
+                          Cryptix.CertiFRI.P3.ByteLink.ComputesByteVerifier
+                              (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.fixedCheckOf P key sys T) (NT + N) verifyM ∧
+                            ∀ (A : Type) (adv : ByteArray → Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.P3.ByteOracle.ByteAns A)
                               (Q : ℕ),
                               (∀ (vk : ByteArray), (adv vk).QueryBound Q) →
                                 ∀ (output : A → ByteArray × ByteArray × ByteArray),
-                                  CertiFri.Oracle.OracleComp.prob
+                                  Cryptix.CertiFRI.Oracle.OracleComp.prob
                                       (fun out l =>
                                         (∃ G,
-                                            (∀ (x : CertiFri.P3.DomainSep.KeyedInput) (y : CertiFri.P3.Digest),
+                                            (∀ (x : Cryptix.CertiFRI.P3.DomainSep.KeyedInput) (y : Cryptix.CertiFRI.P3.Digest),
                                                 List.dlookup x l = some y → G x = y) ∧
                                               P.verifyBytesPinnedOf G
-                                                  (CertiFri.P3.Wire.encodeKey
-                                                    (CertiFri.P3.ByteLinkPinnedFixed.keyWith key out.1.1))
+                                                  (Cryptix.CertiFRI.P3.Wire.encodeKey
+                                                    (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith key out.1.1))
                                                   (output out.1.2).1 (output out.1.2).2.1 (output out.1.2).2.2 =
                                                 true) ∧
-                                          ¬CertiFri.Exec.Stark.BatchStatementHoldsFieldPlain
-                                              CertiFri.P3.GoldilocksExt3.starkModel sys T P.bounds
-                                              (CertiFri.P3.ByteLinkPinned.pinnedBatchOf
+                                          ¬Cryptix.CertiFRI.Exec.Stark.BatchStatementHoldsFieldPlain
+                                              Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys T P.bounds
+                                              (Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf
                                                     (output out.1.2).2.2).batch.preamble)
-                                      (CertiFri.P3.ByteLink.byteExperiment verifyM
-                                        (CertiFri.P3.ByteLinkPinnedFixed.keyedAdversary key sys T adv) fun p =>
-                                        (p.1, CertiFri.P3.ByteLinkPinned.pinnedBatchOf (output p.2).2.2))
+                                      (Cryptix.CertiFRI.P3.ByteLink.byteExperiment verifyM
+                                        (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyedAdversary key sys T adv) fun p =>
+                                        (p.1, Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf (output p.2).2.2))
                                       [] ≤
                                     ↑(5 * (NT + Q + (NT + N)) + SQ) / 2 ^ 128 +
                                           3 * ↑(c * (NT + Q + (NT + N)) + SQ + NT) ^ 2 / 2 ^ 257 +
@@ -866,8 +866,8 @@ info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field :
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field
 /--
 info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field : ∀ {vkBytes : ByteArray}
-  {key : CertiFri.P3.Wire.Key} {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest},
-  CertiFri.P3.Wire.decodeKey vkBytes = some key →
+  {key : Cryptix.CertiFRI.P3.Wire.Key} {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest},
+  Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some key →
     Ix.Cert.MultiStark.Pinned.keyOk key = true →
       Ix.Cert.MultiStark.Pinned.keyedBaseOk key = true →
         Ix.Cert.MultiStark.Pinned.keyedPlainOk key = true →
@@ -876,43 +876,43 @@ info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field
               key.params.logBlowup = 2 →
                 128 ≤ key.params.numQueries →
                   key.params.queryPowBits = 20 →
-                    ∀ (s₀ : CertiFri.P3.Digest),
+                    ∀ (s₀ : Cryptix.CertiFRI.P3.Digest),
                       (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option ℕ),
-                          Ix.Cert.MultiStark.verifyBatchBytes (CertiFri.P3.Wire.encodeKey key) claimsBytes proofBytes
+                          Ix.Cert.MultiStark.verifyBatchBytes (Cryptix.CertiFRI.P3.Wire.encodeKey key) claimsBytes proofBytes
                                 maxLogDeg? =
                               true →
                             (Ix.Cert.MultiStark.Pinned.aiurProfile key).verifyBytesPinnedOf
-                                CertiFri.P3.Encoding.keyedDigest (CertiFri.P3.Wire.encodeKey key) claimsBytes
+                                Cryptix.CertiFRI.P3.Encoding.keyedDigest (Cryptix.CertiFRI.P3.Wire.encodeKey key) claimsBytes
                                 (Ix.Cert.MultiStark.Pinned.proofMessagesBytes proofBytes) proofBytes =
                               true) ∧
                         have P := Ix.Cert.MultiStark.Pinned.aiurProfile key;
-                        have N := CertiFri.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards;
+                        have N := Cryptix.CertiFRI.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards;
                         have SQ :=
-                          P.bounds.shards * CertiFri.Exec.Stark.shardQueriesPinnedSponge sys P.bounds.toBounds 32;
+                          P.bounds.shards * Cryptix.CertiFRI.Exec.Stark.shardQueriesPinnedSponge sys P.bounds.toBounds 32;
                         have c := P.bounds.shards + 11;
                         ∃ verifyM,
-                          CertiFri.P3.ByteLink.ComputesByteVerifier (fun G pb => P.pinnedBatchCheckOf key sys G pb) N
+                          Cryptix.CertiFRI.P3.ByteLink.ComputesByteVerifier (fun G pb => P.pinnedBatchCheckOf key sys G pb) N
                               verifyM ∧
-                            ∀ (A : Type) (adv : ByteArray → CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
+                            ∀ (A : Type) (adv : ByteArray → Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.P3.ByteOracle.ByteAns A)
                               (Q : ℕ),
                               (∀ (vk : ByteArray), (adv vk).QueryBound Q) →
                                 ∀ (output : A → ByteArray × ByteArray × ByteArray),
-                                  CertiFri.Oracle.OracleComp.prob
+                                  Cryptix.CertiFRI.Oracle.OracleComp.prob
                                       (fun out l =>
                                         (∃ G,
-                                            (∀ (x : CertiFri.P3.DomainSep.KeyedInput) (y : CertiFri.P3.Digest),
+                                            (∀ (x : Cryptix.CertiFRI.P3.DomainSep.KeyedInput) (y : Cryptix.CertiFRI.P3.Digest),
                                                 List.dlookup x l = some y → G x = y) ∧
-                                              P.verifyBytesPinnedOf G (CertiFri.P3.Wire.encodeKey key) (output out.1).1
+                                              P.verifyBytesPinnedOf G (Cryptix.CertiFRI.P3.Wire.encodeKey key) (output out.1).1
                                                   (output out.1).2.1 (output out.1).2.2 =
                                                 true) ∧
-                                          ¬CertiFri.Exec.Stark.BatchStatementHoldsFieldPlain
-                                              CertiFri.P3.GoldilocksExt3.starkModel sys
-                                              (CertiFri.P3.VerifyBytesPinnedNoFixed.emptyTrace sys) P.bounds
-                                              (CertiFri.P3.ByteLinkPinned.pinnedBatchOf
+                                          ¬Cryptix.CertiFRI.Exec.Stark.BatchStatementHoldsFieldPlain
+                                              Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys
+                                              (Cryptix.CertiFRI.P3.VerifyBytesPinnedNoFixed.emptyTrace sys) P.bounds
+                                              (Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf
                                                     (output out.1).2.2).batch.preamble)
-                                      (CertiFri.P3.ByteLink.byteExperiment verifyM
-                                        (adv (CertiFri.P3.Wire.encodeKey key)) fun a =>
-                                        CertiFri.P3.ByteLinkPinned.pinnedBatchOf (output a).2.2)
+                                      (Cryptix.CertiFRI.P3.ByteLink.byteExperiment verifyM
+                                        (adv (Cryptix.CertiFRI.P3.Wire.encodeKey key)) fun a =>
+                                        Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf (output a).2.2)
                                       [] ≤
                                     ↑(5 * (Q + N) + SQ) / 2 ^ 128 + 3 * ↑(c * (Q + N) + SQ) ^ 2 / 2 ^ 257 +
                                         (↑(Q + N) * (↑(Q + N) - 1) + ↑(Q + N)) / 2 ^ 256 +
@@ -921,73 +921,73 @@ info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field
 
 /--
-info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field_tight : ∀ {key : CertiFri.P3.Wire.Key}
-  {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
-  {T : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks},
+info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field_tight : ∀ {key : Cryptix.CertiFRI.P3.Wire.Key}
+  {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
+  {T : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks},
   Ix.Cert.MultiStark.Pinned.keyOk key = true →
     Ix.Cert.MultiStark.Pinned.keyedBaseOk key = true →
       Ix.Cert.MultiStark.Pinned.keyedPlainOk key = true →
         Ix.Cert.MultiStark.Pinned.noFixedOk key = false →
           (Ix.Cert.MultiStark.Pinned.templateKey key).toPinnedSystem = some sys →
-            CertiFri.Exec.Stark.fixedTraceOk sys T = true →
+            Cryptix.CertiFRI.Exec.Stark.fixedTraceOk sys T = true →
               key.params.logBlowup = 2 →
                 128 ≤ key.params.numQueries →
                   key.params.queryPowBits = 20 →
-                    ∀ (s₀ : CertiFri.P3.Digest),
-                      (∀ (d : CertiFri.P3.Digest) (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option ℕ),
+                    ∀ (s₀ : Cryptix.CertiFRI.P3.Digest),
+                      (∀ (d : Cryptix.CertiFRI.P3.Digest) (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option ℕ),
                           Ix.Cert.MultiStark.verifyBatchBytes
-                                (CertiFri.P3.Wire.encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith key d)) claimsBytes
+                                (Cryptix.CertiFRI.P3.Wire.encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith key d)) claimsBytes
                                 proofBytes maxLogDeg? =
                               true →
                             (Ix.Cert.MultiStark.Pinned.aiurProfile key).verifyBytesPinnedOf
-                                CertiFri.P3.Encoding.keyedDigest
-                                (CertiFri.P3.Wire.encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith key d)) claimsBytes
+                                Cryptix.CertiFRI.P3.Encoding.keyedDigest
+                                (Cryptix.CertiFRI.P3.Wire.encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith key d)) claimsBytes
                                 (Ix.Cert.MultiStark.Pinned.proofMessagesBytes proofBytes) proofBytes =
                               true) ∧
                         have P := Ix.Cert.MultiStark.Pinned.aiurProfile key;
-                        have N := CertiFri.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards;
-                        have NT := CertiFri.Exec.Stark.fixedRootQueries CertiFri.P3.GoldilocksExt3.starkModel sys T;
+                        have N := Cryptix.CertiFRI.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards;
+                        have NT := Cryptix.CertiFRI.Exec.Stark.fixedRootQueries Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys T;
                         have SQ :=
-                          P.bounds.shards * CertiFri.Exec.Stark.shardQueriesPinnedSponge sys P.bounds.toBounds 32;
+                          P.bounds.shards * Cryptix.CertiFRI.Exec.Stark.shardQueriesPinnedSponge sys P.bounds.toBounds 32;
                         ∃ verifyM,
-                          CertiFri.P3.ByteLink.ComputesByteVerifier
-                              (CertiFri.P3.ByteLinkPinnedFixed.fixedCheckOf P key sys T) (NT + N) verifyM ∧
-                            ∀ (A : Type) (adv : ByteArray → CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
+                          Cryptix.CertiFRI.P3.ByteLink.ComputesByteVerifier
+                              (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.fixedCheckOf P key sys T) (NT + N) verifyM ∧
+                            ∀ (A : Type) (adv : ByteArray → Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.P3.ByteOracle.ByteAns A)
                               (Q W : ℕ),
                               (∀ (vk : ByteArray), (adv vk).QueryBound Q) →
                                 (∀ (vk : ByteArray),
-                                    CertiFri.Oracle.OracleComp.QueryCost
-                                      (CertiFri.P3.TranscriptSim.transcriptLoad CertiFri.P3.DomainSep.v6Batch
+                                    Cryptix.CertiFRI.Oracle.OracleComp.QueryCost
+                                      (Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad Cryptix.CertiFRI.P3.DomainSep.v6Batch
                                         (P.bounds.shards + 1))
                                       (adv vk) W) →
                                   ∀ (output : A → ByteArray × ByteArray × ByteArray),
-                                    CertiFri.Oracle.OracleComp.prob
+                                    Cryptix.CertiFRI.Oracle.OracleComp.prob
                                         (fun out l =>
                                           (∃ G,
-                                              (∀ (x : CertiFri.P3.DomainSep.KeyedInput) (y : CertiFri.P3.Digest),
+                                              (∀ (x : Cryptix.CertiFRI.P3.DomainSep.KeyedInput) (y : Cryptix.CertiFRI.P3.Digest),
                                                   List.dlookup x l = some y → G x = y) ∧
                                                 P.verifyBytesPinnedOf G
-                                                    (CertiFri.P3.Wire.encodeKey
-                                                      (CertiFri.P3.ByteLinkPinnedFixed.keyWith key out.1.1))
+                                                    (Cryptix.CertiFRI.P3.Wire.encodeKey
+                                                      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith key out.1.1))
                                                     (output out.1.2).1 (output out.1.2).2.1 (output out.1.2).2.2 =
                                                   true) ∧
-                                            ¬CertiFri.Exec.Stark.BatchStatementHoldsFieldPlainBase
-                                                CertiFri.P3.GoldilocksExt3.starkModel sys T
-                                                CertiFri.P3.Goldilocks.toZMod P.bounds
-                                                (CertiFri.P3.ByteLinkPinned.pinnedBatchOf
+                                            ¬Cryptix.CertiFRI.Exec.Stark.BatchStatementHoldsFieldPlainBase
+                                                Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys T
+                                                Cryptix.CertiFRI.P3.Goldilocks.toZMod P.bounds
+                                                (Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf
                                                       (output out.1.2).2.2).batch.preamble)
-                                        (CertiFri.P3.ByteLink.byteExperiment verifyM
-                                          (CertiFri.P3.ByteLinkPinnedFixed.keyedAdversary key sys T adv) fun p =>
-                                          (p.1, CertiFri.P3.ByteLinkPinned.pinnedBatchOf (output p.2).2.2))
+                                        (Cryptix.CertiFRI.P3.ByteLink.byteExperiment verifyM
+                                          (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyedAdversary key sys T adv) fun p =>
+                                          (p.1, Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf (output p.2).2.2))
                                         [] ≤
-                                      CertiFri.P3.TightBound.tightBound P.bounds.shards NT N SQ Q W
+                                      Cryptix.CertiFRI.P3.TightBound.tightBound P.bounds.shards NT N SQ Q W
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field_tight
 
 /--
 info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field_tight : ∀ {vkBytes : ByteArray}
-  {key : CertiFri.P3.Wire.Key} {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest},
-  CertiFri.P3.Wire.decodeKey vkBytes = some key →
+  {key : Cryptix.CertiFRI.P3.Wire.Key} {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest},
+  Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some key →
     Ix.Cert.MultiStark.Pinned.keyOk key = true →
       Ix.Cert.MultiStark.Pinned.keyedBaseOk key = true →
         Ix.Cert.MultiStark.Pinned.keyedPlainOk key = true →
@@ -996,50 +996,50 @@ info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field
               key.params.logBlowup = 2 →
                 128 ≤ key.params.numQueries →
                   key.params.queryPowBits = 20 →
-                    ∀ (s₀ : CertiFri.P3.Digest),
+                    ∀ (s₀ : Cryptix.CertiFRI.P3.Digest),
                       (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option ℕ),
-                          Ix.Cert.MultiStark.verifyBatchBytes (CertiFri.P3.Wire.encodeKey key) claimsBytes proofBytes
+                          Ix.Cert.MultiStark.verifyBatchBytes (Cryptix.CertiFRI.P3.Wire.encodeKey key) claimsBytes proofBytes
                                 maxLogDeg? =
                               true →
                             (Ix.Cert.MultiStark.Pinned.aiurProfile key).verifyBytesPinnedOf
-                                CertiFri.P3.Encoding.keyedDigest (CertiFri.P3.Wire.encodeKey key) claimsBytes
+                                Cryptix.CertiFRI.P3.Encoding.keyedDigest (Cryptix.CertiFRI.P3.Wire.encodeKey key) claimsBytes
                                 (Ix.Cert.MultiStark.Pinned.proofMessagesBytes proofBytes) proofBytes =
                               true) ∧
                         have P := Ix.Cert.MultiStark.Pinned.aiurProfile key;
-                        have N := CertiFri.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards;
+                        have N := Cryptix.CertiFRI.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards;
                         have SQ :=
-                          P.bounds.shards * CertiFri.Exec.Stark.shardQueriesPinnedSponge sys P.bounds.toBounds 32;
+                          P.bounds.shards * Cryptix.CertiFRI.Exec.Stark.shardQueriesPinnedSponge sys P.bounds.toBounds 32;
                         ∃ verifyM,
-                          CertiFri.P3.ByteLink.ComputesByteVerifier (fun G pb => P.pinnedBatchCheckOf key sys G pb) N
+                          Cryptix.CertiFRI.P3.ByteLink.ComputesByteVerifier (fun G pb => P.pinnedBatchCheckOf key sys G pb) N
                               verifyM ∧
-                            ∀ (A : Type) (adv : ByteArray → CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
+                            ∀ (A : Type) (adv : ByteArray → Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.P3.ByteOracle.ByteAns A)
                               (Q W : ℕ),
                               (∀ (vk : ByteArray), (adv vk).QueryBound Q) →
                                 (∀ (vk : ByteArray),
-                                    CertiFri.Oracle.OracleComp.QueryCost
-                                      (CertiFri.P3.TranscriptSim.transcriptLoad CertiFri.P3.DomainSep.v6Batch
+                                    Cryptix.CertiFRI.Oracle.OracleComp.QueryCost
+                                      (Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad Cryptix.CertiFRI.P3.DomainSep.v6Batch
                                         (P.bounds.shards + 1))
                                       (adv vk) W) →
                                   ∀ (output : A → ByteArray × ByteArray × ByteArray),
-                                    CertiFri.Oracle.OracleComp.prob
+                                    Cryptix.CertiFRI.Oracle.OracleComp.prob
                                         (fun out l =>
                                           (∃ G,
-                                              (∀ (x : CertiFri.P3.DomainSep.KeyedInput) (y : CertiFri.P3.Digest),
+                                              (∀ (x : Cryptix.CertiFRI.P3.DomainSep.KeyedInput) (y : Cryptix.CertiFRI.P3.Digest),
                                                   List.dlookup x l = some y → G x = y) ∧
-                                                P.verifyBytesPinnedOf G (CertiFri.P3.Wire.encodeKey key)
+                                                P.verifyBytesPinnedOf G (Cryptix.CertiFRI.P3.Wire.encodeKey key)
                                                     (output out.1).1 (output out.1).2.1 (output out.1).2.2 =
                                                   true) ∧
-                                            ¬CertiFri.Exec.Stark.BatchStatementHoldsFieldPlainBase
-                                                CertiFri.P3.GoldilocksExt3.starkModel sys
-                                                (CertiFri.P3.VerifyBytesPinnedNoFixed.emptyTrace sys)
-                                                CertiFri.P3.Goldilocks.toZMod P.bounds
-                                                (CertiFri.P3.ByteLinkPinned.pinnedBatchOf
+                                            ¬Cryptix.CertiFRI.Exec.Stark.BatchStatementHoldsFieldPlainBase
+                                                Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys
+                                                (Cryptix.CertiFRI.P3.VerifyBytesPinnedNoFixed.emptyTrace sys)
+                                                Cryptix.CertiFRI.P3.Goldilocks.toZMod P.bounds
+                                                (Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf
                                                       (output out.1).2.2).batch.preamble)
-                                        (CertiFri.P3.ByteLink.byteExperiment verifyM
-                                          (adv (CertiFri.P3.Wire.encodeKey key)) fun a =>
-                                          CertiFri.P3.ByteLinkPinned.pinnedBatchOf (output a).2.2)
+                                        (Cryptix.CertiFRI.P3.ByteLink.byteExperiment verifyM
+                                          (adv (Cryptix.CertiFRI.P3.Wire.encodeKey key)) fun a =>
+                                          Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf (output a).2.2)
                                         [] ≤
-                                      CertiFri.P3.TightBound.tightBound P.bounds.shards 0 N SQ Q W
+                                      Cryptix.CertiFRI.P3.TightBound.tightBound P.bounds.shards 0 N SQ Q W
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field_tight
 
@@ -1047,7 +1047,7 @@ info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field
 info: @Ix.Cert.MultiStark.Pinned.ixVerifyAccepts_spec : ∀ {vkBytes claimsBytes proofBytes : ByteArray},
   Ix.Cert.MultiStark.Pinned.ixVerifyAccepts vkBytes claimsBytes proofBytes = true →
     ∃ key,
-      CertiFri.P3.Wire.decodeKey vkBytes = some key ∧
+      Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some key ∧
         Ix.Cert.MultiStark.verifyBatchBytes vkBytes claimsBytes proofBytes = true ∧
           Ix.Cert.MultiStark.Pinned.keyOk key = true ∧
             Ix.Cert.MultiStark.Pinned.keyedBaseOk key = true ∧
@@ -1060,16 +1060,16 @@ info: @Ix.Cert.MultiStark.Pinned.ixVerifyAccepts_spec : ∀ {vkBytes claimsBytes
 info: @Ix.Cert.MultiStark.FixedTables.programKeyCheck_spec : ∀ {keyBytes sourceBytes : ByteArray},
   Ix.Cert.MultiStark.FixedTables.programKeyCheck keyBytes sourceBytes = true →
     ∃ key,
-      CertiFri.P3.Wire.decodeKey keyBytes = some key ∧
+      Cryptix.CertiFRI.P3.Wire.decodeKey keyBytes = some key ∧
         (Ix.Cert.MultiStark.Pinned.noFixedOk key = true ∧
-            (Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedNoFixed CertiFri.Stark.Preset.binary key false
+            (Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedNoFixed Cryptix.CertiFRI.Stark.Preset.binary key false
                 true =
               true ∨
           Ix.Cert.MultiStark.Pinned.noFixedOk key = false ∧
             ∃ sys src,
               Ix.Cert.MultiStark.FixedTables.Source.ofBytes sourceBytes = some src ∧
                 key.toPinnedSystem = some sys ∧
-                  (Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedImported CertiFri.Stark.Preset.binary
+                  (Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedImported Cryptix.CertiFRI.Stark.Preset.binary
                       keyBytes (Ix.Cert.MultiStark.FixedTables.fixedTrace sys src.fixedTables) false true =
                     true)
 -/
@@ -1080,18 +1080,18 @@ info: @Ix.Cert.MultiStark.Pinned.ixVerify_hypotheses : ∀ {vkBytes claimsBytes 
   Ix.Cert.MultiStark.Pinned.ixVerifyAccepts vkBytes claimsBytes proofBytes = true →
     Ix.Cert.MultiStark.FixedTables.programKeyCheck vkBytes sourceBytes = true →
       ∃ key,
-        CertiFri.P3.Wire.decodeKey vkBytes = some key ∧
+        Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some key ∧
           Ix.Cert.MultiStark.verifyBatchBytes vkBytes claimsBytes proofBytes = true ∧
             key.params.stage1Pinning = true ∧
               (Ix.Cert.MultiStark.Pinned.noFixedOk key = true ∧
-                  (Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedNoFixed CertiFri.Stark.Preset.binary key
+                  (Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedNoFixed Cryptix.CertiFRI.Stark.Preset.binary key
                       false true =
                     true ∨
                 Ix.Cert.MultiStark.Pinned.noFixedOk key = false ∧
                   ∃ sys src,
                     Ix.Cert.MultiStark.FixedTables.Source.ofBytes sourceBytes = some src ∧
                       key.toPinnedSystem = some sys ∧
-                        (Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedImported CertiFri.Stark.Preset.binary
+                        (Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedImported Cryptix.CertiFRI.Stark.Preset.binary
                             vkBytes (Ix.Cert.MultiStark.FixedTables.fixedTrace sys src.fixedTables) false true =
                           true)
 -/
@@ -1104,7 +1104,7 @@ info: @Ix.Cert.MultiStark.OuterCompact.outerVerify_hypotheses : ∀ {profile : S
       ∃ P pre k,
         Ix.Cert.MultiStark.OuterCompact.outerProfile false profile = some P ∧
           Ix.Cert.MultiStark.OuterCompact.outerPreset profile = some pre ∧
-            CertiFri.P3.Wire.decodeKey key = some k ∧
+            Cryptix.CertiFRI.P3.Wire.decodeKey key = some k ∧
               P.verifyCompactSingleBytes key claims proof = true ∧
                 (P.keyChecksOneShardNoFixed pre k true = true ∨
                   ∃ T,
@@ -1121,7 +1121,7 @@ info: @Ix.Cert.MultiStark.OuterCompact.outerVerify_compact_hypotheses : ∀ {pro
       ∃ P pre k sys,
         Ix.Cert.MultiStark.OuterCompact.outerProfile false profile = some P ∧
           Ix.Cert.MultiStark.OuterCompact.outerPreset profile = some pre ∧
-            CertiFri.P3.Wire.decodeKey key = some k ∧
+            Cryptix.CertiFRI.P3.Wire.decodeKey key = some k ∧
               k.toSystem = some sys ∧
                 k.wireOk = true ∧
                   k.check = true ∧
@@ -1129,15 +1129,15 @@ info: @Ix.Cert.MultiStark.OuterCompact.outerVerify_compact_hypotheses : ∀ {pro
                       pre.friOk P = true ∧
                         P.bounds.shards = 1 ∧
                           sys.admissible = true ∧
-                            CertiFri.Stark.Admissible.numericOk CertiFri.P3.Goldilocks.order 3 pre.listBound P.bounds
+                            Cryptix.CertiFRI.Stark.Admissible.numericOk Cryptix.CertiFRI.P3.Goldilocks.order 3 pre.listBound P.bounds
                                   sys =
                                 true ∧
-                              CertiFri.Stark.Admissible.constraintsPlainOk sys = true ∧
+                              Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true ∧
                                 (sys.preprocessedIndices.all Option.isNone = true ∨
                                   ∃ T,
                                     Ix.Cert.MultiStark.OuterCompact.fixedTraceOfBytes fixed = some T ∧
-                                      CertiFri.Exec.Stark.fixedTraceOk sys T = true ∧
-                                        k.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T])
+                                      Cryptix.CertiFRI.Exec.Stark.fixedTraceOk sys T = true ∧
+                                        k.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T])
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.OuterCompact.outerVerify_compact_hypotheses
 
@@ -1162,7 +1162,7 @@ info: @Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_hypotheses : ∀ {profile 
           Ix.Cert.MultiStark.OuterCompact.outerHidingPreset profile = some pre ∧
             Ix.Cert.MultiStark.OuterCompact.fixedTraceOfBytes fixed = some T ∧
               P.verifyCompactZkBytes key claims proof = true ∧
-                CertiFri.P3.ZkKeyChecksSound.ZkImportedHyps P pre key k sys T false true
+                Cryptix.CertiFRI.P3.ZkKeyChecksSound.ZkImportedHyps P pre key k sys T false true
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_hypotheses
 
@@ -1175,10 +1175,10 @@ info: @Ix.Cert.MultiStark.OuterCompact.outerVerify_sound : ∀ {profile : String
           P.verifyCompactSingleBytes key claims proof = true ∧
             ((∃ T k sys,
                 Ix.Cert.MultiStark.OuterCompact.fixedTraceOfBytes fixed = some T ∧
-                  CertiFri.P3.Wire.decodeKey key = some k ∧
+                  Cryptix.CertiFRI.P3.Wire.decodeKey key = some k ∧
                     k.toSystem = some sys ∧ Ix.Cert.MultiStark.OuterCompact.OuterSoundImported P key k sys T) ∨
               ∃ k sys,
-                CertiFri.P3.Wire.decodeKey key = some k ∧
+                Cryptix.CertiFRI.P3.Wire.decodeKey key = some k ∧
                   k.toSystem = some sys ∧ Ix.Cert.MultiStark.OuterCompact.OuterSoundNoFixed P key k sys)
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.OuterCompact.outerVerify_sound
@@ -1191,156 +1191,156 @@ info: @Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound : ∀ {profile : Str
         Ix.Cert.MultiStark.OuterCompact.outerProfile true profile = some P ∧
           Ix.Cert.MultiStark.OuterCompact.fixedTraceOfBytes fixed = some T ∧
             P.verifyCompactZkBytes key claims proof = true ∧
-              CertiFri.P3.Wire.decodeZkKey key = some k ∧
+              Cryptix.CertiFRI.P3.Wire.decodeZkKey key = some k ∧
                 k.toSystem = some sys ∧ Ix.Cert.MultiStark.OuterCompact.OuterZkSoundImported P key k sys T
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound
 
 /--
-info: @Ix.Cert.MultiStark.Pinned.tableBalanceFp_of_field : ∀ {key : CertiFri.P3.Wire.Key}
-  {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
-  {T : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks}
-  {pre : CertiFri.Stark.BatchPreamble CertiFri.P3.Goldilocks CertiFri.P3.Digest},
+info: @Ix.Cert.MultiStark.Pinned.tableBalanceFp_of_field : ∀ {key : Cryptix.CertiFRI.P3.Wire.Key}
+  {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
+  {T : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks}
+  {pre : Cryptix.CertiFRI.Stark.BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest},
   Ix.Cert.MultiStark.Pinned.familySystem key = some sys →
     Ix.Cert.MultiStark.Pinned.keyedWeightOk key = true →
-      CertiFri.Stark.Model.messagesUnitOk pre.messages = true →
-        CertiFri.Exec.Stark.BatchStatementHoldsFieldPlain CertiFri.P3.GoldilocksExt3.starkModel sys T
+      Cryptix.CertiFRI.Stark.Model.messagesUnitOk pre.messages = true →
+        Cryptix.CertiFRI.Exec.Stark.BatchStatementHoldsFieldPlain Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys T
             (Ix.Cert.MultiStark.Pinned.aiurProfile key).bounds pre →
           ∃ w,
-            CertiFri.Exec.Stark.FieldWitnessPlain CertiFri.P3.GoldilocksExt3.starkModel sys T
+            Cryptix.CertiFRI.Exec.Stark.FieldWitnessPlain Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys T
                 (Ix.Cert.MultiStark.Pinned.aiurProfile key).bounds pre w ∧
               ∃ S,
                 List.map (fun it => (↑it.1, it.2)) S =
-                    CertiFri.Stark.Model.sendersOf
-                      (CertiFri.Exec.Stark.batchItemsJT CertiFri.P3.GoldilocksExt3.starkModel sys
-                        (CertiFri.Exec.Stark.keyRecv sys) pre w) ∧
+                    Cryptix.CertiFRI.Stark.Model.sendersOf
+                      (Cryptix.CertiFRI.Exec.Stark.batchItemsJT Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys
+                        (Cryptix.CertiFRI.Exec.Stark.keyRecv sys) pre w) ∧
                   (List.map (fun it => it.1.natAbs) S).sum ≤
-                      CertiFri.Exec.Stark.balanceWeight (Ix.Cert.MultiStark.Pinned.aiurProfile key).bounds sys ∧
-                    CertiFri.Stark.Model.TableBalanceBy CertiFri.Stark.Model.hornerPoly S
-                      (CertiFri.Stark.Model.receiversOf
-                        (CertiFri.Exec.Stark.batchItemsJT CertiFri.P3.GoldilocksExt3.starkModel sys
-                          (CertiFri.Exec.Stark.keyRecv sys) pre w))
+                      Cryptix.CertiFRI.Exec.Stark.balanceWeight (Ix.Cert.MultiStark.Pinned.aiurProfile key).bounds sys ∧
+                    Cryptix.CertiFRI.Stark.Model.TableBalanceBy Cryptix.CertiFRI.Stark.Model.hornerPoly S
+                      (Cryptix.CertiFRI.Stark.Model.receiversOf
+                        (Cryptix.CertiFRI.Exec.Stark.batchItemsJT Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys
+                          (Cryptix.CertiFRI.Exec.Stark.keyRecv sys) pre w))
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.tableBalanceFp_of_field
 /--
-info: @Ix.Cert.MultiStark.Pinned.intBalancedTrim_of_field : ∀ {key : CertiFri.P3.Wire.Key}
-  {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
-  {T : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks}
-  {pre : CertiFri.Stark.BatchPreamble CertiFri.P3.Goldilocks CertiFri.P3.Digest},
+info: @Ix.Cert.MultiStark.Pinned.intBalancedTrim_of_field : ∀ {key : Cryptix.CertiFRI.P3.Wire.Key}
+  {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
+  {T : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks}
+  {pre : Cryptix.CertiFRI.Stark.BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest},
   Ix.Cert.MultiStark.Pinned.familySystem key = some sys →
     Ix.Cert.MultiStark.Pinned.keyedWeightOk key = true →
-      CertiFri.Stark.Model.messagesUnitOk pre.messages = true →
-        CertiFri.Exec.Stark.BatchStatementHoldsFieldPlain CertiFri.P3.GoldilocksExt3.starkModel sys T
+      Cryptix.CertiFRI.Stark.Model.messagesUnitOk pre.messages = true →
+        Cryptix.CertiFRI.Exec.Stark.BatchStatementHoldsFieldPlain Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys T
             (Ix.Cert.MultiStark.Pinned.aiurProfile key).bounds pre →
           ∃ w,
-            CertiFri.Exec.Stark.FieldWitnessPlain CertiFri.P3.GoldilocksExt3.starkModel sys T
+            Cryptix.CertiFRI.Exec.Stark.FieldWitnessPlain Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys T
                 (Ix.Cert.MultiStark.Pinned.aiurProfile key).bounds pre w ∧
               ∃ S R,
                 List.map (fun it => (↑it.1, it.2)) S =
-                    CertiFri.Stark.Model.sendersOf
-                      (CertiFri.Exec.Stark.batchItemsJT CertiFri.P3.GoldilocksExt3.starkModel sys
-                        (CertiFri.Exec.Stark.keyRecv sys) pre w) ∧
+                    Cryptix.CertiFRI.Stark.Model.sendersOf
+                      (Cryptix.CertiFRI.Exec.Stark.batchItemsJT Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys
+                        (Cryptix.CertiFRI.Exec.Stark.keyRecv sys) pre w) ∧
                   (List.map (fun it => it.1.natAbs) S).sum ≤
-                      CertiFri.Exec.Stark.balanceWeight (Ix.Cert.MultiStark.Pinned.aiurProfile key).bounds sys ∧
-                    CertiFri.Stark.Model.TableBalanceBy CertiFri.Stark.Model.trimZeros S
-                        (CertiFri.Stark.Model.receiversOf
-                          (CertiFri.Exec.Stark.batchItemsJT CertiFri.P3.GoldilocksExt3.starkModel sys
-                            (CertiFri.Exec.Stark.keyRecv sys) pre w)) ∧
+                      Cryptix.CertiFRI.Exec.Stark.balanceWeight (Ix.Cert.MultiStark.Pinned.aiurProfile key).bounds sys ∧
+                    Cryptix.CertiFRI.Stark.Model.TableBalanceBy Cryptix.CertiFRI.Stark.Model.trimZeros S
+                        (Cryptix.CertiFRI.Stark.Model.receiversOf
+                          (Cryptix.CertiFRI.Exec.Stark.batchItemsJT Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys
+                            (Cryptix.CertiFRI.Exec.Stark.keyRecv sys) pre w)) ∧
                       List.map Prod.snd R =
-                          List.map (fun t => CertiFri.Stark.Model.trimZeros t.2)
-                            (CertiFri.Stark.Model.receiversOf
-                              (CertiFri.Exec.Stark.batchItemsJT CertiFri.P3.GoldilocksExt3.starkModel sys
-                                (CertiFri.Exec.Stark.keyRecv sys) pre w)) ∧
-                        (∀ (m : List CertiFri.P3.Fp3Model),
-                            ↑(CertiFri.Stark.Model.netBy id R m) =
+                          List.map (fun t => Cryptix.CertiFRI.Stark.Model.trimZeros t.2)
+                            (Cryptix.CertiFRI.Stark.Model.receiversOf
+                              (Cryptix.CertiFRI.Exec.Stark.batchItemsJT Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys
+                                (Cryptix.CertiFRI.Exec.Stark.keyRecv sys) pre w)) ∧
+                        (∀ (m : List Cryptix.CertiFRI.P3.Fp3Model),
+                            ↑(Cryptix.CertiFRI.Stark.Model.netBy id R m) =
                               (List.map Prod.fst
-                                  (List.filter (fun t => decide (CertiFri.Stark.Model.trimZeros t.2 = m))
-                                    (CertiFri.Stark.Model.receiversOf
-                                      (CertiFri.Exec.Stark.batchItemsJT CertiFri.P3.GoldilocksExt3.starkModel sys
-                                        (CertiFri.Exec.Stark.keyRecv sys) pre w)))).sum) ∧
-                          CertiFri.Stark.Model.IntBalancedBy id
-                              (List.map (fun it => (it.1, CertiFri.Stark.Model.trimZeros it.2)) S ++ R) ∧
-                            CertiFri.Stark.Model.sentMsgs
-                                (List.map (fun it => (it.1, CertiFri.Stark.Model.trimZeros it.2)) S ++ R) =
-                              CertiFri.Stark.Model.receivedMsgs
-                                (List.map (fun it => (it.1, CertiFri.Stark.Model.trimZeros it.2)) S ++ R)
+                                  (List.filter (fun t => decide (Cryptix.CertiFRI.Stark.Model.trimZeros t.2 = m))
+                                    (Cryptix.CertiFRI.Stark.Model.receiversOf
+                                      (Cryptix.CertiFRI.Exec.Stark.batchItemsJT Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys
+                                        (Cryptix.CertiFRI.Exec.Stark.keyRecv sys) pre w)))).sum) ∧
+                          Cryptix.CertiFRI.Stark.Model.IntBalancedBy id
+                              (List.map (fun it => (it.1, Cryptix.CertiFRI.Stark.Model.trimZeros it.2)) S ++ R) ∧
+                            Cryptix.CertiFRI.Stark.Model.sentMsgs
+                                (List.map (fun it => (it.1, Cryptix.CertiFRI.Stark.Model.trimZeros it.2)) S ++ R) =
+                              Cryptix.CertiFRI.Stark.Model.receivedMsgs
+                                (List.map (fun it => (it.1, Cryptix.CertiFRI.Stark.Model.trimZeros it.2)) S ++ R)
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.intBalancedTrim_of_field
 /--
-info: def Ix.Cert.MultiStark.Pinned.keyedPlainOk : CertiFri.P3.Wire.Key → Bool :=
+info: def Ix.Cert.MultiStark.Pinned.keyedPlainOk : Cryptix.CertiFRI.P3.Wire.Key → Bool :=
 fun k =>
   match Ix.Cert.MultiStark.Pinned.familySystem k with
   | none => false
-  | some sys => CertiFri.Stark.Admissible.constraintsPlainOk sys
+  | some sys => Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys
 -/
 #guard_msgs (whitespace := lax) in #print Ix.Cert.MultiStark.Pinned.keyedPlainOk
 /--
-info: def Ix.Cert.MultiStark.Pinned.keyedWeightOk : CertiFri.P3.Wire.Key → Bool :=
+info: def Ix.Cert.MultiStark.Pinned.keyedWeightOk : Cryptix.CertiFRI.P3.Wire.Key → Bool :=
 fun k =>
   match Ix.Cert.MultiStark.Pinned.familySystem k with
   | none => false
   | some sys =>
-    CertiFri.Stark.Model.balanceKeyOk' CertiFri.P3.Goldilocks.order (Ix.Cert.MultiStark.Pinned.aiurProfile k).bounds sys
+    Cryptix.CertiFRI.Stark.Model.balanceKeyOk' Cryptix.CertiFRI.P3.Goldilocks.order (Ix.Cert.MultiStark.Pinned.aiurProfile k).bounds sys
 -/
 #guard_msgs (whitespace := lax) in #print Ix.Cert.MultiStark.Pinned.keyedWeightOk
 /--
-info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed : ∀ {key : CertiFri.P3.Wire.Key}
-  {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
-  {T : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks},
+info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed : ∀ {key : Cryptix.CertiFRI.P3.Wire.Key}
+  {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
+  {T : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks},
   Ix.Cert.MultiStark.Pinned.keyOk key = true →
     Ix.Cert.MultiStark.Pinned.keyedBaseOk key = true →
       Ix.Cert.MultiStark.Pinned.keyedBalanceOk key = true →
         Ix.Cert.MultiStark.Pinned.noFixedOk key = false →
           (Ix.Cert.MultiStark.Pinned.templateKey key).toPinnedSystem = some sys →
-            CertiFri.Exec.Stark.fixedTraceOk sys T = true →
+            Cryptix.CertiFRI.Exec.Stark.fixedTraceOk sys T = true →
               key.params.logBlowup = 2 →
                 128 ≤ key.params.numQueries →
                   key.params.queryPowBits = 20 →
-                    ∀ (s₀ : CertiFri.P3.Digest),
-                      (∀ (d : CertiFri.P3.Digest) (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option ℕ),
+                    ∀ (s₀ : Cryptix.CertiFRI.P3.Digest),
+                      (∀ (d : Cryptix.CertiFRI.P3.Digest) (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option ℕ),
                           Ix.Cert.MultiStark.verifyBatchBytes
-                                (CertiFri.P3.Wire.encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith key d)) claimsBytes
+                                (Cryptix.CertiFRI.P3.Wire.encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith key d)) claimsBytes
                                 proofBytes maxLogDeg? =
                               true →
                             Ix.Cert.MultiStark.Pinned.statementOkBytes
-                                  (CertiFri.P3.Wire.encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith key d))
+                                  (Cryptix.CertiFRI.P3.Wire.encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith key d))
                                   claimsBytes (Ix.Cert.MultiStark.Pinned.proofMessagesBytes proofBytes) =
                                 true →
                               (Ix.Cert.MultiStark.Pinned.statementProfile key).verifyBytesPinnedOf
-                                  CertiFri.P3.Encoding.keyedDigest
-                                  (CertiFri.P3.Wire.encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith key d))
+                                  Cryptix.CertiFRI.P3.Encoding.keyedDigest
+                                  (Cryptix.CertiFRI.P3.Wire.encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith key d))
                                   claimsBytes (Ix.Cert.MultiStark.Pinned.proofMessagesBytes proofBytes) proofBytes =
                                 true) ∧
                         have P := Ix.Cert.MultiStark.Pinned.statementProfile key;
-                        have N := CertiFri.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards;
-                        have NT := CertiFri.Exec.Stark.fixedRootQueries CertiFri.P3.GoldilocksExt3.starkModel sys T;
+                        have N := Cryptix.CertiFRI.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards;
+                        have NT := Cryptix.CertiFRI.Exec.Stark.fixedRootQueries Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys T;
                         have SQ :=
-                          P.bounds.shards * CertiFri.Exec.Stark.shardQueriesPinnedSponge sys P.bounds.toBounds 32;
+                          P.bounds.shards * Cryptix.CertiFRI.Exec.Stark.shardQueriesPinnedSponge sys P.bounds.toBounds 32;
                         have c := P.bounds.shards + 11;
                         ∃ verifyM,
-                          CertiFri.P3.ByteLink.ComputesByteVerifier
-                              (CertiFri.P3.ByteLinkPinnedFixed.fixedCheckOf P key sys T) (NT + N) verifyM ∧
-                            ∀ (A : Type) (adv : ByteArray → CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
+                          Cryptix.CertiFRI.P3.ByteLink.ComputesByteVerifier
+                              (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.fixedCheckOf P key sys T) (NT + N) verifyM ∧
+                            ∀ (A : Type) (adv : ByteArray → Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.P3.ByteOracle.ByteAns A)
                               (Q : ℕ),
                               (∀ (vk : ByteArray), (adv vk).QueryBound Q) →
                                 ∀ (output : A → ByteArray × ByteArray × ByteArray),
-                                  CertiFri.Oracle.OracleComp.prob
+                                  Cryptix.CertiFRI.Oracle.OracleComp.prob
                                       (fun out l =>
                                         (∃ G,
-                                            (∀ (x : CertiFri.P3.DomainSep.KeyedInput) (y : CertiFri.P3.Digest),
+                                            (∀ (x : Cryptix.CertiFRI.P3.DomainSep.KeyedInput) (y : Cryptix.CertiFRI.P3.Digest),
                                                 List.dlookup x l = some y → G x = y) ∧
                                               P.verifyBytesPinnedOf G
-                                                  (CertiFri.P3.Wire.encodeKey
-                                                    (CertiFri.P3.ByteLinkPinnedFixed.keyWith key out.1.1))
+                                                  (Cryptix.CertiFRI.P3.Wire.encodeKey
+                                                    (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith key out.1.1))
                                                   (output out.1.2).1 (output out.1.2).2.1 (output out.1.2).2.2 =
                                                 true) ∧
-                                          ¬CertiFri.Exec.Stark.BatchStatementHolds CertiFri.P3.GoldilocksExt3.starkModel
+                                          ¬Cryptix.CertiFRI.Exec.Stark.BatchStatementHolds Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel
                                               sys T P.bounds
-                                              (CertiFri.P3.ByteLinkPinned.pinnedBatchOf
+                                              (Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf
                                                     (output out.1.2).2.2).batch.preamble)
-                                      (CertiFri.P3.ByteLink.byteExperiment verifyM
-                                        (CertiFri.P3.ByteLinkPinnedFixed.keyedAdversary key sys T adv) fun p =>
-                                        (p.1, CertiFri.P3.ByteLinkPinned.pinnedBatchOf (output p.2).2.2))
+                                      (Cryptix.CertiFRI.P3.ByteLink.byteExperiment verifyM
+                                        (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyedAdversary key sys T adv) fun p =>
+                                        (p.1, Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf (output p.2).2.2))
                                       [] ≤
                                     ↑(5 * (NT + Q + (NT + N)) + SQ) / 2 ^ 128 +
                                           3 * ↑(c * (NT + Q + (NT + N)) + SQ + NT) ^ 2 / 2 ^ 257 +
@@ -1351,8 +1351,8 @@ info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed : ∀ {
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed
 /--
 info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed : ∀ {vkBytes : ByteArray}
-  {key : CertiFri.P3.Wire.Key} {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest},
-  CertiFri.P3.Wire.decodeKey vkBytes = some key →
+  {key : Cryptix.CertiFRI.P3.Wire.Key} {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest},
+  Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some key →
     Ix.Cert.MultiStark.Pinned.keyOk key = true →
       Ix.Cert.MultiStark.Pinned.keyedBaseOk key = true →
         Ix.Cert.MultiStark.Pinned.keyedBalanceOk key = true →
@@ -1361,45 +1361,45 @@ info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed : ∀
               key.params.logBlowup = 2 →
                 128 ≤ key.params.numQueries →
                   key.params.queryPowBits = 20 →
-                    ∀ (s₀ : CertiFri.P3.Digest),
+                    ∀ (s₀ : Cryptix.CertiFRI.P3.Digest),
                       (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option ℕ),
-                          Ix.Cert.MultiStark.verifyBatchBytes (CertiFri.P3.Wire.encodeKey key) claimsBytes proofBytes
+                          Ix.Cert.MultiStark.verifyBatchBytes (Cryptix.CertiFRI.P3.Wire.encodeKey key) claimsBytes proofBytes
                                 maxLogDeg? =
                               true →
-                            Ix.Cert.MultiStark.Pinned.statementOkBytes (CertiFri.P3.Wire.encodeKey key) claimsBytes
+                            Ix.Cert.MultiStark.Pinned.statementOkBytes (Cryptix.CertiFRI.P3.Wire.encodeKey key) claimsBytes
                                   (Ix.Cert.MultiStark.Pinned.proofMessagesBytes proofBytes) =
                                 true →
                               (Ix.Cert.MultiStark.Pinned.statementProfile key).verifyBytesPinnedOf
-                                  CertiFri.P3.Encoding.keyedDigest (CertiFri.P3.Wire.encodeKey key) claimsBytes
+                                  Cryptix.CertiFRI.P3.Encoding.keyedDigest (Cryptix.CertiFRI.P3.Wire.encodeKey key) claimsBytes
                                   (Ix.Cert.MultiStark.Pinned.proofMessagesBytes proofBytes) proofBytes =
                                 true) ∧
                         have P := Ix.Cert.MultiStark.Pinned.statementProfile key;
-                        have N := CertiFri.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards;
+                        have N := Cryptix.CertiFRI.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards;
                         have SQ :=
-                          P.bounds.shards * CertiFri.Exec.Stark.shardQueriesPinnedSponge sys P.bounds.toBounds 32;
+                          P.bounds.shards * Cryptix.CertiFRI.Exec.Stark.shardQueriesPinnedSponge sys P.bounds.toBounds 32;
                         have c := P.bounds.shards + 11;
                         ∃ verifyM,
-                          CertiFri.P3.ByteLink.ComputesByteVerifier (fun G pb => P.pinnedBatchCheckOf key sys G pb) N
+                          Cryptix.CertiFRI.P3.ByteLink.ComputesByteVerifier (fun G pb => P.pinnedBatchCheckOf key sys G pb) N
                               verifyM ∧
-                            ∀ (A : Type) (adv : ByteArray → CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
+                            ∀ (A : Type) (adv : ByteArray → Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.P3.ByteOracle.ByteAns A)
                               (Q : ℕ),
                               (∀ (vk : ByteArray), (adv vk).QueryBound Q) →
                                 ∀ (output : A → ByteArray × ByteArray × ByteArray),
-                                  CertiFri.Oracle.OracleComp.prob
+                                  Cryptix.CertiFRI.Oracle.OracleComp.prob
                                       (fun out l =>
                                         (∃ G,
-                                            (∀ (x : CertiFri.P3.DomainSep.KeyedInput) (y : CertiFri.P3.Digest),
+                                            (∀ (x : Cryptix.CertiFRI.P3.DomainSep.KeyedInput) (y : Cryptix.CertiFRI.P3.Digest),
                                                 List.dlookup x l = some y → G x = y) ∧
-                                              P.verifyBytesPinnedOf G (CertiFri.P3.Wire.encodeKey key) (output out.1).1
+                                              P.verifyBytesPinnedOf G (Cryptix.CertiFRI.P3.Wire.encodeKey key) (output out.1).1
                                                   (output out.1).2.1 (output out.1).2.2 =
                                                 true) ∧
-                                          ¬CertiFri.Exec.Stark.BatchStatementHolds CertiFri.P3.GoldilocksExt3.starkModel
-                                              sys (CertiFri.P3.VerifyBytesPinnedNoFixed.emptyTrace sys) P.bounds
-                                              (CertiFri.P3.ByteLinkPinned.pinnedBatchOf
+                                          ¬Cryptix.CertiFRI.Exec.Stark.BatchStatementHolds Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel
+                                              sys (Cryptix.CertiFRI.P3.VerifyBytesPinnedNoFixed.emptyTrace sys) P.bounds
+                                              (Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf
                                                     (output out.1).2.2).batch.preamble)
-                                      (CertiFri.P3.ByteLink.byteExperiment verifyM
-                                        (adv (CertiFri.P3.Wire.encodeKey key)) fun a =>
-                                        CertiFri.P3.ByteLinkPinned.pinnedBatchOf (output a).2.2)
+                                      (Cryptix.CertiFRI.P3.ByteLink.byteExperiment verifyM
+                                        (adv (Cryptix.CertiFRI.P3.Wire.encodeKey key)) fun a =>
+                                        Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf (output a).2.2)
                                       [] ≤
                                     ↑(5 * (Q + N) + SQ) / 2 ^ 128 + 3 * ↑(c * (Q + N) + SQ) ^ 2 / 2 ^ 257 +
                                         (↑(Q + N) * (↑(Q + N) - 1) + ↑(Q + N)) / 2 ^ 256 +
@@ -1407,26 +1407,26 @@ info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed : ∀
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed
 /--
-info: @Ix.Cert.MultiStark.Pinned.keyOk_cases : ∀ {vkBytes : ByteArray} {key : CertiFri.P3.Wire.Key},
-  CertiFri.P3.Wire.decodeKey vkBytes = some key →
+info: @Ix.Cert.MultiStark.Pinned.keyOk_cases : ∀ {vkBytes : ByteArray} {key : Cryptix.CertiFRI.P3.Wire.Key},
+  Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some key →
     Ix.Cert.MultiStark.Pinned.keyOk key = true →
       Ix.Cert.MultiStark.Pinned.noFixedOk key = true ∨
         ∃ d₀,
           key.preprocessedCommit = some #[d₀] ∧
-            CertiFri.P3.ByteLinkPinnedFixed.keyWith key d₀ = key ∧
+            Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith key d₀ = key ∧
               (Ix.Cert.MultiStark.Pinned.templateKey key).check = true
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.keyOk_cases
 /--
-info: @Ix.Cert.MultiStark.Pinned.verifyBatchBytes_statementOf : ∀ {vkBytes : ByteArray} {key : CertiFri.P3.Wire.Key},
-  CertiFri.P3.Wire.decodeKey vkBytes = some key →
+info: @Ix.Cert.MultiStark.Pinned.verifyBatchBytes_statementOf : ∀ {vkBytes : ByteArray} {key : Cryptix.CertiFRI.P3.Wire.Key},
+  Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some key →
     key.params.stage1Pinning = true →
       ∀ {claimsBytes proofBytes : ByteArray} {maxLogDeg? : Option ℕ},
         Ix.Cert.MultiStark.verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? = true →
           Ix.Cert.MultiStark.Pinned.statementOkBytes vkBytes claimsBytes
                 (Ix.Cert.MultiStark.Pinned.proofMessagesBytes proofBytes) =
               true →
-            (Ix.Cert.MultiStark.Pinned.statementProfile key).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest
+            (Ix.Cert.MultiStark.Pinned.statementProfile key).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest
                 vkBytes claimsBytes (Ix.Cert.MultiStark.Pinned.proofMessagesBytes proofBytes) proofBytes =
               true
 -/
@@ -1434,108 +1434,108 @@ info: @Ix.Cert.MultiStark.Pinned.verifyBatchBytes_statementOf : ∀ {vkBytes : B
 /--
 info: @Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_rowBudget : ∀ {vkBytes claimsBytes proofBytes : ByteArray},
   Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes = true →
-    ∀ {key : CertiFri.P3.Wire.Key},
-      CertiFri.P3.Wire.decodeKey vkBytes = some key →
+    ∀ {key : Cryptix.CertiFRI.P3.Wire.Key},
+      Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some key →
         ∃ sys pb,
           key.toPinnedSystem = some sys ∧
-            CertiFri.P3.Wire.decodeBatchPinned proofBytes = some pb ∧
+            Cryptix.CertiFRI.P3.Wire.decodeBatchPinned proofBytes = some pb ∧
               pb.batch.preamble.headers.size ≤ Ix.Cert.MultiStark.MAX_BATCH_SHARDS ∧
                 (∀ hdr ∈ pb.batch.preamble.headers, ∀ k ∈ hdr.logDegrees, k ≤ sys.maxLogDegree) ∧
-                  CertiFri.Stark.Admissible.preambleRows (fun x => 1) sys pb.batch.preamble ≤
+                  Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun x => 1) sys pb.batch.preamble ≤
                       Ix.Cert.MultiStark.Pinned.rowsBudget ∧
-                    CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pb.batch.preamble ≤
+                    Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pb.batch.preamble ≤
                       Ix.Cert.MultiStark.Pinned.lookupRowsBudget sys (Ix.Cert.MultiStark.Pinned.aiurSizeBounds key)
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_rowBudget
 /--
-info: @Ix.Cert.MultiStark.Pinned.circuitBudgetOk_iff_rowBudget : ∀ {key : CertiFri.P3.Wire.Key}
-  {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest},
+info: @Ix.Cert.MultiStark.Pinned.circuitBudgetOk_iff_rowBudget : ∀ {key : Cryptix.CertiFRI.P3.Wire.Key}
+  {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest},
   Ix.Cert.MultiStark.Pinned.pinnedBuild key = some sys →
     Ix.Cert.MultiStark.Pinned.keyAdmissionOk key = true →
-      ∀ (pre : CertiFri.Stark.BatchPreamble CertiFri.P3.Goldilocks CertiFri.P3.Digest),
-        Ix.Cert.MultiStark.Pinned.circuitBudgetOk key sys (CertiFri.Stark.Admissible.preambleRows (fun x => 1) sys pre)
-              (CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre) =
+      ∀ (pre : Cryptix.CertiFRI.Stark.BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest),
+        Ix.Cert.MultiStark.Pinned.circuitBudgetOk key sys (Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun x => 1) sys pre)
+              (Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre) =
             true ↔
-          CertiFri.Stark.Admissible.preambleRows (fun x => 1) sys pre ≤
+          Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun x => 1) sys pre ≤
               (Ix.Cert.MultiStark.Pinned.aiurProfile key).bounds.rows ∧
-            CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre ≤
+            Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre ≤
               (Ix.Cert.MultiStark.Pinned.aiurProfile key).bounds.lookupRows
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.circuitBudgetOk_iff_rowBudget
 /--
-info: @Ix.Cert.MultiStark.Pinned.le_aiurBoundsOf : ∀ {k : CertiFri.P3.Wire.Key}
-  {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest} {B : CertiFri.Stark.BatchBounds},
+info: @Ix.Cert.MultiStark.Pinned.le_aiurBoundsOf : ∀ {k : Cryptix.CertiFRI.P3.Wire.Key}
+  {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest} {B : Cryptix.CertiFRI.Stark.BatchBounds},
   B.shards = Ix.Cert.MultiStark.MAX_BATCH_SHARDS ∧
       B.claims = Ix.Cert.MultiStark.Pinned.MAX_SHARD_CLAIMS ∧
         B.messages = 2 * Ix.Cert.MultiStark.MAX_CLOSURE_PAIRS ∧
           B.len = max 3 (Ix.Cert.MultiStark.Pinned.maxLookupLen k) →
-    CertiFri.Stark.Admissible.pinningOk CertiFri.P3.Goldilocks.order 3 5 B sys = true →
+    Cryptix.CertiFRI.Stark.Admissible.pinningOk Cryptix.CertiFRI.P3.Goldilocks.order 3 5 B sys = true →
       B.rows ≤ (Ix.Cert.MultiStark.Pinned.aiurBoundsOf k sys).rows ∧
         B.lookupRows ≤ (Ix.Cert.MultiStark.Pinned.aiurBoundsOf k sys).lookupRows
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.le_aiurBoundsOf
 /--
 info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_v6_569 : ∀ {vkBytes : ByteArray}
-  {key : CertiFri.P3.Wire.Key},
-  CertiFri.P3.Wire.decodeKey vkBytes = some key →
+  {key : Cryptix.CertiFRI.P3.Wire.Key},
+  Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some key →
     Ix.Cert.MultiStark.Pinned.keyOk key = true →
       key.params.logBlowup = 2 →
         128 ≤ key.params.numQueries →
           key.params.queryPowBits = 20 →
-            ∀ (s₀ : CertiFri.P3.Digest),
+            ∀ (s₀ : Cryptix.CertiFRI.P3.Digest),
               ∃ sys,
                 key.toPinnedSystem = some sys ∧
                   (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option ℕ),
                       Ix.Cert.MultiStark.verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? = true →
-                        (Ix.Cert.MultiStark.Pinned.aiurProfile key).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest
+                        (Ix.Cert.MultiStark.Pinned.aiurProfile key).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest
                             vkBytes claimsBytes (Ix.Cert.MultiStark.Pinned.proofMessagesBytes proofBytes) proofBytes =
                           true) ∧
                     have P := Ix.Cert.MultiStark.Pinned.aiurProfile key;
-                    have N := CertiFri.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards;
+                    have N := Cryptix.CertiFRI.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards;
                     have c := P.bounds.shards + 11;
                     have slots := max P.fri.numQueries sys.fri.numQueries + 1;
                     ∃ verifyM,
-                      CertiFri.P3.ByteLink.ComputesByteVerifier (fun G pb => P.pinnedBatchCheckOf key sys G pb) N
+                      Cryptix.CertiFRI.P3.ByteLink.ComputesByteVerifier (fun G pb => P.pinnedBatchCheckOf key sys G pb) N
                           verifyM ∧
-                        ∀ (A : Type) (adv : CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A) (Q : ℕ),
+                        ∀ (A : Type) (adv : Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.P3.ByteOracle.ByteAns A) (Q : ℕ),
                           adv.QueryBound Q →
                             6 *
                                   (c * (Q + N) +
                                     P.bounds.shards *
-                                      CertiFri.Exec.Stark.shardQueriesPinnedSponge sys P.bounds.toBounds 32) ≤
+                                      Cryptix.CertiFRI.Exec.Stark.shardQueriesPinnedSponge sys P.bounds.toBounds 32) ≤
                                 2 ^ 128 →
                               ∀ (output : A → ByteArray × ByteArray × ByteArray),
-                                CertiFri.Oracle.OracleComp.prob
+                                Cryptix.CertiFRI.Oracle.OracleComp.prob
                                     (fun out l =>
                                       (∃ G,
-                                          (∀ (x : CertiFri.P3.DomainSep.KeyedInput) (y : CertiFri.P3.Digest),
+                                          (∀ (x : Cryptix.CertiFRI.P3.DomainSep.KeyedInput) (y : Cryptix.CertiFRI.P3.Digest),
                                               List.dlookup x l = some y → G x = y) ∧
                                             P.verifyBytesPinnedOf G vkBytes (output out.1).1 (output out.1).2.1 (output out.1).2.2 = true) ∧
                                         ∀
                                           (l' :
-                                            CertiFri.Oracle.Log
-                                              (CertiFri.Exec.Stark.STAnsSponge CertiFri.P3.Goldilocks
-                                                CertiFri.P3.GoldilocksExt3 CertiFri.P3.Digest CertiFri.P3.Fp3Model 32
+                                            Cryptix.CertiFRI.Oracle.Log
+                                              (Cryptix.CertiFRI.Exec.Stark.STAnsSponge Cryptix.CertiFRI.P3.Goldilocks
+                                                Cryptix.CertiFRI.P3.GoldilocksExt3 Cryptix.CertiFRI.P3.Digest Cryptix.CertiFRI.P3.Fp3Model 32
                                                 slots 64))
                                           (f :
                                             (x :
-                                                CertiFri.Oracle.SpongeQuery
-                                                  (CertiFri.Exec.Stark.SpongeStarkMsg CertiFri.P3.Goldilocks
-                                                    CertiFri.P3.GoldilocksExt3 CertiFri.P3.Digest)
-                                                  CertiFri.P3.Digest
-                                                  (CertiFri.Oracle.HashQuery CertiFri.P3.Fp3Model CertiFri.P3.Digest)) →
-                                              CertiFri.Exec.Stark.STAnsSponge CertiFri.P3.Goldilocks
-                                                CertiFri.P3.GoldilocksExt3 CertiFri.P3.Digest CertiFri.P3.Fp3Model 32
+                                                Cryptix.CertiFRI.Oracle.SpongeQuery
+                                                  (Cryptix.CertiFRI.Exec.Stark.SpongeStarkMsg Cryptix.CertiFRI.P3.Goldilocks
+                                                    Cryptix.CertiFRI.P3.GoldilocksExt3 Cryptix.CertiFRI.P3.Digest)
+                                                  Cryptix.CertiFRI.P3.Digest
+                                                  (Cryptix.CertiFRI.Oracle.HashQuery Cryptix.CertiFRI.P3.Fp3Model Cryptix.CertiFRI.P3.Digest)) →
+                                              Cryptix.CertiFRI.Exec.Stark.STAnsSponge Cryptix.CertiFRI.P3.Goldilocks
+                                                Cryptix.CertiFRI.P3.GoldilocksExt3 Cryptix.CertiFRI.P3.Digest Cryptix.CertiFRI.P3.Fp3Model 32
                                                 slots 64 x),
-                                          CertiFri.Exec.Stark.BatchViolatesPinnedJ s₀
-                                            CertiFri.P3.GoldilocksExt3.starkModel sys (569 / 1024) l' f
-                                            (CertiFri.P3.ByteLinkPinned.pinnedBatchOf (output out.1).2.2))
-                                    (CertiFri.P3.ByteLink.byteExperiment verifyM adv fun a =>
-                                      CertiFri.P3.ByteLinkPinned.pinnedBatchOf (output a).2.2)
+                                          Cryptix.CertiFRI.Exec.Stark.BatchViolatesPinnedJ s₀
+                                            Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys (569 / 1024) l' f
+                                            (Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf (output out.1).2.2))
+                                    (Cryptix.CertiFRI.P3.ByteLink.byteExperiment verifyM adv fun a =>
+                                      Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf (output a).2.2)
                                     [] ≤
                                   ↑(c * (Q + N) +
                                           P.bounds.shards *
-                                            CertiFri.Exec.Stark.shardQueriesPinnedSponge sys P.bounds.toBounds 32) /
+                                            Cryptix.CertiFRI.Exec.Stark.shardQueriesPinnedSponge sys P.bounds.toBounds 32) /
                                       2 ^ 128 +
                                     ((↑(Q + N) * (↑(Q + N) - 1) + ↑(Q + N)) / 2 ^ 256 +
                                       1 / 2 ^ 256 * ↑(c * (Q + N)) * (↑(c * (Q + N)) + 1) / 2)

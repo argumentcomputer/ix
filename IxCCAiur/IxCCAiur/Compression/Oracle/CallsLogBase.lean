@@ -1,12 +1,12 @@
 import IxCCAiur.Compression.Oracle.CompressWrapPureG
 import IxCCAiur.Compression.Oracle.CompressWrapCoreSpecG
 import Ix.Cert.Aggr.FixedCheckM
-import CertiFriProofs.P3.ByteOracle
+import CryptixProofs.CertiFRI.P3.ByteOracle
 
 /-! # Oracle Query-Logging Scaffold for the Child Verifier (`CallsLogBase`)
 
 Bridges the `CompressWrapPureG.OracleTrace` representation of the oracle-parameterized pure
-Protocol `v6` verifier mirror to the `CertiFri.Oracle.Log ByteAns` / `CallsLogged` / `FixedCheckM`
+Protocol `v6` verifier mirror to the `Cryptix.CertiFRI.Oracle.Log ByteAns` / `CallsLogged` / `FixedCheckM`
 interface used by the relativized-ROM recursion engine:
 
 1. **Trace-to-log conversion (`oracleTraceToLog`):** maps each `(k, d) : KeyedInput × Digest` in an
@@ -26,7 +26,7 @@ interface used by the relativized-ROM recursion engine:
    `v6TranscriptBatchHashGWithLog`, `v6MerkleLeafHashCheckedGWithLog`, and
    `v6MerkleCompressGWithLog` (handling `validBlake3Input` cleanly) to the exact
    `DomainSep.v6Batch.{transcriptInput, leafInput, nodeInput}` queries issued by
-   `Ix.Cert.Aggr.FixedCheckM.sampleWordM` and `CertiFri.P3.ByteQueries.merkleQuery` (for both base
+   `Ix.Cert.Aggr.FixedCheckM.sampleWordM` and `Cryptix.CertiFRI.P3.ByteQueries.merkleQuery` (for both base
    and `flatten3` cubic-extension rows, and internal nodes).
 4. **Full query-logging verifier mirror (`*GWithLog`):** equips all 34 oracle-parameterized
    definitions of `CompressWrapPureG` (transcript, MMCS, PCS/multi-arity FRI, pinned/shard/batch,
@@ -42,12 +42,12 @@ namespace CallsLogBase
 
 open StarkWire CompressWrapPure CompressWrapSpec CompressWrapPureG CompressWrapCoreSpecG
   RecursionEntryPure WireBridge
-open CertiFri.Oracle (Log OracleComp)
-open CertiFri.Oracle.OracleComp (Outcome)
-open CertiFri.P3 (Digest DomainSep Goldilocks GoldilocksExt3)
-open CertiFri.P3.ByteOracle (ByteAns)
-open CertiFri.P3.ByteFaithful (Agrees)
-open CertiFri.P3.ByteQueries (merkleQuery)
+open Cryptix.CertiFRI.Oracle (Log OracleComp)
+open Cryptix.CertiFRI.Oracle.OracleComp (Outcome)
+open Cryptix.CertiFRI.P3 (Digest DomainSep Goldilocks GoldilocksExt3)
+open Cryptix.CertiFRI.P3.ByteOracle (ByteAns)
+open Cryptix.CertiFRI.P3.ByteFaithful (Agrees)
+open Cryptix.CertiFRI.P3.ByteQueries (merkleQuery)
 open Ix.Cert.Aggr.Recursion (CallsLogged)
 open Ix.Cert.Aggr.RelativizedRom (OracleConsistent)
 open Ix.Cert.Aggr.FixedCheckM (runQueries runTrace pinnedBatchCheckWeakM
@@ -58,7 +58,7 @@ open Ix.Cert.Aggr.FixedCheckM (runQueries runTrace pinnedBatchCheckWeakM
 
 /-! ## Section 1: `OracleTrace` Conversion and Consistency -/
 
-/-- Convert an `OracleTrace` of `(input, digest)` pairs into a `CertiFri.Oracle.Log ByteAns`. -/
+/-- Convert an `OracleTrace` of `(input, digest)` pairs into a `Cryptix.CertiFRI.Oracle.Log ByteAns`. -/
 def oracleTraceToLog (tr : OracleTrace) : Log ByteAns :=
   tr.map fun e => ⟨e.1, e.2⟩
 
@@ -197,7 +197,7 @@ theorem oracleConsistent_of_traceConsistent {G : ByteOracleFn} {tr : OracleTrace
     (hc : TraceConsistent G tr) : OracleConsistent (oracleTraceToLog tr) G :=
   fun x y hxy => hc (x, y) (mem_of_dlookup_oracleTraceToLog_eq_some hxy)
 
-/-- `TraceConsistent G tr` implies `CertiFri.P3.ByteFaithful.Agrees (oracleTraceToLog tr) G`. -/
+/-- `TraceConsistent G tr` implies `Cryptix.CertiFRI.P3.ByteFaithful.Agrees (oracleTraceToLog tr) G`. -/
 theorem agrees_of_traceConsistent {G : ByteOracleFn} {tr : OracleTrace}
     (hc : TraceConsistent G tr) : Agrees (oracleTraceToLog tr) G :=
   oracleConsistent_of_traceConsistent hc
@@ -609,9 +609,9 @@ theorem callsLogged_runTrace_of_trace_covers {α : Type} {G : ByteOracleFn}
 /-- Any `G`-consistent trace covering `pinnedBatchCheckWeakQueries` logs
 `pinnedBatchCheckWeakCalls`. -/
 theorem callsLogged_pinnedBatchCheckWeakCalls_of_trace_covers
-    {P : CertiFri.Stark.Profile} {key : CertiFri.P3.Wire.Key}
-    {sys : CertiFri.Stark.System Goldilocks Digest} {G : ByteOracleFn}
-    {pb : CertiFri.P3.Wire.PinnedBatch} {tr : OracleTrace}
+    {P : Cryptix.CertiFRI.Stark.Profile} {key : Cryptix.CertiFRI.P3.Wire.Key}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {G : ByteOracleFn}
+    {pb : Cryptix.CertiFRI.P3.Wire.PinnedBatch} {tr : OracleTrace}
     (hc : TraceConsistent G tr)
     (hcov : ∀ x ∈ pinnedBatchCheckWeakQueries P key sys G pb, ∃ d : Digest, (x, d) ∈ tr) :
     CallsLogged (pinnedBatchCheckWeakCalls P key sys G pb) (oracleTraceToLog tr) :=
@@ -621,9 +621,9 @@ theorem callsLogged_pinnedBatchCheckWeakCalls_of_trace_covers
 `pinnedBatchCheckWeakQueries`, `pinnedBatchCheckWeakCalls` is logged in its `oracleTraceToLog`. -/
 theorem TracksQueries.callsLogged_pinnedBatchCheckWeakCalls {α : Type}
     {f : ByteOracleFn → α} {run : ByteOracleFn → α × OracleTrace} (ht : TracksQueries f run)
-    {P : CertiFri.Stark.Profile} {key : CertiFri.P3.Wire.Key}
-    {sys : CertiFri.Stark.System Goldilocks Digest} {G : ByteOracleFn}
-    {pb : CertiFri.P3.Wire.PinnedBatch}
+    {P : Cryptix.CertiFRI.Stark.Profile} {key : Cryptix.CertiFRI.P3.Wire.Key}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {G : ByteOracleFn}
+    {pb : Cryptix.CertiFRI.P3.Wire.PinnedBatch}
     (hcov : ∀ x ∈ pinnedBatchCheckWeakQueries P key sys G pb, ∃ d : Digest, (x, d) ∈ (run G).2) :
     CallsLogged (pinnedBatchCheckWeakCalls P key sys G pb) (oracleTraceToLog (run G).2) :=
   callsLogged_pinnedBatchCheckWeakCalls_of_trace_covers (ht.consistent G) hcov
@@ -632,9 +632,9 @@ theorem TracksQueries.callsLogged_pinnedBatchCheckWeakCalls {α : Type}
 `tr` logged in `l` covering `pinnedBatchCheckWeakQueries` and acceptance by
 `P.pinnedBatchCheckWeakOf`. -/
 theorem pinnedBatchCheckWeakM_complete_of_trace
-    {P : CertiFri.Stark.Profile} {key : CertiFri.P3.Wire.Key}
-    {sys : CertiFri.Stark.System Goldilocks Digest} {G : ByteOracleFn}
-    {tr : OracleTrace} {l : Log ByteAns} {pb : CertiFri.P3.Wire.PinnedBatch}
+    {P : Cryptix.CertiFRI.Stark.Profile} {key : Cryptix.CertiFRI.P3.Wire.Key}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {G : ByteOracleFn}
+    {tr : OracleTrace} {l : Log ByteAns} {pb : Cryptix.CertiFRI.P3.Wire.PinnedBatch}
     (hc : TraceConsistent G tr) (hlogged : CallsLogged (oracleTraceToLog tr) l)
     (hcov : ∀ x ∈ pinnedBatchCheckWeakQueries P key sys G pb, ∃ d : Digest, (x, d) ∈ tr)
     (hacc : P.pinnedBatchCheckWeakOf key sys G pb = true) :
@@ -645,29 +645,29 @@ theorem pinnedBatchCheckWeakM_complete_of_trace
 /-- `fixedCheckWeakM` completes without fresh queries from `l` given a `G`-consistent trace `tr`
 logged in `l` covering `pinnedBatchCheckWeakQueries`, using `fixedCheckWeakM_complete_of_logged`. -/
 theorem fixedCheckWeakM_complete_of_trace
-    {P : CertiFri.Stark.Profile} {k₀ : CertiFri.P3.Wire.Key}
-    {sys : CertiFri.Stark.System Goldilocks Digest}
-    {T : CertiFri.Exec.Stark.FixedTrace Goldilocks}
-    (hdec : ∀ e, CertiFri.P3.Wire.decodeKey (CertiFri.P3.Wire.encodeKey
-      (CertiFri.P3.ByteLinkPinnedFixed.keyWith k₀ e)) =
-      some (CertiFri.P3.ByteLinkPinnedFixed.keyWith k₀ e))
-    (hsys : ∀ e, (CertiFri.P3.ByteLinkPinnedFixed.keyWith k₀ e).toPinnedSystem =
+    {P : Cryptix.CertiFRI.Stark.Profile} {k₀ : Cryptix.CertiFRI.P3.Wire.Key}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
+    {T : Cryptix.CertiFRI.Exec.Stark.FixedTrace Goldilocks}
+    (hdec : ∀ e, Cryptix.CertiFRI.P3.Wire.decodeKey (Cryptix.CertiFRI.P3.Wire.encodeKey
+      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k₀ e)) =
+      some (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k₀ e))
+    (hsys : ∀ e, (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k₀ e).toPinnedSystem =
       some (sys.withFixedCommit e))
     {G : ByteOracleFn} {l₀ l : Log ByteAns} {tr : OracleTrace} {d : Digest}
     {claimsBytes messagesBytes proofBytes : ByteArray}
-    {a : Digest × CertiFri.P3.Wire.PinnedBatch}
-    (hsetup : Outcome (CertiFri.Exec.Stark.merkleRootComp
-      (CertiFri.P3.ByteOracle.byteIface .v6Batch)
-      (CertiFri.Exec.Stark.fixedMatsF CertiFri.P3.GoldilocksExt3.starkModel sys T)) l₀ d l₀)
+    {a : Digest × Cryptix.CertiFRI.P3.Wire.PinnedBatch}
+    (hsetup : Outcome (Cryptix.CertiFRI.Exec.Stark.merkleRootComp
+      (Cryptix.CertiFRI.P3.ByteOracle.byteIface .v6Batch)
+      (Cryptix.CertiFRI.Exec.Stark.fixedMatsF Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys T)) l₀ d l₀)
     (hpre : l₀ <+: l) (hd : a.1 = d)
-    (hpb : a.2 = CertiFri.P3.ByteLinkPinned.pinnedBatchOf proofBytes)
+    (hpb : a.2 = Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf proofBytes)
     (hG : OracleConsistent l G) (hc : TraceConsistent G tr)
     (hlogged : CallsLogged (oracleTraceToLog tr) l)
     (hcov : ∀ x ∈ pinnedBatchCheckWeakQueries P
-        (CertiFri.P3.ByteLinkPinnedFixed.keyWith k₀ d) (sys.withFixedCommit d) G a.2,
+        (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k₀ d) (sys.withFixedCommit d) G a.2,
       ∃ y : Digest, (x, y) ∈ tr)
     (hacc : P.verifyBytesPinnedWeakOf G
-      (CertiFri.P3.Wire.encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k₀ d))
+      (Cryptix.CertiFRI.P3.Wire.encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k₀ d))
       claimsBytes messagesBytes proofBytes = true) :
     Outcome (fixedCheckWeakM P k₀ sys T a) l true l :=
   fixedCheckWeakM_complete_of_logged hdec hsys hsetup hpre hd hpb hG hlogged
@@ -710,7 +710,7 @@ theorem v6TranscriptBatchHashGWithLog_snd_of_invalid (G : ByteOracleFn) {bytes :
 `FixedCheckM.sampleBytesM` on valid bytes within BLAKE3's chunk-counter range. -/
 theorem v6TranscriptBatchHashGWithLog_mem_transcript (G : ByteOracleFn) {bytes : ByteList}
     (hv : ValidBytes bytes) (hlen : byteListLen bytes ≤ 1024 * 2 ^ 64) :
-    let q := (CertiFri.P3.Encoding.HashCall.transcript (byteListToByteArray bytes)).input .v6Batch
+    let q := (Cryptix.CertiFRI.P3.Encoding.HashCall.transcript (byteListToByteArray bytes)).input .v6Batch
     (q, G q) ∈ (v6TranscriptBatchHashGWithLog G bytes).2 := by
   have hok : validBlake3Input bytes = true := (validBlake3Input_eq_true_iff bytes).mpr ⟨hv, hlen⟩
   simp only [v6TranscriptBatchHashGWithLog_snd_of_valid G hok, List.mem_singleton]
@@ -718,7 +718,7 @@ theorem v6TranscriptBatchHashGWithLog_mem_transcript (G : ByteOracleFn) {bytes :
 
 theorem v6TranscriptBatchHashGWithLog_dlookup_transcript (G : ByteOracleFn) {bytes : ByteList}
     (hv : ValidBytes bytes) (hlen : byteListLen bytes ≤ 1024 * 2 ^ 64) :
-    let q := (CertiFri.P3.Encoding.HashCall.transcript (byteListToByteArray bytes)).input .v6Batch
+    let q := (Cryptix.CertiFRI.P3.Encoding.HashCall.transcript (byteListToByteArray bytes)).input .v6Batch
     (oracleTraceToLog (v6TranscriptBatchHashGWithLog G bytes).2).dlookup q = some (G q) :=
   dlookup_oracleTraceToLog_eq_some_of_mem
     ((v6TranscriptBatchHashGWithLog_tracks bytes).consistent G)
@@ -743,25 +743,25 @@ theorem v6MerkleLeafHashCheckedGWithLog_snd_of_invalid (G : ByteOracleFn) {rows 
 theorem v6MerkleLeafHashCheckedGWithLog_mem_base (G : ByteOracleFn) {rows : U64ListList}
     {xs : List Goldilocks} (hrel : LRel WRel (flatWords rows) xs)
     (hlen : 8 * xs.length ≤ 1024 * 2 ^ 64) :
-    let q := (CertiFri.P3.Encoding.HashCall.leaf xs.toArray).input .v6Batch
+    let q := (Cryptix.CertiFRI.P3.Encoding.HashCall.leaf xs.toArray).input .v6Batch
     (q, G q) ∈ (v6MerkleLeafHashCheckedGWithLog G rows).2 := by
   have hvalid := validU64ListListBytes_of (LRel.forall_left (fun _ _ h => h.1) hrel)
   have hvFlat := (flattenRowsChecked_sound rows hvalid).1
   have hbytes : byteListToUInt8List (flattenRowsChecked rows).bytes =
-      (CertiFri.P3.Hashers.rowBytes xs.toArray).data.toList := by
+      (Cryptix.CertiFRI.P3.Hashers.rowBytes xs.toArray).data.toList := by
     rw [byteListToUInt8List_flattenRowsChecked, flatMap_wordU8s hrel,
-      CertiFri.P3.Encoding.rowBytes_toList]
+      Cryptix.CertiFRI.P3.Encoding.rowBytes_toList]
   have hblen : byteListLen (flattenRowsChecked rows).bytes ≤ 1024 * 2 ^ 64 := by
-    rw [← length_byteListToUInt8List, hbytes, CertiFri.P3.Encoding.rowBytes_toList,
+    rw [← length_byteListToUInt8List, hbytes, Cryptix.CertiFRI.P3.Encoding.rowBytes_toList,
       List.length_flatMap]
-    simp only [CertiFri.P3.Encoding.elemBytes_length, List.map_const', List.sum_replicate,
+    simp only [Cryptix.CertiFRI.P3.Encoding.elemBytes_length, List.map_const', List.sum_replicate,
       smul_eq_mul]
     omega
   have hok : validBlake3Input (flattenRowsChecked rows).bytes = true :=
     (validBlake3Input_eq_true_iff _).mpr ⟨hvFlat, hblen⟩
   have hba : byteListToByteArray (flattenRowsChecked rows).bytes =
-      CertiFri.P3.Hashers.rowBytes xs.toArray :=
-    CertiFri.P3.Encoding.bytes_eq_of_toList (by simpa [byteListToByteArray] using hbytes)
+      Cryptix.CertiFRI.P3.Hashers.rowBytes xs.toArray :=
+    Cryptix.CertiFRI.P3.Encoding.bytes_eq_of_toList (by simpa [byteListToByteArray] using hbytes)
   rw [v6MerkleLeafHashCheckedGWithLog_snd_of_valid G hok, hba]
   exact List.mem_singleton_self _
 
@@ -779,7 +779,7 @@ theorem v6MerkleLeafHashCheckedGWithLog_mem_merkleBase.{u, v} (G : ByteOracleFn)
 theorem v6MerkleLeafHashCheckedGWithLog_mem_ext3 (G : ByteOracleFn) {rows : U64ListList}
     {xs : List GoldilocksExt3} (hrel : LRel WRel (flatWords rows) (coords3 xs))
     (hlen : 24 * xs.length ≤ 1024 * 2 ^ 64) :
-    let q := (CertiFri.P3.Encoding.HashCall.leaf (CertiFri.P3.Encoding.flatten3 xs.toArray)).input
+    let q := (Cryptix.CertiFRI.P3.Encoding.HashCall.leaf (Cryptix.CertiFRI.P3.Encoding.flatten3 xs.toArray)).input
       .v6Batch
     (q, G q) ∈ (v6MerkleLeafHashCheckedGWithLog G rows).2 := by
   have hclen : (coords3 xs).length = 3 * xs.length := by
@@ -787,13 +787,13 @@ theorem v6MerkleLeafHashCheckedGWithLog_mem_ext3 (G : ByteOracleFn) {rows : U64L
       List.sum_replicate, smul_eq_mul]
     omega
   have hbase := v6MerkleLeafHashCheckedGWithLog_mem_base G hrel (by omega)
-  have hq : (CertiFri.P3.Encoding.HashCall.leaf (coords3 xs).toArray).input .v6Batch =
-      (CertiFri.P3.Encoding.HashCall.leaf (CertiFri.P3.Encoding.flatten3 xs.toArray)).input
+  have hq : (Cryptix.CertiFRI.P3.Encoding.HashCall.leaf (coords3 xs).toArray).input .v6Batch =
+      (Cryptix.CertiFRI.P3.Encoding.HashCall.leaf (Cryptix.CertiFRI.P3.Encoding.flatten3 xs.toArray)).input
         .v6Batch := by
-    simp only [CertiFri.P3.Encoding.HashCall.input]
+    simp only [Cryptix.CertiFRI.P3.Encoding.HashCall.input]
     congr 2
     apply Array.toList_inj.mp
-    rw [CertiFri.P3.Encoding.flatten3_toList]
+    rw [Cryptix.CertiFRI.P3.Encoding.flatten3_toList]
     rfl
   rwa [hq] at hbase
 
@@ -801,14 +801,14 @@ theorem v6MerkleLeafHashCheckedGWithLog_mem_ext3 (G : ByteOracleFn) {rows : U64L
 theorem v6MerkleLeafHashCheckedGWithLog_mem_merkleExt3.{u, v} (G : ByteOracleFn)
     {rows : U64ListList} {xs : List GoldilocksExt3}
     (hrel : LRel WRel (flatWords rows) (coords3 xs)) (hlen : 24 * xs.length ≤ 1024 * 2 ^ 64) :
-    let q := merkleQuery.{u, v} .v6Batch CertiFri.P3.Encoding.flatten3 (.other (.rows xs.toArray))
+    let q := merkleQuery.{u, v} .v6Batch Cryptix.CertiFRI.P3.Encoding.flatten3 (.other (.rows xs.toArray))
     (q, G q) ∈ (v6MerkleLeafHashCheckedGWithLog G rows).2 :=
   v6MerkleLeafHashCheckedGWithLog_mem_ext3 G hrel hlen
 
 theorem v6MerkleLeafHashCheckedGWithLog_dlookup_base (G : ByteOracleFn) {rows : U64ListList}
     {xs : List Goldilocks} (hrel : LRel WRel (flatWords rows) xs)
     (hlen : 8 * xs.length ≤ 1024 * 2 ^ 64) :
-    let q := (CertiFri.P3.Encoding.HashCall.leaf xs.toArray).input .v6Batch
+    let q := (Cryptix.CertiFRI.P3.Encoding.HashCall.leaf xs.toArray).input .v6Batch
     (oracleTraceToLog (v6MerkleLeafHashCheckedGWithLog G rows).2).dlookup q = some (G q) :=
   dlookup_oracleTraceToLog_eq_some_of_mem
     ((v6MerkleLeafHashCheckedGWithLog_tracks rows).consistent G)
@@ -817,7 +817,7 @@ theorem v6MerkleLeafHashCheckedGWithLog_dlookup_base (G : ByteOracleFn) {rows : 
 theorem v6MerkleLeafHashCheckedGWithLog_dlookup_ext3 (G : ByteOracleFn) {rows : U64ListList}
     {xs : List GoldilocksExt3} (hrel : LRel WRel (flatWords rows) (coords3 xs))
     (hlen : 24 * xs.length ≤ 1024 * 2 ^ 64) :
-    let q := (CertiFri.P3.Encoding.HashCall.leaf (CertiFri.P3.Encoding.flatten3 xs.toArray)).input
+    let q := (Cryptix.CertiFRI.P3.Encoding.HashCall.leaf (Cryptix.CertiFRI.P3.Encoding.flatten3 xs.toArray)).input
       .v6Batch
     (oracleTraceToLog (v6MerkleLeafHashCheckedGWithLog G rows).2).dlookup q = some (G q) :=
   dlookup_oracleTraceToLog_eq_some_of_mem
@@ -827,7 +827,7 @@ theorem v6MerkleLeafHashCheckedGWithLog_dlookup_ext3 (G : ByteOracleFn) {rows : 
 /-- `v6MerkleCompressGWithLog` unconditionally logs the exact `nodeInput` query
 `(HashCall.node (digestBytesToP3 a) (digestBytesToP3 b)).input .v6Batch`. -/
 theorem v6MerkleCompressGWithLog_mem_node (G : ByteOracleFn) (a b : DigestBytes) :
-    let q := (CertiFri.P3.Encoding.HashCall.node (digestBytesToP3 a) (digestBytesToP3 b)).input
+    let q := (Cryptix.CertiFRI.P3.Encoding.HashCall.node (digestBytesToP3 a) (digestBytesToP3 b)).input
       .v6Batch
     (q, G q) ∈ (v6MerkleCompressGWithLog G a b).2 :=
   List.mem_singleton_self _
@@ -840,13 +840,13 @@ theorem v6MerkleCompressGWithLog_mem_merkleNode.{u, v} {T : Type}
   List.mem_singleton_self _
 
 theorem v6MerkleCompressGWithLog_mem_digestBytesOf (G : ByteOracleFn) (a b : Digest) :
-    let q := (CertiFri.P3.Encoding.HashCall.node a b).input .v6Batch
+    let q := (Cryptix.CertiFRI.P3.Encoding.HashCall.node a b).input .v6Batch
     (q, G q) ∈ (v6MerkleCompressGWithLog G (digestBytesOf a) (digestBytesOf b)).2 := by
   have h := v6MerkleCompressGWithLog_mem_node G (digestBytesOf a) (digestBytesOf b)
   rwa [digestBytesToP3_digestBytesOf, digestBytesToP3_digestBytesOf] at h
 
 theorem v6MerkleCompressGWithLog_dlookup_node (G : ByteOracleFn) (a b : Digest) :
-    let q := (CertiFri.P3.Encoding.HashCall.node a b).input .v6Batch
+    let q := (Cryptix.CertiFRI.P3.Encoding.HashCall.node a b).input .v6Batch
     (oracleTraceToLog (v6MerkleCompressGWithLog G (digestBytesOf a) (digestBytesOf b)).2).dlookup q
       = some (G q) := by
   dsimp only
@@ -1008,7 +1008,7 @@ theorem chSample8GWithLog_allV6Batch (G : ByteOracleFn) (st : CompressWrapPure.C
   (chSample8GWithLog_tracksV6 st).allV6 G
 
 private theorem runQueries_sampleBytesM_of_le (sep : DomainSep) (G : ByteOracleFn) :
-    ∀ (count : Nat) (shift acc : UInt64) (s : CertiFri.P3.ChallengerState),
+    ∀ (count : Nat) (shift acc : UInt64) (s : Cryptix.CertiFRI.P3.ChallengerState),
       count ≤ s.output.length → runQueries G (sampleBytesM sep count shift acc s) = []
   | 0, _, _, _, _ => rfl
   | count + 1, shift, acc, s, hle => by
@@ -1023,7 +1023,7 @@ private theorem runQueries_sampleBytesM_of_le (sep : DomainSep) (G : ByteOracleF
 `FixedCheckM.sampleWordM .v6Batch s` against `G` (empty if `st.output` is nonempty, or the single
 `transcriptInput s.input` query otherwise). -/
 theorem runQueries_sampleWordM_eq_chSample8GWithLog (G : ByteOracleFn)
-    {st : CompressWrapPure.ChallengerState} {s : CertiFri.P3.ChallengerState}
+    {st : CompressWrapPure.ChallengerState} {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hrel : ChallengerRel st s) :
     runQueries G (sampleWordM .v6Batch s) = (chSample8GWithLog G st).2.map Prod.fst := by
   rcases hrel with ⟨hvI, -, hbdI, hmod8, hinpEq, houtEq, -⟩
@@ -1034,10 +1034,10 @@ theorem runQueries_sampleWordM_eq_chSample8GWithLog (G : ByteOracleFn)
     unfold sampleWordM sampleBytesM chSample8GWithLog
     rw [hsOut, hstOut]
     simp only [Ix.Cert.Aggr.FixedCheckM.runQueries_bind, Ix.Cert.Aggr.FixedCheckM.runQueries_query,
-      List.singleton_append, CertiFri.Oracle.OracleComp.run_query, logMap,
+      List.singleton_append, Cryptix.CertiFRI.Oracle.OracleComp.run_query, logMap,
       v6TranscriptBatchHashGWithLog_snd_of_valid G hok, List.map_cons, List.map_nil, hinpEq]
     rw [runQueries_sampleBytesM_of_le .v6Batch G 7 _ _ _ (by
-      rw [CertiFri.P3.ByteQueries.afterHash_output_length]; omega)]
+      rw [Cryptix.CertiFRI.P3.ByteQueries.afterHash_output_length]; omega)]
     rfl
   | cons b rest =>
     have hge8 : 8 ≤ s.output.length := by
@@ -2360,9 +2360,9 @@ theorem aggrVerifyChildBytesGWithLog_allV6Batch (G : ByteOracleFn) (kind : Nat)
 `pinnedBatchCheckWeakQueries P key sys G pb`, and `P.pinnedBatchCheckWeakOf key sys G pb = true`,
 then `pinnedBatchCheckWeakM` accepts `pb` from `l` without making fresh queries. -/
 theorem pinnedBatchCheckWeakM_complete_of_aggrChildTrace
-    {P : CertiFri.Stark.Profile} {key : CertiFri.P3.Wire.Key}
-    {sys : CertiFri.Stark.System Goldilocks Digest} {G : ByteOracleFn}
-    {l : Log ByteAns} {pb : CertiFri.P3.Wire.PinnedBatch}
+    {P : Cryptix.CertiFRI.Stark.Profile} {key : Cryptix.CertiFRI.P3.Wire.Key}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {G : ByteOracleFn}
+    {l : Log ByteAns} {pb : Cryptix.CertiFRI.P3.Wire.PinnedBatch}
     {kind : Nat} {ixvmVkDigest selfVkDigest : Digest32Words}
     {sysBytes claimsBytes proofBytes : ByteList}
     (hlogged : CallsLogged

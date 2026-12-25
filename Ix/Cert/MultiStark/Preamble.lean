@@ -26,7 +26,7 @@ Enforces every semantic and cryptographic precondition required by
 
 namespace Ix.Cert.MultiStark
 
-open CertiFri.P3
+open Cryptix.CertiFRI.P3
 
 /-- Check fixed structural protocol parameter invariants enforced by `StarkVerifier.lean:909-911`
 (without the cryptographic security floor; use `checkParams` for production). -/

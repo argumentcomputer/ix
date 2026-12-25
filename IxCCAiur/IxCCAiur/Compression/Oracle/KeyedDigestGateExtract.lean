@@ -12,7 +12,7 @@ aggregation program `kA^O` (`toOracleGateWorld MultiStarkSource.Aggregate.source
 
 1. **Tier 1 — Concrete `keyedDigest` ↔ Protocol `v6` oracle-gate equivalence:**
    - `obsFn_keyedDigest_to_obsFnV6`: lifts any concrete `ObsFn W` derivation into
-     `ObsFnV6 W CertiFri.P3.Encoding.keyedDigest` preserving a call sublist, `TraceConsistent`,
+     `ObsFnV6 W Cryptix.CertiFRI.P3.Encoding.keyedDigest` preserving a call sublist, `TraceConsistent`,
      and `AllV6BatchQueries`.
    - `v6_mmcs_keyedDigest_to_oracleGate`, `v6_leaf_keyedDigest_to_oracleGate`, and
      `v6_ch_sample8_keyedDigest_to_oracleGate`: for each of the three Protocol `v6` keyed-BLAKE3
@@ -71,15 +71,15 @@ open Ix.Cert.Aggr.RecursionIx (IsVmNode)
 open Ix.Cert.Aggr.RecursionPinned (twoKeyGood)
 open Ix.Cert.Aggr.RecursionPcdDepth (entryClaimOk entryClaimOk_iff_exists_pair)
 open Ix.Cert.ProgramBridge (retainedOkB fieldArgsBounded_of_retainedOkB)
-open CertiFri.Oracle (Log)
-open CertiFri.Oracle.OracleComp (Outcome)
-open CertiFri.Exec.Stark (FixedTrace)
-open CertiFri.Stark (System)
-open CertiFri.P3 (Digest DomainSep Goldilocks)
-open CertiFri.P3.ByteOracle (ByteAns)
-open CertiFri.P3.ByteLinkPinnedFixed (keyWith)
-open CertiFri.P3.Wire (Key decodeKey encodeKey)
-open CertiFri.P3.Encoding (keyedDigest)
+open Cryptix.CertiFRI.Oracle (Log)
+open Cryptix.CertiFRI.Oracle.OracleComp (Outcome)
+open Cryptix.CertiFRI.Exec.Stark (FixedTrace)
+open Cryptix.CertiFRI.Stark (System)
+open Cryptix.CertiFRI.P3 (Digest DomainSep Goldilocks)
+open Cryptix.CertiFRI.P3.ByteOracle (ByteAns)
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed (keyWith)
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey)
+open Cryptix.CertiFRI.P3.Encoding (keyedDigest)
 
 open private Oracle.ObsFnGBridge.mkByteStream_complete
   Oracle.ObsFnGBridge.mmcsCompressGateBody_sound
@@ -682,9 +682,9 @@ theorem boundClaim_of_entryClaimOk {kA kV : Key}
   have hgate := (Ix.Cert.Aggr.EntryGatedWeak.twoKeyWeak_accepted_implies_familyGateWeak hAcc0).1 hA
   obtain ⟨-, ⟨G, hvw⟩, -⟩ := Ix.Cert.Aggr.MultiStarkAggrPcd.familyGateWeak_eq_true_iff.mp hgate
   obtain ⟨-, -, _, _, expected, _, pb, -, -, -, hc', -, hb, -, -, hcl, -, -⟩ :=
-    CertiFri.Stark.Profile.verifyBytesPinnedOf_acceptsWith (qlog := fun _ => 0) hvw
-  have hpb : CertiFri.P3.ByteLinkPinned.pinnedBatchOf n.2.2 = pb := by
-    simp [CertiFri.P3.ByteLinkPinned.pinnedBatchOf, hb]
+    Cryptix.CertiFRI.Stark.Profile.verifyBytesPinnedOf_acceptsWith (qlog := fun _ => 0) hvw
+  have hpb : Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf n.2.2 = pb := by
+    simp [Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf, hb]
   obtain ⟨a, b, hpairs⟩ := entryClaimOk_iff_exists_pair.mp hentry
   rw [hpb, Ix.Cert.IxVMBridge.batchClaimsFp_eq, hcl] at hpairs
   cases hex : expected.toList with
@@ -859,7 +859,7 @@ theorem oracleGateExtract_kAO (R : RepIface) (kA kV : Key)
     hSb k l n ad od ret heap cs hbc hhint
   have hpins := hPins k l n ad od hbc hvk hentry
   have hG : ∀ x y, l.dlookup x = some y → l.toFun default x = y :=
-    fun _ _ hdl => CertiFri.Oracle.Log.toFun_of_dlookup default hdl
+    fun _ _ hdl => Cryptix.CertiFRI.Oracle.Log.toFun_of_dlookup default hdl
   obtain ⟨cs', tr, -, hob, hfb', hsb', -, -⟩ := obsFnWithHints_ixAggr_to_obsFnV6 hhint hfb hsb
   have hw : OracleGatedAggrWitness R kA kV idxA k n (l.toFun default) cs' tr :=
     ⟨ad, od, ret, heap, hbc, hob, hfb', hsb', hpins, hChild k l n ad od ret heap cs' tr hbc hob⟩
@@ -881,7 +881,7 @@ theorem oracleGateExtract_kAO_of_traceSideConds (R : RepIface) (kA kV : Key)
   obtain ⟨ad, od, hbc⟩ := boundClaim_of_entryClaimOk hAcc hvk hentry
   obtain ⟨ret, heap, cs, hhint⟩ := hRom k l₀ l n ad od hsetup hpre hAcc hGood hvk hentry hbc
   have hG : ∀ x y, l.dlookup x = some y → l.toFun default x = y :=
-    fun _ _ hdl => CertiFri.Oracle.Log.toFun_of_dlookup default hdl
+    fun _ _ hdl => Cryptix.CertiFRI.Oracle.Log.toFun_of_dlookup default hdl
   obtain ⟨cs', tr, -, hob⟩ :=
     obsFnWithHints_oracleGateWorld_to_obsFnG_v6 aggregate_hasV6OracleGates hhint
   obtain ⟨hfb', hsb', hpins, hch⟩ := hSides k l n ad od ret heap cs' tr hbc hob
@@ -939,7 +939,7 @@ theorem obsFn_keyedDigest_to_oracleGate_v7 :
             Oracle.V7.CompressWrapPureV7G.blake2b512KeyedDigest log ∧
           Oracle.V7.CompressWrapPureV7G.AllV7BatchQueries log) ∧
     (∀ (world : World F) (zk : Bool) (roundW ctr : UInt64)
-       (a b : CertiFri.P3.Digest64) (payload : ByteArray),
+       (a b : Cryptix.CertiFRI.P3.Digest64) (payload : ByteArray),
       let G := Oracle.V7.CompressWrapPureV7G.blake2b512KeyedDigest
       let salt := if zk then ByteArray.mk (Array.replicate Ix.Cert.V7.zkLeafSaltBytes 0)
                   else ByteArray.empty
@@ -956,9 +956,9 @@ theorem obsFn_keyedDigest_to_oracleGate_v7 :
         Oracle.V7.CompressWrapPureV7G.TraceConsistent G log ∧
         Oracle.V7.CompressWrapPureV7G.AllV7BatchQueries log ∧
         log = [((Oracle.V7.CompressWrapPureV7G.v7SqueezeBatchDomain zk,
-                 CertiFri.P3.V7.squeezeMsg roundW a ctr),
+                 Cryptix.CertiFRI.P3.V7.squeezeMsg roundW a ctr),
                 G (Oracle.V7.CompressWrapPureV7G.v7SqueezeBatchDomain zk,
-                   CertiFri.P3.V7.squeezeMsg roundW a ctr))]) ∧
+                   Cryptix.CertiFRI.P3.V7.squeezeMsg roundW a ctr))]) ∧
       (∃ (before : Heap F) (sp pp result : SourceValue F) (after : Heap F)
          (log : Oracle.V7.CompressWrapPureV7G.V7OracleTrace),
         Oracle.V7.CompressWrapPureV7G.RepBytesV7 before salt sp ∧

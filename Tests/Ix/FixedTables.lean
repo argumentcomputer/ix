@@ -39,7 +39,7 @@ hiding outer keys and fixed traces in `<dir>` (`stark_shrinker` test `export_out
 
 namespace Tests.Ix.FixedTables
 
-open Ix.Cert.MultiStark Ix.Cert.MultiStark.FixedTables CertiFri CertiFri.P3
+open Ix.Cert.MultiStark Ix.Cert.MultiStark.FixedTables Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 def fixtureDir : System.FilePath := "crates/aiur/tests/fixtures"
 
@@ -129,7 +129,7 @@ def checkProgram (label : String) (package dump : System.FilePath) (key? : Optio
     {tables.map fun t => (t.height, t.width)}, compared with Rust in {(← IO.monoMsNow) - t0} ms"
   if let some keyPath := key? then
     let keyBytes ← IO.FS.readBinFile keyPath
-    let some key := CertiFri.P3.Wire.decodeKey keyBytes
+    let some key := Cryptix.CertiFRI.P3.Wire.decodeKey keyBytes
       | return failures.push s!"{label}: the key does not decode"
     let some sys := key.toPinnedSystem
       | return failures.push s!"{label}: the key has no pinned system"

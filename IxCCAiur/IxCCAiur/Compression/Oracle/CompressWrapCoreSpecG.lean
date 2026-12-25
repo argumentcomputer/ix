@@ -2,25 +2,25 @@ import IxCCAiur.Compression.Oracle.CompressWrapPureG
 import IxCCAiur.Compression.WireBridge.MmcsHash
 import IxCCAiur.Compression.WireBridge.MmcsExt3
 import IxCCAiur.Compression.WireBridge.Transcript
-import CertiFriProofs.P3.ByteOracle
+import CryptixProofs.CertiFRI.P3.ByteOracle
 
 /-! # Core Hash and Challenger Bridges for Arbitrary Byte Oracles (`CompressWrapCoreSpecG`)
 
 Lifts the core hash and Fiat–Shamir challenger bridge lemmas from `CompressWrapCoreSpec`,
 `WireBridge.MmcsHash`, `WireBridge.MmcsExt3`, `WireBridge.Transcript`, and
 `WireBridge.PcsTranscript` from concrete keyed BLAKE3 to an arbitrary byte-level oracle
-`G : CertiFri.P3.DomainSep.KeyedInput → CertiFri.P3.Digest`, reusing
+`G : Cryptix.CertiFRI.P3.DomainSep.KeyedInput → Cryptix.CertiFRI.P3.Digest`, reusing
 `CompressWrapSpec.ChallengerRel` unchanged:
 
 1. **Digest conversions:** `digest32ToDigestBytes_digestToDigest32`,
    `digest32Onto_digestToDigest32`.
 2. **Protocol `v6` hash bridges (arbitrary `G`):**
    - `v6TranscriptBatchHashG_eq_oracle`, `v6TranscriptBatchHashG_eq` (matching
-     `CertiFri.P3.ByteOracle.transcriptOf .v6Batch G` and
+     `Cryptix.CertiFRI.P3.ByteOracle.transcriptOf .v6Batch G` and
      `G ((HashCall.transcript ...).input .v6Batch)`),
    - `v6MerkleLeafHashCheckedG_eq_raw`, `v6MerkleLeafHashCheckedG_eq` (matching
-     `CertiFri.P3.ByteOracle.baseHasherOf .v6Batch G`),
-     `v6MerkleLeafHashCheckedG_eq_ext3` (matching `CertiFri.P3.ByteOracle.ext3HasherOf .v6Batch G`),
+     `Cryptix.CertiFRI.P3.ByteOracle.baseHasherOf .v6Batch G`),
+     `v6MerkleLeafHashCheckedG_eq_ext3` (matching `Cryptix.CertiFRI.P3.ByteOracle.ext3HasherOf .v6Batch G`),
    - `v6MerkleCompressG_eq`, `v6MerkleCompressG_eq_ext3`, `v6MerkleCompressG_digestBytesOf`,
      `compressOrderedG_eq` (matching `baseHasherOf .v6Batch G` / `ext3HasherOf .v6Batch G`),
    - `hashRows_flatOf`, `groupDigest_flatOf`, `verifyOpenings_ext3Of` (lifting
@@ -45,7 +45,7 @@ set_option autoImplicit false
 namespace CompressWrapCoreSpecG
 
 open StarkWire CompressWrapPure CompressWrapSpec CompressWrapPureG WireBridge
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 /-! ## Section 1: Digest Conversions -/
 
@@ -271,15 +271,15 @@ theorem verifyOpenings_ext3Of (sep : DomainSep) (G : ByteOracleFn) (root : Diges
 
 /-! ## Section 3: Fiat–Shamir Challenger Bridges (reusing `CompressWrapSpec.ChallengerRel`) -/
 
-theorem challengerOf_observe (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState)
+theorem challengerOf_observe (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState)
     (o : Observation Goldilocks GoldilocksExt3 Digest) :
     (ByteOracle.challengerOf .v6Batch G).observe s o = s.observeBytes (Encoding.obs3Bytes o) :=
   observe_v6 s o
 
-theorem challengerOf_observeAll_eq (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState)
+theorem challengerOf_observeAll_eq (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState)
     (l : List (Observation Goldilocks GoldilocksExt3 Digest)) :
     (ByteOracle.challengerOf .v6Batch G).observeAll s l = challenger3V6Batch.observeAll s l := by
-  have aux (C₁ C₂ : Challenger CertiFri.P3.ChallengerState Goldilocks GoldilocksExt3 Digest)
+  have aux (C₁ C₂ : Challenger Cryptix.CertiFRI.P3.ChallengerState Goldilocks GoldilocksExt3 Digest)
       (hobs : ∀ s' o, C₁.observe s' o = C₂.observe s' o)
       (os : List (Observation Goldilocks GoldilocksExt3 Digest)) :
       ∀ s', C₁.observeAll s' os = C₂.observeAll s' os := by
@@ -292,14 +292,14 @@ theorem challengerOf_observeAll_eq (G : ByteOracleFn) (s : CertiFri.P3.Challenge
       exact ih (C₂.observe s' o)
   exact aux _ _ (fun s' o => by rw [challengerOf_observe, observe_v6]) l s
 
-theorem challengerOf_observeAll_ne_nil (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState)
+theorem challengerOf_observeAll_ne_nil (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState)
     (l : List (Observation Goldilocks GoldilocksExt3 Digest)) (hl : l ≠ []) :
     (ByteOracle.challengerOf .v6Batch G).observeAll s l =
       s.observeBytes (Encoding.obs3ListBytes l) := by
   rw [challengerOf_observeAll_eq]
   exact observeAll_ne_nil s l hl
 
-theorem challengerOf_ok (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState) :
+theorem challengerOf_ok (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState) :
     (ByteOracle.challengerOf .v6Batch G).ok s = !s.exhausted := rfl
 
 private theorem pack_le_u64 (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) :
@@ -406,14 +406,14 @@ private theorem pop8Bytes_sound (out : ByteList) (hv : ValidBytes out) (hlen : 8
 
 private theorem sampleWord_of_output_cons8 (hash : ByteArray → ByteArray)
     (inp : ByteArray) (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) (rest : List UInt8) (exh : Bool) :
-    CertiFri.P3.ChallengerState.sampleWord hash
+    Cryptix.CertiFRI.P3.ChallengerState.sampleWord hash
       { input := inp, output := b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: rest, exhausted := exh } =
     (UInt64.ofNat
       ((b0.toNat + 256 * b1.toNat + 65536 * b2.toNat + 16777216 * b3.toNat) +
         4294967296 * (b4.toNat + 256 * b5.toNat + 65536 * b6.toNat + 16777216 * b7.toNat)),
       { input := inp, output := rest, exhausted := exh }) := by
-  unfold CertiFri.P3.ChallengerState.sampleWord CertiFri.P3.ChallengerState.sampleBytes
-    CertiFri.P3.ChallengerState.sampleByte
+  unfold Cryptix.CertiFRI.P3.ChallengerState.sampleWord Cryptix.CertiFRI.P3.ChallengerState.sampleBytes
+    Cryptix.CertiFRI.P3.ChallengerState.sampleByte
   dsimp only
   exact Prod.ext (pack_le_u64 b0 b1 b2 b3 b4 b5 b6 b7) rfl
 
@@ -444,9 +444,9 @@ private theorem byteArray_toList_eq_data_toList (bs : ByteArray) :
 `CompressWrapSpec.chSample8_eq_sampleWord` with `ByteOracle.transcriptOf .v6Batch G`, reusing
 `CompressWrapSpec.ChallengerRel` unchanged. -/
 theorem chSample8G_eq_sampleWord (G : ByteOracleFn) {st : CompressWrapPure.ChallengerState}
-    {s : CertiFri.P3.ChallengerState} (hrel : ChallengerRel st s) :
+    {s : Cryptix.CertiFRI.P3.ChallengerState} (hrel : ChallengerRel st s) :
     let out := chSample8G G st
-    let p3 := CertiFri.P3.ChallengerState.sampleWord (ByteOracle.transcriptOf .v6Batch G) s
+    let p3 := Cryptix.CertiFRI.P3.ChallengerState.sampleWord (ByteOracle.transcriptOf .v6Batch G) s
     ValidU64Bytes out.word ∧
     UInt64.ofNat (u64BytesToNat out.word) = p3.1 ∧
     ChallengerRel out.state p3.2 := by
@@ -477,13 +477,13 @@ theorem chSample8G_eq_sampleWord (G : ByteOracleFn) {st : CompressWrapPure.Chall
     have hvW := hpop.1
     have hbn (k : Nat) (hk : k < 256) : (UInt8.ofNat k).toNat = k := by
       rw [UInt8.toNat_ofNat', Nat.mod_eq_of_lt hk]
-    have hs1 : CertiFri.P3.ChallengerState.sampleWord (ByteOracle.transcriptOf .v6Batch G) s =
+    have hs1 : Cryptix.CertiFRI.P3.ChallengerState.sampleWord (ByteOracle.transcriptOf .v6Batch G) s =
         (UInt64.ofNat (u64BytesToNat (pop8Bytes rev).word),
          { input := byteListToByteArray fwd
            output := byteListToUInt8List (pop8Bytes rev).state.output
            exhausted := false }) := by
-      unfold CertiFri.P3.ChallengerState.sampleWord CertiFri.P3.ChallengerState.sampleBytes
-      have hfirst : CertiFri.P3.ChallengerState.sampleByte (ByteOracle.transcriptOf .v6Batch G) s =
+      unfold Cryptix.CertiFRI.P3.ChallengerState.sampleWord Cryptix.CertiFRI.P3.ChallengerState.sampleBytes
+      have hfirst : Cryptix.CertiFRI.P3.ChallengerState.sampleByte (ByteOracle.transcriptOf .v6Batch G) s =
           (UInt8.ofNat (pop8Bytes rev).word.b0,
            { input := byteListToByteArray fwd
              output := UInt8.ofNat (pop8Bytes rev).word.b1 :: UInt8.ofNat (pop8Bytes rev).word.b2 ::
@@ -491,12 +491,12 @@ theorem chSample8G_eq_sampleWord (G : ByteOracleFn) {st : CompressWrapPure.Chall
                UInt8.ofNat (pop8Bytes rev).word.b5 :: UInt8.ofNat (pop8Bytes rev).word.b6 ::
                UInt8.ofNat (pop8Bytes rev).word.b7 :: byteListToUInt8List (pop8Bytes rev).state.output
              exhausted := false }) := by
-        unfold CertiFri.P3.ChallengerState.sampleByte
+        unfold Cryptix.CertiFRI.P3.ChallengerState.sampleByte
         rw [hsOut]; dsimp only
         rw [hrevList, hpopBytes, hdigEq]
         rfl
       rw [hfirst]
-      dsimp only [CertiFri.P3.ChallengerState.sampleBytes, CertiFri.P3.ChallengerState.sampleByte]
+      dsimp only [Cryptix.CertiFRI.P3.ChallengerState.sampleBytes, Cryptix.CertiFRI.P3.ChallengerState.sampleByte]
       refine Prod.ext ?_ rfl
       change ((((((((0 : UInt64) ||| ((UInt8.ofNat (pop8Bytes rev).word.b0).toUInt64 <<< 0)) |||
         ((UInt8.ofNat (pop8Bytes rev).word.b1).toUInt64 <<< 8)) |||
@@ -538,9 +538,9 @@ theorem chSample8G_eq_sampleWord (G : ByteOracleFn) {st : CompressWrapPure.Chall
                         UInt8.ofNat (pop8Bytes (.cons b rest)).word.b7 ::
                         byteListToUInt8List (pop8Bytes (.cons b rest)).state.output
                       exhausted := false } := by
-      cases s; simp only [CertiFri.P3.ChallengerState.mk.injEq] at hinpEq houtEq hexh ⊢
+      cases s; simp only [Cryptix.CertiFRI.P3.ChallengerState.mk.injEq] at hinpEq houtEq hexh ⊢
       exact ⟨hinpEq, houtEq.trans hpop.2.2.2, hexh⟩
-    have hsw : CertiFri.P3.ChallengerState.sampleWord (ByteOracle.transcriptOf .v6Batch G) s =
+    have hsw : Cryptix.CertiFRI.P3.ChallengerState.sampleWord (ByteOracle.transcriptOf .v6Batch G) s =
         (UInt64.ofNat (u64BytesToNat (pop8Bytes (.cons b rest)).word),
          { input := byteListToByteArray st.input
            output := byteListToUInt8List (pop8Bytes (.cons b rest)).state.output
@@ -641,12 +641,12 @@ theorem chSampleExtG_len (G : ByteOracleFn) (st : CompressWrapPure.ChallengerSta
   exact chSampleGlFuelG_len G 64 _ (Or.inr l1) o2
 
 theorem chSampleGlFuelG_eq_sampleBaseStrict (G : ByteOracleFn) :
-    ∀ (k fuel : Nat) {st : CompressWrapPure.ChallengerState} {s : CertiFri.P3.ChallengerState},
+    ∀ (k fuel : Nat) {st : CompressWrapPure.ChallengerState} {s : Cryptix.CertiFRI.P3.ChallengerState},
       k ≤ fuel →
       ChallengerRel st s →
       (chSampleGlFuelG G k st).ok = 1 →
-      ∃ (a : Goldilocks) (s' : CertiFri.P3.ChallengerState),
-        CertiFri.P3.ChallengerState.sampleBaseWith (ByteOracle.transcriptOf .v6Batch G) fuel s =
+      ∃ (a : Goldilocks) (s' : Cryptix.CertiFRI.P3.ChallengerState),
+        Cryptix.CertiFRI.P3.ChallengerState.sampleBaseWith (ByteOracle.transcriptOf .v6Batch G) fuel s =
           some (a, s') ∧
         ValidU64Bytes (chSampleGlFuelG G k st).raw ∧
         (chSampleGlFuelG G k st).val = u64BytesToNat (chSampleGlFuelG G k st).raw ∧
@@ -659,23 +659,23 @@ theorem chSampleGlFuelG_eq_sampleBaseStrict (G : ByteOracleFn) :
     obtain ⟨hvW, hwEq, hrel'⟩ := chSample8G_eq_sampleWord G hrel
     have hlt64 : u64BytesToNat (chSample8G G st).word < 2 ^ 64 := u64BytesToNat_lt _ hvW
     have hp3_toNat :
-        (CertiFri.P3.ChallengerState.sampleWord (ByteOracle.transcriptOf .v6Batch G) s).1.toNat =
+        (Cryptix.CertiFRI.P3.ChallengerState.sampleWord (ByteOracle.transcriptOf .v6Batch G) s).1.toNat =
           u64BytesToNat (chSample8G G st).word := by
       rw [← hwEq, UInt64.toNat_ofNat', Nat.mod_eq_of_lt hlt64]
     unfold chSampleGlFuelG at hok ⊢
-    unfold CertiFri.P3.ChallengerState.sampleBaseWith
+    unfold Cryptix.CertiFRI.P3.ChallengerState.sampleBaseWith
     simp only [hrel.notExhausted, Bool.false_eq_true, ↓reduceIte]
     by_cases hltP : glLtPBytes (chSample8G G st).word = 1
     · have hltNat : u64BytesToNat (chSample8G G st).word < glPrime :=
         (glLtPBytes_eq_one_iff hvW).mp hltP
-      have hltU64 : (CertiFri.P3.ChallengerState.sampleWord (ByteOracle.transcriptOf .v6Batch G) s).1 <
+      have hltU64 : (Cryptix.CertiFRI.P3.ChallengerState.sampleWord (ByteOracle.transcriptOf .v6Batch G) s).1 <
           (18446744069414584321 : UInt64) := by
         rw [UInt64.lt_iff_toNat_lt, hp3_toNat]
         exact hltNat
       have hofCan :
           Goldilocks.ofCanonical?
-            (CertiFri.P3.ChallengerState.sampleWord (ByteOracle.transcriptOf .v6Batch G) s).1 =
-          some ⟨(CertiFri.P3.ChallengerState.sampleWord (ByteOracle.transcriptOf .v6Batch G) s).1,
+            (Cryptix.CertiFRI.P3.ChallengerState.sampleWord (ByteOracle.transcriptOf .v6Batch G) s).1 =
+          some ⟨(Cryptix.CertiFRI.P3.ChallengerState.sampleWord (ByteOracle.transcriptOf .v6Batch G) s).1,
             hltU64⟩ := by
         unfold Goldilocks.ofCanonical?
         rw [dite_eq_left hltU64]
@@ -687,13 +687,13 @@ theorem chSampleGlFuelG_eq_sampleBaseStrict (G : ByteOracleFn) :
       simp only [hbf, Bool.false_eq_true, ↓reduceIte] at hok ⊢
       have hgeP : ¬ u64BytesToNat (chSample8G G st).word < glPrime :=
         fun h => hltP ((glLtPBytes_eq_one_iff hvW).mpr h)
-      have hgeU64 : ¬ (CertiFri.P3.ChallengerState.sampleWord (ByteOracle.transcriptOf .v6Batch G) s).1 <
+      have hgeU64 : ¬ (Cryptix.CertiFRI.P3.ChallengerState.sampleWord (ByteOracle.transcriptOf .v6Batch G) s).1 <
           (18446744069414584321 : UInt64) := by
         rw [UInt64.lt_iff_toNat_lt, hp3_toNat]
         exact hgeP
       have hofCan :
           Goldilocks.ofCanonical?
-            (CertiFri.P3.ChallengerState.sampleWord (ByteOracle.transcriptOf .v6Batch G) s).1 =
+            (Cryptix.CertiFRI.P3.ChallengerState.sampleWord (ByteOracle.transcriptOf .v6Batch G) s).1 =
           none := by
         unfold Goldilocks.ofCanonical?
         rw [dite_eq_right hgeU64]
@@ -704,24 +704,24 @@ theorem chSampleGlFuelG_eq_sampleBaseStrict (G : ByteOracleFn) :
 `CompressWrapSpec.chSampleGl_eq_sampleBaseStrict` against
 `ByteOracle.transcriptOf .v6Batch G`. -/
 theorem chSampleFieldG_eq (G : ByteOracleFn) {st : CompressWrapPure.ChallengerState}
-    {s : CertiFri.P3.ChallengerState} (hrel : ChallengerRel st s)
+    {s : Cryptix.CertiFRI.P3.ChallengerState} (hrel : ChallengerRel st s)
     (hok : (chSampleGlG G st).ok = 1) :
-    ∃ (a : Goldilocks) (s' : CertiFri.P3.ChallengerState),
-      CertiFri.P3.ChallengerState.sampleBase (ByteOracle.transcriptOf .v6Batch G) s =
+    ∃ (a : Goldilocks) (s' : Cryptix.CertiFRI.P3.ChallengerState),
+      Cryptix.CertiFRI.P3.ChallengerState.sampleBase (ByteOracle.transcriptOf .v6Batch G) s =
         some (a, s') ∧
       ValidU64Bytes (chSampleGlG G st).raw ∧
       (chSampleGlG G st).val = u64BytesToNat (chSampleGlG G st).raw ∧
       (chSampleGlG G st).val < glPrime ∧
       a.val.toNat = (chSampleGlG G st).val ∧
       ChallengerRel (chSampleGlG G st).state s' :=
-  chSampleGlFuelG_eq_sampleBaseStrict G 64 CertiFri.P3.ChallengerState.rejectionFuel
+  chSampleGlFuelG_eq_sampleBaseStrict G 64 Cryptix.CertiFRI.P3.ChallengerState.rejectionFuel
     (by decide) hrel hok
 
 theorem chSampleGlG_eq_sampleBaseStrict (G : ByteOracleFn) {st : CompressWrapPure.ChallengerState}
-    {s : CertiFri.P3.ChallengerState} (hrel : ChallengerRel st s)
+    {s : Cryptix.CertiFRI.P3.ChallengerState} (hrel : ChallengerRel st s)
     (hok : (chSampleGlG G st).ok = 1) :
-    ∃ (a : Goldilocks) (s' : CertiFri.P3.ChallengerState),
-      CertiFri.P3.ChallengerState.sampleBase (ByteOracle.transcriptOf .v6Batch G) s =
+    ∃ (a : Goldilocks) (s' : Cryptix.CertiFRI.P3.ChallengerState),
+      Cryptix.CertiFRI.P3.ChallengerState.sampleBase (ByteOracle.transcriptOf .v6Batch G) s =
         some (a, s') ∧
       ValidU64Bytes (chSampleGlG G st).raw ∧
       (chSampleGlG G st).val = u64BytesToNat (chSampleGlG G st).raw ∧
@@ -732,12 +732,12 @@ theorem chSampleGlG_eq_sampleBaseStrict (G : ByteOracleFn) {st : CompressWrapPur
 
 /-- **Cubic-extension strict sampling equivalence (arbitrary `G`)**: mirrors
 `CompressWrapSpec.chSampleExt_eq_sampleExtStrict` against
-`CertiFri.P3.ChallengerState.sampleExt3? (ByteOracle.transcriptOf .v6Batch G)`. -/
+`Cryptix.CertiFRI.P3.ChallengerState.sampleExt3? (ByteOracle.transcriptOf .v6Batch G)`. -/
 theorem chSampleExtG_eq_sampleExtStrict (G : ByteOracleFn) {st : CompressWrapPure.ChallengerState}
-    {s : CertiFri.P3.ChallengerState} (hrel : ChallengerRel st s)
+    {s : Cryptix.CertiFRI.P3.ChallengerState} (hrel : ChallengerRel st s)
     (hok : (chSampleExtG G st).ok = 1) :
-    ∃ (e : GoldilocksExt3) (s' : CertiFri.P3.ChallengerState),
-      CertiFri.P3.ChallengerState.sampleExt3? (ByteOracle.transcriptOf .v6Batch G) s =
+    ∃ (e : GoldilocksExt3) (s' : Cryptix.CertiFRI.P3.ChallengerState),
+      Cryptix.CertiFRI.P3.ChallengerState.sampleExt3? (ByteOracle.transcriptOf .v6Batch G) s =
         some (e, s') ∧
       e.c0.val.toNat = (chSampleExtG G st).val.c0 ∧
       e.c1.val.toNat = (chSampleExtG G st).val.c1 ∧
@@ -775,11 +775,11 @@ theorem chSampleExtG_eq_sampleExtStrict (G : ByteOracleFn) {st : CompressWrapPur
           chSampleFieldG_eq G hrel2 (hs2.symm ▸ h2)
         rw [hs2] at hv2 hlt2 hrel3
         refine ⟨⟨a0, a1, a2⟩, st3, ?_, hv0, hv1, hv2, hlt0, hlt1, hlt2, hrel3⟩
-        unfold CertiFri.P3.ChallengerState.sampleExt3?
+        unfold Cryptix.CertiFRI.P3.ChallengerState.sampleExt3?
         simp only [he0, he1, he2]
 
 theorem chSampleExtG_raw (G : ByteOracleFn) {st : CompressWrapPure.ChallengerState}
-    {s : CertiFri.P3.ChallengerState} (hrel : ChallengerRel st s)
+    {s : Cryptix.CertiFRI.P3.ChallengerState} (hrel : ChallengerRel st s)
     (hok : (chSampleExtG G st).ok = 1) :
     ValidU64Bytes (chSampleExtG G st).r0 ∧
       u64BytesToNat (chSampleExtG G st).r0 = (chSampleExtG G st).val.c0 ∧
@@ -812,9 +812,9 @@ theorem chSampleExtG_raw (G : ByteOracleFn) {st : CompressWrapPure.ChallengerSta
 /-- **Cubic-extension challenger squeeze equivalence (arbitrary `G`)**: mirrors
 `WireBridge.chSampleExt_spec` against `(ByteOracle.challengerOf .v6Batch G).sampleExt`. -/
 theorem chSampleExtG_eq (G : ByteOracleFn) {st : CompressWrapPure.ChallengerState}
-    {s : CertiFri.P3.ChallengerState} (hrel : ChallengerRel st s)
+    {s : Cryptix.CertiFRI.P3.ChallengerState} (hrel : ChallengerRel st s)
     (hok : (chSampleExtG G st).ok = 1) :
-    ∃ (e : GoldilocksExt3) (s' : CertiFri.P3.ChallengerState),
+    ∃ (e : GoldilocksExt3) (s' : Cryptix.CertiFRI.P3.ChallengerState),
       (ByteOracle.challengerOf .v6Batch G).sampleExt s = (e, s') ∧
       (chSampleExtG G st).val = extGlOf e ∧
       (∀ L : List UInt8, u64BytesOnto (chSampleExtG G st).r0 (u64BytesOnto (chSampleExtG G st).r1
@@ -825,8 +825,8 @@ theorem chSampleExtG_eq (G : ByteOracleFn) {st : CompressWrapPure.ChallengerStat
   obtain ⟨e, s', he, hc0, hc1, hc2, -, -, -, hrel'⟩ := chSampleExtG_eq_sampleExtStrict G hrel hok
   obtain ⟨v0, n0, v1, n1, v2, n2⟩ := chSampleExtG_raw G hrel hok
   refine ⟨e, s', ?_, ?_, ?_, hrel'⟩
-  · show CertiFri.P3.ChallengerState.sampleExt3 (ByteOracle.transcriptOf .v6Batch G) s = (e, s')
-    simp only [CertiFri.P3.ChallengerState.sampleExt3, he]
+  · show Cryptix.CertiFRI.P3.ChallengerState.sampleExt3 (ByteOracle.transcriptOf .v6Batch G) s = (e, s')
+    simp only [Cryptix.CertiFRI.P3.ChallengerState.sampleExt3, he]
   · have hx : ∀ x : ExtGl, x = ⟨x.c0, x.c1, x.c2⟩ := fun _ => rfl
     rw [hx (chSampleExtG G st).val]
     simp only [extGlOf, Goldilocks.toNat, hc0, hc1, hc2]
@@ -836,9 +836,9 @@ theorem chSampleExtG_eq (G : ByteOracleFn) {st : CompressWrapPure.ChallengerStat
     simp only [Goldilocks.toNat, List.append_assoc]
 
 theorem chSampleExtG_spec (G : ByteOracleFn) {st : CompressWrapPure.ChallengerState}
-    {s : CertiFri.P3.ChallengerState} (hrel : ChallengerRel st s)
+    {s : Cryptix.CertiFRI.P3.ChallengerState} (hrel : ChallengerRel st s)
     (hok : (chSampleExtG G st).ok = 1) :
-    ∃ (e : GoldilocksExt3) (s' : CertiFri.P3.ChallengerState),
+    ∃ (e : GoldilocksExt3) (s' : Cryptix.CertiFRI.P3.ChallengerState),
       (ByteOracle.challengerOf .v6Batch G).sampleExt s = (e, s') ∧
       (chSampleExtG G st).val = extGlOf e ∧
       (∀ L : List UInt8, u64BytesOnto (chSampleExtG G st).r0 (u64BytesOnto (chSampleExtG G st).r1
@@ -898,11 +898,11 @@ private theorem takeBits_spec :
 
 /-- **Bit-sampling equivalence (arbitrary `G`)**: mirrors
 `CompressWrapSpec.chSampleBits_eq_sampleBits` against
-`CertiFri.P3.ChallengerState.sampleBits (ByteOracle.transcriptOf .v6Batch G)`. -/
+`Cryptix.CertiFRI.P3.ChallengerState.sampleBits (ByteOracle.transcriptOf .v6Batch G)`. -/
 theorem chSampleBitsG_eq_sampleBits (G : ByteOracleFn) {st : CompressWrapPure.ChallengerState}
-    {s : CertiFri.P3.ChallengerState} (hrel : ChallengerRel st s) {n : Nat} (hn : n ≤ 32) :
+    {s : Cryptix.CertiFRI.P3.ChallengerState} (hrel : ChallengerRel st s) {n : Nat} (hn : n ≤ 32) :
     let out := chSampleBitsG G st n
-    let p3 := CertiFri.P3.ChallengerState.sampleBits (ByteOracle.transcriptOf .v6Batch G) s n
+    let p3 := Cryptix.CertiFRI.P3.ChallengerState.sampleBits (ByteOracle.transcriptOf .v6Batch G) s n
     bitListLen out.bits = n ∧
     ValidBits out.bits ∧
     bitsToNum out.bits = p3.1 ∧
@@ -920,7 +920,7 @@ theorem chSampleBitsG_eq_sampleBits (G : ByteOracleFn) {st : CompressWrapPure.Ch
       bitsToNum_byteBitsOnto hvW.2.2.1, bitsToNum_byteBitsOnto hvW.2.2.2.1, bitsToNum]
     omega
   obtain ⟨hlen, hvb, hnum⟩ := takeBits_spec n b32 hvb32 (by omega)
-  unfold chSampleBitsG CertiFri.P3.ChallengerState.sampleBits
+  unfold chSampleBitsG Cryptix.CertiFRI.P3.ChallengerState.sampleBits
   dsimp only
   refine ⟨hlen, hvb, ?_, hrel'⟩
   rw [hnum, hnum32, ← hwEq, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (u64BytesToNat_lt w hvW)]
@@ -933,7 +933,7 @@ theorem chSampleBitsG_eq_sampleBits (G : ByteOracleFn) {st : CompressWrapPure.Ch
 /-- **Challenger bit-sampling equivalence (arbitrary `G`)** against
 `(ByteOracle.challengerOf .v6Batch G).sampleBits`. -/
 theorem chSampleBitsG_eq (G : ByteOracleFn) {st : CompressWrapPure.ChallengerState}
-    {s : CertiFri.P3.ChallengerState} (hrel : ChallengerRel st s) {n : Nat} (hn : n ≤ 32) :
+    {s : Cryptix.CertiFRI.P3.ChallengerState} (hrel : ChallengerRel st s) {n : Nat} (hn : n ≤ 32) :
     let out := chSampleBitsG G st n
     let p3 := (ByteOracle.challengerOf .v6Batch G).sampleBits s n
     bitListLen out.bits = n ∧
@@ -996,7 +996,7 @@ theorem pcsCheckWitnessG_sound (G : ByteOracleFn) {input : ByteList} {witness : 
 
 /-- **Proof-of-work witness check equivalence (arbitrary `G`)**: mirrors
 `WireBridge.pcsCheckWitness_bridge` against `(ByteOracle.challengerOf .v6Batch G).checkWitness`. -/
-theorem chCheckWitnessG_eq (G : ByteOracleFn) {input : ByteList} {s : CertiFri.P3.ChallengerState}
+theorem chCheckWitnessG_eq (G : ByteOracleFn) {input : ByteList} {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hrel : ChallengerRel { input := input, output := .nil } s) {bits : Nat} (hbits : bits ≤ 32)
     {w : U64Bytes} {g : Goldilocks} (hw : U64Rel w g) (hv : ValidU64Bytes w)
     (hsz : s.input.size + 8 ≤ 1024 * 2 ^ 64)
@@ -1035,11 +1035,11 @@ theorem chCheckWitnessG_eq (G : ByteOracleFn) {input : ByteList} {s : CertiFri.P
     obtain ⟨-, -, hnum, hrel2⟩ := chSampleBitsG_eq_sampleBits G hrel1 hbits
     obtain ⟨hz, hst⟩ := hnecase hb0
     have hck : (ByteOracle.challengerOf .v6Batch G).checkWitness s bits g =
-        (!(CertiFri.P3.ChallengerState.sampleBits (ByteOracle.transcriptOf .v6Batch G)
+        (!(Cryptix.CertiFRI.P3.ChallengerState.sampleBits (ByteOracle.transcriptOf .v6Batch G)
             (s.observeBytes (Encoding.obs3Bytes (.base g))) bits).2.exhausted &&
-          ((CertiFri.P3.ChallengerState.sampleBits (ByteOracle.transcriptOf .v6Batch G)
+          ((Cryptix.CertiFRI.P3.ChallengerState.sampleBits (ByteOracle.transcriptOf .v6Batch G)
             (s.observeBytes (Encoding.obs3Bytes (.base g))) bits).1 == 0),
-          (CertiFri.P3.ChallengerState.sampleBits (ByteOracle.transcriptOf .v6Batch G)
+          (Cryptix.CertiFRI.P3.ChallengerState.sampleBits (ByteOracle.transcriptOf .v6Batch G)
             (s.observeBytes (Encoding.obs3Bytes (.base g))) bits).2) := by
       unfold Challenger.checkWitness
       rw [hk]
@@ -1059,7 +1059,7 @@ theorem chCheckWitnessG_eq (G : ByteOracleFn) {input : ByteList} {s : CertiFri.P
       omega
 
 theorem pcsCheckWitnessG_bridge (G : ByteOracleFn) {input : ByteList}
-    {s : CertiFri.P3.ChallengerState}
+    {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hrel : ChallengerRel { input := input, output := .nil } s) {bits : Nat} (hbits : bits ≤ 32)
     {w : U64Bytes} {g : Goldilocks} (hw : U64Rel w g) (hv : ValidU64Bytes w)
     (hsz : s.input.size + 8 ≤ 1024 * 2 ^ 64)

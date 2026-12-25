@@ -1,6 +1,6 @@
 import Ix.Cert.Aggr.RecursionIx
-import CertiFriProofs.P3.VerifyBytesPinnedBaseImported
-import CertiFriProofs.P3.FixedKeygenEq
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedBaseImported
+import CryptixProofs.CertiFRI.P3.FixedKeygenEq
 import Ix.Cert.MultiStark.ConsumerChecks
 
 set_option autoImplicit false
@@ -32,7 +32,7 @@ what the pinned byte-level verifier accepts on `encodeKey kA` with keyed BLAKE3.
 against keyed BLAKE3 returns the deployed keys: on every run of `twoKeySetup` whose log agrees
 with keyed BLAKE3, the generated family members are `kA` and `kV`.
 
-The key decoder is canonical (`CertiFri.P3.Wire.encodeKey_of_decodeKey`), so
+The key decoder is canonical (`Cryptix.CertiFRI.P3.Wire.encodeKey_of_decodeKey`), so
 `encodeKey kA = vkA` byte for byte: the root node of the tree, whose key bytes `encodeKey kA` are
 tested by the family dispatch `familyIdx`, carries the deployed bytes
 (`KeyCanonical.vk_eq_encodeKey_keyWith`).
@@ -42,29 +42,29 @@ namespace Ix.Cert.Aggr.RecursionDeployed
 
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
 open Ix.Cert.MultiStark Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStarkRefinement
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec.Stark
-open CertiFri.P3 CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-  CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.Wire CertiFri.P3.GoldilocksExt3
-open CertiFri.Stark (Profile System)
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+  Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.GoldilocksExt3
+open Cryptix.CertiFRI.Stark (Profile System)
 
 /-- The imported-key checker at any `balance` and `plain` implies it at `false false`: the two
 flags only add checks. -/
-theorem keyChecksPinnedImported_false_false {P : Profile} {pre : CertiFri.Stark.Preset}
+theorem keyChecksPinnedImported_false_false {P : Profile} {pre : Cryptix.CertiFRI.Stark.Preset}
     {vkBytes : ByteArray} {T : FixedTrace Goldilocks} {balance plain : Bool}
     (h : P.keyChecksPinnedImported pre vkBytes T balance plain = true) :
     P.keyChecksPinnedImported pre vkBytes T false false = true := by
   obtain ⟨k, sys, hd, hs, hw, hck, hT, hroot, hsys⟩ :=
-    CertiFri.P3.KeyChecked.keyChecksPinnedImported_spec h
-  have hgate : CertiFri.Stark.KeyChecks.pinnedGateOk P sys = true := by
+    Cryptix.CertiFRI.P3.KeyChecked.keyChecksPinnedImported_spec h
+  have hgate : Cryptix.CertiFRI.Stark.KeyChecks.pinnedGateOk P sys = true := by
     unfold Profile.keyChecksPinnedImported at h
     rw [hd] at h
     simp only [hs, Bool.and_eq_true] at h
     exact h.2
-  obtain ⟨hp, hf, ha, hpin, hm, -, -⟩ := CertiFri.P3.KeyChecked.pinnedSysOk_spec hsys
+  obtain ⟨hp, hf, ha, hpin, hm, -, -⟩ := Cryptix.CertiFRI.P3.KeyChecked.pinnedSysOk_spec hsys
   unfold Profile.keyChecksPinnedImported
   rw [hd]
   simp only [hs]
-  simp only [CertiFri.Stark.KeyChecks.pinnedSysOk, hw, hck, hgate, Bool.true_and, Bool.and_true,
+  simp only [Cryptix.CertiFRI.Stark.KeyChecks.pinnedSysOk, hw, hck, hgate, Bool.true_and, Bool.and_true,
     Bool.and_eq_true, decide_eq_true_eq, hp, hf, ha, hpin, hm, Bool.not_false, Bool.true_or]
   exact ⟨hT, hroot⟩
 
@@ -110,9 +110,9 @@ theorem deployed_family {vk : ByteArray} {k : Key} {T : FixedTrace Goldilocks}
       (aiurProfile k).keyChecksPinned .binary k T false true = true ∧
       (templateKey k).toPinnedSystem = some (sys.withFixedCommit default) := by
   obtain ⟨k', sys, hd, hs, hw, hck, hT, hroot, hsys⟩ :=
-    CertiFri.P3.KeyChecked.keyChecksPinnedImported_spec hchk
+    Cryptix.CertiFRI.P3.KeyChecked.keyChecksPinnedImported_spec hchk
   obtain rfl : k' = k := Option.some.inj (hd.symm.trans hdec)
-  have hgate : CertiFri.Stark.KeyChecks.pinnedGateOk (aiurProfile k') sys = true := by
+  have hgate : Cryptix.CertiFRI.Stark.KeyChecks.pinnedGateOk (aiurProfile k') sys = true := by
     unfold Profile.keyChecksPinnedImported at hchk
     rw [hd] at hchk
     simp only [hs, Bool.and_eq_true] at hchk
@@ -133,7 +133,7 @@ theorem deployed_family {vk : ByteArray} {k : Key} {T : FixedTrace Goldilocks}
   refine ⟨sys, hs, hpin, hroot, hkd, hdec', fun P G c m p =>
     VerifyBytesPinnedImported.verifyBytesPinnedOf_congr_key (hdec.trans hdec'.symm) c m p, ?_,
     hts⟩
-  have hts' : (CertiFri.Stark.KeyChecks.keyWith k' default).toPinnedSystem =
+  have hts' : (Cryptix.CertiFRI.Stark.KeyChecks.keyWith k' default).toPinnedSystem =
       some (sys.withFixedCommit default) := hts
   unfold Profile.keyChecksPinned
   rw [hts']
@@ -151,16 +151,16 @@ theorem twoKeySetup_keyed {kA kV : Key} {sysA sysV : System Goldilocks Digest}
     {s : Log ByteAns}
     (hk : Outcome (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default)
       TV) [] k s)
-    (hG : ∀ x y, s.dlookup x = some y → CertiFri.P3.Encoding.keyedDigest x = y) :
+    (hG : ∀ x y, s.dlookup x = some y → Cryptix.CertiFRI.P3.Encoding.keyedDigest x = y) :
     keyWith kA k.1 = kA ∧ keyWith kV k.2 = kV := by
   have hk' : Outcome (pairSetup (keygenRoot (sysA.withFixedCommit default) TA)
       (keygenRoot (sysV.withFixedCommit default) TV)) [] k s := hk
   obtain ⟨k₁, l₁, h₁, h₂⟩ := outcome_bind.mp hk'
   obtain ⟨k₂, l₂, h₂', h₃⟩ := outcome_bind.mp h₂
   obtain ⟨rfl, rfl⟩ := h₃
-  have hr₁ := rootIs_keygenRoot h₁ CertiFri.P3.Encoding.keyedDigest
+  have hr₁ := rootIs_keygenRoot h₁ Cryptix.CertiFRI.P3.Encoding.keyedDigest
     fun x y hxy => hG x y (dlookup_of_prefix hxy h₂'.prefix)
-  have hr₂ := rootIs_keygenRoot h₂' CertiFri.P3.Encoding.keyedDigest hG
+  have hr₂ := rootIs_keygenRoot h₂' Cryptix.CertiFRI.P3.Encoding.keyedDigest hG
   have e₁ : FixedKeygen.fixedRoot sysA TA = k₁ := (FixedKeygenEq.fixedRoot_eq sysA TA).trans hr₁
   have e₂ : FixedKeygen.fixedRoot sysV TV = k₂ := (FixedKeygenEq.fixedRoot_eq sysV TV).trans hr₂
   exact ⟨e₁ ▸ hA, e₂ ▸ hV⟩

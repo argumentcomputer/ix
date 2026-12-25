@@ -1,4 +1,4 @@
-import CertiFriProofs.P3.KeyChecksImported
+import CryptixProofs.CertiFRI.P3.KeyChecksImported
 import Ix.Cert.ProgramBridge.Accepted
 import Ix.Cert.ProgramBridge.MultiStarkPrograms
 import IxCCAiur.AggrEnvelopeFirInput
@@ -11,9 +11,9 @@ set_option autoImplicit false
 namespace IxCC.AiurBackend.CompiledVerifierIngress
 
 open Aiur Aiur.Generic.SourceSemantics
-open CertiFri CertiFri.P3 CertiFri.Exec.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLinkPinned CertiFri.P3.ByteLinkPinnedFixed
-open CertiFri.P3.Wire (Key decodeKey encodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLinkPinned Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.Pinned
 open Ix.Cert.IxVMBridge (Digest8)
@@ -21,7 +21,7 @@ open Ix.Cert.ProgramBridge
 
 /-- The native byte verifier's public claim and the field statement supplied by its
 soundness theorem refer to the same proof and the same generated key. -/
-structure CheckedBatch (key : Key) (sys : CertiFri.Stark.System Goldilocks Digest)
+structure CheckedBatch (key : Key) (sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest)
     (T : FixedTrace Goldilocks) (index : Nat) (a b : Digest8)
     (bytes : ByteArray × ByteArray × ByteArray) : Prop where
   system : key.toPinnedSystem = some sys
@@ -39,11 +39,11 @@ structure CheckedBatch (key : Key) (sys : CertiFri.Stark.System Goldilocks Diges
 section Batch
 
 variable {source : Generic.Source Fp} {entry : String} {key : Key}
-  {sys : CertiFri.Stark.System Goldilocks Digest} {T : FixedTrace Goldilocks}
+  {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {T : FixedTrace Goldilocks}
   {index : Nat} {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray}
 
 abbrev DigestLink (source : Generic.Source Fp) (entry : String) (key : Key)
-    (sys : CertiFri.Stark.System Goldilocks Digest) (T : FixedTrace Goldilocks) (index : Nat) :=
+    (sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest) (T : FixedTrace Goldilocks) (index : Nat) :=
   ProgramLink source entry key sys T index (tupleArgs (widths := [8, 8]))
     (tupleWords (widths := [8, 8]))
 
@@ -57,7 +57,7 @@ theorem unit_call (link : DigestLink source entry key sys T index)
   have roundTrip := VerifyBytesPinnedKeyed.decodeKey_keyWith (Wire.Key.wireOk_spec batch.wire)
     batch.template
   obtain ⟨msg, rows, heights, two, budget, claims⟩ := factsOf_accepted batch.system
-    batch.fixedRoot roundTrip (CertiFri.Stark.System.admissible_sound batch.admissible).1
+    batch.fixedRoot roundTrip (Cryptix.CertiFRI.Stark.System.admissible_sound batch.admissible).1
     acc batch.policy
   obtain ⟨rom, table, valid, _, size, checked⟩ := memoFacts_of_fieldPlainBase link
     batch.statement msg rows heights two budget (claims _ _ batch.claims)
@@ -95,7 +95,7 @@ theorem aggregation (link : DigestLink source AggrStreamABI.Entry.envelope.publi
 
 end Batch
 
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Stark
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Stark
 open Encoding ByteOracle ByteLink ByteLinkHybrid ByteLinkPinned GoldilocksExt3
   ByteLinkPinnedFixed TranscriptSim TightBound
 

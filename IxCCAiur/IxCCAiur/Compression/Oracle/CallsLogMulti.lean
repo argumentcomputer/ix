@@ -9,7 +9,7 @@ oracle verifiers already defined in `Ix.Cert.Aggr.FixedCheckM` (`verifyFromTenso
 `verifyFromTensorM`, `shardOkPinnedWithM`, `verifyBatchPinnedWithM`, `pinnedBatchCheckWithM`,
 `pinnedBatchCheckM`, `pinnedBatchCheckWeakM`, `fixedCheckWithM`, `fixedCheckM`, and
 `fixedCheckWeakM`), under an arbitrary byte-level oracle `G : CompressWrapPureG.ByteOracleFn`
-(`CertiFri.P3.DomainSep.KeyedInput → CertiFri.P3.Digest`).
+(`Cryptix.CertiFRI.P3.DomainSep.KeyedInput → Cryptix.CertiFRI.P3.Digest`).
 
 Note on `FixedCheckM` support for multi-arity: `Ix.Cert.Aggr.FixedCheckM` already dispatches on
 `P.multiArity` inside `checkAfterChallengesPinnedM` → `shardOkPinnedWithM` →
@@ -104,10 +104,10 @@ open WireBridgeG.OuterHopWeak (OuterShardFactsG outerPrePcs_and_facts_of_rootG
   verifyBytesPinnedOfWith_of_outerRecursionEntry_multiG
   verifyBytesPinnedWeakOf_of_outerRecursionEntry_multiG
   verifyBytesPinnedOf_of_outerRecursionEntry_multiG)
-open CertiFri CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Oracle.MerkleRO
-  CertiFri.Fri CertiFri.Stark CertiFri.Exec.Stark CertiFri.P3 CertiFri.P3.Encoding
-  CertiFri.P3.ByteOracle CertiFri.P3.Wire CertiFri.P3.ByteLinkPinned
-  CertiFri.P3.ByteLinkPinnedFixed
+open Cryptix.CertiFRI Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Oracle.MerkleRO
+  Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Encoding
+  Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.ByteLinkPinned
+  Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.KeyBounds (tensorKeyOk)
 open Ix.Cert.MultiStark.Pinned (proofMessagesBytes)
@@ -177,7 +177,7 @@ private theorem verifyWithTensorMultiM_replicate_one (sep : DomainSep) (params :
   exact lt_length_getD_rows _ fun t => length_checkQueryTensor_rows _ _ _ _ _ _ _ _ _
 
 private theorem transcriptTailTensorMultiM_replicate_one (sep : DomainSep)
-    (s : CertiFri.P3.ChallengerState) (params : FriParams) (shape : ClaimShape)
+    (s : Cryptix.CertiFRI.P3.ChallengerState) (params : FriParams) (shape : ClaimShape)
     (proof : PcsProof) :
     transcriptTailTensorMultiM sep s params shape (List.replicate (numRounds params shape) 1)
         proof =
@@ -188,9 +188,9 @@ private theorem transcriptTailTensorMultiM_replicate_one (sep : DomainSep)
 
 /-- When `params.maxLogArity = 1`, `FixedCheckM.verifyFromTensorM` and
 `FixedCheckM.verifyFromTensorMultiArityM` are identical `OracleComp` computations (monadic lift of
-`CertiFri.Fri.verifyFromTensor_eq_multiArity`). -/
+`Cryptix.CertiFRI.Fri.verifyFromTensor_eq_multiArity`). -/
 theorem verifyFromTensorM_eq_verifyFromTensorMultiArityM (sep : DomainSep)
-    (s : CertiFri.P3.ChallengerState) {params : FriParams} (hbin : params.maxLogArity = 1)
+    (s : Cryptix.CertiFRI.P3.ChallengerState) {params : FriParams} (hbin : params.maxLogArity = 1)
     (shape : ClaimShape) (commitments : Array Digest) (points values : Array GoldilocksExt3)
     (proof : PcsProof) :
     verifyFromTensorM sep s params shape commitments points values proof =
@@ -287,7 +287,7 @@ theorem pcsCommitRowsAgreeMultiG_of_outerShardFactsG (G : ByteOracleFn)
     PcsCommitRowsAgreeMultiG G pa S.fri claims arities P'.openingProof
       (transcriptTailTensorMulti (challengerOf .v6Batch G)
         (((claimValues claims).toList.map Observation.ext).foldl
-          CertiFri.P3.ChallengerState.observe3 mc.state)
+          Cryptix.CertiFRI.P3.ChallengerState.observe3 mc.state)
         S.fri (claimShape claims) arities P'.openingProof) := by
   have hsa := WireBridgeG.CoreSpec.verifyShardG_core_sound G f.shardOk
   obtain ⟨hlb, hlfp, hmla, hnq, hcb, hqb⟩ := outerShard_friEq f.keyRel f.toPinned
@@ -422,7 +422,7 @@ theorem verifyShardWithFloorGWithLog_covers_outerShardMultiM (G : ByteOracleFn)
     {k : Key} {m : SysKey} {S : System Goldilocks Digest}
     {mb : StarkWire.BatchProof} {a : PinnedBatch}
     {i : Nat} {h : StarkWire.ShardHeader} {p : StarkWire.ShardProof} {P' : Wire.ShardProof}
-    {H : CertiFri.Stark.ShardHeader Goldilocks Digest} {beta gamma : GoldilocksExt3}
+    {H : Cryptix.CertiFRI.Stark.ShardHeader Goldilocks Digest} {beta gamma : GoldilocksExt3}
     (f : OuterShardFactsG G qlog k m S mb a i h p P')
     (hc : shardCanonicalScheduleOk m p = true) :
     runQueries G (shardOkPinnedWithM qlog' .v6Batch true S
@@ -445,7 +445,7 @@ theorem verifyShardWithFloorGWithLog_covers_outerShardM (G : ByteOracleFn) (ma :
     {k : Key} {m : SysKey} {S : System Goldilocks Digest}
     {mb : StarkWire.BatchProof} {a : PinnedBatch}
     {i : Nat} {h : StarkWire.ShardHeader} {p : StarkWire.ShardProof} {P' : Wire.ShardProof}
-    {H : CertiFri.Stark.ShardHeader Goldilocks Digest} {beta gamma : GoldilocksExt3}
+    {H : Cryptix.CertiFRI.Stark.ShardHeader Goldilocks Digest} {beta gamma : GoldilocksExt3}
     (f : OuterShardFactsG G qlog k m S mb a i h p P')
     (hc : shardCanonicalScheduleOk m p = true)
     (hma : ma = true ∨ k.params.maxLogArity = 1) :

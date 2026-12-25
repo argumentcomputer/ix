@@ -26,7 +26,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.Exec.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.Exec.Stark
 
 /-! ## The mirror's row counts -/
 
@@ -320,7 +320,7 @@ theorem proofLayoutOk_of_accepts {pa : PcsArgs} (hacc : pa.Accepts) {proof : Pcs
 /-- **The claim lengths of the pinned claims**: under `shapeOk`, `FixedOk` and `shardPinsOk`, the
 first three batches of `openingClaimsPinned` have one matrix per log-degree of the proof. -/
 theorem lengths_openingClaimsPinned {sys : System Goldilocks Digest} {P : Wire.ShardProof}
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hsh : Stark.shapeOkWith qlog sys P = true) (hfixed : sys.FixedOk) (ζ z0 : GoldilocksExt3)
     {pins : Array (Array GoldilocksExt3)} (hpins : shardPinsOk sys P.active pins = true) :
     (claimShape (openingClaimsPinned sys P ζ z0 pins)).map List.length =
@@ -350,7 +350,7 @@ theorem proofLayoutOk_of_shard {m : SysKey} {k : Key} {sys : System Goldilocks D
     (hok : (verifyShardWithFloor 1 m header shard p input lch fch z0m pinsM).ok = 1)
     {P : Wire.ShardProof} (hP : ShardRel p P)
     {pins : Array (Array GoldilocksExt3)} (hpr : ExtListListRel pinsM pins)
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hshape : Stark.shapeOkWith qlog sys P = true)
     (hpins : Stark.shardPinsOk sys P.active pins = true)
     (hfa : FixedActive sys P.active) (ζ z0 : GoldilocksExt3) :
@@ -394,12 +394,12 @@ theorem proofLayoutOk_of_root
     (hS : k.toPinnedSystem = some S) {i : Nat} {p : StarkWire.ShardProof} {P : Wire.ShardProof}
     (hp : (shardProofListToList (readBatchProof 1 (ofBytes pb.data.toList)).val.proofs)[i]? =
       some p)
-    (hP' : a.batch.proofs[i]? = some P) {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hP' : a.batch.proofs[i]? = some P) {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hsh : Stark.shapeOkWith qlog S P = true) :
     proofLayoutOk (claimShape (shardClaims k S a i P)) P.openingProof = true := by
   obtain ⟨hpin, -, S₀, hS₀, -, -, hadm, -, -⟩ := Ix.Cert.MultiStark.Pinned.keyOk_checks hkey
   obtain rfl : S = S₀ := Option.some.inj (hS.symm.trans hS₀)
-  have hfixed : S.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixed : S.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   obtain ⟨hrel, -, hpb, -⟩ := verifyRootBytesWithFloor_decoders hacc hk
   have hp1 : (readSystem (ofBytes kb.data.toList)).val.params.pinning = 1 := by
     rw [hrel.1.2.2.2.2.2.2.2, hpin]; rfl

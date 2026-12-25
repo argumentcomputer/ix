@@ -30,9 +30,9 @@ count and zero-knowledge flag.
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3
-open CertiFri.Stark (System)
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.Stark (System)
+open Cryptix.CertiFRI.P3.Wire (Key)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.FormalKey
 open Ix.Cert.MultiStark.Pinned (keyRomWidths keyCircuitRowWeight)

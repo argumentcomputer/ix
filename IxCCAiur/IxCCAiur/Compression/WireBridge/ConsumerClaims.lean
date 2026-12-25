@@ -22,7 +22,7 @@ open StarkWire CompressWrapPure
 /-- **The claims condition from the consumer's one-claim check and the key's claim length.**
 Claims that `aggrOnlyClaim` accepts, whose claim has `len` words, under a key related to CertiFRI's
 `k` that passes `claimLenOk k len`, pass `claimsAtMostOneOk`. -/
-theorem claimsAtMostOneOk_of_onlyClaim {m : SysKey} {k : CertiFri.P3.Wire.Key}
+theorem claimsAtMostOneOk_of_onlyClaim {m : SysKey} {k : Cryptix.CertiFRI.P3.Wire.Key}
     (hrel : SysKeyRel m k) {claims : U64ListList} {len : Nat}
     (hone : (AggregatePure.aggrOnlyClaim claims).ok = 1)
     (hlen : u64ListLen (AggregatePure.aggrOnlyClaim claims).claim = len)

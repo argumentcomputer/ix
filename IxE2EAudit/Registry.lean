@@ -62,7 +62,7 @@ def ep1BridgeCellsVerifyPin : SpecHashPin :=
 
 def v10BundleSpecPins : Array SpecHashPin := #[
   { declName := `IxCC.Argument.V10.verifyV10ExeArgumentBundle
-    expectedSha256 := "df1018a5de993893700b25fffece87242a6bf67326d2bb4cb653bbff373062e4" },
+    expectedSha256 := "cb6f45df67594d7563d9aabb465f9c34176c7ecd4fd7e968a5705043222178aa" },
   { declName := `IxCC.Argument.V10.ExeArgPolicy.Satisfied
     expectedSha256 := "4b7e7fcaa4489d7855a0d546ee22b3528f7bb79faf13ac7fc056546f14482e25" }
 ]
@@ -284,7 +284,7 @@ def releasePolicies : Array PremisePolicy := #[
       `Ix.Cert.V7.V7Header.decode,
       `IxCC.CompileClaimV1.ofClaimBytes,
       `IxCC.Argument.V10.verifyV7StarkPayload,
-      `CertiFri.Stark.verifyTensor
+      `Cryptix.CertiFRI.Stark.verifyTensor
     ]
     allowTypeCarrier := false
     allowedDataTypes := #[
@@ -311,7 +311,7 @@ def releasePolicies : Array PremisePolicy := #[
       `Ix.Cert.V7.V7Header.decode,
       `IxCC.CompileClaimV1.ofClaimBytes,
       `IxCC.Argument.V10.verifyV7StarkPayload,
-      `CertiFri.Stark.verifyTensor
+      `Cryptix.CertiFRI.Stark.verifyTensor
     ]
     allowTypeCarrier := true
     allowedDataTypes := #[

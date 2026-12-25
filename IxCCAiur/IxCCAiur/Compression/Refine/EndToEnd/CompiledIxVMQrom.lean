@@ -5,7 +5,7 @@ import Ix.Cert.Security.SecurityAudit
 
 /-! # Post-Quantum Standard-QRO E2E Soundness & `no-False` for Compiled IxVM
 
-Connects CertiFRI's concrete standard-QRO soundness stack (`CertiFri.Qrom`,
+Connects CertiFRI's concrete standard-QRO soundness stack (`Cryptix.CertiFRI.Qrom`,
 `Ix.Cert.Security.SecurityAudit`) to the compiler-driver-certified IxVM verification
 pipeline (`IxCCAiur.IxVM.CompiledDriverBridge`, `--params-entry` 8-scalar-field ABI,
 `strictOk = true`) with **ZERO custom axioms**, **ZERO `balanceKeyOk`**, **ZERO `statementOk`**,
@@ -81,7 +81,7 @@ universe w u
 
 section StatementBridge
 
-open CertiFri CertiFri.Stark CertiFri.Stark.Model CertiFri.Exec.Stark CertiFri.Fri Polynomial
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Fri Polynomial
 
 private theorem sum_filter_eq_sum_finset {M α : Type*} [AddCommMonoid M]
     (s : Finset α) (P : α → Prop) [DecidablePred P] [DecidableEq α]
@@ -240,11 +240,11 @@ end StatementBridge
 
 section FixedKeygenFieldBaseQrom
 
-open CertiFri CertiFri.P3 CertiFri.P3.Pruned CertiFri.P3.GoldilocksExt3 CertiFri.Qrom
-open CertiFri.Stark CertiFri.Stark.Model CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Fri CertiFri.PcsRbr
-open CertiFri.P3.KeyChecked CertiFri.Audit05Qrom64
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Pruned Cryptix.CertiFRI.P3.GoldilocksExt3 Cryptix.CertiFRI.Qrom
+open Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Fri Cryptix.CertiFRI.PcsRbr
+open Cryptix.CertiFRI.P3.KeyChecked Cryptix.CertiFRI.Audit05Qrom64
+open Cryptix.CertiFRI.P3.Wire (Key)
 open Ix.Cert.MultiStark
 open Ix.Cert.Security
 
@@ -476,7 +476,7 @@ private theorem stdQro_verifyBatchPinned_fixedKeygenFieldBase_dom_list_aux
     {εmax : ℝ} (h0 : 0 ≤ εmax)
     (hstepFam : ∀ d msgs chals, chals.length = msgs.length → doomedFam d msgs chals →
       ∀ m : IMsg Goldilocks GoldilocksExt3 Digest Fp3Model,
-        CertiFri.Oracle.FractionLE (fun u : UTensorAns Fp3Model fslots slots width =>
+        Cryptix.CertiFRI.Oracle.FractionLE (fun u : UTensorAns Fp3Model fslots slots width =>
           ¬ doomedFam d (msgs ++ [m]) (chals ++ [u])) εmax)
     (hT : fixedTraceOk sys T = true)
     {advU : D_out → ℕ →
@@ -574,7 +574,7 @@ private theorem stdQro_verifyBatchPinned_fixedKeygenFieldBase_dom_list_aux
   have hrbr : RbrSound stepOwn (collapseDoomed (doomedAll doomedFam)) (fun _ => εmax) :=
     rbrSound_collapseDoomed h0 (hstep_doomedAll hkeyed h0 hstepFam) stepOwn
   have hcardD : (Fintype.card Digest : ℝ) = (2 : ℝ) ^ 256 := by
-    rw [CertiFri.P3.card_digest]; norm_num
+    rw [Cryptix.CertiFRI.P3.card_digest]; norm_num
   have hBad : ∀ (W_co : Type) [Fintype W_co]
       (alg : QQueryAlgorithm
         (SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_co))
@@ -773,7 +773,7 @@ variable
   {εmax : ℝ} (h0 : 0 ≤ εmax)
   (hstepFam : ∀ d msgs chals, chals.length = msgs.length → doomedFam d msgs chals →
     ∀ m : IMsg Goldilocks GoldilocksExt3 Digest Fp3Model,
-      CertiFri.Oracle.FractionLE (fun u : UTensorAns Fp3Model fslots slots width =>
+      Cryptix.CertiFRI.Oracle.FractionLE (fun u : UTensorAns Fp3Model fslots slots width =>
         ¬ doomedFam d (msgs ++ [m]) (chals ++ [u])) εmax)
   (hT : fixedTraceOk sys T = true)
   {advU : D_out → ℕ →
@@ -929,7 +929,7 @@ theorem stdQro_verifyBatchPinned_fixedKeygenFieldBase_concrete_uncond
     {εmax : ℝ} (h0 : 0 ≤ εmax)
     (hstepFam : ∀ d msgs chals, chals.length = msgs.length → doomedFam d msgs chals →
       ∀ m : IMsg Goldilocks GoldilocksExt3 Digest Fp3Model,
-        CertiFri.Oracle.FractionLE (fun u : UTensorAns Fp3Model fslots slots width =>
+        Cryptix.CertiFRI.Oracle.FractionLE (fun u : UTensorAns Fp3Model fslots slots width =>
           ¬ doomedFam d (msgs ++ [m]) (chals ++ [u])) εmax)
     (hT : fixedTraceOk sys T = true)
     {advU : Digest → ℕ →
@@ -1330,7 +1330,7 @@ theorem stdQro61_5_verifyBatchTensorPinned_v6_fixedKeygenFieldBase_uncond_checke
 section InnerV6StdQro61_5
 
 variable
-  (s₀ : Digest) (key : CertiFri.P3.Wire.Key) (sys : System Goldilocks Digest)
+  (s₀ : Digest) (key : Cryptix.CertiFRI.P3.Wire.Key) (sys : System Goldilocks Digest)
   (T : FixedTrace Goldilocks)
   (hkey : Ix.Cert.MultiStark.Pinned.keyOk key = true)
   (hsys : key.toPinnedSystem = some sys)
@@ -1867,10 +1867,10 @@ end FixedKeygenFieldBaseQrom
 section QromCompiledBridge
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open CertiFri CertiFri.P3 CertiFri.P3.Pruned CertiFri.P3.GoldilocksExt3 CertiFri.Qrom
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.Stark (System BatchBounds Profile)
-open CertiFri.P3.Wire (Key decodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Pruned Cryptix.CertiFRI.P3.GoldilocksExt3 Cryptix.CertiFRI.Qrom
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.Stark (System BatchBounds Profile)
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey)
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.ProgramBridge
@@ -1955,7 +1955,7 @@ private theorem fieldPlainBase_of_spongeAccepts_fieldBase
     {f : ∀ q, STAnsSponge Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width q}
     {pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest}
     (hfixed : sys.FixedOk)
-    (hplainC : CertiFri.Stark.Admissible.constraintsPlainOk sys = true)
+    (hplainC : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true)
     (hT : fixedTraceOk sys T = true)
     (hacc : batchPinnedPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d) false f pa = true)
     (hFB : BatchStatementHoldsFieldBase starkModel sys T B pa.batch.preamble) :
@@ -1964,7 +1964,7 @@ private theorem fieldPlainBase_of_spongeAccepts_fieldBase
       2 ^ q.2.1.logDegrees.getD q.2.2.2 0 =
         (sys.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
     (∀ q ∈ shardPairs pa.batch.preamble,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
     BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod
       B pa.batch.preamble := by
   have hheights : ∀ q ∈ shardPairs pa.batch.preamble,
@@ -1977,7 +1977,7 @@ private theorem fieldPlainBase_of_spongeAccepts_fieldBase
   have htwo' := twoAdic_of_verifyBatchPinned (sys := sys.withFixedCommit d) hfixed
     (by rw [batchPinnedPrunedSpongeAccepts] at hacc; exact hacc)
   have htwo : ∀ q ∈ shardPairs pa.batch.preamble,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks) :=
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks) :=
     fun q hq => by
       have := htwo' q hq
       omega
@@ -1998,13 +1998,13 @@ theorem compiledIxVMConclusion_of_qrom_fieldBase_withCap (V : Type w) [Ix.Kernel
     (hProg : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry argsOf L.cert)
     (hUnit : L.result = .tuple [])
     (hfixed : sys.FixedOk)
-    (hplainC : CertiFri.Stark.Admissible.constraintsPlainOk sys = true)
+    (hplainC : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true)
     (hT : fixedTraceOk sys T = true)
     {s₀ d : Digest} {B : BatchBounds}
     {H : PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width}
     {pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest}
     (hQacc : QromAcceptedBatchWithCap rowCap s₀ key sys B H d pa)
-    (hlk : CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
+    (hlk : Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
       pa.batch.preamble + 1 < 2 ^ 63)
     {d8 : Digest8}
     (hc : batchClaimsFp pa.batch.preamble = [claimFp entryIdx d8])
@@ -2027,13 +2027,13 @@ theorem compiledIxVMConclusion_of_qrom_shared_fieldBase_withCap (V : Type w) [Ix
     (hProg : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry argsOf L.cert)
     (hUnit : L.result = .tuple [])
     (hfixed : sys.FixedOk)
-    (hplainC : CertiFri.Stark.Admissible.constraintsPlainOk sys = true)
+    (hplainC : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true)
     (hT : fixedTraceOk sys T = true)
     {s₀ d : Digest} {B : BatchBounds}
     {H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width}
     {pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest}
     (hQacc : QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCap s₀ key sys B H d pa)
-    (hlk : CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
+    (hlk : Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
       pa.batch.preamble + 1 < 2 ^ 63)
     {d8 : Digest8}
     (hc : batchClaimsFp pa.batch.preamble = [claimFp entryIdx d8])
@@ -2057,13 +2057,13 @@ theorem compiledElabIxonLiteConclusion_of_qrom_shared_fieldBase_withCap
       source entry argsOf L.cert)
     (hUnit : L.result = .tuple [])
     (hfixed : sys.FixedOk)
-    (hplainC : CertiFri.Stark.Admissible.constraintsPlainOk sys = true)
+    (hplainC : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true)
     (hT : fixedTraceOk sys T = true)
     {s₀ d : Digest} {B : BatchBounds}
     {H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width}
     {pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest}
     (hQacc : QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCap s₀ key sys B H d pa)
-    (hlk : CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
+    (hlk : Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
       pa.batch.preamble + 1 < 2 ^ 63)
     {d8 : Digest8}
     (hc : batchClaimsFp pa.batch.preamble = [claimFp entryIdx d8])
@@ -2135,7 +2135,7 @@ private theorem programLink_of_cert_exact_qrom
     (R : RootFactsOf cert (Ix.Cert.MultiStark.FormalKey.callableIndexOf (certBytecodeOf cert ex))
       entryIdx argsOf (fun d => List.ofFn d)) :
     let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
-    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
       ∃ L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d),
         L.result = R.result ∧
         (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source entry i) = ⟨id, cert⟩ := by
@@ -2213,7 +2213,7 @@ private theorem constraintsPlainOk_of_keyedPlainOk_qrom
     (hcommit : key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T])
     (hplain : Pinned.keyedPlainOk key = true)
     (hfixed : Pinned.noFixedOk key = false) :
-    CertiFri.Stark.Admissible.constraintsPlainOk sys = true := by
+    Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true := by
   have hsysT := VerifyBytesPinnedImported.toPinnedSystem_keyWith hsys hcommit
   have hfam : Pinned.familySystem key = some (sys.withFixedCommit default) := by
     simp [Pinned.familySystem, hfixed, Pinned.templateKey_eq, hsysT]
@@ -2225,10 +2225,10 @@ private theorem lookupRows_lt_of_aiurProfile_qrom
     (hbs : Pinned.pinnedBuild key = some sys)
     {pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest}
     (hcov : BatchCoveredPinned (sys.withFixedCommit d) (Pinned.aiurProfile key).bounds.toBounds pa) :
-    CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
+    Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
       pa.batch.preamble + 1 < 2 ^ 63 := by
   have hlk := hcov.rows.lookupRows
-  change CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
+  change Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
       pa.batch.preamble ≤ (Pinned.aiurProfile key).bounds.lookupRows at hlk
   rw [Pinned.aiurProfile_bounds hbs] at hlk
   have hlt := lookupRowsBudget_lt sys (Pinned.aiurSizeBounds key)
@@ -2239,13 +2239,13 @@ private theorem lookupRows_lt_of_ixVm2p23_qrom
     (hshape : IxVm2p23_4096ShShape sys B)
     {pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest}
     (hcov : BatchCoveredPinned (sys.withFixedCommit d) B.toBounds pa) :
-    CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
+    Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
       pa.batch.preamble + 1 < 2 ^ 63 := by
   have hlk := hcov.rows.lookupRows
-  change CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
+  change Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
       pa.batch.preamble ≤ B.lookupRows at hlk
   have hitem := hshape.hrowItem
-  dsimp only [CertiFri.Exec.Stark.rowItemBound, CertiFri.Stark.BatchBounds.toBounds] at hitem
+  dsimp only [Cryptix.CertiFRI.Exec.Stark.rowItemBound, Cryptix.CertiFRI.Stark.BatchBounds.toBounds] at hitem
   omega
 
 private theorem avg_measProb_mono {X Y : Type*} [Fintype X] [DecidableEq X] [Fintype Y]
@@ -2338,7 +2338,7 @@ private structure DriverIxVMQromSetup
   hProgL : VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source l.entry L.cert
   hUnit : L.result = .tuple []
   hfixedOk : sys.FixedOk
-  hplainC : CertiFri.Stark.Admissible.constraintsPlainOk sys = true
+  hplainC : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true
   hbs : Pinned.pinnedBuild key = some sys
   hcpow : sys.fri.commitPowBits ≤ 32
 
@@ -2438,7 +2438,7 @@ private theorem exists_driverIxVMQromSetup
     L := L
     hProgL := hProgL
     hUnit := hLUnit
-    hfixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+    hfixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
     hplainC := hplainC
     hbs := hbs
     hcpow := hcpow }⟩
@@ -2547,7 +2547,7 @@ private theorem exists_driverIxVMQromSetup_fused_stream_fromExport_perChip
     L := L
     hProgL := hProgL
     hUnit := hLUnit
-    hfixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+    hfixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
     hplainC := hplainC
     hbs := hbs
     hcpow := hcpow }⟩
@@ -2576,7 +2576,7 @@ private structure FrontendQromSetup
     (fun d => (List.ofFn d).map .field) LF.cert
   hUnit : LF.result = .tuple []
   hfixedOk : sysF.FixedOk
-  hplainC : CertiFri.Stark.Admissible.constraintsPlainOk sysF = true
+  hplainC : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysF = true
   hbs : Pinned.pinnedBuild keyF = some sysF
   hcpow : sysF.fri.commitPowBits ≤ 32
 
@@ -2640,7 +2640,7 @@ private theorem exists_frontendQromSetup
     LF := LF
     hProgF := hProgF
     hUnit := hLUnitF
-    hfixedOk := (CertiFri.Stark.System.admissible_sound hadmF).1
+    hfixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadmF).1
     hplainC := hplainCF
     hbs := hbsF
     hcpow := hcpowF }⟩
@@ -2670,7 +2670,7 @@ private theorem driver_single_run_qrom_of_setup (V : Type w) [Ix.Kernel.SetTheor
     (P_att : PAttemptPruned Goldilocks GoldilocksExt3 Digest → Prop)
     (hlk : ∀ (d : Digest) (pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest),
       BatchCoveredPinned (sys.withFixedCommit d) B.toBounds pa →
-      CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
+      Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
         pa.batch.preamble + 1 < 2 ^ 63)
     {Event QBad : (PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width) →
       PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) → Prop}
@@ -2743,7 +2743,7 @@ private theorem driver_two_run_qrom_of_setup (V : Type w) [Ix.Kernel.SetTheory V
       IxVMCompiledConclusion V dB → IxVMCompiledConclusion V dA → Rel dA dB)
     (hlk : ∀ (d : Digest) (pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest),
       BatchCoveredPinned (sys.withFixedCommit d) B.toBounds pa →
-      CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
+      Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
         pa.batch.preamble + 1 < 2 ^ 63)
     {Event QBadB QBadA : (PinnedSpongeQuery sys B.toBounds → PinnedSpongeAns fslots slots width) →
       PinnedSpongeQuery sys B.toBounds × (PinnedSpongeAns fslots slots width × W_aux) → Prop}
@@ -2964,11 +2964,11 @@ private theorem frontend_ixvm_single_qrom_of_setups
     (P_attF P_attV : PAttemptPruned Goldilocks GoldilocksExt3 Digest → Prop)
     (hlkF : ∀ (d : Digest) (pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest),
       BatchCoveredPinned (sysF.withFixedCommit d) BF.toBounds pa →
-      CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sysF
+      Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sysF
         pa.batch.preamble + 1 < 2 ^ 63)
     (hlkV : ∀ (d : Digest) (pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest),
       BatchCoveredPinned (sysV.withFixedCommit d) BV.toBounds pa →
-      CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sysV
+      Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sysV
         pa.batch.preamble + 1 < 2 ^ 63)
     {Event PF PV : (TwoCircuitSpongeQuery sysF BF sysV BV → PinnedSpongeAns fslots slots width) →
       TwoCircuitSpongeQuery sysF BF sysV BV × (PinnedSpongeAns fslots slots width × W_aux) → Prop}
@@ -3118,11 +3118,11 @@ private theorem frontend_ixvm_two_run_qrom_of_setups
     (P_attF P_attV : PAttemptPruned Goldilocks GoldilocksExt3 Digest → Prop)
     (hlkF : ∀ (d : Digest) (pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest),
       BatchCoveredPinned (sysF.withFixedCommit d) BF.toBounds pa →
-      CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sysF
+      Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sysF
         pa.batch.preamble + 1 < 2 ^ 63)
     (hlkV : ∀ (d : Digest) (pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest),
       BatchCoveredPinned (sysV.withFixedCommit d) BV.toBounds pa →
-      CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sysV
+      Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sysV
         pa.batch.preamble + 1 < 2 ^ 63)
     {Event PF PV : (TwoCircuitSpongeQuery sysF BF sysV BV → PinnedSpongeAns fslots slots width) →
       TwoCircuitSpongeQuery sysF BF sysV BV × (PinnedSpongeAns fslots slots width × W_aux) → Prop}

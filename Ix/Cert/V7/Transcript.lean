@@ -1,7 +1,7 @@
 /-
   Adaptive `CertiFRI v7` / `v7-zk` Fiat-Shamir Transcript (`Ix.Cert.V7.Transcript`).
 
-  Bit-for-bit mirror of `CertiFriP3/V7Transcript.lean` AND Rust
+  Bit-for-bit mirror of `Cryptix.CertiFRI.P3/V7Transcript.lean` AND Rust
   `multi_stark::p3_adapter::domain_blake2b::Blake2b512V7Challenger`:
   - `init`: `state_0 = BLAKE2b-512(absDom, 0_u64_le || 0^64 || seed)`, `round = 0`.
   - `observe`: append bytes to `pending`, invalidate buffered squeeze words.
@@ -26,7 +26,7 @@ namespace Ix.Cert.V7
 
 open Ix.Crypto.Blake2b512
 
-/-- Exact 16-byte `personal` tags matching `CertiFri.P3.V7.Blake2bDomain` and
+/-- Exact 16-byte `personal` tags matching `Cryptix.CertiFRI.P3.V7.Blake2bDomain` and
 Rust `multi_stark::p3_adapter::domain_blake2b::Blake2bDomain`. -/
 inductive V7Domain where
   | v7MerkleLeaf

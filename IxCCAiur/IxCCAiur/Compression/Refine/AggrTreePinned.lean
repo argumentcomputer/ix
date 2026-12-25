@@ -70,8 +70,8 @@ structure ChildPinnedAdmissible (w : ChildProofWitness) : Prop where
   streamsFit : VerifierEntries.streamsFit w.vkBytes w.claimsBytes w.proofBytes = true
   claimsAtMostOne : WireBridge.claimsAtMostOneOk (readSystem w.vkBytes).val
     (readClaims w.claimsBytes).val = 1
-  keyPinned : ∃ vkKey : CertiFri.P3.Wire.Key,
-    CertiFri.P3.Wire.decodeKey (byteListToByteArray w.vkBytes) = some vkKey ∧
+  keyPinned : ∃ vkKey : Cryptix.CertiFRI.P3.Wire.Key,
+    Cryptix.CertiFRI.P3.Wire.decodeKey (byteListToByteArray w.vkBytes) = some vkKey ∧
     Ix.Cert.MultiStark.Pinned.keyOk vkKey = true ∧
     Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom vkKey = false ∧
     WireBridge.keyRowWeightsMirrorOk vkKey = true
@@ -79,11 +79,11 @@ structure ChildPinnedAdmissible (w : ChildProofWitness) : Prop where
 
 /-- Helper constructing `ChildPinnedAdmissible` from the aggregator's single-claim check
 `aggrOnlyClaim` and `KeyBounds.claimLenOk` on any `PureVerifiedChild`. -/
-theorem ChildPinnedAdmissible.of_onlyClaim {w : ChildProofWitness} {vkKey : CertiFri.P3.Wire.Key}
+theorem ChildPinnedAdmissible.of_onlyClaim {w : ChildProofWitness} {vkKey : Cryptix.CertiFRI.P3.Wire.Key}
     (hp : PureVerifiedChild w)
     (hfit : VerifierEntries.streamsFit w.vkBytes w.claimsBytes w.proofBytes = true)
     (hone : (aggrOnlyClaim (readClaims w.claimsBytes).val).ok = 1)
-    (hdec : CertiFri.P3.Wire.decodeKey (byteListToByteArray w.vkBytes) = some vkKey)
+    (hdec : Cryptix.CertiFRI.P3.Wire.decodeKey (byteListToByteArray w.vkBytes) = some vkKey)
     (hkey : Ix.Cert.MultiStark.Pinned.keyOk vkKey = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom vkKey = false)
     (hwt : WireBridge.keyRowWeightsMirrorOk vkKey = true)
@@ -121,8 +121,8 @@ theorem ChildPinnedAdmissible.of_onlyClaim {w : ChildProofWitness} {vkKey : Cert
 and by CertiFRI's weak pinned byte verifier (`Pinned.verifyBatchBytesPinnedWeak = true`). -/
 structure PinnedChildProof (w : ChildProofWitness) : Prop where
   pure : PureVerifiedChild w
-  keyPinned : ∃ vkKey : CertiFri.P3.Wire.Key,
-    CertiFri.P3.Wire.decodeKey (byteListToByteArray w.vkBytes) = some vkKey ∧
+  keyPinned : ∃ vkKey : Cryptix.CertiFRI.P3.Wire.Key,
+    Cryptix.CertiFRI.P3.Wire.decodeKey (byteListToByteArray w.vkBytes) = some vkKey ∧
     Ix.Cert.MultiStark.Pinned.keyOk vkKey = true
   boundsOk : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk (byteListToByteArray w.vkBytes) = true
   pinnedWeak : Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak
@@ -165,7 +165,7 @@ theorem pinnedChildProof_of_pure {w : ChildProofWitness}
   have hone : WireBridge.claimsAtMostOneOk (readSystem (WireBridge.ofBytes kb.data.toList)).val
       (readClaims (WireBridge.ofBytes cb.data.toList)).val = 1 := by
     rw [hkb, hcb]; exact ha.claimsAtMostOne
-  have hdec' : CertiFri.P3.Wire.decodeKey kb = some vkKey := hdec
+  have hdec' : Cryptix.CertiFRI.P3.Wire.decodeKey kb = some vkKey := hdec
   have hrest := WireBridge.restDerivedBQ_weak_of_root hroot hfit hdec' hkey ha.boundsOk
   have hstrict : WireBridge.verifyRootBytesStrictDerivedWeak 0 0 0 0 0 0 0 0
       stmt.w0 stmt.w1 stmt.w2 stmt.w3 stmt.w4 stmt.w5 stmt.w6 stmt.w7 kb cb pb = true := by
@@ -3182,7 +3182,7 @@ def pinnedChildHypotheses (f : WireBridge.MirrorFixture.Fixture) : Bool :=
     && (verifyRootBytesWithFloor 1 0 0 0 0 0 0 0 0
           stmt.w0 stmt.w1 stmt.w2 stmt.w3 stmt.w4 stmt.w5 stmt.w6 stmt.w7 kb cb pb == 1)
     && (WireBridge.claimsAtMostOneOk (readSystem kb).val (readClaims cb).val == 1)
-    && match CertiFri.P3.Wire.decodeKey f.key with
+    && match Cryptix.CertiFRI.P3.Wire.decodeKey f.key with
       | some k => Ix.Cert.MultiStark.Pinned.keyOk k &&
           !Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k &&
           WireBridge.keyRowWeightsMirrorOk k
@@ -3192,7 +3192,7 @@ def pinnedChildHypotheses (f : WireBridge.MirrorFixture.Fixture) : Bool :=
 #guard WireBridge.MirrorFixture.fixtures.any pinnedChildHypotheses
 
 #guard WireBridge.MirrorFixture.fixtures.all fun f =>
-  match CertiFri.P3.Wire.decodeKey f.key with
+  match Cryptix.CertiFRI.P3.Wire.decodeKey f.key with
   | some k => Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k || pinnedChildHypotheses f
   | none => false
 

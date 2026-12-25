@@ -11,8 +11,8 @@ set_option autoImplicit false
 
 namespace Refine.EndToEnd.CompiledIxVMRecursiveQrom
 
-open Aiur Aiur.Generic CertiFri.P3 CertiFri.P3.GoldilocksExt3
-open CertiFri.Exec.Stark
+open Aiur Aiur.Generic Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.GoldilocksExt3
+open Cryptix.CertiFRI.Exec.Stark
 open Ix.Cert.MultiStark Ix.Cert.MultiStarkRefinement
 open Ix.Cert.ProgramBridge Ix.Cert.IxVMBridge Ix.Cert.Security
 open IxCCAiur.IxVM.CompiledChain
@@ -74,7 +74,7 @@ theorem single_outer_ixvm_qrom_eight (V : Type*) [Ix.Kernel.SetTheory V]
     (c : Circuit G) (L : ProgramLink source entry key c.sys c.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : c.sys.FixedOk)
-    (plain : CertiFri.Stark.Admissible.constraintsPlainOk c.sys = true)
+    (plain : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk c.sys = true)
     (shape : IxVm2p23_4096ShShape c.sys c.B)
     (slots : c.sys.fri.numQueries + 1 ≤ G.slots)
     (commit : c.sys.fri.commitPowBits ≤ G.width)

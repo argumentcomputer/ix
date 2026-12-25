@@ -21,7 +21,7 @@ callable numbering `callableIndexFast` of the certificate's bytecode.
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 open Aiur Aiur.Circuit Aiur.Optimized Aiur.Optimized.Grouping
 open Aiur.Tiling (trimZeros)
 open Aiur.Tiling.Bridge (encode Shaped)
@@ -197,8 +197,8 @@ result, from runnable checks only.** The key `formalKeyOfCertOf` computes, with 
 at the callable numbering `callableIndexFast` of that bytecode. -/
 theorem programLink_formalKey_of_checks {groups : List (String × List String)}
     {cert : CompiledCertOf source entry id} {ex : Aiur.Execution.Export Fp} {entryIdx : ℕ}
-    {key : CertiFri.P3.Wire.Key}
-    {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+    {key : Cryptix.CertiFRI.P3.Wire.Key}
+    {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
     (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
     (hex : source.exportExecution [entry] = .ok ex)
     (hk : formalKeyOfCertOf cert ex entryIdx = .ok key) (hsys : key.toPinnedSystem = some sys)
@@ -206,7 +206,7 @@ theorem programLink_formalKey_of_checks {groups : List (String × List String)}
       true) :
     let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
-    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
       Nonempty (ProgramLink source entry key sys T entryIdx (tupleArgs (widths := widths))
         (tupleWords (widths := widths))) := by
   rw [callableIndexFast_eq] at hchk
@@ -215,8 +215,8 @@ theorem programLink_formalKey_of_checks {groups : List (String × List String)}
 /-- The runnable root checks construct a link with the unit result decoded by the public ABI. -/
 theorem programLink_unit_of_checks {groups : List (String × List String)}
     {cert : CompiledCertOf source entry id} {ex : Aiur.Execution.Export Fp} {entryIdx : ℕ}
-    {key : CertiFri.P3.Wire.Key}
-    {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+    {key : Cryptix.CertiFRI.P3.Wire.Key}
+    {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
     (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
     (hex : source.exportExecution [entry] = .ok ex)
     (hk : formalKeyOfCertOf cert ex entryIdx = .ok key) (hsys : key.toPinnedSystem = some sys)
@@ -224,7 +224,7 @@ theorem programLink_unit_of_checks {groups : List (String × List String)}
       true) :
     let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
-    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
       ∃ L : ProgramLink source entry key sys T entryIdx (tupleArgs (widths := widths))
         (tupleWords (widths := widths)), L.result = .tuple [] := by
   rw [callableIndexFast_eq] at hchk
@@ -234,8 +234,8 @@ theorem programLink_unit_of_checks {groups : List (String × List String)}
 `ProgramLink` from runnable checks while preserving `(⟨L.id, L.cert⟩ = ⟨id, cert⟩)`. -/
 theorem programLink_unit_exact_of_checks {groups : List (String × List String)}
     {cert : CompiledCertOf source entry id} {ex : Aiur.Execution.Export Fp} {entryIdx : ℕ}
-    {key : CertiFri.P3.Wire.Key}
-    {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+    {key : Cryptix.CertiFRI.P3.Wire.Key}
+    {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
     (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
     (hex : source.exportExecution [entry] = .ok ex)
     (hk : formalKeyOfCertOf cert ex entryIdx = .ok key) (hsys : key.toPinnedSystem = some sys)
@@ -243,7 +243,7 @@ theorem programLink_unit_exact_of_checks {groups : List (String × List String)}
       true) :
     let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
-    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
       ∃ L : ProgramLink source entry key sys T entryIdx (tupleArgs (widths := widths))
         (tupleWords (widths := widths)),
         L.result = .tuple [] ∧
@@ -259,15 +259,15 @@ theorem programLink_unit_exact_of_checks {groups : List (String × List String)}
 `aggregation-c`). -/
 theorem programLink_unit_exact_fromExport_of_checks {groups : List (String × List String)}
     {ex : Aiur.Execution.Export Fp} {cert : CompiledCertOf source entry id} {entryIdx : ℕ}
-    {key : CertiFri.P3.Wire.Key}
-    {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+    {key : Cryptix.CertiFRI.P3.Wire.Key}
+    {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
     (hb : buildFromExport source entry groups ex = .ok ⟨id, cert⟩)
     (hk : formalKeyOfCertOf cert ex entryIdx = .ok key) (hsys : key.toPinnedSystem = some sys)
     (hchk : rootChecksOfB cert widths (callableIndexFast (certBytecodeOf cert ex)) entryIdx =
       true) :
     let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
-    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
       ∃ L : ProgramLink source entry key sys T entryIdx (tupleArgs (widths := widths))
         (tupleWords (widths := widths)),
         L.result = .tuple [] ∧
@@ -279,8 +279,8 @@ theorem programLink_unit_exact_fromExport_of_checks {groups : List (String × Li
 /-- Vectorized companion of `programLink_unit_of_checks`. -/
 theorem vectorizedProgramLink_unit_of_checks {groups : List (String × List String)}
     {vcert : CompiledVectorizedCertOf source entry id} {ex : Aiur.Execution.Export Fp}
-    {entryIdx : ℕ} {key : CertiFri.P3.Wire.Key}
-    {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+    {entryIdx : ℕ} {key : Cryptix.CertiFRI.P3.Wire.Key}
+    {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
     (hb : buildExportedOf source entry groups = .ok ⟨id, vcert.base⟩)
     (hex : source.exportExecution [entry] = .ok ex)
     (hk : formalKeyOfVectorizedCertOf vcert ex entryIdx = .ok key)
@@ -289,7 +289,7 @@ theorem vectorizedProgramLink_unit_of_checks {groups : List (String × List Stri
       entryIdx = true) :
     let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys
       (fixedSourceOf ZMod.val (certBytecodeOf vcert.base ex)).fixedTables
-    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
       ∃ L : VectorizedProgramLink source entry key sys T entryIdx (tupleArgs (widths := widths))
         (tupleWords (widths := widths)), L.result = .tuple [] := by
   rw [callableIndexFast_eq] at hchk

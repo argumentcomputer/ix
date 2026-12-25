@@ -5,7 +5,7 @@ import IxCCAiur.Compression.WireBridge.MmcsPath
 import IxCCAiur.Compression.WireBridge.MmcsOpening
 import IxCCAiur.Compression.WireBridge.PrunedWalk
 import IxCCAiur.Compression.WireBridge.PrunedMmcs
-import CertiFriP3.VerifyBytes
+import Cryptix.CertiFRI.P3.VerifyBytes
 
 /-! # Oracle-parametric MMCS wire bridge (`Oracle.Wb.MmcsG`)
 
@@ -13,7 +13,7 @@ Lifts the hash- and MMCS-touching definitions and theorems of the five `WireBrid
 (`MmcsCanonical`, `MmcsPath`, `MmcsOpening`, `PrunedWalk`, `PrunedMmcs`) together with the
 auxiliary `CompressWrapCoreSpec` soundness predicates (`MmcsStep`, `MmcsPathValid`,
 `mmcsVerifyMulti_sound`) from concrete Protocol `v6` keyed BLAKE3 to an arbitrary byte-level oracle
-`G : CompressWrapPureG.ByteOracleFn` (`CertiFri.P3.DomainSep.KeyedInput → CertiFri.P3.Digest`).
+`G : CompressWrapPureG.ByteOracleFn` (`Cryptix.CertiFRI.P3.DomainSep.KeyedInput → Cryptix.CertiFRI.P3.Digest`).
 
 All hash-free definitions and lemmas (`CanonWhere`, `flattenRowChecked_*`, `Frontier` merge/split/
 sort lemmas, `RowsShape`, `AllShape`, `RowsRel`, `HeightsRel`, `PNode`, `PNodeRel`, `PrunedLeaves`,
@@ -23,7 +23,7 @@ sort lemmas, `RowsShape`, `AllShape`, `RowsRel`, `HeightsRel`, `PNode`, `PNodeRe
 
 1. **Oracle-parametric Protocol `v6` instantiations:** `v6HasherOf`, `v6Ext3HasherOf`,
    `v6InputMmcsOf`, `v6FriMmcsOf`, and `challenger3V6BatchOf`, with `*_keyedDigest` recovery
-   lemmas at `CertiFri.P3.Encoding.keyedDigest`.
+   lemmas at `Cryptix.CertiFRI.P3.Encoding.keyedDigest`.
 2. **Core MMCS path soundness (`CompressWrapCoreSpec` + `MmcsPath` frontier lemmas):**
    `MmcsStepG`, `MmcsPathValidG`, `frontierLevelFuelG_sound`, `frontierLeavesG_sound`,
    `frontierLeavesG_ok_zero_or_one`, `frontierFoldG_ok_zero_or_one`,
@@ -66,7 +66,7 @@ namespace WireBridgeG
 open StarkWire CompressWrapPure CompressWrapSpec
 open CompressWrapPureG hiding injectMaybeG_congr
 open WireBridge WireBridge.Frontier
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 /-! ## Section 1: Oracle-parametric `v6` hashers, MMCS schemes, and challenger -/
 
@@ -88,7 +88,7 @@ abbrev v6FriMmcsOf (G : ByteOracleFn) : Mmcs GoldilocksExt3 Digest :=
 
 /-- The `v6` batch-proof challenger (`challenger3V6Batch`) with keyed BLAKE3 answered by `G`. -/
 abbrev challenger3V6BatchOf (G : ByteOracleFn) :
-    Challenger CertiFri.P3.ChallengerState Goldilocks GoldilocksExt3 Digest :=
+    Challenger Cryptix.CertiFRI.P3.ChallengerState Goldilocks GoldilocksExt3 Digest :=
   ByteOracle.challengerOf .v6Batch G
 
 theorem v6HasherOf_keyedDigest :

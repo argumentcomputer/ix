@@ -1,5 +1,5 @@
 import Ix.Cert.MultiStark.OuterCompact
-import CertiFriProofs.P3.KeyChecks
+import CryptixProofs.CertiFRI.P3.KeyChecks
 
 /-! # What `ix verify` establishes of a transparent outer proof (`Ix.Cert.MultiStark.OuterChecks`)
 
@@ -37,7 +37,7 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.OuterCompact
 
-open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-- **The hypotheses `ix verify` establishes of a transparent outer proof**: when the Lean
 verifier accepts it and the outer key passes `outerKeyCheck`, the key decodes to `k` with system

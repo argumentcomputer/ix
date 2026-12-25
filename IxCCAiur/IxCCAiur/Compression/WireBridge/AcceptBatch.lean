@@ -31,7 +31,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-! ## The shards of the mirror's batch -/
 
@@ -110,14 +110,14 @@ theorem array_getD_of_lt {α : Type} (a : Array α) {i : Nat} (h : i < a.toList.
 /-! ## CertiFRI's batch verifier -/
 
 /-- The point `z₀` and the state after it. -/
-def zOf (init : CertiFri.P3.ChallengerState) (sys : System Goldilocks Digest) (a : PinnedBatch) :
-    GoldilocksExt3 × CertiFri.P3.ChallengerState :=
+def zOf (init : Cryptix.CertiFRI.P3.ChallengerState) (sys : System Goldilocks Digest) (a : PinnedBatch) :
+    GoldilocksExt3 × Cryptix.CertiFRI.P3.ChallengerState :=
   challenger3V6Batch.sampleExt (challenger3V6Batch.observeAll init
     (batchFirstMessage sys a.batch.preamble))
 
 /-- The lookup challenges `β`, `γ` and the state every shard forks from. -/
-def lcOf (init : CertiFri.P3.ChallengerState) (sys : System Goldilocks Digest) (a : PinnedBatch) :
-    GoldilocksExt3 × GoldilocksExt3 × CertiFri.P3.ChallengerState :=
+def lcOf (init : Cryptix.CertiFRI.P3.ChallengerState) (sys : System Goldilocks Digest) (a : PinnedBatch) :
+    GoldilocksExt3 × GoldilocksExt3 × Cryptix.CertiFRI.P3.ChallengerState :=
   lookupChallenges challenger3V6Batch
     (challenger3V6Batch.observeAll (zOf init sys a).2 (pinnedMessage a.pinned))
 
@@ -126,12 +126,12 @@ def msgsOf (a : PinnedBatch) : List (Array Goldilocks × Goldilocks) :=
   a.batch.preamble.messages.toList.map fun m => (m.args, m.multiplicity)
 
 /-- **CertiFRI's pinned batch verifier, conjunct by conjunct.** -/
-theorem verifyBatchPinned_of_parts {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
-    (ma : Bool) (init : CertiFri.P3.ChallengerState)
+theorem verifyBatchPinned_of_parts {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
+    (ma : Bool) (init : Cryptix.CertiFRI.P3.ChallengerState)
     (sys : System Goldilocks Digest) (a : PinnedBatch)
     (hne : a.batch.preamble.headers.size ≠ 0)
     (hsz : a.batch.preamble.headers.size = a.batch.proofs.size)
-    (hpins : CertiFri.Stark.pinsOk sys a.batch.preamble a.pinned = true)
+    (hpins : Cryptix.CertiFRI.Stark.pinsOk sys a.batch.preamble a.pinned = true)
     (hmsg : (messagesAccumulator (lcOf init sys a).1 (lcOf init sys a).2.1 (msgsOf a)).1 = true)
     (hshards : ∀ (i : Nat) (H : Stark.ShardHeader Goldilocks Digest) (P : Wire.ShardProof),
       a.batch.preamble.headers[i]? = some H → a.batch.proofs[i]? = some P →
@@ -159,16 +159,16 @@ theorem verifyBatchPinned_of_parts {qlog : CertiFri.Stark.Circuit Goldilocks →
     (Array.getElem?_toList.symm.trans ((List.getElem?_eq_getElem hi1).trans (congrArg some h1)))
     (Array.getElem?_toList.symm.trans ((List.getElem?_eq_getElem hi2).trans (congrArg some h2)))
 
-theorem profile_verifyBatchPinned (P : Profile) (init : CertiFri.P3.ChallengerState)
+theorem profile_verifyBatchPinned (P : Profile) (init : Cryptix.CertiFRI.P3.ChallengerState)
     (sys : System Goldilocks Digest) (a : PinnedBatch) :
     P.verifyBatchPinned init sys a =
       verifyBatchPinned P.multiArity v6InputMmcs v6FriMmcs challenger3V6Batch init sys a := by
   unfold Profile.verifyBatchPinned verifyBatchTensorMultiArityPinned verifyBatchTensorPinned
   cases P.multiArity <;> rfl
 
-theorem profile_verifyBatchPinnedWith (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+theorem profile_verifyBatchPinnedWith (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (P : Profile)
-    (init : CertiFri.P3.ChallengerState) (sys : System Goldilocks Digest) (a : PinnedBatch) :
+    (init : Cryptix.CertiFRI.P3.ChallengerState) (sys : System Goldilocks Digest) (a : PinnedBatch) :
     P.verifyBatchPinnedWith qlog init sys a =
       verifyBatchPinnedWith qlog P.multiArity v6InputMmcs v6FriMmcs challenger3V6Batch init sys
         a := by
@@ -194,10 +194,10 @@ def PrepAligned (m : SysKey) (sys : System Goldilocks Digest) (p : StarkWire.Sha
 /-- What one shard needs beyond the mirror's acceptance: the challenger's buffer, the fixed rows,
 and the conjuncts of `shardOkPinned` that read the shape of the proof and the opening proof, at
 the challenges `mainChallenges` draws from the state `s` after the shard index. -/
-structure ShardObligationsQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+structure ShardObligationsQ (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (ma : Bool) (m : SysKey) (sys : System Goldilocks Digest)
     (p : StarkWire.ShardProof) (P : Wire.ShardProof) (pinsA : Array (Array GoldilocksExt3))
-    (z0 : GoldilocksExt3) (s : CertiFri.P3.ChallengerState) (shard : Nat) : Prop where
+    (z0 : GoldilocksExt3) (s : Cryptix.CertiFRI.P3.ChallengerState) (shard : Nat) : Prop where
   bufSize : (challenger3V6Batch.observeAll (challenger3V6Batch.observe s (observeNat shard))
     (secondMessage P)).input.size ≤ 1024 * 2 ^ 64
   prep : PrepAligned m sys p P
@@ -225,7 +225,7 @@ structure ShardObligationsQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
 
 /-- What the batch needs beyond the mirror's acceptance: the challenger's buffers of the preamble,
 the sum of the residuals, and `ShardObligations` for every shard. -/
-structure BatchObligationsQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+structure BatchObligationsQ (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (k : Key) (m : SysKey) (sys : System Goldilocks Digest)
     (mb : StarkWire.BatchProof) (a : PinnedBatch) : Prop where
   firstSize : (challenger3V6Batch.observeAll (v6BatchInit k)
@@ -250,7 +250,7 @@ abbrev BatchObligations := BatchObligationsQ Stark.quotientLog
 
 /-- **CertiFRI's pinned STARK verifier from the root verifier**: the decoded batch `a` passes
 `(aiurProfile k).verifyBatchPinned` under `k`'s system `S`, given `hK` and `BatchObligations`. -/
-theorem verifyBatchPinnedQ_of_root {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+theorem verifyBatchPinnedQ_of_root {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
     (hacc : verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
@@ -366,7 +366,7 @@ theorem verifyBatchBytesPinned_of_obligations
 
 
 /-- `verifyBatchBytesPinned_of_obligations` for `Pinned.verifyBatchBytesPinnedQ qlog`. -/
-theorem verifyBatchBytesPinnedQ_of_obligations {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+theorem verifyBatchBytesPinnedQ_of_obligations {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
     (hacc : verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)

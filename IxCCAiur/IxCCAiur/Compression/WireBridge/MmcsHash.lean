@@ -1,6 +1,6 @@
 import IxCCAiur.Compression.CompressWrapCoreSpec
 import IxCCAiur.Compression.WireBridge.Batch
-import CertiFriProofs.P3.EncodingInjective
+import CryptixProofs.CertiFRI.P3.EncodingInjective
 
 /-! # The MMCS hashes of the two verifiers (`WireBridge.MmcsHash`)
 
@@ -26,7 +26,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 /-- The hasher of the pinned verifier's commitment schemes. -/
 abbrev v6Hasher : MerkleHasher Goldilocks Digest := baseHasherSep .v6Batch

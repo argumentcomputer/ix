@@ -1,6 +1,6 @@
 import Ix.Cert.Security.GuardedArity
-import CertiFri.Stark.PrefixChannels
-import CertiFri.Stark.StatementExact
+import Cryptix.CertiFRI.Stark.PrefixChannels
+import Cryptix.CertiFRI.Stark.StatementExact
 
 set_option autoImplicit false
 
@@ -61,9 +61,9 @@ integer balance** theorem and wires it into the guarded 133-bit byte-ROM stack:
 
 namespace Ix.Cert.Security
 
-open CertiFri CertiFri.P3 CertiFri.P3.GoldilocksExt3 CertiFri.Stark CertiFri.Stark.Model
-  CertiFri.Exec CertiFri.Exec.Stark CertiFri.Oracle CertiFri.Oracle.OracleComp
-  CertiFri.P3.Exec CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.ByteLinkPinned
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.GoldilocksExt3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model
+  Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+  Cryptix.CertiFRI.P3.Exec Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.ByteLinkPinned
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.BatchLogDeg23
 
 /-! ## 1. `trimZeros`-Invariant Classifiers and General Per-Channel Raw Balance -/

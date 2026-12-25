@@ -4,17 +4,17 @@ import Ix.Cert.MultiStark.Transcript
 import Ix.Cert.MultiStark.Air
 import Ix.Cert.MultiStark.Preamble
 import Ix.Cert.MultiStark.PinnedVerifier
-import CertiFriP3.DomainSep
-import CertiFriP3.Pruned
-import CertiFri.TensorBatching
-import CertiFri.Verifier
+import Cryptix.CertiFRI.P3.DomainSep
+import Cryptix.CertiFRI.P3.Pruned
+import Cryptix.CertiFRI.TensorBatching
+import Cryptix.CertiFRI.Verifier
 
 /-! # Executable Out-of-Circuit Certified Protocol `v6` Multi-STARK Verifier (`Ix.Cert.MultiStark.Verifier`)
 
 Mathlib-free executable verifier for `multi-stark` Protocol `v6` (`310c5a3f`, `Fp^3`,
 `FriBatching::Tensor`, native BLAKE3 `derive_key` domain separation) batch proofs built
-directly on `CertiFri.Fri.{shapeOk, inputChecks, commitChecks, foldChain, tensorOpeningTerm}`
-and `CertiFri.P3.{prunedMmcs, baseHasherSep, ext3HasherSep}`.
+directly on `Cryptix.CertiFRI.Fri.{shapeOk, inputChecks, commitChecks, foldChain, tensorOpeningTerm}`
+and `Cryptix.CertiFRI.P3.{prunedMmcs, baseHasherSep, ext3HasherSep}`.
 
 Entrypoints:
 - `verifyFriTensorWith`: tensor-batched FRI verification (`FriBatching::Tensor`).
@@ -32,7 +32,7 @@ Entrypoints:
 
 namespace Ix.Cert.MultiStark
 
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 /-- Extract the indices of active circuits in canonical order. -/
 def activeCircuitIndices (active : Array Bool) : Array Nat := Id.run do
@@ -42,7 +42,7 @@ def activeCircuitIndices (active : Array Bool) : Array Nat := Id.run do
   return out
 
 /-- Flatten an `OpenedRound` (`[matrix][point][col]`) into the linear `values` array
-expected by `CertiFri.Fri` and observed into the PCS transcript. -/
+expected by `Cryptix.CertiFRI.Fri` and observed into the PCS transcript. -/
 private def pushOpenedRound (vals : Array EF) (round : OpenedRound) : Array EF :=
   round.foldl (init := vals) fun acc mat =>
     mat.foldl (init := acc) fun acc' pt =>
@@ -63,7 +63,7 @@ private def pointRefEntries (logBlowup : Nat) (shape : Fri.ClaimShape) :
 
 /-- Reduced opening for one height level under `FriBatching::Tensor`, accumulating
 `openWeights[oIdx] * tensorColAcc colWeights claimed opened * (z - x)⁻¹` in canonical
-`pointRefs` order (`Pcs.lean:442-498`, `CertiFri.Fri.tensorOpeningTerm`). -/
+`pointRefs` order (`Pcs.lean:442-498`, `Cryptix.CertiFRI.Fri.tensorOpeningTerm`). -/
 private def reducedOpeningTensorLevel (sched : Fri.TensorSchedule EF) (x : EF)
     (points values : Array EF) (rows : Array (Array (Array F)))
     (levelPts : List (Fri.PointRef × Nat × Nat)) : EF :=
@@ -74,7 +74,7 @@ private def reducedOpeningTensorLevel (sched : Fri.TensorSchedule EF) (x : EF)
     let openW := sched.openWeights.getD oIdx 0
     acc + Fri.tensorOpeningTerm sched.colWeights openW z x claimed opened
 
-/-- Per-query checks under `FriBatching::Tensor` (parity with `CertiFri.Fri.checkQuery`
+/-- Per-query checks under `FriBatching::Tensor` (parity with `Cryptix.CertiFRI.Fri.checkQuery`
 and `Pcs.lean:667-689`). -/
 private def checkQueryTensor (params : FriParams) (shape : Fri.ClaimShape)
     (levelPts : Nat → List (Fri.PointRef × Nat × Nat))
@@ -94,12 +94,12 @@ private def checkQueryTensor (params : FriParams) (shape : Fri.ClaimShape)
       Fri.cosetPoint (F := F) n (n - p.logHeight) (index >>> (n - p.logHeight)) == 0)
   let constOk := params.logFinalPolyLen != 0 || ros.getD rounds 0 == 0
   let finalOk := chain.1 ==
-    CertiFri.horner proof.finalPoly
+    Cryptix.CertiFRI.horner proof.finalPoly
       (ExtensionOps.embed (Fri.domainPoint (F := F) n rounds (index >>> rounds)))
   { ok := distinct && constOk && finalOk, rows := chain.2 }
 
 /-- Full `FriBatching::Tensor` FRI verification given pre-derived `TensorFriChallenges`,
-reusing `CertiFri.Fri.{inputChecks, commitChecks, foldChain}` with domain-separated
+reusing `Cryptix.CertiFRI.Fri.{inputChecks, commitChecks, foldChain}` with domain-separated
 `prunedMmcs` (`baseHasherSep .v6Batch`, `ext3HasherSep .v6Batch`). -/
 def verifyFriTensorWith (inputMmcs : Mmcs F D) (friMmcs : Mmcs EF D)
     (params : FriParams) (shape : Fri.ClaimShape) (commitments : Array D)
@@ -124,7 +124,7 @@ def verifyFriTensorWith (inputMmcs : Mmcs F D) (friMmcs : Mmcs EF D)
         Fri.cosetPoint (F := F) n (n - p.logHeight) (idx >>> (n - p.logHeight)) == 0)
     let constOk := params.logFinalPolyLen != 0 || ros.getD rounds 0 == 0
     let finalOk := chain.1 ==
-      CertiFri.horner proof.finalPoly
+      Cryptix.CertiFRI.horner proof.finalPoly
         (ExtensionOps.embed (Fri.domainPoint (F := F) n rounds (idx >>> rounds)))
     ({ ok := distinct && constOk && finalOk, rows := chain.2 } : Fri.QueryResult EF)
   ch.powOk && ch.indices.size == params.numQueries
@@ -419,7 +419,7 @@ def unpinnedSingleShardItems (sys : StarkSystem) : Nat :=
 
 /-- The `β`, `γ` lookup rounds, constraint-folding round, and OOD `ζ` round for a 1-shard
 unpinned batch at Johnson list size `L = 5` and `Pinned.roundBudget`
-(matching `CertiFri.Stark.Admissible.numericOk p 3 5 B sys`,
+(matching `Cryptix.CertiFRI.Stark.Admissible.numericOk p 3 5 B sys`,
 `VerifyBytesUnpinnedNoFixed.lean:43-44, 114-115`, and Rust
 `stark_key::admission::numeric_ok`). -/
 def unpinnedSingleShardRoundsOk (sys : StarkSystem) : Bool :=
@@ -529,7 +529,7 @@ def shardPcsShape (sys : StarkSystem) (p : ShardProof) : Fri.ClaimShape :=
     base ++ [prep]
 
 /-- Tier-2 tensor challenge cap check (`kCol + kOpen ≤ 32`, matching
-`CertiFri.Stark.defaultTensorChallengeCap`) for one shard proof. -/
+`Cryptix.CertiFRI.Stark.defaultTensorChallengeCap`) for one shard proof. -/
 def shardTensorChallengeCapOk (sys : StarkSystem) (p : ShardProof) : Bool :=
   let shape := shardPcsShape sys p
   let kCol := Fri.tensorNumChallenges (Fri.maxWidth shape)
@@ -537,7 +537,7 @@ def shardTensorChallengeCapOk (sys : StarkSystem) (p : ShardProof) : Bool :=
   decide (kCol + kOpen ≤ 32)
 
 /-- Production batch verifier with explicit Tier-2 tensor challenge cap enforcement
-(`kCol + kOpen ≤ 32` for every shard, matching `CertiFri.Stark.tensorCapOk`). -/
+(`kCol + kOpen ≤ 32` for every shard, matching `Cryptix.CertiFRI.Stark.tensorCapOk`). -/
 def verifyBatchTensorCapped (sys : StarkSystem) (batch : BatchProof)
     (maxLogDeg : Nat := sys.unpinnedMaxLogDegree) : Option (Array (Array F)) :=
   if batch.proofs.all (shardTensorChallengeCapOk sys) then
@@ -792,7 +792,7 @@ theorem verifyFriTensorWith_eq_certifri_parts
             Fri.cosetPoint (F := F) n (n - p.logHeight) (idx >>> (n - p.logHeight)) == 0)
         let constOk := params.logFinalPolyLen != 0 || ros.getD rounds 0 == 0
         let finalOk := chain.1 ==
-          CertiFri.horner proof.finalPoly
+          Cryptix.CertiFRI.horner proof.finalPoly
             (ExtensionOps.embed (Fri.domainPoint (F := F) n rounds (idx >>> rounds)))
         ({ ok := distinct && constOk && finalOk, rows := chain.2 } : Fri.QueryResult EF)
       ch.powOk && ch.indices.size == params.numQueries
@@ -873,7 +873,7 @@ theorem verifyFriTensorWith_eq_certifri_parts
             Fri.cosetPoint (F := F) n (n - p.logHeight) (idx >>> (n - p.logHeight)) == 0)
         let constOk := params.logFinalPolyLen != 0 || ros.getD rounds 0 == 0
         let finalOk := chain.1 ==
-          CertiFri.horner proof.finalPoly
+          Cryptix.CertiFRI.horner proof.finalPoly
             (ExtensionOps.embed (Fri.domainPoint (F := F) n rounds (idx >>> rounds)))
         ({ ok := distinct && constOk && finalOk, rows := chain.2 } : Fri.QueryResult EF)) =
       (Array.ofFn (n := params.numQueries) fun t =>
@@ -890,7 +890,7 @@ theorem verifyFriTensorWith_eq_certifri_parts
             Fri.cosetPoint (F := F) n (n - p.logHeight) (idx >>> (n - p.logHeight)) == 0)
         let constOk := params.logFinalPolyLen != 0 || ros.getD rounds 0 == 0
         let finalOk := chain.1 ==
-          CertiFri.horner proof.finalPoly
+          Cryptix.CertiFRI.horner proof.finalPoly
             (ExtensionOps.embed (Fri.domainPoint (F := F) n rounds (idx >>> rounds)))
         ({ ok := distinct && constOk && finalOk, rows := chain.2 } : Fri.QueryResult EF)) := by
     congr 1
@@ -912,8 +912,8 @@ theorem verifyBatchBytes_of_fromBytes_ok {vkBytes : ByteArray} {sys : StarkSyste
 /-- **On a key with stage-1 pinning, `verifyBatchBytes` is the pinned verifier**: CertiFRI's key
 decoder and Ix's read the pinning flag at the same place (`Pinned.decodeKey_rawKeyFlagWord`), so
 `StarkSystem.fromBytes` rejects the key. -/
-theorem verifyBatchBytes_of_pinned {vkBytes : ByteArray} {key : CertiFri.P3.Wire.Key}
-    (hk : CertiFri.P3.Wire.decodeKey vkBytes = some key) (hpin : key.params.stage1Pinning = true)
+theorem verifyBatchBytes_of_pinned {vkBytes : ByteArray} {key : Cryptix.CertiFRI.P3.Wire.Key}
+    (hk : Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some key) (hpin : key.params.stage1Pinning = true)
     (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat) :
     verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? =
       Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes := by
@@ -924,8 +924,8 @@ theorem verifyBatchBytes_of_pinned {vkBytes : ByteArray} {key : CertiFri.P3.Wire
   · rfl
 
 /-- `verifyBatchBytesTensorCapped` is the pinned verifier on a key with stage-1 pinning. -/
-theorem verifyBatchBytesTensorCapped_of_pinned {vkBytes : ByteArray} {key : CertiFri.P3.Wire.Key}
-    (hk : CertiFri.P3.Wire.decodeKey vkBytes = some key) (hpin : key.params.stage1Pinning = true)
+theorem verifyBatchBytesTensorCapped_of_pinned {vkBytes : ByteArray} {key : Cryptix.CertiFRI.P3.Wire.Key}
+    (hk : Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some key) (hpin : key.params.stage1Pinning = true)
     (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat) :
     verifyBatchBytesTensorCapped vkBytes claimsBytes proofBytes maxLogDeg? =
       Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes := by
@@ -1112,8 +1112,8 @@ exactly when Ix's key checks hold, the messages the proof carries (`Pinned.proof
 and the batch pass Ix's batch checks, and CertiFRI's pinned byte verifier accepts the claims and
 those messages under the key's Aiur profile. -/
 theorem verifyBatchBytes_pinned_eq_true {vkBytes claimsBytes proofBytes : ByteArray}
-    {maxLogDeg? : Option Nat} {key : CertiFri.P3.Wire.Key}
-    (hk : CertiFri.P3.Wire.decodeKey vkBytes = some key) (hpin : key.params.stage1Pinning = true)
+    {maxLogDeg? : Option Nat} {key : Cryptix.CertiFRI.P3.Wire.Key}
+    (hk : Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some key) (hpin : key.params.stage1Pinning = true)
     (h : verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? = true) :
     Pinned.keyOk key = true ∧
       Pinned.batchPolicyOk key (Pinned.proofMessagesBytes proofBytes) proofBytes = true ∧

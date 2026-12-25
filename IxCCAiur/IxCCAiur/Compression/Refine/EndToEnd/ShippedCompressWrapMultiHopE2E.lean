@@ -60,14 +60,14 @@ it hold for every profile, so they cover the profile-guided link that ships. -/
 variable {profileRows : Std.HashMap String Nat}
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open CertiFri CertiFri.P3 CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.Exec CertiFri.Exec.Stark CertiFri.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.VerifyBytesCompactSingle
-open CertiFri.P3.VerifyBytesZkKeyed CertiFri.P3.VerifyBytesZkSingleSound
-open CertiFri.P3.VerifyBytesZkSingleKeyed CertiFri.P3.CompactZkTransfer
-open CertiFri.P3.TranscriptSim CertiFri.P3.TightBound
-open CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.VerifyBytesCompactSingle
+open Cryptix.CertiFRI.P3.VerifyBytesZkKeyed Cryptix.CertiFRI.P3.VerifyBytesZkSingleSound
+open Cryptix.CertiFRI.P3.VerifyBytesZkSingleKeyed Cryptix.CertiFRI.P3.CompactZkTransfer
+open Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.P3.Wire
   (Key ZkKey decodeKey encodeKey decodeZkKey encodeZkKey PinnedBatch compactSingleOf)
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.OuterCompact
@@ -595,10 +595,10 @@ def compressWrapStmtDigestOfHash (vkDig stmtHash : ByteArray) : Digest8 :=
   packDigest8 (_root_.Address.blake3Pure
     (compressWrapStatementDomain ++ vkDig ++ stmtHash))
 
-/-- When `stmtHash = CertiFri.P3.blake3 cb`, `compressWrapStmtDigestOfHash` equals
+/-- When `stmtHash = Cryptix.CertiFRI.P3.blake3 cb`, `compressWrapStmtDigestOfHash` equals
 `compressWrapStmtDigest`. -/
 theorem compressWrapStmtDigestOfHash_blake3 (vkDig cb : ByteArray) :
-    compressWrapStmtDigestOfHash vkDig (CertiFri.P3.blake3 cb) =
+    compressWrapStmtDigestOfHash vkDig (Cryptix.CertiFRI.P3.blake3 cb) =
       compressWrapStmtDigest vkDig cb := by
   unfold compressWrapStmtDigestOfHash compressWrapStmtDigest
   rw [certifri_blake3_eq_address_blake3Pure]
@@ -679,7 +679,7 @@ theorem shipped_outerClaimOkTiling2Checked_single_ofFn_to_compressWrapMirrorLeni
     {m : ℕ} (pins : Fin m → OuterHopPin) (vkDig cb : Fin (m + 1) → ByteArray)
     (hvkStep : ∀ i : Fin m, vkDig i.succ = (pins i).vkDigest)
     (hcbStep : ∀ i : Fin m,
-      outerHopPinClaimsBytes (pins i) (vkDig i.castSucc) (CertiFri.P3.blake3 (cb i.castSucc)) =
+      outerHopPinClaimsBytes (pins i) (vkDig i.castSucc) (Cryptix.CertiFRI.P3.blake3 (cb i.castSucc)) =
         some (cb i.succ))
     {P : Profile} {G : DomainSep.KeyedInput → Digest} {k : Key} {d : Digest}
     {extName : String} {base : Tiling2ExportBase}
@@ -688,19 +688,19 @@ theorem shipped_outerClaimOkTiling2Checked_single_ofFn_to_compressWrapMirrorLeni
     (hdecK : decodeKey (encodeKey (keyWith k d)) = some (keyWith k d))
     (hacc : P.verifyCompactSingleBytesOf G (encodeKey (keyWith k d)) claimsBytes compactBytes = true)
     (hclaim : outerClaimOkTiling2Checked spec true (List.ofFn pins) claimsBytes
-      (vkDig 0) (CertiFri.P3.blake3 (cb 0)) = true)
+      (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0)) = true)
     (hmatch : Tiling2ClaimSpecMatches base.S base.idOf R.root.channel 16 spec)
     (hRname : R.name = extName)
     (hpay : R.root.args.flatMap WireValue.words ++ R.root.result.words =
-      (compressWrapStatementArgs (vkDig (Fin.last m)) (CertiFri.P3.blake3 (cb (Fin.last m)))).map
+      (compressWrapStatementArgs (vkDig (Fin.last m)) (Cryptix.CertiFRI.P3.blake3 (cb (Fin.last m)))).map
         (Nat.cast : Nat → Fp))
     (hRargs : R.args =
       [IxVM.Refinement.digestValue zeroDigest8,
        IxVM.Refinement.digestValue (compressWrapStmtDigest (vkDig (Fin.last m)) (cb (Fin.last m)))])
     (hMir : OuterTiling2CompressWrapMirrorLenientHolds extName base
       (compactSingleOf (keyWith k default).compactShape claimsBytes compactBytes).preamble) :
-    HopChainValid (List.ofFn pins) (vkDig 0) (CertiFri.P3.blake3 (cb 0))
-      (vkDig (Fin.last m)) (CertiFri.P3.blake3 (cb (Fin.last m))) ∧
+    HopChainValid (List.ofFn pins) (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0))
+      (vkDig (Fin.last m)) (Cryptix.CertiFRI.P3.blake3 (cb (Fin.last m))) ∧
     batchClaimsFp (compactSingleOf (keyWith k default).compactShape claimsBytes compactBytes).preamble =
       requestClaimRows base.S base.idOf R.root ∧
     CompressWrapMirrorLenient zeroDigest8
@@ -709,7 +709,7 @@ theorem shipped_outerClaimOkTiling2Checked_single_ofFn_to_compressWrapMirrorLeni
     batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_single
       hdecK hacc hclaim hmatch
   have hdet := ((chainHopStatementsChecked_eq_some_iff (List.ofFn pins)
-    (vkDig 0) (CertiFri.P3.blake3 (cb 0)) effVk effStmt).mpr hchain).symm.trans
+    (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0)) effVk effStmt).mpr hchain).symm.trans
     (chainHopStatementsChecked_ofFn_eq pins vkDig cb hvkStep hcbStep)
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hdet)
   simp only [↓reduceIte] at hargsEq
@@ -723,7 +723,7 @@ theorem shipped_outerClaimOkTiling2Checked_zk_ofFn_to_compressWrapMirrorLenient
     {m : ℕ} (pins : Fin m → OuterHopPin) (vkDig cb : Fin (m + 1) → ByteArray)
     (hvkStep : ∀ i : Fin m, vkDig i.succ = (pins i).vkDigest)
     (hcbStep : ∀ i : Fin m,
-      outerHopPinClaimsBytes (pins i) (vkDig i.castSucc) (CertiFri.P3.blake3 (cb i.castSucc)) =
+      outerHopPinClaimsBytes (pins i) (vkDig i.castSucc) (Cryptix.CertiFRI.P3.blake3 (cb i.castSucc)) =
         some (cb i.succ))
     {P : Profile} {G : DomainSep.KeyedInput → Digest} {k : ZkKey} {d : Digest}
     {extName : String} {base : Tiling2ExportBase}
@@ -733,19 +733,19 @@ theorem shipped_outerClaimOkTiling2Checked_zk_ofFn_to_compressWrapMirrorLenient
     (hml : k.minLogDegree < 65536) (hck : (KeygenZk.zkKeyWith k default).check = true)
     (hacc : P.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith k d)) claimsBytes compactBytes = true)
     (hclaim : outerClaimOkTiling2Checked spec true (List.ofFn pins) claimsBytes
-      (vkDig 0) (CertiFri.P3.blake3 (cb 0)) = true)
+      (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0)) = true)
     (hmatch : Tiling2ClaimSpecMatches base.S base.idOf R.root.channel 16 spec)
     (hRname : R.name = extName)
     (hpay : R.root.args.flatMap WireValue.words ++ R.root.result.words =
-      (compressWrapStatementArgs (vkDig (Fin.last m)) (CertiFri.P3.blake3 (cb (Fin.last m)))).map
+      (compressWrapStatementArgs (vkDig (Fin.last m)) (Cryptix.CertiFRI.P3.blake3 (cb (Fin.last m)))).map
         (Nat.cast : Nat → Fp))
     (hRargs : R.args =
       [IxVM.Refinement.digestValue zeroDigest8,
        IxVM.Refinement.digestValue (compressWrapStmtDigest (vkDig (Fin.last m)) (cb (Fin.last m)))])
     (hMir : OuterTiling2CompressWrapMirrorLenientHolds extName base
       (compactZkSingleOf (KeygenZk.zkKeyWith k default).compactShape claimsBytes compactBytes).preamble) :
-    HopChainValid (List.ofFn pins) (vkDig 0) (CertiFri.P3.blake3 (cb 0))
-      (vkDig (Fin.last m)) (CertiFri.P3.blake3 (cb (Fin.last m))) ∧
+    HopChainValid (List.ofFn pins) (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0))
+      (vkDig (Fin.last m)) (Cryptix.CertiFRI.P3.blake3 (cb (Fin.last m))) ∧
     batchClaimsFp (compactZkSingleOf (KeygenZk.zkKeyWith k default).compactShape claimsBytes compactBytes).preamble =
       requestClaimRows base.S base.idOf R.root ∧
     CompressWrapMirrorLenient zeroDigest8
@@ -754,7 +754,7 @@ theorem shipped_outerClaimOkTiling2Checked_zk_ofFn_to_compressWrapMirrorLenient
     batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_zk
       hw hrw hml hck hacc hclaim hmatch
   have hdet := ((chainHopStatementsChecked_eq_some_iff (List.ofFn pins)
-    (vkDig 0) (CertiFri.P3.blake3 (cb 0)) effVk effStmt).mpr hchain).symm.trans
+    (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0)) effVk effStmt).mpr hchain).symm.trans
     (chainHopStatementsChecked_ofFn_eq pins vkDig cb hvkStep hcbStep)
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hdet)
   simp only [↓reduceIte] at hargsEq
@@ -782,7 +782,7 @@ theorem batchClaimsFp_eq_requestClaimRows_of_outerClaimOkTiling2Checked_pinned
     {spec : Tiling2ClaimSpec} {statementRoot : Bool} {hopPins : List OuterHopPin}
     {claimsBytes proofBytes innerVk stmt : ByteArray}
     (hacc : P.verifyBytesPinnedOf G (encodeKey (keyWith k d)) claimsBytes
-      (CertiFri.P3.Wire.encodeMessages #[]) proofBytes = true)
+      (Cryptix.CertiFRI.P3.Wire.encodeMessages #[]) proofBytes = true)
     (hclaim : outerClaimOkTiling2Checked spec statementRoot hopPins claimsBytes innerVk stmt = true)
     (hmatch : Tiling2ClaimSpecMatches S idOf root.channel 16 spec) :
     innerVk.size = 32 ∧ stmt.size = 32 ∧
@@ -834,7 +834,7 @@ theorem outerClaimOkTiling2Checked_pinned_to_compressWrapMirrorLenient
     {spec : Tiling2ClaimSpec} {hopPins : List OuterHopPin}
     {claimsBytes proofBytes innerVk stmt : ByteArray}
     (hacc : P.verifyBytesPinnedOf G (encodeKey (keyWith k d)) claimsBytes
-      (CertiFri.P3.Wire.encodeMessages #[]) proofBytes = true)
+      (Cryptix.CertiFRI.P3.Wire.encodeMessages #[]) proofBytes = true)
     (hclaim : outerClaimOkTiling2Checked spec true hopPins claimsBytes innerVk stmt = true)
     (hmatch : Tiling2ClaimSpecMatches base.S base.idOf R.root.channel 16 spec)
     (hRname : R.name = extName)
@@ -870,11 +870,11 @@ inductive ShippedHopOuterClaimWitness (h : ShippedMultiHop) (cp : ByteArray × B
       (hdecK : decodeKey (encodeKey (keyWith k d)) = some (keyWith k d))
       (hacc : P.verifyCompactSingleBytesOf G (encodeKey (keyWith k d)) cp.1 cp.2 = true)
       (hclaim : outerClaimOkTiling2Checked spec true [] cp.1
-        targetVk (CertiFri.P3.blake3 targetCb) = true)
+        targetVk (Cryptix.CertiFRI.P3.blake3 targetCb) = true)
       (hmatch : Tiling2ClaimSpecMatches h.toCompressWrapNarrowHop.base.S
         h.toCompressWrapNarrowHop.base.idOf R.root.channel 16 spec)
       (hpay : R.root.args.flatMap WireValue.words ++ R.root.result.words =
-        (compressWrapStatementArgs targetVk (CertiFri.P3.blake3 targetCb)).map
+        (compressWrapStatementArgs targetVk (Cryptix.CertiFRI.P3.blake3 targetCb)).map
           (Nat.cast : Nat → Fp))
   | zk
       {P : Profile} {G : DomainSep.KeyedInput → Digest} {k : ZkKey} {d : Digest}
@@ -885,11 +885,11 @@ inductive ShippedHopOuterClaimWitness (h : ShippedMultiHop) (cp : ByteArray × B
       (hml : k.minLogDegree < 65536) (hck : (KeygenZk.zkKeyWith k default).check = true)
       (hacc : P.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith k d)) cp.1 cp.2 = true)
       (hclaim : outerClaimOkTiling2Checked spec true [] cp.1
-        targetVk (CertiFri.P3.blake3 targetCb) = true)
+        targetVk (Cryptix.CertiFRI.P3.blake3 targetCb) = true)
       (hmatch : Tiling2ClaimSpecMatches h.toCompressWrapNarrowHop.base.S
         h.toCompressWrapNarrowHop.base.idOf R.root.channel 16 spec)
       (hpay : R.root.args.flatMap WireValue.words ++ R.root.result.words =
-        (compressWrapStatementArgs targetVk (CertiFri.P3.blake3 targetCb)).map
+        (compressWrapStatementArgs targetVk (Cryptix.CertiFRI.P3.blake3 targetCb)).map
           (Nat.cast : Nat → Fp))
   | pinned
       {P : Profile} {G : DomainSep.KeyedInput → Digest} {k : Key} {d : Digest}
@@ -897,13 +897,13 @@ inductive ShippedHopOuterClaimWitness (h : ShippedMultiHop) (cp : ByteArray × B
       (hpreEq : h.toCompressWrapNarrowHop.preambleOf cp =
         (pinnedBatchOf cp.2).batch.preamble)
       (hacc : P.verifyBytesPinnedOf G (encodeKey (keyWith k d)) cp.1
-        (CertiFri.P3.Wire.encodeMessages #[]) cp.2 = true)
+        (Cryptix.CertiFRI.P3.Wire.encodeMessages #[]) cp.2 = true)
       (hclaim : outerClaimOkTiling2Checked spec true [] cp.1
-        targetVk (CertiFri.P3.blake3 targetCb) = true)
+        targetVk (Cryptix.CertiFRI.P3.blake3 targetCb) = true)
       (hmatch : Tiling2ClaimSpecMatches h.toCompressWrapNarrowHop.base.S
         h.toCompressWrapNarrowHop.base.idOf R.root.channel 16 spec)
       (hpay : R.root.args.flatMap WireValue.words ++ R.root.result.words =
-        (compressWrapStatementArgs targetVk (CertiFri.P3.blake3 targetCb)).map
+        (compressWrapStatementArgs targetVk (Cryptix.CertiFRI.P3.blake3 targetCb)).map
           (Nat.cast : Nat → Fp))
 
 /-- Every `ShippedHopOuterClaimWitness` constructively discharges
@@ -960,7 +960,7 @@ def ShippedLiveOuterClaimHolds {m : ℕ}
   (∀ i : Fin m, (pins i).vkDigest.size = 32) ∧
   (∀ i : Fin m, vkDig i.succ = (pins i).vkDigest) ∧
   (∀ i : Fin m,
-    outerHopPinClaimsBytes (pins i) (vkDig i.castSucc) (CertiFri.P3.blake3 (cb i.castSucc)) =
+    outerHopPinClaimsBytes (pins i) (vkDig i.castSucc) (Cryptix.CertiFRI.P3.blake3 (cb i.castSucc)) =
       some (cb i.succ)) ∧
   (∀ i : Fin (m + 1), (cb i).size < 2 ^ 35) ∧
   (∀ i : Fin (m + 1), (R i).name = (hops i).toCompressWrapNarrowHop.extName) ∧
@@ -983,12 +983,12 @@ def ShippedLiveOuterClaimUnchained {m : ℕ}
   (∀ i : Fin m, (hops i.castSucc).isPinned = true) ∧
   (hops (Fin.last m)).isPinned = false ∧
   (∀ i : Fin m, (_root_.Address.blake3Pure (hops i.castSucc).vkBytes).hash = vkDig i.succ) ∧
-  HopChainValid (List.ofFn pins) (vkDig 0) (CertiFri.P3.blake3 (cb 0))
-    (vkDig (Fin.last m)) (CertiFri.P3.blake3 (cb (Fin.last m))) ∧
-  chainHopStatementsChecked (List.ofFn pins) (vkDig 0) (CertiFri.P3.blake3 (cb 0)) =
-    some (vkDig (Fin.last m), CertiFri.P3.blake3 (cb (Fin.last m))) ∧
-  tiling2ExpectedArgs true (List.ofFn pins) (vkDig 0) (CertiFri.P3.blake3 (cb 0)) =
-    some (compressWrapStatementArgs (vkDig (Fin.last m)) (CertiFri.P3.blake3 (cb (Fin.last m)))) ∧
+  HopChainValid (List.ofFn pins) (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0))
+    (vkDig (Fin.last m)) (Cryptix.CertiFRI.P3.blake3 (cb (Fin.last m))) ∧
+  chainHopStatementsChecked (List.ofFn pins) (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0)) =
+    some (vkDig (Fin.last m), Cryptix.CertiFRI.P3.blake3 (cb (Fin.last m))) ∧
+  tiling2ExpectedArgs true (List.ofFn pins) (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0)) =
+    some (compressWrapStatementArgs (vkDig (Fin.last m)) (Cryptix.CertiFRI.P3.blake3 (cb (Fin.last m)))) ∧
   ((∀ i : Fin (m + 1),
     ∃ (kb pb : ByteArray) (fuel : Nat) (sd cd : StarkWire.Digest32Words),
       kb.size < 2 ^ 64 ∧
@@ -2187,7 +2187,7 @@ def nonvacuousTerminalSystem (fri : FriParams) (c : Option Digest := some defaul
 /-- Concrete unpinned (`stage1Pinning = false`) terminal wire key (`toSystem = some sys`,
 `toPinnedSystem = none`, exact recomputed fixed root). -/
 def nonvacuousTerminalKey (fri : FriParams) : Key where
-  vkDigest := CertiFri.P3.Wire.vkDigestOf #[nonvacuousCompactKeyCircuit] #[0]
+  vkDigest := Cryptix.CertiFRI.P3.Wire.vkDigestOf #[nonvacuousCompactKeyCircuit] #[0]
   params := { nonvacuousPinnedParams fri with stage1Pinning := false }
   circuits := #[nonvacuousCompactKeyCircuit]
   preprocessedCommit :=
@@ -2198,9 +2198,9 @@ private theorem nonvacuousTerminalKey_toSystem (fri : FriParams) :
     (nonvacuousTerminalKey fri).toSystem =
       some (nonvacuousTerminalSystem fri
         (some (FixedKeygen.fixedRoot (nonvacuousTerminalSystem fri) nonvacuousCompactFixedTrace))) := by
-  simp [Key.toSystem, Key.buildSystem, CertiFri.P3.Wire.KeyParams.toFriParams,
+  simp [Key.toSystem, Key.buildSystem, Cryptix.CertiFRI.P3.Wire.KeyParams.toFriParams,
     nonvacuousTerminalKey, nonvacuousPinnedParams, nonvacuousTerminalSystem,
-    CertiFri.P3.Wire.unpinnedMaxLogLdeHeight]
+    Cryptix.CertiFRI.P3.Wire.unpinnedMaxLogLdeHeight]
 
 private theorem nonvacuousTerminalKey_toPinnedSystem_none (fri : FriParams) :
     (nonvacuousTerminalKey fri).toPinnedSystem = none := by
@@ -2208,22 +2208,22 @@ private theorem nonvacuousTerminalKey_toPinnedSystem_none (fri : FriParams) :
 
 private theorem nonvacuousTerminalKey_wireOk_balanced :
     (nonvacuousTerminalKey FriParams.compact400KBBalanced).wireOk = true := by
-  simp [Key.wireOk, CertiFri.P3.Wire.KeyParams.wireOk, nonvacuousTerminalKey,
+  simp [Key.wireOk, Cryptix.CertiFRI.P3.Wire.KeyParams.wireOk, nonvacuousTerminalKey,
     nonvacuousPinnedParams, FriParams.compact400KBBalanced, nonvacuousCompactKeyCircuit_wireOk]
 
 private theorem nonvacuousTerminalKey_check_balanced :
     (nonvacuousTerminalKey FriParams.compact400KBBalanced).check = true := by
   unfold Key.check
   have hmap : (nonvacuousTerminalKey FriParams.compact400KBBalanced).circuits.mapM
-      (CertiFri.P3.Wire.KeyCircuit.validate
+      (Cryptix.CertiFRI.P3.Wire.KeyCircuit.validate
         (nonvacuousTerminalKey FriParams.compact400KBBalanced).params.logBlowup) = some #[0] := by
     simp [nonvacuousTerminalKey, nonvacuousPinnedParams, FriParams.compact400KBBalanced,
       nonvacuousCompactKeyCircuit_validate]
   rw [hmap]
   simp only [Bool.and_eq_true]
   refine ⟨by decide, ?_, ?_⟩
-  · change (CertiFri.P3.Wire.vkDigestOf #[nonvacuousCompactKeyCircuit] #[0] ==
-      CertiFri.P3.Wire.vkDigestOf #[nonvacuousCompactKeyCircuit] #[0]) = true
+  · change (Cryptix.CertiFRI.P3.Wire.vkDigestOf #[nonvacuousCompactKeyCircuit] #[0] ==
+      Cryptix.CertiFRI.P3.Wire.vkDigestOf #[nonvacuousCompactKeyCircuit] #[0]) = true
     exact beq_self_eq_true _
   · unfold Key.trailerOk
     have hlog16 : Nat.log2 16 = 4 := by decide
@@ -2232,21 +2232,21 @@ private theorem nonvacuousTerminalKey_check_balanced :
 
 private theorem nonvacuousTerminalSystem_admissible_balanced (c : Option Digest) :
     (nonvacuousTerminalSystem FriParams.compact400KBBalanced c).admissible = true := by
-  have hpref : CertiFri.Stark.Admissible.plainPrefixLen
-      #[CertiFri.Stark.Node.const (Goldilocks.ofNat 1),
-        CertiFri.Stark.Node.var ⟨.main, false, 0⟩] = 2 := by
-    unfold CertiFri.Stark.Admissible.plainPrefixLen
-    unfold CertiFri.Stark.Admissible.plainPrefixLen.go
-    simp [CertiFri.Stark.Admissible.nodeIsPlain]
-    unfold CertiFri.Stark.Admissible.plainPrefixLen.go
-    simp [CertiFri.Stark.Admissible.nodeIsPlain]
-    unfold CertiFri.Stark.Admissible.plainPrefixLen.go
+  have hpref : Cryptix.CertiFRI.Stark.Admissible.plainPrefixLen
+      #[Cryptix.CertiFRI.Stark.Node.const (Goldilocks.ofNat 1),
+        Cryptix.CertiFRI.Stark.Node.var ⟨.main, false, 0⟩] = 2 := by
+    unfold Cryptix.CertiFRI.Stark.Admissible.plainPrefixLen
+    unfold Cryptix.CertiFRI.Stark.Admissible.plainPrefixLen.go
+    simp [Cryptix.CertiFRI.Stark.Admissible.nodeIsPlain]
+    unfold Cryptix.CertiFRI.Stark.Admissible.plainPrefixLen.go
+    simp [Cryptix.CertiFRI.Stark.Admissible.nodeIsPlain]
+    unfold Cryptix.CertiFRI.Stark.Admissible.plainPrefixLen.go
     simp
   have hlog16 : Nat.log2 16 = 4 := by decide
-  unfold System.admissible CertiFri.Stark.Admissible.fixedOk CertiFri.Stark.Admissible.heightOk
-    CertiFri.Stark.Admissible.lookupsPlainOk CertiFri.Stark.Admissible.circuitLookupsPlainOk
+  unfold System.admissible Cryptix.CertiFRI.Stark.Admissible.fixedOk Cryptix.CertiFRI.Stark.Admissible.heightOk
+    Cryptix.CertiFRI.Stark.Admissible.lookupsPlainOk Cryptix.CertiFRI.Stark.Admissible.circuitLookupsPlainOk
   simp [nonvacuousTerminalSystem, nonvacuousCompactKeyCircuit,
-    CertiFri.P3.Wire.KeyCircuit.toCircuit, FriParams.compact400KBBalanced, hlog16, hpref]
+    Cryptix.CertiFRI.P3.Wire.KeyCircuit.toCircuit, FriParams.compact400KBBalanced, hlog16, hpref]
 
 private theorem nonvacuousTerminalSystem_fixedTraceOk_balanced (c : Option Digest) :
     KeyChecks.fixedTraceOk (nonvacuousTerminalSystem FriParams.compact400KBBalanced c)
@@ -2254,7 +2254,7 @@ private theorem nonvacuousTerminalSystem_fixedTraceOk_balanced (c : Option Diges
   have hlog16 : Nat.log2 16 = 4 := by decide
   unfold KeyChecks.fixedTraceOk
   simp [nonvacuousTerminalSystem, nonvacuousCompactFixedTrace, nonvacuousCompactKeyCircuit,
-    CertiFri.P3.Wire.KeyCircuit.toCircuit, FriParams.compact400KBBalanced, hlog16,
+    Cryptix.CertiFRI.P3.Wire.KeyCircuit.toCircuit, FriParams.compact400KBBalanced, hlog16,
     FixedKeygen.fixedRows]
   refine ⟨by decide, ?_⟩
   change (Array.replicate 16 #[Goldilocks.ofNat 0]).all (fun a => a.size == 1) = true
@@ -2263,7 +2263,7 @@ private theorem nonvacuousTerminalSystem_fixedTraceOk_balanced (c : Option Diges
   simp
 
 private theorem nonvacuousTerminalSystem_numericOk_balanced (c : Option Digest) :
-    CertiFri.Stark.Admissible.numericOk Goldilocks.order 3 8 outerBounds
+    Cryptix.CertiFRI.Stark.Admissible.numericOk Goldilocks.order 3 8 outerBounds
       (nonvacuousTerminalSystem FriParams.compact400KBBalanced c) = true := by
   have hfold : ∀ {l : List ℕ} {M : ℕ}, (∀ x ∈ l, x ≤ M) → l.foldr max 0 ≤ M := by
     intro l M h
@@ -2272,63 +2272,63 @@ private theorem nonvacuousTerminalSystem_numericOk_balanced (c : Option Digest) 
     | cons a t ih =>
       simp only [List.foldr_cons]
       exact max_le (h a List.mem_cons_self) (ih fun x hx => h x (List.mem_cons_of_mem _ hx))
-  have hz : CertiFri.Stark.Admissible.zetaBound
+  have hz : Cryptix.CertiFRI.Stark.Admissible.zetaBound
       (nonvacuousTerminalSystem FriParams.compact400KBBalanced c) ≤ 2 ^ 29 := by
-    unfold CertiFri.Stark.Admissible.zetaBound
+    unfold Cryptix.CertiFRI.Stark.Admissible.zetaBound
     simp only [nonvacuousTerminalSystem, FriParams.compact400KBBalanced, List.map_cons,
       List.map_nil, List.foldr_cons, List.foldr_nil, Nat.max_zero]
     refine hfold fun x hx => ?_
     rcases List.mem_map.mp hx with ⟨k, hk, rfl⟩
     have hkle : k ≤ 27 := by have := List.mem_range.mp hk; omega
     have hnp1 : (1 : ℕ).nextPowerOfTwo = 1 := Nat.nextPowerOfTwo_eq_self ⟨0, rfl⟩
-    have hmax : ∀ d1 d2, CertiFri.Stark.Admissible.maxNodeDeg d1 d2
-        #[CertiFri.Stark.Node.const (Goldilocks.ofNat 1),
-          CertiFri.Stark.Node.var ⟨.main, false, 0⟩] = d1 := by
+    have hmax : ∀ d1 d2, Cryptix.CertiFRI.Stark.Admissible.maxNodeDeg d1 d2
+        #[Cryptix.CertiFRI.Stark.Node.const (Goldilocks.ofNat 1),
+          Cryptix.CertiFRI.Stark.Node.var ⟨.main, false, 0⟩] = d1 := by
       intro d1 d2
-      unfold CertiFri.Stark.Admissible.maxNodeDeg CertiFri.Stark.Admissible.sweepDeg
+      unfold Cryptix.CertiFRI.Stark.Admissible.maxNodeDeg Cryptix.CertiFRI.Stark.Admissible.sweepDeg
       rw [← Array.foldl_toList]
-      simp [CertiFri.Stark.Admissible.nodeDeg]
-    simp [CertiFri.Stark.Admissible.zetaDegree, nonvacuousCompactKeyCircuit,
-      CertiFri.P3.Wire.KeyCircuit.toCircuit, CertiFri.Stark.Circuit.quotientDegree, hmax, hnp1]
+      simp [Cryptix.CertiFRI.Stark.Admissible.nodeDeg]
+    simp [Cryptix.CertiFRI.Stark.Admissible.zetaDegree, nonvacuousCompactKeyCircuit,
+      Cryptix.CertiFRI.P3.Wire.KeyCircuit.toCircuit, Cryptix.CertiFRI.Stark.Circuit.quotientDegree, hmax, hnp1]
     have hpow : 2 ^ k ≤ 2 ^ 27 := Nat.pow_le_pow_right (by omega) hkle
     have : 2 ^ 29 = 4 * 2 ^ 27 := by ring
     omega
-  have hitem : CertiFri.Stark.Admissible.itemBound
+  have hitem : Cryptix.CertiFRI.Stark.Admissible.itemBound
       (nonvacuousTerminalSystem FriParams.compact400KBBalanced c) outerBounds = 4 + 2 ^ 27 := by
-    simp [CertiFri.Stark.Admissible.itemBound, nonvacuousTerminalSystem, outerBounds,
-      nonvacuousCompactKeyCircuit, CertiFri.P3.Wire.KeyCircuit.toCircuit,
+    simp [Cryptix.CertiFRI.Stark.Admissible.itemBound, nonvacuousTerminalSystem, outerBounds,
+      nonvacuousCompactKeyCircuit, Cryptix.CertiFRI.P3.Wire.KeyCircuit.toCircuit,
       FriParams.compact400KBBalanced]
-  have hlen : CertiFri.Stark.Admissible.lenBound
+  have hlen : Cryptix.CertiFRI.Stark.Admissible.lenBound
       (nonvacuousTerminalSystem FriParams.compact400KBBalanced c) outerBounds = 64 := by
-    simp [CertiFri.Stark.Admissible.lenBound, nonvacuousTerminalSystem, outerBounds,
-      nonvacuousCompactKeyCircuit, CertiFri.P3.Wire.KeyCircuit.toCircuit]
-  have hcon : CertiFri.Stark.Admissible.constraintBound
+    simp [Cryptix.CertiFRI.Stark.Admissible.lenBound, nonvacuousTerminalSystem, outerBounds,
+      nonvacuousCompactKeyCircuit, Cryptix.CertiFRI.P3.Wire.KeyCircuit.toCircuit]
+  have hcon : Cryptix.CertiFRI.Stark.Admissible.constraintBound
       (nonvacuousTerminalSystem FriParams.compact400KBBalanced c) 3 = 3 := by
-    simp [CertiFri.Stark.Admissible.constraintBound, nonvacuousTerminalSystem,
-      nonvacuousCompactKeyCircuit, CertiFri.P3.Wire.KeyCircuit.toCircuit,
-      CertiFri.P3.Wire.KeyCircuit.constraintCount, CertiFri.P3.Wire.KeyCircuit.lookupGroups,
-      CertiFri.Stark.lookupGroups]
-  have hcos : CertiFri.Stark.Admissible.cosetBound
+    simp [Cryptix.CertiFRI.Stark.Admissible.constraintBound, nonvacuousTerminalSystem,
+      nonvacuousCompactKeyCircuit, Cryptix.CertiFRI.P3.Wire.KeyCircuit.toCircuit,
+      Cryptix.CertiFRI.P3.Wire.KeyCircuit.constraintCount, Cryptix.CertiFRI.P3.Wire.KeyCircuit.lookupGroups,
+      Cryptix.CertiFRI.Stark.lookupGroups]
+  have hcos : Cryptix.CertiFRI.Stark.Admissible.cosetBound
       (nonvacuousTerminalSystem FriParams.compact400KBBalanced c) = 8 * 2 ^ 31 := by
-    simp [CertiFri.Stark.Admissible.cosetBound, nonvacuousTerminalSystem,
+    simp [Cryptix.CertiFRI.Stark.Admissible.cosetBound, nonvacuousTerminalSystem,
       FriParams.compact400KBBalanced]
-  have hbmax : CertiFri.Stark.Admissible.boundsMax
+  have hbmax : Cryptix.CertiFRI.Stark.Admissible.boundsMax
       (nonvacuousTerminalSystem FriParams.compact400KBBalanced c) outerBounds = 64 := by
-    simp [CertiFri.Stark.Admissible.boundsMax, nonvacuousTerminalSystem, outerBounds,
+    simp [Cryptix.CertiFRI.Stark.Admissible.boundsMax, nonvacuousTerminalSystem, outerBounds,
       FriParams.compact400KBBalanced]
   have hsec : ∀ {x : ℕ}, x ≤ Pinned.roundBudget →
-      CertiFri.Stark.Admissible.securityOk Goldilocks.order 3 x = true := by
+      Cryptix.CertiFRI.Stark.Admissible.securityOk Goldilocks.order 3 x = true := by
     intro x hx
-    unfold CertiFri.Stark.Admissible.securityOk
+    unfold Cryptix.CertiFRI.Stark.Admissible.securityOk
     simp only [decide_eq_true_eq]
     exact (Nat.mul_le_mul_left _ hx).trans (by decide)
-  unfold CertiFri.Stark.Admissible.numericOk
+  unfold Cryptix.CertiFRI.Stark.Admissible.numericOk
   rw [hitem, hlen, hcon, hcos, hbmax]
   simp only [Bool.and_eq_true]
   refine ⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, by decide⟩
   · exact hsec (by decide)
   · exact hsec (by
-      have h1 : 8 * CertiFri.Stark.Admissible.zetaBound
+      have h1 : 8 * Cryptix.CertiFRI.Stark.Admissible.zetaBound
           (nonvacuousTerminalSystem FriParams.compact400KBBalanced c) + 8 * 2 ^ 31 ≤
           8 * 2 ^ 29 + 8 * 2 ^ 31 := by omega
       exact h1.trans (show 8 * 2 ^ 29 + 8 * 2 ^ 31 ≤ Pinned.roundBudget by decide))
@@ -2342,7 +2342,7 @@ private theorem nonvacuousTerminalKey_outerKeyCheck_balanced :
   have hchk := nonvacuousTerminalKey_check_balanced
   have hdec : decodeKey (encodeKey (nonvacuousTerminalKey FriParams.compact400KBBalanced)) =
       some (nonvacuousTerminalKey FriParams.compact400KBBalanced) :=
-    CertiFri.P3.Wire.decodeKey_encodeKey _ (CertiFri.P3.Wire.Key.wireOk_spec hwire) hchk
+    Cryptix.CertiFRI.P3.Wire.decodeKey_encodeKey _ (Cryptix.CertiFRI.P3.Wire.Key.wireOk_spec hwire) hchk
   have hsys := nonvacuousTerminalKey_toSystem FriParams.compact400KBBalanced
   unfold outerTiling2KeyCheckPinnedVk
   rw [show outerTiling2Profile false true "balanced" =
@@ -2357,7 +2357,7 @@ private theorem nonvacuousTerminalKey_outerKeyCheck_balanced :
   simp only [hwire, hchk, Bool.true_and, Bool.and_eq_true]
   refine ⟨⟨?_, ?_⟩, ?_⟩
   · simp [pinnedFixedMetaOk, ZkKeyChecks.hasFixed, nonvacuousTerminalSystem,
-      nonvacuousTerminalKey, nonvacuousCompactKeyCircuit, CertiFri.P3.Wire.KeyCircuit.toCircuit,
+      nonvacuousTerminalKey, nonvacuousCompactKeyCircuit, Cryptix.CertiFRI.P3.Wire.KeyCircuit.toCircuit,
       FriParams.compact400KBBalanced]
     decide
   · unfold KeyChecks.oneShardSysOk
@@ -2368,9 +2368,9 @@ private theorem nonvacuousTerminalKey_outerKeyCheck_balanced :
         nonvacuousTerminalSystem_admissible_balanced,
         show Preset.listBound .balanced = 8 from rfl,
         nonvacuousTerminalSystem_numericOk_balanced]
-    simp [outerBounds, CertiFri.Stark.Admissible.constraintsPlainOk, nonvacuousTerminalSystem,
-      nonvacuousCompactKeyCircuit, CertiFri.P3.Wire.KeyCircuit.toCircuit,
-      CertiFri.Stark.Admissible.circuitZerosPlainOk]
+    simp [outerBounds, Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk, nonvacuousTerminalSystem,
+      nonvacuousCompactKeyCircuit, Cryptix.CertiFRI.P3.Wire.KeyCircuit.toCircuit,
+      Cryptix.CertiFRI.Stark.Admissible.circuitZerosPlainOk]
   · simp [KeyChecks.oneShardGateOk, nonvacuousTerminalSystem]
 
 /-- **Unconditional `m = 1` (2-hop) non-vacuity inhabitation witness for Finding 18B:**
@@ -2429,12 +2429,12 @@ theorem nonvacuous_shipped_multihop_2hop_pinned_to_unpinned_vkChain :
     nonvacuousPinnedOuterKey_wireOk FriParams.compact400KBBalanced
       (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
   have hdec0 : decodeKey kb0 = some (nonvacuousPinnedOuterKey FriParams.compact400KBBalanced) :=
-    CertiFri.P3.Wire.decodeKey_encodeKey _
-      (CertiFri.P3.Wire.Key.wireOk_spec hwire0)
+    Cryptix.CertiFRI.P3.Wire.decodeKey_encodeKey _
+      (Cryptix.CertiFRI.P3.Wire.Key.wireOk_spec hwire0)
       (nonvacuousPinnedOuterKey_check FriParams.compact400KBBalanced rfl (by decide))
   have hdec1 : decodeKey kb1 = some (nonvacuousTerminalKey FriParams.compact400KBBalanced) :=
-    CertiFri.P3.Wire.decodeKey_encodeKey _
-      (CertiFri.P3.Wire.Key.wireOk_spec nonvacuousTerminalKey_wireOk_balanced)
+    Cryptix.CertiFRI.P3.Wire.decodeKey_encodeKey _
+      (Cryptix.CertiFRI.P3.Wire.Key.wireOk_spec nonvacuousTerminalKey_wireOk_balanced)
       nonvacuousTerminalKey_check_balanced
   have hrootEq : ∀ (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks) (c₁ c₂ : Option Digest),
       FixedKeygen.fixedRoot { sys with preprocessedCommit := c₁ } T =

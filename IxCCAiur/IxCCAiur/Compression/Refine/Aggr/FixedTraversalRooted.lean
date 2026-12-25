@@ -37,7 +37,7 @@ namespace Refine.Aggr.FixedTraversalRooted
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark (F)
 open MultiStark.FixedIxvmKey (FlatIxvmTables)
-open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.BatchLogDeg23
 open Ix.Cert.Aggr.Recursion (ByteNode)
 open StarkWire CompressWrapPure AggregatePure WireBridge

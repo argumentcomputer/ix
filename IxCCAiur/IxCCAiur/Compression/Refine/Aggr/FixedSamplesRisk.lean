@@ -21,10 +21,10 @@ open MultiStark (F)
 open StarkWire CompressWrapPure CompressWrapSpec Refine.Lenient
 open WireBridge (gadgetState ofBytes)
 open WireBridge.StrictGap
-open CertiFri.P3 (Digest)
-open CertiFri.P3.ByteOracle
-open CertiFri.P3.HonestRunOracle (tq tq_injective)
-open CertiFri.Oracle CertiFri.Oracle.OracleComp
+open Cryptix.CertiFRI.P3 (Digest)
+open Cryptix.CertiFRI.P3.ByteOracle
+open Cryptix.CertiFRI.P3.HonestRunOracle (tq tq_injective)
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
 open private two_le_countAllNonCan_of_two_entries from IxCCAiur.Compression.WireBridge.StrictGap
 
 /-- Coverage needs the concrete v6 transcript digest for every represented
@@ -35,7 +35,7 @@ def Covered (l : Log ByteAns) (cs : List (Call F)) : Prop :=
     byteListLen st.output ≤ 8 * 56 ∧
       (st.output = .nil → ∃ d : Digest,
         l.dlookup (tq (gadgetState st).input) = some d ∧
-        CertiFri.P3.blake3Transcript .v6Batch (gadgetState st).input = d.toBytes)
+        Cryptix.CertiFRI.P3.blake3Transcript .v6Batch (gadgetState st).input = d.toBytes)
 
 private theorem read_len (bs : ByteList) :
     byteListLen (readU8 bs).rest ≤ byteListLen bs - 1 := by
@@ -108,7 +108,7 @@ private theorem rejected_digest {l : Log ByteAns} {cs : List (Call F)}
   refine ⟨d, hit, ?_⟩
   by_contra accepts
   have some := sampleBaseWith_4_isSome_of_not_allFourNonCanonical
-    (CertiFri.P3.blake3Transcript .v6Batch) (s := gadgetState st)
+    (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch) (s := gadgetState st)
     rfl (by simp [gadgetState, emp, byteListToUInt8List]) eq accepts
   obtain ⟨⟨a, t⟩, ht⟩ := Option.isSome_iff_exists.mp some
   have ok := chSampleGlF_of_sampleBaseWith 4 (stateRel call emp) ht

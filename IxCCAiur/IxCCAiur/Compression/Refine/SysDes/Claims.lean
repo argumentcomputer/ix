@@ -118,7 +118,7 @@ theorem repU64_wordOf (h : Heap F) (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) :
     b6.toNat_lt, b7.toNat_lt⟩
 
 theorem glLtPBytes_wordOf {b0 b1 b2 b3 b4 b5 b6 b7 : UInt8}
-    (hlt : le8 b0 b1 b2 b3 b4 b5 b6 b7 < CertiFri.P3.Goldilocks.order) :
+    (hlt : le8 b0 b1 b2 b3 b4 b5 b6 b7 < Cryptix.CertiFRI.P3.Goldilocks.order) :
     glLtPBytes (wordOf b0 b1 b2 b3 b4 b5 b6 b7) = 1 := by
   rw [glLtPBytes_eq_one_iff b0.toNat_lt b1.toNat_lt b2.toNat_lt b3.toNat_lt b4.toNat_lt
     b5.toNat_lt b6.toNat_lt b7.toNat_lt, ← le8_eq_u64Val]

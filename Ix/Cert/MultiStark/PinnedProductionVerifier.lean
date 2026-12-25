@@ -1,5 +1,5 @@
-import CertiFriP3.VerifyBytes
-import CertiFri.Stark.ConstraintsPlain
+import Cryptix.CertiFRI.P3.VerifyBytes
+import Cryptix.CertiFRI.Stark.ConstraintsPlain
 import Ix.Aiur.Parameters
 import Ix.Cert.MultiStark.PinnedVerifier
 import Ix.Cert.MultiStark.AdmissionSpec
@@ -18,18 +18,18 @@ theorems in `VerifyBytesPinnedMultiKeyed` / `Ix.Cert.Security.SecurityAudit` add
 
 Mathlib-free, zero-FFI byte-level verifier for **Release 0.5 pinned Protocol `v6`**
 (`Goldilocks^3`, 32-byte `BLAKE3-256`, `FriBatching::Tensor`, `stage_1_pinning = 1`) batch proofs,
-built directly on `CertiFri.Stark.Profile.verifyBytesPinned` (`CertiFriP3/VerifyBytes.lean`) and
+built directly on `Cryptix.CertiFRI.Stark.Profile.verifyBytesPinned` (`Cryptix.CertiFRI.P3/VerifyBytes.lean`) and
 supporting both:
 - **Inner binary `v6`** (`maxLogArity = 1`, `logFinalPolyLen = 0`, `L = 5`: IxVM, recursion,
   aggregation), and
 - **Pinned multi-arity 8-ary EP1** (`maxLogArity = 3`, `logFinalPolyLen = 8`, `logBlowup = 4`:
   ONLY `compact400KBBalanced` at `L = 8` and `ultraCompact400KBZk` at `L = 10`, matching
-  `CertiFri.Stark.Preset.pinned` and `stark_key::security::EP1_PINNED_PRESETS`; explicitly
+  `Cryptix.CertiFRI.Stark.Preset.pinned` and `stark_key::security::EP1_PINNED_PRESETS`; explicitly
   rejecting pinned `compact400KBFast`).
 
 Enforces full fail-closed key admission (`keyAdmissionOkRuntime`) and Ix's application-level
 preamble policy (`validateIxPreamble`) on the decoded verifying key and batch messages
-(`CertiFri.P3.Wire.pinnedBatchMessagesOf`):
+(`Cryptix.CertiFRI.P3.Wire.pinnedBatchMessagesOf`):
 1. `stage_1_pinning == true` and `cap_height == 0`.
 2. Parameter security floor & proved pinned preset: `Aiur.meetsSecurityFloor &&
    Aiur.meetsInnerProvedPreset` (`L = 5`) for inner binary `v6`, or
@@ -49,14 +49,14 @@ preamble policy (`validateIxPreamble`) on the decoded verifying key and batch me
 6. Exact Rust-parity `K`-lane logical row-weight accounting (`validateIxPreamble`:
    `Σ (2^ld * weight(c)) ≤ 2^39` across `CALL`-pull vectorized chips and segmented/unsegmented
    `<ROM:w>` circuits, plus single-shard enforcement for unsegmented ROM).
-7. Exact `CertiFri.Stark.Profile.verifyBytesPinned` verification under key-derived `runtimeProfile`
+7. Exact `Cryptix.CertiFRI.Stark.Profile.verifyBytesPinned` verification under key-derived `runtimeProfile`
    (including active-preprocessed circuit enforcement when `allowInactivePrep = false`, Tier-2
    tensor challenge cap `kCol + kOpen ≤ 32`, and exact claim + message binding).
 -/
 
 namespace Ix.Cert.MultiStark.PinnedVerifier
 
-open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-- Maximum total weighted batch rows (`2^39`). -/
 def MAX_BATCH_ROWS : Nat := 1 <<< 39
@@ -121,7 +121,7 @@ def romWidthsOfKey (k : Key) : Array Nat := Id.run do
   return out
 
 /-- Validate `MEMSEG = 16` closure pairs on batch messages. -/
-def checkClosurePairs (messages : Array (CertiFri.Stark.BatchMessage Goldilocks)) : Bool :=
+def checkClosurePairs (messages : Array (Cryptix.CertiFRI.Stark.BatchMessage Goldilocks)) : Bool :=
   if messages.size % 2 != 0 || messages.size > 2 * MAX_CLOSURE_PAIRS then false
   else
     let numPairs := messages.size / 2
@@ -238,7 +238,7 @@ def runtimeBounds (key : Key) (allowBelowFloor : Bool := false) : BatchBounds :=
   | some listSize, some sys => runtimeBoundsOf key sys listSize
   | _, _ => Ix.Cert.MultiStark.Pinned.aiurSizeBounds key
 
-/-- Build the key-derived `CertiFri.Stark.Profile` corresponding to a decoded pinned `Key`.
+/-- Build the key-derived `Cryptix.CertiFRI.Stark.Profile` corresponding to a decoded pinned `Key`.
 For inner binary `v6` keys (`L = 5`) this matches `Pinned.aiurProfile key` field-for-field
 (except `rejectInactivePreprocessed := !allowInactivePrep`); for pinned Endpoint 1 keys it
 uses exact preset `L = 8` (`balanced`) or `L = 10` (`ultraZk`) with `rowsBudgetFor L` and
@@ -283,7 +283,7 @@ def keyAdmissionOkRuntime (key : Key) (allowBelowFloor : Bool := false) : Bool :
     | _, _ => false
 
 /-- Every key accepted by `keyAdmissionOkRuntime` has a `runtimeProfile` whose derived `listSize`
-and `bounds` satisfy `System.admissible`, `CertiFri.Stark.Admissible.pinningOk`,
+and `bounds` satisfy `System.admissible`, `Cryptix.CertiFRI.Stark.Admissible.pinningOk`,
 `Admissible.mainWidthOk`, and `Admissible.constraintsPlainOk`. -/
 theorem keyAdmissionOkRuntime_pinningOk {key : Key} {allowInactivePrep allowBelowFloor : Bool}
     (h : keyAdmissionOkRuntime key allowBelowFloor = true) :
@@ -381,7 +381,7 @@ def validateIxPreamble (key : Key) (pb : PinnedBatch) (allowBelowFloor : Bool :=
 
 /-- Tier-2 tensor challenge cap (`kCol + kOpen ≤ 32`) for a pinned shard proof (with 3-point
 openings on main and active preprocessed traces). -/
-def shardTensorChallengeCapOkPinned (key : Key) (sp : CertiFri.P3.Wire.ShardProof) : Bool :=
+def shardTensorChallengeCapOkPinned (key : Key) (sp : Cryptix.CertiFRI.P3.Wire.ShardProof) : Bool :=
   match key.toPinnedSystem with
   | none => false
   | some sys =>
@@ -453,7 +453,7 @@ def verifyBytesPinnedIxWithCap (maxProofBytes : Nat := MAX_PROOF_BYTES)
 fail-closed key admission (`keyAdmissionOkRuntime`: `System.admissible`, `Admissible.pinningOk` at
 exact preset `L ∈ {5, 8, 10}` and key-derived `runtimeBoundsOf`, `Admissible.mainWidthOk`,
 `Admissible.constraintsPlainOk`, `Key.wireOk`), Ix's `validateIxPreamble` policy,
-`shardTensorChallengeCapOkPinned`, and `CertiFri.Stark.Profile.verifyBytesPinned`. Supports inner
+`shardTensorChallengeCapOkPinned`, and `Cryptix.CertiFRI.Stark.Profile.verifyBytesPinned`. Supports inner
 binary `v6` (`L = 5`) and pinned multi-arity 8-ary EP1 (`balanced` `L = 8`, `compact`/`ultraZk`
 `L = 10`; rejects pinned `ep1Fast`) with zero Mathlib and zero Rust FFI. -/
 def verifyBytesPinnedIx (vkBytes claimsBytes proofBytes : ByteArray)
@@ -613,7 +613,7 @@ theorem verifyBytesPinnedIxWithCap_eq_true
 /-- Production byte-level pinned Protocol `v6` verifier (strictly enforcing the Release 0.5
 pinned preset floor, `stage_1_pinning = 1`, `keyAdmissionOkRuntime` at exact `L ∈ {5, 8, 10}`,
 active preprocessed circuits, `MEMSEG = 16` closure pairs, `K`-lane `2^39` weighted row bound,
-key-derived `Admissible.rowBudgetOk`, and `CertiFri.Stark.Profile.verifyBytesPinned`). -/
+key-derived `Admissible.rowBudgetOk`, and `Cryptix.CertiFRI.Stark.Profile.verifyBytesPinned`). -/
 def verifyBytesPinnedProduction (vkBytes claimsBytes proofBytes : ByteArray) : Bool :=
   verifyBytesPinnedIx vkBytes claimsBytes proofBytes false false
 
@@ -732,12 +732,12 @@ private def mkTestKey (c : KeyCircuit) : Key :=
       stage1Pinning := true } c
 
 private def mkTestPinnedBatch (numShards : Nat) (logDeg : Nat := 4) : PinnedBatch :=
-  let hdr : CertiFri.Stark.ShardHeader Goldilocks Digest :=
+  let hdr : Cryptix.CertiFRI.Stark.ShardHeader Goldilocks Digest :=
     { active := #[true]
       stage1Commit := default
       logDegrees := #[logDeg]
       claims := #[] }
-  let sp : CertiFri.P3.Wire.ShardProof :=
+  let sp : Cryptix.CertiFRI.P3.Wire.ShardProof :=
     ⟨#[true], default, default, default, #[], #[logDeg], #[], #[], #[], #[],
       { commitPhaseCommits := #[]
         commitPowWitnesses := #[]

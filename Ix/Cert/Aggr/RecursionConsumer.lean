@@ -51,10 +51,10 @@ open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionI
 open Ix.Cert.Aggr.RecursionDeployed
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStarkRefinement
 open Ix.Cert.IxVMBridge (IxVMLink ClaimsFor Digest8 claimFp Consumer2 batchClaimsFp)
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec.Stark
-open CertiFri.P3 CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-  CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.Wire CertiFri.P3.GoldilocksExt3
-open CertiFri.Stark (Profile System)
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+  Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.GoldilocksExt3
+open Cryptix.CertiFRI.Stark (Profile System)
 open IxVM.Refinement (CircuitSound digestValue verifyClaim)
 
 /-! ## Paths -/
@@ -107,21 +107,21 @@ def ConsumerHolds (d : Digest8) : Prop :=
 statement at the IxVM key's system and fixed traces, the message policy, the row bound, the trace
 heights, two-adicity, the lookup-row budget, and the claim of `verify_claim(d)`. -/
 def LeafFacts (kV : Key) (sysV : System Goldilocks Digest) (TV : FixedTrace Goldilocks)
-    (idx : ℕ) (d : Digest8) (pre : CertiFri.Stark.BatchPreamble Goldilocks Digest) : Prop :=
+    (idx : ℕ) (d : Digest8) (pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest) : Prop :=
   BatchStatementHoldsFieldPlainBase starkModel sysV TV Goldilocks.toZMod (aiurProfile kV).bounds
       pre ∧
     messagesOk kV pre.headers.size pre.messages = true ∧ batchRowsOk kV pre = true ∧
     (∀ q ∈ shardPairs pre, (sysV.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sysV.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
     (∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
-    CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sysV pre + 1 < 2 ^ 63 ∧
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
+    Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sysV pre + 1 < 2 ^ 63 ∧
     batchClaimsFp pre = [claimFp idx d]
 
 /-- One batch with the facts gives the consumer statement of its claim. -/
 theorem consumerHolds_of_leafFacts {kV : Key} {sysV : System Goldilocks Digest}
     {TV : FixedTrace Goldilocks} {idx : ℕ} (L : IxVMLink kV sysV TV idx) {d : Digest8}
-    {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest} (h : LeafFacts kV sysV TV idx d pre) :
+    {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} (h : LeafFacts kV sysV TV idx d pre) :
     ConsumerHolds d := by
   obtain ⟨hs, hm, hr, hh, ht, hl, hc⟩ := h
   exact Ix.Cert.IxVMBridge.consumer_of_fieldPlainBase L hs hm hr hh ht hl hc
@@ -130,7 +130,7 @@ theorem consumerHolds_of_leafFacts {kV : Key} {sysV : System Goldilocks Digest}
 `IxVM.Refinement.Endpoint.circuitComposed` is the circuit's two-run statement. -/
 theorem consumer2_of_leafFacts {kV : Key} {sysV : System Goldilocks Digest}
     {TV : FixedTrace Goldilocks} {idx : ℕ} (L : IxVMLink kV sysV TV idx) {dA dB : Digest8}
-    {preA preB : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {preA preB : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     (hB : LeafFacts kV sysV TV idx dB preB) (hA : LeafFacts kV sysV TV idx dA preA) :
     Consumer2 dA dB := by
   obtain ⟨sB, fB⟩ := hB
@@ -210,6 +210,6 @@ theorem vm_key_facts {vkV : ByteArray} {kV : Key} {TV : FixedTrace Goldilocks}
   obtain rfl : sysV' = sysV := Option.some.inj (hsV'.symm.trans hsV)
   obtain ⟨hwV, hckV, -, -, -, -, -, -, -, hadmV, -, -, -⟩ := checked_hyps hchkV' htsV
   exact ⟨hrootV, VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hwV) hckV,
-    (CertiFri.Stark.System.admissible_sound hadmV).1⟩
+    (Cryptix.CertiFRI.Stark.System.admissible_sound hadmV).1⟩
 
 end Ix.Cert.Aggr.RecursionConsumer

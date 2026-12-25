@@ -1,6 +1,6 @@
 import Ix.Cert.MultiStark.OuterClaimTiling2Pinned
 import Ix.Cert.MultiStark.OuterTiling2CompiledPinnedSound
-import CertiFriProofs.P3.WireRoundTrip
+import CryptixProofs.CertiFRI.P3.WireRoundTrip
 
 /-! # Certified 124-Bit Soundness of Claim-Pinning 4-Hop EP1 Verifiers (`Ix.Cert.MultiStark.OuterClaimTiling2PinnedSound`)
 
@@ -32,8 +32,8 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.OuterCompiled
 
-open CertiFri CertiFri.P3 CertiFri.Stark
-open CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStark.Ep1Claim
 
@@ -314,14 +314,14 @@ private theorem decodeClaims_serializeMultiClaimWords (rows : Array (Array Nat))
     intro w hw
     have hw' : w ∈ r := Array.mem_toList_iff.mp hw
     simp only [encFelt, goldilocks_ofNat_val_toNat (hcanon r hr' w hw')]
-  have hwire : CertiFri.P3.Wire.ClaimsWireOk cs := by
+  have hwire : Cryptix.CertiFRI.P3.Wire.ClaimsWireOk cs := by
     refine ⟨by simpa [cs] using hsz, ?_⟩
     intro c hc
     simp only [cs, Array.mem_map] at hc
     obtain ⟨r, hr, rfl⟩ := hc
     simpa using hrsz r hr
   rw [henc]
-  exact CertiFri.P3.Wire.decodeClaims_encodeClaims cs hwire
+  exact Cryptix.CertiFRI.P3.Wire.decodeClaims_encodeClaims cs hwire
 
 private theorem tiling2EncodeClaims_terminal_props {args : List Nat} {rows : Array (Array Nat)}
     (henc : tiling2EncodeClaims ep1Tiling2TerminalSpec args = some rows)
@@ -391,12 +391,12 @@ end ClaimOk
 /-- The terminal outer claim bytes `ep1Tiling2OuterClaims claimBytes` satisfy
 `OuterCompact.outerClaimOkTiling2Checked` against `ep1Tiling2TerminalSpec`, `statementRoot = true`,
 `ep1Tiling2HopPins`, `digestBytes pinnedAggrCVkDigest`, and
-`CertiFri.P3.blake3 (ep1Statement claimBytes)` for every `claimBytes`. -/
+`Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)` for every `claimBytes`. -/
 theorem ep1Tiling2OuterClaims_ok (claimBytes : ByteArray) :
     outerClaimOkTiling2Checked ep1Tiling2TerminalSpec true ep1Tiling2HopPins
       (ep1Tiling2OuterClaims claimBytes)
       (digestBytes pinnedAggrCVkDigest)
-      (CertiFri.P3.blake3 (ep1Statement claimBytes)) = true := by
+      (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)) = true := by
   obtain ⟨_, _, hargs, henc, hser⟩ := ep1Tiling2OuterClaims_spec claimBytes
   exact outerClaimOkTiling2Checked_of_spec hargs henc hser
 

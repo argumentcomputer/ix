@@ -332,7 +332,7 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark (F)
 open MultiStark.FixedIxvmKey (FlatIxvmTables)
 open StarkWire CompressWrapPure WireBridge Refine.StarkVerifier
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI.P3.Wire (Key)
 open FixedDispatch (closureOf matchesFunction lookup_of_match)
 open FixedTable.Code.FixedIxvmKey (assert_batch_bounds_fixed)
 

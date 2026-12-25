@@ -38,9 +38,9 @@ fixed-trace root `hRoot`) — with the `LeanTiling2V1` semantic links and consum
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3 CertiFri.Stark
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open Encoding ByteOracle ByteLink ByteLinkHybrid ByteLinkSoundness CertiFri.P3.Wire GoldilocksExt3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Encoding ByteOracle ByteLink ByteLinkHybrid ByteLinkSoundness Cryptix.CertiFRI.P3.Wire GoldilocksExt3
 open IdealCoords TranscriptSim ByteFaithful ChainCoupling UnpinnedWalkSingle ByteLinkPinnedFixed
   ByteLinkUnpinnedFixed VerifyBytesPinnedKeyed VerifyBytesUnpinnedMultiKeyed
   VerifyBytesPinnedNoFixed VerifyBytesUnpinnedBase VerifyBytesCompactSingle TightBound
@@ -2605,7 +2605,7 @@ with base polynomial, `123.7`-bit, and integer-power `123`-bit classical soundne
 
 section HidingTiling2
 
-open CertiFri.P3.ZkKeyChecksSound VerifyBytesZkSingleSound VerifyBytesZkSingleImported
+open Cryptix.CertiFRI.P3.ZkKeyChecksSound VerifyBytesZkSingleSound VerifyBytesZkSingleImported
   VerifyBytesZkSingleKeyed VerifyBytesZkKeyed CompactZkTransfer
 
 /-- Extends `outerZkAccept_facts` with `Admissible.fixedActiveOk sys a.preamble = true` whenever
@@ -5045,7 +5045,7 @@ Connects the runtime claim validators in `Ix.Cert.MultiStark.OuterCompact`
 
 section OuterClaimBridges
 
-open CertiFri.P3.CompactZkTransfer CertiFri.P3.VerifyBytesZkKeyed
+open Cryptix.CertiFRI.P3.CompactZkTransfer Cryptix.CertiFRI.P3.VerifyBytesZkKeyed
 
 /-- Mapping `Nat.cast : Nat → Fp` across `OuterCompact.splitChunksAux` coincides identically with
 `Aiur.Tiling.Part.chunksOf` on the mapped payload. -/

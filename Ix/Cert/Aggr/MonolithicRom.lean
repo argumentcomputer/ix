@@ -1,7 +1,7 @@
-import CertiFriProofs.Theory.Oracle.FiatShamir
-import CertiFriProofs.Theory.Oracle.Collision
-import CertiFriProofs.Theory.Oracle.SpongeCommitted
-import CertiFriProofs.Exec.Stark.StateTensor
+import CryptixProofs.CertiFRI.Theory.Oracle.FiatShamir
+import CryptixProofs.CertiFRI.Theory.Oracle.Collision
+import CryptixProofs.CertiFRI.Theory.Oracle.SpongeCommitted
+import CryptixProofs.CertiFRI.Exec.Stark.StateTensor
 import Ix.Cert.Aggr.Shapes
 
 set_option maxRecDepth 8000
@@ -25,7 +25,7 @@ bound for the root and the recursive-composition assumption for the children; se
 ## Content
 
 Models straight-line single-oracle extraction over ONE shared random-oracle log `l` (no
-rewinding, directly within `CertiFri.Oracle.OracleComp`), under `hExtract`:
+rewinding, directly within `Cryptix.CertiFRI.Oracle.OracleComp`), under `hExtract`:
 
 1. **Unique Instance Prefixing (`ProofInstance`, `MultiQuery`, `MultiAnswer`):**
    Every challenge query `.chal inst t m` pins a unique `(vkDigest, claims, commitments)`
@@ -60,8 +60,8 @@ rewinding, directly within `CertiFri.Oracle.OracleComp`), under `hExtract`:
 5. **Log-Interpreted Incremental Sponge Extraction (`MultiSpongeInterpFlips`, `SpongeSettles`,
    `c = 3/2`) & Direct `CertiFRI` STARK Instantiation:**
    - Upgrades `MonolithicRom` from static `RbrSound` to log-interpreted `SpongeSettles` +
-     `MultiSpongeInterpFlips` over `CertiFri.Oracle.SpongeMerkleAnswer` and `JointHit` (`c = 3/2`,
-     exact parity with `CertiFriProofs.Theory.Oracle.SpongeCommitted`).
+     `MultiSpongeInterpFlips` over `Cryptix.CertiFRI.Oracle.SpongeMerkleAnswer` and `JointHit` (`c = 3/2`,
+     exact parity with `CryptixProofs.CertiFRI.Theory.Oracle.SpongeCommitted`).
    - `monolithic_sponge_multiNode_rom_sound`, `monolithic_sponge_aggrTree_rom_sound`, and
      `monolithic_sponge_starkTensor_rom_sound` instantiate the round-by-round part on
      `CertiFRI`'s `sdoomedTensor` / `rbrSound_sdoomedTensor`; the link from a forgery to a
@@ -73,8 +73,8 @@ strictly `[propext, Classical.choice, Quot.sound]`.
 
 namespace Ix.Cert.Aggr.MonolithicRom
 
-open CertiFri.Oracle
-open CertiFri.Oracle.OracleComp
+open Cryptix.CertiFRI.Oracle
+open Cryptix.CertiFRI.Oracle.OracleComp
 
 universe u v u'
 
@@ -410,9 +410,9 @@ theorem monolithic_aggrTree_rom_sound
 
 /-- Goldilocks cubic extension field size `p^3` is strictly above `2^191`. -/
 theorem goldilocksExt3_card_ge_two_pow_191 :
-    (2 : ℕ) ^ 191 ≤ CertiFri.P3.Goldilocks.order ^ 3 := by
-  have h1 : 7 * 2 ^ 61 < CertiFri.P3.Goldilocks.order := by decide
-  have h2 : (7 * 2 ^ 61) ^ 3 < CertiFri.P3.Goldilocks.order ^ 3 :=
+    (2 : ℕ) ^ 191 ≤ Cryptix.CertiFRI.P3.Goldilocks.order ^ 3 := by
+  have h1 : 7 * 2 ^ 61 < Cryptix.CertiFRI.P3.Goldilocks.order := by decide
+  have h2 : (7 * 2 ^ 61) ^ 3 < Cryptix.CertiFRI.P3.Goldilocks.order ^ 3 :=
     Nat.pow_lt_pow_left h1 (by decide)
   have h3 : (2 : ℕ) ^ 191 ≤ (7 * 2 ^ 61) ^ 3 := by
     have ha : (7 * 2 ^ 61) ^ 3 = 343 * 2 ^ 183 := by ring
@@ -423,7 +423,7 @@ theorem goldilocksExt3_card_ge_two_pow_191 :
 
 /-- Clean standalone lower bound `2^191 ≤ p^3` over `ℝ`. -/
 theorem goldilocksExt3_card_ge_two_pow_191_real :
-    (2 : ℝ) ^ 191 ≤ (CertiFri.P3.Goldilocks.order : ℝ) ^ 3 := by
+    (2 : ℝ) ^ 191 ≤ (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 3 := by
   exact_mod_cast goldilocksExt3_card_ge_two_pow_191
 
 /-- Monolithic ROM quantitative error formula `(Q + M_verif) * εmax + c * (Q + M_verif)^2 / |D|`. -/
@@ -524,17 +524,17 @@ the total monolithic ROM bound with RFC 7693 `BLAKE2b-512` (`|D| = 2^512`, `c = 
 strictly `≤ 1 / 2^128`. -/
 theorem monolithic_goldilocksExt3_field_128
     (Q M_verif : ℕ) (hQ : Q ≤ 2 ^ 61) (hM : M_verif ≤ 2 ^ 20) :
-    monolithicRomBound Q M_verif (1 / (CertiFri.P3.Goldilocks.order : ℝ) ^ 3)
+    monolithicRomBound Q M_verif (1 / (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 3)
       (3 / 2) ((2 : ℝ) ^ 512) ≤ 1 / (2 : ℝ) ^ 128 := by
   apply monolithic_goldilocksExt3_blake2b512_concrete_prob_128 Q M_verif hM (by omega)
-  have hp3 : (2 : ℝ) ^ 191 ≤ (CertiFri.P3.Goldilocks.order : ℝ) ^ 3 :=
+  have hp3 : (2 : ℝ) ^ 191 ≤ (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 3 :=
     goldilocksExt3_card_ge_two_pow_191_real
   have hNle : ((Q + M_verif : ℕ) : ℝ) ≤ (2 : ℝ) ^ 62 := by
     have : Q + M_verif ≤ 2 ^ 62 := by omega
     exact_mod_cast this
-  have hinv : (1 : ℝ) / (CertiFri.P3.Goldilocks.order : ℝ) ^ 3 ≤ 1 / (2 : ℝ) ^ 191 :=
+  have hinv : (1 : ℝ) / (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 3 ≤ 1 / (2 : ℝ) ^ 191 :=
     one_div_le_one_div_of_le (by positivity) hp3
-  calc ((Q + M_verif : ℕ) : ℝ) * (1 / (CertiFri.P3.Goldilocks.order : ℝ) ^ 3)
+  calc ((Q + M_verif : ℕ) : ℝ) * (1 / (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 3)
       ≤ (2 : ℝ) ^ 62 * (1 / (2 : ℝ) ^ 191) := by
         exact mul_le_mul hNle hinv (by positivity) (by positivity)
     _ = (1 / 2 : ℝ) / (2 : ℝ) ^ 128 := by
@@ -628,17 +628,17 @@ Quadratic extension `Fp^2` over Goldilocks has cardinality `p^2 < 2^128`, so eve
 random extension challenge has collision probability `1 / p^2 > 1 / 2^128` (strictly failing
 128-bit security!). -/
 theorem negControl_fp2_below_128 :
-    CertiFri.P3.Goldilocks.order ^ 2 < 2 ^ 128 ∧
-    (1 : ℝ) / (2 : ℝ) ^ 128 < 1 / (CertiFri.P3.Goldilocks.order : ℝ) ^ 2 := by
-  have hlt : CertiFri.P3.Goldilocks.order ^ 2 < 2 ^ 128 := by
-    have h1 : CertiFri.P3.Goldilocks.order < 2 ^ 64 := by decide
-    have h2 : CertiFri.P3.Goldilocks.order ^ 2 < (2 ^ 64) ^ 2 :=
+    Cryptix.CertiFRI.P3.Goldilocks.order ^ 2 < 2 ^ 128 ∧
+    (1 : ℝ) / (2 : ℝ) ^ 128 < 1 / (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 2 := by
+  have hlt : Cryptix.CertiFRI.P3.Goldilocks.order ^ 2 < 2 ^ 128 := by
+    have h1 : Cryptix.CertiFRI.P3.Goldilocks.order < 2 ^ 64 := by decide
+    have h2 : Cryptix.CertiFRI.P3.Goldilocks.order ^ 2 < (2 ^ 64) ^ 2 :=
       Nat.pow_lt_pow_left h1 (by decide)
     simpa [← pow_mul] using h2
   refine ⟨hlt, ?_⟩
-  have hltR : (CertiFri.P3.Goldilocks.order : ℝ) ^ 2 < (2 : ℝ) ^ 128 := by exact_mod_cast hlt
-  have hpos : (0 : ℝ) < (CertiFri.P3.Goldilocks.order : ℝ) ^ 2 := by
-    have : 0 < CertiFri.P3.Goldilocks.order := by decide
+  have hltR : (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 2 < (2 : ℝ) ^ 128 := by exact_mod_cast hlt
+  have hpos : (0 : ℝ) < (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 2 := by
+    have : 0 < Cryptix.CertiFRI.P3.Goldilocks.order := by decide
     positivity
   exact one_div_lt_one_div_of_lt hpos hltR
 
@@ -715,10 +715,10 @@ theorem monolithic_goldilocksExt3_blake3_256_classical_rate_127
 /-! ## 6. Log-Interpreted Incremental Sponge Extraction (`MultiSpongeInterpFlips`, `SpongeSettles`, `c = 3 / 2`)
 
 Upgrades `MonolithicRom` from static `RbrSound` over `MultiQuery` to **log-interpreted**
-incremental sponge Fiat–Shamir over `CertiFri.Oracle.SpongeQuery (Inst × Msg) D X'` and
-`CertiFri.Oracle.SpongeMerkleAnswer (Inst × Msg) Chal T D` (`c = 3 / 2` via `JointHit`,
-matching `CertiFriProofs.Theory.Oracle.SpongeCommitted` byte-for-byte), and instantiates
-directly on `CertiFri.Exec.Stark.sdoomedTensor` / `rbrSound_sdoomedTensor`. -/
+incremental sponge Fiat–Shamir over `Cryptix.CertiFRI.Oracle.SpongeQuery (Inst × Msg) D X'` and
+`Cryptix.CertiFRI.Oracle.SpongeMerkleAnswer (Inst × Msg) Chal T D` (`c = 3 / 2` via `JointHit`,
+matching `CryptixProofs.CertiFRI.Theory.Oracle.SpongeCommitted` byte-for-byte), and instantiates
+directly on `Cryptix.CertiFRI.Exec.Stark.sdoomedTensor` / `rbrSound_sdoomedTensor`. -/
 
 section MonolithicSpongeExtraction
 
@@ -928,7 +928,7 @@ theorem monolithic_sponge_multiNode_rom_sound
     (hε : ∀ inst, ∀ i < r inst, ε inst i ≤ εmax) (h0 : 0 ≤ εmax)
     {stepDigestsOf : ℕ → Inst × Msg → List D} {M_dig : ℕ} (hM3 : M_dig ≤ 3)
     (hM : ∀ i < rMax, ∀ im, (stepDigestsOf i im).length ≤ M_dig)
-    {read : ℕ → Inst × Msg → (D → Array CertiFri.Dimensions → ℕ → ℕ → Option (Array T)) → Msg₂}
+    {read : ℕ → Inst × Msg → (D → Array Cryptix.CertiFRI.Dimensions → ℕ → ℕ → Option (Array T)) → Msg₂}
     (hread : ∀ j im c c', (∀ root ∈ stepDigestsOf j im, c root = c' root) →
       read j im c = read j im c')
     {A B : Type*} {M : ℕ}
@@ -1009,7 +1009,7 @@ theorem monolithic_sponge_aggrTree_rom_sound
     (hε : ∀ inst, ∀ i < r inst, ε inst i ≤ εmax) (h0 : 0 ≤ εmax)
     {stepDigestsOf : ℕ → Inst × Msg → List D} {M_dig : ℕ} (hM3 : M_dig ≤ 3)
     (hM : ∀ i < rMax, ∀ im, (stepDigestsOf i im).length ≤ M_dig)
-    {read : ℕ → Inst × Msg → (D → Array CertiFri.Dimensions → ℕ → ℕ → Option (Array T)) → Msg₂}
+    {read : ℕ → Inst × Msg → (D → Array Cryptix.CertiFRI.Dimensions → ℕ → ℕ → Option (Array T)) → Msg₂}
     (hread : ∀ j im c c', (∀ root ∈ stepDigestsOf j im, c root = c' root) →
       read j im c = read j im c')
     {A B : Type}
@@ -1037,8 +1037,8 @@ theorem monolithic_sponge_aggrTree_rom_sound
 
 /-- **Direct `CertiFRI` STARK Instantiation (`monolithic_sponge_starkTensor_rom_sound`, `c = 3 / 2`):**
 Instantiates `monolithic_sponge_multiNode_rom_sound` DIRECTLY on `CertiFRI`'s concrete
-tensor-batched STARK state function `CertiFri.Exec.Stark.sdoomedTensor` and its proved
-`rbrSound_sdoomedTensor`, with `CertiFri.Exec.Stark.readMsg` reading committed Merkle rows
+tensor-batched STARK state function `Cryptix.CertiFRI.Exec.Stark.sdoomedTensor` and its proved
+`rbrSound_sdoomedTensor`, with `Cryptix.CertiFRI.Exec.Stark.readMsg` reading committed Merkle rows
 from `spongeCommittedRow l'`!
 
 Whenever every node instance `inst` has `(B inst).shards ≤ 2` (in particular single-shard
@@ -1046,84 +1046,84 @@ Whenever every node instance `inst` has `(B inst).shards ≤ 2` (in particular s
 at most `3` digests (`digestsOf (B inst) m`), giving `c = 3 / 2`. The round-by-round soundness
 is CertiFRI's; the link from a forgery to a supported, non-doomed transcript is `hExtract`. -/
 theorem monolithic_sponge_starkTensor_rom_sound
-    {F EF D K : Type} [CertiFri.FieldOps F] [CertiFri.FieldOps EF]
-    [CertiFri.TwoAdicOps F] [CertiFri.ExtensionOps F EF]
+    {F EF D K : Type} [Cryptix.CertiFRI.FieldOps F] [Cryptix.CertiFRI.FieldOps EF]
+    [Cryptix.CertiFRI.TwoAdicOps F] [Cryptix.CertiFRI.ExtensionOps F EF]
     [Field K] [DecidableEq K] [Fintype K] [Inhabited D] [DecidableEq D] [Fintype D] [Nonempty D]
     {fslots slots width : ℕ}
     {Inst : Type}
-    [DecidableEq (SpongeQuery (Inst × CertiFri.Exec.RawMsg F EF D) D (HashQuery K D))]
-    (M : CertiFri.Exec.Stark.StarkModel F EF K)
-    (sys : Inst → CertiFri.Stark.System F D)
-    (V : Inst → CertiFri.Exec.Stark.Variant F EF D)
+    [DecidableEq (SpongeQuery (Inst × Cryptix.CertiFRI.Exec.RawMsg F EF D) D (HashQuery K D))]
+    (M : Cryptix.CertiFRI.Exec.Stark.StarkModel F EF K)
+    (sys : Inst → Cryptix.CertiFRI.Stark.System F D)
+    (V : Inst → Cryptix.CertiFRI.Exec.Stark.Variant F EF D)
     (θ : ℝ)
-    (B : Inst → CertiFri.Exec.Stark.Bounds)
+    (B : Inst → Cryptix.CertiFRI.Exec.Stark.Bounds)
     (hBshards : ∀ inst, (B inst).shards ≤ 2)
     (r : Inst → ℕ) {rMax : ℕ} (hrMax : ∀ inst, r inst ≤ rMax)
     {εpcs : Inst → ℝ} {εmax : ℝ}
     (hεpcs : ∀ inst, 0 ≤ εpcs inst)
-    (htwo : ∀ inst, (sys inst).maxLogDegree ≤ CertiFri.TwoAdicOps.twoAdicity (F := F))
-    (hfslots : ∀ inst, CertiFri.Exec.Stark.fslotsBound (sys inst) M.extData.d ≤ fslots)
+    (htwo : ∀ inst, (sys inst).maxLogDegree ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := F))
+    (hfslots : ∀ inst, Cryptix.CertiFRI.Exec.Stark.fslotsBound (sys inst) M.extData.d ≤ fslots)
     (hslots : ∀ inst, (sys inst).fri.numQueries + 1 ≤ slots)
     (hcommit : ∀ inst, (sys inst).fri.commitPowBits ≤ width)
     (hquery : ∀ inst, (sys inst).fri.queryPowBits ≤ width)
-    (hwidth : CertiFri.TwoAdicOps.twoAdicity (F := F) ≤ width)
-    (hpcs : ∀ (inst : Inst) (v : CertiFri.Exec.Stark.ShardView F EF D K)
-        (hs : CertiFri.Exec.Stark.Supported M (sys inst) θ v),
+    (hwidth : Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := F) ≤ width)
+    (hpcs : ∀ (inst : Inst) (v : Cryptix.CertiFRI.Exec.Stark.ShardView F EF D K)
+        (hs : Cryptix.CertiFRI.Exec.Stark.Supported M (sys inst) θ v),
       RbrSound (hs.params.rounds + 2)
-        (CertiFri.PcsRbr.grindDoomed (CertiFri.Exec.powBits (sys inst).fri (v.shape M (sys inst)))
-          (CertiFri.PcsRbr.doomedTensor hs.params.ldt hs.params.shift
-            (CertiFri.Exec.Stark.starkTensorCoord M (sys inst) hs) θ hs.params.queries))
+        (Cryptix.CertiFRI.PcsRbr.grindDoomed (Cryptix.CertiFRI.Exec.powBits (sys inst).fri (v.shape M (sys inst)))
+          (Cryptix.CertiFRI.PcsRbr.doomedTensor hs.params.ldt hs.params.shift
+            (Cryptix.CertiFRI.Exec.Stark.starkTensorCoord M (sys inst) hs) θ hs.params.queries))
         fun _ => εpcs inst)
     (hε : ∀ inst, ∀ i < r inst,
-      CertiFri.Exec.Stark.roundErr M (sys inst) (B inst) (εpcs inst) i ≤ εmax)
+      Cryptix.CertiFRI.Exec.Stark.roundErr M (sys inst) (B inst) (εpcs inst) i ≤ εmax)
     (h0 : 0 ≤ εmax)
     {s₀ : D} {A B_out : Type*} {M_nodes : ℕ}
-    (adv : OracleComp (SpongeMerkleAnswer (Inst × CertiFri.Exec.RawMsg F EF D)
-      (CertiFri.Exec.Stark.UTensorChal K fslots slots width) K D) A)
+    (adv : OracleComp (SpongeMerkleAnswer (Inst × Cryptix.CertiFRI.Exec.RawMsg F EF D)
+      (Cryptix.CertiFRI.Exec.Stark.UTensorChal K fslots slots width) K D) A)
     {Q M_verif : ℕ} (hadv : adv.QueryBound Q)
-    (verifyAll : A → OracleComp (SpongeMerkleAnswer (Inst × CertiFri.Exec.RawMsg F EF D)
-      (CertiFri.Exec.Stark.UTensorChal K fslots slots width) K D) B_out)
+    (verifyAll : A → OracleComp (SpongeMerkleAnswer (Inst × Cryptix.CertiFRI.Exec.RawMsg F EF D)
+      (Cryptix.CertiFRI.Exec.Stark.UTensorChal K fslots slots width) K D) B_out)
     (hver : ∀ a, (verifyAll a).QueryBound M_verif)
     (NodeForges : B_out → Fin M_nodes →
-      Log (SpongeMerkleAnswer (Inst × CertiFri.Exec.RawMsg F EF D)
-        (CertiFri.Exec.Stark.UTensorChal K fslots slots width) K D) → Prop)
+      Log (SpongeMerkleAnswer (Inst × Cryptix.CertiFRI.Exec.RawMsg F EF D)
+        (Cryptix.CertiFRI.Exec.Stark.UTensorChal K fslots slots width) K D) → Prop)
     (hExtract : ∀ b l', Outcome (adv.bind verifyAll) [] b l' →
       (∃ k : Fin M_nodes, NodeForges b k l') →
-      ¬ HasBad (JointHit s₀ (fun _ im => CertiFri.Exec.Stark.digestsOf (B im.1) im.2) rMax) l' →
+      ¬ HasBad (JointHit s₀ (fun _ im => Cryptix.CertiFRI.Exec.Stark.digestsOf (B im.1) im.2) rMax) l' →
       ∃ (inst : Inst)
-        (t : Transcript (CertiFri.Exec.RawMsg F EF D)
-          (CertiFri.Exec.Stark.UTensorChal K fslots slots width) (r inst)) (s : D),
+        (t : Transcript (Cryptix.CertiFRI.Exec.RawMsg F EF D)
+          (Cryptix.CertiFRI.Exec.Stark.UTensorChal K fslots slots width) (r inst)) (s : D),
         SpongeSupports s₀ l' (t.mapIdx fun _ m => (inst, m)) s ∧
-        ¬ CertiFri.Exec.Stark.sdoomedTensor (fslots := fslots) (slots := slots) (width := width)
+        ¬ Cryptix.CertiFRI.Exec.Stark.sdoomedTensor (fslots := fslots) (slots := slots) (width := width)
             M (sys inst) (V inst) θ (B inst) (r inst)
-            (t.mapIdx fun _ m => CertiFri.Exec.Stark.readMsg (B inst) m (spongeCommittedRow l'))) :
+            (t.mapIdx fun _ m => Cryptix.CertiFRI.Exec.Stark.readMsg (B inst) m (spongeCommittedRow l'))) :
     prob (fun b l' => ∃ k : Fin M_nodes, NodeForges b k l') (adv.bind verifyAll) [] ≤
       ((Q + M_verif : ℕ) : ℝ) * εmax +
         3 * ((Q + M_verif : ℕ) : ℝ) ^ 2 / (2 * (Fintype.card D : ℝ)) := by
   have hsound : MultiRbrSound r
-      (fun inst => CertiFri.Exec.Stark.sdoomedTensor (fslots := fslots) (slots := slots)
+      (fun inst => Cryptix.CertiFRI.Exec.Stark.sdoomedTensor (fslots := fslots) (slots := slots)
         (width := width) M (sys inst) (V inst) θ (B inst))
-      (fun inst => CertiFri.Exec.Stark.roundErr M (sys inst) (B inst) (εpcs inst)) :=
-    fun inst => CertiFri.Exec.Stark.rbrSound_sdoomedTensor M (sys inst) (V inst) θ (B inst)
+      (fun inst => Cryptix.CertiFRI.Exec.Stark.roundErr M (sys inst) (B inst) (εpcs inst)) :=
+    fun inst => Cryptix.CertiFRI.Exec.Stark.rbrSound_sdoomedTensor M (sys inst) (V inst) θ (B inst)
       (hεpcs inst) (htwo inst) (hfslots inst) (hslots inst) (hcommit inst) (hquery inst)
       hwidth (hpcs inst) (r inst)
   refine monolithic_sponge_multiNode_rom_sound (s₀ := s₀) hrMax hsound hε h0
-    (stepDigestsOf := fun _ im => CertiFri.Exec.Stark.digestsOf (B im.1) im.2)
+    (stepDigestsOf := fun _ im => Cryptix.CertiFRI.Exec.Stark.digestsOf (B im.1) im.2)
     (M_dig := 3) (le_refl 3)
     (fun _ _ im => by
-      unfold CertiFri.Exec.Stark.digestsOf
+      unfold Cryptix.CertiFRI.Exec.Stark.digestsOf
       exact (List.length_take_le _ _).trans (by have := hBshards im.1; omega))
-    (read := fun _ im c => CertiFri.Exec.Stark.readMsg (B im.1) im.2 c)
+    (read := fun _ im c => Cryptix.CertiFRI.Exec.Stark.readMsg (B im.1) im.2 c)
     (fun _ im c c' hc => by
-      unfold CertiFri.Exec.Stark.readMsg
+      unfold Cryptix.CertiFRI.Exec.Stark.readMsg
       refine congrArg (Prod.mk im.2) (funext fun root => ?_)
-      by_cases hmem : root ∈ CertiFri.Exec.Stark.digestsOf (B im.1) im.2
+      by_cases hmem : root ∈ Cryptix.CertiFRI.Exec.Stark.digestsOf (B im.1) im.2
       · simp only [hmem, ↓reduceIte, hc root hmem]
       · simp only [hmem, ↓reduceIte])
     adv hadv verifyAll hver NodeForges ?_
   intro b l' hout hforge hno
   obtain ⟨inst, t, s, hsup, hnd⟩ := hExtract b l' hout hforge hno
-  exact ⟨inst, t, s, CertiFri.Exec.Stark.sdoomedTensor_nil M (sys inst) (V inst) θ (B inst),
+  exact ⟨inst, t, s, Cryptix.CertiFRI.Exec.Stark.sdoomedTensor_nil M (sys inst) (V inst) θ (B inst),
     hsup, hnd⟩
 
 end MonolithicSpongeExtraction

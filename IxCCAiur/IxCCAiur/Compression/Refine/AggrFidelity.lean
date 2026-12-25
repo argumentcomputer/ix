@@ -105,7 +105,7 @@ concrete `X.find?`-backed root subject storage `AddrStoredInEnv` — with **ZERO
 theorem aggregate_fidelity (V : Type w) [SetTheory V]
     {s : Aiur.Generic.Source MultiStark.F} {kb vkA : ByteArray}
     {ixvmTbl : FlatIxvmTables}
-    {kA kV : CertiFri.P3.Wire.Key} {idxA idxV : Nat} {blob : List UInt8}
+    {kA kV : Cryptix.CertiFRI.P3.Wire.Key} {idxA idxV : Nat} {blob : List UInt8}
     {sum : TreeSummaryRel s} {od : StarkWire.Digest32Words}
     (hvSum : TreeSummaryValidRel s kb vkA kA kV idxA idxV blob sum)
     (t : TreeRel od)
@@ -181,7 +181,7 @@ theorem aggregate_fidelity_VSet
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {s : Aiur.Generic.Source MultiStark.F} {kb vkA : ByteArray}
     {ixvmTbl : FlatIxvmTables}
-    {kA kV : CertiFri.P3.Wire.Key} {idxA idxV : Nat} {blob : List UInt8}
+    {kA kV : Cryptix.CertiFRI.P3.Wire.Key} {idxA idxV : Nat} {blob : List UInt8}
     {sum : TreeSummaryRel s} {od : StarkWire.Digest32Words}
     (hvSum : TreeSummaryValidRel s kb vkA kA kV idxA idxV blob sum)
     (t : TreeRel od)

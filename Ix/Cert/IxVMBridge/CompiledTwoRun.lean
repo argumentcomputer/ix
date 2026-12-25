@@ -36,12 +36,12 @@ and two-batch composition (`TwoRun.prob_twoBatch_le`), parameterized over any co
 
 namespace Ix.Cert.IxVMBridge
 
-open CertiFri CertiFri.P3
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.TranscriptSim CertiFri.P3.TightBound
-open CertiFri.Stark (System Profile)
-open CertiFri.P3.Wire (Key decodeKey encodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.Stark (System Profile)
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.Pinned
 open Ix.Cert.ProgramBridge
@@ -114,7 +114,7 @@ theorem compiledConsumer1_of_fieldPlainBase {source : Generic.Source Fp} {entry 
     {argsOf : Digest8 → List (SourceValue Fp)}
     (L : ProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
     {P : List (Generic.SourceSemantics.Call Fp) → Digest8 → Prop} (hP : CircuitSoundOf source entry argsOf P)
-    {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     {d : Digest8}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hmsg : messagesOk key pre.headers.size pre.messages = true)
@@ -134,7 +134,7 @@ theorem compiledExecBounded_of_fieldPlainBase {source : Generic.Source Fp} {entr
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
     {argsOf : Digest8 → List (SourceValue Fp)}
     (L : ProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
-    {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     {d : Digest8}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hmsg : messagesOk key pre.headers.size pre.messages = true)
@@ -162,8 +162,8 @@ theorem compiledConsumer2_of_fieldPlainBase {source : Generic.Source Fp} {entry 
     {P2 : List (Generic.SourceSemantics.Call Fp) → List (Generic.SourceSemantics.Call Fp) → Digest8 → Digest8 → Prop}
     (hP2 : CircuitSoundOf source entry argsOf fun callsB dB =>
       CircuitSoundOf source entry argsOf fun callsA dA => P2 callsA callsB dA dB)
-    {B : CertiFri.Stark.BatchBounds}
-    {preB preA : CertiFri.Stark.BatchPreamble Goldilocks Digest} {dB dA : Digest8}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds}
+    {preB preA : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} {dB dA : Digest8}
     (hB : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B preB)
     (hA : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B preA)
     (fB : messagesOk key preB.headers.size preB.messages = true ∧ batchRowsOk key preB = true ∧
@@ -196,7 +196,7 @@ theorem compiledConsumer1_of_leafFacts {source : Generic.Source Fp} {entry : Str
     {argsOf : Digest8 → List (SourceValue Fp)}
     (L : ProgramLink source entry kV sysV TV idx argsOf (fun d => List.ofFn d))
     {P : List (Generic.SourceSemantics.Call Fp) → Digest8 → Prop} (hP : CircuitSoundOf source entry argsOf P)
-    {d : Digest8} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {d : Digest8} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     (h : LeafFacts kV sysV TV idx d pre) :
     CompiledIxVMConsumer1 source entry argsOf P d := by
   obtain ⟨hs, hm, hr, hh, ht, hl, hc⟩ := h
@@ -206,7 +206,7 @@ theorem compiledExecBounded_of_leafFacts {source : Generic.Source Fp} {entry : S
     {kV : Key} {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idx : ℕ}
     {argsOf : Digest8 → List (SourceValue Fp)}
     (L : ProgramLink source entry kV sysV TV idx argsOf (fun d => List.ofFn d))
-    {d : Digest8} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {d : Digest8} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     (h : LeafFacts kV sysV TV idx d pre) :
     CompiledIxVMExecBounded L d := by
   obtain ⟨hs, hm, hr, hh, ht, hl, hc⟩ := h
@@ -238,7 +238,7 @@ theorem compiledVectorizedConsumer1_of_fieldPlainBase {source : Generic.Source F
     (L : VectorizedProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
     {P : List (Generic.SourceSemantics.Call Fp) → Digest8 → Prop}
     (hP : CircuitSoundOf source entry argsOf P)
-    {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     {d : Digest8}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hmsg : messagesOk key pre.headers.size pre.messages = true)
@@ -259,7 +259,7 @@ theorem compiledVectorizedExecBounded_of_fieldPlainBase_withCap {rowCap : Nat}
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
     {argsOf : Digest8 → List (SourceValue Fp)}
     (L : VectorizedProgramLink source entry key sys T idx argsOf (fun d => List.ofFn d))
-    {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     {d : Digest8}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hmsg : messagesOk key pre.headers.size pre.messages = true)
@@ -286,7 +286,7 @@ theorem compiledVectorizedExecBounded_of_leafFacts {source : Generic.Source Fp} 
     {kV : Key} {sysV : System Goldilocks Digest} {TV : FixedTrace Goldilocks} {idx : ℕ}
     {argsOf : Digest8 → List (SourceValue Fp)}
     (L : VectorizedProgramLink source entry kV sysV TV idx argsOf (fun d => List.ofFn d))
-    {d : Digest8} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {d : Digest8} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     (h : LeafFacts kV sysV TV idx d pre) :
     CompiledIxVMVectorizedExecBounded L (2 ^ 39) d := by
   obtain ⟨hs, hm, hr, hh, ht, hl, hc⟩ := h
@@ -312,7 +312,7 @@ theorem compiledConsumer2_of_leafFacts {source : Generic.Source Fp} {entry : Str
     {P2 : List (Generic.SourceSemantics.Call Fp) → List (Generic.SourceSemantics.Call Fp) → Digest8 → Digest8 → Prop}
     (hP2 : CircuitSoundOf source entry argsOf fun callsB dB =>
       CircuitSoundOf source entry argsOf fun callsA dA => P2 callsA callsB dA dB)
-    {dA dB : Digest8} {preA preB : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {dA dB : Digest8} {preA preB : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     (hB : LeafFacts kV sysV TV idx dB preB) (hA : LeafFacts kV sysV TV idx dA preA) :
     CompiledIxVMConsumer2 source entry argsOf P2 dA dB := by
   obtain ⟨sB, fB⟩ := hB
@@ -419,7 +419,7 @@ theorem compiled_ixvm_single_run_soundness {source : Generic.Source Fp} {entry :
   have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Wire.Key.wireOk_spec hw)
       (by simpa [templateKey_eq] using hckT)
-  have hfixed : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixed : sys.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   refine ⟨verifyM, hcomp, fun A adv Q W hQ hW out => ?_⟩
   refine le_min (prob_le_one _ _ _) ?_
   refine (prob_mono (fun r l hE => ?_) _ _).trans (hbound A adv Q W hQ hW out)
@@ -490,7 +490,7 @@ theorem compiled_ixvm_two_run_soundness {source : Generic.Source Fp} {entry : St
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? = true →
         batchPolicyOk key (proofMessagesBytes proofBytes) proofBytes = true ∧
-        (aiurProfile key).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest vkBytes claimsBytes
+        (aiurProfile key).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest vkBytes claimsBytes
           (proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (G : DomainSep.KeyedInput → Digest) (claimsBytes messagesBytes proofBytes : ByteArray),
       (aiurProfile key).verifyBytesPinnedOf G vkBytes claimsBytes messagesBytes proofBytes =
@@ -529,7 +529,7 @@ theorem compiled_ixvm_two_run_soundness {source : Generic.Source Fp} {entry : St
   have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Wire.Key.wireOk_spec hw)
       (by simpa [templateKey_eq] using hckT)
-  have hfixed : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixed : sys.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   refine ⟨hreal, hcongr, hkd, verifyM, hcomp, fun A adv Q W hQ hW outB outA => ?_⟩
   refine (prob_mono (fun out l hE => ?_) _ _).trans
     (prob_twoBatch_le hcomp.queryBound hdecK (aiurProfile key).verifyBytesPinnedOf
@@ -603,7 +603,7 @@ theorem compiled_ixvm_two_run_soundness_bounded {source : Generic.Source Fp} {en
   have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Wire.Key.wireOk_spec hw)
       (by simpa [templateKey_eq] using hckT)
-  have hfixed : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixed : sys.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   refine ⟨verifyM, hcomp, fun A adv Q W hQ hW outB outA => ?_⟩
   refine (prob_mono (fun out l hE => ?_) _ _).trans
     (prob_twoBatch_le hcomp.queryBound hdecK (aiurProfile key).verifyBytesPinnedOf
@@ -768,7 +768,7 @@ theorem compiled_ixvm_vectorized_single_run_soundness {source : Generic.Source F
   have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Wire.Key.wireOk_spec hw)
       (by simpa [templateKey_eq] using hckT)
-  have hfixed : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixed : sys.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   refine ⟨verifyM, hcomp, fun A adv Q W hQ hW out => ?_⟩
   refine le_min (prob_le_one _ _ _) ?_
   refine (prob_mono (fun r l hE => ?_) _ _).trans (hbound A adv Q W hQ hW out)
@@ -870,7 +870,7 @@ theorem compiled_ixvm_vectorized_two_run_soundness_bounded
   have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Wire.Key.wireOk_spec hw)
       (by simpa [templateKey_eq] using hckT)
-  have hfixed : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixed : sys.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   refine ⟨verifyM, hcomp, fun A adv Q W hQ hW outB outA => ?_⟩
   refine (prob_mono (fun out l hE => ?_) _ _).trans
     (prob_twoBatch_le hcomp.queryBound hdecK (aiurProfile key).verifyBytesPinnedOf

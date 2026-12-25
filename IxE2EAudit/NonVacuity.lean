@@ -17,7 +17,7 @@ non-vacuity witness theorems paired with audited `.release` capstones:
      for `Ix.Kernel.model_exists` and `Ix.Kernel.model_exists_cfg`.
 2. **Companion Non-Triviality Witnesses (`NonVacKind.companionTheorem`):**
    - `v10_exe_argument_bundle_nonvacuous` (`IxCC.Argument.V10.verifyV10ExeArgumentBundle`,
-     hardened with pinned `expectedShrinkerVkDigest64` + real `CertiFri.Stark` verification),
+     hardened with pinned `expectedShrinkerVkDigest64` + real `Cryptix.CertiFRI.Stark` verification),
    - `checkBytesStrict_companion_witness` (`Ix.Kernel.Admission.checkBytesStrict`),
    - `cellsGrounded_companion_witness` (`IxCC.Exe.Cert.verifyCellsExeBytesGrounded`),
    - `cellsGroundedStdin_companion_witness` (`IxCC.Exe.Cert.verifyCellsExeBytesGroundedBytes`),
@@ -70,7 +70,7 @@ theorem checkDecls_cfg_nonvacuous :
 
 /-- Companion non-vacuity & fail-closed structural witness for
 `IxCC.Argument.V10.verifyV10ExeArgumentBundle` (hardened with pinned
-`expectedShrinkerVkDigest64`, non-empty STARK proof body, and real `CertiFri.Stark`
+`expectedShrinkerVkDigest64`, non-empty STARK proof body, and real `Cryptix.CertiFRI.Stark`
 Multi-STARK verification via `verifyV7StarkPayload`).
 Paired with `verifyV10ExeArgumentBundle_ok_spec` and `v10_exe_argument_capstone`. -/
 theorem v10_exe_argument_bundle_nonvacuous

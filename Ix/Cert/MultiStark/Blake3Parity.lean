@@ -1,7 +1,7 @@
-import CertiFriP3.Blake3
-import CertiFriP3.Hashers
-import CertiFriP3.DomainSep
-import CertiFriP3.Challenger
+import Cryptix.CertiFRI.P3.Blake3
+import Cryptix.CertiFRI.P3.Hashers
+import Cryptix.CertiFRI.P3.DomainSep
+import Cryptix.CertiFRI.P3.Challenger
 import Aiur.Library.Blake3.PureTree
 import Mathlib.Tactic.IntervalCases
 
@@ -10,11 +10,11 @@ import Mathlib.Tactic.IntervalCases
 Proves exact byte-for-byte equality between CertiFRI's Plonky3 BLAKE3 implementation
 and Ix's pure mathematical BLAKE3 specification (`Blake3.Pure.digest` and its
 parameterized generalization `digestWith (key : Blake3.Pure.CV) (flags : UInt32)`):
-- Plain mode (`iv`, `flags = 0`): `CertiFri.P3.blake3`, `CertiFri.P3.Blake3.hashPair`,
-  `CertiFri.P3.baseHasher`, `CertiFri.P3.extHasher`, `CertiFri.P3.ext3Hasher`.
+- Plain mode (`iv`, `flags = 0`): `Cryptix.CertiFRI.P3.blake3`, `Cryptix.CertiFRI.P3.Blake3.hashPair`,
+  `Cryptix.CertiFRI.P3.baseHasher`, `Cryptix.CertiFRI.P3.extHasher`, `Cryptix.CertiFRI.P3.ext3Hasher`.
 - Parameterized keyed / `derive_key` modes: `Blake3.hashBlocksWith`, `Blake3.deriveContextKey`,
-  `CertiFri.P3.blake3KeyedHash`, `CertiFri.P3.blake3DeriveKey`, `Blake3.deriveKeyPair`,
-  all 11 protocol domains of `CertiFri.P3.Blake3Domain` (`plain`, 5 `v6`, 5 `v6-zk`),
+  `Cryptix.CertiFRI.P3.blake3KeyedHash`, `Cryptix.CertiFRI.P3.blake3DeriveKey`, `Blake3.deriveKeyPair`,
+  all 11 protocol domains of `Cryptix.CertiFRI.P3.Blake3Domain` (`plain`, 5 `v6`, 5 `v6-zk`),
   the domain-separated Merkle hashers (`baseHasherSep`, `extHasherSep`, `ext3HasherSep`,
   `hashSaltedRow`), and `ChallengerState.sampleWord` / `challenger3Sep`.
 Zero `sorry`, zero `native_decide`, standard axioms only.
@@ -22,9 +22,9 @@ Zero `sorry`, zero `native_decide`, standard axioms only.
 
 namespace Ix.Cert.MultiStark
 
-open CertiFri.P3
+open Cryptix.CertiFRI.P3
 
-/-! ## 1. Type Conversions between `CertiFri.P3.Blake3` and `Blake3.Pure` -/
+/-! ## 1. Type Conversions between `Cryptix.CertiFRI.P3.Blake3` and `Blake3.Pure` -/
 
 def digestToCV (d : Digest) : Blake3.Pure.CV :=
   #v[d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7]
@@ -808,14 +808,14 @@ private lemma chunkOutputs_eq_range (input : List UInt8) :
       rw [show counter + 1 + i = counter + (i + 1) by omega,
           show 1024 + 1024 * i = 1024 * (i + 1) by omega]
 
-/-- **BLAKE3 Parity (plain mode):** `CertiFri.P3.blake3` (unkeyed BLAKE3) produces the
+/-- **BLAKE3 Parity (plain mode):** `Cryptix.CertiFRI.P3.blake3` (unkeyed BLAKE3) produces the
 exact same 32 bytes as `Blake3.Pure.digest` for every `ByteArray`. Keyed and two-pass
 `derive_key` parity across all 11 protocol domains (`Blake3Domain`, `baseHasherSep`,
 `ext3HasherSep`, `deriveKeyPair`, `ChallengerState.sampleWord`) is proved below via
 `digestWith`. -/
 theorem blake3_eq_pure (bytes : ByteArray) :
-    CertiFri.P3.blake3 bytes = ByteArray.mk (Blake3.Pure.digest bytes.data.toList).toArray := by
-  unfold CertiFri.P3.blake3 Blake3.hash Blake3.hashBlocks
+    Cryptix.CertiFRI.P3.blake3 bytes = ByteArray.mk (Blake3.Pure.digest bytes.data.toList).toArray := by
+  unfold Cryptix.CertiFRI.P3.blake3 Blake3.hash Blake3.hashBlocks
   set chunks := max 1 ((bytes.size + 1023) / 1024)
   set f : Nat → Blake3.Pure.Output := fun i =>
     Blake3.Pure.chunkOutput i.toUInt64 ((bytes.data.toList.drop (1024 * i)).take 1024)
@@ -919,7 +919,7 @@ private lemma hashBlocks_congr (len : Nat) (b1 b2 : Nat → Blake3.Block)
 
 /-- `Blake3.hashPair a b` is the BLAKE3 hash of the 64-byte concatenation `a.toBytes ++ b.toBytes`. -/
 theorem hashPair_eq_blake3 (a b : Digest) :
-    (Blake3.hashPair a b).toBytes = CertiFri.P3.blake3 (a.toBytes ++ b.toBytes) := by
+    (Blake3.hashPair a b).toBytes = Cryptix.CertiFRI.P3.blake3 (a.toBytes ++ b.toBytes) := by
   have hlist : (a.toBytes ++ b.toBytes).data.toList =
       [a.w0.toUInt8, (a.w0 >>> 8).toUInt8, (a.w0 >>> 16).toUInt8, (a.w0 >>> 24).toUInt8,
        a.w1.toUInt8, (a.w1 >>> 8).toUInt8, (a.w1 >>> 16).toUInt8, (a.w1 >>> 24).toUInt8,
@@ -971,7 +971,7 @@ theorem hashPair_eq_blake3 (a b : Digest) :
     unfold Blake3.bytesBlock Blake3.pairBlock LittleEndian.word32
     simp only [byteOrZero_eq_list_getD, hlist, Nat.mul_zero, Nat.zero_add]
     simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some, hrepack]
-  unfold CertiFri.P3.blake3 Blake3.hash Blake3.hashBlocks Blake3.hashPair
+  unfold Cryptix.CertiFRI.P3.blake3 Blake3.hash Blake3.hashBlocks Blake3.hashPair
   rw [hsz]
   change (Blake3.compress Blake3.iv (Blake3.pairBlock a b) 0 64
       (Blake3.flagChunkStart ||| Blake3.flagChunkEnd ||| Blake3.flagRoot)).toBytes =
@@ -1177,10 +1177,10 @@ private lemma word32_rowBytes_hi (row : Array Goldilocks) (i : Nat) :
 
 /-- `baseHasher.hashRows row` equals `Blake3.Pure.digest` of `Hashers.rowBytes row`. -/
 theorem baseHasher_hashRows_eq_pure (row : Array Goldilocks) :
-    (CertiFri.P3.baseHasher.hashRows row).toBytes =
+    (Cryptix.CertiFRI.P3.baseHasher.hashRows row).toBytes =
       ByteArray.mk (Blake3.Pure.digest (Hashers.rowBytes row).data.toList).toArray := by
   rw [← blake3_eq_pure]
-  unfold CertiFri.P3.baseHasher CertiFri.P3.blake3 Blake3.hash
+  unfold Cryptix.CertiFRI.P3.baseHasher Cryptix.CertiFRI.P3.blake3 Blake3.hash
   rw [rowBytes_size]
   congr 1
   apply hashBlocks_congr
@@ -1305,10 +1305,10 @@ private lemma wordOrZero_flattenExtRow_odd (row : Array GoldilocksExt) (k : Nat)
 
 /-- `extHasher.hashRows row` equals `Blake3.Pure.digest` of `Hashers.extRowBytes row`. -/
 theorem extHasher_hashRows_eq_pure (row : Array GoldilocksExt) :
-    (CertiFri.P3.extHasher.hashRows row).toBytes =
+    (Cryptix.CertiFRI.P3.extHasher.hashRows row).toBytes =
       ByteArray.mk (Blake3.Pure.digest (Hashers.extRowBytes row).data.toList).toArray := by
   rw [extRowBytes_eq_rowBytes_flatten, ← baseHasher_hashRows_eq_pure]
-  unfold CertiFri.P3.extHasher CertiFri.P3.baseHasher
+  unfold Cryptix.CertiFRI.P3.extHasher Cryptix.CertiFRI.P3.baseHasher
   dsimp only
   rw [flattenExtRow_size, show 8 * (2 * row.size) = 16 * row.size by omega]
   congr 1
@@ -1420,10 +1420,10 @@ private lemma wordOrZero_flattenExt3Row (row : Array GoldilocksExt3) (k : Nat) :
 
 /-- `ext3Hasher.hashRows row` equals `Blake3.Pure.digest` of `Hashers.ext3RowBytes row`. -/
 theorem ext3Hasher_hashRows_eq_pure (row : Array GoldilocksExt3) :
-    (CertiFri.P3.ext3Hasher.hashRows row).toBytes =
+    (Cryptix.CertiFRI.P3.ext3Hasher.hashRows row).toBytes =
       ByteArray.mk (Blake3.Pure.digest (Hashers.ext3RowBytes row).data.toList).toArray := by
   rw [ext3RowBytes_eq_rowBytes_flatten, ← baseHasher_hashRows_eq_pure]
-  unfold CertiFri.P3.ext3Hasher CertiFri.P3.baseHasher
+  unfold Cryptix.CertiFRI.P3.ext3Hasher Cryptix.CertiFRI.P3.baseHasher
   dsimp only
   rw [flattenExt3Row_size, show 8 * (3 * row.size) = 24 * row.size by omega]
   congr 1
@@ -2232,10 +2232,10 @@ theorem hashKeyed_eq_pure (key : Digest) (bytes : ByteArray) :
       ByteArray.mk (digestKeyed (digestToCV key) bytes.data.toList).toArray :=
   hashBlocksWith_bytesBlock_eq_digestWith key Blake3.flagKeyedHash bytes
 
-/-- **Keyed-mode BLAKE3 parity (`CertiFri.P3.blake3KeyedHash`):** produces the exact same
+/-- **Keyed-mode BLAKE3 parity (`Cryptix.CertiFRI.P3.blake3KeyedHash`):** produces the exact same
 32 bytes as `digestKeyed (digestToCV key) bytes.data.toList` for every 32-byte key and input. -/
 theorem blake3KeyedHash_eq_pure (key : Digest) (bytes : ByteArray) :
-    CertiFri.P3.blake3KeyedHash key bytes =
+    Cryptix.CertiFRI.P3.blake3KeyedHash key bytes =
       ByteArray.mk (digestKeyed (digestToCV key) bytes.data.toList).toArray :=
   hashKeyed_eq_pure key bytes
 
@@ -2249,10 +2249,10 @@ theorem deriveKeyWithKey_eq_pure {ctx : String} {key : Digest}
   rw [hashBlocksWith_bytesBlock_eq_digestWith, deriveContextKey_eq_pure]
   rfl
 
-/-- **Two-pass `derive_key` BLAKE3 parity:** `CertiFri.P3.blake3DeriveKey ctx bytes` produces the
+/-- **Two-pass `derive_key` BLAKE3 parity:** `Cryptix.CertiFRI.P3.blake3DeriveKey ctx bytes` produces the
 exact same 32 bytes as `digestDeriveKey ctx bytes.data.toList` for every context string and input. -/
 theorem blake3DeriveKey_eq_pure (ctx : String) (bytes : ByteArray) :
-    CertiFri.P3.blake3DeriveKey ctx bytes =
+    Cryptix.CertiFRI.P3.blake3DeriveKey ctx bytes =
       ByteArray.mk (digestDeriveKey ctx bytes.data.toList).toArray :=
   deriveKeyWithKey_eq_pure rfl bytes
 
@@ -2472,10 +2472,10 @@ private lemma rowBlock_eq_bytesBlock_rowBytes (row : Array Goldilocks) (i : Nat)
 `v6ZkSingle`, `v6ZkBatch`), `(baseHasherSep sep).hashRows row` equals two-pass
 `digestDeriveKey sep.leafContext` of `Hashers.rowBytes row`. -/
 theorem baseHasherSep_hashRows_eq_pure (sep : DomainSep) (row : Array Goldilocks) :
-    ((CertiFri.P3.baseHasherSep sep).hashRows row).toBytes =
+    ((Cryptix.CertiFRI.P3.baseHasherSep sep).hashRows row).toBytes =
       ByteArray.mk (digestDeriveKey sep.leafContext (Hashers.rowBytes row).data.toList).toArray := by
   rw [← deriveKeyWithKey_eq_pure sep.leafKey_eq (Hashers.rowBytes row)]
-  unfold CertiFri.P3.baseHasherSep Blake3.deriveKeyWithKey Blake3.deriveKeyBlocks
+  unfold Cryptix.CertiFRI.P3.baseHasherSep Blake3.deriveKeyWithKey Blake3.deriveKeyBlocks
   dsimp only
   rw [rowBytes_size]
   exact congrArg Digest.toBytes
@@ -2486,7 +2486,7 @@ theorem baseHasherSep_hashRows_eq_pure (sep : DomainSep) (row : Array Goldilocks
 /-- **`baseHasherSep.compress` parity:** `(baseHasherSep sep).compress a b` equals two-pass
 `digestDeriveKey sep.compressContext` of `a.toBytes ++ b.toBytes`. -/
 theorem baseHasherSep_compress_eq_pure (sep : DomainSep) (a b : Digest) :
-    ((CertiFri.P3.baseHasherSep sep).compress a b).toBytes =
+    ((Cryptix.CertiFRI.P3.baseHasherSep sep).compress a b).toBytes =
       ByteArray.mk
         (digestDeriveKey sep.compressContext (a.toBytes ++ b.toBytes).data.toList).toArray :=
   deriveKeyPair_eq_pure sep.compressKey_eq a b
@@ -2494,11 +2494,11 @@ theorem baseHasherSep_compress_eq_pure (sep : DomainSep) (a b : Digest) :
 /-- **`extHasherSep.hashRows` parity:** `(extHasherSep sep).hashRows row` equals two-pass
 `digestDeriveKey sep.leafContext` of `Hashers.extRowBytes row`. -/
 theorem extHasherSep_hashRows_eq_pure (sep : DomainSep) (row : Array GoldilocksExt) :
-    ((CertiFri.P3.extHasherSep sep).hashRows row).toBytes =
+    ((Cryptix.CertiFRI.P3.extHasherSep sep).hashRows row).toBytes =
       ByteArray.mk
         (digestDeriveKey sep.leafContext (Hashers.extRowBytes row).data.toList).toArray := by
   rw [extRowBytes_eq_rowBytes_flatten, ← baseHasherSep_hashRows_eq_pure sep (flattenExtRow row)]
-  unfold CertiFri.P3.extHasherSep CertiFri.P3.baseHasherSep Blake3.deriveKeyBlocks
+  unfold Cryptix.CertiFRI.P3.extHasherSep Cryptix.CertiFRI.P3.baseHasherSep Blake3.deriveKeyBlocks
   dsimp only
   rw [flattenExtRow_size, show 8 * (2 * row.size) = 16 * row.size by omega]
   apply congrArg Digest.toBytes
@@ -2520,7 +2520,7 @@ theorem extHasherSep_hashRows_eq_pure (sep : DomainSep) (row : Array GoldilocksE
 
 /-- **`extHasherSep.compress` parity.** -/
 theorem extHasherSep_compress_eq_pure (sep : DomainSep) (a b : Digest) :
-    ((CertiFri.P3.extHasherSep sep).compress a b).toBytes =
+    ((Cryptix.CertiFRI.P3.extHasherSep sep).compress a b).toBytes =
       ByteArray.mk
         (digestDeriveKey sep.compressContext (a.toBytes ++ b.toBytes).data.toList).toArray :=
   deriveKeyPair_eq_pure sep.compressKey_eq a b
@@ -2529,11 +2529,11 @@ theorem extHasherSep_compress_eq_pure (sep : DomainSep) (a b : Digest) :
 `v6ZkSingle`, `v6ZkBatch`), `(ext3HasherSep sep).hashRows row` equals two-pass
 `digestDeriveKey sep.leafContext` of `Hashers.ext3RowBytes row`. -/
 theorem ext3HasherSep_hashRows_eq_pure (sep : DomainSep) (row : Array GoldilocksExt3) :
-    ((CertiFri.P3.ext3HasherSep sep).hashRows row).toBytes =
+    ((Cryptix.CertiFRI.P3.ext3HasherSep sep).hashRows row).toBytes =
       ByteArray.mk
         (digestDeriveKey sep.leafContext (Hashers.ext3RowBytes row).data.toList).toArray := by
   rw [ext3RowBytes_eq_rowBytes_flatten, ← baseHasherSep_hashRows_eq_pure sep (flattenExt3Row row)]
-  unfold CertiFri.P3.ext3HasherSep CertiFri.P3.baseHasherSep Blake3.deriveKeyBlocks
+  unfold Cryptix.CertiFRI.P3.ext3HasherSep Cryptix.CertiFRI.P3.baseHasherSep Blake3.deriveKeyBlocks
   dsimp only
   rw [flattenExt3Row_size, show 8 * (3 * row.size) = 24 * row.size by omega]
   apply congrArg Digest.toBytes
@@ -2545,7 +2545,7 @@ theorem ext3HasherSep_hashRows_eq_pure (sep : DomainSep) (row : Array Goldilocks
 
 /-- **`ext3HasherSep.compress` parity.** -/
 theorem ext3HasherSep_compress_eq_pure (sep : DomainSep) (a b : Digest) :
-    ((CertiFri.P3.ext3HasherSep sep).compress a b).toBytes =
+    ((Cryptix.CertiFRI.P3.ext3HasherSep sep).compress a b).toBytes =
       ByteArray.mk
         (digestDeriveKey sep.compressContext (a.toBytes ++ b.toBytes).data.toList).toArray :=
   deriveKeyPair_eq_pure sep.compressKey_eq a b
@@ -2553,7 +2553,7 @@ theorem ext3HasherSep_compress_eq_pure (sep : DomainSep) (a b : Digest) :
 /-- **`v6-zk` salted Merkle leaf parity:** `hashSaltedRow row salt` equals two-pass
 `digestDeriveKey v6ZkMerkleLeafContext` of `DomainSep.saltedRowBytes row salt`. -/
 theorem hashSaltedRow_eq_pure (row : Array Goldilocks) (salt : DomainSep.Salt) :
-    (CertiFri.P3.hashSaltedRow row salt).toBytes =
+    (Cryptix.CertiFRI.P3.hashSaltedRow row salt).toBytes =
       ByteArray.mk
         (digestDeriveKey v6ZkMerkleLeafContext
           (DomainSep.saltedRowBytes row salt).data.toList).toArray :=
@@ -2563,7 +2563,7 @@ theorem hashSaltedRow_eq_pure (row : Array Goldilocks) (salt : DomainSep.Salt) :
 /-- **Transcript byte-hash parity:** `blake3Transcript sep input` equals two-pass
 `digestDeriveKey sep.transcriptContext` of `input` for every `DomainSep`. -/
 theorem blake3Transcript_eq_pure (sep : DomainSep) (input : ByteArray) :
-    CertiFri.P3.blake3Transcript sep input =
+    Cryptix.CertiFRI.P3.blake3Transcript sep input =
       ByteArray.mk (digestDeriveKey sep.transcriptContext input.data.toList).toArray :=
   deriveKeyWithKey_eq_pure sep.transcriptKey_eq input
 
@@ -2628,7 +2628,7 @@ from the domain-separated Fiat–Shamir transcript (`v6Single`, `v6Batch`, `v6Zk
 agrees identically with sampling from two-pass pure `digestDeriveKey sep.transcriptContext`. -/
 theorem challengerState_sampleWord_blake3Transcript_eq_pure (sep : DomainSep)
     (s : ChallengerState) :
-    ChallengerState.sampleWord (CertiFri.P3.blake3Transcript sep) s =
+    ChallengerState.sampleWord (Cryptix.CertiFRI.P3.blake3Transcript sep) s =
       ChallengerState.sampleWord
         (fun b => ByteArray.mk (digestDeriveKey sep.transcriptContext b.data.toList).toArray) s :=
   challengerState_sampleWord_congr (blake3Transcript_eq_pure sep) s
@@ -2642,19 +2642,19 @@ theorem challengerState_sampleWord_domain_eq_pure (d : Blake3Domain) (s : Challe
 
 /-- **`challenger3Sep.sampleExt` parity** across `v6Single`, `v6Batch`, `v6ZkSingle`, `v6ZkBatch`. -/
 theorem challenger3Sep_sampleExt_eq_pure (sep : DomainSep) (s : ChallengerState) :
-    (CertiFri.P3.challenger3Sep sep).sampleExt s =
+    (Cryptix.CertiFRI.P3.challenger3Sep sep).sampleExt s =
       ChallengerState.sampleExt3
         (fun b => ByteArray.mk (digestDeriveKey sep.transcriptContext b.data.toList).toArray) s := by
-  unfold CertiFri.P3.challenger3Sep CertiFri.P3.challenger3With ChallengerState.sampleExt3
+  unfold Cryptix.CertiFRI.P3.challenger3Sep Cryptix.CertiFRI.P3.challenger3With ChallengerState.sampleExt3
   dsimp only
   rw [challengerState_sampleExt3?_congr (blake3Transcript_eq_pure sep)]
 
 /-- **`challenger3Sep.sampleBits` parity** across `v6Single`, `v6Batch`, `v6ZkSingle`, `v6ZkBatch`. -/
 theorem challenger3Sep_sampleBits_eq_pure (sep : DomainSep) (s : ChallengerState) (bits : Nat) :
-    (CertiFri.P3.challenger3Sep sep).sampleBits s bits =
+    (Cryptix.CertiFRI.P3.challenger3Sep sep).sampleBits s bits =
       ChallengerState.sampleBits
         (fun b => ByteArray.mk (digestDeriveKey sep.transcriptContext b.data.toList).toArray) s bits := by
-  unfold CertiFri.P3.challenger3Sep CertiFri.P3.challenger3With ChallengerState.sampleBits
+  unfold Cryptix.CertiFRI.P3.challenger3Sep Cryptix.CertiFRI.P3.challenger3With ChallengerState.sampleBits
   dsimp only
   rw [challengerState_sampleWord_blake3Transcript_eq_pure]
 

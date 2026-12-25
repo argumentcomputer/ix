@@ -2,8 +2,8 @@ import Ix.Cert.MultiStark.EndToEnd
 import Ix.Cert.MultiStark.Verifier
 import Ix.Cert.MultiStark.PinnedSoundness
 import Ix.Aiur.Parameters
-import CertiFriProofs.Audit128
-import CertiFriProofs.Exec.SoundnessTensorSponge
+import CryptixProofs.CertiFRI.Audit128
+import CryptixProofs.CertiFRI.Exec.SoundnessTensorSponge
 
 set_option maxRecDepth 8000
 
@@ -21,18 +21,18 @@ profile, together with constructive negative controls rejecting `Fp^2`,
 ### Classical vs. Post-Quantum Hash Separation
 - **Production 128-bit classical:** 32-byte `BLAKE3-256` (`digestBytesBlake3_256 = 32`,
   `127.71b` classical BCS / `85.3b` BHT quantum) with native BLAKE3 `derive_key`
-  domain separation (`CertiFri.P3.Blake3Domain`).
+  domain separation (`Cryptix.CertiFRI.P3.Blake3Domain`).
 - **64-byte profile (no prover or verifier uses it; every theorem is classical-ROM, and the
   BHT/CNS/Grover figures are inequalities about `2 ^ 512`, not quantum theorems):**
   64-byte RFC 7693 `BLAKE2b-512`
   (`digestBytesBlake2b512 = 64`, true 512-bit internal state, 128-byte block =
   single-block 2-to-1 Merkle compression, RFC 7693 `personal` domain separation via
-  `CertiFri.P3.Blake2b512Domain`). `BLAKE3-XOF48`/`BLAKE3-XOF64` are excluded from
+  `Cryptix.CertiFRI.P3.Blake2b512Domain`). `BLAKE3-XOF48`/`BLAKE3-XOF64` are excluded from
   concrete 128-bit PQ because BLAKE3's 256-bit internal `cv` caps concrete BHT
   collision resistance at `85.3b` on every `> 64`-byte input.
 
 ### Direct Unconditional `CertiFRI` Wiring (pinned `CertiFRI` `784c2b89`)
-Imports `CertiFriProofs.Audit128` and `CertiFriProofs.Exec.SoundnessTensorSponge` directly
+Imports `CryptixProofs.CertiFRI.Audit128` and `CryptixProofs.CertiFRI.Exec.SoundnessTensorSponge` directly
 and locks:
 - RFC 7693 `BLAKE2b-512` kernel-checked KATs, `Blake2b512Domain` / `Blake3Domain` injectivity,
   `card_digest64` (`2 ^ 512`), and BHT/CNS/Grover arithmetic bounds;
@@ -46,7 +46,7 @@ and locks:
 - Cubic-extension (`Fp3Model`) `GoldilocksExt3.starkModel`, concrete `DynamicRom`
   instantiations (`soundness_dynamic_rom_starkTensor_fp3_ud`,
   `soundness_dynamic_rom_starkTensorMulti_fp3_ud`), and unpruned & pruned-MMCS
-  (`CertiFri.P3.prunedMmcs`) binary and multi-arity tensor-batched STARK + LogUp soundness;
+  (`Cryptix.CertiFRI.P3.prunedMmcs`) binary and multi-arity tensor-batched STARK + LogUp soundness;
 - Protocol `v6-zk` formal Honest-Verifier Zero-Knowledge (`v6Zk_alg_perfect_hvzk`,
   `v6Zk_hvzk`, `goldilocksExt3_v6Zk_hvzk`, `goldilocksExt3_v6Zk_hvzk_salt32`,
   `goldilocksExt3_ultraCompact400KBZk_hvzk`, `goldilocksExt3_ultraCompact400KBZk_hvzk_salt32`,
@@ -68,7 +68,7 @@ axioms, zero `native_decide`, zero `bv_decide`.
 
 namespace Ix.Cert.MultiStark.Security128
 
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 /-! ## 1. `v6` 128-Bit Multi-STARK Security Profile Predicate -/
 
@@ -266,40 +266,40 @@ theorem johnson_118_pow20_query_error_le_128 {q : ℕ} (hq : 118 ≤ q) :
 `N ≤ 2^128`, `3 * N^2 / (2 * 2^512) ≤ N / (4 * 2^128)` (`255.71b` classical threshold). -/
 theorem sponge_blake2b512_classical_collision_le_128 {N : ℕ} (hN : N ≤ 2 ^ 128) :
     (3 : ℝ) * (N : ℝ) ^ 2 / (2 * (2 : ℝ) ^ 512) ≤ (N : ℝ) / (4 * (2 : ℝ) ^ 128) := by
-  have h := CertiFri.P3.digest64_sponge_collision_le_quarter_128 hN
-  rw [CertiFri.P3.card_digest64, Nat.cast_pow, Nat.cast_ofNat] at h
+  have h := Cryptix.CertiFRI.P3.digest64_sponge_collision_le_quarter_128 hN
+  rw [Cryptix.CertiFRI.P3.card_digest64, Nat.cast_pow, Nat.cast_ofNat] at h
   exact h
 
 /-- Brassard–Høyer–Tapp (BHT) / Zhandry QROM quantum collision bound at `Q ≤ 2^128` for 64-byte
 (512-bit) RFC 7693 `BLAKE2b-512`: `Q^3 / 2^512 ≤ 1 / 2^128` (`+42.7b` headroom above 128-bit PQ!). -/
 theorem sponge_blake2b512_bht_quantum_128 {Q : ℕ} (hQ : Q ≤ 2 ^ 128) :
     (Q : ℝ) ^ 3 / (2 : ℝ) ^ 512 ≤ 1 / (2 : ℝ) ^ 128 := by
-  have h := CertiFri.P3.digest64_bht_quantum_collision_at_128 hQ
-  rw [CertiFri.P3.card_digest64, Nat.cast_pow, Nat.cast_ofNat] at h
+  have h := Cryptix.CertiFRI.P3.digest64_bht_quantum_collision_at_128 hQ
+  rw [Cryptix.CertiFRI.P3.card_digest64, Nat.cast_pow, Nat.cast_ofNat] at h
   exact h
 
 /-- BHT / Zhandry QROM quantum collision threshold (`170.7b`) for 64-byte RFC 7693 `BLAKE2b-512`:
 for all `Q ≤ 2^170`, `Q^3 / 2^512 ≤ 1 / 4 < 1`. -/
 theorem sponge_blake2b512_bht_quantum_170 {Q : ℕ} (hQ : Q ≤ 2 ^ 170) :
     (Q : ℝ) ^ 3 / (2 : ℝ) ^ 512 ≤ 1 / 4 := by
-  have h := CertiFri.P3.digest64_bht_quantum_collision_at_170 hQ
-  rw [CertiFri.P3.card_digest64, Nat.cast_pow, Nat.cast_ofNat] at h
+  have h := Cryptix.CertiFRI.P3.digest64_bht_quantum_collision_at_170 hQ
+  rw [Cryptix.CertiFRI.P3.card_digest64, Nat.cast_pow, Nat.cast_ofNat] at h
   exact h
 
 /-- CNS (non-qRAM) quantum collision threshold (`204.8b`) for 64-byte RFC 7693 `BLAKE2b-512`:
 for all `Q ≤ 2^204`, `Q^5 / (2^512)^2 ≤ 1 / 16 < 1`. -/
 theorem sponge_blake2b512_cns_quantum_204 {Q : ℕ} (hQ : Q ≤ 2 ^ 204) :
     (Q : ℝ) ^ 5 / ((2 : ℝ) ^ 512) ^ 2 ≤ 1 / 16 := by
-  have h := CertiFri.P3.digest64_cns_quantum_collision_at_204 hQ
-  rw [CertiFri.P3.card_digest64, Nat.cast_pow, Nat.cast_ofNat] at h
+  have h := Cryptix.CertiFRI.P3.digest64_cns_quantum_collision_at_204 hQ
+  rw [Cryptix.CertiFRI.P3.card_digest64, Nat.cast_pow, Nat.cast_ofNat] at h
   exact h
 
 /-- Grover quantum preimage bound (`256b`) for 64-byte RFC 7693 `BLAKE2b-512`:
 `Q^2 / 2^512 = (Q / 2^256)^2`. -/
 theorem sponge_blake2b512_grover_preimage_256 (Q : ℕ) :
     (Q : ℝ) ^ 2 / (2 : ℝ) ^ 512 = ((Q : ℝ) / (2 : ℝ) ^ 256) ^ 2 := by
-  have h := CertiFri.P3.digest64_grover_preimage Q
-  rw [CertiFri.P3.card_digest64, Nat.cast_pow, Nat.cast_ofNat] at h
+  have h := Cryptix.CertiFRI.P3.digest64_grover_preimage Q
+  rw [Cryptix.CertiFRI.P3.card_digest64, Nat.cast_pow, Nat.cast_ofNat] at h
   exact h
 
 /-- Composite literal `≤ N / 2^128` 128-bit ROM soundness budget combining round error
@@ -436,7 +436,7 @@ end Ix.Cert.MultiStark.Security128
 
 /-! ## 4. Mechanical `#guard_msgs` Statement & Axiom Pins -/
 
-/-- info: Ix.Cert.MultiStark.Security128.goldilocks_fp3_card_ge_2_pow_191 : 2 ^ 191 ≤ CertiFri.P3.Goldilocks.order ^ 3 -/
+/-- info: Ix.Cert.MultiStark.Security128.goldilocks_fp3_card_ge_2_pow_191 : 2 ^ 191 ≤ Cryptix.CertiFRI.P3.Goldilocks.order ^ 3 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.MultiStark.Security128.goldilocks_fp3_card_ge_2_pow_191
 
@@ -476,7 +476,7 @@ end Ix.Cert.MultiStark.Security128
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.MultiStark.Security128.v6_positive_128_profiles
 
-/-- info: Ix.Cert.MultiStark.Security128.negControl_fp2_rejected_128 : CertiFri.P3.Goldilocks.order ^ 2 < 2 ^ 128 ∧ ¬Ix.Cert.MultiStark.Security128.Security128Profile 2 6 64 Ix.Cert.MultiStark.Security128.v6Ud160Params true ∧ ¬Ix.Cert.MultiStark.Security128.Security128Profile 2 6 64 Ix.Cert.MultiStark.Security128.v6Johnson128Params false -/
+/-- info: Ix.Cert.MultiStark.Security128.negControl_fp2_rejected_128 : Cryptix.CertiFRI.P3.Goldilocks.order ^ 2 < 2 ^ 128 ∧ ¬Ix.Cert.MultiStark.Security128.Security128Profile 2 6 64 Ix.Cert.MultiStark.Security128.v6Ud160Params true ∧ ¬Ix.Cert.MultiStark.Security128.Security128Profile 2 6 64 Ix.Cert.MultiStark.Security128.v6Johnson128Params false -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.MultiStark.Security128.negControl_fp2_rejected_128
 
@@ -562,159 +562,159 @@ end Ix.Cert.MultiStark.Security128
 
 /-! ## 5. Direct Upstream `CertiFRI` (`784c2b89`) Unconditional 128-Bit Theorem & Axiom Locks -/
 
-/-- info: CertiFri.P3.Exec.curveListCA_fp3 : CertiFri.CurveListCA CertiFri.P3.Fp3Model CertiFri.CurveListCAProof.curveListThreshold -/
+/-- info: Cryptix.CertiFRI.P3.Exec.curveListCA_fp3 : Cryptix.CertiFRI.CurveListCA Cryptix.CertiFRI.P3.Fp3Model Cryptix.CertiFRI.CurveListCAProof.curveListThreshold -/
 #guard_msgs (whitespace := lax) in
-#check @CertiFri.P3.Exec.curveListCA_fp3
+#check @Cryptix.CertiFRI.P3.Exec.curveListCA_fp3
 
-/-- info: @CertiFri.P3.Blake3Domain.mode_injective : ∀ {d₁ d₂ : CertiFri.P3.Blake3Domain}, (d₁.keyWords, d₁.domainFlags) = (d₂.keyWords, d₂.domainFlags) → d₁ = d₂ -/
+/-- info: @Cryptix.CertiFRI.P3.Blake3Domain.mode_injective : ∀ {d₁ d₂ : Cryptix.CertiFRI.P3.Blake3Domain}, (d₁.keyWords, d₁.domainFlags) = (d₂.keyWords, d₂.domainFlags) → d₁ = d₂ -/
 #guard_msgs (whitespace := lax) in
-#check @CertiFri.P3.Blake3Domain.mode_injective
+#check @Cryptix.CertiFRI.P3.Blake3Domain.mode_injective
 
-/-- info: @CertiFri.P3.Blake3Domain.v6Zk_keyWords_ne_nonZk : ∀ {d₁ d₂ : CertiFri.P3.Blake3Domain}, d₁.isZk = true → d₂.isZk = false → d₁.keyWords ≠ d₂.keyWords -/
+/-- info: @Cryptix.CertiFRI.P3.Blake3Domain.v6Zk_keyWords_ne_nonZk : ∀ {d₁ d₂ : Cryptix.CertiFRI.P3.Blake3Domain}, d₁.isZk = true → d₂.isZk = false → d₁.keyWords ≠ d₂.keyWords -/
 #guard_msgs (whitespace := lax) in
-#check @CertiFri.P3.Blake3Domain.v6Zk_keyWords_ne_nonZk
+#check @Cryptix.CertiFRI.P3.Blake3Domain.v6Zk_keyWords_ne_nonZk
 
-/-- info: @CertiFri.P3.Blake2b512Domain.initState_injective : ∀ {d₁ d₂ : CertiFri.P3.Blake2b512Domain}, d₁.initState = d₂.initState → d₁ = d₂ -/
+/-- info: @Cryptix.CertiFRI.P3.Blake2b512Domain.initState_injective : ∀ {d₁ d₂ : Cryptix.CertiFRI.P3.Blake2b512Domain}, d₁.initState = d₂.initState → d₁ = d₂ -/
 #guard_msgs (whitespace := lax) in
-#check @CertiFri.P3.Blake2b512Domain.initState_injective
+#check @Cryptix.CertiFRI.P3.Blake2b512Domain.initState_injective
 
-/-- info: @CertiFri.P3.Blake2b512Domain.v6Zk_initState_ne_nonZk : ∀ {d₁ d₂ : CertiFri.P3.Blake2b512Domain}, d₁.isZk = true → d₂.isZk = false → d₁.initState ≠ d₂.initState -/
+/-- info: @Cryptix.CertiFRI.P3.Blake2b512Domain.v6Zk_initState_ne_nonZk : ∀ {d₁ d₂ : Cryptix.CertiFRI.P3.Blake2b512Domain}, d₁.isZk = true → d₂.isZk = false → d₁.initState ≠ d₂.initState -/
 #guard_msgs (whitespace := lax) in
-#check @CertiFri.P3.Blake2b512Domain.v6Zk_initState_ne_nonZk
+#check @Cryptix.CertiFRI.P3.Blake2b512Domain.v6Zk_initState_ne_nonZk
 
-/-- info: CertiFri.P3.card_digest64 : Fintype.card CertiFri.P3.Digest64 = 2 ^ 512 -/
+/-- info: Cryptix.CertiFRI.P3.card_digest64 : Fintype.card Cryptix.CertiFRI.P3.Digest64 = 2 ^ 512 -/
 #guard_msgs (whitespace := lax) in
-#check @CertiFri.P3.card_digest64
+#check @Cryptix.CertiFRI.P3.card_digest64
 
-/-- info: CertiFri.P3.Exec.goldilocksExt3_tensor2DMCA_ud_128 : ∀ (D : Finset CertiFri.P3.Fp3Model) (d W M : ℕ), D.card ≤ 2 ^ 32 → W ≤ 2 ^ 16 → M ≤ 2 ^ 16 → 2 * (3 / 8 * ↑D.card) + ↑d ≤ ↑D.card → CertiFri.Tensor2DMCA D d W M (5 / 8) (3 / 4 / 2 ^ 128) -/
+/-- info: Cryptix.CertiFRI.P3.Exec.goldilocksExt3_tensor2DMCA_ud_128 : ∀ (D : Finset Cryptix.CertiFRI.P3.Fp3Model) (d W M : ℕ), D.card ≤ 2 ^ 32 → W ≤ 2 ^ 16 → M ≤ 2 ^ 16 → 2 * (3 / 8 * ↑D.card) + ↑d ≤ ↑D.card → Cryptix.CertiFRI.Tensor2DMCA D d W M (5 / 8) (3 / 4 / 2 ^ 128) -/
 #guard_msgs (whitespace := lax) in
-#check @CertiFri.P3.Exec.goldilocksExt3_tensor2DMCA_ud_128
+#check @Cryptix.CertiFRI.P3.Exec.goldilocksExt3_tensor2DMCA_ud_128
 
-/-- info: CertiFri.P3.Exec.goldilocksExt3_zk_tensor2DMCA_ud_128 : ∀ (D : Finset CertiFri.P3.Fp3Model) (d W_orig W_R M : ℕ), D.card ≤ 2 ^ 32 → W_orig + W_R ≤ 2 ^ 16 → M ≤ 2 ^ 16 → 2 * (3 / 8 * ↑D.card) + ↑d ≤ ↑D.card → CertiFri.Tensor2DMCA D d (W_orig + W_R) M (5 / 8) (3 / 4 / 2 ^ 128) -/
+/-- info: Cryptix.CertiFRI.P3.Exec.goldilocksExt3_zk_tensor2DMCA_ud_128 : ∀ (D : Finset Cryptix.CertiFRI.P3.Fp3Model) (d W_orig W_R M : ℕ), D.card ≤ 2 ^ 32 → W_orig + W_R ≤ 2 ^ 16 → M ≤ 2 ^ 16 → 2 * (3 / 8 * ↑D.card) + ↑d ≤ ↑D.card → Cryptix.CertiFRI.Tensor2DMCA D d (W_orig + W_R) M (5 / 8) (3 / 4 / 2 ^ 128) -/
 #guard_msgs (whitespace := lax) in
-#check @CertiFri.P3.Exec.goldilocksExt3_zk_tensor2DMCA_ud_128
+#check @Cryptix.CertiFRI.P3.Exec.goldilocksExt3_zk_tensor2DMCA_ud_128
 
-/-- info: 'CertiFri.P3.Blake3Domain.mode_injective' does not depend on any axioms -/
+/-- info: 'Cryptix.CertiFRI.P3.Blake3Domain.mode_injective' does not depend on any axioms -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Blake3Domain.mode_injective
+#print axioms Cryptix.CertiFRI.P3.Blake3Domain.mode_injective
 
-/-- info: 'CertiFri.P3.Blake3Domain.v6Zk_keyWords_ne_nonZk' depends on axioms: [propext, Classical.choice] -/
+/-- info: 'Cryptix.CertiFRI.P3.Blake3Domain.v6Zk_keyWords_ne_nonZk' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Blake3Domain.v6Zk_keyWords_ne_nonZk
+#print axioms Cryptix.CertiFRI.P3.Blake3Domain.v6Zk_keyWords_ne_nonZk
 
-/-- info: 'CertiFri.P3.Blake2b512Domain.initState_injective' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Blake2b512Domain.initState_injective' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Blake2b512Domain.initState_injective
+#print axioms Cryptix.CertiFRI.P3.Blake2b512Domain.initState_injective
 
-/-- info: 'CertiFri.P3.Blake2b512Domain.v6Zk_initState_ne_nonZk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Blake2b512Domain.v6Zk_initState_ne_nonZk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Blake2b512Domain.v6Zk_initState_ne_nonZk
+#print axioms Cryptix.CertiFRI.P3.Blake2b512Domain.v6Zk_initState_ne_nonZk
 
-/-- info: 'CertiFri.P3.Blake2b.kat_empty_hex' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Blake2b.kat_empty_hex' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Blake2b.kat_empty_hex
+#print axioms Cryptix.CertiFRI.P3.Blake2b.kat_empty_hex
 
-/-- info: 'CertiFri.P3.Blake2b.kat_abc_hex' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Blake2b.kat_abc_hex' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Blake2b.kat_abc_hex
+#print axioms Cryptix.CertiFRI.P3.Blake2b.kat_abc_hex
 
-/-- info: 'CertiFri.P3.Blake2b.kat_exact128_hex' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Blake2b.kat_exact128_hex' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Blake2b.kat_exact128_hex
+#print axioms Cryptix.CertiFRI.P3.Blake2b.kat_exact128_hex
 
-/-- info: 'CertiFri.P3.Blake2b.kat_hashPair64_exact128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Blake2b.kat_hashPair64_exact128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Blake2b.kat_hashPair64_exact128
+#print axioms Cryptix.CertiFRI.P3.Blake2b.kat_hashPair64_exact128
 
-/-- info: 'CertiFri.P3.Blake2b.kat_multi129_hex' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Blake2b.kat_multi129_hex' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Blake2b.kat_multi129_hex
+#print axioms Cryptix.CertiFRI.P3.Blake2b.kat_multi129_hex
 
-/-- info: 'CertiFri.P3.Blake2b.kat_personal_abc_hex' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Blake2b.kat_personal_abc_hex' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Blake2b.kat_personal_abc_hex
+#print axioms Cryptix.CertiFRI.P3.Blake2b.kat_personal_abc_hex
 
-/-- info: 'CertiFri.P3.card_digest64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.card_digest64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.card_digest64
+#print axioms Cryptix.CertiFRI.P3.card_digest64
 
-/-- info: 'CertiFri.P3.Exec.curveListCA_fp3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.curveListCA_fp3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.curveListCA_fp3
+#print axioms Cryptix.CertiFRI.P3.Exec.curveListCA_fp3
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_uniqueDecoding_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_uniqueDecoding_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_uniqueDecoding_128
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_uniqueDecoding_128
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_128_unconditional
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_128_unconditional
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_118_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_118_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_118_128_unconditional
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_118_128_unconditional
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_lb3_78_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_lb3_78_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_lb3_78_128_unconditional
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_lb3_78_128_unconditional
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_lb4_58_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_lb4_58_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_lb4_58_128_unconditional
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundness_sponge_blake2b512_johnson_lb4_58_128_unconditional
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_v6Zk_soundness_blake2b512_johnson_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_v6Zk_soundness_blake2b512_johnson_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_v6Zk_soundness_blake2b512_johnson_128_unconditional
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_v6Zk_soundness_blake2b512_johnson_128_unconditional
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_tensor2DMCA_ud_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_tensor2DMCA_ud_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_tensor2DMCA_ud_128
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_tensor2DMCA_ud_128
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_zk_tensor2DMCA_ud_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_zk_tensor2DMCA_ud_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_zk_tensor2DMCA_ud_128
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_zk_tensor2DMCA_ud_128
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_soundnessTensor_sponge_uniqueDecoding_128_blake3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundnessTensor_sponge_uniqueDecoding_128_blake3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_soundnessTensor_sponge_uniqueDecoding_128_blake3
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundnessTensor_sponge_uniqueDecoding_128_blake3
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_soundnessTensor_sponge_blake2b512_uniqueDecoding_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundnessTensor_sponge_blake2b512_uniqueDecoding_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_soundnessTensor_sponge_blake2b512_uniqueDecoding_128
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundnessTensor_sponge_blake2b512_uniqueDecoding_128
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_soundnessTensor_sponge_johnson_128_blake3_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundnessTensor_sponge_johnson_128_blake3_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_soundnessTensor_sponge_johnson_128_blake3_unconditional
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundnessTensor_sponge_johnson_128_blake3_unconditional
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_soundnessTensor_sponge_blake2b512_johnson_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundnessTensor_sponge_blake2b512_johnson_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_soundnessTensor_sponge_blake2b512_johnson_128_unconditional
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundnessTensor_sponge_blake2b512_johnson_128_unconditional
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_soundnessTensor_sponge_blake2b512_johnson_118_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundnessTensor_sponge_blake2b512_johnson_118_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_soundnessTensor_sponge_blake2b512_johnson_118_128_unconditional
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundnessTensor_sponge_blake2b512_johnson_118_128_unconditional
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_soundnessTensor_sponge_blake2b512_johnson_lb3_78_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundnessTensor_sponge_blake2b512_johnson_lb3_78_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_soundnessTensor_sponge_blake2b512_johnson_lb3_78_128_unconditional
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundnessTensor_sponge_blake2b512_johnson_lb3_78_128_unconditional
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_soundnessTensor_sponge_blake2b512_johnson_lb4_58_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundnessTensor_sponge_blake2b512_johnson_lb4_58_128_unconditional' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_soundnessTensor_sponge_blake2b512_johnson_lb4_58_128_unconditional
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_soundnessTensor_sponge_blake2b512_johnson_lb4_58_128_unconditional
 
 /-! ## 6. `Fp^3` `StarkModel`, Concrete `DynamicRom`, Multi-Arity 8-ary FRI & `v6-zk` HVZK Locks -/
 
-/-- info: CertiFri.P3.GoldilocksExt3.starkModel : CertiFri.Exec.Stark.StarkModel CertiFri.P3.Goldilocks CertiFri.P3.GoldilocksExt3 CertiFri.P3.Fp3Model -/
+/-- info: Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel : Cryptix.CertiFRI.Exec.Stark.StarkModel Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.GoldilocksExt3 Cryptix.CertiFRI.P3.Fp3Model -/
 #guard_msgs (whitespace := lax) in
-#check @CertiFri.P3.GoldilocksExt3.starkModel
+#check @Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel
 
-/-- info: CertiFri.FriParams.compact400KBBalanced : CertiFri.FriParams -/
+/-- info: Cryptix.CertiFRI.FriParams.compact400KBBalanced : Cryptix.CertiFRI.FriParams -/
 #guard_msgs (whitespace := lax) in
-#check @CertiFri.FriParams.compact400KBBalanced
+#check @Cryptix.CertiFRI.FriParams.compact400KBBalanced
 
-/-- info: CertiFri.FriParams.ultraCompact400KBZk : CertiFri.FriParams -/
+/-- info: Cryptix.CertiFRI.FriParams.ultraCompact400KBZk : Cryptix.CertiFRI.FriParams -/
 #guard_msgs (whitespace := lax) in
-#check @CertiFri.FriParams.ultraCompact400KBZk
+#check @Cryptix.CertiFRI.FriParams.ultraCompact400KBZk
 
 /-- info: 'Ix.Cert.MultiStark.soundness_dynamic_rom_starkTensor_fp3_ud' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -724,105 +724,105 @@ end Ix.Cert.MultiStark.Security128
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.soundness_dynamic_rom_starkTensorMulti_fp3_ud
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.starkModel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.starkModel
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.rbrSound_starkTensor_ud' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.rbrSound_starkTensor_ud' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.rbrSound_starkTensor_ud
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.rbrSound_starkTensor_ud
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.rbrSound_pcsTensor_johnson' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.rbrSound_pcsTensor_johnson' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.rbrSound_pcsTensor_johnson
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.rbrSound_pcsTensor_johnson
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.soundness_verifyBatchTensorPruned_digest32' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.soundness_verifyBatchTensorPruned_digest32' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.soundness_verifyBatchTensorPruned_digest32
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.soundness_verifyBatchTensorPruned_digest32
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.soundness_verifyBatchTensorPruned_digest64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.soundness_verifyBatchTensorPruned_digest64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.soundness_verifyBatchTensorPruned_digest64
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.soundness_verifyBatchTensorPruned_digest64
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.soundness_verifyBatchTensorPruned_lookups_digest32' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.soundness_verifyBatchTensorPruned_lookups_digest32' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.soundness_verifyBatchTensorPruned_lookups_digest32
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.soundness_verifyBatchTensorPruned_lookups_digest32
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.soundness_verifyBatchTensorPruned_lookups_digest64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.soundness_verifyBatchTensorPruned_lookups_digest64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.soundness_verifyBatchTensorPruned_lookups_digest64
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.soundness_verifyBatchTensorPruned_lookups_digest64
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.rbrSound_starkTensorMulti_ud' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.rbrSound_starkTensorMulti_ud' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.rbrSound_starkTensorMulti_ud
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.rbrSound_starkTensorMulti_ud
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.rbrSound_pcsTensorMulti_compact400KBBalanced' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.rbrSound_pcsTensorMulti_compact400KBBalanced' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.rbrSound_pcsTensorMulti_compact400KBBalanced
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.rbrSound_pcsTensorMulti_compact400KBBalanced
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.rbrSound_pcsTensorMulti_ultraCompact400KBZk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.rbrSound_pcsTensorMulti_ultraCompact400KBZk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.rbrSound_pcsTensorMulti_ultraCompact400KBZk
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.rbrSound_pcsTensorMulti_ultraCompact400KBZk
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_compact400KBBalanced_sponge_blake3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_compact400KBBalanced_sponge_blake3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_compact400KBBalanced_sponge_blake3
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_compact400KBBalanced_sponge_blake3
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_compact400KBBalanced_sponge_blake2b512' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_compact400KBBalanced_sponge_blake2b512' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_compact400KBBalanced_sponge_blake2b512
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_compact400KBBalanced_sponge_blake2b512
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_ultraCompact400KBZk_sponge_blake3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_ultraCompact400KBZk_sponge_blake3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_ultraCompact400KBZk_sponge_blake3
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_ultraCompact400KBZk_sponge_blake3
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_ultraCompact400KBZk_sponge_blake2b512' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_ultraCompact400KBZk_sponge_blake2b512' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_ultraCompact400KBZk_sponge_blake2b512
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_ultraCompact400KBZk_sponge_blake2b512
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.soundness_verifyBatchTensorMultiArityPruned_compact400KBBalanced_digest32' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.soundness_verifyBatchTensorMultiArityPruned_compact400KBBalanced_digest32' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.soundness_verifyBatchTensorMultiArityPruned_compact400KBBalanced_digest32
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.soundness_verifyBatchTensorMultiArityPruned_compact400KBBalanced_digest32
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.soundness_verifyBatchTensorMultiArityPruned_compact400KBBalanced_digest64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.soundness_verifyBatchTensorMultiArityPruned_compact400KBBalanced_digest64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.soundness_verifyBatchTensorMultiArityPruned_compact400KBBalanced_digest64
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.soundness_verifyBatchTensorMultiArityPruned_compact400KBBalanced_digest64
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.soundness_verifyBatchTensorMultiArityPruned_ultraCompact400KBZk_digest32' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.soundness_verifyBatchTensorMultiArityPruned_ultraCompact400KBZk_digest32' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.soundness_verifyBatchTensorMultiArityPruned_ultraCompact400KBZk_digest32
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.soundness_verifyBatchTensorMultiArityPruned_ultraCompact400KBZk_digest32
 
-/-- info: 'CertiFri.P3.GoldilocksExt3.soundness_verifyBatchTensorMultiArityPruned_ultraCompact400KBZk_digest64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt3.soundness_verifyBatchTensorMultiArityPruned_ultraCompact400KBZk_digest64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.GoldilocksExt3.soundness_verifyBatchTensorMultiArityPruned_ultraCompact400KBZk_digest64
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt3.soundness_verifyBatchTensorMultiArityPruned_ultraCompact400KBZk_digest64
 
-/-- info: 'CertiFri.P3.Exec.v6Zk_alg_perfect_hvzk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.v6Zk_alg_perfect_hvzk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.v6Zk_alg_perfect_hvzk
+#print axioms Cryptix.CertiFRI.P3.Exec.v6Zk_alg_perfect_hvzk
 
-/-- info: 'CertiFri.P3.Exec.v6Zk_hvzk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.v6Zk_hvzk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.v6Zk_hvzk
+#print axioms Cryptix.CertiFRI.P3.Exec.v6Zk_hvzk
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_v6Zk_hvzk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_v6Zk_hvzk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_v6Zk_hvzk
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_v6Zk_hvzk
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_v6Zk_hvzk_salt32' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_v6Zk_hvzk_salt32' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_v6Zk_hvzk_salt32
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_v6Zk_hvzk_salt32
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_ultraCompact400KBZk_hvzk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_ultraCompact400KBZk_hvzk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_ultraCompact400KBZk_hvzk
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_ultraCompact400KBZk_hvzk
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_ultraCompact400KBZk_hvzk_salt32' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_ultraCompact400KBZk_hvzk_salt32' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_ultraCompact400KBZk_hvzk_salt32
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_ultraCompact400KBZk_hvzk_salt32
 
-/-- info: 'CertiFri.P3.Exec.goldilocksExt3_v6Zk_hvzk_with_tensor4_span' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Exec.goldilocksExt3_v6Zk_hvzk_with_tensor4_span' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.Exec.goldilocksExt3_v6Zk_hvzk_with_tensor4_span
+#print axioms Cryptix.CertiFRI.P3.Exec.goldilocksExt3_v6Zk_hvzk_with_tensor4_span
 
 /-! ## 6. Soundness of the Ix verifier on pinned keys (CertiFRI `e397580`)
 
@@ -864,38 +864,38 @@ channel check `Pinned.keyedBalanceOk` (`Model.balanceKeyOk`), which the IxVM, re
 and aggregation keys fail (call and ROM channels with several arities, lookups whose first
 argument is not a constant), and the statement checks (`Pinned.verifyBatchBytes_statementOf`).
 Keys without pinning run Ix's own verifier
-(`verifyBatchBytesUnpinned`, refined onto `CertiFri.Stark.verifyBatchTensor`), which accepts a
+(`verifyBatchBytesUnpinned`, refined onto `Cryptix.CertiFRI.Stark.verifyBatchTensor`), which accepts a
 batch of several shards only at `128` unique-decoding bits and with the key's lookup rounds
 within the budget at `2^16` shards (`unpinnedShardsOk`), and only traces of log height at most
 `31 - logBlowup` (`StarkSystem.unpinnedMaxLogDegree`, CertiFRI `unpinnedMaxLogLdeHeight`). -/
 
-/-- info: 'CertiFri.P3.VerifyBytesPinnedKeyed.verifyBytesPinned_soundness_v6_569_keyed_plain_field_base_tight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed.verifyBytesPinned_soundness_v6_569_keyed_plain_field_base_tight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.VerifyBytesPinnedKeyed.verifyBytesPinned_soundness_v6_569_keyed_plain_field_base_tight
+#print axioms Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed.verifyBytesPinned_soundness_v6_569_keyed_plain_field_base_tight
 
 /-- info: 'Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field_tight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field_tight
 
-/-- info: 'CertiFri.P3.VerifyBytesPinnedNoFixed.verifyBytesPinned_soundness_v6_569_noFixed_plain_field_base_tight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.VerifyBytesPinnedNoFixed.verifyBytesPinned_soundness_v6_569_noFixed_plain_field_base_tight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.VerifyBytesPinnedNoFixed.verifyBytesPinned_soundness_v6_569_noFixed_plain_field_base_tight
+#print axioms Cryptix.CertiFRI.P3.VerifyBytesPinnedNoFixed.verifyBytesPinned_soundness_v6_569_noFixed_plain_field_base_tight
 
 /-- info: 'Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field_tight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field_tight
 
-/-- info: 'CertiFri.P3.VerifyBytesPinnedKeyed.verifyBytesPinned_soundness_v6_569_keyed_plain_field' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed.verifyBytesPinned_soundness_v6_569_keyed_plain_field' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.VerifyBytesPinnedKeyed.verifyBytesPinned_soundness_v6_569_keyed_plain_field
+#print axioms Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed.verifyBytesPinned_soundness_v6_569_keyed_plain_field
 
 /-- info: 'Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field
 
-/-- info: 'CertiFri.P3.VerifyBytesPinnedNoFixed.verifyBytesPinned_soundness_v6_569_noFixed_plain_field' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.VerifyBytesPinnedNoFixed.verifyBytesPinned_soundness_v6_569_noFixed_plain_field' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.VerifyBytesPinnedNoFixed.verifyBytesPinned_soundness_v6_569_noFixed_plain_field
+#print axioms Cryptix.CertiFRI.P3.VerifyBytesPinnedNoFixed.verifyBytesPinned_soundness_v6_569_noFixed_plain_field
 
 /-- info: 'Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -909,25 +909,25 @@ within the budget at `2^16` shards (`unpinnedShardsOk`), and only traces of log 
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.intBalancedTrim_of_field
 
-/-- info: 'CertiFri.P3.VerifyBytesPinnedSound.verifyBytesPinned_soundness_v6_569_final' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.VerifyBytesPinnedSound.verifyBytesPinned_soundness_v6_569_final' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.VerifyBytesPinnedSound.verifyBytesPinned_soundness_v6_569_final
+#print axioms Cryptix.CertiFRI.P3.VerifyBytesPinnedSound.verifyBytesPinned_soundness_v6_569_final
 
 /-- info: 'Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_v6_569' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_v6_569
 
-/-- info: 'CertiFri.P3.VerifyBytesPinnedKeyed.verifyBytesPinned_soundness_v6_569_keyed_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed.verifyBytesPinned_soundness_v6_569_keyed_checked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.VerifyBytesPinnedKeyed.verifyBytesPinned_soundness_v6_569_keyed_checked
+#print axioms Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed.verifyBytesPinned_soundness_v6_569_keyed_checked
 
 /-- info: 'Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed
 
-/-- info: 'CertiFri.P3.VerifyBytesPinnedNoFixed.verifyBytesPinned_soundness_v6_569_noFixed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.VerifyBytesPinnedNoFixed.verifyBytesPinned_soundness_v6_569_noFixed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertiFri.P3.VerifyBytesPinnedNoFixed.verifyBytesPinned_soundness_v6_569_noFixed
+#print axioms Cryptix.CertiFRI.P3.VerifyBytesPinnedNoFixed.verifyBytesPinned_soundness_v6_569_noFixed
 
 /-- info: 'Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

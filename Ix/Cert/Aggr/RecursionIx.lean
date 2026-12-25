@@ -1,6 +1,6 @@
 import Ix.Cert.Aggr.RecursionPinned
 import Ix.Cert.Aggr.Shapes
-import CertiFriProofs.P3.KeyChecks
+import CryptixProofs.CertiFRI.P3.KeyChecks
 
 set_option autoImplicit false
 
@@ -40,10 +40,10 @@ namespace Ix.Cert.Aggr.RecursionIx
 
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned
 open Ix.Cert.MultiStark Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStarkRefinement
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec.Stark
-open CertiFri.P3 CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-  CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.Wire CertiFri.P3.GoldilocksExt3
-open CertiFri.Stark (Profile System)
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+  Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.GoldilocksExt3
+open Cryptix.CertiFRI.Stark (Profile System)
 
 /-- The node is under the aggregation key: its key is `keyWith kA d` for some root `d`. -/
 def IsAggrNode (kA kV : Key) (n : ByteNode) : Prop := familyIdx kA kV n = some true
@@ -175,7 +175,7 @@ structure AggregateExecution
 theorem leafHolds_of_good {PA : Profile} {kA kV : Key} {sysA sysV : System Goldilocks Digest}
     {TA TV : FixedTrace Goldilocks} {l : Log ByteAns} {n : ByteNode} (hV : IsVmNode kA kV n)
     (hG : twoKeyGood PA (aiurProfile kV) kA kV sysA sysV TA TV l n) : LeafHolds kV sysV TV n :=
-  CertiFri.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes.holds (hG false hV)
+  Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes.holds (hG false hV)
 
 /-- **CertiFRI's key checker of a generated key gives the hypotheses of its keyed knowledge
 theorems.** `Profile.keyChecksPinned .binary key T false true` at the key's Aiur profile, with
@@ -191,15 +191,15 @@ theorem checked_hyps {key : Key} {sys : System Goldilocks Digest} {T : FixedTrac
       (aiurProfile key).multiArity = false ∧ (aiurProfile key).fri.logBlowup = 2 ∧
       128 ≤ (aiurProfile key).fri.numQueries ∧ (aiurProfile key).fri.queryPowBits = 20 ∧
       (aiurProfile key).fri.commitPowBits ≤ 64 ∧ sys.admissible = true ∧
-      CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 5 (aiurProfile key).bounds sys =
+      Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 5 (aiurProfile key).bounds sys =
         true ∧
-      CertiFri.Stark.Admissible.mainWidthOk sys = true ∧
-      CertiFri.Stark.Admissible.constraintsPlainOk sys = true := by
-  obtain ⟨sys', hks', hw, hck, hT, hsys⟩ := CertiFri.P3.KeyChecked.keyChecksPinned_spec hchk
+      Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sys = true ∧
+      Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true := by
+  obtain ⟨sys', hks', hw, hck, hT, hsys⟩ := Cryptix.CertiFRI.P3.KeyChecked.keyChecksPinned_spec hchk
   have hks : (keyWith key default).toPinnedSystem = some sys := hs
   obtain rfl : sys' = sys := Option.some.inj (hks'.symm.trans hks)
-  obtain ⟨-, hfri, hadm, hpin, hmain, -, hpl⟩ := CertiFri.P3.KeyChecked.pinnedSysOk_spec hsys
-  obtain ⟨hma, hbl, hqn, hqpow, hcpow⟩ := CertiFri.Stark.Preset.friOk_binary hfri
+  obtain ⟨-, hfri, hadm, hpin, hmain, -, hpl⟩ := Cryptix.CertiFRI.P3.KeyChecked.pinnedSysOk_spec hsys
+  obtain ⟨hma, hbl, hqn, hqpow, hcpow⟩ := Cryptix.CertiFRI.Stark.Preset.friOk_binary hfri
   exact ⟨hw, hck, hks, hT, hma, hbl, hqn, hqpow, hcpow, hadm, hpin, hmain, hpl rfl⟩
 
 /-- `verifyBatchBytes` on the bytes of a member of a key's family accepts only what the pinned
@@ -208,7 +208,7 @@ theorem verifyBatchBytes_family {key : Key} (hkey : keyOk key = true)
     (hw : key.wireOk = true) (hck : (keyWith key default).check = true) (d : Digest)
     (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat)
     (h : verifyBatchBytes (encodeKey (keyWith key d)) claimsBytes proofBytes maxLogDeg? = true) :
-    (aiurProfile key).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest
+    (aiurProfile key).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest
       (encodeKey (keyWith key d)) claimsBytes (proofMessagesBytes proofBytes) proofBytes =
         true := by
   obtain ⟨hpin, -, _, -, hbs, -, -, -, -⟩ := keyOk_checks hkey

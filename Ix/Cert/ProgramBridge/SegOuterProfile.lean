@@ -1,5 +1,5 @@
 import Ix.Cert.MultiStark.PinnedVerifier
-import CertiFriP3.KeyChecks
+import Cryptix.CertiFRI.P3.KeyChecks
 
 set_option autoImplicit false
 
@@ -26,7 +26,7 @@ run evaluates (`Scripts/CheckHop1SegPins.lean`).
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark
 
 /-- **The row budget of a pinned key at list bound `L`**: `⌊roundBudget / C(L, 2)⌋`, the largest

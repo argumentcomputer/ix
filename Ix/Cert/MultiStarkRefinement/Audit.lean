@@ -65,7 +65,7 @@ info: Ix.Cert.MultiStarkRefinement.recursionSource_ood_loop_binds_fixed_heights 
 /--
 info: Ix.Cert.MultiStarkRefinement.glLtPModel_eq_one_iff : ∀ (b : Fin 8 → UInt8),
   Ix.Cert.MultiStarkRefinement.glLtPModel b = 1 ↔
-    Ix.Cert.MultiStarkRefinement.leBytes8Nat b < CertiFri.P3.Goldilocks.order
+    Ix.Cert.MultiStarkRefinement.leBytes8Nat b < Cryptix.CertiFRI.P3.Goldilocks.order
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.MultiStarkRefinement.glLtPModel_eq_one_iff
@@ -101,7 +101,7 @@ info: Ix.Cert.MultiStarkRefinement.ext_is_zero_iff : ∀ (e : Ix.Cert.MultiStark
           Ix.Cert.MultiStarkRefinement.isZeroFp (Ix.Cert.MultiStark.baseToFp e.c1) *
         Ix.Cert.MultiStarkRefinement.isZeroFp (Ix.Cert.MultiStark.baseToFp e.c2) =
       1 ↔
-    e = CertiFri.P3.GoldilocksExt3.zero
+    e = Cryptix.CertiFRI.P3.GoldilocksExt3.zero
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.MultiStarkRefinement.ext_is_zero_iff
@@ -132,7 +132,7 @@ info: Ix.Cert.MultiStarkRefinement.triple_mul_refines : ∀ (a0 a1 a2 b0 b1 b2 :
 /--
 info: Ix.Cert.MultiStarkRefinement.two_adic_gen_refines : ∀ (b : Fin 33),
   Ix.Cert.MultiStarkRefinement.twoAdicGenModel ↑b =
-    Ix.Cert.MultiStark.baseToFp (CertiFri.P3.Goldilocks.twoAdicGenerator ↑b)
+    Ix.Cert.MultiStark.baseToFp (Cryptix.CertiFRI.P3.Goldilocks.twoAdicGenerator ↑b)
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.MultiStarkRefinement.two_adic_gen_refines
@@ -229,7 +229,7 @@ info: @Ix.Cert.MultiStarkRefinement.wire_decoding_authentic_or_collision : ∀
 /--
 info: Ix.Cert.MultiStarkRefinement.ch_sample_field_accept_iff : ∀ (b : Fin 8 → UInt8),
   Ix.Cert.MultiStarkRefinement.glLtPModel b = 1 ↔
-    (CertiFri.P3.Goldilocks.ofCanonical? (Ix.Cert.MultiStarkRefinement.bytes8ToUInt64 b)).isSome = true
+    (Cryptix.CertiFRI.P3.Goldilocks.ofCanonical? (Ix.Cert.MultiStarkRefinement.bytes8ToUInt64 b)).isSome = true
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.MultiStarkRefinement.ch_sample_field_accept_iff
@@ -270,7 +270,7 @@ info: @Ix.Cert.MultiStarkRefinement.closurePairsAccepted_disjoint : ∀ {ms : Li
 /--
 info: @Ix.Cert.MultiStarkRefinement.verifyShard_of_witness : ∀ {sys : Ix.Cert.MultiStark.StarkSystem}
   {header : Ix.Cert.MultiStark.ShardHeader} {shardIdx : ℕ} {proof : Ix.Cert.MultiStark.ShardProof}
-  {batchState : CertiFri.P3.ChallengerState} {beta gamma residual : Ix.Cert.MultiStark.EF}
+  {batchState : Cryptix.CertiFRI.P3.ChallengerState} {beta gamma residual : Ix.Cert.MultiStark.EF}
   (w : Ix.Cert.MultiStarkRefinement.ShardVerifyWitness sys header shardIdx proof batchState beta gamma residual),
   Ix.Cert.MultiStark.verifyShard sys header shardIdx proof batchState beta gamma = some residual
 -/
@@ -307,7 +307,7 @@ info: @Ix.Cert.MultiStarkRefinement.prepared_obs_of_extracted_trace : ∀ {progr
                 (∀ (w : ℕ), Ix.Cert.MultiStark.DisjointIntervals (ivlsOf w)) →
                   (∀ (w : ℕ),
                       ∑ x, (List.filter (fun e => decide (e.2.length = w ∧ e.1 = x)) rom.entries).length + 1 <
-                        CertiFri.P3.Goldilocks.order) →
+                        Cryptix.CertiFRI.P3.Goldilocks.order) →
                     (∀ (w : ℕ) (x : Ix.Cert.MultiStark.Fp),
                         ↑(List.filter (fun e => decide (e.2.length = w ∧ e.1 = x)) rom.entries).length -
                               ↑(List.filter (fun e => decide (e.2.length = w ∧ e.1 = x - 1)) rom.entries).length +
@@ -341,7 +341,7 @@ info: @Ix.Cert.MultiStarkRefinement.prepared_obs_of_extracted_trace : ∀ {progr
                                                     decide
                                                       ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim c))
                                                   root (Aiur.Optimized.Grouping.activeRules inspected)).length <
-                                              CertiFri.P3.Goldilocks.order →
+                                              Cryptix.CertiFRI.P3.Goldilocks.order →
                                             ∀
                                               (provWeight :
                                                 Aiur.Circuit.RuleClaims (Aiur.Circuit.Message Ix.Cert.MultiStark.Fp) →
@@ -421,7 +421,7 @@ info: @Ix.Cert.MultiStarkRefinement.recursive_step_to_ixvm_circuit_sound : ∀
                     (∀ (w : ℕ), Ix.Cert.MultiStark.DisjointIntervals (ivlsOf w)) →
                       (∀ (w : ℕ),
                           ∑ x, (List.filter (fun e => decide (e.2.length = w ∧ e.1 = x)) rom.entries).length + 1 <
-                            CertiFri.P3.Goldilocks.order) →
+                            Cryptix.CertiFRI.P3.Goldilocks.order) →
                         (∀ (w : ℕ) (x : Ix.Cert.MultiStark.Fp),
                             ↑(List.filter (fun e => decide (e.2.length = w ∧ e.1 = x)) rom.entries).length -
                                   ↑(List.filter (fun e => decide (e.2.length = w ∧ e.1 = x - 1)) rom.entries).length +
@@ -452,7 +452,7 @@ info: @Ix.Cert.MultiStarkRefinement.recursive_step_to_ixvm_circuit_sound : ∀
                                                           ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim
                                                             c))
                                                       root (Aiur.Optimized.Grouping.activeRules inspected)).length <
-                                                  CertiFri.P3.Goldilocks.order →
+                                                  Cryptix.CertiFRI.P3.Goldilocks.order →
                                                 ∀
                                                   (provWeight :
                                                     Aiur.Circuit.RuleClaims (Aiur.Circuit.Message IxVM_A.F) →

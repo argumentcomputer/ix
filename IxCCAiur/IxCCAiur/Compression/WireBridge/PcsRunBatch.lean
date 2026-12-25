@@ -15,14 +15,14 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-- What one shard needs beyond the mirror's acceptance, with `PcsRun` replaced: the conjuncts of
 `ShardChecks` other than `run`, the runnable checks of `pcs_of_mirror` and the agreement props,
 for the mirror's challenger input `input`, point `z0m` and claimed values `pins` of the shard. -/
 structure ShardChecksM (m : SysKey) (sys : System Goldilocks Digest) (p : StarkWire.ShardProof)
     (P : Wire.ShardProof) (pinsA : Array (Array GoldilocksExt3)) (z0 : GoldilocksExt3)
-    (s : CertiFri.P3.ChallengerState) (shard : Nat) (minput : ByteList) (z0m : ExtGl)
+    (s : Cryptix.CertiFRI.P3.ChallengerState) (shard : Nat) (minput : ByteList) (z0m : ExtGl)
     (pins : ExtGlListList) : Prop where
   bufSize : (challenger3V6Batch.observeAll (challenger3V6Batch.observe s (observeNat shard))
     (secondMessage P)).input.size ≤ 1024 * 2 ^ 64

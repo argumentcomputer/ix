@@ -61,10 +61,10 @@ open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionI
 open Ix.Cert.Aggr.RecursionDeployed Ix.Cert.Aggr.RecursionConsumer Ix.Cert.Aggr.RecursionPcdIx
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStarkRefinement
 open Ix.Cert.IxVMBridge (IxVMLink ClaimsFor Digest8 Consumer2)
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec.Stark
-open CertiFri.P3 CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-  CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.Wire CertiFri.P3.GoldilocksExt3
-open CertiFri.Stark (Profile System)
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+  Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.GoldilocksExt3
+open Cryptix.CertiFRI.Stark (Profile System)
 
 /-! ## Generic facts about the knowledge form -/
 
@@ -653,7 +653,7 @@ theorem ix_aggregation_consumer_sound_pcd_depth {vkA vkV : ByteArray} {kA kV : K
     (L : IxVMLink kV sysV TV idx) (s₀ : Digest) :
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -757,12 +757,12 @@ theorem entryClaimOk_of_accepted {P : Profile} {G : DomainSep.KeyedInput → Dig
     {n : ByteNode} {msgs : ByteArray} {idx : ℕ} {c : Array Goldilocks}
     {ws : List Ix.Cert.MultiStark.Fp}
     (hacc : P.verifyBytesPinnedOf G n.1 n.2.1 msgs n.2.2 = true)
-    (hc : CertiFri.P3.Wire.decodeClaims n.2.1 = some #[c])
+    (hc : Cryptix.CertiFRI.P3.Wire.decodeClaims n.2.1 = some #[c])
     (hw : c.toList.map Ix.Cert.MultiStark.baseToFp =
       (1 : Ix.Cert.MultiStark.Fp) :: (idx : Ix.Cert.MultiStark.Fp) :: ws)
     (hlen : ws.length = 16) : entryClaimOk idx n = true := by
   obtain ⟨-, -, _, _, expected, _, pb, -, -, -, hc', -, hb, -, -, hcl, -, -⟩ :=
-    CertiFri.Stark.Profile.verifyBytesPinnedOf_accepts hacc
+    Cryptix.CertiFRI.Stark.Profile.verifyBytesPinnedOf_accepts hacc
   have hpb : pinnedBatchOf n.2.2 = pb := by simp [pinnedBatchOf, hb]
   cases hc.symm.trans hc'
   simp [entryClaimOk, hpb, Ix.Cert.IxVMBridge.batchClaimsFp_eq, hcl, hw, hlen]
@@ -1003,7 +1003,7 @@ theorem ix_entry_aggregation_consumer_sound_pcd_depth {vkA vkV : ByteArray} {kA 
     (L : IxVMLink kV sysV TV idx) (s₀ : Digest) :
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier

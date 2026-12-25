@@ -97,14 +97,14 @@ namespace Refine.EndToEnd.OuterRelEp1Claim
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark.FixedIxvmKey (FlatIxvmTables)
-open CertiFri CertiFri.P3 CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.Exec CertiFri.Exec.Stark CertiFri.Stark
-open CertiFri.P3.Encoding (keyedDigest)
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.GoldilocksExt3 CertiFri.P3.VerifyBytesCompactSingle
-open CertiFri.P3.TranscriptSim CertiFri.P3.TightBound
-open CertiFri.P3.VerifyBytesPinnedWeak (fixedCheckWeakOf)
-open CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3.Encoding (keyedDigest)
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.GoldilocksExt3 Cryptix.CertiFRI.P3.VerifyBytesCompactSingle
+open Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedWeak (fixedCheckWeakOf)
+open Cryptix.CertiFRI.P3.Wire
   (Key ZkKey decodeKey encodeKey decodeZkKey encodeZkKey PinnedBatch compactSingleOf)
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.OuterCompact
@@ -571,7 +571,7 @@ private theorem keyWith_check_of_imported {P : Profile} {pre : Preset} {vkBytes 
     (hkc : P.keyChecksPinnedImported pre vkBytes T balance true = true) :
     k.wireOk = true ∧ fixedTraceOk sys T = true := by
   obtain ⟨k', sys', hdec', hsys', hw, -, hT, -, -⟩ :=
-    CertiFri.P3.KeyChecked.keyChecksPinnedImported_spec hkc
+    Cryptix.CertiFRI.P3.KeyChecked.keyChecksPinnedImported_spec hkc
   rw [hdec] at hdec'; cases hdec'
   rw [hsys] at hsys'; cases hsys'
   exact ⟨hw, hT⟩
@@ -2167,9 +2167,9 @@ def Ep1SingleHopRelCombinedConclusion
     Pf.verifyCompactSingleBytesOf keyedDigest vkBytes (ep1OuterClaims claimBytes) compactBytes = true ∧
     outerFixedActiveOk vkBytes compactBytes = true ∧
     outerClaimOkWideWithEntry ep1RecursionEntryIndex (ep1OuterClaims claimBytes)
-      (digestBytes pinnedAggrCVkDigest) (CertiFri.P3.blake3 (ep1Statement claimBytes)) = true ∧
+      (digestBytes pinnedAggrCVkDigest) (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)) = true ∧
     outerClaimOk (ep1OuterClaims claimBytes)
-      (digestBytes pinnedAggrCVkDigest) (CertiFri.P3.blake3 (ep1Statement claimBytes)) = true ∧
+      (digestBytes pinnedAggrCVkDigest) (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)) = true ∧
     ep1Allowed =
       _root_.Aggr.allowedOfDigests
         (_root_.Address.blake3Pure vkV).hash 0
@@ -2554,7 +2554,7 @@ theorem verifyEp1ClaimCompactPinned_relativized_extract_ep1
     ∃ vkBytes claimBytes compactBytes,
       decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
       Blake3.Pure.hash vkBytes = pinnedCompactVkHash ∧
-      CertiFri.P3.Blake3.hash vkBytes = pinnedCompactVkDigest ∧
+      Cryptix.CertiFRI.P3.Blake3.hash vkBytes = pinnedCompactVkDigest ∧
       outerAcceptsStrict false "compact" vkBytes (ep1OuterClaims claimBytes) compactBytes = true ∧
       ep1CompactProfile.verifyCompactSingleBytesOf keyedDigest
         vkBytes (ep1OuterClaims claimBytes) compactBytes = true ∧
@@ -2562,7 +2562,7 @@ theorem verifyEp1ClaimCompactPinned_relativized_extract_ep1
       ep1OuterClaims claimBytes =
         serializeSingleClaimWords ([1, 0]
           ++ digestWords (digestBytes pinnedAggrCVkDigest)
-          ++ digestWords (CertiFri.P3.blake3 (ep1Statement claimBytes))) ∧
+          ++ digestWords (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes))) ∧
       ep1Statement claimBytes =
         ep1StatementWith (fun b => (Blake3.Pure.hash b).val) ep1Allowed 0 claimBytes ∧
       (∀ (ctx : Ix.ClaimContext) (root : _root_.Address) (asm : Option _root_.Address),
@@ -2678,7 +2678,7 @@ theorem verifyEp1ClaimBalancedPinned_relativized_extract_ep1
     ∃ vkBytes claimBytes compactBytes,
       decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
       Blake3.Pure.hash vkBytes = pinnedBalancedVkHash ∧
-      CertiFri.P3.Blake3.hash vkBytes = pinnedBalancedVkDigest ∧
+      Cryptix.CertiFRI.P3.Blake3.hash vkBytes = pinnedBalancedVkDigest ∧
       outerAcceptsStrict false "balanced" vkBytes (ep1OuterClaims claimBytes) compactBytes = true ∧
       ep1BalancedProfile.verifyCompactSingleBytesOf keyedDigest
         vkBytes (ep1OuterClaims claimBytes) compactBytes = true ∧
@@ -2686,7 +2686,7 @@ theorem verifyEp1ClaimBalancedPinned_relativized_extract_ep1
       ep1OuterClaims claimBytes =
         serializeSingleClaimWords ([1, 0]
           ++ digestWords (digestBytes pinnedAggrCVkDigest)
-          ++ digestWords (CertiFri.P3.blake3 (ep1Statement claimBytes))) ∧
+          ++ digestWords (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes))) ∧
       ep1Statement claimBytes =
         ep1StatementWith (fun b => (Blake3.Pure.hash b).val) ep1Allowed 0 claimBytes ∧
       (∀ (ctx : Ix.ClaimContext) (root : _root_.Address) (asm : Option _root_.Address),
@@ -2813,9 +2813,9 @@ theorem pinnedMultiHopExtractedChainValid_ep1_spec
     (hValid : PinnedMultiHopExtractedChainValid midVk pins preparedA argsOf execChildren kA kV
       ep1Tiling2VkDig (ep1Tiling2HopClaims claimBytes) InnerFails Valid ch n₀ d l) :
     HopChainValid ep1Tiling2HopPins (digestBytes pinnedAggrCVkDigest)
-      (CertiFri.P3.blake3 (ep1Statement claimBytes))
+      (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes))
       (digestBytes ep1Tiling2Hop3VkDigest)
-      (CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes (Fin.last 3))) ∧
+      (Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes (Fin.last 3))) ∧
     ∃ rootInner : ByteNode,
       nodeAt ch l n₀ [0, 0, 0, 0] = some (.inner rootInner) ∧
       Valid l (.inner rootInner) ∧
@@ -3246,7 +3246,7 @@ def Ep1Tiling2RelCombinedConclusion
     outerClaimOkTiling2Checked ep1Tiling2TerminalSpec true (List.ofFn pins)
       (ep1Tiling2OuterClaims claimBytes)
       (_root_.Address.blake3Pure (encodeKey kA)).hash
-      (CertiFri.P3.blake3 (ep1Statement claimBytes)) = true ∧
+      (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)) = true ∧
     ep1Allowed =
       _root_.Aggr.allowedOfDigests
         (_root_.Address.blake3Pure vkV).hash 0
@@ -3606,7 +3606,7 @@ theorem verifyEp1ClaimTiling2CompactPinned_relativized_extract_ep1
     ∃ vkBytes claimBytes compactBytes,
       decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
       Blake3.Pure.hash vkBytes = pinnedTiling2CompactVkHash ∧
-      CertiFri.P3.Blake3.hash vkBytes = pinnedTiling2CompactVkDigest ∧
+      Cryptix.CertiFRI.P3.Blake3.hash vkBytes = pinnedTiling2CompactVkDigest ∧
       outerAcceptsStrict false "compact-lb5" vkBytes
         (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
       ep1CompactLb5ProfileStrict.verifyCompactSingleBytesOf keyedDigest
@@ -3615,7 +3615,7 @@ theorem verifyEp1ClaimTiling2CompactPinned_relativized_extract_ep1
       outerClaimOkTiling2Checked ep1Tiling2TerminalSpec true ep1Tiling2HopPins
         (ep1Tiling2OuterClaims claimBytes)
         (digestBytes pinnedAggrCVkDigest)
-        (CertiFri.P3.blake3 (ep1Statement claimBytes)) = true ∧
+        (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)) = true ∧
       TerminalOuterSoundBits124 "compact-lb5" vkBytes
         (ep1Tiling2OuterClaims claimBytes) compactBytes ∧
       (∀ (hΩ : Ix.Kernel.VSet.OmegaUniverses.{0})
@@ -3711,7 +3711,7 @@ theorem verifyEp1ClaimTiling2BalancedPinned_relativized_extract_ep1
     ∃ vkBytes claimBytes compactBytes,
       decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
       Blake3.Pure.hash vkBytes = pinnedTiling2BalancedVkHash ∧
-      CertiFri.P3.Blake3.hash vkBytes = pinnedTiling2BalancedVkDigest ∧
+      Cryptix.CertiFRI.P3.Blake3.hash vkBytes = pinnedTiling2BalancedVkDigest ∧
       outerAcceptsStrict false "balanced-lb5" vkBytes
         (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
       ep1BalancedLb5ProfileStrict.verifyCompactSingleBytesOf keyedDigest
@@ -3720,7 +3720,7 @@ theorem verifyEp1ClaimTiling2BalancedPinned_relativized_extract_ep1
       outerClaimOkTiling2Checked ep1Tiling2TerminalSpec true ep1Tiling2HopPins
         (ep1Tiling2OuterClaims claimBytes)
         (digestBytes pinnedAggrCVkDigest)
-        (CertiFri.P3.blake3 (ep1Statement claimBytes)) = true ∧
+        (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)) = true ∧
       TerminalOuterSoundBits124 "balanced-lb5" vkBytes
         (ep1Tiling2OuterClaims claimBytes) compactBytes ∧
       (∀ (hΩ : Ix.Kernel.VSet.OmegaUniverses.{0})
@@ -4020,7 +4020,7 @@ theorem verifyEp1ClaimTiling2CompactPinned_deployed_4hop_relativized_extract_ep1
     ∃ vkBytes claimBytes compactBytes,
       decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
       Blake3.Pure.hash vkBytes = pinnedTiling2CompactVkHash ∧
-      CertiFri.P3.Blake3.hash vkBytes = pinnedTiling2CompactVkDigest ∧
+      Cryptix.CertiFRI.P3.Blake3.hash vkBytes = pinnedTiling2CompactVkDigest ∧
       Ep1Tiling2DeployedShapeMatches ∧
       outerAcceptsStrict false "compact-lb5" vkBytes
         (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
@@ -4030,7 +4030,7 @@ theorem verifyEp1ClaimTiling2CompactPinned_deployed_4hop_relativized_extract_ep1
       outerClaimOkTiling2Checked ep1Tiling2TerminalSpec true ep1Tiling2HopPins
         (ep1Tiling2OuterClaims claimBytes)
         (digestBytes pinnedAggrCVkDigest)
-        (CertiFri.P3.blake3 (ep1Statement claimBytes)) = true ∧
+        (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)) = true ∧
       TerminalOuterSoundBits124 "compact-lb5" vkBytes
         (ep1Tiling2OuterClaims claimBytes) compactBytes ∧
       (∀ (hΩ : Ix.Kernel.VSet.OmegaUniverses.{0})
@@ -4128,7 +4128,7 @@ theorem verifyEp1ClaimTiling2BalancedPinned_deployed_4hop_relativized_extract_ep
     ∃ vkBytes claimBytes compactBytes,
       decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
       Blake3.Pure.hash vkBytes = pinnedTiling2BalancedVkHash ∧
-      CertiFri.P3.Blake3.hash vkBytes = pinnedTiling2BalancedVkDigest ∧
+      Cryptix.CertiFRI.P3.Blake3.hash vkBytes = pinnedTiling2BalancedVkDigest ∧
       Ep1Tiling2DeployedShapeMatches ∧
       outerAcceptsStrict false "balanced-lb5" vkBytes
         (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
@@ -4138,7 +4138,7 @@ theorem verifyEp1ClaimTiling2BalancedPinned_deployed_4hop_relativized_extract_ep
       outerClaimOkTiling2Checked ep1Tiling2TerminalSpec true ep1Tiling2HopPins
         (ep1Tiling2OuterClaims claimBytes)
         (digestBytes pinnedAggrCVkDigest)
-        (CertiFri.P3.blake3 (ep1Statement claimBytes)) = true ∧
+        (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)) = true ∧
       TerminalOuterSoundBits124 "balanced-lb5" vkBytes
         (ep1Tiling2OuterClaims claimBytes) compactBytes ∧
       (∀ (hΩ : Ix.Kernel.VSet.OmegaUniverses.{0})
@@ -4724,9 +4724,9 @@ theorem ep1_relativized_rejects_wrong_claim_4hop
       (∃ i : Fin 4,
         Blake3CollisionAt
           (compressWrapStatementDomain ++ ep1Tiling2VkDig i ++
-            CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes₁ i))
+            Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes₁ i))
           (compressWrapStatementDomain ++ ep1Tiling2VkDig i ++
-            CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes₂ i)) ∨
+            Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes₂ i)) ∨
         Blake3CollisionAt
           (ep1Tiling2HopClaims claimBytes₁ i)
           (ep1Tiling2HopClaims claimBytes₂ i)) ∨
@@ -4746,7 +4746,7 @@ section NarrowShrinkRelativized
 open CompressWrapPureG (ByteOracleFn verifyRootBytesG verifyMultiStarkProofPureG)
 open CompressWrapPure (rowsBudgetOfPreset)
 open WireBridge (ofBytes rootCanonicalScheduleOk)
-open CertiFri.P3.Wire (encodeKey_of_decodeKey)
+open Cryptix.CertiFRI.P3.Wire (encodeKey_of_decodeKey)
 open CallsLogBase (oracleTraceToLog verifyRootBytesGWithLog)
 open Oracle.ObsFnGBridge (ObsFnV6 V6Entry)
 open Oracle.CallsLogMulti (fixedCheckWithM_complete_of_batchCheck_outcome)
@@ -4760,7 +4760,7 @@ open Ix.Cert.Aggr.MultiStarkAggrPcd (familyGateWeak familyGateWeak_eq_true_iff)
 open Ix.Cert.Aggr.RecursionPinned (twoKeySetup familyIdx)
 open Ix.Cert.Aggr.RecursionPcdDepth (entryClaimOk aggrEntryGate aggrEntryGate_eq_true_iff)
 open WireBridgeG.OuterHopWeak (verifyBytesPinnedWeakOf_of_outerRoot_multiG)
-open CertiFri.P3.Wire (decodeBatchPinned)
+open Cryptix.CertiFRI.P3.Wire (decodeBatchPinned)
 open Refine.EndToEnd.MultiHopRelExtract (midHopGate midHopGate_eq_true_iff)
 
 /-- **Deterministic zero-rewinding `verifyM` completeness from `CallsLogged`:** if `T` is logged

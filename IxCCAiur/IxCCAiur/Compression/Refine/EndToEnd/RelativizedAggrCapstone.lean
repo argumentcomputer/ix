@@ -109,15 +109,15 @@ namespace Refine.EndToEnd.RelativizedAggrCapstone
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark.FixedIxvmKey (FlatIxvmTables aggregateProgramWithIxvmKey aggregateProgramWithIxvmKeyPure)
-open CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.Exec.Stark (FixedTrace fixedRootQueries)
-open CertiFri.Stark (Profile System BatchPreamble)
-open CertiFri.P3 (Digest DomainSep)
-open CertiFri.P3.ByteOracle (ByteAns)
-open CertiFri.P3.ByteLink (ComputesByteVerifier)
-open CertiFri.P3.GoldilocksExt3 (starkModel)
-open CertiFri.P3.VerifyBytesPinnedWeak (fixedCheckWeakOf)
-open CertiFri.P3.Wire (Key PinnedBatch decodeKey encodeKey encodeKey_of_decodeKey)
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.Exec.Stark (FixedTrace fixedRootQueries)
+open Cryptix.CertiFRI.Stark (Profile System BatchPreamble)
+open Cryptix.CertiFRI.P3 (Digest DomainSep)
+open Cryptix.CertiFRI.P3.ByteOracle (ByteAns)
+open Cryptix.CertiFRI.P3.ByteLink (ComputesByteVerifier)
+open Cryptix.CertiFRI.P3.GoldilocksExt3 (starkModel)
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedWeak (fixedCheckWeakOf)
+open Cryptix.CertiFRI.P3.Wire (Key PinnedBatch decodeKey encodeKey encodeKey_of_decodeKey)
 open Ix.Cert.MultiStark (Fp MAX_BATCH_ROWS)
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.MultiStark.Pinned (aiurProfile proofMessagesBytes keyOk keyHasUnsegmentedRom)
@@ -183,8 +183,8 @@ universe u
 /-- `FixedCheckM.twoKeyEntryRecSystemWeakM` is definitionally the `aggrEntryGate`-gated
 `MultiStarkAggrPcd.twoKeyRecSystemWeak` backed by `computesByteVerifier_fixedCheckWeakM`. -/
 theorem twoKeyEntryRecSystemWeakM_eq_gate (PA PV : Profile) (kA kV : Key)
-    (msgsOf : ByteArray → ByteArray) (sysA sysV : System CertiFri.P3.Goldilocks Digest)
-    (TA TV : FixedTrace CertiFri.P3.Goldilocks) (idxA : ℕ)
+    (msgsOf : ByteArray → ByteArray) (sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest)
+    (TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks) (idxA : ℕ)
     (children : Log ByteAns → ByteNode → List ByteNode)
     (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns) :
     twoKeyEntryRecSystemWeakM PA PV kA kV msgsOf sysA sysV TA TV idxA children calls =
@@ -198,8 +198,8 @@ theorem twoKeyEntryRecSystemWeakM_eq_gate (PA PV : Profile) (kA kV : Key)
 `Ix.Cert.Aggr.EntryGatedWeak.twoKeyEntryRecSystemWeak` instantiated with
 `computesByteVerifier_fixedCheckWeakM`. -/
 theorem twoKeyEntryRecSystemWeakM_eq_entryGated (PA PV : Profile) (kA kV : Key)
-    (msgsOf : ByteArray → ByteArray) (sysA sysV : System CertiFri.P3.Goldilocks Digest)
-    (TA TV : FixedTrace CertiFri.P3.Goldilocks) (idxA : ℕ)
+    (msgsOf : ByteArray → ByteArray) (sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest)
+    (TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks) (idxA : ℕ)
     (children : Log ByteAns → ByteNode → List ByteNode)
     (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns) :
     twoKeyEntryRecSystemWeakM PA PV kA kV msgsOf sysA sysV TA TV idxA children calls =
@@ -213,8 +213,8 @@ theorem twoKeyEntryRecSystemWeakM_eq_entryGated (PA PV : Profile) (kA kV : Key)
 `Ix.Cert.Aggr.RelativizedRom.twoKeyEntryRecSystemWeak` instantiated with
 `computesByteVerifier_fixedCheckWeakM`. -/
 theorem twoKeyEntryRecSystemWeakM_eq_relativizedRom (PA PV : Profile) (kA kV : Key)
-    (msgsOf : ByteArray → ByteArray) (sysA sysV : System CertiFri.P3.Goldilocks Digest)
-    (TA TV : FixedTrace CertiFri.P3.Goldilocks) (idxA : ℕ)
+    (msgsOf : ByteArray → ByteArray) (sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest)
+    (TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks) (idxA : ℕ)
     (children : Log ByteAns → ByteNode → List ByteNode)
     (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns) :
     twoKeyEntryRecSystemWeakM PA PV kA kV msgsOf sysA sysV TA TV idxA children calls =
@@ -236,8 +236,8 @@ private theorem pruneLeaves_eq_of_not_aggr {kA kV : Key}
 /-- Concrete fixed-key weak selector backed by `computesByteVerifier_fixedCheckWeakM`
 (no existential verifier witness). -/
 noncomputable def fixedWeakSelectorM {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -255,8 +255,8 @@ noncomputable def fixedWeakSelectorM {s : Generic.Source Fp} {kb vkA : ByteArray
 /-- `pruneLeaves` at `IsVmNode` leaves `FixedWeakSelector.children` unchanged because every
 non-aggregation node maps to `[]`. -/
 theorem fixedWeakSelector_pruneLeaves {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {NA NV : Nat}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {NA NV : Nat}
     {vA vV : Digest × PinnedBatch → OracleComp ByteAns Bool}
     {hvA : ComputesByteVerifier
       (fixedCheckWeakOf (aiurProfile kA) kA (sysA.withFixedCommit default) TA) NA vA}
@@ -270,8 +270,8 @@ theorem fixedWeakSelector_pruneLeaves {s : Generic.Source Fp} {kb vkA : ByteArra
 
 /-- `AcceptedSound` for the concrete fixed-key `twoKeyEntryRecSystemWeakM` (at `MAX_BATCH_ROWS`). -/
 theorem acceptedSound_fixed_weakM {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -295,8 +295,8 @@ theorem acceptedSound_fixed_weakM {s : Generic.Source Fp} {kb vkA : ByteArray}
 /-- `AcceptedSound` for the concrete fixed-key `twoKeyEntryRecSystemWeakM` with static retention
 discharged (`FixedInnerWitnessedRetained`). -/
 theorem acceptedSound_fixed_weakM_retained {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -321,8 +321,8 @@ theorem acceptedSound_fixed_weakM_retained {s : Generic.Source Fp} {kb vkA : Byt
 /-- `AcceptedSound` for the concrete fixed-key `twoKeyEntryRecSystemWeakM` targeting
 `RecursionPcdIx.VmChildStatement`. -/
 theorem acceptedSound_fixed_weakM_vmChildStatement {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -345,8 +345,8 @@ theorem acceptedSound_fixed_weakM_vmChildStatement {s : Generic.Source Fp} {kb v
 /-- `AcceptedSound` for the concrete fixed-key `twoKeyEntryRecSystemWeakM` targeting
 `CompiledIxVMAggrE2E.VmChildStatementWithCap (2 ^ 39)`. -/
 theorem acceptedSound_fixed_weakM_compiledCap {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -370,8 +370,8 @@ theorem acceptedSound_fixed_weakM_compiledCap {s : Generic.Source Fp} {kb vkA : 
 /-- Concrete generic (envelope-based / dynamic-key) weak selector backed by
 `computesByteVerifier_fixedCheckWeakM` (no existential verifier witness). -/
 noncomputable def genericWeakSelectorM {source : Generic.Source Fp} {entry : String}
-    {vkA : ByteArray} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {idxA : Nat}
+    {vkA : ByteArray} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {idxA : Nat}
     (hdecA : decodeKey vkA = some kA)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
     (hsA : kA.toPinnedSystem = some sysA)
@@ -389,8 +389,8 @@ noncomputable def genericWeakSelectorM {source : Generic.Source Fp} {entry : Str
 
 /-- `AcceptedSound` for the concrete generic `twoKeyEntryRecSystemWeakM` (at `MAX_BATCH_ROWS`). -/
 theorem acceptedSound_generic_weakM {source : Generic.Source Fp} {entry : String}
-    {vkA vkV : ByteArray} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {idxA idxV : Nat}
+    {vkA vkV : ByteArray} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {idxA idxV : Nat}
     (hdecA : decodeKey vkA = some kA)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
     (hsA : kA.toPinnedSystem = some sysA)
@@ -417,8 +417,8 @@ theorem acceptedSound_generic_weakM {source : Generic.Source Fp} {entry : String
 /-- `AcceptedSound` for the concrete generic `twoKeyEntryRecSystemWeakM` targeting
 `RecursionPcdIx.VmChildStatement`. -/
 theorem acceptedSound_generic_weakM_vmChildStatement {source : Generic.Source Fp} {entry : String}
-    {vkA vkV : ByteArray} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {idxA idxV : Nat}
+    {vkA vkV : ByteArray} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {idxA idxV : Nat}
     (hdecA : decodeKey vkA = some kA)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
     (hsA : kA.toPinnedSystem = some sysA)
@@ -444,8 +444,8 @@ theorem acceptedSound_generic_weakM_vmChildStatement {source : Generic.Source Fp
 /-- `AcceptedSound` for the concrete generic `twoKeyEntryRecSystemWeakM` targeting
 `CompiledIxVMAggrE2E.VmChildStatementWithCap (2 ^ 39)`. -/
 theorem acceptedSound_generic_weakM_compiledCap {source : Generic.Source Fp} {entry : String}
-    {vkA vkV : ByteArray} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {idxA idxV : Nat}
+    {vkA vkV : ByteArray} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {idxA idxV : Nat}
     (hdecA : decodeKey vkA = some kA)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
     (hsA : kA.toPinnedSystem = some sysA)
@@ -470,8 +470,8 @@ theorem acceptedSound_generic_weakM_compiledCap {source : Generic.Source Fp} {en
     hdecA hchkA hsA linkA unitA hEntry hdecV hchkV hsV calls
 
 private theorem exists_nodeStepRel_of_fixedWeak {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -503,8 +503,8 @@ private theorem exists_nodeStepRel_of_fixedWeak {s : Generic.Source Fp} {kb vkA 
 /-- Relation-preserving `StepMapRel` extracted directly from `fixedWeakSelectorM` under
 `StaticPolicyRel`, sharing exact domain and `(ad, od, cs)` fields with `sel.read`. -/
 noncomputable def fixedWeakReadRel {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -517,8 +517,8 @@ noncomputable def fixedWeakReadRel {s : Generic.Source Fp} {kb vkA : ByteArray}
 /-- Every `some sr` entry in `fixedWeakReadRel` matches `fixedWeakSelectorM.read` on `(ad, od, cs)`
 and witnesses `VerifiedNodeWeak` in the concrete `FixedCheckM` verifier at the same log `l`. -/
 theorem fixedWeakReadRel_eq_some {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -539,8 +539,8 @@ theorem fixedWeakReadRel_eq_some {s : Generic.Source Fp} {kb vkA : ByteArray}
 
 /-- Domain equivalence between `fixedWeakReadRel` and `fixedWeakSelectorM.read`. -/
 theorem fixedWeakReadRel_isSome_iff {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -559,8 +559,8 @@ A downstream oracle-relativization module (such as `Oracle/RelativizedAggr.lean`
 value of this type and instantiates any fixed-key or generic capstone in a single call. -/
 structure RelativizedAggrObligation
     (vkA vkV : ByteArray) (kA kV : Key)
-    (TA TV : FixedTrace CertiFri.P3.Goldilocks)
-    (sysA sysV : System CertiFri.P3.Goldilocks Digest)
+    (TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks)
+    (sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest)
     (idxA : ℕ)
     (children : Digest × Digest → Log ByteAns → ByteNode → List ByteNode) : Type where
   /-- Arbitrary anchor digest passed to CertiFRI's tight simultaneous extractor. -/
@@ -588,8 +588,8 @@ structure RelativizedAggrObligation
 
 /-- Two-key fixed-trace root setup computation of `ob`. -/
 noncomputable abbrev RelativizedAggrObligation.setup {vkA vkV : ByteArray} {kA kV : Key}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks}
-    {sysA sysV : System CertiFri.P3.Goldilocks Digest} {idxA : ℕ}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks}
+    {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest} {idxA : ℕ}
     {children : Digest × Digest → Log ByteAns → ByteNode → List ByteNode}
     (_ob : RelativizedAggrObligation vkA vkV kA kV TA TV sysA sysV idxA children) :
     OracleComp ByteAns (Digest × Digest) :=
@@ -597,8 +597,8 @@ noncomputable abbrev RelativizedAggrObligation.setup {vkA vkV : ByteArray} {kA k
 
 /-- Total fixed-trace root-hashing query count `NS` of `ob.setup`. -/
 noncomputable abbrev RelativizedAggrObligation.setupQueries {vkA vkV : ByteArray} {kA kV : Key}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks}
-    {sysA sysV : System CertiFri.P3.Goldilocks Digest} {idxA : ℕ}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks}
+    {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest} {idxA : ℕ}
     {children : Digest × Digest → Log ByteAns → ByteNode → List ByteNode}
     (_ob : RelativizedAggrObligation vkA vkV kA kV TA TV sysA sysV idxA children) : ℕ :=
   fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
@@ -606,8 +606,8 @@ noncomputable abbrev RelativizedAggrObligation.setupQueries {vkA vkV : ByteArray
 
 /-- Entry-gated concrete `RomVerifier` of `ob` (independent of the setup output `k`). -/
 noncomputable abbrev RelativizedAggrObligation.verifier {vkA vkV : ByteArray} {kA kV : Key}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks}
-    {sysA sysV : System CertiFri.P3.Goldilocks Digest} {idxA : ℕ}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks}
+    {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest} {idxA : ℕ}
     {children : Digest × Digest → Log ByteAns → ByteNode → List ByteNode}
     (_ob : RelativizedAggrObligation vkA vkV kA kV TA TV sysA sysV idxA children) :
     RomVerifier ByteAns ByteNode :=
@@ -617,8 +617,8 @@ noncomputable abbrev RelativizedAggrObligation.verifier {vkA vkV : ByteArray} {k
 
 /-- Setup-indexed concrete `RecSystem` family of `ob`. -/
 noncomputable abbrev RelativizedAggrObligation.recSystem {vkA vkV : ByteArray} {kA kV : Key}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks}
-    {sysA sysV : System CertiFri.P3.Goldilocks Digest} {idxA : ℕ}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks}
+    {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest} {idxA : ℕ}
     {children : Digest × Digest → Log ByteAns → ByteNode → List ByteNode}
     (ob : RelativizedAggrObligation vkA vkV kA kV TA TV sysA sysV idxA children)
     (k : Digest × Digest) : RecSystem ByteAns ByteNode :=
@@ -628,8 +628,8 @@ noncomputable abbrev RelativizedAggrObligation.recSystem {vkA vkV : ByteArray} {
 
 /-- Build a `RelativizedAggrObligation` from setup-independent `children` and `calls`. -/
 def RelativizedAggrObligation.ofConst {vkA vkV : ByteArray} {kA kV : Key}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks}
-    {sysA sysV : System CertiFri.P3.Goldilocks Digest} {idxA : ℕ}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks}
+    {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest} {idxA : ℕ}
     {children : Log ByteAns → ByteNode → List ByteNode}
     (s₀ : Digest) (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns)
     (decA : decodeKey vkA = some kA)
@@ -658,8 +658,8 @@ def RelativizedAggrObligation.ofConst {vkA vkV : ByteArray} {kA kV : Key}
 branching-factor loss). -/
 theorem fixed_aggr_relativizedAfter_pcd_bits_123
     {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -738,8 +738,8 @@ theorem fixed_aggr_relativizedAfter_pcd_bits_123
 /-- **Fixed-key 123-bit post-setup relativized-ROM PCD capstone (logged form, no `+ 1 / 2 ^ 256`).** -/
 theorem fixed_aggr_relativizedAfter_pcd_logged_bits_123
     {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -815,8 +815,8 @@ theorem fixed_aggr_relativizedAfter_pcd_logged_bits_123
 `RelativizedAggrObligation`. -/
 theorem fixed_aggr_relativizedAfter_of_obligation
     {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -857,8 +857,8 @@ theorem fixed_aggr_relativizedAfter_of_obligation
 `RelativizedAggrObligation`. -/
 theorem fixed_aggr_relativizedAfter_logged_of_obligation
     {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -897,8 +897,8 @@ theorem fixed_aggr_relativizedAfter_logged_of_obligation
 theorem generic_aggr_relativizedAfter_pcd_bits_123
     {source : Generic.Source Fp} {entry : String}
     {vkA vkV : ByteArray} {kA kV : Key}
-    {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {idxA idxV : ℕ}
+    {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {idxA idxV : ℕ}
     (hdecA : decodeKey vkA = some kA)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
     (hsA : kA.toPinnedSystem = some sysA)
@@ -985,8 +985,8 @@ theorem generic_aggr_relativizedAfter_pcd_bits_123
 theorem generic_aggr_relativizedAfter_pcd_logged_bits_123
     {source : Generic.Source Fp} {entry : String}
     {vkA vkV : ByteArray} {kA kV : Key}
-    {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {idxA idxV : ℕ}
+    {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {idxA idxV : ℕ}
     (hdecA : decodeKey vkA = some kA)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
     (hsA : kA.toPinnedSystem = some sysA)
@@ -1070,8 +1070,8 @@ theorem generic_aggr_relativizedAfter_pcd_logged_bits_123
 theorem generic_aggr_relativizedAfter_of_obligation
     {source : Generic.Source Fp} {entry : String}
     {vkA vkV : ByteArray} {kA kV : Key}
-    {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {idxA idxV : ℕ}
+    {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {idxA idxV : ℕ}
     (hdecA : decodeKey vkA = some kA)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
     (hsA : kA.toPinnedSystem = some sysA)
@@ -1124,7 +1124,7 @@ theorem fixed_aggr_relativizedAfter_rootChecks_adapter
     {id : String → Except String Nat}
     {cert : CompiledCertOf prep.environment.source "MultiStark::ix_aggr" id}
     {tbl : FlatIxvmTables} {kA kV : Key}
-    {sysV : System CertiFri.P3.Goldilocks Digest} {TV : FixedTrace CertiFri.P3.Goldilocks}
+    {sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest} {TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks}
     {rootA rootV : Digest} {idxA idxV : ℕ} {blob : List UInt8}
     (hprog : aggregateProgramWithIxvmKey kb = .ok prog)
     (hprep : Aiur.Modules.prepareWithKey ZMod.val prog ["MultiStark::ix_aggr"] = .ok prep)
@@ -1149,7 +1149,7 @@ theorem fixed_aggr_relativizedAfter_rootChecks_adapter
     (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary kb TV false true = true)
     (hsV : kV.toPinnedSystem = some sysV)
     (s₀ : Digest) :
-    ∃ (sysA : System CertiFri.P3.Goldilocks Digest)
+    ∃ (sysA : System Cryptix.CertiFRI.P3.Goldilocks Digest)
       (hsA : kA.toPinnedSystem = some sysA),
       let TA := Ix.Cert.MultiStark.FixedTables.fixedTrace sysA
         (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
@@ -1219,7 +1219,7 @@ theorem fixed_aggr_relativizedAfter_fromCompiled_adapter
     {id : String → Except String Nat}
     {cert : CompiledCertOf prep.environment.source "MultiStark::ix_aggr" id}
     {tbl : FlatIxvmTables} {kA kV : Key}
-    {sysA sysV : System CertiFri.P3.Goldilocks Digest} {TV : FixedTrace CertiFri.P3.Goldilocks}
+    {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest} {TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks}
     {rootA rootV : Digest} {idxA idxV : ℕ} {blob : List UInt8}
     (hprog : aggregateProgramWithIxvmKey kb = .ok prog)
     (hprep : Aiur.Modules.prepareWithKey ZMod.val prog ["MultiStark::ix_aggr"] = .ok prep)
@@ -1728,8 +1728,8 @@ private theorem decodeAllowed_of_len80 {bs : List UInt8} (h : bs.length = 80) :
   simp [baOf_size, h]
 
 private theorem fixedWeakSelector_read_obs {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -1791,8 +1791,8 @@ uses `encodeAllowed rootAllowed` and every non-root reachable node at depth `≤
 `kind = 1` recursive node with `keyDigest m.1.data.toList = keyDigest vkA.data.toList` (so
 `m.1 = vkA` up to a 2-element BLAKE3 collision) and `BoundClaim idxA m (keyDigest blob) _`. -/
 theorem allowedTree_of_fixedNodeAt {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -2009,8 +2009,8 @@ the root carries `BoundClaim idxA n₀ (keyDigest blob) od₀` yet fails to yiel
 `AllowedAggrTree` satisfying `Ix.Cert.Aggr.AllowedNonMixingOutcome` (and leaf/recursive key
 homogeneity at depth `≤ d` whenever `findAllowedCollision = none`). -/
 def FixedNonMixingFails {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -2041,8 +2041,8 @@ def FixedNonMixingFails {s : Generic.Source Fp} {kb vkA : ByteArray}
             (m.1 = vkA ∨ Collision [ofBytes m.1.data.toList, ofBytes vkA.data.toList])))))
 
 private theorem not_fixedNonMixingFails_of_valid {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -2079,8 +2079,8 @@ every `kind = 1` node uses `encodeAllowed rootAllowed`, every `kind = 0` leaf us
 and IxVM-C, or `findAllowedCollision` returns a concrete `Blake3.Pure.hash` collision). -/
 theorem fixed_aggr_relativizedAfter_no_mixed_backends
     {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -2127,8 +2127,8 @@ theorem fixed_aggr_relativizedAfter_no_mixed_backends
 /-- Logged twin of `fixed_aggr_relativizedAfter_no_mixed_backends` (no `+ 1 / 2 ^ 256`). -/
 theorem fixed_aggr_relativizedAfter_no_mixed_backends_logged
     {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -2302,8 +2302,8 @@ theorem fixedTraversal_condExtension_of_joinTree_closed {Env : Type u}
 `Ix.Cert.Aggr.aggr_no_mixed_backends_of_allowed`, with explicit `Collision` and `NoZeroMerkleOn`
 escapes and explicit linkage of every trace to `VerifiedNodeWeak` in log `l`. -/
 def FixedTree19Outcome {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -2350,8 +2350,8 @@ def FixedTree19Outcome {s : Generic.Source Fp} {kb vkA : ByteArray}
 
 /-- Failure event for `fixed_aggr_relativizedAfter_tree19_sound_bits_123`. -/
 def FixedTree19Fails {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -2376,8 +2376,8 @@ def FixedTree19Fails {s : Generic.Source Fp} {kb vkA : ByteArray}
     ¬ FixedTree19Outcome (sysV := sysV) (TV := TV) P hchkA hsA linkA sem Valid l n₀ od)
 
 private theorem not_fixedTree19Fails_of_valid {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -2459,8 +2459,8 @@ Combines `twoKeyEntryWeakM_relativized_pcd_afterSetup_bits_123` with
 escapes and zero `ChildKnowledgeAfter`. -/
 theorem fixed_aggr_relativizedAfter_tree19_sound_bits_123
     {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -2519,8 +2519,8 @@ theorem fixed_aggr_relativizedAfter_tree19_sound_bits_123
 /-- Logged twin of `fixed_aggr_relativizedAfter_tree19_sound_bits_123` (no `+ 1 / 2 ^ 256`). -/
 theorem fixed_aggr_relativizedAfter_tree19_sound_logged_bits_123
     {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -2575,8 +2575,8 @@ theorem fixed_aggr_relativizedAfter_tree19_sound_logged_bits_123
 `fixedTraversal_aggrDerivation19_linked_sound_deterministic`, and
 `Ix.Cert.Aggr.aggr_no_mixed_backends_of_allowed`. -/
 def FixedTree19LinkedOutcome {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -2623,8 +2623,8 @@ def FixedTree19LinkedOutcome {s : Generic.Source Fp} {kb vkA : ByteArray}
 
 /-- Failure event for `fixed_aggr_relativizedAfter_tree19_linked_sound_bits_123`. -/
 def FixedTree19LinkedFails {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -2650,8 +2650,8 @@ def FixedTree19LinkedFails {s : Generic.Source Fp} {kb vkA : ByteArray}
     ¬ FixedTree19LinkedOutcome (sysV := sysV) (TV := TV) P hchkA hsA linkA sem Valid l n₀ od)
 
 private theorem not_fixedTree19LinkedFails_of_valid {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -2731,8 +2731,8 @@ private theorem not_fixedTree19LinkedFails_of_valid {s : Generic.Source Fp} {kb 
 form).** Linked twin of `fixed_aggr_relativizedAfter_tree19_sound_bits_123`. -/
 theorem fixed_aggr_relativizedAfter_tree19_linked_sound_bits_123
     {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -2792,8 +2792,8 @@ theorem fixed_aggr_relativizedAfter_tree19_linked_sound_bits_123
 /-- Logged twin of `fixed_aggr_relativizedAfter_tree19_linked_sound_bits_123`. -/
 theorem fixed_aggr_relativizedAfter_tree19_linked_sound_logged_bits_123
     {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -2851,9 +2851,9 @@ theorem fixed_aggr_relativizedAfter_tree19_linked_sound_logged_bits_123
 `CompiledIxVMOuterExtractAuto.compiled_ixvm_leaf_sound_driver_pinned_fused_stream_fromExport_perChip_auto`). -/
 theorem compiledIxVMLeafValidFullVSet_of_leafSound
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
-    {kA kV : Key} {sysV : System CertiFri.P3.Goldilocks Digest}
-    {TV : FixedTrace CertiFri.P3.Goldilocks} {idxV : ℕ}
-    (hLeafSound : ∀ {pre : BatchPreamble CertiFri.P3.Goldilocks Digest} {d : Digest8},
+    {kA kV : Key} {sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {idxV : ℕ}
+    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest8},
       CompiledIxVMAggrE2E.LeafFactsWithCap (2 ^ 39) kV sysV TV idxV d pre →
       @IxCCAiur.IxVM.CompiledChain.IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
         (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d)
@@ -2866,8 +2866,8 @@ theorem compiledIxVMLeafValidFullVSet_of_leafSound
 private theorem fixed_aggr_relativizedAfter_fullVSet_core
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -2875,7 +2875,7 @@ private theorem fixed_aggr_relativizedAfter_fullVSet_core
     (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
     (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary kb TV false true = true)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hLeafSound : ∀ {pre : BatchPreamble CertiFri.P3.Goldilocks Digest} {d : Digest8},
+    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest8},
       CompiledIxVMAggrE2E.LeafFactsWithCap (2 ^ 39) kV sysV TV idxV d pre →
       @IxCCAiur.IxVM.CompiledChain.IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
         (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d)
@@ -2940,8 +2940,8 @@ private theorem fixed_aggr_relativizedAfter_fullVSet_core
 private theorem fixed_aggr_relativizedAfter_fullVSet_logged_core
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -2949,7 +2949,7 @@ private theorem fixed_aggr_relativizedAfter_fullVSet_logged_core
     (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
     (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary kb TV false true = true)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hLeafSound : ∀ {pre : BatchPreamble CertiFri.P3.Goldilocks Digest} {d : Digest8},
+    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest8},
       CompiledIxVMAggrE2E.LeafFactsWithCap (2 ^ 39) kV sysV TV idxV d pre →
       @IxCCAiur.IxVM.CompiledChain.IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
         (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d)
@@ -3014,8 +3014,8 @@ and two-run `Binding + Check` / `Binding + CheckEnv` `no-False`), with explicit
 theorem fixed_aggr_relativizedAfter_vset_no_False_bits_123
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -3023,7 +3023,7 @@ theorem fixed_aggr_relativizedAfter_vset_no_False_bits_123
     (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
     (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary kb TV false true = true)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hLeafSound : ∀ {pre : BatchPreamble CertiFri.P3.Goldilocks Digest} {d : Digest8},
+    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest8},
       CompiledIxVMAggrE2E.LeafFactsWithCap (2 ^ 39) kV sysV TV idxV d pre →
       @IxCCAiur.IxVM.CompiledChain.IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
         (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d)
@@ -3067,8 +3067,8 @@ theorem fixed_aggr_relativizedAfter_vset_no_False_bits_123
 theorem fixed_aggr_relativizedAfter_vset_no_False_logged_bits_123
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -3076,7 +3076,7 @@ theorem fixed_aggr_relativizedAfter_vset_no_False_logged_bits_123
     (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
     (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary kb TV false true = true)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hLeafSound : ∀ {pre : BatchPreamble CertiFri.P3.Goldilocks Digest} {d : Digest8},
+    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest8},
       CompiledIxVMAggrE2E.LeafFactsWithCap (2 ^ 39) kV sysV TV idxV d pre →
       @IxCCAiur.IxVM.CompiledChain.IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
         (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d)
@@ -3123,8 +3123,8 @@ theorem fixed_aggr_relativizedAfter_sharded_topoOrdered_vset_bits_123
     (b₀ : _root_.Address) (entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
     (Dep : _root_.Address → _root_.Address → Prop)
     {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -3132,7 +3132,7 @@ theorem fixed_aggr_relativizedAfter_sharded_topoOrdered_vset_bits_123
     (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
     (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary kb TV false true = true)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hLeafSound : ∀ {pre : BatchPreamble CertiFri.P3.Goldilocks Digest} {d : Digest8},
+    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest8},
       CompiledIxVMAggrE2E.LeafFactsWithCap (2 ^ 39) kV sysV TV idxV d pre →
       @IxCCAiur.IxVM.CompiledChain.IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
         (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d)
@@ -3182,8 +3182,8 @@ theorem fixed_aggr_relativizedAfter_sharded_topoOrdered_vset_logged_bits_123
     (b₀ : _root_.Address) (entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry)
     (Dep : _root_.Address → _root_.Address → Prop)
     {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -3191,7 +3191,7 @@ theorem fixed_aggr_relativizedAfter_sharded_topoOrdered_vset_logged_bits_123
     (linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA)
     (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary kb TV false true = true)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hLeafSound : ∀ {pre : BatchPreamble CertiFri.P3.Goldilocks Digest} {d : Digest8},
+    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest8},
       CompiledIxVMAggrE2E.LeafFactsWithCap (2 ^ 39) kV sysV TV idxV d pre →
       @IxCCAiur.IxVM.CompiledChain.IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
         (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d)
@@ -3236,8 +3236,8 @@ theorem generic_aggr_relativizedAfter_vset_no_False_bits_123
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {source : Generic.Source Fp} {entry : String}
     {vkA vkV : ByteArray} {kA kV : Key}
-    {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {idxA idxV : ℕ}
+    {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {idxA idxV : ℕ}
     (hdecA : decodeKey vkA = some kA)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
     (hsA : kA.toPinnedSystem = some sysA)
@@ -3247,7 +3247,7 @@ theorem generic_aggr_relativizedAfter_vset_no_False_bits_123
     (hdecV : decodeKey vkV = some kV)
     (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
     (hsV : kV.toPinnedSystem = some sysV)
-    (hLeafSound : ∀ {pre : BatchPreamble CertiFri.P3.Goldilocks Digest} {d : Digest8},
+    (hLeafSound : ∀ {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Digest} {d : Digest8},
       CompiledIxVMAggrE2E.LeafFactsWithCap (2 ^ 39) kV sysV TV idxV d pre →
       @IxCCAiur.IxVM.CompiledChain.IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
         (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d)
@@ -3342,7 +3342,7 @@ theorem relativizedAfter_and_nonMixing_nonvacuous (d : ℕ) :
        fun ch n₀ d' l => ∃ p m, p.length ≤ d' ∧ nodeAt ch l n₀ p = some m ∧ Leaf m ∧
          m.isSome ≠ true
      let adv : Digest → OracleComp Ix.Cert.Aggr.RelativizedRomSetup.TwoSlotAns Digest :=
-       fun _ => CertiFri.Oracle.OracleComp.query true
+       fun _ => Cryptix.CertiFRI.Oracle.OracleComp.query true
      let root : Digest × Digest → Option (ℕ × Digest × Digest) := fun p => some (d, p.1, p.2)
      prob (fun rl l' => rl.1.2 = true ∧
          ∃ G : Bool → Digest, (∀ x y, l'.dlookup x = some y → G x = y) ∧
@@ -3424,8 +3424,8 @@ theorem not_mixed_ixvmA_ixvmC_concrete :
 /-- Negative control: `twoKeyEntryRecSystemWeakM` rejects any aggregation-family node failing
 `checkEntry idxA`. -/
 theorem not_accepts_twoKeyEntryWeakM_of_checkEntry_false (PA PV : Profile) (kA kV : Key)
-    (msgsOf : ByteArray → ByteArray) (sysA sysV : System CertiFri.P3.Goldilocks Digest)
-    (TA TV : FixedTrace CertiFri.P3.Goldilocks) (idxA : ℕ)
+    (msgsOf : ByteArray → ByteArray) (sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest)
+    (TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks) (idxA : ℕ)
     (children : Log ByteAns → ByteNode → List ByteNode)
     (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns)
     {l : Log ByteAns} {n : ByteNode}
@@ -3463,8 +3463,8 @@ ZERO `PartitionChannelConsistent`, ZERO `ChildKnowledgeAfter`). -/
 def FixedTreeFidelityOutcome
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -3539,8 +3539,8 @@ def FixedTreeFidelityOutcome
 def FixedTreeFidelityFails
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -3565,8 +3565,8 @@ def FixedTreeFidelityFails
 private theorem not_fixedTreeFidelityFails_of_valid
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {s : Generic.Source Fp} {kb vkA : ByteArray}
-    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {tbl : FlatIxvmTables} {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -3644,8 +3644,8 @@ zero `ChildKnowledgeAfter`, zero depth/branching loss! -/
 theorem fixed_aggr_relativizedAfter_fidelity_vset_bits_123
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
@@ -3696,8 +3696,8 @@ theorem fixed_aggr_relativizedAfter_fidelity_vset_bits_123
 theorem fixed_aggr_relativizedAfter_fidelity_vset_logged_bits_123
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {s : Generic.Source Fp} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
-    {kA kV : Key} {sysA sysV : System CertiFri.P3.Goldilocks Digest}
-    {TA TV : FixedTrace CertiFri.P3.Goldilocks} {rootA rootV : Digest}
+    {kA kV : Key} {sysA sysV : System Cryptix.CertiFRI.P3.Goldilocks Digest}
+    {TA TV : FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {rootA rootV : Digest}
     {idxA idxV : Nat} {blob : List UInt8}
     (P : StaticPolicyRel s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)

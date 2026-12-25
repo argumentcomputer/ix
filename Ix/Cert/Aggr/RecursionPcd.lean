@@ -44,7 +44,7 @@ statements over the experiment and composes them.
 
 namespace Ix.Cert.Aggr.Recursion
 
-open CertiFri.Oracle CertiFri.Oracle.OracleComp
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
 
 variable {X : Type} {Y : X → Type} [DecidableEq X] {Node : Type} [∀ x, Fintype (Y x)]
   [∀ x, Nonempty (Y x)]

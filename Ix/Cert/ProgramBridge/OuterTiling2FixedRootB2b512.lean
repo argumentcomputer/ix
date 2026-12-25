@@ -16,7 +16,7 @@ over `FixedKeygen.fixedMats sys T`:
 
 namespace Ix.Cert.ProgramBridge.B2b512
 
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.Merkle CertiFri.P3.FixedKeygen
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Merkle Cryptix.CertiFRI.P3.FixedKeygen
 open Ix.Cert.ProgramBridge.FixedRootStream
 open Ix.Cert.ProgramBridge.FixedRootStream.B2b512
 

@@ -1,7 +1,7 @@
 import IxCCAiur.Compression.Refine.Aggr.FixedTraversal
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrE2E
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMOuterExtract
-import CertiFriProofs.P3.ByteTranscript
+import CryptixProofs.CertiFRI.P3.ByteTranscript
 
 /-! # End-to-end fixed 19-shape aggregation extraction and adaptive ROM risk bounds
 
@@ -34,10 +34,10 @@ namespace Refine.EndToEnd.CompiledIxVMFixedAggrE2E
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark (F)
 open MultiStark.FixedIxvmKey (FlatIxvmTables)
-open CertiFri CertiFri.Stark CertiFri.Exec CertiFri.Exec.Stark CertiFri.P3 CertiFri.P3.Wire
-open CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.ByteTranscript
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.ByteTranscript
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.BatchLogDeg23
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
@@ -60,7 +60,7 @@ universe u
 
 /-! ## Covered BLAKE3 collision and adaptive sampling bounds in the byte-ROM -/
 
-/-- Exact word-for-word embedding of `StarkWire.Digest32` into `CertiFri.P3.Digest`. -/
+/-- Exact word-for-word embedding of `StarkWire.Digest32` into `Cryptix.CertiFRI.P3.Digest`. -/
 def digestOfDigest32 (d : Digest32) : Digest :=
   ⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩
 
@@ -89,7 +89,7 @@ theorem digestCollision_of_hashCovered_collision {l : Log ByteAns} {xs : List By
   by_contra hnc
   have hmemA := List.of_mem_dlookup hla
   have hmemB := List.of_mem_dlookup hlb
-  have hq := CertiFri.Oracle.eq_of_not_logCollision hnc hmemA hmemB
+  have hq := Cryptix.CertiFRI.Oracle.eq_of_not_logCollision hnc hmemA hmemB
     (z := digestOfDigest32 (blake3HashBytes a)) rfl (by rw [hhash])
   exact hne (byteList_eq_of_byteArray_eq va vb (tInput_inj hq))
 
@@ -242,7 +242,7 @@ theorem aggregationC_digestLink_of_checks
       (callableIndexFast (certBytecodeOf certA exA)) idxA = true) :
     let TA := Ix.Cert.MultiStark.FixedTables.fixedTrace sysA
       (fixedSourceOf ZMod.val (certBytecodeOf certA exA)).fixedTables
-    kA.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sysA TA] ∧
+    kA.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sysA TA] ∧
       ∃ linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA,
         linkA.result = .tuple [] ∧
         (⟨linkA.id, linkA.cert⟩ : Σ i, CompiledCertOf s "MultiStark::ix_aggr" i) = ⟨idA, certA⟩ :=
@@ -262,7 +262,7 @@ theorem aggregationC_digestLink_fromExport_of_checks
       (callableIndexFast (certBytecodeOf certA exA)) idxA = true) :
     let TA := Ix.Cert.MultiStark.FixedTables.fixedTrace sysA
       (fixedSourceOf ZMod.val (certBytecodeOf certA exA)).fixedTables
-    kA.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sysA TA] ∧
+    kA.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sysA TA] ∧
       ∃ linkA : DigestLink s "MultiStark::ix_aggr" kA sysA TA idxA,
         linkA.result = .tuple [] ∧
         (⟨linkA.id, linkA.cert⟩ : Σ i, CompiledCertOf s "MultiStark::ix_aggr" i) = ⟨idA, certA⟩ :=
@@ -576,11 +576,11 @@ end Deployed
 
 Preserves `HashCovered` above intact (for pinned closure manifests) while adding the
 domain-separated `DomainSep.plainInput` (`⟨Blake3.iv, 0, payload⟩`) coverage predicate
-matching `blake3HashBytes` under `CertiFri.P3.Encoding.keyedDigest` and disjoint from
+matching `blake3HashBytes` under `Cryptix.CertiFRI.P3.Encoding.keyedDigest` and disjoint from
 all `v6` `derive_key` transcript and Merkle domains. -/
 
 /-- Explicit log coverage for hashed byte strings at `DomainSep.plainInput`
-(`⟨Blake3.iv, 0, payload⟩`), matching `blake3HashBytes` under `CertiFri.P3.Encoding.keyedDigest`. -/
+(`⟨Blake3.iv, 0, payload⟩`), matching `blake3HashBytes` under `Cryptix.CertiFRI.P3.Encoding.keyedDigest`. -/
 def HashCoveredPlain (l : Log ByteAns) (xs : List ByteList) : Prop :=
   ∀ x ∈ xs, CompressWrapSpec.ValidBytes x ∧
     l.dlookup (DomainSep.plainInput (byteListToByteArray x)) =
@@ -599,36 +599,36 @@ private theorem digest_eq_of_digestToCV_eq {a b : Digest}
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
   rfl
 
-/-- At `CertiFri.P3.Encoding.keyedDigest`, querying `DomainSep.plainInput` on a
+/-- At `Cryptix.CertiFRI.P3.Encoding.keyedDigest`, querying `DomainSep.plainInput` on a
 valid byte list of length `≤ 1024 * 2^64` matches plain `blake3HashBytes`. -/
 theorem keyedDigest_plainInput_eq_blake3 {x : ByteList}
     (hv : CompressWrapSpec.ValidBytes x) (hlen : byteListLen x ≤ 1024 * 2 ^ 64) :
-    CertiFri.P3.Encoding.keyedDigest (DomainSep.plainInput (byteListToByteArray x)) =
+    Cryptix.CertiFRI.P3.Encoding.keyedDigest (DomainSep.plainInput (byteListToByteArray x)) =
       digestOfDigest32 (blake3HashBytes x) := by
   apply digest_eq_of_digestToCV_eq
   have h1 := Ix.Cert.MultiStark.hashBlocksWith_bytesBlock_eq_digestCVWith
-    CertiFri.P3.Blake3.iv 0 (byteListToByteArray x)
+    Cryptix.CertiFRI.P3.Blake3.iv 0 (byteListToByteArray x)
   have h2 := CompressWrapSpec.blake3HashBytesWithCv_eq_multiStarkDigestCVWith
     blake3IV 0 ⟨by decide, by decide⟩ hv hlen
-  have hiv : Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3.iv =
+  have hiv : Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3.iv =
       CompressWrapSpec.digest32ToCV blake3IV := rfl
   have hto : ∀ d : Digest32,
       Ix.Cert.MultiStark.digestToCV (digestOfDigest32 d) = CompressWrapSpec.digest32ToCV d :=
     fun _ => rfl
   change Ix.Cert.MultiStark.digestToCV
-      (CertiFri.P3.Blake3.hashBlocksWith CertiFri.P3.Blake3.iv 0 (byteListToByteArray x).size
-        (CertiFri.P3.Blake3.bytesBlock (byteListToByteArray x))) = _
+      (Cryptix.CertiFRI.P3.Blake3.hashBlocksWith Cryptix.CertiFRI.P3.Blake3.iv 0 (byteListToByteArray x).size
+        (Cryptix.CertiFRI.P3.Blake3.bytesBlock (byteListToByteArray x))) = _
   have hlit0 : ∀ h, u32Lit 0 h = (0 : UInt32) := fun _ => rfl
   rw [h1, hto, blake3HashBytes, hiv]
   simpa only [hlit0, byteListToByteArray, List.toList_toArray] using h2.symm
 
 /-- Any valid byte-list collection (`≤ 1024 * 2^64` bytes each) whose
-`DomainSep.plainInput` queries are logged with `CertiFri.P3.Encoding.keyedDigest`
+`DomainSep.plainInput` queries are logged with `Cryptix.CertiFRI.P3.Encoding.keyedDigest`
 satisfies `HashCoveredPlain`. -/
 theorem hashCoveredPlain_of_keyedDigest {l : Log ByteAns} {xs : List ByteList}
     (hvalid : ∀ x ∈ xs, CompressWrapSpec.ValidBytes x ∧ byteListLen x ≤ 1024 * 2 ^ 64)
     (hlogged : ∀ x ∈ xs, l.dlookup (DomainSep.plainInput (byteListToByteArray x)) =
-      some (CertiFri.P3.Encoding.keyedDigest (DomainSep.plainInput (byteListToByteArray x)))) :
+      some (Cryptix.CertiFRI.P3.Encoding.keyedDigest (DomainSep.plainInput (byteListToByteArray x)))) :
     HashCoveredPlain l xs := by
   intro x hx
   obtain ⟨hv, hlen⟩ := hvalid x hx
@@ -644,7 +644,7 @@ for the empty byte list. -/
 theorem hashCoveredPlain_nonvacuous_nil :
     HashCoveredPlain
       [⟨DomainSep.plainInput ByteArray.empty,
-        CertiFri.P3.Encoding.keyedDigest (DomainSep.plainInput ByteArray.empty)⟩]
+        Cryptix.CertiFRI.P3.Encoding.keyedDigest (DomainSep.plainInput ByteArray.empty)⟩]
       [.nil] := by
   apply hashCoveredPlain_of_keyedDigest
   · intro x hx
@@ -666,7 +666,7 @@ theorem digestCollision_of_hashCoveredPlain_collision {l : Log ByteAns} {xs : Li
   by_contra hnc
   have hmemA := List.of_mem_dlookup hla
   have hmemB := List.of_mem_dlookup hlb
-  have hq := CertiFri.Oracle.eq_of_not_logCollision hnc hmemA hmemB
+  have hq := Cryptix.CertiFRI.Oracle.eq_of_not_logCollision hnc hmemA hmemB
     (z := digestOfDigest32 (blake3HashBytes a)) rfl (by rw [hhash])
   exact hne (byteList_eq_of_byteArray_eq va vb (plainInput_inj hq))
 

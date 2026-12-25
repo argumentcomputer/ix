@@ -15,7 +15,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure
-open CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 theorem readSystem_ok01 (s : ByteList) : (readSystem s).ok = 0 ∨ (readSystem s).ok = 1 := by
   simp only [readSystem]

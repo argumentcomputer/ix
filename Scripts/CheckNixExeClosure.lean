@@ -1,14 +1,14 @@
 import Std.Data.HashMap
 import Std.Data.HashSet
 
-/-! # The Nix packages import neither Mathlib nor CertiFriProofs (`Scripts/CheckNixExeClosure.lean`)
+/-! # The Nix packages import neither Mathlib nor CryptixProofs (`Scripts/CheckNixExeClosure.lean`)
 
 The flake (`flake.nix`) builds the `Ix` library and the `ix` and `ixck` executables without
-Mathlib: its `lakeDeps` gives `mathlib`, `«certifri-proofs»` and the packages Mathlib brings
+Mathlib: its `lakeDeps` gives `mathlib`, `«cryptix-proofs»` and the packages Mathlib brings
 (`aesop`, `Qq`, `proofwidgets`, `LeanSearchClient`, `importGraph`) empty build phases. When a
 module of one of those packages enters the import closure of a packaged target, Lake compiles it
 inside the sandbox, and with it most of Mathlib: thousands of modules, far beyond `nix.yml`'s time
-limit, with the real error (an unbuildable `«certifri-proofs»` C path) only at the end.
+limit, with the real error (an unbuildable `«cryptix-proofs»` C path) only at the end.
 
 This check walks the import closure of `Main` (`lean_exe ix`), `Ix.Cli.IxckMain`
 (`lean_exe ixck`) and `Ix` (the library) and fails on any module whose top-level name belongs to a
@@ -38,7 +38,7 @@ def roots : Array String := #["Main", "Ix.Cli.IxckMain", "Ix"]
 /-- Top-level module names of the packages whose build the flake stubs (`flake.nix`,
 `lakeDeps.depOverride`). -/
 def stubbedRoots : Array String :=
-  #["Mathlib", "Plausible", "CertiFriProofs", "Aesop", "Qq", "ProofWidgets", "LeanSearchClient", "ImportGraph"]
+  #["Mathlib", "Plausible", "CryptixProofs", "Aesop", "Qq", "ProofWidgets", "LeanSearchClient", "ImportGraph"]
 
 /-- Module roots that ship with the Lean toolchain. -/
 def toolchainRoots : Array String := #["Init", "Std", "Lean", "Lake"]
@@ -315,13 +315,13 @@ def selfTest : IO Bool := do
     ("Ix/Cli/IxckMain.lean", "import Ix.A\n"),
     ("Ix/A.lean", "module\n\npublic import Std.Data.HashMap\npublic import Dep.Core\n"),
     (".lake/packages/dep/Dep/Core.lean", "import Init\n"),
-    ("Ix/Heavy.lean", "import Ix.A\npublic meta import all CertiFriProofs.Qrom\ndef x := 1\n")]
+    ("Ix/Heavy.lean", "import Ix.A\npublic meta import all CryptixProofs.CertiFRI.Qrom\ndef x := 1\n")]
   let flake := "  postPatch = ''\n    substituteInPlace Main.lean \\\n" ++
     "      --replace-fail 'import Ix.Heavy' '-- omitted'\n  '';\n"
   let mut ok := true
-  -- 1. Unpatched: the chain Main <- Ix.Heavy <- CertiFriProofs.Qrom.
+  -- 1. Unpatched: the chain Main <- Ix.Heavy <- CryptixProofs.CertiFRI.Qrom.
   let o1 ← walk (memTree base) {} roots
-  unless o1.stubbed.map (·.toList) == #[["Main", "Ix.Heavy", "CertiFriProofs.Qrom"]] &&
+  unless o1.stubbed.map (·.toList) == #[["Main", "Ix.Heavy", "CryptixProofs.CertiFRI.Qrom"]] &&
       o1.unresolved.isEmpty do
     IO.eprintln s!"self-test 1 failed: {o1.stubbed} / {o1.unresolved}"; ok := false
   -- 2. Patched by the flake's edit: clean.

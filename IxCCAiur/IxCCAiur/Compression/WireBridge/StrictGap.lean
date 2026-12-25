@@ -4,10 +4,10 @@ import IxCCAiur.Compression.WireBridge.NativeRootConsumer
 import Ix.Cert.Aggr.MultiStarkAggrPcd
 import IxCCAiur.IxVM.CompiledEndToEnd
 import IxCCAiur.IxVM.CompiledDriverBridge
-import CertiFriProofs.P3.ChallengerUniform
-import CertiFriProofs.P3.HonestRunIdealSample
-import CertiFriProofs.P3.BitsDischarge
-import CertiFriProofs.Theory.Oracle.BadEvent
+import CryptixProofs.CertiFRI.P3.ChallengerUniform
+import CryptixProofs.CertiFRI.P3.HonestRunIdealSample
+import CryptixProofs.CertiFRI.P3.BitsDischarge
+import CryptixProofs.CertiFRI.Theory.Oracle.BadEvent
 
 /-! # Quantitative `SampleBound 64/256` & `verifyBatchBytesPinnedWeak` Strict-Gap Closure
 (`WireBridge.StrictGap`)
@@ -39,11 +39,11 @@ attribute [local irreducible] npowRec
 it hold for every profile, so they cover the profile-guided link that ships. -/
 variable {profileRows : Std.HashMap String Nat}
 
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Encoding
-open CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.P3.ByteOracle CertiFri.P3.ChallengerUniform CertiFri.P3.DigestWords
-open CertiFri.P3.HonestRunOracle CertiFri.P3.HonestRunC CertiFri.P3.HonestRunBound
-open CertiFri.P3.HonestRunIdeal CertiFri.P3.TightBound
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Encoding
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ChallengerUniform Cryptix.CertiFRI.P3.DigestWords
+open Cryptix.CertiFRI.P3.HonestRunOracle Cryptix.CertiFRI.P3.HonestRunC Cryptix.CertiFRI.P3.HonestRunBound
+open Cryptix.CertiFRI.P3.HonestRunIdeal Cryptix.CertiFRI.P3.TightBound
 open Ix.Cert.MultiStark (Fp MAX_BATCH_ROWS)
 
 /-! ## Section 1: Exact Goldilocks Rejection-Sampling Failure Bounds (`SampleBound 64` & `256`) -/
@@ -996,9 +996,9 @@ theorem simBound_setup_with_headroom (S NT SQ NS ND Q W : ℕ)
   have heq :
       Ix.Cert.Aggr.RecursionPinnedTight.simBound NT SQ ((NS + Q) + ND)
           (NS * (S + 1) + W + ND * (S + 1)) =
-        CertiFri.P3.TightBound.simBound NT SQ ((NS + Q) + ND)
+        Cryptix.CertiFRI.P3.TightBound.simBound NT SQ ((NS + Q) + ND)
           (NS * (S + 1) + W + ND * (S + 1)) := rfl
-  rw [heq, CertiFri.P3.TightBound.simBound_eq]
+  rw [heq, Cryptix.CertiFRI.P3.TightBound.simBound_eq]
   have hS' : (S : ℝ) ≤ 2 ^ 16 := by exact_mod_cast hS
   have hX0 : (0 : ℝ) ≤ ((NS + ND : ℕ) : ℝ) := Nat.cast_nonneg _
   exact bitsCore_min (ε := 1 / 2 ^ 128) (a := 9) (ρ := 2 ^ 16 + 4) (B := 2 ^ 48)
@@ -1149,10 +1149,10 @@ open Ix.Cert.Aggr.RecursionDeployed Ix.Cert.Aggr.RecursionConsumer Ix.Cert.Aggr.
 open Ix.Cert.Aggr.RecursionPinnedTight Ix.Cert.Aggr.RecursionPcdDepth Ix.Cert.Aggr.RecursionPcdKinds
 open Ix.Cert.Aggr.MultiStarkAggrPcd
 open Ix.Cert.MultiStark Ix.Cert.MultiStark.Pinned
-open CertiFri.Exec.Stark
-open CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned CertiFri.P3.ByteLinkPinnedFixed
-  CertiFri.P3.GoldilocksExt3
-open CertiFri.P3.VerifyBytesPinnedWeak (fixedCheckWeakOf)
+open Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
+  Cryptix.CertiFRI.P3.GoldilocksExt3
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedWeak (fixedCheckWeakOf)
 
 private theorem aiurProfile_shards_le_sg (k : Key) : (aiurProfile k).bounds.shards ≤ 2 ^ 16 := by
   unfold aiurProfile aiurBounds
@@ -1172,7 +1172,7 @@ private theorem min_one_add_le_add_min_one_sg {a b : ℝ} (ha : 0 ≤ a) (hb : 0
 
 private theorem simBound_nonneg_sg (NT SQ Qc Wc : ℕ) :
     0 ≤ Ix.Cert.Aggr.RecursionPinnedTight.simBound NT SQ Qc Wc := by
-  unfold Ix.Cert.Aggr.RecursionPinnedTight.simBound CertiFri.P3.ByteLinkHybrid.hybridLossCost
+  unfold Ix.Cert.Aggr.RecursionPinnedTight.simBound Cryptix.CertiFRI.P3.ByteLinkHybrid.hybridLossCost
   have h1 : (0 : ℝ) ≤ ((5 * Qc + SQ : ℕ) : ℝ) / 2 ^ 128 := by positivity
   have h2 : (0 : ℝ) ≤ 3 * ((Wc + Qc * 9 + SQ + NT : ℕ) : ℝ) ^ 2 / 2 ^ 257 := by positivity
   have h3 : (0 : ℝ) ≤ ((Qc : ℝ) * ((Qc : ℝ) - 1) + (Qc : ℝ)) / 2 ^ 256 := by
@@ -1474,9 +1474,9 @@ open Ix.Cert.Aggr.RecursionConsumer Ix.Cert.Aggr.RecursionPcdIx
 open Ix.Cert.Aggr.MultiStarkAggrPcd
 open Ix.Cert.MultiStark Ix.Cert.MultiStark.Pinned
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
-open CertiFri.Exec.Stark
-open CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned CertiFri.P3.ByteLinkPinnedFixed
-  CertiFri.P3.GoldilocksExt3
+open Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
+  Cryptix.CertiFRI.P3.GoldilocksExt3
 
 private theorem exists_root_of_isVmNode_sg {kA kV : Key} {n : ByteNode}
     (hV : IsVmNode kA kV n) : ∃ d, n.1 = encodeKey (keyWith kV d) := by
@@ -1528,8 +1528,8 @@ private theorem facts_of_accepted_leaf_weak {kV : Key}
       (sysV.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sysV.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
     (∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
-    CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sysV pre + 1 < 2 ^ 63 ∧
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
+    Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sysV pre + 1 < 2 ^ 63 ∧
     (∀ idx dd, ClaimsFor idx dd o.1 → batchClaimsFp pre = [claimFp idx dd]) := by
   have hsys : ∀ d, (keyWith kV d).toPinnedSystem = some (sysV.withFixedCommit d) :=
     VerifyBytesPinnedImported.toPinnedSystem_keyWith hks hroot
@@ -1547,7 +1547,7 @@ private theorem facts_of_accepted_leaf_weak {kV : Key}
   simp only [Pinned.batchPolicyOk, hm, hb, Bool.and_eq_true] at hpol
   obtain ⟨⟨hmsg, hrows⟩, -⟩ := hpol
   simp only [Profile.pinnedBatchCheckOfWith, Profile.pinnedPreambleChecks, Bool.and_eq_true] at hchk
-  obtain ⟨-, -, hlk⟩ := CertiFri.Stark.Admissible.rowBudgetOk_spec hchk.1.2
+  obtain ⟨-, -, hlk⟩ := Cryptix.CertiFRI.Stark.Admissible.rowBudgetOk_spec hchk.1.2
   have hbs : Pinned.pinnedBuild kV = some sysV := by
     unfold Key.toPinnedSystem at hks
     split at hks
@@ -1589,7 +1589,7 @@ theorem vmChildStatement_of_pinnedWeak {kA kV : Key}
   obtain ⟨⟨-, hpol⟩, hv⟩ := hweak
   rw [batchPolicyOk_keyWith_sg] at hpol
   obtain ⟨-, -, _, -, hbs, -⟩ := Pinned.keyOk_checks hkey
-  rw [Pinned.aiurProfile_keyWith hbs e, ← CertiFri.Stark.Profile.verifyBytesPinnedOf_keyedDigestWith,
+  rw [Pinned.aiurProfile_keyWith hbs e, ← Cryptix.CertiFRI.Stark.Profile.verifyBytesPinnedOf_keyedDigestWith,
     he] at hv
   obtain ⟨hm, hr, hh, ht, hl, hc⟩ :=
     facts_of_accepted_leaf_weak (o := (c.2.1, Pinned.proofMessagesBytes c.2.2, c.2.2))
@@ -1751,10 +1751,10 @@ open IxCCAiur.IxVM.CompiledEndToEnd (verifiedIxVMProgramBoundedArgs_of_certified
 open IxCCAiur.IxVM.CompiledDriverBridge
   (linkTypedWithEnv_prepared_entries_eq certifiedIxVMLinkedBelow_of_driverCertifiedOpt
    bigPtrEqClockBudgetRelative_of_cutoverOpt_checkActivePtrEq)
-open CertiFri.Exec.Stark
-open CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned CertiFri.P3.ByteLinkPinnedFixed
-  CertiFri.P3.GoldilocksExt3
-open CertiFri.P3.VerifyBytesPinnedWeak (fixedCheckWeakOf)
+open Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
+  Cryptix.CertiFRI.P3.GoldilocksExt3
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedWeak (fixedCheckWeakOf)
 
 set_option maxHeartbeats 800000 in
 /-- **Core ROM-quantified weak-verifier arbitrary-depth `d` 123-bit PCD engine:**
@@ -1774,7 +1774,7 @@ theorem parametric_aggr_pcd_depth_weak_strictGap_bits_123 {prog : Aiur.Modules.P
     (s₀ : Digest) :
     (∀ (claimsBytes proofBytes : ByteArray),
       Pinned.verifyBatchBytesPinnedWeak vkA claimsBytes proofBytes = true →
-        (aiurProfile kA).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -1912,7 +1912,7 @@ private theorem programLink_of_cert_exact_sg
     (R : RootFactsOf cert (Ix.Cert.MultiStark.FormalKey.callableIndexOf (certBytecodeOf cert ex))
       entryIdx argsOf (fun d => List.ofFn d)) :
     let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
-    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
       ∃ L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d),
         L.result = R.result ∧
         (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source entry i) = ⟨id, cert⟩ := by
@@ -2036,7 +2036,7 @@ private theorem vm_key_facts_sg {vkV : ByteArray} {kV : Key}
   obtain ⟨hw, hck, -, -, -, -, -, -, -, hadm, -, -, -⟩ := checked_hyps hchkV' htsV
   exact ⟨hroot,
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw) hck,
-    (CertiFri.Stark.System.admissible_sound hadm).1⟩
+    (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1⟩
 
 /-- **End-to-End Weak-Mirror-Free & Explicitly-ROM-Quantified `handwritten_aggr`
 (`MultiStark.aggregateProgram`) × Certified Compiled IxVM 123-Bit Depth-`d` PCD Theorem:**
@@ -2077,7 +2077,7 @@ theorem handwritten_aggr_compiledIxVM_strictGap_bits_123 (V : Type w) [Ix.Kernel
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     (∀ (claimsBytes proofBytes : ByteArray),
       Pinned.verifyBatchBytesPinnedWeak vkA claimsBytes proofBytes = true →
-        (aiurProfile kA).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (dV dA : Digest32Words) (c : ByteNode) (len : ℕ),
       (∃ kind : Nat, aggrVerifyChildBytes kind dV dA (ofUInt8List c.1.data.toList)
@@ -2183,7 +2183,7 @@ theorem fixed_ixvm_aggr_compiledIxVM_strictGap_bits_123 (V : Type w) [Ix.Kernel.
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     (∀ (claimsBytes proofBytes : ByteArray),
       Pinned.verifyBatchBytesPinnedWeak vkA claimsBytes proofBytes = true →
-        (aiurProfile kA).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (dV dA : Digest32Words) (c : ByteNode) (len : ℕ),
       (∃ kind : Nat, aggrVerifyChildBytes kind dV dA (ofUInt8List c.1.data.toList)
@@ -2399,7 +2399,7 @@ theorem handwritten_aggr_compiledIxVM_driver_strictGap_bits_123 (V : Type w) [Ix
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     (∀ (claimsBytes proofBytes : ByteArray),
       Pinned.verifyBatchBytesPinnedWeak vkA claimsBytes proofBytes = true →
-        (aiurProfile kA).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (dV dA : Digest32Words) (c : ByteNode) (len : ℕ),
       (∃ kind : Nat, aggrVerifyChildBytes kind dV dA (ofUInt8List c.1.data.toList)
@@ -2531,7 +2531,7 @@ theorem fixed_ixvm_aggr_compiledIxVM_driver_strictGap_bits_123 (V : Type w) [Ix.
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     (∀ (claimsBytes proofBytes : ByteArray),
       Pinned.verifyBatchBytesPinnedWeak vkA claimsBytes proofBytes = true →
-        (aiurProfile kA).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (dV dA : Digest32Words) (c : ByteNode) (len : ℕ),
       (∃ kind : Nat, aggrVerifyChildBytes kind dV dA (ofUInt8List c.1.data.toList)

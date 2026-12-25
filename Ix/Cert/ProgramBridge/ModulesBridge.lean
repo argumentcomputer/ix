@@ -22,10 +22,10 @@ Connects the module-level compilation structures (`Aiur.Modules.Prepared`,
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3
-open CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.Stark (System)
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.Stark (System)
+open Cryptix.CertiFRI.P3.Wire (Key)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.Pinned
 open Ix.Cert.IxVMBridge
@@ -130,7 +130,7 @@ theorem evalFnBounded_of_fieldPlainBase {source : Generic.Source Fp} {entry : St
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
     {Pub : Type} {argsOf : Pub → List (SourceValue Fp)} {wordsOf : Pub → List Fp}
     (L : ProgramLink source entry key sys T idx argsOf wordsOf)
-    {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     {p : Pub}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hmsg : messagesOk key pre.headers.size pre.messages = true)
@@ -171,7 +171,7 @@ theorem modules_evalFnBounded_of_fieldPlainBase {moduleProg : Modules.Program Fp
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
     {Pub : Type} {argsOf : Pub → List (SourceValue Fp)} {wordsOf : Pub → List Fp}
     (L : ProgramLink prepared.environment.source sel.resolved.name key sys T idx argsOf wordsOf)
-    {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     {p : Pub}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hmsg : messagesOk key pre.headers.size pre.messages = true)
@@ -203,7 +203,7 @@ theorem modules_evalFn_of_fieldPlainBase {moduleProg : Modules.Program Fp}
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
     {Pub : Type} {argsOf : Pub → List (SourceValue Fp)} {wordsOf : Pub → List Fp}
     (L : ProgramLink prepared.environment.source sel.resolved.name key sys T idx argsOf wordsOf)
-    {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     {p : Pub}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hmsg : messagesOk key pre.headers.size pre.messages = true)

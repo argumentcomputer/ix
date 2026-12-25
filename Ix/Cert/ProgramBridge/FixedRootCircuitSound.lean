@@ -29,7 +29,7 @@ LDE check at `ζ ∈ Fp^5`) to the exact `hRoot` statement `commit = some #[fixe
 
 namespace Ix.Cert.ProgramBridge.FixedRootCircuitSound
 
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.Merkle CertiFri.P3.FixedKeygen
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Merkle Cryptix.CertiFRI.P3.FixedKeygen
 open Ix.Cert.V7
 open Ix.Cert.ProgramBridge.FixedRootStream
 open Ix.Cert.ProgramBridge.FixedRootStream.B2b512
@@ -228,12 +228,12 @@ theorem barycentric_eval_eq_of_weights {K : Type*} [Field K] {N : ℕ} (hN : 0 <
 any two distinct degree-`< N` LDE polynomials agree on at most `N - 1 < 2^28` points in `Fp^5`,
 giving collision probability `≤ 2^28 / p^5 ≤ 1 / 2^291`. -/
 theorem schwartz_zippel_lde_bound {N : ℕ} (hN : N ≤ 2 ^ 28) :
-    N * 2 ^ 291 ≤ CertiFri.P3.Goldilocks.order ^ 5 := by
+    N * 2 ^ 291 ≤ Cryptix.CertiFRI.P3.Goldilocks.order ^ 5 := by
   have h1 : N * 2 ^ 291 ≤ 2 ^ 28 * 2 ^ 291 := Nat.mul_le_mul_right _ hN
   have h2 : 2 ^ 28 * 2 ^ 291 = (2 ^ 159) * (2 ^ 160) := by
     rw [← pow_add, ← pow_add]
-  have h3 : (2 ^ 159) * (2 ^ 160) ≤ CertiFri.P3.Goldilocks.order ^ 5 := by
-    unfold CertiFri.P3.Goldilocks.order; norm_num
+  have h3 : (2 ^ 159) * (2 ^ 160) ≤ Cryptix.CertiFRI.P3.Goldilocks.order ^ 5 := by
+    unfold Cryptix.CertiFRI.P3.Goldilocks.order; norm_num
   exact h1.trans (h2.le.trans h3)
 
 /-- Distinct polynomials of `natDegree < N` agree on fewer than `N` points of `K`. -/

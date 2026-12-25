@@ -28,7 +28,7 @@ namespace Ix.Cert.ProverV7Zk.Bridge
 
 open Ix.TagRegistry
 open Ix.Cert.MultiStark.OuterCompact
-open CertiFri.P3 CertiFri.Stark CertiFri.P3.Wire CertiFri.P3.ZkKeyChecksSound VerifyBytesZkSingleImported VerifyBytesZkSingleKeyed VerifyBytesZkKeyed CompactZkTransfer CertiFri.Exec.Stark
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.ZkKeyChecksSound VerifyBytesZkSingleImported VerifyBytesZkSingleKeyed VerifyBytesZkKeyed CompactZkTransfer Cryptix.CertiFRI.Exec.Stark
 
 /-- Canonical `F9 02 [0x00, 0x06]` header for `ObjectTag.certifriV7_128Zk`. -/
 def f902Header : ByteArray :=

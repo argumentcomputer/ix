@@ -1,11 +1,11 @@
 import Ix.Cert.Compression.StarkShrinker
-import CertiFriP3.DomainSep
+import Cryptix.CertiFRI.P3.DomainSep
 import Mathlib.Algebra.Polynomial.Degree.Operations
 
 /-! # Endpoint 1b: Native `Fp^3` `v6-zk` Hiding STARK Shrinker Certification
 
 Models and certifies the 1-circuit fixed-layout Native `Fp^3` `v6-zk` hiding STARK Shrinker
-matching `multi-stark/src/p3_adapter/{domain_blake3,zk}.rs` and `CertiFriProofs/Exec/SoundnessZk.lean`
+matching `multi-stark/src/p3_adapter/{domain_blake3,zk}.rs` and `CryptixProofs.CertiFRI/Exec/SoundnessZk.lean`
 byte-for-byte, in the **same pure Random Oracle Model** (ZERO elliptic curves, ZERO SRS,
 ZERO `gnark` assumptions).
 
@@ -15,7 +15,7 @@ quotient slicing, tensor span bound) and Boolean guardrail predicates. No soundn
 of the shipped `v6-zk` shrinker is stated here.
 
 **Zero-knowledge scope:** No simulator, view or hiding statement is defined in this module.
-Separately, `CertiFRI` (`e815d47`, `Proofs/CertiFriProofs/Exec/Zk/V6ZkHvzk.lean`) proves an
+Separately, `CertiFRI` (`e815d47`, `Proofs/CryptixProofs.CertiFRI/Exec/Zk/V6ZkHvzk.lean`) proves an
 honest-verifier zero-knowledge (HVZK) bound in the ROM (`v6Zk_hvzk`,
 `|Real − Sim| ≤ N_RO · L_unopened / |Salt|`, for `Salt16` and `Salt32`) for a Lean algebraic
 model of `v6-zk`; no hiding or zero-knowledge theorem covers the shipped Rust `stark-shrinker`
@@ -56,8 +56,8 @@ strictly `[propext, Classical.choice, Quot.sound]`.
 namespace Ix.Cert.Compression.StarkShrinkerZk
 
 open Polynomial
-open CertiFri.Oracle
-open CertiFri.Oracle.OracleComp
+open Cryptix.CertiFRI.Oracle
+open Cryptix.CertiFRI.Oracle.OracleComp
 open Ix.Cert.Aggr.MonolithicRom
 open Ix.Cert.Compression.Plonkish
 open Ix.Cert.Compression.Foreign
@@ -70,7 +70,7 @@ open Ix.Cert.Compression.StarkShrinker
 def ZK_RANDOMIZER_WIDTH : ℕ := 4
 
 /-- Leaf salt width of the CertiFRI hiding verifier. -/
-def ZK_LEAF_SALT_BYTES : ℕ := CertiFri.P3.DomainSep.saltLen
+def ZK_LEAF_SALT_BYTES : ℕ := Cryptix.CertiFRI.P3.DomainSep.saltLen
 
 /-- Goldilocks two-adicity (`2 ^ 32 ∣ p - 1`). -/
 def GOLDILOCKS_TWO_ADICITY : ℕ := 32
@@ -387,9 +387,9 @@ def toProdEquiv : Fp3Model ≃ GoldilocksF × GoldilocksF × GoldilocksF where
 
 instance : Fintype Fp3Model := Fintype.ofEquiv _ toProdEquiv.symm
 
-theorem card_fp3Model : Fintype.card Fp3Model = CertiFri.P3.Goldilocks.order ^ 3 := by
+theorem card_fp3Model : Fintype.card Fp3Model = Cryptix.CertiFRI.P3.Goldilocks.order ^ 3 := by
   rw [Fintype.card_congr toProdEquiv, Fintype.card_prod, Fintype.card_prod]
-  have hcard : Fintype.card GoldilocksF = CertiFri.P3.Goldilocks.order := ZMod.card _
+  have hcard : Fintype.card GoldilocksF = Cryptix.CertiFRI.P3.Goldilocks.order := ZMod.card _
   rw [hcard]
   ring
 
@@ -802,10 +802,10 @@ theorem fp3_tensor4_spans_of_not_base {r₀ r₁ : Fp3Model}
     rw [Fin.sum_univ_four]
     simpa [hembed0] using h
 
-private theorem natCard_goldilocksF : Nat.card GoldilocksF = CertiFri.P3.Goldilocks.order :=
+private theorem natCard_goldilocksF : Nat.card GoldilocksF = Cryptix.CertiFRI.P3.Goldilocks.order :=
   Nat.card_zmod _
 
-private theorem natCard_fp3Model : Nat.card Fp3Model = CertiFri.P3.Goldilocks.order ^ 3 := by
+private theorem natCard_fp3Model : Nat.card Fp3Model = Cryptix.CertiFRI.P3.Goldilocks.order ^ 3 := by
   rw [Nat.card_eq_fintype_card, Fp3Model.card_fp3Model]
 
 /-- **Exact `W_R = 4` Tensor-Randomizer Span-Failure Probability (`≤ 2 / p^2 < 1 / 2^126`):** -/
@@ -813,7 +813,7 @@ theorem fp3_tensor4_span_failure_prob_le :
     (Nat.card {p : Fp3Model × Fp3Model //
         ¬ FpSpan3 (![1, p.1, p.2, p.1 * p.2] : Fin 4 → Fp3Model)} : ℝ) /
       (Nat.card (Fp3Model × Fp3Model) : ℝ) ≤
-      2 / (CertiFri.P3.Goldilocks.order : ℝ) ^ 2 := by
+      2 / (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 2 := by
   let Bad := {p : Fp3Model × Fp3Model // ¬ FpSpan3 (![1, p.1, p.2, p.1 * p.2] : Fin 4 → Fp3Model)}
   have hbase : ∀ x : Bad, (x.1.1.c1 = 0 ∧ x.1.1.c2 = 0) ∨ (x.1.2.c1 = 0 ∧ x.1.2.c2 = 0) := by
     intro ⟨⟨r₀, r₁⟩, hbad⟩
@@ -859,32 +859,32 @@ theorem fp3_tensor4_span_failure_prob_le :
       · exact hc0
       · rw [hx2.1, hy2.1]
       · rw [hx2.2, hy2.2]
-  have hcard_le : Nat.card Bad ≤ 2 * CertiFri.P3.Goldilocks.order ^ 4 := by
+  have hcard_le : Nat.card Bad ≤ 2 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 4 := by
     have hle := Nat.card_le_card_of_injective enc henc_inj
     rw [Nat.card_sum, Nat.card_prod, Nat.card_prod, natCard_fp3Model, natCard_goldilocksF] at hle
-    calc Nat.card Bad ≤ CertiFri.P3.Goldilocks.order * CertiFri.P3.Goldilocks.order ^ 3 +
-          CertiFri.P3.Goldilocks.order ^ 3 * CertiFri.P3.Goldilocks.order := hle
-      _ = 2 * CertiFri.P3.Goldilocks.order ^ 4 := by ring
-  have hden : (Nat.card (Fp3Model × Fp3Model) : ℝ) = (CertiFri.P3.Goldilocks.order : ℝ) ^ 6 := by
+    calc Nat.card Bad ≤ Cryptix.CertiFRI.P3.Goldilocks.order * Cryptix.CertiFRI.P3.Goldilocks.order ^ 3 +
+          Cryptix.CertiFRI.P3.Goldilocks.order ^ 3 * Cryptix.CertiFRI.P3.Goldilocks.order := hle
+      _ = 2 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 4 := by ring
+  have hden : (Nat.card (Fp3Model × Fp3Model) : ℝ) = (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 6 := by
     rw [Nat.card_prod, natCard_fp3Model]
     push_cast; ring
-  have hp_pos : (0 : ℝ) < (CertiFri.P3.Goldilocks.order : ℝ) := by
-    exact_mod_cast (by decide : 0 < CertiFri.P3.Goldilocks.order)
-  have hcast : (Nat.card Bad : ℝ) ≤ 2 * (CertiFri.P3.Goldilocks.order : ℝ) ^ 4 := by
+  have hp_pos : (0 : ℝ) < (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) := by
+    exact_mod_cast (by decide : 0 < Cryptix.CertiFRI.P3.Goldilocks.order)
+  have hcast : (Nat.card Bad : ℝ) ≤ 2 * (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 4 := by
     exact_mod_cast hcard_le
-  have hp6 : (0 : ℝ) ≤ (CertiFri.P3.Goldilocks.order : ℝ) ^ 6 := pow_nonneg hp_pos.le 6
+  have hp6 : (0 : ℝ) ≤ (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 6 := pow_nonneg hp_pos.le 6
   rw [hden]
-  calc (Nat.card Bad : ℝ) / (CertiFri.P3.Goldilocks.order : ℝ) ^ 6
-      ≤ (2 * (CertiFri.P3.Goldilocks.order : ℝ) ^ 4) / (CertiFri.P3.Goldilocks.order : ℝ) ^ 6 :=
+  calc (Nat.card Bad : ℝ) / (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 6
+      ≤ (2 * (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 4) / (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 6 :=
         div_le_div_of_nonneg_right hcast hp6
-    _ = 2 / (CertiFri.P3.Goldilocks.order : ℝ) ^ 2 := by field_simp [hp_pos.ne']
+    _ = 2 / (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 2 := by field_simp [hp_pos.ne']
 
 /-- Concrete numerical corollary: `2 / Goldilocks.order ^ 2 < 1 / 2 ^ 126`. -/
 theorem fp3_tensor4_span_failure_lt_two_neg_126 :
-    (2 : ℝ) / (CertiFri.P3.Goldilocks.order : ℝ) ^ 2 < 1 / (2 : ℝ) ^ 126 := by
-  have hp_nat : 2 ^ 127 < CertiFri.P3.Goldilocks.order ^ 2 := by
-    have h1 : 2 ^ 63 + 2 ^ 62 < CertiFri.P3.Goldilocks.order := by decide
-    have h2 : (2 ^ 63 + 2 ^ 62) ^ 2 < CertiFri.P3.Goldilocks.order ^ 2 :=
+    (2 : ℝ) / (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 2 < 1 / (2 : ℝ) ^ 126 := by
+  have hp_nat : 2 ^ 127 < Cryptix.CertiFRI.P3.Goldilocks.order ^ 2 := by
+    have h1 : 2 ^ 63 + 2 ^ 62 < Cryptix.CertiFRI.P3.Goldilocks.order := by decide
+    have h2 : (2 ^ 63 + 2 ^ 62) ^ 2 < Cryptix.CertiFRI.P3.Goldilocks.order ^ 2 :=
       Nat.pow_lt_pow_left h1 (by decide)
     have h3 : (2 : ℕ) ^ 127 ≤ (2 ^ 63 + 2 ^ 62) ^ 2 := by
       have h3a : (2 ^ 63 + 2 ^ 62) ^ 2 = 9 * 2 ^ 124 := by ring
@@ -892,9 +892,9 @@ theorem fp3_tensor4_span_failure_lt_two_neg_126 :
         rw [show (8 : ℕ) = 2 ^ 3 by decide, ← pow_add]
       omega
     exact lt_of_le_of_lt h3 h2
-  have hp : (2 : ℝ) ^ 127 < (CertiFri.P3.Goldilocks.order : ℝ) ^ 2 := by exact_mod_cast hp_nat
-  have hp_pos : (0 : ℝ) < (CertiFri.P3.Goldilocks.order : ℝ) := by
-    exact_mod_cast (by decide : 0 < CertiFri.P3.Goldilocks.order)
+  have hp : (2 : ℝ) ^ 127 < (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 2 := by exact_mod_cast hp_nat
+  have hp_pos : (0 : ℝ) < (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) := by
+    exact_mod_cast (by decide : 0 < Cryptix.CertiFRI.P3.Goldilocks.order)
   rw [div_lt_div_iff₀ (pow_pos hp_pos 2) (pow_pos (by norm_num) 126)]
   have h127 : (2 : ℝ) * (2 : ℝ) ^ 126 = (2 : ℝ) ^ 127 := by
     rw [mul_comm, ← pow_succ]
@@ -905,10 +905,10 @@ with only `W_R = 3` randomizer columns (`![1, r₀, r₁]`), whenever `r₁ ∈ 
 (at least `p^5` pairs out of `p^6`), `![1, r₀, r₁]` fails to span `Fp3Model` over `GF(p)`,
 giving failure probability `≥ 1 / p > 1 / 2^64`. -/
 theorem negControl_fp3_tensor3_span_failure_ge :
-    (1 : ℝ) / (CertiFri.P3.Goldilocks.order : ℝ) ≤
+    (1 : ℝ) / (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ≤
       (Nat.card {p : Fp3Model × Fp3Model // ¬ FpSpan3 (![1, p.1, p.2] : Fin 3 → Fp3Model)} : ℝ) /
       (Nat.card (Fp3Model × Fp3Model) : ℝ) ∧
-    (1 : ℝ) / (2 : ℝ) ^ 64 < 1 / (CertiFri.P3.Goldilocks.order : ℝ) := by
+    (1 : ℝ) / (2 : ℝ) ^ 64 < 1 / (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) := by
   have : Fact (Nat.Prime goldilocksP) := ⟨Aiur.Library.U32.Goldilocks.modulus_prime⟩
   have hnotspan : ∀ (r₀ r₁ : Fp3Model), r₀.c1 * r₁.c2 = r₀.c2 * r₁.c1 →
       ¬ FpSpan3 (![1, r₀, r₁] : Fin 3 → Fp3Model) := by
@@ -986,29 +986,29 @@ theorem negControl_fp3_tensor3_span_failure_ge :
     · exact hnotspan r₀ ⟨u, v * r₀.c1, v * r₀.c2⟩ (by ring)
   let g : Fp3Model × GoldilocksF × GoldilocksF → Bad := fun x => ⟨f x, hf_mem x⟩
   have hg_inj : Function.Injective g := fun _ _ h => hf_inj (congrArg Subtype.val h)
-  have hcard_ge : CertiFri.P3.Goldilocks.order ^ 5 ≤ Nat.card Bad := by
+  have hcard_ge : Cryptix.CertiFRI.P3.Goldilocks.order ^ 5 ≤ Nat.card Bad := by
     have hle := Nat.card_le_card_of_injective g hg_inj
     rw [Nat.card_prod, Nat.card_prod, natCard_fp3Model, natCard_goldilocksF] at hle
-    calc CertiFri.P3.Goldilocks.order ^ 5
-        = CertiFri.P3.Goldilocks.order ^ 3 *
-            (CertiFri.P3.Goldilocks.order * CertiFri.P3.Goldilocks.order) := by ring
+    calc Cryptix.CertiFRI.P3.Goldilocks.order ^ 5
+        = Cryptix.CertiFRI.P3.Goldilocks.order ^ 3 *
+            (Cryptix.CertiFRI.P3.Goldilocks.order * Cryptix.CertiFRI.P3.Goldilocks.order) := by ring
       _ ≤ Nat.card Bad := hle
-  have hden : (Nat.card (Fp3Model × Fp3Model) : ℝ) = (CertiFri.P3.Goldilocks.order : ℝ) ^ 6 := by
+  have hden : (Nat.card (Fp3Model × Fp3Model) : ℝ) = (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 6 := by
     rw [Nat.card_prod, natCard_fp3Model]; push_cast; ring
-  have hp_pos : (0 : ℝ) < (CertiFri.P3.Goldilocks.order : ℝ) := by
-    exact_mod_cast (by decide : 0 < CertiFri.P3.Goldilocks.order)
-  have hp6 : (0 : ℝ) ≤ (CertiFri.P3.Goldilocks.order : ℝ) ^ 6 := pow_nonneg hp_pos.le 6
+  have hp_pos : (0 : ℝ) < (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) := by
+    exact_mod_cast (by decide : 0 < Cryptix.CertiFRI.P3.Goldilocks.order)
+  have hp6 : (0 : ℝ) ≤ (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 6 := pow_nonneg hp_pos.le 6
   constructor
   · rw [hden]
-    have hcast : (CertiFri.P3.Goldilocks.order : ℝ) ^ 5 ≤ (Nat.card Bad : ℝ) := by
+    have hcast : (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 5 ≤ (Nat.card Bad : ℝ) := by
       exact_mod_cast hcard_ge
-    calc (1 : ℝ) / (CertiFri.P3.Goldilocks.order : ℝ)
-        = (CertiFri.P3.Goldilocks.order : ℝ) ^ 5 / (CertiFri.P3.Goldilocks.order : ℝ) ^ 6 := by
+    calc (1 : ℝ) / (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ)
+        = (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 5 / (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 6 := by
           field_simp [hp_pos.ne']
-      _ ≤ (Nat.card Bad : ℝ) / (CertiFri.P3.Goldilocks.order : ℝ) ^ 6 :=
+      _ ≤ (Nat.card Bad : ℝ) / (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ^ 6 :=
             div_le_div_of_nonneg_right hcast hp6
-  · have hp_lt : (CertiFri.P3.Goldilocks.order : ℝ) < (2 : ℝ) ^ 64 := by
-      exact_mod_cast (by decide : CertiFri.P3.Goldilocks.order < 2 ^ 64)
+  · have hp_lt : (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) < (2 : ℝ) ^ 64 := by
+      exact_mod_cast (by decide : Cryptix.CertiFRI.P3.Goldilocks.order < 2 ^ 64)
     rw [div_lt_div_iff₀ (pow_pos (by norm_num) 64) hp_pos]
     linarith
 
@@ -1194,10 +1194,10 @@ Rejects `randomizerWidth = 3` AND proves that `W_R = 3` has `Fp3Model` tensor sp
 probability `≥ 1 / p > 1 / 2^64`. -/
 theorem negControl_zkShrinker_rejects_wr3 :
     ¬ StarkShrinkerZkGuardrailsOk { zkShrinkerUd128 with randomizerWidth := 3 } ∧
-    (1 : ℝ) / (CertiFri.P3.Goldilocks.order : ℝ) ≤
+    (1 : ℝ) / (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) ≤
       (Nat.card {p : Fp3Model × Fp3Model // ¬ FpSpan3 (![1, p.1, p.2] : Fin 3 → Fp3Model)} : ℝ) /
       (Nat.card (Fp3Model × Fp3Model) : ℝ) ∧
-    (1 : ℝ) / (2 : ℝ) ^ 64 < 1 / (CertiFri.P3.Goldilocks.order : ℝ) :=
+    (1 : ℝ) / (2 : ℝ) ^ 64 < 1 / (Cryptix.CertiFRI.P3.Goldilocks.order : ℝ) :=
   ⟨fun h => by have := h.2.2.1; simp [ZK_RANDOMIZER_WIDTH] at this,
    negControl_fp3_tensor3_span_failure_ge.1,
    negControl_fp3_tensor3_span_failure_ge.2⟩
@@ -1261,7 +1261,7 @@ theorem negControl_zkShrinker_rejects_unblinded_accumulators :
   · intro h; cases h.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   · intro h; cases h.2.2.2.2.2.2.2.2.2.2.2.2.1
   · intro h
-    exact (Nat.ne_of_gt CertiFri.P3.DomainSep.saltLen_pos) h.2.2.2.2.2.2.2.2.2.2.2.1.symm
+    exact (Nat.ne_of_gt Cryptix.CertiFRI.P3.DomainSep.saltLen_pos) h.2.2.2.2.2.2.2.2.2.2.2.1.symm
   · intro h; have := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1; simp at this
 
 end Ix.Cert.Compression.StarkShrinkerZk

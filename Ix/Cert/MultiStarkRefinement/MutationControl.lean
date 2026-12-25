@@ -25,7 +25,7 @@ Zero `sorry`, zero `native_decide`, zero `bv_decide`, standard axioms only.
 namespace Ix.Cert.MultiStarkRefinement
 
 open Aiur Aiur.Generic Aiur.Modules
-open CertiFri.P3
+open Cryptix.CertiFRI.P3
 open Ix.Cert.MultiStark
 
 /-! ## 1. AST Mutation Control: Tampering `StarkVerifier::verify_batch` Breaks the Pin -/

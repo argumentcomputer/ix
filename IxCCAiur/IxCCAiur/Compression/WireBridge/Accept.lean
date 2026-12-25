@@ -35,7 +35,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure
-open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-! ## The mirror's acceptance, step by step -/
 
@@ -193,11 +193,11 @@ theorem batchClaims_eq {hs : ShardHeaderList} {b : Batch}
     (hh : LRel HeaderRel (shardHeaderListToList hs) b.preamble.headers.toList)
     {mc : U64ListList} {cs : Array (Array Goldilocks)} (hc : ClaimsRel mc cs.toList)
     (heq : CompressWrapPure.batchClaims hs = mc) :
-    CertiFri.P3.batchClaims b = cs := by
+    Cryptix.CertiFRI.P3.batchClaims b = cs := by
   have h1 := claimsRel_batchClaims hs _ hh
   rw [heq] at h1
   apply Array.ext'
-  unfold CertiFri.P3.batchClaims
+  unfold Cryptix.CertiFRI.P3.batchClaims
   rw [← Array.foldl_toList, foldl_claims_toList, List.nil_append]
   exact claimsRel_unique h1 hc
 
@@ -231,7 +231,7 @@ theorem verifyBatchBytesPinned_of_root
     rw [hrel.1.2.2.2.2.2.2.2, hpin]; rfl
   obtain ⟨-, -, hvb, hsame⟩ := verifyRootBytesWithFloor_assertClaims hacc
   rw [hp1] at hvb hsame
-  have hcl : CertiFri.P3.batchClaims a.batch = cs := by
+  have hcl : Cryptix.CertiFRI.P3.batchClaims a.batch = cs := by
     refine batchClaims_eq hrelB.1.1 hcrel ?_
     rw [← verifyBatchWithFloor_claims hvb]
     exact (CompressWrapSpec.assertSameClaims_eq_one_iff _ _).mp hsame
@@ -251,7 +251,7 @@ theorem verifyBatchBytesPinned_of_root
 
 /-- `verifyBatchBytesPinned_of_root` for `Pinned.verifyBatchBytesPinnedQ qlog`, from CertiFRI's
 pinned STARK verifier with the shape check `shapeOkWith qlog`. -/
-theorem verifyBatchBytesPinnedQ_of_root {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+theorem verifyBatchBytesPinnedQ_of_root {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
     (hacc : verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
@@ -276,7 +276,7 @@ theorem verifyBatchBytesPinnedQ_of_root {qlog : CertiFri.Stark.Circuit Goldilock
     rw [hrel.1.2.2.2.2.2.2.2, hpin]; rfl
   obtain ⟨-, -, hvb, hsame⟩ := verifyRootBytesWithFloor_assertClaims hacc
   rw [hp1] at hvb hsame
-  have hcl : CertiFri.P3.batchClaims a.batch = cs := by
+  have hcl : Cryptix.CertiFRI.P3.batchClaims a.batch = cs := by
     refine batchClaims_eq hrelB.1.1 hcrel ?_
     rw [← verifyBatchWithFloor_claims hvb]
     exact (CompressWrapSpec.assertSameClaims_eq_one_iff _ _).mp hsame

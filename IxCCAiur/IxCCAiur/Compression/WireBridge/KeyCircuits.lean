@@ -19,7 +19,7 @@ that its constraint degree is at most `33`. `decodeKey` runs `Key.check`, which 
 -/
 set_option autoImplicit false
 namespace WireBridge
-open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-- A fold that pushes one entry per node and accepts only nodes reading earlier entries sees
 every node read earlier positions. -/

@@ -2,8 +2,8 @@ import IxCCAiur.Frontend.Semantics
 import IxCCAiur.IxVM.CompiledVerifyBridge
 import IxCCAiur.IxVM.CompiledChain
 import IxCCAiur.IxVM.CompiledEndToEnd
-import CertiFriProofs.P3.BitsDischarge
-import CertiFriProofs.P3.SetupKeyedSim
+import CryptixProofs.CertiFRI.P3.BitsDischarge
+import CryptixProofs.CertiFRI.P3.SetupKeyedSim
 
 /-! # End-to-End Certified Soundness for Compiled `Ix.Frontend`
 
@@ -63,12 +63,12 @@ set_option autoImplicit false
 namespace IxCCAiur.Frontend.CompiledEndToEnd
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open CertiFri CertiFri.P3
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.TranscriptSim CertiFri.P3.TightBound
-open CertiFri.Stark (System Profile)
-open CertiFri.P3.Wire (Key decodeKey encodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.Stark (System Profile)
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey)
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.ProgramBridge
@@ -301,15 +301,15 @@ def CompiledElabIxonLiteConclusion (d8 : Digest8) : Prop :=
 /-! ## Section 3: Probabilistic CertiFRI Single-Run Soundness (with `.ixa` + VK Pinning) -/
 
 private abbrev AcceptedBatchFacts (rowCap : Nat) (key : Key)
-    (sys : System Goldilocks Digest) (pre : CertiFri.Stark.BatchPreamble Goldilocks Digest) : Prop :=
+    (sys : System Goldilocks Digest) (pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest) : Prop :=
   Pinned.messagesOk key pre.headers.size pre.messages = true ∧
   Pinned.batchRowsOkWithCap rowCap key pre = true ∧
   (∀ q ∈ shardPairs pre,
     (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
     2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
   (∀ q ∈ shardPairs pre,
-    q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
-  CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63
+    q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
+  Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63
 
 private theorem fe_wireOk_of_pinnedKeyOk {k : Key} (hk : Pinned.keyOk k = true) :
     k.wireOk = true := by
@@ -328,9 +328,9 @@ private theorem pinned_key_decode_and_fixedOk {key : Key} {sys : System Goldiloc
     Pinned.familySystem key = some (sys.withFixedCommit default) ∧
     (keyWith key default).check = true ∧
     (sys.withFixedCommit default).admissible = true ∧
-    CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 5 (Pinned.aiurProfile key).bounds
+    Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 5 (Pinned.aiurProfile key).bounds
       (sys.withFixedCommit default) = true ∧
-    CertiFri.Stark.Admissible.mainWidthOk (sys.withFixedCommit default) = true ∧
+    Cryptix.CertiFRI.Stark.Admissible.mainWidthOk (sys.withFixedCommit default) = true ∧
     (∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d)) ∧
     sys.FixedOk := by
   have hw := fe_wireOk_of_pinnedKeyOk hkey
@@ -343,7 +343,7 @@ private theorem pinned_key_decode_and_fixedOk {key : Key} {sys : System Goldiloc
     simpa [Pinned.templateKey_eq] using hckT
   exact ⟨hsysT, hfam, hckT', hadm, hpinOk, hmainOk,
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw) hckT',
-    (CertiFri.Stark.System.admissible_sound hadm).1⟩
+    (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1⟩
 
 private theorem frontend_facts_of_accepted_batch_withCap {rowCap : Nat} {key : Key}
     {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
@@ -371,7 +371,7 @@ private theorem frontend_facts_of_accepted_batch_withCap {rowCap : Nat} {key : K
   simp only [Pinned.batchPolicyOkWithCap, hm, hb, Bool.and_eq_true] at hpol
   obtain ⟨⟨hmsg, hrows⟩, -⟩ := hpol
   simp only [Profile.pinnedBatchCheckOf, Profile.pinnedPreambleChecks, Bool.and_eq_true] at hchk
-  obtain ⟨-, -, hlk⟩ := CertiFri.Stark.Admissible.rowBudgetOk_spec hchk.1.2
+  obtain ⟨-, -, hlk⟩ := Cryptix.CertiFRI.Stark.Admissible.rowBudgetOk_spec hchk.1.2
   have hbs : Pinned.pinnedBuild key = some sys := by
     unfold Key.toPinnedSystem at hks
     split at hks
@@ -1247,7 +1247,7 @@ private theorem frontend_programLink_of_cert_exact
     (R : RootFactsOf cert (Ix.Cert.MultiStark.FormalKey.callableIndexOf (certBytecodeOf cert ex))
       entryIdx argsOf (fun d => List.ofFn d)) :
     let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
-    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
       ∃ L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d),
         L.result = R.result ∧
         (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source entry i) = ⟨id, cert⟩ := by
@@ -1316,8 +1316,8 @@ theorem frontendConcl_of_fieldPlainBase_bounded_withCap
     (L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d))
     (hProg : VerifiedFrontendProgramBoundedArgsWithCap rowCap verFn source entry argsOf L.cert)
     (hUnit : L.result = .tuple [])
-    {B : CertiFri.Stark.BatchBounds}
-    {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest} {d : Digest8}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds}
+    {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} {d : Digest8}
     (hS : BatchStatementHoldsFieldPlainBase
       GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hm : Pinned.messagesOk key pre.headers.size pre.messages = true)
@@ -1326,8 +1326,8 @@ theorem frontendConcl_of_fieldPlainBase_bounded_withCap
       (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ (q.2.1.logDegrees.getD q.2.2.2 0) = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
     (ht : ∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity Goldilocks)
-    (hl : CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys pre + 1 < 2 ^ 63)
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity Goldilocks)
+    (hl : Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys pre + 1 < 2 ^ 63)
     (hc : batchClaimsFp pre = [claimFp entryIdx d]) :
     Concl d := by
   obtain ⟨rom, rows, value, heap, hvalid, hromLen, hrowsLen, _, _, hevalB, hrep, hcells, hromValid⟩ :=
@@ -3788,7 +3788,7 @@ private theorem transcriptLoad_v6Batch_mono {B₁ B₂ : ℕ} (hB : B₁ ≤ B�
   · exact le_rfl
 
 private theorem acceptedBatchInWithCap_of_prefix {rowCap : ℕ} {key : Key}
-    {l₁ l₂ : CertiFri.Oracle.Log ByteAns} {d : Digest}
+    {l₁ l₂ : Cryptix.CertiFRI.Oracle.Log ByteAns} {d : Digest}
     {o : ByteArray × ByteArray × ByteArray}
     (hl : l₁ <+: l₂) (h : AcceptedBatchInWithCap rowCap key l₂ d o) :
     AcceptedBatchInWithCap rowCap key l₁ d o := by
@@ -3797,13 +3797,13 @@ private theorem acceptedBatchInWithCap_of_prefix {rowCap : ℕ} {key : Key}
 
 private theorem genRoots_pairSetup_fst (sysF : System Goldilocks Digest)
     (TF : FixedTrace Goldilocks) (sysV : System Goldilocks Digest) (TV : FixedTrace Goldilocks) :
-    CertiFri.P3.SetupKeyed.GenRoots sysF TF Prod.fst
-      (CertiFri.P3.SetupKeyed.pairSetup (keygenRoot sysF TF) (keygenRoot sysV TV)) := by
+    Cryptix.CertiFRI.P3.SetupKeyed.GenRoots sysF TF Prod.fst
+      (Cryptix.CertiFRI.P3.SetupKeyed.pairSetup (keygenRoot sysF TF) (keygenRoot sysV TV)) := by
   intro k l h
-  obtain ⟨k₁, l₁, h₁, h₂⟩ := CertiFri.Oracle.OracleComp.outcome_bind.mp h
-  obtain ⟨k₂, l₂, _, h₃⟩ := CertiFri.Oracle.OracleComp.outcome_bind.mp h₂
-  obtain ⟨rfl, rfl⟩ := CertiFri.Oracle.OracleComp.outcome_pure.mp h₃
-  exact (CertiFri.P3.SetupKeyed.rootIs_keygenRoot h₁).of_prefix h₂.prefix
+  obtain ⟨k₁, l₁, h₁, h₂⟩ := Cryptix.CertiFRI.Oracle.OracleComp.outcome_bind.mp h
+  obtain ⟨k₂, l₂, _, h₃⟩ := Cryptix.CertiFRI.Oracle.OracleComp.outcome_bind.mp h₂
+  obtain ⟨rfl, rfl⟩ := Cryptix.CertiFRI.Oracle.OracleComp.outcome_pure.mp h₃
+  exact (Cryptix.CertiFRI.P3.SetupKeyed.rootIs_keygenRoot h₁).of_prefix h₂.prefix
 
 private theorem setup_pinned_queries_le_pow48 {NT₁ NT₂ q S : ℕ}
     (h₁ : NT₁ ≤ 2 ^ 34) (h₂ : NT₂ ≤ 2 ^ 34) (hS : S ≤ 2 ^ 16) (hq : q < 2 ^ 16) :
@@ -3815,7 +3815,7 @@ private theorem setup_pinned_queries_le_pow48 {NT₁ NT₂ q S : ℕ}
 
 private abbrev SimBoundHolds (key : Key) (sys : System Goldilocks Digest)
     (T : FixedTrace Goldilocks)
-    (verifyM : Digest × CertiFri.P3.Wire.PinnedBatch → OracleComp ByteAns Bool) : Prop :=
+    (verifyM : Digest × Cryptix.CertiFRI.P3.Wire.PinnedBatch → OracleComp ByteAns Bool) : Prop :=
   let prof := Pinned.aiurProfile key
   let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
   let SQ := prof.bounds.shards * shardQueriesPinnedSponge sys prof.bounds.toBounds 32
@@ -3823,9 +3823,9 @@ private abbrev SimBoundHolds (key : Key) (sys : System Goldilocks Digest)
     E.QueryBound Q' →
     E.QueryCost (transcriptLoad .v6Batch (prof.bounds.shards + 1)) W' →
     prob (fun _ l =>
-        CertiFri.P3.VerifyBytesPinnedExtractSim.LogInvalidAccepted prof key verifyM
+        Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim.LogInvalidAccepted prof key verifyM
           (fun l d pb =>
-            CertiFri.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes
+            Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes
               key (sys.withFixedCommit default) T prof.bounds (569 / 1024) l d pb) l)
       E [] ≤ min 1 (simBound NT SQ Q' W')
 
@@ -3852,14 +3852,14 @@ private theorem sim_plain_field_base_tight_of_pinned_checks
   obtain ⟨-, hfloor, _, -, _, -, -, -, -⟩ := Pinned.keyOk_checks hkey
   obtain ⟨hsysT, hfam, hckT', hadm, hpinOk, hmainOk, hdecK, hfixedOk⟩ :=
     pinned_key_decode_and_fixedOk hkey hbase hfixed hsys hcommit
-  have hpl : CertiFri.Stark.Admissible.constraintsPlainOk (sys.withFixedCommit default) = true := by
+  have hpl : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk (sys.withFixedCommit default) = true := by
     simpa [Pinned.keyedPlainOk, hfam] using hplain
   have hcpow : (Pinned.aiurProfile key).fri.commitPowBits ≤ 64 := by
     have := (Pinned.keyFloorOk_spec hfloor).2
     show key.params.commitPowBits ≤ 64
     omega
   obtain ⟨verifyM, hv, hsim⟩ :=
-    CertiFri.P3.VerifyBytesPinnedExtractSim.verifyBytesPinned_knowledgeField_v6_569_sim_checked_unique_plain_field_base_tight
+    Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim.verifyBytesPinned_knowledgeField_v6_569_sim_checked_unique_plain_field_base_tight
       (P := Pinned.aiurProfile key) (k₀ := key) (sys := sys.withFixedCommit default) (T := T)
       (fe_wireOk_of_pinnedKeyOk hkey) hckT' (hsysT default) hT (Pinned.aiurProfile_multiArity hfloor)
       hbl hqn hqpow hcpow hadm hpinOk hmainOk hpl s₀
@@ -3873,20 +3873,20 @@ private theorem prob_afterSetup_byteExperiment_simBound
     (hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d))
     (hsysT : ∀ d, (keyWith key d).toPinnedSystem = some (sys.withFixedCommit d))
     (hfixedOk : sys.FixedOk)
-    {verifyM : Digest × CertiFri.P3.Wire.PinnedBatch → OracleComp ByteAns Bool}
+    {verifyM : Digest × Cryptix.CertiFRI.P3.Wire.PinnedBatch → OracleComp ByteAns Bool}
     (hv : ComputesByteVerifier (fixedCheckOf (Pinned.aiurProfile key) key sys T)
       (fixedRootQueries GoldilocksExt3.starkModel sys T +
         ByteQueries.pinnedBatchQueries sys.fri.numQueries (Pinned.aiurProfile key).bounds.shards)
       verifyM)
     (hsim : SimBoundHolds key sys T verifyM)
     {K A : Type} {setup : OracleComp ByteAns K} {NS : ℕ} (hSetup : setup.QueryBound NS)
-    {keyOf : K → Digest} (hGen : CertiFri.P3.SetupKeyed.GenRoots sys T keyOf setup)
+    {keyOf : K → Digest} (hGen : Cryptix.CertiFRI.P3.SetupKeyed.GenRoots sys T keyOf setup)
     {advK : K → OracleComp ByteAns A} {Q W : ℕ}
     (hQ : ∀ k, (advK k).QueryBound Q)
     (hW : ∀ k, (advK k).QueryCost (transcriptLoad .v6Batch ((Pinned.aiurProfile key).bounds.shards + 1)) W)
     (out : A → ByteArray × ByteArray × ByteArray)
     {entryIdx : ℕ} {Concl : Digest8 → Prop}
-    (hLift : ∀ (B : CertiFri.Stark.BatchBounds) (pre : CertiFri.Stark.BatchPreamble Goldilocks Digest)
+    (hLift : ∀ (B : Cryptix.CertiFRI.Stark.BatchBounds) (pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest)
       (d : Digest8),
       BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre →
       AcceptedBatchFacts rowCap key sys pre →
@@ -3900,29 +3900,29 @@ private theorem prob_afterSetup_byteExperiment_simBound
     prob (fun r l =>
         AcceptedBatchInWithCap rowCap key l (keyOf r.1.1) (out r.1.2) ∧
         ∃ d : Digest8, ClaimsFor entryIdx d (out r.1.2).1 ∧ ¬ Concl d)
-      (byteExperiment verifyM (CertiFri.P3.SetupKeyed.afterSetup setup advK)
+      (byteExperiment verifyM (Cryptix.CertiFRI.P3.SetupKeyed.afterSetup setup advK)
         fun p => (keyOf p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
       min 1 (simBound NT SQ ((NS + Q) + ND)
         (NS * (prof.bounds.shards + 1) + W + ND * (prof.bounds.shards + 1))) := by
   intro prof N NT SQ ND
-  let Bexp := CertiFri.P3.SetupKeyed.afterSetup setup advK
-  have hB_roots : CertiFri.P3.SetupKeyed.RootsTo (sys.withFixedCommit default) T keyOf Bexp :=
-    CertiFri.P3.SetupKeyed.rootsTo_afterSetup hGen advK
-  have hExpQ := CertiFri.P3.ByteLink.queryBound_byteExperiment hv.queryBound
-    (CertiFri.P3.SetupKeyed.queryBound_afterSetup hSetup hQ)
+  let Bexp := Cryptix.CertiFRI.P3.SetupKeyed.afterSetup setup advK
+  have hB_roots : Cryptix.CertiFRI.P3.SetupKeyed.RootsTo (sys.withFixedCommit default) T keyOf Bexp :=
+    Cryptix.CertiFRI.P3.SetupKeyed.rootsTo_afterSetup hGen advK
+  have hExpQ := Cryptix.CertiFRI.P3.ByteLink.queryBound_byteExperiment hv.queryBound
+    (Cryptix.CertiFRI.P3.SetupKeyed.queryBound_afterSetup hSetup hQ)
     (fun p => (keyOf p.1, pinnedBatchOf (out p.2).2.2))
-  have hExpW := CertiFri.P3.ByteLinkHybrid.queryCost_byteExperiment
+  have hExpW := Cryptix.CertiFRI.P3.ByteLinkHybrid.queryCost_byteExperiment
     (fun a => (hv.queryBound a).queryCost (transcriptLoad_le .v6Batch (prof.bounds.shards + 1)))
-    (CertiFri.P3.VerifyBytesPinnedExtractSim.queryCost_afterSetup_load hSetup hW)
+    (Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim.queryCost_afterSetup_load hSetup hW)
     (fun p => (keyOf p.1, pinnedBatchOf (out p.2).2.2))
   refine (prob_mono_of_outcome (E' := fun _ l =>
-      CertiFri.P3.VerifyBytesPinnedExtractSim.LogInvalidAccepted prof key verifyM
+      Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim.LogInvalidAccepted prof key verifyM
         (fun l d pb =>
-          CertiFri.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes
+          Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes
             key (sys.withFixedCommit default) T prof.bounds (569 / 1024) l d pb) l)
     (fun r l hr hBad => ?_)).trans (hsim _ _ _ _ hExpQ hExpW)
   obtain ⟨⟨⟨G, hG, hacc⟩, hpol⟩, d, hc, hnot⟩ := hBad
-  refine CertiFri.P3.VerifyBytesPinnedExtractSim.logInvalidAccepted_of_byteExperiment
+  refine Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim.logInvalidAccepted_of_byteExperiment
     (sys := sys.withFixedCommit default) hdecK hsysT hv hB_roots hr ⟨G, hG, hacc⟩ fun hValid => ?_
   obtain ⟨hFacts, hcl⟩ :=
     frontend_facts_of_accepted_batch_withCap hsys hcommit hdecK hfixedOk hacc hpol
@@ -3955,15 +3955,15 @@ Generates both fixed-trace Merkle commitments `(rF, rV)` via `pairSetup`, feeds 
 adversary `adv`, then verifies both `outF a` (Frontend) and `outV a` (IxVM) against the shared
 byte-ROM oracle log `l`. Outcome: `(((rF, rV), (a, bF)), bV)`. -/
 noncomputable def twoKeyBatchExperiment {A : Type}
-    (verifyMF verifyMV : Digest × CertiFri.P3.Wire.PinnedBatch → OracleComp ByteAns Bool)
+    (verifyMF verifyMV : Digest × Cryptix.CertiFRI.P3.Wire.PinnedBatch → OracleComp ByteAns Bool)
     (keyF keyV : Key) (sysF sysV : System Goldilocks Digest)
     (TF TV : FixedTrace Goldilocks)
     (adv : ByteArray × ByteArray → OracleComp ByteAns A)
     (outF outV : A → ByteArray × ByteArray × ByteArray) :
     OracleComp ByteAns (((Digest × Digest) × (A × Bool)) × Bool) :=
   byteExperiment verifyMV
-    (CertiFri.P3.SetupKeyed.afterSetup
-      (CertiFri.P3.SetupKeyed.pairSetup (keygenRoot sysF TF) (keygenRoot sysV TV)) fun kd =>
+    (Cryptix.CertiFRI.P3.SetupKeyed.afterSetup
+      (Cryptix.CertiFRI.P3.SetupKeyed.pairSetup (keygenRoot sysF TF) (keygenRoot sysV TV)) fun kd =>
       (adv (encodeKey (keyWith keyF kd.1), encodeKey (keyWith keyV kd.2))).bind fun a =>
         (verifyMF (kd.1, pinnedBatchOf (outF a).2.2)).bind fun bF => .pure (a, bF))
     fun p => (p.1.2, pinnedBatchOf (outV p.2.1).2.2)
@@ -4147,16 +4147,16 @@ theorem compiled_frontend_ixon_lite_ixvm_e2e_bits_123_withCap
   set NTV := fixedRootQueries GoldilocksExt3.starkModel sysV TV
   set SQV := profV.bounds.shards * shardQueriesPinnedSponge sysV profV.bounds.toBounds 32
   set NS := NTF + NTV
-  let setup := CertiFri.P3.SetupKeyed.pairSetup (keygenRoot sysF TF) (keygenRoot sysV TV)
+  let setup := Cryptix.CertiFRI.P3.SetupKeyed.pairSetup (keygenRoot sysF TF) (keygenRoot sysV TV)
   have hSetupQ : setup.QueryBound NS :=
-    CertiFri.P3.SetupKeyed.queryBound_pairSetup
+    Cryptix.CertiFRI.P3.SetupKeyed.queryBound_pairSetup
       (queryBound_keygenRootComp .v6Batch sysF TF) (queryBound_keygenRootComp .v6Batch sysV TV)
   set exp := twoKeyBatchExperiment verifyMF verifyMV keyF keyV sysF sysV TF TV adv outF outV
-  let EF : (((Digest × Digest) × A × Bool) × Bool) → CertiFri.Oracle.Log ByteAns → Prop :=
+  let EF : (((Digest × Digest) × A × Bool) × Bool) → Cryptix.CertiFRI.Oracle.Log ByteAns → Prop :=
     fun out l => AcceptedBatchInWithCap rowCapF keyF l out.1.1.1 (outF out.1.2.1) ∧
       ∃ dF : Digest8, ClaimsFor entryIdxF dF (outF out.1.2.1).1 ∧
         ¬ CompiledElabIxonLiteConclusion dF
-  let EV : (((Digest × Digest) × A × Bool) × Bool) → CertiFri.Oracle.Log ByteAns → Prop :=
+  let EV : (((Digest × Digest) × A × Bool) × Bool) → Cryptix.CertiFRI.Oracle.Log ByteAns → Prop :=
     fun out l => AcceptedBatchInWithCap rowCapV keyV l out.1.1.2 (outV out.1.2.1) ∧
       ∃ dV : Digest8, ClaimsFor entryIdxV dV (outV out.1.2.1).1 ∧
         ¬ @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
@@ -4184,21 +4184,21 @@ theorem compiled_frontend_ixon_lite_ixvm_e2e_bits_123_withCap
             ∃ dF : Digest8, ClaimsFor entryIdxF dF (outF r.1.2).1 ∧
               ¬ CompiledElabIxonLiteConclusion dF)
           (byteExperiment verifyMF
-            (CertiFri.P3.SetupKeyed.afterSetup setup fun kd =>
+            (Cryptix.CertiFRI.P3.SetupKeyed.afterSetup setup fun kd =>
               adv (encodeKey (keyWith keyF kd.1), encodeKey (keyWith keyV kd.2)))
             fun p => (p.1.1, pinnedBatchOf (outF p.2).2.2)) [] := by
       have hExpEq : exp =
           (byteExperiment verifyMF
-            (CertiFri.P3.SetupKeyed.afterSetup setup fun kd =>
+            (Cryptix.CertiFRI.P3.SetupKeyed.afterSetup setup fun kd =>
               adv (encodeKey (keyWith keyF kd.1), encodeKey (keyWith keyV kd.2)))
             fun p => (p.1.1, pinnedBatchOf (outF p.2).2.2)).bind fun r =>
             (verifyMV (r.1.1.2, pinnedBatchOf (outV r.1.2).2.2)).bind fun bV =>
               .pure ((r.1.1, (r.1.2, r.2)), bV) := by
-        simp only [exp, twoKeyBatchExperiment, byteExperiment, CertiFri.P3.SetupKeyed.afterSetup,
+        simp only [exp, twoKeyBatchExperiment, byteExperiment, Cryptix.CertiFRI.P3.SetupKeyed.afterSetup,
           setup, OracleComp.bind_assoc, OracleComp.pure_bind]
       rw [hExpEq]
       refine prob_bind_le_prob fun r lMid outFinal lFinal _ hTail ⟨hAccF, dF, hClmF, hNotF⟩ => ?_
-      obtain ⟨bV, l1, hvTail, hpure⟩ := CertiFri.Oracle.OracleComp.outcome_bind.mp hTail
+      obtain ⟨bV, l1, hvTail, hpure⟩ := Cryptix.CertiFRI.Oracle.OracleComp.outcome_bind.mp hTail
       obtain ⟨rfl, rfl⟩ := hpure
       exact ⟨acceptedBatchInWithCap_of_prefix hvTail.prefix hAccF, dF, hClmF, hNotF⟩
     refine hPre.trans (prob_afterSetup_byteExperiment_simBound hsysF hcommitF hdecKF hsysTF
@@ -4218,15 +4218,15 @@ theorem compiled_frontend_ixon_lite_ixvm_e2e_bits_123_withCap
         (verifyMF (kd.1, pinnedBatchOf (outF a).2.2)).bind fun bF => .pure (a, bF)
     have hQV : ∀ kd, (advV kd).QueryBound (Q + (NTF + NF)) := fun kd =>
       (hQ _).bind fun _ =>
-        ((hvF.queryBound _).bind fun _ => CertiFri.Oracle.OracleComp.queryBound_pure _ 0).mono (by omega)
+        ((hvF.queryBound _).bind fun _ => Cryptix.CertiFRI.Oracle.OracleComp.queryBound_pure _ 0).mono (by omega)
     have hWV : ∀ kd,
         (advV kd).QueryCost (transcriptLoad .v6Batch (profV.bounds.shards + 1))
           (W + (NTF + NF) * (profV.bounds.shards + 1)) := fun kd =>
       ((hW _).of_le (transcriptLoad_v6Batch_mono (Nat.succ_le_succ (Nat.le_max_right _ _)))).bind
         fun _ => (((hvF.queryBound _).queryCost (transcriptLoad_le .v6Batch (profV.bounds.shards + 1))).bind
-          fun _ => CertiFri.Oracle.OracleComp.queryCost_pure _ 0).mono (by omega)
+          fun _ => Cryptix.CertiFRI.Oracle.OracleComp.queryCost_pure _ 0).mono (by omega)
     exact prob_afterSetup_byteExperiment_simBound hsysV hcommitV hdecKV hsysTV hfixedOkV
-      hvV hsimV hSetupQ (CertiFri.P3.SetupKeyed.genRoots_pairSetup (keygenRoot sysF TF))
+      hvV hsimV hSetupQ (Cryptix.CertiFRI.P3.SetupKeyed.genRoots_pairSetup (keygenRoot sysF TF))
       hQV hWV (fun p => outV p.1) fun _ _ _ hS ⟨hm, hrw, hh, ht, hl⟩ hcl =>
         @compiledIxVMConclusion_of_fieldPlainBase_bounded_withCap.{u + 1}
           Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) rowCapV
@@ -4564,16 +4564,16 @@ theorem compiled_frontend_ixon_lite_ixvm_e2e_bits_123_withCap_perChip
   set NTV := fixedRootQueries GoldilocksExt3.starkModel sysV TV
   set SQV := profV.bounds.shards * shardQueriesPinnedSponge sysV profV.bounds.toBounds 32
   set NS := NTF + NTV
-  let setup := CertiFri.P3.SetupKeyed.pairSetup (keygenRoot sysF TF) (keygenRoot sysV TV)
+  let setup := Cryptix.CertiFRI.P3.SetupKeyed.pairSetup (keygenRoot sysF TF) (keygenRoot sysV TV)
   have hSetupQ : setup.QueryBound NS :=
-    CertiFri.P3.SetupKeyed.queryBound_pairSetup
+    Cryptix.CertiFRI.P3.SetupKeyed.queryBound_pairSetup
       (queryBound_keygenRootComp .v6Batch sysF TF) (queryBound_keygenRootComp .v6Batch sysV TV)
   set exp := twoKeyBatchExperiment verifyMF verifyMV keyF keyV sysF sysV TF TV adv outF outV
-  let EF : (((Digest × Digest) × A × Bool) × Bool) → CertiFri.Oracle.Log ByteAns → Prop :=
+  let EF : (((Digest × Digest) × A × Bool) × Bool) → Cryptix.CertiFRI.Oracle.Log ByteAns → Prop :=
     fun out l => AcceptedBatchInWithCap rowCapF keyF l out.1.1.1 (outF out.1.2.1) ∧
       ∃ dF : Digest8, ClaimsFor entryIdxF dF (outF out.1.2.1).1 ∧
         ¬ CompiledElabIxonLiteConclusion dF
-  let EV : (((Digest × Digest) × A × Bool) × Bool) → CertiFri.Oracle.Log ByteAns → Prop :=
+  let EV : (((Digest × Digest) × A × Bool) × Bool) → Cryptix.CertiFRI.Oracle.Log ByteAns → Prop :=
     fun out l => AcceptedBatchInWithCap rowCapV keyV l out.1.1.2 (outV out.1.2.1) ∧
       ∃ dV : Digest8, ClaimsFor entryIdxV dV (outV out.1.2.1).1 ∧
         ¬ @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
@@ -4601,21 +4601,21 @@ theorem compiled_frontend_ixon_lite_ixvm_e2e_bits_123_withCap_perChip
             ∃ dF : Digest8, ClaimsFor entryIdxF dF (outF r.1.2).1 ∧
               ¬ CompiledElabIxonLiteConclusion dF)
           (byteExperiment verifyMF
-            (CertiFri.P3.SetupKeyed.afterSetup setup fun kd =>
+            (Cryptix.CertiFRI.P3.SetupKeyed.afterSetup setup fun kd =>
               adv (encodeKey (keyWith keyF kd.1), encodeKey (keyWith keyV kd.2)))
             fun p => (p.1.1, pinnedBatchOf (outF p.2).2.2)) [] := by
       have hExpEq : exp =
           (byteExperiment verifyMF
-            (CertiFri.P3.SetupKeyed.afterSetup setup fun kd =>
+            (Cryptix.CertiFRI.P3.SetupKeyed.afterSetup setup fun kd =>
               adv (encodeKey (keyWith keyF kd.1), encodeKey (keyWith keyV kd.2)))
             fun p => (p.1.1, pinnedBatchOf (outF p.2).2.2)).bind fun r =>
             (verifyMV (r.1.1.2, pinnedBatchOf (outV r.1.2).2.2)).bind fun bV =>
               .pure ((r.1.1, (r.1.2, r.2)), bV) := by
-        simp only [exp, twoKeyBatchExperiment, byteExperiment, CertiFri.P3.SetupKeyed.afterSetup,
+        simp only [exp, twoKeyBatchExperiment, byteExperiment, Cryptix.CertiFRI.P3.SetupKeyed.afterSetup,
           setup, OracleComp.bind_assoc, OracleComp.pure_bind]
       rw [hExpEq]
       refine prob_bind_le_prob fun r lMid outFinal lFinal _ hTail ⟨hAccF, dF, hClmF, hNotF⟩ => ?_
-      obtain ⟨bV, l1, hvTail, hpure⟩ := CertiFri.Oracle.OracleComp.outcome_bind.mp hTail
+      obtain ⟨bV, l1, hvTail, hpure⟩ := Cryptix.CertiFRI.Oracle.OracleComp.outcome_bind.mp hTail
       obtain ⟨rfl, rfl⟩ := hpure
       exact ⟨acceptedBatchInWithCap_of_prefix hvTail.prefix hAccF, dF, hClmF, hNotF⟩
     refine hPre.trans (prob_afterSetup_byteExperiment_simBound hsysF hcommitF hdecKF hsysTF
@@ -4635,15 +4635,15 @@ theorem compiled_frontend_ixon_lite_ixvm_e2e_bits_123_withCap_perChip
         (verifyMF (kd.1, pinnedBatchOf (outF a).2.2)).bind fun bF => .pure (a, bF)
     have hQV : ∀ kd, (advV kd).QueryBound (Q + (NTF + NF)) := fun kd =>
       (hQ _).bind fun _ =>
-        ((hvF.queryBound _).bind fun _ => CertiFri.Oracle.OracleComp.queryBound_pure _ 0).mono (by omega)
+        ((hvF.queryBound _).bind fun _ => Cryptix.CertiFRI.Oracle.OracleComp.queryBound_pure _ 0).mono (by omega)
     have hWV : ∀ kd,
         (advV kd).QueryCost (transcriptLoad .v6Batch (profV.bounds.shards + 1))
           (W + (NTF + NF) * (profV.bounds.shards + 1)) := fun kd =>
       ((hW _).of_le (transcriptLoad_v6Batch_mono (Nat.succ_le_succ (Nat.le_max_right _ _)))).bind
         fun _ => (((hvF.queryBound _).queryCost (transcriptLoad_le .v6Batch (profV.bounds.shards + 1))).bind
-          fun _ => CertiFri.Oracle.OracleComp.queryCost_pure _ 0).mono (by omega)
+          fun _ => Cryptix.CertiFRI.Oracle.OracleComp.queryCost_pure _ 0).mono (by omega)
     exact prob_afterSetup_byteExperiment_simBound hsysV hcommitV hdecKV hsysTV hfixedOkV
-      hvV hsimV hSetupQ (CertiFri.P3.SetupKeyed.genRoots_pairSetup (keygenRoot sysF TF))
+      hvV hsimV hSetupQ (Cryptix.CertiFRI.P3.SetupKeyed.genRoots_pairSetup (keygenRoot sysF TF))
       hQV hWV (fun p => outV p.1) fun _ _ _ hS ⟨hm, hrw, hh, ht, hl⟩ hcl =>
         @compiledIxVMConclusion_of_fieldPlainBase_bounded_withCap.{u + 1}
           Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) rowCapV

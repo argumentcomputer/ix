@@ -27,20 +27,20 @@ def aggregationClaimLength : Nat := 18
 the consumer's claim length within the key's longest lookup message. -/
 def consumerKeyCheck (claimLength : Nat) (keyBytes sourceBytes : ByteArray) : Bool :=
   FixedTables.programKeyCheck keyBytes sourceBytes &&
-    match CertiFri.P3.Wire.decodeKey keyBytes with
+    match Cryptix.CertiFRI.P3.Wire.decodeKey keyBytes with
     | some key => KeyBounds.claimLenOk key claimLength
     | none => false
 
 theorem consumerKeyCheck_spec {claimLength : Nat} {keyBytes sourceBytes : ByteArray}
     (h : consumerKeyCheck claimLength keyBytes sourceBytes = true) :
     FixedTables.programKeyCheck keyBytes sourceBytes = true ∧
-      ∃ key, CertiFri.P3.Wire.decodeKey keyBytes = some key ∧
+      ∃ key, Cryptix.CertiFRI.P3.Wire.decodeKey keyBytes = some key ∧
         claimLength ≤ max 3 (Pinned.maxLookupLen key) := by
   unfold consumerKeyCheck at h
   rw [Bool.and_eq_true] at h
   refine ⟨h.1, ?_⟩
   have h2 := h.2
-  cases hk : CertiFri.P3.Wire.decodeKey keyBytes with
+  cases hk : Cryptix.CertiFRI.P3.Wire.decodeKey keyBytes with
   | none => simp [hk] at h2
   | some key =>
     rw [hk] at h2
@@ -54,7 +54,7 @@ key carries no preprocessed fixed traces (`Pinned.noFixedOk`). Keys with preproc
 still require the program's fixed-table source (`consumerKeyCheck`) to recompute the fixed root. -/
 def consumerKeyOnlyCheck (claimLength : Nat) (keyBytes : ByteArray) : Bool :=
   FixedTables.programKeyBoundsOk keyBytes &&
-    match CertiFri.P3.Wire.decodeKey keyBytes with
+    match Cryptix.CertiFRI.P3.Wire.decodeKey keyBytes with
     | some key =>
       KeyBounds.claimLenOk key claimLength &&
         !Pinned.keyHasUnsegmentedRom key &&
@@ -66,7 +66,7 @@ def consumerKeyOnlyCheck (claimLength : Nat) (keyBytes : ByteArray) : Bool :=
 theorem consumerKeyOnlyCheck_spec {claimLength : Nat} {keyBytes : ByteArray}
     (h : consumerKeyOnlyCheck claimLength keyBytes = true) :
     FixedTables.programKeyBoundsOk keyBytes = true ∧
-      ∃ key, CertiFri.P3.Wire.decodeKey keyBytes = some key ∧
+      ∃ key, Cryptix.CertiFRI.P3.Wire.decodeKey keyBytes = some key ∧
         claimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
         Pinned.keyHasUnsegmentedRom key = false ∧
         (Pinned.noFixedOk key = true →
@@ -75,7 +75,7 @@ theorem consumerKeyOnlyCheck_spec {claimLength : Nat} {keyBytes : ByteArray}
   rw [Bool.and_eq_true] at h
   refine ⟨h.1, ?_⟩
   have h2 := h.2
-  cases hk : CertiFri.P3.Wire.decodeKey keyBytes with
+  cases hk : Cryptix.CertiFRI.P3.Wire.decodeKey keyBytes with
   | none => simp [hk] at h2
   | some key =>
     rw [hk] at h2

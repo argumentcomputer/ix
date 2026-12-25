@@ -52,7 +52,7 @@ namespace WireBridgeG.PcsBridgeRun
 
 open StarkWire CompressWrapPure CompressWrapSpec CompressWrapPureG CompressWrapCoreSpecG
 open WireBridge
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Encoding
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Encoding
 
 /-! ## Section 1: Transparent Oracle-Parametric Wrappers and Definitional Equalities -/
 
@@ -66,16 +66,16 @@ abbrev v6FriMmcsG (G : ByteOracleFn) : Mmcs GoldilocksExt3 Digest :=
 
 /-- Oracle-parameterized `challenger3V6Batch` for domain `.v6Batch`. -/
 abbrev challenger3V6BatchG (G : ByteOracleFn) :
-    Challenger CertiFri.P3.ChallengerState Goldilocks GoldilocksExt3 Digest :=
+    Challenger Cryptix.CertiFRI.P3.ChallengerState Goldilocks GoldilocksExt3 Digest :=
   AcceptG.challenger3V6BatchOf G
 
 /-- Oracle-parameterized `WireBridge.pcsChallenges`. -/
-abbrev pcsChallengesG (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState) (params : FriParams)
+abbrev pcsChallengesG (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState) (params : FriParams)
     (claims : PcsClaims) (proof : PcsProof) : TensorChallenges GoldilocksExt3 :=
   AcceptG.pcsChallengesOf G s params claims proof
 
 /-- Oracle-parameterized `WireBridge.PcsRun`. -/
-abbrev PcsRunG (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState) (params : FriParams)
+abbrev PcsRunG (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState) (params : FriParams)
     (claims : PcsClaims) (proof : PcsProof) : Prop :=
   AcceptG.PcsRunOf G s params claims proof
 
@@ -155,7 +155,7 @@ theorem shardPcsArgsG_eq_struct (G : ByteOracleFn) :
 
 /-- The oracle-parameterized challenger draws `count` indices, each below `2 ^ bits`. -/
 theorem sampleIndices_v6G (G : ByteOracleFn) (bits : Nat) :
-    ∀ (count : Nat) (st : CertiFri.P3.ChallengerState),
+    ∀ (count : Nat) (st : Cryptix.CertiFRI.P3.ChallengerState),
       ((challenger3V6BatchG G).sampleIndices bits count st).length = count ∧
         ∀ x ∈ (challenger3V6BatchG G).sampleIndices bits count st, x < 2 ^ bits
   | 0, _ => ⟨rfl, fun _ h => by cases h⟩
@@ -169,7 +169,7 @@ theorem sampleIndices_v6G (G : ByteOracleFn) (bits : Nat) :
     · exact hlt x hx
 
 /-- The query indices of `pcsChallengesG G`: one per query, each in the first domain. -/
-theorem pcsChallengesG_indices (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState)
+theorem pcsChallengesG_indices (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState)
     (params : FriParams) (claims : PcsClaims) (proof : PcsProof) :
     (pcsChallengesG G s params claims proof).indices.size = params.numQueries ∧
       ∀ t, t < params.numQueries → (pcsChallengesG G s params claims proof).indices.getD t 0 <
@@ -184,7 +184,7 @@ theorem pcsChallengesG_indices (G : ByteOracleFn) (s : CertiFri.P3.ChallengerSta
   exact hlt _ (getD_toArray_mem (hl.symm ▸ ht))
 
 /-- `verifyClaimsFromTensor` under oracle `G`, conjunct by conjunct. -/
-theorem verifyClaimsFromTensor_of_partsG (G : ByteOracleFn) {s : CertiFri.P3.ChallengerState}
+theorem verifyClaimsFromTensor_of_partsG (G : ByteOracleFn) {s : Cryptix.CertiFRI.P3.ChallengerState}
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof}
     (hw : widthsUniform claims = true)
     (hs : Fri.shapeOk (F := Goldilocks) params (claimShape claims) (claims.map (·.commitment))
@@ -468,7 +468,7 @@ theorem pcs_of_checksG (G : ByteOracleFn) {m : SysKey} {k : Key} {sys : System G
     {header : StarkWire.ShardHeader} {shard : Nat} {p : StarkWire.ShardProof} {input : ByteList}
     {lch fch z0m : ExtGl} {pins : ExtGlListList}
     (hok : (verifyShardWithFloorG G 1 m header shard p input lch fch z0m pins).ok = 1)
-    {P : Wire.ShardProof} (hP : ShardRel p P) {s : CertiFri.P3.ChallengerState}
+    {P : Wire.ShardProof} (hP : ShardRel p P) {s : Cryptix.CertiFRI.P3.ChallengerState}
     {claims : PcsClaims} {wS1 wS2 wQ wP : NatList}
     (hshape : mirrorShapeOk wS1 wS2 wQ wP p.logDegrees m.params.logBlowup m.params.logFinalPolyLen
       m.params.maxLogArity p.openingProof = true)
@@ -491,10 +491,10 @@ theorem pcs_of_checksG (G : ByteOracleFn) {m : SysKey} {k : Key} {sys : System G
 
 /-- Per-shard checks beyond the mirror's acceptance under oracle `G`, with the PCS check replaced
 by `shardMirrorShapeOk`, `claimsShapeOk`, and `PcsRunG G`, parameterized by `qlog`. -/
-structure ShardChecksQG (G : ByteOracleFn) (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+structure ShardChecksQG (G : ByteOracleFn) (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (m : SysKey) (sys : System Goldilocks Digest) (p : StarkWire.ShardProof)
     (P : Wire.ShardProof) (pinsA : Array (Array GoldilocksExt3)) (z0 : GoldilocksExt3)
-    (s : CertiFri.P3.ChallengerState) (shard : Nat) : Prop where
+    (s : Cryptix.CertiFRI.P3.ChallengerState) (shard : Nat) : Prop where
   bufSize : ((challenger3V6BatchG G).observeAll
     ((challenger3V6BatchG G).observe s (observeNat shard))
     (secondMessage P)).input.size ≤ 1024 * 2 ^ 64
@@ -522,7 +522,7 @@ structure ShardChecksQG (G : ByteOracleFn) (qlog : CertiFri.Stark.Circuit Goldil
 
 /-- Batch checks beyond the mirror's acceptance under oracle `G`, with `ShardChecksQG` for every
 shard, parameterized by `qlog`. -/
-structure BatchChecksQG (G : ByteOracleFn) (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+structure BatchChecksQG (G : ByteOracleFn) (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (k : Key) (m : SysKey) (sys : System Goldilocks Digest)
     (mb : StarkWire.BatchProof) (a : PinnedBatch) : Prop where
   firstSize : ((challenger3V6BatchG G).observeAll (v6BatchInit k)
@@ -547,7 +547,7 @@ abbrev BatchChecksG (G : ByteOracleFn) := BatchChecksQG G Stark.quotientLog
 /-- `BatchChecksQG G qlog` implies `WireBridgeG.BatchObligationsQG qlog G` for a batch accepted by
 `verifyRootBytesWithFloorG G 1`. -/
 theorem batchObligations_of_checksG (G : ByteOracleFn)
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
     (hacc : verifyRootBytesWithFloorG G 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
@@ -612,7 +612,7 @@ theorem verifyBatchBytesPinnedOf_of_checksG (G : ByteOracleFn)
 
 /-- `verifyBatchBytesPinnedOf_of_checksG` for `WireBridgeG.verifyBatchBytesPinnedQOf qlog G`. -/
 theorem verifyBatchBytesPinnedQOf_of_checksG (G : ByteOracleFn)
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
     (hacc : verifyRootBytesWithFloorG G 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
@@ -634,7 +634,7 @@ theorem verifyBatchBytesPinnedQOf_of_checksG (G : ByteOracleFn)
 `WireBridgeG.verifyBatchBytesPinnedQOf qlog G` together with the concrete packed BLAKE3 digests of
 the key and claims bytes. -/
 theorem verifyBatchBytesPinnedQOf_of_recursionEntryG (G : ByteOracleFn)
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     {sd cd : Digest32Words} {kb cb pb : ByteArray} {k : Key}
     (hacc : verifyMultiStarkProofPureG G sd cd
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
@@ -677,7 +677,7 @@ theorem verifyBatchBytesPinnedOf_of_recursionEntryG (G : ByteOracleFn)
 /-- An accepting `aggrVerifyChildBytesG G` run yields
 `WireBridgeG.verifyBatchBytesPinnedQOf qlog G` together with the child key-digest pin. -/
 theorem verifyBatchBytesPinnedQOf_of_aggrChildG (G : ByteOracleFn)
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     {kind : Nat} {ixvmVkDigest selfVkDigest : Digest32Words} {kb cb pb : ByteArray} {k : Key}
     (hacc : aggrVerifyChildBytesG G kind ixvmVkDigest selfVkDigest
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
@@ -760,7 +760,7 @@ def PcsCommitsAgreeG (G : ByteOracleFn) (a : PcsArgs) (params : FriParams) (clai
 every proof-of-work check. -/
 theorem pcsChallengesG_agree (G : ByteOracleFn) {a : PcsArgs}
     (hacc : Struct.PcsArgs.AcceptsG G a)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof} (hF : FriRel a.opening proof)
     {wS1 wS2 wQ wP : NatList}
@@ -806,7 +806,7 @@ theorem pcsChallengesG_agree (G : ByteOracleFn) {a : PcsArgs}
 and `PcsInputAgreeG G`, `PcsQueriesAgreeG G`, `PcsCommitsAgreeG G`. -/
 theorem pcsRunG_of_agree (G : ByteOracleFn) {a : PcsArgs}
     (hacc : Struct.PcsArgs.AcceptsG G a)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof} (hF : FriRel a.opening proof)
     {wS1 wS2 wQ wP : NatList}
@@ -835,7 +835,7 @@ theorem pcs_of_mirrorG (G : ByteOracleFn) {m : SysKey} {k : Key} {sys : System G
     {header : StarkWire.ShardHeader} {shard : Nat} {p : StarkWire.ShardProof} {input : ByteList}
     {lch fch z0m : ExtGl} {pins : ExtGlListList}
     (hok : (verifyShardWithFloorG G 1 m header shard p input lch fch z0m pins).ok = 1)
-    {P : Wire.ShardProof} (hP : ShardRel p P) {s : CertiFri.P3.ChallengerState}
+    {P : Wire.ShardProof} (hP : ShardRel p P) {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hch : ChallengerRel { input := input, output := .nil } s) (hsh : shard < 2 ^ 32)
     (hbuf : ((challenger3V6BatchG G).observeAll
       ((challenger3V6BatchG G).observe s (observeNat shard))
@@ -891,10 +891,10 @@ theorem pcs_of_mirrorG (G : ByteOracleFn) {m : SysKey} {k : Key} {sys : System G
 /-- Per-shard checks beyond the mirror's acceptance under oracle `G`, with `PcsRunG G` replaced by
 `pcsLayoutOk`, `witnessBytesOk`, `pcsBufferOk`, and the three agreement predicates, parameterized
 by `qlog`. -/
-structure ShardChecksMQG (G : ByteOracleFn) (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+structure ShardChecksMQG (G : ByteOracleFn) (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (m : SysKey) (sys : System Goldilocks Digest) (p : StarkWire.ShardProof)
     (P : Wire.ShardProof) (pinsA : Array (Array GoldilocksExt3)) (z0 : GoldilocksExt3)
-    (s : CertiFri.P3.ChallengerState) (shard : Nat) (minput : ByteList) (z0m : ExtGl)
+    (s : Cryptix.CertiFRI.P3.ChallengerState) (shard : Nat) (minput : ByteList) (z0m : ExtGl)
     (pins : ExtGlListList) : Prop where
   bufSize : ((challenger3V6BatchG G).observeAll
     ((challenger3V6BatchG G).observe s (observeNat shard))
@@ -943,7 +943,7 @@ structure ShardChecksMQG (G : ByteOracleFn) (qlog : CertiFri.Stark.Circuit Goldi
 
 /-- Batch checks beyond the mirror's acceptance under oracle `G`, with `ShardChecksMQG` for every
 shard at the mirror's batch challenges, parameterized by `qlog`. -/
-structure BatchChecksMQG (G : ByteOracleFn) (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+structure BatchChecksMQG (G : ByteOracleFn) (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (k : Key) (m : SysKey) (sys : System Goldilocks Digest)
     (mb : StarkWire.BatchProof) (a : PinnedBatch) : Prop where
   firstSize : ((challenger3V6BatchG G).observeAll (v6BatchInit k)
@@ -971,7 +971,7 @@ abbrev BatchChecksMG (G : ByteOracleFn) := BatchChecksMQG G Stark.quotientLog
 /-- `BatchChecksMQG G qlog` implies `WireBridgeG.BatchObligationsQG qlog G` for a batch accepted by
 `verifyRootBytesWithFloorG G 1`. -/
 theorem batchObligations_of_mirrorChecksG (G : ByteOracleFn)
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
     (hacc : verifyRootBytesWithFloorG G 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
@@ -1036,7 +1036,7 @@ theorem batchObligations_of_mirrorChecksG (G : ByteOracleFn)
 /-- Oracle-parameterized pinned byte-level verifier (for `qlog`) from
 `verifyRootBytesWithFloorG G 1` and `BatchChecksMQG G qlog`. -/
 theorem verifyBatchBytesPinnedQOf_of_mirrorChecksG (G : ByteOracleFn)
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
     (hacc : verifyRootBytesWithFloorG G 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
@@ -1075,7 +1075,7 @@ theorem verifyBatchBytesPinnedOf_of_mirrorChecksG (G : ByteOracleFn)
 /-! ## Section 5: Tensor-Weight-Conditioned Agreement (`WireBridge.TensorWeights`) -/
 
 /-- The challenges of `pcsChallengesG G` agree on their tensor weights. -/
-theorem pcsChallengesG_weightsAgree (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState)
+theorem pcsChallengesG_weightsAgree (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState)
     (params : FriParams) (claims : PcsClaims) (proof : PcsProof) :
     WeightsAgree params claims (pcsChallengesG G s params claims proof) :=
   ⟨rfl, rfl⟩
@@ -1110,7 +1110,7 @@ theorem pcsCommitsAgreeG_of_W (G : ByteOracleFn) {a : PcsArgs} {params : FriPara
 conditioned on `WeightsAgree`. -/
 theorem pcsRunG_of_agreeW (G : ByteOracleFn) {a : PcsArgs}
     (hacc : Struct.PcsArgs.AcceptsG G a)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof} (hF : FriRel a.opening proof)
     {wS1 wS2 wQ wP : NatList}
@@ -1134,7 +1134,7 @@ theorem pcsRunG_of_agreeW (G : ByteOracleFn) {a : PcsArgs}
 
 /-! ## Section 6: Concrete `keyedDigest` Specializations -/
 
-theorem pcsRunG_keyedDigest (s : CertiFri.P3.ChallengerState) (params : FriParams)
+theorem pcsRunG_keyedDigest (s : Cryptix.CertiFRI.P3.ChallengerState) (params : FriParams)
     (claims : PcsClaims) (proof : PcsProof) :
     PcsRunG keyedDigest s params claims proof ↔ PcsRun s params claims proof := by
   constructor

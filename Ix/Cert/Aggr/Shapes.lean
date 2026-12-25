@@ -33,7 +33,7 @@ Zero `sorry`, zero `native_decide`, zero `bv_decide`, standard axioms only.
 namespace Ix.Cert.Aggr
 
 open Aiur Aiur.Generic Aiur.Modules
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStarkRefinement
 open Ix.DynamicLink

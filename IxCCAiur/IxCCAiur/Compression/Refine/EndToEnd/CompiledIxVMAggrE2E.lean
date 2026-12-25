@@ -69,11 +69,11 @@ it hold for every profile, so they cover the profile-guided link that ships. -/
 variable {profileRows : Std.HashMap String Nat}
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open CertiFri CertiFri.P3 CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.Exec CertiFri.Exec.Stark CertiFri.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.TranscriptSim CertiFri.P3.TightBound
-open CertiFri.P3.Wire (Key decodeKey encodeKey PinnedBatch)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey PinnedBatch)
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.Pinned (aiurProfile)
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
@@ -132,8 +132,8 @@ universe w u
 /-! ## Shared Private Bridges -/
 
 private theorem simBound_nonneg_e2e (NT SQ Qc Wc : ℕ) :
-    0 ≤ CertiFri.P3.TightBound.simBound NT SQ Qc Wc := by
-  unfold CertiFri.P3.TightBound.simBound CertiFri.P3.ByteLinkHybrid.hybridLossCost
+    0 ≤ Cryptix.CertiFRI.P3.TightBound.simBound NT SQ Qc Wc := by
+  unfold Cryptix.CertiFRI.P3.TightBound.simBound Cryptix.CertiFRI.P3.ByteLinkHybrid.hybridLossCost
   have hq : (0 : ℝ) ≤ (Qc : ℝ) * ((Qc : ℝ) - 1) + (Qc : ℝ) := by
     have : (Qc : ℝ) * ((Qc : ℝ) - 1) + (Qc : ℝ) = (Qc : ℝ) ^ 2 := by ring
     rw [this]; positivity
@@ -189,7 +189,7 @@ private theorem programLink_of_cert_exact_e2e
     (R : RootFactsOf cert (Ix.Cert.MultiStark.FormalKey.callableIndexOf (certBytecodeOf cert ex))
       entryIdx argsOf (fun d => List.ofFn d)) :
     let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
-    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
       ∃ L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d),
         L.result = R.result ∧
         (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source entry i) = ⟨id, cert⟩ := by
@@ -278,8 +278,8 @@ private theorem facts_of_accepted_leaf_withCap {rowCap : Nat} {kV : Key}
       (sysV.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sysV.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
     (∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
-    CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sysV pre + 1 < 2 ^ 63 ∧
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
+    Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sysV pre + 1 < 2 ^ 63 ∧
     (∀ idx dd, ClaimsFor idx dd o.1 → batchClaimsFp pre = [claimFp idx dd]) := by
   have hsys : ∀ d, (keyWith kV d).toPinnedSystem = some (sysV.withFixedCommit d) :=
     VerifyBytesPinnedImported.toPinnedSystem_keyWith hks hroot
@@ -295,7 +295,7 @@ private theorem facts_of_accepted_leaf_withCap {rowCap : Nat} {kV : Key}
   simp only [Pinned.batchPolicyOkWithCap, hm, hb, Bool.and_eq_true] at hpol
   obtain ⟨⟨hmsg, hrows⟩, -⟩ := hpol
   simp only [Profile.pinnedBatchCheckOf, Profile.pinnedPreambleChecks, Bool.and_eq_true] at hchk
-  obtain ⟨-, -, hlk⟩ := CertiFri.Stark.Admissible.rowBudgetOk_spec hchk.1.2
+  obtain ⟨-, -, hlk⟩ := Cryptix.CertiFRI.Stark.Admissible.rowBudgetOk_spec hchk.1.2
   have hbs : Pinned.pinnedBuild kV = some sysV := by
     unfold Key.toPinnedSystem at hks
     split at hks
@@ -473,8 +473,8 @@ def LeafFactsWithCap (rowCap : Nat) (kV : Key) (sysV : System Goldilocks Digest)
   (∀ q ∈ shardPairs pre, (sysV.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
     2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sysV.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
   (∀ q ∈ shardPairs pre,
-    q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
-  CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sysV pre + 1 < 2 ^ 63 ∧
+    q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
+  Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sysV pre + 1 < 2 ^ 63 ∧
   batchClaimsFp pre = [claimFp idx d]
 
 /-- At `rowCap = 2^39`, `LeafFactsWithCap` is equivalent to `RecursionConsumer.LeafFacts`. -/
@@ -534,7 +534,7 @@ theorem leafFactsWithCap_of_leafBatch {rowCap : Nat} {kV : Key}
     LeafFactsWithCap rowCap kV sysV TV idxV d (pinnedBatchOf bytes.2.2).batch.preamble := by
   obtain ⟨G, e, hacc⟩ := b.accepted
   have hdecK := VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec b.wire) b.template
-  have hfixedOk := (CertiFri.Stark.System.admissible_sound b.admissible).1
+  have hfixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound b.admissible).1
   obtain ⟨hm, hr, hh, ht, hl, hcl⟩ :=
     facts_of_accepted_leaf_withCap b.system b.fixedRoot hdecK hfixedOk hacc b.policy
   exact ⟨b.statement, hm, hr, hh, ht, hl, hcl idxV d b.claims⟩
@@ -611,7 +611,7 @@ theorem vmChildStatementWithCap_of_pinned {rowCap : Nat} {kA kV : Key}
   obtain rfl : key = keyWith kV e := Option.some.inj (hk'.symm.trans hk)
   rw [batchPolicyOkWithCap_keyWith] at hpol
   obtain ⟨-, -, _, -, hbs, -⟩ := Pinned.keyOk_checks hkey
-  rw [Pinned.aiurProfile_keyWith hbs e, ← CertiFri.Stark.Profile.verifyBytesPinnedOf_keyedDigest] at hv
+  rw [Pinned.aiurProfile_keyWith hbs e, ← Cryptix.CertiFRI.Stark.Profile.verifyBytesPinnedOf_keyedDigest] at hv
   exact leafFactsWithCap_of_accepted hsV hrootV hdecK hfixed ⟨e, he⟩ ⟨_, hv⟩ hpol hcl (hH hV)
 
 /-- **Concrete `VSet.{u}` semantic & `no-False` conclusion for a compiled-IxVM leaf at `d8`:**
@@ -1326,11 +1326,11 @@ theorem compiled_ixvm_aggr_pcd_core_bits_123 (V : Type w) [Ix.Kernel.SetTheory V
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -4512,7 +4512,7 @@ private abbrev DriverLeafFullVSetFacts
   (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
   (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
     Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-      (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+      (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
         claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
   (∀ n, IsVmNode kA kV n →
     VmChildStatementWithCap rowCap kA kV sysV TV idxV n →
@@ -4540,11 +4540,11 @@ private abbrev HandwrittenAggrHeadline
   (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
   (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
     Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-      (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+      (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
         claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
   (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
     Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-      (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+      (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
         claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
   ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
     (hvA : ComputesByteVerifier
@@ -4853,11 +4853,11 @@ theorem compiled_ixvm_aggr_pcd_depth_bits_123_withCap :
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -4948,11 +4948,11 @@ theorem compiled_ixvm_aggr_canonical_bits_123_withCap :
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -5066,11 +5066,11 @@ theorem compiled_ixvm_aggr_pcd_depth_bits_123 :
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -5157,11 +5157,11 @@ theorem compiled_ixvm_aggr_canonical_bits_123 :
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -5353,11 +5353,11 @@ theorem compiled_ixvm_driver_aggr_e2e_bits_123_strict_withCap :
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -5464,11 +5464,11 @@ theorem compiled_ixvm_driver_aggr_VSet_consistency_and_no_False_bits_123_strict_
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -5630,11 +5630,11 @@ theorem compiled_ixvm_driver_aggr_canonical_VSet_bits_123_strict_withCap :
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -5732,11 +5732,11 @@ theorem compiled_ixvm_driver_aggr_full_VSet_and_no_False_bits_123_strict_withCap
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -6603,11 +6603,11 @@ theorem compiled_ixvm_driver_handwritten_aggr_sharded_topoOrdered_VSet_bits_123_
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -6735,11 +6735,11 @@ theorem compiled_ixvm_driver_fixed_ixvm_aggr_sharded_topoOrdered_VSet_bits_123_s
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -6971,11 +6971,11 @@ theorem compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_strict_withC
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -7043,11 +7043,11 @@ theorem compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_strict_withCa
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -7114,11 +7114,11 @@ theorem compiled_ixvm_driver_handwritten_aggr_dynamicLink_bits_123_strict_withCa
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -7181,11 +7181,11 @@ theorem compiled_ixvm_driver_fixed_ixvm_aggr_dynamicLink_bits_123_strict_withCap
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -7271,11 +7271,11 @@ theorem compiled_ixvm_driver_aggr_e2e_bits_123_strict :
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -7370,11 +7370,11 @@ theorem compiled_ixvm_driver_aggr_VSet_consistency_and_no_False_bits_123_strict 
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -7518,11 +7518,11 @@ theorem compiled_ixvm_driver_aggr_canonical_VSet_bits_123_strict :
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -7611,11 +7611,11 @@ theorem compiled_ixvm_driver_aggr_full_VSet_and_no_False_bits_123_strict :
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -8401,11 +8401,11 @@ theorem compiled_ixvm_driver_handwritten_aggr_sharded_topoOrdered_VSet_bits_123_
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -8466,11 +8466,11 @@ theorem compiled_ixvm_driver_fixed_ixvm_aggr_sharded_topoOrdered_VSet_bits_123_s
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -8622,11 +8622,11 @@ theorem compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_strict :
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -8686,11 +8686,11 @@ theorem compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_strict :
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -8835,11 +8835,11 @@ theorem compiled_ixvm_driver_handwritten_aggr_linkedCheckEnv_bits_123_strict_wit
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -8902,11 +8902,11 @@ theorem compiled_ixvm_driver_fixed_ixvm_aggr_linkedCheckEnv_bits_123_strict_with
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -9111,11 +9111,11 @@ theorem compiled_ixvm_driver_aggr_e2e_bits_123_strict_withCap_fused
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -9281,11 +9281,11 @@ theorem compiled_ixvm_driver_aggr_VSet_consistency_and_no_False_bits_123_strict_
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -9751,7 +9751,7 @@ theorem not_pcdRootAggrClaims_empty {n₀ : ByteNode} {allowedDig outDig : Stark
     ¬ PcdRootAggrClaims n₀ allowedDig outDig := by
   rintro ⟨_, _, _, ⟨c, hDec, _⟩, _, _⟩
   rw [hEmpty] at hDec
-  have hNone : CertiFri.P3.Wire.decodeClaims ByteArray.empty = none := rfl
+  have hNone : Cryptix.CertiFRI.P3.Wire.decodeClaims ByteArray.empty = none := rfl
   rw [hNone] at hDec
   cases hDec
 
@@ -10191,7 +10191,7 @@ private abbrev DriverLeafFullVSetFactsPerChip
   (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
   (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
     Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-      (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+      (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
         claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
   (∀ n, IsVmNode kA kV n →
     VmChildStatementWithCap rowCap kA kV sysV TV idxV n →
@@ -10219,11 +10219,11 @@ private abbrev HandwrittenAggrHeadlinePerChip
   (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
   (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
     Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-      (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+      (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
         claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
   (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
     Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-      (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+      (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
         claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
   ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
     (hvA : ComputesByteVerifier
@@ -10428,11 +10428,11 @@ theorem compiled_ixvm_driver_handwritten_aggr_VSet_bits_123_withCap_fused_stream
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -10494,11 +10494,11 @@ theorem compiled_ixvm_driver_fixed_ixvm_aggr_VSet_bits_123_withCap_fused_stream_
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -10559,11 +10559,11 @@ theorem compiled_ixvm_driver_handwritten_aggr_full_VSet_bits_123_withCap_fused_s
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -10624,11 +10624,11 @@ theorem compiled_ixvm_driver_fixed_ixvm_aggr_full_VSet_bits_123_withCap_fused_st
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -10692,11 +10692,11 @@ theorem compiled_ixvm_driver_handwritten_aggr_sharded_topoOrdered_VSet_bits_123_
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -10761,11 +10761,11 @@ theorem compiled_ixvm_driver_fixed_ixvm_aggr_sharded_topoOrdered_VSet_bits_123_w
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -10832,11 +10832,11 @@ theorem compiled_ixvm_driver_handwritten_aggr_catalog_VSet_bits_123_withCap_fuse
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -10907,11 +10907,11 @@ theorem compiled_ixvm_driver_fixed_ixvm_aggr_catalog_VSet_bits_123_withCap_fused
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -10981,11 +10981,11 @@ theorem compiled_ixvm_driver_handwritten_aggr_dynamicLink_bits_123_withCap_fused
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -11056,11 +11056,11 @@ theorem compiled_ixvm_driver_fixed_ixvm_aggr_dynamicLink_bits_123_withCap_fused_
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -11131,11 +11131,11 @@ theorem compiled_ixvm_driver_handwritten_aggr_linkedCheckEnv_bits_123_withCap_fu
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -11207,11 +11207,11 @@ theorem compiled_ixvm_driver_fixed_ixvm_aggr_linkedCheckEnv_bits_123_withCap_fus
     (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
+        (aiurProfile kV).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kV)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier

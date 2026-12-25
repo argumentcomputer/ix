@@ -21,13 +21,13 @@ of the Aiur `MEMSEG` ROM theorem:
 
 namespace Ix.Cert.IxVMBridge
 
-open CertiFri CertiFri.P3 CertiFri.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark
 open Aiur.MultiStarkBridge Aiur.MultiStarkSpec
 open Aiur.Tiling (Ledger)
 open Ix.Cert.MultiStark (Fp itemsLedger MEMSEG_CHANNEL closurePairStep closurePairsFrom
   checkClosurePairs closurePairStep_multiplicities)
 open Ix.Cert.MultiStark.Pinned (messagesOk keyRomWidths)
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI.P3.Wire (Key)
 
 /-- The verifier-side message type the closure-pair checks run on. -/
 local notation "IxMsg" => Ix.Cert.MultiStark.BatchMessage

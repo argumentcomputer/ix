@@ -79,7 +79,7 @@ lake -d IxCCAiur env lean --run Scripts/CheckTiling2Links.lean \
 -/
 
 open Aiur
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.ProgramBridge
@@ -147,8 +147,8 @@ def line (name : String) (v : Bool) (extra : String := "") : IO Bool := do
 def run (keyFile predFile inputFile : String) (a : Args) : IO UInt32 := do
   let vk ← IO.FS.readBinFile keyFile
   let pred ← IO.FS.readBinFile predFile
-  IO.println s!"key {keyFile}: bytes={vk.size} blake3={hexBytes (CertiFri.P3.blake3 vk)}"
-  IO.println s!"pred {predFile}: bytes={pred.size} blake3={hexBytes (CertiFri.P3.blake3 pred)}"
+  IO.println s!"key {keyFile}: bytes={vk.size} blake3={hexBytes (Cryptix.CertiFRI.P3.blake3 vk)}"
+  IO.println s!"pred {predFile}: bytes={pred.size} blake3={hexBytes (Cryptix.CertiFRI.P3.blake3 pred)}"
   let input ← IO.ofExcept ((Lean.Json.parse (← IO.FS.readFile inputFile)).bind
     Tiling2Input.ofJson)
   IO.println s!"input {inputFile}: width={input.width} shards={input.shards} \

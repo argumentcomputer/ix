@@ -26,7 +26,7 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open StarkWire CompressWrapPure
 open MultiStark (F)
 open MultiStarkSource.Aggregate (W)
-open CertiFri.P3 (Fp3Model)
+open Cryptix.CertiFRI.P3 (Fp3Model)
 open MultiStarkSource.Aggregate.Field (egV)
 open MultiStarkSource.Aggregate.FriFold (FList expBits tg fieldNode)
 open WireBridge (toF3)
@@ -221,7 +221,7 @@ theorem tg_eq (k : Nat) (hk : k ≤ 32) : (((glTwoAdicGen k : Nat)) : F) = tg k 
 theorem friFold2_toF3 (bits : BitList) (lf : Nat) (hlf : lf + 1 ≤ 32)
     (hc : ∀ b ∈ bitsL bits, Canon b) (beta e0 e1 : ExtGl)
     (hx : expBits (tg (lf + 1)) (bitsF bits).reverse ≠ 0) :
-    toF3 (friFold2 bits lf beta e0 e1) = CertiFri.Compiled.foldRow (toF3 beta)
+    toF3 (friFold2 bits lf beta e0 e1) = Cryptix.CertiFRI.Compiled.foldRow (toF3 beta)
       (Fp3Model.embedHom (expBits (tg (lf + 1)) (bitsF bits).reverse)) (toF3 e0) (toF3 e1) := by
   have hcr : ∀ b ∈ bitsL (bitListRevOnto bits .nil), Canon b := by
     rw [bitsL_revOnto]
@@ -241,7 +241,7 @@ theorem friFold2_toF3 (bits : BitList) (lf : Nat) (hlf : lf + 1 ≤ 32)
   rw [WireBridge.toF3_friFold2Step _ _ _ _ _ (hs.trans_ne hx)
     (by rw [WireBridge.cast_glInv, WireBridge.cast_glAdd]; rfl)]
   rw [hs]
-  unfold WireBridge.foldM CertiFri.Compiled.foldRow
+  unfold WireBridge.foldM Cryptix.CertiFRI.Compiled.foldRow
   rw [div_eq_mul_inv]
 
 /-- **`Pcs::fri_fold2(bits, k, β, e0, e1)`** is the mirror's `friFold2`, for `k + 1 ≤ 32`. -/

@@ -50,7 +50,7 @@ section TraceDomain
 
 /-- The `2^ℓ`-th trace-domain generator in `K`, embedded from Goldilocks `twoAdicGenerator ℓ`. -/
 def traceGen (ℓ : ℕ) : K :=
-  K.embedHom (baseToFp (CertiFri.P3.Goldilocks.twoAdicGenerator ℓ))
+  K.embedHom (baseToFp (Cryptix.CertiFRI.P3.Goldilocks.twoAdicGenerator ℓ))
 
 /-- Vanishing polynomial `Z_H(X) = X^(2^ℓ) - 1` of the trace domain of height `2^ℓ`. -/
 noncomputable def vanishingPoly (ℓ : ℕ) : K[X] :=

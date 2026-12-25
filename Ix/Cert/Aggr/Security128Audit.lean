@@ -207,15 +207,15 @@ def BatchRules128Ok (vkBytes proofBytes : ByteArray) : Prop :=
   (∃ sys batch, StarkSystem.fromBytes vkBytes = .ok sys ∧
       BatchProof.fromBytes proofBytes = .ok batch ∧
       unpinnedShardsOk sys batch.preamble.headers.size = true) ∨
-    (∃ key, CertiFri.P3.Wire.decodeKey vkBytes = some key ∧ key.params.stage1Pinning = true ∧
+    (∃ key, Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some key ∧ key.params.stage1Pinning = true ∧
       Pinned.keyOk key = true ∧
       ∃ sys pb, key.toPinnedSystem = some sys ∧
-        CertiFri.P3.Wire.decodeBatchPinned proofBytes = some pb ∧
+        Cryptix.CertiFRI.P3.Wire.decodeBatchPinned proofBytes = some pb ∧
         pb.batch.preamble.headers.size ≤ MAX_BATCH_SHARDS ∧
         (∀ hdr ∈ pb.batch.preamble.headers, ∀ k ∈ hdr.logDegrees, k ≤ sys.maxLogDegree) ∧
-        CertiFri.Stark.Admissible.preambleRows (fun _ => 1) sys pb.batch.preamble ≤
+        Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun _ => 1) sys pb.batch.preamble ≤
           Pinned.rowsBudget ∧
-        CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys
+        Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys
             pb.batch.preamble ≤ Pinned.lookupRowsBudget sys (Pinned.aiurSizeBounds key))
 
 /-- Every batch `verifyBatchBytes` accepts satisfies the batch rules. -/

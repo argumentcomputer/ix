@@ -23,7 +23,7 @@ or not, and compares the digest of each variant with the pin.
 For each variant it prints the BLAKE3 digest of the key bytes with the pinning flag set and
 cleared and the digest of the circuits (the `vk_digest` field). It then prints, for every circuit
 of the variant `fri-seg-pad` (the derivation read off the Rust builder), the sizes that enter the
-digest of the circuits (`CertiFri.P3.Wire.vkDigestPreimage`) and how the grouping differs from
+digest of the circuits (`Cryptix.CertiFRI.P3.Wire.vkDigestPreimage`) and how the grouping differs from
 that of `fft-seg-pad`, so that one run shows where a remaining difference is.
 
 Usage: `key-diff-hop1 [<outer-meta.json>] [--out-dir DIR] [--vk FILE] [--all] [--only TAG]`.
@@ -45,7 +45,7 @@ It must run compiled (`lean_exe «key-diff-hop1»`).
 -/
 
 open Aiur Aiur.Execution Aiur.Optimized Aiur.MultiStarkSpec Aiur.MultiStarkBridge
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.FormalKey
 open Ix.Cert.MultiStark.KeyGraph

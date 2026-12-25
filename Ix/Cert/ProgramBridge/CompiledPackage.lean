@@ -29,7 +29,7 @@ compiled IxVM entry ABI:
 namespace Ix.Cert.ProgramBridge
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.IxVMBridge (Digest8 callableIndexFast)
@@ -55,8 +55,8 @@ theorem tupleWords_tuplePubOfDigest8 (d : Digest8) :
 
 /-- Pull back a `ProgramLink` over `TuplePub [8]` to `Digest8` using `[digest8Value d]`. -/
 def ProgramLink.toDigest8 {source : Generic.Source Fp} {entry : String}
-    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
-    {T : CertiFri.Exec.Stark.FixedTrace Goldilocks} {idx : ℕ}
+    {key : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
+    {T : Cryptix.CertiFRI.Exec.Stark.FixedTrace Goldilocks} {idx : ℕ}
     (L : ProgramLink source entry key sys T idx
       (tupleArgs (widths := [8])) (tupleWords (widths := [8]))) :
     ProgramLink source entry key sys T idx (fun d => [digest8Value d]) (fun d => List.ofFn d) where
@@ -202,7 +202,7 @@ theorem compiledIxVMLink_of_checks
     {source : Generic.Source Fp} {entry : String} {groups : List (String × List String)}
     {id : String → Except String Nat} {cert : CompiledCertOf source entry id}
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
-    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {key : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
     {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
     (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
     (hex : source.exportExecution [entry] = .ok ex)
@@ -217,7 +217,7 @@ theorem compiledIxVMLink_of_checks
     IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
-    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
     ∃ L : ProgramLink source entry key sys T entryIdx (fun d => [digest8Value d]) (fun d => List.ofFn d),
       L.result = .tuple [] := by
   have hfacts := checkCompiledIxVMKeyPin_spec hpin
@@ -305,7 +305,7 @@ theorem compiledIxVMKeyPinPerChip_facts_of_checks
     {source : Generic.Source Fp} {entry : String}
     {id : String → Except String Nat} {pc : CompiledCertOfPerChip source entry id}
     {ex : Aiur.Execution.Export Fp}
-    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {key : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
     {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
     (hsys : key.toPinnedSystem = some sys)
     (hdec : decodeKey vkBytes = some key)
@@ -347,7 +347,7 @@ theorem compiled_package_sound_of_id_per_chip
     {argsOf : Digest8 → List (SourceValue Fp)}
     {id : String → Except String Nat} {pc : CompiledCertOfPerChip source entry id}
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
-    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {key : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
     {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
     (hid : id = FormalKey.buildIdOf (certBytecodeOf pc.cert ex))
     (hk : formalKeyOfCertPerChip pc ex entryIdx = .ok key)
@@ -362,7 +362,7 @@ theorem compiled_package_sound_of_id_per_chip
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
-    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
     ∃ L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d),
       L.result = R.result ∧
       (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source entry i) = ⟨id, pc.cert⟩ := by
@@ -380,7 +380,7 @@ theorem compiled_package_sound_fromExport_per_chip
     {ex : Aiur.Execution.Export Fp} {pCfg : PerChipConfig}
     {argsOf : Digest8 → List (SourceValue Fp)}
     {id : String → Except String Nat} {pc : CompiledCertOfPerChip source entry id}
-    {entryIdx : Nat} {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {entryIdx : Nat} {key : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
     {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
     (hb : buildFromExportPerChip source entry groups ex pCfg = .ok ⟨id, pc⟩)
     (hk : formalKeyOfCertPerChip pc ex entryIdx = .ok key)
@@ -395,7 +395,7 @@ theorem compiled_package_sound_fromExport_per_chip
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
-    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
     ∃ L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d),
       L.result = R.result ∧
       (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source entry i) = ⟨id, pc.cert⟩ :=
@@ -409,7 +409,7 @@ theorem compiled_package_sound_per_chip
     {pCfg : PerChipConfig} {argsOf : Digest8 → List (SourceValue Fp)}
     {id : String → Except String Nat} {pc : CompiledCertOfPerChip source entry id}
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
-    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {key : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
     {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
     (hb : buildExportedOfPerChip source entry groups pCfg = .ok ⟨id, pc⟩)
     (hex : source.exportExecution [entry] = .ok ex)
@@ -425,7 +425,7 @@ theorem compiled_package_sound_per_chip
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
-    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
     ∃ L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d),
       L.result = R.result ∧
       (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source entry i) = ⟨id, pc.cert⟩ := by
@@ -441,7 +441,7 @@ theorem compiledIxVMLink_of_checks_fromExport_perChip
     {source : Generic.Source Fp} {entry : String} {groups : List (String × List String)}
     {ex : Aiur.Execution.Export Fp} {pCfg : PerChipConfig}
     {id : String → Except String Nat} {pc : CompiledCertOfPerChip source entry id}
-    {entryIdx : Nat} {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {entryIdx : Nat} {key : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
     {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
     (hb : buildFromExportPerChip source entry groups ex pCfg = .ok ⟨id, pc⟩)
     (hk : formalKeyOfCertPerChip pc ex entryIdx = .ok key)
@@ -455,7 +455,7 @@ theorem compiledIxVMLink_of_checks_fromExport_perChip
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
-    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
     ∃ L : ProgramLink source entry key sys T entryIdx (fun d => [digest8Value d]) (fun d => List.ofFn d),
       L.result = .tuple [] ∧
       (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source entry i) = ⟨id, pc.cert⟩ := by
@@ -473,7 +473,7 @@ theorem compiledIxVMLink_of_checks_perChip
     {pCfg : PerChipConfig}
     {id : String → Except String Nat} {pc : CompiledCertOfPerChip source entry id}
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
-    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {key : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
     {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
     (hb : buildExportedOfPerChip source entry groups pCfg = .ok ⟨id, pc⟩)
     (hex : source.exportExecution [entry] = .ok ex)
@@ -488,7 +488,7 @@ theorem compiledIxVMLink_of_checks_perChip
     IxVMKeyPinFactsPerChip pc ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
-    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
     ∃ L : ProgramLink source entry key sys T entryIdx (fun d => [digest8Value d]) (fun d => List.ofFn d),
       L.result = .tuple [] ∧
       (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source entry i) = ⟨id, pc.cert⟩ := by
@@ -503,8 +503,8 @@ theorem compiledIxVMLink_of_checks_perChip
 
 /-- Pull back a `VectorizedProgramLink` over `TuplePub [8]` to `Digest8`. -/
 def VectorizedProgramLink.toDigest8 {source : Generic.Source Fp} {entry : String}
-    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
-    {T : CertiFri.Exec.Stark.FixedTrace Goldilocks} {idx : ℕ}
+    {key : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
+    {T : Cryptix.CertiFRI.Exec.Stark.FixedTrace Goldilocks} {idx : ℕ}
     (L : VectorizedProgramLink source entry key sys T idx
       (tupleArgs (widths := [8])) (tupleWords (widths := [8]))) :
     VectorizedProgramLink source entry key sys T idx (fun d => [digest8Value d])
@@ -654,7 +654,7 @@ theorem compiledIxVMVectorizedLink_of_checks
     {source : Generic.Source Fp} {entry : String} {groups : List (String × List String)}
     {id : String → Except String Nat} {vcert : CompiledVectorizedCertOf source entry id}
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
-    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {key : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
     {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
     (hb : buildExportedOf source entry groups = .ok ⟨id, vcert.base⟩)
     (hex : source.exportExecution [entry] = .ok ex)
@@ -672,7 +672,7 @@ theorem compiledIxVMVectorizedLink_of_checks
       pinnedPkgDigest pinnedVkDigest ∧
     ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
     (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
-    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
     ∃ L : VectorizedProgramLink source entry key sys T entryIdx (fun d => [digest8Value d])
         (fun d => List.ofFn d),
       L.result = .tuple [] := by
@@ -707,14 +707,14 @@ fixed-table source bytes). Covers every key-only hypothesis of `PinnedSoundness`
 `ConsumerKeyCheck.consumerKeyCheck`, and CertiFRI's `keyChecksPinnedImported` /
 `keyChecksPinnedNoFixed`. -/
 structure VerifyTimeKeyOnlyFacts (claimLength : Nat) (vkBytes : ByteArray)
-    (key : Key) (sys : CertiFri.Stark.System Goldilocks Digest) : Prop where
+    (key : Key) (sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest) : Prop where
   decoded : decodeKey vkBytes = some key
   pinnedSys : key.toPinnedSystem = some sys
   wireOk : key.wireOk = true
   checkOk : key.check = true
   pinnedSysOk :
-    CertiFri.Stark.KeyChecks.pinnedSysOk (Pinned.aiurProfile key) .binary sys false true = true
-  pinnedGateOk : CertiFri.Stark.KeyChecks.pinnedGateOk (Pinned.aiurProfile key) sys = true
+    Cryptix.CertiFRI.Stark.KeyChecks.pinnedSysOk (Pinned.aiurProfile key) .binary sys false true = true
+  pinnedGateOk : Cryptix.CertiFRI.Stark.KeyChecks.pinnedGateOk (Pinned.aiurProfile key) sys = true
   commitShape :
     (Pinned.noFixedOk key = true ∧
       (Pinned.aiurProfile key).keyChecksPinnedNoFixed .binary key false true = true) ∨
@@ -756,7 +756,7 @@ theorem verifyTimeKeyOnlyCheck_spec {claimLength : Nat} {vkBytes : ByteArray}
           simp only [hnf, ↓reduceIte] at hcm
           left
           refine ⟨rfl, ?_⟩
-          unfold CertiFri.Stark.Profile.keyChecksPinnedNoFixed
+          unfold Cryptix.CertiFRI.Stark.Profile.keyChecksPinnedNoFixed
           simp [hsys, hw, hchk, hcm, hpsys, hpgate]
         | false =>
           simp only [hnf, Bool.false_eq_true, ↓reduceIte] at hcm
@@ -782,13 +782,13 @@ theorem verifyTimeKeyOnlyCheck_spec {claimLength : Nat} {vkBytes : ByteArray}
 only the two fixed-trace obligations (`KeyChecks.fixedTraceOk sys T` and root agreement with `T`). -/
 theorem VerifyTimeKeyOnlyFacts.keyChecksPinnedImported_of_fixedTrace
     {claimLength : Nat} {vkBytes : ByteArray} {k : Key}
-    {sys : CertiFri.Stark.System Goldilocks Digest}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
     (hf : VerifyTimeKeyOnlyFacts claimLength vkBytes k sys)
-    {T : CertiFri.Exec.Stark.FixedTrace Goldilocks}
-    (hT : CertiFri.Stark.KeyChecks.fixedTraceOk sys T = true)
-    (hRoot : k.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T]) :
+    {T : Cryptix.CertiFRI.Exec.Stark.FixedTrace Goldilocks}
+    (hT : Cryptix.CertiFRI.Stark.KeyChecks.fixedTraceOk sys T = true)
+    (hRoot : k.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T]) :
     (Pinned.aiurProfile k).keyChecksPinnedImported .binary vkBytes T false true = true := by
-  unfold CertiFri.Stark.Profile.keyChecksPinnedImported
+  unfold Cryptix.CertiFRI.Stark.Profile.keyChecksPinnedImported
   simp [hf.decoded, hf.pinnedSys, hf.wireOk, hf.checkOk, hT, hRoot, hf.pinnedSysOk,
     hf.pinnedGateOk]
 
@@ -857,7 +857,7 @@ theorem verifyTimeKeyOnlyCheck_of_consumerKeyCheck
       cases hnf : Pinned.noFixedOk k with
       | true =>
         simp only [hnf, ↓reduceIte] at hcore ⊢
-        unfold CertiFri.Stark.Profile.keyChecksPinnedNoFixed at hcore
+        unfold Cryptix.CertiFRI.Stark.Profile.keyChecksPinnedNoFixed at hcore
         simp only [hsys, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hcore ⊢
         obtain ⟨⟨⟨⟨hw, hchk⟩, hno⟩, hpsys⟩, hpgate⟩ := hcore
         exact ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hw, hchk⟩, hpsys⟩, hpgate⟩, hno⟩, hkey⟩, hbase⟩, hplain⟩, hbounds⟩,
@@ -869,7 +869,7 @@ theorem verifyTimeKeyOnlyCheck_of_consumerKeyCheck
         | none => simp [hsrc] at hcore
         | some src =>
           simp only [hsrc] at hcore
-          unfold CertiFri.Stark.Profile.keyChecksPinnedImported at hcore
+          unfold Cryptix.CertiFRI.Stark.Profile.keyChecksPinnedImported at hcore
           simp only [hdec, hsys, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hcore ⊢
           obtain ⟨⟨⟨⟨⟨hw, hchk⟩, _hT⟩, hpc⟩, hpsys⟩, hpgate⟩ := hcore
           refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hw, hchk⟩, hpsys⟩, hpgate⟩, ?_⟩, hkey⟩, hbase⟩, hplain⟩, hbounds⟩,

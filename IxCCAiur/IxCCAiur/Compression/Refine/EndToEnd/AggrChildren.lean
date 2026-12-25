@@ -290,7 +290,7 @@ theorem skeleton_skeleton (c : AggrChild) : c.skeleton.skeleton = c.skeleton := 
 /-- **A range-assembled batch with a false consumer statement is in the event.** If the children
 `cs` contain a range batch whose assembled node is an IxVM node carrying the claim of
 `verify_claim(dd)` with `¬ ConsumerHolds dd`, the consumer event over `vmBatches cs` holds. -/
-theorem consumerFailsList_vmBatches_range {kA kV : CertiFri.P3.Wire.Key} {idx : ℕ}
+theorem consumerFailsList_vmBatches_range {kA kV : Cryptix.CertiFRI.P3.Wire.Key} {idx : ℕ}
     {cs : List AggrChild} {vk pre : List UInt8} {ls : List RangeLeafPiece} {dd : Digest8}
     (hmem : AggrChild.range vk pre ls ∈ cs) (hV : IsVmNode kA kV (rangeAssembledNode vk pre ls))
     (hcl : ClaimsFor idx dd (rangeAssembledNode vk pre ls).2.1) (hnot : ¬ ConsumerHolds dd) :
@@ -300,7 +300,7 @@ theorem consumerFailsList_vmBatches_range {kA kV : CertiFri.P3.Wire.Key} {idx : 
 /-- **The byte-node children of a range root miss its batch.** A range root's children verified by
 one child check each are its recursive range child `m`; if `m` is not an IxVM node, the consumer
 event over them is false, whatever the range batch's statement. -/
-theorem not_consumerFailsList_byteChildren {kA kV : CertiFri.P3.Wire.Key} {idx : ℕ}
+theorem not_consumerFailsList_byteChildren {kA kV : Cryptix.CertiFRI.P3.Wire.Key} {idx : ℕ}
     {m : ByteNode} (hm : ¬ IsVmNode kA kV m) (vk pre : List UInt8) (ls : List RangeLeafPiece) :
     ¬ consumerFailsList kA kV idx (byteChildren [.aggr m, .range vk pre ls]) := by
   have hb : byteChildren [.aggr m, .range vk pre ls] = [m] := rfl
@@ -314,7 +314,7 @@ theorem not_consumerFailsList_byteChildren {kA kV : CertiFri.P3.Wire.Key} {idx :
 /-- **The range control.** For a range root with recursive child `m` (not an IxVM node) and a
 range batch whose assembled node fails its consumer statement, the event over `vmBatches`
 holds and the event over the byte-node children does not. -/
-theorem range_event_new_not_old {kA kV : CertiFri.P3.Wire.Key} {idx : ℕ} {m : ByteNode}
+theorem range_event_new_not_old {kA kV : Cryptix.CertiFRI.P3.Wire.Key} {idx : ℕ} {m : ByteNode}
     (hm : ¬ IsVmNode kA kV m) {vk pre : List UInt8} {ls : List RangeLeafPiece} {dd : Digest8}
     (hV : IsVmNode kA kV (rangeAssembledNode vk pre ls))
     (hcl : ClaimsFor idx dd (rangeAssembledNode vk pre ls).2.1) (hnot : ¬ ConsumerHolds dd) :
@@ -329,9 +329,9 @@ section Leaf
 
 open Ix.Cert.Crypto (Setting KsSpec KnowledgeSoundAgainst KnowledgeSoundWith)
 open Ix.Cert.Aggr.RecursionPcdIx (VmChildStatement)
-open CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.ByteLinkPinnedFixed
-open CertiFri.Exec.Stark (FixedTrace)
-open CertiFri.Stark (System)
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
+open Cryptix.CertiFRI.Exec.Stark (FixedTrace)
+open Cryptix.CertiFRI.Stark (System)
 
 /-- **Satisfiable.** The leaf assumption over accepted IxVM batches holds at error `0` against
 the honest leaf adversaries. -/

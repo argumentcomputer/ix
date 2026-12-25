@@ -2,7 +2,7 @@ import IxCCAiur.Compression.WireBridge.ClaimsLayout
 import IxCCAiur.Compression.WireBridge.KeyCircuits
 import IxCCAiur.Compression.WireBridge.PrepAlign
 import IxCCAiur.Compression.WireBridge.Residual
-import CertiFriProofs.Exec.Stark.AdmissibleSound
+import CryptixProofs.CertiFRI.Exec.Stark.AdmissibleSound
 
 /-! # The pinned verifier from the mirror, runnable checks and the PCS run (`WireBridge.Runnable`)
 
@@ -27,12 +27,12 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-- The state a shard's checks start from, after the shard index: the lookup challenges' state
 observed with `observeNat i`. -/
 abbrev shardState (k : Key) (S : System Goldilocks Digest) (a : PinnedBatch) (i : Nat) :
-    CertiFri.P3.ChallengerState :=
+    Cryptix.CertiFRI.P3.ChallengerState :=
   challenger3V6Batch.observe (lcOf (v6BatchInit k) S a).2.2 (observeNat i)
 
 /-- The opening claims of shard `i` with proof `P` under pinning. -/
@@ -44,7 +44,7 @@ abbrev shardClaims (k : Key) (S : System Goldilocks Digest) (a : PinnedBatch) (i
 /-- **The runnable checks of one shard**: the challenger buffer after the shard's second message,
 CertiFRI's `shapeOk`, `zetaOk`, `pinningPointOk`, `tensorCapOk`, the input-opening layout
 `proofLayoutOk` against the claims' shape, and `shardMirrorShapeOk` on the mirror's shard. -/
-structure RunnableShardQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+structure RunnableShardQ (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (k : Key) (m : SysKey) (S : System Goldilocks Digest) (a : PinnedBatch)
     (i : Nat) (p : StarkWire.ShardProof) (P : Wire.ShardProof) : Prop where
   bufSize : (challenger3V6Batch.observeAll (shardState k S a i) (secondMessage P)).input.size
@@ -58,7 +58,7 @@ structure RunnableShardQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
 
 /-- **The runnable checks of a batch**: CertiFRI's claims bound `preambleClaimsOk`, the two
 challenger buffers of the preamble, and `RunnableShard` for every shard. -/
-structure RunnableChecksQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+structure RunnableChecksQ (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (k : Key) (m : SysKey) (S : System Goldilocks Digest)
     (mb : StarkWire.BatchProof) (a : PinnedBatch) : Prop where
   claimsCov : preambleClaimsOk k a.batch.preamble = true
@@ -143,7 +143,7 @@ theorem pins_fixedActive_of_root
   obtain ⟨hpins1, hbeq⟩ := batchChallenges_pinned hp1 hbch
   rw [hbeq] at hshs
   have hne0 := ne_of_eq_of_ne hshs (by decide : (1 : Nat) ≠ 0)
-  have hpinsOk : CertiFri.Stark.pinsOk S a.batch.preamble a.pinned = true := by
+  have hpinsOk : Cryptix.CertiFRI.Stark.pinsOk S a.batch.preamble a.pinned = true := by
     refine pinsOk_bridge_preamble hrel (decodeKey_check hk) hS hrelB.1.1 hrelB.2 ?_ hpins1
     refine verifyShardsWithFloor_headers _ (fun h _ _ _ _ _ _ _ hok => ?_) _ _ _ _ _ _ _ _ _ hne0
     obtain ⟨-, -, -, -, -, hact, -, -, hlen⟩ := verifyShard_ood hok
@@ -175,7 +175,7 @@ theorem pins_fixedActive_of_root
     have := (List.getElem?_eq_some_iff.mp hH1).1
     simpa using this
   refine ⟨?_, ?_⟩
-  · unfold CertiFri.Stark.pinsOk at hpinsOk
+  · unfold Cryptix.CertiFRI.Stark.pinsOk at hpinsOk
     simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hpinsOk
     obtain ⟨hsz, hall⟩ := hpinsOk
     have hiP : i < a.pinned.size := hsz ▸ hiH
@@ -217,7 +217,7 @@ theorem verifyBatchBytesPinned_of_runnable
     (hpcs : ∀ a S, decodeBatchPinned pb = some a → k.toPinnedSystem = some S → PcsRunAll k S a) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true := by
   obtain ⟨-, -, S₀, hS₀, -, -, hadm, -, -⟩ := Ix.Cert.MultiStark.Pinned.keyOk_checks hkey
-  have hfixed₀ : S₀.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixed₀ : S₀.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   refine verifyBatchBytesPinned_of_checks hacc hk hkey hunseg hwt (fun a ha => (hrun a S₀ ha hS₀).claimsCov)
     (keyCircuits_of_keyOk hk hkey) fun a S ha hS => ?_
   obtain rfl : S = S₀ := Option.some.inj (hS.symm.trans hS₀)

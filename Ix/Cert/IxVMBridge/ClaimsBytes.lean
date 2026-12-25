@@ -1,6 +1,6 @@
 import Ix.Cli.FormalAiur
-import CertiFriProofs.P3.WireRoundTrip
-import CertiFriProofs.P3.Goldilocks
+import CryptixProofs.CertiFRI.P3.WireRoundTrip
+import CryptixProofs.CertiFRI.P3.Goldilocks
 import Ix.Cert.IxVMBridge.Digest
 import Ix.Cert.MultiStark.FieldModel
 
@@ -24,7 +24,7 @@ read in `Fp` are the function channel `1`, the index and the eight words of
 
 namespace Ix.Cert.IxVMBridge
 
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark (Fp)
 
 /-- The digest argument of `verify_claim`: eight field elements. -/

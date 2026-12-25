@@ -304,10 +304,10 @@ theorem extGlToK_add (a b : ExtGl) :
         (x : Ix.Cert.MultiStark.Fp) + (y : Ix.Cert.MultiStark.Fp) := by
     intro x y
     rw [← Nat.cast_add, natCast_fp_eq_iff, Nat.mod_mod]
-  change CertiFri.P3.Fp3Model.mk (((a0 + b0) % glPrime : Nat) : Ix.Cert.MultiStark.Fp)
+  change Cryptix.CertiFRI.P3.Fp3Model.mk (((a0 + b0) % glPrime : Nat) : Ix.Cert.MultiStark.Fp)
     (((a1 + b1) % glPrime : Nat) : Ix.Cert.MultiStark.Fp)
     (((a2 + b2) % glPrime : Nat) : Ix.Cert.MultiStark.Fp) =
-    CertiFri.P3.Fp3Model.mk ((a0 : Ix.Cert.MultiStark.Fp) + (b0 : Ix.Cert.MultiStark.Fp))
+    Cryptix.CertiFRI.P3.Fp3Model.mk ((a0 : Ix.Cert.MultiStark.Fp) + (b0 : Ix.Cert.MultiStark.Fp))
       ((a1 : Ix.Cert.MultiStark.Fp) + (b1 : Ix.Cert.MultiStark.Fp))
       ((a2 : Ix.Cert.MultiStark.Fp) + (b2 : Ix.Cert.MultiStark.Fp))
   congr 1
@@ -322,7 +322,7 @@ theorem extGlToK_eq_iff (a b : ExtGl) :
   rcases b with ⟨b0, b1, b2⟩
   constructor
   · rintro ⟨h0, h1, h2⟩
-    change CertiFri.P3.Fp3Model.mk _ _ _ = CertiFri.P3.Fp3Model.mk _ _ _
+    change Cryptix.CertiFRI.P3.Fp3Model.mk _ _ _ = Cryptix.CertiFRI.P3.Fp3Model.mk _ _ _
     congr 1
     · exact (natCast_fp_eq_iff a0 b0).mpr h0
     · exact (natCast_fp_eq_iff a1 b1).mpr h1
@@ -341,7 +341,7 @@ theorem extGlToK_isZero_iff (a : ExtGl) :
     simpa [Nat.zero_mod] using natCast_fp_eq_iff x 0
   constructor
   · rintro ⟨ha0, ha1, ha2⟩
-    change CertiFri.P3.Fp3Model.mk _ _ _ = CertiFri.P3.Fp3Model.mk 0 0 0
+    change Cryptix.CertiFRI.P3.Fp3Model.mk _ _ _ = Cryptix.CertiFRI.P3.Fp3Model.mk 0 0 0
     congr 1
     · exact (h0 a0).mpr ha0
     · exact (h0 a1).mpr ha1

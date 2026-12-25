@@ -60,14 +60,14 @@ open Ix.Cert.Aggr.MultiStarkAggrPcd
 open Ix.Cert.MultiStark (Fp MAX_BATCH_ROWS)
 open Ix.Cert.MultiStark.Pinned
 open Ix.Cert.IxVMBridge (ClaimsFor Digest8 batchClaimsFp claimFp)
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec.Stark
-open CertiFri.P3 CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-  CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.Wire CertiFri.P3.GoldilocksExt3
-open CertiFri.P3.VerifyBytesPinnedWeak
-open CertiFri.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes)
-open CertiFri.P3.VerifyBytesPinnedExtractSim (LogInvalidAcceptedWith)
-open CertiFri.P3.TightBound
-open CertiFri.Stark (Profile System)
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+  Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.GoldilocksExt3
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedWeak
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes)
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim (LogInvalidAcceptedWith)
+open Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.Stark (Profile System)
 
 /-! ## 1. Entry-Gated Weak Recursive System & Acceptance -/
 
@@ -141,7 +141,7 @@ theorem entryClaimOk_of_accepted_weak {P : Profile} {G : DomainSep.KeyedInput �
     {n : ByteNode} {msgs : ByteArray} {idx : ℕ} {c : Array Goldilocks}
     {ws : List Fp}
     (hacc : P.verifyBytesPinnedWeakOf G n.1 n.2.1 msgs n.2.2 = true)
-    (hc : CertiFri.P3.Wire.decodeClaims n.2.1 = some #[c])
+    (hc : Cryptix.CertiFRI.P3.Wire.decodeClaims n.2.1 = some #[c])
     (hw : c.toList.map Ix.Cert.MultiStark.baseToFp = (1 : Fp) :: (idx : Fp) :: ws)
     (hlen : ws.length = 16) : entryClaimOk idx n = true := by
   obtain ⟨-, -, _, _, _, _, pb, -, -, -, hc', -, hb, -, -, hcl, -, -⟩ :=
@@ -280,7 +280,7 @@ theorem familyGateWeak_of_verifyBatchBytesPinnedWeak {key : Key} (hkey : keyOk k
   simp only [Bool.and_eq_true] at h
   obtain ⟨⟨-, hpol⟩, hv⟩ := h
   rw [aiurProfile_keyWith hbs d] at hv
-  have hvOf : (aiurProfile key).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest
+  have hvOf : (aiurProfile key).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest
       (encodeKey (keyWith key d)) claimsBytes (proofMessagesBytes proofBytes) proofBytes = true :=
     (Profile.verifyBytesPinnedWeakOf_keyedDigest _ _ _ _ _).trans hv
   have hpol' : batchPolicyOk key (proofMessagesBytes proofBytes) proofBytes = true := hpol
@@ -303,7 +303,7 @@ theorem familyGateWeak_of_verifyBatchBytes {key : Key} (hkey : keyOk key = true)
   have hwOf := verifyBytesPinnedWeakOf_of_verifyBatchBytes hdec hdec
     (by simpa [keyWith] using hpin) h
   rw [aiurProfile_keyWith hbs d] at hwOf
-  exact ⟨CertiFri.P3.Encoding.keyedDigest, hwOf⟩
+  exact ⟨Cryptix.CertiFRI.P3.Encoding.keyedDigest, hwOf⟩
 
 /-- **The knowledge form of `twoKeyRecSystemWeak` gives that of `twoKeyEntryRecSystemWeak`**, at
 the same extractor and the same errors (`ChildKnowledgeAfter.gate`). -/
@@ -346,8 +346,8 @@ theorem facts_of_accepted_weak {key : Key} {sys : System Goldilocks Digest}
       2 ^ q.2.1.logDegrees.getD q.2.2.2 0 =
         (sys.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
     (∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
-    CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63 ∧
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
+    Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63 ∧
     (∀ idx dd, ClaimsFor idx dd o.1 → batchClaimsFp pre = [claimFp idx dd]) := by
   have hsys : ∀ d, (keyWith key d).toPinnedSystem = some (sys.withFixedCommit d) :=
     VerifyBytesPinnedImported.toPinnedSystem_keyWith hks hroot
@@ -365,7 +365,7 @@ theorem facts_of_accepted_weak {key : Key} {sys : System Goldilocks Digest}
   simp only [batchPolicyOk, hm, hb, Bool.and_eq_true] at hpol
   obtain ⟨⟨hmsg, hrows⟩, -⟩ := hpol
   simp only [Profile.pinnedBatchCheckOfWith, Profile.pinnedPreambleChecks, Bool.and_eq_true] at hchk
-  obtain ⟨-, -, hlk⟩ := CertiFri.Stark.Admissible.rowBudgetOk_spec hchk.1.2
+  obtain ⟨-, -, hlk⟩ := Cryptix.CertiFRI.Stark.Admissible.rowBudgetOk_spec hchk.1.2
   have hbs : pinnedBuild key = some sys := by
     unfold Key.toPinnedSystem at hks
     split at hks
@@ -823,7 +823,7 @@ theorem twoKeyWeak_sim_knowledge_tight
     let sysV' := sysV.withFixedCommit default
     (∀ (claimsBytes proofBytes : ByteArray),
       verifyBatchBytesPinnedWeak vkA claimsBytes proofBytes = true →
-        PA.verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        PA.verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool),
       ComputesByteVerifier (fixedCheckWeakOf PA kA sysA' TA) (nodeQueries PA sysA' TA) vA ∧
@@ -1015,7 +1015,7 @@ theorem twoKeyEntryRecSystemWeak_sim_knowledge_bits_123
     let ND := max (nodeQueries PA sysA' TA) (nodeQueries PV sysV' TV)
     (∀ (claimsBytes proofBytes : ByteArray),
       verifyBatchBytesPinnedWeak vkA claimsBytes proofBytes = true →
-        PA.verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        PA.verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier (fixedCheckWeakOf PA kA sysA' TA)
@@ -1077,7 +1077,7 @@ theorem twoKeyEntryRecSystemWeak_sim_experiment_bits_123
     (s₀ : Digest) :
     (∀ (claimsBytes proofBytes : ByteArray),
       verifyBatchBytesPinnedWeak vkA claimsBytes proofBytes = true →
-        (aiurProfile kA).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -1118,7 +1118,7 @@ theorem twoKeyEntryRecSystemWeak_sim_experiment_bits_123
       (NS * ((bif i then aiurProfile kA else aiurProfile kV).bounds.shards + 1) + W i +
         R.verifier.queries * ((bif i then aiurProfile kA else aiurProfile kV).bounds.shards + 1)) :=
     fun i => queryCost_experiment_afterSetup R.verifier hS
-      (fun x => CertiFri.P3.TranscriptSim.transcriptLoad_le _ _ x) (hW i) root
+      (fun x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le _ _ x) (hW i) root
   refine (prob_mono (fun _ _ ⟨n, hacc, hbad⟩ => hlog _ n hacc hbad) _ []).trans ?_
   rw [hqeq] at hE hL ⊢
   exact hsetup _ _ NS _ Q W le_rfl hB hE hL
@@ -1150,7 +1150,7 @@ theorem deployed_entry_weak_pcd_depth_bits_123 {prog : Aiur.Modules.Program Fp}
     (s₀ : Digest) :
     (∀ (claimsBytes proofBytes : ByteArray),
       verifyBatchBytesPinnedWeak vkA claimsBytes proofBytes = true →
-        (aiurProfile kA).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -1243,7 +1243,7 @@ theorem deployed_entry_weak_pcd_depth_bits_123_of_extraction {prog : Aiur.Module
     (s₀ : Digest) :
     (∀ (claimsBytes proofBytes : ByteArray),
       verifyBatchBytesPinnedWeak vkA claimsBytes proofBytes = true →
-        (aiurProfile kA).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier

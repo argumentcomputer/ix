@@ -1,5 +1,5 @@
 import Ix.Cert.MultiStark.PinnedVerifier
-import CertiFriProofs.P3.VerifyBytesPinnedWeak
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedWeak
 
 /-! # The pinned batch verifier without the quotient-domain bound (`Ix.Cert.MultiStark.PinnedWeak`)
 
@@ -9,7 +9,7 @@ of `2^k` rows. The in-circuit verifier checks only `k + logBlowup ≤ 32`, so it
 proofs with traces too tall for the quotient-domain bound. CertiFRI's soundness and knowledge
 soundness theorems hold, with the same bounds and conclusions, for `Profile.verifyBytesPinnedWeak`,
 the verifier with `k ≤ maxLogDegree` in place of the quotient-domain bound
-(`CertiFriProofs.P3.VerifyBytesPinnedWeak`).
+(`CryptixProofs.CertiFRI.P3.VerifyBytesPinnedWeak`).
 
 `verifyBatchBytesPinnedQ qlog` is `Pinned.verifyBatchBytesPinnedWith` over CertiFRI's
 `Profile.verifyBytesPinnedWith qlog`; `verifyBatchBytesPinned` is its instance at `quotientLog`
@@ -21,7 +21,7 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.Pinned
 
-open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-- `verifyBatchBytesPinnedWith` with the shape check `shapeOkWith qlog`. -/
 def verifyBatchBytesPinnedQ (qlog : Circuit Goldilocks → Nat)

@@ -2,7 +2,7 @@ import Ix.Cert.ProgramBridge.Tiling2Check.Links
 import Aiur.Tiling.Export
 import Aiur.Tiling.PeriodicMixed
 import MultiStark.StarkShrinkNarrow
-import CertiFriP3.WireZk
+import Cryptix.CertiFRI.P3.WireZk
 
 set_option autoImplicit false
 
@@ -70,7 +70,7 @@ check-tiling2-sem [--layout <layout.json>] [--fixed-hop-wide <JSON list of chip 
 
 namespace Ix.Cert.ProgramBridge.Tiling2Check.Run
 
-open CertiFri CertiFri.P3 CertiFri.P3.Wire CertiFri.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.Stark
 open Ix.Cert.MultiStark (Fp)
 open Aiur.Scalar.Circuit (ArithExpr)
 open Aiur.Tiling.Periodic (WideUnit Buses Sharded Compact)
@@ -217,7 +217,7 @@ def addWideBuses (idOf : String → ℕ) (W : ℕ) (acc : Buses Fp) (u : WideUni
 /-- The bus entries the units read, the short flag of each from the first key lookup on that
 bus: the `t`-th unit is read against circuit `nShards + t` of the key. -/
 def keyBuses (idOf : String → ℕ) (units : List (WideUnit Fp)) (W nShards : ℕ)
-    (cs : List (CertiFri.Stark.Circuit Goldilocks)) : Buses Fp :=
+    (cs : List (Cryptix.CertiFRI.Stark.Circuit Goldilocks)) : Buses Fp :=
   units.zipIdx.foldl (init := []) fun acc (u, t) =>
     addWideBuses idOf W acc u
       ((cs[nShards + t]?.map fun kc =>
@@ -270,7 +270,7 @@ def layoutPlan (L : LayoutData) (fh : Option FixedHop) : Except String Plan := d
 
 /-- The plan `--fixed-hop-wide` gives on a key. -/
 def keyPlan (o : Options) (fh : FixedHop) (names : List String)
-    (cs : List (CertiFri.Stark.Circuit Goldilocks)) : Except String Plan := do
+    (cs : List (Cryptix.CertiFRI.Stark.Circuit Goldilocks)) : Except String Plan := do
   let W := o.width.getD ((cs.head?.map (·.mainWidth)).getD 0)
   let n := (cs.takeWhile fun kc =>
     kc.mainWidth == W && kc.preprocessedWidth == Aiur.Tiling.Periodic.fixedWidth W).length
@@ -289,10 +289,10 @@ def keyPlan (o : Options) (fh : FixedHop) (names : List String)
 /-! ## Candidates without a plan -/
 
 /-- What the widths of the key's circuits determine: narrow shards and compact tables. -/
-def shapeCircuits (o : Options) (cs : List (CertiFri.Stark.Circuit Goldilocks)) :
+def shapeCircuits (o : Options) (cs : List (Cryptix.CertiFRI.Stark.Circuit Goldilocks)) :
     List (Option (String × Aiur.Tiling.Circuit Fp)) :=
   let W := o.width.getD ((cs.head?.map (·.mainWidth)).getD 0)
-  let rec go (k : ℕ) : List (CertiFri.Stark.Circuit Goldilocks) →
+  let rec go (k : ℕ) : List (Cryptix.CertiFRI.Stark.Circuit Goldilocks) →
       List (Option (String × Aiur.Tiling.Circuit Fp))
     | [] => []
     | kc :: rest =>
@@ -330,7 +330,7 @@ def nodeExpr (W : ℕ) (buf : Array (Option (ArithExpr Fp))) :
   | _ => none
 
 /-- The key graph read back as a tiling circuit (`--self`). -/
-def selfCircuit (kc : CertiFri.Stark.Circuit Goldilocks) : Option (Aiur.Tiling.Circuit Fp) := do
+def selfCircuit (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks) : Option (Aiur.Tiling.Circuit Fp) := do
   let es := kc.graph.nodes.foldl (fun buf n => buf.push (nodeExpr kc.mainWidth buf n)) #[]
   let constraints ← kc.graph.zeros.toList.mapM fun z => es.getD z none
   let lookups ← kc.graph.lookups.toList.mapM fun lk => do
@@ -365,7 +365,7 @@ def circuitSize (C : Aiur.Tiling.Circuit Fp) : ℕ :=
 
 /-- Where the normal-form method stands with the budget `b` on this pair: what each of its three
 passes used, or that it ran out. -/
-def runBudget (b : Budget) (kc : CertiFri.Stark.Circuit Goldilocks)
+def runBudget (b : Budget) (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks)
     (C : Aiur.Tiling.Circuit Fp) : IO Unit := do
   let t0 ← IO.monoNanosNow
   let (polys, left) := keyPolysRun b.node b.total C.width kc.graph.nodes
@@ -386,7 +386,7 @@ def runBudget (b : Budget) (kc : CertiFri.Stark.Circuit Goldilocks)
   side "lookups" ((lookupsPolyF b.node C.lookups b.total).map (·.2))
 
 /-- The two methods of the check, each on its own. -/
-def runPaths (b : Budget) (kc : CertiFri.Stark.Circuit Goldilocks)
+def runPaths (b : Budget) (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks)
     (C : Aiur.Tiling.Circuit Fp) : IO Unit := do
   let nodes := keyNodesFp kc
   let _ ← timed "    topoB" fun _ => topoB nodes

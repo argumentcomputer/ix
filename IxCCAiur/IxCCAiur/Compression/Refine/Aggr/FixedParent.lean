@@ -23,7 +23,7 @@ open Ix.Cert.MultiStark.Pinned (verifyBatchBytesPinnedWeak)
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
 open Ix.Cert.ProgramBridge
 open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
-open CertiFri.P3.ByteLinkPinned (pinnedBatchOf)
+open Cryptix.CertiFRI.P3.ByteLinkPinned (pinnedBatchOf)
 
 variable {s : Source F} {kb : ByteArray} {tbl : FlatIxvmTables}
   {ap : AllowedParams} {ad od : Digest32Words}

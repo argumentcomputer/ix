@@ -1478,7 +1478,7 @@ structure WeakLeafG (R : RepIface) (G : ByteOracleFn) : Prop where
     (readSystem (WireBridge.ofBytes l)).ok = 1 →
     R.RepSys h (readSystem (WireBridge.ofBytes l)).val sysV →
     R.BatchOk (pinOf l) B → R.RepBatch h B bv →
-    ∀ k, CertiFri.P3.Wire.decodeKey ⟨l.toArray⟩ = some k →
+    ∀ k, Cryptix.CertiFRI.P3.Wire.decodeKey ⟨l.toArray⟩ = some k →
       Ix.Cert.MultiStark.Pinned.keyOk k = true →
       WireBridgeG.FixedChild.restDerivedBQG (fun _ => 0) G ⟨l.toArray⟩
         ⟨(R.encodeProof (pinOf l) B).toArray⟩ k = true
@@ -1488,7 +1488,7 @@ arbitrary oracle `G`. Note that `aggrVerifyChildBytesG G kind` takes the child `
 (0 for `dV`, nonzero for `dA`) and hardcodes security floor `1`, while
 `restDerivedBQG (fun _ => 0) G` takes `qlog` before `G`. -/
 def ChildWeakBridgeG (G : ByteOracleFn) : Prop :=
-  ∀ {dV dA : Digest32Words} {kb cb pb : ByteArray} {k : CertiFri.P3.Wire.Key} {len : Nat},
+  ∀ {dV dA : Digest32Words} {kb cb pb : ByteArray} {k : Cryptix.CertiFRI.P3.Wire.Key} {len : Nat},
     (∃ kind : Nat, aggrVerifyChildBytesG G kind dV dA
       (CompressWrapSpec.ofUInt8List kb.data.toList)
       (CompressWrapSpec.ofUInt8List cb.data.toList)
@@ -1497,7 +1497,7 @@ def ChildWeakBridgeG (G : ByteOracleFn) : Prop :=
     u64ListLen
       (AggregatePure.aggrOnlyClaim (readClaims (WireBridge.ofBytes cb.data.toList)).val).claim =
       len →
-    CertiFri.P3.Wire.decodeKey kb = some k →
+    Cryptix.CertiFRI.P3.Wire.decodeKey kb = some k →
     Ix.Cert.MultiStark.Pinned.keyOk k = true →
     Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
     WireBridge.keyRowWeightsMirrorOk k = true →
@@ -2638,7 +2638,7 @@ private theorem children_weakAcceptedG_of_goodG {R : RepIface} {G : ByteOracleFn
                 (CompressWrapSpec.ofUInt8List c.2.1.data.toList)
                 (CompressWrapSpec.ofUInt8List c.2.2.data.toList)).2)
             (oracleTraceToLog log)) ∧
-        (∀ k, CertiFri.P3.Wire.decodeKey c.1 = some k →
+        (∀ k, Cryptix.CertiFRI.P3.Wire.decodeKey c.1 = some k →
           Ix.Cert.MultiStark.Pinned.keyOk k = true →
           Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
           WireBridge.keyRowWeightsMirrorOk k = true →
@@ -2705,7 +2705,7 @@ theorem ix_aggr_children_weakAcceptedG_on {R : RepIface} {G : ByteOracleFn} {P :
                 (CompressWrapSpec.ofUInt8List c.2.1.data.toList)
                 (CompressWrapSpec.ofUInt8List c.2.2.data.toList)).2)
             (oracleTraceToLog log)) ∧
-        (∀ k, CertiFri.P3.Wire.decodeKey c.1 = some k →
+        (∀ k, Cryptix.CertiFRI.P3.Wire.decodeKey c.1 = some k →
           Ix.Cert.MultiStark.Pinned.keyOk k = true →
           Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
           WireBridge.keyRowWeightsMirrorOk k = true →
@@ -2744,7 +2744,7 @@ theorem ix_aggr_children_weakAcceptedG {R : RepIface} {G : ByteOracleFn}
                 (CompressWrapSpec.ofUInt8List c.2.1.data.toList)
                 (CompressWrapSpec.ofUInt8List c.2.2.data.toList)).2)
             (oracleTraceToLog log)) ∧
-        (∀ k, CertiFri.P3.Wire.decodeKey c.1 = some k →
+        (∀ k, Cryptix.CertiFRI.P3.Wire.decodeKey c.1 = some k →
           Ix.Cert.MultiStark.Pinned.keyOk k = true →
           Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
           WireBridge.keyRowWeightsMirrorOk k = true →
@@ -2855,7 +2855,7 @@ theorem children_weakAcceptedG_on {R : RepIface} {G : ByteOracleFn} {fuel : Nat}
                 (CompressWrapSpec.ofUInt8List c.2.1.data.toList)
                 (CompressWrapSpec.ofUInt8List c.2.2.data.toList)).2)
             (oracleTraceToLog log)) ∧
-        (∀ k, CertiFri.P3.Wire.decodeKey c.1 = some k →
+        (∀ k, Cryptix.CertiFRI.P3.Wire.decodeKey c.1 = some k →
           Ix.Cert.MultiStark.Pinned.keyOk k = true →
           Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
           WireBridge.keyRowWeightsMirrorOk k = true →
@@ -2893,7 +2893,7 @@ theorem children_weakAcceptedG {R : RepIface} {G : ByteOracleFn} {fuel : Nat}
                 (CompressWrapSpec.ofUInt8List c.2.1.data.toList)
                 (CompressWrapSpec.ofUInt8List c.2.2.data.toList)).2)
             (oracleTraceToLog log)) ∧
-        (∀ k, CertiFri.P3.Wire.decodeKey c.1 = some k →
+        (∀ k, Cryptix.CertiFRI.P3.Wire.decodeKey c.1 = some k →
           Ix.Cert.MultiStark.Pinned.keyOk k = true →
           Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
           WireBridge.keyRowWeightsMirrorOk k = true →

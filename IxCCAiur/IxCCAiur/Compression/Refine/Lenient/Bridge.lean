@@ -67,7 +67,7 @@ theorem childAcceptedL_of_strict {dV dA : Digest32Words} {n : ByteNode}
 `WireBridge.verifyBatchBytesPinnedWeak_of_childAccepted` with the child accepted by
 `aggrVerifyChildBytesF fuel`, `fuel ≤ 64`. -/
 theorem verifyBatchBytesPinnedWeak_of_childAcceptedF {fuel : Nat} (hfuel : fuel ≤ 64)
-    {dV dA : Digest32Words} {kb cb pb : ByteArray} {k : CertiFri.P3.Wire.Key} {len : Nat}
+    {dV dA : Digest32Words} {kb cb pb : ByteArray} {k : Cryptix.CertiFRI.P3.Wire.Key} {len : Nat}
     (hacc : ∃ kind : Nat, aggrVerifyChildBytesF fuel kind dV dA
       (CompressWrapSpec.ofUInt8List kb.data.toList) (CompressWrapSpec.ofUInt8List cb.data.toList)
       (CompressWrapSpec.ofUInt8List pb.data.toList) = 1)
@@ -76,7 +76,7 @@ theorem verifyBatchBytesPinnedWeak_of_childAcceptedF {fuel : Nat} (hfuel : fuel 
     (hlen : u64ListLen
       (AggregatePure.aggrOnlyClaim (readClaims (WireBridge.ofBytes cb.data.toList)).val).claim
         = len)
-    (hk : CertiFri.P3.Wire.decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
+    (hk : Cryptix.CertiFRI.P3.Wire.decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
     (hwt : WireBridge.keyRowWeightsMirrorOk k = true)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true)

@@ -252,8 +252,8 @@
                   "importGraph"
                   "aesop"
                   "Qq"
-                  "certifri-proofs"
-                  "«certifri-proofs»"
+                  "cryptix-proofs"
+                  "«cryptix-proofs»"
                 ]
                 (_: {
                   buildPhase = ''
@@ -262,13 +262,13 @@
                   '';
                 })
               // {
-                # CertiFRI's `certifri` package is Mathlib-free and exposes
-                # `CertiFri` and `CertiFriP3` (lean4-nix would guess `Certifri`).
-                certifri = {
+                # Cryptix's `cryptix` package is Mathlib-free and exposes
+                # `Cryptix` (lean4-nix would guess differently).
+                cryptix = {
                   buildLibrary = false;
                   buildPhase = ''
                     runHook preBuild
-                    lake build CertiFri CertiFriP3
+                    lake build Cryptix
                     runHook postBuild
                   '';
                 };
@@ -311,7 +311,7 @@
                 --replace-fail 'Ix.Cli.AiurStages.legacyCompressCmd' 'Ix.Cli.CompressCmd.legacyCompressBaseCmd' \
                 --replace-fail 'Ix.Cli.AiurStages.runStagesCmd,' ""
             '';
-            # The packaged targets must not import Mathlib or CertiFriProofs,
+            # The packaged targets must not import Mathlib or CryptixProofs,
             # whose builds `lakeDeps` stubs: Lake would compile them here, for
             # hours. Fail in seconds with the import chain instead.
             preBuild = ''

@@ -93,7 +93,7 @@ theorem list_eight {l : List UInt8} (h : 8 ≤ l.length) :
 transcript hash. -/
 theorem transcriptHash_ofBytes (l : List UInt8) (hl : l.length < 2 ^ 64) :
     digest32Onto (v6TranscriptBatchHash (ofBytes l)) .nil =
-      ofBytes (CertiFri.P3.blake3Transcript .v6Batch ⟨l.toArray⟩).data.toList := by
+      ofBytes (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch ⟨l.toArray⟩).data.toList := by
   have hlen : byteListLen (ofBytes l) ≤ 1024 * 2 ^ 64 := by
     rw [byteListLen_ofBytes]; omega
   have e := (CompressWrapSpec.v6TranscriptBatchHash_eq_p3 (validBytes_ofBytes l) hlen).2
@@ -154,7 +154,7 @@ theorem ch_sample8_refines {st : ChallengerState} {ip op r : SourceValue F} {h h
     obtain ⟨rfl, rfl⟩ := MultiStarkSource.Aggregate.Keyed.transcript_batch_cv_spec evk
     subst hm2
     obtain ⟨-, rfl⟩ := MultiStarkSource.Aggregate.Keyed.hash_obs
-      (Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.transcriptBatch.keyWords)
+      (Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.transcriptBatch.keyWords)
       (IxVM.Refinement.Ingress.loadValue_snoc _ _) (stream_mono (Heap.Extends.snoc _ _) hi) evh
     subst hm4
     obtain ⟨-, hfwd⟩ := flatten_onto_spec (stream_nil_snoc _) evf
@@ -167,15 +167,15 @@ theorem ch_sample8_refines {st : ChallengerState} {ip op r : SourceValue F} {h h
     have hdig := transcript_hash_bytes li hn
     have hmir : digest32Onto (v6TranscriptBatchHash (ofBytes li)) .nil =
         ofBytes (_root_.Blake3.Pure.cvBytes (MultiStarkSource.Keyed.hashModelK
-          (Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.transcriptBatch.keyWords)
+          (Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.transcriptBatch.keyWords)
           li)).toList := by
       rw [transcriptHash_ofBytes li hn, hdig]
       rfl
     have hDl : (_root_.Blake3.Pure.cvBytes (MultiStarkSource.Keyed.hashModelK
-        (Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.transcriptBatch.keyWords)
+        (Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.transcriptBatch.keyWords)
         li)).toList.length = 32 := by simp
     generalize (_root_.Blake3.Pure.cvBytes (MultiStarkSource.Keyed.hashModelK
-        (Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.transcriptBatch.keyWords)
+        (Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.transcriptBatch.keyWords)
         li)).toList = D at hfwd hrev hmir hDl
     obtain ⟨x0, x1, x2, x3, x4, x5, x6, x7, rest, hrv⟩ :=
       list_eight (l := D.reverse) (by simp [hDl])

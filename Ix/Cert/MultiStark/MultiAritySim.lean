@@ -1,25 +1,25 @@
-import CertiFriProofs.P3.ByteLinkHybridLogAll
-import CertiFriProofs.P3.ByteLinkPinnedFixedMulti
-import CertiFriProofs.P3.ByteLinkPinnedMultiCost
-import CertiFriProofs.P3.GoldilocksExt3PinnedExtractMultiField
-import CertiFriProofs.P3.VerifyBytesPinnedExtractMultiField
-import CertiFriProofs.P3.VerifyBytesPinnedExtractBase
-import CertiFriProofs.P3.VerifyBytesPinnedExtractSim
-import CertiFriProofs.P3.VerifyBytesPinnedBaseImported
-import CertiFriProofs.P3.SetupKeyedSim
-import CertiFriProofs.P3.BitsDischarge
-import CertiFriProofs.P3.KeyChecks
+import CryptixProofs.CertiFRI.P3.ByteLinkHybridLogAll
+import CryptixProofs.CertiFRI.P3.ByteLinkPinnedFixedMulti
+import CryptixProofs.CertiFRI.P3.ByteLinkPinnedMultiCost
+import CryptixProofs.CertiFRI.P3.GoldilocksExt3PinnedExtractMultiField
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedExtractMultiField
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedExtractBase
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedExtractSim
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedBaseImported
+import CryptixProofs.CertiFRI.P3.SetupKeyedSim
+import CryptixProofs.CertiFRI.P3.BitsDischarge
+import CryptixProofs.CertiFRI.P3.KeyChecks
 
 set_option autoImplicit false
 
 /-! # Simultaneous byte-ROM extraction for the strong multi-arity pinned verifier
 
 Multi-arity (`Profile.multiArity = true`) counterpart of
-`CertiFriProofs/P3/VerifyBytesPinnedExtractSim.lean` and the simultaneous `124`-bit corollaries of
-`CertiFriProofs/P3/VerifyBytesPinnedBits.lean` for the **strong** pinned byte-level verifier
+`CryptixProofs.CertiFRI/P3/VerifyBytesPinnedExtractSim.lean` and the simultaneous `124`-bit corollaries of
+`CryptixProofs.CertiFRI/P3/VerifyBytesPinnedBits.lean` for the **strong** pinned byte-level verifier
 `Profile.verifyBytesPinned` (quotient-domain bound `Stark.quotientLog`, not weak `qlog = 0`).
 
-Every building block in `CertiFriProofs` is already public — no `private` helper is required:
+Every building block in `CryptixProofs.CertiFRI` is already public — no `private` helper is required:
 
 * `ByteLinkHybrid.prob_le_hybridLossCost_log_all` (wrapping `prob_le_of_simulator_log_all_cost`)
   applies the transcript hybrid to an arbitrary event of the final byte-level log of any
@@ -57,7 +57,7 @@ single-shard `P.bounds.shards = 1` as in `tiling2HopProfile` for hops 2–3 and
     `Profile.keyChecksPinned`, and `Profile.keyChecksPinnedImported` entry points.
 
 Note on `lb = 5` and `ep1Fast`: CertiFRI restricts `Preset.pinned` to `binary`, `balanced`, and
-`ultraZk` (`CertiFriP3/KeyChecks.lean`), and `GoldilocksExt3JohnsonPinnedMulti.lean` exports
+`ultraZk` (`Cryptix.CertiFRI.P3/KeyChecks.lean`), and `GoldilocksExt3JohnsonPinnedMulti.lean` exports
 128-bit `rbrSound_pcsTensorPMulti_*` only for `compact400KBBalanced` and `ultraCompact400KBZk`
 (in Ix, `lb = 5` is used exclusively by the unpinned terminal hop 4 via
 `Profile.verifyCompactSingleBytes`, not `Profile.verifyBytesPinned`). Any future `lb = 5` pinned
@@ -66,17 +66,17 @@ PCS `RbrSound` theorem plugs directly into `verifyBytesPinned_knowledgeField_mul
 
 namespace Ix.Cert.MultiStark.MultiAritySim
 
-open CertiFri CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.Stark CertiFri.Fri CertiFri.PcsRbr
-open CertiFri.P3 CertiFri.P3.Encoding CertiFri.P3.ByteOracle CertiFri.P3.ByteLink
-  CertiFri.P3.ByteLinkHybrid CertiFri.P3.ByteLinkPinned CertiFri.P3.Wire CertiFri.P3.GoldilocksExt3
-  CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.ByteFaithful CertiFri.P3.VerifyBytesPinnedKeyed
-  CertiFri.P3.VerifyBytesPinnedMultiKeyed CertiFri.P3.VerifyBytesPinnedImported
-  CertiFri.P3.IdealCoords CertiFri.P3.TranscriptSim CertiFri.P3.PinnedWalkMulti
-  CertiFri.P3.ChainCoupling CertiFri.P3.TightBound CertiFri.P3.KeyChecked CertiFri.P3.SetupKeyed
-  CertiFri.P3.VerifyBytesPinnedExtract CertiFri.P3.VerifyBytesPinnedExtractField
-  CertiFri.P3.VerifyBytesPinnedExtractMulti CertiFri.P3.VerifyBytesPinnedExtractBase
-  CertiFri.P3.VerifyBytesPinnedExtractSim
+open Cryptix.CertiFRI Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Fri Cryptix.CertiFRI.PcsRbr
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Encoding Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink
+  Cryptix.CertiFRI.P3.ByteLinkHybrid Cryptix.CertiFRI.P3.ByteLinkPinned Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.GoldilocksExt3
+  Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.ByteFaithful Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed
+  Cryptix.CertiFRI.P3.VerifyBytesPinnedMultiKeyed Cryptix.CertiFRI.P3.VerifyBytesPinnedImported
+  Cryptix.CertiFRI.P3.IdealCoords Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.PinnedWalkMulti
+  Cryptix.CertiFRI.P3.ChainCoupling Cryptix.CertiFRI.P3.TightBound Cryptix.CertiFRI.P3.KeyChecked Cryptix.CertiFRI.P3.SetupKeyed
+  Cryptix.CertiFRI.P3.VerifyBytesPinnedExtract Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractField
+  Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractMulti Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase
+  Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim
 
 /-! ## Generic preset parameter sanity checks -/
 
@@ -114,7 +114,7 @@ theorem logInvalidAccepted_field_of_plain_field_base_of_theta {P : Profile} {k�
       (fun l d pb => ExtractedValidBytesField k₀ sys T P.bounds θ l d pb) l := by
   have hdec := decodeKey_keyWith (Key.wireOk_spec hw) hck
   have hsys := keyWith_toPinnedSystem hks
-  obtain ⟨hfixed, -, -⟩ := CertiFri.Stark.System.admissible_sound hadm
+  obtain ⟨hfixed, -, -⟩ := Cryptix.CertiFRI.Stark.System.admissible_sound hadm
   exact h.mono fun _ _ _ _ hacc hv' =>
     extractedFieldPlainBaseValidBytes_of_valid hdec hsys hfixed hplainC hT hθ hacc hv'
 
@@ -388,7 +388,7 @@ theorem verifyBytesPinned_knowledgeField_multi_sim_of_ideal_checked_unique_plain
 
 /-- **Simultaneous knowledge soundness (generic multi-arity, base-field tables, tight bound)** from
 a pinned multi-arity tensor PCS `RbrSound` bound (`(3 / 4) / 2 ^ 128`). Any future pinned preset
-(for example `lb = 5` if a pinned `rbrSound_pcsTensorPMulti` theorem is added in `CertiFriProofs`)
+(for example `lb = 5` if a pinned `rbrSound_pcsTensorPMulti` theorem is added in `CryptixProofs.CertiFRI`)
 instantiates this directly. -/
 theorem verifyBytesPinned_knowledgeField_multi_sim_of_pcs_tight
     {P : Profile} {k₀ : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
@@ -430,7 +430,7 @@ theorem verifyBytesPinned_knowledgeField_multi_sim_of_pcs_tight
   have hqn0' : 0 < sys.fri.numQueries := hf ▸ hqn0
   refine ⟨hqn0', fun hadv hadvS attempt => ?_⟩
   obtain ⟨hC, hZ, hpin, hβ, hγ, hN, hNp⟩ := Admissible.pinningOk_sound hpinOk
-  obtain ⟨hfixed, hheightOk, hplain⟩ := CertiFri.Stark.System.admissible_sound hadm
+  obtain ⟨hfixed, hheightOk, hplain⟩ := Cryptix.CertiFRI.Stark.System.admissible_sound hadm
   have hgt1 : 1 < P.fri.maxLogArity := by
     simpa [Profile.multiArity, decide_eq_true_eq] using hma
   have hcap : 0 < sys.fri.maxLogArity := by rw [hf]; omega
@@ -684,7 +684,7 @@ theorem
 strong multi-arity pinned byte-level verifier, at the tight bound**, for either pinned multi-arity
 preset (`pre = .balanced` at `L = 8, θ = 77 / 256` or `pre = .ultraZk` at `L = 10, θ = 37 / 128`).
 Multi-arity counterpart of
-`CertiFri.P3.VerifyBytesPinnedExtractSim.verifyBytesPinned_knowledgeField_v6_569_sim_checked_unique_plain_field_base_tight`. -/
+`Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim.verifyBytesPinned_knowledgeField_v6_569_sim_checked_unique_plain_field_base_tight`. -/
 theorem verifyBytesPinned_knowledgeField_multi_sim_checked_unique_plain_field_base_tight
     {P : Profile} {pre : Preset} {k₀ : Key} {sys : System Goldilocks Digest}
     {T : FixedTrace Goldilocks}
@@ -716,7 +716,7 @@ theorem verifyBytesPinned_knowledgeField_multi_sim_checked_unique_plain_field_ba
 /-- **124-bit simultaneous knowledge soundness of the strong multi-arity pinned byte-level
 verifier** for `pre = .balanced ∨ pre = .ultraZk` and `P.bounds.shards ≤ 2 ^ 16`, charging the
 baseline work `2 * NT + N`. Multi-arity counterpart of
-`CertiFri.P3.PinnedBits.verifyBytesPinned_knowledgeField_v6_569_sim_checked_unique_plain_field_base_bits_124`. -/
+`Cryptix.CertiFRI.P3.PinnedBits.verifyBytesPinned_knowledgeField_v6_569_sim_checked_unique_plain_field_base_bits_124`. -/
 theorem verifyBytesPinned_knowledgeField_multi_sim_checked_unique_plain_field_base_bits_124
     {P : Profile} {pre : Preset} {k₀ : Key} {sys : System Goldilocks Digest}
     {T : FixedTrace Goldilocks}

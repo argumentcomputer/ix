@@ -26,7 +26,7 @@ open Ix.Cert.MultiStark.Pinned (verifyBatchBytesPinnedWeak)
 open Refine.StarkVerifier
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
 open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
-open CertiFri.P3.ByteLinkPinned (pinnedBatchOf)
+open Cryptix.CertiFRI.P3.ByteLinkPinned (pinnedBatchOf)
 
 def oodChecks (s : Source F) (tbl : FlatIxvmTables) (C : SysCircuitList) : Bool :=
   FixedOodLoop.check s && FixedMeta.check s tbl C && FixedRoots.checkCircuits s tbl C &&
@@ -96,9 +96,9 @@ theorem extract {s : Source F} {kb : ByteArray} {tbl : FlatIxvmTables}
 #guard_msgs (whitespace := lax) in
 #print axioms extract
 
-open CertiFri CertiFri.P3 CertiFri.Exec CertiFri.Exec.Stark CertiFri.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinnedFixed
-open CertiFri.P3.Wire (decodeKey encodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
+open Cryptix.CertiFRI.P3.Wire (decodeKey encodeKey)
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.BatchLogDeg23
 open Ix.Cert.Aggr.Recursion (familyGate)
 open Ix.Cert.Aggr.MultiStarkAggrPcd (familyGateWeak)

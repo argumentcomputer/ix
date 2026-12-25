@@ -22,8 +22,8 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.Pinned
 
-open CertiFri CertiFri.P3
-open CertiFri.P3.Wire (Key KeyParams decodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.P3.Wire (Key KeyParams decodeKey)
 
 /-- The production parameters of the field-balance statements. -/
 def productionParamsOk (p : KeyParams) : Bool :=

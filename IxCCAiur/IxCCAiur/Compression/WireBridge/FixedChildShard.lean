@@ -12,7 +12,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 private theorem shardPins_at {cs : SysCircuitList} {ps : OptIdxList}
     {hs : ShardHeaderList} {rs : OpenedRound} {i : Nat} {h : StarkWire.ShardHeader}
@@ -78,7 +78,7 @@ theorem pins_fixedActive_of_fixed
 
 /-- For one accepted shard, the runnable checks suffice for the PCS and
 preprocessed row obligations of the pinned verifier. -/
-theorem shardObligations_of_fixed {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+theorem shardObligations_of_fixed {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     {k : Key} {m : SysKey} {S : System Goldilocks Digest}
     {mb : StarkWire.BatchProof} {a : PinnedBatch} {i : Nat}
     {h : StarkWire.ShardHeader} {p : StarkWire.ShardProof} {P : Wire.ShardProof}

@@ -50,12 +50,12 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec RecursionEntryPure
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Encoding
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Encoding
 open Ix.Cert.MultiStark
 
 /-! ## Per-shard input layout and PCS acceptance from `OuterShardFacts` -/
 
-open CertiFri.Exec.Stark in
+open Cryptix.CertiFRI.Exec.Stark in
 /-- Derive `inputLayoutOk` directly from `OuterShardFacts qlog`, generalizing
 `inputLayoutOk_of_shard` from `shardMirrorShapeOk` (`logFinalPolyLen = 0`, `maxLogArity = 1`) to
 arbitrary `logFinalPolyLen` and `maxLogArity` via `OuterPcsMirrorShape`. -/

@@ -1,21 +1,21 @@
-import CertiFriProofs.Exec.Extract
-import CertiFriProofs.Exec.TensorExec
-import CertiFriProofs.Exec.Stark.PinnedLink
-import CertiFriProofs.Exec.Stark.CompletenessShard.Nested
+import CryptixProofs.CertiFRI.Exec.Extract
+import CryptixProofs.CertiFRI.Exec.TensorExec
+import CryptixProofs.CertiFRI.Exec.Stark.PinnedLink
+import CryptixProofs.CertiFRI.Exec.Stark.CompletenessShard.Nested
 import IxCCAiur.Compression.VerifierEntries
 import IxCCAiur.Compression.WireBridge.Runnable
 import IxCCAiur.Compression.WireBridge.PcsRun
-import CertiFriProofs.P3.EncodingInjective
-import CertiFriP3.VerifyBytes
-import CertiFriProofs.P3.KeyCanonical
-import CertiFriP3.WireBatch
+import CryptixProofs.CertiFRI.P3.EncodingInjective
+import Cryptix.CertiFRI.P3.VerifyBytes
+import CryptixProofs.CertiFRI.P3.KeyCanonical
+import Cryptix.CertiFRI.P3.WireBatch
 
 /-! # Challenger buffer sizes bounded by the serialized inputs -/
 
 namespace WireBridge.TranscriptBuffers
 
-open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Wire.Decoder
-open CertiFri.P3.Encoding
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Wire.Decoder
+open Cryptix.CertiFRI.P3.Encoding
 
 private theorem vecReads {α : Type} {p : Decoder α} {enc : α → List UInt8} (hp : Reads p enc) :
     Reads (vec p) (encVec enc) := by
@@ -173,7 +173,7 @@ private theorem seedSize (p : KeyParams) : (v6Seed p).size ≤ 110 := by
   cases hp : p.stage1Pinning <;>
     simp [ByteArray.size, List.length_append, encU64, wireWordLen]
 
-private theorem observeSize (s : CertiFri.P3.ChallengerState)
+private theorem observeSize (s : Cryptix.CertiFRI.P3.ChallengerState)
     (obs : List (Observation Goldilocks GoldilocksExt3 Digest)) :
     (challenger3V6Batch.observeAll s obs).input.size ≤ s.input.size + 32 * obs.length := by
   induction obs generalizing s with
@@ -550,7 +550,7 @@ theorem shardSize_of_streamsFit {kb b : ByteArray} {claims : StarkWire.ByteList}
   omega
 
 
-open CertiFri.Fri
+open Cryptix.CertiFRI.Fri
 
 private theorem countLevels (cs : List ClaimRef) (n : Nat) (hn : ∀ c ∈ cs, c.logHeight ≤ n) :
     ∑ j ∈ Finset.range (n + 1), (cs.filter (fun c => c.logHeight + j == n)).length = cs.length := by

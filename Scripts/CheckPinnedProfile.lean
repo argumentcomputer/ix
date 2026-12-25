@@ -16,8 +16,8 @@ Usage:
     `check-pinned-profile [--self-test] [IXVM.ixa AGGREGATION.ixa]`
 -/
 
-open CertiFri CertiFri.P3 CertiFri.P3.Wire CertiFri.Stark CertiFri.Stark.Model
-  CertiFri.Qrom CertiFri.Exec.Stark CertiFri.P3.GoldilocksExt3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model
+  Cryptix.CertiFRI.Qrom Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.P3.GoldilocksExt3
   Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.BatchLogDeg23
   Ix.Cli.FormalKeys Ix.Cert.Security
 

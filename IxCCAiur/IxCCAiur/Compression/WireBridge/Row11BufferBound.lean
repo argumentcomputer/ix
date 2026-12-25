@@ -68,7 +68,7 @@ set_option autoImplicit false
 namespace WireBridge.Row11
 
 open StarkWire CompressWrapPure CompressWrapSpec RecursionEntryPure
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Encoding
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Encoding
 open Ix.Cert.MultiStark (MAX_BATCH_ROWS)
 
 /-! ## Section 1: Exact Row-11 Constants & Predicate Bundle -/
@@ -163,7 +163,7 @@ theorem finalPoly_bytes_le_wire {pb : ByteArray} {a : PinnedBatch} {P : Wire.Sha
     encVec_length]
   omega
 
-private theorem sampleByte_input_size (s : CertiFri.P3.ChallengerState) {m : Nat} (hm : 32 ≤ m)
+private theorem sampleByte_input_size (s : Cryptix.CertiFRI.P3.ChallengerState) {m : Nat} (hm : 32 ≤ m)
     (hs : s.input.size ≤ m) :
     (s.sampleByte (blake3Transcript .v6Batch)).2.input.size ≤ m := by
   unfold ChallengerState.sampleByte
@@ -172,13 +172,13 @@ private theorem sampleByte_input_size (s : CertiFri.P3.ChallengerState) {m : Nat
   · dsimp only; split <;> simpa only [blake3Transcript, digest_toBytes_size] using hm
 
 private theorem sampleBytes_input_size (count : Nat) (shift acc : UInt64)
-    (s : CertiFri.P3.ChallengerState) {m : Nat} (hm : 32 ≤ m) (hs : s.input.size ≤ m) :
+    (s : Cryptix.CertiFRI.P3.ChallengerState) {m : Nat} (hm : 32 ≤ m) (hs : s.input.size ≤ m) :
     (ChallengerState.sampleBytes (blake3Transcript .v6Batch) count shift acc s).2.input.size ≤ m := by
   induction count generalizing shift acc s with
   | zero => exact hs
   | succ n ih => exact ih _ _ _ (sampleByte_input_size s hm hs)
 
-private theorem sampleBase_input_size (fuel : Nat) {s t : CertiFri.P3.ChallengerState}
+private theorem sampleBase_input_size (fuel : Nat) {s t : Cryptix.CertiFRI.P3.ChallengerState}
     {x : Goldilocks} {m : Nat} (hm : 32 ≤ m) (hs : s.input.size ≤ m)
     (h : ChallengerState.sampleBaseWith (blake3Transcript .v6Batch) fuel s = some (x, t)) :
     t.input.size ≤ m := by
@@ -193,7 +193,7 @@ private theorem sampleBase_input_size (fuel : Nat) {s t : CertiFri.P3.Challenger
         exact sampleBytes_input_size 8 0 0 _ hm hs
       · exact ih (sampleBytes_input_size 8 0 0 _ hm hs) h
 
-private theorem sampleExt_input_size (s : CertiFri.P3.ChallengerState) {m : Nat} (hm : 32 ≤ m)
+private theorem sampleExt_input_size (s : Cryptix.CertiFRI.P3.ChallengerState) {m : Nat} (hm : 32 ≤ m)
     (hs : s.input.size ≤ m) :
     (challenger3V6Batch.sampleExt s).2.input.size ≤ m := by
   change (ChallengerState.sampleExt3 (blake3Transcript .v6Batch) s).2.input.size ≤ m
@@ -217,13 +217,13 @@ private theorem sampleExt_input_size (s : CertiFri.P3.ChallengerState) {m : Nat}
           exact sampleBase_input_size ChallengerState.rejectionFuel hm h2s h3
   · exact hs
 
-private theorem observe_digest_input_size (s : CertiFri.P3.ChallengerState) (d : Digest) :
+private theorem observe_digest_input_size (s : Cryptix.CertiFRI.P3.ChallengerState) (d : Digest) :
     (challenger3V6Batch.observe s (.digest d)).input.size = s.input.size + 32 := by
   change (s.observe3 (.digest d)).input.size = _
   rw [observe3_eq, ChallengerState.observeBytes, ByteArray.size_append, obs3Bytes_size]
   rfl
 
-private theorem observeAll_ext_input_size (s : CertiFri.P3.ChallengerState)
+private theorem observeAll_ext_input_size (s : Cryptix.CertiFRI.P3.ChallengerState)
     (xs : List GoldilocksExt3) :
     (challenger3V6Batch.observeAll s (xs.map Observation.ext)).input.size =
       s.input.size + 24 * xs.length := by
@@ -239,7 +239,7 @@ private theorem observeAll_ext_input_size (s : CertiFri.P3.ChallengerState)
     simp only [List.length_cons]
     omega
 
-private theorem mainState_input_size (P : Wire.ShardProof) (s : CertiFri.P3.ChallengerState)
+private theorem mainState_input_size (P : Wire.ShardProof) (s : Cryptix.CertiFRI.P3.ChallengerState)
     {m : Nat} (hm : 32 ≤ m)
     (hs : (challenger3V6Batch.observeAll s (secondMessage P)).input.size ≤ m) :
     (mainChallenges challenger3V6Batch s P).state.input.size ≤ m + 32 := by
@@ -455,7 +455,7 @@ theorem row11_and_restDerivedBQ_weak_of_root_wireSizes
     (∀ a S, decodeBatchPinned pb = some a → k.toPinnedSystem = some S → Row11BuffersOk k S a) ∧
       restDerivedBQ (fun _ => 0) kb pb k = true := by
   obtain ⟨hpin, -, S, hS, -, -, hadm, -, -⟩ := Ix.Cert.MultiStark.Pinned.keyOk_checks hkey
-  have hfixed : S.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixed : S.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   obtain ⟨hrel, -, hpbDec, -⟩ := verifyRootBytesWithFloor_decoders hacc hk
   have hp1 : (readSystem (ofBytes kb.data.toList)).val.params.pinning = 1 := by
     rw [hrel.1.2.2.2.2.2.2.2, hpin]; rfl
@@ -552,7 +552,7 @@ theorem row11_and_restDerivedBQ_weak_of_root_wireSizes
       omega
     have hzeta : zetaOk P (mainChallenges challenger3V6Batch (shardState k S a i) P).zeta = true :=
       zetaOk_of_verifyShard hok hPrel hch2 hsh hbuf hcount
-    have hpp : CertiFri.Stark.pinningPointOk S.fri.logBlowup P (zOf (v6BatchInit k) S a).1 = true := by
+    have hpp : Cryptix.CertiFRI.Stark.pinningPointOk S.fri.logBlowup P (zOf (v6BatchInit k) S a).1 = true := by
       have hsa := verifyShard_core_sound (show (verifyShard _ _ _ _ _ _ _ _ _).ok = 1 from hok)
       have hpo1 := hsa.pinned_openings_ok
       rw [hp1] at hpo1

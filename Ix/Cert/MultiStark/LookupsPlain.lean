@@ -1,6 +1,6 @@
 import Ix.Cert.MultiStark.Types
 import Ix.Cert.MultiStark.Air
-import CertiFri.Stark.System
+import Cryptix.CertiFRI.Stark.System
 
 /-! # Executable `LookupsPlain` & Compiler-Context Checks (`Ix.Cert.MultiStark.LookupsPlain`)
 
@@ -14,7 +14,7 @@ invariants as `multi-stark`'s constraint compiler (`Context::Lookup`, base const
    (`isFirstRow`, `isLastRow`, `isTransition`), or a stage-2 column.
 2. **Base-constraint context (`checkZerosNoStage2`, `checkConstraintsPlain`, `checkCompilerContexts`):**
    Every zero root in `zeros` lies strictly inside `plainPrefixLen nodes` (exact
-   `CertiFri.Stark.Admissible.constraintsPlainOk`, rejecting both `Stage2` columns and
+   `Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk`, rejecting both `Stage2` columns and
    `Public` inputs in `zeros` as well as any unused `Stage2`/`Public` node placed before a
    zero root).
 3. **Topological order (`checkTopological`, `SysCircuit.Topological`):**
@@ -29,7 +29,7 @@ invariants as `multi-stark`'s constraint compiler (`Context::Lookup`, base const
 
 namespace Ix.Cert.MultiStark
 
-open CertiFri.P3
+open Cryptix.CertiFRI.P3
 
 /-- Maximum lookup group size supported by the direct LogUp evaluator
 (`multi_stark::lookup::MAX_LOOKUP_GROUP`). -/
@@ -192,7 +192,7 @@ def checkLookupPrefix (c : SysCircuit) : Except String Unit := do
       unless a < c.lookupPrefixLen do
         throw s!"lookup arg node {a} exceeds lookup_prefix_len {c.lookupPrefixLen}"
 
-/-- Whether a `GraphNode` is plain in the `CertiFri.Stark.Admissible.nodeIsPlain` sense:
+/-- Whether a `GraphNode` is plain in the `Cryptix.CertiFRI.Stark.Admissible.nodeIsPlain` sense:
 reads neither a `Stage2` column nor a public value (`publicInput _`). Row selectors
 (`isFirstRow`, `isLastRow`, `isTransition`), constants, preprocessed/main vars, and
 arithmetic ops are plain. -/
@@ -202,7 +202,7 @@ def GraphNode.isPlainAdmissible : GraphNode → Bool
   | _ => true
 
 /-- Length of the longest prefix of `nodes` whose nodes are all `isPlainAdmissible`
-(exact counterpart of `CertiFri.Stark.Admissible.plainPrefixLen`). -/
+(exact counterpart of `Cryptix.CertiFRI.Stark.Admissible.plainPrefixLen`). -/
 def plainPrefixLen (nodes : Array GraphNode) : Nat :=
   go 0
 where
@@ -213,14 +213,14 @@ where
       nodes.size
   termination_by nodes.size - i
 
-/-- Executable check for `CertiFri.Stark.Admissible.circuitZerosPlainOk`: every zero root of `c`
+/-- Executable check for `Cryptix.CertiFRI.Stark.Admissible.circuitZerosPlainOk`: every zero root of `c`
 lies strictly inside `plainPrefixLen c.nodes` (rejecting both `Stage2` and `Public` inside `zeros`
 as well as any unused `Stage2`/`Public` node placed before a `zeros` root). -/
 def checkConstraintsPlain (c : SysCircuit) : Bool :=
   let k := plainPrefixLen c.nodes
   c.zeros.all fun z => decide (z < k)
 
-/-- Descriptive check enforcing exact `CertiFri.Stark.Admissible.constraintsPlainOk`:
+/-- Descriptive check enforcing exact `Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk`:
 every root in `zeros` lies strictly inside `plainPrefixLen nodes` (rejecting `Stage2` and
 `Public` in `zeros` and any non-plain node at or before a zero root). -/
 def checkZerosPlainPrefix (nodes : Array GraphNode) (zeros : Array Nat) : Except String Unit := do
@@ -253,7 +253,7 @@ def checkZerosNoStage2 (nodes : Array GraphNode) (zeros : Array Nat) : Except St
       | _ => pure ()
 
 /-- Full compiler-context check matching `crates/stark-key/src/lib.rs` (`check_compiler_contexts`)
-and `CertiFri.Stark.Admissible.constraintsPlainOk`:
+and `Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk`:
 1. `checkLookupsPlain c` (lookup prefix nodes and lookup roots), with detailed diagnostics;
 2. `checkZerosNoStage2 c.nodes c.zeros` (no stage-2 column reachable from any zero root);
 3. `checkZerosPlainPrefix c.nodes c.zeros` & `checkConstraintsPlain c` (every zero root lies
@@ -583,26 +583,26 @@ theorem lookup_eval_congr_of_checkLookupsPlain {c : SysCircuit}
   obtain ⟨hm, hargs⟩ := hlookups l hl
   exact ⟨hpre l.multiplicity hm, fun a ha => hpre a (hargs a ha)⟩
 
-/-! ## Executable `LookupsPlain` & `PlainOk` Validators for `CertiFri.Stark.Circuit`
+/-! ## Executable `LookupsPlain` & `PlainOk` Validators for `Cryptix.CertiFRI.Stark.Circuit`
 
-Mathlib-free executable checkers targeting `CertiFri.Stark.{Node, Graph, Circuit, System}`
+Mathlib-free executable checkers targeting `Cryptix.CertiFRI.Stark.{Node, Graph, Circuit, System}`
 directly:
-- `certiFriNodeIsPlain`: `true` iff a `CertiFri.Stark.Node` reads neither a stage-2 column
-  nor a public value (matching `CertiFri.Stark.Node.Plain`).
+- `certiFriNodeIsPlain`: `true` iff a `Cryptix.CertiFRI.Stark.Node` reads neither a stage-2 column
+  nor a public value (matching `Cryptix.CertiFRI.Stark.Node.Plain`).
 - `certiFriPlainPrefixLen`: maximal prefix length `k ≤ nodes.size` of plain nodes.
-- `checkCertiFriLookupsPlain`: executable validator implying `CertiFri.Stark.Circuit.LookupsPlain`.
-- `checkCertiFriPlainOk`: executable validator implying `CertiFri.Stark.Circuit.PlainOk`.
-- `checkCertiFriSystemLookupsPlain`: checks every circuit in a `CertiFri.Stark.System`. -/
+- `checkCertiFriLookupsPlain`: executable validator implying `Cryptix.CertiFRI.Stark.Circuit.LookupsPlain`.
+- `checkCertiFriPlainOk`: executable validator implying `Cryptix.CertiFRI.Stark.Circuit.PlainOk`.
+- `checkCertiFriSystemLookupsPlain`: checks every circuit in a `Cryptix.CertiFRI.Stark.System`. -/
 
-/-- Executable check matching `CertiFri.Stark.Node.Plain`: reads neither `.stage2` nor `.pub`. -/
-def certiFriNodeIsPlain {F : Type} : CertiFri.Stark.Node F → Bool
+/-- Executable check matching `Cryptix.CertiFRI.Stark.Node.Plain`: reads neither `.stage2` nor `.pub`. -/
+def certiFriNodeIsPlain {F : Type} : Cryptix.CertiFRI.Stark.Node F → Bool
   | .var col => col.source != .stage2
   | .pub _ => false
   | _ => true
 
 /-- Maximal prefix length `k ≤ nodes.size` such that every node `i < k` satisfies
 `certiFriNodeIsPlain`. -/
-def certiFriPlainPrefixLen {F : Type} (nodes : Array (CertiFri.Stark.Node F)) : Nat :=
+def certiFriPlainPrefixLen {F : Type} (nodes : Array (Cryptix.CertiFRI.Stark.Node F)) : Nat :=
   go 0
 where
   go (i : Nat) : Nat :=
@@ -613,7 +613,7 @@ where
   termination_by nodes.size - i
 
 private theorem certiFriPlainPrefixLen_go_ge {F : Type}
-    (nodes : Array (CertiFri.Stark.Node F)) (i : Nat) (hi : i ≤ nodes.size) :
+    (nodes : Array (Cryptix.CertiFRI.Stark.Node F)) (i : Nat) (hi : i ≤ nodes.size) :
     i ≤ certiFriPlainPrefixLen.go nodes i := by
   unfold certiFriPlainPrefixLen.go
   split
@@ -625,7 +625,7 @@ private theorem certiFriPlainPrefixLen_go_ge {F : Type}
 termination_by nodes.size - i
 
 private theorem certiFriPlainPrefixLen_go_le {F : Type}
-    (nodes : Array (CertiFri.Stark.Node F)) (i : Nat) (_hi : i ≤ nodes.size) :
+    (nodes : Array (Cryptix.CertiFRI.Stark.Node F)) (i : Nat) (_hi : i ≤ nodes.size) :
     certiFriPlainPrefixLen.go nodes i ≤ nodes.size := by
   unfold certiFriPlainPrefixLen.go
   split
@@ -637,7 +637,7 @@ private theorem certiFriPlainPrefixLen_go_le {F : Type}
 termination_by nodes.size - i
 
 private theorem certiFriPlainPrefixLen_go_plain {F : Type}
-    (nodes : Array (CertiFri.Stark.Node F)) (i : Nat) (hi : i ≤ nodes.size)
+    (nodes : Array (Cryptix.CertiFRI.Stark.Node F)) (i : Nat) (hi : i ≤ nodes.size)
     (hpre : ∀ j < i, ∀ node, nodes[j]? = some node → certiFriNodeIsPlain node = true) :
     ∀ j < certiFriPlainPrefixLen.go nodes i, ∀ node, nodes[j]? = some node →
       certiFriNodeIsPlain node = true := by
@@ -660,17 +660,17 @@ private theorem certiFriPlainPrefixLen_go_plain {F : Type}
     exact hpre j (by omega) node hnode
 termination_by nodes.size - i
 
-theorem certiFriPlainPrefixLen_le {F : Type} (nodes : Array (CertiFri.Stark.Node F)) :
+theorem certiFriPlainPrefixLen_le {F : Type} (nodes : Array (Cryptix.CertiFRI.Stark.Node F)) :
     certiFriPlainPrefixLen nodes ≤ nodes.size :=
   certiFriPlainPrefixLen_go_le nodes 0 (Nat.zero_le _)
 
-theorem certiFriPlainPrefixLen_isPlain {F : Type} (nodes : Array (CertiFri.Stark.Node F)) :
+theorem certiFriPlainPrefixLen_isPlain {F : Type} (nodes : Array (Cryptix.CertiFRI.Stark.Node F)) :
     ∀ i < certiFriPlainPrefixLen nodes, ∀ node, nodes[i]? = some node →
       certiFriNodeIsPlain node = true :=
   certiFriPlainPrefixLen_go_plain nodes 0 (Nat.zero_le _) (fun _ h => absurd h (Nat.not_lt_zero _))
 
 theorem certiFriPlainPrefixLen_eq_size_of_all {F : Type}
-    (nodes : Array (CertiFri.Stark.Node F))
+    (nodes : Array (Cryptix.CertiFRI.Stark.Node F))
     (hall : ∀ i < nodes.size, ∀ node, nodes[i]? = some node → certiFriNodeIsPlain node = true) :
     certiFriPlainPrefixLen nodes = nodes.size := by
   suffices ∀ i, i ≤ nodes.size → certiFriPlainPrefixLen.go nodes i = nodes.size from
@@ -686,7 +686,7 @@ theorem certiFriPlainPrefixLen_eq_size_of_all {F : Type}
   · rfl
 where
   certiFriPlainPrefixLen_eq_size_of_all_aux {F : Type}
-      (nodes : Array (CertiFri.Stark.Node F))
+      (nodes : Array (Cryptix.CertiFRI.Stark.Node F))
       (hall : ∀ i < nodes.size, ∀ node, nodes[i]? = some node → certiFriNodeIsPlain node = true)
       (i : Nat) (hi : i ≤ nodes.size) :
       certiFriPlainPrefixLen.go nodes i = nodes.size := by
@@ -700,26 +700,26 @@ where
     · rfl
   termination_by nodes.size - i
 
-/-- Executable validator for `CertiFri.Stark.Circuit.LookupsPlain`. -/
-def checkCertiFriLookupsPlain {F : Type} (c : CertiFri.Stark.Circuit F) : Bool :=
+/-- Executable validator for `Cryptix.CertiFRI.Stark.Circuit.LookupsPlain`. -/
+def checkCertiFriLookupsPlain {F : Type} (c : Cryptix.CertiFRI.Stark.Circuit F) : Bool :=
   let k := certiFriPlainPrefixLen c.graph.nodes
   c.graph.lookups.all fun l =>
     decide (l.multiplicity < k) && l.args.all fun a => decide (a < k)
 
-/-- Executable validator for `CertiFri.Stark.Circuit.PlainOk` (both zeros and lookups
+/-- Executable validator for `Cryptix.CertiFRI.Stark.Circuit.PlainOk` (both zeros and lookups
 within the maximal plain node prefix). -/
-def checkCertiFriPlainOk {F : Type} (c : CertiFri.Stark.Circuit F) : Bool :=
+def checkCertiFriPlainOk {F : Type} (c : Cryptix.CertiFRI.Stark.Circuit F) : Bool :=
   let k := certiFriPlainPrefixLen c.graph.nodes
   (c.graph.zeros.all fun z => decide (z < k)) &&
     c.graph.lookups.all fun l =>
       decide (l.multiplicity < k) && l.args.all fun a => decide (a < k)
 
 /-- Executable validator checking `checkCertiFriLookupsPlain` on every circuit of a
-`CertiFri.Stark.System`. -/
-def checkCertiFriSystemLookupsPlain {F D : Type} (sys : CertiFri.Stark.System F D) : Bool :=
+`Cryptix.CertiFRI.Stark.System`. -/
+def checkCertiFriSystemLookupsPlain {F D : Type} (sys : Cryptix.CertiFRI.Stark.System F D) : Bool :=
   sys.circuits.all checkCertiFriLookupsPlain
 
-theorem checkCertiFriLookupsPlain_implies {F : Type} {c : CertiFri.Stark.Circuit F}
+theorem checkCertiFriLookupsPlain_implies {F : Type} {c : Cryptix.CertiFRI.Stark.Circuit F}
     (h : checkCertiFriLookupsPlain c = true) :
     ∃ k, k ≤ c.graph.nodes.size ∧
       (∀ i < k, ∀ node, c.graph.nodes[i]? = some node → certiFriNodeIsPlain node = true) ∧
@@ -732,7 +732,7 @@ theorem checkCertiFriLookupsPlain_implies {F : Type} {c : CertiFri.Stark.Circuit
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hmem
   exact ⟨hmem.1, fun a ha => of_decide_eq_true (Array.all_eq_true_iff_forall_mem.mp hmem.2 a ha)⟩
 
-theorem checkCertiFriPlainOk_implies {F : Type} {c : CertiFri.Stark.Circuit F}
+theorem checkCertiFriPlainOk_implies {F : Type} {c : Cryptix.CertiFRI.Stark.Circuit F}
     (h : checkCertiFriPlainOk c = true) :
     ∃ k, k ≤ c.graph.nodes.size ∧
       (∀ i < k, ∀ node, c.graph.nodes[i]? = some node → certiFriNodeIsPlain node = true) ∧

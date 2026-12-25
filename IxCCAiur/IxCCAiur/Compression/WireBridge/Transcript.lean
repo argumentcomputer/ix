@@ -1,5 +1,5 @@
 import IxCCAiur.Compression.WireBridge.ComposePolicy
-import CertiFriProofs.P3.EncodingInjective
+import CryptixProofs.CertiFRI.P3.EncodingInjective
 import Ix.Cert.MultiStark.VerifierRefinement.Basic
 
 /-! # The Fiat–Shamir transcripts (`WireBridge.Transcript`)
@@ -47,8 +47,8 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Wire.Decoder
-open CertiFri.P3.Encoding
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Wire.Decoder
+open Cryptix.CertiFRI.P3.Encoding
 
 /-! ## Bytes of words -/
 
@@ -394,7 +394,7 @@ theorem obs3ListBytes_ext (l : List GoldilocksExt3) :
   rw [obs3ListBytes_toList, List.flatMap_map]
   exact flatMap_congr_mem fun e _ => obs3Bytes_ext e
 
-theorem observeAll_v6 (s : CertiFri.P3.ChallengerState)
+theorem observeAll_v6 (s : Cryptix.CertiFRI.P3.ChallengerState)
     (o : Observation Goldilocks GoldilocksExt3 Digest)
     (l : List (Observation Goldilocks GoldilocksExt3 Digest)) :
     challenger3V6Batch.observeAll s (o :: l) = s.observeBytes (obs3ListBytes (o :: l)) :=
@@ -1387,17 +1387,17 @@ theorem readBatchProof_preambleB (pinning : Nat) (s : ByteList)
 
 /-! ## Challenger states -/
 
-theorem rel_bytes {st : CompressWrapPure.ChallengerState} {s : CertiFri.P3.ChallengerState}
+theorem rel_bytes {st : CompressWrapPure.ChallengerState} {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hrel : ChallengerRel st s) : s.input.data.toList = byteListToUInt8List st.input := by
   rw [hrel.inputEq]
   simp [byteListToByteArray]
 
-theorem rel_size {st : CompressWrapPure.ChallengerState} {s : CertiFri.P3.ChallengerState}
+theorem rel_size {st : CompressWrapPure.ChallengerState} {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hrel : ChallengerRel st s) : s.input.size = byteListLen st.input := by
   rw [← byteListToUInt8List_length, ← rel_bytes hrel, ByteArray.size, Array.length_toList]
 
 /-- A CertiFRI state with no output and input `L` is the mirror's state with input `L`. -/
-theorem challengerRel_init {L : List UInt8} {s : CertiFri.P3.ChallengerState}
+theorem challengerRel_init {L : List UInt8} {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hin : s.input.data.toList = L) (hout : s.output = []) (hex : s.exhausted = false)
     (hlen : s.input.size ≤ 1024 * 2 ^ 64) :
     ChallengerRel { input := ofUInt8List L, output := .nil } s where
@@ -1415,7 +1415,7 @@ theorem challengerRel_init {L : List UInt8} {s : CertiFri.P3.ChallengerState}
 
 /-- Absorbing the bytes `Y` into related states gives related states. -/
 theorem challengerRel_absorb {st : CompressWrapPure.ChallengerState}
-    {s : CertiFri.P3.ChallengerState} (hrel : ChallengerRel st s) (Y : ByteArray)
+    {s : Cryptix.CertiFRI.P3.ChallengerState} (hrel : ChallengerRel st s) (Y : ByteArray)
     (hlen : (s.observeBytes Y).input.size ≤ 1024 * 2 ^ 64) :
     ChallengerRel { input := byteListAppend st.input (ofUInt8List Y.data.toList), output := .nil }
       (s.observeBytes Y) := by
@@ -1436,18 +1436,18 @@ theorem challengerRel_absorb {st : CompressWrapPure.ChallengerState}
       outputEq := rfl
       notExhausted := hrel.notExhausted }
 
-theorem observeBytes_size (s : CertiFri.P3.ChallengerState) (Y : ByteArray) :
+theorem observeBytes_size (s : Cryptix.CertiFRI.P3.ChallengerState) (Y : ByteArray) :
     (s.observeBytes Y).input.size = s.input.size + Y.size := by
   simp [ChallengerState.observeBytes, ByteArray.size_append]
 
-theorem observeAll_ne_nil (s : CertiFri.P3.ChallengerState)
+theorem observeAll_ne_nil (s : Cryptix.CertiFRI.P3.ChallengerState)
     (l : List (Observation Goldilocks GoldilocksExt3 Digest)) (hl : l ≠ []) :
     challenger3V6Batch.observeAll s l = s.observeBytes (obs3ListBytes l) := by
   cases l with
   | nil => exact absurd rfl hl
   | cons o l => exact observeAll_v6 s o l
 
-theorem observe_v6 (s : CertiFri.P3.ChallengerState)
+theorem observe_v6 (s : Cryptix.CertiFRI.P3.ChallengerState)
     (o : Observation Goldilocks GoldilocksExt3 Digest) :
     challenger3V6Batch.observe s o = s.observeBytes (obs3Bytes o) :=
   observe3_eq s o
@@ -1520,7 +1520,7 @@ theorem chSampleExt_len (st : CompressWrapPure.ChallengerState)
     have := chSampleGl_ok01 (chSampleGl (chSampleGl st).state).state; simp at h2; omega
   exact chSampleGlFuel_len 64 _ (Or.inr l1) o2
 
-theorem chSampleExt_raw {st : CompressWrapPure.ChallengerState} {s : CertiFri.P3.ChallengerState}
+theorem chSampleExt_raw {st : CompressWrapPure.ChallengerState} {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hrel : ChallengerRel st s) (hok : (chSampleExt st).ok = 1) :
     ValidU64Bytes (chSampleExt st).r0 ∧ u64BytesToNat (chSampleExt st).r0 = (chSampleExt st).val.c0 ∧
       ValidU64Bytes (chSampleExt st).r1 ∧
@@ -1552,9 +1552,9 @@ theorem chSampleExt_raw {st : CompressWrapPure.ChallengerState} {s : CertiFri.P3
 /-- **A squeeze of related states** gives CertiFRI's extension element, related states, and the
 words the mirror absorbs back are the bytes of that element. -/
 theorem chSampleExt_spec {st : CompressWrapPure.ChallengerState}
-    {s : CertiFri.P3.ChallengerState} (hrel : ChallengerRel st s)
+    {s : Cryptix.CertiFRI.P3.ChallengerState} (hrel : ChallengerRel st s)
     (hok : (chSampleExt st).ok = 1) :
-    ∃ (e : GoldilocksExt3) (s' : CertiFri.P3.ChallengerState),
+    ∃ (e : GoldilocksExt3) (s' : Cryptix.CertiFRI.P3.ChallengerState),
       challenger3V6Batch.sampleExt s = (e, s') ∧ (chSampleExt st).val = extGlOf e ∧
       (∀ L : List UInt8, u64BytesOnto (chSampleExt st).r0 (u64BytesOnto (chSampleExt st).r1
         (u64BytesOnto (chSampleExt st).r2 (ofUInt8List L))) =
@@ -1717,7 +1717,7 @@ theorem pinnedFiatShamir_eq (tl : U64List) (prep : DigestBytesList) (hs : ShardH
   generalize roundOnto pinned ByteList.nil = r
   cases r <;> dsimp only
 
-theorem pinState_rel {sz : CompressWrapPure.ChallengerState} {t0 : CertiFri.P3.ChallengerState}
+theorem pinState_rel {sz : CompressWrapPure.ChallengerState} {t0 : Cryptix.CertiFRI.P3.ChallengerState}
     (hr : ChallengerRel sz t0) (hl : byteListLen sz.input = 32)
     (l : List (Observation Goldilocks GoldilocksExt3 Digest))
     (hsz : (challenger3V6Batch.observeAll t0 l).input.size ≤ 1024 * 2 ^ 64) :
@@ -1738,7 +1738,7 @@ theorem pinState_rel {sz : CompressWrapPure.ChallengerState} {t0 : CertiFri.P3.C
     exact ⟨ha, Or.inl rfl⟩
 
 theorem lookupTail_bridge {z0 : ExtGl} {st : CompressWrapPure.ChallengerState}
-    {S : CertiFri.P3.ChallengerState} (hrel : ChallengerRel st S)
+    {S : Cryptix.CertiFRI.P3.ChallengerState} (hrel : ChallengerRel st S)
     (hP : st.output = .nil ∨ byteListLen st.input = 32) (hok : (lookupTail z0 st).ok = 1) :
     (lookupTail z0 st).z0 = z0 ∧
       (lookupTail z0 st).lch = extGlOf (lookupChallenges challenger3V6Batch S).1 ∧
@@ -1920,7 +1920,7 @@ theorem pinnedFiatShamir_of_bytes (b p : ByteArray) {k : Key} {sys : System Gold
 `shardFiatShamir` derives CertiFRI's `α` and `ζ` (`mainChallenges` after the shard index is
 absorbed, as `shardOkPinned` does), and its post-`ζ` input is CertiFRI's state up to output
 bytes not yet squeezed, which the next absorption discards. -/
-theorem shardFiatShamir_bridge {input : ByteList} {s : CertiFri.P3.ChallengerState}
+theorem shardFiatShamir_bridge {input : ByteList} {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hrel : ChallengerRel { input := input, output := .nil } s) {shard : Nat}
     (hsh : shard < 2 ^ 32) {IP CP : Type}
     {proof : Stark.Proof Goldilocks GoldilocksExt3 Digest IP CP}

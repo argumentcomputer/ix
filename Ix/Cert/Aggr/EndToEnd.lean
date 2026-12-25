@@ -55,7 +55,7 @@ Zero `sorry`, zero `native_decide`, zero `bv_decide`, standard axioms only.
 namespace Ix.Cert.Aggr
 
 open Aiur Aiur.Circuit Aiur.Optimized Aiur.Optimized.Grouping
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStarkRefinement
 open Ix.DynamicLink
@@ -101,7 +101,7 @@ theorem aggregated_root_sound
     (hdisj : ∀ w, DisjointIntervals (ivlsOf w))
     (hrom_lt : ∀ w,
       (∑ x : Fp, (rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x)).length) + 1 <
-        CertiFri.P3.Goldilocks.order)
+        Cryptix.CertiFRI.P3.Goldilocks.order)
     (hmemseg : ∀ (w : ℕ) (x : Fp),
       (((rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x)).length : Fp) -
         ((rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x - 1)).length : Fp)) +
@@ -121,7 +121,7 @@ theorem aggregated_root_sound
     (hinsp : rows.mapM (plan.inspectRow (Erasure.rawROM rom)) = .ok inspected)
     (hdem_lt : (Balance.required
         (fun c => decide ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim c))
-        root (activeRules inspected)).length < CertiFri.P3.Goldilocks.order)
+        root (activeRules inspected)).length < Cryptix.CertiFRI.P3.Goldilocks.order)
     (provWeight : RuleClaims (Message Fp) → Fp)
     (hbal : ∀ claim ∈ Balance.required
           (fun c => decide ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim c))
@@ -234,13 +234,13 @@ theorem aggregated_root_sound_of_lowered
 
 /-- **CertiFRI STARK → Aggregated Root Soundness (`aggregated_root_sound_of_certifri`):**
 Composes `loweredSystemSatisfied_of_certifri_stark` directly with `aggregated_root_sound_of_lowered`,
-going from `CertiFri.Stark`'s `¬ ConstraintFail` + `Balanced (allItems ...)` (`BatchLookupsBalancedTensor`)
+going from `Cryptix.CertiFRI.Stark`'s `¬ ConstraintFail` + `Balanced (allItems ...)` (`BatchLookupsBalancedTensor`)
 on `lowerFullSystem` straight to observed `MultiStark::ix_aggr` execution and 19-shape root soundness
 with ZERO raw `(hinsp, hbal)` hypotheses and ZERO duplicate Schwartz–Zippel! -/
 theorem aggregated_root_sound_of_certifri
     {F EF D L : Type} [FieldOps F] [FieldOps EF] [TwoAdicOps F] [ExtensionOps F EF]
     [Field L] [DecidableEq L] [Inhabited D] [DecidableEq D]
-    (M : CertiFri.Exec.Stark.StarkModel F EF L) (ofBase : Fp → F) (embed : Fp →+* L)
+    (M : Cryptix.CertiFRI.Exec.Stark.StarkModel F EF L) (ofBase : Fp → F) (embed : Fp →+* L)
     (hι : ∀ x : Fp, M.base.toModel (ofBase x) = embed x)
     (h2ne : (2 : L) ≠ 0)
     (prepared : Aiur.Modules.Prepared MultiStark.aggregateProgram)
@@ -272,8 +272,8 @@ theorem aggregated_root_sound_of_certifri
     (ivlsOf : Nat → List (Nat × Nat))
     (hdisj : ∀ w ∈ romWidths, Aiur.MultiStarkBridge.DisjointIntervalsP
       Aiur.Library.U32.Goldilocks.modulus (ivlsOf w))
-    (sys : CertiFri.Stark.System F D) (θ : ℝ) (com : CertiFri.Compiled.Committed L D)
-    (pre : CertiFri.Stark.BatchPreamble F D) (hdr : CertiFri.Stark.ShardHeader F D)
+    (sys : Cryptix.CertiFRI.Stark.System F D) (θ : ℝ) (com : Cryptix.CertiFRI.Compiled.Committed L D)
+    (pre : Cryptix.CertiFRI.Stark.BatchPreamble F D) (hdr : Cryptix.CertiFRI.Stark.ShardHeader F D)
     {stage2 quot : D} {β γ acc0 : L} {accs : Array L}
     (traces : List (Aiur.MultiStarkBridge.CircuitTrace Fp))
     (hsys : sys.circuits = ((Aiur.MultiStarkSpec.lowerFullSystem callableId plan fixedMaps romWidths
@@ -288,9 +288,9 @@ theorem aggregated_root_sound_of_certifri
       (Aiur.MultiStarkSpec.lowerFullSystem callableId plan fixedMaps romWidths logBlowup true
         extDegree romLayout)
       traces)
-    (hnoFail : ¬ CertiFri.Exec.Stark.ConstraintFail M sys θ com hdr.active hdr.logDegrees
+    (hnoFail : ¬ Cryptix.CertiFRI.Exec.Stark.ConstraintFail M sys θ com hdr.active hdr.logDegrees
       hdr.stage1Commit stage2 quot β γ acc0 accs)
-    (hbal : CertiFri.Stark.Model.Balanced (CertiFri.Exec.Stark.allItems M sys θ com pre))
+    (hbal : Cryptix.CertiFRI.Stark.Model.Balanced (Cryptix.CertiFRI.Exec.Stark.allItems M sys θ com pre))
     (hfixed : Aiur.MultiStarkBridge.FixedTablesValid (Aiur.Optimized.Depth.system cfg physical.system)
       callableId (Aiur.MultiStarkSpec.lowerFixedTables (F := Fp) fixedMaps logBlowup)
       (Aiur.MultiStarkBridge.tblTracesOf callableId plan fixedMaps logBlowup traces))

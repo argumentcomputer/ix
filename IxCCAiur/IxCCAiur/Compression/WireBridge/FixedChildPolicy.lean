@@ -17,7 +17,7 @@ set_option autoImplicit false
 namespace WireBridge.FixedChild
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open MultiStark.FixedIxvmKey
 open Ix.Cert.MultiStark.Pinned (keyOk keyHasUnsegmentedRom aiurProfile proofMessagesBytes
   verifyBatchBytesPinnedQ verifyBatchBytesPinnedQ_of)
@@ -73,7 +73,7 @@ theorem Run.pinned {qlog : Circuit Goldilocks → Nat}
   have hcov := r.covered hrel hr hwidth
   have hpow := r.pow hrel hr
   have hrank := (readSystem_sound _ r.keyRead).2.2.2.2.2.1.prepIndices_ranked
-  have hfixed := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixed := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   have hchecks := mirrorRunnableFullAtQ_of_fixed hk hkey ha hS hr r.keyRead r.count
     r.accepted hbounds hcov (fun _ _ _ _ hh hp hP hok =>
       pins_fixedActive_of_fixed hrel (decodeKey_check hk) hS hp1 hr r.challenges hh hp hP hok) rest

@@ -37,10 +37,10 @@ open Ix.Cert.Aggr.RecursionDeployed Ix.Cert.Aggr.RecursionConsumer Ix.Cert.Aggr.
 open Ix.Cert.Aggr.RecursionPinnedTight
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStarkRefinement
 open Ix.Cert.IxVMBridge (IxVMLink ClaimsFor Digest8 Consumer2)
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec.Stark
-open CertiFri.P3 CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-  CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.Wire CertiFri.P3.GoldilocksExt3
-open CertiFri.Stark (Profile System)
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+  Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.GoldilocksExt3
+open Cryptix.CertiFRI.Stark (Profile System)
 
 /-- **Soundness of Ix aggregation for the IxVM consumer statement, one aggregation step, under the
 recursive-composition assumption, at the tight root error.**
@@ -71,7 +71,7 @@ theorem ix_aggregation_consumer_sound_pcd_tight {vkA vkV : ByteArray} {kA kV : K
     (L : IxVMLink kV sysV TV idx) (s₀ : Digest) :
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -157,7 +157,7 @@ theorem ix_aggregation_consumer_sound_pcd_formal_tight {vkA vkV : ByteArray} {kA
     (s₀ : Digest) :
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier

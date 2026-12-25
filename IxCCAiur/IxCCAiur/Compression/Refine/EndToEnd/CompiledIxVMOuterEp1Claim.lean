@@ -66,7 +66,7 @@ single-final-proof recursive extraction capstones in
   `Ep1SingleHopFrameExtractBound` and `MultiHopExtractConclusion` /
   `Ep1Tiling2FrameExtractBound` until wired onto a relativized-ROM recursive extraction engine.
 - **Concrete oracle vs. ROM oracle:** `verifyEp1Claim*Pinned` executes `outerAcceptsStrict` against
-  the concrete `CertiFri.P3.keyedDigest` (plain/keyed BLAKE3). The frame-acceptance theorems hold
+  the concrete `Cryptix.CertiFRI.P3.keyedDigest` (plain/keyed BLAKE3). The frame-acceptance theorems hold
   unconditionally for that executed verifier; the probability bounds bind the oracle-parametric
   verifier `verifyCompactSingleBytesOf G` at any oracle `G` agreeing with the ROM log `l` (which
   recovers `outerAcceptsStrict` at `G = keyedDigest` via `outerAcceptsStrict_implies_verifyCompactSingleBytesOf`).
@@ -110,13 +110,13 @@ set_option autoImplicit false
 namespace Refine.EndToEnd.CompiledIxVMOuterEp1Claim
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open CertiFri CertiFri.P3 CertiFri.P3.Wire CertiFri.Stark
-open CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.P3.Encoding (keyedDigest)
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.VerifyBytesCompactSingle
-open CertiFri.P3.TranscriptSim CertiFri.P3.ByteFaithful
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3.Encoding (keyedDigest)
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.VerifyBytesCompactSingle
+open Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.ByteFaithful
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStark.Ep1Claim
@@ -414,7 +414,7 @@ theorem batchClaimsFp_compactSingleOf_ep1OuterClaims
       (recursionEntryIndex : Fp) := by
     show ((Goldilocks.ofNat 0).val.toNat : Fp) = (0 : Fp)
     rw [goldilocks_ofNat_val_toNat_eq (by decide), Nat.cast_zero]
-  have haddr : (⟨CertiFri.P3.blake3 (ep1Statement claimBytes)⟩ : _root_.Address) =
+  have haddr : (⟨Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)⟩ : _root_.Address) =
       _root_.Address.blake3Pure (ep1Statement claimBytes) :=
     address_eq_of_hash_eq (blake3_eq_addressPure_hash (ep1Statement claimBytes))
   simp only [List.map_cons, List.map_nil, List.cons_append, List.nil_append,
@@ -552,7 +552,7 @@ def Ep1SingleHopFrameExtractBound
   let NO := ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards
   let preambleOf : ByteArray × ByteArray → BatchPreamble Goldilocks Digest :=
     fun cp => (compactSingleOf (keyWith keyO default).compactShape cp.1 cp.2).preamble
-  ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+  ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
         OracleComp ByteAns Bool)
     (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO) (NTO + NO) vO),
     let specO := (outerTransparentImportedSpec Pf keyO sysO TO hvO).withStmt
@@ -666,7 +666,7 @@ theorem ep1SingleHopFrame_prob_bound_of_conclusion
 theorem ep1SingleHopFrame_prob_bound_checkEnv
     {Pf : Profile} {keyO : Key} {sysO : System Goldilocks Digest} {TO : FixedTrace Goldilocks}
     {progA : Aiur.Modules.Program Fp} {kA kV : Key}
-    {vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    {vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
       OracleComp ByteAns Bool}
     {hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
       (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -949,11 +949,11 @@ theorem ep1Tiling2Pins_vkDigest_size (i : Fin 3) :
 def ep1Tiling2HopClaims (claimBytes : ByteArray) : Fin 4 → ByteArray :=
   let cb0 := ep1Statement claimBytes
   let cb1 := (outerHopPinClaimsBytes (ep1Tiling2Pins 0) (ep1Tiling2VkDig 0)
-    (CertiFri.P3.blake3 cb0)).getD ByteArray.empty
+    (Cryptix.CertiFRI.P3.blake3 cb0)).getD ByteArray.empty
   let cb2 := (outerHopPinClaimsBytes (ep1Tiling2Pins 1) (ep1Tiling2VkDig 1)
-    (CertiFri.P3.blake3 cb1)).getD ByteArray.empty
+    (Cryptix.CertiFRI.P3.blake3 cb1)).getD ByteArray.empty
   let cb3 := (outerHopPinClaimsBytes (ep1Tiling2Pins 2) (ep1Tiling2VkDig 2)
-    (CertiFri.P3.blake3 cb2)).getD ByteArray.empty
+    (Cryptix.CertiFRI.P3.blake3 cb2)).getD ByteArray.empty
   fun i => match i.val with
     | 0 => cb0
     | 1 => cb1
@@ -1054,7 +1054,7 @@ private theorem intermediate_pin_ok (vkDig curVk curClaimsDig : ByteArray) :
         curVk curClaimsDig = some (serializeMultiClaimWords rows) ∧
       (serializeMultiClaimWords rows).size = 216 := by
   obtain ⟨w0, w1, w2, w3, w4, w5, w6, w7, hdw⟩ :=
-    digestWords_eq_eight (CertiFri.P3.blake3 (compressWrapStatementDomain ++ curVk ++ curClaimsDig))
+    digestWords_eq_eight (Cryptix.CertiFRI.P3.blake3 (compressWrapStatementDomain ++ curVk ++ curClaimsDig))
   have hargs : compressWrapStatementArgs curVk curClaimsDig =
       [0, 0, 0, 0, 0, 0, 0, 0, w0, w1, w2, w3, w4, w5, w6, w7] := by
     unfold compressWrapStatementArgs
@@ -1097,34 +1097,34 @@ theorem ep1Tiling2HopClaims_zero (claimBytes : ByteArray) :
 private theorem ep1Tiling2HopClaims_one (claimBytes : ByteArray) :
     ep1Tiling2HopClaims claimBytes 1 =
       (outerHopPinClaimsBytes (ep1Tiling2Pins 0) (ep1Tiling2VkDig 0)
-        (CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes 0))).getD ByteArray.empty := rfl
+        (Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes 0))).getD ByteArray.empty := rfl
 
 private theorem ep1Tiling2HopClaims_two (claimBytes : ByteArray) :
     ep1Tiling2HopClaims claimBytes 2 =
       (outerHopPinClaimsBytes (ep1Tiling2Pins 1) (ep1Tiling2VkDig 1)
-        (CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes 1))).getD ByteArray.empty := rfl
+        (Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes 1))).getD ByteArray.empty := rfl
 
 private theorem ep1Tiling2HopClaims_three (claimBytes : ByteArray) :
     ep1Tiling2HopClaims claimBytes 3 =
       (outerHopPinClaimsBytes (ep1Tiling2Pins 2) (ep1Tiling2VkDig 2)
-        (CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes 2))).getD ByteArray.empty := rfl
+        (Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes 2))).getD ByteArray.empty := rfl
 
 /-- Each step `i : Fin 3` of `outerHopPinClaimsBytes` succeeds and matches `ep1Tiling2HopClaims`. -/
 theorem ep1Tiling2HopClaims_step (claimBytes : ByteArray) (i : Fin 3) :
     outerHopPinClaimsBytes (ep1Tiling2Pins i) (ep1Tiling2VkDig i.castSucc)
-      (CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes i.castSucc)) =
+      (Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes i.castSucc)) =
       some (ep1Tiling2HopClaims claimBytes i.succ) := by
   have hget : ∀ {o : Option ByteArray} {x : ByteArray}, o = some x → o = some (o.getD ByteArray.empty) :=
     fun h => by rw [h]; rfl
   rcases i with ⟨i, hi⟩
   interval_cases i
   · obtain ⟨h, -⟩ := wide_pin_ok (ep1Tiling2VkDig 0)
-      (CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes 0))
+      (Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes 0))
     rw [show (⟨0, hi⟩ : Fin 3) = 0 from rfl, show (0 : Fin 3).castSucc = 0 from rfl,
         show (0 : Fin 3).succ = 1 from rfl, ep1Tiling2HopClaims_one]
     exact hget h
   · obtain ⟨_, -, -, -, h, -⟩ := intermediate_pin_ok (digestBytes ep1Tiling2Hop2VkDigest)
-      (ep1Tiling2VkDig 1) (CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes 1))
+      (ep1Tiling2VkDig 1) (Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes 1))
     rw [show (⟨1, hi⟩ : Fin 3) = 1 from rfl, show (1 : Fin 3).castSucc = 1 from rfl,
         show (1 : Fin 3).succ = 2 from rfl, ep1Tiling2HopClaims_two]
     have hpin1 : ep1Tiling2Pins 1 =
@@ -1135,7 +1135,7 @@ theorem ep1Tiling2HopClaims_step (claimBytes : ByteArray) (i : Fin 3) :
     rw [hpin1]
     exact hget h
   · obtain ⟨_, -, -, -, h, -⟩ := intermediate_pin_ok (digestBytes ep1Tiling2Hop3VkDigest)
-      (ep1Tiling2VkDig 2) (CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes 2))
+      (ep1Tiling2VkDig 2) (Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes 2))
     rw [show (⟨2, hi⟩ : Fin 3) = 2 from rfl, show (2 : Fin 3).castSucc = 2 from rfl,
         show (2 : Fin 3).succ = 3 from rfl, ep1Tiling2HopClaims_three]
     have hpin2 : ep1Tiling2Pins 2 =
@@ -1162,7 +1162,7 @@ private theorem ep1Tiling2Pins_two :
 
 private theorem ep1Tiling2_step0 (cb : ByteArray) :
     outerHopPinClaimsBytes (ep1Tiling2Pins 0) (ep1Tiling2VkDig 0)
-      (CertiFri.P3.blake3 (ep1Tiling2HopClaims cb 0)) = some (ep1Tiling2HopClaims cb 1) :=
+      (Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims cb 0)) = some (ep1Tiling2HopClaims cb 1) :=
   ep1Tiling2HopClaims_step cb 0
 
 private theorem ep1Tiling2_step1 (cb : ByteArray) :
@@ -1171,7 +1171,7 @@ private theorem ep1Tiling2_step1 (cb : ByteArray) :
         entryCallChannel := ep1Tiling2Chunk0Channel
         entryFnIndex := 0
         tiling2Spec? := some ep1Tiling2IntermediateSpec }
-      (ep1Tiling2VkDig 1) (CertiFri.P3.blake3 (ep1Tiling2HopClaims cb 1)) =
+      (ep1Tiling2VkDig 1) (Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims cb 1)) =
       some (ep1Tiling2HopClaims cb 2) :=
   ep1Tiling2HopClaims_step cb 1
 
@@ -1181,7 +1181,7 @@ private theorem ep1Tiling2_step2 (cb : ByteArray) :
         entryCallChannel := ep1Tiling2Chunk0Channel
         entryFnIndex := 0
         tiling2Spec? := some ep1Tiling2IntermediateSpec }
-      (ep1Tiling2VkDig 2) (CertiFri.P3.blake3 (ep1Tiling2HopClaims cb 2)) =
+      (ep1Tiling2VkDig 2) (Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims cb 2)) =
       some (ep1Tiling2HopClaims cb 3) :=
   ep1Tiling2HopClaims_step cb 2
 
@@ -1193,15 +1193,15 @@ theorem ep1Tiling2HopClaims_size (claimBytes : ByteArray) :
     (ep1Tiling2HopClaims claimBytes 3).size = 216 := by
   refine ⟨ep1Statement_size claimBytes, ?_, ?_, ?_⟩
   · have ⟨h, hsz⟩ := wide_pin_ok (ep1Tiling2VkDig 0)
-      (CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes 0))
+      (Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes 0))
     rw [ep1Tiling2HopClaims_one, h, Option.getD_some]
     exact hsz
   · have ⟨_, _, _, _, h, hsz⟩ := intermediate_pin_ok (digestBytes ep1Tiling2Hop2VkDigest)
-      (ep1Tiling2VkDig 1) (CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes 1))
+      (ep1Tiling2VkDig 1) (Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes 1))
     rw [ep1Tiling2HopClaims_two, ep1Tiling2Pins_one, h, Option.getD_some]
     exact hsz
   · have ⟨_, _, _, _, h, hsz⟩ := intermediate_pin_ok (digestBytes ep1Tiling2Hop3VkDigest)
-      (ep1Tiling2VkDig 2) (CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes 2))
+      (ep1Tiling2VkDig 2) (Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes 2))
     rw [ep1Tiling2HopClaims_three, ep1Tiling2Pins_two, h, Option.getD_some]
     exact hsz
 
@@ -1229,7 +1229,7 @@ def Ep1Tiling2TerminalRootSpec (hLast : ShippedNarrowHop) (claimBytes : ByteArra
          (ep1Tiling2HopClaims claimBytes (Fin.last 3)))] ∧
   R_final.root.args.flatMap WireValue.words ++ R_final.root.result.words =
     (compressWrapStatementArgs (ep1Tiling2VkDig (Fin.last 3))
-      (CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes (Fin.last 3)))).map
+      (Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes (Fin.last 3)))).map
       (Nat.cast : Nat → Fp)
 
 private theorem ep1Tiling2OuterClaims_liveClaimHolds_core
@@ -1246,7 +1246,7 @@ private theorem ep1Tiling2OuterClaims_liveClaimHolds_core
       outerClaims compactBytes = true)
     (hclaim : outerClaimOkTiling2Checked ep1Tiling2TerminalSpec true ep1Tiling2HopPins
       outerClaims (digestBytes pinnedAggrCVkDigest)
-      (CertiFri.P3.blake3 (ep1Statement claimBytes)) = true)
+      (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)) = true)
     (hRootSpec : Ep1Tiling2TerminalRootSpec hLast claimBytes R_final) :
     ShippedFinalOnlyLiveClaimHolds kA hLast (outerClaims, compactBytes)
       pins ep1Tiling2VkDig (ep1Tiling2HopClaims claimBytes) R_final := by
@@ -1257,7 +1257,7 @@ private theorem ep1Tiling2OuterClaims_liveClaimHolds_core
     hRootSpec.1, hRootSpec.2.2.1, ?_⟩
   have hok : outerClaimOkTiling2Checked ep1Tiling2TerminalSpec true (List.ofFn ep1Tiling2Pins)
       outerClaims (ep1Tiling2VkDig 0)
-      (CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes 0)) = true := by
+      (Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes 0)) = true := by
     rw [list_ofFn_ep1Tiling2Pins, ep1Tiling2VkDig_zero, ep1Tiling2HopClaims_zero]
     exact hclaim
   exact ShippedFinalOnlyClaimWitness.single
@@ -1329,9 +1329,9 @@ theorem multiHopExtractedChainValid_ep1_spec
     (hValid : MultiHopExtractedChainValid hops pins preparedA argsOf execChildren kA kV
       ep1Tiling2VkDig (ep1Tiling2HopClaims claimBytes) InnerFails Valid ch n₀ d l) :
     HopChainValid ep1Tiling2HopPins (digestBytes pinnedAggrCVkDigest)
-      (CertiFri.P3.blake3 (ep1Statement claimBytes))
+      (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes))
       (digestBytes ep1Tiling2Hop3VkDigest)
-      (CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes (Fin.last 3))) ∧
+      (Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes (Fin.last 3))) ∧
     ∃ rootInner : ByteNode,
       nodeAt ch l n₀ [0, 0, 0, 0] = some (.inner rootInner) ∧
       Valid l (.inner rootInner) ∧
@@ -1377,7 +1377,7 @@ def Ep1Tiling2FrameExtractBound
   let hLast := hops (Fin.last 3)
   let NTO := fixedRootQueries GoldilocksExt3.starkModel sysO TO
   let NO := ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards
-  ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+  ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
         OracleComp ByteAns Bool)
     (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO) (NTO + NO) vO),
     let specFinal := (outerTransparentImportedSpec Pf keyO sysO TO hvO).withStmt
@@ -1482,7 +1482,7 @@ private theorem ep1Tiling2_frame_event_imp
       (compactSingleOf (keyWith keyO default).compactShape cp.1 cp.2).preamble)
     (hdecK : ∀ d, decodeKey (encodeKey (keyWith keyO d)) = some (keyWith keyO d))
     {S' : Digest → ByteArray × ByteArray → Prop}
-    {vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    {vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool}
     (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
       (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -1533,7 +1533,7 @@ private theorem ep1Tiling2_4hop_extract_transparent_final_of_leaf
     (hOuter :
       let NTO := fixedRootQueries GoldilocksExt3.starkModel sysO TO
       let NO := ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards
-      ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+      ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
             OracleComp ByteAns Bool),
         ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO) (NTO + NO) vO ∧
         ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q WO : ℕ),
@@ -1627,7 +1627,7 @@ private theorem ep1Tiling2_4hop_extract_transparent_final_of_leaf
 private theorem outer_bound_of_mixed_strict (h : ShippedMixedStrictTransparentHop) :
     let NTO := fixedRootQueries GoldilocksExt3.starkModel h.sys h.T
     let NO := ByteQueries.byteBatchQueries h.sys.fri.numQueries h.Pf.bounds.shards
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool),
       ComputesByteVerifier (fixedSingleCheckOf h.Pf h.key h.sys h.T) (NTO + NO) vO ∧
       ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q WO : ℕ),
@@ -1659,7 +1659,7 @@ private theorem outer_bound_of_mixed_strict (h : ShippedMixedStrictTransparentHo
 private theorem outer_bound_of_single_transparent (h : ShippedSingleTransparentHop) :
     let NTO := fixedRootQueries GoldilocksExt3.starkModel h.sys h.T
     let NO := ByteQueries.byteBatchQueries h.sys.fri.numQueries h.Pf.bounds.shards
-    ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool),
       ComputesByteVerifier (fixedSingleCheckOf h.Pf h.key h.sys h.T) (NTO + NO) vO ∧
       ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q WO : ℕ),
@@ -1735,9 +1735,9 @@ def Ep1SingleHopCombinedConclusion
     Pf.verifyCompactSingleBytesOf keyedDigest vkBytes (ep1OuterClaims claimBytes) compactBytes = true ∧
     outerFixedActiveOk vkBytes compactBytes = true ∧
     outerClaimOkWideWithEntry ep1RecursionEntryIndex (ep1OuterClaims claimBytes)
-      (digestBytes pinnedAggrCVkDigest) (CertiFri.P3.blake3 (ep1Statement claimBytes)) = true ∧
+      (digestBytes pinnedAggrCVkDigest) (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)) = true ∧
     outerClaimOk (ep1OuterClaims claimBytes)
-      (digestBytes pinnedAggrCVkDigest) (CertiFri.P3.blake3 (ep1Statement claimBytes)) = true ∧
+      (digestBytes pinnedAggrCVkDigest) (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)) = true ∧
     ep1Allowed =
       _root_.Aggr.allowedOfDigests
         (_root_.Address.blake3Pure vkV).hash 0
@@ -2100,7 +2100,7 @@ theorem verifyEp1ClaimCompactPinned_extract_fixed_ixvm_aggr_vset_ep1
     ∃ vkBytes claimBytes compactBytes,
       decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
       Blake3.Pure.hash vkBytes = pinnedCompactVkHash ∧
-      CertiFri.P3.Blake3.hash vkBytes = pinnedCompactVkDigest ∧
+      Cryptix.CertiFRI.P3.Blake3.hash vkBytes = pinnedCompactVkDigest ∧
       outerAcceptsStrict false "compact" vkBytes (ep1OuterClaims claimBytes) compactBytes = true ∧
       ep1CompactProfile.verifyCompactSingleBytesOf keyedDigest
         vkBytes (ep1OuterClaims claimBytes) compactBytes = true ∧
@@ -2108,7 +2108,7 @@ theorem verifyEp1ClaimCompactPinned_extract_fixed_ixvm_aggr_vset_ep1
       ep1OuterClaims claimBytes =
         serializeSingleClaimWords ([1, 0]
           ++ digestWords (digestBytes pinnedAggrCVkDigest)
-          ++ digestWords (CertiFri.P3.blake3 (ep1Statement claimBytes))) ∧
+          ++ digestWords (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes))) ∧
       ep1Statement claimBytes =
         ep1StatementWith (fun b => (Blake3.Pure.hash b).val) ep1Allowed 0 claimBytes ∧
       (∀ (ctx : Ix.ClaimContext) (root : _root_.Address) (asm : Option _root_.Address),
@@ -2204,7 +2204,7 @@ theorem verifyEp1ClaimBalancedPinned_extract_fixed_ixvm_aggr_vset_ep1
     ∃ vkBytes claimBytes compactBytes,
       decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
       Blake3.Pure.hash vkBytes = pinnedBalancedVkHash ∧
-      CertiFri.P3.Blake3.hash vkBytes = pinnedBalancedVkDigest ∧
+      Cryptix.CertiFRI.P3.Blake3.hash vkBytes = pinnedBalancedVkDigest ∧
       outerAcceptsStrict false "balanced" vkBytes (ep1OuterClaims claimBytes) compactBytes = true ∧
       ep1BalancedProfile.verifyCompactSingleBytesOf keyedDigest
         vkBytes (ep1OuterClaims claimBytes) compactBytes = true ∧
@@ -2212,7 +2212,7 @@ theorem verifyEp1ClaimBalancedPinned_extract_fixed_ixvm_aggr_vset_ep1
       ep1OuterClaims claimBytes =
         serializeSingleClaimWords ([1, 0]
           ++ digestWords (digestBytes pinnedAggrCVkDigest)
-          ++ digestWords (CertiFri.P3.blake3 (ep1Statement claimBytes))) ∧
+          ++ digestWords (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes))) ∧
       ep1Statement claimBytes =
         ep1StatementWith (fun b => (Blake3.Pure.hash b).val) ep1Allowed 0 claimBytes ∧
       (∀ (ctx : Ix.ClaimContext) (root : _root_.Address) (asm : Option _root_.Address),
@@ -2330,7 +2330,7 @@ def Ep1Tiling2CombinedConclusion
     outerClaimOkTiling2Checked ep1Tiling2TerminalSpec true (List.ofFn pins)
       (ep1Tiling2OuterClaims claimBytes)
       (_root_.Address.blake3Pure (encodeKey kA)).hash
-      (CertiFri.P3.blake3 (ep1Statement claimBytes)) = true ∧
+      (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)) = true ∧
     ep1Allowed =
       _root_.Aggr.allowedOfDigests
         (_root_.Address.blake3Pure vkV).hash 0
@@ -2769,7 +2769,7 @@ theorem verifyEp1ClaimTiling2CompactPinned_extract_fixed_ixvm_aggr_vset_ep1
     ∃ vkBytes claimBytes compactBytes,
       decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
       Blake3.Pure.hash vkBytes = pinnedTiling2CompactVkHash ∧
-      CertiFri.P3.Blake3.hash vkBytes = pinnedTiling2CompactVkDigest ∧
+      Cryptix.CertiFRI.P3.Blake3.hash vkBytes = pinnedTiling2CompactVkDigest ∧
       outerAcceptsStrict false "compact-lb5" vkBytes
         (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
       ep1CompactLb5ProfileStrict.verifyCompactSingleBytesOf keyedDigest
@@ -2778,7 +2778,7 @@ theorem verifyEp1ClaimTiling2CompactPinned_extract_fixed_ixvm_aggr_vset_ep1
       outerClaimOkTiling2Checked ep1Tiling2TerminalSpec true ep1Tiling2HopPins
         (ep1Tiling2OuterClaims claimBytes)
         (digestBytes pinnedAggrCVkDigest)
-        (CertiFri.P3.blake3 (ep1Statement claimBytes)) = true ∧
+        (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)) = true ∧
       TerminalOuterSoundBits124 "compact-lb5" vkBytes
         (ep1Tiling2OuterClaims claimBytes) compactBytes ∧
       (∀ (hΩ : Ix.Kernel.VSet.OmegaUniverses.{0}) (kA : Key)
@@ -2855,7 +2855,7 @@ theorem verifyEp1ClaimTiling2BalancedPinned_extract_fixed_ixvm_aggr_vset_ep1
     ∃ vkBytes claimBytes compactBytes,
       decodeEp1Frame bs = some (vkBytes, claimBytes, compactBytes) ∧
       Blake3.Pure.hash vkBytes = pinnedTiling2BalancedVkHash ∧
-      CertiFri.P3.Blake3.hash vkBytes = pinnedTiling2BalancedVkDigest ∧
+      Cryptix.CertiFRI.P3.Blake3.hash vkBytes = pinnedTiling2BalancedVkDigest ∧
       outerAcceptsStrict false "balanced-lb5" vkBytes
         (ep1Tiling2OuterClaims claimBytes) compactBytes = true ∧
       ep1BalancedLb5ProfileStrict.verifyCompactSingleBytesOf keyedDigest
@@ -2864,7 +2864,7 @@ theorem verifyEp1ClaimTiling2BalancedPinned_extract_fixed_ixvm_aggr_vset_ep1
       outerClaimOkTiling2Checked ep1Tiling2TerminalSpec true ep1Tiling2HopPins
         (ep1Tiling2OuterClaims claimBytes)
         (digestBytes pinnedAggrCVkDigest)
-        (CertiFri.P3.blake3 (ep1Statement claimBytes)) = true ∧
+        (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)) = true ∧
       TerminalOuterSoundBits124 "balanced-lb5" vkBytes
         (ep1Tiling2OuterClaims claimBytes) compactBytes ∧
       (∀ (hΩ : Ix.Kernel.VSet.OmegaUniverses.{0}) (kA : Key)
@@ -2951,7 +2951,7 @@ def Ep1Tiling2DeployedFrameExtractBound
     Prop :=
   let NTO := fixedRootQueries GoldilocksExt3.starkModel sysO TO
   let NO := ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards
-  ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+  ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
         OracleComp ByteAns Bool)
     (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO) (NTO + NO) vO),
     let specFinal := (outerTransparentImportedSpec Pf keyO sysO TO hvO).withStmt
@@ -3058,7 +3058,7 @@ private theorem ep1Tiling2_deployed_frame_event_imp
       (compactSingleOf (keyWith keyO default).compactShape cp.1 cp.2).preamble)
     (hdecK : ∀ d, decodeKey (encodeKey (keyWith keyO d)) = some (keyWith keyO d))
     {S' : Digest → ByteArray × ByteArray → Prop}
-    {vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+    {vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
           OracleComp ByteAns Bool}
     (hvO : ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO)
       (fixedRootQueries GoldilocksExt3.starkModel sysO TO +
@@ -3110,7 +3110,7 @@ private theorem ep1Tiling2_deployed_4hop_extract_transparent_final_of_leaf
     (hOuter :
       let NTO := fixedRootQueries GoldilocksExt3.starkModel sysO TO
       let NO := ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards
-      ∃ (vO : Digest × CertiFri.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
+      ∃ (vO : Digest × Cryptix.CertiFRI.Exec.Stark.SAttemptPruned Goldilocks GoldilocksExt3 Digest →
             OracleComp ByteAns Bool),
         ComputesByteVerifier (fixedSingleCheckOf Pf keyO sysO TO) (NTO + NO) vO ∧
         ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q WO : ℕ),
@@ -3231,7 +3231,7 @@ def Ep1Tiling2DeployedCombinedConclusion
     outerClaimOkTiling2Checked ep1Tiling2TerminalSpec true (List.ofFn pins)
       (ep1Tiling2OuterClaims claimBytes)
       (_root_.Address.blake3Pure (encodeKey kA)).hash
-      (CertiFri.P3.blake3 (ep1Statement claimBytes)) = true ∧
+      (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)) = true ∧
     ep1Allowed =
       _root_.Aggr.allowedOfDigests
         (_root_.Address.blake3Pure vkV).hash 0
@@ -3481,7 +3481,7 @@ def Blake3CollisionAt (x y : ByteArray) : Prop :=
   x ≠ y ∧ Blake3.Pure.hash x = Blake3.Pure.hash y
 
 private theorem blake3_pure_hash_eq_of_certifri {x y : ByteArray}
-    (h : CertiFri.P3.blake3 x = CertiFri.P3.blake3 y) :
+    (h : Cryptix.CertiFRI.P3.blake3 x = Cryptix.CertiFRI.P3.blake3 y) :
     Blake3.Pure.hash x = Blake3.Pure.hash y := by
   apply Subtype.ext
   rwa [← blake3_eq_pure_hash_val x, ← blake3_eq_pure_hash_val y]
@@ -3491,7 +3491,7 @@ private theorem serializeSingleClaimWords_inj {ws₁ ws₂ : List Nat}
     (hc₁ : ∀ w ∈ ws₁, w < Goldilocks.order) (hc₂ : ∀ w ∈ ws₂, w < Goldilocks.order)
     (h : serializeSingleClaimWords ws₁ = serializeSingleClaimWords ws₂) :
     ws₁ = ws₂ := by
-  have hd := congrArg CertiFri.P3.Wire.decodeClaims h
+  have hd := congrArg Cryptix.CertiFRI.P3.Wire.decodeClaims h
   rw [decodeClaims_serializeSingleClaimWords ws₁ hl₁ hc₁,
       decodeClaims_serializeSingleClaimWords ws₂ hl₂ hc₂] at hd
   have ha := congrArg (fun a => a.toList.map fun g => g.val.toNat)
@@ -3527,10 +3527,10 @@ theorem ep1Statement_eq_implies_eq_or_blake3_collision
     have hws := serializeSingleClaimWords_inj
       (by simp [digestWords_length]) (by simp [digestWords_length])
       (digestPair_claim_words_lt 0 (by decide)) (digestPair_claim_words_lt 0 (by decide)) h
-    have hdw : digestWords (CertiFri.P3.blake3 claimBytes₁) =
-        digestWords (CertiFri.P3.blake3 claimBytes₂) := by
+    have hdw : digestWords (Cryptix.CertiFRI.P3.blake3 claimBytes₁) =
+        digestWords (Cryptix.CertiFRI.P3.blake3 claimBytes₂) := by
       simpa using hws
-    have hb : CertiFri.P3.blake3 claimBytes₁ = CertiFri.P3.blake3 claimBytes₂ :=
+    have hb : Cryptix.CertiFRI.P3.blake3 claimBytes₁ = Cryptix.CertiFRI.P3.blake3 claimBytes₂ :=
       digestWords_inj_of_size
         (by rw [blake3_eq_pure_hash_val]; exact (Blake3.Pure.hash claimBytes₁).property)
         (by rw [blake3_eq_pure_hash_val]; exact (Blake3.Pure.hash claimBytes₂).property)
@@ -3550,11 +3550,11 @@ theorem ep1OuterClaims_eq_implies_eq_or_blake3_collision
   have hws := serializeSingleClaimWords_inj
     (by simp [digestWords_length]) (by simp [digestWords_length])
     (digestPair_claim_words_lt 0 (by decide)) (digestPair_claim_words_lt 0 (by decide)) h
-  have hdw : digestWords (CertiFri.P3.blake3 (ep1Statement claimBytes₁)) =
-      digestWords (CertiFri.P3.blake3 (ep1Statement claimBytes₂)) := by
+  have hdw : digestWords (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes₁)) =
+      digestWords (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes₂)) := by
     simpa using hws
-  have hb : CertiFri.P3.blake3 (ep1Statement claimBytes₁) =
-      CertiFri.P3.blake3 (ep1Statement claimBytes₂) :=
+  have hb : Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes₁) =
+      Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes₂) :=
     digestWords_inj_of_size
       (by rw [blake3_eq_pure_hash_val]; exact (Blake3.Pure.hash _).property)
       (by rw [blake3_eq_pure_hash_val]; exact (Blake3.Pure.hash _).property)
@@ -3609,7 +3609,7 @@ private theorem serializeMultiClaimWords_inj {rows₁ rows₂ : Array (Array Nat
     rows₁ = rows₂ := by
   have hdec : ∀ (rows : Array (Array Nat)), rows.size < 2 ^ 64 →
       (∀ r ∈ rows, r.size < 2 ^ 64) → (∀ r ∈ rows, ∀ w ∈ r, w < Goldilocks.order) →
-      CertiFri.P3.Wire.decodeClaims (serializeMultiClaimWords rows) =
+      Cryptix.CertiFRI.P3.Wire.decodeClaims (serializeMultiClaimWords rows) =
         some (rows.map fun r => r.map Goldilocks.ofNat) := by
     intro rows hs hr hc
     have hfold : ∀ (init : ByteArray) (ws : List Nat),
@@ -3659,7 +3659,7 @@ private theorem serializeMultiClaimWords_inj {rows₁ rows₂ : Array (Array Nat
     simp only [cs, Array.mem_map] at hcm
     obtain ⟨r, hrm, rfl⟩ := hcm
     simpa using hr r hrm
-  have hd := congrArg CertiFri.P3.Wire.decodeClaims h
+  have hd := congrArg Cryptix.CertiFRI.P3.Wire.decodeClaims h
   rw [hdec rows₁ hs₁ hr₁ hc₁, hdec rows₂ hs₂ hr₂ hc₂] at hd
   have hclean : ∀ (rows : Array (Array Nat)), (∀ r ∈ rows, ∀ w ∈ r, w < Goldilocks.order) →
       (rows.map fun r => r.map Goldilocks.ofNat).map (fun r => r.map fun x => x.val.toNat) = rows := by
@@ -3680,18 +3680,18 @@ private theorem serializeMultiClaimWords_inj {rows₁ rows₂ : Array (Array Nat
   rwa [hclean rows₁ hc₁, hclean rows₂ hc₂] at hm
 
 private theorem compressWrap_digestWords_eq_step {vkDig cb₁ cb₂ : ByteArray}
-    (h : digestWords (CertiFri.P3.blake3 (compressWrapStatementDomain ++ vkDig ++ CertiFri.P3.blake3 cb₁)) =
-         digestWords (CertiFri.P3.blake3 (compressWrapStatementDomain ++ vkDig ++ CertiFri.P3.blake3 cb₂))) :
+    (h : digestWords (Cryptix.CertiFRI.P3.blake3 (compressWrapStatementDomain ++ vkDig ++ Cryptix.CertiFRI.P3.blake3 cb₁)) =
+         digestWords (Cryptix.CertiFRI.P3.blake3 (compressWrapStatementDomain ++ vkDig ++ Cryptix.CertiFRI.P3.blake3 cb₂))) :
     cb₁ = cb₂ ∨
     Blake3CollisionAt
-      (compressWrapStatementDomain ++ vkDig ++ CertiFri.P3.blake3 cb₁)
-      (compressWrapStatementDomain ++ vkDig ++ CertiFri.P3.blake3 cb₂) ∨
+      (compressWrapStatementDomain ++ vkDig ++ Cryptix.CertiFRI.P3.blake3 cb₁)
+      (compressWrapStatementDomain ++ vkDig ++ Cryptix.CertiFRI.P3.blake3 cb₂) ∨
     Blake3CollisionAt cb₁ cb₂ := by
   have hb := digestWords_inj_of_size
     (by rw [blake3_eq_pure_hash_val]; exact (Blake3.Pure.hash _).property)
     (by rw [blake3_eq_pure_hash_val]; exact (Blake3.Pure.hash _).property) h
-  by_cases hp : compressWrapStatementDomain ++ vkDig ++ CertiFri.P3.blake3 cb₁ =
-      compressWrapStatementDomain ++ vkDig ++ CertiFri.P3.blake3 cb₂
+  by_cases hp : compressWrapStatementDomain ++ vkDig ++ Cryptix.CertiFRI.P3.blake3 cb₁ =
+      compressWrapStatementDomain ++ vkDig ++ Cryptix.CertiFRI.P3.blake3 cb₂
   · have hl := congrArg (fun b : ByteArray => b.data.toList) hp
     simp only [ByteArray.toList_data_append, List.append_cancel_left_eq] at hl
     have hc := ByteArray.ext (Array.toList_inj.mp hl)
@@ -3709,12 +3709,12 @@ private theorem ep1Tiling2_intermediate_eq_digestWords
         { vkDigest := vkDig, entryCallChannel := ep1Tiling2Chunk0Channel, entryFnIndex := 0,
           tiling2Spec? := some ep1Tiling2IntermediateSpec } curVk d₂ = some cb₂)
     (heq : cb₁ = cb₂) :
-    digestWords (CertiFri.P3.blake3 (compressWrapStatementDomain ++ curVk ++ d₁)) =
-    digestWords (CertiFri.P3.blake3 (compressWrapStatementDomain ++ curVk ++ d₂)) := by
+    digestWords (Cryptix.CertiFRI.P3.blake3 (compressWrapStatementDomain ++ curVk ++ d₁)) =
+    digestWords (Cryptix.CertiFRI.P3.blake3 (compressWrapStatementDomain ++ curVk ++ d₂)) := by
   obtain ⟨a0, a1, a2, a3, a4, a5, a6, a7, ha⟩ :=
-    digestWords_eq_eight (CertiFri.P3.blake3 (compressWrapStatementDomain ++ curVk ++ d₁))
+    digestWords_eq_eight (Cryptix.CertiFRI.P3.blake3 (compressWrapStatementDomain ++ curVk ++ d₁))
   obtain ⟨b0, b1, b2, b3, b4, b5, b6, b7, hb⟩ :=
-    digestWords_eq_eight (CertiFri.P3.blake3 (compressWrapStatementDomain ++ curVk ++ d₂))
+    digestWords_eq_eight (Cryptix.CertiFRI.P3.blake3 (compressWrapStatementDomain ++ curVk ++ d₂))
   have hltA : ∀ w ∈ [a0, a1, a2, a3, a4, a5, a6, a7], w < Goldilocks.order := by
     rw [← ha]; exact fun w hw => digestWords_lt_order _ hw
   have hltB : ∀ w ∈ [b0, b1, b2, b3, b4, b5, b6, b7], w < Goldilocks.order := by
@@ -3787,16 +3787,16 @@ theorem ep1Tiling2OuterClaims_eq_implies_eq_or_blake3_collision
     (∃ i : Fin 4,
       Blake3CollisionAt
         (compressWrapStatementDomain ++ ep1Tiling2VkDig i ++
-          CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes₁ i))
+          Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes₁ i))
         (compressWrapStatementDomain ++ ep1Tiling2VkDig i ++
-          CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes₂ i)) ∨
+          Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes₂ i)) ∨
       Blake3CollisionAt
         (ep1Tiling2HopClaims claimBytes₁ i)
         (ep1Tiling2HopClaims claimBytes₂ i)) ∨
     Blake3CollisionAt claimBytes₁ claimBytes₂ := by
   have hterm : ∀ cb : ByteArray, ∀ w0 w1 w2 w3 w4 w5 w6 w7,
-      digestWords (CertiFri.P3.blake3 (compressWrapStatementDomain ++ ep1Tiling2VkDig 3 ++
-        CertiFri.P3.blake3 (ep1Tiling2HopClaims cb 3))) = [w0, w1, w2, w3, w4, w5, w6, w7] →
+      digestWords (Cryptix.CertiFRI.P3.blake3 (compressWrapStatementDomain ++ ep1Tiling2VkDig 3 ++
+        Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims cb 3))) = [w0, w1, w2, w3, w4, w5, w6, w7] →
       ep1Tiling2OuterClaims cb =
         serializeMultiClaimWords
           #[#[1, 0, 0, 0, 0, 0, 0, 0, 0, w0, w1, w2, w3, w4, w5, w6, w7, 0, 0, 0]] := by
@@ -3815,11 +3815,11 @@ theorem ep1Tiling2OuterClaims_eq_implies_eq_or_blake3_collision
     rw [hargsEq, tiling2EncodeClaims_terminal_exact] at henc
     rw [hser, Option.some.inj henc]
   obtain ⟨a0, a1, a2, a3, a4, a5, a6, a7, ha⟩ := digestWords_eq_eight
-    (CertiFri.P3.blake3 (compressWrapStatementDomain ++ ep1Tiling2VkDig 3 ++
-      CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes₁ 3)))
+    (Cryptix.CertiFRI.P3.blake3 (compressWrapStatementDomain ++ ep1Tiling2VkDig 3 ++
+      Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes₁ 3)))
   obtain ⟨b0, b1, b2, b3, b4, b5, b6, b7, hb⟩ := digestWords_eq_eight
-    (CertiFri.P3.blake3 (compressWrapStatementDomain ++ ep1Tiling2VkDig 3 ++
-      CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes₂ 3)))
+    (Cryptix.CertiFRI.P3.blake3 (compressWrapStatementDomain ++ ep1Tiling2VkDig 3 ++
+      Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes₂ 3)))
   rw [hterm claimBytes₁ a0 a1 a2 a3 a4 a5 a6 a7 ha,
       hterm claimBytes₂ b0 b1 b2 b3 b4 b5 b6 b7 hb] at h
   have hchk : ∀ x0 x1 x2 x3 x4 x5 x6 x7,
@@ -3842,10 +3842,10 @@ theorem ep1Tiling2OuterClaims_eq_implies_eq_or_blake3_collision
     (fun r hr => by simp at hr; subst hr; simp)
     (hchk _ _ _ _ _ _ _ _ hltA) (hchk _ _ _ _ _ _ _ _ hltB) h
   have hdw3 :
-      digestWords (CertiFri.P3.blake3 (compressWrapStatementDomain ++ ep1Tiling2VkDig 3 ++
-        CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes₁ 3))) =
-      digestWords (CertiFri.P3.blake3 (compressWrapStatementDomain ++ ep1Tiling2VkDig 3 ++
-        CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes₂ 3))) := by
+      digestWords (Cryptix.CertiFRI.P3.blake3 (compressWrapStatementDomain ++ ep1Tiling2VkDig 3 ++
+        Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes₁ 3))) =
+      digestWords (Cryptix.CertiFRI.P3.blake3 (compressWrapStatementDomain ++ ep1Tiling2VkDig 3 ++
+        Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes₂ 3))) := by
     rw [ha, hb]
     simp only [Array.mk.injEq, List.cons.injEq, and_true, true_and] at hrows
     rcases hrows with ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -3857,19 +3857,19 @@ theorem ep1Tiling2OuterClaims_eq_implies_eq_or_blake3_collision
     · have hdw1 := ep1Tiling2_intermediate_eq_digestWords
         (ep1Tiling2_step1 claimBytes₁) (ep1Tiling2_step1 claimBytes₂) hcb2
       rcases compressWrap_digestWords_eq_step hdw1 with hcb1 | hcol
-      · obtain ⟨hw1, -⟩ := wide_pin_ok (ep1Tiling2VkDig 0) (CertiFri.P3.blake3 (ep1Statement claimBytes₁))
-        obtain ⟨hw2, -⟩ := wide_pin_ok (ep1Tiling2VkDig 0) (CertiFri.P3.blake3 (ep1Statement claimBytes₂))
+      · obtain ⟨hw1, -⟩ := wide_pin_ok (ep1Tiling2VkDig 0) (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes₁))
+        obtain ⟨hw2, -⟩ := wide_pin_ok (ep1Tiling2VkDig 0) (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes₂))
         have hs1 : ep1Tiling2HopClaims claimBytes₁ 1 =
             serializeSingleClaimWords ([1, 0] ++
-              compressWrapStatementArgs (ep1Tiling2VkDig 0) (CertiFri.P3.blake3 (ep1Statement claimBytes₁))) :=
+              compressWrapStatementArgs (ep1Tiling2VkDig 0) (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes₁))) :=
           Option.some.inj ((ep1Tiling2_step0 claimBytes₁).symm.trans hw1)
         have hs2 : ep1Tiling2HopClaims claimBytes₂ 1 =
             serializeSingleClaimWords ([1, 0] ++
-              compressWrapStatementArgs (ep1Tiling2VkDig 0) (CertiFri.P3.blake3 (ep1Statement claimBytes₂))) :=
+              compressWrapStatementArgs (ep1Tiling2VkDig 0) (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes₂))) :=
           Option.some.inj ((ep1Tiling2_step0 claimBytes₂).symm.trans hw2)
         rw [hs1, hs2] at hcb1
         have hwlt : ∀ cb : ByteArray, ∀ w ∈ ([1, 0] ++
-            compressWrapStatementArgs (ep1Tiling2VkDig 0) (CertiFri.P3.blake3 (ep1Statement cb))),
+            compressWrapStatementArgs (ep1Tiling2VkDig 0) (Cryptix.CertiFRI.P3.blake3 (ep1Statement cb))),
             w < Goldilocks.order := by
           intro cb w hw
           simp only [compressWrapStatementArgs, List.mem_append, List.mem_cons, List.not_mem_nil,
@@ -3884,10 +3884,10 @@ theorem ep1Tiling2OuterClaims_eq_implies_eq_or_blake3_collision
           (by simp [compressWrapStatementArgs, digestWords_length])
           (hwlt claimBytes₁) (hwlt claimBytes₂) hcb1
         have hdw0 :
-            digestWords (CertiFri.P3.blake3 (compressWrapStatementDomain ++ ep1Tiling2VkDig 0 ++
-              CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes₁ 0))) =
-            digestWords (CertiFri.P3.blake3 (compressWrapStatementDomain ++ ep1Tiling2VkDig 0 ++
-              CertiFri.P3.blake3 (ep1Tiling2HopClaims claimBytes₂ 0))) := by
+            digestWords (Cryptix.CertiFRI.P3.blake3 (compressWrapStatementDomain ++ ep1Tiling2VkDig 0 ++
+              Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes₁ 0))) =
+            digestWords (Cryptix.CertiFRI.P3.blake3 (compressWrapStatementDomain ++ ep1Tiling2VkDig 0 ++
+              Cryptix.CertiFRI.P3.blake3 (ep1Tiling2HopClaims claimBytes₂ 0))) := by
           simpa [compressWrapStatementArgs, ep1Tiling2HopClaims_zero] using hws0
         rcases compressWrap_digestWords_eq_step hdw0 with hcb0 | hcol
         · rcases ep1Statement_eq_implies_eq_or_blake3_collision hcb0 with rfl | hcolC

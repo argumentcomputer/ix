@@ -40,7 +40,7 @@ program; `keycheck` runs `ix verify`'s key check (`programKeyCheckCore`, `progra
 
 namespace Tests.Ix.KeyParity
 
-open CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.FormalKeyLean
 
 /-- A node, readably. -/

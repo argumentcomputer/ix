@@ -272,7 +272,7 @@ run_cmd do
     for (item, pos) in (line.splitOn "`").zipIdx do
       unless pos % 2 == 1 && item.contains '.' && item.toList.all
           (fun c => c.isAlphanum || c == '_' || c == '.') do continue
-      unless ["Ix.", "IxVM.", "IxCC.", "IxCCAiur.", "CertiFri.", "Refine."].any
+      unless ["Ix.", "IxVM.", "IxCC.", "IxCCAiur.", "Cryptix.CertiFRI.", "Refine."].any
           (item.startsWith ·) do continue
       let short := (item.splitOn ".").getLast!
       if short.toList.head?.any Char.isLower then

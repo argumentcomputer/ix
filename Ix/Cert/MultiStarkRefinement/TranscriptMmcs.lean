@@ -2,14 +2,14 @@ import Ix.Cert.MultiStarkRefinement.WireDeserialize
 import Ix.Cert.MultiStark.Transcript
 import Ix.Cert.MultiStark.Verifier
 import Ix.Cert.MultiStark.Blake3Parity
-import CertiFriP3.Pruned
+import Cryptix.CertiFRI.P3.Pruned
 
 /-! # Fiat–Shamir Transcript, StarkHash, & Pruned-MMCS Refinement (`TranscriptMmcs`)
 
 Refines the cryptographic sponge/transcript and Merkle commitment checks of
 `MultiStark.recursionProgram` (`Transcript`, `StarkHash`, `Mmcs`) onto
 `Ix.Cert.MultiStark.{batchChallenger, shardAirChallenges, shardFriChallenges}` and
-`CertiFri.P3.{baseHasher, extHasher, prunedMmcs}`:
+`Cryptix.CertiFRI.P3.{baseHasher, extHasher, prunedMmcs}`:
 1. Sponge word sampling & rejection sampling (`Transcript::ch_sample8`, `ch_sample_field`,
    `ch_sample_ext`, `ch_sample_bits`) via `blake3_eq_pure` and `glLtPModel_eq_one_iff`.
 2. Batch and per-shard transcript absorption order (`batch_fiat_shamir`, `shard_fiat_shamir`).
@@ -27,7 +27,7 @@ Zero `sorry`, zero `native_decide`, zero `bv_decide`, standard axioms only.
 
 namespace Ix.Cert.MultiStarkRefinement
 
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 open Ix.Cert.MultiStark
 
 /-! ## 1. Sponge Word Sampling & Canonical Goldilocks Rejection Sampling -/
@@ -79,38 +79,38 @@ theorem ch_sample_field_val {b : Fin 8 → UInt8} {a : Goldilocks}
     rw [bytes8ToUInt64_toNat, glValModel_eq_natCast]
     rfl
 
-/-- Plain-mode BLAKE3 parity restated for the sponge refill: `CertiFri.P3.blake3` (unkeyed) equals
+/-- Plain-mode BLAKE3 parity restated for the sponge refill: `Cryptix.CertiFRI.P3.blake3` (unkeyed) equals
 `Blake3.Pure.digest`. The in-circuit `Transcript::ch_sample8` hashes with
 `StarkHash::b3_dk_hash` (`derive_key` mode), so this lemma does not describe it. -/
 theorem ch_sample8_refill_eq (input : ByteArray) :
-    CertiFri.P3.blake3 input = ByteArray.mk (Blake3.Pure.digest input.data.toList).toArray :=
+    Cryptix.CertiFRI.P3.blake3 input = ByteArray.mk (Blake3.Pure.digest input.data.toList).toArray :=
   Ix.Cert.MultiStark.blake3_eq_pure input
 
 /-! ## 2. Row Hashing & Merkle Pair Compression (`StarkHash`, `Mmcs`) -/
 
-/-- `StarkHash::b3_rows` on a base-field row matches `CertiFri.P3.baseHasher.hashRows`. -/
+/-- `StarkHash::b3_rows` on a base-field row matches `Cryptix.CertiFRI.P3.baseHasher.hashRows`. -/
 theorem starkHash_base_rows_refines (row : Array Goldilocks) :
-    (CertiFri.P3.baseHasher.hashRows row).toBytes =
+    (Cryptix.CertiFRI.P3.baseHasher.hashRows row).toBytes =
       ByteArray.mk (Blake3.Pure.digest (Hashers.rowBytes row).data.toList).toArray :=
   Ix.Cert.MultiStark.baseHasher_hashRows_eq_pure row
 
-/-- `StarkHash::b3_rows` on a flattened extension-field row matches `CertiFri.P3.extHasher.hashRows`. -/
+/-- `StarkHash::b3_rows` on a flattened extension-field row matches `Cryptix.CertiFRI.P3.extHasher.hashRows`. -/
 theorem starkHash_ext_rows_refines (row : Array GoldilocksExt) :
-    (CertiFri.P3.extHasher.hashRows row).toBytes =
+    (Cryptix.CertiFRI.P3.extHasher.hashRows row).toBytes =
       ByteArray.mk (Blake3.Pure.digest (Hashers.extRowBytes row).data.toList).toArray :=
   Ix.Cert.MultiStark.extHasher_hashRows_eq_pure row
 
 /-- `StarkHash::b3_rows` on a flattened cubic extension-field row matches
-`CertiFri.P3.ext3Hasher.hashRows`. -/
+`Cryptix.CertiFRI.P3.ext3Hasher.hashRows`. -/
 theorem starkHash_ext3_rows_refines (row : Array GoldilocksExt3) :
-    (CertiFri.P3.ext3Hasher.hashRows row).toBytes =
+    (Cryptix.CertiFRI.P3.ext3Hasher.hashRows row).toBytes =
       ByteArray.mk (Blake3.Pure.digest (Hashers.ext3RowBytes row).data.toList).toArray :=
   Ix.Cert.MultiStark.ext3Hasher_hashRows_eq_pure row
 
 /-- `Mmcs::mmcs_compress` on two 32-byte digests `(left, right)` matches
-`CertiFri.P3.Blake3.hashPair left right` (`prunedMmcs` internal-node compression). -/
+`Cryptix.CertiFRI.P3.Blake3.hashPair left right` (`prunedMmcs` internal-node compression). -/
 theorem mmcs_compress_refines (left right : Digest) :
-    (CertiFri.P3.Blake3.hashPair left right).toBytes =
+    (Cryptix.CertiFRI.P3.Blake3.hashPair left right).toBytes =
       ByteArray.mk (Blake3.Pure.digest (left.toBytes ++ right.toBytes).data.toList).toArray :=
   Ix.Cert.MultiStark.hashPair_eq_pure left right
 

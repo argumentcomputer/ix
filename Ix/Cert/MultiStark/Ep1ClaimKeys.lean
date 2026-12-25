@@ -19,7 +19,7 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.Ep1ClaimKeys
 
-open CertiFri.P3
+open Cryptix.CertiFRI.P3
 open Ix.Cert.MultiStark.Ep1Claim
 open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStark.OuterCompiled
@@ -144,7 +144,7 @@ def checkOuterMetaManifestPin (metaText manifestText : String) : Bool :=
       hops == ep1Tiling2HopPins.length + 1 &&
       metaFile == "outer-meta.json" &&
       isLowerHex64 metaBlake3 &&
-      metaBlake3 == (CertiFri.P3.Blake3.hash metaText.toUTF8).toHex &&
+      metaBlake3 == (Cryptix.CertiFRI.P3.Blake3.hash metaText.toUTF8).toHex &&
       entryHex "stark-compact-lb5" == some pinnedTiling2CompactVkDigest.toHex &&
       entryHex "stark-balanced-lb5" == some pinnedTiling2BalancedVkDigest.toHex &&
       entryHex "stark-zk-compact-lb5" == some pinnedTiling2ZkCompactVkDigest.toHex &&
@@ -216,7 +216,7 @@ def checkOuterMetaManifestPin (metaText manifestText : String) : Bool :=
 -- Negative control: mismatched `meta_blake3`, `version`, or `entries.*.vk_blake3` in
 -- `manifest.json` fails `checkOuterMetaManifestPin`.
 #guard
-  let metaHex := (CertiFri.P3.Blake3.hash embeddedOuterMetaText.toUTF8).toHex
+  let metaHex := (Cryptix.CertiFRI.P3.Blake3.hash embeddedOuterMetaText.toUTF8).toHex
   let badMeta := Ix.FormalTiling2Keys.text.replace metaHex
     "0000000000000000000000000000000000000000000000000000000000000000"
   let badVer := Ix.FormalTiling2Keys.text.replace "\"version\": 1" "\"version\": 2"

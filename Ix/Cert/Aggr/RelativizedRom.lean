@@ -1,5 +1,5 @@
 import Ix.Cert.Aggr.MultiStarkAggrPcd
-import CertiFriProofs.P3.DigestCard
+import CryptixProofs.CertiFRI.P3.DigestCard
 
 set_option autoImplicit false
 set_option exponentiation.threshold 300
@@ -7,7 +7,7 @@ set_option exponentiation.threshold 300
 /-! # Simultaneous Relativized-ROM Recursion Engine (`Ix.Cert.Aggr.RelativizedRom`)
 
 Provides a named, adversary-independent, depth-independent PCD soundness engine in the relativized
-random-oracle model (ROM), built directly over `CertiFri.Oracle` (`OracleComp`, `Log`, `Outcome`,
+random-oracle model (ROM), built directly over `Cryptix.CertiFRI.Oracle` (`OracleComp`, `Log`, `Outcome`,
 `prob`) and `Ix.Cert.Aggr.Recursion` (`RomVerifier`, `RecSystem`, `CallsLogged`, `Accepts`,
 `AcceptedSound`, `nodeAt`).
 
@@ -41,7 +41,7 @@ random-oracle model (ROM), built directly over `CertiFri.Oracle` (`OracleComp`, 
      `(a, l)` before the remaining tree queries are resolved; if `l.dlookup q* = some a'` with
      `a' ≠ a*` then consistency fails immediately, and if `l.dlookup q* = none` then the event
      `G q* = a*` occurs with probability at most `1 / Fintype.card (Y q*) ≤ 1 / M` (`1 / 2 ^ 256`
-     for `ByteAns` via `CertiFri.P3.card_digest`), with zero factor in depth `d`, branching factor
+     for `ByteAns` via `Cryptix.CertiFRI.P3.card_digest`), with zero factor in depth `d`, branching factor
      `B`, or node count `N`.
 3. **Named, adversary-independent PCD soundness (`relativized_pcd_sound_of_sim`):**
    * The extractor is fixed and named:
@@ -85,15 +85,15 @@ open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionI
 open Ix.Cert.Aggr.RecursionDeployed Ix.Cert.Aggr.RecursionConsumer Ix.Cert.Aggr.RecursionPcdDepth
 open Ix.Cert.Aggr.RecursionPinnedTight Ix.Cert.Aggr.MultiStarkAggrPcd
 open Ix.Cert.MultiStark.Pinned
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec.Stark
-open CertiFri.P3 CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-  CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.Wire CertiFri.P3.GoldilocksExt3
-open CertiFri.P3.VerifyBytesPinnedWeak
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+  Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.GoldilocksExt3
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedWeak
   (fixedCheckWeakOf
     verifyBytesPinnedWeak_knowledgeField_v6_569_sim_checked_unique_plain_field_base_tight)
-open CertiFri.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes)
-open CertiFri.P3.VerifyBytesPinnedExtractSim (LogInvalidAcceptedWith)
-open CertiFri.Stark (Profile System)
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes)
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim (LogInvalidAcceptedWith)
+open Cryptix.CertiFRI.Stark (Profile System)
 
 /-! ## 1. Simultaneous Knowledge Soundness -/
 
@@ -975,17 +975,17 @@ theorem twoKeyWeak_simKnowledgeSoundLoad {PA PV : Profile} {kA kV : Key}
     (hmaA : PA.multiArity = false) (hblA : PA.fri.logBlowup = 2)
     (hqnA : 128 ≤ PA.fri.numQueries) (hqpowA : PA.fri.queryPowBits = 20)
     (hcpowA : PA.fri.commitPowBits ≤ 64) (hadmA : sysA.admissible = true)
-    (hpinOkA : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 5 PA.bounds sysA = true)
-    (hmainOkA : CertiFri.Stark.Admissible.mainWidthOk sysA = true)
-    (hplainCA : CertiFri.Stark.Admissible.constraintsPlainOk sysA = true) (s₀ : Digest)
+    (hpinOkA : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 5 PA.bounds sysA = true)
+    (hmainOkA : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sysA = true)
+    (hplainCA : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysA = true) (s₀ : Digest)
     (hwV : kV.wireOk = true) (hckV : (keyWith kV default).check = true)
     (hksV : (keyWith kV default).toPinnedSystem = some sysV) (hTV : fixedTraceOk sysV TV = true)
     (hmaV : PV.multiArity = false) (hblV : PV.fri.logBlowup = 2)
     (hqnV : 128 ≤ PV.fri.numQueries) (hqpowV : PV.fri.queryPowBits = 20)
     (hcpowV : PV.fri.commitPowBits ≤ 64) (hadmV : sysV.admissible = true)
-    (hpinOkV : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 5 PV.bounds sysV = true)
-    (hmainOkV : CertiFri.Stark.Admissible.mainWidthOk sysV = true)
-    (hplainCV : CertiFri.Stark.Admissible.constraintsPlainOk sysV = true) :
+    (hpinOkV : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 5 PV.bounds sysV = true)
+    (hmainOkV : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sysV = true)
+    (hplainCV : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysV = true) :
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier (fixedCheckWeakOf PA kA sysA TA) (nodeQueries PA sysA TA) vA)
       (vV : Digest × PinnedBatch → OracleComp ByteAns Bool)
@@ -1047,7 +1047,7 @@ theorem twoKeyWeak_gated_relativized_pcd_bits_123
     (s₀ : Digest) :
     (∀ (claimsBytes proofBytes : ByteArray),
       Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak vkA claimsBytes proofBytes = true →
-        (aiurProfile kA).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -1111,7 +1111,7 @@ theorem twoKeyWeak_gated_relativized_pcd_bits_123
       (queryBound_keygenRootComp .v6Batch _ _)
   have hcore := relativized_pcd_sound_of_sim (R := R) hS
     (B := fun b => (bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1)
-    (fun _ x => CertiFri.P3.TranscriptSim.transcriptLoad_le _ _ x)
+    (fun _ x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le _ _ x)
     (M := 2 ^ 256) (by positivity) (fun _ => card_digest.ge)
     hRel (hSim.gate g) hAcc TreeFails d hNotFails adv hQ root hW
   have h123 := twoKeyTightErr_sum_bits_123_weak hdecA hchkA hsA hdecV hchkV hsV hvA hvV
@@ -1142,7 +1142,7 @@ theorem twoKeyWeak_relativized_pcd_bits_123
     (s₀ : Digest) :
     (∀ (claimsBytes proofBytes : ByteArray),
       Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak vkA claimsBytes proofBytes = true →
-        (aiurProfile kA).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -1205,7 +1205,7 @@ theorem twoKeyWeak_relativized_pcd_bits_123
       (queryBound_keygenRootComp .v6Batch _ _)
   have hcore := relativized_pcd_sound_of_sim (R := R) hS
     (B := fun b => (bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1)
-    (fun _ x => CertiFri.P3.TranscriptSim.transcriptLoad_le _ _ x)
+    (fun _ x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le _ _ x)
     (M := 2 ^ 256) (by positivity) (fun _ => card_digest.ge)
     hRel hSim hAcc TreeFails d hNotFails adv hQ root hW
   have h123 := twoKeyTightErr_sum_bits_123_weak hdecA hchkA hsA hdecV hchkV hsV hvA hvV
@@ -1230,7 +1230,7 @@ theorem twoKeyEntryWeak_relativized_pcd_bits_123
     (s₀ : Digest) :
     (∀ (claimsBytes proofBytes : ByteArray),
       Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak vkA claimsBytes proofBytes = true →
-        (aiurProfile kA).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -1290,7 +1290,7 @@ theorem twoKeyWeak_relativized_pcd_logged_bits_123
     (s₀ : Digest) :
     (∀ (claimsBytes proofBytes : ByteArray),
       Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak vkA claimsBytes proofBytes = true →
-        (aiurProfile kA).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -1350,7 +1350,7 @@ theorem twoKeyWeak_relativized_pcd_logged_bits_123
   have hcore := relativized_pcd_sound_logged_of_sim_load (R := R) hRel
     (simKnowledgeSoundAfterLoad_of_simLoad hS
       (B := fun b => (bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1)
-      (fun _ x => CertiFri.P3.TranscriptSim.transcriptLoad_le _ _ x) hSim)
+      (fun _ x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le _ _ x) hSim)
     hAcc TreeFails d hNotFails adv hQ root hW
   exact hcore.trans (twoKeyTightErr_sum_bits_123_weak hdecA hchkA hsA hdecV hchkV hsV hvA hvV
     children calls Q W)
@@ -1420,7 +1420,7 @@ theorem twoKeyWeak_relativized_all_valid_bits_123
     (M := 2 ^ 256) (by positivity) (fun _ => card_digest.ge) hRel
     (simKnowledgeSoundAfterLoad_of_simLoad hS
       (B := fun b => (bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1)
-      (fun _ x => CertiFri.P3.TranscriptSim.transcriptLoad_le _ _ x) hSim)
+      (fun _ x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le _ _ x) hSim)
     adv hQ root hW d
   have hcardCast : (1 : ℝ) / ((2 ^ 256 : ℕ) : ℝ) = 1 / (2 : ℝ) ^ 256 := by
     rw [Nat.cast_pow, Nat.cast_ofNat]
@@ -1917,7 +1917,7 @@ theorem prob_rom_treeFails_v6_le
   rwa [Nat.cast_pow, Nat.cast_ofNat] at h
 
 /-- **Closed `v7` ROM PCD soundness (`≤ min 1 (κ Q W) + 1 / 2 ^ 512`)** over any 512-bit answer
-family (in particular `fun _ => CertiFri.P3.Digest64` via `CertiFri.P3.card_digest64`). -/
+family (in particular `fun _ => Cryptix.CertiFRI.P3.Digest64` via `Cryptix.CertiFRI.P3.card_digest64`). -/
 theorem prob_rom_treeFails_v7_le
     {X : Type} {Y : X → Type} [DecidableEq X] [∀ x, Fintype (Y x)] [∀ x, Nonempty (Y x)]
     (hcard512 : ∀ x, 2 ^ 512 ≤ Fintype.card (Y x))
@@ -1951,20 +1951,20 @@ theorem prob_rom_treeFails_v7_le
   rwa [Nat.cast_pow, Nat.cast_ofNat] at h
 
 /-- **Closed `Digest64` specialization of `prob_rom_treeFails_v7_le`** using
-`CertiFri.P3.card_digest64` (`Fintype.card Digest64 = 2 ^ 512`). -/
+`Cryptix.CertiFRI.P3.card_digest64` (`Fintype.card Digest64 = 2 ^ 512`). -/
 theorem prob_rom_treeFails_digest64_le
     {X : Type} {Node K ι : Type} [DecidableEq X]
-    {setup : OracleComp (fun _ : X => CertiFri.P3.Digest64) K}
-    {R : RecSystem (fun _ : X => CertiFri.P3.Digest64) Node}
+    {setup : OracleComp (fun _ : X => Cryptix.CertiFRI.P3.Digest64) K}
+    {R : RecSystem (fun _ : X => Cryptix.CertiFRI.P3.Digest64) Node}
     {Leaf Holds : Node → Prop} {Witnessed : Node → List Node → Prop}
     {wt : ι → X → ℕ} {κ : ℕ → (ι → ℕ) → ℝ}
     (hRel : Relativized R)
     (hSim : SimKnowledgeSoundAfterLoad setup R.verifier R.Good wt κ)
     (hAcc : AcceptedSound R Leaf Holds Witnessed)
-    (TreeFails : (Log (fun _ : X => CertiFri.P3.Digest64) → Node → List Node) →
-      Node → ℕ → Log (fun _ : X => CertiFri.P3.Digest64) → Prop)
+    (TreeFails : (Log (fun _ : X => Cryptix.CertiFRI.P3.Digest64) → Node → List Node) →
+      Node → ℕ → Log (fun _ : X => Cryptix.CertiFRI.P3.Digest64) → Prop)
     (d : ℕ)
-    (hNotFails : ∀ (l : Log (fun _ : X => CertiFri.P3.Digest64)) (n₀ : Node),
+    (hNotFails : ∀ (l : Log (fun _ : X => Cryptix.CertiFRI.P3.Digest64)) (n₀ : Node),
       (∀ p n, p.length ≤ d → nodeAt (pruneLeaves Leaf R.children) l n₀ p = some n →
         RelativizedValid R l n) →
       (∀ l' n, RelativizedValid R l' n → Leaf n → Holds n) →
@@ -1972,7 +1972,7 @@ theorem prob_rom_treeFails_digest64_le
         Witnessed n (pruneLeaves Leaf R.children l' n)) →
       (∀ l' n, Leaf n → pruneLeaves Leaf R.children l' n = []) →
       ¬ TreeFails (pruneLeaves Leaf R.children) n₀ d l)
-    {A : Type} (adv : K → OracleComp (fun _ : X => CertiFri.P3.Digest64) A)
+    {A : Type} (adv : K → OracleComp (fun _ : X => Cryptix.CertiFRI.P3.Digest64) A)
     {Q : ℕ} (hQ : ∀ k, (adv k).QueryBound Q)
     (root : K × A → Node) {W : ι → ℕ} (hW : LoadBounded wt W A adv root) :
     prob (fun rl l' =>
@@ -1982,7 +1982,7 @@ theorem prob_rom_treeFails_digest64_le
       (resolveTree R d (fun r => root r.1)
         (experiment R.verifier (afterSetup setup adv) root)) [] ≤
       min 1 (κ Q W) + 1 / (2 : ℝ) ^ 512 :=
-  prob_rom_treeFails_v7_le (fun _ => CertiFri.P3.card_digest64.ge)
+  prob_rom_treeFails_v7_le (fun _ => Cryptix.CertiFRI.P3.card_digest64.ge)
     hRel hSim hAcc TreeFails d hNotFails adv hQ root hW
 
 /-- **Closed two-key `v6` weak-verifier 123-bit ROM PCD soundness** — zero `ValidTreeCallsLogged`
@@ -2058,7 +2058,7 @@ theorem twoKeyWeak_rom_treeFails_bits_123
   have hcore := prob_rom_treeFails_v6_le (R := R) hRel
     (simKnowledgeSoundAfterLoad_of_simLoad hS
       (B := fun b => (bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1)
-      (fun _ x => CertiFri.P3.TranscriptSim.transcriptLoad_le _ _ x) hSim)
+      (fun _ x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le _ _ x) hSim)
     hAcc TreeFails d hNotFails adv hQ root hW
   exact hcore.trans (add_le_add (twoKeyTightErr_sum_bits_123_weak hdecA hchkA hsA hdecV hchkV hsV
     hvA hvV children calls Q W) le_rfl)

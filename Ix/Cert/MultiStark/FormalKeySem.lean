@@ -1,6 +1,6 @@
 import Ix.Cert.MultiStark.FormalKey
 import Ix.Cert.MultiStark.KeyGraphSem
-import CertiFriProofs.P3.WireRoundTrip
+import CryptixProofs.CertiFRI.P3.WireRoundTrip
 
 /-! # The key graph refines the Aiur lowering (`KeyGraphRefinesLowering`)
 
@@ -28,8 +28,8 @@ traces, `FixedTables.fixedCheck` on `FixedTables.fixedTrace` of its template sys
 namespace Ix.Cert.MultiStark.FormalKey
 
 open Aiur Aiur.MultiStarkSpec
-open CertiFri.Stark CertiFri.Stark.Model
-open CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark.KeyGraph
 
 /-- The value of a lowered expression under `embed` on a row valuation. -/

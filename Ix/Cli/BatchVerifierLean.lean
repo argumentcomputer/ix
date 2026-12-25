@@ -37,12 +37,12 @@ and the pinned recursive entry index, independently of the Rust report. -/
 def deriveWideKey (zk : Bool) (key : ByteArray) : Option (ByteArray × Nat) := do
   let entry := Ix.Cert.ProgramBridge.recursionEntryIndex
   let digest ← if zk then do
-      let k ← CertiFri.P3.Wire.decodeZkKey key
+      let k ← Cryptix.CertiFRI.P3.Wire.decodeZkKey key
       pure (Ix.Cert.ProgramBridge.outerZkShrinkerVkDigest k entry)
     else do
-      let k ← CertiFri.P3.Wire.decodeKey key
+      let k ← Cryptix.CertiFRI.P3.Wire.decodeKey key
       pure (Ix.Cert.ProgramBridge.outerShrinkerVkDigest k entry)
-  return (⟨(CertiFri.P3.Wire.encDigest digest).toArray⟩, entry)
+  return (⟨(Cryptix.CertiFRI.P3.Wire.encDigest digest).toArray⟩, entry)
 
 private def toOuterTiling2Spec (s : Ix.Cli.BatchVerifier.OuterTiling2ClaimSpec) :
     Ix.Cert.MultiStark.OuterCompact.Tiling2ClaimSpec :=

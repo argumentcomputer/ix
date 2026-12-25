@@ -1,6 +1,6 @@
 import Ix.Cert.MultiStark.OuterZkChecks
-import CertiFriProofs.P3.ZkKeyChecksCompact
-import CertiFriProofs.P3.BitsDischarge
+import CryptixProofs.CertiFRI.P3.ZkKeyChecksCompact
+import CryptixProofs.CertiFRI.P3.BitsDischarge
 
 /-! # Soundness of the hiding outer STARK `ix verify` accepts (`Ix.Cert.MultiStark.OuterZkSound`)
 
@@ -25,10 +25,10 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.OuterCompact
 
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.P3.ZkKeyChecksSound VerifyBytesZkSingleImported
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3.ZkKeyChecksSound VerifyBytesZkSingleImported
   VerifyBytesZkSingleKeyed VerifyBytesZkKeyed CompactZkTransfer
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open Encoding ByteOracle ByteLink ByteLinkHybrid CertiFri.P3.Wire GoldilocksExt3
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Encoding ByteOracle ByteLink ByteLinkHybrid Cryptix.CertiFRI.P3.Wire GoldilocksExt3
 
 /-- **The statement of a hiding outer key** `k` with system `sys` and fixed traces `T`: the
 conclusion of CertiFRI's
@@ -85,12 +85,12 @@ theorem outerVerify_zk_sound {profile : String} {key claims proof fixed : ByteAr
 
 /-! ## Classical Bit-Level Corollaries (`123.7` bits and `123` bits in total byte-level work) -/
 
-private theorem maxLogHeight_le_of_forall_zk {dims : List CertiFri.Dimensions} {M : ℕ}
-    (h : ∀ d ∈ dims, d.logHeight ≤ M) : CertiFri.Merkle.maxLogHeight dims ≤ M := by
+private theorem maxLogHeight_le_of_forall_zk {dims : List Cryptix.CertiFRI.Dimensions} {M : ℕ}
+    (h : ∀ d ∈ dims, d.logHeight ≤ M) : Cryptix.CertiFRI.Merkle.maxLogHeight dims ≤ M := by
   induction dims with
   | nil => exact Nat.zero_le _
   | cons d ds ih =>
-    simp only [CertiFri.Merkle.maxLogHeight, Nat.max_le]
+    simp only [Cryptix.CertiFRI.Merkle.maxLogHeight, Nat.max_le]
     exact ⟨h d (by simp), ih fun x hx => h x (by simp [hx])⟩
 
 /-- Under `fixedTraceOkZk sys T = true` over Goldilocks (`twoAdicity = 32`), the salted
@@ -99,10 +99,10 @@ theorem fixedRootQueriesZk_le_of_fixedTraceOkZk {sys : System Goldilocks Digest}
     {T : FixedTrace Goldilocks} (hT : fixedTraceOkZk sys T = true) :
     fixedRootQueriesZk starkModel sys T ≤ 2 ^ 34 := by
   have hdepth :
-      CertiFri.Merkle.maxLogHeight (CertiFri.Merkle.dimsOf (fixedMatsZk starkModel sys T)).toList ≤
+      Cryptix.CertiFRI.Merkle.maxLogHeight (Cryptix.CertiFRI.Merkle.dimsOf (fixedMatsZk starkModel sys T)).toList ≤
         32 := by
     refine maxLogHeight_le_of_forall_zk fun d hd => ?_
-    simp only [CertiFri.Merkle.dimsOf, List.mem_map] at hd
+    simp only [Cryptix.CertiFRI.Merkle.dimsOf, List.mem_map] at hd
     obtain ⟨mat, hmat, rfl⟩ := hd
     simp only [fixedMatsZk, List.mem_filterMap, List.mem_range] at hmat
     obtain ⟨ci, -, hci⟩ := hmat

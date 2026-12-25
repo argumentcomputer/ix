@@ -27,17 +27,17 @@ open MultiStarkSource.Aggregate (W)
 
 /-! ## The CertiFRI hashes of the two sides -/
 
-theorem v6Hasher_compress (a b : CertiFri.P3.Digest) :
-    WireBridge.v6Hasher.compress a b = CertiFri.P3.Blake3Domain.merkleCompress.hashPair a b := by
-  apply CertiFri.P3.DomainSep.digest_toBytes_injective
+theorem v6Hasher_compress (a b : Cryptix.CertiFRI.P3.Digest) :
+    WireBridge.v6Hasher.compress a b = Cryptix.CertiFRI.P3.Blake3Domain.merkleCompress.hashPair a b := by
+  apply Cryptix.CertiFRI.P3.DomainSep.digest_toBytes_injective
   rw [Ix.Cert.MultiStark.baseHasherSep_compress_eq_pure,
     Ix.Cert.MultiStark.blake3Domain_hashPair_eq_pure]
   rfl
 
-theorem v6Hasher_hashRows (row : Array CertiFri.P3.Goldilocks) :
+theorem v6Hasher_hashRows (row : Array Cryptix.CertiFRI.P3.Goldilocks) :
     WireBridge.v6Hasher.hashRows row =
-      CertiFri.P3.Blake3Domain.merkleLeaf.hash (CertiFri.P3.Hashers.rowBytes row) := by
-  apply CertiFri.P3.DomainSep.digest_toBytes_injective
+      Cryptix.CertiFRI.P3.Blake3Domain.merkleLeaf.hash (Cryptix.CertiFRI.P3.Hashers.rowBytes row) := by
+  apply Cryptix.CertiFRI.P3.DomainSep.digest_toBytes_injective
   rw [Ix.Cert.MultiStark.baseHasherSep_hashRows_eq_pure,
     Ix.Cert.MultiStark.blake3Domain_deriveKey_hash_eq_pure _ _ rfl]
   rfl
@@ -221,7 +221,7 @@ where
 /-! ## `Pcs::leaf_hash_at` -/
 
 
-theorem lrel_of_map {xs : List U64Bytes} {gs : List CertiFri.P3.Goldilocks}
+theorem lrel_of_map {xs : List U64Bytes} {gs : List Cryptix.CertiFRI.P3.Goldilocks}
     (ok : ∀ x ∈ xs, U64Ok x) (e : gs.map (·.val) = xs.map wordU) :
     WireBridge.LRel WireBridge.WRel xs gs := by
   induction xs generalizing gs with

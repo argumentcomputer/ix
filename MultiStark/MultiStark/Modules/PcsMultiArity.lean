@@ -297,7 +297,7 @@ module Pcs {
       }
     }
 
-  -- Canonical FRI fold schedule loop (`CertiFri.foldScheduleFrom`): folds strictly descending
+  -- Canonical FRI fold schedule loop (`Cryptix.CertiFRI.foldScheduleFrom`): folds strictly descending
   -- pending heights from `h` down to `lfh` under per-round cap `mla`.
   fn fold_schedule_from(lfh: Field, mla: Field, h: Field, pending: Lists::List<Field>)
         -> Lists::List<Field> {
@@ -323,7 +323,7 @@ module Pcs {
       }
     }
 
-  -- Canonical FRI fold schedule (`CertiFri.foldSchedule`): derives the unique per-round
+  -- Canonical FRI fold schedule (`Cryptix.CertiFRI.foldSchedule`): derives the unique per-round
   -- log-arity list from strictly descending `hs`, final height `lfh`, and cap `mla`.
   fn fold_schedule(hs: Lists::List<Field>, lfh: Field, mla: Field) -> Lists::List<Field> {
       match (*(hs)) {

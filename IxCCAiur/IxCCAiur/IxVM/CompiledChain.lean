@@ -61,12 +61,12 @@ set_option autoImplicit false
 namespace IxCCAiur.IxVM.CompiledChain
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open CertiFri CertiFri.P3
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.TranscriptSim CertiFri.P3.TightBound
-open CertiFri.Stark (System Profile)
-open CertiFri.P3.Wire (Key decodeKey encodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.Stark (System Profile)
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey)
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.ProgramBridge
@@ -916,7 +916,7 @@ theorem memoFacts_of_fieldPlainBase_withCap {rowCap : Nat}
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
     {Pub : Type} {argsOf : Pub → List (SourceValue Fp)} {wordsOf : Pub → List Fp}
     (L : ProgramLink source entry key sys T idx argsOf wordsOf)
-    {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     {p : Pub}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hmsg : Pinned.messagesOk key pre.headers.size pre.messages = true)
@@ -924,8 +924,8 @@ theorem memoFacts_of_fieldPlainBase_withCap {rowCap : Nat}
     (hheights : ∀ q ∈ shardPairs pre, (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
     (htwo : ∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks))
-    (hlk : CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63)
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks))
+    (hlk : Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63)
     (hclaims : batchClaimsFp pre = [claimFpOf idx (wordsOf p)]) :
     ∃ (rom : Aiur.WidthROM Fp) (rows : List (Aiur.Circuit.WeightedRow Fp)),
       rom.Valid ∧ rom.entries.length ≤ rowCap ∧ rows.length ≤ rowCap ∧ rowCap ≤ 2 ^ 39 ∧
@@ -990,7 +990,7 @@ theorem evalFnBoundedCells_of_fieldPlainBase_withCap {rowCap : Nat}
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
     {Pub : Type} {argsOf : Pub → List (SourceValue Fp)} {wordsOf : Pub → List Fp}
     (L : ProgramLink source entry key sys T idx argsOf wordsOf)
-    {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     {p : Pub}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hmsg : Pinned.messagesOk key pre.headers.size pre.messages = true)
@@ -998,8 +998,8 @@ theorem evalFnBoundedCells_of_fieldPlainBase_withCap {rowCap : Nat}
     (hheights : ∀ q ∈ shardPairs pre, (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
     (htwo : ∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks))
-    (hlk : CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63)
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks))
+    (hlk : Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63)
     (hclaims : batchClaimsFp pre = [claimFpOf idx (wordsOf p)]) :
     ∃ (rom : Aiur.WidthROM Fp) (rows : List (Aiur.Circuit.WeightedRow Fp))
       (value : SourceValue Fp) (heap : Heap Fp),
@@ -1034,7 +1034,7 @@ theorem evalFnBoundedCells_of_fieldPlainBase
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
     {Pub : Type} {argsOf : Pub → List (SourceValue Fp)} {wordsOf : Pub → List Fp}
     (L : ProgramLink source entry key sys T idx argsOf wordsOf)
-    {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     {p : Pub}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hmsg : Pinned.messagesOk key pre.headers.size pre.messages = true)
@@ -1042,8 +1042,8 @@ theorem evalFnBoundedCells_of_fieldPlainBase
     (hheights : ∀ q ∈ shardPairs pre, (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
     (htwo : ∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks))
-    (hlk : CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63)
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks))
+    (hlk : Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63)
     (hclaims : batchClaimsFp pre = [claimFpOf idx (wordsOf p)]) :
     ∃ (rom : Aiur.WidthROM Fp) (rows : List (Aiur.Circuit.WeightedRow Fp))
       (value : SourceValue Fp) (heap : Heap Fp),
@@ -1305,8 +1305,8 @@ private theorem facts_of_accepted_batch_withCap {rowCap : Nat} {key : Key}
       (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
     (∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
-    CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63 ∧
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
+    Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63 ∧
     (∀ idx dd, ClaimsFor idx dd o.1 → batchClaimsFp pre = [claimFp idx dd]) := by
   have hsys : ∀ d, (keyWith key d).toPinnedSystem = some (sys.withFixedCommit d) :=
     VerifyBytesPinnedImported.toPinnedSystem_keyWith hks hroot
@@ -1322,7 +1322,7 @@ private theorem facts_of_accepted_batch_withCap {rowCap : Nat} {key : Key}
   simp only [Pinned.batchPolicyOkWithCap, hm, hb, Bool.and_eq_true] at hpol
   obtain ⟨⟨hmsg, hrows⟩, -⟩ := hpol
   simp only [Profile.pinnedBatchCheckOf, Profile.pinnedPreambleChecks, Bool.and_eq_true] at hchk
-  obtain ⟨-, -, hlk⟩ := CertiFri.Stark.Admissible.rowBudgetOk_spec hchk.1.2
+  obtain ⟨-, -, hlk⟩ := Cryptix.CertiFRI.Stark.Admissible.rowBudgetOk_spec hchk.1.2
   have hbs : Pinned.pinnedBuild key = some sys := by
     unfold Key.toPinnedSystem at hks
     split at hks
@@ -1357,8 +1357,8 @@ private theorem facts_of_accepted_batch {key : Key} {sys : System Goldilocks Dig
       (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
     (∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
-    CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63 ∧
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
+    Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63 ∧
     (∀ idx dd, ClaimsFor idx dd o.1 → batchClaimsFp pre = [claimFp idx dd]) := by
   have hsys : ∀ d, (keyWith key d).toPinnedSystem = some (sys.withFixedCommit d) :=
     VerifyBytesPinnedImported.toPinnedSystem_keyWith hks hroot
@@ -1374,7 +1374,7 @@ private theorem facts_of_accepted_batch {key : Key} {sys : System Goldilocks Dig
   simp only [Pinned.batchPolicyOk, hm, hb, Bool.and_eq_true] at hpol
   obtain ⟨⟨hmsg, hrows⟩, -⟩ := hpol
   simp only [Profile.pinnedBatchCheckOf, Profile.pinnedPreambleChecks, Bool.and_eq_true] at hchk
-  obtain ⟨-, -, hlk⟩ := CertiFri.Stark.Admissible.rowBudgetOk_spec hchk.1.2
+  obtain ⟨-, -, hlk⟩ := Cryptix.CertiFRI.Stark.Admissible.rowBudgetOk_spec hchk.1.2
   have hbs : Pinned.pinnedBuild key = some sys := by
     unfold Key.toPinnedSystem at hks
     split at hks
@@ -1443,7 +1443,7 @@ private theorem programLink_of_cert_exact
     (R : RootFactsOf cert (Ix.Cert.MultiStark.FormalKey.callableIndexOf (certBytecodeOf cert ex))
       entryIdx argsOf (fun d => List.ofFn d)) :
     let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
-    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
       ∃ L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d),
         L.result = R.result ∧
         (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source entry i) = ⟨id, cert⟩ := by
@@ -1504,8 +1504,8 @@ theorem compiledIxVMConclusion_of_fieldPlainBase_bounded_withCap (V : Type w) [I
     (L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d))
     (hProg : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry argsOf L.cert)
     (hUnit : L.result = .tuple [])
-    {B : CertiFri.Stark.BatchBounds}
-    {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest} {d : Digest8}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds}
+    {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} {d : Digest8}
     (hS : BatchStatementHoldsFieldPlainBase
       GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hm : Pinned.messagesOk key pre.headers.size pre.messages = true)
@@ -1514,8 +1514,8 @@ theorem compiledIxVMConclusion_of_fieldPlainBase_bounded_withCap (V : Type w) [I
       (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ (q.2.1.logDegrees.getD q.2.2.2 0) = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
     (ht : ∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity Goldilocks)
-    (hl : CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys pre + 1 < 2 ^ 63)
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity Goldilocks)
+    (hl : Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys pre + 1 < 2 ^ 63)
     (hc : batchClaimsFp pre = [claimFp entryIdx d]) :
     IxVMCompiledConclusion V d := by
   obtain ⟨rom, rows, value, heap, hvalid, hromLen, hrowsLen, _, _, hevalB, hrep, hcells, hromValid⟩ :=
@@ -1611,7 +1611,7 @@ theorem compiled_ixvm_package_args_single_run_soundness_bounded_withCap
   have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw)
       (by simpa [Pinned.templateKey_eq] using hckT)
-  have hfixedOk : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixedOk : sys.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   refine ⟨hfacts, hclaimLen, himported, verifyM, hcomp, fun A adv Q W hQ hW out => ?_⟩
   refine le_min (prob_le_one _ _ _) ?_
   refine (prob_mono (fun r l hE => ?_) _ _).trans (hbound A adv Q W hQ hW out)
@@ -1698,7 +1698,7 @@ theorem compiled_ixvm_package_args_two_run_soundness_bounded_withCap
   have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw)
       (by simpa [Pinned.templateKey_eq] using hckT)
-  have hfixedOk : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixedOk : sys.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   refine ⟨hfacts, hclaimLen, himported, verifyM, hcomp, fun A adv Q W hQ hW outB outA => ?_⟩
   refine (prob_mono (fun out l hE => ?_) _ _).trans
     (prob_twoBatch_le hcomp.queryBound hdecK (Pinned.aiurProfile key).verifyBytesPinnedOf
@@ -1743,8 +1743,8 @@ theorem compiledIxVMConclusion_of_fieldPlainBase_bounded (V : Type w) [Ix.Kernel
     (L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d))
     (hProg : VerifiedIxVMProgramBoundedArgs source entry argsOf L.cert)
     (hUnit : L.result = .tuple [])
-    {B : CertiFri.Stark.BatchBounds}
-    {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest} {d : Digest8}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds}
+    {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} {d : Digest8}
     (hS : BatchStatementHoldsFieldPlainBase
       GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hm : Pinned.messagesOk key pre.headers.size pre.messages = true)
@@ -1753,8 +1753,8 @@ theorem compiledIxVMConclusion_of_fieldPlainBase_bounded (V : Type w) [Ix.Kernel
       (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ (q.2.1.logDegrees.getD q.2.2.2 0) = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
     (ht : ∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity Goldilocks)
-    (hl : CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys pre + 1 < 2 ^ 63)
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity Goldilocks)
+    (hl : Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys pre + 1 < 2 ^ 63)
     (hc : batchClaimsFp pre = [claimFp entryIdx d]) :
     IxVMCompiledConclusion V d := by
   obtain ⟨rom, rows, value, heap, hvalid, hromLen, hrowsLen, _, hevalB, hrep, hcells, hromValid⟩ :=
@@ -1772,22 +1772,22 @@ theorem compiledIxVMConclusion_of_fieldPlainBase_bounded (V : Type w) [Ix.Kernel
 theorem compiledIxVMConclusion_of_fieldPlainBase (V : Type w) [Ix.Kernel.SetTheory V]
     {source : Generic.Source Fp} {entry : String}
     (hProg : VerifiedIxVMProgram source entry)
-    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
-    {T : CertiFri.Exec.Stark.FixedTrace Goldilocks} {entryIdx : Nat}
+    {key : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
+    {T : Cryptix.CertiFRI.Exec.Stark.FixedTrace Goldilocks} {entryIdx : Nat}
     (L : ProgramLink source entry key sys T entryIdx (fun d => [digest8Value d]) (fun d => List.ofFn d))
     (hUnit : L.result = .tuple [])
-    {B : CertiFri.Stark.BatchBounds}
-    {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest} {d : Digest8}
-    (hS : CertiFri.Exec.Stark.BatchStatementHoldsFieldPlainBase
-      CertiFri.P3.GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
+    {B : Cryptix.CertiFRI.Stark.BatchBounds}
+    {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} {d : Digest8}
+    (hS : Cryptix.CertiFRI.Exec.Stark.BatchStatementHoldsFieldPlainBase
+      Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hm : Pinned.messagesOk key pre.headers.size pre.messages = true)
     (hr : Pinned.batchRowsOk key pre = true)
-    (hh : ∀ q ∈ CertiFri.Exec.Stark.shardPairs pre,
+    (hh : ∀ q ∈ Cryptix.CertiFRI.Exec.Stark.shardPairs pre,
       (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ (q.2.1.logDegrees.getD q.2.2.2 0) = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
-    (ht : ∀ q ∈ CertiFri.Exec.Stark.shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity Goldilocks)
-    (hl : CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys pre + 1 < 2 ^ 63)
+    (ht : ∀ q ∈ Cryptix.CertiFRI.Exec.Stark.shardPairs pre,
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity Goldilocks)
+    (hl : Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys pre + 1 < 2 ^ 63)
     (hc : batchClaimsFp pre = [claimFp entryIdx d]) :
     IxVMCompiledConclusion V d :=
   compiledIxVMConclusion_of_fieldPlainBase_bounded V L (hProg.toBounded L.cert) hUnit
@@ -1874,7 +1874,7 @@ theorem compiled_ixvm_package_args_single_run_soundness_bounded (V : Type w) [Ix
   have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw)
       (by simpa [Pinned.templateKey_eq] using hckT)
-  have hfixedOk : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixedOk : sys.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   refine ⟨hfacts, hclaimLen, himported, verifyM, hcomp, fun A adv Q W hQ hW out => ?_⟩
   refine le_min (prob_le_one _ _ _) ?_
   refine (prob_mono (fun r l hE => ?_) _ _).trans (hbound A adv Q W hQ hW out)
@@ -1958,7 +1958,7 @@ theorem compiled_ixvm_package_args_two_run_soundness_bounded (V : Type w) [Ix.Ke
   have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw)
       (by simpa [Pinned.templateKey_eq] using hckT)
-  have hfixedOk : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixedOk : sys.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   refine ⟨hfacts, hclaimLen, himported, verifyM, hcomp, fun A adv Q W hQ hW outB outA => ?_⟩
   refine (prob_mono (fun out l hE => ?_) _ _).trans
     (prob_twoBatch_le hcomp.queryBound hdecK (Pinned.aiurProfile key).verifyBytesPinnedOf
@@ -2131,7 +2131,7 @@ theorem compiled_ixvm_package_single_run_soundness (V : Type w) [Ix.Kernel.SetTh
     {id : String → Except String Nat}
     {cert : CompiledCertOf source entry id}
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
-    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {key : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
     {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
     (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
     (hex : source.exportExecution [entry] = .ok ex)
@@ -2145,7 +2145,7 @@ theorem compiled_ixvm_package_single_run_soundness (V : Type w) [Ix.Kernel.SetTh
     (hroot : rootChecksOfB cert [8] (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
     (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
       pinnedPkgDigest pinnedVkDigest = true)
-    (hT : CertiFri.Exec.Stark.fixedTraceOk sys
+    (hT : Cryptix.CertiFRI.Exec.Stark.fixedTraceOk sys
       (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables) = true)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
@@ -3620,7 +3620,7 @@ theorem compiled_ixvm_package_args_single_run_soundness_bounded_withCap_fromExpo
   have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw)
       (by simpa [Pinned.templateKey_eq] using hckT)
-  have hfixedOk : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixedOk : sys.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   refine ⟨hfacts, hclaimLen, himported, verifyM, hcomp, fun A adv Q W hQ hW out => ?_⟩
   refine le_min (prob_le_one _ _ _) ?_
   refine (prob_mono (fun r l hE => ?_) _ _).trans (hbound A adv Q W hQ hW out)
@@ -3704,7 +3704,7 @@ theorem compiled_ixvm_package_args_two_run_soundness_bounded_withCap_fromExport_
   have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw)
       (by simpa [Pinned.templateKey_eq] using hckT)
-  have hfixedOk : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixedOk : sys.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   refine ⟨hfacts, hclaimLen, himported, verifyM, hcomp, fun A adv Q W hQ hW outB outA => ?_⟩
   refine (prob_mono (fun out l hE => ?_) _ _).trans
     (prob_twoBatch_le hcomp.queryBound hdecK (Pinned.aiurProfile key).verifyBytesPinnedOf

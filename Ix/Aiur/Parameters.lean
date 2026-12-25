@@ -273,7 +273,7 @@ shrinker writes its outer proof as one unpinned shard (verified by CertiFRI's co
 verifiers); the pinned form this flag describes is read only by
 `Ix.Cert.MultiStark.Ep1PureVerifier`.
 Verified against Rust by `crates/stark-shrinker/tests/param_mirror.rs` and bridged to
-`CertiFri.FriParams` by `rfl` in `Ix/Cert/Security/ParamBridge.lean`.
+`Cryptix.CertiFRI.FriParams` by `rfl` in `Ix/Cert/Security/ParamBridge.lean`.
 Anonymous constructor syntax `⟨...⟩` is used intentionally so `aiur`'s `lean_mirror_matches`
 continues to see unique `field := value` assignments for `defaultCommitmentParameters` and
 `defaultFriParameters`. -/
@@ -415,7 +415,7 @@ theorems are stated for, and every runtime key floor requires one of them as wel
   - **Terminal unpinned one-shard hops (`meetsEp1UnpinnedProvedPreset` / `meetsEp1ProvedPreset`):**
     all three shipped profiles (`compact400KBBalanced` `L = 8`, `compact400KBFast` `L = 8`,
     `ultraCompact400KBZk` `L = 10`; `Ix.Cert.Security.ParamBridge.ep1*_toCertiFriParams_eq`).
-  - **Stage-1 pinned keys (`meetsEp1PinnedProvedPreset`, `CertiFri.Stark.Preset.pinned = true`):**
+  - **Stage-1 pinned keys (`meetsEp1PinnedProvedPreset`, `Cryptix.CertiFRI.Stark.Preset.pinned = true`):**
     ONLY `compact400KBBalanced` `(4, 8, 3, 58, 0, 28)` (`L = 8`, `C(8,2) = 28`) and
     `ultraCompact400KBZk` `(4, 8, 3, 55, 0, 30)` (`L = 10`, `C(10,2) = 45`). Explicitly
     excludes `compact400KBFast` `(4, 8, 3, 62, 0, 24)` (`Preset.pinned .fast = false`),
@@ -452,7 +452,7 @@ def meetsEp1UnpinnedProvedPreset (commitment : CommitmentParameters) (fri : FriP
     isEp1Profile ep1FastLb5CommitmentParameters ep1FastLb5FriParameters commitment fri ||
     isEp1Profile ep1CompactLb5CommitmentParameters ep1CompactLb5FriParameters commitment fri
 
-/-- The Endpoint 1 presets for **stage-1 pinned** keys (`CertiFri.Stark.Preset.pinned = true`),
+/-- The Endpoint 1 presets for **stage-1 pinned** keys (`Cryptix.CertiFRI.Stark.Preset.pinned = true`),
 matching Rust `stark_key::security::EP1_PINNED_PRESETS`: ONLY `balanced` `(4, 8, 3, 58, 0, 28)`
 (`L = 8`) and `compact`/`ultraZk` `(4, 8, 3, 55, 0, 30)` (`L = 10`). Explicitly rejects
 `ep1Fast` `(4, 8, 3, 62, 0, 24)` (`Preset.pinned .fast = false`). -/
@@ -467,12 +467,12 @@ def meetsEp1ProvedPreset (commitment : CommitmentParameters) (fri : FriParameter
   meetsEp1UnpinnedProvedPreset commitment fri
 
 /-- A parameter set covered by a CertiFRI **stage-1 pinned** soundness theorem
-(`CertiFri.Stark.Preset.pinned = true`): inner binary (`L = 5`) or pinned Endpoint 1
+(`Cryptix.CertiFRI.Stark.Preset.pinned = true`): inner binary (`L = 5`) or pinned Endpoint 1
 (`balanced` `L = 8`, `compact`/`ultraZk` `L = 10`). Explicitly rejects pinned `ep1Fast`. -/
 def meetsPinnedProvedPreset (commitment : CommitmentParameters) (fri : FriParameters) : Bool :=
   meetsInnerProvedPreset commitment fri || meetsEp1PinnedProvedPreset commitment fri
 
-/-- Exact CertiFRI Johnson list bound `L` (`CertiFri.Stark.Preset.listBound`) for a **stage-1
+/-- Exact CertiFRI Johnson list bound `L` (`Cryptix.CertiFRI.Stark.Preset.listBound`) for a **stage-1
 pinned** Protocol `v6` parameter set (`stage_1_pinning = 1`), matching Rust
 `stark_key::admission::list_size_for_params(..., true)`:
 - inner binary proved preset (`lb = 2, lfp = 0, mla = 1, q ≥ 128, cpow ≤ 32, qpow = 20`) → `some 5`;

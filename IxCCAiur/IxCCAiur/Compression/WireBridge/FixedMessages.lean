@@ -13,7 +13,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open MultiStark.FixedIxvmKey (FlatIxvmTables)
 
 /-- Scan the remaining circuit rows as in `system_rom_widths_fixed`. The

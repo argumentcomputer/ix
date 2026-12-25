@@ -58,9 +58,9 @@ namespace EmitIxvmCChainCerts
 open System (FilePath)
 open IxCC IxCC.AiurBackend
 open Aiur.MultiStarkSpec
-open CertiFri.Stark
-open CertiFri.P3
-open CertiFri.P3.Wire
+open Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark
 open Ix.Cert.ProgramBridge
 open Ix.Cert.ProgramBridge.CircuitCert
@@ -227,7 +227,7 @@ private def fmtNode : Node Goldilocks → String
   | .mul a b => s!"NU {a} {b}"
   | .neg a => s!"NG {a}"
 
-private def fmtLookup (lk : CertiFri.Stark.Lookup) : String :=
+private def fmtLookup (lk : Cryptix.CertiFRI.Stark.Lookup) : String :=
   let args := joinComma (lk.args.map toString)
   s!"⟨{lk.multiplicity}, #[{args}]⟩"
 
@@ -360,7 +360,7 @@ private def circuitShardHeader : String :=
 
 set_option autoImplicit false
 
-open CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Aiur.MultiStarkSpec
 open Ix.Cert.MultiStark
 open Ix.Cert.ProgramBridge.CircuitCert
@@ -563,7 +563,7 @@ private def emitCircuitShards (outDir : FilePath) (key : Key) (inputs : List (Ci
   allLines := allLines.push "set_option autoImplicit false"
   allLines := allLines.push ""
   allLines := allLines.push "namespace IxvmCChainCerts.Circuits.All"
-  allLines := allLines.push "open CertiFri.P3 CertiFri.P3.Wire Aiur.MultiStarkSpec Ix.Cert.MultiStark"
+  allLines := allLines.push "open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Aiur.MultiStarkSpec Ix.Cert.MultiStark"
   allLines := allLines.push "open Refine.EndToEnd.CompileChainCerts"
   allLines := allLines.push ""
   -- Blocked contiguous lists (depth ≤ 64 per block, exact 0..emitCount-1 order!).
@@ -903,7 +903,7 @@ private def emitTopAll (outDir : FilePath) (vkDigestHex : String) (fullCircuits 
     "",
     "namespace IxvmCChainCerts.All",
     "",
-    "open CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire",
+    "open Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire",
     "open Aiur.MultiStarkSpec",
     "open Ix.Cert.MultiStark",
     "open Ix.Cert.ProgramBridge",
@@ -983,21 +983,21 @@ private def emitTopAll (outDir : FilePath) (vkDigestHex : String) (fullCircuits 
       "    KeyDigestHook (encodeKey ixvmCKey) pinnedVkDigest ∧",
       "    verifyTimeKeyOnlyCheck ConsumerKeyCheck.ixvmClaimLength (encodeKey ixvmCKey) = true ∧",
       "    let prof := Ix.Cert.MultiStark.Pinned.aiurProfile ixvmCKey",
-      "    let N := CertiFri.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards",
-      "    let NT := CertiFri.Exec.Stark.fixedRootQueries GoldilocksExt3.starkModel sys T",
+      "    let N := Cryptix.CertiFRI.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards",
+      "    let NT := Cryptix.CertiFRI.Exec.Stark.fixedRootQueries GoldilocksExt3.starkModel sys T",
       "    ∃ verifyM,",
-      "      CertiFri.P3.ByteLink.ComputesByteVerifier (CertiFri.P3.ByteLinkPinnedFixed.fixedCheckOf prof ixvmCKey sys T) (NT + N) verifyM ∧",
-      "      ∀ (A : Type) (adv : ByteArray → CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A) (Q W : ℕ),",
+      "      Cryptix.CertiFRI.P3.ByteLink.ComputesByteVerifier (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.fixedCheckOf prof ixvmCKey sys T) (NT + N) verifyM ∧",
+      "      ∀ (A : Type) (adv : ByteArray → Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.P3.ByteOracle.ByteAns A) (Q W : ℕ),",
       "        (∀ vk, (adv vk).QueryBound Q) →",
-      "        (∀ vk, (adv vk).QueryCost (CertiFri.P3.TranscriptSim.transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →",
+      "        (∀ vk, (adv vk).QueryCost (Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →",
       "        ∀ out : A → ByteArray × ByteArray × ByteArray,",
       "          let work : ℝ := (((NT + Q) + (NT + N) + W : ℕ) : ℝ)",
-      "          let p := CertiFri.Oracle.OracleComp.prob (fun r l =>",
+      "          let p := Cryptix.CertiFRI.Oracle.OracleComp.prob (fun r l =>",
       "              IxCCAiur.IxVM.CompiledChain.AcceptedBatchInWithCap (2 ^ 39) ixvmCKey l r.1.1 (out r.1.2) ∧",
       "              ∃ d : Ix.Cert.IxVMBridge.Digest8, Ix.Cert.IxVMBridge.ClaimsFor 0 d (out r.1.2).1 ∧",
       "                ¬ Refine.EndToEnd.CompiledIxVMAggrE2E.IxVMVSetFullLeafConclusion hΩ d)",
-      "            (CertiFri.P3.ByteLink.byteExperiment verifyM (CertiFri.P3.ByteLinkPinnedFixed.keyedAdversary ixvmCKey sys T adv)",
-      "              fun p => (p.1, CertiFri.P3.ByteLinkPinned.pinnedBatchOf (out p.2).2.2)) []",
+      "            (Cryptix.CertiFRI.P3.ByteLink.byteExperiment verifyM (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyedAdversary ixvmCKey sys T adv)",
+      "              fun p => (p.1, Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf (out p.2).2.2)) []",
       "          p ≤ work / 2 ^ 124 ∧",
       "          (work ≤ 2 ^ 60 → p ≤ 1 / (2 : ℝ) ^ 64) ∧",
       "          (work ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 44) :=",
@@ -1041,17 +1041,17 @@ private def emitTopAll (outDir : FilePath) (vkDigestHex : String) (fullCircuits 
       "    KeyDigestHook (encodeKey ixvmCKey) pinnedVkDigest ∧",
       "    verifyTimeKeyOnlyCheck ConsumerKeyCheck.ixvmClaimLength (encodeKey ixvmCKey) = true ∧",
       "    let prof := Ix.Cert.MultiStark.Pinned.aiurProfile ixvmCKey",
-      "    let N := CertiFri.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards",
-      "    let NT := CertiFri.Exec.Stark.fixedRootQueries GoldilocksExt3.starkModel sys T",
+      "    let N := Cryptix.CertiFRI.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries prof.bounds.shards",
+      "    let NT := Cryptix.CertiFRI.Exec.Stark.fixedRootQueries GoldilocksExt3.starkModel sys T",
       "    ∃ verifyM,",
-      "      CertiFri.P3.ByteLink.ComputesByteVerifier (CertiFri.P3.ByteLinkPinnedFixed.fixedCheckOf prof ixvmCKey sys T) (NT + N) verifyM ∧",
-      "      ∀ (A : Type) (adv : ByteArray → CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A) (Q W : ℕ),",
+      "      Cryptix.CertiFRI.P3.ByteLink.ComputesByteVerifier (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.fixedCheckOf prof ixvmCKey sys T) (NT + N) verifyM ∧",
+      "      ∀ (A : Type) (adv : ByteArray → Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.P3.ByteOracle.ByteAns A) (Q W : ℕ),",
       "        (∀ vk, (adv vk).QueryBound Q) →",
-      "        (∀ vk, (adv vk).QueryCost (CertiFri.P3.TranscriptSim.transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →",
+      "        (∀ vk, (adv vk).QueryCost (Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad .v6Batch (prof.bounds.shards + 1)) W) →",
       "        ∀ outB outA : A → ByteArray × ByteArray × ByteArray,",
       "          let work2 : ℝ := (((NT + (Q + (NT + N))) + (NT + N) +",
       "            (W + (NT + N) * (prof.bounds.shards + 1)) : ℕ) : ℝ)",
-      "          let p := CertiFri.Oracle.OracleComp.prob (fun out l =>",
+      "          let p := Cryptix.CertiFRI.Oracle.OracleComp.prob (fun out l =>",
       "              IxCCAiur.IxVM.CompiledChain.AcceptedBatchInWithCap (2 ^ 39) ixvmCKey l out.1.1 (outB out.1.2.1) ∧",
       "              IxCCAiur.IxVM.CompiledChain.AcceptedBatchInWithCap (2 ^ 39) ixvmCKey l out.1.1 (outA out.1.2.1) ∧",
       "              ∃ dB dA : Ix.Cert.IxVMBridge.Digest8,",
@@ -1162,7 +1162,7 @@ def run (args : List String) : IO UInt32 := do
       let vkHex := (Ixon.Address.blake3Pure vkBytes).toHex
       unless expectedVkHex == some vkHex do
         throw <| IO.userError s!"--vk BLAKE3 mismatch: got {vkHex}, expected {expectedVkHex}"
-      match CertiFri.P3.Wire.decodeKey vkBytes with
+      match Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes with
       | some k => pure k
       | none => throw <| IO.userError s!"failed to decode verifying key from {vkPath}"
     | none =>

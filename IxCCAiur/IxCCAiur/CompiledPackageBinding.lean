@@ -27,7 +27,7 @@ set_option autoImplicit false
 namespace IxCC.AiurBackend.CompiledPackageBinding
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
 open Ix.Cert.ProgramBridge
@@ -140,7 +140,7 @@ theorem compiled_package_unit_call_bound
     {source : Generic.Source Fp} {entry : String} {groups : List (String × List String)}
     {id : String → Except String Nat} {cert : CompiledCertOf source entry id}
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
-    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {key : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
     {packageBytes vkBytes sourceBytes : ByteArray}
     {pinnedPkgDigest pinnedVkDigest : Ixon.Address}
     (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
@@ -155,7 +155,7 @@ theorem compiled_package_unit_call_bound
     let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     PackagePinFacts cert ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
     ConsumerKeyCheck.aggregationClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
-    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
     (∃ L : DigestLink source entry key sys T entryIdx, L.result = .tuple []) ∧
     NativeBound key sys T entryIdx (fun a b => ∃ heap : Heap Fp, EvalFn source.world entry
       [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] (.tuple []) heap) := by
@@ -192,7 +192,7 @@ theorem compiled_package_consumer_bound
     {source : Generic.Source Fp} {entry : String} {groups : List (String × List String)}
     {id : String → Except String Nat} {cert : CompiledCertOf source entry id}
     {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
-    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {key : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
     {packageBytes vkBytes sourceBytes : ByteArray}
     {pinnedPkgDigest pinnedVkDigest : Ixon.Address}
     (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)

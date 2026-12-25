@@ -330,13 +330,14 @@ info: @PipelineConsumer.ixvm_pipeline_consumer_sound_bn254 : ∀ {Ω : Type} [in
                                                                             𝒜R
                                                                               (RunChain.advRoot P dec4 rep43 rep32 A' ET
                                                                                 E43 E32 E21)) →
-                                                                ∀ {kA kV : CertiFri.P3.Wire.Key}
+                                                                ∀ {kA kV : Cryptix.CertiFRI.P3.Wire.Key}
                                                                   {sysV :
-                                                                    CertiFri.Stark.System CertiFri.P3.Goldilocks
-                                                                      CertiFri.P3.Digest}
+                                                                    Cryptix.CertiFRI.Stark.System
+                                                                      Cryptix.CertiFRI.P3.Goldilocks
+                                                                      Cryptix.CertiFRI.P3.Digest}
                                                                   {TV :
-                                                                    CertiFri.Exec.Stark.FixedTrace
-                                                                      CertiFri.P3.Goldilocks}
+                                                                    Cryptix.CertiFRI.Exec.Stark.FixedTrace
+                                                                      Cryptix.CertiFRI.P3.Goldilocks}
                                                                   {idx : ℕ}
                                                                   (L : Ix.Cert.IxVMBridge.IxVMLink kV sysV TV idx)
                                                                   {𝒜L :
@@ -855,13 +856,14 @@ info: @PipelineConsumer.ixvm_pipeline_consumer_sound_bn254_bits : ∀ {Ω : Type
                                                                             𝒜R
                                                                               (RunChain.advRoot P dec4 rep43 rep32 A' ET
                                                                                 E43 E32 E21)) →
-                                                                ∀ {kA kV : CertiFri.P3.Wire.Key}
+                                                                ∀ {kA kV : Cryptix.CertiFRI.P3.Wire.Key}
                                                                   {sysV :
-                                                                    CertiFri.Stark.System CertiFri.P3.Goldilocks
-                                                                      CertiFri.P3.Digest}
+                                                                    Cryptix.CertiFRI.Stark.System
+                                                                      Cryptix.CertiFRI.P3.Goldilocks
+                                                                      Cryptix.CertiFRI.P3.Digest}
                                                                   {TV :
-                                                                    CertiFri.Exec.Stark.FixedTrace
-                                                                      CertiFri.P3.Goldilocks}
+                                                                    Cryptix.CertiFRI.Exec.Stark.FixedTrace
+                                                                      Cryptix.CertiFRI.P3.Goldilocks}
                                                                   {idx : ℕ}
                                                                   (L : Ix.Cert.IxVMBridge.IxVMLink kV sysV TV idx)
                                                                   {𝒜L :
@@ -1367,13 +1369,14 @@ info: @PipelineConsumer.ixvm_pipeline_consumer_sound_bls12381 : ∀ {Ω : Type} 
                                                                             𝒜R
                                                                               (RunChain.Bls.advRoot P dec4 rep43 rep32
                                                                                 A' ET E43 E32 E21)) →
-                                                                ∀ {kA kV : CertiFri.P3.Wire.Key}
+                                                                ∀ {kA kV : Cryptix.CertiFRI.P3.Wire.Key}
                                                                   {sysV :
-                                                                    CertiFri.Stark.System CertiFri.P3.Goldilocks
-                                                                      CertiFri.P3.Digest}
+                                                                    Cryptix.CertiFRI.Stark.System
+                                                                      Cryptix.CertiFRI.P3.Goldilocks
+                                                                      Cryptix.CertiFRI.P3.Digest}
                                                                   {TV :
-                                                                    CertiFri.Exec.Stark.FixedTrace
-                                                                      CertiFri.P3.Goldilocks}
+                                                                    Cryptix.CertiFRI.Exec.Stark.FixedTrace
+                                                                      Cryptix.CertiFRI.P3.Goldilocks}
                                                                   {idx : ℕ}
                                                                   (L : Ix.Cert.IxVMBridge.IxVMLink kV sysV TV idx)
                                                                   {𝒜L :
@@ -1674,8 +1677,9 @@ info: @PipelineConsumer.bn254_pipeline_hypotheses_one : ∀ {Ω : Type} [inst : 
       List UInt8 × List UInt8 × Ix.Cert.AiurCompression.TerminalArgument.Rep arg →
         RunChain.Data3 → KzgWire.G1Point → Polynomial Ix.Cert.Compression.Foreign.BN254Fr)
   (tA tET tE43 : ℕ) (rc43 rc32 : ShplonkStageKs.ReductionCost) (dV dA : StarkWire.Digest32Words)
-  (kA kV : CertiFri.P3.Wire.Key) (sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest)
-  (TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks) (idx : ℕ),
+  (kA kV : Cryptix.CertiFRI.P3.Wire.Key)
+  (sysV : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest)
+  (TV : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks) (idx : ℕ),
   (Ix.Cert.Crypto.KzgAgm.QDlogHard Kz
       (fun (x : ℕ)
           (x_1 :
@@ -1998,8 +2002,9 @@ info: @PipelineConsumer.bls12381_pipeline_hypotheses_one : ∀ {Ω : Type} [inst
       List UInt8 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg →
         RunChain.Bls.Data3 → KzgWire.G1Point → Polynomial Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
   (tA tET tE43 : ℕ) (rc43 rc32 : ShplonkStageKs.ReductionCost) (dV dA : StarkWire.Digest32Words)
-  (kA kV : CertiFri.P3.Wire.Key) (sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest)
-  (TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks) (idx : ℕ),
+  (kA kV : Cryptix.CertiFRI.P3.Wire.Key)
+  (sysV : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest)
+  (TV : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks) (idx : ℕ),
   (Ix.Cert.Crypto.KzgAgm.QDlogHard Kz
       (fun (x : ℕ)
           (x_1 :
@@ -2319,9 +2324,9 @@ info: @PipelineConsumer.bls12381_pipeline_hypotheses_honest : ∀ {Ω : Type} [i
     Ix.Cert.Crypto.Setting.SRS (RunChain.Bls.TerminalArgumentBls.setting arg) →
       List UInt8 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg →
         RunChain.Bls.Data3 → KzgWire.G1Point → Polynomial Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
-  (dV dA : StarkWire.Digest32Words) (kA kV : CertiFri.P3.Wire.Key)
-  (sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest)
-  (TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks) (idx : ℕ),
+  (dV dA : StarkWire.Digest32Words) (kA kV : Cryptix.CertiFRI.P3.Wire.Key)
+  (sysV : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest)
+  (TV : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks) (idx : ℕ),
   RunChain.Bls.PlonkBsb22KnowledgeSoundBls key arg
       (fun (A : Ix.Cert.Crypto.KsSpec.Adv (RunChain.Bls.terminalKsSpecBls key arg)) =>
         ∃ (E : Ix.Cert.Crypto.KsSpec.Ext (RunChain.Bls.terminalKsSpecBls key arg)),
@@ -2647,9 +2652,10 @@ info: @PipelineConsumer.bls12381_pipeline_hypotheses_honest : ∀ {Ω : Type} [i
 #check @IxCCAiur.Compression.PipelineConsumer.bls12381_pipeline_hypotheses_honest
 
 /--
-info: @Ix.Cert.Aggr.RecursionChain.pipeline_consumer_sound : ∀ {Ω : Type} [inst : Fintype Ω] {kA kV : CertiFri.P3.Wire.Key}
-  {sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
-  {TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks} {idx : ℕ}
+info: @Ix.Cert.Aggr.RecursionChain.pipeline_consumer_sound : ∀ {Ω : Type} [inst : Fintype Ω]
+  {kA kV : Cryptix.CertiFRI.P3.Wire.Key}
+  {sysV : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
+  {TV : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {idx : ℕ}
   (L : Ix.Cert.IxVMBridge.IxVMLink kV sysV TV idx) (Acc : Ix.Cert.Aggr.Recursion.ByteNode → Prop)
   (Kr : Ix.Cert.Crypto.KsSpec Ω)
   (childrenOf : Ix.Cert.Crypto.KsSpec.Stmt Kr → Ix.Cert.Crypto.KsSpec.Wit Kr → List Ix.Cert.Aggr.Recursion.ByteNode),
@@ -2692,9 +2698,10 @@ info: @Ix.Cert.Aggr.RecursionChain.pipeline_consumer_sound : ∀ {Ω : Type} [in
 #check @Ix.Cert.Aggr.RecursionChain.pipeline_consumer_sound
 
 /--
-info: @Ix.Cert.Aggr.RecursionChain.leaf_consumer_sound : ∀ {Ω : Type} [inst : Fintype Ω] {kA kV : CertiFri.P3.Wire.Key}
-  {sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
-  {TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks} {idx : ℕ}
+info: @Ix.Cert.Aggr.RecursionChain.leaf_consumer_sound : ∀ {Ω : Type} [inst : Fintype Ω]
+  {kA kV : Cryptix.CertiFRI.P3.Wire.Key}
+  {sysV : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
+  {TV : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {idx : ℕ}
   (L : Ix.Cert.IxVMBridge.IxVMLink kV sysV TV idx) (Acc : Ix.Cert.Aggr.Recursion.ByteNode → Prop)
   (Kr : Ix.Cert.Crypto.KsSpec Ω)
   (childrenOf : Ix.Cert.Crypto.KsSpec.Stmt Kr → Ix.Cert.Crypto.KsSpec.Wit Kr → List Ix.Cert.Aggr.Recursion.ByteNode),
@@ -2732,9 +2739,9 @@ info: @Ix.Cert.Aggr.RecursionChain.leaf_consumer_sound : ∀ {Ω : Type} [inst :
 
 /--
 info: @PipelineConsumer.pipeline_new_assumptions_one : ∀ {Ω : Type} [inst : Fintype Ω] (S : Ix.Cert.Crypto.Setting Ω)
-  (P : RunChain.ChainParamsBN254) (dV dA : StarkWire.Digest32Words) (kA kV : CertiFri.P3.Wire.Key)
-  (sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest)
-  (TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks) (idx : ℕ),
+  (P : RunChain.ChainParamsBN254) (dV dA : StarkWire.Digest32Words) (kA kV : Cryptix.CertiFRI.P3.Wire.Key)
+  (sysV : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest)
+  (TV : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks) (idx : ℕ),
   RunChain.RootChildrenKnowledgeSound S P dV dA
       (fun (x : Ix.Cert.Crypto.KsSpec.Adv (RunChain.ksRootC S P dV dA)) => True)
       (fun (x : Ix.Cert.Crypto.KsSpec.Adv (RunChain.ksRootC S P dV dA))
@@ -2771,9 +2778,9 @@ info: @PipelineConsumer.pipeline_new_assumptions_one : ∀ {Ω : Type} [inst : F
 
 /--
 info: @PipelineConsumer.pipeline_new_assumptions_honest : ∀ {Ω : Type} [inst : Fintype Ω] (S : Ix.Cert.Crypto.Setting Ω)
-  (P : RunChain.ChainParamsBN254) (dV dA : StarkWire.Digest32Words) (kA kV : CertiFri.P3.Wire.Key)
-  (sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest)
-  (TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks) (idx : ℕ),
+  (P : RunChain.ChainParamsBN254) (dV dA : StarkWire.Digest32Words) (kA kV : Cryptix.CertiFRI.P3.Wire.Key)
+  (sysV : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest)
+  (TV : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks) (idx : ℕ),
   RunChain.RootChildrenKnowledgeSound S P dV dA
       (fun (A : Ix.Cert.Crypto.KsSpec.Adv (RunChain.ksRootC S P dV dA)) =>
         ∃ (E : Ix.Cert.Crypto.KsSpec.Ext (RunChain.ksRootC S P dV dA)),
@@ -2819,9 +2826,9 @@ info: @PipelineConsumer.pipeline_new_assumptions_honest : ∀ {Ω : Type} [inst 
 
 /--
 info: @PipelineConsumer.not_pipeline_new_assumptions_all : ∀ {Ω : Type} [inst : Fintype Ω] (S : Ix.Cert.Crypto.Setting Ω)
-  (P : RunChain.ChainParamsBN254) (dV dA : StarkWire.Digest32Words) (kA kV : CertiFri.P3.Wire.Key)
-  (sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest)
-  (TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks) (idx : ℕ) [Nonempty Ω] {ε : ℝ},
+  (P : RunChain.ChainParamsBN254) (dV dA : StarkWire.Digest32Words) (kA kV : Cryptix.CertiFRI.P3.Wire.Key)
+  (sysV : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest)
+  (TV : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks) (idx : ℕ) [Nonempty Ω] {ε : ℝ},
   ε < 1 →
     ((∃ (cs : List Ix.Cert.Aggr.Recursion.ByteNode),
           (∀ c ∈ cs, Ix.Cert.Aggr.RecursionIx.IsVmNode kA kV c → RunChain.ChildAcceptedInCircuit dV dA c) ∧
@@ -2851,8 +2858,9 @@ info: @PipelineConsumer.not_pipeline_new_assumptions_all : ∀ {Ω : Type} [inst
 /--
 info: @PipelineConsumer.pipeline_old_leaf_closure_contradictory : ∀ {Ω : Type} [inst : Fintype Ω]
   (S : Ix.Cert.Crypto.Setting Ω) (P : RunChain.ChainParamsBN254) (dV dA : StarkWire.Digest32Words)
-  (kA kV : CertiFri.P3.Wire.Key) (sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest)
-  (TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks) (idx : ℕ) [Nonempty Ω]
+  (kA kV : Cryptix.CertiFRI.P3.Wire.Key)
+  (sysV : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest)
+  (TV : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks) (idx : ℕ) [Nonempty Ω]
   (B : Ix.Cert.Crypto.KsSpec.Adv (RunChain.ksRootC S P dV dA))
   {𝒜L :
     Ix.Cert.Crypto.KsSpec.Adv
@@ -2890,14 +2898,14 @@ info: @PipelineConsumer.pipeline_event_not_trivial : ∀ {Ω : Type} [inst : Fin
 /--
 info: @[reducible] def Ix.Cert.Aggr.RecursionChain.ksLeaf : {Ω : Type} →
   Ix.Cert.Crypto.Setting Ω →
-    CertiFri.P3.Wire.Key →
-      CertiFri.P3.Wire.Key →
-        CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest →
-          CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks →
+    Cryptix.CertiFRI.P3.Wire.Key →
+      Cryptix.CertiFRI.P3.Wire.Key →
+        Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest →
+          Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks →
             ℕ → (Ix.Cert.Aggr.Recursion.ByteNode → Prop) → Ix.Cert.Crypto.KsSpec Ω :=
-fun {Ω : Type} (S : Ix.Cert.Crypto.Setting Ω) (kA kV : CertiFri.P3.Wire.Key)
-    (sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest)
-    (TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks) (idx : ℕ)
+fun {Ω : Type} (S : Ix.Cert.Crypto.Setting Ω) (kA kV : Cryptix.CertiFRI.P3.Wire.Key)
+    (sysV : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest)
+    (TV : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks) (idx : ℕ)
     (Acc : Ix.Cert.Aggr.Recursion.ByteNode → Prop) =>
   { setting := S, Stmt := List Ix.Cert.Aggr.Recursion.ByteNode, Proof := Unit, Rep := Unit, Wit := Unit,
     verify := fun (x : Ω) (cs : List Ix.Cert.Aggr.Recursion.ByteNode) (x_1 : Unit) =>
@@ -2912,9 +2920,9 @@ fun {Ω : Type} (S : Ix.Cert.Crypto.Setting Ω) (kA kV : CertiFri.P3.Wire.Key)
 /--
 info: def Ix.Cert.Aggr.RecursionChain.leafAdv : {Ω : Type} →
   (Kr : Ix.Cert.Crypto.KsSpec Ω) →
-    (kA kV : CertiFri.P3.Wire.Key) →
-      (sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest) →
-        (TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks) →
+    (kA kV : Cryptix.CertiFRI.P3.Wire.Key) →
+      (sysV : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest) →
+        (TV : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks) →
           (idx : ℕ) →
             (Acc : Ix.Cert.Aggr.Recursion.ByteNode → Prop) →
               (Ix.Cert.Crypto.KsSpec.Stmt Kr → Ix.Cert.Crypto.KsSpec.Wit Kr → List Ix.Cert.Aggr.Recursion.ByteNode) →
@@ -2922,9 +2930,9 @@ info: def Ix.Cert.Aggr.RecursionChain.leafAdv : {Ω : Type} →
                   Ix.Cert.Crypto.KsSpec.Ext Kr →
                     Ix.Cert.Crypto.KsSpec.Adv
                       (Ix.Cert.Aggr.RecursionChain.ksLeaf (Ix.Cert.Crypto.KsSpec.setting Kr) kA kV sysV TV idx Acc) :=
-fun {Ω : Type} (Kr : Ix.Cert.Crypto.KsSpec Ω) (kA kV : CertiFri.P3.Wire.Key)
-    (sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest)
-    (TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks) (idx : ℕ)
+fun {Ω : Type} (Kr : Ix.Cert.Crypto.KsSpec Ω) (kA kV : Cryptix.CertiFRI.P3.Wire.Key)
+    (sysV : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest)
+    (TV : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks) (idx : ℕ)
     (Acc : Ix.Cert.Aggr.Recursion.ByteNode → Prop)
     (childrenOf : Ix.Cert.Crypto.KsSpec.Stmt Kr → Ix.Cert.Crypto.KsSpec.Wit Kr → List Ix.Cert.Aggr.Recursion.ByteNode)
     (A : Ix.Cert.Crypto.KsSpec.Adv Kr) (E : Ix.Cert.Crypto.KsSpec.Ext Kr) =>
@@ -2939,16 +2947,16 @@ fun {Ω : Type} (Kr : Ix.Cert.Crypto.KsSpec Ω) (kA kV : CertiFri.P3.Wire.Key)
 /--
 info: def Ix.Cert.Aggr.RecursionChain.HonestRootExtractor : {Ω : Type} →
   (Kr : Ix.Cert.Crypto.KsSpec Ω) →
-    CertiFri.P3.Wire.Key →
-      CertiFri.P3.Wire.Key →
-        CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest →
-          CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks →
+    Cryptix.CertiFRI.P3.Wire.Key →
+      Cryptix.CertiFRI.P3.Wire.Key →
+        Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest →
+          Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks →
             ℕ →
               (Ix.Cert.Crypto.KsSpec.Stmt Kr → Ix.Cert.Crypto.KsSpec.Wit Kr → List Ix.Cert.Aggr.Recursion.ByteNode) →
                 Ix.Cert.Crypto.KsSpec.ExtClass Kr :=
-fun {Ω : Type} (Kr : Ix.Cert.Crypto.KsSpec Ω) (kA kV : CertiFri.P3.Wire.Key)
-    (sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest)
-    (TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks) (idx : ℕ)
+fun {Ω : Type} (Kr : Ix.Cert.Crypto.KsSpec Ω) (kA kV : Cryptix.CertiFRI.P3.Wire.Key)
+    (sysV : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest)
+    (TV : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks) (idx : ℕ)
     (childrenOf : Ix.Cert.Crypto.KsSpec.Stmt Kr → Ix.Cert.Crypto.KsSpec.Wit Kr → List Ix.Cert.Aggr.Recursion.ByteNode)
     (A : Ix.Cert.Crypto.KsSpec.Adv Kr) (E : Ix.Cert.Crypto.KsSpec.Ext Kr) =>
   ∀ (ω : Ω),

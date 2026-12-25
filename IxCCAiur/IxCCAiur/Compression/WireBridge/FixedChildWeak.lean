@@ -13,7 +13,7 @@ set_option autoImplicit false
 namespace WireBridge.FixedChild
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open private WireBridge.cw_readBatchProof_bytesOk WireBridge.cw_zetaOk_of_verifyShard
   WireBridge.cw_shapeOkWeak_of_verifyShard WireBridge.cw_shardMirrorShapeOk_of_verifyShard
   WireBridge.cw_pinningPointOk_of_pinnedOpenings from IxCCAiur.Compression.WireBridge.ChildWeak
@@ -27,7 +27,7 @@ theorem Run.weakRest (r : Run kb cb pb) (hk : decodeKey kb = some k)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true) :
     restDerivedBQ (fun _ => 0) kb pb k = true := by
   obtain ⟨hpin, -, S, hS, -, -, hadm, -, -⟩ := Ix.Cert.MultiStark.Pinned.keyOk_checks hkey
-  obtain ⟨hfixed, hheight, -⟩ := CertiFri.Stark.System.admissible_sound hadm
+  obtain ⟨hfixed, hheight, -⟩ := Cryptix.CertiFRI.Stark.System.admissible_sound hadm
   have htb : Ix.Cert.MultiStark.KeyBounds.tensorKeyOk S 3 = true := by
     simpa only [Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk, hk, hS] using hbounds
   have hrel := readSystem_decodeKey kb hk r.keyRead

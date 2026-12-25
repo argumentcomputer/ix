@@ -38,7 +38,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-! ## The arity -/
 
@@ -63,7 +63,7 @@ every `logFinalPolyLen`): `verifyClaimsFromTensorMultiArity` closes the PCS bran
 `(aiurProfile k).multiArity`. -/
 theorem verifyClaimsFromTensor_dispatch_of_multiArity {m : SysKey} {k : Key}
     {sys : System Goldilocks Digest} (hrel : SysKeyRel m k) (hs : k.toPinnedSystem = some sys)
-    (hma1 : 1 ≤ m.params.maxLogArity) {s : CertiFri.P3.ChallengerState} {claims : PcsClaims}
+    (hma1 : 1 ≤ m.params.maxLogArity) {s : Cryptix.CertiFRI.P3.ChallengerState} {claims : PcsClaims}
     {proof : PcsProof}
     (hm : verifyClaimsFromTensorMultiArity v6InputMmcs v6FriMmcs challenger3V6Batch s sys.fri
       claims proof = true) :
@@ -91,7 +91,7 @@ theorem verifyClaimsFromTensor_dispatch_of_multiArity {m : SysKey} {k : Key}
 (`pcsChallengesMulti_indices`): the proof-of-work checks, the input commitments, every query's
 multi-arity checks (`pcsResultsMulti`), and the multi-arity commit-phase commitments
 (`commitChecksMulti`). -/
-structure PcsRunMulti (s : CertiFri.P3.ChallengerState) (params : FriParams) (claims : PcsClaims)
+structure PcsRunMulti (s : Cryptix.CertiFRI.P3.ChallengerState) (params : FriParams) (claims : PcsClaims)
     (proof : PcsProof) : Prop where
   powOk : (pcsChallengesMulti s params claims (scheduleOfShape params (claimShape claims))
     proof).powOk = true
@@ -113,7 +113,7 @@ structure PcsRunMulti (s : CertiFri.P3.ChallengerState) (params : FriParams) (cl
 
 /-- **`verifyWithTensorMulti` from `PcsRunMulti`**, discharging the query-index count and domain
 bound via `pcsChallengesMulti_indices`. -/
-theorem verifyWithTensorMulti_of_pcsRunMulti {s : CertiFri.P3.ChallengerState} {params : FriParams}
+theorem verifyWithTensorMulti_of_pcsRunMulti {s : Cryptix.CertiFRI.P3.ChallengerState} {params : FriParams}
     {claims : PcsClaims} {proof : PcsProof} (hr : PcsRunMulti s params claims proof) :
     verifyWithTensorMulti v6InputMmcs v6FriMmcs params (claimShape claims)
       (scheduleOfShape params (claimShape claims)) (claims.map (·.commitment))
@@ -146,7 +146,7 @@ theorem verifyWithTensorMulti_of_pcsRunMulti {s : CertiFri.P3.ChallengerState} {
   rfl
 
 /-- **`verifyClaimsFromTensorMultiArity`, conjunct by conjunct.** -/
-theorem verifyClaimsFromTensorMultiArity_of_parts {s : CertiFri.P3.ChallengerState}
+theorem verifyClaimsFromTensorMultiArity_of_parts {s : Cryptix.CertiFRI.P3.ChallengerState}
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof}
     (hw : widthsUniform claims = true)
     (hs : Fri.shapeOkMultiArity (F := Goldilocks)
@@ -222,7 +222,7 @@ theorem verifyClaimsFromTensorMultiArity_of_pcsArgs {a : PcsArgs} (hacc : a.Acce
     (hnq0 : 0 < a.numQueries) (hma1 : 1 ≤ a.maxLogArity)
     (hc : canonicalScheduleOkProof a.logDegrees a.logBlowup a.logFinalPolyLen a.maxLogArity a.opening
       = true)
-    {s : CertiFri.P3.ChallengerState} {params : FriParams} {logDegreesArr : Array Nat}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {params : FriParams} {logDegreesArr : Array Nat}
     {claims : PcsClaims} {proof : PcsProof} (hF : FriRel a.opening proof)
     (hlb : params.logBlowup = a.logBlowup) (hfp : params.logFinalPolyLen = a.logFinalPolyLen)
     (hma : params.maxLogArity = a.maxLogArity) (hnq : params.numQueries = a.numQueries)
@@ -272,7 +272,7 @@ theorem verifyClaimsFromTensorMultiArity_of_mirror {m : SysKey} {k : Key}
     {header : StarkWire.ShardHeader} {shard : Nat} {p : StarkWire.ShardProof} {input : ByteList}
     {lch fch z0m : ExtGl} {pins : ExtGlListList}
     (hok : (verifyShardWithFloor 1 m header shard p input lch fch z0m pins).ok = 1)
-    {P : Wire.ShardProof} (hP : ShardRel p P) {s : CertiFri.P3.ChallengerState}
+    {P : Wire.ShardProof} (hP : ShardRel p P) {s : Cryptix.CertiFRI.P3.ChallengerState}
     {claims : PcsClaims}
     (hc : canonicalScheduleOkProof p.logDegrees m.params.logBlowup m.params.logFinalPolyLen
       m.params.maxLogArity p.openingProof = true)
@@ -294,7 +294,7 @@ theorem pcs_of_checks_multi {m : SysKey} {k : Key} {sys : System Goldilocks Dige
     {header : StarkWire.ShardHeader} {shard : Nat} {p : StarkWire.ShardProof} {input : ByteList}
     {lch fch z0m : ExtGl} {pins : ExtGlListList}
     (hok : (verifyShardWithFloor 1 m header shard p input lch fch z0m pins).ok = 1)
-    {P : Wire.ShardProof} (hP : ShardRel p P) {s : CertiFri.P3.ChallengerState}
+    {P : Wire.ShardProof} (hP : ShardRel p P) {s : Cryptix.CertiFRI.P3.ChallengerState}
     {claims : PcsClaims}
     (hc : canonicalScheduleOkProof p.logDegrees m.params.logBlowup m.params.logFinalPolyLen
       m.params.maxLogArity p.openingProof = true)
@@ -318,7 +318,7 @@ theorem pcs_of_checks_any {m : SysKey} {k : Key} {sys : System Goldilocks Digest
     {header : StarkWire.ShardHeader} {shard : Nat} {p : StarkWire.ShardProof} {input : ByteList}
     {lch fch z0m : ExtGl} {pins : ExtGlListList}
     (hok : (verifyShardWithFloor 1 m header shard p input lch fch z0m pins).ok = 1)
-    {P : Wire.ShardProof} (hP : ShardRel p P) {s : CertiFri.P3.ChallengerState}
+    {P : Wire.ShardProof} (hP : ShardRel p P) {s : Cryptix.CertiFRI.P3.ChallengerState}
     {claims : PcsClaims}
     (hcl : claimsShapeOk sys.fri P.logDegrees claims P.openingProof = true)
     (hbin : m.params.maxLogArity = 1 →
@@ -346,10 +346,10 @@ theorem pcs_of_checks_any {m : SysKey} {k : Key} {sys : System Goldilocks Digest
 
 /-- Multi-arity counterpart of `ShardChecksQ`: replaces `shardMirrorShapeOk` and `PcsRun` with
 `canonicalScheduleOk` (derivable from `shardMirrorShapeOkMulti`) and `PcsRunMulti`. -/
-structure ShardChecksMultiQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+structure ShardChecksMultiQ (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (m : SysKey) (sys : System Goldilocks Digest) (p : StarkWire.ShardProof)
     (P : Wire.ShardProof) (pinsA : Array (Array GoldilocksExt3)) (z0 : GoldilocksExt3)
-    (s : CertiFri.P3.ChallengerState) (shard : Nat) : Prop where
+    (s : Cryptix.CertiFRI.P3.ChallengerState) (shard : Nat) : Prop where
   bufSize : (challenger3V6Batch.observeAll (challenger3V6Batch.observe s (observeNat shard))
     (secondMessage P)).input.size ≤ 1024 * 2 ^ 64
   prep : PrepAligned m sys p P
@@ -373,7 +373,7 @@ structure ShardChecksMultiQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
       z0 pinsA) P.openingProof
 
 /-- Multi-arity counterpart of `BatchChecksQ`: `ShardChecksMultiQ` for every shard. -/
-structure BatchChecksMultiQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+structure BatchChecksMultiQ (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (k : Key) (m : SysKey) (sys : System Goldilocks Digest)
     (mb : StarkWire.BatchProof) (a : PinnedBatch) : Prop where
   firstSize : (challenger3V6Batch.observeAll (v6BatchInit k)
@@ -396,7 +396,7 @@ abbrev BatchChecksMulti := BatchChecksMultiQ Stark.quotientLog
 
 /-- `BatchChecksMultiQ` yields `BatchObligationsQ` for a batch the root verifier accepts,
 covering all `1 ≤ maxLogArity ≤ 3` uniformly and remaining parametric in `canonicalScheduleOk`. -/
-theorem batchObligations_of_checks_multi {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+theorem batchObligations_of_checks_multi {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
     (hacc : verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
@@ -460,7 +460,7 @@ theorem verifyBatchBytesPinned_of_checks_multi
     batchObligations_of_checks_multi hacc hk hkey ha hS (hc a S ha hS)
 
 /-- `verifyBatchBytesPinned_of_checks_multi` for `Pinned.verifyBatchBytesPinnedQ qlog`. -/
-theorem verifyBatchBytesPinnedQ_of_checks_multi {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+theorem verifyBatchBytesPinnedQ_of_checks_multi {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
     (hacc : verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)

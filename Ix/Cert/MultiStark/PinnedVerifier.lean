@@ -1,9 +1,9 @@
-import CertiFriP3.VerifyBytes
+import Cryptix.CertiFRI.P3.VerifyBytes
 import Ix.Aiur.Parameters
 import Ix.Cert.MultiStark.Preamble
 import Ix.Cert.MultiStark.AdmissionSpec
-import CertiFri.Stark.BalanceField
-import CertiFri.Stark.ConstraintsPlain
+import Cryptix.CertiFRI.Stark.BalanceField
+import Cryptix.CertiFRI.Stark.ConstraintsPlain
 
 /-! # The pinned Multi-STARK batch verifier (`Ix.Cert.MultiStark.PinnedVerifier`)
 
@@ -11,7 +11,7 @@ import CertiFri.Stark.ConstraintsPlain
 `proofBytes` is an Aiur batch proof under stage-1 pinning of the claims `claimsBytes` and the
 batch messages `messagesBytes` for the verifying key `vkBytes`; `Pinned.verifyBatchBytesPinned`
 takes the messages from the proof (`proofMessagesBytes`, see "The expected messages" below).
-It is CertiFRI's pinned byte-level verifier (`CertiFri.Stark.Profile.verifyBytesPinned`) under the
+It is CertiFRI's pinned byte-level verifier (`Cryptix.CertiFRI.Stark.Profile.verifyBytesPinned`) under the
 Aiur profile of the key (`aiurProfile`), together with the checks Ix makes on Aiur batches that a
 CertiFRI profile does not express. `Ix.Cert.MultiStark.verifyBatchBytes` runs it on every key
 whose stage-1 pinning flag is set (`verifyBatchBytes_of_rawKeyFlag_ne_zero` in
@@ -73,16 +73,16 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.Pinned
 
-open CertiFri CertiFri.P3
-open CertiFri.Stark (Profile BatchBounds System)
-open CertiFri.P3.Wire (Key KeyParams KeyCircuit decodeKey decodeBatchPinned PinnedBatch Batch)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.Stark (Profile BatchBounds System)
+open Cryptix.CertiFRI.P3.Wire (Key KeyParams KeyCircuit decodeKey decodeBatchPinned PinnedBatch Batch)
 
 /-! ## The pinning flag on the wire -/
 
 section Flag
 
-open CertiFri.P3.Wire.Decoder
-open CertiFri.P3.Wire (uLEAux u16 u32 digest keyParams flag16 key)
+open Cryptix.CertiFRI.P3.Wire.Decoder
+open Cryptix.CertiFRI.P3.Wire (uLEAux u16 u32 digest keyParams flag16 key)
 
 private theorem uLEAux_rest : ∀ (k : Nat) (bs : List UInt8) (n : Nat) (r : List UInt8),
     uLEAux k bs = some (n, r) → r = bs.drop k

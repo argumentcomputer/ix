@@ -1,6 +1,6 @@
 import IxCCAiur.Compression.CompressWrapCoreSpec
 import IxCCAiur.Compression.WireBridge.Batch
-import CertiFriProofs.P3.GoldilocksExt3
+import CryptixProofs.CertiFRI.P3.GoldilocksExt3
 
 /-! # The mirror's field arithmetic in CertiFRI's field model (`WireBridge.ExtModel`)
 
@@ -20,7 +20,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 /-- The prime field `ZMod p` of the Goldilocks prime. -/
 abbrev ZP : Type := ZMod Goldilocks.order

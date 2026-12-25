@@ -28,7 +28,7 @@ and `Aiur.Optimized.Vectorize.Plan.weightedRowCount`):
 namespace Ix.Cli.PureStarkVerifierKernel
 
 open Ix.Cert.MultiStark
-open CertiFri.P3 (Goldilocks)
+open Cryptix.CertiFRI.P3 (Goldilocks)
 
 /-- Aiur LogUp `CALL` channel tag (`crates/aiur/src/trace/stark.rs:117`). -/
 def CALL_CHANNEL : Nat := 1
@@ -87,7 +87,7 @@ def validateWeightedBatchRowsFull (sys : StarkSystem) (batch : BatchProof) : Boo
     return true
 
 /-- Production byte-level verifier routing directly through the formally certified
-`CertiFri.Stark.Profile.verifyBytesPinned` verifier with Ix's `validate_preamble` policy
+`Cryptix.CertiFRI.Stark.Profile.verifyBytesPinned` verifier with Ix's `validate_preamble` policy
 (`stage_1_pinning = 1`, Release 0.5 security floor, active-preprocessed parity, `MEMSEG = 16`
 closure pairs, full `K`-lane `CALL`-pull + `<ROM:w>` `2^39` weighted row bound, strict
 zero-PoW witness admissibility, and Tier-2 tensor challenge cap `kCol + kOpen ≤ 32`). -/
@@ -95,7 +95,7 @@ def verifyBatchBytesFull (vkBytes claimsBytes proofBytes : ByteArray) : Bool :=
   Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction vkBytes claimsBytes proofBytes
 
 /-- Production pure-Lean Protocol `v6` & transparent Endpoint 1 verifier backend routing
-directly through `CertiFri.Stark.Profile.verifyBytesPinned` (`PinnedVerifier` + `Ep1PureVerifier`),
+directly through `Cryptix.CertiFRI.Stark.Profile.verifyBytesPinned` (`PinnedVerifier` + `Ep1PureVerifier`),
 enforcing the Release 0.5 security floor, `stage_1_pinning = 1`, active-preprocessed parity,
 full `K`-lane row-weight parity (`D1-6`), and Tier-2 tensor challenge cap (`kCol + kOpen ≤ 32`). -/
 def backend : Ix.Cli.PureStarkVerifier.Backend where

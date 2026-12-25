@@ -15,7 +15,7 @@ view of a bytecode program over a field as one over the naturals (`natView`).
 namespace Ix.Cert.MultiStark.FormalKey
 
 open Aiur Aiur.Execution Aiur.MultiStarkSpec
-open CertiFri.P3.Wire (KeyParams)
+open Cryptix.CertiFRI.P3.Wire (KeyParams)
 
 /-- The key parameters of a batch backend: blowup `4`, `128` queries, `20` query proof-of-work
 bits, binary folding to a constant final polynomial, root Merkle caps

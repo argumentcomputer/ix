@@ -1,7 +1,7 @@
 import Ix.Cert.MultiStark.PinnedVerifier
 import Ix.Cert.MultiStark.KeyBoundsCore
-import CertiFriP3.FixedKeygen
-import CertiFriP3.KeyChecks
+import Cryptix.CertiFRI.P3.FixedKeygen
+import Cryptix.CertiFRI.P3.KeyChecks
 
 /-! # The fixed traces of a compiled Aiur program, runnable (`Ix.Cert.MultiStark.FixedTablesCore`)
 
@@ -16,8 +16,8 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.FixedTables
 
-open CertiFri CertiFri.P3 CertiFri.Stark
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3.Wire (Key)
 
 /-- The fixed data of a compiled Aiur program: the rows of every table, and the input and output
 table of every map. -/

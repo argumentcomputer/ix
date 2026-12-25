@@ -136,7 +136,7 @@ def makeFrame (keys : String) (input key : ByteArray)
   unless frameHex (env.extract 38 70) == shrinkerPin do
     throw s!"header shrinker key digest {frameHex (env.extract 38 70)} is not the keys-file \
       pin {shrinkerPin}"
-  unless CertiFri.P3.Blake3.hash key == pin do
+  unless Cryptix.CertiFRI.P3.Blake3.hash key == pin do
     throw s!"BLAKE3 of the key is not the Lean pin of {profile} (wrong key file?)"
   unless env.size == frameHeaderSize + frameLe env 135 8 do
     throw "the header's payload length differs from the envelope size"
@@ -169,13 +169,13 @@ def makeFrame (keys : String) (input key : ByteArray)
     let pinnedAggrHex := Ep1Claim.pinnedAggrCVkDigest.toHex
     unless innerVkHex == pinnedAggrHex do
       throw s!"claim-binding frame requires pinned aggregation-c inner key {pinnedAggrHex}, got {innerVkHex}"
-    let expectedStmtDigest := CertiFri.P3.blake3 (Ep1Claim.ep1Statement claimBytes)
+    let expectedStmtDigest := Cryptix.CertiFRI.P3.blake3 (Ep1Claim.ep1Statement claimBytes)
     let expectedStmtHex := frameHex expectedStmtDigest
     unless claimDigestHex == expectedStmtHex do
       throw s!"header claim digest {claimDigestHex} does not match BLAKE3(ep1Statement(claim)) = {expectedStmtHex}"
     unless Ep1Claim.ep1OuterClaims claimBytes == claims do
       throw "internal: Ep1Claim.ep1OuterClaims(claim) differs from header outer claims"
-    let rawClaimHex := frameHex (CertiFri.P3.blake3 claimBytes)
+    let rawClaimHex := frameHex (Cryptix.CertiFRI.P3.blake3 claimBytes)
     return (s!"{profile} (claim-binding): inner key digest {innerVkHex}{innerLabel}, \
       claim_blake3={rawClaimHex}, stmt_digest={claimDigestHex}, claim {claimBytes.size} bytes, \
       proof {payload.size} bytes", frameBytes key claimBytes payload)

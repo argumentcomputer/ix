@@ -1,7 +1,7 @@
 import Ix.Cert.MultiStark.Types
 import Ix.Cert.MultiStark.LookupsPlain
-import CertiFriP3.DomainSep
-import CertiFriP3.Wire
+import Cryptix.CertiFRI.P3.DomainSep
+import Cryptix.CertiFRI.P3.Wire
 
 /-! # Multi-STARK Binary Wire Decoders (`Ix.Cert.MultiStark.Wire`)
 
@@ -29,7 +29,7 @@ Exact, Mathlib-free binary decoders matching Protocol `v6` (`Fp^3`, `FriBatching
 
 namespace Ix.Cert.MultiStark
 
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 /-- Maximum proof-of-work bits permitted in either FRI grinding phase
 (`crates/stark-key/src/security.rs`, `Aiur.maxProofOfWorkBits`). -/
@@ -314,13 +314,13 @@ def vkDigestPreimage (circuits : Array SysCircuit) : ByteArray := Id.run do
   return buf
 
 /-- Canonical Protocol `v6` (`Fp^3`) verifying-key digest under
-`BLAKE3_derive_key("multi-stark/v6/vk")` (`CertiFri.P3.Blake3Domain.verifyingKey`). -/
+`BLAKE3_derive_key("multi-stark/v6/vk")` (`Cryptix.CertiFRI.P3.Blake3Domain.verifyingKey`). -/
 def computeVkDigest (circuits : Array SysCircuit) : D :=
   Blake3Domain.verifyingKey.hash (vkDigestPreimage circuits)
 
 /-! ## 2. Circuit & Verifying-Key Structural Validation -/
 
-/-- Capped degree sweep matching `CertiFri.Stark.Admissible.sweepDeg` /
+/-- Capped degree sweep matching `Cryptix.CertiFRI.Stark.Admissible.sweepDeg` /
 `StarkKey.sweepDegCapped` / `crates/stark-key/src/lib.rs::check_quotient_fits`,
 with true `.isTransition` degree `1`. Capping at `cap` prevents `Nat` blowup on
 adversarial DAGs while preserving exact `< cap` decisions. -/
@@ -960,7 +960,7 @@ private theorem wireSuf_eq_nil_of_eq (bs : ByteArray) {pos : Nat} (h : pos = bs.
   rw [Array.length_toList]
   exact Nat.le_refl _
 
-private def DecodeOk {α : Type} (m : DecodeM α) (d : CertiFri.P3.Wire.Decoder α) : Prop :=
+private def DecodeOk {α : Type} (m : DecodeM α) (d : Cryptix.CertiFRI.P3.Wire.Decoder α) : Prop :=
   ∀ c a c', c.pos ≤ c.bytes.size → m.run c = .ok (a, c') →
     c'.bytes = c.bytes ∧ c.pos ≤ c'.pos ∧ c'.pos ≤ c.bytes.size ∧
       d (wireSuf c.bytes c.pos) = some (a, wireSuf c.bytes c'.pos)
@@ -1001,7 +1001,7 @@ private theorem readU8_ok {c : Cursor} {b : UInt8} {c' : Cursor}
 private theorem readU32LE_ok {c : Cursor} {v : Nat} {c' : Cursor}
     (h : readU32LE.run c = .ok (v, c')) :
     c'.bytes = c.bytes ∧ c.pos ≤ c'.pos ∧ c'.pos ≤ c.bytes.size ∧ v < 2 ^ 32 ∧
-      CertiFri.P3.Wire.u32 (wireSuf c.bytes c.pos) = some (v, wireSuf c.bytes c'.pos) := by
+      Cryptix.CertiFRI.P3.Wire.u32 (wireSuf c.bytes c.pos) = some (v, wireSuf c.bytes c'.pos) := by
   unfold readU32LE at h
   obtain ⟨b0, c1, h0, h⟩ := decodeM_bind_ok h
   obtain ⟨b1, c2, h1, h⟩ := decodeM_bind_ok h
@@ -1028,16 +1028,16 @@ private theorem readU32LE_ok {c : Cursor} {v : Nat} {c' : Cursor}
   · simp only [Nat.shiftLeft_eq]; omega
   · rw [hbytes] at hsuf
     rw [hsuf]
-    simp only [CertiFri.P3.Wire.u32, CertiFri.P3.Wire.uLE, CertiFri.P3.Wire.uLEAux,
+    simp only [Cryptix.CertiFRI.P3.Wire.u32, Cryptix.CertiFRI.P3.Wire.uLE, Cryptix.CertiFRI.P3.Wire.uLEAux,
       Option.some.injEq, Prod.mk.injEq, Nat.shiftLeft_eq]
     exact ⟨by omega, trivial⟩
 
 private theorem uLEAux8_split (l : List UInt8) :
-    CertiFri.P3.Wire.uLEAux 8 l =
-      match CertiFri.P3.Wire.uLEAux 4 l with
+    Cryptix.CertiFRI.P3.Wire.uLEAux 8 l =
+      match Cryptix.CertiFRI.P3.Wire.uLEAux 4 l with
       | none => none
       | some (lo, r1) =>
-        match CertiFri.P3.Wire.uLEAux 4 r1 with
+        match Cryptix.CertiFRI.P3.Wire.uLEAux 4 r1 with
         | none => none
         | some (hi, r2) => some (lo + 4294967296 * hi, r2) := by
   cases l with
@@ -1057,13 +1057,13 @@ private theorem uLEAux8_split (l : List UInt8) :
   | cons b6 l7 => cases l7 with
   | nil => rfl
   | cons b7 l8 =>
-    simp only [CertiFri.P3.Wire.uLEAux, Option.some.injEq, Prod.mk.injEq]
+    simp only [Cryptix.CertiFRI.P3.Wire.uLEAux, Option.some.injEq, Prod.mk.injEq]
     exact ⟨by omega, trivial⟩
 
 private theorem readU64LE_ok {c : Cursor} {w : UInt64} {c' : Cursor}
     (h : readU64LE.run c = .ok (w, c')) :
     c'.bytes = c.bytes ∧ c.pos ≤ c'.pos ∧ c'.pos ≤ c.bytes.size ∧
-      CertiFri.P3.Wire.u64 (wireSuf c.bytes c.pos) = some (w.toNat, wireSuf c.bytes c'.pos) := by
+      Cryptix.CertiFRI.P3.Wire.u64 (wireSuf c.bytes c.pos) = some (w.toNat, wireSuf c.bytes c'.pos) := by
   unfold readU64LE at h
   obtain ⟨lo, c1, hlo, h⟩ := decodeM_bind_ok h
   obtain ⟨hi, c2, hhi, h⟩ := decodeM_bind_ok h
@@ -1080,17 +1080,17 @@ private theorem readU64LE_ok {c : Cursor} {w : UInt64} {c' : Cursor}
     rw [UInt64.toNat_ofNat_of_lt' hlt64, Nat.shiftLeft_eq]
     omega
   refine ⟨hbytes, Nat.le_trans hp1 hp2, hle2', ?_⟩
-  rw [hwNat, CertiFri.P3.Wire.u64, CertiFri.P3.Wire.uLE, uLEAux8_split]
-  change (match CertiFri.P3.Wire.u32 (wireSuf c.bytes c.pos) with
+  rw [hwNat, Cryptix.CertiFRI.P3.Wire.u64, Cryptix.CertiFRI.P3.Wire.uLE, uLEAux8_split]
+  change (match Cryptix.CertiFRI.P3.Wire.u32 (wireSuf c.bytes c.pos) with
     | none => none
-    | some (lo', r1) => match CertiFri.P3.Wire.u32 r1 with
+    | some (lo', r1) => match Cryptix.CertiFRI.P3.Wire.u32 r1 with
       | none => none
       | some (hi', r2) => some (lo' + 4294967296 * hi', r2)) = _
   rw [hu1]
   dsimp only
   rw [← hb1, hu2]
 
-private theorem readLen_ok : DecodeOk readLen CertiFri.P3.Wire.u64 := by
+private theorem readLen_ok : DecodeOk readLen Cryptix.CertiFRI.P3.Wire.u64 := by
   intro c n c' _ h
   unfold readLen at h
   obtain ⟨w, c1, hw, h⟩ := decodeM_bind_ok h
@@ -1099,7 +1099,7 @@ private theorem readLen_ok : DecodeOk readLen CertiFri.P3.Wire.u64 := by
   subst hn; subst hc
   exact readU64LE_ok hw
 
-private theorem readCanonicalF_ok : DecodeOk readCanonicalF CertiFri.P3.Wire.felt := by
+private theorem readCanonicalF_ok : DecodeOk readCanonicalF Cryptix.CertiFRI.P3.Wire.felt := by
   intro c x c' _ h
   unfold readCanonicalF at h
   obtain ⟨w, c1, hw, h⟩ := decodeM_bind_ok h
@@ -1116,24 +1116,24 @@ private theorem readCanonicalF_ok : DecodeOk readCanonicalF CertiFri.P3.Wire.fel
     · rename_i hltW
       injection hcan with hg
       have hltNat : w.toNat < Goldilocks.order := UInt64.lt_iff_toNat_lt.mp hltW
-      have hfelt : CertiFri.P3.Wire.feltOfNat? w.toNat = some g := by
+      have hfelt : Cryptix.CertiFRI.P3.Wire.feltOfNat? w.toNat = some g := by
         rw [← hg]
-        simp only [CertiFri.P3.Wire.feltOfNat?, hltNat, ↓reduceIte, UInt64.ofNat_toNat,
+        simp only [Cryptix.CertiFRI.P3.Wire.feltOfNat?, hltNat, ↓reduceIte, UInt64.ofNat_toNat,
           Goldilocks.ofCanonical?, hltW, ↓reduceDIte]
       refine ⟨hb, hle1, hle2, ?_⟩
-      unfold CertiFri.P3.Wire.felt
-      change (CertiFri.P3.Wire.u64 >>= fun n =>
-        match CertiFri.P3.Wire.feltOfNat? n with
+      unfold Cryptix.CertiFRI.P3.Wire.felt
+      change (Cryptix.CertiFRI.P3.Wire.u64 >>= fun n =>
+        match Cryptix.CertiFRI.P3.Wire.feltOfNat? n with
         | some a => pure a
-        | none => CertiFri.P3.Wire.Decoder.fail) (wireSuf c.bytes c.pos) = _
-      simp only [bind, CertiFri.P3.Wire.Decoder.bind, pure]
+        | none => Cryptix.CertiFRI.P3.Wire.Decoder.fail) (wireSuf c.bytes c.pos) = _
+      simp only [bind, Cryptix.CertiFRI.P3.Wire.Decoder.bind, pure]
       rw [hu]
       dsimp only
       rw [hfelt]
       rfl
     · cases hcan
 
-private theorem readArray_loop_ok {α : Type} {f : DecodeM α} {d : CertiFri.P3.Wire.Decoder α}
+private theorem readArray_loop_ok {α : Type} {f : DecodeM α} {d : Cryptix.CertiFRI.P3.Wire.Decoder α}
     (hf : DecodeOk f d) :
     ∀ (m s : Nat) (acc : Array α) (c : Cursor) (res : Array α) (c' : Cursor),
       c.pos ≤ c.bytes.size →
@@ -1141,7 +1141,7 @@ private theorem readArray_loop_ok {α : Type} {f : DecodeM α} {d : CertiFri.P3.
         (fun _ out => do let a ← f; pure (ForInStep.yield (out.push a)))).run c =
         .ok (res, c') →
       c'.bytes = c.bytes ∧ c.pos ≤ c'.pos ∧ c'.pos ≤ c.bytes.size ∧
-        CertiFri.P3.Wire.manyAux d m acc (wireSuf c.bytes c.pos) =
+        Cryptix.CertiFRI.P3.Wire.manyAux d m acc (wireSuf c.bytes c.pos) =
           some (res, wireSuf c'.bytes c'.pos)
   | 0, s, acc, c, res, c', hle, h => by
     simp only [List.range', List.forIn_nil, pure] at h
@@ -1160,14 +1160,14 @@ private theorem readArray_loop_ok {α : Type} {f : DecodeM α} {d : CertiFri.P3.
       readArray_loop_ok hf m (s + 1) (acc.push a) c1' res c' (by rw [hb1]; exact hle1) hrest
     have hle2' : c'.pos ≤ c.bytes.size := by rw [← hb1]; exact hle2
     refine ⟨hb2.trans hb1, Nat.le_trans hp1 hp2, hle2', ?_⟩
-    simp only [CertiFri.P3.Wire.manyAux]
+    simp only [Cryptix.CertiFRI.P3.Wire.manyAux]
     rw [hd1]
     dsimp only
     rw [← hb1, hmany, hb2, hb1]
 
-private theorem readArray_ok {α : Type} {f : DecodeM α} {d : CertiFri.P3.Wire.Decoder α}
+private theorem readArray_ok {α : Type} {f : DecodeM α} {d : Cryptix.CertiFRI.P3.Wire.Decoder α}
     (hf : DecodeOk f d) (n : Nat) :
-    DecodeOk (readArray n f) (CertiFri.P3.Wire.many d n) := by
+    DecodeOk (readArray n f) (Cryptix.CertiFRI.P3.Wire.many d n) := by
   intro c res c' hle h
   unfold readArray at h
   obtain ⟨c0, c0', hget, h⟩ := decodeM_bind_ok h
@@ -1193,9 +1193,9 @@ private theorem readArray_ok {α : Type} {f : DecodeM α} {d : CertiFri.P3.Wire.
     rw [hb1] at hm
     exact ⟨hb1, hp1, hle1, hm⟩
 
-private theorem readVec_ok {α : Type} {f : DecodeM α} {d : CertiFri.P3.Wire.Decoder α}
+private theorem readVec_ok {α : Type} {f : DecodeM α} {d : Cryptix.CertiFRI.P3.Wire.Decoder α}
     (hf : DecodeOk f d) :
-    DecodeOk (readVec f) (CertiFri.P3.Wire.vec d) := by
+    DecodeOk (readVec f) (Cryptix.CertiFRI.P3.Wire.vec d) := by
   intro c res c' hle h
   unfold readVec at h
   obtain ⟨n, c1, hn, hrest⟩ := decodeM_bind_ok h
@@ -1203,18 +1203,18 @@ private theorem readVec_ok {α : Type} {f : DecodeM α} {d : CertiFri.P3.Wire.De
   obtain ⟨hb2, hp2, hle2, hm⟩ := readArray_ok hf n c1 res c' (by rw [hb1]; exact hle1) hrest
   have hle2' : c'.pos ≤ c.bytes.size := by rw [← hb1]; exact hle2
   refine ⟨hb2.trans hb1, Nat.le_trans hp1 hp2, hle2', ?_⟩
-  unfold CertiFri.P3.Wire.vec
-  change (CertiFri.P3.Wire.u64 >>= CertiFri.P3.Wire.many d) (wireSuf c.bytes c.pos) = _
-  simp only [bind, CertiFri.P3.Wire.Decoder.bind]
+  unfold Cryptix.CertiFRI.P3.Wire.vec
+  change (Cryptix.CertiFRI.P3.Wire.u64 >>= Cryptix.CertiFRI.P3.Wire.many d) (wireSuf c.bytes c.pos) = _
+  simp only [bind, Cryptix.CertiFRI.P3.Wire.Decoder.bind]
   rw [hu]
   dsimp only
   rw [← hb1, hm, hb1]
 
 /-- Any claim vector accepted by `Ix.Cert.MultiStark.decodeClaims` is also accepted by
-`CertiFri.P3.Wire.decodeClaims` with the identical `Array (Array Goldilocks)` payload. -/
+`Cryptix.CertiFRI.P3.Wire.decodeClaims` with the identical `Array (Array Goldilocks)` payload. -/
 theorem decodeClaims_ok_implies_wire (bs : ByteArray) (cs : Array (Array Goldilocks))
     (h : decodeClaims bs = .ok cs) :
-    CertiFri.P3.Wire.decodeClaims bs = some cs := by
+    Cryptix.CertiFRI.P3.Wire.decodeClaims bs = some cs := by
   unfold decodeClaims at h
   obtain ⟨⟨claims, c_end⟩, hrun, hok⟩ := except_bind_ok h
   change Except.ok claims = .ok cs at hok
@@ -1241,9 +1241,9 @@ theorem decodeClaims_ok_implies_wire (bs : ByteArray) (cs : Array (Array Goldilo
       cases hchk
   have hsuf0 : wireSuf bs 0 = bs.data.toList := rfl
   have hsufEnd : wireSuf bs c1.pos = [] := wireSuf_eq_nil_of_eq bs heofPos
-  change CertiFri.P3.Wire.claims (wireSuf bs 0) = some (cs', wireSuf bs c1.pos) at hclaimsDec
+  change Cryptix.CertiFRI.P3.Wire.claims (wireSuf bs 0) = some (cs', wireSuf bs c1.pos) at hclaimsDec
   rw [hsuf0, hsufEnd] at hclaimsDec
-  unfold CertiFri.P3.Wire.decodeClaims CertiFri.P3.Wire.Decoder.run CertiFri.P3.Wire.Decoder.runList
+  unfold Cryptix.CertiFRI.P3.Wire.decodeClaims Cryptix.CertiFRI.P3.Wire.Decoder.run Cryptix.CertiFRI.P3.Wire.Decoder.runList
   rw [hclaimsDec]
 
 private theorem forIn_except_trajectory {α σ : Type} (R : σ → α → σ → Prop) :

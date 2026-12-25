@@ -1059,7 +1059,7 @@ jobs:
           lake lint -- --host-only --wfail
           lean --run Scripts/CheckTcbDisjointness.lean
           # The Nix packages (`ix`, `ixck`, `Ix`) must import neither Mathlib
-          # nor CertiFriProofs once the flake's postPatch edits are applied.
+          # nor CryptixProofs once the flake's postPatch edits are applied.
           lean --run Scripts/CheckNixExeClosure.lean --flake flake.nix
           # The trust-surface fence's kernel-bypass scan covers every certified
           # library, so it runs wherever their sources change.

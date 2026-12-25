@@ -14,7 +14,7 @@ that do NOT depend on the compiler proof tower (`CompressionIntrinsicsProof`, `B
 1. **Core Conversions, Byte/Goldilocks Canonicality & Bit Lemmas** (Section 1),
 2. **Wire Decoder & Structural Validation Soundness (`StarkWire`)** (Section 2),
 3. **Pure Multi-Block / Multi-Chunk BLAKE3 Parity, Statement Binding & Protocol `v6` Challenger**
-   against `Blake3.Pure`, `Ix.Cert.MultiStark.Blake3Parity`, and `CertiFri.P3` (Section 3),
+   against `Blake3.Pure`, `Ix.Cert.MultiStark.Blake3Parity`, and `Cryptix.CertiFRI.P3` (Section 3),
 4. **Security Floor, Zero-PoW Canonicalization, Batched Pruned MMCS (`mmcsVerifyMulti_sound`),
    Multi-Arity FRI Query Soundness, `PcsFriAccepted`, AIR DAG Fuel-Invariance, MEMSEG Closure,
    Row Budget, `*_zero_or_one`, and Pure `ShardCoreAccepted` / `verifyBatch_claims_eq`** (Section 4).
@@ -98,8 +98,8 @@ def digestBytesToCV (d : DigestBytes) : Blake3.Pure.CV :=
 def digestBytesToUInt8List (d : DigestBytes) : List UInt8 :=
   byteListToUInt8List (digestBytesOnto d .nil)
 
-/-- Convert `Digest32` to `CertiFri.P3.Digest`. -/
-def digest32ToP3 (d : Digest32) : CertiFri.P3.Digest :=
+/-- Convert `Digest32` to `Cryptix.CertiFRI.P3.Digest`. -/
+def digest32ToP3 (d : Digest32) : Cryptix.CertiFRI.P3.Digest :=
   ⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩
 
 /-- Length of an `OptIdxList`. -/
@@ -268,7 +268,7 @@ theorem validDigestBytes_digest32ToDigestBytes (h : Digest32) :
 
 theorem glPrime_val : glPrime = 18446744069414584321 := rfl
 
-theorem glPrime_eq_p3Order : glPrime = CertiFri.P3.Goldilocks.order := rfl
+theorem glPrime_eq_p3Order : glPrime = Cryptix.CertiFRI.P3.Goldilocks.order := rfl
 
 
 theorem u64BytesToNat_lt (x : U64Bytes) (hv : ValidU64Bytes x) :
@@ -1389,7 +1389,7 @@ def SysNodesTopological (start : Nat) : SysNodeList → Prop
   | .cons nd rest => SysNodeWellFormed start nd ∧ SysNodesTopological (start + 1) rest
 
 /-- Structural verifying-key invariants enforced on every `SysCircuit` by `readSystem`,
-matching `CertiFri.P3.Wire`:
+matching `Cryptix.CertiFRI.P3.Wire`:
 1. `1 ≤ lookupGroupSize ≤ 8` (`MAX_LOOKUP_GROUP`),
 2. `sysNodeListLen nodes = nodeCount`,
 3. strict topological DAG order (`SysNodesTopological 0 nodes`),
@@ -5423,16 +5423,16 @@ theorem blake3HashBytes_eq_pure {bytes : ByteList} (hv : ValidBytes bytes)
   rw [blake3HashBytesWithCv_eq_multiStarkDigestCVWith blake3IV 0 ⟨by decide, by decide⟩ hv hlen]
   exact Ix.Cert.MultiStark.digestWith_plain (byteListToUInt8List bytes)
 
-/-! ### Pure `Ix.Cert.MultiStark` / `CertiFri.P3` Protocol `v6` Domain-Separated Hasher Equivalences -/
+/-! ### Pure `Ix.Cert.MultiStark` / `Cryptix.CertiFRI.P3` Protocol `v6` Domain-Separated Hasher Equivalences -/
 
 theorem v6MerkleLeafCv_eq_multiStarkDeriveKeyContextCV :
     digest32ToCV v6MerkleLeafCv =
       Ix.Cert.MultiStark.deriveKeyContextCV
         "multi-stark/v6/merkle/leaf".toUTF8.data.toList := by
   have hcv : digest32ToCV v6MerkleLeafCv =
-      Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.merkleLeaf.keyWords := by
+      Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.merkleLeaf.keyWords := by
     decide +kernel
-  rw [hcv, CertiFri.P3.Blake3Domain.keyWords_eq_deriveContextKey .merkleLeaf
+  rw [hcv, Cryptix.CertiFRI.P3.Blake3Domain.keyWords_eq_deriveContextKey .merkleLeaf
         "multi-stark/v6/merkle/leaf" rfl,
       Ix.Cert.MultiStark.deriveContextKey_eq_pure]
 
@@ -5441,9 +5441,9 @@ theorem v6MerkleCompressCv_eq_multiStarkDeriveKeyContextCV :
       Ix.Cert.MultiStark.deriveKeyContextCV
         "multi-stark/v6/merkle/compress".toUTF8.data.toList := by
   have hcv : digest32ToCV v6MerkleCompressCv =
-      Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.merkleCompress.keyWords := by
+      Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.merkleCompress.keyWords := by
     decide +kernel
-  rw [hcv, CertiFri.P3.Blake3Domain.keyWords_eq_deriveContextKey .merkleCompress
+  rw [hcv, Cryptix.CertiFRI.P3.Blake3Domain.keyWords_eq_deriveContextKey .merkleCompress
         "multi-stark/v6/merkle/compress" rfl,
       Ix.Cert.MultiStark.deriveContextKey_eq_pure]
 
@@ -5452,22 +5452,22 @@ theorem v6TranscriptBatchCv_eq_multiStarkDeriveKeyContextCV :
       Ix.Cert.MultiStark.deriveKeyContextCV
         "multi-stark/v6/transcript/batch".toUTF8.data.toList := by
   have hcv : digest32ToCV v6TranscriptBatchCv =
-      Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.transcriptBatch.keyWords := by
+      Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.transcriptBatch.keyWords := by
     decide +kernel
-  rw [hcv, CertiFri.P3.Blake3Domain.keyWords_eq_deriveContextKey .transcriptBatch
+  rw [hcv, Cryptix.CertiFRI.P3.Blake3Domain.keyWords_eq_deriveContextKey .transcriptBatch
         "multi-stark/v6/transcript/batch" rfl,
       Ix.Cert.MultiStark.deriveContextKey_eq_pure]
 
 /-- **Pure Protocol `v6` Transcript Hash Equivalence (`StarkWire.v6TranscriptBatchHash`)**:
 matches two-pass `Ix.Cert.MultiStark.digestDeriveKey "multi-stark/v6/transcript/batch"` AND
-`CertiFri.P3.blake3Transcript .v6Batch` byte-for-byte without importing `Blake3KeyedSpec`. -/
+`Cryptix.CertiFRI.P3.blake3Transcript .v6Batch` byte-for-byte without importing `Blake3KeyedSpec`. -/
 theorem v6TranscriptBatchHash_eq_p3 {bytes : ByteList} (hv : ValidBytes bytes)
     (hlen : byteListLen bytes ≤ 1024 * 2 ^ 64) :
     digest32ToBytes (v6TranscriptBatchHash bytes) =
       Ix.Cert.MultiStark.digestDeriveKey "multi-stark/v6/transcript/batch"
         (byteListToUInt8List bytes) ∧
     byteListToByteArray (digest32Onto (v6TranscriptBatchHash bytes) .nil) =
-      CertiFri.P3.blake3Transcript .v6Batch (byteListToByteArray bytes) := by
+      Cryptix.CertiFRI.P3.blake3Transcript .v6Batch (byteListToByteArray bytes) := by
   have h1 : digest32ToBytes (v6TranscriptBatchHash bytes) =
       Ix.Cert.MultiStark.digestDeriveKey "multi-stark/v6/transcript/batch"
         (byteListToUInt8List bytes) := by
@@ -5589,8 +5589,8 @@ theorem v6MerkleLeafHashChecked_eq_multiStark {rows : U64ListList}
   rfl
 
 
-/-- Convert `DigestBytes` to `CertiFri.P3.Digest`. -/
-def digestBytesToP3 (d : DigestBytes) : CertiFri.P3.Digest :=
+/-- Convert `DigestBytes` to `Cryptix.CertiFRI.P3.Digest`. -/
+def digestBytesToP3 (d : DigestBytes) : Cryptix.CertiFRI.P3.Digest :=
   ⟨u64LoU32 d.d0, u64HiU32 d.d0, u64LoU32 d.d1, u64HiU32 d.d1,
    u64LoU32 d.d2, u64HiU32 d.d2, u64LoU32 d.d3, u64HiU32 d.d3⟩
 
@@ -5633,7 +5633,7 @@ theorem digestBytesToP3_toBytes {d : DigestBytes} (hv : ValidDigestBytes d) :
 
 /-- **Pure Protocol `v6` MMCS 2-to-1 Compression Equivalence (`StarkWire.v6MerkleCompress`)**:
 matches BOTH two-pass `Ix.Cert.MultiStark.digestDeriveKey "multi-stark/v6/merkle/compress"` of
-`a ‖ b` AND `(CertiFri.P3.baseHasherSep .v6Batch).compress` byte-for-byte without `Blake3KeyedSpec`. -/
+`a ‖ b` AND `(Cryptix.CertiFRI.P3.baseHasherSep .v6Batch).compress` byte-for-byte without `Blake3KeyedSpec`. -/
 theorem v6MerkleCompress_eq_p3 {a b : DigestBytes}
     (ha : ValidDigestBytes a) (hb : ValidDigestBytes b) :
     ValidDigestBytes (v6MerkleCompress a b) ∧
@@ -5641,10 +5641,10 @@ theorem v6MerkleCompress_eq_p3 {a b : DigestBytes}
       (Ix.Cert.MultiStark.digestDeriveKey "multi-stark/v6/merkle/compress"
         (digestBytesToUInt8List a ++ digestBytesToUInt8List b)).toList ∧
     digestBytesToUInt8List (v6MerkleCompress a b) =
-      ((CertiFri.P3.baseHasherSep .v6Batch).compress (digestBytesToP3 a) (digestBytesToP3 b)).toBytes.data.toList := by
+      ((Cryptix.CertiFRI.P3.baseHasherSep .v6Batch).compress (digestBytesToP3 a) (digestBytesToP3 b)).toBytes.data.toList := by
   have hpair_bytes :
       digestBytesToUInt8List (v6MerkleCompress a b) =
-      ((CertiFri.P3.baseHasherSep .v6Batch).compress (digestBytesToP3 a) (digestBytesToP3 b)).toBytes.data.toList := by
+      ((Cryptix.CertiFRI.P3.baseHasherSep .v6Batch).compress (digestBytesToP3 a) (digestBytesToP3 b)).toBytes.data.toList := by
     unfold v6MerkleCompress digestBytesToUInt8List
     rw [digest32ToDigestBytes_toUInt8List, byteListToUInt8List, List.append_nil]
     have hcomp := blake3Compress_eq_pure v6MerkleCompressCv
@@ -5668,22 +5668,22 @@ theorem v6MerkleCompress_eq_p3 {a b : DigestBytes}
       digestBytesToCV a ++ digestBytesToCV b := rfl
     rw [hblk] at hcomp
     have hcv_eq : digest32ToCV v6MerkleCompressCv =
-        Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.merkleCompress.keyWords := by
+        Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.merkleCompress.keyWords := by
       decide +kernel
     have hp3_compress :
-        (CertiFri.P3.baseHasherSep .v6Batch).compress (digestBytesToP3 a) (digestBytesToP3 b) =
-        CertiFri.P3.Blake3Domain.merkleCompress.hashPair (digestBytesToP3 a) (digestBytesToP3 b) := rfl
+        (Cryptix.CertiFRI.P3.baseHasherSep .v6Batch).compress (digestBytesToP3 a) (digestBytesToP3 b) =
+        Cryptix.CertiFRI.P3.Blake3Domain.merkleCompress.hashPair (digestBytesToP3 a) (digestBytesToP3 b) := rfl
     rw [hp3_compress, Ix.Cert.MultiStark.digest_toBytes_eq_cvBytes]
-    unfold CertiFri.P3.Blake3Domain.hashPair
+    unfold Cryptix.CertiFRI.P3.Blake3Domain.hashPair
     have hcompress_p3 :
         Ix.Cert.MultiStark.digestToCV
-          (CertiFri.P3.Blake3.compress
-            CertiFri.P3.Blake3Domain.merkleCompress.keyWords
-            (CertiFri.P3.Blake3.pairBlock (digestBytesToP3 a) (digestBytesToP3 b))
-            0 64 (CertiFri.P3.Blake3.flagChunkStart ||| CertiFri.P3.Blake3.flagChunkEnd |||
-              CertiFri.P3.Blake3.flagRoot ||| CertiFri.P3.Blake3Domain.merkleCompress.domainFlags)) =
+          (Cryptix.CertiFRI.P3.Blake3.compress
+            Cryptix.CertiFRI.P3.Blake3Domain.merkleCompress.keyWords
+            (Cryptix.CertiFRI.P3.Blake3.pairBlock (digestBytesToP3 a) (digestBytesToP3 b))
+            0 64 (Cryptix.CertiFRI.P3.Blake3.flagChunkStart ||| Cryptix.CertiFRI.P3.Blake3.flagChunkEnd |||
+              Cryptix.CertiFRI.P3.Blake3.flagRoot ||| Cryptix.CertiFRI.P3.Blake3Domain.merkleCompress.domainFlags)) =
         Blake3.Pure.compress
-          (Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.merkleCompress.keyWords)
+          (Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.merkleCompress.keyWords)
           (digestBytesToCV a ++ digestBytesToCV b) 0 64 75 := by
       rw [Ix.Cert.MultiStark.compress_eq]
       rfl
@@ -5859,9 +5859,9 @@ def ValidBits : BitList → Prop
   | .cons b rest => (b = 0 ∨ b = 1) ∧ ValidBits rest
 
 /-- State coupling invariant between `CompressWrapPure.ChallengerState` and
-`CertiFri.P3.ChallengerState`. -/
+`Cryptix.CertiFRI.P3.ChallengerState`. -/
 structure ChallengerRel (st : CompressWrapPure.ChallengerState)
-    (s : CertiFri.P3.ChallengerState) : Prop where
+    (s : Cryptix.CertiFRI.P3.ChallengerState) : Prop where
   validInput : ValidBytes st.input
   validOutput : ValidBytes st.output
   inputBound : byteListLen st.input ≤ 1024 * 2 ^ 64
@@ -5974,14 +5974,14 @@ private theorem pop8Bytes_sound (out : ByteList) (hv : ValidBytes out) (hlen : 8
 
 private theorem sampleWord_of_output_cons8 (hash : ByteArray → ByteArray)
     (inp : ByteArray) (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) (rest : List UInt8) (exh : Bool) :
-    CertiFri.P3.ChallengerState.sampleWord hash
+    Cryptix.CertiFRI.P3.ChallengerState.sampleWord hash
       { input := inp, output := b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: rest, exhausted := exh } =
     (UInt64.ofNat
       ((b0.toNat + 256 * b1.toNat + 65536 * b2.toNat + 16777216 * b3.toNat) +
         4294967296 * (b4.toNat + 256 * b5.toNat + 65536 * b6.toNat + 16777216 * b7.toNat)),
       { input := inp, output := rest, exhausted := exh }) := by
-  unfold CertiFri.P3.ChallengerState.sampleWord CertiFri.P3.ChallengerState.sampleBytes
-    CertiFri.P3.ChallengerState.sampleByte
+  unfold Cryptix.CertiFRI.P3.ChallengerState.sampleWord Cryptix.CertiFRI.P3.ChallengerState.sampleBytes
+    Cryptix.CertiFRI.P3.ChallengerState.sampleByte
   dsimp only
   exact Prod.ext (pack_le_u64 b0 b1 b2 b3 b4 b5 b6 b7) rfl
 
@@ -6010,11 +6010,11 @@ private theorem byteArray_toList_eq_data_toList (bs : ByteArray) :
 
 /-- **Protocol `v6` Challenger `sampleWord` Equivalence (`CompressWrapPure.chSample8`)**:
 exact word-for-word and state-for-state match with
-`CertiFri.P3.ChallengerState.sampleWord (CertiFri.P3.blake3Transcript .v6Batch)`. -/
+`Cryptix.CertiFRI.P3.ChallengerState.sampleWord (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch)`. -/
 theorem chSample8_eq_sampleWord {st : CompressWrapPure.ChallengerState}
-    {s : CertiFri.P3.ChallengerState} (hrel : ChallengerRel st s) :
+    {s : Cryptix.CertiFRI.P3.ChallengerState} (hrel : ChallengerRel st s) :
     let out := chSample8 st
-    let p3 := CertiFri.P3.ChallengerState.sampleWord (CertiFri.P3.blake3Transcript .v6Batch) s
+    let p3 := Cryptix.CertiFRI.P3.ChallengerState.sampleWord (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch) s
     ValidU64Bytes out.word ∧
     UInt64.ofNat (u64BytesToNat out.word) = p3.1 ∧
     ChallengerRel out.state p3.2 := by
@@ -6033,10 +6033,10 @@ theorem chSample8_eq_sampleWord {st : CompressWrapPure.ChallengerState}
       rw [← byteListToUInt8List_length, byteListRevOnto_toUInt8List, byteListToUInt8List,
           List.append_nil, List.length_reverse, byteListToUInt8List_length, hlfwd]
     have hpop := pop8Bytes_sound rev hvrev (by omega)
-    have hdigEq : CertiFri.P3.blake3Transcript .v6Batch s.input = byteListToByteArray fwd := by
+    have hdigEq : Cryptix.CertiFRI.P3.blake3Transcript .v6Batch s.input = byteListToByteArray fwd := by
       rw [hinpEq]
       exact (v6TranscriptBatchHash_eq_p3 hvI hbdI).2.symm
-    have hrevList : (CertiFri.P3.blake3Transcript .v6Batch s.input).toList.reverse =
+    have hrevList : (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch s.input).toList.reverse =
         byteListToUInt8List rev := by
       rw [hdigEq, byteListRevOnto_toUInt8List, byteListToUInt8List, List.append_nil,
           byteArray_toList_eq_data_toList]
@@ -6045,13 +6045,13 @@ theorem chSample8_eq_sampleWord {st : CompressWrapPure.ChallengerState}
     have hvW := hpop.1
     have hbn (k : Nat) (hk : k < 256) : (UInt8.ofNat k).toNat = k := by
       rw [UInt8.toNat_ofNat', Nat.mod_eq_of_lt hk]
-    have hs1 : CertiFri.P3.ChallengerState.sampleWord (CertiFri.P3.blake3Transcript .v6Batch) s =
+    have hs1 : Cryptix.CertiFRI.P3.ChallengerState.sampleWord (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch) s =
         (UInt64.ofNat (u64BytesToNat (pop8Bytes rev).word),
          { input := byteListToByteArray fwd
            output := byteListToUInt8List (pop8Bytes rev).state.output
            exhausted := false }) := by
-      unfold CertiFri.P3.ChallengerState.sampleWord CertiFri.P3.ChallengerState.sampleBytes
-      have hfirst : CertiFri.P3.ChallengerState.sampleByte (CertiFri.P3.blake3Transcript .v6Batch) s =
+      unfold Cryptix.CertiFRI.P3.ChallengerState.sampleWord Cryptix.CertiFRI.P3.ChallengerState.sampleBytes
+      have hfirst : Cryptix.CertiFRI.P3.ChallengerState.sampleByte (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch) s =
           (UInt8.ofNat (pop8Bytes rev).word.b0,
            { input := byteListToByteArray fwd
              output := UInt8.ofNat (pop8Bytes rev).word.b1 :: UInt8.ofNat (pop8Bytes rev).word.b2 ::
@@ -6059,12 +6059,12 @@ theorem chSample8_eq_sampleWord {st : CompressWrapPure.ChallengerState}
                UInt8.ofNat (pop8Bytes rev).word.b5 :: UInt8.ofNat (pop8Bytes rev).word.b6 ::
                UInt8.ofNat (pop8Bytes rev).word.b7 :: byteListToUInt8List (pop8Bytes rev).state.output
              exhausted := false }) := by
-        unfold CertiFri.P3.ChallengerState.sampleByte
+        unfold Cryptix.CertiFRI.P3.ChallengerState.sampleByte
         rw [hsOut]; dsimp only
         rw [hrevList, hpopBytes, hdigEq]
         rfl
       rw [hfirst]
-      dsimp only [CertiFri.P3.ChallengerState.sampleBytes, CertiFri.P3.ChallengerState.sampleByte]
+      dsimp only [Cryptix.CertiFRI.P3.ChallengerState.sampleBytes, Cryptix.CertiFRI.P3.ChallengerState.sampleByte]
       refine Prod.ext ?_ rfl
       change ((((((((0 : UInt64) ||| ((UInt8.ofNat (pop8Bytes rev).word.b0).toUInt64 <<< 0)) |||
         ((UInt8.ofNat (pop8Bytes rev).word.b1).toUInt64 <<< 8)) |||
@@ -6106,9 +6106,9 @@ theorem chSample8_eq_sampleWord {st : CompressWrapPure.ChallengerState}
                         UInt8.ofNat (pop8Bytes (.cons b rest)).word.b7 ::
                         byteListToUInt8List (pop8Bytes (.cons b rest)).state.output
                       exhausted := false } := by
-      cases s; simp only [CertiFri.P3.ChallengerState.mk.injEq] at hinpEq houtEq hexh ⊢
+      cases s; simp only [Cryptix.CertiFRI.P3.ChallengerState.mk.injEq] at hinpEq houtEq hexh ⊢
       exact ⟨hinpEq, houtEq.trans hpop.2.2.2, hexh⟩
-    have hsw : CertiFri.P3.ChallengerState.sampleWord (CertiFri.P3.blake3Transcript .v6Batch) s =
+    have hsw : Cryptix.CertiFRI.P3.ChallengerState.sampleWord (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch) s =
         (UInt64.ofNat (u64BytesToNat (pop8Bytes (.cons b rest)).word),
          { input := byteListToByteArray st.input
            output := byteListToUInt8List (pop8Bytes (.cons b rest)).state.output
@@ -6126,12 +6126,12 @@ theorem chSample8_eq_sampleWord {st : CompressWrapPure.ChallengerState}
     exact ⟨hvW, rfl, ⟨hvI, hpop.2.1, hbdI, by rw [hpop.2.2.1]; omega, rfl, rfl, rfl⟩⟩
 
 theorem chSampleGlFuel_eq_sampleBaseStrict :
-    ∀ (k fuel : Nat) {st : CompressWrapPure.ChallengerState} {s : CertiFri.P3.ChallengerState},
+    ∀ (k fuel : Nat) {st : CompressWrapPure.ChallengerState} {s : Cryptix.CertiFRI.P3.ChallengerState},
       k ≤ fuel →
       ChallengerRel st s →
       (chSampleGlFuel k st).ok = 1 →
-      ∃ (a : CertiFri.P3.Goldilocks) (s' : CertiFri.P3.ChallengerState),
-        CertiFri.P3.ChallengerState.sampleBaseWith (CertiFri.P3.blake3Transcript .v6Batch) fuel s =
+      ∃ (a : Cryptix.CertiFRI.P3.Goldilocks) (s' : Cryptix.CertiFRI.P3.ChallengerState),
+        Cryptix.CertiFRI.P3.ChallengerState.sampleBaseWith (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch) fuel s =
           some (a, s') ∧
         ValidU64Bytes (chSampleGlFuel k st).raw ∧
         (chSampleGlFuel k st).val = u64BytesToNat (chSampleGlFuel k st).raw ∧
@@ -6145,25 +6145,25 @@ theorem chSampleGlFuel_eq_sampleBaseStrict :
     obtain ⟨hvW, hwEq, hrel'⟩ := h8
     have hlt64 : u64BytesToNat (chSample8 st).word < 2 ^ 64 := u64BytesToNat_lt _ hvW
     have hp3_toNat :
-        (CertiFri.P3.ChallengerState.sampleWord (CertiFri.P3.blake3Transcript .v6Batch) s).1.toNat =
+        (Cryptix.CertiFRI.P3.ChallengerState.sampleWord (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch) s).1.toNat =
           u64BytesToNat (chSample8 st).word := by
       rw [← hwEq, UInt64.toNat_ofNat', Nat.mod_eq_of_lt hlt64]
     unfold chSampleGlFuel at hok ⊢
-    unfold CertiFri.P3.ChallengerState.sampleBaseWith
+    unfold Cryptix.CertiFRI.P3.ChallengerState.sampleBaseWith
     simp only [hrel.notExhausted, Bool.false_eq_true, ↓reduceIte]
     by_cases hltP : glLtPBytes (chSample8 st).word = 1
     · have hltNat : u64BytesToNat (chSample8 st).word < glPrime :=
         (glLtPBytes_eq_one_iff hvW).mp hltP
-      have hltU64 : (CertiFri.P3.ChallengerState.sampleWord (CertiFri.P3.blake3Transcript .v6Batch) s).1 <
+      have hltU64 : (Cryptix.CertiFRI.P3.ChallengerState.sampleWord (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch) s).1 <
           (18446744069414584321 : UInt64) := by
         rw [UInt64.lt_iff_toNat_lt, hp3_toNat]
         exact hltNat
       have hofCan :
-          CertiFri.P3.Goldilocks.ofCanonical?
-            (CertiFri.P3.ChallengerState.sampleWord (CertiFri.P3.blake3Transcript .v6Batch) s).1 =
-          some ⟨(CertiFri.P3.ChallengerState.sampleWord (CertiFri.P3.blake3Transcript .v6Batch) s).1,
+          Cryptix.CertiFRI.P3.Goldilocks.ofCanonical?
+            (Cryptix.CertiFRI.P3.ChallengerState.sampleWord (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch) s).1 =
+          some ⟨(Cryptix.CertiFRI.P3.ChallengerState.sampleWord (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch) s).1,
             hltU64⟩ := by
-        unfold CertiFri.P3.Goldilocks.ofCanonical?
+        unfold Cryptix.CertiFRI.P3.Goldilocks.ofCanonical?
         rw [dite_eq_left hltU64]
       simp only [hltP, beq_self_eq_true, ↓reduceIte]
       rw [hofCan]
@@ -6173,43 +6173,43 @@ theorem chSampleGlFuel_eq_sampleBaseStrict :
       simp only [hbf, Bool.false_eq_true, ↓reduceIte] at hok ⊢
       have hgeP : ¬ u64BytesToNat (chSample8 st).word < glPrime :=
         fun h => hltP ((glLtPBytes_eq_one_iff hvW).mpr h)
-      have hgeU64 : ¬ (CertiFri.P3.ChallengerState.sampleWord (CertiFri.P3.blake3Transcript .v6Batch) s).1 <
+      have hgeU64 : ¬ (Cryptix.CertiFRI.P3.ChallengerState.sampleWord (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch) s).1 <
           (18446744069414584321 : UInt64) := by
         rw [UInt64.lt_iff_toNat_lt, hp3_toNat]
         exact hgeP
       have hofCan :
-          CertiFri.P3.Goldilocks.ofCanonical?
-            (CertiFri.P3.ChallengerState.sampleWord (CertiFri.P3.blake3Transcript .v6Batch) s).1 =
+          Cryptix.CertiFRI.P3.Goldilocks.ofCanonical?
+            (Cryptix.CertiFRI.P3.ChallengerState.sampleWord (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch) s).1 =
           none := by
-        unfold CertiFri.P3.Goldilocks.ofCanonical?
+        unfold Cryptix.CertiFRI.P3.Goldilocks.ofCanonical?
         rw [dite_eq_right hgeU64]
       rw [hofCan]
       exact chSampleGlFuel_eq_sampleBaseStrict k fuel' (by omega) hrel' hok
 
 /-- **Protocol `v6` Base-Field Rejection Sampling Equivalence (`CompressWrapPure.chSampleGl`)**:
-acceptance implies `CertiFri.P3.ChallengerState.sampleBase` succeeds with identical Goldilocks
+acceptance implies `Cryptix.CertiFRI.P3.ChallengerState.sampleBase` succeeds with identical Goldilocks
 element and coupled challenger state. -/
 theorem chSampleGl_eq_sampleBaseStrict {st : CompressWrapPure.ChallengerState}
-    {s : CertiFri.P3.ChallengerState} (hrel : ChallengerRel st s)
+    {s : Cryptix.CertiFRI.P3.ChallengerState} (hrel : ChallengerRel st s)
     (hok : (chSampleGl st).ok = 1) :
-    ∃ (a : CertiFri.P3.Goldilocks) (s' : CertiFri.P3.ChallengerState),
-      CertiFri.P3.ChallengerState.sampleBase (CertiFri.P3.blake3Transcript .v6Batch) s = some (a, s') ∧
+    ∃ (a : Cryptix.CertiFRI.P3.Goldilocks) (s' : Cryptix.CertiFRI.P3.ChallengerState),
+      Cryptix.CertiFRI.P3.ChallengerState.sampleBase (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch) s = some (a, s') ∧
       ValidU64Bytes (chSampleGl st).raw ∧
       (chSampleGl st).val = u64BytesToNat (chSampleGl st).raw ∧
       (chSampleGl st).val < glPrime ∧
       a.val.toNat = (chSampleGl st).val ∧
       ChallengerRel (chSampleGl st).state s' :=
-  chSampleGlFuel_eq_sampleBaseStrict 64 CertiFri.P3.ChallengerState.rejectionFuel
+  chSampleGlFuel_eq_sampleBaseStrict 64 Cryptix.CertiFRI.P3.ChallengerState.rejectionFuel
     (by decide) hrel hok
 
 /-- **Protocol `v6` Cubic-Extension Sampling Equivalence (`CompressWrapPure.chSampleExt`)**:
-acceptance implies `CertiFri.P3.ChallengerState.sampleExt3?` succeeds with identical cubic extension
+acceptance implies `Cryptix.CertiFRI.P3.ChallengerState.sampleExt3?` succeeds with identical cubic extension
 element `(c0, c1, c2)` and coupled challenger state. -/
 theorem chSampleExt_eq_sampleExtStrict {st : CompressWrapPure.ChallengerState}
-    {s : CertiFri.P3.ChallengerState} (hrel : ChallengerRel st s)
+    {s : Cryptix.CertiFRI.P3.ChallengerState} (hrel : ChallengerRel st s)
     (hok : (chSampleExt st).ok = 1) :
-    ∃ (e : CertiFri.P3.GoldilocksExt3) (s' : CertiFri.P3.ChallengerState),
-      CertiFri.P3.ChallengerState.sampleExt3? (CertiFri.P3.blake3Transcript .v6Batch) s =
+    ∃ (e : Cryptix.CertiFRI.P3.GoldilocksExt3) (s' : Cryptix.CertiFRI.P3.ChallengerState),
+      Cryptix.CertiFRI.P3.ChallengerState.sampleExt3? (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch) s =
         some (e, s') ∧
       e.c0.val.toNat = (chSampleExt st).val.c0 ∧
       e.c1.val.toNat = (chSampleExt st).val.c1 ∧
@@ -6257,7 +6257,7 @@ theorem chSampleExt_eq_sampleExtStrict {st : CompressWrapPure.ChallengerState}
           chSampleGl_eq_sampleBaseStrict hrel2 (hs2.symm ▸ h2)
         rw [hs2] at hv2 hlt2 hrel3
         refine ⟨⟨a0, a1, a2⟩, st3, ?_, hv0, hv1, hv2, hlt0, hlt1, hlt2, hrel3⟩
-        unfold CertiFri.P3.ChallengerState.sampleExt3?
+        unfold Cryptix.CertiFRI.P3.ChallengerState.sampleExt3?
         simp only [he0, he1, he2]
 
 private theorem bitsToNum_byteBitsOnto {b : Nat} (hb : b < 256) (tail : BitList) :
@@ -6321,12 +6321,12 @@ private theorem takeBits_spec :
 
 /-- **Protocol `v6` Bit-Sampling Equivalence (`CompressWrapPure.chSampleBits`)**:
 for any `n ≤ 32`, `chSampleBits st n` returns `n` valid LSB-first bits whose numerical value
-equals `(CertiFri.P3.ChallengerState.sampleBits (CertiFri.P3.blake3Transcript .v6Batch) s n).1`
+equals `(Cryptix.CertiFRI.P3.ChallengerState.sampleBits (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch) s n).1`
 and preserves `ChallengerRel`. -/
 theorem chSampleBits_eq_sampleBits {st : CompressWrapPure.ChallengerState}
-    {s : CertiFri.P3.ChallengerState} (hrel : ChallengerRel st s) {n : Nat} (hn : n ≤ 32) :
+    {s : Cryptix.CertiFRI.P3.ChallengerState} (hrel : ChallengerRel st s) {n : Nat} (hn : n ≤ 32) :
     let out := chSampleBits st n
-    let p3 := CertiFri.P3.ChallengerState.sampleBits (CertiFri.P3.blake3Transcript .v6Batch) s n
+    let p3 := Cryptix.CertiFRI.P3.ChallengerState.sampleBits (Cryptix.CertiFRI.P3.blake3Transcript .v6Batch) s n
     bitListLen out.bits = n ∧
     ValidBits out.bits ∧
     bitsToNum out.bits = p3.1 ∧
@@ -6344,7 +6344,7 @@ theorem chSampleBits_eq_sampleBits {st : CompressWrapPure.ChallengerState}
       bitsToNum_byteBitsOnto hvW.2.2.1, bitsToNum_byteBitsOnto hvW.2.2.2.1, bitsToNum]
     omega
   obtain ⟨hlen, hvb, hnum⟩ := takeBits_spec n b32 hvb32 (by omega)
-  unfold chSampleBits CertiFri.P3.ChallengerState.sampleBits
+  unfold chSampleBits Cryptix.CertiFRI.P3.ChallengerState.sampleBits
   dsimp only
   refine ⟨hlen, hvb, ?_, hrel'⟩
   rw [hnum, hnum32, ← hwEq, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (u64BytesToNat_lt w hvW)]

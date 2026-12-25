@@ -29,7 +29,7 @@ columns from tables built once per layout:
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 open Ix.Cert.MultiStark (Fp)
 open Aiur.Tiling.Periodic
 
@@ -367,7 +367,7 @@ open Tiling2FastColumns in
 `tiling2FastOkB S`, with `specs := tiling2MixedFixedSpecs S H HT wideUnits tables`, gives the
 key's commitment as `FixedKeygen.fixedRoot` of the layout's fixed traces. -/
 theorem tiling2FixedRootB_root_fast {p : FixedRootStream.StreamPar}
-    {sys : CertiFri.Stark.System Goldilocks Digest} {commit : Option (Array Digest)}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {commit : Option (Array Digest)}
     {S : Sharded Fp} {H HT : ℕ → ℕ} {wideUnits : List (WideUnit Fp)} {tables : List (Compact Fp)}
     (hok : tiling2FastOkB S = true)
     (h : tiling2FixedRootB p sys commit (tiling2MixedFixedSpecs S H HT wideUnits tables)

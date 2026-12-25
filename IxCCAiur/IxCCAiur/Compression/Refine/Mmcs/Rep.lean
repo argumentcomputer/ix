@@ -98,7 +98,7 @@ theorem digestV_eq_digV {d : DigestBytes} (hd : DigestOk d) :
 theorem digestOk_valid {d : DigestBytes} (hd : DigestOk d) : CompressWrapSpec.ValidDigestBytes d :=
   hd
 
-theorem digestOk_digestBytesOf (D : CertiFri.P3.Digest) : DigestOk (WireBridge.digestBytesOf D) :=
+theorem digestOk_digestBytesOf (D : Cryptix.CertiFRI.P3.Digest) : DigestOk (WireBridge.digestBytesOf D) :=
   WireBridge.validDigestBytes_digestBytesOf D
 
 /-- A digest pointer as the contract reads it. -/
@@ -108,7 +108,7 @@ theorem RepDigestP.load {h : Heap F} {d : DigestBytes} {v : SourceValue F} (r : 
   rw [r.1, digestV_eq_digV r.2]
 
 /-- A pointer to the contract's digest of `D` represents `digestBytesOf D`. -/
-theorem repDigestP_of_load {h : Heap F} {D : CertiFri.P3.Digest} {v : SourceValue F}
+theorem repDigestP_of_load {h : Heap F} {D : Cryptix.CertiFRI.P3.Digest} {v : SourceValue F}
     (hl : loadValue h v = .ok (MultiStarkSource.Aggregate.Mmcs.digV
       (Ix.Cert.MultiStark.digestToCV D))) :
     RepDigestP h (WireBridge.digestBytesOf D) v := by

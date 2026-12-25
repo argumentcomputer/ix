@@ -1,6 +1,6 @@
 import IxCCAiur.Compression.WireBridge.PcsBridge
-import CertiFriProofs.Exec.Stark.PinnedLink
-import CertiFriProofs.Exec.Stark.CompletenessShard.Nested
+import CryptixProofs.CertiFRI.Exec.Stark.PinnedLink
+import CryptixProofs.CertiFRI.Exec.Stark.CompletenessShard.Nested
 
 /-! # The layout of the pinned opening claims (`WireBridge.ClaimsLayout`)
 
@@ -25,7 +25,7 @@ set_option autoImplicit false
 
 namespace WireBridge
 
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.Exec.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.Exec.Stark
 
 /-- **The layout of the input openings**, a runnable check of an opening proof against a claim
 shape: one input batch per batch of the shape, and in each batch one row per matrix at every
@@ -144,7 +144,7 @@ fixed trace active, the claims `openingClaimsPinned` pass `claimsShapeOk` when t
 passes the runnable `proofLayoutOk` against their shape. -/
 theorem claimsShapeOk_of_layoutWith {sys : System Goldilocks Digest} {P : Wire.ShardProof}
     {ζ z0 : GoldilocksExt3} {pins : Array (Array GoldilocksExt3)}
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hsh : Stark.shapeOkWith qlog sys P = true) (hfixed : sys.FixedOk)
     (hpins : shardPinsOk sys P.active pins = true) (hfa : FixedActive sys P.active)
     (hlay : proofLayoutOk (claimShape (openingClaimsPinned sys P ζ z0 pins)) P.openingProof

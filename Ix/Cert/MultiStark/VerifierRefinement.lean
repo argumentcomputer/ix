@@ -9,7 +9,7 @@ import Ix.Cert.MultiStark.VerifierRefinement.Batch
 
 Umbrella module for the refinement of the Mathlib-free **inner Aiur Protocol `v6` batch verifier**
 `Ix.Cert.MultiStark.verifyBatch` / `verifyBatchTensorCapped` (`logFinalPolyLen = 0`,
-`maxLogArity = 1`, binary folding) to CertiFRI's `CertiFri.Stark.verifyBatchTensor` with
+`maxLogArity = 1`, binary folding) to CertiFRI's `Cryptix.CertiFRI.Stark.verifyBatchTensor` with
 **C1 (`shapeOk`) and C6 (`verifyClaimsFromTensor`, `widthsOk`, `logMaxHeight ≤ 32`) discharged**.
 Multi-arity Endpoint 1 shrunk proofs (`maxLogArity = 3`, `logFinalPolyLen = 8`) and `v6-zk`
 hiding-PCS proofs require the multi-arity verifier extension and are not verified by this binary
@@ -20,15 +20,15 @@ Protocol `v6` batch verifier.
   `v6BatchInit`, the `toCertiFri` translation, and the accumulator, power and
   extension-arithmetic bridges.
 * `VerifierRefinement.Ood`: the per-circuit out-of-domain check `checkCircuitOod` refines
-  `CertiFri.Stark.circuitOk` (`checkCircuitOod_refines_circuitOk`). The parts are the selectors,
+  `Cryptix.CertiFRI.Stark.circuitOk` (`checkCircuitOod_refines_circuitOk`). The parts are the selectors,
   the constraint-graph sweep, the grouped LogUp composition in `Fp^3[Y]/(Y^3 - Y - 1)` and the
   quotient recombination.
 * `VerifierRefinement.Transcript`: the batch and per-shard Fiat–Shamir transcripts against
   `challenger3V6Batch` (`batchChallenger_refines`, `shardAirChallenges_refines`).
-* `VerifierRefinement.Shape`: discharges residual **C1** (`CertiFri.Stark.shapeOk`,
+* `VerifierRefinement.Shape`: discharges residual **C1** (`Cryptix.CertiFRI.Stark.shapeOk`,
   `shard_shapeOk`) and extracts `PcsInputsSpec` from `buildPcsInputsWithOpts?`.
 * `VerifierRefinement.Pcs`: discharges the full PCS verification of residual **C6**
-  (`CertiFri.Fri.verifyClaimsFromTensor`, including `widthsUniform`, `openingClaims` equality,
+  (`Cryptix.CertiFRI.Fri.verifyClaimsFromTensor`, including `widthsUniform`, `openingClaims` equality,
   `shardFriChallenges` = `transcriptFromTensor`, `widthsOk` derived from `prunedMmcs` Merkle
   openings, and `logMaxHeight ≤ 32`).
 * `VerifierRefinement.Batch`:

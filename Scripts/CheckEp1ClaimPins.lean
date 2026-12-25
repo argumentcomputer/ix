@@ -52,7 +52,7 @@ set_option autoImplicit false
 
 namespace Scripts.CheckEp1ClaimPins
 
-open CertiFri.P3
+open Cryptix.CertiFRI.P3
 open Ix.Cli
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.Ep1Claim
@@ -340,7 +340,7 @@ def checkManifestText (label text : String) (metaBytes? : Option ByteArray)
   unless m.metaFile == expectedMetaFile do
     throw s!"{label}: meta_file mismatch: file has `{m.metaFile}`, expected `{expectedMetaFile}`"
   if let some metaBytes := metaBytes? then
-    let actualMetaHex := (CertiFri.P3.Blake3.hash metaBytes).toHex
+    let actualMetaHex := (Cryptix.CertiFRI.P3.Blake3.hash metaBytes).toHex
     unless m.metaBlake3 == actualMetaHex do
       throw s!"{label}: meta_blake3 mismatch: manifest has {m.metaBlake3}, \
         meta file hashes to {actualMetaHex}"
@@ -364,7 +364,7 @@ private def checkOneClaimSample (spec : OuterCompact.Tiling2ClaimSpec)
     (hopPins : List OuterCompact.OuterHopPin) (name : String) (claimBytes : ByteArray) :
     Except String Unit := do
   let innerVk := Ep1Claim.digestBytes Ep1Claim.pinnedAggrCVkDigest
-  let stmt := CertiFri.P3.blake3 (Ep1Claim.ep1Statement claimBytes)
+  let stmt := Cryptix.CertiFRI.P3.blake3 (Ep1Claim.ep1Statement claimBytes)
   let stmt32 := Ep1Claim.digestBytes
     (OuterCompiled.blake3KeyDigest32 (Ep1Claim.ep1Statement32 claimBytes))
   unless stmt32 == stmt do
@@ -401,7 +401,7 @@ def checkOuterClaims (spec : OuterCompact.Tiling2ClaimSpec)
   unless emptyOuter != nonemptyOuter do
     throw "outer-claim check: empty and nonempty claims produced identical tiling2 outer claims"
   let innerVk := Ep1Claim.digestBytes Ep1Claim.pinnedAggrCVkDigest
-  let nonemptyStmt := CertiFri.P3.blake3 (Ep1Claim.ep1Statement sampleNonemptyClaim)
+  let nonemptyStmt := Cryptix.CertiFRI.P3.blake3 (Ep1Claim.ep1Statement sampleNonemptyClaim)
   if OuterCompact.outerClaimOkTiling2Checked spec true hopPins emptyOuter innerVk nonemptyStmt then
     throw "outer-claim check: outerClaimOkTiling2Checked accepted empty outer claims for nonempty statement"
 
@@ -495,7 +495,7 @@ def runPureSelfTests : Except String Nat := do
   let hopPairs := expectedHopDigests.map (·.toHex) |>.zip OuterCompiled.ep1Tiling2HopPins
   let goodMetaText := (metaToJson expectedEntrypoint OuterCompiled.ep1Tiling2TerminalSpec hopPairs).compress
   let goodMetaBytes := goodMetaText.toUTF8
-  let goodMetaHash := (CertiFri.P3.Blake3.hash goodMetaBytes).toHex
+  let goodMetaHash := (Cryptix.CertiFRI.P3.Blake3.hash goodMetaBytes).toHex
   let compactHex := OuterCompiled.pinnedTiling2CompactVkDigest.toHex
   let balancedHex := OuterCompiled.pinnedTiling2BalancedVkDigest.toHex
   let goodManifestText :=

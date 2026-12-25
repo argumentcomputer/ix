@@ -23,11 +23,11 @@ waivers relax the parameter floor and the active-preprocessed rule of that verif
 
 Imports **zero** Mathlib and calls **zero** Rust FFI (pure Lean BLAKE3 + Goldilocks +
 `CertiFri` verifier). In `Ix.Cert.MultiStark.VerifierRefinement`, `verifyBatch` /
-`verifyBatchBytes` are proved to refine `CertiFri.Stark.verifyBatchTensor` with **C1
+`verifyBatchBytes` are proved to refine `Cryptix.CertiFRI.Stark.verifyBatchTensor` with **C1
 (`shapeOk`) and C6 (`verifyClaimsFromTensor`, `widthsOk`, `logMaxHeight ≤ 32`) discharged**
 (requiring only the explicit Tier-2 arithmetic challenge cap `kCol + kOpen ≤ 32`), and the
 capped wrappers `verifyBatchTensorCapped` / `verifyBatchBytesTensorCapped` refine
-`CertiFri.Stark.verifyBatchTensor` with **zero** residual hypotheses
+`Cryptix.CertiFRI.Stark.verifyBatchTensor` with **zero** residual hypotheses
 (`verifyBatchBytesTensorCappedUnpinned_refines_verifyBatchTensor`). On pinned keys the soundness
 statement is `Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_v6_569`. Hiding `v6-zk`
 proofs are rejected fail-closed by both paths.

@@ -22,8 +22,8 @@ appends one node whose operands are earlier nodes, so the vector only grows by e
 namespace Ix.Cert.MultiStark.KeyGraph
 
 open Aiur.MultiStarkSpec
-open CertiFri.Stark CertiFri.Stark.Model
-open CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 section Sem
 

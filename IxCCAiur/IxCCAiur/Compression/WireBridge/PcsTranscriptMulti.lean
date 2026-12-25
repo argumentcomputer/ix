@@ -36,7 +36,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Encoding
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Encoding
 
 /-! ## Step log-arities and `finalMessageMulti` -/
 
@@ -208,14 +208,14 @@ theorem scheduleValid_length_le_numRounds {params : FriParams} {shape : ClaimSha
 
 /-- CertiFRI's challenger buffer stays within BLAKE3's counter range through the multi-arity opening
 proof's transcript along schedule `arities`. -/
-def pcsBufferOkMulti (s : CertiFri.P3.ChallengerState) (claims : PcsClaims) (arities : List Nat)
+def pcsBufferOkMulti (s : Cryptix.CertiFRI.P3.ChallengerState) (claims : PcsClaims) (arities : List Nat)
     (proof : PcsProof) : Bool :=
   decide ((challenger3V6Batch.observeAll s
       ((claimValues claims).toList.map Observation.ext)).input.size
     + 24 * proof.finalPoly.size + 8 * arities.length + 80
       ≤ 1024 * 2 ^ 64)
 
-theorem pcsBufferOkMulti_iff (s : CertiFri.P3.ChallengerState) (claims : PcsClaims)
+theorem pcsBufferOkMulti_iff (s : Cryptix.CertiFRI.P3.ChallengerState) (claims : PcsClaims)
     (arities : List Nat) (proof : PcsProof) :
     pcsBufferOkMulti s claims arities proof = true ↔
       (challenger3V6Batch.observeAll s
@@ -224,7 +224,7 @@ theorem pcsBufferOkMulti_iff (s : CertiFri.P3.ChallengerState) (claims : PcsClai
           ≤ 1024 * 2 ^ 64 :=
   decide_eq_true_iff
 
-theorem pcsBufferOkMulti_mono {s : CertiFri.P3.ChallengerState} {claims : PcsClaims}
+theorem pcsBufferOkMulti_mono {s : Cryptix.CertiFRI.P3.ChallengerState} {claims : PcsClaims}
     {arities₁ arities₂ : List Nat} {proof : PcsProof}
     (hbuf : pcsBufferOkMulti s claims arities₂ proof = true)
     (hle : arities₁.length ≤ arities₂.length) :
@@ -234,14 +234,14 @@ theorem pcsBufferOkMulti_mono {s : CertiFri.P3.ChallengerState} {claims : PcsCla
 
 /-- On `List.replicate (numRounds params (claimShape claims)) 1`, `pcsBufferOkMulti` agrees with
 `pcsBufferOk`. -/
-theorem pcsBufferOkMulti_replicate_one (s : CertiFri.P3.ChallengerState) (params : FriParams)
+theorem pcsBufferOkMulti_replicate_one (s : Cryptix.CertiFRI.P3.ChallengerState) (params : FriParams)
     (claims : PcsClaims) (proof : PcsProof) :
     pcsBufferOkMulti s claims (List.replicate (numRounds params (claimShape claims)) 1) proof =
       pcsBufferOk s params claims proof := by
   simp only [pcsBufferOkMulti, pcsBufferOk, List.length_replicate]
 
 /-- Any schedule no longer than `numRounds` inherits `pcsBufferOkMulti` from `pcsBufferOk`. -/
-theorem pcsBufferOkMulti_of_le_numRounds {s : CertiFri.P3.ChallengerState} {params : FriParams}
+theorem pcsBufferOkMulti_of_le_numRounds {s : Cryptix.CertiFRI.P3.ChallengerState} {params : FriParams}
     {claims : PcsClaims} {arities : List Nat} {proof : PcsProof}
     (hbuf : pcsBufferOk s params claims proof = true)
     (hle : arities.length ≤ numRounds params (claimShape claims)) :
@@ -251,14 +251,14 @@ theorem pcsBufferOkMulti_of_le_numRounds {s : CertiFri.P3.ChallengerState} {para
   omega
 
 /-- `pcsBufferOk` implies `pcsBufferOkMulti` for `scheduleOfShape`. -/
-theorem pcsBufferOkMulti_of_scheduleOfShape {s : CertiFri.P3.ChallengerState} {params : FriParams}
+theorem pcsBufferOkMulti_of_scheduleOfShape {s : Cryptix.CertiFRI.P3.ChallengerState} {params : FriParams}
     {claims : PcsClaims} {proof : PcsProof}
     (hbuf : pcsBufferOk s params claims proof = true) :
     pcsBufferOkMulti s claims (scheduleOfShape params (claimShape claims)) proof = true :=
   pcsBufferOkMulti_of_le_numRounds hbuf (scheduleOfShape_length_le_numRounds params _)
 
 /-- `pcsBufferOk` implies `pcsBufferOkMulti` for any `scheduleValid` schedule. -/
-theorem pcsBufferOkMulti_of_scheduleValid {s : CertiFri.P3.ChallengerState} {params : FriParams}
+theorem pcsBufferOkMulti_of_scheduleValid {s : Cryptix.CertiFRI.P3.ChallengerState} {params : FriParams}
     {claims : PcsClaims} {arities : List Nat} {proof : PcsProof}
     (hbuf : pcsBufferOk s params claims proof = true)
     (hv : scheduleValid params (claimShape claims) arities = true) :
@@ -267,7 +267,7 @@ theorem pcsBufferOkMulti_of_scheduleValid {s : CertiFri.P3.ChallengerState} {par
 
 /-- `pcsBufferOk` implies `pcsBufferOkMulti` for any positive schedule whose sum fits within
 `logMaxHeight - logFinalHeight`. -/
-theorem pcsBufferOkMulti_of_pos {s : CertiFri.P3.ChallengerState} {params : FriParams}
+theorem pcsBufferOkMulti_of_pos {s : Cryptix.CertiFRI.P3.ChallengerState} {params : FriParams}
     {claims : PcsClaims} {arities : List Nat} {proof : PcsProof}
     (hbuf : pcsBufferOk s params claims proof = true)
     (hpos : ∀ a ∈ arities, 1 ≤ a)
@@ -289,13 +289,13 @@ theorem pcsBufferOkMulti_ex (proof : PcsProof) (h : proof.finalPoly = #[]) :
 /-! ## Multi-arity challenges and transcript bridge -/
 
 /-- The challenges of CertiFRI's multi-arity PCS run from `s` along schedule `arities`. -/
-def pcsChallengesMulti (s : CertiFri.P3.ChallengerState) (params : FriParams) (claims : PcsClaims)
+def pcsChallengesMulti (s : Cryptix.CertiFRI.P3.ChallengerState) (params : FriParams) (claims : PcsClaims)
     (arities : List Nat) (proof : PcsProof) : TensorChallenges GoldilocksExt3 :=
   transcriptFromTensorMulti challenger3V6Batch s params (claimShape claims) arities
     (claimValues claims) proof
 
 /-- **The query indices of `pcsChallengesMulti`**: one per query, each in the first domain. -/
-theorem pcsChallengesMulti_indices (s : CertiFri.P3.ChallengerState) (params : FriParams)
+theorem pcsChallengesMulti_indices (s : Cryptix.CertiFRI.P3.ChallengerState) (params : FriParams)
     (claims : PcsClaims) (arities : List Nat) (proof : PcsProof) :
     (pcsChallengesMulti s params claims arities proof).indices.size = params.numQueries ∧
       ∀ t, t < params.numQueries →
@@ -312,7 +312,7 @@ theorem pcsChallengesMulti_indices (s : CertiFri.P3.ChallengerState) (params : F
 
 /-- On the binary schedule `List.replicate (numRounds params (claimShape claims)) 1`,
 `pcsChallengesMulti` equals `pcsChallenges`. -/
-theorem pcsChallengesMulti_replicate_one (s : CertiFri.P3.ChallengerState) (params : FriParams)
+theorem pcsChallengesMulti_replicate_one (s : Cryptix.CertiFRI.P3.ChallengerState) (params : FriParams)
     (claims : PcsClaims) (proof : PcsProof) :
     pcsChallengesMulti s params claims (List.replicate (numRounds params (claimShape claims)) 1)
         proof =
@@ -326,7 +326,7 @@ theorem pcsChallengesMulti_replicate_one (s : CertiFri.P3.ChallengerState) (para
 theorem commitPhase_bridge_arities {bits : Nat} (hbits : bits ≤ 32)
     {comms : MerkleCapList} {ws : U64List}
     {commits : Array Digest} {witnesses : Array Goldilocks} {arities : List Nat}
-    {input o : ByteList} {s : CertiFri.P3.ChallengerState}
+    {input o : ByteList} {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hrel : ChallengerRel { input := input, output := o } s)
     (hc : LRel CapRel (merkleCapListToList comms) commits.toList)
     (hw : WordsRel ws witnesses)
@@ -355,7 +355,7 @@ theorem commitPhase_bridge_arities {bits : Nat} (hbits : bits ≤ 32)
 /-- **Final message and log-arities**: from related post-commit states, absorbing the mirror's
 `finalPoly` and `commitPhaseOpenings` log-arities yields `ChallengerRel` with CertiFRI's
 `observeAll` of `finalMessageMulti arities fp`. -/
-theorem finalMessageMulti_bridge {input o : ByteList} {s : CertiFri.P3.ChallengerState}
+theorem finalMessageMulti_bridge {input o : ByteList} {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hrel : ChallengerRel { input := input, output := o } s)
     {mfp : ExtGlList} {fp : Array GoldilocksExt3} (hfp : ExtListRel mfp fp)
     (hfpne : fp.size ≠ 0)
@@ -408,7 +408,7 @@ indexed by `arities.length`, an accepted mirror PCS check gives CertiFRI's chall
 `pcsChallengesMulti`: every proof-of-work check passes, the column, opening and folding challenges
 are the mirror's, and the query indices are the values of the mirror's index bits. -/
 theorem pcsChallengesMulti_bridge {a : PcsArgs} (hacc : a.Accepts)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {arities : List Nat} {proof : PcsProof}
     (hF : FriRel a.opening proof)
@@ -564,7 +564,7 @@ theorem pcsChallengesMulti_bridge {a : PcsArgs} (hacc : a.Accepts)
 the tensor-challenge counts, observation bytes, witness bytes, and buffer size from the runnable
 checks `tensorCapOk`, `pcsLayoutOk`, `witnessBytesOk`, and `pcsBufferOkMulti`. -/
 theorem pcsChallengesMulti_agree {a : PcsArgs} (hacc : a.Accepts)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {arities : List Nat} {proof : PcsProof}
     (hF : FriRel a.opening proof)
@@ -600,7 +600,7 @@ theorem pcsChallengesMulti_agree {a : PcsArgs} (hacc : a.Accepts)
 /-- Convenience specialization of `pcsChallengesMulti_agree` when `scheduleValid` and the binary
 buffer check `pcsBufferOk` are in hand. -/
 theorem pcsChallengesMulti_agree_of_schedule {a : PcsArgs} (hacc : a.Accepts)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {arities : List Nat} {proof : PcsProof}
     (hF : FriRel a.opening proof)

@@ -476,7 +476,7 @@ theorem aggrVerifyChildBytesF_64 : aggrVerifyChildBytesF 64 = aggrVerifyChildByt
 `Refine.Lenient` and `Refine.Outer` refinement proofs. -/
 abbrev foldScheduleFromNat := WireBridge.foldScheduleFromNat
 
-/-- Re-export of `WireBridge.foldScheduleNat` (`CertiFri.foldSchedule` mirror). -/
+/-- Re-export of `WireBridge.foldScheduleNat` (`Cryptix.CertiFRI.foldSchedule` mirror). -/
 abbrev foldScheduleNat := WireBridge.foldScheduleNat
 
 /-- Re-export of `WireBridge.canonicalScheduleOk` (`D3` §2 / M1). -/

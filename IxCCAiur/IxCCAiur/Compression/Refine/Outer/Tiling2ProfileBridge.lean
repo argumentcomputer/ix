@@ -3,12 +3,12 @@ import Ix.Cert.ProgramBridge.SegOuterProfile
 import Ix.Cert.MultiStark.OuterCompact
 import IxCCAiur.Compression.WireBridge.OuterHopBudget
 import IxCCAiur.Compression.WireBridge.FixedActive
-import CertiFriP3.VerifyBytesPinnedWeak
-import CertiFriP3.Compact
+import Cryptix.CertiFRI.P3.VerifyBytesPinnedWeak
+import Cryptix.CertiFRI.P3.Compact
 
 /-! # Profile bridge between `Ix.Cert.ProgramBridge.tiling2HopProfile` and `WireBridge.outerTiling2Profile`
 
-Relates all seven `CertiFri.Stark.Profile` fields (`fri`, `bounds`, `listSize`, `zk`,
+Relates all seven `Cryptix.CertiFRI.Stark.Profile` fields (`fri`, `bounds`, `listSize`, `zk`,
 `rejectInactivePreprocessed`, `stage1Pinning`, `statementChecks`) across:
 
 * `Ix.Cert.ProgramBridge.tiling2HopProfile` (`Ix/Cert/ProgramBridge/Tiling2Check/Compose.lean`)
@@ -26,8 +26,8 @@ set_option autoImplicit false
 
 namespace Refine.Outer.Tiling2ProfileBridge
 
-open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
-open CertiFri.Exec.Stark (FixedTrace)
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
+open Cryptix.CertiFRI.Exec.Stark (FixedTrace)
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.ProgramBridge
@@ -411,7 +411,7 @@ theorem outerAccepts_strict_iff_of_fixedActive
               have hfa : Admissible.fixedActiveOk sys (oneShardBatch claims p).preamble = true := by
                 have h := hfix k sys hdec hsys
                 simp only [compactSingleOf, hcl, hp,
-                  CertiFri.Exec.Stark.SAttemptPruned.preamble, oneShardBatch] at h ⊢
+                  Cryptix.CertiFRI.Exec.Stark.SAttemptPruned.preamble, oneShardBatch] at h ⊢
                 exact h
               have hpre :
                   ({ P with rejectInactivePreprocessed := true }).preambleChecks sys

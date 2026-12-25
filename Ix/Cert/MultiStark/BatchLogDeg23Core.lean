@@ -4,7 +4,7 @@ import Ix.Cert.MultiStark.PinnedVerifier
 
 The executable half of `Ix.Cert.MultiStark.BatchLogDeg23`: the fail-closed pinned batch verifier
 `verifyBatchBytesPinnedLogDeg23` (installed by `Ix.Cli.BatchVerifierLean` for `ix verify --qrom64`)
-and the definitions it runs. This module imports neither Mathlib nor `CertiFriProofs`, so the
+and the definitions it runs. This module imports neither Mathlib nor `CryptixProofs.CertiFRI`, so the
 `ix` executable links it without compiling either (the Nix packages stub both).
 `Ix.Cert.MultiStark.BatchLogDeg23` imports this module and proves its soundness statements about
 these same definitions; the names keep the `Ix.Cert.MultiStark.BatchLogDeg23` namespace.
@@ -12,9 +12,9 @@ these same definitions; the names keep the `Ix.Cert.MultiStark.BatchLogDeg23` na
 Two definitions elaborate to different terms than they did in that Mathlib-importing module, with
 the same values:
 * the key shape check `keyIxVmC2p23ShapeOkB` reads CertiFRI's executable bounds
-  (`CertiFri.Stark.Admissible.maxWidthBound`, `constraintBound`, `zetaBound`, `cosetBound`,
+  (`Cryptix.CertiFRI.Stark.Admissible.maxWidthBound`, `constraintBound`, `zetaBound`, `cosetBound`,
   `lenBound`), which CertiFRI proves equal to the proof-side bounds by `rfl`
-  (`CertiFri.Stark.Admissible.*_eq`); `BatchLogDeg23.keyIxVmC2p23ShapeOkB_eq` restates the check
+  (`Cryptix.CertiFRI.Stark.Admissible.*_eq`); `BatchLogDeg23.keyIxVmC2p23ShapeOkB_eq` restates the check
   over the proof-side bounds;
 * in `keyPreprocessedHeightLeB`, `2 ^ cap` is core's `Nat` power rather than Mathlib's
   `Monoid.npow`, which is definitionally the same; `BatchLogDeg23.keyPreprocessedHeightLeB_iff`
@@ -24,7 +24,7 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.BatchLogDeg23
 
-open CertiFri CertiFri.P3 CertiFri.P3.Wire CertiFri.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.Stark
   Ix.Cert.MultiStark.Pinned
 
 /-! ## 1. Canonical Cap and Structural Log-Degree Predicates -/

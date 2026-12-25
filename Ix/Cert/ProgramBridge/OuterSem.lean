@@ -21,9 +21,9 @@ and the rows of the fixed traces. This file moves the link:
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3
-open CertiFri.Exec.Stark (fixedRows)
-open CertiFri.Stark (System)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.Exec.Stark (fixedRows)
+open Cryptix.CertiFRI.Stark (System)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.FormalKey (FixedTableSem fixedRowFp)
 open Aiur Aiur.MultiStarkSpec Aiur.MultiStarkBridge

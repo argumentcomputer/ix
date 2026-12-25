@@ -4,9 +4,9 @@ import Ix.Cert.Aggr.CompiledLeaf
 import Ix.Cert.IxVMBridge.CompiledTwoRun
 import Ix.Cert.ProgramBridge.MultiStarkPrograms
 import Ix.Cert.ProgramBridge.OuterSourceSound
-import CertiFriProofs.P3.BitsDischarge
+import CryptixProofs.CertiFRI.P3.BitsDischarge
 import Ix.Cert.MultiStark.PinnedWeak
-import CertiFriProofs.P3.VerifyBytesPinnedWeakExtract
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedWeakExtract
 
 set_option autoImplicit false
 set_option maxRecDepth 4000
@@ -74,11 +74,11 @@ open Ix.Cert.IxVMBridge (IxVMLink ClaimsFor Digest8 Consumer2 batchClaimsFp clai
   CompiledIxVMExecBounded CompiledIxVMConsumer2Bounded
   compiledExecBounded_of_vmChildStatement compiledConsumer2Bounded_of_vmChildStatements)
 open Ix.Cert.ProgramBridge (ProgramLink)
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec.Stark
-open CertiFri.P3 CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-  CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.Wire CertiFri.P3.GoldilocksExt3
-open CertiFri.P3.TightBound
-open CertiFri.Stark (Profile System)
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+  Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.GoldilocksExt3
+open Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.Stark (Profile System)
 
 /-! ## 1. Program-parametric execution & witness relations -/
 
@@ -140,7 +140,7 @@ theorem aggrWitnessedRelFor_eq_aggrWitnessedRel
 which enforces `rowCap ≤ MAX_BATCH_ROWS = 2^39` and total weighted rows `≤ rowCap`). -/
 def LeafFactsWithCap (rowCap : ℕ) (kV : Key) (sysV : System Goldilocks Digest)
     (TV : FixedTrace Goldilocks) (idx : ℕ) (d : Digest8)
-    (pre : CertiFri.Stark.BatchPreamble Goldilocks Digest) : Prop :=
+    (pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest) : Prop :=
   BatchStatementHoldsFieldPlainBase starkModel sysV TV Goldilocks.toZMod (aiurProfile kV).bounds
       pre ∧
     messagesOk kV pre.headers.size pre.messages = true ∧
@@ -149,15 +149,15 @@ def LeafFactsWithCap (rowCap : ℕ) (kV : Key) (sysV : System Goldilocks Digest)
       2 ^ q.2.1.logDegrees.getD q.2.2.2 0 =
         (sysV.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
     (∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
-    CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sysV pre + 1 < 2 ^ 63 ∧
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
+    Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sysV pre + 1 < 2 ^ 63 ∧
     batchClaimsFp pre = [claimFp idx d]
 
 /-- `LeafFactsWithCap rowCap` implies `LeafFacts` (since `batchRowsOkWithCap` enforces
 `rowCap ≤ MAX_BATCH_ROWS`). -/
 theorem leafFacts_of_withCap {rowCap : ℕ} {kV : Key} {sysV : System Goldilocks Digest}
     {TV : FixedTrace Goldilocks} {idx : ℕ} {d : Digest8}
-    {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest}
     (h : LeafFactsWithCap rowCap kV sysV TV idx d pre) :
     LeafFacts kV sysV TV idx d pre :=
   ⟨h.1, h.2.1, batchRowsOk_of_withCap h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2.1, h.2.2.2.2.2.2⟩
@@ -165,7 +165,7 @@ theorem leafFacts_of_withCap {rowCap : ℕ} {kV : Key} {sysV : System Goldilocks
 /-- At `rowCap = MAX_BATCH_ROWS` (`2^39`), `LeafFactsWithCap` agrees with `LeafFacts`. -/
 theorem leafFactsWithCap_max_iff {kV : Key} {sysV : System Goldilocks Digest}
     {TV : FixedTrace Goldilocks} {idx : ℕ} {d : Digest8}
-    {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest} :
+    {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} :
     LeafFactsWithCap MAX_BATCH_ROWS kV sysV TV idx d pre ↔ LeafFacts kV sysV TV idx d pre := by
   simp only [LeafFactsWithCap, LeafFacts, batchRowsOkWithCap_max]
 
@@ -248,7 +248,7 @@ private theorem min_one_add_le_add_min_one {a b : ℝ} (ha : 0 ≤ a) (hb : 0 �
 
 private theorem simBound_nonneg (NT SQ Qc Wc : ℕ) :
     0 ≤ Ix.Cert.Aggr.RecursionPinnedTight.simBound NT SQ Qc Wc := by
-  unfold Ix.Cert.Aggr.RecursionPinnedTight.simBound CertiFri.P3.ByteLinkHybrid.hybridLossCost
+  unfold Ix.Cert.Aggr.RecursionPinnedTight.simBound Cryptix.CertiFRI.P3.ByteLinkHybrid.hybridLossCost
   have h1 : (0 : ℝ) ≤ ((5 * Qc + SQ : ℕ) : ℝ) / 2 ^ 128 := by positivity
   have h2 : (0 : ℝ) ≤ 3 * ((Wc + Qc * 9 + SQ + NT : ℕ) : ℝ) ^ 2 / 2 ^ 257 := by positivity
   have hq : (0 : ℝ) ≤ (Qc : ℝ) := Nat.cast_nonneg _
@@ -490,7 +490,7 @@ private theorem deployed_parametric_pcd_depth_tight_capped {prog : Aiur.Modules.
     (s₀ : Digest) :
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -582,7 +582,7 @@ theorem handwritten_aggr_parametric_pcd_depth_tight
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -662,7 +662,7 @@ theorem handwritten_aggr_parametric_pcd_depth_bits_123
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -744,7 +744,7 @@ theorem fixed_ixvm_aggr_parametric_pcd_depth_tight
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -825,7 +825,7 @@ theorem fixed_ixvm_aggr_parametric_pcd_depth_bits_123
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -913,7 +913,7 @@ theorem handwritten_aggr_compiledIxVM_pcd_depth_bits_123
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -994,7 +994,7 @@ theorem fixed_ixvm_aggr_compiledIxVM_pcd_depth_bits_123
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -1070,7 +1070,7 @@ theorem handwritten_ix_aggr_ixvm_pcd_depth_bits_123
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -1300,15 +1300,15 @@ The deployed in-circuit STARK verifier (`MultiStark/MultiStark/Modules/StarkVeri
 This section mirrors the two-key tight PCD bridge (`twoKeyRecSystem`, `twoKey_rootKnowledge_tight`,
 `twoKeyTightErr_sum_bits_123`, `handwritten_aggr_*_pcd_depth_bits_123`,
 `fixed_ixvm_aggr_*_pcd_depth_bits_123`) over CertiFRI's weak pinned verifier
-(`CertiFri.P3.VerifyBytesPinnedWeak.fixedCheckWeakOf` / `Profile.verifyBytesPinnedWeakOf`),
+(`Cryptix.CertiFRI.P3.VerifyBytesPinnedWeak.fixedCheckWeakOf` / `Profile.verifyBytesPinnedWeakOf`),
 closing the weak-vs-strong verifier mismatch with the exact same 123-bit load-bounded root error
 and `ExtractedFieldPlainBaseValidBytes` witness validity. -/
 
 section WeakVerifier
 
-open CertiFri.P3.VerifyBytesPinnedWeak
-open CertiFri.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes)
-open CertiFri.P3.VerifyBytesPinnedExtractSim (LogInvalidAcceptedWith)
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedWeak
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes)
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim (LogInvalidAcceptedWith)
 
 /-- Weak-verifier analogue of `Recursion.familyGate`: the node's key is in the family of `k₀`,
 the weak pinned byte-level verifier (`Profile.verifyBytesPinnedWeakOf`) accepts the node against
@@ -1420,13 +1420,13 @@ theorem verifyBytesPinnedWeakOf_of_verifyBatchBytesPinnedWeak {vk : ByteArray} {
     (hdec : decodeKey vk = some k) (hdec' : decodeKey (encodeKey k) = some k)
     {claimsBytes proofBytes : ByteArray}
     (h : Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak vk claimsBytes proofBytes = true) :
-    (aiurProfile k).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey k)
+    (aiurProfile k).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey k)
       claimsBytes (proofMessagesBytes proofBytes) proofBytes = true := by
   unfold Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedQ at h
   rw [hdec] at h
   simp only [Bool.and_eq_true] at h
-  have h1 : (aiurProfile k).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest vk
+  have h1 : (aiurProfile k).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest vk
       claimsBytes (proofMessagesBytes proofBytes) proofBytes = true := by
     rw [Profile.verifyBytesPinnedWeakOf_keyedDigest]
     exact h.2
@@ -1440,13 +1440,13 @@ theorem verifyBytesPinnedWeakOf_of_verifyBatchBytes {vk : ByteArray} {k : Key}
     (hpin : k.params.stage1Pinning = true)
     {claimsBytes proofBytes : ByteArray} {maxLogDeg? : Option Nat}
     (h : Ix.Cert.MultiStark.verifyBatchBytes vk claimsBytes proofBytes maxLogDeg? = true) :
-    (aiurProfile k).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey k)
+    (aiurProfile k).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey k)
       claimsBytes (proofMessagesBytes proofBytes) proofBytes = true := by
   have hstrong : (aiurProfile k).verifyBytesPinned vk claimsBytes (proofMessagesBytes proofBytes)
       proofBytes = true := by
     rw [← Profile.verifyBytesPinnedOf_keyedDigest]
     exact verifyBatchBytes_pinnedOf hdec hpin h
-  have hweak : (aiurProfile k).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest vk
+  have hweak : (aiurProfile k).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest vk
       claimsBytes (proofMessagesBytes proofBytes) proofBytes = true := by
     rw [Profile.verifyBytesPinnedWeakOf_keyedDigest]
     exact Profile.verifyBytesPinnedWeak_of_verifyBytesPinned hstrong
@@ -1493,17 +1493,17 @@ theorem twoKey_rootKnowledge_tight_weak {PA PV : Profile} {kA kV : Key}
     (hmaA : PA.multiArity = false) (hblA : PA.fri.logBlowup = 2)
     (hqnA : 128 ≤ PA.fri.numQueries) (hqpowA : PA.fri.queryPowBits = 20)
     (hcpowA : PA.fri.commitPowBits ≤ 64) (hadmA : sysA.admissible = true)
-    (hpinOkA : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 5 PA.bounds sysA = true)
-    (hmainOkA : CertiFri.Stark.Admissible.mainWidthOk sysA = true)
-    (hplainCA : CertiFri.Stark.Admissible.constraintsPlainOk sysA = true) (s₀ : Digest)
+    (hpinOkA : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 5 PA.bounds sysA = true)
+    (hmainOkA : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sysA = true)
+    (hplainCA : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysA = true) (s₀ : Digest)
     (hwV : kV.wireOk = true) (hckV : (keyWith kV default).check = true)
     (hksV : (keyWith kV default).toPinnedSystem = some sysV) (hTV : fixedTraceOk sysV TV = true)
     (hmaV : PV.multiArity = false) (hblV : PV.fri.logBlowup = 2)
     (hqnV : 128 ≤ PV.fri.numQueries) (hqpowV : PV.fri.queryPowBits = 20)
     (hcpowV : PV.fri.commitPowBits ≤ 64) (hadmV : sysV.admissible = true)
-    (hpinOkV : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 5 PV.bounds sysV = true)
-    (hmainOkV : CertiFri.Stark.Admissible.mainWidthOk sysV = true)
-    (hplainCV : CertiFri.Stark.Admissible.constraintsPlainOk sysV = true) :
+    (hpinOkV : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 5 PV.bounds sysV = true)
+    (hmainOkV : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sysV = true)
+    (hplainCV : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysV = true) :
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier (fixedCheckWeakOf PA kA sysA TA) (nodeQueries PA sysA TA) vA)
       (vV : Digest × PinnedBatch → OracleComp ByteAns Bool)
@@ -1533,7 +1533,7 @@ theorem twoKey_rootKnowledge_tight_weak {PA PV : Profile} {kA kV : Key}
       (NS * ((bif i then PA else PV).bounds.shards + 1) + W i +
         R.verifier.queries * ((bif i then PA else PV).bounds.shards + 1)) := fun i =>
     queryCost_experiment_afterSetup R.verifier hS
-      (fun x => CertiFri.P3.TranscriptSim.transcriptLoad_le _ _ x) (hW i) root
+      (fun x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le _ _ x) (hW i) root
   let bad : Bool → Log ByteAns → Prop := fun i l =>
     if i then LogInvalidAcceptedWith (fun _ => 0) PA kA vA
       (fun l d pb => ExtractedFieldPlainBaseValidBytes kA sysA TA PA.bounds (569 / 1024) l d pb) l
@@ -1776,7 +1776,7 @@ private theorem deployed_parametric_pcd_depth_tight_capped_weak {prog : Aiur.Mod
     (s₀ : Digest) :
     (∀ (claimsBytes proofBytes : ByteArray),
       Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak vkA claimsBytes proofBytes = true →
-        (aiurProfile kA).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -1864,7 +1864,7 @@ theorem handwritten_aggr_parametric_pcd_depth_weak_bits_123
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     (∀ (claimsBytes proofBytes : ByteArray),
       Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak vkA claimsBytes proofBytes = true →
-        (aiurProfile kA).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -1945,7 +1945,7 @@ theorem fixed_ixvm_aggr_parametric_pcd_depth_weak_bits_123
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     (∀ (claimsBytes proofBytes : ByteArray),
       Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak vkA claimsBytes proofBytes = true →
-        (aiurProfile kA).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -2032,7 +2032,7 @@ theorem handwritten_aggr_compiledIxVM_pcd_depth_weak_bits_123
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     (∀ (claimsBytes proofBytes : ByteArray),
       Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak vkA claimsBytes proofBytes = true →
-        (aiurProfile kA).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -2115,7 +2115,7 @@ theorem fixed_ixvm_aggr_compiledIxVM_pcd_depth_weak_bits_123
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     (∀ (claimsBytes proofBytes : ByteArray),
       Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak vkA claimsBytes proofBytes = true →
-        (aiurProfile kA).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -2273,7 +2273,7 @@ zero `AggregateExecutionRelFor` assumption. -/
 section ProvedInnerAcceptedSound
 
 open Ix.Cert.ProgramBridge (digestPair pair_consumer circuitSoundOf_true tupleArgs tupleWords)
-open CertiFri.P3.VerifyBytesPinnedWeak
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedWeak
 
 /-- Weak-verifier counterpart of `Ix.Cert.IxVMBridge.facts_of_accepted`: extracts message policy,
 row bound, trace heights, two-adicity, lookup-row budget, and decoded claims from acceptance by
@@ -2292,8 +2292,8 @@ private theorem facts_of_accepted_weak {key : Key} {sys : System Goldilocks Dige
     (∀ q ∈ shardPairs pre, (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
       2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
     (∀ q ∈ shardPairs pre,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
-    CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63 ∧
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks)) ∧
+    Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63 ∧
     (∀ idx dd, ClaimsFor idx dd o.1 → batchClaimsFp pre = [claimFp idx dd]) := by
   have hsys : ∀ e, (keyWith key e).toPinnedSystem = some (sys.withFixedCommit e) :=
     VerifyBytesPinnedImported.toPinnedSystem_keyWith hks hroot
@@ -2309,7 +2309,7 @@ private theorem facts_of_accepted_weak {key : Key} {sys : System Goldilocks Dige
   simp only [batchPolicyOk, hm, hb, Bool.and_eq_true] at hpol
   obtain ⟨⟨hmsg, hrows⟩, -⟩ := hpol
   simp only [Profile.pinnedBatchCheckOfWith, Profile.pinnedPreambleChecks, Bool.and_eq_true] at hchk
-  obtain ⟨-, -, hlk⟩ := CertiFri.Stark.Admissible.rowBudgetOk_spec hchk.1.2
+  obtain ⟨-, -, hlk⟩ := Cryptix.CertiFRI.Stark.Admissible.rowBudgetOk_spec hchk.1.2
   have hbs : Ix.Cert.MultiStark.Pinned.pinnedBuild key = some sys := by
     unfold Key.toPinnedSystem at hks
     split at hks
@@ -2386,7 +2386,7 @@ theorem aggrInnerExecution_of_accepted_good {progA : Aiur.Modules.Program Fp}
     (o := (n.2.1, proofMessagesBytes n.2.2, n.2.2)) hsA hrootA hdecKA hfixedA hG' hv.2.2.2
   have hbase : BatchStatementHoldsFieldPlainBase starkModel sysA TA Goldilocks.toZMod
       (aiurProfile kA).bounds (pinnedBatchOf n.2.2).batch.preamble :=
-    CertiFri.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes.holds (hG true hA')
+    Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes.holds (hG true hA')
   obtain ⟨a, b, -, hclaims, hargs⟩ := aggrClaimPairOf_of_entryClaimOk hEntry
   obtain ⟨value, heap, calls, hobs, hrom, -⟩ :=
     pair_consumer LA hbase hm hr hh ht hl hclaims (fun _ _ => True)
@@ -2435,7 +2435,7 @@ theorem aggrInnerExecution_of_accepted_good_weak {progA : Aiur.Modules.Program F
     (o := (n.2.1, proofMessagesBytes n.2.2, n.2.2)) hsA hrootA hdecKA hfixedA hG' hv.2.2.2
   have hbase : BatchStatementHoldsFieldPlainBase starkModel sysA TA Goldilocks.toZMod
       (aiurProfile kA).bounds (pinnedBatchOf n.2.2).batch.preamble :=
-    CertiFri.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes.holds (hG true hA')
+    Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes.holds (hG true hA')
   obtain ⟨a, b, -, hclaims, hargs⟩ := aggrClaimPairOf_of_entryClaimOk hEntry
   obtain ⟨value, heap, calls, hobs, hrom, -⟩ :=
     pair_consumer LA hbase hm hr hh ht hl hclaims (fun _ _ => True)
@@ -2662,10 +2662,10 @@ extractor). -/
 
 section RelativizedTightPcd
 
-open CertiFri.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes)
-open CertiFri.P3.VerifyBytesPinnedExtractSim (LogInvalidAccepted LogInvalidAcceptedWith
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes)
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim (LogInvalidAccepted LogInvalidAcceptedWith
   verifyBytesPinned_knowledgeField_v6_569_sim_checked_unique_plain_field_base_tight)
-open CertiFri.P3.VerifyBytesPinnedWeak
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedWeak
 open Ix.Cert.ProgramBridge (tupleArgs tupleWords)
 
 private theorem outcome_of_outcome_gate {V : RomVerifier ByteAns ByteNode} {g : ByteNode → Bool}
@@ -2748,7 +2748,7 @@ theorem twoKeyEntry_relativized_all_nodes_valid_tight
       (NS * ((bif i then aiurProfile kA else aiurProfile kV).bounds.shards + 1) + W i +
         R.verifier.queries * ((bif i then aiurProfile kA else aiurProfile kV).bounds.shards + 1)) :=
     fun i => queryCost_experiment_afterSetup R.verifier hS
-      (fun x => CertiFri.P3.TranscriptSim.transcriptLoad_le _ _ x) (hW i) root
+      (fun x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le _ _ x) (hW i) root
   have hStep1 :
       prob (fun r l => r.2 = true ∧ ∃ (p : List ℕ) (m : ByteNode),
           nodeAt R.children l (root r.1) p = some m ∧ ¬ (Accepts R.verifier l m ∧ R.Good l m))
@@ -2863,7 +2863,7 @@ theorem twoKeyEntryWeak_relativized_all_nodes_valid_tight
       (NS * ((bif i then aiurProfile kA else aiurProfile kV).bounds.shards + 1) + W i +
         R.verifier.queries * ((bif i then aiurProfile kA else aiurProfile kV).bounds.shards + 1)) :=
     fun i => queryCost_experiment_afterSetup R.verifier hS
-      (fun x => CertiFri.P3.TranscriptSim.transcriptLoad_le _ _ x) (hW i) root
+      (fun x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le _ _ x) (hW i) root
   have hStep1 :
       prob (fun r l => r.2 = true ∧ ∃ (p : List ℕ) (m : ByteNode),
           nodeAt R.children l (root r.1) p = some m ∧ ¬ (Accepts R.verifier l m ∧ R.Good l m))
@@ -2939,7 +2939,7 @@ theorem fixed_ixvm_aggr_relativized_pcd_bits_123
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -3029,7 +3029,7 @@ theorem fixed_ixvm_aggr_relativized_pcd_weak_bits_123
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     (∀ (claimsBytes proofBytes : ByteArray),
       Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak vkA claimsBytes proofBytes = true →
-        (aiurProfile kA).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -3116,7 +3116,7 @@ theorem handwritten_aggr_relativized_pcd_bits_123
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
     ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hvA : ComputesByteVerifier
@@ -3189,14 +3189,14 @@ log-reading extraction (`R.children`). -/
 
 section OuterShrinkNodes
 
-open CertiFri.P3.VerifyBytesCompactSingle (fixedSingleCheckOf compactShape_keyWith)
-open CertiFri.P3.VerifyBytesUnpinnedBase (toSystem_keyWith keyWith_eq_self)
-open CertiFri.P3.VerifyBytesPinnedKeyed (keyWith_wireOk keyWith_check)
-open CertiFri.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes)
-open CertiFri.P3.VerifyBytesPinnedExtractSim (LogInvalidAccepted
+open Cryptix.CertiFRI.P3.VerifyBytesCompactSingle (fixedSingleCheckOf compactShape_keyWith)
+open Cryptix.CertiFRI.P3.VerifyBytesUnpinnedBase (toSystem_keyWith keyWith_eq_self)
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed (keyWith_wireOk keyWith_check)
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes)
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim (LogInvalidAccepted
   verifyBytesPinned_knowledgeField_v6_569_sim_checked_unique_plain_field_base_tight)
-open CertiFri.Exec.Stark (SAttemptPruned OneShardStatementHoldsFieldPlainBase)
-open CertiFri.Stark (verifyCompactSingleBytesOf_singleCheck)
+open Cryptix.CertiFRI.Exec.Stark (SAttemptPruned OneShardStatementHoldsFieldPlainBase)
+open Cryptix.CertiFRI.Stark (verifyCompactSingleBytesOf_singleCheck)
 open Ix.Cert.MultiStark.OuterCompact (OuterSoundImported outerSoundImported_of_check outerPreset_cases)
 open Ix.Cert.ProgramBridge (OuterLink OuterSourceHolds outerSourceHolds_of_statement
   outerAccept_facts tupleArgs tupleWords)
@@ -3211,7 +3211,7 @@ theorem verifyCompactSingleBytesOf_of_singleCheckOf {P : Profile}
       (compactSingleOf key.compactShape claims compact).proof = true) :
     P.verifyCompactSingleBytesOf G vk claims compact = true := by
   obtain ⟨hzk, hpin, key', sys', cl, p, hk', hs', hf, hc, hp, -, hst⟩ :=
-    (Profile.verifyCompactSingleBytesOf_eq_trueWith (qlog := CertiFri.Stark.quotientLog)) h'
+    (Profile.verifyCompactSingleBytesOf_eq_trueWith (qlog := Cryptix.CertiFRI.Stark.quotientLog)) h'
   rw [hk] at hk'
   cases hk'
   rw [hs] at hs'
@@ -3368,9 +3368,9 @@ theorem outerCompact_knowledgeSoundAfter {Pf : Profile} {vkO : ByteArray} {kO : 
           (compactSingleOf (keyWith kO default).compactShape st.1 st.2).preamble)
       (fun Q => tightBound 1 NT N SQ Q (Q * 2)) := by
     intro A adv Q hQ output
-    have hW : ∀ vk, (adv vk).QueryCost (CertiFri.P3.TranscriptSim.transcriptLoad .v6Single 2)
+    have hW : ∀ vk, (adv vk).QueryCost (Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad .v6Single 2)
         (Q * 2) :=
-      fun vk => (hQ vk).queryCost (CertiFri.P3.TranscriptSim.transcriptLoad_le .v6Single 2)
+      fun vk => (hQ vk).queryCost (Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le .v6Single 2)
     exact hbound A adv Q (Q * 2) hQ hW output
   have hdec : ∀ d, decodeKey (encodeKey (keyWith kO d)) = some (keyWith kO d) := fun d =>
     decodeKey_encodeKey _ (keyWith_wireOk (Key.wireOk_spec hwO) d)
@@ -3441,7 +3441,7 @@ theorem twoKeyEntry_knowledgeSoundAfter_anySetup
       (NS * ((bif i then aiurProfile kA else aiurProfile kV).bounds.shards + 1) + W i +
         V.queries * ((bif i then aiurProfile kA else aiurProfile kV).bounds.shards + 1)) :=
     fun i => queryCost_experiment_afterSetup V hS
-      (fun x => CertiFri.P3.TranscriptSim.transcriptLoad_le _ _ x) (hW i) root
+      (fun x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le _ _ x) (hW i) root
   let bad : Bool → Log ByteAns → Prop := fun i l =>
     if i then LogInvalidAccepted (aiurProfile kA) kA vA
       (fun l d pb => ExtractedFieldPlainBaseValidBytes kA (sysA.withFixedCommit default) TA
@@ -4162,10 +4162,10 @@ CertiFRI's simultaneous tight knowledge theorem, proved `AcceptedSound` on all t
 
 section MixedIxvmAC
 
-open CertiFri.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes)
-open CertiFri.P3.VerifyBytesPinnedExtractSim (LogInvalidAccepted
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes)
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim (LogInvalidAccepted
   verifyBytesPinned_knowledgeField_v6_569_sim_checked_unique_plain_field_base_tight)
-open CertiFri.P3.TranscriptSim (transcriptLoad)
+open Cryptix.CertiFRI.P3.TranscriptSim (transcriptLoad)
 open Ix.Cert.ProgramBridge (pair_consumer circuitSoundOf_true tupleArgs tupleWords)
 
 /-- Transcript-load weights of the three verifying-key families in a mixed `IxVM-A`/`IxVM-C` tree. -/
@@ -4457,7 +4457,7 @@ theorem threeKeyEntry_acceptedSound_proved {progA : Aiur.Modules.Program Fp}
     simp only [threeKeyRecSystem, threeKeyVerifier, RomVerifier.dispatch, hVA', Option.elim,
       threeKeyVerifiers, fixedNodeVerifier, Bool.and_eq_true, familyGate, decide_eq_true_eq] at hv
     exact leafFacts_of_accepted hsVA hrootVA hdecKVA hfixedVA hv.2.1 hv.2.2.1 hv.2.2.2 hcl
-      (CertiFri.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes.holds
+      (Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes.holds
         (hG .ixvmA hVA'))
   · obtain ⟨G, -, hv⟩ := hAcc
     have hVC' : threeKeyFamilyIdx kA kVA kVC n = some .ixvmC := hVC
@@ -4465,7 +4465,7 @@ theorem threeKeyEntry_acceptedSound_proved {progA : Aiur.Modules.Program Fp}
       threeKeyVerifiers, fixedNodeVerifier, Bool.and_eq_true, familyGate, decide_eq_true_eq] at hv
     exact leafFactsWithCap_max_iff.mpr
       (leafFacts_of_accepted hsVC hrootVC hdecKVC hfixedVC hv.2.1 hv.2.2.1 hv.2.2.2 hcl
-        (CertiFri.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes.holds
+        (Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes.holds
           (hG .ixvmC hVC')))
   · have hA : IsThreeKeyAggrNode kA kVA kVC n := isThreeKeyAggrNode_of_accepts_of_not_leaf hAcc hNL
     have hEntry : entryClaimOk idxA n = true := threeKeyEntryGate_eq_true_iff.mp hg hA
@@ -4480,7 +4480,7 @@ theorem threeKeyEntry_acceptedSound_proved {progA : Aiur.Modules.Program Fp}
       (o := (n.2.1, proofMessagesBytes n.2.2, n.2.2)) hsA hrootA hdecKA hfixedA hG' hv.2.2.2
     have hbase : BatchStatementHoldsFieldPlainBase starkModel sysA TA Goldilocks.toZMod
         (aiurProfile kA).bounds (pinnedBatchOf n.2.2).batch.preamble :=
-      CertiFri.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes.holds (hG .aggr hA')
+      Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes.holds (hG .aggr hA')
     obtain ⟨a, b, -, hclaims, hargs⟩ := aggrClaimPairOf_of_entryClaimOk hEntry
     obtain ⟨value, heap, calls, hobs, hrom, -⟩ :=
       pair_consumer LA hbase hm hr hh ht hl hclaims (fun _ _ => True)
@@ -4609,11 +4609,11 @@ theorem mixedIxvmAC_relativized_pcd_bits_122
     intro i
     cases i
     · exact queryCost_experiment_afterSetup R.verifier hS
-        (fun x => CertiFri.P3.TranscriptSim.transcriptLoad_le .v6Batch _ x) (hW .aggr) root
+        (fun x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le .v6Batch _ x) (hW .aggr) root
     · exact queryCost_experiment_afterSetup R.verifier hS
-        (fun x => CertiFri.P3.TranscriptSim.transcriptLoad_le .v6Batch _ x) (hW .ixvmA) root
+        (fun x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le .v6Batch _ x) (hW .ixvmA) root
     · exact queryCost_experiment_afterSetup R.verifier hS
-        (fun x => CertiFri.P3.TranscriptSim.transcriptLoad_le .v6Batch _ x) (hW .ixvmC) root
+        (fun x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le .v6Batch _ x) (hW .ixvmC) root
   have hStep0 :
       prob (fun r l => r.2 = true ∧ ∃ (p : List ℕ) (m : ByteNode),
           nodeAt R.children l (root r.1) p = some m ∧

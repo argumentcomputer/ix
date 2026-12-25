@@ -110,7 +110,7 @@ proof certify a different decoded claim array. The statement concerns
 decoded claims, without assuming a unique byte encoding. -/
 theorem reject_claim_change {tbl' : FlatIxvmTables} {kb' cb' : ByteArray}
     (ok : checkEntry tbl kb cb pb = true)
-    (changed : CertiFri.P3.Wire.decodeClaims cb ≠ CertiFri.P3.Wire.decodeClaims cb') :
+    (changed : Cryptix.CertiFRI.P3.Wire.decodeClaims cb ≠ Cryptix.CertiFRI.P3.Wire.decodeClaims cb') :
     checkEntry tbl' kb' cb' pb = false := by
   apply Bool.eq_false_iff.mpr
   intro other

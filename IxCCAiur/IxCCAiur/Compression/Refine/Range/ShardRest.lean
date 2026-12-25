@@ -32,12 +32,12 @@ set_option autoImplicit false
 namespace Refine.Range
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open WireBridge (shardCoreBQ restDerivedAtBQ shardProofListToList)
 
 /-- **The core checks of a shard depend on the batch only through its preamble and its claimed
 values at `z₀`.** -/
-theorem shardCoreBQ_congr {qlog : CertiFri.Stark.Circuit Goldilocks → Nat} {k : Key}
+theorem shardCoreBQ_congr {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat} {k : Key}
     {m : SysKey} {S : System Goldilocks Digest} {a a' : PinnedBatch}
     (hpre : a.batch.preamble = a'.batch.preamble) (hpin : a.pinned = a'.pinned) (i : Nat)
     (p : StarkWire.ShardProof) (P : Wire.ShardProof) :
@@ -50,20 +50,20 @@ theorem shardCoreBQ_congr {qlog : CertiFri.Stark.Circuit Goldilocks → Nat} {k 
 
 /-- The core checks of the mirror proofs `ps` at the shards `lo, lo + 1, …`, against the CertiFRI
 proofs `Ps` of the whole batch at the same indices. -/
-def LeafCoreAt (qlog : CertiFri.Stark.Circuit Goldilocks → Nat) (k : Key) (m : SysKey)
+def LeafCoreAt (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat) (k : Key) (m : SysKey)
     (S : System Goldilocks Digest) (a : PinnedBatch) (lo : Nat) (ps : List StarkWire.ShardProof)
     (Ps : List Wire.ShardProof) : Prop :=
   ∀ (j : Nat) (p : StarkWire.ShardProof) (P : Wire.ShardProof), ps[j]? = some p →
     Ps[lo + j]? = some P → shardCoreBQ qlog k m S a (lo + j) p P = true
 
-theorem leafCoreAt_nil {qlog : CertiFri.Stark.Circuit Goldilocks → Nat} {k : Key} {m : SysKey}
+theorem leafCoreAt_nil {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat} {k : Key} {m : SysKey}
     {S : System Goldilocks Digest} {a : PinnedBatch} (lo : Nat) (Ps : List Wire.ShardProof) :
     LeafCoreAt qlog k m S a lo [] Ps := by
   intro j p P hp
   simp at hp
 
 /-- **Adjacent ranges compose.** -/
-theorem leafCoreAt_append {qlog : CertiFri.Stark.Circuit Goldilocks → Nat} {k : Key} {m : SysKey}
+theorem leafCoreAt_append {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat} {k : Key} {m : SysKey}
     {S : System Goldilocks Digest} {a : PinnedBatch} {lo : Nat}
     {ps qs : List StarkWire.ShardProof} {Ps : List Wire.ShardProof}
     (h1 : LeafCoreAt qlog k m S a lo ps Ps) (h2 : LeafCoreAt qlog k m S a (lo + ps.length) qs Ps) :
@@ -87,7 +87,7 @@ def BatchBufferOk (k : Key) (S : System Goldilocks Digest) (a : PinnedBatch) : P
 
 /-- **The per-shard rest from its pieces**: the batch-level buffer bounds, one CertiFRI proof per
 mirror proof, and the core checks of every shard from `0` on give `restDerivedAtBQ`. -/
-theorem restDerivedAtBQ_of_cores {qlog : CertiFri.Stark.Circuit Goldilocks → Nat} {k : Key}
+theorem restDerivedAtBQ_of_cores {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat} {k : Key}
     {m : SysKey} {S : System Goldilocks Digest} {mb : StarkWire.BatchProof} {a : PinnedBatch}
     (hbuf : BatchBufferOk k S a)
     (hlen : (shardProofListToList mb.proofs).length = a.batch.proofs.size)

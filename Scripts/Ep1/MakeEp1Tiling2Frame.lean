@@ -73,7 +73,7 @@ def t2FrameProfile (env : ByteArray) : Option String :=
 
 /-- The 32 bytes written by 64 hexadecimal digits. -/
 def t2FrameDigestBytes (hex : String) : Option ByteArray :=
-  (CertiFri.P3.Digest.ofHex? hex).map (·.toBytes)
+  (Cryptix.CertiFRI.P3.Digest.ofHex? hex).map (·.toBytes)
 
 /-- The envelope in `input`: the bytes themselves when they start with the `IXSTARK6\0` magic,
 else the `proof` field of the stored `Ixon.Proof` they serialize. -/
@@ -141,7 +141,7 @@ def t2FrameMeta (text : String) :
   return (spec, statementRoot, hopPins)
 
 /-- The Lean pin of a mode and profile, for those with a pinned verifier. -/
-def t2FramePin (zk : Bool) (profile : String) : Option CertiFri.P3.Digest :=
+def t2FramePin (zk : Bool) (profile : String) : Option Cryptix.CertiFRI.P3.Digest :=
   match zk, profile with
   | false, "compact-lb5" => some OuterCompiled.pinnedTiling2CompactVkDigest
   | false, "balanced-lb5" => some OuterCompiled.pinnedTiling2BalancedVkDigest
@@ -208,7 +208,7 @@ def makeTiling2Frame (keys metaText : String) (hops : Nat) (zk : Bool) (profile 
   unless t2FrameHex (env.extract 38 70) == shrinkerPin do
     throw s!"header shrinker key digest {t2FrameHex (env.extract 38 70)} is not the keys-file \
       pin {shrinkerPin}"
-  unless CertiFri.P3.Blake3.hash key == pin do
+  unless Cryptix.CertiFRI.P3.Blake3.hash key == pin do
     throw s!"BLAKE3 of the key is not the Lean pin of {mode} {profile} (wrong key file?)"
   unless env.size == t2FrameHeaderSize + t2FrameLe env 135 8 do
     throw "the header's payload length differs from the envelope size"
@@ -248,13 +248,13 @@ def makeTiling2Frame (keys metaText : String) (hops : Nat) (zk : Bool) (profile 
     let pinnedAggrHex := Ep1Claim.pinnedAggrCVkDigest.toHex
     unless innerVkHex == pinnedAggrHex do
       throw s!"claim-binding frame requires pinned aggregation-c inner key {pinnedAggrHex}, got {innerVkHex}"
-    let expectedStmtDigest := CertiFri.P3.blake3 (Ep1Claim.ep1Statement claimBytes)
+    let expectedStmtDigest := Cryptix.CertiFRI.P3.blake3 (Ep1Claim.ep1Statement claimBytes)
     let expectedStmtHex := t2FrameHex expectedStmtDigest
     unless claimDigestHex == expectedStmtHex do
       throw s!"header claim digest {claimDigestHex} does not match BLAKE3(ep1Statement(claim)) = {expectedStmtHex}"
     unless Ep1Claim.ep1Tiling2OuterClaims claimBytes == claims do
       throw "internal: Ep1Claim.ep1Tiling2OuterClaims(claim) differs from outer-meta.json terminal claims"
-    let rawClaimHex := t2FrameHex (CertiFri.P3.blake3 claimBytes)
+    let rawClaimHex := t2FrameHex (Cryptix.CertiFRI.P3.blake3 claimBytes)
     return (s!"{mode} {profile} {hops} hops (claim-binding): inner key digest {innerVkHex}{innerLabel}, \
       claim_blake3={rawClaimHex}, stmt_digest={claimDigestHex}, claim {claimBytes.size} bytes, \
       proof {payload.size} bytes", t2FrameBytes key claimBytes payload)

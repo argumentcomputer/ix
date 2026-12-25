@@ -1,13 +1,13 @@
 import Ix.Cert.MultiStark.GraphAirBridge
 import Ix.Cert.IxVMBridge.Sharded
-import CertiFriProofs.Exec.Stark.BaseFieldStatement
+import CryptixProofs.CertiFRI.Exec.Stark.BaseFieldStatement
 
 set_option autoImplicit false
 
 /-! # Base-field views of a batch preamble and of its stage-1 tables
 
 The CertiFRI statements are about a `BatchPreamble Goldilocks Digest` and, in their base-field
-form (`CertiFri.Exec.Stark.StageOneTables`), about tables `t q r i : Goldilocks`, one per pair
+form (`Cryptix.CertiFRI.Exec.Stark.StageOneTables`), about tables `t q r i : Goldilocks`, one per pair
 `q = (shard, header, (circuit, position))` of `shardPairs pre`. The Aiur statements are about
 `Fp = ZMod p` (`Ix.Cert.MultiStark.Fp`): ledgers of `(multiplicity, message)` pairs and traces
 `CircuitTrace Fp`, one list per circuit (`Ix.Cert.IxVMBridge.LoweredSystemSatisfiedSharded`).
@@ -24,7 +24,7 @@ This file reads the former as the latter through `Goldilocks.toZMod`.
 
 namespace Ix.Cert.IxVMBridge
 
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.Exec.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Exec.Stark
 open Aiur.MultiStarkBridge
 open Aiur.Tiling (Ledger)
 open Ix.Cert.MultiStark (Fp itemsLedger)
@@ -45,7 +45,7 @@ def batchClaimsFp (pre : BatchPreamble Goldilocks Digest) : List (List Fp) :=
 /-- **The trace of a stage-1 table** `t : row → column → Goldilocks` of `2 ^ k` rows of the key
 circuit `kc`, in the layout `fixed ++ main`: main column `j` is table column
 `kc.preprocessedWidth + j`, fixed column `j` is table column `j`, each zero beyond its width. -/
-def tableTrace (kc : CertiFri.Stark.Circuit Goldilocks) (k : ℕ) (t : ℕ → ℕ → Goldilocks) :
+def tableTrace (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks) (k : ℕ) (t : ℕ → ℕ → Goldilocks) :
     CircuitTrace Fp where
   height := 2 ^ k
   mainRow r j := if j < kc.mainWidth then Goldilocks.toZMod (t r (kc.preprocessedWidth + j)) else 0

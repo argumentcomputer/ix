@@ -49,7 +49,7 @@ aggregator (`MultiStark::ix_aggr`):
      (`shardTensorChallengeCapOk_of_staticTensorCap`) and zero-residual batch refinement
      (`verifyBatch_refines_verifyBatchTensor_of_staticTensorCap`,
      `verifyBatchBytes_refines_verifyBatchTensor_of_staticTensorCap`), upgrading a proof's
-     `verifyBatchBytes = true` directly to `CertiFri.Stark.verifyBatchTensor = true` whenever
+     `verifyBatchBytes = true` directly to `Cryptix.CertiFRI.Stark.verifyBatchTensor = true` whenever
      the pinned VK passes the static tensor-cap check;
    - Full `CompiledLeaf128CapCheck` (64-byte profile) and `CompiledLeafClassical128CapCheck`
      (32-byte production `BLAKE3-256` profile) combining `SecurityEnvelope128Ok`, `checkSystem`,
@@ -66,8 +66,8 @@ universe u
 namespace Ix.Cert.Aggr.CompiledLeaf
 
 open Aiur Aiur.Circuit Aiur.Optimized Aiur.Optimized.Grouping
-open CertiFri CertiFri.P3
-open CertiFri.Oracle CertiFri.Oracle.OracleComp
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.Security128
 open Ix.Cert.MultiStarkRefinement
@@ -161,11 +161,11 @@ def CompiledLeafConfig.matchesChildClaim (cfg : CompiledLeafConfig) (claimDigest
   decodeClaims claimsBytes = .ok #[compiledLeafClaimWords cfg.verifyIdx claimDigest]
 
 /-- Bridge from `Ix.Cert.MultiStark.decodeClaims` (`CompiledLeafConfig.matchesChildClaim`) to
-CertiFRI's `CertiFri.P3.Wire.decodeClaims` via `Ix.Cert.MultiStark.decodeClaims_ok_implies_wire`. -/
+CertiFRI's `Cryptix.CertiFRI.P3.Wire.decodeClaims` via `Ix.Cert.MultiStark.decodeClaims_ok_implies_wire`. -/
 theorem CompiledLeafConfig.matchesChildClaim_implies_wire (cfg : CompiledLeafConfig)
     (claimDigest : Address) (claimsBytes : ByteArray)
     (h : cfg.matchesChildClaim claimDigest claimsBytes) :
-    CertiFri.P3.Wire.decodeClaims claimsBytes =
+    Cryptix.CertiFRI.P3.Wire.decodeClaims claimsBytes =
       some #[compiledLeafClaimWords cfg.verifyIdx claimDigest] :=
   Ix.Cert.MultiStark.decodeClaims_ok_implies_wire claimsBytes _ h
 
@@ -1380,7 +1380,7 @@ def compiledLeafStaticMaxOpenings (sys : StarkSystem) : Nat :=
     | some _ => 2 * sys.circuits.size
 
 /-- Static VK tensor-challenge cap check (`kCol_static + kOpen_static ≤ 32`, matching
-`CertiFri.Stark.defaultTensorChallengeCap`). Whenever a verifying key passes this one-time
+`Cryptix.CertiFRI.Stark.defaultTensorChallengeCap`). Whenever a verifying key passes this one-time
 static check, EVERY shard proof accepted by `verifyBatch` automatically satisfies
 `shardTensorChallengeCapOk sys p = true` (`kCol + kOpen ≤ 32`) with ZERO runtime cap residual! -/
 def compiledLeafStaticTensorCapOk (sys : StarkSystem) : Bool :=
@@ -1411,7 +1411,7 @@ private theorem nat_log2_mono {a b : Nat} (h : a ≤ b) : Nat.log2 a ≤ Nat.log
       (Nat.pow_lt_pow_iff_right (by omega : 1 < 2)).mp hpow
     omega
 
-/-- `CertiFri.Fri.tensorNumChallenges` is monotone in the count argument. -/
+/-- `Cryptix.CertiFRI.Fri.tensorNumChallenges` is monotone in the count argument. -/
 theorem tensorNumChallenges_mono {a b : Nat} (h : a ≤ b) :
     Fri.tensorNumChallenges a ≤ Fri.tensorNumChallenges b := by
   unfold Fri.tensorNumChallenges
@@ -1591,7 +1591,7 @@ private theorem length_filterMap_le {α β : Type} (f : α → Option β) :
 private theorem activeCircuitIndices_size_le (active : Array Bool) :
     (activeCircuitIndices active).size ≤ active.size := by
   rw [activeCircuitIndices_size_eq]
-  unfold CertiFri.Stark.activeIndices
+  unfold Cryptix.CertiFRI.Stark.activeIndices
   exact Nat.le_trans (List.length_filter_le _ _) (by rw [List.length_range])
 
 private theorem sum_numPoints_map_le {α : Type} (f : α → Fri.MatrixShape) (k : Nat)
@@ -1768,13 +1768,13 @@ theorem verifyBatch_active_size {sys : StarkSystem} {batch : BatchProof}
 /-- **Zero-Residual Batch Refinement via Static VK Tensor Cap
 (`verifyBatch_refines_verifyBatchTensor_of_staticTensorCap`):**
 When a verifying key `sys` passes the static tensor-cap check `compiledLeafStaticTensorCapOk sys = true`,
-native `verifyBatch` acceptance directly implies `CertiFri.Stark.verifyBatchTensor = true` with
+native `verifyBatch` acceptance directly implies `Cryptix.CertiFRI.Stark.verifyBatchTensor = true` with
 **ZERO** per-shard cap residual! -/
 theorem verifyBatch_refines_verifyBatchTensor_of_staticTensorCap
     {sys : StarkSystem} {batch : BatchProof} {maxLogDeg : Nat} {claims : Array (Array F)}
     (hstat : compiledLeafStaticTensorCapOk sys = true)
     (hv : verifyBatch sys batch maxLogDeg = some claims) :
-    CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
+    Cryptix.CertiFRI.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
       (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
       sys.toCertiFri batch.toCertiFri = true :=
   verifyBatch_refines_verifyBatchTensor hv fun p hp =>
@@ -1784,7 +1784,7 @@ theorem verifyBatch_refines_verifyBatchTensor_of_staticTensorCap
 /-- **Zero-Residual Byte-Level Refinement via Static VK Tensor Cap
 (`verifyBatchBytes_refines_verifyBatchTensor_of_staticTensorCap`):**
 Upgrades `verifyBatchBytes = true` (the exact predicate emitted by `aggregated_root_sound*`)
-directly to `CertiFri.Stark.verifyBatchTensor = true` whenever the decoded VK satisfies
+directly to `Cryptix.CertiFRI.Stark.verifyBatchTensor = true` whenever the decoded VK satisfies
 `compiledLeafStaticTensorCapOk sys = true`. -/
 theorem verifyBatchBytes_refines_verifyBatchTensor_of_staticTensorCap
     {vkBytes claimsBytes proofBytes : ByteArray} {maxLogDeg? : Option Nat} {sys : StarkSystem}
@@ -1796,7 +1796,7 @@ theorem verifyBatchBytes_refines_verifyBatchTensor_of_staticTensorCap
       BatchProof.fromBytes proofBytes = .ok batch ∧
       verifyBatch sys batch (maxLogDeg?.getD sys.unpinnedMaxLogDegree) = some found ∧
       (found == expected) = true ∧
-      CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
+      Cryptix.CertiFRI.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
         (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
         sys.toCertiFri batch.toCertiFri = true := by
   rw [verifyBatchBytes_of_fromBytes_ok hvk] at hv
@@ -1859,7 +1859,7 @@ Any compiled leaf `StarkSystem` passing `CompiledLeaf128CapCheck` satisfies:
 2. Canonical `vkDigest` + per-circuit `Topological`, `checkLookupsPlain`, `LookupsPlain`, and
    `quotientDegree ≤ 2 ^ sys.params.logBlowup`;
 3. Zero-residual refinement of EVERY accepted `verifyBatch` proof directly to
-   `CertiFri.Stark.verifyBatchTensor = true`! -/
+   `Cryptix.CertiFRI.Stark.verifyBatchTensor = true`! -/
 theorem compiledLeaf128CapCheck_sound {ext ver dig : Nat} {sys : StarkSystem} {reqUd : Bool}
     (h : CompiledLeaf128CapCheck ext ver dig sys reqUd) :
     Shape17SecurityEnvelopeOk sys.params ∧
@@ -1870,7 +1870,7 @@ theorem compiledLeaf128CapCheck_sound {ext ver dig : Nat} {sys : StarkSystem} {r
         c.quotientDegree ≤ 2 ^ sys.params.logBlowup) ∧
     (∀ (batch : BatchProof) (maxLogDeg : Nat) (claims : Array (Array F)),
       verifyBatch sys batch maxLogDeg = some claims →
-      CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
+      Cryptix.CertiFRI.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
         (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
         sys.toCertiFri batch.toCertiFri = true) := by
   rcases h with ⟨henv, hpreset, hsys, hcap, _⟩
@@ -1889,7 +1889,7 @@ theorem compiledLeafClassical128CapCheck_sound {ext ver dig : Nat} {sys : StarkS
         c.quotientDegree ≤ 2 ^ sys.params.logBlowup) ∧
     (∀ (batch : BatchProof) (maxLogDeg : Nat) (claims : Array (Array F)),
       verifyBatch sys batch maxLogDeg = some claims →
-      CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
+      Cryptix.CertiFRI.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
         (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
         sys.toCertiFri batch.toCertiFri = true) := by
   rcases h with ⟨_, _, _, hv5, _, hsys, hcap, _⟩
@@ -2037,11 +2037,11 @@ theorem posControl_compiledLeaf128CapCheck_ok :
 
 /-- **Positive Control (Zero-Residual Tensor Refinement):** Every `verifyBatch` proof accepted
 against `mkSampleCompiledLeafSystem v6Johnson128Params` automatically refines to
-`CertiFri.Stark.verifyBatchTensor = true` with ZERO per-shard cap residual. -/
+`Cryptix.CertiFRI.Stark.verifyBatchTensor = true` with ZERO per-shard cap residual. -/
 theorem posControl_sample_refines_verifyBatchTensor
     {batch : BatchProof} {maxLogDeg : Nat} {claims : Array (Array F)}
     (hv : verifyBatch (mkSampleCompiledLeafSystem v6Johnson128Params) batch maxLogDeg = some claims) :
-    CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
+    Cryptix.CertiFRI.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
       (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch
       (v6BatchInit (mkSampleCompiledLeafSystem v6Johnson128Params))
       (mkSampleCompiledLeafSystem v6Johnson128Params).toCertiFri batch.toCertiFri = true :=

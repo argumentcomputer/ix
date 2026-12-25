@@ -26,7 +26,7 @@ open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (Digest8 batchClaimsFp)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStarkRefinement (packDigest8)
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3.Wire
 
 /-- **The mirror statement of the recursion entry on two digests**: some system, claims and proof
 bytes, each fewer than `2 ^ 64`, are accepted by `verifyMultiStarkProofPure` at system and claims

@@ -21,7 +21,7 @@ open MultiStark.FixedIxvmKey (FlatIxvmTables)
 open StarkWire CompressWrapPure AggregatePure WireBridge Refine.Lenient
 open FixedAllowed (params indexAt)
 open Refine.Range (JoinNode JoinOk stmtDigest)
-open CertiFri.P3.ByteOracle CertiFri.Oracle CertiFri.Oracle.OracleComp
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
 
 def check (s : Source F) : Bool :=
   FixedParent.check s && FixedJoin.check s && FixedRangeLeaf.check s

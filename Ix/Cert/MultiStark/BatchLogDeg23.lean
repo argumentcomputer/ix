@@ -2,25 +2,25 @@ import Ix.Cert.MultiStark.PinnedVerifier
 import Ix.Cert.MultiStark.BatchLogDeg23Core
 import Ix.Cert.MultiStark.OuterCompact
 import Ix.Cert.Security.SecurityAudit
-import CertiFriProofs.Exec.Stark.AdmissibleSound
-import CertiFriProofs.Qrom.StarkPinnedQrom
-import CertiFriProofs.P3.CompactOracle
-import CertiFriProofs.P3.CompactZkTransfer
+import CryptixProofs.CertiFRI.Exec.Stark.AdmissibleSound
+import CryptixProofs.CertiFRI.Qrom.StarkPinnedQrom
+import CryptixProofs.CertiFRI.P3.CompactOracle
+import CryptixProofs.CertiFRI.P3.CompactZkTransfer
 
 /-! # Runtime `BatchLogDegLE 23` Verifier Gate for 64.0-Bit Post-Quantum QROM (`Ix.Cert.MultiStark.BatchLogDeg23`)
 
 CertiFRI's tightened `64.0`-bit post-quantum standard-QRO soundness theorems
 (`Ix.Cert.Security.ixVm2p23_*_stdQro64_uncond`, `ixVm2p23_4096sh_fixedKeygenBase_stdQro64_uncond`,
 `aggr2p22_16sh_stdQro64_uncond`, `rec2p22_1sh_stdQro64_uncond`, `ep1V6Hop4_stdQro64_uncond`)
-require `CertiFri.Qrom.BatchLogDegLE 23` on the verified batch, whereas the unguarded runtime
+require `Cryptix.CertiFRI.Qrom.BatchLogDegLE 23` on the verified batch, whereas the unguarded runtime
 verifiers (`Pinned.verifyBatchBytesPinned`, `OuterCompact.outerAcceptsStrict`) accept traces up to
 full Goldilocks capacity (`2^30` inner / `2^28` EP1, covered unconditionally at `~61.5` bits).
 
 This module provides fail-closed pure-Lean verifier gates enforcing `log_degree ≤ 23` at verify
-time and mechanically proves that acceptance discharges `CertiFri.Qrom.BatchLogDegLE 23` directly.
+time and mechanically proves that acceptance discharges `Cryptix.CertiFRI.Qrom.BatchLogDegLE 23` directly.
 The pinned batch gate that `ix verify` runs (`verifyBatchBytesPinnedLogDeg23` and the definitions
 it calls) is defined in `Ix.Cert.MultiStark.BatchLogDeg23Core`, which imports neither Mathlib nor
-`CertiFriProofs`; the statements below are about those same definitions:
+`CryptixProofs.CertiFRI`; the statements below are about those same definitions:
 
 1. **Core & byte-level predicates:**
    - `qrom64MaxLogDegree : Nat := 23`
@@ -37,7 +37,7 @@ it calls) is defined in `Ix.Cert.MultiStark.BatchLogDeg23Core`, which imports ne
 3. **Soundness bridge theorems:**
    - `verifyBatchBytesPinnedLogDeg23_sound` / `verifyBatchBytesPinnedWithLogDeg23_sound`:
      acceptance implies BOTH `Pinned.verifyBatchBytesPinned` (`With`) AND
-     `CertiFri.Qrom.BatchLogDegLE 23 pb` (plus `∀ k ∈ hdr.logDegrees, k ≤ 23` and
+     `Cryptix.CertiFRI.Qrom.BatchLogDegLE 23 pb` (plus `∀ k ∈ hdr.logDegrees, k ≤ 23` and
      `∀ k ∈ p.logDegrees, k ≤ 23`).
    - `outerAcceptsStrictLogDeg23_transparent_sound` & `outerAcceptsStrictLogDeg23_zk_sound`:
      acceptance implies BOTH `OuterCompact.outerAcceptsStrict` AND every active circuit's
@@ -58,8 +58,8 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.BatchLogDeg23
 
-open CertiFri CertiFri.P3 CertiFri.P3.Wire CertiFri.Stark CertiFri.Stark.Model
-  CertiFri.Qrom CertiFri.Exec.Stark CertiFri.P3.GoldilocksExt3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model
+  Cryptix.CertiFRI.Qrom Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.P3.GoldilocksExt3
   Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.OuterCompact Ix.Cert.Security
 
 /-! ## 1. Canonical Cap and Structural Log-Degree Predicates
@@ -132,7 +132,7 @@ theorem preambleLogDegLeB_iff (cap : Nat) (pre : Stark.BatchPreamble Goldilocks 
   simp only [List.all_eq_true, Array.mem_def, logDegreesLeB_iff]
 
 /-- `preambleLogDegLeB cap pb.batch.preamble = true` directly discharges
-`CertiFri.Qrom.BatchLogDegLE cap pb`. -/
+`Cryptix.CertiFRI.Qrom.BatchLogDegLE cap pb`. -/
 theorem preambleLogDegLeB_implies_BatchLogDegLE {cap : Nat} {pb : PinnedBatch}
     (h : preambleLogDegLeB cap pb.batch.preamble = true) :
     BatchLogDegLE cap pb := by
@@ -141,7 +141,7 @@ theorem preambleLogDegLeB_implies_BatchLogDegLE {cap : Nat} {pb : PinnedBatch}
     List.all_eq_true.mp h hdr (Array.mem_def.mp hhdr)
   exact logDegreesLeB_getD_le hhdr' pos
 
-/-- `pinnedBatchLogDegLeB cap pb = true` directly discharges `CertiFri.Qrom.BatchLogDegLE cap pb`
+/-- `pinnedBatchLogDegLeB cap pb = true` directly discharges `Cryptix.CertiFRI.Qrom.BatchLogDegLE cap pb`
 and bounds every header and shard proof log-degree by `cap`. -/
 theorem pinnedBatchLogDegLeB_spec {cap : Nat} {pb : PinnedBatch}
     (h : pinnedBatchLogDegLeB cap pb = true) :
@@ -227,7 +227,7 @@ theorem keyPreprocessedHeightLeB_implies_hpreH {cap : Nat} {key : Key}
 `Ix.Cert.MultiStark.BatchLogDeg23Core`. -/
 
 /-- Specification of `batchLogDegLeB`: returning `true` guarantees `decodeBatchPinned` succeeds,
-`CertiFri.Qrom.BatchLogDegLE cap pb` holds, and every header and proof log-degree is `≤ cap`. -/
+`Cryptix.CertiFRI.Qrom.BatchLogDegLE cap pb` holds, and every header and proof log-degree is `≤ cap`. -/
 theorem batchLogDegLeB_spec {cap : Nat} {proofBytes : ByteArray}
     (h : batchLogDegLeB cap proofBytes = true) :
     ∃ pb, decodeBatchPinned proofBytes = some pb ∧
@@ -281,9 +281,9 @@ theorem batchKeyPreprocessedHeightLeB_implies_hpreH {cap : Nat} {vkBytes : ByteA
 
 /-- The key shape check `ix verify` runs (`BatchLogDeg23Core.keyIxVmC2p23ShapeOkB`, over
 CertiFRI's executable `Admissible.*` bounds) is, by definition, the same check over the
-proof-side bounds (`CertiFri.Exec.Stark.maxWidthBound`, `constraintBound`, `zetaBound`,
+proof-side bounds (`Cryptix.CertiFRI.Exec.Stark.maxWidthBound`, `constraintBound`, `zetaBound`,
 `cosetBound`, `lenBound`) that `IxVmC2p23_4096ShShape` constrains
-(`CertiFri.Stark.Admissible.*_eq`). -/
+(`Cryptix.CertiFRI.Stark.Admissible.*_eq`). -/
 theorem keyIxVmC2p23ShapeOkB_eq (key : Key) :
     keyIxVmC2p23ShapeOkB key =
       (keyPreprocessedHeightLeB qrom64MaxLogDegree key &&
@@ -555,7 +555,7 @@ def outerAcceptsStrictQrom64 (zk : Bool) (profile : String)
 /-! ## 4. Soundness Bridge Theorems (`verifyBatchBytesPinnedLogDeg23` & `outerAcceptsStrictLogDeg23`) -/
 
 /-- **Soundness bridge for `verifyBatchBytesPinnedWithLogDeg23`**: acceptance implies BOTH
-`Pinned.verifyBatchBytesPinnedWith` AND `CertiFri.Qrom.BatchLogDegLE 23 pb` on the unique decoded
+`Pinned.verifyBatchBytesPinnedWith` AND `Cryptix.CertiFRI.Qrom.BatchLogDegLE 23 pb` on the unique decoded
 pinned batch `pb` (plus `≤ 23` on every header and shard-proof log-degree). -/
 theorem verifyBatchBytesPinnedWithLogDeg23_sound
     {vkBytes claimsBytes messagesBytes proofBytes : ByteArray}
@@ -584,7 +584,7 @@ theorem verifyBatchBytesPinnedWithLogDeg23_sound
   exact ⟨key, sys, pb, hk, hsys, hdec, hdeg, hhdr, hpr⟩
 
 /-- **Soundness bridge for `verifyBatchBytesPinnedLogDeg23`**: acceptance implies BOTH
-`Pinned.verifyBatchBytesPinned` AND `CertiFri.Qrom.BatchLogDegLE 23 pb` on the decoded pinned
+`Pinned.verifyBatchBytesPinned` AND `Cryptix.CertiFRI.Qrom.BatchLogDegLE 23 pb` on the decoded pinned
 batch `pb` (directly discharging the `BatchLogDegLE 23` hypothesis of CertiFRI's `64.0`-bit QROM
 theorems). -/
 theorem verifyBatchBytesPinnedLogDeg23_sound
@@ -823,7 +823,7 @@ theorem outerAcceptsStrictLogDegCap_zk_sound {cap : Nat} {profile : String}
   | some P =>
     simp only [hP, ↓reduceIte] at hstrict'
     obtain ⟨k, proofBytes, hk, hcomp, -⟩ :=
-      CertiFri.P3.CompactZkTransfer.Profile.verifyCompactZkBytesOf_eq_true hstrict'
+      Cryptix.CertiFRI.P3.CompactZkTransfer.Profile.verifyCompactZkBytesOf_eq_true hstrict'
     unfold Wire.compactZkToSingleBytes at hcomp
     cases hp : decodeCompactV6Zk k.compactShape proof with
     | none => simp [hp] at hcomp
@@ -1148,7 +1148,7 @@ verifier gate (`IX-21`)** — binding `BatchStatementHoldsFieldPlainBase starkMo
 Goldilocks.toZMod B` with ZERO external `BatchLogDegLE 23`, ZERO `balanceKeyOk`, and ZERO
 `statementOk`! -/
 theorem ixVmC2p23_4096sh_logDeg23_keyedFieldPlainBase_stdQro64_uncond
-    (s₀ : Digest) (key : CertiFri.P3.Wire.Key) (sys : System Goldilocks Digest)
+    (s₀ : Digest) (key : Cryptix.CertiFRI.P3.Wire.Key) (sys : System Goldilocks Digest)
     (T : FixedKeygen.FixedTrace Goldilocks) (B : BatchBounds)
     (hkey : Pinned.keyOk key = true)
     (hsys : key.toPinnedSystem = some sys)

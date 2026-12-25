@@ -14,7 +14,7 @@ key graph.
 namespace Ix.Cert.MultiStark.FormalKey
 
 open Aiur Aiur.Execution Aiur.Optimized
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI.P3.Wire (Key)
 
 theorem buildIdOf_ok {bc : Bytecode IxVM_A.F} {x : String} {n : Nat}
     (h : buildIdOf bc x = .ok n) : n = callableIndexOf bc x := by

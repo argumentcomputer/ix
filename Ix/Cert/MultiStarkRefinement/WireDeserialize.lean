@@ -8,7 +8,7 @@ import Aiur.Library.Blake3.Correctness
 
 Refines the wire decoders and digest checks in `MultiStark.recursionProgram`:
 - `SystemDeserialize::lookup_groups_count` → `SysCircuit.logupGroupCount`, `stage2Width`, `constraintCount`,
-- `Blake3::pack_digest (Blake3::hash bytes)` → `packDigest8 (Address.blake3Pure bytes)` and `CertiFri.P3.blake3`,
+- `Blake3::pack_digest (Blake3::hash bytes)` → `packDigest8 (Address.blake3Pure bytes)` and `Cryptix.CertiFRI.P3.blake3`,
 - `SystemDeserialize::read_system` → `Ix.Cert.MultiStark.StarkSystem.fromBytes`,
 - `StarkVerifier::read_claims` → `Ix.Cert.MultiStark.decodeClaims`,
 - `ProofDeserialize::read_batch` → `Ix.Cert.MultiStark.BatchProof.fromBytes`,
@@ -20,7 +20,7 @@ Zero `sorry`, zero `native_decide`, zero `bv_decide`, standard axioms only.
 
 namespace Ix.Cert.MultiStarkRefinement
 
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 open Ix.Cert.MultiStark
 
 /-! ## 1. `SystemDeserialize::lookup_groups_count` & Circuit Width/Constraint Counts -/
@@ -101,11 +101,11 @@ theorem stage2_width_refines (c : SysCircuit) :
 theorem constraint_count_refines (c : SysCircuit) :
     c.zeros.size + c.stage2Width = c.constraintCount := rfl
 
-/-! ## 2. BLAKE3 Hash & Digest Packing Parity (`Blake3::hash` ↔ `CertiFri.P3.blake3` ↔ `Address.blake3Pure`) -/
+/-! ## 2. BLAKE3 Hash & Digest Packing Parity (`Blake3::hash` ↔ `Cryptix.CertiFRI.P3.blake3` ↔ `Address.blake3Pure`) -/
 
-/-- `CertiFri.P3.blake3` agrees byte-for-byte with `Address.blake3Pure`. -/
+/-- `Cryptix.CertiFRI.P3.blake3` agrees byte-for-byte with `Address.blake3Pure`. -/
 theorem certifri_blake3_eq_address_blake3Pure (bytes : ByteArray) :
-    CertiFri.P3.blake3 bytes = (Address.blake3Pure bytes).hash := by
+    Cryptix.CertiFRI.P3.blake3 bytes = (Address.blake3Pure bytes).hash := by
   rw [Ix.Cert.MultiStark.blake3_eq_pure]
   rfl
 

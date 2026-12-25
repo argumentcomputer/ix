@@ -351,7 +351,7 @@ info: @Ix.Cert.Compression.compression_pipeline_sound : ∀ {vk : Ix.Cert.Compre
                                             (List.filter (fun e => decide (e.2.length = w ∧ e.1 = x))
                                                 rom.entries).length +
                                           1 <
-                                        CertiFri.P3.Goldilocks.order) →
+                                        Cryptix.CertiFRI.P3.Goldilocks.order) →
                                     (∀ (w : ℕ) (x : Ix.Cert.MultiStark.Fp),
                                         ↑(List.filter (fun e => decide (e.2.length = w ∧ e.1 = x)) rom.entries).length -
                                               ↑(List.filter (fun e => decide (e.2.length = w ∧ e.1 = x - 1))
@@ -391,7 +391,7 @@ info: @Ix.Cert.Compression.compression_pipeline_sound : ∀ {vk : Ix.Cert.Compre
                                                                   root
                                                                   (Aiur.Optimized.Grouping.activeRules
                                                                     inspected)).length <
-                                                              CertiFri.P3.Goldilocks.order →
+                                                              Cryptix.CertiFRI.P3.Goldilocks.order →
                                                             ∀
                                                               (provWeight :
                                                                 Aiur.Circuit.RuleClaims (Aiur.Circuit.Message IxVM_A.F) →
@@ -492,7 +492,7 @@ info: @Ix.Cert.Compression.compression_pipeline_folded_pairing_sound : ∀
                                             (List.filter (fun e => decide (e.2.length = w ∧ e.1 = x))
                                                 rom.entries).length +
                                           1 <
-                                        CertiFri.P3.Goldilocks.order) →
+                                        Cryptix.CertiFRI.P3.Goldilocks.order) →
                                     (∀ (w : ℕ) (x : Ix.Cert.MultiStark.Fp),
                                         ↑(List.filter (fun e => decide (e.2.length = w ∧ e.1 = x)) rom.entries).length -
                                               ↑(List.filter (fun e => decide (e.2.length = w ∧ e.1 = x - 1))
@@ -532,7 +532,7 @@ info: @Ix.Cert.Compression.compression_pipeline_folded_pairing_sound : ∀
                                                                   root
                                                                   (Aiur.Optimized.Grouping.activeRules
                                                                     inspected)).length <
-                                                              CertiFri.P3.Goldilocks.order →
+                                                              Cryptix.CertiFRI.P3.Goldilocks.order →
                                                             ∀
                                                               (provWeight :
                                                                 Aiur.Circuit.RuleClaims (Aiur.Circuit.Message IxVM_A.F) →

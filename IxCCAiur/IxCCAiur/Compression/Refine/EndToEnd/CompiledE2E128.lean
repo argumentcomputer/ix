@@ -3,7 +3,7 @@ import IxCCAiur.Compression.AggrRangeEntrySound
 import IxCCAiur.Compression.AggrWrapEntrySound
 import IxCCAiur.Compression.Refine.AggrTreePinned
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledPcd
-import CertiFriProofs.P3.VerifyBytesPinnedBits
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedBits
 
 /-!
 # End-to-End 123–124-Bit Composition for Compiled Recursive Verifier & Compiled Aggregator
@@ -42,12 +42,12 @@ set_option autoImplicit false
 namespace Refine.EndToEnd.CompiledE2E128
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open CertiFri CertiFri.P3 CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.Exec CertiFri.Exec.Stark CertiFri.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.TranscriptSim CertiFri.P3.TightBound
-open CertiFri.P3.Wire (Key decodeKey encodeKey PinnedBatch)
-open CertiFri.P3.PinnedBits
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey PinnedBatch)
+open Cryptix.CertiFRI.P3.PinnedBits
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.Pinned (aiurProfile)
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
@@ -125,8 +125,8 @@ theorem cap_two_root_errors {p e₁ e₂ K : ℝ}
       exact hp
 
 private theorem simBound_nonneg (NT SQ Qc Wc : ℕ) :
-    0 ≤ CertiFri.P3.TightBound.simBound NT SQ Qc Wc := by
-  unfold CertiFri.P3.TightBound.simBound CertiFri.P3.ByteLinkHybrid.hybridLossCost
+    0 ≤ Cryptix.CertiFRI.P3.TightBound.simBound NT SQ Qc Wc := by
+  unfold Cryptix.CertiFRI.P3.TightBound.simBound Cryptix.CertiFRI.P3.ByteLinkHybrid.hybridLossCost
   have hq : (0 : ℝ) ≤ (Qc : ℝ) * ((Qc : ℝ) - 1) + (Qc : ℝ) := by
     have : (Qc : ℝ) * ((Qc : ℝ) - 1) + (Qc : ℝ) = (Qc : ℝ) ^ 2 := by ring
     rw [this]; positivity
@@ -163,7 +163,7 @@ theorem nativeBound_to_bits_124 {vkBytes : ByteArray} {key : Key}
           (work ≤ 2 ^ 60 → p ≤ 1 / (2 : ℝ) ^ 64) ∧
           (work ≤ 2 ^ 80 → p ≤ 1 / (2 : ℝ) ^ 44) := by
   obtain ⟨k', sys', hdec', hsys', hw, -, hT, -, -⟩ :=
-    CertiFri.P3.KeyChecked.keyChecksPinnedImported_spec himp
+    Cryptix.CertiFRI.P3.KeyChecked.keyChecksPinnedImported_spec himp
   have hkEq : k' = key := Option.some.inj (hdec'.symm.trans hdec)
   subst k'
   have hsEq : sys' = sys := Option.some.inj (hsys'.symm.trans hsys)
@@ -345,7 +345,7 @@ theorem inner_weak_verifier_knowledge_bits_124
     let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards
     let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
     ∃ verifyM, ComputesByteVerifier
-        (CertiFri.P3.VerifyBytesPinnedWeak.fixedCheckWeakOf P k₀ sys T) (NT + N) verifyM ∧
+        (Cryptix.CertiFRI.P3.VerifyBytesPinnedWeak.fixedCheckWeakOf P k₀ sys T) (NT + N) verifyM ∧
       ∀ (A : Type) (E : OracleComp ByteAns A) (NS ND Q W : ℕ),
         NT + (NT + N) ≤ NS + ND → NS + ND ≤ 2 ^ 48 →
         E.QueryBound ((NS + Q) + ND) →
@@ -353,9 +353,9 @@ theorem inner_weak_verifier_knowledge_bits_124
           (NS * (P.bounds.shards + 1) + W + ND * (P.bounds.shards + 1)) →
         let work : ℝ := (((NS + Q) + ND + W : ℕ) : ℝ)
         let p := prob (fun _ l =>
-            CertiFri.P3.VerifyBytesPinnedExtractSim.LogInvalidAcceptedWith (fun _ => 0) P k₀ verifyM
+            Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim.LogInvalidAcceptedWith (fun _ => 0) P k₀ verifyM
               (fun l d pb =>
-                CertiFri.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes
+                Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes
                   k₀ sys T P.bounds (569 / 1024) l d pb) l) E []
         p ≤ work / 2 ^ 124 ∧
         (work ≤ 2 ^ 60 → p ≤ 1 / (2 : ℝ) ^ 64) ∧
@@ -506,7 +506,7 @@ theorem compiled_aggr_pcd_tight_depth_bits_123
     (L : Ix.Cert.IxVMBridge.IxVMLink kV sysV TV idxV) (s₀ : Digest) :
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -625,7 +625,7 @@ theorem compiled_aggr_e2e_tree_and_pcd_bits_123
     (L : Ix.Cert.IxVMBridge.IxVMLink kV sysV TV idxV) (s₀ : Digest) :
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
@@ -771,7 +771,7 @@ theorem compiled_aggr_e2e_canonical_bits_123
     (L : Ix.Cert.IxVMBridge.IxVMLink kV sysV TV idxV) (s₀ : Digest) :
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+        (aiurProfile kA).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest (encodeKey kA)
           claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →

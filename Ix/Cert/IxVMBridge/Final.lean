@@ -57,12 +57,12 @@ verification.
 
 namespace Ix.Cert.IxVMBridge
 
-open CertiFri CertiFri.P3
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.TranscriptSim CertiFri.P3.TightBound
-open CertiFri.Stark (System Profile)
-open CertiFri.P3.Wire (Key decodeKey encodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.Stark (System Profile)
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.Pinned
 open Aiur Aiur.Circuit Aiur.Optimized Aiur.Optimized.Grouping
@@ -122,7 +122,7 @@ structure IxVMLink (key : Key) (sys : System Goldilocks Digest) (T : FixedTrace 
 
 /-! ## Claims -/
 
-theorem foldl_append_claims (hs : List (CertiFri.Stark.ShardHeader Goldilocks Digest))
+theorem foldl_append_claims (hs : List (Cryptix.CertiFRI.Stark.ShardHeader Goldilocks Digest))
     (acc : Array (Array Goldilocks)) :
     (hs.foldl (fun acc h => acc ++ h.claims) acc).toList =
       acc.toList ++ hs.flatMap fun h => h.claims.toList := by
@@ -152,7 +152,7 @@ key's budget, which is below `2 ^ 63` (`hlk`), and carry exactly one claim, the 
 observed derivation of `verify_claim(d)` has calls satisfying `P`. -/
 theorem consumer_of_fieldPlainBase {key : Key} {sys : System Goldilocks Digest}
     {T : FixedTrace Goldilocks} {idx : ℕ} (L : IxVMLink key sys T idx)
-    {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest} {d : Digest8}
+    {B : Cryptix.CertiFRI.Stark.BatchBounds} {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} {d : Digest8}
     (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
     (hmsg : messagesOk key pre.headers.size pre.messages = true)
     (hrows : batchRowsOk key pre = true)
@@ -296,8 +296,8 @@ def Consumer2 (dA dB : Digest8) : Prop :=
 /-- **Two statements of the circuit give the consumer statement.** -/
 theorem consumer2_of_fieldPlainBase {key : Key} {sys : System Goldilocks Digest}
     {T : FixedTrace Goldilocks} {idx : ℕ} (L : IxVMLink key sys T idx)
-    (hcc : IxVM.Consistency.CircuitComposed.{0}) {B : CertiFri.Stark.BatchBounds}
-    {preB preA : CertiFri.Stark.BatchPreamble Goldilocks Digest} {dB dA : Digest8}
+    (hcc : IxVM.Consistency.CircuitComposed.{0}) {B : Cryptix.CertiFRI.Stark.BatchBounds}
+    {preB preA : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest} {dB dA : Digest8}
     (hB : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B preB)
     (hA : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B preA)
     (fB : messagesOk key preB.headers.size preB.messages = true ∧ batchRowsOk key preB = true ∧
@@ -354,7 +354,7 @@ theorem ixvm_two_run_soundness {vkBytes : ByteArray} {key : Key}
     (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       Ix.Cert.MultiStark.verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? = true →
         batchPolicyOk key (proofMessagesBytes proofBytes) proofBytes = true ∧
-        (aiurProfile key).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest vkBytes claimsBytes
+        (aiurProfile key).verifyBytesPinnedOf Cryptix.CertiFRI.P3.Encoding.keyedDigest vkBytes claimsBytes
           (proofMessagesBytes proofBytes) proofBytes = true) ∧
     (∀ (G : DomainSep.KeyedInput → Digest) (claimsBytes messagesBytes proofBytes : ByteArray),
       (aiurProfile key).verifyBytesPinnedOf G vkBytes claimsBytes messagesBytes proofBytes =
@@ -392,7 +392,7 @@ theorem ixvm_two_run_soundness {vkBytes : ByteArray} {key : Key}
   have hdecK : ∀ d, decodeKey (encodeKey (keyWith key d)) = some (keyWith key d) :=
     VerifyBytesPinnedKeyed.decodeKey_keyWith (Wire.Key.wireOk_spec hw)
       (by simpa [templateKey_eq] using hckT)
-  have hfixed : sys.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixed : sys.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   refine ⟨hreal, hcongr, hkd, verifyM, hcomp, fun A adv Q W hQ hW outB outA => ?_⟩
   refine (prob_mono (fun out l hE => ?_) _ _).trans
     (prob_twoBatch_le hcomp.queryBound hdecK (aiurProfile key).verifyBytesPinnedOf

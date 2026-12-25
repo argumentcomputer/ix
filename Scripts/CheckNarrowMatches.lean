@@ -96,7 +96,7 @@ def narrowCompressWrap : IO Bool :=
 def fixedHop (keyFile : String) : IO Bool := do
   let key ← IO.FS.readBinFile keyFile
   IO.println s!"fixed-hop {keyFile}: predecessor key bytes={key.size} \
-    blake3={hexBytes (CertiFri.P3.blake3 key)}"
+    blake3={hexBytes (Cryptix.CertiFRI.P3.blake3 key)}"
   checkOne s!"fixed-hop {keyFile}" (MultiStark.StarkShrinkNarrow.FixedHopKey.program key)
     MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
     (Refine.Outer.NarrowFixedHop.program key) (Refine.Outer.NarrowFixedHop.coreTables key)

@@ -22,7 +22,7 @@ open Refine.EndToEnd.CompiledIxVMFixedLeaf (public_claim preamble)
 open Ix.Cert.MultiStark.Pinned (verifyBatchBytesPinnedWeak)
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
 open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
-open CertiFri.P3.ByteLinkPinned (pinnedBatchOf)
+open Cryptix.CertiFRI.P3.ByteLinkPinned (pinnedBatchOf)
 open FixedRangePolicy (batch)
 open private validBytes_encodeU64ListListOnto ofBytes_byteListToUInt8List from
   IxCCAiur.Compression.Refine.StarkVerifier.BatchBoundsProof

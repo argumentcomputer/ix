@@ -37,8 +37,8 @@ that circuit `0` MUST be active in any accepted proof carrying the request claim
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.Exec.Stark GoldilocksExt3
-open CertiFri.Stark.Model (sweep circuitItems)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Exec.Stark GoldilocksExt3
+open Cryptix.CertiFRI.Stark.Model (sweep circuitItems)
 open Polynomial
 open Ix.Cert.MultiStark (Fp baseToFp itemsLedger itemsLedger_append
   trimmed_ledger_zero_of_balanced)
@@ -102,7 +102,7 @@ theorem tilingExprVal_eq_of_inBounds {R : Type} [CommRing R] (φ : Fp →+* R) {
 
 /-- **Semantic agreement between one CertiFRI key circuit `kc` and one `Aiur.Tiling.Circuit Fp` `C`.**
 Static identity of the two circuit descriptions as functions of a row `v : RowValues R`. -/
-structure TilingCircuitSem (kc : CertiFri.Stark.Circuit Goldilocks)
+structure TilingCircuitSem (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks)
     (C : Aiur.Tiling.Circuit Fp) : Prop where
   mainWidth_eq : kc.mainWidth = C.width
   fixedWidth_eq : kc.preprocessedWidth = C.fixedWidth
@@ -129,7 +129,7 @@ structure TilingFixedMatch (sys : System Goldilocks Digest) (T : FixedTrace Gold
     fixedRowFp sys T ci r j = fixed r j
 
 /-- The main-column trace read off a CertiFRI stage-1 table `tt` for key circuit `kc`. -/
-def tilingMainOfTable (kc : CertiFri.Stark.Circuit Goldilocks) (tt : ℕ → ℕ → Goldilocks) :
+def tilingMainOfTable (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks) (tt : ℕ → ℕ → Goldilocks) :
     ℕ → ℕ → Fp :=
   fun r j => baseToFp (tt r (kc.preprocessedWidth + j))
 
@@ -603,7 +603,7 @@ theorem outerTiling2Mixed_obsFn_of_tables
         (sweep Goldilocks.toZMod (sys.circuits.getD q.2.2.1 default).graph.nodes
           (tableRow (sys.circuits.getD q.2.2.1 default) Goldilocks.toZMod
             (q.2.1.logDegrees.getD q.2.2.2 0) (t q) r)).getD z 0 = 0)
-    (hbal : CertiFri.Stark.Model.Balanced (batchItemsJ GoldilocksExt3.starkModel sys pre w)) :
+    (hbal : Cryptix.CertiFRI.Stark.Model.Balanced (batchItemsJ GoldilocksExt3.starkModel sys pre w)) :
     ∃ (mainT : Nat → Nat → Nat → Fp),
       (Periodic.compactRom L.base.S L.base.tables mainT).Valid ∧
         ∃ value heap calls, ∃ claimed : String → List (Value Fp) → Prop,
@@ -784,7 +784,7 @@ theorem outerTiling2Mixed_obsFn_of_tables
         rw [hmainEq]
         exact tilingCircuit_stage1Items_perm hsem hfm (hpow_ci ci hci _ _ hfm) htwo
           (w 0 (ci, ci)) (t (0, hdr, (ci, ci))) (heval _ hmem) (hfixcol _ hmem hfm.hasFixed)
-  have hbalBase : CertiFri.Stark.Model.Balanced
+  have hbalBase : Cryptix.CertiFRI.Stark.Model.Balanced
       (allBase.map fun it => (ε it.1, it.2.map ε)) := by
     refine balanced_of_perm ?_ hbal
     refine (batchItemsJ_perm pre w).trans ?_
@@ -902,7 +902,7 @@ theorem outerTiling2Mixed_evalFn_of_tables
         (sweep Goldilocks.toZMod (sys.circuits.getD q.2.2.1 default).graph.nodes
           (tableRow (sys.circuits.getD q.2.2.1 default) Goldilocks.toZMod
             (q.2.1.logDegrees.getD q.2.2.2 0) (t q) r)).getD z 0 = 0)
-    (hbal : CertiFri.Stark.Model.Balanced (batchItemsJ GoldilocksExt3.starkModel sys pre w)) :
+    (hbal : Cryptix.CertiFRI.Stark.Model.Balanced (batchItemsJ GoldilocksExt3.starkModel sys pre w)) :
     ∃ (mainT : Nat → Nat → Nat → Fp),
       (Periodic.compactRom L.base.S L.base.tables mainT).Valid ∧
         ∃ value heap, EvalFn L.base.source.world R.name R.args [] value heap ∧
@@ -1171,7 +1171,7 @@ theorem outerTiling2Single_obsFn_of_tables
         (sweep Goldilocks.toZMod (sys.circuits.getD q.2.2.1 default).graph.nodes
           (tableRow (sys.circuits.getD q.2.2.1 default) Goldilocks.toZMod
             (q.2.1.logDegrees.getD q.2.2.2 0) (t q) r)).getD z 0 = 0)
-    (hbal : CertiFri.Stark.Model.Balanced (batchItemsJ GoldilocksExt3.starkModel sys pre w)) :
+    (hbal : Cryptix.CertiFRI.Stark.Model.Balanced (batchItemsJ GoldilocksExt3.starkModel sys pre w)) :
     ∃ (main : Nat → Nat → Fp),
       let airs := compactSystemAirs L.base.S L.H L.base.tables L.HT
       let mainT := fun t => sliceMain airs main (L.base.S.shards.length + t)
@@ -1205,7 +1205,7 @@ theorem outerTiling2Single_obsFn_of_tables
         rw [shardPairs_eq_of_one hpre, hactNil]; rfl
       let claimBase : List (Fp × List Fp) :=
         (requestClaimRows L.base.S L.base.idOf R.root).map fun c => ((1 : Fp), c)
-      have hbalClaim : CertiFri.Stark.Model.Balanced
+      have hbalClaim : Cryptix.CertiFRI.Stark.Model.Balanced
           (claimBase.map fun it => (ε it.1, it.2.map ε)) := by
         refine balanced_of_perm ?_ hbal
         refine (batchItemsJ_perm pre w).trans ?_
@@ -1251,7 +1251,7 @@ theorem outerTiling2Single_obsFn_of_tables
     rw [hsp, List.flatMap_cons, List.flatMap_nil, List.append_nil]
     exact tilingCircuit_stage1Items_perm L.packedSem L.packedFixed hpow htwo
       (w 0 (0, 0)) (t (0, hdr, (0, 0))) (heval _ hmem) (hfixcol _ hmem L.packedFixed.hasFixed)
-  have hbalBase : CertiFri.Stark.Model.Balanced
+  have hbalBase : Cryptix.CertiFRI.Stark.Model.Balanced
       (allBase.map fun it => (ε it.1, it.2.map ε)) := by
     refine balanced_of_perm ?_ hbal
     refine (batchItemsJ_perm pre w).trans ?_
@@ -1309,7 +1309,7 @@ theorem outerTiling2Single_evalFn_of_tables
         (sweep Goldilocks.toZMod (sys.circuits.getD q.2.2.1 default).graph.nodes
           (tableRow (sys.circuits.getD q.2.2.1 default) Goldilocks.toZMod
             (q.2.1.logDegrees.getD q.2.2.2 0) (t q) r)).getD z 0 = 0)
-    (hbal : CertiFri.Stark.Model.Balanced (batchItemsJ GoldilocksExt3.starkModel sys pre w)) :
+    (hbal : Cryptix.CertiFRI.Stark.Model.Balanced (batchItemsJ GoldilocksExt3.starkModel sys pre w)) :
     ∃ (main : Nat → Nat → Fp),
       let airs := compactSystemAirs L.base.S L.H L.base.tables L.HT
       let mainT := fun t => sliceMain airs main (L.base.S.shards.length + t)

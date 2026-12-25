@@ -28,7 +28,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Encoding
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Encoding
 
 /-! ## Runnable checks -/
 
@@ -65,7 +65,7 @@ def pcsLayoutOk (a : PcsArgs) (params : FriParams) (claims : PcsClaims) : Bool :
 
 /-- CertiFRI's challenger buffer stays within BLAKE3's counter range through the opening
 proof's transcript. -/
-def pcsBufferOk (s : CertiFri.P3.ChallengerState) (params : FriParams) (claims : PcsClaims)
+def pcsBufferOk (s : Cryptix.CertiFRI.P3.ChallengerState) (params : FriParams) (claims : PcsClaims)
     (proof : PcsProof) : Bool :=
   decide ((challenger3V6Batch.observeAll s
       ((claimValues claims).toList.map Observation.ext)).input.size
@@ -116,7 +116,7 @@ def PcsCommitsAgree (a : PcsArgs) (params : FriParams) (claims : PcsClaims) (pro
 `ζ`, under the mirror's shape checks and the runnable checks, CertiFRI's `pcsChallenges` passes
 every proof-of-work check and agrees with the mirror's challenges. -/
 theorem pcsChallenges_agree {a : PcsArgs} (hacc : a.Accepts)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof} (hF : FriRel a.opening proof)
     {wS1 wS2 wQ wP : NatList}
@@ -160,7 +160,7 @@ mirror's shape checks, the claims' log-degrees, the tensor cap and the runnable 
 `pcsLayoutOk`, `witnessBytesOk`, `pcsBufferOk`, the proof-of-work conjunct holds, and the other
 three hold given `PcsInputAgree`, `PcsQueriesAgree` and `PcsCommitsAgree`. -/
 theorem pcsRun_of_agree {a : PcsArgs} (hacc : a.Accepts)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof} (hF : FriRel a.opening proof)
     {wS1 wS2 wQ wP : NatList}
@@ -227,7 +227,7 @@ theorem pcs_of_mirror {m : SysKey} {k : Key} {sys : System Goldilocks Digest}
     {header : StarkWire.ShardHeader} {shard : Nat} {p : StarkWire.ShardProof} {input : ByteList}
     {lch fch z0m : ExtGl} {pins : ExtGlListList}
     (hok : (verifyShardWithFloor 1 m header shard p input lch fch z0m pins).ok = 1)
-    {P : Wire.ShardProof} (hP : ShardRel p P) {s : CertiFri.P3.ChallengerState}
+    {P : Wire.ShardProof} (hP : ShardRel p P) {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hch : ChallengerRel { input := input, output := .nil } s) (hsh : shard < 2 ^ 32)
     (hbuf : (challenger3V6Batch.observeAll (challenger3V6Batch.observe s (observeNat shard))
       (secondMessage P)).input.size ≤ 1024 * 2 ^ 64)

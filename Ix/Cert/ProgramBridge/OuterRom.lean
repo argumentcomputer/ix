@@ -15,7 +15,7 @@ ROM read off the sharded ROM traces is the ROM of one trace per width, and it is
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.Stark CertiFri.Exec.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Exec.Stark
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.IxVMBridge
 open Aiur Aiur.Optimized Aiur.Optimized.Grouping
@@ -128,12 +128,12 @@ theorem shardPairs_filter_length_le_one {pre : BatchPreamble F D} {hdr : ShardHe
 
 end OneShard
 
-theorem shardTraces_length_le_one (sys : CertiFri.Stark.System CertiFri.P3.Goldilocks
-      CertiFri.P3.Digest)
-    {pre : BatchPreamble CertiFri.P3.Goldilocks CertiFri.P3.Digest}
-    {hdr : ShardHeader CertiFri.P3.Goldilocks CertiFri.P3.Digest} (hpre : pre.headers = #[hdr])
-    (t : ℕ × ShardHeader CertiFri.P3.Goldilocks CertiFri.P3.Digest × (ℕ × ℕ) → ℕ → ℕ →
-      CertiFri.P3.Goldilocks) (n : ℕ) :
+theorem shardTraces_length_le_one (sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks
+      Cryptix.CertiFRI.P3.Digest)
+    {pre : BatchPreamble Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
+    {hdr : ShardHeader Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest} (hpre : pre.headers = #[hdr])
+    (t : ℕ × ShardHeader Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest × (ℕ × ℕ) → ℕ → ℕ →
+      Cryptix.CertiFRI.P3.Goldilocks) (n : ℕ) :
     ∀ trs ∈ shardTraces sys pre t n, trs.length ≤ 1 := by
   intro trs htrs
   simp only [shardTraces, List.mem_map, List.mem_range] at htrs

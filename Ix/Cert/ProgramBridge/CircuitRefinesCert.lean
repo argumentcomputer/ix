@@ -35,8 +35,8 @@ Zero `sorry`, zero `admit`, zero custom axioms, zero `native_decide`. -/
 namespace Ix.Cert.ProgramBridge.CircuitCert
 
 open Aiur.MultiStarkSpec
-open CertiFri.Stark CertiFri.Stark.Model
-open CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark (Fp checkCertiFriPlainOk)
 open Ix.Cert.MultiStark.FormalKey (toFelt rowEval CircuitRefines KeyGraphRefinesLowering
   keyGraphSem_of_refines)
@@ -588,7 +588,7 @@ def checkExprList (nodes : Array (Node Goldilocks)) :
 
 /-- Check a list of lowered lookups against key graph lookups in lockstep. -/
 def checkLookupList (nodes : Array (Node Goldilocks)) :
-    List (AirLookup Fp) → List CertiFri.Stark.Lookup → List LookupCert → Bool
+    List (AirLookup Fp) → List Cryptix.CertiFRI.Stark.Lookup → List LookupCert → Bool
   | [], [], [] => true
   | l :: ls, lk :: lks, c :: cs =>
     checkExpr nodes l.multiplicity.ofOps lk.multiplicity c.mult &&
@@ -698,7 +698,7 @@ private theorem checkExprList_sound {R : Type} [CommRing R] {ι : Goldilocks →
 private theorem checkLookupList_sound {R : Type} [CommRing R] {ι : Goldilocks → R}
     {embed : Fp →+* R} (hι : ∀ x, ι (toFelt x) = embed x) {v : RowValues R}
     {nodes : Array (Node Goldilocks)} (ht : topoOk nodes = true) :
-    ∀ {ls : List (AirLookup Fp)} {lks : List CertiFri.Stark.Lookup} {cs : List LookupCert},
+    ∀ {ls : List (AirLookup Fp)} {lks : List Cryptix.CertiFRI.Stark.Lookup} {cs : List LookupCert},
       checkLookupList nodes ls lks cs = true →
       lks.map (fun lk =>
           ((sweep ι nodes v).getD lk.multiplicity 0,
@@ -1148,11 +1148,11 @@ theorem fixedTableSem_of_refines {psrc : Aiur.Circuit.System Fp}
         tables.toList.map (Prod.snd ∘ fun t : Table => (t.width, t.height)) from hT,
       ← List.map_take, List.countP_map]
     rfl
-  have hrows : CertiFri.Exec.Stark.fixedRows (fixedTrace sys tables) (fns.length + i) =
+  have hrows : Cryptix.CertiFRI.Exec.Stark.fixedRows (fixedTrace sys tables) (fns.length + i) =
       tables[i].rows := by
     have hci' : fns.length + i < sys.circuits.size := by rw [hsc, Array.size_map]; exact hci
     rw [fixedTrace_eq]
-    unfold CertiFri.Exec.Stark.fixedRows
+    unfold Cryptix.CertiFRI.Exec.Stark.fixedRows
     rw [Array.getD_eq_getD_getElem?, List.getElem?_toArray, List.getElem?_map,
       List.getElem?_range hci', Option.map_some, Option.getD_some]
     simp only [hsome, ↓reduceIte]
@@ -2083,7 +2083,7 @@ private theorem checkExprListFast_eq (nodes : Array (Node Goldilocks))
   | [], _ :: _, _ | _ :: _, [], _ | _ :: _, _ :: _, [] | [], [], _ :: _ => rfl
 
 def checkLookupListFast (nt : BinTrie (Node Goldilocks)) :
-    List (AirLookup Fp) → List CertiFri.Stark.Lookup → List LookupCert → Bool
+    List (AirLookup Fp) → List Cryptix.CertiFRI.Stark.Lookup → List LookupCert → Bool
   | [], [], [] => true
   | l :: ls, lk :: lks, c :: cs =>
     checkExprFast nt l.multiplicity.ofOps lk.multiplicity c.mult &&

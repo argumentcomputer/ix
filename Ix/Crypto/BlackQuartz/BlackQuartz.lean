@@ -1,5 +1,5 @@
 /-
-  Umbrella export for `BlackQuartz` Cat-5 stateless signatures (`F9 20` / `F9 21`).
+  Thin re-export of `Cryptix.BlackQuartz` (unified `Cryptix` library).
 -/
 
 module

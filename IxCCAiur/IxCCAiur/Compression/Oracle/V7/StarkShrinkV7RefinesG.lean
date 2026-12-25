@@ -37,8 +37,8 @@ open Aiur (SourceValue Constant Heap loadValue projectValue evalNeg evalBinOp
 open Aiur.Generic Aiur.Generic.SourceSemantics
 open Oracle.V7.CompressWrapPureV7G
 open Oracle.V7.WireBridgeV7G
-open CertiFri.P3 (Digest64 Goldilocks GoldilocksExt5)
-open CertiFri.P3.V7
+open Cryptix.CertiFRI.P3 (Digest64 Goldilocks GoldilocksExt5)
+open Cryptix.CertiFRI.P3.V7
 open Ix.Cert.V7 (ExtDegree V7Params V7Header ep1Lb4Params zkLeafSaltBytes
   meetsCdhz25Floor validBatchShards)
 
@@ -1536,7 +1536,7 @@ private theorem p3ZeroDigest64_toBytes :
   change (⟨0, 0, 0, 0, 0, 0, 0, 0⟩ : Digest64).toBytes.data = Array.replicate 64 0
   apply Array.toList_inj.mp
   rw [Array.toList_replicate]
-  simp [Digest64.toBytes, CertiFri.P3.LittleEndian.pushWord64,
+  simp [Digest64.toBytes, Cryptix.CertiFRI.P3.LittleEndian.pushWord64,
     ByteArray.push, ByteArray.emptyWithCapacity, List.replicate]
   rfl
 

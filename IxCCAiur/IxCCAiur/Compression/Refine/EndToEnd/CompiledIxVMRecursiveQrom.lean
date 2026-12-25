@@ -13,9 +13,9 @@ set_option autoImplicit false
 namespace Refine.EndToEnd.CompiledIxVMRecursiveQrom
 
 open Aiur Aiur.Generic
-open CertiFri CertiFri.P3 CertiFri.P3.Pruned CertiFri.P3.GoldilocksExt3 CertiFri.Qrom
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.Stark (System BatchBounds)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Pruned Cryptix.CertiFRI.P3.GoldilocksExt3 Cryptix.CertiFRI.Qrom
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.Stark (System BatchBounds)
 open Ix.Cert.MultiStark Ix.Cert.MultiStarkRefinement
 open Ix.Cert.ProgramBridge Ix.Cert.IxVMBridge Ix.Cert.Security
 open IxCCAiur.IxVM.CompiledChain
@@ -148,14 +148,14 @@ structure Statement (G : Domain) where
   rows : G.D → Rows
 
 def leaf (c : Circuit G) (key : Wire.Key) (entry rowCap : ℕ) (d : Digest8) : Statement G where
-  vk ds := CertiFri.Stark.KeyChecks.keyWith key (c.proj ds)
+  vk ds := Cryptix.CertiFRI.Stark.KeyChecks.keyWith key (c.proj ds)
   accept H p := QromAcceptedBatchSharedWithCap G.steps G.chunks G.rows rowCap G.seed key
     c.sys c.B H (c.proj (G.keygen.run H)) p ∧ BatchLogDegLE 23 p ∧
       Pinned.pinnedBuild key = some c.sys
   rows _ := [claimFp entry d]
 
 def wrap (c : Circuit G) (key : Wire.Key) (rows : G.D → Rows) : Statement G where
-  vk ds := CertiFri.Stark.KeyChecks.keyWith key (c.proj ds)
+  vk ds := Cryptix.CertiFRI.Stark.KeyChecks.keyWith key (c.proj ds)
   accept H p := QromAcceptedEp1OuterBatchShared G.steps G.chunks G.rows G.seed
     c.sys c.B H (c.proj (G.keygen.run H)) p ∧ BatchLogDegLE 23 p ∧
       Pinned.pinnedBuild key = some c.sys
@@ -229,7 +229,7 @@ structure Hop (c : Circuit G) where
   find : prep.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some sel
   name : sel.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry
   retained : tiling2RetainedOkB retainedNamesRec link.base = true
-  plain : CertiFri.Stark.Admissible.constraintsPlainOk c.sys = true
+  plain : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk c.sys = true
 
 /-- A chain indexes the public targets and the query counts at both ends.
 Each extension adds one verifier term and its own extraction error. -/
@@ -259,7 +259,7 @@ theorem Chain.sound {start last : Statement G} {budget k : ℕ} {ε b : ℝ} {va
     by_cases hf : c.field p
     · have mirror := outerTiling2SingleNarrowMirrorLenientHolds_of_qrom_ep1_fieldBase
         hop.link hop.prep hop.matchesPrep hop.source hop.find hop.name hop.retained
-        (CertiFri.Stark.System.admissible_sound hop.shape.hadm).1 hop.plain c.trace acc hf
+        (Cryptix.CertiFRI.Stark.System.admissible_sound hop.shape.hadm).1 hop.plain c.trace acc hf
       obtain ⟨R, hn, ha, hr⟩ := edge (G.keygen.run H)
       exact .inr ⟨⟨⟨acc, deg⟩, eq⟩, mirror _ _ R hn ha (eq.trans hr), bad⟩
     · exact .inl ⟨acc.1, acc.2.1, deg.1, hf⟩
@@ -273,7 +273,7 @@ theorem single_outer_ixvm_qrom (V : Type*) [Ix.Kernel.SetTheory V]
     (c : Circuit G) (L : ProgramLink source entry key c.sys c.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : c.sys.FixedOk)
-    (plain : CertiFri.Stark.Admissible.constraintsPlainOk c.sys = true)
+    (plain : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk c.sys = true)
     (shape : IxVm2p23_4096ShShape c.sys c.B)
     (slots : c.sys.fri.numQueries + 1 ≤ G.slots)
     (commit : c.sys.fri.commitPowBits ≤ G.width)
@@ -306,7 +306,7 @@ theorem single_outer_ixvm_qrom (V : Type*) [Ix.Kernel.SetTheory V]
     (compiledIxVMConclusion_of_qrom_shared_fieldBase_withCap V L prog unit fixed plain
       c.trace acc ?_ eq hf)⟩
   have hlk := acc.2.1.rows.lookupRows
-  change CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) c.sys
+  change Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) c.sys
     (B.output (G.keygen.run H) a).batch.preamble ≤ c.B.lookupRows at hlk
   have hitem := shape.hrowItem
   dsimp only [rowItemBound, BatchBounds.toBounds] at hitem

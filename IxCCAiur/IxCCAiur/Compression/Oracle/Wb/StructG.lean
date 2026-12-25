@@ -19,7 +19,7 @@ Lifts the structural `WireBridge` declarations across the eleven pure-verifier s
 `ProofLayoutDerived`, `PcsQueryLoop`, `ShapeChecks`, `ComposePolicy`, and `Canonical`) from
 concrete keyed BLAKE3 to an arbitrary byte-level oracle
 `G : CompressWrapPureG.ByteOracleFn`, matching `CompressWrapPureG` and
-`CertiFri.P3.ByteOracle.challengerOf .v6Batch G`.
+`Cryptix.CertiFRI.P3.ByteOracle.challengerOf .v6Batch G`.
 
 All hash-free definitions and lemmas are reused directly from the existing `WireBridge.*` modules.
 Oracle-parameterized wrapper abbreviations (`PcsArgs.*G`, `shardPcsArgsG`, `mirrorShardArgsG`,
@@ -37,7 +37,7 @@ set_option linter.unusedTactic false
 namespace WireBridgeG.Struct
 
 open StarkWire CompressWrapPure CompressWrapSpec CompressWrapPureG CompressWrapCoreSpecG WireBridge
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.Exec.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.Exec.Stark
 
 /-! ## Section 1: Minimal Private Structural Helpers for `CompressWrapPureG` -/
 
@@ -894,22 +894,22 @@ abbrev mirrorShardArgsG (G : ByteOracleFn) (m : SysKey) (mb : StarkWire.BatchPro
     (batchChallengesG G m mb.headers mb.messages mb.pinned).z0 (nextPins (restPinsN mb.pinned i))
 
 /-- Oracle-parameterized `WireBridge.zOf` under `ByteOracle.challengerOf .v6Batch G`. -/
-abbrev zOfG (G : ByteOracleFn) (init : CertiFri.P3.ChallengerState)
+abbrev zOfG (G : ByteOracleFn) (init : Cryptix.CertiFRI.P3.ChallengerState)
     (sys : System Goldilocks Digest) (a : PinnedBatch) :
-    GoldilocksExt3 × CertiFri.P3.ChallengerState :=
+    GoldilocksExt3 × Cryptix.CertiFRI.P3.ChallengerState :=
   let ch := ByteOracle.challengerOf .v6Batch G
   ch.sampleExt (ch.observeAll init (batchFirstMessage sys a.batch.preamble))
 
 /-- Oracle-parameterized `WireBridge.lcOf` under `ByteOracle.challengerOf .v6Batch G`. -/
-abbrev lcOfG (G : ByteOracleFn) (init : CertiFri.P3.ChallengerState)
+abbrev lcOfG (G : ByteOracleFn) (init : Cryptix.CertiFRI.P3.ChallengerState)
     (sys : System Goldilocks Digest) (a : PinnedBatch) :
-    GoldilocksExt3 × GoldilocksExt3 × CertiFri.P3.ChallengerState :=
+    GoldilocksExt3 × GoldilocksExt3 × Cryptix.CertiFRI.P3.ChallengerState :=
   let ch := ByteOracle.challengerOf .v6Batch G
   lookupChallenges ch (ch.observeAll (zOfG G init sys a).2 (pinnedMessage a.pinned))
 
 /-- Oracle-parameterized `WireBridge.shardState` under `ByteOracle.challengerOf .v6Batch G`. -/
 abbrev shardStateG (G : ByteOracleFn) (k : Key) (S : System Goldilocks Digest) (a : PinnedBatch)
-    (i : Nat) : CertiFri.P3.ChallengerState :=
+    (i : Nat) : Cryptix.CertiFRI.P3.ChallengerState :=
   (ByteOracle.challengerOf .v6Batch G).observe (lcOfG G (v6BatchInit k) S a).2.2 (observeNat i)
 
 /-- Oracle-parameterized `WireBridge.shardClaims` under `ByteOracle.challengerOf .v6Batch G`. -/
@@ -1569,7 +1569,7 @@ private theorem pins_fixedActive_of_rootG (G : ByteOracleFn)
   obtain ⟨-, -, hplen, hbch, -, hshs⟩ := verifyBatchWithFloorG_parts G hvb
   have hpins1 := batchChallengesG_pinned G hp1 hbch
   have hne0 := ne_of_eq_of_ne hshs (by decide : (1 : Nat) ≠ 0)
-  have hpinsOk : CertiFri.Stark.pinsOk S a.batch.preamble a.pinned = true := by
+  have hpinsOk : Cryptix.CertiFRI.Stark.pinsOk S a.batch.preamble a.pinned = true := by
     refine pinsOk_bridge_preamble hrel (decodeKey_check hk) hS hrelB.1.1 hrelB.2 ?_ hpins1
     refine verifyShardsWithFloorG_headers G _ (fun h _ _ _ _ _ _ _ hok => ?_) _ _ _ _ _ _ _ _ _ hne0
     have hsa := verifyShardWithFloorG_core G hok
@@ -1601,7 +1601,7 @@ private theorem pins_fixedActive_of_rootG (G : ByteOracleFn)
     have := (List.getElem?_eq_some_iff.mp hH1).1
     simpa using this
   refine ⟨?_, ?_⟩
-  · unfold CertiFri.Stark.pinsOk at hpinsOk
+  · unfold Cryptix.CertiFRI.Stark.pinsOk at hpinsOk
     simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hpinsOk
     obtain ⟨hsz, hall⟩ := hpinsOk
     have hiP : i < a.pinned.size := hsz ▸ hiH
@@ -1636,7 +1636,7 @@ theorem pcsLayoutOk_of_shardG (G : ByteOracleFn) {m : SysKey} {k : Key}
     (hok : (verifyShardWithFloorG G 1 m header shard p input lch fch z0m pinsM).ok = 1)
     {P : Wire.ShardProof} (hP : ShardRel p P)
     {pins : Array (Array GoldilocksExt3)} (hpr : ExtListListRel pinsM pins)
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hshape : Stark.shapeOkWith qlog sys P = true)
     (hpins : Stark.shardPinsOk sys P.active pins = true)
     (hfa : FixedActive sys P.active) (ζ z0 : GoldilocksExt3) :
@@ -1696,7 +1696,7 @@ theorem pcsLayoutOk_of_rootG (G : ByteOracleFn)
     (hS : k.toPinnedSystem = some S) {i : Nat} {p : StarkWire.ShardProof} {P : Wire.ShardProof}
     (hp : (shardProofListToList (readBatchProof 1 (ofBytes pb.data.toList)).val.proofs)[i]? =
       some p)
-    (hP' : a.batch.proofs[i]? = some P) {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hP' : a.batch.proofs[i]? = some P) {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hsh : Stark.shapeOkWith qlog S P = true)
     (ζ z0 : GoldilocksExt3) :
     pcsLayoutOk (mirrorShardArgsG G (readSystem (ofBytes kb.data.toList)).val
@@ -1746,7 +1746,7 @@ theorem pcsLayoutOk_shardClaimsG (G : ByteOracleFn)
     (hS : k.toPinnedSystem = some S) {i : Nat} {p : StarkWire.ShardProof} {P : Wire.ShardProof}
     (hp : (shardProofListToList (readBatchProof 1 (ofBytes pb.data.toList)).val.proofs)[i]? =
       some p)
-    (hP' : a.batch.proofs[i]? = some P) {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hP' : a.batch.proofs[i]? = some P) {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hsh : Stark.shapeOkWith qlog S P = true) :
     pcsLayoutOk (mirrorShardArgsG G (readSystem (ofBytes kb.data.toList)).val
         (readBatchProof 1 (ofBytes pb.data.toList)).val i p) S.fri
@@ -1924,7 +1924,7 @@ theorem proofLayoutOk_of_shardG (G : ByteOracleFn) {m : SysKey} {k : Key}
     (hok : (verifyShardWithFloorG G 1 m header shard p input lch fch z0m pinsM).ok = 1)
     {P : Wire.ShardProof} (hP : ShardRel p P)
     {pins : Array (Array GoldilocksExt3)} (hpr : ExtListListRel pinsM pins)
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hshape : Stark.shapeOkWith qlog sys P = true)
     (hpins : Stark.shardPinsOk sys P.active pins = true)
     (hfa : FixedActive sys P.active) (ζ z0 : GoldilocksExt3) :
@@ -1965,13 +1965,13 @@ theorem proofLayoutOk_of_root_atG (G : ByteOracleFn)
     (hS : k.toPinnedSystem = some S) {i : Nat} {p : StarkWire.ShardProof} {P : Wire.ShardProof}
     (hp : (shardProofListToList (readBatchProof 1 (ofBytes pb.data.toList)).val.proofs)[i]? =
       some p)
-    (hP' : a.batch.proofs[i]? = some P) {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hP' : a.batch.proofs[i]? = some P) {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hsh : Stark.shapeOkWith qlog S P = true) (ζ z0 : GoldilocksExt3) :
     proofLayoutOk (claimShape (openingClaimsPinned S P ζ z0 (a.pinned.getD i #[])))
       P.openingProof = true := by
   obtain ⟨hpin, -, S₀, hS₀, -, -, hadm, -, -⟩ := Ix.Cert.MultiStark.Pinned.keyOk_checks hkey
   obtain rfl : S = S₀ := Option.some.inj (hS.symm.trans hS₀)
-  have hfixed : S.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixed : S.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   obtain ⟨hrel, -, hpb, -⟩ := verifyRootBytesWithFloorG_decoders G hacc hk
   have hp1 : (readSystem (ofBytes kb.data.toList)).val.params.pinning = 1 := by
     rw [hrel.1.2.2.2.2.2.2.2, hpin]; rfl
@@ -2014,7 +2014,7 @@ theorem proofLayoutOk_of_rootG (G : ByteOracleFn)
     (hS : k.toPinnedSystem = some S) {i : Nat} {p : StarkWire.ShardProof} {P : Wire.ShardProof}
     (hp : (shardProofListToList (readBatchProof 1 (ofBytes pb.data.toList)).val.proofs)[i]? =
       some p)
-    (hP' : a.batch.proofs[i]? = some P) {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hP' : a.batch.proofs[i]? = some P) {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hsh : Stark.shapeOkWith qlog S P = true) :
     proofLayoutOk (claimShape (shardClaimsG G k S a i P)) P.openingProof = true :=
   proofLayoutOk_of_root_atG G hacc hk hkey ha hS hp hP' hsh _ _

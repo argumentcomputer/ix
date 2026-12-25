@@ -23,7 +23,7 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.Ep1ClaimParity
 
-open CertiFri.P3
+open Cryptix.CertiFRI.P3
 open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStark.Ep1Claim
 
@@ -183,14 +183,14 @@ theorem serializeClaims_buildClaim_eq_ep1StatementWith
   rw [hfc, aiurG_ofNat_val_toNat hidx]
   simp
 
-/-- Specialization to pure Lean `CertiFri.P3.blake3`, `ep1Allowed`, and `pinnedAggrCEntry`. -/
+/-- Specialization to pure Lean `Cryptix.CertiFRI.P3.blake3`, `ep1Allowed`, and `pinnedAggrCEntry`. -/
 theorem serializeClaims_buildClaim_blake3_eq_ep1Statement (claimBytes : ByteArray) :
     MultiStark.serializeClaims
         #[Aiur.buildClaim pinnedAggrCEntry
-          (digestGsOf (CertiFri.P3.blake3 ep1Allowed) ++
-            digestGsOf (CertiFri.P3.blake3 claimBytes)) #[]] =
+          (digestGsOf (Cryptix.CertiFRI.P3.blake3 ep1Allowed) ++
+            digestGsOf (Cryptix.CertiFRI.P3.blake3 claimBytes)) #[]] =
       ep1Statement claimBytes :=
-  serializeClaims_buildClaim_eq_ep1StatementWith CertiFri.P3.blake3 ep1Allowed claimBytes
+  serializeClaims_buildClaim_eq_ep1StatementWith Cryptix.CertiFRI.P3.blake3 ep1Allowed claimBytes
     (by decide)
 
 /-! ## Section 3: Concrete Adversarial Claim-Binding & Rust-Parity Checks (D2 §6.1) -/
@@ -266,13 +266,13 @@ private def withBindingAssumedClaim : Ix.Claim :=
 #guard outerClaimOkTiling2Checked ep1Tiling2TerminalSpec true ep1Tiling2HopPins
   (ep1Tiling2OuterClaims (Ix.Claim.ser baseClaim))
   pinnedAggrCVkDigest.toBytes
-  (CertiFri.P3.blake3 (ep1Statement (Ix.Claim.ser baseClaim)))
+  (Cryptix.CertiFRI.P3.blake3 (ep1Statement (Ix.Claim.ser baseClaim)))
 
 -- 1-hop outer claim bytes pass `outerClaimOkWideWithEntry 0`.
 #guard outerClaimOkWideWithEntry 0
   (ep1OuterClaims (Ix.Claim.ser baseClaim))
   pinnedAggrCVkDigest.toBytes
-  (CertiFri.P3.blake3 (ep1Statement (Ix.Claim.ser baseClaim)))
+  (Cryptix.CertiFRI.P3.blake3 (ep1Statement (Ix.Claim.ser baseClaim)))
 
 /-! ## Axiom Fences -/
 

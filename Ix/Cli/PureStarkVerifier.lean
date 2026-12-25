@@ -11,7 +11,7 @@ public import Ix.IxVM.ClaimHarness
 
 The pure-Lean production path of `ix verify`, selected by `--ixvm-vk` / `--aggr-vk`
 (`Ix.Cli.BatchVerifier.checkProduction`): zero-FFI verification built on
-`CertiFri.Stark.Profile.verifyBytesPinned`.
+`Cryptix.CertiFRI.Stark.Profile.verifyBytesPinned`.
 
 1. **Inner binary `v6` (`IXAIUR2` / `IXAGGR2`, also `--dynamic-claim`, `--aggregate --ixc`):**
    verifying-key validation (`Ix.Cert.MultiStark.StarkKey.validateV6`), then
@@ -31,7 +31,7 @@ public section
 namespace Ix.Cli.PureStarkVerifier
 
 /-- Verified transparent Endpoint 1 (`--mode stark`) header summary returned by pure-Lean
-`CertiFri.Stark.Profile.verifyBytesPinned` verification. -/
+`Cryptix.CertiFRI.Stark.Profile.verifyBytesPinned` verification. -/
 structure Ep1VerifiedSummary where
   logBlowup : Nat
   capHeight : Nat
@@ -48,7 +48,7 @@ structure Ep1VerifiedSummary where
   deriving BEq
 
 /-- Executable pure-Lean Protocol `v6` Multi-STARK & transparent Endpoint 1 verifier backend
-(`CertiFri.Stark.Profile.verifyBytesPinned`, constructed by `Ix.Cli.PureStarkVerifierKernel`
+(`Cryptix.CertiFRI.Stark.Profile.verifyBytesPinned`, constructed by `Ix.Cli.PureStarkVerifierKernel`
 and threaded via `Ix.Cli.IxProdBundle`; zero mutable `IO.Ref` state). -/
 structure Backend where
   verifyBatchBytes : ByteArray → ByteArray → ByteArray → Bool
@@ -134,7 +134,7 @@ private def formatMs (elapsedNs : Nat) : String :=
   s!"{whole}.{fracStr}"
 
 /-- Pure-Lean verification of a transparent `--mode stark` Aiur `IXSTARK6\0` v3 envelope
-directly via `CertiFri.Stark.Profile.verifyBytesPinned` (zero Rust STARK verification).
+directly via `Cryptix.CertiFRI.Stark.Profile.verifyBytesPinned` (zero Rust STARK verification).
 Returns the formatted honest trust & verifier metadata banner. -/
 def verifyEp1AiurV3
     (outerVkBytes expectedClaimsBytes envelope : ByteArray)
@@ -160,7 +160,7 @@ def verifyEp1AiurV3
     else if expectedKeyPolicy == 0 then "Unchecked : UNVERIFIED pin (--dev-keys / no pin checked) "
     else "Dev VK    : UNPINNED development key (--dev-keys) "
   return s!"Endpoint 1 Native Fp^3 Aiur STARK Shrinker (--mode stark / Protocol v6, {expectedHops}-hop, {loweringName}, compact-v1)\n\
-    \x20 Verifier  : Pure-Lean CertiFri.Stark.Profile.verifyBytesPinned (zero Rust STARK FFI, stage_1_pinning=1)\n\
+    \x20 Verifier  : Pure-Lean Cryptix.CertiFRI.Stark.Profile.verifyBytesPinned (zero Rust STARK FFI, stage_1_pinning=1)\n\
     \x20 Circuits  : Lean-compiled Aiur ({summary.activeCircuits}/{totalCircuits} circuits active)\n\
     \x20 Field/PCS : Fp^3 = Fp[X]/(X^3 - X - 1) | BLAKE3 derive_key | FriBatching::Tensor\n\
     \x20 FRI params: lb={summary.logBlowup}, q={summary.numQueries}, mla={summary.maxLogArity}, lfp={summary.logFinalPolyLen}, cap={summary.capHeight}, cpow={summary.commitPowBits}, qpow={summary.queryPowBits}\n\

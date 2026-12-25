@@ -1913,7 +1913,7 @@ theorem ix_aggr_children_weakAcceptedG_closed {G : ByteOracleFn}
                 (CompressWrapSpec.ofUInt8List c.2.1.data.toList)
                 (CompressWrapSpec.ofUInt8List c.2.2.data.toList)).2)
             (oracleTraceToLog log)) ∧
-        (∀ k, CertiFri.P3.Wire.decodeKey c.1 = some k →
+        (∀ k, Cryptix.CertiFRI.P3.Wire.decodeKey c.1 = some k →
           Ix.Cert.MultiStark.Pinned.keyOk k = true →
           Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
           WireBridge.keyRowWeightsMirrorOk k = true →
@@ -1986,7 +1986,7 @@ theorem ix_aggr_children_weakAcceptedG_of_sizeLt {G : ByteOracleFn}
                 (CompressWrapSpec.ofUInt8List c.2.1.data.toList)
                 (CompressWrapSpec.ofUInt8List c.2.2.data.toList)).2)
             (oracleTraceToLog log)) ∧
-        (∀ k, CertiFri.P3.Wire.decodeKey c.1 = some k →
+        (∀ k, Cryptix.CertiFRI.P3.Wire.decodeKey c.1 = some k →
           Ix.Cert.MultiStark.Pinned.keyOk k = true →
           Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
           WireBridge.keyRowWeightsMirrorOk k = true →
@@ -2065,7 +2065,7 @@ theorem ix_aggr_children_weakAcceptedG_of_extSmall {G : ByteOracleFn}
                 (CompressWrapSpec.ofUInt8List c.2.1.data.toList)
                 (CompressWrapSpec.ofUInt8List c.2.2.data.toList)).2)
             (oracleTraceToLog log)) ∧
-        (∀ k, CertiFri.P3.Wire.decodeKey c.1 = some k →
+        (∀ k, Cryptix.CertiFRI.P3.Wire.decodeKey c.1 = some k →
           Ix.Cert.MultiStark.Pinned.keyOk k = true →
           Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
           WireBridge.keyRowWeightsMirrorOk k = true →
@@ -2103,7 +2103,7 @@ theorem ix_aggr_children_weakAcceptedG_of_extSmall_sizeLt {G : ByteOracleFn}
                 (CompressWrapSpec.ofUInt8List c.2.1.data.toList)
                 (CompressWrapSpec.ofUInt8List c.2.2.data.toList)).2)
             (oracleTraceToLog log)) ∧
-        (∀ k, CertiFri.P3.Wire.decodeKey c.1 = some k →
+        (∀ k, Cryptix.CertiFRI.P3.Wire.decodeKey c.1 = some k →
           Ix.Cert.MultiStark.Pinned.keyOk k = true →
           Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false →
           WireBridge.keyRowWeightsMirrorOk k = true →

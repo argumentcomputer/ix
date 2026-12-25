@@ -1,12 +1,12 @@
 import Aiur.MultiStarkBridge
 import Aiur.Optimized.Observed
 import Aiur.Optimized.Vectorize.Plan
-import CertiFriProofs.Exec.Stark.Meaning
-import CertiFriProofs.Exec.Stark.SoundnessTensor
+import CryptixProofs.CertiFRI.Exec.Stark.Meaning
+import CryptixProofs.CertiFRI.Exec.Stark.SoundnessTensor
 import Ix.Cert.MultiStark.LookupsPlain
 import Ix.Cert.MultiStark.FieldModel
 
-/-! # Graph-to-AIR & Batch LogUp Bridge (`CertiFri.Stark` → `Aiur.MultiStarkBridge`)
+/-! # Graph-to-AIR & Batch LogUp Bridge (`Cryptix.CertiFRI.Stark` → `Aiur.MultiStarkBridge`)
 
 Closes the remaining seam between `CertiFri`'s concrete STARK soundness theorems
 (`¬ ConstraintFail ∧ BatchLookupsBalancedTensor`) and `Aiur.MultiStarkBridge.LoweredSystemSatisfied`
@@ -15,24 +15,24 @@ without duplicate Schwartz–Zippel:
 1. **Executable `LookupsPlain` / `PlainOk` Soundness:**
    - `checkCertiFriLookupsPlain_sound`: `checkCertiFriLookupsPlain c = true → c.LookupsPlain`.
    - `checkCertiFriPlainOk_sound`: `checkCertiFriPlainOk c = true → c.PlainOk`.
-   - `checkCertiFriSystemLookupsPlain_sound`: checks an entire `CertiFri.Stark.System`.
+   - `checkCertiFriSystemLookupsPlain_sound`: checks an entire `Cryptix.CertiFRI.Stark.System`.
 2. **Selector Structure & `LookupsPlain` Proof for `Aiur.MultiStarkSpec.lowerFullSystem`:**
    - Every lookup expression emitted by `lowerFullSystem` is `SelectorFree` (uses no row
      selectors, no stage-2 columns, no public values).
    - Every constraint emitted by `lowerFullSystem` is `SelectorGated` (invariance of vanishing
      under any nonzero trace-domain scaling of `isFirstRow`, `isLastRow`, `isTransition`).
-   - Compiling any `CompiledCircuit` via `compileToCertiFriCircuit` produces a `CertiFri.Stark.Circuit`
+   - Compiling any `CompiledCircuit` via `compileToCertiFriCircuit` produces a `Cryptix.CertiFRI.Stark.Circuit`
      passing `checkCertiFriPlainOk`, `checkCertiFriLookupsPlain`, `Circuit.PlainOk`,
      `Circuit.LookupsPlain`, and `Circuit.ZerosPlain`.
 3. **Exact Graph-to-AIR Evaluation & `Balanced` → Trimmed Ledger Bridge:**
    - `fpPoly_map_eq_iff_trimZeros`: for any injective ring hom `embed : F →+* K`, two argument
      lists have the same CertiFRI fingerprint polynomial iff their `Aiur.Tiling.trimZeros` agree!
-   - `trimmed_ledger_zero_of_balanced`: `CertiFri.Stark.Model.Balanced` directly implies
+   - `trimmed_ledger_zero_of_balanced`: `Cryptix.CertiFRI.Stark.Model.Balanced` directly implies
      `Finsupp.mapDomain Aiur.Tiling.trimZeros ledger = 0` — zero duplicate Schwartz–Zippel!
    - `circuitAirSatisfied_of_not_constraintFail`: `¬ ConstraintFail` on a compiled
      `lowerFullSystem` circuit directly implies `Aiur.MultiStarkBridge.CircuitAirSatisfied`!
    - `loweredSystemSatisfied_of_certifri_stark`: combines `¬ ConstraintFail` and
-     `CertiFri.Stark.Model.Balanced (allItems ...)` (`BatchLookupsBalancedTensor`) directly into
+     `Cryptix.CertiFRI.Stark.Model.Balanced (allItems ...)` (`BatchLookupsBalancedTensor`) directly into
      `Aiur.MultiStarkBridge.LoweredSystemSatisfied`!
 4. **Observed `ObsFn` Companion of `lowerFullSystem_checkDepthPlan_eval_segmented_goldilocks`:**
    - `lowerFullSystem_checkDepthPlan_obs_segmented_goldilocks`: delivers `prepared.ObsFn` +
@@ -50,39 +50,39 @@ open Aiur.MultiStarkSpec Aiur.MultiStarkBridge
 open Aiur.Tiling (Ledger trimZeros)
 open Aiur.Tiling.Bridge (checkChipEnables encode)
 open Aiur.Tiling.Grouped (allChips circuitNames)
-open CertiFri CertiFri.Stark CertiFri.Stark.Model CertiFri.Exec.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model Cryptix.CertiFRI.Exec.Stark
 open Polynomial
 
 /-! ## 1. Soundness of Executable `checkCertiFriLookupsPlain` / `checkCertiFriPlainOk` -/
 
-theorem certiFriNodeIsPlain_iff_plain {F : Type} (n : CertiFri.Stark.Node F) :
+theorem certiFriNodeIsPlain_iff_plain {F : Type} (n : Cryptix.CertiFRI.Stark.Node F) :
     certiFriNodeIsPlain n = true ↔ n.Plain := by
   cases n with
   | var col =>
-    simp only [certiFriNodeIsPlain, CertiFri.Stark.Node.Plain, bne_iff_ne, ne_eq]
+    simp only [certiFriNodeIsPlain, Cryptix.CertiFRI.Stark.Node.Plain, bne_iff_ne, ne_eq]
   | pub _ =>
-    simp [certiFriNodeIsPlain, CertiFri.Stark.Node.Plain]
+    simp [certiFriNodeIsPlain, Cryptix.CertiFRI.Stark.Node.Plain]
   | const _ | isFirstRow | isLastRow | isTransition | add _ _ | sub _ _ | mul _ _ | neg _ =>
-    simp [certiFriNodeIsPlain, CertiFri.Stark.Node.Plain]
+    simp [certiFriNodeIsPlain, Cryptix.CertiFRI.Stark.Node.Plain]
 
 /-- Soundness of the Mathlib-free executable `checkCertiFriLookupsPlain` checker against
-`CertiFri.Stark.Circuit.LookupsPlain`. -/
-theorem checkCertiFriLookupsPlain_sound {F : Type} {c : CertiFri.Stark.Circuit F}
+`Cryptix.CertiFRI.Stark.Circuit.LookupsPlain`. -/
+theorem checkCertiFriLookupsPlain_sound {F : Type} {c : Cryptix.CertiFRI.Stark.Circuit F}
     (h : checkCertiFriLookupsPlain c = true) : c.LookupsPlain := by
   obtain ⟨k, _, hnodes, hlookups⟩ := checkCertiFriLookupsPlain_implies h
   exact ⟨k, fun i hi node hget => (certiFriNodeIsPlain_iff_plain node).mp (hnodes i hi node hget),
     hlookups⟩
 
 /-- Soundness of the Mathlib-free executable `checkCertiFriPlainOk` checker against
-`CertiFri.Stark.Circuit.PlainOk`. -/
-theorem checkCertiFriPlainOk_sound {F : Type} {c : CertiFri.Stark.Circuit F}
+`Cryptix.CertiFRI.Stark.Circuit.PlainOk`. -/
+theorem checkCertiFriPlainOk_sound {F : Type} {c : Cryptix.CertiFRI.Stark.Circuit F}
     (h : checkCertiFriPlainOk c = true) : c.PlainOk := by
   obtain ⟨k, _, hnodes, hzeros, hlookups⟩ := checkCertiFriPlainOk_implies h
   exact ⟨k, fun i hi node hget => (certiFriNodeIsPlain_iff_plain node).mp (hnodes i hi node hget),
     hzeros, hlookups⟩
 
-/-- Soundness of `checkCertiFriSystemLookupsPlain` across every circuit of a `CertiFri.Stark.System`. -/
-theorem checkCertiFriSystemLookupsPlain_sound {F D : Type} {sys : CertiFri.Stark.System F D}
+/-- Soundness of `checkCertiFriSystemLookupsPlain` across every circuit of a `Cryptix.CertiFRI.Stark.System`. -/
+theorem checkCertiFriSystemLookupsPlain_sound {F D : Type} {sys : Cryptix.CertiFRI.Stark.System F D}
     (h : checkCertiFriSystemLookupsPlain sys = true) :
     ∀ c ∈ sys.circuits, c.LookupsPlain := by
   intro c hc
@@ -766,14 +766,14 @@ theorem _root_.Aiur.MultiStarkSpec.AirExpr.SelectorGated.eval_map_zero_iff {G L 
 
 end SelectorStructure
 
-/-! ## 3. Graph Compiler (`CompiledCircuit` → `CertiFri.Stark.Circuit`) & `sweep` Exactness -/
+/-! ## 3. Graph Compiler (`CompiledCircuit` → `Cryptix.CertiFRI.Stark.Circuit`) & `sweep` Exactness -/
 
 section GraphCompiler
 
-/-- Emit an `AirExpr G` into a `CertiFri.Stark.Node F` array, returning the extended array
-and the node id of the root. Every emitted node is strictly `CertiFri.Stark.Node.Plain`. -/
-def emitAirExpr {F G : Type} (ofBase : G → F) (nodes : Array (CertiFri.Stark.Node F)) :
-    AirExpr G → Array (CertiFri.Stark.Node F) × Nat
+/-- Emit an `AirExpr G` into a `Cryptix.CertiFRI.Stark.Node F` array, returning the extended array
+and the node id of the root. Every emitted node is strictly `Cryptix.CertiFRI.Stark.Node.Plain`. -/
+def emitAirExpr {F G : Type} (ofBase : G → F) (nodes : Array (Cryptix.CertiFRI.Stark.Node F)) :
+    AirExpr G → Array (Cryptix.CertiFRI.Stark.Node F) × Nat
   | .const c => (nodes.push (.const (ofBase c)), nodes.size)
   | .main col => (nodes.push (.var ⟨.main, false, col⟩), nodes.size)
   | .mainNext col => (nodes.push (.var ⟨.main, true, col⟩), nodes.size)
@@ -798,8 +798,8 @@ def emitAirExpr {F G : Type} (ofBase : G → F) (nodes : Array (CertiFri.Stark.N
     (n1.push (.neg ia), n1.size)
 
 /-- Emit a list of `AirExpr G` sequentially, preserving earlier node ids. -/
-def emitAirExprList {F G : Type} (ofBase : G → F) (nodes : Array (CertiFri.Stark.Node F)) :
-    List (AirExpr G) → Array (CertiFri.Stark.Node F) × Array Nat
+def emitAirExprList {F G : Type} (ofBase : G → F) (nodes : Array (Cryptix.CertiFRI.Stark.Node F)) :
+    List (AirExpr G) → Array (Cryptix.CertiFRI.Stark.Node F) × Array Nat
   | [] => (nodes, #[])
   | e :: es =>
     let (n1, id) := emitAirExpr ofBase nodes e
@@ -807,8 +807,8 @@ def emitAirExprList {F G : Type} (ofBase : G → F) (nodes : Array (CertiFri.Sta
     (n2, #[id] ++ ids)
 
 /-- Emit all `AirLookup G`s into the lookup prefix of the graph. -/
-def emitAirLookups {F G : Type} (ofBase : G → F) (nodes : Array (CertiFri.Stark.Node F)) :
-    List (AirLookup G) → Array (CertiFri.Stark.Node F) × Array CertiFri.Stark.Lookup
+def emitAirLookups {F G : Type} (ofBase : G → F) (nodes : Array (Cryptix.CertiFRI.Stark.Node F)) :
+    List (AirLookup G) → Array (Cryptix.CertiFRI.Stark.Node F) × Array Cryptix.CertiFRI.Stark.Lookup
   | [] => (nodes, #[])
   | l :: ls =>
     let (n1, multId) := emitAirExpr ofBase nodes l.multiplicity
@@ -816,11 +816,11 @@ def emitAirLookups {F G : Type} (ofBase : G → F) (nodes : Array (CertiFri.Star
     let (n3, rest) := emitAirLookups ofBase n2 ls
     (n3, #[⟨multId, argIds⟩] ++ rest)
 
-/-- Compile an `Aiur.MultiStarkSpec.CompiledCircuit G` into an executable `CertiFri.Stark.Circuit F`,
+/-- Compile an `Aiur.MultiStarkSpec.CompiledCircuit G` into an executable `Cryptix.CertiFRI.Stark.Circuit F`,
 emitting all lookup expressions first (forming the plain lookup prefix) and all constraint
 expressions next (as `graph.zeros`). -/
 def compileToCertiFriCircuit {F G : Type} (ofBase : G → F) (c : CompiledCircuit G) :
-    CertiFri.Stark.Circuit F :=
+    Cryptix.CertiFRI.Stark.Circuit F :=
   let (n1, lookups) := emitAirLookups ofBase #[] c.lookups
   let (n2, zeros) := emitAirExprList ofBase n1 c.constraints
   { graph := { nodes := n2, zeros := zeros, lookups := lookups }
@@ -854,7 +854,7 @@ theorem ArrayPrefix.size_le {α : Type} {a b : Array α} (h : ArrayPrefix a b) :
   simp
 
 private theorem sweep_append {F R : Type} [CommRing R] (ι : F → R)
-    (nodes ext : Array (CertiFri.Stark.Node F)) (v : RowValues R) :
+    (nodes ext : Array (Cryptix.CertiFRI.Stark.Node F)) (v : RowValues R) :
     sweep ι (nodes ++ ext) v =
       ext.foldl (fun buf node => buf.push (nodeVal ι v buf node)) (sweep ι nodes v) := by
   unfold sweep
@@ -871,7 +871,7 @@ private theorem getD_foldl_push_lt {α β : Type} (g : Array β → α → β) (
     simp only [Array.getD_eq_getD_getElem?, Array.getElem?_push_lt hi, Array.getElem?_eq_getElem hi]
 
 theorem getD_sweep_prefix {F R : Type} [CommRing R] (ι : F → R)
-    {a b : Array (CertiFri.Stark.Node F)} (h : ArrayPrefix a b) (v : RowValues R)
+    {a b : Array (Cryptix.CertiFRI.Stark.Node F)} (h : ArrayPrefix a b) (v : RowValues R)
     {i : Nat} (hi : i < a.size) :
     (sweep ι b v).getD i 0 = (sweep ι a v).getD i 0 := by
   obtain ⟨ext, rfl⟩ := h
@@ -879,7 +879,7 @@ theorem getD_sweep_prefix {F R : Type} [CommRing R] (ι : F → R)
   exact getD_foldl_push_lt _ 0 ext.toList (sweep ι a v) (by rw [size_sweep]; exact hi)
 
 theorem getD_sweep_push_size {F R : Type} [CommRing R] (ι : F → R)
-    (a : Array (CertiFri.Stark.Node F)) (node : CertiFri.Stark.Node F) (v : RowValues R) :
+    (a : Array (Cryptix.CertiFRI.Stark.Node F)) (node : Cryptix.CertiFRI.Stark.Node F) (v : RowValues R) :
     (sweep ι (a.push node) v).getD a.size 0 = nodeVal ι v (sweep ι a v) node := by
   have hpush : a.push node = a ++ #[node] := by simp
   rw [hpush, sweep_append]
@@ -887,8 +887,8 @@ theorem getD_sweep_push_size {F R : Type} [CommRing R] (ι : F → R)
   simp only [Array.getD_eq_getD_getElem?, ← size_sweep ι a v, Array.getElem?_push_size,
     Option.getD_some]
 
-private theorem allPlain_push {F : Type} {a : Array (CertiFri.Stark.Node F)}
-    {node : CertiFri.Stark.Node F}
+private theorem allPlain_push {F : Type} {a : Array (Cryptix.CertiFRI.Stark.Node F)}
+    {node : Cryptix.CertiFRI.Stark.Node F}
     (ha : ∀ i < a.size, ∀ n, a[i]? = some n → certiFriNodeIsPlain n = true)
     (hn : certiFriNodeIsPlain node = true) :
     ∀ i < (a.push node).size, ∀ n, (a.push node)[i]? = some n → certiFriNodeIsPlain n = true := by
@@ -904,7 +904,7 @@ private theorem allPlain_push {F : Type} {a : Array (CertiFri.Stark.Node F)}
     exact hn
 
 theorem emitAirExpr_spec {F G : Type} (ofBase : G → F) :
-    ∀ (e : AirExpr G) (nodes : Array (CertiFri.Stark.Node F)),
+    ∀ (e : AirExpr G) (nodes : Array (Cryptix.CertiFRI.Stark.Node F)),
       (∀ i < nodes.size, ∀ n, nodes[i]? = some n → certiFriNodeIsPlain n = true) →
       let res := emitAirExpr ofBase nodes e
       ArrayPrefix nodes res.1 ∧
@@ -945,7 +945,7 @@ theorem emitAirExpr_spec {F G : Type} (ofBase : G → F) :
       allPlain_push ha.2.2 rfl⟩
 
 theorem emitAirExprList_spec {F G : Type} (ofBase : G → F) :
-    ∀ (es : List (AirExpr G)) (nodes : Array (CertiFri.Stark.Node F)),
+    ∀ (es : List (AirExpr G)) (nodes : Array (Cryptix.CertiFRI.Stark.Node F)),
       (∀ i < nodes.size, ∀ n, nodes[i]? = some n → certiFriNodeIsPlain n = true) →
       let res := emitAirExprList ofBase nodes es
       ArrayPrefix nodes res.1 ∧
@@ -966,7 +966,7 @@ theorem emitAirExprList_spec {F G : Type} (ofBase : G → F) :
       · exact hrest.2.2.1 id hmem
 
 theorem emitAirLookups_spec {F G : Type} (ofBase : G → F) :
-    ∀ (ls : List (AirLookup G)) (nodes : Array (CertiFri.Stark.Node F)),
+    ∀ (ls : List (AirLookup G)) (nodes : Array (Cryptix.CertiFRI.Stark.Node F)),
       (∀ i < nodes.size, ∀ n, nodes[i]? = some n → certiFriNodeIsPlain n = true) →
       let res := emitAirLookups ofBase nodes ls
       ArrayPrefix nodes res.1 ∧
@@ -989,7 +989,7 @@ theorem emitAirLookups_spec {F G : Type} (ofBase : G → F) :
         exact Nat.lt_of_lt_of_le (ha.2.2.1 a ha') hr.1.size_le
       · exact hr.2.2.1 lk hmem
 
-/-- Every `CompiledCircuit` compiled to `CertiFri.Stark.Circuit` passes the executable
+/-- Every `CompiledCircuit` compiled to `Cryptix.CertiFRI.Stark.Circuit` passes the executable
 `checkCertiFriPlainOk` and `checkCertiFriLookupsPlain` checkers! -/
 theorem compileToCertiFriCircuit_checkPlainOk {F G : Type} (ofBase : G → F)
     (c : CompiledCircuit G) :
@@ -1023,7 +1023,7 @@ theorem compileToCertiFriCircuit_checkLookupsPlain {F G : Type} (ofBase : G → 
   exact h.2
 
 /-- **Every circuit emitted by `Aiur.MultiStarkSpec.lowerFullSystem` compiles to a
-`CertiFri.Stark.Circuit` satisfying `checkCertiFriPlainOk`, `checkCertiFriLookupsPlain`,
+`Cryptix.CertiFRI.Stark.Circuit` satisfying `checkCertiFriPlainOk`, `checkCertiFriLookupsPlain`,
 `Circuit.PlainOk`, `Circuit.LookupsPlain`, and `Circuit.ZerosPlain`!** -/
 theorem lowerFullSystem_certiFri_plainOk {F G : Type} [Field G] [DecidableEq G]
     (ofBase : G → F) {source : Circuit.System G} {id : String → Except String Nat}
@@ -1043,7 +1043,7 @@ theorem lowerFullSystem_certiFri_plainOk {F G : Type} [Field G] [DecidableEq G]
   exact ⟨hpo, hlp, hPO, hPO.lookupsPlain, hPO.zerosPlain⟩
 
 theorem emitAirExpr_prefix_id {F G : Type} (ofBase : G → F) :
-    ∀ (e : AirExpr G) (nodes : Array (CertiFri.Stark.Node F)),
+    ∀ (e : AirExpr G) (nodes : Array (Cryptix.CertiFRI.Stark.Node F)),
       ArrayPrefix nodes (emitAirExpr ofBase nodes e).1 ∧
       (emitAirExpr ofBase nodes e).2 < (emitAirExpr ofBase nodes e).1.size
   | .const _, nodes => ⟨ArrayPrefix.push nodes _, by simp [emitAirExpr]⟩
@@ -1070,7 +1070,7 @@ theorem emitAirExpr_prefix_id {F G : Type} (ofBase : G → F) :
     exact ⟨ha.1.trans (ArrayPrefix.push _ _), by simp [emitAirExpr]⟩
 
 theorem emitAirExprList_prefix_ids {F G : Type} (ofBase : G → F) :
-    ∀ (es : List (AirExpr G)) (nodes : Array (CertiFri.Stark.Node F)),
+    ∀ (es : List (AirExpr G)) (nodes : Array (Cryptix.CertiFRI.Stark.Node F)),
       ArrayPrefix nodes (emitAirExprList ofBase nodes es).1 ∧
       (∀ id ∈ (emitAirExprList ofBase nodes es).2, id < (emitAirExprList ofBase nodes es).1.size)
   | [], nodes => ⟨ArrayPrefix.refl nodes, fun _ h => by simp [emitAirExprList] at h⟩
@@ -1084,11 +1084,11 @@ theorem emitAirExprList_prefix_ids {F G : Type} (ofBase : G → F) :
     · exact hrest.2 id hm
 
 /-- **Exact `sweep` evaluation for `emitAirExpr`:**
-Evaluating `CertiFri.Stark.Model.sweep` on the nodes emitted by `emitAirExpr ofBase nodes e`
+Evaluating `Cryptix.CertiFRI.Stark.Model.sweep` on the nodes emitted by `emitAirExpr ofBase nodes e`
 yields the exact `AirExpr.eval` of `e.map embed` on `v`! -/
 theorem sweep_emitAirExpr {F G R : Type} [CommRing G] [CommRing R] (ofBase : G → F) (ι : F → R)
     (embed : G →+* R) (hι : ∀ x : G, ι (ofBase x) = embed x) (v : RowValues R) :
-    ∀ (e : AirExpr G) (nodes : Array (CertiFri.Stark.Node F)),
+    ∀ (e : AirExpr G) (nodes : Array (Cryptix.CertiFRI.Stark.Node F)),
       (sweep ι (emitAirExpr ofBase nodes e).1 v).getD (emitAirExpr ofBase nodes e).2 0 =
         (e.map embed).eval (fun j => v.main.getD j 0) (fun j => v.mainNext.getD j 0)
           (fun j => v.preprocessed.getD j 0) v.isFirstRow v.isLastRow v.isTransition
@@ -1131,7 +1131,7 @@ theorem sweep_emitAirExpr {F G R : Type} [CommRing G] [CommRing R] (ofBase : G �
 /-- Exact `sweep` evaluation for every expression in `emitAirExprList`. -/
 theorem sweep_emitAirExprList {F G R : Type} [CommRing G] [CommRing R] (ofBase : G → F) (ι : F → R)
     (embed : G →+* R) (hι : ∀ x : G, ι (ofBase x) = embed x) (v : RowValues R) :
-    ∀ (es : List (AirExpr G)) (nodes : Array (CertiFri.Stark.Node F)),
+    ∀ (es : List (AirExpr G)) (nodes : Array (Cryptix.CertiFRI.Stark.Node F)),
       (emitAirExprList ofBase nodes es).2.toList.map
           (fun id => (sweep ι (emitAirExprList ofBase nodes es).1 v).getD id 0) =
         es.map fun e => (e.map embed).eval (fun j => v.main.getD j 0) (fun j => v.mainNext.getD j 0)
@@ -1146,7 +1146,7 @@ theorem sweep_emitAirExprList {F G R : Type} [CommRing G] [CommRing R] (ofBase :
     rw [getD_sweep_prefix ι hrest.1 v he.2, sweep_emitAirExpr ofBase ι embed hι v e nodes]
 
 theorem emitAirLookups_prefix {F G : Type} (ofBase : G → F) :
-    ∀ (ls : List (AirLookup G)) (nodes : Array (CertiFri.Stark.Node F)),
+    ∀ (ls : List (AirLookup G)) (nodes : Array (Cryptix.CertiFRI.Stark.Node F)),
       ArrayPrefix nodes (emitAirLookups ofBase nodes ls).1 ∧
       ∀ lk ∈ (emitAirLookups ofBase nodes ls).2,
         lk.multiplicity < (emitAirLookups ofBase nodes ls).1.size ∧
@@ -1167,7 +1167,7 @@ theorem emitAirLookups_prefix {F G : Type} (ofBase : G → F) :
 /-- Exact `sweep` evaluation for every lookup in `emitAirLookups`. -/
 theorem sweep_emitAirLookups {F G R : Type} [CommRing G] [CommRing R] (ofBase : G → F) (ι : F → R)
     (embed : G →+* R) (hι : ∀ x : G, ι (ofBase x) = embed x) (v : RowValues R) :
-    ∀ (ls : List (AirLookup G)) (nodes : Array (CertiFri.Stark.Node F)),
+    ∀ (ls : List (AirLookup G)) (nodes : Array (Cryptix.CertiFRI.Stark.Node F)),
       (emitAirLookups ofBase nodes ls).2.toList.map
           (fun lk => ((sweep ι (emitAirLookups ofBase nodes ls).1 v).getD lk.multiplicity 0,
             lk.args.toList.map fun a => (sweep ι (emitAirLookups ofBase nodes ls).1 v).getD a 0)) =
@@ -1200,7 +1200,7 @@ theorem sweep_emitAirLookups {F G R : Type} [CommRing G] [CommRing R] (ofBase : 
       rw [hcongr]
       exact sweep_emitAirExprList ofBase ι embed hι v l.args (emitAirExpr ofBase nodes l.multiplicity).1
 
-/-- Exact `sweep` evaluation of all `zeros` on a compiled `CertiFri.Stark.Circuit`. -/
+/-- Exact `sweep` evaluation of all `zeros` on a compiled `Cryptix.CertiFRI.Stark.Circuit`. -/
 theorem sweep_compileToCertiFriCircuit_zeros {F G R : Type} [CommRing G] [CommRing R] (ofBase : G → F)
     (ι : F → R) (embed : G →+* R) (hι : ∀ x : G, ι (ofBase x) = embed x)
     (c : CompiledCircuit G) (v : RowValues R) :
@@ -1211,7 +1211,7 @@ theorem sweep_compileToCertiFriCircuit_zeros {F G R : Type} [CommRing G] [CommRi
         v.isFirstRow v.isLastRow v.isTransition :=
   sweep_emitAirExprList ofBase ι embed hι v c.constraints (emitAirLookups ofBase #[] c.lookups).1
 
-/-- Exact `sweep` evaluation of all `lookups` on a compiled `CertiFri.Stark.Circuit`. -/
+/-- Exact `sweep` evaluation of all `lookups` on a compiled `Cryptix.CertiFRI.Stark.Circuit`. -/
 theorem sweep_compileToCertiFriCircuit_lookups {F G R : Type} [CommRing G] [CommRing R] (ofBase : G → F)
     (ι : F → R) (embed : G →+* R) (hι : ∀ x : G, ι (ofBase x) = embed x)
     (c : CompiledCircuit G) (v : RowValues R) :
@@ -1243,7 +1243,7 @@ theorem sweep_compileToCertiFriCircuit_lookups {F G R : Type} [CommRing G] [Comm
 
 end GraphCompiler
 
-/-! ## 4. `CertiFri.Stark.Model.Balanced` → Trimmed Ledger Vanishing (Zero Duplicate Schwartz–Zippel!) -/
+/-! ## 4. `Cryptix.CertiFRI.Stark.Model.Balanced` → Trimmed Ledger Vanishing (Zero Duplicate Schwartz–Zippel!) -/
 
 section BalanceBridge
 
@@ -1341,7 +1341,7 @@ private theorem mapDomain_trimZeros_itemsLedger_apply {G : Type} [Field G] [Deci
     · simp [hk, Ne.symm hk]
 
 /-- **Core LogUp Balance Transfer (`trimmed_ledger_zero_of_balanced`):**
-Whenever `CertiFri.Stark.Model.Balanced` holds on the `embed`-mapped lookup item list
+Whenever `Cryptix.CertiFRI.Stark.Model.Balanced` holds on the `embed`-mapped lookup item list
 (as delivered by CertiFRI's `BatchLookupsBalancedTensor`!), the trimmed `Aiur.Tiling.Ledger`
 vanishes identically (`Finsupp.mapDomain trimZeros (itemsLedger items) = 0`) —
 with **ZERO duplicate Schwartz–Zippel**! -/
@@ -1397,7 +1397,7 @@ decoded `CertiFri` main & preprocessed column polynomials equal on the trace dom
 `embed` of the base-field `CircuitTrace G`. -/
 structure ExtractedCircuitTraces {F EF D G L : Type} [FieldOps F] [FieldOps EF]
     [TwoAdicOps F] [ExtensionOps F EF] [Field G] [Field L] [DecidableEq L] [Inhabited D] [DecidableEq D]
-    (M : StarkModel F EF L) (sys : CertiFri.Stark.System F D) (θ : ℝ)
+    (M : StarkModel F EF L) (sys : Cryptix.CertiFRI.Stark.System F D) (θ : ℝ)
     (com : Compiled.Committed L D) (embed : G →+* L)
     (active : Array Bool) (logDegrees : Array ℕ) (stage1 : D)
     (compiled : List (CompiledCircuit G)) (traces : List (CircuitTrace G)) : Prop where
@@ -1445,7 +1445,7 @@ private theorem selector_vanishing_on_domain {L : Type} [Field L] {n : ℕ} {g :
       exact eq_inv_of_mul_eq_one_left h1
 
 /-- **Per-Circuit AIR Satisfaction from `¬ ConstraintFail` (`circuitAirSatisfied_of_not_constraintFail`):**
-If `¬ ConstraintFail` holds on a `CertiFri.Stark.System` whose circuits are compiled from
+If `¬ ConstraintFail` holds on a `Cryptix.CertiFRI.Stark.System` whose circuits are compiled from
 `compiled : List (CompiledCircuit G)` (with `WellStructured` constraints), then EVERY circuit
 satisfies `Aiur.MultiStarkBridge.CircuitAirSatisfied`! -/
 theorem circuitAirSatisfied_of_not_constraintFail
@@ -1454,7 +1454,7 @@ theorem circuitAirSatisfied_of_not_constraintFail
     (M : StarkModel F EF L) (ofBase : G → F) (embed : G →+* L)
     (hι : ∀ x : G, M.base.toModel (ofBase x) = embed x)
     (h2ne : (2 : L) ≠ 0)
-    (sys : CertiFri.Stark.System F D) (θ : ℝ) (com : Compiled.Committed L D)
+    (sys : Cryptix.CertiFRI.Stark.System F D) (θ : ℝ) (com : Compiled.Committed L D)
     {active : Array Bool} {logDegrees : Array ℕ} {stage1 stage2 quot : D}
     {β γ acc0 : L} {accs : Array L}
     (compiled : List (CompiledCircuit G)) (traces : List (CircuitTrace G))
@@ -1541,7 +1541,7 @@ theorem circuitAirSatisfied_of_not_constraintFail
     simpa [hht] using htr
 
 /-- **Exact Circuit Lookup Item Equivalence (`circuitItems_eq_compiled_items`):**
-For a `WellStructured` circuit whose decoded trace matches `tr`, `CertiFri.Stark.Model.circuitItems`
+For a `WellStructured` circuit whose decoded trace matches `tr`, `Cryptix.CertiFRI.Stark.Model.circuitItems`
 equals the `embed`-mapped lookup items of `c.lookups` across rows `0 .. tr.height - 1`. -/
 def compiledCircuitItems {G : Type} [Ring G] (c : CompiledCircuit G) (tr : CircuitTrace G) :
     List (G × List G) :=
@@ -1568,7 +1568,7 @@ theorem circuitItems_eq_compiledCircuitItems
     [Field G] [DecidableEq G] [Field L] [DecidableEq L] [Inhabited D] [DecidableEq D]
     (M : StarkModel F EF L) (ofBase : G → F) (embed : G →+* L)
     (hι : ∀ x : G, M.base.toModel (ofBase x) = embed x)
-    (sys : CertiFri.Stark.System F D) (θ : ℝ) (com : Compiled.Committed L D)
+    (sys : Cryptix.CertiFRI.Stark.System F D) (θ : ℝ) (com : Compiled.Committed L D)
     {active : Array Bool} {logDegrees : Array ℕ} {stage1 : D}
     (c : CompiledCircuit G) (tr : CircuitTrace G) (pos ci : ℕ)
     (hcEq : sys.circuits.getD ci default = compileToCertiFriCircuit ofBase c)
@@ -1607,7 +1607,7 @@ theorem circuitItems_eq_compiledCircuitItems
     exact (hargsSF a ha).eval_map_eq embed (tr.mainRow r) (tr.nextRow r) (tr.prepRow r) _ _ _ _ _ _
 
 /-- **Main Single-Shard Graph-to-AIR Bridge (`loweredSystemSatisfied_of_certifri_stark`):**
-Connects `CertiFri.Stark`'s `¬ ConstraintFail` + `Balanced (allItems ...)` (`BatchLookupsBalancedTensor`)
+Connects `Cryptix.CertiFRI.Stark`'s `¬ ConstraintFail` + `Balanced (allItems ...)` (`BatchLookupsBalancedTensor`)
 directly to `Aiur.MultiStarkBridge.LoweredSystemSatisfied` on `Aiur.MultiStarkSpec.lowerFullSystem` —
 completely discharging `hinsp` and `hbal` with **ZERO duplicate Schwartz–Zippel**! -/
 theorem loweredSystemSatisfied_of_certifri_stark
@@ -1621,8 +1621,8 @@ theorem loweredSystemSatisfied_of_certifri_stark
     (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
     (logBlowup : Nat) (segmented : Bool) (extDegree : Nat) (romLayout : RomLayout)
     (root : Circuit.Message G) (boundaryLedger : Ledger G)
-    (sys : CertiFri.Stark.System F D) (θ : ℝ) (com : Compiled.Committed L D)
-    (pre : CertiFri.Stark.BatchPreamble F D) (hdr : CertiFri.Stark.ShardHeader F D)
+    (sys : Cryptix.CertiFRI.Stark.System F D) (θ : ℝ) (com : Compiled.Committed L D)
+    (pre : Cryptix.CertiFRI.Stark.BatchPreamble F D) (hdr : Cryptix.CertiFRI.Stark.ShardHeader F D)
     {stage2 quot : D} {β γ acc0 : L} {accs : Array L}
     (traces : List (CircuitTrace G))
     (hsys : sys.circuits = ((lowerFullSystem callableId plan fixedMaps romWidths

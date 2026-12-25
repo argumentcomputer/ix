@@ -1,21 +1,21 @@
 import Ix.Cert.MultiStark.Types
 import Ix.Cert.MultiStark.Wire
-import CertiFriP3.DomainSep
-import CertiFri.TensorBatching
-import CertiFri.Verifier
+import Cryptix.CertiFRI.P3.DomainSep
+import Cryptix.CertiFRI.TensorBatching
+import Cryptix.CertiFRI.Verifier
 
 /-! # Multi-STARK Protocol `v6` Fiat–Shamir Transcript (`Ix.Cert.MultiStark.Transcript`)
 
 Exact replay of `multi-stark` Protocol `v6`'s batch and per-shard Fiat–Shamir transcript
 over `Fp^3 = Fp[X]/(X^3 - X - 1)`, native BLAKE3 `derive_key` (`v6TranscriptBatchContext`,
-`CertiFri.P3.challenger3V6Batch`), and multilinear tensor FRI batching (`FriBatching::Tensor`,
-`CertiFri.Fri.{tensorNumChallenges, tensorWeights}`), failing closed if rejection sampling
+`Cryptix.CertiFRI.P3.challenger3V6Batch`), and multilinear tensor FRI batching (`FriBatching::Tensor`,
+`Cryptix.CertiFRI.Fri.{tensorNumChallenges, tensorWeights}`), failing closed if rejection sampling
 ever exhausts `rejectionFuel`.
 -/
 
 namespace Ix.Cert.MultiStark
 
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 /-- Observe a `Nat` as a Goldilocks base field element (8 LE bytes). -/
 def observeNat (s : ChallengerState) (n : Nat) : ChallengerState :=

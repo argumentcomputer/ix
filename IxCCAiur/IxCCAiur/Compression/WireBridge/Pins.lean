@@ -25,7 +25,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure
-open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-! ## Layout -/
 
@@ -152,12 +152,12 @@ theorem shardPinsOk_mirror (Wfull : List Nat) (A : Array (Array GoldilocksExt3))
 theorem pinnedWidth_eq {m : SysKey} {k : Key} {sys : System Goldilocks Digest}
     (hrel : SysKeyRel m k) (hchk : k.check = true) (hs : k.toPinnedSystem = some sys)
     {ci : Nat} (hci : ci < k.circuits.size) :
-    CertiFri.Stark.pinnedWidth sys ci = (mirrorWidths m.circuits m.prepIndices).getD ci 0 := by
+    Cryptix.CertiFRI.Stark.pinnedWidth sys ci = (mirrorWidths m.circuits m.prepIndices).getD ci 0 := by
   obtain ⟨hsc, hsi⟩ := toPinnedSystem_fields hs
   have hsz := indices_size_of_check hchk
   rw [mirrorWidths_getD m.circuits m.prepIndices k.circuits.toList k.preprocessedIndices.toList
     hrel.2.1 hrel.2.2.2 (by simp [hsz]) ci (by simpa using hci)]
-  unfold CertiFri.Stark.pinnedWidth CertiFri.Stark.pinnedFixedWidth
+  unfold Cryptix.CertiFRI.Stark.pinnedWidth Cryptix.CertiFRI.Stark.pinnedFixedWidth
   rw [hsc, hsi, circuits_getD_map hci]
   simp [KeyCircuit.toCircuit, Array.getD_eq_getD_getElem?, List.getD_eq_getElem?_getD]
 
@@ -186,7 +186,7 @@ theorem shardPinsOk_bridge {m : SysKey} {k : Key} {sys : System Goldilocks Diges
     (hlen : natListLen ma = sysCircuitListLen m.circuits)
     {rows : ExtGlListList} {pins : Array (Array GoldilocksExt3)} (hrows : ExtListListRel rows pins)
     (h : CompressWrapPure.shardPinsOk m.circuits m.prepIndices ma rows = 1) :
-    CertiFri.Stark.shardPinsOk sys active pins = true := by
+    Cryptix.CertiFRI.Stark.shardPinsOk sys active pins = true := by
   have hlen' : (natListToList ma).length = (sysCircuitListToList m.circuits).length := by
     rw [natListToList_length, sysCircuitListToList_length, hlen]
   obtain ⟨hall, hsize⟩ := shardPinsOk_mirror (mirrorWidths m.circuits m.prepIndices) pins
@@ -197,15 +197,15 @@ theorem shardPinsOk_bridge {m : SysKey} {k : Key} {sys : System Goldilocks Diges
     have h2 := hrel.2.1.length_eq
     simp only [Array.length_toList] at h1 h2
     omega
-  unfold CertiFri.Stark.shardPinsOk
+  unfold Cryptix.CertiFRI.Stark.shardPinsOk
   rw [activeIndices_eq]
   simp only [Bool.and_eq_true, beq_iff_eq]
   refine ⟨by omega, ?_⟩
   have hz := zipIdx_all_eq_actAll (fun ci pos => (pins.getD pos #[]).size ==
-    CertiFri.Stark.pinnedWidth sys ci) active.toList 0 0
+    Cryptix.CertiFRI.Stark.pinnedWidth sys ci) active.toList 0 0
   have hfun : (fun (x : Nat × Nat) => match x with
-      | (ci, pos) => (pins.getD pos #[]).size == CertiFri.Stark.pinnedWidth sys ci) =
-      (fun x => (pins.getD x.2 #[]).size == CertiFri.Stark.pinnedWidth sys x.1) := by
+      | (ci, pos) => (pins.getD pos #[]).size == Cryptix.CertiFRI.Stark.pinnedWidth sys ci) =
+      (fun x => (pins.getD x.2 #[]).size == Cryptix.CertiFRI.Stark.pinnedWidth sys x.1) := by
     funext x; cases x; rfl
   rw [hfun, hz]
   rw [actAll_congr active.toList 0 0 (fun j p' hj => by
@@ -224,7 +224,7 @@ theorem pinsOk_bridge {m : SysKey} {k : Key} {sys : System Goldilocks Digest}
       (∀ h ∈ shardHeaderListToList hs', natListLen h.active = sysCircuitListLen m.circuits) →
       CompressWrapPure.pinsOk m.circuits m.prepIndices hs' pinned = 1 →
       pa.length = headers.length ∧
-        (headers.zip pa).all (fun x => CertiFri.Stark.shardPinsOk sys x.1.active x.2) = true
+        (headers.zip pa).all (fun x => Cryptix.CertiFRI.Stark.shardPinsOk sys x.1.active x.2) = true
   | .nil, .nil, [], [], _, _, _, _ => ⟨rfl, rfl⟩
   | .nil, .cons _ _, _, _, _, _, _, h => by simp [CompressWrapPure.pinsOk] at h
   | .nil, _, _ :: _, _, hh, _, _, _ => by simp [shardHeaderListToList, LRel] at hh
@@ -258,15 +258,15 @@ theorem pinsOk_bridge_preamble {m : SysKey} {k : Key} {sys : System Goldilocks D
     (hp : RoundRel pinned pa)
     (hlens : ∀ h ∈ shardHeaderListToList hs', natListLen h.active = sysCircuitListLen m.circuits)
     (hok : CompressWrapPure.pinsOk m.circuits m.prepIndices hs' pinned = 1) :
-    CertiFri.Stark.pinsOk sys pre pa = true := by
+    Cryptix.CertiFRI.Stark.pinsOk sys pre pa = true := by
   obtain ⟨hl, hall⟩ := pinsOk_bridge hrel hchk hs hs' pinned pre.headers.toList pa.toList hh hp
     hlens hok
-  unfold CertiFri.Stark.pinsOk
+  unfold Cryptix.CertiFRI.Stark.pinsOk
   simp only [Bool.and_eq_true, beq_iff_eq]
   refine ⟨by simpa using hl, ?_⟩
   have hfun : (fun (x : Stark.ShardHeader Goldilocks Digest × Array (Array GoldilocksExt3)) =>
-      match x with | (h, pins) => CertiFri.Stark.shardPinsOk sys h.active pins) =
-      (fun x => CertiFri.Stark.shardPinsOk sys x.1.active x.2) := by
+      match x with | (h, pins) => Cryptix.CertiFRI.Stark.shardPinsOk sys h.active pins) =
+      (fun x => Cryptix.CertiFRI.Stark.shardPinsOk sys x.1.active x.2) := by
     funext x; cases x; rfl
   rw [hfun]
   exact hall
@@ -352,14 +352,14 @@ theorem pinningPointOk_bridge {IP CP : Type} {z0m : ExtGl} {z0 : GoldilocksExt3}
     (hlds : natListToList ldsm = proof.logDegrees.toList)
     (hcount : (activeIndices proof.active).length ≤ proof.logDegrees.size)
     (hok : CompressWrapPure.pinningPointOk z0m ldsm lb = 1) :
-    CertiFri.Stark.pinningPointOk lb proof z0 = true := by
+    Cryptix.CertiFRI.Stark.pinningPointOk lb proof z0 = true := by
   unfold CompressWrapPure.pinningPointOk at hok
   split at hok
   · cases hok
   rename_i hnz
   have hmem := (mem_collectHeightsDesc ldsm .nil 0).2
   have hzm := toF3_of_extRel hz
-  unfold CertiFri.Stark.pinningPointOk
+  unfold Cryptix.CertiFRI.Stark.pinningPointOk
   simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, List.mem_range]
   refine ⟨?_, fun pos hpos => ?_⟩
   · cases hb : (z0 == 0)

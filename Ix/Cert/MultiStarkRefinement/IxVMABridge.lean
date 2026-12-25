@@ -49,7 +49,7 @@ theorem recursive_step_to_ixvm_circuit_sound
     (hdisj : ∀ w, DisjointIntervals (ivlsOf w))
     (hrom_lt : ∀ w,
       (∑ x : Fp, (rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x)).length) + 1 <
-        CertiFri.P3.Goldilocks.order)
+        Cryptix.CertiFRI.P3.Goldilocks.order)
     (hmemseg : ∀ (w : ℕ) (x : Fp),
       (((rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x)).length : Fp) -
         ((rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x - 1)).length : Fp)) +
@@ -71,7 +71,7 @@ theorem recursive_step_to_ixvm_circuit_sound
     (hinsp : rows.mapM (plan.inspectRow (Erasure.rawROM rom)) = .ok inspected)
     (hdem_lt : (Balance.required
         (fun c => decide ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim c))
-        root (activeRules inspected)).length < CertiFri.P3.Goldilocks.order)
+        root (activeRules inspected)).length < Cryptix.CertiFRI.P3.Goldilocks.order)
     (provWeight : RuleClaims (Message IxVM_A.F) → Fp)
     (hbal : ∀ claim ∈ Balance.required
           (fun c => decide ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim c))

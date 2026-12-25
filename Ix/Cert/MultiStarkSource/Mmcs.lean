@@ -6,7 +6,7 @@ set_option autoImplicit false
 /-! # The Merkle compression `Mmcs::mmcs_compress`
 
 A digest `ProofDeserialize::Digest = [U64; 4]` holds the 32 bytes of a chaining value, four
-words of eight bytes each: `digV cv` (a `CertiFri.P3.Digest` `d` as `digV (digestToCV d)`).
+words of eight bytes each: `digV cv` (a `Cryptix.CertiFRI.P3.Digest` `d` as `digV (digestToCV d)`).
 `Mmcs::mmcs_compress(ap, bp)` reads the two digests, lays their 64 bytes out as one block and
 compresses it once from the context key of `derive_key("multi-stark/v6/merkle/compress")`
 with counter `0`, length `64` and flags `75 = CHUNK_START | CHUNK_END | ROOT |
@@ -134,7 +134,7 @@ theorem b3_to_digest_spec {cv : CV} {r : SourceValue F} {h h' : Heap F}
     (by rfl) body
 /-- The context key of `derive_key("multi-stark/v6/merkle/compress")`, word by word. -/
 theorem merkleCompressKey_words :
-    digestToCV CertiFri.P3.v6MerkleCompressKey =
+    digestToCV Cryptix.CertiFRI.P3.v6MerkleCompressKey =
       #v[Aiur.Library.Blake3.wordOfBytes 51 118 77 204,
         Aiur.Library.Blake3.wordOfBytes 236 47 73 248,
         Aiur.Library.Blake3.wordOfBytes 253 177 4 87,
@@ -151,7 +151,7 @@ open Aiur.Library.Blake3 (wordOfBytes) in
 `Blake3Domain.merkleCompress.keyWords`. -/
 theorem merkle_compress_cv_spec {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (ev : ObsFn W "StarkHash::v6_merkle_compress_cv" [] h r h' cs) :
-    r = vecV (digestToCV CertiFri.P3.Blake3Domain.merkleCompress.keyWords) ∧ h' = h := by
+    r = vecV (digestToCV Cryptix.CertiFRI.P3.Blake3Domain.merkleCompress.keyWords) ∧ h' = h := by
   obtain ⟨v1, v2, v3, v4, v5, v6, v7, v8, m1, cs1, m2, cs2, m3, cs3, m4, cs4, m5, cs5, m6, cs6,
     m7, cs7, m8, cs8, rfl, e1, e2, e3, e4, e5, e6, e7, e8, rfl, -⟩ :=
     Obs.«StarkHash::v6_merkle_compress_cv».obs ev
@@ -164,7 +164,7 @@ theorem merkle_compress_cv_spec {r : SourceValue F} {h h' : Heap F} {cs : List (
   obtain ⟨rfl, rfl⟩ := Keyed.u32_fromBytes_k e7
   obtain ⟨rfl, rfl⟩ := Keyed.u32_fromBytes_k e8
   refine ⟨?_, rfl⟩
-  show _ = vecV (digestToCV CertiFri.P3.v6MerkleCompressKey)
+  show _ = vecV (digestToCV Cryptix.CertiFRI.P3.v6MerkleCompressKey)
   rw [merkleCompressKey_words]
   have e : (vecV #v[wordOfBytes 51 118 77 204, wordOfBytes 236 47 73 248,
       wordOfBytes 253 177 4 87, wordOfBytes 181 166 105 45, wordOfBytes 181 235 113 168,
@@ -199,29 +199,29 @@ theorem byte0_const :
   eq_of_isLitZero (by decide +kernel)
 
 /-- The block of two digests is the block of their words. -/
-theorem pairBlock_words (a b : CertiFri.P3.Digest) :
-    Ix.Cert.MultiStark.blockToPure (CertiFri.P3.Blake3.pairBlock a b) =
+theorem pairBlock_words (a b : Cryptix.CertiFRI.P3.Digest) :
+    Ix.Cert.MultiStark.blockToPure (Cryptix.CertiFRI.P3.Blake3.pairBlock a b) =
       digestToCV a ++ digestToCV b := by
   rfl
 
 /-- `merkleCompress.hashPair` is one compression with flags `75`. -/
-theorem hashPair_cv (a b : CertiFri.P3.Digest) :
-    digestToCV (CertiFri.P3.Blake3Domain.merkleCompress.hashPair a b) =
-      compress (digestToCV CertiFri.P3.Blake3Domain.merkleCompress.keyWords)
+theorem hashPair_cv (a b : Cryptix.CertiFRI.P3.Digest) :
+    digestToCV (Cryptix.CertiFRI.P3.Blake3Domain.merkleCompress.hashPair a b) =
+      compress (digestToCV Cryptix.CertiFRI.P3.Blake3Domain.merkleCompress.keyWords)
         (digestToCV a ++ digestToCV b) 0 (64 : Nat).toUInt32 (75 : UInt32) := by
-  rw [CertiFri.P3.Blake3Domain.hashPair, Ix.Cert.MultiStark.compress_eq, pairBlock_words]
+  rw [Cryptix.CertiFRI.P3.Blake3Domain.hashPair, Ix.Cert.MultiStark.compress_eq, pairBlock_words]
   rfl
 
 set_option maxRecDepth 4096 in
 /-- **`Mmcs::mmcs_compress(ap, bp)`**: on pointers to the digests of `a` and `b`, the result
 points to the digest of CertiFRI's `Blake3Domain.merkleCompress.hashPair a b`, stored in one new
 heap cell. -/
-theorem mmcs_compress_spec {a b : CertiFri.P3.Digest} {ap bp r : SourceValue F} {h h' : Heap F}
+theorem mmcs_compress_spec {a b : Cryptix.CertiFRI.P3.Digest} {ap bp r : SourceValue F} {h h' : Heap F}
     (ev : EvalFn W "Mmcs::mmcs_compress" [ap, bp] h r h')
     (ha : loadValue h ap = .ok (digV (digestToCV a)))
     (hb : loadValue h bp = .ok (digV (digestToCV b))) :
-    h' = h ++ [digV (digestToCV (CertiFri.P3.Blake3Domain.merkleCompress.hashPair a b))] ∧
-      r = .ptr (digV (digestToCV (CertiFri.P3.Blake3Domain.merkleCompress.hashPair a b))).type
+    h' = h ++ [digV (digestToCV (Cryptix.CertiFRI.P3.Blake3Domain.merkleCompress.hashPair a b))] ∧
+      r = .ptr (digV (digestToCV (Cryptix.CertiFRI.P3.Blake3Domain.merkleCompress.hashPair a b))).type
         h.length := by
   have body := ev.function_inv MultiStarkSource.Aggregate.Mmcs.mmcs_compress.lookup
     (by simp [MultiStarkSource.Aggregate.Mmcs.mmcs_compress, ControlLower.hasControl])
@@ -301,13 +301,13 @@ theorem mmcs_compress_spec {a b : CertiFri.P3.Digest} {ap bp r : SourceValue F} 
 
 /-- **`Mmcs::mmcs_compress`** as a load: the result points to the digest of
 `merkleCompress.hashPair a b`, in an extension of the heap. -/
-theorem mmcs_compress_load {a b : CertiFri.P3.Digest} {ap bp r : SourceValue F} {h h' : Heap F}
+theorem mmcs_compress_load {a b : Cryptix.CertiFRI.P3.Digest} {ap bp r : SourceValue F} {h h' : Heap F}
     (ev : EvalFn W "Mmcs::mmcs_compress" [ap, bp] h r h')
     (ha : loadValue h ap = .ok (digV (digestToCV a)))
     (hb : loadValue h bp = .ok (digV (digestToCV b))) :
     Heap.Extends h h' ∧
       loadValue h' r =
-        .ok (digV (digestToCV (CertiFri.P3.Blake3Domain.merkleCompress.hashPair a b))) := by
+        .ok (digV (digestToCV (Cryptix.CertiFRI.P3.Blake3Domain.merkleCompress.hashPair a b))) := by
   obtain ⟨rfl, rfl⟩ := mmcs_compress_spec ev ha hb
   exact ⟨Heap.Extends.snoc _ _, IxVM.Refinement.Ingress.loadValue_snoc _ _⟩
 

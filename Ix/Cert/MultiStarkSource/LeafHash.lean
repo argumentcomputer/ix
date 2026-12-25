@@ -161,7 +161,7 @@ theorem select_rows_spec {t : F} {rs : List (List UInt64)} {ls : List F}
   exact select_rows_obs t rs hr hl ob
 
 /-- The bytes of a chaining value determine it as a CertiFRI digest. -/
-theorem digestToCV_of_toBytes {d : CertiFri.P3.Digest} {cv : _root_.Blake3.Pure.CV}
+theorem digestToCV_of_toBytes {d : Cryptix.CertiFRI.P3.Digest} {cv : _root_.Blake3.Pure.CV}
     (hb : d.toBytes = ByteArray.mk (_root_.Blake3.Pure.cvBytes cv).toArray) :
     Ix.Cert.MultiStark.digestToCV d = cv := by
   have h1 := Ix.Cert.MultiStark.digest_toBytes_eq_cvBytes d
@@ -177,11 +177,11 @@ theorem leaf_hash_at_spec {t : F} {rs : List (List UInt64)} {ls : List F}
     {rp lp r : SourceValue F} {h h' : Heap F}
     (ev : EvalFn W "Pcs::leaf_hash_at" [rp, lp, .field t] h r h')
     (hr : RowList h rs rp) (hl : FList h ls lp) (native : 8 * rs.flatten.length < 2 ^ 64) :
-    Heap.Extends h h' ∧ ∃ gs : List (List CertiFri.P3.Goldilocks),
+    Heap.Extends h h' ∧ ∃ gs : List (List Cryptix.CertiFRI.P3.Goldilocks),
       gs.map (·.map (·.val)) = selectRows t rs ls ∧
       loadValue h' r = .ok (Mmcs.digV (Ix.Cert.MultiStark.digestToCV
-        (CertiFri.P3.Blake3Domain.merkleLeaf.hash
-          (CertiFri.P3.Hashers.rowBytes gs.flatten.toArray)))) := by
+        (Cryptix.CertiFRI.P3.Blake3Domain.merkleLeaf.hash
+          (Cryptix.CertiFRI.P3.Hashers.rowBytes gs.flatten.toArray)))) := by
   have ext := ev.heap_extends
   obtain ⟨_, ob⟩ := ev.observe
   obtain ⟨dv, m, cs0, cvv, m1, cs1, sel, m2, cs2, hres, hh, evs, evb, evd, -⟩ :=

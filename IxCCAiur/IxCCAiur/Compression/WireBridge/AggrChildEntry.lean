@@ -24,7 +24,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec RecursionEntryPure AggregatePure
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-- The expected key digest of a child of kind `kind`. -/
 def childVkDigest (kind : Nat) (ixvmVkDigest selfVkDigest : Digest32Words) : Digest32Words :=

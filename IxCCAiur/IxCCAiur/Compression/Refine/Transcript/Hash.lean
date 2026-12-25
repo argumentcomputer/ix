@@ -33,17 +33,17 @@ abbrev cvV (d : Digest32) : SourceValue F := vecV (CompressWrapSpec.digest32ToCV
 /-! ## The context keys -/
 
 theorem transcriptBatchCv_eq :
-    Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.transcriptBatch.keyWords =
+    Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.transcriptBatch.keyWords =
       CompressWrapSpec.digest32ToCV v6TranscriptBatchCv := by
   decide +kernel
 
 theorem merkleLeafCv_eq :
-    Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.merkleLeaf.keyWords =
+    Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.merkleLeaf.keyWords =
       CompressWrapSpec.digest32ToCV v6MerkleLeafCv := by
   decide +kernel
 
 theorem merkleCompressCv_eq :
-    Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.merkleCompress.keyWords =
+    Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.merkleCompress.keyWords =
       CompressWrapSpec.digest32ToCV v6MerkleCompressCv := by
   decide +kernel
 

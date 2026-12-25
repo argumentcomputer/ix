@@ -28,8 +28,8 @@ open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionI
 open Ix.Cert.Aggr.RecursionConsumer
 open Ix.Cert.MultiStark Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStarkRefinement
 open Ix.Cert.Aggr (ixAggrEntry)
-open CertiFri.Oracle
-open CertiFri.P3.Wire CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.ByteOracle
+open Cryptix.CertiFRI.Oracle
+open Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.ByteOracle
 
 /-! ## The mirror's acceptance -/
 
@@ -50,7 +50,7 @@ def MirrorAccepts (kb cb pb : ByteArray) : Prop :=
 /-! ## The key family -/
 
 /-- `keyOk` does not read the value of the single commitment root. -/
-theorem keyOk_keyWith (k : Key) (d d' : CertiFri.P3.Digest) :
+theorem keyOk_keyWith (k : Key) (d d' : Cryptix.CertiFRI.P3.Digest) :
     keyOk (keyWith k d) = keyOk (keyWith k d') := by
   unfold keyOk
   congr 1
@@ -63,26 +63,26 @@ theorem keyOk_keyWith (k : Key) (d d' : CertiFri.P3.Digest) :
     rfl
 
 /-- `batchPolicyOk` does not read the commitment root. -/
-theorem batchPolicyOk_keyWith (k : Key) (d : CertiFri.P3.Digest) (mb pb : ByteArray) :
+theorem batchPolicyOk_keyWith (k : Key) (d : Cryptix.CertiFRI.P3.Digest) (mb pb : ByteArray) :
     batchPolicyOk (keyWith k d) mb pb = batchPolicyOk k mb pb := rfl
 
 /-- `keyHasUnsegmentedRom` does not read the commitment root. -/
-theorem keyHasUnsegmentedRom_keyWith (k : Key) (d : CertiFri.P3.Digest) :
+theorem keyHasUnsegmentedRom_keyWith (k : Key) (d : Cryptix.CertiFRI.P3.Digest) :
     keyHasUnsegmentedRom (keyWith k d) = keyHasUnsegmentedRom k := rfl
 
 /-- `keyRowWeightsMirrorOk` does not read the commitment root. -/
-theorem keyRowWeightsMirrorOk_keyWith (k : Key) (d : CertiFri.P3.Digest) :
+theorem keyRowWeightsMirrorOk_keyWith (k : Key) (d : Cryptix.CertiFRI.P3.Digest) :
     keyRowWeightsMirrorOk (keyWith k d) = keyRowWeightsMirrorOk k := rfl
 
 /-- A key whose commitment is the single root `r` is `keyWith` itself at `r`. -/
-theorem keyWith_self {k : Key} {r : CertiFri.P3.Digest} (h : k.preprocessedCommit = some #[r]) :
+theorem keyWith_self {k : Key} {r : Cryptix.CertiFRI.P3.Digest} (h : k.preprocessedCommit = some #[r]) :
     keyWith k r = k := by
   show { k with preprocessedCommit := some #[r] } = k
   rw [← h]
 
 /-- Every key of the family of a key passing `keyOk` with a single root passes `keyOk`. -/
-theorem keyOk_family {k : Key} {r : CertiFri.P3.Digest} (h : k.preprocessedCommit = some #[r])
-    (hk : keyOk k = true) (d : CertiFri.P3.Digest) : keyOk (keyWith k d) = true := by
+theorem keyOk_family {k : Key} {r : Cryptix.CertiFRI.P3.Digest} (h : k.preprocessedCommit = some #[r])
+    (hk : keyOk k = true) (d : Cryptix.CertiFRI.P3.Digest) : keyOk (keyWith k d) = true := by
   rw [keyOk_keyWith k d r, keyWith_self h]
   exact hk
 
@@ -100,12 +100,12 @@ theorem exists_root_of_isVmNode {kA kV : Key} {n : ByteNode} (h : IsVmNode kA kV
 bytes of a node whose key is `encodeKey (keyWith k d)`, the family's keys read back from their
 encoding, and `k` has the single root `r` and passes `keyOk`, the node's proof passes
 `batchPolicyOk k`. -/
-theorem batchPolicyOk_of_mirrorAccepts {k : Key} {r : CertiFri.P3.Digest}
+theorem batchPolicyOk_of_mirrorAccepts {k : Key} {r : Cryptix.CertiFRI.P3.Digest}
     (hroot : k.preprocessedCommit = some #[r]) (hkey : keyOk k = true)
     (hunseg : keyHasUnsegmentedRom k = false)
     (hwt : keyRowWeightsMirrorOk k = true)
     (hdec : ∀ e, decodeKey (encodeKey (keyWith k e)) = some (keyWith k e))
-    {n : ByteNode} {d : CertiFri.P3.Digest} (hd : n.1 = encodeKey (keyWith k d))
+    {n : ByteNode} {d : Cryptix.CertiFRI.P3.Digest} (hd : n.1 = encodeKey (keyWith k d))
     (hacc : MirrorAccepts n.1 n.2.1 n.2.2) :
     batchPolicyOk k (proofMessagesBytes n.2.2) n.2.2 = true := by
   have hk : decodeKey n.1 = some (keyWith k d) := hd ▸ hdec d

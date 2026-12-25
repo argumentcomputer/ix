@@ -1,6 +1,6 @@
 import Ix.Cert.Aggr.RecursionPinnedTight
-import CertiFriProofs.P3.VerifyBytesPinnedWeakExtract
-import CertiFriProofs.P3.ByteLinkPinnedMultiCost
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedWeakExtract
+import CryptixProofs.CertiFRI.P3.ByteLinkPinnedMultiCost
 
 set_option maxRecDepth 8000
 
@@ -9,7 +9,7 @@ set_option exponentiation.threshold 300
 
 /-! # Prefix-conditioned and dependent-setup simultaneous extraction (`Ix.Cert.Aggr.PrefixSim`)
 
-`CertiFri.P3.VerifyBytesPinnedExtractSim` proves simultaneous tight straight-line extraction for
+`Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim` proves simultaneous tight straight-line extraction for
 a single fixed template `(P, k₀, sys)` and fixed trace `T`, starting from the empty byte-level
 oracle log `[]`. In Ix's deployed pipelines, later verifying keys depend on oracle-generated
 outputs of earlier key-generation stages:
@@ -100,17 +100,17 @@ axioms, and no modification to CertiFRI:
 namespace Ix.Cert.Aggr.PrefixSim
 
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionPinnedTight
-open CertiFri CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Oracle.MerkleRO
-open CertiFri.Exec CertiFri.Exec.Stark CertiFri.Stark CertiFri.Stark.Model CertiFri.Fri
-open CertiFri.PcsRbr CertiFri.Merkle
-open CertiFri.P3 CertiFri.P3.Encoding CertiFri.P3.ByteOracle CertiFri.P3.ByteLink
-  CertiFri.P3.ByteLinkHybrid CertiFri.P3.ByteLinkPinned CertiFri.P3.ByteLinkPinnedFixed
-  CertiFri.P3.ByteTranscript CertiFri.P3.Wire CertiFri.P3.GoldilocksExt3 CertiFri.P3.IdealCoords
-  CertiFri.P3.TranscriptSim CertiFri.P3.PinnedWalkFamily CertiFri.P3.PinnedWalkMulti
-  CertiFri.P3.ChainCoupling CertiFri.P3.VerifyBytesPinnedKeyed
-  CertiFri.P3.VerifyBytesPinnedExtractMulti CertiFri.P3.VerifyBytesPinnedExtractField
-  CertiFri.P3.VerifyBytesPinnedExtractBase CertiFri.P3.VerifyBytesPinnedExtractSim
-  CertiFri.P3.VerifyBytesPinnedWeak
+open Cryptix.CertiFRI Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Oracle.MerkleRO
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model Cryptix.CertiFRI.Fri
+open Cryptix.CertiFRI.PcsRbr Cryptix.CertiFRI.Merkle
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Encoding Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink
+  Cryptix.CertiFRI.P3.ByteLinkHybrid Cryptix.CertiFRI.P3.ByteLinkPinned Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
+  Cryptix.CertiFRI.P3.ByteTranscript Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.GoldilocksExt3 Cryptix.CertiFRI.P3.IdealCoords
+  Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.PinnedWalkFamily Cryptix.CertiFRI.P3.PinnedWalkMulti
+  Cryptix.CertiFRI.P3.ChainCoupling Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed
+  Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractMulti Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractField
+  Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim
+  Cryptix.CertiFRI.P3.VerifyBytesPinnedWeak
 open Polynomial
 
 /-! ## 1. Generic `OracleComp` prefix conditioning and simulation helpers -/
@@ -517,7 +517,7 @@ theorem prefixSimBound_le_simBound (NT SQ NP Q W : ℕ) :
     have : ((NP + W + Q * 9 + SQ + NT : ℕ) : ℝ) ≤ ((W + (NP + Q) * 9 + SQ + NT : ℕ) : ℝ) := by
       exact_mod_cast (by omega)
     gcongr
-  have h3 := CertiFri.P3.ByteLinkHybrid.hybridLossCost_mono
+  have h3 := Cryptix.CertiFRI.P3.ByteLinkHybrid.hybridLossCost_mono
     (show NP + W + Q * 9 ≤ W + (NP + Q) * 9 by omega) (NP + Q)
   linarith
 
@@ -539,7 +539,7 @@ theorem prefixSimBound_mono {NT₁ NT₂ SQ₁ SQ₂ NP₁ NP₂ Q₁ Q₂ W₁ 
     have : ((NP₁ + W₁ + Q₁ * 9 + SQ₁ + NT₁ : ℕ) : ℝ) ≤
         ((NP₂ + W₂ + Q₂ * 9 + SQ₂ + NT₂ : ℕ) : ℝ) := by exact_mod_cast (by omega)
     gcongr
-  have h3 := (CertiFri.P3.ByteLinkHybrid.hybridLossCost_mono
+  have h3 := (Cryptix.CertiFRI.P3.ByteLinkHybrid.hybridLossCost_mono
     (show NP₁ + W₁ + Q₁ * 9 ≤ NP₂ + W₂ + Q₂ * 9 by omega) (NP₁ + Q₁)).trans
     (hybridLossCost_mono_right (NP₂ + W₂ + Q₂ * 9) (show NP₁ + Q₁ ≤ NP₂ + Q₂ by omega))
   linarith
@@ -1281,7 +1281,7 @@ private theorem prob_anyTraceInvalid_dependentPrefix_core
           (fun d => pinPcs multiArity starkModel ((sys k').withFixedCommit d) θ))) s₀
         (pinnedSpongeMaxSteps (P k').bounds.toBounds 32) L'' := by
       simpa only [doomedK, hf, ↓reduceDIte] using hgood
-    obtain ⟨hfixed, hheightOk, hplain⟩ := CertiFri.Stark.System.admissible_sound (hadm k')
+    obtain ⟨hfixed, hheightOk, hplain⟩ := Cryptix.CertiFRI.Stark.System.admissible_sound (hadm k')
     obtain ⟨-, -, -, -, -, hN, hNp⟩ := Admissible.pinningOk_sound (hpinOk k')
     have hbl : (sys k').fri.logBlowup = fri₀.logBlowup := congrArg FriParams.logBlowup hf
     have hθρ : (1 / 2 : ℝ) ^ (sys k').fri.logBlowup < θ :=
@@ -1784,7 +1784,7 @@ private theorem prob_multi_dependentPrefix_allTraces
   obtain ⟨T, hT, hNT, hlog⟩ := h
   have hdec := decodeKey_keyWith (Key.wireOk_spec (hw p.1)) (hck p.1)
   have hsys := keyWith_toPinnedSystem (hks p.1)
-  obtain ⟨hfixed, -, -⟩ := CertiFri.Stark.System.admissible_sound (hadm p.1)
+  obtain ⟨hfixed, -, -⟩ := Cryptix.CertiFRI.Stark.System.admissible_sound (hadm p.1)
   have hθ' : 1 < θ * 2 ^ (P p.1).fri.logBlowup := by
     rwa [(congrArg FriParams.logBlowup (hP_fri p.1)).trans hbl]
   refine ⟨T, hT, hNT, ?_⟩

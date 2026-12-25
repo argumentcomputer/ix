@@ -25,8 +25,8 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Encoding
-open CertiFri.Exec.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Encoding
+open Cryptix.CertiFRI.Exec.Stark
 
 /-! ## The pinned claims -/
 
@@ -178,7 +178,7 @@ theorem mirrorRosAgree_of_pinnedWith {a : PcsArgs} {params : FriParams}
     (hsd : ShapeDegrees a.logDegrees (claimShape (openingClaimsPinned sys P ζ z0 pins)))
     (hlay : pcsLayoutOk a params (openingClaimsPinned sys P ζ z0 pins) = true)
     (hz : ExtRel a.zeta ζ) (hz0 : ExtRel a.z0 z0)
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hsh : Stark.shapeOkWith qlog sys P = true) (hfixed : sys.FixedOk)
     (hpins : shardPinsOk sys P.active pins = true)
     (hLD : natListToList a.logDegrees = P.logDegrees.toList)
@@ -354,7 +354,7 @@ theorem pcsQueriesAgreeW_of_pinned {a : PcsArgs} (hacc : a.Accepts) {params : Fr
     (hpin : a.pinning = 1)
     (hlay : pcsLayoutOk a params (openingClaimsPinned sys P ζ z0 pins) = true)
     (hz : ExtRel a.zeta ζ) (hz0 : ExtRel a.z0 z0)
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hsh : Stark.shapeOkWith qlog sys P = true) (hfixed : sys.FixedOk)
     (hpins : shardPinsOk sys P.active pins = true)
     (hLD : natListToList a.logDegrees = P.logDegrees.toList)

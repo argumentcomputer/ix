@@ -91,15 +91,15 @@ set_option exponentiation.threshold 300
 
 namespace Refine.EndToEnd.MultiHopRelExtract
 
-open CertiFri CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.Exec.Stark CertiFri.Stark
-open CertiFri.P3 CertiFri.P3.Encoding CertiFri.P3.ByteOracle CertiFri.P3.ByteLink
-  CertiFri.P3.ByteLinkPinned CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.GoldilocksExt3
-  CertiFri.P3.TranscriptSim CertiFri.P3.TightBound
-open CertiFri.P3.VerifyBytesPinnedWeak (fixedCheckWeakOf)
-open CertiFri.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes)
-open CertiFri.P3.VerifyBytesPinnedExtractSim (LogInvalidAccepted LogInvalidAcceptedWith)
-open CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Encoding Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink
+  Cryptix.CertiFRI.P3.ByteLinkPinned Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.GoldilocksExt3
+  Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedWeak (fixedCheckWeakOf)
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes)
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim (LogInvalidAccepted LogInvalidAcceptedWith)
+open Cryptix.CertiFRI.P3.Wire
   (Key ZkKey decodeKey encodeKey decodeZkKey encodeZkKey encodeKey_of_decodeKey
    decodeKey_encodeKey PinnedBatch decodeBatchPinned)
 open Ix.Cert.MultiStark (Fp MAX_BATCH_ROWS)
@@ -988,7 +988,7 @@ private theorem keyWith_check_of_imported {P : Profile} {pre : Preset} {vkBytes 
       (∀ d, decodeKey (encodeKey (keyWith k d)) = some (keyWith k d)) ∧
       (∀ d, (keyWith k d).toPinnedSystem = some (sys.withFixedCommit d)) := by
   obtain ⟨k', sys', hdec', hsys', hw, hck, hT, hroot, -⟩ :=
-    CertiFri.P3.KeyChecked.keyChecksPinnedImported_spec hkc
+    Cryptix.CertiFRI.P3.KeyChecked.keyChecksPinnedImported_spec hkc
   rw [hdec] at hdec'; cases hdec'
   rw [hsys] at hsys'; cases hsys'
   have hckDef : (keyWith k default).check = true := by
@@ -1167,7 +1167,7 @@ theorem dependentTwoKeyWeak_badLog_le
     (hpinV : Admissible.pinningOk Goldilocks.order 3 5 PV.bounds sysV = true)
     (hmainV : Admissible.mainWidthOk sysV = true)
     (hplainV : Admissible.constraintsPlainOk sysV = true)
-    {friA : CertiFri.FriParams}
+    {friA : Cryptix.CertiFRI.FriParams}
     (hblA : friA.logBlowup = 2) (hqnA : 128 ≤ friA.numQueries)
     (hqpowA : friA.queryPowBits = 20) (hcpowA : friA.commitPowBits ≤ 64)
     (PA : Digest × Digest → Profile) (kA : Digest × Digest → Key)
@@ -1430,10 +1430,10 @@ theorem midHop_strong_of_outerHopWireBridge (kind : MidHopWireBridgeKind)
   intro P
   obtain ⟨hw, hck, -, hroot, -, -⟩ := keyWith_check_of_imported hdec hS hkc
   obtain ⟨k', S', hdec', hS', -, -, -, -, hsysOk⟩ :=
-    CertiFri.P3.KeyChecked.keyChecksPinnedImported_spec hkc
+    Cryptix.CertiFRI.P3.KeyChecked.keyChecksPinnedImported_spec hkc
   rw [hdec] at hdec'; cases hdec'
   rw [hS] at hS'; cases hS'
-  obtain ⟨-, -, hadm, -, hmw, -, -⟩ := CertiFri.P3.KeyChecked.pinnedSysOk_spec hsysOk
+  obtain ⟨-, -, hadm, -, hmw, -, -⟩ := Cryptix.CertiFRI.P3.KeyChecked.pinnedSysOk_spec hsysOk
   have hvp : P.verifyBytesPinned kb cb (proofMessagesBytes pb) pb = true := by
     cases kind with
     | seg =>
@@ -1489,10 +1489,10 @@ theorem midHop_strong_of_outerRecursionEntry
         Outcome ((midHopNodeVerifier P k proofMessagesBytes hv).verifyM (kb, cb, pb)) l true l := by
   obtain ⟨hw, hck, -, hroot, -, -⟩ := keyWith_check_of_imported hdec hS hkc
   obtain ⟨k', S', hdec', hS', -, -, -, -, hsysOk⟩ :=
-    CertiFri.P3.KeyChecked.keyChecksPinnedImported_spec hkc
+    Cryptix.CertiFRI.P3.KeyChecked.keyChecksPinnedImported_spec hkc
   rw [hdec] at hdec'; cases hdec'
   rw [hS] at hS'; cases hS'
-  obtain ⟨-, -, hadm, -, hmw, -, -⟩ := CertiFri.P3.KeyChecked.pinnedSysOk_spec hsysOk
+  obtain ⟨-, -, hadm, -, hmw, -, -⟩ := Cryptix.CertiFRI.P3.KeyChecked.pinnedSysOk_spec hsysOk
   obtain ⟨hvp, hsd, hcd⟩ := WireBridge.verifyBytesPinned_of_outerRecursionEntry_multi hacc hdec hS
     hgateOk hstmt hadm hmw htb hkb hpb hBrows hBlookup hcov hqdom hcan
   have hvpOf : P.verifyBytesPinnedOf keyedDigest kb cb (proofMessagesBytes pb) pb = true := by
@@ -1533,12 +1533,12 @@ def PinnedMultiHopExtractedChainValid {m : ℕ} {progA : Aiur.Modules.Program Fp
   PinnedMidKeysBindPins midVk pins ∧
   vkDig 0 = (_root_.Address.blake3Pure (encodeKey kA)).hash ∧
   (∀ i : Fin m, (_root_.Address.blake3Pure (midVk i)).hash = vkDig i.succ) ∧
-  HopChainValid (List.ofFn pins) (vkDig 0) (CertiFri.P3.blake3 (cb 0))
-    (vkDig (Fin.last m)) (CertiFri.P3.blake3 (cb (Fin.last m))) ∧
-  chainHopStatementsChecked (List.ofFn pins) (vkDig 0) (CertiFri.P3.blake3 (cb 0)) =
-    some (vkDig (Fin.last m), CertiFri.P3.blake3 (cb (Fin.last m))) ∧
-  tiling2ExpectedArgs true (List.ofFn pins) (vkDig 0) (CertiFri.P3.blake3 (cb 0)) =
-    some (compressWrapStatementArgs (vkDig (Fin.last m)) (CertiFri.P3.blake3 (cb (Fin.last m)))) ∧
+  HopChainValid (List.ofFn pins) (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0))
+    (vkDig (Fin.last m)) (Cryptix.CertiFRI.P3.blake3 (cb (Fin.last m))) ∧
+  chainHopStatementsChecked (List.ofFn pins) (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0)) =
+    some (vkDig (Fin.last m), Cryptix.CertiFRI.P3.blake3 (cb (Fin.last m))) ∧
+  tiling2ExpectedArgs true (List.ofFn pins) (vkDig 0) (Cryptix.CertiFRI.P3.blake3 (cb 0)) =
+    some (compressWrapStatementArgs (vkDig (Fin.last m)) (Cryptix.CertiFRI.P3.blake3 (cb (Fin.last m)))) ∧
   ∃ rootInner : ByteNode,
     nodeAt ch l n₀ (List.replicate (m + 1) 0) = some (.inner rootInner) ∧
     Valid l (.inner rootInner) ∧
@@ -1638,7 +1638,7 @@ private theorem mid_unwind_local {m : ℕ} {progA : Aiur.Modules.Program Fp}
     {l : Log ByteAns} {vkDig cb : Fin (m + 1) → ByteArray}
     (hvkSz : ∀ i : Fin (m + 1), (vkDig i).size = 32)
     (hcbStep : ∀ i : Fin m,
-      outerHopPinClaimsBytes (pins i) (vkDig i.castSucc) (CertiFri.P3.blake3 (cb i.castSucc)) =
+      outerHopPinClaimsBytes (pins i) (vkDig i.castSucc) (Cryptix.CertiFRI.P3.blake3 (cb i.castSucc)) =
         some (cb i.succ))
     (hcbSz : ∀ i : Fin (m + 1), (cb i).size < 2 ^ 35)
     (hwit : ∀ n, Valid l n → ¬ MultiHopExtractLeaf m kA kV n →

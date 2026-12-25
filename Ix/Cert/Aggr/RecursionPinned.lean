@@ -1,6 +1,6 @@
 import Ix.Cert.Aggr.RecursionKeys
 import Ix.Cert.MultiStark.PinnedSoundness
-import CertiFriProofs.P3.SetupKeyedExtractBase
+import CryptixProofs.CertiFRI.P3.SetupKeyedExtractBase
 
 set_option maxRecDepth 2000
 
@@ -13,21 +13,21 @@ CertiFRI declarations used, beyond those `Ix.Cert.Aggr.RecursionKeys` uses
 (`keygenRoot`, `keyWith`, `fixedCheckOf`, `ComputesByteVerifier`, `Profile.verifyBytesPinnedOf`,
 `pinnedBatchOf`, `queryBound_keygenRootComp`):
 
-* `CertiFri.P3.VerifyBytesPinnedExtractBase.verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique_plain_field_base`
+* `Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase.verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique_plain_field_base`
   (`P3/VerifyBytesPinnedExtractBase.lean`): knowledge soundness with balance in the field and
   base-field tables of the binary pinned byte-level verifier at `v6` (`θ = 569 / 1024`) for a key
   generated from fixed traces whose constraints pass `Admissible.constraintsPlainOk`, in the keyed
   experiment (`keyedAdversary`), with the extracted-validity predicate
-* `CertiFri.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes` (base-field tables
+* `Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes` (base-field tables
   of the extracted stage-1 projections, every zero vanishing on every row in `ZMod p`, lookup
   balance in the field, unique stage-1 tuples), whose `holds` is
   `BatchStatementHoldsFieldPlainBase`;
-* `CertiFri.P3.SetupKeyed.verifyBytesPinned_knowledgeField_v6_569_twoKey_checked_unique_plain_field_base`
+* `Cryptix.CertiFRI.P3.SetupKeyed.verifyBytesPinned_knowledgeField_v6_569_twoKey_checked_unique_plain_field_base`
   (`P3/SetupKeyedExtractBase.lean`): the same bound for the second of two generated keys, in the
   experiment that generates the root of other fixed traces `T'` first, at `N_T' + Q` adversary
   queries;
-* `CertiFri.P3.VerifyBytesPinnedKeyed.decodeKey_keyWith`,
-  `CertiFri.P3.VerifyBytesPinnedKeyed.keyWith_toPinnedSystem`, `CertiFri.P3.Wire.Key.wireOk_spec`.
+* `Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed.decodeKey_keyWith`,
+  `Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed.keyWith_toPinnedSystem`, `Cryptix.CertiFRI.P3.Wire.Key.wireOk_spec`.
 
 Ix declarations used: `Ix.Cert.MultiStark.Pinned.aiurProfile` (the profile `verifyBatchBytes`
 runs on a key) and `Ix.Cert.MultiStark.Pinned.proofMessagesBytes` (the messages a proof carries).
@@ -74,12 +74,12 @@ and key `Prod.snd`) with error `κV`; `vmKeyedBound_v6_569` proves it with
 namespace Ix.Cert.Aggr.RecursionPinned
 
 open Ix.Cert.Aggr.Recursion
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec.Stark CertiFri.Stark
-open CertiFri.P3 CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-  CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.Wire CertiFri.P3.GoldilocksExt3
-open CertiFri.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+  Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.GoldilocksExt3
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes
   verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique_plain_field_base)
-open CertiFri.P3.SetupKeyed
+open Cryptix.CertiFRI.P3.SetupKeyed
   (verifyBytesPinned_knowledgeField_v6_569_twoKey_checked_unique_plain_field_base)
 
 /-! ## One key -/

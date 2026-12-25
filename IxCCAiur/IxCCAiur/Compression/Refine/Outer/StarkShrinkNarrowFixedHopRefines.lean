@@ -4346,7 +4346,7 @@ theorem verify_pinned_fixedHop_narrow_prepared_strict64 {predKey : ByteArray} (h
 /-! ### 4.5 Constructive Zero-`MirrorBridge` `OuterTiling2` Bridges (Options B & C, Both Entries) -/
 
 open Ix.Cert.ProgramBridge
-open CertiFri.P3 (Goldilocks)
+open Cryptix.CertiFRI.P3 (Goldilocks)
 
 private theorem fh_fieldArgsAt_eq_ss (name : String) (j : Nat) (cs : List (Call F)) :
     Refine.fieldArgsAt name j cs = SourceSemantics.fieldArgsAt name j cs := by
@@ -4365,12 +4365,12 @@ theorem outerTiling2SingleSourceObsHolds_to_fixedHop_root_lenient {predKey : Byt
     (hsz : predKey.size < 2 ^ 64)
     (prep : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey))
     (hm : NarrowFixedHop.Matches predKey prep)
-    {sys : CertiFri.Stark.System Goldilocks CertiFri.P3.Digest}
-    {T : CertiFri.P3.FixedKeygen.FixedTrace Goldilocks}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Cryptix.CertiFRI.P3.Digest}
+    {T : Cryptix.CertiFRI.P3.FixedKeygen.FixedTrace Goldilocks}
     (L : OuterTiling2SingleLink sys T)
     (hsrc : L.base.source = prep.environment.source)
     (hret : tiling2RetainedOkB Refine.retainedNames L.base = true)
-    {pre : CertiFri.Stark.BatchPreamble Goldilocks CertiFri.P3.Digest}
+    {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Cryptix.CertiFRI.P3.Digest}
     (hholds : OuterTiling2SingleSourceObsHolds L pre)
     {sel : Modules.Selection (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)
       prep.environment.assembly.instances}
@@ -4398,12 +4398,12 @@ theorem outerTiling2MixedSourceObsHolds_to_fixedHop_root_lenient {predKey : Byte
     (hsz : predKey.size < 2 ^ 64)
     (prep : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey))
     (hm : NarrowFixedHop.Matches predKey prep)
-    {sys : CertiFri.Stark.System Goldilocks CertiFri.P3.Digest}
-    {T : CertiFri.P3.FixedKeygen.FixedTrace Goldilocks}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Cryptix.CertiFRI.P3.Digest}
+    {T : Cryptix.CertiFRI.P3.FixedKeygen.FixedTrace Goldilocks}
     (L : OuterTiling2MixedLink sys T)
     (hsrc : L.base.source = prep.environment.source)
     (hret : tiling2RetainedOkB Refine.retainedNames L.base = true)
-    {pre : CertiFri.Stark.BatchPreamble Goldilocks CertiFri.P3.Digest}
+    {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Cryptix.CertiFRI.P3.Digest}
     (hholds : OuterTiling2MixedSourceObsHolds L pre)
     {sel : Modules.Selection (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)
       prep.environment.assembly.instances}
@@ -4432,12 +4432,12 @@ theorem outerTiling2SingleSourceObsHolds_to_fixedHop_pinned_lenient {predKey : B
     (hsz : predKey.size < 2 ^ 64)
     (prep : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey))
     (hm : NarrowFixedHop.Matches predKey prep)
-    {sys : CertiFri.Stark.System Goldilocks CertiFri.P3.Digest}
-    {T : CertiFri.P3.FixedKeygen.FixedTrace Goldilocks}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Cryptix.CertiFRI.P3.Digest}
+    {T : Cryptix.CertiFRI.P3.FixedKeygen.FixedTrace Goldilocks}
     (L : OuterTiling2SingleLink sys T)
     (hsrc : L.base.source = prep.environment.source)
     (hret : tiling2RetainedOkB Refine.retainedNames L.base = true)
-    {pre : CertiFri.Stark.BatchPreamble Goldilocks CertiFri.P3.Digest}
+    {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Cryptix.CertiFRI.P3.Digest}
     (hholds : OuterTiling2SingleSourceObsHolds L pre)
     {sel : Modules.Selection (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)
       prep.environment.assembly.instances}
@@ -4466,12 +4466,12 @@ theorem outerTiling2MixedSourceObsHolds_to_fixedHop_pinned_lenient {predKey : By
     (hsz : predKey.size < 2 ^ 64)
     (prep : Modules.Prepared (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey))
     (hm : NarrowFixedHop.Matches predKey prep)
-    {sys : CertiFri.Stark.System Goldilocks CertiFri.P3.Digest}
-    {T : CertiFri.P3.FixedKeygen.FixedTrace Goldilocks}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Cryptix.CertiFRI.P3.Digest}
+    {T : Cryptix.CertiFRI.P3.FixedKeygen.FixedTrace Goldilocks}
     (L : OuterTiling2MixedLink sys T)
     (hsrc : L.base.source = prep.environment.source)
     (hret : tiling2RetainedOkB Refine.retainedNames L.base = true)
-    {pre : CertiFri.Stark.BatchPreamble Goldilocks CertiFri.P3.Digest}
+    {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Cryptix.CertiFRI.P3.Digest}
     (hholds : OuterTiling2MixedSourceObsHolds L pre)
     {sel : Modules.Selection (MultiStark.StarkShrinkNarrow.FixedHopKey.program predKey)
       prep.environment.assembly.instances}

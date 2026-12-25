@@ -6,7 +6,7 @@ import IxCCAiur.Compression.WireBridge.TranscriptBuffers
 
 Lifts the keyed-BLAKE3 / challenger-dependent declarations of four `WireBridge` modules to an
 arbitrary byte-level oracle
-`G : CompressWrapPureG.ByteOracleFn` (`CertiFri.P3.DomainSep.KeyedInput → CertiFri.P3.Digest`),
+`G : CompressWrapPureG.ByteOracleFn` (`Cryptix.CertiFRI.P3.DomainSep.KeyedInput → Cryptix.CertiFRI.P3.Digest`),
 reusing all hash-free definitions and lemmas directly from `WireBridge.*` and all core hash /
 challenger primitives directly from `CompressWrapCoreSpecG`:
 
@@ -72,8 +72,8 @@ namespace WireBridgeG.EntryBuffers
 open StarkWire CompressWrapPure CompressWrapSpec RecursionEntryPure
 open CompressWrapPureG CompressWrapCoreSpecG
 open WireBridge WireBridge.TranscriptBuffers
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Wire.Decoder
-open CertiFri.P3.Encoding
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Wire.Decoder
+open Cryptix.CertiFRI.P3.Encoding
 open Ix.Cert.MultiStarkRefinement (packDigest8)
 
 /-! ## Section 1: Recursion Entry (`WireBridge.RecursionEntry`) -/
@@ -338,14 +338,14 @@ theorem aggrVerifyChildBytesG_vk_digest (G : ByteOracleFn) {kind : Nat}
 
 /-- `v6BatchInit` performs observations only, so it uses the same state under every oracle `G`. -/
 theorem v6BatchInit_eq_challengerOf (G : ByteOracleFn) (k : Key) :
-    (ByteOracle.challengerOf .v6Batch G).observeAll (CertiFri.P3.ChallengerState.new (v6Seed k.params))
+    (ByteOracle.challengerOf .v6Batch G).observeAll (Cryptix.CertiFRI.P3.ChallengerState.new (v6Seed k.params))
       [observeNat 3, observeNat 2, .digest k.vkDigest] = v6BatchInit k := by
   rw [challengerOf_observeAll_eq G]
   rfl
 
 /-- `WireBridge.pcsBufferOk` depends only on `observeAll`, so it expresses the exact same bound for
 `ByteOracle.challengerOf .v6Batch G`. -/
-theorem pcsBufferOk_eq_true_iff_G (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState)
+theorem pcsBufferOk_eq_true_iff_G (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState)
     (params : FriParams) (claims : PcsClaims) (proof : PcsProof) :
     pcsBufferOk s params claims proof = true ↔
       ((ByteOracle.challengerOf .v6Batch G).observeAll s
@@ -355,7 +355,7 @@ theorem pcsBufferOk_eq_true_iff_G (G : ByteOracleFn) (s : CertiFri.P3.Challenger
   unfold pcsBufferOk
   rw [challengerOf_observeAll_eq G, decide_eq_true_eq]
 
-theorem observeSizeG (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState)
+theorem observeSizeG (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState)
     (obs : List (Observation Goldilocks GoldilocksExt3 Digest)) :
     ((ByteOracle.challengerOf .v6Batch G).observeAll s obs).input.size ≤
       s.input.size + 32 * obs.length := by
@@ -366,47 +366,47 @@ theorem observeSizeG (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState)
     change (challenger3V6Batch.observeAll (s.observe3 o) os).input.size ≤ _
     have h := ih (s.observe3 o)
     have hsize : (s.observe3 o).input.size = s.input.size + obs3Width o := by
-      rw [observe3_eq, CertiFri.P3.ChallengerState.observeBytes, ByteArray.size_append,
+      rw [observe3_eq, Cryptix.CertiFRI.P3.ChallengerState.observeBytes, ByteArray.size_append,
         obs3Bytes_size]
     rw [hsize] at h
     have ho : obs3Width o ≤ 32 := by cases o <;> simp [obs3Width]
     simp only [List.length_cons]
     omega
 
-theorem oneObservationSizeG (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState)
+theorem oneObservationSizeG (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState)
     (o : Observation Goldilocks GoldilocksExt3 Digest) :
     ((ByteOracle.challengerOf .v6Batch G).observe s o).input.size ≤ s.input.size + 32 := by
   have h := observeSizeG G s [o]
   simpa only [Challenger.observeAll, List.foldl_cons, List.foldl_nil,
     List.length_singleton, Nat.mul_one] using h
 
-theorem sampleByteSizeG (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState) {m : Nat}
+theorem sampleByteSizeG (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState) {m : Nat}
     (hm : 32 ≤ m) (hs : s.input.size ≤ m) :
     (s.sampleByte (ByteOracle.transcriptOf .v6Batch G)).2.input.size ≤ m := by
-  unfold CertiFri.P3.ChallengerState.sampleByte
+  unfold Cryptix.CertiFRI.P3.ChallengerState.sampleByte
   split
   · exact hs
   · dsimp only
     split <;> simpa only [ByteOracle.transcriptOf, digest_toBytes_size] using hm
 
 theorem sampleBytesSizeG (G : ByteOracleFn) (count : Nat) (shift acc : UInt64)
-    (s : CertiFri.P3.ChallengerState) {m : Nat} (hm : 32 ≤ m) (hs : s.input.size ≤ m) :
-    (CertiFri.P3.ChallengerState.sampleBytes (ByteOracle.transcriptOf .v6Batch G)
+    (s : Cryptix.CertiFRI.P3.ChallengerState) {m : Nat} (hm : 32 ≤ m) (hs : s.input.size ≤ m) :
+    (Cryptix.CertiFRI.P3.ChallengerState.sampleBytes (ByteOracle.transcriptOf .v6Batch G)
       count shift acc s).2.input.size ≤ m := by
   induction count generalizing shift acc s with
   | zero => exact hs
   | succ n ih => exact ih _ _ _ (sampleByteSizeG G s hm hs)
 
 theorem sampleBaseSizeG (G : ByteOracleFn) (fuel : Nat)
-    {s t : CertiFri.P3.ChallengerState} {x : Goldilocks} {m : Nat}
+    {s t : Cryptix.CertiFRI.P3.ChallengerState} {x : Goldilocks} {m : Nat}
     (hm : 32 ≤ m) (hs : s.input.size ≤ m)
-    (h : CertiFri.P3.ChallengerState.sampleBaseWith (ByteOracle.transcriptOf .v6Batch G)
+    (h : Cryptix.CertiFRI.P3.ChallengerState.sampleBaseWith (ByteOracle.transcriptOf .v6Batch G)
       fuel s = some (x, t)) :
     t.input.size ≤ m := by
   induction fuel generalizing s with
   | zero => contradiction
   | succ f ih =>
-    simp only [CertiFri.P3.ChallengerState.sampleBaseWith] at h
+    simp only [Cryptix.CertiFRI.P3.ChallengerState.sampleBaseWith] at h
     split at h
     · contradiction
     · split at h
@@ -414,32 +414,32 @@ theorem sampleBaseSizeG (G : ByteOracleFn) (fuel : Nat)
         exact sampleBytesSizeG G 8 0 0 _ hm hs
       · exact ih (sampleBytesSizeG G 8 0 0 _ hm hs) h
 
-theorem sampleExtSizeG (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState) {m : Nat}
+theorem sampleExtSizeG (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState) {m : Nat}
     (hm : 32 ≤ m) (hs : s.input.size ≤ m) :
     ((ByteOracle.challengerOf .v6Batch G).sampleExt s).2.input.size ≤ m := by
-  change (CertiFri.P3.ChallengerState.sampleExt3 (ByteOracle.transcriptOf .v6Batch G)
+  change (Cryptix.CertiFRI.P3.ChallengerState.sampleExt3 (ByteOracle.transcriptOf .v6Batch G)
     s).2.input.size ≤ m
-  unfold CertiFri.P3.ChallengerState.sampleExt3
+  unfold Cryptix.CertiFRI.P3.ChallengerState.sampleExt3
   split
   · rename_i res h
     rcases res with ⟨x, t⟩
-    simp only [CertiFri.P3.ChallengerState.sampleExt3?] at h
+    simp only [Cryptix.CertiFRI.P3.ChallengerState.sampleExt3?] at h
     split at h
     · contradiction
     · next a s1 h1 =>
-      have h1s := sampleBaseSizeG G CertiFri.P3.ChallengerState.rejectionFuel hm hs h1
+      have h1s := sampleBaseSizeG G Cryptix.CertiFRI.P3.ChallengerState.rejectionFuel hm hs h1
       split at h
       · contradiction
       · next b s2 h2 =>
-        have h2s := sampleBaseSizeG G CertiFri.P3.ChallengerState.rejectionFuel hm h1s h2
+        have h2s := sampleBaseSizeG G Cryptix.CertiFRI.P3.ChallengerState.rejectionFuel hm h1s h2
         split at h
         · contradiction
         · next c s3 h3 =>
           cases h
-          exact sampleBaseSizeG G CertiFri.P3.ChallengerState.rejectionFuel hm h2s h3
+          exact sampleBaseSizeG G Cryptix.CertiFRI.P3.ChallengerState.rejectionFuel hm h2s h3
   · exact hs
 
-theorem lookupSizeG (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState) {m : Nat}
+theorem lookupSizeG (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState) {m : Nat}
     (hm : 32 ≤ m) (hs : s.input.size ≤ m) :
     (lookupChallenges (ByteOracle.challengerOf .v6Batch G) s).2.2.input.size ≤ m + 64 := by
   let C := ByteOracle.challengerOf .v6Batch G
@@ -452,7 +452,7 @@ theorem lookupSizeG (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState) {m : Na
   exact (oneObservationSizeG G g.2 (.ext g.1)).trans (by omega)
 
 theorem mainStateSizeG (G : ByteOracleFn) (p : Wire.ShardProof)
-    (s : CertiFri.P3.ChallengerState) {m : Nat} (hm : 32 ≤ m)
+    (s : Cryptix.CertiFRI.P3.ChallengerState) {m : Nat} (hm : 32 ≤ m)
     (hs : ((ByteOracle.challengerOf .v6Batch G).observeAll s (secondMessage p)).input.size ≤ m) :
     (mainChallenges (ByteOracle.challengerOf .v6Batch G) s p).state.input.size ≤ m + 32 := by
   let C := ByteOracle.challengerOf .v6Batch G
@@ -495,7 +495,7 @@ theorem firstSize_of_streamsFitG (G : ByteOracleFn) {kb b : ByteArray}
 /-- Challenger state after absorbing the batch preamble, squeezing `z₀`, and absorbing the pinned
 opening values under `ByteOracle.challengerOf .v6Batch G`. -/
 abbrev afterPinsG (G : ByteOracleFn) (k : Key) (sys : System Goldilocks Digest)
-    (a : PinnedBatch) : CertiFri.P3.ChallengerState :=
+    (a : PinnedBatch) : Cryptix.CertiFRI.P3.ChallengerState :=
   let C := ByteOracle.challengerOf .v6Batch G
   let z := C.sampleExt (C.observeAll (v6BatchInit k) (batchFirstMessage sys a.batch.preamble))
   C.observeAll z.2 (pinnedMessage a.pinned)
@@ -503,7 +503,7 @@ abbrev afterPinsG (G : ByteOracleFn) (k : Key) (sys : System Goldilocks Digest)
 /-- Challenger state entering shard `i` (after squeezing lookup challenges and observing `i`)
 under `ByteOracle.challengerOf .v6Batch G`. -/
 abbrev shardInputG (G : ByteOracleFn) (k : Key) (S : System Goldilocks Digest)
-    (a : PinnedBatch) (i : Nat) : CertiFri.P3.ChallengerState :=
+    (a : PinnedBatch) (i : Nat) : Cryptix.CertiFRI.P3.ChallengerState :=
   let C := ByteOracle.challengerOf .v6Batch G
   C.observe (lookupChallenges C (afterPinsG G k S a)).2.2 (observeNat i)
 
@@ -942,7 +942,7 @@ private theorem seedSize' (p : KeyParams) : (v6Seed p).size ≤ 110 := by
     simp [ByteArray.size, List.length_append, encU64, wireWordLen']
 
 private theorem initSize' (G : ByteOracleFn) (k : Key) : (v6BatchInit k).input.size ≤ 206 := by
-  have h := observeSizeG G (CertiFri.P3.ChallengerState.new (v6Seed k.params))
+  have h := observeSizeG G (Cryptix.CertiFRI.P3.ChallengerState.new (v6Seed k.params))
     ([observeNat 3, observeNat 2, .digest k.vkDigest] :
       List (Observation Goldilocks GoldilocksExt3 Digest))
   rw [v6BatchInit_eq_challengerOf G] at h
@@ -1055,7 +1055,7 @@ theorem sampleExtNG_ok01 (G : ByteOracleFn) :
 states, `k` squeezes give CertiFRI's elements and related states; after a squeeze the input is a
 32-byte digest. -/
 theorem sampleExtNG_bridge (G : ByteOracleFn) :
-    ∀ (k : Nat) (st : CompressWrapPure.ChallengerState) (s : CertiFri.P3.ChallengerState),
+    ∀ (k : Nat) (st : CompressWrapPure.ChallengerState) (s : Cryptix.CertiFRI.P3.ChallengerState),
       ChallengerRel st s →
       (st.output = .nil ∨ byteListLen st.input = 32) → (sampleExtNG G st k).ok = 1 →
       LRel ExtRel (extGlListToList (sampleExtNG G st k).vals)
@@ -1090,8 +1090,8 @@ theorem sampleExtNG_bridge (G : ByteOracleFn) :
 /-- CertiFRI's commit phase as a recursion on the list of rounds, first round first, driven by
 `ByteOracle.challengerOf .v6Batch G`. -/
 def commitPhaseLG (G : ByteOracleFn) (bits : Nat) :
-    List Digest → List Goldilocks → CertiFri.P3.ChallengerState →
-      List GoldilocksExt3 × Bool × CertiFri.P3.ChallengerState
+    List Digest → List Goldilocks → Cryptix.CertiFRI.P3.ChallengerState →
+      List GoldilocksExt3 × Bool × Cryptix.CertiFRI.P3.ChallengerState
   | c :: cs, w :: ws, s =>
     let C := ByteOracle.challengerOf .v6Batch G
     let pow := C.checkWitness (C.observe s (.digest c)) bits w
@@ -1101,7 +1101,7 @@ def commitPhaseLG (G : ByteOracleFn) (bits : Nat) :
   | _, _, s => ([], true, s)
 
 theorem commitPhaseLG_keyedDigest (bits : Nat) :
-    ∀ (cs : List Digest) (ws : List Goldilocks) (s : CertiFri.P3.ChallengerState),
+    ∀ (cs : List Digest) (ws : List Goldilocks) (s : Cryptix.CertiFRI.P3.ChallengerState),
       commitPhaseLG keyedDigest bits cs ws s = commitPhaseL bits cs ws s
   | c :: cs, w :: ws, s => by
     simp only [commitPhaseLG, commitPhaseL]
@@ -1111,7 +1111,7 @@ theorem commitPhaseLG_keyedDigest (bits : Nat) :
   | _ :: _, [], _ => rfl
 
 theorem commitPhaseLG_snoc (G : ByteOracleFn) (bits : Nat) (c : Digest) (w : Goldilocks) :
-    ∀ (cs : List Digest) (ws : List Goldilocks) (s : CertiFri.P3.ChallengerState),
+    ∀ (cs : List Digest) (ws : List Goldilocks) (s : Cryptix.CertiFRI.P3.ChallengerState),
       cs.length = ws.length →
       commitPhaseLG G bits (cs ++ [c]) (ws ++ [w]) s =
         ((commitPhaseLG G bits cs ws s).1 ++
@@ -1139,7 +1139,7 @@ theorem commitPhaseLG_snoc (G : ByteOracleFn) (bits : Nat) (c : Digest) (w : Gol
 `commitPhaseLG G` on the first `n` commitments and witnesses. -/
 theorem commitPhaseG_eq (G : ByteOracleFn) (bits : Nat) (commits : Array Digest)
     (witnesses : Array Goldilocks) :
-    ∀ (n : Nat) (s : CertiFri.P3.ChallengerState), n ≤ commits.size → n ≤ witnesses.size →
+    ∀ (n : Nat) (s : Cryptix.CertiFRI.P3.ChallengerState), n ≤ commits.size → n ≤ witnesses.size →
       commitPhase (ByteOracle.challengerOf .v6Batch G) bits commits witnesses n s =
         ((commitPhaseLG G bits (commits.toList.take n) (witnesses.toList.take n) s).1.toArray,
           (commitPhaseLG G bits (commits.toList.take n) (witnesses.toList.take n) s).2.1,
@@ -1208,7 +1208,7 @@ states, with related commitments and witnesses, an accepted `pcsBetasG G` passes
 check of `commitPhaseLG G`, squeezes CertiFRI's folding challenges, and ends in a related state. -/
 theorem pcsBetasG_bridge (G : ByteOracleFn) (bits : Nat) (hbits : bits ≤ 32) :
     ∀ (comms : MerkleCapList) (ws : U64List) (cs : List Digest) (gs : List Goldilocks)
-      (input o : ByteList) (s : CertiFri.P3.ChallengerState),
+      (input o : ByteList) (s : Cryptix.CertiFRI.P3.ChallengerState),
       ChallengerRel { input := input, output := o } s →
       LRel CapRel (merkleCapListToList comms) cs → LRel U64Rel (u64ListToList ws) gs →
       AllValid (u64ListToList ws) →
@@ -1296,7 +1296,7 @@ theorem pcsBetasG_bridge (G : ByteOracleFn) (bits : Nat) (hbits : bits ≤ 32) :
 /-- From related states, `sampleQueryIndicesG G` yields the query indices of
 `(ByteOracle.challengerOf .v6Batch G).sampleIndices` for `L ≤ 32`, with `L` valid bits each. -/
 theorem sampleQueryIndicesG_bridge (G : ByteOracleFn) (L : Nat) (hL : L ≤ 32) :
-    ∀ (n : Nat) (st : CompressWrapPure.ChallengerState) (s : CertiFri.P3.ChallengerState),
+    ∀ (n : Nat) (st : CompressWrapPure.ChallengerState) (s : Cryptix.CertiFRI.P3.ChallengerState),
       ChallengerRel st s →
       LRel (fun bits i => bitsToNum bits = i)
           (bitListListToList (sampleQueryIndicesG G st n L))
@@ -1309,12 +1309,12 @@ theorem sampleQueryIndicesG_bridge (G : ByteOracleFn) (L : Nat) (hL : L ≤ 32) 
     exact ⟨⟨hnum, ih1⟩, ⟨hv, hlen, ih2⟩⟩
 
 /-- Challenges of CertiFRI's PCS run from state `s` under `ByteOracle.challengerOf .v6Batch G`. -/
-abbrev pcsChallengesG (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState) (params : FriParams)
+abbrev pcsChallengesG (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState) (params : FriParams)
     (claims : PcsClaims) (proof : PcsProof) : TensorChallenges GoldilocksExt3 :=
   transcriptFromTensor (ByteOracle.challengerOf .v6Batch G) s params (claimShape claims)
     (claimValues claims) proof
 
-theorem pcsChallengesG_keyedDigest (s : CertiFri.P3.ChallengerState) (params : FriParams)
+theorem pcsChallengesG_keyedDigest (s : Cryptix.CertiFRI.P3.ChallengerState) (params : FriParams)
     (claims : PcsClaims) (proof : PcsProof) :
     pcsChallengesG keyedDigest s params claims proof = pcsChallenges s params claims proof := rfl
 
@@ -1440,7 +1440,7 @@ bound, an accepted `pcsFriVerifyG G` run reproduces `pcsChallengesG G`: every pr
 passes, the column, opening, and folding challenges match the mirror's (`ExtRel`), and the query
 indices equal the values of the mirror's index bits. -/
 theorem pcsChallengesG_bridge (G : ByteOracleFn) {a : PcsArgs} (hacc : pcsAcceptsG G a)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof}
     (hF : FriRel a.opening proof)

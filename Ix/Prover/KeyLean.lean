@@ -39,7 +39,7 @@ namespace Ix.FormalKeyLean
 
 open Aiur Aiur.Trace Aiur.Optimized Aiur.Execution Aiur.MultiStarkSpec
 open Ix.Cert.MultiStark Ix.Cert.MultiStark.FormalKey
-open CertiFri.P3.Wire
+open Cryptix.CertiFRI.P3.Wire
 
 /-- The key parameters of the certified programs' batch backends (`batchKeyParams`). -/
 def keyParams : KeyParams := batchKeyParams

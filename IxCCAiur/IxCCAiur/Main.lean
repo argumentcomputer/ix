@@ -1191,7 +1191,7 @@ def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
       IO.println "verify_ixvm_pin_all_ok: false"
       return 1
     | .ok key =>
-      let vkBytesLean := CertiFri.P3.Wire.encodeKey key
+      let vkBytesLean := Cryptix.CertiFRI.P3.Wire.encodeKey key
       let vkBytes ←
         match o.vkFile with
         | some vkPath => IO.FS.readBinFile vkPath
@@ -1203,8 +1203,8 @@ def verifyIxvmPinIO (o : Options) (linked : Driver.TypedLinked)
         | some d => leanVkDigest.data == d.data && actualVkDigest.data == d.data
         | none => false
       let decodeKeyOk :=
-        match CertiFri.P3.Wire.decodeKey vkBytes with
-        | some decoded => (CertiFri.P3.Wire.encodeKey decoded).data == vkBytesLean.data
+        match Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes with
+        | some decoded => (Cryptix.CertiFRI.P3.Wire.encodeKey decoded).data == vkBytesLean.data
         | none => false
       let fixedSrc := Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val bc
       let sourceBytes := encodeFixedSource fixedSrc

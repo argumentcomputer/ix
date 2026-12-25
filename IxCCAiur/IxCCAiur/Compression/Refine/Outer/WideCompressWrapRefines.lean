@@ -41,7 +41,7 @@ open Ix.Cert.IxVMBridge (Digest8 batchClaimsFp)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStarkRefinement (packDigest8 packDigest8_inj address_blake3Pure_size)
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3.Wire
 open MultiStark (F)
 open MultiStarkSource.Aggregate.Sample (stream_mono)
 

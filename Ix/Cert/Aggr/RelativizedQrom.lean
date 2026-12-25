@@ -2,11 +2,11 @@ import Ix.Cert.Aggr.RelativizedRom
 import Ix.Cert.V7.Params
 import Ix.Cert.V7.Envelope
 import Ix.Cert.V7.Transcript
-import CertiFriProofs.Qrom.BcsLiftInterface
-import CertiFriProofs.Qrom.CompressedOracle
-import CertiFriProofs.P3.DigestCard
-import CertiFriProofs.P3.GoldilocksExt5JohnsonPinned
-import CertiFriProofs.P3.GoldilocksExt5JohnsonPinnedMulti
+import CryptixProofs.CertiFRI.Qrom.BcsLiftInterface
+import CryptixProofs.CertiFRI.Qrom.CompressedOracle
+import CryptixProofs.CertiFRI.P3.DigestCard
+import CryptixProofs.CertiFRI.P3.GoldilocksExt5JohnsonPinned
+import CryptixProofs.CertiFRI.P3.GoldilocksExt5JohnsonPinnedMulti
 
 set_option autoImplicit false
 set_option exponentiation.threshold 300
@@ -15,13 +15,13 @@ set_option linter.constructorNameAsVariable false
 /-! # Unconditional Compressed-Oracle QROM-Q1 Multi-Hop Engine (`Ix.Cert.Aggr.RelativizedQrom`)
 
 Connects Protocol `v7-128` (`F9 00`) / `v7-128-zk` (`F9 02`) / `OuterV7` verifier acceptance
-directly to `CertiFriProofs.Qrom.CompressedOracle` (`compressed_oracle_bcs_lift`,
+directly to `CryptixProofs.CertiFRI.Qrom.CompressedOracle` (`compressed_oracle_bcs_lift`,
 `C1 = 16, C2 = 16`, Decision 2 Tier-2 `LOCKED`):
 
 1. **Protocol `v7` keyed oracle domain & polymorphic `CDHZ25` query-floor lemmas:**
    - `V7KeyedInput` pairing `Ix.Cert.V7.V7Domain` (14 pairwise-distinct 16-byte RFC 7693
      `personal` tags) with `msg : ByteArray`, plus exact `Digest64` equivalence
-     `v7Digest64Equiv : Ix.Crypto.Blake2b512.Digest64 ≃ CertiFri.P3.Digest64` and
+     `v7Digest64Equiv : Ix.Crypto.Blake2b512.Digest64 ≃ Cryptix.CertiFRI.P3.Digest64` and
      `card_v7Digest64 : Fintype.card Ix.Crypto.Blake2b512.Digest64 = 2 ^ 512`.
    - Polymorphic `CDHZ25` bounds (`cdhz25_query_floor_cases`, `cdhz25_inner_lb3_query_floor`,
      `cdhz25_ep1_lb4_query_floor`, `validBatchShards_pos_le`) that depend strictly on
@@ -62,8 +62,8 @@ namespace Ix.Cert.Aggr.RelativizedQrom
 
 open Ix.Cert.V7
 open Ix.Cert.Aggr.RelativizedRom
-open CertiFri.Oracle CertiFri.Qrom CertiFri.P3 CertiFri.P3.GoldilocksExt5 CertiFri.Stark
-  CertiFri.Stark.Model CertiFri.Exec.Stark
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Qrom Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.GoldilocksExt5 Cryptix.CertiFRI.Stark
+  Cryptix.CertiFRI.Stark.Model Cryptix.CertiFRI.Exec.Stark
 
 /-! ## 1. Protocol `v7` Keyed Input Domain, `Digest64` Equivalence & Polymorphic `CDHZ25` Bounds -/
 
@@ -87,19 +87,19 @@ theorem v7Domain_personalList_injective : Function.Injective V7Domain.personalLi
 theorem v7Domain_personalList_length (d : V7Domain) : d.personalList.length = 16 := by
   cases d <;> rfl
 
-/-- Exact bijection between `Ix.Crypto.Blake2b512.Digest64` and `CertiFri.P3.Digest64`. -/
-def v7Digest64Equiv : Ix.Crypto.Blake2b512.Digest64 ≃ CertiFri.P3.Digest64 where
+/-- Exact bijection between `Ix.Crypto.Blake2b512.Digest64` and `Cryptix.CertiFRI.P3.Digest64`. -/
+def v7Digest64Equiv : Ix.Crypto.Blake2b512.Digest64 ≃ Cryptix.CertiFRI.P3.Digest64 where
   toFun d := ⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩
   invFun d := ⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩
   left_inv d := by cases d; rfl
   right_inv d := by cases d; rfl
 
 noncomputable instance : Fintype Ix.Crypto.Blake2b512.Digest64 :=
-  Fintype.ofEquiv CertiFri.P3.Digest64 v7Digest64Equiv.symm
+  Fintype.ofEquiv Cryptix.CertiFRI.P3.Digest64 v7Digest64Equiv.symm
 
 /-- Exact cardinality of `Ix.Crypto.Blake2b512.Digest64`: `2 ^ 512`. -/
 theorem card_v7Digest64 : Fintype.card Ix.Crypto.Blake2b512.Digest64 = 2 ^ 512 := by
-  rw [Fintype.card_congr v7Digest64Equiv, CertiFri.P3.card_digest64]
+  rw [Fintype.card_congr v7Digest64Equiv, Cryptix.CertiFRI.P3.card_digest64]
 
 /-- Polymorphic decomposition of `meetsCdhz25Floor p = true` — holds both for `(185, 140, 136)` and
 for tightened multi-shard floors `(187, 142, 136)` without hardcoding `185` or `140`. -/
@@ -440,7 +440,7 @@ theorem not_dbHasTargetHit_emptyDB {X Y D_dig : Type*} [DecidableEq D_dig]
   rintro ⟨x, y, h, _⟩
   simp [emptyDB] at h
 
-/-- Finite union bound for `CertiFri.Oracle.FractionLE` over a `Finset` of target digests. -/
+/-- Finite union bound for `Cryptix.CertiFRI.Oracle.FractionLE` over a `Finset` of target digests. -/
 theorem fractionLE_exists_mem_finset {Y D_dig : Type*} [Fintype Y]
     [DecidableEq D_dig] (targets : Finset D_dig) (P : D_dig → Y → Prop) {e : ℝ}
     (hP : ∀ z ∈ targets, FractionLE (P z) e) :
@@ -527,10 +527,10 @@ theorem compressed_oracle_target_hit_bound
 `≤ 16 * m_hops * (Q + Nv) ^ 2 / 2 ^ 512` (zero quantum rewinding). -/
 theorem v7_unrecorded_preimage_bound_qrom
     {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
-    (targets : Finset CertiFri.P3.Digest64) {m_hops : ℕ} (hm : targets.card ≤ m_hops)
-    (obs : X → Y → Option CertiFri.P3.Digest64)
-    (hObs : ∀ (x : X) (z : CertiFri.P3.Digest64),
-      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card CertiFri.P3.Digest64 : ℝ)))
+    (targets : Finset Cryptix.CertiFRI.P3.Digest64) {m_hops : ℕ} (hm : targets.card ≤ m_hops)
+    (obs : X → Y → Option Cryptix.CertiFRI.P3.Digest64)
+    (hObs : ∀ (x : X) (z : Cryptix.CertiFRI.P3.Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Cryptix.CertiFRI.P3.Digest64 : ℝ)))
     {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
     (alg : QQueryAlgorithm (X × W) X Y)
     (hO : ∀ k, alg.oracleU k = compressedOracle V)
@@ -539,7 +539,7 @@ theorem v7_unrecorded_preimage_bound_qrom
     measProb (fun s => DbHasTargetHit targets obs s.2) (runAlg alg (Q + Nv)) ≤
       16 * (m_hops : ℝ) * (Q + Nv : ℝ) ^ 2 / (2 : ℝ) ^ 512 := by
   have hb := compressed_oracle_target_hit_bound targets obs hObs hV alg hO (Q + Nv)
-  rw [CertiFri.P3.card_digest64, Nat.cast_pow, Nat.cast_ofNat, Nat.cast_add] at hb
+  rw [Cryptix.CertiFRI.P3.card_digest64, Nat.cast_pow, Nat.cast_ofNat, Nat.cast_add] at hb
   refine hb.trans ?_
   have hden : (0 : ℝ) ≤ (2 : ℝ) ^ 512 := by positivity
   refine div_le_div_of_nonneg_right ?_ hden
@@ -552,10 +552,10 @@ theorem v7_unrecorded_preimage_bound_qrom
 preimage probability is at most `1 / 2 ^ 256`. -/
 theorem v7_unrecorded_preimage_le_inv_256
     {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
-    (targets : Finset CertiFri.P3.Digest64) {m_hops : ℕ} (hm : targets.card ≤ m_hops)
-    (obs : X → Y → Option CertiFri.P3.Digest64)
-    (hObs : ∀ (x : X) (z : CertiFri.P3.Digest64),
-      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card CertiFri.P3.Digest64 : ℝ)))
+    (targets : Finset Cryptix.CertiFRI.P3.Digest64) {m_hops : ℕ} (hm : targets.card ≤ m_hops)
+    (obs : X → Y → Option Cryptix.CertiFRI.P3.Digest64)
+    (hObs : ∀ (x : X) (z : Cryptix.CertiFRI.P3.Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Cryptix.CertiFRI.P3.Digest64 : ℝ)))
     {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
     (alg : QQueryAlgorithm (X × W) X Y)
     (hO : ∀ k, alg.oracleU k = compressedOracle V)
@@ -605,17 +605,17 @@ theorem v7_unrecorded_preimage_quarter_scale {m_hops N : ℕ} (hm : m_hops ≤ 2
 matches the lazy oracle with probability `≤ 1 / 2 ^ 512 ≤ 1 / 2 ^ 256`. -/
 theorem prob_unrecorded_preimages_v7_le
     {X α β : Type} [DecidableEq X]
-    (E₀ : CertiFri.Oracle.OracleComp (fun _ : X => CertiFri.P3.Digest64) α)
-    (post : α → CertiFri.Oracle.Log (fun _ : X => CertiFri.P3.Digest64) →
-      CertiFri.Oracle.OracleComp (fun _ : X => CertiFri.P3.Digest64) β)
-    (P : α → CertiFri.Oracle.Log (fun _ : X => CertiFri.P3.Digest64) →
-      Sigma (fun _ : X => CertiFri.P3.Digest64) → Prop) :
-    CertiFri.Oracle.OracleComp.prob (fun al l' =>
+    (E₀ : Cryptix.CertiFRI.Oracle.OracleComp (fun _ : X => Cryptix.CertiFRI.P3.Digest64) α)
+    (post : α → Cryptix.CertiFRI.Oracle.Log (fun _ : X => Cryptix.CertiFRI.P3.Digest64) →
+      Cryptix.CertiFRI.Oracle.OracleComp (fun _ : X => Cryptix.CertiFRI.P3.Digest64) β)
+    (P : α → Cryptix.CertiFRI.Oracle.Log (fun _ : X => Cryptix.CertiFRI.P3.Digest64) →
+      Sigma (fun _ : X => Cryptix.CertiFRI.P3.Digest64) → Prop) :
+    Cryptix.CertiFRI.Oracle.OracleComp.prob (fun al l' =>
         PairResolved P al.1 al.2 l' ∧ ¬ PairLogged P al.1 al.2)
       (resolveWith E₀ post) [] ≤ 1 / (2 : ℝ) ^ 512 := by
   have h := prob_unlogged_pairs_le_inv_card E₀ post P (M := 2 ^ 512)
     (Nat.pow_pos (by norm_num : 0 < 2))
-    (fun _ => CertiFri.P3.card_digest64.ge)
+    (fun _ => Cryptix.CertiFRI.P3.card_digest64.ge)
   rwa [Nat.cast_pow, Nat.cast_ofNat] at h
 
 /-! ## 4. `OuterV7` Acceptance, Discharging `hForge` & Multi-Hop 128-Bit QROM-Q1 Soundness -/
@@ -651,8 +651,8 @@ def V7MultiHopBad {Msg : Type*} {Chal : ℕ → Type*} {X W Y : Type*}
     (r : ℕ) (doomed : ∀ i, Transcript Msg Chal i → Prop)
     (decodeChal : X → Option (Σ i, Transcript Msg Chal i × Msg))
     (extractChal : ∀ i, Y → Chal i)
-    (obs : X → Y → Option CertiFri.P3.Digest64)
-    (targets : Finset CertiFri.P3.Digest64)
+    (obs : X → Y → Option Cryptix.CertiFRI.P3.Digest64)
+    (targets : Finset Cryptix.CertiFRI.P3.Digest64)
     (s : COState (X × W) X Y) : Prop :=
   DbHasFlip r doomed decodeChal extractChal s.2 ∨
   DbHasCollision obs s.2 ∨
@@ -663,7 +663,7 @@ def V7BcsBad {Msg : Type*} {Chal : ℕ → Type*} {X W Y : Type*}
     (r : ℕ) (doomed : ∀ i, Transcript Msg Chal i → Prop)
     (decodeChal : X → Option (Σ i, Transcript Msg Chal i × Msg))
     (extractChal : ∀ i, Y → Chal i)
-    (obs : X → Y → Option CertiFri.P3.Digest64)
+    (obs : X → Y → Option Cryptix.CertiFRI.P3.Digest64)
     (s : COState (X × W) X Y) : Prop :=
   DbHasFlip r doomed decodeChal extractChal s.2 ∨ DbHasCollision obs s.2
 
@@ -676,7 +676,7 @@ theorem discharge_hForge_of_dbSupports
     {r : ℕ} {doomed : ∀ i, Transcript Msg Chal i → Prop}
     {decodeChal : X → Option (Σ i, Transcript Msg Chal i × Msg)}
     {extractChal : ∀ i, Y → Chal i}
-    {obs : X → Y → Option CertiFri.P3.Digest64}
+    {obs : X → Y → Option Cryptix.CertiFRI.P3.Digest64}
     (hnil : doomed 0 .nil)
     (Forge : COState (X × W) X Y → Prop)
     (hAccNotDoomed : ∀ s, Forge s →
@@ -692,7 +692,7 @@ theorem discharge_hForge_of_dbSupports
     exact hnd (doomed_of_dbSupports hno hnil t hir hsup)
 
 /-- **Unconditional `QromBcsLiftingModel Digest64` (`C1 = 16, C2 = 16`)** constructed directly from
-`CertiFri.Qrom.compressed_oracle_bcs_lift` with `hForge` discharged via `discharge_hForge_of_dbSupports`. -/
+`Cryptix.CertiFRI.Qrom.compressed_oracle_bcs_lift` with `hForge` discharged via `discharge_hForge_of_dbSupports`. -/
 noncomputable def v7_compressed_oracle_bcs_model
     {Msg : Type*} {Chal : ℕ → Type*} [∀ i, Fintype (Chal i)]
     {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
@@ -704,9 +704,9 @@ noncomputable def v7_compressed_oracle_bcs_model
     (extractChal : ∀ i, Y → Chal i)
     (hExtract : ∀ i (p : Chal i → Prop) (e : ℝ),
       FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
-    (obs : X → Y → Option CertiFri.P3.Digest64)
-    (hObs : ∀ (x : X) (z : CertiFri.P3.Digest64),
-      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card CertiFri.P3.Digest64 : ℝ)))
+    (obs : X → Y → Option Cryptix.CertiFRI.P3.Digest64)
+    (hObs : ∀ (x : X) (z : Cryptix.CertiFRI.P3.Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Cryptix.CertiFRI.P3.Digest64 : ℝ)))
     {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
     (alg : QQueryAlgorithm (X × W) X Y)
     (hO : ∀ k, alg.oracleU k = compressedOracle V)
@@ -716,7 +716,7 @@ noncomputable def v7_compressed_oracle_bcs_model
       DbHasCollision obs s.2 ∨
       ∃ i, ∃ t : Transcript Msg Chal i, i ≤ r ∧ DbSupports decodeChal extractChal s.2 t ∧
         ¬ doomed i t) :
-    QromBcsLiftingModel CertiFri.P3.Digest64 :=
+    QromBcsLiftingModel Cryptix.CertiFRI.P3.Digest64 :=
   compressed_oracle_bcs_lift hsound hε hε0 decodeChal extractChal hExtract obs hObs hV alg hO
     Q Nv Forge (discharge_hForge_of_dbSupports hnil Forge hAccNotDoomed)
 
@@ -733,9 +733,9 @@ theorem v7_compressed_oracle_bcs_model_constants
     (extractChal : ∀ i, Y → Chal i)
     (hExtract : ∀ i (p : Chal i → Prop) (e : ℝ),
       FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
-    (obs : X → Y → Option CertiFri.P3.Digest64)
-    (hObs : ∀ (x : X) (z : CertiFri.P3.Digest64),
-      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card CertiFri.P3.Digest64 : ℝ)))
+    (obs : X → Y → Option Cryptix.CertiFRI.P3.Digest64)
+    (hObs : ∀ (x : X) (z : Cryptix.CertiFRI.P3.Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Cryptix.CertiFRI.P3.Digest64 : ℝ)))
     {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
     (alg : QQueryAlgorithm (X × W) X Y)
     (hO : ∀ k, alg.oracleU k = compressedOracle V)
@@ -764,10 +764,10 @@ theorem v7_multiHopBad_bound_and_sub_one
     (extractChal : ∀ i, Y → Chal i)
     (hExtract : ∀ i (p : Chal i → Prop) (e : ℝ),
       FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
-    (obs : X → Y → Option CertiFri.P3.Digest64)
-    (hObs : ∀ (x : X) (z : CertiFri.P3.Digest64),
-      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card CertiFri.P3.Digest64 : ℝ)))
-    (targets : Finset CertiFri.P3.Digest64) {m_hops : ℕ}
+    (obs : X → Y → Option Cryptix.CertiFRI.P3.Digest64)
+    (hObs : ∀ (x : X) (z : Cryptix.CertiFRI.P3.Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Cryptix.CertiFRI.P3.Digest64 : ℝ)))
+    (targets : Finset Cryptix.CertiFRI.P3.Digest64) {m_hops : ℕ}
     (htarg : targets.card ≤ m_hops) (hm_cap : m_hops ≤ 2 ^ 250)
     {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
     (alg : QQueryAlgorithm (X × W) X Y)
@@ -786,7 +786,7 @@ theorem v7_multiHopBad_bound_and_sub_one
   have hbcs : measProb (V7BcsBad (W := W) r doomed decodeChal extractChal obs)
       (runAlg alg (Q + Nv)) ≤
       16 * (Q + Nv : ℝ) ^ 2 * ε_rbr +
-      16 * (Q + Nv : ℝ) ^ 3 / (Fintype.card CertiFri.P3.Digest64 : ℝ) :=
+      16 * (Q + Nv : ℝ) ^ 3 / (Fintype.card Cryptix.CertiFRI.P3.Digest64 : ℝ) :=
     compressed_oracle_bcs_lift_bound hsound hε hε0 decodeChal extractChal hExtract obs hObs
       hV alg hO Q Nv _ (fun _ h => h)
   have hhit : measProb (fun s => DbHasTargetHit targets obs s.2) (runAlg alg (Q + Nv)) ≤
@@ -813,9 +813,9 @@ theorem v7_multiHopBad_bound_and_sub_one
         (3 / 8 : ℝ) * ((Q + Nv : ℝ) / 2 ^ 128) ^ 2 := by
       rw [h261, div_pow]; field_simp; ring
     exact h1.trans_eq h2
-  have hCol : 16 * (Q + Nv : ℝ) ^ 3 / (Fintype.card CertiFri.P3.Digest64 : ℝ) ≤
+  have hCol : 16 * (Q + Nv : ℝ) ^ 3 / (Fintype.card Cryptix.CertiFRI.P3.Digest64 : ℝ) ≤
       (1 / 4 : ℝ) * ((Q + Nv : ℝ) / 2 ^ 128) ^ 2 := by
-    rw [CertiFri.P3.card_digest64, Nat.cast_pow, Nat.cast_ofNat]
+    rw [Cryptix.CertiFRI.P3.card_digest64, Nat.cast_pow, Nat.cast_ofNat]
     have h512 : (2 : ℝ) ^ 512 = (2 : ℝ) ^ 256 * ((2 : ℝ) ^ 128) ^ 2 := by
       rw [← pow_mul, ← pow_add]
     have h256_pos : (0 : ℝ) < (2 : ℝ) ^ 256 := by positivity
@@ -872,10 +872,10 @@ theorem v7_multihop_qrom_128_generic
     (extractChal : ∀ i, Y → Chal i)
     (hExtract : ∀ i (p : Chal i → Prop) (e : ℝ),
       FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
-    (obs : X → Y → Option CertiFri.P3.Digest64)
-    (hObs : ∀ (x : X) (z : CertiFri.P3.Digest64),
-      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card CertiFri.P3.Digest64 : ℝ)))
-    (targets : Finset CertiFri.P3.Digest64) {m_hops : ℕ}
+    (obs : X → Y → Option Cryptix.CertiFRI.P3.Digest64)
+    (hObs : ∀ (x : X) (z : Cryptix.CertiFRI.P3.Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Cryptix.CertiFRI.P3.Digest64 : ℝ)))
+    (targets : Finset Cryptix.CertiFRI.P3.Digest64) {m_hops : ℕ}
     (htarg : targets.card ≤ m_hops) (hm_cap : m_hops ≤ 2 ^ 250)
     {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
     (alg : QQueryAlgorithm (X × W) X Y)
@@ -913,10 +913,10 @@ theorem v7_multihop_qrom_128_generic_sub_one
     (extractChal : ∀ i, Y → Chal i)
     (hExtract : ∀ i (p : Chal i → Prop) (e : ℝ),
       FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
-    (obs : X → Y → Option CertiFri.P3.Digest64)
-    (hObs : ∀ (x : X) (z : CertiFri.P3.Digest64),
-      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card CertiFri.P3.Digest64 : ℝ)))
-    (targets : Finset CertiFri.P3.Digest64) {m_hops : ℕ}
+    (obs : X → Y → Option Cryptix.CertiFRI.P3.Digest64)
+    (hObs : ∀ (x : X) (z : Cryptix.CertiFRI.P3.Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Cryptix.CertiFRI.P3.Digest64 : ℝ)))
+    (targets : Finset Cryptix.CertiFRI.P3.Digest64) {m_hops : ℕ}
     (htarg : targets.card ≤ m_hops) (hm_cap : m_hops ≤ 2 ^ 250)
     {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
     (alg : QQueryAlgorithm (X × W) X Y)
@@ -955,10 +955,10 @@ theorem v7_multihop_qrom_128_generic_decay
     (extractChal : ∀ i, Y → Chal i)
     (hExtract : ∀ i (p : Chal i → Prop) (e : ℝ),
       FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
-    (obs : X → Y → Option CertiFri.P3.Digest64)
-    (hObs : ∀ (x : X) (z : CertiFri.P3.Digest64),
-      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card CertiFri.P3.Digest64 : ℝ)))
-    (targets : Finset CertiFri.P3.Digest64) {m_hops : ℕ}
+    (obs : X → Y → Option Cryptix.CertiFRI.P3.Digest64)
+    (hObs : ∀ (x : X) (z : Cryptix.CertiFRI.P3.Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Cryptix.CertiFRI.P3.Digest64 : ℝ)))
+    (targets : Finset Cryptix.CertiFRI.P3.Digest64) {m_hops : ℕ}
     (htarg : targets.card ≤ m_hops) (hm_cap : m_hops ≤ 2 ^ 250)
     {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
     (alg : QQueryAlgorithm (X × W) X Y)
@@ -995,32 +995,32 @@ theorem v7_inner_multihop_qrom_128
     {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
     (hdr : V7Header) (numShards : Nat)
     (houter : OuterV7Accepts hdr numShards) (hlb3 : hdr.params.logBlowup = 3)
-    (sys : System CertiFri.P3.Goldilocks CertiFri.P3.Digest64)
-    (V_var : Variant CertiFri.P3.Goldilocks GoldilocksExt5 CertiFri.P3.Digest64)
+    (sys : System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest64)
+    (V_var : Variant Cryptix.CertiFRI.P3.Goldilocks GoldilocksExt5 Cryptix.CertiFRI.P3.Digest64)
     (B : Bounds) (r : ℕ)
     (hsys_bl : sys.fri.logBlowup = hdr.params.logBlowup)
     (hsys_qn : hdr.params.numQueries ≤ sys.fri.numQueries)
     (hsys_qpow : sys.fri.queryPowBits = hdr.params.queryPowBits)
     (hdeg : sys.maxLogDegree ≤ 25)
-    (hC : 4 * 2 ^ 261 * (10 * (constraintBound sys 5 - 1)) ≤ 3 * CertiFri.P3.Goldilocks.order ^ 5)
-    (hZ : 4 * 2 ^ 261 * (10 * zetaBound sys + cosetBound sys) ≤ 3 * CertiFri.P3.Goldilocks.order ^ 5)
-    (hβ : 4 * 2 ^ 261 * (2 * rowItemBound B) ≤ 3 * CertiFri.P3.Goldilocks.order ^ 5)
-    (hγ : 4 * 2 ^ 261 * (2 * rowItemBound B * lenBound sys B) ≤ 3 * CertiFri.P3.Goldilocks.order ^ 5)
-    (hpin : 4 * 2 ^ 261 * (45 * B.rows) ≤ 3 * CertiFri.P3.Goldilocks.order ^ 5)
+    (hC : 4 * 2 ^ 261 * (10 * (constraintBound sys 5 - 1)) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
+    (hZ : 4 * 2 ^ 261 * (10 * zetaBound sys + cosetBound sys) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
+    (hβ : 4 * 2 ^ 261 * (2 * rowItemBound B) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
+    (hγ : 4 * 2 ^ 261 * (2 * rowItemBound B * lenBound sys B) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
+    (hpin : 4 * 2 ^ 261 * (45 * B.rows) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
     (hfslots : 32 ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots)
     (hcommit : sys.fri.commitPowBits ≤ width) (hquery : sys.fri.queryPowBits ≤ width)
     (hwidth : 32 ≤ width)
     (decodeChal : X → Option (Σ i,
-      Transcript (IMsg CertiFri.P3.Goldilocks GoldilocksExt5 CertiFri.P3.Digest64 Fp5Model)
+      Transcript (IMsg Cryptix.CertiFRI.P3.Goldilocks GoldilocksExt5 Cryptix.CertiFRI.P3.Digest64 Fp5Model)
         (UTensorChal Fp5Model fslots slots width) i ×
-      IMsg CertiFri.P3.Goldilocks GoldilocksExt5 CertiFri.P3.Digest64 Fp5Model))
+      IMsg Cryptix.CertiFRI.P3.Goldilocks GoldilocksExt5 Cryptix.CertiFRI.P3.Digest64 Fp5Model))
     (extractChal : ∀ i, Y → UTensorChal Fp5Model fslots slots width i)
     (hExtract : ∀ i (p : UTensorChal Fp5Model fslots slots width i → Prop) (e : ℝ),
       FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
-    (obs : X → Y → Option CertiFri.P3.Digest64)
-    (hObs : ∀ (x : X) (z : CertiFri.P3.Digest64),
-      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card CertiFri.P3.Digest64 : ℝ)))
-    (targets : Finset CertiFri.P3.Digest64) {m_hops : ℕ}
+    (obs : X → Y → Option Cryptix.CertiFRI.P3.Digest64)
+    (hObs : ∀ (x : X) (z : Cryptix.CertiFRI.P3.Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Cryptix.CertiFRI.P3.Digest64 : ℝ)))
+    (targets : Finset Cryptix.CertiFRI.P3.Digest64) {m_hops : ℕ}
     (htarg : targets.card ≤ m_hops) (hm_cap : m_hops ≤ 2 ^ 250)
     {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
     (alg : QQueryAlgorithm (X × W) X Y)
@@ -1030,7 +1030,7 @@ theorem v7_inner_multihop_qrom_128
     (hForge : ∀ s, Forge s →
       DbHasCollision obs s.2 ∨
       DbHasTargetHit targets obs s.2 ∨
-      ∃ i, ∃ t : Transcript (IMsg CertiFri.P3.Goldilocks GoldilocksExt5 CertiFri.P3.Digest64 Fp5Model)
+      ∃ i, ∃ t : Transcript (IMsg Cryptix.CertiFRI.P3.Goldilocks GoldilocksExt5 Cryptix.CertiFRI.P3.Digest64 Fp5Model)
         (UTensorChal Fp5Model fslots slots width) i,
         i ≤ r ∧ DbSupports decodeChal extractChal s.2 t ∧
         ¬ sdoomedPinnedV7 (fslots := fslots) (slots := slots) (width := width) sys V_var B i t) :
@@ -1048,27 +1048,27 @@ theorem v7_inner_multihop_qrom_128
 theorem v7_ep1_multihop_qrom_128
     {fslots slots width : ℕ}
     {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
-    (sys : System CertiFri.P3.Goldilocks CertiFri.P3.Digest64)
-    (V_var : Variant CertiFri.P3.Goldilocks GoldilocksExt5 CertiFri.P3.Digest64)
+    (sys : System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest64)
+    (V_var : Variant Cryptix.CertiFRI.P3.Goldilocks GoldilocksExt5 Cryptix.CertiFRI.P3.Digest64)
     (B : Bounds) (r : ℕ)
     (hfri : sys.fri = v7Ep1FriParams) (hdeg : sys.maxLogDegree ≤ 23)
-    (hC : 4 * 2 ^ 261 * (14 * (constraintBound sys 5 - 1)) ≤ 3 * CertiFri.P3.Goldilocks.order ^ 5)
-    (hZ : 4 * 2 ^ 261 * (14 * zetaBound sys + cosetBound sys) ≤ 3 * CertiFri.P3.Goldilocks.order ^ 5)
-    (hβ : 4 * 2 ^ 261 * (2 * rowItemBound B) ≤ 3 * CertiFri.P3.Goldilocks.order ^ 5)
-    (hγ : 4 * 2 ^ 261 * (2 * rowItemBound B * lenBound sys B) ≤ 3 * CertiFri.P3.Goldilocks.order ^ 5)
-    (hpin : 4 * 2 ^ 261 * (91 * B.rows) ≤ 3 * CertiFri.P3.Goldilocks.order ^ 5)
+    (hC : 4 * 2 ^ 261 * (14 * (constraintBound sys 5 - 1)) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
+    (hZ : 4 * 2 ^ 261 * (14 * zetaBound sys + cosetBound sys) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
+    (hβ : 4 * 2 ^ 261 * (2 * rowItemBound B) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
+    (hγ : 4 * 2 ^ 261 * (2 * rowItemBound B * lenBound sys B) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
+    (hpin : 4 * 2 ^ 261 * (91 * B.rows) ≤ 3 * Cryptix.CertiFRI.P3.Goldilocks.order ^ 5)
     (hfslots : 32 ≤ fslots) (hslots : 131 ≤ slots) (hwidth : 32 ≤ width)
     (decodeChal : X → Option (Σ i,
-      Transcript (IMsg CertiFri.P3.Goldilocks GoldilocksExt5 CertiFri.P3.Digest64 Fp5Model)
+      Transcript (IMsg Cryptix.CertiFRI.P3.Goldilocks GoldilocksExt5 Cryptix.CertiFRI.P3.Digest64 Fp5Model)
         (fun _ => UTensorAns Fp5Model fslots slots width) i ×
-      IMsg CertiFri.P3.Goldilocks GoldilocksExt5 CertiFri.P3.Digest64 Fp5Model))
+      IMsg Cryptix.CertiFRI.P3.Goldilocks GoldilocksExt5 Cryptix.CertiFRI.P3.Digest64 Fp5Model))
     (extractChal : ∀ _ : ℕ, Y → UTensorAns Fp5Model fslots slots width)
     (hExtract : ∀ i (p : UTensorAns Fp5Model fslots slots width → Prop) (e : ℝ),
       FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
-    (obs : X → Y → Option CertiFri.P3.Digest64)
-    (hObs : ∀ (x : X) (z : CertiFri.P3.Digest64),
-      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card CertiFri.P3.Digest64 : ℝ)))
-    (targets : Finset CertiFri.P3.Digest64) {m_hops : ℕ}
+    (obs : X → Y → Option Cryptix.CertiFRI.P3.Digest64)
+    (hObs : ∀ (x : X) (z : Cryptix.CertiFRI.P3.Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Cryptix.CertiFRI.P3.Digest64 : ℝ)))
+    (targets : Finset Cryptix.CertiFRI.P3.Digest64) {m_hops : ℕ}
     (htarg : targets.card ≤ m_hops) (hm_cap : m_hops ≤ 2 ^ 250)
     {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
     (alg : QQueryAlgorithm (X × W) X Y)
@@ -1078,7 +1078,7 @@ theorem v7_ep1_multihop_qrom_128
     (hForge : ∀ s, Forge s →
       DbHasCollision obs s.2 ∨
       DbHasTargetHit targets obs s.2 ∨
-      ∃ i, ∃ t : Transcript (IMsg CertiFri.P3.Goldilocks GoldilocksExt5 CertiFri.P3.Digest64 Fp5Model)
+      ∃ i, ∃ t : Transcript (IMsg Cryptix.CertiFRI.P3.Goldilocks GoldilocksExt5 Cryptix.CertiFRI.P3.Digest64 Fp5Model)
         (fun _ => UTensorAns Fp5Model fslots slots width) i,
         i ≤ r ∧ DbSupports decodeChal extractChal s.2 t ∧
         ¬ sdoomedPinnedMultiV7Ep1 (fslots := fslots) (slots := slots) (width := width)
@@ -1110,10 +1110,10 @@ theorem v7_adaptive_multihop_qrom_128
     (extractChal : ∀ i, Y → Chal i)
     (hExtract : ∀ i (p : Chal i → Prop) (e : ℝ),
       FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
-    (obs : X → Y → Option CertiFri.P3.Digest64)
-    (hObs : ∀ (x : X) (z : CertiFri.P3.Digest64),
-      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card CertiFri.P3.Digest64 : ℝ)))
-    (targets : Finset CertiFri.P3.Digest64) {m_hops : ℕ}
+    (obs : X → Y → Option Cryptix.CertiFRI.P3.Digest64)
+    (hObs : ∀ (x : X) (z : Cryptix.CertiFRI.P3.Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Cryptix.CertiFRI.P3.Digest64 : ℝ)))
+    (targets : Finset Cryptix.CertiFRI.P3.Digest64) {m_hops : ℕ}
     (htarg : targets.card ≤ m_hops) (hm_cap : m_hops ≤ 2 ^ 250)
     {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
     (alg : QQueryAlgorithm (X × W) X Y)
@@ -1176,10 +1176,10 @@ theorem v7_adaptive_multihop_qrom_128_decay
     (extractChal : ∀ i, Y → Chal i)
     (hExtract : ∀ i (p : Chal i → Prop) (e : ℝ),
       FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
-    (obs : X → Y → Option CertiFri.P3.Digest64)
-    (hObs : ∀ (x : X) (z : CertiFri.P3.Digest64),
-      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card CertiFri.P3.Digest64 : ℝ)))
-    (targets : Finset CertiFri.P3.Digest64) {m_hops : ℕ}
+    (obs : X → Y → Option Cryptix.CertiFRI.P3.Digest64)
+    (hObs : ∀ (x : X) (z : Cryptix.CertiFRI.P3.Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Cryptix.CertiFRI.P3.Digest64 : ℝ)))
+    (targets : Finset Cryptix.CertiFRI.P3.Digest64) {m_hops : ℕ}
     (htarg : targets.card ≤ m_hops) (hm_cap : m_hops ≤ 2 ^ 250)
     {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
     (alg : QQueryAlgorithm (X × W) X Y)
@@ -1237,10 +1237,10 @@ theorem v7_adaptive_multihop_with_unrecorded_post_le
     (extractChal : ∀ i, Y → Chal i)
     (hExtract : ∀ i (p : Chal i → Prop) (e : ℝ),
       FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
-    (obs : X → Y → Option CertiFri.P3.Digest64)
-    (hObs : ∀ (x : X) (z : CertiFri.P3.Digest64),
-      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card CertiFri.P3.Digest64 : ℝ)))
-    (targets : Finset CertiFri.P3.Digest64) {m_hops : ℕ}
+    (obs : X → Y → Option Cryptix.CertiFRI.P3.Digest64)
+    (hObs : ∀ (x : X) (z : Cryptix.CertiFRI.P3.Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card Cryptix.CertiFRI.P3.Digest64 : ℝ)))
+    (targets : Finset Cryptix.CertiFRI.P3.Digest64) {m_hops : ℕ}
     (htarg : targets.card ≤ m_hops) (hm_cap : m_hops ≤ 2 ^ 250)
     {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
     (alg : QQueryAlgorithm (X × W) X Y)
@@ -1261,16 +1261,16 @@ theorem v7_adaptive_multihop_with_unrecorded_post_le
     [DecidablePred (fun st : COState (X × W) X Y =>
       Accepts st ∧ ¬ ∃ t : ExtractedTree Witness,
         extractFromDbGen extractNode childrenOf st.2 (rootOf st) d = some t ∧ t.AllValid ValidW)]
-    (E₀ : CertiFri.Oracle.OracleComp (fun _ : X_post => CertiFri.P3.Digest64) α)
-    (post : α → CertiFri.Oracle.Log (fun _ : X_post => CertiFri.P3.Digest64) →
-      CertiFri.Oracle.OracleComp (fun _ : X_post => CertiFri.P3.Digest64) β)
-    (P : α → CertiFri.Oracle.Log (fun _ : X_post => CertiFri.P3.Digest64) →
-      Sigma (fun _ : X_post => CertiFri.P3.Digest64) → Prop) :
+    (E₀ : Cryptix.CertiFRI.Oracle.OracleComp (fun _ : X_post => Cryptix.CertiFRI.P3.Digest64) α)
+    (post : α → Cryptix.CertiFRI.Oracle.Log (fun _ : X_post => Cryptix.CertiFRI.P3.Digest64) →
+      Cryptix.CertiFRI.Oracle.OracleComp (fun _ : X_post => Cryptix.CertiFRI.P3.Digest64) β)
+    (P : α → Cryptix.CertiFRI.Oracle.Log (fun _ : X_post => Cryptix.CertiFRI.P3.Digest64) →
+      Sigma (fun _ : X_post => Cryptix.CertiFRI.P3.Digest64) → Prop) :
     measProb (fun st : COState (X × W) X Y =>
         Accepts st ∧ ¬ ∃ t : ExtractedTree Witness,
           extractFromDbGen extractNode childrenOf st.2 (rootOf st) d = some t ∧ t.AllValid ValidW)
         (runAlg alg (Q + bq.total)) +
-      CertiFri.Oracle.OracleComp.prob (fun al l' =>
+      Cryptix.CertiFRI.Oracle.OracleComp.prob (fun al l' =>
         PairResolved P al.1 al.2 l' ∧ ¬ PairLogged P al.1 al.2)
         (resolveWith E₀ post) [] ≤
       ((Q + bq.total : ℝ) / 2 ^ 128) ^ 2 + 1 / (2 : ℝ) ^ 512 :=

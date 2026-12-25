@@ -3,15 +3,15 @@ import IxCCAiur.Compression.Oracle.Wb.FixedChildDomainG
 import IxCCAiur.Compression.WireBridge.OuterHopAccept
 import IxCCAiur.Compression.WireBridge.OuterHopWeak
 import IxCCAiur.Compression.WireBridge.OuterHopWireBridge
-import CertiFriProofs.P3.VerifyBytesPinnedWeak
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedWeak
 
 /-! # Oracle-Parametric Outer-Hop Acceptance, Weak Bridge, and Multi-Arity Wire Bridge (`WireBridgeG.OuterHopWeak`)
 
 Lifts every `.v6Batch`-oracle-touching declaration across `WireBridge.OuterHopAccept`,
 `WireBridge.OuterHopWeak`, and `WireBridge.OuterHopWireBridge` from concrete Protocol `v6` keyed
 BLAKE3 to an arbitrary keyed byte oracle `G : CompressWrapPureG.ByteOracleFn`
-(`CertiFri.P3.DomainSep.KeyedInput → CertiFri.P3.Digest`), targeting
-`CertiFri.Stark.Profile.verifyBytesPinnedOfWith qlog G`, `Profile.verifyBytesPinnedWeakOf G`, and
+(`Cryptix.CertiFRI.P3.DomainSep.KeyedInput → Cryptix.CertiFRI.P3.Digest`), targeting
+`Cryptix.CertiFRI.Stark.Profile.verifyBytesPinnedOfWith qlog G`, `Profile.verifyBytesPinnedWeakOf G`, and
 `Profile.verifyBytesPinnedOf G`. Unkeyed outer `blake3HashBytes` and `computeStatementDigest`
 checks remain concrete.
 
@@ -65,7 +65,7 @@ set_option autoImplicit false
 namespace WireBridgeG.OuterHopWeak
 
 open StarkWire CompressWrapPure CompressWrapSpec CompressWrapPureG RecursionEntryPure WireBridge
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Encoding
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Encoding
 open Ix.Cert.MultiStark
 
 open private WireBridge.cw_readBatchProof_bytesOk WireBridge.cw_toPinnedSystem_maxLogDegree
@@ -203,7 +203,7 @@ theorem keyCircuits_of_root_outerG (G : ByteOracleFn)
 structure OuterShardPrePcsQG (G : ByteOracleFn) (qlog : Circuit Goldilocks → Nat)
     (sys : System Goldilocks Digest) (P : Wire.ShardProof)
     (pinsA : Array (Array GoldilocksExt3)) (z0 : GoldilocksExt3)
-    (s : CertiFri.P3.ChallengerState) (shard : Nat) : Prop where
+    (s : Cryptix.CertiFRI.P3.ChallengerState) (shard : Nat) : Prop where
   bufSize : ((AcceptG.challenger3V6BatchOf G).observeAll
     ((AcceptG.challenger3V6BatchOf G).observe s (observeNat shard))
     (secondMessage P)).input.size ≤ 1024 * 2 ^ 64
@@ -222,7 +222,7 @@ structure OuterShardPrePcsQG (G : ByteOracleFn) (qlog : Circuit Goldilocks → N
 (lifts `WireBridge.OuterShardPcsOk`). -/
 def OuterShardPcsOkG (G : ByteOracleFn) (ma : Bool) (sys : System Goldilocks Digest)
     (P : Wire.ShardProof) (pinsA : Array (Array GoldilocksExt3)) (z0 : GoldilocksExt3)
-    (s : CertiFri.P3.ChallengerState) (shard : Nat) : Prop :=
+    (s : Cryptix.CertiFRI.P3.ChallengerState) (shard : Nat) : Prop :=
   (if ma then
       verifyClaimsFromTensorMultiArity (AcceptG.v6InputMmcsOf G) (AcceptG.v6FriMmcsOf G)
         (AcceptG.challenger3V6BatchOf G)
@@ -391,7 +391,7 @@ theorem verifyBytesPinnedOfWith_of_root_outerG (G : ByteOracleFn)
   obtain ⟨hrows, hbud, hlog⟩ := Struct.verifyBatchG_rowChecks G hvb
   obtain ⟨hpairs, -⟩ := Struct.verifyBatchG_messageChecks G hvb
   have hdm := decodeMessages_proofMessagesBytes ha (messagesWireOk_of hrelB.1.2.1 hpairs)
-  have hcl : CertiFri.P3.batchClaims a.batch = cs := by
+  have hcl : Cryptix.CertiFRI.P3.batchClaims a.batch = cs := by
     refine batchClaims_eq hrelB.1.1 hcrel ?_
     rw [← verifyBatchWithFloorG_claims G hvb]
     exact (assertSameClaims_eq_one_iff _ _).mp hsame
@@ -1806,7 +1806,7 @@ theorem verifyBytesPinnedOf_of_outerRecursionEntryG (G : ByteOracleFn)
 
 /-! ## Section 3: Closed Multi-Arity Outer-Hop Wire Bridge (`WireBridge.OuterHopWireBridge`) -/
 
-open CertiFri.Exec.Stark in
+open Cryptix.CertiFRI.Exec.Stark in
 /-- Derive `inputLayoutOk` directly from `OuterShardFactsG G qlog`, generalizing
 `inputLayoutOk_of_shardG` from `shardMirrorShapeOk` (`logFinalPolyLen = 0`, `maxLogArity = 1`) to
 arbitrary `logFinalPolyLen` and `maxLogArity` via `OuterPcsMirrorShape`
@@ -2818,7 +2818,7 @@ private theorem mirrorShardArgsG_keyedDigest (m : SysKey) (mb : StarkWire.BatchP
 
 theorem outerShardPcsOkG_keyedDigest (ma : Bool) (sys : System Goldilocks Digest)
     (P : Wire.ShardProof) (pinsA : Array (Array GoldilocksExt3)) (z0 : GoldilocksExt3)
-    (s : CertiFri.P3.ChallengerState) (shard : Nat) :
+    (s : Cryptix.CertiFRI.P3.ChallengerState) (shard : Nat) :
     OuterShardPcsOkG keyedDigest ma sys P pinsA z0 s shard =
       OuterShardPcsOk ma sys P pinsA z0 s shard := by
   unfold OuterShardPcsOkG OuterShardPcsOk AcceptG.v6InputMmcsOf AcceptG.v6FriMmcsOf
@@ -2835,7 +2835,7 @@ theorem outerBatchPcsOkG_keyedDigest (ma : Bool) (k : Key) (sys : System Goldilo
 theorem outerShardPrePcsQG_keyedDigest_iff (qlog : Circuit Goldilocks → Nat)
     (sys : System Goldilocks Digest) (P : Wire.ShardProof)
     (pinsA : Array (Array GoldilocksExt3)) (z0 : GoldilocksExt3)
-    (s : CertiFri.P3.ChallengerState) (shard : Nat) :
+    (s : Cryptix.CertiFRI.P3.ChallengerState) (shard : Nat) :
     OuterShardPrePcsQG keyedDigest qlog sys P pinsA z0 s shard ↔
       OuterShardPrePcsQ qlog sys P pinsA z0 s shard :=
   ⟨fun f => ⟨f.bufSize, f.shape, f.zeta, f.pinPoint, f.tensorCap⟩,

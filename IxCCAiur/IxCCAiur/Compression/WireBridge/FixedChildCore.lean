@@ -13,7 +13,7 @@ set_option autoImplicit false
 namespace WireBridge.FixedChild
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 abbrev sys (kb : ByteArray) := (readSystem (ofBytes kb.data.toList)).val
 abbrev proof (pb : ByteArray) := (readBatchProof 1 (ofBytes pb.data.toList)).val
@@ -57,7 +57,7 @@ variable {kb cb pb : ByteArray} {k : Key} {a : PinnedBatch} {S : System Goldiloc
 No child-validity or native verifier premise is used. -/
 theorem Run.decoded (r : Run kb cb pb) :
     ∃ a, decodeBatchPinned pb = some a ∧ PinnedBatchRel (proof pb) a ∧
-      Wire.decodeClaims cb = some (CertiFri.P3.batchClaims a.batch) := by
+      Wire.decodeClaims cb = some (Cryptix.CertiFRI.P3.batchClaims a.batch) := by
   have htr : ∀ c, (sys kb).prepCommit = .someCommit c →
       rankedCount (sys kb).prepIndices ≠ 0 := by
     intro c hc

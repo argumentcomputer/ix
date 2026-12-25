@@ -1,5 +1,5 @@
-import CertiFriProofs.Theory.Oracle.Prob
-import CertiFriProofs.Theory.Oracle.Replay
+import CryptixProofs.CertiFRI.Theory.Oracle.Prob
+import CryptixProofs.CertiFRI.Theory.Oracle.Replay
 
 set_option autoImplicit false
 
@@ -8,7 +8,7 @@ set_option autoImplicit false
 A recursive proof system verifies, inside the circuit of a parent proof, the proofs of its
 children. A random-oracle soundness theorem for the verifier does not transfer through such a
 circuit: the verifier queries an oracle, the circuit evaluates a concrete hash function. This file
-sets up the model of `CertiFri.Oracle` in which the root proof is analysed; the children are
+sets up the model of `Cryptix.CertiFRI.Oracle` in which the root proof is analysed; the children are
 covered by the recursive-composition assumption of `Ix.Cert.Aggr.RecursionPcd`.
 
 ## The model
@@ -44,7 +44,7 @@ forces `δ 0 ≥ 1`.
 
 namespace Ix.Cert.Aggr.Recursion
 
-open CertiFri.Oracle CertiFri.Oracle.OracleComp
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
 
 variable {X : Type} {Y : X → Type} [DecidableEq X]
 

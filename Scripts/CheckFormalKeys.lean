@@ -1313,7 +1313,7 @@ def hexOf (b : ByteArray) : String :=
 /-! ### Outer verifying key header -/
 
 /-- What the shrinker digest reads from an outer key (CertiFRI layout `7`, or `6` for a hiding
-key, `CertiFriP3/Wire.lean` `key` / `WireZk.lean` `zkKey`). -/
+key, `Cryptix.CertiFRI.P3/Wire.lean` `key` / `WireZk.lean` `zkKey`). -/
 structure OuterKey where
   zk : Bool
   /-- The seven FRI parameters, then `zk_randomizer_width` and `min_log_degree` (`0, 0` for a

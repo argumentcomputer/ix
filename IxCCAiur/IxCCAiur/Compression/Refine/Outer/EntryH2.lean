@@ -65,7 +65,7 @@ open Ix.Cert.IxVMBridge (Digest8 batchClaimsFp)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStarkRefinement (packDigest8 packDigest8_inj address_blake3Pure_size)
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3.Wire
 open MultiStark (F)
 open MultiStarkSource.Aggregate.Sample (stream_mono)
 
@@ -591,7 +591,7 @@ theorem outerSource_recursionEntry_knownClaims {key : Key} {sys : System Goldilo
 
 section OuterSound
 
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
 open Encoding ByteOracle ByteLink ByteLinkHybrid ByteLinkSoundness GoldilocksExt3
 open IdealCoords TranscriptSim ByteFaithful ChainCoupling UnpinnedWalkSingle ByteLinkPinnedFixed
   ByteLinkUnpinnedFixed VerifyBytesPinnedKeyed VerifyBytesUnpinnedMultiKeyed

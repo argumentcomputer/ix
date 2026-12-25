@@ -17,7 +17,7 @@ Unlike `ep1-pinned-keys`, nothing is derived: the tiling2 terminal keys come out
 generation and are committed, so the key bytes are read from the repository.
 
 For each of the six keys:
-1. `CertiFri.P3.Blake3.hash` of the file equals `entries.<mode>-<profile>.vk_blake3` of the
+1. `Cryptix.CertiFRI.P3.Blake3.hash` of the file equals `entries.<mode>-<profile>.vk_blake3` of the
    manifest;
 2. for the four pinned keys, that digest and the verifier's own `blake3KeyDigest32` equal the Lean
    pin (`pinnedTiling2{,Zk}{Compact,Balanced}VkDigest`);
@@ -59,7 +59,7 @@ set_option autoImplicit false
 
 namespace Scripts.CheckEp1Tiling2PinnedKeys
 
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.ProgramBridge
 open Ix.Cert.MultiStark.OuterCompiled
 
@@ -311,7 +311,7 @@ def checkTarget (opts : CheckOptions) (keysText : String) (m : Manifest) (pm : P
   let vk ← IO.FS.readBinFile (System.FilePath.mk opts.dir / vkFile)
   IO.println s!"{t.mode} {t.profile} {m.hops} lean-tiling2-v1 ({vkFile}, {vk.size} bytes):"
   -- 1. The manifest.
-  let digest := CertiFri.P3.Blake3.hash vk
+  let digest := Cryptix.CertiFRI.P3.Blake3.hash vk
   let manifestOk := digest.toHex == manifestHex
   IO.println s!"  blake3 {digest.toHex}; manifest {manifestHex}: \
     {if manifestOk then "match" else "MISMATCH"}"
@@ -347,7 +347,7 @@ def checkTarget (opts : CheckOptions) (keysText : String) (m : Manifest) (pm : P
     | some (_, file) => do
       let fixed ← IO.FS.readBinFile file
       IO.println s!"  fixed traces {file}: {fixed.size} bytes, blake3 \
-        {(CertiFri.P3.Blake3.hash fixed).toHex}"
+        {(Cryptix.CertiFRI.P3.Blake3.hash fixed).toHex}"
       let ok ← timedStage "key check on the fixed traces" fun _ => fixedBytesCheck t vk fixed
       IO.println s!"  {fixedBytesCheckName t} = {ok}"
       pure (ok, true)
@@ -382,7 +382,7 @@ def run (args : List String) : IO UInt32 := do
     | throw (IO.userError s!"{m.metaFile}: not UTF-8")
   let pm ← IO.ofExcept (parsePinnedMeta metaText)
   -- The metadata the shrinker digests are computed from.
-  let metaHex := (CertiFri.P3.Blake3.hash metaBytes).toHex
+  let metaHex := (Cryptix.CertiFRI.P3.Blake3.hash metaBytes).toHex
   let metaOk := metaHex == m.metaBlake3
   let hopsOk := m.hops == pm.hopPins.length + 1
   IO.println s!"{m.metaFile}: blake3 {metaHex}; manifest {m.metaBlake3}: \

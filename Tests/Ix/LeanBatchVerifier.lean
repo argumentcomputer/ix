@@ -13,7 +13,7 @@ run takes:
   key in the layout of version `6` (no pinning flag);
 * `two_shard`, whose second shard leaves a fixed table inactive, is rejected;
 * the claims the command line serializes (`MultiStark.serializeClaims`) are the bytes the
-  verifier reads (`CertiFri.P3.Wire.decodeClaims`) for every fixture;
+  verifier reads (`Cryptix.CertiFRI.P3.Wire.decodeClaims`) for every fixture;
 * the command line's encoding of a public claim (`Aiur.buildClaim`) is Rust's
   (`Backend::claim`) on a small Aiur program.
 
@@ -53,7 +53,7 @@ def timed (key claims proof : ByteArray) : IO (Bool × Float) := do
 
 /-- The claims re-serialized as the command line serializes them. -/
 def reserialized (claims : ByteArray) : Option ByteArray :=
-  (CertiFri.P3.Wire.decodeClaims claims).map fun cs =>
+  (Cryptix.CertiFRI.P3.Wire.decodeClaims claims).map fun cs =>
     MultiStark.serializeClaims (cs.map fun c => c.map fun g => .ofNat g.toNat)
 
 /-- The public claim Rust's `Backend::claim` builds for `root(3) = 9` of a small Aiur program,
@@ -67,7 +67,7 @@ encoding of Rust's claim `[CALL, index, args…, output…]`, the entry index ta
 `ix verify` takes it from Rust's identity. -/
 def claimEncodingOk : IO Bool := do
   let rust ← IO.FS.readBinFile rustClaimPath
-  let some #[c] := CertiFri.P3.Wire.decodeClaims rust | return false
+  let some #[c] := Cryptix.CertiFRI.P3.Wire.decodeClaims rust | return false
   let some index := c[1]? | return false
   let mine := MultiStark.serializeClaims #[Aiur.buildClaim index.toNat #[.ofNat 3] #[.ofNat 9]]
   return mine == rust

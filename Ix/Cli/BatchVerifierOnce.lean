@@ -4,9 +4,9 @@ import Ix.Cert.MultiStark.ConsumerChecks
 in the data path so agreement needs no wire round-trip hypothesis. -/
 
 namespace Ix.Cert.MultiStark.Pinned
-open CertiFri CertiFri.P3
-open CertiFri.Stark (Profile)
-open CertiFri.P3.Wire (Key decodeKey decodeBatchPinned)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.Stark (Profile)
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey decodeBatchPinned)
 
 private def checkDecodedBatch (key : Key) (claims proof : ByteArray) : Bool :=
   match decodeBatchPinned proof with

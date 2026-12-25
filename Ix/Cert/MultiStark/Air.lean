@@ -1,5 +1,5 @@
 import Ix.Cert.MultiStark.Types
-import CertiFriP3.GoldilocksExt3
+import Cryptix.CertiFRI.P3.GoldilocksExt3
 
 /-! # Out-of-Circuit Multi-STARK Protocol `v6` AIR & LogUp OOD Evaluator (`Ix.Cert.MultiStark.Air`)
 
@@ -15,7 +15,7 @@ and `MultiStark/MultiStark/Modules/StarkVerifier.lean:140-430`) over `EF = Goldi
 
 namespace Ix.Cert.MultiStark
 
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 /-- Repeated squaring: `x ^ (2 ^ k)` in `EF`. -/
 def efPow2 (x : EF) : Nat → EF

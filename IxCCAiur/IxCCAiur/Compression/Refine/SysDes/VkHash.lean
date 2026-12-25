@@ -16,12 +16,12 @@ open IxVM.Refinement.Ingress (vecV loadValue_snoc loadValue_extend)
 /-- The mirror's context words are the verifying-key domain of CertiFRI. -/
 theorem context_cv_verifyingKey :
     CompressWrapSpec.digest32ToCV v6VkCv =
-      Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.verifyingKey.keyWords := by
+      Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.verifyingKey.keyWords := by
   decide +kernel
 
 private theorem context_cv {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (ev : ObsFn W "VkDigest::context_cv" [] h r h' cs) :
-    h' = h ∧ r = vecV (Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.verifyingKey.keyWords) := by
+    h' = h ∧ r = vecV (Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.verifyingKey.keyWords) := by
   obtain ⟨v1, v2, v3, v4, v5, v6, v7, v8, m1, _, m2, _, m3, _, m4, _, m5, _, m6, _,
     m7, _, m8, _, rfl, e1, e2, e3, e4, e5, e6, e7, e8, rfl, _⟩ :=
     MultiStarkSource.Aggregate.Obs.«VkDigest::context_cv».obs ev
@@ -39,7 +39,7 @@ private theorem context_cv {r : SourceValue F} {h h' : Heap F} {cs : List (Call 
 
 private theorem hash_material {bytes : ByteList} {key input r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)} (hn : byteListLen bytes < 2 ^ 64)
-    (hk : loadValue h key = .ok (vecV (Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.verifyingKey.keyWords)))
+    (hk : loadValue h key = .ok (vecV (Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.Blake3Domain.verifyingKey.keyWords)))
     (hs : RepBytes h bytes input)
     (ev : ObsFn W "StarkHash::b3_dk_hash" [key, input] h r h' cs) :
     Heap.Extends h h' ∧ r = StarkHash.cvV (blake3HashBytesWithCv v6VkCv 64 bytes) := by

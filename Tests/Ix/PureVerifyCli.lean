@@ -134,7 +134,7 @@ def verifyEp1Fixtures : IO Unit := do
     throw (IO.userError "pure-verify-cli(ep1): parseAiurV3Transparent accepted trailing byte")
   if (Ix.Cert.MultiStark.Ep1PureVerifier.parseAiurV3Transparent (env.set! 15 2)).isOk then
     throw (IO.userError "pure-verify-cli(ep1): parseAiurV3Transparent accepted mode=2 (ZK) envelope")
-  match CertiFri.P3.Wire.decodeKey vk with
+  match Cryptix.CertiFRI.P3.Wire.decodeKey vk with
   | none => throw (IO.userError "pure-verify-cli(ep1): fast_aiur_v3 VK failed raw decodeKey")
   | some fastKey =>
     let badPadPayload := fastCompactPayload.set! 1 (fastCompactPayload.get! 1 ||| 0x80)
@@ -156,7 +156,7 @@ def verifyEp1Fixtures : IO Unit := do
   let balVkPinned := balVkUnpinned.set! 52 1
   if let .error e := Ix.Cert.MultiStark.StarkKey.validateV6PinnedEp1 balVkPinned then
     throw (IO.userError s!"pure-verify-cli(ep1): validateV6PinnedEp1 rejected valid pinned balanced (L=8) VK: {e}")
-  match CertiFri.P3.Wire.decodeKey balVkPinned with
+  match Cryptix.CertiFRI.P3.Wire.decodeKey balVkPinned with
   | none => throw (IO.userError "pure-verify-cli(ep1): decodeKey failed on pinned balanced VK")
   | some balKey =>
     unless Ix.Cert.MultiStark.PinnedVerifier.keyAdmissionOkRuntime balKey false do
@@ -505,14 +505,14 @@ def run : IO UInt32 := do
     let badWidthSpec : Ix.Cert.MultiStark.OuterCompact.Tiling2ClaimSpec := { shardWidth := 3, requestTemplate := #[#[100, 1, 0]] }
     let badCanonSpec : Ix.Cert.MultiStark.OuterCompact.Tiling2ClaimSpec := {
       shardWidth := 20
-      requestTemplate := #[Array.replicate 20 CertiFri.P3.Goldilocks.order]
+      requestTemplate := #[Array.replicate 20 Cryptix.CertiFRI.P3.Goldilocks.order]
     }
     let badT2PinCases : List Ix.Cert.MultiStark.OuterCompact.OuterHopPin := [
       { vkDigest := ⟨Array.replicate 32 0x11⟩, entryCallChannel := 100, entryFnIndex := 1, tiling2Spec? := some badEmptySpec },
       { vkDigest := ⟨Array.replicate 32 0x11⟩, entryCallChannel := 100, entryFnIndex := 1, tiling2Spec? := some badWidthSpec },
       { vkDigest := ⟨Array.replicate 32 0x11⟩, entryCallChannel := 999, entryFnIndex := 1, tiling2Spec? := some specW12 },
-      { vkDigest := ⟨Array.replicate 32 0x11⟩, entryCallChannel := CertiFri.P3.Goldilocks.order, entryFnIndex := CertiFri.P3.Goldilocks.order, tiling2Spec? := some badCanonSpec },
-      { vkDigest := ⟨Array.replicate 32 0x11⟩, entryCallChannel := CertiFri.P3.Goldilocks.order, entryFnIndex := 0 }
+      { vkDigest := ⟨Array.replicate 32 0x11⟩, entryCallChannel := Cryptix.CertiFRI.P3.Goldilocks.order, entryFnIndex := Cryptix.CertiFRI.P3.Goldilocks.order, tiling2Spec? := some badCanonSpec },
+      { vkDigest := ⟨Array.replicate 32 0x11⟩, entryCallChannel := Cryptix.CertiFRI.P3.Goldilocks.order, entryFnIndex := 0 }
     ]
     for badPin in badT2PinCases do
       if (Ix.Cert.MultiStark.OuterCompact.chainHopStatementsChecked [badPin] innerVk32 stmt32).isSome then
@@ -523,10 +523,10 @@ def run : IO UInt32 := do
     -- Byte-exact Rust <-> Lean `OuterTiling2Key.outerTiling2ShrinkerVkDigest` parity check
     -- against `compute_aiur_shrinker_vk_digest_with_hops` (`aiur_shrinker.rs`) for both
     -- legacy all-wide 4-hop pins and intermediate `LeanTiling2V1` (`W=12` + `W=20` + wide) pins:
-    let mkDigest (b : UInt8) : CertiFri.P3.Digest :=
+    let mkDigest (b : UInt8) : Cryptix.CertiFRI.P3.Digest :=
       let w : UInt32 := b.toUInt32 ||| (b.toUInt32 <<< 8) ||| (b.toUInt32 <<< 16) ||| (b.toUInt32 <<< 24)
       ⟨w, w, w, w, w, w, w, w⟩
-    let parityKey : CertiFri.P3.Wire.Key := {
+    let parityKey : Cryptix.CertiFRI.P3.Wire.Key := {
       vkDigest := mkDigest 0x55
       params := {
         logBlowup := 4, capHeight := 0, logFinalPolyLen := 8, maxLogArity := 3,
@@ -578,7 +578,7 @@ def run : IO UInt32 := do
         #[102, 1, 0, 0, 0, 0, 0, 0]
       ]
     }
-    let parityZkKey : CertiFri.P3.Wire.ZkKey := {
+    let parityZkKey : Cryptix.CertiFRI.P3.Wire.ZkKey := {
       key := parityKey
       randomizerWidth := 1
       minLogDegree := 9
@@ -1284,7 +1284,7 @@ private def m2V14b : StarkKey.SysCircuit :=
 #guard (StarkKey.validateV6 (StarkKey.encodeSingleCircuitV6Vk m2V14b)).isOk == false
 #guard (StarkKey.validateExternalDynamicVkV6 (StarkKey.encodeSingleCircuitV6Vk m2V14b)).isOk == false
 -- Finding 59 V3a: `PinnedVerifier.keyAdmissionOkRuntime` & `Pinned.keyOk` reject rogue `MEMSEG = 16`!
-#guard (match CertiFri.P3.Wire.decodeKey (StarkKey.encodeSingleCircuitV6Vk m2V14b) with
+#guard (match Cryptix.CertiFRI.P3.Wire.decodeKey (StarkKey.encodeSingleCircuitV6Vk m2V14b) with
   | some k => !PinnedVerifier.keyAdmissionOkRuntime k false && !Pinned.keyOk k
   | none => false) == true
 

@@ -1,30 +1,30 @@
 import Aiur.Generic.ObserveG
 import Aiur.Generic.Refinement.ObsG
 import Aiur.Library.U32.Goldilocks
-import CertiFriP3.Digest
-import CertiFriP3.Blake2b
-import CertiFriP3.Goldilocks
-import CertiFriP3.GoldilocksExt5
-import CertiFriP3.V7Transcript
-import CertiFriProofs.P3.V7TranscriptSound
+import Cryptix.CertiFRI.P3.Digest
+import Cryptix.CertiFRI.P3.Blake2b
+import Cryptix.CertiFRI.P3.Goldilocks
+import Cryptix.CertiFRI.P3.GoldilocksExt5
+import Cryptix.CertiFRI.P3.V7Transcript
+import CryptixProofs.CertiFRI.P3.V7TranscriptSound
 import Ix.Cert.V7.Params
 import Ix.Cert.V7.Envelope
 
 /-! # Oracle-Parameterized Pure Mirror of the Protocol `v7` / `v7-zk` Verifier
 
 Instantiates `Aiur.Generic.SourceSemantics.ObsFnG` for Protocol `v7-128` (`F9 00`) and
-`v7-128-zk` (`F9 02`) over RFC 7693 `BLAKE2b-512` (`CertiFri.P3.Digest64`, 15
-`CertiFri.P3.V7.Blake2bDomain` personal tags) and `GoldilocksExt5` (`Fp[X] / (X^5 - 3)`):
+`v7-128-zk` (`F9 02`) over RFC 7693 `BLAKE2b-512` (`Cryptix.CertiFRI.P3.Digest64`, 15
+`Cryptix.CertiFRI.P3.V7.Blake2bDomain` personal tags) and `GoldilocksExt5` (`Fp[X] / (X^5 - 3)`):
 
 1. **Keyed oracle & domain separation:**
-   - `V7KeyedInput := Blake2bDomain × ByteArray`, `Digest64 := CertiFri.P3.Digest64`,
+   - `V7KeyedInput := Blake2bDomain × ByteArray`, `Digest64 := Cryptix.CertiFRI.P3.Digest64`,
      `V7ByteOracleFn := V7KeyedInput → Digest64`, `V7Entry := V7KeyedInput × Digest64`.
    - `blake2b512KeyedDigest : V7ByteOracleFn := fun k => k.1.hashBytes k.2`.
    - Disjointness & injectivity of all 15 `Blake2bDomain` tags via
-     `CertiFri.P3.V7.blake2bDomain_initState_injective`,
+     `Cryptix.CertiFRI.P3.V7.blake2bDomain_initState_injective`,
      `blake2bDomain_personalBytes_injective`, and `v7_absorb_squeeze_domains_disjoint`.
 2. **Pure oracle-parametric transcript, Merkle, FRI, shard, batch, and root verifier mirror:**
-   - `V7ChallengerG` mirroring `CertiFri.P3.V7.V7Challenger` with exact single-block
+   - `V7ChallengerG` mirroring `Cryptix.CertiFRI.P3.V7.V7Challenger` with exact single-block
      (`80 ≤ 128`) counter-mode squeeze and canonical `GoldilocksExt5` sampling.
    - `v7MerkleLeafG` (supporting optional `64 B` `F9 02` ZK salt for `v7ZkMerkleLeaf`) and
      `v7MerkleCompressG` (128-byte single-block 2-to-1 compression).
@@ -54,9 +54,9 @@ namespace Oracle.V7.CompressWrapPureV7G
 
 open Aiur (SourceValue Heap loadValue Value)
 open Aiur.Generic Aiur.Generic.SourceSemantics
-open CertiFri.P3 (Digest64 Goldilocks GoldilocksExt5)
-open CertiFri.P3.Blake2b
-open CertiFri.P3.V7
+open Cryptix.CertiFRI.P3 (Digest64 Goldilocks GoldilocksExt5)
+open Cryptix.CertiFRI.P3.Blake2b
+open Cryptix.CertiFRI.P3.V7
 open Ix.Cert.V7 (ExtDegree V7Params V7Header zkLeafSaltBytes meetsCdhz25Floor validBatchShards)
 
 /-- Goldilocks base field `F`, definitionally equal to `MultiStark.F`. -/
@@ -319,7 +319,7 @@ theorem v7QueryWithLog_tracksV7 (G : V7ByteOracleFn) {k : V7KeyedInput}
     TracksV7Queries G (v7QueryWithLog G k) (G k) :=
   ⟨⟨rfl, traceConsistent_singleton G k⟩, allV7BatchQueries_singleton hk⟩
 
-/-! ## Section 2: Oracle-Parametric `V7ChallengerG` Mirroring `CertiFri.P3.V7.V7Challenger` -/
+/-! ## Section 2: Oracle-Parametric `V7ChallengerG` Mirroring `Cryptix.CertiFRI.P3.V7.V7Challenger` -/
 
 /-- Exact single-block squeeze length theorem inherited from `V7TranscriptSound`. -/
 theorem v7_squeeze_msg_bounds (r : UInt64) (st : Digest64) (ctr : UInt64) :
@@ -1041,21 +1041,21 @@ theorem v7MerkleLeafG_blake2b512 (zk : Bool) (salt payload : ByteArray) :
       else none := rfl
 
 private theorem pushWord64_data_toList (bs : ByteArray) (w : UInt64) :
-    (CertiFri.P3.LittleEndian.pushWord64 bs w).data.toList =
+    (Cryptix.CertiFRI.P3.LittleEndian.pushWord64 bs w).data.toList =
       bs.data.toList ++
         [w.toUInt8, (w >>> 8).toUInt8, (w >>> 16).toUInt8, (w >>> 24).toUInt8,
          (w >>> 32).toUInt8, (w >>> 40).toUInt8, (w >>> 48).toUInt8, (w >>> 56).toUInt8] := by
-  simp [CertiFri.P3.LittleEndian.pushWord64, ByteArray.push, List.append_assoc]
+  simp [Cryptix.CertiFRI.P3.LittleEndian.pushWord64, ByteArray.push, List.append_assoc]
 
 private theorem byteOrZero_pushWord64_lt (bs : ByteArray) (w : UInt64) (i : Nat)
     (hi : i < bs.size) :
-    CertiFri.P3.LittleEndian.byteOrZero (CertiFri.P3.LittleEndian.pushWord64 bs w) i =
-      CertiFri.P3.LittleEndian.byteOrZero bs i := by
-  have hsz : (CertiFri.P3.LittleEndian.pushWord64 bs w).size = bs.size + 8 := by
-    simp [CertiFri.P3.LittleEndian.pushWord64, ByteArray.size_push]
-  have hlt : i < (CertiFri.P3.LittleEndian.pushWord64 bs w).size := by omega
-  simp only [CertiFri.P3.LittleEndian.byteOrZero, hi, hlt, ↓reduceDIte]
-  change (CertiFri.P3.LittleEndian.pushWord64 bs w).data.toList[i]'(by
+    Cryptix.CertiFRI.P3.LittleEndian.byteOrZero (Cryptix.CertiFRI.P3.LittleEndian.pushWord64 bs w) i =
+      Cryptix.CertiFRI.P3.LittleEndian.byteOrZero bs i := by
+  have hsz : (Cryptix.CertiFRI.P3.LittleEndian.pushWord64 bs w).size = bs.size + 8 := by
+    simp [Cryptix.CertiFRI.P3.LittleEndian.pushWord64, ByteArray.size_push]
+  have hlt : i < (Cryptix.CertiFRI.P3.LittleEndian.pushWord64 bs w).size := by omega
+  simp only [Cryptix.CertiFRI.P3.LittleEndian.byteOrZero, hi, hlt, ↓reduceDIte]
+  change (Cryptix.CertiFRI.P3.LittleEndian.pushWord64 bs w).data.toList[i]'(by
       rw [Array.length_toList]; exact hlt) =
     bs.data.toList[i]'(by rw [Array.length_toList]; exact hi)
   have hlen : i < bs.data.toList.length := by rw [Array.length_toList]; exact hi
@@ -1146,26 +1146,26 @@ theorem word64_of_shift_bytes_v7 (w : UInt64) :
     simp [hw]
 
 private theorem word64_pushWord64_at (bs : ByteArray) (w : UInt64) :
-    CertiFri.P3.LittleEndian.word64 (CertiFri.P3.LittleEndian.pushWord64 bs w) bs.size = w := by
+    Cryptix.CertiFRI.P3.LittleEndian.word64 (Cryptix.CertiFRI.P3.LittleEndian.pushWord64 bs w) bs.size = w := by
   have hlist := pushWord64_data_toList bs w
   have hb (k : Nat) (hk : k < 8) :
-      CertiFri.P3.LittleEndian.byteOrZero (CertiFri.P3.LittleEndian.pushWord64 bs w) (bs.size + k) =
+      Cryptix.CertiFRI.P3.LittleEndian.byteOrZero (Cryptix.CertiFRI.P3.LittleEndian.pushWord64 bs w) (bs.size + k) =
         ([w.toUInt8, (w >>> 8).toUInt8, (w >>> 16).toUInt8, (w >>> 24).toUInt8,
           (w >>> 32).toUInt8, (w >>> 40).toUInt8, (w >>> 48).toUInt8, (w >>> 56).toUInt8] :
           List UInt8)[k]'(by simp; omega) := by
-    have hsz : (CertiFri.P3.LittleEndian.pushWord64 bs w).size = bs.size + 8 := by
-      simp [CertiFri.P3.LittleEndian.pushWord64, ByteArray.size_push]
-    have hlt : bs.size + k < (CertiFri.P3.LittleEndian.pushWord64 bs w).size := by omega
-    simp only [CertiFri.P3.LittleEndian.byteOrZero, hlt, ↓reduceDIte]
-    have hget : (CertiFri.P3.LittleEndian.pushWord64 bs w)[bs.size + k]'hlt =
-        (CertiFri.P3.LittleEndian.pushWord64 bs w).data.toList[bs.size + k]'(by
+    have hsz : (Cryptix.CertiFRI.P3.LittleEndian.pushWord64 bs w).size = bs.size + 8 := by
+      simp [Cryptix.CertiFRI.P3.LittleEndian.pushWord64, ByteArray.size_push]
+    have hlt : bs.size + k < (Cryptix.CertiFRI.P3.LittleEndian.pushWord64 bs w).size := by omega
+    simp only [Cryptix.CertiFRI.P3.LittleEndian.byteOrZero, hlt, ↓reduceDIte]
+    have hget : (Cryptix.CertiFRI.P3.LittleEndian.pushWord64 bs w)[bs.size + k]'hlt =
+        (Cryptix.CertiFRI.P3.LittleEndian.pushWord64 bs w).data.toList[bs.size + k]'(by
           rw [Array.length_toList]; exact hlt) := rfl
     rw [hget]
     simp only [hlist]
     have hlen : bs.data.toList.length = bs.size := by rw [Array.length_toList]; rfl
     rw [List.getElem_append_right (by omega)]
     simp [hlen]
-  unfold CertiFri.P3.LittleEndian.word64
+  unfold Cryptix.CertiFRI.P3.LittleEndian.word64
   rw [show bs.size = bs.size + 0 by omega, hb 0 (by decide)]
   simp only [Nat.add_assoc, Nat.zero_add]
   rw [hb 1 (by decide), hb 2 (by decide), hb 3 (by decide), hb 4 (by decide),
@@ -1173,30 +1173,30 @@ private theorem word64_pushWord64_at (bs : ByteArray) (w : UInt64) :
   exact word64_of_shift_bytes_v7 w
 
 private theorem word64_append_left {a b : ByteArray} {i : Nat} (hi : i + 8 ≤ a.size) :
-    CertiFri.P3.LittleEndian.word64 (a ++ b) i = CertiFri.P3.LittleEndian.word64 a i := by
+    Cryptix.CertiFRI.P3.LittleEndian.word64 (a ++ b) i = Cryptix.CertiFRI.P3.LittleEndian.word64 a i := by
   have hbyte (k : Nat) (hk : k < 8) :
-      CertiFri.P3.LittleEndian.byteOrZero (a ++ b) (i + k) = CertiFri.P3.LittleEndian.byteOrZero a (i + k) := by
+      Cryptix.CertiFRI.P3.LittleEndian.byteOrZero (a ++ b) (i + k) = Cryptix.CertiFRI.P3.LittleEndian.byteOrZero a (i + k) := by
     have hlt : i + k < a.size := by omega
     have hlt' : i + k < (a ++ b).size := by rw [ByteArray.size_append]; omega
-    simp only [CertiFri.P3.LittleEndian.byteOrZero, hlt, hlt', ↓reduceDIte, ByteArray.getElem_append_left hlt]
-  unfold CertiFri.P3.LittleEndian.word64
-  have h0 : CertiFri.P3.LittleEndian.byteOrZero (a ++ b) i = CertiFri.P3.LittleEndian.byteOrZero a i := by
+    simp only [Cryptix.CertiFRI.P3.LittleEndian.byteOrZero, hlt, hlt', ↓reduceDIte, ByteArray.getElem_append_left hlt]
+  unfold Cryptix.CertiFRI.P3.LittleEndian.word64
+  have h0 : Cryptix.CertiFRI.P3.LittleEndian.byteOrZero (a ++ b) i = Cryptix.CertiFRI.P3.LittleEndian.byteOrZero a i := by
     simpa using hbyte 0 (by decide)
   rw [h0, hbyte 1 (by decide), hbyte 2 (by decide), hbyte 3 (by decide),
       hbyte 4 (by decide), hbyte 5 (by decide), hbyte 6 (by decide), hbyte 7 (by decide)]
 
 private theorem word64_append_right {a b : ByteArray} {i : Nat} (hi : i + 8 ≤ b.size) :
-    CertiFri.P3.LittleEndian.word64 (a ++ b) (a.size + i) = CertiFri.P3.LittleEndian.word64 b i := by
+    Cryptix.CertiFRI.P3.LittleEndian.word64 (a ++ b) (a.size + i) = Cryptix.CertiFRI.P3.LittleEndian.word64 b i := by
   have hbyte (k : Nat) (hk : k < 8) :
-      CertiFri.P3.LittleEndian.byteOrZero (a ++ b) (a.size + i + k) = CertiFri.P3.LittleEndian.byteOrZero b (i + k) := by
+      Cryptix.CertiFRI.P3.LittleEndian.byteOrZero (a ++ b) (a.size + i + k) = Cryptix.CertiFRI.P3.LittleEndian.byteOrZero b (i + k) := by
     have hlt : i + k < b.size := by omega
     have hlt' : a.size + i + k < (a ++ b).size := by rw [ByteArray.size_append]; omega
-    simp only [CertiFri.P3.LittleEndian.byteOrZero, hlt, hlt', ↓reduceDIte]
+    simp only [Cryptix.CertiFRI.P3.LittleEndian.byteOrZero, hlt, hlt', ↓reduceDIte]
     have hge : a.size ≤ a.size + i + k := by omega
     rw [ByteArray.getElem_append_right hge]
     congr 1; omega
-  unfold CertiFri.P3.LittleEndian.word64
-  have h0 : CertiFri.P3.LittleEndian.byteOrZero (a ++ b) (a.size + i) = CertiFri.P3.LittleEndian.byteOrZero b i := by
+  unfold Cryptix.CertiFRI.P3.LittleEndian.word64
+  have h0 : Cryptix.CertiFRI.P3.LittleEndian.byteOrZero (a ++ b) (a.size + i) = Cryptix.CertiFRI.P3.LittleEndian.byteOrZero b i := by
     simpa using hbyte 0 (by decide)
   rw [h0]
   simp only [Nat.add_assoc] at hbyte ⊢
@@ -1204,20 +1204,20 @@ private theorem word64_append_right {a b : ByteArray} {i : Nat} (hi : i + 8 ≤ 
       hbyte 4 (by decide), hbyte 5 (by decide), hbyte 6 (by decide), hbyte 7 (by decide)]
 
 private theorem digest64_toBytes_word64 (d : Digest64) :
-    CertiFri.P3.LittleEndian.word64 d.toBytes 0 = d.w0 ∧
-    CertiFri.P3.LittleEndian.word64 d.toBytes 8 = d.w1 ∧
-    CertiFri.P3.LittleEndian.word64 d.toBytes 16 = d.w2 ∧
-    CertiFri.P3.LittleEndian.word64 d.toBytes 24 = d.w3 ∧
-    CertiFri.P3.LittleEndian.word64 d.toBytes 32 = d.w4 ∧
-    CertiFri.P3.LittleEndian.word64 d.toBytes 40 = d.w5 ∧
-    CertiFri.P3.LittleEndian.word64 d.toBytes 48 = d.w6 ∧
-    CertiFri.P3.LittleEndian.word64 d.toBytes 56 = d.w7 := by
+    Cryptix.CertiFRI.P3.LittleEndian.word64 d.toBytes 0 = d.w0 ∧
+    Cryptix.CertiFRI.P3.LittleEndian.word64 d.toBytes 8 = d.w1 ∧
+    Cryptix.CertiFRI.P3.LittleEndian.word64 d.toBytes 16 = d.w2 ∧
+    Cryptix.CertiFRI.P3.LittleEndian.word64 d.toBytes 24 = d.w3 ∧
+    Cryptix.CertiFRI.P3.LittleEndian.word64 d.toBytes 32 = d.w4 ∧
+    Cryptix.CertiFRI.P3.LittleEndian.word64 d.toBytes 40 = d.w5 ∧
+    Cryptix.CertiFRI.P3.LittleEndian.word64 d.toBytes 48 = d.w6 ∧
+    Cryptix.CertiFRI.P3.LittleEndian.word64 d.toBytes 56 = d.w7 := by
   have hsz_push (bs : ByteArray) (w : UInt64) :
-      (CertiFri.P3.LittleEndian.pushWord64 bs w).size = bs.size + 8 := by
-    simp [CertiFri.P3.LittleEndian.pushWord64, ByteArray.size_push]
+      (Cryptix.CertiFRI.P3.LittleEndian.pushWord64 bs w).size = bs.size + 8 := by
+    simp [Cryptix.CertiFRI.P3.LittleEndian.pushWord64, ByteArray.size_push]
   have hw_le (bs : ByteArray) (w : UInt64) (k : Nat) (hk : k + 8 ≤ bs.size) :
-      CertiFri.P3.LittleEndian.word64 (CertiFri.P3.LittleEndian.pushWord64 bs w) k = CertiFri.P3.LittleEndian.word64 bs k := by
-    unfold CertiFri.P3.LittleEndian.word64
+      Cryptix.CertiFRI.P3.LittleEndian.word64 (Cryptix.CertiFRI.P3.LittleEndian.pushWord64 bs w) k = Cryptix.CertiFRI.P3.LittleEndian.word64 bs k := by
+    unfold Cryptix.CertiFRI.P3.LittleEndian.word64
     rw [byteOrZero_pushWord64_lt bs w k (by omega),
         byteOrZero_pushWord64_lt bs w (k + 1) (by omega),
         byteOrZero_pushWord64_lt bs w (k + 2) (by omega),
@@ -1230,19 +1230,19 @@ private theorem digest64_toBytes_word64 (d : Digest64) :
   simp only [List.foldl_cons, List.foldl_nil]
   set b0 := ByteArray.emptyWithCapacity 64
   have s0 : b0.size = 0 := rfl
-  set b1 := CertiFri.P3.LittleEndian.pushWord64 b0 d.w0
+  set b1 := Cryptix.CertiFRI.P3.LittleEndian.pushWord64 b0 d.w0
   have s1 : b1.size = 8 := by rw [hsz_push, s0]
-  set b2 := CertiFri.P3.LittleEndian.pushWord64 b1 d.w1
+  set b2 := Cryptix.CertiFRI.P3.LittleEndian.pushWord64 b1 d.w1
   have s2 : b2.size = 16 := by rw [hsz_push, s1]
-  set b3 := CertiFri.P3.LittleEndian.pushWord64 b2 d.w2
+  set b3 := Cryptix.CertiFRI.P3.LittleEndian.pushWord64 b2 d.w2
   have s3 : b3.size = 24 := by rw [hsz_push, s2]
-  set b4 := CertiFri.P3.LittleEndian.pushWord64 b3 d.w3
+  set b4 := Cryptix.CertiFRI.P3.LittleEndian.pushWord64 b3 d.w3
   have s4 : b4.size = 32 := by rw [hsz_push, s3]
-  set b5 := CertiFri.P3.LittleEndian.pushWord64 b4 d.w4
+  set b5 := Cryptix.CertiFRI.P3.LittleEndian.pushWord64 b4 d.w4
   have s5 : b5.size = 40 := by rw [hsz_push, s4]
-  set b6 := CertiFri.P3.LittleEndian.pushWord64 b5 d.w5
+  set b6 := Cryptix.CertiFRI.P3.LittleEndian.pushWord64 b5 d.w5
   have s6 : b6.size = 48 := by rw [hsz_push, s5]
-  set b7 := CertiFri.P3.LittleEndian.pushWord64 b6 d.w6
+  set b7 := Cryptix.CertiFRI.P3.LittleEndian.pushWord64 b6 d.w6
   have s7 : b7.size = 56 := by rw [hsz_push, s6]
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [hw_le b7 _ 0 (by omega), hw_le b6 _ 0 (by omega), hw_le b5 _ 0 (by omega),
@@ -1272,12 +1272,12 @@ theorem bytesBlock_pair_toBytes (left right : Digest64) :
   unfold bytesBlock pair64Block
   simp only [Nat.zero_add]
   have hL (k : Nat) (hk : k + 8 ≤ 64) :
-      CertiFri.P3.LittleEndian.word64 (left.toBytes ++ right.toBytes) k =
-        CertiFri.P3.LittleEndian.word64 left.toBytes k :=
+      Cryptix.CertiFRI.P3.LittleEndian.word64 (left.toBytes ++ right.toBytes) k =
+        Cryptix.CertiFRI.P3.LittleEndian.word64 left.toBytes k :=
     word64_append_left (by omega)
   have hR (k : Nat) (hk : k + 8 ≤ 64) :
-      CertiFri.P3.LittleEndian.word64 (left.toBytes ++ right.toBytes) (64 + k) =
-        CertiFri.P3.LittleEndian.word64 right.toBytes k := by
+      Cryptix.CertiFRI.P3.LittleEndian.word64 (left.toBytes ++ right.toBytes) (64 + k) =
+        Cryptix.CertiFRI.P3.LittleEndian.word64 right.toBytes k := by
     rw [← hlSz]; exact word64_append_right (by omega)
   rw [hL 0 (by decide), hL 8 (by decide), hL 16 (by decide), hL 24 (by decide),
       hL 32 (by decide), hL 40 (by decide), hL 48 (by decide), hL 56 (by decide),

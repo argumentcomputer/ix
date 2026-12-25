@@ -1,9 +1,9 @@
 import Ix.Cert.ProgramBridge.OuterKey
 import Ix.Cert.MultiStark.OuterCompact
 import Ix.Cert.MultiStark.OuterSound
-import CertiFriProofs.P3.VerifyBytesCompactSingleBaseTight
-import CertiFriProofs.P3.CompactSingleLb5
-import CertiFriProofs.P3.KeyChecks
+import CryptixProofs.CertiFRI.P3.VerifyBytesCompactSingleBaseTight
+import CryptixProofs.CertiFRI.P3.CompactSingleLb5
+import CryptixProofs.CertiFRI.P3.KeyChecks
 import MultiStark.StarkShrinkNarrow
 
 set_option autoImplicit false
@@ -41,9 +41,9 @@ hypothesis `hRoot : k.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T]`:
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.Stark.Model
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open Encoding ByteOracle ByteLink ByteLinkHybrid ByteLinkSoundness CertiFri.P3.Wire GoldilocksExt3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Encoding ByteOracle ByteLink ByteLinkHybrid ByteLinkSoundness Cryptix.CertiFRI.P3.Wire GoldilocksExt3
 open IdealCoords TranscriptSim ByteFaithful ChainCoupling UnpinnedWalkSingle ByteLinkPinnedFixed
   ByteLinkUnpinnedFixed VerifyBytesPinnedKeyed VerifyBytesUnpinnedMultiKeyed
   VerifyBytesPinnedNoFixed VerifyBytesUnpinnedBase VerifyBytesCompactSingle TightBound
@@ -444,14 +444,14 @@ theorem balanced_of_plainWitness {F EF D K : Type} [FieldOps F] [FieldOps EF] [T
     {M : StarkModel F EF K} {sys : System F D} {T : FixedTrace F}
     {B : BatchBounds} {pre : BatchPreamble F D} {w : Selection (K := K) sys}
     (h : PlainWitness M sys T B pre w) :
-    CertiFri.Stark.Model.Balanced (batchItemsJ M sys pre w) := by
+    Cryptix.CertiFRI.Stark.Model.Balanced (batchItemsJ M sys pre w) := by
   obtain ⟨-, -, -, S, R, hS, -, -, hRnet, -, hIntBal, -⟩ := h
   set tl := batchItemsJT M sys (keyRecv sys) pre w with htl
   have hperm : (batchItemsJ M sys pre w).Perm (sendersOf tl ++ receiversOf tl) := by
     rw [← map_snd_batchItemsJT (M := M) (sys := sys) (keyRecv sys) pre w]
     have hp := (filter_perm_partition (fun it : Bool × K × List K => it.1) tl).map Prod.snd
     simpa only [List.map_append, sendersOf, receiversOf] using hp
-  unfold CertiFri.Stark.Model.Balanced
+  unfold Cryptix.CertiFRI.Stark.Model.Balanced
   intro p
   rw [((hperm.filter _).map Prod.fst).sum_eq]
   set L := sendersOf tl ++ receiversOf tl

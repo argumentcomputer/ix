@@ -84,9 +84,9 @@ theorem stream_load {h : Heap F} {l : List UInt8} {p x q : SourceValue F} (hs : 
 
 /-! ## Field arithmetic -/
 
-theorem order_eq : CertiFri.P3.Goldilocks.order = 18446744069414584321 := rfl
+theorem order_eq : Cryptix.CertiFRI.P3.Goldilocks.order = 18446744069414584321 := rfl
 
-theorem canon_of_order {n : Nat} (h : n < CertiFri.P3.Goldilocks.order) : Canon n := by
+theorem canon_of_order {n : Nat} (h : n < Cryptix.CertiFRI.P3.Goldilocks.order) : Canon n := by
   rw [order_eq] at h
   exact h
 
@@ -285,7 +285,7 @@ theorem glLtP_one {b0 b1 b2 b3 b4 b5 b6 b7 : UInt8} {r : SourceValue F} {h h' : 
     (ev : ObsFn W "Goldilocks::gl_lt_p"
       [.tuple [byteV b0, byteV b1, byteV b2, byteV b3, byteV b4, byteV b5, byteV b6, byteV b7]]
       h r h' cs) (hr : r = .field 1) :
-    le8 b0 b1 b2 b3 b4 b5 b6 b7 < CertiFri.P3.Goldilocks.order ∧ h' = h := by
+    le8 b0 b1 b2 b3 b4 b5 b6 b7 < Cryptix.CertiFRI.P3.Goldilocks.order ∧ h' = h := by
   rw [← u64v_word64] at ev
   obtain ⟨hv, hh⟩ := MultiStarkSource.Aggregate.Rows.gl_lt_p_spec ev.erase
   rw [hr] at hv

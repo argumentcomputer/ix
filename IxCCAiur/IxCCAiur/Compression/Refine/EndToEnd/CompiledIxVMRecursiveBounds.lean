@@ -93,9 +93,9 @@ set_option maxRecDepth 8192
 namespace Refine.EndToEnd.CompiledIxVMRecursiveQrom
 
 open Aiur Aiur.Generic
-open CertiFri CertiFri.P3 CertiFri.P3.Pruned CertiFri.P3.GoldilocksExt3 CertiFri.Qrom
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.Stark (System BatchBounds BatchPreamble)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Pruned Cryptix.CertiFRI.P3.GoldilocksExt3 Cryptix.CertiFRI.Qrom
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.Stark (System BatchBounds BatchPreamble)
 open Ix.Cert.MultiStark Ix.Cert.MultiStarkRefinement
 open Ix.Cert.ProgramBridge Ix.Cert.IxVMBridge Ix.Cert.Security
 open IxCCAiur.IxVM.CompiledChain
@@ -116,10 +116,10 @@ private theorem lookupRows_lt_of_aiurProfile_rec {key : Wire.Key}
     (hbs : Pinned.pinnedBuild key = some sys)
     {pa : Attempt}
     (hcov : BatchCoveredPinned (sys.withFixedCommit d) (Pinned.aiurProfile key).bounds.toBounds pa) :
-    CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
+    Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
       pa.batch.preamble + 1 < 2 ^ 63 := by
   have hlk := hcov.rows.lookupRows
-  change CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
+  change Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
       pa.batch.preamble ≤ (Pinned.aiurProfile key).bounds.lookupRows at hlk
   rw [Pinned.aiurProfile_bounds hbs] at hlk
   have hlt := lookupRowsBudget_lt sys (Pinned.aiurSizeBounds key)
@@ -150,7 +150,7 @@ structure CompiledTraceHop (c : Circuit G) where
   link : OuterLink recursionSource recursionEntry key c.sys c.T recursionEntryIndex
     (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8]))
   retained : retainedOkB retainedNamesRec link.cert = true
-  plain : CertiFri.Stark.Admissible.constraintsPlainOk c.sys = true
+  plain : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk c.sys = true
 
 /-- Concrete `64.0b` (`BatchLogDegLE 23`) single-verifier failure bound for a shipped
 `compiled-trace-v1` (`Ep1V6OuterRecShape`) outer circuit. -/
@@ -172,7 +172,7 @@ theorem leaf_sound_concrete (V : Type*) [Ix.Kernel.SetTheory V]
     (c : Circuit G) (L : ProgramLink source entry key c.sys c.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : c.sys.FixedOk)
-    (plain : CertiFri.Stark.Admissible.constraintsPlainOk c.sys = true)
+    (plain : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk c.sys = true)
     (shape : IxVm2p23_4096ShShape c.sys c.B)
     (slots : c.sys.fri.numQueries + 1 ≤ G.slots)
     (commit : c.sys.fri.commitPowBits ≤ G.width)
@@ -200,7 +200,7 @@ theorem leaf_sound_concrete (V : Type*) [Ix.Kernel.SetTheory V]
     (compiledIxVMConclusion_of_qrom_shared_fieldBase_withCap V L prog unit fixed plain
       c.trace acc ?_ eq hf)⟩
   have hlk := acc.2.1.rows.lookupRows
-  change CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) c.sys
+  change Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) c.sys
     (B.output (G.keygen.run H) a).batch.preamble ≤ c.B.lookupRows at hlk
   have hitem := shape.hrowItem
   dsimp only [rowItemBound, BatchBounds.toBounds] at hitem
@@ -228,7 +228,7 @@ theorem single_outer_compiledTrace_qrom_concrete (V : Type*) [Ix.Kernel.SetTheor
     (cL : Circuit G) (L : ProgramLink source entry keyL cL.sys cL.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : cL.sys.FixedOk)
-    (plain : CertiFri.Stark.Admissible.constraintsPlainOk cL.sys = true)
+    (plain : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk cL.sys = true)
     (shapeL : IxVm2p23_4096ShShape cL.sys cL.B)
     (slotsL : cL.sys.fri.numQueries + 1 ≤ G.slots)
     (commitL : cL.sys.fri.commitPowBits ≤ G.width)
@@ -260,7 +260,7 @@ theorem single_outer_compiledTrace_qrom_concrete (V : Type*) [Ix.Kernel.SetTheor
     rintro H p ⟨⟨⟨acc, deg⟩, eq⟩, bad⟩
     by_cases hf : cO.field p
     · have mirror := outerMirrorLenientHolds_of_qrom_ep1_fieldBase hop.link hop.retained
-        (CertiFri.Stark.System.admissible_sound hop.shape.hadm).1 hop.plain cO.trace acc hf
+        (Cryptix.CertiFRI.Stark.System.admissible_sound hop.shape.hadm).1 hop.plain cO.trace acc hf
       exact .inr ⟨⟨⟨acc, deg⟩, eq⟩,
         mirror (keyDigest (child.vk (G.keygen.run H))) (rowsDigest (child.rows (G.keygen.run H))) eq,
         bad⟩
@@ -281,7 +281,7 @@ theorem single_outer_compiledTrace_qrom_concrete_sub_one (V : Type*) [Ix.Kernel.
     (cL : Circuit G) (L : ProgramLink source entry keyL cL.sys cL.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : cL.sys.FixedOk)
-    (plain : CertiFri.Stark.Admissible.constraintsPlainOk cL.sys = true)
+    (plain : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk cL.sys = true)
     (shapeL : IxVm2p23_4096ShShape cL.sys cL.B)
     (slotsL : cL.sys.fri.numQueries + 1 ≤ G.slots)
     (commitL : cL.sys.fri.commitPowBits ≤ G.width)
@@ -321,7 +321,7 @@ theorem single_outer_tiling2_one_hop_qrom_concrete (V : Type*) [Ix.Kernel.SetThe
     (cL : Circuit G) (L : ProgramLink source entry keyL cL.sys cL.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : cL.sys.FixedOk)
-    (plain : CertiFri.Stark.Admissible.constraintsPlainOk cL.sys = true)
+    (plain : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk cL.sys = true)
     (shapeL : IxVm2p23_4096ShShape cL.sys cL.B)
     (slotsL : cL.sys.fri.numQueries + 1 ≤ G.slots)
     (commitL : cL.sys.fri.commitPowBits ≤ G.width)
@@ -371,7 +371,7 @@ theorem single_outer_ixvm_qrom_eight_concrete_sub_one (V : Type*) [Ix.Kernel.Set
     (c : Circuit G) (L : ProgramLink source entry key c.sys c.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : c.sys.FixedOk)
-    (plain : CertiFri.Stark.Admissible.constraintsPlainOk c.sys = true)
+    (plain : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk c.sys = true)
     (shape : IxVm2p23_4096ShShape c.sys c.B)
     (slots : c.sys.fri.numQueries + 1 ≤ G.slots)
     (commit : c.sys.fri.commitPowBits ≤ G.width)
@@ -429,7 +429,7 @@ theorem single_outer_ixvm_qrom_eight_cover (V : Type*) [Ix.Kernel.SetTheory V]
     (c : Circuit G) (L : ProgramLink source entry key c.sys c.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : c.sys.FixedOk)
-    (plain : CertiFri.Stark.Admissible.constraintsPlainOk c.sys = true)
+    (plain : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk c.sys = true)
     (shape : IxVm2p23_4096ShShape c.sys c.B)
     (slots : c.sys.fri.numQueries + 1 ≤ G.slots)
     (commit : c.sys.fri.commitPowBits ≤ G.width)
@@ -484,14 +484,14 @@ def Circuit.failFullCap (c : Circuit G) (outer : Bool) (H : G.H) (p : Attempt) :
 
 /-- Full-cap `IxVM` leaf statement (NO `BatchLogDegLE 23` restriction). -/
 def leafFullCap (c : Circuit G) (key : Wire.Key) (entry rowCap : ℕ) (d : Digest8) : Statement G where
-  vk ds := CertiFri.Stark.KeyChecks.keyWith key (c.proj ds)
+  vk ds := Cryptix.CertiFRI.Stark.KeyChecks.keyWith key (c.proj ds)
   accept H p := QromAcceptedBatchSharedWithCap G.steps G.chunks G.rows rowCap G.seed key
     c.sys c.B H (c.proj (G.keygen.run H)) p ∧ Pinned.pinnedBuild key = some c.sys
   rows _ := [claimFp entry d]
 
 /-- Full-cap EP1 outer statement (NO `BatchLogDegLE 23` restriction). -/
 def wrapFullCap (c : Circuit G) (key : Wire.Key) (rows : G.D → Rows) : Statement G where
-  vk ds := CertiFri.Stark.KeyChecks.keyWith key (c.proj ds)
+  vk ds := Cryptix.CertiFRI.Stark.KeyChecks.keyWith key (c.proj ds)
   accept H p := QromAcceptedEp1OuterBatchShared G.steps G.chunks G.rows G.seed
     c.sys c.B H (c.proj (G.keygen.run H)) p ∧ Pinned.pinnedBuild key = some c.sys
   rows := rows
@@ -500,8 +500,8 @@ def wrapFullCap (c : Circuit G) (key : Wire.Key) (rows : G.D → Rows) : Stateme
 theorem Circuit.outer_bound_fullCap (c : Circuit G) (A : Machine G Q)
     (hfri : c.sys.fri = FriParams.compact400KBBalanced)
     (hadm : c.sys.admissible = true)
-    (hpinOk : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 8 c.B c.sys = true)
-    (hmainOk : CertiFri.Stark.Admissible.mainWidthOk c.sys = true)
+    (hpinOk : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 8 c.B c.sys = true)
+    (hmainOk : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk c.sys = true)
     (slots : 59 ≤ G.slots) (fit : c.FitsFullCap Q) :
     A.prob (c.failFullCap true) ≤ c.lossFullCap Q := by
   classical
@@ -522,7 +522,7 @@ theorem leaf_sound_fullCap (V : Type*) [Ix.Kernel.SetTheory V]
     (c : Circuit G) (L : ProgramLink source entry key c.sys c.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : c.sys.FixedOk)
-    (plain : CertiFri.Stark.Admissible.constraintsPlainOk c.sys = true)
+    (plain : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk c.sys = true)
     (hkey : Pinned.keyOk key = true)
     (hsys : key.toPinnedSystem = some c.sys)
     (hbs : Pinned.pinnedBuild key = some c.sys)
@@ -576,13 +576,13 @@ structure FullCapCompiledTraceHop (c : Circuit G) where
   pinned : Pinned.pinnedBuild key = some c.sys
   fri : c.sys.fri = FriParams.compact400KBBalanced
   adm : c.sys.admissible = true
-  pinOk : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 8 c.B c.sys = true
-  mainOk : CertiFri.Stark.Admissible.mainWidthOk c.sys = true
+  pinOk : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 8 c.B c.sys = true
+  mainOk : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk c.sys = true
   slots : 59 ≤ G.slots
   link : OuterLink recursionSource recursionEntry key c.sys c.T recursionEntryIndex
     (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8]))
   retained : retainedOkB retainedNamesRec link.cert = true
-  plain : CertiFri.Stark.Admissible.constraintsPlainOk c.sys = true
+  plain : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk c.sys = true
 
 /-- Exact sub-one threshold for 1-hop full-cap single-outer QROM soundness: at
 `n ≤ 2^61` (`~61.0b`), two full-cap `61.5b` verifier terms sum to at most `7/8`,
@@ -609,7 +609,7 @@ theorem single_outer_compiledTrace_qrom_fullCap (V : Type*) [Ix.Kernel.SetTheory
     (cL : Circuit G) (L : ProgramLink source entry keyL cL.sys cL.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : cL.sys.FixedOk)
-    (plain : CertiFri.Stark.Admissible.constraintsPlainOk cL.sys = true)
+    (plain : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk cL.sys = true)
     (hkeyL : Pinned.keyOk keyL = true)
     (hsysL : keyL.toPinnedSystem = some cL.sys)
     (hbsL : Pinned.pinnedBuild keyL = some cL.sys)
@@ -646,7 +646,7 @@ theorem single_outer_compiledTrace_qrom_fullCap (V : Type*) [Ix.Kernel.SetTheory
     rintro H p ⟨⟨⟨acc, _⟩, eq⟩, bad⟩
     by_cases hf : cO.field p
     · have mirror := outerMirrorLenientHolds_of_qrom_ep1_fieldBase hop.link hop.retained
-        (CertiFri.Stark.System.admissible_sound hop.adm).1 hop.plain cO.trace acc hf
+        (Cryptix.CertiFRI.Stark.System.admissible_sound hop.adm).1 hop.plain cO.trace acc hf
       exact .inr ⟨⟨⟨acc, hop.pinned⟩, eq⟩,
         mirror (keyDigest (child.vk (G.keygen.run H))) (rowsDigest (child.rows (G.keygen.run H))) eq,
         bad⟩
@@ -667,7 +667,7 @@ theorem single_outer_compiledTrace_qrom_fullCap_sub_one (V : Type*) [Ix.Kernel.S
     (cL : Circuit G) (L : ProgramLink source entry keyL cL.sys cL.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : cL.sys.FixedOk)
-    (plain : CertiFri.Stark.Admissible.constraintsPlainOk cL.sys = true)
+    (plain : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk cL.sys = true)
     (hkeyL : Pinned.keyOk keyL = true)
     (hsysL : keyL.toPinnedSystem = some cL.sys)
     (hbsL : Pinned.pinnedBuild keyL = some cL.sys)
@@ -703,8 +703,8 @@ structure FullCapHop (c : Circuit G) where
   pinned : Pinned.pinnedBuild key = some c.sys
   fri : c.sys.fri = FriParams.compact400KBBalanced
   adm : c.sys.admissible = true
-  pinOk : CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 8 c.B c.sys = true
-  mainOk : CertiFri.Stark.Admissible.mainWidthOk c.sys = true
+  pinOk : Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 8 c.B c.sys = true
+  mainOk : Cryptix.CertiFRI.Stark.Admissible.mainWidthOk c.sys = true
   slots : 59 ≤ G.slots
   link : OuterTiling2SingleLink c.sys c.T
   prep : Aiur.Modules.Prepared _root_.MultiStark.StarkShrinkNarrow.recursionProgram
@@ -715,7 +715,7 @@ structure FullCapHop (c : Circuit G) where
   find : prep.find? _root_.MultiStark.StarkShrinkNarrow.recursionEntry = some sel
   name : sel.resolved.name = _root_.MultiStark.StarkShrinkNarrow.recursionEntry
   retained : tiling2RetainedOkB retainedNamesRec link.base = true
-  plain : CertiFri.Stark.Admissible.constraintsPlainOk c.sys = true
+  plain : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk c.sys = true
 
 /-- Full-cap (`61.5b` per verifier) recursive chain (NO `BatchLogDegLE 23`). -/
 inductive FullCapChain (start : Statement G) (budget : ℕ) :
@@ -746,7 +746,7 @@ theorem FullCapChain.sound {start last : Statement G} {budget k : ℕ} {ε b : �
     by_cases hf : c.field p
     · have mirror := outerTiling2SingleNarrowMirrorLenientHolds_of_qrom_ep1_fieldBase
         hop.link hop.prep hop.matchesPrep hop.source hop.find hop.name hop.retained
-        (CertiFri.Stark.System.admissible_sound hop.adm).1 hop.plain c.trace acc hf
+        (Cryptix.CertiFRI.Stark.System.admissible_sound hop.adm).1 hop.plain c.trace acc hf
       obtain ⟨R, hn, ha, hr⟩ := edge (G.keygen.run H)
       exact .inr ⟨⟨⟨acc, hop.pinned⟩, eq⟩, mirror _ _ R hn ha (eq.trans hr), bad⟩
     · exact .inl ⟨acc.1, acc.2.1, hf⟩
@@ -799,7 +799,7 @@ theorem single_outer_ixvm_qrom_fullCap (V : Type*) [Ix.Kernel.SetTheory V]
     (c : Circuit G) (L : ProgramLink source entry key c.sys c.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : c.sys.FixedOk)
-    (plain : CertiFri.Stark.Admissible.constraintsPlainOk c.sys = true)
+    (plain : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk c.sys = true)
     (hkey : Pinned.keyOk key = true)
     (hsys : key.toPinnedSystem = some c.sys)
     (hbs : Pinned.pinnedBuild key = some c.sys)
@@ -822,7 +822,7 @@ theorem single_outer_ixvm_qrom_eight_fullCap (V : Type*) [Ix.Kernel.SetTheory V]
     (c : Circuit G) (L : ProgramLink source entry key c.sys c.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : c.sys.FixedOk)
-    (plain : CertiFri.Stark.Admissible.constraintsPlainOk c.sys = true)
+    (plain : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk c.sys = true)
     (hkey : Pinned.keyOk key = true)
     (hsys : key.toPinnedSystem = some c.sys)
     (hbs : Pinned.pinnedBuild key = some c.sys)
@@ -865,7 +865,7 @@ theorem single_outer_ixvm_qrom_eight_fullCap_sub_one (V : Type*) [Ix.Kernel.SetT
     (c : Circuit G) (L : ProgramLink source entry key c.sys c.T idx args (fun d => List.ofFn d))
     (prog : VerifiedIxVMProgramBoundedArgsWithCap rowCap source entry args L.cert)
     (unit : L.result = .tuple []) (fixed : c.sys.FixedOk)
-    (plain : CertiFri.Stark.Admissible.constraintsPlainOk c.sys = true)
+    (plain : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk c.sys = true)
     (hkey : Pinned.keyOk key = true)
     (hsys : key.toPinnedSystem = some c.sys)
     (hbs : Pinned.pinnedBuild key = some c.sys)

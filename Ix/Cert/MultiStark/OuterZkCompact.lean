@@ -1,5 +1,5 @@
 import Ix.Cert.MultiStark.OuterCompact
-import CertiFriP3.ZkKeyChecks
+import Cryptix.CertiFRI.P3.ZkKeyChecks
 
 /-! # The key check of hiding outer keys (`Ix.Cert.MultiStark.OuterZkCompact`)
 
@@ -16,7 +16,7 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.OuterCompact
 
-open CertiFri CertiFri.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark
 
 /-- The hiding preset of an outer FRI preset. -/
 def outerHidingPreset : String → Option HidingPreset

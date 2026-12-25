@@ -23,7 +23,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 theorem bits_unique : ∀ {ns : List Nat} {a b : List Bool}, LRel BitRel ns a → LRel BitRel ns b →
     a = b
@@ -65,7 +65,7 @@ theorem shardOkPinned_of_verifyShard (ma : Bool) {e : Nat} {m : SysKey} {k : Key
     {H : Stark.ShardHeader Goldilocks Digest} (hH : HeaderRel header H)
     {P : Wire.ShardProof} (hP : ShardRel p P)
     {beta gamma z0 : GoldilocksExt3} (hb : ExtRel lch beta) (hg : ExtRel fch gamma)
-    {s : CertiFri.P3.ChallengerState} (hch : ChallengerRel { input := input, output := .nil } s)
+    {s : Cryptix.CertiFRI.P3.ChallengerState} (hch : ChallengerRel { input := input, output := .nil } s)
     (hsh : shard < 2 ^ 32)
     (hsz : (challenger3V6Batch.observeAll (challenger3V6Batch.observe s (observeNat shard))
       (secondMessage P)).input.size ≤ 1024 * 2 ^ 64)
@@ -81,7 +81,7 @@ theorem shardOkPinned_of_verifyShard (ma : Bool) {e : Nat} {m : SysKey} {k : Key
           (selectActivePrep m.prepIndices p.active).prepIndices j).prepNext
           ((preprocessedRows sys P ((activeIndices P.active).getD j 0)).getD 1 #[]))
     {pinsA : Array (Array GoldilocksExt3)}
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hshape : Stark.shapeOkWith qlog sys P = true)
     (hzeta : zetaOk P
       (mainChallenges challenger3V6Batch (challenger3V6Batch.observe s (observeNat shard)) P).zeta

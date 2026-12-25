@@ -65,7 +65,7 @@ retains the single-claim predicate `(aggrOnlyClaim (readClaims ...).val).ok = 1`
 * **In-circuit oracle instantiation (cryptographic heuristic):** replacing the three in-circuit
   Protocol `v6` oracle gates (`Transcript::ch_sample8`, `Pcs::leaf_hash_at`, `Mmcs::mmcs_compress`)
   of `toOracleGateWorld MultiStarkSource.Aggregate.source` with concrete keyed BLAKE3
-  (`CertiFri.P3.Encoding.keyedDigest`) in the shipped aggregation circuit.
+  (`Cryptix.CertiFRI.P3.Encoding.keyedDigest`) in the shipped aggregation circuit.
 * **AIR-to-`ObsFnV6` extraction contract (`OracleGateExtract`):** in
   `ixAggr_oracleGate_pcd_bits_123_closed` and `ixAggr_oracleGate_pcd_logged_bits_123_closed`, the
   bridge from an accepted `twoKeyGood` base-field witness of `kA^O` to a log-consistent
@@ -160,17 +160,17 @@ open Refine.EndToEnd.OuterRelEp1Claim
   (aggrWeakHvM vmWeakHvM midHopsSetup multiHopAfterTailErr
    OuterRelativizedAfter MultiHopRelativizedAfter)
 open IxCC.AiurBackend.CompiledVerifierIngress (DigestLink)
-open CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.Exec.Stark (FixedTrace SAttemptPruned fixedRootQueries)
-open CertiFri.Stark (Profile System BatchPreamble Preset)
-open CertiFri.P3 (Digest DomainSep Goldilocks GoldilocksExt3)
-open CertiFri.P3.ByteOracle (ByteAns)
-open CertiFri.P3.ByteLink (ComputesByteVerifier)
-open CertiFri.P3.ByteLinkPinnedFixed (keyWith fixedCheckOf)
-open CertiFri.P3.GoldilocksExt3 (starkModel)
-open CertiFri.P3.TranscriptSim (transcriptLoad)
-open CertiFri.P3.VerifyBytesCompactSingle (fixedSingleCheckOf)
-open CertiFri.P3.Wire (Key PinnedBatch decodeKey encodeKey compactSingleOf)
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.Exec.Stark (FixedTrace SAttemptPruned fixedRootQueries)
+open Cryptix.CertiFRI.Stark (Profile System BatchPreamble Preset)
+open Cryptix.CertiFRI.P3 (Digest DomainSep Goldilocks GoldilocksExt3)
+open Cryptix.CertiFRI.P3.ByteOracle (ByteAns)
+open Cryptix.CertiFRI.P3.ByteLink (ComputesByteVerifier)
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed (keyWith fixedCheckOf)
+open Cryptix.CertiFRI.P3.GoldilocksExt3 (starkModel)
+open Cryptix.CertiFRI.P3.TranscriptSim (transcriptLoad)
+open Cryptix.CertiFRI.P3.VerifyBytesCompactSingle (fixedSingleCheckOf)
+open Cryptix.CertiFRI.P3.Wire (Key PinnedBatch decodeKey encodeKey compactSingleOf)
 open Ix.Cert.MultiStark (Fp MAX_BATCH_ROWS)
 open Ix.Cert.MultiStark.OuterCompact (outerProfile outerPreset OuterHopPin)
 open Ix.Cert.MultiStark.Pinned (aiurProfile proofMessagesBytes)
@@ -446,14 +446,14 @@ private theorem oracleGated_simKnowledgeSoundDepAfterLoad
   intro V RS NS
   have hS : (templateSetup sysA TA sysV TV).QueryBound NS :=
     queryBound_pairSetup
-      (CertiFri.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
-      (CertiFri.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
+      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
+      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
   have hSim0 := twoKeyWeakM_simKnowledgeSoundLoad proofMessagesBytes
     hwA hckA hksA hTA hmaA hblA hqnA hqpowA hcpowA hadmA hpinOkA hmainOkA hplainCA s₀
     hwV hckV hksV hTV hmaV hblV hqnV hqpowV hcpowV hadmV hpinOkV hmainOkV hplainCV
   have hSimDep0 := simKnowledgeSoundDepAfterLoad_of_simLoad_const hS
     (B := fun b => (bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1)
-    (fun _ x => CertiFri.P3.TranscriptSim.transcriptLoad_le _ _ x)
+    (fun _ x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le _ _ x)
     (hSim0.gate (aggrEntryGate kA kV idxA))
   intro A' adv' Q' W' hQ' root' hW'
   refine (prob_mono_of_outcome
@@ -512,7 +512,7 @@ theorem ixAggr_oracleGate_pcd_bits_123_closed
     (Leaf := fun _ => IsVmNode kA kV)
     (Holds := fun _ => LeafHolds kV (sysV.withFixedCommit default) TV)
     (Witnessed := OracleGatedInnerWitnessed aggrRepIface kA kV idxA)
-    (M := 2 ^ 256) (by positivity) (fun _ => CertiFri.P3.card_digest.ge)
+    (M := 2 ^ 256) (by positivity) (fun _ => Cryptix.CertiFRI.P3.card_digest.ge)
     hRel hSimDep hAcc TreeFails d
     (fun k l n₀ hall hleaf hinner _ => by
       have hp : pruneLeaves (IsVmNode kA kV) (RS k).children = (RS k).children :=
@@ -1101,7 +1101,7 @@ theorem outer_relativizedAfter_extract_fixed_ixvm_aggr_of_oracleGate.{u}
       (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8])))
     (hret : retainedOkB retainedNamesRec LO.cert = true)
     (hsysO : keyO.toSystem = some sysO) (hckO : keyO.check = true) (hwO : keyO.wireOk = true)
-    (hrootO : keyO.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sysO TO])
+    (hrootO : keyO.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sysO TO])
     (hkcO : Pf.keyChecksOneShardImported pre (encodeKey keyO) TO false true = true)
     {progA : Aiur.Modules.Program Fp} (preparedA : Aiur.Modules.Prepared progA)
     {s : Aiur.Generic.Source Fp} (hsrc : preparedA.environment.source = s)
@@ -1123,7 +1123,7 @@ theorem outer_relativizedAfter_extract_fixed_ixvm_aggr_of_oracleGate.{u}
       ¬ InnerFails chI n₀ d l)
     (s₀ : Digest) :
     let NTO := fixedRootQueries GoldilocksExt3.starkModel sysO TO
-    let NO := CertiFri.P3.ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards
+    let NO := Cryptix.CertiFRI.P3.ByteQueries.byteBatchQueries sysO.fri.numQueries Pf.bounds.shards
     let preambleOf : ByteArray × ByteArray → BatchPreamble Goldilocks Digest :=
       fun cp => (compactSingleOf (keyWith keyO default).compactShape cp.1 cp.2).preamble
     let setupI := twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV
@@ -1423,11 +1423,11 @@ theorem not_relativizedAfter_of_unlogged_child_query
       (c.1 = setupVkA kA k ∧
         x ∈ pinnedBatchCheckWeakQueries (aiurProfile kA) (keyWith kA k.1)
           ((sysA.withFixedCommit default).withFixedCommit k.1) G
-          (CertiFri.P3.ByteLinkPinned.pinnedBatchOf c.2.2)) ∨
+          (Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf c.2.2)) ∨
       (IsVmNode kA kV c ∧ c.1 = setupVkV kV k ∧
         x ∈ pinnedBatchCheckWeakQueries (aiurProfile kV) (keyWith kV k.2)
           ((sysV.withFixedCommit default).withFixedCommit k.2) G
-          (CertiFri.P3.ByteLinkPinned.pinnedBatchOf c.2.2))) :
+          (Cryptix.CertiFRI.P3.ByteLinkPinned.pinnedBatchOf c.2.2))) :
     ¬ RelativizedAfter (templateSetup sysA TA sysV TV)
       fun k' => twoKeyEntryRecSystemWeakM (aiurProfile kA) (aiurProfile kV) kA kV
         proofMessagesBytes (sysA.withFixedCommit default) (sysV.withFixedCommit default)

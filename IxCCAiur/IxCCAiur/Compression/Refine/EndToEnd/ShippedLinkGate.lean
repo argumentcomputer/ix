@@ -138,7 +138,7 @@ authenticated against. -/
 def checks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.TypedLinked)
     {id : String → Except String Nat}
     (pc : Ix.Cert.ProgramBridge.CompiledCertOfPerChip l.prepared.environment.source l.entry id)
-    (ex : Aiur.Execution.Export Ix.Cert.MultiStark.Fp) (key : CertiFri.P3.Wire.Key)
+    (ex : Aiur.Execution.Export Ix.Cert.MultiStark.Fp) (key : Cryptix.CertiFRI.P3.Wire.Key)
     (pins : Pins) : List (String × Bool) :=
   let pin := pins.pin
   -- The certified bindings allowlist, as the driver loads and checks it.
@@ -159,7 +159,7 @@ def checks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.Ty
   let ptrSlope := CertifiedBuild.activePtrEqSlope fir cert l.resolvedSched plan
   let ptrSlack := CertifiedBuild.activePtrEqSlack fir cert l.resolvedSched plan
   -- The key and the fixed source of the per-chip build.
-  let vkBytes := CertiFri.P3.Wire.encodeKey key
+  let vkBytes := Cryptix.CertiFRI.P3.Wire.encodeKey key
   let bc := Ix.Cert.ProgramBridge.certBytecodeOf pc.cert ex
   let fixedSrc := Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val bc
   let pkgHex := (IxCC.Ixon.Address.blake3Pure pins.packageBytes).toHex
@@ -207,8 +207,8 @@ def checks (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.Ty
       keysPinHex == some (IxCC.Ixon.Address.blake3Pure pins.pinText.toUTF8).toHex),
     ("hsys: toPinnedSystem", sys?.isSome),
     ("hdec: decodeKey (encodeKey key) re-encodes to the same bytes",
-      match CertiFri.P3.Wire.decodeKey vkBytes with
-      | some k => (CertiFri.P3.Wire.encodeKey k).data == vkBytes.data
+      match Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes with
+      | some k => (Cryptix.CertiFRI.P3.Wire.encodeKey k).data == vkBytes.data
       | none => false),
     ("hkey: Pinned.keyOk", Ix.Cert.MultiStark.Pinned.keyOk key),
     ("hbase: Pinned.keyedBaseOk", Ix.Cert.MultiStark.Pinned.keyedBaseOk key),
@@ -242,7 +242,7 @@ def allHold (cs : List (String × Bool)) : Bool := cs.all (·.2)
 def ok (ci : Driver.CertifiedFrontInputs) (fr : Driver.Front) (l : Driver.TypedLinked)
     {id : String → Except String Nat}
     (pc : Ix.Cert.ProgramBridge.CompiledCertOfPerChip l.prepared.environment.source l.entry id)
-    (ex : Aiur.Execution.Export Ix.Cert.MultiStark.Fp) (key : CertiFri.P3.Wire.Key)
+    (ex : Aiur.Execution.Export Ix.Cert.MultiStark.Fp) (key : Cryptix.CertiFRI.P3.Wire.Key)
     (pins : Pins) : Bool :=
   allHold (checks ci fr l pc ex key pins)
 

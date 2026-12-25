@@ -26,7 +26,7 @@ This runner derives the key in Lean and evaluates the Boolean hypotheses that
 * `pinnedBounds`: `outerBoundsOkB` and the two-adicity bound at the pinned system (the hypotheses
   of `OuterLink.transport`);
 * `wire`: `keyP.wireOk && keyP.check` (so that `decodeKey (encodeKey keyP) = some keyP`,
-  `CertiFriProofs.P3.WireRoundTrip.decodeKey_encodeKey`);
+  `CryptixProofs.CertiFRI.P3.WireRoundTrip.decodeKey_encodeKey`);
 * `keyChecksPinnedImported`: the key check of
   `Ix.Cert.ProgramBridge.outerVerify_pinned_source_sound_bits_124` at the preset `.ultraZk`
   (`compact`), field balance, plain constraints, for the one-shard pinned profile whose row
@@ -56,8 +56,8 @@ It must run compiled: `lake exe wide-hop-pins` (the `lean_exe «wide-hop-pins»`
 -/
 
 open Aiur Aiur.Execution Aiur.Optimized Aiur.MultiStarkSpec Aiur.MultiStarkBridge
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
-open CertiFri.Stark (System Profile Preset)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
+open Cryptix.CertiFRI.Stark (System Profile Preset)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.FormalKey
 open Ix.Cert.IxVMBridge (callableIndexFast)
@@ -111,7 +111,7 @@ def describeKey (k : Key) : String :=
   s!"stage1Pinning={k.params.stage1Pinning} logBlowup={k.params.logBlowup} \
     numQueries={k.params.numQueries} circuits={k.circuits.size} \
     fixed={k.preprocessedCommit.isSome} \
-    vkDigest={hexBytes ⟨(CertiFri.P3.Wire.encDigest k.vkDigest).toArray⟩}"
+    vkDigest={hexBytes ⟨(Cryptix.CertiFRI.P3.Wire.encDigest k.vkDigest).toArray⟩}"
 
 /-- **A variant of the pinned outer key derivation**, for diagnosing a digest mismatch: the
 plan's function circuits, the fixed tables (padded to the outer profile's least trace height
@@ -168,7 +168,7 @@ def run (metaFile : String) (vkFile? : Option String) : IO UInt32 := do
   let keyU ← IO.ofExcept (← IO.lazyPure fun _ => outerKeyOfCertOf fri built.2 ex entryIdx)
   let keyP : Key := { keyU with params := { keyU.params with stage1Pinning := true } }
   let vkBytes := encodeKey keyP
-  let derived := hexBytes (CertiFri.P3.blake3 vkBytes)
+  let derived := hexBytes (Cryptix.CertiFRI.P3.blake3 vkBytes)
   let digestMatch := derived == pin.vkDigest
   IO.println s!"outerKeyOfCertOf (compact): {(← IO.monoMsNow) - t1} ms; \
     key bytes={vkBytes.size} circuits={keyP.circuits.size}"
@@ -182,8 +182,8 @@ def run (metaFile : String) (vkFile? : Option String) : IO UInt32 := do
         let tc ← IO.monoMsNow
         match ← IO.lazyPure fun _ => candidateKey fri bc idOf built.2.plan pad segmented with
         | .ok k =>
-          let dPinned := hexBytes (CertiFri.P3.blake3 (encodeKey k))
-          let dUnpinned := hexBytes (CertiFri.P3.blake3 (encodeKey (unpinKey k)))
+          let dPinned := hexBytes (Cryptix.CertiFRI.P3.blake3 (encodeKey k))
+          let dUnpinned := hexBytes (Cryptix.CertiFRI.P3.blake3 (encodeKey (unpinKey k)))
           IO.println s!"candidate pad={pad} segmented={segmented}: \
             match={dPinned == pin.vkDigest || dUnpinned == pin.vkDigest} \
             blake3={dPinned} blake3_flag_cleared={dUnpinned} {describeKey k} \
@@ -193,7 +193,7 @@ def run (metaFile : String) (vkFile? : Option String) : IO UInt32 := do
   let mut vkFileOk := true
   if let some vkFile := vkFile? then
     let fileBytes ← IO.FS.readBinFile vkFile
-    let fileDigest := hexBytes (CertiFri.P3.blake3 fileBytes)
+    let fileDigest := hexBytes (Cryptix.CertiFRI.P3.blake3 fileBytes)
     vkFileOk := fileBytes.data == vkBytes.data && fileDigest == pin.vkDigest
     IO.println s!"vk_file={vkFileOk} {vkFile}: bytes={fileBytes.size} blake3={fileDigest} \
       equals_lean_key_bytes={fileBytes.data == vkBytes.data}"
@@ -227,8 +227,8 @@ def run (metaFile : String) (vkFile? : Option String) : IO UInt32 := do
   let t4 ← IO.monoMsNow
   let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sysU (outerTables fri bc)
   let Pf := pinnedCompactProfile rows lookupRows
-  let sysOk := CertiFri.Stark.KeyChecks.pinnedSysOk Pf .ultraZk sysP false true
-  let gateOk := CertiFri.Stark.KeyChecks.pinnedGateOk Pf sysP
+  let sysOk := Cryptix.CertiFRI.Stark.KeyChecks.pinnedSysOk Pf .ultraZk sysP false true
+  let gateOk := Cryptix.CertiFRI.Stark.KeyChecks.pinnedGateOk Pf sysP
   IO.println s!"pinnedSysOk={sysOk} pinnedGateOk={gateOk} rows={rows} lookupRows={lookupRows}"
   out.flush
   let keyOk := Pf.keyChecksPinnedImported .ultraZk vkBytes T false true

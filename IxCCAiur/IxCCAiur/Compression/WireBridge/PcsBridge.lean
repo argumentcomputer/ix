@@ -44,14 +44,14 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-- The opening claims of a shard. -/
 abbrev PcsClaims := Array (CommitmentOpening GoldilocksExt3 Digest)
 
 /-- The opening proof of a shard as `decodeBatchPinned` reads it. -/
 abbrev PcsProof :=
-  CertiFri.FriProof Goldilocks GoldilocksExt3 Digest (PrunedPaths Digest) (PrunedPaths Digest)
+  Cryptix.CertiFRI.FriProof Goldilocks GoldilocksExt3 Digest (PrunedPaths Digest) (PrunedPaths Digest)
 
 /-! ## The arity -/
 
@@ -77,7 +77,7 @@ theorem multiArity_eq_false {m : SysKey} {k : Key} (hrel : SysKeyRel m k)
 /-! ## The decomposition -/
 
 /-- The challenges of CertiFRI's PCS run from the state `s`. -/
-def pcsChallenges (s : CertiFri.P3.ChallengerState) (params : FriParams) (claims : PcsClaims)
+def pcsChallenges (s : Cryptix.CertiFRI.P3.ChallengerState) (params : FriParams) (claims : PcsClaims)
     (proof : PcsProof) : TensorChallenges GoldilocksExt3 :=
   transcriptFromTensor challenger3V6Batch s params (claimShape claims) (claimValues claims) proof
 
@@ -92,7 +92,7 @@ def pcsResults (params : FriParams) (claims : PcsClaims) (proof : PcsProof)
       (claimPoints claims) (claimValues claims) proof ch t.val (ch.indices.getD t.val 0)
 
 /-- The challenger draws `count` indices, each below `2 ^ bits`. -/
-theorem sampleIndices_v6 (bits : Nat) : ∀ (count : Nat) (st : CertiFri.P3.ChallengerState),
+theorem sampleIndices_v6 (bits : Nat) : ∀ (count : Nat) (st : Cryptix.CertiFRI.P3.ChallengerState),
     (challenger3V6Batch.sampleIndices bits count st).length = count ∧
       ∀ x ∈ challenger3V6Batch.sampleIndices bits count st, x < 2 ^ bits
   | 0, _ => ⟨rfl, fun _ h => by cases h⟩
@@ -110,7 +110,7 @@ theorem getD_toArray_mem {l : List Nat} {t : Nat} (ht : t < l.length) :
   simp [List.getElem_mem]
 
 /-- **The query indices of `pcsChallenges`**: one per query, each in the first domain. -/
-theorem pcsChallenges_indices (s : CertiFri.P3.ChallengerState) (params : FriParams)
+theorem pcsChallenges_indices (s : Cryptix.CertiFRI.P3.ChallengerState) (params : FriParams)
     (claims : PcsClaims) (proof : PcsProof) :
     (pcsChallenges s params claims proof).indices.size = params.numQueries ∧
       ∀ t, t < params.numQueries → (pcsChallenges s params claims proof).indices.getD t 0 <
@@ -127,7 +127,7 @@ theorem pcsChallenges_indices (s : CertiFri.P3.ChallengerState) (params : FriPar
 /-- **The checks of `verifyWithTensor`** at the challenges of `pcsChallenges`, other than the
 count and the range of the query indices (`pcsChallenges_indices`): the proof-of-work checks, the
 input commitments, every query's own checks and the commit-phase commitments. -/
-structure PcsRun (s : CertiFri.P3.ChallengerState) (params : FriParams) (claims : PcsClaims)
+structure PcsRun (s : Cryptix.CertiFRI.P3.ChallengerState) (params : FriParams) (claims : PcsClaims)
     (proof : PcsProof) : Prop where
   powOk : (pcsChallenges s params claims proof).powOk = true
   input : inputChecks v6InputMmcs params (claimShape claims) (claims.map (·.commitment))
@@ -141,7 +141,7 @@ structure PcsRun (s : CertiFri.P3.ChallengerState) (params : FriParams) (claims 
     ((pcsResults params claims proof (pcsChallenges s params claims proof)).map (·.rows)) = true
 
 /-- **`verifyClaimsFromTensor`, conjunct by conjunct.** -/
-theorem verifyClaimsFromTensor_of_parts {s : CertiFri.P3.ChallengerState} {params : FriParams}
+theorem verifyClaimsFromTensor_of_parts {s : Cryptix.CertiFRI.P3.ChallengerState} {params : FriParams}
     {claims : PcsClaims} {proof : PcsProof} (hw : widthsUniform claims = true)
     (hs : Fri.shapeOk (F := Goldilocks) params (claimShape claims) (claims.map (·.commitment))
       (claimPoints claims) (claimValues claims) proof = true)
@@ -548,7 +548,7 @@ theorem pcs_of_checks {m : SysKey} {k : Key} {sys : System Goldilocks Digest}
     {header : StarkWire.ShardHeader} {shard : Nat} {p : StarkWire.ShardProof} {input : ByteList}
     {lch fch z0m : ExtGl} {pins : ExtGlListList}
     (hok : (verifyShardWithFloor 1 m header shard p input lch fch z0m pins).ok = 1)
-    {P : Wire.ShardProof} (hP : ShardRel p P) {s : CertiFri.P3.ChallengerState}
+    {P : Wire.ShardProof} (hP : ShardRel p P) {s : Cryptix.CertiFRI.P3.ChallengerState}
     {claims : PcsClaims} {wS1 wS2 wQ wP : NatList}
     (hshape : mirrorShapeOk wS1 wS2 wQ wP p.logDegrees m.params.logBlowup m.params.logFinalPolyLen
       m.params.maxLogArity p.openingProof = true)
@@ -584,10 +584,10 @@ def shardMirrorShapeOk (m : SysKey) (p : StarkWire.ShardProof) : Bool :=
 /-- What one shard needs beyond the mirror's acceptance, with the PCS check replaced: the
 conjuncts of `ShardObligations` other than `pcs`, the runnable checks `shardMirrorShapeOk` (on the
 mirror's shard) and `claimsShapeOk` (on CertiFRI's claims), and `PcsRun`. -/
-structure ShardChecksQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+structure ShardChecksQ (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (m : SysKey) (sys : System Goldilocks Digest) (p : StarkWire.ShardProof)
     (P : Wire.ShardProof) (pinsA : Array (Array GoldilocksExt3)) (z0 : GoldilocksExt3)
-    (s : CertiFri.P3.ChallengerState) (shard : Nat) : Prop where
+    (s : Cryptix.CertiFRI.P3.ChallengerState) (shard : Nat) : Prop where
   bufSize : (challenger3V6Batch.observeAll (challenger3V6Batch.observe s (observeNat shard))
     (secondMessage P)).input.size ≤ 1024 * 2 ^ 64
   prep : PrepAligned m sys p P
@@ -611,7 +611,7 @@ structure ShardChecksQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
 
 /-- What the batch needs beyond the mirror's acceptance: as `BatchObligations`, with
 `ShardChecks` for every shard. -/
-structure BatchChecksQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+structure BatchChecksQ (qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat)
     (k : Key) (m : SysKey) (sys : System Goldilocks Digest)
     (mb : StarkWire.BatchProof) (a : PinnedBatch) : Prop where
   firstSize : (challenger3V6Batch.observeAll (v6BatchInit k)
@@ -633,7 +633,7 @@ abbrev ShardChecks := ShardChecksQ Stark.quotientLog
 abbrev BatchChecks := BatchChecksQ Stark.quotientLog
 
 /-- `BatchChecks` give `BatchObligations` for a batch the root verifier accepts. -/
-theorem batchObligations_of_checks {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+theorem batchObligations_of_checks {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
     (hacc : verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
@@ -699,7 +699,7 @@ theorem verifyBatchBytesPinned_of_checks
 
 
 /-- `verifyBatchBytesPinned_of_checks` for `Pinned.verifyBatchBytesPinnedQ qlog`. -/
-theorem verifyBatchBytesPinnedQ_of_checks {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+theorem verifyBatchBytesPinnedQ_of_checks {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
     (hacc : verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)

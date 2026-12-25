@@ -1,6 +1,6 @@
 import Ix.Cert.ProgramBridge.MultiStarkKeys
 import Ix.Cert.MultiStark.OuterCompact
-import CertiFri.MultiArityFast
+import Cryptix.CertiFRI.MultiArityFast
 
 set_option autoImplicit false
 
@@ -34,7 +34,7 @@ namespace Ix.Cert.ProgramBridge
 open Aiur Aiur.Execution Aiur.Optimized Aiur.MultiStarkSpec Aiur.MultiStarkBridge
 open Aiur.Tiling.Bridge (checkChipEnables)
 open Aiur.Tiling.Grouped (allChips circuitNames)
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.FormalKey
 

@@ -2,7 +2,7 @@ import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrExecution
 import IxCCAiur.Compression.Refine.Aggr.FixedTraversal
 import IxCCAiur.Compression.Refine.Aggr.Weak
 import IxCCAiur.Compression.WireBridge.ChildWeak
-import CertiFriProofs.P3.VerifyBytesPinnedWeakExtract
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedWeakExtract
 
 /-! # Aggregation observations from the deployed weak pinned verifier
 
@@ -26,14 +26,14 @@ namespace Refine.EndToEnd.CompiledIxVMAggrExecutionWeak
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark.FixedIxvmKey (FlatIxvmTables)
-open CertiFri CertiFri.P3 CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.Exec CertiFri.Exec.Stark CertiFri.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed
-open CertiFri.P3.VerifyBytesPinnedWeak
-open CertiFri.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes)
-open CertiFri.P3.VerifyBytesPinnedExtractSim (LogInvalidAcceptedWith)
-open CertiFri.P3.Wire (Key decodeKey encodeKey encodeKey_of_decodeKey PinnedBatch)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedWeak
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes)
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedExtractSim (LogInvalidAcceptedWith)
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey encodeKey_of_decodeKey PinnedBatch)
 open Ix.Cert.MultiStark (Fp MAX_BATCH_ROWS)
 open Ix.Cert.MultiStark.Pinned
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp batchClaimsFp_eq
@@ -110,7 +110,7 @@ theorem verifyBytesPinnedWeakOf_of_verifyBytesPinnedOf {P : Profile}
     cases Wire.decodeBatchPinned proofBytes <;> simp only [imp_self]
   simp only [Bool.and_eq_true]
   exact fun h => ⟨⟨⟨h.1.1.1,
-    CertiFri.Exec.Stark.verifyBatchPinnedWith_mono (qlog := Stark.quotientLog)
+    Cryptix.CertiFRI.Exec.Stark.verifyBatchPinnedWith_mono (qlog := Stark.quotientLog)
       (fun _ => Nat.zero_le _) h.1.1.2⟩, h.1.2⟩, h.2⟩
 
 /-- Strong `familyGate` implies `familyGateWeak`. -/
@@ -469,16 +469,16 @@ theorem CheckedBatchWeak.of_verifyBytesPinnedWeak {vk : ByteArray} {key : Key}
   obtain ⟨sys', hk, -, hr, hkd, hdec', -, hchecks, ht⟩ := deployed_family hdec hchk
   obtain rfl : sys' = sys := Option.some.inj (hk.symm.trans hs)
   obtain ⟨hw, htemplate, -, -, -, -, -, -, -, hadm, -⟩ := checked_hyps hchecks ht
-  have haccOf : (aiurProfile key).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest
+  have haccOf : (aiurProfile key).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest
       (encodeKey (keyWith key (FixedKeygen.fixedRoot sys' T)))
       bytes.1 bytes.2.1 bytes.2.2 = true := by
     rw [hkd]
-    have h1 : (aiurProfile key).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest
+    have h1 : (aiurProfile key).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest
         vk bytes.1 bytes.2.1 bytes.2.2 = true := by
       rwa [Profile.verifyBytesPinnedWeakOf_keyedDigest]
     exact (verifyBytesPinnedOf_congr_key_weak (hdec.trans hdec'.symm)
       bytes.1 bytes.2.1 bytes.2.2).symm.trans h1
-  exact ⟨hs, hr, hw, htemplate, hadm, ⟨CertiFri.P3.Encoding.keyedDigest, _, haccOf⟩,
+  exact ⟨hs, hr, hw, htemplate, hadm, ⟨Cryptix.CertiFRI.P3.Encoding.keyedDigest, _, haccOf⟩,
     hpol, hcl, hstmt⟩
 
 /-- Extract an observed source derivation, valid ROM (`≤ 2^39` entries), and retained
@@ -850,7 +850,7 @@ theorem child_gatesWeak_of_childAccepted_sizeLt {dV dA : Digest32Words}
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true)
     (hclaim : Ix.Cert.MultiStark.KeyBounds.claimLenOk k len = true) :
     verifyBatchBytesPinnedWeak kb cb pb = true ∧
-    (aiurProfile k).verifyBytesPinnedWeakOf CertiFri.P3.Encoding.keyedDigest kb cb
+    (aiurProfile k).verifyBytesPinnedWeakOf Cryptix.CertiFRI.P3.Encoding.keyedDigest kb cb
       (proofMessagesBytes pb) pb = true ∧
     familyGateWeak (aiurProfile k) k proofMessagesBytes (kb, cb, pb) = true ∧
     batchPolicyOk k (proofMessagesBytes pb) pb = true := by

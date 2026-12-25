@@ -28,7 +28,7 @@ open StarkWire CompressWrapPure
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
 open Ix.Cert.MultiStark Ix.Cert.MultiStark.Pinned
 open Ix.Cert.Aggr (ixAggrEntry)
-open CertiFri.P3.Wire
+open Cryptix.CertiFRI.P3.Wire
 
 /-- **The aggregation program's child check of its IxVM children is accepted by its mirror.**
 Every accepting execution of `MultiStark::ix_aggr` (on any public inputs) with calls `cs` is such

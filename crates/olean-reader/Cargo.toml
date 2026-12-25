@@ -1,5 +1,3 @@
-[workspace]
-
 [package]
 name = "olean-reader"
 version = "0.1.0"

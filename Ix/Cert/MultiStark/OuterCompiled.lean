@@ -4,13 +4,13 @@ import Ix.Cert.MultiStark.OuterCompact
 
 Monomorphized, first-order, structurally-recursive twin of the transparent Endpoint 1 compact
 outer verifier (`Ix.Cert.MultiStark.OuterCompact.outerAccepts false "balanced"` /
-`CertiFri.Stark.Profile.verifyCompactSingleBytes`), designed for certified IxCC compilation
+`Cryptix.CertiFRI.Stark.Profile.verifyCompactSingleBytes`), designed for certified IxCC compilation
 under `--rc on` with **zero new trust** (Path 1A):
 
 1. Every `Goldilocks` field element (`F32`) is stored directly as a single raw `UInt64` word
    (`val : UInt64`), eliminating the pre-W2 two-half `(lo, hi : UInt32)` workaround and keeping
    all field arithmetic (`add`, `sub`, `neg`, `mul`, `reduce128`, `inv`) directly in 64-bit registers.
-2. All 6 big-`Nat` (`≥ 2^63`) sites in `CertiFriP3` (`uLE`/`u64`/`felt`/`vec`/`encU64`/`encFelt`,
+2. All 6 big-`Nat` (`≥ 2^63`) sites in `Cryptix.CertiFRI.P3` (`uLE`/`u64`/`felt`/`vec`/`encU64`/`encFelt`,
    large graph constants, `sampleBits`, `ofNat`) are replaced with pure `UInt32`/`UInt64`
    word operations and overflow-safe bounds checks.
 3. `"multi-stark/v6".toUTF8` is replaced with a literal `ByteArray`, avoiding `rt.string`.
@@ -30,7 +30,7 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.OuterCompiled
 
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-! ## Section 1: Basic Structural-Recursion Primitives -/
 
@@ -3036,7 +3036,7 @@ def claimsAccumulatorLoop32 (beta gamma : E32) (claims : Array (Array F32)) :
     else (ok, total)
 
 def mainChallenges32 (s : ChallengerState) (proof : ShardProof32) :
-    CertiFri.Stark.Challenges ChallengerState E32 :=
+    Cryptix.CertiFRI.Stark.Challenges ChallengerState E32 :=
   let s1 := chalObserveDigest s proof.stage2Commit
   let s2 := observeE32Array proof.intermediateAccumulators 0 proof.intermediateAccumulators.size s1
   let (alpha, s3) := chalSampleExt3 s2
@@ -4312,7 +4312,7 @@ private theorem E32.powTwo_ofE (x : GoldilocksExt3) :
     rw [E32.powTwo_ofE x k]
     exact E32.mul_ofE _ _
 
-/-! ### 10.3 BLAKE3 `B3` ↔ `CertiFri.P3.Blake3` & `DomainSep` -/
+/-! ### 10.3 BLAKE3 `B3` ↔ `Cryptix.CertiFRI.P3.Blake3` & `DomainSep` -/
 
 private def toB3Node (n : Blake3.Node) : B3Node where
   cv := n.cv
@@ -4555,8 +4555,8 @@ private theorem chalObserveDigest_eq (s : ChallengerState) (d : Digest) :
   rw [chalObserveBytes_eq, digestToBytes_eq]
 
 private theorem chalObserveNat_eq (s : ChallengerState) {n : Nat} (hn : n < 2 ^ 64) :
-    chalObserveNat s n = challenger3V6Single.observe s (CertiFri.Stark.observeNat n) := by
-  unfold chalObserveNat CertiFri.Stark.observeNat
+    chalObserveNat s n = challenger3V6Single.observe s (Cryptix.CertiFRI.Stark.observeNat n) := by
+  unfold chalObserveNat Cryptix.CertiFRI.Stark.observeNat
   rw [F32.ofNat_eq hn, chalObserveBase_eq]
 
 private theorem bytesRevToListLoop_eq (b : ByteArray) :
@@ -11031,7 +11031,7 @@ private theorem observeArities32_eq :
     unfold observeArities32
     have ha : a < 2 ^ 64 := hb a List.mem_cons_self
     rw [chalObserveNat_eq s ha, observeArities32_eq as _ (fun x hx => hb x (List.mem_cons_of_mem _ hx))]
-    simp [Challenger.observeAll, CertiFri.Stark.observeNat]
+    simp [Challenger.observeAll, Cryptix.CertiFRI.Stark.observeNat]
 
 private theorem commitPhase32_eq (commitPowBits : Nat) (commits : Array Digest)
     (witnesses : Array Goldilocks) :

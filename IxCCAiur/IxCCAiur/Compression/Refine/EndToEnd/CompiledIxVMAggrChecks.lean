@@ -10,9 +10,9 @@ set_option autoImplicit false
 namespace Refine.EndToEnd.CompiledIxVMAggrChecks
 
 open Aiur Aiur.Generic
-open CertiFri CertiFri.P3 CertiFri.Oracle
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLinkPinnedFixed
-open CertiFri.P3.Wire (Key decodeKey encodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Oracle
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
 open Refine.EndToEnd.CompiledIxVMOuterExtract Refine.EndToEnd.CompiledIxVMAggrExtract
@@ -222,7 +222,7 @@ theorem extract_of_checks {source : Generic.Source Fp} {entry : String}
   obtain ⟨t, ht, hleaves⟩ := CompiledIxVMAggrExtract.extract ha he.step.1 hwit hd
   exact ⟨od, t, he.step.1, ht, subtrees_of_verify ht, hleaves⟩
 
-open CertiFri.Exec CertiFri.Exec.Stark CertiFri.Stark
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Stark
 
 universe u
 

@@ -6,7 +6,7 @@ import IxCCAiur.Compression.WireBridge.Transcript
 Lifts the challenger- and hash-touching declarations of `IxCCAiur.Compression.WireBridge.Transcript`
 from concrete keyed BLAKE3 (`challenger3V6Batch`, `pinnedFiatShamir`, `shardFiatShamir`,
 `batchFiatShamir`) to an arbitrary byte-level oracle
-`G : CompressWrapPureG.ByteOracleFn` (`CertiFri.P3.ByteOracle.challengerOf .v6Batch G`,
+`G : CompressWrapPureG.ByteOracleFn` (`Cryptix.CertiFRI.P3.ByteOracle.challengerOf .v6Batch G`,
 `pinnedFiatShamirG G`, `shardFiatShamirG G`, `batchFiatShamirG G`), reusing all hash-free byte
 encoding and decoder lemmas from `WireBridge.Transcript` and the oracle-parametric challenger
 bridges from `CompressWrapCoreSpecG`.
@@ -21,14 +21,14 @@ set_option autoImplicit false
 namespace WireBridgeG
 
 open StarkWire CompressWrapPure CompressWrapSpec CompressWrapPureG CompressWrapCoreSpecG WireBridge
-open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Wire.Decoder
-open CertiFri.P3.Encoding
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Wire.Decoder
+open Cryptix.CertiFRI.P3.Encoding
 
 namespace TranscriptG
 
-/-- Oracle-parameterized `CertiFri.P3.challenger3V6Batch` for domain `.v6Batch`. -/
+/-- Oracle-parameterized `Cryptix.CertiFRI.P3.challenger3V6Batch` for domain `.v6Batch`. -/
 abbrev challenger3V6BatchOf (G : ByteOracleFn) :
-    Challenger CertiFri.P3.ChallengerState Goldilocks GoldilocksExt3 Digest :=
+    Challenger Cryptix.CertiFRI.P3.ChallengerState Goldilocks GoldilocksExt3 Digest :=
   ByteOracle.challengerOf .v6Batch G
 
 end TranscriptG
@@ -36,7 +36,7 @@ end TranscriptG
 /-! ## Observations and initial state -/
 
 /-- Non-empty `observeAll` against `ByteOracle.challengerOf .v6Batch G` absorbs `obs3ListBytes`. -/
-theorem observeAll_v6Of (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState)
+theorem observeAll_v6Of (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState)
     (o : Observation Goldilocks GoldilocksExt3 Digest)
     (l : List (Observation Goldilocks GoldilocksExt3 Digest)) :
     (ByteOracle.challengerOf .v6Batch G).observeAll s (o :: l) =
@@ -44,13 +44,13 @@ theorem observeAll_v6Of (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState)
   observeAll3_eq (ByteOracle.transcriptOf .v6Batch G) s o l
 
 /-- Any non-empty list observation absorbs its serialized `obs3ListBytes` under arbitrary `G`. -/
-theorem observeAll_ne_nilOf (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState)
+theorem observeAll_ne_nilOf (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState)
     (l : List (Observation Goldilocks GoldilocksExt3 Digest)) (hl : l ≠ []) :
     (ByteOracle.challengerOf .v6Batch G).observeAll s l = s.observeBytes (obs3ListBytes l) :=
   challengerOf_observeAll_ne_nil G s l hl
 
 /-- Single-observation absorption under `ByteOracle.challengerOf .v6Batch G`. -/
-theorem observe_v6Of (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState)
+theorem observe_v6Of (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState)
     (o : Observation Goldilocks GoldilocksExt3 Digest) :
     (ByteOracle.challengerOf .v6Batch G).observe s o = s.observeBytes (obs3Bytes o) :=
   challengerOf_observe G s o
@@ -59,7 +59,7 @@ theorem observe_v6Of (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState)
 produces the exact same `ChallengerState`. -/
 theorem v6BatchInit_eq_observeAllOf (G : ByteOracleFn) (k : Key) :
     (ByteOracle.challengerOf .v6Batch G).observeAll
-        (CertiFri.P3.ChallengerState.new (v6Seed k.params))
+        (Cryptix.CertiFRI.P3.ChallengerState.new (v6Seed k.params))
         [observeNat 3, observeNat 2, .digest k.vkDigest] = v6BatchInit k :=
   challengerOf_observeAll_eq G _ _
 
@@ -100,7 +100,7 @@ theorem pinnedFiatShamirG_eq (G : ByteOracleFn) (tl : U64List) (prep : DigestByt
   cases r <;> dsimp only
 
 theorem pinState_relOf (G : ByteOracleFn) {sz : CompressWrapPure.ChallengerState}
-    {t0 : CertiFri.P3.ChallengerState} (hr : ChallengerRel sz t0) (hl : byteListLen sz.input = 32)
+    {t0 : Cryptix.CertiFRI.P3.ChallengerState} (hr : ChallengerRel sz t0) (hl : byteListLen sz.input = 32)
     (l : List (Observation Goldilocks GoldilocksExt3 Digest))
     (hsz : ((ByteOracle.challengerOf .v6Batch G).observeAll t0 l).input.size ≤ 1024 * 2 ^ 64) :
     ChallengerRel (pinState sz (ofUInt8List (obs3ListBytes l).data.toList))
@@ -120,7 +120,7 @@ theorem pinState_relOf (G : ByteOracleFn) {sz : CompressWrapPure.ChallengerState
     exact ⟨ha, Or.inl rfl⟩
 
 theorem lookupTail_bridgeOf (G : ByteOracleFn) {z0 : ExtGl} {st : CompressWrapPure.ChallengerState}
-    {S : CertiFri.P3.ChallengerState} (hrel : ChallengerRel st S)
+    {S : Cryptix.CertiFRI.P3.ChallengerState} (hrel : ChallengerRel st S)
     (hP : st.output = .nil ∨ byteListLen st.input = 32) (hok : (lookupTailG G z0 st).ok = 1) :
     (lookupTailG G z0 st).z0 = z0 ∧
       (lookupTailG G z0 st).lch =
@@ -212,7 +212,7 @@ private theorem preambleInput_relOf (G : ByteOracleFn) {k : Key} {sys : System G
   rw [show (ByteList.nil) = ofUInt8List [] from rfl, onto_preamble hh hm hb, hfix, hkey]
   apply congrArg ofUInt8List
   rw [hs0]
-  simp only [CertiFri.P3.ChallengerState.observeBytes, ByteArray.data_append, Array.toList_append,
+  simp only [Cryptix.CertiFRI.P3.ChallengerState.observeBytes, ByteArray.data_append, Array.toList_append,
     batchFirstMessage_eq, obs3ListBytes_append, List.append_nil, List.append_assoc]
 
 /-- **The batch challenges under stage-1 pinning (arbitrary `G`).** Lifts
@@ -385,7 +385,7 @@ theorem batchFiatShamirG_bridge (G : ByteOracleFn) {k : Key} {sys : System Goldi
 /-- **The shard challenges (arbitrary `G`).** Lifts `WireBridge.shardFiatShamir_bridge` to
 `shardFiatShamirG G` against `ByteOracle.challengerOf .v6Batch G`. -/
 theorem shardFiatShamirG_bridge (G : ByteOracleFn) {input : ByteList}
-    {s : CertiFri.P3.ChallengerState} (hrel : ChallengerRel { input := input, output := .nil } s)
+    {s : Cryptix.CertiFRI.P3.ChallengerState} (hrel : ChallengerRel { input := input, output := .nil } s)
     {shard : Nat} (hsh : shard < 2 ^ 32) {IP CP : Type}
     {proof : Stark.Proof Goldilocks GoldilocksExt3 Digest IP CP}
     {s2 q : DigestBytesList} {accs : ExtGlList}

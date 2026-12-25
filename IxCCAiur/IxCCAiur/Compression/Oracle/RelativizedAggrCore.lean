@@ -35,7 +35,7 @@ leaf children (needing neither `hChildWeak` nor `keyRowWeightsMirrorOk` on the I
 * **Sole remaining cryptographic heuristic:** replacing the three in-circuit Protocol `v6` oracle
   gates (`Transcript::ch_sample8`, `Pcs::leaf_hash_at`, `Mmcs::mmcs_compress`) of the oracle-gated
   program `kA^O` (`toOracleGateWorld MultiStarkSource.Aggregate.source`) with concrete keyed BLAKE3
-  (`CertiFri.P3.Encoding.keyedDigest`) in the shipped aggregation circuit `kA`. The full PCD
+  (`Cryptix.CertiFRI.P3.Encoding.keyedDigest`) in the shipped aggregation circuit `kA`. The full PCD
   theorems (`ixAggr_oracleGate_pcd_bits_123` and `ixAggr_oracleGate_pcd_logged_bits_123`) also make
   the `kA^O` AIR-to-`ObsFnV6` extraction contract explicit as `OracleGateExtract`.
 * **Explicit side conditions:** `RefineG.Transcript.SampleBoundG G 64 cs` (rejection-sampling fuel
@@ -121,16 +121,16 @@ open Refine.EndToEnd.RelativizedAggrCapstone
 open Refine.EndToEnd.CompiledPcd (CompiledAggrEntrySound)
 open Refine.Aggr.FixedTraversal (StaticPolicy)
 open IxCC.AiurBackend.CompiledVerifierIngress (DigestLink)
-open CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.Exec.Stark (FixedTrace fixedRootQueries)
-open CertiFri.Stark (Profile System)
-open CertiFri.P3 (Digest DomainSep Goldilocks GoldilocksExt3)
-open CertiFri.P3.ByteOracle (ByteAns outcome_byteMerkleRoot)
-open CertiFri.P3.ByteLinkPinned (pinnedBatchOf)
-open CertiFri.P3.ByteLinkPinnedFixed (keyWith)
-open CertiFri.P3.GoldilocksExt3 (starkModel)
-open CertiFri.P3.Wire (Key decodeKey encodeKey)
-open CertiFri.P3.VerifyBytesPinnedWeak (fixedCheckWeakOf)
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.Exec.Stark (FixedTrace fixedRootQueries)
+open Cryptix.CertiFRI.Stark (Profile System)
+open Cryptix.CertiFRI.P3 (Digest DomainSep Goldilocks GoldilocksExt3)
+open Cryptix.CertiFRI.P3.ByteOracle (ByteAns outcome_byteMerkleRoot)
+open Cryptix.CertiFRI.P3.ByteLinkPinned (pinnedBatchOf)
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed (keyWith)
+open Cryptix.CertiFRI.P3.GoldilocksExt3 (starkModel)
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey)
+open Cryptix.CertiFRI.P3.VerifyBytesPinnedWeak (fixedCheckWeakOf)
 open Ix.Cert.MultiStark.Pinned (aiurProfile proofMessagesBytes keyOk keyHasUnsegmentedRom
   batchPolicyOk aiurProfile_keyWith)
 open Ix.Cert.MultiStark.KeyBounds (tensorKeyOk claimLenOk)
@@ -218,7 +218,7 @@ theorem KeyFamilyOk.decode_keyWith {vk : ByteArray} {k : Key} {sys : System Gold
   obtain ⟨sys', hs', -, -, -, -, -, hchk', hts⟩ := deployed_family h.dec h.chk
   cases Option.some.inj (hs'.symm.trans h.sys_eq)
   obtain ⟨hw, hck, -⟩ := checked_hyps hchk' hts
-  exact CertiFri.P3.VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw) hck d
+  exact Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw) hck d
 
 theorem KeyFamilyOk.toPinnedSystem_keyWith {vk : ByteArray} {k : Key}
     {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
@@ -227,7 +227,7 @@ theorem KeyFamilyOk.toPinnedSystem_keyWith {vk : ByteArray} {k : Key}
   obtain ⟨sys', hs', -, -, -, -, -, hchk', hts⟩ := deployed_family h.dec h.chk
   cases Option.some.inj (hs'.symm.trans h.sys_eq)
   obtain ⟨-, -, hks, -⟩ := checked_hyps hchk' hts
-  exact CertiFri.P3.VerifyBytesPinnedKeyed.keyWith_toPinnedSystem hks d
+  exact Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed.keyWith_toPinnedSystem hks d
 
 theorem KeyFamilyOk.keyOk_keyWith {vk : ByteArray} {k : Key} {sys : System Goldilocks Digest}
     {T : FixedTrace Goldilocks} (h : KeyFamilyOk vk k sys T) (d : Digest) :
@@ -343,7 +343,7 @@ theorem aggrNode_key_eq_setupVkA {kA kV : Key} {sysA sysV : System Goldilocks Di
     Bool.and_eq_true] at hv
   have hfc : fixedCheckWeakOf (aiurProfile kA) kA (sysA.withFixedCommit default) TA G
       (familyAttempt kA n) = true := hv.1
-  simp only [fixedCheckWeakOf, CertiFri.P3.ByteLinkPinnedFixed.fixedCheckOfWith,
+  simp only [fixedCheckWeakOf, Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.fixedCheckOfWith,
     Bool.and_eq_true, beq_iff_eq] at hfc
   have hrootA := (outcome_byteMerkleRoot ((outcome_twoKeySetup_roots hsetup).1.replay hpre)).1 G hG
   have hfd : familyDigest kA n.1 = d := by rw [hnd, familyDigest_encodeKey_keyWith hdecA d]
@@ -1647,14 +1647,14 @@ theorem ixAggr_oracleGate_pcd_bits_123 (R : RepIface)
   intro V RS NS
   have hS : (templateSetup sysA TA sysV TV).QueryBound NS :=
     queryBound_pairSetup
-      (CertiFri.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
-      (CertiFri.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
+      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
+      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
   have hSim0 := twoKeyWeakM_simKnowledgeSoundLoad proofMessagesBytes
     hwA hckA hksA hTA hmaA hblA hqnA hqpowA hcpowA hadmA hpinOkA hmainOkA hplainCA s₀
     hwV hckV hksV hTV hmaV hblV hqnV hqpowV hcpowV hadmV hpinOkV hmainOkV hplainCV
   have hSimDep0 := simKnowledgeSoundDepAfterLoad_of_simLoad_const hS
     (B := fun b => (bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1)
-    (fun _ x => CertiFri.P3.TranscriptSim.transcriptLoad_le _ _ x)
+    (fun _ x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le _ _ x)
     (hSim0.gate (aggrEntryGate kA kV idxA))
   have hSimDep : SimKnowledgeSoundDepAfterLoad (templateSetup sysA TA sysV TV)
       (fun k => (RS k).verifier) (fun k => (RS k).Good)
@@ -1684,7 +1684,7 @@ theorem ixAggr_oracleGate_pcd_bits_123 (R : RepIface)
     (Leaf := fun _ => IsVmNode kA kV)
     (Holds := fun _ => LeafHolds kV (sysV.withFixedCommit default) TV)
     (Witnessed := OracleGatedInnerWitnessed R kA kV idxA)
-    (M := 2 ^ 256) (by positivity) (fun _ => CertiFri.P3.card_digest.ge)
+    (M := 2 ^ 256) (by positivity) (fun _ => Cryptix.CertiFRI.P3.card_digest.ge)
     hRel hSimDep hAcc TreeFails d
     (fun k l n₀ hall hleaf hinner _ => by
       have hp : pruneLeaves (IsVmNode kA kV) (RS k).children = (RS k).children :=
@@ -1753,14 +1753,14 @@ theorem ixAggr_oracleGate_pcd_logged_bits_123 (R : RepIface)
   intro V RS NS
   have hS : (templateSetup sysA TA sysV TV).QueryBound NS :=
     queryBound_pairSetup
-      (CertiFri.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
-      (CertiFri.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
+      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
+      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.queryBound_keygenRootComp .v6Batch _ _)
   have hSim0 := twoKeyWeakM_simKnowledgeSoundLoad proofMessagesBytes
     hwA hckA hksA hTA hmaA hblA hqnA hqpowA hcpowA hadmA hpinOkA hmainOkA hplainCA s₀
     hwV hckV hksV hTV hmaV hblV hqnV hqpowV hcpowV hadmV hpinOkV hmainOkV hplainCV
   have hSimDep0 := simKnowledgeSoundDepAfterLoad_of_simLoad_const hS
     (B := fun b => (bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1)
-    (fun _ x => CertiFri.P3.TranscriptSim.transcriptLoad_le _ _ x)
+    (fun _ x => Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad_le _ _ x)
     (hSim0.gate (aggrEntryGate kA kV idxA))
   have hSimDep : SimKnowledgeSoundDepAfterLoad (templateSetup sysA TA sysV TV)
       (fun k => (RS k).verifier) (fun k => (RS k).Good)
@@ -2368,7 +2368,7 @@ theorem oracleGate_aggr_realizable_forall_G (d : ℕ) :
         (queryBound_query v6GateTxQuery).bind (m := 0) fun _ => trivial
     have hbound := relativized_pcd_sound_afterSetup_of_sim_load
       (setup := v6GateSetup) (R := v6GateChainSystem) (Leaf := fun _ => Leaf)
-      (M := 2 ^ 256) (by positivity) (fun _ => CertiFri.P3.card_digest.ge)
+      (M := 2 ^ 256) (by positivity) (fun _ => Cryptix.CertiFRI.P3.card_digest.ge)
       v6GateChain_relativizedAfter v6Gate_simKnowledgeSound hAcc
       (fun _ => TreeFails) d hNotFails adv hQ root (W := fun _ => 0) (fun i => Empty.elim i)
     change prob _ (resolveTreeAfter v6GateChainSystem d (fun r => r.1.1) (fun r => root r.1)

@@ -12,7 +12,7 @@ by an arbitrary byte-level oracle `G : CompressWrapPureG.ByteOracleFn` and a sam
 `chSampleGlFuelGF`, `verifyRootBytesWithFloorGF`, and `verifyRootBytesGF` wrappers matching
 `CompressWrapPureG`.
 
-1. **Specialization (`*_keyedDigest`):** instantiating `G = CertiFri.P3.Encoding.keyedDigest`
+1. **Specialization (`*_keyedDigest`):** instantiating `G = Cryptix.CertiFRI.P3.Encoding.keyedDigest`
    recovers the exact `Refine.Lenient.*F` function (and `Refine.Lenient.pcsFriTail` for
    `pcsFriTailG`) unconditionally at every `fuel`.
 2. **Strict fuel (`*_64`):** instantiating `fuel = 64` recovers the exact `CompressWrapPureG.*G`
@@ -440,38 +440,38 @@ def aggrVerifyChildBytesGF (G : ByteOracleFn) (fuel : Nat) (kind : Nat)
   if digestWordsEqNat (packDigest (blake3HashBytes sysBytes)) expected == 0 then 0
   else verifyBatchBytesCoreGF G fuel 1 sysBytes claimsBytes proofBytes
 
-/-! ## Section 2: Specialization at `CertiFri.P3.Encoding.keyedDigest` -/
+/-! ## Section 2: Specialization at `Cryptix.CertiFRI.P3.Encoding.keyedDigest` -/
 
 theorem chSampleGlFuelGF_keyedDigest (fuel : Nat) :
-    chSampleGlFuelGF CertiFri.P3.Encoding.keyedDigest fuel = chSampleGlFuel fuel := by
+    chSampleGlFuelGF Cryptix.CertiFRI.P3.Encoding.keyedDigest fuel = chSampleGlFuel fuel := by
   funext st
   exact chSampleGlFuelG_keyedDigest fuel st
 
 theorem chSampleGlGF_keyedDigest (fuel : Nat) :
-    chSampleGlGF CertiFri.P3.Encoding.keyedDigest fuel = chSampleGlF fuel := by
+    chSampleGlGF Cryptix.CertiFRI.P3.Encoding.keyedDigest fuel = chSampleGlF fuel := by
   funext st
   exact chSampleGlFuelG_keyedDigest fuel st
 
 theorem chSampleExtGF_keyedDigest (fuel : Nat) :
-    chSampleExtGF CertiFri.P3.Encoding.keyedDigest fuel = chSampleExtF fuel := by
+    chSampleExtGF Cryptix.CertiFRI.P3.Encoding.keyedDigest fuel = chSampleExtF fuel := by
   funext st
   unfold chSampleExtGF chSampleExtF
   simp only [chSampleGlGF_keyedDigest]
 
 theorem batchFiatShamirGF_keyedDigest (fuel : Nat) :
-    batchFiatShamirGF CertiFri.P3.Encoding.keyedDigest fuel = batchFiatShamirF fuel := by
+    batchFiatShamirGF Cryptix.CertiFRI.P3.Encoding.keyedDigest fuel = batchFiatShamirF fuel := by
   funext tlimbs prep headers messages
   unfold batchFiatShamirGF batchFiatShamirF
   simp only [chSampleExtGF_keyedDigest]
 
 theorem shardFiatShamirGF_keyedDigest (fuel : Nat) :
-    shardFiatShamirGF CertiFri.P3.Encoding.keyedDigest fuel = shardFiatShamirF fuel := by
+    shardFiatShamirGF Cryptix.CertiFRI.P3.Encoding.keyedDigest fuel = shardFiatShamirF fuel := by
   funext input shard s2 q accs
   unfold shardFiatShamirGF shardFiatShamirF
   simp only [chSampleExtGF_keyedDigest]
 
 theorem sampleExtNGF_keyedDigest (fuel : Nat) :
-    sampleExtNGF CertiFri.P3.Encoding.keyedDigest fuel = sampleExtNF fuel := by
+    sampleExtNGF Cryptix.CertiFRI.P3.Encoding.keyedDigest fuel = sampleExtNF fuel := by
   funext st n
   induction n generalizing st with
   | zero => rfl
@@ -480,7 +480,7 @@ theorem sampleExtNGF_keyedDigest (fuel : Nat) :
     simp only [chSampleExtGF_keyedDigest, ih]
 
 theorem pcsBetasGF_keyedDigest (fuel : Nat) :
-    pcsBetasGF CertiFri.P3.Encoding.keyedDigest fuel = pcsBetasF fuel := by
+    pcsBetasGF Cryptix.CertiFRI.P3.Encoding.keyedDigest fuel = pcsBetasF fuel := by
   funext input comms witnesses bits
   induction comms generalizing input witnesses with
   | nil => cases witnesses <;> rfl
@@ -492,7 +492,7 @@ theorem pcsBetasGF_keyedDigest (fuel : Nat) :
       simp only [pcsCheckWitnessG_keyedDigest, chSampleExtGF_keyedDigest, ih]
 
 theorem pcsFriTailG_keyedDigest :
-    pcsFriTailG CertiFri.P3.Encoding.keyedDigest = pcsFriTail := by
+    pcsFriTailG Cryptix.CertiFRI.P3.Encoding.keyedDigest = pcsFriTail := by
   funext stage1 stage2 qOpened prepOpt opening s1c s2c qc prepCommit prepIndices logDegrees zeta
     logBlowup logFinalPolyLen maxLogArity numQueries queryPowBits pinning z0 distinctHs maxW
     maxOpen colRes openRes betaRes
@@ -511,7 +511,7 @@ theorem pcsFriTailG_keyedDigest :
         rcases r3 with _ | ⟨_, _ | ⟨_, _⟩⟩ <;> rfl
 
 theorem pcsFriVerifyGF_keyedDigest (fuel : Nat) :
-    pcsFriVerifyGF CertiFri.P3.Encoding.keyedDigest fuel = pcsFriVerifyF fuel := by
+    pcsFriVerifyGF Cryptix.CertiFRI.P3.Encoding.keyedDigest fuel = pcsFriVerifyF fuel := by
   funext postZetaInput stage1 stage2 qOpened prepOpt
   funext
   unfold pcsFriVerifyGF pcsFriVerifyF
@@ -519,28 +519,28 @@ theorem pcsFriVerifyGF_keyedDigest (fuel : Nat) :
   cases prepOpt <;> rfl
 
 theorem pinnedFiatShamirGF_keyedDigest (fuel : Nat) :
-    pinnedFiatShamirGF CertiFri.P3.Encoding.keyedDigest fuel = pinnedFiatShamirF fuel := by
+    pinnedFiatShamirGF Cryptix.CertiFRI.P3.Encoding.keyedDigest fuel = pinnedFiatShamirF fuel := by
   funext tlimbs prep headers messages pinned
   unfold pinnedFiatShamirGF pinnedFiatShamirF
   simp only [chSampleExtGF_keyedDigest]
   cases roundOnto pinned .nil <;> rfl
 
 theorem batchChallengesGF_keyedDigest (fuel : Nat) :
-    batchChallengesGF CertiFri.P3.Encoding.keyedDigest fuel = batchChallengesF fuel := by
+    batchChallengesGF Cryptix.CertiFRI.P3.Encoding.keyedDigest fuel = batchChallengesF fuel := by
   funext sys headers messages pinned
   unfold batchChallengesGF batchChallengesF
   simp only [pinnedFiatShamirGF_keyedDigest, batchFiatShamirGF_keyedDigest]
   cases pinned <;> rfl
 
 theorem verifyShardWithFloorGF_keyedDigest (fuel : Nat) :
-    verifyShardWithFloorGF CertiFri.P3.Encoding.keyedDigest fuel = verifyShardWithFloorF fuel := by
+    verifyShardWithFloorGF Cryptix.CertiFRI.P3.Encoding.keyedDigest fuel = verifyShardWithFloorF fuel := by
   funext enforceFloor sys header shard proof input lch fch z0 pins
   unfold verifyShardWithFloorGF verifyShardWithFloorF
   simp only [shardFiatShamirGF_keyedDigest, pcsFriVerifyGF_keyedDigest]
   cases sys.prepCommit <;> cases proof.preprocessedOpened <;> rfl
 
 theorem verifyShardsWithFloorGF_keyedDigest (fuel : Nat) :
-    verifyShardsWithFloorGF CertiFri.P3.Encoding.keyedDigest fuel = verifyShardsWithFloorF fuel := by
+    verifyShardsWithFloorGF Cryptix.CertiFRI.P3.Encoding.keyedDigest fuel = verifyShardsWithFloorF fuel := by
   funext enforceFloor sys headers proofs pinned shard input lch fch z0 acc
   induction headers generalizing proofs pinned shard acc with
   | nil => cases proofs <;> rfl
@@ -552,26 +552,26 @@ theorem verifyShardsWithFloorGF_keyedDigest (fuel : Nat) :
       simp only [verifyShardWithFloorGF_keyedDigest, ih]
 
 theorem verifyBatchWithFloorGF_keyedDigest (fuel : Nat) :
-    verifyBatchWithFloorGF CertiFri.P3.Encoding.keyedDigest fuel = verifyBatchWithFloorF fuel := by
+    verifyBatchWithFloorGF Cryptix.CertiFRI.P3.Encoding.keyedDigest fuel = verifyBatchWithFloorF fuel := by
   funext enforceFloor sys batch
   unfold verifyBatchWithFloorGF verifyBatchWithFloorF
   simp only [batchChallengesGF_keyedDigest, verifyShardsWithFloorGF_keyedDigest]
 
 theorem verifyBatchBytesCoreGF_keyedDigest (fuel : Nat) :
-    verifyBatchBytesCoreGF CertiFri.P3.Encoding.keyedDigest fuel = verifyBatchBytesCoreF fuel := by
+    verifyBatchBytesCoreGF Cryptix.CertiFRI.P3.Encoding.keyedDigest fuel = verifyBatchBytesCoreF fuel := by
   funext enforceFloor keyBytes claimsBytes proofBytes
   unfold verifyBatchBytesCoreGF verifyBatchBytesCoreF
   simp only [verifyBatchWithFloorGF_keyedDigest]
 
 theorem verifyMultiStarkProofWithFloorGF_keyedDigest (fuel : Nat) :
-    verifyMultiStarkProofWithFloorGF CertiFri.P3.Encoding.keyedDigest fuel =
+    verifyMultiStarkProofWithFloorGF Cryptix.CertiFRI.P3.Encoding.keyedDigest fuel =
       verifyMultiStarkProofWithFloorF fuel := by
   funext enforceFloor systemDigest claimsDigest sysBytes claimsBytes proofBytes
   unfold verifyMultiStarkProofWithFloorGF verifyMultiStarkProofWithFloorF
   simp only [verifyBatchBytesCoreGF_keyedDigest]
 
 theorem verifyMultiStarkProofPureGF_keyedDigest (fuel : Nat) :
-    verifyMultiStarkProofPureGF CertiFri.P3.Encoding.keyedDigest fuel =
+    verifyMultiStarkProofPureGF Cryptix.CertiFRI.P3.Encoding.keyedDigest fuel =
       verifyMultiStarkProofPureF fuel := by
   funext systemDigest claimsDigest sysBytes claimsBytes proofBytes
   exact congrFun (congrFun (congrFun (congrFun (congrFun (congrFun
@@ -579,7 +579,7 @@ theorem verifyMultiStarkProofPureGF_keyedDigest (fuel : Nat) :
     sysBytes) claimsBytes) proofBytes
 
 theorem aggrVerifyChildBytesGF_keyedDigest (fuel : Nat) :
-    aggrVerifyChildBytesGF CertiFri.P3.Encoding.keyedDigest fuel = aggrVerifyChildBytesF fuel := by
+    aggrVerifyChildBytesGF Cryptix.CertiFRI.P3.Encoding.keyedDigest fuel = aggrVerifyChildBytesF fuel := by
   funext kind ixvmVkDigest selfVkDigest sysBytes claimsBytes proofBytes
   unfold aggrVerifyChildBytesGF aggrVerifyChildBytesF
   simp only [verifyBatchBytesCoreGF_keyedDigest]
@@ -667,13 +667,13 @@ theorem verifyRootBytesGF_64 (G : ByteOracleFn) : verifyRootBytesGF G 64 = verif
   simp only [verifyRootBytesGF, verifyRootBytesG, verifyRootBytesWithFloorGF_64]
 
 theorem verifyRootBytesWithFloorGF_keyedDigest_64 :
-    verifyRootBytesWithFloorGF CertiFri.P3.Encoding.keyedDigest 64 = verifyRootBytesWithFloor := by
+    verifyRootBytesWithFloorGF Cryptix.CertiFRI.P3.Encoding.keyedDigest 64 = verifyRootBytesWithFloor := by
   funext
   rw [verifyRootBytesWithFloorGF_64]
   exact verifyRootBytesWithFloorG_keyedDigest _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 
 theorem verifyRootBytesGF_keyedDigest_64 :
-    verifyRootBytesGF CertiFri.P3.Encoding.keyedDigest 64 = verifyRootBytes := by
+    verifyRootBytesGF Cryptix.CertiFRI.P3.Encoding.keyedDigest 64 = verifyRootBytes := by
   funext
   rw [verifyRootBytesGF_64]
   exact verifyRootBytesG_keyedDigest _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _

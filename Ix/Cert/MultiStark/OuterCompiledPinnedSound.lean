@@ -8,7 +8,7 @@ Composes the Mathlib-free key-pinning strict compiled Endpoint 1 verifiers in
 `Ix.Cert.MultiStark.OuterCompiledPinned` (`verifyEp1BalancedPinned` for `"balanced"` =
 `COMPACT_400KB_BALANCED` and `verifyEp1CompactPinned` for `"compact"` =
 `ULTRA_COMPACT_400KB_ZK`, the CLI default) with:
-- `Ix.Cert.MultiStark.Blake3Parity.blake3_eq_pure` (lifting `CertiFri.P3.Blake3.hash` equality to
+- `Ix.Cert.MultiStark.Blake3Parity.blake3_eq_pure` (lifting `Cryptix.CertiFRI.P3.Blake3.hash` equality to
   exact `Blake3.Pure.hash` equality),
 - `OuterCompact.outerVerify_strict_sound` (`Ix.Cert.MultiStark.OuterSound`, tight ROM bound), and
 - `OuterCompiled.outerVerify_strict_sound_bits_124` (`Ix.Cert.MultiStark.OuterCompiledSound`,
@@ -21,7 +21,7 @@ theorem whose top-level Pi type is literally
 `verifyEp1BalancedPinned_sound_bits_124_ep1` and `verifyEp1CompactPinned_sound_bits_124_ep1`
 (along with their tight companions) satisfy this exact shape and conclude:
 1. `bs` decodes to `(vkBytes, claimsBytes, compactBytes)`,
-2. `Blake3.Pure.hash vkBytes = pinned...VkHash` (and `CertiFri.P3.Blake3.hash vkBytes = pinned...VkDigest`),
+2. `Blake3.Pure.hash vkBytes = pinned...VkHash` (and `Cryptix.CertiFRI.P3.Blake3.hash vkBytes = pinned...VkDigest`),
 3. `OuterCompact.outerAcceptsStrict false profile vkBytes claimsBytes compactBytes = true`, and
 4. CertiFRI's 124-bit random-oracle soundness bound (`OuterSoundImportedBits124` /
    `OuterSoundNoFixedBits124`) holds whenever `outerKeyCheck false profile vkBytes fixed = true`.
@@ -40,8 +40,8 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.OuterCompiled
 
-open CertiFri CertiFri.P3 CertiFri.Stark
-open CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark.OuterCompact
 
 /-! ## `Blake3.Pure.hash` Bridge -/
@@ -55,7 +55,7 @@ private theorem digest_toBytes_size (d : Digest) : d.toBytes.size = Blake3.BLAKE
   simp only [List.foldl_cons, List.foldl_nil, pushWord32_size]
   rfl
 
-/-- Convert a 32-byte `CertiFri.P3.Digest` into a `Blake3.Blake3Hash` (`{ r : ByteArray // r.size = 32 }`). -/
+/-- Convert a 32-byte `Cryptix.CertiFRI.P3.Digest` into a `Blake3.Blake3Hash` (`{ r : ByteArray // r.size = 32 }`). -/
 def digestToBlake3Hash (d : Digest) : Blake3.Blake3Hash :=
   ⟨d.toBytes, digest_toBytes_size d⟩
 
@@ -69,7 +69,7 @@ def pinnedBalancedVkHash : Blake3.Blake3Hash :=
 def pinnedCompactVkHash : Blake3.Blake3Hash :=
   digestToBlake3Hash pinnedCompactVkDigest
 
-/-- Exact parity bridge: `CertiFri.P3.Blake3.hash bs = d` implies
+/-- Exact parity bridge: `Cryptix.CertiFRI.P3.Blake3.hash bs = d` implies
 `Blake3.Pure.hash bs = digestToBlake3Hash d`. -/
 theorem blake3_pure_hash_eq_of_digest_eq {bs : ByteArray} {d : Digest}
     (h : Blake3.hash bs = d) :
@@ -77,7 +77,7 @@ theorem blake3_pure_hash_eq_of_digest_eq {bs : ByteArray} {d : Digest}
   apply Subtype.ext
   change ByteArray.mk (Blake3.Pure.digest bs.data.toList).toArray = d.toBytes
   rw [← Ix.Cert.MultiStark.blake3_eq_pure]
-  unfold CertiFri.P3.blake3
+  unfold Cryptix.CertiFRI.P3.blake3
   rw [h]
 
 /-- Exact equality of `Blake3.Pure.hash` and `digestToBlake3Hash ∘ blake3KeyDigest32`. -/

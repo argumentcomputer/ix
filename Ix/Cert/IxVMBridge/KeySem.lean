@@ -4,7 +4,7 @@ set_option autoImplicit false
 
 /-! # The semantic link between a verifying key and a lowered Aiur system
 
-A CertiFRI verifying key (`CertiFri.Stark.System Goldilocks Digest`) describes each circuit by a
+A CertiFRI verifying key (`Cryptix.CertiFRI.Stark.System Goldilocks Digest`) describes each circuit by a
 constraint graph: an array of nodes, the nodes that must vanish on every row (`zeros`), and the
 lookups, each a multiplicity node and a list of argument nodes. The Aiur lowering
 (`Aiur.MultiStarkSpec.lowerFullSystem`) describes each circuit by `AirExpr` constraints and
@@ -26,16 +26,16 @@ needs.
 
 namespace Ix.Cert.IxVMBridge
 
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.Exec.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Exec.Stark
 open Aiur Aiur.MultiStarkSpec Aiur.MultiStarkBridge
 open Aiur.Tiling.Bridge (encode)
 open Ix.Cert.MultiStark (Fp)
 
 /-- The value of node `z` of the key circuit `kc` on the row `v` over the ring `R`, the constants
 of the graph read through `φ ∘ Goldilocks.toZMod`; zero for a node outside the graph. -/
-def keyNodeVal {R : Type} [CommRing R] (φ : Fp →+* R) (kc : CertiFri.Stark.Circuit Goldilocks)
+def keyNodeVal {R : Type} [CommRing R] (φ : Fp →+* R) (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks)
     (v : RowValues R) (z : ℕ) : R :=
-  (CertiFri.Stark.Model.sweep (fun x => φ (Goldilocks.toZMod x)) kc.graph.nodes v).getD z 0
+  (Cryptix.CertiFRI.Stark.Model.sweep (fun x => φ (Goldilocks.toZMod x)) kc.graph.nodes v).getD z 0
 
 /-- The value of the lowered expression `e` on the row `v` over the ring `R`: main column `j`,
 its next-row value and fixed column `j` are entry `j` of `v.main`, `v.mainNext` and

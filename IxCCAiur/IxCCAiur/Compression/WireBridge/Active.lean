@@ -16,7 +16,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire
-open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-- The set positions of `bs`, offset by `i`. -/
 def actList : List Bool → Nat → List Nat

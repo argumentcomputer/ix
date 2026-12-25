@@ -13,8 +13,8 @@ conclusion for the system of any key that refines the lowering (`KeyGraphRefines
 namespace Ix.Cert.MultiStark.FormalKey
 
 open Aiur Aiur.Circuit Aiur.MultiStarkSpec Aiur.MultiStarkBridge
-open CertiFri CertiFri.Stark CertiFri.Stark.Model CertiFri.Exec.Stark
-open CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Polynomial
 
 private theorem selector_vanishing {L : Type} [Field L] {n : ℕ} {g : L}
@@ -52,7 +52,7 @@ theorem circuitAirSatisfied_of_refines
     (M : StarkModel Goldilocks EF L) (embed : Fp →+* L)
     (hι : ∀ x : Fp, M.base.toModel (toFelt x) = embed x)
     (h2ne : (2 : L) ≠ 0)
-    (key : Key) (sys : CertiFri.Stark.System Goldilocks D) (θ : ℝ) (com : Compiled.Committed L D)
+    (key : Key) (sys : Cryptix.CertiFRI.Stark.System Goldilocks D) (θ : ℝ) (com : Compiled.Committed L D)
     {active : Array Bool} {logDegrees : Array ℕ} {stage1 stage2 quot : D}
     {β γ acc0 : L} {accs : Array L}
     (compiled : List (CompiledCircuit Fp)) (traces : List (CircuitTrace Fp))

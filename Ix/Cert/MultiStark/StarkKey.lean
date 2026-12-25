@@ -790,7 +790,7 @@ def checkCircuitZeroDegrees (c : SysCircuit) (degrees : Array Nat) : Except Stri
     userMaxDeg := max userMaxDeg d
   pure userMaxDeg
 
-/-- Capped degree sweep matching `CertiFri.Stark.Admissible.sweepDeg` /
+/-- Capped degree sweep matching `Cryptix.CertiFRI.Stark.Admissible.sweepDeg` /
 `OuterCompiled.sweepDegCappedLoop` / `crates/stark-key/src/lib.rs::check_quotient_fits`,
 with true `.isTransition` degree `1`. Capping at `cap` prevents `Nat` blowup on
 adversarial DAGs while preserving exact `< cap` decisions. -/
@@ -839,12 +839,12 @@ def quotientFitsAt (c : SysCircuit) (k : Nat) : Bool := Id.run do
   return true
 
 /-- `Graph.quotientFits` over all Goldilocks trace heights `2^k` (`k ∈ 0..=32`), matching
-`CertiFriP3/Wire.lean`, `OuterCompiled.quotientFitsLoop32`, and
+`Cryptix.CertiFRI.P3/Wire.lean`, `OuterCompiled.quotientFitsLoop32`, and
 `crates/stark-key/src/lib.rs::check_quotient_fits`. -/
 def quotientFits (c : SysCircuit) : Bool :=
   allRange 0 (TWO_ADICITY + 1) (quotientFitsAt c)
 
-/-- Whether a node is plain in the `CertiFri.Stark.Admissible.nodeIsPlain` sense
+/-- Whether a node is plain in the `Cryptix.CertiFRI.Stark.Admissible.nodeIsPlain` sense
 (reads neither a `Stage2` column nor a public input). -/
 def GraphNode.isPlainAdmissible : GraphNode → Bool
   | .var .stage2 _ _ => false
@@ -880,11 +880,11 @@ def admissibleLookupsPlainOk (sys : StarkSystem) : Bool :=
     c.lookups.all fun l =>
       decide (l.multiplicity < k) && l.args.all fun a => decide (a < k)
 
-/-- `CertiFri.Stark.System.admissible`: `fixedOk && heightOk && lookupsPlainOk`. -/
+/-- `Cryptix.CertiFRI.Stark.System.admissible`: `fixedOk && heightOk && lookupsPlainOk`. -/
 def systemAdmissible (sys : StarkSystem) : Bool :=
   admissibleFixedOk sys && admissibleHeightOk sys && admissibleLookupsPlainOk sys
 
-/-- `CertiFri.Stark.Admissible.mainWidthOk`: every circuit has at least one main column. -/
+/-- `Cryptix.CertiFRI.Stark.Admissible.mainWidthOk`: every circuit has at least one main column. -/
 def mainWidthOk (sys : StarkSystem) : Bool :=
   sys.circuits.all fun c => decide (0 < c.mainWidth)
 
@@ -1120,7 +1120,7 @@ def validateSystem (sys : StarkSystem) : Except String Unit := do
 
 /-- Validate the **pinned Endpoint 1** Protocol `v6` security floor and return its exact CertiFRI
 Johnson list size `L ∈ {8, 10}` (`balanced` → `8`, `compact`/`ultraZk` → `10`). Explicitly rejects
-pinned `ep1Fast` `(4, 8, 3, 62, 0, 24)` (`CertiFri.Stark.Preset.pinned .fast = false`), matching
+pinned `ep1Fast` `(4, 8, 3, 62, 0, 24)` (`Cryptix.CertiFRI.Stark.Preset.pinned .fast = false`), matching
 Rust `stark_key::security::check_with_shape_pinned`. -/
 def checkEp1PinnedSecurityFloor (p : StarkParams) : Except String Nat := do
   unless Aiur.meetsEp1SecurityFloor p.toCommitment p.toFri &&

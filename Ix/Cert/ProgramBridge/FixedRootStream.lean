@@ -1,11 +1,11 @@
-import CertiFriP3.FixedKeygen
+import Cryptix.CertiFRI.P3.FixedKeygen
 import Ix.Crypto.Blake2b512
 
 set_option autoImplicit false
 
 /-! # The fixed-trace root of a key, coset-factored and unboxed (definitions)
 
-`CertiFri.P3.FixedKeygen.fixedRoot sys T` is the Merkle root of the low-degree extensions of the
+`Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T` is the Merkle root of the low-degree extensions of the
 fixed columns of a key. Evaluating it directly materializes all extended columns of length
 `2 ^ (k + lb)` as boxed arrays of field elements.
 
@@ -38,8 +38,8 @@ compiled runners import it cleanly. The formal equivalence
 
 namespace Ix.Cert.ProgramBridge.FixedRootStream
 
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.Merkle CertiFri.P3.FixedKeygen
-open CertiFri.P3.Blake3 (Block)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Merkle Cryptix.CertiFRI.P3.FixedKeygen
+open Cryptix.CertiFRI.P3.Blake3 (Block)
 
 /-! ## Pure tasks -/
 
@@ -1508,7 +1508,7 @@ The existing `BLAKE3` definitions above remain unchanged for `v6` key compatibil
 
 namespace Ix.Cert.ProgramBridge.FixedRootStream.B2b512
 
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.Merkle CertiFri.P3.FixedKeygen
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Merkle Cryptix.CertiFRI.P3.FixedKeygen
 open Ix.Crypto.Blake2b512 (DomainTag initState512 pair64Block)
 private abbrev B2bDigest := Ix.Crypto.Blake2b512.Digest64
 private abbrev B2bBlock := Ix.Crypto.Blake2b512.Block

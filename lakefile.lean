@@ -59,11 +59,9 @@ require aiur from "Aiur"
 require ixvm_a from "IxVM_A"
 require multiStark from "MultiStark"
 
-require certifri from git
-  "https://github.com/argumentcomputer/CertiFRI" @ "3664b328978e295f2b909f39a61b449cbef6f2d8"
+require cryptix from "../Cryptix"
 
-require «certifri-proofs» from git
-  "https://github.com/argumentcomputer/CertiFRI" @ "3664b328978e295f2b909f39a61b449cbef6f2d8" / "Proofs"
+require «cryptix-proofs» from "../Cryptix/Proofs"
 
 require LSpec from git
   "https://github.com/argumentcomputer/LSpec" @ "b12338b60c87cc2d2dfeeeaa16d859100ec038c8"

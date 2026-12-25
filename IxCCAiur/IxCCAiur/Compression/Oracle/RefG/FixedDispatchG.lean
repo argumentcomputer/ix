@@ -85,7 +85,7 @@ open Refine.EndToEnd.CompiledIxVMFixedGate (checkClaim)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp batchClaimsFp_eq)
 open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
-open CertiFri.P3.ByteLinkPinned (pinnedBatchOf)
+open Cryptix.CertiFRI.P3.ByteLinkPinned (pinnedBatchOf)
 open WireBridgeG.MirrorStrict (verifyRootBytesStrictDerivedWeakG
   verifyRootBytesStrictDerivedQG restDerivedBQG verifyBatchBytesPinnedWeakOf_of_strictDerivedG
   fixedChild_pinnedWeak_of_acceptsG)
@@ -1296,7 +1296,7 @@ private theorem runG_output {G : ByteOracleFn} {kb cb : ByteArray} {B : BatchPro
 
 /-- Oracle-parametric twin of `WireBridge.verifyBatchBytesPinnedWeak_of_childAccepted_sizeLt`. -/
 theorem verifyBatchBytesPinnedWeakOf_of_childAcceptedG_sizeLt (G : ByteOracleFn)
-    {dV dA : Digest32Words} {kb cb pb : ByteArray} {k : CertiFri.P3.Wire.Key} {len : Nat}
+    {dV dA : Digest32Words} {kb cb pb : ByteArray} {k : Cryptix.CertiFRI.P3.Wire.Key} {len : Nat}
     (hacc : ∃ kind : Nat, aggrVerifyChildBytesG G kind dV dA
       (CompressWrapSpec.ofUInt8List kb.data.toList)
       (CompressWrapSpec.ofUInt8List cb.data.toList)
@@ -1304,7 +1304,7 @@ theorem verifyBatchBytesPinnedWeakOf_of_childAcceptedG_sizeLt (G : ByteOracleFn)
     (hkb : kb.size < 2 ^ 40) (hpb : pb.size < 2 ^ 40)
     (hone : (aggrOnlyClaim (readClaims (ofBytes cb.data.toList)).val).ok = 1)
     (hlen : u64ListLen (aggrOnlyClaim (readClaims (ofBytes cb.data.toList)).val).claim = len)
-    (hk : CertiFri.P3.Wire.decodeKey kb = some k)
+    (hk : Cryptix.CertiFRI.P3.Wire.decodeKey kb = some k)
     (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hunseg : Ix.Cert.MultiStark.Pinned.keyHasUnsegmentedRom k = false)
     (hwt : keyRowWeightsMirrorOk k = true)
@@ -1401,7 +1401,7 @@ private theorem recursive_childResultG {G : ByteOracleFn} {ap : AllowedParams} {
     ChildResultG G ap ad (kb, cb, pb) log := by
   refine ⟨1, aggrClaimDigest c 10, .inr ⟨rfl, hcBound⟩, mirror, hlogAggr, fun hchk => ?_⟩
   unfold checkChildKey at hchk
-  cases hkDec : CertiFri.P3.Wire.decodeKey kb with
+  cases hkDec : Cryptix.CertiFRI.P3.Wire.decodeKey kb with
   | none => simp [hkDec] at hchk
   | some k =>
     simp only [hkDec, childWidth, Bool.and_eq_true, Bool.not_eq_true'] at hchk

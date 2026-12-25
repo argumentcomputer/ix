@@ -28,7 +28,7 @@ open StarkWire CompressWrapPure
 open MultiStark (F)
 open MultiStarkSource.Aggregate (W)
 open Ix.Cert.MultiStark (K)
-open CertiFri.P3 (Fp3Model)
+open Cryptix.CertiFRI.P3 (Fp3Model)
 open MultiStarkSource.Aggregate.Field (egV Pure Pure.congr pure_var pure_literal pure_index
   pure_binary pure_array3 pure_let pure_add pure_sub pure_mul gl_inv_nonzero_spec eg_add_spec
   eg_sub_spec eg_mul_spec)

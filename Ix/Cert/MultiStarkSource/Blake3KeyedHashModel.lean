@@ -16,7 +16,7 @@ is a list whose head is the bottom of the stack (`LayerNode::Push(layer, cv)` is
 
 `hashModelK_spec` proves that the model computes `Ix.Cert.MultiStark.digestCVWith key 64`,
 the root chaining value of BLAKE3 under the initial chaining value `key` and the domain flag
-`64`, the form `derive_key`'s second pass and the `v6` domains of `CertiFri.P3.Blake3Domain`
+`64`, the form `derive_key`'s second pass and the `v6` domains of `Cryptix.CertiFRI.P3.Blake3Domain`
 take:
 * within a chunk the model's blocks are those of `chunkLoopWith 64` (`hashBlocksK_last`,
   `hashBlocksK_chunk`), so the layer holds the chunk chaining values (`hashBlocksK_chunks`);

@@ -27,7 +27,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Encoding
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Encoding
 
 /-! ## Lists -/
 
@@ -195,7 +195,7 @@ theorem sum_claimedWidth_le {claims : PcsClaims} {c : CommitmentOpening Goldiloc
   rw [length_flatMap_eq]
   exact sum_map_le_sum_map _ _ _ fun mo _ => claimedWidth_le mo
 
-theorem observeAll_ext_size (s : CertiFri.P3.ChallengerState) : ∀ l : List GoldilocksExt3,
+theorem observeAll_ext_size (s : Cryptix.CertiFRI.P3.ChallengerState) : ∀ l : List GoldilocksExt3,
     (challenger3V6Batch.observeAll s (l.map Observation.ext)).input.size =
       s.input.size + 24 * l.length
   | [] => by simp [Challenger.observeAll]
@@ -211,7 +211,7 @@ theorem observeAll_ext_size (s : CertiFri.P3.ChallengerState) : ∀ l : List Gol
 
 /-- Under `pcsBufferOk`, the widths a claim gives its matrices, eight bytes each, stay within
 BLAKE3's counter range: every claimed value takes `24` bytes of the transcript. -/
-theorem widths_bound_of_pcsBufferOk {s : CertiFri.P3.ChallengerState} {params : FriParams}
+theorem widths_bound_of_pcsBufferOk {s : Cryptix.CertiFRI.P3.ChallengerState} {params : FriParams}
     {claims : PcsClaims} {proof : PcsProof} (hbuf : pcsBufferOk s params claims proof = true)
     {c : CommitmentOpening GoldilocksExt3 Digest} (hc : c ∈ claims.toList) :
     8 * (c.matrices.toList.map claimedWidth).sum ≤ 1024 * 2 ^ 64 := by
@@ -241,7 +241,7 @@ related; the row-size bound follows from `pcsBufferOk`. -/
 theorem batchLayoutOk_of {a : PcsArgs} {params : FriParams} {claims : PcsClaims} {b : Nat}
     {c : CommitmentOpening GoldilocksExt3 Digest}
     {o : BatchOpening Goldilocks (PrunedPaths Digest)} (hc : claims[b]? = some c)
-    {s : CertiFri.P3.ChallengerState} {proof : PcsProof}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {proof : PcsProof}
     (hbuf : pcsBufferOk s params claims proof = true)
     (hcap : batchCap a b = .cons (digestBytesOf c.commitment) .nil)
     (hne : (batchDims params.logBlowup ((claimShape claims).getD b [])).size ≠ 0)
@@ -381,7 +381,7 @@ theorem selected_map_eq {m : SysKey} {k : Key} {sys : System Goldilocks Digest}
 
 section Shapes
 
-open CertiFri.Exec.Stark
+open Cryptix.CertiFRI.Exec.Stark
 
 theorem batchDims_traceShapes (lb : Nat) (act : List Nat) (lds : Array Nat) (w : Nat → Nat)
     (n : Nat) :
@@ -503,7 +503,7 @@ theorem batchDims_size (lb : Nat) (ms : List MatrixShape) : (batchDims lb ms).si
 
 /-! ## One shard -/
 
-open CertiFri.Exec.Stark in
+open Cryptix.CertiFRI.Exec.Stark in
 /-- **`inputLayoutOk` of one shard.** For a shard the mirror's `verifyShardWithFloor` accepts
 under pinning, against a CertiFRI shard proof related to it (`ShardRel`) whose fixed round, if
 present, is not empty (`PrepOk`, which the root verifier enforces): under a ranked key related to
@@ -538,12 +538,12 @@ theorem inputLayoutOk_of_shard {m : SysKey} {k : Key} {sys : System Goldilocks D
     (hok : (verifyShardWithFloor 1 m header shard p input lch fch z0m pinsM).ok = 1)
     {P : Wire.ShardProof} (hP : ShardRel p P) (hprep : PrepOk p.preprocessedOpened)
     {ζ z0 : GoldilocksExt3} {pins : Array (Array GoldilocksExt3)} (hpr : ExtListListRel pinsM pins)
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hshape : Stark.shapeOkWith qlog sys P = true)
     (hpins : Stark.shardPinsOk sys P.active pins = true)
     (hfa : FixedActive sys P.active) (hmshape : shardMirrorShapeOk m p = true)
     (hlay : proofLayoutOk (claimShape (openingClaimsPinned sys P ζ z0 pins)) P.openingProof = true)
-    {s : CertiFri.P3.ChallengerState}
+    {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hbuf : pcsBufferOk s sys.fri (openingClaimsPinned sys P ζ z0 pins) P.openingProof = true) :
     inputLayoutOk (shardPcsArgs m p input shard z0m pinsM) sys.fri
       (openingClaimsPinned sys P ζ z0 pins) P.openingProof = true := by
@@ -816,7 +816,7 @@ theorem inputLayoutOk_of_root
     (hS : k.toPinnedSystem = some S) {i : Nat} {p : StarkWire.ShardProof} {P : Wire.ShardProof}
     (hp : (shardProofListToList (readBatchProof 1 (ofBytes pb.data.toList)).val.proofs)[i]? =
       some p)
-    (hP' : a.batch.proofs[i]? = some P) {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hP' : a.batch.proofs[i]? = some P) {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat}
     (hsh : Stark.shapeOkWith qlog S P = true)
     (hms : shardMirrorShapeOk (readSystem (ofBytes kb.data.toList)).val p = true)
     (hlay : proofLayoutOk (claimShape (shardClaims k S a i P)) P.openingProof = true)
@@ -827,7 +827,7 @@ theorem inputLayoutOk_of_root
       P.openingProof = true := by
   obtain ⟨hpin, -, S₀, hS₀, -, -, hadm, -, -⟩ := Ix.Cert.MultiStark.Pinned.keyOk_checks hkey
   obtain rfl : S = S₀ := Option.some.inj (hS.symm.trans hS₀)
-  have hfixed : S.FixedOk := (CertiFri.Stark.System.admissible_sound hadm).1
+  have hfixed : S.FixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1
   have hK : ∀ kc ∈ k.circuits.toList, kc.maxConstraintDegree ≤ 33 :=
     fun kc hkc => (keyCircuits_of_keyOk hk hkey kc hkc).2.2
   obtain ⟨hrel, -, hpb, -⟩ := verifyRootBytesWithFloor_decoders hacc hk

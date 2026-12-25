@@ -4268,7 +4268,7 @@ def isInnerProvedPreset (p : SysParams) : Bool :=
   p.capHeight == 0 && p.logBlowup == 2 && p.logFinalPolyLen == 0 && p.maxLogArity == 1 &&
     decide (128 ≤ p.numQueries) && decide (p.commitPowBits ≤ 32) && p.queryPowBits == 20
 
-/-- Exact CertiFRI proved outer pinned multi-arity presets (`CertiFri.Stark.Preset.pinned`):
+/-- Exact CertiFRI proved outer pinned multi-arity presets (`Cryptix.CertiFRI.Stark.Preset.pinned`):
 * `Preset.balanced` (`L = 8`): `(4, 0, 8, 3, 58, 0, 28)`
 * `Preset.ultraZk` (`L = 10`): `(4, 0, 8, 3, 55, 0, 30)`
 Explicitly rejects pinned `Preset.fast` `(4, 0, 8, 3, 62, 0, 24)` and all off-preset tuples. -/

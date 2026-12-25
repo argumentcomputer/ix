@@ -739,19 +739,19 @@ theorem packDigest8_inj {a b : Address}
   rfl
 
 /-- Representation of a base Goldilocks field element in `SourceValue Fp`. -/
-def RepFp (x : CertiFri.P3.Goldilocks) (v : Aiur.SourceValue Fp) : Prop :=
+def RepFp (x : Cryptix.CertiFRI.P3.Goldilocks) (v : Aiur.SourceValue Fp) : Prop :=
   v = .field (baseToFp x)
 
 /-- Representation of a cubic extension element `[Field; 3]` in `SourceValue Fp`. -/
-def RepExt (e : CertiFri.P3.GoldilocksExt3) (v : Aiur.SourceValue Fp) : Prop :=
+def RepExt (e : Cryptix.CertiFRI.P3.GoldilocksExt3) (v : Aiur.SourceValue Fp) : Prop :=
   v = .tuple [.field (baseToFp e.c0), .field (baseToFp e.c1), .field (baseToFp e.c2)]
 
 /-- Representation of an 8-byte little-endian `UInt64::U64` (`[UInt8::U8; 8]`). -/
 def RepU64 (x : UInt64) (v : Aiur.SourceValue Fp) : Prop :=
   v = .tuple (List.ofFn fun i : Fin 8 => .field ((((x.toNat / 2 ^ (8 * i.val)) % 256) : Nat) : Fp))
 
-/-- Representation of a 32-byte `CertiFri.P3.Digest` (`[UInt8::U8; 32]` / 4×8 bytes). -/
-def RepDigest (d : CertiFri.P3.Digest) (v : Aiur.SourceValue Fp) : Prop :=
+/-- Representation of a 32-byte `Cryptix.CertiFRI.P3.Digest` (`[UInt8::U8; 32]` / 4×8 bytes). -/
+def RepDigest (d : Cryptix.CertiFRI.P3.Digest) (v : Aiur.SourceValue Fp) : Prop :=
   v = .tuple (List.ofFn fun i : Fin 32 => .field ((d.toBytes.data.getD i.val 0).toNat : Fp))
 
 /-- A byte string hashed by an observed `MultiStark` execution (`Blake3::hash`). -/

@@ -292,7 +292,7 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
                 (∀ (w : ℕ), Ix.Cert.MultiStark.DisjointIntervals (ivlsOf w)) →
                   (∀ (w : ℕ),
                       ∑ x, (List.filter (fun e => decide (e.2.length = w ∧ e.1 = x)) rom.entries).length + 1 <
-                        CertiFri.P3.Goldilocks.order) →
+                        Cryptix.CertiFRI.P3.Goldilocks.order) →
                     (∀ (w : ℕ) (x : Ix.Cert.MultiStark.Fp),
                         ↑(List.filter (fun e => decide (e.2.length = w ∧ e.1 = x)) rom.entries).length -
                               ↑(List.filter (fun e => decide (e.2.length = w ∧ e.1 = x - 1)) rom.entries).length +
@@ -326,7 +326,7 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
                                                     decide
                                                       ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim c))
                                                   root (Aiur.Optimized.Grouping.activeRules inspected)).length <
-                                              CertiFri.P3.Goldilocks.order →
+                                              Cryptix.CertiFRI.P3.Goldilocks.order →
                                             ∀
                                               (provWeight :
                                                 Aiur.Circuit.RuleClaims (Aiur.Circuit.Message Ix.Cert.MultiStark.Fp) →

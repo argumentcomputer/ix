@@ -25,7 +25,7 @@ concrete:
      `mmcs_compress_refinesG` returning `calls = []` and the exact primitive log.
    - `obsFnG_v6_toObsFn_of_no_oracle` and `evalFn_of_obsFnG_v6_no_oracle`.
    - Concrete specialization `v6OracleRel_of_evalFn_keyedDigest` and
-     `obsFn_to_obsFnG_v6_keyedDigest` at `G = CertiFri.P3.Encoding.keyedDigest`.
+     `obsFn_to_obsFnG_v6_keyedDigest` at `G = Cryptix.CertiFRI.P3.Encoding.keyedDigest`.
 3. **Static call-graph `v6IsOracle`-freeness (`fnFreeOfV6`, `ClosedSafe`):**
    A decidable reachability check over `Program.functions` (independent of polymorphic type
    arguments, because `Consts.Closed` bodies and `constantExpr` map responses contain no calls
@@ -57,7 +57,7 @@ open Refine (Canon natV natCast_inj u64V u64OfBytes u64Ok_ofBytes U64Ok digestV 
   u64NodeEnum fieldNodeEnum u64ListNodeEnum)
 open Refine.Transcript (ChRep RepWordState)
 open Refine.Mmcs (RepDigestP LeafNative)
-open CertiFri.P3 (Digest DomainSep)
+open Cryptix.CertiFRI.P3 (Digest DomainSep)
 
 /-! ## Section 1: Representation Injectivity and `V6OracleRel` -/
 
@@ -496,7 +496,7 @@ theorem v6OracleRel_of_evalFn_keyedDigest {name : String} {args : List (SourceVa
     {before after : Heap F} {result : SourceValue F}
     (ho : v6IsOracle name = true)
     (ev : EvalFn W name args before result after) :
-    ∃ log, V6OracleRel CertiFri.P3.Encoding.keyedDigest name args before result after log := by
+    ∃ log, V6OracleRel Cryptix.CertiFRI.P3.Encoding.keyedDigest name args before result after log := by
   classical
   have ext : Heap.Extends before after := by
     obtain ⟨_, ob⟩ := ev.observe
@@ -505,7 +505,7 @@ theorem v6OracleRel_of_evalFn_keyedDigest {name : String} {args : List (SourceVa
   rcases ho with (rfl | rfl) | rfl
   · by_cases hex : ∃ st ip op, args = [ip, op] ∧ ChRep before st ip op
     · obtain ⟨st₀, ip₀, op₀, hargs₀, hch₀⟩ := hex
-      refine ⟨(chSample8GWithLog CertiFri.P3.Encoding.keyedDigest st₀).2, ext,
+      refine ⟨(chSample8GWithLog Cryptix.CertiFRI.P3.Encoding.keyedDigest st₀).2, ext,
         (chSample8GWithLog_tracksV6 st₀).consistent _,
         chSample8GWithLog_allV6Batch _ st₀,
         chSample8GWithLog_snd_length_le _ st₀, ?_⟩
@@ -525,7 +525,7 @@ theorem v6OracleRel_of_evalFn_keyedDigest {name : String} {args : List (SourceVa
         args = [rp, lp, natV t] ∧ RepU64ListList before q rp ∧ RepNatList before lhs lp ∧
           Canon t ∧ LeafNative q
     · obtain ⟨q₀, lhs₀, t₀, rp₀, lp₀, hargs₀, hq₀, hl₀, ht₀, hn₀⟩ := hex
-      refine ⟨(leafHashAtGWithLog CertiFri.P3.Encoding.keyedDigest q₀ lhs₀ t₀).2, ext,
+      refine ⟨(leafHashAtGWithLog Cryptix.CertiFRI.P3.Encoding.keyedDigest q₀ lhs₀ t₀).2, ext,
         (leafHashAtGWithLog_tracksV6 q₀ lhs₀ t₀).consistent _,
         leafHashAtGWithLog_allV6Batch _ q₀ lhs₀ t₀,
         leafHashAtGWithLog_snd_length_le _ q₀ lhs₀ t₀, ?_⟩
@@ -546,7 +546,7 @@ theorem v6OracleRel_of_evalFn_keyedDigest {name : String} {args : List (SourceVa
       exact absurd ⟨q, lhs, t, rp, lp, hargs, hq, hl, ht, hn⟩ hex
   · by_cases hex : ∃ a b ap bp, args = [ap, bp] ∧ RepDigestP before a ap ∧ RepDigestP before b bp
     · obtain ⟨a₀, b₀, ap₀, bp₀, hargs₀, ha₀, hb₀⟩ := hex
-      refine ⟨(v6MerkleCompressGWithLog CertiFri.P3.Encoding.keyedDigest a₀ b₀).2, ext,
+      refine ⟨(v6MerkleCompressGWithLog Cryptix.CertiFRI.P3.Encoding.keyedDigest a₀ b₀).2, ext,
         (v6MerkleCompressGWithLog_tracksV6 a₀ b₀).consistent _,
         v6MerkleCompressGWithLog_allV6Batch _ a₀ b₀, Nat.le_refl 1, ?_⟩
       intro a b ap bp hargs ha hb
@@ -712,9 +712,9 @@ theorem obsFn_to_obsFnG_v6_keyedDigest {name : String} {args : List (SourceValue
     {before after : Heap F} {result : SourceValue F} {calls : List (Call F)}
     (h : ObsFn W name args before result after calls) :
     ∃ calls' log, calls'.Sublist calls ∧
-      ObsFnV6 W CertiFri.P3.Encoding.keyedDigest name args before result after calls' log :=
+      ObsFnV6 W Cryptix.CertiFRI.P3.Encoding.keyedDigest name args before result after calls' log :=
   obsFn_to_obsFnG_of_agree (isOracle := v6IsOracle)
-    (O := V6OracleRel CertiFri.P3.Encoding.keyedDigest)
+    (O := V6OracleRel Cryptix.CertiFRI.P3.Encoding.keyedDigest)
     (fun _ _ => rfl) (fun _ _ => rfl) rfl (fun _ _ _ => rfl)
     (fun _ _ _ _ _ ho ev => v6OracleRel_of_evalFn_keyedDigest ho ev) h
 
@@ -723,7 +723,7 @@ theorem evalFn_to_obsFnG_v6_keyedDigest {name : String} {args : List (SourceValu
     {before after : Heap F} {result : SourceValue F}
     (ev : EvalFn W name args before result after) :
     ∃ calls' log,
-      ObsFnV6 W CertiFri.P3.Encoding.keyedDigest name args before result after calls' log := by
+      ObsFnV6 W Cryptix.CertiFRI.P3.Encoding.keyedDigest name args before result after calls' log := by
   obtain ⟨_, ob⟩ := ev.observe
   obtain ⟨calls', log, -, h⟩ := obsFn_to_obsFnG_v6_keyedDigest ob
   exact ⟨calls', log, h⟩

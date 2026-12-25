@@ -1,4 +1,4 @@
-import CertiFriProofs.P3.VerifyBytesPinnedKeyedTight
+import CryptixProofs.CertiFRI.P3.VerifyBytesPinnedKeyedTight
 
 set_option autoImplicit false
 
@@ -30,12 +30,12 @@ So the probability is at most `ε Q W + ε (Q + N_V) (W + N_V (S + 1))`.
 
 namespace Ix.Cert.IxVMBridge
 
-open CertiFri CertiFri.P3
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.TranscriptSim CertiFri.P3.TightBound
-open CertiFri.Stark (System)
-open CertiFri.P3.Wire (Key decodeKey encodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
+open Cryptix.CertiFRI.Stark (System)
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey)
 
 /-- The root the key bytes `vk` commit to: the first root of the commitment of the decoded key,
 `default` if there is none. -/
@@ -101,7 +101,7 @@ theorem prob_twoBatch_le {A : Type}
     {k : Key} (hdec : ∀ d, decodeKey (encodeKey (keyWith k d)) = some (keyWith k d))
     {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     (V : (DomainSep.KeyedInput → Digest) → ByteArray → ByteArray → ByteArray → ByteArray → Bool)
-    (Stmt : CertiFri.Stark.BatchPreamble Goldilocks Digest → Prop) (ε : ℕ → ℕ → ℝ)
+    (Stmt : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Digest → Prop) (ε : ℕ → ℕ → ℝ)
     (hε : ∀ (A' : Type) (adv' : ByteArray → OracleComp ByteAns A') (Q W : ℕ),
       (∀ vk, (adv' vk).QueryBound Q) →
       (∀ vk, (adv' vk).QueryCost (transcriptLoad .v6Batch (S₀ + 1)) W) →

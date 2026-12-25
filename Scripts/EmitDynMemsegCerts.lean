@@ -1,5 +1,5 @@
 import Ix.Cert.ProgramBridge.DynMemsegTierBC
-open CertiFri CertiFri.P3 CertiFri.P3.Wire CertiFri.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.Stark
 open Ix.Cert.MultiStark
 open Ix.Cert.ProgramBridge.KeyStructuralCert
 open Ix.Cert.ProgramBridge.DynamicMemsegCert
@@ -918,9 +918,9 @@ def buildWitBC (c : KeyCircuit) : Option DynWitBC := Id.run do
 /-! ## Lean-Source Formatting -/
 
 def fmtGoldilocks (g : Goldilocks) : String := s!"(g {g.val.toNat})"
-def fmtSource : CertiFri.Stark.Source → String
+def fmtSource : Cryptix.CertiFRI.Stark.Source → String
   | .preprocessed => ".preprocessed" | .main => ".main" | .stage2 => ".stage2"
-def fmtColRef (c : CertiFri.Stark.ColRef) : String := s!"⟨{fmtSource c.source}, {c.next}, {c.index}⟩"
+def fmtColRef (c : Cryptix.CertiFRI.Stark.ColRef) : String := s!"⟨{fmtSource c.source}, {c.next}, {c.index}⟩"
 def fmtNode : Node Goldilocks → String
   | .const g => s!".const {fmtGoldilocks g}"
   | .var c => s!".var {fmtColRef c}"
@@ -946,7 +946,7 @@ def fmtR16 {α : Type} (f : α → String) : Radix16 α → String
       fmtR16 f c5, fmtR16 f c6, fmtR16 f c7, fmtR16 f c8, fmtR16 f c9, fmtR16 f c10, fmtR16 f c11,
       fmtR16 f c12, fmtR16 f c13, fmtR16 f c14, fmtR16 f c15] ++ ")"
 def fmtNatList (xs : List Nat) : String := s!"[{", ".intercalate (xs.map toString)}]"
-def fmtLookup (l : CertiFri.Stark.Lookup) : String :=
+def fmtLookup (l : Cryptix.CertiFRI.Stark.Lookup) : String :=
   s!"⟨{l.multiplicity}, #[{", ".intercalate (l.args.toList.map toString)}]⟩"
 def fmtEntry (e : DisjEntry) : String :=
   s!"({e.1}, {e.2.1}, {e.2.2.1}, {e.2.2.2.1}, {fmtNatList e.2.2.2.2})"
@@ -1103,7 +1103,7 @@ def emitCert (c : KeyCircuit) (w : DynWitA) (tag : String) : IO String := do
   let (tDefs, tExpr) := listDefs "tab" "DisjEntry" fmtEntry w.tab
   let (sDefs, sExpr) := listDefs "ws" "Option (List Nat × Nat × List (List Nat))" fmtWs w.ws 32
   return "import Ix.Cert.ProgramBridge.DynMemsegTierA\n\n" ++
-    "open CertiFri CertiFri.P3 CertiFri.P3.Wire CertiFri.Stark\nopen Ix.Cert.MultiStark\n" ++
+    "open CertiFri Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.Stark\nopen Ix.Cert.MultiStark\n" ++
     "open Ix.Cert.ProgramBridge.KeyStructuralCert\nopen Ix.Cert.ProgramBridge.DynamicMemsegCert\n\n" ++
     s!"namespace DynCert{tag}\n\n" ++
     "private abbrev g (n : Nat) : Goldilocks := Goldilocks.ofNat n\n\n" ++
@@ -1166,7 +1166,7 @@ def emitCertBC (c : KeyCircuit) (w : DynWitBC) (tag : String) : IO String := do
     else
       "theorem rows_ok : rows = [] ∨ MultiRowsOk nw aw kc.graph.nodes.size rows zerosT := Or.inl rfl\n\n"
   return "import Ix.Cert.ProgramBridge.DynMemsegTierBC\n\n" ++
-    "open CertiFri CertiFri.P3 CertiFri.P3.Wire CertiFri.Stark\nopen Ix.Cert.MultiStark\n" ++
+    "open CertiFri Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.Stark\nopen Ix.Cert.MultiStark\n" ++
     "open Ix.Cert.ProgramBridge.KeyStructuralCert\nopen Ix.Cert.ProgramBridge.DynamicMemsegCert\n\n" ++
     s!"namespace DynCert{tag}\n\n" ++
     "private abbrev g (n : Nat) : Goldilocks := Goldilocks.ofNat n\n\n" ++

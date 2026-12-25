@@ -46,7 +46,7 @@ namespace Ix.Cert.ProgramBridge
 
 namespace Tiling2Check
 
-open CertiFri CertiFri.P3 CertiFri.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.KeyGraph
 open Ix.Cert.IxVMBridge (keyNodeVal)
@@ -151,7 +151,7 @@ def replayConstraintB (s : Interner Fp) (zeros : Array ℕ) (zidx : Std.HashMap 
 /-- **Constraints settled by normal form**, within the budget: the polynomial of each is empty,
 or is the polynomial of a zero of the key. The circuit's side is computed first; if it runs out
 of budget the key's side is not computed. -/
-def polyConstraintsB (b : Budget) (kc : CertiFri.Stark.Circuit Goldilocks) (W : ℕ)
+def polyConstraintsB (b : Budget) (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks) (W : ℕ)
     (rest : List (ArithExpr Fp)) : Bool :=
   match exprPolysF b.node rest b.total with
   | none => false
@@ -161,7 +161,7 @@ def polyConstraintsB (b : Budget) (kc : CertiFri.Stark.Circuit Goldilocks) (W : 
       p.isEmpty || kc.graph.zeros.toList.any fun z => decide (polys.getD z none = some p)
 
 /-- Every constraint of `C` is settled by position, or those that are not by normal form. -/
-def constraintsB (b : Budget) (kc : CertiFri.Stark.Circuit Goldilocks)
+def constraintsB (b : Budget) (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks)
     (C : Aiur.Tiling.Circuit Fp) (topo : Bool) (s : Interner Fp) : Bool :=
   let zidx := zeroIndex kc.graph.zeros
   allFastOrRest
@@ -173,7 +173,7 @@ section ConstraintsSound
 
 variable {R : Type} [CommRing R] (φ : Fp →+* R) (v : RowValues R)
 
-theorem replayConstraint_sound {kc : CertiFri.Stark.Circuit Goldilocks}
+theorem replayConstraint_sound {kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks}
     {zidx : Std.HashMap ℕ ℕ} {W FW : ℕ} {e : ArithExpr Fp}
     (htopo : topoB (keyNodesFp kc) = true)
     (h : replayConstraintB (seed (keyNodesFp kc)) kc.graph.zeros zidx W FW e = true)
@@ -199,7 +199,7 @@ theorem replayConstraint_sound {kc : CertiFri.Stark.Circuit Goldilocks}
       rw [← den_keyNodesFp]
       exact hc.trans (map_zero φ)
 
-theorem polyConstraints_sound {b : Budget} {kc : CertiFri.Stark.Circuit Goldilocks} {W : ℕ}
+theorem polyConstraints_sound {b : Budget} {kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks} {W : ℕ}
     {rest : List (ArithExpr Fp)} (h : polyConstraintsB b kc W rest = true)
     (hz : ∀ z ∈ kc.graph.zeros, keyNodeVal φ kc v z = 0) :
     ∀ e ∈ rest, tilingExprVal φ W v e = 0 := by
@@ -224,7 +224,7 @@ theorem polyConstraints_sound {b : Budget} {kc : CertiFri.Stark.Circuit Goldiloc
       exact hz z (Array.mem_def.mpr hzmem)
 
 /-- **Soundness of the constraint check.** -/
-theorem constraints_sound {b : Budget} {kc : CertiFri.Stark.Circuit Goldilocks}
+theorem constraints_sound {b : Budget} {kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks}
     {C : Aiur.Tiling.Circuit Fp}
     (h : constraintsB b kc C (topoB (keyNodesFp kc)) (seed (keyNodesFp kc)) = true)
     (hz : ∀ z ∈ kc.graph.zeros, keyNodeVal φ kc v z = 0) :
@@ -251,19 +251,19 @@ def resolveLookup (s : Interner Fp) (W FW : ℕ) (l : Aiur.Tiling.Lookup Fp) :
     | some as => some (m, as)
 
 /-- The key's lookups as positions: multiplicity node and argument nodes. -/
-def keyLookupIds (kc : CertiFri.Stark.Circuit Goldilocks) : List (ℕ × List ℕ) :=
+def keyLookupIds (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks) : List (ℕ × List ℕ) :=
   kc.graph.lookups.toList.map fun lk => (lk.multiplicity, lk.args.toList)
 
 /-- **Lookups settled by position**: every lookup of `C` resolves, and the key's lookups are
 those positions up to order. -/
-def replayLookupsB (kc : CertiFri.Stark.Circuit Goldilocks) (C : Aiur.Tiling.Circuit Fp)
+def replayLookupsB (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks) (C : Aiur.Tiling.Circuit Fp)
     (s : Interner Fp) : Bool :=
   match allSome (resolveLookup s C.width C.fixedWidth) C.lookups with
   | some ids => permB (keyLookupIds kc) ids
   | none => false
 
 /-- The polynomials of a key lookup's multiplicity and arguments. -/
-def lookupPolys (polys : Array (Option (Aiur.Tiling.Poly Fp))) (lk : CertiFri.Stark.Lookup) :
+def lookupPolys (polys : Array (Option (Aiur.Tiling.Poly Fp))) (lk : Cryptix.CertiFRI.Stark.Lookup) :
     Option (Aiur.Tiling.Poly Fp × List (Aiur.Tiling.Poly Fp)) :=
   match polys.getD lk.multiplicity none with
   | none => none
@@ -317,7 +317,7 @@ theorem lookupsPolyF_eq (cap : ℕ) : ∀ (ls : List (Aiur.Tiling.Lookup Fp)) (f
 /-- **Lookups settled by normal form**, within the budget: every node of a key lookup has a
 polynomial, and the key's polynomial tuples are those of `C` up to order. The circuit's side is
 computed first; if it runs out of budget the key's side is not computed. -/
-def polyLookupsB (b : Budget) (kc : CertiFri.Stark.Circuit Goldilocks)
+def polyLookupsB (b : Budget) (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks)
     (C : Aiur.Tiling.Circuit Fp) : Bool :=
   match lookupsPolyF b.node C.lookups b.total with
   | none => false
@@ -328,7 +328,7 @@ def polyLookupsB (b : Budget) (kc : CertiFri.Stark.Circuit Goldilocks)
     | none => false
 
 /-- The key's lookups are `C`'s up to order, by position or by normal form. -/
-def lookupsB (b : Budget) (kc : CertiFri.Stark.Circuit Goldilocks) (C : Aiur.Tiling.Circuit Fp)
+def lookupsB (b : Budget) (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks) (C : Aiur.Tiling.Circuit Fp)
     (topo : Bool) (s : Interner Fp) : Bool :=
   (topo && replayLookupsB kc C s) || polyLookupsB b kc C
 
@@ -354,7 +354,7 @@ theorem resolveLookup_sound {s : Interner Fp} {W FW : ℕ} (hinv : Inv φ v s.no
         allSome_map (g := den φ v s.nodes) (h := tilingExprVal φ W v)
           (fun x y hxy => (resolve_sound φ v hinv hxy).2) has]
 
-theorem keyLookupIds_den (kc : CertiFri.Stark.Circuit Goldilocks) :
+theorem keyLookupIds_den (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks) :
     (keyLookupIds kc).map (denPair φ v (keyNodesFp kc)) =
       kc.graph.lookups.toList.map fun lk =>
         (keyNodeVal φ kc v lk.multiplicity, lk.args.toList.map (keyNodeVal φ kc v)) := by
@@ -367,7 +367,7 @@ theorem keyLookupIds_den (kc : CertiFri.Stark.Circuit Goldilocks) :
     lk.args.toList.map (den φ v (keyNodesFp kc))) = _
   rw [hf]
 
-theorem replayLookups_sound {kc : CertiFri.Stark.Circuit Goldilocks}
+theorem replayLookups_sound {kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks}
     {C : Aiur.Tiling.Circuit Fp} (htopo : topoB (keyNodesFp kc) = true)
     (h : replayLookupsB kc C (seed (keyNodesFp kc)) = true) :
     (kc.graph.lookups.toList.map fun lk =>
@@ -395,8 +395,8 @@ theorem replayLookups_sound {kc : CertiFri.Stark.Circuit Goldilocks}
 def evalPair (a : ℕ → R) (q : Aiur.Tiling.Poly Fp × List (Aiur.Tiling.Poly Fp)) : R × List R :=
   (evalH φ a q.1, q.2.map (evalH φ a))
 
-theorem lookupPolys_sound (cap fuel W : ℕ) (kc : CertiFri.Stark.Circuit Goldilocks)
-    (lk : CertiFri.Stark.Lookup) (q : Aiur.Tiling.Poly Fp × List (Aiur.Tiling.Poly Fp))
+theorem lookupPolys_sound (cap fuel W : ℕ) (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks)
+    (lk : Cryptix.CertiFRI.Stark.Lookup) (q : Aiur.Tiling.Poly Fp × List (Aiur.Tiling.Poly Fp))
     (h : lookupPolys (keyPolys cap fuel W kc.graph.nodes) lk = some q) :
     evalPair φ (rowVar W v) q =
       (keyNodeVal φ kc v lk.multiplicity, lk.args.toList.map (keyNodeVal φ kc v)) := by
@@ -418,7 +418,7 @@ theorem lookupPolys_sound (cap fuel W : ℕ) (kc : CertiFri.Stark.Circuit Goldil
         allSome_map (g := evalH φ (rowVar W v)) (h := keyNodeVal φ kc v)
           (fun x y hxy => keyPolys_sound φ cap fuel W kc v hxy) has]
 
-theorem polyLookups_sound {b : Budget} {kc : CertiFri.Stark.Circuit Goldilocks}
+theorem polyLookups_sound {b : Budget} {kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks}
     {C : Aiur.Tiling.Circuit Fp} (h : polyLookupsB b kc C = true) :
     (kc.graph.lookups.toList.map fun lk =>
       (keyNodeVal φ kc v lk.multiplicity, lk.args.toList.map (keyNodeVal φ kc v))).Perm
@@ -445,7 +445,7 @@ theorem polyLookups_sound {b : Budget} {kc : CertiFri.Stark.Circuit Goldilocks}
           (C.lookups.map fun l => (exprPoly l.multiplicity, l.args.map exprPoly)) :=
         perm_of_permB h
       have hk := allSome_map (g := evalPair φ (rowVar C.width v))
-        (h := fun lk : CertiFri.Stark.Lookup =>
+        (h := fun lk : Cryptix.CertiFRI.Stark.Lookup =>
           (keyNodeVal φ kc v lk.multiplicity, lk.args.toList.map (keyNodeVal φ kc v)))
         (fun lk q hq => lookupPolys_sound φ v b.node b.total C.width kc lk q hq) hkp
       have hc : (C.lookups.map fun l => (exprPoly l.multiplicity, l.args.map exprPoly)).map
@@ -465,7 +465,7 @@ theorem polyLookups_sound {b : Budget} {kc : CertiFri.Stark.Circuit Goldilocks}
       exact (List.Perm.of_eq hk.symm).trans ((hperm.map _).trans (List.Perm.of_eq hc))
 
 /-- **Soundness of the lookup check.** -/
-theorem lookups_sound {b : Budget} {kc : CertiFri.Stark.Circuit Goldilocks}
+theorem lookups_sound {b : Budget} {kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks}
     {C : Aiur.Tiling.Circuit Fp}
     (h : lookupsB b kc C (topoB (keyNodesFp kc)) (seed (keyNodesFp kc)) = true) :
     (kc.graph.lookups.toList.map fun lk =>
@@ -481,10 +481,10 @@ end LookupsSound
 
 end Tiling2Check
 
-open CertiFri CertiFri.P3 CertiFri.Stark in
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark in
 open Ix.Cert.MultiStark (Fp) in
 /-- The check of `tilingCircuitSemB` with the budget `b` for its normal-form method. -/
-def tilingCircuitSemWithB (b : Tiling2Check.Budget) (kc : CertiFri.Stark.Circuit Goldilocks)
+def tilingCircuitSemWithB (b : Tiling2Check.Budget) (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks)
     (C : Aiur.Tiling.Circuit Fp) : Bool :=
   decide (kc.mainWidth = C.width) && decide (kc.preprocessedWidth = C.fixedWidth) &&
     Aiur.Tiling.SingleCircuit.Circuit.inBounds C &&
@@ -493,11 +493,11 @@ def tilingCircuitSemWithB (b : Tiling2Check.Budget) (kc : CertiFri.Stark.Circuit
      let s := Tiling2Check.seed nodes
      Tiling2Check.constraintsB b kc C topo s && Tiling2Check.lookupsB b kc C topo s)
 
-open CertiFri CertiFri.P3 CertiFri.Stark in
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark in
 open Ix.Cert.MultiStark (Fp) in
 /-- Soundness of the check, whatever the budget. -/
 theorem tilingCircuitSem_of_checkWithB {b : Tiling2Check.Budget}
-    {kc : CertiFri.Stark.Circuit Goldilocks} {C : Aiur.Tiling.Circuit Fp}
+    {kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks} {C : Aiur.Tiling.Circuit Fp}
     (h : tilingCircuitSemWithB b kc C = true) : TilingCircuitSem kc C := by
   simp only [tilingCircuitSemWithB, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨hw, hfw⟩, hin⟩, hcs, hlk⟩ := h
@@ -508,21 +508,21 @@ theorem tilingCircuitSem_of_checkWithB {b : Tiling2Check.Budget}
       constraints := fun φ v hz => Tiling2Check.constraints_sound φ v hcs hz
       lookups := fun φ v => Tiling2Check.lookups_sound φ v hlk }
 
-open CertiFri CertiFri.P3 CertiFri.Stark in
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark in
 open Ix.Cert.MultiStark (Fp) in
 /-- **The Boolean check that the key circuit `kc` means the tiling circuit `C`**: the widths
 agree, `C` is in bounds, every constraint of `C` is implied by the zeros of the key, and the
 lookups of the key are those of `C` up to order. -/
-def tilingCircuitSemB (kc : CertiFri.Stark.Circuit Goldilocks) (C : Aiur.Tiling.Circuit Fp) :
+def tilingCircuitSemB (kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks) (C : Aiur.Tiling.Circuit Fp) :
     Bool :=
   tilingCircuitSemWithB Tiling2Check.Budget.standard kc C
 
-open CertiFri CertiFri.P3 CertiFri.Stark in
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark in
 open Ix.Cert.MultiStark (Fp) in
 /-- **Soundness of `tilingCircuitSemB`**: a key circuit that passes the check against `C`
 satisfies `TilingCircuitSem kc C`, for every commutative ring, every homomorphism from `Fp` and
 every row. -/
-theorem tilingCircuitSem_of_checkB {kc : CertiFri.Stark.Circuit Goldilocks}
+theorem tilingCircuitSem_of_checkB {kc : Cryptix.CertiFRI.Stark.Circuit Goldilocks}
     {C : Aiur.Tiling.Circuit Fp} (h : tilingCircuitSemB kc C = true) : TilingCircuitSem kc C :=
   tilingCircuitSem_of_checkWithB h
 

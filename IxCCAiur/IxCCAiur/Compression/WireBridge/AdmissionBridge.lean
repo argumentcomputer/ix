@@ -37,7 +37,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark (MAX_BATCH_ROWS checkClosurePairs)
 
 /-! ## Section 1: `SystemDeserialize` Vector A / D / E Checks -/

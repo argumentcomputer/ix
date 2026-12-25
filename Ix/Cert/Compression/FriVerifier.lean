@@ -132,7 +132,7 @@ theorem qAdd_sound (a b : QWire) :
     PlonkishM.Spec.bind (add_spec a.2.1 b.2.1) fun w1 =>
       PlonkishM.Spec.bind (add_spec a.2.2 b.2.2) fun w2 =>
         Spec.weaken (PlonkishM.Spec.pure (w0, w1, w2)) fun _ _ heq h2 h1 h0 => by
-          subst heq; exact CertiFri.P3.Fp3Model.ext h0 h1 h2
+          subst heq; exact Cryptix.CertiFRI.P3.Fp3Model.ext h0 h1 h2
 
 theorem qSub_sound (a b : QWire) :
     PlonkishM.Spec (qSub a b) (fun res w => res.eval w = a.eval w - b.eval w) :=
@@ -140,7 +140,7 @@ theorem qSub_sound (a b : QWire) :
     PlonkishM.Spec.bind (sub_spec a.2.1 b.2.1) fun w1 =>
       PlonkishM.Spec.bind (sub_spec a.2.2 b.2.2) fun w2 =>
         Spec.weaken (PlonkishM.Spec.pure (w0, w1, w2)) fun _ _ heq h2 h1 h0 => by
-          subst heq; exact CertiFri.P3.Fp3Model.ext h0 h1 h2
+          subst heq; exact Cryptix.CertiFRI.P3.Fp3Model.ext h0 h1 h2
 
 theorem qMul_sound (a b : QWire) :
     PlonkishM.Spec (qMul a b) (fun res w => res.eval w = a.eval w * b.eval w) :=
@@ -165,7 +165,7 @@ theorem qMul_sound (a b : QWire) :
                                         hc2 hc2a hcr02 hc1 hc1a hcr01 hc0 hcr12
                                         hw22 hw21 hw20 hw12 hw11 hw10 hw02 hw01 hw00 => by
                                       subst heq
-                                      apply CertiFri.P3.Fp3Model.ext
+                                      apply Cryptix.CertiFRI.P3.Fp3Model.ext
                                       · show w c0 = w a.1 * w b.1 + w a.2.1 * w b.2.2 + w a.2.2 * w b.2.1
                                         rw [hc0, hw00, hcr12, hw12, hw21]; ring
                                       · show w c1 = w a.1 * w b.2.1 + w a.2.1 * w b.1 +
@@ -180,14 +180,14 @@ theorem qAssertEq_sound (a b : QWire) :
   PlonkishM.Spec.bind (assertEq_spec a.1 b.1) fun _ =>
     PlonkishM.Spec.bind (assertEq_spec a.2.1 b.2.1) fun _ =>
       Spec.weaken (assertEq_spec a.2.2 b.2.2) fun _ _ h2 h1 h0 =>
-        CertiFri.P3.Fp3Model.ext h0 h1 h2
+        Cryptix.CertiFRI.P3.Fp3Model.ext h0 h1 h2
 
 theorem qAssertZero_sound (a : QWire) :
     PlonkishM.Spec (qAssertZero a) (fun _ w => a.eval w = 0) :=
   PlonkishM.Spec.bind (assertZero_spec a.1) fun _ =>
     PlonkishM.Spec.bind (assertZero_spec a.2.1) fun _ =>
       Spec.weaken (assertZero_spec a.2.2) fun _ _ h2 h1 h0 =>
-        CertiFri.P3.Fp3Model.ext h0 h1 h2
+        Cryptix.CertiFRI.P3.Fp3Model.ext h0 h1 h2
 
 theorem qHornerStep_sound (acc alpha term : QWire) :
     PlonkishM.Spec (qHornerStep acc alpha term)

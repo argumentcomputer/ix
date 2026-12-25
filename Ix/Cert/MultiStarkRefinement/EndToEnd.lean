@@ -40,7 +40,7 @@ Zero `sorry`, zero `native_decide`, zero `bv_decide`, standard axioms only.
 namespace Ix.Cert.MultiStarkRefinement
 
 open Aiur Aiur.Circuit Aiur.Optimized Aiur.Optimized.Grouping
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 open Ix.Cert.MultiStark
 
 /-! ## 1. Observed Trace Bridge for Any Goldilocks `Aiur.Modules.Program` -/
@@ -69,7 +69,7 @@ theorem prepared_obs_of_extracted_trace
     (hdisj : ∀ w, DisjointIntervals (ivlsOf w))
     (hrom_lt : ∀ w,
       (∑ x : Fp, (rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x)).length) + 1 <
-        CertiFri.P3.Goldilocks.order)
+        Cryptix.CertiFRI.P3.Goldilocks.order)
     (hmemseg : ∀ (w : ℕ) (x : Fp),
       (((rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x)).length : Fp) -
         ((rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x - 1)).length : Fp)) +
@@ -88,7 +88,7 @@ theorem prepared_obs_of_extracted_trace
     (hinsp : rows.mapM (plan.inspectRow (Erasure.rawROM rom)) = .ok inspected)
     (hdem_lt : (Balance.required
         (fun c => decide ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim c))
-        root (activeRules inspected)).length < CertiFri.P3.Goldilocks.order)
+        root (activeRules inspected)).length < Cryptix.CertiFRI.P3.Goldilocks.order)
     (provWeight : RuleClaims (Message Fp) → Fp)
     (hbal : ∀ claim ∈ Balance.required
           (fun c => decide ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim c))

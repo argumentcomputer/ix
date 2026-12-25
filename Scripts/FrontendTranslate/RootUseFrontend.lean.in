@@ -158,18 +158,18 @@ theorem frontend_link_gate_single_run_instantiated
     {id : String → Except String Nat}
     {pc : Ix.Cert.ProgramBridge.CompiledCertOfPerChip l.prepared.environment.source l.entry id}
     {ex : Aiur.Execution.Export Ix.Cert.MultiStark.Fp}
-    {key : CertiFri.P3.Wire.Key}
+    {key : Cryptix.CertiFRI.P3.Wire.Key}
     {pins : IxCC.AiurBackend.FrontendLinkGate.Pins}
     (hb : Ix.Cert.ProgramBridge.buildExportedOfPerChip l.prepared.environment.source l.entry
       groups cfg.pCfg = .ok ⟨id, pc⟩)
     (hex : l.prepared.environment.source.exportExecution [l.entry] = .ok ex)
     (hk : Ix.Cert.ProgramBridge.formalKeyOfCertPerChip pc ex 0 = .ok key)
     (hOk : IxCC.AiurBackend.FrontendLinkGate.ok cfg fr l pc ex key pins = true)
-    (s₀ : CertiFri.P3.Digest) :
-    ∃ sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest,
+    (s₀ : Cryptix.CertiFRI.P3.Digest) :
+    ∃ sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest,
       key.toPinnedSystem = some sys ∧
       IxCCAiur.Frontend.CompiledDriverBridge.FrontendSingleRunBoundPerChip cfg.rowCap Concl
-        pc ex 0 key sys pins.packageBytes (CertiFri.P3.Wire.encodeKey key)
+        pc ex 0 key sys pins.packageBytes (Cryptix.CertiFRI.P3.Wire.encodeKey key)
         (IxCC.AiurBackend.FrontendLinkGate.sourceBytes pc ex)
         pins.pkgDigest pins.vkDigest :=
   Refine.EndToEnd.FrontendLinkGateSound.frontend_link_gate_single_run
@@ -197,7 +197,7 @@ theorem frontend_link_gate_chain_certs_discharged
     {id : String → Except String Nat}
     {pc : Ix.Cert.ProgramBridge.CompiledCertOfPerChip l.prepared.environment.source l.entry id}
     {ex : Aiur.Execution.Export Ix.Cert.MultiStark.Fp}
-    {key : CertiFri.P3.Wire.Key}
+    {key : Cryptix.CertiFRI.P3.Wire.Key}
     {pins : IxCC.AiurBackend.FrontendLinkGate.Pins}
     (hFrontCert : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes ci = .ok fr)
     (hLinkCert : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
@@ -209,11 +209,11 @@ theorem frontend_link_gate_chain_certs_discharged
     (hexCert : l.prepared.environment.source.exportExecution [l.entry] = .ok ex)
     (hkCert : Ix.Cert.ProgramBridge.formalKeyOfCertPerChip pc ex 0 = .ok key)
     (hOkCert : IxCC.AiurBackend.FrontendLinkGate.ok cfg fr l pc ex key pins = true)
-    (s₀ : CertiFri.P3.Digest) :
-    ∃ sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest,
+    (s₀ : Cryptix.CertiFRI.P3.Digest) :
+    ∃ sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest,
       key.toPinnedSystem = some sys ∧
       IxCCAiur.Frontend.CompiledDriverBridge.FrontendSingleRunBoundPerChip cfg.rowCap Concl
-        pc ex 0 key sys pins.packageBytes (CertiFri.P3.Wire.encodeKey key)
+        pc ex 0 key sys pins.packageBytes (Cryptix.CertiFRI.P3.Wire.encodeKey key)
         (IxCC.AiurBackend.FrontendLinkGate.sourceBytes pc ex)
         pins.pkgDigest pins.vkDigest :=
   frontend_link_gate_single_run_instantiated hSem hFrontCert hLinkCert hagCert hBindCert

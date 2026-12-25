@@ -41,7 +41,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 /-! ## 1. Row widths -/
 
@@ -367,15 +367,15 @@ theorem schedule_eq_scheduleOfShape {logDegrees : NatList}
 theorem logArityForRoundNat_eq_certiFri (logHeight : Nat) (nextInput : Option Nat)
     (logFinalHeight maxLogArity : Nat) :
     logArityForRoundNat logHeight nextInput logFinalHeight maxLogArity =
-      CertiFri.logArityForRound logHeight nextInput logFinalHeight maxLogArity := rfl
+      Cryptix.CertiFRI.logArityForRound logHeight nextInput logFinalHeight maxLogArity := rfl
 
 theorem foldScheduleFromNat_eq_certiFri (logFinalHeight maxLogArity : Nat) :
     ∀ (fuel logHeight : Nat) (pending : List Nat),
       foldScheduleFromNat logFinalHeight maxLogArity fuel logHeight pending =
-        CertiFri.foldScheduleFrom logFinalHeight maxLogArity fuel logHeight pending
+        Cryptix.CertiFRI.foldScheduleFrom logFinalHeight maxLogArity fuel logHeight pending
   | 0, _, _ => rfl
   | fuel + 1, logHeight, pending => by
-    unfold foldScheduleFromNat CertiFri.foldScheduleFrom
+    unfold foldScheduleFromNat Cryptix.CertiFRI.foldScheduleFrom
     by_cases hdone : logHeight ≤ logFinalHeight
     · simp [hdone]
     · simp only [hdone, ↓reduceIte, logArityForRoundNat_eq_certiFri]
@@ -385,7 +385,7 @@ theorem foldScheduleFromNat_eq_certiFri (logFinalHeight maxLogArity : Nat) :
 theorem foldScheduleNat_eq_certiFri (inputLogHeights : List Nat)
     (logFinalHeight maxLogArity : Nat) :
     foldScheduleNat inputLogHeights logFinalHeight maxLogArity =
-      CertiFri.foldSchedule inputLogHeights logFinalHeight maxLogArity := by
+      Cryptix.CertiFRI.foldSchedule inputLogHeights logFinalHeight maxLogArity := by
   cases inputLogHeights with
   | nil => rfl
   | cons tallest rest =>
@@ -420,7 +420,7 @@ theorem canonicalScheduleOk_iff (logDegrees : NatList)
     (logBlowup logFinalPolyLen maxLogArity : Nat) (arities : NatList) :
     canonicalScheduleOk logDegrees logBlowup logFinalPolyLen maxLogArity arities = true ↔
       natListToList arities =
-        CertiFri.foldSchedule (natListToList (collectHeightsDesc logDegrees logBlowup .nil))
+        Cryptix.CertiFRI.foldSchedule (natListToList (collectHeightsDesc logDegrees logBlowup .nil))
           (logBlowup + logFinalPolyLen) maxLogArity := by
   unfold canonicalScheduleOk
   rw [beq_iff_eq, natListToL_eq_natListToList, natListToL_eq_natListToList,
@@ -494,10 +494,10 @@ theorem schedule_eq_scheduleOfShape_multi_bounds {logDegrees : NatList} {opening
         rcases List.mem_cons.mp hmem with h1 | h2
         · omega
         · have := hpw.1 _ h2; omega
-    have hsum := CertiFri.foldSchedule_sum (logFinalHeight := p.logFinalHeight) hpw hmPos
-    have hbnd := CertiFri.foldSchedule_bounds (logFinalHeight := p.logFinalHeight) hpw hmPos
+    have hsum := Cryptix.CertiFRI.foldSchedule_sum (logFinalHeight := p.logFinalHeight) hpw hmPos
+    have hbnd := Cryptix.CertiFRI.foldSchedule_bounds (logFinalHeight := p.logFinalHeight) hpw hmPos
     have hEqSched : natListToList (extractStepArities opening.commitPhaseOpenings) =
-        CertiFri.foldSchedule (tallest :: rest) p.logFinalHeight p.maxLogArity := by
+        Cryptix.CertiFRI.foldSchedule (tallest :: rest) p.logFinalHeight p.maxLogArity := by
       rw [← hsched]; unfold Fri.scheduleOfShape; rw [hdh]
     refine ⟨hsched, ?_, ?_⟩
     · rw [sumNatList_eq_sum, hEqSched, hsum, htallest]

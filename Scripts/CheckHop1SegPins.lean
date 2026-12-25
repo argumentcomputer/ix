@@ -1,5 +1,5 @@
 import Ix.Cert.ProgramBridge.SegOuterProfile
-import CertiFriP3.Blake3
+import Cryptix.CertiFRI.P3.Blake3
 
 /-!
 # The key-only hypotheses of the segmented first hop (`Scripts/CheckHop1SegPins.lean`)
@@ -32,8 +32,8 @@ Exit code `0` if and only if every check printed as a requirement passes, `1` ot
 a usage or decoding error.
 -/
 
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
-open CertiFri.Stark (System Profile Preset)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
+open Cryptix.CertiFRI.Stark (System Profile Preset)
 open Ix.Cert.MultiStark.Pinned
 open Ix.Cert.ProgramBridge
 
@@ -55,7 +55,7 @@ def run (path : String) (expect : Option String) : IO UInt32 := do
       IO.eprintln s!"digest mismatch: expected {e}"
       return 1
   let some key := decodeKey bytes
-    | IO.eprintln "the bytes do not decode as a key (CertiFri.P3.Wire.decodeKey)"; return 2
+    | IO.eprintln "the bytes do not decode as a key (Cryptix.CertiFRI.P3.Wire.decodeKey)"; return 2
   let some sys := key.toPinnedSystem
     | IO.eprintln "the key has no pinned system (Key.toPinnedSystem)"; return 2
   IO.println s!"circuits: {sys.circuits.size} maxLogDegree: {sys.maxLogDegree} \

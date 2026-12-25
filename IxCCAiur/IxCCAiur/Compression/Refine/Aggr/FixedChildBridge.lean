@@ -27,10 +27,10 @@ set_option maxHeartbeats 2000000
 
 namespace Refine.Aggr.FixedChildBridge
 
-open CertiFri CertiFri.Stark CertiFri.Exec CertiFri.Exec.Stark CertiFri.P3 CertiFri.P3.Wire
-open CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
-open CertiFri.P3.ByteLinkPinnedFixed
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
+open Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteLink Cryptix.CertiFRI.P3.ByteLinkPinned
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.BatchLogDeg23
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
@@ -57,7 +57,7 @@ private theorem shapeOkWith_strong_of_domain {S : System Goldilocks Digest}
   exact ⟨⟨⟨⟨⟨⟨ht, hdom x hx⟩, hp⟩, hs1⟩, hs2⟩, hpr⟩, hq⟩
 
 private theorem verifyBatchPinnedWith_strong_of_domain
-    {P : Profile} {init : CertiFri.P3.ChallengerState} {S : System Goldilocks Digest} {pb : PinnedBatch}
+    {P : Profile} {init : Cryptix.CertiFRI.P3.ChallengerState} {S : System Goldilocks Digest} {pb : PinnedBatch}
     (hweak : P.verifyBatchPinnedWith (fun _ => 0) init S pb = true)
     (hdom : pb.batch.proofs.all (shardQuotientDomainOk S) = true) :
     P.verifyBatchPinnedWith quotientLog init S pb = true := by
@@ -65,12 +65,12 @@ private theorem verifyBatchPinnedWith_strong_of_domain
     intro p hp
     exact Array.all_eq_true'.mp hdom p (Array.mem_toList_iff.mp hp)
   have upgrade : ∀ multiArity,
-      CertiFri.Stark.verifyBatchPinnedWith (fun _ => 0) multiArity
+      Cryptix.CertiFRI.Stark.verifyBatchPinnedWith (fun _ => 0) multiArity
         v6InputMmcs v6FriMmcs challenger3V6Batch init S pb = true →
-      CertiFri.Stark.verifyBatchPinnedWith quotientLog multiArity
+      Cryptix.CertiFRI.Stark.verifyBatchPinnedWith quotientLog multiArity
         v6InputMmcs v6FriMmcs challenger3V6Batch init S pb = true := by
     intro multiArity hw
-    unfold CertiFri.Stark.verifyBatchPinnedWith at hw ⊢
+    unfold Cryptix.CertiFRI.Stark.verifyBatchPinnedWith at hw ⊢
     simp only [Bool.and_eq_true, List.all_eq_true] at hw ⊢
     refine ⟨hw.1, ⟨⟨hw.2.1.1, fun x hx => ?_⟩, hw.2.2⟩⟩
     have hsh := hw.2.1.2 x hx
@@ -147,7 +147,7 @@ theorem familyGate_of_pinned {vk cb pb : ByteArray} {k : Key} {root : Digest}
     familyGate (aiurProfile k) k proofMessagesBytes (vk, cb, pb) = true := by
   simp only [verifyBatchBytesPinned, verifyBatchBytesPinnedWith, hd, Bool.and_eq_true] at hstrong
   simp only [familyGate, decide_eq_true_eq]
-  refine ⟨⟨root, ?_⟩, ⟨CertiFri.P3.Encoding.keyedDigest, ?_⟩, hstrong.1.2⟩
+  refine ⟨⟨root, ?_⟩, ⟨Cryptix.CertiFRI.P3.Encoding.keyedDigest, ?_⟩, hstrong.1.2⟩
   · rw [VerifyBytesPinnedImported.keyWith_eq_self hr, encodeKey_of_decodeKey hd]
   · rw [Profile.verifyBytesPinnedOf_keyedDigest]
     exact hstrong.2
@@ -365,7 +365,7 @@ theorem not_accepts_of_oracle_root_mismatch
     (hkey : node.1 = vkA) (haggr : IsAggrNode kA kV node)
     (hroot : ∀ G : DomainSep.KeyedInput → Digest,
       (∀ x y, l.dlookup x = some y → G x = y) →
-      CertiFri.Merkle.root (baseHasherOf .v6Batch G)
+      Cryptix.CertiFRI.Merkle.root (baseHasherOf .v6Batch G)
         (fixedMatsF GoldilocksExt3.starkModel (sysA.withFixedCommit default) TA) = dA)
     (hne : dA ≠ d₀) :
     ¬ Accepts (twoKeyVerifier (aiurProfile kA) (aiurProfile kV)

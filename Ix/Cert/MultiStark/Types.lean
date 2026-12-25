@@ -1,8 +1,8 @@
-import CertiFri.Params
-import CertiFri.Proof
-import CertiFriP3.GoldilocksExt3
-import CertiFriP3.Digest
-import CertiFriP3.Pruned
+import Cryptix.CertiFRI.Params
+import Cryptix.CertiFRI.Proof
+import Cryptix.CertiFRI.P3.GoldilocksExt3
+import Cryptix.CertiFRI.P3.Digest
+import Cryptix.CertiFRI.P3.Pruned
 
 /-! # Out-of-Circuit Multi-STARK Verifier Types (`Ix.Cert.MultiStark.Types`)
 
@@ -10,12 +10,12 @@ Mathlib-free data types matching Protocol `v6` (`Fp^3 = Fp[X]/(X^3 - X - 1)`,
 `FriBatching::Tensor`, BLAKE3 `derive_key` domain separation):
 - `crates/stark-key/src/lib.rs` (v6 dense verifying-key wire format), and
 - `multi-stark/src/{prover.rs,batch.rs}` (bincode v2 `Proof` / `BatchProof` wire format),
-over `CertiFri.P3.{Goldilocks, GoldilocksExt3, Digest, PrunedPaths}`.
+over `Cryptix.CertiFRI.P3.{Goldilocks, GoldilocksExt3, Digest, PrunedPaths}`.
 -/
 
 namespace Ix.Cert.MultiStark
 
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 abbrev F := Goldilocks
 abbrev EF := GoldilocksExt3
@@ -32,7 +32,7 @@ structure StarkParams where
   queryPowBits : Nat
   deriving DecidableEq, Repr, Inhabited
 
-/-- Convert `StarkParams` to `CertiFri.FriParams`. -/
+/-- Convert `StarkParams` to `Cryptix.CertiFRI.FriParams`. -/
 def StarkParams.toFriParams (p : StarkParams) : FriParams :=
   { logBlowup := p.logBlowup
     logFinalPolyLen := p.logFinalPolyLen

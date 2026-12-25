@@ -71,8 +71,8 @@ set_option maxHeartbeats 1000000
 namespace WireBridgeG.FixedChild
 
 open StarkWire CompressWrapPure CompressWrapSpec CompressWrapPureG
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.ByteOracle
-open CertiFri.P3.ByteLinkPinned CertiFri.P3.ByteLinkPinnedFixed
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.ByteOracle
+open Cryptix.CertiFRI.P3.ByteLinkPinned Cryptix.CertiFRI.P3.ByteLinkPinnedFixed
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.BatchLogDeg23
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
@@ -175,7 +175,7 @@ theorem shapeOkWith_strong_of_domain {S : System Goldilocks Digest} {P : Wire.Sh
 accepts more batches), for every arity, domain separator, and oracle `G`. -/
 theorem verifyBatchPinnedWithOf_mono {qlog qlog' : Circuit Goldilocks → Nat}
     (hq : ∀ c, qlog' c ≤ qlog c) {multiArity : Bool} {sep : DomainSep} {G : ByteOracleFn}
-    {init : CertiFri.P3.ChallengerState} {S : System Goldilocks Digest} {pb : PinnedBatch}
+    {init : Cryptix.CertiFRI.P3.ChallengerState} {S : System Goldilocks Digest} {pb : PinnedBatch}
     (h : verifyBatchPinnedOfWith qlog multiArity sep G init S pb = true) :
     verifyBatchPinnedOfWith qlog' multiArity sep G init S pb = true := by
   unfold verifyBatchPinnedOfWith Stark.verifyBatchPinnedWith at h ⊢
@@ -195,7 +195,7 @@ theorem verifyBatchPinnedWithOf_mono {qlog qlog' : Circuit Goldilocks → Nat}
 when every shard satisfies `shardQuotientDomainOk S`, for arbitrary arity, domain separator,
 and oracle `G`. -/
 theorem verifyBatchPinnedWithOf_strong_of_domain {multiArity : Bool} {sep : DomainSep}
-    {G : ByteOracleFn} {init : CertiFri.P3.ChallengerState} {S : System Goldilocks Digest}
+    {G : ByteOracleFn} {init : Cryptix.CertiFRI.P3.ChallengerState} {S : System Goldilocks Digest}
     {pb : PinnedBatch}
     (hweak : verifyBatchPinnedOfWith (fun _ => 0) multiArity sep G init S pb = true)
     (hdom : pb.batch.proofs.all (shardQuotientDomainOk S) = true) :
@@ -910,7 +910,7 @@ theorem runG_keyedDigest_iff (kb cb pb : ByteArray) :
 
 theorem RunG.decoded {G : ByteOracleFn} {kb cb pb : ByteArray} (r : RunG G kb cb pb) :
     ∃ a, decodeBatchPinned pb = some a ∧ PinnedBatchRel (proof pb) a ∧
-      Wire.decodeClaims cb = some (CertiFri.P3.batchClaims a.batch) := by
+      Wire.decodeClaims cb = some (Cryptix.CertiFRI.P3.batchClaims a.batch) := by
   have htr : ∀ c, (sys kb).prepCommit = .someCommit c →
       rankedCount (sys kb).prepIndices ≠ 0 := by
     intro c hc
@@ -1061,7 +1061,7 @@ theorem RunG.logHeight {G : ByteOracleFn} {kb cb pb : ByteArray} (r : RunG G kb 
 
 /-! ## Section 5: Fixed-child runnable checks and input layout (`FixedChildChecks`) -/
 
-open CertiFri.Exec.Stark in
+open Cryptix.CertiFRI.Exec.Stark in
 /-- Oracle-parameterized `WireBridge.inputLayoutOk_of_shard`. -/
 theorem inputLayoutOk_of_shardG (G : ByteOracleFn) {m : SysKey} {k : Key}
     {S : System Goldilocks Digest} (hrel : SysKeyRel m k) (hchk : k.check = true)
@@ -1077,7 +1077,7 @@ theorem inputLayoutOk_of_shardG (G : ByteOracleFn) {m : SysKey} {k : Key}
     (hpins : Stark.shardPinsOk S P.active pins = true) (hfa : FixedActive S P.active)
     (hmshape : shardMirrorShapeOk m p = true)
     (hlay : proofLayoutOk (claimShape (openingClaimsPinned S P ζ z0 pins)) P.openingProof = true)
-    {s : CertiFri.P3.ChallengerState}
+    {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hbuf : pcsBufferOk s S.fri (openingClaimsPinned S P ζ z0 pins) P.openingProof = true) :
     inputLayoutOk (Struct.shardPcsArgsG G m p input shard z0m pinsM) S.fri
       (openingClaimsPinned S P ζ z0 pins) P.openingProof = true := by
@@ -1498,7 +1498,7 @@ theorem zetaOk_of_verifyShardG (G : ByteOracleFn) {m : SysKey} {header : StarkWi
     {pins : ExtGlListList}
     (hok : (verifyShardWithFloorG G 1 m header shard p input lch fch z0 pins).ok = 1)
     {P : Wire.ShardProof} (hP : ShardRel p P)
-    {s : CertiFri.P3.ChallengerState} (hch : ChallengerRel { input := input, output := .nil } s)
+    {s : Cryptix.CertiFRI.P3.ChallengerState} (hch : ChallengerRel { input := input, output := .nil } s)
     (hsh : shard < 2 ^ 32)
     (hsz : ((challengerOf .v6Batch G).observeAll ((challengerOf .v6Batch G).observe s
       (observeNat shard)) (secondMessage P)).input.size ≤ 1024 * 2 ^ 64)

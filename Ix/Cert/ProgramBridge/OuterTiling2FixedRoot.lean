@@ -1,8 +1,8 @@
 import Ix.Cert.ProgramBridge.OuterTiling2Fixed
 import Ix.Cert.ProgramBridge.FixedRootStream
-import CertiFriProofs.P3.EncodingInjective
-import CertiFriProofs.P3.FixedKeygenFast
-import CertiFriProofs.P3.Goldilocks
+import CryptixProofs.CertiFRI.P3.EncodingInjective
+import CryptixProofs.CertiFRI.P3.FixedKeygenFast
+import CryptixProofs.CertiFRI.P3.Goldilocks
 
 set_option autoImplicit false
 
@@ -25,12 +25,12 @@ streamed function and conclude the hypothesis as stated.
 * `frontierFold_pow2`, `CvTree_finishPar_eq`, `subNodeSpec_eq_nodeFrom`, `foldTopTree_eq_nodeFrom`:
   flat `CvTree` absorption/finalization, streaming Merkle frontier folding, and top-tree folding.
 * `nodeFromLevels_eq`, `groupDigests_getD`: legacy level-table and height-group specifications.
-* `fixedRootStreamed_eq`: exact equality to `CertiFri.P3.FixedKeygen.fixedRoot`. -/
+* `fixedRootStreamed_eq`: exact equality to `Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot`. -/
 
 namespace Ix.Cert.ProgramBridge
 
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.Merkle CertiFri.P3.FixedKeygen
-open CertiFri.P3.Blake3 (Block)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Merkle Cryptix.CertiFRI.P3.FixedKeygen
+open Cryptix.CertiFRI.P3.Blake3 (Block)
 open Ix.Cert.ProgramBridge.FixedRootStream
 
 namespace FixedRootStream
@@ -2197,14 +2197,14 @@ theorem goldilocks_gen_half_neg_one {m : Nat} (hm1 : 1 ≤ m) (hm32 : m ≤ 32) 
     (Goldilocks.toZMod (TwoAdicOps.twoAdicGenerator (F := Goldilocks) m)) ^ (2 ^ (m - 1)) = -1 := by
   have hpr := goldilocks_twoAdicGenerator_isPrimitiveRoot m hm32
   have hm : m = (m - 1) + 1 := by omega
-  exact CertiFri.Ntt.neg_one_of_primitive (hm ▸ hpr)
+  exact Cryptix.CertiFRI.Ntt.neg_one_of_primitive (hm ▸ hpr)
 
 theorem goldilocks_gen_inv_half_neg_one {m : Nat} (hm1 : 1 ≤ m) (hm32 : m ≤ 32) :
     (Goldilocks.toZMod (TwoAdicOps.twoAdicGenerator (F := Goldilocks) m)⁻¹) ^ (2 ^ (m - 1)) = -1 := by
   rw [Goldilocks.toZMod_inv]
   have hpr := (goldilocks_twoAdicGenerator_isPrimitiveRoot m hm32).inv
   have hm : m = (m - 1) + 1 := by omega
-  exact CertiFri.Ntt.neg_one_of_primitive (hm ▸ hpr)
+  exact Cryptix.CertiFRI.Ntt.neg_one_of_primitive (hm ▸ hpr)
 
 theorem goldilocks_gen_inv_sq {m : Nat} (hm32 : m < 32) :
     (Goldilocks.toZMod (TwoAdicOps.twoAdicGenerator (F := Goldilocks) (m + 1))⁻¹) ^ 2 =
@@ -2565,15 +2565,15 @@ theorem cosetEvalCol_colToCoeffs_spec (maxK k lb : Nat) (hk : k ≤ maxK)
       nInvG * (nttGo (powers (TwoAdicOps.twoAdicGenerator (F := Goldilocks) k)⁻¹ (2 ^ k)) k 1 v).getD i.val 0 *
         (powers shiftG (2 ^ k)).getD i.val 0
     else 0
-  have hnttFwd := CertiFri.P3.FixedKeygenFast.toModel_nttGo goldilocks_refines
+  have hnttFwd := Cryptix.CertiFRI.P3.FixedKeygenFast.toModel_nttGo goldilocks_refines
     (powers (TwoAdicOps.twoAdicGenerator (F := Goldilocks) (k + lb)) (2 ^ (k + lb)))
     (k + lb) 1 (Goldilocks.toZMod (TwoAdicOps.twoAdicGenerator (F := Goldilocks) (k + lb)))
     padded (fun j hj => by
         rw [mul_one]
-        exact CertiFri.P3.FixedKeygenFast.toModel_powers goldilocks_refines _ hj.le)
+        exact Cryptix.CertiFRI.P3.FixedKeygenFast.toModel_powers goldilocks_refines _ hj.le)
     (fun m' hm => by
       have hpr := goldilocks_twoAdicGenerator_isPrimitiveRoot (k + lb) h32
-      exact CertiFri.Ntt.neg_one_of_primitive (hm ▸ hpr))
+      exact Cryptix.CertiFRI.Ntt.neg_one_of_primitive (hm ▸ hpr))
     (reverseBitsLen (q * 2 ^ k + r) (k + lb)) he
   have hnttInv : ∀ i < 2 ^ k,
       Goldilocks.toZMod ((nttGo (powers (TwoAdicOps.twoAdicGenerator (F := Goldilocks) k)⁻¹ (2 ^ k)) k 1 v).getD i 0) =
@@ -2581,12 +2581,12 @@ theorem cosetEvalCol_colToCoeffs_spec (maxK k lb : Nat) (hk : k ≤ maxK)
           Goldilocks.toZMod (v.getD l 0) *
             (Goldilocks.toZMod (TwoAdicOps.twoAdicGenerator (F := Goldilocks) k)⁻¹) ^ (l * i) :=
     fun i hi =>
-      CertiFri.P3.FixedKeygenFast.toModel_nttGo goldilocks_refines
+      Cryptix.CertiFRI.P3.FixedKeygenFast.toModel_nttGo goldilocks_refines
         (powers (TwoAdicOps.twoAdicGenerator (F := Goldilocks) k)⁻¹ (2 ^ k))
         k 1 (Goldilocks.toZMod (TwoAdicOps.twoAdicGenerator (F := Goldilocks) k)⁻¹)
         v (fun j hj => by
             rw [mul_one]
-            exact CertiFri.P3.FixedKeygenFast.toModel_powers goldilocks_refines _ hj.le)
+            exact Cryptix.CertiFRI.P3.FixedKeygenFast.toModel_powers goldilocks_refines _ hj.le)
         (fun m' hm => by
           have h1 := goldilocks_gen_inv_half_neg_one (m := k) (by omega) (by omega)
           simpa [hm] using h1)
@@ -2613,7 +2613,7 @@ theorem cosetEvalCol_colToCoeffs_spec (maxK k lb : Nat) (hk : k ≤ maxK)
   simp only [hi', ↓reduceIte]
   have htoM : ∀ x : Goldilocks, goldilocks_refines.toModel x = x.toZMod := fun _ => rfl
   rw [goldilocks_refines.map_mul, goldilocks_refines.map_mul,
-    CertiFri.P3.FixedKeygenFast.toModel_powers goldilocks_refines shiftG hi'.le,
+    Cryptix.CertiFRI.P3.FixedKeygenFast.toModel_powers goldilocks_refines shiftG hi'.le,
     htoM, htoM, hnttInv i hi']
   rw [reverseBitsLen_split k lb q r hr, toZMod_npow, ← goldilocks_gen_pow_blowup k lb h32]
   conv_lhs => rw [mul_assoc, ← pow_mul, ← pow_mul, ← pow_add]
@@ -4302,7 +4302,7 @@ end RootB
 
 /-! ## The split of the bundled pinned checker -/
 
-open CertiFri.P3.Wire in
+open Cryptix.CertiFRI.P3.Wire in
 /-- **`Profile.keyChecksPinnedImported` from its parts**, so that hops 2 and 3 can take the root
 conjunct from a streamed evaluation (`tiling2FixedRootB_root`) and the shape conjunct from
 `tiling2FixedRootB_fixedTraceOk`. -/

@@ -1,6 +1,6 @@
 import Ix.Cert.MultiStark.LookupsPlain
 import Ix.Cert.MultiStark.ExprOps
-import CertiFriP3.Wire
+import Cryptix.CertiFRI.P3.Wire
 
 /-! # The constraint graph of a verifying key, computed from the Aiur lowering
 
@@ -59,13 +59,13 @@ homomorphism `embed` on the lowered constants, and every row valuation `v`:
 namespace Ix.Cert.MultiStark.KeyGraph
 
 open Aiur.MultiStarkSpec
-open CertiFri.Stark
-open CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI.Stark
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
-deriving instance DecidableEq for CertiFri.Stark.Node
-deriving instance Hashable for CertiFri.Stark.Source
-deriving instance Hashable for CertiFri.Stark.ColRef
-deriving instance Hashable for CertiFri.Stark.Node
+deriving instance DecidableEq for Cryptix.CertiFRI.Stark.Node
+deriving instance Hashable for Cryptix.CertiFRI.Stark.Source
+deriving instance Hashable for Cryptix.CertiFRI.Stark.ColRef
+deriving instance Hashable for Cryptix.CertiFRI.Stark.Node
 
 section Compiler
 

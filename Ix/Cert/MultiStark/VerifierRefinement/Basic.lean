@@ -1,14 +1,14 @@
 import Ix.Cert.MultiStark.Verifier
 import Ix.Cert.MultiStark.FieldModel
-import CertiFri.Stark.Verifier
-import CertiFriProofs.P3.GoldilocksExt3
-import CertiFriProofs.P3.GoldilocksModel
+import Cryptix.CertiFRI.Stark.Verifier
+import CryptixProofs.CertiFRI.P3.GoldilocksExt3
+import CryptixProofs.CertiFRI.P3.GoldilocksModel
 
 /-! # Endpoint 1 verifier refinement, part 1: encodings, transcript and translation
 
 The building blocks for refining the Mathlib-free Protocol `v6` batch verifier
-`Ix.Cert.MultiStark.verifyBatch` to CertiFRI's `CertiFri.Stark.verifyBatchTensor` over
-`CertiFri.P3.{prunedMmcs, baseHasherSep .v6Batch, ext3HasherSep .v6Batch, challenger3V6Batch}`.
+`Ix.Cert.MultiStark.verifyBatch` to CertiFRI's `Cryptix.CertiFRI.Stark.verifyBatchTensor` over
+`Cryptix.CertiFRI.P3.{prunedMmcs, baseHasherSep .v6Batch, ext3HasherSep .v6Batch, challenger3V6Batch}`.
 
 1. **Canonical byte encodings, round trip and injectivity.**
    - `goldilocks_ofCanonical?_val`, `goldilocks_ofCanonical?_eq_some_iff`,
@@ -40,7 +40,7 @@ only on axioms in `[propext, Classical.choice, Quot.sound]`.
 
 namespace Ix.Cert.MultiStark
 
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 /-! ## 1. Canonical Byte-Encoding Roundtrip & Injectivity -/
 
@@ -633,9 +633,9 @@ theorem digest_ofBytes?_toBytes (d : Digest) :
         show b7 = LittleEndian.pushWord32 b6 w6 from rfl, ← hs6, word32_pushWord32_eq]
     · rw [show b8 = LittleEndian.pushWord32 b7 w7 from rfl, ← hs7, word32_pushWord32_eq]
 
-/-- 32-byte digest encoding injectivity (`CertiFri.P3.DomainSep.digest_toBytes_injective`). -/
+/-- 32-byte digest encoding injectivity (`Cryptix.CertiFRI.P3.DomainSep.digest_toBytes_injective`). -/
 theorem digest_toBytes_injective {d₁ d₂ : Digest} (h : d₁.toBytes = d₂.toBytes) : d₁ = d₂ :=
-  CertiFri.P3.DomainSep.digest_toBytes_injective h
+  Cryptix.CertiFRI.P3.DomainSep.digest_toBytes_injective h
 
 end ByteEncoding
 
@@ -745,12 +745,12 @@ theorem sampleExtStrict_refines_challenger3V6Batch {s s' : ChallengerState} {e :
         unfold ChallengerState.sampleExt3 ChallengerState.sampleExt3? ChallengerState.sampleBase
         simp only [hb0, hb1, hb2]
 
-/-- `sampleExtManyStrict` agrees identically with `CertiFri.Fri.sampleExtMany challenger3V6Batch`. -/
+/-- `sampleExtManyStrict` agrees identically with `Cryptix.CertiFRI.Fri.sampleExtMany challenger3V6Batch`. -/
 theorem sampleExtManyStrict_refines_sampleExtMany :
     ∀ (n : Nat) {s s' : ChallengerState} {arr : Array EF},
       s.exhausted = false →
       sampleExtManyStrict n s = some (arr, s') →
-      CertiFri.Fri.sampleExtMany challenger3V6Batch n s = (arr.toList, s') ∧ s'.exhausted = false
+      Cryptix.CertiFRI.Fri.sampleExtMany challenger3V6Batch n s = (arr.toList, s') ∧ s'.exhausted = false
   | 0, s, s', arr, hs, h => by
     simp only [sampleExtManyStrict, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
@@ -771,7 +771,7 @@ theorem sampleExtManyStrict_refines_sampleExtMany :
         simp [h2] at h
         obtain ⟨rfl, rfl⟩ := h
         refine ⟨?_, hs2⟩
-        unfold CertiFri.Fri.sampleExtMany
+        unfold Cryptix.CertiFRI.Fri.sampleExtMany
         simp only [he1, he2, Array.toList_append, List.cons_append, List.nil_append]
 
 /-- `checkPowWitnessStrict` strictly refines `challenger3V6Batch.checkWitness` and preserves
@@ -798,7 +798,7 @@ theorem checkPowWitnessStrict_refines_checkWitness (st : ChallengerState) (bits 
 
 /-- **Exact Protocol `v6` Batch Preamble Initial Challenger State (`v6BatchInit`):**
 Captures the exact prefix absorbed by `Ix.Cert.MultiStark.Transcript` BEFORE
-`CertiFri.Stark.batchFirstMessage`:
+`Cryptix.CertiFRI.Stark.batchFirstMessage`:
 `"multi-stark/v6"` + `[3, 2, 0, 1]` + 7 `StarkParams` limbs + `[3, 2]` +
 `computeVkDigest sys.circuits`. -/
 def v6BatchInit (sys : StarkSystem) : ChallengerState :=
@@ -841,7 +841,7 @@ theorem v6BatchInit_injective_vkDigest {sys₁ sys₂ : StarkSystem}
 When `output = []`, `ChallengerState.sampleByte (blake3Transcript .v6Batch)` evaluates the
 domain-separated BLAKE3 `derive_key("multi-stark/v6/transcript/batch")` hash on `s.input`,
 chains the resulting 32-byte digest into the next sponge state `input := digest` (matching
-`CertiFri.Oracle.SpongeCommitted`), and its keyed compression domain is provably disjoint from
+`Cryptix.CertiFRI.Oracle.SpongeCommitted`), and its keyed compression domain is provably disjoint from
 both `v6` Merkle leaf hashing and `v6` Merkle 2-to-1 node compression. -/
 theorem challengerState_sponge_step (s : ChallengerState) (ho : s.output = []) :
     (ChallengerState.sampleByte (blake3Transcript .v6Batch) s).2.input =
@@ -864,7 +864,7 @@ end ChallengerRefinement
 
 section Translation
 
-def ColSource.toCertiFri : ColSource → CertiFri.Stark.Source
+def ColSource.toCertiFri : ColSource → Cryptix.CertiFRI.Stark.Source
   | .preprocessed => .preprocessed
   | .main => .main
   | .stage2 => .stage2
@@ -873,7 +873,7 @@ def RowOffset.toBool : RowOffset → Bool
   | .current => false
   | .next => true
 
-def GraphNode.toCertiFri : GraphNode → CertiFri.Stark.Node F
+def GraphNode.toCertiFri : GraphNode → Cryptix.CertiFRI.Stark.Node F
   | .const v => .const v
   | .var src off col => .var ⟨src.toCertiFri, off.toBool, col⟩
   | .publicInput idx => .pub idx
@@ -885,10 +885,10 @@ def GraphNode.toCertiFri : GraphNode → CertiFri.Stark.Node F
   | .mul a b => .mul a b
   | .neg a => .neg a
 
-def CompiledLookup.toCertiFri (lk : CompiledLookup) : CertiFri.Stark.Lookup :=
+def CompiledLookup.toCertiFri (lk : CompiledLookup) : Cryptix.CertiFRI.Stark.Lookup :=
   ⟨lk.multiplicity, lk.args⟩
 
-def SysCircuit.toCertiFri (c : SysCircuit) : CertiFri.Stark.Circuit F where
+def SysCircuit.toCertiFri (c : SysCircuit) : Cryptix.CertiFRI.Stark.Circuit F where
   graph := {
     nodes := c.nodes.map GraphNode.toCertiFri
     zeros := c.zeros
@@ -902,29 +902,29 @@ def SysCircuit.toCertiFri (c : SysCircuit) : CertiFri.Stark.Circuit F where
   constraintCount := c.constraintCount
   maxConstraintDegree := c.maxConstraintDegree
 
-def StarkSystem.toCertiFri (sys : StarkSystem) : CertiFri.Stark.System F D where
+def StarkSystem.toCertiFri (sys : StarkSystem) : Cryptix.CertiFRI.Stark.System F D where
   circuits := sys.circuits.map SysCircuit.toCertiFri
   preprocessedCommit := sys.preprocessedCommit.bind fun cap => cap[0]?
   preprocessedIndices := sys.preprocessedIndices
   fri := sys.params.toFriParams
   maxLogDegree := 32
 
-def ShardHeader.toCertiFri (h : ShardHeader) : CertiFri.Stark.ShardHeader F D where
+def ShardHeader.toCertiFri (h : ShardHeader) : Cryptix.CertiFRI.Stark.ShardHeader F D where
   active := h.active
   stage1Commit := h.stage1Trace.getD 0 default
   logDegrees := h.logDegrees
   claims := h.claims
 
-def BatchMessage.toCertiFri (m : BatchMessage) : CertiFri.Stark.BatchMessage F where
+def BatchMessage.toCertiFri (m : BatchMessage) : Cryptix.CertiFRI.Stark.BatchMessage F where
   args := m.args
   multiplicity := m.multiplicity
 
-def BatchPreamble.toCertiFri (p : BatchPreamble) : CertiFri.Stark.BatchPreamble F D where
+def BatchPreamble.toCertiFri (p : BatchPreamble) : Cryptix.CertiFRI.Stark.BatchPreamble F D where
   headers := p.headers.map ShardHeader.toCertiFri
   messages := p.messages.map BatchMessage.toCertiFri
 
 def ShardProof.toCertiFri (p : ShardProof) :
-    CertiFri.Stark.Proof F EF D (PrunedPaths D) (PrunedPaths D) where
+    Cryptix.CertiFRI.Stark.Proof F EF D (PrunedPaths D) (PrunedPaths D) where
   active := p.active
   stage1Commit := p.commitments.stage1Trace.getD 0 default
   stage2Commit := p.commitments.stage2Trace.getD 0 default
@@ -938,7 +938,7 @@ def ShardProof.toCertiFri (p : ShardProof) :
   openingProof := p.openingProof
 
 def BatchProof.toCertiFri (b : BatchProof) :
-    CertiFri.Stark.BatchProof F EF D (PrunedPaths D) (PrunedPaths D) where
+    Cryptix.CertiFRI.Stark.BatchProof F EF D (PrunedPaths D) (PrunedPaths D) where
   preamble := b.preamble.toCertiFri
   proofs := b.proofs.map ShardProof.toCertiFri
 
@@ -983,11 +983,11 @@ theorem goldilocks_toZMod_injective {a b : F}
 
 private theorem goldilocks_toZMod_fieldOfNatBits :
     ∀ (bits n : Nat),
-      Goldilocks.toZMod (CertiFri.fieldOfNatBits bits n : Goldilocks) = ((n % 2 ^ bits : Nat) : GoldilocksField)
+      Goldilocks.toZMod (Cryptix.CertiFRI.fieldOfNatBits bits n : Goldilocks) = ((n % 2 ^ bits : Nat) : GoldilocksField)
   | 0, n => by
-    simp [CertiFri.fieldOfNatBits, Goldilocks.toZMod_zero, Nat.mod_one]
+    simp [Cryptix.CertiFRI.fieldOfNatBits, Goldilocks.toZMod_zero, Nat.mod_one]
   | bits + 1, n => by
-    unfold CertiFri.fieldOfNatBits
+    unfold Cryptix.CertiFRI.fieldOfNatBits
     have ih := goldilocks_toZMod_fieldOfNatBits bits (n / 2)
     have hdiv : n % 2 ^ (bits + 1) = 2 * ((n / 2) % 2 ^ bits) + n % 2 := by
       have hq := Nat.div_add_mod n 2
@@ -1006,23 +1006,23 @@ private theorem goldilocks_toZMod_fieldOfNatBits :
       rwa [Nat.pow_succ']
     by_cases hpar : n % 2 = 0
     · simp only [hpar, ↓reduceIte]
-      change Goldilocks.toZMod ((CertiFri.fieldOfNatBits bits (n / 2) : Goldilocks) +
-        (CertiFri.fieldOfNatBits bits (n / 2) : Goldilocks)) = _
+      change Goldilocks.toZMod ((Cryptix.CertiFRI.fieldOfNatBits bits (n / 2) : Goldilocks) +
+        (Cryptix.CertiFRI.fieldOfNatBits bits (n / 2) : Goldilocks)) = _
       rw [Goldilocks.toZMod_add, ih, hdiv, hpar, Nat.add_zero, Nat.cast_mul, Nat.cast_ofNat]
       ring
     · simp only [hpar, ↓reduceIte]
       have h1 : n % 2 = 1 := by omega
-      change Goldilocks.toZMod (((CertiFri.fieldOfNatBits bits (n / 2) : Goldilocks) +
-        (CertiFri.fieldOfNatBits bits (n / 2) : Goldilocks)) + 1) = _
+      change Goldilocks.toZMod (((Cryptix.CertiFRI.fieldOfNatBits bits (n / 2) : Goldilocks) +
+        (Cryptix.CertiFRI.fieldOfNatBits bits (n / 2) : Goldilocks)) + 1) = _
       rw [Goldilocks.toZMod_add, Goldilocks.toZMod_add, ih, Goldilocks.toZMod_one, hdiv, h1,
         Nat.cast_add, Nat.cast_mul, Nat.cast_ofNat, Nat.cast_one]
       ring
 
 /-- Goldilocks executable `fieldOfNat n` equals `Goldilocks.ofNat n` for every `n : Nat`. -/
 theorem goldilocks_fieldOfNat_eq_ofNat (n : Nat) :
-    (CertiFri.fieldOfNat n : Goldilocks) = Goldilocks.ofNat n := by
-  have h1 : Goldilocks.toZMod (CertiFri.fieldOfNat n : Goldilocks) = (n : GoldilocksField) := by
-    unfold CertiFri.fieldOfNat
+    (Cryptix.CertiFRI.fieldOfNat n : Goldilocks) = Goldilocks.ofNat n := by
+  have h1 : Goldilocks.toZMod (Cryptix.CertiFRI.fieldOfNat n : Goldilocks) = (n : GoldilocksField) := by
+    unfold Cryptix.CertiFRI.fieldOfNat
     rw [goldilocks_toZMod_fieldOfNatBits]
     have hlt : n < 2 ^ (Nat.log2 n + 1) := Nat.lt_log2_self
     rw [Nat.mod_eq_of_lt hlt]
@@ -1065,10 +1065,10 @@ theorem goldilocksExt3_mul_comm (a b : EF) : a.mul b = b.mul a :=
     show GoldilocksExt3.toModel (a * b) = GoldilocksExt3.toModel (b * a)
     rw [GoldilocksExt3.toModel_mul, GoldilocksExt3.toModel_mul, mul_comm])
 
-/-- `fingerprintVals` equals `CertiFri.Stark.fingerprint` identically on `GoldilocksExt3`. -/
+/-- `fingerprintVals` equals `Cryptix.CertiFRI.Stark.fingerprint` identically on `GoldilocksExt3`. -/
 theorem fingerprintVals_eq_certifri (gamma : EF) (args : Array F) :
-    fingerprintVals gamma args = CertiFri.Stark.fingerprint gamma args := by
-  unfold fingerprintVals CertiFri.Stark.fingerprint
+    fingerprintVals gamma args = Cryptix.CertiFRI.Stark.fingerprint gamma args := by
+  unfold fingerprintVals Cryptix.CertiFRI.Stark.fingerprint
   rw [← Array.foldr_toList, ← Array.foldr_toList]
   have hgo : ∀ l : List F,
       l.foldr (fun v acc => (GoldilocksExt3.embed v).add (gamma.mul acc)) GoldilocksExt3.zero =
@@ -1091,7 +1091,7 @@ private theorem foldlM_messagesAccumulator_eq (beta gamma : EF)
       if denom == GoldilocksExt3.zero then none
       else some (acc.add ((GoldilocksExt3.embed m.multiplicity).mul denom.inv))) = some res) :
     l.foldl (fun (st : Bool × EF) m =>
-      let denominator := beta + CertiFri.Stark.fingerprint gamma m.args
+      let denominator := beta + Cryptix.CertiFRI.Stark.fingerprint gamma m.args
       (st.1 && !(denominator == 0), st.2 + denominator⁻¹ * ExtensionOps.embed m.multiplicity))
       (true, acc) = (true, res) := by
   induction l generalizing acc with
@@ -1111,9 +1111,9 @@ private theorem foldlM_messagesAccumulator_eq (beta gamma : EF)
       rw [hz] at h
       change List.foldlM (m := Option) _ (acc.add ((GoldilocksExt3.embed m.multiplicity).mul
         (beta.add (fingerprintVals gamma m.args)).inv)) ms = some res at h
-      have hnz : (beta + CertiFri.Stark.fingerprint gamma m.args == 0) = false := by
+      have hnz : (beta + Cryptix.CertiFRI.Stark.fingerprint gamma m.args == 0) = false := by
         rw [← hfp]; exact hz
-      have hmul : (beta + CertiFri.Stark.fingerprint gamma m.args)⁻¹ *
+      have hmul : (beta + Cryptix.CertiFRI.Stark.fingerprint gamma m.args)⁻¹ *
           ExtensionOps.embed m.multiplicity =
           (GoldilocksExt3.embed m.multiplicity).mul
             (beta.add (fingerprintVals gamma m.args)).inv := by
@@ -1126,14 +1126,14 @@ private theorem foldlM_messagesAccumulator_eq (beta gamma : EF)
       rw [hmul]
       exact ih _ h
 
-/-- `messagesAccumulator?` refines `CertiFri.Stark.messagesAccumulator`. -/
+/-- `messagesAccumulator?` refines `Cryptix.CertiFRI.Stark.messagesAccumulator`. -/
 theorem messagesAccumulator?_refines (beta gamma : EF) (messages : Array BatchMessage) {res : EF}
     (h : messagesAccumulator? beta gamma messages = some res) :
-    CertiFri.Stark.messagesAccumulator beta gamma
+    Cryptix.CertiFRI.Stark.messagesAccumulator beta gamma
       (messages.toList.map fun m => (m.args, m.multiplicity)) = (true, res) := by
   unfold messagesAccumulator? at h
   rw [← Array.foldlM_toList] at h
-  unfold CertiFri.Stark.messagesAccumulator
+  unfold Cryptix.CertiFRI.Stark.messagesAccumulator
   rw [List.foldl_map]
   have h' : messages.toList.foldlM (m := Option) (init := GoldilocksExt3.zero) (fun acc m =>
       let denom := beta.add (fingerprintVals gamma m.args)
@@ -1152,7 +1152,7 @@ private theorem foldlM_claimsAccumulator_eq (beta gamma : EF)
       if denom == GoldilocksExt3.zero then none
       else some (acc.add denom.inv)) = some res) :
     l.foldl (fun (st : Bool × EF) claim =>
-      let denominator := beta + CertiFri.Stark.fingerprint gamma claim
+      let denominator := beta + Cryptix.CertiFRI.Stark.fingerprint gamma claim
       (st.1 && !(denominator == 0), st.2 + denominator⁻¹ * ExtensionOps.embed (1 : F)))
       (true, acc) = (true, res) := by
   induction l generalizing acc with
@@ -1172,9 +1172,9 @@ private theorem foldlM_claimsAccumulator_eq (beta gamma : EF)
       rw [hz] at h
       change List.foldlM (m := Option) _ (acc.add (beta.add (fingerprintVals gamma c)).inv) cs =
         some res at h
-      have hnz : (beta + CertiFri.Stark.fingerprint gamma c == 0) = false := by
+      have hnz : (beta + Cryptix.CertiFRI.Stark.fingerprint gamma c == 0) = false := by
         rw [← hfp]; exact hz
-      have hone : (beta + CertiFri.Stark.fingerprint gamma c)⁻¹ * ExtensionOps.embed (1 : F) =
+      have hone : (beta + Cryptix.CertiFRI.Stark.fingerprint gamma c)⁻¹ * ExtensionOps.embed (1 : F) =
           (beta.add (fingerprintVals gamma c)).inv := by
         apply goldilocksExt3_toModel_injective
         rw [← hfp]
@@ -1188,13 +1188,13 @@ private theorem foldlM_claimsAccumulator_eq (beta gamma : EF)
       rw [hone]
       exact ih _ h
 
-/-- `claimsAccumulator?` refines `CertiFri.Stark.claimsAccumulator`. -/
+/-- `claimsAccumulator?` refines `Cryptix.CertiFRI.Stark.claimsAccumulator`. -/
 theorem claimsAccumulator?_refines (beta gamma : EF) (claims : Array (Array F)) {res : EF}
     (h : claimsAccumulator? beta gamma claims = some res) :
-    CertiFri.Stark.claimsAccumulator beta gamma claims = (true, res) := by
+    Cryptix.CertiFRI.Stark.claimsAccumulator beta gamma claims = (true, res) := by
   unfold claimsAccumulator? at h
   rw [← Array.foldlM_toList] at h
-  unfold CertiFri.Stark.claimsAccumulator CertiFri.Stark.messagesAccumulator
+  unfold Cryptix.CertiFRI.Stark.claimsAccumulator Cryptix.CertiFRI.Stark.messagesAccumulator
   rw [List.foldl_map]
   have h' : claims.toList.foldlM (m := Option) (init := GoldilocksExt3.zero) (fun acc c =>
       let denom := beta.add (fingerprintVals gamma c)
@@ -1223,26 +1223,26 @@ private theorem efPow2_toModel (k : Nat) (x : EF) :
     rw [h2, pow_mul, sq]
 
 private theorem fieldPowTwo_toModel (k : Nat) (x : EF) :
-    GoldilocksExt3.toModel (CertiFri.fieldPowTwo x k) = (GoldilocksExt3.toModel x) ^ (2 ^ k) := by
+    GoldilocksExt3.toModel (Cryptix.CertiFRI.fieldPowTwo x k) = (GoldilocksExt3.toModel x) ^ (2 ^ k) := by
   induction k with
   | zero =>
     change GoldilocksExt3.toModel x = (GoldilocksExt3.toModel x) ^ 1
     exact (pow_one _).symm
   | succ k ih =>
-    change GoldilocksExt3.toModel (CertiFri.fieldPowTwo x k * CertiFri.fieldPowTwo x k) = _
+    change GoldilocksExt3.toModel (Cryptix.CertiFRI.fieldPowTwo x k * Cryptix.CertiFRI.fieldPowTwo x k) = _
     rw [GoldilocksExt3.toModel_mul, ih]
     have h2 : 2 ^ (k + 1) = 2 ^ k * 2 := Nat.pow_succ 2 k
     rw [h2, pow_mul, sq]
 
-/-- `efPow2 zeta k` equals `CertiFri.fieldPowTwo zeta k` for every `k : Nat`. -/
+/-- `efPow2 zeta k` equals `Cryptix.CertiFRI.fieldPowTwo zeta k` for every `k : Nat`. -/
 theorem efPow2_eq_fieldPowTwo (k : Nat) (x : EF) :
-    efPow2 x k = CertiFri.fieldPowTwo x k :=
+    efPow2 x k = Cryptix.CertiFRI.fieldPowTwo x k :=
   goldilocksExt3_toModel_injective ((efPow2_toModel k x).trans (fieldPowTwo_toModel k x).symm)
 
-/-- `activeCircuitIndices active` has exact list `CertiFri.Stark.activeIndices active`. -/
+/-- `activeCircuitIndices active` has exact list `Cryptix.CertiFRI.Stark.activeIndices active`. -/
 theorem activeCircuitIndices_toList (active : Array Bool) :
-    (activeCircuitIndices active).toList = CertiFri.Stark.activeIndices active := by
-  unfold activeCircuitIndices CertiFri.Stark.activeIndices
+    (activeCircuitIndices active).toList = Cryptix.CertiFRI.Stark.activeIndices active := by
+  unfold activeCircuitIndices Cryptix.CertiFRI.Stark.activeIndices
   change (Id.run (forIn [:active.size] (#[] : Array Nat) fun i out =>
     if active[i]?.getD false then pure (.yield (out.push i)) else pure (.yield out))).toList = _
   rw [Std.Legacy.Range.forIn_eq_forIn_range']
@@ -1273,13 +1273,13 @@ theorem activeCircuitIndices_toList (active : Array Bool) :
   simpa using hgo (List.range active.size) #[]
 
 theorem goldilocksExt3_basisElem_0 :
-    CertiFri.Stark.basisElem Goldilocks (EF := EF) 0 = ⟨Goldilocks.one, Goldilocks.zero, Goldilocks.zero⟩ := rfl
+    Cryptix.CertiFRI.Stark.basisElem Goldilocks (EF := EF) 0 = ⟨Goldilocks.one, Goldilocks.zero, Goldilocks.zero⟩ := rfl
 
 theorem goldilocksExt3_basisElem_1 :
-    CertiFri.Stark.basisElem Goldilocks (EF := EF) 1 = ⟨Goldilocks.zero, Goldilocks.one, Goldilocks.zero⟩ := rfl
+    Cryptix.CertiFRI.Stark.basisElem Goldilocks (EF := EF) 1 = ⟨Goldilocks.zero, Goldilocks.one, Goldilocks.zero⟩ := rfl
 
 theorem goldilocksExt3_basisElem_2 :
-    CertiFri.Stark.basisElem Goldilocks (EF := EF) 2 = ⟨Goldilocks.zero, Goldilocks.zero, Goldilocks.one⟩ := rfl
+    Cryptix.CertiFRI.Stark.basisElem Goldilocks (EF := EF) 2 = ⟨Goldilocks.zero, Goldilocks.zero, Goldilocks.one⟩ := rfl
 
 private theorem basisElem_mul_eq (a b r : EF)
     (hm : GoldilocksExt3.toModel a * GoldilocksExt3.toModel b = GoldilocksExt3.toModel r) :
@@ -1288,13 +1288,13 @@ private theorem basisElem_mul_eq (a b r : EF)
 
 /-- Exact structure-constant table of `GoldilocksExt3 = Fp[X] / (X^3 - X - 1)`. -/
 theorem goldilocksExt3_basisTable :
-    CertiFri.Stark.basisTable Goldilocks (EF := EF) =
+    Cryptix.CertiFRI.Stark.basisTable Goldilocks (EF := EF) =
       #[1, 0, 0,  0, 1, 0,  0, 0, 1,
         0, 1, 0,  0, 0, 1,  1, 1, 0,
         0, 0, 1,  1, 1, 0,  0, 1, 1] := by
-  have he0 : CertiFri.Stark.basisElem Goldilocks (EF := EF) 0 = ⟨1, 0, 0⟩ := rfl
-  have he1 : CertiFri.Stark.basisElem Goldilocks (EF := EF) 1 = ⟨0, 1, 0⟩ := rfl
-  have he2 : CertiFri.Stark.basisElem Goldilocks (EF := EF) 2 = ⟨0, 0, 1⟩ := rfl
+  have he0 : Cryptix.CertiFRI.Stark.basisElem Goldilocks (EF := EF) 0 = ⟨1, 0, 0⟩ := rfl
+  have he1 : Cryptix.CertiFRI.Stark.basisElem Goldilocks (EF := EF) 1 = ⟨0, 1, 0⟩ := rfl
+  have he2 : Cryptix.CertiFRI.Stark.basisElem Goldilocks (EF := EF) 2 = ⟨0, 0, 1⟩ := rfl
   have hm00 : (⟨1, 0, 0⟩ : EF) * ⟨1, 0, 0⟩ = ⟨1, 0, 0⟩ :=
     basisElem_mul_eq _ _ _ (by ext <;> simp [GoldilocksExt3.toModel, Goldilocks.toZMod_zero, Goldilocks.toZMod_one])
   have hm01 : (⟨1, 0, 0⟩ : EF) * ⟨0, 1, 0⟩ = ⟨0, 1, 0⟩ :=
@@ -1314,10 +1314,10 @@ theorem goldilocksExt3_basisTable :
   have hm22 : (⟨0, 0, 1⟩ : EF) * ⟨0, 0, 1⟩ = ⟨0, 1, 1⟩ :=
     basisElem_mul_eq _ _ _ (by ext <;> simp [GoldilocksExt3.toModel, Goldilocks.toZMod_zero, Goldilocks.toZMod_one])
   apply Array.ext
-  · simp [CertiFri.Stark.basisTable, ExtensionOps.degree]
+  · simp [Cryptix.CertiFRI.Stark.basisTable, ExtensionOps.degree]
   · intro t h1 _
-    have ht : t < 27 := by simpa [CertiFri.Stark.basisTable, ExtensionOps.degree] using h1
-    simp only [CertiFri.Stark.basisTable, ExtensionOps.degree, Array.getElem_ofFn]
+    have ht : t < 27 := by simpa [Cryptix.CertiFRI.Stark.basisTable, ExtensionOps.degree] using h1
+    simp only [Cryptix.CertiFRI.Stark.basisTable, ExtensionOps.degree, Array.getElem_ofFn]
     interval_cases t <;>
       simp only [Nat.reduceMul, Nat.reduceDiv, Nat.reduceMod, he0, he1, he2,
         hm00, hm01, hm02, hm10, hm11, hm12, hm20, hm21, hm22] <;> rfl
@@ -1344,15 +1344,15 @@ private abbrev g3BasisArr : Array EF :=
     0, 0, 1,  1, 1, 0,  0, 1, 1]
 
 /-- Exact algebraic equivalence between `Ix.Cert.MultiStark.tripleMul` and
-`CertiFri.Stark.coordMul 3 (CertiFri.Stark.basisTable Goldilocks)` in `GoldilocksExt3`. -/
+`Cryptix.CertiFRI.Stark.coordMul 3 (Cryptix.CertiFRI.Stark.basisTable Goldilocks)` in `GoldilocksExt3`. -/
 theorem tripleMul_eq_coordMul (a0 a1 a2 b0 b1 b2 : EF) :
     let (r0, r1, r2) := tripleMul a0 a1 a2 b0 b1 b2
-    CertiFri.Stark.coordMul 3 (CertiFri.Stark.basisTable Goldilocks) #[a0, a1, a2] #[b0, b1, b2] =
+    Cryptix.CertiFRI.Stark.coordMul 3 (Cryptix.CertiFRI.Stark.basisTable Goldilocks) #[a0, a1, a2] #[b0, b1, b2] =
       #[r0, r1, r2] := by
   dsimp only
-  rw [CertiFri.Stark.coordMul, goldilocksExt3_basisTable]
+  rw [Cryptix.CertiFRI.Stark.coordMul, goldilocksExt3_basisTable]
   change Array.ofFn (n := 3) (fun k =>
-    CertiFri.Stark.sumRange 3 fun i => CertiFri.Stark.sumRange 3 fun j =>
+    Cryptix.CertiFRI.Stark.sumRange 3 fun i => Cryptix.CertiFRI.Stark.sumRange 3 fun j =>
       #[a0, a1, a2].getD i 0 * #[b0, b1, b2].getD j 0 * g3BasisArr.getD ((i * 3 + j) * 3 + k.val) 0) = _
   have h000 : g3BasisArr.getD 0 0 = 1 := rfl
   have h001 : g3BasisArr.getD 1 0 = 0 := rfl
@@ -1385,7 +1385,7 @@ theorem tripleMul_eq_coordMul (a0 a1 a2 b0 b1 b2 : EF) :
   · simp
   · intro k hk1 _
     have hk : k < 3 := by simpa using hk1
-    simp only [Array.getElem_ofFn, CertiFri.Stark.sumRange, List.range_succ, List.range_zero,
+    simp only [Array.getElem_ofFn, Cryptix.CertiFRI.Stark.sumRange, List.range_succ, List.range_zero,
       List.foldl_append, List.foldl_cons, List.foldl_nil,
       getD_triple_0, getD_triple_1, getD_triple_2]
     interval_cases k <;>

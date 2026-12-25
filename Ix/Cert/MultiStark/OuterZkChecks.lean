@@ -1,5 +1,5 @@
 import Ix.Cert.MultiStark.OuterZkCompact
-import CertiFriProofs.P3.ZkKeyChecks
+import CryptixProofs.CertiFRI.P3.ZkKeyChecks
 
 /-! # What `ix verify` establishes of a hiding outer proof (`Ix.Cert.MultiStark.OuterZkChecks`)
 
@@ -16,7 +16,7 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.OuterCompact
 
-open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-- **The hypotheses `ix verify` establishes of a hiding outer proof**: when the Lean verifier
 accepts it and the outer key passes `outerKeyChecks`, `Profile.verifyCompactZkBytes` accepts under

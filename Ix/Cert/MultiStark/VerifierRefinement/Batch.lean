@@ -32,10 +32,10 @@ verifier extension.
 * the batch transcript, i.e. the lookup challenges (`batchChallenger_refines`);
 * the batch size checks and the message accumulator;
 * for each shard:
-  * **C1 (`CertiFri.Stark.shapeOk`)** (`shard_shapeOk` in `VerifierRefinement.Shape`);
+  * **C1 (`Cryptix.CertiFRI.Stark.shapeOk`)** (`shard_shapeOk` in `VerifierRefinement.Shape`);
   * the per-shard transcript, i.e. `mainChallenges` (`shardAirChallenges_refines`);
   * the header equalities and the claims accumulator;
-  * **C6 PCS (`CertiFri.Fri.verifyClaimsFromTensor`, including `widthsUniform`,
+  * **C6 PCS (`Cryptix.CertiFRI.Fri.verifyClaimsFromTensor`, including `widthsUniform`,
     `openingClaims` equivalence, `shardFriChallenges` = `transcriptFromTensor`, `widthsOk`
     derived from `prunedMmcs` Merkle openings, and `logMaxHeight ≤ 32`)**
     (`shard_verifyClaimsFromTensor` in `VerifierRefinement.Pcs`);
@@ -43,14 +43,14 @@ verifier extension.
   * the residual;
 * the final residual sum.
 
-The sole remaining arithmetic check between `verifyBatch` and `CertiFri.Stark.tensorCapOk` is
+The sole remaining arithmetic check between `verifyBatch` and `Cryptix.CertiFRI.Stark.tensorCapOk` is
 `shardTensorChallengeCapOk` (`kCol + kOpen ≤ 32`), which is enforced explicitly at runtime by
 `verifyBatchTensorCapped` / `verifyBatchBytesTensorCapped`.
 -/
 
 namespace Ix.Cert.MultiStark
 
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 section BatchRefinement
 
@@ -76,11 +76,11 @@ private theorem true_of_not_not {b : Bool} (h : ¬ ((!b) = true)) : b = true := 
 def ShardStepOk (sys : StarkSystem) (p : ShardProof) (beta gamma alpha zeta : EF)
     (acc : EF) (pos : Nat) (acc' : EF) : Prop :=
   acc' = p.intermediateAccumulators.getD pos 0 ∧
-    (!(CertiFri.fieldPowTwo zeta (p.logDegrees.getD pos 0) == 1)) = true ∧
-    CertiFri.Stark.circuitOk
+    (!(Cryptix.CertiFRI.fieldPowTwo zeta (p.logDegrees.getD pos 0) == 1)) = true ∧
+    Cryptix.CertiFRI.Stark.circuitOk
       (sys.toCertiFri.circuits.getD ((activeCircuitIndices p.active).getD pos 0) default)
       (p.logDegrees.getD pos 0) beta gamma acc acc' alpha zeta
-      (CertiFri.Stark.preprocessedRows sys.toCertiFri p.toCertiFri
+      (Cryptix.CertiFRI.Stark.preprocessedRows sys.toCertiFri p.toCertiFri
         ((activeCircuitIndices p.active).getD pos 0))
       (p.stage1OpenedValues.getD pos #[]) (p.stage2OpenedValues.getD pos #[])
       ((p.quotientOpenedValues.getD pos #[]).getD 0 #[]) = true
@@ -108,8 +108,8 @@ private theorem shard_step_finish {sys : StarkSystem} {p : ShardProof}
     (hs2 : p.stage2OpenedValues[pos]? = some s2) (hs2c : s2[0]? = some s2Cur)
     (hs2n : s2[1]? = some s2Next)
     (hq : p.quotientOpenedValues[pos]? = some qPts) (hqr : qPts[0]? = some qRow)
-    (hp0 : (CertiFri.Stark.preprocessedRows sys.toCertiFri p.toCertiFri ci).getD 0 #[] = pc)
-    (hp1 : (CertiFri.Stark.preprocessedRows sys.toCertiFri p.toCertiFri ci).getD 1 #[] = pn)
+    (hp0 : (Cryptix.CertiFRI.Stark.preprocessedRows sys.toCertiFri p.toCertiFri ci).getD 0 #[] = pc)
+    (hp1 : (Cryptix.CertiFRI.Stark.preprocessedRows sys.toCertiFri p.toCertiFri ci).getD 1 #[] = pn)
     (hck : checkCircuitOod c ld pc pn s1Cur s1Next s2Cur s2Next qRow beta gamma acc accNext
       alpha zeta = true) :
     ShardStepOk sys p beta gamma alpha zeta acc pos accNext := by
@@ -129,7 +129,7 @@ private theorem shard_step_finish {sys : StarkSystem} {p : ShardProof}
     (array_getD_of_getElem?_some' hs2c) (array_getD_of_getElem?_some' hs2n) hck
   unfold ShardStepOk
   rw [hciD, hcD, hldD, haccD, hs1D, hs2D, hqD, hqrD]
-  have hne1' : (!(CertiFri.fieldPowTwo zeta ld == 1)) = true := by simpa using hne1
+  have hne1' : (!(Cryptix.CertiFRI.fieldPowTwo zeta ld == 1)) = true := by simpa using hne1
   exact ⟨rfl, hne1', hok⟩
 
 /-- **Shard refinement.** An accepted shard under a structurally valid system
@@ -144,10 +144,10 @@ theorem verifyShard_refines_shardOkTensor {sys : StarkSystem} {h : ShardHeader} 
     (hsys : checkSystemWithFloor sys allowBelowFloor = true)
     (hv : verifyShardWithOpts sys h shardIdx p bs beta gamma false = some r)
     (hcap : shardTensorChallengeCapOk sys p = true) :
-    CertiFri.Stark.shardOkTensor (prunedMmcs (baseHasherSep .v6Batch))
+    Cryptix.CertiFRI.Stark.shardOkTensor (prunedMmcs (baseHasherSep .v6Batch))
         (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch sys.toCertiFri bs beta gamma
         shardIdx h.toCertiFri p.toCertiFri = true ∧
-      CertiFri.Stark.residual p.toCertiFri = r := by
+      Cryptix.CertiFRI.Stark.residual p.toCertiFri = r := by
   unfold verifyShardWithOpts at hv
   dsimp only at hv
   obtain ⟨hhdr, hv⟩ := ite_none_bind_eq_some hv
@@ -193,8 +193,8 @@ theorem verifyShard_refines_shardOkTensor {sys : StarkSystem} {h : ShardHeader} 
       subst hpp'
       obtain ⟨hck, hb⟩ := ite_none_bind_eq_some hb
       refine ⟨accNext, (Option.some.inj hb).symm, ?_⟩
-      have hrows : CertiFri.Stark.preprocessedRows sys.toCertiFri p.toCertiFri ci = pts := by
-        unfold CertiFri.Stark.preprocessedRows
+      have hrows : Cryptix.CertiFRI.Stark.preprocessedRows sys.toCertiFri p.toCertiFri ci = pts := by
+        unfold Cryptix.CertiFRI.Stark.preprocessedRows
         have hidx : sys.toCertiFri.preprocessedIndices.getD ci none = some slot :=
           array_getD_of_getElem?_some' hps
         rw [hidx]
@@ -209,8 +209,8 @@ theorem verifyShard_refines_shardOkTensor {sys : StarkSystem} {h : ShardHeader} 
       subst hpp'
       obtain ⟨hck, hb⟩ := ite_none_bind_eq_some hb
       refine ⟨accNext, (Option.some.inj hb).symm, ?_⟩
-      have hrows : CertiFri.Stark.preprocessedRows sys.toCertiFri p.toCertiFri ci = #[] := by
-        unfold CertiFri.Stark.preprocessedRows
+      have hrows : Cryptix.CertiFRI.Stark.preprocessedRows sys.toCertiFri p.toCertiFri ci = #[] := by
+        unfold Cryptix.CertiFRI.Stark.preprocessedRows
         have hidx : sys.toCertiFri.preprocessedIndices.getD ci none = none :=
           array_getD_of_getElem?_some' hps
         rw [hidx]
@@ -222,16 +222,16 @@ theorem verifyShard_refines_shardOkTensor {sys : StarkSystem} {h : ShardHeader} 
   obtain ⟨hactB, hstageB, hldB⟩ := bne3_false hhdr
   obtain ⟨hn0, hIA⟩ := num_ok hnum
   obtain ⟨hmain, hpostEx, _, _⟩ := shardAirChallenges_refines hbs hair
-  have hshape : CertiFri.Stark.shapeOk sys.toCertiFri p.toCertiFri = true :=
+  have hshape : Cryptix.CertiFRI.Stark.shapeOk sys.toCertiFri p.toCertiFri = true :=
     shard_shapeOk hsys hn0 hIA hpcsIn hfriShape
   obtain ⟨hpcs'', hlogH, hshardSh⟩ :=
     shard_verifyClaimsFromTensor hpostEx hn0 hpcsIn hfriShape hfriCh hvFri
-  have hcap' : CertiFri.Stark.tensorCapOk sys.toCertiFri.fri
-      (Fri.claimShape (CertiFri.Stark.openingClaims sys.toCertiFri p.toCertiFri zeta)) = true :=
+  have hcap' : Cryptix.CertiFRI.Stark.tensorCapOk sys.toCertiFri.fri
+      (Fri.claimShape (Cryptix.CertiFRI.Stark.openingClaims sys.toCertiFri p.toCertiFri zeta)) = true :=
     shard_tensorCapOk hlogH hshardSh hcap
-  have hlen : (CertiFri.Stark.activeIndices p.toCertiFri.active).length =
+  have hlen : (Cryptix.CertiFRI.Stark.activeIndices p.toCertiFri.active).length =
       (activeCircuitIndices p.active).size := by
-    show (CertiFri.Stark.activeIndices p.active).length = _
+    show (Cryptix.CertiFRI.Stark.activeIndices p.active).length = _
     rw [← activeCircuitIndices_toList, Array.length_toList]
   have hRat : ∀ pos, pos < (activeCircuitIndices p.active).size →
       ShardStepOk sys p beta gamma alpha zeta (st pos) pos (st (pos + 1)) := by
@@ -253,20 +253,20 @@ theorem verifyShard_refines_shardOkTensor {sys : StarkSystem} {h : ShardHeader} 
       cases hzz : (zeta == GoldilocksExt3.zero)
       · rfl
       · exact absurd hzz hz
-    have hzOk : CertiFri.Stark.zetaOk p.toCertiFri zeta = true := by
-      unfold CertiFri.Stark.zetaOk
+    have hzOk : Cryptix.CertiFRI.Stark.zetaOk p.toCertiFri zeta = true := by
+      unfold Cryptix.CertiFRI.Stark.zetaOk
       rw [Bool.and_eq_true, List.all_eq_true]
       refine ⟨by simp [hzeta], ?_⟩
       intro pos hpos
       rw [List.mem_range, hlen] at hpos
       exact (hRat pos hpos).2.1
-    have hcons : CertiFri.Stark.constraintsOk sys.toCertiFri p.toCertiFri beta gamma acc0 alpha
+    have hcons : Cryptix.CertiFRI.Stark.constraintsOk sys.toCertiFri p.toCertiFri beta gamma acc0 alpha
         zeta = true := by
-      unfold CertiFri.Stark.constraintsOk
+      unfold Cryptix.CertiFRI.Stark.constraintsOk
       rw [List.all_eq_true]
       rintro ⟨ci, pos⟩ hmem
       rw [List.mem_zipIdx_iff_getElem?] at hmem
-      change (CertiFri.Stark.activeIndices p.active)[pos]? = some ci at hmem
+      change (Cryptix.CertiFRI.Stark.activeIndices p.active)[pos]? = some ci at hmem
       rw [← activeCircuitIndices_toList, Array.getElem?_toList] at hmem
       have hpos : pos < (activeCircuitIndices p.active).size := by
         by_contra hge
@@ -277,24 +277,24 @@ theorem verifyShard_refines_shardOkTensor {sys : StarkSystem} {h : ShardHeader} 
       obtain ⟨hnext, _, hok⟩ := hRat pos hpos
       rw [hciD, hprev pos hpos, hnext] at hok
       exact hok
-    have hcl : CertiFri.Stark.claimsAccumulator beta gamma h.toCertiFri.claims = (true, acc0) :=
+    have hcl : Cryptix.CertiFRI.Stark.claimsAccumulator beta gamma h.toCertiFri.claims = (true, acc0) :=
       claimsAccumulator?_refines beta gamma h.claims hacc0
     have hact' : (h.toCertiFri.active == p.toCertiFri.active) = true := hactB
     have hld' : (h.toCertiFri.logDegrees == p.toCertiFri.logDegrees) = true := hldB
     have hcommit : (h.toCertiFri.stage1Commit == p.toCertiFri.stage1Commit) = true := by
       show (h.stage1Trace.getD 0 default == p.commitments.stage1Trace.getD 0 default) = true
       rw [eq_of_beq hstageB]; exact beq_self_eq_true _
-    unfold CertiFri.Stark.shardOkTensor CertiFri.Stark.checkAfterChallengesTensor
+    unfold Cryptix.CertiFRI.Stark.shardOkTensor Cryptix.CertiFRI.Stark.checkAfterChallengesTensor
     simp only [Bool.and_eq_true]
-    generalize hch : CertiFri.Stark.mainChallenges
+    generalize hch : Cryptix.CertiFRI.Stark.mainChallenges
         (InputProof := (prunedMmcs (baseHasherSep .v6Batch)).MultiProof)
         (CommitProof := (prunedMmcs (ext3HasherSep .v6Batch)).MultiProof) challenger3V6Batch
-        (challenger3V6Batch.observe bs (CertiFri.Stark.observeNat shardIdx)) p.toCertiFri = ch
+        (challenger3V6Batch.observe bs (Cryptix.CertiFRI.Stark.observeNat shardIdx)) p.toCertiFri = ch
     obtain rfl : ch = { alpha := alpha, zeta := zeta, state := post } := hch.symm.trans hmain
-    generalize hacc : CertiFri.Stark.claimsAccumulator (F := F) (EF := EF) _ _ _ = accP
+    generalize hacc : Cryptix.CertiFRI.Stark.claimsAccumulator (F := F) (EF := EF) _ _ _ = accP
     obtain rfl : accP = (true, acc0) := hacc.symm.trans hcl
     exact ⟨⟨⟨⟨hshape, hact'⟩, hcommit⟩, hld'⟩, rfl, ⟨⟨hzOk, hcap'⟩, hpcs''⟩, hcons⟩
-  · unfold CertiFri.Stark.residual
+  · unfold Cryptix.CertiFRI.Stark.residual
     obtain ⟨hlast, _, _⟩ := hRat ((activeCircuitIndices p.active).size - 1) (by omega)
     rw [Nat.sub_add_cancel (Nat.pos_of_ne_zero hn0), hstn'] at hlast
     rw [hlast]
@@ -346,7 +346,7 @@ theorem verifyBatch_refines_verifyBatchTensor {sys : StarkSystem} {batch : Batch
     {maxLogDeg : Nat} {claims : Array (Array F)}
     (hv : verifyBatch sys batch maxLogDeg = some claims)
     (hcap : ∀ p ∈ batch.proofs, shardTensorChallengeCapOk sys p = true) :
-    CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
+    Cryptix.CertiFRI.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
       (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
       sys.toCertiFri batch.toCertiFri = true := by
   unfold verifyBatch verifyBatchWithFloor at hv
@@ -388,7 +388,7 @@ theorem verifyBatch_refines_verifyBatchTensor {sys : StarkSystem} {batch : Batch
       batch.preamble.messages.toList.map fun m => (m.args, m.multiplicity) := by
     show ((batch.preamble.messages.map BatchMessage.toCertiFri).toList.map _) = _
     rw [Array.toList_map, List.map_map]; rfl
-  unfold CertiFri.Stark.verifyBatchTensor
+  unfold Cryptix.CertiFRI.Stark.verifyBatchTensor
   dsimp only [BatchProof.toCertiFri]
   rw [hlc]
   dsimp only
@@ -397,10 +397,10 @@ theorem verifyBatch_refines_verifyBatchTensor {sys : StarkSystem} {batch : Batch
   simp only [Bool.and_eq_true]
   have hshard : ∀ s (hs : s < batch.preamble.headers.size), ∃ hdr prf,
       batch.preamble.headers[s]? = some hdr ∧ batch.proofs[s]? = some prf ∧
-      CertiFri.Stark.shardOkTensor (prunedMmcs (baseHasherSep .v6Batch))
+      Cryptix.CertiFRI.Stark.shardOkTensor (prunedMmcs (baseHasherSep .v6Batch))
         (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch sys.toCertiFri bs beta gamma
         s hdr.toCertiFri prf.toCertiFri = true ∧
-      (st (s + 1)).1 = (st s).1 + CertiFri.Stark.residual prf.toCertiFri := by
+      (st (s + 1)).1 = (st s).1 + Cryptix.CertiFRI.Stark.residual prf.toCertiFri := by
     intro s hs
     obtain ⟨hdr, prf, res, hh, hp, hres, hst⟩ := hH s hs
     obtain ⟨hok, hresid⟩ := verifyShard_refines_shardOkTensor hbsEx hSysOk hres
@@ -436,8 +436,8 @@ theorem verifyBatch_refines_verifyBatchTensor {sys : StarkSystem} {batch : Batch
   · have hstn' : st batch.preamble.headers.size = stF := by
       simpa only [List.length_range] using hstn
     have hfold : (batch.proofs.map ShardProof.toCertiFri).toList.foldl
-        (fun total proof => total + CertiFri.Stark.residual proof) total0 = stF.1 := by
-      have hsteps := foldl_eq_of_steps (fun total proof => total + CertiFri.Stark.residual proof)
+        (fun total proof => total + Cryptix.CertiFRI.Stark.residual proof) total0 = stF.1 := by
+      have hsteps := foldl_eq_of_steps (fun total proof => total + Cryptix.CertiFRI.Stark.residual proof)
         (batch.proofs.map ShardProof.toCertiFri).toList (fun i => (st i).1) (by
           intro i hi
           have hi' : i < batch.preamble.headers.size := by simpa [hPH] using hi
@@ -451,7 +451,7 @@ theorem verifyBatch_refines_verifyBatchTensor {sys : StarkSystem} {batch : Batch
       cases hb : (stF.1 == GoldilocksExt3.zero)
       · exact absurd (by simp [bne, hb]) htot
       · rfl
-    show (Array.foldl (fun total proof => total + CertiFri.Stark.residual proof) total0
+    show (Array.foldl (fun total proof => total + Cryptix.CertiFRI.Stark.residual proof) total0
       (batch.proofs.map ShardProof.toCertiFri) == 0) = true
     rw [← Array.foldl_toList, hfold]
     exact hz
@@ -474,7 +474,7 @@ theorem verifyBatchBytesUnpinned_refines_verifyBatchTensor
       ((batch.preamble.headers.size = 1 ∧ unpinnedSingleShardRoundsOk sys = true) ∨
         (udBits128Ok sys.params = true ∧ unpinnedRoundsOk sys = true)) ∧
       ((∀ p ∈ batch.proofs, shardTensorChallengeCapOk sys p = true) →
-        CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
+        Cryptix.CertiFRI.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
           (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
           sys.toCertiFri batch.toCertiFri = true) := by
   obtain ⟨sys, batch, expected, found, hsys, hcl, hb, hfound, heq, hshards⟩ :=
@@ -484,12 +484,12 @@ theorem verifyBatchBytesUnpinned_refines_verifyBatchTensor
 
 /-- **Zero-residual batch refinement.** If `verifyBatchTensorCapped` accepts (running
 `verifyBatch` plus the explicit `kCol + kOpen ≤ 32` Tier-2 tensor challenge cap per shard),
-CertiFRI's `CertiFri.Stark.verifyBatchTensor` accepts the translated batch from
+CertiFRI's `Cryptix.CertiFRI.Stark.verifyBatchTensor` accepts the translated batch from
 `v6BatchInit sys` with **zero** residual hypotheses. -/
 theorem verifyBatchTensorCapped_refines_verifyBatchTensor {sys : StarkSystem} {batch : BatchProof}
     {maxLogDeg : Nat} {claims : Array (Array F)}
     (hv : verifyBatchTensorCapped sys batch maxLogDeg = some claims) :
-    CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
+    Cryptix.CertiFRI.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
       (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
       sys.toCertiFri batch.toCertiFri = true := by
   unfold verifyBatchTensorCapped at hv
@@ -519,7 +519,7 @@ theorem verifyBatchBytesTensorCappedUnpinned_refines_verifyBatchTensor
       (found == expected) = true ∧
       ((batch.preamble.headers.size = 1 ∧ unpinnedSingleShardRoundsOk sys = true) ∨
         (udBits128Ok sys.params = true ∧ unpinnedRoundsOk sys = true)) ∧
-      CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
+      Cryptix.CertiFRI.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
         (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
         sys.toCertiFri batch.toCertiFri = true := by
   unfold verifyBatchBytesTensorCappedUnpinned at h

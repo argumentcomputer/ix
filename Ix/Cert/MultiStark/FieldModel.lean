@@ -1,20 +1,20 @@
 import Aiur.Library.U32.Goldilocks
-import CertiFriP3.GoldilocksExt3
-import CertiFriProofs.P3.GoldilocksExt3
+import Cryptix.CertiFRI.P3.GoldilocksExt3
+import CryptixProofs.CertiFRI.P3.GoldilocksExt3
 
-/-! # Goldilocks & Cubic Extension `CertiFri.Exec.FieldModel` + `WellFormed` (Protocol `v6`)
+/-! # Goldilocks & Cubic Extension `Cryptix.CertiFRI.Exec.FieldModel` + `WellFormed` (Protocol `v6`)
 
-Delegates directly to `CertiFriProofs.P3.GoldilocksExt3`, proving that
-`CertiFri.P3.Goldilocks` and `CertiFri.P3.GoldilocksExt3` implement the
+Delegates directly to `CryptixProofs.CertiFRI.P3.GoldilocksExt3`, proving that
+`Cryptix.CertiFRI.P3.Goldilocks` and `Cryptix.CertiFRI.P3.GoldilocksExt3` implement the
 mathematical prime field `Fp = ZMod 18446744069414584321` and its irreducible
 cubic trinomial extension `K = Fp[X] / (X^3 - X - 1)` (`|K| = p^3 ≈ 2^192`)
-satisfying `CertiFri.Exec.FieldModel` and `CertiFri.Exec.WellFormed` for all
+satisfying `Cryptix.CertiFRI.Exec.FieldModel` and `Cryptix.CertiFRI.Exec.WellFormed` for all
 shapes with `logMaxHeight ≤ 32`. Zero `sorry`, standard axioms only.
 -/
 
 namespace Ix.Cert.MultiStark
 
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 
 /-- Prime modulus `p = 2^64 - 2^32 + 1` of the Goldilocks field. -/
 abbrev Fp : Type := Aiur.Library.U32.Goldilocks.F
@@ -51,24 +51,24 @@ lemma card_K : Fintype.card K = Goldilocks.order ^ 3 :=
 
 end K
 
-/-- Canonical embedding of executable `CertiFri.P3.Goldilocks` into `Fp = ZMod p`. -/
+/-- Canonical embedding of executable `Cryptix.CertiFRI.P3.Goldilocks` into `Fp = ZMod p`. -/
 def baseToFp (a : Goldilocks) : Fp := Goldilocks.toZMod a
 
-/-- Canonical embedding of executable `CertiFri.P3.GoldilocksExt3` into `K = Fp3Model`. -/
+/-- Canonical embedding of executable `Cryptix.CertiFRI.P3.GoldilocksExt3` into `K = Fp3Model`. -/
 def extToModel (e : GoldilocksExt3) : K := GoldilocksExt3.toModel e
 
-/-- Certified `Refines` instance for `CertiFri.P3.Goldilocks` into `K = Fp3Model`. -/
+/-- Certified `Refines` instance for `Cryptix.CertiFRI.P3.Goldilocks` into `K = Fp3Model`. -/
 def goldilocksBaseRefines : Refines Goldilocks K := goldilocksBase_refines_fp3
 
-/-- Certified `Refines` instance for `CertiFri.P3.GoldilocksExt3` into `K = Fp3Model`. -/
+/-- Certified `Refines` instance for `Cryptix.CertiFRI.P3.GoldilocksExt3` into `K = Fp3Model`. -/
 def goldilocksExtRefines : Refines GoldilocksExt3 K := goldilocksExt3_refines
 
-/-- Certified `CertiFri.Exec.FieldModel` instance for
-`CertiFri.P3.{Goldilocks, GoldilocksExt3}` over `K = Fp3Model`. -/
+/-- Certified `Cryptix.CertiFRI.Exec.FieldModel` instance for
+`Cryptix.CertiFRI.P3.{Goldilocks, GoldilocksExt3}` over `K = Fp3Model`. -/
 def goldilocksFieldModel : Exec.FieldModel Goldilocks GoldilocksExt3 K :=
   goldilocksExt3_fieldModel
 
-/-- Certified `CertiFri.Exec.WellFormed` for `goldilocksFieldModel` on any shape
+/-- Certified `Cryptix.CertiFRI.Exec.WellFormed` for `goldilocksFieldModel` on any shape
 with `logMaxHeight ≤ 32`. -/
 theorem goldilocksWellFormed (params : FriParams) (shape : Fri.ClaimShape)
     (hn : Fri.logMaxHeight params.logBlowup shape ≤ 32) :

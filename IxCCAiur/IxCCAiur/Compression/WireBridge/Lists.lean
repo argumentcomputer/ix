@@ -16,7 +16,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire
-open CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Wire.Decoder
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.Wire.Decoder
 
 /-- Two lists related elementwise by `R`. -/
 def LRel {α β : Type} (R : α → β → Prop) : List α → List β → Prop

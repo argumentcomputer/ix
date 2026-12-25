@@ -3260,7 +3260,7 @@ def readSystem (s : ByteList) : ParseSysKey :=
 
 /-! ### Strict Plain-Constraint & Column-Bound Admission (`Admissible.constraintsPlainOk` + `nodeBoundsOk`) -/
 
-/-- True iff `nd` is allowed in the plain prefix (`CertiFri.Stark.Admissible.plainPrefixLen`):
+/-- True iff `nd` is allowed in the plain prefix (`Cryptix.CertiFRI.Stark.Admissible.plainPrefixLen`):
 excludes BOTH `Stage2` columns (`src == 2`) AND `Public(_)` nodes. -/
 @[circuit_inline]
 def nodePlainOk : SysNode → Bool
@@ -3269,7 +3269,7 @@ def nodePlainOk : SysNode → Bool
   | _ => true
 
 /-- Length of the longest leading prefix of `nodes` containing no `Stage2` or `Public(_)` node
-(exact mirror of `CertiFri.Stark.Admissible.plainPrefixLen`). -/
+(exact mirror of `Cryptix.CertiFRI.Stark.Admissible.plainPrefixLen`). -/
 @[circuit_noinline]
 def plainPrefixLenAux : SysNodeList → Nat → Nat
   | .nil, acc => acc

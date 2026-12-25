@@ -13,7 +13,7 @@ import IxCCAiur.Compression.WireBridge.PcsTranscriptMulti
 /-! # Query-Coverage Bridge from `*GWithLog` Traces to `FixedCheckM` (`CallsLogBridge`)
 
 Proves that the `CompressWrapPureG.OracleTrace` recorded by `CallsLogBase`'s `*GWithLog` verifier
-mirror covers every `CertiFri.P3.DomainSep.KeyedInput` query executed by
+mirror covers every `Cryptix.CertiFRI.P3.DomainSep.KeyedInput` query executed by
 `Ix.Cert.Aggr.FixedCheckM` against an arbitrary byte-level oracle
 `G : CompressWrapPureG.ByteOracleFn`, bridging directly into
 `CallsLogBase.pinnedBatchCheckWeakM_complete_of_aggrChildTrace`:
@@ -50,9 +50,9 @@ namespace CallsLogBridge
 
 open StarkWire CompressWrapPure CompressWrapSpec CompressWrapPureG CompressWrapCoreSpecG
   RecursionEntryPure WireBridge WireBridge.Frontier CallsLogBase
-open CertiFri CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Oracle.MerkleRO
-open CertiFri.P3 CertiFri.P3.Encoding CertiFri.P3.ByteOracle CertiFri.P3.ByteQueries
-open CertiFri.P3.Wire CertiFri.Stark CertiFri.Fri
+open Cryptix.CertiFRI Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.Oracle.MerkleRO
+open Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Encoding Cryptix.CertiFRI.P3.ByteOracle Cryptix.CertiFRI.P3.ByteQueries
+open Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Fri
 open Ix.Cert.Aggr.Recursion (CallsLogged)
 open Ix.Cert.Aggr.FixedCheckM (runQueries sampleBytesM sampleWordM sampleBaseWithM sampleExt3M
   sampleExtM sampleBitsM checkWitnessM sampleIndicesM sampleExtManyM commitPhaseM
@@ -148,83 +148,83 @@ private theorem runQueries_ite_false_subset {X : Type*} {Y : X → Type*} (G : �
   · exact List.nil_subset _
   · exact h rfl
 
-private theorem foldl_observe3_eq_observeAll (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState)
+private theorem foldl_observe3_eq_observeAll (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState)
     (ms : List (Observation Goldilocks GoldilocksExt3 Digest)) :
-    ms.foldl CertiFri.P3.ChallengerState.observe3 s =
+    ms.foldl Cryptix.CertiFRI.P3.ChallengerState.observe3 s =
       (challengerOf .v6Batch G).observeAll s ms := rfl
 
-private theorem observe3_eq_observe (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState)
+private theorem observe3_eq_observe (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState)
     (o : Observation Goldilocks GoldilocksExt3 Digest) :
     s.observe3 o = (challengerOf .v6Batch G).observe s o := rfl
 
 /-- `FixedCheckM.sampleBytesM` computes `ChallengerState.sampleBytes` against `G`. -/
 theorem run_sampleBytesM (sep : DomainSep) (G : ByteOracleFn) :
-    ∀ (count : Nat) (shift acc : UInt64) (s : CertiFri.P3.ChallengerState),
+    ∀ (count : Nat) (shift acc : UInt64) (s : Cryptix.CertiFRI.P3.ChallengerState),
       (sampleBytesM sep count shift acc s).run G =
-        CertiFri.P3.ChallengerState.sampleBytes (transcriptOf sep G) count shift acc s
+        Cryptix.CertiFRI.P3.ChallengerState.sampleBytes (transcriptOf sep G) count shift acc s
   | 0, _, _, _ => rfl
   | count + 1, shift, acc, s => by
-    unfold sampleBytesM CertiFri.P3.ChallengerState.sampleBytes
+    unfold sampleBytesM Cryptix.CertiFRI.P3.ChallengerState.sampleBytes
     rcases ho : s.output with _ | ⟨b, rest⟩
     · rw [run_bind, run_query, sampleByte_of_output_nil sep G ho]
       exact run_sampleBytesM sep G count _ _ _
     · rw [run_sampleBytesM sep G count _ _ _]
-      unfold CertiFri.P3.ChallengerState.sampleByte
+      unfold Cryptix.CertiFRI.P3.ChallengerState.sampleByte
       rw [ho]
 
 /-- `FixedCheckM.sampleWordM` computes `ChallengerState.sampleWord` against `G`. -/
-theorem run_sampleWordM (sep : DomainSep) (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState) :
-    (sampleWordM sep s).run G = CertiFri.P3.ChallengerState.sampleWord (transcriptOf sep G) s :=
+theorem run_sampleWordM (sep : DomainSep) (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState) :
+    (sampleWordM sep s).run G = Cryptix.CertiFRI.P3.ChallengerState.sampleWord (transcriptOf sep G) s :=
   run_sampleBytesM sep G 8 0 0 s
 
 /-- `FixedCheckM.sampleBaseWithM` computes `ChallengerState.sampleBaseWith` against `G`. -/
 theorem run_sampleBaseWithM (sep : DomainSep) (G : ByteOracleFn) :
-    ∀ (n : Nat) (s : CertiFri.P3.ChallengerState),
+    ∀ (n : Nat) (s : Cryptix.CertiFRI.P3.ChallengerState),
       (sampleBaseWithM sep n s).run G =
-        CertiFri.P3.ChallengerState.sampleBaseWith (transcriptOf sep G) n s
+        Cryptix.CertiFRI.P3.ChallengerState.sampleBaseWith (transcriptOf sep G) n s
   | 0, _ => rfl
   | n + 1, s => by
-    unfold sampleBaseWithM CertiFri.P3.ChallengerState.sampleBaseWith
+    unfold sampleBaseWithM Cryptix.CertiFRI.P3.ChallengerState.sampleBaseWith
     cases hs : s.exhausted
     · simp only [Bool.false_eq_true, ↓reduceIte, run_bind, run_sampleWordM]
       cases Goldilocks.ofCanonical?
-          (CertiFri.P3.ChallengerState.sampleWord (transcriptOf sep G) s).1 with
+          (Cryptix.CertiFRI.P3.ChallengerState.sampleWord (transcriptOf sep G) s).1 with
       | some a => rfl
       | none => exact run_sampleBaseWithM sep G n _
     · rfl
 
 /-- `FixedCheckM.sampleExt3M` computes `ChallengerState.sampleExt3?` against `G`. -/
-theorem run_sampleExt3M (sep : DomainSep) (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState) :
+theorem run_sampleExt3M (sep : DomainSep) (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState) :
     (sampleExt3M sep s).run G =
-      CertiFri.P3.ChallengerState.sampleExt3? (transcriptOf sep G) s := by
-  unfold sampleExt3M CertiFri.P3.ChallengerState.sampleExt3? CertiFri.P3.ChallengerState.sampleBase
+      Cryptix.CertiFRI.P3.ChallengerState.sampleExt3? (transcriptOf sep G) s := by
+  unfold sampleExt3M Cryptix.CertiFRI.P3.ChallengerState.sampleExt3? Cryptix.CertiFRI.P3.ChallengerState.sampleBase
   rw [run_bind, run_sampleBaseWithM]
-  cases CertiFri.P3.ChallengerState.sampleBaseWith (transcriptOf sep G)
-      CertiFri.P3.ChallengerState.rejectionFuel s with
+  cases Cryptix.CertiFRI.P3.ChallengerState.sampleBaseWith (transcriptOf sep G)
+      Cryptix.CertiFRI.P3.ChallengerState.rejectionFuel s with
   | none => rfl
   | some p =>
     dsimp only
     rw [run_bind, run_sampleBaseWithM]
-    cases CertiFri.P3.ChallengerState.sampleBaseWith (transcriptOf sep G)
-        CertiFri.P3.ChallengerState.rejectionFuel p.2 with
+    cases Cryptix.CertiFRI.P3.ChallengerState.sampleBaseWith (transcriptOf sep G)
+        Cryptix.CertiFRI.P3.ChallengerState.rejectionFuel p.2 with
     | none => rfl
     | some q =>
       dsimp only
       rw [run_bind, run_sampleBaseWithM]
-      cases CertiFri.P3.ChallengerState.sampleBaseWith (transcriptOf sep G)
-          CertiFri.P3.ChallengerState.rejectionFuel q.2 <;> rfl
+      cases Cryptix.CertiFRI.P3.ChallengerState.sampleBaseWith (transcriptOf sep G)
+          Cryptix.CertiFRI.P3.ChallengerState.rejectionFuel q.2 <;> rfl
 
 /-- `FixedCheckM.sampleExtM` computes `(challengerOf sep G).sampleExt`. -/
-theorem run_sampleExtM (sep : DomainSep) (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState) :
+theorem run_sampleExtM (sep : DomainSep) (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState) :
     (sampleExtM sep s).run G = (challengerOf sep G).sampleExt s := by
   unfold sampleExtM
   rw [run_bind, run_sampleExt3M, run_pure]
-  show _ = CertiFri.P3.ChallengerState.sampleExt3 (transcriptOf sep G) s
-  unfold CertiFri.P3.ChallengerState.sampleExt3
-  cases CertiFri.P3.ChallengerState.sampleExt3? (transcriptOf sep G) s <;> rfl
+  show _ = Cryptix.CertiFRI.P3.ChallengerState.sampleExt3 (transcriptOf sep G) s
+  unfold Cryptix.CertiFRI.P3.ChallengerState.sampleExt3
+  cases Cryptix.CertiFRI.P3.ChallengerState.sampleExt3? (transcriptOf sep G) s <;> rfl
 
 /-- `FixedCheckM.sampleBitsM` computes `(challengerOf sep G).sampleBits`. -/
-theorem run_sampleBitsM (sep : DomainSep) (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState)
+theorem run_sampleBitsM (sep : DomainSep) (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState)
     (bits : Nat) :
     (sampleBitsM sep s bits).run G = (challengerOf sep G).sampleBits s bits := by
   unfold sampleBitsM
@@ -232,7 +232,7 @@ theorem run_sampleBitsM (sep : DomainSep) (G : ByteOracleFn) (s : CertiFri.P3.Ch
   rfl
 
 /-- `FixedCheckM.checkWitnessM` computes `(challengerOf sep G).checkWitness`. -/
-theorem run_checkWitnessM (sep : DomainSep) (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState)
+theorem run_checkWitnessM (sep : DomainSep) (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState)
     (bits : Nat) (w : Goldilocks) :
     (checkWitnessM sep s bits w).run G = (challengerOf sep G).checkWitness s bits w := by
   unfold checkWitnessM Challenger.checkWitness
@@ -248,7 +248,7 @@ theorem run_checkWitnessM (sep : DomainSep) (G : ByteOracleFn) (s : CertiFri.P3.
 
 /-- `FixedCheckM.sampleIndicesM` computes `(challengerOf sep G).sampleIndices`. -/
 theorem run_sampleIndicesM (sep : DomainSep) (G : ByteOracleFn) (bits : Nat) :
-    ∀ (count : Nat) (s : CertiFri.P3.ChallengerState),
+    ∀ (count : Nat) (s : Cryptix.CertiFRI.P3.ChallengerState),
       (sampleIndicesM sep bits count s).run G = (challengerOf sep G).sampleIndices bits count s
   | 0, _ => rfl
   | count + 1, s => by
@@ -259,7 +259,7 @@ theorem run_sampleIndicesM (sep : DomainSep) (G : ByteOracleFn) (bits : Nat) :
 
 /-- `FixedCheckM.sampleExtManyM` computes `Fri.sampleExtMany`. -/
 theorem run_sampleExtManyM (sep : DomainSep) (G : ByteOracleFn) :
-    ∀ (k : Nat) (s : CertiFri.P3.ChallengerState),
+    ∀ (k : Nat) (s : Cryptix.CertiFRI.P3.ChallengerState),
       (sampleExtManyM sep k s).run G = Fri.sampleExtMany (challengerOf sep G) k s
   | 0, _ => rfl
   | k + 1, s => by
@@ -271,7 +271,7 @@ theorem run_sampleExtManyM (sep : DomainSep) (G : ByteOracleFn) :
 /-- `FixedCheckM.commitPhaseM` computes `Fri.commitPhase`. -/
 theorem run_commitPhaseM (sep : DomainSep) (G : ByteOracleFn) (bits : Nat)
     (commits : Array Digest) (wits : Array Goldilocks) :
-    ∀ (rounds : Nat) (s : CertiFri.P3.ChallengerState),
+    ∀ (rounds : Nat) (s : Cryptix.CertiFRI.P3.ChallengerState),
       (commitPhaseM sep bits commits wits rounds s).run G =
         Fri.commitPhase (challengerOf sep G) bits commits wits rounds s
   | 0, _ => rfl
@@ -285,7 +285,7 @@ theorem run_commitPhaseM (sep : DomainSep) (G : ByteOracleFn) (bits : Nat)
 
 /-- `FixedCheckM.tensorScheduleSampleM` computes `TensorSchedule.sample`. -/
 theorem run_tensorScheduleSampleM (sep : DomainSep) (G : ByteOracleFn)
-    (s : CertiFri.P3.ChallengerState) (mw mo : Nat) :
+    (s : Cryptix.CertiFRI.P3.ChallengerState) (mw mo : Nat) :
     (tensorScheduleSampleM sep s mw mo).run G =
       TensorSchedule.sample (challengerOf sep G) s mw mo := by
   unfold tensorScheduleSampleM TensorSchedule.sample
@@ -296,9 +296,9 @@ theorem run_tensorScheduleSampleM (sep : DomainSep) (G : ByteOracleFn)
 /-- `FixedCheckM.tailAfterScheduleM` computes `ByteQueries.tailAfterSchedule`. -/
 theorem run_tailAfterScheduleM {InputProof CommitProof : Type} (sep : DomainSep) (G : ByteOracleFn)
     (params : FriParams) (shape : ClaimShape)
-    (proof : CertiFri.FriProof Goldilocks GoldilocksExt3 Digest InputProof CommitProof)
+    (proof : Cryptix.CertiFRI.FriProof Goldilocks GoldilocksExt3 Digest InputProof CommitProof)
     (rounds : Nat) (finalMsg : List (Observation Goldilocks GoldilocksExt3 Digest))
-    (sched : TensorSchedule GoldilocksExt3 × CertiFri.P3.ChallengerState) :
+    (sched : TensorSchedule GoldilocksExt3 × Cryptix.CertiFRI.P3.ChallengerState) :
     (tailAfterScheduleM sep params shape proof rounds finalMsg sched).run G =
       tailAfterSchedule (challengerOf sep G) params shape proof rounds finalMsg sched := by
   unfold tailAfterScheduleM tailAfterSchedule
@@ -309,8 +309,8 @@ theorem run_tailAfterScheduleM {InputProof CommitProof : Type} (sep : DomainSep)
 
 /-- `FixedCheckM.transcriptTailTensorM` computes `Fri.transcriptTailTensor`. -/
 theorem run_transcriptTailTensorM {InputProof CommitProof : Type} (sep : DomainSep)
-    (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState) (params : FriParams) (shape : ClaimShape)
-    (proof : CertiFri.FriProof Goldilocks GoldilocksExt3 Digest InputProof CommitProof) :
+    (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState) (params : FriParams) (shape : ClaimShape)
+    (proof : Cryptix.CertiFRI.FriProof Goldilocks GoldilocksExt3 Digest InputProof CommitProof) :
     (transcriptTailTensorM sep s params shape proof).run G =
       transcriptTailTensor (challengerOf sep G) s params shape proof := by
   unfold transcriptTailTensorM
@@ -319,9 +319,9 @@ theorem run_transcriptTailTensorM {InputProof CommitProof : Type} (sep : DomainS
 
 /-- `FixedCheckM.transcriptTailTensorMultiM` computes `Fri.transcriptTailTensorMulti`. -/
 theorem run_transcriptTailTensorMultiM {InputProof CommitProof : Type} (sep : DomainSep)
-    (G : ByteOracleFn) (s : CertiFri.P3.ChallengerState) (params : FriParams) (shape : ClaimShape)
+    (G : ByteOracleFn) (s : Cryptix.CertiFRI.P3.ChallengerState) (params : FriParams) (shape : ClaimShape)
     (arities : List Nat)
-    (proof : CertiFri.FriProof Goldilocks GoldilocksExt3 Digest InputProof CommitProof) :
+    (proof : Cryptix.CertiFRI.FriProof Goldilocks GoldilocksExt3 Digest InputProof CommitProof) :
     (transcriptTailTensorMultiM sep s params shape arities proof).run G =
       transcriptTailTensorMulti (challengerOf sep G) s params shape arities proof := by
   unfold transcriptTailTensorMultiM
@@ -330,7 +330,7 @@ theorem run_transcriptTailTensorMultiM {InputProof CommitProof : Type} (sep : Do
 
 /-- `FixedCheckM.mainChallengesM` computes `Stark.mainChallenges`. -/
 theorem run_mainChallengesM (sep : DomainSep) (G : ByteOracleFn)
-    (s : CertiFri.P3.ChallengerState) (proof : CertiFri.P3.Wire.ShardProof) :
+    (s : Cryptix.CertiFRI.P3.ChallengerState) (proof : Cryptix.CertiFRI.P3.Wire.ShardProof) :
     (mainChallengesM sep s proof).run G = mainChallenges (challengerOf sep G) s proof := by
   unfold mainChallengesM mainChallenges
   rw [run_bind, run_sampleExtM]
@@ -340,7 +340,7 @@ theorem run_mainChallengesM (sep : DomainSep) (G : ByteOracleFn)
 
 /-- `FixedCheckM.lookupChallengesM` computes `Stark.lookupChallenges`. -/
 theorem run_lookupChallengesM (sep : DomainSep) (G : ByteOracleFn)
-    (s : CertiFri.P3.ChallengerState) :
+    (s : Cryptix.CertiFRI.P3.ChallengerState) :
     (lookupChallengesM sep s).run G = lookupChallenges (challengerOf sep G) s := by
   unfold lookupChallengesM lookupChallenges
   rw [run_bind, run_sampleExtM]
@@ -353,7 +353,7 @@ theorem run_lookupChallengesM (sep : DomainSep) (G : ByteOracleFn)
 /-- Under `ChallengerRel st s` and acceptance with fuel `k ≤ fuel`, `chSampleGlFuelGWithLog` records
 the exact query list of `FixedCheckM.sampleBaseWithM .v6Batch fuel s`. -/
 theorem runQueries_sampleBaseWithM_eq_chSampleGlFuelGWithLog (G : ByteOracleFn) :
-    ∀ (k fuel : Nat) {st : CompressWrapPure.ChallengerState} {s : CertiFri.P3.ChallengerState},
+    ∀ (k fuel : Nat) {st : CompressWrapPure.ChallengerState} {s : Cryptix.CertiFRI.P3.ChallengerState},
       k ≤ fuel → ChallengerRel st s → (chSampleGlFuelG G k st).ok = 1 →
       runQueries G (sampleBaseWithM .v6Batch fuel s) =
         (chSampleGlFuelGWithLog G k st).2.map Prod.fst
@@ -363,7 +363,7 @@ theorem runQueries_sampleBaseWithM_eq_chSampleGlFuelGWithLog (G : ByteOracleFn) 
     obtain ⟨hvW, hwEq, hrel'⟩ := chSample8G_eq_sampleWord G hrel
     have hlt64 : u64BytesToNat (chSample8G G st).word < 2 ^ 64 := u64BytesToNat_lt _ hvW
     have hp3_toNat :
-        (CertiFri.P3.ChallengerState.sampleWord (transcriptOf .v6Batch G) s).1.toNat =
+        (Cryptix.CertiFRI.P3.ChallengerState.sampleWord (transcriptOf .v6Batch G) s).1.toNat =
           u64BytesToNat (chSample8G G st).word := by
       rw [← hwEq, UInt64.toNat_ofNat', Nat.mod_eq_of_lt hlt64]
     have hval := (chSample8GWithLog_tracks st).val_eq G
@@ -374,14 +374,14 @@ theorem runQueries_sampleBaseWithM_eq_chSampleGlFuelGWithLog (G : ByteOracleFn) 
       run_sampleWordM, map_fst_logBind, hval, hq8]
     congr 1
     by_cases hltP : glLtPBytes (chSample8G G st).word = 1
-    · have hltU64 : (CertiFri.P3.ChallengerState.sampleWord (transcriptOf .v6Batch G) s).1 <
+    · have hltU64 : (Cryptix.CertiFRI.P3.ChallengerState.sampleWord (transcriptOf .v6Batch G) s).1 <
           (18446744069414584321 : UInt64) := by
         rw [UInt64.lt_iff_toNat_lt, hp3_toNat]
         exact (glLtPBytes_eq_one_iff hvW).mp hltP
       simp only [hltP, beq_self_eq_true, ↓reduceIte, map_fst_logPure, Goldilocks.ofCanonical?,
         hltU64, ↓reduceDIte, runQueries_pure]
     · have hbf : (glLtPBytes (chSample8G G st).word == 1) = false := beq_false_of_ne hltP
-      have hgeU64 : ¬ (CertiFri.P3.ChallengerState.sampleWord (transcriptOf .v6Batch G) s).1 <
+      have hgeU64 : ¬ (Cryptix.CertiFRI.P3.ChallengerState.sampleWord (transcriptOf .v6Batch G) s).1 <
           (18446744069414584321 : UInt64) := by
         rw [UInt64.lt_iff_toNat_lt, hp3_toNat]
         exact fun h => hltP ((glLtPBytes_eq_one_iff hvW).mpr h)
@@ -392,16 +392,16 @@ theorem runQueries_sampleBaseWithM_eq_chSampleGlFuelGWithLog (G : ByteOracleFn) 
 /-- `chSampleGlGWithLog` records the exact query list of
 `sampleBaseWithM .v6Batch ChallengerState.rejectionFuel s`. -/
 theorem runQueries_sampleBaseM_eq_chSampleGlGWithLog (G : ByteOracleFn)
-    {st : CompressWrapPure.ChallengerState} {s : CertiFri.P3.ChallengerState}
+    {st : CompressWrapPure.ChallengerState} {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hrel : ChallengerRel st s) (hok : (chSampleGlG G st).ok = 1) :
-    runQueries G (sampleBaseWithM .v6Batch CertiFri.P3.ChallengerState.rejectionFuel s) =
+    runQueries G (sampleBaseWithM .v6Batch Cryptix.CertiFRI.P3.ChallengerState.rejectionFuel s) =
       (chSampleGlGWithLog G st).2.map Prod.fst :=
   runQueries_sampleBaseWithM_eq_chSampleGlFuelGWithLog G 64
-    CertiFri.P3.ChallengerState.rejectionFuel (by decide) hrel hok
+    Cryptix.CertiFRI.P3.ChallengerState.rejectionFuel (by decide) hrel hok
 
 /-- `chSampleExtGWithLog` records the exact query list of `FixedCheckM.sampleExt3M .v6Batch s`. -/
 theorem runQueries_sampleExt3M_eq_chSampleExtGWithLog (G : ByteOracleFn)
-    {st : CompressWrapPure.ChallengerState} {s : CertiFri.P3.ChallengerState}
+    {st : CompressWrapPure.ChallengerState} {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hrel : ChallengerRel st s) (hok : (chSampleExtG G st).ok = 1) :
     runQueries G (sampleExt3M .v6Batch s) = (chSampleExtGWithLog G st).2.map Prod.fst := by
   unfold sampleExt3M chSampleExtGWithLog
@@ -415,8 +415,8 @@ theorem runQueries_sampleExt3M_eq_chSampleExtGWithLog (G : ByteOracleFn)
   obtain ⟨a0, s1, hs1, -, -, -, -, hrel1⟩ := chSampleGlG_eq_sampleBaseStrict G hrel o0
   rw [runQueries_sampleBaseM_eq_chSampleGlGWithLog G hrel o0]
   congr 1
-  rw [show CertiFri.P3.ChallengerState.sampleBaseWith (transcriptOf .v6Batch G)
-      CertiFri.P3.ChallengerState.rejectionFuel s = some (a0, s1) from hs1]
+  rw [show Cryptix.CertiFRI.P3.ChallengerState.sampleBaseWith (transcriptOf .v6Batch G)
+      Cryptix.CertiFRI.P3.ChallengerState.rejectionFuel s = some (a0, s1) from hs1]
   dsimp only
   set st1 := (chSampleGlG G st).state
   rw [runQueries_bind, run_sampleBaseWithM, map_fst_logBind,
@@ -428,22 +428,22 @@ theorem runQueries_sampleExt3M_eq_chSampleExtGWithLog (G : ByteOracleFn)
   obtain ⟨a1, s2, hs2, -, -, -, -, hrel2⟩ := chSampleGlG_eq_sampleBaseStrict G hrel1 o1
   rw [runQueries_sampleBaseM_eq_chSampleGlGWithLog G hrel1 o1]
   congr 1
-  rw [show CertiFri.P3.ChallengerState.sampleBaseWith (transcriptOf .v6Batch G)
-      CertiFri.P3.ChallengerState.rejectionFuel s1 = some (a1, s2) from hs2]
+  rw [show Cryptix.CertiFRI.P3.ChallengerState.sampleBaseWith (transcriptOf .v6Batch G)
+      Cryptix.CertiFRI.P3.ChallengerState.rejectionFuel s1 = some (a1, s2) from hs2]
   dsimp only
   set st2 := (chSampleGlG G st1).state
   have o2 : (chSampleGlG G st2).ok = 1 :=
     (chSampleGlG_ok01 G st2).resolve_left fun h => by simp [h] at hok
   obtain ⟨a2, s3, hs3, -, -, -, -, -⟩ := chSampleGlG_eq_sampleBaseStrict G hrel2 o2
   rw [runQueries_bind, run_sampleBaseWithM,
-    show CertiFri.P3.ChallengerState.sampleBaseWith (transcriptOf .v6Batch G)
-      CertiFri.P3.ChallengerState.rejectionFuel s2 = some (a2, s3) from hs3,
+    show Cryptix.CertiFRI.P3.ChallengerState.sampleBaseWith (transcriptOf .v6Batch G)
+      Cryptix.CertiFRI.P3.ChallengerState.rejectionFuel s2 = some (a2, s3) from hs3,
     runQueries_pure, List.append_nil, map_fst_logMap]
   exact runQueries_sampleBaseM_eq_chSampleGlGWithLog G hrel2 o2
 
 /-- `chSampleExtGWithLog` records the exact query list of `FixedCheckM.sampleExtM .v6Batch s`. -/
 theorem runQueries_sampleExtM_eq_chSampleExtGWithLog (G : ByteOracleFn)
-    {st : CompressWrapPure.ChallengerState} {s : CertiFri.P3.ChallengerState}
+    {st : CompressWrapPure.ChallengerState} {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hrel : ChallengerRel st s) (hok : (chSampleExtG G st).ok = 1) :
     runQueries G (sampleExtM .v6Batch s) = (chSampleExtGWithLog G st).2.map Prod.fst := by
   simp only [sampleExtM, runQueries_bind, runQueries_pure, List.append_nil]
@@ -451,7 +451,7 @@ theorem runQueries_sampleExtM_eq_chSampleExtGWithLog (G : ByteOracleFn)
 
 /-- `chSampleBitsGWithLog` records the exact query list of `FixedCheckM.sampleBitsM .v6Batch s`. -/
 theorem runQueries_sampleBitsM_eq_chSampleBitsGWithLog (G : ByteOracleFn)
-    {st : CompressWrapPure.ChallengerState} {s : CertiFri.P3.ChallengerState}
+    {st : CompressWrapPure.ChallengerState} {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hrel : ChallengerRel st s) (bits : Nat) :
     runQueries G (sampleBitsM .v6Batch s bits) = (chSampleBitsGWithLog G st bits).2.map Prod.fst := by
   simp only [sampleBitsM, chSampleBitsGWithLog, runQueries_bind, runQueries_pure, List.append_nil,
@@ -461,7 +461,7 @@ theorem runQueries_sampleBitsM_eq_chSampleBitsGWithLog (G : ByteOracleFn)
 /-- `pcsCheckWitnessGWithLog` records the exact query list of
 `FixedCheckM.checkWitnessM .v6Batch s bits g`. -/
 theorem runQueries_checkWitnessM_eq_pcsCheckWitnessGWithLog (G : ByteOracleFn) {input : ByteList}
-    {s : CertiFri.P3.ChallengerState}
+    {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hrel : ChallengerRel { input := input, output := .nil } s) (bits : Nat)
     {w : U64Bytes} {g : Goldilocks} (hw : U64Rel w g) (hv : ValidU64Bytes w)
     (hsz : s.input.size + 8 ≤ 1024 * 2 ^ 64)
@@ -495,7 +495,7 @@ theorem runQueries_checkWitnessM_eq_pcsCheckWitnessGWithLog (G : ByteOracleFn) {
 /-- `sampleExtNGWithLog` records the exact query list of
 `FixedCheckM.sampleExtManyM .v6Batch k s`. -/
 theorem runQueries_sampleExtManyM_eq_sampleExtNGWithLog (G : ByteOracleFn) :
-    ∀ (k : Nat) {st : CompressWrapPure.ChallengerState} {s : CertiFri.P3.ChallengerState},
+    ∀ (k : Nat) {st : CompressWrapPure.ChallengerState} {s : Cryptix.CertiFRI.P3.ChallengerState},
       ChallengerRel st s → (sampleExtNG G st k).ok = 1 →
       runQueries G (sampleExtManyM .v6Batch k s) =
         (sampleExtNGWithLog G st k).2.map Prod.fst
@@ -520,7 +520,7 @@ theorem runQueries_sampleExtManyM_eq_sampleExtNGWithLog (G : ByteOracleFn) :
 `FixedCheckM.sampleIndicesM .v6Batch L n s` for `L ≤ 32`. -/
 theorem runQueries_sampleIndicesM_eq_sampleQueryIndicesGWithLog (G : ByteOracleFn) (L : Nat)
     (hL : L ≤ 32) :
-    ∀ (n : Nat) {st : CompressWrapPure.ChallengerState} {s : CertiFri.P3.ChallengerState},
+    ∀ (n : Nat) {st : CompressWrapPure.ChallengerState} {s : Cryptix.CertiFRI.P3.ChallengerState},
       ChallengerRel st s →
       runQueries G (sampleIndicesM .v6Batch L n s) =
         (sampleQueryIndicesGWithLog G st n L).2.map Prod.fst
@@ -536,8 +536,8 @@ theorem runQueries_sampleIndicesM_eq_sampleQueryIndicesGWithLog (G : ByteOracleF
 /-- List-recursive sequential `OracleComp` implementing `EntryBuffers.commitPhaseLG`, matching the
 round order of `pcsBetasGWithLog`. -/
 def commitPhaseLM (sep : DomainSep) (bits : Nat) :
-    List Digest → List Goldilocks → CertiFri.P3.ChallengerState →
-      OracleComp ByteAns (List GoldilocksExt3 × Bool × CertiFri.P3.ChallengerState)
+    List Digest → List Goldilocks → Cryptix.CertiFRI.P3.ChallengerState →
+      OracleComp ByteAns (List GoldilocksExt3 × Bool × Cryptix.CertiFRI.P3.ChallengerState)
   | c :: cs, w :: ws, s =>
     (checkWitnessM sep (s.observe3 (.digest c)) bits w).bind fun pow =>
       (sampleExtM sep pow.2).bind fun beta =>
@@ -546,7 +546,7 @@ def commitPhaseLM (sep : DomainSep) (bits : Nat) :
   | _, _, s => .pure ([], true, s)
 
 private theorem run_commitPhaseLM (G : ByteOracleFn) (bits : Nat) :
-    ∀ (cs : List Digest) (ws : List Goldilocks) (s : CertiFri.P3.ChallengerState),
+    ∀ (cs : List Digest) (ws : List Goldilocks) (s : Cryptix.CertiFRI.P3.ChallengerState),
       (commitPhaseLM .v6Batch bits cs ws s).run G =
         WireBridgeG.EntryBuffers.commitPhaseLG G bits cs ws s
   | c :: cs, w :: ws, s => by
@@ -560,7 +560,7 @@ private theorem run_commitPhaseLM (G : ByteOracleFn) (bits : Nat) :
 
 private theorem runQueries_commitPhaseLM_snoc (G : ByteOracleFn) (bits : Nat) (c : Digest)
     (w : Goldilocks) :
-    ∀ (cs : List Digest) (ws : List Goldilocks) (s : CertiFri.P3.ChallengerState),
+    ∀ (cs : List Digest) (ws : List Goldilocks) (s : Cryptix.CertiFRI.P3.ChallengerState),
       cs.length = ws.length →
       let prev := WireBridgeG.EntryBuffers.commitPhaseLG G bits cs ws s
       let pow := (challengerOf .v6Batch G).checkWitness
@@ -582,7 +582,7 @@ private theorem runQueries_commitPhaseLM_snoc (G : ByteOracleFn) (bits : Nat) (c
 
 private theorem runQueries_commitPhaseM_eq_commitPhaseLM (G : ByteOracleFn) (bits : Nat)
     (commits : Array Digest) (wits : Array Goldilocks) :
-    ∀ (n : Nat) (s : CertiFri.P3.ChallengerState), n ≤ commits.size → n ≤ wits.size →
+    ∀ (n : Nat) (s : Cryptix.CertiFRI.P3.ChallengerState), n ≤ commits.size → n ≤ wits.size →
       runQueries G (commitPhaseM .v6Batch bits commits wits n s) =
         runQueries G (commitPhaseLM .v6Batch bits (commits.toList.take n) (wits.toList.take n) s)
   | 0, _, _, _ => by simp [commitPhaseM, commitPhaseLM]
@@ -607,7 +607,7 @@ private theorem runQueries_commitPhaseM_eq_commitPhaseLM (G : ByteOracleFn) (bit
 private theorem runQueries_commitPhaseLM_eq_pcsBetasGWithLog (G : ByteOracleFn) (bits : Nat)
     (hbits : bits ≤ 32) :
     ∀ (comms : MerkleCapList) (ws : U64List) (cs : List Digest) (gs : List Goldilocks)
-      (input o : ByteList) (s : CertiFri.P3.ChallengerState),
+      (input o : ByteList) (s : Cryptix.CertiFRI.P3.ChallengerState),
       ChallengerRel { input := input, output := o } s →
       LRel CapRel (merkleCapListToList comms) cs →
       LRel U64Rel (u64ListToList ws) gs →
@@ -681,7 +681,7 @@ private theorem runQueries_commitPhaseLM_eq_pcsBetasGWithLog (G : ByteOracleFn) 
 `FixedCheckM.commitPhaseM .v6Batch bits commits wits rounds s`. -/
 theorem runQueries_commitPhaseM_eq_pcsBetasGWithLog (G : ByteOracleFn) {bits rounds : Nat}
     (hbits : bits ≤ 32) {comms : MerkleCapList} {ws : U64List} {commits : Array Digest}
-    {wits : Array Goldilocks} {input o : ByteList} {s : CertiFri.P3.ChallengerState}
+    {wits : Array Goldilocks} {input o : ByteList} {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hrel : ChallengerRel { input := input, output := o } s)
     (hc : LRel CapRel (merkleCapListToList comms) commits.toList)
     (hw : LRel U64Rel (u64ListToList ws) wits.toList)
@@ -702,7 +702,7 @@ theorem runQueries_commitPhaseM_eq_pcsBetasGWithLog (G : ByteOracleFn) {bits rou
     wits.toList input o s hrel hc hw hv hsz hok
 
 private theorem preambleInput_rel_aux (G : ByteOracleFn) {k : Key}
-    {sys : CertiFri.Stark.System Goldilocks Digest} {m : SysKey}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {m : SysKey}
     {pre : BatchPreamble Goldilocks Digest} {hs : ShardHeaderList} {ms : BatchMessageList}
     (hkey : ∀ L, v6SeedTagOnto (u64ListOnto m.transcriptLimbs (ofUInt8List L)) =
       ofUInt8List ((v6BatchInit k).input.data.toList ++ (obs3ListBytes (shapeMessage sys :
@@ -737,11 +737,11 @@ private theorem preambleInput_rel_aux (G : ByteOracleFn) {k : Key}
   rw [show (ByteList.nil) = ofUInt8List [] from rfl, onto_preamble hh hm hb, hfix, hkey]
   apply congrArg ofUInt8List
   rw [hs0]
-  simp only [CertiFri.P3.ChallengerState.observeBytes, ByteArray.data_append, Array.toList_append,
+  simp only [Cryptix.CertiFRI.P3.ChallengerState.observeBytes, ByteArray.data_append, Array.toList_append,
     batchFirstMessage_eq, obs3ListBytes_append, List.append_nil, List.append_assoc]
 
 private theorem runQueries_lookupTail_aux (G : ByteOracleFn) {z0 : ExtGl}
-    {st : CompressWrapPure.ChallengerState} {S : CertiFri.P3.ChallengerState}
+    {st : CompressWrapPure.ChallengerState} {S : Cryptix.CertiFRI.P3.ChallengerState}
     (hrel : ChallengerRel st S) (hP : st.output = .nil ∨ byteListLen st.input = 32)
     (hok : (WireBridgeG.lookupTailG G z0 st).ok = 1) :
     let sl := chSampleExtG G st
@@ -784,7 +784,7 @@ private theorem runQueries_lookupTail_aux (G : ByteOracleFn) {z0 : ExtGl}
 /-- `pinnedFiatShamirGWithLog` records the exact query list of the pinned batch transcript
 (`sampleExtM` for `z₀` followed by `lookupChallengesM` for `β, γ`). -/
 theorem runQueries_pinnedFiatShamir_eq_pinnedFiatShamirGWithLog (G : ByteOracleFn) {k : Key}
-    {sys : CertiFri.Stark.System Goldilocks Digest} {m : SysKey}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {m : SysKey}
     {pre : BatchPreamble Goldilocks Digest} {pinned : Array (Array (Array GoldilocksExt3))}
     {hs : ShardHeaderList} {ms : BatchMessageList} {pins : OpenedRound}
     (hkey : ∀ L, v6SeedTagOnto (u64ListOnto m.transcriptLimbs (ofUInt8List L)) =
@@ -803,8 +803,8 @@ theorem runQueries_pinnedFiatShamir_eq_pinnedFiatShamirGWithLog (G : ByteOracleF
         ((challengerOf .v6Batch G).observeAll (v6BatchInit k) (batchFirstMessage sys pre))).2
       (pinnedMessage pinned)).input.size ≤ 1024 * 2 ^ 64)
     (hok : (pinnedFiatShamirG G m.transcriptLimbs (optCommitCap m.prepCommit) hs ms pins).ok = 1) :
-    let s0 := (batchFirstMessage sys pre).foldl CertiFri.P3.ChallengerState.observe3 (v6BatchInit k)
-    let s1 := (pinnedMessage pinned).foldl CertiFri.P3.ChallengerState.observe3
+    let s0 := (batchFirstMessage sys pre).foldl Cryptix.CertiFRI.P3.ChallengerState.observe3 (v6BatchInit k)
+    let s1 := (pinnedMessage pinned).foldl Cryptix.CertiFRI.P3.ChallengerState.observe3
       ((challengerOf .v6Batch G).sampleExt s0).2
     runQueries G (sampleExtM .v6Batch s0) ++ runQueries G (lookupChallengesM .v6Batch s1) =
       (pinnedFiatShamirGWithLog G m.transcriptLimbs (optCommitCap m.prepCommit) hs ms pins).2.map
@@ -856,7 +856,7 @@ theorem runQueries_pinnedFiatShamir_eq_pinnedFiatShamirGWithLog (G : ByteOracleF
 /-- Byte-level wrapper for `runQueries_pinnedFiatShamir_eq_pinnedFiatShamirGWithLog`, matching
 `WireBridgeG.pinnedFiatShamirG_of_bytes`. -/
 theorem runQueries_pinnedFiatShamir_eq_pinnedFiatShamirGWithLog_of_bytes (G : ByteOracleFn)
-    (b p : ByteArray) {k : Key} {sys : CertiFri.Stark.System Goldilocks Digest} {pb : PinnedBatch}
+    (b p : ByteArray) {k : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {pb : PinnedBatch}
     (hk : decodeKey b = some k) (hs : k.toPinnedSystem = some sys)
     (h : (readSystem (ofBytes b.data.toList)).ok = 1)
     (hp : (readBatchProof 1 (ofBytes p.data.toList)).ok = 1)
@@ -874,8 +874,8 @@ theorem runQueries_pinnedFiatShamir_eq_pinnedFiatShamirGWithLog_of_bytes (G : By
       (readBatchProof 1 (ofBytes p.data.toList)).val.messages
       (readBatchProof 1 (ofBytes p.data.toList)).val.pinned).ok = 1) :
     let s0 := (batchFirstMessage sys pb.batch.preamble).foldl
-      CertiFri.P3.ChallengerState.observe3 (v6BatchInit k)
-    let s1 := (pinnedMessage pb.pinned).foldl CertiFri.P3.ChallengerState.observe3
+      Cryptix.CertiFRI.P3.ChallengerState.observe3 (v6BatchInit k)
+    let s1 := (pinnedMessage pb.pinned).foldl Cryptix.CertiFRI.P3.ChallengerState.observe3
       ((challengerOf .v6Batch G).sampleExt s0).2
     runQueries G (sampleExtM .v6Batch s0) ++ runQueries G (lookupChallengesM .v6Batch s1) =
       (pinnedFiatShamirGWithLog G (readSystem (ofBytes b.data.toList)).val.transcriptLimbs
@@ -900,7 +900,7 @@ theorem runQueries_pinnedFiatShamir_eq_pinnedFiatShamirGWithLog_of_bytes (G : By
 /-- `batchFiatShamirGWithLog` records the exact query list of `lookupChallengesM` for an unpinned
 batch transcript. -/
 theorem runQueries_batchFiatShamir_eq_batchFiatShamirGWithLog (G : ByteOracleFn) {k : Key}
-    {sys : CertiFri.Stark.System Goldilocks Digest} {m : SysKey}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {m : SysKey}
     {pre : BatchPreamble Goldilocks Digest} {hs : ShardHeaderList} {ms : BatchMessageList}
     (hkey : ∀ L, v6SeedTagOnto (u64ListOnto m.transcriptLimbs (ofUInt8List L)) =
       ofUInt8List ((v6BatchInit k).input.data.toList ++ (obs3ListBytes (shapeMessage sys :
@@ -914,7 +914,7 @@ theorem runQueries_batchFiatShamir_eq_batchFiatShamirGWithLog (G : ByteOracleFn)
     (hsz0 : ((challengerOf .v6Batch G).observeAll (v6BatchInit k)
       (batchFirstMessage sys pre)).input.size ≤ 1024 * 2 ^ 64)
     (hok : (batchFiatShamirG G m.transcriptLimbs (optCommitCap m.prepCommit) hs ms).ok = 1) :
-    let s0 := (batchFirstMessage sys pre).foldl CertiFri.P3.ChallengerState.observe3 (v6BatchInit k)
+    let s0 := (batchFirstMessage sys pre).foldl Cryptix.CertiFRI.P3.ChallengerState.observe3 (v6BatchInit k)
     runQueries G (lookupChallengesM .v6Batch s0) =
       (batchFiatShamirGWithLog G m.transcriptLimbs (optCommitCap m.prepCommit) hs ms).2.map
         Prod.fst := by
@@ -953,7 +953,7 @@ theorem batchChallengesGWithLog_eq_pinnedFiatShamirGWithLog (G : ByteOracleFn) {
 
 /-- `batchChallengesGWithLog` records the exact query list of the pinned batch transcript. -/
 theorem runQueries_pinnedBatch_eq_batchChallengesGWithLog (G : ByteOracleFn) {k : Key}
-    {sys : CertiFri.Stark.System Goldilocks Digest} {m : SysKey}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {m : SysKey}
     {pre : BatchPreamble Goldilocks Digest} {pinned : Array (Array (Array GoldilocksExt3))}
     {hs : ShardHeaderList} {ms : BatchMessageList} {pins : OpenedRound}
     (hpin : m.params.pinning = 1)
@@ -973,8 +973,8 @@ theorem runQueries_pinnedBatch_eq_batchChallengesGWithLog (G : ByteOracleFn) {k 
         ((challengerOf .v6Batch G).observeAll (v6BatchInit k) (batchFirstMessage sys pre))).2
       (pinnedMessage pinned)).input.size ≤ 1024 * 2 ^ 64)
     (hok : (batchChallengesG G m hs ms pins).ok = 1) :
-    let s0 := (batchFirstMessage sys pre).foldl CertiFri.P3.ChallengerState.observe3 (v6BatchInit k)
-    let s1 := (pinnedMessage pinned).foldl CertiFri.P3.ChallengerState.observe3
+    let s0 := (batchFirstMessage sys pre).foldl Cryptix.CertiFRI.P3.ChallengerState.observe3 (v6BatchInit k)
+    let s1 := (pinnedMessage pinned).foldl Cryptix.CertiFRI.P3.ChallengerState.observe3
       ((challengerOf .v6Batch G).sampleExt s0).2
     runQueries G (sampleExtM .v6Batch s0) ++ runQueries G (lookupChallengesM .v6Batch s1) =
       (batchChallengesGWithLog G m hs ms pins).2.map Prod.fst := by
@@ -987,9 +987,9 @@ theorem runQueries_pinnedBatch_eq_batchChallengesGWithLog (G : ByteOracleFn) {k 
 /-- `shardFiatShamirGWithLog` records the exact query list of
 `FixedCheckM.mainChallengesM .v6Batch (s.observe3 (observeNat shard)) proof`. -/
 theorem runQueries_mainChallengesM_eq_shardFiatShamirGWithLog (G : ByteOracleFn)
-    {input : ByteList} {s : CertiFri.P3.ChallengerState}
+    {input : ByteList} {s : Cryptix.CertiFRI.P3.ChallengerState}
     (hrel : ChallengerRel { input := input, output := .nil } s)
-    {shard : Nat} (hsh : shard < 2 ^ 32) {proof : CertiFri.P3.Wire.ShardProof}
+    {shard : Nat} (hsh : shard < 2 ^ 32) {proof : Cryptix.CertiFRI.P3.Wire.ShardProof}
     {s2 q : DigestBytesList} {accs : ExtGlList}
     (hs2 : CapRel s2 proof.stage2Commit) (hq : CapRel q proof.quotientCommit)
     (hacc : ExtListRel accs proof.intermediateAccumulators)
@@ -1073,7 +1073,7 @@ theorem runQueries_mainChallengesM_eq_shardFiatShamirGWithLog (G : ByteOracleFn)
 (`transcriptTailTensorMultiM`) against the five transcript-sampling stages of `pcsFriVerifyGWithLog`. -/
 theorem pcsTranscriptMultiG_bridge (G : ByteOracleFn) {a : PcsArgs}
     (hacc : WireBridgeG.EntryBuffers.pcsAcceptsG G a)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {arities : List Nat} {proof : PcsProof}
     (hF : FriRel a.opening proof)
@@ -1097,7 +1097,7 @@ theorem pcsTranscriptMultiG_bridge (G : ByteOracleFn) {a : PcsArgs}
         + 24 * proof.finalPoly.size + 8 * arities.length + 80
           ≤ 1024 * 2 ^ 64) :
     let s1 := ((claimValues claims).toList.map Observation.ext).foldl
-      CertiFri.P3.ChallengerState.observe3 s
+      Cryptix.CertiFRI.P3.ChallengerState.observe3 s
     let ch := transcriptTailTensorMulti (challengerOf .v6Batch G) s1 params (claimShape claims)
       arities proof
     let tCol := (sampleExtNGWithLog G { input := byteListAppend a.postZetaInput a.obs, output := .nil }
@@ -1260,13 +1260,13 @@ theorem pcsTranscriptMultiG_bridge (G : ByteOracleFn) {a : PcsArgs}
               proof.commitPowWitnesses arities.length s2) ++
             (runQueries G (checkWitnessM .v6Batch
               ((finalMessageMulti arities proof.finalPoly).foldl
-                CertiFri.P3.ChallengerState.observe3
+                Cryptix.CertiFRI.P3.ChallengerState.observe3
                 (commitPhase C a.commitPowBits proof.commitPhaseCommits proof.commitPowWitnesses
                   arities.length s2).2.2)
               a.queryPowBits proof.queryPowWitness) ++
               runQueries G (sampleIndicesM .v6Batch a.logGmax a.numQueries
                 (C.checkWitness ((finalMessageMulti arities proof.finalPoly).foldl
-                  CertiFri.P3.ChallengerState.observe3
+                  Cryptix.CertiFRI.P3.ChallengerState.observe3
                   (commitPhase C a.commitPowBits proof.commitPhaseCommits proof.commitPowWitnesses
                     arities.length s2).2.2)
                   a.queryPowBits proof.queryPowWitness).2)))) = _
@@ -1309,7 +1309,7 @@ theorem pcsTranscriptMultiG_bridge (G : ByteOracleFn) {a : PcsArgs}
 the five transcript-sampling stages of `pcsFriVerifyGWithLog`. -/
 theorem runQueries_transcriptTailTensorM_eq (G : ByteOracleFn) {a : PcsArgs}
     (hacc : WireBridgeG.EntryBuffers.pcsAcceptsG G a)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof}
     (hF : FriRel a.opening proof)
@@ -1333,7 +1333,7 @@ theorem runQueries_transcriptTailTensorM_eq (G : ByteOracleFn) {a : PcsArgs}
         + 24 * proof.finalPoly.size + 8 * numRounds params (claimShape claims) + 80
           ≤ 1024 * 2 ^ 64) :
     let s1 := ((claimValues claims).toList.map Observation.ext).foldl
-      CertiFri.P3.ChallengerState.observe3 s
+      Cryptix.CertiFRI.P3.ChallengerState.observe3 s
     let tCol := (sampleExtNGWithLog G { input := byteListAppend a.postZetaInput a.obs, output := .nil }
       (CompressWrapPure.tensorNumChallenges a.maxW)).2.map Prod.fst
     let tOpen := (sampleExtNGWithLog G (WireBridgeG.EntryBuffers.pcsColResG G a).state
@@ -1538,10 +1538,10 @@ private theorem frontierLeavesGWithLog_sub_of_mem (G : ByteOracleFn) (lhs : NatL
 private theorem runQueries_mapM_oc_subset {X : Type*} {Y : X → Type*} {α β : Type*}
     (f : ∀ x, Y x) (g : α → OracleComp Y β) {qs : List X} :
     ∀ (xs : List α), (∀ a ∈ xs, runQueries f (g a) ⊆ qs) →
-      runQueries f (CertiFri.Exec.Stark.mapM_oc g xs) ⊆ qs
+      runQueries f (Cryptix.CertiFRI.Exec.Stark.mapM_oc g xs) ⊆ qs
   | [], _ => List.nil_subset _
   | a :: as, h => by
-    simp only [CertiFri.Exec.Stark.mapM_oc, runQueries_bind, runQueries_pure, List.append_nil]
+    simp only [Cryptix.CertiFRI.Exec.Stark.mapM_oc, runQueries_bind, runQueries_pure, List.append_nil]
     exact List.append_subset.mpr ⟨h a List.mem_cons_self,
       runQueries_mapM_oc_subset f g as fun b hb => h b (List.mem_cons_of_mem a hb)⟩
 
@@ -1649,16 +1649,16 @@ private theorem nodeParentM_covers (G : ByteOracleFn) {tr : OracleTrace} {ds : L
         (Merkle.parent (WireBridgeG.v6HasherOf G) n.index n.digest s))).map
       (merkleQuery .v6Batch id) ⊆ tr.map Prod.fst) :
     (runQueries (merkleAns .v6Batch id G)
-      (CertiFri.Exec.Stark.nodeParentM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1}) ds h n s
+      (Cryptix.CertiFRI.Exec.Stark.nodeParentM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1}) ds h n s
         belowSib)).map (merkleQuery .v6Batch id) ⊆ tr.map Prod.fst := by
-  simp only [CertiFri.Exec.Stark.nodeParentM, runQueries_bind, runQueries_pure, List.append_nil,
+  simp only [Cryptix.CertiFRI.Exec.Stark.nodeParentM, runQueries_bind, runQueries_pure, List.append_nil,
     run_parentM, List.map_append]
   exact List.append_subset.mpr ⟨hpar, hinj⟩
 
 private theorem ascendM_single_eq (ds : List Dimensions) (h : Nat) (n : PNode) (s : Digest)
     (sup : List Digest) :
-    CertiFri.Exec.Stark.ascendM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1}) ds h [n] (s :: sup) =
-      (CertiFri.Exec.Stark.nodeParentM ds h n s []).bind fun p => .pure (some ([p], sup)) := rfl
+    Cryptix.CertiFRI.Exec.Stark.ascendM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1}) ds h [n] (s :: sup) =
+      (Cryptix.CertiFRI.Exec.Stark.nodeParentM ds h n s []).bind fun p => .pure (some ([p], sup)) := rfl
 
 /-- One-level simulation and query coverage of `Exec.Stark.ascendM` (plus `BelowLoggedG` for all
 accumulated paths) by `frontierLevelFuelGWithLog`. -/
@@ -1684,7 +1684,7 @@ private theorem ascendG_covers (G : ByteOracleFn) (tr : OracleTrace) (lhs : NatL
         (∀ n ∈ N', ∀ e ∈ n.below, BelowLoggedG G tr ds idxs opened top h n e) ∧
         (∀ n ∈ N, ∀ e ∈ n.below, ∃ n' ∈ N', ∃ e' ∈ n'.below, e'.1 = e.1) ∧
         (runQueries (merkleAns .v6Batch id G)
-          (CertiFri.Exec.Stark.ascendM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1}) ds h N sup)).map
+          (Cryptix.CertiFRI.Exec.Stark.ascendM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1}) ds h N sup)).map
           (merkleQuery .v6Batch id) ⊆ tr.map Prod.fst
   | 0, _, _, _, _, _, _, _, _, _, hok, _ => by simp [frontierLevelFuelG] at hok
   | _ + 1, .nil, N, proof, sup, _, _, hR, _, hP, _, _ => by
@@ -1693,7 +1693,7 @@ private theorem ascendG_covers (G : ByteOracleFn) (tr : OracleTrace) (lhs : NatL
     | nil =>
       refine ⟨[], sup, by simp [Pruned.ascend], by simp [frontierLevelFuelG,
         frontierToList, LRel], by simpa [frontierLevelFuelG] using hP,
-        by simp, by simp, by simp [CertiFri.Exec.Stark.ascendM]⟩
+        by simp, by simp, by simp [Cryptix.CertiFRI.Exec.Stark.ascendM]⟩
   | fuel + 1, .cons a rest, N, proof, sup, ⟨hwa, hwr⟩, hsort, hR, hbel, hP, hok, hsub => by
     cases N with
     | nil => exact hR.elim
@@ -1874,8 +1874,8 @@ private theorem ascendG_covers (G : ByteOracleFn) (tr : OracleTrace) (lhs : NatL
               exact Or.inr ⟨e, he, rfl⟩
             · obtain ⟨n', hn', e', he', hee⟩ := ihC m hm e he
               exact ⟨n', List.mem_cons_of_mem _ hn', e', he', hee⟩
-        · conv_lhs => arg 2; arg 2; unfold CertiFri.Exec.Stark.ascendM
-          simp only [hpar', ↓reduceIte, runQueries_bind, CertiFri.Exec.Stark.run_ascendM,
+        · conv_lhs => arg 2; arg 2; unfold Cryptix.CertiFRI.Exec.Stark.ascendM
+          simp only [hpar', ↓reduceIte, runQueries_bind, Cryptix.CertiFRI.Exec.Stark.run_ascendM,
             show hasherOf (merkleAns .v6Batch id G) = WireBridgeG.v6HasherOf G from rfl, ihAsc,
             runQueries_pure, List.append_nil, List.map_append]
           exact List.append_subset.mpr ⟨ihCov, nodeParentM_covers G hparCov1 hinjCov⟩
@@ -1944,8 +1944,8 @@ private theorem ascendG_covers (G : ByteOracleFn) (tr : OracleTrace) (lhs : NatL
               exact ⟨e, he, rfl⟩
             · obtain ⟨n', hn', e', he', hee⟩ := ihC m hm e he
               exact ⟨n', List.mem_cons_of_mem _ hn', e', he', hee⟩
-          · conv_lhs => arg 2; arg 2; unfold CertiFri.Exec.Stark.ascendM
-            simp only [hpar', ↓reduceIte, runQueries_bind, CertiFri.Exec.Stark.run_ascendM,
+          · conv_lhs => arg 2; arg 2; unfold Cryptix.CertiFRI.Exec.Stark.ascendM
+            simp only [hpar', ↓reduceIte, runQueries_bind, Cryptix.CertiFRI.Exec.Stark.run_ascendM,
               show hasherOf (merkleAns .v6Batch id G) = WireBridgeG.v6HasherOf G from rfl, ihAsc,
               runQueries_pure, List.append_nil, List.map_append]
             exact List.append_subset.mpr ⟨ihCov, nodeParentM_covers G hparCov hinjCov⟩
@@ -1971,11 +1971,11 @@ private theorem walkG_covers (G : ByteOracleFn) (tr : OracleTrace) (lhs : NatLis
         (∀ n ∈ N', ∀ e ∈ n.below, BelowLoggedG G tr ds idxs opened top 0 n e) ∧
         (∀ n ∈ N, ∀ e ∈ n.below, ∃ n' ∈ N', ∃ e' ∈ n'.below, e'.1 = e.1) ∧
         (runQueries (merkleAns .v6Batch id G)
-          (CertiFri.Exec.Stark.walkM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1}) ds g N sup)).map
+          (Cryptix.CertiFRI.Exec.Stark.walkM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1}) ds g N sup)).map
           (merkleQuery .v6Batch id) ⊆ tr.map Prod.fst
   | 0, M, N, proof, sup, _, _, _, hR, hbel, hP, _, _ =>
     ⟨N, sup, rfl, by simpa [frontierFoldG] using hR, by simpa [frontierFoldG] using hP, hbel,
-      fun n hn e he => ⟨n, hn, e, he, rfl⟩, by simp [CertiFri.Exec.Stark.walkM]⟩
+      fun n hn e he => ⟨n, hn, e, he, rfl⟩, by simp [Cryptix.CertiFRI.Exec.Stark.walkM]⟩
   | g + 1, M, N, proof, sup, htop, hwf, hsort, hR, hbel, hP, hok, hsub => by
     unfold frontierFoldG at hok ⊢
     unfold frontierFoldGWithLog at hsub
@@ -2000,8 +2000,8 @@ private theorem walkG_covers (G : ByteOracleFn) (tr : OracleTrace) (lhs : NatLis
       obtain ⟨n1, hn1, e1, he1, h1⟩ := hC1 n hn e he
       obtain ⟨n2, hn2, e2, he2, h2⟩ := hC2 n1 hn1 e1 he1
       exact ⟨n2, hn2, e2, he2, h2.trans h1⟩
-    · unfold CertiFri.Exec.Stark.walkM
-      rw [runQueries_bind, CertiFri.Exec.Stark.run_ascendM,
+    · unfold Cryptix.CertiFRI.Exec.Stark.walkM
+      rw [runQueries_bind, Cryptix.CertiFRI.Exec.Stark.run_ascendM,
         show hasherOf (merkleAns .v6Batch id G) = WireBridgeG.v6HasherOf G from rfl, hasc,
         List.map_append]
       refine List.append_subset.mpr ⟨hCov1, ?_⟩
@@ -2193,11 +2193,11 @@ theorem mmcsVerifyMultiGWithLog_covers_prunedMmcs (G : ByteOracleFn) {cap : Dige
     simp only [Array.length_toList] at ht
     simpa using hcov t ht)
   have hleavesCov : (runQueries (merkleAns .v6Batch id G)
-      (CertiFri.Exec.Stark.leavesM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1}) ds logMax queries)).map
+      (Cryptix.CertiFRI.Exec.Stark.leavesM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1}) ds logMax queries)).map
       (merkleQuery .v6Batch id) ⊆ tr.map Prod.fst := by
     intro x hx
     obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx
-    unfold CertiFri.Exec.Stark.leavesM at hq
+    unfold Cryptix.CertiFRI.Exec.Stark.leavesM at hq
     have hq' := runQueries_mapM_oc_subset (merkleAns .v6Batch id G) _
       (qs := (E.flatMap fun p : Nat × List (Array Goldilocks) =>
         runQueries (merkleAns .v6Batch id G)
@@ -2218,19 +2218,19 @@ theorem mmcsVerifyMultiGWithLog_covers_prunedMmcs (G : ByteOracleFn) {cap : Dige
     simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, Array.mapM_eq_mapM_toList, hps]
     rfl
   unfold prunedVerifyM
-  rw [runQueries_bind, run_mapQueries, CertiFri.Exec.Stark.run_restorePathsM,
+  rw [runQueries_bind, run_mapQueries, Cryptix.CertiFRI.Exec.Stark.run_restorePathsM,
     show hasherOf (merkleAns .v6Batch id G) = WireBridgeG.v6HasherOf G from rfl, hrp]
   refine List.append_subset.mpr ⟨?_, ?_⟩
   · rw [runQueries_mapQueries]
-    unfold CertiFri.Exec.Stark.restorePathsM
+    unfold Cryptix.CertiFRI.Exec.Stark.restorePathsM
     simp only [hd, Bool.false_eq_true, ↓reduceIte, ← hds, htop, runQueries_bind,
-      CertiFri.Exec.Stark.run_leavesM,
+      Cryptix.CertiFRI.Exec.Stark.run_leavesM,
       show hasherOf (merkleAns .v6Batch id G) = WireBridgeG.v6HasherOf G from rfl, List.map_append]
     refine List.append_subset.mpr ⟨hleavesCov, ?_⟩
     rw [show Pruned.leaves (WireBridgeG.v6HasherOf G) ds logMax
         (idxs.toList.zip (opened.toList.map (·.toList))) = E.map mk from rfl]
     split
-    · rw [runQueries_bind, CertiFri.Exec.Stark.run_walkM, List.map_append]
+    · rw [runQueries_bind, Cryptix.CertiFRI.Exec.Stark.run_walkM, List.map_append]
       refine List.append_subset.mpr ⟨hwalkCov, ?_⟩
       cases Pruned.walk (hasherOf (merkleAns .v6Batch id G)) ds logMax (E.map mk)
           pp.siblingHashes.toList with
@@ -2307,7 +2307,7 @@ private theorem groupRows_flat_toArray (ds : List Dimensions) (rows : List (Arra
   rfl
 
 private theorem ext3RowTransport (sep : DomainSep) (G : ByteOracleFn) (ds : List Dimensions) :
-    CertiFri.Exec.Stark.RowTransport flatten3 (ext3HasherOf sep G) (baseHasherOf sep G)
+    Cryptix.CertiFRI.Exec.Stark.RowTransport flatten3 (ext3HasherOf sep G) (baseHasherOf sep G)
       ds (flatDims ds) where
   groupDigest rows h := by
     exact CompressWrapCoreSpecG.groupDigest_flatOf sep G ds rows h
@@ -2318,12 +2318,12 @@ private theorem runQueries_nodeParentM_ext3 (sep : DomainSep) (G : ByteOracleFn)
     (ds : List Dimensions) (h : Nat) (node : Pruned.Node GoldilocksExt3 Digest) (sib : Digest)
     (belowSib : List (Nat × List Digest)) :
     (runQueries (merkleAns sep flatten3 G)
-      (CertiFri.Exec.Stark.nodeParentM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1}) ds h node sib
+      (Cryptix.CertiFRI.Exec.Stark.nodeParentM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1}) ds h node sib
         belowSib)).map (merkleQuery sep flatten3) =
     (runQueries (merkleAns sep id G)
-      (CertiFri.Exec.Stark.nodeParentM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1}) (flatDims ds) h
+      (Cryptix.CertiFRI.Exec.Stark.nodeParentM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1}) (flatDims ds) h
         (mapPNodeFlat node) sib belowSib)).map (merkleQuery sep id) := by
-  unfold CertiFri.Exec.Stark.nodeParentM
+  unfold Cryptix.CertiFRI.Exec.Stark.nodeParentM
   simp only [runQueries_bind, runQueries_pure, List.append_nil, run_parentM, List.map_append,
     mapPNodeFlat]
   congr 1
@@ -2413,34 +2413,34 @@ private theorem runQueries_ascendM_ext3 (sep : DomainSep) (G : ByteOracleFn)
     (ds : List Dimensions) (h : Nat) :
     ∀ (nodes : List (Pruned.Node GoldilocksExt3 Digest)) (sup : List Digest),
       (runQueries (merkleAns sep flatten3 G)
-        (CertiFri.Exec.Stark.ascendM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1}) ds h nodes sup)).map
+        (Cryptix.CertiFRI.Exec.Stark.ascendM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1}) ds h nodes sup)).map
         (merkleQuery sep flatten3) =
       (runQueries (merkleAns sep id G)
-        (CertiFri.Exec.Stark.ascendM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1}) (flatDims ds) h
+        (Cryptix.CertiFRI.Exec.Stark.ascendM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1}) (flatDims ds) h
           (nodes.map mapPNodeFlat) sup)).map (merkleQuery sep id) := by
   intro nodes
   induction hn : nodes.length using Nat.strong_induction_on generalizing nodes with
   | ind m ih =>
     intro sup
     cases nodes with
-    | nil => simp [CertiFri.Exec.Stark.ascendM]
+    | nil => simp [Cryptix.CertiFRI.Exec.Stark.ascendM]
     | cons node rest =>
       cases rest with
       | nil =>
         cases sup with
-        | nil => simp [CertiFri.Exec.Stark.ascendM]
+        | nil => simp [Cryptix.CertiFRI.Exec.Stark.ascendM]
         | cons s ss =>
-          simp only [List.map_cons, List.map_nil, CertiFri.Exec.Stark.ascendM, runQueries_bind,
+          simp only [List.map_cons, List.map_nil, Cryptix.CertiFRI.Exec.Stark.ascendM, runQueries_bind,
             runQueries_pure, List.append_nil]
           exact runQueries_nodeParentM_ext3 sep G ds h node s []
       | cons next tail =>
         by_cases heq : node.index / 2 = next.index / 2
         · have heqM : (mapPNodeFlat node).index / 2 = (mapPNodeFlat next).index / 2 := heq
           rw [List.map_cons, List.map_cons]
-          conv_lhs => unfold CertiFri.Exec.Stark.ascendM
-          conv_rhs => unfold CertiFri.Exec.Stark.ascendM
+          conv_lhs => unfold Cryptix.CertiFRI.Exec.Stark.ascendM
+          conv_rhs => unfold Cryptix.CertiFRI.Exec.Stark.ascendM
           simp only [heq, heqM, ↓reduceIte, runQueries_bind,
-            CertiFri.Exec.Stark.run_ascendM, List.map_append]
+            Cryptix.CertiFRI.Exec.Stark.run_ascendM, List.map_append]
           have hrec := ih tail.length (by simp at hn; omega) tail rfl sup
           have hrun := run_ascendM_ext3 sep G ds h tail sup
           rw [show hasherOf (merkleAns sep flatten3 G) = ext3HasherOf sep G from rfl,
@@ -2455,16 +2455,16 @@ private theorem runQueries_ascendM_ext3 (sep : DomainSep) (G : ByteOracleFn)
           cases sup with
           | nil =>
             rw [List.map_cons, List.map_cons]
-            conv_lhs => unfold CertiFri.Exec.Stark.ascendM
-            conv_rhs => unfold CertiFri.Exec.Stark.ascendM
+            conv_lhs => unfold Cryptix.CertiFRI.Exec.Stark.ascendM
+            conv_rhs => unfold Cryptix.CertiFRI.Exec.Stark.ascendM
             simp only [heq, heqM, ↓reduceIte]
             rfl
           | cons s ss =>
             rw [List.map_cons, List.map_cons]
-            conv_lhs => unfold CertiFri.Exec.Stark.ascendM
-            conv_rhs => unfold CertiFri.Exec.Stark.ascendM
+            conv_lhs => unfold Cryptix.CertiFRI.Exec.Stark.ascendM
+            conv_rhs => unfold Cryptix.CertiFRI.Exec.Stark.ascendM
             simp only [heq, heqM, ↓reduceIte, runQueries_bind,
-              CertiFri.Exec.Stark.run_ascendM, List.map_append]
+              Cryptix.CertiFRI.Exec.Stark.run_ascendM, List.map_append]
             have hrec := ih (next :: tail).length (by simp at hn ⊢; omega) (next :: tail) rfl ss
             have hrun := run_ascendM_ext3 sep G ds h (next :: tail) ss
             simp only [List.map_cons] at hrec hrun
@@ -2480,15 +2480,15 @@ private theorem runQueries_ascendM_ext3 (sep : DomainSep) (G : ByteOracleFn)
 private theorem runQueries_walkM_ext3 (sep : DomainSep) (G : ByteOracleFn) (ds : List Dimensions) :
     ∀ (h : Nat) (nodes : List (Pruned.Node GoldilocksExt3 Digest)) (sup : List Digest),
       (runQueries (merkleAns sep flatten3 G)
-        (CertiFri.Exec.Stark.walkM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1}) ds h nodes sup)).map
+        (Cryptix.CertiFRI.Exec.Stark.walkM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1}) ds h nodes sup)).map
         (merkleQuery sep flatten3) =
       (runQueries (merkleAns sep id G)
-        (CertiFri.Exec.Stark.walkM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1}) (flatDims ds) h
+        (Cryptix.CertiFRI.Exec.Stark.walkM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1}) (flatDims ds) h
           (nodes.map mapPNodeFlat) sup)).map (merkleQuery sep id)
   | 0, _, _ => rfl
   | h + 1, nodes, sup => by
-    unfold CertiFri.Exec.Stark.walkM
-    simp only [runQueries_bind, CertiFri.Exec.Stark.run_ascendM, List.map_append,
+    unfold Cryptix.CertiFRI.Exec.Stark.walkM
+    simp only [runQueries_bind, Cryptix.CertiFRI.Exec.Stark.run_ascendM, List.map_append,
       runQueries_ascendM_ext3 sep G ds h nodes sup]
     rw [show hasherOf (merkleAns sep flatten3 G) = ext3HasherOf sep G from rfl,
       show hasherOf (merkleAns sep id G) = baseHasherOf sep G from rfl,
@@ -2642,16 +2642,16 @@ theorem runQueries_prunedVerifyM_ext3 (sep : DomainSep) (G : ByteOracleFn) (root
       restorePaths (baseHasherOf sep G) (flatDims dims.toList).toArray idxs
         (opened.map fun r => (flatRows r.toList).toArray) pp := by
     rw [hopened]
-    exact CertiFri.Exec.Stark.restorePaths_transport hht
+    exact Cryptix.CertiFRI.Exec.Stark.restorePaths_transport hht
       (by simp [Array.isEmpty, flatDims]) (by simp [maxLogHeight_flat]) idxs opened pp
   unfold prunedVerifyM
   rw [runQueries_bind, runQueries_bind, run_mapQueries, run_mapQueries,
-    CertiFri.Exec.Stark.run_restorePathsM, CertiFri.Exec.Stark.run_restorePathsM,
+    Cryptix.CertiFRI.Exec.Stark.run_restorePathsM, Cryptix.CertiFRI.Exec.Stark.run_restorePathsM,
     show hasherOf (merkleAns sep flatten3 G) = ext3HasherOf sep G from rfl,
     show hasherOf (merkleAns sep id G) = baseHasherOf sep G from rfl, hrp]
   congr 1
   · rw [runQueries_mapQueries, runQueries_mapQueries]
-    unfold CertiFri.Exec.Stark.restorePathsM
+    unfold Cryptix.CertiFRI.Exec.Stark.restorePathsM
     have hfe : (flatDims dims.toList).toArray.isEmpty = dims.isEmpty := by
       simp [Array.isEmpty, flatDims]
     simp only [hfe, Array.size_map, maxLogHeight_flat]
@@ -2676,14 +2676,14 @@ theorem runQueries_prunedVerifyM_ext3 (sep : DomainSep) (G : ByteOracleFn) (root
             rfl
       have hmap : ∀ (xs : List (Nat × List (Array GoldilocksExt3))) (top : Nat),
           (runQueries (merkleAns sep flatten3 G)
-            (CertiFri.Exec.Stark.mapM_oc (fun p =>
+            (Cryptix.CertiFRI.Exec.Stark.mapM_oc (fun p =>
               (MerkleRO.groupDigestM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1})
                 dims.toList p.2 top).bind fun d =>
                 .pure ({ index := p.1, rows := p.2, digest := d, below := [(p.1, [])] } :
                   Pruned.Node GoldilocksExt3 Digest)) xs)).map
             (merkleQuery sep flatten3) =
           (runQueries (merkleAns sep id G)
-            (CertiFri.Exec.Stark.mapM_oc (fun p =>
+            (Cryptix.CertiFRI.Exec.Stark.mapM_oc (fun p =>
               (MerkleRO.groupDigestM (Msg := PUnit.{1}) (Chal := fun _ => PUnit.{1})
                 (flatDims dims.toList) p.2 top).bind fun d =>
                 .pure ({ index := p.1, rows := p.2, digest := d, below := [(p.1, [])] } :
@@ -2693,7 +2693,7 @@ theorem runQueries_prunedVerifyM_ext3 (sep : DomainSep) (G : ByteOracleFn) (root
         induction xs with
         | nil => rfl
         | cons a as ih =>
-          simp only [List.map_cons, CertiFri.Exec.Stark.mapM_oc, runQueries_bind, runQueries_pure,
+          simp only [List.map_cons, Cryptix.CertiFRI.Exec.Stark.mapM_oc, runQueries_bind, runQueries_pure,
             List.append_nil, List.map_append]
           rw [ih]
           congr 1
@@ -2721,18 +2721,18 @@ theorem runQueries_prunedVerifyM_ext3 (sep : DomainSep) (G : ByteOracleFn) (root
         refine List.map_congr_left fun p _ => ?_
         simp only [Function.comp_def, mapPNodeFlat, flatRows,
           CompressWrapCoreSpecG.groupDigest_flatOf]
-      simp only [runQueries_bind, CertiFri.Exec.Stark.run_leavesM, List.map_append]
+      simp only [runQueries_bind, Cryptix.CertiFRI.Exec.Stark.run_leavesM, List.map_append]
       rw [show hasherOf (merkleAns sep flatten3 G) = ext3HasherOf sep G from rfl,
         show hasherOf (merkleAns sep id G) = baseHasherOf sep G from rfl, hlvs, List.length_map]
       congr 1
-      · unfold CertiFri.Exec.Stark.leavesM
+      · unfold Cryptix.CertiFRI.Exec.Stark.leavesM
         dsimp only
         rw [hzip, huniq]
         exact hmap _ _
       · by_cases hlen : (Pruned.leaves (ext3HasherOf sep G) dims.toList
             (Merkle.maxLogHeight dims.toList)
             (idxs.toList.zip (opened.toList.map (·.toList)))).length ≤ idxs.size
-        · simp only [hlen, ↓reduceIte, runQueries_bind, CertiFri.Exec.Stark.run_walkM,
+        · simp only [hlen, ↓reduceIte, runQueries_bind, Cryptix.CertiFRI.Exec.Stark.run_walkM,
             List.map_append, runQueries_walkM_ext3]
           congr 1
           cases Pruned.walk (hasherOf (merkleAns sep flatten3 G)) dims.toList
@@ -3459,7 +3459,7 @@ theorem pcsFriVerifyGWithLog_decomp (G : ByteOracleFn) {a : PcsArgs}
 /-- `pcsFriVerifyGWithLog` covers every query of `FixedCheckM.transcriptTailTensorMultiM`. -/
 theorem pcsFriVerifyGWithLog_covers_transcriptTailTensorMultiM (G : ByteOracleFn) {a : PcsArgs}
     (hacc : WireBridgeG.Struct.PcsArgs.AcceptsG G a)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {arities : List Nat} {proof : PcsProof}
     (hF : FriRel a.opening proof)
@@ -3483,7 +3483,7 @@ theorem pcsFriVerifyGWithLog_covers_transcriptTailTensorMultiM (G : ByteOracleFn
         + 24 * proof.finalPoly.size + 8 * arities.length + 80
           ≤ 1024 * 2 ^ 64) :
     let s1 := ((claimValues claims).toList.map Observation.ext).foldl
-      CertiFri.P3.ChallengerState.observe3 s
+      Cryptix.CertiFRI.P3.ChallengerState.observe3 s
     runQueries G (transcriptTailTensorMultiM .v6Batch s1 params (claimShape claims) arities proof)
       ⊆ (pcsTraceG G a).map Prod.fst := by
   have hd := pcsFriVerifyGWithLog_decomp G hacc
@@ -3503,7 +3503,7 @@ theorem pcsFriVerifyGWithLog_covers_transcriptTailTensorMultiM (G : ByteOracleFn
 /-- `pcsFriVerifyGWithLog` covers every query of `FixedCheckM.transcriptTailTensorM` (binary). -/
 theorem pcsFriVerifyGWithLog_covers_transcriptTailTensorM (G : ByteOracleFn) {a : PcsArgs}
     (hacc : WireBridgeG.Struct.PcsArgs.AcceptsG G a)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof}
     (hF : FriRel a.opening proof)
@@ -3527,7 +3527,7 @@ theorem pcsFriVerifyGWithLog_covers_transcriptTailTensorM (G : ByteOracleFn) {a 
         + 24 * proof.finalPoly.size + 8 * numRounds params (claimShape claims) + 80
           ≤ 1024 * 2 ^ 64) :
     let s1 := ((claimValues claims).toList.map Observation.ext).foldl
-      CertiFri.P3.ChallengerState.observe3 s
+      Cryptix.CertiFRI.P3.ChallengerState.observe3 s
     runQueries G (transcriptTailTensorM .v6Batch s1 params (claimShape claims) proof) ⊆
       (pcsTraceG G a).map Prod.fst := by
   have hd := pcsFriVerifyGWithLog_decomp G hacc
@@ -3695,7 +3695,7 @@ def PcsCommitRowsAgreeMultiG (G : ByteOracleFn) (a : PcsArgs) (params : FriParam
 `FixedCheckM.verifyFromTensorM .v6Batch` (transcript, input MMCS, and commit MMCS). -/
 theorem pcsFriVerifyGWithLog_covers_verifyFromTensorM (G : ByteOracleFn) {a : PcsArgs}
     (hacc : WireBridgeG.Struct.PcsArgs.AcceptsG G a)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof}
     (hF : FriRel a.opening proof)
@@ -3723,7 +3723,7 @@ theorem pcsFriVerifyGWithLog_covers_verifyFromTensorM (G : ByteOracleFn) {a : Pc
     (hcommitRows : PcsCommitRowsAgreeG G a params claims proof
       (transcriptTailTensor (challengerOf .v6Batch G)
         (((claimValues claims).toList.map Observation.ext).foldl
-          CertiFri.P3.ChallengerState.observe3 s) params (claimShape claims) proof)) :
+          Cryptix.CertiFRI.P3.ChallengerState.observe3 s) params (claimShape claims) proof)) :
     runQueries G (verifyFromTensorM .v6Batch s params (claimShape claims)
         (claims.map (·.commitment)) (claimPoints claims) (claimValues claims) proof) ⊆
       (pcsTraceG G a).map Prod.fst := by
@@ -3734,13 +3734,13 @@ theorem pcsFriVerifyGWithLog_covers_verifyFromTensorM (G : ByteOracleFn) {a : Pc
   have hchEq : WireBridgeG.EntryBuffers.pcsChallengesG G s params claims proof =
       transcriptTailTensor (challengerOf .v6Batch G)
         (((claimValues claims).toList.map Observation.ext).foldl
-          CertiFri.P3.ChallengerState.observe3 s) params (claimShape claims) proof := by
+          Cryptix.CertiFRI.P3.ChallengerState.observe3 s) params (claimShape claims) proof := by
     unfold WireBridgeG.EntryBuffers.pcsChallengesG transcriptFromTensor
     rw [← foldl_observe3_eq_observeAll G]
   rw [hchEq] at hidx
   have hci : (transcriptTailTensor (challengerOf .v6Batch G)
       (((claimValues claims).toList.map Observation.ext).foldl
-        CertiFri.P3.ChallengerState.observe3 s)
+        Cryptix.CertiFRI.P3.ChallengerState.observe3 s)
       params (claimShape claims) proof).indices.size = params.numQueries := by
     have := hidx.length_eq
     rw [length_bitListListToList] at this
@@ -3773,7 +3773,7 @@ theorem pcsFriVerifyGWithLog_covers_verifyFromTensorM (G : ByteOracleFn) {a : Pc
 MMCS). -/
 theorem pcsFriVerifyGWithLog_covers_verifyFromTensorMultiArityM (G : ByteOracleFn) {a : PcsArgs}
     (hacc : WireBridgeG.Struct.PcsArgs.AcceptsG G a)
-    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    {s : Cryptix.CertiFRI.P3.ChallengerState} {o : ByteList}
     (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
     {params : FriParams} {claims : PcsClaims} {proof : PcsProof}
     (hF : FriRel a.opening proof)
@@ -3803,7 +3803,7 @@ theorem pcsFriVerifyGWithLog_covers_verifyFromTensorMultiArityM (G : ByteOracleF
       (scheduleOfShape params (claimShape claims)) proof
       (transcriptTailTensorMulti (challengerOf .v6Batch G)
         (((claimValues claims).toList.map Observation.ext).foldl
-          CertiFri.P3.ChallengerState.observe3 s) params (claimShape claims)
+          Cryptix.CertiFRI.P3.ChallengerState.observe3 s) params (claimShape claims)
         (scheduleOfShape params (claimShape claims)) proof)) :
     runQueries G (verifyFromTensorMultiArityM .v6Batch s params (claimShape claims)
         (claims.map (·.commitment)) (claimPoints claims) (claimValues claims) proof) ⊆
@@ -3827,7 +3827,7 @@ theorem pcsFriVerifyGWithLog_covers_verifyFromTensorMultiArityM (G : ByteOracleF
   refine runQueries_ite_false_subset G _ _ fun _ => ?_
   have hci : (transcriptTailTensorMulti (challengerOf .v6Batch G)
       (((claimValues claims).toList.map Observation.ext).foldl
-        CertiFri.P3.ChallengerState.observe3 s)
+        Cryptix.CertiFRI.P3.ChallengerState.observe3 s)
       params (claimShape claims) (scheduleOfShape params (claimShape claims)) proof).indices.size =
       params.numQueries := by
     have := hidx.length_eq
@@ -3918,12 +3918,12 @@ theorem verifyShardWithFloorGWithLog_decomp (G : ByteOracleFn) {ef shard : Nat} 
 `FixedCheckM.shardOkPinnedWithM`, given PCS query coverage on `shardPcsArgsG` (supplied by
 `pcsFriVerifyGWithLog_covers_verifyFromTensorM` or `_verifyFromTensorMultiArityM`). -/
 theorem verifyShardWithFloorGWithLog_covers_shardOkPinnedWithM
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat} (G : ByteOracleFn) (ma : Bool)
-    {ef shard : Nat} {m : SysKey} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat} (G : ByteOracleFn) (ma : Bool)
+    {ef shard : Nat} {m : SysKey} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest}
     {header : StarkWire.ShardHeader} {p : StarkWire.ShardProof}
     {input : ByteList} {lch fch z0m : ExtGl} {pins : ExtGlListList}
-    {H : CertiFri.Stark.ShardHeader Goldilocks Digest} {P : CertiFri.P3.Wire.ShardProof}
-    {beta gamma z0 : GoldilocksExt3} {s : CertiFri.P3.ChallengerState}
+    {H : Cryptix.CertiFRI.Stark.ShardHeader Goldilocks Digest} {P : Cryptix.CertiFRI.P3.Wire.ShardProof}
+    {beta gamma z0 : GoldilocksExt3} {s : Cryptix.CertiFRI.P3.ChallengerState}
     {pinsA : Array (Array GoldilocksExt3)}
     (hok : (verifyShardWithFloorG G ef m header shard p input lch fch z0m pins).ok = 1)
     (hP : ShardRel p P) (hrel : ChallengerRel { input := input, output := .nil } s)
@@ -4047,8 +4047,8 @@ theorem verifyBatchWithFloorGWithLog_decomp (G : ByteOracleFn) {ef : Nat} {sys :
 `FixedCheckM.verifyBatchPinnedWithM`, given the two batch buffer bounds and per-shard buffer and
 PCS query-coverage obligations on `mirrorShardArgsG`. -/
 theorem verifyBatchWithFloorGWithLog_covers_verifyBatchPinnedWithM
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat} (G : ByteOracleFn) (ma : Bool) {ef : Nat}
-    {k : Key} {sys : CertiFri.Stark.System Goldilocks Digest} {m : SysKey}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat} (G : ByteOracleFn) (ma : Bool) {ef : Nat}
+    {k : Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {m : SysKey}
     {mb : StarkWire.BatchProof} {pb : PinnedBatch}
     (hpin : m.params.pinning = 1)
     (hkey : ∀ L, v6SeedTagOnto (u64ListOnto m.transcriptLimbs (ofUInt8List L)) =
@@ -4063,13 +4063,13 @@ theorem verifyBatchWithFloorGWithLog_covers_verifyBatchPinnedWithM
     (hpinned : ((challengerOf .v6Batch G).observeAll (WireBridgeG.zOfG G (v6BatchInit k) sys pb).2
       (pinnedMessage pb.pinned)).input.size ≤ 1024 * 2 ^ 64)
     (hok : (verifyBatchWithFloorG G ef m mb).ok ≠ 0)
-    (hshBuf : ∀ (i : Nat) (P : CertiFri.P3.Wire.ShardProof),
+    (hshBuf : ∀ (i : Nat) (P : Cryptix.CertiFRI.P3.Wire.ShardProof),
       pb.batch.proofs[i]? = some P →
       ((challengerOf .v6Batch G).observeAll
         ((challengerOf .v6Batch G).observe (WireBridgeG.lcOfG G (v6BatchInit k) sys pb).2.2
           (observeNat i))
         (secondMessage P)).input.size ≤ 1024 * 2 ^ 64)
-    (hpcs : ∀ (i : Nat) (p : StarkWire.ShardProof) (P : CertiFri.P3.Wire.ShardProof),
+    (hpcs : ∀ (i : Nat) (p : StarkWire.ShardProof) (P : Cryptix.CertiFRI.P3.Wire.ShardProof),
       (shardProofListToList mb.proofs)[i]? = some p → pb.batch.proofs[i]? = some P →
       let a := WireBridgeG.Struct.mirrorShardArgsG G m mb i p
       let ch := mainChallenges (challengerOf .v6Batch G)
@@ -4187,8 +4187,8 @@ private theorem verifyBatchBytesCoreGWithLog_decomp (G : ByteOracleFn) {ef : Nat
 /-- **Byte-level core verifier query coverage:** `verifyBatchBytesCoreGWithLog G 1` covers every
 query of `FixedCheckM.pinnedBatchCheckQueries qlog P k S G a` for decoded `(k, S, a)`. -/
 theorem verifyBatchBytesCoreGWithLog_covers_pinnedBatchCheckQueries
-    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat} (G : ByteOracleFn)
-    {P : Profile} {k : Key} {S : CertiFri.Stark.System Goldilocks Digest} {a : PinnedBatch}
+    {qlog : Cryptix.CertiFRI.Stark.Circuit Goldilocks → Nat} (G : ByteOracleFn)
+    {P : Profile} {k : Key} {S : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {a : PinnedBatch}
     {kb cb pb : ByteArray}
     (hk : decodeKey kb = some k) (hS : k.toPinnedSystem = some S)
     (hpin : k.params.stage1Pinning = true) (ha : decodeBatchPinned pb = some a)
@@ -4198,13 +4198,13 @@ theorem verifyBatchBytesCoreGWithLog_covers_pinnedBatchCheckQueries
       (batchFirstMessage S a.batch.preamble)).input.size ≤ 1024 * 2 ^ 64)
     (hpinned : ((challengerOf .v6Batch G).observeAll (WireBridgeG.zOfG G (v6BatchInit k) S a).2
       (pinnedMessage a.pinned)).input.size ≤ 1024 * 2 ^ 64)
-    (hshBuf : ∀ (i : Nat) (Q : CertiFri.P3.Wire.ShardProof),
+    (hshBuf : ∀ (i : Nat) (Q : Cryptix.CertiFRI.P3.Wire.ShardProof),
       a.batch.proofs[i]? = some Q →
       ((challengerOf .v6Batch G).observeAll
         ((challengerOf .v6Batch G).observe (WireBridgeG.lcOfG G (v6BatchInit k) S a).2.2
           (observeNat i))
         (secondMessage Q)).input.size ≤ 1024 * 2 ^ 64)
-    (hpcs : ∀ (i : Nat) (p : StarkWire.ShardProof) (Q : CertiFri.P3.Wire.ShardProof),
+    (hpcs : ∀ (i : Nat) (p : StarkWire.ShardProof) (Q : Cryptix.CertiFRI.P3.Wire.ShardProof),
       (shardProofListToList (readBatchProof 1 (ofBytes pb.data.toList)).val.proofs)[i]? = some p →
       a.batch.proofs[i]? = some Q →
       let pa := WireBridgeG.Struct.mirrorShardArgsG G (readSystem (ofBytes kb.data.toList)).val
@@ -4250,7 +4250,7 @@ theorem verifyBatchBytesCoreGWithLog_covers_pinnedBatchCheckQueries
 `FixedCheckM.pinnedBatchCheckWeakQueries`. -/
 theorem verifyRootBytesWithFloorGWithLog_covers_pinnedBatchCheckWeakQueries (G : ByteOracleFn)
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat}
-    {P : Profile} {k : Key} {S : CertiFri.Stark.System Goldilocks Digest} {a : PinnedBatch}
+    {P : Profile} {k : Key} {S : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {a : PinnedBatch}
     {kb cb pb : ByteArray}
     (hk : decodeKey kb = some k) (hS : k.toPinnedSystem = some S)
     (hpin : k.params.stage1Pinning = true) (ha : decodeBatchPinned pb = some a)
@@ -4260,13 +4260,13 @@ theorem verifyRootBytesWithFloorGWithLog_covers_pinnedBatchCheckWeakQueries (G :
       (batchFirstMessage S a.batch.preamble)).input.size ≤ 1024 * 2 ^ 64)
     (hpinned : ((challengerOf .v6Batch G).observeAll (WireBridgeG.zOfG G (v6BatchInit k) S a).2
       (pinnedMessage a.pinned)).input.size ≤ 1024 * 2 ^ 64)
-    (hshBuf : ∀ (i : Nat) (Q : CertiFri.P3.Wire.ShardProof),
+    (hshBuf : ∀ (i : Nat) (Q : Cryptix.CertiFRI.P3.Wire.ShardProof),
       a.batch.proofs[i]? = some Q →
       ((challengerOf .v6Batch G).observeAll
         ((challengerOf .v6Batch G).observe (WireBridgeG.lcOfG G (v6BatchInit k) S a).2.2
           (observeNat i))
         (secondMessage Q)).input.size ≤ 1024 * 2 ^ 64)
-    (hpcs : ∀ (i : Nat) (p : StarkWire.ShardProof) (Q : CertiFri.P3.Wire.ShardProof),
+    (hpcs : ∀ (i : Nat) (p : StarkWire.ShardProof) (Q : Cryptix.CertiFRI.P3.Wire.ShardProof),
       (shardProofListToList (readBatchProof 1 (ofBytes pb.data.toList)).val.proofs)[i]? = some p →
       a.batch.proofs[i]? = some Q →
       let pa := WireBridgeG.Struct.mirrorShardArgsG G (readSystem (ofBytes kb.data.toList)).val
@@ -4312,7 +4312,7 @@ theorem verifyRootBytesWithFloorGWithLog_covers_pinnedBatchCheckWeakQueries (G :
 `FixedCheckM.pinnedBatchCheckWeakQueries`. -/
 theorem aggrVerifyChildBytesGWithLog_covers_pinnedBatchCheckWeakQueries (G : ByteOracleFn)
     {kind : Nat} {ixvmVkDigest selfVkDigest : Digest32Words}
-    {P : Profile} {k : Key} {S : CertiFri.Stark.System Goldilocks Digest} {a : PinnedBatch}
+    {P : Profile} {k : Key} {S : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {a : PinnedBatch}
     {kb cb pb : ByteArray}
     (hk : decodeKey kb = some k) (hS : k.toPinnedSystem = some S)
     (hpin : k.params.stage1Pinning = true) (ha : decodeBatchPinned pb = some a)
@@ -4322,13 +4322,13 @@ theorem aggrVerifyChildBytesGWithLog_covers_pinnedBatchCheckWeakQueries (G : Byt
       (batchFirstMessage S a.batch.preamble)).input.size ≤ 1024 * 2 ^ 64)
     (hpinned : ((challengerOf .v6Batch G).observeAll (WireBridgeG.zOfG G (v6BatchInit k) S a).2
       (pinnedMessage a.pinned)).input.size ≤ 1024 * 2 ^ 64)
-    (hshBuf : ∀ (i : Nat) (Q : CertiFri.P3.Wire.ShardProof),
+    (hshBuf : ∀ (i : Nat) (Q : Cryptix.CertiFRI.P3.Wire.ShardProof),
       a.batch.proofs[i]? = some Q →
       ((challengerOf .v6Batch G).observeAll
         ((challengerOf .v6Batch G).observe (WireBridgeG.lcOfG G (v6BatchInit k) S a).2.2
           (observeNat i))
         (secondMessage Q)).input.size ≤ 1024 * 2 ^ 64)
-    (hpcs : ∀ (i : Nat) (p : StarkWire.ShardProof) (Q : CertiFri.P3.Wire.ShardProof),
+    (hpcs : ∀ (i : Nat) (p : StarkWire.ShardProof) (Q : Cryptix.CertiFRI.P3.Wire.ShardProof),
       (shardProofListToList (readBatchProof 1 (ofBytes pb.data.toList)).val.proofs)[i]? = some p →
       a.batch.proofs[i]? = some Q →
       let pa := WireBridgeG.Struct.mirrorShardArgsG G (readSystem (ofBytes kb.data.toList)).val
@@ -4365,7 +4365,7 @@ snaps `aggrVerifyChildBytesGWithLog_covers_pinnedBatchCheckWeakQueries` directly
 `CallsLogBase.pinnedBatchCheckWeakM_complete_of_aggrChildTrace`. -/
 theorem pinnedBatchCheckWeakM_complete_of_aggrVerifyChildBytesG (G : ByteOracleFn)
     {l : Log ByteAns} {kind : Nat} {ixvmVkDigest selfVkDigest : Digest32Words}
-    {P : Profile} {k : Key} {S : CertiFri.Stark.System Goldilocks Digest} {a : PinnedBatch}
+    {P : Profile} {k : Key} {S : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {a : PinnedBatch}
     {kb cb pb : ByteArray}
     (hk : decodeKey kb = some k) (hS : k.toPinnedSystem = some S)
     (hpin : k.params.stage1Pinning = true) (ha : decodeBatchPinned pb = some a)
@@ -4375,13 +4375,13 @@ theorem pinnedBatchCheckWeakM_complete_of_aggrVerifyChildBytesG (G : ByteOracleF
       (batchFirstMessage S a.batch.preamble)).input.size ≤ 1024 * 2 ^ 64)
     (hpinned : ((challengerOf .v6Batch G).observeAll (WireBridgeG.zOfG G (v6BatchInit k) S a).2
       (pinnedMessage a.pinned)).input.size ≤ 1024 * 2 ^ 64)
-    (hshBuf : ∀ (i : Nat) (Q : CertiFri.P3.Wire.ShardProof),
+    (hshBuf : ∀ (i : Nat) (Q : Cryptix.CertiFRI.P3.Wire.ShardProof),
       a.batch.proofs[i]? = some Q →
       ((challengerOf .v6Batch G).observeAll
         ((challengerOf .v6Batch G).observe (WireBridgeG.lcOfG G (v6BatchInit k) S a).2.2
           (observeNat i))
         (secondMessage Q)).input.size ≤ 1024 * 2 ^ 64)
-    (hpcs : ∀ (i : Nat) (p : StarkWire.ShardProof) (Q : CertiFri.P3.Wire.ShardProof),
+    (hpcs : ∀ (i : Nat) (p : StarkWire.ShardProof) (Q : Cryptix.CertiFRI.P3.Wire.ShardProof),
       (shardProofListToList (readBatchProof 1 (ofBytes pb.data.toList)).val.proofs)[i]? = some p →
       a.batch.proofs[i]? = some Q →
       let pa := WireBridgeG.Struct.mirrorShardArgsG G (readSystem (ofBytes kb.data.toList)).val

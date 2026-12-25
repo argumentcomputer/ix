@@ -4,10 +4,10 @@ import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFullQrom
 import IxCCAiur.Compression.Refine.EndToEnd.ShippedCompressWrapMultiHopE2E
 import Ix.Cert.Security.SecurityAudit
 import Ix.Cert.MultiStark.OuterZkSound
-import CertiFriProofs.P3.GoldilocksExt3QromCompact
-import CertiFriProofs.Exec.Stark.SingleMultiBase
-import CertiFriProofs.Exec.Stark.FixedFamilyZkBase
-import CertiFriProofs.Exec.Stark.PlainBaseZk
+import CryptixProofs.CertiFRI.P3.GoldilocksExt3QromCompact
+import CryptixProofs.CertiFRI.Exec.Stark.SingleMultiBase
+import CryptixProofs.CertiFRI.Exec.Stark.FixedFamilyZkBase
+import CryptixProofs.CertiFRI.Exec.Stark.PlainBaseZk
 
 /-!
 # Post-Quantum Standard-QRO Composition of `CompiledIxVM` & `Frontend` with Shipped 1-Shard
@@ -66,11 +66,11 @@ it hold for every profile, so they cover the profile-guided link that ships. -/
 variable {profileRows : Std.HashMap String Nat}
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.Stark.Model
-open CertiFri.Exec CertiFri.Exec.Stark CertiFri.Oracle CertiFri.Oracle.OracleComp
-open CertiFri.Oracle.MerkleRO CertiFri.Sponge CertiFri.P3 CertiFri.P3.Pruned CertiFri.PcsRbr
-open CertiFri.P3.Wire CertiFri.P3.GoldilocksExt3 CertiFri.Qrom CertiFri.P3.KeyChecked
-open CertiFri.Exec.Transcript (answer)
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model
+open Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.Oracle.OracleComp
+open Cryptix.CertiFRI.Oracle.MerkleRO Cryptix.CertiFRI.Sponge Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Pruned Cryptix.CertiFRI.PcsRbr
+open Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.P3.GoldilocksExt3 Cryptix.CertiFRI.Qrom Cryptix.CertiFRI.P3.KeyChecked
+open Cryptix.CertiFRI.Exec.Transcript (answer)
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
@@ -231,7 +231,7 @@ theorem verifyCompactSingleSpongeAcceptsWithCap_spec {fslots slots width : ℕ}
     refine ⟨hacc.2, ?_⟩
     unfold compactSingleOf
     rw [hp]
-    cases CertiFri.P3.Wire.decodeClaims claimsBytes with
+    cases Cryptix.CertiFRI.P3.Wire.decodeClaims claimsBytes with
     | none =>
       intro d hd
       exact absurd hd (Array.not_mem_empty d)
@@ -247,7 +247,7 @@ theorem verifyCompactZkSpongeAcceptsWithCap_spec {fslots slots width : ℕ}
     (hdec : decodeZkKey vkBytes = some k)
     (hacc : verifyCompactZkSpongeAcceptsWithCap cap P s₀ f vkBytes claimsBytes compactBytes = true) :
     verifyCompactZkSpongeAccepts P s₀ f vkBytes claimsBytes compactBytes = true ∧
-      ∀ d ∈ (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
+      ∀ d ∈ (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
         k.compactShape claimsBytes compactBytes).proof.logDegrees, d ≤ cap := by
   unfold verifyCompactZkSpongeAcceptsWithCap at hacc
   rw [hdec] at hacc
@@ -256,9 +256,9 @@ theorem verifyCompactZkSpongeAcceptsWithCap_spec {fslots slots width : ℕ}
   | some p =>
     simp only [hp, Bool.and_eq_true] at hacc
     refine ⟨hacc.2, ?_⟩
-    unfold CertiFri.P3.CompactZkTransfer.compactZkSingleOf
+    unfold Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
     rw [hp]
-    cases CertiFri.P3.Wire.decodeClaims claimsBytes with
+    cases Cryptix.CertiFRI.P3.Wire.decodeClaims claimsBytes with
     | none =>
       intro d hd
       exact absurd hd (Array.not_mem_empty d)
@@ -1580,7 +1580,7 @@ private theorem singleVerMultiRun_of_verifyWithTensorMulti
         (merkleMmcs (friHasher M.toFieldModel (hasherOf fFS))) sys.fri shape arities
         (claims.map (·.commitment)) (claimPoints claims) (claimValues claims)
         proof.openingProof ch = true →
-      singleVerMultiRun M sys hcap proof htwo msgM rT βM idxM (CertiFri.Sponge.projHashFun f) = true := by
+      singleVerMultiRun M sys hcap proof htwo msgM rT βM idxM (Cryptix.CertiFRI.Sponge.projHashFun f) = true := by
   intro fFS shape arities W Mopen claims msgM rT βM idxM hfs hag hvt
   let P := modelParamsMulti M.toFieldModel sys.fri shape arities (M.wellFormed sys.fri shape htwo)
     (scheduleOfShape_pos hcap) (scheduleOfShape_sum_le hcap)
@@ -1588,11 +1588,11 @@ private theorem singleVerMultiRun_of_verifyWithTensorMulti
     shape arities (M.wellFormed sys.fri shape htwo) (scheduleOfShape_pos hcap)
     (scheduleOfShape_sum_le hcap) (hasherOf fFS) hfs hag hvt
   have hmc' : modelChecksTensorMulti P W Mopen (tensorCoordMulti sys.fri shape arities)
-      (hasherOf (CertiFri.Sponge.projHashFun f))
+      (hasherOf (Cryptix.CertiFRI.Sponge.projHashFun f))
       (modelProofMulti M.toFieldModel sys.fri shape proof.openingProof) msgM rT βM idxM = true := by
     rw [← hasherOf_spongeToFS s₀ f]
     exact hmc
-  exact (P.run_verifyWithTensor _ _ _ (CertiFri.Sponge.projHashFun f) _ _ _ _ _).trans hmc'
+  exact (P.run_verifyWithTensor _ _ _ (Cryptix.CertiFRI.Sponge.projHashFun f) _ _ _ _ _).trans hmc'
 
 omit [DecidableEq F] [DecidableEq EF] in
 /-- Helper 3b: transfer `verifyWithTensorMulti` on an UNPRUNED `merkleMmcs` proof from `f₁` to `f₂`
@@ -1620,7 +1620,7 @@ private theorem verifyWithTensorMulti_congr_single
         (claimPoints claims) (claimValues claims) proof.openingProof = true →
       AgreesTensorMulti M.toFieldModel sys.fri shape arities (claims.map (·.commitment))
         (claimPoints claims) (claimValues claims) proof.openingProof ch msgM rT βM idxM →
-      singleVerMultiRun M sys hcap proof htwo msgM rT βM idxM (CertiFri.Sponge.projHashFun f₂) = true →
+      singleVerMultiRun M sys hcap proof htwo msgM rT βM idxM (Cryptix.CertiFRI.Sponge.projHashFun f₂) = true →
       verifyWithTensorMulti
         (merkleMmcs (inputHasher M.toFieldModel (hasherOf fFS₁)))
         (merkleMmcs (friHasher M.toFieldModel (hasherOf fFS₁))) sys.fri shape arities
@@ -1641,7 +1641,7 @@ private theorem verifyWithTensorMulti_congr_single
         (claimValues claims) proof.openingProof ch k.val).ok = true := fun k => by
     have h := Array.all_eq_true.mp hqOk k.val (by rw [Array.size_ofFn]; exact k.isLt)
     rwa [Array.getElem_ofFn] at h
-  have hhash₂ : hasherOf (CertiFri.Sponge.projHashFun f₂) = hasherOf fFS₂ :=
+  have hhash₂ : hasherOf (Cryptix.CertiFRI.Sponge.projHashFun f₂) = hasherOf fFS₂ :=
     (hasherOf_spongeToFS s₀ f₂).symm
   refine ⟨⟨⟨⟨⟨hpow, hidxSz⟩, hidxLt⟩, ?_⟩, hqOk⟩, ?_⟩
   · exact inputChecks_merkle_congr_single s₀ M sys hcap proof htwo ζ ch idxM (msgM 0) rfl
@@ -1682,8 +1682,8 @@ private theorem checkAfterChallenges_step2_single
         sys.fri shape arities (claimValues claims) proof.openingProof →
       AgreesTensorMulti M.toFieldModel sys.fri shape arities (claims.map (·.commitment))
         (claimPoints claims) (claimValues claims) proof.openingProof ch msgM rT βM idxM →
-      singleVerMultiRun M sys hcap proof htwo msgM rT βM idxM (CertiFri.Sponge.projHashFun f₁) =
-        singleVerMultiRun M sys hcap proof htwo msgM rT βM idxM (CertiFri.Sponge.projHashFun f₂) →
+      singleVerMultiRun M sys hcap proof htwo msgM rT βM idxM (Cryptix.CertiFRI.Sponge.projHashFun f₁) =
+        singleVerMultiRun M sys hcap proof htwo msgM rT βM idxM (Cryptix.CertiFRI.Sponge.projHashFun f₂) →
       checkAfterChallengesTensorMultiArity
         (merkleMmcs (inputHasher M.toFieldModel (hasherOf fFS₁)))
         (merkleMmcs (friHasher M.toFieldModel (hasherOf fFS₁)))
@@ -1818,8 +1818,8 @@ private theorem checkAfterChallenges_unpruned_congr_single
        let βM := fun i => if i < arities.length then tFieldAt (chalsOf t) (5 + i) else 0
        let idxM : Fin sys.fri.numQueries → ℕ := fun k => (tAnsAt (chalsOf t) (5 + arities.length)).bits
          (k.val + if sys.fri.queryPowBits = 0 then 0 else 1) (logMaxHeight sys.fri.logBlowup shape)
-       singleVerMultiRun M sys hcap proof htwo msgM rT βM idxM (CertiFri.Sponge.projHashFun f₁) =
-         singleVerMultiRun M sys hcap proof htwo msgM rT βM idxM (CertiFri.Sponge.projHashFun f₂)) →
+       singleVerMultiRun M sys hcap proof htwo msgM rT βM idxM (Cryptix.CertiFRI.Sponge.projHashFun f₁) =
+         singleVerMultiRun M sys hcap proof htwo msgM rT βM idxM (Cryptix.CertiFRI.Sponge.projHashFun f₂)) →
       ∀ (acc : EF),
         checkAfterChallengesTensorMultiArity
           (merkleMmcs (inputHasher M.toFieldModel (hasherOf fFS₁)))
@@ -1867,35 +1867,35 @@ private theorem checkAfterChallenges_unpruned_congr_single
         (fun j => viewMulti M.toFieldModel sys.fri shape arities
           (messagesMulti sys.fri arities (claims.map (·.commitment)) (claimPoints claims)
             (claimValues claims) proof.openingProof j))
-        rT βM idxM (CertiFri.Sponge.projHashFun f₁) =
+        rT βM idxM (Cryptix.CertiFRI.Sponge.projHashFun f₁) =
       singleVerMultiRun M sys hcap proof htwo
         (fun j => viewMulti M.toFieldModel sys.fri shape arities
           (messagesMulti sys.fri arities (claims.map (·.commitment)) (claimPoints claims)
             (claimValues claims) proof.openingProof j))
-        rT βM idxM (CertiFri.Sponge.projHashFun f₂) := by
+        rT βM idxM (Cryptix.CertiFRI.Sponge.projHashFun f₂) := by
     have haux : ∀ z : EF, mc.zeta = z →
         singleVerMultiRun M sys hcap proof htwo
           (fun j => viewMulti M.toFieldModel sys.fri shape arities
             (messagesMulti sys.fri arities ((openingClaims sys proof z).map (·.commitment))
               (claimPoints (openingClaims sys proof z))
               (claimValues (openingClaims sys proof z)) proof.openingProof j))
-          rT βM idxM (CertiFri.Sponge.projHashFun f₁) =
+          rT βM idxM (Cryptix.CertiFRI.Sponge.projHashFun f₁) =
         singleVerMultiRun M sys hcap proof htwo
           (fun j => viewMulti M.toFieldModel sys.fri shape arities
             (messagesMulti sys.fri arities ((openingClaims sys proof z).map (·.commitment))
               (claimPoints (openingClaims sys proof z))
               (claimValues (openingClaims sys proof z)) proof.openingProof j))
-          rT βM idxM (CertiFri.Sponge.projHashFun f₂) →
+          rT βM idxM (Cryptix.CertiFRI.Sponge.projHashFun f₂) →
         singleVerMultiRun M sys hcap proof htwo
           (fun j => viewMulti M.toFieldModel sys.fri shape arities
             (messagesMulti sys.fri arities (claims.map (·.commitment)) (claimPoints claims)
               (claimValues claims) proof.openingProof j))
-          rT βM idxM (CertiFri.Sponge.projHashFun f₁) =
+          rT βM idxM (Cryptix.CertiFRI.Sponge.projHashFun f₁) =
         singleVerMultiRun M sys hcap proof htwo
           (fun j => viewMulti M.toFieldModel sys.fri shape arities
             (messagesMulti sys.fri arities (claims.map (·.commitment)) (claimPoints claims)
               (claimValues claims) proof.openingProof j))
-          rT βM idxM (CertiFri.Sponge.projHashFun f₂) := by
+          rT βM idxM (Cryptix.CertiFRI.Sponge.projHashFun f₂) := by
       intro z hz h; rw [← hz] at h; exact h
     exact haux _ hζ_t hverEq
   exact ⟨hlc_eq, checkAfterChallenges_step2_single s₀ M sys hcap proof hshape htwo lc₁ lc₂ acc
@@ -2076,7 +2076,7 @@ private theorem single_witness_of_goodLog_and_outcome
     have hverEq := by
       have h1 := hver_v.run_eq hlH
       have h2 := hver_v.run_eq hlD_fD
-      rw [CertiFri.Sponge.run_mapHashToSponge] at h1 h2
+      rw [Cryptix.CertiFRI.Sponge.run_mapHashToSponge] at h1 h2
       exact h1.trans h2.symm
     obtain ⟨hlc_eq, hcheckUnpD⟩ :=
       checkAfterChallenges_unpruned_congr_single s₀ M sys hcap a.proof inPaths comPaths m0
@@ -2396,7 +2396,7 @@ private theorem single_witness_of_goodLog_and_outcome_withCap
     have hverEq := by
       have h1 := hver_v.run_eq hlH
       have h2 := hver_v.run_eq hlD_fD
-      rw [CertiFri.Sponge.run_mapHashToSponge] at h1 h2
+      rw [Cryptix.CertiFRI.Sponge.run_mapHashToSponge] at h1 h2
       exact h1.trans h2.symm
     obtain ⟨hlc_eq, hcheckUnpD⟩ :=
       checkAfterChallenges_unpruned_congr_single s₀ M sys hcap a.proof inPaths comPaths m0
@@ -2668,7 +2668,7 @@ theorem stdQro_verifySingleMulti_fixedKeygenFieldBase_dom_aux
     rbr_sdoomedTensorMultiJ1FamS_poly starkModel sys hcap θ B.toBounds hheightOk htwo hθ0 hθ1 hgap hL
       hεpcs h0 hfslots hslots hcommit hquery hwidth hpcs hε
   have hcardD : (Fintype.card Digest : ℝ) = (2 : ℝ) ^ 256 := by
-    rw [CertiFri.P3.card_digest]; norm_num
+    rw [Cryptix.CertiFRI.P3.card_digest]; norm_num
   have hBad : ∀ (W_co : Type) [Fintype W_co]
       (alg : QQueryAlgorithm
         (SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_co))
@@ -2836,32 +2836,32 @@ private theorem compactSingle_fieldPlainBase_event_imp {fslots slots width : ℕ
     {f : ∀ q, STAnsSponge Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width q}
     {pubBytes pfBytes : ByteArray}
     (hw : k.wireOk = true)
-    (hck_def : (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).check = true)
+    (hck_def : (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).check = true)
     (hks : k.toSystem = some sys) (hroot : k.preprocessedCommit = some #[d₀])
     (hplainC : Admissible.constraintsPlainOk sys = true) (hT : fixedTraceOk sys T = true)
     (htwo : sys.maxLogDegree ≤ 32)
     (haccC : verifyCompactSingleSpongeAccepts P s₀ f
-      (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d)) pubBytes pfBytes = true)
+      (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d)) pubBytes pfBytes = true)
     (hnotP : ¬ OneShardStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod P.bounds
-      (compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+      (compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
         pubBytes pfBytes).preamble) :
-    let att := compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+    let att := compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
       pubBytes pfBytes
     verifyTensorMultiArityPrunedSpongeAccepts s₀ starkModel (sys.withFixedCommit d) f att = true ∧
       CoveredPruned P.bounds.toBounds att ∧
       ¬ OneShardStatementHoldsFieldBase starkModel sys T P.bounds att.preamble := by
-  have hdec_d : decodeKey (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d)) =
-      some (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d) :=
-    CertiFri.P3.VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw) hck_def d
-  have hks_d : (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d).toSystem = some (sys.withFixedCommit d) :=
-    CertiFri.P3.VerifyBytesUnpinnedBase.toSystem_keyWith hks hroot d
+  have hdec_d : decodeKey (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d)) =
+      some (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d) :=
+    Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw) hck_def d
+  have hks_d : (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d).toSystem = some (sys.withFixedCommit d) :=
+    Cryptix.CertiFRI.P3.VerifyBytesUnpinnedBase.toSystem_keyWith hks hroot d
   obtain ⟨_, _, _, hver, hcov, _⟩ := verifyCompactSingleSpongeAccepts_spec hdec_d hks_d haccC
-  have hshape_eq : (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d).compactShape =
-      (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape :=
+  have hshape_eq : (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d).compactShape =
+      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape :=
     compactShape_keyWith k d
   rw [hshape_eq] at hver hcov
   refine ⟨hver, hcov, fun hfield => hnotP ?_⟩
-  set att := compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+  set att := compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
     pubBytes pfBytes
   have hh := shardPairs_heights_of_singleAccepts_shipped hver
   have hshape : Stark.shapeOk (sys.withFixedCommit d) att.proof = true := by
@@ -2941,10 +2941,10 @@ private theorem outerCompact_fixedKeygenFieldBase_core
         let dout := keygenComp.run H
         let d := projD dout
         verifyCompactSingleSpongeAccepts P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
-          (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+          (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
           (output dout a).1 (output dout a).2 = true ∧
         ¬ OneShardStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod P.bounds
-            (compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+            (compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
               (output dout a).1 (output dout a).2).preamble)] :
     let NT := fixedRootQueries starkModel sys T
     (1 / (Fintype.card (SharedSpongeQuery stepMax chunkMax rowMax →
@@ -2954,10 +2954,10 @@ private theorem outerCompact_fixedKeygenFieldBase_core
           let dout := keygenComp.run H
           let d := projD dout
           verifyCompactSingleSpongeAccepts P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
-            (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+            (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
             (output dout a).1 (output dout a).2 = true ∧
           ¬ OneShardStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod P.bounds
-              (compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+              (compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
                 (output dout a).1 (output dout a).2).preamble)
           (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q) ≤
       32 * ((Q + Nv + NT + NT_all : ℕ) : ℝ) ^ 2 * εmax +
@@ -2967,15 +2967,15 @@ private theorem outerCompact_fixedKeygenFieldBase_core
   let attempt : D_out →
       SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_aux) →
       SAttemptPruned Goldilocks GoldilocksExt3 Digest :=
-    fun dout a => compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+    fun dout a => compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
       (output dout a).1 (output dout a).2
   have hmain := stdQro_verifySingleMulti_fixedKeygenFieldBase_dom_aux s₀ sys T hcap θ P.bounds
     hstepMax hchunkMax hrowMax keygenComp d0 projD NT_all hNT_all hkg_proj
     hplain hfixed hheightOk htwo hshards1.ge hN hNp hlb hθ0 hθ1 hgap hL hεpcs h0
     hfslots hslots hcommit hquery hwidth hpcs hε hT hAdvU hψ0 Q Nv hNv attempt
-  have hck_def : (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).check = true := by
-    rw [CertiFri.P3.VerifyBytesPinnedKeyed.keyWith_check k default d₀,
-      CertiFri.P3.VerifyBytesUnpinnedBase.keyWith_eq_self hroot]
+  have hck_def : (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).check = true := by
+    rw [Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed.keyWith_check k default d₀,
+      Cryptix.CertiFRI.P3.VerifyBytesUnpinnedBase.keyWith_eq_self hroot]
     exact hck
   have hmono :
       (∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
@@ -2983,10 +2983,10 @@ private theorem outerCompact_fixedKeygenFieldBase_core
           let dout := keygenComp.run H
           let d := projD dout
           verifyCompactSingleSpongeAccepts P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
-            (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+            (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
             (output dout a).1 (output dout a).2 = true ∧
           ¬ OneShardStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod P.bounds
-              (compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+              (compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
                 (output dout a).1 (output dout a).2).preamble)
           (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q)) ≤
       (∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
@@ -3046,10 +3046,10 @@ theorem outerCompact_imported_fixedKeygenFieldBase_stdQro61_5_shared
         let dout := keygenComp.run H
         let d := projD dout
         verifyCompactSingleSpongeAccepts P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
-          (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+          (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
           (output dout a).1 (output dout a).2 = true ∧
         ¬ OneShardStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod P.bounds
-            (compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+            (compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
               (output dout a).1 (output dout a).2).preamble)] :
     let NT := fixedRootQueries starkModel sys T
     (1 / (Fintype.card (SharedSpongeQuery stepMax chunkMax rowMax →
@@ -3059,10 +3059,10 @@ theorem outerCompact_imported_fixedKeygenFieldBase_stdQro61_5_shared
           let dout := keygenComp.run H
           let d := projD dout
           verifyCompactSingleSpongeAccepts P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
-            (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+            (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
             (output dout a).1 (output dout a).2 = true ∧
           ¬ OneShardStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod P.bounds
-              (compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+              (compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
                 (output dout a).1 (output dout a).2).preamble)
           (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q) ≤
       (7 / 8 : ℝ) * (((Q + Nv + 2 * NT + NT_aux : ℝ) ^ 2) / (2 : ℝ) ^ 123) := by
@@ -3072,7 +3072,7 @@ theorem outerCompact_imported_fixedKeygenFieldBase_stdQro61_5_shared
   rw [hks] at hks'; cases hks'
   obtain ⟨hfriP, hs1, hadm, hnum, -, hpl⟩ := oneShardSysOk_spec hsys
   obtain ⟨hC, hZ, hB, hG, hN, hNp⟩ := Admissible.numericOk_sound hnum
-  obtain ⟨hfixed, hheightOk, hplain⟩ := CertiFri.Stark.System.admissible_sound hadm
+  obtain ⟨hfixed, hheightOk, hplain⟩ := Cryptix.CertiFRI.Stark.System.admissible_sound hadm
   intro NT
   by_cases hfriEq : sys.fri = P.fri
   · have hlb4 : sys.fri.logBlowup = 4 := by
@@ -3090,10 +3090,10 @@ theorem outerCompact_imported_fixedKeygenFieldBase_stdQro61_5_shared
               let dout := keygenComp.run H
               let d := projD dout
               verifyCompactSingleSpongeAccepts P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
-                (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+                (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
                 (output dout a).1 (output dout a).2 = true ∧
               ¬ OneShardStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod P.bounds
-                  (compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+                  (compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
                     (output dout a).1 (output dout a).2).preamble)
               (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q) ≤
           32 * ((Q + Nv + NT + (NT + NT_aux) : ℕ) : ℝ) ^ 2 * ((3 / 4 : ℝ) / 2 ^ 128) +
@@ -3154,9 +3154,9 @@ theorem outerCompact_imported_fixedKeygenFieldBase_stdQro61_5_shared
           ring
       _ ≤ (7 / 8 : ℝ) * (((Q + Nv + 2 * NT + NT_aux : ℝ) ^ 2) / (2 : ℝ) ^ 123) :=
           fullCap_qrom_bound_61_5_shared_aux hQ (card_pinnedSpongeAns_ge fslots slots width)
-  · have hck_def : (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).check = true := by
-      rw [CertiFri.P3.VerifyBytesPinnedKeyed.keyWith_check k default (FixedKeygen.fixedRoot sys T),
-        CertiFri.P3.VerifyBytesUnpinnedBase.keyWith_eq_self hroot]
+  · have hck_def : (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).check = true := by
+      rw [Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed.keyWith_check k default (FixedKeygen.fixedRoot sys T),
+        Cryptix.CertiFRI.P3.VerifyBytesUnpinnedBase.keyWith_eq_self hroot]
       exact hck
     have h0 :
         (∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
@@ -3164,10 +3164,10 @@ theorem outerCompact_imported_fixedKeygenFieldBase_stdQro61_5_shared
             let dout := keygenComp.run H
             let d := projD dout
             verifyCompactSingleSpongeAccepts P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
-              (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+              (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
               (output dout a).1 (output dout a).2 = true ∧
             ¬ OneShardStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod P.bounds
-                (compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+                (compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
                   (output dout a).1 (output dout a).2).preamble)
             (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q)) = 0 := by
       refine Finset.sum_eq_zero fun H _ => ?_
@@ -3176,14 +3176,14 @@ theorem outerCompact_imported_fixedKeygenFieldBase_stdQro61_5_shared
       have hne : ¬ (let dout := keygenComp.run H
           let d := projD dout
           verifyCompactSingleSpongeAccepts P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
-            (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+            (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
             (output dout a).1 (output dout a).2 = true ∧
           ¬ OneShardStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod P.bounds
-              (compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+              (compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
                 (output dout a).1 (output dout a).2).preamble) := fun ⟨haccC, _⟩ => by
-        have hdec_d := CertiFri.P3.VerifyBytesPinnedKeyed.decodeKey_keyWith
+        have hdec_d := Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed.decodeKey_keyWith
           (Key.wireOk_spec hw) hck_def (projD (keygenComp.run H))
-        have hks_d := CertiFri.P3.VerifyBytesUnpinnedBase.toSystem_keyWith hks hroot
+        have hks_d := Cryptix.CertiFRI.P3.VerifyBytesUnpinnedBase.toSystem_keyWith hks hroot
           (projD (keygenComp.run H))
         exact hfriEq (verifyCompactSingleSpongeAccepts_spec hdec_d hks_d haccC).2.2.1
       simp [proj, hne]
@@ -3338,7 +3338,7 @@ theorem stdQro_verifySingleMulti_fixedKeygenFieldBase_dom_aux_withCap
     rbr_sdoomedTensorMultiJ1FamSWith_poly (qlog := fun _ => 0) starkModel sysCap hcap θ B.toBounds
       hheightOk htwo hθ0 hθ1 hgap hL hεpcs h0 hfslots hslots hcommit hquery hwidth hpcs hε
   have hcardD : (Fintype.card Digest : ℝ) = (2 : ℝ) ^ 256 := by
-    rw [CertiFri.P3.card_digest]; norm_num
+    rw [Cryptix.CertiFRI.P3.card_digest]; norm_num
   have hBad : ∀ (W_co : Type) [Fintype W_co]
       (alg : QQueryAlgorithm
         (SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_co))
@@ -3547,10 +3547,10 @@ private theorem outerCompact_fixedKeygenFieldBase_core_withCap
         let dout := keygenComp.run H
         let d := projD dout
         verifyCompactSingleSpongeAcceptsWithCap cap P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
-          (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+          (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
           (output dout a).1 (output dout a).2 = true ∧
         ¬ OneShardStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod P.bounds
-            (compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+            (compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
               (output dout a).1 (output dout a).2).preamble)] :
     let NT := fixedRootQueries starkModel sys T
     (1 / (Fintype.card (SharedSpongeQuery stepMax chunkMax rowMax →
@@ -3560,10 +3560,10 @@ private theorem outerCompact_fixedKeygenFieldBase_core_withCap
           let dout := keygenComp.run H
           let d := projD dout
           verifyCompactSingleSpongeAcceptsWithCap cap P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
-            (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+            (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
             (output dout a).1 (output dout a).2 = true ∧
           ¬ OneShardStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod P.bounds
-              (compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+              (compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
                 (output dout a).1 (output dout a).2).preamble)
           (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q) ≤
       32 * ((Q + Nv + NT + NT_all : ℕ) : ℝ) ^ 2 * εmax +
@@ -3573,15 +3573,15 @@ private theorem outerCompact_fixedKeygenFieldBase_core_withCap
   let attempt : D_out →
       SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_aux) →
       SAttemptPruned Goldilocks GoldilocksExt3 Digest :=
-    fun dout a => compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+    fun dout a => compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
       (output dout a).1 (output dout a).2
   have hmain := stdQro_verifySingleMulti_fixedKeygenFieldBase_dom_aux_withCap s₀ sys cap hcapLe T
     hcap θ P.bounds hstepMax hchunkMax hrowMax keygenComp d0 projD NT_all hNT_all hkg_proj
     hplain hfixed hheightOk htwo hshards1.ge hN hNp hlb hθ0 hθ1 hgap hL hεpcs h0
     hfslots hslots hcommit hquery hwidth hpcs hε hT hAdvU hψ0 Q Nv hNv attempt
-  have hck_def : (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).check = true := by
-    rw [CertiFri.P3.VerifyBytesPinnedKeyed.keyWith_check k default d₀,
-      CertiFri.P3.VerifyBytesUnpinnedBase.keyWith_eq_self hroot]
+  have hck_def : (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).check = true := by
+    rw [Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed.keyWith_check k default d₀,
+      Cryptix.CertiFRI.P3.VerifyBytesUnpinnedBase.keyWith_eq_self hroot]
     exact hck
   have hmono :
       (∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
@@ -3589,10 +3589,10 @@ private theorem outerCompact_fixedKeygenFieldBase_core_withCap
           let dout := keygenComp.run H
           let d := projD dout
           verifyCompactSingleSpongeAcceptsWithCap cap P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
-            (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+            (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
             (output dout a).1 (output dout a).2 = true ∧
           ¬ OneShardStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod P.bounds
-              (compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+              (compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
                 (output dout a).1 (output dout a).2).preamble)
           (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q)) ≤
       (∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
@@ -3608,12 +3608,12 @@ private theorem outerCompact_fixedKeygenFieldBase_core_withCap
     refine Finset.sum_le_sum fun H _ => measProb_mono (fun a ha => ?_) _
     set dout := keygenComp.run H
     set d := projD dout
-    have hdec_d : decodeKey (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d)) =
-        some (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d) :=
-      CertiFri.P3.VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw) hck_def d
+    have hdec_d : decodeKey (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d)) =
+        some (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d) :=
+      Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw) hck_def d
     obtain ⟨hacc_uncap, hdeg⟩ := verifyCompactSingleSpongeAcceptsWithCap_spec hdec_d ha.1
-    have hshape_eq : (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d).compactShape =
-        (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape :=
+    have hshape_eq : (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d).compactShape =
+        (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape :=
       compactShape_keyWith k d
     rw [hshape_eq] at hdeg
     obtain ⟨hver, hcov, hnotF⟩ := compactSingle_fieldPlainBase_event_imp hw hck_def hks hroot
@@ -3724,10 +3724,10 @@ theorem outerCompact_shape64_fixedKeygenFieldBase_stdQro64_shared
         let d := projD dout
         verifyCompactSingleSpongeAcceptsWithCap (outerCompact64Cap false sys.fri) P s₀
           (sharedSpongeOracle stepMax chunkMax rowMax H)
-          (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+          (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
           (output dout a).1 (output dout a).2 = true ∧
         ¬ OneShardStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod P.bounds
-            (compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+            (compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
               (output dout a).1 (output dout a).2).preamble)] :
     let NT := fixedRootQueries starkModel sys T
     (1 / (Fintype.card (SharedSpongeQuery stepMax chunkMax rowMax →
@@ -3738,10 +3738,10 @@ theorem outerCompact_shape64_fixedKeygenFieldBase_stdQro64_shared
           let d := projD dout
           verifyCompactSingleSpongeAcceptsWithCap (outerCompact64Cap false sys.fri) P s₀
             (sharedSpongeOracle stepMax chunkMax rowMax H)
-            (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+            (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
             (output dout a).1 (output dout a).2 = true ∧
           ¬ OneShardStatementHoldsFieldPlainBase starkModel sys T Goldilocks.toZMod P.bounds
-              (compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+              (compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
                 (output dout a).1 (output dout a).2).preamble)
           (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q) ≤
       (7 / 8 : ℝ) * (((Q + Nv + 2 * NT + NT_aux : ℝ) / 2 ^ 64) ^ 2) := by
@@ -3750,7 +3750,7 @@ theorem outerCompact_shape64_fixedKeygenFieldBase_stdQro64_shared
   have hnat : Q + Nv + NT + (NT + NT_aux) = Q + Nv + 2 * NT + NT_aux := by omega
   cases hshape with
   | balanced hfri hcapLe htwo hadm hplainC hs1 hN hNp hB hG hC hZ =>
-    obtain ⟨hfixed, hheightOk, hplain⟩ := CertiFri.Stark.System.admissible_sound hadm
+    obtain ⟨hfixed, hheightOk, hplain⟩ := Cryptix.CertiFRI.Stark.System.admissible_sound hadm
     have hcap : 0 < sys.fri.maxLogArity := by rw [hfri]; decide
     have hlb : sys.fri.logBlowup = 4 := by rw [hfri]; rfl
     have hcapEq : outerCompact64Cap false sys.fri = 22 := by
@@ -3774,7 +3774,7 @@ theorem outerCompact_shape64_fixedKeygenFieldBase_stdQro64_shared
     exact (mul_le_mul_of_nonneg_left (Finset.sum_le_sum fun H _ =>
       measProb_mono (fun a ha => by rw [hcapEq] at ha; exact ha) _) (by positivity)).trans hbound
   | fast hfri hcapLe htwo hadm hplainC hs1 hN hNp hB hG hC hZ =>
-    obtain ⟨hfixed, hheightOk, hplain⟩ := CertiFri.Stark.System.admissible_sound hadm
+    obtain ⟨hfixed, hheightOk, hplain⟩ := Cryptix.CertiFRI.Stark.System.admissible_sound hadm
     have hcap : 0 < sys.fri.maxLogArity := by rw [hfri]; decide
     have hlb : sys.fri.logBlowup = 4 := by rw [hfri]; rfl
     have hcapEq : outerCompact64Cap false sys.fri = 24 := by
@@ -3798,7 +3798,7 @@ theorem outerCompact_shape64_fixedKeygenFieldBase_stdQro64_shared
     exact (mul_le_mul_of_nonneg_left (Finset.sum_le_sum fun H _ =>
       measProb_mono (fun a ha => by rw [hcapEq] at ha; exact ha) _) (by positivity)).trans hbound
   | ultraZk hfri hcapLe htwo hadm hplainC hs1 hN hNp hB hG hC hZ =>
-    obtain ⟨hfixed, hheightOk, hplain⟩ := CertiFri.Stark.System.admissible_sound hadm
+    obtain ⟨hfixed, hheightOk, hplain⟩ := Cryptix.CertiFRI.Stark.System.admissible_sound hadm
     have hcap : 0 < sys.fri.maxLogArity := by rw [hfri]; decide
     have hlb : sys.fri.logBlowup = 4 := by rw [hfri]; rfl
     have hcapEq : outerCompact64Cap false sys.fri = 19 := by
@@ -3846,9 +3846,9 @@ private theorem modelChecksZk_transfer
     {msg₁ msgH msgD : ℕ → Compiled.Msg K D_dig P.batches}
     {r₁ rH rD : TensorChal K W M_open} {β₁ βH βD : ℕ → K} {idx₁ idxH idxD : Fin P.queries → ℕ}
     (hverEq : (verifyWithTensorZk (M' := Empty) (C := fun _ => PUnit) P sw W M_open coord
-      pf₁ msg₁ r₁ β₁ idx₁).run (CertiFri.Sponge.projHashFun fH) =
+      pf₁ msg₁ r₁ β₁ idx₁).run (Cryptix.CertiFRI.Sponge.projHashFun fH) =
       (verifyWithTensorZk (M' := Empty) (C := fun _ => PUnit) P sw W M_open coord
-      pf₁ msg₁ r₁ β₁ idx₁).run (CertiFri.Sponge.projHashFun fD))
+      pf₁ msg₁ r₁ β₁ idx₁).run (Cryptix.CertiFRI.Sponge.projHashFun fD))
     (hpfH : pf₁ = pfH) (hpfD : pf₁ = pfD)
     (hmsgH : msg₁ = msgH) (hmsgD : msg₁ = msgD)
     (hrH : r₁ = rH) (hrD : r₁ = rD)
@@ -3905,7 +3905,7 @@ private theorem runFactsZk_transfer
          (tensorChalOfAns (maxWidth shape) (maxOpeningsPerHeight sys.fri.logBlowup shape)
            (tAnsAt (chalsOf t) 4))
          (fun i => if i < P.rounds then tFieldAt (chalsOf t) (5 + i) else 0) idxM
-       c.run (CertiFri.Sponge.projHashFun fH) = c.run (CertiFri.Sponge.projHashFun fD)) →
+       c.run (Cryptix.CertiFRI.Sponge.projHashFun fH) = c.run (Cryptix.CertiFRI.Sponge.projHashFun fD)) →
       RunFactsZk M sys prm hcap sw fFSH proof msH βH γH accH htwo
         (modelProofMultiZk M.toFieldModel ι sys.fri shape arities id id proof.openingProof
           (fun k => (tAnsAt (chalsOf t) (5 + P.rounds)).bits
@@ -4153,7 +4153,7 @@ private theorem singleZk_witness_of_goodLog_and_outcome [Fintype K]
       rw [← hβ_eq, ← hγ_eq]; exact hclaimsH
     set proof := a.proof.withPathsZk inPaths comPaths
     have hverEq := (hver_v.run_eq hlH).trans (hver_v.run_eq hlD_fD).symm
-    rw [CertiFri.Sponge.run_mapHashToSponge, CertiFri.Sponge.run_mapHashToSponge] at hverEq
+    rw [Cryptix.CertiFRI.Sponge.run_mapHashToSponge, Cryptix.CertiFRI.Sponge.run_mapHashToSponge] at hverEq
     have hnextEq : nextMsgTensorMultiZk (fslots := fslots) (slots := slots) (width := width)
         M sys prm proof m0 [] = next := by
       funext j tr; rcases j with _ | _ | _ | _ | _ | _ <;> rfl
@@ -4465,7 +4465,7 @@ theorem stdQro_verifySingleMultiZk_fixedKeygenFieldBase_dom_aux
     rbr_sdoomedZkFamS_poly starkModel sys prm hcap sw θ B.toBounds hfixed hheightOk htwo hθ0 hθ1
       hgap hL hεpcs h0 hfslots hslots hcommit hquery hwidth hpcs hε
   have hcardD : (Fintype.card Digest : ℝ) = (2 : ℝ) ^ 256 := by
-    rw [CertiFri.P3.card_digest]; norm_num
+    rw [Cryptix.CertiFRI.P3.card_digest]; norm_num
   have hBad : ∀ (W_co : Type) [Fintype W_co]
       (alg : QQueryAlgorithm
         (SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_co))
@@ -4630,37 +4630,37 @@ private theorem compactZk_fieldPlainFixedBase_event_imp {fslots slots width : �
     {f : ∀ q, STAnsSponge Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width q}
     {pubBytes pfBytes : ByteArray}
     (hw : k.key.wireOk = true) (hrw : k.randomizerWidth < 65536) (hml : k.minLogDegree < 65536)
-    (hck_def : (CertiFri.P3.KeygenZk.zkKeyWith k default).check = true)
+    (hck_def : (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).check = true)
     (hks : k.toSystem = some sys) (hroot : k.key.preprocessedCommit = some #[d₀])
     (hplainC : Admissible.constraintsPlainOk sys = true) (hT : fixedTraceOkZk sys T = true)
     (htwo : sys.maxLogDegree ≤ 32)
     (haccC : verifyCompactZkSpongeAccepts P s₀ f
-      (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d)) pubBytes pfBytes = true)
+      (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d)) pubBytes pfBytes = true)
     (hnotP : ¬ OneShardStatementHoldsFieldPlainFixedBaseZk starkModel sys T Goldilocks.toZMod
       P.bounds
-      (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-        (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape pubBytes pfBytes).preamble) :
-    let att := CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-      (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape pubBytes pfBytes
+      (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+        (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape pubBytes pfBytes).preamble) :
+    let att := Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+      (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape pubBytes pfBytes
     verifyTensorMultiArityPrunedSpongeAcceptsZk s₀ starkModel (sys.withFixedCommit d)
-        k.hidingParams CertiFri.P3.TranscriptSimZk.saltEmbed f att = true ∧
+        k.hidingParams Cryptix.CertiFRI.P3.TranscriptSimZk.saltEmbed f att = true ∧
       SingleCoveredZk P.bounds.toBounds att ∧
       ¬ OneShardStatementHoldsFieldFixedBaseZk starkModel sys T att.preamble := by
-  have hdec_d : decodeZkKey (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d)) =
-      some (CertiFri.P3.KeygenZk.zkKeyWith k d) :=
-    CertiFri.P3.VerifyBytesZkKeyed.decodeZkKey_zkKeyWith hw hrw hml hck_def d
-  have hks_d : (CertiFri.P3.KeygenZk.zkKeyWith k d).toSystem = some (sys.withFixedCommit d) :=
-    CertiFri.P3.VerifyBytesZkSingleImported.toSystem_zkKeyWith hks hroot d
+  have hdec_d : decodeZkKey (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d)) =
+      some (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d) :=
+    Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.decodeZkKey_zkKeyWith hw hrw hml hck_def d
+  have hks_d : (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d).toSystem = some (sys.withFixedCommit d) :=
+    Cryptix.CertiFRI.P3.VerifyBytesZkSingleImported.toSystem_zkKeyWith hks hroot d
   obtain ⟨_, _, _, hver, hcov, _⟩ := verifyCompactZkSpongeAccepts_spec hdec_d hks_d haccC
-  have hshape_eq : (CertiFri.P3.KeygenZk.zkKeyWith k d).compactShape =
-      (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape :=
+  have hshape_eq : (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d).compactShape =
+      (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape :=
     compactShape_zkKeyWith k d
-  have hhp_eq : (CertiFri.P3.KeygenZk.zkKeyWith k d).hidingParams = k.hidingParams := rfl
+  have hhp_eq : (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d).hidingParams = k.hidingParams := rfl
   rw [hshape_eq] at hver hcov
   rw [hhp_eq] at hver
   refine ⟨hver, hcov, fun hfield => hnotP ?_⟩
-  set att := CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-    (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape pubBytes pfBytes
+  set att := Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+    (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape pubBytes pfBytes
   have hshape : shapeOkZk k.hidingParams (sys.withFixedCommit d) att.proof = true := by
     simp only [verifyTensorMultiArityPrunedSpongeAcceptsZk,
       verifyTensorMultiArityPrunedAcceptsZk, Stark.verifyTensorMultiArityZk,
@@ -4693,14 +4693,14 @@ private theorem outerCompactZk_fixedKeygenFieldBase_core
     (T : FixedTrace Goldilocks) (θ : ℝ) {d₀ : Digest}
     (hstepMax : starkSpongeMaxSteps P.bounds.toBounds 32 ≤ stepMax)
     (hchunkMax : singleZkSpongeChunkMax sys k.hidingParams P.bounds.toBounds 3 32 ≤ chunkMax)
-    (hrowMax : singleZkSpongeRowMax sys k.hidingParams 3 3 CertiFri.P3.DomainSep.saltLen ≤ rowMax)
+    (hrowMax : singleZkSpongeRowMax sys k.hidingParams 3 3 Cryptix.CertiFRI.P3.DomainSep.saltLen ≤ rowMax)
     (keygenComp : OracleComp (fun _ : SharedSpongeQuery stepMax chunkMax rowMax =>
       PinnedSpongeAns fslots slots width) D_out)
     (d0 : D_out) (projD : D_out → Digest)
     (NT_all : ℕ) (hNT_all : keygenComp.QueryBound NT_all)
     (hkg_proj : ∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
       projD (keygenComp.run H) =
-        sharedFixedRootZkH sys T CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+        sharedFixedRootZkH sys T Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
           stepMax chunkMax rowMax H)
     (hw : k.key.wireOk = true) (hrw : k.randomizerWidth < 65536) (hml : k.minLogDegree < 65536)
     (hck : k.check = true) (hks : k.toSystem = some sys)
@@ -4747,11 +4747,11 @@ private theorem outerCompactZk_fixedKeygenFieldBase_core
         let dout := keygenComp.run H
         let d := projD dout
         verifyCompactZkSpongeAccepts P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
-          (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+          (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
           (output dout a).1 (output dout a).2 = true ∧
         ¬ OneShardStatementHoldsFieldPlainFixedBaseZk starkModel sys T Goldilocks.toZMod P.bounds
-            (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-              (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+            (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+              (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
               (output dout a).1 (output dout a).2).preamble)] :
     let NT := fixedRootQueriesZk starkModel sys T
     (1 / (Fintype.card (SharedSpongeQuery stepMax chunkMax rowMax →
@@ -4761,11 +4761,11 @@ private theorem outerCompactZk_fixedKeygenFieldBase_core
           let dout := keygenComp.run H
           let d := projD dout
           verifyCompactZkSpongeAccepts P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
-            (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+            (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
             (output dout a).1 (output dout a).2 = true ∧
           ¬ OneShardStatementHoldsFieldPlainFixedBaseZk starkModel sys T Goldilocks.toZMod P.bounds
-              (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-                (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+              (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+                (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
                 (output dout a).1 (output dout a).2).preamble)
           (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q) ≤
       32 * ((Q + Nv + NT + NT_all : ℕ) : ℝ) ^ 2 * εmax +
@@ -4774,18 +4774,18 @@ private theorem outerCompactZk_fixedKeygenFieldBase_core
   classical
   let attempt : D_out →
       SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_aux) →
-      SAttemptPrunedZk Goldilocks GoldilocksExt3 Digest CertiFri.P3.DomainSep.Salt :=
-    fun dout a => CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-      (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+      SAttemptPrunedZk Goldilocks GoldilocksExt3 Digest Cryptix.CertiFRI.P3.DomainSep.Salt :=
+    fun dout a => Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+      (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
       (output dout a).1 (output dout a).2
   have hmain := stdQro_verifySingleMultiZk_fixedKeygenFieldBase_dom_aux s₀ sys T k.hidingParams
-    CertiFri.P3.TranscriptSimZk.saltEmbed CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk hcap θ
+    Cryptix.CertiFRI.P3.TranscriptSimZk.saltEmbed Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk hcap θ
     P.bounds hstepMax hchunkMax hrowMax keygenComp d0 projD NT_all hNT_all hkg_proj
     hplain hfixed hheightOk htwo hN hNp hθ0 hθ1 hgap hL hεpcs h0
     hfslots hslots hcommit hquery hwidth hpcs hε hT hAdvU hψ0 Q Nv hNv attempt
-  have hck_def : (CertiFri.P3.KeygenZk.zkKeyWith k default).check = true := by
-    rw [CertiFri.P3.VerifyBytesZkKeyed.zkKeyWith_check k default d₀,
-      CertiFri.P3.VerifyBytesZkSingleImported.zkKeyWith_eq_self hroot]
+  have hck_def : (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).check = true := by
+    rw [Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.zkKeyWith_check k default d₀,
+      Cryptix.CertiFRI.P3.VerifyBytesZkSingleImported.zkKeyWith_eq_self hroot]
     exact hck
   have hmono :
       (∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
@@ -4793,11 +4793,11 @@ private theorem outerCompactZk_fixedKeygenFieldBase_core
           let dout := keygenComp.run H
           let d := projD dout
           verifyCompactZkSpongeAccepts P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
-            (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+            (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
             (output dout a).1 (output dout a).2 = true ∧
           ¬ OneShardStatementHoldsFieldPlainFixedBaseZk starkModel sys T Goldilocks.toZMod P.bounds
-              (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-                (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+              (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+                (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
                 (output dout a).1 (output dout a).2).preamble)
           (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q)) ≤
       (∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
@@ -4805,7 +4805,7 @@ private theorem outerCompactZk_fixedKeygenFieldBase_core
           let dout := keygenComp.run H
           let d := projD dout
           verifyTensorMultiArityPrunedSpongeAcceptsZk s₀ starkModel (sys.withFixedCommit d)
-            k.hidingParams CertiFri.P3.TranscriptSimZk.saltEmbed
+            k.hidingParams Cryptix.CertiFRI.P3.TranscriptSimZk.saltEmbed
             (sharedSpongeOracle stepMax chunkMax rowMax H) (attempt dout a) = true ∧
           SingleCoveredZk P.bounds.toBounds (attempt dout a) ∧
           ¬ OneShardStatementHoldsFieldFixedBaseZk starkModel sys T (attempt dout a).preamble)
@@ -4829,14 +4829,14 @@ theorem outerCompactZk_imported_fixedKeygenFieldBase_stdQro61_5_shared
     (s₀ : Digest)
     (hstepMax : starkSpongeMaxSteps P.bounds.toBounds 32 ≤ stepMax)
     (hchunkMax : singleZkSpongeChunkMax sys k.hidingParams P.bounds.toBounds 3 32 ≤ chunkMax)
-    (hrowMax : singleZkSpongeRowMax sys k.hidingParams 3 3 CertiFri.P3.DomainSep.saltLen ≤ rowMax)
+    (hrowMax : singleZkSpongeRowMax sys k.hidingParams 3 3 Cryptix.CertiFRI.P3.DomainSep.saltLen ≤ rowMax)
     (keygenComp : OracleComp (fun _ : SharedSpongeQuery stepMax chunkMax rowMax =>
       PinnedSpongeAns fslots slots width) D_out)
     (d0 : D_out) (projD : D_out → Digest)
     (NT_aux : ℕ) (hNT_all : keygenComp.QueryBound (fixedRootQueriesZk starkModel sys T + NT_aux))
     (hkg_proj : ∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
       projD (keygenComp.run H) =
-        sharedFixedRootZkH sys T CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+        sharedFixedRootZkH sys T Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
           stepMax chunkMax rowMax H)
     (hfslots : defaultTensorChallengeCap ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots)
     (hwidth : 32 ≤ width)
@@ -4860,11 +4860,11 @@ theorem outerCompactZk_imported_fixedKeygenFieldBase_stdQro61_5_shared
         let dout := keygenComp.run H
         let d := projD dout
         verifyCompactZkSpongeAccepts P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
-          (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+          (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
           (output dout a).1 (output dout a).2 = true ∧
         ¬ OneShardStatementHoldsFieldPlainFixedBaseZk starkModel sys T Goldilocks.toZMod P.bounds
-            (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-              (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+            (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+              (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
               (output dout a).1 (output dout a).2).preamble)] :
     let NT := fixedRootQueriesZk starkModel sys T
     (1 / (Fintype.card (SharedSpongeQuery stepMax chunkMax rowMax →
@@ -4874,16 +4874,16 @@ theorem outerCompactZk_imported_fixedKeygenFieldBase_stdQro61_5_shared
           let dout := keygenComp.run H
           let d := projD dout
           verifyCompactZkSpongeAccepts P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
-            (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+            (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
             (output dout a).1 (output dout a).2 = true ∧
           ¬ OneShardStatementHoldsFieldPlainFixedBaseZk starkModel sys T Goldilocks.toZMod P.bounds
-              (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-                (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+              (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+                (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
                 (output dout a).1 (output dout a).2).preamble)
           (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q) ≤
       (7 / 8 : ℝ) * (((Q + Nv + 2 * NT + NT_aux : ℝ) ^ 2) / (2 : ℝ) ^ 123) := by
   classical
-  obtain ⟨k', sys', H⟩ := CertiFri.P3.ZkKeyChecksSound.zkKeyChecksSingleImported_sound hchk
+  obtain ⟨k', sys', H⟩ := Cryptix.CertiFRI.P3.ZkKeyChecksSound.zkKeyChecksSingleImported_sound hchk
   have hdec' := H.hdec
   have hks' := H.hks
   rw [hdec] at hdec'; cases hdec'
@@ -4904,12 +4904,12 @@ theorem outerCompactZk_imported_fixedKeygenFieldBase_stdQro61_5_shared
               let dout := keygenComp.run H_or
               let d := projD dout
               verifyCompactZkSpongeAccepts P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H_or)
-                (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+                (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
                 (output dout a).1 (output dout a).2 = true ∧
               ¬ OneShardStatementHoldsFieldPlainFixedBaseZk starkModel sys T Goldilocks.toZMod
                   P.bounds
-                  (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-                    (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+                  (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+                    (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
                     (output dout a).1 (output dout a).2).preamble)
               (runWithOracle H_or (advU (keygenComp.run H_or)) (permOracleV pinnedOpY) ψ0 Q) ≤
           32 * ((Q + Nv + NT + (NT + NT_aux) : ℕ) : ℝ) ^ 2 * ((3 / 4 : ℝ) / 2 ^ 128) +
@@ -4918,7 +4918,7 @@ theorem outerCompactZk_imported_fixedKeygenFieldBase_stdQro61_5_shared
       cases pre with
       | ultra =>
         have hfri : sys.fri = FriParams.ultraCompact400KBZk :=
-          hfriEq.trans (H.hfriP.trans CertiFri.P3.ZkKeyChecksSound.fri_ultra)
+          hfriEq.trans (H.hfriP.trans Cryptix.CertiFRI.P3.ZkKeyChecksSound.fri_ultra)
         have hlb : sys.fri.logBlowup = 4 := by rw [hfri]; rfl
         have hmaxLb' : sys.maxLogDegree + 5 ≤ 31 := hmaxLb
         exact outerCompactZk_fixedKeygenFieldBase_core P s₀ k sys T (37 / 128)
@@ -4935,7 +4935,7 @@ theorem outerCompactZk_imported_fixedKeygenFieldBase_stdQro61_5_shared
           hAdvU hψ0 Q Nv hNv output
       | balanced =>
         have hfri : sys.fri = FriParams.compact400KBBalanced :=
-          hfriEq.trans (H.hfriP.trans CertiFri.P3.ZkKeyChecksSound.fri_balanced)
+          hfriEq.trans (H.hfriP.trans Cryptix.CertiFRI.P3.ZkKeyChecksSound.fri_balanced)
         have hlb : sys.fri.logBlowup = 4 := by rw [hfri]; rfl
         have hmaxLb' : sys.maxLogDegree + 5 ≤ 31 := hmaxLb
         exact outerCompactZk_fixedKeygenFieldBase_core P s₀ k sys T (77 / 256)
@@ -4952,7 +4952,7 @@ theorem outerCompactZk_imported_fixedKeygenFieldBase_stdQro61_5_shared
           hAdvU hψ0 Q Nv hNv output
       | fast =>
         have hfri : sys.fri = FriParams.compact400KBFast :=
-          hfriEq.trans (H.hfriP.trans CertiFri.P3.ZkKeyChecksSound.fri_fast)
+          hfriEq.trans (H.hfriP.trans Cryptix.CertiFRI.P3.ZkKeyChecksSound.fri_fast)
         have hlb : sys.fri.logBlowup = 4 := by rw [hfri]; rfl
         have hmaxLb' : sys.maxLogDegree + 5 ≤ 31 := hmaxLb
         exact outerCompactZk_fixedKeygenFieldBase_core P s₀ k sys T (79 / 256)
@@ -4969,7 +4969,7 @@ theorem outerCompactZk_imported_fixedKeygenFieldBase_stdQro61_5_shared
           hAdvU hψ0 Q Nv hNv output
       | ultraLb5 =>
         have hfri : sys.fri = FriParams.ultraCompact400KBZkLb5 :=
-          hfriEq.trans (H.hfriP.trans CertiFri.P3.ZkKeyChecksSound.fri_ultraLb5)
+          hfriEq.trans (H.hfriP.trans Cryptix.CertiFRI.P3.ZkKeyChecksSound.fri_ultraLb5)
         have hlb : sys.fri.logBlowup = 5 := by rw [hfri]; rfl
         have hmaxLb' : sys.maxLogDegree + 1 + 5 ≤ 31 := hmaxLb
         exact outerCompactZk_fixedKeygenFieldBase_core P s₀ k sys T (27 / 128)
@@ -4986,7 +4986,7 @@ theorem outerCompactZk_imported_fixedKeygenFieldBase_stdQro61_5_shared
           hAdvU hψ0 Q Nv hNv output
       | balancedLb5 =>
         have hfri : sys.fri = FriParams.compact400KBBalancedLb5 :=
-          hfriEq.trans (H.hfriP.trans CertiFri.P3.ZkKeyChecksSound.fri_balancedLb5)
+          hfriEq.trans (H.hfriP.trans Cryptix.CertiFRI.P3.ZkKeyChecksSound.fri_balancedLb5)
         have hlb : sys.fri.logBlowup = 5 := by rw [hfri]; rfl
         have hmaxLb' : sys.maxLogDegree + 1 + 5 ≤ 31 := hmaxLb
         exact outerCompactZk_fixedKeygenFieldBase_core P s₀ k sys T (109 / 512)
@@ -5003,7 +5003,7 @@ theorem outerCompactZk_imported_fixedKeygenFieldBase_stdQro61_5_shared
           hAdvU hψ0 Q Nv hNv output
       | fastLb5 =>
         have hfri : sys.fri = FriParams.compact400KBFastLb5 :=
-          hfriEq.trans (H.hfriP.trans CertiFri.P3.ZkKeyChecksSound.fri_fastLb5)
+          hfriEq.trans (H.hfriP.trans Cryptix.CertiFRI.P3.ZkKeyChecksSound.fri_fastLb5)
         have hlb : sys.fri.logBlowup = 5 := by rw [hfri]; rfl
         have hmaxLb' : sys.maxLogDegree + 1 + 5 ≤ 31 := hmaxLb
         exact outerCompactZk_fixedKeygenFieldBase_core P s₀ k sys T (109 / 512)
@@ -5030,10 +5030,10 @@ theorem outerCompactZk_imported_fixedKeygenFieldBase_stdQro61_5_shared
           ring
       _ ≤ (7 / 8 : ℝ) * (((Q + Nv + 2 * NT + NT_aux : ℝ) ^ 2) / (2 : ℝ) ^ 123) :=
           fullCap_qrom_bound_61_5_shared_aux hQ (card_pinnedSpongeAns_ge fslots slots width)
-  · have hck_def : (CertiFri.P3.KeygenZk.zkKeyWith k default).check = true := by
-      rw [CertiFri.P3.VerifyBytesZkKeyed.zkKeyWith_check k default
-          (CertiFri.P3.KeygenZk.fixedRootZk sys T),
-        CertiFri.P3.VerifyBytesZkSingleImported.zkKeyWith_eq_self H.hroot]
+  · have hck_def : (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).check = true := by
+      rw [Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.zkKeyWith_check k default
+          (Cryptix.CertiFRI.P3.KeygenZk.fixedRootZk sys T),
+        Cryptix.CertiFRI.P3.VerifyBytesZkSingleImported.zkKeyWith_eq_self H.hroot]
       exact H.hck
     have h0 :
         (∑ H_or : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
@@ -5041,12 +5041,12 @@ theorem outerCompactZk_imported_fixedKeygenFieldBase_stdQro61_5_shared
             let dout := keygenComp.run H_or
             let d := projD dout
             verifyCompactZkSpongeAccepts P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H_or)
-              (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+              (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
               (output dout a).1 (output dout a).2 = true ∧
             ¬ OneShardStatementHoldsFieldPlainFixedBaseZk starkModel sys T Goldilocks.toZMod
                 P.bounds
-                (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-                  (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+                (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+                  (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
                   (output dout a).1 (output dout a).2).preamble)
             (runWithOracle H_or (advU (keygenComp.run H_or)) (permOracleV pinnedOpY) ψ0 Q)) = 0 := by
       refine Finset.sum_eq_zero fun H_or _ => ?_
@@ -5055,16 +5055,16 @@ theorem outerCompactZk_imported_fixedKeygenFieldBase_stdQro61_5_shared
       have hne : ¬ (let dout := keygenComp.run H_or
           let d := projD dout
           verifyCompactZkSpongeAccepts P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H_or)
-            (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+            (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
             (output dout a).1 (output dout a).2 = true ∧
           ¬ OneShardStatementHoldsFieldPlainFixedBaseZk starkModel sys T Goldilocks.toZMod
               P.bounds
-              (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-                (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+              (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+                (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
                 (output dout a).1 (output dout a).2).preamble) := fun ⟨haccC, _⟩ => by
-        have hdec_d := CertiFri.P3.VerifyBytesZkKeyed.decodeZkKey_zkKeyWith H.hw H.hrw H.hml
+        have hdec_d := Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.decodeZkKey_zkKeyWith H.hw H.hrw H.hml
           hck_def (projD (keygenComp.run H_or))
-        have hks_d := CertiFri.P3.VerifyBytesZkSingleImported.toSystem_zkKeyWith H.hks H.hroot
+        have hks_d := Cryptix.CertiFRI.P3.VerifyBytesZkSingleImported.toSystem_zkKeyWith H.hks H.hroot
           (projD (keygenComp.run H_or))
         exact hfriEq (verifyCompactZkSpongeAccepts_spec hdec_d hks_d haccC).2.2.1
       simp [proj, hne]
@@ -5078,14 +5078,14 @@ private theorem outerCompactZk_fixedKeygenFieldBase_core_withCap
     (T : FixedTrace Goldilocks) (θ : ℝ) {d₀ : Digest}
     (hstepMax : starkSpongeMaxSteps P.bounds.toBounds 32 ≤ stepMax)
     (hchunkMax : singleZkSpongeChunkMax sys k.hidingParams P.bounds.toBounds 3 32 ≤ chunkMax)
-    (hrowMax : singleZkSpongeRowMax sys k.hidingParams 3 3 CertiFri.P3.DomainSep.saltLen ≤ rowMax)
+    (hrowMax : singleZkSpongeRowMax sys k.hidingParams 3 3 Cryptix.CertiFRI.P3.DomainSep.saltLen ≤ rowMax)
     (keygenComp : OracleComp (fun _ : SharedSpongeQuery stepMax chunkMax rowMax =>
       PinnedSpongeAns fslots slots width) D_out)
     (d0 : D_out) (projD : D_out → Digest)
     (NT_all : ℕ) (hNT_all : keygenComp.QueryBound NT_all)
     (hkg_proj : ∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
       projD (keygenComp.run H) =
-        sharedFixedRootZkH sys T CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+        sharedFixedRootZkH sys T Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
           stepMax chunkMax rowMax H)
     (hw : k.key.wireOk = true) (hrw : k.randomizerWidth < 65536) (hml : k.minLogDegree < 65536)
     (hck : k.check = true) (hks : k.toSystem = some sys)
@@ -5138,11 +5138,11 @@ private theorem outerCompactZk_fixedKeygenFieldBase_core_withCap
         let dout := keygenComp.run H
         let d := projD dout
         verifyCompactZkSpongeAcceptsWithCap cap P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
-          (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+          (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
           (output dout a).1 (output dout a).2 = true ∧
         ¬ OneShardStatementHoldsFieldPlainFixedBaseZk starkModel sys T Goldilocks.toZMod P.bounds
-            (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-              (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+            (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+              (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
               (output dout a).1 (output dout a).2).preamble)] :
     let NT := fixedRootQueriesZk starkModel sys T
     (1 / (Fintype.card (SharedSpongeQuery stepMax chunkMax rowMax →
@@ -5152,11 +5152,11 @@ private theorem outerCompactZk_fixedKeygenFieldBase_core_withCap
           let dout := keygenComp.run H
           let d := projD dout
           verifyCompactZkSpongeAcceptsWithCap cap P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
-            (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+            (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
             (output dout a).1 (output dout a).2 = true ∧
           ¬ OneShardStatementHoldsFieldPlainFixedBaseZk starkModel sys T Goldilocks.toZMod P.bounds
-              (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-                (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+              (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+                (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
                 (output dout a).1 (output dout a).2).preamble)
           (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q) ≤
       32 * ((Q + Nv + NT + NT_all : ℕ) : ℝ) ^ 2 * εmax +
@@ -5166,18 +5166,18 @@ private theorem outerCompactZk_fixedKeygenFieldBase_core_withCap
   set sysCap := systemWithMaxLogDegree sys cap
   let attempt : D_out →
       SharedSpongeQuery stepMax chunkMax rowMax × (PinnedSpongeAns fslots slots width × W_aux) →
-      SAttemptPrunedZk Goldilocks GoldilocksExt3 Digest CertiFri.P3.DomainSep.Salt :=
-    fun dout a => CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-      (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+      SAttemptPrunedZk Goldilocks GoldilocksExt3 Digest Cryptix.CertiFRI.P3.DomainSep.Salt :=
+    fun dout a => Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+      (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
       (output dout a).1 (output dout a).2
   have hmain := stdQro_verifySingleMultiZk_fixedKeygenFieldBase_dom_aux s₀ sysCap T k.hidingParams
-    CertiFri.P3.TranscriptSimZk.saltEmbed CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk hcap θ
+    Cryptix.CertiFRI.P3.TranscriptSimZk.saltEmbed Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk hcap θ
     P.bounds hstepMax hchunkMax hrowMax keygenComp d0 projD NT_all hNT_all hkg_proj
     hplain hfixed hheightOk htwo hN hNp hθ0 hθ1 hgap hL hεpcs h0
     hfslots hslots hcommit hquery hwidth hpcs hε hT hAdvU hψ0 Q Nv hNv attempt
-  have hck_def : (CertiFri.P3.KeygenZk.zkKeyWith k default).check = true := by
-    rw [CertiFri.P3.VerifyBytesZkKeyed.zkKeyWith_check k default d₀,
-      CertiFri.P3.VerifyBytesZkSingleImported.zkKeyWith_eq_self hroot]
+  have hck_def : (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).check = true := by
+    rw [Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.zkKeyWith_check k default d₀,
+      Cryptix.CertiFRI.P3.VerifyBytesZkSingleImported.zkKeyWith_eq_self hroot]
     exact hck
   have hmono :
       (∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
@@ -5185,11 +5185,11 @@ private theorem outerCompactZk_fixedKeygenFieldBase_core_withCap
           let dout := keygenComp.run H
           let d := projD dout
           verifyCompactZkSpongeAcceptsWithCap cap P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
-            (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+            (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
             (output dout a).1 (output dout a).2 = true ∧
           ¬ OneShardStatementHoldsFieldPlainFixedBaseZk starkModel sys T Goldilocks.toZMod P.bounds
-              (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-                (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+              (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+                (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
                 (output dout a).1 (output dout a).2).preamble)
           (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q)) ≤
       (∑ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
@@ -5197,7 +5197,7 @@ private theorem outerCompactZk_fixedKeygenFieldBase_core_withCap
           let dout := keygenComp.run H
           let d := projD dout
           verifyTensorMultiArityPrunedSpongeAcceptsZk s₀ starkModel (sysCap.withFixedCommit d)
-            k.hidingParams CertiFri.P3.TranscriptSimZk.saltEmbed
+            k.hidingParams Cryptix.CertiFRI.P3.TranscriptSimZk.saltEmbed
             (sharedSpongeOracle stepMax chunkMax rowMax H) (attempt dout a) = true ∧
           SingleCoveredZk P.bounds.toBounds (attempt dout a) ∧
           ¬ OneShardStatementHoldsFieldFixedBaseZk starkModel sysCap T (attempt dout a).preamble)
@@ -5205,18 +5205,18 @@ private theorem outerCompactZk_fixedKeygenFieldBase_core_withCap
     refine Finset.sum_le_sum fun H _ => measProb_mono (fun a ha => ?_) _
     set dout := keygenComp.run H
     set d := projD dout
-    have hdec_d : decodeZkKey (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d)) =
-        some (CertiFri.P3.KeygenZk.zkKeyWith k d) :=
-      CertiFri.P3.VerifyBytesZkKeyed.decodeZkKey_zkKeyWith hw hrw hml hck_def d
+    have hdec_d : decodeZkKey (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d)) =
+        some (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d) :=
+      Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.decodeZkKey_zkKeyWith hw hrw hml hck_def d
     obtain ⟨hacc_uncap, hdeg⟩ := verifyCompactZkSpongeAcceptsWithCap_spec hdec_d ha.1
-    have hshape_eq : (CertiFri.P3.KeygenZk.zkKeyWith k d).compactShape =
-        (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape :=
+    have hshape_eq : (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d).compactShape =
+        (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape :=
       compactShape_zkKeyWith k d
     rw [hshape_eq] at hdeg
     obtain ⟨hver, hcov, hnotF⟩ := compactZk_fieldPlainFixedBase_event_imp hw hrw hml hck_def hks
       hroot hplainC hT htwoFull hacc_uncap ha.2
     have hverCap : verifyTensorMultiArityPrunedSpongeAcceptsZk s₀ starkModel
-        (sysCap.withFixedCommit d) k.hidingParams CertiFri.P3.TranscriptSimZk.saltEmbed
+        (sysCap.withFixedCommit d) k.hidingParams Cryptix.CertiFRI.P3.TranscriptSimZk.saltEmbed
         (sharedSpongeOracle stepMax chunkMax rowMax H) (attempt dout a) = true := by
       rw [withFixedCommit_systemWithMaxLogDegree]
       exact verifyTensorMultiArityPrunedSpongeAcceptsZk_withMaxLogDegree hver hdeg
@@ -5297,14 +5297,14 @@ theorem outerCompactZk_shape64_fixedKeygenFieldBase_stdQro64_shared
     (hshape : OuterZkCompact64Shape sys P)
     (hstepMax : starkSpongeMaxSteps P.bounds.toBounds 32 ≤ stepMax)
     (hchunkMax : singleZkSpongeChunkMax sys k.hidingParams P.bounds.toBounds 3 32 ≤ chunkMax)
-    (hrowMax : singleZkSpongeRowMax sys k.hidingParams 3 3 CertiFri.P3.DomainSep.saltLen ≤ rowMax)
+    (hrowMax : singleZkSpongeRowMax sys k.hidingParams 3 3 Cryptix.CertiFRI.P3.DomainSep.saltLen ≤ rowMax)
     (keygenComp : OracleComp (fun _ : SharedSpongeQuery stepMax chunkMax rowMax =>
       PinnedSpongeAns fslots slots width) D_out)
     (d0 : D_out) (projD : D_out → Digest)
     (NT_aux : ℕ) (hNT_all : keygenComp.QueryBound (fixedRootQueriesZk starkModel sys T + NT_aux))
     (hkg_proj : ∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
       projD (keygenComp.run H) =
-        sharedFixedRootZkH sys T CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+        sharedFixedRootZkH sys T Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
           stepMax chunkMax rowMax H)
     (hfslots : defaultTensorChallengeCap ≤ fslots) (hslots : sys.fri.numQueries + 1 ≤ slots)
     (hwidth : 32 ≤ width)
@@ -5329,11 +5329,11 @@ theorem outerCompactZk_shape64_fixedKeygenFieldBase_stdQro64_shared
         let d := projD dout
         verifyCompactZkSpongeAcceptsWithCap (outerCompact64Cap true sys.fri) P s₀
           (sharedSpongeOracle stepMax chunkMax rowMax H)
-          (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+          (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
           (output dout a).1 (output dout a).2 = true ∧
         ¬ OneShardStatementHoldsFieldPlainFixedBaseZk starkModel sys T Goldilocks.toZMod P.bounds
-            (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-              (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+            (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+              (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
               (output dout a).1 (output dout a).2).preamble)] :
     let NT := fixedRootQueriesZk starkModel sys T
     (1 / (Fintype.card (SharedSpongeQuery stepMax chunkMax rowMax →
@@ -5344,11 +5344,11 @@ theorem outerCompactZk_shape64_fixedKeygenFieldBase_stdQro64_shared
           let d := projD dout
           verifyCompactZkSpongeAcceptsWithCap (outerCompact64Cap true sys.fri) P s₀
             (sharedSpongeOracle stepMax chunkMax rowMax H)
-            (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d))
+            (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
             (output dout a).1 (output dout a).2 = true ∧
           ¬ OneShardStatementHoldsFieldPlainFixedBaseZk starkModel sys T Goldilocks.toZMod P.bounds
-              (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-                (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+              (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+                (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
                 (output dout a).1 (output dout a).2).preamble)
           (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q) ≤
       (7 / 8 : ℝ) * (((Q + Nv + 2 * NT + NT_aux : ℝ) / 2 ^ 64) ^ 2) := by
@@ -5357,7 +5357,7 @@ theorem outerCompactZk_shape64_fixedKeygenFieldBase_stdQro64_shared
   have hnat : Q + Nv + NT + (NT + NT_aux) = Q + Nv + 2 * NT + NT_aux := by omega
   cases hshape with
   | balanced hfri _ htwo hadm hplainC hN hNp hB hG hC hZ =>
-    obtain ⟨hfixed, hheightOk, hplain⟩ := CertiFri.Stark.System.admissible_sound hadm
+    obtain ⟨hfixed, hheightOk, hplain⟩ := Cryptix.CertiFRI.Stark.System.admissible_sound hadm
     have hcap : 0 < sys.fri.maxLogArity := by rw [hfri]; decide
     have hlb : sys.fri.logBlowup = 4 := by rw [hfri]; rfl
     have hcapEq : outerCompact64Cap true sys.fri = 21 := by
@@ -5381,7 +5381,7 @@ theorem outerCompactZk_shape64_fixedKeygenFieldBase_stdQro64_shared
     exact (mul_le_mul_of_nonneg_left (Finset.sum_le_sum fun H _ =>
       measProb_mono (fun a ha => by rw [hcapEq] at ha; exact ha) _) (by positivity)).trans hbound
   | fast hfri _ htwo hadm hplainC hN hNp hB hG hC hZ =>
-    obtain ⟨hfixed, hheightOk, hplain⟩ := CertiFri.Stark.System.admissible_sound hadm
+    obtain ⟨hfixed, hheightOk, hplain⟩ := Cryptix.CertiFRI.Stark.System.admissible_sound hadm
     have hcap : 0 < sys.fri.maxLogArity := by rw [hfri]; decide
     have hlb : sys.fri.logBlowup = 4 := by rw [hfri]; rfl
     have hcapEq : outerCompact64Cap true sys.fri = 23 := by
@@ -5405,7 +5405,7 @@ theorem outerCompactZk_shape64_fixedKeygenFieldBase_stdQro64_shared
     exact (mul_le_mul_of_nonneg_left (Finset.sum_le_sum fun H _ =>
       measProb_mono (fun a ha => by rw [hcapEq] at ha; exact ha) _) (by positivity)).trans hbound
   | ultra hfri _ htwo hadm hplainC hN hNp hB hG hC hZ =>
-    obtain ⟨hfixed, hheightOk, hplain⟩ := CertiFri.Stark.System.admissible_sound hadm
+    obtain ⟨hfixed, hheightOk, hplain⟩ := Cryptix.CertiFRI.Stark.System.admissible_sound hadm
     have hcap : 0 < sys.fri.maxLogArity := by rw [hfri]; decide
     have hlb : sys.fri.logBlowup = 4 := by rw [hfri]; rfl
     have hcapEq : outerCompact64Cap true sys.fri = 18 := by
@@ -5444,13 +5444,13 @@ def QromAcceptedOuterCompactShared {fslots slots width : ℕ}
     (H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width)
     (d : Digest) (pubBytes pfBytes : ByteArray) : Prop :=
   verifyCompactSingleSpongeAccepts P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
-    (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d)) pubBytes pfBytes = true
+    (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d)) pubBytes pfBytes = true
 
 /-- Canonical decoded preamble of a transparent 1-shard outer compact proof, independent of the
 digest `d` inside `keyWith k d`. -/
 def outerCompactPreamble (k : Key) (pubBytes pfBytes : ByteArray) :
     BatchPreamble Goldilocks Digest :=
-  (compactSingleOf (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+  (compactSingleOf (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
     pubBytes pfBytes).preamble
 
 /-- Shared-QRO hiding (`--stark-zk`) 1-shard outer compact acceptance predicate matching
@@ -5461,14 +5461,14 @@ def QromAcceptedOuterZkCompactShared {fslots slots width : ℕ}
     (H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width)
     (d : Digest) (pubBytes pfBytes : ByteArray) : Prop :=
   verifyCompactZkSpongeAccepts P s₀ (sharedSpongeOracle stepMax chunkMax rowMax H)
-    (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d)) pubBytes pfBytes = true
+    (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d)) pubBytes pfBytes = true
 
 /-- Canonical decoded preamble of a hiding (`--stark-zk`) 1-shard outer compact proof, independent
 of the digest `d` inside `zkKeyWith k d`. -/
 def outerZkCompactPreamble (k : ZkKey) (pubBytes pfBytes : ByteArray) :
     BatchPreamble Goldilocks Digest :=
-  (CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-    (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape pubBytes pfBytes).preamble
+  (Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+    (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape pubBytes pfBytes).preamble
 
 /-- Runtime-capped `64.0b` shared-QRO transparent 1-shard outer compact acceptance predicate:
 enforces the per-preset active trace log-degree cap `outerCompact64Cap false sys.fri`
@@ -5480,15 +5480,15 @@ def QromAcceptedOuterCompactShared64 {fslots slots width : ℕ}
     (d : Digest) (pubBytes pfBytes : ByteArray) : Prop :=
   verifyCompactSingleSpongeAcceptsWithCap (outerCompact64Cap false sys.fri) P s₀
     (sharedSpongeOracle stepMax chunkMax rowMax H)
-    (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d)) pubBytes pfBytes = true
+    (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d)) pubBytes pfBytes = true
 
 theorem QromAcceptedOuterCompactShared64.to_uncapped {fslots slots width : ℕ}
     {stepMax chunkMax rowMax : ℕ} {s₀ : Digest} {P : Profile}
     {k : Key} {sys : System Goldilocks Digest}
     {H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width}
     {d : Digest} {pubBytes pfBytes : ByteArray}
-    (hdec : decodeKey (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d)) =
-      some (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
+    (hdec : decodeKey (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d)) =
+      some (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
     (h : QromAcceptedOuterCompactShared64 stepMax chunkMax rowMax s₀ P k sys H d pubBytes pfBytes) :
     QromAcceptedOuterCompactShared stepMax chunkMax rowMax s₀ P k H d pubBytes pfBytes :=
   (verifyCompactSingleSpongeAcceptsWithCap_spec hdec h).1
@@ -5503,15 +5503,15 @@ def QromAcceptedOuterZkCompactShared64 {fslots slots width : ℕ}
     (d : Digest) (pubBytes pfBytes : ByteArray) : Prop :=
   verifyCompactZkSpongeAcceptsWithCap (outerCompact64Cap true sys.fri) P s₀
     (sharedSpongeOracle stepMax chunkMax rowMax H)
-    (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d)) pubBytes pfBytes = true
+    (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d)) pubBytes pfBytes = true
 
 theorem QromAcceptedOuterZkCompactShared64.to_uncapped {fslots slots width : ℕ}
     {stepMax chunkMax rowMax : ℕ} {s₀ : Digest} {P : Profile}
     {k : ZkKey} {sys : System Goldilocks Digest}
     {H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width}
     {d : Digest} {pubBytes pfBytes : ByteArray}
-    (hdec : decodeZkKey (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d)) =
-      some (CertiFri.P3.KeygenZk.zkKeyWith k d))
+    (hdec : decodeZkKey (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d)) =
+      some (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
     (h : QromAcceptedOuterZkCompactShared64 stepMax chunkMax rowMax s₀ P k sys H d pubBytes pfBytes) :
     QromAcceptedOuterZkCompactShared stepMax chunkMax rowMax s₀ P k H d pubBytes pfBytes :=
   (verifyCompactZkSpongeAcceptsWithCap_spec hdec h).1
@@ -5522,13 +5522,13 @@ heights, `logDegrees ≤ sys.maxLogDegree`, AND `P.rejectInactivePreprocessed = 
 Admissible.fixedActiveOk sys pre = true` directly from `verifyCompactSingleSpongeAccepts`. -/
 theorem outerCompactAccept_facts_sponge {fslots slots width : ℕ}
     {P : Profile} {s₀ : Digest} {k : Key} {sys : System Goldilocks Digest} {d : Digest}
-    (hdec : decodeKey (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d)) =
-      some (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
-    (hks : (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d).toSystem = some (sys.withFixedCommit d))
+    (hdec : decodeKey (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d)) =
+      some (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
+    (hks : (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d).toSystem = some (sys.withFixedCommit d))
     {f : ∀ q, STAnsSponge Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width q}
     {pubBytes pfBytes : ByteArray}
     (hacc : verifyCompactSingleSpongeAccepts P s₀ f
-      (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d)) pubBytes pfBytes = true) :
+      (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d)) pubBytes pfBytes = true) :
     let pre := outerCompactPreamble k pubBytes pfBytes
     ∃ hdr : ShardHeader Goldilocks Digest, pre.headers = #[hdr] ∧
       pre.messages = #[] ∧ hdr.active.size = sys.circuits.size ∧
@@ -5546,25 +5546,25 @@ theorem outerCompactAccept_facts_sponge {fslots slots width : ℕ}
   rw [hks] at hacc; dsimp only at hacc
   by_cases hfri : (sys.withFixedCommit d).fri = P.fri
   · simp only [hfri, ne_eq, not_true_eq_false, ↓reduceIte] at hacc
-    have hsh : (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d).compactShape =
-        (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape := compactShape_keyWith k d
+    have hsh : (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d).compactShape =
+        (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape := compactShape_keyWith k d
     rw [hsh] at hacc
-    cases hc : CertiFri.P3.Wire.decodeClaims pubBytes with
+    cases hc : Cryptix.CertiFRI.P3.Wire.decodeClaims pubBytes with
     | none => simp [hc] at hacc
     | some claims =>
-      cases hp : decodeCompactV6 (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
+      cases hp : decodeCompactV6 (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape
           pfBytes with
       | none => simp [hc, hp] at hacc
       | some p =>
         simp only [hc, hp, Bool.and_eq_true] at hacc
         obtain ⟨⟨hpreChk, hver⟩, _⟩ := hacc
         have hcomp : compactSingleOf
-            (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).compactShape pubBytes pfBytes =
+            (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).compactShape pubBytes pfBytes =
             ⟨claims, p⟩ := by
           simp [compactSingleOf, hc, hp]
         have hpreEq : pre = (SAttemptPruned.mk claims p).preamble := by
           dsimp only [pre, outerCompactPreamble]; rw [hcomp]
-        have hcov := CertiFri.P3.ByteFaithful.singleCovered_of_preambleChecks (a := ⟨claims, p⟩) hpreChk
+        have hcov := Cryptix.CertiFRI.P3.ByteFaithful.singleCovered_of_preambleChecks (a := ⟨claims, p⟩) hpreChk
         have hshape : Stark.shapeOk (sys.withFixedCommit d) p = true := by
           simp only [verifyTensorMultiArityPrunedSpongeAccepts,
             verifyTensorMultiArityPrunedAccepts, Stark.verifyTensorMultiArity,
@@ -5601,13 +5601,13 @@ heights, `logDegrees ≤ sys.maxLogDegree`, AND `P.rejectInactivePreprocessed = 
 Admissible.fixedActiveOk sys pre = true` directly from `verifyCompactZkSpongeAccepts`. -/
 theorem outerZkCompactAccept_facts_sponge {fslots slots width : ℕ}
     {P : Profile} {s₀ : Digest} {k : ZkKey} {sys : System Goldilocks Digest} {d : Digest}
-    (hdec : decodeZkKey (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d)) =
-      some (CertiFri.P3.KeygenZk.zkKeyWith k d))
-    (hks : (CertiFri.P3.KeygenZk.zkKeyWith k d).toSystem = some (sys.withFixedCommit d))
+    (hdec : decodeZkKey (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d)) =
+      some (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
+    (hks : (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d).toSystem = some (sys.withFixedCommit d))
     {f : ∀ q, STAnsSponge Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width q}
     {pubBytes pfBytes : ByteArray}
     (hacc : verifyCompactZkSpongeAccepts P s₀ f
-      (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d)) pubBytes pfBytes = true) :
+      (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d)) pubBytes pfBytes = true) :
     let pre := outerZkCompactPreamble k pubBytes pfBytes
     ∃ hdr : ShardHeader Goldilocks Digest, pre.headers = #[hdr] ∧
       pre.messages = #[] ∧ hdr.active.size = sys.circuits.size ∧
@@ -5627,19 +5627,19 @@ theorem outerZkCompactAccept_facts_sponge {fslots slots width : ℕ}
   by_cases hfri : (sys.withFixedCommit d).fri = P.fri
   · simp only [hfri, ne_eq, not_true_eq_false, ↓reduceIte] at hacc
     rw [compactShape_zkKeyWith] at hacc
-    cases hc : CertiFri.P3.Wire.decodeClaims pubBytes with
+    cases hc : Cryptix.CertiFRI.P3.Wire.decodeClaims pubBytes with
     | none => simp [hc] at hacc
     | some claims =>
-      cases hp : decodeCompactV6Zk (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape
+      cases hp : decodeCompactV6Zk (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape
           pfBytes with
       | none => simp [hc, hp] at hacc
       | some p =>
         simp only [hc, hp, Bool.and_eq_true] at hacc
         obtain ⟨⟨⟨hw, hsc⟩, hver⟩, _⟩ := hacc
-        have hcomp : CertiFri.P3.CompactZkTransfer.compactZkSingleOf
-            (CertiFri.P3.KeygenZk.zkKeyWith k default).compactShape pubBytes pfBytes =
+        have hcomp : Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf
+            (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).compactShape pubBytes pfBytes =
             ⟨claims, p⟩ := by
-          simp [CertiFri.P3.CompactZkTransfer.compactZkSingleOf, hc, hp, hw]
+          simp [Cryptix.CertiFRI.P3.CompactZkTransfer.compactZkSingleOf, hc, hp, hw]
         have hpreEq : pre = (SAttemptPrunedZk.mk claims p).preamble := by
           dsimp only [pre, outerZkCompactPreamble]; rw [hcomp]
         have hpreCov : Admissible.preambleCoveredOk P.bounds (zkSinglePreamble p claims) = true := by
@@ -5700,9 +5700,9 @@ theorem shippedOuterCompact_single_to_compressWrapMirrorLenient_of_qrom
     (hfind : prep.find? outerProg.entry = some sel)
     (hres : sel.resolved.name = outerProg.entry)
     (hret : tiling2RetainedOkB outerProg.retained LO.base = true)
-    (hdec : decodeKey (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d)) =
-      some (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
-    (hks : (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d).toSystem = some (sys.withFixedCommit d))
+    (hdec : decodeKey (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d)) =
+      some (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
+    (hks : (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d).toSystem = some (sys.withFixedCommit d))
     {H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width}
     {pubBytes pfBytes : ByteArray}
     (hacc : QromAcceptedOuterCompactShared stepMax chunkMax rowMax s₀ P k H d pubBytes pfBytes)
@@ -5738,9 +5738,9 @@ theorem shippedOuterCompact_mixedStrict_to_compressWrapMirrorLenient_of_qrom
     (hfind : prep.find? outerProg.entry = some sel)
     (hres : sel.resolved.name = outerProg.entry)
     (hret : tiling2RetainedOkB outerProg.retained LO.base = true)
-    (hdec : decodeKey (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d)) =
-      some (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d))
-    (hks : (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d).toSystem = some (sys.withFixedCommit d))
+    (hdec : decodeKey (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d)) =
+      some (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d))
+    (hks : (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d).toSystem = some (sys.withFixedCommit d))
     {H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width}
     {pubBytes pfBytes : ByteArray}
     (hacc : QromAcceptedOuterCompactShared stepMax chunkMax rowMax s₀ P k H d pubBytes pfBytes)
@@ -5776,9 +5776,9 @@ theorem shippedOuterZkCompact_single_to_compressWrapMirrorLenient_of_qrom
     (hfind : prep.find? outerProg.entry = some sel)
     (hres : sel.resolved.name = outerProg.entry)
     (hret : tiling2RetainedOkB outerProg.retained LO.base = true)
-    (hdec : decodeZkKey (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d)) =
-      some (CertiFri.P3.KeygenZk.zkKeyWith k d))
-    (hks : (CertiFri.P3.KeygenZk.zkKeyWith k d).toSystem = some (sys.withFixedCommit d))
+    (hdec : decodeZkKey (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d)) =
+      some (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
+    (hks : (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d).toSystem = some (sys.withFixedCommit d))
     {H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width}
     {pubBytes pfBytes : ByteArray}
     (hacc : QromAcceptedOuterZkCompactShared stepMax chunkMax rowMax s₀ P k H d pubBytes pfBytes)
@@ -5815,9 +5815,9 @@ theorem shippedOuterZkCompact_mixedStrict_to_compressWrapMirrorLenient_of_qrom
     (hfind : prep.find? outerProg.entry = some sel)
     (hres : sel.resolved.name = outerProg.entry)
     (hret : tiling2RetainedOkB outerProg.retained LO.base = true)
-    (hdec : decodeZkKey (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d)) =
-      some (CertiFri.P3.KeygenZk.zkKeyWith k d))
-    (hks : (CertiFri.P3.KeygenZk.zkKeyWith k d).toSystem = some (sys.withFixedCommit d))
+    (hdec : decodeZkKey (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d)) =
+      some (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d))
+    (hks : (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d).toSystem = some (sys.withFixedCommit d))
     {H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width}
     {pubBytes pfBytes : ByteArray}
     (hacc : QromAcceptedOuterZkCompactShared stepMax chunkMax rowMax s₀ P k H d pubBytes pfBytes)
@@ -6090,24 +6090,24 @@ private theorem keyWith_decode_toSystem_of_parts
     {k : Key} {sys : System Goldilocks Digest} {d₀ : Digest}
     (hw : k.wireOk = true) (hck : k.check = true) (hks : k.toSystem = some sys)
     (hroot : k.preprocessedCommit = some #[d₀]) (d : Digest) :
-    decodeKey (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d)) =
-      some (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d) ∧
-    (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d).toSystem = some (sys.withFixedCommit d) := by
-  have hck_def : (CertiFri.P3.ByteLinkPinnedFixed.keyWith k default).check = true := by
-    rw [CertiFri.P3.VerifyBytesPinnedKeyed.keyWith_check k default d₀,
-      CertiFri.P3.VerifyBytesUnpinnedBase.keyWith_eq_self hroot]
+    decodeKey (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d)) =
+      some (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d) ∧
+    (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d).toSystem = some (sys.withFixedCommit d) := by
+  have hck_def : (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k default).check = true := by
+    rw [Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed.keyWith_check k default d₀,
+      Cryptix.CertiFRI.P3.VerifyBytesUnpinnedBase.keyWith_eq_self hroot]
     exact hck
-  exact ⟨CertiFri.P3.VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw) hck_def d,
-    CertiFri.P3.VerifyBytesUnpinnedBase.toSystem_keyWith hks hroot d⟩
+  exact ⟨Cryptix.CertiFRI.P3.VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw) hck_def d,
+    Cryptix.CertiFRI.P3.VerifyBytesUnpinnedBase.toSystem_keyWith hks hroot d⟩
 
 private theorem keyWith_decode_toSystem_of_imported
     {P : Profile} {pre : Preset} {vkBytes : ByteArray} {k : Key}
     {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     (hdec : decodeKey vkBytes = some k) (hks : k.toSystem = some sys)
     (hchk : P.keyChecksOneShardImported pre vkBytes T false true = true) (d : Digest) :
-    decodeKey (encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d)) =
-      some (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d) ∧
-    (CertiFri.P3.ByteLinkPinnedFixed.keyWith k d).toSystem = some (sys.withFixedCommit d) := by
+    decodeKey (encodeKey (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d)) =
+      some (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d) ∧
+    (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith k d).toSystem = some (sys.withFixedCommit d) := by
   obtain ⟨k', sys', hdec', hks', hw, hck, -, hroot, -⟩ := keyChecksOneShardImported_spec hchk
   rw [hdec] at hdec'; cases hdec'
   rw [hks] at hks'; cases hks'
@@ -6118,25 +6118,25 @@ private theorem zkKeyWith_decode_toSystem_of_parts
     (hw : k.key.wireOk = true) (hrw : k.randomizerWidth < 65536) (hml : k.minLogDegree < 65536)
     (hck : k.check = true) (hks : k.toSystem = some sys)
     (hroot : k.key.preprocessedCommit = some #[d₀]) (d : Digest) :
-    decodeZkKey (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d)) =
-      some (CertiFri.P3.KeygenZk.zkKeyWith k d) ∧
-    (CertiFri.P3.KeygenZk.zkKeyWith k d).toSystem = some (sys.withFixedCommit d) := by
-  have hck_def : (CertiFri.P3.KeygenZk.zkKeyWith k default).check = true := by
-    rw [CertiFri.P3.VerifyBytesZkKeyed.zkKeyWith_check k default d₀,
-      CertiFri.P3.VerifyBytesZkSingleImported.zkKeyWith_eq_self hroot]
+    decodeZkKey (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d)) =
+      some (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d) ∧
+    (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d).toSystem = some (sys.withFixedCommit d) := by
+  have hck_def : (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k default).check = true := by
+    rw [Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.zkKeyWith_check k default d₀,
+      Cryptix.CertiFRI.P3.VerifyBytesZkSingleImported.zkKeyWith_eq_self hroot]
     exact hck
-  exact ⟨CertiFri.P3.VerifyBytesZkKeyed.decodeZkKey_zkKeyWith hw hrw hml hck_def d,
-    CertiFri.P3.VerifyBytesZkSingleImported.toSystem_zkKeyWith hks hroot d⟩
+  exact ⟨Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.decodeZkKey_zkKeyWith hw hrw hml hck_def d,
+    Cryptix.CertiFRI.P3.VerifyBytesZkSingleImported.toSystem_zkKeyWith hks hroot d⟩
 
 private theorem zkKeyWith_decode_toSystem_of_imported
     {P : Profile} {pre : HidingPreset} {vkBytes : ByteArray} {k : ZkKey}
     {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
     (hdec : decodeZkKey vkBytes = some k) (hks : k.toSystem = some sys)
     (hchk : P.zkKeyChecksSingleImported pre vkBytes T false true = true) (d : Digest) :
-    decodeZkKey (encodeZkKey (CertiFri.P3.KeygenZk.zkKeyWith k d)) =
-      some (CertiFri.P3.KeygenZk.zkKeyWith k d) ∧
-    (CertiFri.P3.KeygenZk.zkKeyWith k d).toSystem = some (sys.withFixedCommit d) := by
-  obtain ⟨k', sys', H⟩ := CertiFri.P3.ZkKeyChecksSound.zkKeyChecksSingleImported_sound hchk
+    decodeZkKey (encodeZkKey (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d)) =
+      some (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d) ∧
+    (Cryptix.CertiFRI.P3.KeygenZk.zkKeyWith k d).toSystem = some (sys.withFixedCommit d) := by
+  obtain ⟨k', sys', H⟩ := Cryptix.CertiFRI.P3.ZkKeyChecksSound.zkKeyChecksSingleImported_sound hchk
   have hdec' := H.hdec
   have hks' := H.hks
   rw [hdec] at hdec'; cases hdec'
@@ -6203,7 +6203,7 @@ private theorem programLink_of_cert_exact_shipped
     (R : RootFactsOf cert (Ix.Cert.MultiStark.FormalKey.callableIndexOf (certBytecodeOf cert ex))
       entryIdx argsOf (fun d => List.ofFn d)) :
     let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
-    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    key.preprocessedCommit = some #[Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T] ∧
       ∃ L : ProgramLink source entry key sys T entryIdx argsOf (fun d => List.ofFn d),
         L.result = R.result ∧
         (⟨L.id, L.cert⟩ : Σ i, CompiledCertOf source entry i) = ⟨id, cert⟩ := by
@@ -6263,7 +6263,7 @@ private theorem constraintsPlainOk_of_keyedPlainOk_shipped
     (hsys : key.toPinnedSystem = some sys)
     (hcommit : key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T])
     (hplain : Pinned.keyedPlainOk key = true) (hfixed : Pinned.noFixedOk key = false) :
-    CertiFri.Stark.Admissible.constraintsPlainOk sys = true := by
+    Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true := by
   have hsysT := VerifyBytesPinnedImported.toPinnedSystem_keyWith hsys hcommit
   have hfam : Pinned.familySystem key = some (sys.withFixedCommit default) := by
     simp [Pinned.familySystem, hfixed, Pinned.templateKey_eq, hsysT]
@@ -6275,10 +6275,10 @@ private theorem lookupRows_lt_of_aiurProfile_shipped
     (hbs : Pinned.pinnedBuild key = some sys)
     {pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest}
     (hcov : BatchCoveredPinned (sys.withFixedCommit d) (Pinned.aiurProfile key).bounds.toBounds pa) :
-    CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
+    Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
       pa.batch.preamble + 1 < 2 ^ 63 := by
   have hlk := hcov.rows.lookupRows
-  change CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
+  change Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
       pa.batch.preamble ≤ (Pinned.aiurProfile key).bounds.lookupRows at hlk
   rw [Pinned.aiurProfile_bounds hbs] at hlk
   exact lt_of_le_of_lt (Nat.add_le_add_right hlk 1) (lookupRowsBudget_lt sys (Pinned.aiurSizeBounds key))
@@ -6288,13 +6288,13 @@ private theorem lookupRows_lt_of_ixVm2p23_shipped
     (hshape : IxVm2p23_4096ShShape sys B)
     {pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest}
     (hcov : BatchCoveredPinned (sys.withFixedCommit d) B.toBounds pa) :
-    CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
+    Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
       pa.batch.preamble + 1 < 2 ^ 63 := by
   have hlk := hcov.rows.lookupRows
-  change CertiFri.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
+  change Cryptix.CertiFRI.Stark.Admissible.preambleRows (fun ci => ci.graph.lookups.size) sys
       pa.batch.preamble ≤ B.lookupRows at hlk
   have hitem := hshape.hrowItem
-  dsimp only [CertiFri.Exec.Stark.rowItemBound, CertiFri.Stark.BatchBounds.toBounds] at hitem
+  dsimp only [Cryptix.CertiFRI.Exec.Stark.rowItemBound, Cryptix.CertiFRI.Stark.BatchBounds.toBounds] at hitem
   omega
 
 private structure DriverIxVMSetupShipped
@@ -6316,7 +6316,7 @@ private structure DriverIxVMSetupShipped
   hProgL : VerifiedIxVMProgramFields8BoundedWithCap rowCap l.prepared.environment.source l.entry L.cert
   hUnit : L.result = .tuple []
   hfixedOk : sys.FixedOk
-  hplainC : CertiFri.Stark.Admissible.constraintsPlainOk sys = true
+  hplainC : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true
   hbs : Pinned.pinnedBuild key = some sys
   hcpow : sys.fri.commitPowBits ≤ 32
 
@@ -6396,7 +6396,7 @@ private theorem exists_driverIxVMSetupShipped
   exact ⟨{
     hMod := hMod, hPinFacts := hfacts.1, hClaimLen := hfacts.2.1, hImported := hfacts.2.2,
     L := L, hProgL := hProgL, hUnit := hLUnit,
-    hfixedOk := (CertiFri.Stark.System.admissible_sound hadm).1,
+    hfixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1,
     hplainC := hplainC, hbs := hbs, hcpow := hcpow }⟩
 
 private structure FrontendSetupShipped
@@ -6422,7 +6422,7 @@ private structure FrontendSetupShipped
     (fun d => (List.ofFn d).map .field) LF.cert
   hUnit : LF.result = .tuple []
   hfixedOk : sysF.FixedOk
-  hplainC : CertiFri.Stark.Admissible.constraintsPlainOk sysF = true
+  hplainC : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sysF = true
   hbs : Pinned.pinnedBuild keyF = some sysF
   hcpow : sysF.fri.commitPowBits ≤ 32
 
@@ -6471,7 +6471,7 @@ private theorem exists_frontendSetupShipped
   exact ⟨{
     hPinFacts := hfactsF.1, hClaimLen := hfactsF.2.1, hImported := hfactsF.2.2,
     LF := LF, hProgF := hProgF, hUnit := hLUnitF,
-    hfixedOk := (CertiFri.Stark.System.admissible_sound hadmF).1,
+    hfixedOk := (Cryptix.CertiFRI.Stark.System.admissible_sound hadmF).1,
     hplainC := hplainCF, hbs := hbsF, hcpow := hcpowF }⟩
 
 /-! ### Single-Hop Shared-QRO Dominating Domains & Joint Keygen Combinators -/
@@ -6579,7 +6579,7 @@ def shippedOuterZk2ChunkMax (sysV : System Goldilocks Digest) (BV : BatchBounds)
 /-- Dominating row bound for 2-circuit (`CompiledIxVM` + shipped hiding `OuterZkCompact`). -/
 def shippedOuterZk2RowMax (sysV sysO : System Goldilocks Digest) (kO : ZkKey) : ℕ :=
   max (pinnedSpongeRowMax sysV 3 3)
-    (singleZkSpongeRowMax sysO kO.hidingParams 3 3 CertiFri.P3.DomainSep.saltLen)
+    (singleZkSpongeRowMax sysO kO.hidingParams 3 3 Cryptix.CertiFRI.P3.DomainSep.saltLen)
 
 /-- Shared finite QRO query domain for `CompiledIxVM` + shipped hiding `OuterZkCompact`. -/
 abbrev ShippedOuterZk2SpongeQuery (sysV : System Goldilocks Digest) (BV : BatchBounds)
@@ -6602,7 +6602,7 @@ private theorem le_shippedOuterZk2ChunkMax_2 (sysV : System Goldilocks Digest) (
 private theorem le_shippedOuterZk2RowMax_1 (sysV sysO : System Goldilocks Digest) (kO : ZkKey) :
     pinnedSpongeRowMax sysV 3 3 ≤ shippedOuterZk2RowMax sysV sysO kO := le_max_left _ _
 private theorem le_shippedOuterZk2RowMax_2 (sysV sysO : System Goldilocks Digest) (kO : ZkKey) :
-    singleZkSpongeRowMax sysO kO.hidingParams 3 3 CertiFri.P3.DomainSep.saltLen ≤
+    singleZkSpongeRowMax sysO kO.hidingParams 3 3 Cryptix.CertiFRI.P3.DomainSep.saltLen ≤
       shippedOuterZk2RowMax sysV sysO kO := le_max_right _ _
 
 /-- Dominating step bound for 3-circuit (`Frontend + CompiledIxVM` + hiding `OuterZkCompact`). -/
@@ -6622,7 +6622,7 @@ def shippedOuterZk3ChunkMax (sysF : System Goldilocks Digest) (BF : BatchBounds)
 def shippedOuterZk3RowMax (sysF sysV sysO : System Goldilocks Digest) (kO : ZkKey) : ℕ :=
   max (pinnedSpongeRowMax sysF 3 3)
     (max (pinnedSpongeRowMax sysV 3 3)
-      (singleZkSpongeRowMax sysO kO.hidingParams 3 3 CertiFri.P3.DomainSep.saltLen))
+      (singleZkSpongeRowMax sysO kO.hidingParams 3 3 Cryptix.CertiFRI.P3.DomainSep.saltLen))
 
 /-- Shared finite QRO query domain for `Frontend + CompiledIxVM` + hiding `OuterZkCompact`. -/
 abbrev ShippedOuterZk3SpongeQuery (sysF : System Goldilocks Digest) (BF : BatchBounds)
@@ -6661,7 +6661,7 @@ private theorem le_shippedOuterZk3RowMax_2 (sysF sysV sysO : System Goldilocks D
     pinnedSpongeRowMax sysV 3 3 ≤ shippedOuterZk3RowMax sysF sysV sysO kO :=
   (le_max_left _ _).trans (le_max_right _ _)
 private theorem le_shippedOuterZk3RowMax_3 (sysF sysV sysO : System Goldilocks Digest) (kO : ZkKey) :
-    singleZkSpongeRowMax sysO kO.hidingParams 3 3 CertiFri.P3.DomainSep.saltLen ≤
+    singleZkSpongeRowMax sysO kO.hidingParams 3 3 Cryptix.CertiFRI.P3.DomainSep.saltLen ≤
       shippedOuterZk3RowMax sysF sysV sysO kO :=
   (le_max_right _ _).trans (le_max_right _ _)
 
@@ -6758,7 +6758,7 @@ private noncomputable def twoPlainZkKeygenComp {fslots slots width : ℕ}
       PinnedSpongeAns fslots slots width) (Digest × Digest) :=
   (sharedPlainKeygenComp stepMax chunkMax rowMax sysV TV).bind fun dV =>
     (sharedZkKeygenComp stepMax chunkMax rowMax sysO TO
-      CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk).bind fun dO =>
+      Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk).bind fun dO =>
       .pure (dV, dO)
 
 private theorem queryBound_twoPlainZkKeygenComp_1 {fslots slots width : ℕ}
@@ -6769,7 +6769,7 @@ private theorem queryBound_twoPlainZkKeygenComp_1 {fslots slots width : ℕ}
       (fixedRootQueries starkModel sysV TV + fixedRootQueriesZk starkModel sysO TO) :=
   ((queryBound_sharedPlainKeygenComp stepMax chunkMax rowMax sysV TV).bind fun _ =>
     ((queryBound_sharedZkKeygenComp stepMax chunkMax rowMax sysO TO
-        CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk).bind fun _ =>
+        Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk).bind fun _ =>
       show (OracleComp.pure _).QueryBound 0 from trivial)).mono (by omega)
 
 private theorem queryBound_twoPlainZkKeygenComp_2 {fslots slots width : ℕ}
@@ -6786,7 +6786,7 @@ private theorem run_twoPlainZkKeygenComp {fslots slots width : ℕ}
     (H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width) :
     (twoPlainZkKeygenComp stepMax chunkMax rowMax sysV sysO TV TO).run H =
       (sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
-       sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+       sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
          stepMax chunkMax rowMax H) := by
   simp [twoPlainZkKeygenComp, OracleComp.run_bind, OracleComp.run_pure,
     run_sharedPlainKeygenComp s₀, run_sharedZkKeygenComp]
@@ -6799,7 +6799,7 @@ private noncomputable def threePlainZkKeygenComp {fslots slots width : ℕ}
   (sharedPlainKeygenComp stepMax chunkMax rowMax sysF TF).bind fun dF =>
     (sharedPlainKeygenComp stepMax chunkMax rowMax sysV TV).bind fun dV =>
       (sharedZkKeygenComp stepMax chunkMax rowMax sysO TO
-        CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk).bind fun dO =>
+        Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk).bind fun dO =>
         .pure (dF, dV, dO)
 
 private theorem queryBound_threePlainZkKeygenComp_1 {fslots slots width : ℕ}
@@ -6812,7 +6812,7 @@ private theorem queryBound_threePlainZkKeygenComp_1 {fslots slots width : ℕ}
   ((queryBound_sharedPlainKeygenComp stepMax chunkMax rowMax sysF TF).bind fun _ =>
     (queryBound_sharedPlainKeygenComp stepMax chunkMax rowMax sysV TV).bind fun _ =>
       ((queryBound_sharedZkKeygenComp stepMax chunkMax rowMax sysO TO
-          CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk).bind fun _ =>
+          Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk).bind fun _ =>
         show (OracleComp.pure _).QueryBound 0 from trivial)).mono (by omega)
 
 private theorem queryBound_threePlainZkKeygenComp_2 {fslots slots width : ℕ}
@@ -6840,7 +6840,7 @@ private theorem run_threePlainZkKeygenComp {fslots slots width : ℕ}
     (threePlainZkKeygenComp stepMax chunkMax rowMax sysF sysV sysO TF TV TO).run H =
       (sharedFixedRootH s₀ sysF TF stepMax chunkMax rowMax H,
        sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
-       sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+       sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
          stepMax chunkMax rowMax H) := by
   simp [threePlainZkKeygenComp, OracleComp.run_bind, OracleComp.run_pure,
     run_sharedPlainKeygenComp s₀, run_sharedZkKeygenComp]
@@ -9686,7 +9686,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_qrom61_strict_withCap
           PinnedSpongeAns fslots slots width,
         DecidablePred (fun a =>
           let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-          let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+          let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
             stepMax chunkMax rowMax H
           let ds := (dV_H, dO_H)
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -9708,7 +9708,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_qrom61_strict_withCap
               PinnedSpongeAns fslots slots width,
             measProb (fun a =>
               let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-              let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+              let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                 stepMax chunkMax rowMax H
               let ds := (dV_H, dO_H)
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -9722,7 +9722,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_qrom61_strict_withCap
                      (outerZkCompactPreamble kO (outputO ds a).1 (outputO ds a).2)))
               (runWithOracle H
                 (advU (sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
-                       sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+                       sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                          stepMax chunkMax rowMax H))
                 (permOracleV pinnedOpY) ψ0 Q)
       p ≤ (7 / 8 : ℝ) * (((Q + NvV + 2 * NTV + NTO : ℝ) ^ 2) / (2 : ℝ) ^ 123) +
@@ -9772,7 +9772,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_qrom61_strict_withCap
       have hFBV := Classical.byContradiction fun hnv => hcon.1 ⟨hQV_acc.1, hQV_acc.2.1, hnv⟩
       have hFBO := Classical.byContradiction fun hno => hcon.2 ⟨hQO_acc, hno⟩
       have ⟨hdec_d, hks_d⟩ := zkKeyWith_decode_toSystem_of_imported hdecO hksO hchkO
-        (sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
+        (sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
       exact hNot ⟨compiledIxVMConclusion_of_qrom_shared_fieldBase_withCap Ix.Kernel.VSet.{u}
           SV.L SV.hProgL SV.hUnit SV.hfixedOk SV.hplainC hTV hQV_acc
           (lookupRows_lt_of_aiurProfile_shipped SV.hbs hQV_acc.2.1) hclV hFBV,
@@ -9840,7 +9840,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_mixedStrict_qrom61_strict_withCap
           PinnedSpongeAns fslots slots width,
         DecidablePred (fun a =>
           let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-          let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+          let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
             stepMax chunkMax rowMax H
           let ds := (dV_H, dO_H)
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -9862,7 +9862,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_mixedStrict_qrom61_strict_withCap
               PinnedSpongeAns fslots slots width,
             measProb (fun a =>
               let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-              let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+              let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                 stepMax chunkMax rowMax H
               let ds := (dV_H, dO_H)
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -9876,7 +9876,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_mixedStrict_qrom61_strict_withCap
                      (outerZkCompactPreamble kO (outputO ds a).1 (outputO ds a).2)))
               (runWithOracle H
                 (advU (sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
-                       sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+                       sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                          stepMax chunkMax rowMax H))
                 (permOracleV pinnedOpY) ψ0 Q)
       p ≤ (7 / 8 : ℝ) * (((Q + NvV + 2 * NTV + NTO : ℝ) ^ 2) / (2 : ℝ) ^ 123) +
@@ -9926,7 +9926,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_mixedStrict_qrom61_strict_withCap
       have hFBV := Classical.byContradiction fun hnv => hcon.1 ⟨hQV_acc.1, hQV_acc.2.1, hnv⟩
       have hFBO := Classical.byContradiction fun hno => hcon.2 ⟨hQO_acc, hno⟩
       have ⟨hdec_d, hks_d⟩ := zkKeyWith_decode_toSystem_of_imported hdecO hksO hchkO
-        (sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
+        (sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
       exact hNot ⟨compiledIxVMConclusion_of_qrom_shared_fieldBase_withCap Ix.Kernel.VSet.{u}
           SV.L SV.hProgL SV.hUnit SV.hfixedOk SV.hplainC hTV hQV_acc
           (lookupRows_lt_of_aiurProfile_shipped SV.hbs hQV_acc.2.1) hclV hFBV,
@@ -9995,7 +9995,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_qrom63_5_ixvm2p23_strict_with
           PinnedSpongeAns fslots slots width,
         DecidablePred (fun a =>
           let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-          let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+          let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
             stepMax chunkMax rowMax H
           let ds := (dV_H, dO_H)
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -10018,7 +10018,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_qrom63_5_ixvm2p23_strict_with
               PinnedSpongeAns fslots slots width,
             measProb (fun a =>
               let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-              let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+              let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                 stepMax chunkMax rowMax H
               let ds := (dV_H, dO_H)
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -10033,7 +10033,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_qrom63_5_ixvm2p23_strict_with
                      (outerZkCompactPreamble kO (outputO ds a).1 (outputO ds a).2)))
               (runWithOracle H
                 (advU (sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
-                       sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+                       sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                          stepMax chunkMax rowMax H))
                 (permOracleV pinnedOpY) ψ0 Q)
       p ≤ (7 / 8 : ℝ) * (((Q + NvV + 2 * NTV + NTO : ℝ) / 2 ^ 64) ^ 2) +
@@ -10083,7 +10083,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_qrom63_5_ixvm2p23_strict_with
       have hFBV := Classical.byContradiction fun hnv => hcon.1 ⟨hQV_acc.1, hQV_acc.2.1, hDegV, hnv⟩
       have hFBO := Classical.byContradiction fun hno => hcon.2 ⟨hQO_acc, hno⟩
       have ⟨hdec_d, hks_d⟩ := zkKeyWith_decode_toSystem_of_parts hwO hrwO hmlO hckO hksO hrootO
-        (sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
+        (sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
       exact hNot ⟨compiledIxVMConclusion_of_qrom_shared_fieldBase_withCap Ix.Kernel.VSet.{u}
           SV.L SV.hProgL SV.hUnit SV.hfixedOk SV.hplainC hTV hQV_acc
           (lookupRows_lt_of_ixVm2p23_shipped hshapeV hQV_acc.2.1) hclV hFBV,
@@ -10154,7 +10154,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_mixedStrict_qrom63_5_ixvm2p23_strict
           PinnedSpongeAns fslots slots width,
         DecidablePred (fun a =>
           let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-          let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+          let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
             stepMax chunkMax rowMax H
           let ds := (dV_H, dO_H)
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -10177,7 +10177,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_mixedStrict_qrom63_5_ixvm2p23_strict
               PinnedSpongeAns fslots slots width,
             measProb (fun a =>
               let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-              let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+              let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                 stepMax chunkMax rowMax H
               let ds := (dV_H, dO_H)
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -10192,7 +10192,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_mixedStrict_qrom63_5_ixvm2p23_strict
                      (outerZkCompactPreamble kO (outputO ds a).1 (outputO ds a).2)))
               (runWithOracle H
                 (advU (sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
-                       sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+                       sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                          stepMax chunkMax rowMax H))
                 (permOracleV pinnedOpY) ψ0 Q)
       p ≤ (7 / 8 : ℝ) * (((Q + NvV + 2 * NTV + NTO : ℝ) / 2 ^ 64) ^ 2) +
@@ -10242,7 +10242,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_mixedStrict_qrom63_5_ixvm2p23_strict
       have hFBV := Classical.byContradiction fun hnv => hcon.1 ⟨hQV_acc.1, hQV_acc.2.1, hDegV, hnv⟩
       have hFBO := Classical.byContradiction fun hno => hcon.2 ⟨hQO_acc, hno⟩
       have ⟨hdec_d, hks_d⟩ := zkKeyWith_decode_toSystem_of_parts hwO hrwO hmlO hckO hksO hrootO
-        (sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
+        (sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
       exact hNot ⟨compiledIxVMConclusion_of_qrom_shared_fieldBase_withCap Ix.Kernel.VSet.{u}
           SV.L SV.hProgL SV.hUnit SV.hfixedOk SV.hplainC hTV hQV_acc
           (lookupRows_lt_of_ixVm2p23_shipped hshapeV hQV_acc.2.1) hclV hFBV,
@@ -10309,7 +10309,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_qrom61_strict_withCap
           PinnedSpongeAns fslots slots width,
         DecidablePred (fun a =>
           let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-          let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+          let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
             stepMax chunkMax rowMax H
           let ds := (dV_H, dO_H)
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -10335,7 +10335,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_qrom61_strict_withCap
               PinnedSpongeAns fslots slots width,
             measProb (fun a =>
               let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-              let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+              let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                 stepMax chunkMax rowMax H
               let ds := (dV_H, dO_H)
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -10353,7 +10353,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_qrom61_strict_withCap
                      (outerZkCompactPreamble kO (outputO ds a).1 (outputO ds a).2)))
               (runWithOracle H
                 (advU (sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
-                       sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+                       sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                          stepMax chunkMax rowMax H))
                 (permOracleV pinnedOpY) ψ0 Q)
       p ≤ (7 / 8 : ℝ) * (((Q + 2 * NvV + 2 * NTV + NTO : ℝ) ^ 2) / (2 : ℝ) ^ 123) +
@@ -10412,7 +10412,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_qrom61_strict_withCap
         SV.L SV.hProgL SV.hUnit SV.hfixedOk SV.hplainC hTV hQA_acc
         (lookupRows_lt_of_aiurProfile_shipped SV.hbs hQA_acc.2.1) hclA hFBA
       have ⟨hdec_d, hks_d⟩ := zkKeyWith_decode_toSystem_of_imported hdecO hksO hchkO
-        (sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
+        (sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
       exact hNot ⟨ixvmTwoRunConclusion_of_conclusions.{u + 1} Ix.Kernel.VSet.{u} cB cA,
         shippedOuterZkCompact_single_to_compressWrapMirrorLenient_of_qrom outerProg prepO hmO
           LO hsrcO hfindO hresO hretO hdec_d hks_d hQO_acc hFBO⟩)
@@ -10480,7 +10480,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_qrom63_5_ixvm2p23_str
           PinnedSpongeAns fslots slots width,
         DecidablePred (fun a =>
           let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-          let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+          let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
             stepMax chunkMax rowMax H
           let ds := (dV_H, dO_H)
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -10508,7 +10508,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_qrom63_5_ixvm2p23_str
               PinnedSpongeAns fslots slots width,
             measProb (fun a =>
               let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-              let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+              let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                 stepMax chunkMax rowMax H
               let ds := (dV_H, dO_H)
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -10528,7 +10528,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_qrom63_5_ixvm2p23_str
                      (outerZkCompactPreamble kO (outputO ds a).1 (outputO ds a).2)))
               (runWithOracle H
                 (advU (sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
-                       sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+                       sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                          stepMax chunkMax rowMax H))
                 (permOracleV pinnedOpY) ψ0 Q)
       p ≤ (7 / 8 : ℝ) * (((Q + 2 * NvV + 2 * NTV + NTO : ℝ) / 2 ^ 64) ^ 2) +
@@ -10587,7 +10587,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_qrom63_5_ixvm2p23_str
         SV.L SV.hProgL SV.hUnit SV.hfixedOk SV.hplainC hTV hQA_acc
         (lookupRows_lt_of_ixVm2p23_shipped hshapeV hQA_acc.2.1) hclA hFBA
       have ⟨hdec_d, hks_d⟩ := zkKeyWith_decode_toSystem_of_parts hwO hrwO hmlO hckO hksO hrootO
-        (sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
+        (sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
       exact hNot ⟨ixvmTwoRunConclusion_of_conclusions.{u + 1} Ix.Kernel.VSet.{u} cB cA,
         shippedOuterZkCompact_single_to_compressWrapMirrorLenient_of_qrom outerProg prepO hmO
           LO hsrcO hfindO hresO hretO hdec_d hks_d (hQO_acc.to_uncapped hdec_d) hFBO⟩)
@@ -10654,7 +10654,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_check_no_False_VSet_qrom61_st
           PinnedSpongeAns fslots slots width,
         DecidablePred (fun a =>
           let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-          let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+          let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
             stepMax chunkMax rowMax H
           let ds := (dV_H, dO_H)
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -10678,7 +10678,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_check_no_False_VSet_qrom61_st
               PinnedSpongeAns fslots slots width,
             measProb (fun a =>
               let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-              let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+              let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                 stepMax chunkMax rowMax H
               let ds := (dV_H, dO_H)
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -10694,7 +10694,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_check_no_False_VSet_qrom61_st
                      (outerZkCompactPreamble kO (outputO ds a).1 (outputO ds a).2)))
               (runWithOracle H
                 (advU (sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
-                       sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+                       sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                          stepMax chunkMax rowMax H))
                 (permOracleV pinnedOpY) ψ0 Q)
       p ≤ (7 / 8 : ℝ) * (((Q + NvV + 2 * NTV + NTO : ℝ) ^ 2) / (2 : ℝ) ^ 123) +
@@ -10777,7 +10777,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_checkEnv_no_False_VSet_qrom61
           PinnedSpongeAns fslots slots width,
         DecidablePred (fun a =>
           let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-          let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+          let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
             stepMax chunkMax rowMax H
           let ds := (dV_H, dO_H)
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -10801,7 +10801,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_checkEnv_no_False_VSet_qrom61
               PinnedSpongeAns fslots slots width,
             measProb (fun a =>
               let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-              let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+              let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                 stepMax chunkMax rowMax H
               let ds := (dV_H, dO_H)
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -10817,7 +10817,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_checkEnv_no_False_VSet_qrom61
                      (outerZkCompactPreamble kO (outputO ds a).1 (outputO ds a).2)))
               (runWithOracle H
                 (advU (sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
-                       sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+                       sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                          stepMax chunkMax rowMax H))
                 (permOracleV pinnedOpY) ψ0 Q)
       p ≤ (7 / 8 : ℝ) * (((Q + NvV + 2 * NTV + NTO : ℝ) ^ 2) / (2 : ℝ) ^ 123) +
@@ -10902,7 +10902,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_checkEnv_no_False_VSet_qrom63
           PinnedSpongeAns fslots slots width,
         DecidablePred (fun a =>
           let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-          let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+          let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
             stepMax chunkMax rowMax H
           let ds := (dV_H, dO_H)
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -10927,7 +10927,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_checkEnv_no_False_VSet_qrom63
               PinnedSpongeAns fslots slots width,
             measProb (fun a =>
               let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-              let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+              let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                 stepMax chunkMax rowMax H
               let ds := (dV_H, dO_H)
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -10944,7 +10944,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_checkEnv_no_False_VSet_qrom63
                      (outerZkCompactPreamble kO (outputO ds a).1 (outputO ds a).2)))
               (runWithOracle H
                 (advU (sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
-                       sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+                       sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                          stepMax chunkMax rowMax H))
                 (permOracleV pinnedOpY) ψ0 Q)
       p ≤ (7 / 8 : ℝ) * (((Q + NvV + 2 * NTV + NTO : ℝ) / 2 ^ 64) ^ 2) +
@@ -11027,7 +11027,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_binding_check_no_Fals
           PinnedSpongeAns fslots slots width,
         DecidablePred (fun a =>
           let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-          let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+          let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
             stepMax chunkMax rowMax H
           let ds := (dV_H, dO_H)
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -11059,7 +11059,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_binding_check_no_Fals
               PinnedSpongeAns fslots slots width,
             measProb (fun a =>
               let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-              let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+              let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                 stepMax chunkMax rowMax H
               let ds := (dV_H, dO_H)
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -11083,7 +11083,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_binding_check_no_Fals
                      (outerZkCompactPreamble kO (outputO ds a).1 (outputO ds a).2)))
               (runWithOracle H
                 (advU (sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
-                       sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+                       sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                          stepMax chunkMax rowMax H))
                 (permOracleV pinnedOpY) ψ0 Q)
       p ≤ (7 / 8 : ℝ) * (((Q + 2 * NvV + 2 * NTV + NTO : ℝ) ^ 2) / (2 : ℝ) ^ 123) +
@@ -11166,7 +11166,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_binding_checkEnv_no_F
           PinnedSpongeAns fslots slots width,
         DecidablePred (fun a =>
           let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-          let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+          let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
             stepMax chunkMax rowMax H
           let ds := (dV_H, dO_H)
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -11198,7 +11198,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_binding_checkEnv_no_F
               PinnedSpongeAns fslots slots width,
             measProb (fun a =>
               let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-              let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+              let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                 stepMax chunkMax rowMax H
               let ds := (dV_H, dO_H)
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -11222,7 +11222,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_binding_checkEnv_no_F
                      (outerZkCompactPreamble kO (outputO ds a).1 (outputO ds a).2)))
               (runWithOracle H
                 (advU (sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
-                       sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+                       sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                          stepMax chunkMax rowMax H))
                 (permOracleV pinnedOpY) ψ0 Q)
       p ≤ (7 / 8 : ℝ) * (((Q + 2 * NvV + 2 * NTV + NTO : ℝ) ^ 2) / (2 : ℝ) ^ 123) +
@@ -11310,7 +11310,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_binding_check_no_Fals
           PinnedSpongeAns fslots slots width,
         DecidablePred (fun a =>
           let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-          let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+          let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
             stepMax chunkMax rowMax H
           let ds := (dV_H, dO_H)
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -11344,7 +11344,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_binding_check_no_Fals
               PinnedSpongeAns fslots slots width,
             measProb (fun a =>
               let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-              let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+              let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                 stepMax chunkMax rowMax H
               let ds := (dV_H, dO_H)
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -11370,7 +11370,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_binding_check_no_Fals
                      (outerZkCompactPreamble kO (outputO ds a).1 (outputO ds a).2)))
               (runWithOracle H
                 (advU (sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
-                       sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+                       sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                          stepMax chunkMax rowMax H))
                 (permOracleV pinnedOpY) ψ0 Q)
       p ≤ (7 / 8 : ℝ) * (((Q + 2 * NvV + 2 * NTV + NTO : ℝ) / 2 ^ 64) ^ 2) +
@@ -11455,7 +11455,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_binding_checkEnv_no_F
           PinnedSpongeAns fslots slots width,
         DecidablePred (fun a =>
           let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-          let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+          let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
             stepMax chunkMax rowMax H
           let ds := (dV_H, dO_H)
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -11489,7 +11489,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_binding_checkEnv_no_F
               PinnedSpongeAns fslots slots width,
             measProb (fun a =>
               let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-              let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+              let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                 stepMax chunkMax rowMax H
               let ds := (dV_H, dO_H)
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -11515,7 +11515,7 @@ theorem compiled_ixvm_two_run_shippedOuterZkCompact_single_binding_checkEnv_no_F
                      (outerZkCompactPreamble kO (outputO ds a).1 (outputO ds a).2)))
               (runWithOracle H
                 (advU (sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
-                       sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+                       sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                          stepMax chunkMax rowMax H))
                 (permOracleV pinnedOpY) ψ0 Q)
       p ≤ (7 / 8 : ℝ) * (((Q + 2 * NvV + 2 * NTV + NTO : ℝ) / 2 ^ 64) ^ 2) +
@@ -11650,7 +11650,7 @@ theorem compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_qrom61_5_s
         DecidablePred (fun a =>
           let dF_H := sharedFixedRootH s₀ sysF TF stepMax chunkMax rowMax H
           let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-          let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+          let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
             stepMax chunkMax rowMax H
           let ds := (dF_H, dV_H, dO_H)
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapF s₀ keyF sysF BF H dF_H
@@ -11675,7 +11675,7 @@ theorem compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_qrom61_5_s
           measProb (fun a =>
             let dF_H := sharedFixedRootH s₀ sysF TF stepMax chunkMax rowMax H
             let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-            let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+            let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
               stepMax chunkMax rowMax H
             let ds := (dF_H, dV_H, dO_H)
             QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapF s₀ keyF sysF BF H dF_H
@@ -11693,7 +11693,7 @@ theorem compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_qrom61_5_s
             (runWithOracle H
               (advU (sharedFixedRootH s₀ sysF TF stepMax chunkMax rowMax H,
                      sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
-                     sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+                     sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                        stepMax chunkMax rowMax H))
               (permOracleV pinnedOpY) ψ0 Q) ≤
         (7 / 8 : ℝ) * (((Q + NvF + 2 * NTF + (NTV + NTO) : ℝ) ^ 2) / (2 : ℝ) ^ 123) +
@@ -11760,7 +11760,7 @@ theorem compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_qrom61_5_s
       SV.L SV.hProgL SV.hUnit SV.hfixedOk SV.hplainC hTV hQV_acc
       (lookupRows_lt_of_aiurProfile_shipped SV.hbs hQV_acc.2.1) hclV hFBV
     have ⟨hdec_d, hks_d⟩ := zkKeyWith_decode_toSystem_of_imported hdecO hksO hchkO
-      (sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
+      (sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
     exact hNot ⟨frontendIxVMComposedConclusion_of_conclusions hΩ cF_concl cV_concl,
       shippedOuterZkCompact_single_to_compressWrapMirrorLenient_of_qrom outerProg prepO hmO
         LO hsrcO hfindO hresO hretO hdec_d hks_d hQO_acc hFBO⟩)).trans_eq (by push_cast; ring)
@@ -11831,7 +11831,7 @@ theorem compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_binding_ch
         DecidablePred (fun a =>
           let dF_H := sharedFixedRootH s₀ sysF TF stepMax chunkMax rowMax H
           let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-          let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+          let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
             stepMax chunkMax rowMax H
           let ds := (dF_H, dV_H, dO_H)
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapF s₀ keyF sysF BF H dF_H
@@ -11867,7 +11867,7 @@ theorem compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_binding_ch
           measProb (fun a =>
             let dF_H := sharedFixedRootH s₀ sysF TF stepMax chunkMax rowMax H
             let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-            let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+            let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
               stepMax chunkMax rowMax H
             let ds := (dF_H, dV_H, dO_H)
             QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapF s₀ keyF sysF BF H dF_H
@@ -11896,7 +11896,7 @@ theorem compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_binding_ch
             (runWithOracle H
               (advU (sharedFixedRootH s₀ sysF TF stepMax chunkMax rowMax H,
                      sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
-                     sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+                     sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                        stepMax chunkMax rowMax H))
               (permOracleV pinnedOpY) ψ0 Q) ≤
         (7 / 8 : ℝ) * (((Q + NvF + 2 * NTF + (NTV + NTO) : ℝ) ^ 2) / (2 : ℝ) ^ 123) +
@@ -11971,7 +11971,7 @@ theorem compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_binding_ch
       (lookupRows_lt_of_aiurProfile_shipped SV.hbs hQA_acc.2.1) hclA hFBA
     have hTwo := ixvmTwoRunConclusion_of_conclusions.{u + 1} Ix.Kernel.VSet.{u} cB cA
     have ⟨hdec_d, hks_d⟩ := zkKeyWith_decode_toSystem_of_imported hdecO hksO hchkO
-      (sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
+      (sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
     exact hNot ⟨frontendIxVMComposedConclusion_of_conclusions hΩ cF_concl cA, hTwo,
       ixvmNoFalseBindingAndCheckCollision_of_twoRun_VSet hΩ hTwo hFalse,
       shippedOuterZkCompact_single_to_compressWrapMirrorLenient_of_qrom outerProg prepO hmO
@@ -12043,7 +12043,7 @@ theorem compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_binding_ch
         DecidablePred (fun a =>
           let dF_H := sharedFixedRootH s₀ sysF TF stepMax chunkMax rowMax H
           let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-          let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+          let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
             stepMax chunkMax rowMax H
           let ds := (dF_H, dV_H, dO_H)
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapF s₀ keyF sysF BF H dF_H
@@ -12079,7 +12079,7 @@ theorem compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_binding_ch
           measProb (fun a =>
             let dF_H := sharedFixedRootH s₀ sysF TF stepMax chunkMax rowMax H
             let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-            let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+            let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
               stepMax chunkMax rowMax H
             let ds := (dF_H, dV_H, dO_H)
             QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapF s₀ keyF sysF BF H dF_H
@@ -12108,7 +12108,7 @@ theorem compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_binding_ch
             (runWithOracle H
               (advU (sharedFixedRootH s₀ sysF TF stepMax chunkMax rowMax H,
                      sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
-                     sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+                     sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                        stepMax chunkMax rowMax H))
               (permOracleV pinnedOpY) ψ0 Q) ≤
         (7 / 8 : ℝ) * (((Q + NvF + 2 * NTF + (NTV + NTO) : ℝ) ^ 2) / (2 : ℝ) ^ 123) +
@@ -12183,7 +12183,7 @@ theorem compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_binding_ch
       (lookupRows_lt_of_aiurProfile_shipped SV.hbs hQA_acc.2.1) hclA hFBA
     have hTwo := ixvmTwoRunCheckEnvConclusion_of_conclusions.{u + 1} Ix.Kernel.VSet.{u} cB cA
     have ⟨hdec_d, hks_d⟩ := zkKeyWith_decode_toSystem_of_imported hdecO hksO hchkO
-      (sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
+      (sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
     exact hNot ⟨frontendIxVMComposedConclusion_of_conclusions hΩ cF_concl cA, hTwo,
       ixvmNoFalseBindingAndCheckEnvCollision_of_twoRun_VSet hΩ hTwo hFalse,
       shippedOuterZkCompact_single_to_compressWrapMirrorLenient_of_qrom outerProg prepO hmO
@@ -12258,7 +12258,7 @@ theorem compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_binding_ch
         DecidablePred (fun a =>
           let dF_H := sharedFixedRootH s₀ sysF TF stepMax chunkMax rowMax H
           let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-          let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+          let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
             stepMax chunkMax rowMax H
           let ds := (dF_H, dV_H, dO_H)
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapF s₀ keyF sysF BF H dF_H
@@ -12297,7 +12297,7 @@ theorem compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_binding_ch
           measProb (fun a =>
             let dF_H := sharedFixedRootH s₀ sysF TF stepMax chunkMax rowMax H
             let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-            let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+            let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
               stepMax chunkMax rowMax H
             let ds := (dF_H, dV_H, dO_H)
             QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapF s₀ keyF sysF BF H dF_H
@@ -12329,7 +12329,7 @@ theorem compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_binding_ch
             (runWithOracle H
               (advU (sharedFixedRootH s₀ sysF TF stepMax chunkMax rowMax H,
                      sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
-                     sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+                     sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                        stepMax chunkMax rowMax H))
               (permOracleV pinnedOpY) ψ0 Q) ≤
         (7 / 8 : ℝ) * (((Q + NvF + 2 * NTF + (NTV + NTO) : ℝ) / 2 ^ 64) ^ 2) +
@@ -12405,7 +12405,7 @@ theorem compiled_frontend_ixon_lite_ixvm_shippedOuterZkCompact_single_binding_ch
       (lookupRows_lt_of_ixVm2p23_shipped hshapeV hQA_acc.2.1) hclA hFBA
     have hTwo := ixvmTwoRunCheckEnvConclusion_of_conclusions.{u + 1} Ix.Kernel.VSet.{u} cB cA
     have ⟨hdec_d, hks_d⟩ := zkKeyWith_decode_toSystem_of_parts hwO hrwO hmlO hckO hksO hrootO
-      (sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
+      (sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
     exact hNot ⟨frontendIxVMComposedConclusion_of_conclusions hΩ cF_concl cA, hTwo,
       ixvmNoFalseBindingAndCheckEnvCollision_of_twoRun_VSet hΩ hTwo hFalse,
       shippedOuterZkCompact_single_to_compressWrapMirrorLenient_of_qrom outerProg prepO hmO
@@ -12421,7 +12421,7 @@ and Mixed Transparent-Prefix + Final ZK Hop) -/
 
 section MultiHopShippedOuterInfra
 
-open CertiFri.P3.ByteLinkPinned (pinnedBatchOf)
+open Cryptix.CertiFRI.P3.ByteLinkPinned (pinnedBatchOf)
 
 /-- Shared-QRO acceptance predicate for a **1-shard pinned multi-arity intermediate outer hop**
 (`stage1Pinning = true`, `multiArity = true`, `headers.size = 1`, `messages = #[]`, optional
@@ -12434,7 +12434,7 @@ def QromAcceptedPinnedOuterShared {fslots slots width : ℕ}
   let pa := pinnedBatchOf pfBytes
   QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sys P.bounds H d pa ∧
   (P.rejectInactivePreprocessed = true →
-    CertiFri.Stark.Admissible.fixedActiveOk sys pa.batch.preamble = true)
+    Cryptix.CertiFRI.Stark.Admissible.fixedActiveOk sys pa.batch.preamble = true)
 
 /-- Tightened `64.0b` shared-QRO acceptance predicate for a **1-shard pinned multi-arity
 intermediate outer hop** (`BatchLogDegLE 23` + `QromAcceptedPinnedOuterShared`). -/
@@ -12452,9 +12452,9 @@ private theorem pinnedImported_parts_of_keyChecks {P : Profile} {pre : Preset} {
     k.wireOk = true ∧ k.check = true ∧ fixedTraceOk sys T = true ∧
     k.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T] ∧
     pre.pinned = true ∧ pre.friOk P = true ∧ sys.admissible = true ∧
-    CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 pre.listBound P.bounds sys = true ∧
-    CertiFri.Stark.Admissible.mainWidthOk sys = true ∧
-    CertiFri.Stark.Admissible.constraintsPlainOk sys = true ∧
+    Cryptix.CertiFRI.Stark.Admissible.pinningOk Goldilocks.order 3 pre.listBound P.bounds sys = true ∧
+    Cryptix.CertiFRI.Stark.Admissible.mainWidthOk sys = true ∧
+    Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true ∧
     sys.fri = P.fri := by
   unfold Profile.keyChecksPinnedImported at hchk
   rw [hdec] at hchk
@@ -12474,7 +12474,7 @@ private theorem pinnedOuterFacts_of_qrom_shared_fieldBase
     {H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width}
     {pa : PAttemptPruned Goldilocks GoldilocksExt3 Digest}
     (hfixed : sys.FixedOk)
-    (hplainC : CertiFri.Stark.Admissible.constraintsPlainOk sys = true)
+    (hplainC : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true)
     (hT : fixedTraceOk sys T = true)
     (hQacc : QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sys B H d pa)
     (hFB : BatchStatementHoldsFieldBase starkModel sys T B pa.batch.preamble) :
@@ -12524,7 +12524,7 @@ private theorem pinnedOuterFacts_of_qrom_shared_fieldBase
   have htwo' := twoAdic_of_verifyBatchPinned (sys := sys.withFixedCommit d) hfixed
     (by rw [batchPinnedPrunedSpongeAccepts] at hacc; exact hacc)
   have htwo : ∀ q ∈ shardPairs pa.batch.preamble,
-      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity (F := Goldilocks) :=
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ Cryptix.CertiFRI.TwoAdicOps.twoAdicity (F := Goldilocks) :=
     fun q hq => by
       have := htwo' q hq
       omega
@@ -12550,7 +12550,7 @@ theorem shippedOuterPinned_single_to_compressWrapMirrorLenient_of_qrom
     (hres : sel.resolved.name = outerProg.entry)
     (hret : tiling2RetainedOkB outerProg.retained LO.base = true)
     (hfixed : sys.FixedOk)
-    (hplainC : CertiFri.Stark.Admissible.constraintsPlainOk sys = true)
+    (hplainC : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true)
     (hT : fixedTraceOk sys T = true)
     {H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width}
     {pubBytes pfBytes : ByteArray}
@@ -12587,7 +12587,7 @@ theorem shippedOuterPinned_mixedStrict_to_compressWrapMirrorLenient_of_qrom
     (hres : sel.resolved.name = outerProg.entry)
     (hret : tiling2RetainedOkB outerProg.retained LO.base = true)
     (hfixed : sys.FixedOk)
-    (hplainC : CertiFri.Stark.Admissible.constraintsPlainOk sys = true)
+    (hplainC : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true)
     (hT : fixedTraceOk sys T = true)
     {H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width}
     {pubBytes pfBytes : ByteArray}
@@ -12767,7 +12767,7 @@ def rowReq : ShippedQromHop61_5 → ℕ
     pinnedSpongeRowMax s 3 3
   | .zkSingle _ _ _ _ _ _ k s ..
   | .zkMixedStrict _ _ _ _ _ _ _ k s .. =>
-    singleZkSpongeRowMax s k.hidingParams 3 3 CertiFri.P3.DomainSep.saltLen
+    singleZkSpongeRowMax s k.hidingParams 3 3 Cryptix.CertiFRI.P3.DomainSep.saltLen
 
 def fslotsReq : ShippedQromHop61_5 → ℕ
   | .transparentSingle _ _ _ _ _ _ _ _ s ..
@@ -12802,7 +12802,7 @@ noncomputable def sharedRootH {fslots slots width : ℕ}
     sharedFixedRootH s₀ s T stepMax chunkMax rowMax H
   | .zkSingle _ _ _ _ _ _ _ s T .., H
   | .zkMixedStrict _ _ _ _ _ _ _ _ s T .., H =>
-    sharedFixedRootZkH s T CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk stepMax chunkMax rowMax H
+    sharedFixedRootZkH s T Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk stepMax chunkMax rowMax H
 
 noncomputable def keygenComp {fslots slots width : ℕ} (stepMax chunkMax rowMax : ℕ) :
     ShippedQromHop61_5 →
@@ -12815,7 +12815,7 @@ noncomputable def keygenComp {fslots slots width : ℕ} (stepMax chunkMax rowMax
     sharedPlainKeygenComp stepMax chunkMax rowMax s T
   | .zkSingle _ _ _ _ _ _ _ s T ..
   | .zkMixedStrict _ _ _ _ _ _ _ _ s T .. =>
-    sharedZkKeygenComp stepMax chunkMax rowMax s T CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+    sharedZkKeygenComp stepMax chunkMax rowMax s T Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
 
 theorem queryBound_keygenComp {fslots slots width : ℕ} (stepMax chunkMax rowMax : ℕ)
     (h : ShippedQromHop61_5) :
@@ -12900,12 +12900,12 @@ theorem to_compressWrapMirrorLenient {fslots slots width stepMax chunkMax rowMax
     obtain ⟨-, -, hT, -, -, -, hadm, -, -, hplain, -⟩ :=
       pinnedImported_parts_of_keyChecks hdec hks hchk
     exact shippedOuterPinned_single_to_compressWrapMirrorLenient_of_qrom (pubBytes := pub) op prep hm LO hsrc
-      hfind hres hret (CertiFri.Stark.System.admissible_sound hadm).1 hplain hT hacc hstmt
+      hfind hres hret (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1 hplain hT hacc hstmt
   | pinnedMixedStrict op prep hm P hrej pre _ vk k s T hdec hks hchk LO hsrc sel hfind hres hret =>
     obtain ⟨-, -, hT, -, -, -, hadm, -, -, hplain, -⟩ :=
       pinnedImported_parts_of_keyChecks hdec hks hchk
     exact shippedOuterPinned_mixedStrict_to_compressWrapMirrorLenient_of_qrom (pubBytes := pub) hrej op prep hm LO hsrc
-      hfind hres hret (CertiFri.Stark.System.admissible_sound hadm).1 hplain hT hacc hstmt
+      hfind hres hret (Cryptix.CertiFRI.Stark.System.admissible_sound hadm).1 hplain hT hacc hstmt
 
 private theorem stdQro61_5_shared_pinned_aux {fslots slots width stepMax chunkMax rowMax : ℕ}
     {D_out W_aux : Type} [Fintype W_aux]
@@ -13142,7 +13142,7 @@ inductive ShippedQromHop64 where
       (P : Profile) (k : Key) (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks)
       (d₀ : Digest) (hw : k.wireOk = true) (hck : k.check = true) (hks : k.toPinnedSystem = some sys)
       (hroot : k.preprocessedCommit = some #[d₀]) (hT : fixedTraceOk sys T = true)
-      (hplain : CertiFri.Stark.Admissible.constraintsPlainOk sys = true)
+      (hplain : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true)
       (hshape : Ep1V6Tiling2SingleShape sys P.bounds)
       (LO : OuterTiling2SingleLink sys T) (hsrc : LO.base.source = prep.environment.source)
       (sel : Aiur.Modules.Selection outerProg.prog prep.environment.assembly.instances)
@@ -13156,7 +13156,7 @@ inductive ShippedQromHop64 where
       (k : Key) (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks)
       (d₀ : Digest) (hw : k.wireOk = true) (hck : k.check = true) (hks : k.toPinnedSystem = some sys)
       (hroot : k.preprocessedCommit = some #[d₀]) (hT : fixedTraceOk sys T = true)
-      (hplain : CertiFri.Stark.Admissible.constraintsPlainOk sys = true)
+      (hplain : Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys = true)
       (hshape : Ep1V6Tiling2MixedShape sys P.bounds)
       (LO : OuterTiling2MixedLink sys T) (hsrc : LO.base.source = prep.environment.source)
       (sel : Aiur.Modules.Selection outerProg.prog prep.environment.assembly.instances)
@@ -13230,7 +13230,7 @@ def rowReq : ShippedQromHop64 → ℕ
     pinnedSpongeRowMax s 3 3
   | .zkSingle _ _ _ _ k s ..
   | .zkMixedStrict _ _ _ _ _ k s .. =>
-    singleZkSpongeRowMax s k.hidingParams 3 3 CertiFri.P3.DomainSep.saltLen
+    singleZkSpongeRowMax s k.hidingParams 3 3 Cryptix.CertiFRI.P3.DomainSep.saltLen
 
 def fslotsReq : ShippedQromHop64 → ℕ
   | .transparentSingle _ _ _ _ _ s ..
@@ -13265,7 +13265,7 @@ noncomputable def sharedRootH {fslots slots width : ℕ}
     sharedFixedRootH s₀ s T stepMax chunkMax rowMax H
   | .zkSingle _ _ _ _ _ s T .., H
   | .zkMixedStrict _ _ _ _ _ _ s T .., H =>
-    sharedFixedRootZkH s T CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk stepMax chunkMax rowMax H
+    sharedFixedRootZkH s T Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk stepMax chunkMax rowMax H
 
 noncomputable def keygenComp {fslots slots width : ℕ} (stepMax chunkMax rowMax : ℕ) :
     ShippedQromHop64 →
@@ -13278,7 +13278,7 @@ noncomputable def keygenComp {fslots slots width : ℕ} (stepMax chunkMax rowMax
     sharedPlainKeygenComp stepMax chunkMax rowMax s T
   | .zkSingle _ _ _ _ _ s T ..
   | .zkMixedStrict _ _ _ _ _ _ s T .. =>
-    sharedZkKeygenComp stepMax chunkMax rowMax s T CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+    sharedZkKeygenComp stepMax chunkMax rowMax s T Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
 
 theorem queryBound_keygenComp {fslots slots width : ℕ} (stepMax chunkMax rowMax : ℕ)
     (h : ShippedQromHop64) :
@@ -13361,10 +13361,10 @@ theorem to_compressWrapMirrorLenient {fslots slots width stepMax chunkMax rowMax
       hfind hres hret hd hs (hacc.to_uncapped hd) hstmt
   | pinnedSingle op prep hm P _ s T _ _ _ _ _ hT hplain hshape LO hsrc sel hfind hres hret =>
     exact shippedOuterPinned_single_to_compressWrapMirrorLenient_of_qrom (pubBytes := pub) op prep hm LO hsrc
-      hfind hres hret (CertiFri.Stark.System.admissible_sound hshape.hadm).1 hplain hT hacc.1 hstmt
+      hfind hres hret (Cryptix.CertiFRI.Stark.System.admissible_sound hshape.hadm).1 hplain hT hacc.1 hstmt
   | pinnedMixedStrict op prep hm P hrej _ s T _ _ _ _ _ hT hplain hshape LO hsrc sel hfind hres hret =>
     exact shippedOuterPinned_mixedStrict_to_compressWrapMirrorLenient_of_qrom (pubBytes := pub) hrej op prep hm LO hsrc
-      hfind hres hret (CertiFri.Stark.System.admissible_sound hshape.hadm).1 hplain hT hacc.1 hstmt
+      hfind hres hret (Cryptix.CertiFRI.Stark.System.admissible_sound hshape.hadm).1 hplain hT hacc.1 hstmt
 
 set_option maxHeartbeats 800000 in
 private theorem stdQro64_shared_transparent_aux {fslots slots width stepMax chunkMax rowMax : ℕ}
@@ -13437,14 +13437,14 @@ private theorem stdQro64_shared_zk_aux {fslots slots width stepMax chunkMax rowM
     (hshape : OuterZkCompact64Shape s P)
     (hstepMax : starkSpongeMaxSteps P.bounds.toBounds 32 ≤ stepMax)
     (hchunkMax : singleZkSpongeChunkMax s k.hidingParams P.bounds.toBounds 3 32 ≤ chunkMax)
-    (hrowMax : singleZkSpongeRowMax s k.hidingParams 3 3 CertiFri.P3.DomainSep.saltLen ≤ rowMax)
+    (hrowMax : singleZkSpongeRowMax s k.hidingParams 3 3 Cryptix.CertiFRI.P3.DomainSep.saltLen ≤ rowMax)
     (keygenComp : OracleComp (fun _ : SharedSpongeQuery stepMax chunkMax rowMax =>
       PinnedSpongeAns fslots slots width) D_out)
     (d0 : D_out) (projD : D_out → Digest)
     (NT_aux : ℕ) (hNT_all : keygenComp.QueryBound (fixedRootQueriesZk starkModel s T + NT_aux))
     (hkg_proj : ∀ H : SharedSpongeQuery stepMax chunkMax rowMax → PinnedSpongeAns fslots slots width,
       projD (keygenComp.run H) =
-        sharedFixedRootZkH s T CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+        sharedFixedRootZkH s T Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
           stepMax chunkMax rowMax H)
     (hfslots : defaultTensorChallengeCap ≤ fslots) (hslots : s.fri.numQueries + 1 ≤ slots)
     (hwidth : 32 ≤ width)
@@ -14766,7 +14766,7 @@ private theorem nat_log2_16_av : Nat.log2 16 = 4 :=
 
 private theorem nonvacuousOuterKeyCircuit_wireOk :
     nonvacuousOuterKeyCircuit.wireOk = true := by
-  simp [KeyCircuit.wireOk, nonvacuousOuterKeyCircuit, CertiFri.P3.Wire.nodeWireOk]
+  simp [KeyCircuit.wireOk, nonvacuousOuterKeyCircuit, Cryptix.CertiFRI.P3.Wire.nodeWireOk]
 
 private theorem nonvacuousOuterKey_wireOk (fri : FriParams)
     (h1 : fri.logBlowup < 65536) (h2 : fri.logFinalPolyLen < 65536)
@@ -14788,14 +14788,14 @@ private theorem nonvacuousOuterKey_toSystem (fri : FriParams) :
     (nonvacuousOuterKey fri).toSystem =
       some (nonvacuousOuterSystem fri (31 - fri.logBlowup)) := by
   simp [Key.toSystem, Key.buildSystem, KeyParams.toFriParams, nonvacuousOuterKey,
-    nonvacuousOuterKeyParams, nonvacuousOuterSystem, CertiFri.P3.Wire.unpinnedMaxLogLdeHeight]
+    nonvacuousOuterKeyParams, nonvacuousOuterSystem, Cryptix.CertiFRI.P3.Wire.unpinnedMaxLogLdeHeight]
 
 private theorem nonvacuousOuterZkKey_toSystem (fri : FriParams) :
     (nonvacuousOuterZkKey fri).toSystem =
       some (nonvacuousOuterSystem fri (30 - fri.logBlowup)) := by
   simp [ZkKey.toSystem, Key.buildSystem, KeyParams.toFriParams, nonvacuousOuterZkKey,
     nonvacuousOuterKey, nonvacuousOuterKeyParams, nonvacuousOuterSystem,
-    CertiFri.P3.Wire.twoAdicity]
+    Cryptix.CertiFRI.P3.Wire.twoAdicity]
 
 private theorem nonvacuousOuterKeyCircuit_validate :
     KeyCircuit.validate 4 nonvacuousOuterKeyCircuit = some 0 := by
@@ -14806,9 +14806,9 @@ private theorem nonvacuousOuterKeyCircuit_validate :
       Admissible.nodeDeg, lookupGroups, Model.lookupGroupFits]
     have := Nat.two_pow_pos k; omega
   unfold KeyCircuit.validate
-  simp [nonvacuousOuterKeyCircuit, CertiFri.P3.Wire.recomputeDegrees?, KeyCircuit.nodeBoundsOk,
+  simp [nonvacuousOuterKeyCircuit, Cryptix.CertiFRI.P3.Wire.recomputeDegrees?, KeyCircuit.nodeBoundsOk,
     KeyCircuit.contextsOk, KeyCircuit.lookupDegree, KeyCircuit.quotientDegree,
-    Graph.quotientFits, CertiFri.P3.Wire.maxLookupGroup, CertiFri.P3.Wire.twoAdicity, hnp1]
+    Graph.quotientFits, Cryptix.CertiFRI.P3.Wire.maxLookupGroup, Cryptix.CertiFRI.P3.Wire.twoAdicity, hnp1]
   intro k _
   simpa [nonvacuousOuterKeyCircuit] using hqf k
 
@@ -14829,13 +14829,13 @@ private theorem nonvacuousOuterFixedTrace_ok (fri : FriParams) (m : ℕ) (hlb : 
   simp [nonvacuousOuterSystem, nonvacuousOuterFixedTrace, nonvacuousOuterKeyCircuit,
     KeyCircuit.toCircuit, hlb, nat_log2_16_av]
   refine ⟨by decide, fun i _ => ?_⟩
-  simp [CertiFri.Exec.Stark.fixedRows]
+  simp [Cryptix.CertiFRI.Exec.Stark.fixedRows]
 
 private theorem nonvacuousOuterFixedTrace_okZk (fri : FriParams) (m : ℕ) (hlb : fri.logBlowup = 4) :
     fixedTraceOkZk (nonvacuousOuterSystem fri m) nonvacuousOuterFixedTrace = true := by
-  unfold fixedTraceOkZk CertiFri.Exec.Stark.fixedTraceOk System.zkFixedView
+  unfold fixedTraceOkZk Cryptix.CertiFRI.Exec.Stark.fixedTraceOk System.zkFixedView
   simp [nonvacuousOuterSystem, nonvacuousOuterFixedTrace, nonvacuousOuterKeyCircuit,
-    KeyCircuit.toCircuit, CertiFri.Exec.Stark.fixedRows, hlb, nat_log2_16_av]
+    KeyCircuit.toCircuit, Cryptix.CertiFRI.Exec.Stark.fixedRows, hlb, nat_log2_16_av]
   refine ⟨by decide, ?_⟩
   change (Array.replicate 16 #[Goldilocks.ofNat 0]).all (fun a => a.size == 1) = true
   rw [Array.all_eq_true]
@@ -14868,7 +14868,7 @@ private theorem nonvacuousOuterZkKey_paramsOk (fri : FriParams)
     minZkLogDegree_le_12_av hq ha
   unfold ZkKey.paramsOk
   simp only [nonvacuousOuterZkKey, nonvacuousOuterKey, nonvacuousOuterKeyParams,
-    CertiFri.P3.Wire.twoAdicity, hlb, Bool.not_false, Bool.true_and, beq_self_eq_true,
+    Cryptix.CertiFRI.P3.Wire.twoAdicity, hlb, Bool.not_false, Bool.true_and, beq_self_eq_true,
     Bool.and_eq_true, decide_eq_true_eq]
   exact ⟨by decide, by omega⟩
 
@@ -15345,18 +15345,18 @@ theorem nonempty_shippedQromHop64_of_61_5 (h : ShippedQromHop61_5)
     exact ⟨ShippedQromHop64.transparentMixedStrict op prep hm P hrej k sys T
       (FixedKeygen.fixedRoot sys T) hw hck hks hroot hT hshape LO hsrc sel hfind hres hret⟩
   | zkSingle op prep hm P pre vkBytes k sys T hdec hks hchk LO hsrc sel hfind hres hret =>
-    obtain ⟨k', sys', H⟩ := CertiFri.P3.ZkKeyChecksSound.zkKeyChecksSingleImported_sound hchk
+    obtain ⟨k', sys', H⟩ := Cryptix.CertiFRI.P3.ZkKeyChecksSound.zkKeyChecksSingleImported_sound hchk
     have hd' := H.hdec; rw [hdec] at hd'; cases hd'
     have hs' := H.hks; rw [hks] at hs'; cases hs'
     exact ⟨ShippedQromHop64.zkSingle op prep hm P k sys T
-      (CertiFri.P3.KeygenZk.fixedRootZk sys T) H.hw H.hrw H.hml H.hck hks H.hroot H.hT hshape
+      (Cryptix.CertiFRI.P3.KeygenZk.fixedRootZk sys T) H.hw H.hrw H.hml H.hck hks H.hroot H.hT hshape
       LO hsrc sel hfind hres hret⟩
   | zkMixedStrict op prep hm P hrej pre vkBytes k sys T hdec hks hchk LO hsrc sel hfind hres hret =>
-    obtain ⟨k', sys', H⟩ := CertiFri.P3.ZkKeyChecksSound.zkKeyChecksSingleImported_sound hchk
+    obtain ⟨k', sys', H⟩ := Cryptix.CertiFRI.P3.ZkKeyChecksSound.zkKeyChecksSingleImported_sound hchk
     have hd' := H.hdec; rw [hdec] at hd'; cases hd'
     have hs' := H.hks; rw [hks] at hs'; cases hs'
     exact ⟨ShippedQromHop64.zkMixedStrict op prep hm P hrej k sys T
-      (CertiFri.P3.KeygenZk.fixedRootZk sys T) H.hw H.hrw H.hml H.hck hks H.hroot H.hT hshape
+      (Cryptix.CertiFRI.P3.KeygenZk.fixedRootZk sys T) H.hw H.hrw H.hml H.hck hks H.hroot H.hT hshape
       LO hsrc sel hfind hres hret⟩
   | pinnedSingle op prep hm P pre _ vkBytes k sys T hdec hks hchk LO hsrc sel hfind hres hret =>
     obtain ⟨hw, hck, hT, hroot, -, -, -, -, -, hplain, -⟩ :=
@@ -15403,7 +15403,7 @@ private theorem nonvacuousPinnedSystem_ep1V6Tiling2SingleShape (c : Option Diges
       simp [lenBound, nonvacuousPinnedSystem, nonvacuousPinnedOuterProfile,
         outerBounds, BatchBounds.toBounds, nonvacuousCompactKeyCircuit, KeyCircuit.toCircuit]
     hNp := by
-      simp [CertiFri.Stark.Admissible.boundsMax, nonvacuousPinnedSystem,
+      simp [Cryptix.CertiFRI.Stark.Admissible.boundsMax, nonvacuousPinnedSystem,
         nonvacuousPinnedOuterProfile, outerBounds, FriParams.compact400KBBalanced]
       decide
   }
@@ -15492,11 +15492,11 @@ private theorem nonvacuousOuterKeyWith_keyChecksOneShard_balanced
       hEq (nonvacuousOuterKey FriParams.compact400KBBalanced) d1]
     exact nonvacuousOuterKey_check_aux FriParams.compact400KBBalanced rfl (by decide)
   have hdec1 : decodeKey kb1 = some k1 :=
-    CertiFri.P3.Wire.decodeKey_encodeKey k1 (CertiFri.P3.Wire.Key.wireOk_spec hwire1) hchk1
+    Cryptix.CertiFRI.P3.Wire.decodeKey_encodeKey k1 (Cryptix.CertiFRI.P3.Wire.Key.wireOk_spec hwire1) hchk1
   have hsys1 : k1.toSystem = some sys1 := by
     simp [k1, sys1, Key.toSystem, Key.buildSystem, KeyParams.toFriParams, nonvacuousOuterKey,
       nonvacuousOuterKeyParams, nonvacuousOuterSystem, FriParams.compact400KBBalanced,
-      CertiFri.P3.Wire.unpinnedMaxLogLdeHeight]
+      Cryptix.CertiFRI.P3.Wire.unpinnedMaxLogLdeHeight]
   have hpin1 : k1.toPinnedSystem = none := by
     simp [k1, Key.toPinnedSystem, nonvacuousOuterKey, nonvacuousOuterKeyParams]
   have hT1 : KeyChecks.fixedTraceOk sys1 nonvacuousOuterFixedTrace = true := by
@@ -15616,8 +15616,8 @@ theorem nonvacuous_shippedQrom61_5_2hop_pinned_to_unpinned_vkChain :
     nonvacuousPinnedOuterKey_wireOk FriParams.compact400KBBalanced
       (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
   have hdec0 : decodeKey kb0 = some (nonvacuousPinnedOuterKey FriParams.compact400KBBalanced) :=
-    CertiFri.P3.Wire.decodeKey_encodeKey _
-      (CertiFri.P3.Wire.Key.wireOk_spec hwire0)
+    Cryptix.CertiFRI.P3.Wire.decodeKey_encodeKey _
+      (Cryptix.CertiFRI.P3.Wire.Key.wireOk_spec hwire0)
       (nonvacuousPinnedOuterKey_check FriParams.compact400KBBalanced rfl (by decide))
   obtain ⟨hdec1, hsys1, hpin1, hkc1⟩ := nonvacuousOuterKeyWith_keyChecksOneShard_balanced d1 rfl
   refine ⟨nonvacuousPinnedOuterProfile FriParams.compact400KBBalanced 8, P1,
@@ -15651,7 +15651,7 @@ theorem nonvacuous_shippedQrom64_2hop_pinned_to_unpinned_vkChain :
       k0.toSystem = none ∧ k0.toPinnedSystem = some sys0 ∧
       Pinned.keyHasUnsegmentedRom k0 = true ∧ Pinned.keyOk k0 = false ∧
       k0.preprocessedCommit = some #[d0] ∧ fixedTraceOk sys0 T0 = true ∧
-      CertiFri.Stark.Admissible.constraintsPlainOk sys0 = true ∧
+      Cryptix.CertiFRI.Stark.Admissible.constraintsPlainOk sys0 = true ∧
       Ep1V6Tiling2SingleShape sys0 P0.bounds ∧
       Ep1V6Tiling2MixedShape sys0 P0.bounds ∧
       k1.wireOk = true ∧ k1.check = true ∧
@@ -16099,7 +16099,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_qrom63_5_ixvm2p23_withCap_fus
           PinnedSpongeAns fslots slots width,
         DecidablePred (fun a =>
           let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-          let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+          let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
             stepMax chunkMax rowMax H
           let ds := (dV_H, dO_H)
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -16122,7 +16122,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_qrom63_5_ixvm2p23_withCap_fus
               PinnedSpongeAns fslots slots width,
             measProb (fun a =>
               let dV_H := sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H
-              let dO_H := sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+              let dO_H := sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                 stepMax chunkMax rowMax H
               let ds := (dV_H, dO_H)
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
@@ -16137,7 +16137,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_qrom63_5_ixvm2p23_withCap_fus
                      (outerZkCompactPreamble kO (outputO ds a).1 (outputO ds a).2)))
               (runWithOracle H
                 (advU (sharedFixedRootH s₀ sysV TV stepMax chunkMax rowMax H,
-                       sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk
+                       sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk
                          stepMax chunkMax rowMax H))
                 (permOracleV pinnedOpY) ψ0 Q)
       p ≤ (7 / 8 : ℝ) * (((Q + NvV + 2 * NTV + NTO : ℝ) / 2 ^ 64) ^ 2) +
@@ -16187,7 +16187,7 @@ theorem compiled_ixvm_shippedOuterZkCompact_single_qrom63_5_ixvm2p23_withCap_fus
       have hFBV := Classical.byContradiction fun hnv => hcon.1 ⟨hQV_acc.1, hQV_acc.2.1, hDegV, hnv⟩
       have hFBO := Classical.byContradiction fun hno => hcon.2 ⟨hQO_acc, hno⟩
       have ⟨hdec_d, hks_d⟩ := zkKeyWith_decode_toSystem_of_parts hwO hrwO hmlO hckO hksO hrootO
-        (sharedFixedRootZkH sysO TO CertiFri.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
+        (sharedFixedRootZkH sysO TO Cryptix.CertiFRI.P3.VerifyBytesZkKeyed.fixedSaltsZk sM cM rM H)
       exact hNot ⟨compiledIxVMConclusion_of_qrom_shared_fieldBase_withCap Ix.Kernel.VSet.{u}
           SV.L SV.hProgL SV.hUnit SV.hfixedOk SV.hplainC hTV hQV_acc
           (lookupRows_lt_of_ixVm2p23_shipped hshapeV hQV_acc.2.1) hclV hFBV,

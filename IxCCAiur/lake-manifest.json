@@ -84,27 +84,21 @@
    "configFile": "lakefile.toml"
   },
   {
-   "url": "https://github.com/argumentcomputer/CertiFRI",
-   "type": "git",
-   "subDir": "Proofs",
+   "type": "path",
    "scope": "",
-   "rev": "3664b328978e295f2b909f39a61b449cbef6f2d8",
-   "name": "«certifri-proofs»",
+   "name": "«cryptix-proofs»",
    "manifestFile": "lake-manifest.json",
-   "inputRev": "3664b328978e295f2b909f39a61b449cbef6f2d8",
    "inherited": true,
+   "dir": "../../Cryptix/Proofs",
    "configFile": "lakefile.toml"
   },
   {
-   "url": "https://github.com/argumentcomputer/CertiFRI",
-   "type": "git",
-   "subDir": null,
+   "type": "path",
    "scope": "",
-   "rev": "3664b328978e295f2b909f39a61b449cbef6f2d8",
-   "name": "certifri",
+   "name": "cryptix",
    "manifestFile": "lake-manifest.json",
-   "inputRev": "3664b328978e295f2b909f39a61b449cbef6f2d8",
    "inherited": true,
+   "dir": "../../Cryptix",
    "configFile": "lakefile.toml"
   },
   {

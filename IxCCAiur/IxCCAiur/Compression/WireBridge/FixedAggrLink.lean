@@ -55,10 +55,10 @@ set_option autoImplicit false
 namespace WireBridge.FixedAggrLink
 
 open Aiur Aiur.Generic Aiur.Execution
-open CertiFri CertiFri.P3
-open CertiFri.Exec.Stark (FixedTrace)
-open CertiFri.Stark (System)
-open CertiFri.P3.Wire (Key decodeKey encodeKey)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
+open Cryptix.CertiFRI.Exec.Stark (FixedTrace)
+open Cryptix.CertiFRI.Stark (System)
+open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey)
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStark.Pinned
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf formalKeyOf_decode)

@@ -34,7 +34,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-- Generic in-circuit unsegmented-ROM detector (`CompressWrapPure.circuitHasUnsegmentedRom`,
 refined by `Refine.StarkVerifier.circuit_has_unsegmented_rom_refines`) evaluated directly on a

@@ -1,12 +1,12 @@
 import Ix.Cert.IxVMBridge.Adapt
-import CertiFriProofs.Exec.Stark.PlainBaseZk
-import CertiFriProofs.Exec.Stark.StatementFieldZk
+import CryptixProofs.CertiFRI.Exec.Stark.PlainBaseZk
+import CryptixProofs.CertiFRI.Exec.Stark.StatementFieldZk
 
 set_option autoImplicit false
 
 /-! # From the CertiFRI hiding one-shard statement to the sharded Aiur statement
 
-`CertiFri.Exec.Stark.OneShardStatementHoldsFieldPlainFixedBaseZk` is the statement CertiFRI proves
+`Cryptix.CertiFRI.Exec.Stark.OneShardStatementHoldsFieldPlainFixedBaseZk` is the statement CertiFRI proves
 for an accepted hiding proof of one shard. It gives a tuple `V` of base-field polynomials of
 degree at most `2 ^ (k + 1)` per active circuit (the coefficients beyond `2 ^ k` are the hiding
 randomness), base-field tables `t i` equal to the stage-1 coordinates of `V` on the trace domain,
@@ -24,8 +24,8 @@ tables re-indexed from the active circuits of the one header to the pairs of `sh
 
 namespace Ix.Cert.IxVMBridge
 
-open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.Exec.Stark
-open CertiFri.Stark.Model (sweep circuitItems)
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Exec.Stark
+open Cryptix.CertiFRI.Stark.Model (sweep circuitItems)
 open Aiur Aiur.Optimized Aiur.Optimized.Grouping
 open Aiur.MultiStarkSpec Aiur.MultiStarkBridge
 open Aiur.Tiling (Ledger trimZeros)
@@ -50,7 +50,7 @@ link between the key and the lowering, the trace heights and two-adicity, a sing
 to trailing zeros to the encoded root, and the chip and boundary side conditions, the traces read
 off the tables satisfy `LoweredSystemSatisfiedSharded`. -/
 theorem loweredSystemSatisfiedSharded_of_tables
-    {sys : CertiFri.Stark.System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {T : FixedTrace Goldilocks}
     {pre : BatchPreamble Goldilocks Digest}
     {source : Aiur.Circuit.System Fp} {id : String → Except String Nat}
     (callableId : String → Nat) (plan : Grouping.Plan source id)
@@ -84,7 +84,7 @@ theorem loweredSystemSatisfiedSharded_of_tables
         (sweep Goldilocks.toZMod (sys.circuits.getD q.2.2.1 default).graph.nodes
           (tableRow (sys.circuits.getD q.2.2.1 default) Goldilocks.toZMod
             (q.2.1.logDegrees.getD q.2.2.2 0) (t q) r)).getD z 0 = 0)
-    (hbal : CertiFri.Stark.Model.Balanced (batchItemsJ GoldilocksExt3.starkModel sys pre w)) :
+    (hbal : Cryptix.CertiFRI.Stark.Model.Balanced (batchItemsJ GoldilocksExt3.starkModel sys pre w)) :
     LoweredSystemSatisfiedSharded callableId plan fixedMaps romWidths logBlowup segmented
       extDegree romLayout root (msgLedger pre)
       (shardTraces sys pre t (lowerFullSystem callableId plan fixedMaps romWidths logBlowup
@@ -161,7 +161,7 @@ theorem loweredSystemSatisfiedSharded_of_tables
       unfold stage1Items colsItems circuitItems
       simp only [hlk]
       simp
-  have hbalBase : CertiFri.Stark.Model.Balanced
+  have hbalBase : Cryptix.CertiFRI.Stark.Model.Balanced
       (allBase.map fun it => (ε it.1, it.2.map ε)) := by
     refine balanced_of_perm ?_ hbal
     refine (batchItemsJ_perm pre w).trans ?_
@@ -251,7 +251,7 @@ theorem oneShardTables_pair {hdr : ShardHeader Goldilocks Digest}
     oneShardTables t (h, hdr, ((activeIndices hdr.active)[i], i.val)) = t i := by
   simp [oneShardTables, i.isLt]
 
-theorem tableRowZk_eq {R : Type} [CommRing R] (c : CertiFri.Stark.Circuit Goldilocks)
+theorem tableRowZk_eq {R : Type} [CommRing R] (c : Cryptix.CertiFRI.Stark.Circuit Goldilocks)
     (ι : Goldilocks → R) (k : ℕ) (tt : ℕ → ℕ → Goldilocks) (r : ℕ) :
     tableRowZk c ι k tt r = tableRow c ι k tt r := rfl
 
@@ -263,7 +263,7 @@ hiding one-shard statement `OneShardStatementHoldsFieldPlainFixedBaseZk` in plac
 statement. The tuples are the stage-1 projections of the one-shard family `oneShardTuple`, the
 tables are re-indexed by `oneShardTables`, and balance is `FieldWitnessZk.balanced`. -/
 theorem loweredSystemSatisfiedSharded_of_fieldPlainFixedBaseZk
-    {sys : CertiFri.Stark.System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    {sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest} {T : FixedTrace Goldilocks}
     {B : BatchBounds} {pre : BatchPreamble Goldilocks Digest}
     {source : Aiur.Circuit.System Fp} {id : String → Except String Nat}
     (callableId : String → Nat) (plan : Grouping.Plan source id)

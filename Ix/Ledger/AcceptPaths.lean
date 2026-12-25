@@ -24,7 +24,7 @@ Enforced fail-closed in CI by:
 - `Tests/Ix/AcceptLedger.lean`: primary unit test suite covering `validateLedger` and
   all Track B fail-closed invariants.
 
-This module imports no Mathlib, `IxVM_A`, `IxCC`, or `CertiFri` modules so it stays
+This module imports no Mathlib, `IxVM_A`, `IxCC`, or `Cryptix` modules so it stays
 inside the minimal Nix closure and TCB-disjointness fences. -/
 
 public section

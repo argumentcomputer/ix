@@ -16,9 +16,9 @@ integer lifting step by the field-plain-base argument of `SecurityAudit`.
 
 namespace Ix.Cert.Security
 
-open CertiFri CertiFri.P3 CertiFri.P3.GoldilocksExt3 CertiFri.Stark CertiFri.Stark.Model
-  CertiFri.Fri CertiFri.Exec CertiFri.Exec.Stark CertiFri.Oracle CertiFri.PcsRbr
-  CertiFri.Oracle.OracleComp CertiFri.P3.Exec CertiFri.Qrom
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.GoldilocksExt3 Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model
+  Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Exec Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Oracle Cryptix.CertiFRI.PcsRbr
+  Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.P3.Exec Cryptix.CertiFRI.Qrom
 open Ix.Cert.MultiStark.BatchLogDeg23
 
 /-- The shipped key profile cannot discharge either the statement check or
@@ -70,7 +70,7 @@ private theorem pinnedFixed_field_133 {fslots slots width : ℕ}
       (Qs + B.shards * shardQueriesPinnedSponge sys B.toBounds 32 : ℕ) * ((3 / 4 : ℝ) / 2 ^ 133) +
         3 * ((Q + B.shards * shardQueriesPinnedSponge sys B.toBounds 32 +
           fixedRootQueries starkModel sys T : ℕ) : ℝ) ^ 2 / (2 * Fintype.card Digest) := by
-  obtain ⟨hfixed, hheightOk, hplain⟩ := CertiFri.Stark.System.admissible_sound hadm
+  obtain ⟨hfixed, hheightOk, hplain⟩ := Cryptix.CertiFRI.Stark.System.admissible_sound hadm
   have hmainW := Admissible.mainWidthOk_sound hmainOk
   have := fp3Model_charP
   have hθρ : (1 / 2 : ℝ) ^ sys.fri.logBlowup < (553 / 1024 : ℝ) := by rw [hbl]; norm_num
@@ -159,7 +159,7 @@ private theorem pinnedFixed_field_133 {fslots slots width : ℕ}
     hplainC hT hheights (fun q hq => Nat.le_trans (Nat.le_add_right _ _) (htwo q hq))
 
 open Ix.Cert.MultiStark.Pinned
-open CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.ByteLinkPinned CertiFri.P3.Encoding
+open Cryptix.CertiFRI.P3.ByteLinkPinnedFixed Cryptix.CertiFRI.P3.ByteLinkPinned Cryptix.CertiFRI.P3.Encoding
 
 /-- The oracle-dependent part is the unmodified Aiur profile. The two extra
 checks are the executable shard/row and degree guards on the same proof bytes. -/
@@ -380,7 +380,7 @@ theorem guardedMemo_soundness_133 {vk : ByteArray} {k₀ : Wire.Key}
   have hsys := VerifyBytesPinnedKeyed.keyWith_toPinnedSystem (k₀ := k₀) hks
   have h₀ := hsys d₀
   rw [heq] at h₀
-  obtain ⟨hfixed, _⟩ := CertiFri.Stark.System.admissible_sound
+  obtain ⟨hfixed, _⟩ := Cryptix.CertiFRI.Stark.System.admissible_sound
     (keyOk_to_innerV6_checked hkey h₀).2.2.2.2.1
   obtain ⟨ha, hbud, _⟩ := hacc
   have heights := VerifyBytesPinnedKeyed.heights_of_verifyBytesPinnedOf hdec hsys ha

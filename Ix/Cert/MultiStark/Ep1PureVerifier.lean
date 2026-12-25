@@ -11,7 +11,7 @@ pin trailer (`compact_codec::encode_v6_pinned`).
 
 `verifyAiurV3Envelope` decodes and validates the header, checks the outer verifying key
 (`stage_1_pinning == 1`, parameter match against the header, an admitted Endpoint 1 profile),
-reconstructs canonical `CertiFri.P3.Wire.PinnedBatch` bytes from the `compact-v1` payload, and
+reconstructs canonical `Cryptix.CertiFRI.P3.Wire.PinnedBatch` bytes from the `compact-v1` payload, and
 delegates to `Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction`, which runs
 CertiFRI's `Profile.verifyBytesPinned`. An unpinned payload or key is rejected.
 
@@ -31,7 +31,7 @@ Hiding `--stark-128-zk` (`v6-zk`, `mode_tag = 2`) is rejected here.
 
 namespace Ix.Cert.MultiStark.Ep1PureVerifier
 
-open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark.PinnedVerifier
 
 /-- 9-byte `IXSTARK6\0` envelope magic. -/
@@ -161,7 +161,7 @@ private def Cursor.finish (c : Cursor) : Except String Unit :=
 @[inline] private def pushCap1 (buf : ByteArray) (digest32 : ByteArray) : ByteArray :=
   (pushU64LE buf 1) ++ digest32
 
-/-! ## `compact-v1` Pinned Decoder → Canonical `CertiFri.P3.Wire.PinnedBatch` Bytes -/
+/-! ## `compact-v1` Pinned Decoder → Canonical `Cryptix.CertiFRI.P3.Wire.PinnedBatch` Bytes -/
 
 /-- Decode canonical active bitmap bytes, rejecting any non-zero unused high padding bits
 and rejecting an all-false activation bitmap. -/
@@ -226,8 +226,8 @@ private def readInputOpeningToBincode (c : Cursor) (numQueries : Nat) (widths : 
 
 /-- Decode a canonical `compact-v1` pinned transparent Protocol `v6` outer proof
 (`crates/stark-shrinker/src/compact_codec.rs::encode_v6_pinned`) against the decoded
-`CertiFri.P3.Wire.Key` and validated `claimsBytes`, reconstructing exact canonical
-`CertiFri.P3.Wire.PinnedBatch` bincode bytes ready for `CertiFri.Stark.Profile.verifyBytesPinned`.
+`Cryptix.CertiFRI.P3.Wire.Key` and validated `claimsBytes`, reconstructing exact canonical
+`Cryptix.CertiFRI.P3.Wire.PinnedBatch` bincode bytes ready for `Cryptix.CertiFRI.Stark.Profile.verifyBytesPinned`.
 
 Returns `(pinnedBatchBytes, activeCircuitCount)` on success, failing closed on any
 version mismatch, non-canonical active padding, non-canonical Goldilocks word (`≥ p`),
@@ -238,7 +238,7 @@ def decodeCompactV1PinnedToBatchBytes (key : Key) (claimsBytes compactPayload : 
     throw "ep1 compact-v1: outer verifying key has stage_1_pinning=0 (Stage-1 pinning is mandatory)"
   if key.params.capHeight != 0 then
     throw s!"ep1 compact-v1: unsupported cap_height {key.params.capHeight} (expected 0)"
-  if (CertiFri.P3.Wire.decodeClaims claimsBytes).isNone then
+  if (Cryptix.CertiFRI.P3.Wire.decodeClaims claimsBytes).isNone then
     throw "ep1 compact-v1: malformed expected claims bytes"
   let cur0 : Cursor := { bytes := compactPayload, pos := 0 }
   let (ver, cur1) ← cur0.readU8
@@ -369,7 +369,7 @@ def decodeCompactV1PinnedToBatchBytes (key : Key) (claimsBytes compactPayload : 
 
   cur.finish
 
-  -- Assemble canonical `CertiFri.P3.Wire.PinnedBatch` bincode bytes:
+  -- Assemble canonical `Cryptix.CertiFRI.P3.Wire.PinnedBatch` bincode bytes:
   -- 1. `active` as `vec bool`
   let mut activeVecBin := pushU64LE ByteArray.empty numCircuits
   for b in active do
@@ -403,7 +403,7 @@ def decodeCompactV1PinnedToBatchBytes (key : Key) (claimsBytes compactPayload : 
   out := pushU64LE out expectedFinal
   out := out ++ finalPolyBytes
   out := out ++ queryPowBytes
-  -- OOD opened values (exact `ShardProof` field order in `CertiFriP3/Wire.lean:939-942`)
+  -- OOD opened values (exact `ShardProof` field order in `Cryptix.CertiFRI.P3/Wire.lean:939-942`)
   out := out ++ qOodBin
   match prepOodBin? with
   | none => out := out.push 0
@@ -432,7 +432,7 @@ structure HeaderParams where
 /-- Check whether `HeaderParams` equals one of the two CertiFRI-proved **pinned** transparent
 8-ary EP1 profiles (`Aiur.meetsEp1PinnedProvedPreset`: `balanced` `q=58, qpow=28` at `L=8` or
 `compact`/`ultraZk` `q=55, qpow=30` at `L=10`). Explicitly rejects `fast` (`q=62, qpow=24`),
-which is proved only for terminal unpinned one-shard hops (`CertiFri.Stark.Preset.pinned .fast = false`). -/
+which is proved only for terminal unpinned one-shard hops (`Cryptix.CertiFRI.Stark.Preset.pinned .fast = false`). -/
 def HeaderParams.isAdmittedEp1Profile (p : HeaderParams) : Bool :=
   Aiur.meetsEp1PinnedProvedPreset
     ⟨p.logBlowup, p.capHeight⟩
@@ -537,13 +537,13 @@ def parseAiurV3Transparent (envelope : ByteArray) : Except String (AiurV3Header 
   }
   pure (hdr, envelope.extract AIUR_V3_HEADER_LEN envelope.size)
 
-/-! ## End-to-End Pure-Lean EP1 Verifiers (`CertiFri.Stark.Profile.verifyBytesPinned`) -/
+/-! ## End-to-End Pure-Lean EP1 Verifiers (`Cryptix.CertiFRI.Stark.Profile.verifyBytesPinned`) -/
 
 /-- **Pure-Lean transparent Aiur v3 EP1 (`IXSTARK6\0` v3, 143-byte header) verifier.**
 Validates the envelope header against trusted expected metadata (including `keyPolicy`, `hops`,
 `lowering`, and `shrinkerVkDigest`), decodes the outer key (`stage_1_pinning = 1`), decodes
-`compact-v1` pinned payload into canonical `CertiFri.P3.Wire.PinnedBatch` bytes, and verifies
-directly with `PinnedVerifier.verifyBytesPinnedProduction` (`CertiFri.Stark.Profile.verifyBytesPinned`). -/
+`compact-v1` pinned payload into canonical `Cryptix.CertiFRI.P3.Wire.PinnedBatch` bytes, and verifies
+directly with `PinnedVerifier.verifyBytesPinnedProduction` (`Cryptix.CertiFRI.Stark.Profile.verifyBytesPinned`). -/
 def verifyAiurV3Envelope
     (outerVkBytes expectedClaimsBytes envelope : ByteArray)
     (expectedShrinkerVkDigest expectedInnerVkDigest expectedClaimDigest : ByteArray)
@@ -573,7 +573,7 @@ def verifyAiurV3Envelope
   let (pinnedBatchBytes, activeCount) ←
     decodeCompactV1PinnedToBatchBytes key expectedClaimsBytes payload
   unless verifyBytesPinnedProduction outerVkBytes expectedClaimsBytes pinnedBatchBytes do
-    throw "ep1 aiur-v3: pure-Lean CertiFri.Stark.Profile.verifyBytesPinned verification failed"
+    throw "ep1 aiur-v3: pure-Lean Cryptix.CertiFRI.Stark.Profile.verifyBytesPinned verification failed"
   pure (hdr, activeCount)
 
 /-- Boolean summary wrapper suitable for CLI bridge installation. Enforces

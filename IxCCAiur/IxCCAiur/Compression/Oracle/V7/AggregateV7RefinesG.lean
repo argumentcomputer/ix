@@ -31,7 +31,7 @@ open Aiur.Generic Aiur.Generic.SourceSemantics
 open Oracle.V7.CompressWrapPureV7G
 open Oracle.V7.WireBridgeV7G
 open Oracle.V7.StarkShrinkV7RefinesG
-open CertiFri.P3 (Digest64 Goldilocks GoldilocksExt5)
+open Cryptix.CertiFRI.P3 (Digest64 Goldilocks GoldilocksExt5)
 open Ix.Cert.V7 (ExtDegree V7Params V7Header ep1Lb4Params meetsCdhz25Floor validBatchShards)
 
 /-! ## Section 1: All 19 Protocol `v7` Aggregation Shapes, `0xE8 0x0E`, and `readCountBounded` -/
@@ -456,11 +456,11 @@ theorem v7_aggr_refinesG {world : World F} {G : V7ByteOracleFn}
   have he := v7_aggr_child_execG hcons hdom hfb hsamp ch
   exact ⟨he.1, he.2.1, he.2.2.1, he.2.2.2.1, he.2.2.2.2.1⟩
 
-private def aggrZeroWords (c : CertiFri.P3.V7.V7Challenger) : Prop :=
+private def aggrZeroWords (c : Cryptix.CertiFRI.P3.V7.V7Challenger) : Prop :=
   c.outWords = #[] ∨ c.outWords = #[0, 0, 0, 0, 0, 0, 0, 0]
 
 private theorem aggrSampleU64_zero (G : V7ByteOracleFn)
-    (hG : ∀ k, G k = ⟨0, 0, 0, 0, 0, 0, 0, 0⟩) (c : CertiFri.P3.V7.V7Challenger)
+    (hG : ∀ k, G k = ⟨0, 0, 0, 0, 0, 0, 0, 0⟩) (c : Cryptix.CertiFRI.P3.V7.V7Challenger)
     (hz : aggrZeroWords c) : ∃ c', v7SampleU64G G c = (c', 0) ∧ aggrZeroWords c' := by
   have hzf : aggrZeroWords (v7FlushIfPendingG G c) := by
     unfold v7FlushIfPendingG; split <;> [exact hz; exact Or.inl rfl]
@@ -479,11 +479,11 @@ private theorem aggrSampleU64_zero (G : V7ByteOracleFn)
               squeezeCtr := (v7FlushIfPendingG G cf).squeezeCtr + 1,
               outWords := #[0, 0, 0, 0, 0, 0, 0, 0], outPos := 1 }, ?_, Or.inr rfl⟩
     simp only [hlt, ↓reduceDIte]
-    unfold v7SqueezeBlockG CertiFri.P3.V7.digest64Words
+    unfold v7SqueezeBlockG Cryptix.CertiFRI.P3.V7.digest64Words
     dsimp only; rw [hG]; rfl
 
 private theorem aggrSampleBase_zero (G : V7ByteOracleFn)
-    (hG : ∀ k, G k = ⟨0, 0, 0, 0, 0, 0, 0, 0⟩) (c : CertiFri.P3.V7.V7Challenger)
+    (hG : ∀ k, G k = ⟨0, 0, 0, 0, 0, 0, 0, 0⟩) (c : Cryptix.CertiFRI.P3.V7.V7Challenger)
     (hz : aggrZeroWords c) :
     ∃ c', v7SampleBaseAuxG G 64 c = (c', some Goldilocks.zero) ∧ aggrZeroWords c' := by
   obtain ⟨c', hu, hz'⟩ := aggrSampleU64_zero G hG c hz
@@ -493,7 +493,7 @@ private theorem aggrSampleBase_zero (G : V7ByteOracleFn)
   rw [h0]
 
 private theorem aggrSampleExt5_zero (G : V7ByteOracleFn)
-    (hG : ∀ k, G k = ⟨0, 0, 0, 0, 0, 0, 0, 0⟩) (c : CertiFri.P3.V7.V7Challenger)
+    (hG : ∀ k, G k = ⟨0, 0, 0, 0, 0, 0, 0, 0⟩) (c : Cryptix.CertiFRI.P3.V7.V7Challenger)
     (hz : aggrZeroWords c) :
     ∃ c', v7SampleExt5G G c = (c', some GoldilocksExt5.zero) ∧ aggrZeroWords c' := by
   obtain ⟨c0, h0, hz0⟩ := aggrSampleBase_zero G hG c hz
@@ -522,7 +522,7 @@ private def aggrTestChild : V7BatchProof :=
 private theorem aggrTestChild_ok :
     v7VerifyBatchGWith meetsCdhz25Floor validBatchShards aggrTestG aggrTestChild = true := by
   have hG : ∀ k, aggrTestG k = ⟨0, 0, 0, 0, 0, 0, 0, 0⟩ := fun _ => rfl
-  have hobs : ∀ (c : CertiFri.P3.V7.V7Challenger) (d : Digest64),
+  have hobs : ∀ (c : Cryptix.CertiFRI.P3.V7.V7Challenger) (d : Digest64),
       aggrZeroWords (c.observeDigest64 d) := fun _ _ => Or.inl rfl
   have hpol : v7BatchPolicyOkWith meetsCdhz25Floor validBatchShards aggrTestChild = true := by
     unfold v7BatchPolicyOkWith aggrTestChild
@@ -534,13 +534,13 @@ private theorem aggrTestChild_ok :
     intro c
     obtain ⟨_, hu, _⟩ := aggrSampleU64_zero aggrTestG hG (c.observeBase Goldilocks.zero) (Or.inl rfl)
     unfold v7CheckWitnessG v7SampleBitsG; dsimp only; rw [hu]; simp
-  have hfri : ∀ (c : CertiFri.P3.V7.V7Challenger) (fp : List GoldilocksExt5),
+  have hfri : ∀ (c : Cryptix.CertiFRI.P3.V7.V7Challenger) (fp : List GoldilocksExt5),
       fp.length = 2 ^ ep1Lb4Params.logFinalPolyLen →
       (v7VerifyFriMultiG aggrTestG false ep1Lb4Params c
         { rounds := [], finalPoly := fp, powWitness := Goldilocks.zero }).2 = true := by
     intro c fp hlen
     unfold v7VerifyFriMultiG v7FriRoundsG; dsimp only
-    have hpw := hpow (fp.foldl CertiFri.P3.V7.V7Challenger.observeExt5 c)
+    have hpw := hpow (fp.foldl Cryptix.CertiFRI.P3.V7.V7Challenger.observeExt5 c)
     simp only [hlen, beq_self_eq_true, decide_true, Bool.true_and, Bool.and_true]
     exact hpw
   have hshard : ∀ c, aggrZeroWords c →
@@ -558,8 +558,8 @@ private theorem aggrTestChild_ok :
     rw [hc5]; dsimp only
     obtain ⟨c6, hc6, _⟩ := aggrSampleExt5_zero aggrTestG hG _ (hobs c5 _)
     rw [hc6]; dsimp only
-    have hf := hfri (List.foldl CertiFri.P3.V7.V7Challenger.observeExt5
-      (List.foldl CertiFri.P3.V7.V7Challenger.observeExt5 c6 [GoldilocksExt5.zero])
+    have hf := hfri (List.foldl Cryptix.CertiFRI.P3.V7.V7Challenger.observeExt5
+      (List.foldl Cryptix.CertiFRI.P3.V7.V7Challenger.observeExt5 c6 [GoldilocksExt5.zero])
       [GoldilocksExt5.zero]) (List.replicate (2 ^ 8) GoldilocksExt5.zero)
       (by rw [List.length_replicate]; rfl)
     simp only [List.isEmpty_cons, Bool.not_false, Bool.true_and, hf]

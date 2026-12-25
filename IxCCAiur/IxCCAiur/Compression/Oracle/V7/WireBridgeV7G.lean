@@ -1,14 +1,14 @@
 import IxCCAiur.Compression.Oracle.V7.CompressWrapPureV7G
-import CertiFriProofs.P3.GoldilocksExt5
-import CertiFriProofs.P3.GoldilocksExt5Model
-import CertiFriProofs.P3.GoldilocksExt5JohnsonPinnedMulti
+import CryptixProofs.CertiFRI.P3.GoldilocksExt5
+import CryptixProofs.CertiFRI.P3.GoldilocksExt5Model
+import CryptixProofs.CertiFRI.P3.GoldilocksExt5JohnsonPinnedMulti
 import Ix.Cert.V7.Transcript
 
 /-! # Protocol `v7` / `v7-zk` Wire Bridge (`Oracle.V7.WireBridgeV7G`)
 
 Connects the Protocol `v7` oracle-parametric verifier mirror (`CompressWrapPureV7G`) to
-`CertiFri.P3.GoldilocksExt5`, `CertiFri.P3.Fp5Model`, `CertiFri.P3.V7` transcript soundness,
-`Ix.Crypto.Blake2b512.Digest64` / `Ix.Cert.V7.V7Domain`, and the `CertiFri.P3.GoldilocksExt5`
+`Cryptix.CertiFRI.P3.GoldilocksExt5`, `Cryptix.CertiFRI.P3.Fp5Model`, `Cryptix.CertiFRI.P3.V7` transcript soundness,
+`Ix.Crypto.Blake2b512.Digest64` / `Ix.Cert.V7.V7Domain`, and the `Cryptix.CertiFRI.P3.GoldilocksExt5`
 Horner-FRI and Endpoint-1 `Digest64` QROM-Q1 soundness theorems:
 
 1. **`GoldilocksExt5` (`Fp[X] / (X^5 - 3)`) wire conversion:**
@@ -18,17 +18,17 @@ Horner-FRI and Endpoint-1 `Digest64` QROM-Q1 soundness theorems:
    `Aiur.Library.Field.GoldilocksExt5.eg5_mul` with `Fp5Model.mul`.
 2. **`Digest64` / `BLAKE2b-512` wire conversion:**
    `U64Limbs`, `Digest64Limbs` matching `Aiur.Library.Blake2b512` (`8 × 8` bytes), round-trip
-   bridges between `Digest64Limbs`, `CertiFri.P3.Digest64`, and `Ix.Crypto.Blake2b512.Digest64`,
+   bridges between `Digest64Limbs`, `Cryptix.CertiFRI.P3.Digest64`, and `Ix.Crypto.Blake2b512.Digest64`,
    exact equality of all 14 non-plain `V7Domain.personalList` tags with
-   `CertiFri.P3.V7.Blake2bDomain.personalBytes`, and `V7KeyedInput` domain-separation injectivity.
+   `Cryptix.CertiFRI.P3.V7.Blake2bDomain.personalBytes`, and `V7KeyedInput` domain-separation injectivity.
 3. **Trace consistency & polymorphic soundness bridge:**
    Preservation of `TraceConsistent` and `AllV7BatchQueries` across `v7VerifyShardG`,
    `v7VerifyBatchG`, and `v7VerifyRootG`, plus `v7VerifyBatchG_sound_bridge` (polymorphic in
    `floorOk : V7Params → Bool` and `shardCapOk : ExtDegree → Nat → Bool` so CDHZ25 retunes such as
    `185 → 187`, `140 → 142`, and `1000 → 4096` require zero edits) and concrete Endpoint-1
    `Digest64` soundness bridges directly instantiating
-   `CertiFri.P3.GoldilocksExt5.soundness_verifyBatch` and
-   `CertiFri.P3.GoldilocksExt5.soundness_verifyBatchTensorMultiArityPinnedPrunedSpongeJ_v7_ep1_digest64`
+   `Cryptix.CertiFRI.P3.GoldilocksExt5.soundness_verifyBatch` and
+   `Cryptix.CertiFRI.P3.GoldilocksExt5.soundness_verifyBatchTensorMultiArityPinnedPrunedSpongeJ_v7_ep1_digest64`
    / `qrom_soundness_v7_ep1_128_of_model`.
 
 Zero `sorry`, zero `admit`, zero `axiom`, zero `native_decide`, zero `bv_decide`;
@@ -40,8 +40,8 @@ namespace Oracle.V7.WireBridgeV7G
 
 open Aiur (SourceValue)
 open Oracle.V7.CompressWrapPureV7G
-open CertiFri.P3 (Digest64 Goldilocks GoldilocksExt5 Fp5Model GoldilocksField)
-open CertiFri.P3.V7
+open Cryptix.CertiFRI.P3 (Digest64 Goldilocks GoldilocksExt5 Fp5Model GoldilocksField)
+open Cryptix.CertiFRI.P3.V7
 open Ix.Cert.V7 (ExtDegree V7Params V7Domain)
 
 /-! ## Section 1: `GoldilocksExt5` (`Fp[X] / (X^5 - 3)`) Wire Conversion -/
@@ -418,7 +418,7 @@ theorem eg5_karatsuba_eq_fp5Mul (a b : Fp5Model) :
   change _ = Fp5Model.mul a b
   ext <;> dsimp only [Fp5Model.mul] <;> ring
 
-/-- Field cardinality and characteristic-not-two exported from `CertiFriProofs`. -/
+/-- Field cardinality and characteristic-not-two exported from `CryptixProofs.CertiFRI`. -/
 theorem fp5_card_eq : Fintype.card Fp5Model = Goldilocks.order ^ 5 :=
   Fp5Model.card_fp5Model
 
@@ -655,7 +655,7 @@ theorem digest64Ix_p3_roundtrip (d : Ix.Crypto.Blake2b512.Digest64) :
 theorem digest64P3_toBytes_eq_ix (d : Digest64) :
     d.toBytes = (digest64P3ToIx d).toBytes := rfl
 
-/-- Map all 14 non-plain `CertiFri.P3.V7.Blake2bDomain` tags to `Ix.Cert.V7.V7Domain`. -/
+/-- Map all 14 non-plain `Cryptix.CertiFRI.P3.V7.Blake2bDomain` tags to `Ix.Cert.V7.V7Domain`. -/
 def v7DomainOfP3 : Blake2bDomain → Option V7Domain
   | .plain                      => none
   | .v7MerkleLeaf               => some .v7MerkleLeaf
@@ -672,13 +672,14 @@ def v7DomainOfP3 : Blake2bDomain → Option V7Domain
   | .v7ZkTranscriptAbsorbBatch  => some .v7ZkTranscriptAbsorbBatch
   | .v7ZkTranscriptSqueezeBatch => some .v7ZkTranscriptSqueezeBatch
   | .v7ZkVerifyingKey           => some .v7ZkVerifyingKey
+  | _                           => none
 
-/-- Exact 16-byte padded `personal` agreement across `CertiFriP3` and `Ix.Cert.V7`. -/
+/-- Exact 16-byte padded `personal` agreement across `Cryptix.CertiFRI.P3` and `Ix.Cert.V7`. -/
 theorem v7Domain_personal_word64_agree (d : Blake2bDomain) (dIx : V7Domain)
     (h : v7DomainOfP3 d = some dIx) :
-    CertiFri.P3.LittleEndian.word64 d.personalBytes 0 =
+    Cryptix.CertiFRI.P3.LittleEndian.word64 d.personalBytes 0 =
       Ix.Crypto.Blake2b512.word64 dIx.personal 0 ∧
-    CertiFri.P3.LittleEndian.word64 d.personalBytes 8 =
+    Cryptix.CertiFRI.P3.LittleEndian.word64 d.personalBytes 8 =
       Ix.Crypto.Blake2b512.word64 dIx.personal 8 := by
   cases d <;> simp [v7DomainOfP3] at h <;> subst h <;> decide
 
@@ -767,8 +768,8 @@ theorem v7VerifyBatchG_sound_bridge {floorOk : V7Params → Bool}
     (∀ d : Blake2bDomain, ∀ r : UInt64, ∀ st : Digest64, ∀ ctr : UInt64,
       (squeezeMsg r st ctr).size = 80 ∧
       d.hashBytes (squeezeMsg r st ctr) =
-        CertiFri.P3.Blake2b.compress d.initState
-          (CertiFri.P3.Blake2b.bytesBlock (squeezeMsg r st ctr) 0) 80 0 true) := by
+        Cryptix.CertiFRI.P3.Blake2b.compress d.initState
+          (Cryptix.CertiFRI.P3.Blake2b.bytesBlock (squeezeMsg r st ctr) 0) 80 0 true) := by
   have ht := v7VerifyBatchGWithLogWith_tracksV7 floorOk shardCapOk G proof
   obtain ⟨hfl, hcap, hzkT, hzkF⟩ := v7VerifyBatchGWith_policy_of_accept hacc
   exact ⟨ht.val_eq.trans hacc, ht.consistent, ht.allBatch, hfl, hcap, hzkT, hzkF,
@@ -779,56 +780,56 @@ section Ep1SoundBridges
 set_option exponentiation.threshold 300
 
 /-- **Direct Endpoint-1 `Digest64` classical 261-bit ROM soundness bridge**, delegating to
-`CertiFri.P3.GoldilocksExt5.soundness_verifyBatchTensorMultiArityPinnedPrunedSpongeJ_v7_ep1_digest64`. -/
+`Cryptix.CertiFRI.P3.GoldilocksExt5.soundness_verifyBatchTensorMultiArityPinnedPrunedSpongeJ_v7_ep1_digest64`. -/
 theorem v7_ep1_digest64_sound_bridge {fslots slots width : ℕ}
-    (B : CertiFri.Exec.Stark.Bounds) (s₀ : Digest64)
-    (sys : CertiFri.Stark.System Goldilocks Digest64)
-    (hfri : sys.fri = CertiFri.P3.GoldilocksExt5.v7Ep1FriParams)
+    (B : Cryptix.CertiFRI.Exec.Stark.Bounds) (s₀ : Digest64)
+    (sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest64)
+    (hfri : sys.fri = Cryptix.CertiFRI.P3.GoldilocksExt5.v7Ep1FriParams)
     (hdeg : sys.maxLogDegree ≤ 23)
     (hplain : ∀ c ∈ sys.circuits.toList, c.LookupsPlain)
     (hmainW : ∀ c ∈ sys.circuits.toList, 0 < c.mainWidth)
     (hfixed : sys.FixedOk) (hheightOk : sys.HeightOk)
-    {N : ℕ} (hN : CertiFri.Exec.Stark.BoundsLE sys B N) (hNp : N < Goldilocks.order)
-    (hC : 4 * 2 ^ 261 * (14 * (CertiFri.Exec.Stark.constraintBound sys 5 - 1)) ≤ 3 * Goldilocks.order ^ 5)
-    (hZ : 4 * 2 ^ 261 * (14 * CertiFri.Exec.Stark.zetaBound sys + CertiFri.Exec.Stark.cosetBound sys) ≤ 3 * Goldilocks.order ^ 5)
-    (hβ : 4 * 2 ^ 261 * (2 * CertiFri.Exec.Stark.rowItemBound B) ≤ 3 * Goldilocks.order ^ 5)
-    (hγ : 4 * 2 ^ 261 * (2 * CertiFri.Exec.Stark.rowItemBound B * CertiFri.Exec.Stark.lenBound sys B) ≤ 3 * Goldilocks.order ^ 5)
+    {N : ℕ} (hN : Cryptix.CertiFRI.Exec.Stark.BoundsLE sys B N) (hNp : N < Goldilocks.order)
+    (hC : 4 * 2 ^ 261 * (14 * (Cryptix.CertiFRI.Exec.Stark.constraintBound sys 5 - 1)) ≤ 3 * Goldilocks.order ^ 5)
+    (hZ : 4 * 2 ^ 261 * (14 * Cryptix.CertiFRI.Exec.Stark.zetaBound sys + Cryptix.CertiFRI.Exec.Stark.cosetBound sys) ≤ 3 * Goldilocks.order ^ 5)
+    (hβ : 4 * 2 ^ 261 * (2 * Cryptix.CertiFRI.Exec.Stark.rowItemBound B) ≤ 3 * Goldilocks.order ^ 5)
+    (hγ : 4 * 2 ^ 261 * (2 * Cryptix.CertiFRI.Exec.Stark.rowItemBound B * Cryptix.CertiFRI.Exec.Stark.lenBound sys B) ≤ 3 * Goldilocks.order ^ 5)
     (hpin : 4 * 2 ^ 261 * (91 * B.rows) ≤ 3 * Goldilocks.order ^ 5)
     (hfslots : 32 ≤ fslots) (hslots : 131 ≤ slots) (hwidth : 32 ≤ width) {A : Type}
-    {adv : CertiFri.Oracle.OracleComp
-      (CertiFri.Exec.Stark.STAnsSponge Goldilocks GoldilocksExt5 Digest64 Fp5Model fslots slots width) A}
+    {adv : Cryptix.CertiFRI.Oracle.OracleComp
+      (Cryptix.CertiFRI.Exec.Stark.STAnsSponge Goldilocks GoldilocksExt5 Digest64 Fp5Model fslots slots width) A}
     {Q : ℕ} (hadv : adv.QueryBound Q)
-    (hQ : 3 * (Q + B.shards * CertiFri.Exec.Stark.shardQueriesPinnedSponge sys B 32) ≤ 2 ^ 250)
-    (attempt : A → CertiFri.Exec.Stark.PAttemptPruned Goldilocks GoldilocksExt5 Digest64) :
-    CertiFri.Oracle.OracleComp.prob (fun out l =>
-        ∃ f : ∀ x, CertiFri.Exec.Stark.STAnsSponge Goldilocks GoldilocksExt5 Digest64 Fp5Model fslots slots width x,
+    (hQ : 3 * (Q + B.shards * Cryptix.CertiFRI.Exec.Stark.shardQueriesPinnedSponge sys B 32) ≤ 2 ^ 250)
+    (attempt : A → Cryptix.CertiFRI.Exec.Stark.PAttemptPruned Goldilocks GoldilocksExt5 Digest64) :
+    Cryptix.CertiFRI.Oracle.OracleComp.prob (fun out l =>
+        ∃ f : ∀ x, Cryptix.CertiFRI.Exec.Stark.STAnsSponge Goldilocks GoldilocksExt5 Digest64 Fp5Model fslots slots width x,
           (∀ x y, l.dlookup x = some y → f x = y) ∧
-            CertiFri.Exec.Stark.batchPinnedPrunedSpongeAccepts s₀ GoldilocksExt5.starkModel sys true f (attempt out.1) = true ∧
-            CertiFri.Exec.Stark.BatchCoveredPinned sys B (attempt out.1) ∧
-            CertiFri.Exec.Stark.BatchViolatesPinnedJ s₀ GoldilocksExt5.starkModel sys (287 / 1024) l f (attempt out.1))
-      (CertiFri.Exec.Stark.batchExperimentPinnedSponge s₀ GoldilocksExt5.starkModel sys B true adv attempt) [] ≤
-      ((Q + B.shards * CertiFri.Exec.Stark.shardQueriesPinnedSponge sys B 32 : ℕ) : ℝ) / 2 ^ 261 :=
-  CertiFri.P3.GoldilocksExt5.soundness_verifyBatchTensorMultiArityPinnedPrunedSpongeJ_v7_ep1_digest64
+            Cryptix.CertiFRI.Exec.Stark.batchPinnedPrunedSpongeAccepts s₀ GoldilocksExt5.starkModel sys true f (attempt out.1) = true ∧
+            Cryptix.CertiFRI.Exec.Stark.BatchCoveredPinned sys B (attempt out.1) ∧
+            Cryptix.CertiFRI.Exec.Stark.BatchViolatesPinnedJ s₀ GoldilocksExt5.starkModel sys (287 / 1024) l f (attempt out.1))
+      (Cryptix.CertiFRI.Exec.Stark.batchExperimentPinnedSponge s₀ GoldilocksExt5.starkModel sys B true adv attempt) [] ≤
+      ((Q + B.shards * Cryptix.CertiFRI.Exec.Stark.shardQueriesPinnedSponge sys B 32 : ℕ) : ℝ) / 2 ^ 261 :=
+  Cryptix.CertiFRI.P3.GoldilocksExt5.soundness_verifyBatchTensorMultiArityPinnedPrunedSpongeJ_v7_ep1_digest64
     (B := B) s₀ sys hfri hdeg hplain hmainW hfixed hheightOk hN hNp hC hZ hβ hγ hpin hfslots hslots hwidth
     hadv hQ attempt
 
 /-- **Direct Endpoint-1 `Digest64` QROM-Q1 128-bit PQ soundness bridge**, delegating to
-`CertiFri.P3.GoldilocksExt5.qrom_soundness_v7_ep1_128_of_model`. -/
+`Cryptix.CertiFRI.P3.GoldilocksExt5.qrom_soundness_v7_ep1_128_of_model`. -/
 theorem v7_ep1_qrom128_sound_bridge
-    (sys : CertiFri.Stark.System Goldilocks Digest64) (B : CertiFri.Exec.Stark.Bounds)
-    (hC : 4 * 2 ^ 261 * (14 * (CertiFri.Exec.Stark.constraintBound sys 5 - 1)) ≤ 3 * Goldilocks.order ^ 5)
-    (hZ : 4 * 2 ^ 261 * (14 * CertiFri.Exec.Stark.zetaBound sys + CertiFri.Exec.Stark.cosetBound sys) ≤ 3 * Goldilocks.order ^ 5)
-    (hβ : 4 * 2 ^ 261 * (2 * CertiFri.Exec.Stark.rowItemBound B) ≤ 3 * Goldilocks.order ^ 5)
-    (hγ : 4 * 2 ^ 261 * (2 * CertiFri.Exec.Stark.rowItemBound B * CertiFri.Exec.Stark.lenBound sys B) ≤ 3 * Goldilocks.order ^ 5)
+    (sys : Cryptix.CertiFRI.Stark.System Goldilocks Digest64) (B : Cryptix.CertiFRI.Exec.Stark.Bounds)
+    (hC : 4 * 2 ^ 261 * (14 * (Cryptix.CertiFRI.Exec.Stark.constraintBound sys 5 - 1)) ≤ 3 * Goldilocks.order ^ 5)
+    (hZ : 4 * 2 ^ 261 * (14 * Cryptix.CertiFRI.Exec.Stark.zetaBound sys + Cryptix.CertiFRI.Exec.Stark.cosetBound sys) ≤ 3 * Goldilocks.order ^ 5)
+    (hβ : 4 * 2 ^ 261 * (2 * Cryptix.CertiFRI.Exec.Stark.rowItemBound B) ≤ 3 * Goldilocks.order ^ 5)
+    (hγ : 4 * 2 ^ 261 * (2 * Cryptix.CertiFRI.Exec.Stark.rowItemBound B * Cryptix.CertiFRI.Exec.Stark.lenBound sys B) ≤ 3 * Goldilocks.order ^ 5)
     (hpin : 4 * 2 ^ 261 * (91 * B.rows) ≤ 3 * Goldilocks.order ^ 5)
-    (m : CertiFri.Qrom.QromBcsLiftingModel Digest64)
-    (hC1_le : m.C1 ≤ CertiFri.Qrom.cms19Conservative.C1)
-    (hC2_le : m.C2 ≤ CertiFri.Qrom.cms19Conservative.C2)
+    (m : Cryptix.CertiFRI.Qrom.QromBcsLiftingModel Digest64)
+    (hC1_le : m.C1 ≤ Cryptix.CertiFRI.Qrom.cms19Conservative.C1)
+    (hC2_le : m.C2 ≤ Cryptix.CertiFRI.Qrom.cms19Conservative.C2)
     {i : ℕ}
-    (hε : m.ε_rbr ≤ CertiFri.Exec.Stark.roundErrP GoldilocksExt5.starkModel sys B 14 ((3 / 4 : ℝ) / 2 ^ 261) i)
+    (hε : m.ε_rbr ≤ Cryptix.CertiFRI.Exec.Stark.roundErrP GoldilocksExt5.starkModel sys B 14 ((3 / 4 : ℝ) / 2 ^ 261) i)
     (hN : m.Q + m.Nv ≤ 2 ^ 128) :
     m.forgeProb ≤ ((m.Q + m.Nv : ℝ) / 2 ^ 128) ^ 2 :=
-  CertiFri.P3.GoldilocksExt5.qrom_soundness_v7_ep1_128_of_model sys B hC hZ hβ hγ hpin m
+  Cryptix.CertiFRI.P3.GoldilocksExt5.qrom_soundness_v7_ep1_128_of_model sys B hC hZ hβ hγ hpin m
     hC1_le hC2_le hε hN
 
 end Ep1SoundBridges

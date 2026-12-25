@@ -20,10 +20,10 @@ inner key pins (`ixvm-c` and `aggregation-c` verifying-key digests and entry ind
   pipeline compiles the closure with negligible shape-instance overhead.
 - **Exact semantic equality (`ep1Statement32_eq`, `ep1OuterClaims32_eq`,
   `ep1Tiling2OuterClaims32_eq`).** Every compiled function is proved byte-for-byte equal to its
-  reference specification over `CertiFri.P3.blake3` and `OuterCompact.*` with axioms strictly
+  reference specification over `Cryptix.CertiFRI.P3.blake3` and `OuterCompact.*` with axioms strictly
   within `[propext, Classical.choice, Quot.sound]`.
 - **No external/Rust hash assumption.** `ix verify` and the standalone EP1 verifiers share
-  `ep1StatementWith CertiFri.P3.blake3` (`Ep1ClaimParity` equates it to `statementBytesForRaw`
+  `ep1StatementWith Cryptix.CertiFRI.P3.blake3` (`Ep1ClaimParity` equates it to `statementBytesForRaw`
   whenever the hash function agrees with `Blake3.Rust.hash`).
 - **Pin gate.** `Ix.Cert.MultiStark.Ep1ClaimKeys` checks at build time that the constants below
   match `tools/formal-aiur.keys` (`FormalAiurKeys`) and `tools/ep1-tiling2/outer-meta.json`;
@@ -33,7 +33,7 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.Ep1Claim
 
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStark.OuterCompiled
 
@@ -131,16 +131,16 @@ def ep1StatementWith (h : ByteArray → ByteArray) (allowed : ByteArray) (aggrId
     ([1, aggrIdx] ++ digestWords (h allowed) ++ digestWords (h claimBytes))
 
 /-- Pure-Lean inner `ix_aggr` statement bytes for `claimBytes` under the pinned `ixvm-c` +
-`aggregation-c` identity blob (`ep1Allowed`) and `CertiFri.P3.blake3`. -/
+`aggregation-c` identity blob (`ep1Allowed`) and `Cryptix.CertiFRI.P3.blake3`. -/
 def ep1Statement (claimBytes : ByteArray) : ByteArray :=
-  ep1StatementWith CertiFri.P3.blake3 ep1Allowed pinnedAggrCEntry claimBytes
+  ep1StatementWith Cryptix.CertiFRI.P3.blake3 ep1Allowed pinnedAggrCEntry claimBytes
 
 /-- Canonical 1-hop `compiled-trace-v1` outer claims bytes for `claimBytes` under the pinned
 `aggregation-c` inner verifying key (`pinnedAggrCVkDigest`) and entry `pinnedRecursionEntry = 0`. -/
 def ep1OuterClaims (claimBytes : ByteArray) : ByteArray :=
   serializeSingleClaimWords
     ([1, pinnedRecursionEntry] ++ digestWords pinnedAggrCVkDigest.toBytes ++
-      digestWords (CertiFri.P3.blake3 (ep1Statement claimBytes)))
+      digestWords (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)))
 
 /-- Chunked narrow claim template of intermediate tiling2 hops 2 and 3 in
 `tools/ep1-tiling2/outer-meta.json` (`shard_width = 12`, bus codes `2^34 + 1` and `2^35 + 1`,
@@ -180,7 +180,7 @@ def ep1Tiling2TerminalSpec : Tiling2ClaimSpec where
 with `ep1Tiling2TerminalSpec`. Always returns `some` (`ep1Tiling2OuterClaims?_eq_some`). -/
 def ep1Tiling2OuterClaims? (claimBytes : ByteArray) : Option ByteArray := do
   let args ← tiling2ExpectedArgs true ep1Tiling2HopPins
-    pinnedAggrCVkDigest.toBytes (CertiFri.P3.blake3 (ep1Statement claimBytes))
+    pinnedAggrCVkDigest.toBytes (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes))
   let rows ← tiling2EncodeClaims ep1Tiling2TerminalSpec args
   pure (serializeMultiClaimWords rows)
 
@@ -546,7 +546,7 @@ private theorem pushCompressWrapDomain32_eq :
 
 private theorem cwDigest32_eq (vkDig stmtDig : Digest) :
     (cwDigest32 vkDig stmtDig).toBytes =
-      CertiFri.P3.blake3 (compressWrapStatementDomain ++ vkDig.toBytes ++ stmtDig.toBytes) := by
+      Cryptix.CertiFRI.P3.blake3 (compressWrapStatementDomain ++ vkDig.toBytes ++ stmtDig.toBytes) := by
   unfold cwDigest32
   dsimp only
   rw [emptyWithCapacity_eq_empty, pushCompressWrapDomain32_eq,
@@ -697,14 +697,14 @@ theorem ep1Tiling2OuterClaims?_eq_some (claimBytes : ByteArray) :
     ep1Tiling2OuterClaims? claimBytes = some (ep1Tiling2OuterClaims32 claimBytes) := by
   unfold ep1Tiling2OuterClaims? ep1Tiling2OuterClaims32 tiling2ExpectedArgs
   have hszA : pinnedAggrCVkDigest.toBytes.size = 32 := digest_toBytes_size32 _
-  have hszS : (CertiFri.P3.blake3 (ep1Statement claimBytes)).size = 32 :=
+  have hszS : (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)).size = 32 :=
     digest_toBytes_size32 _
   have hpins : (ep1Tiling2HopPins.all fun p => p.vkDigest.size == 32) = true := by
     simp [ep1Tiling2HopPins, digest_toBytes_size32]
   simp only [hszA, hszS, hpins, bne_self_eq_false, Bool.or_self, Bool.not_true,
     Bool.false_eq_true, ↓reduceIte, Bool.and_false]
   -- Rewrite the statement digest to match the grounded `blake3KeyDigest32 (ep1Statement32 claimBytes)`.
-  have hstmt : CertiFri.P3.blake3 (ep1Statement claimBytes) =
+  have hstmt : Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes) =
       (blake3KeyDigest32 (ep1Statement32 claimBytes)).toBytes := by
     rw [ep1Statement32_eq, blake3KeyDigest32_eq]; rfl
   rw [hstmt]
@@ -719,7 +719,7 @@ theorem ep1Tiling2OuterClaims?_eq_some (claimBytes : ByteArray) :
     simp [hord]
   simp only [hord1, Bool.false_eq_true, ↓reduceIte, List.cons_append, List.nil_append]
   rw [← pushTiling2Hop1Claims32_eq]
-  have hd1 : CertiFri.P3.blake3 (pushTiling2Hop1Claims32 (cwDigest32 pinnedAggrCVkDigest stmtDig)) =
+  have hd1 : Cryptix.CertiFRI.P3.blake3 (pushTiling2Hop1Claims32 (cwDigest32 pinnedAggrCVkDigest stmtDig)) =
       (blake3KeyDigest32 (pushTiling2Hop1Claims32 (cwDigest32 pinnedAggrCVkDigest stmtDig))).toBytes := by
     rw [blake3KeyDigest32_eq]; rfl
   rw [hd1]
@@ -734,7 +734,7 @@ theorem ep1Tiling2OuterClaims?_eq_some (claimBytes : ByteArray) :
   rw [tiling2EncodeClaims_chunked_eq]
   simp only [Option.map_some]
   rw [← pushTiling2ChunkedClaims32_eq]
-  have hd2 : CertiFri.P3.blake3 (pushTiling2ChunkedClaims32 (cwDigest32 pinnedTiling2Hop1VkDigest d1)) =
+  have hd2 : Cryptix.CertiFRI.P3.blake3 (pushTiling2ChunkedClaims32 (cwDigest32 pinnedTiling2Hop1VkDigest d1)) =
       (blake3KeyDigest32 (pushTiling2ChunkedClaims32 (cwDigest32 pinnedTiling2Hop1VkDigest d1))).toBytes := by
     rw [blake3KeyDigest32_eq]; rfl
   rw [hd2]
@@ -744,7 +744,7 @@ theorem ep1Tiling2OuterClaims?_eq_some (claimBytes : ByteArray) :
   rw [tiling2EncodeClaims_chunked_eq]
   simp only [Option.map_some]
   rw [← pushTiling2ChunkedClaims32_eq]
-  have hd3 : CertiFri.P3.blake3 (pushTiling2ChunkedClaims32 (cwDigest32 pinnedTiling2Hop2VkDigest d2)) =
+  have hd3 : Cryptix.CertiFRI.P3.blake3 (pushTiling2ChunkedClaims32 (cwDigest32 pinnedTiling2Hop2VkDigest d2)) =
       (blake3KeyDigest32 (pushTiling2ChunkedClaims32 (cwDigest32 pinnedTiling2Hop2VkDigest d2))).toBytes := by
     rw [blake3KeyDigest32_eq]; rfl
   rw [hd3]
@@ -812,7 +812,7 @@ theorem ep1StatementWith_size (h : ByteArray → ByteArray) (allowed : ByteArray
 
 /-- `ep1Statement` always emits exactly `160` bytes. -/
 theorem ep1Statement_size (claimBytes : ByteArray) : (ep1Statement claimBytes).size = 160 :=
-  ep1StatementWith_size CertiFri.P3.blake3 ep1Allowed pinnedAggrCEntry claimBytes
+  ep1StatementWith_size Cryptix.CertiFRI.P3.blake3 ep1Allowed pinnedAggrCEntry claimBytes
 
 /-- `ep1OuterClaims` always emits exactly `160` bytes. -/
 theorem ep1OuterClaims_size (claimBytes : ByteArray) : (ep1OuterClaims claimBytes).size = 160 := by
@@ -820,7 +820,7 @@ theorem ep1OuterClaims_size (claimBytes : ByteArray) : (ep1OuterClaims claimByte
   rw [serializeSingleClaimWords_eq_foldl, foldl_append_u64le_size,
     ByteArray.size_append, u64leBytes_size, u64leBytes_size]
   have hlen : ([1, pinnedRecursionEntry] ++ digestWords pinnedAggrCVkDigest.toBytes ++
-      digestWords (CertiFri.P3.blake3 (ep1Statement claimBytes))).length = 18 := by
+      digestWords (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes))).length = 18 := by
     simp [digestWords]
   rw [hlen]
 
@@ -830,14 +830,14 @@ theorem ep1Tiling2OuterClaims_spec (claimBytes : ByteArray) :
     ∃ args rows,
       tiling2ExpectedArgs true ep1Tiling2HopPins
         (digestBytes pinnedAggrCVkDigest)
-        (CertiFri.P3.blake3 (ep1Statement claimBytes)) = some args ∧
+        (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)) = some args ∧
       tiling2EncodeClaims ep1Tiling2TerminalSpec args = some rows ∧
       ep1Tiling2OuterClaims claimBytes = serializeMultiClaimWords rows := by
   have h := ep1Tiling2OuterClaims?_eq_some claimBytes
   rw [ep1Tiling2OuterClaims32_eq] at h
   change Option.bind
       (tiling2ExpectedArgs true ep1Tiling2HopPins (digestBytes pinnedAggrCVkDigest)
-        (CertiFri.P3.blake3 (ep1Statement claimBytes)))
+        (Cryptix.CertiFRI.P3.blake3 (ep1Statement claimBytes)))
       (fun args => Option.bind (tiling2EncodeClaims ep1Tiling2TerminalSpec args)
         (fun rows => some (serializeMultiClaimWords rows))) =
       some (ep1Tiling2OuterClaims claimBytes) at h

@@ -18,7 +18,7 @@ set_option autoImplicit false
 namespace WireBridge
 
 open StarkWire CompressWrapPure
-open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 theorem cast_glValBytes (x : U64Bytes) : ((glValBytes x : Nat) : ZP) = ((u64Val x : Nat) : ZP) := by
   unfold glValBytes glOfU32Pair u64Val

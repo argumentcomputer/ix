@@ -50,7 +50,7 @@ open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (Digest8)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStarkRefinement (packDigest8 packDigest8_inj address_blake3Pure_size)
-open CertiFri.P3 (Goldilocks GoldilocksExt3)
+open Cryptix.CertiFRI.P3 (Goldilocks GoldilocksExt3)
 open MultiStark (F)
 open MultiStarkSource.Aggregate.Sample (stream_mono)
 
@@ -2215,7 +2215,7 @@ private theorem fold_schedule_from_narrow_obs : ∀ (fuel : Nat) {lfh mla cur : 
 for any heap-represented `NatList` `hs`, final height `lfh < 2^32`, and positive arity cap
 `1 ≤ mla < 2^32`, every observed execution of `Pcs::fold_schedule(hs, lfh, mla)` returns
 a heap-represented `NatList` whose elements coincide identically with
-`WireBridge.foldScheduleNat hs.toL lfh mla` (matching `CertiFri.foldSchedule`). -/
+`WireBridge.foldScheduleNat hs.toL lfh mla` (matching `Cryptix.CertiFRI.foldSchedule`). -/
 theorem fold_schedule_refines {hs : NatList} {lfh mla : Nat}
     {vhs r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hhs : RepNatList h hs vhs)
@@ -3065,7 +3065,7 @@ private theorem outerHopRowBudgetOk_eq_u64 (sys : SysKey) (headers : ShardHeader
     exact Or.inl (Or.inr (by omega))
 
 /-- Strict outer-hop parameter preset gate matching `StarkVerifierOuterHop::verify_shard` and
-`CertiFri.Stark.Preset.pinned`:
+`Cryptix.CertiFRI.Stark.Preset.pinned`:
 * `Preset.binary` (`L = 5`): `lb = 2, lfp = 0, mla = 1, 128 ≤ q, cpow ≤ 32, qpow = 20`,
 * `Preset.balanced` (`L = 8`): `lb = 4, lfp = 8, mla = 3, q = 58, cpow = 0, qpow = 28`,
 * `Preset.ultraZk` (`L = 10`): `lb = 4, lfp = 8, mla = 3, q = 55, cpow = 0, qpow = 30`.
@@ -3107,7 +3107,7 @@ def outerHopCanonicalScheduleOk (p : SysParams) : ShardProofList → Bool
 1. Strict pinned presets (`Preset.binary`, `Preset.balanced`, `Preset.ultraZk`; rejects `Preset.fast`),
 2. Exact preset pinned row budget `floor(ROUND_BUDGET / C(L, 2))` for `L ∈ {5, 8, 10}`,
 3. Unified unsegmented-ROM 1-shard gate (`sysHasUnsegmentedRom → shards = 1`),
-4. Canonical Plonky3 / `CertiFri.foldSchedule` per-round FRI fold schedule across every shard. -/
+4. Canonical Plonky3 / `Cryptix.CertiFRI.foldSchedule` per-round FRI fold schedule across every shard. -/
 def OuterHopBatchOk (S : SysKey) (B : BatchProof) : Prop :=
   outerHopPresetOk S.params = true ∧
   outerHopRowBudgetOk S B.headers = 1 ∧
@@ -5396,12 +5396,12 @@ end NarrowPrepared
 
 section OuterSourceNarrow
 
-variable {key : CertiFri.P3.Wire.Key} {sys : CertiFri.Stark.System Goldilocks CertiFri.P3.Digest}
-  {T : CertiFri.P3.FixedKeygen.FixedTrace Goldilocks} {idx : ℕ}
+variable {key : Cryptix.CertiFRI.P3.Wire.Key} {sys : Cryptix.CertiFRI.Stark.System Goldilocks Cryptix.CertiFRI.P3.Digest}
+  {T : Cryptix.CertiFRI.P3.FixedKeygen.FixedTrace Goldilocks} {idx : ℕ}
   {L : OuterLink NarrowRec.source MultiStark.StarkShrinkNarrow.recursionEntry key sys T idx
     (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8]))}
   (hret : retainedOkB retainedNamesRec L.cert = true)
-  {pre : CertiFri.Stark.BatchPreamble Goldilocks CertiFri.P3.Digest}
+  {pre : Cryptix.CertiFRI.Stark.BatchPreamble Goldilocks Cryptix.CertiFRI.P3.Digest}
   (h : OuterSourceHolds L pre) {a b : Digest8}
   (hclaims : Ix.Cert.IxVMBridge.batchClaimsFp pre =
     [(1 : Fp) :: (idx : Fp) :: (List.ofFn a ++ List.ofFn b)])

@@ -72,8 +72,8 @@ namespace Refine.Aggr.FixedTraversalRel
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark (F)
 open MultiStark.FixedIxvmKey (FlatIxvmTables)
-open CertiFri.P3.Wire (Key)
-open CertiFri.P3 (Digest)
+open Cryptix.CertiFRI.P3.Wire (Key)
+open Cryptix.CertiFRI.P3 (Digest)
 open Ix.Cert.Aggr.Recursion (ByteNode)
 open StarkWire CompressWrapPure AggregatePure WireBridge
 open CompressWrapSpec (ValidBytes byteListToByteArray digestBytesEq_eq_one_iff)

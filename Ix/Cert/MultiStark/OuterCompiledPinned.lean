@@ -21,7 +21,7 @@ Every entry point (`verifyEp1BalancedPinned`, `verifyEp1CompactPinned`):
 `tools/formal-aiur.keys` commits `shrinker_vk_digest` (`outerShrinkerVkDigest k 0` in
 `Ix.Cert.ProgramBridge.ShrinkerVk`), which hashes envelope/policy framing together with
 `k.vkDigest` and `k.preprocessedCommit` under `BLAKE3::derive_key("ix/stark-shrinker/aiur-wide/v3/vk")`.
-The pinned digests below are the plain 32-byte BLAKE3 digests (`CertiFri.P3.Blake3.hash` =
+The pinned digests below are the plain 32-byte BLAKE3 digests (`Cryptix.CertiFRI.P3.Blake3.hash` =
 `Blake3.Pure.hash`) of the serialized verifying keys `vkBytes = encodeKey k`, where `k` is the outer
 key `outerKeyOfCertOf` derives from `Ix.Cert.ProgramBridge.recursionSpec` at entry `0`, and
 `outerShrinkerVkDigest k 0` (also recomputed from `decodeKey vkBytes`) is the keys-file line.
@@ -43,7 +43,7 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.OuterCompiled
 
-open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.Fri Cryptix.CertiFRI.Stark Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 
 /-! ## Section 1: Pure-Lean Monomorphized Plain BLAKE3 (`blake3KeyDigest32`) -/
 
@@ -283,7 +283,7 @@ private theorem hashBlocksWith_iv_zero (len : Nat) (block : Nat → Blake3.Block
   dsimp only
   rw [pushChunksWith_iv_zero, chunkNodeWith_iv_zero, finishNodeWith_iv_zero]
 
-/-- Exact equality of monomorphized `blake3KeyDigest32` against `CertiFri.P3.Blake3.hash`. -/
+/-- Exact equality of monomorphized `blake3KeyDigest32` against `Cryptix.CertiFRI.P3.Blake3.hash`. -/
 theorem blake3KeyDigest32_eq (vkBytes : ByteArray) :
     blake3KeyDigest32 vkBytes = Blake3.hash vkBytes := by
   unfold blake3KeyDigest32 Blake3.hash
@@ -291,10 +291,10 @@ theorem blake3KeyDigest32_eq (vkBytes : ByteArray) :
       (Blake3.bytesBlock vkBytes) (b3BlockOf_bytes vkBytes)]
   exact hashBlocksWith_iv_zero vkBytes.size (Blake3.bytesBlock vkBytes)
 
-/-- Exact byte-array equality of `blake3KeyDigest32` against `CertiFri.P3.blake3`. -/
+/-- Exact byte-array equality of `blake3KeyDigest32` against `Cryptix.CertiFRI.P3.blake3`. -/
 theorem blake3KeyDigest32_toBytes_eq (vkBytes : ByteArray) :
-    digestToBytes (blake3KeyDigest32 vkBytes) = CertiFri.P3.blake3 vkBytes := by
-  unfold CertiFri.P3.blake3
+    digestToBytes (blake3KeyDigest32 vkBytes) = Cryptix.CertiFRI.P3.blake3 vkBytes := by
+  unfold Cryptix.CertiFRI.P3.blake3
   rw [digestToBytes_eq, blake3KeyDigest32_eq]
 
 /-! ### 4.2 Strict Preprocessed-Activation Check Equality (`fixedActiveOk32_eq`) -/
@@ -543,7 +543,7 @@ end PinnedProofs
 
 /-- **Exact semantic equality (`balanced`, key-pinned & strict)**: `verifyEp1BalancedPinned`
 accepts `bs` iff `bs` decodes to `(vkBytes, claimsBytes, compactBytes)` with
-`CertiFri.P3.Blake3.hash vkBytes = pinnedBalancedVkDigest` AND
+`Cryptix.CertiFRI.P3.Blake3.hash vkBytes = pinnedBalancedVkDigest` AND
 `OuterCompact.outerAcceptsStrict false "balanced" vkBytes claimsBytes compactBytes = true`. -/
 theorem verifyEp1BalancedPinned_eq :
     ∀ bs : ByteArray, verifyEp1BalancedPinned bs = verifyEp1BalancedPinnedSpec bs := by
@@ -559,7 +559,7 @@ theorem verifyEp1BalancedPinned_eq :
 
 /-- **Exact semantic equality (`compact`, key-pinned & strict)**: `verifyEp1CompactPinned`
 accepts `bs` iff `bs` decodes to `(vkBytes, claimsBytes, compactBytes)` with
-`CertiFri.P3.Blake3.hash vkBytes = pinnedCompactVkDigest` AND
+`Cryptix.CertiFRI.P3.Blake3.hash vkBytes = pinnedCompactVkDigest` AND
 `OuterCompact.outerAcceptsStrict false "compact" vkBytes claimsBytes compactBytes = true`. -/
 theorem verifyEp1CompactPinned_eq :
     ∀ bs : ByteArray, verifyEp1CompactPinned bs = verifyEp1CompactPinnedSpec bs := by
@@ -586,12 +586,12 @@ theorem verifyEp1BalancedPinned_rejects_wrong_vk
   have hbeq : (Blake3.hash vkBytes == pinnedBalancedVkDigest) = false := beq_false_of_ne hne
   simp [hbeq]
 
-/-- **Negative control (`balanced`, byte-digest form)**: any frame whose `CertiFri.P3.blake3 vkBytes`
+/-- **Negative control (`balanced`, byte-digest form)**: any frame whose `Cryptix.CertiFRI.P3.blake3 vkBytes`
 differs from `pinnedBalancedVkDigest.toBytes` is rejected by `verifyEp1BalancedPinned`. -/
 theorem verifyEp1BalancedPinned_rejects_wrong_vk_bytes
     {bs vkBytes claimsBytes compactBytes : ByteArray}
     (hdec : decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes))
-    (hne : CertiFri.P3.blake3 vkBytes ≠ pinnedBalancedVkDigest.toBytes) :
+    (hne : Cryptix.CertiFRI.P3.blake3 vkBytes ≠ pinnedBalancedVkDigest.toBytes) :
     verifyEp1BalancedPinned bs = false :=
   verifyEp1BalancedPinned_rejects_wrong_vk hdec fun heq => hne (congrArg Digest.toBytes heq)
 
@@ -608,12 +608,12 @@ theorem verifyEp1CompactPinned_rejects_wrong_vk
   have hbeq : (Blake3.hash vkBytes == pinnedCompactVkDigest) = false := beq_false_of_ne hne
   simp [hbeq]
 
-/-- **Negative control (`compact`, byte-digest form)**: any frame whose `CertiFri.P3.blake3 vkBytes`
+/-- **Negative control (`compact`, byte-digest form)**: any frame whose `Cryptix.CertiFRI.P3.blake3 vkBytes`
 differs from `pinnedCompactVkDigest.toBytes` is rejected by `verifyEp1CompactPinned`. -/
 theorem verifyEp1CompactPinned_rejects_wrong_vk_bytes
     {bs vkBytes claimsBytes compactBytes : ByteArray}
     (hdec : decodeEp1Frame bs = some (vkBytes, claimsBytes, compactBytes))
-    (hne : CertiFri.P3.blake3 vkBytes ≠ pinnedCompactVkDigest.toBytes) :
+    (hne : Cryptix.CertiFRI.P3.blake3 vkBytes ≠ pinnedCompactVkDigest.toBytes) :
     verifyEp1CompactPinned bs = false :=
   verifyEp1CompactPinned_rejects_wrong_vk hdec fun heq => hne (congrArg Digest.toBytes heq)
 

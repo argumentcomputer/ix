@@ -48,7 +48,7 @@ universe u
 namespace Ix.Cert.Aggr
 
 open Aiur Aiur.Generic Aiur.Modules Aiur.Circuit Aiur.Optimized Aiur.Optimized.Grouping
-open CertiFri CertiFri.P3
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3
 open Ix.Cert.MultiStark
 open Ix.Cert.MultiStarkRefinement
 open Ix.DynamicLink
@@ -2839,7 +2839,7 @@ theorem aggregated_root_sound_fixed_ixvm
     (hdisj : ∀ w, DisjointIntervals (ivlsOf w))
     (hrom_lt : ∀ w,
       (∑ x : Fp, (rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x)).length) + 1 <
-        CertiFri.P3.Goldilocks.order)
+        Cryptix.CertiFRI.P3.Goldilocks.order)
     (hmemseg : ∀ (w : ℕ) (x : Fp),
       (((rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x)).length : Fp) -
         ((rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x - 1)).length : Fp)) +
@@ -2859,7 +2859,7 @@ theorem aggregated_root_sound_fixed_ixvm
     (hinsp : rows.mapM (plan.inspectRow (Erasure.rawROM rom)) = .ok inspected)
     (hdem_lt : (Balance.required
         (fun c => decide ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim c))
-        root (activeRules inspected)).length < CertiFri.P3.Goldilocks.order)
+        root (activeRules inspected)).length < Cryptix.CertiFRI.P3.Goldilocks.order)
     (provWeight : RuleClaims (Message Fp) → Fp)
     (hbal : ∀ claim ∈ Balance.required
           (fun c => decide ((Aiur.Optimized.Depth.system cfg physical.system).MapClaim c))
@@ -2899,21 +2899,21 @@ therefore refuse any IxVM verifying key that does not satisfy the native admissi
 
 /-- Keygen admission predicate for fixed-`IxVM`-VK aggregation (`D3` §2 item 2a / L13):
 a serialized verifying key `kb` is admissible iff it decodes cleanly under
-`CertiFri.P3.Wire.decodeKey`, passes `Pinned.keyOk` (stage-1 pinning, security floor,
+`Cryptix.CertiFRI.P3.Wire.decodeKey`, passes `Pinned.keyOk` (stage-1 pinning, security floor,
 `keyAdmissionOk`, `wireOk`, and `!keyHasForbiddenMemseg`), and carries no unsegmented ROM
 circuit (`!Pinned.keyHasUnsegmentedRom`). -/
 def fixedIxvmKeyAdmissible (kb : ByteArray) : Bool :=
-  match CertiFri.P3.Wire.decodeKey kb with
+  match Cryptix.CertiFRI.P3.Wire.decodeKey kb with
   | some k => Pinned.keyOk k && !Pinned.keyHasUnsegmentedRom k
   | none => false
 
 /-- Specification of `fixedIxvmKeyAdmissible`: acceptance yields a decoded CertiFRI `Key`
 passing both `Pinned.keyOk` and `!Pinned.keyHasUnsegmentedRom`. -/
 theorem fixedIxvmKeyAdmissible_spec {kb : ByteArray} (h : fixedIxvmKeyAdmissible kb = true) :
-    ∃ k, CertiFri.P3.Wire.decodeKey kb = some k ∧
+    ∃ k, Cryptix.CertiFRI.P3.Wire.decodeKey kb = some k ∧
       Pinned.keyOk k = true ∧ Pinned.keyHasUnsegmentedRom k = false := by
   unfold fixedIxvmKeyAdmissible at h
-  cases hd : CertiFri.P3.Wire.decodeKey kb with
+  cases hd : Cryptix.CertiFRI.P3.Wire.decodeKey kb with
   | none => simp [hd] at h
   | some k =>
     simp only [hd, Bool.and_eq_true, Bool.not_eq_true'] at h
@@ -2922,7 +2922,7 @@ theorem fixedIxvmKeyAdmissible_spec {kb : ByteArray} (h : fixedIxvmKeyAdmissible
 /-- Biconditional characterization of `fixedIxvmKeyAdmissible`. -/
 theorem fixedIxvmKeyAdmissible_iff (kb : ByteArray) :
     fixedIxvmKeyAdmissible kb = true ↔
-      ∃ k, CertiFri.P3.Wire.decodeKey kb = some k ∧
+      ∃ k, Cryptix.CertiFRI.P3.Wire.decodeKey kb = some k ∧
         Pinned.keyOk k = true ∧ Pinned.keyHasUnsegmentedRom k = false := by
   constructor
   · exact fixedIxvmKeyAdmissible_spec
@@ -2933,7 +2933,7 @@ theorem fixedIxvmKeyAdmissible_iff (kb : ByteArray) :
 Refuses any key that fails canonical v6 decoding, contains a forbidden `MEMSEG = 16` lookup,
 fails `Pinned.keyOk`, or is flagged by `Pinned.keyHasUnsegmentedRom`. -/
 def checkFixedIxvmKeyAdmissible (kb : ByteArray) : Except String Unit :=
-  match CertiFri.P3.Wire.decodeKey kb with
+  match Cryptix.CertiFRI.P3.Wire.decodeKey kb with
   | none => .error "fixed IxVM verifying key failed canonical v6 key decoding"
   | some k =>
     if Pinned.keyHasForbiddenMemseg k then
@@ -2949,7 +2949,7 @@ def checkFixedIxvmKeyAdmissible (kb : ByteArray) : Except String Unit :=
 theorem checkFixedIxvmKeyAdmissible_isOk (kb : ByteArray) :
     (checkFixedIxvmKeyAdmissible kb).isOk = fixedIxvmKeyAdmissible kb := by
   unfold checkFixedIxvmKeyAdmissible fixedIxvmKeyAdmissible
-  cases hd : CertiFri.P3.Wire.decodeKey kb with
+  cases hd : Cryptix.CertiFRI.P3.Wire.decodeKey kb with
   | none => rfl
   | some k =>
     by_cases hfm : Pinned.keyHasForbiddenMemseg k = true

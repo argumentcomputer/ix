@@ -23,7 +23,7 @@ This module holds definitions only, so a runner can evaluate the checks compiled
 namespace Ix.Cert.ProgramBridge
 
 open Aiur Aiur.Execution Aiur.Optimized Aiur.MultiStarkSpec Aiur.MultiStarkBridge
-open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.FormalKey
 
@@ -86,8 +86,8 @@ theorem outerKeyOnlyCheck_transparent_spec {profile : String} {vkBytes : ByteArr
       k.wireOk = true ∧
       k.check = true ∧
       Ix.Cert.MultiStark.OuterCompact.pinnedFixedMetaOk sys k.preprocessedCommit = true ∧
-      CertiFri.Stark.KeyChecks.oneShardSysOk P pre sys false true = true ∧
-      CertiFri.Stark.KeyChecks.oneShardGateOk P sys = true :=
+      Cryptix.CertiFRI.Stark.KeyChecks.oneShardSysOk P pre sys false true = true ∧
+      Cryptix.CertiFRI.Stark.KeyChecks.oneShardGateOk P sys = true :=
   Ix.Cert.MultiStark.OuterCompact.outerKeyCheckPinnedVk_spec h
 
 /-- Soundness of `outerKeyWithFixedCheck`: discharges `keyChecksOneShardNoFixed` or

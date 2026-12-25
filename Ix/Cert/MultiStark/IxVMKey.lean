@@ -20,7 +20,7 @@ callable numbering of the depth bytecode `Trace.depthBytecode cert.cfg ex.byteco
 namespace Ix.Cert.MultiStark.FormalKey
 
 open Aiur Aiur.Execution Aiur.Optimized Aiur.Optimized.Grouping Aiur.MultiStarkSpec
-open CertiFri.P3.Wire (Key)
+open Cryptix.CertiFRI.P3.Wire (Key)
 
 /-- The callable number of `IxVM_A.entry` in the pinned IxVM key. -/
 def entryIndex : Nat := 0

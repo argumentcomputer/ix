@@ -1,6 +1,6 @@
-import CertiFriP3.Wire
-import CertiFriP3.KeyChecks
-import CertiFriProofs.P3.WireRoundTrip
+import Cryptix.CertiFRI.P3.Wire
+import Cryptix.CertiFRI.P3.KeyChecks
+import CryptixProofs.CertiFRI.P3.WireRoundTrip
 import Ix.Cert.MultiStark.PinnedVerifier
 import Ix.Cert.MultiStark.KeyBoundsCore
 import Ix.Cert.MultiStark.FixedTablesCore
@@ -44,7 +44,7 @@ Zero `sorry`, zero `admit`, zero custom axioms, zero `native_decide`, zero `bv_d
 
 namespace Ix.Cert.ProgramBridge.KeyStructuralCert
 
-open CertiFri CertiFri.P3 CertiFri.P3.Wire CertiFri.Stark
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.Wire Cryptix.CertiFRI.Stark
 open Ix.Cert.MultiStark
 
 /-! ## Section 1: Purely Structural Binary Trie (`O(log N)` in Kernel) -/

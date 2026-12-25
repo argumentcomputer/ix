@@ -1,11 +1,11 @@
 import Ix.Aiur.Parameters
-import CertiFriProofs.P3.GoldilocksExt5
-import CertiFriProofs.P3.GoldilocksExt5Model
-import CertiFriProofs.P3.V7TranscriptSound
-import CertiFriProofs.Qrom.BcsLiftInterface
-import CertiFriProofs.Qrom.CompressedOracle
-import CertiFriProofs.P3.GoldilocksExt5JohnsonPinned
-import CertiFriProofs.P3.GoldilocksExt5JohnsonPinnedMulti
+import CryptixProofs.CertiFRI.P3.GoldilocksExt5
+import CryptixProofs.CertiFRI.P3.GoldilocksExt5Model
+import CryptixProofs.CertiFRI.P3.V7TranscriptSound
+import CryptixProofs.CertiFRI.Qrom.BcsLiftInterface
+import CryptixProofs.CertiFRI.Qrom.CompressedOracle
+import CryptixProofs.CertiFRI.P3.GoldilocksExt5JohnsonPinned
+import CryptixProofs.CertiFRI.P3.GoldilocksExt5JohnsonPinnedMulti
 
 /-! # 128-Bit Post-Quantum (QROM-Q1) Protocol `v7` / `v7-zk` Security Audit Surface (`Ix.Cert.Security.Security128PqAudit`)
 
@@ -20,9 +20,9 @@ balance `< p`) on Ix's concrete production shapes (`ixvm-2p23` at 64 and 4,096 s
 - **Extension field:** `Goldilocks^5 = Fp[X] / (X^5 - 3)` (`|Fp5Model| = p^5 ≈ 2^320`,
   kernel-certified irreducible via Kummer criterion `Fp5Model.quinticBinomial_irreducible`).
 - **Hash / Merkle / Transcript:** Pure RFC 7693 `BLAKE2b-512` (512-bit internal state,
-  64-byte `[u64; 8]` digests `CertiFri.P3.Digest64` with `Fintype.card Digest64 = 2^512`,
+  64-byte `[u64; 8]` digests `Cryptix.CertiFRI.P3.Digest64` with `Fintype.card Digest64 = 2^512`,
   16-byte `personal` domain separation across 15 pairwise-distinct domains).
-- **Fiat–Shamir mode:** Chained-absorb + counter-mode squeeze (`CertiFri.P3.V7.V7Challenger`),
+- **Fiat–Shamir mode:** Chained-absorb + counter-mode squeeze (`Cryptix.CertiFRI.P3.V7.V7Challenger`),
   with kernel-proved message and 40-byte field serialization injectivity.
 - **Multi-shard LogUp:** Mandatory **Stage-1 pinning** (`stage1Pinning = true`), closing
   Johnson-regime multi-shard integer LogUp balance without `L^(#circuits * S)` blowup.
@@ -30,18 +30,18 @@ balance `< p`) on Ix's concrete production shapes (`ixvm-2p23` at 64 and 4,096 s
   - **Inner layers (IxVM, Recursion, Aggregation):** `(lb=3, q=187, cpow=0, qpow=28,
     maxLogArity=1, logFinalPolyLen=0, capHeight=0)` (and `lb=4, q=142`), `θ = 401/1024`,
     `L = 10`, `ε_rbr ≤ (3/4) / 2^261` (monotonically strengthening the underlying
-    `CertiFriProofs` theorem floor `q ≥ 174` for up to `4,096` shards).
+    `CryptixProofs.CertiFRI` theorem floor `q ≥ 174` for up to `4,096` shards).
   - **Endpoint 1 (`--stark-128` / `--stark-128-zk`, 1-shard):** `(lb=4, q=136, cpow=0, qpow=28,
     maxLogArity=3, logFinalPolyLen=8, capHeight=0)`, `θ = 287/1024`, `L = 14`,
     `ε_rbr ≤ (3/4) / 2^261` (monotonically strengthening `q ≥ 130`).
 
 ### Both QROM Formalization Tiers (Zero Custom Axioms)
-1. **Tier 1 (`CertiFriProofs.Qrom.BcsLiftInterface`):** Parametric `QromBcsLiftingModel Digest64`
+1. **Tier 1 (`CryptixProofs.CertiFRI.Qrom.BcsLiftInterface`):** Parametric `QromBcsLiftingModel Digest64`
    clearing 128-bit QROM-Q1 (`forgeProb ≤ ((Q + Nv) / 2^128)^2` and `< 1` at `Q + Nv = 2^128`)
    even under conservative CMS19 constants `C1 = 32, C2 = 128` (and tighter DFMS22 `C1 = 8, C2 = 32`).
-2. **Tier 2 (`CertiFriProofs.Qrom.CompressedOracle`):** Full **unconditional** Lean 4
+2. **Tier 2 (`CryptixProofs.CertiFRI.Qrom.CompressedOracle`):** Full **unconditional** Lean 4
    mechanization of Zhandry's compressed-oracle framework (`compressedOracle`, exact `4 * √ε`
-   transition-norm bound from `CertiFri.Oracle.FractionLE`, and `compressed_oracle_bcs_lift`
+   transition-norm bound from `Cryptix.CertiFRI.Oracle.FractionLE`, and `compressed_oracle_bcs_lift`
    constructing an unconditional `QromBcsLiftingModel` with `C1 = 16, C2 = 16`), directly
    composed with `GoldilocksExt5` Stage-1-pinned `RbrSound` (`qrom_soundness_v7_inner_128`,
    `qrom_soundness_v7_ep1_128`).
@@ -66,8 +66,8 @@ model as an argument. Protocol v7 is outside the 0.5 release suite.
 
 namespace Ix.Cert.Security.Pq128
 
-open CertiFri CertiFri.P3 CertiFri.P3.GoldilocksExt5 CertiFri.P3.V7 CertiFri.Qrom
-  CertiFri.Stark CertiFri.Stark.Model CertiFri.Exec.Stark CertiFri.Oracle
+open Cryptix.CertiFRI Cryptix.CertiFRI.P3 Cryptix.CertiFRI.P3.GoldilocksExt5 Cryptix.CertiFRI.P3.V7 Cryptix.CertiFRI.Qrom
+  Cryptix.CertiFRI.Stark Cryptix.CertiFRI.Stark.Model Cryptix.CertiFRI.Exec.Stark Cryptix.CertiFRI.Oracle
 
 /-! ## 1. Protocol `v7` / `v7-zk` Parameter Profile Predicate & Constructive Negative Controls -/
 
@@ -389,7 +389,7 @@ theorem ixVm2p23_4096sh_balance_lt_p {sys : System Goldilocks Digest64} {B : Bou
   exact lt_of_le_of_lt h.hrowItem h1
 
 /-- Monotonicity bridge from the `4,096`-shard `CDHZ25` query floor (`q ≥ 187`) to the
-underlying `CertiFriProofs` theorem floor (`q ≥ 174`) and LogUp balance bound `< p`. -/
+underlying `CryptixProofs.CertiFRI` theorem floor (`q ≥ 174`) and LogUp balance bound `< p`. -/
 theorem v7_cdhz25_4096_inner_lb3_monotonic {sys : System Goldilocks Digest64} {B : Bounds}
     (h187 : 187 ≤ sys.fri.numQueries)
     (hshape : IxVm2p23_4096ShShape sys B) :
@@ -1007,57 +1007,57 @@ zero `bv_decide`, zero custom axioms). -/
 
 section AxiomAudit
 
-/-- info: 'CertiFri.P3.Fp5Model.quinticBinomial_irreducible' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Fp5Model.quinticBinomial_irreducible' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.P3.Fp5Model.quinticBinomial_irreducible
+#print axioms Cryptix.CertiFRI.P3.Fp5Model.quinticBinomial_irreducible
 
-/-- info: 'CertiFri.P3.Fp5Model.card_fp5Model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.Fp5Model.card_fp5Model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.P3.Fp5Model.card_fp5Model
+#print axioms Cryptix.CertiFRI.P3.Fp5Model.card_fp5Model
 
-/-- info: 'CertiFri.P3.V7.blake2bDomain_initState_injective' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.V7.blake2bDomain_initState_injective' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.P3.V7.blake2bDomain_initState_injective
+#print axioms Cryptix.CertiFRI.P3.V7.blake2bDomain_initState_injective
 
-/-- info: 'CertiFri.P3.V7.v7_absorb_squeeze_domains_disjoint' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.V7.v7_absorb_squeeze_domains_disjoint' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.P3.V7.v7_absorb_squeeze_domains_disjoint
+#print axioms Cryptix.CertiFRI.P3.V7.v7_absorb_squeeze_domains_disjoint
 
-/-- info: 'CertiFri.P3.V7.v7_absorbMsg_injective' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.V7.v7_absorbMsg_injective' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.P3.V7.v7_absorbMsg_injective
+#print axioms Cryptix.CertiFRI.P3.V7.v7_absorbMsg_injective
 
-/-- info: 'CertiFri.P3.V7.v7_squeezeMsg_injective' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.V7.v7_squeezeMsg_injective' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.P3.V7.v7_squeezeMsg_injective
+#print axioms Cryptix.CertiFRI.P3.V7.v7_squeezeMsg_injective
 
-/-- info: 'CertiFri.Qrom.v7_qrom_q1_bound_cms19' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.Qrom.v7_qrom_q1_bound_cms19' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.Qrom.v7_qrom_q1_bound_cms19
+#print axioms Cryptix.CertiFRI.Qrom.v7_qrom_q1_bound_cms19
 
-/-- info: 'CertiFri.Qrom.compressed_oracle_bcs_lift' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.Qrom.compressed_oracle_bcs_lift' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.Qrom.compressed_oracle_bcs_lift
+#print axioms Cryptix.CertiFRI.Qrom.compressed_oracle_bcs_lift
 
-/-- info: 'CertiFri.Qrom.v7_compressed_oracle_128bit_pq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.Qrom.v7_compressed_oracle_128bit_pq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.Qrom.v7_compressed_oracle_128bit_pq
+#print axioms Cryptix.CertiFRI.Qrom.v7_compressed_oracle_128bit_pq
 
-/-- info: 'CertiFri.P3.GoldilocksExt5.curveListCA_fp5' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt5.curveListCA_fp5' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.P3.GoldilocksExt5.curveListCA_fp5
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt5.curveListCA_fp5
 
-/-- info: 'CertiFri.P3.GoldilocksExt5.rbrSound_v7_inner_261' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt5.rbrSound_v7_inner_261' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.P3.GoldilocksExt5.rbrSound_v7_inner_261
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt5.rbrSound_v7_inner_261
 
-/-- info: 'CertiFri.P3.GoldilocksExt5.qrom_soundness_v7_inner_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt5.qrom_soundness_v7_inner_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.P3.GoldilocksExt5.qrom_soundness_v7_inner_128
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt5.qrom_soundness_v7_inner_128
 
-/-- info: 'CertiFri.P3.GoldilocksExt5.qrom_soundness_v7_ep1_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Cryptix.CertiFRI.P3.GoldilocksExt5.qrom_soundness_v7_ep1_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms CertiFri.P3.GoldilocksExt5.qrom_soundness_v7_ep1_128
+#print axioms Cryptix.CertiFRI.P3.GoldilocksExt5.qrom_soundness_v7_ep1_128
 
 /-- info: 'Ix.Cert.Security.Pq128.v7_cdhz25_4096_profiles_and_rejections' does not depend on any axioms -/
 #guard_msgs (whitespace := lax) in

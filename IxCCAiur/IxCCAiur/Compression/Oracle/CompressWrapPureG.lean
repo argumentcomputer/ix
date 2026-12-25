@@ -1,13 +1,13 @@
 import IxCCAiur.Compression.CompressWrapCoreSpec
 import IxCCAiur.Compression.RecursionEntryPure
-import CertiFriProofs.P3.EncodingInjective
+import CryptixProofs.CertiFRI.P3.EncodingInjective
 
 /-! # Oracle-Parameterized Pure Mirror of the Protocol `v6` Verifier (`CompressWrapPureG`)
 
 Parameterizes the exact subset of production definitions in `StarkWire`, `CompressWrapPure`, and
 `RecursionEntryPure` that transitively invoke the three Protocol `v6` keyed BLAKE3 primitives by
 an arbitrary byte-level oracle
-`G : CertiFri.P3.DomainSep.KeyedInput → CertiFri.P3.Digest`, without modifying any compiled circuit
+`G : Cryptix.CertiFRI.P3.DomainSep.KeyedInput → Cryptix.CertiFRI.P3.Digest`, without modifying any compiled circuit
 target or `@[circuit_*]` definition:
 
 1. **Oracle-parameterized primitives (3):**
@@ -19,7 +19,7 @@ target or `@[circuit_*]` definition:
    Plain `StarkWire.blake3HashBytes` (used by `computeStatementDigest`,
    `verifyMultiStarkProofWithFloorG`, and `aggrVerifyChildBytesG`) and the verifying-key context
    `StarkWire.v6VkCv` (used by `readSystem` via `vkDigestOfMaterial`) remain concrete, matching
-   `CertiFri.P3.Wire.decodeKey` and `CertiFri.P3.ByteOracle`.
+   `Cryptix.CertiFRI.P3.Wire.decodeKey` and `Cryptix.CertiFRI.P3.ByteOracle`.
 
    Because `StarkWire.blake3HashBytesWithCv` reads `Nat` entries of `ByteList` via `u32OfBytes`
    (without reducing modulo `256`) and sets the root flag on `ctrLo == 0 && ctrHi == 0` (which
@@ -39,7 +39,7 @@ target or `@[circuit_*]` definition:
    `RecursionEntryPure`.
 
 3. **Specialization & domain agreement:**
-   - Unconditional `*_keyedDigest` equality lemmas at `G = CertiFri.P3.Encoding.keyedDigest` for
+   - Unconditional `*_keyedDigest` equality lemmas at `G = Cryptix.CertiFRI.P3.Encoding.keyedDigest` for
      all 3 primitives and all 34 mirrored definitions.
    - `AgreeOnV6Batch` congruence lemmas (`*_congr`) showing none of the 37 definitions queries any
      keyed input outside `DomainSep.v6Batch`'s three domains.
@@ -62,10 +62,10 @@ open StarkWire CompressWrapPure CompressWrapSpec RecursionEntryPure
 
 /-- A byte-level oracle mapping BLAKE3 keyed inputs to 32-byte digests. -/
 abbrev ByteOracleFn : Type :=
-  CertiFri.P3.DomainSep.KeyedInput → CertiFri.P3.Digest
+  Cryptix.CertiFRI.P3.DomainSep.KeyedInput → Cryptix.CertiFRI.P3.Digest
 
-/-- Convert a `CertiFri.P3.Digest` to a `StarkWire.Digest32`. -/
-def digestToDigest32 (d : CertiFri.P3.Digest) : Digest32 :=
+/-- Convert a `Cryptix.CertiFRI.P3.Digest` to a `StarkWire.Digest32`. -/
+def digestToDigest32 (d : Cryptix.CertiFRI.P3.Digest) : Digest32 :=
   ⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩
 
 /-- Boolean check that every entry of a `ByteList` is strictly below `256`. -/
@@ -75,7 +75,7 @@ def validBytesBool : ByteList → Bool
 termination_by structural xs => xs
 
 /-- Boolean check that `xs` lies in the exact domain where `StarkWire.blake3HashBytesWithCv`
-matches `CertiFri.P3.Blake3`: every byte `< 256` and total length `≤ 1024 * 2 ^ 64`. -/
+matches `Cryptix.CertiFRI.P3.Blake3`: every byte `< 256` and total length `≤ 1024 * 2 ^ 64`. -/
 def validBlake3Input (xs : ByteList) : Bool :=
   validBytesBool xs && decide (byteListLen xs ≤ 1024 * 2 ^ 64)
 
@@ -90,7 +90,7 @@ theorem validBlake3Input_eq_true_iff (xs : ByteList) :
     validBlake3Input xs = true ↔ ValidBytes xs ∧ byteListLen xs ≤ 1024 * 2 ^ 64 := by
   simp [validBlake3Input, validBytesBool_eq_true_iff]
 
-theorem digest32ToP3_digestToDigest32 (d : CertiFri.P3.Digest) :
+theorem digest32ToP3_digestToDigest32 (d : Cryptix.CertiFRI.P3.Digest) :
     digest32ToP3 (digestToDigest32 d) = d := rfl
 
 theorem digestToDigest32_digest32ToP3 (d : Digest32) :
@@ -110,7 +110,7 @@ Queries `G` on `DomainSep.v6Batch.transcriptInput (byteListToByteArray bytes)` w
 def v6TranscriptBatchHashG (G : ByteOracleFn) (bytes : ByteList) : Digest32 :=
   if validBlake3Input bytes then
     digestToDigest32
-      (G (CertiFri.P3.DomainSep.v6Batch.transcriptInput (byteListToByteArray bytes)))
+      (G (Cryptix.CertiFRI.P3.DomainSep.v6Batch.transcriptInput (byteListToByteArray bytes)))
   else
     v6TranscriptBatchHash bytes
 
@@ -123,7 +123,7 @@ def v6MerkleLeafHashCheckedG (G : ByteOracleFn) (rows : U64ListList) : LeafHashR
   let h :=
     if validBlake3Input flat.bytes then
       digestToDigest32
-        (G (CertiFri.P3.DomainSep.v6Batch.leafInput (byteListToByteArray flat.bytes)))
+        (G (Cryptix.CertiFRI.P3.DomainSep.v6Batch.leafInput (byteListToByteArray flat.bytes)))
     else
       blake3HashBytesWithCv v6MerkleLeafCv (u32Lit 64) flat.bytes
   { ok := flat.ok, digest := digest32ToDigestBytes h }
@@ -134,20 +134,20 @@ Queries `G` unconditionally on
 def v6MerkleCompressG (G : ByteOracleFn) (a b : DigestBytes) : DigestBytes :=
   digest32ToDigestBytes
     (digestToDigest32
-      (G (CertiFri.P3.DomainSep.v6Batch.nodeInput (digestBytesToP3 a) (digestBytesToP3 b))))
+      (G (Cryptix.CertiFRI.P3.DomainSep.v6Batch.nodeInput (digestBytesToP3 a) (digestBytesToP3 b))))
 
 private theorem v6TranscriptBatchKey_eq_cv :
-    Ix.Cert.MultiStark.digestToCV CertiFri.P3.DomainSep.v6Batch.transcriptKey =
+    Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.DomainSep.v6Batch.transcriptKey =
       digest32ToCV v6TranscriptBatchCv := by
   decide +kernel
 
 private theorem v6MerkleLeafKey_eq_cv :
-    Ix.Cert.MultiStark.digestToCV CertiFri.P3.DomainSep.v6Batch.leafKey =
+    Ix.Cert.MultiStark.digestToCV Cryptix.CertiFRI.P3.DomainSep.v6Batch.leafKey =
       digest32ToCV v6MerkleLeafCv := by
   decide +kernel
 
 theorem v6TranscriptBatchHashG_keyedDigest (bytes : ByteList) :
-    v6TranscriptBatchHashG CertiFri.P3.Encoding.keyedDigest bytes =
+    v6TranscriptBatchHashG Cryptix.CertiFRI.P3.Encoding.keyedDigest bytes =
       v6TranscriptBatchHash bytes := by
   unfold v6TranscriptBatchHashG
   cases hv : validBlake3Input bytes with
@@ -157,20 +157,20 @@ theorem v6TranscriptBatchHashG_keyedDigest (bytes : ByteList) :
     simp only [↓reduceIte]
     apply digest32ToCV_injective
     change Ix.Cert.MultiStark.digestToCV
-        (CertiFri.P3.Encoding.keyedDigest
-          (CertiFri.P3.DomainSep.v6Batch.transcriptInput (byteListToByteArray bytes))) = _
-    unfold CertiFri.P3.Encoding.keyedDigest CertiFri.P3.DomainSep.transcriptInput
+        (Cryptix.CertiFRI.P3.Encoding.keyedDigest
+          (Cryptix.CertiFRI.P3.DomainSep.v6Batch.transcriptInput (byteListToByteArray bytes))) = _
+    unfold Cryptix.CertiFRI.P3.Encoding.keyedDigest Cryptix.CertiFRI.P3.DomainSep.transcriptInput
     rw [Ix.Cert.MultiStark.hashBlocksWith_bytesBlock_eq_digestCVWith, v6TranscriptBatchKey_eq_cv]
     symm
     unfold v6TranscriptBatchHash
     have hlit64 : ∀ h, u32Lit 64 h = (64 : UInt32) := fun _ => rfl
-    rw [show CertiFri.P3.Blake3.flagDeriveKeyMaterial = (64 : UInt32) from rfl]
+    rw [show Cryptix.CertiFRI.P3.Blake3.flagDeriveKeyMaterial = (64 : UInt32) from rfl]
     simpa only [hlit64, byteListToByteArray, List.toList_toArray] using
       blake3HashBytesWithCv_eq_multiStarkDigestCVWith v6TranscriptBatchCv 64
         ⟨by decide, by decide⟩ hvb hlen
 
 theorem v6MerkleLeafHashCheckedG_keyedDigest (rows : U64ListList) :
-    v6MerkleLeafHashCheckedG CertiFri.P3.Encoding.keyedDigest rows =
+    v6MerkleLeafHashCheckedG Cryptix.CertiFRI.P3.Encoding.keyedDigest rows =
       v6MerkleLeafHashChecked rows := by
   unfold v6MerkleLeafHashCheckedG v6MerkleLeafHashChecked
   dsimp only
@@ -182,14 +182,14 @@ theorem v6MerkleLeafHashCheckedG_keyedDigest (rows : U64ListList) :
     apply congrArg digest32ToDigestBytes
     apply digest32ToCV_injective
     change Ix.Cert.MultiStark.digestToCV
-        (CertiFri.P3.Encoding.keyedDigest
-          (CertiFri.P3.DomainSep.v6Batch.leafInput
+        (Cryptix.CertiFRI.P3.Encoding.keyedDigest
+          (Cryptix.CertiFRI.P3.DomainSep.v6Batch.leafInput
             (byteListToByteArray (flattenRowsChecked rows).bytes))) = _
-    unfold CertiFri.P3.Encoding.keyedDigest CertiFri.P3.DomainSep.leafInput
+    unfold Cryptix.CertiFRI.P3.Encoding.keyedDigest Cryptix.CertiFRI.P3.DomainSep.leafInput
     rw [Ix.Cert.MultiStark.hashBlocksWith_bytesBlock_eq_digestCVWith, v6MerkleLeafKey_eq_cv]
     symm
     have hlit64 : ∀ h, u32Lit 64 h = (64 : UInt32) := fun _ => rfl
-    rw [show CertiFri.P3.Blake3.flagDeriveKeyMaterial = (64 : UInt32) from rfl]
+    rw [show Cryptix.CertiFRI.P3.Blake3.flagDeriveKeyMaterial = (64 : UInt32) from rfl]
     simpa only [hlit64, byteListToByteArray, List.toList_toArray] using
       blake3HashBytesWithCv_eq_multiStarkDigestCVWith v6MerkleLeafCv 64
         ⟨by decide, by decide⟩ hvb hlen
@@ -202,7 +202,7 @@ private theorem u32OfBytes_of_toNat (w : UInt32) :
   simp only [u32OfBytes, u32OfNatMod_eq, UInt32.toNat_ofNat']
   omega
 
-private theorem digestBytesToP3_digest32ToDigestBytes (d : CertiFri.P3.Digest) :
+private theorem digestBytesToP3_digest32ToDigestBytes (d : Cryptix.CertiFRI.P3.Digest) :
     digestBytesToP3 (digest32ToDigestBytes (digestToDigest32 d)) = d := by
   obtain ⟨w0, w1, w2, w3, w4, w5, w6, w7⟩ := d
   simp only [digestBytesToP3, digest32ToDigestBytes, digestToDigest32, u64LoU32, u64HiU32,
@@ -261,7 +261,7 @@ private theorem v6MerkleCompress_eq_canon (a b : DigestBytes) :
       u64LoU32 (digest32ToDigestBytes (digestToDigest32 (digestBytesToP3 x))).d3 = u64LoU32 x.d3 ∧
       u64HiU32 (digest32ToDigestBytes (digestToDigest32 (digestBytesToP3 x))).d3 = u64HiU32 x.d3 := by
     have h := digestBytesToP3_digest32ToDigestBytes (digestBytesToP3 x)
-    simp only [digestBytesToP3, CertiFri.P3.Digest.mk.injEq] at h
+    simp only [digestBytesToP3, Cryptix.CertiFRI.P3.Digest.mk.injEq] at h
     exact h
   obtain ⟨a0, a1, a2, a3, a4, a5, a6, a7⟩ := hlo a
   obtain ⟨b0, b1, b2, b3, b4, b5, b6, b7⟩ := hlo b
@@ -269,7 +269,7 @@ private theorem v6MerkleCompress_eq_canon (a b : DigestBytes) :
   rw [a0, a1, a2, a3, a4, a5, a6, a7, b0, b1, b2, b3, b4, b5, b6, b7]
 
 theorem v6MerkleCompressG_keyedDigest (a b : DigestBytes) :
-    v6MerkleCompressG CertiFri.P3.Encoding.keyedDigest a b = v6MerkleCompress a b := by
+    v6MerkleCompressG Cryptix.CertiFRI.P3.Encoding.keyedDigest a b = v6MerkleCompress a b := by
   rw [v6MerkleCompress_eq_canon a b]
   set ca := digest32ToDigestBytes (digestToDigest32 (digestBytesToP3 a))
   set cb := digest32ToDigestBytes (digestToDigest32 (digestBytesToP3 b))
@@ -278,7 +278,7 @@ theorem v6MerkleCompressG_keyedDigest (a b : DigestBytes) :
   obtain ⟨hvc, -, hbytes⟩ := v6MerkleCompress_eq_p3 hva hvb
   rw [digestBytesToP3_digest32ToDigestBytes, digestBytesToP3_digest32ToDigestBytes] at hbytes
   unfold v6MerkleCompressG
-  rw [← CertiFri.P3.Encoding.baseHasherSep_compress .v6Batch]
+  rw [← Cryptix.CertiFRI.P3.Encoding.baseHasherSep_compress .v6Batch]
   apply digestBytes_eq_of_u8List (validDigestBytes_digest32ToDigestBytes _) hvc
   rw [hbytes]
   unfold digestBytesToUInt8List
@@ -287,10 +287,10 @@ theorem v6MerkleCompressG_keyedDigest (a b : DigestBytes) :
   rfl
 
 /-- A keyed input lies in one of the three Protocol `v6` batch-proof domains. -/
-def IsV6BatchQuery (k : CertiFri.P3.DomainSep.KeyedInput) : Prop :=
-  (∃ p, k = CertiFri.P3.DomainSep.v6Batch.transcriptInput p) ∨
-  (∃ p, k = CertiFri.P3.DomainSep.v6Batch.leafInput p) ∨
-  (∃ a b, k = CertiFri.P3.DomainSep.v6Batch.nodeInput a b)
+def IsV6BatchQuery (k : Cryptix.CertiFRI.P3.DomainSep.KeyedInput) : Prop :=
+  (∃ p, k = Cryptix.CertiFRI.P3.DomainSep.v6Batch.transcriptInput p) ∨
+  (∃ p, k = Cryptix.CertiFRI.P3.DomainSep.v6Batch.leafInput p) ∨
+  (∃ a b, k = Cryptix.CertiFRI.P3.DomainSep.v6Batch.nodeInput a b)
 
 /-- Two byte-level oracles agree on every Protocol `v6` batch-proof keyed input. -/
 def AgreeOnV6Batch (G₁ G₂ : ByteOracleFn) : Prop :=
@@ -298,8 +298,8 @@ def AgreeOnV6Batch (G₁ G₂ : ByteOracleFn) : Prop :=
 
 theorem v6TranscriptBatchHashG_agree {G₁ G₂ : ByteOracleFn} {bytes : ByteList}
     (h : validBlake3Input bytes = true →
-      G₁ (CertiFri.P3.DomainSep.v6Batch.transcriptInput (byteListToByteArray bytes)) =
-      G₂ (CertiFri.P3.DomainSep.v6Batch.transcriptInput (byteListToByteArray bytes))) :
+      G₁ (Cryptix.CertiFRI.P3.DomainSep.v6Batch.transcriptInput (byteListToByteArray bytes)) =
+      G₂ (Cryptix.CertiFRI.P3.DomainSep.v6Batch.transcriptInput (byteListToByteArray bytes))) :
     v6TranscriptBatchHashG G₁ bytes = v6TranscriptBatchHashG G₂ bytes := by
   unfold v6TranscriptBatchHashG
   cases hv : validBlake3Input bytes with
@@ -308,9 +308,9 @@ theorem v6TranscriptBatchHashG_agree {G₁ G₂ : ByteOracleFn} {bytes : ByteLis
 
 theorem v6MerkleLeafHashCheckedG_agree {G₁ G₂ : ByteOracleFn} {rows : U64ListList}
     (h : validBlake3Input (flattenRowsChecked rows).bytes = true →
-      G₁ (CertiFri.P3.DomainSep.v6Batch.leafInput
+      G₁ (Cryptix.CertiFRI.P3.DomainSep.v6Batch.leafInput
             (byteListToByteArray (flattenRowsChecked rows).bytes)) =
-      G₂ (CertiFri.P3.DomainSep.v6Batch.leafInput
+      G₂ (Cryptix.CertiFRI.P3.DomainSep.v6Batch.leafInput
             (byteListToByteArray (flattenRowsChecked rows).bytes))) :
     v6MerkleLeafHashCheckedG G₁ rows = v6MerkleLeafHashCheckedG G₂ rows := by
   unfold v6MerkleLeafHashCheckedG
@@ -320,8 +320,8 @@ theorem v6MerkleLeafHashCheckedG_agree {G₁ G₂ : ByteOracleFn} {rows : U64Lis
   | true => simp only [↓reduceIte, h hv]
 
 theorem v6MerkleCompressG_agree {G₁ G₂ : ByteOracleFn} {a b : DigestBytes}
-    (h : G₁ (CertiFri.P3.DomainSep.v6Batch.nodeInput (digestBytesToP3 a) (digestBytesToP3 b)) =
-         G₂ (CertiFri.P3.DomainSep.v6Batch.nodeInput (digestBytesToP3 a) (digestBytesToP3 b))) :
+    (h : G₁ (Cryptix.CertiFRI.P3.DomainSep.v6Batch.nodeInput (digestBytesToP3 a) (digestBytesToP3 b)) =
+         G₂ (Cryptix.CertiFRI.P3.DomainSep.v6Batch.nodeInput (digestBytesToP3 a) (digestBytesToP3 b))) :
     v6MerkleCompressG G₁ a b = v6MerkleCompressG G₂ a b := by
   unfold v6MerkleCompressG
   rw [h]
@@ -435,7 +435,7 @@ def shardFiatShamirG (G : ByteOracleFn) (input : ByteList) (shard : Nat) (s2 q :
       { ok := 1, alpha := sa.val, zeta := sz.val, postZetaInput := sz.state.input }
 
 theorem chSample8G_keyedDigest (st : ChallengerState) :
-    chSample8G CertiFri.P3.Encoding.keyedDigest st = chSample8 st := by
+    chSample8G Cryptix.CertiFRI.P3.Encoding.keyedDigest st = chSample8 st := by
   unfold chSample8G chSample8
   cases st.output with
   | nil => simp only [v6TranscriptBatchHashG_keyedDigest]
@@ -450,7 +450,7 @@ theorem chSample8G_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch G₁ G�
   | cons _ _ => rfl
 
 theorem chSampleGlFuelG_keyedDigest (fuel : Nat) (st : ChallengerState) :
-    chSampleGlFuelG CertiFri.P3.Encoding.keyedDigest fuel st = chSampleGlFuel fuel st := by
+    chSampleGlFuelG Cryptix.CertiFRI.P3.Encoding.keyedDigest fuel st = chSampleGlFuel fuel st := by
   induction fuel generalizing st with
   | zero => rfl
   | succ fuel' ih =>
@@ -467,7 +467,7 @@ theorem chSampleGlFuelG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch G�
     simp only [chSample8G_congr hG, ih]
 
 theorem chSampleGlG_keyedDigest (st : ChallengerState) :
-    chSampleGlG CertiFri.P3.Encoding.keyedDigest st = chSampleGl st :=
+    chSampleGlG Cryptix.CertiFRI.P3.Encoding.keyedDigest st = chSampleGl st :=
   chSampleGlFuelG_keyedDigest 64 st
 
 theorem chSampleGlG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch G₁ G₂)
@@ -476,7 +476,7 @@ theorem chSampleGlG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch G₁ G
   chSampleGlFuelG_congr hG 64 st
 
 theorem chSampleExtG_keyedDigest (st : ChallengerState) :
-    chSampleExtG CertiFri.P3.Encoding.keyedDigest st = chSampleExt st := by
+    chSampleExtG Cryptix.CertiFRI.P3.Encoding.keyedDigest st = chSampleExt st := by
   unfold chSampleExtG chSampleExt
   simp only [chSampleGlG_keyedDigest]
 
@@ -487,7 +487,7 @@ theorem chSampleExtG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch G₁ 
   simp only [chSampleGlG_congr hG]
 
 theorem chSampleBitsG_keyedDigest (st : ChallengerState) (n : Nat) :
-    chSampleBitsG CertiFri.P3.Encoding.keyedDigest st n = chSampleBits st n := by
+    chSampleBitsG Cryptix.CertiFRI.P3.Encoding.keyedDigest st n = chSampleBits st n := by
   unfold chSampleBitsG chSampleBits
   simp only [chSample8G_keyedDigest]
 
@@ -499,7 +499,7 @@ theorem chSampleBitsG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch G₁
 
 theorem batchFiatShamirG_keyedDigest (tlimbs : U64List) (prep : DigestBytesList)
     (headers : ShardHeaderList) (messages : BatchMessageList) :
-    batchFiatShamirG CertiFri.P3.Encoding.keyedDigest tlimbs prep headers messages =
+    batchFiatShamirG Cryptix.CertiFRI.P3.Encoding.keyedDigest tlimbs prep headers messages =
       batchFiatShamir tlimbs prep headers messages := by
   unfold batchFiatShamirG batchFiatShamir
   simp only [chSampleExtG_keyedDigest]
@@ -514,7 +514,7 @@ theorem batchFiatShamirG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch G
 
 theorem shardFiatShamirG_keyedDigest (input : ByteList) (shard : Nat) (s2 q : DigestBytesList)
     (accs : ExtGlList) :
-    shardFiatShamirG CertiFri.P3.Encoding.keyedDigest input shard s2 q accs =
+    shardFiatShamirG Cryptix.CertiFRI.P3.Encoding.keyedDigest input shard s2 q accs =
       shardFiatShamir input shard s2 q accs := by
   unfold shardFiatShamirG shardFiatShamir
   simp only [chSampleExtG_keyedDigest]
@@ -654,7 +654,7 @@ def mmcsVerifyMultiG (G : ByteOracleFn) (cap : DigestBytesList) (rows : U64List3
                     | .nil => digestBytesEq expected root.digest
 
 theorem compressOrderedG_keyedDigest (bit : Nat) (d s : DigestBytes) :
-    compressOrderedG CertiFri.P3.Encoding.keyedDigest bit d s = compressOrdered bit d s := by
+    compressOrderedG Cryptix.CertiFRI.P3.Encoding.keyedDigest bit d s = compressOrdered bit d s := by
   unfold compressOrderedG compressOrdered
   simp only [v6MerkleCompressG_keyedDigest]
 
@@ -665,7 +665,7 @@ theorem compressOrderedG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch G
   simp only [v6MerkleCompressG_congr hG]
 
 theorem leafHashAtG_keyedDigest (rows : U64ListList) (lhs : NatList) (target : Nat) :
-    leafHashAtG CertiFri.P3.Encoding.keyedDigest rows lhs target = leafHashAt rows lhs target :=
+    leafHashAtG Cryptix.CertiFRI.P3.Encoding.keyedDigest rows lhs target = leafHashAt rows lhs target :=
   v6MerkleLeafHashCheckedG_keyedDigest (selectRows rows lhs target)
 
 theorem leafHashAtG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch G₁ G₂)
@@ -675,7 +675,7 @@ theorem leafHashAtG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch G₁ G
 
 theorem injectMaybeG_keyedDigest (rows : U64ListList) (lhs : NatList) (lh : Nat)
     (d : DigestBytes) :
-    injectMaybeG CertiFri.P3.Encoding.keyedDigest rows lhs lh d = injectMaybe rows lhs lh d := by
+    injectMaybeG Cryptix.CertiFRI.P3.Encoding.keyedDigest rows lhs lh d = injectMaybe rows lhs lh d := by
   unfold injectMaybeG injectMaybe
   simp only [leafHashAtG_keyedDigest, v6MerkleCompressG_keyedDigest]
 
@@ -687,7 +687,7 @@ theorem injectMaybeG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch G₁ 
 
 theorem frontierLeavesG_keyedDigest (indices : BitListList) (rows : U64List3) (lhs : NatList)
     (logMax : Nat) :
-    frontierLeavesG CertiFri.P3.Encoding.keyedDigest indices rows lhs logMax =
+    frontierLeavesG Cryptix.CertiFRI.P3.Encoding.keyedDigest indices rows lhs logMax =
       frontierLeaves indices rows lhs logMax := by
   induction indices generalizing rows with
   | nil => rfl
@@ -712,7 +712,7 @@ theorem frontierLeavesG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch G�
 
 theorem frontierLevelFuelG_keyedDigest (fuel : Nat) (nodes : FrontierList)
     (proof : DigestBytesList) (lhs : NatList) (nextLh : Nat) :
-    frontierLevelFuelG CertiFri.P3.Encoding.keyedDigest fuel nodes proof lhs nextLh =
+    frontierLevelFuelG Cryptix.CertiFRI.P3.Encoding.keyedDigest fuel nodes proof lhs nextLh =
       frontierLevelFuel fuel nodes proof lhs nextLh := by
   induction fuel generalizing nodes proof with
   | zero => rfl
@@ -751,7 +751,7 @@ theorem frontierLevelFuelG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch
 
 theorem frontierFoldG_keyedDigest (nodes : FrontierList) (proof : DigestBytesList)
     (lhs : NatList) (levels : Nat) :
-    frontierFoldG CertiFri.P3.Encoding.keyedDigest nodes proof lhs levels =
+    frontierFoldG Cryptix.CertiFRI.P3.Encoding.keyedDigest nodes proof lhs levels =
       frontierFold nodes proof lhs levels := by
   induction levels generalizing nodes proof with
   | zero => rfl
@@ -770,7 +770,7 @@ theorem frontierFoldG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch G₁
 
 theorem mmcsVerifyMultiG_keyedDigest (cap : DigestBytesList) (rows : U64List3) (lhs : NatList)
     (indices : BitListList) (proof : DigestBytesList) (logMax : Nat) :
-    mmcsVerifyMultiG CertiFri.P3.Encoding.keyedDigest cap rows lhs indices proof logMax =
+    mmcsVerifyMultiG Cryptix.CertiFRI.P3.Encoding.keyedDigest cap rows lhs indices proof logMax =
       mmcsVerifyMulti cap rows lhs indices proof logMax := by
   unfold mmcsVerifyMultiG mmcsVerifyMulti
   simp only [frontierLeavesG_keyedDigest, frontierFoldG_keyedDigest]
@@ -946,7 +946,7 @@ def pcsFriVerifyG (G : ByteOracleFn) (postZetaInput : ByteList) (stage1 stage2 q
       | _ => 0
 
 theorem sampleExtNG_keyedDigest (st : ChallengerState) (n : Nat) :
-    sampleExtNG CertiFri.P3.Encoding.keyedDigest st n = sampleExtN st n := by
+    sampleExtNG Cryptix.CertiFRI.P3.Encoding.keyedDigest st n = sampleExtN st n := by
   induction n generalizing st with
   | zero => rfl
   | succ n' ih =>
@@ -963,7 +963,7 @@ theorem sampleExtNG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch G₁ G
     simp only [chSampleExtG_congr hG, ih]
 
 theorem pcsCheckWitnessG_keyedDigest (input : ByteList) (witness : U64Bytes) (bits : Nat) :
-    pcsCheckWitnessG CertiFri.P3.Encoding.keyedDigest input witness bits =
+    pcsCheckWitnessG Cryptix.CertiFRI.P3.Encoding.keyedDigest input witness bits =
       pcsCheckWitness input witness bits := by
   unfold pcsCheckWitnessG pcsCheckWitness
   simp only [chSampleBitsG_keyedDigest]
@@ -976,7 +976,7 @@ theorem pcsCheckWitnessG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch G
 
 theorem pcsBetasG_keyedDigest (input : ByteList) (comms : MerkleCapList) (witnesses : U64List)
     (bits : Nat) :
-    pcsBetasG CertiFri.P3.Encoding.keyedDigest input comms witnesses bits =
+    pcsBetasG Cryptix.CertiFRI.P3.Encoding.keyedDigest input comms witnesses bits =
       pcsBetas input comms witnesses bits := by
   induction comms generalizing input witnesses with
   | nil => rfl
@@ -1000,7 +1000,7 @@ theorem pcsBetasG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch G₁ G�
       simp only [pcsCheckWitnessG_congr hG, chSampleExtG_congr hG, ih]
 
 theorem sampleQueryIndicesG_keyedDigest (st : ChallengerState) (n logGmax : Nat) :
-    sampleQueryIndicesG CertiFri.P3.Encoding.keyedDigest st n logGmax =
+    sampleQueryIndicesG Cryptix.CertiFRI.P3.Encoding.keyedDigest st n logGmax =
       sampleQueryIndices st n logGmax := by
   induction n generalizing st with
   | zero => rfl
@@ -1020,7 +1020,7 @@ theorem sampleQueryIndicesG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batc
 theorem verifyCommitMultiG_keyedDigest (steps : CommitPhaseMultiStepList)
     (comms : MerkleCapList) (allRows : U64List3) (indices : BitListList)
     (logCur maxLogArity : Nat) :
-    verifyCommitMultiG CertiFri.P3.Encoding.keyedDigest steps comms allRows indices
+    verifyCommitMultiG Cryptix.CertiFRI.P3.Encoding.keyedDigest steps comms allRows indices
         logCur maxLogArity =
       verifyCommitMulti steps comms allRows indices logCur maxLogArity := by
   induction steps generalizing comms allRows indices logCur with
@@ -1052,7 +1052,7 @@ theorem pcsFriVerifyG_keyedDigest (postZetaInput : ByteList)
     (logDegrees : NatList) (zeta : ExtGl)
     (logBlowup logFinalPolyLen maxLogArity numQueries commitPowBits queryPowBits : Nat)
     (pinning : Nat) (z0 : ExtGl) :
-    pcsFriVerifyG CertiFri.P3.Encoding.keyedDigest postZetaInput stage1 stage2 qOpened prepOpt
+    pcsFriVerifyG Cryptix.CertiFRI.P3.Encoding.keyedDigest postZetaInput stage1 stage2 qOpened prepOpt
         opening s1c s2c qc prepCommit prepIndices logDegrees zeta logBlowup logFinalPolyLen
         maxLogArity numQueries commitPowBits queryPowBits pinning z0 =
       pcsFriVerify postZetaInput stage1 stage2 qOpened prepOpt opening s1c s2c qc prepCommit
@@ -1292,7 +1292,7 @@ def verifyRootBytesG (G : ByteOracleFn)
 
 theorem pinnedFiatShamirG_keyedDigest (tlimbs : U64List) (prep : DigestBytesList)
     (headers : ShardHeaderList) (messages : BatchMessageList) (pinned : OpenedRound) :
-    pinnedFiatShamirG CertiFri.P3.Encoding.keyedDigest tlimbs prep headers messages pinned =
+    pinnedFiatShamirG Cryptix.CertiFRI.P3.Encoding.keyedDigest tlimbs prep headers messages pinned =
       pinnedFiatShamir tlimbs prep headers messages pinned := by
   unfold pinnedFiatShamirG pinnedFiatShamir
   simp only [chSampleExtG_keyedDigest]
@@ -1308,7 +1308,7 @@ theorem pinnedFiatShamirG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch 
 
 theorem batchChallengesG_keyedDigest (sys : SysKey) (headers : ShardHeaderList)
     (messages : BatchMessageList) (pinned : OpenedRound) :
-    batchChallengesG CertiFri.P3.Encoding.keyedDigest sys headers messages pinned =
+    batchChallengesG Cryptix.CertiFRI.P3.Encoding.keyedDigest sys headers messages pinned =
       batchChallenges sys headers messages pinned := by
   unfold batchChallengesG batchChallenges
   simp only [pinnedFiatShamirG_keyedDigest, batchFiatShamirG_keyedDigest]
@@ -1325,7 +1325,7 @@ theorem batchChallengesG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch G
 theorem verifyShardWithFloorG_keyedDigest (enforceFloor : Nat) (sys : SysKey)
     (header : ShardHeader) (shard : Nat) (proof : ShardProof) (input : ByteList)
     (lch fch z0 : ExtGl) (pins : ExtGlListList) :
-    verifyShardWithFloorG CertiFri.P3.Encoding.keyedDigest enforceFloor sys header shard proof
+    verifyShardWithFloorG Cryptix.CertiFRI.P3.Encoding.keyedDigest enforceFloor sys header shard proof
         input lch fch z0 pins =
       verifyShardWithFloor enforceFloor sys header shard proof input lch fch z0 pins := by
   unfold verifyShardWithFloorG verifyShardWithFloor
@@ -1342,7 +1342,7 @@ theorem verifyShardWithFloorG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Ba
 
 theorem verifyShardG_keyedDigest (sys : SysKey) (header : ShardHeader) (shard : Nat)
     (proof : ShardProof) (input : ByteList) (lch fch z0 : ExtGl) (pins : ExtGlListList) :
-    verifyShardG CertiFri.P3.Encoding.keyedDigest sys header shard proof input lch fch z0 pins =
+    verifyShardG Cryptix.CertiFRI.P3.Encoding.keyedDigest sys header shard proof input lch fch z0 pins =
       verifyShard sys header shard proof input lch fch z0 pins :=
   verifyShardWithFloorG_keyedDigest 1 sys header shard proof input lch fch z0 pins
 
@@ -1356,7 +1356,7 @@ theorem verifyShardG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch G₁ 
 theorem verifyShardsWithFloorG_keyedDigest (enforceFloor : Nat) (sys : SysKey)
     (headers : ShardHeaderList) (proofs : ShardProofList) (pinned : OpenedRound) (shard : Nat)
     (input : ByteList) (lch fch z0 acc : ExtGl) :
-    verifyShardsWithFloorG CertiFri.P3.Encoding.keyedDigest enforceFloor sys headers proofs pinned
+    verifyShardsWithFloorG Cryptix.CertiFRI.P3.Encoding.keyedDigest enforceFloor sys headers proofs pinned
         shard input lch fch z0 acc =
       verifyShardsWithFloor enforceFloor sys headers proofs pinned shard input lch fch z0 acc := by
   induction headers generalizing proofs pinned shard acc with
@@ -1385,7 +1385,7 @@ theorem verifyShardsWithFloorG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6B
 theorem verifyShardsG_keyedDigest (sys : SysKey) (headers : ShardHeaderList)
     (proofs : ShardProofList) (pinned : OpenedRound) (shard : Nat) (input : ByteList)
     (lch fch z0 acc : ExtGl) :
-    verifyShardsG CertiFri.P3.Encoding.keyedDigest sys headers proofs pinned shard input lch fch
+    verifyShardsG Cryptix.CertiFRI.P3.Encoding.keyedDigest sys headers proofs pinned shard input lch fch
         z0 acc =
       verifyShards sys headers proofs pinned shard input lch fch z0 acc :=
   verifyShardsWithFloorG_keyedDigest 1 sys headers proofs pinned shard input lch fch z0 acc
@@ -1399,7 +1399,7 @@ theorem verifyShardsG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch G₁
 
 theorem verifyBatchWithFloorG_keyedDigest (enforceFloor : Nat) (sys : SysKey)
     (batch : BatchProof) :
-    verifyBatchWithFloorG CertiFri.P3.Encoding.keyedDigest enforceFloor sys batch =
+    verifyBatchWithFloorG Cryptix.CertiFRI.P3.Encoding.keyedDigest enforceFloor sys batch =
       verifyBatchWithFloor enforceFloor sys batch := by
   unfold verifyBatchWithFloorG verifyBatchWithFloor
   simp only [batchChallengesG_keyedDigest, verifyShardsWithFloorG_keyedDigest]
@@ -1412,7 +1412,7 @@ theorem verifyBatchWithFloorG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Ba
   simp only [batchChallengesG_congr hG, verifyShardsWithFloorG_congr hG]
 
 theorem verifyBatchG_keyedDigest (sys : SysKey) (batch : BatchProof) :
-    verifyBatchG CertiFri.P3.Encoding.keyedDigest sys batch = verifyBatch sys batch :=
+    verifyBatchG Cryptix.CertiFRI.P3.Encoding.keyedDigest sys batch = verifyBatch sys batch :=
   verifyBatchWithFloorG_keyedDigest 1 sys batch
 
 theorem verifyBatchG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch G₁ G₂)
@@ -1423,7 +1423,7 @@ theorem verifyBatchG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Batch G₁ 
 theorem verifyRootBytesWithFloorG_keyedDigest (enforceFloor : Nat)
     (r0 r1 r2 r3 r4 r5 r6 r7 : Nat) (s0 s1 s2 s3 s4 s5 s6 s7 : Nat)
     (keyBytes claimsBytes proofBytes : ByteList) :
-    verifyRootBytesWithFloorG CertiFri.P3.Encoding.keyedDigest enforceFloor
+    verifyRootBytesWithFloorG Cryptix.CertiFRI.P3.Encoding.keyedDigest enforceFloor
         r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 keyBytes claimsBytes proofBytes =
       verifyRootBytesWithFloor enforceFloor
         r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 keyBytes claimsBytes proofBytes := by
@@ -1440,11 +1440,11 @@ theorem verifyRootBytesWithFloorG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOn
   unfold verifyRootBytesWithFloorG
   simp only [verifyBatchWithFloorG_congr hG]
 
-/-- Specialization of `verifyRootBytesG` at `CertiFri.P3.Encoding.keyedDigest`. -/
+/-- Specialization of `verifyRootBytesG` at `Cryptix.CertiFRI.P3.Encoding.keyedDigest`. -/
 theorem verifyRootBytesG_keyedDigest
     (r0 r1 r2 r3 r4 r5 r6 r7 : Nat) (s0 s1 s2 s3 s4 s5 s6 s7 : Nat)
     (keyBytes claimsBytes proofBytes : ByteList) :
-    verifyRootBytesG CertiFri.P3.Encoding.keyedDigest
+    verifyRootBytesG Cryptix.CertiFRI.P3.Encoding.keyedDigest
         r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 keyBytes claimsBytes proofBytes =
       verifyRootBytes
         r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 keyBytes claimsBytes proofBytes :=
@@ -1506,7 +1506,7 @@ def aggrVerifyChildBytesG (G : ByteOracleFn) (kind : Nat)
 
 theorem verifyBatchBytesCoreG_keyedDigest (enforceFloor : Nat)
     (keyBytes claimsBytes proofBytes : ByteList) :
-    verifyBatchBytesCoreG CertiFri.P3.Encoding.keyedDigest enforceFloor
+    verifyBatchBytesCoreG Cryptix.CertiFRI.P3.Encoding.keyedDigest enforceFloor
         keyBytes claimsBytes proofBytes =
       verifyBatchBytesCore enforceFloor keyBytes claimsBytes proofBytes := by
   unfold verifyBatchBytesCoreG verifyBatchBytesCore
@@ -1522,7 +1522,7 @@ theorem verifyBatchBytesCoreG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Ba
 theorem verifyMultiStarkProofWithFloorG_keyedDigest (enforceFloor : Nat)
     (systemDigest claimsDigest : Digest32Words)
     (sysBytes claimsBytes proofBytes : ByteList) :
-    verifyMultiStarkProofWithFloorG CertiFri.P3.Encoding.keyedDigest enforceFloor
+    verifyMultiStarkProofWithFloorG Cryptix.CertiFRI.P3.Encoding.keyedDigest enforceFloor
         systemDigest claimsDigest sysBytes claimsBytes proofBytes =
       verifyMultiStarkProofWithFloor enforceFloor
         systemDigest claimsDigest sysBytes claimsBytes proofBytes := by
@@ -1539,10 +1539,10 @@ theorem verifyMultiStarkProofWithFloorG_congr {G₁ G₂ : ByteOracleFn} (hG : A
   unfold verifyMultiStarkProofWithFloorG
   simp only [verifyBatchBytesCoreG_congr hG]
 
-/-- Specialization of `verifyMultiStarkProofPureG` at `CertiFri.P3.Encoding.keyedDigest`. -/
+/-- Specialization of `verifyMultiStarkProofPureG` at `Cryptix.CertiFRI.P3.Encoding.keyedDigest`. -/
 theorem verifyMultiStarkProofPureG_keyedDigest (systemDigest claimsDigest : Digest32Words)
     (sysBytes claimsBytes proofBytes : ByteList) :
-    verifyMultiStarkProofPureG CertiFri.P3.Encoding.keyedDigest
+    verifyMultiStarkProofPureG Cryptix.CertiFRI.P3.Encoding.keyedDigest
         systemDigest claimsDigest sysBytes claimsBytes proofBytes =
       verifyMultiStarkProofPure systemDigest claimsDigest sysBytes claimsBytes proofBytes :=
   verifyMultiStarkProofWithFloorG_keyedDigest 1 systemDigest claimsDigest
@@ -1556,11 +1556,11 @@ theorem verifyMultiStarkProofPureG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeO
   verifyMultiStarkProofWithFloorG_congr hG 1 systemDigest claimsDigest
     sysBytes claimsBytes proofBytes
 
-/-- Specialization of `aggrVerifyChildBytesG` at `CertiFri.P3.Encoding.keyedDigest`. -/
+/-- Specialization of `aggrVerifyChildBytesG` at `Cryptix.CertiFRI.P3.Encoding.keyedDigest`. -/
 theorem aggrVerifyChildBytesG_keyedDigest (kind : Nat)
     (ixvmVkDigest selfVkDigest : Digest32Words)
     (sysBytes claimsBytes proofBytes : ByteList) :
-    aggrVerifyChildBytesG CertiFri.P3.Encoding.keyedDigest kind ixvmVkDigest selfVkDigest
+    aggrVerifyChildBytesG Cryptix.CertiFRI.P3.Encoding.keyedDigest kind ixvmVkDigest selfVkDigest
         sysBytes claimsBytes proofBytes =
       aggrVerifyChildBytes kind ixvmVkDigest selfVkDigest sysBytes claimsBytes proofBytes := by
   unfold aggrVerifyChildBytesG aggrVerifyChildBytes
@@ -1578,7 +1578,7 @@ theorem aggrVerifyChildBytesG_congr {G₁ G₂ : ByteOracleFn} (hG : AgreeOnV6Ba
 
 /-- Ordered log of `(input, answer)` pairs recorded during oracle-parameterized execution. -/
 abbrev OracleTrace : Type :=
-  List (CertiFri.P3.DomainSep.KeyedInput × CertiFri.P3.Digest)
+  List (Cryptix.CertiFRI.P3.DomainSep.KeyedInput × Cryptix.CertiFRI.P3.Digest)
 
 /-- `G` returns the recorded digest on every entry in `trace`. -/
 def TraceConsistent (G : ByteOracleFn) (trace : OracleTrace) : Prop :=
@@ -1665,7 +1665,7 @@ theorem TracksQueries.congr {α : Type} {f f' : ByteOracleFn → α}
 def v6TranscriptBatchHashGWithLog (G : ByteOracleFn) (bytes : ByteList) :
     Digest32 × OracleTrace :=
   if validBlake3Input bytes then
-    let k := CertiFri.P3.DomainSep.v6Batch.transcriptInput (byteListToByteArray bytes)
+    let k := Cryptix.CertiFRI.P3.DomainSep.v6Batch.transcriptInput (byteListToByteArray bytes)
     let d := G k
     (digestToDigest32 d, [(k, d)])
   else
@@ -1676,7 +1676,7 @@ def v6MerkleLeafHashCheckedGWithLog (G : ByteOracleFn) (rows : U64ListList) :
     LeafHashResult × OracleTrace :=
   let flat := flattenRowsChecked rows
   if validBlake3Input flat.bytes then
-    let k := CertiFri.P3.DomainSep.v6Batch.leafInput (byteListToByteArray flat.bytes)
+    let k := Cryptix.CertiFRI.P3.DomainSep.v6Batch.leafInput (byteListToByteArray flat.bytes)
     let d := G k
     ({ ok := flat.ok, digest := digest32ToDigestBytes (digestToDigest32 d) }, [(k, d)])
   else
@@ -1687,7 +1687,7 @@ def v6MerkleLeafHashCheckedGWithLog (G : ByteOracleFn) (rows : U64ListList) :
 /-- Query-logging variant of `v6MerkleCompressG`. -/
 def v6MerkleCompressGWithLog (G : ByteOracleFn) (a b : DigestBytes) :
     DigestBytes × OracleTrace :=
-  let k := CertiFri.P3.DomainSep.v6Batch.nodeInput (digestBytesToP3 a) (digestBytesToP3 b)
+  let k := Cryptix.CertiFRI.P3.DomainSep.v6Batch.nodeInput (digestBytesToP3 a) (digestBytesToP3 b)
   let d := G k
   (digest32ToDigestBytes (digestToDigest32 d), [(k, d)])
 
