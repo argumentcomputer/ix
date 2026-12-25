@@ -47,6 +47,8 @@ def reqOpenChan     : UInt32 := 14
 def reqSpawnTyped   : UInt32 := 15
 def reqIpcRecvAny   : UInt32 := 16
 def reqOpenChanPeer : UInt32 := 17
+def reqDropCaps     : UInt32 := 18
+def reqMonitorStats : UInt32 := 19
 def reqCtlLine      : UInt32 := 100
 def reqShutdown     : UInt32 := 255
 

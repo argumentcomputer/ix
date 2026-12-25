@@ -52,34 +52,37 @@ inductive ExtendedActorEvent (Obj : Type) where
   | okBytes   (bs : ByteArray) (info : UInt64)
   | okCatResp (resp : CatalogResp) (info : UInt64)
 
-/-- Extended actor step matching `IxOS/tender/tender.c` `ixos_actor_entry` (`tag 0..23`
+/-- Extended actor step matching `IxOS/tender/tender.c` `ixos_actor_entry` (`tag 0..27`
 in exact constructor order). -/
 inductive ExtendedActorStep (S A B : Type) where
-  | exit            (code : UInt64)
-  | yield           (next : S)
-  | log             (code v0 v1 : UInt64) (next : S)
-  | sendFrozen      (chanIdx : UInt64) (val : A) (next : S)
-  | sendOwned       (chanIdx : UInt64) (val : A) (next : S)
-  | recv            (chanIdx : UInt64) (next : S)
-  | callWord        (slotIdx arg retOwned : UInt64) (next : S)
-  | callFrozen      (slotIdx : UInt64) (val : B) (retOwned : UInt64) (next : S)
-  | callOwned       (slotIdx : UInt64) (val : B) (retOwned : UInt64) (next : S)
-  | sendStream      (chanIdx : UInt64) (val : A) (next : S)
-  | consoleReadLine (next : S)
-  | consoleWrite    (text : String) (next : S)
-  | lookupEntry     (target : Hash256) (next : S)
-  | readStoreChunk  (name : String) (offset : UInt64) (next : S)
-  | loadCodeChunks  (chunks : List ByteArray) (next : S)
-  | openChan        (typeHash : Hash256) (cap : UInt64) (next : S)
-  | killSip         (sid : UInt64) (next : S)
-  | spawnTyped      (target : Hash256) (args : List DynSpawnArg) (next : S)
-  | callPureFrozen  (target argType retType : Hash256) (val : FsResp) (next : S)
-  | sendChan        (cid : UInt64) (typeHash : Hash256) (val : A) (next : S)
-  | recvChan        (cid : UInt64) (typeHash : Hash256) (evTag : UInt64) (next : S)
-  | spawnRaw        (target : Hash256) (a0 a1 a2 : UInt64) (next : S)
-  | sendCatChan     (cid : UInt64) (typeHash : Hash256) (val : CatalogReq) (next : S)
-  | getBootInfo     (next : S)
-  | stageCodeChunk  (chunk : ByteArray) (flags : UInt64) (next : S)
+  | exit              (code : UInt64)
+  | yield             (next : S)
+  | log               (code v0 v1 : UInt64) (next : S)
+  | sendFrozen        (chanIdx : UInt64) (val : A) (next : S)
+  | sendOwned         (chanIdx : UInt64) (val : A) (next : S)
+  | recv              (chanIdx : UInt64) (next : S)
+  | callWord          (slotIdx arg retOwned : UInt64) (next : S)
+  | callFrozen        (slotIdx : UInt64) (val : B) (retOwned : UInt64) (next : S)
+  | callOwned         (slotIdx : UInt64) (val : B) (retOwned : UInt64) (next : S)
+  | sendStream        (chanIdx : UInt64) (val : A) (next : S)
+  | consoleReadLine   (next : S)
+  | consoleWrite      (text : String) (next : S)
+  | lookupEntry       (target : Hash256) (next : S)
+  | readStoreChunk    (name : String) (offset : UInt64) (next : S)
+  | loadCodeChunks    (chunks : List ByteArray) (next : S)
+  | openChan          (typeHash : Hash256) (cap : UInt64) (next : S)
+  | killSip           (sid : UInt64) (next : S)
+  | spawnTyped        (target : Hash256) (args : List DynSpawnArg) (next : S)
+  | callPureFrozen    (target argType retType : Hash256) (val : FsResp) (next : S)
+  | sendChan          (cid : UInt64) (typeHash : Hash256) (val : A) (next : S)
+  | recvChan          (cid : UInt64) (typeHash : Hash256) (evTag : UInt64) (next : S)
+  | spawnRaw          (target : Hash256) (a0 a1 a2 : UInt64) (next : S)
+  | sendCatChan       (cid : UInt64) (typeHash : Hash256) (val : CatalogReq) (next : S)
+  | getBootInfo       (next : S)
+  | stageCodeChunk    (chunk : ByteArray) (flags : UInt64) (next : S)
+  | dropCaps          (mask : UInt64) (next : S)
+  | queryMonitorStats (next : S)
+  | spawnTypedCaps    (target : Hash256) (capMask : UInt64) (args : List DynSpawnArg) (next : S)
 
 abbrev CatalogEvent := ExtendedActorEvent CatalogReq
 abbrev ShellEvent   := ExtendedActorEvent FsReq
@@ -2357,7 +2360,7 @@ private def stepBootGo (f : Step2) (bp : BootPhase) (ev : ShellEvent) : ShellSte
           { fsReqCid := fsReq, fsRespCid := fsResp,
             catReqCid := catReq, catRespCid := catResp,
             account := acc, sessionRw := true, scope := shellMsg mEmpty }
-        ExtendedActorStep.spawnTyped (hashById hIxCatalog)
+        ExtendedActorStep.spawnTypedCaps (hashById hIxCatalog) capBitLookup
           [argRecv catReq hCatReq, argSend catResp hCatResp]
           (ShellState.boot (BootPhase.waitSpawn ctx))
       | _ => ExtendedActorStep.exit 2

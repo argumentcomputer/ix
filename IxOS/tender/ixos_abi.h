@@ -74,6 +74,10 @@ struct ixos_fs_io_req {
     uint64_t    flags;
 };
 
+/* Monitor-enforced capability & telemetry ops via `ixos_io`. */
+#define IXOS_IO_DROP_CAPS     30ULL /* arg0 = dropMask -> returns remaining capMask (>=0) or <0 */
+#define IXOS_IO_MONITOR_STATS 31ULL /* returns packed (free<<32)|(live<<16)|mods (>=0) or -EPERM */
+
 #define IXOS_SPAWN_ARG_WORD      0ULL
 #define IXOS_SPAWN_ARG_FROZEN    1ULL
 #define IXOS_SPAWN_ARG_OWNED     2ULL

@@ -23,9 +23,10 @@ dependencies (the sole external symbol is `ixos_slab_alloc`).
    `IxOS/tender/native_monitor_abi.h`.
 3. **Complete Verified Reactor (`nativeMonitorInit`, `nativeMonitorStep`)**:
    Full parity with `IxOSDaemon.Main` across all 15 `ixosctl` control-plane commands
-   and all 17 worker RPCs (`REQ_DISPATCH`..`REQ_OPEN_CHAN_PEER`, `REQ_CTL_LINE`,
-   `REQ_SHUTDOWN`), including multi-step host continuations (`LOAD`, `REQ_LOAD_CODE`,
-   single-SIP and pair/bidir/fs-bidir spawns with full rollback on failure).
+   and all 19 worker RPCs (`REQ_DISPATCH`..`REQ_MONITOR_STATS`, `REQ_CTL_LINE`,
+   `REQ_SHUTDOWN`), including capability-checked control-plane enforcement and multi-step
+   host continuations (`LOAD`, `REQ_LOAD_CODE`, single-SIP and pair/bidir/fs-bidir spawns
+   with full rollback on failure).
 -/
 
 set_option autoImplicit false
@@ -988,7 +989,7 @@ inductive NativeAction where
 /-- Whether an in-flight code load originated from `ixosctl LOAD` or `REQ_LOAD_CODE`. -/
 inductive LoadOrigin where
   | ctl
-  | rpc
+  | rpc (caller : SipId)
   deriving BEq, DecidableEq, Inhabited
 
 /-- Whether an in-flight single-SIP spawn originated from `ixosctl` or a worker RPC. -/
@@ -1061,6 +1062,8 @@ private def reqOpenChan    : Nat := 14
 private def reqSpawnTyped  : Nat := 15
 private def reqIpcRecvAny  : Nat := 16
 private def reqOpenChanPeer : Nat := 17
+private def reqDropCaps    : Nat := 18
+private def reqMonitorStats : Nat := 19
 private def reqCtlLine     : Nat := 100
 private def reqShutdown    : Nat := 255
 
@@ -1468,7 +1471,7 @@ private def finishLoadError (ds : DaemonState) (reqId : Word64) (origin : LoadOr
     (msg : List UInt8) : NativeStepRes :=
   match origin with
   | .ctl => stepCtlReply ds reqId (pb! "ERR " ++ msg)
-  | .rpc =>
+  | .rpc _ =>
     { state := { ds with pending := .idle }
       effects := []
       action := mkReplyErr reqId 13 }
@@ -2161,10 +2164,15 @@ private def fmtActorSpawnBlob (st2 : MonitorState) (poolBase : UInt64) (acc : Na
   joinBytes 0x0A lines
 
 private def handleSpawnTyped (ds : DaemonState) (reqId : Word64) (sipId : Nat)
-    (a0 a1 : Word64) (payload : List UInt8) : NativeStepRes :=
+    (a0 a1 a2 : Word64) (payload : List UInt8) : NativeStepRes :=
   let acc := a0.toNat
   let nargs := a1.toNat
+  let capMask := a2.toNat
+  let childCaps := SipCap.ofMask acc capMask
   let (ta, restPayload) := takeDigest payload
+  if !ds.st.sipHasCap sipId (.spawn acc) || !ds.st.sipCanDelegate sipId childCaps then
+    { state := ds, effects := [], action := mkReplyErr reqId 1 }
+  else
   match ds.st.lookupEntry? ta with
   | none => { state := ds, effects := [], action := mkReplyErr reqId 2 }
   | some (mod, entry) =>
@@ -2178,7 +2186,7 @@ private def handleSpawnTyped (ds : DaemonState) (reqId : Word64) (sipId : Nat)
         let isActor := entry.kind == .actor
         let stackSz : Nat := if isPure || isActor then 262144 else 65536
         let (st1, resp1) :=
-          ds.st.step (.spawnEntry (some sipId) acc ta sargs 10000 0 stackSz)
+          ds.st.step (.spawnEntryWithCaps (some sipId) acc ta sargs childCaps 10000 0 stackSz)
         match resp1 with
         | .sipSpawned childSid =>
           let (st2, resp2) := st1.step (.allocSlab childSid 1)
@@ -2305,6 +2313,9 @@ private def handleRpcSpawn (ds : DaemonState) (reqId : Word64) (sipId : Nat)
     (a0 a1 a2 a3 : Word64) (payload : List UInt8) : NativeStepRes :=
   let ta := bytesToDigest payload
   let acc := a0.toNat
+  if !ds.st.sipHasCap sipId (.spawn acc) then
+    { state := ds, effects := [], action := mkReplyErr reqId 1 }
+  else
   match ds.st.lookupEntry? ta with
   | none => { state := ds, effects := [], action := mkReplyErr reqId 2 }
   | some (mod, entry) =>
@@ -2442,26 +2453,32 @@ private def handleRpcLifecycle (ds : DaemonState) (reqId : Word64) (kind sipId :
       action := mkReplyOk reqId 0 0 0 0 [] 1 0 }
   else if kind == reqLookupEntry then
     let ta := bytesToDigest payload
-    let (_, resp) := ds.st.step (.lookupEntry ta)
+    let (_, resp) := ds.st.step (.lookupEntryBy sipId ta)
     match resp with
     | .entryFound cid e =>
       { state := ds
         effects := []
         action := mkReplyOk reqId 0 (UInt64.ofNat cid) e.textOffset.toUInt64 0 [] 0 0 }
+    | .rejected _ =>
+      { state := ds, effects := [], action := mkReplyErr reqId 1 }
     | _ =>
       { state := ds, effects := [], action := mkReplyErr reqId 2 }
   else if kind == reqKillSip then
     let targetSid := a0.toNat
-    let (st', resp) := ds.st.step (.killSip targetSid .monitorKill)
-    let effs := syncFreedSlabsEffects ds.st st' ++
-      [syncFsHolderEffect st', .destroySip targetSid]
+    let (st', resp) := ds.st.step (.killSipBy sipId targetSid .monitorKill)
     match resp with
     | .ok =>
+      let effs := syncFreedSlabsEffects ds.st st' ++
+        [syncFsHolderEffect st', .destroySip targetSid]
       { state := { ds with st := st' }
         effects := effs
         action := mkReplyOk reqId 0 0 0 0 [] 1 0 }
     | _ =>
-      { state := ds, effects := effs, action := mkReplyErr reqId 3 }
+      let errMag : Nat :=
+        match ds.st.sched.findSip? targetSid with
+        | some rec => if !ds.st.sipHasCap sipId (.kill rec.account) then 1 else 3
+        | none => 3
+      { state := ds, effects := [], action := mkReplyErr reqId errMag }
   else if kind == reqOpenChan then
     let receiver := if a0.isAllOnes then sipId else a0.toNat
     let cap := a1.toNat
@@ -2487,6 +2504,33 @@ private def handleRpcLifecycle (ds : DaemonState) (reqId : Word64) (kind sipId :
         action := mkReplyOk reqId 0 (UInt64.ofNat cid) 0 0 [] 0 0 }
     | _ =>
       { state := ds, effects := [], action := mkReplyErr reqId 22 }
+
+private def handleRpcCap (ds : DaemonState) (reqId : Word64) (kind sipId : Nat)
+    (a0 : Word64) : NativeStepRes :=
+  if kind == reqDropCaps then
+    let acc := (ds.st.sched.findSip? sipId).map (·.account) |>.getD 0
+    let dropList := SipCap.ofMask acc a0.toNat
+    let (st', resp) := ds.st.step (.dropCaps sipId dropList)
+    match resp with
+    | .capsUpdated rem =>
+      { state := { ds with st := st' }
+        effects := []
+        action := mkReplyOk reqId 0 (UInt64.ofNat (SipCap.toMask acc rem)) 0 0 [] 0 0 }
+    | _ =>
+      { state := ds, effects := [], action := mkReplyErr reqId 1 }
+  else
+    let (_, resp) := ds.st.step (.queryMonitorStats sipId)
+    match resp with
+    | .monitorStats ms =>
+      let packed : UInt64 :=
+        ((UInt64.ofNat (ms.freeSlabs % 65536)) <<< 32) |||
+        ((UInt64.ofNat (ms.liveSipCount % 65536)) <<< 16) |||
+        (UInt64.ofNat (ms.moduleCount % 65536))
+      { state := ds
+        effects := []
+        action := mkReplyOk reqId 0 packed 0 0 [] 0 0 }
+    | _ =>
+      { state := ds, effects := [], action := mkReplyErr reqId 1 }
 
 private def handleRpc (ds : DaemonState) (reqId : Word64) (kind coreId sipId : Nat)
     (a0 a1 a2 a3 _a4 _a5 : Word64) (payload : List UInt8) : NativeStepRes :=
@@ -2522,14 +2566,19 @@ private def handleRpc (ds : DaemonState) (reqId : Word64) (kind coreId sipId : N
   else if kind == reqSpawn then
     handleRpcSpawn ds reqId sipId a0 a1 a2 a3 payload
   else if kind == reqLoadCode then
-    startLoadFromBytes ds reqId .rpc payload
+    if !ds.st.sipHasCap sipId .load then
+      { state := ds, effects := [], action := mkReplyErr reqId 13 }
+    else
+      startLoadFromBytes ds reqId (.rpc sipId) payload
   else if kind == reqSpawnTyped then
-    handleSpawnTyped ds reqId sipId a0 a1 payload
+    handleSpawnTyped ds reqId sipId a0 a1 a2 payload
   else if kind == reqIpcRecvAny then
     handleRpcIpcRecvAny ds reqId sipId a0 payload
   else if kind == reqExitSip || kind == reqLookupEntry || kind == reqKillSip ||
           kind == reqOpenChan || kind == reqOpenChanPeer then
     handleRpcLifecycle ds reqId kind sipId a0 a1 a2 payload
+  else if kind == reqDropCaps || kind == reqMonitorStats then
+    handleRpcCap ds reqId kind sipId a0
   else
     { state := ds, effects := [], action := mkReplyErr reqId 38 }
 
@@ -2544,7 +2593,7 @@ private def stepLoadBlake3 (ds : DaemonState) (reqId : Word64) (origin : LoadOri
     match origin with
     | .ctl =>
       stepCtlReply ds reqId (fmtLoadOk existing.id true existing.codeBase existing.entries)
-    | .rpc =>
+    | .rpc _ =>
       { state := { ds with pending := .idle }
         effects := []
         action := mkReplyOk reqId 0 (UInt64.ofNat existing.id) 0 0 [] 0 0 }
@@ -2576,7 +2625,11 @@ private def stepLoadMap (ds : DaemonState) (reqId : Word64) (origin : LoadOrigin
   if ok == 0 then
     finishLoadError ds reqId origin (pb! "failed to map code window slice")
   else
-    let (st', resp) := ds.st.step (.admitCode mod)
+    let admitReq :=
+      match origin with
+      | .ctl        => MonitorReq.admitCode mod
+      | .rpc caller => MonitorReq.admitCodeBy caller mod
+    let (st', resp) := ds.st.step admitReq
     match resp with
     | .codeAdmitted cid dedup =>
       let ds' : DaemonState :=
@@ -2590,7 +2643,7 @@ private def stepLoadMap (ds : DaemonState) (reqId : Word64) (origin : LoadOrigin
         { state := ds'
           effects := []
           action := mkReplyCtl reqId (fmtLoadOk cid dedup loadBase mod.entries) }
-      | .rpc =>
+      | .rpc _ =>
         { state := ds'
           effects := []
           action := mkReplyOk reqId 0 (UInt64.ofNat cid) 0 0 [] 0 0 }

@@ -135,9 +135,15 @@ private def prodVerifiers : AdmissionVerifiers :=
     verifyStark   := fun _ _ _ _ => false }
 
 /-- Single shared verified admission + W^X mapping path used by BOTH `ixosctl load`
-and the `ixos_load_code` runtime stub (`StubId 12`). -/
-private def admitAndMapBytes (ctx : DaemonCtx) (raw : ByteArray) :
+(`caller? = none`) and the `ixos_load_code` runtime stub (`caller? = some sipId`,
+requiring `SipCap.load`). -/
+private def admitAndMapBytes (ctx : DaemonCtx) (caller? : Option SipId) (raw : ByteArray) :
     IO (Except String (DaemonCtx × CodeId × Bool × UInt64 × List EntrySpec)) := do
+  match caller? with
+  | some caller =>
+    if !ctx.st.sipHasCap caller .load then
+      return .error "missing load capability"
+  | none => pure ()
   match decodeImage raw.data.toList with
   | none => return .error "invalid .ixsip wire format"
   | some img =>
@@ -160,7 +166,11 @@ private def admitAndMapBytes (ctx : DaemonCtx) (raw : ByteArray) :
           let mapped ← tenderMapModule loadBase patchedBytes rodataBytes
           if mapped == 0 then
             return .error "failed to map code window slice"
-          let (st', resp) := ctx.st.step (.admitCode mod)
+          let admitReq :=
+            match caller? with
+            | some caller => MonitorReq.admitCodeBy caller mod
+            | none        => MonitorReq.admitCode mod
+          let (st', resp) := ctx.st.step admitReq
           match resp with
           | .codeAdmitted cid dedup =>
             let ctx' :=
@@ -182,7 +192,7 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
   | ["LOAD", path] =>
     try
       let raw ← IO.FS.readBinFile path
-      match ← admitAndMapBytes ctx raw with
+      match ← admitAndMapBytes ctx none raw with
       | .error e => return (ctx, s!"ERR {e}", false, false)
       | .ok (ctx', cid, dedup, loadBase, entries) =>
         let entryStrs := entries.map fun e => digestToHex e.targetAddr
@@ -744,15 +754,20 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
       tenderReply req.reqId 0 0 0 0 "" 1
     else if req.kind == reqLookupEntry then
       let ta := bytesToDigest req.payload
-      let (_, resp) := ctx.st.step (.lookupEntry ta)
+      let (_, resp) := ctx.st.step (.lookupEntryBy req.sipId.toNat ta)
       match resp with
       | .entryFound cid e =>
         tenderReply req.reqId 0 (UInt64.ofNat cid) e.textOffset.toUInt64 0 "" 0
+      | .rejected _ =>
+        tenderReply req.reqId (-1) 0 0 0 "" 0 -- EPERM
       | _ =>
         tenderReply req.reqId (-2) 0 0 0 "" 0 -- ENOENT
     else if req.kind == reqSpawn then
       let ta := bytesToDigest req.payload
       let acc := req.a0.toNat
+      if !ctx.st.sipHasCap req.sipId.toNat (.spawn acc) then
+        tenderReply req.reqId (-1) 0 0 0 "" 0 -- EPERM
+      else
       match ctx.st.lookupEntry? ta with
       | none =>
         tenderReply req.reqId (-2) 0 0 0 "" 0 -- ENOENT
@@ -803,18 +818,21 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
           tenderReply req.reqId (-1) 0 0 0 "" 0
     else if req.kind == reqKillSip then
       let targetSid := req.a0.toNat
-      let (st', resp) := ctx.st.step (.killSip targetSid .monitorKill)
-      syncFreedSlabs ctx.st st'
-      syncFsHolder st'
-      tenderDestroySip req.a0
+      let (st', resp) := ctx.st.step (.killSipBy req.sipId.toNat targetSid .monitorKill)
       match resp with
       | .ok =>
+        syncFreedSlabs ctx.st st'
+        syncFsHolder st'
+        tenderDestroySip req.a0
         ctx := { ctx with st := st' }
         tenderReply req.reqId 0 0 0 0 "" 1
+      | .rejected reason =>
+        let errCode : Int64 := if reason == "missing kill capability" then -1 else -3
+        tenderReply req.reqId errCode 0 0 0 "" 0
       | _ =>
         tenderReply req.reqId (-3) 0 0 0 "" 0 -- ESRCH
     else if req.kind == reqLoadCode then
-      match ← admitAndMapBytes ctx req.payload with
+      match ← admitAndMapBytes ctx (some req.sipId.toNat) req.payload with
       | .ok (ctx', cid, _, _, _) =>
         ctx := ctx'
         tenderReply req.reqId 0 (UInt64.ofNat cid) 0 0 "" 0
@@ -835,7 +853,13 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
     else if req.kind == reqSpawnTyped then
       let acc := req.a0.toNat
       let nargs := req.a1.toNat
+      let capMask := req.a2.toNat
+      let childCaps := SipCap.ofMask acc capMask
       let ta := bytesToDigestAt req.payload 0
+      if !ctx.st.sipHasCap req.sipId.toNat (.spawn acc) ||
+         !ctx.st.sipCanDelegate req.sipId.toNat childCaps then
+        tenderReply req.reqId (-1) 0 0 0 "" 0 -- EPERM
+      else
       match ctx.st.lookupEntry? ta with
       | none => tenderReply req.reqId (-2) 0 0 0 "" 0
       | some (mod, entry) =>
@@ -871,7 +895,8 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
           let isPure := entry.kind == .pure
           let isActor := entry.kind == .actor
           let stackSz : Nat := if isPure || isActor then 262144 else 65536
-          let (st1, resp1) := ctx.st.step (.spawnEntry (some req.sipId.toNat) acc ta sargs 10000 0 stackSz)
+          let (st1, resp1) := ctx.st.step
+            (.spawnEntryWithCaps (some req.sipId.toNat) acc ta sargs childCaps 10000 0 stackSz)
           match resp1 with
           | .sipSpawned childSid =>
             let (st2, resp2) := st1.step (.allocSlab childSid 1)
@@ -974,6 +999,11 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
               syncFreedSlabs st1 stRoll
               ctx := { ctx with st := stRoll }
               tenderReply req.reqId (-12) 0 0 0 "" 0
+          | .rejected reason =>
+            let errCode : Int64 :=
+              if reason == "missing spawn capability" || reason == "capability amplification refused" then -1
+              else -22
+            tenderReply req.reqId errCode 0 0 0 "" 0
           | _ =>
             tenderReply req.reqId (-22) 0 0 0 "" 0 -- type or capability mismatch
     else if req.kind == reqIpcRecvAny then
@@ -1018,6 +1048,27 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
         tenderReply req.reqId 0 (UInt64.ofNat cid) 0 0 "" 0
       | _ =>
         tenderReply req.reqId (-22) 0 0 0 "" 0
+    else if req.kind == reqDropCaps then
+      let acc := (ctx.st.sched.findSip? req.sipId.toNat).map (·.account) |>.getD 0
+      let dropList := SipCap.ofMask acc req.a0.toNat
+      let (st', resp) := ctx.st.step (.dropCaps req.sipId.toNat dropList)
+      match resp with
+      | .capsUpdated rem =>
+        ctx := { ctx with st := st' }
+        tenderReply req.reqId 0 (UInt64.ofNat (SipCap.toMask acc rem)) 0 0 "" 0
+      | _ =>
+        tenderReply req.reqId (-1) 0 0 0 "" 0
+    else if req.kind == reqMonitorStats then
+      let (_, resp) := ctx.st.step (.queryMonitorStats req.sipId.toNat)
+      match resp with
+      | .monitorStats ms =>
+        let packed : Nat :=
+          ((ms.freeSlabs % 65536) * 4294967296) +
+          ((ms.liveSipCount % 65536) * 65536) +
+          (ms.moduleCount % 65536)
+        tenderReply req.reqId 0 (UInt64.ofNat packed) 0 0 "" 0
+      | _ =>
+        tenderReply req.reqId (-1) 0 0 0 "" 0 -- EPERM
     else
       tenderReply req.reqId (-38) 0 0 0 "" 0
 

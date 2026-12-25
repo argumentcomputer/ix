@@ -108,6 +108,22 @@ inductive MonitorReq where
   first ready message, or the first closed-empty channel, or parks `receiver` in
   `SipState.blockedRecvAny cids`. -/
   | recvAny (receiver : SipId) (cids : List ChanId) (recvCls : Nat)
+  /-- Capability-checked code admission by a live SIP holding `SipCap.load`. -/
+  | admitCodeBy (caller : SipId) (mod : CodeModule)
+  /-- Capability-checked Function Registry query by a live SIP holding `SipCap.lookup`. -/
+  | lookupEntryBy (caller : SipId) (targetAddr : Digest)
+  /-- Capability-checked spawn delegating an explicit subset `childCaps` of the caller's caps. -/
+  | spawnEntryWithCaps (caller? : Option SipId) (account : AccountId) (targetAddr : Digest)
+      (args : List SpawnArg) (childCaps : List SipCap)
+      (fuelBudget : Nat) (stackBase : UInt64) (stackSize : Nat)
+  /-- Capability-checked SIP termination by a live SIP holding `SipCap.kill target.account`. -/
+  | killSipBy (caller : SipId) (target : SipId) (reason : KillReason)
+  /-- Capability-checked account teardown by a live SIP holding `SipCap.kill account`. -/
+  | killAccountBy (caller : SipId) (account : AccountId) (reason : KillReason)
+  /-- Permanent self-attenuation: remove `dropList` from `sip`'s own `caps`. -/
+  | dropCaps (sip : SipId) (dropList : List SipCap)
+  /-- Capability-checked read-only Monitor introspection (`SipCap.monitorView`). -/
+  | queryMonitorStats (caller : SipId)
   deriving BEq, DecidableEq, Repr
 
 /-- Typed monitor responses returned to the tender / calling SIP. -/
@@ -129,6 +145,8 @@ inductive MonitorResp where
   | dispatched (sipId : SipId)
   | ok
   | rejected (reason : String)
+  | capsUpdated (remaining : List SipCap)
+  | monitorStats (stats : MonitorStats)
   deriving BEq, DecidableEq, Repr
 
 namespace MonitorState
@@ -254,6 +272,47 @@ def isLiveCaller (st : MonitorState) : Option SipId → Bool
   | none => true
   | some c => st.isLiveSip c
 
+/-- Return the Monitor control-plane capability list held by `sid` (`[]` if unknown). -/
+def sipCaps (st : MonitorState) (sid : SipId) : List SipCap :=
+  match st.sched.findSip? sid with
+  | some r => r.caps
+  | none => []
+
+/-- Whether `sid` is a live (non-terminal) SIP holding control-plane capability `cap`. -/
+def sipHasCap (st : MonitorState) (sid : SipId) (cap : SipCap) : Bool :=
+  match st.sched.findSip? sid with
+  | some r => !r.state.isTerminal && r.caps.contains cap
+  | none => false
+
+/-- Whether `sid` is a live (non-terminal) SIP authorized to delegate every capability in
+`childCaps` (strictly a subset of `sid`'s own capabilities — non-amplification). -/
+def sipCanDelegate (st : MonitorState) (sid : SipId) (childCaps : List SipCap) : Bool :=
+  match st.sched.findSip? sid with
+  | some r => !r.state.isTerminal && SipCap.subset childCaps r.caps
+  | none => false
+
+/-- Compute a read-only aggregate snapshot of slab, arena, channel, code-module, and
+live-SIP counts across the living runtime. -/
+def computeStats (st : MonitorState) : MonitorStats :=
+  let totalSlabs := st.mem.slabs.length
+  let freeSlabs := st.mem.freeSlabCount
+  let privateSlabs := (st.mem.slabs.filter fun s =>
+    match s.owner with | .sipPrivate _ _ => true | _ => false).length
+  let frozenSlabs := (st.mem.slabs.filter fun s =>
+    match s.owner with | .frozenArena _ => true | _ => false).length
+  let inTransitSlabs := (st.mem.slabs.filter fun s =>
+    match s.owner with | .inTransit _ => true | _ => false).length
+  let liveSipCount := (st.sched.sips.filter fun r => !r.state.isTerminal).length
+  { totalSlabs := totalSlabs
+    freeSlabs := freeSlabs
+    privateSlabs := privateSlabs
+    frozenSlabs := frozenSlabs
+    inTransitSlabs := inTransitSlabs
+    arenaCount := st.mem.arenas.length
+    channelCount := st.ipc.channels.length
+    moduleCount := st.codeModules.length
+    liveSipCount := liveSipCount }
+
 /-- Scan `cids` in order for the first channel owned by `receiver` with a queued message. -/
 def findReadyChan? (ipc : ChannelTable) (receiver : SipId) :
     List ChanId → Option (ChanId × Payload × ChannelTable)
@@ -310,23 +369,71 @@ def terminateAndReclaim (st : MonitorState) (sip : SipId) (finalState : SipState
     let fs' := if st.fsMountHolder == some sip then none else st.fsMountHolder
     ({ st with sched := sched2, mem := mem2, ipc := ipc', fsMountHolder := fs' }, .ok)
 
+/-- Core Ring-0 code admission logic shared by `admitCode` and `admitCodeBy`. -/
+def admitCodeCore (st : MonitorState) (mod : CodeModule) : MonitorState × MonitorResp :=
+  if !mod.ring0Admitted || mod.textSize == 0 then
+    (st, .rejected "ring0 admission failed")
+  else
+    match st.findCodeByHash? mod.elfHash with
+    | some existing =>
+      -- Deduplicate identical `.text` images by `elfHash`.
+      (st, .codeAdmitted existing.id true)
+    | none =>
+      let cid := st.nextCodeId
+      let mod' := { mod with id := cid }
+      ({ st with codeModules := mod' :: st.codeModules, nextCodeId := cid + 1 },
+        .codeAdmitted cid false)
+
+/-- Core Function Registry lookup logic shared by `lookupEntry` and `lookupEntryBy`. -/
+def lookupEntryCore (st : MonitorState) (targetAddr : Digest) : MonitorState × MonitorResp :=
+  match st.lookupEntry? targetAddr with
+  | some (mod, entry) => (st, .entryFound mod.id entry)
+  | none => (st, .entryNotFound)
+
+/-- Core capability-checked Function Registry spawn logic shared by `spawnEntry` and
+`spawnEntryWithCaps`. Enforces `SipCap.spawn account` and `SipCap.subset childCaps caller.caps`
+for every SIP-initiated spawn (`caller? = some caller`). -/
+def spawnEntryWithCapsCore (st : MonitorState) (caller? : Option SipId)
+    (account : AccountId) (targetAddr : Digest) (args : List SpawnArg)
+    (childCaps : List SipCap) (fuelBudget : Nat) (stackBase : UInt64)
+    (stackSize : Nat) : MonitorState × MonitorResp :=
+  let authErr? : Option String :=
+    match caller? with
+    | none => none
+    | some caller =>
+      if !st.sipHasCap caller (.spawn account) then
+        some "missing spawn capability"
+      else if !st.sipCanDelegate caller childCaps then
+        some "capability amplification refused"
+      else none
+  match authErr? with
+  | some msg => (st, .rejected msg)
+  | none =>
+    match st.lookupEntry? targetAddr with
+    | none => (st, .rejected "entrypoint not loaded")
+    | some (mod, entry) =>
+      match st.sched.spawnInAccountWithCaps mod.id account targetAddr childCaps
+          fuelBudget stackBase stackSize with
+      | none => (st, .rejected "invalid fuelBudget or stackSize")
+      | some (childSid, sched') =>
+        match applySpawnArgs st.mem st.ipc caller? childSid entry.params args with
+        | none => (st, .rejected "spawn argument type or capability mismatch")
+        | some (mem', ipc') =>
+          ({ st with sched := sched', mem := mem', ipc := ipc' }, .sipSpawned childSid)
+
+/-- Core account teardown logic shared by `killAccount` and `killAccountBy`. -/
+def killAccountCore (st : MonitorState) (account : AccountId) (reason : KillReason) :
+    MonitorState × MonitorResp :=
+  let targets := st.liveAccountSips account
+  let st' := targets.foldl (fun accSt sid => (accSt.terminateAndReclaim sid (.killed reason)).1) st
+  (st', .ok)
+
 /-- **Executed IxOS Monitor Transition Function (`Monitor.step`)**:
 total, pure, fail-closed state transition handling every runtime request. -/
 def step (st : MonitorState) (req : MonitorReq) : MonitorState × MonitorResp :=
   match req with
   | .admitCode mod =>
-    if !mod.ring0Admitted || mod.textSize == 0 then
-      (st, .rejected "ring0 admission failed")
-    else
-      match st.findCodeByHash? mod.elfHash with
-      | some existing =>
-        -- Deduplicate identical `.text` images by `elfHash`.
-        (st, .codeAdmitted existing.id true)
-      | none =>
-        let cid := st.nextCodeId
-        let mod' := { mod with id := cid }
-        ({ st with codeModules := mod' :: st.codeModules, nextCodeId := cid + 1 },
-          .codeAdmitted cid false)
+    st.admitCodeCore mod
 
   | .spawnSip codeId fuelBudget stackBase stackSize =>
     match st.findCode? codeId with
@@ -485,28 +592,18 @@ def step (st : MonitorState) (req : MonitorReq) : MonitorState × MonitorResp :=
         .accountCreated aid)
 
   | .lookupEntry targetAddr =>
-    match st.lookupEntry? targetAddr with
-    | some (mod, entry) => (st, .entryFound mod.id entry)
-    | none => (st, .entryNotFound)
+    st.lookupEntryCore targetAddr
 
   | .spawnEntry caller? account targetAddr args fuelBudget stackBase stackSize =>
-    if !st.isLiveCaller caller? then (st, .rejected "caller sip not live")
-    else
-      match st.lookupEntry? targetAddr with
-      | none => (st, .rejected "entrypoint not loaded")
-      | some (mod, entry) =>
-        match st.sched.spawnInAccount mod.id account targetAddr fuelBudget stackBase stackSize with
-        | none => (st, .rejected "invalid fuelBudget or stackSize")
-        | some (childSid, sched') =>
-          match applySpawnArgs st.mem st.ipc caller? childSid entry.params args with
-          | none => (st, .rejected "spawn argument type or capability mismatch")
-          | some (mem', ipc') =>
-            ({ st with sched := sched', mem := mem', ipc := ipc' }, .sipSpawned childSid)
+    let childCaps :=
+      match caller? with
+      | none => SipCap.rootAccountCaps account
+      | some _ => []
+    st.spawnEntryWithCapsCore caller? account targetAddr args childCaps
+      fuelBudget stackBase stackSize
 
   | .killAccount account reason =>
-    let targets := st.liveAccountSips account
-    let st' := targets.foldl (fun accSt sid => (accSt.terminateAndReclaim sid (.killed reason)).1) st
-    (st', .ok)
+    st.killAccountCore account reason
 
   | .grantFsMount sip =>
     if st.fsMountHolder.isSome || !st.isLiveSip sip then
@@ -561,6 +658,49 @@ def step (st : MonitorState) (req : MonitorReq) : MonitorState × MonitorResp :=
           match st.sched.blockRecvAny receiver cids with
           | some sched' => ({ st with sched := sched' }, .blockedAny)
           | none => (st, .blockedAny)
+
+  | .admitCodeBy caller mod =>
+    if !st.sipHasCap caller .load then
+      (st, .rejected "missing load capability")
+    else
+      st.admitCodeCore mod
+
+  | .lookupEntryBy caller targetAddr =>
+    if !st.sipHasCap caller .lookup then
+      (st, .rejected "missing lookup capability")
+    else
+      st.lookupEntryCore targetAddr
+
+  | .spawnEntryWithCaps caller? account targetAddr args childCaps
+      fuelBudget stackBase stackSize =>
+    st.spawnEntryWithCapsCore caller? account targetAddr args childCaps
+      fuelBudget stackBase stackSize
+
+  | .killSipBy caller target reason =>
+    match st.sched.findSip? target with
+    | none => (st, .rejected "invalid sip or terminal state")
+    | some rec =>
+      if !st.sipHasCap caller (.kill rec.account) then
+        (st, .rejected "missing kill capability")
+      else
+        st.terminateAndReclaim target (.killed reason)
+
+  | .killAccountBy caller account reason =>
+    if !st.sipHasCap caller (.kill account) then
+      (st, .rejected "missing kill capability")
+    else
+      st.killAccountCore account reason
+
+  | .dropCaps sip dropList =>
+    match st.sched.dropSipCaps sip dropList with
+    | none => (st, .rejected "sip not live")
+    | some (rem, sched') => ({ st with sched := sched' }, .capsUpdated rem)
+
+  | .queryMonitorStats caller =>
+    if !st.sipHasCap caller .monitorView then
+      (st, .rejected "missing monitorView capability")
+    else
+      (st, .monitorStats st.computeStats)
 
 /-- Execute a finite sequence of monitor requests, recording every response. -/
 def steps (st : MonitorState) : List MonitorReq → MonitorState × List MonitorResp

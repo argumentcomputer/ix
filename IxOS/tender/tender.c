@@ -117,6 +117,7 @@ typedef struct {
     size_t   stack_mmap_len;
     char    *arg_blob;       /* optional NUL/newline-delimited args / channel types for .monadicStep */
     char    *pending_spawn_blob; /* optional argBlob passed by .monadicStep spawnBuf */
+    uint64_t pending_spawn_cap_mask; /* optional capMask passed by .actor spawnTypedCaps (tag 27) */
     uint8_t *code_stage_buf; /* incremental O(1)-slab staging buffer for tag 24 (stageCodeChunk) */
     size_t   code_stage_len;
     size_t   code_stage_cap;
@@ -824,10 +825,13 @@ static void *worker_thread_main(void *arg) {
             /* If SIP was forcibly killed externally (`ixosctl kill`), evict & reclaim stack! */
             pthread_mutex_lock(&G.sip_lock);
             bool still_active = slot->active;
-            if (!still_active && slot->stack_mmap) {
-                munmap(slot->stack_mmap, slot->stack_mmap_len);
-                slot->stack_mmap = NULL;
-                slot->stack_mmap_len = 0;
+            if (!still_active) {
+                slot->pending_spawn_cap_mask = 0ULL;
+                if (slot->stack_mmap) {
+                    munmap(slot->stack_mmap, slot->stack_mmap_len);
+                    slot->stack_mmap = NULL;
+                    slot->stack_mmap_len = 0;
+                }
             }
             pthread_mutex_unlock(&G.sip_lock);
             if (!still_active) {
@@ -958,6 +962,22 @@ static void *worker_thread_main(void *arg) {
                 break;
             }
             case 7: { /* ixos_io(op, fd, buf, len) */
+                if (frame->rdi == IXOS_IO_DROP_CAPS) {
+                    int64_t st_code = -1;
+                    uint64_t rem_mask = 0;
+                    rpc_call(REQ_DROP_CAPS, w->core_id, sip_id, frame->rsi, 0, 0, 0, 0, 0,
+                             NULL, 0, &st_code, &rem_mask, NULL, NULL, NULL);
+                    frame->stub_or_ret = (st_code == 0) ? rem_mask : (uint64_t)st_code;
+                    break;
+                }
+                if (frame->rdi == IXOS_IO_MONITOR_STATS) {
+                    int64_t st_code = -1;
+                    uint64_t packed = 0;
+                    rpc_call(REQ_MONITOR_STATS, w->core_id, sip_id, 0, 0, 0, 0, 0, 0,
+                             NULL, 0, &st_code, &packed, NULL, NULL, NULL);
+                    frame->stub_or_ret = (st_code == 0) ? packed : (uint64_t)st_code;
+                    break;
+                }
                 int64_t res = handle_sip_io(sip_id, w->core_id,
                                             frame->rdi, frame->rsi, frame->rdx, frame->rcx);
                 frame->stub_or_ret = (uint64_t)res;
@@ -1073,18 +1093,27 @@ static void *worker_thread_main(void *arg) {
                 int64_t st_code = -EINVAL;
                 uint64_t child_sid = 0;
                 uint64_t nargs = frame->rcx;
+                uint64_t cap_mask = 0ULL;
+                pthread_mutex_lock(&G.sip_lock);
+                cap_mask = slot->pending_spawn_cap_mask;
+                slot->pending_spawn_cap_mask = 0ULL;
+                pthread_mutex_unlock(&G.sip_lock);
                 if (frame->rsi != 0 && nargs <= 5 && (nargs == 0 || frame->rdx != 0)) {
                     size_t plen = 32 + (size_t)nargs * sizeof(struct ixos_spawn_arg);
                     uint8_t *tmp = (uint8_t *)malloc(plen);
-                    memcpy(tmp, (const uint8_t *)(uintptr_t)frame->rsi, 32);
-                    if (nargs > 0) {
-                        memcpy(tmp + 32, (const void *)(uintptr_t)frame->rdx,
-                               (size_t)nargs * sizeof(struct ixos_spawn_arg));
+                    if (tmp) {
+                        memcpy(tmp, (const uint8_t *)(uintptr_t)frame->rsi, 32);
+                        if (nargs > 0) {
+                            memcpy(tmp + 32, (const void *)(uintptr_t)frame->rdx,
+                                   (size_t)nargs * sizeof(struct ixos_spawn_arg));
+                        }
+                        rpc_call(REQ_SPAWN_TYPED, w->core_id, sip_id,
+                                 frame->rdi, nargs, cap_mask, 0, 0, 0,
+                                 tmp, plen, &st_code, &child_sid, NULL, NULL, NULL);
+                        free(tmp);
+                    } else {
+                        st_code = -ENOMEM;
                     }
-                    rpc_call(REQ_SPAWN_TYPED, w->core_id, sip_id,
-                             frame->rdi, nargs, 0, 0, 0, 0,
-                             tmp, plen, &st_code, &child_sid, NULL, NULL, NULL);
-                    free(tmp);
                 }
                 frame->stub_or_ret = (st_code == 0) ? child_sid : (uint64_t)st_code;
                 break;
@@ -1164,6 +1193,7 @@ static void *worker_thread_main(void *arg) {
                 }
                 slot->active = false;
                 slot->pending_recv = false;
+                slot->pending_spawn_cap_mask = 0ULL;
                 pthread_mutex_unlock(&G.sip_lock);
                 keep_running = false;
                 break;
@@ -3371,10 +3401,12 @@ static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
                                     : actor_mk_u64_ev(region, 3, 1ULL);
             if (!ev) { exit_code = 65ULL; break; }
             event_word = ev;
-        } else if (tag == 17ULL) { /* spawnTyped(target, args, next) */
+        } else if (tag == 17ULL || tag == 27ULL) {
+            /* spawnTyped(17)(target, args, next) / spawnTypedCaps(27)(target, capMask, args, next) */
             uint64_t target_ptr = f0;
-            uint64_t args_ptr   = f1;
-            state_word          = f2;
+            uint64_t cap_mask   = (tag == 27ULL) ? (f1 >> 1) : 0ULL;
+            uint64_t args_ptr   = (tag == 27ULL) ? f2 : f1;
+            state_word          = (tag == 27ULL) ? f3 : f2;
             uint64_t target_ta[4];
             struct ixos_spawn_arg sa[5];
             memset(sa, 0, sizeof(sa));
@@ -3453,7 +3485,14 @@ static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
             }
             if (ok && cur != 1ULL) ok = false;
             int64_t child = -1;
-            if (ok) child = do_spawn_typed(account, target_ta, sa, (uint64_t)nsa);
+            if (ok) {
+                if (tag == 27ULL) {
+                    pthread_mutex_lock(&G.sip_lock);
+                    if (sip_id < MAX_SIPS) G.sips[sip_id].pending_spawn_cap_mask = cap_mask;
+                    pthread_mutex_unlock(&G.sip_lock);
+                }
+                child = do_spawn_typed(account, target_ta, sa, (uint64_t)nsa);
+            }
             for (size_t i = 0; i < n_tmp_aids; i++) {
                 (void)do_drop(tmp_aids[i]);
             }
@@ -3758,6 +3797,21 @@ static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
             }
             if (!ev) { exit_code = 65ULL; break; }
             event_word = ev;
+        } else if (tag == 25ULL) { /* dropCaps(mask : UInt64, next) */
+            uint64_t mask = f0 >> 1;
+            state_word    = f1;
+            int64_t rc = do_io(IXOS_IO_DROP_CAPS, mask, NULL, 0);
+            uint64_t ev = (rc >= 0) ? actor_mk_u64_ev(region, 1, (uint64_t)rc)
+                                    : actor_mk_u64_ev(region, 3, 1ULL);
+            if (!ev) { exit_code = 65ULL; break; }
+            event_word = ev;
+        } else if (tag == 26ULL) { /* queryMonitorStats(next) */
+            state_word = f0;
+            int64_t rc = do_io(IXOS_IO_MONITOR_STATS, 0, NULL, 0);
+            uint64_t ev = (rc >= 0) ? actor_mk_u64_ev(region, 1, (uint64_t)rc)
+                                    : actor_mk_u64_ev(region, 3, 1ULL);
+            if (!ev) { exit_code = 65ULL; break; }
+            event_word = ev;
         } else {
             exit_code = 78ULL;
             break;
@@ -3773,11 +3827,14 @@ static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
 
     /* Cleanly drop all held FROZEN arenas and free all held OWNED slabs on actor exit! */
     pthread_mutex_lock(&G.sip_lock);
-    if (sip_id < MAX_SIPS && G.sips[sip_id].code_stage_buf) {
-        free(G.sips[sip_id].code_stage_buf);
-        G.sips[sip_id].code_stage_buf = NULL;
-        G.sips[sip_id].code_stage_len = 0;
-        G.sips[sip_id].code_stage_cap = 0;
+    if (sip_id < MAX_SIPS) {
+        if (G.sips[sip_id].code_stage_buf) {
+            free(G.sips[sip_id].code_stage_buf);
+            G.sips[sip_id].code_stage_buf = NULL;
+            G.sips[sip_id].code_stage_len = 0;
+            G.sips[sip_id].code_stage_cap = 0;
+        }
+        G.sips[sip_id].pending_spawn_cap_mask = 0ULL;
     }
     pthread_mutex_unlock(&G.sip_lock);
     for (size_t i = 0; i < 32; i++) {
@@ -4182,6 +4239,7 @@ uint64_t ixos_tender_prepare_sip_c(uint64_t sip_id, uint64_t entry_addr,
     slot->pending_recv = false;
     slot->pending_recv_any = false;
     slot->fuel_debt_pending = false;
+    slot->pending_spawn_cap_mask = 0ULL;
     slot->saved_rsp = (uint64_t)(uintptr_t)f;
     slot->stack_mmap = mem;
     slot->stack_mmap_len = total;
@@ -4202,6 +4260,7 @@ void ixos_tender_destroy_sip_c(uint64_t sip_id) {
         G.sips[sip_id].pending_recv = false;
         G.sips[sip_id].pending_recv_any = false;
         G.sips[sip_id].fuel_debt_pending = false;
+        G.sips[sip_id].pending_spawn_cap_mask = 0ULL;
         pthread_mutex_unlock(&G.sip_lock);
     }
 }
@@ -4252,6 +4311,7 @@ void ixos_tender_stop_c(void) {
             G.sips[i].code_stage_len = 0;
             G.sips[i].code_stage_cap = 0;
         }
+        G.sips[i].pending_spawn_cap_mask = 0ULL;
     }
     if (G.mount_root_fd >= 0) {
         close(G.mount_root_fd);

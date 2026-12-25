@@ -142,6 +142,61 @@ structure IoCap where
   deviceId : Nat
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
+/-- Explicit Monitor control-plane capability held by a SIP inside `SipRecord.caps`.
+Zero ambient authority: a SIP spawned by a parent receives ONLY capabilities explicitly
+delegated by that parent (strictly a subset of the parent's own `caps`, never amplified). -/
+inductive SipCap where
+  /-- Permission to query the Monitor Function Registry (`lookupEntryBy`). -/
+  | lookup
+  /-- Permission to admit `.ixsip` code modules into the 2 GiB code window (`admitCodeBy`). -/
+  | load
+  /-- Permission to spawn child SIPs charged to `account` (`spawnEntry` / `spawnEntryWithCaps`). -/
+  | spawn (account : AccountId)
+  /-- Permission to terminate SIPs belonging to `account` (`killSipBy` / `killAccountBy`). -/
+  | kill (account : AccountId)
+  /-- Permission to read aggregate Monitor stats (`queryMonitorStats`, read-only). -/
+  | monitorView
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+/-- Full root control-plane capabilities for `account`, granted only at host/init bootstrap
+(`caller? = none`). Leaf SIPs spawned by a parent default to `[]` unless delegated. -/
+def SipCap.rootAccountCaps (account : AccountId) : List SipCap :=
+  [.lookup, .load, .spawn account, .kill account, .monitorView]
+
+/-- Check whether every capability in `sub` is already present in `sup` (non-amplification). -/
+def SipCap.subset (sub sup : List SipCap) : Bool :=
+  sub.all fun c => sup.contains c
+
+/-- Decode a 5-bit `capMask` (`bit 0=lookup, 1=load, 2=spawn(acc), 3=kill(acc), 4=monitorView`)
+into a canonical `List SipCap` scoped to `account`. -/
+def SipCap.ofMask (account : AccountId) (mask : Nat) : List SipCap :=
+  (if (mask % 2) == 1 then [.lookup] else []) ++
+  (if ((mask / 2) % 2) == 1 then [.load] else []) ++
+  (if ((mask / 4) % 2) == 1 then [.spawn account] else []) ++
+  (if ((mask / 8) % 2) == 1 then [.kill account] else []) ++
+  (if ((mask / 16) % 2) == 1 then [.monitorView] else [])
+
+/-- Encode a SIP's `List SipCap` scoped to `account` into the 5-bit `capMask`. -/
+def SipCap.toMask (account : AccountId) (caps : List SipCap) : Nat :=
+  (if caps.contains .lookup then 1 else 0) +
+  (if caps.contains .load then 2 else 0) +
+  (if caps.contains (.spawn account) then 4 else 0) +
+  (if caps.contains (.kill account) then 8 else 0) +
+  (if caps.contains .monitorView then 16 else 0)
+
+/-- Read-only aggregate Monitor snapshot returned by `queryMonitorStats`. -/
+structure MonitorStats where
+  totalSlabs     : Nat
+  freeSlabs      : Nat
+  privateSlabs   : Nat
+  frozenSlabs    : Nat
+  inTransitSlabs : Nat
+  arenaCount     : Nat
+  channelCount   : Nat
+  moduleCount    : Nat
+  liveSipCount   : Nat
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
 /-! ## Multi-Entrypoint Signatures (`EntryKind`, `ParamSpec`, `EntrySpec`, `SpawnArg`) -/
 
 /-- Execution discipline of an exported entrypoint inside an `.ixsip` module:

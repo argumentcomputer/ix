@@ -5,12 +5,14 @@ import IxOS.Fs
 import IxOS.Abi
 import IxOS.Stream
 import IxOS.Shell
+import IxOS.Steward
 import IxOS.RtM
 import IxOS.Memory
 import IxOS.Ipc
 import IxOS.Scheduler
 import IxOS.Monitor
 import IxOS.Proof
+import IxOS.CapProof
 import IxOS.FormatProof
 import IxOS.RtMBridge
 import IxOS.NativeMonitor

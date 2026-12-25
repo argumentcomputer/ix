@@ -14,6 +14,9 @@ and mirrored by `IxOS/tender/tender.c` & `IxOS/tender/ixos_fs_abi.h`:
 - `DynSpawnArg`: typed spawn argument passed by the pure-Ix Shell to `spawnTyped` (`tag 17`).
 - `CatalogEntry`, `CatalogReq`, `CatalogResp`: native `IxCC` wire protocol between the
   100% pure-Ix Shell SIP and 100% pure-Ix Catalog/Store SIP (zero nullary constructors).
+- `capBit*` / `capMask*`, `StewardReq`, `StewardResp`: zero-ambient-authority capability
+  masks and native `IxCC` wire protocol for the 100% pure-Ix Steward SIP (zero nullary
+  constructors).
 -/
 
 namespace IxOS.Abi
@@ -130,6 +133,38 @@ inductive CatalogResp where
   | entries    (status : UInt64) (note : String) (items : List CatalogEntry)
   | storeChunk (seq isLast status : UInt64) (data : ByteArray)
 
+/-! ## 4b. Zero-Ambient-Authority Capability Masks & Steward Wire Protocol -/
+
+/-- Capability bitmask constants matching `SipCap.ofMask` / `REQ_DROP_CAPS` / `spawnTypedCaps`. -/
+def capBitLookup      : UInt64 := 1
+def capBitLoad        : UInt64 := 2
+def capBitSpawn       : UInt64 := 4
+def capBitKill        : UInt64 := 8
+def capBitMonitorView : UInt64 := 16
+def capMaskNone       : UInt64 := 0
+def capMaskRoot       : UInt64 := 31
+
+/-- Typed request sent by an unprivileged client/Shell SIP to the pure-Ix Steward SIP.
+Zero nullary constructors (`tags 0..4`). -/
+inductive StewardReq where
+  /-- Request live read-only Monitor telemetry (`MonitorViewCap` held by Steward, NOT client!). -/
+  | memstat   (dummy : UInt64)
+  /-- Ask Steward to run a vetted app (`target`) on the caller's behalf with `capMask`
+      (Steward enforces policy: refuses amplification & runs leaf workers confined with `capMask=0`). -/
+  | runScoped (target : Hash256) (requestedMask : UInt64) (argWord : UInt64)
+  /-- Ask Steward to permanently drop `mask` from Steward's own active capability set! -/
+  | shedCaps  (mask : UInt64)
+  /-- Ask Steward to verify whether a target entrypoint is loaded (`LookupCap`). -/
+  | checkApp  (target : Hash256)
+  /-- Cleanly shut down the Steward service. -/
+  | quit      (code : UInt64)
+
+/-- Typed response from the pure-Ix Steward SIP (`tags 0..2`). -/
+inductive StewardResp where
+  | stats   (status freeSlabs liveSips modules : UInt64)
+  | outcome (status value : UInt64) (note : String)
+  | bye     (code : UInt64)
+
 /-! ## 5. Pinned Protocol & Well-Known Address Hashes (`Hash256`) -/
 
 def fsReqHash : Hash256 :=
@@ -155,6 +190,16 @@ def catalogReqHash : Hash256 :=
 `480cc6ce109e29bad8badf628cea734700283816636ae686896b0fc64a9cc5c6`. -/
 def catalogRespHash : Hash256 :=
   Hash256.mk8 0x480cc6ce 0x109e29ba 0xd8badf62 0x8cea7347 0x00283816 0x636ae686 0x896b0fc6 0x4a9cc5c6
+
+/-- Real α-invariant 256-bit Ixon v5 hash of `IxOS.Abi.StewardReq`:
+`b121bf25754d342457d88f41a1c16b21eed597dd38cf072495e3dae48a6cc72c`. -/
+def stewardReqHash : Hash256 :=
+  Hash256.mk8 0xb121bf25 0x754d3424 0x57d88f41 0xa1c16b21 0xeed597dd 0x38cf0724 0x95e3dae4 0x8a6cc72c
+
+/-- Real α-invariant 256-bit Ixon v5 hash of `IxOS.Abi.StewardResp`:
+`2577b3773421771016fb625538bbf867c6742270dadb11fc7a659e5ec5654af8`. -/
+def stewardRespHash : Hash256 :=
+  Hash256.mk8 0x2577b377 0x34217710 0x16fb6255 0x38bbf867 0xc6742270 0xdadb11fc 0x7a659e5e 0xc5654af8
 
 def natWordHash : Hash256 :=
   Hash256.mk8 0x00000000 0x0000f503 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x00000003
@@ -223,5 +268,14 @@ def primesAddr : Hash256 :=
 
 def sleeperAddr : Hash256 :=
   Hash256.mk8 0x33333333 0x33333333 0x33333333 0x33333333 0x33333333 0x33333333 0x33333333 0x33330004
+
+def ixStewardAddr : Hash256 :=
+  Hash256.mk8 0x44444444 0x44444444 0x44444444 0x44444444 0x44444444 0x44444444 0x44444444 0x44440010
+
+def ixStewardClientAddr : Hash256 :=
+  Hash256.mk8 0x44444444 0x44444444 0x44444444 0x44444444 0x44444444 0x44444444 0x44444444 0x44440011
+
+def ixRogueCapAddr : Hash256 :=
+  Hash256.mk8 0x44444444 0x44444444 0x44444444 0x44444444 0x44444444 0x44444444 0x44444444 0x44440012
 
 end IxOS.Abi

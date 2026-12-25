@@ -209,6 +209,42 @@ open IxOS
 /-- info: 'IxOS.halfCloseSipChannels_wellTyped' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.halfCloseSipChannels_wellTyped
 
+/-- info: 'IxOS.no_cap_lookup_refused' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.no_cap_lookup_refused
+
+/-- info: 'IxOS.no_cap_load_refused' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.no_cap_load_refused
+
+/-- info: 'IxOS.no_cap_spawn_refused' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.no_cap_spawn_refused
+
+/-- info: 'IxOS.spawn_amplification_refused' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.spawn_amplification_refused
+
+/-- info: 'IxOS.spawn_non_amplification' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.spawn_non_amplification
+
+/-- info: 'IxOS.no_cap_kill_refused' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.no_cap_kill_refused
+
+/-- info: 'IxOS.no_cap_monitorView_refused' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.no_cap_monitorView_refused
+
+/-- info: 'IxOS.dropCaps_revokes_and_monotonic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.dropCaps_revokes_and_monotonic
+
+/-- info: 'IxOS.confined_sip_zero_control_plane' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.confined_sip_zero_control_plane
+
+/-- info: 'IxOS.Steward.runStewardActor' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Steward.runStewardActor
+
+/-- info: 'IxOS.Steward.runRogueCapActor' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Steward.runRogueCapActor
+
+/-- info: 'IxOS.Steward.runStewardClientActor' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Steward.runStewardClientActor
+
 /-! ## 2. Concrete Non-Vacuity Witness -/
 
 /-- Concrete upper-half Ring-0 pool: 4 slabs of 64 KiB starting at `0xFFFF888000000000`. -/
@@ -256,6 +292,121 @@ def check (name : String) (cond : Bool) : IO Unit := do
   if !cond then
     throw (IO.userError s!"FAIL: {name}")
   IO.println s!"PASS: {name}"
+
+def runCapTests : IO Unit := do
+  -- 13. Zero-Ambient-Authority Control-Plane Capabilities (`SipCap`, `admitCodeBy`,
+  --     `lookupEntryBy`, `spawnEntryWithCaps`, `killSipBy`, `dropCaps`, `queryMonitorStats`,
+  --     and confined leaf SIP confinement across all 7 control-plane operations).
+  let typeUnit   : Digest := Digest.ofNats 0x00 0x00 0x00 0x01
+  let capAppAddr := Digest.ofNats 0xC0 0xC1 0xC2 0xC3
+  let capExtraAddr := Digest.ofNats 0xC4 0xC5 0xC6 0xC7
+  let capEntry : EntrySpec :=
+    { targetAddr := capAppAddr
+      textOffset := 0
+      kind := .actor
+      params := []
+      retType := typeUnit }
+  let capMod : CodeModule :=
+    { id := 0, elfHash := Digest.ofNats 0xCA 0xFE 0x01 0x01,
+      envRoot := Digest.ofNats 1 2 3 4, targetAddr := capAppAddr,
+      codeBase := 0xFFFFFFFFC0001000, textSize := 4096,
+      ring0Admitted := true, entries := [capEntry] }
+  let capExtraMod : CodeModule :=
+    { id := 0, elfHash := Digest.ofNats 0xCA 0xFE 0x02 0x02,
+      envRoot := Digest.ofNats 1 2 3 4, targetAddr := capExtraAddr,
+      codeBase := 0xFFFFFFFFC0002000, textSize := 4096,
+      ring0Admitted := true,
+      entries := [{ targetAddr := capExtraAddr, textOffset := 0, kind := .actor,
+                    params := [], retType := typeUnit }] }
+  let cSt0 := MonitorState.init 2 (MemPool.mkUniform 0xFFFF880000000000 65536 8 8)
+  let (cSt1, _) := cSt0.step (.admitCode capMod)
+  let (cSt2, _) := cSt1.step (.createAccount 10 (Digest.ofNats 1 1 1 1) none 8 1)
+  -- Bootstrap root Steward SIP 0 (`caller? = none` -> `rootAccountCaps 0`, mask 31).
+  let (cSt3, rBoot) := cSt2.step (.spawnEntry none 0 capAppAddr [] 1000 0xFFFF880000100000 4096)
+  check "bootstrap root SIP 0 receives rootAccountCaps 0 (mask 31)"
+    (rBoot == .sipSpawned 0 && SipCap.toMask 0 (cSt3.sipCaps 0) == 31)
+
+  -- Authorized `admitCodeBy`, `lookupEntryBy`, and `queryMonitorStats` from root SIP 0.
+  let (cSt4, rAdmOk) := cSt3.step (.admitCodeBy 0 capExtraMod)
+  let (_, rLkOk) := cSt4.step (.lookupEntryBy 0 capExtraAddr)
+  let (_, rStatsOk) := cSt4.step (.queryMonitorStats 0)
+  check "root SIP 0 authorized for admitCodeBy, lookupEntryBy, and queryMonitorStats"
+    (rAdmOk == .codeAdmitted 1 false &&
+     (match rLkOk with | .entryFound 1 _ => true | _ => false) &&
+     (match rStatsOk with
+      | .monitorStats ms => ms.freeSlabs == 8 && ms.liveSipCount == 1 && ms.moduleCount == 2
+      | _ => false))
+
+  -- Valid subset delegation: SIP 0 spawns Catalog-like SIP 1 with ONLY `[.lookup]` (mask 1).
+  let (cSt5, rCatSp) := cSt4.step
+    (.spawnEntryWithCaps (some 0) 0 capAppAddr [] [.lookup] 1000 0xFFFF880000200000 4096)
+  -- Default child spawn (`spawnEntry (some 0)`) spawns confined leaf SIP 2 with `caps = []`.
+  let (cSt6, rLeafSp) := cSt5.step
+    (.spawnEntry (some 0) 0 capAppAddr [] 1000 0xFFFF880000300000 4096)
+  check "spawnEntryWithCaps delegates strict subset [.lookup] and spawnEntry yields []"
+    (rCatSp == .sipSpawned 1 && cSt6.sipCaps 1 == [.lookup] &&
+     rLeafSp == .sipSpawned 2 && cSt6.sipCaps 2 == [])
+
+  -- SIP 1 (holds ONLY `.lookup`) succeeds on `lookupEntryBy`, refused on `admitCodeBy`,
+  -- `spawnEntryWithCaps`, `killSipBy`, and `queryMonitorStats`.
+  let (_, rCatLk) := cSt6.step (.lookupEntryBy 1 capExtraAddr)
+  let (cSt6a, rCatAdm) := cSt6.step (.admitCodeBy 1 capMod)
+  let (cSt6b, rCatKill) := cSt6.step (.killSipBy 1 2 .monitorKill)
+  let (_, rCatStats) := cSt6.step (.queryMonitorStats 1)
+  check "SIP 1 ([.lookup] only) can lookupEntryBy but is refused load, kill, and monitorView"
+    ((match rCatLk with | .entryFound 1 _ => true | _ => false) &&
+     rCatAdm == .rejected "missing load capability" && cSt6a == cSt6 &&
+     rCatKill == .rejected "missing kill capability" && cSt6b == cSt6 && cSt6b.isLiveSip 2 &&
+     rCatStats == .rejected "missing monitorView capability")
+
+  -- Confined leaf SIP 2 (`caps = []`) is unconditionally refused on ALL 7 control-plane requests
+  -- with zero Monitor state change.
+  let (cStL1, rL1) := cSt6.step (.lookupEntryBy 2 capAppAddr)
+  let (cStL2, rL2) := cSt6.step (.admitCodeBy 2 capMod)
+  let (cStL3, rL3) := cSt6.step (.spawnEntry (some 2) 0 capAppAddr [] 1000 0xFFFF880000400000 4096)
+  let (cStL4, rL4) := cSt6.step
+    (.spawnEntryWithCaps (some 2) 0 capAppAddr [] [.lookup] 1000 0xFFFF880000400000 4096)
+  let (cStL5, rL5) := cSt6.step (.killSipBy 2 0 .monitorKill)
+  let (cStL6, rL6) := cSt6.step (.killAccountBy 2 0 .monitorKill)
+  let (cStL7, rL7) := cSt6.step (.queryMonitorStats 2)
+  check "confined SIP 2 (caps=[]) refused on all 7 control-plane ops with zero state change"
+    (rL1 == .rejected "missing lookup capability" && cStL1 == cSt6 &&
+     rL2 == .rejected "missing load capability" && cStL2 == cSt6 &&
+     rL3 == .rejected "missing spawn capability" && cStL3 == cSt6 &&
+     rL4 == .rejected "missing spawn capability" && cStL4 == cSt6 &&
+     rL5 == .rejected "missing kill capability" && cStL5 == cSt6 &&
+     rL6 == .rejected "missing kill capability" && cStL6 == cSt6 &&
+     rL7 == .rejected "missing monitorView capability" && cStL7 == cSt6)
+
+  -- Amplification refusal: spawn SIP 3 with `[.spawn 0, .lookup]`, then SIP 3 attempts to
+  -- delegate `.monitorView` (which SIP 3 does NOT hold!) -> refused with zero state change!
+  let (cSt7, rMidSp) := cSt6.step
+    (.spawnEntryWithCaps (some 0) 0 capAppAddr [] [.spawn 0, .lookup] 1000 0xFFFF880000400000 4096)
+  let (cSt7Amp, rAmp) := cSt7.step
+    (.spawnEntryWithCaps (some 3) 0 capAppAddr [] [.lookup, .monitorView] 1000 0xFFFF880000500000 4096)
+  let (cSt8, rSubOk) := cSt7.step
+    (.spawnEntryWithCaps (some 3) 0 capAppAddr [] [.lookup] 1000 0xFFFF880000500000 4096)
+  check "spawnEntryWithCaps refuses capability amplification while allowing strict subset delegation"
+    (rMidSp == .sipSpawned 3 &&
+     rAmp == .rejected "capability amplification refused" && cSt7Amp == cSt7 &&
+     rSubOk == .sipSpawned 4 && cSt8.sipCaps 4 == [.lookup])
+
+  -- Permanent self-attenuation (`dropCaps`): SIP 0 drops `.monitorView` and `.spawn 0` (mask 20),
+  -- leaving mask 11 (`[.lookup, .load, .kill 0]`), without affecting SIP 1's `[.lookup]`.
+  let (cSt9, rDrop) := cSt8.step (.dropCaps 0 (SipCap.ofMask 0 20))
+  let (_, rPostStats) := cSt9.step (.queryMonitorStats 0)
+  let (_, rPostSpawn) := cSt9.step
+    (.spawnEntryWithCaps (some 0) 0 capAppAddr [] [] 1000 0xFFFF880000600000 4096)
+  let (_, rPostLk) := cSt9.step (.lookupEntryBy 0 capExtraAddr)
+  -- Authorized `killSipBy`: SIP 0 still holds `.kill 0` so it can kill confined SIP 2.
+  let (cSt10, rKillOk) := cSt9.step (.killSipBy 0 2 .monitorKill)
+  check "dropCaps permanently revokes monitorView/spawn (mask 31->11), preserves lookup/kill & peer caps"
+    ((match rDrop with | .capsUpdated rem => SipCap.toMask 0 rem == 11 | _ => false) &&
+     cSt9.sipCaps 1 == [.lookup] &&
+     rPostStats == .rejected "missing monitorView capability" &&
+     rPostSpawn == .rejected "missing spawn capability" &&
+     (match rPostLk with | .entryFound 1 _ => true | _ => false) &&
+     rKillOk == .ok && !cSt10.isLiveSip 2)
 
 def runAll : IO Unit := do
   let mut st := demoInit
@@ -656,6 +807,8 @@ def runAll : IO Unit := do
     (qa1 == .slabAllocated 0 && qa2 == .slabAllocated 1 &&
      qa3 == .rejected "account slab quota exceeded" &&
      qa4 == .slabAllocated 0 && qSt8.accountPrivateSlabCount 0 == 2)
+
+  runCapTests
 
   IO.println "ALL IXOS LIVING-RUNTIME TESTS PASSED!"
 

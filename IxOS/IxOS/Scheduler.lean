@@ -59,6 +59,7 @@ structure SipRecord where
   stackSize     : Nat
   account       : AccountId := 0
   entryAddr     : Digest := Digest.ofNats 0 0 0 0
+  caps          : List SipCap := []
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 /-- Scheduler table tracking all SIP records, the round-robin runnable queue, and worker cores. -/
@@ -95,11 +96,11 @@ def pushRunnable (q : List SipId) (sid : SipId) : List SipId :=
 def removeFromQueue (q : List SipId) (sid : SipId) : List SipId :=
   q.filter fun x => x != sid
 
-/-- Spawn a fresh runnable SIP into `account` running `entryAddr` inside `codeId`,
-and append it to `runQueue`. -/
-def spawnInAccount (sc : SchedState) (codeId : CodeId) (account : AccountId)
-    (entryAddr : Digest) (fuelBudget : Nat) (stackBase : UInt64) (stackSize : Nat) :
-    Option (SipId × SchedState) :=
+/-- Spawn a fresh runnable SIP into `account` running `entryAddr` inside `codeId` with
+explicit Monitor control-plane capabilities `caps`, and append it to `runQueue`. -/
+def spawnInAccountWithCaps (sc : SchedState) (codeId : CodeId) (account : AccountId)
+    (entryAddr : Digest) (caps : List SipCap) (fuelBudget : Nat) (stackBase : UInt64)
+    (stackSize : Nat) : Option (SipId × SchedState) :=
   if fuelBudget == 0 || stackSize == 0 then none
   else
     let sid := sc.nextSipId
@@ -112,16 +113,39 @@ def spawnInAccount (sc : SchedState) (codeId : CodeId) (account : AccountId)
         stackBase := stackBase
         stackSize := stackSize
         account := account
-        entryAddr := entryAddr }
+        entryAddr := entryAddr
+        caps := caps }
     some (sid, { sc with
       sips := entry :: sc.sips
       nextSipId := sid + 1
       runQueue := sc.runQueue ++ [sid] })
 
-/-- Spawn a fresh runnable SIP into the default account (`0`) and append it to `runQueue`. -/
+/-- Spawn a fresh runnable SIP into `account` running `entryAddr` inside `codeId`
+with empty control-plane capabilities (`[]`), and append it to `runQueue`. -/
+def spawnInAccount (sc : SchedState) (codeId : CodeId) (account : AccountId)
+    (entryAddr : Digest) (fuelBudget : Nat) (stackBase : UInt64) (stackSize : Nat) :
+    Option (SipId × SchedState) :=
+  sc.spawnInAccountWithCaps codeId account entryAddr [] fuelBudget stackBase stackSize
+
+/-- Spawn a host-bootstrapped runnable SIP into default account `0` with
+`SipCap.rootAccountCaps 0` and append it to `runQueue`. -/
 def spawn (sc : SchedState) (codeId : CodeId) (fuelBudget : Nat) (stackBase : UInt64)
     (stackSize : Nat) : Option (SipId × SchedState) :=
-  sc.spawnInAccount codeId 0 (Digest.ofNats 0 0 0 0) fuelBudget stackBase stackSize
+  sc.spawnInAccountWithCaps codeId 0 (Digest.ofNats 0 0 0 0) (SipCap.rootAccountCaps 0)
+    fuelBudget stackBase stackSize
+
+/-- Permanently attenuate a live SIP's control-plane capabilities by removing every capability
+in `dropList` from `rec.caps`. Refuses unknown or terminal SIPs. -/
+def dropSipCaps (sc : SchedState) (sid : SipId) (dropList : List SipCap) :
+    Option (List SipCap × SchedState) :=
+  match sc.findSip? sid with
+  | none => none
+  | some rec =>
+    if rec.state.isTerminal then none
+    else
+      let newCaps := rec.caps.filter fun c => !dropList.contains c
+      let sips' := updateSip sc.sips sid fun r => { r with caps := newCaps }
+      some (newCaps, { sc with sips := sips' })
 
 /-- Pop the head of `runQueue` and dispatch it onto idle worker `core`. -/
 def dispatch (sc : SchedState) (core : CoreId) : Option (SipId × SchedState) :=
@@ -197,14 +221,16 @@ def wakeChannelClosed (sc : SchedState) (cid : ChanId) : SchedState :=
   let q' := toWake.foldl pushRunnable sc.runQueue
   { sc with sips := sips', runQueue := q' }
 
-/-- Mark a SIP terminal (`.exited code` or `.killed reason`) and remove it from `runQueue`. -/
+/-- Mark a SIP terminal (`.exited code` or `.killed reason`), clear its control-plane
+capabilities, and remove it from `runQueue`. -/
 def terminateSip (sc : SchedState) (sid : SipId) (finalState : SipState) : Option SchedState :=
   if !finalState.isTerminal then none
   else
     match sc.findSip? sid with
     | none => none
     | some _ =>
-      let sips' := updateSip sc.sips sid fun r => { r with state := finalState, fuelRemaining := 0 }
+      let sips' := updateSip sc.sips sid fun r =>
+        { r with state := finalState, fuelRemaining := 0, caps := [] }
       some { sc with sips := sips', runQueue := removeFromQueue sc.runQueue sid }
 
 /-! ## Scheduler Invariants -/

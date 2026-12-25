@@ -14,6 +14,7 @@ set -euo pipefail
 #   5. `run_lean_multislab_demo.sh`: multi-slab dynamic heap growth & boundary compaction
 #   6. `run_lean_preempt_demo.sh`: weighted compiler fuel-safepoint preemption on 1 & 4 cores
 #   7. `run_ixos_shell_demo.sh`: 100% pure-Ix Shell + Catalog + FS + 10-stage Streams v2 + `tee` fan-out!
+#   8. `run_cap_steward_demo.sh`: zero-ambient-authority capabilities, confined rogue-cap actor & pure-Ix Steward SIP!
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NATIVE_DAEMON="$ROOT/.lake/build/bin/ixosd-native"
@@ -72,4 +73,8 @@ echo "=== 7. Running run_ixos_shell_demo.sh (100% Pure-Ix Shell + Catalog + Stre
 bash "$ROOT/demos/run_ixos_shell_demo.sh"
 
 echo ""
-echo "ALL 7 SELF-HOSTED NATIVE MONITOR SUITES PASSED ON ixosd-native (100% STATIC ZERO-LIBC, ZERO LEAN RUNTIME)!"
+echo "=== 8. Running run_cap_steward_demo.sh (Zero-Ambient-Authority Capabilities & Pure-Ix Steward SIP) on ixosd-native ==="
+bash "$ROOT/demos/run_cap_steward_demo.sh"
+
+echo ""
+echo "ALL 8 SELF-HOSTED NATIVE MONITOR SUITES PASSED ON ixosd-native (100% STATIC ZERO-LIBC, ZERO LEAN RUNTIME)!"

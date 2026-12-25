@@ -23,6 +23,8 @@
 #define REQ_SPAWN_TYPED    15u
 #define REQ_IPC_RECV_ANY   16u
 #define REQ_OPEN_CHAN_PEER 17u
+#define REQ_DROP_CAPS      18u
+#define REQ_MONITOR_STATS  19u
 #define REQ_CTL_LINE       100u
 #define REQ_SHUTDOWN       255u
 

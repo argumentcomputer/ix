@@ -170,11 +170,16 @@ Instead of Linux's ambient-authority `uid` / `root` (`uid = 0`):
   `Account` scopes (slab quota, fuel weight, subtree teardown via `killAccount`, and
   scrub-on-cross-principal slab reuse).
 - **Zero ambient authority:** Belonging to Alice's `PrincipalId` grants a SIP *zero* automatic
-  file, IPC, or spawn rights. All authority flows strictly through explicit typed capability
-  values (`LookupCap`, `LoadCap`, `SpawnCap`, `KillCap`, `IoCap`, `SendChan`, `RecvChan`)
-  passed at `spawnEntry` and double-checked by the Monitor Core.
-- **No `uid = 0` god user:** Boot-time administrative powers are split across minimal isolated
-  system SIPs (`CodeAdmitCap`, `AccountAdminCap`, per-device `IoCap`).
+  file, IPC, or spawn rights. Every SIP carries an explicit capability set `SipRecord.caps : List SipCap`
+  (`lookup`, `load`, `spawn acc`, `kill acc`, `monitorView`), enforced directly inside
+  `MonitorState.step` (`admitCodeBy`, `lookupEntryBy`, `spawnEntryWithCaps`, `killSipBy`,
+  `killAccountBy`, `dropCaps`, `queryMonitorStats`) with non-amplification on spawn,
+  irreversible self-attenuation (`dropCaps`), and automatic revocation on exit/kill
+  (proved in `IxOS.CapProof`).
+- **No `uid = 0` god user (Steward pattern):** Boot-time administrative powers are split across
+  minimal isolated system SIPs (such as the pure-Ix **Steward SIP** in `IxOS.Steward`), which
+  unprivileged confined SIPs contact over pinned α-invariant typed IPC (`StewardReq` / `StewardResp`)
+  for audited, least-privilege actions instead of ambient privilege escalation.
 
 ### 2.3 User Input, Shell SIP & Primitive Runtime Monad (`IxOS.RtM`)
 
@@ -309,19 +314,21 @@ and raw persistent-memory (`mmap`-of-live-pointers) storage:
 
 | Module / Binary | Contents |
 | --- | --- |
-| `IxOS.Types` | 256-bit `Digest` (`4 × UInt64`), IDs, `PrincipalId` / `Account`, explicit capabilities (`LookupCap`, `LoadCap`, `SpawnCap`, `KillCap`, `IoCap`), multi-entrypoint `EntryKind` / `ParamSpec` / `EntrySpec` / `SpawnArg`, 71-class size table, `CodeModule`, `Payload` |
+| `IxOS.Types` | 256-bit `Digest` (`4 × UInt64`), IDs, `PrincipalId` / `Account`, explicit per-SIP capabilities (`SipCap`, `SipCap.rootAccountCaps`, `SipCap.ofMask`/`toMask`, `MonitorStats`, typed capability tokens), multi-entrypoint `EntryKind` / `ParamSpec` / `EntrySpec` / `SpawnArg`, 71-class size table, `CodeModule`, `Payload` |
 | `IxOS.Format` | Multi-entrypoint `.ixsip` binary codec (`encodeImage`/`decodeImage`), structural validator (`validateImage` with pure-module stub restriction), load-time `call rel32` patcher (`patchImageText`), tagged `AdmissionProof`, and `AdmissionCache` (`admitImage`) |
 | `IxOS.HeapAbi` | Verified `IxCC` cross-SIP heap boundary ABI (`objectsStartOffset = 640`, `immortalRc = 0x80000000`, `sealImmortalHeader_*` proofs, fail-closed `validateSlabGraph` / `sealSlabGraph` ensuring slab-containment and zero-write `PF_R` frozen sharing) |
 | `IxOS.Fs` | Reusable pure-Ix capability filesystem client library (`FsReq`/`FsResp` pinned to real α-invariant 256-bit Ixon v5 hashes `fsReqTypeHash`/`fsRespTypeHash`, explicit `DirCap` handle, `TextStats` with proved chunk-boundary invariance `updateList_append` and lossless bit-packing `unpack_pack`, multi-chunk `splitChunks`/`repeatBytes`, and reusable `runFsActor` driver supporting single-RPC, atomic/multi-chunk `writeAll`, multi-chunk `PF_R` streaming `readStatsAll`, and zero-copy `callPure`) |
-| `IxOS.Abi` | Shared cross-SIP pure-Ix wire types & pinned real α-invariant 256-bit Ixon v5 hashes: immediate-safe `Hash256` (`8 × 32-bit` lanes, zero big-Nat in `IxCC`), `StreamConfig` (`file \| pattern \| pair`), `DynSpawnArg`, and native `CatalogReq`/`CatalogResp`/`CatalogEntry` |
+| `IxOS.Abi` | Shared cross-SIP pure-Ix wire types & pinned real α-invariant 256-bit Ixon v5 hashes: immediate-safe `Hash256` (`8 × 32-bit` lanes, zero big-Nat in `IxCC`), `StreamConfig` (`file \| pattern \| pair`), `DynSpawnArg`, native `CatalogReq`/`CatalogResp`/`CatalogEntry`, and capability masks + `StewardReq`/`StewardResp` |
+| `IxOS.Steward` | 100% pure-Ix zero-ambient-authority **Steward SIP** (`runStewardActor`), confined client (`runStewardClientActor`), and adversarial rogue-capability actor (`runRogueCapActor`) compiled via `ixcc --ixos --replay-only` with zero C and zero `NatLib` |
 | `IxOS.Stream` | Monitor-typed zero-copy streams & concurrent multi-core pipelines (`StreamMsg` pinned to real α-invariant 256-bit Ixon v5 hash `streamMsgTypeHash`, `StreamIn`/`StreamOut`, tail-recursive O(1)-stack `asciiUpperBytes` and streaming line-grep `grepStepChunk`/`grepAll` with proved `u64Lt_eq_decide`, `u8Eq_eq_decide`, `asciiUpperByte_idem`, `asciiUpperList_{eq_map,length,append,idem}`, `listHasPrefix_iff`, `listContains_iff`, `grepStepChunk_append`, `grepAll_append`, and reusable pure-Ix drivers `runStreamMap`, zero-copy `PF_R` `runStreamPass`, `runStreamStatsSink`, `runFsSource`/`runFsSourceDyn`, `runFsSink`/`runFsSinkDyn`, `runStreamGrepDyn`, and zero-copy `PF_R` 1→2 fan-out `runStreamTee`) |
 | `IxOS.Shell` | 100% pure-Ix capability-native Shell (`runShellActor`) and Catalog/Store (`runCatalogActor`) actors compiled natively via `ixcc --ixos` with zero C: supports interactive & scripted sessions, `caps`/`where`/`lock`, FS verbs, zero-copy `PF_R` `analyze`, streamed > 64 KiB Store loading (`readStoreChunk` + `loadCodeChunks` up to 2 MiB), `run [--ro\|--rw\|--mock]`, and concurrent `pipe` pipelines including dynamic `PF_R` `StreamConfig` stages and zero-copy `tee` fan-out |
 | `IxOS.RtM` | Primitive kernel-pure runtime-interaction monad (`RtOp`, `RtRes`, `RtM`, `Monad`, `LawfulMonad`, productive `loop`, static `UsesOnly` confinement + `head_usesOnly`), plus universe-0 `IxCC`-compilable `RtStepMachine` / `RtPureStep` (`simulates_next`, `toStepMachine_eq_next`) and packed numeric `StepReq` ABI (`decode_encode`, `encode_lt`) |
 | `IxOS.Memory` | Unified OS slab pool (`allocPrivateSlab`, `setSlabUsedCells`, `releasePrivateSlab`, `transferPrivateSlab`, `freezeSlabToArena`, `addArenaRef`, `releaseArenaRef`, `moveArenaRef`, `detachForChannel`, `attachFromChannel`, `reclaimChannel`, `reclaimSip`) |
 | `IxOS.Ipc` | Content-addressed typed channels (`Channel`, `ChannelTable`, `openChannel`, `enqueue`, `dequeue`, `transferSender`, `transferReceiver`, `closeChannel`, `closeSipChannels`, `halfCloseSipChannels`) |
 | `IxOS.Scheduler` | Cooperative M:N round-robin fuel scheduler (`SipState`, `SipRecord` with `account`/`entryAddr`, `spawnInAccount`, `CoreExclusive`) |
-| `IxOS.Monitor` | Complete pure-Lean monitor state machine `MonitorState.step` (including Function Registry `lookupEntry`, typed `spawnEntry` with channel endpoint delegation, clean-exit half-close `exitAndReclaim`, `createAccount`, `killAccount`, `grantFsMount`, `openChanToPeer`, `recvAny`) + `MonitorState.WellFormed` |
-| `IxOS.Proof` | Machine-checked monitor theorems (standard Lean axioms only): `step_preserves_wellFormed`, `steps_preserves_wellFormed`, `step_conserves_slabs`, `transferSender_wellTyped`, `transferReceiver_wellTyped`, `halfCloseSipChannels_wellTyped`, `sendOwned_transfers_exclusive_write`, `sendFrozen_preserves_readonly`, `ipc_type_soundness`, `cross_sip_slab_reuse`, `account_slab_quota_enforced`, `grantFsMount_unique`, `fsMount_revoked_on_exit`, `fsMount_revoked_on_kill`, `killSip_reclaims_all`, `unadmitted_code_refused`, `spawnEntry_unloaded_rejected`, `init_mkUniform_wellFormed` |
+| `IxOS.Monitor` | Complete pure-Ix monitor state machine `MonitorState.step` (including capability-enforced `admitCodeBy`, `lookupEntryBy`, `spawnEntryWithCaps`, `killSipBy`, `killAccountBy`, `dropCaps`, `queryMonitorStats`, Function Registry `lookupEntry`, typed `spawnEntry` with channel endpoint delegation, clean-exit half-close `exitAndReclaim`, `createAccount`, `killAccount`, `grantFsMount`, `openChanToPeer`, `recvAny`) + `MonitorState.WellFormed` |
+| `IxOS.Proof` | Machine-checked monitor theorems (standard axioms only): `step_preserves_wellFormed`, `steps_preserves_wellFormed`, `step_conserves_slabs`, `transferSender_wellTyped`, `transferReceiver_wellTyped`, `halfCloseSipChannels_wellTyped`, `sendOwned_transfers_exclusive_write`, `sendFrozen_preserves_readonly`, `ipc_type_soundness`, `cross_sip_slab_reuse`, `account_slab_quota_enforced`, `grantFsMount_unique`, `fsMount_revoked_on_exit`, `fsMount_revoked_on_kill`, `killSip_reclaims_all`, `unadmitted_code_refused`, `spawnEntry_unloaded_rejected`, `init_mkUniform_wellFormed` |
+| `IxOS.CapProof` | Machine-checked zero-ambient-authority capability & confinement theorems directly on `MonitorState.step` (standard axioms only): `no_cap_lookup_refused`, `no_cap_load_refused`, `no_cap_spawn_refused`, `no_cap_spawnEntry_refused`, `spawn_amplification_refused`, `spawn_non_amplification`, `spawnEntry_child_zero_caps`, `no_cap_kill_refused`, `no_cap_killAccount_refused`, `no_cap_monitorView_refused`, `dropCaps_revokes_and_monotonic`, `confined_sip_zero_control_plane`, `sipCap_toMask_ofMask`, `exitSip_revokes_caps`, `killSip_revokes_caps` |
 | `IxOS.FormatProof` | Machine-checked `.ixsip` loader theorems (standard Lean axioms only): `decodeImage_encodeImage`, `validateImage_pure_no_effect_stubs`, `patchImageText_preserves_length`, `patchImageText_only_writes_disp_slots`, `admitImage_prod_rejects_devUnsigned`, `admitImage_rejects_wrong_vkHash`, `admitImage_cache_hit_skips_verifier`, `admitImage_stark_caches_for_reuse` |
 | `IxOS.RtMBridge` | Direct `RtM` → `MonitorState.step` execution bridge (`stepRtM`) + `stepRtM_preserves_wellFormed_and_slabs` |
 | `IxOS.ElfPack` | Pure-Lean ELF64 `ET_REL` `.o` → `.ixsip` packager (`packElfObject`): canonicalizes `ixos_*` calls to `E8 00 00 00 00` + sorted `StubReloc`s, resolves internal `.text`/`.rodata` PC32 relocs with page-aligned `.rodata`, rejects forbidden symbols, validates via `validateImage` |
@@ -419,11 +426,20 @@ nix develop --command bash IxOS/demos/run_linux_fs_demo.sh
 #     `trampoline.S` (`%fs:16` direct TCB TLS)
 #   - asserts `ixosd-native` has zero `INTERP`/`DYNAMIC` segments (`ldd`: `not a dynamic executable`
 #     — ZERO `libc.so.6`, `libpthread`, `ld.so`, `libleanshared`, `mimalloc`, or `libgmp`) and runs
-#     all 6 live E2E demo suites (`run_demos`, `run_linux_fs_demo`, `run_lean_actors_demo`,
-#     `run_lean_multislab_demo`, `run_lean_preempt_demo`, and the 100% pure-Ix Shell + Catalog +
-#     FS + 10-stage Streams v2 + `tee` fan-out demo) directly on `ixosd-native` with 64/64 slabs free!
+#     all 7 live E2E demo suites (`run_demos`, `run_linux_fs_demo`, `run_lean_actors_demo`,
+#     `run_lean_multislab_demo`, `run_lean_preempt_demo`, `run_ixos_shell_demo`, and the
+#     zero-ambient-authority `run_cap_steward_demo`) directly on `ixosd-native` with 64/64 slabs free!
 nix develop --command bash IxOS/scripts/build_native_ixosd.sh
 nix develop --command bash IxOS/demos/run_native_monitor_demo.sh
+
+# Run the Zero-Ambient-Authority Capabilities & 100% Pure-Ix Steward SIP demo:
+#   - compiles `IxStewardApps.lean` (`IxOS.Steward`: Steward service, confined client, and
+#     adversarial `ixRogueCap` actor, ZERO C!) via `ix` -> `ixcc --ixos --replay-only` -> `.ixsip`
+#   - verifies client self-attenuation (`dropCaps 31 -> 0`) blocks direct `queryMonitorStats`,
+#     delegated Steward telemetry & refusal of capability amplification (`requestedMask = 31`),
+#     `5/5` confined rogue-cap attack blocks (`actor-log tag=901 v0=5 v1=0`), selective permanent
+#     Steward cap shedding (`31 -> 11`), clean shutdown (`tag=900 v0=1 v1=5`), and 64/64 slabs free
+nix develop --command bash IxOS/demos/run_cap_steward_demo.sh
 
 # Run the 100% Pure-Ix Capability Shell + Linux FS + Typed Zero-Copy Streams + `tee` Fan-Out demo:
 #   - compiles `IxShellApps.lean` (`IxOS.Shell`: 100% pure-Ix Shell & Catalog/Store SIPs, ZERO C!),
