@@ -131,6 +131,14 @@ def lo128Of512 (v : Vec512) : Vec128 := v.extractLsb' 0 128
 def zeroUpper128 (v : Vec512) : Vec512 :=
   ofHalves256 (zeroUpper (lo256 v)) 0
 
+/-- Extract 128-bit lane `i ∈ {0..3}` (`bits [128*i .. 128*i + 127]`). -/
+def lane128_512 (v : Vec512) (i : Fin 4) : Vec128 :=
+  v.extractLsb' (128 * i.val) 128
+
+/-- Assemble a `Vec512` from 4×128-bit lanes `f 0` (LSB) through `f 3` (MSB). -/
+def ofLanes128_512 (f : Fin 4 → Vec128) : Vec512 :=
+  concatLanes 128 4 f
+
 /-- Extract 64-bit lane `i ∈ {0..7}` (`bits [64*i .. 64*i + 63]`). -/
 def lane64_512 (v : Vec512) (i : Fin 8) : UInt64 :=
   UInt64.ofBitVec (v.extractLsb' (64 * i.val) 64)
@@ -216,6 +224,13 @@ theorem hi256_zeroUpper128 (v : Vec512) : hi256 (zeroUpper128 v) = 0 :=
 theorem hi128_lo256_zeroUpper128 (v : Vec512) : hi128 (lo256 (zeroUpper128 v)) = 0 := by
   rw [zeroUpper128, lo256_ofHalves256, hi128_zeroUpper]
 
+theorem lane128_512_ofLanes128_512 (f : Fin 4 → Vec128) (k : Fin 4) :
+    lane128_512 (ofLanes128_512 f) k = f k := by
+  simpa [lane128_512, ofLanes128_512] using extractLsb'_concatLanes 128 4 f k
+
+theorem lo128Of512_eq_lane128_0 (v : Vec512) :
+    lo128Of512 v = lane128_512 v 0 := rfl
+
 theorem lane64_512_ofLanes64_512 (f : Fin 8 → UInt64) (k : Fin 8) :
     lane64_512 (ofLanes64_512 f) k = f k := by
   apply UInt64.toBitVec_inj.mp
@@ -235,6 +250,17 @@ theorem lane8_512_ofLanes8_512 (f : Fin 64 → UInt8) (k : Fin 64) :
     lane8_512 (ofLanes8_512 f) k = f k := by
   apply UInt8.toBitVec_inj.mp
   simpa [lane8_512, ofLanes8_512] using extractLsb'_concatLanes 8 64 (fun i => (f i).toBitVec) k
+
+theorem ofLanes8_512_lane8_512 (v : Vec512) :
+    ofLanes8_512 (lane8_512 v) = v := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro j hj
+  have hk : j / 8 < 64 := by omega
+  have hb : j % 8 < 8 := Nat.mod_lt _ (by omega)
+  have hl := congrArg (fun x : UInt8 => x.toBitVec.getLsbD (j % 8))
+    (lane8_512_ofLanes8_512 (lane8_512 v) ⟨j / 8, hk⟩)
+  have heq : 8 * (j / 8) + j % 8 = j := by omega
+  simpa [lane8_512, BitVec.getLsbD_extractLsb', hb, heq] using hl
 
 /-! ## Core 512-bit AVX-512 Integer SIMD Instruction Syntax (`Avx512Instr`) -/
 
@@ -295,6 +321,19 @@ inductive Avx512Instr where
   | vpbroadcastbRR (dst src : Zmm)
   /-- `vpbroadcastb dst, byte ptr [addr]` (`EVEX.512.66.0F38.W0 78 /r`, `disp8*1`). -/
   | vpbroadcastbMem (dst : Zmm) (addr : MemAddr)
+  /-- `vaesenc dst, src1, src2` (4×128-bit AES encryption round; `EVEX.512.66.0F38.W0 DC /r`).
+  `src1` (`vvvv`) is the AES state and `src2` (`rm`) is the round key. -/
+  | vaesenc (dst src1 src2 : Zmm)
+  /-- `vpclmulqdq dst, src1, src2, imm8` (4×128-bit carry-less multiply;
+  `EVEX.512.66.0F3A.W0 44 /r ib`). Bit 0 of `imm8` selects the qword from `src1` (`vvvv`);
+  bit 4 (`0x10`) selects the qword from `src2` (`rm`). -/
+  | vpclmulqdq (dst src1 src2 : Zmm) (imm : UInt8)
+  /-- `vpmullq dst, src1, src2` (8×64-bit wrapping low multiply; `EVEX.512.66.0F38.W1 40 /r`). -/
+  | vpmullq (dst src1 src2 : Zmm)
+  /-- `vpermb dst, idx, src` (64×8-bit cross-lane byte permute; `EVEX.512.66.0F38.W0 8D /r`).
+  Per Intel SDM `VPERMB zmm1, zmm2, zmm3`: `dst[byte i] := src[idx[byte i] & 0x3F]`
+  where `idx = zmm2` (`vvvv`) and `src = zmm3` (`rm`). -/
+  | vpermb (dst idx src : Zmm)
   /-- `vzeroupper` (zero bits `[128..511]` of vector registers; `VEX.128.0F.WIG 77`). -/
   | vzeroupper
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited

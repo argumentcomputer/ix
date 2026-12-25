@@ -9,8 +9,8 @@ import IxMP.Prover.Proof.Hvzk
 
 Wires concrete pure-Lean `IxMP.Crypto.Blake2b512` and `IxMP.Crypto.ZkSaltCsprng`
 into `IxMP.Prover.V7Zk` (`Hash64`), exercises real `F9 02 [0x00, 0x06]` proofs
-for both certified 128-bit presets (`logBlowup = 3, numQueries = 185` and
-`logBlowup = 4, numQueries = 136`), tests negative fail-closed rejections, and
+for both certified 128-bit presets (`logBlowup = 3, numQueries = 187` and
+`logBlowup = 4, numQueries = 142`, up to `maxBatchShards = 4096`), tests negative fail-closed rejections, and
 fences axioms for key theorems across all four `W3-B` modules.
 -/
 

@@ -297,8 +297,8 @@ private theorem isCertified128_bounds (p : V7ZkParams) (hp : p.isCertified128 = 
     p.logDegree + p.logBlowup ≤ 32 ∧
     1 ≤ p.logFoldArity ∧
     p.logFoldArity ≤ 8 ∧
-    ((p.logBlowup = 3 ∧ 185 ≤ p.numQueries) ∨
-     (p.logBlowup = 4 ∧ 136 ≤ p.numQueries)) := by
+    ((p.logBlowup = 3 ∧ 187 ≤ p.numQueries) ∨
+     (p.logBlowup = 4 ∧ 142 ≤ p.numQueries)) := by
   unfold V7ZkParams.isCertified128 at hp
   simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at hp
   exact ⟨hp.1.1.1.1, hp.1.1.1.2, hp.1.1.2, hp.1.2, hp.2⟩
@@ -924,9 +924,9 @@ theorem decodeF902_rejects_uncertified_params (p : V7ZkProof)
   rw [h]
   simp [Nat.mod_eq_of_lt hlb, Nat.mod_eq_of_lt hnq, Nat.mod_eq_of_lt hld, Nat.mod_eq_of_lt hfa, hunc]
 
-/-- Rejects `logBlowup = 3` with fewer than `185` queries. -/
+/-- Rejects `logBlowup = 3` with fewer than `187` queries. -/
 theorem decodeF902_rejects_lb3_few_queries (p : V7ZkProof)
-    (hlb : p.params.logBlowup = 3) (hnq : p.params.numQueries < 185) :
+    (hlb : p.params.logBlowup = 3) (hnq : p.params.numQueries < 187) :
     decodeF902? (encodeF902 p) = none := by
   apply decodeF902_encode_readParams_none
   rw [encodeF902_eq]
@@ -941,12 +941,12 @@ theorem decodeF902_rejects_lb3_few_queries (p : V7ZkProof)
   have hnqMod : p.params.numQueries % 4294967296 = p.params.numQueries := Nat.mod_eq_of_lt (by omega)
   simp only [hlb, hnqMod, V7ZkParams.isCertified128, show 3 % 4294967296 = 3 by omega,
     beq_self_eq_true, Bool.true_and]
-  have hnot185 : ¬ (185 ≤ p.params.numQueries) := by omega
-  simp [hnot185]
+  have hnot187 : ¬ (187 ≤ p.params.numQueries) := by omega
+  simp [hnot187]
 
-/-- Rejects `logBlowup = 4` with fewer than `136` queries. -/
+/-- Rejects `logBlowup = 4` with fewer than `142` queries. -/
 theorem decodeF902_rejects_lb4_few_queries (p : V7ZkProof)
-    (hlb : p.params.logBlowup = 4) (hnq : p.params.numQueries < 136) :
+    (hlb : p.params.logBlowup = 4) (hnq : p.params.numQueries < 142) :
     decodeF902? (encodeF902 p) = none := by
   apply decodeF902_encode_readParams_none
   rw [encodeF902_eq]
@@ -961,8 +961,8 @@ theorem decodeF902_rejects_lb4_few_queries (p : V7ZkProof)
   have hnqMod : p.params.numQueries % 4294967296 = p.params.numQueries := Nat.mod_eq_of_lt (by omega)
   simp only [hlb, hnqMod, V7ZkParams.isCertified128, show 4 % 4294967296 = 4 by omega,
     beq_self_eq_true, Bool.true_and]
-  have hnot136 : ¬ (136 ≤ p.params.numQueries) := by omega
-  simp [hnot136]
+  have hnot142 : ¬ (142 ≤ p.params.numQueries) := by omega
+  simp [hnot142]
 
 /-! ## Merkle Tree Completeness -/
 
@@ -3070,7 +3070,7 @@ theorem v7ZkVerify_v7ZkProve (H : Hash64) (params : V7ZkParams)
 /-! ## Certified Parameter Soundness -/
 
 /-- Any wire proof accepted by `v7ZkVerify` carries header `F9 02 [0x00, 0x06]`,
-`fixedOuterShape = true`, and certified 128-bit parameters (`(3, >=185)` or `(4, >=136)`). -/
+`fixedOuterShape = true`, and certified 128-bit parameters (`(3, >=187)` or `(4, >=142)`). -/
 theorem v7ZkVerify_implies_certified_params
     (H : Hash64) (pubInput wire : ByteArray)
     (h : v7ZkVerify H pubInput wire = true) :
@@ -3078,8 +3078,8 @@ theorem v7ZkVerify_implies_certified_params
       wire.extract 0 4 = f902Header ∧
       p.fixedOuterShape = true ∧
       p.isCertified128 = true ∧
-      ((p.logBlowup = 3 ∧ 185 ≤ p.numQueries) ∨
-       (p.logBlowup = 4 ∧ 136 ≤ p.numQueries)) ∧
+      ((p.logBlowup = 3 ∧ 187 ≤ p.numQueries) ∨
+       (p.logBlowup = 4 ∧ 142 ≤ p.numQueries)) ∧
       ∃ proof : V7ZkProof, decodeF902? wire = some proof ∧ proof.params = p := by
   unfold v7ZkVerify at h
   cases hd : decodeF902? wire with

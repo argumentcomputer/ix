@@ -240,9 +240,10 @@ def mulT4WFuel (t2 t3 t4 : Nat) :
       let w := mulT4WFuel t2 t3 t4 fuel w (r + 2 * p) (s + 4 * K) (s + 5 * K) K K subS
       let w := mulT4WFuel t2 t3 t4 fuel w (r + 3 * p) (s + 6 * K) (s + 7 * K) K K subS
       let w := mulT4WFuel t2 t3 t4 fuel w (r + 4 * p) (s + 8 * K) (s + 9 * K) K K subS
-      -- Read saved sign words and interpolate + combine
-      let same1 := getFlagW w fA1 == getFlagW w fB1
-      let same2 := getFlagW w fA2 == getFlagW w fB2
+      -- Read saved sign words (via `toNat` to avoid `instLinearOrderPackageUInt64` dead `let`s
+      -- under kernel grounding) and interpolate + combine
+      let same1 := (getFlagW w fA1).toNat == (getFlagW w fB1).toNat
+      let same2 := (getFlagW w fA2).toNat == (getFlagW w fB2).toNat
       let w := toom4Interp w d k (n - 3 * k + (m - 3 * k)) r s (s + p + 1) same1 same2
       toom4Combine w d n m k r
     else mulTWFuel t2 t3 fuel w d a b n m s

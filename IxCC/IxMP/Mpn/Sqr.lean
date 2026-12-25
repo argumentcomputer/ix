@@ -82,11 +82,14 @@ def addDiagWLoop (w : Array UInt64) (d a e : Nat) (c : UInt64) : Array UInt64 :=
   else w
 termination_by e - a
 
-/-- Proof-indexed fast loop of `addDiagW` with hoisted bounds (`d + 2 * n ≤ w.size`,
-`a + n ≤ w.size`) and single invariant loop index `i`. -/
-def addDiagWFast (w : Array UInt64) (d a n : Nat)
-    (hd : d + 2 * n ≤ w.size) (ha : a + n ≤ w.size) (i : Nat) (c : UInt64) : Array UInt64 :=
-  if hi : i < n then
+/-- Proof-indexed fast loop of `addDiagW` with hoisted bounds (`d + 2 * (i + rem) ≤ w.size`,
+`a + (i + rem) ≤ w.size`), structurally recursive on `rem` so it avoids `WellFounded.fix`
+`PProd`/`PSigma` universe-polymorphic packing under kernel grounding. -/
+def addDiagWFast (w : Array UInt64) (d a n : Nat) (i rem : Nat) (c : UInt64)
+    (hrem : i + rem = n) (hd : d + 2 * n ≤ w.size) (ha : a + n ≤ w.size) : Array UInt64 :=
+  match rem with
+  | 0 => w
+  | rem' + 1 =>
     let t0 := w[d + 2 * i]'(by omega)
     let t1 := w[d + 2 * i + 1]'(by omega)
     let x := w[a + i]'(by omega)
@@ -98,10 +101,9 @@ def addDiagWFast (w : Array UInt64) (d a n : Nat)
     let k1 := IxMP.Word.addCarryOut t1 hiW k0
     addDiagWFast ((w.set (d + 2 * i) r0 (by omega)).set (d + 2 * i + 1) r1
         (by rw [Array.size_set]; omega))
-      d a n (by rw [Array.size_set, Array.size_set]; exact hd)
-      (by rw [Array.size_set, Array.size_set]; exact ha) (i + 1) k1
-  else w
-termination_by n - i
+      d a n (i + 1) rem' k1 (by omega)
+      (by rw [Array.size_set, Array.size_set]; exact hd)
+      (by rw [Array.size_set, Array.size_set]; exact ha)
 
 /-- **`addDiagW w d a e c`**: `w[d, 2n) += Σᵢ w[a + i]² · B^{2i} + c` modulo `B^{2n}` (`n = e - a`);
 the carry out of the window is dropped (in a squaring it is zero), and nothing outside the window is
@@ -109,7 +111,7 @@ written. Dispatches to proof-indexed `addDiagWFast` when window bounds hold. -/
 def addDiagW (w : Array UInt64) (d a e : Nat) (c : UInt64) : Array UInt64 :=
   let n := e - a
   if hd : d + 2 * n ≤ w.size then
-    if ha : a + n ≤ w.size then addDiagWFast w d a n hd ha 0 c
+    if ha : a + n ≤ w.size then addDiagWFast w d a n 0 n c (Nat.zero_add n) hd ha
     else addDiagWLoop w d a e c
   else addDiagWLoop w d a e c
 

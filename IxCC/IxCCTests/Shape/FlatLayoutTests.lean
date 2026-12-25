@@ -26,7 +26,7 @@ open IxCC.Src (Width)
 
 /-! ## 1. Axiom Fences -/
 
-/-- info: 'IxCC.Shape.validateFlatLayout_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Shape.validateFlatLayout_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms IxCC.Shape.validateFlatLayout_sound
 
@@ -40,7 +40,7 @@ info: 'IxCC.Shape.flattenLeaves_disjoint_aligned_inBounds' depends on axioms: [p
 #guard_msgs in
 #print axioms IxCC.Shape.flatCapOfClass_spec
 
-/-- info: 'IxCC.Shape.flatCellWords_le_classWords' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Shape.flatCellWords_le_classWords' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms IxCC.Shape.flatCellWords_le_classWords
 

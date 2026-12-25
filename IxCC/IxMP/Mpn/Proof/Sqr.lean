@@ -285,26 +285,22 @@ theorem sqrRows2W_spec : ∀ (k : Nat) (w : Array UInt64) (d a e : Nat), e = a +
 /-! ## The diagonal -/
 
 theorem addDiagWFast_eq_loop (d a e : Nat) :
-    ∀ (k : Nat) (w : Array UInt64) (i : Nat) (c : UInt64)
-      (hd : d + 2 * (e - a) ≤ w.size) (ha : a + (e - a) ≤ w.size),
-      (e - a) - i = k → i ≤ e - a →
-      addDiagWFast w d a (e - a) hd ha i c = addDiagWLoop w (d + 2 * i) (a + i) e c
-  | 0, w, i, c, hd, ha, hk, hi => by
-    have hni : ¬ i < e - a := by omega
+    ∀ (rem : Nat) (w : Array UInt64) (i : Nat) (c : UInt64)
+      (hrem : i + rem = e - a) (hd : d + 2 * (e - a) ≤ w.size) (ha : a + (e - a) ≤ w.size),
+      addDiagWFast w d a (e - a) i rem c hrem hd ha = addDiagWLoop w (d + 2 * i) (a + i) e c
+  | 0, w, i, c, hrem, _, _ => by
     have hna : ¬ a + i < e := by omega
-    rw [addDiagWFast, dite_eq_right hni, addDiagWLoop, ite_eq_right hna]
-  | k + 1, w, i, c, hd, ha, hk, hi => by
-    have hin : i < e - a := by omega
+    rw [addDiagWFast, addDiagWLoop, ite_eq_right hna]
+  | rem' + 1, w, i, c, hrem, hd, ha => by
     have hae : a + i < e := by omega
     have hdi1 : d + 2 * i + 1 < w.size := by omega
     have hai : a + i < w.size := by omega
-    rw [addDiagWFast, dite_eq_left hin, addDiagWLoop, ite_eq_left hae, dite_eq_left hdi1,
-      dite_eq_left hai]
+    rw [addDiagWFast, addDiagWLoop, ite_eq_left hae, dite_eq_left hdi1, dite_eq_left hai]
     dsimp only
     rw [show d + 2 * i + 2 = d + 2 * (i + 1) by omega, show a + i + 1 = a + (i + 1) by omega]
-    exact addDiagWFast_eq_loop d a e k _ (i + 1) _
+    exact addDiagWFast_eq_loop d a e rem' _ (i + 1) _ (by omega)
       (by rw [Array.size_set, Array.size_set]; exact hd)
-      (by rw [Array.size_set, Array.size_set]; exact ha) (by omega) hin
+      (by rw [Array.size_set, Array.size_set]; exact ha)
 
 theorem addDiagW_eq_loop (w : Array UInt64) (d a e : Nat) (c : UInt64) :
     addDiagW w d a e c = addDiagWLoop w d a e c := by
@@ -312,7 +308,7 @@ theorem addDiagW_eq_loop (w : Array UInt64) (d a e : Nat) (c : UInt64) :
   dsimp only
   split
   · split
-    · exact addDiagWFast_eq_loop d a e (e - a) w 0 c ‹_› ‹_› (Nat.sub_zero _) (Nat.zero_le _)
+    · exact addDiagWFast_eq_loop d a e (e - a) w 0 c (Nat.zero_add _) ‹_› ‹_›
     · rfl
   · rfl
 

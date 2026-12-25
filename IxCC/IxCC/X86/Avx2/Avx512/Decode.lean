@@ -214,6 +214,23 @@ def decode : Decode.Parser Avx512Instr := fun bytes =>
               let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
               pure (.vpbroadcastbRR dst rm)
             else Decode.fail
+        | 2, 1, false, 0xDC =>
+            let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+            let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
+            pure (.vaesenc dst s1 rm)
+        | 3, 1, false, 0x44 =>
+            let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+            let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
+            let imm ← Decode.byte
+            pure (.vpclmulqdq dst s1 rm imm)
+        | 2, 1, true, 0x40 =>
+            let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+            let s1 ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
+            pure (.vpmullq dst s1 rm)
+        | 2, 1, false, 0x8D =>
+            let dst ← Decode.lift (Zmm.ofBits e.rp e.r regLow)
+            let idx ← Decode.lift (Zmm.ofVvvv e.vp e.vvvv)
+            pure (.vpermb dst idx rm)
         | _, _, _, _ => Decode.fail
       else
         if e.vp || e.vvvv != 0 then Decode.fail

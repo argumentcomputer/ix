@@ -209,11 +209,7 @@ def knownOrphanedLeanFiles : List String := [
   "IxCC/Recheck/Proof/ClockedFront.lean",
   "IxCC/Recheck/Proof/ClockedFrontBounds.lean",
   "IxCC/Recheck/Proof/FrontSound.lean",
-  "IxCC/Recheck/Proof/GuessBridge.lean",
-  "IxCC/X86/Avx2/Avx512/Decode.lean",
-  "IxCC/X86/Avx2/Avx512/Encode.lean",
-  "IxCC/X86/Avx2/Avx512/Proof.lean",
-  "IxCC/X86/Avx2/LowerVec.lean"
+  "IxCC/Recheck/Proof/GuessBridge.lean"
 ]
 
 /-- Check that no unexpected orphaned (unimported) `.lean` file sits under `IxCC/` or

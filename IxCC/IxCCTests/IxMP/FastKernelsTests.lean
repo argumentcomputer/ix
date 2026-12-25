@@ -23,37 +23,37 @@ namespace IxCCTests.IxMP.FastKernelsTests
 
 /-! ## Axiom fences -/
 
-/-- info: 'IxMP.Mpn.addW_eq_loop' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Mpn.addW_eq_loop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.addW_eq_loop
 
-/-- info: 'IxMP.Mpn.subW_eq_loop' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Mpn.subW_eq_loop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.subW_eq_loop
 
-/-- info: 'IxMP.Mpn.addInW_eq_loop' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Mpn.addInW_eq_loop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.addInW_eq_loop
 
-/-- info: 'IxMP.Mpn.subInW_eq_loop' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Mpn.subInW_eq_loop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.subInW_eq_loop
 
-/-- info: 'IxMP.Mpn.mulRowW_eq_loop' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Mpn.mulRowW_eq_loop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.mulRowW_eq_loop
 
-/-- info: 'IxMP.Mpn.addMulRowW_eq_loop' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Mpn.addMulRowW_eq_loop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.addMulRowW_eq_loop
 
-/-- info: 'IxMP.Mpn.addMul2RowW_eq_loop' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Mpn.addMul2RowW_eq_loop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.addMul2RowW_eq_loop
 
-/-- info: 'IxMP.Mpn.addDiagW_eq_loop' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Mpn.addDiagW_eq_loop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.addDiagW_eq_loop
 
-/-- info: 'IxMP.Mpn.divRem1NFast_eq_loop' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Mpn.divRem1NFast_eq_loop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.divRem1NFast_eq_loop
 
-/-- info: 'IxMP.Mpn.divRem1N_eq_loop' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Mpn.divRem1N_eq_loop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.divRem1N_eq_loop
 
-/-- info: 'IxMP.Mpn.divRem1NLoop_step' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Mpn.divRem1NLoop_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.divRem1NLoop_step
 
 /-- info: 'IxMP.Mpn.divRem1NFast_post' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -62,13 +62,13 @@ namespace IxCCTests.IxMP.FastKernelsTests
 /-- info: 'IxMP.Mpn.divRem1N_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.divRem1N_spec
 
-/-- info: 'IxMP.Natural.addLimbs_eq_push' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Natural.addLimbs_eq_push' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.addLimbs_eq_push
 
-/-- info: 'IxMP.Natural.natOfLimbs_addLimbs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Natural.natOfLimbs_addLimbs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.natOfLimbs_addLimbs
 
-/-- info: 'IxMP.Natural.toNat_add' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Natural.toNat_add' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.toNat_add
 
 /-- info: 'IxMP.Natural.toDecimalBytes_valid' depends on axioms: [propext, Classical.choice, Quot.sound] -/

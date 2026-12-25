@@ -246,6 +246,9 @@ import IxCC.Own.Immortal
 import IxCC.Own.WellFormed
 import IxCC.Own.Plain.Check
 import IxCC.Own.Plain.Semantics
+import IxCC.Own.ModeLower
+import IxCC.Own.Plain.ModeElide
+import IxCC.Own.SplitUnique
 import IxCC.Fir.Proof.Unfold
 import IxCC.Sem.Forall2
 import IxCC.Sem.ValModel
@@ -280,6 +283,9 @@ import IxCC.Own.Proof.Heap
 import IxCC.Own.Proof.Immortal
 import IxCC.Own.Proof.Refines
 import IxCC.Own.Proof.Lang
+import IxCC.Own.Proof.ModeLower
+import IxCC.Own.Plain.Proof.ModeElide
+import IxCC.Own.Proof.SplitUnique
 import IxCC.Cfg.Syntax
 import IxCC.Cfg.Semantics
 import IxCC.Cfg.WellFormed
@@ -297,6 +303,7 @@ import IxCC.Rt.Procs.Entry
 import IxCC.Rt.Procs.Nat
 import IxCC.Rt.Lower
 import IxCC.Rt.Readback
+import IxCC.Rt.ByteSlice
 import IxCC.Rt.Rc.Layout
 import IxCC.Rt.Rc.Classes
 import IxCC.Rt.Rc.Gen.Procs
@@ -672,6 +679,9 @@ import IxCC.Cfg.Rc.Raw
 import IxCC.Recheck.Rc.RawReplay
 import IxCC.X86.Compact
 import IxCC.X86.CompactProof
+import IxCC.X86.Avx2.Avx512.Proof
+import IxCC.X86.Avx2.LowerVec
+import IxCC.X86.Avx2.ByteSlice
 import IxCC.X86.Layout.RelaxShort
 import IxCC.X86.Layout.Proof.RelaxShort
 import IxCC.Exe.Plain.Kept
@@ -706,6 +716,8 @@ import IxCC.Exe.Bytes.RcExe
 import IxCC.Shape.Src.ByteCheck
 import IxCC.Shape.Src.ByteCheckT
 import IxCC.Cfg.Rc.Proof.Native.Pipeline
+import IxCC.Lir.Fp
+import IxCC.X86.Fp.Proof
 
 /-! Production API: Ixon v3 ingress, the shared semantic vocabulary, the Src
 front end (ingress, the checked unfolding table, SrcEval, relevance), global and

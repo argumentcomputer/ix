@@ -1,5 +1,6 @@
 import IxCC.X86.Avx2.Avx512.Syntax
 import IxCC.X86.Avx2.Semantics
+import IxCC.X86.Table.Rows
 
 /-!
 # Exact Mathematical Semantics of 512-bit AVX-512 Instructions (`IxCC.X86.Avx2.Avx512.Semantics`)
@@ -107,6 +108,26 @@ def vec512Broadcast32 (a : Vec512) : Vec512 := vec512Broadcast32Word (lane32_512
 def vec512Broadcast8Byte (b : UInt8) : Vec512 := ofLanes8_512 fun _ => b
 def vec512Broadcast8 (a : Vec512) : Vec512 := vec512Broadcast8Byte (lane8_512 a 0)
 
+/-- Four independent 128-bit AES encryption rounds (`VAESENC zmm`), reusing
+`IxCC.X86.Table.aesEnc` so semantics match SSE2/AES-NI bit-for-bit. -/
+def vec512AesEnc (state rk : Vec512) : Vec512 :=
+  ofLanes128_512 fun i => Table.aesEnc (lane128_512 state i) (lane128_512 rk i)
+
+/-- Four independent 128-bit carry-less multiplies (`VPCLMULQDQ zmm`), reusing
+`IxCC.X86.Table.pclmulqdqOp` so semantics match SSE/PCLMULQDQ bit-for-bit. -/
+def vec512Pclmulqdq (a b : Vec512) (imm : UInt8) : Vec512 :=
+  ofLanes128_512 fun i => Table.pclmulqdqOp (lane128_512 a i) (lane128_512 b i) imm.toUInt64
+
+/-- Packed 8×64-bit wrapping low integer multiply (`VPMULLQ zmm`). -/
+def vec512Mul64 (a b : Vec512) : Vec512 :=
+  ofLanes64_512 fun i => lane64_512 a i * lane64_512 b i
+
+/-- Full 64×8-bit cross-lane byte permute (`VPERMB zmm1, zmm2, zmm3`):
+`dst[byte i] := src[idx[byte i] & 0x3F]`. -/
+def vec512PermB (idx src : Vec512) : Vec512 :=
+  ofLanes8_512 fun i =>
+    lane8_512 src ⟨(lane8_512 idx i).toNat % 64, Nat.mod_lt _ (by decide)⟩
+
 /-! ## 512-bit Little-Endian Memory Load / Store over `X86.Memory` -/
 
 def read512? (m : Memory) (addr : Word) : Except MemoryFault Vec512 :=
@@ -210,6 +231,14 @@ def execInstr (i : Avx512Instr) (st : Avx512State) : Except Avx512Fault Avx512St
       let ea := addr.eval st.core
       let b ← (read8U? st.core.memory ea).mapError Avx512Fault.memory
       pure (st.setZmm dst (vec512Broadcast8Byte b))
+  | .vaesenc dst s1 s2 =>
+      .ok (st.setZmm dst (vec512AesEnc (st.readZmm s1) (st.readZmm s2)))
+  | .vpclmulqdq dst s1 s2 imm =>
+      .ok (st.setZmm dst (vec512Pclmulqdq (st.readZmm s1) (st.readZmm s2) imm))
+  | .vpmullq dst s1 s2 =>
+      .ok (st.setZmm dst (vec512Mul64 (st.readZmm s1) (st.readZmm s2)))
+  | .vpermb dst idx src =>
+      .ok (st.setZmm dst (vec512PermB (st.readZmm idx) (st.readZmm src)))
   | .vzeroupper =>
       .ok { st with zmms := st.zmms.zeroAllUpper128 }
 

@@ -177,6 +177,77 @@ def vecWriteOk (st : SpecState) : Arg → Prop
   | .mem a => Memory.rangeAllowed st.mem.writable (archMemAddr a st) 16 = true
   | _ => True
 
+/-! ### Zen 5 Erratum 1625 Safe FP Load Guard -/
+
+/-- Whether an access `[addr, addr + width)` crosses a 4 KiB page boundary. -/
+def isPageCrossing (addr : Word) (width : Nat) : Bool :=
+  width > 0 && (addr.toNat / 4096 != (addr.toNat + width - 1) / 4096)
+
+/-- Safe FP memory load guard (Zen 5 Erratum 1625 mitigation): requires nonzero
+width, no 64-bit address wrap-around, no 4 KiB page crossing, and full readable
+permission across every byte `[addr, addr + width)` via `Memory.rangeAllowed`. -/
+def fpLoadSafe (st : SpecState) (addr : Word) (width : Nat) : Prop :=
+  0 < width ∧
+  addr.toNat + width ≤ UInt64.size ∧
+  isPageCrossing addr width = false ∧
+  Memory.rangeAllowed st.mem.readable addr width = true
+
+/-- Zen 5 Erratum 1625 alias for `fpLoadSafe`. -/
+abbrev zen5Erratum1625Safe (st : SpecState) (addr : Word) (width : Nat) : Prop :=
+  fpLoadSafe st addr width
+
+/-- Decidable runtime check for `zen5Erratum1625Safe`. -/
+def checkZen5Erratum1625Safe (st : SpecState) (addr : Word) (width : Nat) : Bool :=
+  decide (0 < width) &&
+  decide (addr.toNat + width ≤ UInt64.size) &&
+  !isPageCrossing addr width &&
+  Memory.rangeAllowed st.mem.readable addr width
+
+theorem checkZen5Erratum1625Safe_sound {st : SpecState} {addr : Word} {width : Nat}
+    (hok : checkZen5Erratum1625Safe st addr width = true) :
+    zen5Erratum1625Safe st addr width := by
+  simp only [checkZen5Erratum1625Safe, Bool.and_eq_true, decide_eq_true_eq,
+    Bool.not_eq_true'] at hok
+  exact ⟨hok.1.1.1, hok.1.1.2, hok.1.2, hok.2⟩
+
+/-- Permission- and page-crossing-checked FP memory read (fails closed on any
+faulting, unmapped, wrapping, or page-crossing load). -/
+def readFp? (st : SpecState) (addr : Word) (width : Nat) : Except MemoryFault ByteArray :=
+  if checkZen5Erratum1625Safe st addr width then
+    .ok (ByteArray.mk ((List.range width).map fun i => st.mem.bytes (addr + UInt64.ofNat i)).toArray)
+  else
+    .error { access := .read, address := addr, bytes := width }
+
+/-- **Zen 5 Erratum 1625 Soundness (`readFp?_ok_of_safe`)**: any FP load passing
+`zen5Erratum1625Safe` succeeds without faulting and returns exactly `width` bytes. -/
+theorem readFp?_ok_of_safe {st : SpecState} {addr : Word} {width : Nat}
+    (hsafe : zen5Erratum1625Safe st addr width) :
+    ∃ bs, readFp? st addr width = .ok bs ∧ bs.size = width := by
+  have hchk : checkZen5Erratum1625Safe st addr width = true := by
+    simp [checkZen5Erratum1625Safe, hsafe.1, hsafe.2.1, hsafe.2.2.1, hsafe.2.2.2]
+  refine ⟨ByteArray.mk ((List.range width).map fun i => st.mem.bytes (addr + UInt64.ofNat i)).toArray, ?_, ?_⟩
+  · simp [readFp?, hchk]
+  · change (((List.range width).map fun i => st.mem.bytes (addr + UInt64.ofNat i)).toArray).size = width
+    simp
+
+/-- Alias theorem for `readFp?_ok_of_safe`. -/
+theorem zen5Erratum1625_no_faulting_fp_load {st : SpecState} {addr : Word} {width : Nat}
+    (hsafe : zen5Erratum1625Safe st addr width) :
+    ∃ bs, readFp? st addr width = .ok bs ∧ bs.size = width :=
+  readFp?_ok_of_safe hsafe
+
+/-- Any unmapped byte in `[addr, addr + width)` forces `readFp?` to fail closed. -/
+theorem zen5Erratum1625_rejects_unmapped {st : SpecState} {addr : Word} {width : Nat}
+    (hunmap : Memory.rangeAllowed st.mem.readable addr width = false) :
+    readFp? st addr width = .error { access := .read, address := addr, bytes := width } := by
+  simp [readFp?, checkZen5Erratum1625Safe, hunmap]
+
+/-- Any 4 KiB page-crossing FP load forces `readFp?` to fail closed. -/
+theorem zen5Erratum1625_rejects_page_crossing {st : SpecState} {addr : Word} {width : Nat}
+    (hcross : isPageCrossing addr width = true) :
+    readFp? st addr width = .error { access := .read, address := addr, bytes := width } := by
+  simp [readFp?, checkZen5Erratum1625Safe, hcross]
+
 /-- Pure runtime memory-access, partial-op (`div`/`idiv`/`bsr`), and defined-flag
 safety predicate over an instruction and machine state — contains **zero**
 `inTable`, `argsOk`, `InV0`, `lenBounds`, or `execOk` assumptions. -/

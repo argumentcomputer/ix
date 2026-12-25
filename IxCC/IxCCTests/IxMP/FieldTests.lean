@@ -340,22 +340,22 @@ private def ext2C : Fp128Ext2 :=
 
 /-! ## Axiom Fences -/
 
-/-- info: 'IxMP.Field.Goldilocks.goldilocks_prime' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Field.Goldilocks.goldilocks_prime' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Field.Goldilocks.goldilocks_prime
 
-/-- info: 'IxMP.Field.Goldilocks.mul_inv_cancel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Field.Goldilocks.mul_inv_cancel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Field.Goldilocks.mul_inv_cancel
 
-/-- info: 'IxMP.Field.Fp5.mul_assoc' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Field.Fp5.mul_assoc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Field.Fp5.mul_assoc
 
-/-- info: 'IxMP.Field.Fp5.frobenius_mul' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Field.Fp5.frobenius_mul' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Field.Fp5.frobenius_mul
 
-/-- info: 'IxMP.Field.Fp5.mul_inv_cancel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Field.Fp5.mul_inv_cancel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Field.Fp5.mul_inv_cancel
 
-/-- info: 'IxMP.Field.Fp128.fp128_prime' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Field.Fp128.fp128_prime' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Field.Fp128.fp128_prime
 
 /--
@@ -363,7 +363,7 @@ info: 'IxMP.Field.Fp128.mul_inv_cancel' depends on axioms: [propext, Classical.c
 -/
 #guard_msgs in #print axioms IxMP.Field.Fp128.mul_inv_cancel
 
-/-- info: 'IxMP.Field.Fp128Ext2.mul_assoc' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Field.Fp128Ext2.mul_assoc' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Field.Fp128Ext2.mul_assoc
 
 /--

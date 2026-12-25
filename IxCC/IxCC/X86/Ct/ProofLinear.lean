@@ -756,6 +756,7 @@ theorem checkLinearOp_sound {off : Nat} {rip textBase returnRip rsp₀ : Word}
         (∀ fl, post.flag.get fl = .pub → fl₁'.get fl = fl₂'.get fl)
     | _, _ => False := by
   unfold checkLinearOp at hchk
+  simp only [isHwFpOp_eq_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at hchk
   cases haddr : checkSlotAddresses abs (desc o).slots args with
   | some bad =>
       simp only [haddr] at hchk

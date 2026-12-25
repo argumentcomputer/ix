@@ -213,7 +213,7 @@ private def barrettModuli256 : List U256 :=
 #guard_msgs in
 #print axioms IxMP.Fixed.ctSelect_true
 
-/-- info: 'IxMP.Fixed.ctSelect_false' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Fixed.ctSelect_false' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms IxMP.Fixed.ctSelect_false
 
@@ -221,7 +221,7 @@ private def barrettModuli256 : List U256 :=
 #guard_msgs in
 #print axioms IxMP.Fixed.ctSwap_spec
 
-/-- info: 'IxMP.Fixed.ctEq_iff' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Fixed.ctEq_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms IxMP.Fixed.ctEq_iff
 
@@ -229,7 +229,7 @@ private def barrettModuli256 : List U256 :=
 #guard_msgs in
 #print axioms IxMP.Fixed.ctLt_iff
 
-/-- info: 'IxMP.Fixed.U128.toNat_mul' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Fixed.U128.toNat_mul' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms IxMP.Fixed.U128.toNat_mul
 
@@ -241,11 +241,11 @@ private def barrettModuli256 : List U256 :=
 #guard_msgs in
 #print axioms IxMP.Fixed.U256.toNat_subMod
 
-/-- info: 'IxMP.Fixed.U256.toNat_mul' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Fixed.U256.toNat_mul' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms IxMP.Fixed.U256.toNat_mul
 
-/-- info: 'IxMP.Fixed.montN0_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Fixed.montN0_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms IxMP.Fixed.montN0_spec
 

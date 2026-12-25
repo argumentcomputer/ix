@@ -8,7 +8,7 @@ Proves with strictly standard axioms `[propext, Classical.choice, Quot.sound]`:
 1. 4-byte EVEX (`0x62`) prefix round-trip (`parseEvex_encodeEvex`).
 2. Compressed `disp8*N` / `disp32` ModRM/SIB round-trip (`decodeEvexMemory_tail`).
 3. Full instruction & `ByteArray` round-trip (`decode_encode`, `decodeAt_encode_prefix`)
-   across all 28 `Avx512Instr` forms, all 32 registers `zmm0..zmm31`, and all canonical `MemAddr`s.
+   across all 32 `Avx512Instr` forms, all 32 registers `zmm0..zmm31`, and all canonical `MemAddr`s.
 4. Lane-wise algebraic soundness (including single-instruction `vprorq` for `BLAKE2b-512`
    rotations 32, 24, 16, 63), `vpxorq` self-zeroing, `vzeroupper` lower-128 preservation,
    `vmovdqa64` 64-byte alignment faults, GPR/flag framing, determinism, and `step_encode_at`.
@@ -490,6 +490,23 @@ private theorem evex_head_not_vzeroupper (e : EvexSpec) (tail : List UInt8) :
                 let dst ← Decode.lift (Zmm.ofBits d.rp d.r regLow)
                 pure (.vpbroadcastbRR dst rm)
               else Decode.fail
+          | 2, 1, false, 0xDC =>
+              let dst ← Decode.lift (Zmm.ofBits d.rp d.r regLow)
+              let s1 ← Decode.lift (Zmm.ofVvvv d.vp d.vvvv)
+              pure (.vaesenc dst s1 rm)
+          | 3, 1, false, 0x44 =>
+              let dst ← Decode.lift (Zmm.ofBits d.rp d.r regLow)
+              let s1 ← Decode.lift (Zmm.ofVvvv d.vp d.vvvv)
+              let imm ← Decode.byte
+              pure (.vpclmulqdq dst s1 rm imm)
+          | 2, 1, true, 0x40 =>
+              let dst ← Decode.lift (Zmm.ofBits d.rp d.r regLow)
+              let s1 ← Decode.lift (Zmm.ofVvvv d.vp d.vvvv)
+              pure (.vpmullq dst s1 rm)
+          | 2, 1, false, 0x8D =>
+              let dst ← Decode.lift (Zmm.ofBits d.rp d.r regLow)
+              let idx ← Decode.lift (Zmm.ofVvvv d.vp d.vvvv)
+              pure (.vpermb dst idx rm)
           | _, _, _, _ => Decode.fail
         else
           if d.vp || d.vvvv != 0 then Decode.fail
@@ -555,10 +572,32 @@ private theorem decode_encode_rr_ok (map : EvexMap) (pp : EvexPP) (w : Bool) (op
           | 1, 1, true, 0xDB => some (Avx512Instr.vpandq dst s1 s2)
           | 1, 1, true, 0xEB => some (Avx512Instr.vporq dst s1 s2)
           | 2, 1, false, 0x00 => some (Avx512Instr.vpshufb dst s1 s2)
+          | 2, 1, false, 0xDC => some (Avx512Instr.vaesenc dst s1 s2)
+          | 2, 1, true,  0x40 => some (Avx512Instr.vpmullq dst s1 s2)
+          | 2, 1, false, 0x8D => some (Avx512Instr.vpermb dst s1 s2)
           | _, _, _, _ => none) = some ins) :
     decode (encodeRegReg map pp w op dst s1 s2 ++ rest) = some (ins, rest) := by
   unfold encodeRegReg
   rw [List.append_assoc, evex_head_not_vzeroupper]
+  change (parseEvex _).bind _ = _
+  rw [parseEvex_encodeEvex_512 map pp w dst.hiBit dst.extBit s2.extBit s2.hiBit s1.vvvv4 s1.extBit _ s1.vvvv4_lt]
+  simp only [List.cons_append, List.nil_append, Option.bind_some, bind, StateT.bind, pure,
+    Decode.byte, Bool.false_eq_true, ↓reduceIte,
+    show ((2 : Nat) != 2) = false from rfl, show ((0 : Nat) != 0) = false from rfl, Bool.or_false,
+    modRM_mode_eq 3 _ _ (by decide), modRM_reg_eq, modRM_rm_eq, zmm_loBit_mod, beq_self_eq_true,
+    Decode.lift, Zmm.ofBits_ext_hi_lo, Zmm.ofVvvv_ext_vvvv4, StateT.pure]
+  split at h
+  all_goals (try cases h)
+  all_goals (try simp only [*, StateT.bind, StateT.pure]; rfl)
+
+private theorem decode_encode_rri_ok (map : EvexMap) (pp : EvexPP) (w : Bool) (op : UInt8)
+    (dst s1 s2 : Zmm) (imm : UInt8) (rest : List UInt8) (ins : Avx512Instr)
+    (h : (match map.code, pp.code, w, op.toNat with
+          | 3, 1, false, 0x44 => some (Avx512Instr.vpclmulqdq dst s1 s2 imm)
+          | _, _, _, _ => none) = some ins) :
+    decode (encodeRegRegImm map pp w op dst s1 s2 imm ++ rest) = some (ins, rest) := by
+  unfold encodeRegRegImm encodeRegReg
+  rw [List.append_assoc, List.append_assoc, evex_head_not_vzeroupper]
   change (parseEvex _).bind _ = _
   rw [parseEvex_encodeEvex_512 map pp w dst.hiBit dst.extBit s2.extBit s2.hiBit s1.vvvv4 s1.extBit _ s1.vvvv4_lt]
   simp only [List.cons_append, List.nil_append, Option.bind_some, bind, StateT.bind, pure,
@@ -620,7 +659,7 @@ private theorem decode_encode_mem_ok (dispScale : Nat) (map : EvexMap) (pp : Eve
   all_goals (simp only [*, StateT.bind, StateT.pure]; rfl)
 
 /-- **Full EVEX Encode/Decode Round-Trip Theorem**: for every canonical `Avx512Instr`
-(all 28 forms, all 32 registers `zmm0..zmm31`, arbitrary canonical `MemAddr`) and any
+(all 32 forms, all 32 registers `zmm0..zmm31`, arbitrary canonical `MemAddr`) and any
 trailing byte list `rest`, `decode (encode i ++ rest) = some (i, rest)`. -/
 theorem decode_encode (i : Avx512Instr) (hcan : i.canonical = true) (rest : List UInt8) :
     decode (encode i ++ rest) = some (i, rest) := by
@@ -653,6 +692,10 @@ theorem decode_encode (i : Avx512Instr) (hcan : i.canonical = true) (rest : List
   | vpbroadcastqMem reg a   => exact decode_encode_mem_ok 8  .m0F38 .p66 true  0x59 reg a hcan rest _ rfl
   | vpbroadcastdMem reg a   => exact decode_encode_mem_ok 4  .m0F38 .p66 false 0x58 reg a hcan rest _ rfl
   | vpbroadcastbMem reg a   => exact decode_encode_mem_ok 1  .m0F38 .p66 false 0x78 reg a hcan rest _ rfl
+  | vaesenc dst s1 s2       => exact decode_encode_rr_ok  .m0F38 .p66 false 0xDC dst s1 s2 rest _ rfl
+  | vpclmulqdq dst s1 s2 im => exact decode_encode_rri_ok .m0F3A .p66 false 0x44 dst s1 s2 im rest _ rfl
+  | vpmullq dst s1 s2       => exact decode_encode_rr_ok  .m0F38 .p66 true  0x40 dst s1 s2 rest _ rfl
+  | vpermb dst idx src      => exact decode_encode_rr_ok  .m0F38 .p66 false 0x8D dst idx src rest _ rfl
 
 private theorem byteArray_toList_loop (bs : ByteArray) :
     ∀ (k i : Nat) (r : List UInt8), bs.size - i = k →
@@ -802,6 +845,56 @@ theorem lane32_vpbroadcastd (a : Vec512) (k : Fin 16) :
 theorem lane8_vpbroadcastb (a : Vec512) (k : Fin 64) :
     lane8_512 (vec512Broadcast8 a) k = lane8_512 a 0 :=
   lane8_512_ofLanes8_512 (fun _ => lane8_512 a 0) k
+
+theorem lane128_vaesenc (state rk : Vec512) (k : Fin 4) :
+    lane128_512 (vec512AesEnc state rk) k =
+      Table.aesEnc (lane128_512 state k) (lane128_512 rk k) :=
+  lane128_512_ofLanes128_512
+    (fun i => Table.aesEnc (lane128_512 state i) (lane128_512 rk i)) k
+
+theorem lane128_vpclmulqdq (a b : Vec512) (imm : UInt8) (k : Fin 4) :
+    lane128_512 (vec512Pclmulqdq a b imm) k =
+      Table.pclmulqdqOp (lane128_512 a k) (lane128_512 b k) imm.toUInt64 :=
+  lane128_512_ofLanes128_512
+    (fun i => Table.pclmulqdqOp (lane128_512 a i) (lane128_512 b i) imm.toUInt64) k
+
+theorem lane64_vpmullq (a b : Vec512) (k : Fin 8) :
+    lane64_512 (vec512Mul64 a b) k = lane64_512 a k * lane64_512 b k :=
+  lane64_512_ofLanes64_512 (fun i => lane64_512 a i * lane64_512 b i) k
+
+theorem lane8_vpermb (idx src : Vec512) (k : Fin 64) :
+    lane8_512 (vec512PermB idx src) k =
+      lane8_512 src ⟨(lane8_512 idx k).toNat % 64, Nat.mod_lt _ (by decide)⟩ :=
+  lane8_512_ofLanes8_512 _ k
+
+theorem uint8_mod64_eq_and3F (b : UInt8) : b.toNat % 64 = (b &&& 0x3F).toNat := by
+  have h : (b &&& 0x3F).toNat = b.toNat &&& 0x3F := by
+    simp [UInt8.toNat_and]
+  rw [h, show (0x3F : Nat) = 2 ^ 6 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]
+
+theorem lane8_vpermb_mask (idx src : Vec512) (k : Fin 64) :
+    lane8_512 (vec512PermB idx src) k =
+      lane8_512 src ⟨(lane8_512 idx k &&& 0x3F).toNat, by
+        rw [← uint8_mod64_eq_and3F]; exact Nat.mod_lt _ (by decide)⟩ := by
+  rw [lane8_vpermb]
+  congr 1
+  exact Fin.ext (uint8_mod64_eq_and3F _)
+
+theorem vaesenc_execInstr_lo128 (dst s1 s2 : Zmm) (st : Avx512State) :
+    ∃ st', Avx512State.execInstr (.vaesenc dst s1 s2) st = .ok st' ∧
+      lo128Of512 (st'.readZmm dst) =
+        Table.aesEnc (lo128Of512 (st.readZmm s1)) (lo128Of512 (st.readZmm s2)) := by
+  refine ⟨st.setZmm dst (vec512AesEnc (st.readZmm s1) (st.readZmm s2)), rfl, ?_⟩
+  simp only [Avx512State.readZmm, Avx512State.setZmm, ZmmRegisters.read_set_eq,
+    lo128Of512_eq_lane128_0, lane128_vaesenc]
+
+theorem vpclmulqdq_execInstr_lo128 (dst s1 s2 : Zmm) (imm : UInt8) (st : Avx512State) :
+    ∃ st', Avx512State.execInstr (.vpclmulqdq dst s1 s2 imm) st = .ok st' ∧
+      lo128Of512 (st'.readZmm dst) =
+        Table.pclmulqdqOp (lo128Of512 (st.readZmm s1)) (lo128Of512 (st.readZmm s2)) imm.toUInt64 := by
+  refine ⟨st.setZmm dst (vec512Pclmulqdq (st.readZmm s1) (st.readZmm s2) imm), rfl, ?_⟩
+  simp only [Avx512State.readZmm, Avx512State.setZmm, ZmmRegisters.read_set_eq,
+    lo128Of512_eq_lane128_0, lane128_vpclmulqdq]
 
 /-! ## 5. Interoperability, Alignment, Framing, Determinism & `step_encode_at` -/
 

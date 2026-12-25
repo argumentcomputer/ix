@@ -144,6 +144,12 @@ def encodeRegReg (map : EvexMap) (pp : EvexPP) (w : Bool) (opcode : UInt8)
   }
   evex ++ [opcode, modRM 3 dst.loBit src2.loBit]
 
+/-- Encode a 3-register + `imm8` 512-bit EVEX instruction (`dst` in `R'|R|reg`, `src1` in
+`V'|vvvv`, `src2` in `X|B|rm`, followed by `imm8`). -/
+def encodeRegRegImm (map : EvexMap) (pp : EvexPP) (w : Bool) (opcode : UInt8)
+    (dst src1 src2 : Zmm) (imm : UInt8) : List UInt8 :=
+  encodeRegReg map pp w opcode dst src1 src2 ++ [imm]
+
 /-- Encode a 1-source register-register EVEX instruction (`vvvv` unused -> `0`, `V' = 0`). -/
 def encodeUnaryRR (map : EvexMap) (pp : EvexPP) (w : Bool) (opcode : UInt8)
     (dst src : Zmm) : List UInt8 :=
@@ -208,6 +214,10 @@ def encode : Avx512Instr → List UInt8
   | .vpbroadcastdMem dst a   => encodeMem 4   .m0F38 .p66 false 0x58 dst a
   | .vpbroadcastbRR dst src  => encodeUnaryRR .m0F38 .p66 false 0x78 dst src
   | .vpbroadcastbMem dst a   => encodeMem 1   .m0F38 .p66 false 0x78 dst a
+  | .vaesenc dst s1 s2        => encodeRegReg    .m0F38 .p66 false 0xDC dst s1 s2
+  | .vpclmulqdq dst s1 s2 imm => encodeRegRegImm .m0F3A .p66 false 0x44 dst s1 s2 imm
+  | .vpmullq dst s1 s2        => encodeRegReg    .m0F38 .p66 true  0x40 dst s1 s2
+  | .vpermb dst idx src       => encodeRegReg    .m0F38 .p66 false 0x8D dst idx src
   | .vzeroupper              => [0xC5, 0xF8, 0x77]
 
 def encodeSeq (ins : List Avx512Instr) : ByteArray :=

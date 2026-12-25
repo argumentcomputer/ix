@@ -1892,8 +1892,8 @@ private theorem toom4Node_post
     let w7 := step w6 (r + 2 * p) (s + 4 * K) (s + 5 * K) K K subS
     let w8 := step w7 (r + 3 * p) (s + 6 * K) (s + 7 * K) K K subS
     let w9 := step w8 (r + 4 * p) (s + 8 * K) (s + 9 * K) K K subS
-    let same1 := getFlagW w9 fA1 == getFlagW w9 fB1
-    let same2 := getFlagW w9 fA2 == getFlagW w9 fB2
+    let same1 := (getFlagW w9 fA1).toNat == (getFlagW w9 fB1).toNat
+    let same2 := (getFlagW w9 fA2).toNat == (getFlagW w9 fB2).toNat
     MulPost w (toom4Combine (toom4Interp w9 d k (n - 3 * k + (m - 3 * k)) r s (s + p + 1) same1 same2)
       d n m k r) d a b n m s := by
   dsimp only
@@ -2037,17 +2037,17 @@ private theorem toom4Node_post
     rw [f4 j (by t4omega) (by t4omega) (by t4omega) (by t4omega) (by t4omega) (by t4omega) (by t4omega) (by t4omega),
         f3 j (by t4omega) (by t4omega) (by t4omega) (by t4omega) (by t4omega) (by t4omega) (by t4omega) (by t4omega)]
   have hfl_eq : ∀ (x y : Prop) [Decidable x] [Decidable y],
-      ((if x then (1 : UInt64) else 0) == (if y then (1 : UInt64) else 0)) =
+      ((if x then (1 : UInt64) else 0).toNat == (if y then (1 : UInt64) else 0).toNat) =
       (decide x == decide y) := by
     intro x y _ _
     by_cases hx : x <;> by_cases hy : y <;> simp only [hx, hy, ite_true, ite_false, decide_true, decide_false] <;> decide
-  have hsame1 : (getFlagW w9 fA1 == getFlagW w9 fB1) =
+  have hsame1 : ((getFlagW w9 fA1).toNat == (getFlagW w9 fB1).toNat) =
       (decide (A0 + A2 < A1 + A3) == decide (B0 + B2 < B1 + B3)) := by
     rw [getFlagW_eq, getFlagW_eq, hkeep9 fA1 (by t4omega), hkeep9 fB1 (by t4omega),
         f4 fA1 (by t4omega) (by t4omega) (by t4omega) (by t4omega) (by t4omega) (by t4omega) (by t4omega) (by t4omega),
         efa1, efb1]
     exact hfl_eq _ _
-  have hsame2 : (getFlagW w9 fA2 == getFlagW w9 fB2) =
+  have hsame2 : ((getFlagW w9 fA2).toNat == (getFlagW w9 fB2).toNat) =
       (decide (A0 + 4 * A2 < 2 * A1 + 8 * A3) == decide (B0 + 4 * B2 < 2 * B1 + 8 * B3)) := by
     rw [getFlagW_eq, getFlagW_eq, hkeep9 fA2 (by t4omega), hkeep9 fB2 (by t4omega),
         f4 fA2 (by t4omega) (by t4omega) (by t4omega) (by t4omega) (by t4omega) (by t4omega) (by t4omega) (by t4omega),
@@ -2072,7 +2072,8 @@ private theorem toom4Node_post
     rw [← v8]; exact natOfWindow_eq_of_agree (fun j _ _ => f9 j (by t4omega) (by t4omega))
   have hp2k2 : p = 2 * k + 2 := by omega
   have hfin := toom4Node_finish w w9 d a b n m s k r
-    (getFlagW w9 fA1 == getFlagW w9 fB1) (getFlagW w9 fA2 == getFlagW w9 fB2)
+    ((getFlagW w9 fA1).toNat == (getFlagW w9 fB1).toNat)
+    ((getFlagW w9 fA2).toNat == (getFlagW w9 fB2).toNat)
     A0 A1 A2 A3 B0 B1 B2 B3 s9
     (fun j hj1 hj2 => by
       rw [hkeep9 j (by t4omega), hkeep24 j hj1, f2 j hj1 (by omega), f1 j hj1 (by omega)])

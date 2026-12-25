@@ -2,6 +2,7 @@ import IxCC.X86.Ct.Leakage
 import IxCC.X86.Encode
 import IxCC.X86.Avx2.Semantics
 import IxCC.X86.Avx2.Avx512.Semantics
+import IxCC.X86.Fp.Decode
 
 /-!
 # Executable Constant-Time Taint & Information-Flow Checker for x86-64 Machine Code
@@ -524,6 +525,8 @@ inductive ViolationKind where
   | decodeFailure
   /-- Branch or call target fell outside the compiled code buffer `text`. -/
   | targetOutOfBounds (targetOff : Nat)
+  /-- Hardware floating-point / MXCSR / x87 / AMX instruction rejected under secret `@[ct]` context. -/
+  | secretHwFpOp
   /-- Abstract fixpoint did not converge within the iteration budget. -/
   | nonConvergent
   deriving BEq, Repr, Inhabited
@@ -700,12 +703,90 @@ def checkScalarMnem (off : Nat) (rip : Word) (abs : AbsState) (o : Op) (args : L
       | _ => if inSec != .pub then throw (mkErr .secretShiftCount) else pure ()
   | _ => pure ()
 
+/-- Whether an `X86.Op` table row is a hardware floating-point or FP-control op. -/
+def isHwFpOp (o : Op) : Bool := Fp.isDeniedFpOrControlOp o
+
+@[simp] theorem isHwFpOp_eq_false (o : Op) : isHwFpOp o = false :=
+  Fp.isDeniedFpOrControlOp_eq_false o
+
+/-- Whether an abstract constant-time state carries any secret register, flag, or memory. -/
+def absHasSecret (abs : AbsState) : Bool :=
+  let secEq (s : Sec) : Bool := s == .secret
+  !RegMap.all2 (fun a _ => !secEq a) abs.gpr abs.gpr ||
+  !RegMap.all2 (fun a _ => !secEq a) abs.xmm abs.xmm ||
+  secEq abs.flag.cf || secEq abs.flag.zf || secEq abs.flag.sf || secEq abs.flag.of ||
+  secEq abs.roMem || secEq abs.rwMem
+
+/-- Check a hardware FP instruction (`X86.Fp.FpInstr`) under abstract CT state `abs`:
+rejects any hardware FP or MXCSR instruction when `abs` carries secret context or
+references a secret operand register; accepts only fully public contexts. -/
+def checkCtHwFpInstr (off : Nat) (rip : Word) (abs : AbsState) (instr : Fp.FpInstr) :
+    Except CtViolation Unit :=
+  let xmmSec := instr.readXmms.any fun x => abs.xmm.getXmm x == .secret
+  let ymmSec := instr.readYmms.any fun y => abs.xmm.getXmm y.toXmm == .secret
+  let zmmSec := instr.readZmms.any fun z =>
+    match z.toXmm? with
+    | some x => abs.xmm.getXmm x == .secret
+    | none => false
+  if instr.isHwFp && (absHasSecret abs || xmmSec || ymmSec || zmmSec) then
+    .error { offset := off, rip, operation := none, kind := .secretHwFpOp }
+  else
+    .ok ()
+
+/-- Soundness lemma: any hardware FP instruction executed under a secret CT
+state is rejected with `.secretHwFpOp`. -/
+theorem checkCtHwFpInstr_rejects_secret {off : Nat} {rip : Word} {abs : AbsState}
+    {instr : Fp.FpInstr} (hsec : absHasSecret abs = true) :
+    checkCtHwFpInstr off rip abs instr =
+      .error { offset := off, rip, operation := none, kind := .secretHwFpOp } := by
+  have hfp : instr.isHwFp = true := by cases instr <;> rfl
+  simp [checkCtHwFpInstr, hfp, hsec]
+
+private def checkRawFpBytesAux (abs : AbsState) (text : ByteArray) (off : Nat) :
+    Nat → Except CtViolation Unit
+  | 0 => .ok ()
+  | fuel + 1 =>
+      if off < text.size then
+        let tail := text.toList.drop off
+        if absHasSecret abs && Fp.isHwFpOpcodeBytes tail then
+          .error { offset := off, rip := UInt64.ofNat off, operation := none, kind := .secretHwFpOp }
+        else
+          let stepLen :=
+            match Decode.decodeAt text off with
+            | some d => if d.length > 0 then d.length else 1
+            | none =>
+                match Fp.decodeAt text off with
+                | some d => if d.length > 0 then d.length else 1
+                | none => 1
+          checkRawFpBytesAux abs text (off + stepLen) fuel
+      else
+        .ok ()
+
+/-- Byte-level `@[ct]` guard scanning untrusted machine-code bytes for raw
+SSE2/FMA3/AVX2/AVX-512 FP, MXCSR, x87, or AMX/TILE opcodes whenever `abs`
+contains secret state. -/
+def checkRawFpBytesInCt (abs : AbsState) (text : ByteArray) : Except CtViolation Unit :=
+  checkRawFpBytesAux abs text 0 text.size
+
+/-- Soundness lemma: if `text` carries a hardware FP opcode byte sequence at `off`
+with `off < text.size` and `absHasSecret abs = true`, `checkRawFpBytesAux` rejects it
+with `.secretHwFpOp`. -/
+theorem checkRawFpBytesAux_rejects_head {abs : AbsState} {text : ByteArray}
+    {off fuel : Nat} (hlt : off < text.size) (hsec : absHasSecret abs = true)
+    (hfp : Fp.isHwFpOpcodeBytes (text.toList.drop off) = true) :
+    checkRawFpBytesAux abs text off (fuel + 1) =
+      .error { offset := off, rip := UInt64.ofNat off, operation := none, kind := .secretHwFpOp } := by
+  simp [checkRawFpBytesAux, hlt, hsec, hfp]
+
 /-- Abstract transfer for a non-control row `o` applied to `args`. -/
 def checkLinearOp (off : Nat) (rip : Word) (abs : AbsState) (o : Op) (args : List Arg) :
     Except CtViolation AbsState := do
   let d := desc o
   let mkErr (k : ViolationKind) : CtViolation :=
     { offset := off, rip, operation := some (.op o args), kind := k }
+  -- 0. Ban hardware floating-point / FP-control instructions under secret CT context.
+  if isHwFpOp o && (absHasSecret abs || readSlotsSec abs d.slots args != .pub) then
+    throw (mkErr .secretHwFpOp)
   -- 1. All memory read/write addresses must be public.
   if let some badAddr := checkSlotAddresses abs d.slots args then
     throw (mkErr (.secretMemAddress badAddr))
@@ -1010,6 +1091,7 @@ def isAvx512DoitOk : Avx2.Avx512.Avx512Instr → Bool
   | .vpbroadcastqRR _ _ | .vpbroadcastqMem _ _
   | .vpbroadcastdRR _ _ | .vpbroadcastdMem _ _
   | .vpbroadcastbRR _ _ | .vpbroadcastbMem _ _
+  | .vaesenc _ _ _ | .vpclmulqdq _ _ _ _ | .vpmullq _ _ _ | .vpermb _ _ _
   | .vzeroupper => true
 
 /-! ### Flat Maps for `Ymm` (`ymm0..ymm15`) and `Zmm` (`zmm0..zmm31`) -/
@@ -1312,7 +1394,8 @@ def checkAvx512Instr (idx : Nat) (abs : Avx512AbsState) (i : Avx2.Avx512.Avx512I
         .ok { abs with zmm := abs.zmm.setZmm dst sec }
     | .vpaddq dst s1 s2 | .vpsubq dst s1 s2 | .vpaddd dst s1 s2 | .vpsubd dst s1 s2
     | .vpaddb dst s1 s2 | .vpsubb dst s1 s2
-    | .vpandq dst s1 s2 | .vporq dst s1 s2 | .vpshufb dst s1 s2 =>
+    | .vpandq dst s1 s2 | .vporq dst s1 s2 | .vpshufb dst s1 s2
+    | .vaesenc dst s1 s2 | .vpclmulqdq dst s1 s2 _ | .vpmullq dst s1 s2 | .vpermb dst s1 s2 =>
         .ok { abs with zmm := abs.zmm.setZmm dst ((abs.zmm.getZmm s1).join (abs.zmm.getZmm s2)) }
     | .vzeroupper => .ok abs
 
@@ -1737,7 +1820,8 @@ theorem checkAvx512Instr_sound {idx pc : Nat} {abs abs' : Avx512AbsState}
         rw [heq.zmm_eq s1 h1, heq.zmm_eq s2 h2]
   | vpaddq dst s1 s2 | vpsubq dst s1 s2 | vpaddd dst s1 s2 | vpsubd dst s1 s2
   | vpaddb dst s1 s2 | vpsubb dst s1 s2
-  | vpandq dst s1 s2 | vporq dst s1 s2 | vpshufb dst s1 s2 =>
+  | vpandq dst s1 s2 | vporq dst s1 s2 | vpshufb dst s1 s2
+  | vaesenc dst s1 s2 | vpclmulqdq dst s1 s2 _ | vpmullq dst s1 s2 | vpermb dst s1 s2 =>
       all_goals
         simp only [Except.ok.injEq] at hchk; subst hchk
         refine ⟨rfl, avx512_setZmm_lowEq heq dst _ _ _ (fun h => ?_)⟩

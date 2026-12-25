@@ -68,6 +68,14 @@ inductive VecOp where
   | shuffle
   /-- Broadcast lane `0` of `lw` across all lanes. -/
   | broadcast (lw : LaneWidth)
+  /-- 128-bit lane AES encryption round (`aesenc` / `vaesenc`; `s1` = state, `s2` = round key). -/
+  | aesenc
+  /-- 128-bit lane carry-less multiply (`pclmulqdq` / `vpclmulqdq`). -/
+  | pclmulqdq (imm : UInt8)
+  /-- Packed 64-bit wrapping low integer multiply (`vpmullq` on AVX-512). -/
+  | mull64
+  /-- Full 64-byte cross-lane byte permute (`vpermb` on AVX-512; `s1` = index, `s2` = source). -/
+  | permb
   | load
   | store
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
@@ -152,6 +160,10 @@ def evalVec128 (op : VecOp) (a b : Vec128) : Option Vec128 :=
   | .broadcast .w16 => some (ofLanes16_128 fun _ => lane16_128 a 0)
   | .broadcast .w32 => some (ofLanes32_128 fun _ => lane32_128 a 0)
   | .broadcast .w64 => some (ofLanes64_128 fun _ => lane64_128 a 0)
+  | .aesenc => some (Table.aesEnc a b)
+  | .pclmulqdq imm => some (Table.pclmulqdqOp a b imm.toUInt64)
+  | .mull64 => some (ofLanes64_128 fun i => lane64_128 a i * lane64_128 b i)
+  | .permb => none
   | .load | .store => none
 
 /-! ## Pure 256-bit Semantics (`evalVec256`) -/
@@ -194,6 +206,14 @@ def evalVec256 (op : VecOp) (a b : Vec256) : Option Vec256 :=
   | .broadcast .w16 => some (vec256Broadcast16 a)
   | .broadcast .w32 => some (vec256Broadcast32 a)
   | .broadcast .w64 => some (vec256Broadcast64 a)
+  | .aesenc => some (ofHalves128
+      (Table.aesEnc (lo128 a) (lo128 b))
+      (Table.aesEnc (hi128 a) (hi128 b)))
+  | .pclmulqdq imm => some (ofHalves128
+      (Table.pclmulqdqOp (lo128 a) (lo128 b) imm.toUInt64)
+      (Table.pclmulqdqOp (hi128 a) (hi128 b) imm.toUInt64))
+  | .mull64 => some (ofLanes64 fun i => lane64 a i * lane64 b i)
+  | .permb => none
   | .load | .store => none
 
 /-! ## Pure 512-bit Semantics (`evalVec512`) -/
@@ -234,6 +254,10 @@ def evalVec512 (op : VecOp) (a b : Vec512) : Option Vec512 :=
   | .broadcast .w16 => some (vec512Broadcast16 a)
   | .broadcast .w32 => some (vec512Broadcast32 a)
   | .broadcast .w64 => some (vec512Broadcast64 a)
+  | .aesenc => some (vec512AesEnc a b)
+  | .pclmulqdq imm => some (vec512Pclmulqdq a b imm)
+  | .mull64 => some (vec512Mul64 a b)
+  | .permb => some (vec512PermB a b)
   | .load | .store => none
 
 /-! ## Multi-Instruction Execution Helpers -/
@@ -341,9 +365,17 @@ structure Avx512Scratch where
 def Avx512Scratch.ok (sc : Avx512Scratch) (s1 : Zmm) : Prop :=
   sc.t1 ≠ sc.t2 ∧ sc.t1 ≠ s1 ∧ sc.t2 ≠ s1
 
+/-- Lower 128-bit crypto `VecOp`s (`aesenc`, `pclmulqdq`) to their exact baseline x86-64
+SSE/AES-NI/PCLMULQDQ table rows (`IxCC.X86.Op`). -/
+def lowerVec128Crypto? : VecOp → Option Op
+  | .aesenc => some { mn := .aesenc, w := .w64, form := .RM }
+  | .pclmulqdq _ => some Op.pclmulqdqRRI8
+  | _ => none
+
 /-- Lower a target-neutral `VecOp` to a canonical `Avx512Instr` sequence.
 Note `ror .w64` (used by `BLAKE2b-512` rotations 32, 24, 16, 63) lowers to a **single**
-`vprorqImm` instruction! -/
+`vprorqImm` instruction, and `aesenc`, `pclmulqdq`, `mull64`, `permb` each lower to a
+single 512-bit EVEX instruction. -/
 def lowerVec512 (sc : Avx512Scratch) (op : VecOp) (dst s1 s2 : Zmm)
     (addr? : Option MemAddr := none) : Option (List Avx512Instr) :=
   match op with
@@ -371,6 +403,10 @@ def lowerVec512 (sc : Avx512Scratch) (op : VecOp) (dst s1 s2 : Zmm)
   | .broadcast .w8  => some [.vpbroadcastbRR dst s1]
   | .broadcast .w32 => some [.vpbroadcastdRR dst s1]
   | .broadcast .w64 => some [.vpbroadcastqRR dst s1]
+  | .aesenc => some [.vaesenc dst s1 s2]
+  | .pclmulqdq imm => some [.vpclmulqdq dst s1 s2 imm]
+  | .mull64 => some [.vpmullq dst s1 s2]
+  | .permb => some [.vpermb dst s1 s2]
   | .load => addr?.map fun a => [.vmovdqu64Load dst a]
   | .store => addr?.map fun a => [.vmovdqu64Store a s1]
   | _ => none
@@ -695,6 +731,7 @@ theorem lowerVec256_sound (sc : Avx2Scratch) (op : VecOp) (dst s1 s2 : Ymm)
           refine ⟨_, rfl, ?_⟩
           simp only [avx2_readYmm_setYmm_eq]
           exact broadcast64_via_shuf_perm (st.readYmm s1)
+  | aesenc | pclmulqdq _ | mull64 | permb => simp [lowerVec256] at hlow
 
 private theorem lo128_evalVec256_eq_evalVec128 (op : VecOp) (a b : Vec256)
     (r128 : Vec128) (r256 : Vec256)
@@ -790,6 +827,16 @@ private theorem lo128_evalVec256_eq_evalVec128 (op : VecOp) (a b : Vec256)
       · apply ext16; intro i; rw [hl16, o16, vec256Broadcast16, lane16_ofLanes16, hl16]; rfl
       · apply ext32; intro i; rw [hl32, o32, vec256Broadcast32, vec256Broadcast32Word, lane32_ofLanes32, hl32]; rfl
       · apply ext64; intro i; rw [hl64, o64, vec256Broadcast64, lane64_ofLanes64, hl64]; rfl
+  | aesenc =>
+      simp [evalVec128] at h1; simp [evalVec256] at h2; subst h1; subst h2
+      exact lo128_ofHalves128 _ _
+  | pclmulqdq imm =>
+      simp [evalVec128] at h1; simp [evalVec256] at h2; subst h1; subst h2
+      exact lo128_ofHalves128 _ _
+  | mull64 =>
+      simp [evalVec128] at h1; simp [evalVec256] at h2; subst h1; subst h2
+      apply ext64; intro i; rw [hl64, o64, lane64_ofLanes64, hl64, hl64]
+  | permb => simp [evalVec128] at h1
 
 /-- **128-bit Lowering Soundness (`v128` -> `Avx2Instr`)**. -/
 theorem lowerVec128_sound (sc : Avx2Scratch) (op : VecOp) (dst s1 s2 : Ymm)
@@ -855,6 +902,18 @@ theorem lowerVec512_sound (sc : Avx512Scratch) (op : VecOp) (dst s1 s2 : Zmm)
       cases lw <;> simp [lowerVec512] at hlow <;> subst hlow <;>
         simp [evalVec512] at heval <;> subst heval <;>
         exact ⟨_, rfl, avx512_readZmm_setZmm_eq st dst _⟩
+  | aesenc =>
+      simp [lowerVec512] at hlow; subst hlow; simp [evalVec512] at heval; subst heval
+      exact ⟨_, rfl, avx512_readZmm_setZmm_eq st dst _⟩
+  | pclmulqdq imm =>
+      simp [lowerVec512] at hlow; subst hlow; simp [evalVec512] at heval; subst heval
+      exact ⟨_, rfl, avx512_readZmm_setZmm_eq st dst _⟩
+  | mull64 =>
+      simp [lowerVec512] at hlow; subst hlow; simp [evalVec512] at heval; subst heval
+      exact ⟨_, rfl, avx512_readZmm_setZmm_eq st dst _⟩
+  | permb =>
+      simp [lowerVec512] at hlow; subst hlow; simp [evalVec512] at heval; subst heval
+      exact ⟨_, rfl, avx512_readZmm_setZmm_eq st dst _⟩
   | ror lw imm =>
       cases lw with
       | w8 | w16 => simp [lowerVec512] at hlow
@@ -947,6 +1006,40 @@ theorem lowerVec512Kernel_zeroUpper (body : List Avx512Instr) (st st' : Avx512St
 theorem lowerVec512_ror64_single (sc : Avx512Scratch) (dst src : Zmm) (r : UInt8) :
     lowerVec512 sc (.ror .w64 r) dst src src none = some [.vprorqImm dst src r] := rfl
 
+theorem lowerVec512_vaesenc_single (sc : Avx512Scratch) (dst s1 s2 : Zmm) :
+    lowerVec512 sc .aesenc dst s1 s2 none = some [.vaesenc dst s1 s2] := rfl
+
+theorem lowerVec512_vpclmulqdq_single (sc : Avx512Scratch) (dst s1 s2 : Zmm) (imm : UInt8) :
+    lowerVec512 sc (.pclmulqdq imm) dst s1 s2 none = some [.vpclmulqdq dst s1 s2 imm] := rfl
+
+theorem lowerVec512_vpmullq_single (sc : Avx512Scratch) (dst s1 s2 : Zmm) :
+    lowerVec512 sc .mull64 dst s1 s2 none = some [.vpmullq dst s1 s2] := rfl
+
+theorem lowerVec512_vpermb_single (sc : Avx512Scratch) (dst idx src : Zmm) :
+    lowerVec512 sc .permb dst idx src none = some [.vpermb dst idx src] := rfl
+
+theorem lowerVec128Crypto_aesenc_sound (a b : Vec128) :
+    ∃ op, lowerVec128Crypto? .aesenc = some op ∧
+      (desc op).vecSem = some (Table.vecBinSem Table.aesEnc) ∧
+      evalVec128 .aesenc a b = some (Table.aesEnc a b) :=
+  ⟨{ mn := .aesenc, w := .w64, form := .RM }, rfl, rfl, rfl⟩
+
+theorem lowerVec128Crypto_pclmulqdq_sound (imm : UInt8) (a b : Vec128) :
+    ∃ op, lowerVec128Crypto? (.pclmulqdq imm) = some op ∧
+      (desc op).vecSem = some (Table.vecBinImmSem Table.pclmulqdqOp) ∧
+      evalVec128 (.pclmulqdq imm) a b = some (Table.pclmulqdqOp a b imm.toUInt64) :=
+  ⟨Op.pclmulqdqRRI8, rfl, rfl, rfl⟩
+
+theorem lowerVec512_vaesenc_matches_aesEnc (state rk : Vec512) (k : Fin 4) :
+    ∃ res, evalVec512 .aesenc state rk = some res ∧
+      evalVec128 .aesenc (lane128_512 state k) (lane128_512 rk k) = some (lane128_512 res k) :=
+  ⟨vec512AesEnc state rk, rfl, by simp [evalVec128, lane128_vaesenc]⟩
+
+theorem lowerVec512_vpclmulqdq_matches_pclmulqdqOp (a b : Vec512) (imm : UInt8) (k : Fin 4) :
+    ∃ res, evalVec512 (.pclmulqdq imm) a b = some res ∧
+      evalVec128 (.pclmulqdq imm) (lane128_512 a k) (lane128_512 b k) = some (lane128_512 res k) :=
+  ⟨vec512Pclmulqdq a b imm, rfl, by simp [evalVec128, lane128_vpclmulqdq]⟩
+
 theorem lowerVec256_canonical (sc : Avx2Scratch) (op : VecOp) (dst s1 s2 : Ymm)
     (addr? : Option MemAddr) (hcan : ∀ a, addr? = some a → a.canonical = true)
     (code : List Avx2Instr) (hlow : lowerVec256 sc op dst s1 s2 addr? = some code) :
@@ -986,6 +1079,7 @@ theorem lowerVec256_canonical (sc : Avx2Scratch) (op : VecOp) (dst s1 s2 : Ymm)
       · subst hi; rfl
       · subst hi; rfl
       · rcases hi with rfl | rfl <;> rfl
+  | aesenc | pclmulqdq _ | mull64 | permb => simp [lowerVec256] at hlow
 
 theorem lowerVec512_canonical (sc : Avx512Scratch) (op : VecOp) (dst s1 s2 : Zmm)
     (addr? : Option MemAddr) (hcan : ∀ a, addr? = some a → a.canonical = true)
@@ -1019,5 +1113,7 @@ theorem lowerVec512_canonical (sc : Avx512Scratch) (op : VecOp) (dst s1 s2 : Zmm
       · subst hlow; simp at hi; subst hi; rfl
   | broadcast lw =>
       cases lw <;> simp [lowerVec512] at hlow <;> subst hlow <;> simp_all [Avx512Instr.canonical]
+  | aesenc | pclmulqdq _ | mull64 | permb =>
+      simp [lowerVec512] at hlow; subst hlow; simp_all [Avx512Instr.canonical]
 
 end IxCC.X86.Avx2.LowerVec

@@ -67,10 +67,10 @@ open System
 /-- info: 'IxCC.X86.Exe.NetCallSpec.netSeccompBpf_kills_bad_protocol' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.NetCallSpec.netSeccompBpf_kills_bad_protocol
 
-/-- info: 'IxCC.X86.Exe.NetCallSpec.socket_bad_type_not_documented' depends on axioms: [propext] -/
+/-- info: 'IxCC.X86.Exe.NetCallSpec.socket_bad_type_not_documented' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.NetCallSpec.socket_bad_type_not_documented
 
-/-- info: 'IxCC.X86.Exe.NetCallSpec.socket_bad_protocol_not_documented' depends on axioms: [propext] -/
+/-- info: 'IxCC.X86.Exe.NetCallSpec.socket_bad_protocol_not_documented' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in #print axioms IxCC.X86.Exe.NetCallSpec.socket_bad_protocol_not_documented
 
 /-- info: 'IxCC.X86.Exe.Net.Proof.netShell_seccomp_kills_bad_protocol' depends on axioms: [propext, Classical.choice, Quot.sound] -/

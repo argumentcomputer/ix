@@ -243,7 +243,7 @@ def pushRetBytes : ByteArray := ByteArray.mk #[0x50, 0xC3]
 #guard_msgs in
 #print axioms IxCC.Ring0.checkUpperCanonical_iff
 
-/-- info: 'IxCC.Ring0.exists_upperCanonicalOk' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Ring0.exists_upperCanonicalOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms IxCC.Ring0.exists_upperCanonicalOk
 
@@ -255,11 +255,11 @@ def pushRetBytes : ByteArray := ByteArray.mk #[0x50, 0xC3]
 #guard_msgs in
 #print axioms IxCC.Ring0.admittedRing0Sip_rw_frame
 
-/-- info: 'IxCC.Ring0.op_rows_no_privileged_opcode' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Ring0.op_rows_no_privileged_opcode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms IxCC.Ring0.op_rows_no_privileged_opcode
 
-/-- info: 'IxCC.Ring0.op_rows_direct_control_and_unprivileged' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Ring0.op_rows_direct_control_and_unprivileged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms IxCC.Ring0.op_rows_direct_control_and_unprivileged
 

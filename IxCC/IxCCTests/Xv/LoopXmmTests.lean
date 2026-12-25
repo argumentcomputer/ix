@@ -30,7 +30,7 @@ open IxCC IxCC.Lir IxCC.Xv IxCC.Xv.Select IxCC.Xv.Select.LoopXmm IxCCTests.Lir
 
 /-! ## 0. Axiom Fences -/
 
-/-- info: 'IxCC.Xv.Select.Proof.LoopXmm.optFunc_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Xv.Select.Proof.LoopXmm.optFunc_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.Proof.LoopXmm.optFunc_spec
 
 /-- info: 'IxCC.Xv.Select.Proof.LoopXmm.optFunc_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/

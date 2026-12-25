@@ -516,6 +516,8 @@ def neededOps? (p : Src.Program) (props : Array Src.Proposal) : Option (List Lam
     ops := .natLor :: ops
   if ops.contains .natBlt && p.known.arrayMk.isSome then
     ops := .natBle :: .natSub :: .natBeq :: ops
+  if ops.contains .natMod || ops.contains .natDiv then
+    ops := .natBle :: .natBlt :: .natSub :: .natBeq :: ops
   pure (Rt.NatCells.natPrims.filter ops.contains)
 
 /-- What `prepare` gives: the input whose program has the entries as roots after the user's

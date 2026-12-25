@@ -1,6 +1,7 @@
 import IxCC.X86.ELFRead
 import IxCC.X86.ELF
 import IxCC.X86.StreamTrace
+import IxCC.X86.Fp.Decode
 
 /-! Fail-closed validation of actual serialized objects against independent
 ELF interpretation. Successful emission certifies the text, exported entry,
@@ -435,5 +436,145 @@ def writeChecked (input : Input) : Except CheckedError (Certified input) := do
   let bytes ← (write input).mapError CheckedError.writer
   if accepted : check input bytes = true then return ⟨bytes, check_sound accepted⟩
   else throw .invalidObject
+
+/-! ## `.text` FP-Control, x87 & AMX/TILE Denylist Validator -/
+
+/-- Witness of an unauthorized FP-control, x87, or AMX/TILE opcode found in `.text`. -/
+structure DeniedControlHit where
+  offset : Nat
+  kind : Fp.DeniedControlKind
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+/-- Whether `[off, off + len)` lies completely within one of `allowedRanges`. -/
+def inAllowedRanges (allowedRanges : List (Nat × Nat)) (off len : Nat) : Bool :=
+  allowedRanges.any fun (lo, hi) => decide (lo ≤ off && off + len ≤ hi)
+
+/-- Advance past a non-denied instruction at `off` by exact decoded length when
+recognized by `Decode.decodeAt` or `Fp.decodeAt`, otherwise by 1 byte. -/
+def advanceLenAt (text : ByteArray) (off : Nat) : Nat :=
+  match Decode.decodeAt text off with
+  | some d => if d.length > 0 then d.length else 1
+  | none =>
+      match Fp.decodeAt text off with
+      | some d => if d.length > 0 then d.length else 1
+      | none => 1
+
+private theorem advanceLenAt_pos (text : ByteArray) (off : Nat) :
+    0 < advanceLenAt text off := by
+  unfold advanceLenAt
+  cases h1 : Decode.decodeAt text off with
+  | some d =>
+      dsimp only
+      by_cases hpos : d.length > 0 <;> simp [hpos]
+  | none =>
+      cases h2 : Fp.decodeAt text off with
+      | some d =>
+          dsimp only
+          by_cases hpos : d.length > 0 <;> simp [hpos]
+      | none => decide
+
+private def scanOffsetsAux (text : ByteArray) (off : Nat) : Nat → List Nat
+  | 0 => []
+  | fuel + 1 =>
+      if off < text.size then
+        off :: scanOffsetsAux text (off + advanceLenAt text off) fuel
+      else
+        []
+
+/-- Exact sequence of `.text` byte offsets inspected by `checkTextNoDeniedControl`. -/
+def scanTextOffsets (text : ByteArray) : List Nat :=
+  scanOffsetsAux text 0 text.size
+
+private def checkTextAux (allowedRanges : List (Nat × Nat)) (text : ByteArray) (off : Nat) :
+    Nat → Except DeniedControlHit Unit
+  | 0 => .ok ()
+  | fuel + 1 =>
+      if off < text.size then
+        match Fp.isDeniedControlAt (text.toList.drop off) with
+        | some (kind, len) =>
+            if inAllowedRanges allowedRanges off len then
+              checkTextAux allowedRanges text (off + advanceLenAt text off) fuel
+            else
+              .error { offset := off, kind }
+        | none =>
+            checkTextAux allowedRanges text (off + advanceLenAt text off) fuel
+      else
+        .ok ()
+
+/-- Pure byte-level `.text` denylist scanner rejecting unauthorized `ldmxcsr`
+(`0F AE /2`), `stmxcsr` (`0F AE /3`), `vldmxcsr`, `vstmxcsr`, `fldcw` (`D9 /5`),
+`fxrstor` (`0F AE /1`), `xrstor` (`0F AE /5`), x87 escapes (`D8..DF`), and
+AMX/TILE opcodes (`VEX.0F38` `49`/`4B`/`4C`/`5C`/`5E`/`DC..DF`) outside
+`allowedRanges`. -/
+def checkTextNoDeniedControl (allowedRanges : List (Nat × Nat)) (text : ByteArray) :
+    Except DeniedControlHit Unit :=
+  checkTextAux allowedRanges text 0 text.size
+
+private theorem checkTextAux_sound (allowedRanges : List (Nat × Nat)) (text : ByteArray) :
+    ∀ (fuel off : Nat),
+      checkTextAux allowedRanges text off fuel = .ok () →
+      ∀ o ∈ scanOffsetsAux text off fuel,
+        match Fp.isDeniedControlAt (text.toList.drop o) with
+        | none => True
+        | some (_, len) => inAllowedRanges allowedRanges o len = true
+  | 0, _, _, _, hmem => by cases hmem
+  | fuel + 1, off, hok, o, hmem => by
+      unfold scanOffsetsAux at hmem
+      unfold checkTextAux at hok
+      split at hmem
+      · rename_i hlt
+        simp only [hlt, ↓reduceIte] at hok
+        rcases List.mem_cons.mp hmem with rfl | htail
+        · cases hd : Fp.isDeniedControlAt (text.toList.drop o) with
+          | none => trivial
+          | some pair =>
+              simp only [hd] at hok
+              split at hok
+              · assumption
+              · cases hok
+        · cases hd : Fp.isDeniedControlAt (text.toList.drop off) with
+          | none =>
+              rw [hd] at hok
+              exact checkTextAux_sound allowedRanges text fuel _ hok o htail
+          | some pair =>
+              rw [hd] at hok
+              by_cases ha : inAllowedRanges allowedRanges off pair.2 = true
+              · simp only [ha, ↓reduceIte] at hok
+                exact checkTextAux_sound allowedRanges text fuel _ hok o htail
+              · simp only [ha, Bool.false_eq_true, ↓reduceIte] at hok
+                cases hok
+      · cases hmem
+
+/-- Soundness of `checkTextNoDeniedControl`: if accepted, no denied opcode
+appears at any scanned instruction offset outside `allowedRanges`. -/
+theorem checkTextNoDeniedControl_sound {allowedRanges : List (Nat × Nat)} {text : ByteArray}
+    (hok : checkTextNoDeniedControl allowedRanges text = .ok ())
+    {off : Nat} (hvis : off ∈ scanTextOffsets text) :
+    match Fp.isDeniedControlAt (text.toList.drop off) with
+    | none => True
+    | some (_, len) => inAllowedRanges allowedRanges off len = true :=
+  checkTextAux_sound allowedRanges text text.size 0 hok off hvis
+
+/-- Contrapositive witness lemma: any denied instruction at a scanned offset
+outside `allowedRanges` forces `checkTextNoDeniedControl` to fail closed. -/
+theorem checkTextNoDeniedControl_rejects_outside {allowedRanges : List (Nat × Nat)}
+    {text : ByteArray} {off len : Nat} {kind : Fp.DeniedControlKind}
+    (hvis : off ∈ scanTextOffsets text)
+    (hden : Fp.isDeniedControlAt (text.toList.drop off) = some (kind, len))
+    (hout : inAllowedRanges allowedRanges off len = false) :
+    checkTextNoDeniedControl allowedRanges text ≠ .ok () := by
+  intro hok
+  have hs := checkTextNoDeniedControl_sound hok hvis
+  simp [hden, hout] at hs
+
+/-- Optional combined validator checking both existing `ELF.check` and the
+`.text` FP-control/x87/AMX denylist outside `allowedRanges`. Existing
+`ELF.check` / `ELF.Valid` signatures remain unchanged. -/
+def checkWithControlDenylist (allowedRanges : List (Nat × Nat)) (input : Input)
+    (bytes : ByteArray) : Bool :=
+  check input bytes &&
+    match ELFRead.text? bytes with
+    | none => false
+    | some text => (checkTextNoDeniedControl allowedRanges text).isOk
 
 end IxCC.X86.ELF

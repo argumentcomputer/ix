@@ -2428,6 +2428,59 @@ private def settleFlowsCells (P : Program) (funs : List FunInfo) : Nat → Shape
       else settleFlowsCells P funs fuel (applyCheckWiden funs cert w)
     else cert
 
+mutual
+/-- Check whether every construction of `List` entry `d` (either `consC hd _` or `arrToList a`)
+in `code` only supplies elements certified `≤ .natLt (2 ^ 63)`. -/
+private def list63WritersCode (consK : Key.CtorKey) (d : Nat) (fs : FunShapes) : Code → Bool
+  | .bind x (.ctor c (hd :: _)) k =>
+    let ok := !(c.key == consK && fs.var x == .data d) || (argShape fs hd).le (.natLt (2 ^ 63))
+    ok && list63WritersCode consK d fs k
+  | .bind x (.prim (.arr .toList) (a :: _)) k =>
+    let ok := !(fs.var x == .data d) ||
+      match argShape fs a with
+      | .arr e _ => e.le (.natLt (2 ^ 63))
+      | _ => false
+    ok && list63WritersCode consK d fs k
+  | .bind _ _ k => list63WritersCode consK d fs k
+  | .jp _ _ _ b k => list63WritersCode consK d fs b && list63WritersCode consK d fs k
+  | .case _ alts def? =>
+    list63WritersAlts consK d fs alts && list63WritersOpt consK d fs def?
+  | .jmp .. | .ret _ | .tcall .. | .trap => true
+private def list63WritersAlts (consK : Key.CtorKey) (d : Nat) (fs : FunShapes) :
+    List Alt → Bool
+  | [] => true
+  | .mk _ b :: rest => list63WritersCode consK d fs b && list63WritersAlts consK d fs rest
+private def list63WritersOpt (consK : Key.CtorKey) (d : Nat) (fs : FunShapes) :
+    Option Code → Bool
+  | none => true
+  | some c => list63WritersCode consK d fs c
+end
+
+/-- Narrow any specialized `List` entry whose element shape was raised to `natLt (2^64)` (e.g.
+`List.replicate n 0` from `Array.replicate n 0` meeting a limb array) down to `natLt (2^63)` when
+every `consC`/`toList` writer into it is certified `≤ natLt (2^63)`, keeping it `.packed .w64`
+while certifying every element is an immediate (never a cell). Re-checked via `check` and
+`flowsOkArr`. -/
+private def narrowPacked64Lists (P : Program) (cert : ShapeCert) : ShapeCert :=
+  match Fir.listCtors P.ctors P.known with
+  | none => cert
+  | some (_, consC) =>
+    let datas' := cert.datas.zipIdx.map fun (D, d) =>
+      match listDataElem? P cert d with
+      | some e =>
+        if e == .natLt (2 ^ 64) &&
+            P.funs.toList.all fun (f, fd) => list63WritersCode consC.key d (cert.fn f) fd.body then
+          { D with ctors := D.ctors.map fun (k, fl) =>
+              if k == consC.key then
+                match fl with
+                | [_, tl] => (k, [.natLt (2 ^ 63), tl])
+                | _ => (k, fl)
+              else (k, fl) }
+        else D
+      | none => D
+    let cand := { cert with datas := datas' }
+    if check P cand && flowsOkArr P cand then cand else cert
+
 /-- `run` for the cells layout: the arrays `cellArraysCode` finds are made boxed, with every
 array they flow into or from (`settleFlowsCells`), when the certificate passes `check` and
 `flowsOkArr` afterwards; otherwise the settled certificate. -/
@@ -2448,6 +2501,7 @@ def runCells (P : Program) (cfg : Config := {}) : ShapeCert × Bool :=
     else
       let cert2 := settleFlowsCells P funs settleFuel (demoteAllPacked P cert0)
       if check P cert2 && flowsOkArr P cert2 then (cert2, true) else (trivial P, false)
+  let cert := if ok then narrowPacked64Lists P cert else cert
   let xs := P.funs.toList.foldl (init := []) fun acc (f, fd) =>
     acc ++ cellArraysCode P cert f fd.body
   if !ok || xs.isEmpty then (cert, ok)

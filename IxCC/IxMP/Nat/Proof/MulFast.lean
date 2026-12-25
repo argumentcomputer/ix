@@ -169,12 +169,12 @@ theorem eqLimbsLoop_sound (a b : Array UInt64) (hsz : a.size = b.size) :
     have h1 : i < a.size := by omega
     have h2 : i < b.size := by omega
     rw [eqLimbsLoop, dite_eq_left h1, dite_eq_left h2] at heq
-    by_cases hbeq : (a[i]'h1 == b[i]'h2) = true
+    by_cases hbeq : ((a[i]'h1).toNat == (b[i]'h2).toNat) = true
     · rw [ite_eq_left hbeq] at heq
       by_cases hji : j = i
       · subst hji
         rw [limbAt_of_lt h1, limbAt_of_lt h2]
-        exact eq_of_beq hbeq
+        exact UInt64.eq_of_toBitVec_eq (BitVec.eq_of_toNat_eq (eq_of_beq hbeq))
       · exact ih (i + 1) (by omega) heq j (by omega) hj
     · rw [ite_eq_right hbeq] at heq
       cases heq

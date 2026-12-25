@@ -14,9 +14,9 @@ Self-contained pure-Lean `v7-128-zk` FRI prover, verifier, and canonical
   and coset LDE with zero edits to existing field or NTT modules.
 - Uses explicit pure `trace` and `salts` inputs (zero hidden randomness).
 - Enforces `F9 02 [0x00, 0x06]` framing, `fixedOuterShape = true`, certified
-  128-bit parameters (`(logBlowup = 3, numQueries >= 185)` or
-  `(logBlowup = 4, numQueries >= 136)`), canonical field elements, exact array
-  shapes, 64-byte digests/salts, and zero trailing bytes.
+  128-bit parameters (`(logBlowup = 3, numQueries >= 187)` or
+  `(logBlowup = 4, numQueries >= 142)`, up to `maxBatchShards = 4096`), canonical
+  field elements, exact array shapes, 64-byte digests/salts, and zero trailing bytes.
 -/
 
 set_option autoImplicit false
@@ -220,30 +220,37 @@ structure V7ZkParams where
 
 namespace V7ZkParams
 
-/-- Certified 128-bit preset with `logBlowup = 3`, `numQueries = 185`. -/
+/-- Maximum batch shard count supported under harmonized `CDHZ25` `v7` floors. -/
+def maxBatchShards : Nat := 4096
+
+/-- Validate a batch shard count against `maxBatchShards`. -/
+def validBatchShards (shards : Nat) : Bool :=
+  0 < shards && shards ≤ maxBatchShards
+
+/-- Certified 128-bit fast preset with `logBlowup = 3`, `numQueries = 187` (`CDHZ25` `≤ 4,096` shards). -/
 def preset128Lb3 (logDegree : Nat := 2) (logFoldArity : Nat := 1) : V7ZkParams :=
   { logBlowup := 3
-    numQueries := 185
+    numQueries := 187
     fixedOuterShape := true
     logDegree := logDegree
     logFoldArity := logFoldArity }
 
-/-- Certified 128-bit preset with `logBlowup = 4`, `numQueries = 136`. -/
+/-- Certified 128-bit compact preset with `logBlowup = 4`, `numQueries = 142` (`CDHZ25` `≤ 4,096` shards). -/
 def preset128Lb4 (logDegree : Nat := 2) (logFoldArity : Nat := 1) : V7ZkParams :=
   { logBlowup := 4
-    numQueries := 136
+    numQueries := 142
     fixedOuterShape := true
     logDegree := logDegree
     logFoldArity := logFoldArity }
 
-/-- Strict validator for certified 128-bit `v7-128-zk` parameters. -/
+/-- Strict validator for certified 128-bit `v7-128-zk` parameters (`CDHZ25` `≤ 4,096` shards). -/
 def isCertified128 (p : V7ZkParams) : Bool :=
   p.fixedOuterShape &&
   p.logDegree + p.logBlowup ≤ 32 &&
   1 ≤ p.logFoldArity &&
   p.logFoldArity ≤ 8 &&
-  ((p.logBlowup == 3 && 185 ≤ p.numQueries) ||
-   (p.logBlowup == 4 && 136 ≤ p.numQueries))
+  ((p.logBlowup == 3 && 187 ≤ p.numQueries) ||
+   (p.logBlowup == 4 && 142 ≤ p.numQueries))
 
 /-- Domain log-size `logDegree + logBlowup`. -/
 @[inline] def logDomain (p : V7ZkParams) : Nat := p.logDegree + p.logBlowup

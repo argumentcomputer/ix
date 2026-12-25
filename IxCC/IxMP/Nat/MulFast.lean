@@ -62,11 +62,12 @@ def toomBuffer (a b : Array UInt64) : Array UInt64 :=
 def toom4Buffer (a b : Array UInt64) : Array UInt64 :=
   workBufferWith (12 * a.size + 2 * b.size) a b
 
-/-- Structural loop checking limb-by-limb equality of equal-length arrays. -/
+/-- Structural loop checking limb-by-limb equality of equal-length arrays (uses `toNat` `Nat.beq`
+to avoid pulling Lean's `UInt64` `LawfulBEq` instance dead-`let`s into grounded `NatLib` closures). -/
 def eqLimbsLoop (a b : Array UInt64) (i : Nat) : Bool :=
   if h1 : i < a.size then
     if h2 : i < b.size then
-      if a[i] == b[i] then eqLimbsLoop a b (i + 1) else false
+      if a[i].toNat == b[i].toNat then eqLimbsLoop a b (i + 1) else false
     else false
   else true
 termination_by a.size - i

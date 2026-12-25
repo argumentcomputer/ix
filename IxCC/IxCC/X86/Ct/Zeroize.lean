@@ -2257,7 +2257,7 @@ private theorem checkLinearOp_stackReserve {off : Nat} {rip : Word}
     (hlin : checkLinearOp off rip abs o args = .ok ctPost) :
     ctPost.stackReserve = abs.stackReserve := by
   unfold checkLinearOp at hlin
-  dsimp only at hlin
+  simp only [isHwFpOp_eq_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at hlin
   cases ha : checkSlotAddresses abs (desc o).slots args with
   | some _ => simp [ha, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hlin
   | none =>
@@ -2566,14 +2566,14 @@ private theorem stepLinear_diff_recorded {off : Nat} {rip textBase returnRip rsp
     soff ∈ (stepLinearOverlay abs ctPost o args).secretStack := by
   have haddr : checkSlotAddresses abs.ct (desc o).slots args = none := by
     unfold checkLinearOp at hlin
-    dsimp only at hlin
+    simp only [isHwFpOp_eq_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at hlin
     cases ha : checkSlotAddresses abs.ct (desc o).slots args with
     | none => rfl
     | some bad => simp [ha, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hlin
   have hrsp : (desc o).stack ≠ .none → abs.ct.gpr.getGpr .rsp = .pub := by
     intro hne
     unfold checkLinearOp at hlin
-    dsimp only at hlin
+    simp only [isHwFpOp_eq_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at hlin
     rw [haddr] at hlin
     cases hs : abs.ct.gpr.getGpr .rsp with
     | pub => rfl

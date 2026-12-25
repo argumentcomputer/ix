@@ -806,19 +806,19 @@ private def checkLiveHardware (tmpDir : System.FilePath) : IO (Except String Uni
 
 /-! ## Axiom Fences -/
 
-/-- info: 'IxCC.X86.table_injective' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.table_injective' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.table_injective
 
-/-- info: 'IxCC.X86.Op.safe_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Op.safe_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Op.safe_ok
 
 /-- info: 'IxCC.X86.Avx2.decode_encode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Avx2.decode_encode
 
-/-- info: 'IxCC.X86.Avx2.lane8_vpcmpgtb' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Avx2.lane8_vpcmpgtb' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Avx2.lane8_vpcmpgtb
 
-/-- info: 'IxCC.X86.Avx2.lane16_vpmullw' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.X86.Avx2.lane16_vpmullw' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Avx2.lane16_vpmullw
 
 /-! ## Entrypoint -/

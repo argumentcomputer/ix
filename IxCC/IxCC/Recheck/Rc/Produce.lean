@@ -2,6 +2,9 @@ import IxCC.Recheck.Rc.Replay
 import IxCC.Recheck.Produce
 import IxCC.Anf.DictSpec
 import IxCC.Own.Plain.Live
+import IxCC.Own.ModeLower
+import IxCC.Own.Plain.ModeElide
+import IxCC.Own.SplitUnique
 import IxCC.Recheck.Codec.RcCertFile
 
 set_option autoImplicit false
@@ -1136,7 +1139,9 @@ def produceContractOwn (front : ProducedFir) :
     | .error _ => throw { stage := .cert, code := "own.plain", message := e }
 
 /-- Produce and check a contract-honouring deep-uniqueness ownership proposal (`liveMapDeep` +
-`checkDeepOwnedHonoured`, O1 + O2) for `front`. -/
+`checkDeepOwnedHonoured`, O1 + O2) for `front`, statically eliding mode-discharged RC/COW
+operations via `Own.Plain.ModeElide.elideModeMap` whenever the elided bodies pass
+`checkDeepOwnedHonoured` (preserving `eraseCode` unconditionally by `erase_elideModeCode`). -/
 def produceDeepContractOwn (front : ProducedFir) :
     Except Err (Own.Plain.Program × Own.Plain.DunSigs ×
       Src.NatMap Own.Plain.JUniq × Src.NatMap Own.Plain.JDun) := do
@@ -1148,6 +1153,37 @@ def produceDeepContractOwn (front : ProducedFir) :
     | .ok () =>
       throw { stage := .cert, code := "own.plain",
               message := "own.cert.check: deep-uniqueness ownership proposal refused" }
-  return ({ source := enriched, bodies, borrows, uniqs }, duns, jUniqsMap, jDunsMap)
+  let elided := Own.Plain.ModeElide.elideModeMap enriched bodies borrows uniqs duns
+    jUniqsMap jDunsMap
+  let finalBodies :=
+    if Own.Plain.checkDeepOwnedHonoured enriched elided borrows uniqs duns jUniqsMap jDunsMap then
+      elided
+    else
+      bodies
+  return ({ source := enriched, bodies := finalBodies, borrows, uniqs }, duns, jUniqsMap, jDunsMap)
+
+/-- Full W2-I mode-checked and RC-elided ownership proposal (`ModeElide.elideAndVerifyModeProgram`
++ optional `ModeLower.checkModeProgram` against `modeSigs?`). -/
+def produceModeContractOwn (front : ProducedFir)
+    (asserts : Src.NatMap Ixon.DefAsserts := .leaf)
+    (regionMap : Src.NatMap Src.NatSet := .leaf)
+    (modeSigs? : Option Own.ModeLower.ModeSigMap := none)
+    (natCells : Bool := false) (strictNoReuse : Bool := false) :
+    Except Err (Own.Plain.Program × Own.Plain.ModeElide.RcStats × Own.Plain.DunSigs ×
+      Src.NatMap Own.Plain.JUniq × Src.NatMap Own.Plain.JDun) := do
+  let enriched := front.enrichedFir
+  let (bodies, borrows, uniqs, duns, jUniqsMap, jDunsMap) := Own.Plain.Live.liveMapDeep enriched
+  let (elided, stats) ←
+    (Own.Plain.ModeElide.elideAndVerifyModeProgram enriched bodies asserts borrows uniqs duns
+      jUniqsMap jDunsMap regionMap natCells strictNoReuse).mapError fun e =>
+        { stage := .cert, code := "own.mode", message := s!"{e}" }
+  if let some sigs := modeSigs? then
+    (Own.ModeLower.checkModeProgram enriched elided sigs).mapError fun e =>
+      { stage := .cert, code := "own.mode", message := s!"{e}" }
+  unless Own.Plain.checkDeepOwnedHonoured enriched elided borrows uniqs duns jUniqsMap jDunsMap
+      natCells do
+    throw { stage := .cert, code := "own.plain",
+            message := "own.cert.check: mode-elided ownership proposal refused" }
+  return ({ source := enriched, bodies := elided, borrows, uniqs }, stats, duns, jUniqsMap, jDunsMap)
 
 end IxCC.Recheck.RcReplay

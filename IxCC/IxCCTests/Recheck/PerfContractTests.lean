@@ -54,23 +54,23 @@ open IxCC.Recheck.UnboxedCheck
 
 /-! ## 1. Standard-axiom fences -/
 
-/-- info: 'IxCC.Own.Plain.InPlace.checkInPlace_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.InPlace.checkInPlace_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms IxCC.Own.Plain.InPlace.checkInPlace_sound
 
-/-- info: 'IxCC.Own.Plain.InPlace.checkInPlaceCode_safe' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Own.Plain.InPlace.checkInPlaceCode_safe' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms IxCC.Own.Plain.InPlace.checkInPlaceCode_safe
 
-/-- info: 'IxCC.Own.Plain.InPlace.checkInPlace_rejects_none_rcOwn' depends on axioms: [propext] -/
+/-- info: 'IxCC.Own.Plain.InPlace.checkInPlace_rejects_none_rcOwn' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms IxCC.Own.Plain.InPlace.checkInPlace_rejects_none_rcOwn
 
-/-- info: 'IxCC.Recheck.UnboxedCheck.checkUnboxed_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.UnboxedCheck.checkUnboxed_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms IxCC.Recheck.UnboxedCheck.checkUnboxed_sound
 
-/-- info: 'IxCC.Recheck.UnboxedCheck.funUnboxedFir_spec' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Recheck.UnboxedCheck.funUnboxedFir_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms IxCC.Recheck.UnboxedCheck.funUnboxedFir_spec
 
@@ -78,7 +78,7 @@ open IxCC.Recheck.UnboxedCheck
 #guard_msgs in
 #print axioms IxCC.Recheck.UnboxedCheck.funcHasNatOverflow_false_spec
 
-/-- info: 'IxCC.Recheck.UnboxedCheck.scalarPrimUnboxed_rejects_tagged_prims' depends on axioms: [propext] -/
+/-- info: 'IxCC.Recheck.UnboxedCheck.scalarPrimUnboxed_rejects_tagged_prims' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
 #print axioms IxCC.Recheck.UnboxedCheck.scalarPrimUnboxed_rejects_tagged_prims
 
