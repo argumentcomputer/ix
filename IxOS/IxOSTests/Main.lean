@@ -119,6 +119,12 @@ open IxOS
 /-- info: 'IxOS.HeapAbi.sealImmortalHeader_isImmortal' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.HeapAbi.sealImmortalHeader_isImmortal
 
+/-- info: 'IxOS.Fs.TextStats.updateList_append' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Fs.TextStats.updateList_append
+
+/-- info: 'IxOS.Fs.TextStats.unpack_pack' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Fs.TextStats.unpack_pack
+
 /-- info: 'IxOS.HeapAbi.sealImmortalHeader_preserves_scan' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.HeapAbi.sealImmortalHeader_preserves_scan
 
@@ -620,6 +626,30 @@ def runFsTests : IO Unit := do
      fc0 == .chanOpened 0 && fc1 == .chanOpened 1 && fc2 == .chanOpened 2 &&
      fr1 == .blockedAny && fr2 == .msgReceivedFrom 1 (.inlineWord 777 typePacket) &&
      fSt13.fsMountHolder == none)
+
+  -- Reusable `IxOS.Fs` client library: `repeatBytes`, `splitChunks`, streaming `TextStats`,
+  -- `pack`/`unpack` roundtrip, and `u64Lt`
+  let pat : List UInt8 := "IxOS PF_R chunk 42!\n".toByteArray.data.toList
+  let fullBytes := Fs.repeatBytes 500 pat
+  let chunks := Fs.splitChunks fullBytes
+  let streamed := chunks.foldl Fs.TextStats.updateBytes Fs.TextStats.empty
+  let direct   := Fs.TextStats.updateList Fs.TextStats.empty fullBytes
+  let packed   := Fs.TextStats.pack streamed
+  check "IxOS.Fs splitChunks (10000B -> 3 chunks) + streaming TextStats == direct + pack roundtrip"
+    (chunks.length == 3 &&
+     chunks[0]?.map (·.size) == some 4093 &&
+     chunks[1]?.map (·.size) == some 4093 &&
+     chunks[2]?.map (·.size) == some 1814 &&
+     streamed.bytes == 10000 && streamed.words == 2000 &&
+     streamed.lines == 500 && streamed.bsum == 730000 &&
+     streamed.bytes == direct.bytes && streamed.words == direct.words &&
+     streamed.lines == direct.lines && streamed.bsum == direct.bsum &&
+     Fs.TextStats.unpackBytes packed == 10000 &&
+     Fs.TextStats.unpackWords packed == 2000 &&
+     Fs.TextStats.unpackLines packed == 500 &&
+     Fs.TextStats.unpackSum packed == 730000 &&
+     Fs.u64Lt 4093 10000 == true && Fs.u64Lt 10000 10000 == false &&
+     Fs.u64Lt 10000 4093 == false)
 
 end IxOSTests
 

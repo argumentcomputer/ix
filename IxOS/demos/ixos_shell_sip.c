@@ -297,15 +297,18 @@ uint64_t catalog_main(void *region_base, uint64_t req_chan, uint64_t resp_chan) 
     if (!table) return 1;
 
     uint64_t n_entries = 0;
-    /* 100% pure Ix FS SIPs (loaded dynamically from `--store-dir/ixfs.ixsip` on demand!). */
-    seed_entry(&table[n_entries++], "ix-read", "ix fs reader pure-ix zero-copy",
-               "100% Ix actor: reads hello.txt via delegated DirCap or MockFS", "ixfs.ixsip",
+    /* 100% pure Ix FS SIPs (each independent `.ixsip` package loaded dynamically from Store!). */
+    seed_entry(&table[n_entries++], "ix-read", "ix fs reader pure-ix zero-copy stream",
+               "100% Ix actor: streams hello.txt via DirCap or MockFS", "ix_reader.ixsip",
                CAP_FS_ACTOR, 0x000000000000a501ULL, 0ULL, 0ULL, 0x0000000000000002ULL);
     seed_entry(&table[n_entries++], "ix-write", "ix fs writer pure-ix atomic",
-               "100% Ix actor: atomically writes & verifies ix_note.txt (needs --rw)", "ixfs.ixsip",
+               "100% Ix actor: atomically writes & verifies ix_note.txt (needs --rw)", "ix_writer.ixsip",
                CAP_FS_ACTOR, 0x000000000000a501ULL, 0ULL, 0ULL, 0x0000000000000003ULL);
+    seed_entry(&table[n_entries++], "ix-bigfile", "ix fs chunked multi-slab stream",
+               "100% Ix actor: writes & streams 10KB multi-chunk big_ix.txt (--rw)", "ix_bigfile.ixsip",
+               CAP_FS_ACTOR, 0x000000000000a501ULL, 0ULL, 0ULL, 0x0000000000000005ULL);
     seed_entry(&table[n_entries++], "ix-analyze", "ix fs pure zero-copy wc",
-               "100% Ix pure fn: zero-copy PF_R file stats (use: analyze <file>)", "ixfs.ixsip",
+               "100% Ix pure fn: zero-copy PF_R file stats (use: analyze <file>)", "ix_analyze.ixsip",
                CAP_FS_PURE,  0x000000000000a501ULL, 0ULL, 0ULL, 0x0000000000000001ULL);
     /* 100% pure Ix compute SIP (on-demand load from Store, ZERO FS capability). */
     seed_entry(&table[n_entries++], "ix-fib", "ix ixcc math compute store",
@@ -1130,29 +1133,51 @@ uint64_t ixos_shell_main(void *region_base, uint64_t fs_req, uint64_t fs_resp, u
             if (ntok < 2) { ob_str(&sh->ob, "  usage: read <file>\n"); ob_flush(&sh->ob); continue; }
             char path[256];
             if (!join_scope_path(sh->scope, toks[1], path)) { ob_str(&sh->ob, "  invalid path\n"); ob_flush(&sh->ob); continue; }
-            struct ixos_fs_resp_view r;
-            uint64_t aid = 0;
-            if (ixos_fs_call_native(sh->fs_req, sh->fs_resp, IXOS_FS_REQ_READ,
-                                    path, "", 0, IXOS_FS_MAX_DATA, 0, 0, 0, &r, &aid) == 0) {
+            uint64_t off = 0, chunks = 0, first_slab = 0, total_sz = 0;
+            uint8_t last_byte = '\n';
+            int read_err = 0;
+            for (;;) {
+                struct ixos_fs_resp_view r;
+                uint64_t aid = 0;
+                if (ixos_fs_call_native(sh->fs_req, sh->fs_resp, IXOS_FS_REQ_READ,
+                                        path, "", off, IXOS_FS_MAX_DATA, 0, 0, 0, &r, &aid) != 0) {
+                    read_err = 1;
+                    break;
+                }
                 if (r.status != 0) {
                     ob_str(&sh->ob, "  read failed: ");
                     ob_errno_name(&sh->ob, r.status);
                     ob_str(&sh->ob, "\n");
-                } else {
-                    for (uint64_t i = 0; i < r.data.len; i++) {
-                        ob_char(&sh->ob, (char)ixos_ixcc_byte_at(&r.data, i));
-                    }
-                    if (r.data.len == 0 || ixos_ixcc_byte_at(&r.data, r.data.len - 1) != '\n') {
-                        ob_char(&sh->ob, '\n');
-                    }
-                    ob_str(&sh->ob, "  [PF_R slab=0x");
-                    ob_hex64(&sh->ob, r.raw_root);
-                    ob_str(&sh->ob, " size=");
-                    ob_u64(&sh->ob, r.data.len);
-                    ob_str(&sh->ob, "B]\n");
+                    ob_flush(&sh->ob);
+                    (void)ixos_drop_arena(aid);
+                    read_err = 1;
+                    break;
                 }
-                ob_flush(&sh->ob);
+                if (chunks == 0) { first_slab = r.raw_root; total_sz = r.file_size; }
+                chunks++;
+                for (uint64_t i = 0; i < r.data.len; i++) {
+                    uint8_t b = ixos_ixcc_byte_at(&r.data, i);
+                    ob_char(&sh->ob, (char)b);
+                    last_byte = b;
+                }
+                uint64_t got = r.data.len;
                 (void)ixos_drop_arena(aid);
+                off += got;
+                if (got == 0ULL || off >= total_sz || chunks >= 64ULL) break;
+            }
+            if (!read_err) {
+                if (off == 0ULL || last_byte != '\n') ob_char(&sh->ob, '\n');
+                ob_str(&sh->ob, "  [PF_R slab=0x");
+                ob_hex64(&sh->ob, first_slab);
+                ob_str(&sh->ob, " size=");
+                ob_u64(&sh->ob, off);
+                ob_str(&sh->ob, "B");
+                if (chunks > 1ULL) {
+                    ob_str(&sh->ob, " chunks=");
+                    ob_u64(&sh->ob, chunks);
+                }
+                ob_str(&sh->ob, "]\n");
+                ob_flush(&sh->ob);
             }
         } else if (str_eq(cmd, "write")) {
             if (!sh->session_rw) {
@@ -1256,7 +1281,7 @@ uint64_t ixos_shell_main(void *region_base, uint64_t fs_req, uint64_t fs_resp, u
             if (ntok < 2) { ob_str(&sh->ob, "  usage: analyze <file>\n"); ob_flush(&sh->ob); continue; }
             char path[256];
             if (!join_scope_path(sh->scope, toks[1], path)) { ob_str(&sh->ob, "  invalid path\n"); ob_flush(&sh->ob); continue; }
-            if (ensure_loaded(sh, IX_ANALYZE_ADDR, "ix-analyze", "ixfs.ixsip") < 0) {
+            if (ensure_loaded(sh, IX_ANALYZE_ADDR, "ix-analyze", "ix_analyze.ixsip") < 0) {
                 ob_str(&sh->ob, "  error: could not load ix-analyze from Store\n");
                 ob_flush(&sh->ob);
                 continue;

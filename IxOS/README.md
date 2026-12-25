@@ -312,6 +312,7 @@ and raw persistent-memory (`mmap`-of-live-pointers) storage:
 | `IxOS.Types` | 256-bit `Digest` (`4 × UInt64`), IDs, `PrincipalId` / `Account`, explicit capabilities (`LookupCap`, `LoadCap`, `SpawnCap`, `KillCap`, `IoCap`), multi-entrypoint `EntryKind` / `ParamSpec` / `EntrySpec` / `SpawnArg`, 71-class size table, `CodeModule`, `Payload` |
 | `IxOS.Format` | Multi-entrypoint `.ixsip` binary codec (`encodeImage`/`decodeImage`), structural validator (`validateImage` with pure-module stub restriction), load-time `call rel32` patcher (`patchImageText`), tagged `AdmissionProof`, and `AdmissionCache` (`admitImage`) |
 | `IxOS.HeapAbi` | Verified `IxCC` cross-SIP heap boundary ABI (`objectsStartOffset = 640`, `immortalRc = 0x80000000`, `sealImmortalHeader_*` proofs, fail-closed `validateSlabGraph` / `sealSlabGraph` ensuring slab-containment and zero-write `PF_R` frozen sharing) |
+| `IxOS.Fs` | Reusable pure-Ix capability filesystem client library (`FsReq`/`FsResp` pinned to real α-invariant 256-bit Ixon v5 hashes `fsReqTypeHash`/`fsRespTypeHash`, explicit `DirCap` handle, `TextStats` with proved chunk-boundary invariance `updateList_append` and lossless bit-packing `unpack_pack`, multi-chunk `splitChunks`/`repeatBytes`, and reusable `runFsActor` driver supporting single-RPC, atomic/multi-chunk `writeAll`, multi-chunk `PF_R` streaming `readStatsAll`, and zero-copy `callPure`) |
 | `IxOS.RtM` | Primitive kernel-pure runtime-interaction monad (`RtOp`, `RtRes`, `RtM`, `Monad`, `LawfulMonad`, productive `loop`, static `UsesOnly` confinement + `head_usesOnly`), plus universe-0 `IxCC`-compilable `RtStepMachine` / `RtPureStep` (`simulates_next`, `toStepMachine_eq_next`) and packed numeric `StepReq` ABI (`decode_encode`, `encode_lt`) |
 | `IxOS.Memory` | Unified OS slab pool (`allocPrivateSlab`, `setSlabUsedCells`, `releasePrivateSlab`, `transferPrivateSlab`, `freezeSlabToArena`, `addArenaRef`, `releaseArenaRef`, `moveArenaRef`, `detachForChannel`, `attachFromChannel`, `reclaimChannel`, `reclaimSip`) |
 | `IxOS.Ipc` | Content-addressed typed channels (`Channel`, `ChannelTable`, `openChannel`, `enqueue`, `dequeue`, `transferSender`, `transferReceiver`, `closeChannel`, `closeSipChannels`, `halfCloseSipChannels`) |
@@ -406,14 +407,14 @@ nix develop --command bash IxOS/demos/run_lean_multislab_demo.sh
 nix develop --command bash IxOS/demos/run_linux_fs_demo.sh
 
 # Run the Capability-Native IxOS Shell + 100% Pure Ix Linux FS demo:
-#   - compiles `IxFsApps.lean` (100% pure Ix -> `ix` -> `ixcc --ixos` -> `store/ixfs.ixsip`)
-#     speaking native `IxCC` `FsReq`/`FsResp` (real 256-bit α-invariant Ixon v5 hashes) directly
-#     to `linux_fs_sip.c`
+#   - compiles `IxFsApps.lean` (importing reusable `IxOS.Fs` -> `ix` -> `ixcc --ixos` -> per-app
+#     `.ixsip` packages in `store/`) speaking native `IxCC` `FsReq`/`FsResp` directly to `linux_fs_sip.c`
 #   - drives `ixos_shell_sip.c` through `caps`, `apps`, `mkdir`, `enter`, `where`, `write`, `mv`,
 #     `rm`, `ls`, `info`, zero-copy `PF_R` `read` + `analyze` (handing the exact `PF_R` page-cache
 #     slab to 100% pure Ix `IxFsMod.analyzeResp`), least-privilege `run ix-read` / `run ix-write`
-#     (RO `EACCES`), `run ix-write --rw`, `run ix-read --mock` (dynamic MockFS swap!), on-demand
-#     Store loading (`ix_fib.ixsip`), session `lock`, and zero-C `ixPipelineStep`!
+#     (RO `EACCES`), `run ix-write --rw`, `run ix-bigfile --rw` (10,000B 3-chunk multi-slab write &
+#     3-chunk `PF_R` streaming read!), `run ix-read --mock` (dynamic MockFS swap!), on-demand Store
+#     loading (`ix_fib.ixsip`), session `lock`, and zero-C `ixPipelineStep`!
 nix develop --command bash IxOS/demos/run_ixos_shell_demo.sh
 # Or sit directly at the live interactive `ixos [/:rw]>` prompt in your terminal:
 nix develop --command bash IxOS/demos/run_ixos_shell_demo.sh --interactive

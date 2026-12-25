@@ -87,24 +87,32 @@ IX_ANALYZE_ADDR="000000000000a50100000000000000000000000000000000000000000000000
 IX_READER_ADDR="000000000000a501000000000000000000000000000000000000000000000002"
 IX_WRITER_ADDR="000000000000a501000000000000000000000000000000000000000000000003"
 IX_PIPE_ADDR="000000000000a501000000000000000000000000000000000000000000000004"
+IX_BIGFILE_ADDR="000000000000a501000000000000000000000000000000000000000000000005"
 IX_FIB_ADDR="5555555555555555555555555555555555555555555555555555555555550001"
 
-echo "=== 1. Compile 100% pure Ix FS SIPs (IxFsApps.lean) + ix_fib.ixsip into Store ==="
-"$IX" compile --no-build --consts IxFsMod.analyzeResp,IxFsMod.ixReaderStep,IxFsMod.ixWriterStep,IxFsMod.ixPipelineStep \
+echo "=== 1. Compile 100% pure Ix FS SIPs (IxFsApps.lean importing IxOS.Fs) + ix_fib.ixsip into Store ==="
+lake -d "$ROOT" env "$IX" compile --no-build \
+    --consts IxFsMod.analyzeResp,IxFsMod.ixReaderStep,IxFsMod.ixWriterStep,IxFsMod.ixPipelineStep,IxFsMod.ixBigFileStep \
     --equations --out "$TMP/ixfs.ixe" "$ROOT/demos/IxFsApps.lean" >/dev/null
-"$IXCC" compile --ixos --replay-only "$TMP/ixfs.ixe" \
-    --root IxFsMod.analyzeResp \
-    --root IxFsMod.ixReaderStep \
-    --root IxFsMod.ixWriterStep \
-    --root IxFsMod.ixPipelineStep \
-    -o "$TMP/ixfs.o" --stats
-"$PACK" pack "$TMP/ixfs.o" -o "$STORE/ixfs.ixsip" --init cx_init \
+"$IXCC" compile --ixos --replay-only "$TMP/ixfs.ixe" --root IxFsMod.analyzeResp    -o "$TMP/ix_analyze.o" >/dev/null
+"$IXCC" compile --ixos --replay-only "$TMP/ixfs.ixe" --root IxFsMod.ixReaderStep   -o "$TMP/ix_reader.o"  >/dev/null
+"$IXCC" compile --ixos --replay-only "$TMP/ixfs.ixe" --root IxFsMod.ixWriterStep   -o "$TMP/ix_writer.o"  >/dev/null
+"$IXCC" compile --ixos --replay-only "$TMP/ixfs.ixe" --root IxFsMod.ixPipelineStep -o "$TMP/ix_pipe.o"    >/dev/null
+"$IXCC" compile --ixos --replay-only "$TMP/ixfs.ixe" --root IxFsMod.ixBigFileStep  -o "$TMP/ix_bigfile.o" --stats
+
+"$PACK" pack "$TMP/ix_analyze.o" -o "$STORE/ix_analyze.ixsip" --init cx_init \
     --entry "cx_IxFsMod_analyzeResp.placed=$IX_ANALYZE_ADDR:pure" \
-    --param "frozen:$FS_RESP_T" --param "chan-send:$NAT_T" --ret "$NAT_T" \
+    --param "frozen:$FS_RESP_T" --param "chan-send:$NAT_T" --ret "$NAT_T" >/dev/null
+"$PACK" pack "$TMP/ix_reader.o" -o "$STORE/ix_reader.ixsip" --init cx_init \
     --entry "cx_IxFsMod_ixReaderStep.placed=$IX_READER_ADDR:actor" \
-    --param "chan-send:$FS_REQ_T" --param "chan-recv:$FS_RESP_T" --param "chan-send:$NAT_T" \
+    --param "chan-send:$FS_REQ_T" --param "chan-recv:$FS_RESP_T" --param "chan-send:$NAT_T" >/dev/null
+"$PACK" pack "$TMP/ix_writer.o" -o "$STORE/ix_writer.ixsip" --init cx_init \
     --entry "cx_IxFsMod_ixWriterStep.placed=$IX_WRITER_ADDR:actor" \
-    --param "chan-send:$FS_REQ_T" --param "chan-recv:$FS_RESP_T" --param "chan-send:$NAT_T" \
+    --param "chan-send:$FS_REQ_T" --param "chan-recv:$FS_RESP_T" --param "chan-send:$NAT_T" >/dev/null
+"$PACK" pack "$TMP/ix_bigfile.o" -o "$STORE/ix_bigfile.ixsip" --init cx_init \
+    --entry "cx_IxFsMod_ixBigFileStep.placed=$IX_BIGFILE_ADDR:actor" \
+    --param "chan-send:$FS_REQ_T" --param "chan-recv:$FS_RESP_T" --param "chan-send:$NAT_T" >/dev/null
+"$PACK" pack "$TMP/ix_pipe.o" -o "$TMP/ix_pipe.ixsip" --init cx_init \
     --entry "cx_IxFsMod_ixPipelineStep.placed=$IX_PIPE_ADDR:actor" >/dev/null
 
 "$IX" compile --no-build --consts LeanStepApps.fibStep --equations \
@@ -205,7 +213,12 @@ send_cmd "run ix-read"
 send_cmd "run ix-write"
 # Explicit write grant: `run ix-write --rw` creates & verifies real host `docs/ix_note.txt`!
 send_cmd "run ix-write --rw"
+# Multi-chunk (> 4 KiB) pure Ix I/O: default RO fails closed (EACCES), --rw writes & streams 10KB (3 chunks)!
+send_cmd "run ix-bigfile"
+send_cmd "run ix-bigfile --rw"
+sleep 0.35
 send_cmd "ls"
+send_cmd "info big_ix.txt"
 send_cmd "read ix_note.txt"
 # Per-process FS virtualization: exact same 100% pure Ix `ix-read` wired to MockFS!
 send_cmd "run ix-read --mock"
@@ -227,6 +240,7 @@ sleep 0.3
 
 echo ""
 echo "=== 4. Zero-C Pure Ix Pipeline (ixPipelineStep <-> linux_fs_sip -> PF_R analyzeResp) ==="
+"$CTL" --socket "$SOCK" load "$TMP/ix_pipe.ixsip" >/dev/null
 "$CTL" --socket "$SOCK" spawn-fs-bidir 0 \
     "$IX_PIPE_ADDR" "$FS_SRV_ADDR" "$FS_REQ_T" "$FS_RESP_T" 4 \
     "slot=$IX_ANALYZE_ADDR:$FS_RESP_T:$NAT_T" >/dev/null
@@ -255,6 +269,9 @@ DAEMON_PID=""
 # Verify real Linux host files persisted cleanly on `--mount`!
 [[ "$(cat "$MNT/docs/hello.txt")"   == "Hello from IxOS Capability Shell!" ]]
 [[ "$(cat "$MNT/docs/ix_note.txt")" == "Written by 100% pure Ix SIP!" ]]
+[[ "$(wc -c < "$MNT/docs/big_ix.txt")" -eq 10000 ]]
+[[ "$(wc -l < "$MNT/docs/big_ix.txt")" -eq 500 ]]
+[[ "$(wc -w < "$MNT/docs/big_ix.txt")" -eq 2000 ]]
 [[ "$(cat "$MNT/ix_pipe.txt")"      == "IxOS zero-copy PF_R page cache!" ]]
 [[ ! -e "$MNT/docs/kept.txt" ]]
 [[ ! -e "$MNT/docs/nope.txt" ]]
@@ -269,9 +286,14 @@ fi
 
 for expected in \
     "proto=IxCC.FsReq/FsResp" \
-    "[store] fetching 'ixfs.ixsip'" \
+    "[store] fetching 'ix_analyze.ixsip'" \
+    "[store] fetching 'ix_reader.ixsip'" \
+    "[store] fetching 'ix_writer.ixsip'" \
+    "[store] fetching 'ix_bigfile.ixsip'" \
     "file       33B  hello.txt" \
     "file       28B  ix_note.txt" \
+    "file    10000B  big_ix.txt" \
+    "path=/docs/big_ix.txt kind=file size=10000B" \
     "bytes=33 words=5 lines=0 sum=2982" \
     "granted DirCap(/docs, ro)" \
     "actor-log tag=201 v0=33 v1=2982" \
@@ -281,6 +303,12 @@ for expected in \
     "granted DirCap(/docs, rw)" \
     "actor-log tag=301 v0=28 v1=2216" \
     "'ix-write' exited code=0" \
+    "actor-log tag=513 v0=13 v1=0" \
+    "'ix-bigfile' exited code=13 (EACCES)" \
+    "actor-log tag=501 v0=10000 v1=3" \
+    "actor-log tag=502 v0=10000 v1=730000" \
+    "actor-log tag=503 v0=2000 v1=500" \
+    "'ix-bigfile' exited code=0" \
     "granted MockFS(virtual-ram, ro)" \
     "actor-log tag=201 v0=21 v1=2017" \
     "fetching 'ix_fib.ixsip'" \
