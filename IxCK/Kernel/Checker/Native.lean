@@ -4550,9 +4550,16 @@ def checkBasisDeclCached {md : Mode} (st : CachedCheckState md) (kind : BasisKin
     | .ok (limit', env', indTrie') =>
       .ok ⟨ctx.refreshCaps limit', limit', env', indTrie', cache, lc, uc, arena⟩
 
+/-- Thread `arena`'s ephemeral local overlay through a declaration check by interning
+the declaration's scratch `HExpr` into `locExprs`/`locLevels` and resetting the local
+overlay in `O(1)` at the declaration boundary (preserving persistent `envLevels`/`envExprs`). -/
+@[inline] def DualArena.cycleDeclScratch {md : Mode} (arena : DualArena md)
+    (h : HExpr md) : DualArena md :=
+  (arena.internHExprDirect h).1.resetLocal
+
 /-- Check one declaration against immortal read-only `st.ctx` (`FinalHEnv`) while keeping
-thread-local flat `.packed` `st.cache` warm (bounded by `bumpIntern`) and resetting
-`st.arena`'s ephemeral local overlay in `O(1)` per declaration. -/
+thread-local flat `.packed` `st.cache` warm (bounded by `bumpIntern`) and cycling
+`st.arena`'s ephemeral local overlay through each declaration's terms with `O(1)` `resetLocal`. -/
 def checkDeclNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidences md)
     (st : CachedCheckState md) (d : Declaration md) : SilentM md (CachedCheckState md) :=
   if !declAnchorOkFO d then .error ()
@@ -4568,6 +4575,7 @@ def checkDeclNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidenc
       match checkConstantValCached fuel preAnnotated ctx limit cv cache lc uc with
       | .error _ => .error ()
       | .ok ⟨cv', tyH', c1, lc1, uc1⟩ =>
+        let arena := arena.cycleDeclScratch tyH'
         let (valH, lc2, c1i) := hLiftExprIC value lc1 c1
         if !HExpr.looseBVarsBounded 0 valH then .error ()
         else if HExpr.hasFvar valH then .error ()
@@ -4625,6 +4633,7 @@ def checkDeclNative {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evidenc
       match checkConstantValCached fuel preAnnotated ctx limit cv cache lc uc with
       | .error _ => .error ()
       | .ok ⟨cv', tyH', c1, lc1, uc1⟩ =>
+        let arena := arena.cycleDeclScratch tyH'
         match inferCached fuel ctx 0 tyH' c1 with
         | .err => .error ()
         | .ok stype c2 =>
@@ -4852,6 +4861,7 @@ def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evid
       match checkConstantValCached fuel preAnnotated ctx limit cv cache lc uc with
       | .error _ => .error ()
       | .ok ⟨cv', tyH', c1, lc1, uc1⟩ =>
+        let arena := arena.cycleDeclScratch tyH'
         let (valH, lc2, c1i) := hLiftExprIC value lc1 c1
         if !HExpr.looseBVarsBounded 0 valH then .error ()
         else if HExpr.hasFvar valH then .error ()
@@ -4913,6 +4923,7 @@ def checkDeclNativeSeq {md : Mode} (fuel : Nat) (preAnnotated : Bool) (ev : Evid
       match checkConstantValCached fuel preAnnotated ctx limit cv cache lc uc with
       | .error _ => .error ()
       | .ok ⟨cv', tyH', c1, lc1, uc1⟩ =>
+        let arena := arena.cycleDeclScratch tyH'
         match inferCached fuel ctx 0 tyH' c1 with
         | .err => .error ()
         | .ok stype c2 =>

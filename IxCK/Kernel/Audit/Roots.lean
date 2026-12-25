@@ -750,7 +750,10 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Admission.UserAxioms.Mod
 -- inductive installer updates compiled-function counts (`6754 -> 6800`) and retires 1 ruled csimp
 -- (`defeqLoopI_eq_defeqLoopFast`: `41 -> 40`); externs, `implemented_by`, `unsafe`, and
 -- `computed_field` counts are unchanged.
-/-- info: runtime closure of [Ix.Kernel.Cached.checkDecls]: 7223 compiled functions; inherited externs 81, implemented_by 0, unsafe 61, csimp 9; ruled computed_field 31, ctorIdx 20, implemented_by 1, csimp 40 -/
+-- Mode specialization (`@[specialize mode md]` in `CheckerC`/`Reader`), RC-linear inductive
+-- block install (`checkBlockS_eq_fast`), empty-level/atom short-circuits in `StateC`/`CoreC`,
+-- and task-parallel `literalEdges_eq_fast` update counts with zero new externs or unruled findings.
+/-- info: runtime closure of [Ix.Kernel.Cached.checkDecls]: 6366 compiled functions; inherited externs 81, implemented_by 0, unsafe 60, csimp 8; ruled computed_field 31, ctorIdx 19, implemented_by 1, csimp 40 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.kernelOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -803,8 +806,10 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.kernelOperations Ix.Ker
 -- stream-reader interning (`InternCache`, `readRecordsBare_eq_fast`) update counts
 -- with zero unruled findings.
 -- Adding `IndCaps.{all, nparams, ctors}` adds 9 compiled functions; externs, unsafe, csimp and rulings unchanged.
+-- Mode specialization (`@[specialize md]`) and task-parallel `literalEdges_eq_fast`
+-- update counts with zero new externs or unruled findings.
 /-- info: runtime closure of [Ix.Kernel.Reader.readRecords,
- Ix.Kernel.Admission.readStream]: 3159 compiled functions; inherited externs 89, implemented_by 0, unsafe 68, csimp 7; ruled computed_field 31, ctorIdx 24, implemented_by 1, csimp 23 -/
+ Ix.Kernel.Admission.readStream]: 3226 compiled functions; inherited externs 89, implemented_by 0, unsafe 68, csimp 7; ruled computed_field 31, ctorIdx 24, implemented_by 1, csimp 23 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.readerOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -867,10 +872,13 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.readerOperations Ix.Ker
 -- Combining cheap projections / official `is_def_eq_core` staging with the uniform checked
 -- inductive installer updates compiled-function counts (`11254 -> 11313`) and retires 1 ruled csimp
 -- (`54 -> 53`); externs, `implemented_by`, `unsafe`, and `computed_field` counts are unchanged.
+-- Mode specialization (`CheckerC`/`Reader`), RC-linear `checkBlockS_eq_fast`, `StateC`/`CoreC`
+-- short-circuits, and `literalEdges_eq_fast` update counts across this closure, the tiered one,
+-- and the user-axiom one, with zero new externs and zero unruled findings.
 /-- info: runtime closure of [Ix.Kernel.Admission.checkBytes,
  Ix.Kernel.Admission.checkBytesWith,
  Ix.Kernel.Admission.checkConstantsWith,
- Ix.Kernel.Admission.checkConstants]: 12320 compiled functions; inherited externs 121, implemented_by 0, unsafe 82, csimp 13; ruled computed_field 31, ctorIdx 38, implemented_by 1, csimp 53 -/
+ Ix.Kernel.Admission.checkConstants]: 12329 compiled functions; inherited externs 121, implemented_by 0, unsafe 81, csimp 12; ruled computed_field 31, ctorIdx 37, implemented_by 1, csimp 53 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.publicOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -952,8 +960,10 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.publicOperations Ix.Ker
 -- Combining cheap projections / official `is_def_eq_core` staging with the uniform checked
 -- inductive installer updates compiled-function counts (`11695 -> 11763`) and retires 1 ruled csimp
 -- (`54 -> 53`); externs, `implemented_by`, `unsafe`, and `computed_field` counts are unchanged.
+-- Mode specialization (`CheckerC`/`Reader`), RC-linear `checkBlockS_eq_fast`, `StateC`/`CoreC`
+-- short-circuits, and `literalEdges_eq_fast` update counts with zero new externs or unruled findings.
 /-- info: runtime closure of [Ix.Kernel.Admission.checkBytesTiered,
- Ix.Kernel.Admission.checkConstantsTiered]: 12770 compiled functions; inherited externs 121, implemented_by 0, unsafe 83, csimp 13; ruled computed_field 31, ctorIdx 39, implemented_by 1, csimp 53 -/
+ Ix.Kernel.Admission.checkConstantsTiered]: 12779 compiled functions; inherited externs 121, implemented_by 0, unsafe 82, csimp 12; ruled computed_field 31, ctorIdx 38, implemented_by 1, csimp 53 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.tierOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 
@@ -1002,6 +1012,8 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Admission.Tier] Ix.Kerne
 -- Combining cheap projections / official `is_def_eq_core` staging with the uniform checked
 -- inductive installer updates compiled-function counts (`10722 -> 10777`) and retires 1 ruled csimp
 -- (`54 -> 53`); externs, `implemented_by`, `unsafe`, and `computed_field` counts are unchanged.
+-- Mode specialization (`CheckerC`/`Reader`), RC-linear `checkBlockS_eq_fast`, `StateC`/`CoreC`
+-- short-circuits, and `literalEdges_eq_fast` update counts with zero new externs or unruled findings.
 /-- info: runtime closure of [Ix.Kernel.Admission.checkBytesWithUserAxioms,
  Ix.Kernel.Admission.checkConstantsWithUserAxioms,
  Ix.Kernel.Admission.checkBytesTieredUsingWithUserAxioms,
@@ -1011,7 +1023,7 @@ run_cmd Ix.Kernel.Audit.checkImportsWith #[`IxCK.Kernel.Admission.Tier] Ix.Kerne
  Ix.Kernel.Admission.checkBytesTieredUsingUnder,
  Ix.Kernel.Admission.checkConstantsTieredUnder,
  Ix.Kernel.Cached.checkDeclsWithUserAxioms,
- Ix.Kernel.Cached.annotDeclStepWithUserAxioms]: 11793 compiled functions; inherited externs 120, implemented_by 0, unsafe 83, csimp 11; ruled computed_field 31, ctorIdx 39, implemented_by 1, csimp 53 -/
+ Ix.Kernel.Cached.annotDeclStepWithUserAxioms]: 10988 compiled functions; inherited externs 120, implemented_by 0, unsafe 82, csimp 10; ruled computed_field 31, ctorIdx 38, implemented_by 1, csimp 53 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ix.Kernel.Audit.userAxiomOperations Ix.Kernel.Audit.runtimeAllowlist Ix.Kernel.Audit.runtimeRulings
 

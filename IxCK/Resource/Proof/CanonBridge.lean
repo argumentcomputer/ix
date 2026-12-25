@@ -3612,17 +3612,9 @@ theorem oracle_type_sort (env : Env .anon) (sh : Key .anon → Option (List Ctor
 theorem oracle_node_sort (env : Env .anon) (sh : Key .anon → Option (List CtorShape))
     (f dpt d : Nat) (u : Level) :
     (oracleClassifier env sh { fuel := f + 1, depth := dpt + 1 }).node d (.sort u) = .ok .irr := by
-  have hmem : ∀ (e : KExpr), (∅ : Std.HashMap KExpr KExpr)[e]? = none :=
-    fun _ => Std.HashMap.getElem?_emptyWithCapacity
   unfold oracleClassifier StateT.run' oNodeClassM oInferM oTypeClassM oWhnfM liftKernel coreKnotI
-  dsimp only [Ix.Kernel.Cached.memoAnnotI, Ix.Kernel.Cached.memoEI, Ix.Kernel.Cached.annotateBodyI, Ix.Kernel.Cached.inferBodyI,
-    Bind.bind, StateT.bind, Except.bind, pure, Except.pure, Functor.map, Except.map,
-    get, getThe, MonadStateOf.get, StateT.get, modify, modifyGet, MonadStateOf.modifyGet, StateT.run]
-  dsimp only [Ix.Kernel.Cached.annotateBodyI, Ix.Kernel.Cached.inferBodyI,
-    Bind.bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, Functor.map, Except.map,
-    get, getThe, MonadStateOf.get, StateT.get, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, StateT.run]
-  rw [hmem (.sort u)]
-  dsimp only [Ix.Kernel.Cached.inferBodyI,
+  dsimp only [Ix.Kernel.Cached.memoAnnotI, Ix.Kernel.Cached.memoInferI, Ix.Kernel.Cached.memoEI,
+    Ix.Kernel.Cached.annotateBodyI, Ix.Kernel.Cached.inferBodyI,
     Bind.bind, StateT.bind, Except.bind, pure, StateT.pure, Except.pure, Functor.map, Except.map,
     get, getThe, MonadStateOf.get, StateT.get, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet, StateT.run]
 

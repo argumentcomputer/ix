@@ -5079,11 +5079,11 @@ theorem checkDeclNative_step {md : Mode} {J : Judgements md} (hJ : RulesPack J)
                             cv.name jv c5 with
                         | .ok c6 => .ok ⟨ctx.refreshCaps (limit + 1), limit + 1,
                             ⟨.defnInfo rcv.cv jv hint :: env.consts⟩,
-                            indTrie.overlay (.defnInfo rcv.cv jv hint), c6, lc2, uc2, arena.resetLocal⟩
+                            indTrie.overlay (.defnInfo rcv.cv jv hint), c6, lc2, uc2, arena.resetLocal.cycleDeclScratch rcv.typeH⟩
                         | .error _ => .error ()
                       else .ok ⟨ctx.refreshCaps (limit + 1), limit + 1,
                           ⟨.defnInfo rcv.cv jv hint :: env.consts⟩,
-                          indTrie.overlay (.defnInfo rcv.cv jv hint), c5, lc2, uc2, arena.resetLocal⟩) :
+                          indTrie.overlay (.defnInfo rcv.cv jv hint), c5, lc2, uc2, arena.resetLocal.cycleDeclScratch rcv.typeH⟩) :
                       SilentM md (CachedCheckState md)) = .ok st' := by
                   rw [hcvName] at h
                   by_cases hno : natOpNames.contains cv.name = true
@@ -5710,12 +5710,12 @@ theorem checkDeclNativeSeq_step {md : Mode} {J : Judgements md} (hJ : RulesPack 
                         | .ok c6 => .ok ⟨(ctx.insertSlot (UInt32.ofNat (limit + 1))
                               (.defnInfo ⟨cv.name, rcv.cv.levelParams, rcv.typeH⟩ jvH hint)).refreshCaps (limit + 1),
                             limit + 1, ⟨.defnInfo rcv.cv jv hint :: env.consts⟩,
-                            indTrie.overlay (.defnInfo rcv.cv jv hint), c6, lc2, uc2, arena.resetLocal⟩
+                            indTrie.overlay (.defnInfo rcv.cv jv hint), c6, lc2, uc2, arena.resetLocal.cycleDeclScratch rcv.typeH⟩
                         | .error _ => .error ()
                       else .ok ⟨(ctx.insertSlot (UInt32.ofNat (limit + 1))
                             (.defnInfo ⟨cv.name, rcv.cv.levelParams, rcv.typeH⟩ jvH hint)).refreshCaps (limit + 1),
                           limit + 1, ⟨.defnInfo rcv.cv jv hint :: env.consts⟩,
-                          indTrie.overlay (.defnInfo rcv.cv jv hint), c5, lc2, uc2, arena.resetLocal⟩) :
+                          indTrie.overlay (.defnInfo rcv.cv jv hint), c5, lc2, uc2, arena.resetLocal.cycleDeclScratch rcv.typeH⟩) :
                       SilentM md (CachedCheckState md)) = .ok st' := by
                   rw [hcvName] at hag2
                   by_cases hno : natOpNames.contains cv.name = true

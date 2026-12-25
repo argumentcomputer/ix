@@ -203,46 +203,66 @@ private theorem memoEI_whnfCoreFull_sim (henv : EnvWF env)
   have hden : RelC i i := rfl
   intro v' s' hr
   rw [show (coreKnotI mode (mkFEnv env) (f + 1)).whnfCore false d i =
-    memoEI (·.whnfCoreC) (fun st mp => { st with whnfCoreC := mp })
+    memoWhnfCoreI (·.whnfCoreC) (fun st mp => { st with whnfCoreC := mp })
       (fun d e => whnfCoreBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) false d e)
       d i from rfl] at hr
-  simp only [memoEI, Bind.bind, StateT.bind, get, getThe,
-    MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
-    Except.bind] at hr
-  cases hl : s₀.whnfCoreC[i]? with
-  | some j =>
-    rw [hl] at hr
-    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
-    obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
-    obtain ⟨F, hall⟩ := hs.whnfCoreC i _ hl
-    have hrun := hall d hw.to_wscopedB
-    exact ⟨hs, j, ⟨rfl, whnfCore_WScoped henv F hrun hw⟩,
-      F, hrun⟩
-  | none =>
-    rw [hl] at hr
-    try dsimp only at hr
-    try simp only [StateT.bind] at hr
-    cases hb : whnfCoreBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) false d i s₀
-        with
-    | error err =>
-      rw [hb] at hr
-      simp only [Bind.bind, Except.bind] at hr
-      exact nomatch hr
-    | ok pr =>
-      obtain ⟨r, s₁⟩ := pr
-      rw [hb] at hr
-      simp only [Bind.bind, Except.bind, modify, modifyGet,
-        MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure,
-        Except.pure, Except.ok.injEq] at hr
+  have hmem :
+      (match i with | .sort _ | .fvar .. | .forallE .. | .lam .. | .const .. | .lit _ => True | _ => False) ∨
+      memoWhnfCoreI (·.whnfCoreC) (fun st mp => { st with whnfCoreC := mp })
+        (fun d e => whnfCoreBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) false d e) d i =
+      memoEI (·.whnfCoreC) (fun st mp => { st with whnfCoreC := mp })
+        (fun d e => whnfCoreBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) false d e) d i := by
+    cases i <;> first | exact Or.inl trivial | exact Or.inr rfl
+  rcases hmem with hatom | hmemo
+  · have hr' : whnfCoreBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) false d i s₀ = .ok (v', s') := by
+      unfold whnfCoreBodyI
+      rw [show whnfCoreLoopFuel = (whnfCoreLoopFuel - 1) + 1 by unfold whnfCoreLoopFuel; rfl,
+        whnfCoreLoopI, whnfCoreStepI.eq_def]
+      cases i with
+      | sort _ | fvar _ _ | forallE _ _ _ | lam _ _ _ | const _ _ | lit _ => exact hr
+      | bvar _ | app _ _ | letE _ _ _ _ | proj _ _ _ => cases hatom
+    obtain ⟨hs₁, v, ⟨rfl, hwv⟩, F, hF⟩ := hbody hs hden hw v' s' hr'
+    rw [whnfCoreBody_atF] at hF
+    rw [← whnfCore_succ] at hF
+    exact ⟨hs₁, v', ⟨rfl, hwv⟩, F + 1, hF⟩
+  · rw [hmemo] at hr
+    simp only [memoEI, Bind.bind, StateT.bind, get, getThe,
+      MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
+      Except.bind] at hr
+    cases hl : s₀.whnfCoreC[i]? with
+    | some j =>
+      rw [hl] at hr
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
       obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
-      obtain ⟨hs₁, v, ⟨rfl, hwv⟩, F, hF⟩ := hbody hs hden hw r s₁ hb
-      rw [whnfCoreBody_atF] at hF
-      rw [← whnfCore_succ] at hF
-      have hins := hs₁.insertWhnfCoreC
-        ⟨F + 1, fun d' hd' => by
-          rw [whnfCore_depth_inv henv (F + 1) hd' hw.to_wscopedB]
-          exact hF⟩
-      exact ⟨hins, r, ⟨rfl, hwv⟩, F + 1, hF⟩
+      obtain ⟨F, hall⟩ := hs.whnfCoreC i _ hl
+      have hrun := hall d hw.to_wscopedB
+      exact ⟨hs, j, ⟨rfl, whnfCore_WScoped henv F hrun hw⟩,
+        F, hrun⟩
+    | none =>
+      rw [hl] at hr
+      try dsimp only at hr
+      try simp only [StateT.bind] at hr
+      cases hb : whnfCoreBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) false d i s₀
+          with
+      | error err =>
+        rw [hb] at hr
+        simp only [Bind.bind, Except.bind] at hr
+        exact nomatch hr
+      | ok pr =>
+        obtain ⟨r, s₁⟩ := pr
+        rw [hb] at hr
+        simp only [Bind.bind, Except.bind, modify, modifyGet,
+          MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure,
+          Except.pure, Except.ok.injEq] at hr
+        obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
+        obtain ⟨hs₁, v, ⟨rfl, hwv⟩, F, hF⟩ := hbody hs hden hw r s₁ hb
+        rw [whnfCoreBody_atF] at hF
+        rw [← whnfCore_succ] at hF
+        have hins := hs₁.insertWhnfCoreC
+          ⟨F + 1, fun d' hd' => by
+            rw [whnfCore_depth_inv henv (F + 1) hd' hw.to_wscopedB]
+            exact hF⟩
+        exact ⟨hins, r, ⟨rfl, hwv⟩, F + 1, hF⟩
 
 private theorem memoEI_whnfCoreCheap_sim (henv : EnvWF env)
     (hbody : ∀ {s₀ : CState md} {d : Nat} {i : Expr md} {e : Expr md},
@@ -258,46 +278,66 @@ private theorem memoEI_whnfCoreCheap_sim (henv : EnvWF env)
   have hden : RelC i i := rfl
   intro v' s' hr
   rw [show (coreKnotI mode (mkFEnv env) (f + 1)).whnfCore true d i =
-    memoEI (·.whnfCoreCheapC) (fun st mp => { st with whnfCoreCheapC := mp })
+    memoWhnfCoreI (·.whnfCoreCheapC) (fun st mp => { st with whnfCoreCheapC := mp })
       (fun d e => whnfCoreBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) true d e)
       d i from rfl] at hr
-  simp only [memoEI, Bind.bind, StateT.bind, get, getThe,
-    MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
-    Except.bind] at hr
-  cases hl : s₀.whnfCoreCheapC[i]? with
-  | some j =>
-    rw [hl] at hr
-    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
-    obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
-    obtain ⟨F, hall⟩ := hs.whnfCoreCheapC i _ hl
-    have hrun := hall d hw.to_wscopedB
-    exact ⟨hs, j, ⟨rfl, whnfCore_WScoped henv F hrun hw⟩,
-      F, hrun⟩
-  | none =>
-    rw [hl] at hr
-    try dsimp only at hr
-    try simp only [StateT.bind] at hr
-    cases hb : whnfCoreBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) true d i s₀
-        with
-    | error err =>
-      rw [hb] at hr
-      simp only [Bind.bind, Except.bind] at hr
-      exact nomatch hr
-    | ok pr =>
-      obtain ⟨r, s₁⟩ := pr
-      rw [hb] at hr
-      simp only [Bind.bind, Except.bind, modify, modifyGet,
-        MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure,
-        Except.pure, Except.ok.injEq] at hr
+  have hmem :
+      (match i with | .sort _ | .fvar .. | .forallE .. | .lam .. | .const .. | .lit _ => True | _ => False) ∨
+      memoWhnfCoreI (·.whnfCoreCheapC) (fun st mp => { st with whnfCoreCheapC := mp })
+        (fun d e => whnfCoreBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) true d e) d i =
+      memoEI (·.whnfCoreCheapC) (fun st mp => { st with whnfCoreCheapC := mp })
+        (fun d e => whnfCoreBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) true d e) d i := by
+    cases i <;> first | exact Or.inl trivial | exact Or.inr rfl
+  rcases hmem with hatom | hmemo
+  · have hr' : whnfCoreBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) true d i s₀ = .ok (v', s') := by
+      unfold whnfCoreBodyI
+      rw [show whnfCoreLoopFuel = (whnfCoreLoopFuel - 1) + 1 by unfold whnfCoreLoopFuel; rfl,
+        whnfCoreLoopI, whnfCoreStepI.eq_def]
+      cases i with
+      | sort _ | fvar _ _ | forallE _ _ _ | lam _ _ _ | const _ _ | lit _ => exact hr
+      | bvar _ | app _ _ | letE _ _ _ _ | proj _ _ _ => cases hatom
+    obtain ⟨hs₁, v, ⟨rfl, hwv⟩, F, hF⟩ := hbody hs hden hw v' s' hr'
+    rw [whnfCoreBody_atF] at hF
+    rw [← whnfCore_succ] at hF
+    exact ⟨hs₁, v', ⟨rfl, hwv⟩, F + 1, hF⟩
+  · rw [hmemo] at hr
+    simp only [memoEI, Bind.bind, StateT.bind, get, getThe,
+      MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
+      Except.bind] at hr
+    cases hl : s₀.whnfCoreCheapC[i]? with
+    | some j =>
+      rw [hl] at hr
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
       obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
-      obtain ⟨hs₁, v, ⟨rfl, hwv⟩, F, hF⟩ := hbody hs hden hw r s₁ hb
-      rw [whnfCoreBody_atF] at hF
-      rw [← whnfCore_succ] at hF
-      have hins := hs₁.insertWhnfCoreCheapC
-        ⟨F + 1, fun d' hd' => by
-          rw [whnfCore_depth_inv henv (F + 1) hd' hw.to_wscopedB]
-          exact hF⟩
-      exact ⟨hins, r, ⟨rfl, hwv⟩, F + 1, hF⟩
+      obtain ⟨F, hall⟩ := hs.whnfCoreCheapC i _ hl
+      have hrun := hall d hw.to_wscopedB
+      exact ⟨hs, j, ⟨rfl, whnfCore_WScoped henv F hrun hw⟩,
+        F, hrun⟩
+    | none =>
+      rw [hl] at hr
+      try dsimp only at hr
+      try simp only [StateT.bind] at hr
+      cases hb : whnfCoreBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) true d i s₀
+          with
+      | error err =>
+        rw [hb] at hr
+        simp only [Bind.bind, Except.bind] at hr
+        exact nomatch hr
+      | ok pr =>
+        obtain ⟨r, s₁⟩ := pr
+        rw [hb] at hr
+        simp only [Bind.bind, Except.bind, modify, modifyGet,
+          MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure,
+          Except.pure, Except.ok.injEq] at hr
+        obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
+        obtain ⟨hs₁, v, ⟨rfl, hwv⟩, F, hF⟩ := hbody hs hden hw r s₁ hb
+        rw [whnfCoreBody_atF] at hF
+        rw [← whnfCore_succ] at hF
+        have hins := hs₁.insertWhnfCoreCheapC
+          ⟨F + 1, fun d' hd' => by
+            rw [whnfCore_depth_inv henv (F + 1) hd' hw.to_wscopedB]
+            exact hF⟩
+        exact ⟨hins, r, ⟨rfl, hwv⟩, F + 1, hF⟩
 
 theorem memoEI_whnfCore_sim (henv : EnvWF env)
     (hbody : ∀ {c : Bool} {s₀ : CState md} {d : Nat} {i : Expr md} {e : Expr md},
@@ -327,44 +367,77 @@ theorem memoEI_whnf_sim (henv : EnvWF env)
   have hden : RelC i i := rfl
   intro v' s' hr
   rw [show (coreKnotI mode (mkFEnv env) (f + 1)).whnf d i =
-    memoEI (·.whnfC) (fun st mp => { st with whnfC := mp })
+    memoWhnfI
       (fun d e => whnfBodyI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d e)
       d i from rfl] at hr
-  simp only [memoEI, Bind.bind, StateT.bind, get, getThe,
-    MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
-    Except.bind] at hr
-  cases hl : s₀.whnfC[i]? with
-  | some j =>
-    rw [hl] at hr
-    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
-    obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
-    obtain ⟨F, hall⟩ := hs.whnfC i _ hl
-    have hrun := hall d hw.to_wscopedB
-    exact ⟨hs, j, ⟨rfl, whnf_WScoped henv F hrun hw⟩, F, hrun⟩
-  | none =>
-    rw [hl] at hr
-    try dsimp only at hr
-    try simp only [StateT.bind] at hr
-    cases hb : whnfBodyI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d i s₀ with
-    | error err =>
-      rw [hb] at hr
-      simp only [Bind.bind, Except.bind] at hr
-      exact nomatch hr
-    | ok pr =>
-      obtain ⟨r, s₁⟩ := pr
-      rw [hb] at hr
-      simp only [Bind.bind, Except.bind, modify, modifyGet,
-        MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure,
-        Except.pure, Except.ok.injEq] at hr
+  have hmem :
+      (match i with | .sort _ | .fvar .. | .forallE .. | .lam .. | .lit _ => True | _ => False) ∨
+      memoWhnfI
+        (fun d e => whnfBodyI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d e) d i =
+      memoEI (·.whnfC) (fun st mp => { st with whnfC := mp })
+        (fun d e => whnfBodyI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d e) d i := by
+    cases i <;> first | exact Or.inl trivial | exact Or.inr rfl
+  rcases hmem with hatom | hmemo
+  · have hEq : v' = i ∧ s' = s₀ := by
+      cases i with
+      | sort _ | fvar _ _ | forallE _ _ _ | lam _ _ _ | lit _ =>
+        simp only [memoWhnfI, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hr
+        exact ⟨hr.1.symm, hr.2.symm⟩
+      | bvar _ | const _ _ | app _ _ | letE _ _ _ _ | proj _ _ _ => cases hatom
+    obtain ⟨hv', hs'⟩ := hEq
+    rw [hv', hs']
+    refine ⟨hs, i, ⟨rfl, hw⟩, 2, ?_⟩
+    show whnf mode env 2 d i = .ok i
+    rw [whnf_succ, whnfBody.eq_def,
+      show whnfLoopFuel = (whnfLoopFuel - 1) + 1 by unfold whnfLoopFuel; rfl,
+      whnfLoop, whnfStep]
+    have hwc : (pureFns mode env 1).whnfCore false d i = .ok i := by
+      show whnfCore mode env 1 d i = .ok i
+      rw [whnfCore_succ, whnfCoreBody.eq_def]
+      cases i with
+      | sort _ | fvar _ _ | forallE _ _ _ | lam _ _ _ | lit _ => rfl
+      | bvar _ | const _ _ | app _ _ | letE _ _ _ _ | proj _ _ _ => cases hatom
+    rw [hwc]
+    cases i with
+    | sort _ | fvar _ _ | forallE _ _ _ | lam _ _ _ | lit _ =>
+      simp [bind, Except.bind, reduceNat, unfoldDefinition, Expr.getAppFn, pure, Except.pure]
+    | bvar _ | const _ _ | app _ _ | letE _ _ _ _ | proj _ _ _ => cases hatom
+  · rw [hmemo] at hr
+    simp only [memoEI, Bind.bind, StateT.bind, get, getThe,
+      MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
+      Except.bind] at hr
+    cases hl : s₀.whnfC[i]? with
+    | some j =>
+      rw [hl] at hr
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
       obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
-      obtain ⟨hs₁, v, ⟨rfl, hwv⟩, F, hF⟩ := hbody hs hden hw r s₁ hb
-      rw [whnfBody_atF] at hF
-      rw [← whnf_succ] at hF
-      have hins := hs₁.insertWhnfC
-        ⟨F + 1, fun d' hd' => by
-          rw [whnf_depth_inv henv (F + 1) hd' hw.to_wscopedB]
-          exact hF⟩
-      exact ⟨hins, r, ⟨rfl, hwv⟩, F + 1, hF⟩
+      obtain ⟨F, hall⟩ := hs.whnfC i _ hl
+      have hrun := hall d hw.to_wscopedB
+      exact ⟨hs, j, ⟨rfl, whnf_WScoped henv F hrun hw⟩, F, hrun⟩
+    | none =>
+      rw [hl] at hr
+      try dsimp only at hr
+      try simp only [StateT.bind] at hr
+      cases hb : whnfBodyI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d i s₀ with
+      | error err =>
+        rw [hb] at hr
+        simp only [Bind.bind, Except.bind] at hr
+        exact nomatch hr
+      | ok pr =>
+        obtain ⟨r, s₁⟩ := pr
+        rw [hb] at hr
+        simp only [Bind.bind, Except.bind, modify, modifyGet,
+          MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure,
+          Except.pure, Except.ok.injEq] at hr
+        obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
+        obtain ⟨hs₁, v, ⟨rfl, hwv⟩, F, hF⟩ := hbody hs hden hw r s₁ hb
+        rw [whnfBody_atF] at hF
+        rw [← whnf_succ] at hF
+        have hins := hs₁.insertWhnfC
+          ⟨F + 1, fun d' hd' => by
+            rw [whnf_depth_inv henv (F + 1) hd' hw.to_wscopedB]
+            exact hF⟩
+        exact ⟨hins, r, ⟨rfl, hwv⟩, F + 1, hF⟩
 
 theorem memoEI_infer_sim (henv : EnvWF env)
     (hbody : ∀ {s₀ : CState md} {d : Nat} {i : Expr md} {e : Expr md},
@@ -380,45 +453,62 @@ theorem memoEI_infer_sim (henv : EnvWF env)
   have hden : RelC i i := rfl
   intro v' s' hr
   rw [show (coreKnotI mode (mkFEnv env) (f + 1)).infer d i =
-    memoEI (·.inferC) (fun st mp => { st with inferC := mp })
+    memoInferI (·.inferC) (fun st mp => { st with inferC := mp })
       (fun d e => inferBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d e)
       d i from rfl] at hr
-  simp only [memoEI, Bind.bind, StateT.bind, get, getThe,
-    MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
-    Except.bind] at hr
-  cases hl : s₀.inferC[i]? with
-  | some j =>
-    rw [hl] at hr
-    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
-    obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
-    obtain ⟨F, hall⟩ := hs.inferC i _ hl
-    have hrun := hall d hw.to_wscopedB
-    exact ⟨hs, j,
-      ⟨rfl, inferTypeCore_WScoped henv F hrun hw⟩, F, hrun⟩
-  | none =>
-    rw [hl] at hr
-    try dsimp only at hr
-    try simp only [StateT.bind] at hr
-    cases hb : inferBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d i s₀ with
-    | error err =>
-      rw [hb] at hr
-      simp only [Bind.bind, Except.bind] at hr
-      exact nomatch hr
-    | ok pr =>
-      obtain ⟨r, s₁⟩ := pr
-      rw [hb] at hr
-      simp only [Bind.bind, Except.bind, modify, modifyGet,
-        MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure,
-        Except.pure, Except.ok.injEq] at hr
+  have hmem :
+      (match i with | .sort _ | .fvar .. => True | _ => False) ∨
+      memoInferI (·.inferC) (fun st mp => { st with inferC := mp })
+        (fun d e => inferBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d e) d i =
+      memoEI (·.inferC) (fun st mp => { st with inferC := mp })
+        (fun d e => inferBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d e) d i := by
+    cases i <;> first | exact Or.inl trivial | exact Or.inr rfl
+  rcases hmem with hatom | hmemo
+  · have hr' : inferBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d i s₀ = .ok (v', s') := by
+      cases i with
+      | sort _ | fvar _ _ => exact hr
+      | bvar _ | const _ _ | lit _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _ | proj _ _ _ => cases hatom
+    obtain ⟨hs₁, v, ⟨rfl, hwv⟩, F, hF⟩ := hbody hs hden hw v' s' hr'
+    rw [inferBody_atF] at hF
+    rw [← inferTypeCore_succ] at hF
+    exact ⟨hs₁, v', ⟨rfl, hwv⟩, F + 1, hF⟩
+  · rw [hmemo] at hr
+    simp only [memoEI, Bind.bind, StateT.bind, get, getThe,
+      MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
+      Except.bind] at hr
+    cases hl : s₀.inferC[i]? with
+    | some j =>
+      rw [hl] at hr
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
       obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
-      obtain ⟨hs₁, v, ⟨rfl, hwv⟩, F, hF⟩ := hbody hs hden hw r s₁ hb
-      rw [inferBody_atF] at hF
-      rw [← inferTypeCore_succ] at hF
-      have hins := hs₁.insertInferC
-        ⟨F + 1, fun d' hd' => by
-          rw [inferTypeCore_depth_inv henv (F + 1) hd' hw.to_wscopedB]
-          exact hF⟩
-      exact ⟨hins, r, ⟨rfl, hwv⟩, F + 1, hF⟩
+      obtain ⟨F, hall⟩ := hs.inferC i _ hl
+      have hrun := hall d hw.to_wscopedB
+      exact ⟨hs, j,
+        ⟨rfl, inferTypeCore_WScoped henv F hrun hw⟩, F, hrun⟩
+    | none =>
+      rw [hl] at hr
+      try dsimp only at hr
+      try simp only [StateT.bind] at hr
+      cases hb : inferBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d i s₀ with
+      | error err =>
+        rw [hb] at hr
+        simp only [Bind.bind, Except.bind] at hr
+        exact nomatch hr
+      | ok pr =>
+        obtain ⟨r, s₁⟩ := pr
+        rw [hb] at hr
+        simp only [Bind.bind, Except.bind, modify, modifyGet,
+          MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure,
+          Except.pure, Except.ok.injEq] at hr
+        obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
+        obtain ⟨hs₁, v, ⟨rfl, hwv⟩, F, hF⟩ := hbody hs hden hw r s₁ hb
+        rw [inferBody_atF] at hF
+        rw [← inferTypeCore_succ] at hF
+        have hins := hs₁.insertInferC
+          ⟨F + 1, fun d' hd' => by
+            rw [inferTypeCore_depth_inv henv (F + 1) hd' hw.to_wscopedB]
+            exact hF⟩
+        exact ⟨hins, r, ⟨rfl, hwv⟩, F + 1, hF⟩
 
 /-- The io memo-wrapper step (task #172 B4), **at the gated mode**:
 the slot is the io body under its own memo (`CState.inferIOC`); a hit
@@ -440,56 +530,73 @@ theorem memoEI_inferIO_sim (hgb : mode.betaGate = true) (henv : EnvWF env)
   have hden : RelC i i := rfl
   intro v' s' hr
   have hslot : (coreKnotI mode (mkFEnv env) (f + 1)).inferIO =
-      memoEI (·.inferIOC) (fun st mp => { st with inferIOC := mp })
+      memoInferI (·.inferIOC) (fun st mp => { st with inferIOC := mp })
         (fun d e => inferBodyIOI mode
           (CoreFnsI.ioView (coreKnotI mode (mkFEnv env) f)) (mkFEnv env)
           d e) := by
-    -- `mode.ioGate` is the literal `true` at a variable mode (task
-    -- #185, `CheckMode.ioGate`), so the slot's `if` is its then-arm by
-    -- `rfl`; the knot's previous level is a `Unit` closure (task #179),
-    -- which beta-reduces to `coreKnotI … f`.
     rfl
   rw [hslot] at hr
-  simp only [memoEI, Bind.bind, StateT.bind, get, getThe,
-    MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
-    Except.bind] at hr
-  cases hl : s₀.inferIOC[i]? with
-  | some j =>
-    rw [hl] at hr
-    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
-    obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
-    obtain ⟨F, hall⟩ := hs.inferIOC i _ hl
-    have hrun := hall d hw.to_wscopedB
-    exact ⟨hs, j,
-      ⟨rfl, inferTypeIO_WScoped henv F hrun hw⟩, F, hrun⟩
-  | none =>
-    rw [hl] at hr
-    try dsimp only at hr
-    try simp only [StateT.bind] at hr
-    cases hb : inferBodyIOI mode
-        (CoreFnsI.ioView (coreKnotI mode (mkFEnv env) f)) (mkFEnv env) d i
-        s₀ with
-    | error err =>
-      rw [hb] at hr
-      simp only [Bind.bind, Except.bind] at hr
-      exact nomatch hr
-    | ok pr =>
-      obtain ⟨r, s₁⟩ := pr
-      rw [hb] at hr
-      simp only [Bind.bind, Except.bind, modify, modifyGet,
-        MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure,
-        Except.pure, Except.ok.injEq] at hr
+  have hmem :
+      (match i with | .sort _ | .fvar .. => True | _ => False) ∨
+      memoInferI (·.inferIOC) (fun st mp => { st with inferIOC := mp })
+        (fun d e => inferBodyIOI mode
+          (CoreFnsI.ioView (coreKnotI mode (mkFEnv env) f)) (mkFEnv env) d e) d i =
+      memoEI (·.inferIOC) (fun st mp => { st with inferIOC := mp })
+        (fun d e => inferBodyIOI mode
+          (CoreFnsI.ioView (coreKnotI mode (mkFEnv env) f)) (mkFEnv env) d e) d i := by
+    cases i <;> first | exact Or.inl trivial | exact Or.inr rfl
+  rcases hmem with hatom | hmemo
+  · have hr' : inferBodyIOI mode (CoreFnsI.ioView (coreKnotI mode (mkFEnv env) f)) (mkFEnv env) d i s₀ = .ok (v', s') := by
+      cases i with
+      | sort _ | fvar _ _ => exact hr
+      | bvar _ | const _ _ | lit _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _ | proj _ _ _ => cases hatom
+    obtain ⟨hs₁, v, ⟨rfl, hwv⟩, F, hF⟩ := hbody hs hden hw v' s' hr'
+    rw [inferBodyIO_atF] at hF
+    rw [show inferBodyIO mode (CoreFns.ioView (pureFns mode env F)) env d i
+        = inferTypeIO mode env (F + 1) d i from by
+      rw [inferTypeIO_succ, hgb]; simp only [↓reduceIte]] at hF
+    exact ⟨hs₁, v', ⟨rfl, hwv⟩, F + 1, hF⟩
+  · rw [hmemo] at hr
+    simp only [memoEI, Bind.bind, StateT.bind, get, getThe,
+      MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
+      Except.bind] at hr
+    cases hl : s₀.inferIOC[i]? with
+    | some j =>
+      rw [hl] at hr
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
       obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
-      obtain ⟨hs₁, v, ⟨rfl, hwv⟩, F, hF⟩ := hbody hs hden hw r s₁ hb
-      rw [inferBodyIO_atF] at hF
-      rw [show inferBodyIO mode (CoreFns.ioView (pureFns mode env F)) env d i
-          = inferTypeIO mode env (F + 1) d i from by
-        rw [inferTypeIO_succ, hgb]; simp only [↓reduceIte]] at hF
-      have hins := hs₁.insertInferIOC
-        ⟨F + 1, fun d' hd' => by
-          rw [inferTypeIO_depth_inv henv (F + 1) hd' hw.to_wscopedB]
-          exact hF⟩
-      exact ⟨hins, r, ⟨rfl, hwv⟩, F + 1, hF⟩
+      obtain ⟨F, hall⟩ := hs.inferIOC i _ hl
+      have hrun := hall d hw.to_wscopedB
+      exact ⟨hs, j,
+        ⟨rfl, inferTypeIO_WScoped henv F hrun hw⟩, F, hrun⟩
+    | none =>
+      rw [hl] at hr
+      try dsimp only at hr
+      try simp only [StateT.bind] at hr
+      cases hb : inferBodyIOI mode
+          (CoreFnsI.ioView (coreKnotI mode (mkFEnv env) f)) (mkFEnv env) d i
+          s₀ with
+      | error err =>
+        rw [hb] at hr
+        simp only [Bind.bind, Except.bind] at hr
+        exact nomatch hr
+      | ok pr =>
+        obtain ⟨r, s₁⟩ := pr
+        rw [hb] at hr
+        simp only [Bind.bind, Except.bind, modify, modifyGet,
+          MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure,
+          Except.pure, Except.ok.injEq] at hr
+        obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
+        obtain ⟨hs₁, v, ⟨rfl, hwv⟩, F, hF⟩ := hbody hs hden hw r s₁ hb
+        rw [inferBodyIO_atF] at hF
+        rw [show inferBodyIO mode (CoreFns.ioView (pureFns mode env F)) env d i
+            = inferTypeIO mode env (F + 1) d i from by
+          rw [inferTypeIO_succ, hgb]; simp only [↓reduceIte]] at hF
+        have hins := hs₁.insertInferIOC
+          ⟨F + 1, fun d' hd' => by
+            rw [inferTypeIO_depth_inv henv (F + 1) hd' hw.to_wscopedB]
+            exact hF⟩
+        exact ⟨hins, r, ⟨rfl, hwv⟩, F + 1, hF⟩
 
 theorem memoEI_annotate_sim (henv : EnvWF env)
     (hbody : ∀ {s₀ : CState md} {d : Nat} {i : Expr md} {e : Expr md},
@@ -509,7 +616,7 @@ theorem memoEI_annotate_sim (henv : EnvWF env)
       (fun d e => annotateBodyI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d e)
       d i from rfl] at hr
   have hmem :
-      (match i with | .bvar _ | .sort _ | .const .. | .lit _ => True | _ => False) ∨
+      (match i with | .bvar _ | .fvar .. | .sort _ | .const .. | .lit _ => True | _ => False) ∨
       memoAnnotI (mkFEnv env)
         (fun d e => annotateBodyI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d e) d i =
       memoEI (·.annotC) (fun st mp => { st with annotC := mp })
@@ -518,9 +625,9 @@ theorem memoEI_annotate_sim (henv : EnvWF env)
   rcases hmem with hatom | hmemo
   · have hr' : annotateBodyI (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d i s₀ = .ok (v', s') := by
       cases i with
-      | bvar _ | sort _ | const _ _ => exact hr
+      | bvar _ | fvar _ _ | sort _ | const _ _ => exact hr
       | lit l => cases l <;> exact hr
-      | fvar _ _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _ | proj _ _ _ => cases hatom
+      | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _ | proj _ _ _ => cases hatom
     obtain ⟨hs₁, v, ⟨rfl, hwv⟩, F, hF⟩ := hbody hs hden hw v' s' hr'
     rw [annotateBody_atF] at hF
     rw [← annotateCore_succ] at hF
@@ -582,46 +689,58 @@ theorem memoBI_defeq_sim (henv : EnvWF env)
   have hdenb : RelC j j := rfl
   intro v' s' hr
   rw [show (coreKnotI mode (mkFEnv env) (f + 1)).defeq d i j =
-    memoBI
+    memoDefeqI
       (fun d i j => defeqBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d i j)
       d i j from rfl] at hr
-  simp only [memoBI, Bind.bind, StateT.bind, get, getThe,
-    MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
-    Except.bind] at hr
-  cases hl : s₀.defeqC[((i, j) : Expr md × Expr md)]? with
-  | some r =>
-    rw [hl] at hr
-    simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
-    obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
-    obtain ⟨F, hall⟩ := hs.defeqC i j _ hl
-    exact ⟨hs, r, rfl, F, hall d hwa.to_wscopedB hwb.to_wscopedB⟩
-  | none =>
-    rw [hl] at hr
-    try dsimp only at hr
-    try simp only [StateT.bind] at hr
-    cases hb : defeqBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d i j s₀
-        with
-    | error err =>
-      rw [hb] at hr
-      simp only [Bind.bind, Except.bind] at hr
-      exact nomatch hr
-    | ok pr =>
-      obtain ⟨r, s₁⟩ := pr
-      rw [hb] at hr
-      simp only [Bind.bind, Except.bind, modify, modifyGet,
-        MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure,
-        Except.pure, Except.ok.injEq] at hr
+  by_cases heq : (i == j) = true
+  · have hr' : defeqBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d i j s₀ = .ok (v', s') := by
+      unfold memoDefeqI at hr
+      unfold defeqBodyI
+      simp only [heq, ↓reduceIte] at hr ⊢
+      exact hr
+    obtain ⟨hs₁, v, hrv, F, hF⟩ := hbody hs hdena hdenb hwa hwb v' s' hr'
+    rw [defeqBody_atF] at hF
+    rw [← isDefEqCore_succ] at hF
+    exact ⟨hs₁, v, hrv, F + 1, hF⟩
+  · unfold memoDefeqI at hr
+    rw [if_neg heq] at hr
+    simp only [memoBI, Bind.bind, StateT.bind, get, getThe,
+      MonadStateOf.get, StateT.get, pure, StateT.pure, Except.pure,
+      Except.bind] at hr
+    cases hl : s₀.defeqC[((i, j) : Expr md × Expr md)]? with
+    | some r =>
+      rw [hl] at hr
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq] at hr
       obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
-      obtain ⟨hs₁, v, hrv, F, hF⟩ := hbody hs hdena hdenb hwa hwb r s₁ hb
-      rw [defeqBody_atF] at hF
-      rw [← isDefEqCore_succ] at hF
-      obtain rfl : r = v := hrv
-      have hins := hs₁.insertDefeqC
-        ⟨F + 1, fun d' hda' hdb' => by
-          rw [isDefEqCore_depth_inv henv (F + 1) hda' hdb'
-            hwa.to_wscopedB hwb.to_wscopedB]
-          exact hF⟩
-      exact ⟨hins, r, rfl, F + 1, hF⟩
+      obtain ⟨F, hall⟩ := hs.defeqC i j _ hl
+      exact ⟨hs, r, rfl, F, hall d hwa.to_wscopedB hwb.to_wscopedB⟩
+    | none =>
+      rw [hl] at hr
+      try dsimp only at hr
+      try simp only [StateT.bind] at hr
+      cases hb : defeqBodyI mode (coreKnotI mode (mkFEnv env) f) (mkFEnv env) d i j s₀
+          with
+      | error err =>
+        rw [hb] at hr
+        simp only [Bind.bind, Except.bind] at hr
+        exact nomatch hr
+      | ok pr =>
+        obtain ⟨r, s₁⟩ := pr
+        rw [hb] at hr
+        simp only [Bind.bind, Except.bind, modify, modifyGet,
+          MonadStateOf.modifyGet, StateT.modifyGet, StateT.pure, pure,
+          Except.pure, Except.ok.injEq] at hr
+        obtain ⟨rfl, rfl⟩ := Prod.mk.injEq .. ▸ hr
+        obtain ⟨hs₁, v, hrv, F, hF⟩ := hbody hs hdena hdenb hwa hwb r s₁ hb
+        rw [defeqBody_atF] at hF
+        rw [← isDefEqCore_succ] at hF
+        obtain rfl : r = v := hrv
+        have hins := hs₁.insertDefeqC
+          ⟨F + 1, fun d' hda' hdb' => by
+            rw [isDefEqCore_depth_inv henv (F + 1) hda' hdb'
+              hwa.to_wscopedB hwb.to_wscopedB]
+            exact hF⟩
+        exact ⟨hins, r, rfl, F + 1, hF⟩
 
 end Wrappers
 

@@ -784,6 +784,13 @@ theorem constTyAtM_eff (hs : CSOK mode env s₀) {nI n : Key md}
           ci.toConstantVal.levelParams us))
       (constTyAtM (mkFEnv env) nI n us) := by
   intro v' s' hr
+  cases us with
+  | nil =>
+    unfold constTyAtM at hr
+    rw [mkFEnv_find?, hfind] at hr
+    exact instLevelParamsM_eff hs (rfl : RelC ci.toConstantVal.type ci.toConstantVal.type) v' s' hr
+  | cons u us' =>
+  let us := u :: us'
   rw [show constTyAtM (mkFEnv env) nI n us = (do
       let hit? ← modifyGet fun s => (s.constTyAt[(n, us)]?, s)
       match hit? with
@@ -841,6 +848,13 @@ theorem constValAtM_eff (hs : CSOK mode env s₀) {nI n : Key md}
       (fun i => RelC i (v.instantiateLevelParams cv.levelParams us))
       (constValAtM (mkFEnv env) nI n us) := by
   intro v' s' hr
+  cases us with
+  | nil =>
+    unfold constValAtM at hr
+    rw [mkFEnv_find?, hfind] at hr
+    exact instLevelParamsM_eff hs (rfl : RelC v v) v' s' hr
+  | cons u us' =>
+  let us := u :: us'
   rw [show constValAtM (mkFEnv env) nI n us = (do
       let hit? ← modifyGet fun s => (s.constValAt[(n, us)]?, s)
       match hit? with

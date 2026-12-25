@@ -1010,18 +1010,18 @@ theorem checkDeclNativeSeq_env_irrel {md : Mode}
                     | SilentM.ok c5 =>
                       if keyListContainsFO natDivModNames cv'.name then
                         match checkDivModEvidenceCached fuel pre ev ctx ctx2 indTrie limit (limit + 1) cv'.name jv c5 with
-                        | SilentM.ok c6 => SilentM.ok ⟨ctx2, limit + 1, ⟨ci :: env₁.consts⟩, indTrie.overlay ci, c6, (hLiftExprIC value lc1 c1).2.1, (hUnliftIfChanged value (hLiftExprIC value lc1 c1).1 jvH uc1).2, arena.resetLocal⟩
+                        | SilentM.ok c6 => SilentM.ok ⟨ctx2, limit + 1, ⟨ci :: env₁.consts⟩, indTrie.overlay ci, c6, (hLiftExprIC value lc1 c1).2.1, (hUnliftIfChanged value (hLiftExprIC value lc1 c1).1 jvH uc1).2, arena.resetLocal.cycleDeclScratch tyH'⟩
                         | SilentM.error _ => SilentM.error ()
-                      else SilentM.ok ⟨ctx2, limit + 1, ⟨ci :: env₁.consts⟩, indTrie.overlay ci, c5, (hLiftExprIC value lc1 c1).2.1, (hUnliftIfChanged value (hLiftExprIC value lc1 c1).1 jvH uc1).2, arena.resetLocal⟩) : SilentM md (CachedCheckState md)) = SilentM.ok st' →
+                      else SilentM.ok ⟨ctx2, limit + 1, ⟨ci :: env₁.consts⟩, indTrie.overlay ci, c5, (hLiftExprIC value lc1 c1).2.1, (hUnliftIfChanged value (hLiftExprIC value lc1 c1).1 jvH uc1).2, arena.resetLocal.cycleDeclScratch tyH'⟩) : SilentM md (CachedCheckState md)) = SilentM.ok st' →
                   ∃ added, st'.env.consts = added ++ env₁.consts ∧
                     ((match step with
                       | SilentM.error _ => SilentM.error ()
                       | SilentM.ok c5 =>
                         if keyListContainsFO natDivModNames cv'.name then
                           match checkDivModEvidenceCached fuel pre ev ctx ctx2 indTrie limit (limit + 1) cv'.name jv c5 with
-                          | SilentM.ok c6 => SilentM.ok ⟨ctx2, limit + 1, ⟨ci :: env₂.consts⟩, indTrie.overlay ci, c6, (hLiftExprIC value lc1 c1).2.1, (hUnliftIfChanged value (hLiftExprIC value lc1 c1).1 jvH uc1).2, arena.resetLocal⟩
+                          | SilentM.ok c6 => SilentM.ok ⟨ctx2, limit + 1, ⟨ci :: env₂.consts⟩, indTrie.overlay ci, c6, (hLiftExprIC value lc1 c1).2.1, (hUnliftIfChanged value (hLiftExprIC value lc1 c1).1 jvH uc1).2, arena.resetLocal.cycleDeclScratch tyH'⟩
                           | SilentM.error _ => SilentM.error ()
-                        else SilentM.ok ⟨ctx2, limit + 1, ⟨ci :: env₂.consts⟩, indTrie.overlay ci, c5, (hLiftExprIC value lc1 c1).2.1, (hUnliftIfChanged value (hLiftExprIC value lc1 c1).1 jvH uc1).2, arena.resetLocal⟩) : SilentM md (CachedCheckState md)) = SilentM.ok { st' with env := ⟨added ++ env₂.consts⟩ } := by
+                        else SilentM.ok ⟨ctx2, limit + 1, ⟨ci :: env₂.consts⟩, indTrie.overlay ci, c5, (hLiftExprIC value lc1 c1).2.1, (hUnliftIfChanged value (hLiftExprIC value lc1 c1).1 jvH uc1).2, arena.resetLocal.cycleDeclScratch tyH'⟩) : SilentM md (CachedCheckState md)) = SilentM.ok { st' with env := ⟨added ++ env₂.consts⟩ } := by
                 intro step hs0
                 cases step with
                 | error _ => exact nomatch hs0
@@ -4176,7 +4176,7 @@ private theorem phaseAStep_sync_prefix {ev : Evidences .anon} {d : Declaration .
                   let ci : ConstantInfo .anon := .defnInfo cv' jv hint
                   let hci : HConstInfo .anon := .defnInfo ⟨cv'.name, cv'.levelParams, tyH'⟩ jvH hint
                   let ctx2 := (ctx.insertSlot (UInt32.ofNat (limit + 1)) hci).refreshCaps (limit + 1)
-                  st' = ⟨ctx2, limit + 1, ⟨ci :: env.consts⟩, indTrie.overlay ci, c5, (hLiftExprIC value lc1 c1).2.1, (hUnliftIfChanged value (hLiftExprIC value lc1 c1).1 jvH uc1).2, arena.resetLocal⟩ →
+                  st' = ⟨ctx2, limit + 1, ⟨ci :: env.consts⟩, indTrie.overlay ci, c5, (hLiftExprIC value lc1 c1).2.1, (hUnliftIfChanged value (hLiftExprIC value lc1 c1).1 jvH uc1).2, arena.resetLocal.cycleDeclScratch tyH'⟩ →
                   FinalHEnvShapeInv st'.ctx ∧ limit ≤ st'.limit ∧
                   (∀ k q, st'.ctx.findSlot? k = some q → q.1.toNat ≤ st'.limit) ∧
                   st'.ctx.table.len.toNat ≤ st'.limit ∧
