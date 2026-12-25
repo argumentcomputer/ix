@@ -2790,6 +2790,7 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
   | allocSlab sip cls =>
     simp only [MonitorState.step] at hstep
     split at hstep; · cases hstep; exact ⟨hwf, rfl⟩
+    split at hstep; · cases hstep; exact ⟨hwf, rfl⟩
     cases ha : st.mem.allocPrivateSlab sip cls with
     | none => rw [ha] at hstep; cases hstep; exact ⟨hwf, rfl⟩
     | some pair =>
@@ -3986,13 +3987,14 @@ theorem sendFrozen_preserves_readonly {st st' : MonitorState}
 
 /-- **Cross-Class & Cross-SIP Defragmentation Theorem (`cross_sip_slab_reuse`)**:
 if SIP `sipA` releases an empty slab `sid` back to the shared OS pool (from *any* size
-class `c₁`), then `sid` becomes `.free` and any other live SIP `sipB` under quota can
-immediately allocate a slab from the shared pool for *any* valid size class `c₂` (with zero
-cross-class or cross-SIP stranding). -/
+class `c₁`), then `sid` becomes `.free` and any other live SIP `sipB` under both its per-SIP
+and account slab quotas can immediately allocate a slab from the shared pool for *any* valid
+size class `c₂` (with zero cross-class or cross-SIP stranding). -/
 theorem cross_sip_slab_reuse {st st₁ : MonitorState} {sipA sipB : SipId} {sid : SlabId} {c₂ : Nat}
     (hwf : st.WellFormed)
     (hfree : st.step (.freeSlab sipA sid) = (st₁, .ok))
     (hliveB : st₁.isLiveSip sipB = true)
+    (haccQuota : st₁.accountQuotaAllows sipB = true)
     (hcls₂ : isValidSizeClass c₂ = true)
     (hquota : st₁.mem.privateSlabCount sipB < st₁.mem.sipQuota) :
     (∃ s ∈ st₁.mem.slabs, s.id = sid ∧ s.owner = .free) ∧
@@ -4017,7 +4019,22 @@ theorem cross_sip_slab_reuse {st st₁ : MonitorState} {sipA sipB : SipId} {sid 
       simp only [MonitorState.step, MemPool.allocPrivateSlab]
       have hquota' : mem'.privateSlabCount sipB < mem'.sipQuota := hquota
       have hnotGe : ¬ mem'.privateSlabCount sipB ≥ mem'.sipQuota := by omega
-      simp [hliveB, hcls₂, hnotGe, hf, slabs']
+      simp [hliveB, haccQuota, hcls₂, hnotGe, hf, slabs']
+
+/-- **Account Slab Quota Enforcement (`account_slab_quota_enforced`)**:
+if a live SIP belongs to a registered `Account` whose live private slab usage has reached
+`acc.slabQuota`, `MonitorState.step (.allocSlab sip cls)` fails closed with zero state change. -/
+theorem account_slab_quota_enforced {st : MonitorState} {sip : SipId} {cls : Nat}
+    {r : SipRecord} {acc : Account}
+    (hlive : st.isLiveSip sip = true)
+    (hsip : st.sched.findSip? sip = some r)
+    (hacc : st.findAccount? r.account = some acc)
+    (hfull : st.accountPrivateSlabCount acc.id ≥ acc.slabQuota) :
+    st.step (.allocSlab sip cls) = (st, .rejected "account slab quota exceeded") := by
+  have hnot : st.accountQuotaAllows sip = false := by
+    simp only [MonitorState.accountQuotaAllows, hsip, hacc]
+    exact decide_eq_false (by omega)
+  simp [MonitorState.step, hlive, hnot]
 
 /-- **Complete Isolated Teardown (`killSip_reclaims_all`)**:
 killing a SIP returns every private slab it held to `.free`, strips all of its frozen-arena

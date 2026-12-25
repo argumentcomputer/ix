@@ -108,6 +108,31 @@ theorem clampCost_ge_min {a b : Nat} (ha : 1 ≤ a) (hle : a ≤ b) :
 def fuelCell : MemAddr :=
   { base := some .r15, displacement := (Int32.ofInt (-16)).toUInt32 }
 
+/-- Context-block extra-slab chain head `[r15 - 8]` (second slot of `IxCC.Rt.reservedOffs = [-16, -8]`,
+zeroed by `cx_init` and untouched by all compiled IxCC code). -/
+def slabChainCell : MemAddr :=
+  { base := some .r15, displacement := (Int32.ofInt (-8)).toUInt32 }
+
+/-- Context-block bump pointer `[r15 - 40]` (`IxCC.Rt.bumpOff`). -/
+def bumpCell : MemAddr :=
+  { base := some .r15, displacement := (Int32.ofInt (-40)).toUInt32 }
+
+/-- Context-block arena limit `[r15 - 32]` (`IxCC.Rt.limitOff`). -/
+def limitCell : MemAddr :=
+  { base := some .r15, displacement := (Int32.ofInt (-32)).toUInt32 }
+
+/-- Context-block `entrySp` `[r15 - 64]` (`IxCC.Rt.entrySpOff`). -/
+def entrySpCell : MemAddr :=
+  { base := some .r15, displacement := (Int32.ofInt (-64)).toUInt32 }
+
+/-- Canonical IxOS slab size (`64 KiB`) and usable payload capacity (`65536 - 640 = 64896`). -/
+def ixosSlabBytes : Nat := 65536
+def ixosSlabObjectsStart : Nat := 640
+def ixosSlabUsableBytes : Nat := ixosSlabBytes - ixosSlabObjectsStart
+
+/-- Canonical IxOS dynamic slab-allocation runtime symbol (`StubId.slabAlloc = 1`). -/
+def slabAllocSymbol : String := "ixos_slab_alloc"
+
 /-- Encode `sub qword ptr [r15 - 16], cost` using compact 5-byte `MI8` for `cost ≤ 127`
 and 8-byte `MI` (`imm32`) for `128 ≤ cost ≤ 2^31 - 1`. -/
 def subFuelBytesFor (cost : Nat) : ByteArray :=
@@ -150,6 +175,242 @@ def slowStubLen : Nat := slowStubTemplate.size
 
 /-- Canonical IxOS cooperative yield runtime symbol (`StubId.yield = 0`). -/
 def yieldSymbol : String := "ixos_yield"
+
+/-! ## Multi-Slab Dynamic Refill Cold Stub (`ixos_slab_alloc`) -/
+
+/-- Cold slab-refill stub template and internal patch offsets, built 100% via `Encode.encodeOp`:
+1. Saves `%rax` and `%rdi` (all other GPRs + XMM0..15 are preserved by `ixos_trampoline_stub_1`).
+2. Guards against single allocations `> 64896B`: if `limit - bump == 64896`, jumps straight to OOM.
+3. Calls `ixos_slab_alloc(4)` (`StubId.slabAlloc = 1`); if `0`, jumps to OOM (`fail₁`).
+4. Links the new 64 KiB slab onto `[r15 - 8]` (`*(u64*)(new_slab + 0) = old_head; [r15 - 8] = new_slab`).
+5. Sets `bump = new_slab + 640`, `limit = new_slab + 65536`, restores `%rdi`/`%rax`, and jumps
+   to `blockA` to retry the idempotent bump allocation! -/
+structure SlabRefillTemplate where
+  bytes         : ByteArray
+  callRelocOff  : Nat
+  retryJmpOff   : Nat
+  oomJmpOff     : Nat
+  deriving Inhabited
+
+/-- Pure `List UInt8` segments of the cold `ixos_slab_alloc` refill stub, encoded 100% via
+`IxCC.X86.Encode.encodeList` with exact static internal `je .Loom` displacements. -/
+private def slabRefillSegments :
+    List UInt8 × List UInt8 × List UInt8 × List UInt8 × List UInt8 ×
+    List UInt8 × List UInt8 × List UInt8 × List UInt8 × List UInt8 :=
+  let pushRax := encodeList { mn := .push, w := .w64, form := .O } [.reg .rax]
+  let pushRdi := encodeList { mn := .push, w := .w64, form := .O } [.reg .rdi]
+  let popRdi  := encodeList { mn := .pop, w := .w64, form := .O } [.reg .rdi]
+  let popRax  := encodeList { mn := .pop, w := .w64, form := .O } [.reg .rax]
+  let movLim  := encodeList { mn := .mov, w := .w64, form := .RM } [.reg .rax, .mem limitCell]
+  let subBmp  := encodeList { mn := .sub, w := .w64, form := .RM } [.reg .rax, .mem bumpCell]
+  let cmpRow  := aluImmRow .cmp .w64 (.reg .rax) (UInt64.ofNat ixosSlabUsableBytes)
+  let cmpFull := encodeList cmpRow.1 cmpRow.2
+  let movClsR := movImmRow .w64 .rdi 4
+  let movCls  := encodeList movClsR.1 movClsR.2
+  let callAl  := encodeList Op.callRel32 [.imm 0]
+  let tstRax  := encodeList { mn := .test, w := .w64, form := .MR } [.reg .rax, .reg .rax]
+  let ldChain := encodeList { mn := .mov, w := .w64, form := .RM } [.reg .rdi, .mem slabChainCell]
+  let stNext  := encodeList { mn := .mov, w := .w64, form := .MR } [.mem { base := some .rax }, .reg .rdi]
+  let stHead  := encodeList { mn := .mov, w := .w64, form := .MR } [.mem slabChainCell, .reg .rax]
+  let leaObj  := encodeList { mn := .lea, w := .w64, form := .RM }
+    [.reg .rdi, .mem { base := some .rax, displacement := UInt32.ofNat ixosSlabObjectsStart }]
+  let stBump  := encodeList { mn := .mov, w := .w64, form := .MR } [.mem bumpCell, .reg .rdi]
+  let addLimR := aluImmRow .add .w64 (.reg .rax) (UInt64.ofNat ixosSlabBytes)
+  let addLim  := encodeList addLimR.1 addLimR.2
+  let stLim   := encodeList { mn := .mov, w := .w64, form := .MR } [.mem limitCell, .reg .rax]
+  let jmpRel  := encodeList Op.jmpRel32 [.imm 0]
+
+  let part0   := pushRax ++ pushRdi ++ movLim ++ subBmp ++ cmpFull
+  let part1a  := movCls
+  let part2   := ldChain ++ stNext ++ stHead ++ leaObj ++ stBump ++ addLim ++ stLim ++ popRdi ++ popRax
+  let part3   := popRdi ++ popRax
+  let je2Disp := part2.length + jmpRel.length
+  let jeNull  := encodeList (Op.jccRel32 .eq) [.imm (UInt64.ofNat je2Disp)]
+  let je1Disp := part1a.length + callAl.length + tstRax.length + jeNull.length + part2.length + jmpRel.length
+  let jeEmpty := encodeList (Op.jccRel32 .eq) [.imm (UInt64.ofNat je1Disp)]
+  (part0, jeEmpty, part1a, callAl, tstRax, jeNull, part2, jmpRel, part3, jmpRel)
+
+/-- Assembled byte list of the cold `ixos_slab_alloc` refill stub. -/
+def slabRefillBytesList : List UInt8 :=
+  let (p0, je1, p1a, cal, tst, je2, p2, jret, p3, joom) := slabRefillSegments
+  p0 ++ je1 ++ p1a ++ cal ++ tst ++ je2 ++ p2 ++ jret ++ p3 ++ joom
+
+def buildSlabRefillTemplate : SlabRefillTemplate :=
+  let (p0, je1, p1a, cal, tst, je2, p2, jret, p3, _) := slabRefillSegments
+  let callBase := p0.length + je1.length + p1a.length
+  let retryBase := callBase + cal.length + tst.length + je2.length + p2.length
+  let oomBase := retryBase + jret.length + p3.length
+  { bytes := Encode.bytes slabRefillBytesList
+    callRelocOff := callBase + 1
+    retryJmpOff := retryBase + 1
+    oomJmpOff := oomBase + 1 }
+
+def slabRefillTemplate : SlabRefillTemplate := buildSlabRefillTemplate
+
+theorem slabRefillTemplate_call_opcode :
+    slabRefillBytesList[slabRefillTemplate.callRelocOff - 1]? = some 0xE8 := by
+  decide
+
+theorem slabRefillTemplate_retry_opcode :
+    slabRefillBytesList[slabRefillTemplate.retryJmpOff - 1]? = some 0xE9 := by
+  decide
+
+theorem slabRefillTemplate_oom_opcode :
+    slabRefillBytesList[slabRefillTemplate.oomJmpOff - 1]? = some 0xE9 := by
+  decide
+
+/-! ## Fail-Closed Identification of Idempotent Bump-Allocation Sites -/
+
+/-- Locate the unique exit-group `fail₁` (`.heap`) block (`mov eax, 1; jmp failExit` where
+`failExit` begins with `unwind [r15 - 64]`). -/
+def failHeapBlock? (prog : Program) : Option BlockId :=
+  (List.range prog.blocks.size).findSome? fun i =>
+    match prog.blocks[i]? with
+    | some blk =>
+      if blk.instructions == #[Instr.mov .w32 .rax (.imm 1)] then
+        match blk.terminator with
+        | .jump exitBlk =>
+          match prog.blocks[exitBlk.toNat]? with
+          | some eblk =>
+            if eblk.instructions[0]? == some (Instr.unwind entrySpCell) then
+              some (UInt32.ofNat i)
+            else none
+          | none => none
+        | _ => none
+      else none
+    | none => none
+
+/-- Registers read by an addressing mode (`base` and optional `index`). -/
+private def memAddrRegs (m : MemAddr) : List GPR :=
+  (match m.base with | some r => [r] | none => []) ++
+  (match m.index with | some ix => [ix.gpr] | none => [])
+
+/-- Check one linear `(op, args)` step for idempotent retryability inside a bump-alloc block:
+- Zero stack traffic, zero memory writes;
+- Every memory read is `bumpCell`, `limitCell`, or a read-only `[rsp + disp]` frame slot;
+- No register written by `op` was previously read as an external input (nor is `r15` or `rsp`). -/
+private def checkIdempotentOp (o : Op) (args : List Arg)
+    (defined extRead : List GPR) (sawBump sawLimit : Bool) :
+    Option (List GPR × List GPR × Bool × Bool) :=
+  let d := X86.desc o
+  if d.stack != .none || d.vecSem.isSome then none
+  else Id.run do
+    let mut uses : List GPR := []
+    let mut defs : List GPR := []
+    let mut sb := sawBump
+    let mut sl := sawLimit
+    for (slot, arg) in d.slots.zip args do
+      let reads := slot.role == .read || slot.role == .readWrite
+      let writes := slot.role == .write || slot.role == .readWrite
+      match arg with
+      | .mem m =>
+        if writes then return none
+        if slot.role != .address then
+          if m == bumpCell then sb := true
+          else if m == limitCell then sl := true
+          else if m.base == some .rsp && m.index.isNone then pure ()
+          else return none
+        uses := uses ++ memAddrRegs m
+      | .reg r =>
+        if reads then uses := uses ++ [r]
+        if writes then defs := defs ++ [r]
+      | .xmm _ => return none
+      | .imm _ => pure ()
+    for imp in d.implicit do
+      if imp.role == .read || imp.role == .readWrite then uses := uses ++ [imp.reg]
+      if imp.role == .write || imp.role == .readWrite then defs := defs ++ [imp.reg]
+    let mut ext := extRead
+    for r in uses do
+      if !defined.contains r && !ext.contains r then
+        ext := r :: ext
+    for r in defs do
+      if ext.contains r || r == .r15 || r == .rsp then
+        return none
+    let mut def' := defined
+    for r in defs do
+      if !def'.contains r then def' := r :: def'
+    return some (def', ext, sb, sl)
+
+/-- Static, fail-closed predicate verifying that `blkA` is an idempotent bump-allocation block
+(`load bump`, `load limit`, optional pure byte computation, `add; jb failHeap`) that can be
+safely re-entered after `ixos_slab_alloc` refreshes `[r15 - 40]` and `[r15 - 32]`.
+Returns `some blockB` (the limit-check successor block) when valid. -/
+def matchIdempotentBumpBlock? (failHeap : BlockId) (blkA : Block) : Option Nat := do
+  let mut defined : List GPR := []
+  let mut extRead : List GPR := []
+  let mut sawBump : Bool := false
+  let mut sawLimit : Bool := false
+  for ins in blkA.instructions do
+    match ins with
+    | .op o args =>
+      let (d', e', sb', sl') ← checkIdempotentOp o args defined extRead sawBump sawLimit
+      defined := d'; extRead := e'; sawBump := sb'; sawLimit := sl'
+    | _ => none
+  if !sawBump || !sawLimit then none
+  match blkA.terminator with
+  | .branch addOp addArgs cond tA fA _ =>
+    if addOp.mn != .add then none
+    let _ ← checkIdempotentOp addOp addArgs defined extRead sawBump sawLimit
+    if cond == .unsignedLt && tA == failHeap then some fA.toNat
+    else if cond == .unsignedGe && fA == failHeap then some tA.toNat
+    else none
+  | _ => none
+
+/-- A verified multi-slab refill site: `blockB` (`cmp next, limit; ja failHeap`) has unique
+idempotent bump predecessor `blockA`. -/
+structure SlabRefillSite where
+  blockA    : Nat
+  blockB    : Nat
+  trueIsOom : Bool
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Count incoming edges to each block in `prog` (used to guarantee `blockB` has unique
+predecessor `blockA`, even after `BlockSharing`). -/
+def blockInDegrees (prog : Program) : Array Nat := Id.run do
+  let n := prog.blocks.size
+  let mut deg := Array.replicate n 0
+  let bump (arr : Array Nat) (t : BlockId) : Array Nat :=
+    if h : t.toNat < arr.size then arr.set t.toNat (arr[t.toNat] + 1) h else arr
+  for i in List.range n do
+    let blk := prog.blocks[i]!
+    for ins in blk.instructions do
+      match ins with
+      | .call t => deg := bump deg t
+      | _ => pure ()
+    match blk.terminator with
+    | .jump t | .tailCall t => deg := bump deg t
+    | .branch _ _ _ t f _ => deg := bump (bump deg t) f
+    | .ret => pure ()
+  return deg
+
+/-- Discover all fail-closed verified bump-allocation slab-refill sites in `prog`. -/
+def findSlabRefillSites (prog : Program) : Option (BlockId × List SlabRefillSite) :=
+  match failHeapBlock? prog with
+  | none => none
+  | some failHeap =>
+    let deg := blockInDegrees prog
+    let sites := (List.range prog.blocks.size).filterMap fun aIdx =>
+      match prog.blocks[aIdx]? with
+      | none => none
+      | some blkA =>
+        match matchIdempotentBumpBlock? failHeap blkA with
+        | none => none
+        | some bIdx =>
+          if bIdx == aIdx || deg[bIdx]?.getD 0 != 1 then none
+          else match prog.blocks[bIdx]? with
+          | none => none
+          | some blkB =>
+            if !blkB.instructions.isEmpty then none
+            else match blkB.terminator with
+            | .branch cmpOp _ condB tB fB _ =>
+              if cmpOp.mn != .cmp then none
+              else if condB == .unsignedGt && tB == failHeap then
+                some { blockA := aIdx, blockB := bIdx, trueIsOom := true }
+              else if condB == .unsignedLe && fB == failHeap then
+                some { blockA := aIdx, blockB := bIdx, trueIsOom := false }
+              else none
+            | _ => none
+    some (failHeap, sites)
 
 theorem subFuelBytesFor_1_eq :
     (subFuelBytesFor 1).data.toList = [0x49, 0x83, 0x6F, 0xF0, 0x01] := by
@@ -274,30 +535,86 @@ def regionCosts (prog : Program) (mask : Array Bool) : Array Nat :=
 
 /-! ## Encoding & Validated ELF64 Emission -/
 
-/-- Diagnostic summary of compiler-inserted weighted safepoints. -/
+/-- Instrumentation options for IxOS code generation. -/
+structure IxosInstrumentOpts where
+  enableFuel : Bool := true
+  enableSlab : Bool := false
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Diagnostic summary of compiler-inserted weighted safepoints and dynamic slab refills. -/
 structure FuelStats where
   safepoints : Nat
   minCost    : Nat
   maxCost    : Nat
   totalCost  : Nat
+  slabSites  : Nat := 0
   deriving BEq, DecidableEq, Repr, Inhabited
 
-/-- Build per-block chunks, prepending each metered block's weighted `subq $cost, -16(%r15); jbe`
-header. Original internal fixups shift automatically by `hdr.size` via `Chunk.append`. -/
-def buildBlockChunks (prog : Program) (mask : Array Bool) (costs : Array Nat) : Array Chunk :=
-  (List.range prog.blocks.size).toArray.map fun i =>
-    let orig := encodeBlock prog.blocks[i]!
-    if mask[i]?.getD false then
-      (Chunk.raw (fastHeaderBytesFor (costs[i]?.getD 1))).append orig
+/-- Encode block `blkB` when it is a verified `SlabRefillSite`, omitting the `failHeap`
+fixup from the normal fixup list and returning `(chunk, refillDispOffsetInChunk)` so the
+`failHeap` branch can be patched directly to the cold `ixos_slab_alloc` refill stub. -/
+private def encodeRefillBranchBlock (blkB : Block) (trueIsOom : Bool) :
+    Option (Chunk × Nat) :=
+  match blkB.terminator with
+  | .branch producer args cond tB fB reach =>
+    let pBytes := encodeOp producer args
+    if trueIsOom then
+      let jccBytes := encodeOp (Op.jccRel32 cond) [.imm 0]
+      let refillDispOff := pBytes.size + jccBytes.size - 4
+      match reach with
+      | .fall =>
+        some ({ bytes := pBytes ++ jccBytes, fixups := #[] }, refillDispOff)
+      | .rel32 =>
+        let base := Chunk.raw (pBytes ++ jccBytes)
+        some (base.append (rel32 Op.jmpRel32 (.block fB)), refillDispOff)
     else
-      orig
+      let c0 := (Chunk.raw pBytes).append (rel32 (Op.jccRel32 cond) (.block tB))
+      let jmpBytes := encodeOp Op.jmpRel32 [.imm 0]
+      let refillDispOff := c0.bytes.size + jmpBytes.size - 4
+      some ({ bytes := c0.bytes ++ jmpBytes, fixups := c0.fixups }, refillDispOff)
+  | _ => none
 
-/-- Encode `prog` with op-weighted DAG fuel/yield safepoints on every block in `mask`,
-appending one 12-byte out-of-line cold stub (`push rax; call ixos_yield; pop rax; jmp body`)
-per metered block and patching all `rel32` jumps, branches, and calls. -/
-def encodeWithMask (prog : Program) (mask : Array Bool) (costs : Array Nat) :
+/-- Build per-block chunks, prepending each metered block's weighted `subq $cost, -16(%r15); jbe`
+header and redirecting `SlabRefillSite` `blockB` OOM branches. Returns `(chunks, headerLens,
+refillDispOffsets)` where `refillDispOffsets[i]` is `some (site, dispOffInBlock)` for each
+refill `blockB`. -/
+def buildBlockChunksFull (prog : Program) (mask : Array Bool) (costs : Array Nat)
+    (refillSites : List SlabRefillSite) :
+    Array Chunk × Array Nat × Array (Option (SlabRefillSite × Nat)) := Id.run do
+  let n := prog.blocks.size
+  let mut chunks : Array Chunk := Array.mkEmpty n
+  let mut hdrLens : Array Nat := Array.mkEmpty n
+  let mut refillPatches : Array (Option (SlabRefillSite × Nat)) := Array.mkEmpty n
+  for i in List.range n do
+    let blk := prog.blocks[i]!
+    let hdr := if mask[i]?.getD false then fastHeaderBytesFor (costs[i]?.getD 1) else ByteArray.empty
+    let hLen := hdr.size
+    match refillSites.find? (fun s => s.blockB == i) with
+    | some site =>
+      match encodeRefillBranchBlock blk site.trueIsOom with
+      | some (bChunk, dispInOrig) =>
+        let full := if hLen > 0 then (Chunk.raw hdr).append bChunk else bChunk
+        chunks := chunks.push full
+        hdrLens := hdrLens.push hLen
+        refillPatches := refillPatches.push (some (site, hLen + dispInOrig))
+      | none =>
+        let orig := encodeBlock blk
+        chunks := chunks.push (if hLen > 0 then (Chunk.raw hdr).append orig else orig)
+        hdrLens := hdrLens.push hLen
+        refillPatches := refillPatches.push none
+    | none =>
+      let orig := encodeBlock blk
+      chunks := chunks.push (if hLen > 0 then (Chunk.raw hdr).append orig else orig)
+      hdrLens := hdrLens.push hLen
+      refillPatches := refillPatches.push none
+  return (chunks, hdrLens, refillPatches)
+
+/-- Encode `prog` with optional op-weighted DAG fuel/yield safepoints and/or dynamic
+`ixos_slab_alloc` multi-slab bump-allocation refill stubs, patching all `rel32` targets. -/
+def encodeWithOptions (prog : Program) (mask : Array Bool) (costs : Array Nat)
+    (failHeap? : Option BlockId) (refillSites : List SlabRefillSite) :
     Except Encode.Error (Encode.Output × FuelStats) := do
-  let chunks := buildBlockChunks prog mask costs
+  let (chunks, hdrLens, refillPatches) := buildBlockChunksFull prog mask costs refillSites
   let offsets := layout chunks
   let mut text := concatenate chunks
   let mut relocations : Array Relocation := #[]
@@ -318,7 +635,7 @@ def encodeWithMask (prog : Program) (mask : Array Bool) (costs : Array Nat) :
       else
         throw (.displacementOutOfRange afterPatch targetOffset)
 
-  -- 2. Append one 12-byte cold slow-path stub per metered block and patch its `jbe` + `jmp`.
+  -- 2. Append one 12-byte cold fuel-yield stub per metered block and patch its `jbe` + `jmp`.
   let mut safepoints : Nat := 0
   let mut minCost : Nat := 0
   let mut maxCost : Nat := 0
@@ -326,23 +643,19 @@ def encodeWithMask (prog : Program) (mask : Array Bool) (costs : Array Nat) :
   for i in List.range prog.blocks.size do
     if mask[i]?.getD false then
       let cost := clampCost (costs[i]?.getD 1)
-      let hdrLen := (fastHeaderBytesFor cost).size
+      let hdrLen := hdrLens[i]!
       let blockOff := offsets[i]!
       let bodyOff := blockOff + hdrLen
       let stubOff := text.size
-      -- Patch `jbe rel32` at `bodyOff - 4` (instruction ends at `bodyOff`).
       let jbeDelta := Int.ofNat stubOff - Int.ofNat bodyOff
       if !fitsSigned32 jbeDelta then
         throw (.displacementOutOfRange bodyOff stubOff)
       text ← patchSigned32 text (bodyOff - 4) jbeDelta
-      -- Append 12-byte cold stub and patch `jmp bodyOff` at `stubOff + 8` (ends at `stubOff + 12`).
       text := text ++ slowStubTemplate
       let jmpDelta := Int.ofNat bodyOff - Int.ofNat (stubOff + slowStubLen)
       if !fitsSigned32 jmpDelta then
         throw (.displacementOutOfRange (stubOff + slowStubLen) bodyOff)
       text ← patchSigned32 text (stubOff + 8) jmpDelta
-      -- Record canonical R_X86_64_PC32 relocation targeting `ixos_yield` at `stubOff + 2`
-      -- (immediately following `0xE8` at `stubOff + 1`).
       relocations := relocations.push
         { offset := stubOff + 2, symbol := yieldSymbol, addend := -4 }
       if safepoints == 0 then
@@ -354,24 +667,72 @@ def encodeWithMask (prog : Program) (mask : Array Bool) (costs : Array Nat) :
       totalCost := totalCost + cost
       safepoints := safepoints + 1
 
-  return ({ text, blockOffsets := offsets, relocations },
-          { safepoints, minCost, maxCost, totalCost })
+  -- 3. Append one cold `ixos_slab_alloc` refill stub per verified bump-alloc site!
+  let mut slabSites : Nat := 0
+  if let some failHeap := failHeap? then
+    let some failHeapOff := offsets[failHeap.toNat]?
+      | throw (.missingBlock failHeap)
+    let tmpl := slabRefillTemplate
+    for bIdx in List.range prog.blocks.size do
+      if let some (site, dispInBlock) := refillPatches[bIdx]! then
+        let stubOff := text.size
+        let patchOff := offsets[bIdx]! + dispInBlock
+        let brDelta := Int.ofNat stubOff - Int.ofNat (patchOff + 4)
+        if !fitsSigned32 brDelta then
+          throw (.displacementOutOfRange (patchOff + 4) stubOff)
+        text ← patchSigned32 text patchOff brDelta
+        text := text ++ tmpl.bytes
+        -- Retry at `bodyOff[blockA]` (past any fuel header so retry doesn't double-charge fuel).
+        let retryTarget := offsets[site.blockA]! + hdrLens[site.blockA]!
+        let retryDispOff := stubOff + tmpl.retryJmpOff
+        let retryDelta := Int.ofNat retryTarget - Int.ofNat (retryDispOff + 4)
+        if !fitsSigned32 retryDelta then
+          throw (.displacementOutOfRange (retryDispOff + 4) retryTarget)
+        text ← patchSigned32 text retryDispOff retryDelta
+        -- OOM fallback jumps to original `fail₁` (`.heap`, status 1).
+        let oomDispOff := stubOff + tmpl.oomJmpOff
+        let oomDelta := Int.ofNat failHeapOff - Int.ofNat (oomDispOff + 4)
+        if !fitsSigned32 oomDelta then
+          throw (.displacementOutOfRange (oomDispOff + 4) failHeapOff)
+        text ← patchSigned32 text oomDispOff oomDelta
+        relocations := relocations.push
+          { offset := stubOff + tmpl.callRelocOff, symbol := slabAllocSymbol, addend := -4 }
+        slabSites := slabSites + 1
 
-/-- Instrument a compiled `Backend.Artifact` with IxOS op-weighted cooperative fuel/yield
-safepoints and emit a fail-closed validated ELF64 relocatable object via `ELF.writeCheckedK`. -/
-def instrumentObject (art : Backend.Artifact) (provenance : ELF.Provenance) :
-    Except String (ByteArray × FuelStats) := do
-  let mask := meteredMask art.program art.exportName art.exports
-  let costs := regionCosts art.program mask
-  let (encoded, stats) ← (encodeWithMask art.program mask costs).mapError
-    (fun e => s!"ixos-fuel encode error: {repr e}")
+  return ({ text, blockOffsets := offsets, relocations },
+          { safepoints, minCost, maxCost, totalCost, slabSites })
+
+/-- Instrument a compiled `Backend.Artifact` with IxOS weighted fuel/yield safepoints and/or
+multi-slab dynamic heap growth (`ixos_slab_alloc`), emitting a fail-closed validated ELF64
+relocatable object via `ELF.writeCheckedK`. -/
+def instrumentObjectWith (opts : IxosInstrumentOpts) (art : Backend.Artifact)
+    (provenance : ELF.Provenance) : Except String (ByteArray × FuelStats) := do
+  let mask :=
+    if opts.enableFuel then meteredMask art.program art.exportName art.exports
+    else Array.replicate art.program.blocks.size false
+  let costs :=
+    if opts.enableFuel then regionCosts art.program mask
+    else Array.replicate art.program.blocks.size 1
+  let (failHeap?, sites) :=
+    if opts.enableSlab then
+      match findSlabRefillSites art.program with
+      | some (fh, ss) => (some fh, ss)
+      | none => (none, [])
+    else (none, [])
+  let (encoded, stats) ← (encodeWithOptions art.program mask costs failHeap? sites).mapError
+    (fun e => s!"ixos instrument encode error: {repr e}")
   let elf ← (ELF.writeCheckedK
     { encoded
       entryBlock := art.program.entry
       exportName := art.exportName
       exports := art.exports.filter (·.1 != art.exportName)
-      provenance }).mapError (fun e => s!"ixos-fuel ELF error: {repr e}")
+      provenance }).mapError (fun e => s!"ixos instrument ELF error: {repr e}")
   pure (elf.bytes, stats)
+
+/-- Backward-compatible fuel-only wrapper. -/
+def instrumentObject (art : Backend.Artifact) (provenance : ELF.Provenance) :
+    Except String (ByteArray × FuelStats) :=
+  instrumentObjectWith { enableFuel := true, enableSlab := false } art provenance
 
 /-! ## Machine-Checked Coverage, Exclusion & Cost-Bound Proofs -/
 
@@ -739,5 +1100,83 @@ theorem regionCosts_ge_blockWeight (prog : Program) (mask : Array Bool) {k : Nat
   · exact List.mem_reverse.mpr (List.mem_range.mpr hk)
   · exact hblk
   · simpa using hk
+
+/-! ## Multi-Slab Refill Site Soundness -/
+
+/-- Soundness of `findSlabRefillSites`: every returned multi-slab refill site refers to distinct
+in-bounds blocks `blockA ≠ blockB` in `prog` where `blockA` passes `matchIdempotentBumpBlock?`,
+`blockB` has unique in-degree `1` and an empty instruction body, and `blockB`'s terminator is a
+`.cmp` branch whose OOM edge targets `failHeap`. -/
+theorem findSlabRefillSites_valid (prog : Program) {failHeap : BlockId}
+    {sites : List SlabRefillSite} {s : SlabRefillSite}
+    (hfind : findSlabRefillSites prog = some (failHeap, sites))
+    (hmem : s ∈ sites) :
+    s.blockA < prog.blocks.size ∧
+    s.blockB < prog.blocks.size ∧
+    s.blockB ≠ s.blockA ∧
+    (blockInDegrees prog)[s.blockB]?.getD 0 = 1 ∧
+    ∃ blkA blkB,
+      prog.blocks[s.blockA]? = some blkA ∧
+      prog.blocks[s.blockB]? = some blkB ∧
+      matchIdempotentBumpBlock? failHeap blkA = some s.blockB ∧
+      blkB.instructions.isEmpty = true := by
+  unfold findSlabRefillSites at hfind
+  cases hfh : failHeapBlock? prog with
+  | none => rw [hfh] at hfind; cases hfind
+  | some fh =>
+    rw [hfh] at hfind
+    injection hfind with hpair
+    cases hpair
+    rcases List.mem_filterMap.mp hmem with ⟨aIdx, haRange, haSome⟩
+    have haLt : aIdx < prog.blocks.size := List.mem_range.mp haRange
+    cases hA : prog.blocks[aIdx]? with
+    | none => rw [hA] at haSome; cases haSome
+    | some blkA =>
+      rw [hA] at haSome; dsimp only at haSome
+      cases hMatch : matchIdempotentBumpBlock? failHeap blkA with
+      | none => rw [hMatch] at haSome; cases haSome
+      | some bIdx =>
+        rw [hMatch] at haSome; dsimp only at haSome
+        split at haSome
+        · cases haSome
+        · rename_i hNeDeg
+          cases hB : prog.blocks[bIdx]? with
+          | none => rw [hB] at haSome; cases haSome
+          | some blkB =>
+            rw [hB] at haSome; dsimp only at haSome
+            split at haSome
+            · cases haSome
+            · rename_i hEmpty
+              cases hTerm : blkB.terminator with
+              | jump _ => rw [hTerm] at haSome; cases haSome
+              | tailCall _ => rw [hTerm] at haSome; cases haSome
+              | ret => rw [hTerm] at haSome; cases haSome
+              | branch cmpOp args condB tB fB reach =>
+                rw [hTerm] at haSome; dsimp only at haSome
+                split at haSome
+                · cases haSome
+                · split at haSome
+                  · cases haSome
+                    have hbLt : bIdx < prog.blocks.size := by
+                      cases hlt : decide (bIdx < prog.blocks.size)
+                      · exfalso
+                        rw [Array.getElem?_eq_none (Nat.le_of_not_lt (of_decide_eq_false hlt))] at hB
+                        cases hB
+                      · exact of_decide_eq_true hlt
+                    simp only [Bool.or_eq_true, beq_iff_eq, bne_iff_ne, not_or, Decidable.not_not] at hNeDeg
+                    simp only [Bool.not_eq_true', Bool.eq_false_iff, ne_eq, Decidable.not_not] at hEmpty
+                    exact ⟨haLt, hbLt, hNeDeg.1, hNeDeg.2, blkA, blkB, hA, hB, hMatch, hEmpty⟩
+                  · split at haSome
+                    · cases haSome
+                      have hbLt : bIdx < prog.blocks.size := by
+                        cases hlt : decide (bIdx < prog.blocks.size)
+                        · exfalso
+                          rw [Array.getElem?_eq_none (Nat.le_of_not_lt (of_decide_eq_false hlt))] at hB
+                          cases hB
+                        · exact of_decide_eq_true hlt
+                      simp only [Bool.or_eq_true, beq_iff_eq, bne_iff_ne, not_or, Decidable.not_not] at hNeDeg
+                      simp only [Bool.not_eq_true', Bool.eq_false_iff, ne_eq, Decidable.not_not] at hEmpty
+                      exact ⟨haLt, hbLt, hNeDeg.1, hNeDeg.2, blkA, blkB, hA, hB, hMatch, hEmpty⟩
+                    · cases haSome
 
 end IxCC.X86.FuelSafepoint

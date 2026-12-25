@@ -84,10 +84,17 @@ state machine itself stays within the fragment compilable by `IxCC`.
        zero-copy ownership move: sender detaches an owned slab into a typed channel,
        immediately losing write permission; receiver attaches it as its own private slab
        and may mutate it in place via FBIP.
-     - **Optional boundary compaction:** Because pure Lean state at a clean top-level
-       boundary is a self-describing, acyclic DAG rooted at one pointer, the runtime can
-       defeat adversarial Swiss-cheese slab pinning by evacuating the reachable DAG into
-       fresh dense slabs and releasing the old slabs—without stack maps or write barriers.
+     - **Dynamic multi-slab heap growth & boundary compaction (`--ixos-slab` / `--ixos`):**
+       Compiled pure-Lean SIPs are not capped at a single 64 KiB slab: `IxCC.X86.FuelSafepoint`
+       rewrites verified idempotent bump-allocation OOM edges to a cold `ixos_slab_alloc`
+       refill stub (`StubId.slabAlloc = 1`) that links fresh 64 KiB slabs onto an intrusive
+       chain headed at `[r15 - 8]` (`IxCC.Rt.reservedOffs`), updates `bump`/`limit`, and
+       retries in place (while enforcing per-account `Account.slabQuota` fail-closed via
+       `MonitorState.step (.allocSlab ...)`). Because pure Lean state at an actor step boundary
+       is a self-describing, acyclic DAG, `ixosd` compacts live actor state back into slab 0
+       (preserving held `PF_R` frozen pointers zero-copy) and releases every dead extra slab
+       via `ixos_slab_free` back to the global pool while the actor is still alive—defeating
+       cross-SIP fragmentation with zero tracing GC, zero stack maps, and zero write barriers.
 
 3. **Content-Addressed Zero-Copy Typed IPC (`Chan a_T`)**
    - Every Lean inductive type has an $\alpha$-invariant 256-bit BLAKE3 address `a_T`
@@ -240,7 +247,8 @@ never an unverified shadow copy of the OS logic:
      stack, and submits the stub RPC to Part A.
   3. **SIP Context Block (`r15 = ctx`, exact `IxCC.Rt.Layout` compatibility)**: `ctx - 48`
      `stackBudget`, `ctx - 40` `bump`, `ctx - 32` `limit`, `ctx - 24` `regionBase`,
-     `ctx - 16` `fuelRemaining`.
+     `ctx - 16` `fuelRemaining`, `ctx - 8` `slabChainHead` (intrusive list of dynamically
+     allocated 64 KiB extra slabs).
   4. **Shared Slab Pool (`mmap` + `mprotect`)**: real 64 KiB slabs flipped `PROT_READ` on
      `freezeSlab`, `PROT_NONE` while `.inTransit`, and scrubbed to zero before reuse.
   5. **One-Thread-Per-Core M:N Workers & Control Plane (`IxOS/tender/tender.c`)**: $K$ OS
@@ -288,7 +296,7 @@ and raw persistent-memory (`mmap`-of-live-pointers) storage:
 | --- | --- | --- |
 | **Stage 0** | Pure-Lean `IxOS` monitor state machine (`Types`, `Memory`, `Ipc`, `Scheduler`, `Monitor`), `.ixsip` wire codec / `rel32` patcher / admission cache (`Format`), `RtM` monad, and machine-checked proofs (`Proof`, `FormatProof`, `RtMBridge`) | **Implemented** (`IxOS/IxOS/`) |
 | **Stage 1** | `.ixsip` compiler & optional standalone static Linux ELF64 emitter (`ixos-compile`), plus living multi-core runtime daemon (`ixosd`, 1 worker pthread per CPU core, cooperative M:N scheduling, 2 GiB W^X code window, hardware `mprotect` slabs, zero-copy typed IPC) + control CLI (`ixosctl`) backed directly by the verified Lean `MonitorState.step` | **Implemented** (`IxOS/IxOS/{ElfPack,StandaloneElf}.lean`, `IxOS/IxOSCompile/`, `IxOS/IxOSDaemon/`, `IxOS/IxOSCtl/`, `IxOS/tender/`, `IxOS/demos/`) |
-| **Stage 2** | Compiler-inserted fuel/yield safepoints (`IxCC.X86.FuelSafepoint`, `ixcc compile --ixos-fuel`, XMM context save + `--fuel-quantum` refill in `ixosd`), direct `.ixsip` emission in `IxCC` (zero Linux `syscall` shell), canonical cross-SIP type ABI validator in `CompileClaim`, and native `Ring0Sip` admission | **In Progress** (`IxCC.X86.FuelSafepoint` + `--ixos-fuel` live!) |
+| **Stage 2** | Compiler-inserted op-weighted fuel/yield safepoints & dynamic multi-slab refill (`IxCC.X86.FuelSafepoint`, `ixcc compile --ixos-fuel` / `--ixos-slab` / `--ixos`, XMM context save + `--fuel-quantum` debt-carry + live actor boundary compaction in `ixosd`), direct `.ixsip` emission in `IxCC` (zero Linux `syscall` shell), canonical cross-SIP type ABI validator in `CompileClaim`, and native `Ring0Sip` admission | **In Progress** (`--ixos-fuel`, `--ixos-slab`, `--ixos` live!) |
 | **Stage 3** | Pinned EP1 STARK verifier admission SIP + authenticated persistent admission cache, then swap the Linux-syscall tender for a KVM/VirtIO/bare-metal x86-64 Ring-0 tender over `IxCC.Ring0.UpperHalf` — zero Linux | Planned |
 
 ---
@@ -305,7 +313,7 @@ and raw persistent-memory (`mmap`-of-live-pointers) storage:
 | `IxOS.Ipc` | Content-addressed typed channels (`Channel`, `ChannelTable`, `openChannel`, `enqueue`, `dequeue`, `transferSender`, `transferReceiver`, `closeChannel`, `closeSipChannels`, `halfCloseSipChannels`) |
 | `IxOS.Scheduler` | Cooperative M:N round-robin fuel scheduler (`SipState`, `SipRecord` with `account`/`entryAddr`, `spawnInAccount`, `CoreExclusive`) |
 | `IxOS.Monitor` | Complete pure-Lean monitor state machine `MonitorState.step` (including Function Registry `lookupEntry`, typed `spawnEntry` with channel endpoint delegation, clean-exit half-close `exitAndReclaim`, `createAccount`, `killAccount`) + `MonitorState.WellFormed` |
-| `IxOS.Proof` | Machine-checked monitor theorems (standard Lean axioms only): `step_preserves_wellFormed`, `steps_preserves_wellFormed`, `step_conserves_slabs`, `transferSender_wellTyped`, `transferReceiver_wellTyped`, `halfCloseSipChannels_wellTyped`, `sendOwned_transfers_exclusive_write`, `sendFrozen_preserves_readonly`, `ipc_type_soundness`, `cross_sip_slab_reuse`, `killSip_reclaims_all`, `unadmitted_code_refused`, `spawnEntry_unloaded_rejected`, `init_mkUniform_wellFormed` |
+| `IxOS.Proof` | Machine-checked monitor theorems (standard Lean axioms only): `step_preserves_wellFormed`, `steps_preserves_wellFormed`, `step_conserves_slabs`, `transferSender_wellTyped`, `transferReceiver_wellTyped`, `halfCloseSipChannels_wellTyped`, `sendOwned_transfers_exclusive_write`, `sendFrozen_preserves_readonly`, `ipc_type_soundness`, `cross_sip_slab_reuse`, `account_slab_quota_enforced`, `killSip_reclaims_all`, `unadmitted_code_refused`, `spawnEntry_unloaded_rejected`, `init_mkUniform_wellFormed` |
 | `IxOS.FormatProof` | Machine-checked `.ixsip` loader theorems (standard Lean axioms only): `decodeImage_encodeImage`, `validateImage_pure_no_effect_stubs`, `patchImageText_preserves_length`, `patchImageText_only_writes_disp_slots`, `admitImage_prod_rejects_devUnsigned`, `admitImage_rejects_wrong_vkHash`, `admitImage_cache_hit_skips_verifier`, `admitImage_stark_caches_for_reuse` |
 | `IxOS.RtMBridge` | Direct `RtM` → `MonitorState.step` execution bridge (`stepRtM`) + `stepRtM_preserves_wellFormed_and_slabs` |
 | `IxOS.ElfPack` | Pure-Lean ELF64 `ET_REL` `.o` → `.ixsip` packager (`packElfObject`): canonicalizes `ixos_*` calls to `E8 00 00 00 00` + sorted `StubReloc`s, resolves internal `.text`/`.rodata` PC32 relocs with page-aligned `.rodata`, rejects forbidden symbols, validates via `validateImage` |
@@ -313,7 +321,7 @@ and raw persistent-memory (`mmap`-of-live-pointers) storage:
 | `ixos-compile` (`IxOSCompile.Main`) | Pure-Lean CLI: `pack <in.o> -o <out.ixsip> [--entry ...] [--param <word\|frozen\|owned\|chan-send\|chan-recv>:<hex64>] [--ret <hex64>] [--standalone-elf <out.elf>]`, `elf <in.ixsip> -o <out.elf>`, `inspect <in.ixsip>` |
 | `ixosd` (`IxOSDaemon.Main` + `IxOS/tender/`) | Multi-core living runtime daemon (`--cores N`, defaulting to host CPU count; `--slabs N`, `--fuel-quantum N`, `--socket PATH`, `--store-dir PATH`, `--dev-allow-unsigned`), executing verified `MonitorState.step` on Lean's Monitor thread while $K$ CPU-pinned worker pthreads save/restore full GPR + XMM (`xmm0..xmm15`) context and run native `.pure`, `.monadic`, `.monadicStep`, and persistent-heap `.actor` `.ixsip` code |
 | `ixosctl` (`IxOSCtl.Main`) | Control-plane CLI over `ixosd`'s Unix socket: `ping`, `account`, `load`, `lookup`, `spawn`, `spawn-pair`, `spawn-bidir`, `open-chan`, `ps`, `memstat`, `kill`, `kill-account`, `shutdown` |
-| `IxOS/demos/` | Live Stage 1/2 native x86-64 SIP demos: standalone ELF64 + zero-copy IPC + typed `ixos_spawn_typed` / dynamic `ixos_open_chan` (`run_demos.sh`), **zero-C Lean → `ix` → `ixcc` (grounded) → `.ixsip` → 4-core `ixosd`** (`LeanStepApps.lean`, `LeanIpcApps.lean`, `run_lean_ixcc_demo.sh`), **real zero-copy Lean-to-Lean typed heap object sharing + Perceus FBIP in-place mutation across separately compiled `EntryKind.pure` SIPs** via `ixos_call_typed` / `IXOS_SELF_SIP` (`ExprProducer.lean`, `ExprConsumer.lean`, `BadConsumer.lean`, `run_lean_typed_obj_demo.sh`), **100% zero-C persistent-heap pure-Lean typed actors + FBIP** (`AstCacheService.lean`, `TypedOrchestrator.lean`, `run_lean_actors_demo.sh`), **100% zero-C compiler-inserted fuel/yield preemption & runaway kill** via `ixcc --ixos-fuel` (`PreemptDemo.lean`, `run_lean_preempt_demo.sh`), and interactive/scripted **Shell SIP + Catalog/Store SIP** with on-demand `ixos_load_code` (`run_shell_demo.sh [--interactive]`) |
+| `IxOS/demos/` | Live Stage 1/2 native x86-64 SIP demos: standalone ELF64 + zero-copy IPC + typed `ixos_spawn_typed` / dynamic `ixos_open_chan` (`run_demos.sh`), **zero-C Lean → `ix` → `ixcc` (grounded) → `.ixsip` → 4-core `ixosd`** (`LeanStepApps.lean`, `LeanIpcApps.lean`, `run_lean_ixcc_demo.sh`), **real zero-copy Lean-to-Lean typed heap object sharing + Perceus FBIP in-place mutation across separately compiled `EntryKind.pure` SIPs** via `ixos_call_typed` / `IXOS_SELF_SIP` (`ExprProducer.lean`, `ExprConsumer.lean`, `BadConsumer.lean`, `run_lean_typed_obj_demo.sh`), **100% zero-C persistent-heap pure-Lean typed actors + FBIP** (`AstCacheService.lean`, `TypedOrchestrator.lean`, `run_lean_actors_demo.sh`), **100% zero-C compiler-inserted op-weighted fuel/yield preemption & runaway kill** via `ixcc --ixos-fuel` (`PreemptDemo.lean`, `run_lean_preempt_demo.sh`), **100% zero-C multi-slab dynamic heap growth (> 288 KiB live), live actor boundary compaction & cross-SIP physical slab reuse** via `ixcc --ixos` (`MultiSlabDemo.lean`, `run_lean_multislab_demo.sh`), and interactive/scripted **Shell SIP + Catalog/Store SIP** with on-demand `ixos_load_code` (`run_shell_demo.sh [--interactive]`) |
 | `IxOSTests.Main` | `#guard_msgs in #print axioms` fences, concrete upper-half non-vacuity witness (`demoInit_wellFormed`), multi-SIP `RtM` Shell+Worker scenario, and `.ixsip` positive/adversarial test suite |
 
 ## 5. Build, Test & Run Live Demos
@@ -369,6 +377,18 @@ nix develop --command bash IxOS/demos/run_lean_actors_demo.sh
 #     6 concurrent tight loops migrating across 4 cores, and multi-turn signed debt-carry when
 #     a heavy unrolled block (`cost > quantum`) overshoots multiple quanta
 nix develop --command bash IxOS/demos/run_lean_preempt_demo.sh
+
+# Run the 100% ZERO-C multi-slab heap growth, live boundary compaction & cross-SIP reuse demo:
+#   - compiles pure-Lean heap-heavy roots (`MultiSlabDemo.lean`) via `ix` -> replay-verified
+#     `ixcc --ixos` (`--ixos-fuel` + `--ixos-slab`: dynamic `ixos_slab_alloc` refills chained
+#     at `[r15 - 8]`) -> `ixos-compile pack`
+#   - verifies two simultaneously live 5-slab (`288 KiB`, 12,000 live cons cells) `burstActor`s
+#     interleaving inside an 8-slab total pool via live heap-state boundary compaction (keeping
+#     a slab-5 `UList` alive across relocation and returning 4 physical slabs to the sibling SIP!),
+#     4-core multi-slab `:pure` scalar & evacuated-heap calls under preemption, adversarial
+#     per-account `slabQuota = 3` OOM rejection (`exited 65`, 64/64 reclaimed), and single-slab
+#     contrast without `--ixos-slab`
+nix develop --command bash IxOS/demos/run_lean_multislab_demo.sh
 
 # Run the Shell SIP + Catalog/Store SIP name-search, dynamic load, and spawning demo:
 #   - Shell SIP talks to an unprivileged Catalog/Store SIP over zero-copy IPC

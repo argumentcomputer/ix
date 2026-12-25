@@ -2823,7 +2823,7 @@
       "IxCC/Rt/Rc/Proof/ProcsArithmetic.lean": "36a240fd972f9c67d76d0deb6ee434ef16cee04b4c80e4b3bb073c5971b98a67",
       "IxCCTests/Fences/RcPromotion/IxCC_Rt_Rc_Proof_PartitionRecycle.lean": "c02f537041fac025e72a5b3635cf30abfddd3be389ef783e5b6859ac508457c6",
       "IxCC/Sem/ValModel.lean": "c3fa1f0a0793fed4ea16fc3cb0088efae592234b7852567079c8361928157644",
-      "IxCC/Cli.lean": "ad72b64a07c5f2190554d5c757592554b7ff916304dcb4354cc3e9b17d5f3a99",
+      "IxCC/Cli.lean": "a255f379b986fd2e055d51fd8e42b90ec5823172e47c88b6d266a390d7ad1fc5",
       "IxCCCorrect/Shape1Check.lean": "54608552de15ee8060c06c338e2115757c0addb23c6315ae727011229b66ffdc",
       "fixtures/ownership/OS14-annotated.census.json": "74750894cf1c125cd4e852c9304a12144ecc4b4415c39e0149529b8582073c69",
       "IxCC/Rt/Rc/Proof/CountPreserve.lean": "251ceab672ec26aebc50635ffa9879827ca6bc03ead8dfc8bf522d1badbc95a0",
@@ -3901,7 +3901,7 @@
       "IxCC/Nat/Entry.lean": "03105d707643b88783836994f37b1784910c64412cb53af242d179e10eb0e292",
       "IxCC/Nat/Bootstrap.lean": "99355353d30347360ddda26d48ec994b80b98a9f315d2a9e02ef174a94c53562",
       "IxCC/Nat/Basic.lean": "0743cc173b1fcc4aebdf6e1386192f8b9873dc7067a49d6ffd1a90350b0345e5",
-      "IxCC/X86/FuelSafepoint.lean": "ab4737ed60a1b60dff13a61f9a420e0a0b036868fe625a67d6d6e5a1a9ee8663"
+      "IxCC/X86/FuelSafepoint.lean": "998f33a86c98d0b91aafa6042566c7f2b5da7e473efcb9944b7a07569aa63190"
     },
     "repository_files": {
       ".github/workflows/ixcc.yml": "f9b0099794a244bebd44e8e7edb1c56aa1cfe7616ecb56b3d57179ae5f4f18e7"

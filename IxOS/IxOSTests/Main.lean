@@ -53,6 +53,9 @@ open IxOS
 /-- info: 'IxOS.cross_sip_slab_reuse' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.cross_sip_slab_reuse
 
+/-- info: 'IxOS.account_slab_quota_enforced' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.account_slab_quota_enforced
+
 /-- info: 'IxOS.killSip_reclaims_all' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.killSip_reclaims_all
 
@@ -557,6 +560,21 @@ def runAll : IO Unit := do
     (rCh == .chanOpened 0 && rSp == .sipSpawned 1 && rAl == .slabAllocated 0 &&
      rSd == .ok && rEx == .ok && rRv == .msgReceived (.owned 0 704 typePacket) &&
      hcSt10.mem.freeSlabCount == 4)
+
+  -- Account-level slab quota enforcement (`account_slab_quota_enforced`)
+  let qSt0 := MonitorState.init 2 (MemPool.mkUniform 0xFFFF880000000000 65536 8 8)
+  let (qSt1, _) := qSt0.step (.admitCode pureMod)
+  let (qSt2, _) := qSt1.step (.createAccount 77 (Digest.ofNats 7 7 7 7) none 2 1)
+  let (qSt3, _) := qSt2.step (.spawnSip 0 1000 0xFFFF880000100000 4096) -- sip 0 in account 0 (quota=2)
+  let (qSt4, qa1) := qSt3.step (.allocSlab 0 4)
+  let (qSt5, qa2) := qSt4.step (.allocSlab 0 4)
+  let (qSt6, qa3) := qSt5.step (.allocSlab 0 4) -- 3rd slab MUST be rejected by account quota=2!
+  let (qSt7, _)   := qSt6.step (.freeSlab 0 0) -- freeing 1 slab restores headroom!
+  let (qSt8, qa4) := qSt7.step (.allocSlab 0 4)
+  check "Account.slabQuota enforces per-account cap and restores headroom on freeSlab"
+    (qa1 == .slabAllocated 0 && qa2 == .slabAllocated 1 &&
+     qa3 == .rejected "account slab quota exceeded" &&
+     qa4 == .slabAllocated 0 && qSt8.accountPrivateSlabCount 0 == 2)
 
   IO.println "ALL IXOS LIVING-RUNTIME TESTS PASSED!"
 

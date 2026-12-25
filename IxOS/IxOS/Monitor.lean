@@ -150,6 +150,21 @@ def parentAccountOk (st : MonitorState) : Option AccountId → Bool
 def liveAccountSips (st : MonitorState) (aid : AccountId) : List SipId :=
   (st.sched.sips.filter fun r => r.account == aid && !r.state.isTerminal).map (·.id)
 
+/-- Total number of private slabs currently owned by all live SIPs charged to `aid`. -/
+def accountPrivateSlabCount (st : MonitorState) (aid : AccountId) : Nat :=
+  (st.liveAccountSips aid).foldl (fun acc sid => acc + st.mem.privateSlabCount sid) 0
+
+/-- Whether `sip` is permitted by its owning `Account.slabQuota` (when spawned under a
+registered account) to acquire one more private slab. Un-accounted legacy host SIPs defer
+to `MemPool.sipQuota`. -/
+def accountQuotaAllows (st : MonitorState) (sip : SipId) : Bool :=
+  match st.sched.findSip? sip with
+  | none => false
+  | some r =>
+    match st.findAccount? r.account with
+    | none => true
+    | some acc => decide (st.accountPrivateSlabCount acc.id < acc.slabQuota)
+
 /-- Validate typed `SpawnArg`s against `EntrySpec.params` and atomically apply zero-copy
 frozen-arena reference additions, unique-slab ownership transfers, and channel-endpoint
 delegations (`transferSender` / `transferReceiver`) to `child`. -/
@@ -277,6 +292,7 @@ def step (st : MonitorState) (req : MonitorReq) : MonitorState × MonitorResp :=
 
   | .allocSlab sip cls =>
     if !st.isLiveSip sip then (st, .rejected "sip not live")
+    else if !st.accountQuotaAllows sip then (st, .rejected "account slab quota exceeded")
     else
       match st.mem.allocPrivateSlab sip cls with
       | none => (st, .rejected "oom, quota exceeded, or invalid size class")
