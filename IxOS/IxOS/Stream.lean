@@ -1,24 +1,29 @@
 import IxOS.Fs
+import IxOS.Abi
 
 /-!
 # `IxOS.Stream` — Typed Zero-Copy Streams & Concurrent Pipelines
 
 Provides the canonical Monitor-typed IxOS stream protocol (`StreamMsg`), explicit typed
-stream endpoints (`StreamIn`, `StreamOut`), tail-recursive O(1)-stack byte transforms with
-machine-checked chunk-invariance and idempotence proofs, and reusable pure-Ix pipeline
-actor drivers:
+stream endpoints (`StreamIn`, `StreamOut`), tail-recursive O(1)-stack byte transforms and
+streaming line grep with machine-checked chunk-invariance and idempotence proofs, and
+reusable pure-Ix pipeline actor drivers:
 
 - `runStreamMap`       — `StreamIn` → pure `ByteArray → ByteArray` transform → `StreamOut`
 - `runStreamPass`      — `StreamIn` → **zero-copy `PF_R` forwarding** → `StreamOut` (0 bytes copied!)
 - `runStreamStatsSink` — `StreamIn` → streaming `TextStats` verifier (`eof` byte & chunk check)
 - `runFsSource`        — attenuated `DirCap` → multi-chunk `StreamOut` producer
 - `runFsSink`          — `StreamIn` → attenuated `DirCap` multi-chunk writer (`EACCES` on RO!)
+- `runFsSourceDyn`     — `okCfg (StreamConfig.file path)` → attenuated `DirCap` → `StreamOut`
+- `runFsSinkDyn`       — `okCfg (StreamConfig.file path)` → `StreamIn` → attenuated `DirCap`
+- `runStreamGrepDyn`   — `okCfg (StreamConfig.pattern needle)` → chunk-invariant streaming line grep
+- `runStreamTee`       — `StreamIn` → **zero-copy `PF_R` 1→2 fan-out** (`ch1` & `ch2`, exact `ArenaId`!)
 
 ## Why Typed Zero-Copy Streams Instead of Untyped Unix Pipes?
 - **Hardware-enforced `PF_R` zero-copy sharing:** Every `StreamMsg.chunk` lives in a single
-  frozen immutable arena (`rc = INT32_MIN`, `PROT_READ`). A forwarding or filter stage
-  (`runStreamPass`) passes the exact `PF_R` `ArenaId` downstream with **zero byte copies**
-  and **zero slab allocations**.
+  frozen immutable arena (`rc = INT32_MIN`, `PROT_READ`). Forwarding and fan-out stages
+  (`runStreamPass`, `runStreamTee`) pass the exact `PF_R` `ArenaId` downstream with **zero
+  byte copies** and **zero slab allocations**.
 - **256-bit Ixon v5 type enforcement:** Channels carrying `StreamMsg` are pinned by the real
   α-invariant Ixon v5 hash `streamMsgTypeHash` (`eab94a63..3c70`); the Monitor refuses any
   mismatched message or channel binding.
@@ -31,6 +36,7 @@ actor drivers:
 namespace IxOS.Stream
 
 open IxOS.Fs
+open IxOS.Abi
 
 /-! ## 1. Canonical Stream Protocol (`StreamMsg`) & Pinned Ixon v5 Type Hash -/
 
@@ -198,15 +204,203 @@ theorem asciiUpperList_idem (bs : List UInt8) :
   rw [asciiUpperList_eq_map, asciiUpperList_eq_map, List.map_map]
   exact List.map_congr_left fun b _ => asciiUpperByte_idem b
 
+/-! ### Streaming Line Grep (`listHasPrefix`, `listContains`, `grepStepChunk`, `grepFlushCarry`) -/
+
+/-- Exact specification of branchless `IxOS.Fs.u8Eq`. -/
+theorem u8Eq_eq_decide (a b : UInt8) : u8Eq a b = decide (a = b) := by
+  unfold u8Eq
+  by_cases h : a = b
+  · subst h
+    simp
+  · have hne : (a ^^^ b).toNat ≠ 0 := by
+      intro hz
+      apply h
+      apply UInt8.toNat_inj.mp
+      apply Nat.eq_of_testBit_eq
+      intro i
+      have htb : (a ^^^ b).toNat.testBit i = false := by simp [hz]
+      rw [UInt8.toNat_xor, Nat.testBit_xor] at htb
+      cases ha : a.toNat.testBit i <;> cases hb : b.toNat.testBit i <;> simp_all
+    cases hx : (a ^^^ b).toNat with
+    | zero => exact absurd hx hne
+    | succ k => simp [h]
+
+/-- Tail-recursive prefix test on byte lists using branchless `IxOS.Fs.u8Eq` (O(1) stack,
+zero `NatLib`). -/
+def listHasPrefix : List UInt8 → List UInt8 → Bool
+  | [], _ => true
+  | _ :: _, [] => false
+  | n :: ns, h :: hs =>
+    if u8Eq n h then listHasPrefix ns hs else false
+
+/-- Tail-recursive substring search (`needle` inside `hay`) using `listHasPrefix` (O(1) stack,
+zero `NatLib`). Returns `true` whenever `needle = []`. -/
+def listContains (needle : List UInt8) : List UInt8 → Bool
+  | [] => listHasPrefix needle []
+  | h :: hs =>
+    if listHasPrefix needle (h :: hs) then true else listContains needle hs
+
+private def grepStepRev (needle : List UInt8) (outRev lineRev : List UInt8) :
+    List UInt8 → List UInt8 × List UInt8
+  | [] => (reverseAcc [] outRev, reverseAcc [] lineRev)
+  | b :: rest =>
+    let lineRev' := b :: lineRev
+    if isNewlineByte b then
+      let line := reverseAcc [] lineRev'
+      let outRev' := if listContains needle line then reverseAcc outRev line else outRev
+      grepStepRev needle outRev' [] rest
+    else
+      grepStepRev needle outRev lineRev' rest
+
+/-- Tail-recursive O(1)-stack streaming line splitter & substring filter (`ix-grep`):
+processes `chunk` continuing from partial line `carry`, returning `(emittedBytes, newCarry)`
+where every `\n`-terminated line is tested with `listContains needle line` and any trailing
+partial line without `\n` is held in `newCarry` for the next chunk. -/
+def grepStepChunk (needle carry chunk : List UInt8) : List UInt8 × List UInt8 :=
+  grepStepRev needle [] (reverseAcc [] carry) chunk
+
+/-- Flush any trailing partial line remaining in `carry` at `eof`: emits `carry` iff it is
+non-empty and matches `needle`, otherwise `[]`. -/
+def grepFlushCarry (needle carry : List UInt8) : List UInt8 :=
+  match carry with
+  | [] => []
+  | _ :: _ => if listContains needle carry then carry else []
+
+/-- Single-pass full-file streaming grep (run `grepStepChunk` from empty carry then flush). -/
+def grepAll (needle bs : List UInt8) : List UInt8 :=
+  let (out, carry) := grepStepChunk needle [] bs
+  out ++ grepFlushCarry needle carry
+
+/-- Empty needle is a prefix of every byte list. -/
+theorem listHasPrefix_nil (hay : List UInt8) : listHasPrefix [] hay = true := rfl
+
+/-- Empty needle occurs in every byte list (including `[]`). -/
+theorem listContains_nil (hay : List UInt8) : listContains [] hay = true := by
+  cases hay <;> rfl
+
+/-- Exact specification of `listHasPrefix`: matches iff `hay` starts with `needle`. -/
+theorem listHasPrefix_iff (needle hay : List UInt8) :
+    listHasPrefix needle hay = true ↔ ∃ tail, hay = needle ++ tail := by
+  induction needle generalizing hay with
+  | nil => simp [listHasPrefix]
+  | cons n ns ih =>
+    cases hay with
+    | nil => simp [listHasPrefix]
+    | cons h hs =>
+      simp only [listHasPrefix, u8Eq_eq_decide]
+      by_cases hnh : n = h
+      · subst hnh
+        simp [ih]
+      · simp [hnh, Ne.symm hnh]
+
+/-- Exact specification of `listContains`: matches iff `needle` occurs contiguously in `hay`. -/
+theorem listContains_iff (needle hay : List UInt8) :
+    listContains needle hay = true ↔ ∃ pre suf, hay = pre ++ needle ++ suf := by
+  induction hay with
+  | nil =>
+    simp only [listContains, listHasPrefix_iff]
+    constructor
+    · rintro ⟨tail, h⟩
+      exact ⟨[], tail, by simpa using h⟩
+    · rintro ⟨pre, suf, h⟩
+      cases pre with
+      | nil => exact ⟨suf, by simpa using h⟩
+      | cons _ _ => simp at h
+  | cons h hs ih =>
+    simp only [listContains]
+    cases hp : listHasPrefix needle (h :: hs) with
+    | true =>
+      simp only [↓reduceIte, true_iff]
+      obtain ⟨tail, ht⟩ := (listHasPrefix_iff needle (h :: hs)).mp hp
+      exact ⟨[], tail, by simpa using ht⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte, ih]
+      constructor
+      · rintro ⟨pre, suf, hhs⟩
+        exact ⟨h :: pre, suf, by simp [hhs]⟩
+      · rintro ⟨pre, suf, hhs⟩
+        cases pre with
+        | nil =>
+          have htrue : listHasPrefix needle (h :: hs) = true :=
+            (listHasPrefix_iff needle (h :: hs)).mpr ⟨suf, by simpa using hhs⟩
+          simp [hp] at htrue
+        | cons p ps =>
+          simp only [List.cons_append, List.cons.injEq] at hhs
+          exact ⟨ps, suf, hhs.2⟩
+
+/-- Flushing an empty trailing carry always emits `[]`. -/
+theorem grepFlushCarry_nil (needle : List UInt8) : grepFlushCarry needle [] = [] := rfl
+
+private theorem grepStepRev_outRev (needle outRev lineRev chunk : List UInt8) :
+    grepStepRev needle outRev lineRev chunk =
+      let r := grepStepRev needle [] lineRev chunk
+      (outRev.reverse ++ r.1, r.2) := by
+  induction chunk generalizing outRev lineRev with
+  | nil =>
+    simp [grepStepRev, reverseAcc_eq]
+  | cons b rest ih =>
+    unfold grepStepRev
+    by_cases hnl : isNewlineByte b = true
+    · simp only [hnl, ↓reduceIte]
+      by_cases hmatch : listContains needle (reverseAcc [] (b :: lineRev)) = true
+      · simp only [hmatch, ↓reduceIte]
+        rw [ih (reverseAcc outRev (reverseAcc [] (b :: lineRev))) []]
+        rw [ih (reverseAcc [] (reverseAcc [] (b :: lineRev))) []]
+        simp [reverseAcc_eq, List.append_assoc]
+      · simp only [hmatch, Bool.false_eq_true, ↓reduceIte]
+        exact ih outRev []
+    · simp only [hnl, Bool.false_eq_true, ↓reduceIte]
+      exact ih outRev (b :: lineRev)
+
+private theorem grepStepRev_append (needle outRev lineRev c1 c2 : List UInt8) :
+    let r1 := grepStepRev needle outRev lineRev c1
+    let r2 := grepStepRev needle [] (reverseAcc [] r1.2) c2
+    (r1.1 ++ r2.1, r2.2) = grepStepRev needle outRev lineRev (c1 ++ c2) := by
+  induction c1 generalizing outRev lineRev with
+  | nil =>
+    simp only [List.nil_append, grepStepRev, reverseAcc_eq, List.append_nil, List.reverse_reverse]
+    exact (grepStepRev_outRev needle outRev lineRev c2).symm
+  | cons b rest ih =>
+    simp only [List.cons_append, grepStepRev]
+    by_cases hnl : isNewlineByte b = true
+    · simp only [hnl, ↓reduceIte]
+      by_cases hmatch : listContains needle (reverseAcc [] (b :: lineRev)) = true
+      · simp only [hmatch, ↓reduceIte]
+        exact ih (reverseAcc outRev (reverseAcc [] (b :: lineRev))) []
+      · simp only [hmatch, Bool.false_eq_true, ↓reduceIte]
+        exact ih outRev []
+    · simp only [hnl, Bool.false_eq_true, ↓reduceIte]
+      exact ih outRev (b :: lineRev)
+
+/-- **Chunk-boundary invariance of streaming `ix-grep`:** splitting a byte stream across
+arbitrary chunk boundaries `c1 ++ c2` (such as 4,093-byte `PF_R` slabs) produces the exact
+same emitted bytes and trailing carry as grepping `c1 ++ c2` at once. -/
+theorem grepStepChunk_append (needle carry c1 c2 : List UInt8) :
+    let (out1, carry1) := grepStepChunk needle carry c1
+    let (out2, carry2) := grepStepChunk needle carry1 c2
+    (out1 ++ out2, carry2) = grepStepChunk needle carry (c1 ++ c2) := by
+  simpa [grepStepChunk] using grepStepRev_append needle [] (reverseAcc [] carry) c1 c2
+
+/-- **End-to-end 2-chunk streaming grep equivalence:** streaming `c1` then `c2` and flushing
+the final carry yields the exact same output bytes as `grepAll needle (c1 ++ c2)`. -/
+theorem grepAll_append (needle c1 c2 : List UInt8) :
+    let (out1, carry1) := grepStepChunk needle [] c1
+    let (out2, carry2) := grepStepChunk needle carry1 c2
+    out1 ++ out2 ++ grepFlushCarry needle carry2 = grepAll needle (c1 ++ c2) := by
+  have h := grepStepChunk_append needle [] c1 c2
+  dsimp only [grepAll] at h ⊢
+  rw [← h]
+
 /-! ## 3. Actor ABI Types for Pure-Stream & FS-Bridge Pipeline Stages -/
 
-/-- Low-level actor event for pure `StreamMsg` pipeline stages (`ixos_actor_entry` tags `0..4`). -/
+/-- Low-level actor event for pure `StreamMsg` pipeline stages (`ixos_actor_entry` tags `0..5`). -/
 inductive StreamActorEvent where
   | init
   | okWord  (val : UInt64)
   | okObj   (msg : StreamMsg) (info : UInt64)
   | err     (code : UInt64)
   | okReply (rep : StreamMsg) (info : UInt64)
+  | okCfg   (cfg : IxOS.Abi.StreamConfig) (info : UInt64)
 
 /-- Low-level actor step for pure `StreamMsg` pipeline stages (`ixos_actor_entry` tags `0..8`). -/
 inductive StreamActorStep (S : Type) where
@@ -220,15 +414,18 @@ inductive StreamActorStep (S : Type) where
   | callFrozen (slotIdx : UInt64) (val : StreamMsg) (retOwned : UInt64) (next : S)
   | callOwned  (slotIdx : UInt64) (val : StreamMsg) (retOwned : UInt64) (next : S)
 
-/-- Dual-type actor event for FS ↔ Stream bridge stages (`runFsSource`, `runFsSink`):
+/-- Dual-type actor event for FS ↔ Stream bridge stages (`runFsSource`, `runFsSink`,
+`runFsSourceDyn`, `runFsSinkDyn`; `ixos_actor_entry` tags `0..5`):
 - `recv 0` delivers `okObj (msg : StreamMsg)` (`tag 2`)
-- `recv 1` delivers `okReply (rep : FsResp)` (`tag 4`) -/
+- `recv 1` delivers `okReply (rep : FsResp)` (`tag 4`)
+- startup `SpawnArg.frozen StreamConfig` delivers `okCfg (cfg : StreamConfig)` (`tag 5`) -/
 inductive BridgeActorEvent where
   | init
   | okWord  (val : UInt64)
   | okObj   (msg : StreamMsg) (info : UInt64)
   | err     (code : UInt64)
   | okReply (rep : FsResp) (info : UInt64)
+  | okCfg   (cfg : IxOS.Abi.StreamConfig) (info : UInt64)
 
 /-- Dual-type actor step for FS ↔ Stream bridge stages (`ixos_actor_entry` tags `0..9`):
 - `sendFs` (`tag 3`): sends `FsReq` over a `DirCap` request channel
@@ -504,5 +701,290 @@ def runFsSink (path : String) (st : FsSinkState) (ev : BridgeActorEvent) :
     | _ => BridgeActorStep.exit 88
   | FsSinkState.done code =>
     BridgeActorStep.exit code
+
+/-! ### Parameterized & Fan-Out Pure-Ix Stream Drivers (`StreamConfig` / Zero-Copy Tee) -/
+
+/-- State machine for `runFsSourceDyn` (`init` is nullary tag 0). -/
+inductive FsSrcDynState where
+  | init
+  | waitFsSend    (path : String) (off seq : UInt64)
+  | waitFsResp    (path : String) (off seq : UInt64)
+  | waitChunkSend (path : String) (off seq : UInt64) (more : Bool)
+  | waitEofSend   (totalBytes totalChunks : UInt64)
+  | waitErrSend   (errno : UInt64)
+  | done          (code : UInt64)
+
+/-- Reusable pure-Ix **Parameterized FS `DirCap` → `StreamOut` Source** actor driver (`ix-cat`):
+- Starts on `okCfg (StreamConfig.file path) _`, storing `path` in state (zero-copy `PF_R` ref).
+- `ch0` = `DirCap.reqChan` (`FsReq`), `ch1` = `DirCap.respChan` (`FsResp`), `ch2` = `StreamOut` (`StreamMsg`)
+- Streams `path` in `maxChunkBytes` (4,093-byte) chunks, emitting `StreamMsg.chunk` + `StreamMsg.eof`
+  (or `StreamMsg.err` on FS error). Logs `tag=610 (totalBytes, totalChunks)` or `tag=619 (errno, 0)`. -/
+def runFsSourceDyn (st : FsSrcDynState) (ev : BridgeActorEvent) :
+    BridgeActorStep FsSrcDynState :=
+  match st with
+  | FsSrcDynState.init =>
+    match ev with
+    | BridgeActorEvent.okCfg (StreamConfig.file path) _ =>
+      BridgeActorStep.sendFs 0 (DirCap.readReq path 0 maxChunkBytes)
+        (FsSrcDynState.waitFsSend path 0 0)
+    | _ => BridgeActorStep.exit errInval
+  | FsSrcDynState.waitFsSend path off seq =>
+    match ev with
+    | BridgeActorEvent.okWord _ =>
+      BridgeActorStep.recv 1 (FsSrcDynState.waitFsResp path off seq)
+    | _ => BridgeActorStep.exit 81
+  | FsSrcDynState.waitFsResp path off seq =>
+    match ev with
+    | BridgeActorEvent.okReply r _ =>
+      match r with
+      | FsResp.okBytes totalSize _ data =>
+        let got := byteArrayLenU64 data
+        if u64Eq got 0 then
+          BridgeActorStep.sendStream 2 (StreamMsg.eof off seq)
+            (FsSrcDynState.waitEofSend off seq)
+        else
+          let off' := off + got
+          let seq' := seq + 1
+          let more := u64Lt off' totalSize
+          BridgeActorStep.sendStream 2 (StreamMsg.chunk seq data)
+            (FsSrcDynState.waitChunkSend path off' seq' more)
+      | FsResp.err e =>
+        BridgeActorStep.sendStream 2 (StreamMsg.err e) (FsSrcDynState.waitErrSend e)
+      | _ => BridgeActorStep.exit 82
+    | _ => BridgeActorStep.exit 83
+  | FsSrcDynState.waitChunkSend path off seq more =>
+    match ev with
+    | BridgeActorEvent.okWord _ =>
+      if more then
+        BridgeActorStep.sendFs 0 (DirCap.readReq path off maxChunkBytes)
+          (FsSrcDynState.waitFsSend path off seq)
+      else
+        BridgeActorStep.sendStream 2 (StreamMsg.eof off seq)
+          (FsSrcDynState.waitEofSend off seq)
+    | _ => BridgeActorStep.exit 32 -- EPIPE: downstream closed early
+  | FsSrcDynState.waitEofSend totalBytes totalChunks =>
+    match ev with
+    | BridgeActorEvent.okWord _ =>
+      BridgeActorStep.log 610 totalBytes totalChunks (FsSrcDynState.done 0)
+    | _ => BridgeActorStep.exit 32
+  | FsSrcDynState.waitErrSend e =>
+    BridgeActorStep.log 619 e 0 (FsSrcDynState.done e)
+  | FsSrcDynState.done code =>
+    BridgeActorStep.exit code
+
+/-- State machine for `runFsSinkDyn` (`init` is nullary tag 0). -/
+inductive FsSinkDynState where
+  | init
+  | waitStream    (path : String) (off chunks : UInt64)
+  | waitFsSend    (path : String) (off chunks : UInt64)
+  | waitFsResp    (path : String) (off chunks : UInt64)
+  | waitEmptySend
+  | waitEmptyResp
+  | done          (code : UInt64)
+
+/-- Reusable pure-Ix **Parameterized `StreamIn` → FS `DirCap` Writer Sink** driver (`ix-save-to`):
+- Starts on `okCfg (StreamConfig.file path) _`, storing `path` in state and immediately `recv 0`.
+- `ch0` = `StreamIn` (`StreamMsg`), `ch1` = `DirCap.respChan` (`FsResp`), `ch2` = `DirCap.reqChan` (`FsReq`)
+- Writes chunk 0 with `openCreateTrunc` and chunks `1..k` with positional `pwrite` (`flags = 0`).
+- Logs `tag=640 (written, chunks)` on success, `tag=643 (errno, 0)` on `FsResp.err` (e.g. `13 EACCES`),
+  or `tag=649 (errno, 0)` on upstream `StreamMsg.err`. -/
+def runFsSinkDyn (st : FsSinkDynState) (ev : BridgeActorEvent) :
+    BridgeActorStep FsSinkDynState :=
+  match st with
+  | FsSinkDynState.init =>
+    match ev with
+    | BridgeActorEvent.okCfg (StreamConfig.file path) _ =>
+      BridgeActorStep.recv 0 (FsSinkDynState.waitStream path 0 0)
+    | _ => BridgeActorStep.exit errInval
+  | FsSinkDynState.waitStream path off chunks =>
+    match ev with
+    | BridgeActorEvent.okObj msg _ =>
+      match msg with
+      | StreamMsg.chunk _ data =>
+        BridgeActorStep.sendFs 2 (DirCap.writeChunkReq path off data (u64Eq chunks 0))
+          (FsSinkDynState.waitFsSend path off chunks)
+      | StreamMsg.eof _ _ =>
+        if u64Eq chunks 0 then
+          BridgeActorStep.sendFs 2 (DirCap.writeAtomicReq path ByteArray.empty)
+            FsSinkDynState.waitEmptySend
+        else
+          BridgeActorStep.log 640 off chunks (FsSinkDynState.done 0)
+      | StreamMsg.err e =>
+        BridgeActorStep.log 649 e 0 (FsSinkDynState.done e)
+    | _ => BridgeActorStep.exit 85
+  | FsSinkDynState.waitFsSend path off chunks =>
+    match ev with
+    | BridgeActorEvent.okWord _ =>
+      BridgeActorStep.recv 1 (FsSinkDynState.waitFsResp path off chunks)
+    | _ => BridgeActorStep.exit 86
+  | FsSinkDynState.waitFsResp path off chunks =>
+    match ev with
+    | BridgeActorEvent.okReply r _ =>
+      match r with
+      | FsResp.okWrite n =>
+        BridgeActorStep.recv 0 (FsSinkDynState.waitStream path (off + n) (chunks + 1))
+      | FsResp.err e =>
+        BridgeActorStep.log 643 e 0 (FsSinkDynState.done e)
+      | _ => BridgeActorStep.exit 87
+    | _ => BridgeActorStep.exit 88
+  | FsSinkDynState.waitEmptySend =>
+    match ev with
+    | BridgeActorEvent.okWord _ => BridgeActorStep.recv 1 FsSinkDynState.waitEmptyResp
+    | _ => BridgeActorStep.exit 86
+  | FsSinkDynState.waitEmptyResp =>
+    match ev with
+    | BridgeActorEvent.okReply r _ =>
+      match r with
+      | FsResp.okWrite _ => BridgeActorStep.log 640 0 0 (FsSinkDynState.done 0)
+      | FsResp.err e => BridgeActorStep.log 643 e 0 (FsSinkDynState.done e)
+      | _ => BridgeActorStep.exit 87
+    | _ => BridgeActorStep.exit 88
+  | FsSinkDynState.done code =>
+    BridgeActorStep.exit code
+
+/-- State machine for `runStreamGrepDyn` (`init` is nullary tag 0). -/
+inductive GrepDynState where
+  | init
+  | waitIn      (needle carry : List UInt8) (outBytes outChunks : UInt64)
+  | sendPending (needle carry : List UInt8) (pending : List ByteArray)
+                (outBytes outChunks : UInt64)
+  | sendFlush   (pending : List ByteArray) (outBytes outChunks : UInt64)
+  | afterEof    (outBytes outChunks : UInt64)
+  | afterErr    (errno : UInt64)
+  | done        (code : UInt64)
+
+/-- Reusable pure-Ix **Parameterized Chunk-Invariant Streaming Line Grep** driver (`ix-grep`):
+- Starts on `okCfg (StreamConfig.pattern needle) _`, converts `needle` once to `List UInt8`,
+  and maintains the cross-chunk partial-line `carry : List UInt8`.
+- `ch0` = `StreamIn` (`StreamMsg`), `ch1` = `StreamOut` (`StreamMsg`)
+- Runs `grepStepChunk` on every incoming chunk, splits emitted bytes via `splitChunks` (so
+  arbitrary `carry + chunk` sizes stay within `maxChunkBytes` = 4,093B slabs), flushes
+  `grepFlushCarry` on `eof`, and logs `tag=622 (outBytes, outChunks)` or `tag=629 (errno, 0)`. -/
+def runStreamGrepDyn (st : GrepDynState) (ev : StreamActorEvent) :
+    StreamActorStep GrepDynState :=
+  match st with
+  | GrepDynState.init =>
+    match ev with
+    | StreamActorEvent.okCfg (StreamConfig.pattern needle) _ =>
+      StreamActorStep.recv 0 (GrepDynState.waitIn needle.toByteArray.data.toList [] 0 0)
+    | _ => StreamActorStep.exit errInval
+  | GrepDynState.waitIn needle carry outBytes outChunks =>
+    match ev with
+    | StreamActorEvent.okObj msg _ =>
+      match msg with
+      | StreamMsg.chunk _ data =>
+        let (outList, carry') := grepStepChunk needle carry data.data.toList
+        match splitChunks outList with
+        | [] =>
+          StreamActorStep.recv 0 (GrepDynState.waitIn needle carry' outBytes outChunks)
+        | first :: rest =>
+          let n := byteArrayLenU64 first
+          StreamActorStep.sendFrozen 1 (StreamMsg.chunk outChunks first)
+            (GrepDynState.sendPending needle carry' rest (outBytes + n) (outChunks + 1))
+      | StreamMsg.eof _ _ =>
+        let flushed := grepFlushCarry needle carry
+        match splitChunks flushed with
+        | [] =>
+          StreamActorStep.sendFrozen 1 (StreamMsg.eof outBytes outChunks)
+            (GrepDynState.afterEof outBytes outChunks)
+        | first :: rest =>
+          let n := byteArrayLenU64 first
+          StreamActorStep.sendFrozen 1 (StreamMsg.chunk outChunks first)
+            (GrepDynState.sendFlush rest (outBytes + n) (outChunks + 1))
+      | StreamMsg.err e =>
+        StreamActorStep.sendFrozen 1 (StreamMsg.err e) (GrepDynState.afterErr e)
+    | _ => StreamActorStep.exit 32
+  | GrepDynState.sendPending needle carry pending outBytes outChunks =>
+    match ev with
+    | StreamActorEvent.okWord _ =>
+      match pending with
+      | [] =>
+        StreamActorStep.recv 0 (GrepDynState.waitIn needle carry outBytes outChunks)
+      | nextChunk :: rest =>
+        let n := byteArrayLenU64 nextChunk
+        StreamActorStep.sendFrozen 1 (StreamMsg.chunk outChunks nextChunk)
+          (GrepDynState.sendPending needle carry rest (outBytes + n) (outChunks + 1))
+    | _ => StreamActorStep.exit 32 -- EPIPE: downstream closed early
+  | GrepDynState.sendFlush pending outBytes outChunks =>
+    match ev with
+    | StreamActorEvent.okWord _ =>
+      match pending with
+      | [] =>
+        StreamActorStep.sendFrozen 1 (StreamMsg.eof outBytes outChunks)
+          (GrepDynState.afterEof outBytes outChunks)
+      | nextChunk :: rest =>
+        let n := byteArrayLenU64 nextChunk
+        StreamActorStep.sendFrozen 1 (StreamMsg.chunk outChunks nextChunk)
+          (GrepDynState.sendFlush rest (outBytes + n) (outChunks + 1))
+    | _ => StreamActorStep.exit 32
+  | GrepDynState.afterEof outBytes outChunks =>
+    match ev with
+    | StreamActorEvent.okWord _ =>
+      StreamActorStep.log 622 outBytes outChunks (GrepDynState.done 0)
+    | _ => StreamActorStep.exit 32
+  | GrepDynState.afterErr e =>
+    StreamActorStep.log 629 e 0 (GrepDynState.done e)
+  | GrepDynState.done code =>
+    StreamActorStep.exit code
+
+/-- State machine for `runStreamTee` (`init` is nullary tag 0). -/
+inductive TeeState where
+  | init
+  | waitIn        (chunks : UInt64)
+  | sendSecond    (msg : StreamMsg) (chunks : UInt64)
+  | afterBoth     (chunks : UInt64)
+  | sendEofSecond (msg : StreamMsg) (totalBytes totalChunks : UInt64)
+  | afterEof      (totalBytes totalChunks : UInt64)
+  | sendErrSecond (msg : StreamMsg) (errno : UInt64)
+  | afterErr      (errno : UInt64)
+  | done          (code : UInt64)
+
+/-- Reusable pure-Ix **Zero-Copy `PF_R` 1→2 Stream Fan-Out** actor driver (`ix-tee`):
+- `ch0` = `StreamIn` (`StreamMsg`), `ch1` = `StreamOut A`, `ch2` = `StreamOut B`
+- Retains `msg` in state across the first `sendFrozen 1` so `ixos_actor_entry` keeps the
+  `PF_R` `StreamMsg` arena alive and sends the **exact same `ArenaId`** zero-copy to BOTH
+  `ch1` and `ch2`, then drops the local ref automatically on `recv 0`.
+- Logs `actor-log tag=625 v0=<totalBytes> v1=<totalChunks>` on clean `eof`, or `tag=629` on error. -/
+def runStreamTee (st : TeeState) (ev : StreamActorEvent) : StreamActorStep TeeState :=
+  match st with
+  | TeeState.init =>
+    StreamActorStep.recv 0 (TeeState.waitIn 0)
+  | TeeState.waitIn chunks =>
+    match ev with
+    | StreamActorEvent.okObj msg _ =>
+      match msg with
+      | StreamMsg.chunk _ _ =>
+        StreamActorStep.sendFrozen 1 msg (TeeState.sendSecond msg (chunks + 1))
+      | StreamMsg.eof totalBytes totalChunks =>
+        StreamActorStep.sendFrozen 1 msg (TeeState.sendEofSecond msg totalBytes totalChunks)
+      | StreamMsg.err e =>
+        StreamActorStep.sendFrozen 1 msg (TeeState.sendErrSecond msg e)
+    | _ => StreamActorStep.exit 32
+  | TeeState.sendSecond msg chunks =>
+    match ev with
+    | StreamActorEvent.okWord _ =>
+      StreamActorStep.sendFrozen 2 msg (TeeState.afterBoth chunks)
+    | _ => StreamActorStep.exit 32
+  | TeeState.afterBoth chunks =>
+    match ev with
+    | StreamActorEvent.okWord _ =>
+      StreamActorStep.recv 0 (TeeState.waitIn chunks)
+    | _ => StreamActorStep.exit 32
+  | TeeState.sendEofSecond msg totalBytes totalChunks =>
+    match ev with
+    | StreamActorEvent.okWord _ =>
+      StreamActorStep.sendFrozen 2 msg (TeeState.afterEof totalBytes totalChunks)
+    | _ => StreamActorStep.exit 32
+  | TeeState.afterEof totalBytes totalChunks =>
+    match ev with
+    | StreamActorEvent.okWord _ =>
+      StreamActorStep.log 625 totalBytes totalChunks (TeeState.done 0)
+    | _ => StreamActorStep.exit 32
+  | TeeState.sendErrSecond msg e =>
+    StreamActorStep.sendFrozen 2 msg (TeeState.afterErr e)
+  | TeeState.afterErr e =>
+    StreamActorStep.log 629 e 0 (TeeState.done e)
+  | TeeState.done code =>
+    StreamActorStep.exit code
 
 end IxOS.Stream

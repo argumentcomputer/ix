@@ -60,6 +60,27 @@ static const uint64_t IXOS_STREAM_MSG_TYPE[4] = {
     0x05ab8620a55a0536ULL, 0xeaa18a70c5ae3c70ULL
 };
 
+/* Real α-invariant 256-bit Ixon v5 hash of `IxOS.Abi.StreamConfig`:
+ *   c07b29da2364d64b5ecd7cf91edff62f6d6e68ea5d6ba0b7301ba7d88f5b8879 */
+static const uint64_t IXOS_STREAM_CONFIG_TYPE[4] = {
+    0xc07b29da2364d64bULL, 0x5ecd7cf91edff62fULL,
+    0x6d6e68ea5d6ba0b7ULL, 0x301ba7d88f5b8879ULL
+};
+
+/* Real α-invariant 256-bit Ixon v5 hash of `IxOS.Abi.CatalogReq`:
+ *   5657dd6fde7f875d5259f17ceedb842db3ad60a7f16f6351bc55038b6aa5c7bd */
+static const uint64_t IXOS_CATALOG_REQ_TYPE[4] = {
+    0x5657dd6fde7f875dULL, 0x5259f17ceedb842dULL,
+    0xb3ad60a7f16f6351ULL, 0xbc55038b6aa5c7bdULL
+};
+
+/* Real α-invariant 256-bit Ixon v5 hash of `IxOS.Abi.CatalogResp`:
+ *   480cc6ce109e29bad8badf628cea734700283816636ae686896b0fc64a9cc5c6 */
+static const uint64_t IXOS_CATALOG_RESP_TYPE[4] = {
+    0x480cc6ce109e29baULL, 0xd8badf628cea7347ULL,
+    0x00283816636ae686ULL, 0x896b0fc64a9cc5c6ULL
+};
+
 #define IXOS_IXCC_ROOT_OFFSET  640ULL
 #define IXOS_IXCC_SLAB_BYTES   65536ULL
 #define IXOS_IXCC_TAG_BOXED    0x7F01ULL

@@ -1,29 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Capability-Native IxOS Shell + 100% Pure Ix Linux FS Demo (`run_ixos_shell_demo.sh`)
+# Capability-Native 100% Pure-Ix Shell + Linux FS + Typed Zero-Copy Streams Demo
 #
 # Usage:
 #   bash IxOS/demos/run_ixos_shell_demo.sh                # automated E2E walkthrough + assertions
 #   bash IxOS/demos/run_ixos_shell_demo.sh --interactive  # live `ixos [/:rw]>` TTY prompt!
 #
 # Demonstrates:
-#   1. 100% pure Ix FS SIPs (`IxFsApps.lean` -> `ix` -> `ixcc --ixos` -> `store/ixfs.ixsip`,
-#      ZERO C!) speaking native `IxCC` `FsReq`/`FsResp` (pinned by real α-invariant 256-bit
-#      Ixon v5 hashes) directly to the Linux host-mount FS SIP (`linux_fs_sip.c`).
-#   2. Capability-native non-bash Shell (`ixos_shell_sip.c`):
-#      - Live capability inspection (`caps`, `where`, `lock`)
-#      - Clean FS verbs (`mkdir`, `write`, `ls`, `enter`, `up`, `root`, `read`, `mv`, `rm`, `info`)
-#      - Hardware zero-copy `PF_R` page-cache sharing (`read` -> `analyze <file>` handing the
-#        exact `PF_R` page-cache slab zero-copy to 100% pure Ix `IxFsMod.analyzeResp`!)
-#      - Dynamic Store loading (`ixos_load_code`) for both `ixfs.ixsip` and `ix_fib.ixsip`
-#      - Principle-of-least-privilege capability launching:
-#          * `run ix-read`        -> auto-mints attenuated RO `DirCap(/docs, ro)`
-#          * `run ix-write`       -> default RO `DirCap` blocks write with `EACCES (13)`!
-#          * `run ix-write --rw`  -> explicit RW `DirCap` writes & verifies real Linux `ix_note.txt`!
-#          * `run ix-read --mock` -> dynamically swaps FS to an unprivileged in-memory MockFS SIP!
-#          * `run ix-fib 20`      -> compute-only SIP with ZERO FS capability!
-#          * `lock`               -> attenuates the Shell session itself to read-only!
+#   1. 100% pure Ix Shell & Catalog/Store SIPs (`IxShellApps.lean` importing `IxOS.Shell` ->
+#      `ix` -> `ixcc --ixos` -> `ix_shell.ixsip` + `ix_catalog.ixsip`, ZERO C in Shell or Catalog!)
+#      speaking native `IxCC` `FsReq`/`FsResp` and `CatalogReq`/`CatalogResp` (all pinned by
+#      real α-invariant 256-bit Ixon v5 hashes!).
+#   2. 100% pure Ix FS & Typed Zero-Copy Stream Pipeline SIPs (`IxFsApps.lean`, `IxStreamApps.lean`):
+#      - All 10 stream stages packed into one > 150 KiB `store/ix_streams.ixsip`, streamed
+#        dynamically from the pure-Ix Catalog SIP in 4,093B chunks -> `loadCodeChunks`!
+#      - Dynamic runtime parameterization via `PF_R` `StreamConfig` (`ix-cat <file>`,
+#        `ix-grep <pattern>`, `ix-save-to <file>`) + zero-copy `PF_R` 1->2 fan-out (`ix-tee`)!
 #   3. Strict real-disk verification + 0-leak `memstat` (`free=64 private=0 frozen=0`).
 
 INTERACTIVE=0
@@ -67,13 +60,14 @@ CFLAGS="-O2 -ffreestanding -fno-builtin -fno-stack-protector -mno-red-zone \
   -fno-asynchronous-unwind-tables -fno-optimize-sibling-calls -fno-jump-tables -fPIE \
   -Wall -Wextra -I$ROOT/tender"
 
-# Real α-invariant 256-bit Ixon v5 type hashes for `IxOS.Fs.{FsReq,FsResp}` & `IxOS.Stream.StreamMsg`
+# Real α-invariant 256-bit Ixon v5 type hashes (matching `IxOS.Abi` & `ixos_fs_abi.h`)
 FS_REQ_T="0f22d48242134e756cd13da950e3dd121464c03bff1d9573bf884d990321a644"
 FS_RESP_T="cf4df866a540dd59515d77fa53174b505d133c0dd60d5a052e2e609b9e5bcd45"
 STREAM_T="eab94a63694bc85d240ece19ee722e0605ab8620a55a0536eaa18a70c5ae3c70"
+STREAM_CFG_T="c07b29da2364d64b5ecd7cf91edff62f6d6e68ea5d6ba0b7301ba7d88f5b8879"
+CAT_REQ_T="5657dd6fde7f875d5259f17ceedb842db3ad60a7f16f6351bc55038b6aa5c7bd"
+CAT_RESP_T="480cc6ce109e29bad8badf628cea734700283816636ae686896b0fc64a9cc5c6"
 NAT_T="000000000000f503000000000000000000000000000000000000000000000003"
-CAT_REQ_T="000000000000c001000000000000000000000000000000000000000000000001"
-CAT_RESP_T="000000000000c002000000000000000000000000000000000000000000000002"
 
 FS_SRV_ADDR="000000000000f500000000000000000000000000000000000000000000000001"
 MOCK_FS_ADDR="000000000000f500000000000000000000000000000000000000000000000003"
@@ -95,18 +89,57 @@ IX_UPPER_ADDR="000000000000a601000000000000000000000000000000000000000000000003"
 IX_PASS_ADDR="000000000000a601000000000000000000000000000000000000000000000004"
 IX_WC_ADDR="000000000000a601000000000000000000000000000000000000000000000005"
 IX_SAVE_ADDR="000000000000a601000000000000000000000000000000000000000000000006"
+IX_CAT_ADDR="000000000000a601000000000000000000000000000000000000000000000007"
+IX_GREP_ADDR="000000000000a601000000000000000000000000000000000000000000000008"
+IX_SAVETO_ADDR="000000000000a601000000000000000000000000000000000000000000000009"
+IX_TEE_ADDR="000000000000a60100000000000000000000000000000000000000000000000a"
 IX_FIB_ADDR="5555555555555555555555555555555555555555555555555555555555550001"
 
-echo "=== 1. Compile 100% pure Ix FS SIPs (IxFsApps.lean importing IxOS.Fs) + ix_fib.ixsip into Store ==="
-lake -d "$ROOT" env "$IX" compile --no-build \
-    --consts IxFsMod.analyzeResp,IxFsMod.ixReaderStep,IxFsMod.ixWriterStep,IxFsMod.ixPipelineStep,IxFsMod.ixBigFileStep \
-    --equations --out "$TMP/ixfs.ixe" "$ROOT/demos/IxFsApps.lean" >/dev/null
-"$IXCC" compile --ixos --replay-only "$TMP/ixfs.ixe" --root IxFsMod.analyzeResp    -o "$TMP/ix_analyze.o" >/dev/null
-"$IXCC" compile --ixos --replay-only "$TMP/ixfs.ixe" --root IxFsMod.ixReaderStep   -o "$TMP/ix_reader.o"  >/dev/null
-"$IXCC" compile --ixos --replay-only "$TMP/ixfs.ixe" --root IxFsMod.ixWriterStep   -o "$TMP/ix_writer.o"  >/dev/null
-"$IXCC" compile --ixos --replay-only "$TMP/ixfs.ixe" --root IxFsMod.ixPipelineStep -o "$TMP/ix_pipe.o"    >/dev/null
-"$IXCC" compile --ixos --replay-only "$TMP/ixfs.ixe" --root IxFsMod.ixBigFileStep  -o "$TMP/ix_bigfile.o" --stats
+wait_all() {
+    local rc=0
+    for p in "$@"; do
+        wait "$p" || rc=1
+    done
+    return "$rc"
+}
 
+echo "=== 1. Parallel Compile: 100% Pure-Ix Shell, Catalog, FS, Streams (10 stages) & Fib ==="
+PIDS=()
+( lake -d "$ROOT" env "$IX" compile --no-build \
+    --consts IxFsMod.analyzeResp,IxFsMod.ixReaderStep,IxFsMod.ixWriterStep,IxFsMod.ixPipelineStep,IxFsMod.ixBigFileStep \
+    --equations --out "$TMP/ixfs.ixe" "$ROOT/demos/IxFsApps.lean" >/dev/null ) & PIDS+=($!)
+( lake -d "$ROOT" env "$IX" compile --no-build \
+    --consts IxStreamMod.srcHelloStep,IxStreamMod.srcBigStep,IxStreamMod.upperStep,IxStreamMod.passStep,IxStreamMod.wcStep,IxStreamMod.saveStep,IxStreamMod.catStep,IxStreamMod.grepStep,IxStreamMod.saveDynStep,IxStreamMod.teeStep \
+    --equations --out "$TMP/ix_streams.ixe" "$ROOT/demos/IxStreamApps.lean" >/dev/null ) & PIDS+=($!)
+( lake -d "$ROOT" env "$IX" compile --no-build \
+    --consts IxShellMod.ixCatalogStep,IxShellMod.ixShellStep \
+    --equations --out "$TMP/ix_shell.ixe" "$ROOT/demos/IxShellApps.lean" >/dev/null ) & PIDS+=($!)
+( "$IX" compile --no-build --consts LeanStepApps.fibStep --equations \
+    --out "$TMP/ix_fib.ixe" "$ROOT/demos/LeanStepApps.lean" >/dev/null ) & PIDS+=($!)
+( cc -c $CFLAGS "$ROOT/demos/linux_fs_sip.c"       -o "$TMP/linux_fs.o" ) & PIDS+=($!)
+( cc -c $CFLAGS "$ROOT/demos/linux_fs_demo_sips.c" -o "$TMP/mock_fs.o" ) & PIDS+=($!)
+( cc -c $CFLAGS "$ROOT/demos/apps_sip.c"           -o "$TMP/apps.o" ) & PIDS+=($!)
+wait_all "${PIDS[@]}"
+
+PIDS=()
+( "$IXCC" compile --ixos --replay-only "$TMP/ixfs.ixe" --root IxFsMod.analyzeResp    -o "$TMP/ix_analyze.o" >/dev/null ) & PIDS+=($!)
+( "$IXCC" compile --ixos --replay-only "$TMP/ixfs.ixe" --root IxFsMod.ixReaderStep   -o "$TMP/ix_reader.o"  >/dev/null ) & PIDS+=($!)
+( "$IXCC" compile --ixos --replay-only "$TMP/ixfs.ixe" --root IxFsMod.ixWriterStep   -o "$TMP/ix_writer.o"  >/dev/null ) & PIDS+=($!)
+( "$IXCC" compile --ixos --replay-only "$TMP/ixfs.ixe" --root IxFsMod.ixPipelineStep -o "$TMP/ix_pipe.o"    >/dev/null ) & PIDS+=($!)
+( "$IXCC" compile --ixos --replay-only "$TMP/ixfs.ixe" --root IxFsMod.ixBigFileStep  -o "$TMP/ix_bigfile.o" >/dev/null ) & PIDS+=($!)
+( "$IXCC" compile --ixos --replay-only "$TMP/ix_streams.ixe" \
+    --root IxStreamMod.srcHelloStep --root IxStreamMod.srcBigStep \
+    --root IxStreamMod.upperStep    --root IxStreamMod.passStep \
+    --root IxStreamMod.wcStep       --root IxStreamMod.saveStep \
+    --root IxStreamMod.catStep      --root IxStreamMod.grepStep \
+    --root IxStreamMod.saveDynStep  --root IxStreamMod.teeStep \
+    -o "$TMP/ix_streams.o" >/dev/null ) & PIDS+=($!)
+( "$IXCC" compile --ixos --replay-only "$TMP/ix_shell.ixe" --root IxShellMod.ixCatalogStep -o "$TMP/ix_catalog.o" >/dev/null ) & PIDS+=($!)
+( "$IXCC" compile --ixos --replay-only "$TMP/ix_shell.ixe" --root IxShellMod.ixShellStep   -o "$TMP/ix_shell.o"   >/dev/null ) & PIDS+=($!)
+( "$IXCC" compile --ixos "$TMP/ix_fib.ixe" --root LeanStepApps.fibStep -o "$TMP/ix_fib.o" >/dev/null ) & PIDS+=($!)
+wait_all "${PIDS[@]}"
+
+echo "=== 2. Pack .ixsip Images (Pure-Ix Shell, Catalog, FS, Streams > 100 KiB & Drivers) ==="
 "$PACK" pack "$TMP/ix_analyze.o" -o "$STORE/ix_analyze.ixsip" --init cx_init \
     --entry "cx_IxFsMod_analyzeResp.placed=$IX_ANALYZE_ADDR:pure" \
     --param "frozen:$FS_RESP_T" --param "chan-send:$NAT_T" --ret "$NAT_T" >/dev/null
@@ -121,17 +154,6 @@ lake -d "$ROOT" env "$IX" compile --no-build \
     --param "chan-send:$FS_REQ_T" --param "chan-recv:$FS_RESP_T" --param "chan-send:$NAT_T" >/dev/null
 "$PACK" pack "$TMP/ix_pipe.o" -o "$TMP/ix_pipe.ixsip" --init cx_init \
     --entry "cx_IxFsMod_ixPipelineStep.placed=$IX_PIPE_ADDR:actor" >/dev/null
-
-# Compile ALL 6 pure-Ix typed zero-copy stream pipeline actors into ONE multi-entrypoint
-# > 64 KiB `ix_streams.ixsip` in Store (proves streamed > 64 KiB Store loading live!).
-lake -d "$ROOT" env "$IX" compile --no-build \
-    --consts IxStreamMod.srcHelloStep,IxStreamMod.srcBigStep,IxStreamMod.upperStep,IxStreamMod.passStep,IxStreamMod.wcStep,IxStreamMod.saveStep \
-    --equations --out "$TMP/ix_streams.ixe" "$ROOT/demos/IxStreamApps.lean" >/dev/null
-"$IXCC" compile --ixos --replay-only "$TMP/ix_streams.ixe" \
-    --root IxStreamMod.srcHelloStep --root IxStreamMod.srcBigStep \
-    --root IxStreamMod.upperStep    --root IxStreamMod.passStep \
-    --root IxStreamMod.wcStep       --root IxStreamMod.saveStep \
-    -o "$TMP/ix_streams.o" --stats
 "$PACK" pack "$TMP/ix_streams.o" -o "$STORE/ix_streams.ixsip" --init cx_init \
     --entry "cx_IxStreamMod_srcHelloStep.placed=$IX_SRC_HELLO_ADDR:actor" \
       --param "chan-send:$FS_REQ_T" --param "chan-recv:$FS_RESP_T" --param "chan-send:$STREAM_T" --param "chan-send:$NAT_T" --ret "$NAT_T" \
@@ -144,53 +166,50 @@ lake -d "$ROOT" env "$IX" compile --no-build \
     --entry "cx_IxStreamMod_wcStep.placed=$IX_WC_ADDR:actor" \
       --param "chan-recv:$STREAM_T" --param "chan-send:$NAT_T" --ret "$NAT_T" \
     --entry "cx_IxStreamMod_saveStep.placed=$IX_SAVE_ADDR:actor" \
-      --param "chan-recv:$STREAM_T" --param "chan-recv:$FS_RESP_T" --param "chan-send:$FS_REQ_T" --param "chan-send:$NAT_T" --ret "$NAT_T"
+      --param "chan-recv:$STREAM_T" --param "chan-recv:$FS_RESP_T" --param "chan-send:$FS_REQ_T" --param "chan-send:$NAT_T" --ret "$NAT_T" \
+    --entry "cx_IxStreamMod_catStep.placed=$IX_CAT_ADDR:actor" \
+      --param "chan-send:$FS_REQ_T" --param "chan-recv:$FS_RESP_T" --param "chan-send:$STREAM_T" --param "frozen:$STREAM_CFG_T" --param "chan-send:$NAT_T" --ret "$NAT_T" \
+    --entry "cx_IxStreamMod_grepStep.placed=$IX_GREP_ADDR:actor" \
+      --param "chan-recv:$STREAM_T" --param "chan-send:$STREAM_T" --param "frozen:$STREAM_CFG_T" --param "chan-send:$NAT_T" --ret "$NAT_T" \
+    --entry "cx_IxStreamMod_saveDynStep.placed=$IX_SAVETO_ADDR:actor" \
+      --param "chan-recv:$STREAM_T" --param "chan-recv:$FS_RESP_T" --param "chan-send:$FS_REQ_T" --param "frozen:$STREAM_CFG_T" --param "chan-send:$NAT_T" --ret "$NAT_T" \
+    --entry "cx_IxStreamMod_teeStep.placed=$IX_TEE_ADDR:actor" \
+      --param "chan-recv:$STREAM_T" --param "chan-send:$STREAM_T" --param "chan-send:$STREAM_T" --param "chan-send:$NAT_T" --ret "$NAT_T" >/dev/null
 STREAM_SZ="$(stat -c%s "$STORE/ix_streams.ixsip")"
 echo "Packed multi-entry pure-Ix stream bundle: ix_streams.ixsip (${STREAM_SZ} bytes)"
 if [[ "$STREAM_SZ" -le 65536 ]]; then
     echo "FAIL: expected ix_streams.ixsip > 65536 bytes to exercise > 64 KiB streamed Store loading!"
     exit 1
 fi
-
-"$IX" compile --no-build --consts LeanStepApps.fibStep --equations \
-    --out "$TMP/ix_fib.ixe" "$ROOT/demos/LeanStepApps.lean" >/dev/null
-"$IXCC" compile --ixos "$TMP/ix_fib.ixe" --root LeanStepApps.fibStep -o "$TMP/ix_fib.o" >/dev/null
+"$PACK" pack "$TMP/ix_catalog.o" -o "$TMP/ix_catalog.ixsip" --init cx_init \
+    --entry "cx_IxShellMod_ixCatalogStep.placed=$CATALOG_ADDR:actor" \
+    --param "chan-recv:$CAT_REQ_T" --param "chan-send:$CAT_RESP_T" >/dev/null
+"$PACK" pack "$TMP/ix_shell.o" -o "$TMP/ix_shell.ixsip" --init cx_init \
+    --entry "cx_IxShellMod_ixShellStep.placed=$SHELL_ADDR:actor" >/dev/null
+echo "Packed 100% pure-Ix Shell & Catalog: ix_shell.ixsip ($(stat -c%s "$TMP/ix_shell.ixsip")B), ix_catalog.ixsip ($(stat -c%s "$TMP/ix_catalog.ixsip")B)"
 "$PACK" pack "$TMP/ix_fib.o" -o "$STORE/ix_fib.ixsip" \
     --entry "cx_LeanStepApps_fibStep=$IX_FIB_ADDR:step" --init cx_init >/dev/null
-
-echo "=== 2. Compile Linux FS SIP, MockFS SIP, Compute Apps & Capability Shell SIP ==="
-cc -c $CFLAGS "$ROOT/demos/linux_fs_sip.c"       -o "$TMP/linux_fs.o"
-cc -c $CFLAGS "$ROOT/demos/linux_fs_demo_sips.c" -o "$TMP/mock_fs.o"
-cc -c $CFLAGS "$ROOT/demos/apps_sip.c"           -o "$TMP/apps.o"
-cc -c $CFLAGS "$ROOT/demos/ixos_shell_sip.c"     -o "$TMP/shell.o"
-
 "$PACK" pack "$TMP/linux_fs.o" -o "$TMP/linux_fs.ixsip" \
     --entry "linux_fs_main=$FS_SRV_ADDR:monadic" >/dev/null
-
 "$PACK" pack "$TMP/mock_fs.o" -o "$TMP/mock_fs.ixsip" \
     --entry "mock_fs_main=$MOCK_FS_ADDR:monadic" \
     --param "chan-recv:$FS_REQ_T" --param "chan-send:$FS_RESP_T" >/dev/null
-
 "$PACK" pack "$TMP/apps.o" -o "$TMP/apps.ixsip" \
     --entry "fib=$FIB_ADDR:monadic" \
     --entry "primes=$PRIMES_ADDR:monadic" \
     --entry "countdown=$COUNT_ADDR:monadic" \
     --entry "sleeper=$SLEEP_ADDR:monadic" >/dev/null
 
-"$PACK" pack "$TMP/shell.o" -o "$TMP/shell.ixsip" \
-    --entry "ixos_shell_main=$SHELL_ADDR:monadic" \
-    --entry "catalog_main=$CATALOG_ADDR:monadic" \
-    --param "chan-recv:$CAT_REQ_T" --param "chan-send:$CAT_RESP_T" >/dev/null
-
 bootstrap_runtime() {
     for _ in $(seq 1 50); do [[ -S "$SOCK" ]] && break; sleep 0.05; done
-    "$CTL" --socket "$SOCK" account 1000 48 100 >/dev/null
-    "$CTL" --socket "$SOCK" load "$TMP/linux_fs.ixsip" >/dev/null
-    "$CTL" --socket "$SOCK" load "$TMP/mock_fs.ixsip"  >/dev/null
-    "$CTL" --socket "$SOCK" load "$TMP/apps.ixsip"     >/dev/null
-    "$CTL" --socket "$SOCK" load "$TMP/shell.ixsip"    >/dev/null
-    # Notice: `ixfs.ixsip` and `ix_fib.ixsip` are NOT pre-loaded — the Shell fetches them
-    # dynamically from the Store SIP over zero-copy IPC and admits via `ixos_load_code`!
+    "$CTL" --socket "$SOCK" account 1000 56 100 >/dev/null
+    "$CTL" --socket "$SOCK" load "$TMP/linux_fs.ixsip"   >/dev/null
+    "$CTL" --socket "$SOCK" load "$TMP/mock_fs.ixsip"    >/dev/null
+    "$CTL" --socket "$SOCK" load "$TMP/apps.ixsip"       >/dev/null
+    "$CTL" --socket "$SOCK" load "$TMP/ix_catalog.ixsip" >/dev/null
+    "$CTL" --socket "$SOCK" load "$TMP/ix_shell.ixsip"   >/dev/null
+    # Notice: all pure-Ix FS/Stream/Fib apps are NOT pre-loaded — the 100% pure-Ix Shell fetches
+    # them dynamically from the 100% pure-Ix Catalog/Store SIP over typed zero-copy IPC!
     "$CTL" --socket "$SOCK" spawn-fs-bidir 0 \
         "$SHELL_ADDR" "$FS_SRV_ADDR" "$FS_REQ_T" "$FS_RESP_T" 8 >/dev/null
 }
@@ -271,6 +290,21 @@ sleep 0.35
 send_cmd "pipe ix-src-big -> ix-upper -> ix-save --rw"
 sleep 0.45
 send_cmd "info out_stream.txt"
+#   5. Dynamic PF_R StreamConfig parameterization (`ix-cat <file>`, `ix-grep <pat>`, `ix-save-to <file>`)!
+send_cmd "pipe ix-cat hello.txt -> ix-upper -> ix-save-to hello_up.txt --rw"
+sleep 0.4
+send_cmd "read hello_up.txt"
+send_cmd "pipe ix-cat big_ix.txt -> ix-grep chunk -> ix-upper -> ix-wc"
+sleep 0.55
+send_cmd "pipe ix-cat big_ix.txt -> ix-grep NO_SUCH_MATCH -> ix-wc"
+sleep 0.45
+#   6. Zero-copy PF_R 1->2 fan-out (`ix-tee`): exact same PF_R StreamMsg arena to BOTH `ix-wc` AND `ix-save-to`!
+send_cmd "pipe ix-cat big_ix.txt -> ix-upper -> tee (ix-wc, ix-save-to tee_out.txt) --rw"
+sleep 0.55
+send_cmd "info tee_out.txt"
+#   7. Default RO `tee` sink fails closed with EACCES (13) and zero leaks!
+send_cmd "pipe ix-cat big_ix.txt -> tee (ix-wc, ix-save-to blocked_tee.txt)"
+sleep 0.45
 # Per-process FS virtualization: exact same 100% pure Ix `ix-read` wired to MockFS!
 send_cmd "run ix-read --mock"
 # Compute-only 100% Ix SIP (dynamically loaded from Store, ZERO FS capability)!
@@ -288,7 +322,14 @@ send_cmd "where"
 send_cmd "wait"
 send_cmd "quit"
 exec 3>&-
-sleep 0.3
+# Wait cleanly for the pure-Ix Shell, Catalog & Linux FS Driver SIPs to finish & release all slabs!
+for _ in $(seq 1 300); do
+    if grep -Fq "IxOS Capability Shell exited cleanly." "$DAEMON_LOG" && \
+       "$CTL" --socket "$SOCK" memstat | grep -q "free=64 private=0"; then
+        break
+    fi
+    sleep 0.1
+done
 
 echo ""
 echo "=== 4. Zero-C Pure Ix Pipeline (ixPipelineStep <-> linux_fs_sip -> PF_R analyzeResp) ==="
@@ -329,6 +370,9 @@ DAEMON_PID=""
 [[ "$(wc -w < "$MNT/docs/out_stream.txt")" -eq 2000 ]]
 [[ "$(head -n 1 "$MNT/docs/out_stream.txt")" == "IXOS PF_R CHUNK 42!" ]]
 [[ "$(grep -c '[a-z]' "$MNT/docs/out_stream.txt" || true)" -eq 0 ]]
+[[ "$(cat "$MNT/docs/hello_up.txt")" == "HELLO FROM IXOS CAPABILITY SHELL!" ]]
+cmp -s "$MNT/docs/out_stream.txt" "$MNT/docs/tee_out.txt"
+[[ ! -e "$MNT/docs/blocked_tee.txt" ]]
 [[ "$(cat "$MNT/ix_pipe.txt")"      == "IxOS zero-copy PF_R page cache!" ]]
 [[ ! -e "$MNT/docs/kept.txt" ]]
 [[ ! -e "$MNT/docs/nope.txt" ]]
@@ -342,7 +386,9 @@ if [[ "$SLAB_PTRS" -ne 1 ]]; then
 fi
 
 for expected in \
+    "IxOS Capability Shell (100% Pure Ix) ready" \
     "proto=IxCC.FsReq/FsResp" \
+    "Store+Discovery SIP (100% Pure Ix)" \
     "[store] fetching 'ix_analyze.ixsip'" \
     "[store] fetching 'ix_reader.ixsip'" \
     "[store] fetching 'ix_writer.ixsip'" \
@@ -368,7 +414,7 @@ for expected in \
     "'ix-bigfile' exited code=0" \
     "[store] fetching 'ix_streams.ixsip'" \
     "[admit] streamed 'ix_streams.ixsip'" \
-    "in 2 chunks)" \
+    "chunks) -> code=" \
     "actor-log tag=610 v0=33 v1=1" \
     "actor-log tag=620 v0=33 v1=1" \
     "actor-log tag=631 v0=33 v1=2278" \
@@ -387,6 +433,17 @@ for expected in \
     "actor-log tag=640 v0=10000 v1=3" \
     "[pipe-done] ix-src-big=0 ix-upper=0 ix-save=0" \
     "path=/docs/out_stream.txt kind=file size=10000B" \
+    "HELLO FROM IXOS CAPABILITY SHELL!" \
+    "[pipe-done] ix-cat=0 ix-upper=0 ix-save-to=0" \
+    "actor-log tag=622 v0=10000" \
+    "actor-log tag=631 v0=10000 v1=634000" \
+    "[pipe-done] ix-cat=0 ix-grep=0 ix-upper=0 ix-wc=0" \
+    "actor-log tag=622 v0=0 v1=0" \
+    "actor-log tag=631 v0=0 v1=0" \
+    "[pipe-done] ix-cat=0 ix-grep=0 ix-wc=0" \
+    "actor-log tag=625 v0=10000 v1=3" \
+    "path=/docs/tee_out.txt kind=file size=10000B" \
+    "ix-save-to=13(EACCES)" \
     "granted MockFS(virtual-ram, ro)" \
     "actor-log tag=201 v0=21 v1=2017" \
     "fetching 'ix_fib.ixsip'" \

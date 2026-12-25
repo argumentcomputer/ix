@@ -935,17 +935,25 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
                         (revRest.reverse, s!"done={dcid}:{digestToHex dta}")
                       | _ => (paired, "")
                     else (paired, "")
+                  let cfgLine? : Option String :=
+                    chanPairs.findSome? fun
+                      | (ParamSpec.frozen cfgTa, SpawnArg.frozen aid off _) =>
+                        let ptr := arenaBaseAddr st2 ctx.poolBase aid + UInt64.ofNat off
+                        some s!"cfg={aid}:{u64ToHex16 ptr}:{digestToHex cfgTa}"
+                      | _ => none
+                  let onlyChans : List (Nat × Digest) :=
+                    chanPairs.filterMap fun
+                      | (ParamSpec.chanSend ta, SpawnArg.chanSend c) => some (c, ta)
+                      | (ParamSpec.chanRecv ta, SpawnArg.chanRecv c) => some (c, ta)
+                      | _ => none
                   let chanLines : List String :=
-                    (chanPairs.zipIdx).filterMap fun ((p, sa), idx) =>
-                      if idx < 4 then
-                        let cid? : Option Nat :=
-                          match sa with
-                          | SpawnArg.chanSend c => some c
-                          | SpawnArg.chanRecv c => some c
-                          | _ => none
-                        cid?.map fun c => s!"ch{idx}={c}:{digestToHex p.typeAddr}"
-                      else none
-                  let lines := chanLines ++ [s!"acc={acc}"] ++ (if doneLine.isEmpty then [] else [doneLine])
+                    (onlyChans.zipIdx).filterMap fun ((c, ta), idx) =>
+                      if idx < 4 then some s!"ch{idx}={c}:{digestToHex ta}" else none
+                  let lines :=
+                    chanLines ++
+                    (match cfgLine? with | some cl => [cl] | none => []) ++
+                    [s!"acc={acc}"] ++
+                    (if doneLine.isEmpty then [] else [doneLine])
                   (3, String.intercalate "\n" lines, UInt64.ofNat acc, 0)
                 else
                   (0, "", regVals[2]?.getD 0, regVals[3]?.getD 0)

@@ -143,6 +143,36 @@ open IxOS
 /-- info: 'IxOS.Stream.asciiUpperList_idem' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.Stream.asciiUpperList_idem
 
+/-- info: 'IxOS.Stream.u8Eq_eq_decide' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Stream.u8Eq_eq_decide
+
+/-- info: 'IxOS.Stream.listHasPrefix_nil' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Stream.listHasPrefix_nil
+
+/-- info: 'IxOS.Stream.listContains_nil' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Stream.listContains_nil
+
+/-- info: 'IxOS.Stream.listHasPrefix_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Stream.listHasPrefix_iff
+
+/-- info: 'IxOS.Stream.listContains_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Stream.listContains_iff
+
+/-- info: 'IxOS.Stream.grepFlushCarry_nil' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Stream.grepFlushCarry_nil
+
+/-- info: 'IxOS.Stream.grepStepChunk_append' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Stream.grepStepChunk_append
+
+/-- info: 'IxOS.Stream.grepAll_append' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Stream.grepAll_append
+
+/-- info: 'IxOS.Shell.runCatalogActor' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Shell.runCatalogActor
+
+/-- info: 'IxOS.Shell.runShellActor' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Shell.runShellActor
+
 /-- info: 'IxOS.HeapAbi.sealImmortalHeader_preserves_scan' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.HeapAbi.sealImmortalHeader_preserves_scan
 
@@ -681,6 +711,20 @@ def runFsTests : IO Unit := do
      bigUpperStats.bytes == 10000 && bigUpperStats.words == 2000 &&
      bigUpperStats.lines == 500 && bigUpperStats.bsum == bigDirectUpper.bsum &&
      bigUpperStats.bsum == 634000)
+
+  -- Streaming chunk-boundary-invariant `grepStepChunk` / `grepAll` across mid-token splits
+  let needle := "chunk".toByteArray.data.toList
+  let mixed := "alpha line\nIxOS chunk one\nbeta line\nfinal chunk".toByteArray.data.toList
+  let c1 := mixed.take 17 -- splits right inside "chunk"!
+  let c2 := mixed.drop 17
+  let (gOut1, gCarry1) := Stream.grepStepChunk needle [] c1
+  let (gOut2, gCarry2) := Stream.grepStepChunk needle gCarry1 c2
+  let gStreamed := gOut1 ++ gOut2 ++ Stream.grepFlushCarry needle gCarry2
+  let gDirect   := Stream.grepAll needle mixed
+  let gExpected := "IxOS chunk one\nfinal chunk".toByteArray.data.toList
+  check "IxOS.Stream grepStepChunk/grepAll matches across mid-token chunk boundary + EOF carry"
+    (gStreamed == gDirect && gDirect == gExpected &&
+     Stream.grepAll "NO_MATCH".toByteArray.data.toList mixed == [])
 
 end IxOSTests
 

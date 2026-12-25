@@ -2,7 +2,9 @@ import IxOS.Types
 import IxOS.Format
 import IxOS.HeapAbi
 import IxOS.Fs
+import IxOS.Abi
 import IxOS.Stream
+import IxOS.Shell
 import IxOS.RtM
 import IxOS.Memory
 import IxOS.Ipc
