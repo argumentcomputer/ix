@@ -553,7 +553,8 @@ private def f0NonTailCaller : Fun :=
 private def progNonTail : Program := mkProg [f0NonTailCaller, f1NonTailRec] [0]
 #guard funHasCallTo (UnboxReturn.run .leaf progNonTail) 0 1 == true
 
--- 8f. Out-of-range arity: arity 0 (`ciUnit0`) and arity 5 (`ciProd5`)
+-- 8f. Out-of-range arity: arity 0 (`ciUnit0`) and arity 17 (`> maxFields = 16`),
+-- while arity 5 (`ciProd5`) unboxes cleanly.
 private def f1Unit0 : Fun :=
   mkFun 1 [0] (.bind 1 (.ctor ciUnit0 []) (.ret (.var 1)))
 private def f0Unit0Caller : Fun :=
@@ -573,6 +574,22 @@ private def f0Prod5Caller : Fun :=
     .bind 2 (.proj 1 kProd5 0) <|
     .ret (.var 2)
 private def progProd5 : Program := mkProg [f0Prod5Caller, f1Prod5] [0]
-#guard funHasCallTo (UnboxReturn.run .leaf progProd5) 0 1 == true
+#guard funHasCallTo (UnboxReturn.run .leaf progProd5) 0 1 == false
+#guard checkParity progProd5 0 [[0], [7], [42]]
+
+private def kProd17 : Key.CtorKey := .src 27
+private def ciProd17 : CtorInfo := mkCtor kProd17 0 17
+private def f1Prod17 : Fun :=
+  mkFun 1 [0] <|
+    .bind 1 (.ctor ciProd17 (List.replicate 17 (.var 0))) <|
+    .ret (.var 1)
+private def f0Prod17Caller : Fun :=
+  mkFun 0 [0] <|
+    .bind 1 (.call 1 [.var 0]) <|
+    .bind 2 (.proj 1 kProd17 0) <|
+    .ret (.var 2)
+private def progProd17 : Program :=
+  { mkProg [f0Prod17Caller, f1Prod17] [0] with ctors := toLamCtor ciProd17 :: stdCtors }
+#guard funHasCallTo (UnboxReturn.run .leaf progProd17) 0 1 == true
 
 end IxCCTests.Own.Plain.UnboxReturnTests

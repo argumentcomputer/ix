@@ -927,7 +927,7 @@ private theorem findUnpackParamAux_spec {known : Lam.Known} {j : JoinId} {nParam
     {b k : Code} {idx0 idx : Nat} {ps : List Var} {p : Var} {ci : CtorInfo}
     (h : findUnpackParamAux known j nParams b k idx0 ps = some (idx, p, ci)) :
     idx0 ≤ idx ∧ ps[idx - idx0]? = some p ∧
-    ci.arity ≥ 1 ∧ ci.arity ≤ 4 ∧ ci.key ≠ .arr ∧ isNonNatCtor known ci = true ∧
+    ci.arity ≥ 1 ∧ ci.arity ≤ 16 ∧ ci.key ≠ .arr ∧ isNonNatCtor known ci = true ∧
     onlyDestructured p ci b = true ∧ checkJmps known j nParams idx ci [] k = true := by
   induction ps generalizing idx0 with
   | nil => simp [findUnpackParamAux] at h
@@ -963,7 +963,7 @@ private theorem findUnpackParam_spec {known : Lam.Known} {j : JoinId} {ps : List
     {b k : Code} {idx : Nat} {p : Var} {ci : CtorInfo}
     (h : findUnpackParam known j ps b k = some (idx, p, ci)) :
     allDistinct ps = true ∧ ps[idx]? = some p ∧
-    ci.arity ≥ 1 ∧ ci.arity ≤ 4 ∧ ci.key ≠ .arr ∧ isNonNatCtor known ci = true ∧
+    ci.arity ≥ 1 ∧ ci.arity ≤ 16 ∧ ci.key ≠ .arr ∧ isNonNatCtor known ci = true ∧
     onlyDestructured p ci b = true ∧ checkJmps known j ps.length idx ci [] k = true := by
   unfold findUnpackParam at h
   split at h

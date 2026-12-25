@@ -2081,7 +2081,7 @@ theorem step_call_sim (P : Program) (f : FunId) (vs : List Val) :
     rw [h] at hr
     exact Result.Refines.timeout_iff.mp hr
 
-private theorem step_fun?_some (P : Program) {f : FunId} {fd : Fun} (hfd : P.fun? f = some fd) :
+theorem step_fun?_some (P : Program) {f : FunId} {fd : Fun} (hfd : P.fun? f = some fd) :
     ∃ fd', (step P).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
   unfold step; dsimp only
   split

@@ -1126,4 +1126,83 @@ def lowerPublic (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.
   program.check
   return { runtime := { original with program }, drop }
 
+/-- Certified RC array native lowering for `natCells := true` with explicit per-export parameter
+shapes `expParams` and inference seeds `(rootParams, seedDynDatas)` (supporting packed
+`StreamShell` `.packed .w8` `ByteArray` intake and multi-root packed struct/array exports). -/
+def lowerNativeWith (expParams : Raw.ExportParamShapes)
+    (rootParams : Src.NatMap (List Shape.Shape))
+    (seedDynDatas : List Fir.ShapeInfer.DynData := [])
+    (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
+    (uniqs : Own.Plain.UniqSigs := .leaf)
+    (ll : Rt.Rc.Array.ListLayout := {})
+    (slow : Rt.NatCells.NatSlow := {}) :
+    Except String Rt.Lowered := do
+  unless checkScopedProgramN true F bodies P borrows uniqs do
+    throw "unchecked RC Cfg candidate"
+  unless !P.base.ctors.any (·.key == .arr) do
+    throw "constructor table must not contain the reserved array key"
+  unless P.base.known.natZero != some .arr && P.base.known.natSucc != some .arr do
+    throw "known Nat constructors must not use the reserved array key"
+  unless ll.ok do
+    throw "list layout tags exceed physical header"
+  unless (!F.hasToList && (Fir.listCtors P.base.ctors P.base.known).isNone) ||
+      listLayoutMatches P.base.ctors P.base.known ll do
+    throw "list constructor pins must match list layout when toList or pinned List is used"
+  (Rt.checkSwitches P.base).mapError (·.render)
+  let some main := P.base.exports.head? | throw "no exports"
+  let l : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+  unless l.ctors.all (fun c => (Rt.Rc.CellLayout.ofFields c.arity c.tag).ok) do
+    throw "constructor table has a layout the counted heap does not allocate"
+  let arrL := verifiedArrLayoutCellsWith expParams rootParams seedDynDatas F
+  unless Raw.arrLayoutOkWith expParams F arrL do
+    throw (Raw.arrLayoutRefusal F arrL)
+  let W := WordDefs.checkedWordDefs P.base l arrL
+  if let some why := NatCells.libraryRefusal F arrL W slow then throw why
+  let effL := NatCells.cellsLayout W arrL
+  let uniqSets :=
+    DropUniq.collectAll F bodies borrows uniqs (Own.Plain.ownSigs F bodies borrows uniqs true)
+  let pairs ←
+    consumeAll P effL uniqSets true true
+  let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
+  let named := P.base.exports.zipIdx.map fun (f, i) =>
+    (f, Rt.Lower.symbolOf ((config.names[i]?).getD s!"root{i}"))
+  let roots := named.map fun (f, symbol) => (f, (named.lookup f).getD symbol)
+  let rawFuncs ← NatCells.lowerFunctions F l arrL W consumed slow P.base.size
+  let isLib : Fir.FunId → Bool :=
+    (NatCells.reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)).contains
+  let retWord : Fir.FunId → Bool := W.ret
+  let ptrPlan := PtrEq.buildPlan F effL borrows isLib retWord
+  let funcs := PtrEq.instrumentFuncs l ptrPlan rawFuncs
+  let base : Lir.Program :=
+    (finishProgram l (rawProgram l funcs main ll)).splitCriticalEdges
+  let program := NatCells.wrapRoots l consumed (cellsUserRoots slow roots) base
+  let roots := NatCells.wrappedRoots base.funcs.size (cellsUserRoots slow roots)
+  program.check
+  return {
+    program
+    init := l.init
+    natPow := l.init + 1
+    natGcd := l.init + 2
+    roots }
+
+/-- Public wrapper around `ArrayInline.lowerNativeWith` installing `cx_drop` (`Gen.decArr`). -/
+def lowerPublicWith (expParams : Raw.ExportParamShapes)
+    (rootParams : Src.NatMap (List Shape.Shape))
+    (seedDynDatas : List Fir.ShapeInfer.DynData := [])
+    (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
+    (uniqs : Own.Plain.UniqSigs := .leaf)
+    (ll : Rt.Rc.Array.ListLayout := {})
+    (slow : Rt.NatCells.NatSlow := {}) :
+    Except String Public.Lowered := do
+  let original ← lowerNativeWith expParams rootParams seedDynDatas config F bodies P borrows uniqs ll
+    slow
+  let layout : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+  let drop := original.program.funcs.size
+  let program : Lir.Program :=
+    { original.program with funcs := original.program.funcs.push (Public.dropWrapper layout.decProc) }
+  program.check
+  return { runtime := { original with program }, drop }
+
 end IxCC.Cfg.Rc.ArrayInline

@@ -334,9 +334,9 @@ def hasSelfCtorCallOpt (f idx : Nat) (ck : Key.CtorKey) (known : List (Nat × Ke
   | some c => hasSelfCtorCall f idx ck known c
 end
 
-/-- Valid product constructor predicate (`1 ≤ arity ≤ 6`, not array or Nat zero/succ). -/
+/-- Valid product constructor predicate (`1 ≤ arity ≤ 16`, not array or Nat zero/succ). -/
 def validProdCtor (P : Program) (c : CtorInfo) : Bool :=
-  1 ≤ c.arity && c.arity ≤ 6 && c.key != .arr &&
+  1 ≤ c.arity && c.arity ≤ 16 && c.key != .arr &&
   P.known.natZero != some c.key && P.known.natSucc != some c.key
 
 mutual
@@ -405,7 +405,7 @@ def funHasWrittenContracts (fd : Fun) : Bool :=
    by `case p` on `c` and called with a locally constructed `ctor c` elsewhere in `P`. -/
 def findParamCandidate (P : Program) (allCtorCalls : List (FunId × Nat × Key.CtorKey))
     (f : FunId) (fd : Fun) : Option (Nat × CtorInfo) :=
-  if P.exports.contains f || fd.params.length > 8 || funHasWrittenContracts fd then none
+  if P.exports.contains f || fd.params.length > 24 || funHasWrittenContracts fd then none
   else
     let rec goSelf : Nat → List (Var × Fir.Rep) → Option (Nat × CtorInfo)
       | _, [] => none
@@ -415,7 +415,7 @@ def findParamCandidate (P : Program) (allCtorCalls : List (FunId × Nat × Key.C
           let hit := keys.findSome? fun ck =>
             match CtorInfo.ofKey P.ctors ck with
             | some c =>
-              if validProdCtor P c && fd.params.length + c.arity ≤ 10 && hasSelfCtorCall f idx ck [] fd.body then some (idx, c)
+              if validProdCtor P c && fd.params.length + c.arity ≤ 36 && hasSelfCtorCall f idx ck [] fd.body then some (idx, c)
               else none
             | none => none
           match hit with
@@ -425,12 +425,12 @@ def findParamCandidate (P : Program) (allCtorCalls : List (FunId × Nat × Key.C
     match goSelf 0 fd.params with
     | some res => some res
     | none =>
-      if fd.params.length ≤ 6 && fd.body.size ≤ 60 then
+      if fd.params.length ≤ 16 && fd.body.size ≤ 120 then
         allCtorCalls.findSome? fun (g, idx, ck) =>
           if g == f then
             match fd.params[idx]?, CtorInfo.ofKey P.ctors ck with
             | some (p, _), some c =>
-              if validProdCtor P c && fd.params.length + c.arity ≤ 10 && varNotBound p fd.body && scrutinizesKey p ck fd.body then
+              if validProdCtor P c && fd.params.length + c.arity ≤ 36 && varNotBound p fd.body && scrutinizesKey p ck fd.body then
                 some (idx, c)
               else none
             | _, _ => none

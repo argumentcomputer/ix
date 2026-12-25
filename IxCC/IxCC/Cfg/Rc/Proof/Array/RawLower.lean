@@ -5340,4 +5340,75 @@ theorem arrLayoutOk_parts {F : Fir.Program} {L : Cfg.Rc.Raw.ArrLayout}
     simp only [Cfg.Rc.Raw.exportParamShapeOk] at hpOk
     refine ⟨hpOk.1, beq_iff_eq.mp hpOk.2⟩
 
+/-- Structured decomposition of `Cfg.Rc.Raw.arrLayoutOkWith expParams F L = true`. -/
+structure ArrLayoutOkPartsWith (expParams : Cfg.Rc.Raw.ExportParamShapes) (F : Fir.Program)
+    (L : Cfg.Rc.Raw.ArrLayout) : Prop where
+  checked : Fir.Shape.Checked F L.cert
+  allBoxedOk : Fir.ShapeInfer.allBoxedTableOk L.cert (Fir.ShapeInfer.allBoxedTable L.cert) = true
+  flowsOk : ∀ {f : Fir.FunId} {fd : Fir.Fun}, F.fun? f = some fd →
+    Fir.ShapeInfer.codeFlowsData F L.cert (Fir.ShapeInfer.allBoxedTable L.cert) (L.cert.fn f) fd.body = true
+  varsOk : ∀ {f : Fir.FunId} {fd : Fir.Fun} {x : Fir.Var} {w : Src.Width},
+    F.fun? f = some fd → L.varWidth f x = some w →
+    (!(Cfg.Rc.Raw.nonNatSwitchVars F.known fd.body .leaf).contains x) = true ∧
+      Cfg.Rc.Raw.natFitOk ((L.cert.fn f).var x) w = true
+  retOk : ∀ {f : Fir.FunId} {fd : Fir.Fun} {w : Src.Width},
+    F.fun? f = some fd → L.retWidth f = some w →
+    (!F.exports.contains f) = true ∧ Cfg.Rc.Raw.natFitOk (L.cert.fn f).ret w = true
+  shapeVarsOk : ∀ {f : Fir.FunId} {fd : Fir.Fun} {x : Fir.Var},
+    F.fun? f = some fd → fd.vars ≤ x → (L.cert.fn f).var x = .any
+  arrCodeOk : ∀ {f : Fir.FunId} {fd : Fir.Fun}, F.fun? f = some fd →
+    Cfg.Rc.Raw.arrCodeConsistent F L.cert (L.cert.fn f) fd.body = true
+  exportsOk : ∀ {f : Fir.FunId} {fd : Fir.Fun}, f ∈ F.exports → F.fun? f = some fd →
+    L.retWidth f = none ∧
+      ∀ idx p, fd.params[idx]? = some p →
+        L.varWidth f p.1 = none ∧ (L.cert.fn f).var p.1 = expParams f idx
+
+/-- **`arrLayoutOkWith_parts`**: unpacks `Cfg.Rc.Raw.arrLayoutOkWith expParams F L = true`. -/
+theorem arrLayoutOkWith_parts {expParams : Cfg.Rc.Raw.ExportParamShapes} {F : Fir.Program}
+    {L : Cfg.Rc.Raw.ArrLayout} (h : Cfg.Rc.Raw.arrLayoutOkWith expParams F L = true) :
+    ArrLayoutOkPartsWith expParams F L := by
+  unfold Cfg.Rc.Raw.arrLayoutOkWith at h
+  simp only [Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨⟨⟨hchk, hflows⟩, hfuns⟩, hexps⟩ := h
+  unfold Fir.ShapeInfer.flowsOkArr at hflows
+  simp only [Bool.and_eq_true, List.all_eq_true] at hflows
+  obtain ⟨hallBox, hflowsFuns⟩ := hflows
+  refine ⟨Fir.Proof.Shape.check_checked hchk, hallBox, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro f fd hfd
+    exact hflowsFuns (f, fd) (NatMap.mem_toList hfd)
+  · intro f fd x w hfd hvw
+    have hfun := hfuns (f, fd) (NatMap.mem_toList hfd)
+    have hvm : (L.vars.getD f .leaf).get? x = some w := hvw
+    have hmem : (x, w) ∈ (L.vars.getD f .leaf).toList := NatMap.mem_toList hvm
+    exact hfun.1.1.1 (x, w) hmem
+  · intro f fd w hfd hrw
+    have hfun := hfuns (f, fd) (NatMap.mem_toList hfd)
+    have hret := hfun.1.1.2
+    simp only [hrw, Bool.and_eq_true] at hret
+    exact hret
+  · intro f fd x hfd hge
+    have hfun := hfuns (f, fd) (NatMap.mem_toList hfd)
+    unfold Fir.Shape.FunShapes.var Src.NatMap.getD
+    cases hx : ((L.cert.fn f).vars).get? x with
+    | none => rfl
+    | some σ =>
+      have hlt : x < fd.vars := of_decide_eq_true (hfun.1.2 (x, σ) (NatMap.mem_toList hx))
+      exact absurd hlt (Nat.not_lt_of_ge hge)
+  · intro f fd hfd
+    have hfun := hfuns (f, fd) (NatMap.mem_toList hfd)
+    exact hfun.2
+  · intro f fd hexp hfd
+    have hrow := hexps f hexp
+    simp only [hfd, Bool.and_eq_true, List.all_eq_true, Option.isNone_iff_eq_none] at hrow
+    refine ⟨hrow.1, fun idx p hget => ?_⟩
+    have hmem : (p, idx) ∈ fd.params.zipIdx := by
+      have hlt : idx < fd.params.length := (List.getElem?_eq_some_iff.mp hget).1
+      have heq : fd.params[idx] = p := (List.getElem?_eq_some_iff.mp hget).2
+      have hzi : (fd.params.zipIdx)[idx]? = some (p, idx) := by
+        simp [hlt, heq]
+      exact List.mem_of_getElem? hzi
+    have hpOk := hrow.2 (p, idx) hmem
+    simp only [Cfg.Rc.Raw.exportParamShapeOkWith] at hpOk
+    exact ⟨hpOk.1, beq_iff_eq.mp hpOk.2⟩
+
 end IxCC.Cfg.Rc.Proof.Array

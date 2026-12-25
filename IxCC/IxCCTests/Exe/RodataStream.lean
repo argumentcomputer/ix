@@ -36,7 +36,7 @@ open IxCC IxCC.X86 IxCC.X86.Exe IxCC.X86.Exe.StreamShell IxCCTests.Src IxCCTests
 open System
 
 private def dummyProvenance : ELF.Provenance :=
-  .ixir2 ⟨⟨Array.replicate 32 0x5a⟩, by decide⟩
+  .ixir2 (IxCC.Ixon.Address.replicate 0x5a)
 
 private def anchorRodata : ByteArray :=
   -- First 8 bytes: little-endian 42 (0x2a); remaining 24 bytes: recognizable VK digest pattern

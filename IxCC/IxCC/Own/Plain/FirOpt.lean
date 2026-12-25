@@ -4,6 +4,7 @@ import IxCC.Own.Plain.TailAssoc
 import IxCC.Own.Plain.UnboxProd
 import IxCC.Own.Plain.ArityRaise
 import IxCC.Own.Plain.SmallInline
+import IxCC.Own.Plain.CtorFold
 import IxCC.Own.Plain.UnboxReturn
 import IxCC.Own.Plain.SpecInline
 import IxCC.Own.Plain.ProjHoist
@@ -56,8 +57,8 @@ open IxCC.Fir (Program)
 written-contract enforcement (`writtenHonoured`). -/
 def runRaw (A : CopyGate.Gate) (P : Fir.Program) : Fir.Program :=
   AlphaRename.run (UntailBorrow.run (WordToNatFuse.run (PreLoopAlias.run (NatDemand.run (ArrLitFuse.run (LoopUnroll.run (Sink.run
-    (ProjHoist.run (SpecInline.run (UnboxReturn.run A (SmallInline.run A (ArityRaise.run
-      (UnboxProd.run (TailAssoc.run (CafHoist.run (Sink.run P))))))))))))))))
+    (CtorFold.run (UnboxProd.step (CtorFold.run (ProjHoist.run (SpecInline.run (UnboxReturn.run A (CtorFold.run (SmallInline.run A (ArityRaise.run
+      (UnboxProd.run (TailAssoc.run (CafHoist.run (Sink.run P))))))))))))))))))))
 
 /-- Run the certified FIR optimization pipeline and normalize surface contract metadata
 via `plainLowerFir` (identity whenever `programDomain = true`) so contract-annotated

@@ -177,6 +177,35 @@ theorem coerceIf_le (need : Bool) (rhs : Arg → Rhs) (a : Arg) (n : Nat) :
 theorem boxArgs_le (c : Ctx) (ts : List Bool) (as : List Arg) (n : Nat) :
     n ≤ (boxArgs c ts as n).2.2 := boxArgs_ge c (n' := (boxArgs c ts as n).2.2) rfl
 
+theorem unboxArgs_ge (c : Ctx) (hoisted : Src.NatMap Var) : ∀ {us : List Bool} {as : List Arg}
+    {n : Nat} {bs : List (Var × Rhs)} {as' : List Arg} {n' : Nat},
+    unboxArgs c hoisted us as n = (bs, as', n') → n ≤ n'
+  | _, [], _, _, _, _, h => by simp only [unboxArgs, Prod.mk.injEq] at h; omega
+  | us, a :: as, n, bs, as', n', h => by
+    simp only [unboxArgs] at h
+    have hstep : n ≤ (if us.headD false && c.needsParamUnbox a then
+        match a with
+        | .var x =>
+          match hoisted.get? x with
+          | some u => ([], .var u, n)
+          | none => coerceIf true ofNatRhs a n
+        | _ => coerceIf true ofNatRhs a n
+      else ([], a, n)).2.2 := by
+      split
+      · cases a with
+        | var x => cases hgx : hoisted.get? x <;> simp [hgx, coerceIf]
+        | lit _ | erased => simp [coerceIf]
+      · exact Nat.le_refl _
+    rcases h2 : unboxArgs c hoisted us.tail as _ with ⟨b2, a2, n2⟩
+    rw [h2] at h
+    simp only [Prod.mk.injEq] at h
+    obtain ⟨-, -, rfl⟩ := h
+    exact Nat.le_trans hstep (unboxArgs_ge c hoisted h2)
+
+theorem unboxArgs_le (c : Ctx) (hoisted : Src.NatMap Var) (us : List Bool) (as : List Arg) (n : Nat) :
+    n ≤ (unboxArgs c hoisted us as n).2.2 :=
+  unboxArgs_ge c hoisted (n' := (unboxArgs c hoisted us as n).2.2) rfl
+
 theorem arrUnbox_ge (c : Ctx) {k : Rt.Rc.Array.ElemKind} {op : Src.ArrOp} {as : List Arg}
     {n : Nat} {bs : List (Var × Rhs)} {as' : List Arg} {n' : Nat}
     (h : arrUnbox c k op as n = (bs, as', n')) : n ≤ n' := by
@@ -219,8 +248,8 @@ theorem boxBind_le (c : Ctx) (x : Var) (rhs : Rhs) (n : Nat) : n ≤ (boxBind c 
 
 /-- Every coerced operand that has a value in `ρ` has a literal below `2^64`. -/
 def Bnd (c : Ctx) (ρ : Env) : Prop :=
-  ∀ a, (c.isW a = true ∨ c.needsUnbox a = true) → ∀ v, a.eval ρ = some v →
-    ∃ m, v = .lit (.nat m) ∧ m < 2 ^ 64
+  ∀ a, (c.isW a = true ∨ c.needsUnbox a = true ∨ c.needsParamUnbox a = true) →
+    ∀ v, a.eval ρ = some v → ∃ m, v = .lit (.nat m) ∧ m < 2 ^ 64
 
 /-- `ρ'` has `ρ`'s binding below `n`. -/
 def Frame (n : Nat) (ρ ρ' : Env) : Prop := ∀ y, y < n → ρ'.get? y = ρ.get? y
@@ -316,6 +345,151 @@ theorem boxArgs_eval (c : Ctx) : ∀ (ts : List Bool) (as : List Arg) (n : Nat) 
         · simp only [boxArgs]
           rw [Fir.evalArgs_cons, Fir.evalArgs_cons, he2, arg_eval_frame hf2 hv1, he1]
         · simp only [boxArgs, wrap_append, hw1, hw2]
+
+/-- Every hoisted unboxed copy in `hoisted` lies in `[b, n)` and agrees with the source binding. -/
+def HoistOk (b n : Nat) (hoisted : Src.NatMap Var) (ρs ρt : Env) : Prop :=
+  ∀ x u, hoisted.get? x = some u → b ≤ u ∧ u < n ∧ ρt.get? u = ρs.get? x
+
+theorem HoistOk.leaf (b n : Nat) (ρs ρt : Env) : HoistOk b n .leaf ρs ρt :=
+  fun _ _ h => by cases h
+
+theorem HoistOk.mono {b n n' : Nat} {hoisted : Src.NatMap Var} {ρs ρt : Env}
+    (h : HoistOk b n hoisted ρs ρt) (hle : n ≤ n') : HoistOk b n' hoisted ρs ρt :=
+  fun x u hu => let ⟨hge, hlt, heq⟩ := h x u hu; ⟨hge, Nat.lt_of_lt_of_le hlt hle, heq⟩
+
+theorem HoistOk.frame {b n : Nat} {hoisted : Src.NatMap Var} {ρs ρt ρt' : Env}
+    (h : HoistOk b n hoisted ρs ρt) (hf : Frame n ρt ρt') : HoistOk b n hoisted ρs ρt' :=
+  fun x u hu => let ⟨hge, hlt, heq⟩ := h x u hu; ⟨hge, hlt, (hf u hlt).trans heq⟩
+
+theorem HoistOk.erase_insert {b n : Nat} {hoisted : Src.NatMap Var} {ρs ρt : Env}
+    (h : HoistOk b n hoisted ρs ρt) {x : Var} (hx : x < b) (v : Val) :
+    HoistOk b n (hoisted.erase x) (ρs.insert x v) (ρt.insert x v) := by
+  intro y u hu
+  have her : (hoisted.erase x).get? y = if y = x then none else hoisted.get? y :=
+    Src.NatMap.get?_setF (x + 1) hoisted x none y (Nat.lt_succ_self x)
+  rw [her] at hu
+  split at hu
+  · cases hu
+  · next hne =>
+    obtain ⟨hge, hlt, heq⟩ := h y u hu
+    have hux : u ≠ x := Nat.ne_of_gt (Nat.lt_of_lt_of_le hx hge)
+    refine ⟨hge, hlt, ?_⟩
+    rw [Src.NatMap.get?_insert_ne ρs v hne, Src.NatMap.get?_insert_ne ρt v hux]
+    exact heq
+
+theorem HoistOk.insert_fresh {b n : Nat} {hoisted : Src.NatMap Var} {ρs ρt : Env}
+    (h : HoistOk b n hoisted ρs ρt) (hbn : b ≤ n) {x : Var} (hx : x < b) (v : Val) :
+    HoistOk b (n + 1) (hoisted.insert x n) (ρs.insert x v) ((ρt.insert x v).insert n v) := by
+  intro y u hu
+  rw [Src.NatMap.get?_insert] at hu
+  split at hu
+  · next hyx =>
+    subst hyx
+    injection hu with hun; subst hun
+    exact ⟨hbn, Nat.lt_succ_self n, by rw [Src.NatMap.get?_insert_self, Src.NatMap.get?_insert_self]⟩
+  · next hne =>
+    obtain ⟨hge, hlt, heq⟩ := h y u hu
+    have hux : u ≠ x := Nat.ne_of_gt (Nat.lt_of_lt_of_le hx hge)
+    have hun : u ≠ n := Nat.ne_of_lt hlt
+    refine ⟨hge, Nat.lt_succ_of_lt hlt, ?_⟩
+    rw [Src.NatMap.get?_insert_ne _ v hun, Src.NatMap.get?_insert_ne _ v hux,
+      Src.NatMap.get?_insert_ne _ v hne]
+    exact heq
+
+theorem unboxArgs_eval (c : Ctx) (hoisted : Src.NatMap Var) :
+    ∀ (us : List Bool) (as : List Arg) (n : Nat) {b : Nat} {ρs ρt : Env},
+    (∀ a ∈ as, VarsLt n a) → (∀ a ∈ as, a.eval ρt = a.eval ρs) → Bnd c ρs →
+    HoistOk b n hoisted ρs ρt →
+    evalArgs ρs as = none ∨ ∃ ρt', Frame n ρt ρt' ∧
+      evalArgs ρt' (unboxArgs c hoisted us as n).2.1 = evalArgs ρs as ∧
+      ∀ K, eval T k ρt J (wrap (unboxArgs c hoisted us as n).1 K) = eval T k ρt' J K
+  | _, [], n, _, _, ρt, _, _, _, _ => .inr ⟨ρt, Frame.refl n ρt, rfl, fun _ => rfl⟩
+  | us, a :: as, n, b, ρs, ρt, hv, ha, hb, hh => by
+    have hbA : (us.headD false && c.needsParamUnbox a) = true → ∀ v, a.eval ρs = some v →
+        ∃ m, v = .lit (.nat m) ∧ m < 2 ^ 64 :=
+      fun h => hb a (.inr (.inr (Bool.and_eq_true .. |>.mp h).2))
+    by_cases hcond : (us.headD false && c.needsParamUnbox a) = true
+    · cases a with
+      | var x =>
+        cases hgx : hoisted.get? x with
+        | some u =>
+          obtain ⟨_, hult, hueq⟩ := hh x u hgx
+          rcases unboxArgs_eval c hoisted us.tail as n
+              (fun a' h' => hv a' (List.mem_cons_of_mem _ h'))
+              (fun a' h' => ha a' (List.mem_cons_of_mem _ h')) hb hh
+            with hn | ⟨ρ2, hf2, he2, hw2⟩
+          · left; rw [Fir.evalArgs_cons, hn]; cases Arg.eval ρs (.var x) <;> rfl
+          · right
+            refine ⟨ρ2, hf2, ?_, fun K => ?_⟩
+            · simp only [unboxArgs, hcond, ↓reduceIte, hgx]
+              rw [Fir.evalArgs_cons, Fir.evalArgs_cons, he2]
+              have hu2 : Arg.eval ρ2 (.var u) = Arg.eval ρs (.var x) :=
+                (hf2 u hult).trans hueq
+              rw [hu2]
+            · simp only [unboxArgs, hcond, ↓reduceIte, hgx, List.nil_append, hw2]
+        | none =>
+          rcases coerceIf_eval T k J (idRhs_ofNat T) (need := true) (n := n)
+              (hv (.var x) List.mem_cons_self) (ha (.var x) List.mem_cons_self)
+              (fun _ => hbA hcond) with hn | ⟨ρ1, hf1, he1, hv1, hw1⟩
+          · left; rw [Fir.evalArgs_cons, hn]; rfl
+          · have hle := coerceIf_le true ofNatRhs (.var x) n
+            rcases unboxArgs_eval c hoisted us.tail as _
+                (fun a' h' => (hv a' (List.mem_cons_of_mem _ h')).mono hle)
+                (fun a' h' => (arg_eval_frame hf1 (hv a' (List.mem_cons_of_mem _ h'))).trans
+                  (ha a' (List.mem_cons_of_mem _ h'))) hb ((hh.frame hf1).mono hle)
+              with hn | ⟨ρ2, hf2, he2, hw2⟩
+            · left; rw [Fir.evalArgs_cons, hn]; cases Arg.eval ρs (.var x) <;> rfl
+            · right
+              refine ⟨ρ2, hf1.trans hf2 hle, ?_, fun K => ?_⟩
+              · simp only [unboxArgs, hcond, ↓reduceIte, hgx]
+                rw [Fir.evalArgs_cons, Fir.evalArgs_cons, he2, arg_eval_frame hf2 hv1, he1]
+              · simp only [unboxArgs, hcond, ↓reduceIte, hgx, wrap_append, hw1, hw2]
+      | lit l =>
+        rcases coerceIf_eval T k J (idRhs_ofNat T) (need := true) (n := n)
+            (hv (.lit l) List.mem_cons_self) (ha (.lit l) List.mem_cons_self)
+            (fun _ => hbA hcond) with hn | ⟨ρ1, hf1, he1, hv1, hw1⟩
+        · left; rw [Fir.evalArgs_cons, hn]; rfl
+        · have hle := coerceIf_le true ofNatRhs (.lit l) n
+          rcases unboxArgs_eval c hoisted us.tail as _
+              (fun a' h' => (hv a' (List.mem_cons_of_mem _ h')).mono hle)
+              (fun a' h' => (arg_eval_frame hf1 (hv a' (List.mem_cons_of_mem _ h'))).trans
+                (ha a' (List.mem_cons_of_mem _ h'))) hb ((hh.frame hf1).mono hle)
+            with hn | ⟨ρ2, hf2, he2, hw2⟩
+          · left; rw [Fir.evalArgs_cons, hn]; cases Arg.eval ρs (.lit l) <;> rfl
+          · right
+            refine ⟨ρ2, hf1.trans hf2 hle, ?_, fun K => ?_⟩
+            · simp only [unboxArgs, hcond, ↓reduceIte]
+              rw [Fir.evalArgs_cons, Fir.evalArgs_cons, he2, arg_eval_frame hf2 hv1, he1]
+            · simp only [unboxArgs, hcond, ↓reduceIte, wrap_append, hw1, hw2]
+      | erased =>
+        rcases coerceIf_eval T k J (idRhs_ofNat T) (need := true) (n := n)
+            (hv .erased List.mem_cons_self) (ha .erased List.mem_cons_self)
+            (fun _ => hbA hcond) with hn | ⟨ρ1, hf1, he1, hv1, hw1⟩
+        · left; rw [Fir.evalArgs_cons, hn]; rfl
+        · have hle := coerceIf_le true ofNatRhs .erased n
+          rcases unboxArgs_eval c hoisted us.tail as _
+              (fun a' h' => (hv a' (List.mem_cons_of_mem _ h')).mono hle)
+              (fun a' h' => (arg_eval_frame hf1 (hv a' (List.mem_cons_of_mem _ h'))).trans
+                (ha a' (List.mem_cons_of_mem _ h'))) hb ((hh.frame hf1).mono hle)
+            with hn | ⟨ρ2, hf2, he2, hw2⟩
+          · left; rw [Fir.evalArgs_cons, hn]; cases Arg.eval ρs .erased <;> rfl
+          · right
+            refine ⟨ρ2, hf1.trans hf2 hle, ?_, fun K => ?_⟩
+            · simp only [unboxArgs, hcond, ↓reduceIte]
+              rw [Fir.evalArgs_cons, Fir.evalArgs_cons, he2, arg_eval_frame hf2 hv1, he1]
+            · simp only [unboxArgs, hcond, ↓reduceIte, wrap_append, hw1, hw2]
+    · have hcf : (us.headD false && c.needsParamUnbox a) = false := Bool.eq_false_iff.mpr hcond
+      rcases unboxArgs_eval c hoisted us.tail as n
+          (fun a' h' => hv a' (List.mem_cons_of_mem _ h'))
+          (fun a' h' => ha a' (List.mem_cons_of_mem _ h')) hb hh
+        with hn | ⟨ρ2, hf2, he2, hw2⟩
+      · left; rw [Fir.evalArgs_cons, hn]; cases a.eval ρs <;> rfl
+      · right
+        refine ⟨ρ2, hf2, ?_, fun K => ?_⟩
+        · simp only [unboxArgs, hcf, Bool.false_eq_true, ↓reduceIte]
+          rw [Fir.evalArgs_cons, Fir.evalArgs_cons, he2,
+            arg_eval_frame hf2 (hv a List.mem_cons_self), ha a List.mem_cons_self]
+        · simp only [unboxArgs, hcf, Bool.false_eq_true, ↓reduceIte, List.nil_append, hw2]
 
 theorem boxArgs_length (c : Ctx) : ∀ (ts : List Bool) (as : List Arg) (n : Nat),
     (boxArgs c ts as n).2.1.length = as.length
@@ -495,7 +669,7 @@ theorem boxBind_sim (c : Ctx) {x : Var} {rhs : Rhs} {kk K : Code} {ρs ρt : Env
     fun v h => hb v (.inl h)
   have hbU : ∀ v, c.needsUnbox v = true → ∀ w, v.eval ρs = some w →
       ∃ m, w = .lit (.nat m) ∧ m < 2 ^ 64 :=
-    fun v h => hb v (.inr h)
+    fun v h => hb v (.inr (.inl h))
   unfold boxBind
   split
   · next ci as =>

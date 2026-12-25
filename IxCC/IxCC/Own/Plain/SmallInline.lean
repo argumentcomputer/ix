@@ -210,7 +210,7 @@ mutual
 small non-`Nat`, non-array constructor (`1 ≤ arity ≤ 4`). -/
 def returnsLocalCtor (known : Lam.Known) (cenv : Src.NatSet) : Code → Bool
   | .bind x (.ctor ci _) k =>
-    let ok := ci.arity ≥ 1 && ci.arity ≤ 4 && ci.key != .arr &&
+    let ok := ci.arity ≥ 1 && ci.arity ≤ 16 && ci.key != .arr &&
       known.natZero != some ci.key && known.natSucc != some ci.key
     returnsLocalCtor known (if ok then cenv.insert x else cenv.erase x) k
   | .bind x _ k => returnsLocalCtor known (cenv.erase x) k
@@ -263,6 +263,19 @@ verifier enforcement (`Own.Plain.writtenHonouredE` and `DefAsserts.checkPreAnfAs
 def hasWrittenContract (fd : Fun) : Bool :=
   fd.result.isUnique || fd.contracts.any (fun c => c.isBorrowed || c.isUnique)
 
+mutual
+/-- Whether `c` contains no `.call` or `.tcall` (a pure leaf helper). -/
+def isLeafCode : Code → Bool
+  | .bind _ (.call _ _) _ => false
+  | .bind _ _ k => isLeafCode k
+  | .jp _ _ _ b k => isLeafCode b && isLeafCode k
+  | .case _ alts d => isLeafAlts alts && isLeafOpt d
+  | .tcall _ _ => false
+  | .jmp .. | .ret _ | .trap => true
+def isLeafAlts : List Alt → Bool | [] => true | .mk _ b :: r => isLeafCode b && isLeafAlts r
+def isLeafOpt : Option Code → Bool | none => true | some c => isLeafCode c
+end
+
 def buildInlineEnvWith (A : CopyGate.Gate) (P : Program) (cyclic selfOnly : Src.NatSet)
     (counts : Src.NatMap Nat) : InlineEnv :=
   let exportsSet := Src.NatSet.ofList P.exports
@@ -271,9 +284,10 @@ def buildInlineEnvWith (A : CopyGate.Gate) (P : Program) (cyclic selfOnly : Src.
       let c := codeCost fd.body
       if !cyclic.contains g then
         let straight := isStraightLine fd.body
-        let smallOk := c ≤ maxSmallSize
+        let smallOk := (straight && c ≤ maxSmallSize) || c ≤ 32
         let singleOk := counts.getD g 0 == 1 && !exportsSet.contains g && c ≤ maxSingleUseSize
-        if (smallOk || singleOk) && (straight || !hasCloCtor fd.body) then
+        let leafOk := counts.getD g 0 ≤ 2 && !exportsSet.contains g && c ≤ 280 && isLeafCode fd.body
+        if (smallOk || singleOk || leafOk) && (straight || !hasCloCtor fd.body) then
           env.insert g ⟨fd, varBoundFun fd, joinBoundCode fd.body, straight, c, false,
             CopyGate.denied A P fd.key⟩
         else env

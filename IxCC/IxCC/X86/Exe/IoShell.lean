@@ -840,7 +840,7 @@ theorem ioShell_syscalls_confined (mode : IoMode) {c : P0Call}
 /-- Minimal dummy ELF64 object (zero relocations, zero exports required) carrying a fixed
 provenance note for self-contained `IoShell` standalone executables. -/
 private def ioShellProvenance : ELF.Provenance :=
-  .ixir2 ⟨⟨Array.replicate 32 0x5a⟩, by decide⟩
+  .ixir2 (IxCC.Ixon.Address.replicate 0x5a)
 
 def minimalObject : Except Error ByteArray :=
   let prog : X86.Program := {

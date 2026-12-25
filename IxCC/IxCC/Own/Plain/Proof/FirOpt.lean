@@ -5,6 +5,7 @@ import IxCC.Own.Plain.Proof.TailAssoc
 import IxCC.Own.Plain.Proof.UnboxProd
 import IxCC.Own.Plain.Proof.ArityRaise
 import IxCC.Own.Plain.Proof.SmallInline
+import IxCC.Own.Plain.Proof.CtorFold
 import IxCC.Own.Plain.Proof.UnboxReturn
 import IxCC.Own.Plain.Proof.SpecInline
 import IxCC.Own.Plain.Proof.ProjHoist
@@ -30,8 +31,10 @@ theorem runRaw_size_le {A : CopyGate.Gate} (P : Fir.Program) : P.size ≤ (runRa
   unfold runRaw
   rw [AlphaRename.run_size, UntailBorrow.run_size, WordToNatFuse.run_size,
     PreLoopAlias.run_size, NatDemand.run_size, ArrLitFuse.run_size,
-    LoopUnroll.run_size, Sink.run_size, ProjHoist.run_size, SpecInline.run_size,
-    UnboxReturn.run_size, SmallInline.run_size]
+    LoopUnroll.run_size, Sink.run_size, CtorFold.run_size]
+  refine Nat.le_trans ?_ (UnboxProd.step_size_le _)
+  rw [CtorFold.run_size, ProjHoist.run_size, SpecInline.run_size,
+    UnboxReturn.run_size, CtorFold.run_size, SmallInline.run_size]
   let P2 := CafHoist.run (Sink.run P)
   have h0 : P.size = P2.size := by simp [P2, CafHoist.run_size, Sink.run_size]
   rw [h0]
@@ -46,7 +49,8 @@ theorem run_size_le {A : CopyGate.Gate} (P : Fir.Program) : P.size ≤ (run A P)
 theorem runRaw_exports {A : CopyGate.Gate} (P : Fir.Program) : (runRaw A P).exports = P.exports := by
   simp only [runRaw, AlphaRename.run_exports, UntailBorrow.run_exports, WordToNatFuse.run_exports,
     PreLoopAlias.run_exports, NatDemand.run_exports,
-    ArrLitFuse.run_exports, LoopUnroll.run_exports, Sink.run_exports, ProjHoist.run_exports,
+    ArrLitFuse.run_exports, LoopUnroll.run_exports, Sink.run_exports, CtorFold.run_exports,
+    UnboxProd.step_exports, ProjHoist.run_exports,
     SpecInline.run_exports, UnboxReturn.run_exports, SmallInline.run_exports,
     ArityRaise.run_exports, UnboxProd.run_exports, TailAssoc.run_exports, CafHoist.run_exports]
 
@@ -57,7 +61,8 @@ theorem run_exports {A : CopyGate.Gate} (P : Fir.Program) : (run A P).exports = 
 theorem runRaw_ctors {A : CopyGate.Gate} (P : Fir.Program) : (runRaw A P).ctors = P.ctors := by
   simp only [runRaw, AlphaRename.run_ctors, UntailBorrow.run_ctors, WordToNatFuse.run_ctors,
     PreLoopAlias.run_ctors, NatDemand.run_ctors,
-    ArrLitFuse.run_ctors, LoopUnroll.run_ctors, Sink.run_ctors, ProjHoist.run_ctors,
+    ArrLitFuse.run_ctors, LoopUnroll.run_ctors, Sink.run_ctors, CtorFold.run_ctors,
+    UnboxProd.step_ctors, ProjHoist.run_ctors,
     SpecInline.run_ctors, UnboxReturn.run_ctors, SmallInline.run_ctors,
     ArityRaise.run_ctors, UnboxProd.run_ctors, TailAssoc.run_ctors, CafHoist.run_ctors]
 
@@ -68,7 +73,8 @@ theorem run_ctors {A : CopyGate.Gate} (P : Fir.Program) : (run A P).ctors = P.ct
 theorem runRaw_known {A : CopyGate.Gate} (P : Fir.Program) : (runRaw A P).known = P.known := by
   simp only [runRaw, AlphaRename.run_known, UntailBorrow.run_known, WordToNatFuse.run_known,
     PreLoopAlias.run_known, NatDemand.run_known,
-    ArrLitFuse.run_known, LoopUnroll.run_known, Sink.run_known, ProjHoist.run_known,
+    ArrLitFuse.run_known, LoopUnroll.run_known, Sink.run_known, CtorFold.run_known,
+    UnboxProd.step_known, ProjHoist.run_known,
     SpecInline.run_known, UnboxReturn.run_known, SmallInline.run_known,
     ArityRaise.run_known, UnboxProd.run_known, TailAssoc.run_known, CafHoist.run_known]
 
@@ -79,7 +85,7 @@ theorem run_known {A : CopyGate.Gate} (P : Fir.Program) : (run A P).known = P.kn
 /-- Combined clock map for `FirOpt.run`. -/
 noncomputable def clockMap (A : CopyGate.Gate) (P : Fir.Program) (i : Nat × List Nat) (k : Nat) : Nat :=
   let P2 := CafHoist.run (Sink.run P)
-  let P3u := UnboxReturn.run A (SmallInline.run A (ArityRaise.run (UnboxProd.run (TailAssoc.run P2))))
+  let P3u := UnboxReturn.run A (CtorFold.run (SmallInline.run A (ArityRaise.run (UnboxProd.run (TailAssoc.run P2)))))
   TailAssoc.clockMap P2 i
     (SmallInline.clockMap (UnboxReturn.clockMap (SpecInline.clockMap P3u (LoopUnroll.clockMap k)))) + 1
 
@@ -92,10 +98,14 @@ theorem runRaw_sim {A : CopyGate.Gate} (P : Fir.Program) (i : Nat × List Nat) :
   let P3 := UnboxProd.run P2t
   let P3a := ArityRaise.run P3
   let P3i := SmallInline.run A P3a
-  let P3u := UnboxReturn.run A P3i
+  let P3f := CtorFold.run P3i
+  let P3u := UnboxReturn.run A P3f
   let P4 := SpecInline.run P3u
   let P4p := ProjHoist.run P4
-  let P4s := Sink.run P4p
+  let P4c := CtorFold.run P4p
+  let P4up := UnboxProd.step P4c
+  let P4c2 := CtorFold.run P4up
+  let P4s := Sink.run P4c2
   let P4u := LoopUnroll.run P4s
   let P4f := ArrLitFuse.run P4u
   let P5 := NatDemand.run P4f
@@ -119,9 +129,13 @@ theorem runRaw_sim {A : CopyGate.Gate} (P : Fir.Program) (i : Nat × List Nat) :
       (firRun P i) (firRun P3i i) :=
     (Sim.comp (Lang.mono P3i i) s13a (SmallInline.run_sim A P3a i)).mono
       fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  have s13f : Sim Eq (fun k => TailAssoc.clockMap P2 i (SmallInline.clockMap k) + 1)
+      (firRun P i) (firRun P3f i) :=
+    (Sim.comp (Lang.mono P3f i) s13i (CtorFold.run_sim P3i i)).mono
+      fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
   have s13u : Sim Eq (fun k => TailAssoc.clockMap P2 i (SmallInline.clockMap (UnboxReturn.clockMap k)) + 1)
       (firRun P i) (firRun P3u i) :=
-    (Sim.comp (Lang.mono P3u i) s13i (UnboxReturn.run_sim A P3i i)).mono
+    (Sim.comp (Lang.mono P3u i) s13f (UnboxReturn.run_sim A P3f i)).mono
       fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
   have s14 : Sim Eq (fun k => TailAssoc.clockMap P2 i (SmallInline.clockMap (UnboxReturn.clockMap (SpecInline.clockMap P3u k))) + 1)
       (firRun P i) (firRun P4 i) :=
@@ -131,9 +145,21 @@ theorem runRaw_sim {A : CopyGate.Gate} (P : Fir.Program) (i : Nat × List Nat) :
       (firRun P i) (firRun P4p i) :=
     (Sim.comp (Lang.mono P4p i) s14 (ProjHoist.run_sim P4 i)).mono
       fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  have s14c : Sim Eq (fun k => TailAssoc.clockMap P2 i (SmallInline.clockMap (UnboxReturn.clockMap (SpecInline.clockMap P3u k))) + 1)
+      (firRun P i) (firRun P4c i) :=
+    (Sim.comp (Lang.mono P4c i) s14p (CtorFold.run_sim P4p i)).mono
+      fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  have s14up : Sim Eq (fun k => TailAssoc.clockMap P2 i (SmallInline.clockMap (UnboxReturn.clockMap (SpecInline.clockMap P3u k))) + 1)
+      (firRun P i) (firRun P4up i) :=
+    (Sim.comp (Lang.mono P4up i) s14c (UnboxProd.step_sim P4c i)).mono
+      fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  have s14c2 : Sim Eq (fun k => TailAssoc.clockMap P2 i (SmallInline.clockMap (UnboxReturn.clockMap (SpecInline.clockMap P3u k))) + 1)
+      (firRun P i) (firRun P4c2 i) :=
+    (Sim.comp (Lang.mono P4c2 i) s14up (CtorFold.run_sim P4up i)).mono
+      fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
   have s14s : Sim Eq (fun k => TailAssoc.clockMap P2 i (SmallInline.clockMap (UnboxReturn.clockMap (SpecInline.clockMap P3u k))) + 1)
       (firRun P i) (firRun P4s i) :=
-    (Sim.comp (Lang.mono P4s i) s14p (Sink.run_sim P4p i)).mono
+    (Sim.comp (Lang.mono P4s i) s14c2 (Sink.run_sim P4c2 i)).mono
       fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
   have s14u : Sim Eq (fun k => TailAssoc.clockMap P2 i (SmallInline.clockMap (UnboxReturn.clockMap (SpecInline.clockMap P3u (LoopUnroll.clockMap k)))) + 1)
       (firRun P i) (firRun P4u i) :=
@@ -335,10 +361,14 @@ theorem run_export_fun_params {A : CopyGate.Gate} (P : Fir.Program) {f : Fir.Fun
   let P3 := UnboxProd.run P2t
   let P3a := ArityRaise.run P3
   let P3i := SmallInline.run A P3a
-  let P3u := UnboxReturn.run A P3i
+  let P3f := CtorFold.run P3i
+  let P3u := UnboxReturn.run A P3f
   let P4 := SpecInline.run P3u
   let P4p := ProjHoist.run P4
-  let P4s := Sink.run P4p
+  let P4c := CtorFold.run P4p
+  let P4up := UnboxProd.step P4c
+  let P4c2 := CtorFold.run P4up
+  let P4s := Sink.run P4c2
   let P4u := LoopUnroll.run P4s
   let P4f := ArrLitFuse.run P4u
   let P5 := NatDemand.run P4f
@@ -357,11 +387,15 @@ theorem run_export_fun_params {A : CopyGate.Gate} (P : Fir.Program) {f : Fir.Fun
   obtain ⟨fd3, h3, hp3⟩ := UnboxProd.run_fun_params P2t h2t
   obtain ⟨fd3a, h3a, hp3a⟩ := ArityRaise.run_fun_params P3 h3
   obtain ⟨fd3i, h3i, hp3i⟩ := SmallInline.run_export_fun_params A P3a hf3a h3a
-  obtain ⟨fd3u, h3u, hp3u⟩ := UnboxReturn.run_fun_params A P3i h3i
+  obtain ⟨fd3f, h3f, hp3f⟩ := CtorFold.run_fun_params P3i h3i
+  obtain ⟨fd3u, h3u, hp3u⟩ := UnboxReturn.run_fun_params A P3f h3f
   obtain ⟨fd4, h4, hp4⟩ := SpecInline.run_fun_params P3u h3u
   obtain ⟨fd4p, h4p, hp4p⟩ := ProjHoist.run_fun_params P4 h4
-  have h4s : P4s.fun? f = some (Sink.sinkFun fd4p) := by rw [Sink.run_fun?, h4p]; rfl
-  have hp4s : (Sink.sinkFun fd4p).params.length = fd4p.params.length := rfl
+  obtain ⟨fd4c, h4c, hp4c⟩ := CtorFold.run_fun_params P4p h4p
+  obtain ⟨fd4up, h4up, hp4up⟩ := UnboxProd.step_fun?_some P4c h4c
+  obtain ⟨fd4c2, h4c2, hp4c2⟩ := CtorFold.run_fun_params P4up h4up
+  have h4s : P4s.fun? f = some (Sink.sinkFun fd4c2) := by rw [Sink.run_fun?, h4c2]; rfl
+  have hp4s : (Sink.sinkFun fd4c2).params.length = fd4c2.params.length := rfl
   obtain ⟨fd4u, h4u, hp4u⟩ := LoopUnroll.run_fun_params P4s h4s
   obtain ⟨fd4f, h4f, hp4f⟩ :
       ∃ fd', P4f.fun? f = some fd' ∧ fd'.params.length = fd4u.params.length := by
@@ -419,10 +453,14 @@ theorem run_export_call_refines {A : CopyGate.Gate} (P : Fir.Program) (f : Fir.F
   let P3 := UnboxProd.run P2t
   let P3a := ArityRaise.run P3
   let P3i := SmallInline.run A P3a
-  let P3u := UnboxReturn.run A P3i
+  let P3f := CtorFold.run P3i
+  let P3u := UnboxReturn.run A P3f
   let P4 := SpecInline.run P3u
   let P4p := ProjHoist.run P4
-  let P4s := Sink.run P4p
+  let P4c := CtorFold.run P4p
+  let P4up := UnboxProd.step P4c
+  let P4c2 := CtorFold.run P4up
+  let P4s := Sink.run P4c2
   let P4u := LoopUnroll.run P4s
   let P4f := ArrLitFuse.run P4u
   let P5 := NatDemand.run P4f
@@ -435,9 +473,9 @@ theorem run_export_call_refines {A : CopyGate.Gate} (P : Fir.Program) (f : Fir.F
     simpa [P3a, P3, P2t, P2, P1, ArityRaise.run_exports, UnboxProd.run_exports,
       TailAssoc.run_exports, CafHoist.run_exports, Sink.run_exports] using hf
   have hc4 : P4.ctors = P.ctors := by
-    simp only [P4, P3u, P3i, P3a, P3, P2t, P2, P1, SpecInline.run_ctors, UnboxReturn.run_ctors,
-      SmallInline.run_ctors, ArityRaise.run_ctors, UnboxProd.run_ctors, TailAssoc.run_ctors,
-      CafHoist.run_ctors, Sink.run_ctors]
+    simp only [P4, P3u, P3f, P3i, P3a, P3, P2t, P2, P1, SpecInline.run_ctors, UnboxReturn.run_ctors,
+      CtorFold.run_ctors, SmallInline.run_ctors, ArityRaise.run_ctors, UnboxProd.run_ctors,
+      TailAssoc.run_ctors, CafHoist.run_ctors, Sink.run_ctors]
   have hvs4 : ∀ v ∈ vs, ProjHoist.ValCanonical P4 v := fun v hv => (hvs v hv).of_ctors hc4
   have r1 : CallRefines P P1 f vs := callRefines_of_sim (Sink.run_call_sim P f vs)
   have r2 : CallRefines P1 P2 f vs := callRefines_of_sim (CafHoist.run_export_call_sim P1 f hf1 vs)
@@ -449,10 +487,14 @@ theorem run_export_call_refines {A : CopyGate.Gate} (P : Fir.Program) (f : Fir.F
   have r5 : CallRefines P3 P3a f vs := callRefines_of_sim (ArityRaise.run_call_sim P3 f vs)
   have r6 : CallRefines P3a P3i f vs :=
     callRefines_of_sim (SmallInline.run_export_call_sim A P3a hf3a vs)
-  have r7 : CallRefines P3i P3u f vs := callRefines_of_sim (UnboxReturn.run_call_sim A P3i f vs)
+  have r6f : CallRefines P3i P3f f vs := callRefines_of_sim (CtorFold.run_call_sim P3i f vs)
+  have r7 : CallRefines P3f P3u f vs := callRefines_of_sim (UnboxReturn.run_call_sim A P3f f vs)
   have r8 : CallRefines P3u P4 f vs := callRefines_of_sim (SpecInline.run_call_sim P3u f vs)
   have r9 : CallRefines P4 P4p f vs := callRefines_of_sim (ProjHoist.run_call_sim P4 f vs hvs4)
-  have r10 : CallRefines P4p P4s f vs := callRefines_of_sim (Sink.run_call_sim P4p f vs)
+  have r9c : CallRefines P4p P4c f vs := callRefines_of_sim (CtorFold.run_call_sim P4p f vs)
+  have r9up : CallRefines P4c P4up f vs := callRefines_of_sim (UnboxProd.step_call_sim P4c f vs)
+  have r9c2 : CallRefines P4up P4c2 f vs := callRefines_of_sim (CtorFold.run_call_sim P4up f vs)
+  have r10 : CallRefines P4c2 P4s f vs := callRefines_of_sim (Sink.run_call_sim P4c2 f vs)
   have r11 : CallRefines P4s P4u f vs := callRefines_of_sim (LoopUnroll.run_call_sim P4s f vs)
   have r12 : CallRefines P4u P4f f vs := callRefines_of_sim (ArrLitFuse.run_call_sim P4u f vs)
   have r13 : CallRefines P4f P5 f vs := callRefines_of_sim (NatDemand.run_call_sim P4f f vs)
@@ -466,9 +508,9 @@ theorem run_export_call_refines {A : CopyGate.Gate} (P : Fir.Program) (f : Fir.F
     unfold CallRefines
     rw [heq]
     exact Sem.Behaviour.Refines.refl (fun _ => rfl)
-  exact r1.trans' r2 |>.trans' r3 |>.trans' r4 |>.trans' r5 |>.trans' r6 |>.trans' r7
-    |>.trans' r8 |>.trans' r9 |>.trans' r10 |>.trans' r11 |>.trans' r12 |>.trans' r13
-    |>.trans' r14 |>.trans' r14w |>.trans' r14u |>.trans' r15 |>.trans' r16
+  exact r1.trans' r2 |>.trans' r3 |>.trans' r4 |>.trans' r5 |>.trans' r6 |>.trans' r6f |>.trans' r7
+    |>.trans' r8 |>.trans' r9 |>.trans' r9c |>.trans' r9up |>.trans' r9c2 |>.trans' r10 |>.trans' r11
+    |>.trans' r12 |>.trans' r13 |>.trans' r14 |>.trans' r14w |>.trans' r14u |>.trans' r15 |>.trans' r16
 
 /-- Clock map for `run_export_call_sim`, specific to the call `f vs` in `P`. -/
 noncomputable def callClockMap (P : Fir.Program) (f : Fir.FunId) (vs : List Fir.Val) : Nat → Nat :=

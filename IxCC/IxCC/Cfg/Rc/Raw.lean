@@ -393,6 +393,46 @@ def rawWidthOf (σ : Shape.Shape) : Option Src.Width :=
 def exportParamShapeOk (_tbl : Array Bool) (σ : Shape.Shape) : Bool :=
   σ == .any
 
+/-- Per-export parameter shape specification (`f ↦ paramIdx ↦ σ`). -/
+abbrev ExportParamShapes := Fir.FunId → Nat → Shape.Shape
+
+/-- Default export parameter shape specification: every parameter of every export is `.any`. -/
+def allAnyExportParams : ExportParamShapes := fun _ _ => .any
+
+/-- Build an `ExportParamShapes` from a sparse `NatMap (List Shape.Shape)`. -/
+def exportParamsOfMap (m : Src.NatMap (List Shape.Shape)) : ExportParamShapes :=
+  fun f i => (m.getD f []).getD i .any
+
+/-- Whether parameter `idx` of exported function `f` matches `expParams f idx`. -/
+def exportParamShapeOkWith (expParams : ExportParamShapes) (f idx : Nat) (σ : Shape.Shape) : Bool :=
+  σ == expParams f idx
+
+/-- Kernel-reducible soundness check for an `ArrLayout` over `F` parameterized by per-export
+parameter shapes `expParams` (identical to `arrLayoutOk` when `expParams = allAnyExportParams`,
+still requiring tagged SysV scalar ABI at every export parameter and return). -/
+def arrLayoutOkWith (expParams : ExportParamShapes) (F : Fir.Program) (L : ArrLayout) : Bool :=
+  Fir.Shape.check F L.cert &&
+  Fir.ShapeInfer.flowsOkArr F L.cert &&
+  F.funs.toList.all (fun (f, fd) =>
+    let fs := L.cert.fn f
+    let bad := nonNatSwitchVars F.known fd.body .leaf
+    let vm := L.vars.getD f .leaf
+    let varsOk := vm.toList.all fun (x, w) =>
+      !bad.contains x && natFitOk (fs.var x) w
+    let retOk := match L.retWidth f with
+      | none => true
+      | some w => !F.exports.contains f && natFitOk fs.ret w
+    let shapeVarsOk := fs.vars.toList.all fun (x, _) => decide (x < fd.vars)
+    varsOk && retOk && shapeVarsOk && arrCodeConsistent F L.cert fs fd.body) &&
+  F.exports.all fun f =>
+    match F.fun? f with
+    | none => true
+    | some fd =>
+      let fs := L.cert.fn f
+      (L.retWidth f).isNone &&
+        (fd.params.zipIdx).all fun (p, idx) =>
+          (L.varWidth f p.1).isNone && exportParamShapeOkWith expParams f idx (fs.var p.1)
+
 /-- Kernel-reducible soundness check for an `ArrLayout` over `F`:
 1. `Fir.Shape.check F L.cert = true` (every variable/param/join/ret obeys `ValOk`);
 2. `Fir.ShapeInfer.flowsOkArr F L.cert = true` (packed arrays never cross into mismatched kinds);

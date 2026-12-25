@@ -649,6 +649,25 @@ def verifiedArrLayoutCells (F : Fir.Program) : Raw.ArrLayout :=
   let L := inferArrCells F
   if Raw.arrLayoutOk F L then L else Raw.trivialArrLayout F
 
+/-- `inferArrCells` parameterized by per-export parameter shapes `expParams` and shape-inference
+seeds `(rootParams, seedDynDatas)` (for packed `StreamShell` `ByteArray` and multi-root packed
+export boundaries). -/
+def inferArrCellsWith (expParams : Raw.ExportParamShapes)
+    (rootParams : Src.NatMap (List Shape.Shape))
+    (seedDynDatas : List Fir.ShapeInfer.DynData := [])
+    (F : Fir.Program) : Raw.ArrLayout :=
+  let (sc, ok) := Fir.ShapeInfer.runCellsWith F rootParams seedDynDatas
+  let cand := Raw.demote F (Raw.layoutOfCert F sc)
+  if ok && Raw.arrLayoutOkWith expParams F cand then cand else Raw.trivialArrLayout F
+
+/-- `verifiedArrLayoutCells` parameterized by `expParams` and `(rootParams, seedDynDatas)`. -/
+def verifiedArrLayoutCellsWith (expParams : Raw.ExportParamShapes)
+    (rootParams : Src.NatMap (List Shape.Shape))
+    (seedDynDatas : List Fir.ShapeInfer.DynData := [])
+    (F : Fir.Program) : Raw.ArrLayout :=
+  let L := inferArrCellsWith expParams rootParams seedDynDatas F
+  if Raw.arrLayoutOkWith expParams F L then L else Raw.trivialArrLayout F
+
 /-! ## `toList` of packed 64-bit arrays under cells
 
 The packed `toList` procedure tags each element `w` as the immediate `2w + 1` and stops on an

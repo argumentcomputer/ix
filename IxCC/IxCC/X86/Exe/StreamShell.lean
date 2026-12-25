@@ -303,24 +303,25 @@ def initBack := 11
 def callRoot := 12
 def rootBack := 13
 def resCheck := 14
-def resCheck2 := 15
-def resCheck3 := 16
-def resCheck4 := 17
-def resCheck5 := 18
-def resEmit := 19
-def exit := 20
-def write := 21
-def writeSys := 22
-def writeAdv := 23
-def writeRet := 24
-def writeErr := 25
-def writeStep := 26
-def fail1 := 27
-def fail2 := 28
-def fail3 := 29
-def fail4 := 30
-def report := 31
-def message (m : StreamMessage) : Nat := 32 + (StreamMessage.all.takeWhile (· != m)).length
+def resCheck1 := 15
+def resCheck2 := 16
+def resCheck3 := 17
+def resCheck4 := 18
+def resCheck5 := 19
+def resEmit := 20
+def exit := 21
+def write := 22
+def writeSys := 23
+def writeAdv := 24
+def writeRet := 25
+def writeErr := 26
+def writeStep := 27
+def fail1 := 28
+def fail2 := 29
+def fail3 := 30
+def fail4 := 31
+def report := 32
+def message (m : StreamMessage) : Nat := 33 + (StreamMessage.all.takeWhile (· != m)).length
 end SB
 
 private def messageBlock (s : StreamSpec) (m : StreamMessage) : Shell.Block :=
@@ -328,7 +329,7 @@ private def messageBlock (s : StreamSpec) (m : StreamMessage) : Shell.Block :=
   { instructions := #[movI .rsi a, movI .rdx n, movI .r15 m.status]
     terminator := jump SB.report }
 
-/-- The streaming `ByteArray` I/O shell program (41 blocks). -/
+/-- The streaming `ByteArray` I/O shell program (42 blocks). -/
 def shell (s : StreamSpec) : Shell.Program :=
   let L := s.layout
   let blk (is : Array Shell.Instr) (t : Terminator) : Shell.Block := { instructions := is, terminator := t }
@@ -336,31 +337,34 @@ def shell (s : StreamSpec) : Shell.Program :=
     | .exitCode => #[
         -- resCheck (14): odd word (tagged Nat)
         blk #[movR .rax .rdx, movR .rcx .rdx, andI .rcx 1]
-          (cmpI .rcx 0 .eq (SB.message .notValue) SB.resCheck2),
-        -- resCheck2 (15): shift right 1, require < 256
+          (cmpI .rcx 0 .eq (SB.message .notValue) SB.resCheck1),
+        -- resCheck1 (15): shift right 1, require < 256
         blk #[shrI .rax 1] (cmpI .rax 256 .unsignedGe (SB.message .notValue) SB.resEmit),
-        -- resCheck3..5 (16..18): unused in exitCode mode
+        -- resCheck2..5 (16..19): unused in exitCode mode
         blk #[] (jump SB.resEmit),
         blk #[] (jump SB.resEmit),
         blk #[] (jump SB.resEmit),
-        -- resEmit (19): exit with status rax
+        blk #[] (jump SB.resEmit),
+        -- resEmit (20): exit with status rax
         blk #[movR .rdi .rax] (jump SB.exit)
       ]
     | .byteArray => #[
-        -- resCheck (14): nonzero pointer
-        blk #[movR .r12 .rdx] (cmpI .r12 0 .eq (SB.message .notValue) SB.resCheck2),
-        -- resCheck2 (15): even pointer
+        -- resCheck (14): empty ByteArray immediate `1` exits 0 writing 0 bytes
+        blk #[movR .r12 .rdx, movI .rdi 0] (cmpI .r12 1 .eq SB.exit SB.resCheck1),
+        -- resCheck1 (15): nonzero pointer
+        blk #[] (cmpI .r12 0 .eq (SB.message .notValue) SB.resCheck2),
+        -- resCheck2 (16): even pointer
         blk #[movR .rcx .r12, andI .rcx 1] (cmpI .rcx 0 .ne (SB.message .notValue) SB.resCheck3),
-        -- resCheck3 (16): scan == 0
+        -- resCheck3 (17): scan == 0
         blk #[ld .rax (addr .r12 0), movR .rcx .rax, andI .rcx 0xFF]
           (cmpI .rcx 0 .ne (SB.message .notValue) SB.resCheck4),
-        -- resCheck4 (17): tag == 0x7F02
+        -- resCheck4 (18): tag == 0x7F02
         blk #[shrI .rax 16, andI .rax 0xFFFF]
           (cmpI .rax 0x7F02 .ne (SB.message .notValue) SB.resCheck5),
-        -- resCheck5 (18): len <= cap
+        -- resCheck5 (19): len <= cap
         blk #[ld .rdx (addr .r12 8), ld .rcx (addr .r12 16)]
           (cmpR .rdx .rcx .unsignedGt (SB.message .notValue) SB.resEmit),
-        -- resEmit (19): write(1, r12 + 24, len) and exit 0
+        -- resEmit (20): write(1, r12 + 24, len) and exit 0
         blk #[ins (X86.Instr.lea .rsi (addr .r12 byteArrayPayloadOffset)), movI .rdi 1,
               call SB.write, movI .rdi 0]
           (jump SB.exit)

@@ -98,17 +98,17 @@ private theorem boxRound_fun_params (Q : Fir.Program) {f : Fir.FunId} {fd : Fir.
     ∃ fd', (Cfg.Rc.NatCells.Box.round Q).1.fun? f = some fd' ∧
       fd'.params.length = fd.params.length := by
   let L := Cfg.Rc.ArrayNative.verifiedArrLayoutCells (Own.Plain.plainLowerFir Q)
-  let W := Cfg.Rc.NatCells.Box.wordDefs (Own.Plain.plainLowerFir Q) L
-  let L' := Cfg.Rc.NatCells.cellsLayout W L
+  let st := Cfg.Rc.NatCells.Box.roundState (Own.Plain.plainLowerFir Q) L Q
   have hbox : ∃ fd1, (Cfg.Rc.NatCells.Box.boxProg Q L).fun? f = some fd1 ∧
       fd1.params.length = fd.params.length := by
     refine ⟨_, by rw [Cfg.Rc.NatCells.Box.boxProg_fun?, hfd]; rfl, ?_⟩
-    exact congrArg List.length (Cfg.Rc.NatCells.Box.boxFun_fst _ _ _ f fd).1
+    exact congrArg List.length
+      (Cfg.Rc.NatCells.Box.boxFun_fst _ _ _ f fd st.2.2.1 st.2.2.2.1 st.2.2.2.2).1
   obtain ⟨fd1, hfd1, hp1⟩ := hbox
-  have hlit := Cfg.Rc.NatCells.Box.litProg_fun? (Own.Plain.plainLowerFir Q) L' W
+  have hlit := Cfg.Rc.NatCells.Box.litProg_fun? (Own.Plain.plainLowerFir Q) st.1 st.2.1
     (Cfg.Rc.NatCells.Box.boxProg Q L) f
   have hround : (Cfg.Rc.NatCells.Box.round Q).1 =
-      Cfg.Rc.NatCells.Box.litProg (Own.Plain.plainLowerFir Q) L' W
+      Cfg.Rc.NatCells.Box.litProg (Own.Plain.plainLowerFir Q) st.1 st.2.1
         (Cfg.Rc.NatCells.Box.boxProg Q L) := rfl
   rw [hround, hlit, hfd1]
   exact ⟨_, rfl, hp1⟩
@@ -126,15 +126,11 @@ private theorem boxRound_export_call_sim (Q : Fir.Program) {f : Fir.FunId} {fd :
     · exact Cfg.Rc.NatCells.Box.sim_of_soe (boxProg_export_call_soe Q _ ‹_› hf hfd hlen)
     · rw [Cfg.Rc.NatCells.Box.boxProg_trivial]
       exact Cfg.Rc.NatCells.Box.sim_of_soe fun _ => Cfg.Rc.NatCells.Box.SoE.refl _
+  let st := Cfg.Rc.NatCells.Box.roundState (Own.Plain.plainLowerFir Q)
+    (Cfg.Rc.ArrayNative.verifiedArrLayoutCells (Own.Plain.plainLowerFir Q)) Q
   have s2 := Cfg.Rc.NatCells.Box.sim_of_soe fun k =>
     Cfg.Rc.NatCells.Box.litCall_sim
-      (Cfg.Rc.NatCells.Box.litEnv (Own.Plain.plainLowerFir Q)
-        (Cfg.Rc.NatCells.cellsLayout
-          (Cfg.Rc.NatCells.Box.wordDefs (Own.Plain.plainLowerFir Q)
-            (Cfg.Rc.ArrayNative.verifiedArrLayoutCells (Own.Plain.plainLowerFir Q)))
-          (Cfg.Rc.ArrayNative.verifiedArrLayoutCells (Own.Plain.plainLowerFir Q)))
-        (Cfg.Rc.NatCells.Box.wordDefs (Own.Plain.plainLowerFir Q)
-          (Cfg.Rc.ArrayNative.verifiedArrLayoutCells (Own.Plain.plainLowerFir Q)))
+      (Cfg.Rc.NatCells.Box.litEnv (Own.Plain.plainLowerFir Q) st.1 st.2.1
         (Cfg.Rc.NatCells.Box.boxProg Q
           (Cfg.Rc.ArrayNative.verifiedArrLayoutCells (Own.Plain.plainLowerFir Q))))
       k f vs

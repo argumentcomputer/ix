@@ -100,14 +100,25 @@ def cellsFront (cfg : Config) (inp : Recheck.Input) :
   pure (lib, cfg, front)
 
 /-- The cells route's diagnostic dump (`--dump-ir natcells`), print-only. For each function of the
-optimized `Fir` after `Box.run`: the raw registers and result of `verifiedArrLayoutCells` with
-their widths and certified shapes, the word-defined registers `Box.wordDefs` finds on `Fir` (the
-lowering checks its own set, `WordDefs.checkedWordDefs`, on the consumed program), and the
-registers and result `cellsLayout` keeps raw; then that `Fir`. -/
-def dumpCells (cfg : Config) (inp : Recheck.Input) : Except Err String := do
+optimized `Fir` after `Box.run` (or `Box.runWith` when `packedExports := true`): the raw registers
+and result of `verifiedArrLayoutCells` with their widths and certified shapes, the word-defined
+registers `Box.wordDefs` finds on `Fir` (the lowering checks its own set, `WordDefs.checkedWordDefs`,
+on the consumed program), and the registers and result `cellsLayout` keeps raw; then that `Fir`. -/
+def dumpCells (cfg : Config) (inp : Recheck.Input) (packedExports : Bool := false) :
+    Except Err String := do
   let (_, _, front) ← cellsFront cfg inp
-  let F := Own.Plain.plainLowerFir (Cfg.Rc.NatCells.Box.run front.firRawOpt)
-  let L := Cfg.Rc.ArrayNative.verifiedArrLayoutCells F
+  let (rootParams, seedDyns) :=
+    if packedExports then
+      Fir.ShapeInfer.inferPackedExportParams (Own.Plain.plainLowerFir front.firRawOpt)
+    else (.leaf, [])
+  let expParams := Cfg.Rc.Raw.exportParamsOfMap rootParams
+  let boxed :=
+    if packedExports then Cfg.Rc.NatCells.Box.runWith expParams rootParams seedDyns front.firRawOpt
+    else Cfg.Rc.NatCells.Box.run front.firRawOpt
+  let F := Own.Plain.plainLowerFir boxed
+  let L :=
+    if packedExports then Cfg.Rc.ArrayNative.verifiedArrLayoutCellsWith expParams rootParams seedDyns F
+    else Cfg.Rc.ArrayNative.verifiedArrLayoutCells F
   let W := Cfg.Rc.NatCells.Box.wordDefs F L
   let C := Cfg.Rc.NatCells.cellsLayout W L
   let width : Option Src.Width → String := fun
@@ -128,10 +139,20 @@ def dumpCells (cfg : Config) (inp : Recheck.Input) : Except Err String := do
 /-- Produce the object of `inp` with naturals' leaf cells (no certificate, no replay). The
 `Nat` library's entries are those the program proves (`cellsFront`), compiled as internal roots
 after the user's; the slow edges call them (`NatLib.slowChecked`, which refuses a used primitive
-with no entry). -/
-def produceObject (cfg : Config) (inp : Recheck.Input) : Except Err Produced := do
+with no entry). When `packedExports := true`, infers cross-export packed array/struct parameter
+shapes (`Fir.ShapeInfer.inferPackedExportParams`) so multi-root drivers (`envBuild → envProbe`)
+share `.packed .w32`/`.w64`/`.w8` arrays directly across export boundaries. -/
+def produceObject (cfg : Config) (inp : Recheck.Input) (packedExports : Bool := false) :
+    Except Err Produced := do
   let (lib, cfg, front) ← cellsFront cfg inp
-  let boxed := Cfg.Rc.NatCells.Box.run front.firRawOpt
+  let (rootParams, seedDyns) :=
+    if packedExports then
+      Fir.ShapeInfer.inferPackedExportParams (Own.Plain.plainLowerFir front.firRawOpt)
+    else (.leaf, [])
+  let expParams := Cfg.Rc.Raw.exportParamsOfMap rootParams
+  let boxed :=
+    if packedExports then Cfg.Rc.NatCells.Box.runWith expParams rootParams seedDyns front.firRawOpt
+    else Cfg.Rc.NatCells.Box.run front.firRawOpt
   let front := { front with firRawOpt := boxed, fir := Own.Plain.plainLowerFir boxed }
   do
     (Own.Plain.Certificate.checkParamTotal Anf.maxParamTotal front.fir).mapError fun message =>
@@ -152,9 +173,15 @@ def produceObject (cfg : Config) (inp : Recheck.Input) : Except Err Produced := 
       throw { stage := .rt, code := "rt.string",
               message := "surviving string literal on the plain-RC path" }
     let slow ← NatLib.slowChecked front.fir lib.entries lib.nUser lib.diags
-    let lowered ← (Cfg.Rc.ArrayInline.lowerPublic { names := cfg.names } front.fir admittedOwn.bodies
-        candidate admittedOwn.borrows admittedOwn.uniqs {} (natCells := true)
-        (slow := slow)).mapError fun message =>
+    let lowered ←
+      (if packedExports then
+        Cfg.Rc.ArrayInline.lowerPublicWith expParams rootParams seedDyns { names := cfg.names }
+          front.fir admittedOwn.bodies candidate admittedOwn.borrows admittedOwn.uniqs {}
+          (slow := slow)
+      else
+        Cfg.Rc.ArrayInline.lowerPublic { names := cfg.names } front.fir admittedOwn.bodies
+          candidate admittedOwn.borrows admittedOwn.uniqs {} (natCells := true)
+          (slow := slow)).mapError fun message =>
       { stage := .rt, code := "rc.lower", message }
     let (preLir, preMap) := Lir.Gc.compactExports lowered.runtime.program
     let (compactLir, postMap) := Lir.Gc.compactExports (Lir.Opt.run preLir)

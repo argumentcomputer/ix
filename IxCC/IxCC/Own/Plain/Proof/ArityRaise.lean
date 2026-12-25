@@ -617,7 +617,7 @@ private theorem mkProjChain_eval (P : Program) (k : Nat) (p base : Nat) (c' : Ct
 
 private theorem validRecordCtor_bounds {P : Program} {c : CtorInfo}
     (h : validRecordCtor P c = true) :
-    2 ≤ c.arity ∧ c.arity ≤ 4 ∧ c.tag = 0 ∧ c.key ≠ .arr ∧
+    1 ≤ c.arity ∧ c.arity ≤ 16 ∧ c.tag = 0 ∧ c.key ≠ .arr ∧
     P.known.natZero ≠ some c.key ∧ P.known.natSucc ≠ some c.key := by
   unfold validRecordCtor at h
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at h

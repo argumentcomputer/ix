@@ -5,6 +5,7 @@ import IxCC.Exe.Isa
 import IxCC.Recheck.NatCells
 import IxCC.Recheck.Rc.CellsProduce
 import IxCC.Recheck.Rc.CellsBytesReplay
+import IxCC.Recheck.Rc.CellsStreamReplay
 import IxCC.Compile.CellsDirect
 import IxCC.Recheck.Codec.CellsCertFile
 import IxCC.Exe.Cert.CellsCheck
@@ -115,6 +116,9 @@ structure Options where
   layout : X86.Exe.Layout := {}
   layoutGiven : Bool := false
   stdin : Bool := false
+  stream : Bool := false
+  packedExports : Bool := false
+  maxInput : Option Nat := none
   certLevel : X86.Exe.Cert.CertLevel := .grounded
   certLevelExplicit : Bool := false
   isa : Option Xv.Select.IsaTarget := none
@@ -225,6 +229,12 @@ def parseRest (o : Options) : List String → Except String Options
   | "--machine" :: _ =>
     throw "--machine has been removed"
   | "--stdin" :: rest => parseRest { o with stdin := true } rest
+  | "--stream" :: rest => parseRest { o with stream := true } rest
+  | "--packed-exports" :: rest => parseRest { o with packedExports := true } rest
+  | "--max-input" :: n :: rest =>
+    match n.toNat? with
+    | some b => parseRest { o with maxInput := some b } rest
+    | none => throw s!"--max-input takes a number of bytes, not {n}"
   | "--isa" :: t :: rest =>
     match t with
     | "base" => parseRest { o with isa := some .base } rest
@@ -277,18 +287,22 @@ def validateClosureOptions (cmd : Command) (o : Options) : Except String Options
     throw "check-cert does not read or write executables. Use verify-exe FILE --expect-target ADDR --expect-env ADDR"
   if cmd == .compile && o.out.isNone && o.exe.isNone then throw "no -o or --exe output given"
   if o.layoutGiven && o.exe.isNone then throw "--stack and --region apply to --exe"
+  if o.stdin && o.stream then throw "cannot combine --stdin with --stream"
+  if o.maxInput.isSome && !o.stream then throw "--max-input applies only to --stream"
   if o.stdin && cmd != .checkCert && o.exe.isNone then throw "--stdin applies to --exe (or check-cert)"
+  if o.stream && cmd != .checkCert && o.exe.isNone && o.out.isNone then
+    throw "--stream applies to --exe, -o, or check-cert"
   if o.embedCert && o.noEmbedCert then throw "cannot combine --embed-cert with --no-embed-cert"
   if (o.embedCert || o.noEmbedCert) && (cmd != .compile || o.exe.isNone) then
     throw "--embed-cert and --no-embed-cert apply to compile --exe"
-  let o := { o with embedCert := cmd == .compile && o.exe.isSome && !o.noEmbedCert }
+  let o := { o with embedCert := cmd == .compile && o.exe.isSome && !o.noEmbedCert && !o.stream }
   if o.optExplicit && cmd == .checkCert then throw "--opt and --no-opt apply only to compile"
   if o.optExplicit && o.cert.isSome then throw "cannot combine --opt/--no-opt with --cert"
   if o.certLevelExplicit && cmd == .checkCert then
     throw "--certified, --grounded, --replay-only, and --uncertified apply to compile and verify-exe"
   let lvl := o.effectiveCertLevel
   if cmd == .compile then
-    if lvl == .grounded && o.exe.isSome && !o.embedCert then
+    if lvl == .grounded && o.exe.isSome && !o.embedCert && !o.stream then
       throw "grounded executables require --embed-cert (.ix.cert trailer; \
         pass --replay-only for a bare executable)"
   if o.expectTarget.isSome || o.expectEnv.isSome then
@@ -310,7 +324,7 @@ def validateVerifyExeOptions (o : Options) : Except String Options := do
       executables (omit --cert)"
   if o.out.isSome || o.exe.isSome || o.emitCert.isSome || o.signatures.isSome ||
       !o.dumps.isEmpty || o.rcExplicit || o.optExplicit ||
-      o.stdin || o.embedCert || o.noEmbedCert then
+      o.stdin || o.stream || o.packedExports || o.maxInput.isSome || o.embedCert || o.noEmbedCert then
     throw "verify-exe accepts only FILE [--closure FILE] \
       [--root ...]... [--cert FILE] [--stack BYTES] [--region BYTES] [--isa base|modern|avx512] \
       [--grounded|--replay-only] [--expect-target ADDR] [--expect-env ADDR] [--stats] \
@@ -1008,7 +1022,70 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
     pure (bytes, eqBytes, inp, inp.names)
   let cfg := { Config.forInput {} inp with isa := some (o.isa.getD .base), requireIsa := o.isa }
   if o.dumps.contains "natcells" then
-    IO.println (← phase .declined (lift fun _ => Recheck.NatCells.dumpCells cfg inp))
+    IO.println (← phase .declined (lift fun _ => Recheck.NatCells.dumpCells cfg inp o.packedExports))
+  if o.stream then
+    let defaultStream : X86.Exe.StreamShell.StreamLayout := {}
+    let streamLayout : X86.Exe.StreamShell.StreamLayout :=
+      { stack := o.layout.stack
+        region := o.layout.region
+        maxInput := o.maxInput.getD defaultStream.maxInput }
+    let isFastStreamUncert := o.command == "compile" && o.effectiveCertLevel == .replayOnly &&
+      o.opt && o.cert.isNone && o.emitCert.isNone && o.noEmbedCert
+    if isFastStreamUncert then
+      let (art, rootFn) ← phase .declined (lift fun _ => withRetry cfg fun cfg =>
+        RcReplay.produceCellsStreamUncert cfg inp)
+      let mut outputs : Array Output := #[]
+      if let some f := o.out then outputs := outputs.push { path := f, bytes := art.object }
+      if let some f := o.exe then
+        let eb ← phase .declined (lift fun _ =>
+          RcReplay.buildCellsStreamExeBytes art rootFn streamLayout)
+        outputs := outputs.push { path := f, bytes := eb, executable := true }
+      return { outputs, stdout := #["certification: none (uncertified DR3 stream staging route; \
+        no certificate, no replay)", requiresLine art.backend.program] }
+    let certBytes? ← match o.cert with
+      | some f => some <$> phase .usage (readBin f)
+      | none => pure none
+    let failKind := if o.cert.isSome then Outcome.rejected else Outcome.declined
+    let (certBytes, art, rootFn, isOpt) ← phase failKind (lift fun _ => do
+      match certBytes? with
+      | some cb =>
+        let lib ← NatLib.prepare inp
+        let cfg' := Recheck.NatCells.cellsConfig cfg lib.input
+        let (isOpt, art, rootFn) ← match Recheck.Codec.cellsRouteOf? cb with
+          | some .cells =>
+            let c ← RcReplay.CellsCert.ofBytes cb
+            let (art, rootFn) ← RcReplay.runCellsStreamPrepared cfg' lib c
+            pure (false, art, rootFn)
+          | some .cellsOpt =>
+            let c ← RcReplay.CellsOptCert.ofBytes cb
+            let (art, rootFn) ← RcReplay.runOptCellsStreamPrepared cfg' lib c
+            pure (true, art, rootFn)
+          | none => throw { stage := .cert, code := "cert.parse",
+                            message := "not a counted-cells certificate file" }
+        pure (cb, art, rootFn, isOpt)
+      | none =>
+        if o.opt then
+          let (_, c, art, rootFn) ← withRetry cfg fun cfg =>
+            RcReplay.produceOptCellsStreamPrepared cfg inp
+          pure (c.toBytes, art, rootFn, true)
+        else
+          let (_, c, art, rootFn) ← withRetry cfg fun cfg =>
+            RcReplay.produceCellsStreamPrepared cfg inp
+          pure (c.toBytes, art, rootFn, false))
+    let mut outputs : Array Output := #[]
+    if let some f := o.emitCert then outputs := outputs.push { path := f, bytes := certBytes }
+    if let some f := o.out then outputs := outputs.push { path := f, bytes := art.object }
+    if let some f := o.exe then
+      let eb ← phase failKind (lift fun _ =>
+        RcReplay.buildCellsStreamExeBytes art rootFn streamLayout)
+      outputs := outputs.push { path := f, bytes := eb, executable := true }
+    let routeName := if isOpt then "cells-opt" else "cells"
+    let certLine :=
+      if o.command == "check-cert" then
+        s!"certification: replay-only (counted-cells {routeName} stream certificate verified)"
+      else
+        s!"certification: replay-only (counted-cells {routeName} stream replay verified)"
+    return { outputs, stdout := #[certLine, requiresLine art.backend.program] }
   let isFastUncert := o.command == "compile" && o.effectiveCertLevel == .replayOnly &&
     o.opt && !o.stdin && o.cert.isNone && o.emitCert.isNone && (o.exe.isNone || !o.embedCert)
   if isFastUncert then
@@ -1018,7 +1095,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
           assertions (@[no_rc], @[no_alloc], @[in_place], @[unboxed]); omit --no-embed-cert \
           or pass --emit-cert / --grounded to check assertions" }
     let p ← phase .declined (lift fun _ => withRetry cfg fun cfg =>
-      Recheck.NatCells.produceObject cfg inp)
+      Recheck.NatCells.produceObject cfg inp o.packedExports)
     let mut outputs : Array Output := #[]
     if let some f := o.out then outputs := outputs.push { path := f, bytes := p.backend.object }
     if let some f := o.exe then
