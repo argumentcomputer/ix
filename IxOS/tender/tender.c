@@ -1572,6 +1572,17 @@ static uint64_t ixcc_class_bytes(uint64_t c) {
     return 8ULL * (4096ULL << (c - 57ULL));
 }
 
+/* Smallest `IxCC` size class (`1..57`) fitting `total_bytes` inside one 64 KiB slab. */
+static uint64_t ixcc_class_for_bytes(uint64_t total_bytes) {
+    if (total_bytes == 0ULL) return 1ULL;
+    uint64_t words = (total_bytes + 7ULL) >> 3;
+    if (words <= 32ULL) return words;
+    for (uint64_t c = 33ULL; c <= 57ULL; c++) {
+        if (ixcc_class_bytes(c) >= total_bytes) return c;
+    }
+    return 0ULL;
+}
+
 /*
  * Walk the intrusive multi-slab chain headed at `[r15 - 8]` (`region + 56`),
  * populated by compiler-inserted `ixos_slab_alloc` refills (`IxCC.X86.FuelSafepoint`).
@@ -1658,13 +1669,22 @@ static bool ixos_evacuate_ixcc_roots(uint8_t *dst_slab,
         } \
         if (_in_keep) { (OUT_W) = _w; break; } \
         bool _in_src = false; \
+        bool _in_rodata = false; \
         uint64_t _sb = 0; \
+        uint64_t _src_hi = 0; \
         for (size_t _si = 0; _si < n_copy; _si++) { \
             if (_w >= copy_bases[_si] + 640ULL && _w + 8ULL <= copy_bases[_si] + SLAB_BYTES) { \
-                _in_src = true; _sb = copy_bases[_si]; break; \
+                _in_src = true; _sb = copy_bases[_si]; _src_hi = _sb + SLAB_BYTES; break; \
             } \
         } \
-        if (!_in_src || ((_w - _sb) & 7ULL) != 0ULL) { ok = false; break; } \
+        if (!_in_src && G.code_window && G.code_bump > 4096ULL) { \
+            uint64_t _cw_lo = (uint64_t)(uintptr_t)G.code_window + 4096ULL; \
+            uint64_t _cw_hi = (uint64_t)(uintptr_t)G.code_window + (uint64_t)G.code_bump; \
+            if (_w >= _cw_lo && _w + 8ULL <= _cw_hi && ((_w & 7ULL) == 0ULL)) { \
+                _in_src = true; _in_rodata = true; _sb = _cw_lo; _src_hi = _cw_hi; \
+            } \
+        } \
+        if (!_in_src || (!_in_rodata && ((_w - _sb) & 7ULL) != 0ULL)) { ok = false; break; } \
         uint64_t _h = ((_w >> 3) * 11400714819323198485ULL) & (RELOC_CAP - 1ULL); \
         uint64_t _mapped = 0ULL; \
         for (size_t _pr = 0; _pr < RELOC_CAP; _pr++) { \
@@ -1684,24 +1704,51 @@ static bool ixos_evacuate_ixcc_roots(uint8_t *dst_slab,
                 uint64_t _tag  = (_hdr >> 16) & 0xFFFFULL; \
                 uint64_t _cls_bytes = ixcc_class_bytes(_cls); \
                 uint64_t _min_bytes = 0; \
+                uint64_t _copy_bytes = 0; \
+                uint64_t _out_cls = _cls; \
+                uint64_t _out_cap = 0; \
                 if (_scan == 0xFFULL) { \
-                    if (_tag != 0x7F01ULL || _w + 24ULL > _sb + SLAB_BYTES) { ok = false; break; } \
+                    if (_tag != 0x7F01ULL || _w + 24ULL > _src_hi) { ok = false; break; } \
                     uint64_t _cap = *(const uint64_t *)(uintptr_t)(_w + 16ULL); \
-                    if (_cap > 8192ULL || _w + 24ULL + 8ULL * _cap > _sb + SLAB_BYTES) { ok = false; break; } \
+                    if (_cap > 8192ULL || _w + 24ULL + 8ULL * _cap > _src_hi) { ok = false; break; } \
                     _min_bytes = 24ULL + 8ULL * _cap; \
                 } else if (_tag > 0x7EFFULL) { \
-                    if (_scan != 0ULL || _cls_bytes == 0ULL) { ok = false; break; } \
-                    _min_bytes = _cls_bytes; \
+                    if (_scan != 0ULL) { ok = false; break; } \
+                    if (_in_rodata && _cls == 0ULL && _tag == 0x7F02ULL) { \
+                        if (_w + 24ULL > _src_hi) { ok = false; break; } \
+                        uint64_t _sz = *(const uint64_t *)(uintptr_t)(_w + 8ULL); \
+                        if (_sz > 32744ULL || _w + 24ULL + _sz > _src_hi) { ok = false; break; } \
+                        _out_cls = ixcc_class_for_bytes(24ULL + _sz); \
+                        if (_out_cls == 0ULL) { ok = false; break; } \
+                        _cls_bytes = ixcc_class_bytes(_out_cls); \
+                        _min_bytes = _cls_bytes; \
+                        _copy_bytes = 24ULL + _sz; \
+                        _out_cap = _cls_bytes - 24ULL; \
+                    } else { \
+                        if (_cls_bytes == 0ULL) { ok = false; break; } \
+                        _min_bytes = _cls_bytes; \
+                    } \
                 } else { \
-                    if (_w + 8ULL * (1ULL + _scan) > _sb + SLAB_BYTES) { ok = false; break; } \
+                    if (_w + 8ULL * (1ULL + _scan) > _src_hi) { ok = false; break; } \
                     _min_bytes = 8ULL * (1ULL + _scan); \
+                    if (_in_rodata && _cls == 0ULL) { \
+                        _out_cls = ixcc_class_for_bytes(_min_bytes); \
+                        _cls_bytes = ixcc_class_bytes(_out_cls); \
+                    } \
                 } \
                 uint64_t _cbytes = (_cls_bytes >= _min_bytes) ? _cls_bytes : _min_bytes; \
-                if (_cbytes == 0ULL || _cbytes > SLAB_BYTES || _w + _cbytes > _sb + SLAB_BYTES) { ok = false; break; } \
+                if (_copy_bytes == 0ULL) _copy_bytes = _cbytes; \
+                if (_cbytes == 0ULL || _cbytes > SLAB_BYTES || _w + _copy_bytes > _src_hi) { ok = false; break; } \
                 if (dst_bump + _cbytes > dst_base + SLAB_BYTES || wp >= WORK_CAP) { ok = false; break; } \
                 _mapped = dst_bump; \
                 dst_bump += _cbytes; \
-                memcpy((void *)(uintptr_t)_mapped, (const void *)(uintptr_t)_w, (size_t)_cbytes); \
+                if (_copy_bytes < _cbytes) memset((void *)(uintptr_t)_mapped, 0, (size_t)_cbytes); \
+                memcpy((void *)(uintptr_t)_mapped, (const void *)(uintptr_t)_w, (size_t)_copy_bytes); \
+                if (_out_cls != _cls) { \
+                    uint64_t _nh = (_hdr & ~0xFF00ULL) | ((_out_cls & 0xFFULL) << 8); \
+                    *(uint64_t *)(uintptr_t)_mapped = _nh; \
+                    if (_out_cap != 0ULL) *(uint64_t *)(uintptr_t)(_mapped + 16ULL) = _out_cap; \
+                } \
                 *(uint32_t *)(uintptr_t)(_mapped + 4ULL) = do_seal ? 0x80000000U : 0U; \
                 reloc[_idx].src = _w; \
                 reloc[_idx].dst = _mapped; \
@@ -2297,20 +2344,23 @@ static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
     /* Copy spawn metadata & capability call slots onto coroutine stack. */
     char arg_storage[2048];
     arg_storage[0] = '\0';
-    uint64_t chan0 = 0, chan1 = 0, account = 0;
+    uint64_t chan0 = 0, chan1 = 0, account = 0, done_cid = 0;
     pthread_mutex_lock(&G.sip_lock);
     if (sip_id < MAX_SIPS) {
         if (G.sips[sip_id].arg_blob) {
             snprintf(arg_storage, sizeof(arg_storage), "%s", G.sips[sip_id].arg_blob);
         }
-        chan0   = G.sips[sip_id].step_a0;
-        chan1   = G.sips[sip_id].step_a1;
-        account = G.sips[sip_id].step_a2;
+        chan0    = G.sips[sip_id].step_a0;
+        chan1    = G.sips[sip_id].step_a1;
+        account  = G.sips[sip_id].step_a2;
+        done_cid = G.sips[sip_id].step_a3;
     }
     pthread_mutex_unlock(&G.sip_lock);
 
     uint64_t chan0_type[4] = {0, 0, 0, 0};
     uint64_t chan1_type[4] = {0, 0, 0, 0};
+    uint64_t done_type[4]  = {0, 0, 0, 0};
+    bool     has_done      = false;
     ActorCallSlot slots[16];
     size_t n_slots = 0;
     memset(slots, 0, sizeof(slots));
@@ -2324,6 +2374,8 @@ static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
             (void)step_parse_hex64(line, chan0_type);
         } else if (line_idx == 1) {
             (void)step_parse_hex64(line, chan1_type);
+        } else if (strncmp(line, "done=", 5) == 0) {
+            if (step_parse_hex64(line + 5, done_type)) has_done = true;
         } else if (strncmp(line, "slot=", 5) == 0 && n_slots < 16) {
             const char *s = line + 5;
             if (strlen(s) >= 64 + 1 + 64 + 1 + 64 && s[64] == ':' && s[129] == ':') {
@@ -2678,6 +2730,9 @@ static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
     for (size_t i = 0; i < 32; i++) {
         if (held_arenas[i].used) (void)do_drop(held_arenas[i].aid);
         if (held_owned[i].used)  (void)do_free((void *)(uintptr_t)held_owned[i].base);
+    }
+    if (has_done) {
+        (void)do_send(done_cid, IXOS_MSG_INLINE_WORD, exit_code, 0, done_type);
     }
     return exit_code;
 }

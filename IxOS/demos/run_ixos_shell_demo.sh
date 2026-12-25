@@ -1,0 +1,299 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Capability-Native IxOS Shell + 100% Pure Ix Linux FS Demo (`run_ixos_shell_demo.sh`)
+#
+# Usage:
+#   bash IxOS/demos/run_ixos_shell_demo.sh                # automated E2E walkthrough + assertions
+#   bash IxOS/demos/run_ixos_shell_demo.sh --interactive  # live `ixos [/:rw]>` TTY prompt!
+#
+# Demonstrates:
+#   1. 100% pure Ix FS SIPs (`IxFsApps.lean` -> `ix` -> `ixcc --ixos` -> `store/ixfs.ixsip`,
+#      ZERO C!) speaking native `IxCC` `FsReq`/`FsResp` (pinned by real α-invariant 256-bit
+#      Ixon v5 hashes) directly to the Linux host-mount FS SIP (`linux_fs_sip.c`).
+#   2. Capability-native non-bash Shell (`ixos_shell_sip.c`):
+#      - Live capability inspection (`caps`, `where`, `lock`)
+#      - Clean FS verbs (`mkdir`, `write`, `ls`, `enter`, `up`, `root`, `read`, `mv`, `rm`, `info`)
+#      - Hardware zero-copy `PF_R` page-cache sharing (`read` -> `analyze <file>` handing the
+#        exact `PF_R` page-cache slab zero-copy to 100% pure Ix `IxFsMod.analyzeResp`!)
+#      - Dynamic Store loading (`ixos_load_code`) for both `ixfs.ixsip` and `ix_fib.ixsip`
+#      - Principle-of-least-privilege capability launching:
+#          * `run ix-read`        -> auto-mints attenuated RO `DirCap(/docs, ro)`
+#          * `run ix-write`       -> default RO `DirCap` blocks write with `EACCES (13)`!
+#          * `run ix-write --rw`  -> explicit RW `DirCap` writes & verifies real Linux `ix_note.txt`!
+#          * `run ix-read --mock` -> dynamically swaps FS to an unprivileged in-memory MockFS SIP!
+#          * `run ix-fib 20`      -> compute-only SIP with ZERO FS capability!
+#          * `lock`               -> attenuates the Shell session itself to read-only!
+#   3. Strict real-disk verification + 0-leak `memstat` (`free=64 private=0 frozen=0`).
+
+INTERACTIVE=0
+if [[ "${1:-}" == "--interactive" ]]; then
+    INTERACTIVE=1
+fi
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+REPO_ROOT="$(cd "$ROOT/.." && pwd)"
+BIN="$ROOT/.lake/build/bin"
+IX="$REPO_ROOT/.lake/build/bin/ix"
+IXCC="$REPO_ROOT/IxCC/.lake/build/bin/ixcc"
+PACK="$BIN/ixos-compile"
+DAEMON="$BIN/ixosd"
+CTL="$BIN/ixosctl"
+
+if [[ ! -x "$IX" || ! -x "$IXCC" ]]; then
+    echo "error: build ix and ixcc first (lake build ix && lake -d IxCC build ixcc)" >&2
+    exit 1
+fi
+
+TMP="$(mktemp -d /tmp/ixos-cap-shell.XXXXXX)"
+SOCK="$TMP/ixosd.sock"
+MNT="$TMP/host_mount"
+STORE="$TMP/store"
+DAEMON_LOG="$TMP/daemon.log"
+DAEMON_PID=""
+
+cleanup() {
+    if [[ -n "$DAEMON_PID" ]] && kill -0 "$DAEMON_PID" 2>/dev/null; then
+        "$CTL" --socket "$SOCK" shutdown >/dev/null 2>&1 || kill "$DAEMON_PID" 2>/dev/null || true
+        wait "$DAEMON_PID" 2>/dev/null || true
+    fi
+    rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+mkdir -p "$MNT" "$STORE"
+
+CFLAGS="-O2 -ffreestanding -fno-builtin -fno-stack-protector -mno-red-zone \
+  -fno-asynchronous-unwind-tables -fno-optimize-sibling-calls -fno-jump-tables -fPIE \
+  -Wall -Wextra -I$ROOT/tender"
+
+# Real α-invariant 256-bit Ixon v5 type hashes for `IxFsMod.FsReq` & `IxFsMod.FsResp`
+FS_REQ_T="0f22d48242134e756cd13da950e3dd121464c03bff1d9573bf884d990321a644"
+FS_RESP_T="cf4df866a540dd59515d77fa53174b505d133c0dd60d5a052e2e609b9e5bcd45"
+NAT_T="000000000000f503000000000000000000000000000000000000000000000003"
+CAT_REQ_T="000000000000c001000000000000000000000000000000000000000000000001"
+CAT_RESP_T="000000000000c002000000000000000000000000000000000000000000000002"
+
+FS_SRV_ADDR="000000000000f500000000000000000000000000000000000000000000000001"
+MOCK_FS_ADDR="000000000000f500000000000000000000000000000000000000000000000003"
+SHELL_ADDR="4444444444444444444444444444444444444444444444444444444444440001"
+CATALOG_ADDR="4444444444444444444444444444444444444444444444444444444444440002"
+FIB_ADDR="3333333333333333333333333333333333333333333333333333333333330001"
+PRIMES_ADDR="3333333333333333333333333333333333333333333333333333333333330002"
+COUNT_ADDR="3333333333333333333333333333333333333333333333333333333333330003"
+SLEEP_ADDR="3333333333333333333333333333333333333333333333333333333333330004"
+
+IX_ANALYZE_ADDR="000000000000a501000000000000000000000000000000000000000000000001"
+IX_READER_ADDR="000000000000a501000000000000000000000000000000000000000000000002"
+IX_WRITER_ADDR="000000000000a501000000000000000000000000000000000000000000000003"
+IX_PIPE_ADDR="000000000000a501000000000000000000000000000000000000000000000004"
+IX_FIB_ADDR="5555555555555555555555555555555555555555555555555555555555550001"
+
+echo "=== 1. Compile 100% pure Ix FS SIPs (IxFsApps.lean) + ix_fib.ixsip into Store ==="
+"$IX" compile --no-build --consts IxFsMod.analyzeResp,IxFsMod.ixReaderStep,IxFsMod.ixWriterStep,IxFsMod.ixPipelineStep \
+    --equations --out "$TMP/ixfs.ixe" "$ROOT/demos/IxFsApps.lean" >/dev/null
+"$IXCC" compile --ixos --replay-only "$TMP/ixfs.ixe" \
+    --root IxFsMod.analyzeResp \
+    --root IxFsMod.ixReaderStep \
+    --root IxFsMod.ixWriterStep \
+    --root IxFsMod.ixPipelineStep \
+    -o "$TMP/ixfs.o" --stats
+"$PACK" pack "$TMP/ixfs.o" -o "$STORE/ixfs.ixsip" --init cx_init \
+    --entry "cx_IxFsMod_analyzeResp.placed=$IX_ANALYZE_ADDR:pure" \
+    --param "frozen:$FS_RESP_T" --param "chan-send:$NAT_T" --ret "$NAT_T" \
+    --entry "cx_IxFsMod_ixReaderStep.placed=$IX_READER_ADDR:actor" \
+    --param "chan-send:$FS_REQ_T" --param "chan-recv:$FS_RESP_T" --param "chan-send:$NAT_T" \
+    --entry "cx_IxFsMod_ixWriterStep.placed=$IX_WRITER_ADDR:actor" \
+    --param "chan-send:$FS_REQ_T" --param "chan-recv:$FS_RESP_T" --param "chan-send:$NAT_T" \
+    --entry "cx_IxFsMod_ixPipelineStep.placed=$IX_PIPE_ADDR:actor" >/dev/null
+
+"$IX" compile --no-build --consts LeanStepApps.fibStep --equations \
+    --out "$TMP/ix_fib.ixe" "$ROOT/demos/LeanStepApps.lean" >/dev/null
+"$IXCC" compile --ixos "$TMP/ix_fib.ixe" --root LeanStepApps.fibStep -o "$TMP/ix_fib.o" >/dev/null
+"$PACK" pack "$TMP/ix_fib.o" -o "$STORE/ix_fib.ixsip" \
+    --entry "cx_LeanStepApps_fibStep=$IX_FIB_ADDR:step" --init cx_init >/dev/null
+
+echo "=== 2. Compile Linux FS SIP, MockFS SIP, Compute Apps & Capability Shell SIP ==="
+cc -c $CFLAGS "$ROOT/demos/linux_fs_sip.c"       -o "$TMP/linux_fs.o"
+cc -c $CFLAGS "$ROOT/demos/linux_fs_demo_sips.c" -o "$TMP/mock_fs.o"
+cc -c $CFLAGS "$ROOT/demos/apps_sip.c"           -o "$TMP/apps.o"
+cc -c $CFLAGS "$ROOT/demos/ixos_shell_sip.c"     -o "$TMP/shell.o"
+
+"$PACK" pack "$TMP/linux_fs.o" -o "$TMP/linux_fs.ixsip" \
+    --entry "linux_fs_main=$FS_SRV_ADDR:monadic" >/dev/null
+
+"$PACK" pack "$TMP/mock_fs.o" -o "$TMP/mock_fs.ixsip" \
+    --entry "mock_fs_main=$MOCK_FS_ADDR:monadic" \
+    --param "chan-recv:$FS_REQ_T" --param "chan-send:$FS_RESP_T" >/dev/null
+
+"$PACK" pack "$TMP/apps.o" -o "$TMP/apps.ixsip" \
+    --entry "fib=$FIB_ADDR:monadic" \
+    --entry "primes=$PRIMES_ADDR:monadic" \
+    --entry "countdown=$COUNT_ADDR:monadic" \
+    --entry "sleeper=$SLEEP_ADDR:monadic" >/dev/null
+
+"$PACK" pack "$TMP/shell.o" -o "$TMP/shell.ixsip" \
+    --entry "ixos_shell_main=$SHELL_ADDR:monadic" \
+    --entry "catalog_main=$CATALOG_ADDR:monadic" \
+    --param "chan-recv:$CAT_REQ_T" --param "chan-send:$CAT_RESP_T" >/dev/null
+
+bootstrap_runtime() {
+    for _ in $(seq 1 50); do [[ -S "$SOCK" ]] && break; sleep 0.05; done
+    "$CTL" --socket "$SOCK" account 1000 48 100 >/dev/null
+    "$CTL" --socket "$SOCK" load "$TMP/linux_fs.ixsip" >/dev/null
+    "$CTL" --socket "$SOCK" load "$TMP/mock_fs.ixsip"  >/dev/null
+    "$CTL" --socket "$SOCK" load "$TMP/apps.ixsip"     >/dev/null
+    "$CTL" --socket "$SOCK" load "$TMP/shell.ixsip"    >/dev/null
+    # Notice: `ixfs.ixsip` and `ix_fib.ixsip` are NOT pre-loaded — the Shell fetches them
+    # dynamically from the Store SIP over zero-copy IPC and admits via `ixos_load_code`!
+    "$CTL" --socket "$SOCK" spawn-fs-bidir 0 \
+        "$SHELL_ADDR" "$FS_SRV_ADDR" "$FS_REQ_T" "$FS_RESP_T" 8 >/dev/null
+}
+
+if [[ "$INTERACTIVE" -eq 1 ]]; then
+    echo "=== Starting Interactive IxOS Capability Shell (mount=$MNT) ==="
+    bootstrap_runtime &
+    "$DAEMON" --cores 4 --slabs 64 --mount "$MNT" --store-dir "$STORE" \
+        --socket "$SOCK" --dev-allow-unsigned &
+    DAEMON_PID=$!
+    sleep 0.5
+    while "$CTL" --socket "$SOCK" ps 2>/dev/null | grep -q "sip=0 .*running\|sip=0 .*runnable\|sip=0 .*blocked"; do
+        sleep 0.2
+    done
+    "$CTL" --socket "$SOCK" memstat
+    "$CTL" --socket "$SOCK" shutdown
+    wait "$DAEMON_PID"
+    DAEMON_PID=""
+    exit 0
+fi
+
+echo "=== 3. Running Automated Capability-Native Shell + 100% Pure Ix FS Walkthrough ==="
+mkfifo "$TMP/in.fifo"
+"$DAEMON" --cores 4 --slabs 64 --mount "$MNT" --store-dir "$STORE" \
+    --socket "$SOCK" --dev-allow-unsigned < "$TMP/in.fifo" > >(tee "$DAEMON_LOG") 2>&1 &
+DAEMON_PID=$!
+exec 3>"$TMP/in.fifo"
+
+bootstrap_runtime
+sleep 0.2
+
+send_cmd() {
+    echo "$1"
+    printf '%s\n' "$1" >&3
+    sleep 0.25
+}
+
+send_cmd "caps"
+send_cmd "apps"
+send_cmd "mkdir docs"
+send_cmd "enter docs"
+send_cmd "where"
+send_cmd "write hello.txt Hello from IxOS Capability Shell!"
+send_cmd "write tmp.txt scratch"
+send_cmd "mv tmp.txt kept.txt"
+send_cmd "rm kept.txt"
+send_cmd "ls"
+send_cmd "info hello.txt"
+send_cmd "read hello.txt"
+# Repeat read to observe exact same PF_R page-cache slab pointer!
+send_cmd "read hello.txt"
+# Zero-copy PF_R handoff from FS page cache -> 100% pure Ix `analyzeResp`!
+send_cmd "analyze hello.txt"
+# 100% pure Ix reader actor with automatic default RO DirCap(/docs, ro)!
+send_cmd "run ix-read"
+# Least-privilege test: `run ix-write` without `--rw` gets RO DirCap -> EACCES (13)!
+send_cmd "run ix-write"
+# Explicit write grant: `run ix-write --rw` creates & verifies real host `docs/ix_note.txt`!
+send_cmd "run ix-write --rw"
+send_cmd "ls"
+send_cmd "read ix_note.txt"
+# Per-process FS virtualization: exact same 100% pure Ix `ix-read` wired to MockFS!
+send_cmd "run ix-read --mock"
+# Compute-only 100% Ix SIP (dynamically loaded from Store, ZERO FS capability)!
+send_cmd "find math"
+send_cmd "run ix-fib 20"
+send_cmd "alias r ix-read"
+send_cmd "run r"
+# Attenuate the Shell session itself to read-only (`lock`) and confirm writes & --rw are denied!
+send_cmd "lock"
+send_cmd "write nope.txt blocked"
+send_cmd "run ix-write --rw"
+send_cmd "up"
+send_cmd "where"
+send_cmd "wait"
+send_cmd "quit"
+exec 3>&-
+sleep 0.3
+
+echo ""
+echo "=== 4. Zero-C Pure Ix Pipeline (ixPipelineStep <-> linux_fs_sip -> PF_R analyzeResp) ==="
+"$CTL" --socket "$SOCK" spawn-fs-bidir 0 \
+    "$IX_PIPE_ADDR" "$FS_SRV_ADDR" "$FS_REQ_T" "$FS_RESP_T" 4 \
+    "slot=$IX_ANALYZE_ADDR:$FS_RESP_T:$NAT_T" >/dev/null
+for _ in $(seq 1 50); do
+    if grep -Fq "actor-log tag=402 v0=5 v1=1" "$DAEMON_LOG" && \
+       "$CTL" --socket "$SOCK" memstat | grep -q "free=64 private=0"; then
+        break
+    fi
+    sleep 0.05
+done
+
+echo ""
+echo "=== 5. Final PS, MEMSTAT & Real Linux Host Disk Verification ==="
+"$CTL" --socket "$SOCK" ps
+MEM="$("$CTL" --socket "$SOCK" memstat)"
+echo "$MEM"
+if [[ "$MEM" != *"totalSlabs=64 free=64 private=0 frozen=0 inTransit=0 arenas=0"* ]]; then
+    echo "FAIL: expected all 64 slabs reclaimed with 0 leaks! Got: $MEM"
+    exit 1
+fi
+
+"$CTL" --socket "$SOCK" shutdown
+wait "$DAEMON_PID"
+DAEMON_PID=""
+
+# Verify real Linux host files persisted cleanly on `--mount`!
+[[ "$(cat "$MNT/docs/hello.txt")"   == "Hello from IxOS Capability Shell!" ]]
+[[ "$(cat "$MNT/docs/ix_note.txt")" == "Written by 100% pure Ix SIP!" ]]
+[[ "$(cat "$MNT/ix_pipe.txt")"      == "IxOS zero-copy PF_R page cache!" ]]
+[[ ! -e "$MNT/docs/kept.txt" ]]
+[[ ! -e "$MNT/docs/nope.txt" ]]
+
+# Verify exact page-cache hit (two identical PF_R slab pointers across `read` + `analyze`)!
+SLAB_PTRS=$(grep -o 'PF_R slab=0x[0-9a-f]\{16\}' "$DAEMON_LOG" | head -n 3 | sort -u | wc -l)
+if [[ "$SLAB_PTRS" -ne 1 ]]; then
+    echo "FAIL: expected read, repeat read, and pure-Ix analyze to share the EXACT same PF_R slab!"
+    grep 'PF_R slab=' "$DAEMON_LOG" || true
+    exit 1
+fi
+
+for expected in \
+    "proto=IxCC.FsReq/FsResp" \
+    "[store] fetching 'ixfs.ixsip'" \
+    "file       33B  hello.txt" \
+    "file       28B  ix_note.txt" \
+    "bytes=33 words=5 lines=0 sum=2982" \
+    "granted DirCap(/docs, ro)" \
+    "actor-log tag=201 v0=33 v1=2982" \
+    "actor-log tag=202 v0=5 v1=0" \
+    "actor-log tag=313 v0=13 v1=0" \
+    "'ix-write' exited code=13 (EACCES)" \
+    "granted DirCap(/docs, rw)" \
+    "actor-log tag=301 v0=28 v1=2216" \
+    "'ix-write' exited code=0" \
+    "granted MockFS(virtual-ram, ro)" \
+    "actor-log tag=201 v0=21 v1=2017" \
+    "fetching 'ix_fib.ixsip'" \
+    "lean-fib = 6765" \
+    "write denied: shell session is locked read-only" \
+    "denied: shell session is locked read-only (cannot grant --rw)" \
+    "actor-log tag=401 v0=32 v1=2702" \
+    "actor-log tag=402 v0=5 v1=1"; do
+    if ! grep -Fq "$expected" "$DAEMON_LOG"; then
+        echo "FAIL: missing expected output: $expected"
+        exit 1
+    fi
+done
+
+echo ""
+echo "=== CAPABILITY-NATIVE IXOS SHELL + 100% PURE IX FS DEMO PASSED ==="
