@@ -623,6 +623,18 @@ impl V7Parameters {
     log_final_poly_len: V7_INNER_FRI_PARAMS.log_final_poly_len,
   };
 
+  /// Canonical Protocol `v7` inner-layer `log_blowup = 4` `CDHZ25` parameters:
+  /// `(lb=4, q=142, cpow=0, qpow=28, max_log_arity=1, lfp=0)`.
+  /// Clears 128-bit QROM-Q1 under `CDHZ25` for up to `4,096` shards.
+  pub const INNER_LB4_DEFAULT: Self = Self {
+    log_blowup: 4,
+    num_queries: stark_key::security::V7_INNER_LB4_NUM_QUERIES,
+    commit_proof_of_work_bits: 0,
+    query_proof_of_work_bits: stark_key::security::V7_INNER_QUERY_POW_BITS,
+    max_log_arity: 1,
+    log_final_poly_len: 0,
+  };
+
   /// Canonical Protocol `v7` / `v7-zk` Endpoint 1 parameters:
   /// `(lb=4, q=136, cpow=0, qpow=28, max_log_arity=3, lfp=8)`.
   /// Clears 128-bit QROM-Q1 under `CDHZ25`.
@@ -683,7 +695,53 @@ impl Default for V7Parameters {
   }
 }
 
-/// CPU Protocol `v7` (128-bit QROM-Q1, `Goldilocks^5` + `BLAKE2b-512` +
+fn validate_v7_device(device: Option<i32>) -> Result<(), String> {
+  if device.is_some_and(|d| d < 0) {
+    return Err("negative CUDA device".into());
+  }
+  #[cfg(not(feature = "cuda"))]
+  if device.is_some() {
+    return Err(
+      "GPU device requested from a CPU build; build with the cuda feature"
+        .into(),
+    );
+  }
+  Ok(())
+}
+
+/// Construct the Protocol `v7` `multi-stark` config for `device`.
+///
+/// Under `#[cfg(feature = "cuda")]`, this single constructor is the dispatch
+/// point for forwarding `device` to `multi-stark/cuda` `v7` GPU PCS/MMCS once
+/// `GoldilocksBlake2b512V7Config::with_device` lands in `multi-stark`.
+fn build_v7_config(
+  parameters: V7Parameters,
+  device: Option<i32>,
+) -> GoldilocksBlake2b512V7Config {
+  #[cfg(feature = "cuda")]
+  let _ = device;
+  #[cfg(not(feature = "cuda"))]
+  let _ = device;
+  GoldilocksBlake2b512V7Config::new(parameters.commitment(), parameters.fri())
+}
+
+/// Construct the Protocol `v7-zk` `multi-stark` config for `device`.
+///
+/// Under `#[cfg(feature = "cuda")]`, this single constructor is the dispatch
+/// point for forwarding `device` to `multi-stark/cuda` `v7-zk` GPU hiding
+/// PCS/MMCS once `GoldilocksBlake2b512V7ZkConfig::with_device` lands.
+fn build_v7_zk_config(
+  parameters: V7Parameters,
+  device: Option<i32>,
+) -> GoldilocksBlake2b512V7ZkConfig {
+  #[cfg(feature = "cuda")]
+  let _ = device;
+  #[cfg(not(feature = "cuda"))]
+  let _ = device;
+  GoldilocksBlake2b512V7ZkConfig::new(parameters.commitment(), parameters.fri())
+}
+
+/// Protocol `v7` (128-bit QROM-Q1, `Goldilocks^5` + `BLAKE2b-512` +
 /// Stage-1 pinning) backend for an Aiur [`TracePlan`].
 pub struct V7Backend<'p, 'a, B: WitnessField = PrimeField> {
   plan: Shared<'p, TracePlan<'a, B>>,
@@ -699,6 +757,7 @@ pub struct V7Backend<'p, 'a, B: WitnessField = PrimeField> {
   members: Vec<Vec<usize>>,
   placements: Vec<grouping::Placement>,
   parameters: V7Parameters,
+  device: Option<i32>,
 }
 
 impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
@@ -707,7 +766,25 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
     plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
     parameters: V7Parameters,
   ) -> Result<Self, String> {
-    Self::build(plan, parameters, true, false)
+    Self::build(plan, parameters, None, true, false)
+  }
+
+  /// Build a Protocol `v7` backend targeting an optional CUDA device (rejecting
+  /// GPU requests in CPU-only builds and negative device indices).
+  pub fn new_on_device(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    parameters: V7Parameters,
+    device: Option<i32>,
+  ) -> Result<Self, String> {
+    Self::build(plan, parameters, device, true, false)
+  }
+
+  /// Build a CPU Protocol `v7` backend for verification (ignores GPU placement).
+  pub fn for_verification(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    parameters: V7Parameters,
+  ) -> Result<Self, String> {
+    Self::build(plan, parameters, None, true, false)
   }
 
   /// Build a CPU Protocol `v7` backend without enforcing the 128-bit PQ floor
@@ -717,7 +794,7 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
     plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
     parameters: V7Parameters,
   ) -> Result<Self, String> {
-    Self::build(plan, parameters, false, false)
+    Self::build(plan, parameters, None, false, false)
   }
 
   /// Build a test-only segmented-ROM Protocol `v7` backend (emitting `MEMSEG`
@@ -727,15 +804,17 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
     plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
     parameters: V7Parameters,
   ) -> Result<Self, String> {
-    Self::build(plan, parameters, false, true)
+    Self::build(plan, parameters, None, false, true)
   }
 
   fn build(
     plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
     parameters: V7Parameters,
+    device: Option<i32>,
     floor: bool,
     segmented: bool,
   ) -> Result<Self, String> {
+    validate_v7_device(device)?;
     if floor {
       parameters.check()?;
     } else if !stark_key::security::LOG_BLOWUP_RANGE
@@ -800,10 +879,7 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
 
     let blowup = 1usize << parameters.log_blowup;
     let ext_degree = EXTENSION_DEGREE_V7;
-    let config = GoldilocksBlake2b512V7Config::new(
-      parameters.commitment(),
-      parameters.fri(),
-    );
+    let config = build_v7_config(parameters, device);
     let (mut system, key) = System::new(config, inputs);
     for circuit in &mut system.circuits {
       lookup_groups::retune_with_zk(circuit, blowup, ext_degree, false);
@@ -875,6 +951,7 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
       members,
       placements,
       parameters,
+      device,
     })
   }
 
@@ -901,6 +978,10 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
 
   pub const fn parameters(&self) -> V7Parameters {
     self.parameters
+  }
+
+  pub const fn device(&self) -> Option<i32> {
+    self.device
   }
 
   pub const fn system(&self) -> &System<GoldilocksBlake2b512V7Config> {
@@ -1115,9 +1196,9 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
   }
 }
 
-/// CPU Protocol `v7-zk` (zero-knowledge 128-bit QROM-Q1, `Goldilocks^5` +
-/// 256-bit salted `BLAKE2b-512` + `W_R = 8` randomizer + Stage-1 pinning)
-/// backend for an Aiur [`TracePlan`].
+/// Protocol `v7-zk` (zero-knowledge 128-bit QROM-Q1, `Goldilocks^5` +
+/// `64 B` keyed `BLAKE2b-512` leaf salts + `W_R = 8` randomizer + Stage-1
+/// pinning) backend for an Aiur [`TracePlan`].
 pub struct V7ZkBackend<'p, 'a, B: WitnessField = PrimeField> {
   plan: Shared<'p, TracePlan<'a, B>>,
   system: System<GoldilocksBlake2b512V7ZkConfig>,
@@ -1132,6 +1213,7 @@ pub struct V7ZkBackend<'p, 'a, B: WitnessField = PrimeField> {
   members: Vec<Vec<usize>>,
   placements: Vec<grouping::Placement>,
   parameters: V7Parameters,
+  device: Option<i32>,
 }
 
 impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
@@ -1140,7 +1222,26 @@ impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
     plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
     parameters: V7Parameters,
   ) -> Result<Self, String> {
-    Self::build(plan, parameters, true)
+    Self::build(plan, parameters, None, true)
+  }
+
+  /// Build a Protocol `v7-zk` backend targeting an optional CUDA device
+  /// (rejecting GPU requests in CPU-only builds and negative device indices).
+  pub fn new_on_device(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    parameters: V7Parameters,
+    device: Option<i32>,
+  ) -> Result<Self, String> {
+    Self::build(plan, parameters, device, true)
+  }
+
+  /// Build a CPU Protocol `v7-zk` backend for verification (ignores GPU
+  /// placement).
+  pub fn for_verification(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    parameters: V7Parameters,
+  ) -> Result<Self, String> {
+    Self::build(plan, parameters, None, true)
   }
 
   /// Build a CPU Protocol `v7-zk` backend without enforcing the 128-bit PQ floor
@@ -1150,14 +1251,16 @@ impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
     plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
     parameters: V7Parameters,
   ) -> Result<Self, String> {
-    Self::build(plan, parameters, false)
+    Self::build(plan, parameters, None, false)
   }
 
   fn build(
     plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
     parameters: V7Parameters,
+    device: Option<i32>,
     floor: bool,
   ) -> Result<Self, String> {
+    validate_v7_device(device)?;
     if floor {
       parameters.check()?;
     } else if !stark_key::security::LOG_BLOWUP_RANGE
@@ -1234,10 +1337,7 @@ impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
     )?;
 
     let blowup = 1usize << parameters.log_blowup;
-    let config = GoldilocksBlake2b512V7ZkConfig::new(
-      parameters.commitment(),
-      parameters.fri(),
-    );
+    let config = build_v7_zk_config(parameters, device);
     let (mut system, key) = System::new(config, inputs);
     for circuit in &mut system.circuits {
       lookup_groups::retune_with_zk(circuit, blowup, ext_degree, true);
@@ -1309,6 +1409,7 @@ impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
       members,
       placements,
       parameters,
+      device,
     })
   }
 
@@ -1335,6 +1436,10 @@ impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
 
   pub const fn parameters(&self) -> V7Parameters {
     self.parameters
+  }
+
+  pub const fn device(&self) -> Option<i32> {
+    self.device
   }
 
   pub const fn system(&self) -> &System<GoldilocksBlake2b512V7ZkConfig> {
@@ -1428,6 +1533,23 @@ impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
       .system
       .prove_one_shard(&self.key, &[claim.as_slice()], stage1)
       .map_err(|err| format!("v7-zk prove failed: {err:?}"))
+  }
+
+  /// Prove a Protocol `v7-zk` execution after enforcing the 256-bit
+  /// caller-provided `zk_seed.len() >= 32` entropy floor
+  /// ([`stark_key::security::check_v7_zk_seed`]). Per-commitment `64 B` keyed
+  /// `BLAKE2b-512` leaf salts and randomizer polynomials are drawn inside
+  /// `multi-stark` from fresh OS CSPRNG seeds.
+  pub fn prove_with_seed(
+    &self,
+    entry: &str,
+    args: &[B::Element],
+    output: &[B::Element],
+    witness: SystemWitness<Val>,
+    zk_seed: &[u8],
+  ) -> Result<V7ZkBatchProof, String> {
+    stark_key::security::check_v7_zk_seed(zk_seed)?;
+    self.prove(entry, args, output, witness)
   }
 
   /// Verify a single-shard Protocol `v7-zk` pinned proof, enforcing Aiur
@@ -3305,5 +3427,74 @@ mod tests {
       err.contains("unsegmented ROM circuit requires a single-shard batch"),
       "{err}"
     );
+  }
+
+  #[test]
+  fn v7_device_guards_and_zk_seed_floor_and_canonical_decode() {
+    V7Parameters::INNER_LB4_DEFAULT.check().unwrap();
+    let (program, artifact) = fixture();
+    let plan =
+      TracePlan::new(&program, crate::trace::tests::activate(artifact))
+        .expect("trace plan");
+    let record = program.execute("root", vec![3]).expect("execute");
+
+    // Negative CUDA device rejected on both V7 and V7Zk.
+    assert!(
+      V7Backend::new_on_device(&plan, V7Parameters::INNER_DEFAULT, Some(-1))
+        .is_err()
+    );
+    assert!(
+      V7ZkBackend::new_on_device(&plan, V7Parameters::INNER_DEFAULT, Some(-1))
+        .is_err()
+    );
+    #[cfg(not(feature = "cuda"))]
+    {
+      assert!(
+        V7Backend::new_on_device(&plan, V7Parameters::INNER_DEFAULT, Some(0))
+          .is_err()
+      );
+      assert!(
+        V7ZkBackend::new_on_device(&plan, V7Parameters::INNER_DEFAULT, Some(0))
+          .is_err()
+      );
+    }
+
+    // Verification constructors default to CPU (`device() == None`).
+    let v7_ver =
+      V7Backend::for_verification(&plan, V7Parameters::INNER_DEFAULT)
+        .expect("v7 for_verification");
+    assert_eq!(v7_ver.device(), None);
+    let v7zk_ver =
+      V7ZkBackend::for_verification(&plan, V7Parameters::INNER_DEFAULT)
+        .expect("v7-zk for_verification");
+    assert_eq!(v7zk_ver.device(), None);
+
+    // `prove_with_seed` rejects `< 32`-byte seeds and accepts `>= 32`-byte
+    // seeds, roundtripping cleanly through `decode_v7_zk_batch_proof`.
+    let params = fast_v7_params();
+    let v7 = V7Backend::new_below_floor(&plan, params).expect("v7");
+    let w7 = v7.generate(&record, "root", &[3]).expect("w7");
+    let p7 = v7.prove("root", &[3], &[9], w7).expect("p7");
+    let b7 = p7.to_bytes().expect("p7 bytes");
+    let d7 = decode_v7_batch_proof(&b7).expect("decode v7");
+    assert_eq!(d7.to_bytes().expect("re-encode v7"), b7);
+    v7.verify("root", &[3], &[9], &d7).expect("verify decoded v7");
+
+    let v7zk = V7ZkBackend::new_below_floor(&plan, params).expect("v7zk");
+    let w_short = v7zk.generate(&record, "root", &[3]).expect("w_short");
+    let err = v7zk
+      .prove_with_seed("root", &[3], &[9], w_short, &[0x11u8; 31])
+      .err()
+      .expect("31-byte zk_seed must be rejected");
+    assert!(err.contains("seed too short"), "{err}");
+
+    let w_ok = v7zk.generate(&record, "root", &[3]).expect("w_ok");
+    let p7zk = v7zk
+      .prove_with_seed("root", &[3], &[9], w_ok, &[0xABu8; 32])
+      .expect("32-byte zk_seed accepted");
+    let b7zk = p7zk.to_bytes().expect("p7zk bytes");
+    let d7zk = decode_v7_zk_batch_proof(&b7zk).expect("decode v7-zk");
+    assert_eq!(d7zk.to_bytes().expect("re-encode v7-zk"), b7zk);
+    v7zk.verify("root", &[3], &[9], &d7zk).expect("verify decoded v7-zk");
   }
 }

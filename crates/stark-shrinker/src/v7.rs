@@ -1,12 +1,12 @@
 //! Endpoint 1 Protocol `v7-128` (`F9 00`) and `v7-128-zk` (`F9 02`) post-quantum
-//! CPU shrinker envelope and `CDHZ25` parameters (replacing legacy `IXSTARK7`).
+//! STARK shrinker envelope and `CDHZ25` parameters (replacing legacy `IXSTARK7`).
 //!
 //! Wire header (`141` bytes, exact match with `Ix.Cert.V7.Envelope`):
 //! - `[0..2]`:   `[0xF9, 0x00]` (transparent `v7-128`) or `[0xF9, 0x02]` (`v7-128-zk`)
 //! - `[2..4]`:   `[0x00, 0x06]` (`IxVersion = [0x00, 0x06]`)
-//! - `[4]`:      `ext_degree` (`5` = `Goldilocks^5`, `6` = `Goldilocks^6`)
+//! - `[4]`:      `ext_degree` (`5` = `Goldilocks^5`; strict `P1-2.3` wire parity)
 //! - `[5]`:      `log_blowup` (`3` or `4`)
-//! - `[6..8]`:   `num_queries` (`u16` LE: `185`, `140`, `136`)
+//! - `[6..8]`:   `num_queries` (`u16` LE: `>= 187` inner lb=3, `>= 142` inner lb=4, `== 136` EP-1)
 //! - `[8]`:      `query_proof_of_work_bits` (`28`)
 //! - `[9]`:      `max_log_arity` (`1` inner, `3` EP-1)
 //! - `[10]`:     `log_final_poly_len` (`0` inner, `8` EP-1)
@@ -21,7 +21,7 @@ use aiur::{
     TracePlan,
     stark::{
       V7Backend, V7BatchProof, V7Parameters, V7ZkBackend, V7ZkBatchProof,
-      WitnessField,
+      WitnessField, decode_v7_batch_proof, decode_v7_zk_batch_proof,
     },
   },
 };
@@ -33,15 +33,25 @@ use multi_stark::{
     V7_ZK_LEAF_SALT_BYTES, Val,
   },
 };
+use stark_key::security::{
+  EXTENSION_DEGREE_V7, V7_EP1_NUM_QUERIES, V7_INNER_LB4_NUM_QUERIES,
+  V7_INNER_NUM_QUERIES, V7_INNER_QUERY_POW_BITS, check_v7_zk_seed,
+};
 
-/// `Ix 1.0` `TagN(4)` prefix for `CertiFRI v7-128` (transparent).
+/// `Ix 0.6.0` `TagN(4)` prefix for `CertiFRI v7-128` (transparent).
 pub const V7_128_TAG: [u8; 2] = [0xF9, 0x00];
 
-/// `Ix 1.0` `TagN(4)` prefix for `CertiFRI v7-128-zk` (zero-knowledge).
+/// `Ix 0.6.0` `TagN(4)` prefix for `CertiFRI v7-128-zk` (zero-knowledge).
 pub const V7_128_ZK_TAG: [u8; 2] = [0xF9, 0x02];
 
 /// `IxVersion = [0x00, 0x06]` (`Ix 0.6.0` "Bourbaki").
 pub const IX_VERSION_V0_6: [u8; 2] = [0x00, 0x06];
+
+/// Full 4-byte framing prefix for `CertiFRI v7-128` (`F9 00 00 06`).
+pub const V7_128_WIRE_HEADER: [u8; 4] = [0xF9, 0x00, 0x00, 0x06];
+
+/// Full 4-byte framing prefix for `CertiFRI v7-128-zk` (`F9 02 00 06`).
+pub const V7_128_ZK_WIRE_HEADER: [u8; 4] = [0xF9, 0x02, 0x00, 0x06];
 
 /// Legacy ASCII prefix rejected fail-closed.
 const LEGACY_IXSTARK7_MAGIC: [u8; 8] = *b"IXSTARK7";
@@ -57,23 +67,23 @@ pub const V7_HEADER_LEN: usize = 141;
 pub const V7_EP1_PARAMS: V7Parameters = V7Parameters::EP1_DEFAULT;
 
 /// Canonical Protocol `v7-128` inner-layer `lb = 3` `CDHZ25` parameters:
-/// `(lb=3, q=185, cpow=0, qpow=28, max_log_arity=1, log_final_poly_len=0)`.
+/// `(lb=3, q=187, cpow=0, qpow=28, max_log_arity=1, log_final_poly_len=0)`.
 pub const V7_INNER_LB3_PARAMS: V7Parameters = V7Parameters::INNER_DEFAULT;
 
 /// Canonical Protocol `v7-128` inner-layer `lb = 4` `CDHZ25` parameters:
-/// `(lb=4, q=140, cpow=0, qpow=28, max_log_arity=1, log_final_poly_len=0)`.
-pub const V7_INNER_LB4_PARAMS: V7Parameters = V7Parameters {
-  log_blowup: 4,
-  num_queries: 140,
-  commit_proof_of_work_bits: 0,
-  query_proof_of_work_bits: 28,
-  max_log_arity: 1,
-  log_final_poly_len: 0,
-};
+/// `(lb=4, q=142, cpow=0, qpow=28, max_log_arity=1, log_final_poly_len=0)`.
+pub const V7_INNER_LB4_PARAMS: V7Parameters = V7Parameters::INNER_LB4_DEFAULT;
 
 /// Re-exported `CDHZ25` shard caps (`<= 1,000` on `Fp^5`, `<= 4,096` on `Fp^6`).
 pub const V7_BATCH_SHARDS_CAP_FP5: usize = V7_MAX_BATCH_SHARDS_FP5;
 pub const V7_BATCH_SHARDS_CAP_FP6: usize = V7_MAX_BATCH_SHARDS_FP6;
+
+/// Fast prefix check distinguishing `F9 00` / `F9 02` (`Ix 0.6.0`) Protocol
+/// `v7` / `v7-zk` envelopes from `IXSTARK6\0` (`v6`) envelopes.
+pub fn is_v7_envelope(bytes: &[u8]) -> bool {
+  bytes.starts_with(&V7_128_WIRE_HEADER)
+    || bytes.starts_with(&V7_128_ZK_WIRE_HEADER)
+}
 
 /// Convert a 64-byte `BLAKE2b-512` digest into 16 canonical Goldilocks `u32`
 /// limb field elements (matching `MultiStark` in-circuit `Digest64` words).
@@ -95,22 +105,27 @@ pub fn hash_publics_v7(values: &[Val]) -> [u8; 64] {
   Blake2bDomain::V7VerifyingKey.hash_bytes(&bytes)
 }
 
-/// Check `CDHZ25` query-count floor matching `Ix.Cert.V7.meetsCdhz25Floor`.
+/// Check strict `CDHZ25` query-count floor matching `Ix.Cert.V7.meetsCdhz25Floor`
+/// (`P1-2.3` Lean↔Rust parity):
+/// - `commit_proof_of_work_bits == 0` and `query_proof_of_work_bits == 28`,
+/// - inner `lb = 3`: `mla = 1, lfp = 0, q >= 187`,
+/// - inner `lb = 4`: `mla = 1, lfp = 0, q >= 142`,
+/// - EP-1 `lb = 4`: `mla = 3, lfp = 8, q == 136`.
 pub fn check_cdhz25_params(params: &V7Parameters) -> Result<(), String> {
   let ok = params.commit_proof_of_work_bits == 0
-    && params.query_proof_of_work_bits == 28
+    && params.query_proof_of_work_bits == V7_INNER_QUERY_POW_BITS
     && ((params.log_blowup == 3
       && params.max_log_arity == 1
       && params.log_final_poly_len == 0
-      && params.num_queries >= 185)
+      && params.num_queries >= V7_INNER_NUM_QUERIES)
       || (params.log_blowup == 4
         && params.max_log_arity == 1
         && params.log_final_poly_len == 0
-        && params.num_queries >= 140)
+        && params.num_queries >= V7_INNER_LB4_NUM_QUERIES)
       || (params.log_blowup == 4
         && params.max_log_arity == 3
         && params.log_final_poly_len == 8
-        && params.num_queries >= 136));
+        && params.num_queries == V7_EP1_NUM_QUERIES));
   if ok {
     Ok(())
   } else {
@@ -140,9 +155,9 @@ pub struct V7EnvelopeHeader {
 
 impl V7EnvelopeHeader {
   pub fn to_bytes(&self) -> Result<[u8; V7_HEADER_LEN], String> {
-    if !matches!(self.ext_degree, 5 | 6) {
+    if usize::from(self.ext_degree) != EXTENSION_DEGREE_V7 {
       return Err(format!(
-        "unsupported v7 ext_degree {} (expected 5 or 6)",
+        "unsupported v7 ext_degree {} (expected {EXTENSION_DEGREE_V7} = Goldilocks^5)",
         self.ext_degree
       ));
     }
@@ -210,8 +225,10 @@ impl V7EnvelopeHeader {
       ));
     }
     let ext_degree = bytes[4];
-    if !matches!(ext_degree, 5 | 6) {
-      return Err(format!("unsupported v7 ext_degree {ext_degree}"));
+    if usize::from(ext_degree) != EXTENSION_DEGREE_V7 {
+      return Err(format!(
+        "unsupported v7 ext_degree {ext_degree} (expected {EXTENSION_DEGREE_V7} = Goldilocks^5)"
+      ));
     }
     let flags = bytes[11];
     if (flags & !V7_FLAG_FIXED_OUTER_SHAPE) != 0 {
@@ -254,7 +271,83 @@ impl V7EnvelopeHeader {
   }
 }
 
-/// Prove an Aiur program execution under Endpoint 1 Protocol `v7-128` (`F9 00`).
+/// Encode a transparent Protocol `v7` (`F9 00`) envelope (`141 B` header +
+/// canonical pinned `V7BatchProof` bytes).
+pub fn encode_v7_envelope(
+  header: &V7EnvelopeHeader,
+  proof: &V7BatchProof,
+) -> Result<Vec<u8>, String> {
+  if header.zk {
+    return Err("encode_v7_envelope requires transparent header (zk = false)".into());
+  }
+  let hdr_bytes = header.to_bytes()?;
+  let body = proof.to_bytes().map_err(|e| format!("v7 proof encode: {e}"))?;
+  let mut out = Vec::with_capacity(V7_HEADER_LEN + body.len());
+  out.extend_from_slice(&hdr_bytes);
+  out.extend_from_slice(&body);
+  Ok(out)
+}
+
+/// Decode a transparent Protocol `v7` (`F9 00`) envelope fail-closed, enforcing
+/// header validation, mandatory stage-1 pins, and canonical re-encoding.
+pub fn decode_v7_envelope(
+  bytes: &[u8],
+) -> Result<(V7EnvelopeHeader, V7BatchProof), String> {
+  let header = V7EnvelopeHeader::from_bytes(bytes)?;
+  if header.zk {
+    return Err(
+      "expected F9 00 transparent v7 envelope, got F9 02 v7-zk header".into(),
+    );
+  }
+  let body = &bytes[V7_HEADER_LEN..];
+  let proof = decode_v7_batch_proof(body)
+    .map_err(|e| format!("v7 proof decode: {e}"))?;
+  if proof.to_bytes().map_err(|e| e.to_string())? != body {
+    return Err("noncanonical or trailing v7 proof bytes".into());
+  }
+  Ok((header, proof))
+}
+
+/// Encode a hiding Protocol `v7-zk` (`F9 02`) envelope (`141 B` header +
+/// canonical pinned `V7ZkBatchProof` bytes).
+pub fn encode_v7_zk_envelope(
+  header: &V7EnvelopeHeader,
+  proof: &V7ZkBatchProof,
+) -> Result<Vec<u8>, String> {
+  if !header.zk {
+    return Err("encode_v7_zk_envelope requires ZK header (zk = true)".into());
+  }
+  let hdr_bytes = header.to_bytes()?;
+  let body =
+    proof.to_bytes().map_err(|e| format!("v7-zk proof encode: {e}"))?;
+  let mut out = Vec::with_capacity(V7_HEADER_LEN + body.len());
+  out.extend_from_slice(&hdr_bytes);
+  out.extend_from_slice(&body);
+  Ok(out)
+}
+
+/// Decode a hiding Protocol `v7-zk` (`F9 02`) envelope fail-closed, enforcing
+/// header validation (`fixed_outer_shape = true`, `salt_bytes = 64`),
+/// mandatory stage-1 pins, and canonical re-encoding.
+pub fn decode_v7_zk_envelope(
+  bytes: &[u8],
+) -> Result<(V7EnvelopeHeader, V7ZkBatchProof), String> {
+  let header = V7EnvelopeHeader::from_bytes(bytes)?;
+  if !header.zk {
+    return Err(
+      "expected F9 02 v7-zk envelope, got F9 00 transparent v7 header".into(),
+    );
+  }
+  let body = &bytes[V7_HEADER_LEN..];
+  let proof = decode_v7_zk_batch_proof(body)
+    .map_err(|e| format!("v7-zk proof decode: {e}"))?;
+  if proof.to_bytes().map_err(|e| e.to_string())? != body {
+    return Err("noncanonical or trailing v7-zk proof bytes".into());
+  }
+  Ok((header, proof))
+}
+
+/// Prove an Aiur program execution under Protocol `v7-128` (`F9 00`) on CPU.
 pub fn prove_v7_cpu<B: WitnessField>(
   plan: &TracePlan<'_, B>,
   record: &Execution<B>,
@@ -263,14 +356,34 @@ pub fn prove_v7_cpu<B: WitnessField>(
   output: &[B::Element],
   params: V7Parameters,
 ) -> Result<(V7EnvelopeHeader, V7BatchProof), String> {
+  prove_v7_on_device(plan, record, entry, args, output, params, None)
+}
+
+/// Prove an Aiur program execution under Protocol `v7-128` (`F9 00`) targeting
+/// an optional CUDA device (failing closed on CPU-only builds when `Some`).
+pub fn prove_v7_on_device<B: WitnessField>(
+  plan: &TracePlan<'_, B>,
+  record: &Execution<B>,
+  entry: &str,
+  args: &[B::Element],
+  output: &[B::Element],
+  params: V7Parameters,
+  device: Option<i32>,
+) -> Result<(V7EnvelopeHeader, V7BatchProof), String> {
+  if device.is_some() && !cfg!(feature = "cuda") {
+    return Err(
+      "GPU device requested for v7 proving from a CPU build; build with --features cuda"
+        .into(),
+    );
+  }
   check_cdhz25_params(&params)?;
-  let backend = V7Backend::new(plan, params)?;
+  let backend = V7Backend::new_on_device(plan, params, device)?;
   let witness = backend.generate(record, entry, args)?;
   let claim_vals = backend.claim(entry, args, output)?;
   let proof = backend.prove(entry, args, output, witness)?;
   let header = V7EnvelopeHeader {
     zk: false,
-    ext_degree: 5,
+    ext_degree: u8::try_from(EXTENSION_DEGREE_V7).unwrap(),
     params,
     fixed_outer_shape: true,
     salt_bytes: 0,
@@ -280,7 +393,46 @@ pub fn prove_v7_cpu<B: WitnessField>(
   Ok((header, proof))
 }
 
-/// Prove an Aiur program execution under Endpoint 1 Protocol `v7-128-zk` (`F9 02`).
+/// Verify a transparent Protocol `v7-128` (`F9 00`) header and proof against a
+/// trusted [`TracePlan`] and expected public `(entry, args, output)`.
+pub fn verify_v7_cpu<B: WitnessField>(
+  plan: &TracePlan<'_, B>,
+  entry: &str,
+  args: &[B::Element],
+  output: &[B::Element],
+  header: &V7EnvelopeHeader,
+  proof: &V7BatchProof,
+) -> Result<(), String> {
+  if header.zk {
+    return Err("verify_v7_cpu rejected F9 02 v7-zk header".into());
+  }
+  // Re-validate all header invariants (tag/ext_degree/salt/CDHZ25 floor).
+  let _ = header.to_bytes()?;
+  let backend = V7Backend::for_verification(plan, header.params)?;
+  if header.shrinker_vk_digest_64 != backend.vk_digest_64() {
+    return Err("v7 envelope vk_digest_64 mismatch".into());
+  }
+  let claim_vals = backend.claim(entry, args, output)?;
+  if header.claim_digest_64 != hash_publics_v7(&claim_vals) {
+    return Err("v7 envelope claim_digest_64 mismatch".into());
+  }
+  backend.verify(entry, args, output, proof)
+}
+
+/// Decode and verify a full `F9 00` Protocol `v7-128` wire envelope on CPU.
+pub fn verify_v7_envelope<B: WitnessField>(
+  plan: &TracePlan<'_, B>,
+  entry: &str,
+  args: &[B::Element],
+  output: &[B::Element],
+  envelope: &[u8],
+) -> Result<V7EnvelopeHeader, String> {
+  let (header, proof) = decode_v7_envelope(envelope)?;
+  verify_v7_cpu(plan, entry, args, output, &header, &proof)?;
+  Ok(header)
+}
+
+/// Prove an Aiur program execution under Protocol `v7-128-zk` (`F9 02`) on CPU.
 pub fn prove_v7_zk_cpu<B: WitnessField>(
   plan: &TracePlan<'_, B>,
   record: &Execution<B>,
@@ -289,14 +441,66 @@ pub fn prove_v7_zk_cpu<B: WitnessField>(
   output: &[B::Element],
   params: V7Parameters,
 ) -> Result<(V7EnvelopeHeader, V7ZkBatchProof), String> {
+  prove_v7_zk_on_device(plan, record, entry, args, output, params, None, None)
+}
+
+/// Prove an Aiur program execution under Protocol `v7-128-zk` (`F9 02`) on CPU
+/// after enforcing `zk_seed.len() >= 32`.
+pub fn prove_v7_zk_cpu_with_seed<B: WitnessField>(
+  plan: &TracePlan<'_, B>,
+  record: &Execution<B>,
+  entry: &str,
+  args: &[B::Element],
+  output: &[B::Element],
+  params: V7Parameters,
+  zk_seed: &[u8],
+) -> Result<(V7EnvelopeHeader, V7ZkBatchProof), String> {
+  prove_v7_zk_on_device(
+    plan,
+    record,
+    entry,
+    args,
+    output,
+    params,
+    Some(zk_seed),
+    None,
+  )
+}
+
+/// Prove an Aiur program execution under Protocol `v7-128-zk` (`F9 02`)
+/// targeting an optional CUDA device and optional caller-supplied `zk_seed`
+/// (`>= 32` bytes when `Some`).
+#[allow(clippy::too_many_arguments)]
+pub fn prove_v7_zk_on_device<B: WitnessField>(
+  plan: &TracePlan<'_, B>,
+  record: &Execution<B>,
+  entry: &str,
+  args: &[B::Element],
+  output: &[B::Element],
+  params: V7Parameters,
+  zk_seed: Option<&[u8]>,
+  device: Option<i32>,
+) -> Result<(V7EnvelopeHeader, V7ZkBatchProof), String> {
+  if device.is_some() && !cfg!(feature = "cuda") {
+    return Err(
+      "GPU device requested for v7-zk proving from a CPU build; build with --features cuda"
+        .into(),
+    );
+  }
+  if let Some(seed) = zk_seed {
+    check_v7_zk_seed(seed)?;
+  }
   check_cdhz25_params(&params)?;
-  let backend = V7ZkBackend::new(plan, params)?;
+  let backend = V7ZkBackend::new_on_device(plan, params, device)?;
   let witness = backend.generate(record, entry, args)?;
   let claim_vals = backend.claim(entry, args, output)?;
-  let proof = backend.prove(entry, args, output, witness)?;
+  let proof = match zk_seed {
+    Some(seed) => backend.prove_with_seed(entry, args, output, witness, seed)?,
+    None => backend.prove(entry, args, output, witness)?,
+  };
   let header = V7EnvelopeHeader {
     zk: true,
-    ext_degree: 5,
+    ext_degree: u8::try_from(EXTENSION_DEGREE_V7).unwrap(),
     params,
     fixed_outer_shape: V7_ZK_FIXED_OUTER_SHAPE,
     salt_bytes: u8::try_from(V7_ZK_LEAF_SALT_BYTES).unwrap(),
@@ -304,6 +508,44 @@ pub fn prove_v7_zk_cpu<B: WitnessField>(
     claim_digest_64: hash_publics_v7(&claim_vals),
   };
   Ok((header, proof))
+}
+
+/// Verify a hiding Protocol `v7-128-zk` (`F9 02`) header and proof against a
+/// trusted [`TracePlan`] and expected public `(entry, args, output)`.
+pub fn verify_v7_zk_cpu<B: WitnessField>(
+  plan: &TracePlan<'_, B>,
+  entry: &str,
+  args: &[B::Element],
+  output: &[B::Element],
+  header: &V7EnvelopeHeader,
+  proof: &V7ZkBatchProof,
+) -> Result<(), String> {
+  if !header.zk {
+    return Err("verify_v7_zk_cpu rejected F9 00 transparent v7 header".into());
+  }
+  let _ = header.to_bytes()?;
+  let backend = V7ZkBackend::for_verification(plan, header.params)?;
+  if header.shrinker_vk_digest_64 != backend.vk_digest_64() {
+    return Err("v7-zk envelope vk_digest_64 mismatch".into());
+  }
+  let claim_vals = backend.claim(entry, args, output)?;
+  if header.claim_digest_64 != hash_publics_v7(&claim_vals) {
+    return Err("v7-zk envelope claim_digest_64 mismatch".into());
+  }
+  backend.verify(entry, args, output, proof)
+}
+
+/// Decode and verify a full `F9 02` Protocol `v7-128-zk` wire envelope on CPU.
+pub fn verify_v7_zk_envelope<B: WitnessField>(
+  plan: &TracePlan<'_, B>,
+  entry: &str,
+  args: &[B::Element],
+  output: &[B::Element],
+  envelope: &[u8],
+) -> Result<V7EnvelopeHeader, String> {
+  let (header, proof) = decode_v7_zk_envelope(envelope)?;
+  verify_v7_zk_cpu(plan, entry, args, output, &header, &proof)?;
+  Ok(header)
 }
 
 #[cfg(test)]
@@ -315,20 +557,25 @@ mod tests {
     assert_eq!(V7_BATCH_SHARDS_CAP_FP5, 1_000);
     assert_eq!(V7_BATCH_SHARDS_CAP_FP6, 4_096);
     assert_eq!(V7_ZK_LEAF_SALT_BYTES, 64);
-    assert!(V7_ZK_FIXED_OUTER_SHAPE);
+    const { assert!(V7_ZK_FIXED_OUTER_SHAPE); }
+    assert_eq!(V7_INNER_LB3_PARAMS.num_queries, 187);
+    assert_eq!(V7_INNER_LB4_PARAMS.num_queries, 142);
+    assert_eq!(V7_EP1_PARAMS.num_queries, 136);
     check_cdhz25_params(&V7_INNER_LB3_PARAMS).unwrap();
     check_cdhz25_params(&V7_INNER_LB4_PARAMS).unwrap();
     check_cdhz25_params(&V7_EP1_PARAMS).unwrap();
 
-    for (zk, ext_degree, salt_bytes, params) in [
-      (false, 5, 0, V7_INNER_LB3_PARAMS),
-      (false, 6, 0, V7_INNER_LB4_PARAMS),
-      (true, 5, 64, V7_EP1_PARAMS),
-      (true, 6, 64, V7_EP1_PARAMS),
+    for (zk, salt_bytes, params) in [
+      (false, 0, V7_INNER_LB3_PARAMS),
+      (false, 0, V7_INNER_LB4_PARAMS),
+      (false, 0, V7_EP1_PARAMS),
+      (true, 64, V7_INNER_LB3_PARAMS),
+      (true, 64, V7_INNER_LB4_PARAMS),
+      (true, 64, V7_EP1_PARAMS),
     ] {
       let hdr = V7EnvelopeHeader {
         zk,
-        ext_degree,
+        ext_degree: 5,
         params,
         fixed_outer_shape: true,
         salt_bytes,
@@ -339,11 +586,30 @@ mod tests {
       assert_eq!(raw.len(), V7_HEADER_LEN);
       assert_eq!(&raw[0..2], if zk { &V7_128_ZK_TAG } else { &V7_128_TAG });
       assert_eq!(&raw[2..4], &IX_VERSION_V0_6);
+      assert!(is_v7_envelope(&raw));
       assert_eq!(V7EnvelopeHeader::from_bytes(&raw).unwrap(), hdr);
     }
 
+    // Strict P1-2.3 parity: ext_degree = 6 rejected fail-closed on wire.
+    let fp6_hdr = V7EnvelopeHeader {
+      zk: false,
+      ext_degree: 6,
+      params: V7_INNER_LB4_PARAMS,
+      fixed_outer_shape: true,
+      salt_bytes: 0,
+      shrinker_vk_digest_64: [0x11; 64],
+      claim_digest_64: [0x22; 64],
+    };
+    assert!(fp6_hdr.to_bytes().is_err());
+    let mut fp6_raw = V7EnvelopeHeader { ext_degree: 5, ..fp6_hdr }
+      .to_bytes()
+      .unwrap();
+    fp6_raw[4] = 6;
+    assert!(V7EnvelopeHeader::from_bytes(&fp6_raw).is_err());
+
     // Legacy IXSTARK7 rejected fail-closed.
     assert!(V7EnvelopeHeader::from_bytes(b"IXSTARK7").is_err());
+    assert!(!is_v7_envelope(b"IXSTARK6\0"));
     // F9 01 (v7-100) and F9 11 (legacyAkitaCat1) rejected.
     let mut bad = [0u8; V7_HEADER_LEN];
     bad[0..2].copy_from_slice(&[0xF9, 0x01]);
@@ -384,10 +650,191 @@ mod tests {
     zk_raw[11] = V7_FLAG_FIXED_OUTER_SHAPE;
     zk_raw[12] = 32;
     assert!(V7EnvelopeHeader::from_bytes(&zk_raw).is_err());
-    // Legacy pre-CDHZ25 query counts rejected.
-    let old_ep1 = V7Parameters { num_queries: 130, ..V7_EP1_PARAMS };
-    assert!(check_cdhz25_params(&old_ep1).is_err());
-    let old_inner = V7Parameters { num_queries: 174, ..V7_INNER_LB3_PARAMS };
-    assert!(check_cdhz25_params(&old_inner).is_err());
+    // Legacy pre-CDHZ25 and pre-union-bound query counts rejected.
+    for bad_params in [
+      V7Parameters { num_queries: 130, ..V7_EP1_PARAMS },
+      V7Parameters { num_queries: 135, ..V7_EP1_PARAMS },
+      V7Parameters { num_queries: 137, ..V7_EP1_PARAMS },
+      V7Parameters { num_queries: 174, ..V7_INNER_LB3_PARAMS },
+      V7Parameters { num_queries: 185, ..V7_INNER_LB3_PARAMS },
+      V7Parameters { num_queries: 186, ..V7_INNER_LB3_PARAMS },
+      V7Parameters { num_queries: 140, ..V7_INNER_LB4_PARAMS },
+      V7Parameters { num_queries: 141, ..V7_INNER_LB4_PARAMS },
+    ] {
+      assert!(check_cdhz25_params(&bad_params).is_err(), "{bad_params:?}");
+    }
+  }
+
+  #[test]
+  fn v7_envelope_guards_reject_mode_swap_and_short_seed_and_cpu_gpu() {
+    use aiur::{
+      bytecode::{
+        Binary, Entry, Function, Instruction, Program as RawProgram, Type,
+        VERSION,
+      },
+      trace::{
+        Action, Chip, ChipDepth, ColumnWrite, FunctionPlan, Polynomial,
+        PopulationStep, TraceArtifact,
+      },
+      value::IoType,
+    };
+
+    let raw = RawProgram {
+      version: VERSION,
+      modulus: Val::ORDER_U64,
+      functions: vec![Function {
+        name: "inc".into(),
+        params: vec![Type::Field],
+        result: Type::Field,
+        registers: 3,
+        code: vec![
+          Instruction::Literal { dest: 1, value: 1 },
+          Instruction::Binary {
+            dest: 2,
+            operator: Binary::Add,
+            left: 0,
+            right: 1,
+          },
+          Instruction::Ret { value: vec![2] },
+        ],
+      }],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: "inc".into(),
+        function: 0,
+        inputs: vec![IoType::Field],
+        output: Some(IoType::Field),
+      }],
+    };
+    let trace = TraceArtifact {
+      version: 3,
+      modulus: Val::ORDER_U64,
+      limbs: vec![],
+      chips: vec![Chip {
+        name: "inc".into(),
+        width: 4,
+        activation: 3,
+        inputs: vec![0],
+        output: vec![Polynomial::Var(2)],
+        constraints: vec![
+          Polynomial::Sub(Box::new([Polynomial::Var(1), Polynomial::Var(3)])),
+          Polynomial::Sub(Box::new([
+            Polynomial::Var(2),
+            Polynomial::Add(Box::new([Polynomial::Var(0), Polynomial::Var(1)])),
+          ])),
+        ],
+        sends: vec![],
+        memory: vec![],
+        depth: ChipDepth::default(),
+      }],
+      functions: vec![FunctionPlan {
+        name: "inc".into(),
+        chip: "inc".into(),
+        witnesses: 3,
+        inputs: vec![0],
+        output: vec![2],
+        steps: vec![
+          PopulationStep {
+            guard: Polynomial::Const(1),
+            action: Action::Assign {
+              dest: vec![1],
+              values: vec![Polynomial::Const(1)],
+            },
+          },
+          PopulationStep {
+            guard: Polynomial::Const(1),
+            action: Action::Assign {
+              dest: vec![2],
+              values: vec![Polynomial::Add(Box::new([
+                Polynomial::Var(0),
+                Polynomial::Var(1),
+              ]))],
+            },
+          },
+        ],
+        writes: (0..3)
+          .map(|col| ColumnWrite {
+            column: col,
+            source: col,
+            guard: Polynomial::Const(1),
+          })
+          .collect(),
+      }],
+      groups: vec![],
+      vectorized: vec![],
+    };
+    let mut checked = raw.check().expect("check");
+    checked.track_depth(&trace).expect("depth");
+    let plan = TracePlan::new(&checked, trace).expect("plan");
+    let rec = checked.execute("inc", vec![41]).expect("exec");
+    assert_eq!(rec.output, vec![42]);
+
+    // Short zk_seed (< 32 B) fails closed before proving.
+    let err = prove_v7_zk_cpu_with_seed(
+      &plan,
+      &rec,
+      "inc",
+      &[41],
+      &[42],
+      V7_INNER_LB3_PARAMS,
+      &[0x99u8; 31],
+    )
+    .err()
+    .expect("short zk_seed must be rejected");
+    assert!(err.contains("seed too short"), "{err}");
+
+    // GPU request on CPU build fails closed.
+    #[cfg(not(feature = "cuda"))]
+    {
+      assert!(
+        prove_v7_on_device(
+          &plan,
+          &rec,
+          "inc",
+          &[41],
+          &[42],
+          V7_INNER_LB3_PARAMS,
+          Some(0),
+        )
+        .is_err()
+      );
+      assert!(
+        prove_v7_zk_on_device(
+          &plan,
+          &rec,
+          "inc",
+          &[41],
+          &[42],
+          V7_INNER_LB3_PARAMS,
+          Some(&[0x99u8; 32]),
+          Some(0),
+        )
+        .is_err()
+      );
+    }
+
+    // Swapping F9 00 and F9 02 envelope headers fails closed on decode.
+    let hdr_t = V7EnvelopeHeader {
+      zk: false,
+      ext_degree: 5,
+      params: V7_INNER_LB3_PARAMS,
+      fixed_outer_shape: true,
+      salt_bytes: 0,
+      shrinker_vk_digest_64: [0x11; 64],
+      claim_digest_64: [0x22; 64],
+    };
+    let hdr_z = V7EnvelopeHeader {
+      zk: true,
+      ext_degree: 5,
+      params: V7_INNER_LB3_PARAMS,
+      fixed_outer_shape: true,
+      salt_bytes: 64,
+      shrinker_vk_digest_64: [0x11; 64],
+      claim_digest_64: [0x22; 64],
+    };
+    assert!(decode_v7_zk_envelope(&hdr_t.to_bytes().unwrap()).is_err());
+    assert!(decode_v7_envelope(&hdr_z.to_bytes().unwrap()).is_err());
   }
 }

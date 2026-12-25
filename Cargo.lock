@@ -1768,6 +1768,7 @@ dependencies = [
  "ix-common",
  "ixon",
  "ixvm",
+ "libc",
  "multi-stark",
  "rayon",
  "record-pool",
@@ -1775,10 +1776,12 @@ dependencies = [
  "serde",
  "serde_json",
  "stark-key",
+ "stark-shrinker",
  "stark-verifier",
  "tracing",
  "tracing-subscriber",
  "tracing-texray",
+ "whir-prover",
 ]
 
 [[package]]
@@ -4544,6 +4547,23 @@ dependencies = [
  "home",
  "once_cell",
  "rustix 0.38.44",
+]
+
+[[package]]
+name = "whir-prover"
+version = "0.1.0"
+dependencies = [
+ "bincode",
+ "blake2b_simd",
+ "getrandom 0.4.2",
+ "libc",
+ "p3-dft",
+ "p3-field",
+ "p3-goldilocks",
+ "p3-matrix",
+ "p3-util",
+ "rayon",
+ "serde",
 ]
 
 [[package]]

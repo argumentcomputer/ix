@@ -17,7 +17,7 @@
 //!   dynamic-VK `MultiStark::ix_aggr` artifacts (including negative controls).
 use ix_prover::{
   aggr_compare, codegen, fft_compare, protocol::atomic_json, system::Program,
-  tools,
+  tools, whir,
 };
 use serde_json::json;
 use std::path::Path;
@@ -193,6 +193,55 @@ fn codegen_cmd(
   Ok(())
 }
 
+fn whir_check(
+  preset_arg: &str,
+  mode_arg: &str,
+  proof_path: &Path,
+  qpow: usize,
+) -> Result<(), String> {
+  let preset = whir::WhirPreset::parse(preset_arg)?;
+  let mode = whir::WhirMode::parse(mode_arg)?;
+  let cfg = whir::WhirConfig::from_preset(preset, mode, qpow);
+  let bytes = std::fs::read(proof_path).map_err(|e| e.to_string())?;
+  let (root0, verify_ms) = whir::verify_hop4(&cfg, &bytes)?;
+
+  // Negative control 1: flip a bit at the end of the proof; must be rejected.
+  let mut bad = bytes.clone();
+  if let Some(last) = bad.last_mut() {
+    *last ^= 1;
+  }
+  if whir::verify_hop4(&cfg, &bad).is_ok() {
+    return Err("CONTROL FAILED: CertiWHIR accepted tampered proof".into());
+  }
+
+  // Negative control 2: wrong mode header; must be rejected.
+  let other_mode = match mode {
+    whir::WhirMode::Transparent => whir::WhirMode::Zk,
+    whir::WhirMode::Zk => whir::WhirMode::Transparent,
+  };
+  let other_cfg = whir::WhirConfig::from_preset(preset, other_mode, qpow);
+  if whir::verify_hop4(&other_cfg, &bytes).is_ok() {
+    return Err("CONTROL FAILED: CertiWHIR accepted wrong mode header".into());
+  }
+
+  println!(
+    "{}",
+    json!({
+      "verified": true,
+      "preset": preset.name(),
+      "mode": mode.label(),
+      "qpow": qpow,
+      "proof_bytes": bytes.len(),
+      "under_500_kib": bytes.len() < whir::WHIR_MAX_PROOF_BYTES,
+      "verify_ms": verify_ms,
+      "root0_u64": root0,
+      "rejected_tampered_proof": true,
+      "rejected_wrong_mode": true,
+    })
+  );
+  Ok(())
+}
+
 fn parse_wrap_check_row_cap(arg: Option<&str>) -> Result<Option<u64>, String> {
   match arg {
     Some(raw) => raw
@@ -246,8 +295,21 @@ fn main() {
     },
     Some("fft-compare") => fft_compare::run(args.into_iter().skip(2)),
     Some("aggr-compare") => aggr_compare::run(args.into_iter().skip(2)),
+    Some("whir-check")
+      if args.len() == 5
+        || (args.len() == 7
+          && args.get(5).map(String::as_str) == Some("--qpow")) =>
+    {
+      match args.get(6) {
+        Some(raw) => raw
+          .parse::<usize>()
+          .map_err(|e| format!("invalid --qpow {raw:?}: {e}")),
+        None => Ok(whir::WHIR_DEFAULT_QUERY_POW_BITS),
+      }
+      .and_then(|qpow| whir_check(&args[2], &args[3], Path::new(&args[4]), qpow))
+    },
     _ => Err(
-      "usage:\n  ix-prover ranges PROOF OUTPUT SIZE\n  ix-prover wrap-check KEY.bin CLAIMS.bin PROOF.bin [--row-cap N]\n  ix-prover codegen ARTIFACT.ixa NAME EXECUTOR OUT_DIR [--cuda]\n  ix-prover fft-compare COMPILED.ixa HANDWRITTEN.ixa --ixe ENV.ixe [--manifest SHARDS.ixes] [--models MODELS.ixm] [--advice ADVICE.ixa] [--pin PIN.json] [--max-shards N] [--shard-id ID]... [--jobs J] [--assume-binding] [--prove-sample K] [--top N] [--dump-vk-overflow] [--continue-on-error] [--markdown-out PATH] [--report-out PATH]\n  ix-prover aggr-compare make-leaf OUT_DIR | FIXED_AGGR.ixa DYNAMIC_AGGR.ixa --vk IXVM.vk --proof LEAF.proof --claims LEAF.claims [--wrong-vk OTHER.vk --wrong-proof OTHER.proof --wrong-claims OTHER.claims] [--prove] [--check-codegen] [--top N] [--report-out PATH]"
+      "usage:\n  ix-prover ranges PROOF OUTPUT SIZE\n  ix-prover wrap-check KEY.bin CLAIMS.bin PROOF.bin [--row-cap N]\n  ix-prover whir-check <v7-j|cdhz25> <transparent|zk> PROOF.bin [--qpow N]\n  ix-prover codegen ARTIFACT.ixa NAME EXECUTOR OUT_DIR [--cuda]\n  ix-prover fft-compare COMPILED.ixa HANDWRITTEN.ixa --ixe ENV.ixe [--manifest SHARDS.ixes] [--models MODELS.ixm] [--advice ADVICE.ixa] [--pin PIN.json] [--max-shards N] [--shard-id ID]... [--jobs J] [--assume-binding] [--prove-sample K] [--top N] [--dump-vk-overflow] [--continue-on-error] [--markdown-out PATH] [--report-out PATH]\n  ix-prover aggr-compare make-leaf OUT_DIR | FIXED_AGGR.ixa DYNAMIC_AGGR.ixa --vk IXVM.vk --proof LEAF.proof --claims LEAF.claims [--wrong-vk OTHER.vk --wrong-proof OTHER.proof --wrong-claims OTHER.claims] [--prove] [--check-codegen] [--top N] [--report-out PATH]"
         .into(),
     ),
   };

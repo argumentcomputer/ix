@@ -10,12 +10,14 @@ aiur-codegen = { path = "../aiur-codegen" }
 aiur-tracegen = { path = "../aiur-tracegen" }
 ixvm = { workspace = true, features = ["stark"] }
 stark-verifier = { workspace = true }
+stark-shrinker = { workspace = true }
 stark-key = { workspace = true }
 ixon = { workspace = true }
 aggregate-controller = { workspace = true }
 ix-common = { workspace = true }
 record-pool = { workspace = true }
 multi-stark = { workspace = true }
+whir-prover = { workspace = true }
 rayon = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -26,10 +28,27 @@ tracing-subscriber = { workspace = true }
 tracing-texray = { workspace = true }
 formal-generated = { path = "../formal-generated", optional = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { workspace = true }
+
 [features]
 default = ["parallel"]
-parallel = ["aiur/parallel", "ixvm/parallel", "stark-verifier/parallel"]
-cuda = ["aiur/cuda", "ixvm/cuda", "stark-verifier/cuda", "multi-stark/cuda"]
+parallel = [
+  "aiur/parallel",
+  "ixvm/parallel",
+  "stark-verifier/parallel",
+  "stark-shrinker/parallel",
+]
+# CUDA acceleration for multi-stark (v6/v6-zk + v7/v7-zk once merged) and
+# terminal CertiWHIR (append "whir-prover/cuda" once cryptix-whir-cuda lands
+# in ../Cryptix/whir-prover/Cargo.toml).
+cuda = [
+  "aiur/cuda",
+  "ixvm/cuda",
+  "stark-verifier/cuda",
+  "stark-shrinker/cuda",
+  "multi-stark/cuda",
+]
 # The compiled CUDA trace writers for IxVM and aggregation
 # (crates/formal-generated), selected at run time with AIUR_GPU_TRACE=compiled.
 # Programs without a bundle stay on their other population providers.

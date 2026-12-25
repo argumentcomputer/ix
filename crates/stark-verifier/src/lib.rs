@@ -9,6 +9,7 @@
 //! `Scripts/CheckVerifierLinkage.lean`).
 pub mod aggregation;
 pub mod compress_wrap;
+pub mod v7;
 
 use aiur::{
   bytecode::{CheckedProgram, Type},

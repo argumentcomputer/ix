@@ -10,6 +10,30 @@ pub enum Kind {
   Recursion,
 }
 
+/// Cryptographic STARK proving protocol version selected by `ix-prover`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProtocolMode {
+  /// Protocol `v6` (`Fp^3` + BLAKE3).
+  #[default]
+  V6,
+  /// Protocol `v7` (`F9 00`, `Fp^5` + `BLAKE2b-512` + Stage-1 pinning).
+  V7,
+  /// Protocol `v7-zk` (`F9 02`, `Fp^5` + `64 B` keyed `BLAKE2b-512` leaf salts
+  /// + `W_R = 8` + `fixed_outer_shape = true` + `zk_seed.len() >= 32`).
+  V7Zk,
+}
+
+impl ProtocolMode {
+  pub const fn label(self) -> &'static str {
+    match self {
+      Self::V6 => "v6",
+      Self::V7 => "v7 (F9 00)",
+      Self::V7Zk => "v7-zk (F9 02)",
+    }
+  }
+}
+
 pub fn atomic_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
   use std::io::Write;
   let tmp = path.with_extension(format!("tmp.{}", std::process::id()));

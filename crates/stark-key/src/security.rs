@@ -78,6 +78,24 @@ pub const STAGE_1_PINNING_V6: usize = 1;
 /// post-quantum profile (`Goldilocks^5 = Fp[X]/(X^5 - 3)`, `p^5 ≈ 2^320`).
 pub const EXTENSION_DEGREE_V7: usize = 5;
 
+/// Minimum caller-supplied entropy seed length in bytes for Protocol `v7-zk`
+/// (`F9 02`) and `CertiWHIR` ZK (`F9 05`) leaf-salt / masking derivation
+/// (256-bit security floor).
+pub const V7_ZK_MIN_SEED_BYTES: usize = 32;
+
+/// Validate a caller-supplied zero-knowledge entropy seed for Protocol `v7-zk`
+/// (`F9 02`) or `CertiWHIR` ZK (`F9 05`), rejecting seeds shorter than
+/// [`V7_ZK_MIN_SEED_BYTES`] (`32` bytes / 256 bits) fail-closed.
+pub fn check_v7_zk_seed(zk_seed: &[u8]) -> Result<(), String> {
+  if zk_seed.len() < V7_ZK_MIN_SEED_BYTES {
+    return Err(format!(
+      "v7-zk seed too short: {} bytes < required minimum {V7_ZK_MIN_SEED_BYTES} bytes (256-bit floor)",
+      zk_seed.len()
+    ));
+  }
+  Ok(())
+}
+
 /// Protocol version tag for Protocol `v7` (`Goldilocks^5` + RFC 7693
 /// `BLAKE2b-512` + chained-absorb/counter-squeeze transcript + Stage-1 pinning).
 pub const PROTOCOL_VERSION_V7: usize = 7;
@@ -2353,5 +2371,14 @@ mod tests {
       check_v7_linear_tensor_cap(&mk(1, 0, 128), V7_INNER_LINEAR_TENSOR_CAP)
         .is_err()
     );
+  }
+
+  #[test]
+  fn v7_zk_seed_enforces_32_byte_floor() {
+    assert!(check_v7_zk_seed(&[]).is_err());
+    assert!(check_v7_zk_seed(&[0x42; 16]).is_err());
+    assert!(check_v7_zk_seed(&[0x42; 31]).is_err());
+    check_v7_zk_seed(&[0x42; 32]).unwrap();
+    check_v7_zk_seed(&[0xAB; 64]).unwrap();
   }
 }

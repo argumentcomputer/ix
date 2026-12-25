@@ -26,6 +26,8 @@ pub mod protocol;
 pub mod request;
 pub mod system;
 pub mod tools;
+pub mod v7;
+pub mod whir;
 
 use aiur::{bytecode::CheckedProgram, field::NativeField};
 use multi_stark::types::Val;

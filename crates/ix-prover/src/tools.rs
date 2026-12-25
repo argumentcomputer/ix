@@ -213,6 +213,23 @@ struct ExecutedRequest {
   ran: &'static str,
 }
 
+/// Execute `request` on `program` for Protocol `v7` / `v7-zk` proving.
+pub(crate) fn execute_request_for_v7(
+  program: &Program,
+  kind: Kind,
+  request: &Request,
+) -> Result<
+  (
+    String,
+    Vec<<crate::Field as aiur::field::FieldBackend>::Element>,
+    aiur::Execution<crate::Field>,
+  ),
+  String,
+> {
+  let executed = bind_and_run(program, kind, request)?;
+  Ok((executed.entry, executed.args, executed.record))
+}
+
 /// Bind and execute `request`, applying optional `IX_LAZY_ASSUMED_CACHE` or
 /// self-contained Channel-8 demand extraction (`FinalTrieLocator`) for compiled
 /// `IxVM` leaf/sub-shard requests.
