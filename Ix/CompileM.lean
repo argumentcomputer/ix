@@ -1,5 +1,10 @@
 module
 import Std.Sync
+import Std.Data.HashMap.Lemmas
+import all Init.Util
+import all IxCK.Ixon.Types
+import all IxCK.Address.Core
+import all Ix.Environment
 public import Ix.Ixon
 public import Ix.IxonUniv
 public import IxCK.Ixon.WireCheck
@@ -214,6 +219,79 @@ def CompileEnv.new (env: Ix.Environment) : CompileEnv :=
 instance : Inhabited CompileEnv where
   default := { env := { consts := {} }, nameToNamed := {}, constants := {}, blobs := {}, totalBytes := 0 }
 
+/-- Zero-allocation lexicographic byte comparison on `ByteArray` matching `Ord Address`. -/
+@[expose] def addrCmpLoop (x y : ByteArray) (i : Nat) : Ordering :=
+  if hx : i < x.size then
+    if hy : i < y.size then
+      match compare (x[i]'hx) (y[i]'hy) with
+      | .eq => addrCmpLoop x y (i + 1)
+      | o => o
+    else .gt
+  else if i < y.size then .lt
+  else .eq
+termination_by x.size - i
+
+private theorem addrCmpLoop_eq_aux (x y : ByteArray) :
+    ∀ (n i : Nat), x.size - i = n →
+      addrCmpLoop x y i = List.compareLex (compare : UInt8 → UInt8 → Ordering)
+        (x.data.toList.drop i) (y.data.toList.drop i)
+  | 0, i, hn => by
+    unfold addrCmpLoop
+    have hx : ¬ i < x.size := by omega
+    simp only [hx, ↓reduceDIte]
+    have hxs : x.data.toList.length = x.size := Array.length_toList
+    have hys : y.data.toList.length = y.size := Array.length_toList
+    have hxge : x.data.toList.length ≤ i := by omega
+    rw [List.drop_eq_nil_of_le hxge]
+    by_cases hy : i < y.size
+    · simp only [hy, ↓reduceIte]
+      have hy' : i < y.data.toList.length := hys.symm ▸ hy
+      rw [List.drop_eq_getElem_cons hy']
+      rfl
+    · simp only [hy, ↓reduceIte]
+      have hyge : y.data.toList.length ≤ i := by omega
+      rw [List.drop_eq_nil_of_le hyge]
+      rfl
+  | n + 1, i, hn => by
+    unfold addrCmpLoop
+    have hx : i < x.size := by omega
+    simp only [hx, ↓reduceDIte]
+    have hxs : x.data.toList.length = x.size := Array.length_toList
+    have hys : y.data.toList.length = y.size := Array.length_toList
+    have hx' : i < x.data.toList.length := hxs.symm ▸ hx
+    rw [List.drop_eq_getElem_cons hx']
+    by_cases hy : i < y.size
+    · simp only [hy, ↓reduceDIte]
+      have hy' : i < y.data.toList.length := hys.symm ▸ hy
+      rw [List.drop_eq_getElem_cons hy']
+      have hgx : x[i]'hx = x.data.toList[i]'hx' := rfl
+      have hgy : y[i]'hy = y.data.toList[i]'hy' := rfl
+      rw [hgx, hgy, List.compareLex]
+      cases compare (x.data.toList[i]'hx') (y.data.toList[i]'hy')
+      · rfl
+      · exact addrCmpLoop_eq_aux x y n (i + 1) (by omega)
+      · rfl
+    · simp only [hy, ↓reduceDIte]
+      have hyge : y.data.toList.length ≤ i := by omega
+      rw [List.drop_eq_nil_of_le hyge]
+      rfl
+
+/-- Zero-allocation `Ord Address` comparison (`addrCmpFast_eq`). -/
+@[expose, inline] def addrCmpFast (a b : Address) : Ordering :=
+  addrCmpLoop a.hash b.hash 0
+
+theorem addrCmpFast_eq (a b : Address) : addrCmpFast a b = compare a b := by
+  have h := addrCmpLoop_eq_aux a.hash b.hash a.hash.size 0 (by simp)
+  simpa [addrCmpFast, compare, Ord.compare] using h
+
+/-- Zero-allocation `Ix.nameCompare a b == .lt` (`nameLtFast_eq`). -/
+@[expose, inline] def nameLtFast (a b : Name) : Bool :=
+  addrCmpFast a.getHash b.getHash == .lt
+
+theorem nameLtFast_eq (a b : Name) : nameLtFast a b = (Ix.nameCompare a b == .lt) := by
+  unfold nameLtFast Ix.nameCompare
+  rw [addrCmpFast_eq]
+
 /-- The canonical choice between two aliases (distinct names at one
     address): the earlier in seed order (`Ix.nameCompare`, the name hash). A
     total order on names that depends on nothing else, so a choice made with
@@ -221,6 +299,10 @@ instance : Inhabited CompileEnv where
     or iterated in. -/
 def aliasPrecedes (a b : Name) : Bool :=
   Ix.nameCompare a b == .lt
+
+@[csimp] theorem aliasPrecedes_eq_fast : @aliasPrecedes = @nameLtFast := by
+  funext a b
+  exact (nameLtFast_eq a b).symm
 
 /-- Insert `name` into a reverse index (address → one name) keeping the
     canonical alias (`aliasPrecedes`). The reverse index was filled
@@ -1728,6 +1810,537 @@ only nodes used at least twice in `sharing` and inlines single-use nodes. -/
   let uses := dagRoots.foldl (fun u e => addChildUses e u) uses1
   let (sharing, remap) := dagCompactLoop st.nodes uses 0 st.nodes.size (#[], #[])
   some (sharing, dagRoots.map (remapExpr remap))
+
+namespace DagMemo
+
+private theorem expr_eq_of_beq : ∀ {a b : Ixon.Expr}, (a == b) = true → a = b := by
+  intro a
+  induction a with
+  | sort x => intro b h; cases b with | sort y => exact congrArg _ (beq_iff_eq.mp (show (x == y) = true from h)) | _ => cases h
+  | var x => intro b h; cases b with | var y => exact congrArg _ (beq_iff_eq.mp (show (x == y) = true from h)) | _ => cases h
+  | ref x1 x2 =>
+    intro b h; cases b with
+    | ref y1 y2 =>
+      have h' : ((x1 == y1) && (x2 == y2)) = true := h
+      simp only [Bool.and_eq_true, beq_iff_eq] at h'
+      rw [h'.1, h'.2]
+    | _ => cases h
+  | recur x1 x2 =>
+    intro b h; cases b with
+    | recur y1 y2 =>
+      have h' : ((x1 == y1) && (x2 == y2)) = true := h
+      simp only [Bool.and_eq_true, beq_iff_eq] at h'
+      rw [h'.1, h'.2]
+    | _ => cases h
+  | prj x1 x2 x3 ih =>
+    intro b h; cases b with
+    | prj y1 y2 y3 =>
+      have h' : ((x1 == y1) && ((x2 == y2) && (x3 == y3))) = true := h
+      simp only [Bool.and_eq_true] at h'
+      rw [beq_iff_eq.mp h'.1, beq_iff_eq.mp h'.2.1, ih h'.2.2]
+    | _ => cases h
+  | str x => intro b h; cases b with | str y => exact congrArg _ (beq_iff_eq.mp (show (x == y) = true from h)) | _ => cases h
+  | nat x => intro b h; cases b with | nat y => exact congrArg _ (beq_iff_eq.mp (show (x == y) = true from h)) | _ => cases h
+  | app x1 x2 ih1 ih2 =>
+    intro b h; cases b with
+    | app y1 y2 =>
+      have h' : ((x1 == y1) && (x2 == y2)) = true := h
+      simp only [Bool.and_eq_true] at h'
+      rw [ih1 h'.1, ih2 h'.2]
+    | _ => cases h
+  | lam x1 x2 ih1 ih2 =>
+    intro b h; cases b with
+    | lam y1 y2 =>
+      have h' : ((x1 == y1) && (x2 == y2)) = true := h
+      simp only [Bool.and_eq_true] at h'
+      rw [ih1 h'.1, ih2 h'.2]
+    | _ => cases h
+  | all x1 x2 ih1 ih2 =>
+    intro b h; cases b with
+    | all y1 y2 =>
+      have h' : ((x1 == y1) && (x2 == y2)) = true := h
+      simp only [Bool.and_eq_true] at h'
+      rw [ih1 h'.1, ih2 h'.2]
+    | _ => cases h
+  | letE x1 x2 x3 x4 x5 ih1 ih2 ih3 =>
+    intro b h; cases b with
+    | letE y1 y2 y3 y4 y5 =>
+      have h' : ((x1 == y1) && ((x2 == y2) && ((x3 == y3) && ((x4 == y4) && (x5 == y5))))) = true := h
+      simp only [Bool.and_eq_true] at h'
+      rcases h' with ⟨e1, e2, e3, e4, e5⟩
+      rw [beq_iff_eq.mp e1, beq_iff_eq.mp e2, ih1 e3, ih2 e4, ih3 e5]
+    | _ => cases h
+  | share x => intro b h; cases b with | share y => exact congrArg _ (beq_iff_eq.mp (show (x == y) = true from h)) | _ => cases h
+
+private theorem expr_beq_refl : ∀ a : Ixon.Expr, (a == a) = true := by
+  intro a
+  induction a with
+  | sort x | var x | str x | nat x | share x => exact beq_self_eq_true x
+  | ref x1 x2 | recur x1 x2 =>
+    show ((x1 == x1) && (x2 == x2)) = true
+    rw [beq_self_eq_true, beq_self_eq_true]; rfl
+  | prj x1 x2 x3 ih =>
+    show ((x1 == x1) && ((x2 == x2) && (x3 == x3))) = true
+    rw [beq_self_eq_true, beq_self_eq_true, ih]; rfl
+  | app x1 x2 ih1 ih2 | lam x1 x2 ih1 ih2 | all x1 x2 ih1 ih2 =>
+    show ((x1 == x1) && (x2 == x2)) = true
+    rw [ih1, ih2]; rfl
+  | letE x1 x2 x3 x4 x5 ih1 ih2 ih3 =>
+    show ((x1 == x1) && ((x2 == x2) && ((x3 == x3) && ((x4 == x4) && (x5 == x5))))) = true
+    rw [beq_self_eq_true, beq_self_eq_true, ih1, ih2, ih3]; rfl
+
+private local instance : LawfulBEq Ixon.Expr where
+  eq_of_beq := expr_eq_of_beq
+  rfl := expr_beq_refl _
+
+private local instance : LawfulHashable Ixon.Expr where
+  hash_eq a b h := by rw [eq_of_beq h]
+
+/-- Every entry of `st.index` points to the matching node in `st.nodes`, within `UInt64.size`. -/
+def StateWF (st : DagState) : Prop :=
+  ∀ k idx, st.index[k]? = some idx →
+    ∃ h : idx < st.nodes.size, idx < UInt64.size ∧ st.nodes[idx]'h = k
+
+/-- Monotonic extension of a `DagState`: nodes are append-only, index entries persist,
+and once the table reaches `UInt64.size` no further mutations occur. -/
+def StateExt (st₁ st₂ : DagState) : Prop :=
+  ∃ hle : st₁.nodes.size ≤ st₂.nodes.size,
+    (∀ i (h : i < st₁.nodes.size), st₂.nodes[i]'(Nat.lt_of_lt_of_le h hle) = st₁.nodes[i]'h) ∧
+    (∀ (k : Ixon.Expr) (idx : Nat), st₁.index[k]? = some idx → st₂.index[k]? = some idx) ∧
+    (st₁.nodes.size ≥ UInt64.size → st₂ = st₁)
+
+theorem stateWF_empty : StateWF {} := by
+  intro k idx h; simp at h
+
+theorem stateExt_refl (st : DagState) : StateExt st st :=
+  ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ h => h, fun _ => rfl⟩
+
+theorem stateExt_trans {a b c : DagState} (hab : StateExt a b) (hbc : StateExt b c) :
+    StateExt a c := by
+  obtain ⟨hle1, hget1, hidx1, hcap1⟩ := hab
+  obtain ⟨hle2, hget2, hidx2, hcap2⟩ := hbc
+  refine ⟨Nat.le_trans hle1 hle2, fun i hi => ?_, fun k idx h => hidx2 k idx (hidx1 k idx h), fun hge => ?_⟩
+  · exact (hget2 i (Nat.lt_of_lt_of_le hi hle1)).trans (hget1 i hi)
+  · have hb : b = a := hcap1 hge
+    subst hb
+    exact hcap2 hge
+
+private theorem dagPush_hit {node : Ixon.Expr} {st : DagState} {idx : Nat}
+    (hwf : StateWF st) (hget : st.index[node]? = some idx) :
+    dagPush node st = (.share idx.toUInt64, st) := by
+  obtain ⟨hlt, h64, hval⟩ := hwf node idx hget
+  unfold dagPush
+  rw [hget]
+  dsimp only
+  have hcond : idx < st.nodes.size ∧ idx < UInt64.size := ⟨hlt, h64⟩
+  simp only [hcond]
+  have hbeq : (st.nodes[idx]'hlt == node) = true := hval ▸ expr_beq_refl node
+  simp [hbeq]
+
+private theorem dagPush_miss_lt {node : Ixon.Expr} {st : DagState}
+    (hget : st.index[node]? = none) (hlt : st.nodes.size < UInt64.size) :
+    dagPush node st = (.share st.nodes.size.toUInt64,
+      { nodes := st.nodes.push node, index := st.index.insert node st.nodes.size }) := by
+  unfold dagPush
+  rw [hget]
+  simp [hlt]
+
+private theorem dagPush_miss_ge {node : Ixon.Expr} {st : DagState}
+    (hget : st.index[node]? = none) (hge : ¬ st.nodes.size < UInt64.size) :
+    dagPush node st = (node, st) := by
+  unfold dagPush
+  rw [hget]
+  simp [hge]
+
+theorem dagPush_wf_ext_idem {node : Ixon.Expr} {st : DagState} (hwf : StateWF st) :
+    StateWF (dagPush node st).2 ∧
+    StateExt st (dagPush node st).2 ∧
+    (∀ st₂, StateWF st₂ → StateExt (dagPush node st).2 st₂ →
+      dagPush node st₂ = ((dagPush node st).1, st₂)) := by
+  cases hget : st.index[node]? with
+  | some idx =>
+    rw [dagPush_hit hwf hget]
+    exact ⟨hwf, stateExt_refl st, fun st₂ hwf₂ hext =>
+      dagPush_hit hwf₂ (hext.2.2.1 node idx hget)⟩
+  | none =>
+    by_cases hlt : st.nodes.size < UInt64.size
+    · rw [dagPush_miss_lt hget hlt]
+      dsimp only
+      let st' : DagState := { nodes := st.nodes.push node, index := st.index.insert node st.nodes.size }
+      have hwf' : StateWF st' := by
+        intro k idx hk
+        dsimp only [st'] at hk
+        rw [Std.HashMap.getElem?_insert] at hk
+        split at hk
+        · rename_i hbeq
+          cases hk
+          have hkeq : node = k := eq_of_beq hbeq
+          subst hkeq
+          exact ⟨by simp [st'], hlt, by simp [st']⟩
+        · obtain ⟨h1, h2, h3⟩ := hwf k idx hk
+          exact ⟨by simp [st']; omega, h2, by simp [st', Array.getElem_push_lt h1, h3]⟩
+      have hext : StateExt st st' := by
+        refine ⟨by simp [st'], fun i hi => by simp [st', Array.getElem_push_lt hi], fun k idx hk => ?_, fun hge => by omega⟩
+        dsimp only [st']
+        rw [Std.HashMap.getElem?_insert]
+        split
+        · rename_i hbeq
+          have hkeq : node = k := eq_of_beq hbeq
+          subst hkeq
+          rw [hget] at hk; cases hk
+        · exact hk
+      refine ⟨hwf', hext, fun st₂ hwf₂ hext₂ => ?_⟩
+      have hget' : st'.index[node]? = some st.nodes.size := by simp [st']
+      exact dagPush_hit hwf₂ (hext₂.2.2.1 node st.nodes.size hget')
+    · rw [dagPush_miss_ge hget hlt]
+      refine ⟨hwf, stateExt_refl st, fun st₂ _ hext₂ => ?_⟩
+      have hEq : st₂ = st := hext₂.2.2.2 (Nat.le_of_not_lt hlt)
+      subst hEq
+      exact dagPush_miss_ge hget hlt
+
+private theorem option_bind_some {α β : Type} {x : Option α} {f : α → Option β} {y : β}
+    (h : Option.bind x f = some y) : ∃ a, x = some a ∧ f a = some y := by
+  cases x with
+  | none => cases h
+  | some a => exact ⟨a, rfl, h⟩
+
+theorem dagIntern_wf_ext_idem : ∀ {e : Ixon.Expr} {st st' : DagState} {res : Ixon.Expr},
+    StateWF st → dagIntern e st = some (res, st') →
+    StateWF st' ∧ StateExt st st' ∧
+      (∀ st₂, StateWF st₂ → StateExt st' st₂ → dagIntern e st₂ = some (res, st₂))
+  | .share _, _, _, _, _, h => by cases h
+  | .sort _, st, st', res, hwf, h | .var _, st, st', res, hwf, h
+  | .ref _ _, st, st', res, hwf, h | .recur _ _, st, st', res, hwf, h
+  | .str _, st, st', res, hwf, h | .nat _, st, st', res, hwf, h => by
+    simp only [dagIntern, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨hwf, stateExt_refl st, fun _ _ _ => rfl⟩
+  | .prj t f v, st, st', res, hwf, h => by
+    simp only [dagIntern, bind] at h
+    obtain ⟨⟨v', st1⟩, hv, hpush⟩ := option_bind_some h
+    have hpeq := Option.some.inj hpush
+    obtain ⟨hwf1, hext1, hidem1⟩ := dagIntern_wf_ext_idem hwf hv
+    obtain ⟨hwf2, hext2, hidem2⟩ := dagPush_wf_ext_idem (node := .prj t f v') hwf1
+    rw [hpeq] at hwf2 hext2 hidem2
+    refine ⟨hwf2, stateExt_trans hext1 hext2, fun st₂ hwf₂ hext₂ => ?_⟩
+    simp only [dagIntern, bind, Option.bind,
+      hidem1 st₂ hwf₂ (stateExt_trans hext2 hext₂), hidem2 st₂ hwf₂ hext₂]
+  | .app f a, st, st', res, hwf, h => by
+    simp only [dagIntern, bind] at h
+    obtain ⟨⟨f', st1⟩, hf, h⟩ := option_bind_some h
+    obtain ⟨⟨a', st2⟩, ha, hpush⟩ := option_bind_some h
+    have hpeq := Option.some.inj hpush
+    obtain ⟨hwf1, hext1, hidem1⟩ := dagIntern_wf_ext_idem hwf hf
+    obtain ⟨hwf2, hext2, hidem2⟩ := dagIntern_wf_ext_idem hwf1 ha
+    obtain ⟨hwf3, hext3, hidem3⟩ := dagPush_wf_ext_idem (node := .app f' a') hwf2
+    rw [hpeq] at hwf3 hext3 hidem3
+    refine ⟨hwf3, stateExt_trans (stateExt_trans hext1 hext2) hext3, fun st₂ hwf₂ hext₂ => ?_⟩
+    simp only [dagIntern, bind, Option.bind,
+      hidem1 st₂ hwf₂ (stateExt_trans (stateExt_trans hext2 hext3) hext₂),
+      hidem2 st₂ hwf₂ (stateExt_trans hext3 hext₂),
+      hidem3 st₂ hwf₂ hext₂]
+  | .lam t b, st, st', res, hwf, h => by
+    simp only [dagIntern, bind] at h
+    obtain ⟨⟨t', st1⟩, ht, h⟩ := option_bind_some h
+    obtain ⟨⟨b', st2⟩, hb, hpush⟩ := option_bind_some h
+    have hpeq := Option.some.inj hpush
+    obtain ⟨hwf1, hext1, hidem1⟩ := dagIntern_wf_ext_idem hwf ht
+    obtain ⟨hwf2, hext2, hidem2⟩ := dagIntern_wf_ext_idem hwf1 hb
+    obtain ⟨hwf3, hext3, hidem3⟩ := dagPush_wf_ext_idem (node := .lam t' b') hwf2
+    rw [hpeq] at hwf3 hext3 hidem3
+    refine ⟨hwf3, stateExt_trans (stateExt_trans hext1 hext2) hext3, fun st₂ hwf₂ hext₂ => ?_⟩
+    simp only [dagIntern, bind, Option.bind,
+      hidem1 st₂ hwf₂ (stateExt_trans (stateExt_trans hext2 hext3) hext₂),
+      hidem2 st₂ hwf₂ (stateExt_trans hext3 hext₂),
+      hidem3 st₂ hwf₂ hext₂]
+  | .all t b, st, st', res, hwf, h => by
+    simp only [dagIntern, bind] at h
+    obtain ⟨⟨t', st1⟩, ht, h⟩ := option_bind_some h
+    obtain ⟨⟨b', st2⟩, hb, hpush⟩ := option_bind_some h
+    have hpeq := Option.some.inj hpush
+    obtain ⟨hwf1, hext1, hidem1⟩ := dagIntern_wf_ext_idem hwf ht
+    obtain ⟨hwf2, hext2, hidem2⟩ := dagIntern_wf_ext_idem hwf1 hb
+    obtain ⟨hwf3, hext3, hidem3⟩ := dagPush_wf_ext_idem (node := .all t' b') hwf2
+    rw [hpeq] at hwf3 hext3 hidem3
+    refine ⟨hwf3, stateExt_trans (stateExt_trans hext1 hext2) hext3, fun st₂ hwf₂ hext₂ => ?_⟩
+    simp only [dagIntern, bind, Option.bind,
+      hidem1 st₂ hwf₂ (stateExt_trans (stateExt_trans hext2 hext3) hext₂),
+      hidem2 st₂ hwf₂ (stateExt_trans hext3 hext₂),
+      hidem3 st₂ hwf₂ hext₂]
+  | .letE nd m t v b, st, st', res, hwf, h => by
+    simp only [dagIntern, bind] at h
+    obtain ⟨⟨t', st1⟩, ht, h⟩ := option_bind_some h
+    obtain ⟨⟨v', st2⟩, hv, h⟩ := option_bind_some h
+    obtain ⟨⟨b', st3⟩, hb, hpush⟩ := option_bind_some h
+    have hpeq := Option.some.inj hpush
+    obtain ⟨hwf1, hext1, hidem1⟩ := dagIntern_wf_ext_idem hwf ht
+    obtain ⟨hwf2, hext2, hidem2⟩ := dagIntern_wf_ext_idem hwf1 hv
+    obtain ⟨hwf3, hext3, hidem3⟩ := dagIntern_wf_ext_idem hwf2 hb
+    obtain ⟨hwf4, hext4, hidem4⟩ := dagPush_wf_ext_idem (node := .letE nd m t' v' b') hwf3
+    rw [hpeq] at hwf4 hext4 hidem4
+    refine ⟨hwf4, stateExt_trans (stateExt_trans (stateExt_trans hext1 hext2) hext3) hext4,
+      fun st₂ hwf₂ hext₂ => ?_⟩
+    simp only [dagIntern, bind, Option.bind,
+      hidem1 st₂ hwf₂ (stateExt_trans (stateExt_trans (stateExt_trans hext2 hext3) hext4) hext₂),
+      hidem2 st₂ hwf₂ (stateExt_trans (stateExt_trans hext3 hext4) hext₂),
+      hidem3 st₂ hwf₂ (stateExt_trans hext4 hext₂),
+      hidem4 st₂ hwf₂ hext₂]
+
+structure Entry where
+  src : Ixon.Expr
+  res : Ixon.Expr
+
+abbrev Memo := Std.HashMap USize Entry
+
+def MemoInv (st : DagState) (memo : Memo) : Prop :=
+  ∀ (k : USize) (entry : Entry), memo[k]? = some entry →
+    ∀ st₂, StateWF st₂ → StateExt st st₂ → dagIntern entry.src st₂ = some (entry.res, st₂)
+
+theorem memoInv_empty (st : DagState) : MemoInv st {} := by
+  intro k entry h; simp at h
+
+theorem memoInv_mono {st₁ st₂ : DagState} {memo : Memo}
+    (hext : StateExt st₁ st₂) (hinv : MemoInv st₁ memo) : MemoInv st₂ memo :=
+  fun k entry hk st₃ hwf₃ hext₃ => hinv k entry hk st₃ hwf₃ (stateExt_trans hext hext₃)
+
+theorem memoInv_insert {st : DagState} {memo : Memo} {k : USize} {src res : Ixon.Expr}
+    (hinv : MemoInv st memo)
+    (hidem : ∀ st₂, StateWF st₂ → StateExt st st₂ → dagIntern src st₂ = some (res, st₂)) :
+    MemoInv st (memo.insert k ⟨src, res⟩) := by
+  intro k' entry hk' st₂ hwf₂ hext₂
+  rw [Std.HashMap.getElem?_insert] at hk'
+  split at hk'
+  · cases hk'
+    exact hidem st₂ hwf₂ hext₂
+  · exact hinv k' entry hk' st₂ hwf₂ hext₂
+
+@[inline] def probe (memo : Memo) (pa : USize) (e : @& Ixon.Expr) (st : DagState)
+    (hwf : StateWF st) (hinv : MemoInv st memo) :
+    Option { res : Ixon.Expr // dagIntern e st = some (res, st) } :=
+  match hget : memo[pa]? with
+  | none => none
+  | some entry =>
+    if heq : withPtrEq entry.src e (fun _ => entry.src == e)
+        (fun same => same ▸ expr_beq_refl entry.src) = true then
+      have hsrc : entry.src = e := expr_eq_of_beq heq
+      some ⟨entry.res, hsrc ▸ hinv pa entry hget st hwf (stateExt_refl st)⟩
+    else none
+
+structure Res (e : Ixon.Expr) (st : DagState) where
+  out : Option (Ixon.Expr × DagState)
+  eq : out = dagIntern e st
+  memo : Memo
+  inv : ∀ r st', out = some (r, st') → StateWF st' ∧ StateExt st st' ∧ MemoInv st' memo
+
+/-- Pointer-memoized `dagIntern`: visits each distinct heap `Ixon.Expr` DAG node once,
+returning the exact result of `dagIntern` (with identical table layout and indices). -/
+def go (e : @& Ixon.Expr) (st : DagState) (memo : Memo)
+    (hwf : StateWF st) (hinv : MemoInv st memo) : Squash (Res e st) :=
+  match e with
+  | .share _ => Squash.mk ⟨none, rfl, memo, fun _ _ h => by cases h⟩
+  | .sort u => Squash.mk ⟨some (.sort u, st), rfl, memo, fun _ _ h => by
+      cases h; exact ⟨hwf, stateExt_refl st, hinv⟩⟩
+  | .var i => Squash.mk ⟨some (.var i, st), rfl, memo, fun _ _ h => by
+      cases h; exact ⟨hwf, stateExt_refl st, hinv⟩⟩
+  | .ref i us => Squash.mk ⟨some (.ref i us, st), rfl, memo, fun _ _ h => by
+      cases h; exact ⟨hwf, stateExt_refl st, hinv⟩⟩
+  | .recur i us => Squash.mk ⟨some (.recur i us, st), rfl, memo, fun _ _ h => by
+      cases h; exact ⟨hwf, stateExt_refl st, hinv⟩⟩
+  | .str i => Squash.mk ⟨some (.str i, st), rfl, memo, fun _ _ h => by
+      cases h; exact ⟨hwf, stateExt_refl st, hinv⟩⟩
+  | .nat i => Squash.mk ⟨some (.nat i, st), rfl, memo, fun _ _ h => by
+      cases h; exact ⟨hwf, stateExt_refl st, hinv⟩⟩
+  | e =>
+    withPtrAddr e (fun pa =>
+      match probe memo pa e st hwf hinv with
+      | some hit => Squash.mk ⟨some (hit.1, st), hit.2.symm, memo, fun _ _ h => by
+          cases h; exact ⟨hwf, stateExt_refl st, hinv⟩⟩
+      | none =>
+        let node : Squash (Res e st) := match e with
+          | .prj t f v =>
+            Squash.lift (go v st memo hwf hinv) fun rv =>
+              match hrv : rv.out with
+              | none => Squash.mk ⟨none, by simp [dagIntern, ← rv.eq, hrv], rv.memo,
+                  fun _ _ h => by cases h⟩
+              | some (v', st1) =>
+                let ⟨hwf1, hext1, hinv1⟩ := rv.inv v' st1 hrv
+                let p := dagPush (.prj t f v') st1
+                let hpush := dagPush_wf_ext_idem (node := .prj t f v') hwf1
+                have heq : some (p.1, p.2) = dagIntern (.prj t f v) st := by
+                  simp [dagIntern, ← rv.eq, hrv, p]
+                Squash.mk ⟨some (p.1, p.2), heq, rv.memo, fun r st' h => by
+                  cases h
+                  exact ⟨hpush.1, stateExt_trans hext1 hpush.2.1, memoInv_mono hpush.2.1 hinv1⟩⟩
+          | .app f a =>
+            Squash.lift (go f st memo hwf hinv) fun rf =>
+              match hrf : rf.out with
+              | none => Squash.mk ⟨none, by simp [dagIntern, ← rf.eq, hrf], rf.memo,
+                  fun _ _ h => by cases h⟩
+              | some (f', st1) =>
+                let ⟨hwf1, hext1, hinv1⟩ := rf.inv f' st1 hrf
+                Squash.lift (go a st1 rf.memo hwf1 hinv1) fun ra =>
+                  match hra : ra.out with
+                  | none => Squash.mk ⟨none, by simp [dagIntern, ← rf.eq, hrf, ← ra.eq, hra], ra.memo,
+                      fun _ _ h => by cases h⟩
+                  | some (a', st2) =>
+                    let ⟨hwf2, hext2, hinv2⟩ := ra.inv a' st2 hra
+                    let p := dagPush (.app f' a') st2
+                    let hpush := dagPush_wf_ext_idem (node := .app f' a') hwf2
+                    have heq : some (p.1, p.2) = dagIntern (.app f a) st := by
+                      simp [dagIntern, ← rf.eq, hrf, ← ra.eq, hra, p]
+                    Squash.mk ⟨some (p.1, p.2), heq, ra.memo, fun r st' h => by
+                      cases h
+                      exact ⟨hpush.1, stateExt_trans (stateExt_trans hext1 hext2) hpush.2.1,
+                        memoInv_mono hpush.2.1 hinv2⟩⟩
+          | .lam t b =>
+            Squash.lift (go t st memo hwf hinv) fun rt =>
+              match hrt : rt.out with
+              | none => Squash.mk ⟨none, by simp [dagIntern, ← rt.eq, hrt], rt.memo,
+                  fun _ _ h => by cases h⟩
+              | some (t', st1) =>
+                let ⟨hwf1, hext1, hinv1⟩ := rt.inv t' st1 hrt
+                Squash.lift (go b st1 rt.memo hwf1 hinv1) fun rb =>
+                  match hrb : rb.out with
+                  | none => Squash.mk ⟨none, by simp [dagIntern, ← rt.eq, hrt, ← rb.eq, hrb], rb.memo,
+                      fun _ _ h => by cases h⟩
+                  | some (b', st2) =>
+                    let ⟨hwf2, hext2, hinv2⟩ := rb.inv b' st2 hrb
+                    let p := dagPush (.lam t' b') st2
+                    let hpush := dagPush_wf_ext_idem (node := .lam t' b') hwf2
+                    have heq : some (p.1, p.2) = dagIntern (.lam t b) st := by
+                      simp [dagIntern, ← rt.eq, hrt, ← rb.eq, hrb, p]
+                    Squash.mk ⟨some (p.1, p.2), heq, rb.memo, fun r st' h => by
+                      cases h
+                      exact ⟨hpush.1, stateExt_trans (stateExt_trans hext1 hext2) hpush.2.1,
+                        memoInv_mono hpush.2.1 hinv2⟩⟩
+          | .all t b =>
+            Squash.lift (go t st memo hwf hinv) fun rt =>
+              match hrt : rt.out with
+              | none => Squash.mk ⟨none, by simp [dagIntern, ← rt.eq, hrt], rt.memo,
+                  fun _ _ h => by cases h⟩
+              | some (t', st1) =>
+                let ⟨hwf1, hext1, hinv1⟩ := rt.inv t' st1 hrt
+                Squash.lift (go b st1 rt.memo hwf1 hinv1) fun rb =>
+                  match hrb : rb.out with
+                  | none => Squash.mk ⟨none, by simp [dagIntern, ← rt.eq, hrt, ← rb.eq, hrb], rb.memo,
+                      fun _ _ h => by cases h⟩
+                  | some (b', st2) =>
+                    let ⟨hwf2, hext2, hinv2⟩ := rb.inv b' st2 hrb
+                    let p := dagPush (.all t' b') st2
+                    let hpush := dagPush_wf_ext_idem (node := .all t' b') hwf2
+                    have heq : some (p.1, p.2) = dagIntern (.all t b) st := by
+                      simp [dagIntern, ← rt.eq, hrt, ← rb.eq, hrb, p]
+                    Squash.mk ⟨some (p.1, p.2), heq, rb.memo, fun r st' h => by
+                      cases h
+                      exact ⟨hpush.1, stateExt_trans (stateExt_trans hext1 hext2) hpush.2.1,
+                        memoInv_mono hpush.2.1 hinv2⟩⟩
+          | .letE nd m t v b =>
+            Squash.lift (go t st memo hwf hinv) fun rt =>
+              match hrt : rt.out with
+              | none => Squash.mk ⟨none, by simp [dagIntern, ← rt.eq, hrt], rt.memo,
+                  fun _ _ h => by cases h⟩
+              | some (t', st1) =>
+                let ⟨hwf1, hext1, hinv1⟩ := rt.inv t' st1 hrt
+                Squash.lift (go v st1 rt.memo hwf1 hinv1) fun rv =>
+                  match hrv : rv.out with
+                  | none => Squash.mk ⟨none, by simp [dagIntern, ← rt.eq, hrt, ← rv.eq, hrv], rv.memo,
+                      fun _ _ h => by cases h⟩
+                  | some (v', st2) =>
+                    let ⟨hwf2, hext2, hinv2⟩ := rv.inv v' st2 hrv
+                    Squash.lift (go b st2 rv.memo hwf2 hinv2) fun rb =>
+                      match hrb : rb.out with
+                      | none => Squash.mk ⟨none, by simp [dagIntern, ← rt.eq, hrt, ← rv.eq, hrv, ← rb.eq, hrb],
+                          rb.memo, fun _ _ h => by cases h⟩
+                      | some (b', st3) =>
+                        let ⟨hwf3, hext3, hinv3⟩ := rb.inv b' st3 hrb
+                        let p := dagPush (.letE nd m t' v' b') st3
+                        let hpush := dagPush_wf_ext_idem (node := .letE nd m t' v' b') hwf3
+                        have heq : some (p.1, p.2) = dagIntern (.letE nd m t v b) st := by
+                          simp [dagIntern, ← rt.eq, hrt, ← rv.eq, hrv, ← rb.eq, hrb, p]
+                        Squash.mk ⟨some (p.1, p.2), heq, rb.memo, fun r st' h => by
+                          cases h
+                          exact ⟨hpush.1,
+                            stateExt_trans (stateExt_trans (stateExt_trans hext1 hext2) hext3) hpush.2.1,
+                            memoInv_mono hpush.2.1 hinv3⟩⟩
+          | .share _ => Squash.mk ⟨none, rfl, memo, fun _ _ h => by cases h⟩
+          | .sort u => Squash.mk ⟨some (.sort u, st), rfl, memo, fun _ _ h => by
+              cases h; exact ⟨hwf, stateExt_refl st, hinv⟩⟩
+          | .var i => Squash.mk ⟨some (.var i, st), rfl, memo, fun _ _ h => by
+              cases h; exact ⟨hwf, stateExt_refl st, hinv⟩⟩
+          | .ref i us => Squash.mk ⟨some (.ref i us, st), rfl, memo, fun _ _ h => by
+              cases h; exact ⟨hwf, stateExt_refl st, hinv⟩⟩
+          | .recur i us => Squash.mk ⟨some (.recur i us, st), rfl, memo, fun _ _ h => by
+              cases h; exact ⟨hwf, stateExt_refl st, hinv⟩⟩
+          | .str i => Squash.mk ⟨some (.str i, st), rfl, memo, fun _ _ h => by
+              cases h; exact ⟨hwf, stateExt_refl st, hinv⟩⟩
+          | .nat i => Squash.mk ⟨some (.nat i, st), rfl, memo, fun _ _ h => by
+              cases h; exact ⟨hwf, stateExt_refl st, hinv⟩⟩
+        Squash.lift node fun r =>
+          match hr : r.out with
+          | none => Squash.mk r
+          | some (res, st') =>
+            have hinv' := r.inv res st' hr
+            have hidem := (dagIntern_wf_ext_idem hwf (r.eq.symm.trans hr)).2.2
+            Squash.mk ⟨r.out, r.eq, r.memo.insert pa ⟨e, res⟩, fun r0 st0 h0 => by
+              rw [hr] at h0; cases h0
+              exact ⟨hinv'.1, hinv'.2.1, memoInv_insert hinv'.2.2 hidem⟩⟩)
+      (fun _ _ => Subsingleton.elim _ _)
+
+structure ResList (rs : List Ixon.Expr) (st : DagState) where
+  out : Option (List Ixon.Expr × DagState)
+  eq : out = dagInternRootsList rs st
+  memo : Memo
+
+def goList (rs : List Ixon.Expr) (st : DagState) (memo : Memo)
+    (hwf : StateWF st) (hinv : MemoInv st memo) : Squash (ResList rs st) :=
+  match rs with
+  | [] => Squash.mk ⟨some ([], st), rfl, memo⟩
+  | e :: rest =>
+    Squash.lift (go e st memo hwf hinv) fun re =>
+      match hre : re.out with
+      | none => Squash.mk ⟨none, by simp [dagInternRootsList, ← re.eq, hre], re.memo⟩
+      | some (e', st1) =>
+        let ⟨hwf1, _, hinv1⟩ := re.inv e' st1 hre
+        Squash.lift (goList rest st1 re.memo hwf1 hinv1) fun rr =>
+          match hrr : rr.out with
+          | none => Squash.mk ⟨none, by simp [dagInternRootsList, ← re.eq, hre, ← rr.eq, hrr], rr.memo⟩
+          | some (rest', st2) =>
+            Squash.mk ⟨some (e' :: rest', st2),
+              by simp [dagInternRootsList, ← re.eq, hre, ← rr.eq, hrr], rr.memo⟩
+
+structure RootsVal (rs : List Ixon.Expr) where
+  out : Option (List Ixon.Expr × DagState)
+  eq : out = dagInternRootsList rs {}
+
+instance (rs : List Ixon.Expr) : Subsingleton (RootsVal rs) :=
+  ⟨fun ⟨a, ha⟩ ⟨b, hb⟩ => by subst ha; subst hb; rfl⟩
+
+def internRootsVal (rs : List Ixon.Expr) : RootsVal rs :=
+  Squash.lift (goList rs {} {} stateWF_empty (memoInv_empty {})) fun r => ⟨r.out, r.eq⟩
+
+def internRoots (rs : List Ixon.Expr) : Option (List Ixon.Expr × DagState) :=
+  (internRootsVal rs).out
+
+theorem internRoots_eq (rs : List Ixon.Expr) : internRoots rs = dagInternRootsList rs {} :=
+  (internRootsVal rs).eq
+
+end DagMemo
+
+/-- Pointer-memoized runtime implementation of `dagShareRoots` (`dagShareRoots_eq_memo`). -/
+@[expose] def dagShareRootsMemo (roots : Array Ixon.Expr) :
+    Option (Array Ixon.Expr × Array Ixon.Expr) := do
+  let (dagRootsList, st) ← DagMemo.internRoots roots.toList
+  let dagRoots := dagRootsList.toArray
+  let uses0 := Array.replicate st.nodes.size 0
+  let uses1 := st.nodes.foldl (fun u e => addChildUses e u) uses0
+  let uses := dagRoots.foldl (fun u e => addChildUses e u) uses1
+  let (sharing, remap) := dagCompactLoop st.nodes uses 0 st.nodes.size (#[], #[])
+  some (sharing, dagRoots.map (remapExpr remap))
+
+@[csimp] theorem dagShareRoots_eq_memo : @dagShareRoots = @dagShareRootsMemo := by
+  funext roots
+  unfold dagShareRoots dagShareRootsMemo
+  rw [DagMemo.internRoots_eq]
 
 /-- Assemble a block `Constant` with lightweight bottom-up DAG sharing after
     checking `Ixon.WireCheck.validInfo` and `Ixon.WireCheck.validExpr`. -/

@@ -1,4 +1,10 @@
 module
+import Std.Data.HashSet.Lemmas
+import Std.Data.HashMap.Lemmas
+import all Init.Util
+import all Ix.Common
+import all Ix.Environment
+import all IxCK.Kernel.Key
 public import Ix.Cert.Compile
 public import Ix.Compile.ReadyCompile
 public import Ix.Typing
@@ -386,6 +392,47 @@ all other representations compare both `rawBytes` and `get?`. -/
   else
     lc.rawBytes == lc'.rawBytes && lc.get? == lc'.get?
 
+private theorem byteArray_beq_eq_ix (a b : ByteArray) :
+    ByteArray.beq a b = (a == b) := by
+  rcases a with ⟨ad⟩; rcases b with ⟨bd⟩; rfl
+
+@[expose, inline] def optByteArrayBeq (x : Option ByteArray) (b : ByteArray) : Bool :=
+  match x with
+  | some a => ByteArray.beq a b
+  | none => false
+
+private theorem optByteArrayBeq_eq (x : Option ByteArray) (b : ByteArray) :
+    optByteArrayBeq x b = (x == some b) := by
+  cases x with
+  | none => rfl
+  | some a => exact byteArray_beq_eq_ix a b
+
+/-- Zero-copy `lazyConstantPreserved`: uses `withPtrEq` + `ByteArray.beq` (`lean_sarray_dec_eq`)
+instead of `instBEqByteArray_ix.beq` (which unpacked `.data` into boxed `Array UInt8` copies!)
+(`lazyConstantPreserved_eq_fast`). -/
+@[expose] def lazyConstantPreservedFast (lc lc' : Ixon.LazyConstant) : Bool :=
+  if lc.off == lc'.off && lc.len == lc'.len &&
+     lc.cache.isNone && lc'.cache.isNone &&
+     withPtrEq lc.buf lc'.buf (fun _ => ByteArray.beq lc.buf lc'.buf)
+       (fun h => by rw [h]; exact beq_self_eq_true lc'.buf.data) then
+    true
+  else
+    ByteArray.beq lc.rawBytes lc'.rawBytes && lc.get? == lc'.get?
+
+@[csimp] theorem lazyConstantPreserved_eq_fast :
+    @lazyConstantPreserved = @lazyConstantPreservedFast := by
+  funext lc lc'
+  unfold lazyConstantPreserved lazyConstantPreservedFast
+  show (if lc.off == lc'.off && lc.len == lc'.len &&
+      lc.cache.isNone && lc'.cache.isNone &&
+      lc.buf == lc'.buf then true
+    else lc.rawBytes == lc'.rawBytes && lc.get? == lc'.get?) =
+    (if lc.off == lc'.off && lc.len == lc'.len &&
+      lc.cache.isNone && lc'.cache.isNone &&
+      ByteArray.beq lc.buf lc'.buf then true
+    else ByteArray.beq lc.rawBytes lc'.rawBytes && lc.get? == lc'.get?)
+  simp only [byteArray_beq_eq_ix]
+
 /-- Whether `artifact` preserves every constant (address, raw bytes, and decoded
 record), blob, reducibility hint, root (`main`), assumption set, and existing
 role binding of `ixe`. Applies to both finalized and `--anon`-stripped
@@ -404,6 +451,102 @@ artifacts. -/
    | none => true
    | some b => artifact.roleBinding == some b)
 
+private theorem task_get_spawn_cc {α : Type} (fn : Unit → α) (prio : Task.Priority) :
+    (Task.spawn fn prio).get = fn () := rfl
+
+private theorem array_all_flatten_cc {α : Type} (p : α → Bool) (xss : Array (Array α)) :
+    xss.flatten.all p = xss.all (fun xs => xs.all p) := by
+  cases h : xss.all (fun xs => xs.all p) with
+  | true =>
+    rw [Array.all_eq_true_iff_forall_mem] at h ⊢
+    intro x hx
+    rw [Array.mem_flatten] at hx
+    obtain ⟨xs, hxs, hx⟩ := hx
+    exact (Array.all_eq_true_iff_forall_mem.mp (h xs hxs)) x hx
+  | false =>
+    apply Bool.eq_false_iff.mpr
+    intro ht
+    have hall : xss.all (fun xs => xs.all p) = true := by
+      rw [Array.all_eq_true_iff_forall_mem]
+      intro xs hxs
+      rw [Array.all_eq_true_iff_forall_mem]
+      intro x hx
+      exact (Array.all_eq_true_iff_forall_mem.mp ht) x (Array.mem_flatten.mpr ⟨xs, hxs, hx⟩)
+    rw [hall] at h; cases h
+
+/-- Parallel `xs.toList.all p` evaluated on `width` contiguous chunks. -/
+@[expose] def parAll {α : Type} (width : Nat) (p : α → Bool) (xs : Array α) : Bool :=
+  let width := max 1 width
+  let n := xs.size
+  let size := (n + width - 1) / width
+  let chunks := if size == 0 then 0 else (n + size - 1) / size
+  let tasks := (Array.range chunks).map fun c =>
+    Task.spawn fun _ => (xs.extract (c * size) ((c + 1) * size)).all p
+  tasks.all (·.get)
+
+private theorem parAll_eq_array {α : Type} (width : Nat) (p : α → Bool) (xs : Array α) :
+    parAll width p xs = xs.all p := by
+  unfold parAll
+  dsimp only
+  have hw : 0 < max 1 width := Nat.lt_of_lt_of_le Nat.zero_lt_one (Nat.le_max_left 1 width)
+  have hcover := Ix.Compile.Parallel.chunks_cover xs.size (max 1 width) hw
+  have hflat := Ix.Compile.Parallel.slices_flatten xs ((xs.size + max 1 width - 1) / max 1 width)
+    (if ((xs.size + max 1 width - 1) / max 1 width == 0) = true then 0
+     else (xs.size + (xs.size + max 1 width - 1) / max 1 width - 1) / ((xs.size + max 1 width - 1) / max 1 width))
+  rw [Array.extract_eq_self_of_le hcover] at hflat
+  conv => rhs; rw [← hflat, array_all_flatten_cc]
+  simp only [Array.all_map, Function.comp_def, task_get_spawn_cc]
+
+private theorem parAll_eq_toList {α : Type} (width : Nat) (p : α → Bool) (xs : Array α) :
+    parAll width p xs = xs.toList.all p := by
+  rw [parAll_eq_array]
+  cases h : xs.toList.all p with
+  | true =>
+    rw [Array.all_eq_true_iff_forall_mem]
+    intro x hx
+    exact List.all_eq_true.mp h x (Array.mem_toList_iff.mpr hx)
+  | false =>
+    apply Bool.eq_false_iff.mpr
+    intro ht
+    have hl : xs.toList.all p = true := List.all_eq_true.mpr fun x hx =>
+      (Array.all_eq_true_iff_forall_mem.mp ht) x (Array.mem_toList_iff.mp hx)
+    rw [hl] at h; cases h
+
+private theorem parAll_hashMap_eq_toList {α β : Type} [BEq α] [Hashable α]
+    (width : Nat) (p : α × β → Bool) (m : Std.HashMap α β) :
+    parAll width p m.toArray = m.toList.all p := by
+  rw [parAll_eq_toList, ← Std.HashMap.toArray_toList, List.toList_toArray]
+
+private theorem parAll_hashSet_eq_toList {α : Type} [BEq α] [Hashable α]
+    (width : Nat) (p : α → Bool) (s : Std.HashSet α) :
+    parAll width p s.toArray = s.toList.all p := by
+  rw [parAll_eq_toList, ← Std.HashSet.toArray_toList, List.toList_toArray]
+
+/-- Parallel `finalizedExtendsAnon` (`finalizedExtendsAnon_eq_par`). -/
+@[expose] def finalizedExtendsAnonPar (ixe artifact : Ixon.Env) : Bool :=
+  let constsTask := Task.spawn fun _ =>
+    parAll 256 (fun (a, lc) =>
+      match artifact.consts.get? a with
+      | some lc' => lazyConstantPreserved lc lc'
+      | none => false) ixe.consts.toArray
+  let blobsTask := Task.spawn fun _ =>
+    parAll 64 (fun (a, b) => optByteArrayBeq (artifact.blobs.get? a) b) ixe.blobs.toArray
+  let hintsTask := Task.spawn fun _ =>
+    parAll 64 (fun (a, h) => artifact.anonHints.get? a == some h) ixe.anonHints.toArray
+  let rest :=
+    (artifact.main == ixe.main) &&
+    (ixe.assumptions.toList.all fun a => artifact.assumptions.contains a) &&
+    (artifact.assumptions.toList.all fun a => ixe.assumptions.contains a) &&
+    (match ixe.roleBinding with
+     | none => true
+     | some b => artifact.roleBinding == some b)
+  constsTask.get && blobsTask.get && hintsTask.get && rest
+
+@[csimp] theorem finalizedExtendsAnon_eq_par : @finalizedExtendsAnon = @finalizedExtendsAnonPar := by
+  funext ixe artifact
+  unfold finalizedExtendsAnon finalizedExtendsAnonPar
+  simp only [task_get_spawn_cc, parAll_hashMap_eq_toList, optByteArrayBeq_eq, Bool.and_assoc]
+
 /-- Whether `artifact` extends `ixe` while preserving every constant, blob,
 reducibility hint, root (`main`), assumption set, existing role binding, and
 every published entry's exact name and address in `named` (without altering
@@ -415,6 +558,20 @@ published addresses). For `--anon`-stripped artifacts, use
     match artifact.named.getKey? n, artifact.named.get? n with
     | some k, some d' => Ix.Name.beqRaw k n && d'.addr == d.addr
     | _, _ => false)
+
+/-- Parallel `finalizedExtends` (`finalizedExtends_eq_par`). -/
+@[expose] def finalizedExtendsPar (ixe artifact : Ixon.Env) : Bool :=
+  let namedTask := Task.spawn fun _ =>
+    parAll 64 (fun (n, d) =>
+      match artifact.named.getKey? n, artifact.named.get? n with
+      | some k, some d' => Ix.Name.beqRaw k n && d'.addr == d.addr
+      | _, _ => false) ixe.named.toArray
+  finalizedExtendsAnon ixe artifact && namedTask.get
+
+@[csimp] theorem finalizedExtends_eq_par : @finalizedExtends = @finalizedExtendsPar := by
+  funext ixe artifact
+  unfold finalizedExtends finalizedExtendsPar
+  simp only [task_get_spawn_cc, parAll_hashMap_eq_toList]
 
 /-- Up to three recorded failures, root causes first (`Ix.Cli.rootCausesFirst`). -/
 def recordedFailures (failures : Std.HashMap Ix.Name String) : String :=
@@ -553,6 +710,198 @@ open Ix.Kernel Ix.Kernel.Reader
   | .mdata _ e _ | .proj _ _ e _ => hasStrLit e
   | _ => false
 
+@[expose] def hasStrLitGo (e : Ix.Expr) (seen : Std.HashSet Ix.Compile.ExactKey.ExprKey) :
+    Bool × Std.HashSet Ix.Compile.ExactKey.ExprKey :=
+  match e with
+  | .lit (.strVal _) _ => (true, seen)
+  | .app f a _ =>
+    if seen.contains ⟨e⟩ then (false, seen)
+    else
+      let r1 := hasStrLitGo f seen
+      if r1.1 then (true, r1.2)
+      else
+        let r2 := hasStrLitGo a r1.2
+        if r2.1 then (true, r2.2) else (false, r2.2.insert ⟨e⟩)
+  | .lam _ t b _ _ | .forallE _ t b _ _ =>
+    if seen.contains ⟨e⟩ then (false, seen)
+    else
+      let r1 := hasStrLitGo t seen
+      if r1.1 then (true, r1.2)
+      else
+        let r2 := hasStrLitGo b r1.2
+        if r2.1 then (true, r2.2) else (false, r2.2.insert ⟨e⟩)
+  | .letE _ t v b _ _ =>
+    if seen.contains ⟨e⟩ then (false, seen)
+    else
+      let r1 := hasStrLitGo t seen
+      if r1.1 then (true, r1.2)
+      else
+        let r2 := hasStrLitGo v r1.2
+        if r2.1 then (true, r2.2)
+        else
+          let r3 := hasStrLitGo b r2.2
+          if r3.1 then (true, r3.2) else (false, r3.2.insert ⟨e⟩)
+  | .mdata _ x _ | .proj _ _ x _ =>
+    if seen.contains ⟨e⟩ then (false, seen)
+    else
+      let r1 := hasStrLitGo x seen
+      if r1.1 then (true, r1.2) else (false, r1.2.insert ⟨e⟩)
+  | _ => (false, seen)
+
+private theorem hasStrLitGo_spec (e : Ix.Expr) (seen : Std.HashSet Ix.Compile.ExactKey.ExprKey)
+    (hseen : ∀ x, seen.contains ⟨x⟩ = true → hasStrLit x = false) :
+    (hasStrLitGo e seen).1 = hasStrLit e ∧
+    (∀ x, (hasStrLitGo e seen).2.contains ⟨x⟩ = true → hasStrLit x = false) := by
+  induction e generalizing seen with
+  | lit l _ => cases l <;> exact ⟨rfl, hseen⟩
+  | bvar _ _ | fvar _ _ | mvar _ _ | sort _ _ | const _ _ _ => exact ⟨rfl, hseen⟩
+  | app f a h ihf iha =>
+    unfold hasStrLitGo
+    dsimp only
+    split
+    · rename_i hmem
+      exact ⟨(hseen _ hmem).symm, hseen⟩
+    · have ⟨hf1, hf2⟩ := ihf seen hseen
+      split
+      · rename_i h1
+        exact ⟨by simp [hasStrLit, hf1 ▸ h1], hf2⟩
+      · rename_i h1
+        have hfFalse : hasStrLit f = false := by cases hf : hasStrLit f <;> simp_all
+        have ⟨ha1, ha2⟩ := iha (hasStrLitGo f seen).2 hf2
+        split
+        · rename_i h2
+          exact ⟨by simp [hasStrLit, ha1 ▸ h2], ha2⟩
+        · rename_i h2
+          have haFalse : hasStrLit a = false := by cases ha : hasStrLit a <;> simp_all
+          have heFalse : hasStrLit (.app f a h) = false := by simp [hasStrLit, hfFalse, haFalse]
+          refine ⟨heFalse.symm, fun x hx => ?_⟩
+          rw [Std.HashSet.contains_insert] at hx
+          rcases Bool.or_eq_true _ _ |>.mp hx with heq | hold
+          · cases (eq_of_beq heq); exact heFalse
+          · exact ha2 x hold
+  | lam n t b bi h iht ihb =>
+    unfold hasStrLitGo
+    dsimp only
+    split
+    · rename_i hmem
+      exact ⟨(hseen _ hmem).symm, hseen⟩
+    · have ⟨ht1, ht2⟩ := iht seen hseen
+      split
+      · rename_i h1
+        exact ⟨by simp [hasStrLit, ht1 ▸ h1], ht2⟩
+      · rename_i h1
+        have htFalse : hasStrLit t = false := by cases ht : hasStrLit t <;> simp_all
+        have ⟨hb1, hb2⟩ := ihb (hasStrLitGo t seen).2 ht2
+        split
+        · rename_i h2
+          exact ⟨by simp [hasStrLit, hb1 ▸ h2], hb2⟩
+        · rename_i h2
+          have hbFalse : hasStrLit b = false := by cases hb : hasStrLit b <;> simp_all
+          have heFalse : hasStrLit (.lam n t b bi h) = false := by simp [hasStrLit, htFalse, hbFalse]
+          refine ⟨heFalse.symm, fun x hx => ?_⟩
+          rw [Std.HashSet.contains_insert] at hx
+          rcases Bool.or_eq_true _ _ |>.mp hx with heq | hold
+          · cases (eq_of_beq heq); exact heFalse
+          · exact hb2 x hold
+  | forallE n t b bi h iht ihb =>
+    unfold hasStrLitGo
+    dsimp only
+    split
+    · rename_i hmem
+      exact ⟨(hseen _ hmem).symm, hseen⟩
+    · have ⟨ht1, ht2⟩ := iht seen hseen
+      split
+      · rename_i h1
+        exact ⟨by simp [hasStrLit, ht1 ▸ h1], ht2⟩
+      · rename_i h1
+        have htFalse : hasStrLit t = false := by cases ht : hasStrLit t <;> simp_all
+        have ⟨hb1, hb2⟩ := ihb (hasStrLitGo t seen).2 ht2
+        split
+        · rename_i h2
+          exact ⟨by simp [hasStrLit, hb1 ▸ h2], hb2⟩
+        · rename_i h2
+          have hbFalse : hasStrLit b = false := by cases hb : hasStrLit b <;> simp_all
+          have heFalse : hasStrLit (.forallE n t b bi h) = false := by simp [hasStrLit, htFalse, hbFalse]
+          refine ⟨heFalse.symm, fun x hx => ?_⟩
+          rw [Std.HashSet.contains_insert] at hx
+          rcases Bool.or_eq_true _ _ |>.mp hx with heq | hold
+          · cases (eq_of_beq heq); exact heFalse
+          · exact hb2 x hold
+  | letE n t v b nd h iht ihv ihb =>
+    unfold hasStrLitGo
+    dsimp only
+    split
+    · rename_i hmem
+      exact ⟨(hseen _ hmem).symm, hseen⟩
+    · have ⟨ht1, ht2⟩ := iht seen hseen
+      split
+      · rename_i h1
+        exact ⟨by simp [hasStrLit, ht1 ▸ h1], ht2⟩
+      · rename_i h1
+        have htFalse : hasStrLit t = false := by cases ht : hasStrLit t <;> simp_all
+        have ⟨hv1, hv2⟩ := ihv (hasStrLitGo t seen).2 ht2
+        split
+        · rename_i h2
+          exact ⟨by simp [hasStrLit, hv1 ▸ h2], hv2⟩
+        · rename_i h2
+          have hvFalse : hasStrLit v = false := by cases hv : hasStrLit v <;> simp_all
+          have ⟨hb1, hb2⟩ := ihb (hasStrLitGo v (hasStrLitGo t seen).2).2 hv2
+          split
+          · rename_i h3
+            exact ⟨by simp [hasStrLit, hb1 ▸ h3], hb2⟩
+          · rename_i h3
+            have hbFalse : hasStrLit b = false := by cases hb : hasStrLit b <;> simp_all
+            have heFalse : hasStrLit (.letE n t v b nd h) = false := by
+              simp [hasStrLit, htFalse, hvFalse, hbFalse]
+            refine ⟨heFalse.symm, fun x hx => ?_⟩
+            rw [Std.HashSet.contains_insert] at hx
+            rcases Bool.or_eq_true _ _ |>.mp hx with heq | hold
+            · cases (eq_of_beq heq); exact heFalse
+            · exact hb2 x hold
+  | mdata md x h ihx =>
+    unfold hasStrLitGo
+    dsimp only
+    split
+    · rename_i hmem
+      exact ⟨(hseen _ hmem).symm, hseen⟩
+    · have ⟨hx1, hx2⟩ := ihx seen hseen
+      split
+      · rename_i h1
+        exact ⟨by simp [hasStrLit, hx1 ▸ h1], hx2⟩
+      · rename_i h1
+        have hxFalse : hasStrLit x = false := by cases hxx : hasStrLit x <;> simp_all
+        have heFalse : hasStrLit (.mdata md x h) = false := by simp [hasStrLit, hxFalse]
+        refine ⟨heFalse.symm, fun y hy => ?_⟩
+        rw [Std.HashSet.contains_insert] at hy
+        rcases Bool.or_eq_true _ _ |>.mp hy with heq | hold
+        · cases (eq_of_beq heq); exact heFalse
+        · exact hx2 y hold
+  | proj n i x h ihx =>
+    unfold hasStrLitGo
+    dsimp only
+    split
+    · rename_i hmem
+      exact ⟨(hseen _ hmem).symm, hseen⟩
+    · have ⟨hx1, hx2⟩ := ihx seen hseen
+      split
+      · rename_i h1
+        exact ⟨by simp [hasStrLit, hx1 ▸ h1], hx2⟩
+      · rename_i h1
+        have hxFalse : hasStrLit x = false := by cases hxx : hasStrLit x <;> simp_all
+        have heFalse : hasStrLit (.proj n i x h) = false := by simp [hasStrLit, hxFalse]
+        refine ⟨heFalse.symm, fun y hy => ?_⟩
+        rw [Std.HashSet.contains_insert] at hy
+        rcases Bool.or_eq_true _ _ |>.mp hy with heq | hold
+        · cases (eq_of_beq heq); exact heFalse
+        · exact hx2 y hold
+
+@[expose] def hasStrLitFast (e : Ix.Expr) : Bool :=
+  (hasStrLitGo e {}).1
+
+@[csimp] theorem hasStrLit_eq_fast : @hasStrLit = @hasStrLitFast := by
+  funext e
+  exact ((hasStrLitGo_spec e {} (by intro x hx; simp at hx)).1).symm
+
 @[expose] def hasNatLit : Ix.Expr → Bool
   | .lit (.natVal _) _ => true
   | .app f a _ => hasNatLit f || hasNatLit a
@@ -560,6 +909,198 @@ open Ix.Kernel Ix.Kernel.Reader
   | .letE _ t v b _ _ => hasNatLit t || hasNatLit v || hasNatLit b
   | .mdata _ e _ | .proj _ _ e _ => hasNatLit e
   | _ => false
+
+@[expose] def hasNatLitGo (e : Ix.Expr) (seen : Std.HashSet Ix.Compile.ExactKey.ExprKey) :
+    Bool × Std.HashSet Ix.Compile.ExactKey.ExprKey :=
+  match e with
+  | .lit (.natVal _) _ => (true, seen)
+  | .app f a _ =>
+    if seen.contains ⟨e⟩ then (false, seen)
+    else
+      let r1 := hasNatLitGo f seen
+      if r1.1 then (true, r1.2)
+      else
+        let r2 := hasNatLitGo a r1.2
+        if r2.1 then (true, r2.2) else (false, r2.2.insert ⟨e⟩)
+  | .lam _ t b _ _ | .forallE _ t b _ _ =>
+    if seen.contains ⟨e⟩ then (false, seen)
+    else
+      let r1 := hasNatLitGo t seen
+      if r1.1 then (true, r1.2)
+      else
+        let r2 := hasNatLitGo b r1.2
+        if r2.1 then (true, r2.2) else (false, r2.2.insert ⟨e⟩)
+  | .letE _ t v b _ _ =>
+    if seen.contains ⟨e⟩ then (false, seen)
+    else
+      let r1 := hasNatLitGo t seen
+      if r1.1 then (true, r1.2)
+      else
+        let r2 := hasNatLitGo v r1.2
+        if r2.1 then (true, r2.2)
+        else
+          let r3 := hasNatLitGo b r2.2
+          if r3.1 then (true, r3.2) else (false, r3.2.insert ⟨e⟩)
+  | .mdata _ x _ | .proj _ _ x _ =>
+    if seen.contains ⟨e⟩ then (false, seen)
+    else
+      let r1 := hasNatLitGo x seen
+      if r1.1 then (true, r1.2) else (false, r1.2.insert ⟨e⟩)
+  | _ => (false, seen)
+
+private theorem hasNatLitGo_spec (e : Ix.Expr) (seen : Std.HashSet Ix.Compile.ExactKey.ExprKey)
+    (hseen : ∀ x, seen.contains ⟨x⟩ = true → hasNatLit x = false) :
+    (hasNatLitGo e seen).1 = hasNatLit e ∧
+    (∀ x, (hasNatLitGo e seen).2.contains ⟨x⟩ = true → hasNatLit x = false) := by
+  induction e generalizing seen with
+  | lit l _ => cases l <;> exact ⟨rfl, hseen⟩
+  | bvar _ _ | fvar _ _ | mvar _ _ | sort _ _ | const _ _ _ => exact ⟨rfl, hseen⟩
+  | app f a h ihf iha =>
+    unfold hasNatLitGo
+    dsimp only
+    split
+    · rename_i hmem
+      exact ⟨(hseen _ hmem).symm, hseen⟩
+    · have ⟨hf1, hf2⟩ := ihf seen hseen
+      split
+      · rename_i h1
+        exact ⟨by simp [hasNatLit, hf1 ▸ h1], hf2⟩
+      · rename_i h1
+        have hfFalse : hasNatLit f = false := by cases hf : hasNatLit f <;> simp_all
+        have ⟨ha1, ha2⟩ := iha (hasNatLitGo f seen).2 hf2
+        split
+        · rename_i h2
+          exact ⟨by simp [hasNatLit, ha1 ▸ h2], ha2⟩
+        · rename_i h2
+          have haFalse : hasNatLit a = false := by cases ha : hasNatLit a <;> simp_all
+          have heFalse : hasNatLit (.app f a h) = false := by simp [hasNatLit, hfFalse, haFalse]
+          refine ⟨heFalse.symm, fun x hx => ?_⟩
+          rw [Std.HashSet.contains_insert] at hx
+          rcases Bool.or_eq_true _ _ |>.mp hx with heq | hold
+          · cases (eq_of_beq heq); exact heFalse
+          · exact ha2 x hold
+  | lam n t b bi h iht ihb =>
+    unfold hasNatLitGo
+    dsimp only
+    split
+    · rename_i hmem
+      exact ⟨(hseen _ hmem).symm, hseen⟩
+    · have ⟨ht1, ht2⟩ := iht seen hseen
+      split
+      · rename_i h1
+        exact ⟨by simp [hasNatLit, ht1 ▸ h1], ht2⟩
+      · rename_i h1
+        have htFalse : hasNatLit t = false := by cases ht : hasNatLit t <;> simp_all
+        have ⟨hb1, hb2⟩ := ihb (hasNatLitGo t seen).2 ht2
+        split
+        · rename_i h2
+          exact ⟨by simp [hasNatLit, hb1 ▸ h2], hb2⟩
+        · rename_i h2
+          have hbFalse : hasNatLit b = false := by cases hb : hasNatLit b <;> simp_all
+          have heFalse : hasNatLit (.lam n t b bi h) = false := by simp [hasNatLit, htFalse, hbFalse]
+          refine ⟨heFalse.symm, fun x hx => ?_⟩
+          rw [Std.HashSet.contains_insert] at hx
+          rcases Bool.or_eq_true _ _ |>.mp hx with heq | hold
+          · cases (eq_of_beq heq); exact heFalse
+          · exact hb2 x hold
+  | forallE n t b bi h iht ihb =>
+    unfold hasNatLitGo
+    dsimp only
+    split
+    · rename_i hmem
+      exact ⟨(hseen _ hmem).symm, hseen⟩
+    · have ⟨ht1, ht2⟩ := iht seen hseen
+      split
+      · rename_i h1
+        exact ⟨by simp [hasNatLit, ht1 ▸ h1], ht2⟩
+      · rename_i h1
+        have htFalse : hasNatLit t = false := by cases ht : hasNatLit t <;> simp_all
+        have ⟨hb1, hb2⟩ := ihb (hasNatLitGo t seen).2 ht2
+        split
+        · rename_i h2
+          exact ⟨by simp [hasNatLit, hb1 ▸ h2], hb2⟩
+        · rename_i h2
+          have hbFalse : hasNatLit b = false := by cases hb : hasNatLit b <;> simp_all
+          have heFalse : hasNatLit (.forallE n t b bi h) = false := by simp [hasNatLit, htFalse, hbFalse]
+          refine ⟨heFalse.symm, fun x hx => ?_⟩
+          rw [Std.HashSet.contains_insert] at hx
+          rcases Bool.or_eq_true _ _ |>.mp hx with heq | hold
+          · cases (eq_of_beq heq); exact heFalse
+          · exact hb2 x hold
+  | letE n t v b nd h iht ihv ihb =>
+    unfold hasNatLitGo
+    dsimp only
+    split
+    · rename_i hmem
+      exact ⟨(hseen _ hmem).symm, hseen⟩
+    · have ⟨ht1, ht2⟩ := iht seen hseen
+      split
+      · rename_i h1
+        exact ⟨by simp [hasNatLit, ht1 ▸ h1], ht2⟩
+      · rename_i h1
+        have htFalse : hasNatLit t = false := by cases ht : hasNatLit t <;> simp_all
+        have ⟨hv1, hv2⟩ := ihv (hasNatLitGo t seen).2 ht2
+        split
+        · rename_i h2
+          exact ⟨by simp [hasNatLit, hv1 ▸ h2], hv2⟩
+        · rename_i h2
+          have hvFalse : hasNatLit v = false := by cases hv : hasNatLit v <;> simp_all
+          have ⟨hb1, hb2⟩ := ihb (hasNatLitGo v (hasNatLitGo t seen).2).2 hv2
+          split
+          · rename_i h3
+            exact ⟨by simp [hasNatLit, hb1 ▸ h3], hb2⟩
+          · rename_i h3
+            have hbFalse : hasNatLit b = false := by cases hb : hasNatLit b <;> simp_all
+            have heFalse : hasNatLit (.letE n t v b nd h) = false := by
+              simp [hasNatLit, htFalse, hvFalse, hbFalse]
+            refine ⟨heFalse.symm, fun x hx => ?_⟩
+            rw [Std.HashSet.contains_insert] at hx
+            rcases Bool.or_eq_true _ _ |>.mp hx with heq | hold
+            · cases (eq_of_beq heq); exact heFalse
+            · exact hb2 x hold
+  | mdata md x h ihx =>
+    unfold hasNatLitGo
+    dsimp only
+    split
+    · rename_i hmem
+      exact ⟨(hseen _ hmem).symm, hseen⟩
+    · have ⟨hx1, hx2⟩ := ihx seen hseen
+      split
+      · rename_i h1
+        exact ⟨by simp [hasNatLit, hx1 ▸ h1], hx2⟩
+      · rename_i h1
+        have hxFalse : hasNatLit x = false := by cases hxx : hasNatLit x <;> simp_all
+        have heFalse : hasNatLit (.mdata md x h) = false := by simp [hasNatLit, hxFalse]
+        refine ⟨heFalse.symm, fun y hy => ?_⟩
+        rw [Std.HashSet.contains_insert] at hy
+        rcases Bool.or_eq_true _ _ |>.mp hy with heq | hold
+        · cases (eq_of_beq heq); exact heFalse
+        · exact hx2 y hold
+  | proj n i x h ihx =>
+    unfold hasNatLitGo
+    dsimp only
+    split
+    · rename_i hmem
+      exact ⟨(hseen _ hmem).symm, hseen⟩
+    · have ⟨hx1, hx2⟩ := ihx seen hseen
+      split
+      · rename_i h1
+        exact ⟨by simp [hasNatLit, hx1 ▸ h1], hx2⟩
+      · rename_i h1
+        have hxFalse : hasNatLit x = false := by cases hxx : hasNatLit x <;> simp_all
+        have heFalse : hasNatLit (.proj n i x h) = false := by simp [hasNatLit, hxFalse]
+        refine ⟨heFalse.symm, fun y hy => ?_⟩
+        rw [Std.HashSet.contains_insert] at hy
+        rcases Bool.or_eq_true _ _ |>.mp hy with heq | hold
+        · cases (eq_of_beq heq); exact heFalse
+        · exact hx2 y hold
+
+@[expose] def hasNatLitFast (e : Ix.Expr) : Bool :=
+  (hasNatLitGo e {}).1
+
+@[csimp] theorem hasNatLit_eq_fast : @hasNatLit = @hasNatLitFast := by
+  funext e
+  exact ((hasNatLitGo_spec e {} (by intro x hx; simp at hx)).1).symm
 
 @[expose] def termsOf : Ix.ConstantInfo → List Ix.Expr
   | .defnInfo v => [v.cnst.type, v.value]
@@ -609,6 +1150,151 @@ open Ix.Kernel Ix.Kernel.Reader
   let seen := Id.run (repeatM (fun s => pure (closureStep env (recursorsByBlock env) s)) (∅, roots))
   { consts := env.consts.filter fun n _ => seen.contains n }
 
+private local instance : EquivBEq Ix.Name where
+  symm {a b} h := by
+    have e : a.getHash = b.getHash := eq_of_beq (show (a.getHash == b.getHash) = true from h)
+    show (b.getHash == a.getHash) = true
+    exact beq_iff_eq.mpr e.symm
+  trans {a b c} h1 h2 := by
+    have e1 : a.getHash = b.getHash := eq_of_beq (show (a.getHash == b.getHash) = true from h1)
+    have e2 : b.getHash = c.getHash := eq_of_beq (show (b.getHash == c.getHash) = true from h2)
+    show (a.getHash == c.getHash) = true
+    exact beq_iff_eq.mpr (e1.trans e2)
+  rfl {a} := beq_self_eq_true a.getHash
+
+private local instance : LawfulHashable Ix.Name where
+  hash_eq a b h := by
+    have e : a.getHash = b.getHash := eq_of_beq (show (a.getHash == b.getHash) = true from h)
+    show hash a.getHash = hash b.getHash
+    rw [e]
+
+private theorem foldl_insert_map_get? {α β γ : Type} [BEq α] [Hashable α] [EquivBEq α] [LawfulHashable α]
+    (f : β → γ) (l : List (α × β)) (m0 : Std.HashMap α γ) (m1 : Std.HashMap α β)
+    (h0 : ∀ k, m0.get? k = (m1.get? k).map f) :
+    ∀ k, (l.foldl (fun m p => m.insert p.1 (f p.2)) m0).get? k =
+         ((l.foldl (fun m p => m.insert p.1 p.2) m1).get? k).map f := by
+  induction l generalizing m0 m1 with
+  | nil => exact h0
+  | cons p l ih =>
+    apply ih
+    intro k
+    simp only [Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert]
+    split
+    · rfl
+    · exact h0 k
+
+private theorem foldl_insert_get?_of_not_mem {α β : Type} [BEq α] [Hashable α] [EquivBEq α] [LawfulHashable α]
+    (l : List (α × β)) (k : α) (hnot : ∀ p ∈ l, (p.1 == k) = false) :
+    ∀ (m0 : Std.HashMap α β), (l.foldl (fun acc p => acc.insert p.1 p.2) m0).get? k = m0.get? k := by
+  induction l with
+  | nil => intro m0; rfl
+  | cons p l ih =>
+    intro m0
+    rw [List.foldl_cons, ih (fun q hq => hnot q (List.mem_cons_of_mem _ hq))]
+    simp only [Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert,
+      hnot p List.mem_cons_self, Bool.false_eq_true, ↓reduceIte]
+
+private theorem foldl_insert_get?_of_mem {α β : Type} [BEq α] [Hashable α] [EquivBEq α] [LawfulHashable α]
+    (l : List (α × β)) (hpw : l.Pairwise (fun a b => (a.1 == b.1) = false))
+    {k k' : α} {v : β} (hbeq : (k' == k) = true) (hmem : (k', v) ∈ l) :
+    ∀ (m0 : Std.HashMap α β), (l.foldl (fun acc p => acc.insert p.1 p.2) m0).get? k = some v := by
+  induction l with
+  | nil => cases hmem
+  | cons p l ih =>
+    intro m0
+    rw [List.pairwise_cons] at hpw
+    rw [List.foldl_cons]
+    rcases List.mem_cons.mp hmem with rfl | htail
+    · have hnot : ∀ q ∈ l, (q.1 == k) = false := by
+        intro q hq
+        have hpk : (k' == q.1) = false := hpw.1 q hq
+        cases hqk : (q.1 == k) with
+        | false => rfl
+        | true =>
+          have hkq : (k' == q.1) = true := BEq.trans hbeq (BEq.symm hqk)
+          rw [hkq] at hpk; cases hpk
+      rw [foldl_insert_get?_of_not_mem l k hnot]
+      simp only [Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert, hbeq, ↓reduceIte]
+    · exact ih hpw.2 htail _
+
+private theorem foldl_insert_toList_get? {α β : Type} [BEq α] [Hashable α] [EquivBEq α] [LawfulHashable α]
+    (m : Std.HashMap α β) (k : α) :
+    (m.toList.foldl (fun acc p => acc.insert p.1 p.2) ({} : Std.HashMap α β)).get? k = m.get? k := by
+  cases h : m.get? k with
+  | none =>
+    have hm : m[k]? = none := by rwa [← Std.HashMap.get?_eq_getElem?]
+    have hnot : ∀ p ∈ m.toList, (p.1 == k) = false := by
+      intro p hp
+      cases hpk : (p.1 == k) with
+      | false => rfl
+      | true =>
+        have hsome : m[k]? = some p.2 :=
+          Std.HashMap.getElem?_eq_some_iff_exists_beq_and_mem_toList.mpr ⟨p.1, BEq.symm hpk, hp⟩
+        rw [hm] at hsome; cases hsome
+    rw [foldl_insert_get?_of_not_mem m.toList k hnot]
+    simp [Std.HashMap.get?_eq_getElem?]
+  | some v =>
+    have hm : m[k]? = some v := by rwa [← Std.HashMap.get?_eq_getElem?]
+    obtain ⟨k', hbeq, hmem⟩ := Std.HashMap.getElem?_eq_some_iff_exists_beq_and_mem_toList.mp hm
+    exact foldl_insert_get?_of_mem m.toList Std.HashMap.distinct_keys_toList (BEq.symm hbeq) hmem {}
+
+@[expose] def closureStepCached (depsMap : Ix.Map Ix.Name (Array Ix.Name)) :
+    Ix.Set Ix.Name × List Ix.Name → (Ix.Set Ix.Name × List Ix.Name) ⊕ Ix.Set Ix.Name
+  | (seen, []) => .inr seen
+  | (seen, n :: todo) =>
+    if seen.contains n then .inl (seen, todo)
+    else match depsMap.get? n with
+      | none => .inl (seen, todo)
+      | some ds => .inl (seen.insert n, ds.toList ++ todo)
+
+/-- Parallel `closure`: precomputes `dependencies recursors ci` across 64 parallel tasks,
+then executes the exact worklist traversal against the precomputed adjacency table (`closure_eq_par`). -/
+@[expose] def closurePar (env : Ix.Environment) (roots : List Ix.Name) : Ix.Environment :=
+  let recursors := recursorsByBlock env
+  let pairs := Ix.Compile.Parallel.map 64 (fun (n, ci) => (n, dependencies recursors ci)) env.consts.toArray
+  let depsMap : Ix.Map Ix.Name (Array Ix.Name) :=
+    pairs.foldl (init := Std.HashMap.emptyWithCapacity env.consts.size) fun m (n, ds) => m.insert n ds
+  let seen := Id.run (repeatM (fun s => pure (closureStepCached depsMap s)) (∅, roots))
+  { consts := env.consts.filter fun n _ => seen.contains n }
+
+@[csimp] theorem closure_eq_par : @closure = @closurePar := by
+  funext env roots
+  unfold closure closurePar
+  dsimp only
+  rw [Ix.Compile.Parallel.map_eq]
+  have hdeps : ∀ n,
+      ((env.consts.toArray.map fun (n, ci) => (n, dependencies (recursorsByBlock env) ci)).foldl
+        (init := Std.HashMap.emptyWithCapacity env.consts.size)
+        fun m (n, ds) => m.insert n ds).get? n =
+      (env.consts.get? n).map (dependencies (recursorsByBlock env)) := by
+    intro n
+    rw [← Array.foldl_toList, Array.toList_map, List.foldl_map]
+    have htoList : env.consts.toArray.toList = env.consts.toList := by
+      rw [← Std.HashMap.toArray_toList, List.toList_toArray]
+    rw [htoList]
+    have h0 : ∀ k, (Std.HashMap.emptyWithCapacity (α := Ix.Name) (β := Array Ix.Name) env.consts.size).get? k =
+        (({} : Std.HashMap Ix.Name Ix.ConstantInfo).get? k).map (dependencies (recursorsByBlock env)) := by
+      intro k; simp [Std.HashMap.get?_eq_getElem?]
+    rw [foldl_insert_map_get? (dependencies (recursorsByBlock env)) env.consts.toList _ {} h0 n,
+      foldl_insert_toList_get? env.consts n]
+  have hstep : closureStep env (recursorsByBlock env) =
+      closureStepCached
+        ((env.consts.toArray.map fun (n, ci) => (n, dependencies (recursorsByBlock env) ci)).foldl
+          (init := Std.HashMap.emptyWithCapacity env.consts.size)
+          fun m (n, ds) => m.insert n ds) := by
+    funext s
+    rcases s with ⟨seen, todo⟩
+    cases todo with
+    | nil => rfl
+    | cons n rest =>
+      unfold closureStep closureStepCached
+      dsimp only
+      split
+      · rfl
+      · rw [hdeps n]
+        cases env.consts.get? n <;> rfl
+  rw [hstep]
+
 /-! ### `publishedRolesBound`, `publishedAgree`, `evidenceCheck`, `artifactCheck` -/
 
 @[expose] def publishedRolesBound (t : Ix.Kernel.RoleTable) (ixe : Ixon.Env) : Bool :=
@@ -616,9 +1302,115 @@ open Ix.Kernel Ix.Kernel.Reader
     let n := Ix.LeanIngress.ingressName p.1
     Ix.Kernel.Role.all.all fun r => if n = r.leanName then t.addressOf? r == some p.2.addr else true
 
+private theorem role_byLeanName_spec (n : Ix.Kernel.Name) :
+    (∀ r, Ix.Kernel.Role.byLeanName[n]? = some r → n = r.leanName ∧ r ∈ Ix.Kernel.Role.all) ∧
+    (∀ r ∈ Ix.Kernel.Role.all, n = r.leanName → Ix.Kernel.Role.byLeanName[n]? = some r) := by
+  have hfold : ∀ (l : List Ix.Kernel.Role) (m : Std.HashMap Ix.Kernel.Name Ix.Kernel.Role),
+      (∀ k r, m[k]? = some r → k = r.leanName ∧ r ∈ Ix.Kernel.Role.all) →
+      (∀ r ∈ l, r ∈ Ix.Kernel.Role.all) →
+      l.Nodup →
+      (∀ k r, (l.foldl (fun acc x => acc.insert x.leanName x) m)[k]? = some r →
+        k = r.leanName ∧ r ∈ Ix.Kernel.Role.all) ∧
+      (∀ r ∈ l, (l.foldl (fun acc x => acc.insert x.leanName x) m)[r.leanName]? = some r) := by
+    intro l
+    induction l with
+    | nil =>
+      intro m hm _ _
+      exact ⟨hm, fun _ hr => by cases hr⟩
+    | cons r rs ih =>
+      intro m hm hsub hnd
+      rw [List.nodup_cons] at hnd
+      have hm' : ∀ k r0, (m.insert r.leanName r)[k]? = some r0 →
+          k = r0.leanName ∧ r0 ∈ Ix.Kernel.Role.all := by
+        intro k r0 hg
+        rw [Std.HashMap.getElem?_insert] at hg
+        split at hg
+        · rename_i heq
+          cases Option.some.inj hg
+          exact ⟨(eq_of_beq heq).symm, hsub r List.mem_cons_self⟩
+        · exact hm k r0 hg
+      have ⟨h1, h2⟩ := ih (m.insert r.leanName r) hm' (fun x hx => hsub x (List.mem_cons_of_mem _ hx)) hnd.2
+      refine ⟨h1, fun r0 hr0 => ?_⟩
+      rcases List.mem_cons.mp hr0 with rfl | htail
+      · have hkeep : ∀ (xs : List Ix.Kernel.Role) (acc : Std.HashMap Ix.Kernel.Name Ix.Kernel.Role),
+            (∀ x ∈ xs, x ≠ r0) →
+            (xs.foldl (fun a x => a.insert x.leanName x) acc)[r0.leanName]? = acc[r0.leanName]? := by
+          intro xs
+          induction xs with
+          | nil => intro _ _; rfl
+          | cons x xs' ihx =>
+            intro acc hneq
+            rw [List.foldl_cons, ihx _ (fun y hy => hneq y (List.mem_cons_of_mem _ hy))]
+            rw [Std.HashMap.getElem?_insert]
+            have hneN : x.leanName ≠ r0.leanName := fun h => hneq x List.mem_cons_self (Ix.Kernel.Role.leanName_inj.mp h)
+            have hbf : (x.leanName == r0.leanName) = false := beq_false_of_ne hneN
+            simp [hbf]
+        rw [List.foldl_cons, hkeep rs _ (fun x hx h => hnd.1 (h ▸ hx)), Std.HashMap.getElem?_insert]
+        simp
+      · exact h2 r0 htail
+  have hndAll : Ix.Kernel.Role.all.Nodup := by decide
+  have ⟨h1, h2⟩ := hfold Ix.Kernel.Role.all {} (by intro k r hg; simp at hg) (fun _ hr => hr) hndAll
+  refine ⟨fun r hr => h1 n r hr, fun r hr hnr => ?_⟩
+  rw [hnr]
+  exact h2 r hr
+
+@[expose] def publishedRolesBoundPar (t : Ix.Kernel.RoleTable) (ixe : Ixon.Env) : Bool :=
+  parAll 64 (fun p =>
+    let n := Ix.LeanIngress.ingressName p.1
+    match Ix.Kernel.Role.byLeanName[n]? with
+    | some r => t.addressOf? r == some p.2.addr
+    | none => true)
+    ixe.named.toArray
+
+@[csimp] theorem publishedRolesBound_eq_par : @publishedRolesBound = @publishedRolesBoundPar := by
+  funext t ixe
+  unfold publishedRolesBound publishedRolesBoundPar
+  rw [parAll_hashMap_eq_toList]
+  congr 1; funext p
+  dsimp only
+  have ⟨h1, h2⟩ := role_byLeanName_spec (Ix.LeanIngress.ingressName p.1)
+  cases h : Ix.Kernel.Role.byLeanName[Ix.LeanIngress.ingressName p.1]? with
+  | none =>
+    dsimp only
+    rw [List.all_eq_true]
+    intro r hr
+    by_cases heq : Ix.LeanIngress.ingressName p.1 = r.leanName
+    · have hs := h2 r hr heq
+      rw [h] at hs; cases hs
+    · simp [heq]
+  | some r0 =>
+    dsimp only
+    have ⟨hn, hr0⟩ := h1 r0 h
+    cases hb : (t.addressOf? r0 == some p.2.addr) with
+    | true =>
+      rw [List.all_eq_true]
+      intro r hr
+      by_cases heq : Ix.LeanIngress.ingressName p.1 = r.leanName
+      · have hrr : r0 = r := Ix.Kernel.Role.leanName_inj.mp (hn.symm.trans heq)
+        subst hrr
+        simp [heq, hb]
+      · simp [heq]
+    | false =>
+      apply Bool.eq_false_iff.mpr
+      intro hall
+      have hspec := List.all_eq_true.mp hall r0 hr0
+      simp [hn, hb] at hspec
+
 @[expose] def publishedAgree (ixe : Ixon.Env) : Bool :=
   let addrs := Ix.LeanIngress.sourceAddrs ixe
   ixe.named.toList.all fun (m, d) => addrs[Ix.LeanIngress.ingressName m]? == some d.addr
+
+@[expose] def publishedAgreePar (ixe : Ixon.Env) : Bool :=
+  let addrs := Ix.LeanIngress.sourceAddrsFast ixe
+  parAll 64 (fun (m, d) => addrs[Ix.LeanIngress.ingressName m]? == some d.addr) ixe.named.toArray
+
+@[csimp] theorem publishedAgree_eq_par : @publishedAgree = @publishedAgreePar := by
+  funext ixe
+  unfold publishedAgree publishedAgreePar
+  dsimp only
+  rw [parAll_hashMap_eq_toList]
+  congr 1; funext p
+  rw [Ix.LeanIngress.sourceAddrsFast_getElem?]
 
 @[expose] def tableOf (t : RoleTable) (r : Role) : List (Evidence Address) :=
   match t.evidence.toList.find? (·.1 == r) with
@@ -1064,6 +1856,389 @@ open Ix.Kernel Ix.Kernel.Reader
       "finalize check: finalized artifact is not disjoint from the quotient bundle"
     pure ()
 
+@[expose] def projAtDecStep (m : Std.HashMap (Ix.Kernel.ConstRef Address) Address)
+    (x : Address × Ixon.LazyConstant × Option Ixon.Constant) :
+    Std.HashMap (Ix.Kernel.ConstRef Address) Address :=
+  match x.2.2 with
+  | some c =>
+    match c.info with
+    | .dPrj p => m.insert (.member p.block p.idx.toNat) x.1
+    | _ => m
+  | none => m
+
+private theorem foldl_projAt_eq (m : Std.HashMap Address Ixon.LazyConstant) :
+    m.fold (init := ({} : Std.HashMap (Ix.Kernel.ConstRef Address) Address)) (fun acc a lc =>
+      match lc.get? with
+      | some c =>
+        match c.info with
+        | .dPrj p => acc.insert (.member p.block p.idx.toNat) a
+        | _ => acc
+      | none => acc) =
+    (m.toArray.map fun (a, lc) => (a, lc, lc.get?)).foldl
+      (init := ({} : Std.HashMap (Ix.Kernel.ConstRef Address) Address)) projAtDecStep := by
+  rw [Std.HashMap.fold_eq_foldl_toList, ← Array.foldl_toList, Array.toList_map, List.foldl_map]
+  have htoList : m.toArray.toList = m.toList := by
+    rw [← Std.HashMap.toArray_toList, List.toList_toArray]
+  rw [htoList]
+  rfl
+
+private theorem storedRecords_eq_dec (ixe : Ixon.Env) :
+    storedRecords ixe =
+      (ixe.consts.toArray.map fun (a, lc) => (a, lc, lc.get?)).filterMap fun (a, _, c?) =>
+        c?.map (a, ·) := by
+  unfold storedRecords
+  rw [← Array.toList_inj, Array.toList_filterMap, Array.toList_filterMap, Array.toList_map,
+    List.filterMap_map]
+  rfl
+
+private theorem parAll_map_dec_eq_toList (width : Nat) (m : Std.HashMap Address Ixon.LazyConstant)
+    (p : Address × Ixon.LazyConstant × Option Ixon.Constant → Bool) :
+    parAll width p (m.toArray.map fun (a, lc) => (a, lc, lc.get?)) =
+      (m.toList.all fun (a, lc) => p (a, lc, lc.get?)) := by
+  rw [parAll_eq_toList, Array.toList_map, List.all_map]
+  have htoList : m.toArray.toList = m.toList := by
+    rw [← Std.HashMap.toArray_toList, List.toList_toArray]
+  rw [htoList]
+  rfl
+
+/-- Reuse `lc.get?` from `ixeDecMap` when `lc'` has the exact same uncached `(buf, off, len)`
+as `lc` (checked in O(1) via `withPtrEq lc'.buf lc.buf` for all unchanged constants in `ixeFinal`). -/
+@[expose, inline] def decodeReuse
+    (ixeDecMap : Std.HashMap Address (Ixon.LazyConstant × Option Ixon.Constant))
+    (a : Address) (lc' : Ixon.LazyConstant) : Option Ixon.Constant :=
+  match ixeDecMap.get? a with
+  | some (lc, c?) =>
+    if lc'.cache.isNone && lc.cache.isNone &&
+       lc'.off == lc.off && lc'.len == lc.len &&
+       withPtrEq lc'.buf lc.buf (fun _ => ByteArray.beq lc'.buf lc.buf)
+         (fun h => by rw [h]; exact beq_self_eq_true lc.buf.data) then
+      c?
+    else lc'.get?
+  | none => lc'.get?
+
+private theorem decodeReuse_eq
+    (ixeDecMap : Std.HashMap Address (Ixon.LazyConstant × Option Ixon.Constant))
+    (hMap : ∀ a lc c?, ixeDecMap.get? a = some (lc, c?) → c? = lc.get?)
+    (a : Address) (lc' : Ixon.LazyConstant) :
+    decodeReuse ixeDecMap a lc' = lc'.get? := by
+  unfold decodeReuse
+  cases h : ixeDecMap.get? a with
+  | none => rfl
+  | some p =>
+    rcases p with ⟨lc, c?⟩
+    dsimp only
+    split
+    · rename_i hcond
+      simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+      obtain ⟨⟨⟨⟨hc1, hc2⟩, hoff⟩, hlen⟩, hbuf⟩ := hcond
+      have hcn1 : lc'.cache = none := by cases h1 : lc'.cache <;> simp_all
+      have hcn2 : lc.cache = none := by cases h2 : lc.cache <;> simp_all
+      have hbufEq : lc'.buf = lc.buf := ByteArray.ext (eq_of_beq (show (lc'.buf.data == lc.buf.data) = true from hbuf))
+      have hlcEq : lc' = lc := by
+        cases lc'; cases lc
+        dsimp only at hcn1 hcn2 hoff hlen hbufEq
+        subst hcn1 hcn2 hoff hlen hbufEq
+        rfl
+      rw [hMap a lc c? h, hlcEq]
+    · rfl
+
+/-- Parallel decode-once `finalizeExtendsCheck`: decodes each `LazyConstant` of `ixe` once on
+256 tasks, reuses decoded `Option Ixon.Constant` for pointer-identical constants in `ixeFinal`,
+uses `ByteArray.beq` (`lean_sarray_dec_eq`), and runs independent sub-checks concurrently
+(`finalizeExtendsCheck_eq_par`). -/
+@[expose] def finalizeExtendsCheckPar (t : Ix.Kernel.RoleTable) (ixe ixeFinal : Ixon.Env) :
+    Except String Unit := do
+  let saOldTask := Task.spawn fun _ => Ix.LeanIngress.sourceAddrsFast ixe
+  let saNewTask := Task.spawn fun _ => Ix.LeanIngress.sourceAddrsFast ixeFinal
+  let faOldTask := Task.spawn fun _ => Ix.LeanIngress.fiberAliasAt ixe (Ix.LeanIngress.roleAtMap t)
+  let faNewTask := Task.spawn fun _ => Ix.LeanIngress.fiberAliasAt ixeFinal (Ix.LeanIngress.roleAtMap t)
+  let pubRolesTask := Task.spawn fun _ => publishedRolesBound t ixeFinal
+  let ixeDec := Ix.Compile.Parallel.map 256 (fun (a, lc) => (a, lc, lc.get?)) ixe.consts.toArray
+  let ixeDecMap : Std.HashMap Address (Ixon.LazyConstant × Option Ixon.Constant) :=
+    ixeDec.foldl (init := Std.HashMap.emptyWithCapacity ixe.consts.size) fun m (a, lc, c?) =>
+      m.insert a (lc, c?)
+  let finDec := Ix.Compile.Parallel.map 256 (fun (a, lc') =>
+    (a, lc', decodeReuse ixeDecMap a lc')) ixeFinal.consts.toArray
+  let finDecMap : Std.HashMap Address (Ixon.LazyConstant × Option Ixon.Constant) :=
+    finDec.foldl (init := Std.HashMap.emptyWithCapacity ixeFinal.consts.size) fun m (a, lc, c?) =>
+      m.insert a (lc, c?)
+  let recOldTask := Task.spawn fun _ =>
+    Ix.Kernel.Reader.buildIndex (recordAt ixe) (ixeDec.filterMap fun (a, _, c?) => c?.map (a, ·))
+  let recNewTask := Task.spawn fun _ =>
+    Ix.Kernel.Reader.buildIndex (recordAt ixeFinal) (finDec.filterMap fun (a, _, c?) => c?.map (a, ·))
+  let pOldTask := Task.spawn fun _ =>
+    ixeDec.foldl (init := ({} : Std.HashMap (Ix.Kernel.ConstRef Address) Address)) projAtDecStep
+  let pNewTask := Task.spawn fun _ =>
+    finDec.foldl (init := ({} : Std.HashMap (Ix.Kernel.ConstRef Address) Address)) projAtDecStep
+  checkStep (parAll 256 (fun (a, lc, c?) =>
+      match finDecMap.get? a with
+      | some (lc', c'?) => ByteArray.beq lc'.rawBytes lc.rawBytes && (c'? == c?)
+      | none => false) ixeDec)
+    "finalize check: an original constant record changed or disappeared"
+  checkStep (parAll 64 (fun (_, d) =>
+      !ixeFinal.consts.contains d.addr || ixe.consts.contains d.addr) ixe.named.toArray)
+    "finalize check: a published address absent from original consts was added"
+  checkStep (parAll 64 (fun (a, _, c?) =>
+      match c? with
+      | some c => ownerOf a c == a || ixe.consts.contains (ownerOf a c)
+      | none => true) ixeDec)
+    "finalize check: an original projection record's block is missing from original consts"
+  checkStep (parAll 64 (fun (_, _, c?) =>
+      match c? with
+      | some c => c.refs.toList.all fun b => !ixeFinal.consts.contains b || ixe.consts.contains b
+      | none => true) ixeDec)
+    "finalize check: an original record references a newly added constant"
+  checkStep (parAll 64 (fun (p, _, c?) =>
+      if ixe.consts.contains p then true
+      else match c? with
+        | some c => !ixe.consts.contains (ownerOf p c)
+        | none => true) finDec)
+    "finalize check: a newly added projection targets an original block"
+  checkStep (Ix.Kernel.Role.all.all fun s =>
+      match t.addressOf? s with
+      | some b =>
+        if ixeFinal.consts.contains b && !ixe.consts.contains b then
+          (Ix.Kernel.Role.all.all fun r =>
+            if (groundRoles r).contains s then
+              match t.addressOf? r with
+              | some p =>
+                !ixe.consts.contains p &&
+                match recordAt ixeFinal p with
+                | some c => !ixe.consts.contains (ownerOf p c)
+                | none => true
+              | none => true
+            else true) &&
+          (parAll 64 (fun (_, _, c?) =>
+            match c? with
+            | some c => !(literalRoles c).contains s
+            | none => true) ixeDec)
+        else true
+      | none => true)
+    "finalize check: a newly added role record introduces a new ground edge from original consts"
+  let idxOld := recOldTask.get
+  let idxNew := recNewTask.get
+  checkStep (parAll 64 (fun (a, shapeNew) =>
+      if ixe.consts.contains a then
+        shapeNew.recs.toList.all fun r =>
+          r.block == a ||
+          (ixe.consts.contains r.block &&
+            match idxOld.blocks[a]? with
+            | some shapeOld => shapeOld.recs.toList.any fun r0 => r0.block == r.block
+            | none => false)
+      else true) idxNew.blocks.toArray)
+    "finalize check: a newly added recursor attaches to an original inductive block"
+  checkStep (parAll 64 (fun (a, shapeOld) =>
+      if ixe.consts.contains a then
+        shapeOld.recs.toList.all fun r =>
+          r.block == a ||
+          (ixeFinal.consts.contains r.block &&
+            match idxNew.blocks[a]? with
+            | some shapeNew => shapeNew.recs.toList.any fun r0 => r0.block == r.block
+            | none => false)
+      else true) idxOld.blocks.toArray)
+    "finalize check: an original recursor edge disappeared"
+  checkStep (parAll 64 (fun (a, bs) =>
+      match ixeFinal.blobs.get? a with
+      | some bs' => ByteArray.beq bs' bs
+      | none => false) ixe.blobs.toArray)
+    "finalize check: an original blob changed or disappeared"
+  checkStep (parAll 64 (fun (_, _, c?) =>
+      match c? with
+      | some c => c.refs.toList.all fun b => !ixeFinal.blobs.contains b || ixe.blobs.contains b
+      | none => true) ixeDec)
+    "finalize check: an original record references a newly added blob"
+  checkStep (parAll 64 (fun (a, _) =>
+      ixeFinal.anonHints.get? a == ixe.anonHints.get? a) ixe.consts.toArray)
+    "finalize check: an original record's reducibility hint changed"
+  let pOld := pOldTask.get
+  let pNew := pNewTask.get
+  checkStep (parAll 64 (fun (r, aOld) =>
+      if ixe.consts.contains r.block then
+        (pNew.get? r == some aOld) &&
+        (ixeFinal.anonHints.get? aOld == ixe.anonHints.get? aOld)
+      else true) pOld.toArray)
+    "finalize check: an original definition projection hint changed"
+  checkStep (parAll 64 (fun (r, _) =>
+      if ixe.consts.contains r.block then pOld.contains r else true) pNew.toArray)
+    "finalize check: a newly added definition projection attaches to an original block"
+  checkStep (parAll 64 (fun (n, d) =>
+      match ixeFinal.named.get? n with
+      | some d' => d'.addr == d.addr
+      | none => false) ixe.named.toArray)
+    "finalize check: an original published name changed address or disappeared"
+  let saOld := saOldTask.get
+  let saNew := saNewTask.get
+  let faOld := faOldTask.get
+  let faNew := faNewTask.get
+  checkStep (parAll 64 (fun (x, a) =>
+      (saNew[x]? == some a) &&
+      (Ix.LeanIngress.Key.subst faNew (.id x) == Ix.LeanIngress.Key.subst faOld (.id x))) saOld.toArray)
+    "finalize check: sourceAddrs or fiberAliasAt changed on an original name"
+  checkStep pubRolesTask.get
+    "finalize check: finalized artifact violates PublishedRolesBound"
+  match Ix.RoleEvidence.quotientBundle () with
+  | .error _ => pure ()
+  | .ok b => do
+    checkStep (Ix.LeanIngress.bundleDisjointBWithSrc saNew b)
+      "finalize check: finalized artifact is not disjoint from the quotient bundle"
+    pure ()
+
+private theorem checkStep_bind_congr {b1 b2 : Bool} {msg : String} {r1 r2 : Except String Unit}
+    (hb : b1 = b2) (hr : r1 = r2) :
+    (do checkStep b1 msg; r1) = (do checkStep b2 msg; r2) := by
+  subst hb; subst hr; rfl
+
+set_option maxRecDepth 2048 in
+@[csimp] theorem finalizeExtendsCheck_eq_par :
+    @finalizeExtendsCheck = @finalizeExtendsCheckPar := by
+  funext t ixe ixeFinal
+  unfold finalizeExtendsCheck finalizeExtendsCheckPar
+  dsimp only
+  simp only [Ix.Compile.Parallel.map_eq, task_get_spawn_cc]
+  have hixeMap : ∀ a,
+      ((ixe.consts.toArray.map fun (a, lc) => (a, lc, lc.get?)).foldl
+        (init := Std.HashMap.emptyWithCapacity ixe.consts.size)
+        fun m (a, lc, c?) => m.insert a (lc, c?)).get? a =
+      (ixe.consts.get? a).map (fun lc => (lc, lc.get?)) := by
+    intro a
+    rw [← Array.foldl_toList, Array.toList_map, List.foldl_map]
+    have htoList : ixe.consts.toArray.toList = ixe.consts.toList := by
+      rw [← Std.HashMap.toArray_toList, List.toList_toArray]
+    rw [htoList]
+    have h0 : ∀ k, (Std.HashMap.emptyWithCapacity (α := Address)
+        (β := Ixon.LazyConstant × Option Ixon.Constant) ixe.consts.size).get? k =
+        (({} : Std.HashMap Address Ixon.LazyConstant).get? k).map (fun lc => (lc, lc.get?)) := by
+      intro k; simp [Std.HashMap.get?_eq_getElem?]
+    rw [foldl_insert_map_get? (fun lc : Ixon.LazyConstant => (lc, lc.get?)) ixe.consts.toList _ {} h0 a,
+      foldl_insert_toList_get? ixe.consts a]
+  have hixeMapSpec : ∀ a lc c?,
+      ((ixe.consts.toArray.map fun (a, lc) => (a, lc, lc.get?)).foldl
+        (init := Std.HashMap.emptyWithCapacity ixe.consts.size)
+        fun m (a, lc, c?) => m.insert a (lc, c?)).get? a = some (lc, c?) →
+      c? = lc.get? := by
+    intro a lc c? h
+    rw [hixeMap a] at h
+    cases hg : ixe.consts.get? a with
+    | none => rw [hg] at h; cases h
+    | some lc0 =>
+      rw [hg] at h
+      simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
+      rw [← h.1, h.2]
+  have hfinDec :
+      (ixeFinal.consts.toArray.map fun (a, lc') =>
+        (a, lc', decodeReuse
+          ((ixe.consts.toArray.map fun (a, lc) => (a, lc, lc.get?)).foldl
+            (init := Std.HashMap.emptyWithCapacity ixe.consts.size)
+            fun m (a, lc, c?) => m.insert a (lc, c?)) a lc')) =
+      (ixeFinal.consts.toArray.map fun (a, lc) => (a, lc, lc.get?)) := by
+    congr 1; funext p; rcases p with ⟨a, lc'⟩
+    dsimp only
+    rw [decodeReuse_eq _ hixeMapSpec]
+  rw [hfinDec]
+  have hfinMap : ∀ a,
+      ((ixeFinal.consts.toArray.map fun (a, lc) => (a, lc, lc.get?)).foldl
+        (init := Std.HashMap.emptyWithCapacity ixeFinal.consts.size)
+        fun m (a, lc, c?) => m.insert a (lc, c?)).get? a =
+      (ixeFinal.consts.get? a).map (fun lc => (lc, lc.get?)) := by
+    intro a
+    rw [← Array.foldl_toList, Array.toList_map, List.foldl_map]
+    have htoList : ixeFinal.consts.toArray.toList = ixeFinal.consts.toList := by
+      rw [← Std.HashMap.toArray_toList, List.toList_toArray]
+    rw [htoList]
+    have h0 : ∀ k, (Std.HashMap.emptyWithCapacity (α := Address)
+        (β := Ixon.LazyConstant × Option Ixon.Constant) ixeFinal.consts.size).get? k =
+        (({} : Std.HashMap Address Ixon.LazyConstant).get? k).map (fun lc => (lc, lc.get?)) := by
+      intro k; simp [Std.HashMap.get?_eq_getElem?]
+    rw [foldl_insert_map_get? (fun lc : Ixon.LazyConstant => (lc, lc.get?)) ixeFinal.consts.toList _ {} h0 a,
+      foldl_insert_toList_get? ixeFinal.consts a]
+  have h1 :
+      parAll 256 (fun (a, lc, c?) =>
+        match ((ixeFinal.consts.toArray.map fun (a, lc) => (a, lc, lc.get?)).foldl
+          (init := Std.HashMap.emptyWithCapacity ixeFinal.consts.size)
+          fun m (a, lc, c?) => m.insert a (lc, c?)).get? a with
+        | some (lc', c'?) => ByteArray.beq lc'.rawBytes lc.rawBytes && (c'? == c?)
+        | none => false) (ixe.consts.toArray.map fun (a, lc) => (a, lc, lc.get?)) =
+      (ixe.consts.toList.all fun (a, lc) =>
+        match ixeFinal.consts.get? a with
+        | some lc' => lc'.rawBytes.data == lc.rawBytes.data && (lc'.get? == lc.get?)
+        | none => false) := by
+    rw [parAll_map_dec_eq_toList]
+    congr 1; funext p; rcases p with ⟨a, lc⟩
+    dsimp only
+    rw [hfinMap a]
+    cases ixeFinal.consts.get? a <;> rfl
+  have hidxOld :
+      Ix.Kernel.Reader.buildIndex (recordAt ixe)
+        ((ixe.consts.toArray.map fun (a, lc) => (a, lc, lc.get?)).filterMap fun (a, _, c?) => c?.map (a, ·)) =
+      artifactRecIndex ixe := by
+    unfold artifactRecIndex
+    rw [storedRecords_eq_dec]
+  have hidxNew :
+      Ix.Kernel.Reader.buildIndex (recordAt ixeFinal)
+        ((ixeFinal.consts.toArray.map fun (a, lc) => (a, lc, lc.get?)).filterMap fun (a, _, c?) => c?.map (a, ·)) =
+      artifactRecIndex ixeFinal := by
+    unfold artifactRecIndex
+    rw [storedRecords_eq_dec]
+  have hpOld :
+      (ixe.consts.toArray.map fun (a, lc) => (a, lc, lc.get?)).foldl
+        (init := ({} : Std.HashMap (Ix.Kernel.ConstRef Address) Address)) projAtDecStep =
+      projAtOf ixe := (foldl_projAt_eq ixe.consts).symm
+  have hpNew :
+      (ixeFinal.consts.toArray.map fun (a, lc) => (a, lc, lc.get?)).foldl
+        (init := ({} : Std.HashMap (Ix.Kernel.ConstRef Address) Address)) projAtDecStep =
+      projAtOf ixeFinal := (foldl_projAt_eq ixeFinal.consts).symm
+  have hsa :
+      parAll 64 (fun (x, a) =>
+        ((Ix.LeanIngress.sourceAddrsFast ixeFinal)[x]? == some a) &&
+        (Ix.LeanIngress.Key.subst (Ix.LeanIngress.fiberAliasAt ixeFinal (Ix.LeanIngress.roleAtMap t)) (.id x) ==
+         Ix.LeanIngress.Key.subst (Ix.LeanIngress.fiberAliasAt ixe (Ix.LeanIngress.roleAtMap t)) (.id x)))
+        (Ix.LeanIngress.sourceAddrsFast ixe).toArray =
+      ((Ix.LeanIngress.sourceAddrs ixe).toList.all fun (x, a) =>
+        ((Ix.LeanIngress.sourceAddrs ixeFinal)[x]? == some a) &&
+        (Ix.LeanIngress.Key.subst (Ix.LeanIngress.fiberAliasAt ixeFinal (Ix.LeanIngress.roleAtMap t)) (.id x) ==
+         Ix.LeanIngress.Key.subst (Ix.LeanIngress.fiberAliasAt ixe (Ix.LeanIngress.roleAtMap t)) (.id x))) := by
+    rw [parAll_hashMap_eq_toList]
+    apply Bool.eq_iff_iff.mpr
+    rw [List.all_eq_true, List.all_eq_true]
+    constructor
+    · intro h p hp
+      have hg : (Ix.LeanIngress.sourceAddrs ixe)[p.1]? = some p.2 :=
+        Std.HashMap.mem_toList_iff_getElem?_eq_some.mp hp
+      have hp' : p ∈ (Ix.LeanIngress.sourceAddrsFast ixe).toList :=
+        Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr ((Ix.LeanIngress.sourceAddrsFast_getElem? ixe p.1).trans hg)
+      simpa [Ix.LeanIngress.sourceAddrsFast_getElem?] using h p hp'
+    · intro h p hp
+      have hg : (Ix.LeanIngress.sourceAddrsFast ixe)[p.1]? = some p.2 :=
+        Std.HashMap.mem_toList_iff_getElem?_eq_some.mp hp
+      have hp' : p ∈ (Ix.LeanIngress.sourceAddrs ixe).toList :=
+        Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr ((Ix.LeanIngress.sourceAddrsFast_getElem? ixe p.1).symm.trans hg)
+      simpa [Ix.LeanIngress.sourceAddrsFast_getElem?] using h p hp'
+  have hbd : ∀ b,
+      Ix.LeanIngress.bundleDisjointBWithSrc (Ix.LeanIngress.sourceAddrsFast ixeFinal) b =
+      Ix.LeanIngress.bundleDisjointB ixeFinal b :=
+    fun b => Ix.LeanIngress.bundleDisjointBWithSrc_eq ixeFinal (Ix.LeanIngress.sourceAddrsFast ixeFinal) b
+      (Ix.LeanIngress.sourceAddrsFast_getElem? ixeFinal)
+  refine checkStep_bind_congr h1.symm ?_
+  refine checkStep_bind_congr (by rw [parAll_hashMap_eq_toList]) ?_
+  refine checkStep_bind_congr (by rw [parAll_map_dec_eq_toList]) ?_
+  refine checkStep_bind_congr (by rw [parAll_map_dec_eq_toList]) ?_
+  refine checkStep_bind_congr (by rw [parAll_map_dec_eq_toList]) ?_
+  refine checkStep_bind_congr (by congr 1; funext s; cases t.addressOf? s <;> simp [parAll_map_dec_eq_toList]) ?_
+  refine checkStep_bind_congr (by rw [hidxNew, hidxOld, parAll_hashMap_eq_toList]) ?_
+  refine checkStep_bind_congr (by rw [hidxOld, hidxNew, parAll_hashMap_eq_toList]) ?_
+  refine checkStep_bind_congr (by rw [parAll_hashMap_eq_toList]; rfl) ?_
+  refine checkStep_bind_congr (by rw [parAll_map_dec_eq_toList]) ?_
+  refine checkStep_bind_congr (by rw [parAll_hashMap_eq_toList]) ?_
+  refine checkStep_bind_congr (by rw [hpOld, hpNew, parAll_hashMap_eq_toList]) ?_
+  refine checkStep_bind_congr (by rw [hpNew, hpOld, parAll_hashMap_eq_toList]) ?_
+  refine checkStep_bind_congr (by rw [parAll_hashMap_eq_toList]) ?_
+  refine checkStep_bind_congr hsa.symm ?_
+  refine checkStep_bind_congr rfl ?_
+  generalize Ix.RoleEvidence.quotientBundle () = qb
+  cases qb with
+  | error _ => rfl
+  | ok b => exact checkStep_bind_congr (hbd b).symm rfl
+
 /-- Safe/logical declarations accepted by the logical-tier quotient checker
 (`checkSourceCollapsedBundledAt`): excludes `partial` (`*_unsafe_rec`) and
 `unsafe` (`*.ctorIdx._impl`, `getObjTagNat`, `unsafeCast`) runtime auxiliaries
@@ -1083,6 +2258,41 @@ fails closed in `checkSourceCollapsedBundledAt`. -/
 @[expose] def logicalRoots (prepared : List (Lean.Name × Lean.ConstantInfo)) : List Ix.Name :=
   prepared.filterMap fun (n, ci) =>
     if isLogicalDecl ci then some (Ix.Name.fromLeanName n) else none
+
+@[expose] def logicalRootsPar (prepared : List (Lean.Name × Lean.ConstantInfo)) : List Ix.Name :=
+  let arr := prepared.toArray
+  let width := 64
+  let n := arr.size
+  let size := (n + width - 1) / width
+  let chunks := if size == 0 then 0 else (n + size - 1) / size
+  let tasks := (Array.range chunks).map fun c =>
+    Task.spawn fun _ =>
+      (arr.extract (c * size) ((c + 1) * size)).filterMap fun (nm, ci) =>
+        if isLogicalDecl ci then some (Ix.Name.fromLeanName nm) else none
+  (tasks.map (·.get)).flatten.toList
+
+@[csimp] theorem logicalRoots_eq_par : @logicalRoots = @logicalRootsPar := by
+  funext prepared
+  unfold logicalRoots logicalRootsPar
+  dsimp only
+  simp only [Array.map_map, Function.comp_def, task_get_spawn_cc]
+  have hcover := Ix.Compile.Parallel.chunks_cover prepared.toArray.size 64 (by decide)
+  have hflat := Ix.Compile.Parallel.slices_flatten prepared.toArray
+    ((prepared.toArray.size + 64 - 1) / 64)
+    (if ((prepared.toArray.size + 64 - 1) / 64 == 0) = true then 0
+     else (prepared.toArray.size + (prepared.toArray.size + 64 - 1) / 64 - 1) /
+       ((prepared.toArray.size + 64 - 1) / 64))
+  rw [Array.extract_eq_self_of_le hcover] at hflat
+  have hf := congrArg (fun (xs : Array (Lean.Name × Lean.ConstantInfo)) =>
+    xs.toList.filterMap fun (nm, ci) =>
+      if isLogicalDecl ci then some (Ix.Name.fromLeanName nm) else none) hflat
+  rw [Array.toList_flatten, List.filterMap_flatten, List.map_map] at hf
+  rw [List.toList_toArray] at hf
+  rw [← hf, Array.toList_flatten, Array.toList_map, Array.toList_map, List.map_map, List.map_map]
+  congr 1
+  congr 1
+  funext c
+  simp [Function.comp_def]
 
 /-! ### Live decoded round-trip equality (`Ixon.deEnvWithCircuitMeta`) -/
 
@@ -1113,6 +2323,48 @@ fails closed in `checkSourceCollapsedBundledAt`. -/
   a.assumptions.toList.all (fun x => b.assumptions.contains x) &&
   a.roleBinding == b.roleBinding &&
   a.envelopeVersion == b.envelopeVersion
+
+/-- Parallel `envWireEqB` (`envWireEqB_eq_par`). -/
+@[expose] def envWireEqBPar (a b : Ixon.Env) : Bool :=
+  let constsTask := Task.spawn fun _ =>
+    a.consts.size == b.consts.size &&
+    parAll 256 (fun (k, lc) =>
+      match b.consts.get? k with
+      | some lc' => lazyConstantPreserved lc lc'
+      | none => false) a.consts.toArray
+  let blobsTask := Task.spawn fun _ =>
+    a.blobs.size == b.blobs.size &&
+    parAll 64 (fun (k, v) => optByteArrayBeq (b.blobs.get? k) v) a.blobs.toArray
+  let hintsTask := Task.spawn fun _ =>
+    a.anonHints.size == b.anonHints.size &&
+    parAll 64 (fun (k, v) => b.anonHints.get? k == some v) a.anonHints.toArray
+  let namesTask := Task.spawn fun _ =>
+    a.names.size == b.names.size &&
+    parAll 64 (fun (k, n) =>
+      match b.names.get? k with
+      | some n' => Ix.Name.beqRaw n n'
+      | none => false) a.names.toArray
+  let namedTask := Task.spawn fun _ =>
+    a.named.size == b.named.size &&
+    parAll 64 (fun (k, d) =>
+      match b.named.getKey? k, b.named.get? k with
+      | some k', some d' => Ix.Name.beqRaw k' k && d' == d
+      | _, _ => false) a.named.toArray
+  let rest :=
+    a.comms.size == b.comms.size &&
+    parAll 64 (fun (k, v) => b.comms.get? k == some v) a.comms.toArray &&
+    a.main == b.main &&
+    a.assumptions.size == b.assumptions.size &&
+    parAll 64 (fun x => b.assumptions.contains x) a.assumptions.toArray &&
+    a.roleBinding == b.roleBinding &&
+    a.envelopeVersion == b.envelopeVersion
+  constsTask.get && blobsTask.get && hintsTask.get && namesTask.get && namedTask.get && rest
+
+@[csimp] theorem envWireEqB_eq_par : @envWireEqB = @envWireEqBPar := by
+  funext a b
+  unfold envWireEqB envWireEqBPar
+  simp only [task_get_spawn_cc, parAll_hashMap_eq_toList, parAll_hashSet_eq_toList,
+    optByteArrayBeq_eq, Bool.and_assoc]
 
 @[expose] def checkDecodedRoundTrip (artifact : Ixon.Env) (cm? : Option Ixon.CircuitMeta)
     (bytes : ByteArray) : Except String Unit := do

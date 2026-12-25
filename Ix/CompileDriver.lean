@@ -10,7 +10,16 @@ public import Ix.CompileM
 public import Ix.Compile.WorkerContext
 import all Ix.CompileM
 import all Ix.Compile.WorkerContext
+import all Ix.Compile.Publication
+import all Ix.Common
+import all IxCK.Address.Core
+import all Ix.Environment
+import all Std.Data.DHashMap.Internal.Raw
+import all Std.Data.DHashMap.Internal.AssocList.Basic
+import all Std.Data.DHashMap.Basic
+import all Std.Data.HashMap.Basic
 import Std.Data.HashSet.Lemmas
+import Std.Data.HashMap.Lemmas
 public import Ix.IndFlags
 public import Ix.Compile.Publication
 public import Ix.Compile.SourceContract.Transport
@@ -579,6 +588,1024 @@ def applyAuxBlockOutcome (acc : DriverAcc) (lo : Name) (all : Set Name)
   | .failed msg =>
     acc := recordFailure acc all.toArray msg
   return (acc, newNames, false)
+
+/-! ## Fast proved `@[csimp]` publication (`applyAuxBlockOutcomeFast`)
+
+Fuses `checkCompiledBlock` and `mergeCompiledBlock` on the common compiled path:
+1. Eliminates `checkContentWrites {} cache.blockBlobs.toList` (always `true` since
+   `cache.blockBlobs` already has pairwise distinct keys).
+2. Performs a single pass over `cache.blockBlobs` to check compatibility and collect
+   only genuinely new blobs (`~0.9%` of entries), avoiding redundant `HashMap.insert`
+   mutations and wave-snapshot bucket-array copies (`hashMap_insert_eq_self`).
+3. Destructures `acc` and `cenv` up front so every accumulated map is updated with
+   exclusive ownership (`RC = 1`), and skips redundant `blockNames` inserts when the
+   key already maps to the exact same `Ix.Name`. -/
+
+private local instance : LawfulBEq Address where
+  eq_of_beq {a b} h := by
+    rcases a with ⟨ah⟩; rcases b with ⟨bh⟩
+    have hdata : ah.data = bh.data := eq_of_beq (show (ah.data == bh.data) = true from h)
+    exact congrArg Address.mk (ByteArray.ext hdata)
+  rfl {a} := beq_self_eq_true a.hash.data
+
+private local instance : LawfulHashable Address where
+  hash_eq a b h := by
+    have hab : a = b := eq_of_beq h
+    rw [hab]
+
+private theorem assocList_replace_eq_self {α β : Type} [BEq α] [LawfulBEq α]
+    (a : α) (b : β) : ∀ (l : Std.DHashMap.Internal.AssocList α (fun _ => β)),
+    l.get? a = some b → l.replace a b = l
+  | .nil, h => by cases h
+  | .cons k v t, h => by
+    unfold Std.DHashMap.Internal.AssocList.get? at h
+    unfold Std.DHashMap.Internal.AssocList.replace
+    cases hk : (k == a) with
+    | true =>
+      simp only [hk, Bool.cond_true] at h ⊢
+      have hka : k = a := eq_of_beq hk
+      subst hka
+      cases h
+      rfl
+    | false =>
+      simp only [hk, Bool.cond_false] at h ⊢
+      rw [assocList_replace_eq_self a b t h]
+
+private theorem assocList_contains_of_get? {α β : Type} [BEq α]
+    (a : α) (b : β) : ∀ (l : Std.DHashMap.Internal.AssocList α (fun _ => β)),
+    l.get? a = some b → l.contains a = true
+  | .nil, h => by cases h
+  | .cons k v t, h => by
+    unfold Std.DHashMap.Internal.AssocList.get? at h
+    unfold Std.DHashMap.Internal.AssocList.contains
+    cases hk : (k == a) with
+    | true => simp
+    | false =>
+      simp only [hk, Bool.cond_false] at h ⊢
+      exact assocList_contains_of_get? a b t h
+
+private theorem hashMap_insert_eq_self {α β : Type} [BEq α] [Hashable α] [LawfulBEq α]
+    (m : Std.HashMap α β) (a : α) (b : β) (h : m.get? a = some b) :
+    m.insert a b = m := by
+  rcases m with ⟨⟨⟨sz, bs⟩, hwf⟩⟩
+  have hpos : 0 < bs.size := hwf.size_buckets_pos
+  have hraw : (Std.DHashMap.Internal.Raw₀.insert ⟨⟨sz, bs⟩, hpos⟩ a b).1 = ⟨sz, bs⟩ := by
+    unfold Std.DHashMap.Internal.Raw₀.insert
+    dsimp only
+    rcases hidx : Std.DHashMap.Internal.mkIdx bs.size hpos (hash a) with ⟨idx, hlt⟩
+    have hget : bs[idx].get? a = some b := by
+      have h0 : (Std.DHashMap.Internal.Raw₀.Const.get? ⟨⟨sz, bs⟩, hpos⟩ a) = some b := h
+      unfold Std.DHashMap.Internal.Raw₀.Const.get? at h0
+      dsimp only at h0
+      rw [hidx] at h0
+      exact h0
+    have hcont : bs[idx].contains a = true := assocList_contains_of_get? a b _ hget
+    simp only [hcont, ↓reduceIte]
+    congr 1
+    rw [assocList_replace_eq_self a b _ hget]
+    apply Array.ext
+    · unfold Array.uset
+      simp only [Array.size_set]
+    · intro i hi1 hi2
+      unfold Array.uset
+      simp only [Array.getElem_set]
+      split
+      · subst_vars; rfl
+      · rfl
+  have hmk : ∀ (x y : Std.DHashMap.Raw α (fun _ => β)) (hx : x.WF) (hy : y.WF),
+      x = y → Std.DHashMap.mk x hx = Std.DHashMap.mk y hy := by
+    rintro x _ hx hy rfl; rfl
+  unfold Std.HashMap.insert Std.DHashMap.insert
+  dsimp only
+  exact congrArg Std.HashMap.mk (hmk _ _ _ hwf hraw)
+
+private theorem checkContentWrites_of_pairwise :
+    ∀ (l : List (Address × ByteArray)) (seen : Std.HashMap Address ByteArray),
+      l.Pairwise (fun a b => (a.1 == b.1) = false) →
+      (∀ p ∈ l, seen[p.1]? = none) →
+      checkContentWrites seen l = true
+  | [], _, _, _ => rfl
+  | (k, bs) :: rest, seen, hpw, hnone => by
+    rw [List.pairwise_cons] at hpw
+    unfold checkContentWrites
+    have hk : seen[k]? = none := hnone (k, bs) List.mem_cons_self
+    have hcm : contentMatches seen k bs = true := by
+      unfold contentMatches; rw [hk]
+    rw [hcm, Bool.true_and]
+    apply checkContentWrites_of_pairwise rest (seen.insert k bs) hpw.2
+    intro p hp
+    rw [Std.HashMap.getElem?_insert]
+    have hne : (k == p.1) = false := hpw.1 p hp
+    simp only [hne, Bool.false_eq_true, ↓reduceIte]
+    exact hnone p (List.mem_cons_of_mem _ hp)
+
+private theorem checkBlobContent_eq_all (cenv : CompileEnv) (cache : BlockState) :
+    checkAnonymousWrites cenv.blobs cache.blockBlobs.toList =
+      cache.blockBlobs.toList.all (fun (key, bytes) => contentMatches cenv.blobs key bytes) := by
+  unfold checkAnonymousWrites
+  have hcw : checkContentWrites {} cache.blockBlobs.toList = true :=
+    checkContentWrites_of_pairwise cache.blockBlobs.toList {} Std.HashMap.distinct_keys_toList
+      (fun _ _ => by simp)
+  rw [hcw, Bool.and_true]
+
+private theorem byteArray_beq_eq_decide (a b : ByteArray) :
+    ByteArray.beq a b = decide (a = b) := by
+  cases h : ByteArray.beq a b with
+  | true =>
+    have heq : a = b := ByteArray.ext (by
+      have : (a.data == b.data) = true := h
+      exact eq_of_beq this)
+    simp [heq]
+  | false =>
+    symm
+    apply decide_eq_false
+    intro heq
+    subst heq
+    have : ByteArray.beq a a = true := beq_self_eq_true a.data
+    rw [this] at h
+    cases h
+
+@[expose] def blobStep (ambient : Std.HashMap Address ByteArray)
+    (st : Bool × Array (Address × ByteArray)) (k : Address) (bytes : ByteArray) :
+    Bool × Array (Address × ByteArray) :=
+  if !st.1 then (false, st.2)
+  else match ambient.get? k with
+    | some old => if ByteArray.beq old bytes then (true, st.2) else (false, st.2)
+    | none => (true, st.2.push (k, bytes))
+
+private theorem foldl_blobStep_false (ambient : Std.HashMap Address ByteArray) :
+    ∀ (l : List (Address × ByteArray)) (news : Array (Address × ByteArray)),
+      (l.foldl (fun st p => blobStep ambient st p.1 p.2) (false, news)).1 = false
+  | [], _ => rfl
+  | (k, bs) :: rest, news => by
+    rw [List.foldl_cons]
+    exact foldl_blobStep_false ambient rest news
+
+private theorem foldl_blobStep_fst (ambient : Std.HashMap Address ByteArray) :
+    ∀ (l : List (Address × ByteArray)) (news : Array (Address × ByteArray)),
+      (l.foldl (fun st p => blobStep ambient st p.1 p.2) (true, news)).1 =
+        l.all (fun p => contentMatches ambient p.1 p.2)
+  | [], _ => rfl
+  | (k, bs) :: rest, news => by
+    rw [List.foldl_cons, List.all_cons]
+    unfold blobStep contentMatches
+    dsimp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    rw [Std.HashMap.get?_eq_getElem?]
+    cases h : ambient[k]? with
+    | none =>
+      simp only [Bool.true_and]
+      exact foldl_blobStep_fst ambient rest (news.push (k, bs))
+    | some old =>
+      dsimp only
+      rw [byteArray_beq_eq_decide]
+      cases hd : decide (old = bs) with
+      | true =>
+        simp only [Bool.true_and]
+        exact foldl_blobStep_fst ambient rest news
+      | false =>
+        simp only [Bool.false_and]
+        exact foldl_blobStep_false ambient rest news
+
+private theorem foldl_blobStep_merge (ambient : Std.HashMap Address ByteArray) :
+    ∀ (l : List (Address × ByteArray)) (news : Array (Address × ByteArray))
+      (base : Std.HashMap Address ByteArray),
+      l.Pairwise (fun a b => (a.1 == b.1) = false) →
+      (∀ q ∈ news, ∀ p ∈ l, (q.1 == p.1) = false) →
+      (∀ p ∈ l, ∀ v, ambient.get? p.1 = some v → base.get? p.1 = some v) →
+      (l.foldl (fun st p => blobStep ambient st p.1 p.2) (true, news)).1 = true →
+      (l.foldl (fun st p => blobStep ambient st p.1 p.2) (true, news)).2.foldl
+          (fun acc p => acc.insert p.1 p.2) base =
+        l.foldl (fun acc p => acc.insert p.1 p.2)
+          (news.foldl (fun acc p => acc.insert p.1 p.2) base)
+  | [], news, base, _, _, _, _ => rfl
+  | (k, bs) :: rest, news, base, hpw, hdisj, hagree, hok => by
+    rw [List.pairwise_cons] at hpw
+    rw [List.foldl_cons] at hok ⊢
+    cases hget : ambient.get? k with
+    | none =>
+      have hstep : blobStep ambient (true, news) k bs = (true, news.push (k, bs)) := by
+        unfold blobStep
+        rw [hget]
+        rfl
+      rw [hstep] at hok ⊢
+      have hdisj' : ∀ q ∈ news.push (k, bs), ∀ p ∈ rest, (q.1 == p.1) = false := by
+        intro q hq p hp
+        rcases Array.mem_push.mp hq with hqn | rfl
+        · exact hdisj q hqn p (List.mem_cons_of_mem _ hp)
+        · exact hpw.1 p hp
+      have hagree' : ∀ p ∈ rest, ∀ v, ambient.get? p.1 = some v → base.get? p.1 = some v :=
+        fun p hp => hagree p (List.mem_cons_of_mem _ hp)
+      rw [foldl_blobStep_merge ambient rest (news.push (k, bs)) base hpw.2 hdisj' hagree' hok]
+      rw [Array.foldl_push, List.foldl_cons]
+    | some old =>
+      cases hbeq : ByteArray.beq old bs with
+      | false =>
+        have hstep : blobStep ambient (true, news) k bs = (false, news) := by
+          unfold blobStep
+          rw [hget]
+          simp [hbeq]
+        rw [hstep] at hok
+        rw [foldl_blobStep_false] at hok
+        cases hok
+      | true =>
+        have hstep : blobStep ambient (true, news) k bs = (true, news) := by
+          unfold blobStep
+          rw [hget]
+          simp [hbeq]
+        rw [hstep] at hok ⊢
+        have heq : old = bs := of_decide_eq_true ((byteArray_beq_eq_decide old bs).symm.trans hbeq)
+        subst heq
+        have hbasek : base.get? k = some old := hagree (k, old) List.mem_cons_self old hget
+        have hnews_keep : ∀ (xs : List (Address × ByteArray)) (acc : Std.HashMap Address ByteArray),
+            (∀ q ∈ xs, (q.1 == k) = false) → acc.get? k = some old →
+            (xs.foldl (fun m p => m.insert p.1 p.2) acc).get? k = some old := by
+          intro xs
+          induction xs with
+          | nil => intro acc _ hacc; exact hacc
+          | cons q qs ihq =>
+            intro acc hneq hacc
+            rw [List.foldl_cons]
+            apply ihq _ (fun r hr => hneq r (List.mem_cons_of_mem _ hr))
+            rw [Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_insert]
+            have hqk : (q.1 == k) = false := hneq q List.mem_cons_self
+            simp only [hqk, Bool.false_eq_true, ↓reduceIte, ← Std.HashMap.get?_eq_getElem?]
+            exact hacc
+        have hmk : (news.foldl (fun acc p => acc.insert p.1 p.2) base).get? k = some old := by
+          rw [← Array.foldl_toList]
+          exact hnews_keep news.toList base
+            (fun q hq => hdisj q (Array.mem_toList_iff.mp hq) (k, old) List.mem_cons_self) hbasek
+        have hins : (news.foldl (fun acc p => acc.insert p.1 p.2) base).insert k old =
+            news.foldl (fun acc p => acc.insert p.1 p.2) base :=
+          hashMap_insert_eq_self _ k old hmk
+        rw [List.foldl_cons, hins]
+        exact foldl_blobStep_merge ambient rest news base hpw.2
+          (fun q hq p hp => hdisj q hq p (List.mem_cons_of_mem _ hp))
+          (fun p hp => hagree p (List.mem_cons_of_mem _ hp)) hok
+
+private theorem blockNames_insert_if_ne (m : Std.HashMap Address Ix.Name) (k : Address) (v : Ix.Name) :
+    (match m.get? k with
+     | some old => if Ix.Compile.ExactKey.nameEq old v then m else m.insert k v
+     | none => m.insert k v) = m.insert k v := by
+  cases h : m.get? k with
+  | none => rfl
+  | some old =>
+    dsimp only
+    cases heq : Ix.Compile.ExactKey.nameEq old v with
+    | false => rfl
+    | true =>
+      have hov : old = v := (Ix.Compile.ExactKey.nameEq_iff old v).mp heq
+      subst hov
+      exact (hashMap_insert_eq_self m k old h).symm
+
+private theorem fold_blockNames_eq (cache : BlockState) (init : Std.HashMap Address Ix.Name) :
+    cache.blockNames.fold (init := init) (fun m k v =>
+      match m.get? k with
+      | some old => if Ix.Compile.ExactKey.nameEq old v then m else m.insert k v
+      | none => m.insert k v) =
+    cache.blockNames.fold (fun m k v => m.insert k v) init := by
+  rw [Std.HashMap.fold_eq_foldl_toList, Std.HashMap.fold_eq_foldl_toList]
+  congr 1
+  funext m p
+  exact blockNames_insert_if_ne m p.1 p.2
+
+@[expose] def checkBlockClaimsFast (cenv : CompileEnv) (lo : Name) (result : BlockResult) :
+    Except CompileError Unit :=
+  if result.projections.isEmpty then
+    match cenv.nameToAddr.get? lo with
+    | some existing =>
+      if existing != result.blockAddr then throw (nameClaimConflict lo existing result.blockAddr)
+      else .ok ()
+    | none => .ok ()
+  else
+    checkBlockClaims cenv (primaryClaims lo result)
+
+private theorem checkBlockClaimsFast_eq (cenv : CompileEnv) (lo : Name) (result : BlockResult) :
+    checkBlockClaimsFast cenv lo result = checkBlockClaims cenv (primaryClaims lo result) := by
+  unfold checkBlockClaimsFast
+  split
+  · rename_i hemp
+    unfold checkBlockClaims primaryClaims
+    simp only [hemp, ↓reduceIte]
+    have hempty : ({} : Std.HashMap Ix.Compile.ExactKey.ExactName Address).get? lo = none :=
+      Std.HashMap.getElem?_empty
+    rw [← Array.forIn_toList]
+    simp only [List.forIn_cons, List.forIn_nil, hempty, Option.orElse_none]
+    cases cenv.nameToAddr.get? lo with
+    | none => rfl
+    | some existing =>
+      dsimp only
+      split <;> rfl
+  · rfl
+
+@[expose] def checkRecordWritesFast (cenv : CompileEnv) (result : BlockResult) : Bool :=
+  if result.projections.isEmpty then
+    contentMatches cenv.constants result.blockAddr result.blockBytes
+  else
+    checkAnonymousWrites cenv.constants (blockRecordWrites result)
+
+private theorem checkRecordWritesFast_eq (cenv : CompileEnv) (result : BlockResult) :
+    checkRecordWritesFast cenv result =
+      checkAnonymousWrites cenv.constants (blockRecordWrites result) := by
+  unfold checkRecordWritesFast
+  split
+  · rename_i hemp
+    have hnil : result.projections.toList = [] := by
+      cases h : result.projections.toList with
+      | nil => rfl
+      | cons x xs =>
+        have hsz : result.projections.size = (x :: xs).length := by
+          rw [← Array.length_toList, h]
+        have hz : result.projections.size = 0 := by simpa [Array.isEmpty] using hemp
+        simp at hsz; omega
+    unfold checkAnonymousWrites blockRecordWrites
+    rw [hnil]
+    simp [checkContentWrites, contentMatches]
+  · rfl
+
+@[expose] def mergeBlockFast (cenv : CompileEnv) (blockNames : Std.HashMap Address Ix.Name)
+    (defHints : Std.HashMap Name Lean.ReducibilityHints) (lo : Name)
+    (result : BlockResult) (cache : BlockState)
+    (blobs : Std.HashMap Address ByteArray) : DriverAcc × Array Name × Bool :=
+  let reclaimed :=
+    if result.projections.isEmpty && cache.mutsNamed.isEmpty then
+      ({} : Std.HashSet Ix.Compile.ExactKey.ExactName)
+    else reclaimedNames cenv lo result
+  let loReclaimed :=
+    if result.projections.isEmpty && cache.mutsNamed.isEmpty then
+      cenv.nameToAddr.contains lo
+    else reclaimed.contains lo
+  let { env, nameToNamed, nameToAddr, constants, blobs := _, totalBytes, blocks, ungrounded,
+        sharingLimits } := cenv
+  let constants := constants.insert result.blockAddr result.blockBytes
+  let totalBytes := totalBytes + result.blockBytes.size
+  let (totalBytes, constants, nameToAddr, nameToNamed, newNames) :=
+    if result.projections.isEmpty then
+      let nameToNamed := if !loReclaimed then
+        nameToNamed.insert lo { addr := result.blockAddr, constMeta := result.blockMeta }
+        else nameToNamed
+      let nameToAddr := nameToAddr.insert lo result.blockAddr
+      (totalBytes, constants, nameToAddr, nameToNamed, #[lo])
+    else Id.run do
+      let mut totalBytes := totalBytes
+      let mut constants := constants
+      let mut nameToAddr := nameToAddr
+      let mut nameToNamed := nameToNamed
+      let mut newNames : Array Name := Array.mkEmpty (result.projections.size + cache.mutsNamed.size)
+      for (name, proj, constMeta) in result.projections do
+        let projBytes := Ixon.ser proj
+        let projAddr := Address.admissionHash projBytes
+        totalBytes := totalBytes + projBytes.size
+        constants := constants.insert projAddr projBytes
+        nameToAddr := nameToAddr.insert name projAddr
+        if !reclaimed.contains name then
+          nameToNamed := nameToNamed.insert name { addr := projAddr, constMeta }
+        newNames := newNames.push name
+      return (totalBytes, constants, nameToAddr, nameToNamed, newNames)
+  let (nameToNamed, newNames) :=
+    if cache.mutsNamed.isEmpty then (nameToNamed, newNames)
+    else Id.run do
+      let mut nameToNamed := nameToNamed
+      let mut newNames := newNames
+      for (n, named) in cache.mutsNamed do
+        if !reclaimed.contains n then
+          nameToNamed := nameToNamed.insert n named
+        newNames := newNames.push n
+      return (nameToNamed, newNames)
+  let blocks :=
+    if result.classNames.isEmpty then blocks
+    else Id.run do
+      let mut blocks := blocks
+      for cls in result.classNames do
+        for n in cls do
+          blocks := blocks.insert n result.classNames
+      return blocks
+  let cenv' : CompileEnv := {
+    env, nameToNamed, nameToAddr, constants, blobs, totalBytes, blocks, ungrounded,
+    sharingLimits }
+  ({ cenv := cenv',
+     blockNames := cache.blockNames.fold (init := blockNames) fun m k v =>
+       match m.get? k with
+       | some old => if Ix.Compile.ExactKey.nameEq old v then m else m.insert k v
+       | none => m.insert k v
+     defHints := cache.defHints.fold (fun m k v => m.insert k v) defHints }, newNames, false)
+
+@[expose] def applyAuxBlockOutcomeFast (acc : DriverAcc) (lo : Name) (all : Set Name)
+    (outcome : AuxBlockOutcome) : DriverAcc × Array Name × Bool :=
+  let { cenv, blockNames, defHints } := acc
+  let recordFailure (cenv : CompileEnv) (blockNames : Std.HashMap Address Ix.Name)
+      (defHints : Std.HashMap Name Lean.ReducibilityHints)
+      (names : Array Name) (msg : String) : DriverAcc := Id.run do
+    let mut ungrounded := cenv.ungrounded
+    let cenv := { cenv with ungrounded := {} }
+    for m in names do
+      ungrounded := ungrounded.insert m msg
+    return { cenv := { cenv with ungrounded }, blockNames, defHints }
+  match outcome with
+  | .failed msg =>
+    (recordFailure cenv blockNames defHints all.toArray msg, #[], false)
+  | .compiled result cache =>
+    match checkBlockClaimsFast cenv lo result with
+    | .error e =>
+      (recordFailure cenv blockNames defHints all.toArray (toString e), #[], true)
+    | .ok () =>
+      if !checkRecordWritesFast cenv result then
+        (recordFailure cenv blockNames defHints all.toArray
+          (toString (CompileError.invalidMutualBlock "anonymous publication: conflicting constant payload")),
+          #[], true)
+      else
+        let (blobsOk, newBlobs) := cache.blockBlobs.fold (init := (true, #[])) (blobStep cenv.blobs)
+        if !blobsOk then
+          (recordFailure cenv blockNames defHints all.toArray
+            (toString (CompileError.invalidMutualBlock "anonymous publication: conflicting blob payload")),
+            #[], true)
+        else
+          let blobs0 := cenv.blobs
+          let cenvNoBlobs := { cenv with blobs := {} }
+          let blobs := if newBlobs.isEmpty then blobs0
+            else newBlobs.foldl (fun m (k, v) => m.insert k v) blobs0
+          mergeBlockFast cenvNoBlobs blockNames defHints lo result cache blobs
+
+private theorem recordFailure_forIn_eq (cenv : CompileEnv)
+    (blockNames : Std.HashMap Address Ix.Name)
+    (defHints : Std.HashMap Name Lean.ReducibilityHints) (msg : String)
+    (xs : List Name) :
+    forIn (m := Id) xs (DriverAcc.mk cenv blockNames defHints) (fun m acc =>
+      ForInStep.yield { acc with cenv := { acc.cenv with
+        ungrounded := acc.cenv.ungrounded.insert m msg } }) =
+    let u := forIn (m := Id) xs cenv.ungrounded (fun m u => ForInStep.yield (u.insert m msg))
+    DriverAcc.mk { cenv with ungrounded := u } blockNames defHints := by
+  induction xs generalizing cenv with
+  | nil => rfl
+  | cons x rest ih =>
+    rw [List.forIn_cons, List.forIn_cons]
+    exact ih { cenv with ungrounded := cenv.ungrounded.insert x msg }
+
+private theorem fold_array_empty {α β : Type} (xs : Array α) (f : β → α → β) (init : β)
+    (h : xs.isEmpty = true) : xs.foldl f init = init := by
+  have he : xs = #[] := Array.eq_empty_of_size_eq_zero (by simpa [Array.isEmpty] using h)
+  rw [he]; rfl
+
+private theorem projLoop_eq (reclaimed : Std.HashSet Ix.Compile.ExactKey.ExactName)
+    (env : Ix.Environment) (blobs : Std.HashMap Address ByteArray)
+    (blocks : Std.HashMap Name (Array (Array Name)))
+    (ungrounded : Std.HashMap Name String) (sharingLimits : Limits)
+    (xs : List (Name × Ixon.Constant × Ixon.ConstantMeta)) :
+    ∀ (totalBytes : Nat) (constants : Std.HashMap Address ByteArray)
+      (nameToAddr : Std.HashMap Ix.Compile.ExactKey.ExactName Address)
+      (nameToNamed : Std.HashMap Name Ixon.Named) (newNames : Array Name),
+      let c0 : CompileEnv := { env, nameToNamed, nameToAddr, constants, blobs, totalBytes,
+                               blocks, ungrounded, sharingLimits }
+      let c1 := forIn (m := Id) xs c0 fun (name, proj, constMeta) cenv =>
+        let projBytes := Ixon.ser proj
+        let projAddr := Address.admissionHash projBytes
+        let cenv := { cenv with
+          totalBytes := cenv.totalBytes + projBytes.size
+          constants := cenv.constants.insert projAddr projBytes
+          nameToAddr := cenv.nameToAddr.insert name projAddr }
+        let cenv := if !reclaimed.contains name then
+          { cenv with nameToNamed := cenv.nameToNamed.insert name { addr := projAddr, constMeta } }
+          else cenv
+        pure (.yield cenv)
+      let ns1 := forIn (m := Id) xs newNames fun (name, _, _) ns => pure (.yield (ns.push name))
+      let res := forIn (m := Id) xs (totalBytes, constants, nameToAddr, nameToNamed, newNames)
+        fun (name, proj, constMeta) (tb, cs, nta, ntn, ns) =>
+          let projBytes := Ixon.ser proj
+          let projAddr := Address.admissionHash projBytes
+          let ntn := if !reclaimed.contains name then
+            ntn.insert name { addr := projAddr, constMeta } else ntn
+          pure (.yield (tb + projBytes.size, cs.insert projAddr projBytes, nta.insert name projAddr,
+            ntn, ns.push name))
+      (c1, ns1) =
+        ({ env, nameToNamed := res.2.2.2.1, nameToAddr := res.2.2.1, constants := res.2.1, blobs,
+           totalBytes := res.1, blocks, ungrounded, sharingLimits }, res.2.2.2.2) := by
+  induction xs with
+  | nil => intros; rfl
+  | cons p rest ih =>
+    intro totalBytes constants nameToAddr nameToNamed newNames
+    rcases p with ⟨name, proj, constMeta⟩
+    dsimp only
+    rw [List.forIn_cons, List.forIn_cons, List.forIn_cons]
+    dsimp only [Bind.bind, Pure.pure, Id.instMonad]
+    by_cases hr : (!reclaimed.contains name) = true
+    · simp only [hr, ↓reduceIte]
+      exact ih _ _ _ _ _
+    · simp only [hr, Bool.false_eq_true, ↓reduceIte]
+      exact ih _ _ _ _ _
+
+private theorem mutsLoop_eq (reclaimed : Std.HashSet Ix.Compile.ExactKey.ExactName)
+    (env : Ix.Environment) (nameToAddr : Std.HashMap Ix.Compile.ExactKey.ExactName Address)
+    (constants : Std.HashMap Address ByteArray) (blobs : Std.HashMap Address ByteArray)
+    (totalBytes : Nat) (blocks : Std.HashMap Name (Array (Array Name)))
+    (ungrounded : Std.HashMap Name String) (sharingLimits : Limits)
+    (xs : List (Name × Ixon.Named)) :
+    ∀ (nameToNamed : Std.HashMap Name Ixon.Named) (newNames : Array Name),
+      let c0 : CompileEnv := { env, nameToNamed, nameToAddr, constants, blobs, totalBytes,
+                               blocks, ungrounded, sharingLimits }
+      let c1 := forIn (m := Id) xs c0 fun (n, named) cenv =>
+        if !reclaimed.contains n then
+          pure (.yield { cenv with nameToNamed := cenv.nameToNamed.insert n named })
+        else pure (.yield cenv)
+      let ns1 := forIn (m := Id) xs newNames fun (n, _) ns => pure (.yield (ns.push n))
+      let res := forIn (m := Id) xs (nameToNamed, newNames) fun (n, named) (ntn, ns) =>
+        let ntn := if !reclaimed.contains n then ntn.insert n named else ntn
+        pure (.yield (ntn, ns.push n))
+      (c1, ns1) =
+        ({ env, nameToNamed := res.1, nameToAddr, constants, blobs, totalBytes,
+           blocks, ungrounded, sharingLimits }, res.2) := by
+  induction xs with
+  | nil => intros; rfl
+  | cons p rest ih =>
+    intro nameToNamed newNames
+    rcases p with ⟨n, named⟩
+    dsimp only
+    rw [List.forIn_cons, List.forIn_cons, List.forIn_cons]
+    dsimp only [Bind.bind, Pure.pure, Id.instMonad]
+    by_cases hr : (!reclaimed.contains n) = true
+    · simp only [hr, ↓reduceIte]
+      exact ih _ _
+    · simp only [hr, Bool.false_eq_true, ↓reduceIte]
+      exact ih _ _
+
+private theorem classInner_eq (classNames : Array (Array Name))
+    (env : Ix.Environment) (nameToNamed : Std.HashMap Name Ixon.Named)
+    (nameToAddr : Std.HashMap Ix.Compile.ExactKey.ExactName Address)
+    (constants : Std.HashMap Address ByteArray) (blobs : Std.HashMap Address ByteArray)
+    (totalBytes : Nat) (ungrounded : Std.HashMap Name String) (sharingLimits : Limits)
+    (xs : List Name) :
+    ∀ (blocks : Std.HashMap Name (Array (Array Name))),
+      let c0 : CompileEnv := { env, nameToNamed, nameToAddr, constants, blobs, totalBytes,
+                               blocks, ungrounded, sharingLimits }
+      forIn (m := Id) xs c0 (fun n cenv => pure (.yield { cenv with blocks := cenv.blocks.insert n classNames })) =
+        { env, nameToNamed, nameToAddr, constants, blobs, totalBytes,
+          blocks := forIn (m := Id) xs blocks (fun n b => pure (.yield (b.insert n classNames))),
+          ungrounded, sharingLimits } := by
+  induction xs with
+  | nil => intro blocks; rfl
+  | cons x rest ih =>
+    intro blocks
+    dsimp only
+    rw [List.forIn_cons, List.forIn_cons]
+    exact ih (blocks.insert x classNames)
+
+private theorem classOuter_eq (classNames : Array (Array Name))
+    (env : Ix.Environment) (nameToNamed : Std.HashMap Name Ixon.Named)
+    (nameToAddr : Std.HashMap Ix.Compile.ExactKey.ExactName Address)
+    (constants : Std.HashMap Address ByteArray) (blobs : Std.HashMap Address ByteArray)
+    (totalBytes : Nat) (ungrounded : Std.HashMap Name String) (sharingLimits : Limits)
+    (xss : List (Array Name)) :
+    ∀ (blocks : Std.HashMap Name (Array (Array Name))),
+      let c0 : CompileEnv := { env, nameToNamed, nameToAddr, constants, blobs, totalBytes,
+                               blocks, ungrounded, sharingLimits }
+      forIn (m := Id) xss c0 (fun cls cenv =>
+        pure (.yield (forIn (m := Id) cls cenv fun n c => pure (.yield { c with blocks := c.blocks.insert n classNames })))) =
+        { env, nameToNamed, nameToAddr, constants, blobs, totalBytes,
+          blocks := forIn (m := Id) xss blocks (fun cls b =>
+            pure (.yield (forIn (m := Id) cls b fun n b => pure (.yield (b.insert n classNames))))),
+          ungrounded, sharingLimits } := by
+  induction xss with
+  | nil => intro blocks; rfl
+  | cons cls rest ih =>
+    intro blocks
+    dsimp only
+    rw [List.forIn_cons, List.forIn_cons]
+    dsimp only [Bind.bind, Pure.pure, Id.instMonad]
+    have hci := classInner_eq classNames env nameToNamed nameToAddr constants blobs totalBytes
+      ungrounded sharingLimits cls.toList blocks
+    dsimp only [Pure.pure] at hci
+    rw [← Array.forIn_toList (xs := cls), ← Array.forIn_toList (xs := cls), hci]
+    exact ih _
+
+private theorem reclaimedNames_singleton_contains (cenv : CompileEnv) (lo : Name)
+    (result : BlockResult) (hemp : result.projections.isEmpty = true) :
+    (reclaimedNames cenv lo result).contains lo = cenv.nameToAddr.contains lo := by
+  unfold reclaimedNames
+  simp only [hemp, ↓reduceIte, Id.run]
+  rw [← Array.forIn_toList]
+  simp only [List.forIn_cons, List.forIn_nil, Bind.bind, Pure.pure]
+  cases hc : cenv.nameToAddr.contains lo with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    exact Std.HashSet.contains_empty
+  | true =>
+    simp only [↓reduceIte]
+    exact Std.HashSet.contains_insert_self
+
+private theorem mergeBlockFast_eq (cenv : CompileEnv) (blockNames : Std.HashMap Address Ix.Name)
+    (defHints : Std.HashMap Name Lean.ReducibilityHints) (lo : Name)
+    (result : BlockResult) (cache : BlockState) :
+    let acc' := mergeCompiledBlock { cenv, blockNames, defHints } lo result cache
+    let newNames := Id.run do
+      let mut ns : Array Name := #[]
+      if result.projections.isEmpty then
+        ns := ns.push lo
+      else
+        for (name, _, _) in result.projections do
+          ns := ns.push name
+      for (n, _) in cache.mutsNamed do
+        ns := ns.push n
+      return ns
+    (acc', newNames, false) =
+      mergeBlockFast cenv blockNames defHints lo result cache
+        (cache.blockBlobs.fold (fun m k v => m.insert k v) cenv.blobs) := by
+  rcases cenv with ⟨env, nameToNamed, nameToAddr, constants, blobs, totalBytes, ungrounded,
+    blocks, sharingLimits⟩
+  let cenv0 : CompileEnv := CompileEnv.mk env nameToNamed nameToAddr constants blobs totalBytes
+    ungrounded blocks sharingLimits
+  unfold mergeCompiledBlock mergeBlockFast
+  dsimp only [Id.run]
+  have hbnames := fold_blockNames_eq cache blockNames
+  have hclass : ∀ (ntn : Std.HashMap Name Ixon.Named)
+      (nta : Std.HashMap Ix.Compile.ExactKey.ExactName Address)
+      (cs : Std.HashMap Address ByteArray) (bl : Std.HashMap Address ByteArray)
+      (tb : Nat),
+      let c0 : CompileEnv := CompileEnv.mk env ntn nta cs bl tb ungrounded blocks sharingLimits
+      (if !result.classNames.isEmpty then
+        forIn (m := Id) result.classNames c0 fun cls c =>
+          pure (.yield (forIn (m := Id) cls c fun n c =>
+            pure (.yield { c with blocks := c.blocks.insert n result.classNames })))
+      else c0) =
+      CompileEnv.mk env ntn nta cs bl tb ungrounded
+        (if result.classNames.isEmpty then blocks
+         else forIn (m := Id) result.classNames blocks fun cls b =>
+           pure (.yield (forIn (m := Id) cls b fun n b =>
+             pure (.yield (b.insert n result.classNames)))))
+        sharingLimits := by
+    intro ntn nta cs bl tb
+    cases hce : result.classNames.isEmpty with
+    | true => simp
+    | false =>
+      simp only [Bool.not_false, ↓reduceIte, Bool.false_eq_true]
+      rw [← Array.forIn_toList, ← Array.forIn_toList]
+      exact classOuter_eq result.classNames env ntn nta cs bl tb ungrounded sharingLimits
+        result.classNames.toList blocks
+  have hmutsArr : ∀ (rec : Std.HashSet Ix.Compile.ExactKey.ExactName)
+      (nta : Std.HashMap Ix.Compile.ExactKey.ExactName Address)
+      (cs : Std.HashMap Address ByteArray) (bl : Std.HashMap Address ByteArray)
+      (tb : Nat) (ntn : Std.HashMap Name Ixon.Named) (ns : Array Name),
+      let c0 : CompileEnv := CompileEnv.mk env ntn nta cs bl tb ungrounded blocks sharingLimits
+      let c1 := forIn (m := Id) cache.mutsNamed c0 fun x cenv =>
+        if !rec.contains x.1 then ForInStep.yield { cenv with nameToNamed := cenv.nameToNamed.insert x.1 x.2 }
+        else ForInStep.yield cenv
+      let ns1 := forIn (m := Id) cache.mutsNamed ns fun x ns => ForInStep.yield (ns.push x.1)
+      let res := forIn (m := Id) cache.mutsNamed (ntn, ns) fun x s =>
+        if !rec.contains x.1 then ForInStep.yield (s.1.insert x.1 x.2, s.2.push x.1)
+        else ForInStep.yield (s.1, s.2.push x.1)
+      (c1, ns1) = (CompileEnv.mk env res.1 nta cs bl tb ungrounded blocks sharingLimits, res.2) := by
+    intro rec nta cs bl tb ntn ns
+    dsimp only
+    rw [← Array.forIn_toList, ← Array.forIn_toList, ← Array.forIn_toList]
+    have hm := mutsLoop_eq rec env nta cs bl tb blocks ungrounded sharingLimits cache.mutsNamed.toList ntn ns
+    dsimp only [Pure.pure] at hm
+    have hfun : (fun (x : Name × Ixon.Named) (s : Std.HashMap Name Ixon.Named × Array Name) =>
+        ForInStep.yield (if !rec.contains x.1 then s.1.insert x.1 x.2 else s.1, s.2.push x.1)) =
+        (fun x s =>
+          if !rec.contains x.1 then ForInStep.yield (s.1.insert x.1 x.2, s.2.push x.1)
+          else ForInStep.yield (s.1, s.2.push x.1)) := by
+      funext x s; cases (!rec.contains x.1) <;> rfl
+    rw [hfun] at hm
+    exact hm
+  have hprojArr : ∀ (rec : Std.HashSet Ix.Compile.ExactKey.ExactName)
+      (bl : Std.HashMap Address ByteArray) (tb : Nat)
+      (cs : Std.HashMap Address ByteArray)
+      (nta : Std.HashMap Ix.Compile.ExactKey.ExactName Address)
+      (ntn : Std.HashMap Name Ixon.Named) (ns : Array Name),
+      let c0 : CompileEnv := CompileEnv.mk env ntn nta cs bl tb ungrounded blocks sharingLimits
+      let c1 := forIn (m := Id) result.projections c0 fun x cenv =>
+        if !rec.contains x.1 then
+          ForInStep.yield { cenv with
+            totalBytes := cenv.totalBytes + (Ixon.ser x.2.1).size
+            constants := cenv.constants.insert (Address.admissionHash (Ixon.ser x.2.1)) (Ixon.ser x.2.1)
+            nameToAddr := cenv.nameToAddr.insert x.1 (Address.admissionHash (Ixon.ser x.2.1))
+            nameToNamed := cenv.nameToNamed.insert x.1 { addr := Address.admissionHash (Ixon.ser x.2.1), constMeta := x.2.2 } }
+        else
+          ForInStep.yield { cenv with
+            totalBytes := cenv.totalBytes + (Ixon.ser x.2.1).size
+            constants := cenv.constants.insert (Address.admissionHash (Ixon.ser x.2.1)) (Ixon.ser x.2.1)
+            nameToAddr := cenv.nameToAddr.insert x.1 (Address.admissionHash (Ixon.ser x.2.1)) }
+      let ns1 := forIn (m := Id) result.projections ns fun x ns => ForInStep.yield (ns.push x.1)
+      let res := forIn (m := Id) result.projections (tb, cs, nta, ntn, ns) fun x s =>
+        if !rec.contains x.1 then
+          ForInStep.yield (s.1 + (Ixon.ser x.2.1).size,
+            s.2.1.insert (Address.admissionHash (Ixon.ser x.2.1)) (Ixon.ser x.2.1),
+            s.2.2.1.insert x.1 (Address.admissionHash (Ixon.ser x.2.1)),
+            s.2.2.2.1.insert x.1 { addr := Address.admissionHash (Ixon.ser x.2.1), constMeta := x.2.2 },
+            s.2.2.2.2.push x.1)
+        else
+          ForInStep.yield (s.1 + (Ixon.ser x.2.1).size,
+            s.2.1.insert (Address.admissionHash (Ixon.ser x.2.1)) (Ixon.ser x.2.1),
+            s.2.2.1.insert x.1 (Address.admissionHash (Ixon.ser x.2.1)),
+            s.2.2.2.1, s.2.2.2.2.push x.1)
+      (c1, ns1) = (CompileEnv.mk env res.2.2.2.1 res.2.2.1 res.2.1 bl res.1 ungrounded blocks sharingLimits,
+        res.2.2.2.2) := by
+    intro rec bl tb cs nta ntn ns
+    dsimp only
+    rw [← Array.forIn_toList, ← Array.forIn_toList, ← Array.forIn_toList]
+    have hp := projLoop_eq rec env bl blocks ungrounded sharingLimits result.projections.toList tb cs nta ntn ns
+    dsimp only [Pure.pure] at hp
+    have hfun1 : (fun (x : Name × Ixon.Constant × Ixon.ConstantMeta) (cenv : CompileEnv) =>
+        ForInStep.yield (if !rec.contains x.1 then
+          { cenv with
+            totalBytes := cenv.totalBytes + (Ixon.ser x.2.1).size
+            constants := cenv.constants.insert (Address.admissionHash (Ixon.ser x.2.1)) (Ixon.ser x.2.1)
+            nameToAddr := cenv.nameToAddr.insert x.1 (Address.admissionHash (Ixon.ser x.2.1))
+            nameToNamed := cenv.nameToNamed.insert x.1 { addr := Address.admissionHash (Ixon.ser x.2.1), constMeta := x.2.2 } }
+        else
+          { cenv with
+            totalBytes := cenv.totalBytes + (Ixon.ser x.2.1).size
+            constants := cenv.constants.insert (Address.admissionHash (Ixon.ser x.2.1)) (Ixon.ser x.2.1)
+            nameToAddr := cenv.nameToAddr.insert x.1 (Address.admissionHash (Ixon.ser x.2.1)) })) =
+        (fun x cenv =>
+          if !rec.contains x.1 then
+            ForInStep.yield { cenv with
+              totalBytes := cenv.totalBytes + (Ixon.ser x.2.1).size
+              constants := cenv.constants.insert (Address.admissionHash (Ixon.ser x.2.1)) (Ixon.ser x.2.1)
+              nameToAddr := cenv.nameToAddr.insert x.1 (Address.admissionHash (Ixon.ser x.2.1))
+              nameToNamed := cenv.nameToNamed.insert x.1 { addr := Address.admissionHash (Ixon.ser x.2.1), constMeta := x.2.2 } }
+          else
+            ForInStep.yield { cenv with
+              totalBytes := cenv.totalBytes + (Ixon.ser x.2.1).size
+              constants := cenv.constants.insert (Address.admissionHash (Ixon.ser x.2.1)) (Ixon.ser x.2.1)
+              nameToAddr := cenv.nameToAddr.insert x.1 (Address.admissionHash (Ixon.ser x.2.1)) }) := by
+      funext x cenv; cases (!rec.contains x.1) <;> rfl
+    have hfun2 : (fun (x : Name × Ixon.Constant × Ixon.ConstantMeta)
+        (s : Nat × Std.HashMap Address ByteArray × Std.HashMap Ix.Compile.ExactKey.ExactName Address ×
+          Std.HashMap Name Ixon.Named × Array Name) =>
+        ForInStep.yield (s.1 + (Ixon.ser x.2.1).size,
+          s.2.1.insert (Address.admissionHash (Ixon.ser x.2.1)) (Ixon.ser x.2.1),
+          s.2.2.1.insert x.1 (Address.admissionHash (Ixon.ser x.2.1)),
+          (if !rec.contains x.1 then
+            s.2.2.2.1.insert x.1 { addr := Address.admissionHash (Ixon.ser x.2.1), constMeta := x.2.2 }
+          else s.2.2.2.1),
+          s.2.2.2.2.push x.1)) =
+        (fun x s =>
+          if !rec.contains x.1 then
+            ForInStep.yield (s.1 + (Ixon.ser x.2.1).size,
+              s.2.1.insert (Address.admissionHash (Ixon.ser x.2.1)) (Ixon.ser x.2.1),
+              s.2.2.1.insert x.1 (Address.admissionHash (Ixon.ser x.2.1)),
+              s.2.2.2.1.insert x.1 { addr := Address.admissionHash (Ixon.ser x.2.1), constMeta := x.2.2 },
+              s.2.2.2.2.push x.1)
+          else
+            ForInStep.yield (s.1 + (Ixon.ser x.2.1).size,
+              s.2.1.insert (Address.admissionHash (Ixon.ser x.2.1)) (Ixon.ser x.2.1),
+              s.2.2.1.insert x.1 (Address.admissionHash (Ixon.ser x.2.1)),
+              s.2.2.2.1, s.2.2.2.2.push x.1)) := by
+      funext x s; cases (!rec.contains x.1) <;> rfl
+    rw [hfun1, hfun2] at hp
+    exact hp
+  have finishCase : ∀ (ntn : Std.HashMap Name Ixon.Named)
+      (nta : Std.HashMap Ix.Compile.ExactKey.ExactName Address)
+      (cs : Std.HashMap Address ByteArray) (bl : Std.HashMap Address ByteArray)
+      (tb : Nat) (ns : Array Name),
+      let c0 : CompileEnv := CompileEnv.mk env ntn nta cs bl tb ungrounded blocks sharingLimits
+      let cL := if !result.classNames.isEmpty then
+          forIn (m := Id) result.classNames c0 fun cls c =>
+            pure (.yield (forIn (m := Id) cls c fun n c =>
+              pure (.yield { c with blocks := c.blocks.insert n result.classNames })))
+        else c0
+      let bR := if result.classNames.isEmpty then blocks
+        else forIn (m := Id) result.classNames blocks fun cls b =>
+          pure (.yield (forIn (m := Id) cls b fun n b =>
+            pure (.yield (b.insert n result.classNames))))
+      (DriverAcc.mk cL
+        (cache.blockNames.fold (fun m k v => m.insert k v) blockNames)
+        (cache.defHints.fold (fun m k v => m.insert k v) defHints), ns, false) =
+      (DriverAcc.mk (CompileEnv.mk env ntn nta cs bl tb ungrounded bR sharingLimits)
+        (cache.blockNames.fold (init := blockNames) fun m k v =>
+          match m.get? k with
+          | some old => if Ix.Compile.ExactKey.nameEq old v then m else m.insert k v
+          | none => m.insert k v)
+        (cache.defHints.fold (fun m k v => m.insert k v) defHints), ns, false) := by
+    intro ntn nta cs bl tb ns
+    have hc := hclass ntn nta cs bl tb
+    refine Prod.ext ?_ rfl
+    exact (congrArg (fun x => DriverAcc.mk x _ _) hc).trans
+      (congrArg (fun b => DriverAcc.mk _ b _) hbnames.symm)
+  cases hpe : result.projections.isEmpty with
+  | true =>
+    cases hme : cache.mutsNamed.isEmpty with
+    | true =>
+      have hmnil : cache.mutsNamed = #[] :=
+        Array.eq_empty_of_size_eq_zero (by simpa [Array.isEmpty] using hme)
+      have hlr := reclaimedNames_singleton_contains cenv0 lo result hpe
+      simp only [Bool.and_self, ↓reduceIte, hmnil]
+      have hforNil : ∀ {σ : Type} (s : σ) (f : Name × Ixon.Named → σ → Id (ForInStep σ)),
+          forIn (m := Id) (#[] : Array (Name × Ixon.Named)) s f = s := fun _ _ => rfl
+      dsimp only [Bind.bind, Pure.pure]
+      have hlr' : (reclaimedNames cenv0 lo result).contains lo = nameToAddr.contains lo := hlr
+      have hpush : (#[] : Array Name).push lo = #[lo] := rfl
+      cases hlo : nameToAddr.contains lo with
+      | false =>
+        have hloL : (reclaimedNames (CompileEnv.mk env nameToNamed nameToAddr constants blobs
+            totalBytes ungrounded blocks sharingLimits) lo result).contains lo = false :=
+          hlr'.trans hlo
+        have hgoal := finishCase
+          (nameToNamed.insert lo { addr := result.blockAddr, constMeta := result.blockMeta })
+          (nameToAddr.insert lo result.blockAddr)
+          (constants.insert result.blockAddr result.blockBytes)
+          (cache.blockBlobs.fold (fun m k v => m.insert k v) blobs)
+          (totalBytes + result.blockBytes.size) #[lo]
+        cases hce : result.classNames.isEmpty <;> (
+          simp only [hloL, hce, hpush, Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+            hforNil, Pure.pure] at hgoal ⊢
+          exact hgoal)
+      | true =>
+        have hloL : (reclaimedNames (CompileEnv.mk env nameToNamed nameToAddr constants blobs
+            totalBytes ungrounded blocks sharingLimits) lo result).contains lo = true :=
+          hlr'.trans hlo
+        have hgoal := finishCase nameToNamed
+          (nameToAddr.insert lo result.blockAddr)
+          (constants.insert result.blockAddr result.blockBytes)
+          (cache.blockBlobs.fold (fun m k v => m.insert k v) blobs)
+          (totalBytes + result.blockBytes.size) #[lo]
+        cases hce : result.classNames.isEmpty <;> (
+          simp only [hloL, hce, hpush, Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+            hforNil, Pure.pure] at hgoal ⊢
+          exact hgoal)
+    | false =>
+      simp only [Bool.and_false, Bool.false_eq_true, ↓reduceIte, Bind.bind, Pure.pure]
+      have hpush : (#[] : Array Name).push lo = #[lo] := rfl
+      cases hlo : (reclaimedNames (CompileEnv.mk env nameToNamed nameToAddr constants blobs
+          totalBytes ungrounded blocks sharingLimits) lo result).contains lo with
+      | false =>
+        have hml := hmutsArr (reclaimedNames (CompileEnv.mk env nameToNamed nameToAddr constants blobs
+            totalBytes ungrounded blocks sharingLimits) lo result)
+          (nameToAddr.insert lo result.blockAddr)
+          (constants.insert result.blockAddr result.blockBytes)
+          (cache.blockBlobs.fold (fun m k v => m.insert k v) blobs)
+          (totalBytes + result.blockBytes.size)
+          (nameToNamed.insert lo { addr := result.blockAddr, constMeta := result.blockMeta }) #[lo]
+        have hml1 := congrArg Prod.fst hml
+        have hml2 := congrArg Prod.snd hml
+        dsimp only at hml1 hml2
+        let res := forIn (m := Id) cache.mutsNamed
+          (nameToNamed.insert lo { addr := result.blockAddr, constMeta := result.blockMeta }, #[lo])
+          fun x s =>
+            if !(reclaimedNames (CompileEnv.mk env nameToNamed nameToAddr constants blobs
+                totalBytes ungrounded blocks sharingLimits) lo result).contains x.1 then
+              ForInStep.yield (s.1.insert x.1 x.2, s.2.push x.1)
+            else ForInStep.yield (s.1, s.2.push x.1)
+        have hgoal := finishCase res.1 (nameToAddr.insert lo result.blockAddr)
+          (constants.insert result.blockAddr result.blockBytes)
+          (cache.blockBlobs.fold (fun m k v => m.insert k v) blobs)
+          (totalBytes + result.blockBytes.size) res.2
+        cases hce : result.classNames.isEmpty <;> (
+          simp only [hce, hpush, Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+            Pure.pure, hml1, hml2, res] at hgoal ⊢
+          exact hgoal)
+      | true =>
+        have hml := hmutsArr (reclaimedNames (CompileEnv.mk env nameToNamed nameToAddr constants blobs
+            totalBytes ungrounded blocks sharingLimits) lo result)
+          (nameToAddr.insert lo result.blockAddr)
+          (constants.insert result.blockAddr result.blockBytes)
+          (cache.blockBlobs.fold (fun m k v => m.insert k v) blobs)
+          (totalBytes + result.blockBytes.size) nameToNamed #[lo]
+        have hml1 := congrArg Prod.fst hml
+        have hml2 := congrArg Prod.snd hml
+        dsimp only at hml1 hml2
+        let res := forIn (m := Id) cache.mutsNamed (nameToNamed, #[lo])
+          fun x s =>
+            if !(reclaimedNames (CompileEnv.mk env nameToNamed nameToAddr constants blobs
+                totalBytes ungrounded blocks sharingLimits) lo result).contains x.1 then
+              ForInStep.yield (s.1.insert x.1 x.2, s.2.push x.1)
+            else ForInStep.yield (s.1, s.2.push x.1)
+        have hgoal := finishCase res.1 (nameToAddr.insert lo result.blockAddr)
+          (constants.insert result.blockAddr result.blockBytes)
+          (cache.blockBlobs.fold (fun m k v => m.insert k v) blobs)
+          (totalBytes + result.blockBytes.size) res.2
+        cases hce : result.classNames.isEmpty <;> (
+          simp only [hce, hpush, Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+            Pure.pure, hml1, hml2, res] at hgoal ⊢
+          exact hgoal)
+  | false =>
+    simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte, Bind.bind, Pure.pure]
+    have hmk : Array.mkEmpty (α := Name) (result.projections.size + cache.mutsNamed.size) = #[] :=
+      Array.eq_empty_of_size_eq_zero (by simp)
+    let rec0 := reclaimedNames (CompileEnv.mk env nameToNamed nameToAddr constants blobs
+      totalBytes ungrounded blocks sharingLimits) lo result
+    have hpl := hprojArr rec0
+      (cache.blockBlobs.fold (fun m k v => m.insert k v) blobs)
+      (totalBytes + result.blockBytes.size)
+      (constants.insert result.blockAddr result.blockBytes)
+      nameToAddr nameToNamed #[]
+    have hpl1 := congrArg Prod.fst hpl
+    have hpl2 := congrArg Prod.snd hpl
+    dsimp only at hpl1 hpl2
+    let pres := forIn (m := Id) result.projections
+      (totalBytes + result.blockBytes.size, constants.insert result.blockAddr result.blockBytes,
+        nameToAddr, nameToNamed, (#[] : Array Name))
+      fun x s =>
+        if !rec0.contains x.1 then
+          ForInStep.yield (s.1 + (Ixon.ser x.2.1).size,
+            s.2.1.insert (Address.admissionHash (Ixon.ser x.2.1)) (Ixon.ser x.2.1),
+            s.2.2.1.insert x.1 (Address.admissionHash (Ixon.ser x.2.1)),
+            s.2.2.2.1.insert x.1 { addr := Address.admissionHash (Ixon.ser x.2.1), constMeta := x.2.2 },
+            s.2.2.2.2.push x.1)
+        else
+          ForInStep.yield (s.1 + (Ixon.ser x.2.1).size,
+            s.2.1.insert (Address.admissionHash (Ixon.ser x.2.1)) (Ixon.ser x.2.1),
+            s.2.2.1.insert x.1 (Address.admissionHash (Ixon.ser x.2.1)),
+            s.2.2.2.1, s.2.2.2.2.push x.1)
+    cases hme : cache.mutsNamed.isEmpty with
+    | true =>
+      have hmnil : cache.mutsNamed = #[] :=
+        Array.eq_empty_of_size_eq_zero (by simpa [Array.isEmpty] using hme)
+      have hforNil : ∀ {σ : Type} (s : σ) (f : Name × Ixon.Named → σ → Id (ForInStep σ)),
+          forIn (m := Id) (#[] : Array (Name × Ixon.Named)) s f = s := fun _ _ => rfl
+      have hgoal := finishCase pres.2.2.2.1 pres.2.2.1 pres.2.1
+        (cache.blockBlobs.fold (fun m k v => m.insert k v) blobs) pres.1 pres.2.2.2.2
+      cases hce : result.classNames.isEmpty <;> (
+        simp only [hce, ↓reduceIte, Bool.not_false, Bool.not_true, Bool.false_eq_true, hmnil,
+          hpl1, hpl2, hforNil, Pure.pure, pres, rec0] at hgoal ⊢
+        exact hgoal)
+    | false =>
+      have hml := hmutsArr rec0 pres.2.2.1 pres.2.1
+        (cache.blockBlobs.fold (fun m k v => m.insert k v) blobs) pres.1 pres.2.2.2.1 pres.2.2.2.2
+      have hml1 := congrArg Prod.fst hml
+      have hml2 := congrArg Prod.snd hml
+      dsimp only at hml1 hml2
+      let mres := forIn (m := Id) cache.mutsNamed (pres.2.2.2.1, pres.2.2.2.2)
+        fun x s =>
+          if !rec0.contains x.1 then ForInStep.yield (s.1.insert x.1 x.2, s.2.push x.1)
+          else ForInStep.yield (s.1, s.2.push x.1)
+      have hgoal := finishCase mres.1 pres.2.2.1 pres.2.1
+        (cache.blockBlobs.fold (fun m k v => m.insert k v) blobs) pres.1 mres.2
+      cases hce : result.classNames.isEmpty <;> (
+        simp only [hce, Bool.false_eq_true, Bool.not_false, Bool.not_true, ↓reduceIte, hmk,
+          hpl1, hpl2, hml1, hml2, Pure.pure, mres, pres, rec0] at hgoal ⊢
+        exact hgoal)
+
+@[csimp] theorem applyAuxBlockOutcome_eq_fast :
+    @applyAuxBlockOutcome = @applyAuxBlockOutcomeFast := by
+  funext acc lo all outcome
+  rcases acc with ⟨cenv, blockNames, defHints⟩
+  unfold applyAuxBlockOutcome applyAuxBlockOutcomeFast
+  cases outcome with
+  | failed msg =>
+    simp only [Id.run, Bind.bind, Pure.pure]
+    rw [← Array.forIn_toList, ← Array.forIn_toList, recordFailure_forIn_eq]
+  | compiled result cache =>
+    dsimp only
+    unfold checkCompiledBlock checkBlockContent checkBlobContent
+    rw [← checkBlockClaimsFast_eq cenv lo result]
+    cases hclaims : checkBlockClaimsFast cenv lo result with
+    | error e =>
+      simp only [Id.run, Bind.bind, Pure.pure, Except.bind]
+      rw [← Array.forIn_toList, ← Array.forIn_toList, recordFailure_forIn_eq]
+    | ok u =>
+      cases u
+      simp only [Bind.bind, Except.bind]
+      rw [← checkRecordWritesFast_eq cenv result]
+      cases hrec : checkRecordWritesFast cenv result with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte, Bool.not_false, Id.run, Pure.pure]
+        rw [← Array.forIn_toList, ← Array.forIn_toList, recordFailure_forIn_eq]
+      | true =>
+        simp only [↓reduceIte, Bool.not_true, Bool.false_eq_true]
+        rw [checkBlobContent_eq_all]
+        have hbfst : (cache.blockBlobs.fold (init := (true, #[])) (blobStep cenv.blobs)).1 =
+            cache.blockBlobs.toList.all (fun p => contentMatches cenv.blobs p.1 p.2) := by
+          rw [Std.HashMap.fold_eq_foldl_toList]
+          exact foldl_blobStep_fst cenv.blobs cache.blockBlobs.toList #[]
+        rw [← hbfst]
+        cases hbok : (cache.blockBlobs.fold (init := (true, #[])) (blobStep cenv.blobs)).1 with
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte, Bool.not_false, Id.run, Pure.pure]
+          rw [← Array.forIn_toList, ← Array.forIn_toList, recordFailure_forIn_eq]
+        | true =>
+          simp only [↓reduceIte, Bool.not_true, Bool.false_eq_true]
+          have hblobs :
+              (if (cache.blockBlobs.fold (init := (true, #[])) (blobStep cenv.blobs)).2.isEmpty then
+                cenv.blobs
+              else
+                (cache.blockBlobs.fold (init := (true, #[])) (blobStep cenv.blobs)).2.foldl
+                  (fun m (k, v) => m.insert k v) cenv.blobs) =
+              cache.blockBlobs.fold (fun m k v => m.insert k v) cenv.blobs := by
+            have hfold : (cache.blockBlobs.fold (init := (true, #[])) (blobStep cenv.blobs)).2.foldl
+                (fun m p => m.insert p.1 p.2) cenv.blobs =
+                cache.blockBlobs.fold (fun m k v => m.insert k v) cenv.blobs := by
+              rw [Std.HashMap.fold_eq_foldl_toList, Std.HashMap.fold_eq_foldl_toList]
+              have hbok' : (cache.blockBlobs.toList.foldl (fun st p => blobStep cenv.blobs st p.1 p.2)
+                  (true, #[])).1 = true := by
+                rwa [← Std.HashMap.fold_eq_foldl_toList]
+              have hm := foldl_blobStep_merge cenv.blobs cache.blockBlobs.toList #[] cenv.blobs
+                Std.HashMap.distinct_keys_toList (by intro q hq; simp at hq) (fun _ _ _ h => h) hbok'
+              rw [Array.foldl_empty] at hm
+              exact hm
+            split
+            · rename_i hemp
+              rw [← hfold, fold_array_empty _ _ _ hemp]
+            · exact hfold
+          rw [hblobs]
+          have hmb : mergeBlockFast { cenv with blobs := {} } blockNames defHints lo result cache
+              (cache.blockBlobs.fold (fun m k v => m.insert k v) cenv.blobs) =
+              mergeBlockFast cenv blockNames defHints lo result cache
+              (cache.blockBlobs.fold (fun m k v => m.insert k v) cenv.blobs) := by
+            rcases cenv with ⟨_, _, _, _, _, _, _, _, _⟩
+            rfl
+          rw [hmb]
+          have hm := mergeBlockFast_eq cenv blockNames defHints lo result cache
+          cases hpe : result.projections.isEmpty <;>
+            simpa [hpe, Id.run, Bind.bind, Pure.pure] using hm
 
 /-! ## The wave fold: the one driver
 

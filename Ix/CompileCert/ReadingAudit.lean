@@ -495,15 +495,23 @@ def emissionRuntime : Array Lean.Name :=
     ``Ix.CompileM.compileMutConstMember, ``Ix.CompileM.compileMutConstMembers,
     ``Ix.CompileM.compileMutConsts]
 
-/-- The builder's root extraction, lightweight DAG sharing, and write-back, which the reading proofs unfold. -/
+/-- The builder's root extraction, lightweight DAG sharing, and write-back that carry
+no `@[csimp]` replacement (`dagShareRoots` runs as its proved-equal pointer-memoized
+`@[csimp]` replacement and is audited by `sharingReviewedCSimps` below). -/
 def sharingRuntime : Array Lean.Name :=
-  #[``Ix.CompileM.buildConstantWithSharing, ``Ix.CompileM.dagShareRoots,
+  #[``Ix.CompileM.buildConstantWithSharing,
     ``Ix.CompileM.dagInternRootsList, ``Ix.CompileM.dagIntern, ``Ix.CompileM.dagPush,
     ``Ix.CompileM.addChildUses, ``Ix.CompileM.remapExpr, ``Ix.CompileM.dagCompactStep,
     ``Ix.CompileM.dagCompactLoop, ``Ix.CompileM.withRootExprs,
     ``Ix.CompileM.constantInfoRootExprs, ``Ix.CompileM.mutConstRootExprs,
     ``Ix.CompileM.withRoots, ``Ix.CompileM.withMutConstRoots, ``Ix.CompileM.takeRoot,
     ``Ix.CompileM.takeRoots, ``Ix.CompileM.constantInfoRoots, ``Ix.CompileM.mutConstRoots]
+
+/-- Reviewed `@[csimp]`-accelerated DAG sharing definition (`dagShareRoots` ->
+`dagShareRootsMemo` via `dagShareRoots_eq_memo`). -/
+def sharingReviewedCSimps : Array (Lean.Name × Lean.Name × Lean.Name) :=
+  #[(``Ix.CompileM.dagShareRoots, ``Ix.CompileM.dagShareRootsMemo,
+      ``Ix.CompileM.dagShareRoots_eq_memo)]
 
 /-- The block finishers and the preseeded singleton block compilers, which
 the block proofs unfold. -/
@@ -688,6 +696,7 @@ run_cmd do
   checkRuntime (tag := "reading-audit") "preseed" Ix.CompileCert.ReadingAudit.preseedRuntime
   checkRuntime (tag := "reading-audit") "emission" Ix.CompileCert.ReadingAudit.emissionRuntime
   checkRuntime (tag := "reading-audit") "sharing" Ix.CompileCert.ReadingAudit.sharingRuntime
+  Ix.CompileCert.ReadingAudit.checkReviewedCSimps "sharing" Ix.CompileCert.ReadingAudit.sharingReviewedCSimps
   checkRuntime (tag := "reading-audit") "blocks" Ix.CompileCert.ReadingAudit.blockRuntime
   checkRuntime (tag := "reading-audit") "dispatch" Ix.CompileCert.ReadingAudit.dispatchRuntime
   checkRuntime (tag := "reading-audit") "record reader" Ix.CompileCert.ReadingAudit.recordReaderRuntime

@@ -30,6 +30,7 @@ public import Ix.Common
 public import Ix.Environment
 public import Ix.SemanticContract
 public import Ix.Address
+import all Init.Util
 
 public section
 
@@ -260,11 +261,24 @@ pure meaning, and the run-time fallback, decide the equality. -/
 @[inline, expose] def confirm {α : Type} [DecidableEq α] (x y : α) : Decidable (x = y) :=
   withPtrEqDecEq (fun _ _ k _ => k ()) (fun _ _ _ _ => rfl) x y fun _ => inferInstance
 
+/-- Monomorphic pointer-confirmed equality for `Lean.Name` (`withPtrEq` cannot
+be applied to a polymorphic type variable). -/
+@[inline, expose] def confirmName (x y : Lean.Name) : Decidable (x = y) :=
+  withPtrEqDecEq (@withPtrEq Lean.Name) (fun _ _ _ _ => rfl) x y fun _ => inferInstance
+
+/-- Monomorphic pointer-confirmed equality for `Lean.Level`. -/
+@[inline, expose] def confirmLevel (x y : Lean.Level) : Decidable (x = y) :=
+  withPtrEqDecEq (@withPtrEq Lean.Level) (fun _ _ _ _ => rfl) x y fun _ => inferInstance
+
+/-- Monomorphic pointer-confirmed equality for `Lean.Expr`. -/
+@[inline, expose] def confirmExpr (x y : Lean.Expr) : Decidable (x = y) :=
+  withPtrEqDecEq (@withPtrEq Lean.Expr) (fun _ _ _ _ => rfl) x y fun _ => inferInstance
+
 /-- The memo entry under `ptr`, if it is `n`'s. -/
 @[inline, expose] def probeName (s : CanonState) (ptr : USize) (n : Lean.Name) :
     Option {v : Ix.Name // v = nameS n} :=
   match s.names.get? ptr with
-  | some p => match confirm p.src n with
+  | some p => match confirmName p.src n with
     | isTrue h => some ⟨p.val, h ▸ p.ok⟩
     | isFalse _ => none
   | none => none
@@ -273,7 +287,7 @@ pure meaning, and the run-time fallback, decide the equality. -/
 @[inline, expose] def probeLevel (s : CanonState) (ptr : USize) (l : Lean.Level) :
     Option {v : Ix.Level // v = levelS l} :=
   match s.levels.get? ptr with
-  | some p => match confirm p.src l with
+  | some p => match confirmLevel p.src l with
     | isTrue h => some ⟨p.val, h ▸ p.ok⟩
     | isFalse _ => none
   | none => none
@@ -282,7 +296,7 @@ pure meaning, and the run-time fallback, decide the equality. -/
 @[inline, expose] def probeExpr (s : CanonState) (ptr : USize) (e : Lean.Expr) :
     Option {v : Ix.Expr // v = exprS e} :=
   match s.exprs.get? ptr with
-  | some p => match confirm p.src e with
+  | some p => match confirmExpr p.src e with
     | isTrue h => some ⟨p.val, h ▸ p.ok⟩
     | isFalse _ => none
   | none => none

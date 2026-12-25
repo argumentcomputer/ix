@@ -56,8 +56,17 @@ deriving instance DecidableEq for Ix.Expr
 @[inline] def rawLevelDec : DecidableEq Ix.Level := inferInstance
 @[inline] def rawExprDec : DecidableEq Ix.Expr := inferInstance
 
-@[inline] def ptrDec {α : Type} [DecidableEq α] (a b : α) : Decidable (a = b) :=
-  withPtrEqDecEq (fun _ _ k _ => k ()) (fun _ _ _ _ => rfl) a b (fun _ => inferInstance)
+@[inline] def ptrDecName (a b : Ix.Name) : Decidable (a = b) :=
+  withPtrEqDecEq (@withPtrEq Ix.Name) (fun _ _ _ _ => rfl) a b (fun _ => inferInstance)
+
+@[inline] def ptrDecLevel (a b : Ix.Level) : Decidable (a = b) :=
+  withPtrEqDecEq (@withPtrEq Ix.Level) (fun _ _ _ _ => rfl) a b (fun _ => inferInstance)
+
+@[inline] def ptrDecSyntax (a b : Ix.Syntax) : Decidable (a = b) :=
+  withPtrEqDecEq (@withPtrEq Ix.Syntax) (fun _ _ _ _ => rfl) a b (fun _ => inferInstance)
+
+@[inline] def ptrDecExpr (a b : Ix.Expr) : Decidable (a = b) :=
+  withPtrEqDecEq (@withPtrEq Ix.Expr) (fun _ _ _ _ => rfl) a b (fun _ => inferInstance)
 
 @[inline] def withAddr {α β : Type} [Subsingleton β] (a : α) (next : USize → β) : β :=
   withPtrAddr a next (fun _ _ => Subsingleton.elim _ _)
@@ -74,13 +83,13 @@ abbrev Memo (α : Type) := Std.HashMap Nat (Entry α)
 @[inline] def pairKey (a b : USize) : Nat :=
   ((a ^^^ (b * 0x9E3779B97F4A7C15)) &&& 0x3FFFFFFFFFFFFFFF).toNat
 
-@[inline] def probe {α : Type} [DecidableEq α] (memo : Memo α)
+@[inline] def probe {α : Type} (pdec : (a b : α) → Decidable (a = b)) (memo : Memo α)
     (pa pb : USize) (a b : α) : { hit : Bool // hit = true → a = b } :=
   match memo.get? (pairKey pa pb) with
   | none => ⟨false, fun bad => Bool.noConfusion bad⟩
   | some entry =>
     if entry.leftAddr == pa && entry.rightAddr == pb then
-      match ptrDec entry.left a, ptrDec entry.right b with
+      match pdec entry.left a, pdec entry.right b with
       | .isTrue left, .isTrue right => ⟨true, fun _ => left ▸ right ▸ entry.eq⟩
       | _, _ => ⟨false, fun bad => Bool.noConfusion bad⟩
     else ⟨false, fun bad => Bool.noConfusion bad⟩
@@ -96,11 +105,11 @@ abbrev Out {α : Type} (a b : α) := Squash (Result a b)
 
 /-- Address hints only choose a candidate. Every accepted candidate carries
 an equality proof and its retained objects are confirmed by identity. -/
-@[inline] def enter {α : Type} [DecidableEq α] (memo : Memo α) (a b : @& α)
+@[inline] def enter {α : Type} (pdec : (a b : α) → Decidable (a = b)) (memo : Memo α) (a b : @& α)
     (next : Memo α → Out a b) : Out a b :=
   withAddr a fun pa => withAddr b fun pb =>
-    if pa == pb then out (ptrDec a b) memo else
-    let hit := probe memo pa pb a b
+    if pa == pb then out (pdec a b) memo else
+    let hit := probe pdec memo pa pb a b
     if accepted : hit.1 then out (.isTrue (hit.2 accepted)) memo else
     Squash.lift (next memo) fun result =>
       match result.decision with
@@ -135,7 +144,7 @@ def syntaxGo (memo : Memo Ix.Syntax) (a b : @& Ix.Syntax) : Out a b :=
   | .node info kind args, .node info' kind' args' =>
     if fields : (info, kind) = (info', kind') then
       Squash.lift (listGo args.toList args'.toList memo (fun x hx y _ next =>
-        enter next x y fun next' => syntaxGo next' x y)) fun result =>
+        enter ptrDecSyntax next x y fun next' => syntaxGo next' x y)) fun result =>
           out (match result.decision with
             | .isTrue sameArgs => .isTrue (by
                 have equal : args = args' := Array.toList_inj.mp sameArgs
@@ -151,7 +160,7 @@ decreasing_by
   omega
 
 def syntaxSharedDec (a b : Ix.Syntax) : Decidable (a = b) :=
-  Squash.lift (enter {} a b fun memo => syntaxGo memo a b) (fun result => result.decision)
+  Squash.lift (enter ptrDecSyntax {} a b fun memo => syntaxGo memo a b) (fun result => result.decision)
 
 /-- Explicit constructor cases avoid an eagerly evaluated structural
 fallback for shared syntax payloads. -/
@@ -186,18 +195,18 @@ def levelGo (memo : Memo Ix.Level) (a b : @& Ix.Level) : Out a b :=
   match a, b with
   | .succ x ha, .succ y hb =>
     if hashes : ha = hb then
-      Squash.lift (enter memo x y fun next => levelGo next x y) fun result =>
+      Squash.lift (enter ptrDecLevel memo x y fun next => levelGo next x y) fun result =>
         out (match result.decision with
           | .isTrue same => .isTrue (by cases hashes; cases same; rfl)
           | .isFalse different => .isFalse (fun same => different (by cases same; rfl))) result.memo
     else out (.isFalse (fun same => hashes (by cases same; rfl))) memo
   | .max x y ha, .max x' y' hb | .imax x y ha, .imax x' y' hb =>
     if hashes : ha = hb then
-      Squash.lift (enter memo x x' fun next => levelGo next x x') fun first =>
+      Squash.lift (enter ptrDecLevel memo x x' fun next => levelGo next x x') fun first =>
         match first.decision with
         | .isFalse different => out (.isFalse (fun same => different (by cases same; rfl))) first.memo
         | .isTrue sameX =>
-          Squash.lift (enter first.memo y y' fun next => levelGo next y y') fun second =>
+          Squash.lift (enter ptrDecLevel first.memo y y' fun next => levelGo next y y') fun second =>
             out (match second.decision with
               | .isTrue sameY => .isTrue (by cases hashes; cases sameX; cases sameY; rfl)
               | .isFalse different => .isFalse (fun same => different (by cases same; rfl))) second.memo
@@ -206,7 +215,7 @@ def levelGo (memo : Memo Ix.Level) (a b : @& Ix.Level) : Out a b :=
 termination_by structural a
 
 def levelDec (a b : Ix.Level) : Decidable (a = b) :=
-  Squash.lift (enter {} a b fun memo => levelGo memo a b) (fun result => result.decision)
+  Squash.lift (enter ptrDecLevel {} a b fun memo => levelGo memo a b) (fun result => result.decision)
 
 def levelEqImpl (a b : Ix.Level) : Bool :=
   withPtrEq a b (fun _ =>
@@ -231,12 +240,12 @@ theorem levelEq_iff (a b : Ix.Level) : levelEq a b = true ↔ a = b := by
 
 def nameEqImpl (a b : Ix.Name) : Bool :=
   withPtrEq a b (fun _ =>
-    if a.getHash = b.getHash then @decide (a = b) (ptrDec a b) else false)
+    if a.getHash = b.getHash then @decide (a = b) (ptrDecName a b) else false)
     (fun same => by subst b; simp)
 
 theorem nameEqImpl_eq (a b : Ix.Name) : nameEqImpl a b = decide (a = b) := by
-  show (if a.getHash = b.getHash then @decide (a = b) (ptrDec a b) else false) = _
-  rw [Subsingleton.elim (ptrDec a b) (inferInstance : Decidable (a = b))]
+  show (if a.getHash = b.getHash then @decide (a = b) (ptrDecName a b) else false) = _
+  rw [Subsingleton.elim (ptrDecName a b) (inferInstance : Decidable (a = b))]
   by_cases same : a = b
   · subst b; simp
   · simp [same]
@@ -313,11 +322,11 @@ def exprGo (memo : Memo Ix.Expr) (a b : @& Ix.Expr) : Out a b :=
     out (decidable_of_iff (n = m ∧ us = vs ∧ ha = hb) (by simp only [Ix.Expr.const.injEq])) memo
   | .app f x ha, .app g y hb =>
     if hashes : ha = hb then
-      Squash.lift (enter memo f g fun next => exprGo next f g) fun first =>
+      Squash.lift (enter ptrDecExpr memo f g fun next => exprGo next f g) fun first =>
         match first.decision with
         | .isFalse different => out (.isFalse (fun same => different (by cases same; rfl))) first.memo
         | .isTrue sameF =>
-          Squash.lift (enter first.memo x y fun next => exprGo next x y) fun second =>
+          Squash.lift (enter ptrDecExpr first.memo x y fun next => exprGo next x y) fun second =>
             out (match second.decision with
               | .isTrue sameX => .isTrue (by cases hashes; cases sameF; cases sameX; rfl)
               | .isFalse different => .isFalse (fun same => different (by cases same; rfl))) second.memo
@@ -325,11 +334,11 @@ def exprGo (memo : Memo Ix.Expr) (a b : @& Ix.Expr) : Out a b :=
   | .lam n t body info ha, .lam m u other info' hb
   | .forallE n t body info ha, .forallE m u other info' hb =>
     if fields : (n, info, ha) = (m, info', hb) then
-      Squash.lift (enter memo t u fun next => exprGo next t u) fun first =>
+      Squash.lift (enter ptrDecExpr memo t u fun next => exprGo next t u) fun first =>
         match first.decision with
         | .isFalse different => out (.isFalse (fun same => different (by cases same; rfl))) first.memo
         | .isTrue sameT =>
-          Squash.lift (enter first.memo body other fun next => exprGo next body other) fun second =>
+          Squash.lift (enter ptrDecExpr first.memo body other fun next => exprGo next body other) fun second =>
             out (match second.decision with
               | .isTrue sameB => .isTrue (by
                   simp only [Prod.mk.injEq] at fields
@@ -339,15 +348,15 @@ def exprGo (memo : Memo Ix.Expr) (a b : @& Ix.Expr) : Out a b :=
     else out (.isFalse (fun same => fields (by cases same; rfl))) memo
   | .letE n t v body nonDep ha, .letE m u w other nonDep' hb =>
     if fields : (n, nonDep, ha) = (m, nonDep', hb) then
-      Squash.lift (enter memo t u fun next => exprGo next t u) fun first =>
+      Squash.lift (enter ptrDecExpr memo t u fun next => exprGo next t u) fun first =>
         match first.decision with
         | .isFalse different => out (.isFalse (fun same => different (by cases same; rfl))) first.memo
         | .isTrue sameT =>
-          Squash.lift (enter first.memo v w fun next => exprGo next v w) fun second =>
+          Squash.lift (enter ptrDecExpr first.memo v w fun next => exprGo next v w) fun second =>
             match second.decision with
             | .isFalse different => out (.isFalse (fun same => different (by cases same; rfl))) second.memo
             | .isTrue sameV =>
-              Squash.lift (enter second.memo body other fun next => exprGo next body other) fun third =>
+              Squash.lift (enter ptrDecExpr second.memo body other fun next => exprGo next body other) fun third =>
                 out (match third.decision with
                   | .isTrue sameB => .isTrue (by
                       simp only [Prod.mk.injEq] at fields
@@ -358,7 +367,7 @@ def exprGo (memo : Memo Ix.Expr) (a b : @& Ix.Expr) : Out a b :=
   | .mdata md inner ha, .mdata md' other hb =>
     letI : Decidable (md = md') := metadataDec md md'
     if fields : md = md' ∧ ha = hb then
-      Squash.lift (enter memo inner other fun next => exprGo next inner other) fun result =>
+      Squash.lift (enter ptrDecExpr memo inner other fun next => exprGo next inner other) fun result =>
         out (match result.decision with
           | .isTrue sameB => .isTrue (by
               rcases fields with ⟨rfl, rfl⟩
@@ -367,7 +376,7 @@ def exprGo (memo : Memo Ix.Expr) (a b : @& Ix.Expr) : Out a b :=
     else out (.isFalse (fun same => fields (by cases same; exact ⟨rfl, rfl⟩))) memo
   | .proj n index inner ha, .proj m index' other hb =>
     if fields : (n, index, ha) = (m, index', hb) then
-      Squash.lift (enter memo inner other fun next => exprGo next inner other) fun result =>
+      Squash.lift (enter ptrDecExpr memo inner other fun next => exprGo next inner other) fun result =>
         out (match result.decision with
           | .isTrue sameB => .isTrue (by
               simp only [Prod.mk.injEq] at fields
@@ -379,7 +388,7 @@ def exprGo (memo : Memo Ix.Expr) (a b : @& Ix.Expr) : Out a b :=
 termination_by structural a
 
 def exprDec (a b : Ix.Expr) : Decidable (a = b) :=
-  Squash.lift (enter {} a b fun memo => exprGo memo a b) (fun result => result.decision)
+  Squash.lift (enter ptrDecExpr {} a b fun memo => exprGo memo a b) (fun result => result.decision)
 
 /-- Pointer identity and the stored digest reject unnecessary comparisons;
 successful non-identical candidates are compared as complete raw terms. -/

@@ -1,6 +1,7 @@
 module
 
 public import Ix.CondenseM
+public import Ix.Compile.Parallel
 public import Ix.LeanIngress.Expr
 public import Ix.LeanIngress.Names
 public import Ix.LeanIngress.Order
@@ -236,6 +237,85 @@ def namesLt (names names' : Array Ix.Name) : Bool := Id.run do
     | .gt => return false
     | .eq => pure ()
   return names.size < names'.size
+
+/-- Zero-allocation indexed `namesLt` (`namesLt_eq_fast`). -/
+def namesLtLoop (a b : Array Ix.Name) (i : Nat) : Bool :=
+  if h : i < min a.size b.size then
+    match nameCmp (a[i]'(Nat.lt_of_lt_of_le h (Nat.min_le_left _ _)))
+        (b[i]'(Nat.lt_of_lt_of_le h (Nat.min_le_right _ _))) with
+    | .lt => true
+    | .gt => false
+    | .eq => namesLtLoop a b (i + 1)
+  else
+    decide (a.size < b.size)
+termination_by min a.size b.size - i
+
+def namesLtFast (a b : Array Ix.Name) : Bool :=
+  namesLtLoop a b 0
+
+private theorem forIn_namesLt_drop (a b : Array Ix.Name)
+    (f : Ix.Name × Ix.Name → Option Bool × Unit → Id (ForInStep (Option Bool × Unit)))
+    (hf : ∀ x s, f x s = match nameCmp x.fst x.snd with
+      | .lt => ForInStep.done (some true, ())
+      | .gt => ForInStep.done (some false, ())
+      | .eq => ForInStep.yield (none, ())) :
+    ∀ (i : Nat),
+      ((forIn (m := Id) ((a.zip b).toList.drop i) ((none : Option Bool), ()) f).fst.getD
+        (decide (a.size < b.size))) = namesLtLoop a b i
+  | i => by
+    rw [namesLtLoop]
+    have hlen : (a.zip b).toList.length = min a.size b.size := by simp
+    by_cases hlt : i < min a.size b.size
+    · rw [dite_eq_left hlt]
+      have hlt' : i < (a.zip b).toList.length := hlen ▸ hlt
+      rw [List.drop_eq_getElem_cons hlt', List.forIn_cons]
+      have hget : (a.zip b).toList[i]'hlt' =
+          (a[i]'(Nat.lt_of_lt_of_le hlt (Nat.min_le_left _ _)),
+           b[i]'(Nat.lt_of_lt_of_le hlt (Nat.min_le_right _ _))) := by
+        simp
+      rw [hget, hf]
+      cases nameCmp (a[i]'(Nat.lt_of_lt_of_le hlt (Nat.min_le_left _ _)))
+          (b[i]'(Nat.lt_of_lt_of_le hlt (Nat.min_le_right _ _))) with
+      | lt => rfl
+      | gt => rfl
+      | eq => exact forIn_namesLt_drop a b f hf (i + 1)
+    · rw [dite_eq_right hlt]
+      have hnil : (a.zip b).toList.drop i = [] := List.drop_eq_nil_of_le (by omega)
+      rw [hnil]; rfl
+termination_by i => min a.size b.size - i
+
+@[csimp] theorem namesLt_eq_fast : @namesLt = @namesLtFast := by
+  funext a b
+  unfold namesLt namesLtFast
+  simp only [Id.run, Bind.bind, Pure.pure]
+  rw [← Array.forIn_toList]
+  have h2 := forIn_namesLt_drop a b
+    (fun (x : Ix.Name × Ix.Name) (_ : Option Bool × Unit) =>
+      match nameCmp x.1 x.2 with
+      | .lt => ForInStep.done (some true, ())
+      | .gt => ForInStep.done (some false, ())
+      | .eq => ForInStep.yield (none, ()))
+    (fun _ _ => rfl) 0
+  rw [List.drop_zero] at h2
+  rw [← h2]
+  have hfn :
+      (forIn (m := Id) (a.zip b).toList ((none : Option Bool), ()) fun x _ =>
+        namesLt.match_1 (fun _ => Id (ForInStep (Option Bool × Unit))) (nameCmp x.1 x.2)
+          (fun _ => ForInStep.done (some true, ()))
+          (fun _ => ForInStep.done (some false, ()))
+          (fun _ => ForInStep.yield (none, ()))) =
+      (forIn (m := Id) (a.zip b).toList ((none : Option Bool), ()) fun x _ =>
+        match nameCmp x.1 x.2 with
+        | .lt => ForInStep.done (some true, ())
+        | .gt => ForInStep.done (some false, ())
+        | .eq => ForInStep.yield (none, ())) := by
+    rfl
+  rw [hfn]
+  cases (forIn (m := Id) (a.zip b).toList ((none : Option Bool), ()) fun x _ =>
+    match nameCmp x.1 x.2 with
+    | .lt => ForInStep.done (some true, ())
+    | .gt => ForInStep.done (some false, ())
+    | .eq => ForInStep.yield (none, ())).fst <;> rfl
 
 /-- The group of a strongly connected component's constants outside the
 inductive families (none if it has none), its members in Lean's order
@@ -592,12 +672,112 @@ def graphOf (blocks : Ix.CondensedBlocks) (groups : Array Group)
     | .error _ => #[]
   return ⟨groups, converted, hard, literal, unplaced⟩
 
+def hardOfGroup (blocks : Ix.CondensedBlocks) (groupOf : Ix.Map TableName Nat)
+    (gi : Group × Nat) : Array Nat × Option ReadError := Id.run do
+  let (g, i) := gi
+  let mut seenLo : Ix.Set TableName := {}
+  let mut ds : Std.HashSet Nat := {}
+  let mut bad : Option ReadError := none
+  for n in g.names do
+    let some lo := blocks.lowLinks.get? n
+      | if bad.isNone then
+          bad := some (.malformed s!"constant {ingressName n} is not in the condensation")
+    if seenLo.contains lo then continue
+    seenLo := seenLo.insert lo
+    for r in (blocks.blockRefs.get? lo).getD {} do
+      match groupOf.get? r with
+      | some j => if j != i then ds := ds.insert j
+      | none =>
+        if bad.isNone then
+          bad := some (.malformed s!"references {ingressName r}, which is not in the environment")
+  return (ds.toArray.qsort (· < ·), bad)
+
+/-- Parallel `graphOf`: computes per-group `hard`/`unplaced` and `literalKinds` on parallel tasks
+(`graphOf_eq_par`). -/
+def graphOfPar (blocks : Ix.CondensedBlocks) (groups : Array Group)
+    (converted : Array (Except ReadError Converted)) : Graph := Id.run do
+  let supportNames := Ix.Kernel.Reader.strLitSupportNames
+  let mut groupOf : Ix.Map TableName Nat := {}
+  let mut supportOf : Std.HashMap (CName .source) Nat := {}
+  for (g, i) in groups.zipIdx do
+    for n in g.names do
+      groupOf := groupOf.insert n i
+      if let some k := supportNames.find? (nameIs n) then supportOf := supportOf.insert k i
+  let support (names : List (CName .source)) : Array Nat :=
+    names.foldl (fun acc n => match supportOf[n]? with
+      | some j => if acc.contains j then acc else acc.push j
+      | none => acc) #[]
+  let natTargets := support Ix.Kernel.Reader.natLitSupportNames
+  let strTargets := support supportNames
+  let hardTask := Task.spawn fun _ =>
+    Ix.Compile.Parallel.map 256 (hardOfGroup blocks groupOf) groups.zipIdx
+  let literal := Ix.Compile.Parallel.map 256 (fun (c, i) => match c with
+    | .ok c =>
+      let (nat, str) := literalKinds c
+      (if str then strTargets else if nat then natTargets else #[]).filter (· != i)
+    | .error _ => #[]) converted.zipIdx
+  let hardPairs := hardTask.get
+  let hard := hardPairs.map Prod.fst
+  let unplaced := hardPairs.map Prod.snd
+  return ⟨groups, converted, hard, literal, unplaced⟩
+
+private theorem forIn_id_push2_eq_map {α β γ : Type} (xs : List α) (f : α → β × γ)
+    (hb : Array β) (hg : Array γ) :
+    forIn (m := Id) xs (hb, hg) (fun x p => pure (.yield (p.1.push (f x).1, p.2.push (f x).2))) =
+      (hb ++ (xs.map fun x => (f x).1).toArray, hg ++ (xs.map fun x => (f x).2).toArray) := by
+  induction xs generalizing hb hg with
+  | nil => simp [Pure.pure]
+  | cons x xs ih =>
+    rw [List.forIn_cons]
+    change forIn (m := Id) xs (hb.push (f x).1, hg.push (f x).2)
+      (fun x p => pure (.yield (p.1.push (f x).1, p.2.push (f x).2))) = _
+    rw [ih]
+    simp
+
+private theorem task_get_spawn {α : Type} (fn : Unit → α) (prio : Task.Priority) :
+    (Task.spawn fn prio).get = fn () := rfl
+
+@[csimp] theorem graphOf_eq_par : @graphOf = @graphOfPar := by
+  funext blocks groups converted
+  unfold graphOf graphOfPar
+  simp only [Id.run, Bind.bind, Pure.pure, task_get_spawn, Ix.Compile.Parallel.map_eq]
+  generalize (forIn (m := Id) groups.zipIdx (({} : Ix.Map TableName Nat), ({} : Std.HashMap (CName .source) Nat)) _) = gs
+  rcases gs with ⟨groupOf, supportOf⟩
+  dsimp only
+  have hloop :
+      (forIn (m := Id) groups.zipIdx ((#[] : Array (Array Nat)), (#[] : Array (Option ReadError)))
+        fun x r =>
+          pure (ForInStep.yield (r.1.push (hardOfGroup blocks groupOf x).1,
+            r.2.push (hardOfGroup blocks groupOf x).2))) =
+      ((groups.zipIdx.map (hardOfGroup blocks groupOf)).map Prod.fst,
+       (groups.zipIdx.map (hardOfGroup blocks groupOf)).map Prod.snd) := by
+    rw [← Array.forIn_toList, forIn_id_push2_eq_map]
+    simp only [Array.empty_append, Array.map_map, Function.comp_def]
+    exact Prod.ext (by rw [← Array.toList_map, Array.toArray_toList])
+      (by dsimp only; rw [← Array.toList_map, Array.toArray_toList])
+  suffices hbody :
+      (forIn (m := Id) groups.zipIdx ((#[] : Array (Array Nat)), (#[] : Array (Option ReadError))) _) =
+      ((groups.zipIdx.map (hardOfGroup blocks groupOf)).map Prod.fst,
+       (groups.zipIdx.map (hardOfGroup blocks groupOf)).map Prod.snd) by
+    rw [hbody]
+  exact hloop
+
 /-- Each group's successors over the hard and literal edges, highest rank
 first: the walk pushes them in this order, so it visits them lowest rank
 first. -/
 def succsByRank (g : Graph) (rank : Array Nat) : Array (Array Nat) :=
   (Array.range g.groups.size).map fun i =>
     (g.hard[i]! ++ g.literal[i]!).qsort fun a b => rank[a]! > rank[b]!
+
+def succsByRankPar (g : Graph) (rank : Array Nat) : Array (Array Nat) :=
+  Ix.Compile.Parallel.map 256 (fun i =>
+    (g.hard[i]! ++ g.literal[i]!).qsort fun a b => rank[a]! > rank[b]!)
+    (Array.range g.groups.size)
+
+@[csimp] theorem succsByRank_eq_par : @succsByRank = @succsByRankPar := by
+  funext g rank
+  unfold succsByRank succsByRankPar
+  rw [Ix.Compile.Parallel.map_eq]
 
 /-- **The order**: a depth-first postorder over the hard and literal edges
 (`Order.dfs`, a structural walk with an explicit stack). The roots are
@@ -612,6 +792,30 @@ def orderOf (g : Graph) : Array Nat :=
   let rank := byName.zipIdx.foldl (fun rank (i, r) => rank.set! i r) (Array.replicate n 0)
   let succs := succsByRank g rank
   Order.dfs n byName (succs[·]!) (Order.fuelOf n (Order.maxBelow n (succs[·]!.size)))
+
+/-- Fast `orderOf`: precomputes `Group.names` once per group before `qsort`
+(`orderOf_eq_fast`), avoiding millions of repeated array allocations during sorting. -/
+def orderOfFast (g : Graph) : Array Nat :=
+  let n := g.groups.size
+  let gnames := g.groups.map (·.names)
+  let byName := (Array.range n).qsort fun i j => namesLt (gnames.getD i #[]) (gnames.getD j #[])
+  let rank := byName.zipIdx.foldl (fun rank (i, r) => rank.set! i r) (Array.replicate n 0)
+  let succs := succsByRank g rank
+  Order.dfs n byName (succs[·]!) (Order.fuelOf n (Order.maxBelow n (succs[·]!.size)))
+
+@[csimp] theorem orderOf_eq_fast : @orderOf = @orderOfFast := by
+  funext g
+  unfold orderOf orderOfFast
+  have hcmp : (fun i j => namesLt g.groups[i]!.names g.groups[j]!.names) =
+      (fun i j => namesLt ((g.groups.map (·.names)).getD i #[]) ((g.groups.map (·.names)).getD j #[])) := by
+    funext i j
+    have hget : ∀ k, g.groups[k]!.names = (g.groups.map (·.names)).getD k #[] := by
+      intro k
+      by_cases hk : k < g.groups.size
+      · simp [Array.getD, hk, getElem!_pos]
+      · simp [Array.getD, hk, getElem!_neg, default, Group.names]
+    rw [hget i, hget j]
+  simp only [hcmp]
 
 /-- The groups in order, by index, each with its conversion or the reason it
 is refused before lowering: its conversion's, an unplaced reference, or a
@@ -644,6 +848,15 @@ with their conversions (`groupsOf`, `convert`, `graphOf`). -/
 def graph (env : Ix.Environment) (blocks : Ix.CondensedBlocks) : Graph :=
   let groups := groupsOf env blocks
   graphOf blocks groups (groups.map convert)
+
+def graphPar (env : Ix.Environment) (blocks : Ix.CondensedBlocks) : Graph :=
+  let groups := groupsOf env blocks
+  graphOf blocks groups (Ix.Compile.Parallel.map 256 convert groups)
+
+@[csimp] theorem graph_eq_par : @graph = @graphPar := by
+  funext env blocks
+  unfold graph graphPar
+  simp only [Ix.Compile.Parallel.map_eq]
 
 /-! ## Canonical levels on the lowered declarations
 
@@ -860,6 +1073,16 @@ def graphHinted (hints : CName .source → Option Ix.Kernel.ReducibilityHint) (e
   let g := graph env blocks
   { g with converted := g.converted.map fun c => c.map (Converted.withHints hints) }
 
+def graphHintedPar (hints : CName .source → Option Ix.Kernel.ReducibilityHint) (env : Ix.Environment)
+    (blocks : Ix.CondensedBlocks) : Graph :=
+  let g := graph env blocks
+  { g with converted := Ix.Compile.Parallel.map 256 (fun c => c.map (Converted.withHints hints)) g.converted }
+
+@[csimp] theorem graphHinted_eq_par : @graphHinted = @graphHintedPar := by
+  funext hints env blocks
+  unfold graphHinted graphHintedPar
+  simp only [Ix.Compile.Parallel.map_eq]
+
 /-- `leanIngress` with the definitions' hints overridden by `hints`. -/
 def leanIngressHinted (hints : CName .source → Option Ix.Kernel.ReducibilityHint)
     (env : Ix.Environment) (blocks : Ix.CondensedBlocks) (st : State .source := {}) :
@@ -1032,6 +1255,86 @@ def graphCollapsed (ρ : FiberMap) (hints : CName .source → Option Ix.Kernel.R
     (env : Ix.Environment) (blocks : Ix.CondensedBlocks) : Graph :=
   let g := graphHinted hints env blocks
   { g with converted := g.converted.map fun c => c.map (Converted.quotient ρ) }
+
+/-- Fused parallel `graphCollapsed`: computes `convert`, `literalKinds`, `withHints`, and
+`Converted.quotient` in one 256-way parallel pass overlapped with `groupOf`/`hardOfGroup`
+(`graphCollapsed_eq_par`). -/
+def graphCollapsedPar (ρ : FiberMap) (hints : CName .source → Option Ix.Kernel.ReducibilityHint)
+    (env : Ix.Environment) (blocks : Ix.CondensedBlocks) : Graph := Id.run do
+  let groups := groupsOf env blocks
+  let convTask := Task.spawn fun _ =>
+    Ix.Compile.Parallel.map 256 (fun g =>
+      let c := convert g
+      let lk : Option (Bool × Bool) := match c with
+        | .ok x => some (literalKinds x)
+        | .error _ => none
+      (c.map (fun x => Converted.quotient ρ (Converted.withHints hints x)), lk)) groups
+  let supportNames := Ix.Kernel.Reader.strLitSupportNames
+  let mut groupOf : Ix.Map TableName Nat := {}
+  let mut supportOf : Std.HashMap (CName .source) Nat := {}
+  for (g, i) in groups.zipIdx do
+    for n in g.names do
+      groupOf := groupOf.insert n i
+      if let some k := supportNames.find? (nameIs n) then supportOf := supportOf.insert k i
+  let support (names : List (CName .source)) : Array Nat :=
+    names.foldl (fun acc n => match supportOf[n]? with
+      | some j => if acc.contains j then acc else acc.push j
+      | none => acc) #[]
+  let natTargets := support Ix.Kernel.Reader.natLitSupportNames
+  let strTargets := support supportNames
+  let hardPairs := Ix.Compile.Parallel.map 256 (hardOfGroup blocks groupOf) groups.zipIdx
+  let hard := hardPairs.map Prod.fst
+  let unplaced := hardPairs.map Prod.snd
+  let convAndLk := convTask.get
+  let converted := convAndLk.map Prod.fst
+  let literal := convAndLk.zipIdx.map fun ((_, lk), i) => match lk with
+    | some (nat, str) =>
+      (if str then strTargets else if nat then natTargets else #[]).filter (· != i)
+    | none => #[]
+  return ⟨groups, converted, hard, literal, unplaced⟩
+
+@[csimp] theorem graphCollapsed_eq_par : @graphCollapsed = @graphCollapsedPar := by
+  funext ρ hints env blocks
+  unfold graphCollapsed graphCollapsedPar graphHinted graph
+  rw [graphOf_eq_par]
+  unfold graphOfPar
+  simp only [Id.run, Bind.bind, Pure.pure, task_get_spawn, Ix.Compile.Parallel.map_eq]
+  generalize groupsOf env blocks = groups
+  generalize (forIn (m := Id) groups.zipIdx (({} : Ix.Map TableName Nat), ({} : Std.HashMap (CName .source) Nat)) _) = gs
+  rcases gs with ⟨groupOf, supportOf⟩
+  dsimp only
+  have hconv :
+      ((groups.map convert).map (fun c => c.map (Converted.withHints hints))).map
+        (fun c => c.map (Converted.quotient ρ)) =
+      ((groups.map fun g =>
+          let c := convert g
+          (c.map fun x => Converted.quotient ρ (Converted.withHints hints x),
+            match c with | .ok x => some (literalKinds x) | .error _ => none)).map Prod.fst) := by
+    simp only [Array.map_map]
+    congr 1; funext g; dsimp only [Function.comp_def]
+    cases convert g <;> rfl
+  have hlit : ∀ (natTargets strTargets : Array Nat),
+      ((groups.map convert).zipIdx.map fun (c, i) => match c with
+        | .ok c =>
+          let (nat, str) := literalKinds c
+          (if str then strTargets else if nat then natTargets else #[]).filter (· != i)
+        | .error _ => #[]) =
+      ((groups.map fun g =>
+          let c := convert g
+          (c.map fun x => Converted.quotient ρ (Converted.withHints hints x),
+            match c with | .ok x => some (literalKinds x) | .error _ => none)).zipIdx.map
+        fun ((_, lk), i) => match lk with
+          | some (nat, str) =>
+            (if str then strTargets else if nat then natTargets else #[]).filter (· != i)
+          | none => #[]) := by
+    intro natTargets strTargets
+    apply Array.ext
+    · simp
+    · intro i hi1 hi2
+      have hi : i < groups.size := by simpa using hi1
+      simp only [Array.getElem_map, Array.getElem_zipIdx]
+      cases convert (groups[i]'hi) <;> rfl
+  rw [hconv, hlit]
 
 /-- The names a block declares: its types', constructors' and recursors', in the
 order its `indDecl` declares them. -/
@@ -1348,6 +1651,207 @@ def bundleDisjointB (ixe : Ixon.Env) (b : Ix.RoleEvidence.Bundle) : Bool :=
   let src := sourceAddrs ixe
   (bundleAddrs b).toList.all fun (n, a) => src.contains n || !pub.contains a
 
+private local instance : LawfulHashable Address where
+  hash_eq a b h := by rw [eq_of_beq h]
+
+private theorem foldl_insert_set_contains {α β : Type} [BEq β] [Hashable β] [LawfulBEq β]
+    [LawfulHashable β] (f : α → β) (l : List α) (init : Std.HashSet β) (x : β) :
+    (l.foldl (fun s p => s.insert (f p)) init).contains x = true ↔
+      init.contains x = true ∨ ∃ p ∈ l, f p = x := by
+  induction l generalizing init with
+  | nil => simp
+  | cons p l ih =>
+    rw [List.foldl_cons, ih, Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq]
+    constructor
+    · rintro ((h | h) | ⟨q, hq, rfl⟩)
+      · exact Or.inr ⟨p, List.mem_cons_self, h⟩
+      · exact Or.inl h
+      · exact Or.inr ⟨q, List.mem_cons_of_mem _ hq, rfl⟩
+    · rintro (h | ⟨q, hq, rfl⟩)
+      · exact Or.inl (Or.inr h)
+      · rcases List.mem_cons.mp hq with rfl | htail
+        · exact Or.inl (Or.inl rfl)
+        · exact Or.inr ⟨q, htail, rfl⟩
+
+private theorem foldl_insert_missing_contains
+    (src : Std.HashMap Ix.Kernel.Name Address) (l : List (Ix.Kernel.Name × Address))
+    (init : Std.HashSet Address) (a : Address) :
+    (l.foldl (fun s p => if src.contains p.1 then s else s.insert p.2) init).contains a = true ↔
+      init.contains a = true ∨ ∃ p ∈ l, src.contains p.1 = false ∧ p.2 = a := by
+  induction l generalizing init with
+  | nil => simp
+  | cons p l ih =>
+    rw [List.foldl_cons, ih]
+    cases hc : src.contains p.1 with
+    | true =>
+      simp only [↓reduceIte]
+      constructor
+      · rintro (h | ⟨q, hq, hqc, hqa⟩)
+        · exact Or.inl h
+        · exact Or.inr ⟨q, List.mem_cons_of_mem _ hq, hqc, hqa⟩
+      · rintro (h | ⟨q, hq, hqc, hqa⟩)
+        · exact Or.inl h
+        · rcases List.mem_cons.mp hq with rfl | htail
+          · rw [hc] at hqc; cases hqc
+          · exact Or.inr ⟨q, htail, hqc, hqa⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte, Std.HashSet.contains_insert, Bool.or_eq_true,
+        beq_iff_eq]
+      constructor
+      · rintro ((h | h) | ⟨q, hq, hqc, hqa⟩)
+        · exact Or.inr ⟨p, List.mem_cons_self, hc, h⟩
+        · exact Or.inl h
+        · exact Or.inr ⟨q, List.mem_cons_of_mem _ hq, hqc, hqa⟩
+      · rintro (h | ⟨q, hq, hqc, hqa⟩)
+        · exact Or.inl (Or.inr h)
+        · rcases List.mem_cons.mp hq with rfl | htail
+          · exact Or.inl (Or.inl hqa)
+          · exact Or.inr ⟨q, htail, hqc, hqa⟩
+
+private theorem array_all_flatten_li {α : Type} (p : α → Bool) (xss : Array (Array α)) :
+    xss.flatten.all p = xss.all (fun xs => xs.all p) := by
+  cases h : xss.all (fun xs => xs.all p) with
+  | true =>
+    rw [Array.all_eq_true_iff_forall_mem] at h ⊢
+    intro x hx
+    rw [Array.mem_flatten] at hx
+    obtain ⟨xs, hxs, hx⟩ := hx
+    exact (Array.all_eq_true_iff_forall_mem.mp (h xs hxs)) x hx
+  | false =>
+    apply Bool.eq_false_iff.mpr
+    intro ht
+    have hall : xss.all (fun xs => xs.all p) = true := by
+      rw [Array.all_eq_true_iff_forall_mem]
+      intro xs hxs
+      rw [Array.all_eq_true_iff_forall_mem]
+      intro x hx
+      exact (Array.all_eq_true_iff_forall_mem.mp ht) x (Array.mem_flatten.mpr ⟨xs, hxs, hx⟩)
+    rw [hall] at h; cases h
+
+/-- Fast `bundleDisjointB` given a precomputed `src` agreeing pointwise with `sourceAddrs ixe`:
+collects only the missing bundle addresses (typically < 100 entries) and checks `src.toArray`
+across 64 parallel tasks without building a 122k `publishedAddrs` HashSet. -/
+def bundleDisjointBWithSrc (src : Std.HashMap Ix.Kernel.Name Address)
+    (b : Ix.RoleEvidence.Bundle) : Bool :=
+  let ba := bundleAddrs b
+  let missingAddrs : Std.HashSet Address :=
+    ba.fold (init := {}) fun s n a => if src.contains n then s else s.insert a
+  if missingAddrs.isEmpty then true
+  else
+    let arr := src.toArray
+    let width := 64
+    let n := arr.size
+    let size := (n + width - 1) / width
+    let chunks := if size == 0 then 0 else (n + size - 1) / size
+    let tasks := (Array.range chunks).map fun c =>
+      Task.spawn fun _ =>
+        (arr.extract (c * size) ((c + 1) * size)).all fun p => !missingAddrs.contains p.2
+    tasks.all (·.get)
+
+theorem bundleDisjointBWithSrc_eq (ixe : Ixon.Env) (src : Std.HashMap Ix.Kernel.Name Address)
+    (b : Ix.RoleEvidence.Bundle) (hsrc : ∀ (k : Ix.Kernel.Name), src[k]? = (sourceAddrs ixe)[k]?) :
+    bundleDisjointBWithSrc src b = bundleDisjointB ixe b := by
+  have hcont : ∀ k, src.contains k = (sourceAddrs ixe).contains k := by
+    intro k
+    rw [Std.HashMap.contains_eq_isSome_getElem?, Std.HashMap.contains_eq_isSome_getElem?, hsrc]
+  have hpub : ∀ a, (publishedAddrs ixe).contains a = true ↔ ∃ p ∈ src.toList, p.2 = a := by
+    intro a
+    unfold publishedAddrs
+    rw [Std.HashMap.fold_eq_foldl_toList, foldl_insert_set_contains Prod.snd]
+    simp only [Std.HashSet.contains_empty, Bool.false_eq_true, false_or]
+    constructor
+    · rintro ⟨⟨k, a'⟩, hmem, rfl⟩
+      have hg : (sourceAddrs ixe)[k]? = some a' := Std.HashMap.mem_toList_iff_getElem?_eq_some.mp hmem
+      exact ⟨(k, a'), Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr ((hsrc k).trans hg), rfl⟩
+    · rintro ⟨⟨k, a'⟩, hmem, rfl⟩
+      have hg : src[k]? = some a' := Std.HashMap.mem_toList_iff_getElem?_eq_some.mp hmem
+      exact ⟨(k, a'), Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr ((hsrc k).symm.trans hg), rfl⟩
+  let missingAddrs : Std.HashSet Address :=
+    (bundleAddrs b).fold (init := {}) fun s n a => if src.contains n then s else s.insert a
+  have hmiss : ∀ a, missingAddrs.contains a = true ↔
+      ∃ p ∈ (bundleAddrs b).toList, src.contains p.1 = false ∧ p.2 = a := by
+    intro a
+    show ((bundleAddrs b).fold (init := ({} : Std.HashSet Address))
+      fun s n a => if src.contains n then s else s.insert a).contains a = true ↔ _
+    rw [Std.HashMap.fold_eq_foldl_toList, foldl_insert_missing_contains]
+    simp
+  unfold bundleDisjointBWithSrc bundleDisjointB
+  change (if missingAddrs.isEmpty then true else _) = _
+  cases hemp : missingAddrs.isEmpty with
+  | true =>
+    simp only [↓reduceIte]
+    symm
+    rw [List.all_eq_true]
+    intro p hp
+    rw [Bool.or_eq_true]
+    cases hc : (sourceAddrs ixe).contains p.1 with
+    | true => exact Or.inl rfl
+    | false =>
+      have hsc : src.contains p.1 = false := (hcont p.1).trans hc
+      have hm : missingAddrs.contains p.2 = true := (hmiss p.2).mpr ⟨p, hp, hsc, rfl⟩
+      have hne : missingAddrs.isEmpty = false :=
+        Std.HashSet.isEmpty_eq_false_iff_exists_contains_eq_true.mpr ⟨p.2, hm⟩
+      rw [hemp] at hne; cases hne
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    have hcover := Ix.Compile.Parallel.chunks_cover src.toArray.size 64 (by decide)
+    have hflat := Ix.Compile.Parallel.slices_flatten src.toArray ((src.toArray.size + 64 - 1) / 64)
+      (if ((src.toArray.size + 64 - 1) / 64 == 0) = true then 0
+       else (src.toArray.size + (src.toArray.size + 64 - 1) / 64 - 1) / ((src.toArray.size + 64 - 1) / 64))
+    rw [Array.extract_eq_self_of_le hcover] at hflat
+    have hpar :
+        (((Array.range (if (src.toArray.size + 64 - 1) / 64 == 0 then 0
+            else (src.toArray.size + (src.toArray.size + 64 - 1) / 64 - 1) / ((src.toArray.size + 64 - 1) / 64))).map
+          fun c => Task.spawn fun _ =>
+            (src.toArray.extract (c * ((src.toArray.size + 64 - 1) / 64))
+              ((c + 1) * ((src.toArray.size + 64 - 1) / 64))).all fun p => !missingAddrs.contains p.2).all (·.get)) =
+        src.toList.all (fun p => !missingAddrs.contains p.2) := by
+      rw [Array.all_map]
+      simp only [Function.comp_def, task_get_spawn]
+      have hf := congrArg (fun xs => xs.all (fun p => !missingAddrs.contains p.2)) hflat
+      rw [array_all_flatten_li, Array.all_map] at hf
+      simp only [Function.comp_def] at hf
+      rw [hf]
+      have htoList : src.toArray.toList = src.toList := by
+        rw [← Std.HashMap.toArray_toList, List.toList_toArray]
+      apply Bool.eq_iff_iff.mpr
+      rw [Array.all_eq_true_iff_forall_mem, List.all_eq_true]
+      simp only [← htoList, Array.mem_toList_iff]
+    rw [hpar]
+    apply Bool.eq_iff_iff.mpr
+    rw [List.all_eq_true, List.all_eq_true]
+    constructor
+    · intro hall p hp
+      rw [Bool.or_eq_true]
+      cases hc : (sourceAddrs ixe).contains p.1 with
+      | true => exact Or.inl rfl
+      | false =>
+        refine Or.inr ?_
+        cases hp2 : (publishedAddrs ixe).contains p.2 with
+        | false => rfl
+        | true =>
+          obtain ⟨q, hq, hqa⟩ := (hpub p.2).mp hp2
+          have hqok := hall q hq
+          have hm : missingAddrs.contains q.2 = true :=
+            (hmiss q.2).mpr ⟨p, hp, (hcont p.1).trans hc, hqa.symm⟩
+          simp [hm] at hqok
+    · intro hall q hq
+      cases hm : missingAddrs.contains q.2 with
+      | false => simp
+      | true =>
+        obtain ⟨p, hp, hpc, hpa⟩ := (hmiss q.2).mp hm
+        have hpok := hall p hp
+        have hsc : (sourceAddrs ixe).contains p.1 = false := (hcont p.1).symm.trans hpc
+        have hpa2 : (publishedAddrs ixe).contains p.2 = true := (hpub p.2).mpr ⟨q, hq, hpa.symm⟩
+        simp [hsc, hpa2] at hpok
+
+def bundleDisjointBFast (ixe : Ixon.Env) (b : Ix.RoleEvidence.Bundle) : Bool :=
+  bundleDisjointBWithSrc (sourceAddrsFast ixe) b
+
+@[csimp] theorem bundleDisjointB_eq_fast : @bundleDisjointB = @bundleDisjointBFast := by
+  funext ixe b
+  exact (bundleDisjointBWithSrc_eq ixe (sourceAddrsFast ixe) b (sourceAddrsFast_getElem? ixe)).symm
+
 /-- **Is `n` a representative of the artifact**: no role's name, published
 (`src`, the artifact's `sourceAddrs`), and fixed by the fiber map `ρ`. -/
 def qRepAtB (src : Std.HashMap Ix.Kernel.Name Address) (ρ : FiberMap) (n : Ix.Kernel.Name) : Bool :=
@@ -1375,6 +1879,107 @@ def collapsedChecksWith (ixe : Ixon.Env) (t : Ix.Kernel.RoleTable) (b : Ix.RoleE
   else if !bundleDisjointB ixe b then some .bundleAlias
   else if !evidenceGoodB (qEvB src ρ (bundleAddrs b)) (evidenceSubst ρ ev) then some .evidence
   else none
+
+def insertOptName (s : Std.HashSet Ix.Kernel.Name) : Option Ix.Kernel.Name → Std.HashSet Ix.Kernel.Name
+  | some n => s.insert n
+  | none => s
+
+private theorem foldl_insert_opt_contains
+    (l : List (Option Ix.Kernel.Name)) (init : Std.HashSet Ix.Kernel.Name) (x : Ix.Kernel.Name) :
+    (l.foldl insertOptName init).contains x = true ↔
+      init.contains x = true ∨ some x ∈ l := by
+  induction l generalizing init with
+  | nil => simp
+  | cons o l ih =>
+    rw [List.foldl_cons, ih]
+    cases o with
+    | none =>
+      simp only [insertOptName, List.mem_cons, reduceCtorEq, false_or]
+    | some n =>
+      simp only [insertOptName, Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq,
+        List.mem_cons, Option.some.injEq]
+      constructor
+      · rintro ((rfl | h) | h)
+        · exact Or.inr (Or.inl rfl)
+        · exact Or.inl h
+        · exact Or.inr (Or.inr h)
+      · rintro (h | (rfl | h))
+        · exact Or.inl (Or.inr h)
+        · exact Or.inl (Or.inl rfl)
+        · exact Or.inr h
+
+/-- Fast `collapsedChecksWith` given a precomputed `ρ` (`collapsedChecksWithPre_eq`):
+computes `sourceAddrsFast` once, materializes `repSet : HashSet Name` once in parallel
+so `declsGoodB` performs a single HashSet probe per constant instead of 3 HashMap probes,
+and reuses `src` in `bundleDisjointBWithSrc` (`~20×` faster). -/
+def collapsedChecksWithPre (ixe : Ixon.Env) (ρ : FiberMap) (b : Ix.RoleEvidence.Bundle)
+    (ev : Ix.Kernel.Evidences .source) (ds : Array (CDecl .source)) : Option CollapseError :=
+  let src := sourceAddrsFast ixe
+  let repArr := Ix.Compile.Parallel.map 64 (fun (n, _) =>
+    if roleOf n == none && Key.subst ρ (.id n) == .id n then some n else none) src.toArray
+  let repSet : Std.HashSet Ix.Kernel.Name :=
+    repArr.foldl (init := Std.HashSet.emptyWithCapacity src.size) insertOptName
+  if !declsGoodB (repSet.contains ·) ds then some .notRepresentative
+  else if !bundleDisjointBWithSrc src b then some .bundleAlias
+  else if !evidenceGoodB (qEvB src ρ (bundleAddrs b)) (evidenceSubst ρ ev) then some .evidence
+  else none
+
+theorem collapsedChecksWithPre_eq (ixe : Ixon.Env) (t : Ix.Kernel.RoleTable) (b : Ix.RoleEvidence.Bundle)
+    (ev : Ix.Kernel.Evidences .source) (ds : Array (CDecl .source)) :
+    collapsedChecksWithPre ixe (fiberAliasAt ixe (roleAtMap t)) b ev ds =
+      collapsedChecksWith ixe t b ev ds := by
+  unfold collapsedChecksWithPre collapsedChecksWith
+  dsimp only
+  let ρ := fiberAliasAt ixe (roleAtMap t)
+  let src := sourceAddrsFast ixe
+  have hsrc : ∀ (k : Ix.Kernel.Name), src[k]? = (sourceAddrs ixe)[k]? := sourceAddrsFast_getElem? ixe
+  have hcont : ∀ (k : Ix.Kernel.Name), src.contains k = (sourceAddrs ixe).contains k := sourceAddrsFast_contains ixe
+  have hrep : ∀ n,
+      (((Ix.Compile.Parallel.map 64 (fun (m, _) =>
+          if roleOf m == none && Key.subst ρ (.id m) == .id m then some m else none) src.toArray).foldl
+        (init := Std.HashSet.emptyWithCapacity src.size) insertOptName).contains n) =
+      qRepAtB (sourceAddrs ixe) ρ n := by
+    intro n
+    rw [Ix.Compile.Parallel.map_eq, ← Array.foldl_toList, Array.toList_map]
+    have htoList : src.toArray.toList = src.toList := by
+      rw [← Std.HashMap.toArray_toList, List.toList_toArray]
+    rw [htoList]
+    apply Bool.eq_iff_iff.mpr
+    rw [foldl_insert_opt_contains]
+    simp only [Std.HashSet.contains_emptyWithCapacity, Bool.false_eq_true, false_or, List.mem_map]
+    unfold qRepAtB
+    simp only [Bool.and_eq_true]
+    constructor
+    · rintro ⟨⟨m, a⟩, hmem, hsome⟩
+      split at hsome
+      · rename_i hcond
+        cases hsome
+        have hg : src[m]? = some a := Std.HashMap.mem_toList_iff_getElem?_eq_some.mp hmem
+        have hsc : (sourceAddrs ixe).contains m = true := by
+          rw [← hcont, Std.HashMap.contains_eq_isSome_getElem?, hg]; rfl
+        exact ⟨⟨hcond.1, hsc⟩, hcond.2⟩
+      · cases hsome
+    · rintro ⟨⟨hr, hsc⟩, hs⟩
+      have hsc' : src.contains n = true := (hcont n).trans hsc
+      rw [Std.HashMap.contains_eq_isSome_getElem?] at hsc'
+      cases hg : src[n]? with
+      | none => rw [hg] at hsc'; cases hsc'
+      | some a =>
+        refine ⟨(n, a), Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr hg, ?_⟩
+        simp [hr, hs]
+  have hqev : qEvB src ρ (bundleAddrs b) = qEvB (sourceAddrs ixe) ρ (bundleAddrs b) := by
+    funext n
+    unfold qEvB qRepAtB
+    rw [hcont n]
+  rw [declsGoodB_congr hrep, bundleDisjointBWithSrc_eq ixe src b hsrc, hqev]
+
+def collapsedChecksWithFast (ixe : Ixon.Env) (t : Ix.Kernel.RoleTable) (b : Ix.RoleEvidence.Bundle)
+    (ev : Ix.Kernel.Evidences .source) (ds : Array (CDecl .source)) : Option CollapseError :=
+  collapsedChecksWithPre ixe (fiberAliasAt ixe (roleAtMap t)) b ev ds
+
+@[csimp] theorem collapsedChecksWith_eq_fast : @collapsedChecksWith = @collapsedChecksWithFast := by
+  funext ixe t b ev ds
+  exact (collapsedChecksWithPre_eq ixe t b ev ds).symm
 
 /-- `collapsedChecksWith` over a bundle source and its evidence (the committed
 ones in `prepareSourceCollapsedAt`; parameters here, as the prelude is in the
@@ -1432,6 +2037,61 @@ def checkSourceCollapsedBundledAtUsing (prelude : Except String (Ix.Kernel.Reade
           (evidenceSubst (fiberAliasAt ixe (roleAtMap t)) ev) decls with
       | .error (e, i) => .error (.kernel e i)
       | .ok kenv => .ok kenv
+
+/-- Fast `checkSourceCollapsedBundledAtUsing`: computes `fiberHintsMap` and `fiberAliasAt`
+concurrently, avoids recomputing `fiberAliasAt` in `collapsedChecksWithPre`, and overlaps
+`collapsedChecks` with `checkDecls` (which already runs specialized 64-record Phase B tasks
+via `checkPendingTasksFast`), preserving exact error precedence
+(`checkSourceCollapsedBundledAtUsing_eq_fast`). -/
+def checkSourceCollapsedBundledAtUsingFast (prelude : Except String (Ix.Kernel.Reader.Prelude .source))
+    (bundle : Except String Ix.RoleEvidence.Bundle) (ev : Ix.Kernel.Evidences .source)
+    (ixe : Ixon.Env) (t : Ix.Kernel.RoleTable) (env : Ix.Environment) (blocks : Ix.CondensedBlocks) :
+    Except SourceError (Ix.Kernel.Env .source) :=
+  match prelude with
+  | .error e => .error (.prelude e)
+  | .ok pre =>
+    let hintsTask := Task.spawn fun _ => fiberHintsMap ixe
+    let ρ := fiberAliasAt ixe (roleAtMap t)
+    let hints := hintsTask.get
+    match prepareSourceCollapsed ρ (hints[·]?) pre env blocks with
+    | .error e => .error e
+    | .ok decls =>
+      let checksTask : Task (Except SourceError Unit) := Task.spawn fun _ =>
+        match bundle with
+        | .error e => .error (.prelude e)
+        | .ok b =>
+          match collapsedChecksWithPre ixe ρ b ev decls with
+          | some e => .error (.collapse e)
+          | none => .ok ()
+      let checkRes := Ix.Kernel.Cached.checkDecls .verified (evidenceSubst ρ ev) decls
+      match checksTask.get with
+      | .error e => .error e
+      | .ok () =>
+        match checkRes with
+        | .error (e, i) => .error (.kernel e i)
+        | .ok kenv => .ok kenv
+
+@[csimp] theorem checkSourceCollapsedBundledAtUsing_eq_fast :
+    @checkSourceCollapsedBundledAtUsing = @checkSourceCollapsedBundledAtUsingFast := by
+  funext prelude bundle ev ixe t env blocks
+  unfold checkSourceCollapsedBundledAtUsing checkSourceCollapsedBundledAtUsingFast
+  cases prelude with
+  | error e => rfl
+  | ok pre =>
+    simp only [task_get_spawn]
+    dsimp only [prepareSourceCollapsedAtUsing, collapsedChecksUsing]
+    cases prepareSourceCollapsed (fiberAliasAt ixe (roleAtMap t)) ((fiberHintsMap ixe)[·]?) pre env blocks with
+    | error e => rfl
+    | ok decls =>
+      dsimp only
+      cases bundle with
+      | error e => rfl
+      | ok b =>
+        dsimp only
+        rw [collapsedChecksWithPre_eq]
+        cases collapsedChecksWith ixe t b ev decls with
+        | some e => rfl
+        | none => rfl
 
 /-- `checkSourceCollapsedBundled`, the role read off the table `t`, on the
 checked prepared stream (`prepareSourceCollapsedAt`): at the committed prelude,

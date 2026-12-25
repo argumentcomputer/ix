@@ -6,6 +6,8 @@ public import IxCK.Kernel.Env
 public import IxCK.Kernel.Tier.Basic
 public import IxCK.Kernel.Ixon.RoleTable
 import IxCK.Kernel.Ingress.Records
+public import Ix.Compile.Parallel
+import Std.Data.HashSet.Lemmas
 
 @[expose] public section
 
@@ -520,6 +522,50 @@ representatives have distinct addresses — is a lemma rather than a check. -/
 /-- **The address of each published name**, keyed by its Source name. -/
 def sourceAddrs (ixe : Ixon.Env) : Std.HashMap Ix.Kernel.Name Address :=
   ixe.named.fold (fun m n d => m.insert (ingressName n) d.addr) {}
+
+/-- Parallel `sourceAddrs`: computes `ingressName` across 64 tasks and inserts into a
+pre-sized map (`sourceAddrsFast_getElem?`). -/
+def sourceAddrsFast (ixe : Ixon.Env) : Std.HashMap Ix.Kernel.Name Address :=
+  let pairs := Ix.Compile.Parallel.map 64 (fun (n, d) => (ingressName n, d.addr)) ixe.named.toArray
+  pairs.foldl (init := Std.HashMap.emptyWithCapacity ixe.named.size) fun m (k, a) => m.insert k a
+
+private theorem foldl_insert_getElem?_agree {α β : Type} [BEq α] [Hashable α]
+    [EquivBEq α] [LawfulHashable α]
+    (l : List (α × β)) (m1 m2 : Std.HashMap α β)
+    (h : ∀ (k : α), m1[k]? = m2[k]?) :
+    ∀ (k : α), (l.foldl (fun m p => m.insert p.1 p.2) m1)[k]? =
+         (l.foldl (fun m p => m.insert p.1 p.2) m2)[k]? := by
+  induction l generalizing m1 m2 with
+  | nil => exact h
+  | cons p l ih =>
+    apply ih
+    intro k
+    simp only [Std.HashMap.getElem?_insert]
+    split
+    · rfl
+    · exact h k
+
+theorem sourceAddrsFast_getElem? (ixe : Ixon.Env) (k : Ix.Kernel.Name) :
+    (sourceAddrsFast ixe)[k]? = (sourceAddrs ixe)[k]? := by
+  unfold sourceAddrsFast sourceAddrs
+  rw [Ix.Compile.Parallel.map_eq, Std.HashMap.fold_eq_foldl_toList, ← Array.foldl_toList,
+    Array.toList_map, List.foldl_map]
+  have htoList : ixe.named.toArray.toList = ixe.named.toList := by
+    rw [← Std.HashMap.toArray_toList, List.toList_toArray]
+  rw [htoList]
+  have h0 : ∀ (x : Ix.Kernel.Name),
+      (Std.HashMap.emptyWithCapacity (α := Ix.Kernel.Name) (β := Address) ixe.named.size)[x]? =
+      (({} : Std.HashMap Ix.Kernel.Name Address))[x]? := by
+    intro x; simp
+  have hstep := foldl_insert_getElem?_agree
+    (ixe.named.toList.map fun p => (ingressName p.1, p.2.addr))
+    (Std.HashMap.emptyWithCapacity ixe.named.size) {} h0 k
+  simpa [List.foldl_map] using hstep
+
+theorem sourceAddrsFast_contains (ixe : Ixon.Env) (k : Ix.Kernel.Name) :
+    (sourceAddrsFast ixe).contains k = (sourceAddrs ixe).contains k := by
+  rw [Std.HashMap.contains_eq_isSome_getElem?, Std.HashMap.contains_eq_isSome_getElem?,
+    sourceAddrsFast_getElem?]
 
 /-- One step of `fiberMembers`: file a name under its address. -/
 def fiberMembersStep (m : Std.HashMap Address (List Ix.Kernel.Name))
@@ -1170,6 +1216,365 @@ def declsGoodB (q : Ix.Kernel.Name → Bool) (ds : Array (Ix.Kernel.Declaration 
       if (Declaration.parts d).1.all (Key.goodB q) then exprsGoodB q acc.2 (Declaration.parts d).2
       else (false, acc.2)
     else acc) (true, {})).1
+
+private def Expr.goodBSpec (q : Ix.Kernel.Name → Bool) : Ix.Kernel.Expr .source → Bool
+  | .bvar _ | .sort _ | .lit _ => true
+  | .const n _ => Key.goodB q n
+  | .fvar _ ty => Expr.goodBSpec q ty
+  | .app a b => Expr.goodBSpec q a && Expr.goodBSpec q b
+  | .lam ty body _ => Expr.goodBSpec q ty && Expr.goodBSpec q body
+  | .forallE ty body _ => Expr.goodBSpec q ty && Expr.goodBSpec q body
+  | .letE ty v body _ => Expr.goodBSpec q ty && Expr.goodBSpec q v && Expr.goodBSpec q body
+  | .proj s _ sub => Key.goodB q s && Expr.goodBSpec q sub
+
+private def GoodMemoInv (q : Ix.Kernel.Name → Bool) (seen : Std.HashSet (Ix.Kernel.Expr .source)) : Prop :=
+  ∀ e, seen.contains e = true → Expr.goodBSpec q e = true
+
+private theorem goodMemoInv_insert {q : Ix.Kernel.Name → Bool}
+    {seen : Std.HashSet (Ix.Kernel.Expr .source)} {e : Ix.Kernel.Expr .source}
+    (hs : GoodMemoInv q seen) (he : Expr.goodBSpec q e = true) :
+    GoodMemoInv q (seen.insert e) := by
+  intro x hx
+  rw [Std.HashSet.contains_insert] at hx
+  rcases Bool.or_eq_true _ _ |>.mp hx with hbeq | hold
+  · rw [← eq_of_beq hbeq]; exact he
+  · exact hs x hold
+
+private theorem Expr.goodBGo_eq_spec (q : Ix.Kernel.Name → Bool) :
+    ∀ (e : Ix.Kernel.Expr .source) {seen : Std.HashSet (Ix.Kernel.Expr .source)},
+      GoodMemoInv q seen →
+      (Expr.goodBGo q seen e).1 = Expr.goodBSpec q e ∧ GoodMemoInv q (Expr.goodBGo q seen e).2 := by
+  intro e
+  induction e with
+  | bvar _ | sort _ | lit _ | const _ _ =>
+    intro seen hs; exact ⟨rfl, hs⟩
+  | fvar i ty ih =>
+    intro seen hs
+    rw [Expr.goodBGo]
+    split
+    · rename_i hmem; exact ⟨(hs _ hmem).symm, hs⟩
+    · obtain ⟨h1, h2⟩ := ih hs
+      dsimp only
+      split
+      · rename_i ht
+        have hspec : Expr.goodBSpec q (.fvar i ty) = true := by simpa [Expr.goodBSpec, h1] using ht
+        exact ⟨hspec.symm, goodMemoInv_insert h2 hspec⟩
+      · rename_i hf
+        have hspec : Expr.goodBSpec q (.fvar i ty) = false := by
+          cases ht : Expr.goodBSpec q ty <;> simp_all [Expr.goodBSpec]
+        exact ⟨hspec.symm, h2⟩
+  | app a b iha ihb =>
+    intro seen hs
+    rw [Expr.goodBGo]
+    split
+    · rename_i hmem; exact ⟨(hs _ hmem).symm, hs⟩
+    · obtain ⟨ha1, ha2⟩ := iha hs
+      dsimp only
+      split
+      · rename_i haTrue
+        obtain ⟨hb1, hb2⟩ := ihb ha2
+        split
+        · rename_i hbTrue
+          have hspec : Expr.goodBSpec q (.app a b) = true := by
+            simp [Expr.goodBSpec, ha1 ▸ haTrue, hb1 ▸ hbTrue]
+          exact ⟨hspec.symm, goodMemoInv_insert hb2 hspec⟩
+        · rename_i hbFalse
+          have hbF : Expr.goodBSpec q b = false := by cases h : Expr.goodBSpec q b <;> simp_all
+          have hspec : Expr.goodBSpec q (.app a b) = false := by simp [Expr.goodBSpec, hbF]
+          exact ⟨hspec.symm, hb2⟩
+      · rename_i haFalse
+        have haF : Expr.goodBSpec q a = false := by cases h : Expr.goodBSpec q a <;> simp_all
+        have hspec : Expr.goodBSpec q (.app a b) = false := by simp [Expr.goodBSpec, haF]
+        simp only [haFalse, Bool.false_eq_true, ↓reduceIte]
+        exact ⟨hspec.symm, ha2⟩
+  | lam ty body m iht ihb =>
+    intro seen hs
+    rw [Expr.goodBGo]
+    split
+    · rename_i hmem; exact ⟨(hs _ hmem).symm, hs⟩
+    · obtain ⟨ht1, ht2⟩ := iht hs
+      dsimp only
+      split
+      · rename_i htTrue
+        obtain ⟨hb1, hb2⟩ := ihb ht2
+        split
+        · rename_i hbTrue
+          have hspec : Expr.goodBSpec q (.lam ty body m) = true := by
+            simp [Expr.goodBSpec, ht1 ▸ htTrue, hb1 ▸ hbTrue]
+          exact ⟨hspec.symm, goodMemoInv_insert hb2 hspec⟩
+        · rename_i hbFalse
+          have hbF : Expr.goodBSpec q body = false := by cases h : Expr.goodBSpec q body <;> simp_all
+          have hspec : Expr.goodBSpec q (.lam ty body m) = false := by simp [Expr.goodBSpec, hbF]
+          exact ⟨hspec.symm, hb2⟩
+      · rename_i htFalse
+        have htF : Expr.goodBSpec q ty = false := by cases h : Expr.goodBSpec q ty <;> simp_all
+        have hspec : Expr.goodBSpec q (.lam ty body m) = false := by simp [Expr.goodBSpec, htF]
+        simp only [htFalse, Bool.false_eq_true, ↓reduceIte]
+        exact ⟨hspec.symm, ht2⟩
+  | forallE ty body m iht ihb =>
+    intro seen hs
+    rw [Expr.goodBGo]
+    split
+    · rename_i hmem; exact ⟨(hs _ hmem).symm, hs⟩
+    · obtain ⟨ht1, ht2⟩ := iht hs
+      dsimp only
+      split
+      · rename_i htTrue
+        obtain ⟨hb1, hb2⟩ := ihb ht2
+        split
+        · rename_i hbTrue
+          have hspec : Expr.goodBSpec q (.forallE ty body m) = true := by
+            simp [Expr.goodBSpec, ht1 ▸ htTrue, hb1 ▸ hbTrue]
+          exact ⟨hspec.symm, goodMemoInv_insert hb2 hspec⟩
+        · rename_i hbFalse
+          have hbF : Expr.goodBSpec q body = false := by cases h : Expr.goodBSpec q body <;> simp_all
+          have hspec : Expr.goodBSpec q (.forallE ty body m) = false := by simp [Expr.goodBSpec, hbF]
+          exact ⟨hspec.symm, hb2⟩
+      · rename_i htFalse
+        have htF : Expr.goodBSpec q ty = false := by cases h : Expr.goodBSpec q ty <;> simp_all
+        have hspec : Expr.goodBSpec q (.forallE ty body m) = false := by simp [Expr.goodBSpec, htF]
+        simp only [htFalse, Bool.false_eq_true, ↓reduceIte]
+        exact ⟨hspec.symm, ht2⟩
+  | letE ty v body l iht ihv ihb =>
+    intro seen hs
+    rw [Expr.goodBGo]
+    split
+    · rename_i hmem; exact ⟨(hs _ hmem).symm, hs⟩
+    · obtain ⟨ht1, ht2⟩ := iht hs
+      dsimp only
+      split
+      · rename_i htTrue
+        obtain ⟨hv1, hv2⟩ := ihv ht2
+        split
+        · rename_i hvTrue
+          obtain ⟨hb1, hb2⟩ := ihb hv2
+          split
+          · rename_i hbTrue
+            have hspec : Expr.goodBSpec q (.letE ty v body l) = true := by
+              simp [Expr.goodBSpec, ht1 ▸ htTrue, hv1 ▸ hvTrue, hb1 ▸ hbTrue]
+            exact ⟨hspec.symm, goodMemoInv_insert hb2 hspec⟩
+          · rename_i hbFalse
+            have hbF : Expr.goodBSpec q body = false := by cases h : Expr.goodBSpec q body <;> simp_all
+            have hspec : Expr.goodBSpec q (.letE ty v body l) = false := by simp [Expr.goodBSpec, hbF]
+            exact ⟨hspec.symm, hb2⟩
+        · rename_i hvFalse
+          have hvF : Expr.goodBSpec q v = false := by cases h : Expr.goodBSpec q v <;> simp_all
+          have hspec : Expr.goodBSpec q (.letE ty v body l) = false := by simp [Expr.goodBSpec, hvF]
+          simp only [hvFalse, Bool.false_eq_true, ↓reduceIte]
+          exact ⟨hspec.symm, hv2⟩
+      · rename_i htFalse
+        have htF : Expr.goodBSpec q ty = false := by cases h : Expr.goodBSpec q ty <;> simp_all
+        have hspec : Expr.goodBSpec q (.letE ty v body l) = false := by simp [Expr.goodBSpec, htF]
+        simp only [htFalse, Bool.false_eq_true, ↓reduceIte]
+        exact ⟨hspec.symm, ht2⟩
+  | proj s i sub ih =>
+    intro seen hs
+    rw [Expr.goodBGo]
+    split
+    · rename_i hmem; exact ⟨(hs _ hmem).symm, hs⟩
+    · dsimp only
+      split
+      · rename_i hkTrue
+        obtain ⟨h1, h2⟩ := ih hs
+        split
+        · rename_i hbTrue
+          have hspec : Expr.goodBSpec q (.proj s i sub) = true := by
+            simp [Expr.goodBSpec, hkTrue, h1 ▸ hbTrue]
+          exact ⟨hspec.symm, goodMemoInv_insert h2 hspec⟩
+        · rename_i hbFalse
+          have hbF : Expr.goodBSpec q sub = false := by cases h : Expr.goodBSpec q sub <;> simp_all
+          have hspec : Expr.goodBSpec q (.proj s i sub) = false := by simp [Expr.goodBSpec, hbF]
+          exact ⟨hspec.symm, h2⟩
+      · rename_i hkFalse
+        have hkF : Key.goodB q s = false := by cases h : Key.goodB q s <;> simp_all
+        have hspec : Expr.goodBSpec q (.proj s i sub) = false := by simp [Expr.goodBSpec, hkF]
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        exact ⟨hspec.symm, hs⟩
+
+private theorem exprsGoodB_eq_spec (q : Ix.Kernel.Name → Bool) :
+    ∀ (es : List (Ix.Kernel.Expr .source)) {seen : Std.HashSet (Ix.Kernel.Expr .source)},
+      GoodMemoInv q seen →
+      (exprsGoodB q seen es).1 = es.all (Expr.goodBSpec q) ∧ GoodMemoInv q (exprsGoodB q seen es).2
+  | [], seen, hs => ⟨rfl, hs⟩
+  | e :: es, seen, hs => by
+    obtain ⟨h1, h2⟩ := Expr.goodBGo_eq_spec q e hs
+    cases hgo : Expr.goodBGo q seen e with
+    | mk b seen' =>
+      rw [hgo] at h1 h2
+      dsimp only at h1 h2
+      cases b with
+      | false =>
+        simp only [exprsGoodB, hgo, List.all_cons, ← h1, Bool.false_and]
+        exact ⟨trivial, h2⟩
+      | true =>
+        simp only [exprsGoodB, hgo, List.all_cons, ← h1, Bool.true_and]
+        exact exprsGoodB_eq_spec q es h2
+
+private def declGoodBSpec (q : Ix.Kernel.Name → Bool) (d : Ix.Kernel.Declaration .source) : Bool :=
+  (Declaration.parts d).1.all (Key.goodB q) && (Declaration.parts d).2.all (Expr.goodBSpec q)
+
+private theorem declsGoodB_foldl_eq (q : Ix.Kernel.Name → Bool) :
+    ∀ (ds : List (Ix.Kernel.Declaration .source)) (b : Bool)
+      (seen : Std.HashSet (Ix.Kernel.Expr .source)),
+      GoodMemoInv q seen →
+      (ds.foldl (fun (acc : Bool × Std.HashSet (Ix.Kernel.Expr .source)) d =>
+        if acc.1 then
+          if (Declaration.parts d).1.all (Key.goodB q) then exprsGoodB q acc.2 (Declaration.parts d).2
+          else (false, acc.2)
+        else acc) (b, seen)).1 = (b && ds.all (declGoodBSpec q))
+  | [], b, _, _ => by simp
+  | d :: ds, false, seen, hs => by
+    rw [List.foldl_cons]
+    simp only [Bool.false_eq_true, ↓reduceIte, Bool.false_and]
+    simpa using declsGoodB_foldl_eq q ds false seen hs
+  | d :: ds, true, seen, hs => by
+    rw [List.foldl_cons]
+    simp only [↓reduceIte, Bool.true_and, List.all_cons]
+    by_cases hk : (Declaration.parts d).1.all (Key.goodB q) = true
+    · simp only [hk, ↓reduceIte, declGoodBSpec, Bool.true_and]
+      obtain ⟨h1, h2⟩ := exprsGoodB_eq_spec q (Declaration.parts d).2 hs
+      cases hex : exprsGoodB q seen (Declaration.parts d).2 with
+      | mk b' seen' =>
+        rw [hex] at h1 h2
+        dsimp only at h1 h2
+        rw [declsGoodB_foldl_eq q ds b' seen' h2, h1]
+    · have hkF : (Declaration.parts d).1.all (Key.goodB q) = false := by
+        cases h : (Declaration.parts d).1.all (Key.goodB q) <;> simp_all
+      simp only [hkF, Bool.false_eq_true, ↓reduceIte, declGoodBSpec, Bool.false_and]
+      simpa using declsGoodB_foldl_eq q ds false seen hs
+
+private theorem declsGoodB_eq_all (q : Ix.Kernel.Name → Bool)
+    (ds : Array (Ix.Kernel.Declaration .source)) :
+    declsGoodB q ds = ds.all (declGoodBSpec q) := by
+  unfold declsGoodB
+  rw [← Array.foldl_toList, declsGoodB_foldl_eq q ds.toList true {} (by intro e h; simp at h)]
+  simp [Array.all_eq_true_iff_forall_mem]
+
+private theorem array_all_flatten {α : Type} (p : α → Bool) (xss : Array (Array α)) :
+    xss.flatten.all p = xss.all (fun xs => xs.all p) := by
+  cases h : xss.all (fun xs => xs.all p) with
+  | true =>
+    rw [Array.all_eq_true_iff_forall_mem] at h ⊢
+    intro x hx
+    rw [Array.mem_flatten] at hx
+    obtain ⟨xs, hxs, hx⟩ := hx
+    exact (Array.all_eq_true_iff_forall_mem.mp (h xs hxs)) x hx
+  | false =>
+    apply Bool.eq_false_iff.mpr
+    intro ht
+    have hall : xss.all (fun xs => xs.all p) = true := by
+      rw [Array.all_eq_true_iff_forall_mem]
+      intro xs hxs
+      rw [Array.all_eq_true_iff_forall_mem]
+      intro x hx
+      exact (Array.all_eq_true_iff_forall_mem.mp ht) x (Array.mem_flatten.mpr ⟨xs, hxs, hx⟩)
+    rw [hall] at h; cases h
+
+def declsGoodBStrideLoop (q : Ix.Kernel.Name → Bool)
+    (ds : Array (Ix.Kernel.Declaration .source)) (stride : Nat) (hstride : 0 < stride) :
+    Nat → Std.HashSet (Ix.Kernel.Expr .source) → Bool
+  | idx, seen =>
+    if h : idx < ds.size then
+      let d := ds[idx]
+      if (Declaration.parts d).1.all (Key.goodB q) then
+        let r := exprsGoodB q seen (Declaration.parts d).2
+        if r.1 then declsGoodBStrideLoop q ds stride hstride (idx + stride) r.2
+        else false
+      else false
+    else true
+termination_by idx _ => ds.size - idx
+
+private theorem declsGoodBStrideLoop_spec (q : Ix.Kernel.Name → Bool)
+    (ds : Array (Ix.Kernel.Declaration .source)) (stride : Nat) (hstride : 0 < stride) :
+    ∀ (idx : Nat) (seen : Std.HashSet (Ix.Kernel.Expr .source)),
+      GoodMemoInv q seen →
+      (declsGoodBStrideLoop q ds stride hstride idx seen = true ↔
+        ∀ (k : Nat) (hk : idx + k * stride < ds.size), declGoodBSpec q ds[idx + k * stride] = true)
+  | idx, seen, hs => by
+    unfold declsGoodBStrideLoop
+    split
+    · rename_i hlt
+      dsimp only
+      cases hk0 : (Declaration.parts ds[idx]).1.all (Key.goodB q) with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte, false_iff]
+        intro hall
+        have h0 := hall 0 (by simpa using hlt)
+        simp [declGoodBSpec, hk0] at h0
+      | true =>
+        simp only [↓reduceIte]
+        have ⟨he1, he2⟩ := exprsGoodB_eq_spec q (Declaration.parts ds[idx]).2 hs
+        cases hr : exprsGoodB q seen (Declaration.parts ds[idx]).2 with
+        | mk b seen' =>
+          rw [hr] at he1 he2
+          dsimp only at he1 he2
+          cases b with
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte, false_iff]
+            intro hall
+            have h0 := hall 0 (by simpa using hlt)
+            simp [declGoodBSpec, hk0, ← he1] at h0
+          | true =>
+            simp only [↓reduceIte]
+            have ih := declsGoodBStrideLoop_spec q ds stride hstride (idx + stride) seen' he2
+            rw [ih]
+            constructor
+            · intro htail k hk
+              cases k with
+              | zero =>
+                simp [declGoodBSpec, hk0, ← he1]
+              | succ k' =>
+                have hidxEq : idx + (k' + 1) * stride = idx + stride + k' * stride := by
+                  rw [Nat.add_mul, Nat.one_mul]; omega
+                have hrec := htail k' (hidxEq ▸ hk)
+                simpa [hidxEq] using hrec
+            · intro hall k' hk'
+              have hidxEq : idx + (k' + 1) * stride = idx + stride + k' * stride := by
+                rw [Nat.add_mul, Nat.one_mul]; omega
+              have hrec := hall (k' + 1) (hidxEq.symm ▸ hk')
+              simpa [hidxEq] using hrec
+    · rename_i hge
+      simp only [true_iff]
+      intro k hk
+      omega
+termination_by idx _ _ => ds.size - idx
+
+/-- Parallel strided `declsGoodB` across 64 interleaved tasks so heavy end-of-stream
+proofs are evenly balanced across all cores (`declsGoodB_eq_par`). -/
+def declsGoodBPar (q : Ix.Kernel.Name → Bool) (ds : Array (Ix.Kernel.Declaration .source)) : Bool :=
+  let tasks := (Array.range 64).map fun c =>
+    Task.spawn fun _ => declsGoodBStrideLoop q ds 64 (by decide) c {}
+  tasks.all (·.get)
+
+private theorem task_get_spawn {α : Type} (fn : Unit → α) (prio : Task.Priority) :
+    (Task.spawn fn prio).get = fn () := rfl
+
+@[csimp] theorem declsGoodB_eq_par : @declsGoodB = @declsGoodBPar := by
+  funext q ds
+  rw [declsGoodB_eq_all]
+  unfold declsGoodBPar
+  dsimp only
+  apply Bool.eq_iff_iff.mpr
+  rw [Array.all_eq_true, Array.all_eq_true]
+  simp only [Array.size_map, Array.size_range, Array.getElem_map, Array.getElem_range, task_get_spawn]
+  constructor
+  · intro hall c hc
+    exact (declsGoodBStrideLoop_spec q ds 64 (by decide) c {} (by intro e h; simp at h)).mpr
+      fun k hk => hall (c + k * 64) hk
+  · intro htasks i hi
+    have hc : i % 64 < 64 := Nat.mod_lt i (by decide)
+    have hspec := (declsGoodBStrideLoop_spec q ds 64 (by decide) (i % 64) {} (by intro e h; simp at h)).mp
+      (htasks (i % 64) hc)
+    have heq : i % 64 + (i / 64) * 64 = i := by omega
+    have hlt : i % 64 + (i / 64) * 64 < ds.size := by omega
+    have hres := hspec (i / 64) hlt
+    simpa [heq] using hres
+
+theorem declsGoodB_congr {q₁ q₂ : Ix.Kernel.Name → Bool} (h : ∀ n, q₁ n = q₂ n)
+    (ds : Array (Ix.Kernel.Declaration .source)) :
+    declsGoodB q₁ ds = declsGoodB q₂ ds := by
+  have hfun : q₁ = q₂ := funext h
+  rw [hfun]
 
 /-- An evidence table's keys and terms. -/
 def evidenceParts (ev : Ix.Kernel.Evidences .source) :
