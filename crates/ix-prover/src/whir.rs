@@ -7,8 +7,8 @@
 //! `Ix.Cert.MultiStark.Ep1WhirTerminal`, `64 B` keyed `BLAKE2b-512` leaf salts,
 //! and the `zk_seed.len() >= 32` entropy floor on caller-supplied seeds.
 //!
-//! Includes clean [`WhirDevice`] (`Cpu` / `Cuda(i32)`) plumbing so
-//! `--features cuda` hooks directly into `whir-prover/cuda` once merged.
+//! Includes [`WhirDevice`] (`Cpu` / `Cuda(i32)`) dispatch wired to
+//! `whir-prover/cuda` when built with `--features cuda`.
 
 use stark_key::security::check_v7_zk_seed;
 pub use whir_prover::{
@@ -286,16 +286,32 @@ fn dispatch_hop4_transparent(
   instance: &Hop4Instance,
   witness: &Hop4Witness,
   device: WhirDevice,
-) -> (Vec<u8>, Digest64, Hop4ProofStats) {
-  #[cfg(feature = "cuda")]
-  {
-    let _ = device;
-    // Hook point for `whir_prover::prove_hop4_transparent_cuda` once
-    // `cryptix-whir-cuda` merges into `../Cryptix/whir-prover`.
+) -> Result<(Vec<u8>, Digest64, Hop4ProofStats), String> {
+  match device {
+    WhirDevice::Cpu => {
+      Ok(whir_prover::prove_hop4_transparent(instance, witness))
+    },
+    WhirDevice::Cuda(id) => {
+      #[cfg(feature = "cuda")]
+      {
+        let configured = whir_prover::configured_device();
+        if id != configured {
+          return Err(format!(
+            "CertiWHIR CUDA device {id} does not match configured device {configured}; set WHIR_CUDA_DEVICE={id}"
+          ));
+        }
+        Ok(whir_prover::prove_hop4_transparent_cuda(instance, witness))
+      }
+      #[cfg(not(feature = "cuda"))]
+      {
+        let _ = id;
+        Err(
+          "CUDA device requested for CertiWHIR from a CPU build; build with --features cuda"
+            .into(),
+        )
+      }
+    },
   }
-  #[cfg(not(feature = "cuda"))]
-  let _ = device;
-  whir_prover::prove_hop4_transparent(instance, witness)
 }
 
 /// Dispatch Hop-4 ZOOK MSB ZK proving on CPU or (when `feature = "cuda"` and
@@ -304,16 +320,30 @@ fn dispatch_hop4_zk(
   instance: &Hop4Instance,
   witness: &Hop4Witness,
   device: WhirDevice,
-) -> (Vec<u8>, Digest64, Hop4ProofStats) {
-  #[cfg(feature = "cuda")]
-  {
-    let _ = device;
-    // Hook point for `whir_prover::prove_hop4_zk_cuda` once
-    // `cryptix-whir-cuda` merges into `../Cryptix/whir-prover`.
+) -> Result<(Vec<u8>, Digest64, Hop4ProofStats), String> {
+  match device {
+    WhirDevice::Cpu => Ok(whir_prover::prove_hop4_zk(instance, witness)),
+    WhirDevice::Cuda(id) => {
+      #[cfg(feature = "cuda")]
+      {
+        let configured = whir_prover::configured_device();
+        if id != configured {
+          return Err(format!(
+            "CertiWHIR CUDA device {id} does not match configured device {configured}; set WHIR_CUDA_DEVICE={id}"
+          ));
+        }
+        Ok(whir_prover::prove_hop4_zk_cuda(instance, witness))
+      }
+      #[cfg(not(feature = "cuda"))]
+      {
+        let _ = id;
+        Err(
+          "CUDA device requested for CertiWHIR from a CPU build; build with --features cuda"
+            .into(),
+        )
+      }
+    },
   }
-  #[cfg(not(feature = "cuda"))]
-  let _ = device;
-  whir_prover::prove_hop4_zk(instance, witness)
 }
 
 /// Prove a terminal Hop-4 1-tree `pre`-free AIR + genuine GKR Rational LogUp +
@@ -355,9 +385,9 @@ pub fn prove_hop4(
   let instance = Hop4Instance { params: config.params.clone() };
   let (proof, root0, stats) = match config.mode {
     WhirMode::Transparent => {
-      dispatch_hop4_transparent(&instance, witness, config.device)
+      dispatch_hop4_transparent(&instance, witness, config.device)?
     },
-    WhirMode::Zk => dispatch_hop4_zk(&instance, witness, config.device),
+    WhirMode::Zk => dispatch_hop4_zk(&instance, witness, config.device)?,
   };
   let expected_hdr = config.mode.header();
   if !proof.starts_with(&expected_hdr) {
@@ -463,14 +493,41 @@ pub fn prove_whir_columns(
       config.params.log_n
     ));
   }
-  let (proof, root0, targets, stats) = match config.mode {
-    WhirMode::Transparent => {
-      whir_prover::prove_whir(&config.params, cols, eval_point, true)
+  let (proof, root0, targets, stats) = match config.device {
+    WhirDevice::Cpu => match config.mode {
+      WhirMode::Transparent => {
+        whir_prover::prove_whir(&config.params, cols, eval_point, true)
+      },
+      WhirMode::Zk => {
+        let (p, r0, targets, _mask_target, stats) =
+          whir_prover::prove_whir_zk(&config.params, cols, eval_point, true);
+        (p, r0, targets, stats)
+      },
     },
-    WhirMode::Zk => {
-      let (p, r0, targets, _mask_target, stats) =
-        whir_prover::prove_whir_zk(&config.params, cols, eval_point, true);
-      (p, r0, targets, stats)
+    WhirDevice::Cuda(id) => {
+      #[cfg(feature = "cuda")]
+      {
+        let ctx = whir_prover::CudaContext::new(id);
+        match config.mode {
+          WhirMode::Transparent => ctx
+            .prove_whir(&config.params, cols, eval_point, true)
+            .map_err(|e| format!("CertiWHIR CUDA prove failed: {e}"))?,
+          WhirMode::Zk => ctx
+            .prove_whir_zk(&config.params, cols, eval_point, true)
+            .map(|(p, r0, targets, _mask_target, stats)| {
+              (p, r0, targets, stats)
+            })
+            .map_err(|e| format!("CertiWHIR CUDA ZK prove failed: {e}"))?,
+        }
+      }
+      #[cfg(not(feature = "cuda"))]
+      {
+        let _ = id;
+        return Err(
+          "CUDA device requested for CertiWHIR from a CPU build; build with --features cuda"
+            .into(),
+        );
+      }
     },
   };
   if config.enforce_max_proof_bytes && proof.len() >= WHIR_MAX_PROOF_BYTES {

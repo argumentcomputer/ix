@@ -709,36 +709,42 @@ fn validate_v7_device(device: Option<i32>) -> Result<(), String> {
   Ok(())
 }
 
-/// Construct the Protocol `v7` `multi-stark` config for `device`.
-///
-/// Under `#[cfg(feature = "cuda")]`, this single constructor is the dispatch
-/// point for forwarding `device` to `multi-stark/cuda` `v7` GPU PCS/MMCS once
-/// `GoldilocksBlake2b512V7Config::with_device` lands in `multi-stark`.
-fn build_v7_config(
-  parameters: V7Parameters,
-  device: Option<i32>,
-) -> GoldilocksBlake2b512V7Config {
-  #[cfg(feature = "cuda")]
-  let _ = device;
-  #[cfg(not(feature = "cuda"))]
-  let _ = device;
+/// Construct the CPU Protocol `v7` `multi-stark` config.
+fn build_v7_config(parameters: V7Parameters) -> GoldilocksBlake2b512V7Config {
   GoldilocksBlake2b512V7Config::new(parameters.commitment(), parameters.fri())
 }
 
-/// Construct the Protocol `v7-zk` `multi-stark` config for `device`.
-///
-/// Under `#[cfg(feature = "cuda")]`, this single constructor is the dispatch
-/// point for forwarding `device` to `multi-stark/cuda` `v7-zk` GPU hiding
-/// PCS/MMCS once `GoldilocksBlake2b512V7ZkConfig::with_device` lands.
+/// Construct the CUDA Protocol `v7` `multi-stark` config pinned to `device`.
+#[cfg(feature = "cuda")]
+fn build_v7_cuda_config(
+  parameters: V7Parameters,
+  device: i32,
+) -> multi_stark::cuda::CudaGoldilocksV7Config {
+  multi_stark::cuda::CudaGoldilocksV7Config::on_device(
+    parameters.commitment(),
+    parameters.fri(),
+    device,
+  )
+}
+
+/// Construct the CPU Protocol `v7-zk` `multi-stark` config.
 fn build_v7_zk_config(
   parameters: V7Parameters,
-  device: Option<i32>,
 ) -> GoldilocksBlake2b512V7ZkConfig {
-  #[cfg(feature = "cuda")]
-  let _ = device;
-  #[cfg(not(feature = "cuda"))]
-  let _ = device;
   GoldilocksBlake2b512V7ZkConfig::new(parameters.commitment(), parameters.fri())
+}
+
+/// Construct the CUDA Protocol `v7-zk` `multi-stark` config pinned to `device`.
+#[cfg(feature = "cuda")]
+fn build_v7_zk_cuda_config(
+  parameters: V7Parameters,
+  device: i32,
+) -> multi_stark::cuda::CudaGoldilocksV7ZkConfig {
+  multi_stark::cuda::CudaGoldilocksV7ZkConfig::on_device(
+    parameters.commitment(),
+    parameters.fri(),
+    device,
+  )
 }
 
 /// Protocol `v7` (128-bit QROM-Q1, `Goldilocks^5` + `BLAKE2b-512` +
@@ -746,6 +752,11 @@ fn build_v7_zk_config(
 pub struct V7Backend<'p, 'a, B: WitnessField = PrimeField> {
   plan: Shared<'p, TracePlan<'a, B>>,
   system: System<GoldilocksBlake2b512V7Config>,
+  #[cfg(feature = "cuda")]
+  cuda: Option<(
+    System<multi_stark::cuda::CudaGoldilocksV7Config>,
+    ProverKey<multi_stark::cuda::CudaGoldilocksV7Config>,
+  )>,
   admission: std::sync::OnceLock<batch::SystemAdmission>,
   key: ProverKey<GoldilocksBlake2b512V7Config>,
   tables: Vec<tables::FixedTable>,
@@ -879,7 +890,9 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
 
     let blowup = 1usize << parameters.log_blowup;
     let ext_degree = EXTENSION_DEGREE_V7;
-    let config = build_v7_config(parameters, device);
+    #[cfg(feature = "cuda")]
+    let cuda_inputs = device.is_some().then(|| inputs.clone());
+    let config = build_v7_config(parameters);
     let (mut system, key) = System::new(config, inputs);
     for circuit in &mut system.circuits {
       lookup_groups::retune_with_zk(circuit, blowup, ext_degree, false);
@@ -918,6 +931,47 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
       vk_digest,
       vk_digest_64,
     };
+    #[cfg(feature = "cuda")]
+    let cuda = match (device, cuda_inputs) {
+      (Some(dev), Some(c_inputs)) => {
+        let cuda_config = build_v7_cuda_config(parameters, dev);
+        let (mut cuda_system, cuda_key) = System::new(cuda_config, c_inputs);
+        for circuit in &mut cuda_system.circuits {
+          lookup_groups::retune_with_zk(circuit, blowup, ext_degree, false);
+        }
+        cuda_system.vk_digest_64 = compute_vk_digest_v7::<Val, ExtVal5>(
+          &cuda_system.circuits,
+          Blake2bDomain::V7VerifyingKey,
+        );
+        cuda_system.vk_digest.copy_from_slice(&cuda_system.vk_digest_64[..32]);
+        if cuda_system.vk_digest_64 != system.vk_digest_64
+          || cuda_system.preprocessed_indices != system.preprocessed_indices
+        {
+          return Err(
+            "v7 CUDA system vk_digest_64 or preprocessed_indices mismatch vs CPU"
+              .into(),
+          );
+        }
+        let System {
+          config: cuda_cfg,
+          circuits: cuda_circuits,
+          preprocessed_commit: cuda_prep_commit,
+          preprocessed_indices: cuda_prep_indices,
+          vk_digest: cuda_vk_digest,
+          vk_digest_64: cuda_vk_digest_64,
+        } = cuda_system;
+        let cuda_system = System {
+          config: cuda_cfg.with_batch_row_budget(budget),
+          circuits: cuda_circuits,
+          preprocessed_commit: cuda_prep_commit,
+          preprocessed_indices: cuda_prep_indices,
+          vk_digest: cuda_vk_digest,
+          vk_digest_64: cuda_vk_digest_64,
+        };
+        Some((cuda_system, cuda_key))
+      },
+      _ => None,
+    };
 
     let lookup_plans = system
       .circuits
@@ -940,6 +994,8 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
     Ok(Self {
       plan,
       system,
+      #[cfg(feature = "cuda")]
+      cuda,
       admission: std::sync::OnceLock::new(),
       key,
       tables,
@@ -1068,6 +1124,18 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
     if witness.lookups.len() != self.system.circuits.len() {
       return Err("wrong lookup witness count".into());
     }
+    #[cfg(feature = "cuda")]
+    if let Some((cuda_system, cuda_key)) = &self.cuda {
+      let stage1 = cuda_system.prove_stage_1(witness);
+      let cuda_proof = cuda_system
+        .prove_one_shard(cuda_key, &[claim.as_slice()], stage1)
+        .map_err(|err| format!("v7 CUDA prove failed: {err:?}"))?;
+      let bytes = cuda_proof
+        .to_bytes()
+        .map_err(|err| format!("v7 CUDA proof encode: {err}"))?;
+      return decode_v7_batch_proof(&bytes)
+        .map_err(|err| format!("v7 CUDA proof decode: {err}"));
+    }
     let stage1 = self.system.prove_stage_1(witness);
     self
       .system
@@ -1137,6 +1205,18 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
     &self,
     shards: Vec<(Vec<Vec<Val>>, SystemWitness<Val>)>,
   ) -> V7BatchProof {
+    #[cfg(feature = "cuda")]
+    if let Some((cuda_system, cuda_key)) = &self.cuda {
+      let inputs: Vec<ShardInput<multi_stark::cuda::CudaGoldilocksV7Config>> =
+        shards
+          .into_iter()
+          .map(|(claims, witness)| ShardInput { claims, witness })
+          .collect();
+      let cuda_proof = cuda_system.prove_batch(cuda_key, inputs, vec![]);
+      let bytes = cuda_proof.to_bytes().expect("v7 CUDA batch proof encode");
+      return decode_v7_batch_proof(&bytes)
+        .expect("v7 CUDA batch proof decode");
+    }
     let inputs: Vec<ShardInput<GoldilocksBlake2b512V7Config>> = shards
       .into_iter()
       .map(|(claims, witness)| ShardInput { claims, witness })
@@ -1202,6 +1282,11 @@ impl<'p, 'a, B: WitnessField> V7Backend<'p, 'a, B> {
 pub struct V7ZkBackend<'p, 'a, B: WitnessField = PrimeField> {
   plan: Shared<'p, TracePlan<'a, B>>,
   system: System<GoldilocksBlake2b512V7ZkConfig>,
+  #[cfg(feature = "cuda")]
+  cuda: Option<(
+    System<multi_stark::cuda::CudaGoldilocksV7ZkConfig>,
+    ProverKey<multi_stark::cuda::CudaGoldilocksV7ZkConfig>,
+  )>,
   admission: std::sync::OnceLock<batch::SystemAdmission>,
   key: ProverKey<GoldilocksBlake2b512V7ZkConfig>,
   tables: Vec<tables::FixedTable>,
@@ -1337,7 +1422,9 @@ impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
     )?;
 
     let blowup = 1usize << parameters.log_blowup;
-    let config = build_v7_zk_config(parameters, device);
+    #[cfg(feature = "cuda")]
+    let cuda_inputs = device.is_some().then(|| inputs.clone());
+    let config = build_v7_zk_config(parameters);
     let (mut system, key) = System::new(config, inputs);
     for circuit in &mut system.circuits {
       lookup_groups::retune_with_zk(circuit, blowup, ext_degree, true);
@@ -1376,6 +1463,47 @@ impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
       vk_digest,
       vk_digest_64,
     };
+    #[cfg(feature = "cuda")]
+    let cuda = match (device, cuda_inputs) {
+      (Some(dev), Some(c_inputs)) => {
+        let cuda_config = build_v7_zk_cuda_config(parameters, dev);
+        let (mut cuda_system, cuda_key) = System::new(cuda_config, c_inputs);
+        for circuit in &mut cuda_system.circuits {
+          lookup_groups::retune_with_zk(circuit, blowup, ext_degree, true);
+        }
+        cuda_system.vk_digest_64 = compute_vk_digest_v7::<Val, ExtVal5>(
+          &cuda_system.circuits,
+          Blake2bDomain::V7ZkVerifyingKey,
+        );
+        cuda_system.vk_digest.copy_from_slice(&cuda_system.vk_digest_64[..32]);
+        if cuda_system.vk_digest_64 != system.vk_digest_64
+          || cuda_system.preprocessed_indices != system.preprocessed_indices
+        {
+          return Err(
+            "v7-zk CUDA system vk_digest_64 or preprocessed_indices mismatch vs CPU"
+              .into(),
+          );
+        }
+        let System {
+          config: cuda_cfg,
+          circuits: cuda_circuits,
+          preprocessed_commit: cuda_prep_commit,
+          preprocessed_indices: cuda_prep_indices,
+          vk_digest: cuda_vk_digest,
+          vk_digest_64: cuda_vk_digest_64,
+        } = cuda_system;
+        let cuda_system = System {
+          config: cuda_cfg.with_batch_row_budget(budget),
+          circuits: cuda_circuits,
+          preprocessed_commit: cuda_prep_commit,
+          preprocessed_indices: cuda_prep_indices,
+          vk_digest: cuda_vk_digest,
+          vk_digest_64: cuda_vk_digest_64,
+        };
+        Some((cuda_system, cuda_key))
+      },
+      _ => None,
+    };
 
     let lookup_plans = system
       .circuits
@@ -1398,6 +1526,8 @@ impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
     Ok(Self {
       plan,
       system,
+      #[cfg(feature = "cuda")]
+      cuda,
       admission: std::sync::OnceLock::new(),
       key,
       tables,
@@ -1527,6 +1657,18 @@ impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
     self.check_shape(&active, &degrees)?;
     if witness.lookups.len() != self.system.circuits.len() {
       return Err("wrong lookup witness count".into());
+    }
+    #[cfg(feature = "cuda")]
+    if let Some((cuda_system, cuda_key)) = &self.cuda {
+      let stage1 = cuda_system.prove_stage_1(witness);
+      let cuda_proof = cuda_system
+        .prove_one_shard(cuda_key, &[claim.as_slice()], stage1)
+        .map_err(|err| format!("v7-zk CUDA prove failed: {err:?}"))?;
+      let bytes = cuda_proof
+        .to_bytes()
+        .map_err(|err| format!("v7-zk CUDA proof encode: {err}"))?;
+      return decode_v7_zk_batch_proof(&bytes)
+        .map_err(|err| format!("v7-zk CUDA proof decode: {err}"));
     }
     let stage1 = self.system.prove_stage_1(witness);
     self

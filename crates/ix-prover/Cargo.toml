@@ -39,15 +39,15 @@ parallel = [
   "stark-verifier/parallel",
   "stark-shrinker/parallel",
 ]
-# CUDA acceleration for multi-stark (v6/v6-zk + v7/v7-zk once merged) and
-# terminal CertiWHIR (append "whir-prover/cuda" once cryptix-whir-cuda lands
-# in ../Cryptix/whir-prover/Cargo.toml).
+# CUDA acceleration for multi-stark (v6/v6-zk + v7/v7-zk) and terminal
+# CertiWHIR (`whir-prover/cuda`).
 cuda = [
   "aiur/cuda",
   "ixvm/cuda",
   "stark-verifier/cuda",
   "stark-shrinker/cuda",
   "multi-stark/cuda",
+  "whir-prover/cuda",
 ]
 # The compiled CUDA trace writers for IxVM and aggregation
 # (crates/formal-generated), selected at run time with AIUR_GPU_TRACE=compiled.
