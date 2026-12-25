@@ -175,3 +175,11 @@ lean_lib IxCK.Experimental where
   srcDir := ".."
   roots := #[`IxCK.Experimental.X86]
   globs := #[.andSubmodules `IxCK.Experimental.X86]
+
+/-- Pure total `IxCC`-compilable `ConIx-KHM` fast-path core engine (`Ix 0.6.0`).
+Imports only `Init`, `IxCK.Address.Core`, `IxCK.Ixon.V6.*`, and
+`IxCK.Kernel.Checker.{NativeTypes,Native,NativeABI}` (zero `modelModule` imports). -/
+lean_lib IxCK.ConIx where
+  srcDir := ".."
+  roots := #[`IxCK.ConIx]
+  globs := #[.andSubmodules `IxCK.ConIx]
