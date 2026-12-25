@@ -81,7 +81,7 @@ theorem requests_spec (constants : Ingress.Constants) (request : Request) :
 /-- A structural projection reading together with its representable owner.
 The writer checks positions fit UInt64 rather than silently wrapping them. -/
 def Reads (request : Request) (record : Ixon.Constant) : Prop :=
-  request.reference.block.hash.size = 32 ∧
+  request.reference.block.hash.size = 64 ∧
     Egress.ProjectionReads record request.layout request.reference
 
 /-- Each requested projection either reuses its exact existing payload or
@@ -151,7 +151,7 @@ theorem reconstructLoop_spec {hash : ByteArray → Address} {limit : Nat} {todo 
       split at h
       next bad => cases h
       next good =>
-        have width : request.reference.block.hash.size = 32 := by simpa using good
+        have width : request.reference.block.hash.size = 64 := by simpa using good
         cases written : Egress.writeProjection request.layout request.reference with
         | error reason => simp [written, Except.mapError, bind, Except.bind] at h
         | ok record =>

@@ -54,7 +54,8 @@ pub mod env {
   use std::sync::Arc;
 
   use bignat::Nat;
-  use blake3::Hash;
+
+  use crate::address::Address;
 
   /// Tag byte for [`NameData::Anonymous`].
   pub const NANON: u8 = 0x00;
@@ -87,15 +88,15 @@ pub mod env {
 
   /// The underlying data for a [`Name`].
   ///
-  /// Each variant carries its precomputed Blake3 hash as the last field.
+  /// Each variant carries its precomputed 64-byte `B2M16` [`Address`] as the last field.
   #[derive(PartialEq, Eq, Debug)]
   pub enum NameData {
     /// The root (empty) name.
-    Anonymous(Hash),
+    Anonymous(Address),
     /// A string component appended to a prefix name.
-    Str(Name, String, Hash),
+    Str(Name, String, Address),
     /// A numeric component appended to a prefix name.
-    Num(Name, Nat, Hash),
+    Num(Name, Nat, Address),
   }
 
   impl Name {
@@ -104,8 +105,8 @@ pub mod env {
       &self.0
     }
 
-    /// Returns the precomputed Blake3 hash of this name.
-    pub fn get_hash(&self) -> &Hash {
+    /// Returns the precomputed 64-byte `B2M16` content address of this name.
+    pub fn get_hash(&self) -> &Address {
       match self.0.as_ref() {
         NameData::Anonymous(h)
         | NameData::Str(.., h)
@@ -114,27 +115,28 @@ pub mod env {
     }
     /// Constructs the anonymous (root) name.
     pub fn anon() -> Self {
-      let hash = blake3::hash(&[NANON]);
+      let hash = Address::hash(&[NANON]);
       Name(Arc::new(NameData::Anonymous(hash)))
     }
 
     /// Constructs a name by appending a string component to `pre`.
     pub fn str(pre: Name, s: String) -> Self {
-      let mut hasher = blake3::Hasher::new();
-      hasher.update(&[NSTR]);
-      hasher.update(pre.get_hash().as_bytes());
-      hasher.update(s.as_bytes());
-      let hash = hasher.finalize();
+      let mut buf = Vec::with_capacity(1 + Address::SIZE + s.len());
+      buf.push(NSTR);
+      buf.extend_from_slice(pre.get_hash().as_bytes());
+      buf.extend_from_slice(s.as_bytes());
+      let hash = Address::hash(&buf);
       Name(Arc::new(NameData::Str(pre, s, hash)))
     }
 
     /// Constructs a name by appending a numeric component to `pre`.
     pub fn num(pre: Name, n: Nat) -> Name {
-      let mut hasher = blake3::Hasher::new();
-      hasher.update(&[NNUM]);
-      hasher.update(pre.get_hash().as_bytes());
-      hasher.update(&n.to_le_bytes());
-      let hash = hasher.finalize();
+      let le = n.to_le_bytes();
+      let mut buf = Vec::with_capacity(1 + Address::SIZE + le.len());
+      buf.push(NNUM);
+      buf.extend_from_slice(pre.get_hash().as_bytes());
+      buf.extend_from_slice(&le);
+      let hash = Address::hash(&buf);
       Name(Arc::new(NameData::Num(pre, n, hash)))
     }
 

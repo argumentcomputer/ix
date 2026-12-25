@@ -173,22 +173,22 @@ theorem empty_tables_wire (info : Ixon.ConstantInfo) (header : info.wireWF) :
     by change 0 < UInt64.size; decide, by simp,
     by change 0 < UInt64.size; decide, by simp, Ixon.bindersWireWF_empty⟩
 
-theorem member_wire (owner : Address) (width : owner.hash.size = 32) (index : UInt64) (source : MutConst) :
+theorem member_wire (owner : Address) (width : owner.hash.size = 64) (index : UInt64) (source : MutConst) :
     (memberProjection owner index source).wireWF := by
   cases source <;> exact empty_tables_wire _ width
 
-theorem constructor_wire (owner : Address) (width : owner.hash.size = 32) (index ctorIndex : UInt64) :
+theorem constructor_wire (owner : Address) (width : owner.hash.size = 64) (index ctorIndex : UInt64) :
     (constructorProjection owner index ctorIndex).wireWF :=
   empty_tables_wire _ width
 
-theorem source_rows_wire (owner : Address) (width : owner.hash.size = 32) (index : UInt64) (source : MutConst)
+theorem source_rows_wire (owner : Address) (width : owner.hash.size = 64) (index : UInt64) (source : MutConst)
     (row : Ix.Name × Ixon.Constant) (present : row ∈ sourceRows owner index source) : row.2.wireWF := by
   rcases List.mem_cons.mp present with rfl | rest
   · exact member_wire owner width index source
   · obtain ⟨⟨ctor, ctorIndex⟩, _, rfl⟩ := List.mem_map.mp rest
     exact constructor_wire owner width index ctorIndex.toUInt64
 
-theorem build_rows_wire (sources : List MutConst) (owner : Address) (width : owner.hash.size = 32)
+theorem build_rows_wire (sources : List MutConst) (owner : Address) (width : owner.hash.size = 64)
     (metadata : Array (Ix.Name × Ixon.ConstantMeta)) (row : Row)
     (present : row ∈ buildMutualProjections sources owner metadata) : row.2.1.wireWF := by
   have logical : (row.1, row.2.1) ∈ logicalRows (buildMutualProjections sources owner metadata) :=
@@ -197,7 +197,7 @@ theorem build_rows_wire (sources : List MutConst) (owner : Address) (width : own
   obtain ⟨⟨source, index⟩, _, generated⟩ := List.mem_flatMap.mp logical
   exact source_rows_wire owner width index.toUInt64 source (row.1, row.2.1) generated
 
-theorem build_rows_codec (sources : List MutConst) (owner : Address) (width : owner.hash.size = 32)
+theorem build_rows_codec (sources : List MutConst) (owner : Address) (width : owner.hash.size = 64)
     (metadata : Array (Ix.Name × Ixon.ConstantMeta)) (row : Row)
     (present : row ∈ buildMutualProjections sources owner metadata) :
     Ixon.deConstant (Ixon.ser row.2.1) = .ok row.2.1 :=

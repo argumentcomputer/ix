@@ -481,9 +481,9 @@ def takeUnivPatches : CompileM (Array Ixon.Univ × Array Ixon.UnivPatch) :=
     construction). Read the capacity before the update without retaining the
     old state in the update closure. -/
 def internRef (addr : Address) : CompileM UInt64 := do
-  if addr.hash.size != 32 then
+  if addr.hash.size != 64 then
     throw (.unsupportedExpr
-      s!"internRef: reference address {addr} has {addr.hash.size} bytes; the wire stores 32")
+      s!"internRef: reference address {addr} has {addr.hash.size} bytes; the wire stores 64")
   if (← getBlockState).refs.size + 1 ≥ UInt64.size then
     if !(← getBlockState).refsIndex.contains addr then
       discard <| checkedTableCount "reference" ((← getBlockState).refs.size + 1)

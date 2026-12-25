@@ -126,27 +126,27 @@ def mkNat (pre : Ix.Name) (i : Nat) : Ix.Name :=
     reusing an already-populated 32-byte hash when present. -/
 def computeHash : Ix.Name → Address
   | .anonymous h =>
-    if Nat.beq h.hash.size 32 then h
+    if Nat.beq h.hash.size 64 then h
     else Address.admissionHash (ByteArray.mk #[Ix.TAG_NANON])
   | .str p s h =>
-    if Nat.beq h.hash.size 32 then h
+    if Nat.beq h.hash.size 64 then h
     else Address.admissionHash (ByteArray.mk #[Ix.TAG_NSTR] ++ (computeHash p).hash ++ s.toUTF8)
   | .num p i h =>
-    if Nat.beq h.hash.size 32 then h
+    if Nat.beq h.hash.size 64 then h
     else Address.admissionHash (ByteArray.mk #[Ix.TAG_NNUM] ++ (computeHash p).hash ++ ⟨i.toBytesLE⟩)
 
 /-- Recursively populate the canonical 32-byte `Address` hash on every node of an `Ix.Name`. -/
 def rehash : Ix.Name → Ix.Name
   | n@(.anonymous h) =>
-    if Nat.beq h.hash.size 32 then n
+    if Nat.beq h.hash.size 64 then n
     else .anonymous (Address.admissionHash (ByteArray.mk #[Ix.TAG_NANON]))
   | n@(.str p s h) =>
-    if Nat.beq h.hash.size 32 then n
+    if Nat.beq h.hash.size 64 then n
     else
       let p' := rehash p
       .str p' s (Address.admissionHash (ByteArray.mk #[Ix.TAG_NSTR] ++ p'.getHash.hash ++ s.toUTF8))
   | n@(.num p i h) =>
-    if Nat.beq h.hash.size 32 then n
+    if Nat.beq h.hash.size 64 then n
     else
       let p' := rehash p
       .num p' i (Address.admissionHash (ByteArray.mk #[Ix.TAG_NNUM] ++ p'.getHash.hash ++ ⟨i.toBytesLE⟩))
@@ -317,32 +317,32 @@ def ofNat : Nat → Ix.Level
 /-- Recursively populate the canonical 32-byte `Address` hash on every node of an `Ix.Level`. -/
 def rehash : Ix.Level → Ix.Level
   | l@(.zero h) =>
-    if Nat.beq h.hash.size 32 then l
+    if Nat.beq h.hash.size 64 then l
     else .zero (Address.admissionHash (ByteArray.mk #[Ix.TAG_UZERO]))
   | l@(.succ x h) =>
-    if Nat.beq h.hash.size 32 then l
+    if Nat.beq h.hash.size 64 then l
     else
       let x' := rehash x
       .succ x' (Address.admissionHash (ByteArray.mk #[Ix.TAG_USUCC] ++ x'.getHash.hash))
   | l@(.max x y h) =>
-    if Nat.beq h.hash.size 32 then l
+    if Nat.beq h.hash.size 64 then l
     else
       let x' := rehash x
       let y' := rehash y
       .max x' y' (Address.admissionHash (ByteArray.mk #[Ix.TAG_UMAX] ++ x'.getHash.hash ++ y'.getHash.hash))
   | l@(.imax x y h) =>
-    if Nat.beq h.hash.size 32 then l
+    if Nat.beq h.hash.size 64 then l
     else
       let x' := rehash x
       let y' := rehash y
       .imax x' y' (Address.admissionHash (ByteArray.mk #[Ix.TAG_UIMAX] ++ x'.getHash.hash ++ y'.getHash.hash))
   | l@(.param n h) =>
-    if Nat.beq h.hash.size 32 then l
+    if Nat.beq h.hash.size 64 then l
     else
       let n' := Name.rehash n
       .param n' (Address.admissionHash (ByteArray.mk #[Ix.TAG_UPARAM] ++ n'.getHash.hash))
   | l@(.mvar n h) =>
-    if Nat.beq h.hash.size 32 then l
+    if Nat.beq h.hash.size 64 then l
     else
       let n' := Name.rehash n
       .mvar n' (Address.admissionHash (ByteArray.mk #[Ix.TAG_UMVAR] ++ n'.getHash.hash))
@@ -490,25 +490,25 @@ instance (priority := 2000) : BEq Ix.Expr where
 /-- Recursively populate the canonical 32-byte `Address` hash on every node of an `Ix.Expr`. -/
 def rehash : Ix.Expr → Ix.Expr
   | e@(.bvar idx h) =>
-    if Nat.beq h.hash.size 32 then e
+    if Nat.beq h.hash.size 64 then e
     else .bvar idx (Address.admissionHash (ByteArray.mk #[Ix.TAG_EVAR] ++ ⟨idx.toBytesLE⟩))
   | e@(.fvar name h) =>
-    if Nat.beq h.hash.size 32 then e
+    if Nat.beq h.hash.size 64 then e
     else
       let name' := Name.rehash name
       .fvar name' (Address.admissionHash (ByteArray.mk #[Ix.TAG_EFVAR] ++ name'.getHash.hash))
   | e@(.mvar name h) =>
-    if Nat.beq h.hash.size 32 then e
+    if Nat.beq h.hash.size 64 then e
     else
       let name' := Name.rehash name
       .mvar name' (Address.admissionHash (ByteArray.mk #[Ix.TAG_EMVAR] ++ name'.getHash.hash))
   | e@(.sort u h) =>
-    if Nat.beq h.hash.size 32 then e
+    if Nat.beq h.hash.size 64 then e
     else
       let u' := Level.rehash u
       .sort u' (Address.admissionHash (ByteArray.mk #[Ix.TAG_ESORT] ++ u'.getHash.hash))
   | e@(.const name us h) =>
-    if Nat.beq h.hash.size 32 then e
+    if Nat.beq h.hash.size 64 then e
     else
       let name' := Name.rehash name
       let usList := us.toList.map Level.rehash
@@ -517,13 +517,13 @@ def rehash : Ix.Expr → Ix.Expr
           (ByteArray.mk #[Ix.TAG_EREF] ++ name'.getHash.hash))
       .const name' (Array.mk usList) digest
   | e@(.app f a h) =>
-    if Nat.beq h.hash.size 32 then e
+    if Nat.beq h.hash.size 64 then e
     else
       let f' := rehash f
       let a' := rehash a
       .app f' a' (Address.admissionHash (ByteArray.mk #[Ix.TAG_EAPP] ++ f'.getHash.hash ++ a'.getHash.hash))
   | e@(.lam n t b bi h) =>
-    if Nat.beq h.hash.size 32 then e
+    if Nat.beq h.hash.size 64 then e
     else
       let n' := Name.rehash n
       let t' := rehash t
@@ -533,7 +533,7 @@ def rehash : Ix.Expr → Ix.Expr
         b'.getHash.hash ++ ByteArray.mk #[Ix.Expr.binderInfoTag bi])
       .lam n' t' b' bi digest
   | e@(.forallE n t b bi h) =>
-    if Nat.beq h.hash.size 32 then e
+    if Nat.beq h.hash.size 64 then e
     else
       let n' := Name.rehash n
       let t' := rehash t
@@ -543,7 +543,7 @@ def rehash : Ix.Expr → Ix.Expr
         b'.getHash.hash ++ ByteArray.mk #[Ix.Expr.binderInfoTag bi])
       .forallE n' t' b' bi digest
   | e@(.letE n t v b nonDep h) =>
-    if Nat.beq h.hash.size 32 then e
+    if Nat.beq h.hash.size 64 then e
     else
       let n' := Name.rehash n
       let t' := rehash t
@@ -554,14 +554,14 @@ def rehash : Ix.Expr → Ix.Expr
         v'.getHash.hash ++ b'.getHash.hash ++ ByteArray.mk #[if nonDep then 1 else 0])
       .letE n' t' v' b' nonDep digest
   | e@(.lit l h) =>
-    if Nat.beq h.hash.size 32 then e
+    if Nat.beq h.hash.size 64 then e
     else
       let digest := Address.admissionHash (match l with
         | .natVal n => ByteArray.mk #[Ix.TAG_ENAT] ++ ⟨n.toBytesLE⟩
         | .strVal s => ByteArray.mk #[Ix.TAG_ESTR] ++ s.toUTF8)
       .lit l digest
   | e@(.proj typeName idx struct h) =>
-    if Nat.beq h.hash.size 32 then e
+    if Nat.beq h.hash.size 64 then e
     else
       let typeName' := Name.rehash typeName
       let struct' := rehash struct
@@ -570,7 +570,7 @@ def rehash : Ix.Expr → Ix.Expr
         ⟨idx.toBytesLE⟩ ++ struct'.getHash.hash)
       .proj typeName' idx struct' digest
   | e@(.mdata data inner h) =>
-    if Nat.beq h.hash.size 32 then e
+    if Nat.beq h.hash.size 64 then e
     else
       let dataList := data.toList.map fun (nm, dv) => (Name.rehash nm, rehashDataValue dv)
       let inner' := rehash inner

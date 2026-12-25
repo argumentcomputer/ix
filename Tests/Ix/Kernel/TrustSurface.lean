@@ -390,7 +390,6 @@ def allow : List (String × List String) := [
   ("Ix/Cert/TableAdmissionCore.lean", ["ofReduceBool", "trustCompiler"]),
   ("Ix/Cert/LayoutExtra.lean", ["sorryAx"]),
   ("Ix/Cert/Aggr/CoverageProof.lean", ["sorryAx"]),
-  ("Ix/Address/Admission.lean", ["implemented_by"]),
   ("Ix/Cert/ProgramBridge/DynMemsegSplit.lean", ["addDecl"]),
   ("Ix/Cert/ProgramBridge/DynMemsegDerived.lean", ["addDecl"]),
   ("Ix/KernelDisplay/Peek.lean", ["unsafe", "unsafeCast"])]

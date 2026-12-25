@@ -111,10 +111,10 @@ def MutConstHeaderWF : Ixon.MutConst → Prop
 def ConstantInfoHeaderWF : Ixon.ConstantInfo → Prop
   | .defn _ | .axio _ | .quot _ => True
   | .recr value => value.rules.size < UInt64.size
-  | .cPrj value => value.block.hash.size = 32
-  | .rPrj value => value.block.hash.size = 32
-  | .iPrj value => value.block.hash.size = 32
-  | .dPrj value => value.block.hash.size = 32
+  | .cPrj value => value.block.hash.size = 64
+  | .rPrj value => value.block.hash.size = 64
+  | .iPrj value => value.block.hash.size = 64
+  | .dPrj value => value.block.hash.size = 64
   | .muts values => values.size < UInt64.size ∧ ∀ value ∈ values, MutConstHeaderWF value
 
 theorem MutConstHeaderWF.of_wire {value : Ixon.MutConst} (wire : value.wireWF) : MutConstHeaderWF value := by

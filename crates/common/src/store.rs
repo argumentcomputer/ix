@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::address::{Address, AddressV1};
+use crate::address::{AddressV05, AddressV1};
 use crate::version::{IxVersion, VersionError};
 
 /// `Ix.TagRegistry` Bank `0xE9` storage/container object kinds (`00..03`).
@@ -217,13 +217,13 @@ impl DualStore {
   }
 
   /// Primary archive path for a `v0.5` object under `v05/<b0>/<b1>/<b2>/<58-hex>`.
-  pub fn path_v05_archive(&self, addr: &Address) -> PathBuf {
+  pub fn path_v05_archive(&self, addr: &AddressV05) -> PathBuf {
     let hex = addr.hex();
     Self::sharded_path(&self.v05_dir(), &hex)
   }
 
   /// Legacy flat pre-side-by-side path `<root>/<b0>/<b1>/<b2>/<58-hex>`.
-  pub fn path_v05_legacy_flat(&self, addr: &Address) -> PathBuf {
+  pub fn path_v05_legacy_flat(&self, addr: &AddressV05) -> PathBuf {
     let hex = addr.hex();
     Self::sharded_path(&self.root, &hex)
   }
@@ -322,7 +322,7 @@ impl DualStore {
     Ok((ver, payload.to_vec()))
   }
 
-  fn resolve_v05_path(&self, addr: &Address) -> Option<PathBuf> {
+  fn resolve_v05_path(&self, addr: &AddressV05) -> Option<PathBuf> {
     let archived = self.path_v05_archive(addr);
     if archived.is_file() {
       return Some(archived);
@@ -335,12 +335,12 @@ impl DualStore {
   }
 
   /// True iff a read-only `v0.5` object exists under `v05/` or flat legacy layout.
-  pub fn exists_v05_archive(&self, addr: &Address) -> bool {
+  pub fn exists_v05_archive(&self, addr: &AddressV05) -> bool {
     self.resolve_v05_path(addr).is_some()
   }
 
   /// Read a legacy `v0.5` archive object strictly read-only.
-  pub fn read_v05_archive(&self, addr: &Address) -> Result<Vec<u8>, StoreError> {
+  pub fn read_v05_archive(&self, addr: &AddressV05) -> Result<Vec<u8>, StoreError> {
     let Some(path) = self.resolve_v05_path(addr) else {
       return Err(StoreError::NotFound(addr.hex()));
     };
@@ -350,10 +350,10 @@ impl DualStore {
   /// Read a legacy `v0.5` archive object and verify its digest equals `addr`.
   pub fn read_v05_archive_verified(
     &self,
-    addr: &Address,
+    addr: &AddressV05,
   ) -> Result<Vec<u8>, StoreError> {
     let bytes = self.read_v05_archive(addr)?;
-    let actual = Address::hash(&bytes);
+    let actual = AddressV05::hash(&bytes);
     if actual != *addr {
       return Err(StoreError::DigestMismatch {
         expected: addr.hex(),
@@ -431,14 +431,14 @@ mod tests {
 
     // Seed a v0.5 archive object directly (no write_v05 API exists).
     let v05_bytes = b"legacy-v05-constant-bytes";
-    let v05_addr = Address::hash(v05_bytes);
+    let v05_addr = AddressV05::hash(v05_bytes);
     let v05_path = store.path_v05_archive(&v05_addr);
     fs::create_dir_all(v05_path.parent().unwrap()).unwrap();
     fs::write(&v05_path, v05_bytes).unwrap();
 
     // Seed a flat legacy v0.5 object directly under root.
     let flat_bytes = b"legacy-flat-v05-object";
-    let flat_addr = Address::hash(flat_bytes);
+    let flat_addr = AddressV05::hash(flat_bytes);
     let flat_path = store.path_v05_legacy_flat(&flat_addr);
     fs::create_dir_all(flat_path.parent().unwrap()).unwrap();
     fs::write(&flat_path, flat_bytes).unwrap();

@@ -13,12 +13,12 @@
 
 use std::collections::BTreeMap;
 
-use ix_common::address::{Address, AddressV1};
+use ix_common::address::{Address, AddressV05, AddressV1};
 use ix_common::version::IxVersion;
 
 use crate::claim_v1::{ClaimContextV1, ClaimV1, CompileClaimV1, CompilePolicyV1};
 use crate::comm::{Comm, CommV1};
-use crate::merkle::{merkle_root_canonical, merkle_root_canonical_v1};
+use crate::merkle::{merkle_root_canonical_v05, merkle_root_canonical_v1};
 use crate::proof::{Claim, ClaimContext};
 use crate::tag::TagN;
 use crate::tag_registry::{ObjectTag, encode_header};
@@ -50,7 +50,7 @@ impl MigratedKind {
 /// One deterministic mapping from a `v0.5` 32-byte address to its `v1.0` 64-byte address.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MigrationEntry {
-  pub old_addr: Address,
+  pub old_addr: AddressV05,
   pub new_addr: AddressV1,
   pub kind: MigratedKind,
 }
@@ -59,7 +59,7 @@ pub struct MigrationEntry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MigrationManifest {
   pub version: IxVersion,
-  pub source_env_root: Address,
+  pub source_env_root: AddressV05,
   pub target_env_root: AddressV1,
   pub entries: Vec<MigrationEntry>,
 }
@@ -67,7 +67,7 @@ pub struct MigrationManifest {
 impl MigrationManifest {
   /// Build a canonical sorted manifest, rejecting duplicate `(old_addr, kind)` keys.
   pub fn build(
-    source_env_root: Address,
+    source_env_root: AddressV05,
     target_env_root: AddressV1,
     mut entries: Vec<MigrationEntry>,
   ) -> Result<Self, String> {
@@ -97,10 +97,9 @@ impl MigrationManifest {
   /// Build directly from `(old_addr, new_addr, kind)` entries, computing both
   /// canonical Merkle roots (`Merkle` v0.5 and `MerkleV1` 128B-join v1.0).
   pub fn from_entries(entries: Vec<MigrationEntry>) -> Result<Self, String> {
-    let old_addrs: Vec<Address> = entries.iter().map(|e| e.old_addr.clone()).collect();
+    let old_addrs: Vec<AddressV05> = entries.iter().map(|e| e.old_addr).collect();
     let new_addrs: Vec<AddressV1> = entries.iter().map(|e| e.new_addr).collect();
-    let source_env_root = merkle_root_canonical(&old_addrs)
-      .unwrap_or_else(|| Address::from_slice(&[0u8; 32]).unwrap());
+    let source_env_root = merkle_root_canonical_v05(&old_addrs).unwrap_or_else(AddressV05::zero);
     let target_env_root = merkle_root_canonical_v1(&new_addrs).unwrap_or(AddressV1::ZERO);
     Self::build(source_env_root, target_env_root, entries)
   }
@@ -149,7 +148,7 @@ impl MigrationManifest {
     if cur.len() < 32 + 64 {
       return Err("MigrationManifest: truncated roots".into());
     }
-    let source_env_root = Address::from_slice(&cur[..32]).unwrap();
+    let source_env_root = AddressV05::from_slice(&cur[..32]).unwrap();
     let target_env_root = AddressV1::from_slice(&cur[32..96]).unwrap();
     cur = &cur[96..];
     let count = TagN::get(0, &mut cur)?.value;
@@ -165,9 +164,9 @@ impl MigrationManifest {
       ));
     }
     let mut entries = Vec::with_capacity(usize::try_from(count).unwrap());
-    let mut prev: Option<(Address, MigratedKind)> = None;
+    let mut prev: Option<(AddressV05, MigratedKind)> = None;
     for _ in 0..count {
-      let old_addr = Address::from_slice(&cur[..32]).unwrap();
+      let old_addr = AddressV05::from_slice(&cur[..32]).unwrap();
       let new_addr = AddressV1::from_slice(&cur[32..96]).unwrap();
       let kind_byte = cur[96];
       cur = &cur[entry_width..];
@@ -179,7 +178,7 @@ impl MigrationManifest {
           return Err("MigrationManifest: entries not strictly sorted".into());
         }
       }
-      prev = Some((old_addr.clone(), kind));
+      prev = Some((old_addr, kind));
       entries.push(MigrationEntry { old_addr, new_addr, kind });
     }
     Ok(Self { version: ver, source_env_root, target_env_root, entries })
@@ -297,7 +296,7 @@ mod tests {
     for i in (0..512u32).rev() {
       let payload = format!("decl-{i:04}");
       entries.push(MigrationEntry {
-        old_addr: Address::hash(payload.as_bytes()),
+        old_addr: AddressV05::hash(payload.as_bytes()),
         new_addr: AddressV1::hash(payload.as_bytes()),
         kind: MigratedKind::Const,
       });

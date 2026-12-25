@@ -73,7 +73,7 @@ def writeFixture (outDir name entryName source : String)
       pure (outA, expA, cs.length)
     | _ => throw (IO.userError "unsupported kind")
   let claimSourceAddr :=
-    if includeStxStream then ⟨ByteArray.mk (Array.replicate 32 0)⟩
+    if includeStxStream then ⟨ByteArray.mk (Array.replicate 64 0)⟩
     else sourceAddr
   let claim : Ixon.ElabClaim := {
     kind

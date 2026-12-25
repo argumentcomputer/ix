@@ -1,4 +1,5 @@
-import Ix.Cert.Aggr.RelativizedRom
+import Ix.Common
+import Ix.Cert.Aggr.UnloggedPairs
 import Ix.Cert.V7.Params
 import Ix.Cert.V7.Envelope
 import Ix.Cert.V7.Transcript

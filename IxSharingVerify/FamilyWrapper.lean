@@ -54,7 +54,7 @@ roots and sharing table are covered by actual output guards. -/
 theorem normalizeFamily_wire_headers {cfg : Config} {layout : ShareLayout} {limits : Limits}
     {input output : Ixon.Constant} {result : TieredSharingResult}
     (headers : ConstantInfoHeaderWF input.info)
-    (refsCount : input.refs.size < UInt64.size) (refs : ∀ r ∈ input.refs, r.hash.size = 32)
+    (refsCount : input.refs.size < UInt64.size) (refs : ∀ r ∈ input.refs, r.hash.size = 64)
     (univsCount : input.univs.size < UInt64.size) (univs : ∀ u ∈ input.univs, u.wireWF)
     (run : normalizeFamily cfg layout input limits = .ok (output, result)) : output.wireWF := by
   obtain ⟨_, _, _, normalized, written, rfl⟩ := normalizeFamily_parts run

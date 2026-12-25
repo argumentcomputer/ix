@@ -596,7 +596,7 @@ mod tests {
     env.store_const(addr.clone(), const_val);
     env.store_blob(b"blob".to_vec());
     let name = Name::str(Name::anon(), "Demo".to_string());
-    env.store_name(Address::from_blake3_hash(*name.get_hash()), name.clone());
+    env.store_name(*name.get_hash(), name.clone());
     env.register_name(name, Named::with_addr(addr.clone()));
 
     let mut bytes = Vec::new();

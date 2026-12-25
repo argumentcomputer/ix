@@ -120,11 +120,11 @@ impl Comm {
 
   /// Deserialize without tag header (for use within Env section serialization).
   pub fn get(buf: &mut &[u8]) -> Result<Self, String> {
-    if buf.len() < 64 {
-      return Err(format!("Comm::get: need 64 bytes, have {}", buf.len()));
+    if buf.len() < 128 {
+      return Err(format!("Comm::get: need 128 bytes, have {}", buf.len()));
     }
-    let (secret_bytes, rest) = buf.split_at(32);
-    let (payload_bytes, rest) = rest.split_at(32);
+    let (secret_bytes, rest) = buf.split_at(64);
+    let (payload_bytes, rest) = rest.split_at(64);
     *buf = rest;
 
     let secret = Address::from_slice(secret_bytes)

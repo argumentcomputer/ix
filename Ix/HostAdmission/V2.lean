@@ -37,7 +37,7 @@ def header (checker : Address) (limits : Limits) (pins : RolePins) :
     | .trustAnchors => pure 1
     | .asBound => throw (.identity "IXHC v2 requires pinned trust anchors")
   let table ← Ix.Kernel.Reader.defaultTableAddress.mapError .encoding
-  unless checker.hash.size == 32 && table.hash.size == 32 do
+  unless checker.hash.size == 64 && table.hash.size == 64 do
     throw (.identity "invalid checker or reference-table digest width")
   let values := #[limits.maxRecords, limits.maxBlobs, limits.maxTotalBytes,
     limits.maxRecordBytes, limits.maxRecordUnivNodes, limits.maxDepth, limits.levelBudget]

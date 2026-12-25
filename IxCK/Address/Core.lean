@@ -4,40 +4,41 @@ public section
 
 /-! # The pure address key
 
-`Address` is a 32-byte BLAKE3 content address used as the key for Ix objects.
-This module holds the key type and its pure operations only: equality,
-ordering, hashing, and hexadecimal conversion. It imports no hashing backend,
-so the certified kernel (`Ix.Kernel`) can depend on it without reaching any
-foreign code; inside the kernel an address is an opaque key. `Ix.Address`
-re-exports this module and adds `Address.blake3` over the Rust backend, and
-`Ix.Address.Pure` adds `Address.blake3Pure` over the pure Lean implementation.
+`Address` is a 64-byte `BLAKE2b-512` `B2M16` content address used as the key
+for Ix objects (`abbrev AddressV1 := Address`). This module holds the key type
+and its pure operations only: equality, ordering, hashing, and hexadecimal
+conversion. It imports no hashing backend, so the certified kernel
+(`Ix.Kernel`) can depend on it without reaching any foreign code; inside the
+kernel an address is an opaque key. `Ix.Address.Pure` adds `Address.b2m16Pure`
+over the pure Lean implementation, and `Ix.Address.Admission` instantiates
+`Address.admissionHash` directly as `Address.b2m16Pure` (zero `@[implemented_by]`).
+
+`AddressV05` is kept strictly for read-only legacy `v0.5` 32-byte BLAKE3
+archive migration.
 -/
 
 
-/-- A 32-byte Blake3 content hash used as a content address for Ix objects. -/
+/-- A 64-byte `BLAKE2b-512` `B2M16` content hash used as a content address for Ix objects. -/
 structure Address where
   hash : ByteArray
   deriving BEq, DecidableEq
 
-/-- Blake3 output is uniformly distributed, so the first 8 bytes are
-    already a full-quality 64-bit hash. The derived instance instead
-    folds all 32 bytes through the generic `ByteArray` hash on every
-    probe of every Address-keyed map (the kernel's whnf/defeq/infer
-    caches and the intern table are all keyed this way).
+/-- `BLAKE2b-512` / `B2M16` output is uniformly distributed, so the first 8 bytes
+    are already a full-quality 64-bit hash. The derived instance instead folds
+    all 64 bytes through the generic `ByteArray` hash on every probe of every
+    Address-keyed map (the kernel's whnf/defeq/infer caches and the intern table
+    are all keyed this way).
 
-    Adversarial collisions: `Hashable` is 64-bit regardless, so ANY
-    instance (this one or the derived 32-byte `mixHash` fold — both
-    unseeded, public functions) admits birthday bucket collisions at
-    ~2^32 blake3 evaluations per colliding pair, ~2^57 for a 10-deep
-    bucket; a blake3-prefix collision additionally costs real blake3
-    preimage work, whereas `mixHash` folds may have cheaper analytic
-    shortcuts (and the Rust mirror's `FxHashMap` is weaker still). Deep
-    buckets degrade probes to linear scans — a complexity-DoS lever,
-    never unsoundness: equality is always the full 32-byte `BEq`, and
-    kernel work per constant is fuel-bounded. If HashDoS hardening is
-    ever required for hostile envs, the fix is seeded hashing or
-    Ord-tree maps at the ingress-facing tables, not a different
-    unseeded 64-bit function. -/
+    Adversarial collisions: `Hashable` is 64-bit regardless, so ANY instance
+    (this one or the derived 64-byte `mixHash` fold — both unseeded, public
+    functions) admits birthday bucket collisions at ~2^32 evaluations per
+    colliding pair, ~2^57 for a 10-deep bucket; a prefix collision additionally
+    costs real preimage work, whereas `mixHash` folds may have cheaper analytic
+    shortcuts. Deep buckets degrade probes to linear scans — a complexity-DoS
+    lever, never unsoundness: equality is always the full 64-byte `BEq`, and
+    kernel work per constant is fuel-bounded. If HashDoS hardening is ever
+    required for hostile envs, the fix is seeded hashing or Ord-tree maps at the
+    ingress-facing tables, not a different unseeded 64-bit function. -/
 instance : Hashable Address where
   hash a :=
     let h := a.hash
@@ -115,8 +116,23 @@ instance : Repr Address where
 instance : Ord Address where
   compare a b := compare a.hash.data.toList b.hash.data.toList
 
+/-- Digest byte width (`BLAKE2b-512` / `B2M16`). -/
+def Address.byteSize : Nat := 64
+
+/-- Lowercase hexadecimal encoding length. -/
+def Address.hexLen : Nat := 128
+
+/-- Fixed 64-byte zero sentinel (e.g. canonical Merkle odd-level padding). -/
+def Address.zero : Address := ⟨⟨Array.replicate 64 0⟩⟩
+
+theorem Address.zero_hash_size : Address.zero.hash.size = 64 := by
+  simp [Address.zero, ByteArray.size]
+
+instance : Inhabited Address where
+  default := Address.zero
+
 /-- Byte-loop lexicographic comparison. Agrees with the `Ord Address` instance
-    (and with Rust's derived `Ord` on `Address([u8; 32])`) but avoids the
+    (and with Rust's derived `Ord` on `Address([u8; 64])`) but avoids the
     per-compare `List` conversion; use this on hot paths. -/
 def Address.cmpBytes (a b : Address) : Ordering := Id.run do
   let x := a.hash
@@ -149,10 +165,20 @@ def bytesOfHex (s: String) : Option ByteArray := do
     | [] => return []
     | _ => .none
 
-/-- Parse a 64-character hex string into an `Address`. Returns `none` if the string is not a valid 32-byte hex encoding. -/
+/-- Parse a strict 128-character hex string into an `Address`. Returns `none` if
+the string is not a valid 64-byte hex encoding. -/
 def Address.fromString (s: String) : Option Address := do
-  let ba <- bytesOfHex s
-  if ba.size == 32 then .some ⟨ba⟩ else .none
+  if s.length != 128 then .none
+  else
+    let ba <- bytesOfHex s
+    if ba.size == 64 then .some ⟨ba⟩ else .none
+
+/-- Read a 64-byte `Address` from `bytes` starting at `offset`. -/
+def Address.ofBytesAt? (bytes : ByteArray) (offset : Nat) : Option Address :=
+  if offset + 64 ≤ bytes.size then
+    some ⟨bytes.extract offset (offset + 64)⟩
+  else
+    none
 
 /-- Encode an `Address` as a hierarchical `Lean.Name` under the `Ix._#` namespace. -/
 def Address.toUniqueName (addr: Address): Lean.Name :=
@@ -164,18 +190,43 @@ def Address.fromUniqueName (name: Lean.Name) : Option Address :=
   | .str (.str (.str .anonymous "Ix") "_#") s => Address.fromString s
   | _ => .none
 
-/-! ## `Ix 1.0` 64-byte `BLAKE2b-512` `B2M16` Address (`AddressV1`) -/
+/-! ## `AddressV1` alias (definitionally equal to 64-byte `Address`) -/
 
-/-- A 64-byte `Ix 1.0` `BLAKE2b-512` `B2M16` content address. Kept alongside
-legacy 32-byte `Address` (`AddressV05`) so read-only `v0.5` archives remain
-readable for migration and verification. -/
-structure AddressV1 where
+/-- Alias for the universal 64-byte `BLAKE2b-512` `B2M16` content address. -/
+abbrev AddressV1 := Address
+
+namespace AddressV1
+
+abbrev mk := Address.mk
+abbrev byteSize : Nat := Address.byteSize
+abbrev hexLen : Nat := Address.hexLen
+abbrev zero : AddressV1 := Address.zero
+abbrev cmpBytes := Address.cmpBytes
+abbrev fromString := Address.fromString
+abbrev ofBytesAt? := Address.ofBytesAt?
+abbrev zero_hash_size := Address.zero_hash_size
+
+/-- Encode an `AddressV1` as a hierarchical `Lean.Name` under `Ix._#1`. -/
+def toUniqueName (addr : AddressV1) : Lean.Name :=
+  .str (.str (.str .anonymous "Ix") "_#1") (hexOfBytes addr.hash)
+
+/-- Decode an `AddressV1` from a `Lean.Name` created by `AddressV1.toUniqueName`. -/
+def fromUniqueName (name : Lean.Name) : Option AddressV1 :=
+  match name with
+  | .str (.str (.str .anonymous "Ix") "_#1") s => Address.fromString s
+  | _ => .none
+
+end AddressV1
+
+/-! ## Legacy `v0.5` 32-byte BLAKE3 Address (`AddressV05`, migration-only) -/
+
+/-- A legacy `v0.5` 32-byte BLAKE3 content address, retained strictly for
+read-only `v0.5 → v0.6` archive migration and standalone `b3sum`. -/
+structure AddressV05 where
   hash : ByteArray
   deriving BEq, DecidableEq
 
-/-- First 8 bytes little-endian form a full-quality 64-bit hash for uniformly
-distributed `BLAKE2b-512` digests; equality always compares all 64 bytes. -/
-instance : Hashable AddressV1 where
+instance : Hashable AddressV05 where
   hash a :=
     let h := a.hash
     (h.get! 0).toUInt64
@@ -187,19 +238,18 @@ instance : Hashable AddressV1 where
     ||| ((h.get! 6).toUInt64 <<< 48)
     ||| ((h.get! 7).toUInt64 <<< 56)
 
-namespace AddressV1
+namespace AddressV05
 
-/-- Digest byte width (`BLAKE2b-512`). -/
-def byteSize : Nat := 64
+def byteSize : Nat := 32
 
-/-- Lowercase hexadecimal encoding length. -/
-def hexLen : Nat := 128
+def hexLen : Nat := 64
 
-/-- Fixed 64-byte zero sentinel (e.g. canonical Merkle odd-level padding). -/
-def zero : AddressV1 := ⟨⟨Array.replicate 64 0⟩⟩
+def zero : AddressV05 := ⟨⟨Array.replicate 32 0⟩⟩
 
-/-- Byte-loop lexicographic comparison matching Rust's derived `Ord` on `[u8; 64]`. -/
-def cmpBytes (a b : AddressV1) : Ordering := Id.run do
+theorem zero_hash_size : zero.hash.size = 32 := by
+  simp [zero, ByteArray.size]
+
+def cmpBytes (a b : AddressV05) : Ordering := Id.run do
   let x := a.hash
   let y := b.hash
   let n := min x.size y.size
@@ -210,45 +260,38 @@ def cmpBytes (a b : AddressV1) : Ordering := Id.run do
     if yi < xi then return .gt
   return compare x.size y.size
 
-/-- Parse a strict 128-character hexadecimal string into a 64-byte `AddressV1`. -/
-def fromString (s : String) : Option AddressV1 := do
-  if s.length != 128 then .none
+def fromString (s : String) : Option AddressV05 := do
+  if s.length != 64 then .none
   else
     let ba ← bytesOfHex s
-    if ba.size == 64 then .some ⟨ba⟩ else .none
+    if ba.size == 32 then .some ⟨ba⟩ else .none
 
-/-- Encode an `AddressV1` as a hierarchical `Lean.Name` under `Ix._#1`. -/
-def toUniqueName (addr : AddressV1) : Lean.Name :=
-  .str (.str (.str .anonymous "Ix") "_#1") (hexOfBytes addr.hash)
-
-/-- Decode an `AddressV1` from a `Lean.Name` created by `AddressV1.toUniqueName`. -/
-def fromUniqueName (name : Lean.Name) : Option AddressV1 :=
-  match name with
-  | .str (.str (.str .anonymous "Ix") "_#1") s => AddressV1.fromString s
-  | _ => .none
-
-/-- Read a 64-byte `AddressV1` from `bytes` starting at `offset`. -/
-def ofBytesAt? (bytes : ByteArray) (offset : Nat) : Option AddressV1 :=
-  if offset + 64 ≤ bytes.size then
-    some ⟨bytes.extract offset (offset + 64)⟩
+def ofBytesAt? (bytes : ByteArray) (offset : Nat) : Option AddressV05 :=
+  if offset + 32 ≤ bytes.size then
+    some ⟨bytes.extract offset (offset + 32)⟩
   else
     none
 
-theorem zero_hash_size : zero.hash.size = 64 := by
-  simp [zero, ByteArray.size]
+def toUniqueName (addr : AddressV05) : Lean.Name :=
+  .str (.str (.str .anonymous "Ix") "_#") (hexOfBytes addr.hash)
 
-end AddressV1
+def fromUniqueName (name : Lean.Name) : Option AddressV05 :=
+  match name with
+  | .str (.str (.str .anonymous "Ix") "_#") s => AddressV05.fromString s
+  | _ => .none
 
-instance : ToString AddressV1 where
+end AddressV05
+
+instance : ToString AddressV05 where
   toString adr := hexOfBytes adr.hash
 
-instance : Repr AddressV1 where
-  reprPrec a _ := "#1:" ++ (toString a).toFormat
+instance : Repr AddressV05 where
+  reprPrec a _ := "#05:" ++ (toString a).toFormat
 
-instance : Ord AddressV1 where
+instance : Ord AddressV05 where
   compare a b := compare a.hash.data.toList b.hash.data.toList
 
-instance : Inhabited AddressV1 where
-  default := AddressV1.zero
+instance : Inhabited AddressV05 where
+  default := AddressV05.zero
 
 end

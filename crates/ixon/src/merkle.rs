@@ -30,7 +30,7 @@
 //! introduces CVE-2012-2459-style malleability where two distinct leaf
 //! lists can produce the same root.
 
-use ix_common::address::{Address, AddressV1};
+use ix_common::address::{Address, AddressV05, AddressV1};
 use ix_common::domain::DomainTag;
 
 /// Domain-separation prefix for leaf hashes.
@@ -40,7 +40,7 @@ pub const LEAF_DOMAIN: u8 = 0x00;
 pub const NODE_DOMAIN: u8 = 0x01;
 
 /// Zero sentinel used to pad odd levels of canonical trees.
-pub const ZERO_SENTINEL: [u8; 32] = [0u8; 32];
+pub const ZERO_SENTINEL: [u8; 64] = [0u8; 64];
 
 // ---------------------------------------------------------------------------
 // Primitives
@@ -49,26 +49,66 @@ pub const ZERO_SENTINEL: [u8; 32] = [0u8; 32];
 /// Hash a leaf value into its canonical leaf-level digest.
 #[inline]
 pub fn leaf_hash(addr: &Address) -> Address {
-  let mut h = blake3::Hasher::new();
-  h.update(&[LEAF_DOMAIN]);
-  h.update(addr.as_bytes());
-  Address::from_blake3_hash(h.finalize())
+  let mut buf = [0u8; 1 + Address::SIZE];
+  buf[0] = LEAF_DOMAIN;
+  buf[1..].copy_from_slice(addr.as_bytes());
+  Address::hash(&buf)
 }
 
 /// Hash a pair of child digests into their parent internal-node digest.
 #[inline]
 pub fn node_hash(left: &Address, right: &Address) -> Address {
-  let mut h = blake3::Hasher::new();
-  h.update(&[NODE_DOMAIN]);
-  h.update(left.as_bytes());
-  h.update(right.as_bytes());
-  Address::from_blake3_hash(h.finalize())
+  let mut buf = [0u8; 1 + 2 * Address::SIZE];
+  buf[0] = NODE_DOMAIN;
+  buf[1..1 + Address::SIZE].copy_from_slice(left.as_bytes());
+  buf[1 + Address::SIZE..].copy_from_slice(right.as_bytes());
+  Address::hash(&buf)
 }
 
 /// The fixed zero-sentinel address used as canonical-tree padding.
 #[inline]
 pub fn zero_address() -> Address {
-  Address::from_slice(&ZERO_SENTINEL).expect("zero sentinel is 32 bytes")
+  Address::ZERO
+}
+
+/// Legacy `v0.5` canonical 32-byte BLAKE3 Merkle root (strictly for migration).
+pub fn merkle_root_canonical_v05(leaves: &[AddressV05]) -> Option<AddressV05> {
+  let mut sorted: Vec<AddressV05> = leaves.to_vec();
+  sorted.sort_unstable();
+  sorted.dedup();
+  if sorted.is_empty() {
+    return None;
+  }
+  let leaf_v05 = |a: &AddressV05| -> AddressV05 {
+    let mut h = blake3::Hasher::new();
+    h.update(&[LEAF_DOMAIN]);
+    h.update(a.as_bytes());
+    AddressV05::from_blake3_hash(h.finalize())
+  };
+  let node_v05 = |l: &AddressV05, r: &AddressV05| -> AddressV05 {
+    let mut h = blake3::Hasher::new();
+    h.update(&[NODE_DOMAIN]);
+    h.update(l.as_bytes());
+    h.update(r.as_bytes());
+    AddressV05::from_blake3_hash(h.finalize())
+  };
+  if sorted.len() == 1 {
+    return Some(leaf_v05(&sorted[0]));
+  }
+  let mut level: Vec<AddressV05> = sorted.iter().map(leaf_v05).collect();
+  let zero = AddressV05::zero();
+  while level.len() > 1 {
+    let mut next = Vec::with_capacity(level.len().div_ceil(2));
+    let mut i = 0;
+    while i < level.len() {
+      let l = &level[i];
+      let r = level.get(i + 1).unwrap_or(&zero);
+      next.push(node_v05(l, r));
+      i += 2;
+    }
+    level = next;
+  }
+  level.into_iter().next()
 }
 
 // ---------------------------------------------------------------------------

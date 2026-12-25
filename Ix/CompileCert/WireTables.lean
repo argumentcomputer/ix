@@ -35,7 +35,7 @@ that is not 32 bytes wide (`internRef_narrow`), so whatever it adds is. -/
 theorem internRef_preserves (context : CompileEnv × BlockEnv) (state : BlockState) (address : Address)
     (wire : BlockWireTablesWF state) :
     BlockWireTablesWF (rawRun (internRef address) context state).2 := by
-  by_cases width : address.hash.size = 32
+  by_cases width : address.hash.size = 64
   case neg =>
     obtain ⟨e, h⟩ := internRef_narrow address context state width
     rw [h]
@@ -81,7 +81,7 @@ theorem internMetaUniv_preserves (context : CompileEnv × BlockEnv) (state : Blo
   of_same wire tables.1 tables.2.1
 
 theorem internRef_count_failure (context : CompileEnv × BlockEnv) (state : BlockState) (address : Address)
-    (wide : address.hash.size = 32) (missing : state.refsIndex.get? address = none) (full : UInt64.size ≤ state.refs.size + 1) :
+    (wide : address.hash.size = 64) (missing : state.refsIndex.get? address = none) (full : UInt64.size ≤ state.refs.size + 1) :
     ∃ reason, rawRun (internRef address) context state = (.error (.resourceLimit reason), state) := by
   rw [internRef_miss address context state wide missing]
   have noRoom : ¬state.refs.size + 1 < UInt64.size := by omega

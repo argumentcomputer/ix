@@ -216,7 +216,7 @@ private def getOptStr : GetM (Option String) := do
 private def getOptBytes32 : GetM (Option ByteArray) := do
   match (← getU8) with
   | 0 => return none
-  | 1 => return some (← getBytes 32)
+  | 1 => return some (← getBytes 64)
   | v => throw s!"catalog_wire: invalid opt addr byte {v}"
 
 private def runPut (m : PutM Unit) : ByteArray := (m.run .empty).2
@@ -255,8 +255,8 @@ def encodeCatalogAssembleReq (members : Array MemberSpecWire) : ByteArray :=
 
 def decodeCatalogSummaryResp (bytes : ByteArray) : Except String CatalogSummaryWire :=
   runGetExact .ixcCatalog msgCatalogSummaryResp bytes do
-    let membersRoot ← getBytes 32
-    let contentRoot ← getBytes 32
+    let membersRoot ← getBytes 64
+    let contentRoot ← getBytes 64
     let manifestBytes ← getTagN0
     let isChunked ← getBool
     let out ← getOptStr
@@ -266,8 +266,8 @@ def decodeCatalogSummaryResp (bytes : ByteArray) : Except String CatalogSummaryW
       throw "catalog_wire: member count exceeds remaining bytes"
     let mut members : Array CatalogMemberWire := Array.mkEmpty count
     for _ in [0:count] do
-      let envRoot ← getBytes 32
-      let binding ← getBytes 32
+      let envRoot ← getBytes 64
+      let binding ← getBytes 64
       let constCount ← getTagN0
       let label ← getStr
       let toolchain ← getStr
@@ -305,8 +305,8 @@ private def runGetExactToolReport {α : Type} (msg : UInt8)
 
 def decodeCatalogVerifyResp (bytes : ByteArray) : Except String CatalogVerifyWire :=
   runGetExactToolReport msgCatalogVerifyResp bytes do
-    let membersRoot ← getBytes 32
-    let contentRoot ← getBytes 32
+    let membersRoot ← getBytes 64
+    let contentRoot ← getBytes 64
     let members ← getTagN0
     let unionConsts ← getTagN0
     let deep ← getBool
@@ -323,7 +323,7 @@ def encodeMergeAnonReq (pieces : Array String) : ByteArray :=
 
 def decodeMergeAnonResp (bytes : ByteArray) : Except String MergeAnonRespWire :=
   runGetExactToolReport msgMergeAnonResp bytes do
-    let root ← getBytes 32
+    let root ← getBytes 64
     let consts ← getTagN0
     let blobs ← getTagN0
     let byteCount ← getTagN0

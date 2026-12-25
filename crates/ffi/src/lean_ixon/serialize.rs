@@ -227,7 +227,7 @@ pub extern "C" fn rs_eq_env_serialization(
           eprintln!(
             "[rs_eq_env_serialization] named addr mismatch for name hash {}: \
              rust={}, decoded={}",
-            Address::from_blake3_hash(*rn.name.get_hash()).hex(),
+            rn.name.get_hash().hex(),
             named.addr.hex(),
             rn.addr.hex(),
           );
@@ -238,7 +238,7 @@ pub extern "C" fn rs_eq_env_serialization(
         if debug {
           eprintln!(
             "[rs_eq_env_serialization] named missing for name hash {}",
-            Address::from_blake3_hash(*rn.name.get_hash()).hex(),
+            rn.name.get_hash().hex(),
           );
         }
         return false;

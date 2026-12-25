@@ -227,13 +227,13 @@ impl AssumptionTree {
     *buf = rest;
     match *tag {
       BODY_LEAF => {
-        if buf.len() < 32 {
+        if buf.len() < 64 {
           return Err(format!(
-            "AssumptionTree: Leaf needs 32 bytes, have {}",
+            "AssumptionTree: Leaf needs 64 bytes, have {}",
             buf.len()
           ));
         }
-        let (head, rest) = buf.split_at(32);
+        let (head, rest) = buf.split_at(64);
         *buf = rest;
         let addr = Address::from_slice(head)
           .map_err(|_e| "AssumptionTree: invalid leaf address".to_string())?;
@@ -452,7 +452,7 @@ mod tests {
     let bytes = t.ser();
     assert_eq!(bytes[0], 0xE2, "outer tag is 0xE2");
     assert_eq!(bytes[1], BODY_LEAF, "body tag is 0x00 (Leaf)");
-    assert_eq!(bytes.len(), 1 + 1 + 32);
+    assert_eq!(bytes.len(), 1 + 1 + 64);
     let parsed = AssumptionTree::get(&mut &bytes[..]).unwrap();
     assert_eq!(parsed, t);
   }
@@ -480,8 +480,8 @@ mod tests {
     assert_eq!(bytes[0], 0xE2);
     assert_eq!(bytes[1], BODY_NODE);
     assert_eq!(bytes[2], BODY_LEAF);
-    // Tag + Node tag + Leaf tag + 32 + Leaf tag + 32 = 1 + 1 + 1 + 32 + 1 + 32
-    assert_eq!(bytes.len(), 1 + 1 + (1 + 32) + (1 + 32));
+    // Tag + Node tag + Leaf tag + 64 + Leaf tag + 64 = 1 + 1 + 1 + 64 + 1 + 64
+    assert_eq!(bytes.len(), 1 + 1 + (1 + 64) + (1 + 64));
     let parsed = AssumptionTree::get(&mut &bytes[..]).unwrap();
     assert_eq!(parsed, t);
   }

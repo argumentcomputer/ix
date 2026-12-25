@@ -193,7 +193,7 @@ private def cleanThmDecl : Declaration .source :=
 #guard [Role.propext, .choice, .sorryAx, .trustCompiler, .ofReduceBool, .ofReduceNat].all
   Ix.Kernel.Admission.userAxiomRoles.contains
 
-private def dummyAddr (b : UInt8) : Address := ⟨ByteArray.mk (Array.replicate 32 b)⟩
+private def dummyAddr (b : UInt8) : Address := ⟨ByteArray.mk (Array.replicate 64 b)⟩
 
 private def tableWithRoles (rs : List Role) : RoleTable :=
   { version := 1

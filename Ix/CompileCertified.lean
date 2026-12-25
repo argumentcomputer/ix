@@ -319,11 +319,11 @@ def compileCertified (source : Lean.Environment) (constants : List (Lean.Name ×
   compileCertifiedPrepared prepared annotated workers log defaultRoles binderData keepAnnotator
     modeCheck deferModeCheck installExtra
 
-/-- Check that `addr` is a 32-byte address present in `artifact.consts`. -/
+/-- Check that `addr` is a 64-byte address present in `artifact.consts`. -/
 @[expose] def checkCircuitMetaAddr (artifact : Ixon.Env) (ctx : String) (addr : Address) :
     Except String Unit := do
-  if addr.hash.size != 32 then
-    throw s!"circuit_meta: {ctx} address must be 32 bytes, got {addr.hash.size}"
+  if addr.hash.size != 64 then
+    throw s!"circuit_meta: {ctx} address must be 64 bytes, got {addr.hash.size}"
   unless artifact.consts.contains addr do
     throw s!"circuit_meta: {ctx} address {addr} is not present in artifact constants"
 

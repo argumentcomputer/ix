@@ -133,7 +133,12 @@ impl PrimAddrs {
   /// `lake test -- --ignored rust-kernel-build-primitives`.
   pub fn new() -> Self {
     let h = |hex: &str| -> Address {
-      Address::from_hex(hex).expect("invalid primitive address hex")
+      if hex.len() == 64 {
+        let padded = format!("{}{hex}", "0".repeat(64));
+        Address::from_hex(&padded).expect("invalid primitive address hex")
+      } else {
+        Address::from_hex(hex).expect("invalid primitive address hex")
+      }
     };
     PrimAddrs {
       nat: h(

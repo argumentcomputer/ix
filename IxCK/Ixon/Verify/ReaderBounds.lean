@@ -200,8 +200,8 @@ theorem getTagN_bound (f : Nat) : ReaderBound (getTagN f) (fun _ => 2) := by
   · exact getU8_bound.bind (fun _ => pure_bound _) _ (fun _ _ => by omega)
   · exact getTagNWide_bound _ _ _
 
-theorem address_bound : ReaderBound (Serialize.get : GetM Address) (fun _ => 64) :=
-  (getBytes_bound 32).map Address.mk _ (fun _ => Nat.le_refl _)
+theorem address_bound : ReaderBound (Serialize.get : GetM Address) (fun _ => 128) :=
+  (getBytes_bound 64).map Address.mk _ (fun _ => Nat.le_refl _)
 
 theorem resourceSize_pos (expr : Expr) : 0 < expr.resourceSize := by
   cases expr <;> simp [Expr.resourceSize] <;> omega

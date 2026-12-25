@@ -349,7 +349,7 @@ where
 
 def hexToAddr? (s : String) : Option Ixon.Address := do
   let bs ← hexToBytes? s
-  if h : bs.size = 32 then some ⟨bs, h⟩ else none
+  if h : bs.size = 64 then some ⟨bs, h⟩ else none
 
 private def addrBytesLt (a b : Ixon.Address) : Bool := Id.run do
   let n := min a.hash.size b.hash.size
@@ -378,19 +378,19 @@ def extractNamedMap (bytes : ByteArray) : Except String (Std.HashMap String Stri
     let mut namesLookup : Std.HashMap ByteArray String := {}
     let mut nameRev : Array String := Array.mkEmpty numNames
     for _ in [:numNames] do
-      let addrBytes ← _root_.Ixon.getBytes 32
+      let addrBytes ← _root_.Ixon.getBytes 64
       let tag ← _root_.Ixon.getU8
       let nm ← match tag with
         | 0 => pure ""
         | 1 =>
-          let pBytes ← _root_.Ixon.getBytes 32
+          let pBytes ← _root_.Ixon.getBytes 64
           let len := (← _root_.Ixon.getTagN 0).value.toNat
           let sBytes ← _root_.Ixon.getBytes len
           let some s := String.fromUTF8? sBytes | throw "§4 invalid UTF-8 name"
           let parent := namesLookup.getD pBytes ""
           pure (if parent.isEmpty then s else s!"{parent}.{s}")
         | 2 =>
-          let pBytes ← _root_.Ixon.getBytes 32
+          let pBytes ← _root_.Ixon.getBytes 64
           let len := (← _root_.Ixon.getTagN 0).value.toNat
           let nBytes ← _root_.Ixon.getBytes len
           let n := natFromBytesLE nBytes

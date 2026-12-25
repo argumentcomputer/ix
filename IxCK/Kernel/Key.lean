@@ -874,28 +874,32 @@ private theorem getU64_eq_slice {x y : ByteArray} {off : Nat}
   · exact h6
   · exact h7
 
-/-- Inline 4×`UInt64` equality of two 32-byte `ByteArray`s. -/
-@[inline] def addrEq32 (x y : @& ByteArray) (hx : x.size = 32) (hy : y.size = 32) : Bool :=
+/-- Inline 8×`UInt64` equality of two 64-byte `ByteArray`s. -/
+@[inline] def addrEq64 (x y : @& ByteArray) (hx : x.size = 64) (hy : y.size = 64) : Bool :=
   getU64 x 0 (by omega) == getU64 y 0 (by omega) &&
   getU64 x 8 (by omega) == getU64 y 8 (by omega) &&
   getU64 x 16 (by omega) == getU64 y 16 (by omega) &&
-  getU64 x 24 (by omega) == getU64 y 24 (by omega)
+  getU64 x 24 (by omega) == getU64 y 24 (by omega) &&
+  getU64 x 32 (by omega) == getU64 y 32 (by omega) &&
+  getU64 x 40 (by omega) == getU64 y 40 (by omega) &&
+  getU64 x 48 (by omega) == getU64 y 48 (by omega) &&
+  getU64 x 56 (by omega) == getU64 y 56 (by omega)
 
-private theorem addrEq32_eq (x y : ByteArray) (hx : x.size = 32) (hy : y.size = 32) :
-    addrEq32 x y hx hy = decide (x = y) := by
+private theorem addrEq64_eq (x y : ByteArray) (hx : x.size = 64) (hy : y.size = 64) :
+    addrEq64 x y hx hy = decide (x = y) := by
   by_cases hxy : x = y
-  · subst hxy; simp [addrEq32]
+  · subst hxy; simp [addrEq64]
   · simp only [hxy, decide_false]
-    cases h : addrEq32 x y hx hy
+    cases h : addrEq64 x y hx hy
     · rfl
     · exfalso
       apply hxy
-      unfold addrEq32 at h
+      unfold addrEq64 at h
       simp only [Bool.and_eq_true, beq_iff_eq] at h
-      obtain ⟨⟨⟨w0, w1⟩, w2⟩, w3⟩ := h
+      obtain ⟨⟨⟨⟨⟨⟨⟨w0, w1⟩, w2⟩, w3⟩, w4⟩, w5⟩, w6⟩, w7⟩ := h
       apply ByteArray.ext
-      have hxs : x.data.size = 32 := hx
-      have hys : y.data.size = 32 := hy
+      have hxs : x.data.size = 64 := hx
+      have hys : y.data.size = 64 := hy
       apply Array.ext (by omega)
       intro i hix hiy
       have hix' : i < x.size := hix
@@ -907,34 +911,42 @@ private theorem addrEq32_eq (x y : ByteArray) (hx : x.size = 32) (hy : y.size = 
           getU64_eq_slice (by omega) (by omega) w1 i (by omega) h16 hix' hiy'
         else if h24 : i < 24 then
           getU64_eq_slice (by omega) (by omega) w2 i (by omega) h24 hix' hiy'
+        else if h32 : i < 32 then
+          getU64_eq_slice (by omega) (by omega) w3 i (by omega) h32 hix' hiy'
+        else if h40 : i < 40 then
+          getU64_eq_slice (by omega) (by omega) w4 i (by omega) h40 hix' hiy'
+        else if h48 : i < 48 then
+          getU64_eq_slice (by omega) (by omega) w5 i (by omega) h48 hix' hiy'
+        else if h56 : i < 56 then
+          getU64_eq_slice (by omega) (by omega) w6 i (by omega) h56 hix' hiy'
         else
-          getU64_eq_slice (by omega) (by omega) w3 i (by omega) (by omega) hix' hiy'
+          getU64_eq_slice (by omega) (by omega) w7 i (by omega) (by omega) hix' hiy'
       exact hget
 
-/-- Fast inline equality for 32-byte BLAKE3 addresses: pointer identity on the
-backing `ByteArray`, then 4×`UInt64` word comparisons without crossing module
+/-- Fast inline equality for 64-byte `B2M16` addresses: pointer identity on the
+backing `ByteArray`, then 8×`UInt64` word comparisons without crossing module
 boundaries into `instBEqAddress.beq` / `lean_sarray_dec_eq`. -/
 @[inline] def addrBeqFast (a b : @& Address) : Bool :=
   withPtrEq a.hash b.hash (fun _ =>
     let x := a.hash
     let y := b.hash
-    if h : x.size = 32 ∧ y.size = 32 then
-      addrEq32 x y h.1 h.2
+    if h : x.size = 64 ∧ y.size = 64 then
+      addrEq64 x y h.1 h.2
     else
       decide (a = b))
     (fun h => by
       dsimp only
       split
-      · next hs => rw [addrEq32_eq a.hash b.hash hs.1 hs.2]; simp [h]
+      · next hs => rw [addrEq64_eq a.hash b.hash hs.1 hs.2]; simp [h]
       · cases a; cases b; simp at h; subst h; simp)
 
 theorem addrBeqFast_eq (a b : Address) : addrBeqFast a b = decide (a = b) := by
-  show (if h : a.hash.size = 32 ∧ b.hash.size = 32 then
-      addrEq32 a.hash b.hash h.1 h.2
+  show (if h : a.hash.size = 64 ∧ b.hash.size = 64 then
+      addrEq64 a.hash b.hash h.1 h.2
     else decide (a = b)) = decide (a = b)
   split
   · next h =>
-    rw [addrEq32_eq a.hash b.hash h.1 h.2]
+    rw [addrEq64_eq a.hash b.hash h.1 h.2]
     cases a; cases b; simp
   · rfl
 
@@ -954,7 +966,7 @@ private theorem instBEqAddress_beq_eq_decide (a b : Address) :
     exact congrArg Address.mk (ByteArray.ext (eq_of_beq h))
 
 /-- Proved `@[csimp]` replacement for the un-exposed derived `BEq Address`
-(`instBEqAddress.beq`), substituting inline pointer + 4×`UInt64` comparison. -/
+(`instBEqAddress.beq`), substituting inline pointer + 8×`UInt64` comparison. -/
 @[csimp] theorem instBEqAddress_beq_eq_addrBeqFast :
     @instBEqAddress.beq = @addrBeqFast := by
   funext a b

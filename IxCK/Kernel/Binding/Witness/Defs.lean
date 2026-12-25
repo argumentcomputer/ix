@@ -64,9 +64,9 @@ open SetTheory
 
 /-! ## Synthetic addresses and keys -/
 
-/-- Build a canonical 32-byte synthetic address tagged by `(tag, idx)`. -/
+/-- Build a canonical 64-byte synthetic address tagged by `(tag, idx)`. -/
 def synthAddr (tag idx : UInt8) : Address :=
-  ⟨ByteArray.mk (#[tag, idx] ++ Array.replicate 30 0)⟩
+  ⟨ByteArray.mk (#[tag, idx] ++ Array.replicate 62 0)⟩
 
 /-- Helper constant key in `.anon` mode (disjoint from all role keys). -/
 def helperKey (id : UInt8) : KKey := .id (synthAddr 0x42 id)

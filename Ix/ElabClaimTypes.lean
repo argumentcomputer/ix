@@ -89,15 +89,15 @@ def flagsByte (c : ElabClaim) : UInt8 :=
   (if c.exportsAddr.isSome then FLAG_HAS_EXPORTS else 0) |||
   (if c.fullCompiler then FLAG_FULL_COMPILER else 0)
 
-/-- Wire well-formedness of an `ElabClaim`: every embedded `Address` has width 32
+/-- Wire well-formedness of an `ElabClaim`: every embedded `Address` has width 64
 and `fullCompiler = true` is only set for `ixonEnv` or `singleConst`. -/
 def WF (c : ElabClaim) : Prop :=
   (c.fullCompiler = true → c.kind ≠ .parseOnly ∧ c.kind ≠ .alphaEnv) ∧
-  c.sourceAddr.hash.size = 32 ∧
-  c.outputAddr.hash.size = 32 ∧
-  (∀ a, c.importsAddr = some a → a.hash.size = 32) ∧
-  (∀ a, c.syntaxAddr = some a → a.hash.size = 32) ∧
-  (∀ a, c.exportsAddr = some a → a.hash.size = 32)
+  c.sourceAddr.hash.size = 64 ∧
+  c.outputAddr.hash.size = 64 ∧
+  (∀ a, c.importsAddr = some a → a.hash.size = 64) ∧
+  (∀ a, c.syntaxAddr = some a → a.hash.size = 64) ∧
+  (∀ a, c.exportsAddr = some a → a.hash.size = 64)
 
 end ElabClaim
 
@@ -146,9 +146,9 @@ instance : ToString FrontendCircuitKind where
 
 end FrontendCircuitKind
 
-/-- All-zero 32-byte sentinel address used as `sourceAddr` on compositional `verifyElabStxPure` claims. -/
+/-- All-zero 64-byte sentinel address used as `sourceAddr` on compositional `verifyElabStxPure` claims. -/
 def zeroAddress : Address :=
-  ⟨ByteArray.mk (Array.replicate 32 0)⟩
+  ⟨ByteArray.mk (Array.replicate 64 0)⟩
 
 /-- Select the canonical certified frontend circuit for `claim`, failing closed on
     host-only `fullCompiler` claims (`FLAG_FULL_COMPILER = 0x10`) and unsupported fields. -/

@@ -42,7 +42,9 @@ namespace IxCC.Src.Pinned
 
 open IxCC.Ixon
 
-def addr (hex : String) : Ixon.Address := (Ixon.Address.fromString hex).getD default
+def addr (hex : String) : Ixon.Address :=
+  let h128 := if hex.length == 64 then String.ofList (List.replicate 64 '0') ++ hex else hex
+  (Ixon.Address.fromString h128).getD default
 
 /-- Primitive operations, keyed by their `primitives.tsv` name. -/
 def primRows : List (PrimOp × String × String) :=
@@ -315,12 +317,12 @@ The recheck path compares addresses with pins, and the kernel has no byte
 literals and parses no hex strings cheaply (D17), so a pin is a 256-bit
 number: an address's bytes read big-endian. -/
 
-/-- An address as a 256-bit number, its bytes read big-endian. -/
+/-- An address as a 512-bit number, its bytes read big-endian. -/
 def addrNat (a : Ixon.Address) : Nat := a.hash.data.toList.foldl (fun n b => n * 256 + b.toNat) 0
 
-/-- The address whose number is `n` (`n < 2 ^ 256`): its 32 bytes, big-endian. -/
+/-- The address whose number is `n` (`n < 2 ^ 512`): its 64 bytes, big-endian. -/
 def addrOfNat (n : Nat) : Ixon.Address :=
-  Ixon.Address.ofFn fun i => UInt8.ofNat (n / 256 ^ (31 - i.val) % 256)
+  Ixon.Address.ofFn fun i => UInt8.ofNat (n / 256 ^ (63 - i.val) % 256)
 
 #guard PrimOp.all.all fun op =>
   (Pins.fixed.prim? op).map addrOfNat == some (primAddr op)

@@ -1125,7 +1125,7 @@ def constantMetaMasksAndByteSize (cm : ConstantMeta) (idx : NameIndex) :
   let (masks, infoBytes) := constantMetaInfoMasksAndByteSize cm.info idx
   let sharingBytes := cm.metaSharing.foldl (fun acc e => acc + (runPut (putExpr e)).size)
     (tag0ByteSize cm.metaSharing.size.toUInt64)
-  let refsBytes := tag0ByteSize cm.metaRefs.size.toUInt64 + cm.metaRefs.size * 32
+  let refsBytes := tag0ByteSize cm.metaRefs.size.toUInt64 + cm.metaRefs.size * 64
   let univsBytes := cm.metaUnivs.foldl (fun acc u => acc + univByteSize u)
     (tag0ByteSize cm.metaUnivs.size.toUInt64)
   let patchesBytes := cm.univPatches.foldl
@@ -3646,7 +3646,7 @@ The same value is stored in the env's on-disk TagN header (see
 def rsEnvMerkleRoot (env : Env) : Option Address :=
   let bytes := rsEnvMerkleRootFFI env.toRawEnv
   if bytes.size == 0 then none
-  else if bytes.size == 32 then some ⟨bytes⟩
+  else if bytes.size == 64 then some ⟨bytes⟩
   else none
 
 /--

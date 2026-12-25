@@ -15,14 +15,15 @@ tests re-key the same fixtures at BLAKE3 (`Address.blake3Pure`). -/
 
 namespace Tests.Ix.Kernel.Authentic
 
-/-- A hasher-free 32-byte digest: four 64-bit FNV-1a lanes with distinct
+/-- A hasher-free 64-byte digest: eight 64-bit FNV-1a lanes with distinct
 offsets. Deterministic and spread enough to give the fixtures distinct keys;
 not collision-resistant. -/
 def fixtureHash (bytes : ByteArray) : Address :=
   let lane (offset : UInt64) : UInt64 :=
     bytes.data.foldl (fun h b => (h ^^^ b.toUInt64) * 0x100000001b3) offset
   let word (w : UInt64) : Array UInt8 := (Array.range 8).map fun i => (w >>> (8 * i).toUInt64).toUInt8
-  ⟨⟨#[0xcbf29ce484222325, 0x84222325cbf29ce4, 0x9ce484222325cbf2, 0x2325cbf29ce48422].flatMap
+  ⟨⟨#[0xcbf29ce484222325, 0x84222325cbf29ce4, 0x9ce484222325cbf2, 0x2325cbf29ce48422,
+      0xf29ce484222325cb, 0x222325cbf29ce484, 0xe484222325cbf29c, 0x25cbf29ce4842223].flatMap
     fun offset => word (lane offset)⟩⟩
 
 /-- A fixture under authentic keys, and the renaming of its stand-in keys. -/

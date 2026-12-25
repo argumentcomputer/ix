@@ -195,7 +195,7 @@ def withoutRefTables (state : BlockState) : BlockState :=
 
 theorem internRef_frame (address : Address) : Preserves withoutRefTables (internRef address) := by
   intro context before
-  by_cases wide : address.hash.size = 32
+  by_cases wide : address.hash.size = 64
   case neg =>
     obtain ⟨e, h⟩ := Interning.internRef_narrow address context before wide
     rw [h]

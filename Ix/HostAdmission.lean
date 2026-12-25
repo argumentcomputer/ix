@@ -114,7 +114,7 @@ def require (condition : Prop) [Decidable condition] (message : String) :
 def unique (addresses : List Address) : Except Error (Std.HashSet Address) := do
   let mut seen := {}
   for address in addresses do
-    unless address.hash.size == 32 do throw (.identity "host statement: prepared address width is not 32 bytes")
+    unless address.hash.size == 64 do throw (.identity "host statement: prepared address width is not 64 bytes")
     if seen.contains address then throw (.identity "host statement: duplicate prepared address")
     seen := seen.insert address
   return seen
@@ -129,7 +129,7 @@ def componentsOf (artifact : Ixon.Env) (limits : Ix.Kernel.Admission.Limits)
   let addresses := p.records.map (·.1)
   let all ← unique addresses
   for main in artifact.main do
-    unless main.hash.size == 32 do throw (.identity "host statement: main address width is not 32 bytes")
+    unless main.hash.size == 64 do throw (.identity "host statement: main address width is not 64 bytes")
   let ⟨member⟩ ← require (MainMember artifact.main addresses)
     "host statement: main is not an actual input record"
   match rootEq : Merkle.root addresses.toArray with

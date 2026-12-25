@@ -129,7 +129,10 @@ structure PrimAddrs where
 namespace PrimAddrs
 
 def h (hex : String) : Address :=
-  (Address.fromString hex).getD default
+  let full := if hex.length == 64 then
+    "0000000000000000000000000000000000000000000000000000000000000000" ++ hex
+  else hex
+  (Address.fromString full).getD default
 
 /-- Canonical content-hash addresses, hardcoded from the Ixon-compiled form
     of each primitive (byte-for-byte from Rust `PrimAddrs::new()`).

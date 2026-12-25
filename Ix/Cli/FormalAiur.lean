@@ -220,7 +220,7 @@ def embeddedCompiledPinDigestHex (key : String) : Except String String := do
     s!"tools/ixvm-c.pin.json: invalid JSON: {e}"
   let hex ← (j.getObjValAs? String key).mapError fun e =>
     s!"tools/ixvm-c.pin.json: missing or invalid '{key}': {e}"
-  let some addr := Address.fromString hex
+  let some addr := AddressV05.fromString hex
     | throw s!"tools/ixvm-c.pin.json: malformed 64-hex digest for '{key}': '{hex}'"
   pure (toString addr)
 

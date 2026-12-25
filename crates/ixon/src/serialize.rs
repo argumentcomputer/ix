@@ -42,7 +42,7 @@ fn check_name_address(
   name: &Name,
   ctx: &str,
 ) -> Result<(), String> {
-  let computed = Address::from_blake3_hash(*name.get_hash());
+  let computed = *name.get_hash();
   if computed != *addr {
     return Err(format!(
       "{ctx}: §4 name stored under {} hashes to {}",
@@ -57,7 +57,7 @@ fn check_name_address(
 /// count the remaining buffer cannot hold is corruption: refuse it before
 /// allocating for it.
 fn check_name_count(count: u64, buf: &[u8], ctx: &str) -> Result<(), String> {
-  if count > (buf.len() / 33) as u64 {
+  if count > (buf.len() / 65) as u64 {
     return Err(format!("{ctx}: name count {count} exceeds remaining buffer"));
   }
   Ok(())
@@ -169,7 +169,7 @@ fn read_env_header(buf: &mut &[u8], ctx: &str) -> Result<EnvHeader, String> {
   let n = get_u64(buf)? as usize;
   // Each assumption is 32 bytes; a count the remaining buffer cannot
   // hold is corruption (or a stale format) — reject before allocating.
-  if n > buf.len() / 32 {
+  if n > buf.len() / 64 {
     return Err(format!(
       "{ctx}: assumption count {n} exceeds remaining buffer — corrupt or \
        pre-bundle-format .ixe"
@@ -215,8 +215,8 @@ fn read_blob_section(
   ctx: &str,
 ) -> Result<Vec<(Address, Vec<u8>)>, String> {
   let num_blobs = get_u64(buf)? as usize;
-  // Each blob entry needs at least addr (32) + a length byte.
-  if num_blobs > buf.len() / 33 {
+  // Each blob entry needs at least addr (64) + a length byte.
+  if num_blobs > buf.len() / 65 {
     return Err(format!(
       "{ctx}: blob count {num_blobs} exceeds remaining buffer"
     ));
@@ -358,10 +358,10 @@ fn read_hints_section(
 }
 
 fn get_address(buf: &mut &[u8]) -> Result<Address, String> {
-  if buf.len() < 32 {
-    return Err(format!("get_address: need 32 bytes, have {}", buf.len()));
+  if buf.len() < 64 {
+    return Err(format!("get_address: need 64 bytes, have {}", buf.len()));
   }
-  let (bytes, rest) = buf.split_at(32);
+  let (bytes, rest) = buf.split_at(64);
   *buf = rest;
   Address::from_slice(bytes).map_err(|_| "get_address: invalid".to_string())
 }
@@ -2045,7 +2045,7 @@ impl Env {
       if let Some(entry) = self.named.get(name) {
         // The name key is written as its §4 topo-order index — the
         // name-component address for a name is bytewise its hash.
-        let name_addr = Address::from_blake3_hash(*name.get_hash());
+        let name_addr = *name.get_hash();
         let name_idx =
           name_index.get(&name_addr).copied().ok_or_else(|| {
             format!(
@@ -2336,7 +2336,7 @@ impl Env {
         .map(|name| {
           let mut b = Vec::new();
           if let Some(entry) = self.named.get(name) {
-            let name_addr = Address::from_blake3_hash(*name.get_hash());
+            let name_addr = *name.get_hash();
             let name_idx =
               name_index.get(&name_addr).copied().ok_or_else(|| {
                 format!(
@@ -2564,7 +2564,7 @@ impl Env {
     // Anonymous name is serialized first (index 0) — read it from the stream
     // along with all other names below. But pre-seed the lookup so name
     // reconstruction works for names whose parent is anonymous.
-    let anon_addr = Address::from_blake3_hash(*Name::anon().get_hash());
+    let anon_addr = *Name::anon().get_hash();
     names_lookup.insert(anon_addr.clone(), Name::anon());
     env.names.insert(anon_addr, Name::anon());
     for _ in 0..num_names {
@@ -2858,7 +2858,7 @@ impl Env {
     let mut names_lookup: FxHashMap<Address, Name> = FxHashMap::default();
     let mut name_reverse_index: NameReverseIndex =
       Vec::with_capacity(num_names as usize + 1);
-    let anon_addr = Address::from_blake3_hash(*Name::anon().get_hash());
+    let anon_addr = *Name::anon().get_hash();
     names_lookup.insert(anon_addr, Name::anon());
     for _ in 0..num_names {
       let addr = get_address(&mut buf)?;
@@ -3461,7 +3461,7 @@ impl Env {
     put_u64(self.named.len() as u64, &mut buf);
     let mut named_scratch: Vec<u8> = Vec::new();
     for entry in self.named.iter() {
-      let name_addr = Address::from_blake3_hash(*entry.key().get_hash());
+      let name_addr = *entry.key().get_hash();
       let name_idx = name_index.get(&name_addr).copied().ok_or_else(|| {
         format!(
           "Env::serialized_size_breakdown: named key {} not present in \
@@ -3569,7 +3569,7 @@ fn topological_sort_names(
 
   // Include anonymous name first so it gets index 0 in the name index.
   // Arena nodes frequently reference it as a binder name.
-  let anon_addr = Address::from_blake3_hash(*Name::anon().get_hash());
+  let anon_addr = *Name::anon().get_hash();
   result.push((anon_addr.clone(), Name::anon()));
   visited.insert(anon_addr);
 
@@ -3590,7 +3590,7 @@ fn topological_sort_names(
   // trusted from the map key).
   let mut chain: Vec<(Address, Name)> = Vec::new();
   for (_, name) in &sorted_entries {
-    let mut cur_addr = Address::from_blake3_hash(*name.get_hash());
+    let mut cur_addr = *name.get_hash();
     let mut cur = name;
     loop {
       if visited.contains(&cur_addr) {
@@ -3600,7 +3600,7 @@ fn topological_sort_names(
       match cur.as_data() {
         NameData::Anonymous(_) => break,
         NameData::Str(parent, _, _) | NameData::Num(parent, _, _) => {
-          cur_addr = Address::from_blake3_hash(*parent.get_hash());
+          cur_addr = *parent.get_hash();
           cur = parent;
         },
       }
@@ -4112,7 +4112,7 @@ mod tests {
         let rich_name =
           Name::str(Name::anon(), "lazy_window_probe".to_string());
         env.names.insert(
-          Address::from_blake3_hash(*rich_name.get_hash()),
+          *rich_name.get_hash(),
           rich_name.clone(),
         );
         let mut rich = Named::new(
@@ -4319,7 +4319,7 @@ mod tests {
     for _ in 0..num_names {
       let depth = gen_range(g, 1..5);
       let name = gen_name(g, depth);
-      let addr = Address::from_blake3_hash(*name.get_hash());
+      let addr = *name.get_hash();
       env.names.insert(addr, name.clone());
       names.push(name);
     }
@@ -4607,11 +4607,11 @@ mod tests {
 
   /// Extract the stored merkle root from a serialized env. The TagN
   /// header byte (flag `0xE`, size = format version) is followed by
-  /// exactly 32 bytes of root (no opt-tag).
+  /// exactly 64 bytes of root (no opt-tag).
   fn parse_stored_root(buf: &[u8]) -> Vec<u8> {
     let header = (Env::FLAG << 4) | (Env::VERSION as u8);
     assert_eq!(buf[0], header, "env header byte should be {header:#04X}");
-    buf[1..33].to_vec()
+    buf[1..65].to_vec()
   }
 
   #[test]
@@ -4833,7 +4833,7 @@ mod tests {
     // §5 keys names by §4 index, so the component must be stored too.
     let blob_addr = env.store_blob(b"hello world".to_vec());
     let name = Name::str(Name::anon(), "MyConst".to_string());
-    env.store_name(Address::from_blake3_hash(*name.get_hash()), name.clone());
+    env.store_name(*name.get_hash(), name.clone());
     env.register_name(name, Named::with_addr(a.clone()));
 
     let mut buf = Vec::new();
@@ -4990,7 +4990,7 @@ mod tests {
   /// Flip a byte of the serialized `main` address: the header parses,
   /// but the resulting address is (w.h.p.) not a stored constant, so
   /// the `main ∈ consts` reader check must reject the file. This test
-  /// intentionally knows the fixed header prefix (tag byte + 32-byte
+  /// intentionally knows the fixed header prefix (tag byte + 64-byte
   /// root — same knowledge as `parse_stored_root`).
   #[test]
   fn env_get_rejects_tampered_main() {
@@ -4999,8 +4999,8 @@ mod tests {
     env.main = Some(a);
     let mut buf = Vec::new();
     env.put(&mut buf).unwrap();
-    assert_eq!(buf[33], 0x01, "main opt-flag should be Some");
-    buf[34] ^= 0xFF;
+    assert_eq!(buf[65], 0x01, "main opt-flag should be Some");
+    buf[66] ^= 0xFF;
     let err = Env::get(&mut buf.as_slice())
       .expect_err("tampered main must be rejected");
     assert!(err.contains("main"), "got: {err}");
@@ -5021,7 +5021,7 @@ mod tests {
       read_env_header(&mut cur, "test").unwrap();
       buf.len() - cur.len()
     };
-    let (lo, hi) = (header_len - 64, header_len - 32);
+    let (lo, hi) = (header_len - 128, header_len - 64);
     let first: Vec<u8> = buf[lo..hi].to_vec();
     let second: Vec<u8> = buf[hi..header_len].to_vec();
     buf[lo..hi].copy_from_slice(&second);
@@ -5295,7 +5295,7 @@ mod tests {
     // the recompile hint.
     let mut custom = Vec::new();
     put_u64(1, &mut custom);
-    custom.extend_from_slice(&[0u8; 32]);
+    custom.extend_from_slice(&[0u8; 64]);
     custom.push(2);
     TagN::put(0, 0, 5, &mut custom);
     assert_all_readers_reject(
@@ -5337,7 +5337,7 @@ mod tests {
     let env = Env::new();
     let a = store_canonical(&env, defn_const(vec![]));
     for name in [n_test("Left"), n_test("Right")] {
-      env.store_name(Address::from_blake3_hash(*name.get_hash()), name.clone());
+      env.store_name(*name.get_hash(), name.clone());
       env.register_name(name, Named::with_addr(a.clone()));
     }
     let mut bytes = Vec::new();
@@ -5372,7 +5372,7 @@ mod tests {
     let env = Env::new();
     let a = store_canonical(&env, defn_const(vec![]));
     let name = n_test("Target");
-    env.store_name(Address::from_blake3_hash(*name.get_hash()), name.clone());
+    env.store_name(*name.get_hash(), name.clone());
     env.register_name(name, Named::with_addr(a));
     let mut buf = Vec::new();
     env.put(&mut buf).unwrap();
@@ -5437,7 +5437,7 @@ mod tests {
   fn writers_reject_named_for_missing_consts() {
     let env = Env::new();
     let name = n_test("Dangling");
-    env.store_name(Address::from_blake3_hash(*name.get_hash()), name.clone());
+    env.store_name(*name.get_hash(), name.clone());
     env.register_name(
       name,
       Named::with_addr(Address::hash(b"not a stored const")),
@@ -5486,7 +5486,7 @@ mod tests {
       ("FastAlias", ReducibilityHints::Abbrev),
     ] {
       let name = n_test(name);
-      env.store_name(Address::from_blake3_hash(*name.get_hash()), name.clone());
+      env.store_name(*name.get_hash(), name.clone());
       let mut named = Named::with_addr(shared.clone());
       named.set_hints(Some(hint));
       env.register_name(name, named);
@@ -5532,7 +5532,7 @@ mod tests {
     let env = Env::new();
     let a = store_canonical(&env, defn_const(vec![]));
     let name = n_test("Target");
-    env.store_name(Address::from_blake3_hash(*name.get_hash()), name.clone());
+    env.store_name(*name.get_hash(), name.clone());
     env.register_name(name, Named::with_addr(a));
     let mut buf = Vec::new();
     env.put(&mut buf).unwrap();

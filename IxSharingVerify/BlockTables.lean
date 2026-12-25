@@ -18,7 +18,7 @@ namespace Ix.Sharing.Verify
 representable by the constant wire format. -/
 structure BlockWireTablesWF (state : Ix.CompileM.BlockState) : Prop where
   refsCount : state.refs.size < UInt64.size
-  refs : ∀ ref ∈ state.refs, ref.hash.size = 32
+  refs : ∀ ref ∈ state.refs, ref.hash.size = 64
   univsCount : state.univs.size < UInt64.size
   univs : ∀ univ ∈ state.univs, Ixon.Verify.Codec.Univ.WireWF univ
 

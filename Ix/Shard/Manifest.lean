@@ -34,8 +34,8 @@ private def ixesSkip (n : Nat) : IxesP Unit := do
 
 private def ixesAddr : IxesP Address := do
   let (b, p) ← get
-  if p + 32 ≤ b.size then modify (fun _ => (b, p + 32)); pure ⟨b.extract p (p + 32)⟩
-  else throw "ixes: truncated (expected a 32-byte address)"
+  if p + 64 ≤ b.size then modify (fun _ => (b, p + 64)); pure ⟨b.extract p (p + 64)⟩
+  else throw "ixes: truncated (expected a 64-byte address)"
 
 /-- The binary bisection tree stored at the tail of a `.ixes` manifest. Its
 leaves are shard ids; internal nodes prescribe the aggregation order that
@@ -178,13 +178,13 @@ def parseIxesManifest (bytes : ByteArray) : Except String IxesManifestView :=
       ixesSkip (8 + 8 + 8)  -- heartbeats + own_size + cross_ingress
       match ← ixesU8 with
       | 0 => pure ()
-      | 1 => ixesSkip 32  -- assumption_root present
+      | 1 => ixesSkip 64  -- assumption_root present
       | tag => throw s!"ixes: invalid assumption-root presence tag {tag.toNat}"
       let blen ← ixesU32
       let mut blocks : Array Address := #[]
       for _ in [0:blen.toNat] do
         blocks := blocks.push (← ixesAddr)
-      ixesSkip ((← ixesU32).toNat * 32)  -- skip foreign_blocks
+      ixesSkip ((← ixesU32).toNat * 64)  -- skip foreign_blocks
       shards := shards.push blocks
     let (buffer, position) ← get
     let tree ← if position == buffer.size then

@@ -99,14 +99,14 @@ structure EnvWireWF (env : Ixon.Env) (maxDepth : Nat) : Prop where
   consts_decode : ∀ a lc, env.consts.get? a = some lc →
     Ix.Kernel.Admission.Depth.within maxDepth lc.rawBytes = true ∧
     ∃ c, Ixon.Env.deConstantLoaded lc.rawBytes = .ok c ∧ lc.get? = some c
-  addr_size_blobs : ∀ a b, env.blobs.get? a = some b → a.hash.size = 32
-  addr_size_consts : ∀ a lc, env.consts.get? a = some lc → a.hash.size = 32
-  addr_size_assumptions : ∀ a, env.assumptions.contains a = true → a.hash.size = 32
+  addr_size_blobs : ∀ a b, env.blobs.get? a = some b → a.hash.size = 64
+  addr_size_consts : ∀ a lc, env.consts.get? a = some lc → a.hash.size = 64
+  addr_size_assumptions : ∀ a, env.assumptions.contains a = true → a.hash.size = 64
   addr_size_comms : ∀ a c, env.comms.get? a = some c →
-    a.hash.size = 32 ∧ c.secret.hash.size = 32 ∧ c.payload.hash.size = 32
-  addr_size_main : ∀ m, env.main = some m → m.hash.size = 32
-  addr_size_binding : ∀ rb, env.roleBinding = some rb → rb.address.hash.size = 32
-  addr_size_names : ∀ a n, env.names.get? a = some n → a.hash.size = 32
+    a.hash.size = 64 ∧ c.secret.hash.size = 64 ∧ c.payload.hash.size = 64
+  addr_size_main : ∀ m, env.main = some m → m.hash.size = 64
+  addr_size_binding : ∀ rb, env.roleBinding = some rb → rb.address.hash.size = 64
+  addr_size_names : ∀ a n, env.names.get? a = some n → a.hash.size = 64
   counts_lt :
     env.assumptions.size < UInt64.size ∧
     env.blobs.size < UInt64.size ∧
@@ -337,14 +337,14 @@ private theorem forIn_unit_writes {α : Type} (xs : List α) (g : α → PutM Un
 private theorem writes_pure_empty : Writes (pure () : PutM Unit) ByteArray.empty := by
   intro b; rw [ByteArray.append_empty]; rfl
 
-theorem putAddress_writes (a : Address) (_ha : a.hash.size = 32) :
+theorem putAddress_writes (a : Address) (_ha : a.hash.size = 64) :
     Writes (Serialize.put a) a.hash := by
   change Writes (Ixon.putBytes a.hash) a.hash
   exact putBytes_writes a.hash
 
-theorem getAddress_reads (a : Address) (ha : a.hash.size = 32) :
+theorem getAddress_reads (a : Address) (ha : a.hash.size = 64) :
     Reads (Serialize.get (α := Address)) a.hash a := by
-  change Reads (Address.mk <$> Ixon.getBytes 32) a.hash a
+  change Reads (Address.mk <$> Ixon.getBytes 64) a.hash a
   have h := getBytes_reads a.hash
   rw [ha] at h
   exact Ixon.Verify.Codec.Constant.reads_map Address.mk h
@@ -371,7 +371,7 @@ theorem getBindingHeader_reads_none (ver : UInt64) (hne : ver ≠ Ixon.Env.BINDI
   simpa [hb] using Reads.pure (none : Option RoleBinding)
 
 theorem getBindingHeader_reads_some (b : RoleBinding)
-    (hsz : b.address.hash.size = 32) (hlen : b.bytes.size < UInt64.size)
+    (hsz : b.address.hash.size = 64) (hlen : b.bytes.size < UInt64.size)
     (hhash : Address.admissionHash b.bytes = b.address) :
     Reads (Ixon.Env.getBindingHeader Ixon.Env.BINDING_ENV_VERSION)
       (b.address.hash ++ (tagNBytes 0 0 b.bytes.size.toUInt64 ++ b.bytes)) (some b) := by
@@ -525,7 +525,7 @@ theorem putFusedOptHint_writes (h : Option Lean.ReducibilityHints) :
       rw [ByteArray.append_empty] at h1; exact h1
 
 theorem putComm_getComm_rw (c : Ixon.Comm)
-    (hs : c.secret.hash.size = 32) (hp : c.payload.hash.size = 32) :
+    (hs : c.secret.hash.size = 64) (hp : c.payload.hash.size = 64) :
     Writes (Ixon.putComm c) (c.secret.hash ++ c.payload.hash) ∧
       Reads Ixon.getComm (c.secret.hash ++ c.payload.hash) c := by
   refine ⟨(putAddress_writes c.secret hs).bind (putAddress_writes c.payload hp), ?_⟩
@@ -589,7 +589,7 @@ theorem putNameComponent_getNameComponent_rw (namesLookup : Std.HashMap Address 
     (hparent : match name with
       | .anonymous _ => True
       | .str p _ _ | .num p _ _ =>
-        p.getHash.hash.size = 32 ∧ namesLookup.get? p.getHash = some p)
+        p.getHash.hash.size = 64 ∧ namesLookup.get? p.getHash = some p)
     (hutf8 : match name with
       | .str _ s _ => s.toUTF8.size < UInt64.size
       | _ => True)
@@ -659,7 +659,7 @@ theorem putNameComponent_getNameComponent_rw (namesLookup : Std.HashMap Address 
 theorem putDataValueIndexed_getDataValueIndexed_rw (idx : Ixon.NameIndex)
     (rev : Ixon.NameReverseIndex) (dv : Ixon.DataValue)
     (hwf : match dv with
-      | .ofString a | .ofNat a | .ofInt a | .ofSyntax a => a.hash.size = 32
+      | .ofString a | .ofNat a | .ofInt a | .ofSyntax a => a.hash.size = 64
       | .ofBool _ => True
       | .ofName a => ∃ i, idx.get? a = some i ∧ rev[i.toNat]? = some a) :
     ∃ bs, Writes (Ixon.putDataValueIndexed dv idx) bs ∧
@@ -737,7 +737,7 @@ theorem putKVMapIndexed_getKVMapIndexed_rw (idx : Ixon.NameIndex)
     (hwf : ∀ p ∈ kv.toList,
       (∃ i, idx.get? p.1 = some i ∧ rev[i.toNat]? = some p.1) ∧
       match p.2 with
-      | .ofString a | .ofNat a | .ofInt a | .ofSyntax a => a.hash.size = 32
+      | .ofString a | .ofNat a | .ofInt a | .ofSyntax a => a.hash.size = 64
       | .ofBool _ => True
       | .ofName a => ∃ i, idx.get? a = some i ∧ rev[i.toNat]? = some a) :
     ∃ bs, Writes (Ixon.putKVMapIndexed kv idx) bs ∧
@@ -746,7 +746,7 @@ theorem putKVMapIndexed_getKVMapIndexed_rw (idx : Ixon.NameIndex)
       (∀ p ∈ xs,
         (∃ i, idx.get? p.1 = some i ∧ rev[i.toNat]? = some p.1) ∧
         match p.2 with
-        | .ofString a | .ofNat a | .ofInt a | .ofSyntax a => a.hash.size = 32
+        | .ofString a | .ofNat a | .ofInt a | .ofSyntax a => a.hash.size = 64
         | .ofBool _ => True
         | .ofName a => ∃ i, idx.get? a = some i ∧ rev[i.toNat]? = some a) →
       ∃ bs, Writes (xs.foldlM (fun _ p => Ixon.putIdx p.1 idx *> Ixon.putDataValueIndexed p.2 idx) ()) bs ∧
@@ -813,7 +813,7 @@ theorem putMdataStackIndexed_getMdataStackIndexed_rw (idx : Ixon.NameIndex)
     (hwf : ∀ kv ∈ ms.toList, kv.size < UInt64.size ∧ ∀ p ∈ kv.toList,
       (∃ i, idx.get? p.1 = some i ∧ rev[i.toNat]? = some p.1) ∧
       match p.2 with
-      | .ofString a | .ofNat a | .ofInt a | .ofSyntax a => a.hash.size = 32
+      | .ofString a | .ofNat a | .ofInt a | .ofSyntax a => a.hash.size = 64
       | .ofBool _ => True
       | .ofName a => ∃ i, idx.get? a = some i ∧ rev[i.toNat]? = some a) :
     ∃ bs, Writes (Ixon.putMdataStackIndexed ms idx) bs ∧
@@ -822,7 +822,7 @@ theorem putMdataStackIndexed_getMdataStackIndexed_rw (idx : Ixon.NameIndex)
       (∀ kv ∈ xs, kv.size < UInt64.size ∧ ∀ p ∈ kv.toList,
         (∃ i, idx.get? p.1 = some i ∧ rev[i.toNat]? = some p.1) ∧
         match p.2 with
-        | .ofString a | .ofNat a | .ofInt a | .ofSyntax a => a.hash.size = 32
+        | .ofString a | .ofNat a | .ofInt a | .ofSyntax a => a.hash.size = 64
         | .ofBool _ => True
         | .ofName a => ∃ i, idx.get? a = some i ∧ rev[i.toNat]? = some a) →
       ∃ bs, Writes (xs.foldlM (fun _ kv => Ixon.putKVMapIndexed kv idx) ()) bs ∧
@@ -979,10 +979,10 @@ theorem getEnvWithCircuitMeta_append_section {envBytes sec : ByteArray}
 
 theorem putEnv_header_rw (env : Ixon.Env) (root : Address) (assumptions : Array Address)
     (hver : Ixon.Env.supportedEnvelopeVersion env.envelopeVersion = true)
-    (hroot : root.hash.size = 32)
-    (hmain : ∀ m, env.main = some m → m.hash.size = 32)
+    (hroot : root.hash.size = 64)
+    (hmain : ∀ m, env.main = some m → m.hash.size = 64)
     (hass_lt : assumptions.size < UInt64.size)
-    (hass_32 : ∀ a ∈ assumptions.toList, a.hash.size = 32) :
+    (hass_32 : ∀ a ∈ assumptions.toList, a.hash.size = 64) :
     ∃ bs, Writes (do
         putTagN 4 Ixon.Env.FLAG env.envelopeVersion
         Serialize.put root
@@ -1006,7 +1006,7 @@ theorem putEnv_header_rw (env : Ixon.Env) (root : Address) (assumptions : Array 
         for _ in [:n.toNat] do out := out.push (← Serialize.get)
         pure (tag.value, r, m, out)) bs (env.envelopeVersion, root, env.main, assumptions) := by
   have hflag : Ixon.Env.FLAG.toNat < 2 ^ 4 := by decide
-  have hass_list : ∀ (xs : List Address), (∀ a ∈ xs, a.hash.size = 32) →
+  have hass_list : ∀ (xs : List Address), (∀ a ∈ xs, a.hash.size = 64) →
       ∃ bs, Writes (xs.foldlM (fun _ a => Serialize.put a) ()) bs ∧
         ∀ acc, Reads (forIn (m := GetM) (List.range' 0 xs.length) acc fun _ s =>
           Serialize.get >>= fun a => pure (ForInStep.yield (s.push a))) bs (acc ++ xs.toArray) := by
@@ -1109,7 +1109,7 @@ theorem putEnv_header_rw (env : Ixon.Env) (root : Address) (assumptions : Array 
 theorem putBlobs_getBlobs_rw (blobs : Array (Address × ByteArray))
     (hsz : blobs.size < UInt64.size)
     (hhash : ∀ p ∈ blobs.toList, Address.blake3 p.2 = p.1)
-    (h32 : ∀ p ∈ blobs.toList, p.1.hash.size = 32)
+    (h32 : ∀ p ∈ blobs.toList, p.1.hash.size = 64)
     (hlen : ∀ p ∈ blobs.toList, p.2.size < UInt64.size) :
     ∃ bs, Writes (do
         putTagN 0 0 blobs.size.toUInt64
@@ -1128,7 +1128,7 @@ theorem putBlobs_getBlobs_rw (blobs : Array (Address × ByteArray))
           out := out.push (a, b)
         pure out) bs blobs := by
   have hlist : ∀ (xs : List (Address × ByteArray)),
-      (∀ p ∈ xs, Address.blake3 p.2 = p.1 ∧ p.1.hash.size = 32 ∧ p.2.size < UInt64.size) →
+      (∀ p ∈ xs, Address.blake3 p.2 = p.1 ∧ p.1.hash.size = 64 ∧ p.2.size < UInt64.size) →
       ∃ bs, Writes (xs.foldlM (fun _ p =>
           Serialize.put p.1 *> putTagN 0 0 p.2.size.toUInt64 *> putBytes p.2) ()) bs ∧
         ∀ acc, Reads (forIn (m := GetM) (List.range' 0 xs.length) acc fun _ s => do
@@ -1199,7 +1199,7 @@ theorem putBlobs_getBlobs_rw (blobs : Array (Address × ByteArray))
 theorem putComms_getComms_rw (comms : Array (Address × Ixon.Comm))
     (hsz : comms.size < UInt64.size)
     (h32 : ∀ p ∈ comms.toList,
-      p.1.hash.size = 32 ∧ p.2.secret.hash.size = 32 ∧ p.2.payload.hash.size = 32) :
+      p.1.hash.size = 64 ∧ p.2.secret.hash.size = 64 ∧ p.2.payload.hash.size = 64) :
     ∃ bs, Writes (do
         putTagN 0 0 comms.size.toUInt64
         for (a, c) in comms do
@@ -1214,7 +1214,7 @@ theorem putComms_getComms_rw (comms : Array (Address × Ixon.Comm))
           out := out.push (a, c)
         pure out) bs comms := by
   have hlist : ∀ (xs : List (Address × Ixon.Comm)),
-      (∀ p ∈ xs, p.1.hash.size = 32 ∧ p.2.secret.hash.size = 32 ∧ p.2.payload.hash.size = 32) →
+      (∀ p ∈ xs, p.1.hash.size = 64 ∧ p.2.secret.hash.size = 64 ∧ p.2.payload.hash.size = 64) →
       ∃ bs, Writes (xs.foldlM (fun _ p => Serialize.put p.1 *> Ixon.putComm p.2) ()) bs ∧
         ∀ acc, Reads (forIn (m := GetM) (List.range' 0 xs.length) acc fun _ s => do
           let a ← Serialize.get (α := Address)

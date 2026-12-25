@@ -341,8 +341,8 @@ mod doc_examples {
     let mut buf = Vec::new();
     claim.put(&mut buf);
     assert_eq!(buf[0], 0xE3, "Eval claim should start with 0xE3");
-    // 1 (tag) + 2 (scope) + 65 (context) + 64 (addresses) + 1 (opt=None)
-    assert_eq!(buf.len(), 1 + 2 + 65 + 64 + 1, "Eval claim no-asm = 133 bytes");
+    // 1 (tag) + 2 (scope) + 129 (context) + 128 (addresses) + 1 (opt=None)
+    assert_eq!(buf.len(), 1 + 2 + 129 + 128 + 1, "Eval claim no-asm = 261 bytes");
   }
 
   #[test]
@@ -360,12 +360,12 @@ mod doc_examples {
     let mut buf = Vec::new();
     proof.put(&mut buf);
     assert_eq!(buf[0], 0xF0, "Eval proof should start with 0xF0");
-    // 1 (tag) + 2 (scope) + 65 (context) + 64 (addresses) + 1 (opt)
-    // + 1 (len=4) + 4 (proof) = 138
-    assert_eq!(buf.len(), 138, "Eval proof no-asm + 4 proof bytes = 138 bytes");
-    assert_eq!(buf[133], 0x04, "proof.len byte should be 0x04");
+    // 1 (tag) + 2 (scope) + 129 (context) + 128 (addresses) + 1 (opt)
+    // + 1 (len=4) + 4 (proof) = 266
+    assert_eq!(buf.len(), 266, "Eval proof no-asm + 4 proof bytes = 266 bytes");
+    assert_eq!(buf[261], 0x04, "proof.len byte should be 0x04");
     assert_eq!(
-      &buf[134..138],
+      &buf[262..266],
       &[1, 2, 3, 4],
       "proof bytes should be [1,2,3,4]"
     );
@@ -384,8 +384,8 @@ mod doc_examples {
     assert_eq!(buf[0], 0xE4, "Check claim should start with 0xE4");
     assert_eq!(
       buf.len(),
-      1 + 2 + 65 + 32 + 1,
-      "Check claim no-asm = 101 bytes"
+      1 + 2 + 129 + 64 + 1,
+      "Check claim no-asm = 197 bytes"
     );
   }
 

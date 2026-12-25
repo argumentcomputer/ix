@@ -208,13 +208,13 @@ fn get_bin_str(ctx: &str, buf: &mut &[u8]) -> Result<String, String> {
 }
 
 fn get_addr(ctx: &str, buf: &mut &[u8]) -> Result<Address, String> {
-  if buf.len() < 32 {
+  if buf.len() < 64 {
     return Err(format!(
-      "circuit_meta: {ctx} address needs 32 bytes, have {}",
+      "circuit_meta: {ctx} address needs 64 bytes, have {}",
       buf.len()
     ));
   }
-  let (bytes, rest) = buf.split_at(32);
+  let (bytes, rest) = buf.split_at(64);
   *buf = rest;
   Address::from_slice(bytes)
     .map_err(|e| format!("circuit_meta: invalid {ctx} address: {e:?}"))
@@ -941,7 +941,7 @@ mod tests {
   use super::*;
 
   fn rep_addr(b: u8) -> Address {
-    Address::from_slice(&[b; 32]).unwrap()
+    Address::from_slice(&[b; 64]).unwrap()
   }
 
   fn golden_meta() -> CircuitMeta {
@@ -1020,8 +1020,8 @@ mod tests {
 
   fn expected_golden_section_bytes() -> Vec<u8> {
     let mut out = Vec::new();
-    // Outer §7 header: TagN(4, 0xE, 24) + TagN0(235)
-    out.extend_from_slice(&[0xE8, 0x10, 0x80, 0x6B]);
+    // Outer §7 header: TagN(4, 0xE, 24) + TagN0(427) = [0x81, 0x2B] (128 + 1*256 + 43 = 427)
+    out.extend_from_slice(&[0xE8, 0x10, 0x81, 0x2B]);
     // Header + aiurConfig + budget
     out.extend_from_slice(&[
       0x01, // version = 1
@@ -1033,7 +1033,7 @@ mod tests {
     ]);
     // byAddress (2 entries)
     out.push(0x02);
-    out.extend_from_slice(&[0x01; 32]);
+    out.extend_from_slice(&[0x01; 64]);
     out.extend_from_slice(&[
       0x83, 0x7D, // mask = 1021
       0x01, b'g', // group = "g"
@@ -1043,7 +1043,7 @@ mod tests {
       0x02, b'o', b'p', // intrinsic = "op"
       0x01, b'n', // fuelParam = "n"
     ]);
-    out.extend_from_slice(&[0x02; 32]);
+    out.extend_from_slice(&[0x02; 64]);
     out.extend_from_slice(&[
       0x83, 0xC2, // mask = 1090
       0x04, 0x08, // repr = FlatArray(8)
@@ -1054,10 +1054,10 @@ mod tests {
     out.extend_from_slice(&[0x01, 0x01, b'g', 0x01, 0x02, b'c', b'0']);
     // guesses (1 entry)
     out.extend_from_slice(&[0x01, 0x03]);
-    out.extend_from_slice(&[0x10; 32]);
-    out.extend_from_slice(&[0x20; 32]);
-    out.extend_from_slice(&[0x30; 32]);
-    out.extend_from_slice(&[0x40; 32]);
+    out.extend_from_slice(&[0x10; 64]);
+    out.extend_from_slice(&[0x20; 64]);
+    out.extend_from_slice(&[0x30; 64]);
+    out.extend_from_slice(&[0x40; 64]);
     out.extend_from_slice(&[0x01, b'f']);
     out
   }
@@ -1068,7 +1068,7 @@ mod tests {
     let mut buf = Vec::new();
     cm.put_section(&mut buf).unwrap();
     let expected = expected_golden_section_bytes();
-    assert_eq!(expected.len(), 239);
+    assert_eq!(expected.len(), 431);
     assert_eq!(
       buf, expected,
       "§7 wire bytes must match cross-language golden vector"

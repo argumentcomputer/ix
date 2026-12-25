@@ -30,19 +30,19 @@ def fixtures : Array (String × Ix.Claim) :=
     variants shared with `crates/ixon/src/proof.rs`). -/
 def compileFixture : String × Ix.Claim :=
   ("compile", .compile
-    { env := ⟨ByteArray.mk (Array.replicate 32 0x11)⟩
-      roleTable := some ⟨ByteArray.mk (Array.replicate 32 0x44)⟩
-      target := ⟨ByteArray.mk (Array.replicate 32 0x22)⟩
+    { env := ⟨ByteArray.mk (Array.replicate 64 0x11)⟩
+      roleTable := some ⟨ByteArray.mk (Array.replicate 64 0x44)⟩
+      target := ⟨ByteArray.mk (Array.replicate 64 0x22)⟩
       policy := .plainRc
       abiArity := 3
-      elfHash := ⟨ByteArray.mk (Array.replicate 32 0x33)⟩ })
+      elfHash := ⟨ByteArray.mk (Array.replicate 64 0x33)⟩ })
 
 /-- The variants whose claims may assume their binding (validator 4). -/
 def mayAssume (claim : Ix.Claim) : Bool :=
   Ix.Claim.variantMayAssume (Ix.Claim.variantOf claim)
 
 def fixtureText : String := Id.run do
-  let mut text := s!"# Ixon claims (object format {Ixon.Env.OBJECT_FORMAT}): name, BLAKE3, canonical bytes\n"
+  let mut text := s!"# Ixon claims (object format {Ixon.Env.OBJECT_FORMAT}): name, B2M16, canonical bytes\n"
   for (name, claim) in fixtures do
     text := text ++ s!"{name}\t{Ix.Claim.commit claim}\t{hexOfBytes (Ix.Claim.ser claim)}\n"
   return text

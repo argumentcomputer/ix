@@ -7356,6 +7356,6 @@ def arrayLtRecord : ByteArray :=
 /-- The address of the in-range theorem's record in `arrayLtRecord`. -/
 def arrayLtThm : Ixon.Address :=
   let bs := (hexBytes? "921916950bdaa3217f34b670cb8cbf989eb5cdb8bbb764cc08f0ab00192cc2ef".toList .empty).getD .empty
-  if h : bs.size = 32 then ⟨bs, h⟩ else Ixon.Address.replicate 0
+  if h : bs.size = 64 then ⟨bs, h⟩ else Ixon.Address.replicate 0
 
 end IxCC.Correct

@@ -126,7 +126,7 @@ theorem member_published {ixe : Ixon.Env} {sub : Ix.Environment} {cenv : Compile
   obtain ⟨count, rows⟩ := definition_rows two ran
   simp only [BlockRecords.recordsOf, Prod.mk.injEq] at hrec
   obtain ⟨-, -, haddr, hproj⟩ := hrec
-  have width : r.blockAddr.hash.size = 32 := by
+  have width : r.blockAddr.hash.size = 64 := by
     rw [(BlockLayout.runBlock_shape hr).addr]
     exact Ixon.Authenticated.admissionHash_width _
   refine ⟨count, fun j hj => ?_⟩

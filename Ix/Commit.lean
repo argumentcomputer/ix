@@ -45,9 +45,9 @@ def mkCompileEnv (phases : Ix.CompileM.CompilePhases) : Ix.CompileM.CompileEnv :
 -- Secret generation and commitment creation
 -- ============================================================================
 
-/-- Generate a random 32-byte secret for blinding a commitment. -/
+/-- Generate a random 64-byte secret for blinding a commitment. -/
 def generateSecret : IO Address := do
-  return ⟨← IO.getRandomBytes 32⟩
+  return ⟨← IO.getRandomBytes 64⟩
 
 /-- Create a commitment from a payload address.
     Returns the Comm structure and the commitment address. -/

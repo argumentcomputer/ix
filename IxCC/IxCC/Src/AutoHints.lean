@@ -234,11 +234,11 @@ private def isSafeDefnWithLvls (env : V3.Env) (fAddr : Ixon.Address)
         match (_root_.Ixon.getTagN 0).run { bytes, idx := 2 } with
         | .ok tag _ => tag.value == expectedLvls
         | .error _ _ => false
-    else if bytes.size ≥ 34 && bytes.get! 0 == 0xD7 then
+    else if bytes.size ≥ 66 && bytes.get! 0 == 0xD7 then
       -- Definition projection (`dPrj`) into a mutual block
       let parseProj : _root_.Ixon.GetM (Nat × Ixon.Address) := do
         let idx := (← _root_.Ixon.getTagN 0).value.toNat
-        let raw ← _root_.Ixon.getBytes 32
+        let raw ← _root_.Ixon.getBytes 64
         match Ixon.Address.ofBytes? raw with
         | some block => pure (idx, block)
         | none => throw "truncated dPrj block"
@@ -690,7 +690,7 @@ private def scanSharingAndRefs (recordSharing : Bool) :
       offsets := offsets.push (← get).idx
     skipExpr
   let numRefs := (← _root_.Ixon.getTagN 0).value.toNat
-  _root_.Ixon.checkCount numRefs.toUInt64 32
+  _root_.Ixon.checkCount numRefs.toUInt64 64
   let refsOffset := (← get).idx
   return (offsets, refsOffset, numRefs)
 
@@ -702,13 +702,13 @@ private def shareAt (bytes : ByteArray) (offsets : Array Nat) (i : UInt64) :
   | .ok e _ => some e
   | .error _ _ => none
 
-/-- O(1) direct 32-byte slice lookup in a constant's `refs` table. -/
+/-- O(1) direct 64-byte slice lookup in a constant's `refs` table. -/
 private def refSliceAt (bytes : ByteArray) (refsOffset numRefs : Nat) (i : UInt64) :
     Option Ixon.Address :=
   if i.toNat < numRefs then
-    let start := refsOffset + i.toNat * 32
-    if start + 32 ≤ bytes.size then
-      Ixon.Address.ofBytes? (bytes.extract start (start + 32))
+    let start := refsOffset + i.toNat * 64
+    if start + 64 ≤ bytes.size then
+      Ixon.Address.ofBytes? (bytes.extract start (start + 64))
     else none
   else none
 
@@ -1026,17 +1026,17 @@ def extractNamedMap (env : V3.Env) : Except String (Std.HashMap String Ixon.Addr
     (env.consts.toArray.map (·.1)).qsort fun a b => a.cmpBytes b == .lt
   let parseMeta : _root_.Ixon.GetM (Std.HashMap String Ixon.Address) := do
     let numNames := (← _root_.Ixon.getTagN 0).value
-    _root_.Ixon.checkCount numNames 33
+    _root_.Ixon.checkCount numNames 65
     let mut namesLookup : Std.HashMap Ixon.Address String := Std.HashMap.emptyWithCapacity numNames.toNat
     let mut nameRev : Array String := Array.mkEmpty numNames.toNat
     for _ in [0:numNames.toNat] do
-      let addrBytes ← _root_.Ixon.getBytes 32
+      let addrBytes ← _root_.Ixon.getBytes 64
       let some nmAddr := Ixon.Address.ofBytes? addrBytes | throw "§4 truncated name address"
       let tag ← _root_.Ixon.getU8
       let nm ← match tag with
         | 0 => pure ""
         | 1 =>
-          let pBytes ← _root_.Ixon.getBytes 32
+          let pBytes ← _root_.Ixon.getBytes 64
           let some pAddr := Ixon.Address.ofBytes? pBytes | throw "§4 truncated parent address"
           let len := (← _root_.Ixon.getTagN 0).value
           _root_.Ixon.checkCount len
@@ -1045,7 +1045,7 @@ def extractNamedMap (env : V3.Env) : Except String (Std.HashMap String Ixon.Addr
           let parent := namesLookup.getD pAddr ""
           pure (if parent.isEmpty then s else s!"{parent}.{s}")
         | 2 =>
-          let pBytes ← _root_.Ixon.getBytes 32
+          let pBytes ← _root_.Ixon.getBytes 64
           let some pAddr := Ixon.Address.ofBytes? pBytes | throw "§4 truncated parent address"
           let len := (← _root_.Ixon.getTagN 0).value
           _root_.Ixon.checkCount len
@@ -1078,8 +1078,8 @@ def extractNamedMap (env : V3.Env) : Except String (Std.HashMap String Ixon.Addr
     let st ← get
     if st.idx < st.bytes.size then
       let numComms := (← _root_.Ixon.getTagN 0).value
-      _root_.Ixon.checkCount numComms 96
-      skipBytes (numComms.toNat * 96)
+      _root_.Ixon.checkCount numComms 192
+      skipBytes (numComms.toNat * 192)
       let st6 ← get
       if st6.idx < st6.bytes.size then
         let tag ← _root_.Ixon.getTagN 4

@@ -159,14 +159,14 @@ def decodeMarginTableIxon (bytes : ByteArray) : Except String MarginTable := do
     let payload := bytes.extract 5 bytes.size
     let (ver, claimedRoot, proof?, entries) ← Ixon.runGetExact (do
       let ver ← Ixon.getU8
-      let rootBs ← Ixon.getBytes 32
+      let rootBs ← Ixon.getBytes 64
       let proof? ← Ix.Claim.getOptAddr
       let count := (← Ixon.getTagN 0).value.toNat
       if count == 0 || count > maxLeaves then
         throw s!"MarginTable: entry count {count} out of range 1..{maxLeaves}"
       let mut es : Array MarginEntry := Array.mkEmpty count
       for _ in [0:count] do
-        let addrBs ← Ixon.getBytes 32
+        let addrBs ← Ixon.getBytes 64
         let hasName ← Ixon.getU8
         let name ← match hasName with
           | 0 => pure none

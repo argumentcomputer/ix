@@ -47,7 +47,7 @@ fn put_option(value: &Option<Address>, out: &mut Vec<u8>) {
 
 fn get_address(input: &mut &[u8]) -> Result<Address, String> {
   let (bytes, rest) =
-    input.split_at_checked(32).ok_or("host statement: truncated address")?;
+    input.split_at_checked(64).ok_or("host statement: truncated address")?;
   *input = rest;
   Address::from_slice(bytes)
     .map_err(|error| format!("host statement: invalid address width: {error}"))

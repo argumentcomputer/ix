@@ -474,6 +474,7 @@ theorem accepted {binding : Admission.Binding} {limits : Admission.Limits} {ixe 
   have admitted₀ := admitted
   rw [Address.admissionHash_eq] at admitted₀
   have context := admissionContext_eq admitted₀ prelude decoded
+  dsimp only [Address.blake3Pure] at context
   rw [← Address.admissionHash_eq] at context
   exact ⟨tA, pre, constants, _, admitted, prelude, authentic, unique,
     (Admission.decodeRecords_ok_iff _ _ _).mp decoded, rfl, ⟨st', _, reads⟩, context⟩

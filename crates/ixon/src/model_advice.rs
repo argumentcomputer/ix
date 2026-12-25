@@ -137,7 +137,7 @@ impl<'a> Reader<'a> {
   }
 
   fn address(&mut self) -> Result<Address, String> {
-    Address::from_slice(self.take(32)?)
+    Address::from_slice(self.take(64)?)
       .map_err(|e| format!("model advice: bad address: {e}"))
   }
 

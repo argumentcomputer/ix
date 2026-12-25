@@ -97,7 +97,7 @@ def checker : Ix.Cli.TableAdmission.Checker where
 
 /-- Byte-level role-table admission entrypoint for `Ix.Ledger.VerifiedExit.VerifierBundle`. -/
 def admitRoleTableBytes (addrBytes bindingBytes envIxeBytes : ByteArray) : Bool :=
-  if addrBytes.size != 32 then false
+  if addrBytes.size != 64 then false
   else
     match Ixon.deEnvVerifiedLazy envIxeBytes Ixon.loadMaxDepth with
     | .error _ => false

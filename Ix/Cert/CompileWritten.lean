@@ -451,12 +451,12 @@ private theorem opt_hint_eq_of_beq {x y : Option Lean.ReducibilityHints} (h : (x
 is 32 bytes and present in `artifact.consts`, and `Ixon.CircuitMeta.serSection`
 round-trips canonically through `Ixon.CircuitMeta.getSection` with exact EOF. -/
 structure CircuitMetaValid (artifact : Ixon.Env) (cm : Ixon.CircuitMeta) : Prop where
-  byAddress : ∀ p ∈ cm.byAddress, p.1.hash.size = 32 ∧ artifact.consts.contains p.1 = true
+  byAddress : ∀ p ∈ cm.byAddress, p.1.hash.size = 64 ∧ artifact.consts.contains p.1 = true
   guesses : ∀ g ∈ cm.guesses,
-    g.subject.hash.size = 32 ∧ artifact.consts.contains g.subject = true ∧
-    g.checker.hash.size = 32 ∧ artifact.consts.contains g.checker = true ∧
-    g.theoremAddr.hash.size = 32 ∧ artifact.consts.contains g.theoremAddr = true ∧
-    ∀ ca, g.compAddr = some ca → ca.hash.size = 32 ∧ artifact.consts.contains ca = true
+    g.subject.hash.size = 64 ∧ artifact.consts.contains g.subject = true ∧
+    g.checker.hash.size = 64 ∧ artifact.consts.contains g.checker = true ∧
+    g.theoremAddr.hash.size = 64 ∧ artifact.consts.contains g.theoremAddr = true ∧
+    ∀ ca, g.compAddr = some ca → ca.hash.size = 64 ∧ artifact.consts.contains ca = true
   roundTrip : ∃ sec : ByteArray,
     Ixon.CircuitMeta.serSection cm = .ok sec ∧
     Ixon.runGetExact Ixon.CircuitMeta.getSection sec = .ok cm ∧
@@ -484,9 +484,9 @@ private theorem except_bind_ok {ε α β : Type} {x : Except ε α} {f : α → 
 
 private theorem checkCircuitMetaAddr_ok {artifact : Ixon.Env} {ctx : String} {addr : Address}
     (h : Ix.CompileM.checkCircuitMetaAddr artifact ctx addr = .ok ()) :
-    addr.hash.size = 32 ∧ artifact.consts.contains addr = true := by
+    addr.hash.size = 64 ∧ artifact.consts.contains addr = true := by
   unfold Ix.CompileM.checkCircuitMetaAddr at h
-  by_cases hsz : addr.hash.size = 32
+  by_cases hsz : addr.hash.size = 64
   · by_cases hmem : artifact.consts.contains addr = true
     · exact ⟨hsz, hmem⟩
     · simp [hsz, hmem, throw, throwThe, MonadExceptOf.throw] at h
@@ -537,7 +537,7 @@ theorem validateCircuitMeta_ok {artifact : Ixon.Env} {cm : Ixon.CircuitMeta}
     · exact circuitMeta_eq_of_beq hbeq
     · simp [hbeq, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
   subst hcm
-  have hByAddr' : ∀ p ∈ cm'.byAddress, p.1.hash.size = 32 ∧ artifact.consts.contains p.1 = true := by
+  have hByAddr' : ∀ p ∈ cm'.byAddress, p.1.hash.size = 64 ∧ artifact.consts.contains p.1 = true := by
     have hall := array_forIn_except_unit_ok
       (f := fun p : Address × Ixon.CircuitFnSchedule =>
         Ix.CompileM.checkCircuitMetaAddr artifact "byAddress" p.1)
@@ -545,10 +545,10 @@ theorem validateCircuitMeta_ok {artifact : Ixon.Env} {cm : Ixon.CircuitMeta}
     intro p hp
     exact checkCircuitMetaAddr_ok (hall p hp)
   have hGuesses' : ∀ g ∈ cm'.guesses,
-      g.subject.hash.size = 32 ∧ artifact.consts.contains g.subject = true ∧
-      g.checker.hash.size = 32 ∧ artifact.consts.contains g.checker = true ∧
-      g.theoremAddr.hash.size = 32 ∧ artifact.consts.contains g.theoremAddr = true ∧
-      ∀ ca, g.compAddr = some ca → ca.hash.size = 32 ∧ artifact.consts.contains ca = true := by
+      g.subject.hash.size = 64 ∧ artifact.consts.contains g.subject = true ∧
+      g.checker.hash.size = 64 ∧ artifact.consts.contains g.checker = true ∧
+      g.theoremAddr.hash.size = 64 ∧ artifact.consts.contains g.theoremAddr = true ∧
+      ∀ ca, g.compAddr = some ca → ca.hash.size = 64 ∧ artifact.consts.contains ca = true := by
     let checkG : Ixon.CircuitGuessMeta → Except String Unit := fun g =>
       Ix.CompileM.checkCircuitMetaAddr artifact "guess.subject" g.subject >>= fun _ =>
       Ix.CompileM.checkCircuitMetaAddr artifact "guess.checker" g.checker >>= fun _ =>

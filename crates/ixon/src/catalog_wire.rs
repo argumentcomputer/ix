@@ -80,10 +80,10 @@ fn put_addr32(a: &Address, buf: &mut Vec<u8>) {
 }
 
 fn get_addr32(buf: &mut &[u8]) -> Result<Address, String> {
-  if buf.len() < 32 {
-    return Err("catalog_wire: EOF reading 32-byte address".into());
+  if buf.len() < 64 {
+    return Err("catalog_wire: EOF reading 64-byte address".into());
   }
-  let (head, rest) = buf.split_at(32);
+  let (head, rest) = buf.split_at(64);
   *buf = rest;
   Address::from_slice(head).map_err(|e| format!("catalog_wire: invalid address: {e}"))
 }

@@ -144,7 +144,7 @@ theorem finishConstant_shape {info : Ixon.ConstantInfo} (hinfo : NotPrj info) (b
     buildBlockConstant_section hb, fun p hp => by simp [BlockResult.mk'] at hp⟩
 
 theorem inductiveProjections_rows (i : Ix.InductiveVal) (indMeta : Ixon.ConstantMeta)
-    (pairs : Array (Ix.Name × Ixon.ConstantMeta)) (addr : Address) (width : addr.hash.size = 32) :
+    (pairs : Array (Ix.Name × Ixon.ConstantMeta)) (addr : Address) (width : addr.hash.size = 64) :
     ∀ p ∈ buildInductiveProjections i indMeta pairs addr, ProjectsTo addr p.2.1 := by
   intro p hp
   unfold buildInductiveProjections at hp
@@ -209,7 +209,7 @@ theorem finishInductive_shape (i : Ix.InductiveVal) (ind : Ixon.Inductive) (indM
       (inductiveProjections_modes i indMeta pairs _ p hp)⟩
   exact inductiveProjections_rows i indMeta pairs _ (Ixon.Authenticated.admissionHash_width _) p hp
 
-theorem mutualProjections_rows (classes : List MutConst) (owner : Address) (width : owner.hash.size = 32)
+theorem mutualProjections_rows (classes : List MutConst) (owner : Address) (width : owner.hash.size = 64)
     (metas : Array (Ix.Name × Ixon.ConstantMeta)) :
     ∀ p ∈ buildMutualProjections classes owner metas, ProjectsTo owner p.2.1 := by
   intro p hp

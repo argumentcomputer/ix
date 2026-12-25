@@ -51,8 +51,8 @@ def LEAF_DOMAIN : UInt8 := 0x00
 /-- Domain-separation prefix for internal-node hashes. -/
 def NODE_DOMAIN : UInt8 := 0x01
 
-/-- 32-byte zero sentinel used as canonical-tree padding. -/
-def ZERO_SENTINEL : ByteArray := ⟨Array.replicate 32 0⟩
+/-- 64-byte zero sentinel used as canonical-tree padding. -/
+def ZERO_SENTINEL : ByteArray := ⟨Array.replicate 64 0⟩
 
 /-- The fixed zero-sentinel address. -/
 def zeroAddress : Address := ⟨ZERO_SENTINEL⟩
@@ -366,20 +366,19 @@ private theorem addr_beq_eq_true (a b : Address) : (a == b) = true ↔ a = b := 
   simp [Array.ext_iff]
   exact ⟨fun ⟨h, f⟩ => ⟨h, fun i hi _ => f i hi⟩, fun ⟨h, f⟩ => ⟨h, fun i hi => f i hi (h ▸ hi)⟩⟩
 
-private theorem blake3_hash_size (x : ByteArray) : (Address.blake3 x).hash.size = 32 := by
-  unfold Address.blake3 Address.ofHasher
-  exact (Blake3.Rust.Hasher.finalizeWithLength _ 32 Address.digestLen_lt_wordBound).property
+private theorem blake3_hash_size (x : ByteArray) : (Address.blake3 x).hash.size = 64 :=
+  Address.b2m16Pure_size x
 
-/-- Every `leafHash` digest is exactly 32 bytes. -/
-theorem leafHash_hash_size (addr : Address) : (leafHash addr).hash.size = 32 :=
+/-- Every `leafHash` digest is exactly 64 bytes. -/
+theorem leafHash_hash_size (addr : Address) : (leafHash addr).hash.size = 64 :=
   blake3_hash_size _
 
-/-- Every `nodeHash` digest is exactly 32 bytes. -/
-theorem nodeHash_hash_size (left right : Address) : (nodeHash left right).hash.size = 32 :=
+/-- Every `nodeHash` digest is exactly 64 bytes. -/
+theorem nodeHash_hash_size (left right : Address) : (nodeHash left right).hash.size = 64 :=
   blake3_hash_size _
 
-/-- The `zeroAddress` padding sentinel is exactly 32 bytes. -/
-theorem zeroAddress_hash_size : zeroAddress.hash.size = 32 := by
+/-- The `zeroAddress` padding sentinel is exactly 64 bytes. -/
+theorem zeroAddress_hash_size : zeroAddress.hash.size = 64 := by
   simp [zeroAddress, ZERO_SENTINEL, ByteArray.size]
 
 private theorem byteArray_data_toList_eq_iff (a b : ByteArray) :
@@ -448,7 +447,7 @@ private theorem blake3_topPreimage (leaf : Address) (rpath : List (Address × Bo
     cases isLeft <;> rfl
 
 private theorem evalRevPath_hash_size (cur : Address) (rpath : List (Address × Bool))
-    (h : cur.hash.size = 32) : (evalRevPath cur rpath).hash.size = 32 := by
+    (h : cur.hash.size = 64) : (evalRevPath cur rpath).hash.size = 64 := by
   cases rpath with
   | nil => exact h
   | cons hd rest =>
@@ -508,9 +507,9 @@ theorem evalMerklePath_push (cur : Address) (path : MerklePath) (sib : Address) 
   unfold evalMerklePath
   exact Array.foldl_push
 
-/-- `evalMerklePath` preserves the 32-byte digest length. -/
-theorem evalMerklePath_hash_size (cur : Address) (path : MerklePath) (h : cur.hash.size = 32) :
-    (evalMerklePath cur path).hash.size = 32 := by
+/-- `evalMerklePath` preserves the 64-byte digest length. -/
+theorem evalMerklePath_hash_size (cur : Address) (path : MerklePath) (h : cur.hash.size = 64) :
+    (evalMerklePath cur path).hash.size = 64 := by
   rw [evalMerklePath_eq_evalRevPath]
   exact evalRevPath_hash_size cur _ h
 
@@ -576,7 +575,7 @@ private theorem pathIndex_eq_walkRevIndex (path : MerklePath) :
   rw [pathIndex, ← Array.foldr_toList, walkRevIndex_zero_reverse]
 
 private def allHashSize32 (arr : Array Address) : Prop :=
-  ∀ i (hi : i < arr.size), arr[i].hash.size = 32
+  ∀ i (hi : i < arr.size), arr[i].hash.size = 64
 
 private theorem reduceLevel_size (level : Array Address) :
     (reduceLevel level).size = (level.size + 1) / 2 := by
@@ -596,7 +595,7 @@ private theorem reduceLevel_allHashSize32 (level : Array Address) :
   exact nodeHash_hash_size _ _
 
 private theorem nodeAt_hash_size (arr : Array Address) (hall : allHashSize32 arr) (i : Nat) :
-    (nodeAt arr i).hash.size = 32 := by
+    (nodeAt arr i).hash.size = 64 := by
   unfold nodeAt
   split
   · exact hall i ‹_›
@@ -747,9 +746,9 @@ private theorem walkTower_spec (leaves : Array Address) (leaf : Address)
         simp only [evalRevPath] at heq
         dsimp only
         have hall := towerInv_allHashSize32 hrest
-        have htl_sz : (next[2 * pos]'h2).hash.size = 32 := hall (2 * pos) h2
-        have htr_sz : (nodeAt next (2 * pos + 1)).hash.size = 32 := nodeAt_hash_size next hall _
-        have hc_sz : (evalRevPath (leafHash leaf) rrest).hash.size = 32 :=
+        have htl_sz : (next[2 * pos]'h2).hash.size = 64 := hall (2 * pos) h2
+        have htr_sz : (nodeAt next (2 * pos + 1)).hash.size = 64 := nodeAt_hash_size next hall _
+        have hc_sz : (evalRevPath (leafHash leaf) rrest).hash.size = 64 :=
           evalRevPath_hash_size _ _ (leafHash_hash_size leaf)
         by_cases hboth :
             (if isLeft then sib else evalRevPath (leafHash leaf) rrest) = next[2 * pos]'h2 ∧
@@ -1280,12 +1279,12 @@ def nodeHashV1 (left right : AddressV1) : AddressV1 :=
 
 private def isStrictlySortedAddrsV1 (xs : Array AddressV1) : Bool := Id.run do
   for i in [1:xs.size] do
-    if xs[i - 1]!.cmpBytes xs[i]! != .lt then
+    if Address.cmpBytes xs[i - 1]! xs[i]! != .lt then
       return false
   return true
 
 private def sortAddrsV1 (xs : Array AddressV1) : Array AddressV1 :=
-  xs.qsort fun a b => a.cmpBytes b == .lt
+  xs.qsort fun a b => Address.cmpBytes a b == .lt
 
 private def dedupSortedAddrsV1 (xs : Array AddressV1) : Array AddressV1 := Id.run do
   if xs.isEmpty then return #[]
@@ -1394,7 +1393,7 @@ private theorem addrV1_beq_eq_true (a b : AddressV1) : (a == b) = true ↔ a = b
   cases b with | mk hb =>
   cases ha with | mk da =>
   cases hb with | mk db =>
-  simp only [BEq.beq, instBEqAddressV1.beq, ByteArray.beq, AddressV1.mk.injEq,
+  simp only [BEq.beq, instBEqAddress.beq, ByteArray.beq, Address.mk.injEq,
     ByteArray.mk.injEq, Array.isEqv_eq_decide]
   simp [Array.ext_iff]
   exact ⟨fun ⟨h, f⟩ => ⟨h, fun i hi _ => f i hi⟩,

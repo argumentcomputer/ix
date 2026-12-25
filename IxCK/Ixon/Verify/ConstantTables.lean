@@ -151,9 +151,9 @@ theorem getMany_reads (getm : Ixon.GetM α) (encode : α → ByteArray)
     simpa [listBytes] using hall
 
 /-- An address is in the production wire domain exactly when its payload has
-    the 32 bytes consumed by the decoder. -/
+    the 64 bytes consumed by the decoder. -/
 def AddressWireWF (address : Address) : Prop :=
-  address.hash.size = 32
+  address.hash.size = 64
 
 theorem putAddress_writes (address : Address) :
     Writes (Ixon.Serialize.put address) address.hash := by
@@ -162,7 +162,7 @@ theorem putAddress_writes (address : Address) :
 
 theorem getAddress_reads (address : Address) (h : AddressWireWF address) :
     Reads (Ixon.Serialize.get : Ixon.GetM Address) address.hash address := by
-  change Reads (Address.mk <$> Ixon.getBytes 32) address.hash address
+  change Reads (Address.mk <$> Ixon.getBytes 64) address.hash address
   rw [← h]
   simpa using
     Ixon.Verify.Codec.Constant.reads_map Address.mk

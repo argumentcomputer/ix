@@ -16,9 +16,9 @@ open Ix.Kernel.Reader (preludeFor)
 
 universe v
 
-/-- An admission-hash address is 32 bytes. -/
-theorem admissionHash_width (bytes : ByteArray) : (Address.admissionHash bytes).hash.size = 32 :=
-  (Blake3.Pure.hash bytes).property
+/-- An admission-hash address is 64 bytes (`B2M16`). -/
+theorem admissionHash_width (bytes : ByteArray) : (Address.admissionHash bytes).hash.size = 64 :=
+  Address.admissionHash_size bytes
 
 theorem checkBytes_eq : checkBytes = Admission.checkBytes Address.blake3Pure := rfl
 

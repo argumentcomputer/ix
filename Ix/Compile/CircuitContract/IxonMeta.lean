@@ -190,7 +190,7 @@ private def mergeClosureRangeCheck (acc next : CircuitRangeCheckMode) :
   | a, b => throw (.conflictingClosureRangeCheck a b)
 
 private def checkAddress32 (name : Lean.Name) (addr : Address) : Except String Unit := do
-  if addr.hash.size != 32 then
+  if addr.hash.size != 64 then
     throw (toString (CircuitContractError.invalidAddress name (toString addr)))
 
 private def lookupGuessAddr (nameToAddr : Std.HashMap Lean.Name Address)

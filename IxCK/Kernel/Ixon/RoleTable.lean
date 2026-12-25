@@ -111,17 +111,17 @@ def Ascending : List Role → Bool
 /-- An evidence entry's address width. -/
 def Evidence.wide : Evidence Address → Bool
   | .defeq => true
-  | .proof a => a.hash.size == 32
+  | .proof a => a.hash.size == 64
 
 /-- **The format's domain**: what the binding section can encode, exactly
 once. -/
 def wireWF (t : RoleTable) : Bool :=
   decide (t.version < 256) && decide (t.bound.size < 256) && decide (t.evidence.size < 256) &&
-  t.bound.toList.all (fun p => p.2.hash.size == 32) &&
+  t.bound.toList.all (fun p => p.2.hash.size == 64) &&
   t.evidence.toList.all (fun p => decide (p.2.size < 256) && p.2.toList.all Evidence.wide) &&
   Ascending (t.bound.toList.map (·.1)) && Ascending (t.evidence.toList.map (·.1))
 
-/-- The 32 bytes of an address. -/
+/-- The 64 bytes of an address. -/
 def encAddr (a : Address) : List UInt8 := a.hash.data.toList
 
 def encBound (p : Role × Address) : List UInt8 := p.1.idx.toUInt8 :: encAddr p.2
@@ -143,7 +143,7 @@ def encode (t : RoleTable) : List UInt8 :=
 def toBytes (t : RoleTable) : ByteArray := ⟨t.encode.toArray⟩
 
 def decAddr (bs : List UInt8) : Option (Address × List UInt8) :=
-  if 32 ≤ bs.length then some (⟨⟨(bs.take 32).toArray⟩⟩, bs.drop 32) else none
+  if 64 ≤ bs.length then some (⟨⟨(bs.take 64).toArray⟩⟩, bs.drop 64) else none
 
 def decBound : Nat → List UInt8 → Option (List (Role × Address) × List UInt8)
   | 0, bs => some ([], bs)
@@ -204,9 +204,9 @@ theorem toNat_toUInt8 (b : UInt8) : b.toNat.toUInt8 = b := by
 theorem idx_toUInt8 (r : Role) : r.idx.toUInt8.toNat = r.idx :=
   toUInt8_toNat_of_lt (Nat.lt_trans (Role.idx_lt r) (by decide))
 
-theorem decAddr_encAddr (a : Address) (h : a.hash.size = 32) (rest : List UInt8) :
+theorem decAddr_encAddr (a : Address) (h : a.hash.size = 64) (rest : List UInt8) :
     decAddr (encAddr a ++ rest) = some (a, rest) := by
-  have hl : (encAddr a).length = 32 := by simpa [encAddr] using h
+  have hl : (encAddr a).length = 64 := by simpa [encAddr] using h
   unfold decAddr
   rw [if_pos (by simp [hl])]
   rw [List.take_append_of_le_length (by omega), List.take_of_length_le (by omega),
@@ -216,7 +216,7 @@ theorem decAddr_encAddr (a : Address) (h : a.hash.size = 32) (rest : List UInt8)
     | mk data => simp [encAddr]
 
 theorem decAddr_inv {bs rest : List UInt8} {a : Address} (h : decAddr bs = some (a, rest)) :
-    bs = encAddr a ++ rest ∧ a.hash.size = 32 := by
+    bs = encAddr a ++ rest ∧ a.hash.size = 64 := by
   unfold decAddr at h
   split at h
   · rename_i hl
@@ -227,11 +227,11 @@ theorem decAddr_inv {bs rest : List UInt8} {a : Address} (h : decAddr bs = some 
   · cases h
 
 theorem decBound_enc (rest : List UInt8) :
-    ∀ (l : List (Role × Address)), (∀ p ∈ l, p.2.hash.size = 32) →
+    ∀ (l : List (Role × Address)), (∀ p ∈ l, p.2.hash.size = 64) →
       decBound l.length (l.flatMap encBound ++ rest) = some (l, rest)
   | [], _ => rfl
   | (r, a) :: l, h => by
-    have ha : a.hash.size = 32 := h (r, a) (List.mem_cons_self ..)
+    have ha : a.hash.size = 64 := h (r, a) (List.mem_cons_self ..)
     have ih := decBound_enc rest l (fun p hp => h p (List.mem_cons_of_mem _ hp))
     simp only [List.flatMap_cons, List.length_cons, encBound, List.cons_append, List.append_assoc]
     simp only [decBound, idx_toUInt8, Role.ofIdx?_idx, Option.bind_eq_bind, Option.bind_some,
@@ -240,7 +240,7 @@ theorem decBound_enc (rest : List UInt8) :
 theorem decBound_inv :
     ∀ {n : Nat} {bs rest : List UInt8} {l : List (Role × Address)},
       decBound n bs = some (l, rest) →
-      bs = l.flatMap encBound ++ rest ∧ l.length = n ∧ ∀ p ∈ l, p.2.hash.size = 32
+      bs = l.flatMap encBound ++ rest ∧ l.length = n ∧ ∀ p ∈ l, p.2.hash.size = 64
   | 0, bs, rest, l, h => by
     simp only [decBound, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
@@ -278,7 +278,7 @@ theorem decEvidence_enc (e : Evidence Address) (h : Evidence.wide e = true) (res
   cases e with
   | defeq => rfl
   | proof a =>
-    have ha : a.hash.size = 32 := by simpa [Evidence.wide] using h
+    have ha : a.hash.size = 64 := by simpa [Evidence.wide] using h
     simp only [encEvidence, List.cons_append, decEvidence, Option.bind_eq_bind,
       decAddr_encAddr a ha, Option.bind_some, Option.pure_def]
 
@@ -401,7 +401,7 @@ theorem decEntries_inv :
 theorem wireWF_iff (t : RoleTable) :
     t.wireWF = true ↔
       t.version < 256 ∧ t.bound.size < 256 ∧ t.evidence.size < 256 ∧
-      (∀ p ∈ t.bound.toList, p.2.hash.size = 32) ∧ (∀ p ∈ t.evidence.toList, EntryOk p) ∧
+      (∀ p ∈ t.bound.toList, p.2.hash.size = 64) ∧ (∀ p ∈ t.evidence.toList, EntryOk p) ∧
       Ascending (t.bound.toList.map (·.1)) = true ∧
       Ascending (t.evidence.toList.map (·.1)) = true := by
   simp only [wireWF, EntryOk, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,

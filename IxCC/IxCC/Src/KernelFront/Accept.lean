@@ -65,9 +65,9 @@ namespace IxCC.Src.KernelFront
 
 open Ix.Kernel (ConstRef Role)
 
-/-- The kernel entry's content hash: IxCC's pure BLAKE3
-(`IxCC.Ixon.Address.blake3Pure`), with the kernel's address type. -/
-def hash (bytes : ByteArray) : KAddr := ⟨(Ixon.Address.blake3Pure bytes).hash⟩
+/-- The kernel entry's content hash: IxCC's pure `B2M16`
+(`IxCC.Ixon.Address.b2m16Pure`), with the kernel's 64-byte address type. -/
+def hash (bytes : ByteArray) : KAddr := ⟨(Ixon.Address.b2m16Pure bytes).hash⟩
 
 /-- The kernel's address of one of IxCC's. -/
 def kaddr (a : Ixon.Address) : KAddr := ⟨a.hash⟩

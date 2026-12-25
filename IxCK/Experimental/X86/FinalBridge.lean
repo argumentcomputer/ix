@@ -39,7 +39,7 @@ def mkTagBytesLoop (tag : UInt8) : Nat → Array UInt8 → Array UInt8
   | n + 1, acc => mkTagBytesLoop tag n (acc.push tag)
 
 def mkTagAddress (tag : UInt8) : Address :=
-  ⟨ByteArray.mk (mkTagBytesLoop tag 32 (Array.emptyWithCapacity 32))⟩
+  ⟨ByteArray.mk (mkTagBytesLoop tag 64 (Array.emptyWithCapacity 64))⟩
 
 /-- Universe-polymorphic identity type `∀ (α : Sort (u + 1)), α → α`. -/
 def bridgePolyIdType : Expr .anon :=

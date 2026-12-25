@@ -488,23 +488,11 @@ def runtimeRulings : RuntimeRulings where
   implementations := #[(`Ix.Kernel.withExclusive, `Ix.Kernel.withExclusiveUnsafe)]
   elaborationModules := #[`IxCK.Kernel.BasisGen]
 
-/-- The one execution substitution admitted on an assumption rather than a
-proof (`docs/kernel.md`, "Trust surface"): the root
-library's admission hash `Address.admissionHash`
-(`Ix/Address/Admission.lean`), defined as pure BLAKE3 (`Address.blake3Pure`),
-executes as the Rust BLAKE3 `Address.blake3` (`@[implemented_by]`), on the
-explicit assumption that the two agree on every input
-(`Tests.Ix.Kernel.AddressPure` compares them on fixture inputs); with it, the
-Rust backend's foreign primitives. Compiled IR calls only `hasherInit`,
-`hasherUpdate`, and `hasherFinalize`; the logical-body `.extern` walk also
-sees the sibling `hasherInitKeyed` and `hasherInitDeriveKey` fields of
-`Blake3.Rust.instHasherOpsHasher` passed by `Blake3.Rust.Hasher.finalizeWithLength`.
-The root library's authenticated entries (`Ixon.Authenticated`) are audited with
-`runtimeRulings` and exactly this list; no kernel closure admits it. -/
-def assumedSubstitutions : Array AssumedSubstitution :=
-  #[{ source := `Address.admissionHash, target := `Address.blake3,
-      externs := #[`Blake3.Rust.hasherInit, `Blake3.Rust.hasherInitKeyed,
-        `Blake3.Rust.hasherInitDeriveKey, `Blake3.Rust.hasherUpdate, `Blake3.Rust.hasherFinalize] }]
+/-- Assumed execution substitutions for authenticated root entries: **empty**
+(`#[]`). With the `Ix 0.6` `64 B` `B2M16` cutover, `Address.admissionHash`
+(`Ix/Address/Admission.lean`) executes pure Lean `Address.b2m16Pure` directly
+with zero `@[implemented_by]` substitutions and zero foreign code. -/
+def assumedSubstitutions : Array AssumedSubstitution := #[]
 
 end Ix.Kernel.Audit
 

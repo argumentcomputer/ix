@@ -183,7 +183,7 @@ private def getStr16 : GetM String := do
 private def putAddr (a : Address) : PutM Unit := putBytes a.hash
 
 private def getAddr : GetM Address := do
-  let bytes ← getBytes 32
+  let bytes ← getBytes 64
   return ⟨bytes⟩
 
 def putMember (m : Member) : PutM Unit := do

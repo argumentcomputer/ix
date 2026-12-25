@@ -64,7 +64,7 @@ end MigratedKind
 
 /-- One deterministic mapping from a `v0.5` 32-byte address to its `v1.0` 64-byte address. -/
 structure MigrationEntry where
-  oldAddr : Address
+  oldAddr : AddressV05
   newAddr : AddressV1
   kind : MigratedKind
   deriving BEq, Repr, Inhabited
@@ -72,7 +72,7 @@ structure MigrationEntry where
 /-- Canonical `E9 11` migration manifest. -/
 structure MigrationManifest where
   version : IxVersion := IxVersion.current
-  sourceEnvRoot : Address
+  sourceEnvRoot : AddressV05
   targetEnvRoot : AddressV1
   entries : Array MigrationEntry
   deriving BEq, Repr, Inhabited
@@ -81,7 +81,7 @@ private def entryCmp (a b : MigrationEntry) : Ordering :=
   match a.oldAddr.cmpBytes b.oldAddr with
   | .eq =>
     match compare a.kind.toUInt8 b.kind.toUInt8 with
-    | .eq => a.newAddr.cmpBytes b.newAddr
+    | .eq => Address.cmpBytes a.newAddr b.newAddr
     | o => o
   | o => o
 
@@ -96,11 +96,44 @@ private def checkStrictlySorted (entries : Array MigrationEntry) : Except String
     if !(entryKeyLt entries[i - 1]! entries[i]!) then
       throw s!"MigrationManifest: entries at {i - 1} and {i} are not strictly sorted by (oldAddr, kind)"
 
-private def zeroAddr32 : Address := ⟨⟨Array.replicate 32 0⟩⟩
+private def zeroAddr32 : AddressV05 := AddressV05.zero
+
+private def leafHashV05 (a : AddressV05) : AddressV05 :=
+  AddressV05.blake3Pure (ByteArray.mk #[0x00] ++ a.hash)
+
+private def nodeHashV05 (l r : AddressV05) : AddressV05 :=
+  AddressV05.blake3Pure (ByteArray.mk #[0x01] ++ l.hash ++ r.hash)
+
+private def reduceLevelV05 (level : Array AddressV05) : Array AddressV05 :=
+  Array.ofFn (n := (level.size + 1) / 2) fun ⟨k, hk⟩ =>
+    let l := level[2 * k]'(by omega)
+    let r := if h : 2 * k + 1 < level.size then level[2 * k + 1]'h else zeroAddr32
+    nodeHashV05 l r
+
+private def buildTreeV05 (level : Array AddressV05) : AddressV05 :=
+  if _ : level.size ≤ 1 then level[0]!
+  else buildTreeV05 (reduceLevelV05 level)
+termination_by level.size
+decreasing_by
+  simp [reduceLevelV05]
+  omega
+
+private def merkleRootCanonicalV05 (leaves : Array AddressV05) : Option AddressV05 :=
+  let sorted := leaves.qsort fun a b => a.cmpBytes b == .lt
+  let dedup : Array AddressV05 := Id.run do
+    if sorted.isEmpty then return #[]
+    let mut out : Array AddressV05 := (Array.emptyWithCapacity sorted.size).push sorted[0]!
+    for i in [1:sorted.size] do
+      if !(sorted[i]! == sorted[i - 1]!) then
+        out := out.push sorted[i]!
+    return out
+  if dedup.isEmpty then none
+  else if dedup.size == 1 then some (leafHashV05 dedup[0]!)
+  else some (buildTreeV05 (dedup.map leafHashV05))
 
 /-- Build a canonical sorted manifest, rejecting duplicate `(oldAddr, kind)` entries
 and wrong address widths. -/
-def build (sourceEnvRoot : Address) (targetEnvRoot : AddressV1)
+def build (sourceEnvRoot : AddressV05) (targetEnvRoot : AddressV1)
     (entries : Array MigrationEntry) : Except String MigrationManifest := do
   if sourceEnvRoot.hash.size != 32 then
     throw s!"MigrationManifest: sourceEnvRoot has {sourceEnvRoot.hash.size} bytes, expected 32"
@@ -120,7 +153,7 @@ entries, computing both `Merkle` v0.5 and `MerkleV1` (128 B single-block) roots.
 def fromEntries (entries : Array MigrationEntry) : Except String MigrationManifest := do
   let oldAddrs := entries.map (·.oldAddr)
   let newAddrs := entries.map (·.newAddr)
-  let srcRoot := (Ix.Merkle.merkleRootCanonical oldAddrs).getD zeroAddr32
+  let srcRoot := (merkleRootCanonicalV05 oldAddrs).getD zeroAddr32
   let dstRoot := (Ix.Merkle.merkleRootCanonicalV1 newAddrs).getD AddressV1.zero
   build srcRoot dstRoot entries
 
@@ -189,8 +222,8 @@ def manifestAddress (m : MigrationManifest) : Except String AddressV1 := do
   return AddressV1.b2m16Pure bytes
 
 /-- Build a fast `old -> new` lookup table from a validated manifest. -/
-def toLookup (m : MigrationManifest) : Std.HashMap Address AddressV1 := Id.run do
-  let mut tbl : Std.HashMap Address AddressV1 := Std.HashMap.emptyWithCapacity m.entries.size
+def toLookup (m : MigrationManifest) : Std.HashMap AddressV05 AddressV1 := Id.run do
+  let mut tbl : Std.HashMap AddressV05 AddressV1 := Std.HashMap.emptyWithCapacity m.entries.size
   for e in m.entries do
     tbl := tbl.insert e.oldAddr e.newAddr
   return tbl
@@ -265,7 +298,7 @@ def migrateBatch (items : Array (MigratedKind × ByteArray)) :
     Except String (MigrationManifest × ByteArray) := do
   let mut entries : Array MigrationEntry := Array.mkEmpty items.size
   for (kind, payload) in items do
-    let oldAddr := Address.blake3Pure payload
+    let oldAddr := AddressV05.blake3Pure payload
     let newAddr := AddressV1.b2m16Pure payload
     entries := entries.push { oldAddr, newAddr, kind }
   let manifest ← fromEntries entries

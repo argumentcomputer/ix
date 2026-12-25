@@ -316,7 +316,7 @@ impl BlockProfile {
     let n = r.u32()? as usize;
     let mut blocks = Vec::with_capacity(n);
     for _ in 0..n {
-      let addr = Address::from_slice(r.take(32)?)
+      let addr = Address::from_slice(r.take(64)?)
         .map_err(|_| ProfileError::Truncated)?;
       let heartbeats = r.u64()?;
       let serialized_size = r.u32()?;
@@ -1048,7 +1048,7 @@ pub fn build_sub_env_named(
   // The Named section serializes keys as name HASHES resolved through the
   // names section, so each key's component chain must be interned too.
   fn intern_chain(sub: &IxonEnv, name: &ix_common::env::Name) {
-    let addr = Address::from_blake3_hash(*name.get_hash());
+    let addr = *name.get_hash();
     if sub.get_name(&addr).is_some() {
       return;
     }
@@ -3878,14 +3878,14 @@ impl<'a> Cur<'a> {
     Ok(u128::from_le_bytes(self.take(16)?.try_into().unwrap()))
   }
   fn addr(&mut self) -> Result<Address, String> {
-    Address::from_slice(self.take(32)?).map_err(|_| "bad address".into())
+    Address::from_slice(self.take(64)?).map_err(|_| "bad address".into())
   }
   fn remaining(&self) -> usize {
     self.buf.len() - self.pos
   }
   fn addrs(&mut self) -> Result<Vec<Address>, String> {
     let n = self.u32()? as usize;
-    if n > self.remaining() / 32 {
+    if n > self.remaining() / 64 {
       return Err("truncated .ixes".into());
     }
     let mut v = Vec::with_capacity(n);
@@ -5541,7 +5541,7 @@ mod tests {
   use super::*;
 
   fn addr(byte: u8) -> Address {
-    Address::from_slice(&[byte; 32]).unwrap()
+    Address::from_slice(&[byte; 64]).unwrap()
   }
 
   fn ops(subst: u64) -> OpCounts {
@@ -5553,7 +5553,7 @@ mod tests {
   /// Big-endian so that address-sort order (which fixes block ids) matches
   /// numeric order, keeping cluster members id-contiguous in the fixtures below.
   fn addr_u32(n: u32) -> Address {
-    let mut b = [0u8; 32];
+    let mut b = [0u8; 64];
     b[..4].copy_from_slice(&n.to_be_bytes());
     Address::from_slice(&b).unwrap()
   }

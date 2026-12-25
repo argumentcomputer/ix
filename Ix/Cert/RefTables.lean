@@ -362,7 +362,7 @@ theorem internRef_ok {address : Address} {context : CompileEnv × BlockEnv} {bef
   have h₂ := congrArg BlockState.blockBlobs frame
   have h₃ := congrArg BlockState.blockNameToAddr frame
   refine ⟨?_, h₂, by simp only [bindingView]; exact h₃⟩
-  by_cases wide : address.hash.size = 32
+  by_cases wide : address.hash.size = 64
   case neg =>
     obtain ⟨e, h⟩ := Interning.internRef_narrow address context before wide
     rw [h] at ran

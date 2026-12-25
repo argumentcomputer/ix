@@ -122,7 +122,7 @@ public def storeSideBySideTest : IO Unit := do
   try
     -- Seed read-only v0.5 archive object directly.
     let v05Bytes := "legacy-v05-archive-object".toUTF8
-    let v05Addr := Address.blake3Pure v05Bytes
+    let v05Addr := AddressV05.blake3Pure v05Bytes
     let v05Path ← StoreIO.toIO (Store.storePathV05Archive v05Addr)
     if let some parent := v05Path.parent then IO.FS.createDirAll parent
     IO.FS.writeBinFile v05Path v05Bytes

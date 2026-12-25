@@ -11,13 +11,8 @@ package «ix-cc» where
         "-lleanshared_2", "-lleanshared_1", "-lInit_shared"]
     | none => #[]
 
-/- Blake3. IxCC imports only its pure Lean `Blake3.Pure` (every address IxCC
-computes is pure BLAKE3); the trust ledger refuses an import of the package's
-Rust or C backend. Keep this revision in lockstep with ix's (`../lakefile.lean`),
-the repository flake's `blake3-lean` input and `lake-manifest.json`. -/
-require Blake3 from git
-  "https://github.com/argumentcomputer/Blake3.lean" @
-  "3f8b805614a0bae1c033469ff893a8f0ee85f601"
+/- Content hashing uses the pure-`Init` `IxCC.Crypto.B2M16` module (`64 B`
+`BLAKE2b-512` `B2M16`, zero external dependencies). `Blake3` is retired. -/
 
 /- Ix's certified-kernel package (`IxCK/`, no dependencies, no Rust). Its
 pure Ixon v5 codec (`IxCK.Ixon.Canonical`) is imported by the ingress wire

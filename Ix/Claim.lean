@@ -1049,78 +1049,78 @@ def commit (c : Claim) : Address := Address.blake3 (ser c)
 /-- Well-formedness of revealed constructor fields on the wire: any present
 address has width 32 and any present field-mode array length fits in `UInt64`. -/
 def _root_.Ix.RevealConstructorInfo.WF (info : RevealConstructorInfo) : Prop :=
-  (∀ a, info.typ = some a → a.hash.size = 32) ∧
+  (∀ a, info.typ = some a → a.hash.size = 64) ∧
   (∀ ms, info.fieldModes = some ms → ms.size < UInt64.size)
 
 /-- Well-formedness of a revealed recursor rule on the wire: its RHS address
-has width 32. -/
+has width 64. -/
 def _root_.Ix.RevealRecursorRule.WF (rule : RevealRecursorRule) : Prop :=
-  rule.rhs.hash.size = 32
+  rule.rhs.hash.size = 64
 
 /-- Well-formedness of revealed mutual-block component fields on the wire. -/
 def _root_.Ix.RevealMutConstInfo.WF : RevealMutConstInfo → Prop
   | .defn _ _ _ typ value _ =>
-    (∀ a, typ = some a → a.hash.size = 32) ∧
-    (∀ a, value = some a → a.hash.size = 32)
+    (∀ a, typ = some a → a.hash.size = 64) ∧
+    (∀ a, value = some a → a.hash.size = 64)
   | .indc _ _ _ _ typ ctors =>
-    (∀ a, typ = some a → a.hash.size = 32) ∧
+    (∀ a, typ = some a → a.hash.size = 64) ∧
     (∀ cs, ctors = some cs → cs.size < UInt64.size ∧ ∀ p ∈ cs.toList, p.2.WF)
   | .recr _ _ _ _ _ _ _ typ rules =>
-    (∀ a, typ = some a → a.hash.size = 32) ∧
+    (∀ a, typ = some a → a.hash.size = 64) ∧
     (∀ rs, rules = some rs → rs.size < UInt64.size ∧ ∀ r ∈ rs.toList, r.WF)
 
 /-- Well-formedness of revealed constant fields on the wire. -/
 def _root_.Ix.RevealConstantInfo.WF : RevealConstantInfo → Prop
   | .defn _ _ _ typ value _ =>
-    (∀ a, typ = some a → a.hash.size = 32) ∧
-    (∀ a, value = some a → a.hash.size = 32)
+    (∀ a, typ = some a → a.hash.size = 64) ∧
+    (∀ a, value = some a → a.hash.size = 64)
   | .recr _ _ _ _ _ _ _ typ rules =>
-    (∀ a, typ = some a → a.hash.size = 32) ∧
+    (∀ a, typ = some a → a.hash.size = 64) ∧
     (∀ rs, rules = some rs → rs.size < UInt64.size ∧ ∀ r ∈ rs.toList, r.WF)
-  | .axio _ _ typ => ∀ a, typ = some a → a.hash.size = 32
-  | .quot _ _ typ => ∀ a, typ = some a → a.hash.size = 32
-  | .cPrj _ _ block => ∀ a, block = some a → a.hash.size = 32
-  | .rPrj _ block => ∀ a, block = some a → a.hash.size = 32
-  | .iPrj _ block => ∀ a, block = some a → a.hash.size = 32
-  | .dPrj _ block => ∀ a, block = some a → a.hash.size = 32
+  | .axio _ _ typ => ∀ a, typ = some a → a.hash.size = 64
+  | .quot _ _ typ => ∀ a, typ = some a → a.hash.size = 64
+  | .cPrj _ _ block => ∀ a, block = some a → a.hash.size = 64
+  | .rPrj _ block => ∀ a, block = some a → a.hash.size = 64
+  | .iPrj _ block => ∀ a, block = some a → a.hash.size = 64
+  | .dPrj _ block => ∀ a, block = some a → a.hash.size = 64
   | .muts comps => comps.size < UInt64.size ∧ ∀ p ∈ comps.toList, p.2.WF
 
 /-- Well-formedness of a `ClaimContext`'s addresses on the wire. -/
 def _root_.Ix.ClaimContext.WF (ctx : ClaimContext) : Prop :=
-  ctx.spec.hash.size = 32 ∧
-  ctx.binding.hash.size = 32 ∧
-  (∀ a, ctx.axioms = some a → a.hash.size = 32)
+  ctx.spec.hash.size = 64 ∧
+  ctx.binding.hash.size = 64 ∧
+  (∀ a, ctx.axioms = some a → a.hash.size = 64)
 
 /-- Well-formedness of a `CompileClaim`'s addresses on the wire. -/
 def _root_.Ix.CompileClaim.WF (cc : CompileClaim) : Prop :=
-  cc.env.hash.size = 32 ∧
-  (∀ a, cc.roleTable = some a → a.hash.size = 32) ∧
-  cc.target.hash.size = 32 ∧
-  cc.elfHash.hash.size = 32
+  cc.env.hash.size = 64 ∧
+  (∀ a, cc.roleTable = some a → a.hash.size = 64) ∧
+  cc.target.hash.size = 64 ∧
+  cc.elfHash.hash.size = 64
 
 /-- Well-formedness of a `Claim` on the wire: every embedded `Address` has
-width 32, every reveal array length fits in `UInt64`, and the validator-encoded
+width 64, every reveal array length fits in `UInt64`, and the validator-encoded
 context flags (`bindingAssumed`, `literalClass`) match the variants that carry
 them on the wire (`.eval` carries neither; `.check` carries `bindingAssumed`
 only; `.checkEnv` carries at most one of `literalClass` and `bindingAssumed`). -/
 def WF : Claim → Prop
   | .eval ctx input output asm =>
     ctx.WF ∧ ctx.bindingAssumed = false ∧ ctx.literalClass = false ∧
-    input.hash.size = 32 ∧ output.hash.size = 32 ∧ (∀ a, asm = some a → a.hash.size = 32)
+    input.hash.size = 64 ∧ output.hash.size = 64 ∧ (∀ a, asm = some a → a.hash.size = 64)
   | .check ctx const asm =>
     ctx.WF ∧ ctx.literalClass = false ∧
-    const.hash.size = 32 ∧ (∀ a, asm = some a → a.hash.size = 32)
+    const.hash.size = 64 ∧ (∀ a, asm = some a → a.hash.size = 64)
   | .checkEnv ctx root asm =>
     ctx.WF ∧ (ctx.literalClass = true → ctx.bindingAssumed = false) ∧
-    root.hash.size = 32 ∧ (∀ a, asm = some a → a.hash.size = 32)
+    root.hash.size = 64 ∧ (∀ a, asm = some a → a.hash.size = 64)
   | .reveal comm info binders =>
-    comm.hash.size = 32 ∧ info.WF ∧ (∀ a, binders = some a → a.hash.size = 32)
+    comm.hash.size = 64 ∧ info.WF ∧ (∀ a, binders = some a → a.hash.size = 64)
   | .contains tree const =>
-    tree.hash.size = 32 ∧ const.hash.size = 32
+    tree.hash.size = 64 ∧ const.hash.size = 64
   | .catalog members =>
-    members.hash.size = 32
+    members.hash.size = 64
   | .binding spec bound =>
-    spec.hash.size = 32 ∧ bound.hash.size = 32
+    spec.hash.size = 64 ∧ bound.hash.size = 64
   | .compile cc => cc.WF
   | .elab ec => ec.WF
 
@@ -1454,14 +1454,14 @@ private theorem RoundTrips.tag0 (n : UInt64) :
     RoundTrips (putTagN 0 0 n) getTagN0Value n :=
   (tagN_roundTrips 0 (Or.inl rfl) 0 n (by decide)).seq_pure (Reads.pure n)
 
-private theorem RoundTrips.addr {a : Address} (h : a.hash.size = 32) :
+private theorem RoundTrips.addr {a : Address} (h : a.hash.size = 64) :
     RoundTrips (Serialize.put a) Serialize.get a := by
   refine ⟨a.hash, putBytes_writes a.hash, ?_⟩
-  change Reads (Address.mk <$> getBytes 32) a.hash a
+  change Reads (Address.mk <$> getBytes 64) a.hash a
   rw [← h]
   simpa using (getBytes_reads a.hash).map Address.mk
 
-private theorem RoundTrips.optAddr {oa : Option Address} (h : ∀ a, oa = some a → a.hash.size = 32) :
+private theorem RoundTrips.optAddr {oa : Option Address} (h : ∀ a, oa = some a → a.hash.size = 64) :
     RoundTrips (putOptAddr oa) getOptAddr oa := by
   cases oa with
   | none =>
@@ -2229,7 +2229,7 @@ private theorem elabPayload_roundTrips (ec : Ixon.ElabClaim) (h : ec.WF) :
   simp only [Bool.false_eq_true, ↓reduceIte]
   refine (RoundTrips.addr hsrc).seq ?_
   refine (RoundTrips.addr hout).seq ?_
-  have rOpt : ∀ (o : Option Address) (_ : ∀ a, o = some a → a.hash.size = 32),
+  have rOpt : ∀ (o : Option Address) (_ : ∀ a, o = some a → a.hash.size = 64),
       RoundTrips (putFlagOptAddr o) (getFlagOptAddr o.isSome) o := by
     intro o ho
     cases o with

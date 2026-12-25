@@ -453,7 +453,7 @@ def failsAt (reader : Ixon.GetM α) (bytes : ByteArray) (start finish : Nat) : B
 #guard failsAt (Ixon.getArray Ixon.getExpr 18446744073709551615) ⟨#[9, 8, 0x10, 0xc0, 0x10]⟩ 2 4
 #guard failsAt (Ixon.getArray (Ixon.getTagN 0) 18446744073709551615) ⟨#[9, 8, 0, 0xC4, 0]⟩ 2 4
 #guard failsAt (Ixon.getArray (Ixon.Serialize.get : Ixon.GetM Address) 18446744073709551615)
-  ⟨Array.replicate 65 0⟩ 2 34
+  ⟨Array.replicate 129 0⟩ 2 66
 #guard failsAt (Ixon.getArray Ixon.getExpr 18446744073709551615) ⟨#[0x10, 0x10]⟩ 0 2
 
 example (value : Ixon.Constant) (h : value.wireWF) :

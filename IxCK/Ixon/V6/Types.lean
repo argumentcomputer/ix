@@ -1,5 +1,6 @@
 module
 
+public import IxCK.Address.Core
 public import IxCK.Ixon.Types
 public import IxCK.Ixon.Types.Kinds
 public import IxCK.Ixon.Types.Modes
@@ -7,9 +8,8 @@ public import IxCK.Ixon.Types.Modes
 /-!
 # IxON v6 Canonical Core Types (`64 B` `B2M16` Addresses)
 
-Additive Release 1.0 `IxON v6` data model (`wireFormatId = "ixon-v6"`):
-* `Addr64`: 64-byte `BLAKE2b-512` / `B2M16` content address (parameterized so
-  existing `IxCK/Address/Core.lean` stays 32-byte until the Wave 5B flip).
+Release 0.6/1.0 `IxON v6` data model (`wireFormatId = "ixon-v6"`):
+* `Addr64`: alias for the universal 64-byte `BLAKE2b-512` / `B2M16` `Address`.
 * `ConstantV6`: self-contained header-first grammar with NO format-version byte,
   NO `PropWhen` (`BinderBlock`), NO `Recursor.k`, and NO `RecursorRule.fields`.
 * `NodeV6`: flat post-order DAG opcodes `0x0..0xE` (`0xF` reserved and rejected).
@@ -25,19 +25,15 @@ open Ix (DefKind DefinitionSafety QuotKind)
 
 /-! ## 64-byte `B2M16` Content Address -/
 
-/-- A 64-byte `BLAKE2b-512` / `B2M16` content address for `IxON v6`. -/
-structure Addr64 where
-  hash : ByteArray
-  deriving BEq, DecidableEq, Hashable
+/-- Alias for the universal 64-byte `BLAKE2b-512` / `B2M16` content address. -/
+abbrev Addr64 := Address
 
 namespace Addr64
 
-instance : Repr Addr64 := ⟨fun a _ => Std.Format.text "Addr64(" ++ repr a.hash.data ++ Std.Format.text ")"⟩
+abbrev mk := Address.mk
 
 /-- All-zero 64-byte address sentinel. -/
-def zero : Addr64 := ⟨ByteArray.mk (Array.replicate 64 0)⟩
-
-instance : Inhabited Addr64 := ⟨zero⟩
+def zero : Addr64 := Address.zero
 
 /-- Whether `a` carries exact width 64 bytes. -/
 @[inline] def isValid (a : Addr64) : Bool := a.hash.size == 64

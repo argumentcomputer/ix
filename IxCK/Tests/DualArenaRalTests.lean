@@ -242,7 +242,7 @@ private def testDualArenaAndMultiDecl : IO Unit := do
   let t1 ← IO.monoMsNow
 
   -- Multi-decl checking via live checkDeclNativeSeq with DualArena + flat .packed CheckCache
-  let natKey (i : Nat) : Key .anon := .id ⟨ByteArray.mk (Array.replicate 32 i.toUInt8)⟩
+  let natKey (i : Nat) : Key .anon := .id ⟨ByteArray.mk (Array.replicate 64 i.toUInt8)⟩
   let propTy : Expr .anon := .sort .zero
   let idTyExpr : Expr .anon := .forallE propTy (.forallE (.bvar 0) (.bvar 1) { pw := .ifAllZero [] }) { pw := .ifAllZero [] }
   let idValExpr : Expr .anon := .lam propTy (.lam (.bvar 0) (.bvar 0) { pw := .ifAllZero [] }) { pw := .ifAllZero [] }

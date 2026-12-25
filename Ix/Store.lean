@@ -204,7 +204,7 @@ def storePathV10 (addr : AddressV1) (ensureDir : Bool := false) : StoreIO FilePa
   return path
 
 /-- Read-only `v0.5` archive path under `<store>/v05/<b0>/<b1>/<b2>/<58-hex>`. -/
-def storePathV05Archive (addr : Address) : StoreIO FilePath := do
+def storePathV05Archive (addr : AddressV05) : StoreIO FilePath := do
   let store ← storeDir
   shardedPath (store / "v05") (hexOfBytes addr.hash)
 
@@ -247,7 +247,7 @@ def readV10Container (expected : StoreObjectKind) (addr : AddressV1)
 
 /-- Strictly read-only `v0.5` archive reader: checks `<store>/v05/...` first,
 then falls back to flat legacy `<store>/...` (zero `writeV05` API exposed). -/
-def readV05Archive (addr : Address) : StoreIO ByteArray := do
+def readV05Archive (addr : AddressV05) : StoreIO ByteArray := do
   let archived ← storePathV05Archive addr
   if ← archived.pathExists then
     return ← IO.toEIO .ioError (IO.FS.readBinFile archived)
@@ -255,12 +255,12 @@ def readV05Archive (addr : Address) : StoreIO ByteArray := do
   let flat ← shardedPath store (hexOfBytes addr.hash)
   if ← flat.pathExists then
     return ← IO.toEIO .ioError (IO.FS.readBinFile flat)
-  throw (.unknownAddress addr)
+  throw (.ixonError s!"unknown v0.5 archive address {addr}")
 
-/-- Strictly read-only `v0.5` archive reader verifying the legacy digest. -/
-def readV05ArchiveVerified (addr : Address) : StoreIO ByteArray := do
+/-- Strictly read-only `v0.5` archive reader verifying the legacy BLAKE3 digest. -/
+def readV05ArchiveVerified (addr : AddressV05) : StoreIO ByteArray := do
   let bytes ← readV05Archive addr
-  let actual := Address.admissionHash bytes
+  let actual := AddressV05.blake3Pure bytes
   if actual != addr then
     throw (.ixonError s!"store v05 digest mismatch: expected {addr}, got {actual}")
   return bytes

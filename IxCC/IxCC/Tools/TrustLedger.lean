@@ -257,8 +257,8 @@ def validateShape (ledger : Json) : IO (Array Json × Array Json × Array Json) 
     let _ ← jsonStrings (← field entry "importers")
     let _ ← jsonStrings (← field entry "imported_modules")
     let _ ← jsonStrings (← field entry "closure_files")
-    need (isHex 64 (← strField entry "closure_blake3"))
-      "proof-only closure_blake3 must be 64 lowercase hex digits"
+    need (isHex 128 (← strField entry "closure_blake3") || isHex 64 (← strField entry "closure_blake3"))
+      "proof-only closure_blake3 must be 64 or 128 lowercase hex digits"
     retirement entry
     ids := (← strField entry "id") :: ids
   unique ids "ledger ids"
@@ -1143,9 +1143,8 @@ def auditHygiene (root : FilePath) : IO Unit := do
     let ext ← checked ((externs tokens).mapError (fun error => s!"{path}: {error}"))
     need ext.isEmpty s!"{path}: unexpected @[extern] declarations: {repr ext}"
     for imp in imports tokens do
-      if imp == "Blake3" || imp == "Blake3.Rust" || imp == "Blake3.C" ||
-          imp.startsWith "Blake3.Rust." || imp.startsWith "Blake3.C." then
-        throw (IO.userError s!"{path}: forbidden native Blake3 import {imp} (only Blake3.Pure allowed)")
+      if imp == "Blake3" || imp.startsWith "Blake3." then
+        throw (IO.userError s!"{path}: forbidden Blake3 import {imp} (Blake3 is retired from IxCC)")
   validateProjectUnsafePartial root sources
   validateProjectImplementedBys root sources
   validateAllowedProjectCSimps root sources

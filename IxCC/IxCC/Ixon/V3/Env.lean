@@ -67,7 +67,7 @@ structure Binding where
 /-- The most bytes a binding section can have: 255 bound roles and 255
 evidence entries of 255 proofs each (the format of
 `IxCK/Kernel/Ixon/RoleTable.lean`). -/
-def Binding.maxBytes : Nat := 4 + 255 * 33 + 1 + 255 * (2 + 255 * 33)
+def Binding.maxBytes : Nat := 4 + 255 * 65 + 1 + 255 * (2 + 255 * 65)
 
 /-- A decoded environment. Its records and blobs are structural address-keyed maps
 (`Src.AddrMap`), not `Std.HashMap`s: every lookup reduces in Lean's kernel and IxVM, and a
@@ -98,7 +98,7 @@ def Env.bindingAddress (env : Env) : Option Address := env.binding.map (·.addre
 abbrev EnvM := _root_.Ixon.GetM
 
 def getAddress : EnvM Address := do
-  let bytes ← _root_.Ixon.getBytes 32
+  let bytes ← _root_.Ixon.getBytes 64
   match Address.ofBytes? bytes with
   | some address => return address
   | none => throw "ixon-v4: truncated address"
@@ -126,7 +126,7 @@ def requireAscending (previous : Option Address) (address : Address) : EnvM Unit
       throw "ixon-v4: addresses must be strictly increasing"
 
 def getAddressList (limit : Nat := 16384) : EnvM (Array Address) := do
-  let count ← getBoundedCount limit 32
+  let count ← getBoundedCount limit 64
   let mut result := #[]
   for _ in [:count] do
     let address ← getAddress
@@ -137,7 +137,7 @@ def getAddressList (limit : Nat := 16384) : EnvM (Array Address) := do
 def getObjectTable (constants : Bool) (maxEntries : Nat := 16384)
     (maxObjectBytes : Nat := 1024 * 1024) :
     EnvM (Array (Address × ByteArray)) := do
-  let count ← getBoundedCount maxEntries 33
+  let count ← getBoundedCount maxEntries 65
   let mut result : Array (Address × ByteArray) := #[]
   for _ in [:count] do
     let address ← getAddress
@@ -183,7 +183,7 @@ def getAnonymousEnv (maxEntries : Nat := 16384)
   let binding ← if tag.value == boundEnvVersion then some <$> getBinding else pure none
   let blobs ← getObjectTable false maxEntries maxObjectBytes
   let constants ← getObjectTable true maxEntries maxObjectBytes
-  unless Merkle.rootCanonicalBy Address.blake3Pure (constants.map Prod.fst) == root do
+  unless Merkle.rootCanonical (constants.map Prod.fst) == root do
     throw "ixon-v4: constant root mismatch"
   let consts := constants.foldl (fun table (address, bytes) => table.insert address bytes)
     (Src.AddrMap.empty : Src.AddrMap ByteArray)

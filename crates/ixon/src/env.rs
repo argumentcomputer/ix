@@ -1375,7 +1375,7 @@ impl Env {
     use ix_common::env::NameData;
     let mut cur = name.clone();
     loop {
-      let addr = Address::from_blake3_hash(*cur.get_hash());
+      let addr = *cur.get_hash();
       if out.names.get(&addr).is_some() {
         return;
       }
@@ -1499,7 +1499,7 @@ mod tests {
       let env = Env::new();
       env.store_const(addr.clone(), target.clone());
       let name = n("target");
-      env.store_name(Address::from_blake3_hash(*name.get_hash()), name.clone());
+      env.store_name(*name.get_hash(), name.clone());
       env.register_name(name, named.clone());
       let mut buf = Vec::new();
       env.put(&mut buf).unwrap();
@@ -1924,7 +1924,7 @@ mod tests {
     // — invisible to the value walk.
     let meta_blob = env.store_blob(b"callsite payload".to_vec());
     let name = n("Bundled");
-    let name_addr = Address::from_blake3_hash(*name.get_hash());
+    let name_addr = *name.get_hash();
     env.store_name(name_addr.clone(), name.clone());
     let mut meta = ConstantMeta::new(ConstantMetaInfo::Def {
       name: name_addr.clone(),
@@ -1980,10 +1980,10 @@ mod tests {
     let b = store_canonical(&env, const_with_refs(vec![a.clone()]));
 
     let foo = n("Foo");
-    let foo_addr = Address::from_blake3_hash(*foo.get_hash());
+    let foo_addr = *foo.get_hash();
     env.store_name(foo_addr.clone(), foo.clone());
     let u = n("u");
-    let u_addr = Address::from_blake3_hash(*u.get_hash());
+    let u_addr = *u.get_hash();
     env.store_name(u_addr.clone(), u.clone());
     let meta_blob = env.store_blob(b"payload".to_vec());
     let mut meta = ConstantMeta::new(ConstantMetaInfo::Def {
@@ -1998,14 +1998,14 @@ mod tests {
     meta.meta_refs.push(meta_blob);
     let mut original_meta = meta.clone();
     if let ConstantMetaInfo::Def { all, .. } = &mut original_meta.info {
-      all.push(Address::from_blake3_hash(*n("Bar").get_hash()));
+      all.push(*n("Bar").get_hash());
     }
     let mut foo_named = Named::new(a.clone(), meta);
     foo_named.set_original(b.clone(), original_meta);
     env.register_name(foo, foo_named);
     env.register_hint(a.clone(), ReducibilityHints::Regular(2));
     let bar = n("Bar");
-    let bar_addr = Address::from_blake3_hash(*bar.get_hash());
+    let bar_addr = *bar.get_hash();
     env.store_name(bar_addr, bar.clone());
     env.register_name(bar.clone(), Named::with_addr(b.clone()));
 
@@ -2077,8 +2077,8 @@ mod tests {
     let even_c =
       store_canonical(&env, const_with_refs_discriminator(vec![], 3));
     let (odd, even) = (n("Odd"), n("Even"));
-    let odd_addr = Address::from_blake3_hash(*odd.get_hash());
-    let even_addr = Address::from_blake3_hash(*even.get_hash());
+    let odd_addr = *odd.get_hash();
+    let even_addr = *even.get_hash();
     env.store_name(odd_addr.clone(), odd.clone());
     env.store_name(even_addr.clone(), even.clone());
     let def_meta = |name: &Address| {
@@ -2141,9 +2141,9 @@ mod tests {
     // Lean-source form's address: computed, never stored.
     let ghost = Address::hash(b"ephemeral source-form recursor");
     let (foo, bar, src) = (n("Foo.rec"), n("Bar.rec"), n("srcBinder"));
-    let foo_a = Address::from_blake3_hash(*foo.get_hash());
-    let bar_a = Address::from_blake3_hash(*bar.get_hash());
-    let src_a = Address::from_blake3_hash(*src.get_hash());
+    let foo_a = *foo.get_hash();
+    let bar_a = *bar.get_hash();
+    let src_a = *src.get_hash();
     for (a, nm) in [(&foo_a, &foo), (&bar_a, &bar), (&src_a, &src)] {
       env.store_name(a.clone(), nm.clone());
     }
