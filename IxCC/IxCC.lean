@@ -721,6 +721,7 @@ import IxCC.X86.Fp.Proof
 import IxCC.X86.Exe.Thread.FpBridge
 import IxCC.X86.Avx2.Avx512.LeafKernel
 import IxCC.X86.Exe.Thread.ProverShell
+import IxCC.X86.Exe.Thread.FriProverElf
 
 /-! Production API: Ixon v3 ingress, the shared semantic vocabulary, the Src
 front end (ingress, the checked unfolding table, SrcEval, relevance), global and
