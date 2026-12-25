@@ -32,6 +32,10 @@ Enforced fences:
     `Ix.Cert.Aggr.HandwrittenConditionalShardBridge`; **0/0** for
     `IxCCAiur.Compression.AggregateSpec`; and zero new direct `IxVMRefinement*` stdlib edges
     outside the exact tight ratchet list.
+  - **Fence 2e (`IxCCAiurNative/` isolation):** Every `.lean` under `IxCCAiurNative/` has
+    **0 direct and 0 transitive** imports of `IxVM*`, `IxVM_A*`, `IxVMRefinement*`,
+    `IxVM_A_Refinement*`, or root `Ix` / `Ix.*` (preventing any Lake package cycle or
+    cross-TCB leak).
 * **Fence 3 (CLI / Verify Isolation):** Every `.lean` under `Ix/Cli/` has **0 direct and
   0 transitive** imports of `IxVM*` or `IxVMRefinement*`.
 * **Planted-edge self-test:** Runs automatically on every invocation (and standalone via
@@ -54,6 +58,7 @@ def projectRoots : List String :=
   ["Ix", "IxCK", "Aiur", "IxVM_A", "MultiStark", "IxVM_A_Refinement",
    "Models", "IxSetTheoryModel", "IxKernelBridge",
    "IxCC", "IxCCTests", "IxCCGrounding", "IxCCCorrect", "IxCCTranslate", "IxMP", "IxCCAiur",
+   "IxCCAiurNative",
    "Tests"]
 
 /-- Nested workspace packages whose `M.X` modules live under `M/M/X.lean`. -/
@@ -75,6 +80,8 @@ def moduleToSourcePath (modName : String) : String :=
   | "IxCCTests" :: _ | "IxCCGrounding" :: _ | "IxCCCorrect" :: _ | "IxCCTranslate" :: _ | "IxMP" :: _ =>
     "IxCC/" ++ rel
   | "IxCCAiur" :: _ => "IxCCAiur/" ++ rel
+  | "IxCCAiurNative" :: "Tests" :: rest => "IxCCAiurNative/Tests/" ++ "/".intercalate rest ++ ".lean"
+  | "IxCCAiurNative" :: _ => "IxCCAiurNative/" ++ rel
   | root :: _ =>
     if nestedPackageRoots.contains root then root ++ "/" ++ rel else rel
   | [] => rel
@@ -101,6 +108,8 @@ def sourcePathToModule (rawPath : String) : Option String :=
       | "IxVM_A" :: "IxVM_A" :: rest => "IxVM_A" :: rest
       | "MultiStark" :: "MultiStark" :: rest => "MultiStark" :: rest
       | "IxCCAiur" :: "IxCCAiur" :: rest => "IxCCAiur" :: rest
+      | "IxCCAiurNative" :: "IxCCAiurNative" :: rest => "IxCCAiurNative" :: rest
+      | "IxCCAiurNative" :: "Tests" :: rest => "IxCCAiurNative" :: "Tests" :: rest
       | _ => parts
     if modParts.isEmpty then none else some (".".intercalate modParts)
 
@@ -164,15 +173,29 @@ def isIxVMA (modName : String) : Bool :=
 def isIxVMProgram (modName : String) : Bool :=
   modName == "IxVM_A" || modName.startsWith "IxVM_A."
 
-/-- Whether `modName` belongs to the `IxCC*` / `IxCCAiur*` / `IxMP*` compiler trees. -/
+/-- Whether `modName` belongs to the `IxCC*` / `IxCCAiur*` / `IxCCAiurNative*` / `IxMP*` compiler trees. -/
 def isIxCC (modName : String) : Bool :=
   modName == "IxCC" || modName.startsWith "IxCC." ||
   modName == "IxCCAiur" || modName.startsWith "IxCCAiur." ||
+  modName == "IxCCAiurNative" || modName.startsWith "IxCCAiurNative." ||
   modName == "IxCCCorrect" || modName.startsWith "IxCCCorrect." ||
   modName == "IxCCGrounding" || modName.startsWith "IxCCGrounding." ||
   modName == "IxCCTranslate" || modName.startsWith "IxCCTranslate." ||
   modName == "IxCCTests" || modName.startsWith "IxCCTests." ||
   modName == "IxMP" || modName.startsWith "IxMP."
+
+/-- Whether `modName` belongs to the root `Ix` package (`Ix` or `Ix.*`). -/
+def isRootIx (modName : String) : Bool :=
+  modName == "Ix" || modName.startsWith "Ix."
+
+/-- Whether `modName` is forbidden as a direct or transitive import of `IxCCAiurNative/`
+(Fence 2e): any `IxVM*`, `IxVM_A*`, `IxVMRefinement*`, `IxVM_A_Refinement*`, or root `Ix` / `Ix.*`
+module (preventing both cross-TCB leaks and Lake package cycles). -/
+def isForbiddenForIxCCAiurNative (modName : String) : Bool :=
+  isIxVMA modName ||
+  modName == "IxVM" || modName.startsWith "IxVM." ||
+  modName == "IxVMRefinement" || modName.startsWith "IxVMRefinement." ||
+  isRootIx modName
 
 /-- Whether `modName` is an `IxVM-A` endpoint/bridge module forbidden as a direct import
 from `IxCCAiur/`. -/
@@ -342,6 +365,7 @@ structure FencedSets where
   ixccAiurCoreMods : Array String
   compressionMods : Array String
   examplesMods : Array String
+  ixccAiurNativeMods : Array String := #[]
   cliMods : Array String
 
 /-- Pure checker evaluating Fences 0, 1, 2, and 3 over an in-memory `ImportGraph`.
@@ -407,6 +431,11 @@ def checkFences (graph : ImportGraph) (sets : FencedSets)
     if let some p := findForbiddenBoundaryCrossing graph m (fun u v =>
         allowedCompressionBoundaryEdges.contains (u, v)) then
       errs := errs.push s!"[Fence 2d: Unratcheted Compression IxVM-A boundary crossing] {m} reaches {formatPath p}"
+
+  -- Fence 2e: IxCCAiurNative/** -> 0 direct/transitive IxVM*, IxVM_A*, IxVMRefinement*, or root Ix.*
+  for m in sets.ixccAiurNativeMods do
+    if let some p := findWitnessPath graph m isForbiddenForIxCCAiurNative then
+      errs := errs.push s!"[Fence 2e: IxCCAiurNative isolation] {m} reaches forbidden module: {formatPath p}"
 
   -- Pinned 0/0 clean modules (when checking the real repo graph)
   if checkPinned then
@@ -492,6 +521,18 @@ def selfCheck : IO Unit := do
     throw <| IO.userError "self-test failed: AggregateSpec.lean"
   unless sourcePathToModule "Ix/Cli/VerifyCmd.lean" == some "Ix.Cli.VerifyCmd" do
     throw <| IO.userError "self-test failed: Ix/Cli/VerifyCmd.lean"
+  unless sourcePathToModule "IxCCAiurNative/IxCCAiurNative.lean" == some "IxCCAiurNative" do
+    throw <| IO.userError "self-test failed: IxCCAiurNative/IxCCAiurNative.lean"
+  unless sourcePathToModule "IxCCAiurNative/IxCCAiurNative/ElfEmit.lean" == some "IxCCAiurNative.ElfEmit" do
+    throw <| IO.userError "self-test failed: IxCCAiurNative/IxCCAiurNative/ElfEmit.lean"
+  unless sourcePathToModule "IxCCAiurNative/Tests/NativeExecTests.lean" == some "IxCCAiurNative.Tests.NativeExecTests" do
+    throw <| IO.userError "self-test failed: IxCCAiurNative/Tests/NativeExecTests.lean"
+  unless moduleToSourcePath "IxCCAiurNative" == "IxCCAiurNative/IxCCAiurNative.lean" do
+    throw <| IO.userError "self-test failed: moduleToSourcePath IxCCAiurNative"
+  unless moduleToSourcePath "IxCCAiurNative.ElfEmit" == "IxCCAiurNative/IxCCAiurNative/ElfEmit.lean" do
+    throw <| IO.userError "self-test failed: moduleToSourcePath IxCCAiurNative.ElfEmit"
+  unless moduleToSourcePath "IxCCAiurNative.Tests.NativeExecTests" == "IxCCAiurNative/Tests/NativeExecTests.lean" do
+    throw <| IO.userError "self-test failed: moduleToSourcePath IxCCAiurNative.Tests.NativeExecTests"
 
   -- 3. Synthetic clean graph must pass all fences
   let baseSets : FencedSets := {
@@ -501,6 +542,7 @@ def selfCheck : IO Unit := do
     ixccAiurCoreMods := #["IxCCAiur.Planted"],
     compressionMods := #["IxCCAiur.Compression.Planted"],
     examplesMods := #["IxCCAiur.Examples.Planted"],
+    ixccAiurNativeMods := #["IxCCAiurNative.Planted"],
     cliMods := #["Ix.Cli.Planted"]
   }
   let mut cleanGraph : ImportGraph := {}
@@ -511,6 +553,7 @@ def selfCheck : IO Unit := do
   cleanGraph := cleanGraph.insert "IxCCAiur.Planted" #["IxCC.Planted", "Aiur.Library.U8.StaticTables"]
   cleanGraph := cleanGraph.insert "IxCCAiur.Compression.Planted" #["IxCCAiur.Planted"]
   cleanGraph := cleanGraph.insert "IxCCAiur.Examples.Planted" #["IxCCAiur.Compression.Planted"]
+  cleanGraph := cleanGraph.insert "IxCCAiurNative.Planted" #["IxCC.Planted", "Aiur.Library.U8.StaticTables"]
   cleanGraph := cleanGraph.insert "Ix.Cli.Planted" #["Ix.Cert.IxVMBridge.Digest"]
   cleanGraph := cleanGraph.insert "Ix.Cert.IxVMBridge.Digest" #["Aiur.Library.U8.StaticTables"]
   let cleanErrs := checkFences cleanGraph baseSets (checkPinned := false)
@@ -595,6 +638,42 @@ def selfCheck : IO Unit := do
   if (checkFences compEpLeak baseSets (checkPinned := false)).isEmpty then
     throw <| IO.userError "self-test failed: planted Compression -> unratcheted Endpoint leak was not rejected"
 
+  -- 13. Planted Fence 2e negative controls (`IxCCAiurNative` isolation & forward/Aiur fences):
+  -- Direct `IxCCAiurNative -> IxVM_A` -> REJECTED!
+  let nativeIxvmDirect := cleanGraph.insert "IxCCAiurNative.Planted" #["IxVM_A.Source"]
+  if (checkFences nativeIxvmDirect baseSets (checkPinned := false)).isEmpty then
+    throw <| IO.userError "self-test failed: planted direct IxCCAiurNative -> IxVM_A edge was not rejected"
+  -- Transitive `IxCCAiurNative -> IxCC.Helper -> IxVM_A` -> REJECTED!
+  let nativeIxvmTrans :=
+    (cleanGraph.insert "IxCCAiurNative.Planted" #["IxCC.Helper"]).insert "IxCC.Helper" #["IxVM_A.Source"]
+  if (checkFences nativeIxvmTrans baseSets (checkPinned := false)).isEmpty then
+    throw <| IO.userError "self-test failed: planted transitive IxCCAiurNative -> IxVM_A edge was not rejected"
+  -- Direct `IxCCAiurNative -> Ix.*` -> REJECTED!
+  let nativeIxDirect := cleanGraph.insert "IxCCAiurNative.Planted" #["Ix.Aiur.Protocol"]
+  if (checkFences nativeIxDirect baseSets (checkPinned := false)).isEmpty then
+    throw <| IO.userError "self-test failed: planted direct IxCCAiurNative -> Ix.* edge was not rejected"
+  -- Transitive `IxCCAiurNative -> IxCC.Helper -> Ix.*` -> REJECTED!
+  let nativeIxTrans :=
+    (cleanGraph.insert "IxCCAiurNative.Planted" #["IxCC.Helper"]).insert "IxCC.Helper" #["Ix.Cert.IxVMBridge.Digest"]
+  if (checkFences nativeIxTrans baseSets (checkPinned := false)).isEmpty then
+    throw <| IO.userError "self-test failed: planted transitive IxCCAiurNative -> Ix.* edge was not rejected"
+  -- Direct `IxCCAiurNative -> IxVMRefinement*` -> REJECTED!
+  let nativeIxvmRef := cleanGraph.insert "IxCCAiurNative.Planted" #["IxVMRefinement.Planted"]
+  if (checkFences nativeIxvmRef baseSets (checkPinned := false)).isEmpty then
+    throw <| IO.userError "self-test failed: planted IxCCAiurNative -> IxVMRefinement edge was not rejected"
+  -- Direct `IxCCAiurNative -> IxVM*` -> REJECTED!
+  let nativeIxvmLegacy := cleanGraph.insert "IxCCAiurNative.Planted" #["IxVM.Planted"]
+  if (checkFences nativeIxvmLegacy baseSets (checkPinned := false)).isEmpty then
+    throw <| IO.userError "self-test failed: planted IxCCAiurNative -> IxVM edge was not rejected"
+  -- Fence 0: `Aiur -> IxCCAiurNative` -> REJECTED!
+  let aiurToNative := cleanGraph.insert "Aiur.Library.U8.StaticTables" #["IxCCAiurNative.Planted"]
+  if (checkFences aiurToNative baseSets (checkPinned := false)).isEmpty then
+    throw <| IO.userError "self-test failed: planted Aiur -> IxCCAiurNative edge was not rejected"
+  -- Fence 1: `IxVM_A -> IxCCAiurNative` -> REJECTED!
+  let ixvmToNative := cleanGraph.insert "IxVM_A.Planted" #["IxCCAiurNative.Planted"]
+  if (checkFences ixvmToNative baseSets (checkPinned := false)).isEmpty then
+    throw <| IO.userError "self-test failed: planted IxVM_A -> IxCCAiurNative edge was not rejected"
+
 def run : IO UInt32 := do
   let aiurMods ← collectModulesUnder "Aiur/Aiur"
   let aiurRoot := if ← (System.FilePath.mk "Aiur/Aiur.lean").pathExists then #["Aiur"] else #[]
@@ -615,6 +694,10 @@ def run : IO UInt32 := do
 
   let compressionMods ← collectModulesUnder "IxCCAiur/IxCCAiur/Compression"
   let examplesMods ← collectModulesUnder "IxCCAiur/IxCCAiur/Examples"
+  let ixccAiurNativeDir ← collectModulesUnder "IxCCAiurNative/IxCCAiurNative"
+  let ixccAiurNativeRoot := if ← (System.FilePath.mk "IxCCAiurNative/IxCCAiurNative.lean").pathExists then #["IxCCAiurNative"] else #[]
+  let ixccAiurNativeTests ← collectModulesUnder "IxCCAiurNative/Tests"
+  let ixccAiurNativeMods := ixccAiurNativeRoot ++ ixccAiurNativeDir ++ ixccAiurNativeTests
   let cliMods ← collectModulesUnder "Ix/Cli"
 
   let sets : FencedSets := {
@@ -624,18 +707,19 @@ def run : IO UInt32 := do
     ixccAiurCoreMods := ixccAiurCoreMods,
     compressionMods := compressionMods,
     examplesMods := examplesMods,
+    ixccAiurNativeMods := ixccAiurNativeMods,
     cliMods := cliMods
   }
 
   let seeds :=
     sets.aiurMods ++ sets.ixvmAMods ++ sets.ixccMods ++ sets.ixccAiurCoreMods ++
-    sets.compressionMods ++ sets.examplesMods ++ sets.cliMods ++ pinnedCleanModules
+    sets.compressionMods ++ sets.examplesMods ++ sets.ixccAiurNativeMods ++ sets.cliMods ++ pinnedCleanModules
 
   let graph ← buildGraph seeds
   let errs := checkFences graph sets (checkPinned := true)
 
   if errs.isEmpty then
-    IO.println s!"[tcb-disjointness] OK: Fence 0 (Aiur={sets.aiurMods.size}), Fence 1 (IxVM-A={sets.ixvmAMods.size} -> IxCC*=0), Fence 2 (IxCC={sets.ixccMods.size}, IxCCAiurCore={sets.ixccAiurCoreMods.size}, Compression={sets.compressionMods.size}, Examples={sets.examplesMods.size}, PinnedClean={pinnedCleanModules.size}), Fence 3 (Cli={sets.cliMods.size} -> IxVM-A=0)."
+    IO.println s!"[tcb-disjointness] OK: Fence 0 (Aiur={sets.aiurMods.size}), Fence 1 (IxVM-A={sets.ixvmAMods.size} -> IxCC*=0), Fence 2 (IxCC={sets.ixccMods.size}, IxCCAiurCore={sets.ixccAiurCoreMods.size}, Compression={sets.compressionMods.size}, Examples={sets.examplesMods.size}, PinnedClean={pinnedCleanModules.size}), Fence 2e (IxCCAiurNative={sets.ixccAiurNativeMods.size} -> IxVM*/Ix.*=0), Fence 3 (Cli={sets.cliMods.size} -> IxVM-A=0)."
     return 0
   else
     for e in errs do
