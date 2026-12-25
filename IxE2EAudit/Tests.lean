@@ -1,6 +1,10 @@
 import IxE2EAudit.Core
 import IxE2EAudit.E2EStatementLock
 import IxE2EAudit.AuditEnv
+import IxCC.Src.AutoHints
+import IxCC.Recheck.Rc.CellsProduce
+import IxCC.Shape.Src.Produce
+import IxCC.Shape.Src.ProduceT
 
 set_option autoImplicit false
 
@@ -609,6 +613,99 @@ def runSelfTests : MetaM SelfTestResult := do
 
   return { passedCount := passed, failedMessages := fails, logLines := logs }
 
+/-- Construct a minimal `Init.Prelude` kernel environment extended with `e909WitnessEntry : Nat → Nat := fun n => n`
+for fast (<5 s) live `Lean → 64B B2M16 .ixe → Mode 0x03 → E9 09` compilation without scanning Mathlib. -/
+private def mkE909WitnessEnv : IO (Lean.Environment × List (Lean.Name × Lean.ConstantInfo)) := do
+  let baseEnv ← Lean.importModules #[{ module := `Init }] {}
+  let natExpr := Lean.Expr.const `Nat []
+  let decl : Lean.Declaration := .defnDecl {
+    name := `IxE2EAudit.Tests.e909WitnessEntry
+    levelParams := []
+    type := Lean.Expr.forallE `n natExpr natExpr .default
+    value := Lean.Expr.lam `n natExpr (.bvar 0) .default
+    hints := .abbrev
+    safety := .safe
+  }
+  let kenv ← match baseEnv.toKernelEnv.addDecl {} decl with
+    | .ok e => pure e
+    | .error _ => throw (IO.userError "PC06: kernel rejected e909WitnessEntry")
+  let env := Lean.Environment.ofKernelEnv kenv
+  let consts := Ix.EnvScope.collectSelectedDeps env [`IxE2EAudit.Tests.e909WitnessEntry]
+  return (env, consts)
+
+/-- Live compiled-binary non-vacuity regression for conjunct `(3)` of `v10_exe_argument_capstone`
+(`#581`): compiles `e909WitnessEntry : Nat → Nat` live via `Ix.CompileM.compileAndFinalize` into
+a 64-byte `B2M16` `.ixe` artifact, compiles that artifact into a real Mode-`0x03` grounded x86-64
+ELF64 executable, strips its Mode-`0x03` trailer, re-wraps its canonical core into a real `E9 09`
+executable via `mkConcreteE909CertForCore` + `attachTrailer`, and verifies live that:
+1. `verifyUnifiedCertAgainstElfV1` accepts the real `E9 09` binary,
+2. old `verifyCellsExeBytesGrounded` on the stripped `E9 09` core FAILS (confirming Carbon's
+   adversarial vacuity finding `#581`),
+3. new `verifyCellsCoreGrounded` on the stripped `E9 09` core + Mode-`0x03` payload SUCCEEDS
+   (proving conjunct `(3)` is concretely inhabited on a real compiled `E9 09` binary!), and
+4. `b2m16Pure (zeroShdr e909Core) == verCert.payload.coreB2m16Root`. -/
+def verifyConcreteE909Conjunct3NonVacuity : IO (Except String String) := do
+  let (leanEnv, consts) ← mkE909WitnessEnv
+  let envBytes ← match ← Ix.CompileM.compileAndFinalize leanEnv consts 2 false
+      (defaultRoles := true) (binderData := .inline) (allowedAliases := none) with
+    | .ok (_, .done _ bs) => pure bs
+    | .ok (_, .failed e) => return .error s!"compileAndFinalize failed: {e}"
+    | .ok (_, .refused) => return .error "compileAndFinalize refused"
+    | .error e => return .error s!"compileAndFinalize error: {e}"
+  let limits := IxCC.Src.KernelFront.defaultLimits
+  return (do
+    let env ← IxCC.Recheck.decodeEnvAt envBytes limits
+    let chosen ← IxCC.Src.AutoHints.resolveRoots env ["IxE2EAudit.Tests.e909WitnessEntry"]
+    let acc ← (IxCC.Src.KernelFront.accept env limits).mapError (·.report)
+    let pins := IxCC.Src.KernelFront.pinsOfTable acc.table
+    let proposals := IxCC.Src.AutoHints.discover env pins
+    let namedRoots := chosen.zipIdx.map fun ((a, n), i) => (a, some (n.getD s!"root{i}"))
+    let hints : IxCC.Src.Hints := { roots := namedRoots, proposals }
+    let eqBytes := hints.encode
+    let inp ← (IxCC.Recheck.ingressHints envBytes hints [] limits).mapError (·.render)
+    let cfg := { IxCC.Recheck.Config.forInput {} inp with isa := some .base }
+    let (lib, cert, art) ← (IxCC.Recheck.RcReplay.produceOptCellsPrepared cfg inp).mapError (·.render)
+    let certBytes := IxCC.Recheck.RcReplay.encodeCellsOpt cert
+    let scScalar := IxCC.SrcShape.Produce.produceAll art.src (art.src.roots.map (·.2))
+    let rootOkScalar :=
+      match art.src.roots.head? with
+      | some (_, rootCId) =>
+        match IxCC.Correct.resTy art.src rootCId with
+        | some res =>
+          IxCC.Correct.shapeRootB art.src scScalar rootCId
+            (IxCC.Correct.arityOf art.src rootCId) res
+        | none => false
+      | none => false
+    let sc :=
+      if IxCC.SrcShape.certOk art.src scScalar &&
+          rootOkScalar &&
+          IxCC.Exe.Cert.cellsExtraUserRootsOkB art.src scScalar lib.nUser &&
+          IxCC.Exe.Cert.cellsBoolEnumOkB art.src scScalar &&
+          IxCC.Exe.Cert.cellsEntriesShapeOkB art.src scScalar lib.entries then
+        scScalar
+      else
+        IxCC.SrcShape.Produce.produceAllT art.src (art.src.roots.map (·.2))
+    let shapeBytes := IxCC.Shape.Codec.encode sc
+    let (shipped, _) ← (IxCC.Exe.Cert.buildCellsGroundedExe inp [] true false certBytes art {}
+      envBytes eqBytes shapeBytes).mapError (·.render)
+    let _ ← (IxCC.Exe.Cert.verifyCellsExeBytesGrounded shipped none none limits {}).mapError (·.render)
+    let (coreSz, payloadBytes) ← (IxCC.Exe.Cert.extractTrailerStrict shipped).mapError (·.render)
+    let core := IxCC.X86.Exe.Cert.zeroShdr (shipped.extract 0 coreSz)
+    let e909Cert := IxCC.Argument.V10.mkConcreteE909CertForCore core
+    let e909CertBytes := IxCC.Recheck.BinaryCert.encodeUnifiedV1 e909Cert
+    let e909Image ← (IxCC.X86.Exe.Cert.attachTrailer core e909CertBytes).mapError (·.render)
+    let e909Core := e909Image.extract 0 core.size
+    let verCert ← IxCC.Recheck.BinaryCert.verifyUnifiedCertAgainstElfV1 e909Image core.size e909CertBytes
+    match IxCC.Exe.Cert.verifyCellsExeBytesGrounded e909Core none none limits {} with
+    | .ok _ => throw "old verifyCellsExeBytesGrounded unexpectedly accepted stripped E9 09 core"
+    | .error _ => pure ()
+    let vgCore ← (IxCC.Argument.V10.verifyCellsCoreGrounded e909Core payloadBytes none none limits {}).mapError
+      (·.render)
+    let actualRoot := IxCC.Crypto.B2M16.AddressV1.b2m16Pure (IxCC.X86.Exe.Cert.zeroShdr e909Core)
+    if actualRoot != verCert.payload.coreB2m16Root then
+      throw "B2M16(zeroShdr(e909Core)) mismatch against verified E9 09 cert"
+    pure s!"e909WitnessEntry real E9 09 binary verified (ixe={envBytes.size}B, core={core.size}B, e909={e909Image.size}B, payload={payloadBytes.size}B, target={vgCore.claim.target})")
+
 -- Compile-time `#guard`-equivalent enforcement: elaboration of `IxE2EAudit.Tests` FAILS
 -- unless EVERY positive control passes AND EVERY adversarial negative control is caught!
 set_option maxHeartbeats 0 in
@@ -618,5 +715,9 @@ run_cmd do
     throwError m!"IxE2EAudit.Tests self-test failures ({res.failedMessages.size}):\n{"\n".intercalate res.failedMessages.toList}"
   unless res.passedCount ≥ 29 do
     throwError m!"IxE2EAudit.Tests expected at least 29 verified controls, got {res.passedCount}"
+  match ← verifyConcreteE909Conjunct3NonVacuity with
+  | .ok _ => pure ()
+  | .error err =>
+    throwError m!"IxE2EAudit.Tests PC06 live E9 09 conjunct-(3) non-vacuity regression failed: {err}"
 
 end IxE2EAudit.Tests

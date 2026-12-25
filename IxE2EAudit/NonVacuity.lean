@@ -21,6 +21,7 @@ non-vacuity witness theorems paired with all 16 audited `.release` capstones:
      for `Ix.Kernel.model_exists` and `Ix.Kernel.model_exists_cfg`.
 2. **Companion Non-Triviality Witnesses (`NonVacKind.companionTheorem`):**
    - `v10_exe_argument_bundle_nonvacuous` (`IxCC.Argument.V10.verifyV10ExeArgumentBundle`),
+   - `v10_exe_argument_capstone_nonvacuous` / `v10_conjunct3_e909_nonvacuous` / `v10_conjunct3_old_vacuous_on_ixnn_e909` (positive non-vacuity of conjunct `(3)` via `verifyCellsCoreGrounded` on repackaged `E9 09` binaries, `#581`),
    - `checkBytesStrict_companion_witness` (`Ix.Kernel.Admission.checkBytesStrict`),
    - `cellsGrounded_companion_witness` (`IxCC.Exe.Cert.verifyCellsExeBytesGrounded`),
    - `cellsGroundedStdin_companion_witness` (`IxCC.Exe.Cert.verifyCellsExeBytesGroundedBytes`),
@@ -95,6 +96,90 @@ theorem v10_exe_argument_bundle_nonvacuous
       b.v7Header b.compileClaim b.cert.payload.innerPayload = .ok () :=
   let hst := (verifyV10ExeArgumentBundle_ok_spec h).2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   ⟨hst.2.1, hst.2.2.1, hst.2.2.2⟩
+
+/-- **Positive non-vacuity witness for conjunct `(3)` of `v10_exe_argument_capstone` (`#581`):**
+for any Mode-`0x03` verified executable `shipped`, stripping and re-wrapping its canonical
+ELF64 core into a real `E9 09` binary `e909Image` yields a stripped core
+`e909Core := e909Image.extract 0 core.size` that simultaneously:
+1. passes `verifyUnifiedCertAgainstElfV1 e909Image core.size e909CertBytes = .ok cert`,
+2. provably FAILS the old vacuous `verifyCellsExeBytesGrounded e909Core ...` premise,
+3. **PASSES `verifyCellsCoreGrounded e909Core payloadBytes ... = .ok vg`** (inhabiting conjunct `(3)`!),
+4. delivers `zeroShdr e909Core = ce.checked.bytes`, `b2m16Pure ce.checked.bytes = cert.payload.coreB2m16Root`,
+   and full `IxCC.Correct.Admits` soundness. -/
+theorem v10_conjunct3_e909_nonvacuous.{u} (V : Type u) [Ix.Kernel.SetTheory V]
+    {shipped : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : IxCC.Rt.Rc.Array.ListLayout}
+    {vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded}
+    (hvg : IxCC.Exe.Cert.verifyCellsExeBytesGrounded shipped extEnv? extEq? limits ll = .ok vg) :
+    ∃ (core payloadBytes e909Image e909CertBytes : ByteArray) (cert : UnifiedBinaryCertV1)
+      (roleTable : IxCC.Ixon.Address) (envBytes : ByteArray)
+      (acc : IxCC.Src.KernelFront.Accepted) (ce : IxCC.X86.Exe.Cells.Certified vg.input),
+      let e909Core := e909Image.extract 0 core.size
+      IxCC.X86.Exe.Cert.attachTrailer core e909CertBytes = .ok e909Image ∧
+      verifyUnifiedCertAgainstElfV1 e909Image core.size e909CertBytes = .ok cert ∧
+      (∀ vg', IxCC.Exe.Cert.verifyCellsExeBytesGrounded e909Core extEnv? extEq? limits ll ≠ .ok vg') ∧
+      verifyCellsCoreGrounded e909Core payloadBytes extEnv? extEq? limits ll = .ok vg ∧
+      IxCC.X86.Exe.Cert.zeroShdr e909Core = ce.checked.bytes ∧
+      IxCC.Crypto.B2M16.AddressV1.b2m16Pure ce.checked.bytes = cert.payload.coreB2m16Root ∧
+      IxCC.Correct.Admits.{u} (IxCC.Correct.cellsGroundedClaim vg roleTable limits) envBytes acc := by
+  obtain ⟨core, payloadBytes, e909Image, e909CertBytes, cert, hatt, hver, hOldFail, hCoreOk⟩ :=
+    verifyCellsCoreGrounded_of_e909_repackage hvg
+  obtain ⟨_, _, _, roleTable, envBytes, acc, ce, _, _, hzeroEq, hadm, _⟩ :=
+    verifyCellsCoreGrounded_sound_unconditional V hCoreOk
+  have hroot :=
+    (checkCoreAndSledV1_ok_implies_core_and_sled
+      (verifyUnifiedCertAgainstElfV1_ok_implies_bound hver).2.1).2.2.2.1
+  exact ⟨core, payloadBytes, e909Image, e909CertBytes, cert, roleTable, envBytes, acc, ce,
+    hatt, hver, hOldFail, hCoreOk, hzeroEq, hzeroEq ▸ hroot, hadm⟩
+
+/-- Direct adversarial vacuity proof on any emitted `IxNN` `E9 09` executable (`#581`):
+proves the old conjunct `(3)` premise `verifyCellsExeBytesGrounded` on the stripped core
+`e.fullElfBytes.extract 0 e.coreBytes.size` unconditionally fails. -/
+theorem v10_conjunct3_old_vacuous_on_ixnn_e909 (e : IxNN.ElfEmit.EmittedIxnnElf)
+    (extEnv? extEq? : Option ByteArray)
+    (limits : Ix.Kernel.Admission.Limits) (ll : IxCC.Rt.Rc.Array.ListLayout)
+    (vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded) :
+    IxCC.Exe.Cert.verifyCellsExeBytesGrounded (e.fullElfBytes.extract 0 e.coreBytes.size)
+      extEnv? extEq? limits ll ≠ .ok vg :=
+  verifyCellsExeBytesGrounded_stripped_core_impossible e.hTrailer extEnv? extEq? limits ll vg
+
+/-- Companion non-vacuity witness for `IxCC.Argument.V10.v10_exe_argument_capstone` (`#581`):
+combines `verifyV10ExeArgumentBundle` structural invariants (pinned VK, non-empty STARK body,
+real `verifyV7StarkPayload`) with the positive conjunct `(3)` `E9 09` core-grounding non-vacuity
+bridge (`verifyCellsCoreGrounded` inhabited on real `E9 09`-wrapped binaries while the old
+stripped-core `verifyCellsExeBytesGrounded` premise is provably impossible). -/
+theorem v10_exe_argument_capstone_nonvacuous.{u} (V : Type u) [Ix.Kernel.SetTheory V]
+    {expectedShrinkerVkDigest64 shrinkerVkBytes : ByteArray}
+    {image : ByteArray} {coreSz : Nat} {certBytes claimBytes : ByteArray}
+    {policy : ExeArgPolicy} {arts : List CtArtifact} {expectedFunIds? : Option (List Nat)}
+    {b : VerifiedV10Bundle}
+    (h : verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
+      image coreSz certBytes claimBytes policy arts expectedFunIds? = .ok b) :
+    b.v7Header.shrinkerVkDigest64.toBytes = expectedShrinkerVkDigest64 ∧
+    v7HeaderLen < b.cert.payload.innerPayload.size ∧
+    verifyV7StarkPayload expectedShrinkerVkDigest64 shrinkerVkBytes
+      b.v7Header b.compileClaim b.cert.payload.innerPayload = .ok () ∧
+    (∀ (shipped : ByteArray) (extEnv? extEq? : Option ByteArray)
+       (limits : Ix.Kernel.Admission.Limits) (ll : IxCC.Rt.Rc.Array.ListLayout)
+       (vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded),
+       IxCC.Exe.Cert.verifyCellsExeBytesGrounded shipped extEnv? extEq? limits ll = .ok vg →
+       ∃ (core payloadBytes e909Image e909CertBytes : ByteArray) (cert : UnifiedBinaryCertV1)
+         (roleTable : IxCC.Ixon.Address) (envBytes : ByteArray)
+         (acc : IxCC.Src.KernelFront.Accepted) (ce : IxCC.X86.Exe.Cells.Certified vg.input),
+         let e909Core := e909Image.extract 0 core.size
+         verifyUnifiedCertAgainstElfV1 e909Image core.size e909CertBytes = .ok cert ∧
+         (∀ vg', IxCC.Exe.Cert.verifyCellsExeBytesGrounded e909Core extEnv? extEq? limits ll ≠ .ok vg') ∧
+         verifyCellsCoreGrounded e909Core payloadBytes extEnv? extEq? limits ll = .ok vg ∧
+         IxCC.X86.Exe.Cert.zeroShdr e909Core = ce.checked.bytes ∧
+         IxCC.Crypto.B2M16.AddressV1.b2m16Pure ce.checked.bytes = cert.payload.coreB2m16Root ∧
+         IxCC.Correct.Admits.{u} (IxCC.Correct.cellsGroundedClaim vg roleTable limits) envBytes acc) := by
+  have hnv := v10_exe_argument_bundle_nonvacuous h
+  refine ⟨hnv.1, hnv.2.1, hnv.2.2, fun shipped extEnv? extEq? limits ll vg hvg => ?_⟩
+  obtain ⟨core, payloadBytes, e909Image, e909CertBytes, cert, roleTable, envBytes, acc, ce,
+    _, hver, hOldFail, hCoreOk, hzeroEq, hrootEq, hadm⟩ :=
+    v10_conjunct3_e909_nonvacuous V hvg
+  exact ⟨core, payloadBytes, e909Image, e909CertBytes, cert, roleTable, envBytes, acc, ce,
+    hver, hOldFail, hCoreOk, hzeroEq, hrootEq, hadm⟩
 
 /-! ## 3. Companion Non-Vacuity / Separation Witnesses for Heavy Kernel & ELF Verifiers -/
 

@@ -979,6 +979,452 @@ private def ncBuildCertBytes (inner : ByteArray) : ByteArray :=
   (ncBuildCertBytes (ncSampleHeaderOnlyInner ++ ByteArray.mk #[0x00]))
   ncSampleClaim.toClaimBytes {}).isOk
 
+/-! ## Non-Vacuous Mode-`0x03` Core Verifier for Stripped `E9 09` Cores (`#581`) -/
+
+/-- Canonical Mode-`0x03` trailed image reconstructed from a stripped `E9 09` ELF64 core
+`coreExe` (normalized via `zeroShdr`) and a Mode-`0x03` `CellsGroundedPayload` witness
+`payloadBytes`. -/
+def cellsGroundedTrailed (coreExe payloadBytes : ByteArray) : ByteArray :=
+  X86.Exe.Cert.attachTrailerRaw (X86.Exe.Cert.zeroShdr coreExe) payloadBytes
+
+/-- Non-vacuous Mode-`0x03` grounded core verifier for a stripped `E9 09` ELF64 core `coreExe`
+paired with its Mode-`0x03` witness payload `payloadBytes`:
+1. Normalizes the 12 non-`PT_LOAD` ELF64 section-header pointer bytes via `X86.Exe.Cert.zeroShdr`
+   (matching the exact `zeroShdr (image.extract 0 coreSz)` committed by
+   `verifyUnifiedCertAgainstElfV1` under `B2M16`);
+2. Re-attaches `payloadBytes` via `X86.Exe.Cert.attachTrailer` to reconstruct the hardened
+   Mode-`0x03` image `trailed`;
+3. Runs full `IxCC.Exe.Cert.verifyCellsExeBytesGrounded trailed extEnv? extEq? limits ll` and
+   checks exact core-size agreement (`zeroed.size == coreSz`), guaranteeing
+   `X86.Exe.Cert.zeroShdr coreExe = ce.checked.bytes` byte-for-byte.
+
+Closes the adversarial vacuity finding (`#581`) where calling `verifyCellsExeBytesGrounded coreExe`
+directly on a stripped `E9 09` core unconditionally failed `extractTrailerStrict`. -/
+def verifyCellsCoreGrounded (coreExe payloadBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := IxCC.Src.KernelFront.defaultLimits)
+    (ll : Rt.Rc.Array.ListLayout := {}) :
+    Except Recheck.Err IxCC.Exe.Cert.VerifiedCellsExeGrounded := do
+  let zeroed := X86.Exe.Cert.zeroShdr coreExe
+  let trailed ← (X86.Exe.Cert.attachTrailer zeroed payloadBytes).mapError fun e =>
+    { stage := .exe, code := "exe.cert.attach", message := e.render }
+  let vg ← IxCC.Exe.Cert.verifyCellsExeBytesGrounded trailed extEnv? extEq? limits ll
+  let (coreSz, _) ← (X86.Exe.Cert.extractTrailer trailed).mapError fun e =>
+    { stage := .exe, code := "exe.cert.trailer", message := e.render }
+  if zeroed.size != coreSz then
+    throw { stage := .exe, code := "exe.cert.core",
+            message := "core size mismatch after Mode 0x03 trailer verification" }
+  pure vg
+
+private theorem cellsCertified_plan_eq {inp : X86.Exe.Input}
+    (ce₁ ce₂ : X86.Exe.Cells.Certified inp) : ce₁.checked.plan = ce₂.checked.plan := by
+  obtain ⟨p₁, hp₁, hq₁, _⟩ := ce₁.checked.valid
+  obtain ⟨p₂, hp₂, hq₂, _⟩ := ce₂.checked.valid
+  have hp : p₁ = p₂ := Except.ok.inj (hp₁.symm.trans hp₂)
+  subst hp
+  exact Except.ok.inj (hq₁.symm.trans hq₂)
+
+/-- Structural unpacking of an accepted `verifyCellsCoreGrounded` run. -/
+theorem verifyCellsCoreGrounded_parts
+    {coreExe payloadBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded}
+    (h : verifyCellsCoreGrounded coreExe payloadBytes extEnv? extEq? limits ll = .ok vg) :
+    let zeroed := X86.Exe.Cert.zeroShdr coreExe
+    let trailed := cellsGroundedTrailed coreExe payloadBytes
+    X86.Exe.Cert.attachTrailer zeroed payloadBytes = .ok trailed ∧
+    IxCC.Exe.Cert.verifyCellsExeBytesGrounded trailed extEnv? extEq? limits ll = .ok vg ∧
+    ∃ pay', X86.Exe.Cert.extractTrailer trailed = .ok (zeroed.size, pay') := by
+  unfold verifyCellsCoreGrounded at h
+  dsimp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
+  cases hatt : (X86.Exe.Cert.attachTrailer (X86.Exe.Cert.zeroShdr coreExe) payloadBytes).mapError
+      (fun e => ({ stage := .exe, code := "exe.cert.attach", message := e.render } : Recheck.Err)) with
+  | error e => simp [hatt] at h
+  | ok trailed =>
+    simp only [hatt] at h
+    have hatt' : X86.Exe.Cert.attachTrailer (X86.Exe.Cert.zeroShdr coreExe) payloadBytes = .ok trailed := by
+      cases h0 : X86.Exe.Cert.attachTrailer (X86.Exe.Cert.zeroShdr coreExe) payloadBytes with
+      | error _ => simp [Except.mapError, h0] at hatt
+      | ok t => simp [Except.mapError, h0] at hatt; subst hatt; rfl
+    have htrEq : trailed = cellsGroundedTrailed coreExe payloadBytes :=
+      (X86.Exe.Cert.attachTrailer_parts hatt').2.2.2.2.2
+    subst htrEq
+    cases hvg : IxCC.Exe.Cert.verifyCellsExeBytesGrounded
+        (cellsGroundedTrailed coreExe payloadBytes) extEnv? extEq? limits ll with
+    | error e => simp [hvg] at h
+    | ok vg' =>
+      simp only [hvg] at h
+      cases hext : (X86.Exe.Cert.extractTrailer (cellsGroundedTrailed coreExe payloadBytes)).mapError
+          (fun e => ({ stage := .exe, code := "exe.cert.trailer", message := e.render } : Recheck.Err)) with
+      | error e => simp [hext] at h
+      | ok p =>
+        rcases p with ⟨coreSz, pay'⟩
+        simp only [hext] at h
+        have hext' : X86.Exe.Cert.extractTrailer (cellsGroundedTrailed coreExe payloadBytes) = .ok (coreSz, pay') := by
+          cases h0 : X86.Exe.Cert.extractTrailer (cellsGroundedTrailed coreExe payloadBytes) with
+          | error _ => simp [Except.mapError, h0] at hext
+          | ok q => simp [Except.mapError, h0] at hext; subst hext; rfl
+        by_cases hneq : ((X86.Exe.Cert.zeroShdr coreExe).size != coreSz) = true
+        · simp [hneq] at h
+        · simp only [hneq, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at h
+          subst h
+          have hszEq : (X86.Exe.Cert.zeroShdr coreExe).size = coreSz := by
+            cases hb : ((X86.Exe.Cert.zeroShdr coreExe).size == coreSz) with
+            | false => exfalso; exact hneq (by simp [bne, hb])
+            | true => exact beq_iff_eq.mp hb
+          exact ⟨hatt', hvg, pay', hszEq ▸ hext'⟩
+
+/-- **Unconditional Mode-`0x03` core soundness for `verifyCellsCoreGrounded`:**
+lifts any accepted `verifyCellsCoreGrounded coreExe payloadBytes` run directly to exact core
+byte identity `X86.Exe.Cert.zeroShdr coreExe = ce.checked.bytes`, `LayoutIs claim (zeroShdr coreExe)`,
+and full `IxCC.Correct` soundness (`Admits`, `CellsGroundedParityFacts`, `LayoutIs`,
+`CellsTrailedFacts`, `CellsCoreSafety`, `CellsFileTier1`, `Tier2`) on the canonical trailed
+witness image `cellsGroundedTrailed coreExe payloadBytes`. -/
+theorem verifyCellsCoreGrounded_sound_unconditional.{u} (V : Type u) [Ix.Kernel.SetTheory V]
+    {coreExe payloadBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded}
+    (h : verifyCellsCoreGrounded coreExe payloadBytes extEnv? extEq? limits ll = .ok vg) :
+    let zeroed := X86.Exe.Cert.zeroShdr coreExe
+    let trailed := cellsGroundedTrailed coreExe payloadBytes
+    X86.Exe.Cert.attachTrailer zeroed payloadBytes = .ok trailed ∧
+    IxCC.Exe.Cert.verifyCellsExeBytesGrounded trailed extEnv? extEq? limits ll = .ok vg ∧
+    IxCC.Correct.coreOf trailed = some zeroed ∧
+    ∃ (roleTable : Ixon.Address) (envBytes : ByteArray)
+      (acc : Src.KernelFront.Accepted) (ce : X86.Exe.Cells.Certified vg.input),
+      vg.claim.roleTable = some roleTable ∧
+      X86.Exe.Cells.writeChecked vg.input = .ok ce ∧
+      zeroed = ce.checked.bytes ∧
+      let claim := IxCC.Correct.cellsGroundedClaim vg roleTable limits
+      IxCC.Correct.Admits.{u} claim envBytes acc ∧
+      IxCC.Correct.CellsGroundedParityFacts.{u} claim acc vg limits ll ∧
+      IxCC.Correct.LayoutIs claim zeroed ∧
+      IxCC.Correct.LayoutIs claim trailed ∧
+      IxCC.Correct.CellsTrailedFacts claim vg.input trailed ∧
+      IxCC.Correct.CellsCoreSafety claim trailed ∧
+      IxCC.Correct.CellsFileTier1.{u} claim acc
+        (IxCC.X86.Exe.fileBase + ce.checked.plan.placement.dataOffset) trailed ∧
+      IxCC.Correct.Tier2 claim trailed := by
+  obtain ⟨hatt, hvg, pay', hext⟩ := verifyCellsCoreGrounded_parts h
+  obtain ⟨roleTable, envBytes, acc, ce₀, hrole, hrest⟩ :=
+    IxCC.Correct.cellsGrounded_shipped_sound_unconditional V hvg
+  obtain ⟨hadm, hpar, hlayT, htr, hsafe, ht1, ht2⟩ := hrest
+  have htrCopy := htr
+  obtain ⟨_, coreSz', certBytes', ce, hext', hwrite, hchk', hcoreOk, hcoreOf, _, _, _, _⟩ := htrCopy
+  have hplanEq : ce₀.checked.plan = ce.checked.plan := cellsCertified_plan_eq ce₀ ce
+  rw [hplanEq] at ht1
+  have hextCe := X86.Exe.Cert.extractTrailer_of_coreElfHeaderOk hcoreOk hchk'
+  have hszEq : (X86.Exe.Cert.zeroShdr coreExe).size = ce.checked.bytes.size :=
+    (Prod.mk.inj (Except.ok.inj (hext.symm.trans hextCe))).1
+  have hz0 := X86.Exe.Cert.checkTrailer_core_eq (X86.Exe.Cert.checkTrailer_attachTrailer hatt)
+  have hz1 := X86.Exe.Cert.checkTrailer_core_eq hchk'
+  have hzeroEq : X86.Exe.Cert.zeroShdr coreExe = ce.checked.bytes := by
+    rw [← hz0, hszEq, hz1]
+  have hcoreOfZero : IxCC.Correct.coreOf (cellsGroundedTrailed coreExe payloadBytes) =
+      some (X86.Exe.Cert.zeroShdr coreExe) := by
+    rw [hcoreOf, hzeroEq]
+  obtain ⟨w⟩ := IxCC.Exe.Cert.verifyCellsExeBytesGrounded_parts hvg
+  obtain ⟨_, _, _, _, _, hlayIn, _, _⟩ := IxCC.Recheck.RcReplay.cellsArtifact_exeInput_parts w.exeInput
+  have hlay : vg.input.layout = (IxCC.Correct.cellsGroundedClaim vg roleTable limits).layout := by
+    rw [hlayIn]; rfl
+  have hlayCore : IxCC.Correct.LayoutIs (IxCC.Correct.cellsGroundedClaim vg roleTable limits)
+      (X86.Exe.Cert.zeroShdr coreExe) := by
+    rw [hzeroEq]
+    exact IxCC.Correct.layoutIs_cells_checked hlay ce
+  exact ⟨hatt, hvg, hcoreOfZero, roleTable, envBytes, acc, ce, hrole, hwrite, hzeroEq,
+    hadm, hpar, hlayCore, hlayT, htr, hsafe, ht1, ht2⟩
+
+/-- **Adversarial vacuity proof (`#581` negative control):** for ANY core `core` wrapped via
+`X86.Exe.Cert.attachTrailer core trailerPayload = .ok image`, calling `extractTrailer` (and
+hence `verifyCellsExeBytesGrounded`) directly on the stripped core `image.extract 0 core.size`
+is **provably impossible** (returns `.error` unconditionally because `e_shoff = shoff ≥ core.size`
+contradicts `e_shoff + 192 = core.size`). -/
+theorem verifyCellsExeBytesGrounded_stripped_core_impossible
+    {core trailerPayload image : ByteArray}
+    (hatt : X86.Exe.Cert.attachTrailer core trailerPayload = .ok image)
+    (extEnv? extEq? : Option ByteArray)
+    (limits : Ix.Kernel.Admission.Limits) (ll : Rt.Rc.Array.ListLayout)
+    (vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded) :
+    IxCC.Exe.Cert.verifyCellsExeBytesGrounded (image.extract 0 core.size)
+      extEnv? extEq? limits ll ≠ .ok vg := by
+  intro hvg
+  obtain ⟨w⟩ := IxCC.Exe.Cert.verifyCellsExeBytesGrounded_parts hvg
+  let pageEnd := X86.Exe.alignUp core.size X86.Exe.Cert.certPageSize
+  let shoff := X86.Exe.alignUp (pageEnd + trailerPayload.size + X86.Exe.Cert.shstrtabBytes.size) 8
+  let coreExe := image.extract 0 core.size
+  have hext : X86.Exe.Cert.extractTrailer coreExe = .ok (w.coreSz, w.payloadBytes) := w.extract
+  have hchk := X86.Exe.Cert.checkTrailer_attachTrailer hatt
+  obtain ⟨h64, hcoreLt, hpayLt, hpe, hsh, hflush⟩ := X86.Exe.Cert.checkTrailer_sizes hchk
+  have hcoreLeImg : core.size ≤ image.size := by
+    have : X86.Exe.Cert.shdrTableSize = 192 := rfl; omega
+  have hcoreExeSz : coreExe.size = core.size := by
+    simp only [coreExe, ByteArray.size_extract]; omega
+  have hshLt64 : shoff < 256 ^ 8 := by
+    have h1 : X86.Exe.Cert.shstrtabBytes.size = 20 := rfl
+    have h2 : pageEnd ≤ core.size + X86.Exe.Cert.certPageSize := by
+      simp only [pageEnd, X86.Exe.alignUp, X86.Exe.Cert.certPageSize]; omega
+    have h3 : shoff ≤ pageEnd + trailerPayload.size + X86.Exe.Cert.shstrtabBytes.size + 8 := by
+      simp only [shoff, X86.Exe.alignUp]; omega
+    have h4 : X86.Exe.Cert.certPageSize = 4096 := rfl
+    omega
+  have hnat40 : X86.ELFRead.natural coreExe 40 8 = some shoff := by
+    apply X86.Exe.Cert.natural_of_le hshLt64
+    intro j hj
+    have hlt : 40 + j < coreExe.size := by omega
+    have hposImg : 40 + j < image.size := by omega
+    have hdata : coreExe[40 + j]? = image.data[40 + j]? := by
+      rw [getElem?_pos coreExe (40 + j) hlt, ByteArray.getElem_eq_getElem_data]
+      have hextEl : coreExe.data[40 + j]'hlt =
+          image.data[0 + (40 + j)]'(show 0 + (40 + j) < image.data.size by
+            change 0 + (40 + j) < image.size; omega) :=
+        ByteArray.getElem_extract (by omega)
+      rw [hextEl]
+      simp [Array.getElem?_eq_getElem (show 40 + j < image.data.size from hposImg)]
+    rw [hdata, X86.Exe.Cert.checkTrailer_getElem?_core hchk (by omega),
+      X86.Exe.Cert.patchShdr_data_getElem? h64 _ (40 + j) (by omega)]
+    have h1 : ¬ 40 + j < 40 := by omega
+    have h2 : 40 + j < 48 := by omega
+    simp only [h1, h2, ↓reduceIte, Nat.add_sub_cancel_left]
+    simp only [X86.Exe.le64, List.getElem?_map, List.getElem?_range hj, Option.map_some]
+    rfl
+  unfold X86.Exe.Cert.extractTrailer at hext
+  cases hp : X86.Exe.Read.parse coreExe with
+  | none =>
+    rw [hp] at hext
+    cases hext
+  | some view =>
+    have hso : view.header.sectionOffset = shoff := by
+      unfold X86.Exe.Read.parse at hp
+      obtain ⟨hdr, hhdr, hp⟩ := Option.bind_eq_some_iff.mp hp
+      obtain ⟨_, _, hp⟩ := Option.bind_eq_some_iff.mp hp
+      obtain ⟨_, _, hp⟩ := Option.bind_eq_some_iff.mp hp
+      simp only [Option.pure_def, Option.some.injEq] at hp
+      subst hp
+      unfold X86.ELFRead.header at hhdr
+      obtain ⟨_, _, hhdr⟩ := Option.bind_eq_some_iff.mp hhdr
+      obtain ⟨_, _, hhdr⟩ := Option.bind_eq_some_iff.mp hhdr
+      obtain ⟨_, _, hhdr⟩ := Option.bind_eq_some_iff.mp hhdr
+      obtain ⟨_, _, hhdr⟩ := Option.bind_eq_some_iff.mp hhdr
+      obtain ⟨_, _, hhdr⟩ := Option.bind_eq_some_iff.mp hhdr
+      obtain ⟨_, _, hhdr⟩ := Option.bind_eq_some_iff.mp hhdr
+      obtain ⟨v6, hv6, hhdr⟩ := Option.bind_eq_some_iff.mp hhdr
+      obtain ⟨_, _, hhdr⟩ := Option.bind_eq_some_iff.mp hhdr
+      obtain ⟨_, _, hhdr⟩ := Option.bind_eq_some_iff.mp hhdr
+      obtain ⟨_, _, hhdr⟩ := Option.bind_eq_some_iff.mp hhdr
+      obtain ⟨_, _, hhdr⟩ := Option.bind_eq_some_iff.mp hhdr
+      obtain ⟨_, _, hhdr⟩ := Option.bind_eq_some_iff.mp hhdr
+      obtain ⟨_, _, hhdr⟩ := Option.bind_eq_some_iff.mp hhdr
+      obtain ⟨_, _, hhdr⟩ := Option.bind_eq_some_iff.mp hhdr
+      simp only [Option.pure_def, Option.some.injEq] at hhdr
+      subst hhdr
+      exact Option.some.inj (hv6.symm.trans hnat40)
+    rw [hp] at hext
+    dsimp only at hext
+    by_cases hc1 : (view.header.sectionEntrySize == X86.Exe.Cert.shdrEntrySize) = true
+    · rw [ite_eq_left hc1] at hext
+      by_cases hc2 : (view.header.sectionCount == X86.Exe.Cert.shdrCount) = true
+      · rw [ite_eq_left hc2] at hext
+        by_cases hc3 : (view.header.sectionNames == 2) = true
+        · rw [ite_eq_left hc3] at hext
+          by_cases hc4 : (view.header.sectionOffset + X86.Exe.Cert.shdrTableSize == coreExe.size) = true
+          · have hflEq : view.header.sectionOffset + X86.Exe.Cert.shdrTableSize = coreExe.size :=
+              beq_iff_eq.mp hc4
+            have hshSz : X86.Exe.Cert.shdrTableSize = 192 := rfl
+            dsimp only [shoff, pageEnd] at hso
+            omega
+          · rw [ite_eq_right hc4] at hext; cases hext
+        · rw [ite_eq_right hc3] at hext; cases hext
+      · rw [ite_eq_right hc2] at hext; cases hext
+    · rw [ite_eq_right hc1] at hext; cases hext
+
+/-- Concrete well-formed `E9 09` (`kind = .transparentPqArg`) `UnifiedBinaryCertV1` wrapping
+any ELF64 core `core` under `B2M16(core)` (`ctVerified = false`). -/
+def mkConcreteE909CertForCore (core : ByteArray) : UnifiedBinaryCertV1 :=
+  let root := IxCC.Crypto.B2M16.AddressV1.b2m16Pure core
+  { kind := .transparentPqArg
+    payload := {
+      coreB2m16Root := root
+      publicPropertyClaim := root
+      isaFeatureMask := 0
+      ctVerified := false
+      fpContract := .noHwFp
+      bounds := { maxStackBytes := 0, seccompEnabled := true, allowedSyscallMask := 0 }
+      privateComm? := none
+      innerPayload := ByteArray.mk #[0xF9, 0x00, 0x00, 0x06]
+    } }
+
+private theorem mkConcreteE909CertForCore_wf (core : ByteArray) :
+    (mkConcreteE909CertForCore core).wf :=
+  ⟨IxCC.Crypto.B2M16.AddressV1.b2m16Pure_size core,
+   IxCC.Crypto.B2M16.AddressV1.b2m16Pure_size core,
+   (fun _ h => by cases h),
+   (by show (ByteArray.mk #[0xF9, 0x00, 0x00, 0x06]).size < u64Limit; decide),
+   (by show checkInnerPrefixV1 .transparentPqArg (ByteArray.mk #[0xF9, 0x00, 0x00, 0x06]) = true; decide)⟩
+
+private theorem v10_putNatLE_size : ∀ (k : Nat) (buf : ByteArray) (n : Nat),
+    (putNatLE k buf n).size = buf.size + k
+  | 0, buf, _ => by simp [putNatLE]
+  | k + 1, buf, n => by
+    rw [putNatLE, v10_putNatLE_size k, ByteArray.size_push]; omega
+
+private theorem v10_appendBytes_size (a b : ByteArray) :
+    (appendBytes a b).size = a.size + b.size := by
+  unfold appendBytes
+  exact Array.size_append
+
+private theorem mkConcreteE909CertForCore_sizes (core : ByteArray) :
+    (encodeUnifiedBodyV1 (mkConcreteE909CertForCore core).payload).size < u64Limit ∧
+    (encodeUnifiedV1 (mkConcreteE909CertForCore core)).size < 2 ^ 32 := by
+  let root := IxCC.Crypto.B2M16.AddressV1.b2m16Pure core
+  let inner := ByteArray.mk #[0xF9, 0x00, 0x00, 0x06]
+  let body := encodeUnifiedBodyV1 (mkConcreteE909CertForCore core).payload
+  have hBodyEq : body =
+      let buf := appendBytes ByteArray.empty root.hash
+      let buf := appendBytes buf root.hash
+      let buf := putU64LE buf 0
+      let buf := putBool buf false
+      let buf := putFpContract buf .noHwFp
+      let buf := putU64LE buf 0
+      let buf := putBool buf true
+      let buf := putU64LE buf 0
+      let buf := buf.push 0x00
+      let buf := putNatLE 8 buf inner.size
+      appendBytes buf inner := rfl
+  have hroot : root.hash.size = 64 := IxCC.Crypto.B2M16.AddressV1.b2m16Pure_size core
+  have hEmp : ByteArray.empty.size = 0 := rfl
+  have hInn : inner.size = 4 := rfl
+  have hbodySz : body.size = 168 := by
+    rw [hBodyEq]
+    dsimp only
+    simp only [putU64LE, putBool, putFpContract, v10_putNatLE_size, v10_appendBytes_size,
+      ByteArray.size_push]
+    omega
+  have hdig : (IxCC.Crypto.B2M16.AddressV1.b2m16Pure body).hash.size = 64 :=
+    IxCC.Crypto.B2M16.AddressV1.b2m16Pure_size body
+  have hMag : magicTag4.size = 2 := rfl
+  have hVer : ixVersion.size = 2 := rfl
+  have hencSz : (encodeUnifiedV1 (mkConcreteE909CertForCore core)).size = 245 := by
+    change (appendBytes (appendBytes (putNatLE 8 ((appendBytes magicTag4 ixVersion).push
+      (mkConcreteE909CertForCore core).kind.toUInt8) body.size)
+      (IxCC.Crypto.B2M16.AddressV1.b2m16Pure body).hash) body).size = 245
+    simp only [v10_appendBytes_size, v10_putNatLE_size, ByteArray.size_push]
+    omega
+  exact ⟨by change body.size < u64Limit; rw [hbodySz]; decide, by rw [hencSz]; decide⟩
+
+/-- **Positive repackaging & non-vacuity bridge (`#581`):**
+for ANY Mode-`0x03` verified executable `shipped` (`verifyCellsExeBytesGrounded shipped ... = .ok vg`),
+stripping its Mode-`0x03` trailer and re-packaging its canonical core `core` into a real `E9 09`
+binary `e909Image` yields a stripped core `e909Core := e909Image.extract 0 core.size` that:
+1. Passes `verifyUnifiedCertAgainstElfV1 e909Image core.size certBytes = .ok cert` (valid `E9 09`
+   `B2M16(zeroShdr(core))` + `0xCC` RX sled);
+2. Provably FAILS the old vacuous `verifyCellsExeBytesGrounded e909Core ...` premise; AND
+3. **PASSES `verifyCellsCoreGrounded e909Core payloadBytes ... = .ok vg`**, demonstrating
+   conjunct `(3)` of `v10_exe_argument_capstone` is genuinely inhabited on real `E9 09` binaries! -/
+theorem verifyCellsCoreGrounded_of_e909_repackage
+    {shipped : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
+    {vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded}
+    (hvg : IxCC.Exe.Cert.verifyCellsExeBytesGrounded shipped extEnv? extEq? limits ll = .ok vg) :
+    ∃ (core payloadBytes e909Image certBytes : ByteArray) (cert : UnifiedBinaryCertV1),
+      let e909Core := e909Image.extract 0 core.size
+      X86.Exe.Cert.attachTrailer core certBytes = .ok e909Image ∧
+      verifyUnifiedCertAgainstElfV1 e909Image core.size certBytes = .ok cert ∧
+      (∀ vg', IxCC.Exe.Cert.verifyCellsExeBytesGrounded e909Core extEnv? extEq? limits ll ≠ .ok vg') ∧
+      verifyCellsCoreGrounded e909Core payloadBytes extEnv? extEq? limits ll = .ok vg := by
+  obtain ⟨w⟩ := IxCC.Exe.Cert.verifyCellsExeBytesGrounded_parts hvg
+  have hcoreOk : X86.Exe.Cert.CoreElfHeaderOk w.ce.checked.bytes :=
+    IxCC.Correct.coreElfHeaderOk_of_checked w.ce.checked
+  have hextCe := X86.Exe.Cert.extractTrailer_of_coreElfHeaderOk hcoreOk w.trailerOk
+  have hattOrig := X86.Exe.Cert.checkTrailer_eq_attachTrailer w.trailerOk
+  obtain ⟨h64, _, hshent, hcoreLt, _, _⟩ := X86.Exe.Cert.attachTrailer_parts hattOrig
+  let core := w.ce.checked.bytes
+  let cert := mkConcreteE909CertForCore core
+  let certBytes := encodeUnifiedV1 cert
+  have ⟨hbodyLt, hpayLt⟩ := mkConcreteE909CertForCore_sizes core
+  have hattE909 : X86.Exe.Cert.attachTrailer core certBytes =
+      .ok (X86.Exe.Cert.attachTrailerRaw core certBytes) := by
+    have hOrig := hattOrig
+    unfold X86.Exe.Cert.attachTrailer at hOrig
+    dsimp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at hOrig
+    rw [ite_eq_left h64] at hOrig
+    split at hOrig
+    · rename_i hzB
+      unfold X86.Exe.Cert.attachTrailer
+      dsimp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw]
+      have hsB : (X86.ELFRead.natural w.ce.checked.bytes 58 2 == some X86.Exe.Cert.shdrEntrySize) = true := by
+        rw [hshent]; rfl
+      have hpayLt' : certBytes.size < 2 ^ 32 := hpayLt
+      dsimp only [core]
+      rw [ite_eq_left h64, ite_eq_left hzB, ite_eq_left hsB, ite_eq_left hcoreLt, ite_eq_left hpayLt']
+    · cases hOrig
+  let e909Image := X86.Exe.Cert.attachTrailerRaw core certBytes
+  let e909Core := e909Image.extract 0 core.size
+  have hchkE909 := X86.Exe.Cert.checkTrailer_attachTrailer hattE909
+  have hzE909 : X86.Exe.Cert.zeroShdr e909Core = core := X86.Exe.Cert.checkTrailer_core_eq hchkE909
+  have hdecE909 : decodeUnifiedV1 certBytes = .ok cert :=
+    decodeUnifiedV1_encodeUnifiedV1 cert (mkConcreteE909CertForCore_wf core) hbodyLt
+  have hcsOk : checkCoreAndSledV1 e909Image core.size cert.payload.coreB2m16Root = .ok () := by
+    obtain ⟨_, _, _, hpe, hsh, hfl⟩ := X86.Exe.Cert.checkTrailer_sizes hchkE909
+    have hshSz : X86.Exe.Cert.shdrTableSize = 192 := rfl
+    have himgSz : e909Image.size = (X86.Exe.Cert.attachTrailerRaw core certBytes).size := rfl
+    have hpeEq : (core.size + X86.Exe.Cert.certPageSize - 1) / X86.Exe.Cert.certPageSize *
+        X86.Exe.Cert.certPageSize = X86.Exe.alignUp core.size X86.Exe.Cert.certPageSize := rfl
+    have hcoreLeImg : core.size ≤ e909Image.size := by omega
+    have hpeLeImg : X86.Exe.alignUp core.size X86.Exe.Cert.certPageSize ≤ e909Image.size := by omega
+    have hsled : X86.Exe.Cert.allByteInRange e909Image core.size
+        (X86.Exe.alignUp core.size X86.Exe.Cert.certPageSize) X86.Exe.Cert.trapByte = true := by
+      unfold X86.Exe.Cert.allByteInRange
+      rw [ite_eq_left (by simp only [Bool.and_eq_true, decide_eq_true_eq]; exact ⟨hpeLeImg, hpe⟩)]
+      rw [List.all_eq_true]
+      intro k hk
+      have hlt : k < X86.Exe.alignUp core.size X86.Exe.Cert.certPageSize - core.size :=
+        List.mem_range.mp hk
+      have hdata := X86.Exe.Cert.checkTrailer_sled_int3 hchkE909 (core.size + k) (by omega) (by omega)
+      have hpos : core.size + k < e909Image.size := by omega
+      have hg : e909Image[core.size + k]? = some X86.Exe.Cert.trapByte := by
+        rw [getElem?_pos e909Image (core.size + k) hpos, ByteArray.getElem_eq_getElem_data]
+        rw [Array.getElem?_eq_getElem (show core.size + k < e909Image.data.size from hpos)] at hdata
+        exact hdata
+      simp [hg]
+    unfold checkCoreAndSledV1
+    simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw]
+    have hbad1 : (decide (core.size < 64) || decide (core.size > e909Image.size)) = false := by
+      simp only [Bool.or_eq_false_iff, decide_eq_false_iff_not]; omega
+    have hbad2 : ¬ X86.Exe.alignUp core.size X86.Exe.Cert.certPageSize > e909Image.size := by omega
+    have hdigEq : IxCC.Crypto.B2M16.AddressV1.b2m16Pure (X86.Exe.Cert.zeroShdr e909Core) =
+        cert.payload.coreB2m16Root := by
+      rw [hzE909]; rfl
+    have hdigBne : (IxCC.Crypto.B2M16.AddressV1.b2m16Pure
+        (X86.Exe.Cert.zeroShdr (e909Image.extract 0 core.size)) !=
+        cert.payload.coreB2m16Root) = false := by
+      change (IxCC.Crypto.B2M16.AddressV1.b2m16Pure (X86.Exe.Cert.zeroShdr e909Core) !=
+        cert.payload.coreB2m16Root) = false
+      rw [hdigEq]; exact bne_self_eq_false _
+    simp only [hbad1, Bool.false_eq_true, ↓reduceIte, hpeEq, hbad2, hdigBne, hsled, Bool.not_true]
+  have hverE909 : verifyUnifiedCertAgainstElfV1 e909Image core.size certBytes = .ok cert := by
+    unfold verifyUnifiedCertAgainstElfV1
+    simp only [bind, Except.bind, pure, Except.pure, hdecE909, hcsOk]
+    rfl
+  have hcoreVer : verifyCellsCoreGrounded e909Core w.payloadBytes extEnv? extEq? limits ll = .ok vg := by
+    unfold verifyCellsCoreGrounded
+    simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw, hzE909]
+    have hattMap : (X86.Exe.Cert.attachTrailer core w.payloadBytes).mapError
+        (fun e => ({ stage := .exe, code := "exe.cert.attach", message := e.render } : Recheck.Err)) =
+        .ok shipped := by
+      rw [hattOrig]; rfl
+    have hextMap : (X86.Exe.Cert.extractTrailer shipped).mapError
+        (fun e => ({ stage := .exe, code := "exe.cert.trailer", message := e.render } : Recheck.Err)) =
+        .ok (core.size, w.payloadBytes) := by
+      rw [hextCe]; rfl
+    rw [hattMap]; dsimp only
+    rw [hvg]; dsimp only
+    rw [hextMap]; dsimp only
+    simp
+  exact ⟨core, w.payloadBytes, e909Image, certBytes, cert, hattE909, hverE909,
+    verifyCellsExeBytesGrounded_stripped_core_impossible hattE909 extEnv? extEq? limits ll,
+    hcoreVer⟩
+
 /-! ## Explicit `Qrom128HashOnly` + `V7KnowledgeSound128` (Baseline Interface, Not Axioms) -/
 
 /-- Typed quantum random-oracle assumption for 128-bit PQ `BLAKE2b-512` hash-only security
@@ -1001,8 +1447,8 @@ def V7KnowledgeSound128 (qrom : Qrom128HashOnly)
   b.compileClaim.commitV1 = b.cert.payload.publicPropertyClaim →
   b.compileClaim.elfHash = b.cert.payload.coreB2m16Root →
   qrom.hashBreak ∨
-  ∃ (vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded),
-    IxCC.Exe.Cert.verifyCellsExeBytesGrounded coreExe extEnv? extEq? limits ll = .ok vg ∧
+  ∃ (payloadBytes : ByteArray) (vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded),
+    verifyCellsCoreGrounded coreExe payloadBytes extEnv? extEq? limits ll = .ok vg ∧
     (∀ cm : IxCC.Crypto.B2M16.AddressV1, b.cert.payload.privateComm? = some cm →
       ∃ (srcSecret srcRoot : IxCC.Crypto.B2M16.AddressV1),
         srcSecret.hash.size = 64 ∧ srcRoot.hash.size = 64 ∧
@@ -1027,12 +1473,13 @@ structure V10AdversaryOutput where
 def V10AdversaryOutput.coreBytes (o : V10AdversaryOutput) : ByteArray :=
   o.image.extract 0 o.coreSz
 
-/-- Full `IxCC.Correct` grounded shipped-binary soundness outcome on `o.coreBytes` (directly
-equated to `o.image.extract 0 o.coreSz`) together with zero-disclosure `0xE1` `CommV1` opening. -/
+/-- Full non-vacuous `IxCC.Correct` grounded soundness outcome on `o.coreBytes` (equated after
+`zeroShdr` to the verified standalone ELF64 core `ce.checked.bytes` committed by
+`b.cert.payload.coreB2m16Root`) together with zero-disclosure `0xE1` `CommV1` opening. -/
 def V10GroundedOutcome.{u} (V : Type u) [Ix.Kernel.SetTheory V]
     (b : VerifiedV10Bundle) (o : V10AdversaryOutput)
     (limits : Ix.Kernel.Admission.Limits) (ll : Rt.Rc.Array.ListLayout) : Prop :=
-  ∃ (vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded)
+  ∃ (payloadBytes : ByteArray) (vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded)
     (roleTable : Ixon.Address) (envBytes : ByteArray)
     (acc : Src.KernelFront.Accepted) (ce : X86.Exe.Cells.Certified vg.input),
     (∀ cm : IxCC.Crypto.B2M16.AddressV1, b.cert.payload.privateComm? = some cm →
@@ -1040,16 +1487,19 @@ def V10GroundedOutcome.{u} (V : Type u) [Ix.Kernel.SetTheory V]
         srcSecret.hash.size = 64 ∧ srcRoot.hash.size = 64 ∧
         IxCC.Crypto.B2M16.AddressV1.commV1Commit srcSecret srcRoot = cm) ∧
     vg.claim.roleTable = some roleTable ∧
+    X86.Exe.Cells.writeChecked vg.input = .ok ce ∧
+    X86.Exe.Cert.zeroShdr o.coreBytes = ce.checked.bytes ∧
     let claim := IxCC.Correct.cellsGroundedClaim vg roleTable limits
-    let coreExe := o.coreBytes
+    let trailed := cellsGroundedTrailed o.coreBytes payloadBytes
     IxCC.Correct.Admits.{u} claim envBytes acc ∧
     IxCC.Correct.CellsGroundedParityFacts.{u} claim acc vg limits ll ∧
-    IxCC.Correct.LayoutIs claim coreExe ∧
-    IxCC.Correct.CellsTrailedFacts claim vg.input coreExe ∧
-    IxCC.Correct.CellsCoreSafety claim coreExe ∧
+    IxCC.Correct.LayoutIs claim (X86.Exe.Cert.zeroShdr o.coreBytes) ∧
+    IxCC.Correct.LayoutIs claim trailed ∧
+    IxCC.Correct.CellsTrailedFacts claim vg.input trailed ∧
+    IxCC.Correct.CellsCoreSafety claim trailed ∧
     IxCC.Correct.CellsFileTier1.{u} claim acc
-      (IxCC.X86.Exe.fileBase + ce.checked.plan.placement.dataOffset) coreExe ∧
-    IxCC.Correct.Tier2 claim coreExe
+      (IxCC.X86.Exe.fileBase + ce.checked.plan.placement.dataOffset) trailed ∧
+    IxCC.Correct.Tier2 claim trailed
 
 /-- Measured QROM state `s` of `runAlg alg (Q + bq.total)` whose classical output `outOf s.1`
 is accepted by `verifyV10ExeArgumentBundle` under pinned `(expectedShrinkerVkDigest64,
@@ -1077,7 +1527,7 @@ def V10ExeForge.{u} (V : Type u) [Ix.Kernel.SetTheory V] {X W Y : Type*}
       o.image o.coreSz o.certBytes o.claimBytes policy o.arts o.expectedFunIds? = .ok b ∧
     ¬ V10GroundedOutcome.{u} V b o limits ll
 
-/-- **`v10_exe_argument_capstone_qrom`** (`P0-2.1` + `P0-2.2` + `P1-2.1` closed):
+/-- **`v10_exe_argument_capstone_qrom`** (`P0-2.1` + `P0-2.2` + `P1-2.1` + `#581` closed):
 End-to-end `Ix 1.0` argument-carrying executable QROM-Q1 soundness capstone directly over
 Zhandry's compressed oracle (`CryptixProofs.CertiFRI.Qrom.CompressedOracle` via
 `Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128`, `C1 = 16, C2 = 16`):
@@ -1086,10 +1536,12 @@ Zhandry's compressed oracle (`CryptixProofs.CertiFRI.Qrom.CompressedOracle` via
   execution `runAlg alg (Q + bq.total)` (and universally quantified over all accepting states);
 - **Zero free `exe : ByteArray`:** `coreExe := (outOf s.1).coreBytes = (outOf s.1).image.extract 0 (outOf s.1).coreSz`
   is cryptographically bound to `b.compileClaim.elfHash` via `verifyV10ExeArgumentBundle`;
+- **Non-vacuous core grounding (`#581`):** extraction delivers a Mode-`0x03` witness `payloadBytes`
+  passing `verifyCellsCoreGrounded o.coreBytes payloadBytes`, proving `zeroShdr o.coreBytes = ce.checked.bytes`
+  and lifting via `verifyCellsCoreGrounded_sound_unconditional` into `V10GroundedOutcome`;
 - **Zero `V7DbExtractionWitness` / `V7KnowledgeSound128`:** extraction flows directly from
   `RelativizedQrom.DynamicTreeResolveAccounted` (`TreePreimagesInDbGen` + dynamic tree-resolve
-  query budget `bq.nvTreeResolve`) and `extractFromDbGen_allValid_of_dynamicTreeResolve` into
-  `IxCC.Correct.cellsGrounded_shipped_sound_unconditional`! -/
+  query budget `bq.nvTreeResolve`) and `extractFromDbGen_allValid_of_dynamicTreeResolve`! -/
 theorem v10_exe_argument_capstone_qrom.{u} (V : Type u) [Ix.Kernel.SetTheory V]
     {Msg : Type*} {Chal : ℕ → Type*} [∀ i, Fintype (Chal i)]
     {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
@@ -1138,14 +1590,15 @@ theorem v10_exe_argument_capstone_qrom.{u} (V : Type u) [Ix.Kernel.SetTheory V]
           i ≤ r ∧ Cryptix.CertiFRI.Qrom.DbSupports decodeChal extractChal s.2 t ∧
           (doomed i t → ValidW w)))
     -- Root witness of an `AllValid` extracted tree certifies the grounded ELF core `o.coreBytes`
+    -- via non-vacuous `verifyCellsCoreGrounded`
     (hRootSound : ∀ s b (t : Ix.Cert.Aggr.RelativizedQrom.ExtractedTree Witness),
       let o := outOf s.1
       verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
         o.image o.coreSz o.certBytes o.claimBytes policy o.arts o.expectedFunIds? = .ok b →
       Ix.Cert.Aggr.RelativizedQrom.extractFromDbGen extractNode childrenOf s.2 (rootOf s) d = some t →
       t.AllValid ValidW →
-      ∃ vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded,
-        IxCC.Exe.Cert.verifyCellsExeBytesGrounded o.coreBytes o.extEnv? o.extEq? limits ll = .ok vg ∧
+      ∃ (payloadBytes : ByteArray) (vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded),
+        verifyCellsCoreGrounded o.coreBytes payloadBytes o.extEnv? o.extEq? limits ll = .ok vg ∧
         (∀ cm : IxCC.Crypto.B2M16.AddressV1, b.cert.payload.privateComm? = some cm →
           ∃ (srcSecret srcRoot : IxCC.Crypto.B2M16.AddressV1),
             srcSecret.hash.size = 64 ∧ srcRoot.hash.size = 64 ∧
@@ -1220,10 +1673,12 @@ theorem v10_exe_argument_capstone_qrom.{u} (V : Type u) [Ix.Kernel.SetTheory V]
     rintro s ⟨b, hver, hnot⟩
     refine ⟨⟨b, hver⟩, ?_⟩
     rintro ⟨t, ht, hvalid⟩
-    obtain ⟨vg, hvg, hcomm⟩ := hRootSound s b t hver ht hvalid
-    obtain ⟨roleTable, envBytes, acc, ce, hrole, hadm, hpar, hlay, htr, hsafe, ht1, ht2⟩ :=
-      IxCC.Correct.cellsGrounded_shipped_sound_unconditional V hvg
-    exact hnot ⟨vg, roleTable, envBytes, acc, ce, hcomm, hrole, hadm, hpar, hlay, htr, hsafe, ht1, ht2⟩
+    obtain ⟨payloadBytes, vg, hvg, hcomm⟩ := hRootSound s b t hver ht hvalid
+    obtain ⟨_, _, _, roleTable, envBytes, acc, ce, hrole, hwrite, hzeroEq,
+      hadm, hpar, hlayC, hlayT, htr, hsafe, ht1, ht2⟩ :=
+      verifyCellsCoreGrounded_sound_unconditional V hvg
+    exact hnot ⟨payloadBytes, vg, roleTable, envBytes, acc, ce, hcomm, hrole, hwrite, hzeroEq,
+      hadm, hpar, hlayC, hlayT, htr, hsafe, ht1, ht2⟩
   obtain ⟨hAdaptLe, hAdaptLt⟩ := Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128
     hsound hε hε0 hε_v7 hnil decodeChal extractChal hExtract obs hObs
     targets htarg hm_cap hVU alg hO bq hN
@@ -1265,10 +1720,12 @@ theorem v10_exe_argument_capstone_qrom.{u} (V : Type u) [Ix.Kernel.SetTheory V]
         Ix.Cert.Aggr.RelativizedQrom.extractFromDbGen_allValid_of_dynamicTreeResolve
           extractNode childrenOf queriesOf ValidW bq s.2 (rootOf s) d
           (hTreeAcc s hAcc) hex hNoFlip hnil (hval s hAcc)
-      obtain ⟨vg, hvg, hcomm⟩ := hRootSound s b t hver ht hvalid
-      obtain ⟨roleTable, envBytes, acc, ce, hrole, hadm, hpar, hlay, htr, hsafe, ht1, ht2⟩ :=
-        IxCC.Correct.cellsGrounded_shipped_sound_unconditional V hvg
-      exact ⟨vg, roleTable, envBytes, acc, ce, hcomm, hrole, hadm, hpar, hlay, htr, hsafe, ht1, ht2⟩
+      obtain ⟨payloadBytes, vg, hvg, hcomm⟩ := hRootSound s b t hver ht hvalid
+      obtain ⟨_, _, _, roleTable, envBytes, acc, ce, hrole, hwrite, hzeroEq,
+        hadm, hpar, hlayC, hlayT, htr, hsafe, ht1, ht2⟩ :=
+        verifyCellsCoreGrounded_sound_unconditional V hvg
+      exact ⟨payloadBytes, vg, roleTable, envBytes, acc, ce, hcomm, hrole, hwrite, hzeroEq,
+        hadm, hpar, hlayC, hlayT, htr, hsafe, ht1, ht2⟩
   let bcsBad : Cryptix.CertiFRI.Qrom.COState (X × W) X Y → Prop :=
     Ix.Cert.Aggr.RelativizedQrom.V7BcsBad (W := W) r doomed decodeChal extractChal obs
   let _ : DecidablePred bcsBad := Classical.decPred _
@@ -1292,8 +1749,9 @@ inside the conclusion alongside:
    `ExeArgPolicy.Satisfied`, and `@[ct]` RX segment + `checkInvariants`;
 2. Universal in-TCB Choice-free x86-64 bisimulation (`run_bisim`), NoStuck A1–A49
    (`noStuckA1A49_run`), and multi-core x86-TSO read-only SC lift (`tso_readOnly_lift_soundness`);
-3. Direct `IxCC.Correct.cellsGrounded_shipped_sound_unconditional` bridge on
-   `coreExe := image.extract 0 coreSz`; and
+3. Non-vacuous Mode-`0x03` grounded core soundness bridge (`verifyCellsCoreGrounded`) on
+   `coreExe := image.extract 0 coreSz` proving `zeroShdr coreExe = ce.checked.bytes` and
+   `b2m16Pure ce.checked.bytes = b.cert.payload.coreB2m16Root` (`#581`); and
 4. Closed Zhandry compressed-oracle QROM-Q1 forgery bound + pointwise straight-line DB
    extraction (`V7MultiHopBad ∨ V10GroundedOutcome`) + `C1 = 16, C2 = 16` lifting model witness. -/
 theorem v10_exe_argument_capstone.{u} (V : Type u) [Ix.Kernel.SetTheory V]
@@ -1354,22 +1812,30 @@ theorem v10_exe_argument_capstone.{u} (V : Type u) [Ix.Kernel.SetTheory V]
                 extract i p.1 p.2 = spec i) →
               let final := runTso sys (sys.initState initMem) tsoTrace
               reduce (fun i => extract i (final.locals i) final.mem) = reduce spec)) ∧
-    -- (3) Direct grounded shipped-binary `IxCC.Correct` soundness bridge on `coreExe`
-    (∀ (extEnv? extEq? : Option ByteArray) (limits : Ix.Kernel.Admission.Limits)
-       (ll : Rt.Rc.Array.ListLayout) (vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded),
-       IxCC.Exe.Cert.verifyCellsExeBytesGrounded coreExe extEnv? extEq? limits ll = .ok vg →
+    -- (3) Non-vacuous Mode-`0x03` grounded core soundness bridge on `coreExe` (`#581`)
+    (∀ (payloadBytes : ByteArray) (extEnv? extEq? : Option ByteArray)
+       (limits : Ix.Kernel.Admission.Limits) (ll : Rt.Rc.Array.ListLayout)
+       (vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded),
+       verifyCellsCoreGrounded coreExe payloadBytes extEnv? extEq? limits ll = .ok vg →
+       let zeroed := X86.Exe.Cert.zeroShdr coreExe
+       let trailed := cellsGroundedTrailed coreExe payloadBytes
+       IxCC.Correct.coreOf trailed = some zeroed ∧
        ∃ (roleTable : Ixon.Address) (envBytes : ByteArray)
          (acc : Src.KernelFront.Accepted) (ce : X86.Exe.Cells.Certified vg.input),
          vg.claim.roleTable = some roleTable ∧
+         X86.Exe.Cells.writeChecked vg.input = .ok ce ∧
+         zeroed = ce.checked.bytes ∧
+         IxCC.Crypto.B2M16.AddressV1.b2m16Pure ce.checked.bytes = b.cert.payload.coreB2m16Root ∧
          let claim := IxCC.Correct.cellsGroundedClaim vg roleTable limits
          IxCC.Correct.Admits.{u} claim envBytes acc ∧
          IxCC.Correct.CellsGroundedParityFacts.{u} claim acc vg limits ll ∧
-         IxCC.Correct.LayoutIs claim coreExe ∧
-         IxCC.Correct.CellsTrailedFacts claim vg.input coreExe ∧
-         IxCC.Correct.CellsCoreSafety claim coreExe ∧
+         IxCC.Correct.LayoutIs claim zeroed ∧
+         IxCC.Correct.LayoutIs claim trailed ∧
+         IxCC.Correct.CellsTrailedFacts claim vg.input trailed ∧
+         IxCC.Correct.CellsCoreSafety claim trailed ∧
          IxCC.Correct.CellsFileTier1.{u} claim acc
-           (IxCC.X86.Exe.fileBase + ce.checked.plan.placement.dataOffset) coreExe ∧
-         IxCC.Correct.Tier2 claim coreExe) ∧
+           (IxCC.X86.Exe.fileBase + ce.checked.plan.placement.dataOffset) trailed ∧
+         IxCC.Correct.Tier2 claim trailed) ∧
     -- (4) Closed Zhandry compressed-oracle QROM-Q1 multi-hop lift (`C1 = 16, C2 = 16`)
     -- over `(expectedShrinkerVkDigest64, shrinkerVkBytes, policy)` — zero `V7KnowledgeSound128`!
     (∀ {Msg : Type} {Chal : ℕ → Type} [∀ i, Fintype (Chal i)]
@@ -1421,8 +1887,8 @@ theorem v10_exe_argument_capstone.{u} (V : Type u) [Ix.Kernel.SetTheory V]
                          o.image o.coreSz o.certBytes o.claimBytes policy o.arts o.expectedFunIds? = .ok b' →
                        Ix.Cert.Aggr.RelativizedQrom.extractFromDbGen extractNode childrenOf s.2 (rootOf s) d = some t →
                        t.AllValid ValidW →
-                       ∃ vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded,
-                         IxCC.Exe.Cert.verifyCellsExeBytesGrounded o.coreBytes o.extEnv? o.extEq? limits ll = .ok vg ∧
+                       ∃ (payloadBytes : ByteArray) (vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded),
+                         verifyCellsCoreGrounded o.coreBytes payloadBytes o.extEnv? o.extEq? limits ll = .ok vg ∧
                          (∀ cm : IxCC.Crypto.B2M16.AddressV1, b'.cert.payload.privateComm? = some cm →
                            ∃ (srcSecret srcRoot : IxCC.Crypto.B2M16.AddressV1),
                              srcSecret.hash.size = 64 ∧ srcRoot.hash.size = 64 ∧
@@ -1451,9 +1917,14 @@ theorem v10_exe_argument_capstone.{u} (V : Type u) [Ix.Kernel.SetTheory V]
      fun text textBase fuel ss sb hsb hadm => noStuckA1A49_run hsb hadm,
      fun sys _ _ hterm _ hcomp hdrained extract hExtLocal reduce spec hSeqSound =>
        tso_readOnly_lift_soundness sys hterm hcomp hdrained extract hExtLocal reduce spec hSeqSound⟩,
-    fun extEnv? extEq? limits ll vg hvg =>
-      IxCC.Correct.cellsGrounded_shipped_sound_unconditional V hvg,
+    ?_,
     ?_⟩
+  · intro payloadBytes extEnv? extEq? limits ll vg hvg
+    obtain ⟨_, _, hcoreOf, roleTable, envBytes, acc, ce, hrole, hwrite, hzeroEq,
+      hadm, hpar, hlayC, hlayT, htr, hsafe, ht1, ht2⟩ :=
+      verifyCellsCoreGrounded_sound_unconditional V hvg
+    exact ⟨hcoreOf, roleTable, envBytes, acc, ce, hrole, hwrite, hzeroEq, hzeroEq ▸ hroot,
+      hadm, hpar, hlayC, hlayT, htr, hsafe, ht1, ht2⟩
   intro Msg Chal _ X W Y _ _ _ _ _ Node Witness r doomed ε ε_rbr
     hsound hε hε0 hε_v7 hnil decodeChal extractChal hExtract obs hObs
     targets m_hops htarg hm_cap VU hVU alg hO Q bq hN
@@ -1471,10 +1942,12 @@ theorem v10_exe_argument_capstone.{u} (V : Type u) [Ix.Kernel.SetTheory V]
     rintro s ⟨b', hver', hnot⟩
     refine ⟨⟨b', hver'⟩, ?_⟩
     rintro ⟨t, ht, hvalid⟩
-    obtain ⟨vg, hvg, hcomm⟩ := hRootSound s b' t hver' ht hvalid
-    obtain ⟨roleTable, envBytes, acc, ce, hrole, hadm, hpar, hlay, htr, hsafe, ht1, ht2⟩ :=
-      IxCC.Correct.cellsGrounded_shipped_sound_unconditional V hvg
-    exact hnot ⟨vg, roleTable, envBytes, acc, ce, hcomm, hrole, hadm, hpar, hlay, htr, hsafe, ht1, ht2⟩
+    obtain ⟨payloadBytes, vg, hvg, hcomm⟩ := hRootSound s b' t hver' ht hvalid
+    obtain ⟨_, _, _, roleTable, envBytes, acc, ce, hrole, hwrite, hzeroEq,
+      hadm, hpar, hlayC, hlayT, htr, hsafe, ht1, ht2⟩ :=
+      verifyCellsCoreGrounded_sound_unconditional V hvg
+    exact hnot ⟨payloadBytes, vg, roleTable, envBytes, acc, ce, hcomm, hrole, hwrite, hzeroEq,
+      hadm, hpar, hlayC, hlayT, htr, hsafe, ht1, ht2⟩
   obtain ⟨hAdaptLe, hAdaptLt⟩ := Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128
     hsound hε hε0 hε_v7 hnil decodeChal extractChal hExtract obs hObs
     targets htarg hm_cap hVU alg hO bq hN
@@ -1501,9 +1974,11 @@ theorem v10_exe_argument_capstone.{u} (V : Type u) [Ix.Kernel.SetTheory V]
       Ix.Cert.Aggr.RelativizedQrom.extractFromDbGen_allValid_of_dynamicTreeResolve
         extractNode childrenOf queriesOf ValidW bq s.2 (rootOf s) d
         (hTreeAcc s hAcc) hex hNoFlip hnil (hval s hAcc)
-    obtain ⟨vg, hvg, hcomm⟩ := hRootSound s b' t hver' ht hvalid
-    obtain ⟨roleTable, envBytes, acc, ce, hrole, hadm, hpar, hlay, htr, hsafe, ht1, ht2⟩ :=
-      IxCC.Correct.cellsGrounded_shipped_sound_unconditional V hvg
-    exact ⟨vg, roleTable, envBytes, acc, ce, hcomm, hrole, hadm, hpar, hlay, htr, hsafe, ht1, ht2⟩
+    obtain ⟨payloadBytes, vg, hvg, hcomm⟩ := hRootSound s b' t hver' ht hvalid
+    obtain ⟨_, _, _, roleTable, envBytes, acc, ce, hrole, hwrite, hzeroEq,
+      hadm, hpar, hlayC, hlayT, htr, hsafe, ht1, ht2⟩ :=
+      verifyCellsCoreGrounded_sound_unconditional V hvg
+    exact ⟨payloadBytes, vg, roleTable, envBytes, acc, ce, hcomm, hrole, hwrite, hzeroEq,
+      hadm, hpar, hlayC, hlayT, htr, hsafe, ht1, ht2⟩
 
 end IxCC.Argument.V10

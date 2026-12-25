@@ -118,12 +118,15 @@ theorem batchThreadChunkInvariant_e909_capstone.{u} (V : Type u) [Ix.Kernel.SetT
      emittedCert.payload.fpContract = .ieeeRne1f80Det ∧
      emittedCert.payload.publicPropertyClaim = ixnnModelClaimRoot ∧
      ELF.Valid ixnnWorkerObjInput ixnnWorkerObjBytes ∧
-     (∀ (extEnv? extEq? : Option ByteArray) (limits : Ix.Kernel.Admission.Limits)
+     (∀ (payloadBytes : ByteArray) (extEnv? extEq? : Option ByteArray)
+        (limits : Ix.Kernel.Admission.Limits)
         (ll : IxCC.Rt.Rc.Array.ListLayout) (vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded),
-        IxCC.Exe.Cert.verifyCellsExeBytesGrounded coreExe extEnv? extEq? limits ll = .ok vg →
+        verifyCellsCoreGrounded coreExe payloadBytes extEnv? extEq? limits ll = .ok vg →
         ∃ (roleTable : IxCC.Ixon.Address) (envBytes : ByteArray)
           (acc : IxCC.Src.KernelFront.Accepted) (ce : IxCC.X86.Exe.Cells.Certified vg.input),
           vg.claim.roleTable = some roleTable ∧
+          IxCC.X86.Exe.Cert.zeroShdr coreExe = ce.checked.bytes ∧
+          IxCC.Crypto.B2M16.AddressV1.b2m16Pure ce.checked.bytes = b.cert.payload.coreB2m16Root ∧
           IxCC.Correct.Admits.{u} (IxCC.Correct.cellsGroundedClaim vg roleTable limits) envBytes acc)) := by
   have ⟨_, h64, hcle, hple, hroot, hsled, _, _, hcdhz, _, _, _, _, _,
     ⟨_, hvkEq, _, hstark⟩, hpolSat, _⟩ := verifyV10ExeArgumentBundle_ok_spec hver
@@ -139,10 +142,10 @@ theorem batchThreadChunkInvariant_e909_capstone.{u} (V : Type u) [Ix.Kernel.SetT
     exact (hcap.2.2.2.1 sys hterm hcomp hdrained extractF32 hExtF subF32 hSeqF
       (fun _ _ _ => emptyAttnBlockStats w.cfg.headDim) (fun _ _ _ _ _ => rfl)
       (fun _ => emptyAttnBlockStats w.cfg.headDim) (fun _ => rfl)).1
-  · intro extEnv? extEq? limits ll vg hvg
-    obtain ⟨roleTable, envBytes, acc, ce, hrole, hadm, _⟩ :=
-      IxCC.Correct.cellsGrounded_shipped_sound_unconditional V hvg
-    exact ⟨roleTable, envBytes, acc, ce, hrole, hadm⟩
+  · intro payloadBytes extEnv? extEq? limits ll vg hvg
+    obtain ⟨_, _, _, roleTable, envBytes, acc, ce, hrole, _, hzeroEq, hadm, _⟩ :=
+      verifyCellsCoreGrounded_sound_unconditional V hvg
+    exact ⟨roleTable, envBytes, acc, ce, hrole, hzeroEq, hzeroEq ▸ hroot, hadm⟩
 
 /-- **Strict `E9 09` Capstone 2 (`wholeNetFiniteNoNaN_e909_capstone`):**
 From `verifyV10ExeArgumentBundle ... = .ok b`, delivers:
@@ -206,12 +209,15 @@ theorem wholeNetFiniteNoNaN_e909_capstone.{u} (V : Type u) [Ix.Kernel.SetTheory 
        (∀ t (ht : t < out.logits.size) i (hi : i < (out.logits[t]'ht).size),
          F32WholeNetSafe ((out.logits[t]'ht)[i]'hi)) ∧
        (∀ t (ht : t < out.nextTokens.size), out.nextTokens[t]'ht < elfMiniCfg.vocabSize)) ∧
-     (∀ (extEnv? extEq? : Option ByteArray) (limits : Ix.Kernel.Admission.Limits)
+     (∀ (payloadBytes : ByteArray) (extEnv? extEq? : Option ByteArray)
+        (limits : Ix.Kernel.Admission.Limits)
         (ll : IxCC.Rt.Rc.Array.ListLayout) (vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded),
-        IxCC.Exe.Cert.verifyCellsExeBytesGrounded coreExe extEnv? extEq? limits ll = .ok vg →
+        verifyCellsCoreGrounded coreExe payloadBytes extEnv? extEq? limits ll = .ok vg →
         ∃ (roleTable : IxCC.Ixon.Address) (envBytes : ByteArray)
           (acc : IxCC.Src.KernelFront.Accepted) (ce : IxCC.X86.Exe.Cells.Certified vg.input),
           vg.claim.roleTable = some roleTable ∧
+          IxCC.X86.Exe.Cert.zeroShdr coreExe = ce.checked.bytes ∧
+          IxCC.Crypto.B2M16.AddressV1.b2m16Pure ce.checked.bytes = b.cert.payload.coreB2m16Root ∧
           IxCC.Correct.Admits.{u} (IxCC.Correct.cellsGroundedClaim vg roleTable limits) envBytes acc)) := by
   have ⟨_, h64, hcle, hple, hroot, hsled, _, _, hcdhz, _, _, _, _, _,
     ⟨_, hvkEq, _, hstark⟩, hpolSat, _⟩ := verifyV10ExeArgumentBundle_ok_spec hver
@@ -221,10 +227,10 @@ theorem wholeNetFiniteNoNaN_e909_capstone.{u} (V : Type u) [Ix.Kernel.SetTheory 
     fun w hw hdrs maxWBits hComm B tokens hLen =>
       WholeNetFiniteNoNaN w hw hdrs maxWBits hComm B tokens hLen,
     ⟨elfMiniWeights_committed, hfp.2.2.2.2.2.2.1, ?_⟩⟩
-  intro extEnv? extEq? limits ll vg hvg
-  obtain ⟨roleTable, envBytes, acc, ce, hrole, hadm, _⟩ :=
-    IxCC.Correct.cellsGrounded_shipped_sound_unconditional V hvg
-  exact ⟨roleTable, envBytes, acc, ce, hrole, hadm⟩
+  intro payloadBytes extEnv? extEq? limits ll vg hvg
+  obtain ⟨_, _, _, roleTable, envBytes, acc, ce, hrole, _, hzeroEq, hadm, _⟩ :=
+    verifyCellsCoreGrounded_sound_unconditional V hvg
+  exact ⟨roleTable, envBytes, acc, ce, hrole, hzeroEq, hzeroEq ▸ hroot, hadm⟩
 
 /-- **Strict `E9 09` Capstone 3 (`machineRefinesSpec_e909_capstone`):**
 From `verifyV10ExeArgumentBundle ... = .ok b`, delivers:
@@ -301,12 +307,15 @@ theorem machineRefinesSpec_e909_capstone.{u} (V : Type u) [Ix.Kernel.SetTheory V
      (∀ off < ixnnWorkerText.size,
        Fp.isDeniedControlAt (ixnnWorkerText.toList.drop off) = none) ∧
      ELF.Valid ixnnWorkerObjInput ixnnWorkerObjBytes ∧
-     (∀ (extEnv? extEq? : Option ByteArray) (limits : Ix.Kernel.Admission.Limits)
+     (∀ (payloadBytes : ByteArray) (extEnv? extEq? : Option ByteArray)
+        (limits : Ix.Kernel.Admission.Limits)
         (ll : IxCC.Rt.Rc.Array.ListLayout) (vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded),
-        IxCC.Exe.Cert.verifyCellsExeBytesGrounded coreExe extEnv? extEq? limits ll = .ok vg →
+        verifyCellsCoreGrounded coreExe payloadBytes extEnv? extEq? limits ll = .ok vg →
         ∃ (roleTable : IxCC.Ixon.Address) (envBytes : ByteArray)
           (acc : IxCC.Src.KernelFront.Accepted) (ce : IxCC.X86.Exe.Cells.Certified vg.input),
           vg.claim.roleTable = some roleTable ∧
+          IxCC.X86.Exe.Cert.zeroShdr coreExe = ce.checked.bytes ∧
+          IxCC.Crypto.B2M16.AddressV1.b2m16Pure ce.checked.bytes = b.cert.payload.coreB2m16Root ∧
           IxCC.Correct.Admits.{u} (IxCC.Correct.cellsGroundedClaim vg roleTable limits) envBytes acc)) := by
   have ⟨_, h64, hcle, hple, hroot, hsled, _, _, hcdhz, _, _, _, _, _,
     ⟨_, hvkEq, _, hstark⟩, hpolSat, _⟩ := verifyV10ExeArgumentBundle_ok_spec hver
@@ -315,10 +324,10 @@ theorem machineRefinesSpec_e909_capstone.{u} (V : Type u) [Ix.Kernel.SetTheory V
   refine ⟨⟨h64, hcle, hple, hroot, hsled, hcdhz, hvkEq, hstark, hpolSat, fun hdet =>
       ⟨hdet, by rw [hdet]; rfl, by rw [← hroot]; exact IxCC.Crypto.B2M16.AddressV1.b2m16Pure_size _⟩⟩,
     MachineRefinesSpec, ⟨hNoDen.1, hNoDen.2.2, hval.2.2.1, ?_⟩⟩
-  intro extEnv? extEq? limits ll vg hvg
-  obtain ⟨roleTable, envBytes, acc, ce, hrole, hadm, _⟩ :=
-    IxCC.Correct.cellsGrounded_shipped_sound_unconditional V hvg
-  exact ⟨roleTable, envBytes, acc, ce, hrole, hadm⟩
+  intro payloadBytes extEnv? extEq? limits ll vg hvg
+  obtain ⟨_, _, _, roleTable, envBytes, acc, ce, hrole, _, hzeroEq, hadm, _⟩ :=
+    verifyCellsCoreGrounded_sound_unconditional V hvg
+  exact ⟨roleTable, envBytes, acc, ce, hrole, hzeroEq, hzeroEq ▸ hroot, hadm⟩
 
 /-! ## Strict Axiom Fences -/
 

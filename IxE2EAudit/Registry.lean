@@ -68,6 +68,10 @@ def v10QromSpecPin : SpecHashPin :=
   { declName := `IxCC.Argument.V10.Qrom128HashOnly
     expectedSha256 := "0c7663bb3c8309c081d33808a88da2f9a8050d03d483d6ca5404d1bd3bd90871" }
 
+def verifyCellsCoreGroundedPin : SpecHashPin :=
+  { declName := `IxCC.Argument.V10.verifyCellsCoreGrounded
+    expectedSha256 := "2fdf86ad0e26e854dc6844d0bc4456be73d65fb582c9253ca1d59a6e089bc107" }
+
 def compileAndFinalizePin : SpecHashPin :=
   { declName := `Ix.CompileM.compileAndFinalize
     expectedSha256 := "de707270021549240b31759e3d1971b29ccb95875d763fa26bd1c77d60055f8f" }
@@ -349,9 +353,9 @@ def releasePolicies : Array PremisePolicy := #[
     ]
     allowedInsts := #[`Ix.Kernel.SetTheory]
     allowedHyps := #[]
-    requireNonVac := `IxE2EAudit.NonVacuity.v10_exe_argument_bundle_nonvacuous
+    requireNonVac := `IxE2EAudit.NonVacuity.v10_exe_argument_capstone_nonvacuous
     nonVacKind := .companionTheorem
-    specHashPins := (kernelCoreSpecPins ++ v10BundleSpecPins).push v10QromSpecPin
+    specHashPins := ((kernelCoreSpecPins ++ v10BundleSpecPins).push v10QromSpecPin).push verifyCellsCoreGroundedPin
     phase := .strictProved },
 
   -- =========================================================================
@@ -488,7 +492,7 @@ def releasePolicies : Array PremisePolicy := #[
     allowedHyps := #[]
     requireNonVac := `IxE2EAudit.NonVacuity.ixnn_batchThreadChunkInvariant_nonvacuous
     nonVacKind := .companionTheorem
-    specHashPins := kernelCoreSpecPins ++ v10BundleSpecPins ++ ixnnE909SpecPins
+    specHashPins := (kernelCoreSpecPins ++ v10BundleSpecPins ++ ixnnE909SpecPins).push verifyCellsCoreGroundedPin
     phase := .strictProved },
 
   { id := "W5D-IxNN-E909-WholeNetFiniteNoNaN"
@@ -515,7 +519,7 @@ def releasePolicies : Array PremisePolicy := #[
     allowedHyps := #[]
     requireNonVac := `IxE2EAudit.NonVacuity.ixnn_wholeNetFiniteNoNaN_nonvacuous
     nonVacKind := .companionTheorem
-    specHashPins := kernelCoreSpecPins ++ v10BundleSpecPins ++ ixnnE909SpecPins
+    specHashPins := (kernelCoreSpecPins ++ v10BundleSpecPins ++ ixnnE909SpecPins).push verifyCellsCoreGroundedPin
     phase := .strictProved },
 
   { id := "W5D-IxNN-E909-MachineRefinesSpec"
@@ -542,7 +546,7 @@ def releasePolicies : Array PremisePolicy := #[
     allowedHyps := #[]
     requireNonVac := `IxE2EAudit.NonVacuity.ixnn_machineRefinesSpec_nonvacuous
     nonVacKind := .companionTheorem
-    specHashPins := kernelCoreSpecPins ++ v10BundleSpecPins ++ ixnnE909SpecPins
+    specHashPins := (kernelCoreSpecPins ++ v10BundleSpecPins ++ ixnnE909SpecPins).push verifyCellsCoreGroundedPin
     phase := .strictProved }
 ]
 
@@ -562,6 +566,7 @@ def trackedSpecDecls : Array Name := #[
   `IxCC.Argument.V10.verifyV10ExeArgumentBundle,
   `IxCC.Argument.V10.ExeArgPolicy.Satisfied,
   `IxCC.Argument.V10.Qrom128HashOnly,
+  `IxCC.Argument.V10.verifyCellsCoreGrounded,
   `Ix.CompileM.compileAndFinalize,
   `Ix.Frontend.VerifyElabV1.verifyPairedElabV1,
   `Ix.Frontend.VerifyElabV1.verifyStandaloneElabV1,

@@ -2324,47 +2324,16 @@ fails closed in `checkSourceCollapsedBundledAt`. -/
   a.roleBinding == b.roleBinding &&
   a.envelopeVersion == b.envelopeVersion
 
-/-- Parallel `envWireEqB` (`envWireEqB_eq_par`). -/
-@[expose] def envWireEqBPar (a b : Ixon.Env) : Bool :=
-  let constsTask := Task.spawn fun _ =>
-    a.consts.size == b.consts.size &&
-    parAll 256 (fun (k, lc) =>
-      match b.consts.get? k with
-      | some lc' => lazyConstantPreserved lc lc'
-      | none => false) a.consts.toArray
-  let blobsTask := Task.spawn fun _ =>
-    a.blobs.size == b.blobs.size &&
-    parAll 64 (fun (k, v) => optByteArrayBeq (b.blobs.get? k) v) a.blobs.toArray
-  let hintsTask := Task.spawn fun _ =>
-    a.anonHints.size == b.anonHints.size &&
-    parAll 64 (fun (k, v) => b.anonHints.get? k == some v) a.anonHints.toArray
-  let namesTask := Task.spawn fun _ =>
-    a.names.size == b.names.size &&
-    parAll 64 (fun (k, n) =>
-      match b.names.get? k with
-      | some n' => Ix.Name.beqRaw n n'
-      | none => false) a.names.toArray
-  let namedTask := Task.spawn fun _ =>
-    a.named.size == b.named.size &&
-    parAll 64 (fun (k, d) =>
-      match b.named.getKey? k, b.named.get? k with
-      | some k', some d' => Ix.Name.beqRaw k' k && d' == d
-      | _, _ => false) a.named.toArray
-  let rest :=
-    a.comms.size == b.comms.size &&
-    parAll 64 (fun (k, v) => b.comms.get? k == some v) a.comms.toArray &&
-    a.main == b.main &&
-    a.assumptions.size == b.assumptions.size &&
-    parAll 64 (fun x => b.assumptions.contains x) a.assumptions.toArray &&
-    a.roleBinding == b.roleBinding &&
-    a.envelopeVersion == b.envelopeVersion
-  constsTask.get && blobsTask.get && hintsTask.get && namesTask.get && namedTask.get && rest
+@[inline] def envWireEqBPar32 (a b : Ixon.Env) : Bool :=
+  Ixon.envWireEqBPar a b 32
 
-@[csimp] theorem envWireEqB_eq_par : @envWireEqB = @envWireEqBPar := by
+private theorem envWireEqB_eq_spec (a b : Ixon.Env) :
+    envWireEqB a b = Ixon.envWireEqBSpec a b := rfl
+
+/-- Parallel `envWireEqB` wired to `Ixon.envWireEqBPar` (`Ix/Ixon.lean`, proved via `Ixon.envWireEqBPar_eq`). -/
+@[csimp] theorem envWireEqB_eq_par : @envWireEqB = @envWireEqBPar32 := by
   funext a b
-  unfold envWireEqB envWireEqBPar
-  simp only [task_get_spawn_cc, parAll_hashMap_eq_toList, parAll_hashSet_eq_toList,
-    optByteArrayBeq_eq, Bool.and_assoc]
+  rw [envWireEqB_eq_spec a b, envWireEqBPar32, ← Ixon.envWireEqBPar_eq a b 32]
 
 @[expose] def checkDecodedRoundTrip (artifact : Ixon.Env) (cm? : Option Ixon.CircuitMeta)
     (bytes : ByteArray) : Except String Unit := do
@@ -2373,6 +2342,22 @@ fails closed in `checkSourceCollapsedBundledAt`. -/
     throw "live cert check: deEnvWithCircuitMeta env mismatch after serialization"
   unless cm?' == cm? do
     throw "live cert check: deEnvWithCircuitMeta §7 circuit_meta mismatch after serialization"
+
+@[inline] def checkDecodedRoundTripPar32 (artifact : Ixon.Env) (cm? : Option Ixon.CircuitMeta)
+    (bytes : ByteArray) : Except String Unit :=
+  Ixon.checkDecodedRoundTripPar artifact cm? bytes 32
+
+private theorem checkDecodedRoundTrip_eq_spec (art : Ixon.Env) (cm? : Option Ixon.CircuitMeta)
+    (bs : ByteArray) :
+    checkDecodedRoundTrip art cm? bs = Ixon.checkDecodedRoundTripSpec art cm? bs := rfl
+
+/-- Parallel decoded round-trip check (`Ixon.checkDecodedRoundTripPar`: parallel `envWireEqBPar`
++ 2-phase bucket-sliced `Ixon.parallelDropEnv`), proved via `Ixon.checkDecodedRoundTripPar_eq`. -/
+@[csimp] theorem checkDecodedRoundTrip_eq_par :
+    @checkDecodedRoundTrip = @checkDecodedRoundTripPar32 := by
+  funext art cm? bs
+  rw [checkDecodedRoundTrip_eq_spec art cm? bs, checkDecodedRoundTripPar32,
+    ← Ixon.checkDecodedRoundTripPar_eq art cm? bs 32]
 
 end LiveChecks
 
