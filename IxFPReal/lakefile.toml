@@ -8,17 +8,13 @@ defaultTargets = ["IxFPReal"]
 # with zero duplicate float carriers and zero isomorphism shims. Nothing in
 # `ix-cc`, `ix-ck`, or root `ix` imports `IxFPReal`.
 #
-# Shares the root workspace's `packagesDir` (`../.lake/packages`) and vendored
-# `Blake3` (`../vendor/Blake3`) so zero network fetches occur.
+# Shares the root workspace's `packagesDir` (`../.lake/packages`) so zero
+# network fetches occur.
 packagesDir = "../.lake/packages"
 
 [[require]]
 name = "ix-cc"
 path = "../IxCC"
-
-[[require]]
-name = "Blake3"
-path = "../vendor/Blake3"
 
 [[require]]
 name = "mathlib"

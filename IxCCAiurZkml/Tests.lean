@@ -167,7 +167,31 @@ private def runB2M16Tests (prep : Modules.Prepared Blake2bCore.program) : IO Nat
   let badRank := packU64 0xE9 0x14 0x00 0x06 0x05 0x03 0x09 0x00
   expectErr "TensorBlobV1 rank = 9" <|
     prep.run "B2M16::check_tensor_blob_v1_header" [u64Val badRank] 50000 hProv
-  passed := passed + 6
+  -- P1-3.B: missing finiteOnly bit (flags = 0x02 instead of 0x03) MUST fail!
+  let badFiniteFlag := packU64 0xE9 0x14 0x00 0x06 0x05 0x02 0x01 0x00
+  expectErr "TensorBlobV1 missing finiteOnly flag (0x02)" <|
+    prep.run "B2M16::check_tensor_blob_v1_header" [u64Val badFiniteFlag] 50000 hProv
+  -- P1-3.A: untrusted committer smuggling non-zero trailing byte past `len_byte` MUST fail!
+  let smuggledBlk : Block := { bytesBlock "abc".toUTF8 0 with m1 := 0x01 }
+  let smuggledRoot := Ix.Crypto.Blake2b512.compress
+    (initState512 (leafSalt 0 3 true) DomainTag.ixB2mLeaf.personal) smuggledBlk 3 0 true
+  expectErr "B2M16 verify_leaf_single_block rejects smuggled trailing byte" <|
+    prep.run "B2M16::verify_leaf_single_block"
+      [digestVal smuggledRoot, blockVal smuggledBlk, u64Val 0, .field 3, .field 1] 50000 hProv
+  let smuggledFinal300 : Block := { bytesBlock chunk300 256 with m15 := 0x42 }
+  expectErr "B2M16 final leaf_block_step rejects smuggled trailing byte" <|
+    prep.run "B2M16::leaf_block_step"
+      [h2Val, blockVal smuggledFinal300, u64Val 300, .field 1] 50000 hProv
+  -- P1-3.A: dishonest `b2m.pad_mask8` hint trying to mask a smuggled byte MUST fail!
+  let dishonestPadHint : HintDispatcher F := fun ch key =>
+    match ch, key with
+    | "b2m.pad_mask8", _ => .ok (.tuple (List.replicate 8 (.field 1)))
+    | _, _ => Blake2bCore.hints (Aiur.Library.U64.hints ZMod.val) ch key
+  expectErr "B2M16 rejects dishonest b2m.pad_mask8 hint on smuggled block" <|
+    prep.run "B2M16::verify_leaf_single_block"
+      [digestVal smuggledRoot, blockVal smuggledBlk, u64Val 0, .field 3, .field 1] 50000
+      (prep.environment.source.checkedHints dishonestPadHint)
+  passed := passed + 10
 
   pure passed
 
@@ -200,7 +224,10 @@ private def runInt8QuireTests (prep : Modules.Prepared Float.Int8Quire.program) 
   let (ver1, _) ← expectOk "Int8Quire verify_dot_tile16 mixed" <|
     prep.run "Int8Quire::verify_dot_tile16" [a1Val, b1Val, .field (fieldOfInt expectedZ1)] 10000 hProv
   assertEq "Int8Quire verify_dot_tile16 return" ver1 (.field 1)
-  passed := passed + 2
+  let (verC1, _) ← expectOk "Int8Quire verify_checked_dot_tile16 mixed" <|
+    prep.run "Int8Quire::verify_checked_dot_tile16" [a1Val, b1Val, .field (fieldOfInt expectedZ1)] 50000 hProv
+  assertEq "Int8Quire verify_checked_dot_tile16 return" verC1 (.field 1)
+  passed := passed + 3
 
   -- 3. Worst-case boundary tile + Split-K associativity (`tile1 + tile2 == tile2 + tile1`)
   let allMin : List Int := List.replicate 16 (-128)
@@ -222,6 +249,15 @@ private def runInt8QuireTests (prep : Modules.Prepared Float.Int8Quire.program) 
     prep.run "Int8Quire::checked_mac" [.field 0, .field (fieldOfInt (-129)), .field 1] 10000 hProv
   expectErr "Int8Quire verify_dot_tile16 rejects off-by-1" <|
     prep.run "Int8Quire::verify_dot_tile16" [a1Val, b1Val, .field (fieldOfInt (expectedZ1 + 1))] 10000 hProv
+  -- P1-3.B: `verify_checked_dot_tile16` MUST reject out-of-range inputs (> 127 or < -128) in-circuit!
+  let badA1Val : SourceValue F := .tuple ((128 :: a1.tail).map fun z => .field (fieldOfInt z))
+  let badExp1 := int8DotZ (128 :: a1.tail) b1
+  expectErr "Int8Quire verify_checked_dot_tile16 rejects +128" <|
+    prep.run "Int8Quire::verify_checked_dot_tile16" [badA1Val, b1Val, .field (fieldOfInt badExp1)] 50000 hProv
+  let badB1Val : SourceValue F := .tuple ((-129 :: b1.tail).map fun z => .field (fieldOfInt z))
+  let badExp2 := int8DotZ a1 (-129 :: b1.tail)
+  expectErr "Int8Quire verify_checked_dot_tile16 rejects -129" <|
+    prep.run "Int8Quire::verify_checked_dot_tile16" [a1Val, badB1Val, .field (fieldOfInt badExp2)] 50000 hProv
   let dishonestInt8 : HintDispatcher F := fun ch key =>
     match ch, key with
     | "int8.bits", _ => .ok (.tuple [.field 1, .field 0, .field 0, .field 0, .field 0, .field 0, .field 0, .field 0])
@@ -229,7 +265,7 @@ private def runInt8QuireTests (prep : Modules.Prepared Float.Int8Quire.program) 
   expectErr "Int8Quire rejects dishonest int8.bits hint" <|
     prep.run "Int8Quire::checked_mac" [.field 0, .field (42 : F), .field 1] 10000
       (prep.environment.source.checkedHints dishonestInt8)
-  passed := passed + 4
+  passed := passed + 6
 
   pure passed
 

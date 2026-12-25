@@ -803,62 +803,1295 @@ System V AMD64 ABI `(u_ptr : rdi, v_ptr : rsi, twiddle_ptr : rdx, consts_ptr : r
   `[rcx + 16]`: `allOnes = 0xFFFFFFFFFFFFFFFF`;
 - 100% branchless, zero-spill, zero-mask-register, constant-time EVEX `zmm0..zmm31` kernel;
 - Ends with `vzeroupper; ret`. -/
+private def goldilocksPrelude : List Avx512Instr :=
+  [ .vmovdqu64Load .zmm0 (memBaseDisp .rdi 0),       -- u
+    .vmovdqu64Load .zmm1 (memBaseDisp .rsi 0),       -- v
+    .vmovdqu64Load .zmm2 (memBaseDisp .rdx 0),       -- w
+    .vpxorq .zmm28 .zmm28 .zmm28,                    -- 0
+    .vpbroadcastqMem .zmm29 (memBaseDisp .rcx 0),    -- eps = 2^32 - 1
+    .vpbroadcastqMem .zmm30 (memBaseDisp .rcx 8),    -- p   = 2^64 - 2^32 + 1
+    .vpbroadcastqMem .zmm31 (memBaseDisp .rcx 16) ]  -- allOnes = ~0
+
+/-- Exact 64×64 → 128-bit product (`hi = zmm11`, `lo = zmm10`) of `zmm1 * zmm2` via 32-bit limbs. -/
+private def goldilocksMul128 : List Avx512Instr :=
+  [ .vpandq .zmm3 .zmm1 .zmm29,       -- v0
+    .vpsrlqImm .zmm4 .zmm1 32,        -- v1
+    .vpandq .zmm5 .zmm2 .zmm29,       -- w0
+    .vpsrlqImm .zmm6 .zmm2 32,        -- w1
+    .vpmullq .zmm7  .zmm3 .zmm5,      -- p00 = v0 * w0
+    .vpmullq .zmm8  .zmm3 .zmm6,      -- p01 = v0 * w1
+    .vpmullq .zmm9  .zmm4 .zmm5,      -- p10 = v1 * w0
+    .vpmullq .zmm11 .zmm4 .zmm6,      -- p11 = v1 * w1
+    .vpsrlqImm .zmm12 .zmm7 32,       -- p00 >> 32
+    .vpandq .zmm13 .zmm8 .zmm29,      -- p01 & eps
+    .vpandq .zmm14 .zmm9 .zmm29,      -- p10 & eps
+    .vpaddq .zmm12 .zmm12 .zmm13,
+    .vpaddq .zmm12 .zmm12 .zmm14,     -- m0
+    .vpandq .zmm13 .zmm7 .zmm29,      -- p00 & eps
+    .vpsllqImm .zmm14 .zmm12 32,      -- m0 << 32
+    .vporq .zmm10 .zmm13 .zmm14,      -- lo = (p00 & eps) | (m0 << 32)
+    .vpsrlqImm .zmm13 .zmm8 32,       -- p01 >> 32
+    .vpsrlqImm .zmm14 .zmm9 32,       -- p10 >> 32
+    .vpsrlqImm .zmm15 .zmm12 32,      -- m0 >> 32
+    .vpaddq .zmm11 .zmm11 .zmm13,
+    .vpaddq .zmm11 .zmm11 .zmm14,
+    .vpaddq .zmm11 .zmm11 .zmm15 ]    -- hi
+
+/-- Exact Goldilocks reduction of `(hi = zmm11, lo = zmm10) mod p` → canonical `vw < p` in `zmm1`. -/
+private def goldilocksReduce128 : List Avx512Instr :=
+  [ .vpandq .zmm12 .zmm11 .zmm29,     -- hi0 = hi & eps
+    .vpsrlqImm .zmm13 .zmm11 32 ] ++  -- hi1 = hi >> 32
+  goldilocksSubWithBorrowEps .zmm14 .zmm10 .zmm13 .zmm15 .zmm16 .zmm17 .zmm29 .zmm31 ++ -- t0 = lo - hi1 (mod p)
+  [ .vpmullq .zmm12 .zmm12 .zmm29 ] ++ -- t1 = hi0 * eps
+  goldilocksAddWithCarryEps .zmm15 .zmm14 .zmm12 .zmm16 .zmm17 .zmm18 .zmm29 .zmm31 ++ -- s = t0 + t1 (mod p)
+  goldilocksCanon .zmm1 .zmm15 .zmm16 .zmm17 .zmm18 .zmm19 .zmm28 .zmm30 .zmm31 -- canonical vw < p
+
+/-- Register-level butterfly arithmetic: `u' = (u + vw) % p` in `zmm20`, `v' = (u - vw) % p` in `zmm21`. -/
+private def goldilocksButterflyArith : List Avx512Instr :=
+  goldilocksAddWithCarryEps .zmm22 .zmm0 .zmm1 .zmm16 .zmm17 .zmm18 .zmm29 .zmm31 ++
+  goldilocksCanon .zmm20 .zmm22 .zmm16 .zmm17 .zmm18 .zmm19 .zmm28 .zmm30 .zmm31 ++
+  goldilocksSubWithBorrowEps .zmm21 .zmm0 .zmm1 .zmm16 .zmm17 .zmm18 .zmm29 .zmm31
+
+/-- Pure register-to-register 8-way Goldilocks butterfly core (`mul128 ++ reduce128 ++ butterflyArith`). -/
+def goldilocksButterfly8WayCore : List Avx512Instr :=
+  goldilocksMul128 ++ goldilocksReduce128 ++ goldilocksButterflyArith
+
+private def goldilocksStores : List Avx512Instr :=
+  [ .vmovdqu64Store (memBaseDisp .rdi 0) .zmm20,
+    .vmovdqu64Store (memBaseDisp .rsi 0) .zmm21 ]
+
 def goldilocks_butterfly_8way_zmm : Kernel :=
-  let zZero := Zmm.zmm28
-  let zEps  := Zmm.zmm29
-  let zP    := Zmm.zmm30
-  let zOnes := Zmm.zmm31
-  let prelude : List Avx512Instr :=
-    [ .vmovdqu64Load .zmm0 (memBaseDisp .rdi 0),       -- u
-      .vmovdqu64Load .zmm1 (memBaseDisp .rsi 0),       -- v
-      .vmovdqu64Load .zmm2 (memBaseDisp .rdx 0),       -- w
-      .vpxorq zZero zZero zZero,                        -- 0
-      .vpbroadcastqMem zEps  (memBaseDisp .rcx 0),     -- eps = 2^32 - 1
-      .vpbroadcastqMem zP    (memBaseDisp .rcx 8),     -- p   = 2^64 - 2^32 + 1
-      .vpbroadcastqMem zOnes (memBaseDisp .rcx 16) ]   -- allOnes = ~0
-  -- Exact 64×64 → 128-bit product (hi = zmm11, lo = zmm10) via 32-bit limb splitting
-  let mul128 : List Avx512Instr :=
-    [ .vpandq .zmm3 .zmm1 zEps,       -- v0
-      .vpsrlqImm .zmm4 .zmm1 32,      -- v1
-      .vpandq .zmm5 .zmm2 zEps,       -- w0
-      .vpsrlqImm .zmm6 .zmm2 32,      -- w1
-      .vpmullq .zmm7  .zmm3 .zmm5,    -- p00 = v0 * w0
-      .vpmullq .zmm8  .zmm3 .zmm6,    -- p01 = v0 * w1
-      .vpmullq .zmm9  .zmm4 .zmm5,    -- p10 = v1 * w0
-      .vpmullq .zmm11 .zmm4 .zmm6,    -- p11 = v1 * w1
-      .vpsrlqImm .zmm12 .zmm7 32,     -- p00 >> 32
-      .vpandq .zmm13 .zmm8 zEps,      -- p01 & eps
-      .vpandq .zmm14 .zmm9 zEps,      -- p10 & eps
-      .vpaddq .zmm12 .zmm12 .zmm13,
-      .vpaddq .zmm12 .zmm12 .zmm14,   -- m0
-      .vpandq .zmm13 .zmm7 zEps,      -- p00 & eps
-      .vpsllqImm .zmm14 .zmm12 32,    -- m0 << 32
-      .vporq .zmm10 .zmm13 .zmm14,    -- lo = (p00 & eps) | (m0 << 32)
-      .vpsrlqImm .zmm13 .zmm8 32,     -- p01 >> 32
-      .vpsrlqImm .zmm14 .zmm9 32,     -- p10 >> 32
-      .vpsrlqImm .zmm15 .zmm12 32,    -- m0 >> 32
-      .vpaddq .zmm11 .zmm11 .zmm13,
-      .vpaddq .zmm11 .zmm11 .zmm14,
-      .vpaddq .zmm11 .zmm11 .zmm15 ]  -- hi
-  -- Exact Goldilocks reduction of (hi = zmm11, lo = zmm10) mod p → canonical vw in zmm1
-  let reduce128 : List Avx512Instr :=
-    [ .vpandq .zmm12 .zmm11 zEps,     -- hi0 = hi & eps
-      .vpsrlqImm .zmm13 .zmm11 32 ] ++ -- hi1 = hi >> 32
-    goldilocksSubWithBorrowEps .zmm14 .zmm10 .zmm13 .zmm15 .zmm16 .zmm17 zEps zOnes ++ -- t0 = lo - hi1 (mod p)
-    [ .vpmullq .zmm12 .zmm12 zEps ] ++ -- t1 = hi0 * eps
-    goldilocksAddWithCarryEps .zmm15 .zmm14 .zmm12 .zmm16 .zmm17 .zmm18 zEps zOnes ++ -- s = t0 + t1 (mod p)
-    goldilocksCanon .zmm1 .zmm15 .zmm16 .zmm17 .zmm18 .zmm19 zZero zP zOnes -- canonical vw < p
-  -- Butterfly: u' = (u + vw) % p in zmm20, v' = (u - vw) % p in zmm21
-  let butterfly : List Avx512Instr :=
-    goldilocksAddWithCarryEps .zmm22 .zmm0 .zmm1 .zmm16 .zmm17 .zmm18 zEps zOnes ++
-    goldilocksCanon .zmm20 .zmm22 .zmm16 .zmm17 .zmm18 .zmm19 zZero zP zOnes ++
-    goldilocksSubWithBorrowEps .zmm21 .zmm0 .zmm1 .zmm16 .zmm17 .zmm18 zEps zOnes ++
-    [ .vmovdqu64Store (memBaseDisp .rdi 0) .zmm20,
-      .vmovdqu64Store (memBaseDisp .rsi 0) .zmm21 ]
   { symbol := "goldilocks_butterfly_8way_zmm"
-    body := (prelude ++ mul128 ++ reduce128 ++ butterfly).map LeafOp.avx512
+    body := (goldilocksPrelude ++ goldilocksButterfly8WayCore ++ goldilocksStores).map LeafOp.avx512
     argCount := 4
     usesHwFp := false }
+
+/-! ### Machine-Checked Functional Correctness of `goldilocks_butterfly_8way_zmm` (`P1-4.B`) -/
+
+private def allOnes64 : UInt64 := 0xFFFFFFFFFFFFFFFF
+
+private theorem execAvx512List_append (xs ys : List Avx512Instr) (st : Avx512State) :
+    execAvx512List (xs ++ ys) st = (execAvx512List xs st).bind (execAvx512List ys) := by
+  induction xs generalizing st with
+  | nil => rfl
+  | cons x xs ih =>
+      simp only [List.cons_append, execAvx512List, bind, Except.bind]
+      cases Avx512State.execInstr x st with
+      | error e => rfl
+      | ok mid => exact ih mid
+
+private theorem execAvx512List_append_ok {xs ys : List Avx512Instr} {st st1 st2 : Avx512State}
+    (h1 : execAvx512List xs st = .ok st1) (h2 : execAvx512List ys st1 = .ok st2) :
+    execAvx512List (xs ++ ys) st = .ok st2 := by
+  rw [execAvx512List_append, h1]; exact h2
+
+private theorem lane64_xor_allOnes_testBit63 (x : UInt64) :
+    (x ^^^ allOnes64).toNat.testBit 63 = !x.toNat.testBit 63 := by
+  rw [UInt64.toNat_xor, Nat.testBit_xor]
+  have h1 : allOnes64.toNat.testBit 63 = true := by decide
+  rw [h1]
+  cases x.toNat.testBit 63 <;> rfl
+
+private theorem u64_testBit63_eq_decide (x : UInt64) :
+    x.toNat.testBit 63 = decide (2 ^ 63 ≤ x.toNat) := by
+  have hx : x.toNat < 2 ^ 64 := x.toBitVec.isLt
+  rw [Nat.testBit, Nat.shiftRight_eq_div_pow]
+  by_cases h : 2 ^ 63 ≤ x.toNat
+  · have hdiv : x.toNat / 2 ^ 63 = 1 := by omega
+    simp [h, hdiv]
+  · have hdiv : x.toNat / 2 ^ 63 = 0 := by omega
+    simp [h, hdiv]
+
+private theorem shr64Lane_63_toNat (x : UInt64) :
+    (shr64Lane x 63).toNat = if x.toNat.testBit 63 then 1 else 0 := by
+  have hx : x.toNat < 2 ^ 64 := x.toBitVec.isLt
+  rw [u64_testBit63_eq_decide]
+  unfold shr64Lane
+  have hlt : (63 : UInt8).toNat < 64 := by decide
+  simp only [hlt, ↓reduceIte, UInt64.toNat_shiftRight,
+    show (63 : UInt8).toUInt64.toNat % 64 = 63 from rfl, Nat.shiftRight_eq_div_pow]
+  by_cases h : 2 ^ 63 ≤ x.toNat
+  · simp [h]; omega
+  · simp [h]; omega
+
+private theorem shr64Lane_32_toNat (x : UInt64) :
+    (shr64Lane x 32).toNat = x.toNat / 2 ^ 32 := by
+  unfold shr64Lane
+  have hlt : (32 : UInt8).toNat < 64 := by decide
+  simp only [hlt, ↓reduceIte, UInt64.toNat_shiftRight,
+    show (32 : UInt8).toUInt64.toNat % 64 = 32 from rfl, Nat.shiftRight_eq_div_pow]
+
+private theorem shl64Lane_32_toNat (x : UInt64) :
+    (shl64Lane x 32).toNat = (x.toNat % 2 ^ 32) * 2 ^ 32 := by
+  unfold shl64Lane
+  have hlt : (32 : UInt8).toNat < 64 := by decide
+  simp only [hlt, ↓reduceIte, UInt64.toNat_shiftLeft,
+    show (32 : UInt8).toUInt64.toNat % 64 = 32 from rfl, Nat.shiftLeft_eq]
+  have hpow : (2 ^ 64 : Nat) = 2 ^ 32 * 2 ^ 32 := by decide
+  rw [hpow, Nat.mul_mod_mul_right]
+
+private theorem and_eps_toNat (x : UInt64) :
+    (x &&& goldilocksEps).toNat = x.toNat % 2 ^ 32 := by
+  rw [UInt64.toNat_and, show goldilocksEps.toNat = 2 ^ 32 - 1 from rfl,
+      Nat.and_two_pow_sub_one_eq_mod]
+
+private theorem or_disjoint32_toNat (lo32 hi32 : UInt64) (hlo : lo32.toNat < 2 ^ 32) :
+    (lo32 ||| shl64Lane hi32 32).toNat = lo32.toNat + (hi32.toNat % 2 ^ 32) * 2 ^ 32 := by
+  have hhi : (shl64Lane hi32 32).toNat = (hi32.toNat % 2 ^ 32) * 2 ^ 32 := shl64Lane_32_toNat hi32
+  have hsum_lt : lo32.toNat + (hi32.toNat % 2 ^ 32) * 2 ^ 32 < 2 ^ 64 := by
+    have : hi32.toNat % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
+    omega
+  rw [UInt64.toNat_or, hhi]
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [Nat.testBit_or, Nat.mul_comm (hi32.toNat % 2 ^ 32), Nat.add_comm lo32.toNat,
+      Nat.testBit_two_pow_mul_add _ hlo, Nat.testBit_two_pow_mul]
+  by_cases hi : i < 32
+  · have hge : ¬ (32 ≤ i) := by omega
+    simp [hi, hge]
+  · have hge : 32 ≤ i := by omega
+    have hlt2 : lo32.toNat < 2 ^ i :=
+      Nat.lt_of_lt_of_le hlo (Nat.pow_le_pow_right (by decide) hge)
+    simp [hi, hge, Nat.testBit_lt_two_pow hlt2]
+
+private theorem u64_sub_toNat (a b : UInt64) :
+    (a - b).toNat = if b.toNat ≤ a.toNat then a.toNat - b.toNat else 2 ^ 64 + a.toNat - b.toNat := by
+  have ha : a.toNat < 2 ^ 64 := a.toBitVec.isLt
+  have hb : b.toNat < 2 ^ 64 := b.toBitVec.isLt
+  rw [UInt64.toNat_sub]
+  change (2 ^ 64 - b.toNat + a.toNat) % 2 ^ 64 = _
+  by_cases h : b.toNat ≤ a.toNat
+  · simp only [h, ↓reduceIte]; omega
+  · simp only [h, ↓reduceIte]; omega
+
+private theorem u64_add_toNat (a b : UInt64) :
+    (a + b).toNat = if a.toNat + b.toNat < 2 ^ 64 then a.toNat + b.toNat else a.toNat + b.toNat - 2 ^ 64 := by
+  have ha : a.toNat < 2 ^ 64 := a.toBitVec.isLt
+  have hb : b.toNat < 2 ^ 64 := b.toBitVec.isLt
+  rw [UInt64.toNat_add]
+  change (a.toNat + b.toNat) % 2 ^ 64 = _
+  by_cases h : a.toNat + b.toNat < 2 ^ 64
+  · simp only [h, ↓reduceIte]; omega
+  · simp only [h, ↓reduceIte]; omega
+
+/-- Exact 64-bit unsigned borrow bit formula used by `goldilocksSubWithBorrowEps` and `goldilocksCanon`. -/
+private theorem sub_borrow_bit63 (a b : UInt64) :
+    let d := a - b
+    let t0 := a ^^^ allOnes64
+    let w := (t0 &&& b) ||| ((t0 ||| b) &&& d)
+    shr64Lane w 63 = if a.toNat < b.toNat then 1 else 0 := by
+  intro d t0 w
+  apply UInt64.toNat_inj.mp
+  rw [shr64Lane_63_toNat]
+  have hw : w.toNat.testBit 63 =
+      (((!a.toNat.testBit 63) && b.toNat.testBit 63) ||
+       (((!a.toNat.testBit 63) || b.toNat.testBit 63) && d.toNat.testBit 63)) := by
+    simp only [w, t0, UInt64.toNat_or, UInt64.toNat_and, Nat.testBit_or, Nat.testBit_and,
+      lane64_xor_allOnes_testBit63]
+  rw [hw, u64_testBit63_eq_decide a, u64_testBit63_eq_decide b, u64_testBit63_eq_decide d]
+  have hd : d.toNat = if b.toNat ≤ a.toNat then a.toNat - b.toNat else 2 ^ 64 + a.toNat - b.toNat :=
+    u64_sub_toNat a b
+  have ha : a.toNat < 2 ^ 64 := a.toBitVec.isLt
+  have hb : b.toNat < 2 ^ 64 := b.toBitVec.isLt
+  by_cases hlt : a.toNat < b.toNat
+  · have hnotle : ¬ (b.toNat ≤ a.toNat) := by omega
+    simp only [hnotle, ↓reduceIte] at hd
+    by_cases ha63 : 2 ^ 63 ≤ a.toNat <;> by_cases hb63 : 2 ^ 63 ≤ b.toNat
+    · have hd63 : 2 ^ 63 ≤ d.toNat := by omega
+      simp [hlt, ha63, hb63, hd63]
+    · omega
+    · simp [hlt, ha63, hb63]
+    · have hd63 : 2 ^ 63 ≤ d.toNat := by omega
+      simp [hlt, ha63, hb63, hd63]
+  · have hle : b.toNat ≤ a.toNat := by omega
+    simp only [hle, ↓reduceIte] at hd
+    by_cases ha63 : 2 ^ 63 ≤ a.toNat <;> by_cases hb63 : 2 ^ 63 ≤ b.toNat
+    · have hd63 : ¬ (2 ^ 63 ≤ d.toNat) := by omega
+      simp [hlt, ha63, hb63, hd63]
+    · simp [hlt, ha63, hb63]
+    · omega
+    · have hd63 : ¬ (2 ^ 63 ≤ d.toNat) := by omega
+      simp [hlt, ha63, hb63, hd63]
+
+/-- Exact 64-bit unsigned carry bit formula used by `goldilocksAddWithCarryEps`. -/
+private theorem add_carry_bit63 (a b : UInt64) :
+    let s := a + b
+    let w := (a &&& b) ||| ((a ||| b) &&& (s ^^^ allOnes64))
+    shr64Lane w 63 = if 2 ^ 64 ≤ a.toNat + b.toNat then 1 else 0 := by
+  intro s w
+  apply UInt64.toNat_inj.mp
+  rw [shr64Lane_63_toNat]
+  have hw : w.toNat.testBit 63 =
+      ((a.toNat.testBit 63 && b.toNat.testBit 63) ||
+       ((a.toNat.testBit 63 || b.toNat.testBit 63) && !s.toNat.testBit 63)) := by
+    simp only [w, UInt64.toNat_or, UInt64.toNat_and, Nat.testBit_or, Nat.testBit_and,
+      lane64_xor_allOnes_testBit63]
+  rw [hw, u64_testBit63_eq_decide a, u64_testBit63_eq_decide b, u64_testBit63_eq_decide s]
+  have hs : s.toNat = if a.toNat + b.toNat < 2 ^ 64 then a.toNat + b.toNat else a.toNat + b.toNat - 2 ^ 64 :=
+    u64_add_toNat a b
+  have ha : a.toNat < 2 ^ 64 := a.toBitVec.isLt
+  have hb : b.toNat < 2 ^ 64 := b.toBitVec.isLt
+  by_cases hge : 2 ^ 64 ≤ a.toNat + b.toNat
+  · have hnotlt : ¬ (a.toNat + b.toNat < 2 ^ 64) := by omega
+    simp only [hnotlt, ↓reduceIte] at hs
+    by_cases ha63 : 2 ^ 63 ≤ a.toNat <;> by_cases hb63 : 2 ^ 63 ≤ b.toNat
+    · simp [hge, ha63, hb63]
+    · have hs63 : ¬ (2 ^ 63 ≤ s.toNat) := by omega
+      simp [hge, ha63, hb63, hs63]
+    · have hs63 : ¬ (2 ^ 63 ≤ s.toNat) := by omega
+      simp [hge, ha63, hb63, hs63]
+    · omega
+  · have hlt : a.toNat + b.toNat < 2 ^ 64 := by omega
+    simp only [hlt, ↓reduceIte] at hs
+    by_cases ha63 : 2 ^ 63 ≤ a.toNat <;> by_cases hb63 : 2 ^ 63 ≤ b.toNat
+    · omega
+    · have hs63 : 2 ^ 63 ≤ s.toNat := by omega
+      simp [hge, ha63, hb63, hs63]
+    · have hs63 : 2 ^ 63 ≤ s.toNat := by omega
+      simp [hge, ha63, hb63, hs63]
+    · simp [hge, ha63, hb63]
+
+/-- Pure lane-wise model of `goldilocksSubWithBorrowEps`. -/
+private def laneSubWithBorrowEps (a b : UInt64) : UInt64 :=
+  let out := a - b
+  let t0 := a ^^^ allOnes64
+  let t1 := (t0 &&& b) ||| ((t0 ||| b) &&& out)
+  out - shr64Lane t1 63 * goldilocksEps
+
+/-- Pure lane-wise model of `goldilocksAddWithCarryEps`. -/
+private def laneAddWithCarryEps (a b : UInt64) : UInt64 :=
+  let out := a + b
+  let t0 := (a &&& b) ||| ((a ||| b) &&& (out ^^^ allOnes64))
+  out + shr64Lane t0 63 * goldilocksEps
+
+/-- Pure lane-wise model of `goldilocksCanon`. -/
+private def laneCanon (x : UInt64) : UInt64 :=
+  let t0 := x - goldilocksP
+  let t1 := x ^^^ allOnes64
+  let b := shr64Lane ((t1 &&& goldilocksP) ||| ((t1 ||| goldilocksP) &&& t0)) 63
+  let mask := (0 : UInt64) - b
+  t0 ^^^ ((x ^^^ t0) &&& mask)
+
+private theorem laneSubWithBorrowEps_eq (a b : UInt64) :
+    laneSubWithBorrowEps a b =
+      if a.toNat < b.toNat then (a - b) - goldilocksEps else a - b := by
+  unfold laneSubWithBorrowEps; dsimp only
+  rw [sub_borrow_bit63 a b]
+  split <;> simp
+
+private theorem laneAddWithCarryEps_eq (a b : UInt64) :
+    laneAddWithCarryEps a b =
+      if 2 ^ 64 ≤ a.toNat + b.toNat then (a + b) + goldilocksEps else a + b := by
+  unfold laneAddWithCarryEps; dsimp only
+  rw [add_carry_bit63 a b]
+  split <;> simp
+
+private theorem laneCanon_eq (x : UInt64) :
+    laneCanon x = if x.toNat < goldilocksP.toNat then x else x - goldilocksP := by
+  unfold laneCanon; dsimp only
+  rw [sub_borrow_bit63 x goldilocksP]
+  by_cases hlt : x.toNat < goldilocksP.toNat
+  · simp only [hlt, ↓reduceIte]
+    have hmask : (0 : UInt64) - 1 = allOnes64 := rfl
+    rw [hmask]
+    apply UInt64.toBitVec_inj.mp; apply BitVec.eq_of_getLsbD_eq
+    intro i hi
+    have h1 : allOnes64.toBitVec.getLsbD i = true := by
+      have h0 : allOnes64.toBitVec = BitVec.allOnes 64 := rfl
+      rw [h0, BitVec.getLsbD_allOnes]; simp [hi]
+    simp only [UInt64.toBitVec_xor, UInt64.toBitVec_and, BitVec.getLsbD_xor, BitVec.getLsbD_and, h1, Bool.and_true]
+    cases x.toBitVec.getLsbD i <;> cases (x - goldilocksP).toBitVec.getLsbD i <;> rfl
+  · simp only [hlt, ↓reduceIte]
+    have hmask : (0 : UInt64) - 0 = 0 := rfl
+    rw [hmask]
+    apply UInt64.toBitVec_inj.mp; apply BitVec.eq_of_getLsbD_eq
+    intro i hi
+    simp
+
+private theorem laneCanon_toNat (x : UInt64) :
+    (laneCanon x).toNat = x.toNat % goldilocksP.toNat ∧
+    (laneCanon x).toNat < goldilocksP.toNat := by
+  rw [laneCanon_eq]
+  have hx : x.toNat < 2 ^ 64 := x.toBitVec.isLt
+  have hp : goldilocksP.toNat = 18446744069414584321 := rfl
+  by_cases hlt : x.toNat < goldilocksP.toNat
+  · rw [ite_eq_left hlt]
+    exact ⟨(Nat.mod_eq_of_lt hlt).symm, hlt⟩
+  · rw [ite_eq_right hlt, u64_sub_toNat]
+    have hle : goldilocksP.toNat ≤ x.toNat := by omega
+    rw [ite_eq_left hle]
+    have hmod : x.toNat % goldilocksP.toNat = x.toNat - goldilocksP.toNat := by
+      rw [Nat.mod_eq_sub_mod hle, Nat.mod_eq_of_lt (by omega)]
+    exact ⟨hmod.symm, by omega⟩
+
+/-- Pure lane-wise model of `goldilocksMul128` returning `(lo, hi)`. -/
+private def laneMul128 (v w : UInt64) : UInt64 × UInt64 :=
+  let v0 := v &&& goldilocksEps
+  let v1 := shr64Lane v 32
+  let w0 := w &&& goldilocksEps
+  let w1 := shr64Lane w 32
+  let p00 := v0 * w0
+  let p01 := v0 * w1
+  let p10 := v1 * w0
+  let p11 := v1 * w1
+  let m0 := shr64Lane p00 32 + (p01 &&& goldilocksEps) + (p10 &&& goldilocksEps)
+  let lo := (p00 &&& goldilocksEps) ||| shl64Lane m0 32
+  let hi := p11 + shr64Lane p01 32 + shr64Lane p10 32 + shr64Lane m0 32
+  (lo, hi)
+
+/-- Exact 128-bit multiplication identity for `laneMul128` across ALL 64-bit `(v, w)`. -/
+private theorem laneMul128_exact (v w : UInt64) :
+    (laneMul128 v w).1.toNat + 2 ^ 64 * (laneMul128 v w).2.toNat = v.toNat * w.toNat := by
+  unfold laneMul128
+  dsimp only
+  have hv : v.toNat < 2 ^ 64 := v.toBitVec.isLt
+  have hw : w.toNat < 2 ^ 64 := w.toBitVec.isLt
+  have hv0 : (v &&& goldilocksEps).toNat = v.toNat % 2 ^ 32 := and_eps_toNat v
+  have hv1 : (shr64Lane v 32).toNat = v.toNat / 2 ^ 32 := shr64Lane_32_toNat v
+  have hw0 : (w &&& goldilocksEps).toNat = w.toNat % 2 ^ 32 := and_eps_toNat w
+  have hw1 : (shr64Lane w 32).toNat = w.toNat / 2 ^ 32 := shr64Lane_32_toNat w
+  let v0n := v.toNat % 2 ^ 32; let v1n := v.toNat / 2 ^ 32
+  let w0n := w.toNat % 2 ^ 32; let w1n := w.toNat / 2 ^ 32
+  have hv0_lt : v0n < 2 ^ 32 := Nat.mod_lt _ (by decide)
+  have hv1_lt : v1n < 2 ^ 32 := by omega
+  have hw0_lt : w0n < 2 ^ 32 := Nat.mod_lt _ (by decide)
+  have hw1_lt : w1n < 2 ^ 32 := by omega
+  have hmul_lt : ∀ a b : Nat, a < 2 ^ 32 → b < 2 ^ 32 → a * b < 2 ^ 64 := by
+    intro a b ha hb
+    have h1 : a * b < 2 ^ 32 * 2 ^ 32 := Nat.mul_lt_mul_of_lt_of_lt ha hb
+    exact Nat.lt_of_lt_of_eq h1 (by decide)
+  have hp00 : ((v &&& goldilocksEps) * (w &&& goldilocksEps)).toNat = v0n * w0n := by
+    rw [UInt64.toNat_mul, hv0, hw0]
+    exact Nat.mod_eq_of_lt (hmul_lt v0n w0n hv0_lt hw0_lt)
+  have hp01 : ((v &&& goldilocksEps) * shr64Lane w 32).toNat = v0n * w1n := by
+    rw [UInt64.toNat_mul, hv0, hw1]
+    exact Nat.mod_eq_of_lt (hmul_lt v0n w1n hv0_lt hw1_lt)
+  have hp10 : (shr64Lane v 32 * (w &&& goldilocksEps)).toNat = v1n * w0n := by
+    rw [UInt64.toNat_mul, hv1, hw0]
+    exact Nat.mod_eq_of_lt (hmul_lt v1n w0n hv1_lt hw0_lt)
+  have hp11 : (shr64Lane v 32 * shr64Lane w 32).toNat = v1n * w1n := by
+    rw [UInt64.toNat_mul, hv1, hw1]
+    exact Nat.mod_eq_of_lt (hmul_lt v1n w1n hv1_lt hw1_lt)
+  have hdiv_lt : ∀ x : Nat, x < 2 ^ 64 → x / 2 ^ 32 < 2 ^ 32 := fun x hx => by omega
+  have hm0_nat :
+      (shr64Lane ((v &&& goldilocksEps) * (w &&& goldilocksEps)) 32 +
+        (((v &&& goldilocksEps) * shr64Lane w 32) &&& goldilocksEps) +
+        ((shr64Lane v 32 * (w &&& goldilocksEps)) &&& goldilocksEps)).toNat =
+      (v0n * w0n) / 2 ^ 32 + (v0n * w1n) % 2 ^ 32 + (v1n * w0n) % 2 ^ 32 := by
+    rw [UInt64.toNat_add, UInt64.toNat_add, shr64Lane_32_toNat, and_eps_toNat, and_eps_toNat,
+        hp00, hp01, hp10]
+    have h1 : (v0n * w0n) / 2 ^ 32 < 2 ^ 32 := hdiv_lt _ (hmul_lt v0n w0n hv0_lt hw0_lt)
+    have h2 : (v0n * w1n) % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
+    have h3 : (v1n * w0n) % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
+    change (((v0n * w0n) / 2 ^ 32 + (v0n * w1n) % 2 ^ 32) % 2 ^ 64 + (v1n * w0n) % 2 ^ 32) % 2 ^ 64 = _
+    rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
+  let m0n := (v0n * w0n) / 2 ^ 32 + (v0n * w1n) % 2 ^ 32 + (v1n * w0n) % 2 ^ 32
+  have hm0_lt : m0n < 3 * 2 ^ 32 := by
+    have h1 : (v0n * w0n) / 2 ^ 32 < 2 ^ 32 := hdiv_lt _ (hmul_lt v0n w0n hv0_lt hw0_lt)
+    have h2 : (v0n * w1n) % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
+    have h3 : (v1n * w0n) % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
+    omega
+  have hlo :
+      ((((v &&& goldilocksEps) * (w &&& goldilocksEps)) &&& goldilocksEps) |||
+        shl64Lane (shr64Lane ((v &&& goldilocksEps) * (w &&& goldilocksEps)) 32 +
+          (((v &&& goldilocksEps) * shr64Lane w 32) &&& goldilocksEps) +
+          ((shr64Lane v 32 * (w &&& goldilocksEps)) &&& goldilocksEps)) 32).toNat =
+      (v0n * w0n) % 2 ^ 32 + (m0n % 2 ^ 32) * 2 ^ 32 := by
+    rw [or_disjoint32_toNat _ _ (by rw [and_eps_toNat]; exact Nat.mod_lt _ (by decide)),
+        and_eps_toNat, hp00, hm0_nat]
+  have hhi :
+      (shr64Lane v 32 * shr64Lane w 32 +
+        shr64Lane ((v &&& goldilocksEps) * shr64Lane w 32) 32 +
+        shr64Lane (shr64Lane v 32 * (w &&& goldilocksEps)) 32 +
+        shr64Lane (shr64Lane ((v &&& goldilocksEps) * (w &&& goldilocksEps)) 32 +
+          (((v &&& goldilocksEps) * shr64Lane w 32) &&& goldilocksEps) +
+          ((shr64Lane v 32 * (w &&& goldilocksEps)) &&& goldilocksEps)) 32).toNat =
+      v1n * w1n + (v0n * w1n) / 2 ^ 32 + (v1n * w0n) / 2 ^ 32 + m0n / 2 ^ 32 := by
+    rw [UInt64.toNat_add, UInt64.toNat_add, UInt64.toNat_add,
+        shr64Lane_32_toNat, shr64Lane_32_toNat, shr64Lane_32_toNat,
+        hp11, hp01, hp10, hm0_nat]
+    have hsq : (2 ^ 32 - 1) * (2 ^ 32 - 1) = 2 ^ 64 - 2 ^ 33 + 1 := by decide
+    have h11 : v1n * w1n ≤ (2 ^ 32 - 1) * (2 ^ 32 - 1) :=
+      Nat.mul_le_mul (by omega) (by omega)
+    have h01m : v0n * w1n ≤ (2 ^ 32 - 1) * (2 ^ 32 - 1) :=
+      Nat.mul_le_mul (by omega) (by omega)
+    have h10m : v1n * w0n ≤ (2 ^ 32 - 1) * (2 ^ 32 - 1) :=
+      Nat.mul_le_mul (by omega) (by omega)
+    have h01d : (v0n * w1n) / 2 ^ 32 ≤ 2 ^ 32 - 2 := by omega
+    have h10d : (v1n * w0n) / 2 ^ 32 ≤ 2 ^ 32 - 2 := by omega
+    have hm0d : m0n / 2 ^ 32 ≤ 2 := by omega
+    have hbound : v1n * w1n + (v0n * w1n) / 2 ^ 32 + (v1n * w0n) / 2 ^ 32 + m0n / 2 ^ 32 < 2 ^ 64 := by
+      omega
+    change (((v1n * w1n + (v0n * w1n) / 2 ^ 32) % 2 ^ 64 + (v1n * w0n) / 2 ^ 32) % 2 ^ 64 + m0n / 2 ^ 32) % 2 ^ 64 = _
+    rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
+  rw [hlo, hhi]
+  have hv_eq : v.toNat = v0n + v1n * 2 ^ 32 := by omega
+  have hw_eq : w.toNat = w0n + w1n * 2 ^ 32 := by omega
+  have hdm0 : v0n * w0n = (v0n * w0n) % 2 ^ 32 + ((v0n * w0n) / 2 ^ 32) * 2 ^ 32 := by omega
+  have hdm1 : v0n * w1n = (v0n * w1n) % 2 ^ 32 + ((v0n * w1n) / 2 ^ 32) * 2 ^ 32 := by omega
+  have hdm2 : v1n * w0n = (v1n * w0n) % 2 ^ 32 + ((v1n * w0n) / 2 ^ 32) * 2 ^ 32 := by omega
+  have hdmm : m0n = m0n % 2 ^ 32 + (m0n / 2 ^ 32) * 2 ^ 32 := by omega
+  have h2_64 : (2 ^ 64 : Nat) = 2 ^ 32 * 2 ^ 32 := by decide
+  rw [hv_eq, hw_eq]
+  have hexp : (v0n + v1n * 2 ^ 32) * (w0n + w1n * 2 ^ 32) =
+      v0n * w0n + (v0n * w1n + v1n * w0n) * 2 ^ 32 + (v1n * w1n) * 2 ^ 64 := by
+    rw [h2_64]
+    simp only [Nat.add_mul, Nat.mul_add, Nat.mul_assoc]
+    have hc1 : v1n * (2 ^ 32 * w0n) = v1n * (w0n * 2 ^ 32) := by
+      rw [Nat.mul_comm (2 ^ 32) w0n]
+    have hc2 : v1n * (2 ^ 32 * (w1n * 2 ^ 32)) = v1n * (w1n * (2 ^ 32 * 2 ^ 32)) := by
+      rw [← Nat.mul_assoc (2 ^ 32) w1n (2 ^ 32), Nat.mul_comm (2 ^ 32) w1n, Nat.mul_assoc]
+    rw [hc1, hc2]; omega
+  rw [hexp]
+  have hmul_m0 : m0n * 2 ^ 32 = (m0n % 2 ^ 32) * 2 ^ 32 + (m0n / 2 ^ 32) * 2 ^ 64 := by
+    calc m0n * 2 ^ 32
+      _ = (m0n % 2 ^ 32 + (m0n / 2 ^ 32) * 2 ^ 32) * 2 ^ 32 := congrArg (· * 2 ^ 32) hdmm
+      _ = (m0n % 2 ^ 32) * 2 ^ 32 + (m0n / 2 ^ 32) * 2 ^ 64 := by rw [Nat.add_mul, Nat.mul_assoc, ← h2_64]
+  have hmul_01 : (v0n * w1n) * 2 ^ 32 = ((v0n * w1n) % 2 ^ 32) * 2 ^ 32 + ((v0n * w1n) / 2 ^ 32) * 2 ^ 64 := by
+    calc (v0n * w1n) * 2 ^ 32
+      _ = ((v0n * w1n) % 2 ^ 32 + ((v0n * w1n) / 2 ^ 32) * 2 ^ 32) * 2 ^ 32 := congrArg (· * 2 ^ 32) hdm1
+      _ = ((v0n * w1n) % 2 ^ 32) * 2 ^ 32 + ((v0n * w1n) / 2 ^ 32) * 2 ^ 64 := by rw [Nat.add_mul, Nat.mul_assoc, ← h2_64]
+  have hmul_10 : (v1n * w0n) * 2 ^ 32 = ((v1n * w0n) % 2 ^ 32) * 2 ^ 32 + ((v1n * w0n) / 2 ^ 32) * 2 ^ 64 := by
+    calc (v1n * w0n) * 2 ^ 32
+      _ = ((v1n * w0n) % 2 ^ 32 + ((v1n * w0n) / 2 ^ 32) * 2 ^ 32) * 2 ^ 32 := congrArg (· * 2 ^ 32) hdm2
+      _ = ((v1n * w0n) % 2 ^ 32) * 2 ^ 32 + ((v1n * w0n) / 2 ^ 32) * 2 ^ 64 := by rw [Nat.add_mul, Nat.mul_assoc, ← h2_64]
+  have hm0_times :
+      ((v0n * w0n) / 2 ^ 32) * 2 ^ 32 + ((v0n * w1n) % 2 ^ 32) * 2 ^ 32 + ((v1n * w0n) % 2 ^ 32) * 2 ^ 32 =
+      m0n * 2 ^ 32 := by
+    simp only [m0n, Nat.add_mul]
+  rw [Nat.add_mul (v0n * w1n) (v1n * w0n), hmul_01, hmul_10]
+  rw [Nat.mul_comm (2 ^ 64)]
+  simp only [Nat.add_mul]
+  omega
+
+/-- Pure lane-wise model of `goldilocksReduce128`. -/
+private def laneReduce128 (lo hi : UInt64) : UInt64 :=
+  let hi0 := hi &&& goldilocksEps
+  let hi1 := shr64Lane hi 32
+  let t0 := laneSubWithBorrowEps lo hi1
+  let t1 := hi0 * goldilocksEps
+  let s := laneAddWithCarryEps t0 t1
+  laneCanon s
+
+/-- Exact Goldilocks modular reduction for `laneReduce128` across ALL 128-bit `(lo, hi)`. -/
+private theorem laneReduce128_exact (lo hi : UInt64) :
+    (laneReduce128 lo hi).toNat = (lo.toNat + 2 ^ 64 * hi.toNat) % goldilocksP.toNat ∧
+    (laneReduce128 lo hi).toNat < goldilocksP.toNat := by
+  unfold laneReduce128
+  dsimp only
+  have hlo : lo.toNat < 2 ^ 64 := lo.toBitVec.isLt
+  have hhi : hi.toNat < 2 ^ 64 := hi.toBitVec.isLt
+  have hp : goldilocksP.toNat = 2 ^ 64 - 2 ^ 32 + 1 := rfl
+  have heps : goldilocksEps.toNat = 2 ^ 32 - 1 := rfl
+  have hhi0 : (hi &&& goldilocksEps).toNat = hi.toNat % 2 ^ 32 := and_eps_toNat hi
+  have hhi1 : (shr64Lane hi 32).toNat = hi.toNat / 2 ^ 32 := shr64Lane_32_toNat hi
+  let hi0n := hi.toNat % 2 ^ 32
+  let hi1n := hi.toNat / 2 ^ 32
+  have hhi0_lt : hi0n < 2 ^ 32 := Nat.mod_lt _ (by decide)
+  have hhi1_lt : hi1n < 2 ^ 32 := by omega
+  -- Step 1: exact `t0.toNat` and relation `t0.toNat + hi1n = lo.toNat` or `lo.toNat + p`
+  let t0 := laneSubWithBorrowEps lo (shr64Lane hi 32)
+  have ht0_eq : (t0.toNat + hi1n = lo.toNat) ∨ (t0.toNat + hi1n = lo.toNat + goldilocksP.toNat) := by
+    dsimp only [t0]
+    rw [laneSubWithBorrowEps_eq, hhi1]
+    by_cases hlt : lo.toNat < hi1n
+    · right
+      rw [ite_eq_left hlt, u64_sub_toNat, u64_sub_toNat, hhi1]
+      have hnotle : ¬ (hi1n ≤ lo.toNat) := by omega
+      rw [ite_eq_right hnotle]
+      have hge_eps : goldilocksEps.toNat ≤ 2 ^ 64 + lo.toNat - hi1n := by omega
+      rw [ite_eq_left hge_eps]
+      omega
+    · left
+      rw [ite_eq_right hlt, u64_sub_toNat, hhi1]
+      have hle : hi1n ≤ lo.toNat := by omega
+      rw [ite_eq_left hle]
+      omega
+  -- Step 2: exact `t1.toNat = hi0n * (2^32 - 1)` (no overflow: ≤ (2^32 - 1)^2 < 2^64)
+  let t1 := (hi &&& goldilocksEps) * goldilocksEps
+  have ht1_nat : t1.toNat = hi0n * goldilocksEps.toNat := by
+    dsimp only [t1]
+    rw [UInt64.toNat_mul, hhi0]
+    have hmul_le : hi0n * goldilocksEps.toNat ≤ (2 ^ 32 - 1) * (2 ^ 32 - 1) :=
+      Nat.mul_le_mul (by omega) (by omega)
+    have hsq : (2 ^ 32 - 1) * (2 ^ 32 - 1) = 2 ^ 64 - 2 ^ 33 + 1 := by decide
+    exact Nat.mod_eq_of_lt (by dsimp only [hi0n] at hmul_le; omega)
+  have ht1_le : t1.toNat ≤ 2 ^ 64 - 2 ^ 33 + 1 := by
+    rw [ht1_nat]
+    have hmul_le : hi0n * goldilocksEps.toNat ≤ (2 ^ 32 - 1) * (2 ^ 32 - 1) :=
+      Nat.mul_le_mul (by omega) (by omega)
+    have hsq : (2 ^ 32 - 1) * (2 ^ 32 - 1) = 2 ^ 64 - 2 ^ 33 + 1 := by decide
+    omega
+  -- Step 3: exact `s.toNat` (never overflows a second time because `t1 ≤ 2^64 - 2^33 + 1`)
+  let s := laneAddWithCarryEps t0 t1
+  have ht0_lt : t0.toNat < 2 ^ 64 := t0.toBitVec.isLt
+  have hs_eq : (s.toNat = t0.toNat + t1.toNat) ∨ (s.toNat + goldilocksP.toNat = t0.toNat + t1.toNat) := by
+    simp only [s, laneAddWithCarryEps_eq]
+    by_cases hge : 2 ^ 64 ≤ t0.toNat + t1.toNat
+    · right
+      simp only [hge, ↓reduceIte, u64_add_toNat]
+      have hnotlt : ¬ (t0.toNat + t1.toNat < 2 ^ 64) := by omega
+      simp only [hnotlt, ↓reduceIte]
+      have hlt2 : t0.toNat + t1.toNat - 2 ^ 64 + goldilocksEps.toNat < 2 ^ 64 := by omega
+      simp only [hlt2, ↓reduceIte]
+      omega
+    · left
+      simp only [hge, ↓reduceIte, u64_add_toNat]
+      have hlt : t0.toNat + t1.toNat < 2 ^ 64 := by omega
+      simp only [hlt, ↓reduceIte]
+  -- Step 4: combine with exact `Nat` Goldilocks identity
+  -- `lo + 2^64 * hi + hi1 = lo + hi0 * eps + (hi0 + (2^32 + 1) * hi1) * p`
+  have hid : lo.toNat + 2 ^ 64 * hi.toNat + hi1n =
+      lo.toNat + hi0n * goldilocksEps.toNat + (hi0n + (2 ^ 32 + 1) * hi1n) * goldilocksP.toNat := by
+    have hhi_eq : hi.toNat = hi0n + 2 ^ 32 * hi1n := by omega
+    have h64 : (2 ^ 64 : Nat) = goldilocksP.toNat + goldilocksEps.toNat := by decide
+    have h96 : (2 ^ 64 : Nat) * 2 ^ 32 + 1 = (2 ^ 32 + 1) * goldilocksP.toNat := by decide
+    rw [hhi_eq, Nat.mul_add, ← Nat.mul_assoc (2 ^ 64) (2 ^ 32) hi1n]
+    have hterm0 : 2 ^ 64 * hi0n = hi0n * goldilocksP.toNat + hi0n * goldilocksEps.toNat := by
+      rw [h64, Nat.mul_comm _ hi0n, Nat.mul_add]
+    have hterm1 : 2 ^ 64 * 2 ^ 32 * hi1n + hi1n = (2 ^ 32 + 1) * hi1n * goldilocksP.toNat := by
+      have hfac : 2 ^ 64 * 2 ^ 32 * hi1n + hi1n = (2 ^ 64 * 2 ^ 32 + 1) * hi1n := by
+        rw [Nat.add_mul, Nat.one_mul]
+      rw [hfac, h96]
+      rw [Nat.mul_assoc (2 ^ 32 + 1), Nat.mul_comm goldilocksP.toNat hi1n, ← Nat.mul_assoc]
+    rw [Nat.add_mul hi0n ((2 ^ 32 + 1) * hi1n) goldilocksP.toNat]
+    omega
+  have hs_mod : s.toNat % goldilocksP.toNat = (lo.toNat + 2 ^ 64 * hi.toNat) % goldilocksP.toNat := by
+    have hmod_add : ∀ a b k : Nat, a + k * goldilocksP.toNat = b → a % goldilocksP.toNat = b % goldilocksP.toNat := by
+      intro a b k h; rw [← h, Nat.add_mul_mod_self_right]
+    have hmod_cancel : ∀ a b c : Nat, (a + c) % goldilocksP.toNat = (b + c) % goldilocksP.toNat →
+        a % goldilocksP.toNat = b % goldilocksP.toNat := by
+      intro a b c h
+      have hpPos : 0 < goldilocksP.toNat := by decide
+      have ha_lt := Nat.mod_lt a hpPos
+      have hb_lt := Nat.mod_lt b hpPos
+      have hc_lt := Nat.mod_lt c hpPos
+      rw [Nat.add_mod a c, Nat.add_mod b c] at h
+      have hmodSub : ∀ x : Nat, goldilocksP.toNat ≤ x → x < 2 * goldilocksP.toNat →
+          x % goldilocksP.toNat = x - goldilocksP.toNat := fun x h1 h2 => by
+        rw [Nat.mod_eq_sub_mod h1, Nat.mod_eq_of_lt (by omega)]
+      by_cases h1 : a % goldilocksP.toNat + c % goldilocksP.toNat < goldilocksP.toNat <;>
+      by_cases h2 : b % goldilocksP.toNat + c % goldilocksP.toNat < goldilocksP.toNat
+      · rw [Nat.mod_eq_of_lt h1, Nat.mod_eq_of_lt h2] at h; omega
+      · have h2' := hmodSub (b % goldilocksP.toNat + c % goldilocksP.toNat) (by omega) (by omega)
+        rw [Nat.mod_eq_of_lt h1, h2'] at h; omega
+      · have h1' := hmodSub (a % goldilocksP.toNat + c % goldilocksP.toNat) (by omega) (by omega)
+        rw [h1', Nat.mod_eq_of_lt h2] at h; omega
+      · have h1' := hmodSub (a % goldilocksP.toNat + c % goldilocksP.toNat) (by omega) (by omega)
+        have h2' := hmodSub (b % goldilocksP.toNat + c % goldilocksP.toNat) (by omega) (by omega)
+        rw [h1', h2'] at h; omega
+    apply hmod_cancel s.toNat (lo.toNat + 2 ^ 64 * hi.toNat) hi1n
+    rw [hid]
+    rw [Nat.add_mul_mod_self_right]
+    rcases ht0_eq with ht0 | ht0 <;> rcases hs_eq with hs | hs
+    · have : s.toNat + hi1n = lo.toNat + hi0n * goldilocksEps.toNat := by omega
+      rw [this]
+    · have : s.toNat + hi1n + 1 * goldilocksP.toNat = lo.toNat + hi0n * goldilocksEps.toNat := by omega
+      exact hmod_add _ _ 1 this
+    · have : lo.toNat + hi0n * goldilocksEps.toNat + 1 * goldilocksP.toNat = s.toNat + hi1n := by omega
+      exact (hmod_add _ _ 1 this).symm
+    · have : s.toNat + hi1n = lo.toNat + hi0n * goldilocksEps.toNat := by omega
+      rw [this]
+  have hcan := laneCanon_toNat s
+  exact ⟨hcan.1.trans hs_mod, hcan.2⟩
+
+/-- Exact lane-wise Goldilocks butterfly correctness for canonical `u, v, w < p`. -/
+private theorem laneButterfly_exact (u v w : UInt64) (hu : u.toNat < goldilocksP.toNat) :
+    let vw := laneReduce128 (laneMul128 v w).1 (laneMul128 v w).2
+    let u' := laneCanon (laneAddWithCarryEps u vw)
+    let v' := laneSubWithBorrowEps u vw
+    u'.toNat < goldilocksP.toNat ∧
+    v'.toNat < goldilocksP.toNat ∧
+    u'.toNat = (u.toNat + v.toNat * w.toNat) % goldilocksP.toNat ∧
+    v'.toNat = (u.toNat + goldilocksP.toNat - (v.toNat * w.toNat) % goldilocksP.toNat) % goldilocksP.toNat := by
+  intro vw u' v'
+  have hp : goldilocksP.toNat = 2 ^ 64 - 2 ^ 32 + 1 := rfl
+  have heps : goldilocksEps.toNat = 2 ^ 32 - 1 := rfl
+  have hmul := laneMul128_exact v w
+  have hred := laneReduce128_exact (laneMul128 v w).1 (laneMul128 v w).2
+  have hvw_eq : vw.toNat = (v.toNat * w.toNat) % goldilocksP.toNat := by
+    simpa [vw, hmul] using hred.1
+  have hvw_lt : vw.toNat < goldilocksP.toNat := hred.2
+  -- u' = (u + vw) % p
+  have hadd_toNat :
+      (laneAddWithCarryEps u vw).toNat =
+        if u.toNat + vw.toNat < 2 ^ 64 then u.toNat + vw.toNat else u.toNat + vw.toNat - goldilocksP.toNat := by
+    rw [laneAddWithCarryEps_eq]
+    by_cases hge : 2 ^ 64 ≤ u.toNat + vw.toNat
+    · have hnotlt : ¬ (u.toNat + vw.toNat < 2 ^ 64) := by omega
+      simp only [hge, hnotlt, ↓reduceIte, u64_add_toNat]
+      have hlt2 : u.toNat + vw.toNat - 2 ^ 64 + goldilocksEps.toNat < 2 ^ 64 := by omega
+      simp only [hlt2, ↓reduceIte]
+      omega
+    · have hlt : u.toNat + vw.toNat < 2 ^ 64 := by omega
+      simp only [hge, hlt, ↓reduceIte, u64_add_toNat]
+  have hu'_can := laneCanon_toNat (laneAddWithCarryEps u vw)
+  have hu'_eq : u'.toNat = (u.toNat + v.toNat * w.toNat) % goldilocksP.toNat := by
+    rw [hu'_can.1, hadd_toNat]
+    have hmod_uv : (u.toNat + vw.toNat) % goldilocksP.toNat = (u.toNat + v.toNat * w.toNat) % goldilocksP.toNat := by
+      rw [hvw_eq, Nat.add_mod, Nat.mod_mod, ← Nat.add_mod]
+    rw [← hmod_uv]
+    by_cases hlt : u.toNat + vw.toNat < 2 ^ 64
+    · simp [hlt]
+    · simp only [hlt, ↓reduceIte]
+      have hge_p : goldilocksP.toNat ≤ u.toNat + vw.toNat := by omega
+      have hsub_lt : u.toNat + vw.toNat - goldilocksP.toNat < goldilocksP.toNat := by omega
+      rw [Nat.mod_eq_of_lt hsub_lt, Nat.mod_eq_sub_mod hge_p, Nat.mod_eq_of_lt hsub_lt]
+  -- v' = (u - vw) mod p, ALREADY canonical `< p`!
+  have hv'_eq_both : v'.toNat < goldilocksP.toNat ∧
+      v'.toNat = (u.toNat + goldilocksP.toNat - (v.toNat * w.toNat) % goldilocksP.toNat) % goldilocksP.toNat := by
+    simp only [v', laneSubWithBorrowEps_eq, ← hvw_eq]
+    by_cases hlt : u.toNat < vw.toNat
+    · simp only [hlt, ↓reduceIte, u64_sub_toNat]
+      have hnotle : ¬ (vw.toNat ≤ u.toNat) := by omega
+      simp only [hnotle, ↓reduceIte]
+      have hge_eps : goldilocksEps.toNat ≤ 2 ^ 64 + u.toNat - vw.toNat := by omega
+      simp only [hge_eps, ↓reduceIte]
+      have hval : 2 ^ 64 + u.toNat - vw.toNat - goldilocksEps.toNat = u.toNat + goldilocksP.toNat - vw.toNat := by omega
+      rw [hval]
+      have hlt_p : u.toNat + goldilocksP.toNat - vw.toNat < goldilocksP.toNat := by omega
+      exact ⟨hlt_p, (Nat.mod_eq_of_lt hlt_p).symm⟩
+    · simp only [hlt, ↓reduceIte, u64_sub_toNat]
+      have hle : vw.toNat ≤ u.toNat := by omega
+      simp only [hle, ↓reduceIte]
+      have hlt_p : u.toNat - vw.toNat < goldilocksP.toNat := by omega
+      have hadd_p : u.toNat + goldilocksP.toNat - vw.toNat = (u.toNat - vw.toNat) + goldilocksP.toNat := by omega
+      rw [hadd_p, Nat.add_mod_right, Nat.mod_eq_of_lt hlt_p]
+      exact ⟨hlt_p, rfl⟩
+  exact ⟨hu'_can.2, hv'_eq_both.1, hu'_eq, hv'_eq_both.2⟩
+
+private theorem exec_goldilocksSubWithBorrowEps {out a b t0 t1 t2 zEps zOnes : Zmm}
+    (h_out_a : out ≠ a) (h_out_b : out ≠ b) (h_out_t0 : out ≠ t0) (h_out_t1 : out ≠ t1) (h_out_t2 : out ≠ t2)
+    (h_out_eps : out ≠ zEps) (h_out_ones : out ≠ zOnes)
+    (h_t0_b : t0 ≠ b) (h_t0_t1 : t0 ≠ t1) (h_t0_eps : t0 ≠ zEps)
+    (h_t1_b : t1 ≠ b) (h_t1_t2 : t1 ≠ t2) (h_t1_eps : t1 ≠ zEps) (h_t2_eps : t2 ≠ zEps)
+    (st : Avx512State)
+    (hEps : ∀ k : Fin 8, lane64_512 (st.readZmm zEps) k = goldilocksEps)
+    (hOnes : ∀ k : Fin 8, lane64_512 (st.readZmm zOnes) k = allOnes64) :
+    ∃ st' : Avx512State,
+      execAvx512List (goldilocksSubWithBorrowEps out a b t0 t1 t2 zEps zOnes) st = .ok st' ∧
+      st'.core.registers = st.core.registers ∧ st'.core.memory = st.core.memory ∧ st'.flags = st.flags ∧
+      (∀ k : Fin 8, lane64_512 (st'.readZmm out) k =
+        laneSubWithBorrowEps (lane64_512 (st.readZmm a) k) (lane64_512 (st.readZmm b) k)) ∧
+      (∀ r : Zmm, r ≠ out → r ≠ t0 → r ≠ t1 → r ≠ t2 → st'.readZmm r = st.readZmm r) := by
+  have hEq : ∀ (s : Avx512State) r v, (s.setZmm r v).readZmm r = v := fun _ _ _ => by
+    simp [Avx512State.readZmm, Avx512State.setZmm]
+  have hNe : ∀ (s : Avx512State) {r₁ r₂ : Zmm}, r₂ ≠ r₁ → ∀ v, (s.setZmm r₁ v).readZmm r₂ = s.readZmm r₂ := by
+    intro s r₁ r₂ hne v; simp [Avx512State.readZmm, Avx512State.setZmm, ZmmRegisters.read_set_ne _ hne]
+  have hReg : ∀ (s : Avx512State) r v, (s.setZmm r v).core.registers = s.core.registers := fun s r v => by
+    unfold Avx512State.setZmm; cases r.toXmm? <;> rfl
+  have hMem : ∀ (s : Avx512State) r v, (s.setZmm r v).core.memory = s.core.memory := fun s r v => by
+    unfold Avx512State.setZmm; cases r.toXmm? <;> rfl
+  have hFl : ∀ (s : Avx512State) r v, (s.setZmm r v).flags = s.flags := fun s r v => by
+    unfold Avx512State.setZmm; cases r.toXmm? <;> rfl
+  refine ⟨_, rfl, by simp only [hReg], by simp only [hMem], by simp only [hFl],
+    fun k => ?_, fun r hro hrt0 hrt1 hrt2 => ?_⟩
+  · simp only [hEq, hNe _ h_out_a.symm, hNe _ h_out_b.symm, hNe _ h_out_t0, hNe _ h_out_t1, hNe _ h_out_t2,
+      hNe _ h_out_eps.symm, hNe _ h_out_ones.symm,
+      hNe _ h_t0_b.symm, hNe _ h_t0_t1, hNe _ h_t0_eps.symm,
+      hNe _ h_t1_b.symm, hNe _ h_t1_t2, hNe _ h_t1_eps.symm, hNe _ h_t2_eps.symm,
+      Avx512.lane64_vpsubq, Avx512.lane64_vpxorq, Avx512.lane64_vpandq, Avx512.lane64_vporq,
+      Avx512.lane64_vpsrlq, Avx512.lane64_vpmullq, hEps, hOnes, laneSubWithBorrowEps]
+  · simp only [hNe _ hro, hNe _ hrt0, hNe _ hrt1, hNe _ hrt2]
+
+private theorem exec_goldilocksAddWithCarryEps {out a b t0 t1 t2 zEps zOnes : Zmm}
+    (h_out_a : out ≠ a) (h_out_b : out ≠ b) (h_out_t0 : out ≠ t0) (h_out_t1 : out ≠ t1) (h_out_t2 : out ≠ t2)
+    (h_out_eps : out ≠ zEps) (h_out_ones : out ≠ zOnes)
+    (h_t0_a : t0 ≠ a) (h_t0_b : t0 ≠ b) (h_t0_t1 : t0 ≠ t1) (h_t0_t2 : t0 ≠ t2) (h_t0_eps : t0 ≠ zEps) (h_t0_ones : t0 ≠ zOnes)
+    (h_t1_t2 : t1 ≠ t2) (h_t1_eps : t1 ≠ zEps) (h_t1_ones : t1 ≠ zOnes) (h_t2_eps : t2 ≠ zEps)
+    (st : Avx512State)
+    (hEps : ∀ k : Fin 8, lane64_512 (st.readZmm zEps) k = goldilocksEps)
+    (hOnes : ∀ k : Fin 8, lane64_512 (st.readZmm zOnes) k = allOnes64) :
+    ∃ st' : Avx512State,
+      execAvx512List (goldilocksAddWithCarryEps out a b t0 t1 t2 zEps zOnes) st = .ok st' ∧
+      st'.core.registers = st.core.registers ∧ st'.core.memory = st.core.memory ∧ st'.flags = st.flags ∧
+      (∀ k : Fin 8, lane64_512 (st'.readZmm out) k =
+        laneAddWithCarryEps (lane64_512 (st.readZmm a) k) (lane64_512 (st.readZmm b) k)) ∧
+      (∀ r : Zmm, r ≠ out → r ≠ t0 → r ≠ t1 → r ≠ t2 → st'.readZmm r = st.readZmm r) := by
+  have hEq : ∀ (s : Avx512State) r v, (s.setZmm r v).readZmm r = v := fun _ _ _ => by
+    simp [Avx512State.readZmm, Avx512State.setZmm]
+  have hNe : ∀ (s : Avx512State) {r₁ r₂ : Zmm}, r₂ ≠ r₁ → ∀ v, (s.setZmm r₁ v).readZmm r₂ = s.readZmm r₂ := by
+    intro s r₁ r₂ hne v; simp [Avx512State.readZmm, Avx512State.setZmm, ZmmRegisters.read_set_ne _ hne]
+  have hReg : ∀ (s : Avx512State) r v, (s.setZmm r v).core.registers = s.core.registers := fun s r v => by
+    unfold Avx512State.setZmm; cases r.toXmm? <;> rfl
+  have hMem : ∀ (s : Avx512State) r v, (s.setZmm r v).core.memory = s.core.memory := fun s r v => by
+    unfold Avx512State.setZmm; cases r.toXmm? <;> rfl
+  have hFl : ∀ (s : Avx512State) r v, (s.setZmm r v).flags = s.flags := fun s r v => by
+    unfold Avx512State.setZmm; cases r.toXmm? <;> rfl
+  refine ⟨_, rfl, by simp only [hReg], by simp only [hMem], by simp only [hFl],
+    fun k => ?_, fun r hro hrt0 hrt1 hrt2 => ?_⟩
+  · simp only [hEq, hNe _ h_out_a.symm, hNe _ h_out_b.symm, hNe _ h_out_t0, hNe _ h_out_t1, hNe _ h_out_t2,
+      hNe _ h_out_eps.symm, hNe _ h_out_ones.symm,
+      hNe _ h_t0_a.symm, hNe _ h_t0_b.symm, hNe _ h_t0_t1, hNe _ h_t0_t2, hNe _ h_t0_eps.symm, hNe _ h_t0_ones.symm,
+      hNe _ h_t1_t2, hNe _ h_t1_eps.symm, hNe _ h_t1_ones.symm, hNe _ h_t2_eps.symm,
+      Avx512.lane64_vpaddq, Avx512.lane64_vpxorq, Avx512.lane64_vpandq, Avx512.lane64_vporq,
+      Avx512.lane64_vpsrlq, Avx512.lane64_vpmullq, hEps, hOnes, laneAddWithCarryEps]
+  · simp only [hNe _ hro, hNe _ hrt0, hNe _ hrt1, hNe _ hrt2]
+
+private theorem exec_goldilocksCanon {out x t0 t1 t2 t3 zZero zP zOnes : Zmm}
+    (h_t0_x : t0 ≠ x) (h_t0_t1 : t0 ≠ t1) (h_t0_t2 : t0 ≠ t2) (h_t0_t3 : t0 ≠ t3)
+    (h_t0_z : t0 ≠ zZero) (h_t0_p : t0 ≠ zP) (h_t0_o : t0 ≠ zOnes)
+    (h_t1_x : t1 ≠ x) (h_t1_t2 : t1 ≠ t2) (h_t1_z : t1 ≠ zZero) (h_t1_p : t1 ≠ zP)
+    (h_t2_x : t2 ≠ x) (h_t2_t3 : t2 ≠ t3) (h_t2_z : t2 ≠ zZero) (h_t2_p : t2 ≠ zP)
+    (h_t3_x : t3 ≠ x) (h_t3_z : t3 ≠ zZero)
+    (st : Avx512State)
+    (hZero : ∀ k : Fin 8, lane64_512 (st.readZmm zZero) k = 0)
+    (hP : ∀ k : Fin 8, lane64_512 (st.readZmm zP) k = goldilocksP)
+    (hOnes : ∀ k : Fin 8, lane64_512 (st.readZmm zOnes) k = allOnes64) :
+    ∃ st' : Avx512State,
+      execAvx512List (goldilocksCanon out x t0 t1 t2 t3 zZero zP zOnes) st = .ok st' ∧
+      st'.core.registers = st.core.registers ∧ st'.core.memory = st.core.memory ∧ st'.flags = st.flags ∧
+      (∀ k : Fin 8, lane64_512 (st'.readZmm out) k = laneCanon (lane64_512 (st.readZmm x) k)) ∧
+      (∀ r : Zmm, r ≠ out → r ≠ t0 → r ≠ t1 → r ≠ t2 → r ≠ t3 → st'.readZmm r = st.readZmm r) := by
+  have hEq : ∀ (s : Avx512State) r v, (s.setZmm r v).readZmm r = v := fun _ _ _ => by
+    simp [Avx512State.readZmm, Avx512State.setZmm]
+  have hNe : ∀ (s : Avx512State) {r₁ r₂ : Zmm}, r₂ ≠ r₁ → ∀ v, (s.setZmm r₁ v).readZmm r₂ = s.readZmm r₂ := by
+    intro s r₁ r₂ hne v; simp [Avx512State.readZmm, Avx512State.setZmm, ZmmRegisters.read_set_ne _ hne]
+  have hReg : ∀ (s : Avx512State) r v, (s.setZmm r v).core.registers = s.core.registers := fun s r v => by
+    unfold Avx512State.setZmm; cases r.toXmm? <;> rfl
+  have hMem : ∀ (s : Avx512State) r v, (s.setZmm r v).core.memory = s.core.memory := fun s r v => by
+    unfold Avx512State.setZmm; cases r.toXmm? <;> rfl
+  have hFl : ∀ (s : Avx512State) r v, (s.setZmm r v).flags = s.flags := fun s r v => by
+    unfold Avx512State.setZmm; cases r.toXmm? <;> rfl
+  refine ⟨_, rfl, by simp only [hReg], by simp only [hMem], by simp only [hFl],
+    fun k => ?_, fun r hro hrt0 hrt1 hrt2 hrt3 => ?_⟩
+  · simp only [hEq, hNe _ h_t0_x.symm, hNe _ h_t0_t1, hNe _ h_t0_t2, hNe _ h_t0_t3,
+      hNe _ h_t0_z.symm, hNe _ h_t0_p.symm, hNe _ h_t0_o.symm,
+      hNe _ h_t1_x.symm, hNe _ h_t1_t2, hNe _ h_t1_z.symm, hNe _ h_t1_p.symm,
+      hNe _ h_t2_x.symm, hNe _ h_t2_t3, hNe _ h_t2_z.symm, hNe _ h_t2_p.symm,
+      hNe _ h_t3_x.symm, hNe _ h_t3_z.symm,
+      Avx512.lane64_vpsubq, Avx512.lane64_vpxorq, Avx512.lane64_vpandq, Avx512.lane64_vporq,
+      Avx512.lane64_vpsrlq, hZero, hP, hOnes, laneCanon]
+  · simp only [hNe _ hro, hNe _ hrt0, hNe _ hrt1, hNe _ hrt2, hNe _ hrt3]
+
+private theorem exec_goldilocksMul128 (st : Avx512State)
+    (hEps : ∀ k : Fin 8, lane64_512 (st.readZmm .zmm29) k = goldilocksEps) :
+    ∃ st' : Avx512State,
+      execAvx512List goldilocksMul128 st = .ok st' ∧
+      st'.core.registers = st.core.registers ∧ st'.core.memory = st.core.memory ∧ st'.flags = st.flags ∧
+      (∀ k : Fin 8,
+        lane64_512 (st'.readZmm .zmm10) k = (laneMul128 (lane64_512 (st.readZmm .zmm1) k) (lane64_512 (st.readZmm .zmm2) k)).1 ∧
+        lane64_512 (st'.readZmm .zmm11) k = (laneMul128 (lane64_512 (st.readZmm .zmm1) k) (lane64_512 (st.readZmm .zmm2) k)).2) ∧
+      (st'.readZmm .zmm0 = st.readZmm .zmm0 ∧
+       st'.readZmm .zmm28 = st.readZmm .zmm28 ∧
+       st'.readZmm .zmm29 = st.readZmm .zmm29 ∧
+       st'.readZmm .zmm30 = st.readZmm .zmm30 ∧
+       st'.readZmm .zmm31 = st.readZmm .zmm31) := by
+  have hEps' : ∀ k : Fin 8, lane64_512 (st.zmms .zmm29) k = goldilocksEps := hEps
+  have hReg : ∀ (s : Avx512State) r v, (s.setZmm r v).core.registers = s.core.registers := fun s r v => by
+    unfold Avx512State.setZmm; cases r.toXmm? <;> rfl
+  have hMem : ∀ (s : Avx512State) r v, (s.setZmm r v).core.memory = s.core.memory := fun s r v => by
+    unfold Avx512State.setZmm; cases r.toXmm? <;> rfl
+  have hFl : ∀ (s : Avx512State) r v, (s.setZmm r v).flags = s.flags := fun s r v => by
+    unfold Avx512State.setZmm; cases r.toXmm? <;> rfl
+  refine ⟨_, rfl, by simp only [hReg], by simp only [hMem], by simp only [hFl],
+    fun k => ?_, ?_⟩
+  · constructor <;>
+      simp [Avx512State.readZmm, Avx512State.setZmm, ZmmRegisters.read, ZmmRegisters.set,
+        Avx512.lane64_vpandq, Avx512.lane64_vporq, Avx512.lane64_vpaddq, Avx512.lane64_vpmullq,
+        Avx512.lane64_vpsrlq, Avx512.lane64_vpsllq, hEps', laneMul128]
+  · refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;>
+      simp [Avx512State.readZmm, Avx512State.setZmm, ZmmRegisters.read, ZmmRegisters.set]
+
+private theorem zmm_ne {a b : Zmm} (h : (a.code == b.code) = false) : a ≠ b :=
+  fun heq => by subst heq; simp at h
+
+private theorem setZmm_read_eq (s : Avx512State) (r : Zmm) (v : Vec512) :
+    (s.setZmm r v).readZmm r = v := by
+  simp [Avx512State.readZmm, Avx512State.setZmm]
+
+private theorem setZmm_read_ne (s : Avx512State) {r₁ r₂ : Zmm} (hne : r₂ ≠ r₁) (v : Vec512) :
+    (s.setZmm r₁ v).readZmm r₂ = s.readZmm r₂ := by
+  simp [Avx512State.readZmm, Avx512State.setZmm, ZmmRegisters.read_set_ne _ hne]
+
+private theorem setZmm_reg (s : Avx512State) (r : Zmm) (v : Vec512) :
+    (s.setZmm r v).core.registers = s.core.registers := by
+  unfold Avx512State.setZmm; cases r.toXmm? <;> rfl
+
+private theorem setZmm_mem (s : Avx512State) (r : Zmm) (v : Vec512) :
+    (s.setZmm r v).core.memory = s.core.memory := by
+  unfold Avx512State.setZmm; cases r.toXmm? <;> rfl
+
+private theorem setZmm_flags (s : Avx512State) (r : Zmm) (v : Vec512) :
+    (s.setZmm r v).flags = s.flags := by
+  unfold Avx512State.setZmm; cases r.toXmm? <;> rfl
+
+private theorem exec_goldilocksReduce128 (s1 : Avx512State)
+    (hZero : ∀ k : Fin 8, lane64_512 (s1.readZmm .zmm28) k = 0)
+    (hEps  : ∀ k : Fin 8, lane64_512 (s1.readZmm .zmm29) k = goldilocksEps)
+    (hP    : ∀ k : Fin 8, lane64_512 (s1.readZmm .zmm30) k = goldilocksP)
+    (hOnes : ∀ k : Fin 8, lane64_512 (s1.readZmm .zmm31) k = allOnes64) :
+    ∃ s6 : Avx512State,
+      execAvx512List goldilocksReduce128 s1 = .ok s6 ∧
+      s6.core.registers = s1.core.registers ∧ s6.core.memory = s1.core.memory ∧ s6.flags = s1.flags ∧
+      (∀ k : Fin 8, lane64_512 (s6.readZmm .zmm1) k =
+        laneReduce128 (lane64_512 (s1.readZmm .zmm10) k) (lane64_512 (s1.readZmm .zmm11) k)) ∧
+      (s6.readZmm .zmm0  = s1.readZmm .zmm0  ∧
+       s6.readZmm .zmm28 = s1.readZmm .zmm28 ∧
+       s6.readZmm .zmm29 = s1.readZmm .zmm29 ∧
+       s6.readZmm .zmm30 = s1.readZmm .zmm30 ∧
+       s6.readZmm .zmm31 = s1.readZmm .zmm31) := by
+  let s2a := s1.setZmm .zmm12 (vec512And (s1.readZmm .zmm11) (s1.readZmm .zmm29))
+  let s2 := s2a.setZmm .zmm13 (vec512Shr64 (s2a.readZmm .zmm11) 32)
+  have hs2_ne : ∀ r : Zmm, r ≠ .zmm12 → r ≠ .zmm13 → s2.readZmm r = s1.readZmm r := fun r h12 h13 => by
+    rw [setZmm_read_ne _ h13, setZmm_read_ne _ h12]
+  have hs2_eps : ∀ k, lane64_512 (s2.readZmm .zmm29) k = goldilocksEps := fun k => by
+    rw [hs2_ne .zmm29 (zmm_ne rfl) (zmm_ne rfl)]; exact hEps k
+  have hs2_ones : ∀ k, lane64_512 (s2.readZmm .zmm31) k = allOnes64 := fun k => by
+    rw [hs2_ne .zmm31 (zmm_ne rfl) (zmm_ne rfl)]; exact hOnes k
+  obtain ⟨s3, hs3, hreg3, hmem3, hfl3, hsub3, hkeep3⟩ :=
+    exec_goldilocksSubWithBorrowEps (out := .zmm14) (a := .zmm10) (b := .zmm13)
+      (t0 := .zmm15) (t1 := .zmm16) (t2 := .zmm17) (zEps := .zmm29) (zOnes := .zmm31)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      s2 hs2_eps hs2_ones
+  let s4 := s3.setZmm .zmm12 (vec512Mul64 (s3.readZmm .zmm12) (s3.readZmm .zmm29))
+  have hs4_eps : ∀ k, lane64_512 (s4.readZmm .zmm29) k = goldilocksEps := fun k => by
+    rw [setZmm_read_ne _ (zmm_ne rfl), hkeep3 .zmm29 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)]; exact hs2_eps k
+  have hs4_ones : ∀ k, lane64_512 (s4.readZmm .zmm31) k = allOnes64 := fun k => by
+    rw [setZmm_read_ne _ (zmm_ne rfl), hkeep3 .zmm31 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)]; exact hs2_ones k
+  obtain ⟨s5, hs5, hreg5, hmem5, hfl5, hadd5, hkeep5⟩ :=
+    exec_goldilocksAddWithCarryEps (out := .zmm15) (a := .zmm14) (b := .zmm12)
+      (t0 := .zmm16) (t1 := .zmm17) (t2 := .zmm18) (zEps := .zmm29) (zOnes := .zmm31)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      (zmm_ne rfl) (zmm_ne rfl) s4 hs4_eps hs4_ones
+  have hs5_zero : ∀ k, lane64_512 (s5.readZmm .zmm28) k = 0 := fun k => by
+    rw [hkeep5 .zmm28 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl),
+        setZmm_read_ne _ (zmm_ne rfl),
+        hkeep3 .zmm28 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl),
+        hs2_ne .zmm28 (zmm_ne rfl) (zmm_ne rfl)]; exact hZero k
+  have hs5_p : ∀ k, lane64_512 (s5.readZmm .zmm30) k = goldilocksP := fun k => by
+    rw [hkeep5 .zmm30 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl),
+        setZmm_read_ne _ (zmm_ne rfl),
+        hkeep3 .zmm30 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl),
+        hs2_ne .zmm30 (zmm_ne rfl) (zmm_ne rfl)]; exact hP k
+  have hs5_ones : ∀ k, lane64_512 (s5.readZmm .zmm31) k = allOnes64 := fun k => by
+    rw [hkeep5 .zmm31 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)]; exact hs4_ones k
+  obtain ⟨s6, hs6, hreg6, hmem6, hfl6, hcan6, hkeep6⟩ :=
+    exec_goldilocksCanon (out := .zmm1) (x := .zmm15)
+      (t0 := .zmm16) (t1 := .zmm17) (t2 := .zmm18) (t3 := .zmm19)
+      (zZero := .zmm28) (zP := .zmm30) (zOnes := .zmm31)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      (zmm_ne rfl) (zmm_ne rfl) s5 hs5_zero hs5_p hs5_ones
+  have hs2_exec : execAvx512List [.vpandq .zmm12 .zmm11 .zmm29, .vpsrlqImm .zmm13 .zmm11 32] s1 = .ok s2 := rfl
+  have hs4_exec : execAvx512List [.vpmullq .zmm12 .zmm12 .zmm29] s3 = .ok s4 := rfl
+  have hexec : execAvx512List goldilocksReduce128 s1 = .ok s6 :=
+    execAvx512List_append_ok
+      (execAvx512List_append_ok
+        (execAvx512List_append_ok
+          (execAvx512List_append_ok hs2_exec hs3)
+          hs4_exec)
+        hs5)
+      hs6
+  have hkeepAll : ∀ r : Zmm, r ≠ .zmm1 → r ≠ .zmm12 → r ≠ .zmm13 → r ≠ .zmm14 →
+      r ≠ .zmm15 → r ≠ .zmm16 → r ≠ .zmm17 → r ≠ .zmm18 → r ≠ .zmm19 →
+      s6.readZmm r = s1.readZmm r := fun r h1 h12 h13 h14 h15 h16 h17 h18 h19 => by
+    rw [hkeep6 r h1 h16 h17 h18 h19, hkeep5 r h15 h16 h17 h18, setZmm_read_ne _ h12,
+        hkeep3 r h14 h15 h16 h17, hs2_ne r h12 h13]
+  refine ⟨s6, hexec,
+    by rw [hreg6, hreg5, setZmm_reg, hreg3, setZmm_reg, setZmm_reg],
+    by rw [hmem6, hmem5, setZmm_mem, hmem3, setZmm_mem, setZmm_mem],
+    by rw [hfl6, hfl5, setZmm_flags, hfl3, setZmm_flags, setZmm_flags],
+    fun k => ?_,
+    ⟨hkeepAll .zmm0  (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl),
+     hkeepAll .zmm28 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl),
+     hkeepAll .zmm29 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl),
+     hkeepAll .zmm30 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl),
+     hkeepAll .zmm31 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)⟩⟩
+  rw [hcan6 k, hadd5 k]
+  have h14 : lane64_512 (s4.readZmm .zmm14) k =
+      laneSubWithBorrowEps (lane64_512 (s1.readZmm .zmm10) k) (shr64Lane (lane64_512 (s1.readZmm .zmm11) k) 32) := by
+    rw [setZmm_read_ne _ (zmm_ne rfl), hsub3 k,
+        hs2_ne .zmm10 (zmm_ne rfl) (zmm_ne rfl)]
+    have h13 : s2.readZmm .zmm13 = vec512Shr64 (s1.readZmm .zmm11) 32 := by
+      rw [setZmm_read_eq, setZmm_read_ne _ (zmm_ne rfl)]
+    rw [h13, Avx512.lane64_vpsrlq]
+  have h12 : lane64_512 (s4.readZmm .zmm12) k =
+      (lane64_512 (s1.readZmm .zmm11) k &&& goldilocksEps) * goldilocksEps := by
+    rw [setZmm_read_eq, Avx512.lane64_vpmullq,
+        hkeep3 .zmm12 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl),
+        hkeep3 .zmm29 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl),
+        hs2_eps k, setZmm_read_ne _ (zmm_ne rfl), setZmm_read_eq,
+        Avx512.lane64_vpandq, hEps k]
+  rw [h14, h12]; rfl
+
+private theorem exec_goldilocksButterflyArith (s6 : Avx512State)
+    (hZero : ∀ k : Fin 8, lane64_512 (s6.readZmm .zmm28) k = 0)
+    (hEps  : ∀ k : Fin 8, lane64_512 (s6.readZmm .zmm29) k = goldilocksEps)
+    (hP    : ∀ k : Fin 8, lane64_512 (s6.readZmm .zmm30) k = goldilocksP)
+    (hOnes : ∀ k : Fin 8, lane64_512 (s6.readZmm .zmm31) k = allOnes64) :
+    ∃ s9 : Avx512State,
+      execAvx512List goldilocksButterflyArith s6 = .ok s9 ∧
+      s9.core.registers = s6.core.registers ∧ s9.core.memory = s6.core.memory ∧ s9.flags = s6.flags ∧
+      (∀ k : Fin 8,
+        lane64_512 (s9.readZmm .zmm20) k =
+          laneCanon (laneAddWithCarryEps (lane64_512 (s6.readZmm .zmm0) k) (lane64_512 (s6.readZmm .zmm1) k)) ∧
+        lane64_512 (s9.readZmm .zmm21) k =
+          laneSubWithBorrowEps (lane64_512 (s6.readZmm .zmm0) k) (lane64_512 (s6.readZmm .zmm1) k)) := by
+  obtain ⟨s7, hs7, hreg7, hmem7, hfl7, hadd7, hkeep7⟩ :=
+    exec_goldilocksAddWithCarryEps (out := .zmm22) (a := .zmm0) (b := .zmm1)
+      (t0 := .zmm16) (t1 := .zmm17) (t2 := .zmm18) (zEps := .zmm29) (zOnes := .zmm31)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      (zmm_ne rfl) (zmm_ne rfl) s6 hEps hOnes
+  have hs7_zero : ∀ k, lane64_512 (s7.readZmm .zmm28) k = 0 := fun k => by
+    rw [hkeep7 .zmm28 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)]; exact hZero k
+  have hs7_p : ∀ k, lane64_512 (s7.readZmm .zmm30) k = goldilocksP := fun k => by
+    rw [hkeep7 .zmm30 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)]; exact hP k
+  have hs7_ones : ∀ k, lane64_512 (s7.readZmm .zmm31) k = allOnes64 := fun k => by
+    rw [hkeep7 .zmm31 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)]; exact hOnes k
+  obtain ⟨s8, hs8, hreg8, hmem8, hfl8, hcan8, hkeep8⟩ :=
+    exec_goldilocksCanon (out := .zmm20) (x := .zmm22)
+      (t0 := .zmm16) (t1 := .zmm17) (t2 := .zmm18) (t3 := .zmm19)
+      (zZero := .zmm28) (zP := .zmm30) (zOnes := .zmm31)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      (zmm_ne rfl) (zmm_ne rfl) s7 hs7_zero hs7_p hs7_ones
+  have hs8_eps : ∀ k, lane64_512 (s8.readZmm .zmm29) k = goldilocksEps := fun k => by
+    rw [hkeep8 .zmm29 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl),
+        hkeep7 .zmm29 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)]; exact hEps k
+  have hs8_ones : ∀ k, lane64_512 (s8.readZmm .zmm31) k = allOnes64 := fun k => by
+    rw [hkeep8 .zmm31 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)]; exact hs7_ones k
+  obtain ⟨s9, hs9, hreg9, hmem9, hfl9, hsub9, hkeep9⟩ :=
+    exec_goldilocksSubWithBorrowEps (out := .zmm21) (a := .zmm0) (b := .zmm1)
+      (t0 := .zmm16) (t1 := .zmm17) (t2 := .zmm18) (zEps := .zmm29) (zOnes := .zmm31)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)
+      s8 hs8_eps hs8_ones
+  have hexec : execAvx512List goldilocksButterflyArith s6 = .ok s9 :=
+    execAvx512List_append_ok (execAvx512List_append_ok hs7 hs8) hs9
+  refine ⟨s9, hexec,
+    by rw [hreg9, hreg8, hreg7], by rw [hmem9, hmem8, hmem7], by rw [hfl9, hfl8, hfl7], fun k => ?_⟩
+  constructor
+  · rw [hkeep9 .zmm20 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl),
+        hcan8 k, hadd7 k]
+  · rw [hsub9 k,
+        hkeep8 .zmm0 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl),
+        hkeep7 .zmm0 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl),
+        hkeep8 .zmm1 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl),
+        hkeep7 .zmm1 (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl) (zmm_ne rfl)]
+
+/-- **Register-Level 8-Way Goldilocks Butterfly Soundness (`goldilocksButterflyCore_8way_sound`)**:
+for any state with constants `(0, eps, p, ~0)` in `(zmm28, zmm29, zmm30, zmm31)` and canonical
+inputs `u, v, w < p` in `(zmm0, zmm1, zmm2)`, executing `goldilocksButterfly8WayCore` succeeds
+deterministically and writes exact canonical outputs `u' = (u + v*w) mod p` in `zmm20` and
+`v' = (u - v*w) mod p` in `zmm21` across ALL 8 lanes `k : Fin 8`! -/
+theorem goldilocksButterflyCore_8way_sound (st : Avx512State)
+    (hZero : ∀ k : Fin 8, lane64_512 (st.readZmm .zmm28) k = 0)
+    (hEps  : ∀ k : Fin 8, lane64_512 (st.readZmm .zmm29) k = goldilocksEps)
+    (hP    : ∀ k : Fin 8, lane64_512 (st.readZmm .zmm30) k = goldilocksP)
+    (hOnes : ∀ k : Fin 8, lane64_512 (st.readZmm .zmm31) k = allOnes64)
+    (hCanon : ∀ k : Fin 8,
+      (lane64_512 (st.readZmm .zmm0) k).toNat < goldilocksP.toNat ∧
+      (lane64_512 (st.readZmm .zmm1) k).toNat < goldilocksP.toNat ∧
+      (lane64_512 (st.readZmm .zmm2) k).toNat < goldilocksP.toNat) :
+    ∃ st' : Avx512State,
+      execAvx512List goldilocksButterfly8WayCore st = .ok st' ∧
+      st'.core.registers = st.core.registers ∧ st'.core.memory = st.core.memory ∧ st'.flags = st.flags ∧
+      (∀ k : Fin 8,
+        let u := (lane64_512 (st.readZmm .zmm0) k).toNat
+        let v := (lane64_512 (st.readZmm .zmm1) k).toNat
+        let w := (lane64_512 (st.readZmm .zmm2) k).toNat
+        let p := goldilocksP.toNat
+        let u' := (lane64_512 (st'.readZmm .zmm20) k).toNat
+        let v' := (lane64_512 (st'.readZmm .zmm21) k).toNat
+        u' < p ∧ v' < p ∧ u' = (u + v * w) % p ∧ v' = (u + p - (v * w) % p) % p) := by
+  obtain ⟨s1, hs1, hreg1, hmem1, hfl1, hmul, hkeep1⟩ := exec_goldilocksMul128 st hEps
+  obtain ⟨s6, hs6, hreg6, hmem6, hfl6, hred, hkeep6⟩ :=
+    exec_goldilocksReduce128 s1
+      (fun k => by rw [hkeep1.2.1]; exact hZero k)
+      (fun k => by rw [hkeep1.2.2.1]; exact hEps k)
+      (fun k => by rw [hkeep1.2.2.2.1]; exact hP k)
+      (fun k => by rw [hkeep1.2.2.2.2]; exact hOnes k)
+  obtain ⟨s9, hs9, hreg9, hmem9, hfl9, hbfly⟩ :=
+    exec_goldilocksButterflyArith s6
+      (fun k => by rw [hkeep6.2.1, hkeep1.2.1]; exact hZero k)
+      (fun k => by rw [hkeep6.2.2.1, hkeep1.2.2.1]; exact hEps k)
+      (fun k => by rw [hkeep6.2.2.2.1, hkeep1.2.2.2.1]; exact hP k)
+      (fun k => by rw [hkeep6.2.2.2.2, hkeep1.2.2.2.2]; exact hOnes k)
+  have hexec : execAvx512List goldilocksButterfly8WayCore st = .ok s9 :=
+    execAvx512List_append_ok (execAvx512List_append_ok hs1 hs6) hs9
+  refine ⟨s9, hexec,
+    by rw [hreg9, hreg6, hreg1], by rw [hmem9, hmem6, hmem1], by rw [hfl9, hfl6, hfl1], fun k => ?_⟩
+  rw [(hbfly k).1, (hbfly k).2, hkeep6.1, hkeep1.1, hred k, (hmul k).1, (hmul k).2]
+  exact laneButterfly_exact (lane64_512 (st.readZmm .zmm0) k)
+    (lane64_512 (st.readZmm .zmm1) k) (lane64_512 (st.readZmm .zmm2) k) (hCanon k).1
+
+private theorem writeBytes64_perm (m : Memory) (addr : Word) (v : Vec512) :
+    (writeBytes64 m addr v).readable = m.readable ∧ (writeBytes64 m addr v).writable = m.writable := by
+  have hgo : ∀ (l : List (Fin 64)) (mem : Memory),
+      (l.foldl (fun acc i => acc.writeByte (addr + UInt64.ofNat i.val) (lane8_512 v i)) mem).readable = mem.readable ∧
+      (l.foldl (fun acc i => acc.writeByte (addr + UInt64.ofNat i.val) (lane8_512 v i)) mem).writable = mem.writable := by
+    intro l
+    induction l with
+    | nil => intro mem; exact ⟨rfl, rfl⟩
+    | cons i is ih => intro mem; exact ih _
+  exact hgo (List.finRange 64) m
+
+private theorem writeBytes64_bytes_ne (m : Memory) (addr target : Word) (v : Vec512)
+    (hne : ∀ i : Fin 64, target ≠ addr + UInt64.ofNat i.val) :
+    (writeBytes64 m addr v).bytes target = m.bytes target := by
+  have hgo : ∀ (l : List (Fin 64)) (mem : Memory),
+      (l.foldl (fun acc i => acc.writeByte (addr + UInt64.ofNat i.val) (lane8_512 v i)) mem).bytes target =
+        mem.bytes target := by
+    intro l
+    induction l with
+    | nil => intro mem; rfl
+    | cons i is ih =>
+        intro mem
+        rw [List.foldl_cons, ih]
+        simp [Memory.writeByte, hne i]
+  exact hgo (List.finRange 64) m
+
+private theorem writeBytes64_bytes_eq (m : Memory) (addr : Word) (v : Vec512) (i : Fin 64) :
+    (writeBytes64 m addr v).bytes (addr + UInt64.ofNat i.val) = lane8_512 v i := by
+  have hAddCancel : ∀ {j k : Fin 64}, addr + UInt64.ofNat j.val = addr + UInt64.ofNat k.val → j = k := by
+    intro j k heq
+    have h1 := congrArg (fun x => x - addr) heq
+    simp only [UInt64.add_comm addr, UInt64.add_sub_cancel] at h1
+    have h2 := congrArg UInt64.toNat h1
+    simp only [UInt64.toNat_ofNat'] at h2
+    have hj := j.isLt; have hk := k.isLt
+    exact Fin.ext (by omega)
+  have hgo : ∀ (l : List (Fin 64)) (mem : Memory),
+      l.Nodup → i ∈ l →
+      (l.foldl (fun acc j => acc.writeByte (addr + UInt64.ofNat j.val) (lane8_512 v j)) mem).bytes
+        (addr + UInt64.ofNat i.val) = lane8_512 v i := by
+    intro l
+    induction l with
+    | nil => intro _ _ hmem; cases hmem
+    | cons j js ih =>
+        intro mem hnd hmem
+        rw [List.nodup_cons] at hnd
+        rw [List.foldl_cons]
+        rcases List.mem_cons.mp hmem with rfl | htail
+        · have hnot : ∀ x ∈ js, addr + UInt64.ofNat i.val ≠ addr + UInt64.ofNat x.val := by
+            intro x hx heq; exact hnd.1 (hAddCancel heq ▸ hx)
+          have hpres : ∀ (l' : List (Fin 64)) (mem' : Memory),
+              (∀ x ∈ l', addr + UInt64.ofNat i.val ≠ addr + UInt64.ofNat x.val) →
+              (l'.foldl (fun acc x => acc.writeByte (addr + UInt64.ofNat x.val) (lane8_512 v x)) mem').bytes
+                (addr + UInt64.ofNat i.val) = mem'.bytes (addr + UInt64.ofNat i.val) := by
+            intro l'
+            induction l' with
+            | nil => intro _ _; rfl
+            | cons x xs ih' =>
+                intro mem' hall
+                rw [List.foldl_cons, ih' _ (fun y hy => hall y (List.mem_cons_of_mem _ hy))]
+                simp [Memory.writeByte, hall x (List.mem_cons_self ..)]
+          rw [hpres js _ hnot]
+          simp [Memory.writeByte]
+        · exact ih _ hnd.2 htail
+  exact hgo (List.finRange 64) m (List.nodup_finRange 64) (List.mem_finRange i)
+
+private theorem read512_writeBytes64_self (m : Memory) (addr : Word) (v : Vec512)
+    (hr : Memory.rangeAllowed m.readable addr 64 = true) :
+    read512? (writeBytes64 m addr v) addr = .ok v := by
+  unfold read512?
+  rw [(writeBytes64_perm m addr v).1, hr]
+  simp only [↓reduceIte, Except.ok.injEq]
+  apply BitVec.eq_of_getLsbD_eq
+  intro b hb
+  let i : Fin 64 := ⟨b / 8, by omega⟩
+  have h8 : ∀ x : Vec512, x.getLsbD b = (lane8_512 x i).toBitVec.getLsbD (b % 8) := by
+    intro x
+    have hlt : b % 8 < 8 := by omega
+    have hmul : 8 * (b / 8) + b % 8 = b := by omega
+    simp [lane8_512, i, hlt, hmul]
+  rw [h8, lane8_512_ofLanes8_512, writeBytes64_bytes_eq, ← h8]
+
+private theorem read512?_ok_readable {m : Memory} {a : Word} {v : Vec512}
+    (h : read512? m a = .ok v) : Memory.rangeAllowed m.readable a 64 = true := by
+  unfold read512? at h
+  cases hr : Memory.rangeAllowed m.readable a 64
+  · rw [hr] at h; cases h
+  · rfl
+
+/-- **Full Machine-Checked Functional Correctness of `goldilocks_butterfly_8way_zmm` (`P1-4.B`)**:
+for ANY state `st` whose memory has readable canonical 8-lane vectors `u, v, w < p` at
+`[rdi]`, `[rsi]`, `[rdx]`, readable Goldilocks constants `(eps, p, ~0)` at `[rcx + 0/8/16]`,
+and writable disjoint 64-byte output buffers `[rdi]` and `[rsi]`, executing the full kernel
+`goldilocks_butterfly_8way_zmm.avx512Seq` (loads + 128-bit multiply + Goldilocks reduction +
+butterfly + stores + `vzeroupper`):
+1. Succeeds deterministically with zero faults, preserving ALL 16 GPRs and `RFLAGS`;
+2. Overwrites `[rdi]` and `[rsi]` with canonical outputs `u', v' ∈ [0, p - 1]` satisfying
+   `u'[k] = (u[k] + v[k] * w[k]) mod p` and `v'[k] = (u[k] - v[k] * w[k]) mod p`
+   across ALL 8 lanes `k : Fin 8`! -/
+theorem goldilocks_butterfly_8way_sound (st : Avx512State) (uVec vVec wVec : Vec512)
+    (huRead : read512? st.core.memory (st.core.readReg .rdi) = .ok uVec)
+    (hvRead : read512? st.core.memory (st.core.readReg .rsi) = .ok vVec)
+    (hwRead : read512? st.core.memory (st.core.readReg .rdx) = .ok wVec)
+    (hEpsMem : read64U? st.core.memory (st.core.readReg .rcx) = .ok goldilocksEps)
+    (hPMem : read64U? st.core.memory (st.core.readReg .rcx + 8) = .ok goldilocksP)
+    (hOnesMem : read64U? st.core.memory (st.core.readReg .rcx + 16) = .ok allOnes64)
+    (huWrite : Memory.rangeAllowed st.core.memory.writable (st.core.readReg .rdi) 64 = true)
+    (hvWrite : Memory.rangeAllowed st.core.memory.writable (st.core.readReg .rsi) 64 = true)
+    (hDisj : ∀ i j : Fin 64,
+      st.core.readReg .rdi + UInt64.ofNat i.val ≠ st.core.readReg .rsi + UInt64.ofNat j.val)
+    (hCanon : ∀ k : Fin 8,
+      (lane64_512 uVec k).toNat < goldilocksP.toNat ∧
+      (lane64_512 vVec k).toNat < goldilocksP.toNat ∧
+      (lane64_512 wVec k).toNat < goldilocksP.toNat) :
+    ∃ st' uOut vOut,
+      execAvx512List goldilocks_butterfly_8way_zmm.avx512Seq st = .ok st' ∧
+      st'.core.registers = st.core.registers ∧
+      st'.flags = st.flags ∧
+      read512? st'.core.memory (st.core.readReg .rdi) = .ok uOut ∧
+      read512? st'.core.memory (st.core.readReg .rsi) = .ok vOut ∧
+      (∀ k : Fin 8,
+        let u := (lane64_512 uVec k).toNat
+        let v := (lane64_512 vVec k).toNat
+        let w := (lane64_512 wVec k).toNat
+        let p := goldilocksP.toNat
+        let u' := (lane64_512 uOut k).toNat
+        let v' := (lane64_512 vOut k).toNat
+        u' < p ∧ v' < p ∧ u' = (u + v * w) % p ∧ v' = (u + p - (v * w) % p) % p) := by
+  have hea : ∀ (c : Core) (g : GPR) (d : Nat), d < 100 →
+      (memBaseDisp g d).eval c = c.readReg g + UInt64.ofNat d := by
+    intro c g d hd
+    have hse : signExtend32 (UInt32.ofNat d) = UInt64.ofNat d := by
+      have hlt : UInt32.ofNat d < (0x80000000 : UInt32) := by
+        change (UInt32.ofNat d).toNat < (0x80000000 : UInt32).toNat
+        have h2 : (0x80000000 : UInt32).toNat = 2147483648 := rfl
+        rw [h2, UInt32.toNat_ofNat']; omega
+      simp only [signExtend32, hlt, ↓reduceIte]
+      apply UInt64.toNat_inj.mp
+      rw [UInt32.toNat_toUInt64, UInt32.toNat_ofNat', UInt64.toNat_ofNat']; omega
+    simp only [memBaseDisp, MemAddr.eval, hse, UInt64.add_zero]
+  have hMemSet : ∀ (s : Avx512State) r v, (s.setZmm r v).core.memory = s.core.memory := fun s r v => by
+    unfold Avx512State.setZmm; cases r.toXmm? <;> rfl
+  have hRegSet : ∀ (s : Avx512State) r v, (s.setZmm r v).core.registers = s.core.registers := fun s r v => by
+    unfold Avx512State.setZmm; cases r.toXmm? <;> rfl
+  have hReadRegSet : ∀ (s : Avx512State) r v g, (s.setZmm r v).core.readReg g = s.core.readReg g := fun s r v g => by
+    simp [Core.readReg, hRegSet]
+  have hFlSet : ∀ (s : Avx512State) r v, (s.setZmm r v).flags = s.flags := fun s r v => by
+    unfold Avx512State.setZmm; cases r.toXmm? <;> rfl
+  -- Step 1: prelude execution
+  let sp0 := st.setZmm .zmm0 uVec
+  let sp1 := sp0.setZmm .zmm1 vVec
+  let sp2 := sp1.setZmm .zmm2 wVec
+  let sp3 := sp2.setZmm .zmm28 0
+  let sp4 := sp3.setZmm .zmm29 (vec512Broadcast64Word goldilocksEps)
+  let sp5 := sp4.setZmm .zmm30 (vec512Broadcast64Word goldilocksP)
+  let sp6 := sp5.setZmm .zmm31 (vec512Broadcast64Word allOnes64)
+  have hpre : execAvx512List goldilocksPrelude st = .ok sp6 := by
+    simp only [goldilocksPrelude, execAvx512List, Avx512State.execInstr,
+      hea _ _ 0 (by decide), hea _ _ 8 (by decide), hea _ _ 16 (by decide),
+      show UInt64.ofNat 0 = 0 from rfl, show UInt64.ofNat 8 = 8 from rfl, show UInt64.ofNat 16 = 16 from rfl,
+      UInt64.add_zero, hReadRegSet, hMemSet, huRead, hvRead, hwRead, hEpsMem, hPMem, hOnesMem,
+      Avx512.vpxorq_self_zero, Except.mapError, bind, Except.bind, pure, Except.pure]
+    rfl
+  have hsp6_u : sp6.readZmm .zmm0 = uVec := by
+    simp [sp6, sp5, sp4, sp3, sp2, sp1, sp0, Avx512State.readZmm, Avx512State.setZmm, ZmmRegisters.read, ZmmRegisters.set]
+  have hsp6_v : sp6.readZmm .zmm1 = vVec := by
+    simp [sp6, sp5, sp4, sp3, sp2, sp1, sp0, Avx512State.readZmm, Avx512State.setZmm, ZmmRegisters.read, ZmmRegisters.set]
+  have hsp6_w : sp6.readZmm .zmm2 = wVec := by
+    simp [sp6, sp5, sp4, sp3, sp2, sp1, sp0, Avx512State.readZmm, Avx512State.setZmm, ZmmRegisters.read, ZmmRegisters.set]
+  have hsp6_z : ∀ k, lane64_512 (sp6.readZmm .zmm28) k = 0 := by
+    intro k
+    have h0 : sp6.readZmm .zmm28 = 0 := by
+      simp [sp6, sp5, sp4, sp3, Avx512State.readZmm, Avx512State.setZmm, ZmmRegisters.read, ZmmRegisters.set]
+    rw [h0]; apply UInt64.toBitVec_inj.mp; apply BitVec.eq_of_getLsbD_eq; intro i hi; simp [lane64_512, hi]
+  have hsp6_e : ∀ k, lane64_512 (sp6.readZmm .zmm29) k = goldilocksEps := by
+    intro k
+    have : sp6.readZmm .zmm29 = vec512Broadcast64Word goldilocksEps := by
+      simp [sp6, sp5, sp4, Avx512State.readZmm, Avx512State.setZmm, ZmmRegisters.read, ZmmRegisters.set]
+    rw [this]; exact lane64_512_ofLanes64_512 (fun _ => goldilocksEps) k
+  have hsp6_p : ∀ k, lane64_512 (sp6.readZmm .zmm30) k = goldilocksP := by
+    intro k
+    have : sp6.readZmm .zmm30 = vec512Broadcast64Word goldilocksP := by
+      simp [sp6, sp5, Avx512State.readZmm, Avx512State.setZmm, ZmmRegisters.read, ZmmRegisters.set]
+    rw [this]; exact lane64_512_ofLanes64_512 (fun _ => goldilocksP) k
+  have hsp6_o : ∀ k, lane64_512 (sp6.readZmm .zmm31) k = allOnes64 := by
+    intro k
+    have : sp6.readZmm .zmm31 = vec512Broadcast64Word allOnes64 := by
+      simp [sp6, Avx512State.readZmm, Avx512State.setZmm, ZmmRegisters.read, ZmmRegisters.set]
+    rw [this]; exact lane64_512_ofLanes64_512 (fun _ => allOnes64) k
+  -- Step 2: core register butterfly execution
+  obtain ⟨sc, hcore, hregC, hmemC, hflC, hlanes⟩ :=
+    goldilocksButterflyCore_8way_sound sp6 hsp6_z hsp6_e hsp6_p hsp6_o
+      (by simpa [hsp6_u, hsp6_v, hsp6_w] using hCanon)
+  have hsc_reg : sc.core.registers = st.core.registers := by
+    rw [hregC]; simp [sp6, sp5, sp4, sp3, sp2, sp1, sp0, hRegSet]
+  have hsc_mem : sc.core.memory = st.core.memory := by
+    rw [hmemC]; simp [sp6, sp5, sp4, sp3, sp2, sp1, sp0, hMemSet]
+  have hsc_fl : sc.flags = st.flags := by
+    rw [hflC]; simp [sp6, sp5, sp4, sp3, sp2, sp1, sp0, hFlSet]
+  -- Step 3: stores + vzeroupper
+  let uOut := sc.readZmm .zmm20
+  let vOut := sc.readZmm .zmm21
+  let m1 := writeBytes64 st.core.memory (st.core.readReg .rdi) uOut
+  let m2 := writeBytes64 m1 (st.core.readReg .rsi) vOut
+  let sFin : Avx512State := { sc with core := { sc.core with memory := m2 }, zmms := sc.zmms.zeroAllUpper128 }
+  have hseq_eq : goldilocks_butterfly_8way_zmm.avx512Seq =
+      (goldilocksPrelude ++ goldilocksButterfly8WayCore) ++ (goldilocksStores ++ [.vzeroupper]) := by
+    unfold Kernel.avx512Seq goldilocks_butterfly_8way_zmm
+    have hfm : ∀ xs : List Avx512Instr,
+        (xs.map LeafOp.avx512).filterMap (fun | .avx512 i => some i | .fp _ => none) = xs := by
+      intro xs; induction xs with | nil => rfl | cons x xs ih => simp [ih]
+    rw [hfm, List.append_assoc, List.append_assoc]
+  have hst_exec : execAvx512List (goldilocksStores ++ [.vzeroupper]) sc = .ok sFin := by
+    have hrdi : sc.core.readReg .rdi = st.core.readReg .rdi := by simp [Core.readReg, hsc_reg]
+    have hrsi : sc.core.readReg .rsi = st.core.readReg .rsi := by simp [Core.readReg, hsc_reg]
+    have hw1 : write512? sc.core.memory (sc.core.readReg .rdi) (sc.readZmm .zmm20) = .ok m1 := by
+      unfold write512?; rw [hsc_mem, hrdi, huWrite]; rfl
+    have hw2 : write512? m1 (sc.core.readReg .rsi) (sc.readZmm .zmm21) = .ok m2 := by
+      unfold write512?; rw [(writeBytes64_perm st.core.memory _ _).2, hrsi, hvWrite]; rfl
+    have hstep1 : Avx512State.execInstr (.vmovdqu64Store (memBaseDisp .rdi 0) .zmm20) sc =
+        .ok { sc with core := { sc.core with memory := m1 } } := by
+      dsimp only [Avx512State.execInstr]
+      rw [hea sc.core .rdi 0 (by decide), show UInt64.ofNat 0 = 0 from rfl, UInt64.add_zero, hw1]
+      rfl
+    have hstep2 : Avx512State.execInstr (.vmovdqu64Store (memBaseDisp .rsi 0) .zmm21)
+        { sc with core := { sc.core with memory := m1 } } =
+        .ok { sc with core := { sc.core with memory := m2 } } := by
+      dsimp only [Avx512State.execInstr]
+      rw [hea { sc.core with memory := m1 } .rsi 0 (by decide),
+          show UInt64.ofNat 0 = 0 from rfl, UInt64.add_zero]
+      change (write512? m1 (sc.core.readReg .rsi) (sc.readZmm .zmm21)).mapError Avx512Fault.memory >>= _ = _
+      rw [hw2]; rfl
+    have hstep3 : Avx512State.execInstr .vzeroupper
+        { sc with core := { sc.core with memory := m2 } } = .ok sFin := rfl
+    simp only [goldilocksStores, List.cons_append, List.nil_append, execAvx512List,
+               hstep1, hstep2, hstep3, bind, Except.bind]
+  have hfull : execAvx512List goldilocks_butterfly_8way_zmm.avx512Seq st = .ok sFin := by
+    rw [hseq_eq]
+    exact execAvx512List_append_ok (execAvx512List_append_ok hpre hcore) hst_exec
+  -- Step 4: read back both 64-byte outputs from m2
+  have huR : Memory.rangeAllowed st.core.memory.readable (st.core.readReg .rdi) 64 = true :=
+    read512?_ok_readable huRead
+  have hvR : Memory.rangeAllowed st.core.memory.readable (st.core.readReg .rsi) 64 = true :=
+    read512?_ok_readable hvRead
+  have hm1R : m1.readable = st.core.memory.readable := (writeBytes64_perm st.core.memory _ _).1
+  have hm2R : m2.readable = st.core.memory.readable := ((writeBytes64_perm m1 _ _).1).trans hm1R
+  have hReadU : read512? m2 (st.core.readReg .rdi) = .ok uOut := by
+    have h1 := read512_writeBytes64_self st.core.memory (st.core.readReg .rdi) uOut huR
+    have h1' : read512? m1 (st.core.readReg .rdi) = .ok uOut := h1
+    unfold read512? at h1' ⊢
+    rw [hm2R, huR, ite_eq_left rfl]
+    rw [hm1R, huR, ite_eq_left rfl] at h1'
+    have hvec := Except.ok.inj h1'
+    rw [← hvec]
+    congr 2; funext i
+    exact writeBytes64_bytes_ne m1 (st.core.readReg .rsi) (st.core.readReg .rdi + UInt64.ofNat i.val) vOut
+      (fun j => hDisj i j)
+  have hReadV : read512? m2 (st.core.readReg .rsi) = .ok vOut :=
+    read512_writeBytes64_self m1 (st.core.readReg .rsi) vOut (by rw [hm1R]; exact hvR)
+  refine ⟨sFin, uOut, vOut, hfull, hsc_reg, hsc_fl, hReadU, hReadV, fun k => ?_⟩
+  simpa [hsp6_u, hsp6_v, hsp6_w, uOut, vOut] using hlanes k
 
 /-! ## 6. Kernel 3: 16-Lane `FP32` Explicit-FMA Tree Reduction (`f32_fma_tree16_zmm`) -/
 

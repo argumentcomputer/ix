@@ -73,6 +73,8 @@ example := @leafKernel_no_denied_control
 example := @leafKernel_preserves_callee_saved
 example := @leafKernel_ends_vzeroupper_ret
 example := @blake2bG8Way_sound
+example := @goldilocksButterflyCore_8way_sound
+example := @goldilocks_butterfly_8way_sound
 example := @all_shipped_leafKernels_verified
 example := @f32_fma_tree16_elf_no_denied_control
 example := @proverSharedArena_disjoint
@@ -85,7 +87,9 @@ example := @barrier_multiPhase_completes
 example := @proverSeccompBpf_sound
 example := @proverSeccompBpf_kills_getrandom
 example := @proverShell_syscall_blocks_confined
+example := @proverShell_postSeccomp_closed
 example := @proverShell_getrandom_strictly_pre_seccomp
+example := @proverShell_seedMix_pre_seccomp_and_auxv_fail_closed
 example := @proverShell_seed_zeroized_on_exit
 
 /-! ## Helpers -/
@@ -96,7 +100,7 @@ private def checkCond (failures : IO.Ref Nat) (label : String) (ok : Bool) (deta
     IO.eprintln s!"FAIL [{label}]: {detail}"
 
 private def dummyProvenance : ELF.Provenance :=
-  .ixir2 ⟨⟨Array.replicate 32 0x7d⟩, by decide⟩
+  .ixir2 ⟨⟨Array.replicate 64 0x7d⟩, by decide⟩
 
 private def writeRawWorkerObj (text : ByteArray) (workerOff : Nat) : Except String ByteArray :=
   let encoded : Encode.Output := {
@@ -437,6 +441,80 @@ private def buildProverSeccompControlElf (testGetrandom : Bool) : Except String 
   let c ← (writeFor fr obj).mapError fun e => s!"writeFor prover seccomp control failed: {e.render}"
   return c.bytes
 
+/-- Standalone ELF64 exercising the EXACT `ProverShell` pre-seccomp `seedMixInitInstrs` +
+`seedMixLoopInstrs` + `seedMixFinInstrs` on a fixed 48-byte `(atRandom16 || getrandom32)` KAT
+input, emitting `[ctrlBase+48..+112) (64 B digest) || [ctrlBase+256..+512) (256 B scratch) || r15 (8 B)`
+(`328` bytes total) to `stdout` so we verify bit-for-bit equality with `deriveProverSeedBytes`,
+full 256-byte scratch zeroization, and exact `r15` preservation on live Xeon silicon! -/
+private def buildSeedMixKatControlElf (atRandom16 getrandom32 : ByteArray) : Except String ByteArray := do
+  let movI (r : GPR) (v : Nat) : Shell.Instr := .instr (X86.Instr.mov .w64 r (.imm (UInt64.ofNat v)))
+  let st (b : GPR) (disp : Nat) (s : GPR) : Shell.Instr :=
+    .instr (X86.Instr.store .w64 { base := some b, displacement := UInt32.ofNat disp } s)
+  let raw48 := atRandom16 ++ getrandom32
+  let obj ← writeRawWorkerObj ⟨#[0x31, 0xC0, 0xC3, 0x31, 0xC0, 0xC3]⟩ 3
+  let seedWords : Array Shell.Instr :=
+    (Array.range 6).foldl (fun acc i =>
+      let w := readU64Le raw48 (8 * i)
+      acc ++ #[.instr (X86.Instr.mov .w64 .rax (.imm w)), st .r14 (proverSeedOff + 8 * i) .rax])
+      #[movI .r14 ctrlBase, movI .r15 0x123456789ABCDEF0]
+  let sh (dataAddr : Nat) : Shell.Program :=
+    { blocks := #[
+        -- 0: write raw48 into [ctrlBase+48..+96), sentinel into r15, then run exact seedMixInitInstrs
+        { instructions := seedWords ++ seedMixInitInstrs dataAddr, terminator := .jump 1 },
+        -- 1: exact seedMixLoopInstrs (96 iterations)
+        { instructions := seedMixLoopInstrs,
+          terminator := Terminator.compare { width := .w64, left := .r12, right := .imm 96 } .unsignedLt 1 2 },
+        -- 2: exact seedMixFinInstrs, then write(1, ctrlBase+48, 64), write(1, ctrlBase+256, 256), write(1, saved_r15, 8)
+        { instructions := seedMixFinInstrs dataAddr ++ #[
+            movI .r14 ctrlBase, st .r14 160 .r15,
+            movI .rax nrWrite, movI .rdi 1, movI .rsi (ctrlBase + proverSeedOff), movI .rdx 64, .syscall,
+            movI .rax nrWrite, movI .rdi 1, movI .rsi (ctrlBase + proverSeedScratchOff), movI .rdx 256, .syscall,
+            movI .rax nrWrite, movI .rdi 1, movI .rsi (ctrlBase + 160), movI .rdx 8, .syscall,
+            movI .rdi 0, movI .rax nrExitGroup, .syscall, .ud2],
+          terminator := .jump 2 }
+      ] }
+  let fr : Frame := {
+    data := proverDataBytes 2 none
+    code := sh
+    exports := []
+    segments := [(ctrlBase, 0x10000)]
+  }
+  let c ← (writeFor fr obj).mapError fun e => s!"writeFor seedMix KAT control failed: {e.render}"
+  return c.bytes
+
+/-- Standalone ELF64 exercising `ProverShell`'s `PB.seedAuxvInit..PB.seedAuxvCheck` on a synthetic
+stack whose `auxv` omits `AT_RANDOM (25)` (`[AT_PAGESZ(6), 4096, AT_NULL(0), 0]`), proving
+fail-closed exit `78` (`ProverMessage.seedErr.status`) with diagnostic written to `stderr`! -/
+private def buildMissingAtRandomControlElf : Except String ByteArray := do
+  let movI (r : GPR) (v : Nat) : Shell.Instr := .instr (X86.Instr.mov .w64 r (.imm (UInt64.ofNat v)))
+  let st (b : GPR) (disp : Nat) (s : GPR) : Shell.Instr :=
+    .instr (X86.Instr.store .w64 { base := some b, displacement := UInt32.ofNat disp } s)
+  let obj ← writeRawWorkerObj ⟨#[0x31, 0xC0, 0xC3, 0x31, 0xC0, 0xC3]⟩ 3
+  -- Build full proverShell blocks, except block 0 constructs a synthetic argc/argv/envp/auxv without AT_RANDOM
+  -- at ctrlBase + 1024, points r15 to it, and jumps directly to PB.seedAuxvInit (block 1)!
+  let sh (dataAddr : Nat) : Shell.Program :=
+    let baseProg := proverShell { arity := 2, root := "cx_worker", config := ProverShellConfig.compact, data := dataAddr }
+    let synthStack : Array Shell.Instr := #[
+      .callExport mxcsrInitSymbol,
+      movI .r15 (ctrlBase + 1024),
+      movI .rax 0, st .r15 0 .rax,     -- argc = 0
+      st .r15 8 .rax,                  -- argv[0] = NULL
+      st .r15 16 .rax,                 -- envp[0] = NULL
+      movI .rax 6, st .r15 24 .rax,    -- auxv[0].a_type = AT_PAGESZ (6)
+      movI .rax 4096, st .r15 32 .rax, -- auxv[0].a_val  = 4096
+      movI .rax 0, st .r15 40 .rax,    -- auxv[1].a_type = AT_NULL (0)
+      st .r15 48 .rax                  -- auxv[1].a_val  = 0
+    ]
+    { blocks := baseProg.blocks.set! 0 { instructions := synthStack, terminator := .jump (UInt32.ofNat PB.seedAuxvInit) } }
+  let fr : Frame := {
+    data := proverDataBytes 2 none
+    code := sh
+    exports := [initSymbol, "cx_worker"]
+    segments := ProverShellConfig.compact.segments
+  }
+  let c ← (writeThreadForWith fr obj none).mapError fun e => s!"writeThreadForWith missing AT_RANDOM control failed: {e.render}"
+  return c.bytes
+
 /-! ## Pure Reference Input Generators for Live AVX-512 Leaf Tests -/
 
 private def buildBlake2bTestInput : ByteArray × List Digest64 :=
@@ -679,11 +757,44 @@ def runAll : IO UInt32 := do
   let hasNonZero (bs : ByteArray) : Bool := bs.data.any (· != 0)
   checkCond failures "live_g3_os_at_random_and_getrandom"
     (rcS1 == 0 && rcS2 == 0 && outS1.size == 72 && outS2.size == 72 &&
-     hasNonZero (outS1.extract 0 16) && hasNonZero (outS1.extract 16 48) &&
-     hasNonZero (outS2.extract 0 16) && hasNonZero (outS2.extract 16 48) &&
-     outS1.extract 0 48 != outS2.extract 0 48 &&
+     hasNonZero (outS1.extract 0 16) && hasNonZero (outS1.extract 16 48) && hasNonZero (outS1.extract 48 64) &&
+     hasNonZero (outS2.extract 0 16) && hasNonZero (outS2.extract 16 48) && hasNonZero (outS2.extract 48 64) &&
+     outS1.extract 0 64 != outS2.extract 0 64 &&
      readU64Le outS1 64 == 0 && readU64Le outS2 64 == 0)
-    s!"rc=({rcS1},{rcS2}) sz=({outS1.size},{outS2.size}) err=({errS1},{errS2})"
+    s!"rc=({rcS1},{rcS2}) sz=({outS1.size},{outS2.size}) tail1={hexOfBytes (outS1.extract 48 64)} tail2={hexOfBytes (outS2.extract 48 64)} err=({errS1},{errS2})"
+
+  -- 5b. Live G3 OS-mode in-place BLAKE2b-512("ix/v7zk/seedmix\0") KAT bit-exactness + 256 B scratch zeroization + r15 preservation
+  let katAtRandom : ByteArray := ⟨#[0x10, 0x21, 0x32, 0x43, 0x54, 0x65, 0x76, 0x87,
+                                    0x98, 0xA9, 0xBA, 0xCB, 0xDC, 0xED, 0xFE, 0x0F]⟩
+  let katGetrandom : ByteArray := ⟨#[0x01, 0x12, 0x23, 0x34, 0x45, 0x56, 0x67, 0x78,
+                                     0x89, 0x9A, 0xAB, 0xBC, 0xCD, 0xDE, 0xEF, 0xF0,
+                                     0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x11, 0x22,
+                                     0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0x00]⟩
+  let expMixBytes := deriveProverSeedBytes none katAtRandom katGetrandom
+  let mixKatBytes ← IO.ofExcept (buildSeedMixKatControlElf katAtRandom katGetrandom)
+  let mixKatExe := workDir / "prover_seedmix_kat"
+  IO.FS.writeBinFile mixKatExe mixKatBytes
+  IO.setAccessRights mixKatExe { user := { read := true, write := true, execution := true } }
+  let (rcMix, outMix, errMix) ← runElfBin mixKatExe #[] (workDir / "seedmix_kat.bin")
+  let gotMixDigest := outMix.extract 0 64
+  let gotMixScratch := outMix.extract 64 320
+  let gotMixR15 := readU64Le outMix 320
+  checkCond failures "live_g3_os_seedmix_kat_exact"
+    (rcMix == 0 && outMix.size == 328 &&
+     gotMixDigest == expMixBytes &&
+     !(hasNonZero gotMixScratch) &&
+     gotMixR15 == 0x123456789ABCDEF0)
+    s!"rc={rcMix} sz={outMix.size} digestEq={gotMixDigest == expMixBytes} got={hexOfBytes gotMixDigest} exp={hexOfBytes expMixBytes} scratchZero={!hasNonZero gotMixScratch} r15={gotMixR15} err={errMix}"
+
+  -- 5c. Live G3 missing AT_RANDOM fail-closed control (must exit 78 = ProverMessage.seedErr.status!)
+  let noAtRandBytes ← IO.ofExcept buildMissingAtRandomControlElf
+  let noAtRandExe := workDir / "prover_missing_at_random"
+  IO.FS.writeBinFile noAtRandExe noAtRandBytes
+  IO.setAccessRights noAtRandExe { user := { read := true, write := true, execution := true } }
+  let noAtOut ← IO.Process.output { cmd := noAtRandExe.toString, args := #[] }
+  checkCond failures "live_g3_missing_at_random_fails_closed"
+    (noAtOut.exitCode == 78 && !noAtOut.stderr.isEmpty)
+    s!"expected exit=78, got exit={noAtOut.exitCode} stderr={noAtOut.stderr}"
 
   let katSeed : ByteArray := "ix-v7zk-kat-test-seed-0.6".toUTF8
   let expKatBytes := deriveProverSeedBytes (some katSeed) ByteArray.empty ByteArray.empty

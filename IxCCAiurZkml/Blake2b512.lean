@@ -241,7 +241,7 @@ theorem b2m16_root_single_chunk (bytes : ByteArray) (hlen : bytes.size ≤ chunk
     cases bytes with
     | mk data =>
       simp [ByteArray.extract, ByteArray.copySlice, ByteArray.size]
-  unfold Ix.Address.B2M16.root hashAndOutboard
+  unfold Ix.Address.B2M16.root Cryptix.B2M16.hashAndOutboard
   rw [hcc]
   simp only [hashSubtree, Nat.le_refl, ↓reduceIte, Nat.zero_mul, Nat.zero_add, hcl, hext]
   rfl
@@ -358,6 +358,30 @@ private theorem find_leaf_init :
              params := Emitted.B2M16.leaf_init.params.map (fun p => (p.1, (p.2.subst []).toCore)),
              body := Emitted.B2M16.leaf_init.body } :=
   sourceFunction?_of_mem_plain (f := Emitted.B2M16.leaf_init) emitted_fnNames_nodup
+    (by simp [Emitted.program, Emitted.functions]) rfl rfl
+
+private theorem find_check_word_zero_pad :
+    Emitted.program.sourceFunction? "B2M16::check_word_zero_pad" =
+      some { types := [],
+             params := Emitted.B2M16.check_word_zero_pad.params.map (fun p => (p.1, (p.2.subst []).toCore)),
+             body := Emitted.B2M16.check_word_zero_pad.body } :=
+  sourceFunction?_of_mem_plain (f := Emitted.B2M16.check_word_zero_pad) emitted_fnNames_nodup
+    (by simp [Emitted.program, Emitted.functions]) rfl rfl
+
+private theorem find_check_block_zero_pad :
+    Emitted.program.sourceFunction? "B2M16::check_block_zero_pad" =
+      some { types := [],
+             params := Emitted.B2M16.check_block_zero_pad.params.map (fun p => (p.1, (p.2.subst []).toCore)),
+             body := Emitted.B2M16.check_block_zero_pad.body } :=
+  sourceFunction?_of_mem_plain (f := Emitted.B2M16.check_block_zero_pad) emitted_fnNames_nodup
+    (by simp [Emitted.program, Emitted.functions]) rfl rfl
+
+private theorem find_leaf_step_active_len :
+    Emitted.program.sourceFunction? "B2M16::leaf_step_active_len" =
+      some { types := [],
+             params := Emitted.B2M16.leaf_step_active_len.params.map (fun p => (p.1, (p.2.subst []).toCore)),
+             body := Emitted.B2M16.leaf_step_active_len.body } :=
+  sourceFunction?_of_mem_plain (f := Emitted.B2M16.leaf_step_active_len) emitted_fnNames_nodup
     (by simp [Emitted.program, Emitted.functions]) rfl rfl
 
 private theorem find_leaf_block_step :
@@ -889,12 +913,544 @@ theorem leaf_init_eval_sound {idx : UInt64} {len : UInt32} {isRootF : F}
   obtain ⟨rfl, rfl⟩ := digest_to_fields_eval_sound hF
   exact ⟨h01, rfl, rfl⟩
 
-/-- Exact `EvalFn` soundness of `B2M16::leaf_block_step`. -/
+/-- Extract byte `k` (`0 ≤ k < 128`) of a 128-byte `Block` in little-endian word order. -/
+def blockByte (m : Block) (k : Nat) : UInt8 :=
+  let w : UInt64 := match k / 8 with
+    | 0  => m.m0  | 1  => m.m1  | 2  => m.m2  | 3  => m.m3
+    | 4  => m.m4  | 5  => m.m5  | 6  => m.m6  | 7  => m.m7
+    | 8  => m.m8  | 9  => m.m9  | 10 => m.m10 | 11 => m.m11
+    | 12 => m.m12 | 13 => m.m13 | 14 => m.m14 | _  => m.m15
+  (w >>> (8 * (k % 8)).toUInt64).toUInt8
+
+/-- Reconstruct the `len`-byte prefix `ByteArray` from a 128-byte `Block`. -/
+def blockPrefixBytes (m : Block) (len : Nat) : ByteArray :=
+  ⟨(Array.range len).map (blockByte m)⟩
+
+theorem blockPrefixBytes_size (m : Block) (len : Nat) : (blockPrefixBytes m len).size = len := by
+  simp [blockPrefixBytes, ByteArray.size]
+
+/-- Exact active byte count of a `leaf_block_step(tLo, isLast)` block:
+non-final (`isLast = false`) => 128; final with `tLo = 0` => 0;
+final with `tLo > 0 ∧ tLo % 128 = 0` => 128; else `tLo % 128`. -/
+def leafStepActiveLen (tLo : UInt64) (isLast : Bool) : Nat :=
+  if !isLast then 128
+  else if tLo = 0 then 0
+  else if tLo.toNat % 128 = 0 then 128
+  else tLo.toNat % 128
+
+theorem leafStepActiveLen_le (tLo : UInt64) (isLast : Bool) :
+    leafStepActiveLen tLo isLast ≤ 128 := by
+  unfold leafStepActiveLen
+  split
+  · omega
+  · split
+    · omega
+    · split
+      · omega
+      · exact Nat.le_of_lt (Nat.mod_lt _ (by decide))
+
+private theorem block_zero_pad_eq_bytesBlock (m : Block) (len : Nat) (_hlen : len ≤ 128)
+    (hzero : ∀ k, len ≤ k → k < 128 → blockByte m k = 0) :
+    m = bytesBlock (blockPrefixBytes m len) 0 := by
+  have hbyte : ∀ k, k < 128 → byteOrZero (blockPrefixBytes m len) k = blockByte m k := by
+    intro k hk
+    unfold byteOrZero blockPrefixBytes
+    by_cases hlt : k < len
+    · have hsz : k < (ByteArray.mk ((Array.range len).map (blockByte m))).size := by
+        simp [ByteArray.size, hlt]
+      simp only [hsz, ↓reduceDIte]
+      change ((Array.range len).map (blockByte m))[k]'(by simp [hlt]) = blockByte m k
+      simp
+    · have hsz : ¬ (k < (ByteArray.mk ((Array.range len).map (blockByte m))).size) := by
+        simp [ByteArray.size]; omega
+      simp only [hsz, ↓reduceDIte]
+      exact (hzero k (by omega) hk).symm
+  have hword : ∀ (wi : Nat) (w : UInt64), wi < 16 →
+      (∀ j < 8, blockByte m (8 * wi + j) = (w >>> (8 * j).toUInt64).toUInt8) →
+      w = word64 (blockPrefixBytes m len) (8 * wi) := by
+    intro wi w hwi hbw
+    rw [word64_eq_packU64]
+    have hb : ∀ j < 8, byteOrZero (blockPrefixBytes m len) (8 * wi + j) = (w >>> (8 * j).toUInt64).toUInt8 :=
+      fun j hj => (hbyte (8 * wi + j) (by omega)).trans (hbw j hj)
+    have hb0 : byteOrZero (blockPrefixBytes m len) (8 * wi) = w.toUInt8 := by
+      simpa using hb 0 (by omega)
+    have hb1 := hb 1 (by omega); have hb2 := hb 2 (by omega); have hb3 := hb 3 (by omega)
+    have hb4 := hb 4 (by omega); have hb5 := hb 5 (by omega); have hb6 := hb 6 (by omega); have hb7 := hb 7 (by omega)
+    simp only [show (8 * 1 : Nat).toUInt64 = 8 from rfl, show (8 * 2 : Nat).toUInt64 = 16 from rfl,
+      show (8 * 3 : Nat).toUInt64 = 24 from rfl, show (8 * 4 : Nat).toUInt64 = 32 from rfl,
+      show (8 * 5 : Nat).toUInt64 = 40 from rfl, show (8 * 6 : Nat).toUInt64 = 48 from rfl,
+      show (8 * 7 : Nat).toUInt64 = 56 from rfl] at hb1 hb2 hb3 hb4 hb5 hb6 hb7
+    rw [hb0, hb1, hb2, hb3, hb4, hb5, hb6, hb7]
+    apply UInt64.toNat_inj.mp
+    rw [packU64_toNat w.toUInt8.toNat_lt (w >>> 8).toUInt8.toNat_lt
+      (w >>> 16).toUInt8.toNat_lt (w >>> 24).toUInt8.toNat_lt
+      (w >>> 32).toUInt8.toNat_lt (w >>> 40).toUInt8.toNat_lt
+      (w >>> 48).toUInt8.toNat_lt (w >>> 56).toUInt8.toNat_lt]
+    exact u64_toNat_decomp w
+  have mkBW : ∀ (wi : Nat) (w : UInt64),
+      (match wi with
+        | 0 => m.m0 | 1 => m.m1 | 2 => m.m2 | 3 => m.m3
+        | 4 => m.m4 | 5 => m.m5 | 6 => m.m6 | 7 => m.m7
+        | 8 => m.m8 | 9 => m.m9 | 10 => m.m10 | 11 => m.m11
+        | 12 => m.m12 | 13 => m.m13 | 14 => m.m14 | _ => m.m15) = w →
+      ∀ j < 8, blockByte m (8 * wi + j) = (w >>> (8 * j).toUInt64).toUInt8 := by
+    intro wi w hmw j hj
+    unfold blockByte
+    have hd : (8 * wi + j) / 8 = wi := by omega
+    have hm : (8 * wi + j) % 8 = j := by omega
+    rw [hd, hm, hmw]
+  cases m with
+  | mk m0 m1 m2 m3 m4 m5 m6 m7 m8 m9 m10 m11 m12 m13 m14 m15 =>
+    unfold bytesBlock
+    simp only [Nat.zero_add]
+    congr 1
+    · exact hword 0  m0  (by omega) (mkBW 0  m0  rfl)
+    · exact hword 1  m1  (by omega) (mkBW 1  m1  rfl)
+    · exact hword 2  m2  (by omega) (mkBW 2  m2  rfl)
+    · exact hword 3  m3  (by omega) (mkBW 3  m3  rfl)
+    · exact hword 4  m4  (by omega) (mkBW 4  m4  rfl)
+    · exact hword 5  m5  (by omega) (mkBW 5  m5  rfl)
+    · exact hword 6  m6  (by omega) (mkBW 6  m6  rfl)
+    · exact hword 7  m7  (by omega) (mkBW 7  m7  rfl)
+    · exact hword 8  m8  (by omega) (mkBW 8  m8  rfl)
+    · exact hword 9  m9  (by omega) (mkBW 9  m9  rfl)
+    · exact hword 10 m10 (by omega) (mkBW 10 m10 rfl)
+    · exact hword 11 m11 (by omega) (mkBW 11 m11 rfl)
+    · exact hword 12 m12 (by omega) (mkBW 12 m12 rfl)
+    · exact hword 13 m13 (by omega) (mkBW 13 m13 rfl)
+    · exact hword 14 m14 (by omega) (mkBW 14 m14 rfl)
+    · exact hword 15 m15 (by omega) (mkBW 15 m15 rfl)
+
+/-- Exact `EvalFn` soundness of `B2M16::check_word_zero_pad`:
+extracts an exact word-level prefix length `k ≤ 8` such that `r = remIn - k`,
+`k < 8 → remIn - k = 0`, and every byte `i ≥ k` of `w` is zero! -/
+theorem check_word_zero_pad_eval_sound {w : UInt64} {remIn : F}
+    {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn W "B2M16::check_word_zero_pad" [u64Val w, .field remIn] h r h') :
+    ∃ k : Nat, k ≤ 8 ∧ r = .field (remIn - (k : F)) ∧ h' = h ∧
+      (k < 8 → remIn - (k : F) = 0) ∧
+      (∀ i < 8, k ≤ i → (w >>> (8 * i).toUInt64).toUInt8 = 0) := by
+  have body := EvalFn.function_inv find_check_word_zero_pad (by decide +kernel) ev
+  dsimp only [Emitted.B2M16.check_word_zero_pad] at body
+  simp only [List.map, List.zip, List.zipWith] at body
+  obtain ⟨mV, m0, bs0, hHint, hM0, body⟩ := body.letValue_inv
+  obtain ⟨_, cM, hKey, hTyped, rfl⟩ := (Generic.SourceSemantics.evalExpr_hint_iff).mp hHint
+  obtain ⟨_, hm0⟩ := evalTo_var (n := "rem_in") rfl _ m0 hKey; subst m0
+  obtain ⟨d0, d1, d2, d3, d4, d5, d6, d7, hcM⟩ :=
+    constant_typed_field_tuple8 (by simpa [source, Generic.Source.world, Generic.sourceWorld, Generic.Ty.subst, Generic.Ty.toCore] using hTyped)
+  rw [hcM, matchPattern_bind] at hM0; cases hM0
+  set mL : List F := [d0, d1, d2, d3, d4, d5, d6, d7]
+  change EvalExpr W [] [("m", .tuple (mL.map Value.field)), ("word", u64Val w), ("rem_in", .field remIn)] _ h r h' at body
+  have body := step_let_bind (nm := "m0") (v := .field d0) (evalTo_index (evalTo_var (n := "m") rfl) rfl) body
+  have body := step_let_bind (nm := "m1") (v := .field d1) (evalTo_index (evalTo_var (n := "m") rfl) rfl) body
+  have body := step_let_bind (nm := "m2") (v := .field d2) (evalTo_index (evalTo_var (n := "m") rfl) rfl) body
+  have body := step_let_bind (nm := "m3") (v := .field d3) (evalTo_index (evalTo_var (n := "m") rfl) rfl) body
+  have body := step_let_bind (nm := "m4") (v := .field d4) (evalTo_index (evalTo_var (n := "m") rfl) rfl) body
+  have body := step_let_bind (nm := "m5") (v := .field d5) (evalTo_index (evalTo_var (n := "m") rfl) rfl) body
+  have body := step_let_bind (nm := "m6") (v := .field d6) (evalTo_index (evalTo_var (n := "m") rfl) rfl) body
+  have body := step_let_bind (nm := "m7") (v := .field d7) (evalTo_index (evalTo_var (n := "m") rfl) rfl) body
+  obtain ⟨hb0, body⟩ := step_assertEq (evalTo_mul (evalTo_var (n := "m0") rfl) (evalTo_sub (evalTo_var (n := "m0") rfl) (evalTo_lit 1))) (evalTo_lit 0) body
+  obtain ⟨hb1, body⟩ := step_assertEq (evalTo_mul (evalTo_var (n := "m1") rfl) (evalTo_sub (evalTo_var (n := "m1") rfl) (evalTo_lit 1))) (evalTo_lit 0) body
+  obtain ⟨hb2, body⟩ := step_assertEq (evalTo_mul (evalTo_var (n := "m2") rfl) (evalTo_sub (evalTo_var (n := "m2") rfl) (evalTo_lit 1))) (evalTo_lit 0) body
+  obtain ⟨hb3, body⟩ := step_assertEq (evalTo_mul (evalTo_var (n := "m3") rfl) (evalTo_sub (evalTo_var (n := "m3") rfl) (evalTo_lit 1))) (evalTo_lit 0) body
+  obtain ⟨hb4, body⟩ := step_assertEq (evalTo_mul (evalTo_var (n := "m4") rfl) (evalTo_sub (evalTo_var (n := "m4") rfl) (evalTo_lit 1))) (evalTo_lit 0) body
+  obtain ⟨hb5, body⟩ := step_assertEq (evalTo_mul (evalTo_var (n := "m5") rfl) (evalTo_sub (evalTo_var (n := "m5") rfl) (evalTo_lit 1))) (evalTo_lit 0) body
+  obtain ⟨hb6, body⟩ := step_assertEq (evalTo_mul (evalTo_var (n := "m6") rfl) (evalTo_sub (evalTo_var (n := "m6") rfl) (evalTo_lit 1))) (evalTo_lit 0) body
+  obtain ⟨hb7, body⟩ := step_assertEq (evalTo_mul (evalTo_var (n := "m7") rfl) (evalTo_sub (evalTo_var (n := "m7") rfl) (evalTo_lit 1))) (evalTo_lit 0) body
+  obtain ⟨hm01, body⟩ := step_assertEq (evalTo_mul (evalTo_sub (evalTo_lit 1) (evalTo_var (n := "m0") rfl)) (evalTo_var (n := "m1") rfl)) (evalTo_lit 0) body
+  obtain ⟨hm12, body⟩ := step_assertEq (evalTo_mul (evalTo_sub (evalTo_lit 1) (evalTo_var (n := "m1") rfl)) (evalTo_var (n := "m2") rfl)) (evalTo_lit 0) body
+  obtain ⟨hm23, body⟩ := step_assertEq (evalTo_mul (evalTo_sub (evalTo_lit 1) (evalTo_var (n := "m2") rfl)) (evalTo_var (n := "m3") rfl)) (evalTo_lit 0) body
+  obtain ⟨hm34, body⟩ := step_assertEq (evalTo_mul (evalTo_sub (evalTo_lit 1) (evalTo_var (n := "m3") rfl)) (evalTo_var (n := "m4") rfl)) (evalTo_lit 0) body
+  obtain ⟨hm45, body⟩ := step_assertEq (evalTo_mul (evalTo_sub (evalTo_lit 1) (evalTo_var (n := "m4") rfl)) (evalTo_var (n := "m5") rfl)) (evalTo_lit 0) body
+  obtain ⟨hm56, body⟩ := step_assertEq (evalTo_mul (evalTo_sub (evalTo_lit 1) (evalTo_var (n := "m5") rfl)) (evalTo_var (n := "m6") rfl)) (evalTo_lit 0) body
+  obtain ⟨hm67, body⟩ := step_assertEq (evalTo_mul (evalTo_sub (evalTo_lit 1) (evalTo_var (n := "m6") rfl)) (evalTo_var (n := "m7") rfl)) (evalTo_lit 0) body
+  obtain ⟨hz0, body⟩ := step_assertEq (evalTo_mul (evalTo_sub (evalTo_lit 1) (evalTo_var (n := "m0") rfl)) (evalTo_index (evalTo_var (n := "word") rfl) rfl)) (evalTo_lit 0) body
+  obtain ⟨hz1, body⟩ := step_assertEq (evalTo_mul (evalTo_sub (evalTo_lit 1) (evalTo_var (n := "m1") rfl)) (evalTo_index (evalTo_var (n := "word") rfl) rfl)) (evalTo_lit 0) body
+  obtain ⟨hz2, body⟩ := step_assertEq (evalTo_mul (evalTo_sub (evalTo_lit 1) (evalTo_var (n := "m2") rfl)) (evalTo_index (evalTo_var (n := "word") rfl) rfl)) (evalTo_lit 0) body
+  obtain ⟨hz3, body⟩ := step_assertEq (evalTo_mul (evalTo_sub (evalTo_lit 1) (evalTo_var (n := "m3") rfl)) (evalTo_index (evalTo_var (n := "word") rfl) rfl)) (evalTo_lit 0) body
+  obtain ⟨hz4, body⟩ := step_assertEq (evalTo_mul (evalTo_sub (evalTo_lit 1) (evalTo_var (n := "m4") rfl)) (evalTo_index (evalTo_var (n := "word") rfl) rfl)) (evalTo_lit 0) body
+  obtain ⟨hz5, body⟩ := step_assertEq (evalTo_mul (evalTo_sub (evalTo_lit 1) (evalTo_var (n := "m5") rfl)) (evalTo_index (evalTo_var (n := "word") rfl) rfl)) (evalTo_lit 0) body
+  obtain ⟨hz6, body⟩ := step_assertEq (evalTo_mul (evalTo_sub (evalTo_lit 1) (evalTo_var (n := "m6") rfl)) (evalTo_index (evalTo_var (n := "word") rfl) rfl)) (evalTo_lit 0) body
+  obtain ⟨hz7, body⟩ := step_assertEq (evalTo_mul (evalTo_sub (evalTo_lit 1) (evalTo_var (n := "m7") rfl)) (evalTo_index (evalTo_var (n := "word") rfl) rfl)) (evalTo_lit 0) body
+  set remOut : F := remIn - (d0 + d1 + d2 + d3 + d4 + d5 + d6 + d7)
+  have body := step_let_bind (nm := "rem_out") (v := .field remOut)
+    (evalTo_sub (evalTo_var (n := "rem_in") rfl)
+      (evalTo_add (evalTo_add (evalTo_add (evalTo_add (evalTo_add (evalTo_add (evalTo_add
+        (evalTo_var (n := "m0") rfl) (evalTo_var (n := "m1") rfl))
+        (evalTo_var (n := "m2") rfl)) (evalTo_var (n := "m3") rfl))
+        (evalTo_var (n := "m4") rfl)) (evalTo_var (n := "m5") rfl))
+        (evalTo_var (n := "m6") rfl)) (evalTo_var (n := "m7") rfl))) body
+  obtain ⟨hcross, body⟩ := step_assertEq
+    (evalTo_mul (evalTo_sub (evalTo_lit 1) (evalTo_var (n := "m7") rfl)) (evalTo_var (n := "rem_out") rfl))
+    (evalTo_lit 0) body
+  obtain ⟨rfl, rfl⟩ := evalTo_var (n := "rem_out") rfl r h' body
+  have bZero : ∀ (u : UInt8), (u.toNat : F) = 0 → u = 0 := fun u hu =>
+    UInt8.toNat_inj.mp (natCast_inj (lt_trans u.toNat_lt (by decide)) (by decide) (by simpa using hu))
+  have h10 : (1 : F) ≠ 0 := by decide
+  have c0 := bool_of_mul_sub_one hb0; have c1 := bool_of_mul_sub_one hb1
+  have c2 := bool_of_mul_sub_one hb2; have c3 := bool_of_mul_sub_one hb3
+  have c4 := bool_of_mul_sub_one hb4; have c5 := bool_of_mul_sub_one hb5
+  have c6 := bool_of_mul_sub_one hb6; have c7 := bool_of_mul_sub_one hb7
+  have toB : ∀ {b : F}, b = 0 ∨ b = 1 → ∃ n : Nat, (n = 0 ∨ n = 1) ∧ b = (n : F) := by
+    rintro b (rfl | rfl)
+    · exact ⟨0, Or.inl rfl, by simp⟩
+    · exact ⟨1, Or.inr rfl, by simp⟩
+  obtain ⟨n0, hn0, rfl⟩ := toB c0; obtain ⟨n1, hn1, rfl⟩ := toB c1
+  obtain ⟨n2, hn2, rfl⟩ := toB c2; obtain ⟨n3, hn3, rfl⟩ := toB c3
+  obtain ⟨n4, hn4, rfl⟩ := toB c4; obtain ⟨n5, hn5, rfl⟩ := toB c5
+  obtain ⟨n6, hn6, rfl⟩ := toB c6; obtain ⟨n7, hn7, rfl⟩ := toB c7
+  have monoN : ∀ {a b : Nat}, (a = 0 ∨ a = 1) → (b = 0 ∨ b = 1) → ((1 : F) - (a : F)) * (b : F) = 0 → b ≤ a := by
+    intro a b ha hb hmul
+    rcases ha with rfl | rfl <;> rcases hb with rfl | rfl <;> simp at hmul ⊢
+  have m01 := monoN hn0 hn1 hm01; have m12 := monoN hn1 hn2 hm12
+  have m23 := monoN hn2 hn3 hm23; have m34 := monoN hn3 hn4 hm34
+  have m45 := monoN hn4 hn5 hm45; have m56 := monoN hn5 hn6 hm56
+  have m67 := monoN hn6 hn7 hm67
+  set k : Nat := n0 + n1 + n2 + n3 + n4 + n5 + n6 + n7
+  have hsumF : ((n0 : F) + (n1 : F) + (n2 : F) + (n3 : F) + (n4 : F) + (n5 : F) + (n6 : F) + (n7 : F)) = (k : F) := by
+    simp only [k]; push_cast; ring
+  have hk_le : k ≤ 8 := by omega
+  refine ⟨k, hk_le, ?_, rfl, ?_, ?_⟩
+  · simp only [remOut, hsumF]
+  · intro hklt
+    have hn7_0 : n7 = 0 := by omega
+    rw [hn7_0] at hcross
+    simpa [remOut, hsumF] using hcross
+  · intro i hi hki
+    have zAt : ∀ (n : Nat) (u : UInt8), n = 0 → ((1 : F) - (n : F)) * (u.toNat : F) = 0 → u = 0 := by
+      intro n u hn hz; rw [hn] at hz; simp only [Nat.cast_zero, sub_zero, one_mul] at hz; exact bZero u hz
+    interval_cases i
+    · have h0 : n0 = 0 := by omega
+      simpa using zAt n0 _ h0 hz0
+    · have h1 : n1 = 0 := by omega
+      simpa using zAt n1 _ h1 hz1
+    · have h2 : n2 = 0 := by omega
+      simpa using zAt n2 _ h2 hz2
+    · have h3 : n3 = 0 := by omega
+      simpa using zAt n3 _ h3 hz3
+    · have h4 : n4 = 0 := by omega
+      simpa using zAt n4 _ h4 hz4
+    · have h5 : n5 = 0 := by omega
+      simpa using zAt n5 _ h5 hz5
+    · have h6 : n6 = 0 := by omega
+      simpa using zAt n6 _ h6 hz6
+    · have h7 : n7 = 0 := by omega
+      simpa using zAt n7 _ h7 hz7
+
+/-- Exact `EvalFn` soundness of `B2M16::check_block_zero_pad`:
+enforces `blockByte m k = 0` for EVERY `activeLen ≤ k < 128`! -/
+theorem check_block_zero_pad_eval_sound {m : Block} {activeLen : Nat}
+    (hlen : activeLen ≤ 128) {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn W "B2M16::check_block_zero_pad" [blockVal m, .field (activeLen : F)] h r h') :
+    (∀ k, activeLen ≤ k → k < 128 → blockByte m k = 0) ∧ r = .tuple [] ∧ h' = h := by
+  have body := EvalFn.function_inv find_check_block_zero_pad (by decide +kernel) ev
+  dsimp only [Emitted.B2M16.check_block_zero_pad] at body
+  simp only [List.map, List.zip, List.zipWith] at body
+  have stepW : ∀ {locs : Environment F Nat} {inName outName : String} {wi : Nat} {w : UInt64}
+      {remIn : F} {rest : Generic.Expr F} {res : SourceValue F} {hr : Heap F},
+      locs.find? (·.1 == "block") = some ("block", blockVal m) →
+      locs.find? (·.1 == inName) = some (inName, .field remIn) →
+      [m.m0, m.m1, m.m2, m.m3, m.m4, m.m5, m.m6, m.m7,
+       m.m8, m.m9, m.m10, m.m11, m.m12, m.m13, m.m14, m.m15][wi]? = some w →
+      EvalExpr W [] locs
+        (.letValue (.bind outName)
+          (.call "B2M16::check_word_zero_pad" (some []) [.index (.var "block") wi, .var inName])
+          rest) h res hr →
+      ∃ k : Nat, k ≤ 8 ∧ (k < 8 → remIn - (k : F) = 0) ∧
+        (∀ i < 8, k ≤ i → (w >>> (8 * i).toUInt64).toUInt8 = 0) ∧
+        EvalExpr W [] ((outName, .field (remIn - (k : F))) :: locs) rest h res hr := by
+    intro locs inName outName wi w remIn rest res hr hblk hin hwi ev'
+    obtain ⟨v, m1, bs1, hC, hM, bdy⟩ := ev'.letValue_inv
+    obtain ⟨vs, m1', hA, hF⟩ := hC.call_inv
+    obtain ⟨rfl, hm1'⟩ :=
+      (evalArgsTo_cons
+        (evalTo_index (evalTo_var hblk)
+          (by
+            change ([m.m0, m.m1, m.m2, m.m3, m.m4, m.m5, m.m6, m.m7,
+              m.m8, m.m9, m.m10, m.m11, m.m12, m.m13, m.m14, m.m15].map u64Val)[wi]? = some (u64Val w)
+            rw [List.getElem?_map, hwi]; rfl))
+        (evalArgsTo_cons (evalTo_var hin) evalArgsTo_nil)) vs m1' hA
+    subst m1'
+    simp only [instanceName_plain_some] at hF
+    obtain ⟨k, hkle, rfl, hm1, hcross, hzero⟩ := check_word_zero_pad_eval_sound hF
+    subst m1
+    rw [matchPattern_bind] at hM; cases hM
+    exact ⟨k, hkle, hcross, hzero, bdy⟩
+  obtain ⟨k0,  le0,  cr0,  z0,  body⟩ := stepW (inName := "active_len") (outName := "r1")  (wi := 0)  rfl rfl rfl body
+  obtain ⟨k1,  le1,  cr1,  z1,  body⟩ := stepW (inName := "r1")         (outName := "r2")  (wi := 1)  rfl rfl rfl body
+  obtain ⟨k2,  le2,  cr2,  z2,  body⟩ := stepW (inName := "r2")         (outName := "r3")  (wi := 2)  rfl rfl rfl body
+  obtain ⟨k3,  le3,  cr3,  z3,  body⟩ := stepW (inName := "r3")         (outName := "r4")  (wi := 3)  rfl rfl rfl body
+  obtain ⟨k4,  le4,  cr4,  z4,  body⟩ := stepW (inName := "r4")         (outName := "r5")  (wi := 4)  rfl rfl rfl body
+  obtain ⟨k5,  le5,  cr5,  z5,  body⟩ := stepW (inName := "r5")         (outName := "r6")  (wi := 5)  rfl rfl rfl body
+  obtain ⟨k6,  le6,  cr6,  z6,  body⟩ := stepW (inName := "r6")         (outName := "r7")  (wi := 6)  rfl rfl rfl body
+  obtain ⟨k7,  le7,  cr7,  z7,  body⟩ := stepW (inName := "r7")         (outName := "r8")  (wi := 7)  rfl rfl rfl body
+  obtain ⟨k8,  le8,  cr8,  z8,  body⟩ := stepW (inName := "r8")         (outName := "r9")  (wi := 8)  rfl rfl rfl body
+  obtain ⟨k9,  le9,  cr9,  z9,  body⟩ := stepW (inName := "r9")         (outName := "r10") (wi := 9)  rfl rfl rfl body
+  obtain ⟨k10, le10, cr10, z10, body⟩ := stepW (inName := "r10")        (outName := "r11") (wi := 10) rfl rfl rfl body
+  obtain ⟨k11, le11, cr11, z11, body⟩ := stepW (inName := "r11")        (outName := "r12") (wi := 11) rfl rfl rfl body
+  obtain ⟨k12, le12, cr12, z12, body⟩ := stepW (inName := "r12")        (outName := "r13") (wi := 12) rfl rfl rfl body
+  obtain ⟨k13, le13, cr13, z13, body⟩ := stepW (inName := "r13")        (outName := "r14") (wi := 13) rfl rfl rfl body
+  obtain ⟨k14, le14, cr14, z14, body⟩ := stepW (inName := "r14")        (outName := "r15") (wi := 14) rfl rfl rfl body
+  obtain ⟨k15, le15, cr15, z15, body⟩ := stepW (inName := "r15")        (outName := "r16") (wi := 15) rfl rfl rfl body
+  obtain ⟨hr16, body⟩ := step_assertEq (evalTo_var (n := "r16") rfl) (evalTo_lit 0) body
+  obtain ⟨rfl, rfl⟩ := evalTo_tuple evalArgsTo_nil r h' body
+  have hmod := modulus_eq
+  have hsumF : ((activeLen : F) = ((k0 + k1 + k2 + k3 + k4 + k5 + k6 + k7 +
+      k8 + k9 + k10 + k11 + k12 + k13 + k14 + k15 : Nat) : F)) := by
+    push_cast; linear_combination hr16
+  have hsum : activeLen = k0 + k1 + k2 + k3 + k4 + k5 + k6 + k7 +
+      k8 + k9 + k10 + k11 + k12 + k13 + k14 + k15 :=
+    natCast_inj (by omega) (by omega) hsumF
+  have tailZero : ∀ (pre tail : Nat), pre + tail = activeLen →
+      (activeLen : F) - (pre : F) = 0 → tail = 0 := by
+    intro pre tail hpt heq
+    have htf : (tail : F) = 0 := by
+      have : (activeLen : F) = (pre : F) + (tail : F) := by rw [← hpt]; push_cast; rfl
+      linear_combination heq - this
+    exact natCast_inj (by omega) (by decide) (by simpa using htf)
+  have cz0 : k0 < 8 → k1 + k2 + k3 + k4 + k5 + k6 + k7 + k8 + k9 + k10 + k11 + k12 + k13 + k14 + k15 = 0 :=
+    fun hlt => tailZero k0 _ (by omega) (by have := cr0 hlt; linear_combination this)
+  have cz1 : k1 < 8 → k2 + k3 + k4 + k5 + k6 + k7 + k8 + k9 + k10 + k11 + k12 + k13 + k14 + k15 = 0 :=
+    fun hlt => tailZero (k0 + k1) _ (by omega) (by have := cr1 hlt; push_cast; linear_combination this)
+  have cz2 : k2 < 8 → k3 + k4 + k5 + k6 + k7 + k8 + k9 + k10 + k11 + k12 + k13 + k14 + k15 = 0 :=
+    fun hlt => tailZero (k0 + k1 + k2) _ (by omega) (by have := cr2 hlt; push_cast; linear_combination this)
+  have cz3 : k3 < 8 → k4 + k5 + k6 + k7 + k8 + k9 + k10 + k11 + k12 + k13 + k14 + k15 = 0 :=
+    fun hlt => tailZero (k0 + k1 + k2 + k3) _ (by omega) (by have := cr3 hlt; push_cast; linear_combination this)
+  have cz4 : k4 < 8 → k5 + k6 + k7 + k8 + k9 + k10 + k11 + k12 + k13 + k14 + k15 = 0 :=
+    fun hlt => tailZero (k0 + k1 + k2 + k3 + k4) _ (by omega) (by have := cr4 hlt; push_cast; linear_combination this)
+  have cz5 : k5 < 8 → k6 + k7 + k8 + k9 + k10 + k11 + k12 + k13 + k14 + k15 = 0 :=
+    fun hlt => tailZero (k0 + k1 + k2 + k3 + k4 + k5) _ (by omega) (by have := cr5 hlt; push_cast; linear_combination this)
+  have cz6 : k6 < 8 → k7 + k8 + k9 + k10 + k11 + k12 + k13 + k14 + k15 = 0 :=
+    fun hlt => tailZero (k0 + k1 + k2 + k3 + k4 + k5 + k6) _ (by omega) (by have := cr6 hlt; push_cast; linear_combination this)
+  have cz7 : k7 < 8 → k8 + k9 + k10 + k11 + k12 + k13 + k14 + k15 = 0 :=
+    fun hlt => tailZero (k0 + k1 + k2 + k3 + k4 + k5 + k6 + k7) _ (by omega) (by have := cr7 hlt; push_cast; linear_combination this)
+  have cz8 : k8 < 8 → k9 + k10 + k11 + k12 + k13 + k14 + k15 = 0 :=
+    fun hlt => tailZero (k0 + k1 + k2 + k3 + k4 + k5 + k6 + k7 + k8) _ (by omega) (by have := cr8 hlt; push_cast; linear_combination this)
+  have cz9 : k9 < 8 → k10 + k11 + k12 + k13 + k14 + k15 = 0 :=
+    fun hlt => tailZero (k0 + k1 + k2 + k3 + k4 + k5 + k6 + k7 + k8 + k9) _ (by omega) (by have := cr9 hlt; push_cast; linear_combination this)
+  have cz10 : k10 < 8 → k11 + k12 + k13 + k14 + k15 = 0 :=
+    fun hlt => tailZero (k0 + k1 + k2 + k3 + k4 + k5 + k6 + k7 + k8 + k9 + k10) _ (by omega) (by have := cr10 hlt; push_cast; linear_combination this)
+  have cz11 : k11 < 8 → k12 + k13 + k14 + k15 = 0 :=
+    fun hlt => tailZero (k0 + k1 + k2 + k3 + k4 + k5 + k6 + k7 + k8 + k9 + k10 + k11) _ (by omega) (by have := cr11 hlt; push_cast; linear_combination this)
+  have cz12 : k12 < 8 → k13 + k14 + k15 = 0 :=
+    fun hlt => tailZero (k0 + k1 + k2 + k3 + k4 + k5 + k6 + k7 + k8 + k9 + k10 + k11 + k12) _ (by omega) (by have := cr12 hlt; push_cast; linear_combination this)
+  have cz13 : k13 < 8 → k14 + k15 = 0 :=
+    fun hlt => tailZero (k0 + k1 + k2 + k3 + k4 + k5 + k6 + k7 + k8 + k9 + k10 + k11 + k12 + k13) _ (by omega) (by have := cr13 hlt; push_cast; linear_combination this)
+  have cz14 : k14 < 8 → k15 = 0 :=
+    fun hlt => tailZero (k0 + k1 + k2 + k3 + k4 + k5 + k6 + k7 + k8 + k9 + k10 + k11 + k12 + k13 + k14) _ (by omega) (by have := cr14 hlt; push_cast; linear_combination this)
+  have hp1  : k1  > 0 → k0 = 8 := fun h => by by_cases h0 : k0 < 8; { have := cz0 h0; omega }; omega
+  have hp2  : k2  > 0 → k0 + k1 = 16 := fun h => by by_cases h1 : k1 < 8; { have := cz1 h1; omega }; have := hp1 (by omega); omega
+  have hp3  : k3  > 0 → k0 + k1 + k2 = 24 := fun h => by by_cases h2 : k2 < 8; { have := cz2 h2; omega }; have := hp2 (by omega); omega
+  have hp4  : k4  > 0 → k0 + k1 + k2 + k3 = 32 := fun h => by by_cases h3 : k3 < 8; { have := cz3 h3; omega }; have := hp3 (by omega); omega
+  have hp5  : k5  > 0 → k0 + k1 + k2 + k3 + k4 = 40 := fun h => by by_cases h4 : k4 < 8; { have := cz4 h4; omega }; have := hp4 (by omega); omega
+  have hp6  : k6  > 0 → k0 + k1 + k2 + k3 + k4 + k5 = 48 := fun h => by by_cases h5 : k5 < 8; { have := cz5 h5; omega }; have := hp5 (by omega); omega
+  have hp7  : k7  > 0 → k0 + k1 + k2 + k3 + k4 + k5 + k6 = 56 := fun h => by by_cases h6 : k6 < 8; { have := cz6 h6; omega }; have := hp6 (by omega); omega
+  have hp8  : k8  > 0 → k0 + k1 + k2 + k3 + k4 + k5 + k6 + k7 = 64 := fun h => by by_cases h7 : k7 < 8; { have := cz7 h7; omega }; have := hp7 (by omega); omega
+  have hp9  : k9  > 0 → k0 + k1 + k2 + k3 + k4 + k5 + k6 + k7 + k8 = 72 := fun h => by by_cases h8 : k8 < 8; { have := cz8 h8; omega }; have := hp8 (by omega); omega
+  have hp10 : k10 > 0 → k0 + k1 + k2 + k3 + k4 + k5 + k6 + k7 + k8 + k9 = 80 := fun h => by by_cases h9 : k9 < 8; { have := cz9 h9; omega }; have := hp9 (by omega); omega
+  have hp11 : k11 > 0 → k0 + k1 + k2 + k3 + k4 + k5 + k6 + k7 + k8 + k9 + k10 = 88 := fun h => by by_cases h10 : k10 < 8; { have := cz10 h10; omega }; have := hp10 (by omega); omega
+  have hp12 : k12 > 0 → k0 + k1 + k2 + k3 + k4 + k5 + k6 + k7 + k8 + k9 + k10 + k11 = 96 := fun h => by by_cases h11 : k11 < 8; { have := cz11 h11; omega }; have := hp11 (by omega); omega
+  have hp13 : k13 > 0 → k0 + k1 + k2 + k3 + k4 + k5 + k6 + k7 + k8 + k9 + k10 + k11 + k12 = 104 := fun h => by by_cases h12 : k12 < 8; { have := cz12 h12; omega }; have := hp12 (by omega); omega
+  have hp14 : k14 > 0 → k0 + k1 + k2 + k3 + k4 + k5 + k6 + k7 + k8 + k9 + k10 + k11 + k12 + k13 = 112 := fun h => by by_cases h13 : k13 < 8; { have := cz13 h13; omega }; have := hp13 (by omega); omega
+  have hp15 : k15 > 0 → k0 + k1 + k2 + k3 + k4 + k5 + k6 + k7 + k8 + k9 + k10 + k11 + k12 + k13 + k14 = 120 := fun h => by by_cases h14 : k14 < 8; { have := cz14 h14; omega }; have := hp14 (by omega); omega
+  refine ⟨?_, rfl, rfl⟩
+  intro k hge hlt
+  have hwi : k / 8 < 16 := by omega
+  have hrem : k % 8 < 8 := by omega
+  unfold blockByte
+  interval_cases hq : k / 8
+  · exact z0  (k % 8) hrem (by omega)
+  · exact z1  (k % 8) hrem (by by_cases h : k1  = 0; { omega }; have := hp1  (by omega); omega)
+  · exact z2  (k % 8) hrem (by by_cases h : k2  = 0; { omega }; have := hp2  (by omega); omega)
+  · exact z3  (k % 8) hrem (by by_cases h : k3  = 0; { omega }; have := hp3  (by omega); omega)
+  · exact z4  (k % 8) hrem (by by_cases h : k4  = 0; { omega }; have := hp4  (by omega); omega)
+  · exact z5  (k % 8) hrem (by by_cases h : k5  = 0; { omega }; have := hp5  (by omega); omega)
+  · exact z6  (k % 8) hrem (by by_cases h : k6  = 0; { omega }; have := hp6  (by omega); omega)
+  · exact z7  (k % 8) hrem (by by_cases h : k7  = 0; { omega }; have := hp7  (by omega); omega)
+  · exact z8  (k % 8) hrem (by by_cases h : k8  = 0; { omega }; have := hp8  (by omega); omega)
+  · exact z9  (k % 8) hrem (by by_cases h : k9  = 0; { omega }; have := hp9  (by omega); omega)
+  · exact z10 (k % 8) hrem (by by_cases h : k10 = 0; { omega }; have := hp10 (by omega); omega)
+  · exact z11 (k % 8) hrem (by by_cases h : k11 = 0; { omega }; have := hp11 (by omega); omega)
+  · exact z12 (k % 8) hrem (by by_cases h : k12 = 0; { omega }; have := hp12 (by omega); omega)
+  · exact z13 (k % 8) hrem (by by_cases h : k13 = 0; { omega }; have := hp13 (by omega); omega)
+  · exact z14 (k % 8) hrem (by by_cases h : k14 = 0; { omega }; have := hp14 (by omega); omega)
+  · exact z15 (k % 8) hrem (by by_cases h : k15 = 0; { omega }; have := hp15 (by omega); omega)
+
+/-- Exact `EvalFn` soundness of `B2M16::leaf_step_active_len`. -/
+theorem leaf_step_active_len_eval_sound {tLo : UInt64} {isLastF : F}
+    {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn W "B2M16::leaf_step_active_len" [u64Val tLo, .field isLastF] h r h') :
+    r = .field (leafStepActiveLen tLo (decide (isLastF ≠ 0)) : F) ∧ h' = h := by
+  have body := EvalFn.function_inv find_leaf_step_active_len (by decide +kernel) ev
+  dsimp only [Emitted.B2M16.leaf_step_active_len] at body
+  simp only [List.map, List.zip, List.zipWith] at body
+  set tSumNat : Nat :=
+    tLo.toUInt8.toNat + (tLo >>> 8).toUInt8.toNat + (tLo >>> 16).toUInt8.toNat +
+    (tLo >>> 24).toUInt8.toNat + (tLo >>> 32).toUInt8.toNat + (tLo >>> 40).toUInt8.toNat +
+    (tLo >>> 48).toUInt8.toNat + (tLo >>> 56).toUInt8.toNat
+  set locs0 : Environment F Nat := [("t_lo", u64Val tLo), ("is_last", .field isLastF)]
+  have htSumVal : EvalTo h locs0
+      (.binary .add (.binary .add (.binary .add (.binary .add (.binary .add (.binary .add (.binary .add
+        (.index (.var "t_lo") 0) (.index (.var "t_lo") 1))
+        (.index (.var "t_lo") 2)) (.index (.var "t_lo") 3))
+        (.index (.var "t_lo") 4)) (.index (.var "t_lo") 5))
+        (.index (.var "t_lo") 6)) (.index (.var "t_lo") 7)) (.field (tSumNat : F)) := by
+    have hvar : EvalTo h locs0 (.var "t_lo") (u64Val tLo) := evalTo_var (n := "t_lo") rfl
+    have hadd := evalTo_add (evalTo_add (evalTo_add (evalTo_add (evalTo_add (evalTo_add (evalTo_add
+      (evalTo_index hvar (i := 0) rfl)
+      (evalTo_index hvar (i := 1) rfl))
+      (evalTo_index hvar (i := 2) rfl))
+      (evalTo_index hvar (i := 3) rfl))
+      (evalTo_index hvar (i := 4) rfl))
+      (evalTo_index hvar (i := 5) rfl))
+      (evalTo_index hvar (i := 6) rfl))
+      (evalTo_index hvar (i := 7) rfl)
+    simpa [tSumNat, u8Val, Nat.cast_add] using hadd
+  have body := step_let_bind (nm := "t_sum") htSumVal body
+  -- let tb = UInt8::raw_bit_decomposition(t_lo[0])
+  obtain ⟨tbV, m0, bs0, hC0, hM0, body⟩ := body.letValue_inv
+  obtain ⟨vs0, m0', hA0, hF0⟩ := hC0.call_inv
+  obtain ⟨rfl, hm0'⟩ := (evalArgsTo_cons (evalTo_index (evalTo_var (n := "t_lo") rfl) rfl) evalArgsTo_nil) vs0 m0' hA0
+  subst m0'
+  simp only [instanceName_plain_some] at hF0
+  obtain ⟨row0, hLook0, hVal0, hm0⟩ := evalFn_map_lookup_inv rawBitDecomp_not_fn hF0
+  subst m0
+  obtain ⟨t0n, ht0n256, ht0Eq, hBitsVal⟩ := lookup_rawBitDecomp_inv hLook0
+  have ht0 : t0n = tLo.toUInt8.toNat :=
+    natCast_inj (lt_trans ht0n256 (by decide)) (lt_trans tLo.toUInt8.toNat_lt (by decide))
+      (Value.field.inj ht0Eq).symm
+  subst ht0
+  rw [hVal0, hBitsVal, matchPattern_bind] at hM0; cases hM0
+  set tbF : Nat → F := fun i => (((tLo.toUInt8.toNat / 2 ^ i) % 2 : Nat) : F)
+  have hRange8 : (List.range 8).map (fun i => (Value.field (((tLo.toUInt8.toNat / 2 ^ i) % 2 : Nat) : F) : SourceValue F)) =
+      [.field (tbF 0), .field (tbF 1), .field (tbF 2), .field (tbF 3),
+       .field (tbF 4), .field (tbF 5), .field (tbF 6), .field (tbF 7)] := rfl
+  rw [hRange8] at body
+  have hremNat : (tLo.toUInt8.toNat % 2) + 2 * (tLo.toUInt8.toNat / 2 % 2) + 4 * (tLo.toUInt8.toNat / 4 % 2) +
+      8 * (tLo.toUInt8.toNat / 8 % 2) + 16 * (tLo.toUInt8.toNat / 16 % 2) + 32 * (tLo.toUInt8.toNat / 32 % 2) +
+      64 * (tLo.toUInt8.toNat / 64 % 2) = tLo.toNat % 128 := by
+    have hdec := byte_bit_decomp tLo.toUInt8.toNat tLo.toUInt8.toNat_lt
+    have hb0 : tLo.toUInt8.toNat = tLo.toNat % 256 := UInt64.toNat_toUInt8 tLo
+    have h7lt : tLo.toUInt8.toNat / 128 % 2 < 2 := Nat.mod_lt _ (by decide)
+    omega
+  set locs1 : Environment F Nat :=
+    [("tb", .tuple [.field (tbF 0), .field (tbF 1), .field (tbF 2), .field (tbF 3),
+                    .field (tbF 4), .field (tbF 5), .field (tbF 6), .field (tbF 7)]),
+     ("t_sum", .field (tSumNat : F)), ("t_lo", u64Val tLo), ("is_last", .field isLastF)]
+  have hremEval : EvalTo h locs1
+      (.binary .add (.binary .add (.binary .add (.binary .add (.binary .add (.binary .add
+        (.index (.var "tb") 0)
+        (.binary .mul (.literal 2) (.index (.var "tb") 1)))
+        (.binary .mul (.literal 4) (.index (.var "tb") 2)))
+        (.binary .mul (.literal 8) (.index (.var "tb") 3)))
+        (.binary .mul (.literal 16) (.index (.var "tb") 4)))
+        (.binary .mul (.literal 32) (.index (.var "tb") 5)))
+        (.binary .mul (.literal 64) (.index (.var "tb") 6)))
+      (.field ((tLo.toNat % 128 : Nat) : F)) := by
+    have htb : EvalTo h locs1 (.var "tb")
+        (.tuple [.field (tbF 0), .field (tbF 1), .field (tbF 2), .field (tbF 3),
+                 .field (tbF 4), .field (tbF 5), .field (tbF 6), .field (tbF 7)]) :=
+      evalTo_var (n := "tb") rfl
+    have he := evalTo_add (evalTo_add (evalTo_add (evalTo_add (evalTo_add (evalTo_add
+      (evalTo_index htb (i := 0) rfl)
+      (evalTo_mul (evalTo_lit 2) (evalTo_index htb (i := 1) rfl)))
+      (evalTo_mul (evalTo_lit 4) (evalTo_index htb (i := 2) rfl)))
+      (evalTo_mul (evalTo_lit 8) (evalTo_index htb (i := 3) rfl)))
+      (evalTo_mul (evalTo_lit 16) (evalTo_index htb (i := 4) rfl)))
+      (evalTo_mul (evalTo_lit 32) (evalTo_index htb (i := 5) rfl)))
+      (evalTo_mul (evalTo_lit 64) (evalTo_index htb (i := 6) rfl))
+    have hcast : tbF 0 + 2 * tbF 1 + 4 * tbF 2 + 8 * tbF 3 + 16 * tbF 4 + 32 * tbF 5 + 64 * tbF 6 =
+        ((tLo.toNat % 128 : Nat) : F) := by
+      rw [← hremNat]; simp only [tbF, Nat.pow_zero, Nat.div_one]; push_cast; rfl
+    rwa [hcast] at he
+  have body := step_let_bind (nm := "rem") hremEval body
+  have htSum_zero_iff : (tSumNat : F) = 0 ↔ tLo = 0 := by
+    have hlt : tSumNat < modulus := by
+      have := tLo.toUInt8.toNat_lt; have := (tLo >>> 8).toUInt8.toNat_lt
+      have := (tLo >>> 16).toUInt8.toNat_lt; have := (tLo >>> 24).toUInt8.toNat_lt
+      have := (tLo >>> 32).toUInt8.toNat_lt; have := (tLo >>> 40).toUInt8.toNat_lt
+      have := (tLo >>> 48).toUInt8.toNat_lt; have := (tLo >>> 56).toUInt8.toNat_lt
+      have hm := modulus_eq
+      dsimp only [tSumNat]; omega
+    rw [natCast_eq_zero_iff hlt]
+    constructor
+    · intro hz
+      apply UInt64.toNat_inj.mp
+      rw [u64_toNat_decomp tLo, show (0 : UInt64).toNat = 0 from rfl]
+      dsimp only [tSumNat] at hz; omega
+    · rintro rfl; rfl
+  have hrem_zero_iff : ((tLo.toNat % 128 : Nat) : F) = 0 ↔ tLo.toNat % 128 = 0 :=
+    natCast_eq_zero_iff (lt_trans (Nat.mod_lt _ (by decide)) (by decide))
+  set finalLenNat : Nat :=
+    if tLo = 0 then 0 else if tLo.toNat % 128 = 0 then 128 else tLo.toNat % 128
+  have hmatchFinal : EvalTo h (("rem", .field ((tLo.toNat % 128 : Nat) : F)) :: locs1)
+      (.matchValue (.var "t_sum")
+        [(.literal 0, .literal 0),
+         (.wildcard, .matchValue (.var "rem")
+           [(.literal 0, .literal 128), (.wildcard, .var "rem")])])
+      (.field (finalLenNat : F)) := by
+    intro res hf em
+    obtain ⟨inp, mM, bsM, brM, hScrut, hSel, hBr⟩ := (SourceSemantics.evalExpr_matchValue_iff).mp em
+    obtain ⟨rfl, hmM⟩ := evalTo_var (n := "t_sum") rfl inp mM hScrut; subst mM
+    by_cases hz : tLo = 0
+    · have hts0 : (tSumNat : F) = 0 := htSum_zero_iff.mpr hz
+      rw [hts0] at hSel
+      simp only [SourceSemantics.selectArm, World.matchPattern, matchPatternWith, Aiur.Pattern.bindings,
+        ↓reduceIte, pure, Except.pure, bind, Except.bind, Except.ok.injEq,
+        Option.some.injEq, Prod.mk.injEq] at hSel
+      rcases hSel with ⟨rfl, rfl⟩
+      simpa [finalLenNat, hz] using evalTo_lit 0 res hf hBr
+    · have htsNe : ¬ ((0 : F) = (tSumNat : F)) := fun he => hz (htSum_zero_iff.mp he.symm)
+      simp only [SourceSemantics.selectArm, World.matchPattern, matchPatternWith, Aiur.Pattern.bindings,
+        htsNe, ↓reduceIte, pure, Except.pure, bind, Except.bind, Except.ok.injEq,
+        Option.some.injEq, Prod.mk.injEq] at hSel
+      rcases hSel with ⟨rfl, rfl⟩
+      obtain ⟨inp2, mM2, bsM2, brM2, hScrut2, hSel2, hBr2⟩ := (SourceSemantics.evalExpr_matchValue_iff).mp hBr
+      obtain ⟨rfl, hmM2⟩ := evalTo_var (n := "rem") rfl inp2 mM2 hScrut2; subst mM2
+      by_cases hr0 : tLo.toNat % 128 = 0
+      · have hrf0 : ((tLo.toNat % 128 : Nat) : F) = 0 := hrem_zero_iff.mpr hr0
+        rw [hrf0] at hSel2
+        simp only [SourceSemantics.selectArm, World.matchPattern, matchPatternWith, Aiur.Pattern.bindings,
+          ↓reduceIte, pure, Except.pure, bind, Except.bind, Except.ok.injEq,
+          Option.some.injEq, Prod.mk.injEq] at hSel2
+        rcases hSel2 with ⟨rfl, rfl⟩
+        simpa [finalLenNat, hz, hr0] using evalTo_lit 128 res hf hBr2
+      · have hrfNe : ¬ ((0 : F) = ((tLo.toNat % 128 : Nat) : F)) :=
+          fun he => hr0 (hrem_zero_iff.mp he.symm)
+        simp only [SourceSemantics.selectArm, World.matchPattern, matchPatternWith, Aiur.Pattern.bindings,
+          hrfNe, ↓reduceIte, pure, Except.pure, bind, Except.bind, Except.ok.injEq,
+          Option.some.injEq, Prod.mk.injEq] at hSel2
+        rcases hSel2 with ⟨rfl, rfl⟩
+        simpa [finalLenNat, hz, hr0] using evalTo_var (n := "rem") rfl res hf hBr2
+  have body := step_let_bind (nm := "final_len") hmatchFinal body
+  obtain ⟨inp, mM, bsM, brM, hScrut, hSel, hBr⟩ := (SourceSemantics.evalExpr_matchValue_iff).mp body
+  obtain ⟨rfl, hmM⟩ := evalTo_var (n := "is_last") rfl inp mM hScrut; subst mM
+  by_cases hlast : isLastF = 0
+  · subst hlast
+    simp only [SourceSemantics.selectArm, World.matchPattern, matchPatternWith, Aiur.Pattern.bindings,
+      ↓reduceIte, pure, Except.pure, bind, Except.bind, Except.ok.injEq,
+      Option.some.injEq, Prod.mk.injEq] at hSel
+    rcases hSel with ⟨rfl, rfl⟩
+    obtain ⟨rfl, rfl⟩ := evalTo_lit 128 r h' hBr
+    simp [leafStepActiveLen]
+  · have hne : ¬ ((0 : F) = isLastF) := Ne.symm hlast
+    simp only [SourceSemantics.selectArm, World.matchPattern, matchPatternWith, Aiur.Pattern.bindings,
+      hne, ↓reduceIte, pure, Except.pure, bind, Except.bind, Except.ok.injEq,
+      Option.some.injEq, Prod.mk.injEq] at hSel
+    rcases hSel with ⟨rfl, rfl⟩
+    obtain ⟨rfl, rfl⟩ := evalTo_var (n := "final_len") rfl r h' hBr
+    simp [leafStepActiveLen, finalLenNat, hlast]
+
+/-- Exact `EvalFn` soundness of `B2M16::leaf_block_step`:
+enforces `is_last ∈ {0, 1}`, trailing zero-padding `blockByte m k = 0` for all
+`leafStepActiveLen tLo (decide (isLastF ≠ 0)) ≤ k < 128` (`P1-3.A`), and exact
+`Ix.Crypto.Blake2b512.compress`! -/
 theorem leaf_block_step_eval_sound {hv : Digest64} {m : Block} {tLo : UInt64} {isLastF : F}
     {r : SourceValue F} {h h' : Heap F}
     (ev : EvalFn W "B2M16::leaf_block_step"
       [digestVal hv, blockVal m, u64Val tLo, .field isLastF] h r h') :
     (isLastF = 0 ∨ isLastF = 1) ∧
+    (∀ k, leafStepActiveLen tLo (decide (isLastF ≠ 0)) ≤ k → k < 128 → blockByte m k = 0) ∧
     r = digestVal (Ix.Crypto.Blake2b512.compress hv m tLo 0 (decide (isLastF ≠ 0))) ∧
     h' = h := by
   have body := EvalFn.function_inv find_leaf_block_step (by decide +kernel) ev
@@ -914,6 +1470,22 @@ theorem leaf_block_step_eval_sound {hv : Digest64} {m : Block} {tLo : UInt64} {i
   have body := step_let_bind (nm := "t_u") (v := u64Val tLo)
     (evalTo_call (evalArgsTo_cons (evalTo_var (n := "t_lo") rfl) evalArgsTo_nil)
       (fun _ _ e => u64_from_fields_on_u64Val e)) body
+  have body := step_let_bind (nm := "active_len")
+    (evalTo_call
+      (evalArgsTo_cons (evalTo_var (n := "t_lo") rfl)
+        (evalArgsTo_cons (evalTo_var (n := "is_last") rfl) evalArgsTo_nil))
+      (fun _ _ e => leaf_step_active_len_eval_sound e)) body
+  obtain ⟨_, mZ, bsZ, hCZ, hMZ, body⟩ := body.letValue_inv
+  obtain ⟨vsZ, mZ', hAZ, hFZ⟩ := hCZ.call_inv
+  obtain ⟨rfl, hmZ'⟩ :=
+    (evalArgsTo_cons (evalTo_var (n := "block") rfl)
+      (evalArgsTo_cons (evalTo_var (n := "active_len") rfl) evalArgsTo_nil)) vsZ mZ' hAZ
+  subst mZ'
+  simp only [instanceName_plain_some] at hFZ
+  obtain ⟨hZeroPad, rfl, hmZ⟩ :=
+    check_block_zero_pad_eval_sound (leafStepActiveLen_le tLo (decide (isLastF ≠ 0))) hFZ
+  subst mZ
+  rw [matchPattern_wildcard] at hMZ; cases hMZ
   obtain ⟨rfl, rfl⟩ :=
     (evalTo_call
       (evalArgsTo_cons
@@ -926,18 +1498,26 @@ theorem leaf_block_step_eval_sound {hv : Digest64} {m : Block} {tLo : UInt64} {i
           (fun _ _ e => compress_eval_sound e))
         evalArgsTo_nil)
       (fun _ _ e => digest_to_fields_eval_sound e)) r h' body
-  exact ⟨h01, rfl, rfl⟩
+  exact ⟨h01, hZeroPad, rfl, rfl⟩
 
-/-- Exact `EvalFn` soundness of `B2M16::verify_leaf_single_block`:
-enforces `len ≤ 128`, `is_root ∈ {0, 1}`, and `expected_cv = hashLeaf chunk idx isRoot`! -/
-theorem verify_leaf_single_block_eval_sound {expectedCv : Digest64} {chunk : ByteArray}
+/-- **Untrusted-Committer `EvalFn` Soundness of `B2M16::verify_leaf_single_block` (`P1-3.A`)**:
+for ANY arbitrary untrusted prover-supplied 128-byte block `m : Block` and ANY field element
+`lenF : F` (with ZERO external host zero-padding assumption!), enforces in-circuit that:
+- `lenF` decodes to a byte length `len ≤ 128`;
+- ALL trailing bytes `m[len .. 127]` are strictly `0`, so `m = bytesBlock chunk 0` for the
+  exact `len`-byte buffer `chunk := blockPrefixBytes m len`;
+- `expectedCv = Ix.Address.B2M16.hashLeaf chunk idx (decide (isRootF ≠ 0))`! -/
+theorem verify_leaf_single_block_untrusted_eval_sound {expectedCv : Digest64} {m : Block}
     {idx : UInt64} {lenF isRootF : F} {r : SourceValue F} {h h' : Heap F}
-    (hlenEq : lenF = (chunk.size : F)) (hlenLt : chunk.size < 256)
     (ev : EvalFn W "B2M16::verify_leaf_single_block"
-      [digestVal expectedCv, blockVal (bytesBlock chunk 0), u64Val idx, .field lenF, .field isRootF] h r h') :
-    chunk.size ≤ 128 ∧ (isRootF = 0 ∨ isRootF = 1) ∧
-    expectedCv = Ix.Address.B2M16.hashLeaf chunk idx (decide (isRootF ≠ 0)) ∧
-    r = .field 1 ∧ h' = h := by
+      [digestVal expectedCv, blockVal m, u64Val idx, .field lenF, .field isRootF] h r h') :
+    ∃ chunk : ByteArray,
+      chunk.size ≤ 128 ∧
+      lenF = (chunk.size : F) ∧
+      m = bytesBlock chunk 0 ∧
+      (isRootF = 0 ∨ isRootF = 1) ∧
+      expectedCv = Ix.Address.B2M16.hashLeaf chunk idx (decide (isRootF ≠ 0)) ∧
+      r = .field 1 ∧ h' = h := by
   have body := EvalFn.function_inv find_verify_leaf_single_block (by decide +kernel) ev
   dsimp only [Emitted.B2M16.verify_leaf_single_block] at body
   simp only [List.map, List.zip, List.zipWith] at body
@@ -950,13 +1530,10 @@ theorem verify_leaf_single_block_eval_sound {expectedCv : Digest64} {chunk : Byt
   obtain ⟨row0, hLook0, hVal0, hm0⟩ := evalFn_map_lookup_inv rawBitDecomp_not_fn hF0
   subst m0
   obtain ⟨ln, hln256, hlnEq, hBitsVal⟩ := lookup_rawBitDecomp_inv hLook0
-  have hlnChunk : ln = chunk.size :=
-    natCast_inj (lt_trans hln256 (by decide)) (lt_trans hlenLt (by decide))
-      ((Value.field.inj hlnEq).symm.trans hlenEq)
-  subst hlnChunk
+  have hlenEq : lenF = (ln : F) := Value.field.inj hlnEq
   rw [hVal0, hBitsVal, matchPattern_bind] at hM0; cases hM0
-  set bF : Nat → F := fun i => (((chunk.size / 2 ^ i) % 2 : Nat) : F)
-  have hRange8 : (List.range 8).map (fun i => (Value.field (((chunk.size / 2 ^ i) % 2 : Nat) : F) : SourceValue F)) =
+  set bF : Nat → F := fun i => (((ln / 2 ^ i) % 2 : Nat) : F)
+  have hRange8 : (List.range 8).map (fun i => (Value.field (((ln / 2 ^ i) % 2 : Nat) : F) : SourceValue F)) =
       [.field (bF 0), .field (bF 1), .field (bF 2), .field (bF 3),
        .field (bF 4), .field (bF 5), .field (bF 6), .field (bF 7)] := rfl
   rw [hRange8] at body
@@ -972,30 +1549,30 @@ theorem verify_leaf_single_block_eval_sound {expectedCv : Digest64} {chunk : Byt
         (evalTo_index (evalTo_var (n := "lb") rfl) rfl))
         (evalTo_index (evalTo_var (n := "lb") rfl) rfl)))
     (evalTo_lit 0) body
-  have hle128 : chunk.size ≤ 128 := by
+  have hle128 : ln ≤ 128 := by
     have hmod := modulus_eq
     rcases mul_eq_zero.mp hle128F with h7 | hsum
-    · have h7n : (chunk.size / 128) % 2 = 0 :=
+    · have h7n : (ln / 128) % 2 = 0 :=
         natCast_inj (by omega) (by decide) (by simpa [bF] using h7)
       omega
-    · have hsum_n : (chunk.size % 2) + (chunk.size / 2 % 2) + (chunk.size / 4 % 2) +
-          (chunk.size / 8 % 2) + (chunk.size / 16 % 2) + (chunk.size / 32 % 2) +
-          (chunk.size / 64 % 2) = 0 := by
-        have hlt7 : (chunk.size % 2) + (chunk.size / 2 % 2) + (chunk.size / 4 % 2) +
-            (chunk.size / 8 % 2) + (chunk.size / 16 % 2) + (chunk.size / 32 % 2) +
-            (chunk.size / 64 % 2) < 18446744069414584321 := by
-          have := Nat.mod_lt chunk.size (by decide : 0 < 2)
-          have := Nat.mod_lt (chunk.size / 2) (by decide : 0 < 2)
-          have := Nat.mod_lt (chunk.size / 4) (by decide : 0 < 2)
-          have := Nat.mod_lt (chunk.size / 8) (by decide : 0 < 2)
-          have := Nat.mod_lt (chunk.size / 16) (by decide : 0 < 2)
-          have := Nat.mod_lt (chunk.size / 32) (by decide : 0 < 2)
-          have := Nat.mod_lt (chunk.size / 64) (by decide : 0 < 2)
+    · have hsum_n : (ln % 2) + (ln / 2 % 2) + (ln / 4 % 2) +
+          (ln / 8 % 2) + (ln / 16 % 2) + (ln / 32 % 2) +
+          (ln / 64 % 2) = 0 := by
+        have hlt7 : (ln % 2) + (ln / 2 % 2) + (ln / 4 % 2) +
+            (ln / 8 % 2) + (ln / 16 % 2) + (ln / 32 % 2) +
+            (ln / 64 % 2) < 18446744069414584321 := by
+          have := Nat.mod_lt ln (by decide : 0 < 2)
+          have := Nat.mod_lt (ln / 2) (by decide : 0 < 2)
+          have := Nat.mod_lt (ln / 4) (by decide : 0 < 2)
+          have := Nat.mod_lt (ln / 8) (by decide : 0 < 2)
+          have := Nat.mod_lt (ln / 16) (by decide : 0 < 2)
+          have := Nat.mod_lt (ln / 32) (by decide : 0 < 2)
+          have := Nat.mod_lt (ln / 64) (by decide : 0 < 2)
           linarith
         apply natCast_inj (by rw [hmod]; exact hlt7) (by decide)
         simpa [bF] using hsum
-      have hdecomp := byte_bit_decomp chunk.size hlenLt
-      have h7le : chunk.size / 128 % 2 ≤ 1 := Nat.le_of_lt_succ (Nat.mod_lt _ (by decide))
+      have hdecomp := byte_bit_decomp ln hln256
+      have h7le : ln / 128 % 2 ≤ 1 := Nat.le_of_lt_succ (Nat.mod_lt _ (by decide))
       have ⟨h05, h6⟩ := Nat.add_eq_zero_iff.mp hsum_n
       have ⟨h04, h5⟩ := Nat.add_eq_zero_iff.mp h05
       have ⟨h03, h4⟩ := Nat.add_eq_zero_iff.mp h04
@@ -1005,25 +1582,39 @@ theorem verify_leaf_single_block_eval_sound {expectedCv : Digest64} {chunk : Byt
       rw [h0, h1, h2, h3, h4, h5, h6] at hdecomp
       linarith
   -- Step 3: let len_u8 = UInt8::from_field(len_byte)
-  set lenU8 : UInt8 := chunk.size.toUInt8
-  have hlenU8Nat : lenU8.toNat = chunk.size := by
-    simp [lenU8, UInt8.toNat_ofNat', Nat.mod_eq_of_lt hlenLt]
+  set lenU8 : UInt8 := ln.toUInt8
+  have hlenU8Nat : lenU8.toNat = ln := by
+    simp [lenU8, UInt8.toNat_ofNat', Nat.mod_eq_of_lt hln256]
   have hlenFromF : ∀ {locs : Environment F Nat},
       locs.find? (·.1 == "len_byte") = some ("len_byte", .field lenF) →
       EvalTo h locs (.call "UInt8::from_field" (some []) [.var "len_byte"]) (u8Val lenU8) := fun hloc =>
     evalTo_call (evalArgsTo_cons (evalTo_var hloc) evalArgsTo_nil)
       (fun _ _ e => by
         obtain ⟨b, hb, rfl, rfl⟩ := u8_from_field_eval_sound e
-        have heq : b.toNat = chunk.size :=
-          natCast_inj (lt_trans b.toNat_lt (by decide)) (lt_trans hlenLt (by decide)) (hb.symm.trans hlenEq)
+        have heq : b.toNat = ln :=
+          natCast_inj (lt_trans b.toNat_lt (by decide)) (lt_trans hln256 (by decide)) (hb.symm.trans hlenEq)
         exact ⟨by simp [u8Val, heq, hlenU8Nat], rfl⟩)
   have body := step_let_bind (nm := "len_u8") (v := u8Val lenU8) (hlenFromF rfl) body
   have body := step_let_bind (nm := "exp_u") (v := digestVal expectedCv)
     (evalTo_call (evalArgsTo_cons (evalTo_var (n := "expected_cv") rfl) evalArgsTo_nil)
       (fun _ _ e => digest_from_fields_eval_sound e)) body
-  have body := step_let_bind (nm := "m_u") (v := blockVal (bytesBlock chunk 0))
+  have body := step_let_bind (nm := "m_u") (v := blockVal m)
     (evalTo_call (evalArgsTo_cons (evalTo_var (n := "block") rfl) evalArgsTo_nil)
       (fun _ _ e => block_from_fields_eval_sound e)) body
+  -- Step 3b: check_block_zero_pad(block, len_byte)
+  obtain ⟨_, mZ, bsZ, hCZ, hMZ, body⟩ := body.letValue_inv
+  obtain ⟨vsZ, mZ', hAZ, hFZ⟩ := hCZ.call_inv
+  obtain ⟨rfl, hmZ'⟩ :=
+    (evalArgsTo_cons (evalTo_var (n := "block") rfl)
+      (evalArgsTo_cons (evalTo_var (n := "len_byte") rfl) evalArgsTo_nil)) vsZ mZ' hAZ
+  subst mZ'
+  simp only [instanceName_plain_some, hlenEq] at hFZ
+  obtain ⟨hZeroPad, rfl, hmZ⟩ := check_block_zero_pad_eval_sound hle128 hFZ
+  subst mZ
+  rw [matchPattern_wildcard] at hMZ; cases hMZ
+  set chunk : ByteArray := blockPrefixBytes m ln
+  have hChunkSize : chunk.size = ln := blockPrefixBytes_size m ln
+  have hmEqChunk : m = bytesBlock chunk 0 := block_zero_pad_eq_bytesBlock m ln hle128 hZeroPad
   have body := step_let_bind (nm := "idx_u") (v := u64Val idx)
     (evalTo_call (evalArgsTo_cons (evalTo_var (n := "idx") rfl) evalArgsTo_nil)
       (fun _ _ e => u64_from_fields_on_u64Val e)) body
@@ -1032,16 +1623,18 @@ theorem verify_leaf_single_block_eval_sound {expectedCv : Digest64} {chunk : Byt
       (Value.tuple [u8Val lenU8, .field 0, .field 0, .field 0] : SourceValue F) =
       Value.tuple [u8Val chunk.size.toUInt32.toUInt8, u8Val (chunk.size.toUInt32 >>> 8).toUInt8,
               u8Val (chunk.size.toUInt32 >>> 16).toUInt8, u8Val (chunk.size.toUInt32 >>> 24).toUInt8] := by
+    have hb0 : chunk.size.toUInt32.toUInt8.toNat = ln := by
+      simp [Nat.toUInt32, hChunkSize]; omega
     have hb1 : (chunk.size.toUInt32 >>> 8).toUInt8.toNat = 0 := by
       simp [Nat.toUInt32, UInt32.toNat_toUInt8, UInt32.toNat_shiftRight, UInt32.toNat_ofNat',
-        Nat.shiftRight_eq_div_pow]; omega
+        Nat.shiftRight_eq_div_pow, hChunkSize]; omega
     have hb2 : (chunk.size.toUInt32 >>> 16).toUInt8.toNat = 0 := by
       simp [Nat.toUInt32, UInt32.toNat_toUInt8, UInt32.toNat_shiftRight, UInt32.toNat_ofNat',
-        Nat.shiftRight_eq_div_pow]; omega
+        Nat.shiftRight_eq_div_pow, hChunkSize]; omega
     have hb3 : (chunk.size.toUInt32 >>> 24).toUInt8.toNat = 0 := by
       simp [Nat.toUInt32, UInt32.toNat_toUInt8, UInt32.toNat_shiftRight, UInt32.toNat_ofNat',
-        Nat.shiftRight_eq_div_pow]; omega
-    simp [u8Val, hlenU8Nat, hb1, hb2, hb3, Nat.mod_eq_of_lt hlenLt]
+        Nat.shiftRight_eq_div_pow, hChunkSize]; omega
+    simp only [u8Val, hlenU8Nat, hb0, hb1, hb2, hb3, Nat.cast_zero]
   obtain ⟨h0V, m1, bs1, hC1, hM1, body⟩ := body.letValue_inv
   obtain ⟨vs1, m1', hA1, hF1⟩ := hC1.call_inv
   obtain ⟨rfl, hm1'⟩ :=
@@ -1061,17 +1654,17 @@ theorem verify_leaf_single_block_eval_sound {expectedCv : Digest64} {chunk : Byt
   -- Step 5: t_lo = [len_u8, 0, ..., 0]
   have htLoVal : .tuple [u8Val lenU8, .field 0, .field 0, .field 0,
       .field 0, .field 0, .field 0, .field 0] = u64Val chunk.size.toUInt64 := by
-    have hp := packU64_u64Val (b0 := chunk.size) (b1 := 0) (b2 := 0) (b3 := 0)
+    have hp := packU64_u64Val (b0 := ln) (b1 := 0) (b2 := 0) (b3 := 0)
       (b4 := 0) (b5 := 0) (b6 := 0) (b7 := 0)
-      hlenLt (by decide) (by decide) (by decide)
+      hln256 (by decide) (by decide) (by decide)
       (by decide) (by decide) (by decide) (by decide)
-    have hpeq : packU64 chunk.size 0 0 0 0 0 0 0 = chunk.size.toUInt64 := by
+    have hpeq : packU64 ln 0 0 0 0 0 0 0 = chunk.size.toUInt64 := by
       apply UInt64.toNat_inj.mp
-      rw [packU64_toNat (b0 := chunk.size) (b1 := 0) (b2 := 0) (b3 := 0)
+      rw [packU64_toNat (b0 := ln) (b1 := 0) (b2 := 0) (b3 := 0)
         (b4 := 0) (b5 := 0) (b6 := 0) (b7 := 0)
-        hlenLt (by decide) (by decide) (by decide)
+        hln256 (by decide) (by decide) (by decide)
         (by decide) (by decide) (by decide) (by decide)]
-      simp [Nat.toUInt64, UInt64.toNat_ofNat']; omega
+      simp [Nat.toUInt64, UInt64.toNat_ofNat', hChunkSize]; omega
     rw [← hpeq, hp]; simp [u8Val, hlenU8Nat]
   have body := step_let_bind (nm := "t_lo") (v := u64Val chunk.size.toUInt64)
     (by
@@ -1108,7 +1701,29 @@ theorem verify_leaf_single_block_eval_sound {expectedCv : Digest64} {chunk : Byt
   rw [matchPattern_wildcard] at hM2; cases hM2
   obtain ⟨rfl, rfl⟩ := evalTo_lit 1 r h' body
   rw [h10] at hEqDig
-  exact ⟨hle128, h01, by rw [hashLeaf_single_block chunk idx _ hle128, ← hEqDig], rfl, rfl⟩
+  refine ⟨chunk, by omega, by rw [hChunkSize]; exact hlenEq, hmEqChunk, h01, ?_, rfl, rfl⟩
+  rw [hashLeaf_single_block chunk idx _ (by omega), ← hmEqChunk, ← hEqDig]
+
+/-- Exact `EvalFn` soundness of `B2M16::verify_leaf_single_block`:
+enforces `len ≤ 128`, `is_root ∈ {0, 1}`, and `expected_cv = hashLeaf chunk idx isRoot`! -/
+theorem verify_leaf_single_block_eval_sound {expectedCv : Digest64} {chunk : ByteArray}
+    {idx : UInt64} {lenF isRootF : F} {r : SourceValue F} {h h' : Heap F}
+    (hlenEq : lenF = (chunk.size : F)) (hlenLt : chunk.size < 256)
+    (ev : EvalFn W "B2M16::verify_leaf_single_block"
+      [digestVal expectedCv, blockVal (bytesBlock chunk 0), u64Val idx, .field lenF, .field isRootF] h r h') :
+    chunk.size ≤ 128 ∧ (isRootF = 0 ∨ isRootF = 1) ∧
+    expectedCv = Ix.Address.B2M16.hashLeaf chunk idx (decide (isRootF ≠ 0)) ∧
+    r = .field 1 ∧ h' = h := by
+  obtain ⟨chunk', hle', hlen', hmEq, h01, hHash, hr, hh⟩ :=
+    verify_leaf_single_block_untrusted_eval_sound ev
+  have hmod := modulus_eq
+  have hszEq : chunk'.size = chunk.size :=
+    natCast_inj (by omega) (by omega) (hlen'.symm.trans hlenEq)
+  have hle : chunk.size ≤ 128 := by omega
+  have hHash' : Ix.Address.B2M16.hashLeaf chunk' idx (decide (isRootF ≠ 0)) =
+      Ix.Address.B2M16.hashLeaf chunk idx (decide (isRootF ≠ 0)) := by
+    rw [hashLeaf_single_block chunk' idx _ hle', hashLeaf_single_block chunk idx _ hle, ← hmEq, hszEq]
+  exact ⟨hle, h01, hHash.trans hHash', hr, hh⟩
 
 /-- Exact `EvalFn` soundness of `B2M16::hash_node` matching `Ix.Address.B2M16.hashNode`. -/
 theorem hash_node_eval_sound {left right : Digest64} {isRootF : F}
@@ -1241,14 +1856,15 @@ theorem verify_merkle_step_eval_sound {parentCv childCv siblingCv : Digest64}
   rw [← hEqDig]
   by_cases hr : isRightF ≠ 0 <;> simp [leftD, rightD, hr] <;> rfl
 
-/-- Pure predicate asserting bytes `0..6` of a buffer form a valid `Ix.TensorBlobV1`
-(`0xE9 14`, `IxVersion.current = [0x00, 0x06]`) wire header. -/
+/-- Pure predicate asserting bytes `0..6` of a buffer form a valid finite-only `Ix.TensorBlobV1`
+(`0xE9 14`, `IxVersion.current = [0x00, 0x06]`, `finiteOnly = 1`, `canonicalQNaNOnly = 1`) wire header. -/
 def ValidTensorBlobV1Header (bytes : ByteArray) : Prop :=
   byteOrZero bytes 0 = 0xE9 ∧
   byteOrZero bytes 1 = 0x14 ∧
   byteOrZero bytes 2 = Ix.IxVersion.current.major ∧
   byteOrZero bytes 3 = Ix.IxVersion.current.minor ∧
   (Ix.TensorBlobV1.DType.ofCode? (byteOrZero bytes 4)).isSome ∧
+  (byteOrZero bytes 5 &&& Ix.TensorBlobV1.flagFiniteOnly) ≠ 0 ∧
   (byteOrZero bytes 5 &&& Ix.TensorBlobV1.flagCanonicalQNaNOnly) ≠ 0 ∧
   (byteOrZero bytes 5 &&& Ix.TensorBlobV1.flagReservedMask) = 0 ∧
   (byteOrZero bytes 6).toNat ≤ Ix.TensorBlobV1.maxRank
@@ -1349,6 +1965,7 @@ theorem check_tensor_blob_v1_header_eval_sound {bytes : ByteArray} {r : SourceVa
     (evalTo_lit 0) body
   -- flags (byte 5)
   have body := stepBits (nm := "fb") (k := 5) rfl rfl body
+  obtain ⟨fb0, body⟩ := step_assertEq (evalTo_index (evalTo_var (n := "fb") rfl) rfl) (evalTo_lit 1) body
   obtain ⟨fb1, body⟩ := step_assertEq (evalTo_index (evalTo_var (n := "fb") rfl) rfl) (evalTo_lit 1) body
   obtain ⟨fb3, body⟩ := step_assertEq (evalTo_index (evalTo_var (n := "fb") rfl) rfl) (evalTo_lit 0) body
   obtain ⟨fb4, body⟩ := step_assertEq (evalTo_index (evalTo_var (n := "fb") rfl) rfl) (evalTo_lit 0) body
@@ -1406,10 +2023,12 @@ theorem check_tensor_blob_v1_header_eval_sound {bytes : ByteArray} {r : SourceVa
          | exact absurd db3c (by decide)
          | exact absurd db4c (by decide)
          | exact absurd dbnz (by decide))
-  have hflags : (byteOrZero bytes 5 &&& Ix.TensorBlobV1.flagCanonicalQNaNOnly) ≠ 0 ∧
+  have hflags : (byteOrZero bytes 5 &&& Ix.TensorBlobV1.flagFiniteOnly) ≠ 0 ∧
+      (byteOrZero bytes 5 &&& Ix.TensorBlobV1.flagCanonicalQNaNOnly) ≠ 0 ∧
       (byteOrZero bytes 5 &&& Ix.TensorBlobV1.flagReservedMask) = 0 := by
     set fl := (byteOrZero bytes 5).toNat
     have hfllt : fl < 256 := UInt8.toNat_lt _
+    have hf0 : fl % 2 = 1 := natCast_inj (by omega) (by decide) (by simpa [fl] using fb0)
     have hf1 : fl / 2 % 2 = 1 := natCast_inj (by omega) (by decide) (by simpa [fl] using fb1)
     have hf3 : fl / 8 % 2 = 0 := natCast_inj (by omega) (by decide) (by simpa [fl] using fb3)
     have hf4 : fl / 16 % 2 = 0 := natCast_inj (by omega) (by decide) (by simpa [fl] using fb4)
@@ -1425,8 +2044,8 @@ theorem check_tensor_blob_v1_header_eval_sound {bytes : ByteArray} {r : SourceVa
     have hbyte_eq : byteOrZero bytes 5 = UInt8.ofNat fl := by
       apply UInt8.toNat_inj.mp; rw [UInt8.toNat_ofNat', Nat.mod_eq_of_lt hfllt]
     rw [hbyte_eq]
-    interval_cases fl
-    all_goals first | decide | omega
+    have hflCases : fl = 3 ∨ fl = 7 := by omega
+    rcases hflCases with hfl | hfl <;> (rw [hfl]; decide)
   have hrank : (byteOrZero bytes 6).toNat ≤ Ix.TensorBlobV1.maxRank := by
     set rk := (byteOrZero bytes 6).toNat
     have hrklt : rk < 256 := UInt8.toNat_lt _
@@ -1442,13 +2061,76 @@ theorem check_tensor_blob_v1_header_eval_sound {bytes : ByteArray} {r : SourceVa
       have := Nat.mod_lt (rk / 8) (by decide : 0 < 2)
       linarith
     change rk ≤ 8
-    interval_cases rk
-    all_goals first
-      | omega
-      | (simp only [Nat.reducePow, Nat.reduceDiv, Nat.reduceMod, Nat.cast_zero, Nat.cast_one,
-          add_zero, zero_add, mul_one, one_mul] at rb3c
-         exact absurd rb3c (by decide))
-  exact ⟨⟨h0, h1, h2, h3, hdtype, hflags.1, hflags.2, hrank⟩, rfl, rfl⟩
+    by_cases hlt8 : rk < 8
+    · omega
+    · have hr3 : rk / 8 % 2 = 1 := by omega
+      have hrb3 : ((((rk / 8 % 2 : Nat) : F)) *
+          ((((rk % 2 : Nat) : F) + ((rk / 2 % 2 : Nat) : F)) + ((rk / 4 % 2 : Nat) : F))) = 0 := by
+        simpa [rk] using rb3c
+      rw [hr3, Nat.cast_one, one_mul] at hrb3
+      have hsumZ : (rk % 2) + (rk / 2 % 2) + (rk / 4 % 2) = 0 := by
+        apply natCast_inj (by omega) (by decide)
+        push_cast; exact hrb3
+      have hdec := byte_bit_decomp rk hrklt
+      omega
+  exact ⟨⟨h0, h1, h2, h3, hdtype, hflags.1, hflags.2.1, hflags.2.2, hrank⟩, rfl, rfl⟩
+
+/-- **Untrusted-Committer `EvalFn` Soundness of `B2M16::verify_tensor_blob_v1_single_block` (`P1-3.A`, `P1-3.B`)**:
+for ANY arbitrary untrusted 128-byte block `m : Block` and `lenF : F`, proves there EXISTS a real
+`wire : ByteArray` (`wire.size ≤ 128`, `lenF = wire.size`, `m = bytesBlock wire 0`) with a valid
+finite-only `TensorBlobV1` header whose exact `Ix.Address.B2M16.root wire = root64`! -/
+theorem verify_tensor_blob_v1_single_block_untrusted_eval_sound {root64 : Digest64} {m : Block}
+    {lenF : F} {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn W "B2M16::verify_tensor_blob_v1_single_block"
+      [digestVal root64, blockVal m, .field lenF] h r h') :
+    ∃ wire : ByteArray,
+      wire.size ≤ 128 ∧
+      lenF = (wire.size : F) ∧
+      m = bytesBlock wire 0 ∧
+      ValidTensorBlobV1Header wire ∧
+      Ix.Address.B2M16.root wire = root64 ∧
+      r = .field 1 ∧ h' = h := by
+  have body := EvalFn.function_inv find_verify_tensor_blob_v1_single_block (by decide +kernel) ev
+  dsimp only [Emitted.B2M16.verify_tensor_blob_v1_single_block] at body
+  simp only [List.map, List.zip, List.zipWith] at body
+  obtain ⟨_, m0, bs0, hC0, hM0, body⟩ := body.letValue_inv
+  obtain ⟨vs0, m0', hA0, hF0⟩ := hC0.call_inv
+  obtain ⟨rfl, hm0'⟩ :=
+    (evalArgsTo_cons (evalTo_index (evalTo_var (n := "block0") rfl) rfl) evalArgsTo_nil) vs0 m0' hA0
+  subst m0'
+  simp only [instanceName_plain_some] at hF0
+  have hF0_save : EvalFn W "B2M16::check_tensor_blob_v1_header" [u64Val m.m0] h _ m0 := hF0
+  have hHdrM0 : m.m0 = word64 (blockPrefixBytes m 128) 0 := by
+    have := block_zero_pad_eq_bytesBlock m 128 (by omega) (fun k _ hk => by omega)
+    exact congrArg (fun b : Block => b.m0) this
+  rw [hHdrM0] at hF0
+  obtain ⟨_, rfl, hm0⟩ := check_tensor_blob_v1_header_eval_sound hF0
+  subst m0
+  rw [matchPattern_wildcard] at hM0; cases hM0
+  obtain ⟨vs1, m1', hA1, hF1⟩ := body.call_inv
+  obtain ⟨rfl, hm1'⟩ :=
+    (evalArgsTo_cons (evalTo_var (n := "root64") rfl)
+    (evalArgsTo_cons (evalTo_var (n := "block0") rfl)
+    (evalArgsTo_cons
+      (evalTo_array (vs := (u64Bytes 0).map u8Val)
+        (evalArgsTo_cons (evalTo_lit 0) (evalArgsTo_cons (evalTo_lit 0)
+        (evalArgsTo_cons (evalTo_lit 0) (evalArgsTo_cons (evalTo_lit 0)
+        (evalArgsTo_cons (evalTo_lit 0) (evalArgsTo_cons (evalTo_lit 0)
+        (evalArgsTo_cons (evalTo_lit 0) (evalArgsTo_cons (evalTo_lit 0) evalArgsTo_nil)))))))))
+    (evalArgsTo_cons (evalTo_var (n := "len_byte") rfl)
+    (evalArgsTo_cons (evalTo_lit 1) evalArgsTo_nil))))) vs1 m1' hA1
+  subst m1'
+  simp only [instanceName_plain_some] at hF1
+  obtain ⟨wire, hle128, hlenEq, hmEqWire, _, hRootEq, rfl, rfl⟩ :=
+    verify_leaf_single_block_untrusted_eval_sound hF1
+  have h10 : decide ((1 : F) ≠ 0) = true := by decide
+  rw [h10] at hRootEq
+  have hRoot : Ix.Address.B2M16.root wire = root64 := by
+    rw [b2m16_root_single_chunk wire (by unfold chunkSize; omega), hRootEq]
+  have hm0Wire : m.m0 = word64 wire 0 := congrArg (fun b : Block => b.m0) hmEqWire
+  rw [hm0Wire] at hF0_save
+  obtain ⟨hHdr, _, _⟩ := check_tensor_blob_v1_header_eval_sound hF0_save
+  exact ⟨wire, hle128, hlenEq, hmEqWire, hHdr, hRoot, rfl, rfl⟩
 
 /-- Exact `EvalFn` soundness of `B2M16::verify_tensor_blob_v1_single_block`. -/
 theorem verify_tensor_blob_v1_single_block_eval_sound {root64 : Digest64} {wire : ByteArray}
@@ -1612,7 +2294,7 @@ private theorem chainedFullBlocks_sound {entries : List String}
   | succ n ih =>
     obtain ⟨hMid, rom, wires, output, rows, hchk, hargs, hdec, hrest⟩ := htrace
     obtain ⟨_, hev⟩ := genericArtifact_check_sound_digest compiled hchk hargs hdec
-    obtain ⟨_, hDigVal, _⟩ := leaf_block_step_eval_sound hev
+    obtain ⟨_, _, hDigVal, _⟩ := leaf_block_step_eval_sound hev
     have h0false : decide ((0 : F) ≠ 0) = false := by decide
     rw [h0false] at hDigVal
     have hMidEq : hMid = Ix.Crypto.Blake2b512.compress hIn (bytesBlock chunk (128 * blkIdx)) (tLo + 128) 0 false :=
@@ -1694,7 +2376,7 @@ theorem chainedLeafTrace_sound {entries : List String}
     digestVal_inj h0EqV
   subst h0Eq
   obtain ⟨_, hevF⟩ := genericArtifact_check_sound_digest compiled hchkF hargsF hdecF
-  obtain ⟨_, hFEqV, _⟩ := leaf_block_step_eval_sound hevF
+  obtain ⟨_, _, hFEqV, _⟩ := leaf_block_step_eval_sound hevF
   have h10 : decide ((1 : F) ≠ 0) = true := by decide
   rw [h10] at hFEqV
   have hLeafEq : leafCv = Ix.Crypto.Blake2b512.compress hPre
@@ -1831,6 +2513,31 @@ theorem tensorBlobV1SingleBlockAir_sound {entries : List String}
   obtain ⟨hle128, hHdr, hRoot, _, _⟩ := verify_tensor_blob_v1_single_block_eval_sound rfl hlenLt hev
   exact ⟨hle128, hHdr, hRoot⟩
 
+/-- **Untrusted-Committer Single-Block `TensorBlobV1` Theorem (`tensorBlobV1SingleBlockUntrustedAir_sound`)**:
+Even against an untrusted committer supplying an arbitrary 128-byte block `m : Block` and `lenF : F`
+(ZERO external host zero-padding assumption!), proves there EXISTS a real `wire : ByteArray`
+(`wire.size ≤ 128`, `lenF = wire.size`, `m = bytesBlock wire 0`) with a valid finite-only
+`TensorBlobV1` header (`finiteOnly = 1`, `canonicalQNaNOnly = 1`) and `Ix.Address.B2M16.root wire = root64`! -/
+theorem tensorBlobV1SingleBlockUntrustedAir_sound {entries : List String}
+    {specialized : Generic.Specialized source entries}
+    (compiled : Optimized.GenericArtifact specialized)
+    {m : Block} {root64 : Digest64} {lenF : F}
+    {rom : WireROM F} {wires : List (WireValue F)} {out : WireValue F} {rows : List (Circuit.Row F)}
+    (hChk : compiled.artifact.check rom ⟨"B2M16::verify_tensor_blob_v1_single_block", wires, out⟩ rows = .ok ())
+    (hArgs : DecodesValues specialized.program.enums wires
+      (entryValues [digestVal root64, blockVal m, .field lenF]))
+    (hDec : out.decode specialized.program.enums = some (.field 1)) :
+    ∃ wire : ByteArray,
+      wire.size ≤ 128 ∧
+      lenF = (wire.size : F) ∧
+      m = bytesBlock wire 0 ∧
+      ValidTensorBlobV1Header wire ∧
+      Ix.Address.B2M16.root wire = root64 := by
+  obtain ⟨_, hev⟩ := genericArtifact_check_sound_field compiled hChk hArgs hDec
+  obtain ⟨wire, hle128, hlenEq, hmEq, hHdr, hRoot, _, _⟩ :=
+    verify_tensor_blob_v1_single_block_untrusted_eval_sound hev
+  exact ⟨wire, hle128, hlenEq, hmEq, hHdr, hRoot⟩
+
 /-! ## Section 5: Axiom Audits -/
 
 /-- info: 'IxCCAiurZkml.Blake2b512.b2m16SingleChunkAir_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1848,5 +2555,13 @@ theorem tensorBlobV1SingleBlockAir_sound {entries : List String}
 /-- info: 'IxCCAiurZkml.Blake2b512.tensorBlobV1SingleBlockAir_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms tensorBlobV1SingleBlockAir_sound
+
+/-- info: 'IxCCAiurZkml.Blake2b512.tensorBlobV1SingleBlockUntrustedAir_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms tensorBlobV1SingleBlockUntrustedAir_sound
+
+/-- info: 'IxCCAiurZkml.Blake2b512.verify_leaf_single_block_untrusted_eval_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_leaf_single_block_untrusted_eval_sound
 
 end IxCCAiurZkml.Blake2b512

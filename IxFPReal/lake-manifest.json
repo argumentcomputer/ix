@@ -15,16 +15,6 @@
   {
    "type": "path",
    "scope": "",
-   "name": "Blake3",
-   "manifestFile": "lake-manifest.json",
-   "inherited": false,
-   "dir": "../vendor/Blake3",
-   "copy": false,
-   "configFile": "lakefile.lean"
-  },
-  {
-   "type": "path",
-   "scope": "",
    "name": "«ix-ck»",
    "manifestFile": "lake-manifest.json",
    "inherited": true,

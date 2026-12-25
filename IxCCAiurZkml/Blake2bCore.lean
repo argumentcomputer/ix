@@ -621,16 +621,107 @@ module B2M16 {
     digest_to_fields(b2m_leaf_init(idx_u, [l0, l1, l2, l3], is_root))
   }
 
+  -- Monotone 8-byte word zero-padding check (`P1-3.A`):
+  -- enforces `m[0..7] ∈ {0, 1}`, `m[i] >= m[i+1]`, `(1 - m[i]) * word[i] == 0`,
+  -- `rem_out = rem_in - sum(m)`, and cross-word monotonicity `(1 - m[7]) * rem_out == 0`.
+  fn check_word_zero_pad(word: RawU64, rem_in: Field) -> Field {
+    let m = hint::<[Field; 8]>("b2m.pad_mask8", rem_in);
+    let m0 = m[0];
+    let m1 = m[1];
+    let m2 = m[2];
+    let m3 = m[3];
+    let m4 = m[4];
+    let m5 = m[5];
+    let m6 = m[6];
+    let m7 = m[7];
+    constrain_eq!(m0 * (m0 - 1), 0, "b2m pad mask bit 0");
+    constrain_eq!(m1 * (m1 - 1), 0, "b2m pad mask bit 1");
+    constrain_eq!(m2 * (m2 - 1), 0, "b2m pad mask bit 2");
+    constrain_eq!(m3 * (m3 - 1), 0, "b2m pad mask bit 3");
+    constrain_eq!(m4 * (m4 - 1), 0, "b2m pad mask bit 4");
+    constrain_eq!(m5 * (m5 - 1), 0, "b2m pad mask bit 5");
+    constrain_eq!(m6 * (m6 - 1), 0, "b2m pad mask bit 6");
+    constrain_eq!(m7 * (m7 - 1), 0, "b2m pad mask bit 7");
+    constrain_eq!((1 - m0) * m1, 0, "b2m pad mask mono 0");
+    constrain_eq!((1 - m1) * m2, 0, "b2m pad mask mono 1");
+    constrain_eq!((1 - m2) * m3, 0, "b2m pad mask mono 2");
+    constrain_eq!((1 - m3) * m4, 0, "b2m pad mask mono 3");
+    constrain_eq!((1 - m4) * m5, 0, "b2m pad mask mono 4");
+    constrain_eq!((1 - m5) * m6, 0, "b2m pad mask mono 5");
+    constrain_eq!((1 - m6) * m7, 0, "b2m pad mask mono 6");
+    constrain_eq!((1 - m0) * word[0], 0, "b2m pad zero byte 0");
+    constrain_eq!((1 - m1) * word[1], 0, "b2m pad zero byte 1");
+    constrain_eq!((1 - m2) * word[2], 0, "b2m pad zero byte 2");
+    constrain_eq!((1 - m3) * word[3], 0, "b2m pad zero byte 3");
+    constrain_eq!((1 - m4) * word[4], 0, "b2m pad zero byte 4");
+    constrain_eq!((1 - m5) * word[5], 0, "b2m pad zero byte 5");
+    constrain_eq!((1 - m6) * word[6], 0, "b2m pad zero byte 6");
+    constrain_eq!((1 - m7) * word[7], 0, "b2m pad zero byte 7");
+    let rem_out = rem_in - (m0 + m1 + m2 + m3 + m4 + m5 + m6 + m7);
+    constrain_eq!((1 - m7) * rem_out, 0, "b2m pad mask cross-word mono");
+    rem_out
+  }
+
+  -- Enforce trailing zero-padding `block[active_len .. 127] == 0` for `0 <= active_len <= 128`
+  -- across all 16 words (`r16 == 0` guarantees exact length consumption with zero wraparound).
+  inline fn check_block_zero_pad(block: RawBlock128, active_len: Field) -> () {
+    let r1  = check_word_zero_pad(block[0],  active_len);
+    let r2  = check_word_zero_pad(block[1],  r1);
+    let r3  = check_word_zero_pad(block[2],  r2);
+    let r4  = check_word_zero_pad(block[3],  r3);
+    let r5  = check_word_zero_pad(block[4],  r4);
+    let r6  = check_word_zero_pad(block[5],  r5);
+    let r7  = check_word_zero_pad(block[6],  r6);
+    let r8  = check_word_zero_pad(block[7],  r7);
+    let r9  = check_word_zero_pad(block[8],  r8);
+    let r10 = check_word_zero_pad(block[9],  r9);
+    let r11 = check_word_zero_pad(block[10], r10);
+    let r12 = check_word_zero_pad(block[11], r11);
+    let r13 = check_word_zero_pad(block[12], r12);
+    let r14 = check_word_zero_pad(block[13], r13);
+    let r15 = check_word_zero_pad(block[14], r14);
+    let r16 = check_word_zero_pad(block[15], r15);
+    constrain_eq!(r16, 0, "b2m block zero-pad length exhaustion");
+  }
+
+  -- Active byte count `∈ [0, 128]` for `leaf_block_step(t_lo, is_last)`:
+  -- non-final (`is_last == 0`) => 128; final with `t_lo == 0` => 0;
+  -- final with `t_lo > 0` and `t_lo % 128 == 0` => 128; else `t_lo % 128`.
+  fn leaf_step_active_len(t_lo: RawU64, is_last: Field) -> Field {
+    let t_sum = t_lo[0] + t_lo[1] + t_lo[2] + t_lo[3] +
+                t_lo[4] + t_lo[5] + t_lo[6] + t_lo[7];
+    let tb = UInt8::raw_bit_decomposition(t_lo[0]);
+    let rem = tb[0] + 2 * tb[1] + 4 * tb[2] + 8 * tb[3] +
+              16 * tb[4] + 32 * tb[5] + 64 * tb[6];
+    let final_len = match t_sum {
+      0 => { 0 },
+      _ => {
+        match rem {
+          0 => { 128 },
+          _ => { rem },
+        }
+      },
+    };
+    match is_last {
+      0 => { 128 },
+      _ => { final_len },
+    }
+  }
+
   -- Single 128-byte compression step for streaming `B2M16` leaf chunks (`0 <= L <= 16,384` bytes).
+  -- Enforces trailing zero-padding `block[active_len .. 127] == 0` in-circuit on final blocks (`P1-3.A`).
   fn leaf_block_step(h_in: RawDigest64, block: RawBlock128, t_lo: RawU64, is_last: Field) -> RawDigest64 {
     constrain_eq!(is_last * (is_last - 1), 0, "b2m leaf_block_step is_last must be boolean");
     let h_u = digest_from_fields(h_in);
     let m_u = block_from_fields(block);
     let t_u = UInt64::from_fields(t_lo);
+    let active_len = leaf_step_active_len(t_lo, is_last);
+    check_block_zero_pad(block, active_len);
     digest_to_fields(Blake2b512::compress(h_u, m_u, t_u, UInt64::ZERO, is_last))
   }
 
   -- Single-block (`L <= 128` bytes) `IxB2mLeaf` opening verification against `expected_cv`.
+  -- Enforces trailing zero-padding `block[len_byte .. 127] == 0` in-circuit (`P1-3.A`).
   fn verify_leaf_single_block(
     expected_cv: RawDigest64,
     block: RawBlock128,
@@ -644,6 +735,7 @@ module B2M16 {
     let len_u8 = UInt8::from_field(len_byte);
     let exp_u = digest_from_fields(expected_cv);
     let m_u = block_from_fields(block);
+    check_block_zero_pad(block, len_byte);
     let idx_u = UInt64::from_fields(idx);
     let h0 = b2m_leaf_init(idx_u, [len_u8, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0], is_root);
     let t_lo: U64 = [len_u8, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0,
@@ -703,8 +795,9 @@ module B2M16 {
     let dz23 = (1 - db[2]) * (1 - db[3]);
     let dz03 = dz01 * dz23;
     constrain_eq!(dz03 * (1 - db[4]), 0, "TensorBlobV1 dtype nonzero");
-    -- flags: bit 1 MUST be 1, reserved bits 3..7 MUST be 0:
+    -- flags: bit 0 (`finiteOnly`) and bit 1 (`canonicalQNaNOnly`) MUST be 1, reserved bits 3..7 MUST be 0 (`P1-3.B`):
     let fb = UInt8::raw_bit_decomposition(word0[5]);
+    constrain_eq!(fb[0], 1, "TensorBlobV1 finiteOnly flag");
     constrain_eq!(fb[1], 1, "TensorBlobV1 canonicalQNaNOnly flag");
     constrain_eq!(fb[3], 0, "TensorBlobV1 flags reserved bit 3");
     constrain_eq!(fb[4], 0, "TensorBlobV1 flags reserved bit 4");
@@ -767,7 +860,7 @@ private def encodeU64Hint (w : UInt64) : Constant F :=
   .tuple ((u64Bytes w).map fun b => .field (b.toNat : F))
 
 /-- Honest hint dispatcher for `Blake2b512` / `B2M16`: supplies `"u64.add2"`, `"u64.add3"`,
-and delegates `"bytes_le"` to `Aiur.Library.U64.hints`. -/
+`"b2m.pad_mask8"`, and delegates `"bytes_le"` to `Aiur.Library.U64.hints`. -/
 def hints (fallback : HintDispatcher F := Aiur.Library.U64.hints ZMod.val) : HintDispatcher F :=
   fun channel key => match channel, key with
     | "u64.add2", .tuple [ka, kb] => do
@@ -779,6 +872,11 @@ def hints (fallback : HintDispatcher F := Aiur.Library.U64.hints ZMod.val) : Hin
       let b ← decodeU64Key kb
       let c ← decodeU64Key kc
       return encodeU64Hint (a + b + c)
+    | "b2m.pad_mask8", .field remF =>
+      let r := remF.val
+      .ok (.tuple ((List.range 8).map fun i => .field (if i < r then 1 else 0)))
+    | "b2m.pad_mask8", _ =>
+      .error (.message "b2m.pad_mask8: expected field rem_in")
     | _, _ => fallback channel key
 
 /-! ## Section 4: Emit Prepared `Generic.Program F` & Generic `EvalTo` Helpers -/

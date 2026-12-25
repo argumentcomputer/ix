@@ -250,6 +250,34 @@ module Int8Quire {
     acc + ca * cb
   }
 
+  -- Zero-lookup checked 4-lane INT8 MAC tile (`a[0..3], b[0..3] ∈ [-128, 127]` enforced in-circuit).
+  fn checked_dot_tile4(acc: Field, a: [Field; 4], b: [Field; 4]) -> Field {
+    let a0 = check_int8_range(a[0]);
+    let b0 = check_int8_range(b[0]);
+    let a1 = check_int8_range(a[1]);
+    let b1 = check_int8_range(b[1]);
+    let a2 = check_int8_range(a[2]);
+    let b2 = check_int8_range(b[2]);
+    let a3 = check_int8_range(a[3]);
+    let b3 = check_int8_range(b[3]);
+    acc + a0 * b0 + a1 * b1 + a2 * b2 + a3 * b3
+  }
+
+  -- Zero-lookup checked 16-lane INT8 MAC tile (`a[0..15], b[0..15] ∈ [-128, 127]` enforced in-circuit).
+  fn checked_dot_tile16(acc: Field, a: [Field; 16], b: [Field; 16]) -> Field {
+    let acc0 = checked_dot_tile4(acc,  [a[0],  a[1],  a[2],  a[3]],  [b[0],  b[1],  b[2],  b[3]]);
+    let acc1 = checked_dot_tile4(acc0, [a[4],  a[5],  a[6],  a[7]],  [b[4],  b[5],  b[6],  b[7]]);
+    let acc2 = checked_dot_tile4(acc1, [a[8],  a[9],  a[10], a[11]], [b[8],  b[9],  b[10], b[11]]);
+    checked_dot_tile4(acc2, [a[12], a[13], a[14], a[15]], [b[12], b[13], b[14], b[15]])
+  }
+
+  -- Self-contained verified 16-lane INT8 dot product (enforces `a[0..15], b[0..15] ∈ [-128, 127]` in-circuit).
+  fn verify_checked_dot_tile16(a: [Field; 16], b: [Field; 16], expected: Field) -> Field {
+    let sum = checked_dot_tile16(0, a, b);
+    constrain_eq!(sum, expected, "int8 checked tile16 dot product mismatch");
+    1
+  }
+
   -- Arbitrary-length recursive signed INT8 dot product over `Lists::List<Field>`.
   fn dot_stream(xs: Lists::List<Field>, ys: Lists::List<Field>, acc: Field) -> Field {
     match *xs {
@@ -277,7 +305,10 @@ def publicEntries : List String := [
   "Int8Quire::dot_tile16",
   "Int8Quire::verify_dot_tile16",
   "Int8Quire::check_int8_range",
-  "Int8Quire::checked_mac"
+  "Int8Quire::checked_mac",
+  "Int8Quire::checked_dot_tile4",
+  "Int8Quire::checked_dot_tile16",
+  "Int8Quire::verify_checked_dot_tile16"
 ]
 
 /-- Honest host hint provider for `"int8.bits"` (two's-complement bit decomposition of `[-128, 127]`). -/
@@ -376,6 +407,27 @@ private theorem find_checked_mac :
       some { types := [], params := Emitted.Int8Quire.checked_mac.params.map (fun p => (p.1, (p.2.subst []).toCore)),
              body := Emitted.Int8Quire.checked_mac.body } :=
   sourceFunction?_of_mem_plain (f := Emitted.Int8Quire.checked_mac) emitted_fnNames_nodup
+    (by simp [Emitted.program, Emitted.functions]) rfl rfl
+
+private theorem find_checked_dot_tile4 :
+    Emitted.program.sourceFunction? "Int8Quire::checked_dot_tile4" =
+      some { types := [], params := Emitted.Int8Quire.checked_dot_tile4.params.map (fun p => (p.1, (p.2.subst []).toCore)),
+             body := Emitted.Int8Quire.checked_dot_tile4.body } :=
+  sourceFunction?_of_mem_plain (f := Emitted.Int8Quire.checked_dot_tile4) emitted_fnNames_nodup
+    (by simp [Emitted.program, Emitted.functions]) rfl rfl
+
+private theorem find_checked_dot_tile16 :
+    Emitted.program.sourceFunction? "Int8Quire::checked_dot_tile16" =
+      some { types := [], params := Emitted.Int8Quire.checked_dot_tile16.params.map (fun p => (p.1, (p.2.subst []).toCore)),
+             body := Emitted.Int8Quire.checked_dot_tile16.body } :=
+  sourceFunction?_of_mem_plain (f := Emitted.Int8Quire.checked_dot_tile16) emitted_fnNames_nodup
+    (by simp [Emitted.program, Emitted.functions]) rfl rfl
+
+private theorem find_verify_checked_dot_tile16 :
+    Emitted.program.sourceFunction? "Int8Quire::verify_checked_dot_tile16" =
+      some { types := [], params := Emitted.Int8Quire.verify_checked_dot_tile16.params.map (fun p => (p.1, (p.2.subst []).toCore)),
+             body := Emitted.Int8Quire.verify_checked_dot_tile16.body } :=
+  sourceFunction?_of_mem_plain (f := Emitted.Int8Quire.verify_checked_dot_tile16) emitted_fnNames_nodup
     (by simp [Emitted.program, Emitted.functions]) rfl rfl
 
 /-- Exact `EvalFn` soundness of `Int8Quire::mac`. -/
@@ -673,6 +725,263 @@ theorem verify_dot_tile16_eval_sound {as bs : List F} {expected : F}
   obtain ⟨rfl, rfl⟩ := body.literal_inv
   exact ⟨hsum.symm, rfl, rfl⟩
 
+/-- Helper: invert `let bindName = check_int8_range(arrName[idx]); rest`. -/
+private theorem step_let_check_int8_idx {locs : Environment F Nat} {arrName bindName : String}
+    {xs : List F} {i : Nat} {xi : F} {rest : Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
+    (harr : locs.find? (·.1 == arrName) = some (arrName, .tuple (xs.map Value.field)))
+    (hi : xs[i]? = some xi)
+    (ev : EvalExpr W [] locs
+      (.letValue (.bind bindName)
+        (.call "Int8Quire::check_int8_range" (some []) [.index (.var arrName) i]) rest) h r h') :
+    ∃ z : Int, isInt8 z ∧ xi = (z : F) ∧
+      EvalExpr W [] ((bindName, .field (z : F)) :: locs) rest h r h' := by
+  obtain ⟨v, m1, bs1, hC, hM, body⟩ := ev.letValue_inv
+  obtain ⟨vs, m1', hA, hFn⟩ := hC.call_inv
+  obtain ⟨v0, vs', m0', rfl, hIdx, hNil⟩ := hA.cons_inv
+  obtain ⟨rfl, hm0'⟩ := computes_idx_field harr hi v0 m0' hIdx; subst m0'
+  obtain ⟨rfl, hm1'⟩ := hNil.nil_inv; subst m1'
+  simp only [instanceName_plain_some] at hFn
+  obtain ⟨z, hz, hxi, rfl, hm1⟩ := check_int8_range_eval_sound hFn
+  subst m1
+  rw [matchPattern_bind] at hM; cases hM
+  rw [hxi] at body
+  exact ⟨z, hz, hxi, body⟩
+
+/-- Exact `EvalFn` soundness of `Int8Quire::checked_dot_tile4`: enforces ALL 8 input field
+elements lie in signed `[-128, 127]` in-circuit with ZERO external `isInt8` hypotheses! -/
+theorem checked_dot_tile4_eval_sound {acc : F} {xa0 xa1 xa2 xa3 xb0 xb1 xb2 xb3 : F}
+    {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn W "Int8Quire::checked_dot_tile4"
+      [.field acc, .tuple [.field xa0, .field xa1, .field xa2, .field xa3],
+       .tuple [.field xb0, .field xb1, .field xb2, .field xb3]] h r h') :
+    ∃ za0 za1 za2 za3 zb0 zb1 zb2 zb3 : Int,
+      (∀ x ∈ [za0, za1, za2, za3], isInt8 x) ∧ (∀ y ∈ [zb0, zb1, zb2, zb3], isInt8 y) ∧
+      [xa0, xa1, xa2, xa3] = ([za0, za1, za2, za3].map fun z : Int => (z : F)) ∧
+      [xb0, xb1, xb2, xb3] = ([zb0, zb1, zb2, zb3].map fun z : Int => (z : F)) ∧
+      r = .field (acc + (int8DotZ [za0, za1, za2, za3] [zb0, zb1, zb2, zb3] : F)) ∧ h' = h := by
+  have body := EvalFn.function_inv find_checked_dot_tile4 (by decide +kernel) ev
+  dsimp only [Emitted.Int8Quire.checked_dot_tile4] at body
+  set asL : List F := [xa0, xa1, xa2, xa3]
+  set bsL : List F := [xb0, xb1, xb2, xb3]
+  change EvalExpr W [] [("acc", .field acc), ("a", .tuple (asL.map Value.field)),
+    ("b", .tuple (bsL.map Value.field))] _ h r h' at body
+  obtain ⟨za0, hza0, hxa0, body⟩ := step_let_check_int8_idx (arrName := "a") (bindName := "a0") (i := 0) rfl rfl body
+  obtain ⟨zb0, hzb0, hxb0, body⟩ := step_let_check_int8_idx (arrName := "b") (bindName := "b0") (i := 0) rfl rfl body
+  obtain ⟨za1, hza1, hxa1, body⟩ := step_let_check_int8_idx (arrName := "a") (bindName := "a1") (i := 1) rfl rfl body
+  obtain ⟨zb1, hzb1, hxb1, body⟩ := step_let_check_int8_idx (arrName := "b") (bindName := "b1") (i := 1) rfl rfl body
+  obtain ⟨za2, hza2, hxa2, body⟩ := step_let_check_int8_idx (arrName := "a") (bindName := "a2") (i := 2) rfl rfl body
+  obtain ⟨zb2, hzb2, hxb2, body⟩ := step_let_check_int8_idx (arrName := "b") (bindName := "b2") (i := 2) rfl rfl body
+  obtain ⟨za3, hza3, hxa3, body⟩ := step_let_check_int8_idx (arrName := "a") (bindName := "a3") (i := 3) rfl rfl body
+  obtain ⟨zb3, hzb3, hxb3, body⟩ := step_let_check_int8_idx (arrName := "b") (bindName := "b3") (i := 3) rfl rfl body
+  set locs : Environment F Nat :=
+    [("b3", .field (zb3 : F)), ("a3", .field (za3 : F)),
+     ("b2", .field (zb2 : F)), ("a2", .field (za2 : F)),
+     ("b1", .field (zb1 : F)), ("a1", .field (za1 : F)),
+     ("b0", .field (zb0 : F)), ("a0", .field (za0 : F)),
+     ("acc", .field acc), ("a", .tuple (asL.map Value.field)),
+     ("b", .tuple (bsL.map Value.field))]
+  have hcomp :=
+    computes_add (world := W) (h := h) (locals := locs)
+      (computes_add
+        (computes_add
+          (computes_add (computes_var (n := "acc") rfl)
+            (computes_mul (computes_var (n := "a0") rfl) (computes_var (n := "b0") rfl)))
+          (computes_mul (computes_var (n := "a1") rfl) (computes_var (n := "b1") rfl)))
+        (computes_mul (computes_var (n := "a2") rfl) (computes_var (n := "b2") rfl)))
+      (computes_mul (computes_var (n := "a3") rfl) (computes_var (n := "b3") rfl))
+  obtain ⟨rfl, rfl⟩ := hcomp r h' body
+  refine ⟨za0, za1, za2, za3, zb0, zb1, zb2, zb3, ?_, ?_, ?_, ?_, ?_, rfl⟩
+  · intro x hx; simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+    rcases hx with rfl | rfl | rfl | rfl <;> assumption
+  · intro y hy; simp only [List.mem_cons, List.not_mem_nil, or_false] at hy
+    rcases hy with rfl | rfl | rfl | rfl <;> assumption
+  · simp [asL, hxa0, hxa1, hxa2, hxa3]
+  · simp [bsL, hxb0, hxb1, hxb2, hxb3]
+  · congr 1; simp only [int8DotZ]; push_cast; ring
+
+/-- Helper: evaluate `[arr[i0], arr[i1], arr[i2], arr[i3]]` in `W`. -/
+private theorem eval_array4_idx {locs : Environment F Nat} {nm : String} {xs : List F}
+    {i0 i1 i2 i3 : Nat} {v0 v1 v2 v3 : F} {h h' : Heap F} {r : SourceValue F}
+    (hnm : locs.find? (·.1 == nm) = some (nm, .tuple (xs.map Value.field)))
+    (h0 : xs[i0]? = some v0) (h1 : xs[i1]? = some v1)
+    (h2 : xs[i2]? = some v2) (h3 : xs[i3]? = some v3)
+    (ev : EvalExpr W [] locs
+      (.array [.index (.var nm) i0, .index (.var nm) i1, .index (.var nm) i2, .index (.var nm) i3])
+      h r h') :
+    r = .tuple [.field v0, .field v1, .field v2, .field v3] ∧ h' = h := by
+  obtain ⟨vs, hArgs, rfl⟩ := ev.array_inv
+  obtain ⟨a0, vs1, m0, rfl, e0, hArgs1⟩ := hArgs.cons_inv
+  obtain ⟨rfl, hm0⟩ := computes_idx_field hnm h0 a0 m0 e0; subst m0
+  obtain ⟨a1, vs2, m1, rfl, e1, hArgs2⟩ := hArgs1.cons_inv
+  obtain ⟨rfl, hm1⟩ := computes_idx_field hnm h1 a1 m1 e1; subst m1
+  obtain ⟨a2, vs3, m2, rfl, e2, hArgs3⟩ := hArgs2.cons_inv
+  obtain ⟨rfl, hm2⟩ := computes_idx_field hnm h2 a2 m2 e2; subst m2
+  obtain ⟨a3, vs4, m3, rfl, e3, hNil⟩ := hArgs3.cons_inv
+  obtain ⟨rfl, hm3⟩ := computes_idx_field hnm h3 a3 m3 e3; subst m3
+  obtain ⟨rfl, rfl⟩ := hNil.nil_inv
+  exact ⟨rfl, rfl⟩
+
+/-- Helper: invert `let nextName = checked_dot_tile4(accName, [a[i0..i3]], [b[i0..i3]]); rest`. -/
+private theorem step_let_checked_tile4 {locs : Environment F Nat} {accName nextName : String}
+    {accV : F} {xas xbs : List F} {i0 i1 i2 i3 : Nat}
+    {xa0 xa1 xa2 xa3 xb0 xb1 xb2 xb3 : F}
+    {rest : Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
+    (hacc : locs.find? (·.1 == accName) = some (accName, .field accV))
+    (ha : locs.find? (·.1 == "a") = some ("a", .tuple (xas.map Value.field)))
+    (hb : locs.find? (·.1 == "b") = some ("b", .tuple (xbs.map Value.field)))
+    (ha0 : xas[i0]? = some xa0) (ha1 : xas[i1]? = some xa1)
+    (ha2 : xas[i2]? = some xa2) (ha3 : xas[i3]? = some xa3)
+    (hb0 : xbs[i0]? = some xb0) (hb1 : xbs[i1]? = some xb1)
+    (hb2 : xbs[i2]? = some xb2) (hb3 : xbs[i3]? = some xb3)
+    (ev : EvalExpr W [] locs
+      (.letValue (.bind nextName)
+        (.call "Int8Quire::checked_dot_tile4" (some [])
+          [.var accName,
+           .array [.index (.var "a") i0, .index (.var "a") i1, .index (.var "a") i2, .index (.var "a") i3],
+           .array [.index (.var "b") i0, .index (.var "b") i1, .index (.var "b") i2, .index (.var "b") i3]])
+        rest) h r h') :
+    ∃ za0 za1 za2 za3 zb0 zb1 zb2 zb3 : Int,
+      (∀ x ∈ [za0, za1, za2, za3], isInt8 x) ∧ (∀ y ∈ [zb0, zb1, zb2, zb3], isInt8 y) ∧
+      [xa0, xa1, xa2, xa3] = ([za0, za1, za2, za3].map fun z : Int => (z : F)) ∧
+      [xb0, xb1, xb2, xb3] = ([zb0, zb1, zb2, zb3].map fun z : Int => (z : F)) ∧
+      EvalExpr W [] ((nextName, .field (accV + (int8DotZ [za0, za1, za2, za3] [zb0, zb1, zb2, zb3] : F))) :: locs)
+        rest h r h' := by
+  obtain ⟨tileV, m1, bs1, hC, hM, body⟩ := ev.letValue_inv
+  obtain ⟨vs, m1', hArgs, hFn⟩ := hC.call_inv
+  obtain ⟨v0, vs1, m0', rfl, hA0, hArgs1⟩ := hArgs.cons_inv
+  obtain ⟨rfl, hm0'⟩ := computes_var (world := W) (h := h) hacc v0 m0' hA0; subst m0'
+  obtain ⟨v1, vs2, m1'', rfl, hA1, hArgs2⟩ := hArgs1.cons_inv
+  obtain ⟨rfl, hm1''⟩ := eval_array4_idx ha ha0 ha1 ha2 ha3 hA1; subst m1''
+  obtain ⟨v2, vs3, m2'', rfl, hA2, hNil⟩ := hArgs2.cons_inv
+  obtain ⟨rfl, hm2''⟩ := eval_array4_idx hb hb0 hb1 hb2 hb3 hA2; subst m2''
+  obtain ⟨rfl, hm1'⟩ := hNil.nil_inv; subst m1'
+  simp only [instanceName_plain_some] at hFn
+  obtain ⟨za0, za1, za2, za3, zb0, zb1, zb2, zb3, hfa, hfb, hxa, hxb, rfl, hm1⟩ :=
+    checked_dot_tile4_eval_sound hFn
+  subst m1
+  rw [matchPattern_bind] at hM; cases hM
+  exact ⟨za0, za1, za2, za3, zb0, zb1, zb2, zb3, hfa, hfb, hxa, hxb, body⟩
+
+/-- Exact `EvalFn` soundness of `Int8Quire::checked_dot_tile16`: enforces ALL 32 input field
+elements lie in signed `[-128, 127]` in-circuit with ZERO external `isInt8` hypotheses! -/
+theorem checked_dot_tile16_eval_sound {acc : F} {xas xbs : List F}
+    (haLen : xas.length = 16) (hbLen : xbs.length = 16)
+    {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn W "Int8Quire::checked_dot_tile16"
+      [.field acc, .tuple (xas.map Value.field), .tuple (xbs.map Value.field)] h r h') :
+    ∃ xs ys : List Int, xs.length = 16 ∧ ys.length = 16 ∧
+      (∀ x ∈ xs, isInt8 x) ∧ (∀ y ∈ ys, isInt8 y) ∧
+      xas = xs.map (fun z : Int => (z : F)) ∧ xbs = ys.map (fun z : Int => (z : F)) ∧
+      r = .field (acc + (int8DotZ xs ys : F)) ∧ h' = h := by
+  rcases xas with _ | ⟨xa0, _ | ⟨xa1, _ | ⟨xa2, _ | ⟨xa3, _ | ⟨xa4, _ | ⟨xa5, _ | ⟨xa6, _ | ⟨xa7,
+    _ | ⟨xa8, _ | ⟨xa9, _ | ⟨xa10, _ | ⟨xa11, _ | ⟨xa12, _ | ⟨xa13, _ | ⟨xa14, _ | ⟨xa15, _ | _⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩
+  all_goals simp at haLen
+  rcases xbs with _ | ⟨xb0, _ | ⟨xb1, _ | ⟨xb2, _ | ⟨xb3, _ | ⟨xb4, _ | ⟨xb5, _ | ⟨xb6, _ | ⟨xb7,
+    _ | ⟨xb8, _ | ⟨xb9, _ | ⟨xb10, _ | ⟨xb11, _ | ⟨xb12, _ | ⟨xb13, _ | ⟨xb14, _ | ⟨xb15, _ | _⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩⟩
+  all_goals simp at hbLen
+  have body := EvalFn.function_inv find_checked_dot_tile16 (by decide +kernel) ev
+  dsimp only [Emitted.Int8Quire.checked_dot_tile16] at body
+  set asL : List F := [xa0, xa1, xa2, xa3, xa4, xa5, xa6, xa7, xa8, xa9, xa10, xa11, xa12, xa13, xa14, xa15]
+  set bsL : List F := [xb0, xb1, xb2, xb3, xb4, xb5, xb6, xb7, xb8, xb9, xb10, xb11, xb12, xb13, xb14, xb15]
+  change EvalExpr W [] [("acc", .field acc), ("a", .tuple (asL.map Value.field)),
+    ("b", .tuple (bsL.map Value.field))] _ h r h' at body
+  obtain ⟨a0, a1, a2, a3, b0, b1, b2, b3, hfa0, hfb0, hxa0, hxb0, body⟩ :=
+    step_let_checked_tile4 (i0 := 0) (i1 := 1) (i2 := 2) (i3 := 3) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl body
+  obtain ⟨a4, a5, a6, a7, b4, b5, b6, b7, hfa1, hfb1, hxa1, hxb1, body⟩ :=
+    step_let_checked_tile4 (i0 := 4) (i1 := 5) (i2 := 6) (i3 := 7) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl body
+  obtain ⟨a8, a9, a10, a11, b8, b9, b10, b11, hfa2, hfb2, hxa2, hxb2, body⟩ :=
+    step_let_checked_tile4 (i0 := 8) (i1 := 9) (i2 := 10) (i3 := 11) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl body
+  obtain ⟨vs, m1', hArgs, hFn⟩ := body.call_inv
+  obtain ⟨v0, vs1, m0', rfl, hA0, hArgs1⟩ := hArgs.cons_inv
+  obtain ⟨rfl, hm0'⟩ := computes_var (world := W) (h := h) (n := "acc2") rfl v0 m0' hA0; subst m0'
+  obtain ⟨v1, vs2, m1'', rfl, hA1, hArgs2⟩ := hArgs1.cons_inv
+  obtain ⟨rfl, hm1''⟩ := eval_array4_idx (nm := "a") (i0 := 12) (i1 := 13) (i2 := 14) (i3 := 15)
+    rfl rfl rfl rfl rfl hA1; subst m1''
+  obtain ⟨v2, vs3, m2'', rfl, hA2, hNil⟩ := hArgs2.cons_inv
+  obtain ⟨rfl, hm2''⟩ := eval_array4_idx (nm := "b") (i0 := 12) (i1 := 13) (i2 := 14) (i3 := 15)
+    rfl rfl rfl rfl rfl hA2; subst m2''
+  obtain ⟨rfl, hm1'⟩ := hNil.nil_inv; subst m1'
+  simp only [instanceName_plain_some] at hFn
+  obtain ⟨a12, a13, a14, a15, b12, b13, b14, b15, hfa3, hfb3, hxa3, hxb3, rfl, rfl⟩ :=
+    checked_dot_tile4_eval_sound hFn
+  set g0 := [a0, a1, a2, a3]; set g1 := [a4, a5, a6, a7]
+  set g2 := [a8, a9, a10, a11]; set g3 := [a12, a13, a14, a15]
+  set d0 := [b0, b1, b2, b3]; set d1 := [b4, b5, b6, b7]
+  set d2 := [b8, b9, b10, b11]; set d3 := [b12, b13, b14, b15]
+  refine ⟨g0 ++ g1 ++ g2 ++ g3, d0 ++ d1 ++ d2 ++ d3, rfl, rfl, ?_, ?_, ?_, ?_, ?_, rfl⟩
+  · intro x hx
+    simp only [List.mem_append] at hx
+    rcases hx with ((h | h) | h) | h
+    · exact hfa0 x h
+    · exact hfa1 x h
+    · exact hfa2 x h
+    · exact hfa3 x h
+  · intro y hy
+    simp only [List.mem_append] at hy
+    rcases hy with ((h | h) | h) | h
+    · exact hfb0 y h
+    · exact hfb1 y h
+    · exact hfb2 y h
+    · exact hfb3 y h
+  · change [xa0, xa1, xa2, xa3] ++ [xa4, xa5, xa6, xa7] ++
+        [xa8, xa9, xa10, xa11] ++ [xa12, xa13, xa14, xa15] = _
+    rw [hxa0, hxa1, hxa2, hxa3]; rfl
+  · change [xb0, xb1, xb2, xb3] ++ [xb4, xb5, xb6, xb7] ++
+        [xb8, xb9, xb10, xb11] ++ [xb12, xb13, xb14, xb15] = _
+    rw [hxb0, hxb1, hxb2, hxb3]; rfl
+  · congr 1
+    have h0 : g0.length = d0.length := rfl
+    have h12 : (g0 ++ g1).length = (d0 ++ d1).length := rfl
+    have h123 : (g0 ++ g1 ++ g2).length = (d0 ++ d1 ++ d2).length := rfl
+    rw [int8DotZ_append h123, int8DotZ_append h12, int8DotZ_append h0]
+    push_cast; ring
+
+/-- Exact `EvalFn` soundness of `Int8Quire::verify_checked_dot_tile16`: enforces all 32 inputs
+lie in signed `[-128, 127]` in-circuit with ZERO external `isInt8` hypotheses! -/
+theorem verify_checked_dot_tile16_eval_sound {xas xbs : List F} {expected : F}
+    (haLen : xas.length = 16) (hbLen : xbs.length = 16)
+    {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn W "Int8Quire::verify_checked_dot_tile16"
+      [.tuple (xas.map Value.field), .tuple (xbs.map Value.field), .field expected] h r h') :
+    ∃ xs ys : List Int, xs.length = 16 ∧ ys.length = 16 ∧
+      (∀ x ∈ xs, isInt8 x) ∧ (∀ y ∈ ys, isInt8 y) ∧
+      xas = xs.map (fun z : Int => (z : F)) ∧ xbs = ys.map (fun z : Int => (z : F)) ∧
+      expected = (int8DotZ xs ys : F) ∧ r = .field 1 ∧ h' = h := by
+  have body := EvalFn.function_inv find_verify_checked_dot_tile16 (by decide +kernel) ev
+  dsimp only [Emitted.Int8Quire.verify_checked_dot_tile16] at body
+  obtain ⟨sumV, m1, bs1, hCall, hM1, body⟩ := body.letValue_inv
+  obtain ⟨vs, m1', hArgs, hFn⟩ := hCall.call_inv
+  obtain ⟨v0, vs1, m0', rfl, hArg0, hArgs1⟩ := hArgs.cons_inv
+  obtain ⟨rfl, hm0'⟩ := hArg0.literal_inv
+  subst m0'
+  obtain ⟨v1, vs2, m1'', rfl, hArg1, hArgs2⟩ := hArgs1.cons_inv
+  obtain ⟨hl1, hm1''⟩ := hArg1.var_inv
+  subst m1''
+  change some ("a", .tuple (xas.map Value.field)) = some ("a", v1) at hl1; cases hl1
+  obtain ⟨v2, vs3, m2'', rfl, hArg2, hNil⟩ := hArgs2.cons_inv
+  obtain ⟨hl2, hm2''⟩ := hArg2.var_inv
+  subst m2''
+  change some ("b", .tuple (xbs.map Value.field)) = some ("b", v2) at hl2; cases hl2
+  obtain ⟨rfl, hm1'⟩ := hNil.nil_inv
+  subst m1'
+  simp only [instanceName_plain_some] at hFn
+  obtain ⟨xs, ys, hx16, hy16, hfx, hfy, hmapA, hmapB, rfl, hm1⟩ :=
+    checked_dot_tile16_eval_sound haLen hbLen hFn
+  subst m1
+  rw [matchPattern_bind] at hM1; cases hM1
+  simp only [List.cons_append, List.nil_append] at body
+  obtain ⟨_, m2, bs2, hEq, hM2, body⟩ := body.letValue_inv
+  obtain ⟨lx, mL, ry, hLx, hRy, hxy, _⟩ := evalExpr_assertEq_inv hEq
+  obtain ⟨rfl, hmL⟩ := computes_var (world := W) (h := h) (n := "sum") rfl lx mL hLx
+  subst mL
+  obtain ⟨rfl, hm2⟩ := computes_var (world := W) (h := h) (n := "expected") (u := expected) rfl ry m2 hRy
+  subst m2
+  have hsum : (0 : F) + (int8DotZ xs ys : F) = expected := Value.field.inj hxy
+  rw [zero_add] at hsum
+  rw [matchPattern_wildcard] at hM2; cases hM2
+  obtain ⟨rfl, rfl⟩ := body.literal_inv
+  exact ⟨xs, ys, hx16, hy16, hfx, hfy, hmapA, hmapB, hsum.symm, rfl, rfl⟩
+
 /-! ## Section 5: Headline AIR Soundness Theorems (`int8DotAir_sound`) -/
 
 /-- Single `checked_mac` AIR soundness: any accepting Formal Aiur AIR trace enforces
@@ -809,11 +1118,181 @@ theorem int8VerifyTile16ModulesAir_sound {prepared : Modules.Prepared program}
     rw [hexp]; exact decodeSigned_intCast hb.2.2.1 hb.2.2.2
   exact ⟨hdec, hdec ▸ int8DotZ_int32_bound (by omega) (by unfold maxK; omega) hx hy, rfl⟩
 
+/-- Chained multi-tile AIR trace predicate for `Int8Quire::checked_dot_tile16` over raw
+untrusted field-element tiles `(aTiles, bTiles)` with ZERO external `isInt8` assumptions. -/
+def ChainedCheckedDotTile16Trace {entries : List String}
+    {specialized : Generic.Specialized source entries}
+    (compiled : Optimized.GenericArtifact specialized) :
+    F → List (List F) → List (List F) → F → Prop
+  | accIn, [], [], accOut => accIn = accOut
+  | accIn, aT :: aRest, bT :: bRest, accOut =>
+    ∃ (accMid : F) (rom : WireROM F) (wires : List (WireValue F))
+      (output : WireValue F) (rows : List (Circuit.Row F)),
+      aT.length = 16 ∧ bT.length = 16 ∧
+      compiled.artifact.check rom ⟨"Int8Quire::checked_dot_tile16", wires, output⟩ rows = .ok () ∧
+      DecodesValues specialized.program.enums wires
+        (entryValues [.field accIn, .tuple (aT.map Value.field), .tuple (bT.map Value.field)]) ∧
+      output.decode specialized.program.enums = some (.field accMid) ∧
+      ChainedCheckedDotTile16Trace compiled accMid aRest bRest accOut
+  | _, _, _, _ => False
+
+private theorem chainedCheckedDotTile16_sound_aux {entries : List String}
+    {specialized : Generic.Specialized source entries}
+    (compiled : Optimized.GenericArtifact specialized)
+    (accZ : Int) (aTiles bTiles : List (List F)) (outF : F)
+    (htrace : ChainedCheckedDotTile16Trace compiled (accZ : F) aTiles bTiles outF) :
+    ∃ xs ys : List Int,
+      xs.length = aTiles.flatten.length ∧ ys.length = bTiles.flatten.length ∧
+      xs.length = ys.length ∧
+      (∀ x ∈ xs, isInt8 x) ∧ (∀ y ∈ ys, isInt8 y) ∧
+      aTiles.flatten = xs.map (fun z : Int => (z : F)) ∧
+      bTiles.flatten = ys.map (fun z : Int => (z : F)) ∧
+      outF = ((accZ + int8DotZ xs ys : Int) : F) := by
+  induction aTiles generalizing bTiles accZ with
+  | nil =>
+    cases bTiles with
+    | nil =>
+      simp only [ChainedCheckedDotTile16Trace] at htrace
+      refine ⟨[], [], rfl, rfl, rfl, by simp, by simp, rfl, rfl, ?_⟩
+      simp [int8DotZ, htrace]
+    | cons _ _ => exact False.elim htrace
+  | cons aT aRest ih =>
+    cases bTiles with
+    | nil => exact False.elim htrace
+    | cons bT bRest =>
+      obtain ⟨accMid, rom, wires, output, rows, ha16, hb16, hchk, hargs, hdec, hrest⟩ := htrace
+      obtain ⟨_, hev⟩ := genericArtifact_check_sound_field compiled hchk hargs hdec
+      obtain ⟨xsT, ysT, hx16, hy16, hfx, hfy, hmapA, hmapB, hMid, _⟩ :=
+        checked_dot_tile16_eval_sound ha16 hb16 hev
+      cases hMid
+      have hcast : (accZ : F) + (int8DotZ xsT ysT : F) = ((accZ + int8DotZ xsT ysT : Int) : F) := by
+        push_cast; rfl
+      rw [hcast] at hrest
+      obtain ⟨xsR, ysR, hlenA, hlenB, hlenAB, hfxR, hfyR, hflatA, hflatB, hout⟩ :=
+        ih (accZ + int8DotZ xsT ysT) bRest hrest
+      refine ⟨xsT ++ xsR, ysT ++ ysR, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+      · simp [List.flatten_cons, ha16, hx16, hlenA]
+      · simp [List.flatten_cons, hb16, hy16, hlenB]
+      · simp [hx16, hy16, hlenAB]
+      · intro x hx; rcases List.mem_append.mp hx with h | h
+        · exact hfx x h
+        · exact hfxR x h
+      · intro y hy; rcases List.mem_append.mp hy with h | h
+        · exact hfy y h
+        · exact hfyR y h
+      · simp [List.flatten_cons, List.map_append, hmapA, hflatA]
+      · simp [List.flatten_cons, List.map_append, hmapB, hflatB]
+      · rw [int8DotZ_append (by omega), hout]; congr 1; ring
+
+/-- **Assumption-Free Headline Theorem (`int8CheckedDotAir_sound`)**:
+Any accepting chained Formal Aiur `Int8Quire::checked_dot_tile16` AIR trace over arbitrary
+untrusted field-element inputs (`K ≤ 2^17`) proves with **ZERO** external `isInt8` hypotheses:
+1. Every input field element is an exact signed `INT8` integer in `[-128, 127]`.
+2. Exact signed `ℤ` dot product with zero Goldilocks wraparound:
+   `decodeSigned outF = int8DotZ xs ys`.
+3. Exact `K_TILE`-independent associative `ℤ` reduction for ANY `tileSize > 0`.
+4. Exact signed `Int32` range guarantee (`isInt32 (decodeSigned outF)`) whenever `K < 2^17`. -/
+theorem int8CheckedDotAir_sound {entries : List String}
+    {specialized : Generic.Specialized source entries}
+    (compiled : Optimized.GenericArtifact specialized)
+    {aTiles bTiles : List (List F)} {outF : F}
+    (htrace : ChainedCheckedDotTile16Trace compiled 0 aTiles bTiles outF)
+    (hk : aTiles.flatten.length ≤ maxK) :
+    ∃ xs ys : List Int,
+      xs.length = ys.length ∧
+      (∀ x ∈ xs, isInt8 x) ∧ (∀ y ∈ ys, isInt8 y) ∧
+      aTiles.flatten = xs.map (fun z : Int => (z : F)) ∧
+      bTiles.flatten = ys.map (fun z : Int => (z : F)) ∧
+      decodeSigned outF = int8DotZ xs ys ∧
+      (∀ (tileSize : Nat) (ht : 0 < tileSize),
+        decodeSigned outF = int8DotZTiled tileSize ht xs ys) ∧
+      (xs.length < maxK → isInt32 (decodeSigned outF)) := by
+  obtain ⟨xs, ys, hlenA, _, hlenAB, hfx, hfy, hflatA, hflatB, hout⟩ :=
+    chainedCheckedDotTile16_sound_aux compiled 0 aTiles bTiles outF (by simpa using htrace)
+  simp only [Int.zero_add] at hout
+  have hbounds := int8DotZ_goldilocks_bound hlenAB (by omega) hfx hfy
+  have hdec : decodeSigned outF = int8DotZ xs ys := by
+    rw [hout]
+    exact decodeSigned_intCast hbounds.2.2.1 hbounds.2.2.2
+  refine ⟨xs, ys, hlenAB, hfx, hfy, hflatA, hflatB, hdec, ?_, ?_⟩
+  · intro tileSize ht
+    rw [hdec, int8DotZ_tiled_eq tileSize ht xs ys hlenAB]
+  · intro hlt
+    rw [hdec]
+    exact int8DotZ_int32_bound hlenAB hlt hfx hfy
+
+/-- Single-tile assumption-free `GenericArtifact` AIR soundness for `Int8Quire::verify_checked_dot_tile16`
+(ZERO external `isInt8` hypotheses). -/
+theorem int8VerifyCheckedTile16Air_sound {entries : List String}
+    {specialized : Generic.Specialized source entries}
+    (compiled : Optimized.GenericArtifact specialized)
+    {rom : WireROM F} {xas xbs : List F} {expected outF : F}
+    {wires : List (WireValue F)} {output : WireValue F} {rows : List (Circuit.Row F)}
+    (ha16 : xas.length = 16) (hb16 : xbs.length = 16)
+    (checked : compiled.artifact.check rom ⟨"Int8Quire::verify_checked_dot_tile16", wires, output⟩ rows = .ok ())
+    (arguments : DecodesValues specialized.program.enums wires
+      (entryValues [.tuple (xas.map Value.field), .tuple (xbs.map Value.field), .field expected]))
+    (decoded : output.decode specialized.program.enums = some (.field outF)) :
+    ∃ xs ys : List Int, xs.length = 16 ∧ ys.length = 16 ∧
+      (∀ x ∈ xs, isInt8 x) ∧ (∀ y ∈ ys, isInt8 y) ∧
+      xas = xs.map (fun z : Int => (z : F)) ∧ xbs = ys.map (fun z : Int => (z : F)) ∧
+      decodeSigned expected = int8DotZ xs ys ∧ isInt32 (decodeSigned expected) ∧ outF = 1 := by
+  obtain ⟨_, hev⟩ := genericArtifact_check_sound_field compiled checked arguments decoded
+  obtain ⟨xs, ys, hx16, hy16, hfx, hfy, hmapA, hmapB, hexp, hout1, _⟩ :=
+    verify_checked_dot_tile16_eval_sound ha16 hb16 hev
+  cases hout1
+  have hb := int8DotZ_goldilocks_bound (by omega) (by unfold maxK; omega) hfx hfy
+  have hdec : decodeSigned expected = int8DotZ xs ys := by
+    rw [hexp]; exact decodeSigned_intCast hb.2.2.1 hb.2.2.2
+  exact ⟨xs, ys, hx16, hy16, hfx, hfy, hmapA, hmapB, hdec,
+    hdec ▸ int8DotZ_int32_bound (by omega) (by unfold maxK; omega) hfx hfy, rfl⟩
+
+/-- Single-tile assumption-free `ModulesArtifact` AIR soundness for `Int8Quire::verify_checked_dot_tile16`
+(ZERO external `isInt8` hypotheses). -/
+theorem int8VerifyCheckedTile16ModulesAir_sound {prepared : Modules.Prepared program}
+    (m : Matches prepared) (compiled : Optimized.ModulesArtifact prepared)
+    {rom : WireROM F} {xas xbs : List F} {expected outF : F}
+    {wires : List (WireValue F)} {output : WireValue F} {rows : List (Circuit.Row F)}
+    (ha16 : xas.length = 16) (hb16 : xbs.length = 16)
+    (hres : ∀ entry, prepared.find? "Int8Quire::verify_checked_dot_tile16" = some entry →
+      entry.resolved.name = "Int8Quire::verify_checked_dot_tile16")
+    (checked : compiled.check rom "Int8Quire::verify_checked_dot_tile16" wires output rows = .ok ())
+    (arguments : DecodesValues compiled.specialized.program.enums wires
+      (entryValues [.tuple (xas.map Value.field), .tuple (xbs.map Value.field), .field expected]))
+    (decoded : output.decode compiled.specialized.program.enums = some (.field outF)) :
+    ∃ xs ys : List Int, xs.length = 16 ∧ ys.length = 16 ∧
+      (∀ x ∈ xs, isInt8 x) ∧ (∀ y ∈ ys, isInt8 y) ∧
+      xas = xs.map (fun z : Int => (z : F)) ∧ xbs = ys.map (fun z : Int => (z : F)) ∧
+      decodeSigned expected = int8DotZ xs ys ∧ isInt32 (decodeSigned expected) ∧ outF = 1 := by
+  obtain ⟨entry, _, hfind, hev⟩ :=
+    modulesArtifact_check_sound_field compiled checked arguments decoded
+  rw [m.world_eq, hres entry hfind] at hev
+  obtain ⟨xs, ys, hx16, hy16, hfx, hfy, hmapA, hmapB, hexp, hout1, _⟩ :=
+    verify_checked_dot_tile16_eval_sound ha16 hb16 hev
+  cases hout1
+  have hb := int8DotZ_goldilocks_bound (by omega) (by unfold maxK; omega) hfx hfy
+  have hdec : decodeSigned expected = int8DotZ xs ys := by
+    rw [hexp]; exact decodeSigned_intCast hb.2.2.1 hb.2.2.2
+  exact ⟨xs, ys, hx16, hy16, hfx, hfy, hmapA, hmapB, hdec,
+    hdec ▸ int8DotZ_int32_bound (by omega) (by unfold maxK; omega) hfx hfy, rfl⟩
+
 /-! ## Section 6: Axiom Audits -/
 
 /-- info: 'IxCCAiurZkml.Float.Int8Quire.int8DotAir_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms int8DotAir_sound
+
+/-- info: 'IxCCAiurZkml.Float.Int8Quire.int8CheckedDotAir_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms int8CheckedDotAir_sound
+
+/-- info: 'IxCCAiurZkml.Float.Int8Quire.int8VerifyCheckedTile16Air_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms int8VerifyCheckedTile16Air_sound
+
+/-- info: 'IxCCAiurZkml.Float.Int8Quire.int8VerifyCheckedTile16ModulesAir_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms int8VerifyCheckedTile16ModulesAir_sound
 
 /-- info: 'IxCCAiurZkml.Float.Int8Quire.int8CheckedMacAir_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

@@ -249,12 +249,14 @@ structure IxNNResidualBlock (d : ℕ) where
   hwNorm_nn : 0 ≤ wNorm
   hwNorm : ∀ i < d, rowL1Norm W d i ≤ wNorm
 
-/-- Executable `IxNN` residual block forward pass (`F32`, canonical `leftSplit` matmul). -/
+/-- Executable `IxNN` residual block forward pass (`F32`, canonical `leftSplit` matmul).
+Uses `IxNN.f32NegZero` (`-0.0f`, the unique IEEE-754 RNE two-sided additive identity)
+as the out-of-bounds fallback so `-0.0f` residual lanes never flip sign. -/
 def execResidualBlock {d : ℕ} (blk : IxNNResidualBlock d) (x : Array UInt32) : Array UInt32 :=
   let z := IxNN.matmulF32Row x blk.W d d
   Array.ofFn (n := d) fun i =>
     add32v (blk.act.exec (z[i.val]'(by simp [z, IxNN.matmulF32Row])))
-           (x[i.val]?.getD IxNN.f32PosZero)
+           (x[i.val]?.getD IxNN.f32NegZero)
 
 /-- Ideal exact `ℝ` semantics of a residual block: `y_i = act.ideal((W · x)_i) + x_i`. -/
 def idealResidualBlock {d : ℕ} (blk : IxNNResidualBlock d) (x : ℕ → ℝ) (i : ℕ) : ℝ :=
@@ -442,19 +444,21 @@ theorem ixnnResidualBlock_real_error {d : ℕ} (blk : IxNNResidualBlock d)
   refine ⟨hSz, ?_, ?_⟩
   · intro i hi
     have hlt : i < d := by omega
+    have hix : i < x.size := by omega
     have hget : (execResidualBlock blk x)[i]'hi =
         add32v (blk.act.exec (IxNN.dotF32 x (blk.W.row d i) d))
                (x[i]?.getD IxNN.f32PosZero) := by
-      simp [execResidualBlock, IxNN.matmulF32Row]
+      simp [execResidualBlock, IxNN.matmulF32Row, hix]
     rw [hget]
     exact (hEach i hlt).1
   · intro i hi
     have hi' : i < (execResidualBlock blk x).size := by omega
+    have hix : i < x.size := by omega
     rw [Array.getElem?_eq_getElem hi', Option.getD_some]
     have hget : (execResidualBlock blk x)[i]'hi' =
         add32v (blk.act.exec (IxNN.dotF32 x (blk.W.row d i) d))
                (x[i]?.getD IxNN.f32PosZero) := by
-      simp [execResidualBlock, IxNN.matmulF32Row]
+      simp [execResidualBlock, IxNN.matmulF32Row, hix]
     rw [hget]
     exact (hEach i hi).2
 

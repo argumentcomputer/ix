@@ -96,6 +96,9 @@ def proverArenaSizeOff : Nat := 128
 def proverOutPtrOff : Nat := 136
 /-- Byte offset storing raw binary `stdout` byte length for `OutputMode.rawBytesSlice`. -/
 def proverOutLenOff : Nat := 144
+/-- Byte offset inside `ctrlBase` page 0 for the 256-byte pre-seccomp `BLAKE2b-512` seed-mix
+working scratch (`m[0..15]` at `+256..+384`, `v[0..15]` at `+384..+512`), zeroized before `prctl`. -/
+def proverSeedScratchOff : Nat := 256
 
 /-- Dedicated cache-line-isolated page (`ctrlBase + 4096`) for the sense-reversing `futex` barrier. -/
 def proverBarrierBase : Nat := ctrlBase + 4096
@@ -126,7 +129,8 @@ pairwise disjoint inside `ctrlBase`. -/
 theorem proverCtrlSubregions_disjoint :
     sharedInputLenOff + 8 ≤ proverSeedOff ∧
     proverSeedOff + proverSeedSize ≤ proverSeedModeOff ∧
-    proverOutLenOff + 8 ≤ 4096 ∧
+    proverOutLenOff + 8 ≤ proverSeedScratchOff ∧
+    proverSeedScratchOff + 256 ≤ 4096 ∧
     proverBarrierBase + 256 ≤ proverSlotBase := by
   decide
 
@@ -1219,16 +1223,62 @@ theorem katSeedPayload_length (det? : Option ByteArray) : (katSeedPayload det?).
       rw [prover_byteArray_toList_length]
       exact deriveProverSeedBytes_size (some s) ByteArray.empty ByteArray.empty ByteArray.empty
 
+/-- Precomputed 16-qword (`128`-byte) `BLAKE2b-512("ix/v7zk/seedmix\0")` initial compression
+vector for 48-byte (`AT_RANDOM(16 B) || getrandom(32 B)`) final single-block mixing:
+- Qwords `0..7`: `h0 = initState512 ByteArray.empty seedMixPersonal`;
+- Qwords `8..15`: `v_init[8..15]` from `initCompressState h0 48 0 true`. -/
+def seedMixInitBytes : List UInt8 :=
+  let h0 := initState512 ByteArray.empty seedMixPersonal
+  let s0 := initCompressState h0 48 0 true
+  let words : List UInt64 :=
+    [s0.v0, s0.v1, s0.v2, s0.v3, s0.v4, s0.v5, s0.v6, s0.v7,
+     s0.v8, s0.v9, s0.v10, s0.v11, s0.v12, s0.v13, s0.v14, s0.v15]
+  words.flatMap fun w => le64 w.toNat
+
+theorem seedMixInitBytes_length : seedMixInitBytes.length = 128 := by decide +kernel
+
+/-- RFC 7693 §2.7 `SIGMA[r % 10]` word indices scaled by `8` (byte offsets into `m[0..15]`)
+for all 12 rounds (`192` bytes = `12 * 16`). -/
+def seedMixSigmaByteOffs : List UInt8 :=
+  let row (r : Nat) : List Nat :=
+    match r % 10 with
+    | 0 => [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    | 1 => [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3]
+    | 2 => [11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4]
+    | 3 => [7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8]
+    | 4 => [9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13]
+    | 5 => [2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9]
+    | 6 => [12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11]
+    | 7 => [13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10]
+    | 8 => [6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5]
+    | _ => [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0]
+  (List.range 12).flatMap fun r => (row r).map fun idx => UInt8.ofNat (8 * idx)
+
+theorem seedMixSigmaByteOffs_length : seedMixSigmaByteOffs.length = 192 := by decide +kernel
+
+/-- Quarter-round `v[a, b, c, d]` byte offsets (`8 * idx`) for the 8 quarter-rounds per
+BLAKE2b-512 round (`4` column + `4` diagonal, `32` bytes total). -/
+def seedMixGIdxByteOffs : List UInt8 :=
+  ([ 0,  4,  8, 12,   1,  5,  9, 13,   2,  6, 10, 14,   3,  7, 11, 15,
+     0,  5, 10, 15,   1,  6, 11, 12,   2,  7,  8, 13,   3,  4,  9, 14 ] : List Nat).map
+    fun idx => UInt8.ofNat (8 * idx)
+
+theorem seedMixGIdxByteOffs_length : seedMixGIdxByteOffs.length = 32 := rfl
+
 /-- Read-only prover shell data at `addr`:
 1. 31-instruction `proverSeccompFilter` (`248` bytes);
 2. `struct sock_fprog` (`16` bytes);
 3. 4-byte LE `defaultMxcsr` (`0x00001F80`);
 4. 64-byte deterministic KAT seed block (`katSeedPayload det?`);
-5. Error diagnostic strings (`ProverMessage.all`). -/
+5. 128-byte `BLAKE2b-512("ix/v7zk/seedmix\0")` init vector (`seedMixInitBytes`);
+6. 192-byte `SIGMA` byte-offset schedule (`seedMixSigmaByteOffs`);
+7. 32-byte quarter-round `v`-index byte-offset table (`seedMixGIdxByteOffs`);
+8. Error diagnostic strings (`ProverMessage.all`). -/
 @[irreducible]
 def proverDataBytes (arity : Nat) (det? : Option ByteArray) (addr : Nat) : ByteArray :=
   ⟨(proverSeccompFilter ++ le16 proverSeccompBpf.length ++ List.replicate 6 (0 : UInt8) ++ le64 addr ++
     le32 defaultMxcsr ++ katSeedPayload det? ++
+    seedMixInitBytes ++ seedMixSigmaByteOffs ++ seedMixGIdxByteOffs ++
     (ProverMessage.all.flatMap fun (m : ProverMessage) => (m.text arity).toUTF8.toList)).toArray⟩
 
 def proverFprogAddr (addr : Nat) : Nat :=
@@ -1240,9 +1290,18 @@ def proverMxcsrAddr (addr : Nat) : Nat :=
 def proverKatSeedAddr (addr : Nat) : Nat :=
   proverMxcsrAddr addr + 4
 
+def proverSeedMixInitAddr (addr : Nat) : Nat :=
+  proverKatSeedAddr addr + 64
+
+def proverSeedMixSigmaAddr (addr : Nat) : Nat :=
+  proverSeedMixInitAddr addr + 128
+
+def proverSeedMixGIdxAddr (addr : Nat) : Nat :=
+  proverSeedMixSigmaAddr addr + 192
+
 def proverMessageAt (arity addr : Nat) (m : ProverMessage) : Nat × Nat :=
   let before := ProverMessage.all.takeWhile (· != m)
-  (proverKatSeedAddr addr + 64 +
+  (proverSeedMixGIdxAddr addr + 32 +
     (before.map fun (m' : ProverMessage) => (m'.text arity).utf8ByteSize).sum,
    (m.text arity).utf8ByteSize)
 
@@ -1283,6 +1342,10 @@ private def shlI (r : GPR) (n : Nat) : Shell.Instr :=
   ins (.op { mn := .shl, w := .w64, form := .MI } [.reg r, .imm (UInt64.ofNat n)])
 private def shrI (r : GPR) (n : Nat) : Shell.Instr :=
   ins (.op { mn := .shr, w := .w64, form := .MI } [.reg r, .imm (UInt64.ofNat n)])
+private def rorI (r : GPR) (n : Nat) : Shell.Instr :=
+  ins (.op { mn := .ror, w := .w64, form := .MI } [.reg r, .imm (UInt64.ofNat n)])
+private def andI (r : GPR) (v : Nat) : Shell.Instr :=
+  ins (X86.Instr.alu .and .w64 r (.imm (UInt32.ofNat v)))
 private def callBlk (b : Nat) : Shell.Instr := ins (.call (UInt32.ofNat b))
 private def cmpI (r : GPR) (v : Nat) (c : Condition) (t f : Nat) : Terminator :=
   Terminator.compare { width := .w64, left := r, right := .imm (UInt32.ofNat v) }
@@ -1299,10 +1362,10 @@ private def blk (is : Array Shell.Instr) (t : Terminator) : Shell.Block :=
 
 end Builders
 
-/-! ## Block Numbers for `proverShell` (64 blocks) -/
+/-! ## Block Numbers for `proverShell` (97 blocks) -/
 
 namespace PB
--- Pre-seccomp phase (blocks 0..9): ldmxcsr -> AT_RANDOM/getrandom or KAT -> prctl -> seccomp
+-- Pre-seccomp phase (blocks 0..12): ldmxcsr -> AT_RANDOM/getrandom + in-place BLAKE2b-512 seedmix (or KAT) -> prctl -> seccomp
 def start := 0
 def seedAuxvInit := 1
 def seedEnvLoop := 2
@@ -1310,89 +1373,205 @@ def seedAuxvLoop := 3
 def seedAuxvCheck := 4
 def seedAuxvCopy := 5
 def seedGetrandom := 6
-def seedKatCopy := 7
-def prctl := 8
-def seccomp := 9
--- Post-confinement setup & madvise (blocks 10..21)
-def args := 10
-def madviseArenaCheck := 11
-def madviseArenaSys := 12
-def madviseSharedCheck := 13
-def madviseSharedSys := 14
-def loopInit := 15
-def loopHead := 16
-def parseArg := 17
-def parseErr := 18
-def storeArg := 19
-def checkThreads := 20
-def checkThreadsHi := 21
--- Worker spawn & execution (blocks 22..37); export call order: start(0), workerRun(28), workerCallRoot(30), workerCallInit(37)
-def spawnInit := 22
-def spawnHead := 23
-def spawnOne := 24
-def spawnCheck := 25
-def spawnNext := 26
-def parentEntry := 27
-def workerRun := 28
-def workerInitBack := 29
-def workerCallRoot := 30
-def workerRootBack := 31
-def workerResult := 32
-def workerStore := 33
-def workerAbiErr := 34
-def workerStatusErr := 35
-def workerNotVal := 36
-def workerCallInit := 37
--- Exit, join, reduce, output (decimalNat | rawBytesSlice), zeroizeExit (blocks 38..63)
-def workerDone := 38
-def threadExit := 39
-def joinInit := 40
-def joinHead := 41
-def joinSlot := 42
-def joinWait := 43
-def joinFutex := 44
-def joinFutexEagain := 45
-def joinFutexEintr := 46
-def joinNext := 47
-def reduceInit := 48
-def reduceHead := 49
-def reduceStep := 50
-def reduceCombine := 51
-def render := 52
-def digit := 53
-def output := 54
-def outputRaw := 55
-def zeroizeExit := 56
-def exitGroup := 57
-def write := 58
-def writeSys := 59
-def writeAdv := 60
-def writeStep := 61
-def writeRet := 62
-def writeErr := 63
-def parse := 64
-def parseLoop := 65
-def parseDigit := 66
-def parseMul := 67
-def parseOvf1 := 68
-def parseAdd := 69
-def parseOvf2 := 70
-def parseNext := 71
-def parseDone := 72
-def parseBad := 73
-def fail := 74
-def fail2 := 75
-def fail3 := 76
-def fail4 := 77
-def fail70 := 78
-def fail71 := 79
-def report := 80
-def message (m : ProverMessage) : Nat := 81 + (ProverMessage.all.takeWhile (· != m)).length
+def seedMixInit := 7
+def seedMixLoop := 8
+def seedMixFin := 9
+def seedKatCopy := 10
+def prctl := 11
+def seccomp := 12
+-- Post-confinement setup & madvise (blocks 13..24)
+def args := 13
+def madviseArenaCheck := 14
+def madviseArenaSys := 15
+def madviseSharedCheck := 16
+def madviseSharedSys := 17
+def loopInit := 18
+def loopHead := 19
+def parseArg := 20
+def parseErr := 21
+def storeArg := 22
+def checkThreads := 23
+def checkThreadsHi := 24
+-- Worker spawn & execution (blocks 25..40); export call order: start(0), workerRun(31), workerCallRoot(33), workerCallInit(40)
+def spawnInit := 25
+def spawnHead := 26
+def spawnOne := 27
+def spawnCheck := 28
+def spawnNext := 29
+def parentEntry := 30
+def workerRun := 31
+def workerInitBack := 32
+def workerCallRoot := 33
+def workerRootBack := 34
+def workerResult := 35
+def workerStore := 36
+def workerAbiErr := 37
+def workerStatusErr := 38
+def workerNotVal := 39
+def workerCallInit := 40
+-- Exit, join, reduce, output (decimalNat | rawBytesSlice), zeroizeExit (blocks 41..96)
+def workerDone := 41
+def threadExit := 42
+def joinInit := 43
+def joinHead := 44
+def joinSlot := 45
+def joinWait := 46
+def joinFutex := 47
+def joinFutexEagain := 48
+def joinFutexEintr := 49
+def joinNext := 50
+def reduceInit := 51
+def reduceHead := 52
+def reduceStep := 53
+def reduceCombine := 54
+def render := 55
+def digit := 56
+def output := 57
+def outputRaw := 58
+def zeroizeExit := 59
+def exitGroup := 60
+def write := 61
+def writeSys := 62
+def writeAdv := 63
+def writeStep := 64
+def writeRet := 65
+def writeErr := 66
+def parse := 67
+def parseLoop := 68
+def parseDigit := 69
+def parseMul := 70
+def parseOvf1 := 71
+def parseAdd := 72
+def parseOvf2 := 73
+def parseNext := 74
+def parseDone := 75
+def parseBad := 76
+def fail := 77
+def fail2 := 78
+def fail3 := 79
+def fail4 := 80
+def fail70 := 81
+def fail71 := 82
+def report := 83
+def message (m : ProverMessage) : Nat := 84 + (ProverMessage.all.takeWhile (· != m)).length
 end PB
 
 private def proverMessageBlock (s : ProverShellSpec) (m : ProverMessage) : Shell.Block :=
   let (a, n) := proverMessageAt s.arity s.data m
   blk #[movI .rsi a, movI .rdx n, movI .r15 m.status] (jump PB.report)
+
+/-- Pre-seccomp `BLAKE2b-512("ix/v7zk/seedmix\0")` initialization (`PB.seedMixInit`):
+copies `[ctrlBase + 48 .. +96)` (`AT_RANDOM(16 B) || getrandom(32 B)`) into scratch
+`m[0..5]` (`ctrlBase + 256..+304`), zeroes `m[6..15]` (`+304..+384`), initializes `v[0..15]`
+(`+384..+512`) from `seedMixInitBytes`, and sets up loop registers `(r14, r13, r11, r12)`
+while preserving `r15` (initial Linux `rsp`) and `rsp` untouched. -/
+def seedMixInitInstrs (dataAddr : Nat) : Array Shell.Instr :=
+  #[movI .r14 ctrlBase,
+    -- Copy AT_RANDOM(16 B) || getrandom(32 B) from [ctrlBase+48..+96) to m[0..5] at [ctrlBase+256..+304)
+    ld .rax (addr .r14 (proverSeedOff + 0)),  st (addr .r14 (proverSeedScratchOff + 0))  .rax,
+    ld .rax (addr .r14 (proverSeedOff + 8)),  st (addr .r14 (proverSeedScratchOff + 8))  .rax,
+    ld .rax (addr .r14 (proverSeedOff + 16)), st (addr .r14 (proverSeedScratchOff + 16)) .rax,
+    ld .rax (addr .r14 (proverSeedOff + 24)), st (addr .r14 (proverSeedScratchOff + 24)) .rax,
+    ld .rax (addr .r14 (proverSeedOff + 32)), st (addr .r14 (proverSeedScratchOff + 32)) .rax,
+    ld .rax (addr .r14 (proverSeedOff + 40)), st (addr .r14 (proverSeedScratchOff + 40)) .rax,
+    -- Zero m[6..15] at [ctrlBase+304..+384)
+    movI .rax 0,
+    st (addr .r14 (proverSeedScratchOff + 48))  .rax, st (addr .r14 (proverSeedScratchOff + 56))  .rax,
+    st (addr .r14 (proverSeedScratchOff + 64))  .rax, st (addr .r14 (proverSeedScratchOff + 72))  .rax,
+    st (addr .r14 (proverSeedScratchOff + 80))  .rax, st (addr .r14 (proverSeedScratchOff + 88))  .rax,
+    st (addr .r14 (proverSeedScratchOff + 96))  .rax, st (addr .r14 (proverSeedScratchOff + 104)) .rax,
+    st (addr .r14 (proverSeedScratchOff + 112)) .rax, st (addr .r14 (proverSeedScratchOff + 120)) .rax,
+    -- Initialize v[0..15] at [ctrlBase+384..+512) from seedMixInitBytes
+    movI .rsi (proverSeedMixInitAddr dataAddr),
+    ld .rax (addr .rsi 0),   st (addr .r14 (proverSeedScratchOff + 128)) .rax,
+    ld .rax (addr .rsi 8),   st (addr .r14 (proverSeedScratchOff + 136)) .rax,
+    ld .rax (addr .rsi 16),  st (addr .r14 (proverSeedScratchOff + 144)) .rax,
+    ld .rax (addr .rsi 24),  st (addr .r14 (proverSeedScratchOff + 152)) .rax,
+    ld .rax (addr .rsi 32),  st (addr .r14 (proverSeedScratchOff + 160)) .rax,
+    ld .rax (addr .rsi 40),  st (addr .r14 (proverSeedScratchOff + 168)) .rax,
+    ld .rax (addr .rsi 48),  st (addr .r14 (proverSeedScratchOff + 176)) .rax,
+    ld .rax (addr .rsi 56),  st (addr .r14 (proverSeedScratchOff + 184)) .rax,
+    ld .rax (addr .rsi 64),  st (addr .r14 (proverSeedScratchOff + 192)) .rax,
+    ld .rax (addr .rsi 72),  st (addr .r14 (proverSeedScratchOff + 200)) .rax,
+    ld .rax (addr .rsi 80),  st (addr .r14 (proverSeedScratchOff + 208)) .rax,
+    ld .rax (addr .rsi 88),  st (addr .r14 (proverSeedScratchOff + 216)) .rax,
+    ld .rax (addr .rsi 96),  st (addr .r14 (proverSeedScratchOff + 224)) .rax,
+    ld .rax (addr .rsi 104), st (addr .r14 (proverSeedScratchOff + 232)) .rax,
+    ld .rax (addr .rsi 112), st (addr .r14 (proverSeedScratchOff + 240)) .rax,
+    ld .rax (addr .rsi 120), st (addr .r14 (proverSeedScratchOff + 248)) .rax,
+    -- Set up loop registers (preserving r15 and rsp untouched)
+    movI .r14 (ctrlBase + proverSeedScratchOff),
+    movI .r13 (proverSeedMixSigmaAddr dataAddr),
+    movI .r11 (proverSeedMixGIdxAddr dataAddr),
+    movI .r12 0]
+
+/-- Single RFC 7693 §3.1 quarter-round loop body (`PB.seedMixLoop`, 96 iterations = 12 rounds × 8 G):
+zero stack touches, preserves `r15` untouched. -/
+def seedMixLoopInstrs : Array Shell.Instr :=
+  #[-- Load message words x = m[sigma[2k]], y = m[sigma[2k+1]]
+    ld8 .rdi (addr .r13 0),
+    ld8 .rsi (addr .r13 1),
+    ld .rdi (addr .r14 0 (some .rdi) .one),
+    ld .rsi (addr .r14 0 (some .rsi) .one),
+    -- Load quarter-round byte offsets (ia, ib, ic, id) from gIdx[4 * (k % 8)]
+    movR .rbp .r12,
+    andI .rbp 7,
+    shlI .rbp 2,
+    ld8 .r8  (addr .r11 0 (some .rbp) .one),
+    ld8 .r9  (addr .r11 1 (some .rbp) .one),
+    ld8 .r10 (addr .r11 2 (some .rbp) .one),
+    ld8 .rbp (addr .r11 3 (some .rbp) .one),
+    -- Load (a, b, c, d) from v[ia, ib, ic, id]
+    ld .rax (addr .r14 128 (some .r8)  .one),
+    ld .rbx (addr .r14 128 (some .r9)  .one),
+    ld .rcx (addr .r14 128 (some .r10) .one),
+    ld .rdx (addr .r14 128 (some .rbp) .one),
+    -- RFC 7693 §3.1 G(a, b, c, d, x, y)
+    addR .rax .rbx, addR .rax .rdi, xorR .rdx .rax, rorI .rdx 32,
+    addR .rcx .rdx, xorR .rbx .rcx, rorI .rbx 24,
+    addR .rax .rbx, addR .rax .rsi, xorR .rdx .rax, rorI .rdx 16,
+    addR .rcx .rdx, xorR .rbx .rcx, rorI .rbx 63,
+    -- Store updated (a, b, c, d) back to v[ia, ib, ic, id]
+    st (addr .r14 128 (some .r8)  .one) .rax,
+    st (addr .r14 128 (some .r9)  .one) .rbx,
+    st (addr .r14 128 (some .r10) .one) .rcx,
+    st (addr .r14 128 (some .rbp) .one) .rdx,
+    -- Advance sigma pointer (+2 B) and iteration counter (+1)
+    addI .r13 2,
+    addI .r12 1]
+
+/-- Pre-seccomp `BLAKE2b-512("ix/v7zk/seedmix\0")` finalization (`PB.seedMixFin`):
+writes the full 64-byte uniform digest `h0[i] ^ v[i] ^ v[i+8]` into `[ctrlBase + 48 .. +112)`
+and zeroizes all 256 scratch bytes `[ctrlBase + 256 .. +512)` before `PB.prctl`, preserving `r15`. -/
+def seedMixFinInstrs (dataAddr : Nat) : Array Shell.Instr :=
+  #[movI .r14 ctrlBase, movI .rsi (proverSeedMixInitAddr dataAddr),
+    -- Finalize out[i] = h0[i] ^ v[i] ^ v[i+8] into [ctrlBase+48..+112)
+    ld .rax (addr .rsi 0),  ld .rcx (addr .r14 (proverSeedScratchOff + 128)), xorR .rax .rcx, ld .rcx (addr .r14 (proverSeedScratchOff + 192)), xorR .rax .rcx, st (addr .r14 (proverSeedOff + 0))  .rax,
+    ld .rax (addr .rsi 8),  ld .rcx (addr .r14 (proverSeedScratchOff + 136)), xorR .rax .rcx, ld .rcx (addr .r14 (proverSeedScratchOff + 200)), xorR .rax .rcx, st (addr .r14 (proverSeedOff + 8))  .rax,
+    ld .rax (addr .rsi 16), ld .rcx (addr .r14 (proverSeedScratchOff + 144)), xorR .rax .rcx, ld .rcx (addr .r14 (proverSeedScratchOff + 208)), xorR .rax .rcx, st (addr .r14 (proverSeedOff + 16)) .rax,
+    ld .rax (addr .rsi 24), ld .rcx (addr .r14 (proverSeedScratchOff + 152)), xorR .rax .rcx, ld .rcx (addr .r14 (proverSeedScratchOff + 216)), xorR .rax .rcx, st (addr .r14 (proverSeedOff + 24)) .rax,
+    ld .rax (addr .rsi 32), ld .rcx (addr .r14 (proverSeedScratchOff + 160)), xorR .rax .rcx, ld .rcx (addr .r14 (proverSeedScratchOff + 224)), xorR .rax .rcx, st (addr .r14 (proverSeedOff + 32)) .rax,
+    ld .rax (addr .rsi 40), ld .rcx (addr .r14 (proverSeedScratchOff + 168)), xorR .rax .rcx, ld .rcx (addr .r14 (proverSeedScratchOff + 232)), xorR .rax .rcx, st (addr .r14 (proverSeedOff + 40)) .rax,
+    ld .rax (addr .rsi 48), ld .rcx (addr .r14 (proverSeedScratchOff + 176)), xorR .rax .rcx, ld .rcx (addr .r14 (proverSeedScratchOff + 240)), xorR .rax .rcx, st (addr .r14 (proverSeedOff + 48)) .rax,
+    ld .rax (addr .rsi 56), ld .rcx (addr .r14 (proverSeedScratchOff + 184)), xorR .rax .rcx, ld .rcx (addr .r14 (proverSeedScratchOff + 248)), xorR .rax .rcx, st (addr .r14 (proverSeedOff + 56)) .rax,
+    -- Zeroize all 256 scratch bytes [ctrlBase+256..+512)
+    movI .rax 0,
+    st (addr .r14 (proverSeedScratchOff + 0))   .rax, st (addr .r14 (proverSeedScratchOff + 8))   .rax,
+    st (addr .r14 (proverSeedScratchOff + 16))  .rax, st (addr .r14 (proverSeedScratchOff + 24))  .rax,
+    st (addr .r14 (proverSeedScratchOff + 32))  .rax, st (addr .r14 (proverSeedScratchOff + 40))  .rax,
+    st (addr .r14 (proverSeedScratchOff + 48))  .rax, st (addr .r14 (proverSeedScratchOff + 56))  .rax,
+    st (addr .r14 (proverSeedScratchOff + 64))  .rax, st (addr .r14 (proverSeedScratchOff + 72))  .rax,
+    st (addr .r14 (proverSeedScratchOff + 80))  .rax, st (addr .r14 (proverSeedScratchOff + 88))  .rax,
+    st (addr .r14 (proverSeedScratchOff + 96))  .rax, st (addr .r14 (proverSeedScratchOff + 104)) .rax,
+    st (addr .r14 (proverSeedScratchOff + 112)) .rax, st (addr .r14 (proverSeedScratchOff + 120)) .rax,
+    st (addr .r14 (proverSeedScratchOff + 128)) .rax, st (addr .r14 (proverSeedScratchOff + 136)) .rax,
+    st (addr .r14 (proverSeedScratchOff + 144)) .rax, st (addr .r14 (proverSeedScratchOff + 152)) .rax,
+    st (addr .r14 (proverSeedScratchOff + 160)) .rax, st (addr .r14 (proverSeedScratchOff + 168)) .rax,
+    st (addr .r14 (proverSeedScratchOff + 176)) .rax, st (addr .r14 (proverSeedScratchOff + 184)) .rax,
+    st (addr .r14 (proverSeedScratchOff + 192)) .rax, st (addr .r14 (proverSeedScratchOff + 200)) .rax,
+    st (addr .r14 (proverSeedScratchOff + 208)) .rax, st (addr .r14 (proverSeedScratchOff + 216)) .rax,
+    st (addr .r14 (proverSeedScratchOff + 224)) .rax, st (addr .r14 (proverSeedScratchOff + 232)) .rax,
+    st (addr .r14 (proverSeedScratchOff + 240)) .rax, st (addr .r14 (proverSeedScratchOff + 248)) .rax]
 
 /-- Exact 10-instruction zeroize-on-exit sequence (`PB.zeroizeExit`): clears ALL 8 qwords
 (`64` bytes) of `[ctrlBase + 48 .. ctrlBase + 112)` while preserving exit code `rdi`. -/
@@ -1437,7 +1616,7 @@ def proverShell (s : ProverShellSpec) : Shell.Program :=
     else
       blk #[movI .rdi (ctrlBase + proverSeedOff + 16), movI .rsi 32, movI .rdx 0,
             movI .rax nrGetrandom, .syscall]
-        (cmpI .rax 32 .eq PB.prctl (PB.message .seedErr))
+        (cmpI .rax 32 .eq PB.seedMixInit (PB.message .seedErr))
   { blocks := #[
       -- 0 start: ldmxcsr 0x1F80, save initial rsp in r15, zero seed slot [ctrlBase+48..+112)
       blk (#[.callExport mxcsrInitSymbol, movR .r15 .rsp] ++ zeroizeSeedInstrs)
@@ -1448,9 +1627,9 @@ def proverShell (s : ProverShellSpec) : Shell.Program :=
       -- 2 seedEnvLoop: skip envp NULL-terminated pointer array
       blk #[ld .rax (addr .rsi 0), addI .rsi 8]
         (ifNonzero .rax PB.seedEnvLoop PB.seedAuxvLoop),
-      -- 3 seedAuxvLoop: read (a_type, a_val) pair from Linux ELF auxv
+      -- 3 seedAuxvLoop: read (a_type, a_val) pair from Linux ELF auxv; fail closed on AT_NULL!
       blk #[ld .rax (addr .rsi 0), ld .rdx (addr .rsi 8), addI .rsi 16]
-        (cmpI .rax atNull .eq PB.seedGetrandom PB.seedAuxvCheck),
+        (cmpI .rax atNull .eq (PB.message .seedErr) PB.seedAuxvCheck),
       -- 4 seedAuxvCheck: match AT_RANDOM (25)
       blk #[] (cmpI .rax atRandom .eq PB.seedAuxvCopy PB.seedAuxvLoop),
       -- 5 seedAuxvCopy: copy 16 kernel AT_RANDOM bytes into [ctrlBase+48..+64)
@@ -1460,7 +1639,13 @@ def proverShell (s : ProverShellSpec) : Shell.Program :=
         (jump PB.seedGetrandom),
       -- 6 seedGetrandom: pre-seccomp getrandom(ctrlBase+64, 32, 0) (omitted in KAT mode)
       getrandomBlk,
-      -- 7 seedKatCopy: copy 64-byte deterministic KAT seed into [ctrlBase+48..+112), set mode = 1
+      -- 7 seedMixInit: load AT_RANDOM||getrandom (48 B) into m[0..15] and seedMixInitBytes into v[0..15]
+      blk (seedMixInitInstrs s.data) (jump PB.seedMixLoop),
+      -- 8 seedMixLoop: 96 quarter-rounds (12 rounds × 8 G) of RFC 7693 BLAKE2b-512
+      blk seedMixLoopInstrs (cmpI .r12 96 .unsignedLt PB.seedMixLoop PB.seedMixFin),
+      -- 9 seedMixFin: store 64-byte BLAKE2b-512("ix/v7zk/seedmix\0") digest to [ctrlBase+48..+112) and zeroize scratch
+      blk (seedMixFinInstrs s.data) (jump PB.prctl),
+      -- 10 seedKatCopy: copy 64-byte deterministic KAT seed into [ctrlBase+48..+112), set mode = 1
       blk #[movI .r14 ctrlBase, movI .rsi (proverKatSeedAddr s.data),
             ld .rax (addr .rsi 0),  st (addr .r14 (proverSeedOff + 0))  .rax,
             ld .rax (addr .rsi 8),  st (addr .r14 (proverSeedOff + 8))  .rax,
@@ -1472,10 +1657,10 @@ def proverShell (s : ProverShellSpec) : Shell.Program :=
             ld .rax (addr .rsi 56), st (addr .r14 (proverSeedOff + 56)) .rax,
             movI .rax 1, st (addr .r14 proverSeedModeOff) .rax]
         (jump PB.prctl),
-      -- 8 prctl: prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
+      -- 11 prctl: prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
       blk #[movI .rax nrPrctl, movI .rdi 38, movI .rsi 1, movI .rdx 0, movI .r10 0, movI .r8 0, .syscall]
         (ifNonzero .rax (PB.message .confine) PB.seccomp),
-      -- 9 seccomp: seccomp(SECCOMP_SET_MODE_FILTER, 0, proverFprogAddr)
+      -- 12 seccomp: seccomp(SECCOMP_SET_MODE_FILTER, 0, proverFprogAddr)
       blk #[movI .rax nrSeccomp, movI .rdi 1, movI .rsi 0, movI .rdx (proverFprogAddr s.data), .syscall]
         (ifNonzero .rax (PB.message .confine) PB.args),
       -- 10 args: read argc/argv from saved r15, switch to parent shell stack, init header & barrier
@@ -1675,7 +1860,7 @@ def proverShell (s : ProverShellSpec) : Shell.Program :=
       proverMessageBlock s .seedErr
     ] }
 
-theorem proverShell_blocks_size (s : ProverShellSpec) : (proverShell s).blocks.size = 94 := rfl
+theorem proverShell_blocks_size (s : ProverShellSpec) : (proverShell s).blocks.size = 97 := rfl
 
 theorem proverShell_valid_rawOs :
     (proverShell { arity := 2, root := "cx_worker", config := ProverShellConfig.compact,
@@ -1694,7 +1879,7 @@ theorem proverShell_valid_decimal :
                    data := fileBase }).valid = true := by
   decide +kernel
 
-/-! ## 7. Static Confinement, Pre-Seccomp `getrandom`, & Real `ByteEval` Zeroize-on-Exit Proofs -/
+/-! ## 7. Static Confinement, Pre-Seccomp `getrandom` & `seedMix`, & Real `ByteEval` Zeroize-on-Exit Proofs -/
 
 /-- The exact 10 blocks permitted to contain `.syscall` in `proverShell` (3 pre-seccomp:
 `PB.seedGetrandom`, `PB.prctl`, `PB.seccomp`; 7 post-confinement: `PB.madviseArenaSys`,
@@ -1711,9 +1896,9 @@ theorem proverShell_syscall_blocks_confined (s : ProverShellSpec) (idx : Nat)
     (hi : idx < (proverShell s).blocks.size)
     (hsys : blockHasSyscall ((proverShell s).blocks[idx]'hi) = true) :
     idx ∈ proverAllowedSyscallBlocks := by
-  have hlt : idx < 94 := hi
+  have hlt : idx < 97 := hi
   rcases s with ⟨arity, root, red, cfg, data, shSz⟩
-  have hnot : ∀ (v : Nat) (hv : v < 94), v ∉ proverAllowedSyscallBlocks →
+  have hnot : ∀ (v : Nat) (hv : v < 97), v ∉ proverAllowedSyscallBlocks →
       blockHasSyscall ((proverShell { arity, root, reduce := red, config := cfg, data, sharedInputSize := shSz }).blocks[v]'hv) = false := by
     intro v hv hni
     have hred : ∀ op : ReduceOp,
@@ -1723,30 +1908,30 @@ theorem proverShell_syscall_blocks_confined (s : ProverShellSpec) (idx : Nat)
         blockHasSyscall (proverMessageBlock { arity, root, reduce := red, config := cfg, data, sharedInputSize := shSz } m) = false := by
       intro m; rfl
     match v, hv with
-    | 6, _ | 8, _ | 9, _ | 12, _ | 14, _ | 24, _ | 39, _ | 44, _ | 57, _ | 59, _ =>
+    | 6, _ | 11, _ | 12, _ | 15, _ | 17, _ | 27, _ | 42, _ | 47, _ | 60, _ | 62, _ =>
         exact False.elim (hni (by decide))
-    | 51, _ => exact hred red
-    | 81, _ => exact hmsg .count
-    | 82, _ => exact hmsg .numeral
-    | 83, _ => exact hmsg .threads
-    | 84, _ => exact hmsg .heap
-    | 85, _ => exact hmsg .stack
-    | 86, _ => exact hmsg .overflow
-    | 87, _ => exact hmsg .trap
-    | 88, _ => exact hmsg .abi
-    | 89, _ => exact hmsg .notValue
-    | 90, _ => exact hmsg .confine
-    | 91, _ => exact hmsg .cloneErr
-    | 92, _ => exact hmsg .futexErr
-    | 93, _ => exact hmsg .seedErr
-    | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 7, _ | 10, _ | 11, _ | 13, _
-    | 15, _ | 16, _ | 17, _ | 18, _ | 19, _ | 20, _ | 21, _ | 22, _ | 23, _ | 25, _
-    | 26, _ | 27, _ | 28, _ | 29, _ | 30, _ | 31, _ | 32, _ | 33, _ | 34, _ | 35, _
-    | 36, _ | 37, _ | 38, _ | 40, _ | 41, _ | 42, _ | 43, _ | 45, _ | 46, _ | 47, _
-    | 48, _ | 49, _ | 50, _ | 52, _ | 53, _ | 54, _ | 55, _ | 56, _ | 58, _ | 60, _
-    | 61, _ | 62, _ | 63, _ | 64, _ | 65, _ | 66, _ | 67, _ | 68, _ | 69, _ | 70, _
-    | 71, _ | 72, _ | 73, _ | 74, _ | 75, _ | 76, _ | 77, _ | 78, _ | 79, _ | 80, _ => rfl
-    | _ + 94, hv => exact absurd hv (by omega)
+    | 54, _ => exact hred red
+    | 84, _ => exact hmsg .count
+    | 85, _ => exact hmsg .numeral
+    | 86, _ => exact hmsg .threads
+    | 87, _ => exact hmsg .heap
+    | 88, _ => exact hmsg .stack
+    | 89, _ => exact hmsg .overflow
+    | 90, _ => exact hmsg .trap
+    | 91, _ => exact hmsg .abi
+    | 92, _ => exact hmsg .notValue
+    | 93, _ => exact hmsg .confine
+    | 94, _ => exact hmsg .cloneErr
+    | 95, _ => exact hmsg .futexErr
+    | 96, _ => exact hmsg .seedErr
+    | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 7, _ | 8, _ | 9, _ | 10, _ | 13, _ | 14, _ | 16, _
+    | 18, _ | 19, _ | 20, _ | 21, _ | 22, _ | 23, _ | 24, _ | 25, _ | 26, _ | 28, _
+    | 29, _ | 30, _ | 31, _ | 32, _ | 33, _ | 34, _ | 35, _ | 36, _ | 37, _ | 38, _
+    | 39, _ | 40, _ | 41, _ | 43, _ | 44, _ | 45, _ | 46, _ | 48, _ | 49, _ | 50, _
+    | 51, _ | 52, _ | 53, _ | 55, _ | 56, _ | 57, _ | 58, _ | 59, _ | 61, _ | 63, _
+    | 64, _ | 65, _ | 66, _ | 67, _ | 68, _ | 69, _ | 70, _ | 71, _ | 72, _ | 73, _
+    | 74, _ | 75, _ | 76, _ | 77, _ | 78, _ | 79, _ | 80, _ | 81, _ | 82, _ | 83, _ => rfl
+    | _ + 97, hv => exact absurd hv (by omega)
   by_cases hmem : idx ∈ proverAllowedSyscallBlocks
   · exact hmem
   · exact False.elim (Bool.noConfusion (hsys.symm.trans (hnot idx hlt hmem)))
@@ -1758,49 +1943,103 @@ def blockTermTargets (b : Shell.Block) : List Nat :=
   | .branch _ _ _ y n _ => [y.toNat, n.toNat]
   | .ret => []
 
+/-- Extract internal block `call` targets of a `Shell.Block`. -/
+def blockCallTargets (b : Shell.Block) : List Nat :=
+  b.instructions.toList.filterMap fun
+    | .instr (.call t) => some t.toNat
+    | _ => none
+
+private def blockTargetsClosedFrom (minB : Nat) (b : Shell.Block) : Bool :=
+  (blockTermTargets b).all (fun t => decide (minB ≤ t)) &&
+  (blockCallTargets b).all (fun t => decide (minB ≤ t))
+
+private theorem blockTargetsClosedFrom_sound {minB : Nat} {b : Shell.Block}
+    (h : blockTargetsClosedFrom minB b = true) :
+    (∀ t ∈ blockTermTargets b, minB ≤ t) ∧
+    (∀ t ∈ blockCallTargets b, minB ≤ t) := by
+  simp only [blockTargetsClosedFrom, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  exact h
+
+/-- **Post-Seccomp Control-Flow Closure Theorem (`proverShell_postSeccomp_closed`)**:
+for ANY `ProverShellSpec`, NO post-confinement block (`b ≥ PB.args = 13`) can jump, branch,
+or `call` back into ANY pre-seccomp block (`< PB.args = 13`), sealing `PB.seedAuxv*`,
+`PB.seedGetrandom`, `PB.seedMix*`, `PB.seedKatCopy`, `PB.prctl`, and `PB.seccomp` strictly
+before seccomp confinement! -/
+theorem proverShell_postSeccomp_closed (s : ProverShellSpec) :
+    ∀ (b : Nat) (hb : b < (proverShell s).blocks.size), PB.args ≤ b →
+      (∀ t ∈ blockTermTargets ((proverShell s).blocks[b]'hb), PB.args ≤ t) ∧
+      (∀ t ∈ blockCallTargets ((proverShell s).blocks[b]'hb), PB.args ≤ t) := by
+  intro b hb hge
+  apply blockTargetsClosedFrom_sound
+  have hlt : b < 97 := hb
+  rcases s with ⟨arity, root, red, cfg, data, shSz⟩
+  have hmsg : ∀ m : ProverMessage,
+      blockTargetsClosedFrom PB.args (proverMessageBlock { arity, root, reduce := red, config := cfg, data, sharedInputSize := shSz } m) = true := by
+    intro m; rfl
+  match b, hlt with
+  | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ | 8, _ | 9, _ | 10, _ | 11, _ | 12, _ =>
+      exact absurd hge (by decide)
+  | 52, _ => rcases cfg with ⟨_, _, _, om, _⟩; cases om <;> rfl
+  | 54, _ => cases red <;> rfl
+  | 84, _ => exact hmsg .count
+  | 85, _ => exact hmsg .numeral
+  | 86, _ => exact hmsg .threads
+  | 87, _ => exact hmsg .heap
+  | 88, _ => exact hmsg .stack
+  | 89, _ => exact hmsg .overflow
+  | 90, _ => exact hmsg .trap
+  | 91, _ => exact hmsg .abi
+  | 92, _ => exact hmsg .notValue
+  | 93, _ => exact hmsg .confine
+  | 94, _ => exact hmsg .cloneErr
+  | 95, _ => exact hmsg .futexErr
+  | 96, _ => exact hmsg .seedErr
+  | 13, _ | 14, _ | 15, _ | 16, _ | 17, _ | 18, _ | 19, _ | 20, _ | 21, _ | 22, _
+  | 23, _ | 24, _ | 25, _ | 26, _ | 27, _ | 28, _ | 29, _ | 30, _ | 31, _ | 32, _
+  | 33, _ | 34, _ | 35, _ | 36, _ | 37, _ | 38, _ | 39, _ | 40, _ | 41, _ | 42, _
+  | 43, _ | 44, _ | 45, _ | 46, _ | 47, _ | 48, _ | 49, _ | 50, _ | 51, _ | 53, _
+  | 55, _ | 56, _ | 57, _ | 58, _ | 59, _ | 60, _ | 61, _ | 62, _ | 63, _ | 64, _
+  | 65, _ | 66, _ | 67, _ | 68, _ | 69, _ | 70, _ | 71, _ | 72, _ | 73, _ | 74, _
+  | 75, _ | 76, _ | 77, _ | 78, _ | 79, _ | 80, _ | 81, _ | 82, _ | 83, _ => rfl
+  | _ + 97, hv => exact absurd hv (by omega)
+
 /-- **Pre-Seccomp `getrandom` Isolation Theorem (`proverShell_getrandom_strictly_pre_seccomp`)**:
-1. `PB.seedGetrandom` (`6`) is strictly less than `PB.prctl` (`8`) and `PB.seccomp` (`9`);
+1. `PB.seedGetrandom` (`6`) < `PB.prctl` (`11`) < `PB.seccomp` (`12`) < `PB.args` (`13`);
 2. In deterministic KAT mode (`s.config.deterministicSeed?.isSome = true`), `PB.seedGetrandom`
    emits ZERO `.syscall` instructions;
-3. NO post-confinement block (`b ≥ PB.args = 10`) can EVER jump or branch back to any
-   pre-seccomp block (`< PB.args = 10`) — so zero entropy syscalls can execute after `seccomp`! -/
+3. NO post-confinement block (`b ≥ PB.args = 13`) can EVER jump or branch back to any
+   pre-seccomp block (`< PB.args = 13`) — so zero entropy syscalls can execute after `seccomp`! -/
 theorem proverShell_getrandom_strictly_pre_seccomp (s : ProverShellSpec) :
     PB.seedGetrandom < PB.prctl ∧ PB.prctl < PB.seccomp ∧ PB.seccomp < PB.args ∧
     (s.config.deterministicSeed?.isSome = true →
       blockHasSyscall ((proverShell s).blocks[PB.seedGetrandom]'(by rw [proverShell_blocks_size]; decide)) = false) ∧
     (∀ (b : Nat) (hb : b < (proverShell s).blocks.size), PB.args ≤ b →
       ∀ t ∈ blockTermTargets ((proverShell s).blocks[b]'hb), PB.args ≤ t) := by
-  refine ⟨by decide, by decide, by decide, ?_, ?_⟩
-  · intro hkat
-    simp [proverShell, PB.seedGetrandom, hkat, blockHasSyscall, blk]
-  · intro b hb hge t ht
-    have hlt : b < 94 := hb
-    rcases s with ⟨arity, root, red, cfg, data, shSz⟩
-    have hafter : PB.args ≤ (match cfg.outputMode with | .decimalNat => PB.render | .rawBytesSlice => PB.outputRaw) := by
-      cases cfg.outputMode <;> decide
-    match b, hlt with
-    | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ | 8, _ | 9, _ =>
-        exact absurd hge (by decide)
-    | 49, _ =>
-        dsimp only [proverShell, blockTermTargets, blk, cmpR, Terminator.compare] at ht
-        simp at ht
-        rcases ht with rfl | rfl
-        · cases cfg.outputMode <;> decide
-        · decide
-    | 10, _ | 11, _ | 12, _ | 13, _ | 14, _ | 15, _ | 16, _ | 17, _ | 18, _ | 19, _
-    | 20, _ | 21, _ | 22, _ | 23, _ | 24, _ | 25, _ | 26, _ | 27, _ | 28, _ | 29, _
-    | 30, _ | 31, _ | 32, _ | 33, _ | 34, _ | 35, _ | 36, _ | 37, _ | 38, _ | 39, _
-    | 40, _ | 41, _ | 42, _ | 43, _ | 44, _ | 45, _ | 46, _ | 47, _ | 48, _ | 50, _
-    | 51, _ | 52, _ | 53, _ | 54, _ | 55, _ | 56, _ | 57, _ | 58, _ | 59, _ | 60, _
-    | 61, _ | 62, _ | 63, _ | 64, _ | 65, _ | 66, _ | 67, _ | 68, _ | 69, _ | 70, _
-    | 71, _ | 72, _ | 73, _ | 74, _ | 75, _ | 76, _ | 77, _ | 78, _ | 79, _ | 80, _
-    | 81, _ | 82, _ | 83, _ | 84, _ | 85, _ | 86, _ | 87, _ | 88, _ | 89, _ | 90, _
-    | 91, _ | 92, _ | 93, _ =>
-        dsimp only [proverShell, proverMessageBlock, blockTermTargets, blk, jump, cmpI, cmpR,
-          ifNonzero, Terminator.compare] at ht
-        simp at ht
-        try first | (rcases ht with rfl; decide) | (rcases ht with rfl | rfl <;> decide)
-    | _ + 94, hv => exact absurd hv (by omega)
+  refine ⟨by decide, by decide, by decide, ?_, fun b hb hge => (proverShell_postSeccomp_closed s b hb hge).1⟩
+  intro hkat
+  simp [proverShell, PB.seedGetrandom, hkat, blockHasSyscall, blk]
+
+/-- **Fail-Closed `AT_RANDOM` & Pre-Seccomp `BLAKE2b-512` Seed-Mix Structural Theorem (`P1-4.A`)**:
+1. `PB.seedAuxvLoop` branches directly to `PB.message .seedErr` on `AT_NULL` (never silently falls
+   back to zeroed `AT_RANDOM` bytes!);
+2. In OS-entropy mode (`deterministicSeed? = none`), `PB.seedGetrandom` routes `rax == 32` to
+   `PB.seedMixInit`, which runs `PB.seedMixLoop` → `PB.seedMixFin` → `PB.prctl` strictly pre-seccomp
+   with zero syscalls inside `seedMixInit..seedMixFin`! -/
+theorem proverShell_seedMix_pre_seccomp_and_auxv_fail_closed (s : ProverShellSpec) :
+    PB.seedGetrandom < PB.seedMixInit ∧ PB.seedMixInit < PB.seedMixLoop ∧
+    PB.seedMixLoop < PB.seedMixFin ∧ PB.seedMixFin < PB.prctl ∧
+    blockTermTargets ((proverShell s).blocks[PB.seedAuxvLoop]'(by rw [proverShell_blocks_size]; decide)) =
+      [PB.message .seedErr, PB.seedAuxvCheck] ∧
+    (s.config.deterministicSeed?.isSome = false →
+      blockTermTargets ((proverShell s).blocks[PB.seedGetrandom]'(by rw [proverShell_blocks_size]; decide)) =
+        [PB.seedMixInit, PB.message .seedErr]) ∧
+    blockTermTargets ((proverShell s).blocks[PB.seedMixInit]'(by rw [proverShell_blocks_size]; decide)) = [PB.seedMixLoop] ∧
+    blockTermTargets ((proverShell s).blocks[PB.seedMixLoop]'(by rw [proverShell_blocks_size]; decide)) = [PB.seedMixLoop, PB.seedMixFin] ∧
+    blockTermTargets ((proverShell s).blocks[PB.seedMixFin]'(by rw [proverShell_blocks_size]; decide)) = [PB.prctl] := by
+  refine ⟨by decide, by decide, by decide, by decide, rfl, ?_, rfl, rfl, rfl⟩
+  intro hos
+  simp only [proverShell, PB.seedGetrandom, hos, ↓reduceIte, Bool.false_eq_true]
+  rfl
 
 private theorem pRun_succ {text : ByteArray} {base : Word} {n : Nat}
     {st0 st1 st2 : ByteEval.State}
@@ -1948,16 +2187,16 @@ private theorem list_getElem?_drop8 {α : Type} (a0 a1 a2 a3 a4 a5 a6 a7 : α) (
 private theorem proverShell_zeroizeExit_block (s : ProverShellSpec) :
     (proverShell s).blocks[PB.zeroizeExit]? = some (blk zeroizeSeedInstrs (jump PB.exitGroup)) := by
   rw [← Array.getElem?_toList]
-  change (proverShell s).blocks.toList[56]? = _
+  change (proverShell s).blocks.toList[59]? = _
   dsimp only [proverShell]
   try rw [Array.toList_toArray]
-  rw [list_getElem?_drop8 _ _ _ _ _ _ _ _ _ 48,
-      list_getElem?_drop8 _ _ _ _ _ _ _ _ _ 40,
-      list_getElem?_drop8 _ _ _ _ _ _ _ _ _ 32,
-      list_getElem?_drop8 _ _ _ _ _ _ _ _ _ 24,
-      list_getElem?_drop8 _ _ _ _ _ _ _ _ _ 16,
-      list_getElem?_drop8 _ _ _ _ _ _ _ _ _ 8,
-      list_getElem?_drop8 _ _ _ _ _ _ _ _ _ 0]
+  rw [list_getElem?_drop8 _ _ _ _ _ _ _ _ _ 51,
+      list_getElem?_drop8 _ _ _ _ _ _ _ _ _ 43,
+      list_getElem?_drop8 _ _ _ _ _ _ _ _ _ 35,
+      list_getElem?_drop8 _ _ _ _ _ _ _ _ _ 27,
+      list_getElem?_drop8 _ _ _ _ _ _ _ _ _ 19,
+      list_getElem?_drop8 _ _ _ _ _ _ _ _ _ 11,
+      list_getElem?_drop8 _ _ _ _ _ _ _ _ _ 3]
   rfl
 
 private theorem zeroizeExit_block_run_11 (p : Shell.Program) {image : ByteArray} {origin : Nat}
