@@ -116,9 +116,12 @@ __thread WorkerCtx *ixos_tls_worker __attribute__((tls_model("initial-exec"))) =
 
 typedef struct {
     bool     active;
+    bool     is_ixcc;
     bool     pending_recv;
     bool     pending_recv_any;
     bool     fuel_debt_pending;
+    uint64_t entry_kind;
+    uint64_t region_base;
     uint64_t saved_rsp;
     void    *stack_mmap;     /* includes 4 KiB bottom guard page */
     size_t   stack_mmap_len;
@@ -633,10 +636,19 @@ static int64_t handle_sip_io(uint64_t sip_id, uint64_t core_id,
         struct timespec ts;
         clock_gettime(CLOCK_MONOTONIC, &ts);
         return (int64_t)((uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec);
-    } else if (op == IXOS_IO_READ_STORE) {
-        /* Read a flat filename strictly inside `G.store_dir` (no '/', no '..'). */
+    } else if (op == IXOS_IO_READ_STORE || op == IXOS_IO_READ_STORE_AT) {
+        /* Read a flat filename strictly inside `G.store_dir` (no '/', no '..'), optionally at offset. */
         if (G.store_dir[0] == '\0' || fd == 0 || buf_ptr == 0 || len == 0) return -ENOENT;
-        const char *rel = (const char *)(uintptr_t)fd;
+        const char *rel = NULL;
+        uint64_t off = 0;
+        if (op == IXOS_IO_READ_STORE_AT) {
+            const struct ixos_store_read_req *sr = (const struct ixos_store_read_req *)(uintptr_t)fd;
+            rel = sr->name;
+            off = sr->offset;
+            if (!rel) return -EINVAL;
+        } else {
+            rel = (const char *)(uintptr_t)fd;
+        }
         size_t rlen = 0;
         while (rlen < 128 && rel[rlen] != '\0') {
             char c = rel[rlen];
@@ -654,8 +666,10 @@ static int64_t handle_sip_io(uint64_t sip_id, uint64_t core_id,
         if (len > SLAB_BYTES) len = SLAB_BYTES;
         size_t got = 0;
         while (got < (size_t)len) {
-            ssize_t r = read(f, (uint8_t *)(uintptr_t)buf_ptr + got, (size_t)len - got);
+            ssize_t r = pread(f, (uint8_t *)(uintptr_t)buf_ptr + got,
+                              (size_t)len - got, (off_t)(off + (uint64_t)got));
             if (r < 0) {
+                if (errno == EINTR) continue;
                 int e = errno;
                 close(f);
                 return -e;
@@ -831,16 +845,24 @@ static void *worker_thread_main(void *arg) {
             switch (stub_id) {
             case 0: { /* ixos_yield() */
                 /* Signed debt-carrying fuel refill on `[r15 - 16]` (`fuelRemaining`):
+                 *   - ONLY for IxCC SIPs (`slot->is_ixcc`) whose `%r15` points at THIS SIP's
+                 *     64 KiB-aligned IxCC `ctx` (`ctx_base + 64`), never C SIPs using `%r15`
+                 *     as a general-purpose callee-saved register!
                  *   - fuel-exhausted safepoint (`rem <= 0`): carry negative overshoot debt
                  *     forward (`next = rem + quantum`), skipping turns while `next <= 0`;
                  *   - manual voluntary yield (`rem > 0`): grant a fresh quantum. */
                 bool debt_pending = false;
-                if (frame->r15 >= 64ULL) {
+                if (slot->is_ixcc && frame->r15 >= 64ULL) {
                     uint64_t ctx_base = frame->r15 - 64ULL;
                     uint64_t pool_lo  = (uint64_t)(uintptr_t)G.slab_pool;
                     uint64_t pool_hi  = pool_lo + G.num_slabs * SLAB_BYTES;
-                    if (ctx_base >= pool_lo && ctx_base + SLAB_BYTES <= pool_hi) {
-                        int64_t *fuel_ptr = (int64_t *)(uintptr_t)(frame->r15 - 16ULL);
+                    bool own_ctx = (ctx_base == slot->region_base) ||
+                                   (slot->entry_kind == 1ULL &&
+                                    ctx_base >= pool_lo && ctx_base + SLAB_BYTES <= pool_hi &&
+                                    ((ctx_base - pool_lo) & (SLAB_BYTES - 1ULL)) == 0ULL &&
+                                    *(const uint64_t *)(uintptr_t)(ctx_base + 40ULL) == ctx_base);
+                    if (own_ctx) {
+                        int64_t *fuel_ptr = (int64_t *)(uintptr_t)(ctx_base + 48ULL);
                         int64_t rem = *fuel_ptr;
                         if (rem <= 0) {
                             int64_t next = rem + (int64_t)G.fuel_quantum;
@@ -996,13 +1018,48 @@ static void *worker_thread_main(void *arg) {
                 frame->stub_or_ret = (uint64_t)st_code;
                 break;
             }
-            case 12: { /* ixos_load_code(ixsip_bytes_ptr, len) */
+            case 12: { /* ixos_load_code(ixsip_bytes_ptr, len) or scatter-gather when len == 0 */
                 int64_t st_code = -EINVAL;
                 uint64_t code_id = 0;
-                if (frame->rdi != 0 && frame->rsi > 0 && frame->rsi <= (1024ULL * 1024ULL)) {
+                const uint64_t MAX_IMG = 2ULL * 1024ULL * 1024ULL;
+                if (frame->rdi != 0 && frame->rsi > 0 && frame->rsi <= MAX_IMG) {
                     rpc_call(REQ_LOAD_CODE, w->core_id, sip_id, 0, 0, 0, 0, 0, 0,
                              (const uint8_t *)(uintptr_t)frame->rdi, (size_t)frame->rsi,
                              &st_code, &code_id, NULL, NULL, NULL);
+                } else if (frame->rdi != 0 && frame->rsi == 0) {
+                    const struct ixos_code_iovec *iov =
+                        (const struct ixos_code_iovec *)(uintptr_t)frame->rdi;
+                    if (iov->count >= 1 && iov->count <= 32 &&
+                        iov->total_len > 0 && iov->total_len <= MAX_IMG) {
+                        uint64_t sum = 0;
+                        bool iov_ok = true;
+                        for (uint64_t ci = 0; ci < iov->count; ci++) {
+                            if (iov->chunks[ci].len > SLAB_BYTES ||
+                                (iov->chunks[ci].len > 0 && iov->chunks[ci].ptr == NULL)) {
+                                iov_ok = false;
+                                break;
+                            }
+                            sum += iov->chunks[ci].len;
+                        }
+                        if (iov_ok && sum == iov->total_len) {
+                            uint8_t *assembled = (uint8_t *)malloc((size_t)sum);
+                            if (assembled) {
+                                size_t pos = 0;
+                                for (uint64_t ci = 0; ci < iov->count; ci++) {
+                                    if (iov->chunks[ci].len > 0) {
+                                        memcpy(assembled + pos, iov->chunks[ci].ptr,
+                                               (size_t)iov->chunks[ci].len);
+                                        pos += (size_t)iov->chunks[ci].len;
+                                    }
+                                }
+                                rpc_call(REQ_LOAD_CODE, w->core_id, sip_id, 0, 0, 0, 0, 0, 0,
+                                         assembled, pos, &st_code, &code_id, NULL, NULL, NULL);
+                                free(assembled);
+                            } else {
+                                st_code = -ENOMEM;
+                            }
+                        }
+                    }
                 }
                 frame->stub_or_ret = (st_code == 0) ? code_id : (uint64_t)st_code;
                 break;
@@ -2075,11 +2132,13 @@ static void ixos_ixcc_dec_in_writable(uint8_t *region, const HeldOwned *owned, s
         if (scan == 0xFFULL && tag == 0x7F01ULL) {
             uint64_t sz = *(const uint64_t *)(uintptr_t)(w + 8ULL);
             for (uint64_t j = 0; j < sz && sp < 1024; j++) {
-                stack[sp++] = *(const uint64_t *)(uintptr_t)(w + 24ULL + 8ULL * j);
+                uint64_t cw = *(const uint64_t *)(uintptr_t)(w + 24ULL + 8ULL * j);
+                if ((cw & 1ULL) == 0ULL) stack[sp++] = cw;
             }
         } else if (tag <= 0x7EFFULL) {
             for (uint64_t j = 0; j < scan && sp < 1024; j++) {
-                stack[sp++] = *(const uint64_t *)(uintptr_t)(w + 8ULL + 8ULL * j);
+                uint64_t cw = *(const uint64_t *)(uintptr_t)(w + 8ULL + 8ULL * j);
+                if ((cw & 1ULL) == 0ULL) stack[sp++] = cw;
             }
         }
         if (cls >= 1ULL && cls <= 71ULL) {
@@ -2129,11 +2188,13 @@ static bool actor_owned_is_exclusive(uint8_t *region, const HeldOwned *owned, si
         if (scan == 0xFFULL && tag == 0x7F01ULL) {
             uint64_t sz = *(const uint64_t *)(uintptr_t)(w + 8ULL);
             for (uint64_t j = 0; j < sz && sp < 1024; j++) {
-                stack[sp++] = *(const uint64_t *)(uintptr_t)(w + 24ULL + 8ULL * j);
+                uint64_t cw = *(const uint64_t *)(uintptr_t)(w + 24ULL + 8ULL * j);
+                if ((cw & 1ULL) == 0ULL) stack[sp++] = cw;
             }
         } else if (tag <= 0x7EFFULL) {
             for (uint64_t j = 0; j < scan && sp < 1024; j++) {
-                stack[sp++] = *(const uint64_t *)(uintptr_t)(w + 8ULL + 8ULL * j);
+                uint64_t cw = *(const uint64_t *)(uintptr_t)(w + 8ULL + 8ULL * j);
+                if ((cw & 1ULL) == 0ULL) stack[sp++] = cw;
             }
         }
     }
@@ -2295,7 +2356,73 @@ static void actor_try_boundary_compact(uint8_t *region, uint64_t stack_budget,
 }
 
 /*
- * Native `EntryKind.actor` runner for persistent-heap pure-Lean typed actors:
+ * Reclaim held `PF_R` frozen arenas that are no longer reachable from `{ state_word, event_word }`.
+ * Keeps streaming actors operating in constant O(1) slabs across unbounded chunk streams while
+ * preserving every `PF_R` arena intentionally cached inside `state_word` (e.g. `AstCacheService`).
+ */
+static void actor_release_dead_arenas(const uint8_t *region,
+                                      HeldArena *arenas, size_t na,
+                                      const HeldOwned *owned, size_t no,
+                                      uint64_t state_word, uint64_t event_word,
+                                      int64_t (*do_drop)(uint64_t)) {
+    bool any_used = false;
+    for (size_t i = 0; i < na; i++) {
+        if (arenas[i].used) { any_used = true; break; }
+    }
+    if (!any_used) return;
+
+    bool alive[32];
+    memset(alive, 0, sizeof(alive));
+    uint64_t stack[2048];
+    size_t sp = 0;
+    stack[sp++] = state_word;
+    stack[sp++] = event_word;
+    size_t visited = 0;
+
+    while (sp > 0) {
+        if (visited >= 8192) return; /* conservative bailout: never drop if graph exceeds cap */
+        uint64_t w = stack[--sp];
+        if ((w & 1ULL) != 0ULL) continue;
+        int ai = actor_find_arena(arenas, na, w);
+        if (ai >= 0) {
+            if (!alive[ai]) alive[ai] = true;
+            continue;
+        }
+        if (!actor_in_writable_slab(region, owned, no, w)) continue;
+        visited++;
+        uint64_t hdr  = *(const uint64_t *)(uintptr_t)w;
+        uint64_t scan = hdr & 0xFFULL;
+        uint64_t tag  = (hdr >> 16) & 0xFFFFULL;
+        if (scan == 0xFFULL && tag == 0x7F01ULL) {
+            uint64_t sz = *(const uint64_t *)(uintptr_t)(w + 8ULL);
+            for (uint64_t j = 0; j < sz; j++) {
+                uint64_t cw = *(const uint64_t *)(uintptr_t)(w + 24ULL + 8ULL * j);
+                if ((cw & 1ULL) == 0ULL) {
+                    if (sp >= 2048) return;
+                    stack[sp++] = cw;
+                }
+            }
+        } else if (tag <= 0x7EFFULL) {
+            for (uint64_t j = 0; j < scan; j++) {
+                uint64_t cw = *(const uint64_t *)(uintptr_t)(w + 8ULL + 8ULL * j);
+                if ((cw & 1ULL) == 0ULL) {
+                    if (sp >= 2048) return;
+                    stack[sp++] = cw;
+                }
+            }
+        }
+    }
+
+    for (size_t i = 0; i < na; i++) {
+        if (arenas[i].used && !alive[i]) {
+            (void)do_drop(arenas[i].aid);
+            arenas[i].used = false;
+        }
+    }
+}
+
+/*
+ * Native `EntryKind.actor` runner for persistent-heap pure-Ix typed actors:
  *   `step (st : S) (ev : ActorEvent A B) : ActorStep S Out`
  *
  * Calls `cx_init` ONCE at SIP startup so `st : S` (including live Lean inductives and
@@ -2344,23 +2471,24 @@ static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
     /* Copy spawn metadata & capability call slots onto coroutine stack. */
     char arg_storage[2048];
     arg_storage[0] = '\0';
-    uint64_t chan0 = 0, chan1 = 0, account = 0, done_cid = 0;
+    uint64_t chans[4] = {0, 0, 0, 0};
+    uint64_t chan_types[4][4];
+    memset(chan_types, 0, sizeof(chan_types));
+    uint64_t account = 0, done_cid = 0;
     pthread_mutex_lock(&G.sip_lock);
     if (sip_id < MAX_SIPS) {
         if (G.sips[sip_id].arg_blob) {
             snprintf(arg_storage, sizeof(arg_storage), "%s", G.sips[sip_id].arg_blob);
         }
-        chan0    = G.sips[sip_id].step_a0;
-        chan1    = G.sips[sip_id].step_a1;
+        chans[0] = G.sips[sip_id].step_a0;
+        chans[1] = G.sips[sip_id].step_a1;
         account  = G.sips[sip_id].step_a2;
         done_cid = G.sips[sip_id].step_a3;
     }
     pthread_mutex_unlock(&G.sip_lock);
 
-    uint64_t chan0_type[4] = {0, 0, 0, 0};
-    uint64_t chan1_type[4] = {0, 0, 0, 0};
-    uint64_t done_type[4]  = {0, 0, 0, 0};
-    bool     has_done      = false;
+    uint64_t done_type[4] = {0, 0, 0, 0};
+    bool     has_done     = false;
     ActorCallSlot slots[16];
     size_t n_slots = 0;
     memset(slots, 0, sizeof(slots));
@@ -2370,12 +2498,23 @@ static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
     while (*line != '\0') {
         char *nl = strchr(line, '\n');
         if (nl) *nl = '\0';
-        if (line_idx == 0) {
-            (void)step_parse_hex64(line, chan0_type);
-        } else if (line_idx == 1) {
-            (void)step_parse_hex64(line, chan1_type);
+        if (line[0] == 'c' && line[1] == 'h' && line[2] >= '0' && line[2] <= '3' && line[3] == '=') {
+            /* New multi-channel format: `ch<k>=<cid>:<typeHex64>` */
+            size_t ci = (size_t)(line[2] - '0');
+            const char *col = strchr(line + 4, ':');
+            if (col && step_parse_hex64(col + 1, chan_types[ci])) {
+                chans[ci] = step_parse_u64(line + 4);
+            }
+        } else if (strncmp(line, "acc=", 4) == 0) {
+            account = step_parse_u64(line + 4);
         } else if (strncmp(line, "done=", 5) == 0) {
-            if (step_parse_hex64(line + 5, done_type)) has_done = true;
+            const char *col = strchr(line + 5, ':');
+            if (col) {
+                done_cid = step_parse_u64(line + 5);
+                if (step_parse_hex64(col + 1, done_type)) has_done = true;
+            } else if (step_parse_hex64(line + 5, done_type)) {
+                has_done = true;
+            }
         } else if (strncmp(line, "slot=", 5) == 0 && n_slots < 16) {
             const char *s = line + 5;
             if (strlen(s) >= 64 + 1 + 64 + 1 + 64 && s[64] == ':' && s[129] == ':') {
@@ -2385,6 +2524,10 @@ static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
                     n_slots++;
                 }
             }
+        } else if (line_idx == 0) {
+            (void)step_parse_hex64(line, chan_types[0]);
+        } else if (line_idx == 1) {
+            (void)step_parse_hex64(line, chan_types[1]);
         }
         line_idx++;
         if (!nl) break;
@@ -2447,28 +2590,36 @@ static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
                               (unsigned long long)v1);
             if (ln > 0) (void)do_io(IXOS_IO_WRITE, 1, lbuf, (uint64_t)ln);
             event_word = 1ULL;
-        } else if (tag == 3ULL || tag == 4ULL) { /* sendFrozen(3) / sendOwned(4)(chanIdx, val, next) */
+        } else if (tag == 3ULL || tag == 4ULL || tag == 9ULL) {
+            /* sendFrozen(3) / sendOwned(4) / sendFrozenAlt(9)(chanIdx, val, next) */
             bool want_owned = (tag == 4ULL);
             uint64_t ch_idx = f0 >> 1;
             uint64_t val    = f1;
             state_word      = f2;
-            uint64_t ch     = (ch_idx == 1ULL) ? chan1 : chan0;
-            const uint64_t *cta = (ch_idx == 1ULL) ? chan1_type : chan0_type;
+            uint64_t ci     = (ch_idx < 4ULL) ? ch_idx : 0ULL;
+            uint64_t ch     = chans[ci];
+            const uint64_t *cta = chan_types[ci];
             int64_t rc = -1;
 
             int ai = actor_find_arena(held_arenas, 32, val);
             int oi = actor_find_owned(held_owned, 32, val);
             bool oi_excl = actor_owned_is_exclusive(region, held_owned, 32, oi, val, cta, state_word);
-            if (!want_owned && ai >= 0) {
+            #define ACTOR_SEND_BACKPRESSURE(CH, KIND, A0, OFF, TA) do { \
+                do { \
+                    rc = do_send((CH), (KIND), (A0), (OFF), (TA)); \
+                    if (rc == -11LL) do_yield(); \
+                } while (rc == -11LL); \
+            } while (0)
+            if (!want_owned && ai >= 0 && memcmp(held_arenas[ai].type_addr, cta, 32) == 0) {
                 /* 100% ZERO-COPY forwarding of an already-frozen `PF_R` arena! */
-                rc = do_send(ch, IXOS_MSG_FROZEN, held_arenas[ai].aid,
-                             val - held_arenas[ai].base, cta);
+                ACTOR_SEND_BACKPRESSURE(ch, IXOS_MSG_FROZEN, held_arenas[ai].aid,
+                                        val - held_arenas[ai].base, cta);
             } else if (want_owned && oi_excl) {
                 /* 100% ZERO-COPY forwarding of an exclusive unique `!` `OWNED` slab! */
                 uint8_t *ob = (uint8_t *)(uintptr_t)held_owned[oi].base;
                 if (ixos_walk_ixcc_slab(ob, val, false)) {
-                    rc = do_send(ch, IXOS_MSG_OWNED, held_owned[oi].base,
-                                 val - held_owned[oi].base, cta);
+                    ACTOR_SEND_BACKPRESSURE(ch, IXOS_MSG_OWNED, held_owned[oi].base,
+                                            val - held_owned[oi].base, cta);
                     if (rc == 0) held_owned[oi].used = false;
                 }
             } else if (!want_owned && oi_excl) {
@@ -2477,14 +2628,14 @@ static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
                 if (ixos_walk_ixcc_slab(ob, val, true)) {
                     int64_t aid = do_freeze(ob, cta);
                     if (aid >= 0) {
-                        rc = do_send(ch, IXOS_MSG_FROZEN, (uint64_t)aid,
-                                     val - held_owned[oi].base, cta);
+                        ACTOR_SEND_BACKPRESSURE(ch, IXOS_MSG_FROZEN, (uint64_t)aid,
+                                                val - held_owned[oi].base, cta);
                         (void)do_drop((uint64_t)aid);
                         held_owned[oi].used = false;
                     }
                 }
             } else if ((val & 1ULL) != 0ULL) {
-                rc = do_send(ch, IXOS_MSG_INLINE_WORD, val >> 1, 0, cta);
+                ACTOR_SEND_BACKPRESSURE(ch, IXOS_MSG_INLINE_WORD, val >> 1, 0, cta);
             } else {
                 /* Evacuate newly constructed Lean object from `region` + extra slabs into 1 slab! */
                 uint8_t *dst = (uint8_t *)do_alloc(4);
@@ -2496,13 +2647,13 @@ static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
                     if (ixos_evacuate_ixcc_graph(dst, val, srcs, nsrc, !want_owned, &out_root)) {
                         uint64_t db = (uint64_t)(uintptr_t)dst;
                         if (want_owned) {
-                            rc = do_send(ch, IXOS_MSG_OWNED, db, out_root - db, cta);
+                            ACTOR_SEND_BACKPRESSURE(ch, IXOS_MSG_OWNED, db, out_root - db, cta);
                             if (rc != 0) (void)do_free(dst);
                         } else {
                             int64_t aid = do_freeze(dst, cta);
                             if (aid >= 0) {
-                                rc = do_send(ch, IXOS_MSG_FROZEN, (uint64_t)aid,
-                                             out_root - db, cta);
+                                ACTOR_SEND_BACKPRESSURE(ch, IXOS_MSG_FROZEN, (uint64_t)aid,
+                                                        out_root - db, cta);
                                 (void)do_drop((uint64_t)aid);
                             } else {
                                 (void)do_free(dst);
@@ -2514,6 +2665,7 @@ static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
                 }
                 ixos_ixcc_dec_in_writable(region, held_owned, 32, val);
             }
+            #undef ACTOR_SEND_BACKPRESSURE
 
             if (rc == 0) {
                 uint64_t ev = ixos_ixcc_alloc_cell(region, 1, 2, 1, 0); /* okWord 0 */
@@ -2529,12 +2681,15 @@ static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
         } else if (tag == 5ULL) { /* recv(chanIdx, next) */
             uint64_t ch_idx = f0 >> 1;
             state_word      = f1;
-            uint64_t ch     = (ch_idx == 1ULL) ? chan1 : chan0;
-            const uint64_t *cta = (ch_idx == 1ULL) ? chan1_type : chan0_type;
-            uint16_t ev_tag = (ch_idx == 1ULL) ? 4 : 2; /* okReply(4) on chan1, okObj(2) on chan0 */
+            uint64_t ci     = (ch_idx < 4ULL) ? ch_idx : 0ULL;
+            uint64_t ch     = chans[ci];
+            const uint64_t *cta = chan_types[ci];
+            uint16_t ev_tag = (ci == 1ULL) ? 4 : 2; /* okReply(4) on chan1, okObj(2) on chan0/2/3 */
 
-            /* Compact dead extra slabs BEFORE blocking on IPC recv! */
+            /* Reclaim dead PF_R arenas & compact dead extra slabs BEFORE blocking on IPC recv! */
             uint64_t dummy_ev = 1ULL;
+            actor_release_dead_arenas(region, held_arenas, 32, held_owned, 32,
+                                      state_word, dummy_ev, do_drop);
             actor_try_boundary_compact(region, stack_budget, held_arenas, 32, held_owned, 32,
                                        &state_word, &dummy_ev, &last_failed_compact_extra,
                                        do_alloc, do_free);
@@ -2720,7 +2875,9 @@ static uint64_t ixos_actor_entry(void *region_ptr, uint64_t entry_addr,
             break;
         }
 
-        /* Boundary compaction between steps: reclaim dead extra slabs back to global pool! */
+        /* Boundary reclamation & compaction between steps: O(1) slabs across unbounded streams! */
+        actor_release_dead_arenas(region, held_arenas, 32, held_owned, 32,
+                                  state_word, event_word, do_drop);
         actor_try_boundary_compact(region, stack_budget, held_arenas, 32, held_owned, 32,
                                    &state_word, &event_word, &last_failed_compact_extra,
                                    do_alloc, do_free);
@@ -3125,6 +3282,9 @@ LEAN_EXPORT lean_obj_res ixos_tender_prepare_sip(uint64_t sip_id, uint64_t entry
     SipExecSlot *slot = &G.sips[sip_id];
     if (slot->arg_blob) free(slot->arg_blob);
     slot->active = true;
+    slot->is_ixcc = (entry_kind != 0ULL);
+    slot->entry_kind = entry_kind;
+    slot->region_base = region_base;
     slot->pending_recv = false;
     slot->pending_recv_any = false;
     slot->fuel_debt_pending = false;

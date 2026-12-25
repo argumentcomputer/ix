@@ -67,9 +67,10 @@ CFLAGS="-O2 -ffreestanding -fno-builtin -fno-stack-protector -mno-red-zone \
   -fno-asynchronous-unwind-tables -fno-optimize-sibling-calls -fno-jump-tables -fPIE \
   -Wall -Wextra -I$ROOT/tender"
 
-# Real α-invariant 256-bit Ixon v5 type hashes for `IxFsMod.FsReq` & `IxFsMod.FsResp`
+# Real α-invariant 256-bit Ixon v5 type hashes for `IxOS.Fs.{FsReq,FsResp}` & `IxOS.Stream.StreamMsg`
 FS_REQ_T="0f22d48242134e756cd13da950e3dd121464c03bff1d9573bf884d990321a644"
 FS_RESP_T="cf4df866a540dd59515d77fa53174b505d133c0dd60d5a052e2e609b9e5bcd45"
+STREAM_T="eab94a63694bc85d240ece19ee722e0605ab8620a55a0536eaa18a70c5ae3c70"
 NAT_T="000000000000f503000000000000000000000000000000000000000000000003"
 CAT_REQ_T="000000000000c001000000000000000000000000000000000000000000000001"
 CAT_RESP_T="000000000000c002000000000000000000000000000000000000000000000002"
@@ -88,6 +89,12 @@ IX_READER_ADDR="000000000000a501000000000000000000000000000000000000000000000002
 IX_WRITER_ADDR="000000000000a501000000000000000000000000000000000000000000000003"
 IX_PIPE_ADDR="000000000000a501000000000000000000000000000000000000000000000004"
 IX_BIGFILE_ADDR="000000000000a501000000000000000000000000000000000000000000000005"
+IX_SRC_HELLO_ADDR="000000000000a601000000000000000000000000000000000000000000000001"
+IX_SRC_BIG_ADDR="000000000000a601000000000000000000000000000000000000000000000002"
+IX_UPPER_ADDR="000000000000a601000000000000000000000000000000000000000000000003"
+IX_PASS_ADDR="000000000000a601000000000000000000000000000000000000000000000004"
+IX_WC_ADDR="000000000000a601000000000000000000000000000000000000000000000005"
+IX_SAVE_ADDR="000000000000a601000000000000000000000000000000000000000000000006"
 IX_FIB_ADDR="5555555555555555555555555555555555555555555555555555555555550001"
 
 echo "=== 1. Compile 100% pure Ix FS SIPs (IxFsApps.lean importing IxOS.Fs) + ix_fib.ixsip into Store ==="
@@ -114,6 +121,36 @@ lake -d "$ROOT" env "$IX" compile --no-build \
     --param "chan-send:$FS_REQ_T" --param "chan-recv:$FS_RESP_T" --param "chan-send:$NAT_T" >/dev/null
 "$PACK" pack "$TMP/ix_pipe.o" -o "$TMP/ix_pipe.ixsip" --init cx_init \
     --entry "cx_IxFsMod_ixPipelineStep.placed=$IX_PIPE_ADDR:actor" >/dev/null
+
+# Compile ALL 6 pure-Ix typed zero-copy stream pipeline actors into ONE multi-entrypoint
+# > 64 KiB `ix_streams.ixsip` in Store (proves streamed > 64 KiB Store loading live!).
+lake -d "$ROOT" env "$IX" compile --no-build \
+    --consts IxStreamMod.srcHelloStep,IxStreamMod.srcBigStep,IxStreamMod.upperStep,IxStreamMod.passStep,IxStreamMod.wcStep,IxStreamMod.saveStep \
+    --equations --out "$TMP/ix_streams.ixe" "$ROOT/demos/IxStreamApps.lean" >/dev/null
+"$IXCC" compile --ixos --replay-only "$TMP/ix_streams.ixe" \
+    --root IxStreamMod.srcHelloStep --root IxStreamMod.srcBigStep \
+    --root IxStreamMod.upperStep    --root IxStreamMod.passStep \
+    --root IxStreamMod.wcStep       --root IxStreamMod.saveStep \
+    -o "$TMP/ix_streams.o" --stats
+"$PACK" pack "$TMP/ix_streams.o" -o "$STORE/ix_streams.ixsip" --init cx_init \
+    --entry "cx_IxStreamMod_srcHelloStep.placed=$IX_SRC_HELLO_ADDR:actor" \
+      --param "chan-send:$FS_REQ_T" --param "chan-recv:$FS_RESP_T" --param "chan-send:$STREAM_T" --param "chan-send:$NAT_T" --ret "$NAT_T" \
+    --entry "cx_IxStreamMod_srcBigStep.placed=$IX_SRC_BIG_ADDR:actor" \
+      --param "chan-send:$FS_REQ_T" --param "chan-recv:$FS_RESP_T" --param "chan-send:$STREAM_T" --param "chan-send:$NAT_T" --ret "$NAT_T" \
+    --entry "cx_IxStreamMod_upperStep.placed=$IX_UPPER_ADDR:actor" \
+      --param "chan-recv:$STREAM_T" --param "chan-send:$STREAM_T" --param "chan-send:$NAT_T" --ret "$NAT_T" \
+    --entry "cx_IxStreamMod_passStep.placed=$IX_PASS_ADDR:actor" \
+      --param "chan-recv:$STREAM_T" --param "chan-send:$STREAM_T" --param "chan-send:$NAT_T" --ret "$NAT_T" \
+    --entry "cx_IxStreamMod_wcStep.placed=$IX_WC_ADDR:actor" \
+      --param "chan-recv:$STREAM_T" --param "chan-send:$NAT_T" --ret "$NAT_T" \
+    --entry "cx_IxStreamMod_saveStep.placed=$IX_SAVE_ADDR:actor" \
+      --param "chan-recv:$STREAM_T" --param "chan-recv:$FS_RESP_T" --param "chan-send:$FS_REQ_T" --param "chan-send:$NAT_T" --ret "$NAT_T"
+STREAM_SZ="$(stat -c%s "$STORE/ix_streams.ixsip")"
+echo "Packed multi-entry pure-Ix stream bundle: ix_streams.ixsip (${STREAM_SZ} bytes)"
+if [[ "$STREAM_SZ" -le 65536 ]]; then
+    echo "FAIL: expected ix_streams.ixsip > 65536 bytes to exercise > 64 KiB streamed Store loading!"
+    exit 1
+fi
 
 "$IX" compile --no-build --consts LeanStepApps.fibStep --equations \
     --out "$TMP/ix_fib.ixe" "$ROOT/demos/LeanStepApps.lean" >/dev/null
@@ -220,6 +257,20 @@ sleep 0.35
 send_cmd "ls"
 send_cmd "info big_ix.txt"
 send_cmd "read ix_note.txt"
+# Concurrent Monitor-typed zero-copy streams (`Chan IxOS.Stream.StreamMsg`, cap=2 backpressure):
+#   1. First `pipe` dynamically stream-loads > 64 KiB `ix_streams.ixsip` in chunks via `ixos_load_code_chunks`!
+send_cmd "pipe ix-src-hello -> ix-upper -> ix-wc"
+sleep 0.35
+#   2. Zero-copy PF_R ArenaId passthrough over 10KB (3 chunks) with exact EOF checksum!
+send_cmd "pipe ix-src-big -> ix-pass -> ix-wc"
+sleep 0.35
+#   3. Least-privilege default RO sink blocks write with EACCES (13) and tears down cleanly!
+send_cmd "pipe ix-src-big -> ix-upper -> ix-save"
+sleep 0.35
+#   4. Explicit --rw 3-stage concurrent pipeline: Linux FS -> ix-upper -> Linux FS (`out_stream.txt`)!
+send_cmd "pipe ix-src-big -> ix-upper -> ix-save --rw"
+sleep 0.45
+send_cmd "info out_stream.txt"
 # Per-process FS virtualization: exact same 100% pure Ix `ix-read` wired to MockFS!
 send_cmd "run ix-read --mock"
 # Compute-only 100% Ix SIP (dynamically loaded from Store, ZERO FS capability)!
@@ -231,6 +282,7 @@ send_cmd "run r"
 send_cmd "lock"
 send_cmd "write nope.txt blocked"
 send_cmd "run ix-write --rw"
+send_cmd "pipe ix-src-big -> ix-upper -> ix-save --rw"
 send_cmd "up"
 send_cmd "where"
 send_cmd "wait"
@@ -272,6 +324,11 @@ DAEMON_PID=""
 [[ "$(wc -c < "$MNT/docs/big_ix.txt")" -eq 10000 ]]
 [[ "$(wc -l < "$MNT/docs/big_ix.txt")" -eq 500 ]]
 [[ "$(wc -w < "$MNT/docs/big_ix.txt")" -eq 2000 ]]
+[[ "$(wc -c < "$MNT/docs/out_stream.txt")" -eq 10000 ]]
+[[ "$(wc -l < "$MNT/docs/out_stream.txt")" -eq 500 ]]
+[[ "$(wc -w < "$MNT/docs/out_stream.txt")" -eq 2000 ]]
+[[ "$(head -n 1 "$MNT/docs/out_stream.txt")" == "IXOS PF_R CHUNK 42!" ]]
+[[ "$(grep -c '[a-z]' "$MNT/docs/out_stream.txt" || true)" -eq 0 ]]
 [[ "$(cat "$MNT/ix_pipe.txt")"      == "IxOS zero-copy PF_R page cache!" ]]
 [[ ! -e "$MNT/docs/kept.txt" ]]
 [[ ! -e "$MNT/docs/nope.txt" ]]
@@ -309,6 +366,27 @@ for expected in \
     "actor-log tag=502 v0=10000 v1=730000" \
     "actor-log tag=503 v0=2000 v1=500" \
     "'ix-bigfile' exited code=0" \
+    "[store] fetching 'ix_streams.ixsip'" \
+    "[admit] streamed 'ix_streams.ixsip'" \
+    "in 2 chunks)" \
+    "actor-log tag=610 v0=33 v1=1" \
+    "actor-log tag=620 v0=33 v1=1" \
+    "actor-log tag=631 v0=33 v1=2278" \
+    "actor-log tag=632 v0=5 v1=0" \
+    "actor-log tag=633 v0=1 v1=1" \
+    "[pipe-done] ix-src-hello=0 ix-upper=0 ix-wc=0" \
+    "actor-log tag=621 v0=10000 v1=3" \
+    "actor-log tag=631 v0=10000 v1=730000" \
+    "actor-log tag=632 v0=2000 v1=500" \
+    "actor-log tag=633 v0=3 v1=1" \
+    "[pipe-done] ix-src-big=0 ix-pass=0 ix-wc=0" \
+    "actor-log tag=643 v0=13 v1=0" \
+    "ix-save=13(EACCES)" \
+    "actor-log tag=610 v0=10000 v1=3" \
+    "actor-log tag=620 v0=10000 v1=3" \
+    "actor-log tag=640 v0=10000 v1=3" \
+    "[pipe-done] ix-src-big=0 ix-upper=0 ix-save=0" \
+    "path=/docs/out_stream.txt kind=file size=10000B" \
     "granted MockFS(virtual-ram, ro)" \
     "actor-log tag=201 v0=21 v1=2017" \
     "fetching 'ix_fib.ixsip'" \

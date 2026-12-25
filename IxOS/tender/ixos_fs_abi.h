@@ -53,6 +53,13 @@ static const uint64_t IXOS_FS_RESP_TYPE[4] = {
     0x5d133c0dd60d5a05ULL, 0x2e2e609b9e5bcd45ULL
 };
 
+/* Real α-invariant 256-bit Ixon v5 hash of `IxOS.Stream.StreamMsg`:
+ *   eab94a63694bc85d240ece19ee722e0605ab8620a55a0536eaa18a70c5ae3c70 */
+static const uint64_t IXOS_STREAM_MSG_TYPE[4] = {
+    0xeab94a63694bc85dULL, 0x240ece19ee722e06ULL,
+    0x05ab8620a55a0536ULL, 0xeaa18a70c5ae3c70ULL
+};
+
 #define IXOS_IXCC_ROOT_OFFSET  640ULL
 #define IXOS_IXCC_SLAB_BYTES   65536ULL
 #define IXOS_IXCC_TAG_BOXED    0x7F01ULL

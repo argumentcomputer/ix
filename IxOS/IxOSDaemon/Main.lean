@@ -673,20 +673,28 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
       let cid := req.a0.toNat
       let kind := req.a1.toNat
       let ta := bytesToDigest req.payload
+      let sendErrCode : Int64 :=
+        match ctx.st.ipc.find? cid with
+        | some ch =>
+          if ch.closed then -32 -- EPIPE (receiver exited / channel closed)
+          else if ch.queue.length >= ch.capacity && ch.sender == req.sipId.toNat && ch.typeAddr == ta then
+            -11 -- EAGAIN (bounded channel full: caller yields for cooperative backpressure!)
+          else -1
+        | none => -1
       if kind == 0 then
         let (st', resp) := ctx.st.step (.sendWord req.sipId.toNat cid req.a2 ta)
         match resp with
         | .ok =>
           ctx := { ctx with st := st' }
           tenderReply req.reqId 0 0 0 0 "" 1
-        | _ => tenderReply req.reqId (-1) 0 0 0 "" 0
+        | _ => tenderReply req.reqId sendErrCode 0 0 0 "" 0
       else if kind == 1 then
         let (st', resp) := ctx.st.step (.sendFrozen req.sipId.toNat cid req.a2.toNat req.a3.toNat ta)
         match resp with
         | .ok =>
           ctx := { ctx with st := st' }
           tenderReply req.reqId 0 0 0 0 "" 1
-        | _ => tenderReply req.reqId (-1) 0 0 0 "" 0
+        | _ => tenderReply req.reqId sendErrCode 0 0 0 "" 0
       else if kind == 2 then
         match slabIdOfAddr ctx.poolBase ctx.numSlabs req.a2 with
         | none => tenderReply req.reqId (-22) 0 0 0 "" 0
@@ -698,7 +706,7 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
             tenderSlabProtect (UInt64.ofNat sid) protNone 0
             ctx := { ctx with st := st' }
             tenderReply req.reqId 0 0 0 0 "" 1
-          | _ => tenderReply req.reqId (-1) 0 0 0 "" 0
+          | _ => tenderReply req.reqId sendErrCode 0 0 0 "" 0
       else
         tenderReply req.reqId (-22) 0 0 0 "" 0
     else if req.kind == reqIpcRecv then
@@ -906,16 +914,39 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
                     s!"{digestToHex entry.retType} {hasReply} {replyCid} {retOwned} {leanArgs.length} {u64ToHex16 inOwnedSlab} {ks[0]?.getD 0} {ks[1]?.getD 0} {ks[2]?.getD 0} {ks[3]?.getD 0}"
                   (1, blob, regVals[2]?.getD 0, regVals[3]?.getD 0)
                 else if isActor then
-                  let ch0Hex := match entry.params[0]? with
-                    | some p => digestToHex p.typeAddr | none => ""
-                  let ch1Hex := match entry.params[1]? with
-                    | some p => digestToHex p.typeAddr | none => ""
-                  let (doneLine, doneVal) : String × UInt64 :=
-                    match entry.params[2]?, sargs[2]? with
-                    | some (ParamSpec.chanSend dta), some (SpawnArg.chanSend dcid) =>
-                      ("\ndone=" ++ digestToHex dta, UInt64.ofNat dcid)
-                    | _, _ => ("", 0)
-                  (3, ch0Hex ++ "\n" ++ ch1Hex ++ doneLine, UInt64.ofNat acc, doneVal)
+                  let zeroDigest := Digest.ofNats 0 0 0 0
+                  let unitDigest := Digest.ofNats 0 0 0 1
+                  let paired := entry.params.zip sargs
+                  let hasExplicitDone : Bool :=
+                    entry.retType != zeroDigest && entry.retType != unitDigest &&
+                    match paired.reverse with
+                    | (ParamSpec.chanSend dta, SpawnArg.chanSend _) :: _ => dta == entry.retType
+                    | _ => false
+                  let hasLegacyDone : Bool :=
+                    (entry.retType == zeroDigest || entry.retType == unitDigest) &&
+                    paired.length == 3 &&
+                    match paired.reverse with
+                    | (ParamSpec.chanSend _, SpawnArg.chanSend _) :: _ => true
+                    | _ => false
+                  let (chanPairs, doneLine) : List (ParamSpec × SpawnArg) × String :=
+                    if hasExplicitDone || hasLegacyDone then
+                      match paired.reverse with
+                      | (ParamSpec.chanSend dta, SpawnArg.chanSend dcid) :: revRest =>
+                        (revRest.reverse, s!"done={dcid}:{digestToHex dta}")
+                      | _ => (paired, "")
+                    else (paired, "")
+                  let chanLines : List String :=
+                    (chanPairs.zipIdx).filterMap fun ((p, sa), idx) =>
+                      if idx < 4 then
+                        let cid? : Option Nat :=
+                          match sa with
+                          | SpawnArg.chanSend c => some c
+                          | SpawnArg.chanRecv c => some c
+                          | _ => none
+                        cid?.map fun c => s!"ch{idx}={c}:{digestToHex p.typeAddr}"
+                      else none
+                  let lines := chanLines ++ [s!"acc={acc}"] ++ (if doneLine.isEmpty then [] else [doneLine])
+                  (3, String.intercalate "\n" lines, UInt64.ofNat acc, 0)
                 else
                   (0, "", regVals[2]?.getD 0, regVals[3]?.getD 0)
               let stBase ← tenderPrepareSip (UInt64.ofNat childSid) entryAddr initAddr regionBase

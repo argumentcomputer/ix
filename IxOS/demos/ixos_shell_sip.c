@@ -43,19 +43,26 @@ static const uint64_t IX_ANALYZE_ADDR[4] = {
     0x000000000000a501ULL, 0ULL, 0ULL, 0x0000000000000001ULL
 };
 
-#define CAT_OP_LIST        1ULL
-#define CAT_OP_SEARCH      2ULL
-#define CAT_OP_RESOLVE     3ULL
-#define CAT_OP_ALIAS       4ULL
-#define CAT_OP_QUIT        5ULL
-#define CAT_OP_FETCH_IMAGE 6ULL
+#define CAT_OP_LIST         1ULL
+#define CAT_OP_SEARCH       2ULL
+#define CAT_OP_RESOLVE      3ULL
+#define CAT_OP_ALIAS        4ULL
+#define CAT_OP_QUIT         5ULL
+#define CAT_OP_FETCH_IMAGE  6ULL
+#define CAT_OP_FETCH_STREAM 7ULL
 
 /* Declared launch capability profile for each Catalog entry. */
-#define CAP_COMPUTE  0ULL /* Pure compute / step SIP: gets ZERO FS capability! */
-#define CAP_FS_ACTOR 1ULL /* Pure Ix Actor requiring [chanSend FsReq, chanRecv FsResp, chanSend Nat] */
-#define CAP_FS_PURE  2ULL /* Pure Ix function taking [frozen FsResp, chanSend Nat] -> Nat */
+#define CAP_COMPUTE        0ULL /* Pure compute / step SIP: gets ZERO FS capability! */
+#define CAP_FS_ACTOR       1ULL /* Pure Ix Actor requiring [chanSend FsReq, chanRecv FsResp, chanSend Nat] */
+#define CAP_FS_PURE        2ULL /* Pure Ix function taking [frozen FsResp, chanSend Nat] -> Nat */
+#define CAP_STREAM_SRC     3ULL /* Pure Ix Bridge: [chanSend FsReq, chanRecv FsResp, chanSend Stream, chanSend Nat] */
+#define CAP_STREAM_XFORM   4ULL /* Pure Ix Stream: [chanRecv Stream, chanSend Stream, chanSend Nat] */
+#define CAP_STREAM_WC      5ULL /* Pure Ix Sink:   [chanRecv Stream, chanSend Nat] */
+#define CAP_STREAM_FS_SINK 6ULL /* Pure Ix Bridge: [chanRecv Stream, chanRecv FsResp, chanSend FsReq, chanSend Nat] */
 
-#define STORE_BLOB_MAGIC 0x53544F5245424C4BULL
+#define STORE_BLOB_MAGIC   0x53544F5245424C4BULL
+#define STORE_STREAM_MAGIC 0x53545245414D434BULL
+#define STORE_CHUNK_CAP    65480ULL /* Fits with 48B header inside a single 64 KiB slab */
 
 struct store_image_blob {
     uint64_t magic;
@@ -64,8 +71,18 @@ struct store_image_blob {
     uint8_t  bytes[65500];
 };
 
+struct store_stream_chunk {
+    uint64_t magic;
+    uint64_t seq;
+    uint64_t byte_len;
+    uint64_t is_last;
+    int64_t  status;
+    uint64_t reserved;
+    uint8_t  bytes[STORE_CHUNK_CAP];
+};
+
 #define MAX_CATALOG_ENTRIES 32
-#define MAX_REPLY_ENTRIES   16
+#define MAX_REPLY_ENTRIES   24
 
 struct catalog_entry {
     char     name[32];
@@ -162,6 +179,7 @@ static void ob_errno_name(struct out_buf *ob, int64_t st) {
     else if (e == 20) ob_str(ob, "ENOTDIR");
     else if (e == 21) ob_str(ob, "EISDIR");
     else if (e == 22) ob_str(ob, "EINVAL");
+    else if (e == 32) ob_str(ob, "EPIPE");
     else if (e == 39) ob_str(ob, "ENOTEMPTY");
     else if (e == 40) ob_str(ob, "ELOOP");
     else { ob_str(ob, "ERR#"); ob_u64(ob, (uint64_t)e); }
@@ -310,6 +328,25 @@ uint64_t catalog_main(void *region_base, uint64_t req_chan, uint64_t resp_chan) 
     seed_entry(&table[n_entries++], "ix-analyze", "ix fs pure zero-copy wc",
                "100% Ix pure fn: zero-copy PF_R file stats (use: analyze <file>)", "ix_analyze.ixsip",
                CAP_FS_PURE,  0x000000000000a501ULL, 0ULL, 0ULL, 0x0000000000000001ULL);
+    /* 100% pure Ix typed zero-copy stream pipeline stages (multi-entry > 64 KiB `ix_streams.ixsip`!). */
+    seed_entry(&table[n_entries++], "ix-src-hello", "ix stream pipe src fs hello",
+               "100% Ix source: streams hello.txt -> Chan StreamMsg", "ix_streams.ixsip",
+               CAP_STREAM_SRC,     0x000000000000a601ULL, 0ULL, 0ULL, 0x0000000000000001ULL);
+    seed_entry(&table[n_entries++], "ix-src-big", "ix stream pipe src fs big multi-chunk",
+               "100% Ix source: streams 10KB big_ix.txt (3 chunks) -> Stream", "ix_streams.ixsip",
+               CAP_STREAM_SRC,     0x000000000000a601ULL, 0ULL, 0ULL, 0x0000000000000002ULL);
+    seed_entry(&table[n_entries++], "ix-upper", "ix stream pipe xform upper ascii",
+               "100% Ix transform: Stream -> ASCII uppercase -> Stream", "ix_streams.ixsip",
+               CAP_STREAM_XFORM,   0x000000000000a601ULL, 0ULL, 0ULL, 0x0000000000000003ULL);
+    seed_entry(&table[n_entries++], "ix-pass", "ix stream pipe xform zero-copy passthrough",
+               "100% Ix transform: zero-copy PF_R ArenaId passthrough", "ix_streams.ixsip",
+               CAP_STREAM_XFORM,   0x000000000000a601ULL, 0ULL, 0ULL, 0x0000000000000004ULL);
+    seed_entry(&table[n_entries++], "ix-wc", "ix stream pipe sink stats wc",
+               "100% Ix sink: streaming TextStats + EOF checksum verifier", "ix_streams.ixsip",
+               CAP_STREAM_WC,      0x000000000000a601ULL, 0ULL, 0ULL, 0x0000000000000005ULL);
+    seed_entry(&table[n_entries++], "ix-save", "ix stream pipe sink fs write",
+               "100% Ix sink: writes Stream -> out_stream.txt (needs --rw)", "ix_streams.ixsip",
+               CAP_STREAM_FS_SINK, 0x000000000000a601ULL, 0ULL, 0ULL, 0x0000000000000006ULL);
     /* 100% pure Ix compute SIP (on-demand load from Store, ZERO FS capability). */
     seed_entry(&table[n_entries++], "ix-fib", "ix ixcc math compute store",
                "100% Ix StepMachine fib(n) (no FS cap; on-demand Store load)", "ix_fib.ixsip",
@@ -341,6 +378,61 @@ uint64_t catalog_main(void *region_base, uint64_t req_chan, uint64_t resp_chan) 
         }
 
         const struct catalog_req *req = (const struct catalog_req *)(uintptr_t)msg.value;
+
+        if (req->op == CAT_OP_FETCH_STREAM) {
+            char fname[64];
+            str_copy(fname, sizeof(fname), req->arg1);
+            (void)ixos_drop_arena(msg.handle);
+
+            uint64_t offset = 0ULL;
+            uint64_t seq = 0ULL;
+            int stream_broken = 0;
+            for (; seq < IXOS_CODE_MAX_CHUNKS; seq++) {
+                struct store_stream_chunk *ck =
+                    (struct store_stream_chunk *)ixos_slab_alloc(4);
+                if (!ck) { stream_broken = 1; break; }
+                ck->magic    = STORE_STREAM_MAGIC;
+                ck->seq      = seq;
+                ck->byte_len = 0ULL;
+                ck->is_last  = 1ULL;
+                ck->status   = -2;
+                ck->reserved = 0ULL;
+
+                if (fname[0] != '\0') {
+                    struct ixos_store_read_req sreq;
+                    sreq.name   = fname;
+                    sreq.offset = offset;
+                    int64_t got = ixos_io(IXOS_IO_READ_STORE_AT,
+                                          (uint64_t)(uintptr_t)&sreq,
+                                          ck->bytes, STORE_CHUNK_CAP);
+                    if (got < 0) {
+                        ck->status  = got;
+                        ck->is_last = 1ULL;
+                    } else if (got == 0) {
+                        ck->byte_len = 0ULL;
+                        ck->status   = (seq == 0ULL) ? -2 : 0;
+                        ck->is_last  = 1ULL;
+                    } else {
+                        ck->byte_len = (uint64_t)got;
+                        ck->status   = 0;
+                        ck->is_last  = ((uint64_t)got < STORE_CHUNK_CAP ||
+                                        seq + 1ULL >= IXOS_CODE_MAX_CHUNKS) ? 1ULL : 0ULL;
+                        offset += (uint64_t)got;
+                    }
+                }
+                uint64_t last = ck->is_last; /* read BEFORE OWNED transfer revokes PROT_RW! */
+                if (ixos_ipc_send_blocking(resp_chan, IXOS_MSG_OWNED,
+                                           (uint64_t)(uintptr_t)ck, 0,
+                                           CATALOG_RESP_TYPE) != 0) {
+                    (void)ixos_slab_free(ck);
+                    stream_broken = 1;
+                    break;
+                }
+                if (last) break;
+            }
+            if (stream_broken) break;
+            continue;
+        }
 
         if (req->op == CAT_OP_FETCH_IMAGE) {
             struct store_image_blob *blob = (struct store_image_blob *)ixos_slab_alloc(4);
@@ -572,7 +664,7 @@ static struct catalog_resp *query_catalog(struct shell_state *sh,
     return (struct catalog_resp *)(uintptr_t)reply.value;
 }
 
-/* Ensure `target` is loaded in the Monitor; fetch `store_file` from Store SIP if needed! */
+/* Ensure `target` is loaded in the Monitor; stream `store_file` (up to 2 MiB!) from Store SIP if needed. */
 static int64_t ensure_loaded(struct shell_state *sh, const uint64_t target[4],
                              const char *name, const char *store_file) {
     int64_t cid = ixos_lookup_entry(target);
@@ -586,25 +678,92 @@ static int64_t ensure_loaded(struct shell_state *sh, const uint64_t target[4],
     ob_str(&sh->ob, "'...\n");
     ob_flush(&sh->ob);
 
-    struct store_image_blob *blob =
-        (struct store_image_blob *)query_catalog(sh, CAT_OP_FETCH_IMAGE, store_file, "");
-    if (!blob) return -5;
+    struct catalog_req *q = (struct catalog_req *)ixos_slab_alloc(4);
+    if (!q) return -12;
+    q->op = CAT_OP_FETCH_STREAM;
+    str_copy(q->arg1, sizeof(q->arg1), store_file);
+    q->arg2[0] = '\0';
+
+    int64_t aid = ixos_freeze_arena(q, CATALOG_REQ_TYPE);
+    if (aid < 0) { (void)ixos_slab_free(q); return -5; }
+    if (ixos_ipc_send_blocking(sh->cat_req, IXOS_MSG_FROZEN, (uint64_t)aid, 0,
+                               CATALOG_REQ_TYPE) != 0) {
+        (void)ixos_drop_arena((uint64_t)aid);
+        return -5;
+    }
+    (void)ixos_drop_arena((uint64_t)aid);
+
+    void *slabs[IXOS_CODE_MAX_CHUNKS];
+    uint64_t n_slabs = 0ULL;
+    struct ixos_code_iovec iov;
+    iov.count = 0ULL;
+    iov.total_len = 0ULL;
+    uint64_t total_bytes = 0ULL;
+    int fetch_ok = 1;
+
+    for (;;) {
+        struct ixos_msg reply;
+        reply.kind = 0; reply.value = 0; reply.handle = 0;
+        if (ixos_ipc_recv(sh->cat_resp, 4, &reply) != 0 || reply.kind != IXOS_MSG_OWNED) {
+            fetch_ok = 0;
+            break;
+        }
+        struct store_stream_chunk *ck = (struct store_stream_chunk *)(uintptr_t)reply.value;
+        if (n_slabs < IXOS_CODE_MAX_CHUNKS) {
+            slabs[n_slabs++] = ck;
+        } else {
+            (void)ixos_slab_free(ck);
+            fetch_ok = 0;
+            break;
+        }
+        if (ck->magic != STORE_STREAM_MAGIC || ck->status != 0) {
+            fetch_ok = 0;
+        } else if (ck->byte_len > 0ULL) {
+            if (ck->byte_len > STORE_CHUNK_CAP || iov.count >= IXOS_CODE_MAX_CHUNKS) {
+                fetch_ok = 0;
+            } else {
+                iov.chunks[iov.count].ptr = ck->bytes;
+                iov.chunks[iov.count].len = ck->byte_len;
+                iov.count++;
+                total_bytes += ck->byte_len;
+            }
+        }
+        if (ck->is_last) break;
+    }
+
     int64_t res = -2;
-    if (blob->magic == STORE_BLOB_MAGIC && blob->status == 0 && blob->byte_len > 0) {
-        int64_t loaded_cid = ixos_load_code(blob->bytes, blob->byte_len);
+    if (fetch_ok && iov.count > 0ULL && total_bytes > 0ULL) {
+        iov.total_len = total_bytes;
+        int64_t loaded_cid = (iov.count == 1ULL)
+            ? ixos_load_code(iov.chunks[0].ptr, iov.chunks[0].len)
+            : ixos_load_code_chunks(&iov);
         if (loaded_cid >= 0) {
-            ob_str(&sh->ob, "  [admit] loaded '");
-            ob_str(&sh->ob, store_file);
-            ob_str(&sh->ob, "' (");
-            ob_u64(&sh->ob, blob->byte_len);
-            ob_str(&sh->ob, "B) -> code=");
-            ob_u64(&sh->ob, (uint64_t)loaded_cid);
-            ob_str(&sh->ob, "\n");
+            if (iov.count == 1ULL) {
+                ob_str(&sh->ob, "  [admit] loaded '");
+                ob_str(&sh->ob, store_file);
+                ob_str(&sh->ob, "' (");
+                ob_u64(&sh->ob, total_bytes);
+                ob_str(&sh->ob, "B) -> code=");
+                ob_u64(&sh->ob, (uint64_t)loaded_cid);
+                ob_str(&sh->ob, "\n");
+            } else {
+                ob_str(&sh->ob, "  [admit] streamed '");
+                ob_str(&sh->ob, store_file);
+                ob_str(&sh->ob, "' (");
+                ob_u64(&sh->ob, total_bytes);
+                ob_str(&sh->ob, "B in ");
+                ob_u64(&sh->ob, iov.count);
+                ob_str(&sh->ob, " chunks) -> code=");
+                ob_u64(&sh->ob, (uint64_t)loaded_cid);
+                ob_str(&sh->ob, "\n");
+            }
             ob_flush(&sh->ob);
             res = ixos_lookup_entry(target);
         }
     }
-    (void)ixos_slab_free(blob);
+    for (uint64_t i = 0; i < n_slabs; i++) {
+        (void)ixos_slab_free(slabs[i]);
+    }
     return res;
 }
 
@@ -618,10 +777,14 @@ static void print_catalog_entries(struct out_buf *ob, const struct catalog_resp 
         const struct catalog_entry *e = &resp->entries[i];
         ob_str(ob, "  ");
         ob_str(ob, e->name);
-        ob_pad(ob, str_len(e->name), 12);
-        if (e->cap_kind == CAP_FS_ACTOR)     ob_str(ob, "[ix:fs-actor] ");
-        else if (e->cap_kind == CAP_FS_PURE) ob_str(ob, "[ix:fs-pure]  ");
-        else                                 ob_str(ob, "[compute]     ");
+        ob_pad(ob, str_len(e->name), 13);
+        if (e->cap_kind == CAP_FS_ACTOR)            ob_str(ob, "[ix:fs-actor] ");
+        else if (e->cap_kind == CAP_FS_PURE)        ob_str(ob, "[ix:fs-pure]  ");
+        else if (e->cap_kind == CAP_STREAM_SRC)     ob_str(ob, "[ix:src]      ");
+        else if (e->cap_kind == CAP_STREAM_XFORM)   ob_str(ob, "[ix:xform]    ");
+        else if (e->cap_kind == CAP_STREAM_WC)      ob_str(ob, "[ix:wc]       ");
+        else if (e->cap_kind == CAP_STREAM_FS_SINK) ob_str(ob, "[ix:sink]     ");
+        else                                        ob_str(ob, "[compute]     ");
 
         if (e->code_id >= 0) {
             ob_str(ob, "loaded   ");
@@ -743,6 +906,9 @@ static void cmd_help(struct out_buf *ob) {
         "    run <app> [--ro [dir] | --rw [dir] | --mock] [args...]\n"
         "                                 Launch app with explicit attenuated capability\n"
         "                                 (FS apps default to --ro on current scope!)\n"
+        "    pipe <src> -> <xform> [-> <sink>] [--ro [dir] | --rw [dir]]\n"
+        "                                 Run concurrent Monitor-typed zero-copy stream\n"
+        "                                 pipeline across cores (Chan IxOS.Stream.StreamMsg)\n"
         "    kill <sipId>                 Terminate a running SIP\n"
         "    quit                         Cleanly shut down FS, Catalog & Shell\n");
     ob_flush(ob);
@@ -794,6 +960,14 @@ static void cmd_run(struct shell_state *sh, char *toks[12], uint64_t ntok) {
         ob_str(&sh->ob, "  '");
         ob_str(&sh->ob, resolved_name);
         ob_str(&sh->ob, "' is a pure FsResp function — invoke via 'analyze <file>'\n");
+        ob_flush(&sh->ob);
+        return;
+    }
+    if (cap_kind == CAP_STREAM_SRC || cap_kind == CAP_STREAM_XFORM ||
+        cap_kind == CAP_STREAM_WC  || cap_kind == CAP_STREAM_FS_SINK) {
+        ob_str(&sh->ob, "  '");
+        ob_str(&sh->ob, resolved_name);
+        ob_str(&sh->ob, "' is a typed Stream stage — compose via 'pipe <src> -> ...'\n");
         ob_flush(&sh->ob);
         return;
     }
@@ -970,6 +1144,276 @@ static void cmd_run(struct shell_state *sh, char *toks[12], uint64_t ntok) {
         ob_str(&sh->ob, "\n");
         ob_flush(&sh->ob);
     }
+}
+
+/* Concurrent Monitor-typed zero-copy stream pipeline (`pipe <s0> -> <s1> [-> <s2>] [--ro|--rw]`). */
+static void cmd_pipe(struct shell_state *sh, char *toks[12], uint64_t ntok) {
+    if (ntok < 4) {
+        ob_str(&sh->ob, "  usage: pipe <src> -> <stage2> [-> <stage3>] [--ro [dir] | --rw [dir]]\n");
+        ob_flush(&sh->ob);
+        return;
+    }
+
+    const char *stage_names[4];
+    uint64_t n_stages = 0ULL;
+    uint64_t want_rw  = 0ULL; /* Least privilege default: read-only sink! */
+    const char *cap_dir = ".";
+
+    uint64_t ti = 1ULL;
+    while (ti < ntok) {
+        if (str_eq(toks[ti], "--ro") || str_eq(toks[ti], "--rw")) {
+            want_rw = str_eq(toks[ti], "--rw") ? 1ULL : 0ULL;
+            ti++;
+            if (ti < ntok && toks[ti][0] != '-') cap_dir = toks[ti++];
+            break;
+        }
+        if (str_eq(toks[ti], "->")) { ti++; continue; }
+        if (n_stages >= 4ULL) {
+            ob_str(&sh->ob, "  error: pipeline supports at most 4 stages\n");
+            ob_flush(&sh->ob);
+            return;
+        }
+        stage_names[n_stages++] = toks[ti++];
+    }
+
+    if (n_stages < 2ULL) {
+        ob_str(&sh->ob, "  error: pipeline needs at least 2 stages (e.g. pipe ix-src-hello -> ix-wc)\n");
+        ob_flush(&sh->ob);
+        return;
+    }
+
+    /* Resolve every stage in the Catalog & validate capability pipeline shape. */
+    struct catalog_entry stages[4];
+    for (uint64_t i = 0; i < n_stages; i++) {
+        struct catalog_resp *r = query_catalog(sh, CAT_OP_RESOLVE, stage_names[i], "");
+        if (!r) {
+            ob_str(&sh->ob, "  error: catalog IPC failed\n");
+            ob_flush(&sh->ob);
+            return;
+        }
+        int ok = (r->status == 0 && r->count == 1);
+        if (ok) copy_entry(&stages[i], &r->entries[0]);
+        else {
+            ob_str(&sh->ob, "  unknown stage '");
+            ob_str(&sh->ob, stage_names[i]);
+            ob_str(&sh->ob, "' (");
+            ob_str(&sh->ob, r->note);
+            ob_str(&sh->ob, ")\n");
+            ob_flush(&sh->ob);
+        }
+        (void)ixos_slab_free(r);
+        if (!ok) return;
+    }
+
+    if (stages[0].cap_kind != CAP_STREAM_SRC) {
+        ob_str(&sh->ob, "  type error: first stage '"); ob_str(&sh->ob, stages[0].name);
+        ob_str(&sh->ob, "' is not a Stream source\n"); ob_flush(&sh->ob); return;
+    }
+    for (uint64_t i = 1; i + 1 < n_stages; i++) {
+        if (stages[i].cap_kind != CAP_STREAM_XFORM) {
+            ob_str(&sh->ob, "  type error: middle stage '"); ob_str(&sh->ob, stages[i].name);
+            ob_str(&sh->ob, "' is not a Stream -> Stream transform\n"); ob_flush(&sh->ob); return;
+        }
+    }
+    uint64_t last_kind = stages[n_stages - 1].cap_kind;
+    if (last_kind != CAP_STREAM_WC && last_kind != CAP_STREAM_FS_SINK) {
+        ob_str(&sh->ob, "  type error: final stage '"); ob_str(&sh->ob, stages[n_stages - 1].name);
+        ob_str(&sh->ob, "' is not a Stream sink\n"); ob_flush(&sh->ob); return;
+    }
+
+    if (last_kind == CAP_STREAM_FS_SINK && want_rw && !sh->session_rw) {
+        ob_str(&sh->ob, "  denied: shell session is locked read-only (cannot grant --rw)\n");
+        ob_flush(&sh->ob);
+        return;
+    }
+
+    /* Stream-load any unloaded stage images (> 64 KiB multi-chunk Store loading!). */
+    for (uint64_t i = 0; i < n_stages; i++) {
+        if (ensure_loaded(sh, stages[i].target_addr, stages[i].name, stages[i].store_file) < 0) {
+            ob_str(&sh->ob, "  error: could not load stage '");
+            ob_str(&sh->ob, stages[i].name);
+            ob_str(&sh->ob, "' from Store\n");
+            ob_flush(&sh->ob);
+            return;
+        }
+    }
+
+    char full_dir[256];
+    if (!join_scope_path(sh->scope, cap_dir, full_dir)) {
+        ob_str(&sh->ob, "  error: invalid directory path\n");
+        ob_flush(&sh->ob);
+        return;
+    }
+
+    /* Mint attenuated RO DirCap for source stage 0 (source NEVER needs write!). */
+    uint64_t src_req = 0ULL, src_resp = 0ULL;
+    {
+        struct ixos_fs_resp_view mr;
+        uint64_t maid = 0ULL;
+        if (ixos_fs_call_native(sh->fs_req, sh->fs_resp, IXOS_FS_REQ_MINT_SUBDIR,
+                                full_dir, "", 0, 0, 0ULL, 0, 0, &mr, &maid) != 0) {
+            ob_str(&sh->ob, "  error: FS mintSubdir IPC failed for source\n");
+            ob_flush(&sh->ob);
+            return;
+        }
+        if (mr.status != 0) {
+            ob_str(&sh->ob, "  cannot mint source DirCap: ");
+            ob_errno_name(&sh->ob, mr.status);
+            ob_str(&sh->ob, "\n");
+            ob_flush(&sh->ob);
+            (void)ixos_drop_arena(maid);
+            return;
+        }
+        src_req  = mr.sub_req_cid;
+        src_resp = mr.sub_resp_cid;
+        (void)ixos_drop_arena(maid);
+    }
+
+    /* Mint attenuated DirCap (default RO, or RW if `--rw`) for FS sink if present. */
+    uint64_t sink_req = 0ULL, sink_resp = 0ULL;
+    if (last_kind == CAP_STREAM_FS_SINK) {
+        struct ixos_fs_resp_view mr;
+        uint64_t maid = 0ULL;
+        if (ixos_fs_call_native(sh->fs_req, sh->fs_resp, IXOS_FS_REQ_MINT_SUBDIR,
+                                full_dir, "", 0, 0, want_rw, 0, 0, &mr, &maid) != 0) {
+            ob_str(&sh->ob, "  error: FS mintSubdir IPC failed for sink\n");
+            ob_flush(&sh->ob);
+            return;
+        }
+        if (mr.status != 0) {
+            ob_str(&sh->ob, "  cannot mint sink DirCap: ");
+            ob_errno_name(&sh->ob, mr.status);
+            ob_str(&sh->ob, "\n");
+            ob_flush(&sh->ob);
+            (void)ixos_drop_arena(maid);
+            return;
+        }
+        sink_req  = mr.sub_req_cid;
+        sink_resp = mr.sub_resp_cid;
+        (void)ixos_drop_arena(maid);
+    }
+
+    /* Open Monitor-typed bounded StreamMsg channels (cap=2 for cooperative backpressure!) & done chans. */
+    uint64_t stream_ch[3] = {0, 0, 0};
+    uint64_t done_ch[4]   = {0, 0, 0, 0};
+    for (uint64_t i = 0; i + 1 < n_stages; i++) {
+        int64_t c = ixos_open_chan(IXOS_SELF_SIP, IXOS_STREAM_MSG_TYPE, 2);
+        if (c < 0) { ob_str(&sh->ob, "  error: failed to open StreamMsg channel\n"); ob_flush(&sh->ob); return; }
+        stream_ch[i] = (uint64_t)c;
+    }
+    for (uint64_t i = 0; i < n_stages; i++) {
+        int64_t c = ixos_open_chan(IXOS_SELF_SIP, NAT_WORD_TYPE, 1);
+        if (c < 0) { ob_str(&sh->ob, "  error: failed to open done channel\n"); ob_flush(&sh->ob); return; }
+        done_ch[i] = (uint64_t)c;
+    }
+
+    /* Spawn stages BACKWARDS (sink -> middle -> source) so every downstream receiver is live first! */
+    int64_t sips[4] = {-1, -1, -1, -1};
+    for (int64_t si = (int64_t)n_stages - 1; si >= 0; si--) {
+        uint64_t i = (uint64_t)si;
+        struct ixos_spawn_arg sa[4];
+        uint64_t nsa = 0ULL;
+        uint64_t k = stages[i].cap_kind;
+
+        if (k == CAP_STREAM_FS_SINK) {
+            /* ch0=stream_in, ch1=fs_resp, ch2=fs_req, done=done_ch */
+            sa[0].kind = IXOS_SPAWN_ARG_CHAN_RECV; sa[0].arg0 = stream_ch[i - 1]; sa[0].offset = 0; sa[0].cls = 0;
+            sa[1].kind = IXOS_SPAWN_ARG_CHAN_RECV; sa[1].arg0 = sink_resp;        sa[1].offset = 0; sa[1].cls = 0;
+            sa[2].kind = IXOS_SPAWN_ARG_CHAN_SEND; sa[2].arg0 = sink_req;         sa[2].offset = 0; sa[2].cls = 0;
+            sa[3].kind = IXOS_SPAWN_ARG_CHAN_SEND; sa[3].arg0 = done_ch[i];       sa[3].offset = 0; sa[3].cls = 0;
+            for (int w = 0; w < 4; w++) {
+                sa[0].type_addr[w] = IXOS_STREAM_MSG_TYPE[w];
+                sa[1].type_addr[w] = IXOS_FS_RESP_TYPE[w];
+                sa[2].type_addr[w] = IXOS_FS_REQ_TYPE[w];
+                sa[3].type_addr[w] = NAT_WORD_TYPE[w];
+            }
+            nsa = 4ULL;
+        } else if (k == CAP_STREAM_WC) {
+            /* ch0=stream_in, done=done_ch */
+            sa[0].kind = IXOS_SPAWN_ARG_CHAN_RECV; sa[0].arg0 = stream_ch[i - 1]; sa[0].offset = 0; sa[0].cls = 0;
+            sa[1].kind = IXOS_SPAWN_ARG_CHAN_SEND; sa[1].arg0 = done_ch[i];       sa[1].offset = 0; sa[1].cls = 0;
+            for (int w = 0; w < 4; w++) {
+                sa[0].type_addr[w] = IXOS_STREAM_MSG_TYPE[w];
+                sa[1].type_addr[w] = NAT_WORD_TYPE[w];
+            }
+            nsa = 2ULL;
+        } else if (k == CAP_STREAM_XFORM) {
+            /* ch0=stream_in, ch1=stream_out, done=done_ch */
+            sa[0].kind = IXOS_SPAWN_ARG_CHAN_RECV; sa[0].arg0 = stream_ch[i - 1]; sa[0].offset = 0; sa[0].cls = 0;
+            sa[1].kind = IXOS_SPAWN_ARG_CHAN_SEND; sa[1].arg0 = stream_ch[i];     sa[1].offset = 0; sa[1].cls = 0;
+            sa[2].kind = IXOS_SPAWN_ARG_CHAN_SEND; sa[2].arg0 = done_ch[i];       sa[2].offset = 0; sa[2].cls = 0;
+            for (int w = 0; w < 4; w++) {
+                sa[0].type_addr[w] = IXOS_STREAM_MSG_TYPE[w];
+                sa[1].type_addr[w] = IXOS_STREAM_MSG_TYPE[w];
+                sa[2].type_addr[w] = NAT_WORD_TYPE[w];
+            }
+            nsa = 3ULL;
+        } else { /* CAP_STREAM_SRC */
+            /* ch0=fs_req, ch1=fs_resp, ch2=stream_out, done=done_ch */
+            sa[0].kind = IXOS_SPAWN_ARG_CHAN_SEND; sa[0].arg0 = src_req;      sa[0].offset = 0; sa[0].cls = 0;
+            sa[1].kind = IXOS_SPAWN_ARG_CHAN_RECV; sa[1].arg0 = src_resp;     sa[1].offset = 0; sa[1].cls = 0;
+            sa[2].kind = IXOS_SPAWN_ARG_CHAN_SEND; sa[2].arg0 = stream_ch[0]; sa[2].offset = 0; sa[2].cls = 0;
+            sa[3].kind = IXOS_SPAWN_ARG_CHAN_SEND; sa[3].arg0 = done_ch[0];   sa[3].offset = 0; sa[3].cls = 0;
+            for (int w = 0; w < 4; w++) {
+                sa[0].type_addr[w] = IXOS_FS_REQ_TYPE[w];
+                sa[1].type_addr[w] = IXOS_FS_RESP_TYPE[w];
+                sa[2].type_addr[w] = IXOS_STREAM_MSG_TYPE[w];
+                sa[3].type_addr[w] = NAT_WORD_TYPE[w];
+            }
+            nsa = 4ULL;
+        }
+
+        sips[i] = ixos_spawn_typed(sh->account, stages[i].target_addr, sa, nsa);
+        if (sips[i] < 0) {
+            ob_str(&sh->ob, "  error: spawn_typed failed for pipeline stage '");
+            ob_str(&sh->ob, stages[i].name);
+            ob_str(&sh->ob, "'\n");
+            ob_flush(&sh->ob);
+            for (uint64_t j = i + 1; j < n_stages; j++) {
+                if (sips[j] >= 0) (void)ixos_kill((uint64_t)sips[j]);
+            }
+            return;
+        }
+    }
+
+    ob_str(&sh->ob, "  [pipe] ");
+    for (uint64_t i = 0; i < n_stages; i++) {
+        if (i > 0) ob_str(&sh->ob, " -> ");
+        ob_str(&sh->ob, stages[i].name);
+        ob_str(&sh->ob, "(sip=");
+        ob_u64(&sh->ob, (uint64_t)sips[i]);
+        ob_char(&sh->ob, ')');
+    }
+    ob_str(&sh->ob, " [Chan StreamMsg cap=2");
+    if (last_kind == CAP_STREAM_FS_SINK) {
+        ob_str(&sh->ob, want_rw ? ", sink=rw" : ", sink=ro");
+    }
+    ob_str(&sh->ob, "]\n");
+    ob_flush(&sh->ob);
+
+    /* Wait cleanly for EVERY stage to complete (sink -> upstream) and print exit summary! */
+    uint64_t codes[4] = {0, 0, 0, 0};
+    for (int64_t si = (int64_t)n_stages - 1; si >= 0; si--) {
+        struct ixos_msg dm;
+        dm.kind = 0; dm.value = 0; dm.handle = 0;
+        if (ixos_ipc_recv(done_ch[si], 4, &dm) == 0 && dm.kind == IXOS_MSG_INLINE_WORD) {
+            codes[si] = dm.value;
+        }
+    }
+    ob_str(&sh->ob, "  [pipe-done]");
+    for (uint64_t i = 0; i < n_stages; i++) {
+        ob_char(&sh->ob, ' ');
+        ob_str(&sh->ob, stages[i].name);
+        ob_char(&sh->ob, '=');
+        ob_u64(&sh->ob, codes[i]);
+        if (codes[i] != 0ULL) {
+            ob_char(&sh->ob, '(');
+            ob_errno_name(&sh->ob, (int64_t)codes[i]);
+            ob_char(&sh->ob, ')');
+        }
+    }
+    ob_char(&sh->ob, '\n');
+    ob_flush(&sh->ob);
 }
 
 uint64_t ixos_shell_main(void *region_base, uint64_t fs_req, uint64_t fs_resp, uint64_t account) {
@@ -1350,9 +1794,13 @@ uint64_t ixos_shell_main(void *region_base, uint64_t fs_req, uint64_t fs_resp, u
                     ob_str(&sh->ob, "  name   = "); ob_str(&sh->ob, e->name); ob_str(&sh->ob, "\n");
                     ob_str(&sh->ob, "  target = "); ob_digest_full(&sh->ob, e->target_addr); ob_str(&sh->ob, "\n");
                     ob_str(&sh->ob, "  caps   = ");
-                    if (e->cap_kind == CAP_FS_ACTOR)     ob_str(&sh->ob, "DirCap (FsReq/FsResp)\n");
-                    else if (e->cap_kind == CAP_FS_PURE) ob_str(&sh->ob, "PF_R FsResp (pure)\n");
-                    else                                 ob_str(&sh->ob, "none (compute-only)\n");
+                    if (e->cap_kind == CAP_FS_ACTOR)            ob_str(&sh->ob, "DirCap (FsReq/FsResp)\n");
+                    else if (e->cap_kind == CAP_FS_PURE)        ob_str(&sh->ob, "PF_R FsResp (pure)\n");
+                    else if (e->cap_kind == CAP_STREAM_SRC)     ob_str(&sh->ob, "DirCap(ro) -> StreamOut (StreamMsg)\n");
+                    else if (e->cap_kind == CAP_STREAM_XFORM)   ob_str(&sh->ob, "StreamIn -> StreamOut (StreamMsg)\n");
+                    else if (e->cap_kind == CAP_STREAM_WC)      ob_str(&sh->ob, "StreamIn -> TextStats (StreamMsg)\n");
+                    else if (e->cap_kind == CAP_STREAM_FS_SINK) ob_str(&sh->ob, "StreamIn -> DirCap (StreamMsg/FsReq)\n");
+                    else                                        ob_str(&sh->ob, "none (compute-only)\n");
                     ob_str(&sh->ob, "  status = ");
                     if (e->code_id >= 0) { ob_str(&sh->ob, "loaded (code="); ob_u64(&sh->ob, (uint64_t)e->code_id); ob_str(&sh->ob, ")\n"); }
                     else if (e->store_file[0] != '\0') { ob_str(&sh->ob, "in-store ("); ob_str(&sh->ob, e->store_file); ob_str(&sh->ob, ")\n"); }
@@ -1397,6 +1845,8 @@ uint64_t ixos_shell_main(void *region_base, uint64_t fs_req, uint64_t fs_resp, u
             }
         } else if (str_eq(cmd, "run")) {
             cmd_run(sh, toks, ntok);
+        } else if (str_eq(cmd, "pipe")) {
+            cmd_pipe(sh, toks, ntok);
         } else if (str_eq(cmd, "kill")) {
             uint64_t sid = 0;
             if (ntok < 2 || !parse_u64(toks[1], &sid)) {

@@ -18,11 +18,31 @@
 #define IXOS_MSG_FROZEN      1ULL
 #define IXOS_MSG_OWNED       2ULL
 
-#define IXOS_IO_READ       0ULL
-#define IXOS_IO_WRITE      1ULL
-#define IXOS_IO_CLOCK      2ULL
-#define IXOS_IO_WRITE_RAW  3ULL
-#define IXOS_IO_READ_STORE 4ULL
+#define IXOS_IO_READ          0ULL
+#define IXOS_IO_WRITE         1ULL
+#define IXOS_IO_CLOCK         2ULL
+#define IXOS_IO_WRITE_RAW     3ULL
+#define IXOS_IO_READ_STORE    4ULL
+#define IXOS_IO_READ_STORE_AT 5ULL
+
+struct ixos_store_read_req {
+    const char *name;
+    uint64_t    offset;
+};
+
+/* Scatter-gather descriptor for loading `.ixsip` binaries larger than a single 64 KiB slab. */
+#define IXOS_CODE_MAX_CHUNKS 32ULL
+
+struct ixos_code_chunk {
+    const void *ptr;
+    uint64_t    len;
+};
+
+struct ixos_code_iovec {
+    uint64_t               count;
+    uint64_t               total_len;
+    struct ixos_code_chunk chunks[IXOS_CODE_MAX_CHUNKS];
+};
 
 /* Stage 1 Linux host-mount FS I/O ops (callable ONLY by the unique Monitor `fsMountHolder` SIP!). */
 #define IXOS_IO_FS_STAT    10ULL
@@ -95,6 +115,24 @@ extern int64_t ixos_spawn(uint64_t account, const uint64_t target_addr[4],
                           uint64_t a0, uint64_t a1, uint64_t a2);
 extern int64_t ixos_kill(uint64_t target_sip_id);
 extern int64_t ixos_load_code(const void *ixsip_bytes, uint64_t len);
+
+/* Cooperative backpressure send for bounded channels: yields on -EAGAIN (-11), fails on -EPIPE. */
+static inline int64_t ixos_ipc_send_blocking(uint64_t chan_id, uint64_t kind, uint64_t arg0,
+                                             uint64_t offset, const uint64_t type_addr[4]) {
+    for (;;) {
+        int64_t rc = ixos_ipc_send(chan_id, kind, arg0, offset, type_addr);
+        if (rc == -11LL) {
+            ixos_yield();
+            continue;
+        }
+        return rc;
+    }
+}
+
+/* Load a multi-chunk `.ixsip` image (> 64 KiB, up to 2 MiB across 32 slabs) via scatter-gather. */
+static inline int64_t ixos_load_code_chunks(const struct ixos_code_iovec *iov) {
+    return ixos_load_code((const void *)iov, 0ULL);
+}
 extern int64_t ixos_open_chan(uint64_t receiver_sip, const uint64_t type_addr[4], uint64_t cap);
 extern int64_t ixos_spawn_typed(uint64_t account, const uint64_t target_addr[4],
                                 const struct ixos_spawn_arg *args, uint64_t nargs);

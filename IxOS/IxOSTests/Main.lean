@@ -125,6 +125,24 @@ open IxOS
 /-- info: 'IxOS.Fs.TextStats.unpack_pack' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.Fs.TextStats.unpack_pack
 
+/-- info: 'IxOS.Stream.u64Lt_eq_decide' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Stream.u64Lt_eq_decide
+
+/-- info: 'IxOS.Stream.asciiUpperByte_idem' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Stream.asciiUpperByte_idem
+
+/-- info: 'IxOS.Stream.asciiUpperList_eq_map' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Stream.asciiUpperList_eq_map
+
+/-- info: 'IxOS.Stream.asciiUpperList_length' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Stream.asciiUpperList_length
+
+/-- info: 'IxOS.Stream.asciiUpperList_append' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Stream.asciiUpperList_append
+
+/-- info: 'IxOS.Stream.asciiUpperList_idem' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Stream.asciiUpperList_idem
+
 /-- info: 'IxOS.HeapAbi.sealImmortalHeader_preserves_scan' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.HeapAbi.sealImmortalHeader_preserves_scan
 
@@ -650,6 +668,19 @@ def runFsTests : IO Unit := do
      Fs.TextStats.unpackSum packed == 730000 &&
      Fs.u64Lt 4093 10000 == true && Fs.u64Lt 10000 10000 == false &&
      Fs.u64Lt 10000 4093 == false)
+
+  -- Reusable `IxOS.Stream` library: tail-recursive `asciiUpperBytes` chunk invariance + idempotence
+  let rawStr := "Hello from IxOS Capability Shell!"
+  let upStr := String.fromUTF8! (Stream.asciiUpperBytes rawStr.toByteArray)
+  let bigUpperChunks := chunks.map Stream.asciiUpperBytes
+  let bigUpperStats := bigUpperChunks.foldl Fs.TextStats.updateBytes Fs.TextStats.empty
+  let bigDirectUpper := Fs.TextStats.updateList Fs.TextStats.empty (Stream.asciiUpperList fullBytes)
+  check "IxOS.Stream asciiUpperBytes matches exact uppercase, preserves chunk invariance & stats"
+    (upStr == "HELLO FROM IXOS CAPABILITY SHELL!" &&
+     String.fromUTF8! (Stream.asciiUpperBytes upStr.toByteArray) == upStr &&
+     bigUpperStats.bytes == 10000 && bigUpperStats.words == 2000 &&
+     bigUpperStats.lines == 500 && bigUpperStats.bsum == bigDirectUpper.bsum &&
+     bigUpperStats.bsum == 634000)
 
 end IxOSTests
 
