@@ -724,6 +724,8 @@ import IxCC.X86.Exe.Thread.ProverShell
 import IxCC.X86.Exe.Thread.FriProverElf
 import IxCC.X86.Exe.Thread.IxckShell
 import IxCC.X86.Exe.Thread.IxckNativeElf
+import IxCC.X86.Exe.Thread.ConIxNativeElf
+import IxCC.Verifiers.ConIxVerify
 import IxCC.Bootstrap.Capstone
 import IxCC.X86.Exe.Thread.WhirProverElf
 

@@ -432,6 +432,12 @@ lean_exe «verify-ixon» where
 lean_exe «verify-recheck-self-host» where
   root := `IxCC.Verifiers.RecheckMain
 
+lean_exe «emit-con-ix» where
+  root := `IxCC.X86.Exe.Thread.ConIxNativeElf
+
+lean_exe «verify-con-ix» where
+  root := `IxCC.Verifiers.ConIxMain
+
 /- Admission census over an Ixon v4 closure: first rejecting stage per constant. -/
 lean_exe census where
   root := `IxCCTests.Scripts.Census
