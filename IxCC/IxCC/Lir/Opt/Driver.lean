@@ -895,4 +895,1175 @@ def validateCert (p cert : Program) : Except String Program :=
     | .error msg => .error s!"lir.opt: optimized program not well-formed: {msg}"
     | .ok () => .ok cert
 
+/-! ## Deterministic Per-Function Parallel `Lir.Opt` (`runPar`, `B12b`)
+
+Each function in `Program.funcs` is independently optimized in `runLocal`,
+`runLoopVersion`, and `runStripMine`. `parMapRangeWeighted` partitions function
+indices `0 .. n - 1` into `min workers n` LPT load-balanced worker buckets
+(heaviest functions assigned first to the lightest worker), executes all
+workers in parallel via `Task.spawn`, scatters results back by index, and gathers
+in exact `0 .. n - 1` order.
+
+Because `Task.spawn` reduces to `{ get := fn () }` in Lean's logic, every
+parallel pass is proved **propositionally equal** (`runPar_eq_run`) to its
+sequential counterpart strictly inside `[propext, Classical.choice, Quot.sound]`,
+guaranteeing 100% bit-identical LIR and `.o` output across any worker count
+(`1T == 4T == 16T == 32T`) with zero changes to any downstream soundness proof. -/
+
+/-- Longest-processing-time-first (LPT) assignment of indices `0 .. n - 1` into
+`w` worker buckets ordered by descending `weight`. Every index `i < n` is placed
+into one bucket so heavy functions spread across distinct workers. -/
+def balanceBuckets (w n : Nat) (weight : Nat → Nat) : Array (Array Nat) :=
+  let ordered : Array (Nat × Nat) :=
+    ((List.range n).toArray.map fun i => (i, weight i)).qsort fun a b =>
+      if a.2 != b.2 then a.2 > b.2 else a.1 < b.1
+  let initBuckets : Array (Array Nat) := Array.replicate w #[]
+  let initLoads : Array Nat := Array.replicate w 0
+  let (buckets, _) := ordered.foldl (init := (initBuckets, initLoads)) fun (bs, loads) (idx, wt) =>
+    let best := (List.range w).foldl (init := 0) fun b j =>
+      if loads[j]?.getD 0 < loads[b]?.getD 0 then j else b
+    let bs' := bs.modify best (·.push idx)
+    let loads' := loads.set! best (loads[best]?.getD 0 + wt)
+    (bs', loads')
+  buckets
+
+/-- Deterministic `workers`-way parallel map over `0 .. n - 1` using LPT-balanced
+worker pools (`Task.spawn`). When `workers ≤ 1` or `n ≤ 1`, runs strictly in-thread
+with zero task overhead. Provably equal to `(List.range n).toArray.map f`. -/
+def parMapRangeWeighted {α : Type} (workers : Nat) (weight : Nat → Nat) (n : Nat) (f : Nat → α) :
+    Array α :=
+  if workers ≤ 1 || n ≤ 1 then
+    (List.range n).toArray.map f
+  else
+    let w := min workers n
+    let buckets := balanceBuckets w n weight
+    let tasks : Array (Task (Array (Nat × α))) :=
+      buckets.map fun idxs => Task.spawn fun _ => idxs.map fun i => (i, f i)
+    let scattered : Array (Option α) :=
+      tasks.foldl (init := Array.replicate n none) fun acc t =>
+        t.get.foldl (init := acc) fun a (i, v) => a.set! i (some v)
+    (List.range n).toArray.map fun i =>
+      match scattered[i]? with
+      | some (some v) => v
+      | _ => f i
+
+private def ValidScatter {α : Type} (f : Nat → α) (a : Array (Option α)) : Prop :=
+  ∀ i v, a[i]? = some (some v) → v = f i
+
+private theorem validScatter_replicate {α : Type} (f : Nat → α) (n : Nat) :
+    ValidScatter f (Array.replicate n none) := by
+  intro i v h
+  rw [Array.getElem?_replicate] at h
+  split at h <;> cases h
+
+private theorem validScatter_set! {α : Type} (f : Nat → α) (a : Array (Option α))
+    (ha : ValidScatter f a) (idx : Nat) :
+    ValidScatter f (a.set! idx (some (f idx))) := by
+  intro i v h
+  rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds] at h
+  by_cases heq : idx = i
+  · subst heq
+    simp only [↓reduceIte] at h
+    split at h
+    · cases h; rfl
+    · cases h
+  · simp only [heq, ↓reduceIte] at h
+    exact ha i v h
+
+private theorem validScatter_foldl_pairs {α : Type} (f : Nat → α)
+    (ps : List (Nat × α)) (hp : ∀ p ∈ ps, p.2 = f p.1)
+    (init : Array (Option α)) (hinit : ValidScatter f init) :
+    ValidScatter f (ps.foldl (fun a (i, v) => a.set! i (some v)) init) := by
+  induction ps generalizing init with
+  | nil => exact hinit
+  | cons p rest ih =>
+      simp only [List.foldl_cons]
+      have hp0 : p.2 = f p.1 := hp p (List.mem_cons_self ..)
+      have hnext : ValidScatter f (init.set! p.1 (some p.2)) := by
+        rw [hp0]
+        exact validScatter_set! f init hinit p.1
+      exact ih (fun q hq => hp q (List.mem_cons_of_mem _ hq)) _ hnext
+
+private theorem validScatter_foldl_tasks {α : Type} (f : Nat → α)
+    (ts : List (Task (Array (Nat × α))))
+    (ht : ∀ t ∈ ts, ∀ p ∈ t.get.toList, p.2 = f p.1)
+    (init : Array (Option α)) (hinit : ValidScatter f init) :
+    ValidScatter f (ts.foldl (fun acc t =>
+      t.get.foldl (init := acc) fun a (i, v) => a.set! i (some v)) init) := by
+  induction ts generalizing init with
+  | nil => exact hinit
+  | cons t rest ih =>
+      rw [List.foldl_cons]
+      have ht0 : ∀ p ∈ t.get.toList, p.2 = f p.1 := ht t (List.mem_cons_self ..)
+      have hnext : ValidScatter f (t.get.foldl (init := init) fun a (i, v) => a.set! i (some v)) := by
+        rw [← Array.foldl_toList]
+        exact validScatter_foldl_pairs f t.get.toList ht0 init hinit
+      exact ih (fun t' ht' => ht t' (List.mem_cons_of_mem _ ht')) _ hnext
+
+/-- **Exact deterministic equivalence of `parMapRangeWeighted`**: for any worker
+count `workers` and weight heuristic `weight`, parallel LPT worker-pool execution
+returns the exact same array as sequential `(List.range n).toArray.map f`. -/
+theorem parMapRangeWeighted_eq {α : Type} (workers : Nat) (weight : Nat → Nat) (n : Nat)
+    (f : Nat → α) :
+    parMapRangeWeighted workers weight n f = (List.range n).toArray.map f := by
+  unfold parMapRangeWeighted
+  split
+  · rfl
+  · dsimp only
+    let buckets := balanceBuckets (min workers n) n weight
+    let tasks := buckets.map fun idxs => Task.spawn fun _ => idxs.map fun i => (i, f i)
+    let scattered := tasks.foldl (init := Array.replicate n none) fun acc t =>
+      t.get.foldl (init := acc) fun a (i, v) => a.set! i (some v)
+    have hvalid : ValidScatter f scattered := by
+      change ValidScatter f (tasks.foldl (init := Array.replicate n none) fun acc t =>
+        t.get.foldl (init := acc) fun a (i, v) => a.set! i (some v))
+      rw [← Array.foldl_toList]
+      apply validScatter_foldl_tasks f tasks.toList _ _ (validScatter_replicate f n)
+      intro t ht p hp
+      have ht' : t ∈ (buckets.map fun idxs => Task.spawn fun _ => idxs.map fun i => (i, f i)).toList := ht
+      rw [Array.toList_map] at ht'
+      obtain ⟨idxs, _, rfl⟩ := List.mem_map.mp ht'
+      change p ∈ (idxs.map fun i => (i, f i)).toList at hp
+      rw [Array.toList_map] at hp
+      obtain ⟨i, _, rfl⟩ := List.mem_map.mp hp
+      rfl
+    change ((List.range n).toArray.map fun i =>
+      match scattered[i]? with | some (some v) => v | _ => f i) = (List.range n).toArray.map f
+    congr 1
+    funext i
+    cases h : scattered[i]? with
+    | none => rfl
+    | some o =>
+        cases o with
+        | none => rfl
+        | some v => exact hvalid i v h
+
+/-- Scheduling weight for function `fi` in `p`: block count squared plus linear
+term (`blocks^2 + blocks + 1`) to prioritize large SSA functions in LPT scheduling. -/
+def funcWeight (p : Program) (fi : Nat) : Nat :=
+  match p.funcs[fi]? with
+  | none => 0
+  | some F =>
+      if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then 1
+      else F.blocks.size * F.blocks.size + F.blocks.size + 1
+
+/-- Parallel per-function validated local optimization (`runLocal`). -/
+def runLocalPar (workers : Nat) (p : Program) : Program :=
+  { p with funcs := parMapRangeWeighted workers (funcWeight p) p.funcs.size fun fi => (localOptPair p fi).1 }
+
+theorem runLocalPar_eq (workers : Nat) (p : Program) : runLocalPar workers p = runLocal p := by
+  unfold runLocalPar runLocal
+  rw [parMapRangeWeighted_eq]
+
+/-- Parallel per-function validated loop versioning (`runLoopVersion`). -/
+def runLoopVersionPar (workers : Nat) (p : Program) : Program :=
+  let pairs : Array (Func × Option FuncPlan) :=
+    parMapRangeWeighted workers (funcWeight p) p.funcs.size (loopVersionPair p)
+  let cand : Program := { p with funcs := pairs.map Prod.fst }
+  let plan : ProgPlan := { funcs := pairs.map Prod.snd }
+  if checkProgramWithPlan p cand plan then cand else p
+
+theorem runLoopVersionPar_eq (workers : Nat) (p : Program) :
+    runLoopVersionPar workers p = runLoopVersion p := by
+  unfold runLoopVersionPar runLoopVersion
+  rw [parMapRangeWeighted_eq]
+
+/-- Parallel per-function validated 4× loop strip-mining (`runStripMine`). -/
+def runStripMinePar (workers : Nat) (p : Program) : Program :=
+  let pairs : Array (Func × Option FuncPlan) :=
+    parMapRangeWeighted workers (funcWeight p) p.funcs.size (stripMinePair p)
+  let cand : Program := { p with funcs := pairs.map Prod.fst }
+  let plan : ProgPlan := { funcs := pairs.map Prod.snd }
+  if checkProgramWithPlan p cand plan then cand else p
+
+theorem runStripMinePar_eq (workers : Nat) (p : Program) :
+    runStripMinePar workers p = runStripMine p := by
+  unfold runStripMinePar runStripMine
+  rw [parMapRangeWeighted_eq]
+
+/-- Parallel `loopStages` (`runLoopVersionPar` + jump coalescing). -/
+def loopStagesPar (workers : Nat) (p : Program) : Program :=
+  let q := runLoopVersionPar workers p
+  mergeJumpPassLoop mergeJumpPassFuel (sameFuncs p q) q
+
+theorem loopStagesPar_eq (workers : Nat) (p : Program) :
+    loopStagesPar workers p = loopStages p := by
+  unfold loopStagesPar loopStages
+  rw [runLoopVersionPar_eq]
+
+/-- Parallel `postLoopStages` (`stripMine4Program` + `unrollLoop` + `runStripMinePar` + coalescing). -/
+def postLoopStagesPar (workers : Nat) (unchanged : Src.NatSet) (p : Program) : Program :=
+  let q0 := stripMine4Program p
+  let q1 := unrollLoop postUnrollFuel (unionNatSets unchanged (diffFuncs p q0)) q0
+  let q2 := runStripMinePar workers q1
+  mergeJumpPassLoop mergeJumpPassFuel (sameFuncs p q2) q2
+
+theorem postLoopStagesPar_eq (workers : Nat) (unchanged : Src.NatSet) (p : Program) :
+    postLoopStagesPar workers unchanged p = postLoopStages unchanged p := by
+  unfold postLoopStagesPar postLoopStages
+  simp only [runStripMinePar_eq]
+
+/-! ### Proved speculative parallel `mergeJumpPassLoopPar` (`B12b`)
+
+`mergeJumpAt q fi` modifies only `q.funcs[fi]` and reads other functions solely
+through their call interfaces (`Func.checkShape`) and `progSums`. Precomputing
+`mergeJumpAt p fi` in parallel across `workers` LPT-balanced tasks and replaying
+in exact `findNextMergeJumpFunc` order while tracking interface and call-summary
+invariance preserves bit-exact equality (`mergeJumpPassLoopPar_eq`). -/
+
+/-- Decidable function-interface equality (`params.length`, `results`, `conv`). -/
+def funcIfaceEqB (F G : Func) : Bool :=
+  F.params.length == G.params.length && F.results == G.results && F.conv == G.conv
+
+/-- Prop-level function-interface equality. -/
+def FuncIfaceEq (F G : Func) : Prop :=
+  F.params.length = G.params.length ∧ F.results = G.results ∧ F.conv = G.conv
+
+private theorem funcIfaceEq_of_bool {F G : Func} (h : funcIfaceEqB F G = true) :
+    FuncIfaceEq F G := by
+  unfold funcIfaceEqB at h
+  simp only [Bool.and_eq_true, beq_iff_eq] at h
+  exact ⟨h.1.1, h.1.2, h.2⟩
+
+/-- Two programs share the same function count and every function's call interface. -/
+def ProgIfaceEq (p q : Program) : Prop :=
+  p.funcs.size = q.funcs.size ∧
+  ∀ j : Nat, match p.funcs[j]?, q.funcs[j]? with
+    | some F, some G => FuncIfaceEq F G
+    | none, none => True
+    | _, _ => False
+
+private theorem progIfaceEq_refl (p : Program) : ProgIfaceEq p p := by
+  refine ⟨rfl, fun j => ?_⟩
+  cases p.funcs[j]? with
+  | none => trivial
+  | some F => exact ⟨rfl, rfl, rfl⟩
+
+private theorem progIfaceEq_set! {p q : Program} (h : ProgIfaceEq p q) (fi : FunId)
+    {F G : Func} (hF : q.funcs[fi]? = some F) (hif : FuncIfaceEq F G) :
+    ProgIfaceEq p { q with funcs := q.funcs.set! fi G } := by
+  have hlt : fi < q.funcs.size := (Array.getElem?_eq_some_iff.mp hF).1
+  refine ⟨by simp [Array.set!_eq_setIfInBounds, h.1], fun j => ?_⟩
+  by_cases hji : j = fi
+  · subst hji
+    have hj := h.2 j
+    rw [hF] at hj
+    cases hpj : p.funcs[j]? with
+    | none => rw [hpj] at hj; exact False.elim hj
+    | some P =>
+        rw [hpj] at hj
+        have hset : (q.funcs.set! j G)[j]? = some G := by
+          rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
+          simp [hlt]
+        rw [hset]
+        exact ⟨hj.1.trans hif.1, hj.2.1.trans hif.2.1, hj.2.2.trans hif.2.2⟩
+  · have hset : (q.funcs.set! fi G)[j]? = q.funcs[j]? := by
+      rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
+      simp [Ne.symm hji]
+    rw [hset]
+    exact h.2 j
+
+private theorem progIfaceEq_set!_both {p q : Program} (h : ProgIfaceEq p q) (fi : FunId)
+    (G : Func) :
+    ProgIfaceEq { p with funcs := p.funcs.set! fi G } { q with funcs := q.funcs.set! fi G } := by
+  refine ⟨by simp [Array.set!_eq_setIfInBounds, h.1], fun j => ?_⟩
+  by_cases hji : j = fi
+  · subst hji
+    by_cases hlt : j < p.funcs.size
+    · have hltq : j < q.funcs.size := h.1 ▸ hlt
+      simp [Array.set!_eq_setIfInBounds, hlt, hltq, FuncIfaceEq]
+    · have hltq : ¬ j < q.funcs.size := h.1 ▸ hlt
+      simp [Array.set!_eq_setIfInBounds, hlt, hltq]
+  · have hsp : (p.funcs.set! fi G)[j]? = p.funcs[j]? := by
+      rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]; simp [Ne.symm hji]
+    have hsq : (q.funcs.set! fi G)[j]? = q.funcs[j]? := by
+      rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]; simp [Ne.symm hji]
+    rw [hsp, hsq]
+    exact h.2 j
+
+private theorem checkShape_call_eq_of_iface {p q : Program} (h : ProgIfaceEq p q)
+    (siteStr : String) (i : Nat) (rs : List Lir.VReg) (g : FunId) (as : List Lir.Arg) :
+    (match q.funcs[g]? with
+     | none => do
+         (throw s!"{siteStr} statement {i}: call to missing function {g}" : Except String Unit)
+         pure (ForInStep.yield ())
+     | some callee => do
+         if (as.length == callee.params.length) = true then
+           if (rs.length == callee.results) = true then pure (ForInStep.yield ())
+           else do
+             throw s!"{siteStr} statement {i}: call to {g} binds {rs.length} results of {callee.results}"
+             pure (ForInStep.yield ())
+         else do
+           throw s!"{siteStr} statement {i}: call to {g} passes {as.length} arguments for {callee.params.length}"
+           if (rs.length == callee.results) = true then pure (ForInStep.yield ())
+           else do
+             throw s!"{siteStr} statement {i}: call to {g} binds {rs.length} results of {callee.results}"
+             pure (ForInStep.yield ())) =
+    (match p.funcs[g]? with
+     | none => do
+         (throw s!"{siteStr} statement {i}: call to missing function {g}" : Except String Unit)
+         pure (ForInStep.yield ())
+     | some callee => do
+         if (as.length == callee.params.length) = true then
+           if (rs.length == callee.results) = true then pure (ForInStep.yield ())
+           else do
+             throw s!"{siteStr} statement {i}: call to {g} binds {rs.length} results of {callee.results}"
+             pure (ForInStep.yield ())
+         else do
+           throw s!"{siteStr} statement {i}: call to {g} passes {as.length} arguments for {callee.params.length}"
+           if (rs.length == callee.results) = true then pure (ForInStep.yield ())
+           else do
+             throw s!"{siteStr} statement {i}: call to {g} binds {rs.length} results of {callee.results}"
+             pure (ForInStep.yield ())) := by
+  have hg := h.2 g
+  cases hp : p.funcs[g]? <;> cases hq : q.funcs[g]?
+  · rfl
+  · rw [hp, hq] at hg; exact False.elim hg
+  · rw [hp, hq] at hg; exact False.elim hg
+  · rw [hp, hq] at hg
+    simp only [hg.1, hg.2.1]
+
+private theorem checkShape_tail_eq_of_iface {p q : Program} (h : ProgIfaceEq p q)
+    (siteStr : String) (fres : Nat) (g : FunId) (as : List Lir.Arg) :
+    (match q.funcs[g]? with
+     | none => do
+         (throw s!"{siteStr}: tail call to missing function {g}" : Except String Unit)
+         pure (ForInStep.yield ())
+     | some callee => do
+         if (as.length == callee.params.length) = true then
+           if (callee.results == fres) = true then pure (ForInStep.yield ())
+           else do
+             throw s!"{siteStr}: tail call to {g} returns {callee.results} values of {fres}"
+             pure (ForInStep.yield ())
+         else do
+           throw s!"{siteStr}: tail call to {g} passes {as.length} arguments for {callee.params.length}"
+           if (callee.results == fres) = true then pure (ForInStep.yield ())
+           else do
+             throw s!"{siteStr}: tail call to {g} returns {callee.results} values of {fres}"
+             pure (ForInStep.yield ())) =
+    (match p.funcs[g]? with
+     | none => do
+         (throw s!"{siteStr}: tail call to missing function {g}" : Except String Unit)
+         pure (ForInStep.yield ())
+     | some callee => do
+         if (as.length == callee.params.length) = true then
+           if (callee.results == fres) = true then pure (ForInStep.yield ())
+           else do
+             throw s!"{siteStr}: tail call to {g} returns {callee.results} values of {fres}"
+             pure (ForInStep.yield ())
+         else do
+           throw s!"{siteStr}: tail call to {g} passes {as.length} arguments for {callee.params.length}"
+           if (callee.results == fres) = true then pure (ForInStep.yield ())
+           else do
+             throw s!"{siteStr}: tail call to {g} returns {callee.results} values of {fres}"
+             pure (ForInStep.yield ())) := by
+  have hg := h.2 g
+  cases hp : p.funcs[g]? <;> cases hq : q.funcs[g]?
+  · rfl
+  · rw [hp, hq] at hg; exact False.elim hg
+  · rw [hp, hq] at hg; exact False.elim hg
+  · rw [hp, hq] at hg
+    simp only [hg.1, hg.2.1]
+
+private theorem func_checkShape_eq_of_iface {p q : Program} (h : ProgIfaceEq p q)
+    (fi : FunId) (f : Func) :
+    f.checkShape q fi = f.checkShape p fi := by
+  unfold Lir.Func.checkShape
+  by_cases hn0 : f.blocks.size = 0
+  · simp [hn0]
+  · have hn0b : (f.blocks.size == 0) = false := beq_false_of_ne hn0
+    dsimp only; rw [hn0b]
+    by_cases hpe : f.blocks[0]!.params.isEmpty = true
+    · rw [hpe]
+      apply congrArg (fun x => x >>= fun _ => pure ())
+      apply congrArg (fun fn => forIn' [:f.blocks.size] () fn)
+      funext b hb _
+      apply congrArg (fun k => bind _ k)
+      funext _
+      congr 1
+      · congr 1
+        funext i hi _
+        apply congrArg (fun k => bind _ k)
+        funext _
+        cases f.blocks[b].body[i] with
+        | call rs g as => exact checkShape_call_eq_of_iface h _ i rs g as
+        | _ => rfl
+      · funext _
+        cases f.blocks[b].term with
+        | tail g as => exact checkShape_tail_eq_of_iface h _ f.results g as
+        | _ => rfl
+    · have hpef : f.blocks[0]!.params.isEmpty = false := Bool.eq_false_iff.2 hpe
+      rw [hpef]; rfl
+
+private theorem checkFuncWf_eq_of_iface {p q : Program} (h : ProgIfaceEq p q) {fi : FunId}
+    (hfi : p.funcs[fi]? = q.funcs[fi]?) :
+    checkFuncWf q fi = checkFuncWf p fi := by
+  unfold checkFuncWf
+  rw [← hfi]
+  cases p.funcs[fi]? with
+  | none => rfl
+  | some F =>
+      dsimp only
+      rw [func_checkShape_eq_of_iface h fi F]
+
+/-- Two programs agree on function count and on every function recognized by `oddDispatchIdxs`. -/
+def SumEnvEq (p q : Program) : Prop :=
+  p.funcs.size = q.funcs.size ∧
+  ∀ j : Nat, ((p.funcs[j]?.bind oddDispatchIdxs).isSome ∨ (q.funcs[j]?.bind oddDispatchIdxs).isSome) →
+    p.funcs[j]? = q.funcs[j]?
+
+private theorem sumEnvEq_refl (p : Program) : SumEnvEq p p :=
+  ⟨rfl, fun _ _ => rfl⟩
+
+private theorem sumEnvEq_set!_both {p q : Program} (h : SumEnvEq p q) (fi : FunId)
+    (G : Func) :
+    SumEnvEq { p with funcs := p.funcs.set! fi G } { q with funcs := q.funcs.set! fi G } := by
+  refine ⟨by simp [Array.set!_eq_setIfInBounds, h.1], fun j hj => ?_⟩
+  by_cases hji : j = fi
+  · subst hji
+    by_cases hlt : j < p.funcs.size
+    · have hltq : j < q.funcs.size := h.1 ▸ hlt
+      simp [Array.set!_eq_setIfInBounds, hlt, hltq]
+    · have hltq : ¬ j < q.funcs.size := h.1 ▸ hlt
+      simp [Array.set!_eq_setIfInBounds, hlt, hltq]
+  · have hsp : (p.funcs.set! fi G)[j]? = p.funcs[j]? := by
+      rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]; simp [Ne.symm hji]
+    have hsq : (q.funcs.set! fi G)[j]? = q.funcs[j]? := by
+      rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]; simp [Ne.symm hji]
+    rw [hsp, hsq] at hj ⊢
+    exact h.2 j hj
+
+private theorem sumEnvEq_set!_nonCand {p q : Program} (h : SumEnvEq p q) {fi : FunId}
+    {F G : Func} (hF : q.funcs[fi]? = some F)
+    (hNoneF : (oddDispatchIdxs F).isNone = true)
+    (hNoneG : (oddDispatchIdxs G).isNone = true) :
+    SumEnvEq p { q with funcs := q.funcs.set! fi G } := by
+  have hlt : fi < q.funcs.size := (Array.getElem?_eq_some_iff.mp hF).1
+  refine ⟨by simp [Array.set!_eq_setIfInBounds, h.1], fun j hj => ?_⟩
+  by_cases hji : j = fi
+  · subst hji
+    have hset : (q.funcs.set! j G)[j]? = some G := by
+      rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]; simp [hlt]
+    rw [hset] at hj
+    rcases hj with hp | hq
+    · have hpq := h.2 j (.inl hp)
+      rw [hpq, hF] at hp
+      cases hodd : oddDispatchIdxs F with
+      | none => simp [hodd] at hp
+      | some _ => simp [hodd] at hNoneF
+    · cases hodd : oddDispatchIdxs G with
+      | none => simp [hodd] at hq
+      | some _ => simp [hodd] at hNoneG
+  · have hset : (q.funcs.set! fi G)[j]? = q.funcs[j]? := by
+      rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]; simp [Ne.symm hji]
+    rw [hset] at hj ⊢
+    exact h.2 j hj
+
+private theorem sumCandidates_eq_of_sumEnvEq {p q : Program} (h : SumEnvEq p q) :
+    sumCandidates p = sumCandidates q ∧
+    ∀ c ∈ sumCandidates p, p.funcs[c.1]? = q.funcs[c.1]? := by
+  unfold sumCandidates
+  rw [h.1]
+  have hfn : ∀ (fi : Nat), (match p.funcs[fi]? with | some F => (oddDispatchIdxs F).map (fi, ·) | none => none) =
+      (match q.funcs[fi]? with | some F => (oddDispatchIdxs F).map (fi, ·) | none => none) := by
+    intro fi
+    cases hp : p.funcs[fi]? with
+    | none =>
+        cases hq : q.funcs[fi]? with
+        | none => rfl
+        | some G =>
+            cases hodd : oddDispatchIdxs G with
+            | none => simp [hodd]
+            | some idxs =>
+                have heq := h.2 fi (.inr (by simp [hq, hodd]))
+                rw [hp, hq] at heq; cases heq
+    | some F =>
+        cases hodd : oddDispatchIdxs F with
+        | some idxs =>
+            have heq := h.2 fi (.inl (by simp [hp, hodd]))
+            rw [← heq, hp]
+        | none =>
+            cases hq : q.funcs[fi]? with
+            | none => simp [hodd]
+            | some G =>
+                cases hoddG : oddDispatchIdxs G with
+                | none => simp [hodd, hoddG]
+                | some idxs =>
+                    have heq := h.2 fi (.inr (by simp [hq, hoddG]))
+                    have hFG : F = G := Option.some.inj (hp.symm.trans (heq.trans hq))
+                    exact False.elim (by cases (hodd.symm.trans (hFG ▸ hoddG)))
+  constructor
+  · congr 1; funext fi; exact hfn fi
+  · intro c hc
+    rw [List.mem_filterMap] at hc
+    obtain ⟨fi, _, hmap⟩ := hc
+    cases hp : p.funcs[fi]? with
+    | none => simp [hp] at hmap
+    | some F =>
+        simp only [hp] at hmap
+        cases hodd : oddDispatchIdxs F with
+        | none => simp [hodd] at hmap
+        | some idxs =>
+            simp only [hodd, Option.map_some, Option.some.injEq] at hmap
+            subst hmap
+            exact h.2 fi (.inl (by simp [hp, hodd]))
+
+private theorem inferSumTable_eq {p q : Program} (hsz : p.funcs.size = q.funcs.size)
+    (cands : List (FunId × List Nat)) (hc : ∀ c ∈ cands, p.funcs[c.1]? = q.funcs[c.1]?) :
+    inferSumTable p cands = inferSumTable q cands ∧
+    ∀ (g : Nat) (s : CallSummary), (inferSumTable p cands)[g]? = some (some s) → p.funcs[g]? = q.funcs[g]? := by
+  unfold inferSumTable
+  rw [hsz]
+  let base : Array (Option CallSummary) :=
+    cands.foldl (init := Array.replicate q.funcs.size none) fun t (fi, odd) =>
+      t.set! fi (some { odd, blocks := #[] })
+  have hbaseSome : ∀ (cs : List (FunId × List Nat)) (init : Array (Option CallSummary)),
+      (∀ (g : Nat) (s : CallSummary), init[g]? = some (some s) → p.funcs[g]? = q.funcs[g]?) →
+      (∀ c ∈ cs, p.funcs[c.1]? = q.funcs[c.1]?) →
+      ∀ (g : Nat) (s : CallSummary), (cs.foldl (init := init) fun t (fi, odd) => t.set! fi (some { odd, blocks := #[] }))[g]? =
+        some (some s) → p.funcs[g]? = q.funcs[g]? := by
+    intro cs
+    induction cs with
+    | nil => intro init hi _ g s hgs; exact hi g s hgs
+    | cons c rest ih =>
+        intro init hi hcs g s hgs
+        simp only [List.foldl_cons] at hgs
+        apply ih _ _ (fun x hx => hcs x (List.mem_cons_of_mem _ hx)) g s hgs
+        intro g' s' hg'
+        rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds] at hg'
+        by_cases hge : c.1 = g'
+        · subst hge; exact hcs c (List.mem_cons_self ..)
+        · simp only [hge, ↓reduceIte] at hg'; exact hi g' s' hg'
+  have hstep : ∀ (cs : List (FunId × List Nat)) (init : Array (Option CallSummary)),
+      (∀ (g : Nat) (s : CallSummary), init[g]? = some (some s) → p.funcs[g]? = q.funcs[g]?) →
+      (∀ c ∈ cs, p.funcs[c.1]? = q.funcs[c.1]?) →
+      cs.foldl (init := init) (fun t (fi, odd) =>
+        match p.funcs[fi]? with | some F => t.set! fi (some { odd, blocks := inferSumBlocks base F odd }) | none => t) =
+      cs.foldl (init := init) (fun t (fi, odd) =>
+        match q.funcs[fi]? with | some F => t.set! fi (some { odd, blocks := inferSumBlocks base F odd }) | none => t) ∧
+      ∀ (g : Nat) (s : CallSummary), (cs.foldl (init := init) fun t (fi, odd) =>
+        match p.funcs[fi]? with | some F => t.set! fi (some { odd, blocks := inferSumBlocks base F odd }) | none => t)[g]? =
+        some (some s) → p.funcs[g]? = q.funcs[g]? := by
+    intro cs
+    induction cs with
+    | nil => intro init hi _; exact ⟨rfl, hi⟩
+    | cons c rest ih =>
+        intro init hi hcs
+        have hc0 : p.funcs[c.1]? = q.funcs[c.1]? := hcs c (List.mem_cons_self ..)
+        have hrest : ∀ x ∈ rest, p.funcs[x.1]? = q.funcs[x.1]? := fun x hx => hcs x (List.mem_cons_of_mem _ hx)
+        simp only [List.foldl_cons, hc0]
+        cases hqf : q.funcs[c.1]? with
+        | none => exact ih init hi hrest
+        | some F =>
+            apply ih _ _ hrest
+            intro g' s' hg'
+            dsimp only at hg'
+            rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds] at hg'
+            by_cases hge : c.1 = g'
+            · subst hge; exact hc0
+            · simp only [hge, ↓reduceIte] at hg'; exact hi g' s' hg'
+  have hbaseValid : ∀ (g : Nat) (s : CallSummary), base[g]? = some (some s) → p.funcs[g]? = q.funcs[g]? :=
+    hbaseSome cands (Array.replicate q.funcs.size none) (fun g s h => by
+      rw [Array.getElem?_replicate] at h; split at h <;> cases h) hc
+  exact hstep cands base hbaseValid hc
+
+private theorem checkSummaries_eq_of_agree {p q : Program} (sums : Array (Option CallSummary))
+    (h : ∀ (g : Nat) (s : CallSummary), sums[g]? = some (some s) → p.funcs[g]? = q.funcs[g]?) :
+    checkSummaries p sums = checkSummaries q sums := by
+  unfold checkSummaries
+  congr 1
+  funext g
+  cases hsg : sums[g]? with
+  | none => rfl
+  | some o =>
+      cases o with
+      | none => rfl
+      | some s =>
+          unfold checkSummary
+          rw [h g s hsg, hsg]
+
+private theorem sumsFix_eq {p q : Program} (hsz : p.funcs.size = q.funcs.size) :
+    ∀ (fuel : Nat) (cands : List (FunId × List Nat)),
+      (∀ c ∈ cands, p.funcs[c.1]? = q.funcs[c.1]?) →
+      sumsFix p cands fuel = sumsFix q cands fuel
+  | 0, _, _ => rfl
+  | _ + 1, [], _ => rfl
+  | fuel + 1, c :: cs, hc => by
+      unfold sumsFix
+      obtain ⟨htab, hdom⟩ := inferSumTable_eq hsz (c :: cs) hc
+      have hchk := checkSummaries_eq_of_agree (inferSumTable p (c :: cs)) hdom
+      dsimp only
+      rw [← htab, hchk]
+      split
+      · rfl
+      · have hfilt : (c :: cs).filter (fun (fi, _) => checkSummary p (inferSumTable p (c :: cs)) fi) =
+            (c :: cs).filter (fun (fi, _) => checkSummary q (inferSumTable p (c :: cs)) fi) := by
+          apply List.filter_congr
+          intro x hx
+          rcases x with ⟨fi, odd⟩
+          dsimp only
+          have hfi : p.funcs[fi]? = q.funcs[fi]? := hc (fi, odd) hx
+          unfold checkSummary
+          rw [hfi]
+        rw [hfilt]
+        exact sumsFix_eq hsz fuel _ (fun x hx => hc x (List.mem_filter.mp hx).1)
+
+private theorem progSums_eq_of_sumEnvEq {p q : Program} (h : SumEnvEq p q) :
+    progSums p = progSums q := by
+  unfold progSums
+  obtain ⟨hcands, hagree⟩ := sumCandidates_eq_of_sumEnvEq h
+  rw [← hcands]
+  exact sumsFix_eq h.1 _ _ hagree
+
+private theorem array_set!_eq_self_iff {α : Type} [DecidableEq α] (a : Array α) {fi : Nat}
+    {F G : α} (hF : a[fi]? = some F) :
+    (a.set! fi G == a) = (G == F) := by
+  have hlt : fi < a.size := (Array.getElem?_eq_some_iff.mp hF).1
+  cases hgf : (G == F) with
+  | true =>
+      have heq : G = F := beq_iff_eq.mp hgf
+      subst heq
+      rw [beq_iff_eq]
+      apply Array.ext
+      · simp [Array.set!_eq_setIfInBounds]
+      · intro i hi1 hi2
+        have hget : (a.set! fi G)[i]? = a[i]? := by
+          rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
+          by_cases hfi : fi = i
+          · subst hfi
+            simp only [↓reduceIte, hlt]
+            exact hF.symm
+          · simp [hfi]
+        rw [Array.getElem?_eq_getElem hi1, Array.getElem?_eq_getElem hi2] at hget
+        exact Option.some.inj hget
+  | false =>
+      have hne : G ≠ F := fun heq => by simp [heq] at hgf
+      cases hset : (a.set! fi G == a) with
+      | false => rfl
+      | true =>
+          exfalso
+          have heq : a.set! fi G = a := beq_iff_eq.mp hset
+          have h1 : (a.set! fi G)[fi]? = some G := by
+            rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]; simp [hlt]
+          rw [heq, hF] at h1
+          exact hne (Option.some.inj h1).symm
+
+private theorem prog_set!_eq_self_iff (p : Program) {fi : FunId} {F G : Func}
+    (hF : p.funcs[fi]? = some F) :
+    ({ p with funcs := p.funcs.set! fi G } == p) = (G == F) := by
+  cases hgf : (G == F) with
+  | true =>
+      have h1 : p.funcs.set! fi G = p.funcs := beq_iff_eq.mp (by rw [array_set!_eq_self_iff p.funcs hF, hgf])
+      rw [beq_iff_eq]
+      cases p
+      simp only [h1]
+  | false =>
+      have h1 : p.funcs.set! fi G ≠ p.funcs := by
+        intro heq
+        have := array_set!_eq_self_iff p.funcs (G := G) hF
+        rw [heq, beq_self_eq_true] at this
+        rw [hgf] at this
+        cases this
+      cases hpeq : ({ p with funcs := p.funcs.set! fi G } == p) with
+      | false => rfl
+      | true =>
+          exfalso
+          have heq : ({ p with funcs := p.funcs.set! fi G } : Program) = p := beq_iff_eq.mp hpeq
+          exact h1 (congrArg Program.funcs heq)
+
+private theorem set!_set!_same {α : Type} (a : Array α) (fi : Nat) (x y : α) :
+    (a.set! fi x).set! fi y = a.set! fi y := by
+  apply Array.ext
+  · simp [Array.set!_eq_setIfInBounds]
+  · intro i hi1 hi2
+    have hget : ((a.set! fi x).set! fi y)[i]? = (a.set! fi y)[i]? := by
+      simp [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]
+    rw [Array.getElem?_eq_getElem hi1, Array.getElem?_eq_getElem hi2] at hget
+    exact Option.some.inj hget
+
+private theorem mergeJumpFuncLoop_local :
+    ∀ (fuel : Nat) (p q : Program) (fi : FunId),
+      p.funcs[fi]? = q.funcs[fi]? → fi < p.funcs.size → fi < q.funcs.size →
+      ∃ G, mergeJumpFuncLoop fuel p fi = { p with funcs := p.funcs.set! fi G } ∧
+           mergeJumpFuncLoop fuel q fi = { q with funcs := q.funcs.set! fi G }
+  | 0, p, q, fi, hfi, hltp, hltq => by
+      have hp : p.funcs[fi]? = some p.funcs[fi] := Array.getElem?_eq_getElem hltp
+      have hq : q.funcs[fi]? = some p.funcs[fi] := hfi ▸ hp
+      simp only [mergeJumpFuncLoop]
+      refine ⟨p.funcs[fi], ?_, ?_⟩
+      · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff p hp]; exact beq_self_eq_true _)).symm
+      · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff q hq]; exact beq_self_eq_true _)).symm
+  | fuel + 1, p, q, fi, hfi, hltp, hltq => by
+      unfold mergeJumpFuncLoop
+      rw [← hfi]
+      have hp : p.funcs[fi]? = some p.funcs[fi] := Array.getElem?_eq_getElem hltp
+      rw [hp]
+      dsimp only
+      cases hsite : findMergeJumpSiteDriver p.funcs[fi] with
+      | none =>
+          have hq : q.funcs[fi]? = some p.funcs[fi] := hfi ▸ hp
+          refine ⟨p.funcs[fi], ?_, ?_⟩
+          · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff p hp]; exact beq_self_eq_true _)).symm
+          · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff q hq]; exact beq_self_eq_true _)).symm
+      | some ab =>
+          unfold mergeJumpSite
+          rw [hp, ← hfi, hp]
+          dsimp only
+          cases hmode : mergeJumpMode p.funcs[fi] ab.1 ab.2 with
+          | none =>
+              have hq : q.funcs[fi]? = some p.funcs[fi] := hfi ▸ hp
+              refine ⟨p.funcs[fi], ?_, ?_⟩
+              · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff p hp]; exact beq_self_eq_true _)).symm
+              · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff q hq]; exact beq_self_eq_true _)).symm
+          | some clearB =>
+              dsimp only
+              let G1 := buildMergedJumpFunc p.funcs[fi] ab.1 ab.2 clearB
+              have hltp1 : fi < (p.funcs.set! fi G1).size := by simp [Array.set!_eq_setIfInBounds, hltp]
+              have hltq1 : fi < (q.funcs.set! fi G1).size := by simp [Array.set!_eq_setIfInBounds, hltq]
+              have hfi1 : (p.funcs.set! fi G1)[fi]? = (q.funcs.set! fi G1)[fi]? := by
+                simp [Array.set!_eq_setIfInBounds, hltp, hltq]
+              obtain ⟨G, hG1, hG2⟩ := mergeJumpFuncLoop_local fuel
+                { p with funcs := p.funcs.set! fi G1 } { q with funcs := q.funcs.set! fi G1 } fi
+                hfi1 hltp1 hltq1
+              refine ⟨G, ?_, ?_⟩
+              · rw [show buildMergedJumpFunc p.funcs[fi] ab.1 ab.2 clearB = G1 from rfl, hG1]
+                simp only [set!_set!_same]
+              · rw [show buildMergedJumpFunc p.funcs[fi] ab.1 ab.2 clearB = G1 from rfl, hG2]
+                simp only [set!_set!_same]
+
+private theorem checkProgramWithPlan_singleton_eq (p q : Program) (fi : FunId)
+    (G : Func) (pl : FuncPlan) (hsz : p.funcs.size = q.funcs.size)
+    (hfi : p.funcs[fi]? = q.funcs[fi]?) :
+    checkProgramWithPlan q { q with funcs := q.funcs.set! fi G }
+      { funcs := (Array.replicate q.funcs.size none).set! fi (some pl) } =
+    checkProgramWithPlan p { p with funcs := p.funcs.set! fi G }
+      { funcs := (Array.replicate p.funcs.size none).set! fi (some pl) } := by
+  unfold checkProgramWithPlan
+  simp only [Array.set!_eq_setIfInBounds, Array.size_setIfInBounds, Array.size_replicate,
+    beq_self_eq_true, Bool.true_and, hsz]
+  have hsum : checkSummaries q #[] = checkSummaries p #[] := rfl
+  rw [hsum]
+  congr 1
+  rw [Bool.eq_iff_iff, List.all_eq_true, List.all_eq_true]
+  constructor
+  · intro hall j hj
+    have hjlt := List.mem_range.mp hj
+    have hjltp : j < p.funcs.size := hsz ▸ hjlt
+    have h := hall j hj
+    by_cases hji : j = fi
+    · subst hji
+      have hfg : p.funcs[j] = q.funcs[j] := Option.some.inj (by
+        rw [← Array.getElem?_eq_getElem hjltp, ← Array.getElem?_eq_getElem hjlt]; exact hfi)
+      simpa [hfg, hjlt, hjltp] using h
+    · simp [Ne.symm hji, hjlt, hjltp]
+  · intro hall j hj
+    have hjlt := List.mem_range.mp hj
+    have hjltp : j < p.funcs.size := hsz ▸ hjlt
+    have h := hall j hj
+    by_cases hji : j = fi
+    · subst hji
+      have hfg : p.funcs[j] = q.funcs[j] := Option.some.inj (by
+        rw [← Array.getElem?_eq_getElem hjltp, ← Array.getElem?_eq_getElem hjlt]; exact hfi)
+      simpa [← hfg, hjlt, hjltp] using h
+    · simp [Ne.symm hji, hjlt]
+
+private theorem runPruneAt_local {p q : Program} {fi : FunId}
+    (hif : ProgIfaceEq p q) (hfi : p.funcs[fi]? = q.funcs[fi]?) (hltp : fi < p.funcs.size) :
+    ∃ G, runPruneAt p fi = { p with funcs := p.funcs.set! fi G } ∧
+         runPruneAt q fi = { q with funcs := q.funcs.set! fi G } := by
+  have hltq : fi < q.funcs.size := hif.1 ▸ hltp
+  have hp : p.funcs[fi]? = some p.funcs[fi] := Array.getElem?_eq_getElem hltp
+  have hq : q.funcs[fi]? = some p.funcs[fi] := hfi ▸ hp
+  unfold runPruneAt
+  rw [hp, hq]
+  dsimp only
+  split
+  · refine ⟨p.funcs[fi], ?_, ?_⟩
+    · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff p hp]; exact beq_self_eq_true _)).symm
+    · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff q hq]; exact beq_self_eq_true _)).symm
+  · split
+    · refine ⟨p.funcs[fi], ?_, ?_⟩
+      · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff p hp]; exact beq_self_eq_true _)).symm
+      · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff q hq]; exact beq_self_eq_true _)).symm
+    · let G := pruneUnreachable p.funcs[fi]
+      have hcp := checkProgramWithPlan_singleton_eq p q fi G (inferFuncPlan p.funcs[fi] G) hif.1 hfi
+      have hwf := checkFuncWf_eq_of_iface (progIfaceEq_set!_both hif fi G) (fi := fi) (by
+        simp [Array.set!_eq_setIfInBounds, hltp, hltq])
+      rw [hcp, hwf]
+      split
+      · exact ⟨G, rfl, rfl⟩
+      · refine ⟨p.funcs[fi], ?_, ?_⟩
+        · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff p hp]; exact beq_self_eq_true _)).symm
+        · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff q hq]; exact beq_self_eq_true _)).symm
+
+private theorem runLocalAt_local {p q : Program} {fi : FunId}
+    (hif : ProgIfaceEq p q) (hsum : SumEnvEq p q)
+    (hfi : p.funcs[fi]? = q.funcs[fi]?) (hltp : fi < p.funcs.size) :
+    ∃ G, runLocalAt p fi = { p with funcs := p.funcs.set! fi G } ∧
+         runLocalAt q fi = { q with funcs := q.funcs.set! fi G } := by
+  have hltq : fi < q.funcs.size := hif.1 ▸ hltp
+  have hp : p.funcs[fi]? = some p.funcs[fi] := Array.getElem?_eq_getElem hltp
+  have hq : q.funcs[fi]? = some p.funcs[fi] := hfi ▸ hp
+  unfold runLocalAt
+  rw [hp, hq, progSums_eq_of_sumEnvEq hsum]
+  dsimp only
+  split
+  · refine ⟨p.funcs[fi], ?_, ?_⟩
+    · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff p hp]; exact beq_self_eq_true _)).symm
+    · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff q hq]; exact beq_self_eq_true _)).symm
+  · cases hopt : optimizeFuncWithPlan p.funcs[fi] (progSums q) with
+    | mk G opl =>
+        cases opl with
+        | none =>
+            refine ⟨p.funcs[fi], ?_, ?_⟩
+            · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff p hp]; exact beq_self_eq_true _)).symm
+            · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff q hq]; exact beq_self_eq_true _)).symm
+        | some pl =>
+            dsimp only
+            have hwf := checkFuncWf_eq_of_iface (progIfaceEq_set!_both hif fi G) (fi := fi) (by
+              simp [Array.set!_eq_setIfInBounds, hltp, hltq])
+            rw [hwf]
+            split
+            · exact ⟨G, rfl, rfl⟩
+            · refine ⟨p.funcs[fi], ?_, ?_⟩
+              · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff p hp]; exact beq_self_eq_true _)).symm
+              · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff q hq]; exact beq_self_eq_true _)).symm
+
+private theorem mergeJumpOnlyAt_local {p q : Program} {fi : FunId}
+    (hif : ProgIfaceEq p q) (hfi : p.funcs[fi]? = q.funcs[fi]?) (hltp : fi < p.funcs.size) :
+    ∃ G, mergeJumpOnlyAt p fi = { p with funcs := p.funcs.set! fi G } ∧
+         mergeJumpOnlyAt q fi = { q with funcs := q.funcs.set! fi G } := by
+  have hltq : fi < q.funcs.size := hif.1 ▸ hltp
+  have hp : p.funcs[fi]? = some p.funcs[fi] := Array.getElem?_eq_getElem hltp
+  have hq : q.funcs[fi]? = some p.funcs[fi] := hfi ▸ hp
+  unfold mergeJumpOnlyAt
+  obtain ⟨G0, hG0p, hG0q⟩ := mergeJumpFuncLoop_local mergeJumpFuel p q fi hfi hltp hltq
+  rw [hG0p, hG0q]
+  dsimp only
+  rw [prog_set!_eq_self_iff p hp, prog_set!_eq_self_iff q hq]
+  split
+  · refine ⟨p.funcs[fi], ?_, ?_⟩
+    · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff p hp]; exact beq_self_eq_true _)).symm
+    · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff q hq]; exact beq_self_eq_true _)).symm
+  · have hwf0 := checkFuncWf_eq_of_iface (progIfaceEq_set!_both hif fi G0) (fi := fi) (by
+      simp [Array.set!_eq_setIfInBounds, hltp, hltq])
+    rw [hwf0]
+    let G1 := if checkFuncWf { p with funcs := p.funcs.set! fi G0 } fi then G0 else G0.splitCriticalEdges
+    have hq1p : (if checkFuncWf { p with funcs := p.funcs.set! fi G0 } fi then
+        { p with funcs := p.funcs.set! fi G0 } else splitCriticalEdgesAt { p with funcs := p.funcs.set! fi G0 } fi) =
+        { p with funcs := p.funcs.set! fi G1 } := by
+      dsimp only [G1]; split
+      · rfl
+      · unfold splitCriticalEdgesAt
+        have hget : (p.funcs.set! fi G0)[fi]? = some G0 := by
+          rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]; simp [hltp]
+        rw [hget]; simp
+    have hq1q : (if checkFuncWf { p with funcs := p.funcs.set! fi G0 } fi then
+        { q with funcs := q.funcs.set! fi G0 } else splitCriticalEdgesAt { q with funcs := q.funcs.set! fi G0 } fi) =
+        { q with funcs := q.funcs.set! fi G1 } := by
+      dsimp only [G1]; split
+      · rfl
+      · unfold splitCriticalEdgesAt
+        have hget : (q.funcs.set! fi G0)[fi]? = some G0 := by
+          rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]; simp [hltq]
+        rw [hget]; simp
+    rw [hq1p, hq1q]
+    have hif1 := progIfaceEq_set!_both hif fi G1
+    have hfi1 : (p.funcs.set! fi G1)[fi]? = (q.funcs.set! fi G1)[fi]? := by
+      simp [Array.set!_eq_setIfInBounds, hltp, hltq]
+    obtain ⟨G2, hG2p, hG2q⟩ := runPruneAt_local hif1 hfi1 (by simp [Array.set!_eq_setIfInBounds, hltp])
+    rw [hG2p, hG2q]
+    simp only [set!_set!_same]
+    have hwf2 := checkFuncWf_eq_of_iface (progIfaceEq_set!_both hif fi G2) (fi := fi) (by
+      simp [Array.set!_eq_setIfInBounds, hltp, hltq])
+    rw [hwf2]
+    split
+    · exact ⟨G2, rfl, rfl⟩
+    · refine ⟨p.funcs[fi], ?_, ?_⟩
+      · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff p hp]; exact beq_self_eq_true _)).symm
+      · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff q hq]; exact beq_self_eq_true _)).symm
+
+private theorem mergeJumpAt_local {p q : Program} {fi : FunId}
+    (hif : ProgIfaceEq p q) (hsum : SumEnvEq p q)
+    (hfi : p.funcs[fi]? = q.funcs[fi]?) (hltp : fi < p.funcs.size) :
+    ∃ G, mergeJumpAt p fi = { p with funcs := p.funcs.set! fi G } ∧
+         mergeJumpAt q fi = { q with funcs := q.funcs.set! fi G } := by
+  have hltq : fi < q.funcs.size := hif.1 ▸ hltp
+  have hp : p.funcs[fi]? = some p.funcs[fi] := Array.getElem?_eq_getElem hltp
+  have hq : q.funcs[fi]? = some p.funcs[fi] := hfi ▸ hp
+  unfold mergeJumpAt
+  obtain ⟨G0, hG0p, hG0q⟩ := mergeJumpFuncLoop_local mergeJumpFuel p q fi hfi hltp hltq
+  rw [hG0p, hG0q]
+  dsimp only
+  rw [prog_set!_eq_self_iff p hp, prog_set!_eq_self_iff q hq]
+  split
+  · refine ⟨p.funcs[fi], ?_, ?_⟩
+    · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff p hp]; exact beq_self_eq_true _)).symm
+    · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff q hq]; exact beq_self_eq_true _)).symm
+  · have hwf0 := checkFuncWf_eq_of_iface (progIfaceEq_set!_both hif fi G0) (fi := fi) (by
+      simp [Array.set!_eq_setIfInBounds, hltp, hltq])
+    rw [hwf0]
+    let G1 := if checkFuncWf { p with funcs := p.funcs.set! fi G0 } fi then G0 else G0.splitCriticalEdges
+    have hq1p : (if checkFuncWf { p with funcs := p.funcs.set! fi G0 } fi then
+        { p with funcs := p.funcs.set! fi G0 } else splitCriticalEdgesAt { p with funcs := p.funcs.set! fi G0 } fi) =
+        { p with funcs := p.funcs.set! fi G1 } := by
+      dsimp only [G1]; split
+      · rfl
+      · unfold splitCriticalEdgesAt
+        have hget : (p.funcs.set! fi G0)[fi]? = some G0 := by
+          rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]; simp [hltp]
+        rw [hget]; simp
+    have hq1q : (if checkFuncWf { p with funcs := p.funcs.set! fi G0 } fi then
+        { q with funcs := q.funcs.set! fi G0 } else splitCriticalEdgesAt { q with funcs := q.funcs.set! fi G0 } fi) =
+        { q with funcs := q.funcs.set! fi G1 } := by
+      dsimp only [G1]; split
+      · rfl
+      · unfold splitCriticalEdgesAt
+        have hget : (q.funcs.set! fi G0)[fi]? = some G0 := by
+          rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]; simp [hltq]
+        rw [hget]; simp
+    rw [hq1p, hq1q]
+    have hif1 := progIfaceEq_set!_both hif fi G1
+    have hsum1 := sumEnvEq_set!_both hsum fi G1
+    have hfi1 : (p.funcs.set! fi G1)[fi]? = (q.funcs.set! fi G1)[fi]? := by
+      simp [Array.set!_eq_setIfInBounds, hltp, hltq]
+    obtain ⟨G2, hG2p, hG2q⟩ := runLocalAt_local hif1 hsum1 hfi1 (by simp [Array.set!_eq_setIfInBounds, hltp])
+    rw [hG2p, hG2q]
+    simp only [set!_set!_same]
+    have hif2 := progIfaceEq_set!_both hif fi G2
+    have hfi2 : (p.funcs.set! fi G2)[fi]? = (q.funcs.set! fi G2)[fi]? := by
+      simp [Array.set!_eq_setIfInBounds, hltp, hltq]
+    obtain ⟨G3, hG3p, hG3q⟩ := mergeJumpOnlyAt_local hif2 hfi2 (by simp [Array.set!_eq_setIfInBounds, hltp])
+    rw [hG3p, hG3q]
+    simp only [set!_set!_same]
+    have hwf3 := checkFuncWf_eq_of_iface (progIfaceEq_set!_both hif fi G3) (fi := fi) (by
+      simp [Array.set!_eq_setIfInBounds, hltp, hltq])
+    rw [hwf3]
+    split
+    · exact ⟨G3, rfl, rfl⟩
+    · refine ⟨p.funcs[fi], ?_, ?_⟩
+      · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff p hp]; exact beq_self_eq_true _)).symm
+      · exact (beq_iff_eq.mp (by rw [prog_set!_eq_self_iff q hq]; exact beq_self_eq_true _)).symm
+
+private def ValidMergeSpec (p : Program) (spec : Array (Option Func)) : Prop :=
+  ∀ fi G, spec[fi]? = some (some G) → (mergeJumpAt p fi).funcs[fi]? = some G
+
+private def mergeJumpReplay (p : Program) (spec : Array (Option Func)) :
+    Nat → Src.NatSet → Program → Bool → Bool → Program
+  | 0, _, q, _, _ => q
+  | fuel + 1, doneFns, q, sumsClean, ifaceClean =>
+      match findNextMergeJumpFunc doneFns q with
+      | none => q
+      | some fi =>
+          if sumsClean && ifaceClean && decide (fi < p.funcs.size) && (q.funcs[fi]? == p.funcs[fi]?) then
+            match spec[fi]?, q.funcs[fi]? with
+            | some (some G), some F =>
+                let q' : Program := { q with funcs := q.funcs.set! fi G }
+                let ifOk := funcIfaceEqB F G
+                let sumOk := (G == F) || ((oddDispatchIdxs F).isNone && (oddDispatchIdxs G).isNone)
+                mergeJumpReplay p spec fuel (doneFns.insert fi) q' sumOk ifOk
+            | _, _ =>
+                mergeJumpReplay p spec fuel (doneFns.insert fi) (mergeJumpAt q fi) false false
+          else
+            mergeJumpReplay p spec fuel (doneFns.insert fi) (mergeJumpAt q fi) false false
+
+private theorem mergeJumpReplay_eq (p : Program) (spec : Array (Option Func))
+    (hspec : ValidMergeSpec p spec) :
+    ∀ (fuel : Nat) (doneFns : Src.NatSet) (q : Program) (sumsClean ifaceClean : Bool),
+      (sumsClean = true → SumEnvEq p q) →
+      (ifaceClean = true → ProgIfaceEq p q) →
+      mergeJumpReplay p spec fuel doneFns q sumsClean ifaceClean =
+        mergeJumpPassLoop fuel doneFns q
+  | 0, _, _, _, _, _, _ => rfl
+  | fuel + 1, doneFns, q, sumsClean, ifaceClean, hsum, hif => by
+      unfold mergeJumpReplay mergeJumpPassLoop
+      cases hnext : findNextMergeJumpFunc doneFns q with
+      | none => rfl
+      | some fi =>
+          dsimp only
+          by_cases hcond : (sumsClean && ifaceClean && decide (fi < p.funcs.size) &&
+              (q.funcs[fi]? == p.funcs[fi]?)) = true
+          · rw [hcond]
+            simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hcond
+            obtain ⟨⟨⟨hs, hi⟩, hltp⟩, hfi⟩ := hcond
+            cases hsp : spec[fi]? with
+            | none => exact mergeJumpReplay_eq p spec hspec fuel _ _ false false (fun h => by cases h) (fun h => by cases h)
+            | some o =>
+                cases o with
+                | none => exact mergeJumpReplay_eq p spec hspec fuel _ _ false false (fun h => by cases h) (fun h => by cases h)
+                | some G =>
+                    cases hqfi : q.funcs[fi]? with
+                    | none => exact mergeJumpReplay_eq p spec hspec fuel _ _ false false (fun h => by cases h) (fun h => by cases h)
+                    | some F =>
+                        have hsumP := hsum hs
+                        have hifP := hif hi
+                        obtain ⟨G', hGp, hGq⟩ := mergeJumpAt_local hifP hsumP hfi.symm hltp
+                        have hGeq : G' = G := by
+                          have h1 := hspec fi G hsp
+                          rw [hGp] at h1
+                          have h2 : (p.funcs.set! fi G')[fi]? = some G' := by
+                            rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds]; simp [hltp]
+                          rw [h2] at h1
+                          exact Option.some.inj h1
+                        subst hGeq
+                        rw [hGq]
+                        apply mergeJumpReplay_eq p spec hspec fuel _ _ _ _
+                        · intro hsumOk
+                          simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true] at hsumOk
+                          rcases hsumOk with hGF | ⟨hNF, hNG⟩
+                          · rw [hGF]
+                            have hself : ({ q with funcs := q.funcs.set! fi F } : Program) = q :=
+                              beq_iff_eq.mp (by rw [prog_set!_eq_self_iff q hqfi]; exact beq_self_eq_true _)
+                            rw [hself]; exact hsumP
+                          · exact sumEnvEq_set!_nonCand hsumP hqfi hNF hNG
+                        · intro hifOk
+                          exact progIfaceEq_set! hifP fi hqfi (funcIfaceEq_of_bool hifOk)
+          · have hcondF : (sumsClean && ifaceClean && decide (fi < p.funcs.size) &&
+                (q.funcs[fi]? == p.funcs[fi]?)) = false := Bool.eq_false_iff.mpr hcond
+            rw [hcondF]
+            exact mergeJumpReplay_eq p spec hspec fuel _ _ false false (fun h => by cases h) (fun h => by cases h)
+
+/-- Deterministic `workers`-way parallel `mergeJumpPassLoop`: precomputes candidate
+`mergeJumpAt p fi` results in parallel across `workers` LPT-balanced tasks and replays
+in exact `findNextMergeJumpFunc` order, provably equal to `mergeJumpPassLoop`. -/
+def mergeJumpPassLoopPar (workers fuel : Nat) (doneFns : Src.NatSet) (p : Program) : Program :=
+  if workers ≤ 1 || fuel == 0 || p.funcs.size ≤ 1 then
+    mergeJumpPassLoop fuel doneFns p
+  else
+    let fis : Array FunId := (((hotFuncOrder p.funcs).filter fun fi =>
+      !doneFns.contains fi &&
+        match p.funcs[fi]? with
+        | some F => F.blocks.size ≤ 6000 && (findMergeJumpSiteDriver F).isSome
+        | none => false).take fuel).toArray
+    if fis.size ≤ 1 then
+      mergeJumpPassLoop fuel doneFns p
+    else
+      let computed : Array (FunId × Option Func) :=
+        parMapRangeWeighted workers (fun k => funcWeight p (fis[k]?.getD 0)) fis.size fun k =>
+          match fis[k]? with
+          | some fi => (fi, (mergeJumpAt p fi).funcs[fi]?)
+          | none => (0, none)
+      let spec : Array (Option Func) :=
+        computed.foldl (init := Array.replicate p.funcs.size none) fun acc (fi, g?) =>
+          match g? with
+          | some G => acc.set! fi (some G)
+          | none => acc
+      mergeJumpReplay p spec fuel doneFns p true true
+
+private theorem validMergeSpec_foldl (p : Program)
+    (ps : List (FunId × Option Func))
+    (hp : ∀ x ∈ ps, ∀ G, x.2 = some G → (mergeJumpAt p x.1).funcs[x.1]? = some G)
+    (init : Array (Option Func)) (hinit : ValidMergeSpec p init) :
+    ValidMergeSpec p (ps.foldl (fun acc (fi, g?) =>
+      match g? with | some G => acc.set! fi (some G) | none => acc) init) := by
+  induction ps generalizing init with
+  | nil => exact hinit
+  | cons x rest ih =>
+      simp only [List.foldl_cons]
+      have hrest : ∀ y ∈ rest, ∀ G, y.2 = some G → (mergeJumpAt p y.1).funcs[y.1]? = some G :=
+        fun y hy => hp y (List.mem_cons_of_mem _ hy)
+      cases hx : x.2 with
+      | none => exact ih hrest init hinit
+      | some G =>
+          apply ih hrest _
+          intro fi G' hget
+          dsimp only at hget
+          rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds] at hget
+          by_cases heq : x.1 = fi
+          · subst heq
+            simp only [↓reduceIte] at hget
+            split at hget
+            · cases hget; exact hp x (List.mem_cons_self ..) G hx
+            · cases hget
+          · simp only [heq, ↓reduceIte] at hget
+            exact hinit fi G' hget
+
+theorem mergeJumpPassLoopPar_eq (workers fuel : Nat) (doneFns : Src.NatSet) (p : Program) :
+    mergeJumpPassLoopPar workers fuel doneFns p = mergeJumpPassLoop fuel doneFns p := by
+  unfold mergeJumpPassLoopPar
+  split
+  · rfl
+  · dsimp only
+    split
+    · rfl
+    · let fis : Array FunId := (((hotFuncOrder p.funcs).filter fun fi =>
+        !doneFns.contains fi &&
+          match p.funcs[fi]? with
+          | some F => F.blocks.size ≤ 6000 && (findMergeJumpSiteDriver F).isSome
+          | none => false).take fuel).toArray
+      let computed := parMapRangeWeighted workers (fun k => funcWeight p (fis[k]?.getD 0)) fis.size fun k =>
+        match fis[k]? with
+        | some fi => (fi, (mergeJumpAt p fi).funcs[fi]?)
+        | none => (0, none)
+      let spec := computed.foldl (init := Array.replicate p.funcs.size none) fun acc (fi, g?) =>
+        match g? with | some G => acc.set! fi (some G) | none => acc
+      have hspec : ValidMergeSpec p spec := by
+        change ValidMergeSpec p (computed.foldl (init := Array.replicate p.funcs.size none) fun acc (fi, g?) =>
+          match g? with | some G => acc.set! fi (some G) | none => acc)
+        rw [← Array.foldl_toList]
+        apply validMergeSpec_foldl p computed.toList _ _ (fun fi G h => by
+          rw [Array.getElem?_replicate] at h; split at h <;> cases h)
+        intro x hx G hxG
+        have hx' : x ∈ ((List.range fis.size).toArray.map fun k =>
+            match fis[k]? with | some fi => (fi, (mergeJumpAt p fi).funcs[fi]?) | none => (0, none)).toList := by
+          simpa only [computed, parMapRangeWeighted_eq] using hx
+        rw [Array.toList_map] at hx'
+        obtain ⟨k, _, rfl⟩ := List.mem_map.mp hx'
+        cases hfk : fis[k]? with
+        | none => simp [hfk] at hxG
+        | some fi => simpa [hfk] using hxG
+      exact mergeJumpReplay_eq p spec hspec fuel doneFns p true true
+        (fun _ => sumEnvEq_refl p) (fun _ => progIfaceEq_refl p)
+
+/-- Parallel `loopStages` (`runLoopVersionPar` + parallel jump coalescing). -/
+def loopStagesParFull (workers : Nat) (p : Program) : Program :=
+  let q := runLoopVersionPar workers p
+  mergeJumpPassLoopPar workers mergeJumpPassFuel (sameFuncs p q) q
+
+theorem loopStagesParFull_eq (workers : Nat) (p : Program) :
+    loopStagesParFull workers p = loopStages p := by
+  unfold loopStagesParFull loopStages
+  simp only [runLoopVersionPar_eq, mergeJumpPassLoopPar_eq]
+
+/-- Parallel `postLoopStages` (`stripMine4Program` + `unrollLoop` + `runStripMinePar` + parallel coalescing). -/
+def postLoopStagesParFull (workers : Nat) (unchanged : Src.NatSet) (p : Program) : Program :=
+  let q0 := stripMine4Program p
+  let q1 := unrollLoop postUnrollFuel (unionNatSets unchanged (diffFuncs p q0)) q0
+  let q2 := runStripMinePar workers q1
+  mergeJumpPassLoopPar workers mergeJumpPassFuel (sameFuncs p q2) q2
+
+theorem postLoopStagesParFull_eq (workers : Nat) (unchanged : Src.NatSet) (p : Program) :
+    postLoopStagesParFull workers unchanged p = postLoopStages unchanged p := by
+  unfold postLoopStagesParFull postLoopStages
+  simp only [runStripMinePar_eq, mergeJumpPassLoopPar_eq]
+
+/-- Deterministic parallel per-function `Lir.Opt` driver (`B12b`):
+optimizes functions across `workers` LPT-balanced worker tasks (matching `--workers N`)
+for `runLocal`, `mergeJumpPassLoop`, `runLoopVersion`, and `runStripMine`, preserving exact
+function order and bit-identical output (`runPar_eq_run`). -/
+def runPar (workers : Nat) (p : Program) (deny : CopyDeny := .leaf) : Program :=
+  let p1 := runLocalPar workers p
+  let p1s := slowExitPass (List.range p.funcs.size) p1
+  let p1m := mergeJumpPassLoopPar workers mergeJumpPassFuel .leaf p1s
+  let p1v := versionOddFuncLoop versionOddFuncFuel .leaf p1m
+  let p2 := inlineTailLoop deny tailInlineFuel p1v
+  let p3 := inlineHelpersLoop deny helperInlineFuel p2
+  let p3t := tailLoopPass (List.range p.funcs.size) p3
+  let p4 := versionOddLoop versionOddFuel .leaf p3t
+  let p5 := ifConvLoop ifConvFuel .leaf p4
+  let p6 := inlineSelfLoop selfInlineFuel .leaf p5
+  let p7 := unrollLoop unrollFuel .leaf p6
+  let p8 := sinkLoadPassLoop sinkLoadPassFuel .leaf p7
+  let p9 := loopStagesParFull workers p8
+  postLoopStagesParFull workers (sameFuncs p8 p9) p9
+
+/-- **Bit-identical determinism theorem (`runPar_eq_run`)**: for every worker count
+`workers`, program `p`, and copy gate `deny`, `runPar workers p deny = run p deny`.
+Consequently, every soundness theorem (`run_wellFormed`, `run_sim`, `run_refines`)
+transfers immediately to `runPar` with zero changes to existing proofs. -/
+theorem runPar_eq_run (workers : Nat) (p : Program) (deny : CopyDeny := .leaf) :
+    runPar workers p deny = run p deny := by
+  unfold runPar run
+  simp only [runLocalPar_eq, mergeJumpPassLoopPar_eq, loopStagesParFull_eq, postLoopStagesParFull_eq]
+
 end IxCC.Lir.Opt

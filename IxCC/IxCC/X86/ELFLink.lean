@@ -1,9 +1,9 @@
 import IxCC.X86.ELFValidate
+import IxCC.Ixon.PureHash
 
-/-! PC32 relocation application and complete-text revalidation. Symbols are
-mathematical positions relative to the text base, so negative positions are
-allowed. The system linker/loader remains responsible for realizing these
-positions and mapping the immutable executable text. -/
+/-! PC32 relocation application, complete-text revalidation, and certified
+multi-object modular ELF64 linking (`linkObjects`). Symbols are mathematical
+positions relative to the text base, so negative positions are allowed. -/
 
 namespace IxCC.X86.ELFLink
 
@@ -163,5 +163,261 @@ theorem runtime_call_transfer {checked : Checked} {output : Encode.Output} {symb
   rw [Encode.execute_call]
   cases state.core.memory.write64? (state.core.readReg .rsp - 8) (state.rip + UInt64.ofNat 5) <;>
     simp [effect]
+
+/-! ## Multi-object modular ELF64 linking (`linkObjects`) -/
+
+/-- Errors reported by multi-object modular ELF64 linking (`linkObjects`). -/
+inductive LinkError where
+  | emptyObjects
+  | unreadableObject (unitIndex : Nat)
+  | invalidSymbolEncoding (unitIndex : Nat)
+  | invalidSymbolBounds (unitIndex : Nat) (name : String) (offset textSize : Nat)
+  | duplicateSymbol (name : String)
+  | invalidRodataSymbol (unitIndex : Nat) (name : String) (offset size rodataSize : Nat)
+  | conflictingRodataSymbol (name : String)
+  | invalidRelocationBounds (unitIndex : Nat) (offset textSize : Nat)
+  | overlappingRelocation (offset1 offset2 : Nat)
+  | apply (error : Error)
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+def LinkError.render : LinkError → String
+  | .emptyObjects => "cannot link an empty object list"
+  | .unreadableObject i => s!"object unit {i} is not a valid IxCC ELF64 relocatable object"
+  | .invalidSymbolEncoding i => s!"object unit {i} contains a symbol with invalid UTF-8 encoding"
+  | .invalidSymbolBounds i n off sz =>
+      s!"object unit {i} symbol {n} offset {off} exceeds .text size {sz}"
+  | .duplicateSymbol n => s!"duplicate global .text symbol {n} across linked objects"
+  | .invalidRodataSymbol i n off sz roSz =>
+      s!"object unit {i} .rodata symbol {n} [{off}, {off + sz}) exceeds .rodata size {roSz}"
+  | .conflictingRodataSymbol n => s!"conflicting .rodata symbol {n} across linked objects"
+  | .invalidRelocationBounds i off sz =>
+      s!"object unit {i} relocation at offset {off} exceeds .text size {sz}"
+  | .overlappingRelocation o1 o2 =>
+      s!"overlapping 4-byte R_X86_64_PC32 relocation windows at offsets {o1} and {o2}"
+  | .apply .invalidSymbolEncoding => "relocation symbol has invalid UTF-8 encoding"
+  | .apply (.missingSymbol n) => s!"unresolved external symbol {n}"
+  | .apply (.unsupportedRelocation k) => s!"unsupported ELF relocation type {k} (expected R_X86_64_PC32 = 2)"
+  | .apply (.overflow off val) => s!"R_X86_64_PC32 displacement {val} at offset {off} overflows int32"
+  | .apply (.patch e) => s!"relocation patch failed: {reprStr e}"
+  | .apply .invalidObject => "invalid object during relocation application"
+  | .apply .invalidLinkedStream => "linked instruction stream failed validation"
+
+/-- Pad `.text` up to `alignment` bytes with x86-64 `int3` (`0xCC`) trap bytes so
+inter-unit alignment gaps fail closed if jumped into and disassemble cleanly with
+zero `(bad)` instructions. -/
+def padTextAlign (bytes : ByteArray) (alignment : Nat := 16) : ByteArray :=
+  let target := ELF.alignUp bytes.size alignment
+  bytes ++ ByteArray.mk (Array.replicate (target - bytes.size) 0xCC)
+
+/-- Shift a unit-local relocation offset by the unit's merged `.text` base. -/
+def shiftRelocation (base : Nat) (r : ELFRead.Relocation) : ELFRead.Relocation :=
+  { r with offset := base + r.offset }
+
+/-- Whether two 4-byte relocation patch windows `[a, a+4)` and `[b, b+4)` are disjoint. -/
+def windowDisjoint (a b : Nat) : Bool :=
+  decide (a + 4 ≤ b) || decide (b + 4 ≤ a)
+
+/-- Pairwise disjointness of all 4-byte relocation windows in a relocation list. -/
+def RelocsDisjoint : List ELFRead.Relocation → Prop
+  | [] => True
+  | r :: rs =>
+      (∀ r' ∈ rs, r.offset + 4 ≤ r'.offset ∨ r'.offset + 4 ≤ r.offset) ∧
+      RelocsDisjoint rs
+
+/-- Decidable fail-closed checker for `RelocsDisjoint`. -/
+def checkRelocsDisjoint : List ELFRead.Relocation → Except (Nat × Nat) Unit
+  | [] => .ok ()
+  | r :: rs =>
+      match rs.find? fun r' => !windowDisjoint r.offset r'.offset with
+      | some r' => .error (r.offset, r'.offset)
+      | none => checkRelocsDisjoint rs
+
+theorem checkRelocsDisjoint_sound :
+    ∀ {rs : List ELFRead.Relocation}, checkRelocsDisjoint rs = .ok () → RelocsDisjoint rs
+  | [], _ => trivial
+  | r :: rs, h => by
+      unfold checkRelocsDisjoint at h
+      cases hfind : rs.find? (fun r' => !windowDisjoint r.offset r'.offset) with
+      | some r' => simp [hfind] at h
+      | none =>
+          simp only [hfind] at h
+          refine ⟨?_, checkRelocsDisjoint_sound h⟩
+          intro r' hr'
+          have hfalse := List.find?_eq_none.mp hfind r' hr'
+          simp only [windowDisjoint, Bool.not_eq_true', Bool.not_eq_false, Bool.or_eq_true,
+            decide_eq_true_eq] at hfalse
+          exact hfalse
+
+/-- Extract the raw 64-byte `B2M16` root hash from a parsed provenance record. -/
+def provenanceRootBytes : ELFRead.Provenance → ByteArray
+  | .ixir1Policy root _ _ => root
+  | .ixir2 root => root
+
+/-- Domain separator for multi-object linked provenance digests. -/
+def linkedProvenanceDomain : ByteArray :=
+  "ixcc/x86-linked-provenance/1".toUTF8 ++ Encode.byte 0
+
+/-- Deterministic 64-byte `B2M16` provenance root cryptographically committing to
+every linked `.o` unit's provenance root, raw `.text`, and optional `.rodata`
+in exact unit order. -/
+def linkedProvenanceRoot (views : List ELFRead.View) : Ixon.Address :=
+  let payload := views.foldl (init := linkedProvenanceDomain ++ ELF.u32 views.length) fun acc v =>
+    let ro := v.rodata.getD ByteArray.empty
+    acc ++ provenanceRootBytes v.provenance ++
+      (Ixon.Address.b2m16Pure v.text).hash ++
+      (Ixon.Address.b2m16Pure ro).hash
+  Ixon.Address.b2m16Pure payload
+
+/-- Serialized `.note.ixcc` section for a linked multi-object unit (`PT_NOTE`). -/
+def linkedProvenanceNote (views : List ELFRead.View) : ByteArray :=
+  ELF.provenanceNote (.ixir2 (linkedProvenanceRoot views))
+
+/-- Convert a global `.text` symbol table `(name, mergedOffset)` into `ELFLink.Symbols`. -/
+def lookupSymbol (table : List (String × Nat)) : Symbols :=
+  fun name => (table.lookup name).map Int.ofNat
+
+/-- Certified output of linking one or more relocatable `.o` objects via `linkObjects`:
+merged 16-byte-aligned `.text` with all cross-unit `R_X86_64_PC32` relocations resolved,
+deduplicated 8-byte-aligned `.rodata`, global symbol tables, `B2M16` provenance note,
+and formal `RelocsDisjoint` + `Applied` witnesses. -/
+structure LinkedUnit where
+  unitCount : Nat
+  rawText : ByteArray
+  mergedText : ByteArray
+  unitTextBases : List Nat
+  relocations : List ELFRead.Relocation
+  symbols : List (String × Nat)
+  rodata : Option ByteArray
+  rodataSymbols : List ELF.RodataSymbol
+  unitRodataBases : List (Option Nat)
+  rodataDedupSaved : Nat
+  provenanceRoot : Ixon.Address
+  note : ByteArray
+  relocsDisjoint : RelocsDisjoint relocations
+  applied : Applied (lookupSymbol symbols) relocations rawText mergedText
+
+/-- Parse all input objects in order, returning parsed views or the first failing unit index. -/
+private def parseObjectsAux (idx : Nat) : List ByteArray → Except LinkError (List ELFRead.View)
+  | [] => .ok []
+  | obj :: rest => do
+      let some view := ELFRead.parse obj | throw (.unreadableObject idx)
+      let views ← parseObjectsAux (idx + 1) rest
+      return view :: views
+
+/-- Link a non-empty list of relocatable ELF64 `.o` objects into one `LinkedUnit`:
+1. Independently parses every `.o` unit via `ELFRead.parse`;
+2. Concatenates `.text` sections with 16-byte `0xCC` alignment and builds the global
+   `.text` symbol table (rejecting malformed UTF-8, out-of-bounds offsets, and duplicate definitions);
+3. Deduplicates identical non-empty `.rodata` chunks at 8-byte alignment and merges `.rodata`
+   object symbols (rejecting out-of-bounds or conflicting byte definitions);
+4. Shifts all `R_X86_64_PC32` relocations by their unit's `.text` base, verifies bounds and
+   pairwise-disjoint 4-byte patch windows, and resolves every relocation via `ELFLink.apply`;
+5. Computes a deterministic `B2M16` provenance note over all linked units. -/
+def linkObjects (objects : List ByteArray) : Except LinkError LinkedUnit := do
+  if objects.isEmpty then throw .emptyObjects
+  let views ← parseObjectsAux 0 objects
+  let mut rawText := ByteArray.empty
+  let mut unitTextBases : List Nat := []
+  let mut symbols : List (String × Nat) := []
+  let mut relocations : List ELFRead.Relocation := []
+  let mut mergedRodata := ByteArray.empty
+  let mut placedRodata : List (ByteArray × Nat) := []
+  let mut unitRodataBases : List (Option Nat) := []
+  let mut rodataSymbols : List ELF.RodataSymbol := []
+  let mut rodataDedupSaved : Nat := 0
+  let mut unitIdx : Nat := 0
+  for view in views do
+    -- Place unit `.text` at 16-byte alignment (padded with `0xCC` `int3` traps).
+    let textBase := if unitIdx == 0 then 0 else ELF.alignUp rawText.size 16
+    if unitIdx != 0 then
+      rawText := padTextAlign rawText 16
+    unitTextBases := unitTextBases ++ [textBase]
+    rawText := rawText ++ view.text
+    -- Collect global defined `.text` function symbols (`STT_FUNC`, section 1).
+    for sym in view.symbols do
+      if sym.info == 0x12 && sym.other == 0 && sym.sectionIndex == 1 then
+        let some name := symbolName sym.name | throw (.invalidSymbolEncoding unitIdx)
+        if name.isEmpty || name.toUTF8 != sym.name then
+          throw (.invalidSymbolEncoding unitIdx)
+        if view.text.size ≤ sym.value then
+          throw (.invalidSymbolBounds unitIdx name sym.value view.text.size)
+        if (symbols.lookup name).isSome then
+          throw (.duplicateSymbol name)
+        symbols := symbols ++ [(name, textBase + sym.value)]
+    -- Collect unit relocations shifted into merged `.text`, checking unit-local bounds.
+    for rel in view.relocations do
+      if view.text.size < rel.offset + 4 then
+        throw (.invalidRelocationBounds unitIdx rel.offset view.text.size)
+      relocations := relocations ++ [shiftRelocation textBase rel]
+    -- Deduplicate and merge optional `.rodata` section (8-byte aligned).
+    match view.rodata with
+    | none =>
+        unitRodataBases := unitRodataBases ++ [none]
+        for sym in view.symbols do
+          if sym.info == 0x11 && sym.other == 0 && sym.sectionIndex == 7 then
+            let some name := symbolName sym.name | throw (.invalidSymbolEncoding unitIdx)
+            throw (.invalidRodataSymbol unitIdx name sym.value sym.size 0)
+    | some ro =>
+        if ro.size == 0 then
+          unitRodataBases := unitRodataBases ++ [none]
+          for sym in view.symbols do
+            if sym.info == 0x11 && sym.other == 0 && sym.sectionIndex == 7 then
+              let some name := symbolName sym.name | throw (.invalidSymbolEncoding unitIdx)
+              throw (.invalidRodataSymbol unitIdx name sym.value sym.size 0)
+        else
+          let roBase ← match placedRodata.find? (fun (chunk, _) => chunk == ro) with
+            | some (_, existingOff) =>
+                rodataDedupSaved := rodataDedupSaved + ro.size
+                pure existingOff
+            | none =>
+                let off := ELF.alignUp mergedRodata.size 8
+                mergedRodata := ELF.padTo mergedRodata off ++ ro
+                placedRodata := placedRodata ++ [(ro, off)]
+                pure off
+          unitRodataBases := unitRodataBases ++ [some roBase]
+          for sym in view.symbols do
+            if sym.info == 0x11 && sym.other == 0 && sym.sectionIndex == 7 then
+              let some name := symbolName sym.name | throw (.invalidSymbolEncoding unitIdx)
+              if name.isEmpty || name.toUTF8 != sym.name then
+                throw (.invalidSymbolEncoding unitIdx)
+              if ro.size < sym.value + sym.size then
+                throw (.invalidRodataSymbol unitIdx name sym.value sym.size ro.size)
+              let slice := ro.extract sym.value (sym.value + sym.size)
+              let shifted : ELF.RodataSymbol := { name, offset := roBase + sym.value, size := sym.size }
+              match rodataSymbols.find? (fun rs => rs.name == name) with
+              | some existing =>
+                  let existingSlice := mergedRodata.extract existing.offset (existing.offset + existing.size)
+                  if existing.size != shifted.size || existingSlice != slice then
+                    throw (.conflictingRodataSymbol name)
+              | none =>
+                  rodataSymbols := rodataSymbols ++ [shifted]
+    unitIdx := unitIdx + 1
+  -- Enforce pairwise disjointness of all 4-byte relocation windows.
+  match hdisj : checkRelocsDisjoint relocations with
+  | .error (o1, o2) => throw (.overlappingRelocation o1 o2)
+  | .ok () =>
+      -- Resolve every `R_X86_64_PC32` relocation against the global symbol table.
+      match apply (lookupSymbol symbols) relocations rawText with
+      | .error e => throw (.apply e)
+      | .ok app =>
+          let provRoot := linkedProvenanceRoot views
+          let provNote := ELF.provenanceNote (.ixir2 provRoot)
+          let roOpt := if mergedRodata.size == 0 then none else some mergedRodata
+          return {
+            unitCount := views.length
+            rawText
+            mergedText := app.text
+            unitTextBases
+            relocations
+            symbols
+            rodata := roOpt
+            rodataSymbols
+            unitRodataBases
+            rodataDedupSaved
+            provenanceRoot := provRoot
+            note := provNote
+            relocsDisjoint := checkRelocsDisjoint_sound hdisj
+            applied := app.applied
+          }
 
 end IxCC.X86.ELFLink

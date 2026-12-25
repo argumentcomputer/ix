@@ -407,6 +407,7 @@ import IxCC.X86.DecodeFast
 import IxCC.X86.DecodeWindow
 import IxCC.X86.ELF
 import IxCC.X86.ELFLink
+import IxCC.X86.Proof.ELFLinkSound
 import IxCC.X86.ELFRead
 import IxCC.X86.ELFValidate
 import IxCC.X86.Encode
