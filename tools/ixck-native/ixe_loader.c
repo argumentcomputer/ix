@@ -238,7 +238,7 @@ static int parse_ixe_buffer(const uint8_t *buf, size_t size, const char *path,
   }
   out->summary.version = version;
 
-  if (cur_read_bytes(&cur, out->summary.stored_root, 32) != 0) {
+  if (cur_read_bytes(&cur, out->summary.stored_root, IXE_ADDR_BYTES) != 0) {
     fprintf(stderr, "%s: truncated .ixe storedRoot\n", path);
     return -1;
   }
@@ -252,7 +252,7 @@ static int parse_ixe_buffer(const uint8_t *buf, size_t size, const char *path,
     out->summary.has_main = 0;
   } else if (main_tag == 1u) {
     out->summary.has_main = 1;
-    if (cur_read_bytes(&cur, out->summary.main_addr, 32) != 0) {
+    if (cur_read_bytes(&cur, out->summary.main_addr, IXE_ADDR_BYTES) != 0) {
       fprintf(stderr, "%s: truncated .ixe main address\n", path);
       return -1;
     }
@@ -269,22 +269,22 @@ static int parse_ixe_buffer(const uint8_t *buf, size_t size, const char *path,
   out->summary.num_assumptions = num_assumptions;
   const uint8_t *prev_addr = NULL;
   for (uint64_t i = 0; i < num_assumptions; i++) {
-    if (32u > cur.size - cur.pos) {
+    if (IXE_ADDR_BYTES > cur.size - cur.pos) {
       fprintf(stderr, "%s: truncated .ixe assumption %" PRIu64 "\n", path, i);
       return -1;
     }
     const uint8_t *addr = cur.data + cur.pos;
-    if (prev_addr && memcmp(prev_addr, addr, 32) >= 0) {
+    if (prev_addr && memcmp(prev_addr, addr, IXE_ADDR_BYTES) >= 0) {
       fprintf(stderr, "%s: .ixe assumptions not strictly ascending at %" PRIu64 "\n", path, i);
       return -1;
     }
     prev_addr = addr;
-    cur.pos += 32u;
+    cur.pos += IXE_ADDR_BYTES;
   }
 
   if (version == 5ULL) {
     out->summary.has_binding = 1;
-    if (cur_read_bytes(&cur, out->summary.binding_addr, 32) != 0) {
+    if (cur_read_bytes(&cur, out->summary.binding_addr, IXE_ADDR_BYTES) != 0) {
       fprintf(stderr, "%s: truncated .ixe v5 binding address\n", path);
       return -1;
     }
@@ -322,20 +322,20 @@ static int parse_ixe_buffer(const uint8_t *buf, size_t size, const char *path,
   }
   prev_addr = NULL;
   for (uint64_t i = 0; i < num_blobs; i++) {
-    if (32u > cur.size - cur.pos) {
+    if (IXE_ADDR_BYTES > cur.size - cur.pos) {
       fprintf(stderr, "%s: truncated §1 blob addr %" PRIu64 "\n", path, i);
       ixe_parsed_free(out);
       return -1;
     }
     size_t addr_off = cur.pos;
     const uint8_t *addr = cur.data + addr_off;
-    if (prev_addr && memcmp(prev_addr, addr, 32) >= 0) {
+    if (prev_addr && memcmp(prev_addr, addr, IXE_ADDR_BYTES) >= 0) {
       fprintf(stderr, "%s: §1 blobs not strictly ascending at %" PRIu64 "\n", path, i);
       ixe_parsed_free(out);
       return -1;
     }
     prev_addr = addr;
-    cur.pos += 32u;
+    cur.pos += IXE_ADDR_BYTES;
 
     uint64_t blen = 0;
     if (cur_read_tagn(&cur, 0, NULL, &blen) != 0) {
@@ -386,20 +386,20 @@ static int parse_ixe_buffer(const uint8_t *buf, size_t size, const char *path,
   }
   prev_addr = NULL;
   for (uint64_t i = 0; i < num_consts; i++) {
-    if (32u > cur.size - cur.pos) {
+    if (IXE_ADDR_BYTES > cur.size - cur.pos) {
       fprintf(stderr, "%s: truncated §2 const addr %" PRIu64 "\n", path, i);
       ixe_parsed_free(out);
       return -1;
     }
     size_t addr_off = cur.pos;
     const uint8_t *addr = cur.data + addr_off;
-    if (prev_addr && memcmp(prev_addr, addr, 32) >= 0) {
+    if (prev_addr && memcmp(prev_addr, addr, IXE_ADDR_BYTES) >= 0) {
       fprintf(stderr, "%s: §2 consts not strictly ascending at %" PRIu64 "\n", path, i);
       ixe_parsed_free(out);
       return -1;
     }
     prev_addr = addr;
-    cur.pos += 32u;
+    cur.pos += IXE_ADDR_BYTES;
 
     uint64_t clen = 0;
     if (cur_read_tagn(&cur, 0, NULL, &clen) != 0) {
@@ -468,7 +468,7 @@ static int parse_ixe_buffer(const uint8_t *buf, size_t size, const char *path,
   }
   out->summary.num_names = num_names;
   for (uint64_t i = 0; i < num_names; i++) {
-    if (cur_skip(&cur, 32) != 0) {
+    if (cur_skip(&cur, IXE_ADDR_BYTES) != 0) {
       fprintf(stderr, "%s: truncated §4 name addr %" PRIu64 "\n", path, i);
       ixe_parsed_free(out);
       return -1;
@@ -483,7 +483,7 @@ static int parse_ixe_buffer(const uint8_t *buf, size_t size, const char *path,
       /* anonymous */
     } else if (ntag == 1u || ntag == 2u) {
       uint64_t nlen = 0;
-      if (cur_skip(&cur, 32) != 0 ||
+      if (cur_skip(&cur, IXE_ADDR_BYTES) != 0 ||
           cur_read_tagn(&cur, 0, NULL, &nlen) != 0 ||
           cur_skip(&cur, nlen) != 0) {
         fprintf(stderr, "%s: truncated §4 name component %" PRIu64 "\n", path, i);
@@ -525,7 +525,7 @@ static int parse_ixe_buffer(const uint8_t *buf, size_t size, const char *path,
     }
   }
 
-  /* §6 Comms: each entry is addr (32) + secret (32) + payload (32) = 96 bytes */
+  /* §6 Comms: each entry is addr (64) + secret (64) + payload (64) = 192 bytes */
   uint64_t num_comms = 0;
   if (cur_read_tagn(&cur, 0, NULL, &num_comms) != 0) {
     fprintf(stderr, "%s: truncated §6 comms count\n", path);
@@ -535,19 +535,19 @@ static int parse_ixe_buffer(const uint8_t *buf, size_t size, const char *path,
   out->summary.num_comms = num_comms;
   prev_addr = NULL;
   for (uint64_t i = 0; i < num_comms; i++) {
-    if (96u > cur.size - cur.pos) {
+    if (3u * IXE_ADDR_BYTES > cur.size - cur.pos) {
       fprintf(stderr, "%s: truncated §6 comm %" PRIu64 "\n", path, i);
       ixe_parsed_free(out);
       return -1;
     }
     const uint8_t *addr = cur.data + cur.pos;
-    if (prev_addr && memcmp(prev_addr, addr, 32) >= 0) {
+    if (prev_addr && memcmp(prev_addr, addr, IXE_ADDR_BYTES) >= 0) {
       fprintf(stderr, "%s: §6 comms not strictly ascending at %" PRIu64 "\n", path, i);
       ixe_parsed_free(out);
       return -1;
     }
     prev_addr = addr;
-    cur.pos += 96u;
+    cur.pos += 3u * IXE_ADDR_BYTES;
   }
 
   /* Optional §7 CircuitMeta (`0xE8 0x10` + TagN(0) payload_len + payload) */
@@ -711,7 +711,7 @@ static int make_chunk_from_raw(const uint8_t *raw, size_t byte_len, int packed_w
  *   [8..11]  record_count
  *   [12..15] task_count (consts count in this batch; 0 for blob-only/binding batches)
  *   followed by `record_count` entries of:
- *     addr[32] || uint32_le payload_len || payload[payload_len]
+ *     addr[64] || uint32_le payload_len || payload[payload_len]
  */
 static int emit_ixeb_batch(const uint8_t *file_buf, uint32_t flags,
                            const ixe_rec_span *spans, size_t lo, size_t hi,
@@ -721,10 +721,10 @@ static int emit_ixeb_batch(const uint8_t *file_buf, uint32_t flags,
   size_t rec_count = hi - lo + (include_binding ? 1u : 0u);
   size_t total_len = 16u;
   if (include_binding) {
-    total_len += 36u + binding_len;
+    total_len += (IXE_ADDR_BYTES + 4u) + binding_len;
   }
   for (size_t i = lo; i < hi; i++) {
-    total_len += 36u + (size_t)spans[i].body_len;
+    total_len += (IXE_ADDR_BYTES + 4u) + (size_t)spans[i].body_len;
   }
   if (total_len > CF_MAX_CHUNK_RAW_BYTES) {
     fprintf(stderr, "IXEB batch length %zu exceeds cap %" PRIu64 "\n",
@@ -743,8 +743,8 @@ static int emit_ixeb_batch(const uint8_t *file_buf, uint32_t flags,
   store_le32(buf + 12, tasks);
   size_t pos = 16u;
   if (include_binding) {
-    memcpy(buf + pos, binding_addr, 32u);
-    pos += 32u;
+    memcpy(buf + pos, binding_addr, IXE_ADDR_BYTES);
+    pos += IXE_ADDR_BYTES;
     store_le32(buf + pos, (uint32_t)binding_len);
     pos += 4u;
     if (binding_len > 0) {
@@ -753,8 +753,8 @@ static int emit_ixeb_batch(const uint8_t *file_buf, uint32_t flags,
     }
   }
   for (size_t i = lo; i < hi; i++) {
-    memcpy(buf + pos, file_buf + spans[i].addr_off, 32u);
-    pos += 32u;
+    memcpy(buf + pos, file_buf + spans[i].addr_off, IXE_ADDR_BYTES);
+    pos += IXE_ADDR_BYTES;
     store_le32(buf + pos, spans[i].body_len);
     pos += 4u;
     if (spans[i].body_len > 0) {
@@ -796,7 +796,7 @@ static int load_ixe_as_batches(const uint8_t *buf, size_t size, const char *path
   /* Emit role-binding header batch (if v5) */
   if (parsed.summary.has_binding) {
     if (max_chunks == 0 || out->count < (size_t)max_chunks) {
-      if (parsed.summary.binding_bytes > CF_MAX_CHUNK_RAW_BYTES - 52u) {
+      if (parsed.summary.binding_bytes > CF_MAX_CHUNK_RAW_BYTES - (16u + IXE_ADDR_BYTES + 4u)) {
         fprintf(stderr, "%s: v5 role binding too large (%" PRIu64 " bytes)\n",
                 path, parsed.summary.binding_bytes);
         ixe_parsed_free(&parsed);
@@ -818,7 +818,7 @@ static int load_ixe_as_batches(const uint8_t *buf, size_t size, const char *path
     size_t lo = i;
     size_t acc = 16u;
     while (i < parsed.blobs_count) {
-      size_t need = 36u + (size_t)parsed.blobs[i].body_len;
+      size_t need = (IXE_ADDR_BYTES + 4u) + (size_t)parsed.blobs[i].body_len;
       if (i > lo && acc + need > max_chunk_bytes) break;
       acc += need;
       i++;
@@ -836,7 +836,7 @@ static int load_ixe_as_batches(const uint8_t *buf, size_t size, const char *path
     size_t lo = i;
     size_t acc = 16u;
     while (i < parsed.consts_count) {
-      size_t need = 36u + (size_t)parsed.consts[i].body_len;
+      size_t need = (IXE_ADDR_BYTES + 4u) + (size_t)parsed.consts[i].body_len;
       if (i > lo && acc + need > max_chunk_bytes) break;
       acc += need;
       i++;
@@ -1070,27 +1070,29 @@ void cf_free_chunk_list(cf_chunk_list *list) {
 }
 
 /* Genuine full `CFK1` fixtures for `--verify-mprotect` (matching
- * `Ix.Kernel.cfSelfTestChunk` in `NativeABI.lean` word-for-word):
- *   valid != 0 (44 words / 176 bytes): mode=2 polyId (∀ A : Prop, A → A := λ A x, x)
- *   valid == 0 (26 words / 104 bytes): mode=1 ill-typed Prop : Prop := Prop */
+ * `Ix.Kernel.cfSelfTestChunk` in `NativeABI.lean` word-for-word, 64 B B2M16 addrs):
+ *   valid != 0 (52 words / 208 bytes): mode=2 polyId (∀ A : Prop, A → A := λ A x, x)
+ *   valid == 0 (34 words / 136 bytes): mode=1 ill-typed Prop : Prop := Prop */
 cf_chunk cf_make_builtin_verify_chunk(int valid, int packed_w32) {
-  static const uint32_t k_valid_words[44] = {
+  static const uint32_t k_valid_words[52] = {
       CFK1_MAGIC, 1u, 1u, 1u, 0u, 7u,
       2u, 0u, 0u, 0u, 0u, 1u, 6u, 1u,
       2u, 0u, 6u, 0u, 3u, 0u, 5u, 1u,
       1u, 0u, 5u, 0u, 5u, 0u, 0u, 0u,
       2u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+      0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
       0u, 0u, 0u, 4u, 6u, 1u
   };
-  static const uint32_t k_invalid_words[26] = {
+  static const uint32_t k_invalid_words[34] = {
       CFK1_MAGIC, 1u, 1u, 1u, 0u, 1u,
       2u, 0u, 0u, 0u, 1u, 0u, 0u,
+      0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
       0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
       0u, 0u, 1u, 0u, 0u
   };
   const uint32_t *words = valid ? k_valid_words : k_invalid_words;
-  size_t nwords = valid ? 44u : 26u;
-  uint8_t buf[44u * 4u];
+  size_t nwords = valid ? 52u : 34u;
+  uint8_t buf[52u * 4u];
   for (size_t i = 0; i < nwords; i++) {
     store_le32(buf + i * 4u, words[i]);
   }

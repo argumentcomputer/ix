@@ -48,6 +48,7 @@ IxCC.NatEntry.xor
 IxCC.NatEntry.shiftLeft
 IxCC.NatEntry.shiftRight
 IxCC.NatEntry.pred
+IxCC.NatEntry.gcd
 IxCC.NatEntry.add_eqn
 IxCC.NatEntry.sub_eqn
 IxCC.NatEntry.mul_eqn
@@ -63,6 +64,7 @@ IxCC.NatEntry.xor_eqn
 IxCC.NatEntry.shiftLeft_eqn
 IxCC.NatEntry.shiftRight_eqn
 IxCC.NatEntry.pred_eqn
+IxCC.NatEntry.gcd_eqn
 IxCC.NatRep.toLimbs_zero_eqn
 IxCC.NatRep.toLimbs_succ_eqn
 IxCC.NatRep.ofLimbs_nil_eqn

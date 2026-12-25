@@ -769,10 +769,10 @@ theorem nativeABI_model_values (V : Type w) [SetTheory V]
 set_option maxRecDepth 200000 in
 set_option maxHeartbeats 4000000 in
 /-- Positive Lean-side non-vacuity witness for `nativeABI_strongModel`: the genuine
-`mode = 2` polymorphic identity chunk (`cfSelfTestChunk 1`, 176 bytes) satisfies
+`mode = 2` polymorphic identity chunk (`cfSelfTestChunk 1`, 208 bytes) satisfies
 `hload ∧ hchk ∧ hpass` by kernel reduction (zero `native_decide`). -/
 theorem nativeABI_strongModel_selftest_witness (V : Type w) [SetTheory V] :
-    let env := nativeLoadChunks (nativeEnvEmpty 16) [(cfSelfTestChunk 1, 176)]
+    let env := nativeLoadChunks (nativeEnvEmpty 16) [(cfSelfTestChunk 1, 208)]
     env.failed = false ∧
     ∃ envCtx envMod : Env .anon,
       (∀ k, (env.ctx.find? k).map HConstInfo.toConstInfo = envCtx.find? k) ∧
@@ -781,7 +781,7 @@ theorem nativeABI_strongModel_selftest_witness (V : Type w) [SetTheory V] :
       EnvThmEquiv envCtx envMod ∧
       Nonempty (Ix.Kernel.Cached.StrongModel V envMod) := by
   exact nativeABI_strongModel V (capHint := 16) (fuel := 100000)
-    (chunks := [(cfSelfTestChunk 1, 176)])
+    (chunks := [(cfSelfTestChunk 1, 208)])
     (by decide) rfl (by decide) (by decide)
 
 /-- **End-to-end `StrongModel` for persistent-cache `NativeABI` (Root 6 `nativeCheckBatchCached`).** -/

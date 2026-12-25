@@ -723,6 +723,7 @@ import IxCC.X86.Avx2.Avx512.LeafKernel
 import IxCC.X86.Exe.Thread.ProverShell
 import IxCC.X86.Exe.Thread.FriProverElf
 import IxCC.X86.Exe.Thread.IxckShell
+import IxCC.X86.Exe.Thread.IxckNativeElf
 import IxCC.Bootstrap.Capstone
 
 /-! Production API: Ixon v3 ingress, the shared semantic vocabulary, the Src

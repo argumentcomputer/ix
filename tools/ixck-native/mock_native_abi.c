@@ -135,17 +135,19 @@ cx_result cx_mock_env_add_batch(void *region, uint64_t env_word,
   uint64_t failed = 0u;
 
   if (magic == CFK1_MAGIC) {
-    static const uint32_t k_valid_words[44] = {
+    static const uint32_t k_valid_words[52] = {
         CFK1_MAGIC, 1u, 1u, 1u, 0u, 7u,
         2u, 0u, 0u, 0u, 0u, 1u, 6u, 1u,
         2u, 0u, 6u, 0u, 3u, 0u, 5u, 1u,
         1u, 0u, 5u, 0u, 5u, 0u, 0u, 0u,
         2u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+        0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
         0u, 0u, 0u, 4u, 6u, 1u
     };
-    static const uint32_t k_invalid_words[26] = {
+    static const uint32_t k_invalid_words[34] = {
         CFK1_MAGIC, 1u, 1u, 1u, 0u, 1u,
         2u, 0u, 0u, 0u, 1u, 0u, 0u,
+        0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
         0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
         0u, 0u, 1u, 0u, 0u
     };
@@ -154,9 +156,9 @@ cx_result cx_mock_env_add_batch(void *region, uint64_t env_word,
     } else {
       uint32_t decl_count = read_chunk_u32(in_cell, 1);
       task_count = read_chunk_u32(in_cell, 2);
-      if (byte_len == 44u * 4u && decl_count == 1u && task_count == 1u) {
+      if (byte_len == 52u * 4u && decl_count == 1u && task_count == 1u) {
         int eq = 1;
-        for (size_t i = 0; i < 44u; i++) {
+        for (size_t i = 0; i < 52u; i++) {
           if (read_chunk_u32(in_cell, i) != k_valid_words[i]) {
             eq = 0;
             break;
@@ -164,9 +166,9 @@ cx_result cx_mock_env_add_batch(void *region, uint64_t env_word,
         }
         if (eq) valid_flag = 1u;
         else failed = 1u;
-      } else if (byte_len == 26u * 4u && decl_count == 1u && task_count == 1u) {
+      } else if (byte_len == 34u * 4u && decl_count == 1u && task_count == 1u) {
         int eq = 1;
-        for (size_t i = 0; i < 26u; i++) {
+        for (size_t i = 0; i < 34u; i++) {
           if (read_chunk_u32(in_cell, i) != k_invalid_words[i]) {
             eq = 0;
             break;

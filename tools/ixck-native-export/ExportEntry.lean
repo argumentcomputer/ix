@@ -240,14 +240,12 @@ theorem defeqCoreCached_eqn {md : Mode} (fuel : Nat) (ctx : FinalHEnv md) (depth
         else
           let k := HExpr.clampDepthPair depth a' b'
           if Nat.blt k depth then defeqCoreCached fuel ctx k pi a' b' cache
-          else if pi && !hExprQuickPair a' b' &&
-              proofFastIsYesFO (hProofFastPair ctx a' b') then
-            .ok true cache
           else
-            let propStep : CacheBoolRes md :=
-              if pi && !hExprQuickPair a' b' then propIrrelCached fuel ctx depth a' b' cache
-              else .ok false cache
-            match propStep with
+            let piRes : ProofFastResult :=
+              if pi && !hExprQuickPair a' b' then hProofFastPair ctx a' b' else .no
+            match (if proofFastIsYesFO piRes then CacheBoolRes.ok true cache
+                   else if proofFastIsNoFO piRes then .ok false cache
+                   else propIrrelCached fuel ctx depth a' b' cache) with
             | .err => .err
             | .ok true c1 => .ok true c1
             | .ok false c1 =>

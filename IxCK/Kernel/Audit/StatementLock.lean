@@ -538,7 +538,7 @@ theorem lock_nativeABI_no_proof_of_Empty :
 
 theorem lock_nativeABI_strongModel_selftest_witness :
     ∀ (V : Type u) [SetTheory V],
-      let env := nativeLoadChunks (nativeEnvEmpty 16) [(cfSelfTestChunk 1, 176)]
+      let env := nativeLoadChunks (nativeEnvEmpty 16) [(cfSelfTestChunk 1, 208)]
       env.failed = false ∧
       ∃ envCtx envMod : Env .anon,
         (∀ k, (env.ctx.find? k).map HConstInfo.toConstInfo = envCtx.find? k) ∧

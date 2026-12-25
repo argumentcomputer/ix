@@ -193,8 +193,8 @@ def cfkPushU32Bytes (arr : Array UInt8) (w : UInt32) : Array UInt8 :=
   (((arr.push b0).push b1).push b2).push b3
 
 def cfkReadAddress (ws : Array UInt32) (nWords : Nat) (pos : Nat) : CfkRes Address :=
-  if Nat.ble (pos + 8) nWords then
-    let a0 := Array.emptyWithCapacity 32
+  if Nat.ble (pos + 16) nWords then
+    let a0 := Array.emptyWithCapacity 64
     let a1 := cfkPushU32Bytes a0 (ws.getD pos 0)
     let a2 := cfkPushU32Bytes a1 (ws.getD (pos + 1) 0)
     let a3 := cfkPushU32Bytes a2 (ws.getD (pos + 2) 0)
@@ -203,7 +203,15 @@ def cfkReadAddress (ws : Array UInt32) (nWords : Nat) (pos : Nat) : CfkRes Addre
     let a6 := cfkPushU32Bytes a5 (ws.getD (pos + 5) 0)
     let a7 := cfkPushU32Bytes a6 (ws.getD (pos + 6) 0)
     let a8 := cfkPushU32Bytes a7 (ws.getD (pos + 7) 0)
-    ⟨true, ⟨ByteArray.mk a8⟩, pos + 8⟩
+    let a9 := cfkPushU32Bytes a8 (ws.getD (pos + 8) 0)
+    let a10 := cfkPushU32Bytes a9 (ws.getD (pos + 9) 0)
+    let a11 := cfkPushU32Bytes a10 (ws.getD (pos + 10) 0)
+    let a12 := cfkPushU32Bytes a11 (ws.getD (pos + 11) 0)
+    let a13 := cfkPushU32Bytes a12 (ws.getD (pos + 12) 0)
+    let a14 := cfkPushU32Bytes a13 (ws.getD (pos + 13) 0)
+    let a15 := cfkPushU32Bytes a14 (ws.getD (pos + 14) 0)
+    let a16 := cfkPushU32Bytes a15 (ws.getD (pos + 15) 0)
+    ⟨true, ⟨ByteArray.mk a16⟩, pos + 16⟩
   else
     ⟨false, ⟨ByteArray.empty⟩, pos⟩
 
@@ -1662,18 +1670,20 @@ def nativeEnvTaskCount (env : PhaseAEnv) : Nat :=
 - `valid = 0`: `mode = 1` adversarial ill-typed `Prop : Prop := Prop` (must reject in Phase B!) -/
 def cfSelfTestChunk (valid : UInt32) : Array UInt32 :=
   if valid == (1 : UInt32) then
-    let w := Array.emptyWithCapacity 44
+    let w := Array.emptyWithCapacity 52
     let w := (((((w.push cfk1Magic).push 1).push 1).push 1).push 0).push 7
     let w := (((((((w.push 2).push 0).push 0).push 0).push 0).push 1).push 6).push 1
     let w := (((((((w.push 2).push 0).push 6).push 0).push 3).push 0).push 5).push 1
     let w := (((((((w.push 1).push 0).push 5).push 0).push 5).push 0).push 0).push 0
     let w := (((((((w.push 2).push 0).push 0).push 0).push 0).push 0).push 0).push 0
+    let w := (((((((w.push 0).push 0).push 0).push 0).push 0).push 0).push 0).push 0
     let w := (((((w.push 0).push 0).push 0).push 4).push 6).push 1
     w
   else
-    let w := Array.emptyWithCapacity 26
+    let w := Array.emptyWithCapacity 34
     let w := (((((w.push cfk1Magic).push 1).push 1).push 1).push 0).push 1
     let w := ((((((w.push 2).push 0).push 0).push 0).push 1).push 0).push 0
+    let w := (((((((w.push 0).push 0).push 0).push 0).push 0).push 0).push 0).push 0
     let w := (((((((w.push 0).push 0).push 0).push 0).push 0).push 0).push 0).push 0
     let w := ((((w.push 0).push 0).push 1).push 0).push 0
     w
@@ -1687,12 +1697,12 @@ def nativeSelfTest (caseId : Nat) : Nat :=
   let fuel : Nat := 100000
   if Nat.beq caseId 0 then
     let env0 := nativeEnvEmpty 16
-    let env1 := nativeEnvAddBatch env0 (cfSelfTestChunk 1) 176
+    let env1 := nativeEnvAddBatch env0 (cfSelfTestChunk 1) 208
     let r := nativeCheckBatch env1 0 1 fuel
     if Nat.beq r 1 then 1 else 0
   else if Nat.beq caseId 1 then
     let env0 := nativeEnvEmpty 16
-    let env1 := nativeEnvAddBatch env0 (cfSelfTestChunk 0) 104
+    let env1 := nativeEnvAddBatch env0 (cfSelfTestChunk 0) 136
     let r := nativeCheckBatch env1 0 1 fuel
     if Nat.ble cfCheckErrBit r then 0 else 1
   else

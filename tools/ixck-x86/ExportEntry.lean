@@ -31,31 +31,31 @@ set_option autoImplicit false
 
 /-- Phase-A root: allocate an empty dense-indexed `EnvX`.
 Placed symbol: `cx_ixck_x86_env_empty.placed`. -/
-def ixck_x86_env_empty (capHint : Nat) : Ix.Kernel.X86.EnvX :=
-  Ix.Kernel.X86.x86EnvEmpty capHint
+def ixck_x86_env_empty (capHint : Nat) : Ix.Experimental.X86.EnvX :=
+  Ix.Experimental.X86.x86EnvEmpty capHint
 
-/-- Phase-A root: decode one `IXK1` chunk buffer (`Array UInt32`, `byteLen : Nat`)
+/-- Phase-A root: decode one `IXK1` chunk buffer (`Array Nat`, `byteLen : Nat`)
 into `EnvX`. Placed symbol: `cx_ixck_x86_env_add_batch.placed`. -/
-def ixck_x86_env_add_batch (env : Ix.Kernel.X86.EnvX) (words : Array UInt32) (byteLen : Nat) :
-    Ix.Kernel.X86.EnvX :=
-  Ix.Kernel.X86.x86EnvAddBatch env words byteLen
+def ixck_x86_env_add_batch (env : Ix.Experimental.X86.EnvX) (words : Array Nat) (byteLen : Nat) :
+    Ix.Experimental.X86.EnvX :=
+  Ix.Experimental.X86.x86EnvAddBatch env words byteLen
 
 /-- Phase-B root: check one `IXK1` chunk buffer against immortalized read-only `EnvX`
 using thread-local `DualArena` + open-addressed `Array` caches.
 Placed symbol: `cx_ixck_x86_check_batch.placed`. -/
-def ixck_x86_check_batch (env : Ix.Kernel.X86.EnvX) (words : Array UInt32) (byteLen : Nat)
+def ixck_x86_check_batch (env : Ix.Experimental.X86.EnvX) (words : Array Nat) (byteLen : Nat)
     (fuel : Nat) : Nat :=
-  Ix.Kernel.X86.x86CheckBatch env words byteLen fuel
+  Ix.Experimental.X86.x86CheckBatch env words byteLen fuel
 
 /-- Standalone 1-arg `Nat → Nat` self-test & micro-benchmark root (Mode `0x03` grounded).
 Placed symbol: `cx_ixck_x86_selftest.placed`. -/
 def ixck_x86_selftest (caseId : Nat) : Nat :=
-  Ix.Kernel.X86.x86SelfTest caseId
+  Ix.Experimental.X86.x86SelfTest caseId
 
 /-- Certified unmodified `IxCK.Kernel.Circuit` typing-core bridge (Mode `0x03` grounded). -/
 def ixck_x86_final_core (caseId : Nat) : Nat :=
-  Ix.Kernel.X86.finalCoreCheckSlice caseId
+  Ix.Experimental.X86.finalCoreCheckSlice caseId
 
 /-- Certified unmodified `checkDeclsTrieFinal` declaration-checker bridge (Mode `0x03` grounded). -/
 def ixck_x86_final_full (caseId : Nat) : Nat :=
-  Ix.Kernel.X86.finalCheckSlice caseId
+  Ix.Experimental.X86.finalCheckSlice caseId
