@@ -1,6 +1,7 @@
 import MultiStark.Program
 import Ix.Cert.MultiStark.Types
 import Ix.Cert.MultiStark.FieldModel
+import Cryptix.CertiFRI.P3.GoldilocksExt5
 import Aiur.Library.Bytes.Correctness
 import Aiur.Optimized.Observed
 import Ix.Address.Pure
@@ -653,33 +654,121 @@ theorem recursionProgram_ast_pinned :
   rw [h1, h1s, h1a, h1b, h2, h2a, h2d, h2b, h2c, h3, h4, h5, h5p, h6, h7, h8, h9]
   exact hsrc
 
-/-! ## 4. Public Digest Packing, Value Representations, and BLAKE3 Escape -/
+/-! ## 4. Public Digest Packing (`64 B` `B2M16` + Legacy `32 B` `AddressV05`), Value Representations, and Collision Escape -/
 
 /-- Entry point name of the recursive verifier program. -/
 def verifyMultiStarkEntry : String := "MultiStark::verify_multi_stark_proof"
 
-/-- Entry point name of the BLAKE3 hash function in `MultiStark.recursionProgram`. -/
+/-- Entry point name of the `64 B` `B2M16` hash function in `v7` recursive verifier circuits. -/
+def b2m16HashEntry : String := "B2M16::hash"
+
+/-- Legacy entry point name of the `32 B` BLAKE3 hash function in `MultiStark.recursionProgram`. -/
 def blake3HashEntry : String := "Blake3::hash"
 
 /-- Canonical `Lists::Node<UInt8::U8>` byte-stream enum instance symbol. -/
 def byteStreamEnumSymbol : String := "${\"name\":\"Lists::Node\",\"types\":[\"field\"]}"
 
-/-- Eight-word little-endian packing of a 32-byte `Address` into Goldilocks field elements
+/-- Sixteen-word little-endian packing of a `64 B` `B2M16` `Address` into Goldilocks field elements
+(`16 × u32`, every word strictly below `2^32 < p = 2^64 - 2^32 + 1`). -/
+def packDigest16 (a : Address) : Fin 16 → Fp := fun i =>
+  let b (k : Nat) : Nat := (a.hash.data.getD k 0).toNat
+  ((b (4 * i.val) + 256 * b (4 * i.val + 1) + 65536 * b (4 * i.val + 2) +
+    16777216 * b (4 * i.val + 3) : Nat) : Fp)
+
+/-- The `Aiur.SourceValue Fp` representation of a `[Field; 16]` `64 B` `B2M16` public digest argument. -/
+def digest16SourceValue (d : Fin 16 → Fp) : Aiur.SourceValue Fp :=
+  .tuple (List.ofFn fun i => .field (d i))
+
+/-- Legacy eight-word little-endian packing of a `32 B` digest into Goldilocks field elements
 (`Blake3::pack_digest`). -/
 def packDigest8 (a : Address) : Fin 8 → Fp := fun i =>
   let b (k : Nat) : Nat := (a.hash.data.getD k 0).toNat
   ((b (4 * i.val) + 256 * b (4 * i.val + 1) + 65536 * b (4 * i.val + 2) +
     16777216 * b (4 * i.val + 3) : Nat) : Fp)
 
-/-- The `Aiur.SourceValue Fp` representation of a `[Field; 8]` public digest argument. -/
+/-- Legacy eight-word little-endian packing of a `32 B` `AddressV05` into Goldilocks field elements. -/
+def packDigest8V05 (a : AddressV05) : Fin 8 → Fp := fun i =>
+  let b (k : Nat) : Nat := (a.hash.data.getD k 0).toNat
+  ((b (4 * i.val) + 256 * b (4 * i.val + 1) + 65536 * b (4 * i.val + 2) +
+    16777216 * b (4 * i.val + 3) : Nat) : Fp)
+
+/-- The `Aiur.SourceValue Fp` representation of a legacy `[Field; 8]` public digest argument. -/
 def digest8SourceValue (d : Fin 8 → Fp) : Aiur.SourceValue Fp :=
   .tuple (List.ofFn fun i => .field (d i))
 
-/-- Every `Address.blake3Pure` digest has exact byte length `32`. -/
-theorem address_blake3Pure_size (x : ByteArray) : (Address.blake3Pure x).hash.size = 32 :=
+/-- Every `Address.b2m16Pure` (`64 B` `B2M16`) digest has exact byte length `64`. -/
+theorem address_b2m16Pure_size (x : ByteArray) : (Address.b2m16Pure x).hash.size = 64 :=
+  Address.b2m16Pure_size x
+
+/-- Transition alias: `Address.blake3Pure` is definitionally `Address.b2m16Pure`, so every
+`Address.blake3Pure` digest has exact byte length `64`. -/
+theorem address_blake3Pure_size (x : ByteArray) : (Address.blake3Pure x).hash.size = 64 :=
+  Address.b2m16Pure_size x
+
+/-- Legacy `v0.5` `AddressV05.blake3Pure` digest has exact byte length `32`. -/
+theorem addressV05_blake3Pure_size (x : ByteArray) : (AddressV05.blake3Pure x).hash.size = 32 :=
   (Blake3.Pure.hash x).property
 
-/-- Packing a 32-byte `Address` into 8 Goldilocks field elements is injective: each 32-bit
+/-- Packing a `64 B` `B2M16` `Address` into 16 Goldilocks field elements is injective: each
+32-bit word is strictly below `2^32 < p = 2^64 - 2^32 + 1`. -/
+theorem packDigest16_inj {a b : Address}
+    (ha64 : a.hash.size = 64) (hb64 : b.hash.size = 64)
+    (h : packDigest16 a = packDigest16 b) : a = b := by
+  have hdata : a.hash.data = b.hash.data := by
+    apply Array.ext
+    · change a.hash.size = b.hash.size; rw [ha64, hb64]
+    · intro k hk1 hk2
+      have hk64 : k < 64 := by change k < a.hash.size at hk1; omega
+      set wi : Fin 16 := ⟨k / 4, by omega⟩
+      have hwi := congrFun h wi
+      unfold packDigest16 at hwi
+      have hba : ∀ j < 64, (a.hash.data.getD j 0).toNat < 256 := fun j _ => UInt8.toNat_lt _
+      have hbb : ∀ j < 64, (b.hash.data.getD j 0).toNat < 256 := fun j _ => UInt8.toNat_lt _
+      have hwi_val : wi.val = k / 4 := rfl
+      have h0a := hba (4 * wi.val) (by omega)
+      have h1a := hba (4 * wi.val + 1) (by omega)
+      have h2a := hba (4 * wi.val + 2) (by omega)
+      have h3a := hba (4 * wi.val + 3) (by omega)
+      have h0b := hbb (4 * wi.val) (by omega)
+      have h1b := hbb (4 * wi.val + 1) (by omega)
+      have h2b := hbb (4 * wi.val + 2) (by omega)
+      have h3b := hbb (4 * wi.val + 3) (by omega)
+      have hltA : (a.hash.data.getD (4 * wi.val) 0).toNat +
+          256 * (a.hash.data.getD (4 * wi.val + 1) 0).toNat +
+          65536 * (a.hash.data.getD (4 * wi.val + 2) 0).toNat +
+          16777216 * (a.hash.data.getD (4 * wi.val + 3) 0).toNat <
+          Aiur.Library.U32.Goldilocks.modulus := by
+        unfold Aiur.Library.U32.Goldilocks.modulus; omega
+      have hltB : (b.hash.data.getD (4 * wi.val) 0).toNat +
+          256 * (b.hash.data.getD (4 * wi.val + 1) 0).toNat +
+          65536 * (b.hash.data.getD (4 * wi.val + 2) 0).toNat +
+          16777216 * (b.hash.data.getD (4 * wi.val + 3) 0).toNat <
+          Aiur.Library.U32.Goldilocks.modulus := by
+        unfold Aiur.Library.U32.Goldilocks.modulus; omega
+      have hmod := (ZMod.natCast_eq_natCast_iff' _ _ _).mp hwi
+      rw [Nat.mod_eq_of_lt hltA, Nat.mod_eq_of_lt hltB] at hmod
+      have hbyte : (a.hash.data.getD k 0).toNat = (b.hash.data.getD k 0).toNat := by
+        have hrem : k = 4 * wi.val ∨ k = 4 * wi.val + 1 ∨
+            k = 4 * wi.val + 2 ∨ k = 4 * wi.val + 3 := by omega
+        rcases hrem with h0 | h1 | h2 | h3
+        · rw [h0]; omega
+        · rw [h1]; omega
+        · rw [h2]; omega
+        · rw [h3]; omega
+      have hgetA : a.hash.data.getD k 0 = a.hash.data[k] := by
+        unfold Array.getD; simp only [hk1, ↓reduceDIte]; rfl
+      have hgetB : b.hash.data.getD k 0 = b.hash.data[k] := by
+        unfold Array.getD; simp only [hk2, ↓reduceDIte]; rfl
+      rw [hgetA, hgetB] at hbyte
+      exact UInt8.toNat_inj.mp hbyte
+  cases a with | mk ha =>
+  cases b with | mk hb =>
+  cases ha; cases hb
+  simp only at hdata
+  subst hdata
+  rfl
+
+/-- Packing a legacy `32 B` `Address` into 8 Goldilocks field elements is injective: each 32-bit
 word is strictly below `2^32 < p = 2^64 - 2^32 + 1`. -/
 theorem packDigest8_inj {a b : Address}
     (ha32 : a.hash.size = 32) (hb32 : b.hash.size = 32)
@@ -738,6 +827,16 @@ theorem packDigest8_inj {a b : Address}
   subst hdata
   rfl
 
+/-- Packing a legacy `32 B` `AddressV05` into 8 Goldilocks field elements is injective. -/
+theorem packDigest8V05_inj {a b : AddressV05}
+    (ha32 : a.hash.size = 32) (hb32 : b.hash.size = 32)
+    (h : packDigest8V05 a = packDigest8V05 b) : a = b := by
+  have heq : (⟨a.hash⟩ : Address) = ⟨b.hash⟩ := packDigest8_inj ha32 hb32 h
+  cases a; cases b
+  injection heq with hhash
+  subst hhash
+  rfl
+
 /-- Representation of a base Goldilocks field element in `SourceValue Fp`. -/
 def RepFp (x : Cryptix.CertiFRI.P3.Goldilocks) (v : Aiur.SourceValue Fp) : Prop :=
   v = .field (baseToFp x)
@@ -746,22 +845,32 @@ def RepFp (x : Cryptix.CertiFRI.P3.Goldilocks) (v : Aiur.SourceValue Fp) : Prop 
 def RepExt (e : Cryptix.CertiFRI.P3.GoldilocksExt3) (v : Aiur.SourceValue Fp) : Prop :=
   v = .tuple [.field (baseToFp e.c0), .field (baseToFp e.c1), .field (baseToFp e.c2)]
 
+/-- Representation of a quintic extension element `[Field; 5]` (`v7` `GoldilocksExt5`) in `SourceValue Fp`. -/
+def RepExt5 (e : Cryptix.CertiFRI.P3.GoldilocksExt5) (v : Aiur.SourceValue Fp) : Prop :=
+  v = .tuple [.field (baseToFp e.c0), .field (baseToFp e.c1), .field (baseToFp e.c2),
+    .field (baseToFp e.c3), .field (baseToFp e.c4)]
+
 /-- Representation of an 8-byte little-endian `UInt64::U64` (`[UInt8::U8; 8]`). -/
 def RepU64 (x : UInt64) (v : Aiur.SourceValue Fp) : Prop :=
   v = .tuple (List.ofFn fun i : Fin 8 => .field ((((x.toNat / 2 ^ (8 * i.val)) % 256) : Nat) : Fp))
 
-/-- Representation of a 32-byte `Cryptix.CertiFRI.P3.Digest` (`[UInt8::U8; 32]` / 4×8 bytes). -/
+/-- Representation of a `64 B` `Cryptix.CertiFRI.P3.Digest64` (`[UInt8::U8; 64]`). -/
+def RepDigest64 (d : Cryptix.CertiFRI.P3.Digest64) (v : Aiur.SourceValue Fp) : Prop :=
+  v = .tuple (List.ofFn fun i : Fin 64 => .field ((d.toBytes.data.getD i.val 0).toNat : Fp))
+
+/-- Representation of a legacy 32-byte `Cryptix.CertiFRI.P3.Digest` (`[UInt8::U8; 32]` / 4×8 bytes). -/
 def RepDigest (d : Cryptix.CertiFRI.P3.Digest) (v : Aiur.SourceValue Fp) : Prop :=
   v = .tuple (List.ofFn fun i : Fin 32 => .field ((d.toBytes.data.getD i.val 0).toNat : Fp))
 
-/-- A byte string hashed by an observed `MultiStark` execution (`Blake3::hash`). -/
+/-- A byte string hashed by an observed `MultiStark` execution (`B2M16::hash` or legacy `Blake3::hash`). -/
 def HashedInMultiStark (calls : List (Aiur.Generic.SourceSemantics.Call Fp))
     (bytes : ByteArray) : Prop :=
-  ∃ c ∈ calls, c.name = blake3HashEntry ∧ ∃ input : Aiur.SourceValue Fp,
-    c.args = [input] ∧
-    Aiur.Library.Bytes.RepByteStream byteStreamEnumSymbol c.heap bytes.data.toList input
+  ∃ c ∈ calls, (c.name = b2m16HashEntry ∨ c.name = blake3HashEntry) ∧
+    ∃ input : Aiur.SourceValue Fp,
+      c.args = [input] ∧
+      Aiur.Library.Bytes.RepByteStream byteStreamEnumSymbol c.heap bytes.data.toList input
 
-/-- A concrete BLAKE3 collision exhibited by an observed `MultiStark` execution against
+/-- A concrete `64 B` `B2M16` collision exhibited by an observed `MultiStark` execution against
 any byte string in `anchors` (e.g. `[vkBytes, claimsBytes]`) or against another byte string
 the run itself hashed. -/
 def MultiStarkCollision (anchors : List ByteArray)
@@ -770,18 +879,53 @@ def MultiStarkCollision (anchors : List ByteArray)
     (b₁ ∈ anchors ∨ HashedInMultiStark calls b₁) ∧
     HashedInMultiStark calls b₂ ∧
     b₁ ≠ b₂ ∧
-    Address.blake3Pure b₁ = Address.blake3Pure b₂
+    Address.b2m16Pure b₁ = Address.b2m16Pure b₂
 
-/-- If an observed run hashes `b` whose packed BLAKE3 digest equals `packDigest8 (blake3Pure a)`
-for an anchor `a ∈ anchors`, then either `b = a` or a concrete BLAKE3 collision occurred. -/
+/-- Legacy `32 B` `BLAKE3` (`AddressV05`) collision predicate (migration-only). -/
+def MultiStarkCollisionV05 (anchors : List ByteArray)
+    (calls : List (Aiur.Generic.SourceSemantics.Call Fp)) : Prop :=
+  ∃ (b₁ b₂ : ByteArray),
+    (b₁ ∈ anchors ∨ HashedInMultiStark calls b₁) ∧
+    HashedInMultiStark calls b₂ ∧
+    b₁ ≠ b₂ ∧
+    AddressV05.blake3Pure b₁ = AddressV05.blake3Pure b₂
+
+/-- If an observed run hashes `b` whose `16`-word packed `64 B` `B2M16` digest equals
+`packDigest16 (Address.b2m16Pure a)` for an anchor `a ∈ anchors`, then either `b = a` or a
+concrete `64 B` `B2M16` collision occurred. -/
 theorem hashed_eq_or_collision {anchors : List ByteArray}
     {calls : List (Aiur.Generic.SourceSemantics.Call Fp)} {a b : ByteArray}
     (ha : a ∈ anchors) (hb : HashedInMultiStark calls b)
-    (hdig : packDigest8 (Address.blake3Pure b) = packDigest8 (Address.blake3Pure a)) :
+    (hdig : packDigest16 (Address.b2m16Pure b) = packDigest16 (Address.b2m16Pure a)) :
     b = a ∨ MultiStarkCollision anchors calls := by
   by_cases hEq : b = a
   · exact Or.inl hEq
   · refine Or.inr ⟨a, b, Or.inl ha, hb, Ne.symm hEq,
-      (packDigest8_inj (address_blake3Pure_size b) (address_blake3Pure_size a) hdig).symm⟩
+      (packDigest16_inj (address_b2m16Pure_size b) (address_b2m16Pure_size a) hdig).symm⟩
+
+/-- Legacy `32 B` `AddressV05` counterpart of `hashed_eq_or_collision`. -/
+theorem hashed_eq_or_collision_v05 {anchors : List ByteArray}
+    {calls : List (Aiur.Generic.SourceSemantics.Call Fp)} {a b : ByteArray}
+    (ha : a ∈ anchors) (hb : HashedInMultiStark calls b)
+    (hdig : packDigest8V05 (AddressV05.blake3Pure b) = packDigest8V05 (AddressV05.blake3Pure a)) :
+    b = a ∨ MultiStarkCollisionV05 anchors calls := by
+  by_cases hEq : b = a
+  · exact Or.inl hEq
+  · refine Or.inr ⟨a, b, Or.inl ha, hb, Ne.symm hEq,
+      (packDigest8V05_inj (addressV05_blake3Pure_size b) (addressV05_blake3Pure_size a) hdig).symm⟩
+
+/-! ## Strict Axiom Fences -/
+
+/-- info: 'Ix.Cert.MultiStarkRefinement.address_b2m16Pure_size' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms address_b2m16Pure_size
+
+/-- info: 'Ix.Cert.MultiStarkRefinement.packDigest16_inj' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms packDigest16_inj
+
+/-- info: 'Ix.Cert.MultiStarkRefinement.hashed_eq_or_collision' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms hashed_eq_or_collision
 
 end Ix.Cert.MultiStarkRefinement

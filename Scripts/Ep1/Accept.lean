@@ -4,31 +4,33 @@ Run a Route D-checked EP1 verifier ELF (`Scripts/VerifyEp1Elf.lean`) on one
 frame and turn its verdict into an exit status: `0` when it accepts, `1` when
 it rejects, `2` on a usage error.
 
+Supports all **5** Mode `0x03` Endpoint-1 profiles (`fast`, `fast-lb5`,
+`compact`, `balanced`, `zk`) plus the Hop-4 **`whir-zk`** (`[0xF9, 0x05, 0x00, 0x06]`,
+`< 500 KiB`) terminal option via `--profile NAME`!
+
 The ELF itself exits `0` and prints `#0` when it rejects a frame. The theorem
 Route D applies, `IxCC.Correct.Ep1Bridge.Cells.verify_sound` with
-`verifyEp1*Pinned_sound_bits_124_ep1` or `verifyEp1Claim*Pinned_sound_bits_124_ep1`,
-concerns the runs that exit `0` with standard output exactly `#1` and a newline
-(`0x23 0x31 0x0a`), and nothing else; this wrapper accepts ONLY those runs AND
-verifies that:
+`verifyEp1*Pinned_sound_bits_124_ep1`, `verifyEp1Claim*Pinned_sound_bits_124_ep1`,
+or `OuterZkCompiled.verifyEp1ClaimTiling2_profile_closed_ep1`, concerns the runs
+that exit `0` with standard output exactly `#1` and a newline (`0x23 0x31 0x0a`),
+and nothing else; this wrapper accepts ONLY those runs AND verifies that:
 1. the input frame decodes cleanly as `u32 vkLen ‖ vk ‖ u32 claimLen ‖ claim ‖ u32 proofLen ‖ proof`
    with zero trailing bytes;
 2. writing the full frame to the ELF's stdin completed without error;
 3. `--expected-claim-digest` and `--expected-vk-digest` are both required by default
    (failing closed with exit `2` unless explicit non-release dev flags `--allow-any-claim`
-   / `--allow-any-vk` are passed) and both must match the frame's BLAKE3 digests
-   (`vk_blake3` and `claim_blake3`).
-
-On acceptance, prints `vk_blake3` and `claim_blake3` (the BLAKE3 digest of the
-middle payload — `Ix.Claim.ser` for claim-binding ELFs, outer claims for legacy
-ELFs) so callers cannot accept a proof without seeing which claim was verified.
-Passes no arguments to the ELF, as the theorem requires.
+   / `--allow-any-vk` + `--dev-allow-unpinned` are passed) and both must match the frame's
+   BLAKE3 digests (`vk_blake3` and `claim_blake3`);
+4. when `--profile` is supplied (or a `0xF9` proof header is present), the proof's
+   wire framing (`F9 00/02/04/05 00 06`) and `< 500 KiB` WHIR ceiling match the
+   declared profile fail-closed, and banned test-only `F9 11` / wrong `IxVersion`
+   are always rejected.
 
 Zero external imports: runs directly under bare `lean --run`.
 
 Usage:
-  `lean --run Scripts/Ep1/Accept.lean --expected-vk-digest HEX --expected-claim-digest HEX ELF FRAME`
-  `lean --run Scripts/Ep1/Accept.lean --expected-claim-digest HEX --allow-any-vk ELF FRAME`
-  `lean --run Scripts/Ep1/Accept.lean --allow-any-vk --allow-any-claim ELF FRAME`
+  `lean --run Scripts/Ep1/Accept.lean [--release] [--profile fast|fast-lb5|compact|balanced|zk|whir-zk] --expected-vk-digest HEX --expected-claim-digest HEX ELF FRAME`
+  `lean --run Scripts/Ep1/Accept.lean --dev-allow-unpinned --allow-any-vk --expected-claim-digest HEX ELF FRAME`
   `lean --run Scripts/Ep1/Accept.lean --self-test`
 -/
 
@@ -38,6 +40,93 @@ open System (FilePath)
 
 private def expectedStdout : ByteArray :=
   ByteArray.mk #[0x23, 0x31, 0x0a]
+
+/-- Strict `< 500 KiB` (`512,000` B) terminal proof size ceiling for Hop-4 WHIR profiles. -/
+private def whirMaxProofBytes : Nat := 500 * 1024
+
+/-! ## Mode `0x03` 5-Profile + `whir-zk` Terminal Registry -/
+
+/-- All 5 Mode `0x03` EP1 profiles plus the Hop-4 `whir-zk` (`[0xF9, 0x05, 0x00, 0x06]`) terminal. -/
+inductive Ep1Profile where
+  | fast
+  | fastLb5
+  | compact
+  | balanced
+  | zk
+  | whirZk
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+namespace Ep1Profile
+
+def cliName : Ep1Profile → String
+  | .fast     => "fast"
+  | .fastLb5  => "fast-lb5"
+  | .compact  => "compact"
+  | .balanced => "balanced"
+  | .zk       => "zk"
+  | .whirZk   => "whir-zk"
+
+def parse? : String → Option Ep1Profile
+  | "fast"     => some .fast
+  | "fast-lb5" => some .fastLb5
+  | "compact"  => some .compact
+  | "balanced" => some .balanced
+  | "zk"       => some .zk
+  | "whir-zk"  => some .whirZk
+  | "zk-whir"  => some .whirZk
+  | _          => none
+
+end Ep1Profile
+
+/-- Validate a proof segment's `0xF9` wire header and `< 500 KiB` WHIR ceiling
+against an optional requested `--profile`. Returns the detected wire label on success. -/
+private def validateProofWireForProfile (profile? : Option Ep1Profile)
+    (proofBytes : ByteArray) : Except String String := do
+  let hasF9 := proofBytes.size ≥ 1 && proofBytes[0]! == 0xF9
+  if hasF9 then
+    if proofBytes.size < 4 then
+      throw s!"truncated 0xF9 proof header ({proofBytes.size} bytes)"
+    let sub := proofBytes[1]!
+    let maj := proofBytes[2]!
+    let min := proofBytes[3]!
+    if maj != 0x00 || min != 0x06 then
+      throw s!"invalid IxVersion in 0xF9 header: [{maj}, {min}] (expected [0x00, 0x06])"
+    if sub == 0x11 then
+      throw "test-only F9 11 (legacyAkitaCat1) header is banned in production"
+    let detected ← match sub with
+      | 0x00 => pure "v7-128"
+      | 0x02 => pure "v7-128-zk"
+      | 0x04 => pure "v7-whir-128"
+      | 0x05 => pure "v7-whir-128-zk"
+      | _    => throw s!"unsupported 0xF9 proof tag 0x{Nat.toDigits 16 sub.toNat |> String.ofList}"
+    if (sub == 0x04 || sub == 0x05) && proofBytes.size > whirMaxProofBytes then
+      throw s!"WHIR terminal proof size {proofBytes.size} B exceeds 500 KiB cap ({whirMaxProofBytes} B)"
+    match profile? with
+    | none => return detected
+    | some p@(.fast) | some p@(.fastLb5) | some p@(.balanced) =>
+      if sub != 0x00 then
+        throw s!"profile '{p.cliName}' requires F9 00 transparent proof, got {detected}"
+      return detected
+    | some .compact =>
+      if sub != 0x00 && sub != 0x04 then
+        throw s!"profile 'compact' requires F9 00 or F9 04 transparent proof, got {detected}"
+      return detected
+    | some .zk =>
+      if sub != 0x02 then
+        throw s!"profile 'zk' requires F9 02 (v7-128-zk) proof, got {detected}"
+      return detected
+    | some .whirZk =>
+      if sub != 0x05 then
+        throw s!"profile 'whir-zk' requires F9 05 00 06 (v7-whir-128-zk) proof, got {detected}"
+      return detected
+  else
+    match profile? with
+    | some .whirZk =>
+      throw "profile 'whir-zk' requires exact 4-byte [0xF9, 0x05, 0x00, 0x06] header prefix"
+    | some p =>
+      return s!"legacy-{p.cliName}"
+    | none =>
+      return "legacy-compact"
 
 /-! ## Compact Pure-Lean BLAKE3 (standard single- and multi-chunk) -/
 
@@ -240,6 +329,7 @@ private def checkAccepted (status : UInt32) (stdoutBytes : ByteArray)
   status == 0 && stdoutBytes == expectedStdout && writeOk
 
 private structure Opts where
+  profile? : Option Ep1Profile := none
   expectedVk? : Option String := none
   expectedClaim? : Option String := none
   allowAnyVk : Bool := false
@@ -250,7 +340,7 @@ private structure Opts where
   positional : List String := []
 
 private def usage : String :=
-  "usage: Scripts/Ep1/Accept.lean [--release] --expected-vk-digest HEX --expected-claim-digest HEX ELF FRAME\n" ++
+  "usage: Scripts/Ep1/Accept.lean [--release] [--profile fast|fast-lb5|compact|balanced|zk|whir-zk] --expected-vk-digest HEX --expected-claim-digest HEX ELF FRAME\n" ++
   "       Scripts/Ep1/Accept.lean --dev-allow-unpinned --allow-any-vk --expected-claim-digest HEX ELF FRAME\n" ++
   "       Scripts/Ep1/Accept.lean --dev-allow-unpinned --allow-any-vk --allow-any-claim ELF FRAME\n" ++
   "       Scripts/Ep1/Accept.lean --self-test"
@@ -262,6 +352,12 @@ private def parseArgs : List String → Opts → Except String Opts
   | "--dev-allow-unpinned" :: rest, o => parseArgs rest { o with devAllowUnpinned := true }
   | "--allow-any-vk" :: rest, o => parseArgs rest { o with allowAnyVk := true }
   | "--allow-any-claim" :: rest, o => parseArgs rest { o with allowAnyClaim := true }
+  | ["--profile"], _ => .error "--profile requires one of: fast, fast-lb5, compact, balanced, zk, whir-zk"
+  | "--profile" :: v :: rest, o =>
+    if o.profile?.isSome then .error "duplicate --profile flag"
+    else match Ep1Profile.parse? v with
+      | some p => parseArgs rest { o with profile? := some p }
+      | none => .error s!"unknown --profile '{v}' (expected fast|fast-lb5|compact|balanced|zk|whir-zk)"
   | ["--expected-vk-digest"], _ => .error "--expected-vk-digest requires a 64-hex value"
   | "--expected-vk-digest" :: v :: rest, o =>
     if o.expectedVk?.isSome then .error "duplicate --expected-vk-digest flag"
@@ -304,33 +400,25 @@ private def selfTest : IO Unit := do
   if checkAccepted 0 (ByteArray.mk #[0x23, 0x31, 0x0a]) false then
     throw <| IO.userError "Ep1Accept self-test accepted despite stdin write failure"
 
-  -- 2. Official BLAKE3 test vectors (empty, "abc", 65 bytes, 1025 bytes, 2049 bytes)
+  -- 2. Official BLAKE3 test vectors (empty, "abc", 65 bytes, 1025 bytes, 2049 bytes, 5000 bytes)
   let hEmpty := blake3Hex ByteArray.empty
   unless hEmpty == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262" do
     throw <| IO.userError s!"Ep1Accept BLAKE3(\"\") mismatch: {hEmpty}"
   let hAbc := blake3Hex "abc".toUTF8
   unless hAbc == "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85" do
     throw <| IO.userError s!"Ep1Accept BLAKE3(\"abc\") mismatch: {hAbc}"
-  -- Official BLAKE3 test vector: input_len = 65, bytes[i] = i % 251
   let v65 := ByteArray.mk ((Array.range 65).map fun i => UInt8.ofNat (i % 251))
-  let h65 := blake3Hex v65
-  unless h65 == "de1e5fa0be70df6d2be8fffd0e99ceaa8eb6e8c93a63f2d8d1c30ecb6b263dee" do
-    throw <| IO.userError s!"Ep1Accept BLAKE3(seq 65) mismatch: {h65}"
-  -- Official BLAKE3 test vector: input_len = 1025 (2 chunks), bytes[i] = i % 251
+  unless blake3Hex v65 == "de1e5fa0be70df6d2be8fffd0e99ceaa8eb6e8c93a63f2d8d1c30ecb6b263dee" do
+    throw <| IO.userError "Ep1Accept BLAKE3(seq 65) mismatch"
   let v1025 := ByteArray.mk ((Array.range 1025).map fun i => UInt8.ofNat (i % 251))
-  let h1025 := blake3Hex v1025
-  unless h1025 == "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444" do
-    throw <| IO.userError s!"Ep1Accept BLAKE3(seq 1025) mismatch: {h1025}"
-  -- Official BLAKE3 test vector: input_len = 2049 (3 chunks), bytes[i] = i % 251
+  unless blake3Hex v1025 == "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444" do
+    throw <| IO.userError "Ep1Accept BLAKE3(seq 1025) mismatch"
   let v2049 := ByteArray.mk ((Array.range 2049).map fun i => UInt8.ofNat (i % 251))
-  let h2049 := blake3Hex v2049
-  unless h2049 == "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030" do
-    throw <| IO.userError s!"Ep1Accept BLAKE3(seq 2049) mismatch: {h2049}"
-  -- Official BLAKE3 test vector: input_len = 5000 (5 chunks), bytes[i] = i % 251
+  unless blake3Hex v2049 == "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030" do
+    throw <| IO.userError "Ep1Accept BLAKE3(seq 2049) mismatch"
   let v5000 := ByteArray.mk ((Array.range 5000).map fun i => UInt8.ofNat (i % 251))
-  let h5000 := blake3Hex v5000
-  unless h5000 == "ee78d92070de3df1c57c37002abf0a6b1a6589acdeef4d8ffac7cf3d9e8f2836" do
-    throw <| IO.userError s!"Ep1Accept BLAKE3(seq 5000) mismatch: {h5000}"
+  unless blake3Hex v5000 == "ee78d92070de3df1c57c37002abf0a6b1a6589acdeef4d8ffac7cf3d9e8f2836" do
+    throw <| IO.userError "Ep1Accept BLAKE3(seq 5000) mismatch"
 
   -- 3. Strict EP1 frame decoder tests
   let vk := "vk-data".toUTF8
@@ -398,6 +486,55 @@ private def selfTest : IO Unit := do
   | .ok _ => throw <| IO.userError "Ep1Accept self-test accepted duplicate --expected-vk-digest"
   | .error _ => pure ()
 
+  -- 5. Mode 0x03 5-profile + whir-zk terminal recognition & fail-closed wire framing checks
+  for pName in ["fast", "fast-lb5", "compact", "balanced", "zk", "whir-zk"] do
+    match parseArgs ["--profile", pName, "--expected-vk-digest", sampleHex,
+        "--expected-claim-digest", sampleHex, "elf", "frame"] {} >>= fun o => validateRunOpts o with
+    | .ok _ => pure ()
+    | .error e => throw <| IO.userError s!"Ep1Accept self-test rejected valid --profile {pName}: {e}"
+  match parseArgs ["--profile", "unknown-profile", "--expected-vk-digest", sampleHex,
+      "--expected-claim-digest", sampleHex, "elf", "frame"] {} with
+  | .ok _ => throw <| IO.userError "Ep1Accept self-test accepted unknown --profile"
+  | .error _ => pure ()
+  match parseArgs ["--profile", "fast", "--profile", "zk", "--expected-vk-digest", sampleHex,
+      "--expected-claim-digest", sampleHex, "elf", "frame"] {} with
+  | .ok _ => throw <| IO.userError "Ep1Accept self-test accepted duplicate --profile"
+  | .error _ => pure ()
+
+  let f900 := ByteArray.mk #[0xF9, 0x00, 0x00, 0x06, 0xAA]
+  let f902 := ByteArray.mk #[0xF9, 0x02, 0x00, 0x06, 0xAA]
+  let f904 := ByteArray.mk #[0xF9, 0x04, 0x00, 0x06, 0xAA]
+  let f905 := ByteArray.mk #[0xF9, 0x05, 0x00, 0x06, 0xAA]
+  let f905BadVer := ByteArray.mk #[0xF9, 0x05, 0x01, 0x00, 0xAA]
+  let f911 := ByteArray.mk #[0xF9, 0x11, 0x00, 0x06, 0xAA]
+  let f905TooBig := ByteArray.mk (#[0xF9, 0x05, 0x00, 0x06] ++ Array.replicate whirMaxProofBytes 0)
+
+  unless (validateProofWireForProfile (some .fast) f900).isOk do
+    throw <| IO.userError "Ep1Accept rejected F9 00 for fast"
+  unless (validateProofWireForProfile (some .fastLb5) f900).isOk do
+    throw <| IO.userError "Ep1Accept rejected F9 00 for fast-lb5"
+  unless (validateProofWireForProfile (some .compact) f900).isOk &&
+         (validateProofWireForProfile (some .compact) f904).isOk do
+    throw <| IO.userError "Ep1Accept rejected F9 00/04 for compact"
+  unless (validateProofWireForProfile (some .balanced) f900).isOk do
+    throw <| IO.userError "Ep1Accept rejected F9 00 for balanced"
+  unless (validateProofWireForProfile (some .zk) f902).isOk do
+    throw <| IO.userError "Ep1Accept rejected F9 02 for zk"
+  unless (validateProofWireForProfile (some .whirZk) f905).isOk do
+    throw <| IO.userError "Ep1Accept rejected F9 05 00 06 for whir-zk"
+  if (validateProofWireForProfile (some .whirZk) f904).isOk then
+    throw <| IO.userError "Ep1Accept accepted F9 04 transparent header for whir-zk"
+  if (validateProofWireForProfile (some .whirZk) f902).isOk then
+    throw <| IO.userError "Ep1Accept accepted F9 02 FRI-ZK header for whir-zk"
+  if (validateProofWireForProfile (some .whirZk) f905BadVer).isOk then
+    throw <| IO.userError "Ep1Accept accepted bad IxVersion [0x01, 0x00] for whir-zk"
+  if (validateProofWireForProfile (some .whirZk) f905TooBig).isOk then
+    throw <| IO.userError "Ep1Accept accepted oversized >500 KiB proof for whir-zk"
+  if (validateProofWireForProfile (some .zk) f900).isOk then
+    throw <| IO.userError "Ep1Accept accepted transparent F9 00 for zk"
+  if (validateProofWireForProfile none f911).isOk then
+    throw <| IO.userError "Ep1Accept accepted banned test-only F9 11 header"
+
 def run (opts : Opts) (elf frame : String) : IO UInt32 := do
   let envRelease := (← IO.getEnv "IX_RELEASE") == some "1"
   match validateRunOpts opts envRelease with
@@ -425,6 +562,11 @@ def run (opts : Opts) (elf frame : String) : IO UInt32 := do
   if decoded.vkBytes.isEmpty || decoded.claimBytes.isEmpty || decoded.proofBytes.isEmpty then
     IO.eprintln s!"rejected: {frame} contains an empty vk, claim, or proof segment"
     return 1
+  let wireProfile ← match validateProofWireForProfile opts.profile? decoded.proofBytes with
+    | .ok tag => pure tag
+    | .error err =>
+      IO.eprintln s!"rejected: {err}"
+      return 1
   let vkDigest := blake3Hex decoded.vkBytes
   let claimDigest := blake3Hex decoded.claimBytes
   if let some wantVk := opts.expectedVk? then
@@ -455,14 +597,17 @@ def run (opts : Opts) (elf frame : String) : IO UInt32 := do
   let status ← child.wait
   let stdoutBytes ← IO.ofExcept stdoutTask.get
   let writeOk := match writeRes with | .ok () => true | .error _ => false
+  let profNote := match opts.profile? with
+    | some p => s!", profile={p.cliName}, wire={wireProfile}"
+    | none => s!", wire={wireProfile}"
   if checkAccepted status stdoutBytes writeOk then
-    IO.println s!"accepted: {elf} exited 0 and printed #1 (vk_blake3={vkDigest}, claim_blake3={claimDigest}, claim_bytes={decoded.claimBytes.size}, proof_bytes={decoded.proofBytes.size})"
+    IO.println s!"accepted: {elf} exited 0 and printed #1 (vk_blake3={vkDigest}, claim_blake3={claimDigest}, claim_bytes={decoded.claimBytes.size}, proof_bytes={decoded.proofBytes.size}{profNote})"
     return 0
   else
     let writeNote := match writeRes with
       | .ok () => ""
       | .error err => s!"; stdin write error: {err}"
-    IO.eprintln s!"rejected: {elf} exited {status} and printed {formatPreview stdoutBytes}{writeNote} (vk_blake3={vkDigest}, claim_blake3={claimDigest})"
+    IO.eprintln s!"rejected: {elf} exited {status} and printed {formatPreview stdoutBytes}{writeNote} (vk_blake3={vkDigest}, claim_blake3={claimDigest}{profNote})"
     return 1
 
 end Ep1Accept

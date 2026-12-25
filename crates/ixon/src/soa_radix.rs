@@ -18,20 +18,21 @@
 //! - Fixed 64-byte footer:
 //!   `dir_off:u64 | dir_len:u64 | main_rank:u32 | flags_mirror:u32 | footer_b2m16_prefix32:32B | header_tag_mirror:4B | reserved:u32 = 0`.
 //!
-//! Parallel 256-way MSB radix partitioning (`radix_sort_by_addr64`) produces
-//! **bit-identical** output bytes regardless of input permutation or thread count.
+//! Zero-move 16-byte index 256-way MSB radix partitioning, zero-copy parallel
+//! SoA section assembly directly into the final container buffer, chunk-parallel
+//! `B2M16` section hashing, and L1-blocked parallel `MerkleV1` root computation
+//! produce **100% bit-identical** output bytes regardless of input permutation
+//! or thread count (`1T == 16T == 64T`).
 
 use core::fmt;
 use std::fs::File;
 use std::path::Path;
 
-use ix_common::address::AddressV1;
 use ix_common::b2m16;
-use ix_common::domain::Digest64;
+use ix_common::domain::{Digest64, DomainTag};
 use ix_common::version::IxVersion;
 use memmap2::Mmap;
 
-use crate::merkle::merkle_root_canonical_sorted_v1;
 use crate::tag_registry::{HeaderError, ObjectTag, encode_header, peek_header};
 
 /// Header flags matching `Ix.IxonV6.IxeContainerV6`.
@@ -64,6 +65,17 @@ pub const DIR_HEADER_SIZE: usize = 72;
 /// Minimum bytes in a valid `.ixe` v6 container (64 B prefix + 64 B footer).
 pub const MIN_CONTAINER_SIZE: usize = SECTION_ALIGN + FOOTER_SIZE;
 
+const ZERO_DIGEST64: Digest64 = [0u8; 64];
+const ZERO_SALT16: [u8; 16] = [0u8; 16];
+
+/// Minimum item count before dispatching parallel radix sort.
+const PAR_RADIX_MIN_ITEMS: usize = 512;
+/// Minimum 16 KiB chunk count before parallelizing intra-section `B2M16` leaves.
+const PAR_B2M16_MIN_CHUNKS: usize = 4;
+/// Power-of-two L1-cache-resident MerkleV1 subtree size (`2^9 = 512` leaves).
+const MERKLE_SUBTREE_LOG2: usize = 9;
+const MERKLE_SUBTREE_LEAVES: usize = 1 << MERKLE_SUBTREE_LOG2;
+
 /// Canonical 4-byte `.ixe` v6 header (`[0xE9, 0x00, 0x00, 0x06]`).
 #[inline]
 pub fn header_bytes() -> [u8; 4] {
@@ -76,31 +88,269 @@ pub const fn align64(n: usize) -> usize {
   (n + 63) & !63
 }
 
+/// Zero-outboard sequential `B2M16` subtree root (bit-identical to `b2m16::root`).
+fn b2m16_subtree_seq(
+  bytes: &[u8],
+  start_chunk: u64,
+  count: u64,
+  is_root: bool,
+) -> Digest64 {
+  if count <= 1 {
+    let start = (start_chunk as usize) * b2m16::CHUNK_SIZE;
+    let len = b2m16::chunk_len(bytes.len() as u64, start_chunk);
+    return b2m16::hash_leaf(&bytes[start..start + len], start_chunk, is_root);
+  }
+  let split = b2m16::left_split(count);
+  let left_cv = b2m16_subtree_seq(bytes, start_chunk, split, false);
+  let right_cv =
+    b2m16_subtree_seq(bytes, start_chunk + split, count - split, false);
+  b2m16::hash_node(&left_cv, &right_cv, is_root)
+}
+
+/// Zero-outboard sequential `B2M16` root (bit-identical to `ix_common::b2m16::root`).
 #[inline]
-fn pad_to_64(buf: &mut Vec<u8>) {
-  let target = align64(buf.len());
-  if target > buf.len() {
-    buf.resize(target, 0u8);
+fn b2m16_root_seq(bytes: &[u8]) -> Digest64 {
+  let n = b2m16::chunk_count(bytes.len() as u64);
+  if n <= 1 {
+    b2m16::hash_leaf(bytes, 0, true)
+  } else {
+    b2m16_subtree_seq(bytes, 0, n, true)
+  }
+}
+
+#[cfg(not(target_arch = "riscv64"))]
+fn b2m16_fold_leaves_par(
+  leaves: &[Digest64],
+  is_root: bool,
+  parallel: bool,
+) -> Digest64 {
+  let count = leaves.len();
+  debug_assert!(count >= 1);
+  if count == 1 {
+    return leaves[0];
+  }
+  let split = b2m16::left_split(count as u64) as usize;
+  let (left_slice, right_slice) = leaves.split_at(split);
+  let (left_cv, right_cv) = if parallel && count >= 128 {
+    rayon::join(
+      || b2m16_fold_leaves_par(left_slice, false, true),
+      || b2m16_fold_leaves_par(right_slice, false, true),
+    )
+  } else {
+    (
+      b2m16_fold_leaves_par(left_slice, false, false),
+      b2m16_fold_leaves_par(right_slice, false, false),
+    )
+  };
+  b2m16::hash_node(&left_cv, &right_cv, is_root)
+}
+
+/// Compute `B2M16` root in the currently active rayon pool (parallel across
+/// 16 KiB leaf chunks and upper Merkle levels when `parallel && n >= 4`),
+/// producing **100% bit-identical** output to `ix_common::b2m16::root`.
+fn b2m16_root_in_pool(bytes: &[u8], parallel: bool) -> Digest64 {
+  let n = b2m16::chunk_count(bytes.len() as u64) as usize;
+  if n <= 1 {
+    return b2m16::hash_leaf(bytes, 0, true);
+  }
+  #[cfg(not(target_arch = "riscv64"))]
+  if parallel && n >= PAR_B2M16_MIN_CHUNKS {
+    use rayon::prelude::*;
+    let leaves: Vec<Digest64> = (0..n)
+      .into_par_iter()
+      .with_min_len(4)
+      .map(|idx| {
+        let start = idx * b2m16::CHUNK_SIZE;
+        let end = (start + b2m16::CHUNK_SIZE).min(bytes.len());
+        b2m16::hash_leaf(&bytes[start..end], idx as u64, false)
+      })
+      .collect();
+    return b2m16_fold_leaves_par(&leaves, true, true);
+  }
+  let _ = parallel;
+  b2m16_subtree_seq(bytes, 0, n as u64, true)
+}
+
+/// Compute the 64-byte `B2M16` root digest using `num_threads` rayon workers.
+/// Guaranteed bit-identical to `ix_common::b2m16::root` for every byte length.
+pub fn b2m16_root_parallel(bytes: &[u8], num_threads: usize) -> Digest64 {
+  if num_threads <= 1 {
+    return b2m16_root_seq(bytes);
+  }
+  #[cfg(not(target_arch = "riscv64"))]
+  {
+    match with_thread_pool(num_threads, || b2m16_root_in_pool(bytes, true)) {
+      Ok(d) => d,
+      Err(_) => b2m16_root_seq(bytes),
+    }
+  }
+  #[cfg(target_arch = "riscv64")]
+  {
+    b2m16_root_seq(bytes)
   }
 }
 
 #[inline]
-fn b2m16_prefix32(bytes: &[u8]) -> [u8; 32] {
-  let full = b2m16::root(bytes);
+fn b2m16_prefix32_in_pool(bytes: &[u8], parallel: bool) -> [u8; 32] {
+  let full = b2m16_root_in_pool(bytes, parallel);
   let mut out = [0u8; 32];
   out.copy_from_slice(&full[..32]);
   out
 }
 
-fn merkle_root_v1(sorted_addrs: &[Digest64]) -> Digest64 {
-  if sorted_addrs.is_empty() {
-    return [0u8; 64];
+#[inline]
+fn b2m16_prefix32_seq(bytes: &[u8]) -> [u8; 32] {
+  b2m16_prefix32_in_pool(bytes, false)
+}
+
+/// Reduce a slice of `1..=512` 64-byte leaf addresses through exact
+/// `MERKLE_SUBTREE_LOG2` (= 9) levels of `MerkleV1` in L1 cache, padding odd
+/// lengths with `ZERO_DIGEST64` at every level. Exact match to level 9 of
+/// `merkle_root_canonical_sorted_v1` whenever the overall tree has `> 512` leaves.
+fn merkle_v1_reduce_block512(block_bytes: &[u8]) -> Digest64 {
+  let leaf_count = block_bytes.len() / 64;
+  debug_assert!((1..=MERKLE_SUBTREE_LEAVES).contains(&leaf_count));
+  // Hash leaves directly into first pairwise reduction (level 1, <= 256 nodes)
+  // so peak stack footprint is just 16 KiB (fits in L1 data cache!).
+  let mut cur = [ZERO_DIGEST64; MERKLE_SUBTREE_LEAVES / 2];
+  let mut len = leaf_count.div_ceil(2);
+  for i in 0..len {
+    let l = DomainTag::IxMrkLeaf.hash_bytes(&block_bytes[i * 128..i * 128 + 64]);
+    let r = if i * 2 + 1 < leaf_count {
+      DomainTag::IxMrkLeaf
+        .hash_bytes(&block_bytes[i * 128 + 64..i * 128 + 128])
+    } else {
+      ZERO_DIGEST64
+    };
+    cur[i] =
+      DomainTag::IxMrkNode.compress_pair_with_salt(&ZERO_SALT16, &l, &r);
   }
-  let v1: Vec<AddressV1> =
-    sorted_addrs.iter().copied().map(AddressV1::from_bytes).collect();
-  merkle_root_canonical_sorted_v1(&v1)
-    .map(AddressV1::to_bytes)
-    .unwrap_or([0u8; 64])
+  for _ in 1..MERKLE_SUBTREE_LOG2 {
+    let next_len = len.div_ceil(2);
+    for i in 0..next_len {
+      let l = cur[i * 2];
+      let r = if i * 2 + 1 < len { cur[i * 2 + 1] } else { ZERO_DIGEST64 };
+      cur[i] =
+        DomainTag::IxMrkNode.compress_pair_with_salt(&ZERO_SALT16, &l, &r);
+    }
+    len = next_len;
+  }
+  debug_assert_eq!(len, 1);
+  cur[0]
+}
+
+/// Compute canonical `Ix 1.0` `MerkleV1` root directly from contiguous
+/// strictly-ascending 64-byte address bytes (`count * 64` bytes), matching
+/// `crate::merkle::merkle_root_canonical_sorted_v1` bit-for-bit.
+///
+/// Uses L1-cache-resident 512-leaf subtree reduction for `count > 512` (1 single
+/// rayon barrier + zero per-level heap churn on multi-core hosts!).
+fn merkle_root_v1_from_addr_bytes_in_pool(
+  addrs_bytes: &[u8],
+  parallel: bool,
+) -> Digest64 {
+  debug_assert_eq!(addrs_bytes.len() % 64, 0);
+  let count = addrs_bytes.len() / 64;
+  if count == 0 {
+    return ZERO_DIGEST64;
+  }
+  if count == 1 {
+    return DomainTag::IxMrkLeaf.hash_bytes(&addrs_bytes[..64]);
+  }
+  if count <= MERKLE_SUBTREE_LEAVES {
+    let mut level: Vec<Digest64> = addrs_bytes
+      .chunks_exact(64)
+      .map(|a| DomainTag::IxMrkLeaf.hash_bytes(a))
+      .collect();
+    while level.len() > 1 {
+      let next_len = level.len().div_ceil(2);
+      for i in 0..next_len {
+        let l = level[i * 2];
+        let r = level.get(i * 2 + 1).copied().unwrap_or(ZERO_DIGEST64);
+        level[i] =
+          DomainTag::IxMrkNode.compress_pair_with_salt(&ZERO_SALT16, &l, &r);
+      }
+      level.truncate(next_len);
+    }
+    return level[0];
+  }
+
+  let block_bytes_len = MERKLE_SUBTREE_LEAVES * 64;
+  #[cfg(not(target_arch = "riscv64"))]
+  let mut level: Vec<Digest64> = if parallel {
+    use rayon::prelude::*;
+    addrs_bytes
+      .par_chunks(block_bytes_len)
+      .map(merkle_v1_reduce_block512)
+      .collect()
+  } else {
+    addrs_bytes
+      .chunks(block_bytes_len)
+      .map(merkle_v1_reduce_block512)
+      .collect()
+  };
+  #[cfg(target_arch = "riscv64")]
+  let mut level: Vec<Digest64> = {
+    let _ = parallel;
+    addrs_bytes
+      .chunks(block_bytes_len)
+      .map(merkle_v1_reduce_block512)
+      .collect()
+  };
+
+  while level.len() > 1 {
+    let next_len = level.len().div_ceil(2);
+    for i in 0..next_len {
+      let l = level[i * 2];
+      let r = level.get(i * 2 + 1).copied().unwrap_or(ZERO_DIGEST64);
+      level[i] =
+        DomainTag::IxMrkNode.compress_pair_with_salt(&ZERO_SALT16, &l, &r);
+    }
+    level.truncate(next_len);
+  }
+  level[0]
+}
+
+#[cfg(not(target_arch = "riscv64"))]
+fn with_thread_pool<R: Send>(
+  num_threads: usize,
+  f: impl FnOnce() -> R + Send,
+) -> Result<R, SoaRadixError> {
+  use std::sync::{Arc, Mutex, OnceLock};
+  static POOLS: OnceLock<Mutex<Vec<(usize, Arc<rayon::ThreadPool>)>>> =
+    OnceLock::new();
+  let cache = POOLS.get_or_init(|| Mutex::new(Vec::new()));
+  let pool = {
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, existing)) = guard.iter().find(|(n, _)| *n == num_threads) {
+      Arc::clone(existing)
+    } else {
+      let built = Arc::new(
+        rayon::ThreadPoolBuilder::new()
+          .num_threads(num_threads)
+          .build()
+          .map_err(|e| SoaRadixError::Io(e.to_string()))?,
+      );
+      if guard.len() < 16 {
+        guard.push((num_threads, Arc::clone(&built)));
+      }
+      built
+    }
+  };
+  Ok(pool.install(f))
+}
+
+fn split_mut_by_sizes<'a>(
+  mut slice: &'a mut [u8],
+  sizes: impl IntoIterator<Item = usize>,
+) -> Vec<&'a mut [u8]> {
+  let mut out = Vec::new();
+  for sz in sizes {
+    let (head, tail) = slice.split_at_mut(sz);
+    out.push(head);
+    slice = tail;
+  }
+  out
 }
 
 /// Errors produced by `.ixe` v6 writer and `mmap` reader.
@@ -192,11 +442,21 @@ impl DirEntry64 {
     out.extend_from_slice(&self.b2m16_prefix32);
   }
 
+  fn encode_into(&self, dst: &mut [u8]) {
+    dst[0..4].copy_from_slice(&self.id.to_le_bytes());
+    dst[4..8].copy_from_slice(&self.flags.to_le_bytes());
+    dst[8..16].copy_from_slice(&self.off.to_le_bytes());
+    dst[16..24].copy_from_slice(&self.len.to_le_bytes());
+    dst[24..32].copy_from_slice(&self.count.to_le_bytes());
+    dst[32..64].copy_from_slice(&self.b2m16_prefix32);
+  }
+
   pub fn decode(bytes: &[u8], off: usize) -> Result<Self, SoaRadixError> {
-    let end = off.checked_add(DIR_ENTRY_SIZE).ok_or(SoaRadixError::OffsetOverflow)?;
-    let s = bytes.get(off..end).ok_or(SoaRadixError::FileTooSmall {
-      actual: bytes.len(),
-    })?;
+    let end =
+      off.checked_add(DIR_ENTRY_SIZE).ok_or(SoaRadixError::OffsetOverflow)?;
+    let s = bytes
+      .get(off..end)
+      .ok_or(SoaRadixError::FileTooSmall { actual: bytes.len() })?;
     let mut prefix = [0u8; 32];
     prefix.copy_from_slice(&s[32..64]);
     Ok(Self {
@@ -222,6 +482,122 @@ pub struct IxeContainerV6 {
   pub main_rank: u32,
 }
 
+/// Compact 16-byte sort entry carrying the big-endian 8-byte key prefix
+/// (resolving >99.999999% of comparisons without dereferencing the 64-byte key)
+/// alongside the original slice index.
+#[derive(Clone, Copy)]
+struct PrefixIdx {
+  prefix: u64,
+  idx: u32,
+}
+
+#[inline]
+fn key_prefix_u64(k: &Digest64) -> u64 {
+  u64::from_be_bytes([k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7]])
+}
+
+/// Zero-move 256-way MSB radix index sort over `&[T]`: computes exact 256
+/// sorted buckets of `u32` indices without moving `T` elements, rejecting
+/// duplicate 64-byte keys fail-closed.
+fn radix_sort_index_buckets_in_pool<T: Sync>(
+  items: &[T],
+  parallel: bool,
+  key_of: &(impl Fn(&T) -> &Digest64 + Sync),
+  section: &'static str,
+) -> Result<Vec<Vec<u32>>, SoaRadixError> {
+  if items.is_empty() {
+    return Ok(Vec::new());
+  }
+  if items.len() == 1 {
+    return Ok(vec![vec![0u32]]);
+  }
+  debug_assert!(u32::try_from(items.len()).is_ok());
+
+  // Pass 1: 256-way MSB histogram on byte 0 (parallel zero-alloc chunk histograms).
+  let counts: [usize; 256] = {
+    #[cfg(not(target_arch = "riscv64"))]
+    if parallel && items.len() >= PAR_RADIX_MIN_ITEMS {
+      use rayon::prelude::*;
+      let chunk_len = (items.len() / 64).max(4096);
+      let hists: Vec<[usize; 256]> = items
+        .par_chunks(chunk_len)
+        .map(|ch| {
+          let mut c = [0usize; 256];
+          for item in ch {
+            c[usize::from(key_of(item)[0])] += 1;
+          }
+          c
+        })
+        .collect();
+      let mut total = [0usize; 256];
+      for h in hists {
+        for b in 0..256 {
+          total[b] += h[b];
+        }
+      }
+      total
+    } else {
+      let mut c = [0usize; 256];
+      for item in items {
+        c[usize::from(key_of(item)[0])] += 1;
+      }
+      c
+    }
+    #[cfg(target_arch = "riscv64")]
+    {
+      let mut c = [0usize; 256];
+      for item in items {
+        c[usize::from(key_of(item)[0])] += 1;
+      }
+      c
+    }
+  };
+
+  // Single pre-sized scatter of 12/16-byte PrefixIdx (zero reallocations, zero T moves!).
+  let mut buckets: Vec<Vec<PrefixIdx>> =
+    (0..256).map(|b| Vec::with_capacity(counts[b])).collect();
+  for (i, item) in items.iter().enumerate() {
+    let k = key_of(item);
+    let b = usize::from(k[0]);
+    buckets[b].push(PrefixIdx { prefix: key_prefix_u64(k), idx: i as u32 });
+  }
+
+  let sort_one = |mut b: Vec<PrefixIdx>| -> Result<Vec<u32>, SoaRadixError> {
+    if b.len() <= 1 {
+      return Ok(b.into_iter().map(|e| e.idx).collect());
+    }
+    b.sort_unstable_by(|a, c| {
+      a.prefix.cmp(&c.prefix).then_with(|| {
+        key_of(&items[a.idx as usize]).cmp(key_of(&items[c.idx as usize]))
+      })
+    });
+    for w in b.windows(2) {
+      if w[0].prefix == w[1].prefix
+        && key_of(&items[w[0].idx as usize]) == key_of(&items[w[1].idx as usize])
+      {
+        return Err(SoaRadixError::DuplicateKey { section, index: 0 });
+      }
+    }
+    Ok(b.into_iter().map(|e| e.idx).collect())
+  };
+
+  #[cfg(not(target_arch = "riscv64"))]
+  if parallel && items.len() >= PAR_RADIX_MIN_ITEMS {
+    use rayon::prelude::*;
+    return buckets
+      .into_par_iter()
+      .with_min_len(4)
+      .map(sort_one)
+      .collect::<Result<Vec<_>, SoaRadixError>>();
+  }
+  let _ = parallel;
+
+  buckets
+    .into_iter()
+    .map(sort_one)
+    .collect::<Result<Vec<_>, SoaRadixError>>()
+}
+
 /// Parallel 256-way MSB radix partition + sort by 64-byte key, rejecting
 /// duplicates fail-closed.
 ///
@@ -236,32 +612,23 @@ pub fn radix_sort_unique_by_addr64<T: Send>(
   if items.len() <= 1 {
     return Ok(items);
   }
-  // Phase 1: 256-way MSB histogram on byte 0.
   let mut counts = [0usize; 256];
   for item in &items {
     counts[usize::from(key_of(item)[0])] += 1;
   }
-  let mut offsets = [0usize; 256];
-  let mut cursor = 0usize;
-  for b in 0..256 {
-    offsets[b] = cursor;
-    cursor += counts[b];
-  }
-  // Deterministic 256-bucket scatter (preserves bucket membership identically
-  // regardless of thread count).
-  let mut buckets: Vec<Vec<T>> = (0..256)
-    .map(|b| Vec::with_capacity(counts[b]))
-    .collect();
+  let total = items.len();
+  let mut buckets: Vec<Vec<T>> =
+    (0..256).map(|b| Vec::with_capacity(counts[b])).collect();
   for item in items {
     let b = usize::from(key_of(&item)[0]);
     buckets[b].push(item);
   }
 
-  // Phase 2: sort each bucket independently (sequential for <= 1 thread,
-  // rayon thread-pool for > 1 thread), using recursive 256-way MSB radix
-  // above 256 items.
-  let sort_bucket = |bucket: Vec<T>, depth: usize| -> Result<Vec<T>, SoaRadixError> {
-    let sorted = radix_sort_bucket_vec(bucket, depth, &key_of);
+  let sort_bucket = |bucket: Vec<T>| -> Result<Vec<T>, SoaRadixError> {
+    if bucket.len() <= 1 {
+      return Ok(bucket);
+    }
+    let sorted = radix_sort_bucket_vec(bucket, 1, &key_of);
     for w in sorted.windows(2) {
       if key_of(&w[0]) == key_of(&w[1]) {
         return Err(SoaRadixError::DuplicateKey { section, index: 0 });
@@ -270,36 +637,34 @@ pub fn radix_sort_unique_by_addr64<T: Send>(
     Ok(sorted)
   };
 
-  let sorted_buckets: Vec<Vec<T>> = if num_threads <= 1 {
-    buckets
-      .into_iter()
-      .map(|b| sort_bucket(b, 1))
-      .collect::<Result<Vec<_>, SoaRadixError>>()?
-  } else {
-    #[cfg(not(target_arch = "riscv64"))]
-    {
-      use rayon::prelude::*;
-      let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(num_threads)
-        .build()
-        .map_err(|e| SoaRadixError::Io(e.to_string()))?;
-      pool.install(|| {
-        buckets
-          .into_par_iter()
-          .map(|b| sort_bucket(b, 1))
-          .collect::<Result<Vec<_>, SoaRadixError>>()
-      })?
-    }
-    #[cfg(target_arch = "riscv64")]
-    {
+  let sorted_buckets: Vec<Vec<T>> =
+    if num_threads <= 1 || total < PAR_RADIX_MIN_ITEMS {
       buckets
         .into_iter()
-        .map(|b| sort_bucket(b, 1))
+        .map(sort_bucket)
         .collect::<Result<Vec<_>, SoaRadixError>>()?
-    }
-  };
+    } else {
+      #[cfg(not(target_arch = "riscv64"))]
+      {
+        use rayon::prelude::*;
+        with_thread_pool(num_threads, || {
+          buckets
+            .into_par_iter()
+            .with_min_len(4)
+            .map(sort_bucket)
+            .collect::<Result<Vec<_>, SoaRadixError>>()
+        })??
+      }
+      #[cfg(target_arch = "riscv64")]
+      {
+        buckets
+          .into_iter()
+          .map(sort_bucket)
+          .collect::<Result<Vec<_>, SoaRadixError>>()?
+      }
+    };
 
-  let mut out = Vec::with_capacity(cursor);
+  let mut out = Vec::with_capacity(total);
   for mut b in sorted_buckets {
     out.append(&mut b);
   }
@@ -322,9 +687,8 @@ fn radix_sort_bucket_vec<T>(
   if counts.iter().filter(|&&c| c > 0).count() <= 1 {
     return radix_sort_bucket_vec(items, depth + 1, key_of);
   }
-  let mut buckets: Vec<Vec<T>> = (0..256)
-    .map(|b| Vec::with_capacity(counts[b]))
-    .collect();
+  let mut buckets: Vec<Vec<T>> =
+    (0..256).map(|b| Vec::with_capacity(counts[b])).collect();
   for item in items {
     buckets[usize::from(key_of(&item)[depth])].push(item);
   }
@@ -356,264 +720,683 @@ fn check_strictly_ascending<T>(
   Ok(())
 }
 
-/// Partition, deterministically sort (via 256-way MSB radix using `num_threads`),
-/// and encode an `.ixe` v6 (`[0xE9, 0x00, 0x00, 0x06]`) container.
+/// Partition, deterministically sort (via zero-move 256-way MSB radix index
+/// sort using `num_threads`), and encode an `.ixe` v6 (`[0xE9, 0x00, 0x00, 0x06]`)
+/// container.
 ///
 /// Guarantees **bit-identical** bytes across `num_threads = 1, 2, ..., 64+` and
 /// across any permutation of input entries.
 pub fn encode_ixe_v6_parallel(
-  mut container: IxeContainerV6,
+  container: IxeContainerV6,
   num_threads: usize,
 ) -> Result<Vec<u8>, SoaRadixError> {
-  container.blobs = radix_sort_unique_by_addr64(
-    container.blobs,
-    num_threads,
-    |b| &b.addr,
-    "blobs",
-  )?;
-  container.consts = radix_sort_unique_by_addr64(
-    container.consts,
-    num_threads,
-    |c| &c.addr,
-    "consts",
-  )?;
-  container.assumptions = radix_sort_unique_by_addr64(
-    container.assumptions,
-    num_threads,
-    |a| a,
-    "assumptions",
-  )?;
-  container.comms = radix_sort_unique_by_addr64(
-    container.comms,
-    num_threads,
-    |c| &c.commit,
-    "comms",
-  )?;
-  encode_ixe_v6_sorted_parallel(&container, num_threads)
+  let run = |parallel: bool| -> Result<Vec<u8>, SoaRadixError> {
+    let blob_idx = radix_sort_index_buckets_in_pool(
+      &container.blobs,
+      parallel,
+      &|b| &b.addr,
+      "blobs",
+    )?;
+    let const_idx = radix_sort_index_buckets_in_pool(
+      &container.consts,
+      parallel,
+      &|c| &c.addr,
+      "consts",
+    )?;
+    let asm_idx = radix_sort_index_buckets_in_pool(
+      &container.assumptions,
+      parallel,
+      &|a| a,
+      "assumptions",
+    )?;
+    let comm_idx = radix_sort_index_buckets_in_pool(
+      &container.comms,
+      parallel,
+      &|c| &c.commit,
+      "comms",
+    )?;
+
+    encode_ixe_v6_indexed_in_pool(
+      &container.blobs,
+      &blob_idx,
+      &container.consts,
+      &const_idx,
+      container.role_binding.as_deref(),
+      &container.assumptions,
+      &asm_idx,
+      &container.comms,
+      &comm_idx,
+      container.circuit_meta.as_deref(),
+      container.main_rank,
+      parallel,
+    )
+  };
+
+  if num_threads <= 1 {
+    run(false)
+  } else {
+    #[cfg(not(target_arch = "riscv64"))]
+    {
+      with_thread_pool(num_threads, || run(true))?
+    }
+    #[cfg(target_arch = "riscv64")]
+    {
+      run(false)
+    }
+  }
 }
 
 /// Encode an `.ixe` v6 container whose slices are already strictly ascending.
 /// Fails closed if any key slice is unsorted or contains duplicates.
 pub fn encode_ixe_v6_sorted(c: &IxeContainerV6) -> Result<Vec<u8>, SoaRadixError> {
-  encode_ixe_v6_sorted_parallel(c, 1)
-}
-
-fn encode_ixe_v6_sorted_parallel(
-  c: &IxeContainerV6,
-  num_threads: usize,
-) -> Result<Vec<u8>, SoaRadixError> {
   check_strictly_ascending(&c.blobs, |b| &b.addr, "blobs")?;
   check_strictly_ascending(&c.consts, |r| &r.addr, "consts")?;
   check_strictly_ascending(&c.assumptions, |a| a, "assumptions")?;
   check_strictly_ascending(&c.comms, |cm| &cm.commit, "comms")?;
 
-  let has_cost = c.consts.iter().any(|r| r.cost.is_some());
-  if has_cost && !c.consts.iter().all(|r| r.cost.is_some()) {
+  let blob_idx: Vec<Vec<u32>> = if c.blobs.is_empty() {
+    Vec::new()
+  } else {
+    vec![(0..c.blobs.len() as u32).collect()]
+  };
+  let const_idx: Vec<Vec<u32>> = if c.consts.is_empty() {
+    Vec::new()
+  } else {
+    vec![(0..c.consts.len() as u32).collect()]
+  };
+  let asm_idx: Vec<Vec<u32>> = if c.assumptions.is_empty() {
+    Vec::new()
+  } else {
+    vec![(0..c.assumptions.len() as u32).collect()]
+  };
+  let comm_idx: Vec<Vec<u32>> = if c.comms.is_empty() {
+    Vec::new()
+  } else {
+    vec![(0..c.comms.len() as u32).collect()]
+  };
+
+  encode_ixe_v6_indexed_in_pool(
+    &c.blobs,
+    &blob_idx,
+    &c.consts,
+    &const_idx,
+    c.role_binding.as_deref(),
+    &c.assumptions,
+    &asm_idx,
+    &c.comms,
+    &comm_idx,
+    c.circuit_meta.as_deref(),
+    c.main_rank,
+    false,
+  )
+}
+
+#[derive(Clone, Copy, Default)]
+struct ConstChunkMeta {
+  rows: usize,
+  data_bytes: usize,
+  hints: usize,
+  cost_some: usize,
+  bad_entry: Option<(usize, usize)>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct BlobChunkMeta {
+  rows: usize,
+  data_bytes: usize,
+}
+
+#[derive(Clone, Copy)]
+struct SectionPlan {
+  id: u32,
+  count: u64,
+  off: usize,
+  len: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn encode_ixe_v6_indexed_in_pool(
+  blobs: &[BlobEntryV6],
+  blob_buckets: &[Vec<u32>],
+  consts: &[ConstEntryV6],
+  const_buckets: &[Vec<u32>],
+  role_binding: Option<&[u8]>,
+  assumptions: &[Digest64],
+  asm_buckets: &[Vec<u32>],
+  comms: &[CommEntry192],
+  comm_buckets: &[Vec<u32>],
+  circuit_meta: Option<&[u8]>,
+  main_rank: u32,
+  parallel: bool,
+) -> Result<Vec<u8>, SoaRadixError> {
+  let blob_slices: Vec<&[u32]> =
+    blob_buckets.iter().map(Vec::as_slice).filter(|s| !s.is_empty()).collect();
+  let const_slices: Vec<&[u32]> =
+    const_buckets.iter().map(Vec::as_slice).filter(|s| !s.is_empty()).collect();
+
+  // Pass 1: per-bucket counts & byte-length totals (parallel over buckets).
+  let blob_metas: Vec<BlobChunkMeta> = blob_slices
+    .iter()
+    .map(|idxs| BlobChunkMeta {
+      rows: idxs.len(),
+      data_bytes: idxs.iter().map(|&i| blobs[i as usize].bytes.len()).sum(),
+    })
+    .collect();
+
+  let compute_const_meta = |idxs: &[u32]| -> ConstChunkMeta {
+    let mut m = ConstChunkMeta { rows: idxs.len(), ..Default::default() };
+    for (local_i, &idx) in idxs.iter().enumerate() {
+      let r = &consts[idx as usize];
+      let blen = r.bytes.len();
+      if u32::try_from(blen).is_err() && m.bad_entry.is_none() {
+        m.bad_entry = Some((local_i, blen));
+      }
+      m.data_bytes += blen;
+      if r.hint.is_some() {
+        m.hints += 1;
+      }
+      if r.cost.is_some() {
+        m.cost_some += 1;
+      }
+    }
+    m
+  };
+
+  #[cfg(not(target_arch = "riscv64"))]
+  let const_metas: Vec<ConstChunkMeta> = if parallel && const_slices.len() > 1 {
+    use rayon::prelude::*;
+    const_slices
+      .par_iter()
+      .with_min_len(4)
+      .map(|s| compute_const_meta(s))
+      .collect()
+  } else {
+    const_slices.iter().map(|s| compute_const_meta(s)).collect()
+  };
+  #[cfg(target_arch = "riscv64")]
+  let const_metas: Vec<ConstChunkMeta> =
+    const_slices.iter().map(|s| compute_const_meta(s)).collect();
+
+  let mut total_blobs = 0usize;
+  let mut total_blob_bytes = 0usize;
+  let mut blob_data_offs = Vec::with_capacity(blob_metas.len());
+  for m in &blob_metas {
+    blob_data_offs.push(total_blob_bytes);
+    total_blobs += m.rows;
+    total_blob_bytes += m.data_bytes;
+  }
+
+  let mut total_consts = 0usize;
+  let mut total_const_bytes = 0usize;
+  let mut total_hints = 0usize;
+  let mut total_cost_some = 0usize;
+  let mut const_row_offs = Vec::with_capacity(const_metas.len());
+  let mut const_data_offs = Vec::with_capacity(const_metas.len());
+  for m in &const_metas {
+    if let Some((local_i, len)) = m.bad_entry {
+      return Err(SoaRadixError::EntryTooLarge {
+        index: total_consts + local_i,
+        len,
+      });
+    }
+    const_row_offs.push(total_consts);
+    const_data_offs.push(total_const_bytes);
+    total_consts += m.rows;
+    total_const_bytes += m.data_bytes;
+    total_hints += m.hints;
+    total_cost_some += m.cost_some;
+  }
+
+  let has_cost = total_cost_some > 0;
+  if has_cost && total_cost_some != total_consts {
     return Err(SoaRadixError::PartialCostIndex);
   }
-  let flags: u32 = (if c.circuit_meta.is_some() { FLAG_HAS_CIRCUIT_META } else { 0 })
-    | (if has_cost { FLAG_HAS_COST_INDEX } else { 0 })
-    | (if c.role_binding.is_some() { FLAG_ROLE_BOUND } else { 0 });
+  let flags: u32 =
+    (if circuit_meta.is_some() { FLAG_HAS_CIRCUIT_META } else { 0 })
+      | (if has_cost { FLAG_HAS_COST_INDEX } else { 0 })
+      | (if role_binding.is_some() { FLAG_ROLE_BOUND } else { 0 });
 
-  // Build section payloads deterministically.
-  let mut blobs_data = Vec::new();
-  let mut b_addrs = Vec::with_capacity(c.blobs.len() * 64);
-  let mut b_offs = Vec::with_capacity(c.blobs.len() * 8);
-  let mut b_lens = Vec::with_capacity(c.blobs.len() * 8);
-  let mut b_kinds = Vec::with_capacity(c.blobs.len());
-  for row in &c.blobs {
-    let off = blobs_data.len() as u64;
-    blobs_data.extend_from_slice(&row.bytes);
-    b_addrs.extend_from_slice(&row.addr);
-    b_offs.extend_from_slice(&off.to_le_bytes());
-    b_lens.extend_from_slice(&(row.bytes.len() as u64).to_le_bytes());
-    b_kinds.push(row.kind);
-  }
-  let mut blobs_idx =
-    Vec::with_capacity(b_addrs.len() + b_offs.len() + b_lens.len() + b_kinds.len());
-  blobs_idx.extend_from_slice(&b_addrs);
-  blobs_idx.extend_from_slice(&b_offs);
-  blobs_idx.extend_from_slice(&b_lens);
-  blobs_idx.extend_from_slice(&b_kinds);
+  let total_asm = assumptions.len();
+  let total_comms = comms.len();
+  let use_sparse_hints = total_hints * 5 < total_consts * 2;
+  let hints_len = if total_hints == 0 {
+    0
+  } else if use_sparse_hints {
+    1 + total_hints * 8
+  } else {
+    1 + total_consts * 4
+  };
 
-  let mut consts_data = Vec::new();
-  let mut c_addrs_vec: Vec<Digest64> = Vec::with_capacity(c.consts.len());
-  let mut c_addrs = Vec::with_capacity(c.consts.len() * 64);
-  let mut c_offs = Vec::with_capacity(c.consts.len() * 8);
-  let mut c_lens = Vec::with_capacity(c.consts.len() * 4);
-  let mut c_flags = Vec::with_capacity(c.consts.len() * 4);
-  for (i, row) in c.consts.iter().enumerate() {
-    let len_u32 = u32::try_from(row.bytes.len())
-      .map_err(|_| SoaRadixError::EntryTooLarge { index: i, len: row.bytes.len() })?;
-    let off = consts_data.len() as u64;
-    consts_data.extend_from_slice(&row.bytes);
-    c_addrs_vec.push(row.addr);
-    c_addrs.extend_from_slice(&row.addr);
-    c_offs.extend_from_slice(&off.to_le_bytes());
-    c_lens.extend_from_slice(&len_u32.to_le_bytes());
-    c_flags.extend_from_slice(&row.flags.to_le_bytes());
-  }
-  let mut consts_idx =
-    Vec::with_capacity(c_addrs.len() + c_offs.len() + c_lens.len() + c_flags.len());
-  consts_idx.extend_from_slice(&c_addrs);
-  consts_idx.extend_from_slice(&c_offs);
-  consts_idx.extend_from_slice(&c_lens);
-  consts_idx.extend_from_slice(&c_flags);
+  // Plan exact 64-byte-aligned layout of every section directly in `buf`.
+  let mut plans: Vec<SectionPlan> = Vec::with_capacity(10);
+  let mut cursor = SECTION_ALIGN;
+  let mut push_sec = |id: u32, count: u64, len: usize| -> usize {
+    let off = cursor;
+    plans.push(SectionPlan { id, count, off, len });
+    cursor = align64(off + len);
+    off
+  };
 
-  // Ordered section list matching `Ix.IxonV6.IxeContainerV6.encode`.
-  let mut sections: Vec<(u32, u64, Vec<u8>)> = vec![
-    (SEC_BLOBS_DATA, c.blobs.len() as u64, blobs_data),
-    (SEC_CONSTS_DATA, c.consts.len() as u64, consts_data),
-    (SEC_BLOBS_IDX, c.blobs.len() as u64, blobs_idx),
-    (SEC_CONSTS_IDX, c.consts.len() as u64, consts_idx),
-  ];
-
-  // §3 anon_hints (sparse if < 40% Nc else dense)
-  let sparse_hints: Vec<(u32, u32)> = c
-    .consts
-    .iter()
-    .enumerate()
-    .filter_map(|(i, r)| r.hint.map(|h| (i as u32, h)))
-    .collect();
-  if !sparse_hints.is_empty() {
-    let use_sparse = sparse_hints.len() * 5 < c.consts.len() * 2;
-    let mut h_bytes = Vec::new();
-    h_bytes.push(u8::from(use_sparse));
-    if use_sparse {
-      h_bytes.reserve(sparse_hints.len() * 8);
-      for (rank, hv) in &sparse_hints {
-        h_bytes.extend_from_slice(&rank.to_le_bytes());
-        h_bytes.extend_from_slice(&hv.to_le_bytes());
-      }
-    } else {
-      h_bytes.reserve(c.consts.len() * 4);
-      for row in &c.consts {
-        h_bytes.extend_from_slice(&row.hint.unwrap_or(0).to_le_bytes());
-      }
-    }
-    sections.push((SEC_ANON_HINTS, sparse_hints.len() as u64, h_bytes));
+  let _ = push_sec(SEC_BLOBS_DATA, total_blobs as u64, total_blob_bytes);
+  let _ = push_sec(SEC_CONSTS_DATA, total_consts as u64, total_const_bytes);
+  let _ = push_sec(SEC_BLOBS_IDX, total_blobs as u64, total_blobs * 81);
+  let consts_idx_off =
+    push_sec(SEC_CONSTS_IDX, total_consts as u64, total_consts * 80);
+  if total_hints > 0 {
+    let _ = push_sec(SEC_ANON_HINTS, total_hints as u64, hints_len);
   }
-  if let Some(rb) = &c.role_binding {
-    sections.push((SEC_ROLE_BINDING, 1, rb.clone()));
+  if let Some(rb) = role_binding {
+    let _ = push_sec(SEC_ROLE_BINDING, 1, rb.len());
   }
-  if !c.assumptions.is_empty() {
-    let mut a_bytes = Vec::with_capacity(c.assumptions.len() * 64);
-    for a in &c.assumptions {
-      a_bytes.extend_from_slice(a);
-    }
-    sections.push((SEC_ASSUMPTIONS, c.assumptions.len() as u64, a_bytes));
+  if total_asm > 0 {
+    let _ = push_sec(SEC_ASSUMPTIONS, total_asm as u64, total_asm * 64);
   }
   if has_cost {
-    let mut d_nodes = Vec::with_capacity(c.consts.len() * 4);
-    let mut m_limbs = Vec::with_capacity(c.consts.len() * 4);
-    let mut e_log2 = Vec::with_capacity(c.consts.len());
-    for row in &c.consts {
-      let cr = row.cost.unwrap_or_default();
-      d_nodes.extend_from_slice(&cr.dag_nodes.to_le_bytes());
-      m_limbs.extend_from_slice(&cr.max_nat_limbs.to_le_bytes());
-      e_log2.push(cr.est_trace_log2);
-    }
-    let mut ci_bytes = Vec::with_capacity(d_nodes.len() + m_limbs.len() + e_log2.len());
-    ci_bytes.extend_from_slice(&d_nodes);
-    ci_bytes.extend_from_slice(&m_limbs);
-    ci_bytes.extend_from_slice(&e_log2);
-    sections.push((SEC_COST_INDEX, c.consts.len() as u64, ci_bytes));
+    let _ = push_sec(SEC_COST_INDEX, total_consts as u64, total_consts * 9);
   }
-  if !c.comms.is_empty() {
-    let mut cm_bytes = Vec::with_capacity(c.comms.len() * 192);
-    for cm in &c.comms {
-      cm_bytes.extend_from_slice(&cm.commit);
-      cm_bytes.extend_from_slice(&cm.secret);
-      cm_bytes.extend_from_slice(&cm.payload);
-    }
-    sections.push((SEC_COMMS, c.comms.len() as u64, cm_bytes));
+  if total_comms > 0 {
+    let _ = push_sec(SEC_COMMS, total_comms as u64, total_comms * 192);
   }
-  if let Some(cm) = &c.circuit_meta {
-    sections.push((SEC_CIRCUIT_META, 1, cm.clone()));
+  if let Some(cm) = circuit_meta {
+    let _ = push_sec(SEC_CIRCUIT_META, 1, cm.len());
   }
 
-  // Compute section B2M16 digests (optionally in parallel) — pure function of
-  // each section's exact bytes, so order & thread count never change output!
-  let digests: Vec<[u8; 32]> = if num_threads <= 1 {
-    sections.iter().map(|(_, _, b)| b2m16_prefix32(b)).collect()
-  } else {
+  let dir_off = cursor;
+  let dir_len = DIR_HEADER_SIZE + plans.len() * DIR_ENTRY_SIZE;
+  let footer_off = align64(dir_off + dir_len);
+  let total_size = footer_off + FOOTER_SIZE;
+
+  // Allocate final container buffer ONCE (all alignment padding is zero-initialized).
+  let mut buf = vec![0u8; total_size];
+
+  // Write 64-byte header prefix.
+  let hdr = header_bytes();
+  buf[0..4].copy_from_slice(&hdr);
+  buf[4..8].copy_from_slice(&flags.to_le_bytes());
+
+  // Split mutable payload slices in ascending section order for zero-copy assembly.
+  let mut sec_slices: Vec<(u32, &mut [u8])> = Vec::with_capacity(plans.len());
+  {
+    let mut rem = &mut buf[SECTION_ALIGN..dir_off];
+    let mut pos = SECTION_ALIGN;
+    for plan in &plans {
+      let skip = plan.off - pos;
+      let (_, after_skip) = rem.split_at_mut(skip);
+      let (payload, after_payload) = after_skip.split_at_mut(plan.len);
+      sec_slices.push((plan.id, payload));
+      pos = plan.off + plan.len;
+      rem = after_payload;
+    }
+  }
+
+  let mut blobs_data_dst: &mut [u8] = &mut [];
+  let mut consts_data_dst: &mut [u8] = &mut [];
+  let mut blobs_idx_dst: &mut [u8] = &mut [];
+  let mut consts_idx_dst: &mut [u8] = &mut [];
+  let mut hints_dst: Option<&mut [u8]> = None;
+  let mut role_dst: Option<&mut [u8]> = None;
+  let mut asm_dst: Option<&mut [u8]> = None;
+  let mut cost_dst: Option<&mut [u8]> = None;
+  let mut comms_dst: Option<&mut [u8]> = None;
+  let mut cmeta_dst: Option<&mut [u8]> = None;
+
+  for (id, slice) in sec_slices {
+    match id {
+      SEC_BLOBS_DATA => blobs_data_dst = slice,
+      SEC_CONSTS_DATA => consts_data_dst = slice,
+      SEC_BLOBS_IDX => blobs_idx_dst = slice,
+      SEC_CONSTS_IDX => consts_idx_dst = slice,
+      SEC_ANON_HINTS => hints_dst = Some(slice),
+      SEC_ROLE_BINDING => role_dst = Some(slice),
+      SEC_ASSUMPTIONS => asm_dst = Some(slice),
+      SEC_COST_INDEX => cost_dst = Some(slice),
+      SEC_COMMS => comms_dst = Some(slice),
+      SEC_CIRCUIT_META => cmeta_dst = Some(slice),
+      _ => {},
+    }
+  }
+
+  // Fill blobs directly into `buf`.
+  if total_blobs > 0 {
+    let (b_addrs, rem) = blobs_idx_dst.split_at_mut(total_blobs * 64);
+    let (b_offs, rem) = rem.split_at_mut(total_blobs * 8);
+    let (b_lens, b_kinds) = rem.split_at_mut(total_blobs * 8);
+
+    let data_chunks = split_mut_by_sizes(
+      blobs_data_dst,
+      blob_metas.iter().map(|m| m.data_bytes),
+    );
+    let addr_chunks =
+      split_mut_by_sizes(b_addrs, blob_metas.iter().map(|m| m.rows * 64));
+    let off_chunks =
+      split_mut_by_sizes(b_offs, blob_metas.iter().map(|m| m.rows * 8));
+    let len_chunks =
+      split_mut_by_sizes(b_lens, blob_metas.iter().map(|m| m.rows * 8));
+    let kind_chunks =
+      split_mut_by_sizes(b_kinds, blob_metas.iter().map(|m| m.rows));
+
+    let fill_blob_chunk =
+      |(((idxs, base_off), (d_out, a_out)), ((o_out, l_out), k_out)): (
+        ((&[u32], usize), (&mut [u8], &mut [u8])),
+        ((&mut [u8], &mut [u8]), &mut [u8]),
+      )| {
+        let mut d_pos = 0usize;
+        for (i, &idx) in idxs.iter().enumerate() {
+          let row = &blobs[idx as usize];
+          let blen = row.bytes.len();
+          d_out[d_pos..d_pos + blen].copy_from_slice(&row.bytes);
+          let abs_off = (base_off + d_pos) as u64;
+          d_pos += blen;
+          a_out[i * 64..(i + 1) * 64].copy_from_slice(&row.addr);
+          o_out[i * 8..(i + 1) * 8].copy_from_slice(&abs_off.to_le_bytes());
+          l_out[i * 8..(i + 1) * 8].copy_from_slice(&(blen as u64).to_le_bytes());
+          k_out[i] = row.kind;
+        }
+      };
+
     #[cfg(not(target_arch = "riscv64"))]
-    {
+    if parallel && total_blobs >= PAR_RADIX_MIN_ITEMS && blob_slices.len() > 1 {
       use rayon::prelude::*;
-      let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(num_threads)
-        .build()
-        .map_err(|e| SoaRadixError::Io(e.to_string()))?;
-      pool.install(|| {
-        sections.par_iter().map(|(_, _, b)| b2m16_prefix32(b)).collect()
-      })
+      blob_slices
+        .par_iter()
+        .copied()
+        .zip(blob_data_offs.par_iter().copied())
+        .zip(data_chunks.into_par_iter().zip(addr_chunks.into_par_iter()))
+        .zip(
+          off_chunks
+            .into_par_iter()
+            .zip(len_chunks.into_par_iter())
+            .zip(kind_chunks.into_par_iter()),
+        )
+        .for_each(fill_blob_chunk);
+    } else {
+      blob_slices
+        .iter()
+        .copied()
+        .zip(blob_data_offs.iter().copied())
+        .zip(data_chunks.into_iter().zip(addr_chunks.into_iter()))
+        .zip(
+          off_chunks
+            .into_iter()
+            .zip(len_chunks.into_iter())
+            .zip(kind_chunks.into_iter()),
+        )
+        .for_each(fill_blob_chunk);
     }
     #[cfg(target_arch = "riscv64")]
     {
-      sections.iter().map(|(_, _, b)| b2m16_prefix32(b)).collect()
+      blob_slices
+        .iter()
+        .copied()
+        .zip(blob_data_offs.iter().copied())
+        .zip(data_chunks.into_iter().zip(addr_chunks.into_iter()))
+        .zip(
+          off_chunks
+            .into_iter()
+            .zip(len_chunks.into_iter())
+            .zip(kind_chunks.into_iter()),
+        )
+        .for_each(fill_blob_chunk);
+    }
+  }
+
+  // Fill consts (§2 data, §2i SoA index, §2m cost_index, §3 anon_hints) in parallel
+  // directly into their final positions in `buf`!
+  if total_consts > 0 {
+    let (c_addrs, rem) = consts_idx_dst.split_at_mut(total_consts * 64);
+    let (c_offs, rem) = rem.split_at_mut(total_consts * 8);
+    let (c_lens, c_flags) = rem.split_at_mut(total_consts * 4);
+
+    let data_chunks = split_mut_by_sizes(
+      consts_data_dst,
+      const_metas.iter().map(|m| m.data_bytes),
+    );
+    let addr_chunks =
+      split_mut_by_sizes(c_addrs, const_metas.iter().map(|m| m.rows * 64));
+    let off_chunks =
+      split_mut_by_sizes(c_offs, const_metas.iter().map(|m| m.rows * 8));
+    let len_chunks =
+      split_mut_by_sizes(c_lens, const_metas.iter().map(|m| m.rows * 4));
+    let flag_chunks =
+      split_mut_by_sizes(c_flags, const_metas.iter().map(|m| m.rows * 4));
+
+    let (cost_nodes_chunks, cost_limbs_chunks, cost_log2_chunks) =
+      if let Some(cdst) = cost_dst {
+        let (dn, rem) = cdst.split_at_mut(total_consts * 4);
+        let (ml, el) = rem.split_at_mut(total_consts * 4);
+        (
+          split_mut_by_sizes(dn, const_metas.iter().map(|m| m.rows * 4)),
+          split_mut_by_sizes(ml, const_metas.iter().map(|m| m.rows * 4)),
+          split_mut_by_sizes(el, const_metas.iter().map(|m| m.rows)),
+        )
+      } else {
+        (
+          (0..const_metas.len()).map(|_| &mut [][..]).collect(),
+          (0..const_metas.len()).map(|_| &mut [][..]).collect(),
+          (0..const_metas.len()).map(|_| &mut [][..]).collect(),
+        )
+      };
+
+    let hint_chunks = if let Some(hdst) = hints_dst {
+      hdst[0] = u8::from(use_sparse_hints);
+      let body = &mut hdst[1..];
+      if use_sparse_hints {
+        split_mut_by_sizes(body, const_metas.iter().map(|m| m.hints * 8))
+      } else {
+        split_mut_by_sizes(body, const_metas.iter().map(|m| m.rows * 4))
+      }
+    } else {
+      (0..const_metas.len()).map(|_| &mut [][..]).collect()
+    };
+
+    struct ConstWriteTask<'a> {
+      idxs: &'a [u32],
+      base_row: usize,
+      base_data_off: usize,
+      d_out: &'a mut [u8],
+      a_out: &'a mut [u8],
+      o_out: &'a mut [u8],
+      l_out: &'a mut [u8],
+      f_out: &'a mut [u8],
+      dn_out: &'a mut [u8],
+      ml_out: &'a mut [u8],
+      el_out: &'a mut [u8],
+      h_out: &'a mut [u8],
+    }
+
+    let mut tasks: Vec<ConstWriteTask<'_>> =
+      Vec::with_capacity(const_slices.len());
+    for (
+      ((((((((idxs, base_row), base_data_off), d_out), a_out), o_out), l_out), f_out), (dn_out, ml_out, el_out)),
+      h_out,
+    ) in const_slices
+      .iter()
+      .copied()
+      .zip(const_row_offs.iter().copied())
+      .zip(const_data_offs.iter().copied())
+      .zip(data_chunks)
+      .zip(addr_chunks)
+      .zip(off_chunks)
+      .zip(len_chunks)
+      .zip(flag_chunks)
+      .zip(
+        cost_nodes_chunks
+          .into_iter()
+          .zip(cost_limbs_chunks)
+          .zip(cost_log2_chunks)
+          .map(|((a, b), c)| (a, b, c)),
+      )
+      .zip(hint_chunks)
+    {
+      tasks.push(ConstWriteTask {
+        idxs,
+        base_row,
+        base_data_off,
+        d_out,
+        a_out,
+        o_out,
+        l_out,
+        f_out,
+        dn_out,
+        ml_out,
+        el_out,
+        h_out,
+      });
+    }
+
+    let run_task = |t: ConstWriteTask<'_>| {
+      let mut d_pos = 0usize;
+      let mut h_pos = 0usize;
+      for (i, &idx) in t.idxs.iter().enumerate() {
+        let row = &consts[idx as usize];
+        let blen = row.bytes.len();
+        t.d_out[d_pos..d_pos + blen].copy_from_slice(&row.bytes);
+        let abs_off = (t.base_data_off + d_pos) as u64;
+        d_pos += blen;
+
+        t.a_out[i * 64..(i + 1) * 64].copy_from_slice(&row.addr);
+        t.o_out[i * 8..(i + 1) * 8].copy_from_slice(&abs_off.to_le_bytes());
+        t.l_out[i * 4..(i + 1) * 4]
+          .copy_from_slice(&(blen as u32).to_le_bytes());
+        t.f_out[i * 4..(i + 1) * 4].copy_from_slice(&row.flags.to_le_bytes());
+
+        if has_cost {
+          let cr = row.cost.unwrap_or_default();
+          t.dn_out[i * 4..(i + 1) * 4]
+            .copy_from_slice(&cr.dag_nodes.to_le_bytes());
+          t.ml_out[i * 4..(i + 1) * 4]
+            .copy_from_slice(&cr.max_nat_limbs.to_le_bytes());
+          t.el_out[i] = cr.est_trace_log2;
+        }
+        if total_hints > 0 {
+          if use_sparse_hints {
+            if let Some(hv) = row.hint {
+              let rank = (t.base_row + i) as u32;
+              t.h_out[h_pos..h_pos + 4].copy_from_slice(&rank.to_le_bytes());
+              t.h_out[h_pos + 4..h_pos + 8].copy_from_slice(&hv.to_le_bytes());
+              h_pos += 8;
+            }
+          } else {
+            let hv = row.hint.unwrap_or(0);
+            t.h_out[i * 4..(i + 1) * 4].copy_from_slice(&hv.to_le_bytes());
+          }
+        }
+      }
+    };
+
+    #[cfg(not(target_arch = "riscv64"))]
+    if parallel && tasks.len() > 1 {
+      use rayon::prelude::*;
+      tasks.into_par_iter().with_min_len(4).for_each(run_task);
+    } else {
+      tasks.into_iter().for_each(run_task);
+    }
+    #[cfg(target_arch = "riscv64")]
+    {
+      tasks.into_iter().for_each(run_task);
+    }
+  }
+
+  // Copy remaining optional sections directly into `buf`.
+  if let (Some(dst), Some(rb)) = (role_dst, role_binding) {
+    dst.copy_from_slice(rb);
+  }
+  if let Some(dst) = asm_dst {
+    let mut pos = 0usize;
+    for bucket in asm_buckets {
+      for &idx in bucket {
+        dst[pos..pos + 64].copy_from_slice(&assumptions[idx as usize]);
+        pos += 64;
+      }
+    }
+  }
+  if let Some(dst) = comms_dst {
+    let mut pos = 0usize;
+    for bucket in comm_buckets {
+      for &idx in bucket {
+        let cm = &comms[idx as usize];
+        dst[pos..pos + 64].copy_from_slice(&cm.commit);
+        dst[pos + 64..pos + 128].copy_from_slice(&cm.secret);
+        dst[pos + 128..pos + 192].copy_from_slice(&cm.payload);
+        pos += 192;
+      }
+    }
+  }
+  if let (Some(dst), Some(cm)) = (cmeta_dst, circuit_meta) {
+    dst.copy_from_slice(cm);
+  }
+
+  // Compute all section B2M16 digests (parallel across sections AND across 16 KiB
+  // chunks inside large sections) concurrently with L1-blocked parallel MerkleV1!
+  let const_addrs_slice = &buf[consts_idx_off..consts_idx_off + total_consts * 64];
+  let (digests, stored_root): (Vec<[u8; 32]>, Digest64) = {
+    #[cfg(not(target_arch = "riscv64"))]
+    if parallel {
+      use rayon::prelude::*;
+      let buf_ref: &[u8] = &buf;
+      rayon::join(
+        || {
+          plans
+            .par_iter()
+            .map(|p| b2m16_prefix32_in_pool(&buf_ref[p.off..p.off + p.len], true))
+            .collect()
+        },
+        || merkle_root_v1_from_addr_bytes_in_pool(const_addrs_slice, true),
+      )
+    } else {
+      (
+        plans
+          .iter()
+          .map(|p| b2m16_prefix32_in_pool(&buf[p.off..p.off + p.len], false))
+          .collect(),
+        merkle_root_v1_from_addr_bytes_in_pool(const_addrs_slice, false),
+      )
+    }
+    #[cfg(target_arch = "riscv64")]
+    {
+      (
+        plans
+          .iter()
+          .map(|p| b2m16_prefix32_in_pool(&buf[p.off..p.off + p.len], false))
+          .collect(),
+        merkle_root_v1_from_addr_bytes_in_pool(const_addrs_slice, false),
+      )
     }
   };
 
-  let hdr = header_bytes();
-  let mut buf = Vec::with_capacity(
-    SECTION_ALIGN
-      + sections.iter().map(|(_, _, b)| align64(b.len())).sum::<usize>()
-      + align64(DIR_HEADER_SIZE + sections.len() * DIR_ENTRY_SIZE)
-      + FOOTER_SIZE,
-  );
-  // 16-byte fixed prefix padded to 64 bytes.
-  buf.extend_from_slice(&hdr);
-  buf.extend_from_slice(&flags.to_le_bytes());
-  buf.extend_from_slice(&0u64.to_le_bytes());
-  pad_to_64(&mut buf);
-
-  let mut dir = Vec::with_capacity(sections.len());
-  for ((id, count, payload), digest) in sections.into_iter().zip(digests) {
-    pad_to_64(&mut buf);
-    let off = buf.len() as u64;
-    let len = payload.len() as u64;
-    buf.extend_from_slice(&payload);
-    pad_to_64(&mut buf);
-    dir.push(DirEntry64 {
-      id,
+  // Write §D directory directly into `buf`.
+  buf[dir_off..dir_off + 4].copy_from_slice(&(plans.len() as u32).to_le_bytes());
+  buf[dir_off + 4..dir_off + 8].copy_from_slice(&0u32.to_le_bytes());
+  buf[dir_off + 8..dir_off + 72].copy_from_slice(&stored_root);
+  for (i, (plan, digest)) in plans.iter().zip(digests).enumerate() {
+    let entry = DirEntry64 {
+      id: plan.id,
       flags: 0,
-      off,
-      len,
-      count,
+      off: plan.off as u64,
+      len: plan.len as u64,
+      count: plan.count,
       b2m16_prefix32: digest,
-    });
+    };
+    let e_off = dir_off + DIR_HEADER_SIZE + i * DIR_ENTRY_SIZE;
+    entry.encode_into(&mut buf[e_off..e_off + DIR_ENTRY_SIZE]);
   }
 
-  // §D directory.
-  let stored_root = merkle_root_v1(&c_addrs_vec);
-  let mut dir_bytes = Vec::with_capacity(DIR_HEADER_SIZE + dir.len() * DIR_ENTRY_SIZE);
-  dir_bytes.extend_from_slice(&(dir.len() as u32).to_le_bytes());
-  dir_bytes.extend_from_slice(&0u32.to_le_bytes());
-  dir_bytes.extend_from_slice(&stored_root);
-  for entry in &dir {
-    entry.encode(&mut dir_bytes);
-  }
-  pad_to_64(&mut buf);
-  let dir_off = buf.len() as u64;
-  let dir_len = dir_bytes.len() as u64;
-  buf.extend_from_slice(&dir_bytes);
-  pad_to_64(&mut buf);
-
-  // Fixed 64-byte footer.
+  // Write fixed 64-byte footer directly into `buf`.
   let mut footer_core = [0u8; 24];
-  footer_core[0..8].copy_from_slice(&dir_off.to_le_bytes());
-  footer_core[8..16].copy_from_slice(&dir_len.to_le_bytes());
-  footer_core[16..20].copy_from_slice(&c.main_rank.to_le_bytes());
+  footer_core[0..8].copy_from_slice(&(dir_off as u64).to_le_bytes());
+  footer_core[8..16].copy_from_slice(&(dir_len as u64).to_le_bytes());
+  footer_core[16..20].copy_from_slice(&main_rank.to_le_bytes());
   footer_core[20..24].copy_from_slice(&flags.to_le_bytes());
   let mut footer_pre = [0u8; 24 + 64];
   footer_pre[..24].copy_from_slice(&footer_core);
   footer_pre[24..88].copy_from_slice(&stored_root);
-  let footer_digest = b2m16_prefix32(&footer_pre);
+  let footer_digest = b2m16_prefix32_seq(&footer_pre);
 
-  buf.extend_from_slice(&footer_core);
-  buf.extend_from_slice(&footer_digest);
-  buf.extend_from_slice(&hdr);
-  buf.extend_from_slice(&0u32.to_le_bytes());
+  buf[footer_off..footer_off + 24].copy_from_slice(&footer_core);
+  buf[footer_off + 24..footer_off + 56].copy_from_slice(&footer_digest);
+  buf[footer_off + 56..footer_off + 60].copy_from_slice(&hdr);
+  buf[footer_off + 60..footer_off + 64].copy_from_slice(&0u32.to_le_bytes());
+
   Ok(buf)
 }
 
@@ -749,7 +1532,7 @@ impl IxeV6Reader {
     let mut footer_pre = [0u8; 24 + 64];
     footer_pre[..24].copy_from_slice(&bytes[f_off..f_off + 24]);
     footer_pre[24..88].copy_from_slice(&stored_root);
-    if b2m16_prefix32(&footer_pre) != footer_digest {
+    if b2m16_prefix32_seq(&footer_pre) != footer_digest {
       return Err(SoaRadixError::FooterDigestMismatch);
     }
 
@@ -762,7 +1545,6 @@ impl IxeV6Reader {
     let mut blobs_data_len = 0usize;
     let mut blobs_idx_off = 0usize;
     let mut blob_count = 0usize;
-    let mut const_addrs_for_merkle: Vec<Digest64> = Vec::new();
 
     for i in 0..n_secs {
       let e = DirEntry64::decode(bytes, dir_off_u + DIR_HEADER_SIZE + i * DIR_ENTRY_SIZE)?;
@@ -777,7 +1559,7 @@ impl IxeV6Reader {
         });
       }
       let payload = &bytes[off_u..end_u];
-      if verify_digests && b2m16_prefix32(payload) != e.b2m16_prefix32 {
+      if verify_digests && b2m16_prefix32_seq(payload) != e.b2m16_prefix32 {
         return Err(SoaRadixError::SectionDigestMismatch { id: e.id });
       }
       let cnt_u = usize::try_from(e.count).map_err(|_| SoaRadixError::OffsetOverflow)?;
@@ -798,19 +1580,21 @@ impl IxeV6Reader {
           consts_idx_off = off_u;
           const_count = cnt_u;
           if verify_digests {
-            const_addrs_for_merkle.reserve(cnt_u);
-            for j in 0..cnt_u {
-              let mut a = [0u8; 64];
-              a.copy_from_slice(&payload[j * 64..(j + 1) * 64]);
-              if let Some(prev) = const_addrs_for_merkle.last() {
-                if a == *prev {
-                  return Err(SoaRadixError::DuplicateKey { section: "consts_idx", index: j });
-                }
-                if a < *prev {
-                  return Err(SoaRadixError::UnsortedKeys { section: "consts_idx", index: j });
-                }
+            for j in 1..cnt_u {
+              let prev = &payload[(j - 1) * 64..j * 64];
+              let cur = &payload[j * 64..(j + 1) * 64];
+              if cur == prev {
+                return Err(SoaRadixError::DuplicateKey {
+                  section: "consts_idx",
+                  index: j,
+                });
               }
-              const_addrs_for_merkle.push(a);
+              if cur < prev {
+                return Err(SoaRadixError::UnsortedKeys {
+                  section: "consts_idx",
+                  index: j,
+                });
+              }
             }
           }
         },
@@ -835,8 +1619,14 @@ impl IxeV6Reader {
       entries.push(e);
     }
 
-    if verify_digests && merkle_root_v1(&const_addrs_for_merkle) != stored_root {
-      return Err(SoaRadixError::MerkleRootMismatch);
+    if verify_digests {
+      let const_addr_bytes =
+        &bytes[consts_idx_off..consts_idx_off + const_count * 64];
+      if merkle_root_v1_from_addr_bytes_in_pool(const_addr_bytes, false)
+        != stored_root
+      {
+        return Err(SoaRadixError::MerkleRootMismatch);
+      }
     }
 
     // Build 256-bucket MSB radix boundary table in O(256 log N) (~0.02 ms on 100k).

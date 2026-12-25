@@ -1,10 +1,13 @@
+use std::sync::Mutex;
 use std::time::Instant;
+
+static BENCH_LOCK: Mutex<()> = Mutex::new(());
 
 use ix_common::b2m16;
 use ix_common::domain::Digest64;
 use ixon::soa_radix::{
   BlobEntryV6, CommEntry192, ConstEntryV6, CostRowV6, FOOTER_SIZE, IxeContainerV6, IxeV6Reader,
-  SoaRadixError, encode_ixe_v6_parallel, encode_ixe_v6_sorted,
+  SoaRadixError, b2m16_root_parallel, encode_ixe_v6_parallel, encode_ixe_v6_sorted,
 };
 
 /// Pure Rust FIPS 180-4 SHA-256 (avoids touching workspace `Cargo.toml`).
@@ -139,7 +142,25 @@ fn sha256_matches_fips_180_4_vector() {
 }
 
 #[test]
+fn b2m16_parallel_root_bit_identical_to_sequential_boundaries() {
+  let sizes = [
+    0usize, 1, 127, 128, 129, 16_383, 16_384, 16_385, 32_768, 49_152, 65_535, 65_536, 65_537,
+    131_072, 262_144, 1_048_576, 1_100_000,
+  ];
+  for size in sizes {
+    let data: Vec<u8> = (0..size)
+      .map(|i| u8::try_from((i.wrapping_mul(131).wrapping_add(17)) & 0xFF).unwrap())
+      .collect();
+    let expected = b2m16::root(&data);
+    assert_eq!(b2m16_root_parallel(&data, 1), expected, "1T mismatch at size={size}");
+    assert_eq!(b2m16_root_parallel(&data, 16), expected, "16T mismatch at size={size}");
+    assert_eq!(b2m16_root_parallel(&data, 64), expected, "64T mismatch at size={size}");
+  }
+}
+
+#[test]
 fn roundtrip_100k_determinism_sha256_and_fast_mmap_lookup() {
+  let _bench_guard = BENCH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
   const N: usize = 100_000;
   let c1 = build_synthetic_container(N, 0);
   let mut c16 = build_synthetic_container(N, 0);
@@ -147,9 +168,21 @@ fn roundtrip_100k_determinism_sha256_and_fast_mmap_lookup() {
   let mut c64 = build_synthetic_container(N, 0);
   c64.consts.sort_by_key(|r| r.addr[31]); // Scrambled order.
 
+  // Warm up thread pools once so timings measure steady-state encode work.
+  let _ = encode_ixe_v6_parallel(build_synthetic_container(1024, 0), 16).unwrap();
+  let _ = encode_ixe_v6_parallel(build_synthetic_container(1024, 0), 64).unwrap();
+
+  let t1 = Instant::now();
   let b1 = encode_ixe_v6_parallel(c1, 1).expect("encode 1t");
+  let d1 = t1.elapsed();
+
+  let t16 = Instant::now();
   let b16 = encode_ixe_v6_parallel(c16, 16).expect("encode 16t");
+  let d16 = t16.elapsed();
+
+  let t64 = Instant::now();
   let b64 = encode_ixe_v6_parallel(c64, 64).expect("encode 64t");
+  let d64 = t64.elapsed();
 
   assert_eq!(&b1[..4], &[0xE9, 0x00, 0x00, 0x06]);
   let h1 = sha256(&b1);
@@ -157,11 +190,31 @@ fn roundtrip_100k_determinism_sha256_and_fast_mmap_lookup() {
   let h64 = sha256(&b64);
   assert_eq!(h1, h16, "1t vs 16t SHA-256 mismatch");
   assert_eq!(h1, h64, "1t vs 64t SHA-256 mismatch");
+  // Pin bit-identity against pre-parallelization baseline SHA-256!
+  assert_eq!(
+    hex32(&h1),
+    "d985a42885e6e9714e57bdb75dfe6589d2e9de3f07e97ccb2762cdf24868d2f5",
+    "100k SHA-256 drifted from canonical baseline"
+  );
   eprintln!(
-    ".ixe v6 100k deterministic SHA-256 (1t == 16t == 64t): {} ({} bytes)",
+    ".ixe v6 100k write: 1T={:?}, 16T={:?} ({:.2}x), 64T={:?} ({:.2}x) | SHA-256={} ({} bytes)",
+    d1,
+    d16,
+    d1.as_secs_f64() / d16.as_secs_f64(),
+    d64,
+    d1.as_secs_f64() / d64.as_secs_f64(),
     hex32(&h1),
     b1.len()
   );
+
+  // Also check `encode_ixe_v6_sorted` produces bit-identical bytes.
+  let mut c_sorted = build_synthetic_container(N, 0);
+  c_sorted.blobs.sort_by(|a, b| a.addr.cmp(&b.addr));
+  c_sorted.consts.sort_by(|a, b| a.addr.cmp(&b.addr));
+  c_sorted.assumptions.sort();
+  c_sorted.comms.sort_by(|a, b| a.commit.cmp(&b.commit));
+  let b_sorted = encode_ixe_v6_sorted(&c_sorted).expect("encode sorted");
+  assert_eq!(sha256(&b_sorted), h1, "encode_ixe_v6_sorted SHA-256 mismatch");
 
   // Write to temp file and benchmark mmap open + 10,000 random radix lookups.
   let tmp_path = std::env::temp_dir().join(format!("ix_soa_radix_100k_{}.ixe", std::process::id()));
@@ -210,6 +263,66 @@ fn roundtrip_100k_determinism_sha256_and_fast_mmap_lookup() {
   assert_eq!(verified.blob_at(0).unwrap().2.len(), 16);
 
   let _ = std::fs::remove_file(&tmp_path);
+}
+
+#[test]
+fn parallel_write_500k_determinism_and_scaling() {
+  let _bench_guard = BENCH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+  const N: usize = 500_000;
+  let base = build_synthetic_container(N, 0);
+  let mut c16 = base.clone();
+  c16.consts.reverse();
+  let mut c64 = base.clone();
+  c64.consts.sort_by_key(|r| r.addr[17]);
+
+  // Warm up thread pools so benchmark reflects steady-state parallel throughput.
+  let _ = encode_ixe_v6_parallel(build_synthetic_container(1024, 0), 16).unwrap();
+  let _ = encode_ixe_v6_parallel(build_synthetic_container(1024, 0), 64).unwrap();
+
+  let t1 = Instant::now();
+  let b1 = encode_ixe_v6_parallel(base, 1).expect("encode 500k 1t");
+  let d1 = t1.elapsed();
+
+  let t16 = Instant::now();
+  let b16 = encode_ixe_v6_parallel(c16, 16).expect("encode 500k 16t");
+  let d16 = t16.elapsed();
+
+  let t64 = Instant::now();
+  let b64 = encode_ixe_v6_parallel(c64, 64).expect("encode 500k 64t");
+  let d64 = t64.elapsed();
+
+  let h1 = sha256(&b1);
+  let h16 = sha256(&b16);
+  let h64 = sha256(&b64);
+  assert_eq!(h1, h16, "500k 1t vs 16t SHA-256 mismatch");
+  assert_eq!(h1, h64, "500k 1t vs 64t SHA-256 mismatch");
+
+  let speedup16 = d1.as_secs_f64() / d16.as_secs_f64();
+  let speedup64 = d1.as_secs_f64() / d64.as_secs_f64();
+  eprintln!(
+    ".ixe v6 500k write: 1T={:?}, 16T={:?} ({:.2}x), 64T={:?} ({:.2}x) | SHA-256={} ({} bytes)",
+    d1,
+    d16,
+    speedup16,
+    d64,
+    speedup64,
+    hex32(&h1),
+    b1.len()
+  );
+
+  // Verify container parses cleanly with full digest + MerkleV1 verification.
+  let reader = IxeV6Reader::from_bytes(b64, true).expect("500k verified open");
+  assert_eq!(reader.const_count(), N);
+  assert_eq!(reader.blob_count(), 16);
+
+  // Multi-core execution must improve throughput on multi-core hosts.
+  let hw = std::thread::available_parallelism().map(usize::from).unwrap_or(1);
+  if hw >= 4 {
+    assert!(
+      d16 < d1,
+      "expected 16T ({d16:?}) to beat 1T ({d1:?}) on {hw}-core host"
+    );
+  }
 }
 
 #[test]
