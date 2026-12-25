@@ -49,18 +49,12 @@ symbol that no library defines, so a binary that links them fails. -/
 -- proved `@[csimp]` replacements to the unruled list (all admitted by
 -- `Ix.Kernel.Audit.runtimeRulings` in the checks below).
 /-- error: project-level execution replacements reached from [Ix.Cert.compile]:
-[Address.admissionHash,
- Ix.groundExpr,
+[Ix.groundExpr,
  Ix.groundLevel,
  Ixon.getTagN,
  Ixon.getTagN0Values,
  Ixon.putTagN,
  instBEqAddress.beq,
- Blake3.Rust.hasherFinalize,
- Blake3.Rust.hasherInit,
- Blake3.Rust.hasherInitDeriveKey,
- Blake3.Rust.hasherInitKeyed,
- Blake3.Rust.hasherUpdate,
  Ix.IndFlags.hasIndOcc,
  Ix.IndFlags.replaceAllNested,
  Ix.IndFlags.replaceCtorResultHeadWithAux,
@@ -147,18 +141,12 @@ symbol that no library defines, so a binary that links them fails. -/
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.Cert.compile] #[`Init, `Std] { csimpModules := #[`Ix] }
 
 /-- error: project-level execution replacements reached from [Ix.Compile.ReadyCompile.reportIO]:
-[Address.admissionHash,
- Ix.groundExpr,
+[Ix.groundExpr,
  Ix.groundLevel,
  Ixon.getTagN,
  Ixon.getTagN0Values,
  Ixon.putTagN,
  instBEqAddress.beq,
- Blake3.Rust.hasherFinalize,
- Blake3.Rust.hasherInit,
- Blake3.Rust.hasherInitDeriveKey,
- Blake3.Rust.hasherInitKeyed,
- Blake3.Rust.hasherUpdate,
  Ix.IndFlags.hasIndOcc,
  Ix.IndFlags.replaceAllNested,
  Ix.IndFlags.replaceCtorResultHeadWithAux,
@@ -347,7 +335,6 @@ role-evidence and role-binding synthesis, frozen here. -/
  _private.Ix.CanonM.0.Ix.CanonM.leanLevelPtr.unsafe_impl_2,
  _private.Ix.CanonM.0.Ix.CanonM.leanNamePtr.unsafe_1,
  _private.Ix.CanonM.0.Ix.CanonM.leanNamePtr.unsafe_impl_2,
- _private.Ix.Ixon.0.Ixon.Env.topologicalSortNames.visit,
  Ix.RoleBinding.Evidence.egress.build,
  _private.Ix.Compile.KernelAnnotate.0.Ix.Compile.KernelAnnotate.install.unsafe_23,
  _private.Ix.Compile.KernelAnnotate.0.Ix.Compile.KernelAnnotate.install.unsafe_26,

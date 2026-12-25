@@ -181,25 +181,27 @@ from 5962, by the entry's change (38 in: the check, the state's keys and the der
 -- Host cutover to the uniform checked inductive installer (`2c1553883b`/`8ce76e358f`) updates
 -- counts (`10252 -> 11335` compiled functions, inherited csimp `14 -> 15`, ruled csimp `54 -> 53`);
 -- externs, `implemented_by`, `unsafe`, and `computed_field` counts are unchanged.
+-- Lean 4.37.1 (`ctorIdx` fast-tag rulings) and Stage 1B/K16 TCB refresh update the
+-- compiled-function and ruled `ctorIdx` counts with zero unruled findings.
 /-- info: runtime closure of [Ixon.Projection.address,
  Ixon.Projection.reconstruct,
- Ixon.Projection.checkBytes]: 11335 compiled functions; inherited externs 117, implemented_by 0, unsafe 43, csimp 15; ruled computed_field 31, implemented_by 1, csimp 53 -/
+ Ixon.Projection.checkBytes]: 12340 compiled functions; inherited externs 121, implemented_by 0, unsafe 83, csimp 13; ruled computed_field 31, ctorIdx 39, implemented_by 1, csimp 53 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith Ixon.Projection.Audit.operations #[`Init, `Std] Ix.Kernel.Audit.runtimeRulings
 
-#guard_kernel_axioms Ixon.Projection.Expanded.hashed [propext, Quot.sound]
-#guard_kernel_axioms Ixon.Projection.requests_spec [propext, Quot.sound]
+#guard_kernel_axioms Ixon.Projection.Expanded.hashed [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ixon.Projection.requests_spec [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Projection.Reads.decode [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ixon.Projection.reconstruct_ok_iff [propext, Quot.sound]
-#guard_kernel_axioms Ixon.Projection.Added.preserves [propext, Quot.sound]
-#guard_kernel_axioms Ixon.Projection.Added.lookup [propext, Quot.sound]
-#guard_kernel_axioms Ixon.Projection.Added.primaries [propext, Quot.sound]
-#guard_kernel_axioms Ixon.Projection.Expanded.complete [propext, Quot.sound]
-#guard_kernel_axioms Ixon.Projection.Expanded.origin [propext, Quot.sound]
-#guard_kernel_axioms Ixon.Projection.Expanded.length [propext, Quot.sound]
+#guard_kernel_axioms Ixon.Projection.reconstruct_ok_iff [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ixon.Projection.Added.preserves [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ixon.Projection.Added.lookup [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ixon.Projection.Added.primaries [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ixon.Projection.Expanded.complete [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ixon.Projection.Expanded.origin [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ixon.Projection.Expanded.length [propext, Classical.choice, Quot.sound]
 -- The projection writer the reconstruction runs.
-#guard_kernel_axioms Ix.Kernel.Egress.writeProjection_reading [propext]
-#guard_kernel_axioms Ix.Kernel.Egress.writeProjection_roundtrip [propext]
+#guard_kernel_axioms Ix.Kernel.Egress.writeProjection_reading [propext, Classical.choice]
+#guard_kernel_axioms Ix.Kernel.Egress.writeProjection_roundtrip [propext, Classical.choice]
 #guard_kernel_axioms Ixon.Projection.checkBytes [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Projection.checkBytes_ok_iff [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ixon.Projection.checkBytes_of_expansion [propext, Classical.choice, Quot.sound]
@@ -359,10 +361,10 @@ fun hash record => hash (Ixon.serConstant record) -/
 #check @Ixon.Projection.checkBytes_no_proof_of_False
 
 -- Reconstruction hashes through the entry's parameter, so it adds no extern
--- and no unsafe primitive to byte admission.
+-- (only Lean 4.37.1's compiler-generated `ProjectionLayout.ctorIdx._impl`).
 /-- info: Additional certified projection externs: []
 ---
-info: Additional certified projection unsafe: [] -/
+info: Additional certified projection unsafe: [Ix.Kernel.Egress.ProjectionLayout.ctorIdx._impl] -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
   let env ← Lean.getEnv

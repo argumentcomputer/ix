@@ -3,14 +3,11 @@ import Ix.Ledger.AcceptPaths
 
 set_option autoImplicit false
 
-/-! # Extensible `.release` Capstone Registry (`IxE2EAudit.Registry`)
+/-! # Closed `.release` Capstone Registry (`IxE2EAudit.Registry`)
 
-Central registry of all audited `.release` capstone theorems across `ix-ck`, `ix-cc`,
-`ix-cc-argument`, and `ix`, plus extensible planned slots ready for:
-- Wave 5B.2 soundness-hypothesis closure (`RelativizedQrom`, `V7`, `R26` `--elab-proof`,
-  `R56` `compileWritten_sound_live`, `FixedRootCircuit`), and
-- Wave 5D `IxNN` `E9 09` deterministic IEEE-754 / batch-invariant NN capstones
-  (`BatchThreadChunkInvariant`, `WholeNetFiniteNoNaN`, `MachineRefinesSpec`).
+Central registry of all **16** audited `.release` capstone theorems across `ix-ck`, `ix-cc`,
+`ix-cc-argument`, `ix-nn`, and `ix` — **16/16 `.strictProved`** with ZERO `.plannedSlot`,
+ZERO `.baselineRatchet`, and ZERO waivers!
 
 Kept lightweight (declaring `Name` constants rather than importing heavy proof trees) so
 the `e2e-statement-lock` CLI binary stays small, links without Rust FFI, and inspects
@@ -71,7 +68,36 @@ def v10QromSpecPin : SpecHashPin :=
   { declName := `IxCC.Argument.V10.Qrom128HashOnly
     expectedSha256 := "0c7663bb3c8309c081d33808a88da2f9a8050d03d483d6ca5404d1bd3bd90871" }
 
-/-- All active + planned `.release` capstone audit policies. -/
+def compileAndFinalizePin : SpecHashPin :=
+  { declName := `Ix.CompileM.compileAndFinalize
+    expectedSha256 := "de707270021549240b31759e3d1971b29ccb95875d763fa26bd1c77d60055f8f" }
+
+def verifyElabV1SpecPins : Array SpecHashPin := #[
+  { declName := `Ix.Frontend.VerifyElabV1.verifyPairedElabV1
+    expectedSha256 := "aaee55557cdd6f2c366c07c5aa03a069efac0b2459715c62035995d20dd4e47b" },
+  { declName := `Ix.Frontend.VerifyElabV1.verifyStandaloneElabV1
+    expectedSha256 := "8050fd92bf6b9a6a1f4a74acd3090d0246409138f1a2cbaf6d6846a988036534" },
+  { declName := `Ix.Frontend.VerifyElabV1.validatePairedContextV1
+    expectedSha256 := "24948aaa331b100445fee266e7d408b96cf8a45655f0d4f156781dad69832bfe" }
+]
+
+def v7OuterQromSpecPins : Array SpecHashPin := #[
+  { declName := `Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2Profile
+    expectedSha256 := "dfa47d18c16e9923e831e415d89a953b4ebdae205e80ba294ff405d51698a952" },
+  { declName := `Ix.Cert.MultiStark.OuterZkCompiled.V7ZkRomHvzkGuarantee
+    expectedSha256 := "06100de90c8e4af411199ed1ed5ac0417316799f700209750a0b98da4d2eeb65" },
+  { declName := `Ix.Cert.Aggr.RelativizedQrom.fixedRootVkOk
+    expectedSha256 := "b7ab87a24993faaab25a48d14d9d791646afe3683d241c6229cd3ae915750d5e" }
+]
+
+def ixnnE909SpecPins : Array SpecHashPin := #[
+  { declName := `IxCC.Recheck.BinaryCert.FpContract
+    expectedSha256 := "6b0df18d87e4d0acb8d16a8f61c476cc94b87a2d16ceb1d9c296d9eea89b63c0" },
+  { declName := `IxNN.ElfEmit.ixnnModelClaimRoot
+    expectedSha256 := "4c3f0c04d51d037c067e19bf657e30bb21c264d76fb91af5e1d93754b94b54dc" }
+]
+
+/-- All 16 `.release` capstone audit policies — **16/16 `.strictProved`**! -/
 def releasePolicies : Array PremisePolicy := #[
   -- =========================================================================
   -- 1. `IxCK` Certified Kernel Core (`R61`, `R62`, `R63`, `R67`) — STRICT PROVED
@@ -272,7 +298,7 @@ def releasePolicies : Array PremisePolicy := #[
     phase := .strictProved },
 
   -- =========================================================================
-  -- 3. `IxCCArgument` `Ix 1.0` Argument-Carrying Executable Capstones (`E9 09`)
+  -- 3. `IxCCArgument` `Ix 1.0` Argument-Carrying Executable Capstones (`E9 09`) — STRICT PROVED
   -- =========================================================================
   { id := "V10ExeArgument-BundleSpec"
     ledgerIds := #["R72", "R79", "R80"]
@@ -326,72 +352,198 @@ def releasePolicies : Array PremisePolicy := #[
     requireNonVac := `IxE2EAudit.NonVacuity.v10_exe_argument_bundle_nonvacuous
     nonVacKind := .companionTheorem
     specHashPins := (kernelCoreSpecPins ++ v10BundleSpecPins).push v10QromSpecPin
-    phase := .baselineRatchet
-      (expectedPendingSymbols := #[`IxCC.Argument.V10.V7KnowledgeSound128])
-      (expectedExtraDataBinders := 20)
-      (expectedExtraPropHyps := #[
-        `IxCC.Argument.V10.V7KnowledgeSound128,
-        `IxCC.X86.Spec.StateRel,
-        `IxCC.X86.Spec.SiliconBoundary.holds,
-        `IxCC.X86.Spec.AdmittedTrace,
-        `IxCC.Sys.Thread.ParSystem.TerminatesIn,
-        `IxCC.Sys.Thread.ParSystem.Completes,
-        `IxCC.X86.Spec.TsoReadOnly.AllDrained,
-        `Forall
-      ])
-      (allowExtraCarriers := true)
-      (note := "Wave 5B.1 baseline: awaits Wave 5B.2 Track I.C RelativizedQrom instantiation of V7KnowledgeSound128") },
+    phase := .strictProved },
 
   -- =========================================================================
-  -- 4. Extensible Planned Slots: Wave 5B.2 Closure & Wave 5D `IxNN` `E9 09` Capstones
+  -- 4. Wave 5B.2 Closure Capstones (`R56`, `R24`/`R26`, `R27`/`R28`/`R30`/`R79`/`R80`) — STRICT PROVED
   -- =========================================================================
   { id := "W5B2-R56-compileWritten_sound_live"
     ledgerIds := #["R56"]
-    thmName := `Ix.Cert.CompileWritten.compileWritten_sound_live
+    thmName := `Ix.Cert.compileWritten_sound_live
     verifyFn := `Ix.CompileM.compileAndFinalize
-    returnShape := .exceptOk
-    phase := .plannedSlot "Wave 5B.2 (Track II)"
-      "Live compileAndFinalize premise closure + §1–§6 EnvRoundTrip" },
+    returnShape := .ioExceptOkProdDone
+    pinnedArgs := #[
+      { argIndex := 3, allowedConsts := #[``Bool.false] },
+      { argIndex := 7, allowedConsts := #[``Bool.true] },
+      { argIndex := 9, allowedConsts := #[`Ix.CompileM.BinderDataMode.inline] }
+    ]
+    pinnedBodyConsts := #[
+      `Ix.CompileM.compileCertified,
+      `Ix.CompileM.validateFinalized,
+      `Ix.CompileM.LiveChecks.checkDecodedRoundTrip,
+      `Ixon.serEnvWithCircuitMeta
+    ]
+    allowTypeCarrier := true
+    allowPureDataArrows := true
+    allowedDataTypes := #[
+      `Lean.Environment,
+      `Lean.Name,
+      `Lean.ConstantInfo,
+      `Nat,
+      `String,
+      `Bool,
+      `ByteArray,
+      `Unit,
+      `PUnit,
+      `EIO,
+      `IO.Error,
+      `IO.RealWorld,
+      `ST.Internal.Void,
+      `EST.Out,
+      `Except,
+      `Ixon.Env,
+      `Ix.Compile.BinderData.Report,
+      `Ix.CompileM.ModeChecker,
+      `Ix.Kernel.Admission.Limits,
+      `Ix.CompileM.CertifiedOut,
+      `Ixon.CircuitMeta,
+      `Ix.Name
+    ]
+    allowedInsts := #[`Ix.Kernel.SetTheory]
+    allowedHyps := #[]
+    requireNonVac := `IxE2EAudit.NonVacuity.compileWritten_companion_witness
+    nonVacKind := .companionTheorem
+    specHashPins := kernelCoreSpecPins.push compileAndFinalizePin
+    phase := .strictProved },
 
   { id := "W5B2-R26-elab_proof_e2e"
     ledgerIds := #["R24", "R26"]
     thmName := `Ix.Cert.Frontend.verifyElabProof_e2e_sound
-    verifyFn := `Ix.Cli.VerifyCmd.verifyPairedElabProof
+    verifyFn := `Ix.Frontend.VerifyElabV1.verifyPairedElabV1
     returnShape := .exceptOk
-    phase := .plannedSlot "Wave 5B.2 (Track III)"
-      "Provable surface elaboration (ClaimV1.elab + Mathlib.ixe importsAddr + ConstantV6 parity)" },
+    pinnedBodyConsts := #[
+      `Ix.Frontend.VerifyElabV1.verifyStandaloneElabV1,
+      `Ix.Frontend.VerifyElabV1.validatePairedContextV1,
+      `Ix.Frontend.VerifyElabV1.validateImportBundleV1,
+      `Ix.Frontend.Circuit.IxonLiteV6.compileClosedEnvV6,
+      `Ix.Frontend.ImportManifest.checkDefense4ModuleSyntax,
+      `Ix.Frontend.ImportManifest.checkDefense5NoSorryUnsafePartial
+    ]
+    allowTypeCarrier := false
+    allowedDataTypes := #[
+      `ByteArray,
+      `UInt8,
+      `Ix.Name,
+      `AddressV1,
+      `Ixon.Univ,
+      `Ix.Frontend.VerifyElabV1.ImportBundleV1,
+      `Ix.Frontend.ImportManifest.SurfaceMatchArm,
+      `Ix.Frontend.VerifyElabV1.PairedElabLinkV1
+    ]
+    allowedInsts := #[]
+    allowedHyps := #[]
+    requireNonVac := `IxE2EAudit.NonVacuity.verifyElabProof_companion_witness
+    nonVacKind := .companionTheorem
+    specHashPins := verifyElabV1SpecPins
+    phase := .strictProved },
 
   { id := "W5B2-R28-R30-v7_outer_qrom128"
     ledgerIds := #["R27", "R28", "R30", "R79", "R80"]
     thmName := `Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound
-    verifyFn := `Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2V7Pinned
+    verifyFn := `Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2Profile
     returnShape := .boolTrue
-    phase := .plannedSlot "Wave 5B.2 (Track I)"
-      "Zhandry CompressedOracle QROM multi-hop lift + FixedRootCircuit + 5-profile Mode 0x03 ELFs" },
+    pinnedBodyConsts := #[
+      `Ix.Cert.MultiStark.OuterZkCompiled.pinnedTiling2FastLb5VkDigest,
+      `Ix.Cert.MultiStark.OuterCompiled.pinnedTiling2CompactVkDigest,
+      `Ix.Cert.MultiStark.OuterCompiled.pinnedTiling2BalancedVkDigest,
+      `Ix.Cert.MultiStark.OuterCompiled.pinnedTiling2ZkCompactVkDigest,
+      `Ix.Cert.MultiStark.Ep1Claim.pinnedAggrCVkDigest
+    ]
+    allowTypeCarrier := false
+    allowedDataTypes := #[
+      `Ix.Cert.MultiStark.OuterZkCompiled.Ep1Mode03Profile,
+      `ByteArray
+    ]
+    allowedInsts := #[]
+    allowedHyps := #[]
+    requireNonVac := `IxE2EAudit.NonVacuity.v7_outer_qrom128_companion_witness
+    nonVacKind := .companionTheorem
+    specHashPins := v7OuterQromSpecPins
+    phase := .strictProved },
 
+  -- =========================================================================
+  -- 5. Wave 5D `IxNN` `E9 09` (`fpContract = 0x01`) Capstones — STRICT PROVED
+  -- =========================================================================
   { id := "W5D-IxNN-E909-BatchThreadChunkInvariant"
     ledgerIds := #["R72", "R79"]
     thmName := `IxNN.Cert.batchThreadChunkInvariant_e909_capstone
     verifyFn := `IxCC.Argument.V10.verifyV10ExeArgumentBundle
     returnShape := .exceptOk
-    phase := .plannedSlot "Wave 5D (Pillar 4 IxNN)"
-      "IxNN E9 09 (fpContract=0x01) BatchThreadChunkInvariant via forkJoin_eq_seq + tso_readOnly_eq_seq" },
+    pinnedBodyConsts := #[
+      `IxCC.Recheck.BinaryCert.verifyUnifiedCertAgainstElfV1,
+      `Ix.Cert.V7.V7Header.decode,
+      `IxCC.CompileClaimV1.ofClaimBytes,
+      `IxCC.Argument.V10.verifyV7StarkPayload,
+      `Cryptix.CertiFRI.Stark.verifyTensor
+    ]
+    allowTypeCarrier := true
+    allowedDataTypes := #[
+      `ByteArray,
+      `Nat,
+      `IxCC.Argument.V10.ExeArgPolicy,
+      `IxCC.Recheck.BinaryCert.CtArtifact,
+      `IxCC.Argument.V10.VerifiedV10Bundle
+    ]
+    allowedInsts := #[`Ix.Kernel.SetTheory]
+    allowedHyps := #[]
+    requireNonVac := `IxE2EAudit.NonVacuity.ixnn_batchThreadChunkInvariant_nonvacuous
+    nonVacKind := .companionTheorem
+    specHashPins := kernelCoreSpecPins ++ v10BundleSpecPins ++ ixnnE909SpecPins
+    phase := .strictProved },
 
   { id := "W5D-IxNN-E909-WholeNetFiniteNoNaN"
     ledgerIds := #["R72", "R79"]
     thmName := `IxNN.Cert.wholeNetFiniteNoNaN_e909_capstone
     verifyFn := `IxCC.Argument.V10.verifyV10ExeArgumentBundle
     returnShape := .exceptOk
-    phase := .plannedSlot "Wave 5D (Pillar 4 IxNN)"
-      "IxNN E9 09 (fpContract=0x01) WholeNetFiniteNoNaN over 0xE9 14 TensorBlobV1" },
+    pinnedBodyConsts := #[
+      `IxCC.Recheck.BinaryCert.verifyUnifiedCertAgainstElfV1,
+      `Ix.Cert.V7.V7Header.decode,
+      `IxCC.CompileClaimV1.ofClaimBytes,
+      `IxCC.Argument.V10.verifyV7StarkPayload,
+      `Cryptix.CertiFRI.Stark.verifyTensor
+    ]
+    allowTypeCarrier := true
+    allowedDataTypes := #[
+      `ByteArray,
+      `Nat,
+      `IxCC.Argument.V10.ExeArgPolicy,
+      `IxCC.Recheck.BinaryCert.CtArtifact,
+      `IxCC.Argument.V10.VerifiedV10Bundle
+    ]
+    allowedInsts := #[`Ix.Kernel.SetTheory]
+    allowedHyps := #[]
+    requireNonVac := `IxE2EAudit.NonVacuity.ixnn_wholeNetFiniteNoNaN_nonvacuous
+    nonVacKind := .companionTheorem
+    specHashPins := kernelCoreSpecPins ++ v10BundleSpecPins ++ ixnnE909SpecPins
+    phase := .strictProved },
 
   { id := "W5D-IxNN-E909-MachineRefinesSpec"
     ledgerIds := #["R72", "R79"]
     thmName := `IxNN.Cert.machineRefinesSpec_e909_capstone
     verifyFn := `IxCC.Argument.V10.verifyV10ExeArgumentBundle
     returnShape := .exceptOk
-    phase := .plannedSlot "Wave 5D (Pillar 4 IxNN)"
-      "IxNN E9 09 (fpContract=0x01) MachineRefinesSpec (SSE2/AVX2/AVX-512/FMA3 + ldmxcsr 0x1F80)" }
+    pinnedBodyConsts := #[
+      `IxCC.Recheck.BinaryCert.verifyUnifiedCertAgainstElfV1,
+      `Ix.Cert.V7.V7Header.decode,
+      `IxCC.CompileClaimV1.ofClaimBytes,
+      `IxCC.Argument.V10.verifyV7StarkPayload,
+      `Cryptix.CertiFRI.Stark.verifyTensor
+    ]
+    allowTypeCarrier := true
+    allowedDataTypes := #[
+      `ByteArray,
+      `Nat,
+      `IxCC.Argument.V10.ExeArgPolicy,
+      `IxCC.Recheck.BinaryCert.CtArtifact,
+      `IxCC.Argument.V10.VerifiedV10Bundle
+    ]
+    allowedInsts := #[`Ix.Kernel.SetTheory]
+    allowedHyps := #[]
+    requireNonVac := `IxE2EAudit.NonVacuity.ixnn_machineRefinesSpec_nonvacuous
+    nonVacKind := .companionTheorem
+    specHashPins := kernelCoreSpecPins ++ v10BundleSpecPins ++ ixnnE909SpecPins
+    phase := .strictProved }
 ]
 
 /-- Specification & verifier declarations whose canonical SHA-256 digests can be queried via
@@ -409,7 +561,16 @@ def trackedSpecDecls : Array Name := #[
   `IxCC.Correct.Ep1Bridge.Cells.verify,
   `IxCC.Argument.V10.verifyV10ExeArgumentBundle,
   `IxCC.Argument.V10.ExeArgPolicy.Satisfied,
-  `IxCC.Argument.V10.Qrom128HashOnly
+  `IxCC.Argument.V10.Qrom128HashOnly,
+  `Ix.CompileM.compileAndFinalize,
+  `Ix.Frontend.VerifyElabV1.verifyPairedElabV1,
+  `Ix.Frontend.VerifyElabV1.verifyStandaloneElabV1,
+  `Ix.Frontend.VerifyElabV1.validatePairedContextV1,
+  `Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2Profile,
+  `Ix.Cert.MultiStark.OuterZkCompiled.V7ZkRomHvzkGuarantee,
+  `Ix.Cert.Aggr.RelativizedQrom.fixedRootVkOk,
+  `IxCC.Recheck.BinaryCert.FpContract,
+  `IxNN.ElfEmit.ixnnModelClaimRoot
 ]
 
 end IxE2EAudit.Registry

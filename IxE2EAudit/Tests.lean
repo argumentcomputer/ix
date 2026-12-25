@@ -80,6 +80,16 @@ def mockVerifySigma2 (vk : ByteArray) (x : ByteArray) :
   else
     .error "rejected"
 
+/-- Pure `IO (Except String (MockClaim × Ix.CompileM.Finalization))` mock verifier
+(exercises `VerifyReturnShape.ioExceptOkProdDone`). -/
+def mockVerifyIoProdDone (vk : ByteArray) (x : ByteArray) :
+    IO (Except String (MockClaim × Ix.CompileM.Finalization)) :=
+  fun rw =>
+    if vk == pinnedMockVk && x.size > 0 then
+      EST.Out.ok (.ok (⟨x.size⟩, .done ({} : Ixon.Env) x)) rw
+    else
+      EST.Out.ok (.error "rejected") rw
+
 /-- Soundness predicate for `MockClaim`. -/
 def MockSound (c : MockClaim) : Prop :=
   c.tag > 0
@@ -111,6 +121,32 @@ theorem good_mock_sigma2_capstone (x : ByteArray) (c1 c2 : MockClaim)
     simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
     exact ⟨hcond.2, Nat.succ_pos _⟩
   · cases h
+
+theorem good_mock_io_done_nonvac (rw : ST.Internal.Void IO.RealWorld) :
+    ∃ (x : ByteArray) (rw' : ST.Internal.Void IO.RealWorld)
+      (c : MockClaim) (art : Ixon.Env) (bs : ByteArray),
+      mockVerifyIoProdDone pinnedMockVk x rw = EST.Out.ok (.ok (c, .done art bs)) rw' :=
+  ⟨ByteArray.mk #[0x49], rw, ⟨1⟩, ({} : Ixon.Env), ByteArray.mk #[0x49], rfl⟩
+
+theorem good_mock_io_done_capstone (x : ByteArray) (rw rw' : ST.Internal.Void IO.RealWorld)
+    (c : MockClaim) (art : Ixon.Env) (bs : ByteArray)
+    (h : mockVerifyIoProdDone pinnedMockVk x rw = EST.Out.ok (.ok (c, .done art bs)) rw') :
+    MockSound c ∧ art = ({} : Ixon.Env) ∧ bs.size > 0 := by
+  unfold mockVerifyIoProdDone at h
+  split at h
+  · rename_i hcond
+    cases h
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
+    exact ⟨hcond.2, rfl, hcond.2⟩
+  · cases h
+
+-- Bad 18: `ioExceptOkProdDone` capstone ignoring payload output `bs` in conclusion
+theorem bad_io_done_unused_bytes (x : ByteArray) (rw rw' : ST.Internal.Void IO.RealWorld)
+    (c : MockClaim) (art : Ixon.Env) (bs : ByteArray)
+    (h : mockVerifyIoProdDone pinnedMockVk x rw = EST.Out.ok (.ok (c, .done art bs)) rw') :
+    MockSound c ∧ art = ({} : Ixon.Env) :=
+  let hg := good_mock_io_done_capstone x rw rw' c art bs h
+  ⟨hg.1, hg.2.1⟩
 
 /-- Constructive positive-accept companion non-vacuity witness: proves `mockVerify pinnedMockVk`
 genuinely accepts concrete input `#[0x49, 0x78]` with claim `⟨2⟩`. -/
@@ -262,6 +298,17 @@ theorem bad_banned_v7_db_extraction (x : ByteArray) (c : MockClaim)
     (hv : mockVerify pinnedMockVk x = .ok c) : MockSound c :=
   good_mock_capstone x c hv
 
+-- Bad 17: Banned real `IxCC.Argument.V10.V7KnowledgeSound128` release-banned symbol
+theorem bad_banned_v7_knowledge_sound_128
+    (x : ByteArray) (c : MockClaim)
+    (_hks : ∀ (q : IxCC.Argument.V10.Qrom128HashOnly)
+              (b : IxCC.Argument.V10.VerifiedV10Bundle)
+              (coreExe : ByteArray) (extEnv? extEq? : Option ByteArray)
+              (limits : Ix.Kernel.Admission.Limits) (ll : IxCC.Rt.Rc.Array.ListLayout),
+              IxCC.Argument.V10.V7KnowledgeSound128 q b coreExe extEnv? extEq? limits ll)
+    (hv : mockVerify pinnedMockVk x = .ok c) : MockSound c :=
+  good_mock_capstone x c hv
+
 -- Bad non-vacuity witnesses:
 theorem bad_nonvac_vacuous (_hf : False) :
     ∃ (x : ByteArray) (c : MockClaim), mockVerify pinnedMockVk x = .ok c :=
@@ -379,7 +426,21 @@ def negativeControlCases : Array NegativeControlCase := #[
     expectedKind := .dataBijectionMismatch },
   { label := "NC24-banned-V7DbExtractionWitness"
     policy := baseMockPolicy "NC24" `IxE2EAudit.Tests.bad_banned_v7_db_extraction
-    expectedKind := .bannedSymbol }
+    expectedKind := .bannedSymbol },
+  { label := "NC25-ioExceptOkProdDone-unused-bytes"
+    policy := {
+      id := "NC25"
+      thmName := `IxE2EAudit.Tests.bad_io_done_unused_bytes
+      verifyFn := `IxE2EAudit.Tests.mockVerifyIoProdDone
+      returnShape := .ioExceptOkProdDone
+      pinnedArgs := #[{ argIndex := 0, allowedConsts := #[`IxE2EAudit.Tests.pinnedMockVk] }]
+      allowTypeCarrier := false
+      allowedDataTypes := #[`ByteArray, `ST.Internal.Void, `IO.RealWorld, `IxE2EAudit.Tests.MockClaim, `Ixon.Env]
+      requireNonVac := `IxE2EAudit.Tests.good_mock_io_done_nonvac
+      nonVacKind := .positiveAccept
+      phase := .strictProved
+    }
+    expectedKind := .unusedOutputInConclusion }
 ]
 
 /-- Result of running the full positive + adversarial negative control self-test suite. -/
@@ -470,6 +531,27 @@ def runSelfTests : MetaM SelfTestResult := do
   else
     fails := fails.push s!"PC04 unexpectedly failed:\n{repSig.render true}"
 
+  -- Positive Control 5: `.ioExceptOkProdDone` mock capstone with pinned VK + positive accept witness.
+  let posIoPol : PremisePolicy := {
+    id := "PC05-good-ioExceptOkProdDone"
+    thmName := `IxE2EAudit.Tests.good_mock_io_done_capstone
+    verifyFn := `IxE2EAudit.Tests.mockVerifyIoProdDone
+    returnShape := .ioExceptOkProdDone
+    pinnedArgs := #[{ argIndex := 0, allowedConsts := #[`IxE2EAudit.Tests.pinnedMockVk] }]
+    allowTypeCarrier := false
+    allowedDataTypes := #[`ByteArray, `ST.Internal.Void, `IO.RealWorld, `IxE2EAudit.Tests.MockClaim, `Ixon.Env]
+    requireNonVac := `IxE2EAudit.Tests.good_mock_io_done_nonvac
+    nonVacKind := .companionTheorem
+    phase := .strictProved
+  }
+  let (repIo, cache') ← auditCapstone .strictRelease posIoPol cache
+  cache := cache'
+  if repIo.status == .passedStrict then
+    passed := passed + 1
+    logs := logs.push "  [OK] PC05 (strictRelease): `.ioExceptOkProdDone` mock capstone passed"
+  else
+    fails := fails.push s!"PC05 unexpectedly failed:\n{repIo.render true}"
+
   -- Negative Controls 1..18 (real compiled bad theorems).
   for nc in negativeControlCases do
     let (rep, cache') ← auditCapstone .strictRelease nc.policy cache
@@ -514,17 +596,16 @@ def runSelfTests : MetaM SelfTestResult := do
     else
       fails := fails.push s!"{label}: failed to catch `{badSym}` (expr={caughtExpr}, ax={caughtAx})"
 
-  -- Negative Control 22: `strictRelease` MUST reject baseline `v10_exe_argument_capstone` (`V7KnowledgeSound128`).
-  match IxE2EAudit.Registry.releasePolicies.find? (·.id == "V10ExeArgument-Capstone") with
-  | none => fails := fails.push "NC22: missing V10ExeArgument-Capstone policy"
-  | some pol =>
-    let (rep, cache') ← auditCapstone .strictRelease pol cache
-    cache := cache'
-    if !rep.ok && rep.issues.any (fun i => i.kind == .bannedSymbol && i.symbol? == some `IxCC.Argument.V10.V7KnowledgeSound128) then
-      passed := passed + 1
-      logs := logs.push "  [CAUGHT] NC22-strict-release-rejects-V7KnowledgeSound128 -> bannedSymbol"
-    else
-      fails := fails.push s!"NC22: strictRelease failed to reject V7KnowledgeSound128:\n{rep.render true}"
+  -- Negative Control 22: `strictRelease` MUST reject banned `IxCC.Argument.V10.V7KnowledgeSound128`.
+  let nc22Pol := baseMockPolicy "NC22-banned-V7KnowledgeSound128"
+    `IxE2EAudit.Tests.bad_banned_v7_knowledge_sound_128
+  let (rep22, cache') ← auditCapstone .strictRelease nc22Pol cache
+  cache := cache'
+  if !rep22.ok && rep22.issues.any (fun i => i.kind == .bannedSymbol && i.symbol? == some `IxCC.Argument.V10.V7KnowledgeSound128) then
+    passed := passed + 1
+    logs := logs.push "  [CAUGHT] NC22-strict-release-rejects-V7KnowledgeSound128 -> bannedSymbol"
+  else
+    fails := fails.push s!"NC22: strictRelease failed to reject V7KnowledgeSound128:\n{rep22.render true}"
 
   return { passedCount := passed, failedMessages := fails, logLines := logs }
 

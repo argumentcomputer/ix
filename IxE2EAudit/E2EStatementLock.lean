@@ -268,74 +268,131 @@ partial def isAllowedDataType (pol : PremisePolicy) (stopConsts : NameSet)
 
 private inductive VerifyEqResult where
   | notVerifyEq
-  | matched (seenInputs : FVarIdSet) (outFVars : Array FVarId)
+  | matched (seenInputs : FVarIdSet) (outFVars : Array FVarId) (mustUseOutFVars : Array FVarId)
   | invalid (issue : AuditIssue)
 
-/-- Check that `rhs` matches `pol.returnShape` and extract its disjoint output data fvars. -/
+/-- Check that `rhs` matches `pol.returnShape` and extract its disjoint output data fvars
+`(allOutFVars, mustUseInConclusionFVars)`. For `.ioExceptOkProdDone`, the `EST.Out.ok`
+final state token `rw'` is verified to have type `ST.Internal.Void IO.RealWorld` so ONLY
+the `IO` world state token is exempt from appearing in the conclusion while all payload
+outputs (`out`, `artifact`, `bytes`) MUST appear in the conclusion. -/
 private def matchVerifyRhs (pol : PremisePolicy) (rhs : Expr)
-    (dataFVars seenInputs : FVarIdSet) : Except AuditIssue (Array FVarId) := do
+    (dataFVars seenInputs : FVarIdSet) : MetaM (Except AuditIssue (Array FVarId × Array FVarId)) := do
   match pol.returnShape with
   | .boolTrue =>
     unless rhs.isConstOf ``Bool.true do
-      throw { kind := .invalidVerifyEq
-              message := s!"RHS of `{pol.verifyFn}` must be `Bool.true`, got `{rhs}`" }
-    return #[]
+      return .error { kind := .invalidVerifyEq
+                      message := s!"RHS of `{pol.verifyFn}` must be `Bool.true`, got `{rhs}`" }
+    return .ok (#[], #[])
   | .exceptOk =>
     unless rhs.isAppOfArity ``Except.ok 3 do
-      throw { kind := .invalidVerifyEq
-              message := s!"RHS of `{pol.verifyFn}` must be `Except.ok <outFVar>`, got `{rhs}`" }
+      return .error { kind := .invalidVerifyEq
+                      message := s!"RHS of `{pol.verifyFn}` must be `Except.ok <outFVar>`, got `{rhs}`" }
     let outArg := rhs.appArg!.consumeMData
     let .fvar outId := outArg
-      | throw { kind := .invalidVerifyEq
-                message := s!"`Except.ok` argument must be an output fvar, got `{outArg}`" }
+      | return .error { kind := .invalidVerifyEq
+                        message := s!"`Except.ok` argument must be an output fvar, got `{outArg}`" }
     unless dataFVars.contains outId do
-      throw { kind := .dataBijectionMismatch
-              message := s!"output of `{pol.verifyFn}` is not a whitelisted data binder" }
+      return .error { kind := .dataBijectionMismatch
+                      message := s!"output of `{pol.verifyFn}` is not a whitelisted data binder" }
     if seenInputs.contains outId then
-      throw { kind := .dataBijectionMismatch
-              message := s!"output fvar of `{pol.verifyFn}` aliases an input fvar" }
-    return #[outId]
+      return .error { kind := .dataBijectionMismatch
+                      message := s!"output fvar of `{pol.verifyFn}` aliases an input fvar" }
+    return .ok (#[outId], #[outId])
   | .exceptOkSigma2 =>
     unless rhs.isAppOfArity ``Except.ok 3 do
-      throw { kind := .invalidVerifyEq
-              message := s!"RHS of `{pol.verifyFn}` must be `Except.ok ⟨o1, o2⟩`, got `{rhs}`" }
+      return .error { kind := .invalidVerifyEq
+                      message := s!"RHS of `{pol.verifyFn}` must be `Except.ok ⟨o1, o2⟩`, got `{rhs}`" }
     let pair := rhs.appArg!.consumeMData
     unless pair.isAppOfArity ``Sigma.mk 4 do
-      throw { kind := .invalidVerifyEq
-              message := s!"`Except.ok` argument must be `Sigma.mk o1 o2`, got `{pair}`" }
+      return .error { kind := .invalidVerifyEq
+                      message := s!"`Except.ok` argument must be `Sigma.mk o1 o2`, got `{pair}`" }
     let o1 := pair.appFn!.appArg!.consumeMData
     let o2 := pair.appArg!.consumeMData
     let .fvar id1 := o1
-      | throw { kind := .invalidVerifyEq
-                message := s!"first `Sigma.mk` output must be a data fvar, got `{o1}`" }
+      | return .error { kind := .invalidVerifyEq
+                        message := s!"first `Sigma.mk` output must be a data fvar, got `{o1}`" }
     let .fvar id2 := o2
-      | throw { kind := .invalidVerifyEq
-                message := s!"second `Sigma.mk` output must be a data fvar, got `{o2}`" }
+      | return .error { kind := .invalidVerifyEq
+                        message := s!"second `Sigma.mk` output must be a data fvar, got `{o2}`" }
     if id1 == id2 then
-      throw { kind := .dataBijectionMismatch
-              message := s!"duplicate output fvar inside `Except.ok ⟨o1, o2⟩`" }
+      return .error { kind := .dataBijectionMismatch
+                      message := s!"duplicate output fvar inside `Except.ok ⟨o1, o2⟩`" }
     unless dataFVars.contains id1 && dataFVars.contains id2 do
-      throw { kind := .dataBijectionMismatch
-              message := s!"output of `{pol.verifyFn}` inside `Sigma.mk` is not a whitelisted data binder" }
+      return .error { kind := .dataBijectionMismatch
+                      message := s!"output of `{pol.verifyFn}` inside `Sigma.mk` is not a whitelisted data binder" }
     if seenInputs.contains id1 || seenInputs.contains id2 then
-      throw { kind := .dataBijectionMismatch
-              message := s!"output fvar of `{pol.verifyFn}` aliases an input fvar" }
-    return #[id1, id2]
+      return .error { kind := .dataBijectionMismatch
+                      message := s!"output fvar of `{pol.verifyFn}` aliases an input fvar" }
+    return .ok (#[id1, id2], #[id1, id2])
   | .optionSome =>
     unless rhs.isAppOfArity ``Option.some 2 do
-      throw { kind := .invalidVerifyEq
-              message := s!"RHS of `{pol.verifyFn}` must be `Option.some <outFVar>`, got `{rhs}`" }
+      return .error { kind := .invalidVerifyEq
+                      message := s!"RHS of `{pol.verifyFn}` must be `Option.some <outFVar>`, got `{rhs}`" }
     let outArg := rhs.appArg!.consumeMData
     let .fvar outId := outArg
-      | throw { kind := .invalidVerifyEq
-                message := s!"`Option.some` argument must be an output fvar, got `{outArg}`" }
+      | return .error { kind := .invalidVerifyEq
+                        message := s!"`Option.some` argument must be an output fvar, got `{outArg}`" }
     unless dataFVars.contains outId do
-      throw { kind := .dataBijectionMismatch
-              message := s!"output of `{pol.verifyFn}` is not a whitelisted data binder" }
+      return .error { kind := .dataBijectionMismatch
+                      message := s!"output of `{pol.verifyFn}` is not a whitelisted data binder" }
     if seenInputs.contains outId then
-      throw { kind := .dataBijectionMismatch
-              message := s!"output fvar of `{pol.verifyFn}` aliases an input fvar" }
-    return #[outId]
+      return .error { kind := .dataBijectionMismatch
+                      message := s!"output fvar of `{pol.verifyFn}` aliases an input fvar" }
+    return .ok (#[outId], #[outId])
+  | .ioExceptOkProdDone =>
+    unless rhs.isAppOfArity ``EST.Out.ok 5 do
+      return .error { kind := .invalidVerifyEq
+                      message := s!"RHS of `{pol.verifyFn}` must be `EST.Out.ok (.ok (out, .done art bytes)) rw'`, got `{rhs}`" }
+    let estArgs := rhs.getAppArgs
+    let excExpr := estArgs[3]!.consumeMData
+    let rwExpr := estArgs[4]!.consumeMData
+    unless excExpr.isAppOfArity ``Except.ok 3 do
+      return .error { kind := .invalidVerifyEq
+                      message := s!"`EST.Out.ok` payload must be `Except.ok (out, .done art bytes)`, got `{excExpr}`" }
+    let prodExpr := excExpr.appArg!.consumeMData
+    unless prodExpr.isAppOfArity ``Prod.mk 4 do
+      return .error { kind := .invalidVerifyEq
+                      message := s!"`Except.ok` payload must be `Prod.mk out (.done art bytes)`, got `{prodExpr}`" }
+    let o1Expr := prodExpr.appFn!.appArg!.consumeMData
+    let doneExpr := prodExpr.appArg!.consumeMData
+    unless doneExpr.isAppOfArity `Ix.CompileM.Finalization.done 2 do
+      return .error { kind := .invalidVerifyEq
+                      message := s!"second `Prod.mk` field must be `Ix.CompileM.Finalization.done art bytes`, got `{doneExpr}`" }
+    let o2Expr := doneExpr.appFn!.appArg!.consumeMData
+    let o3Expr := doneExpr.appArg!.consumeMData
+    let .fvar id1 := o1Expr
+      | return .error { kind := .invalidVerifyEq
+                        message := s!"`Prod.mk` first output must be a data fvar, got `{o1Expr}`" }
+    let .fvar id2 := o2Expr
+      | return .error { kind := .invalidVerifyEq
+                        message := s!"`Finalization.done` first output must be a data fvar, got `{o2Expr}`" }
+    let .fvar id3 := o3Expr
+      | return .error { kind := .invalidVerifyEq
+                        message := s!"`Finalization.done` second output must be a data fvar, got `{o3Expr}`" }
+    let .fvar idRw := rwExpr
+      | return .error { kind := .invalidVerifyEq
+                        message := s!"`EST.Out.ok` world token must be a data fvar, got `{rwExpr}`" }
+    let allIds := #[id1, id2, id3, idRw]
+    let mut uniq : FVarIdSet := {}
+    for fid in allIds do
+      if uniq.contains fid then
+        return .error { kind := .dataBijectionMismatch
+                        message := s!"duplicate output fvar inside `EST.Out.ok (.ok (out, .done art bytes)) rw'`" }
+      uniq := uniq.insert fid
+      unless dataFVars.contains fid do
+        return .error { kind := .dataBijectionMismatch
+                        message := s!"output of `{pol.verifyFn}` is not a whitelisted data binder" }
+      if seenInputs.contains fid then
+        return .error { kind := .dataBijectionMismatch
+                        message := s!"output fvar of `{pol.verifyFn}` aliases an input fvar" }
+    -- Strictly verify `idRw` has type `ST.Internal.Void IO.RealWorld`.
+    let rwDecl ← idRw.getDecl
+    let expectedRwTy ← mkAppM ``ST.Internal.Void #[Expr.const ``IO.RealWorld []]
+    unless ← isDefEq rwDecl.type expectedRwTy do
+      return .error { kind := .invalidVerifyEq
+                      message := s!"`EST.Out.ok` state token `{rwDecl.userName}` must have type `ST.Internal.Void IO.RealWorld`, got `{← ppExpr rwDecl.type}`" }
+    return .ok (allIds, #[id1, id2, id3])
 
 /-- Check whether `h` is a strict verifier acceptance equation `pol.verifyFn ... = rhs`
 with closed `isDefEq`-pinned key/config slots and distinct input/output data fvars. -/
@@ -407,9 +464,9 @@ private def checkStrictVerifyEq (pol : PremisePolicy) (stopConsts : NameSet)
           message := s!"duplicate input fvar at arg {i} of `{pol.verifyFn}`"
         }
       seenInputs := seenInputs.insert fid
-  match matchVerifyRhs pol rhs dataFVars seenInputs with
+  match ← matchVerifyRhs pol rhs dataFVars seenInputs with
   | .error iss => return .invalid iss
-  | .ok outFVars => return .matched seenInputs outFVars
+  | .ok (outFVars, mustUseOutFVars) => return .matched seenInputs outFVars mustUseOutFVars
 
 /-! ## Section 6: Vacuous Conclusion & Companion Non-Vacuity Verification -/
 
@@ -483,6 +540,13 @@ private partial def checkPositiveAcceptBody (pol : PremisePolicy) (stopConsts : 
     | .exceptOk => rhs.isAppOfArity ``Except.ok 3
     | .exceptOkSigma2 => rhs.isAppOfArity ``Except.ok 3 && rhs.appArg!.consumeMData.isAppOfArity ``Sigma.mk 4
     | .optionSome => rhs.isAppOfArity ``Option.some 2
+    | .ioExceptOkProdDone =>
+      rhs.isAppOfArity ``EST.Out.ok 5 &&
+        let exc := rhs.getAppArgs[3]!.consumeMData
+        exc.isAppOfArity ``Except.ok 3 &&
+          let pr := exc.appArg!.consumeMData
+          pr.isAppOfArity ``Prod.mk 4 &&
+            pr.appArg!.consumeMData.isAppOfArity `Ix.CompileM.Finalization.done 2
   unless rhsOk do
     return some s!"positive-accept witness RHS `{← ppExpr rhs}` does not match `{repr pol.returnShape}`"
   return none
@@ -594,7 +658,7 @@ private structure WalkState where
   dataFVars : FVarIdSet := {}
   extraDataBinders : Array (Name × String) := #[]
   extraPropHyps : Array (Name × String) := #[]
-  verMatch : Option (FVarIdSet × Array FVarId) := none
+  verMatch : Option (FVarIdSet × Array FVarId × Array FVarId) := none
   hardBannedHits : Array (Name × String) := #[]
   releaseBannedHits : Array (Name × String) := #[]
   issues : Array AuditIssue := #[]
@@ -640,7 +704,7 @@ private partial def walkTelescope (pol : PremisePolicy) (stopConsts : NameSet)
       else if ← isProp dom' then
         let dataFVars := (← get).dataFVars
         match ← checkStrictVerifyEq pol stopConsts dom' dataFVars with
-        | .matched seenInputs outFVars =>
+        | .matched seenInputs outFVars mustUseOutFVars =>
           let st ← get
           if st.verMatch.isSome then
             modify fun s => { s with
@@ -650,7 +714,7 @@ private partial def walkTelescope (pol : PremisePolicy) (stopConsts : NameSet)
                 message := s!"duplicate strict `{pol.verifyFn}` acceptance equation `{n}`"
               } }
           else
-            modify fun s => { s with verMatch := some (seenInputs, outFVars) }
+            modify fun s => { s with verMatch := some (seenInputs, outFVars, mustUseOutFVars) }
         | .invalid iss =>
           modify fun s => { s with issues := s.issues.push iss }
         | .notVerifyEq =>
@@ -745,7 +809,7 @@ def auditExprWithPolicy (mode : AuditMode) (pol : PremisePolicy) (thmType : Expr
         symbol? := some pol.verifyFn
         message := s!"missing strict `{pol.verifyFn}` acceptance premise"
       }
-  | some (seenInputs, outFVars) =>
+  | some (seenInputs, outFVars, mustUseOutFVars) =>
     seenInputCount := seenInputs.size
     outputCount := outFVars.size
     let mut covered := seenInputs
@@ -754,7 +818,7 @@ def auditExprWithPolicy (mode : AuditMode) (pol : PremisePolicy) (thmType : Expr
     for fid in wst.dataFVars.toList do
       unless covered.contains fid do
         uncoveredDataCount := uncoveredDataCount + 1
-    for o in outFVars do
+    for o in mustUseOutFVars do
       unless concl.containsFVar o do
         issues := issues.push {
           kind := .unusedOutputInConclusion

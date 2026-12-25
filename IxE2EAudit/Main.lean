@@ -193,6 +193,39 @@ private def runDynamicSelfTests (env : Environment) : IO (Nat × Array String ×
     else
       fails := fails.push s!"NC23 failed:\n{ncSigRep.render true}"
 
+    let ncSigRepAndIo ← do
+      let posIoPol : PremisePolicy := {
+        id := "PC05-good-ioExceptOkProdDone"
+        thmName := `IxE2EAudit.Tests.good_mock_io_done_capstone
+        verifyFn := `IxE2EAudit.Tests.mockVerifyIoProdDone
+        returnShape := .ioExceptOkProdDone
+        pinnedArgs := #[{ argIndex := 0, allowedConsts := #[`IxE2EAudit.Tests.pinnedMockVk] }]
+        allowTypeCarrier := false
+        allowedDataTypes := #[`ByteArray, `ST.Internal.Void, `IO.RealWorld, `IxE2EAudit.Tests.MockClaim, `Ixon.Env]
+        requireNonVac := `IxE2EAudit.Tests.good_mock_io_done_nonvac
+        nonVacKind := .positiveAccept
+        phase := .strictProved
+      }
+      let (repIo, cache') ← auditCapstone .strictRelease posIoPol cache
+      let ncIoPol : PremisePolicy := { posIoPol with
+        id := "NC25-ioExceptOkProdDone-unused-bytes"
+        thmName := `IxE2EAudit.Tests.bad_io_done_unused_bytes
+      }
+      let (repNcIo, cache'') ← auditCapstone .strictRelease ncIoPol cache'
+      pure (repIo, repNcIo, cache'')
+    let (repIo, repNcIo, cache') := ncSigRepAndIo
+    cache := cache'
+    if repIo.status == .passedStrict then
+      passed := passed + 1
+      logs := logs.push "  [PASS] PC05-good-ioExceptOkProdDone-capstone (strictRelease, returnShape=ioExceptOkProdDone)"
+    else
+      fails := fails.push s!"PC05 failed:\n{repIo.render true}"
+    if !repNcIo.ok && repNcIo.issues.any (·.kind == .unusedOutputInConclusion) then
+      passed := passed + 1
+      logs := logs.push "  [CAUGHT] NC25-ioExceptOkProdDone-unused-bytes -> unusedOutputInConclusion"
+    else
+      fails := fails.push s!"NC25 failed:\n{repNcIo.render true}"
+
     -- Negative controls 1..18
     for (label, thm, nv, expKind, pins) in negativeDefs do
       let pol := mkPol label thm nv pins
@@ -238,18 +271,16 @@ private def runDynamicSelfTests (env : Environment) : IO (Nat × Array String ×
     | _ =>
       fails := fails.push "missing IxE2EAudit.Tests.good_mock_capstone in environment"
 
-    -- Negative control 22: `strictRelease` catches baseline `v10_exe_argument_capstone` (`V7KnowledgeSound128`)
-    match IxE2EAudit.Registry.releasePolicies.find? (·.id == "V10ExeArgument-Capstone") with
-    | some v10Pol =>
-      let (rep, cache') ← auditCapstone .strictRelease v10Pol cache
-      cache := cache'
-      if !rep.ok && rep.issues.any (fun i => i.kind == .bannedSymbol && i.symbol? == some `IxCC.Argument.V10.V7KnowledgeSound128) then
-        passed := passed + 1
-        logs := logs.push "  [CAUGHT] NC22-strict-release-rejects-V7KnowledgeSound128 -> bannedSymbol"
-      else
-        fails := fails.push s!"NC22 failed:\n{rep.render true}"
-    | none =>
-      fails := fails.push "NC22: missing V10ExeArgument-Capstone policy"
+    -- Negative control 22: `strictRelease` catches banned `IxCC.Argument.V10.V7KnowledgeSound128`
+    let nc22Pol := mkPol "NC22-banned-V7KnowledgeSound128"
+      `IxE2EAudit.Tests.bad_banned_v7_knowledge_sound_128 `IxE2EAudit.Tests.good_mock_nonvac #[]
+    let (rep22, cache') ← auditCapstone .strictRelease nc22Pol cache
+    cache := cache'
+    if !rep22.ok && rep22.issues.any (fun i => i.kind == .bannedSymbol && i.symbol? == some `IxCC.Argument.V10.V7KnowledgeSound128) then
+      passed := passed + 1
+      logs := logs.push "  [CAUGHT] NC22-strict-release-rejects-V7KnowledgeSound128 -> bannedSymbol"
+    else
+      fails := fails.push s!"NC22 failed:\n{rep22.render true}"
 
     return (passed, fails, logs)
 

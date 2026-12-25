@@ -10,11 +10,16 @@ import Ix.Cert.MultiStark.OuterCompiledPinnedSound
 import Ix.Cert.MultiStark.OuterTiling2CompiledPinnedSound
 import Ix.Cert.MultiStark.OuterClaimPinnedSound
 import Ix.Cert.MultiStark.OuterClaimTiling2PinnedSound
+import Ix.Cert.MultiStark.OuterZkCompiled
 import Ix.Cert.Aggr.RecursionPcdDepth
 import Ix.Cert.Aggr.EndToEnd
 import Ix.Cert.Aggr.IxVMAAggregateSpec
+import Ix.Cert.Aggr.RelativizedQrom
+import Ix.Cert.Aggr.V7OuterQromCapstone
 import Ix.HostAdmission.Theorems
 import Ix.Cert.CompileCorrectProof
+import Ix.Cert.CompileWritten
+import Ix.Cert.Frontend.VerifyElabSound
 import Ix.Cert.Security.GuardedField
 import Ix.Cert.Security.GuardedCounts
 import Ix.Cert.Security.GuardedArity

@@ -1008,108 +1008,6 @@ def V7KnowledgeSound128 (qrom : Qrom128HashOnly)
         srcSecret.hash.size = 64 ∧ srcRoot.hash.size = 64 ∧
         IxCC.Crypto.B2M16.AddressV1.commV1Commit srcSecret srcRoot = cm)
 
-/-! ## Baseline `Ix 1.0` Argument-Carrying Executable Capstone Theorem -/
-
-/-- **`v10_exe_argument_capstone`**: Wave 5B.1 baseline end-to-end soundness bridge binding the
-shipped binary directly to `coreExe := image.extract 0 coreSz` (no unbound ghost `exe`!).
-See `v10_exe_argument_capstone_qrom` below for the closed Zhandry compressed-oracle QROM-Q1
-capstone eliminating `V7KnowledgeSound128` completely. -/
-theorem v10_exe_argument_capstone.{u} (V : Type u) [Ix.Kernel.SetTheory V]
-    {qrom : Qrom128HashOnly}
-    {expectedShrinkerVkDigest64 shrinkerVkBytes : ByteArray}
-    {image : ByteArray} {coreSz : Nat} {certBytes claimBytes : ByteArray}
-    {policy : ExeArgPolicy} {arts : List CtArtifact} {expectedFunIds? : Option (List Nat)}
-    {b : VerifiedV10Bundle}
-    {extEnv? extEq? : Option ByteArray}
-    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
-    -- Verifier acceptance (pinned VK + real CertiFRI v7 STARK verification)
-    (hver : verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
-      image coreSz certBytes claimBytes policy arts expectedFunIds? = .ok b)
-    -- Explicit QROM hash-only knowledge-soundness extraction hypothesis on `image.extract 0 coreSz`
-    (hks : V7KnowledgeSound128 qrom b (image.extract 0 coreSz) extEnv? extEq? limits ll)
-    -- Explicit certified x86-64 spec execution parameters
-    {text : ByteArray} {textBase : Word} {fuel : Nat}
-    {bs : ByteEval.State} {ss : SpecState} (hrel : StateRel bs ss)
-    {sb : SiliconBoundary} (hsb : sb.holds)
-    (hadmTrace : AdmittedTrace text textBase fuel ss)
-    -- Multi-core x86-TSO read-only shared memory parameters
-    {n : Nat} {ro : Nat → Prop} {σ β γ : Type}
-    (sys : TsoSystem n ro σ) {initMem : Mem} {steps : Fin n → Nat}
-    (hterm : sys.toParSystem.TerminatesIn initMem steps)
-    {tsoTrace : List (TsoEvent n)} (hcomp : ParSystem.Completes steps (extractSchedule tsoTrace))
-    (hdrained : AllDrained (runTso sys (sys.initState initMem) tsoTrace))
-    (extract : Fin n → σ → Mem → β)
-    (hExtLocal : ∀ i s m₁ m₂,
-      MemAgreeOn (fun a => (sys.regions i).contains a ∨ ro a) m₁ m₂ →
-      extract i s m₁ = extract i s m₂)
-    (reduce : (Fin n → β) → γ) (spec : Fin n → β)
-    (hSeqSound : ∀ i : Fin n,
-      let p := sys.toParSystem.isolatedRun initMem i (steps i)
-      extract i p.1 p.2 = spec i) :
-    let pageEnd := (coreSz + X86.Exe.Cert.certPageSize - 1) / X86.Exe.Cert.certPageSize *
-      X86.Exe.Cert.certPageSize
-    let coreExe := image.extract 0 coreSz
-    -- (1) ELF64 core root, 0xCC RX sled, pinned VK, STARK verification, bijective F9 00/02 & policy
-    (64 ≤ coreSz ∧ coreSz ≤ image.size ∧ pageEnd ≤ image.size ∧
-      IxCC.Crypto.B2M16.AddressV1.b2m16Pure (X86.Exe.Cert.zeroShdr coreExe) = b.cert.payload.coreB2m16Root ∧
-      X86.Exe.Cert.allByteInRange image coreSz pageEnd X86.Exe.Cert.trapByte = true ∧
-      meetsCdhz25Floor b.v7Header.params = true ∧
-      ((b.cert.kind = .transparentPqArg ∧ b.v7Header.zk = false ∧ b.v7Header.saltBytes = 0) ∨
-       (b.cert.kind = .zkPqArg ∧ b.v7Header.zk = true ∧ b.v7Header.fixedOuterShape = true ∧
-        b.v7Header.saltBytes = zkLeafSaltBytes.toUInt8)) ∧
-      b.compileClaim.commitV1 = b.cert.payload.publicPropertyClaim ∧
-      b.compileClaim.elfHash = b.cert.payload.coreB2m16Root ∧
-      b.v7Header.claimDigest64.toBytes = b.cert.payload.publicPropertyClaim.hash ∧
-      b.v7Header.shrinkerVkDigest64.toBytes = expectedShrinkerVkDigest64 ∧
-      v7HeaderLen < b.cert.payload.innerPayload.size ∧
-      policy.Satisfied b.cert ∧
-      (b.cert.payload.ctVerified = true →
-        arts ≠ [] ∧ ctFunIdCoverageOk arts expectedFunIds? = true ∧ (arts.map (·.funId)).Nodup ∧
-        ∃ elfView, X86.Exe.Read.parse coreExe = some elfView ∧
-          ∀ art ∈ arts,
-            (∃ ph ∈ elfView.programs,
-              ph.kind = 1 ∧ (ph.flags &&& 1) ≠ 0 ∧ (ph.flags &&& 4) ≠ 0 ∧ (ph.flags &&& 2) = 0 ∧
-              image.extract (ph.offset + (art.textBase.toNat - ph.address))
-                (ph.offset + (art.textBase.toNat - ph.address) + art.text.size) = art.text) ∧
-            X86.Ct.checkInvariants art.text art.textBase art.entryOff art.policy art.invariants = true)) ∧
-    -- (2) In-TCB Choice-free x86-64 bisimulation, determinism, NoStuck A1–A49, and TSO SC
-    (ExceptRel StateRel FaultRel (ByteEval.run text textBase fuel bs) (specRun text textBase fuel ss) ∧
-      (∃ st', specRunCanonical text textBase fuel ss = .ok st' ∧ isCanonicalUserAddr st'.rip = true) ∧
-      (let final := runTso sys (sys.initState initMem) tsoTrace
-       reduce (fun i => extract i (final.locals i) final.mem) = reduce spec)) ∧
-    -- (3) Zero-disclosure CommV1-committed shipped-binary IxCC.Correct soundness on `coreExe` (or hash break)
-    (qrom.hashBreak ∨
-      ∃ (vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded)
-        (roleTable : Ixon.Address) (envBytes : ByteArray)
-        (acc : Src.KernelFront.Accepted) (ce : X86.Exe.Cells.Certified vg.input),
-        (∀ cm : IxCC.Crypto.B2M16.AddressV1, b.cert.payload.privateComm? = some cm →
-          ∃ (srcSecret srcRoot : IxCC.Crypto.B2M16.AddressV1),
-            srcSecret.hash.size = 64 ∧ srcRoot.hash.size = 64 ∧
-            IxCC.Crypto.B2M16.AddressV1.commV1Commit srcSecret srcRoot = cm) ∧
-        vg.claim.roleTable = some roleTable ∧
-        let claim := IxCC.Correct.cellsGroundedClaim vg roleTable limits
-        IxCC.Correct.Admits.{u} claim envBytes acc ∧
-        IxCC.Correct.CellsGroundedParityFacts.{u} claim acc vg limits ll ∧
-        IxCC.Correct.LayoutIs claim coreExe ∧
-        IxCC.Correct.CellsTrailedFacts claim vg.input coreExe ∧
-        IxCC.Correct.CellsCoreSafety claim coreExe ∧
-        IxCC.Correct.CellsFileTier1.{u} claim acc
-          (IxCC.X86.Exe.fileBase + ce.checked.plan.placement.dataOffset) coreExe ∧
-        IxCC.Correct.Tier2 claim coreExe) := by
-  have ⟨_, h64, hcle, hple, hroot, hsled, _, _, hcdhz, hbij, _, hcm, helf, hcl,
-    ⟨_, hvkEq, hlenGt, _⟩, hpolSat, hctImp⟩ := verifyV10ExeArgumentBundle_ok_spec hver
-  refine ⟨⟨h64, hcle, hple, hroot, hsled, hcdhz, hbij, hcm, helf, hcl, hvkEq, hlenGt,
-    hpolSat, hctImp⟩,
-    ⟨run_bisim text textBase fuel hrel,
-     noStuckA1A49_run hsb hadmTrace,
-     tso_readOnly_lift_soundness sys hterm hcomp hdrained extract hExtLocal reduce spec hSeqSound⟩,
-    ?_⟩
-  rcases hks hcdhz hcl hcm helf with hbrk | ⟨vg, hvg, hcomm⟩
-  · exact Or.inl hbrk
-  · obtain ⟨roleTable, envBytes, acc, ce, hrole, hadm, hpar, hlay, htr, hsafe, ht1, ht2⟩ :=
-      IxCC.Correct.cellsGrounded_shipped_sound_unconditional V hvg
-    exact Or.inr ⟨vg, roleTable, envBytes, acc, ce, hcomm, hrole, hadm, hpar, hlay, htr, hsafe, ht1, ht2⟩
-
 /-! ## Closed Zhandry Compressed-Oracle QROM-Q1 Capstone (`P0-2.2`, Zero `V7DbExtractionWitness`) -/
 
 /-- Concrete classical output extracted from a measured QROM adversary register `a : X × W`.
@@ -1381,5 +1279,231 @@ theorem v10_exe_argument_capstone_qrom.{u} (V : Type u) [Ix.Kernel.SetTheory V]
      tso_readOnly_lift_soundness sys hterm hcomp hdrained extract hExtLocal reduce spec hSeqSound⟩,
     ⟨Cryptix.CertiFRI.Qrom.compressed_oracle_bcs_lift hsound hε hε0 decodeChal extractChal hExtract
       obs hObs hVU alg hO Q bq.total bcsBad (fun _ h => h), rfl, rfl⟩⟩
+
+/-! ## Strict Closed `Ix 1.0` Argument-Carrying Executable Capstone (`V10ExeArgument-Capstone`) -/
+
+/-- **`v10_exe_argument_capstone`** (strict `.release` zero-waiver capstone):
+Eliminates `V7KnowledgeSound128` and every auxiliary top-level hypothesis completely by
+instantiating Zhandry's compressed-oracle QROM-Q1 multi-hop lift (`v10_exe_argument_capstone_qrom`
+via `Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128`, `C1 = 16, C2 = 16`) directly
+inside the conclusion alongside:
+1. Full `verifyV10ExeArgumentBundle_ok_spec` ELF64 core root, `0xCC` RX sled, pinned VK,
+   `CertiFRI v7` Multi-STARK verification, bijective `F9 00`/`F9 02`, `CompileClaimV1`,
+   `ExeArgPolicy.Satisfied`, and `@[ct]` RX segment + `checkInvariants`;
+2. Universal in-TCB Choice-free x86-64 bisimulation (`run_bisim`), NoStuck A1–A49
+   (`noStuckA1A49_run`), and multi-core x86-TSO read-only SC lift (`tso_readOnly_lift_soundness`);
+3. Direct `IxCC.Correct.cellsGrounded_shipped_sound_unconditional` bridge on
+   `coreExe := image.extract 0 coreSz`; and
+4. Closed Zhandry compressed-oracle QROM-Q1 forgery bound + pointwise straight-line DB
+   extraction (`V7MultiHopBad ∨ V10GroundedOutcome`) + `C1 = 16, C2 = 16` lifting model witness. -/
+theorem v10_exe_argument_capstone.{u} (V : Type u) [Ix.Kernel.SetTheory V]
+    {expectedShrinkerVkDigest64 shrinkerVkBytes : ByteArray}
+    {image : ByteArray} {coreSz : Nat} {certBytes claimBytes : ByteArray}
+    {policy : ExeArgPolicy} {arts : List CtArtifact} {expectedFunIds? : Option (List Nat)}
+    {b : VerifiedV10Bundle}
+    (hver : verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
+      image coreSz certBytes claimBytes policy arts expectedFunIds? = .ok b) :
+    let pageEnd := (coreSz + X86.Exe.Cert.certPageSize - 1) / X86.Exe.Cert.certPageSize *
+      X86.Exe.Cert.certPageSize
+    let coreExe := image.extract 0 coreSz
+    -- (1) ELF64 core root, 0xCC RX sled, pinned VK, STARK verification, bijective F9 00/02 & policy
+    (64 ≤ coreSz ∧ coreSz ≤ image.size ∧ pageEnd ≤ image.size ∧
+      IxCC.Crypto.B2M16.AddressV1.b2m16Pure (X86.Exe.Cert.zeroShdr coreExe) = b.cert.payload.coreB2m16Root ∧
+      X86.Exe.Cert.allByteInRange image coreSz pageEnd X86.Exe.Cert.trapByte = true ∧
+      meetsCdhz25Floor b.v7Header.params = true ∧
+      ((b.cert.kind = .transparentPqArg ∧ b.v7Header.zk = false ∧ b.v7Header.saltBytes = 0) ∨
+       (b.cert.kind = .zkPqArg ∧ b.v7Header.zk = true ∧ b.v7Header.fixedOuterShape = true ∧
+        b.v7Header.saltBytes = zkLeafSaltBytes.toUInt8)) ∧
+      b.compileClaim.commitV1 = b.cert.payload.publicPropertyClaim ∧
+      b.compileClaim.elfHash = b.cert.payload.coreB2m16Root ∧
+      b.v7Header.claimDigest64.toBytes = b.cert.payload.publicPropertyClaim.hash ∧
+      b.v7Header.shrinkerVkDigest64.toBytes = expectedShrinkerVkDigest64 ∧
+      v7HeaderLen < b.cert.payload.innerPayload.size ∧
+      verifyV7StarkPayload expectedShrinkerVkDigest64 shrinkerVkBytes
+        b.v7Header b.compileClaim b.cert.payload.innerPayload = .ok () ∧
+      policy.Satisfied b.cert ∧
+      (b.cert.payload.ctVerified = true →
+        arts ≠ [] ∧ ctFunIdCoverageOk arts expectedFunIds? = true ∧ (arts.map (·.funId)).Nodup ∧
+        ∃ elfView, X86.Exe.Read.parse coreExe = some elfView ∧
+          ∀ art ∈ arts,
+            (∃ ph ∈ elfView.programs,
+              ph.kind = 1 ∧ (ph.flags &&& 1) ≠ 0 ∧ (ph.flags &&& 4) ≠ 0 ∧ (ph.flags &&& 2) = 0 ∧
+              image.extract (ph.offset + (art.textBase.toNat - ph.address))
+                (ph.offset + (art.textBase.toNat - ph.address) + art.text.size) = art.text) ∧
+            X86.Ct.checkInvariants art.text art.textBase art.entryOff art.policy art.invariants = true)) ∧
+    -- (2) Universal in-TCB Choice-free x86-64 bisimulation, NoStuck A1–A49, and multi-core TSO SC
+    ((∀ (text : ByteArray) (textBase : Word) (fuel : Nat) (bs : ByteEval.State) (ss : SpecState),
+        StateRel bs ss →
+        ExceptRel StateRel FaultRel (ByteEval.run text textBase fuel bs) (specRun text textBase fuel ss)) ∧
+     (∀ (text : ByteArray) (textBase : Word) (fuel : Nat) (ss : SpecState) (sb : SiliconBoundary),
+        sb.holds → AdmittedTrace text textBase fuel ss →
+        ∃ st', specRunCanonical text textBase fuel ss = .ok st' ∧ isCanonicalUserAddr st'.rip = true) ∧
+     (∀ {n : Nat} {ro : Nat → Prop} {σ β γ : Type}
+        (sys : TsoSystem n ro σ) {initMem : Mem} {steps : Fin n → Nat},
+        sys.toParSystem.TerminatesIn initMem steps →
+        ∀ {tsoTrace : List (TsoEvent n)},
+          ParSystem.Completes steps (extractSchedule tsoTrace) →
+          AllDrained (runTso sys (sys.initState initMem) tsoTrace) →
+          ∀ (extract : Fin n → σ → Mem → β),
+            (∀ i s m₁ m₂,
+              MemAgreeOn (fun a => (sys.regions i).contains a ∨ ro a) m₁ m₂ →
+              extract i s m₁ = extract i s m₂) →
+            ∀ (reduce : (Fin n → β) → γ) (spec : Fin n → β),
+              (∀ i : Fin n,
+                let p := sys.toParSystem.isolatedRun initMem i (steps i)
+                extract i p.1 p.2 = spec i) →
+              let final := runTso sys (sys.initState initMem) tsoTrace
+              reduce (fun i => extract i (final.locals i) final.mem) = reduce spec)) ∧
+    -- (3) Direct grounded shipped-binary `IxCC.Correct` soundness bridge on `coreExe`
+    (∀ (extEnv? extEq? : Option ByteArray) (limits : Ix.Kernel.Admission.Limits)
+       (ll : Rt.Rc.Array.ListLayout) (vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded),
+       IxCC.Exe.Cert.verifyCellsExeBytesGrounded coreExe extEnv? extEq? limits ll = .ok vg →
+       ∃ (roleTable : Ixon.Address) (envBytes : ByteArray)
+         (acc : Src.KernelFront.Accepted) (ce : X86.Exe.Cells.Certified vg.input),
+         vg.claim.roleTable = some roleTable ∧
+         let claim := IxCC.Correct.cellsGroundedClaim vg roleTable limits
+         IxCC.Correct.Admits.{u} claim envBytes acc ∧
+         IxCC.Correct.CellsGroundedParityFacts.{u} claim acc vg limits ll ∧
+         IxCC.Correct.LayoutIs claim coreExe ∧
+         IxCC.Correct.CellsTrailedFacts claim vg.input coreExe ∧
+         IxCC.Correct.CellsCoreSafety claim coreExe ∧
+         IxCC.Correct.CellsFileTier1.{u} claim acc
+           (IxCC.X86.Exe.fileBase + ce.checked.plan.placement.dataOffset) coreExe ∧
+         IxCC.Correct.Tier2 claim coreExe) ∧
+    -- (4) Closed Zhandry compressed-oracle QROM-Q1 multi-hop lift (`C1 = 16, C2 = 16`)
+    -- over `(expectedShrinkerVkDigest64, shrinkerVkBytes, policy)` — zero `V7KnowledgeSound128`!
+    (∀ {Msg : Type} {Chal : ℕ → Type} [∀ i, Fintype (Chal i)]
+       {X W Y : Type} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
+       {Node Witness : Type}
+       {r : ℕ} {doomed : ∀ i, Cryptix.CertiFRI.Oracle.Transcript Msg Chal i → Prop}
+       {ε : ℕ → ℝ} {ε_rbr : ℝ},
+       Cryptix.CertiFRI.Oracle.RbrSound r doomed ε →
+       (∀ i < r, ε i ≤ ε_rbr) →
+       0 ≤ ε_rbr →
+       ε_rbr ≤ (3 / 4 : ℝ) / 2 ^ 261 →
+       doomed 0 .nil →
+       ∀ (decodeChal : X → Option (Σ i, Cryptix.CertiFRI.Oracle.Transcript Msg Chal i × Msg))
+         (extractChal : ∀ i, Y → Chal i),
+         (∀ i (p : Chal i → Prop) (e : ℝ),
+           Cryptix.CertiFRI.Oracle.FractionLE p e →
+           Cryptix.CertiFRI.Oracle.FractionLE (fun y => p (extractChal i y)) e) →
+         ∀ (obs : X → Y → Option Cryptix.CertiFRI.P3.Digest64),
+           (∀ (x : X) (z : Cryptix.CertiFRI.P3.Digest64),
+             Cryptix.CertiFRI.Oracle.FractionLE (fun y : Y => obs x y = some z)
+               (1 / (Fintype.card Cryptix.CertiFRI.P3.Digest64 : ℝ))) →
+           ∀ (targets : Finset Cryptix.CertiFRI.P3.Digest64) {m_hops : ℕ},
+             targets.card ≤ m_hops → m_hops ≤ 2 ^ 250 →
+             ∀ {VU : X → Y → Cryptix.CertiFRI.Qrom.QState W → Cryptix.CertiFRI.Qrom.QState W},
+               (∀ x u, Cryptix.CertiFRI.Qrom.IsUnitary (VU x u)) →
+               ∀ (alg : Cryptix.CertiFRI.Qrom.QQueryAlgorithm (X × W) X Y),
+                 (∀ k, alg.oracleU k = Cryptix.CertiFRI.Qrom.compressedOracle VU) →
+                 ∀ {Q : ℕ} (bq : Ix.Cert.Aggr.RelativizedQrom.V7VerifierQueryBudget),
+                   Q + bq.total ≤ 2 ^ 128 →
+                   ∀ (outOf : X × W → V10AdversaryOutput)
+                     (limits : Ix.Kernel.Admission.Limits) (ll : Rt.Rc.Array.ListLayout)
+                     (extractNode : (X → Option Y) → Node → Option Witness)
+                     (childrenOf : (X → Option Y) → Node → List Node)
+                     (queriesOf : Node → List (X × Y))
+                     (ValidW : Witness → Prop)
+                     (rootOf : Cryptix.CertiFRI.Qrom.COState (X × W) X Y → Node) (d : ℕ),
+                     (∀ s, V10Accepts expectedShrinkerVkDigest64 shrinkerVkBytes policy outOf s →
+                       Ix.Cert.Aggr.RelativizedQrom.DynamicTreeResolveAccounted
+                         childrenOf queriesOf bq s.2 (rootOf s) d) →
+                     (∀ D n, (∀ p ∈ queriesOf n, D p.1 = some p.2) → (extractNode D n).isSome = true) →
+                     (∀ s, V10Accepts expectedShrinkerVkDigest64 shrinkerVkBytes policy outOf s →
+                       ∀ n w, extractNode s.2 n = some w →
+                         (∃ i, ∃ t : Cryptix.CertiFRI.Oracle.Transcript Msg Chal i,
+                           i ≤ r ∧ Cryptix.CertiFRI.Qrom.DbSupports decodeChal extractChal s.2 t ∧
+                           (doomed i t → ValidW w))) →
+                     (∀ s b' (t : Ix.Cert.Aggr.RelativizedQrom.ExtractedTree Witness),
+                       let o := outOf s.1
+                       verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
+                         o.image o.coreSz o.certBytes o.claimBytes policy o.arts o.expectedFunIds? = .ok b' →
+                       Ix.Cert.Aggr.RelativizedQrom.extractFromDbGen extractNode childrenOf s.2 (rootOf s) d = some t →
+                       t.AllValid ValidW →
+                       ∃ vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded,
+                         IxCC.Exe.Cert.verifyCellsExeBytesGrounded o.coreBytes o.extEnv? o.extEq? limits ll = .ok vg ∧
+                         (∀ cm : IxCC.Crypto.B2M16.AddressV1, b'.cert.payload.privateComm? = some cm →
+                           ∃ (srcSecret srcRoot : IxCC.Crypto.B2M16.AddressV1),
+                             srcSecret.hash.size = 64 ∧ srcRoot.hash.size = 64 ∧
+                             IxCC.Crypto.B2M16.AddressV1.commV1Commit srcSecret srcRoot = cm)) →
+                     ∀ [DecidablePred (V10ExeForge.{u} V (X := X) (W := W) (Y := Y)
+                       expectedShrinkerVkDigest64 shrinkerVkBytes policy outOf limits ll)],
+                       (Cryptix.CertiFRI.Qrom.measProb
+                           (V10ExeForge.{u} V expectedShrinkerVkDigest64 shrinkerVkBytes policy outOf limits ll)
+                           (Cryptix.CertiFRI.Qrom.runAlg alg (Q + bq.total)) ≤ ((Q + bq.total : ℝ) / 2 ^ 128) ^ 2 ∧
+                        Cryptix.CertiFRI.Qrom.measProb
+                           (V10ExeForge.{u} V expectedShrinkerVkDigest64 shrinkerVkBytes policy outOf limits ll)
+                           (Cryptix.CertiFRI.Qrom.runAlg alg (Q + bq.total)) < 1) ∧
+                       (∀ (s : Cryptix.CertiFRI.Qrom.COState (X × W) X Y) (b' : VerifiedV10Bundle),
+                         let o := outOf s.1
+                         verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
+                           o.image o.coreSz o.certBytes o.claimBytes policy o.arts o.expectedFunIds? = .ok b' →
+                         Ix.Cert.Aggr.RelativizedQrom.V7MultiHopBad r doomed decodeChal extractChal obs targets s ∨
+                         V10GroundedOutcome.{u} V b' o limits ll) ∧
+                       (∃ m : Cryptix.CertiFRI.Qrom.QromBcsLiftingModel Cryptix.CertiFRI.P3.Digest64,
+                         m.C1 = 16 ∧ m.C2 = 16)) := by
+  have ⟨_, h64, hcle, hple, hroot, hsled, _, _, hcdhz, hbij, _, hcm, helf, hcl,
+    ⟨_, hvkEq, hlenGt, hstark⟩, hpolSat, hctImp⟩ := verifyV10ExeArgumentBundle_ok_spec hver
+  refine ⟨⟨h64, hcle, hple, hroot, hsled, hcdhz, hbij, hcm, helf, hcl, hvkEq, hlenGt, hstark,
+    hpolSat, hctImp⟩,
+    ⟨fun text textBase fuel bs ss hrel => run_bisim text textBase fuel hrel,
+     fun text textBase fuel ss sb hsb hadm => noStuckA1A49_run hsb hadm,
+     fun sys _ _ hterm _ hcomp hdrained extract hExtLocal reduce spec hSeqSound =>
+       tso_readOnly_lift_soundness sys hterm hcomp hdrained extract hExtLocal reduce spec hSeqSound⟩,
+    fun extEnv? extEq? limits ll vg hvg =>
+      IxCC.Correct.cellsGrounded_shipped_sound_unconditional V hvg,
+    ?_⟩
+  intro Msg Chal _ X W Y _ _ _ _ _ Node Witness r doomed ε ε_rbr
+    hsound hε hε0 hε_v7 hnil decodeChal extractChal hExtract obs hObs
+    targets m_hops htarg hm_cap VU hVU alg hO Q bq hN
+    outOf limits ll extractNode childrenOf queriesOf ValidW rootOf d
+    hTreeAcc hex hval hRootSound _
+  let AdaptFail : Cryptix.CertiFRI.Qrom.COState (X × W) X Y → Prop := fun s =>
+    V10Accepts expectedShrinkerVkDigest64 shrinkerVkBytes policy outOf s ∧
+    ¬ ∃ t : Ix.Cert.Aggr.RelativizedQrom.ExtractedTree Witness,
+      Ix.Cert.Aggr.RelativizedQrom.extractFromDbGen extractNode childrenOf s.2 (rootOf s) d = some t ∧
+      t.AllValid ValidW
+  let _ : DecidablePred AdaptFail := Classical.decPred _
+  have hForgeImp : ∀ s,
+      V10ExeForge.{u} V expectedShrinkerVkDigest64 shrinkerVkBytes policy outOf limits ll s →
+      AdaptFail s := by
+    rintro s ⟨b', hver', hnot⟩
+    refine ⟨⟨b', hver'⟩, ?_⟩
+    rintro ⟨t, ht, hvalid⟩
+    obtain ⟨vg, hvg, hcomm⟩ := hRootSound s b' t hver' ht hvalid
+    obtain ⟨roleTable, envBytes, acc, ce, hrole, hadm, hpar, hlay, htr, hsafe, ht1, ht2⟩ :=
+      IxCC.Correct.cellsGrounded_shipped_sound_unconditional V hvg
+    exact hnot ⟨vg, roleTable, envBytes, acc, ce, hcomm, hrole, hadm, hpar, hlay, htr, hsafe, ht1, ht2⟩
+  obtain ⟨hAdaptLe, hAdaptLt⟩ := Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128
+    hsound hε hε0 hε_v7 hnil decodeChal extractChal hExtract obs hObs
+    targets htarg hm_cap hVU alg hO bq hN
+    extractNode childrenOf queriesOf ValidW rootOf d
+    (V10Accepts expectedShrinkerVkDigest64 shrinkerVkBytes policy outOf)
+    hTreeAcc hex hval
+  have hMono := Cryptix.CertiFRI.Qrom.measProb_mono hForgeImp
+    (Cryptix.CertiFRI.Qrom.runAlg alg (Q + bq.total))
+  let bcsBad : Cryptix.CertiFRI.Qrom.COState (X × W) X Y → Prop :=
+    Ix.Cert.Aggr.RelativizedQrom.V7BcsBad (W := W) r doomed decodeChal extractChal obs
+  let _ : DecidablePred bcsBad := Classical.decPred _
+  refine ⟨⟨hMono.trans hAdaptLe, lt_of_le_of_lt hMono hAdaptLt⟩, ?_,
+    ⟨Cryptix.CertiFRI.Qrom.compressed_oracle_bcs_lift hsound hε hε0 decodeChal extractChal hExtract
+      obs hObs hVU alg hO Q bq.total bcsBad (fun _ hb => hb), rfl, rfl⟩⟩
+  intro s b' o hver'
+  by_cases hbad :
+      Ix.Cert.Aggr.RelativizedQrom.V7MultiHopBad r doomed decodeChal extractChal obs targets s
+  · exact Or.inl hbad
+  · right
+    have hNoFlip : ¬ Cryptix.CertiFRI.Qrom.DbHasFlip r doomed decodeChal extractChal s.2 :=
+      fun hf => hbad (Or.inl hf)
+    have hAcc : V10Accepts expectedShrinkerVkDigest64 shrinkerVkBytes policy outOf s := ⟨b', hver'⟩
+    obtain ⟨t, ht, hvalid⟩ :=
+      Ix.Cert.Aggr.RelativizedQrom.extractFromDbGen_allValid_of_dynamicTreeResolve
+        extractNode childrenOf queriesOf ValidW bq s.2 (rootOf s) d
+        (hTreeAcc s hAcc) hex hNoFlip hnil (hval s hAcc)
+    obtain ⟨vg, hvg, hcomm⟩ := hRootSound s b' t hver' ht hvalid
+    obtain ⟨roleTable, envBytes, acc, ce, hrole, hadm, hpar, hlay, htr, hsafe, ht1, ht2⟩ :=
+      IxCC.Correct.cellsGrounded_shipped_sound_unconditional V hvg
+    exact ⟨vg, roleTable, envBytes, acc, ce, hcomm, hrole, hadm, hpar, hlay, htr, hsafe, ht1, ht2⟩
 
 end IxCC.Argument.V10

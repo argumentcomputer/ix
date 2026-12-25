@@ -4,25 +4,34 @@ import IxCCCorrect.CellsGroundedSound
 import IxCCCorrect.CellsGroundedBytesSound
 import IxCCCorrect.Ep1Bridge.CellsShipped
 import IxCCArgument.V10ExeArgument
+import IxCCArgument.IxNNE909Cert
+import Ix.Cert.CompileWritten
+import Ix.Cert.Frontend.VerifyElabSound
+import Ix.Cert.Aggr.V7OuterQromCapstone
 
 set_option autoImplicit false
 
 /-! # Companion Non-Vacuity Witnesses (`IxE2EAudit.NonVacuity`)
 
 Kernel-checked, `sorry`-free, `native_decide`-free, standard-axiom-only companion
-non-vacuity witness theorems paired with audited `.release` capstones:
+non-vacuity witness theorems paired with all 16 audited `.release` capstones:
 
 1. **Constructive Positive Acceptance (`NonVacKind.positiveAccept`):**
    - `checkDecls_nonvacuous`: proves `∃ ev ds env, checkDecls .verified ev ds = .ok env`
      for `Ix.Kernel.model_exists` and `Ix.Kernel.model_exists_cfg`.
 2. **Companion Non-Triviality Witnesses (`NonVacKind.companionTheorem`):**
-   - `v10_exe_argument_bundle_nonvacuous` (`IxCC.Argument.V10.verifyV10ExeArgumentBundle`,
-     hardened with pinned `expectedShrinkerVkDigest64` + real `Cryptix.CertiFRI.Stark` verification),
+   - `v10_exe_argument_bundle_nonvacuous` (`IxCC.Argument.V10.verifyV10ExeArgumentBundle`),
    - `checkBytesStrict_companion_witness` (`Ix.Kernel.Admission.checkBytesStrict`),
    - `cellsGrounded_companion_witness` (`IxCC.Exe.Cert.verifyCellsExeBytesGrounded`),
    - `cellsGroundedStdin_companion_witness` (`IxCC.Exe.Cert.verifyCellsExeBytesGroundedBytes`),
    - `cellsGroundedStdinV4_companion_witness` (`IxCC.Exe.Cert.verifyCellsExeBytesGroundedBytesV4`),
-   - `ep1BridgeCells_companion_witness` (`IxCC.Correct.Ep1Bridge.Cells.verify`).
+   - `ep1BridgeCells_companion_witness` (`IxCC.Correct.Ep1Bridge.Cells.verify`),
+   - `compileWritten_companion_witness` (`Ix.CompileM.compileAndFinalize`, R56),
+   - `verifyElabProof_companion_witness` (`Ix.Frontend.VerifyElabV1.verifyPairedElabV1`, R26),
+   - `v7_outer_qrom128_companion_witness` (`Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2Profile`, R28/R30),
+   - `ixnn_batchThreadChunkInvariant_nonvacuous` (`IxNN.Cert.batchThreadChunkInvariant_e909_capstone`),
+   - `ixnn_wholeNetFiniteNoNaN_nonvacuous` (`IxNN.Cert.wholeNetFiniteNoNaN_e909_capstone`),
+   - `ixnn_machineRefinesSpec_nonvacuous` (`IxNN.Cert.machineRefinesSpec_e909_capstone`).
 
 Zero `sorry`, zero `admit`, zero `axiom`, zero `native_decide`, zero `bv_decide`. -/
 
@@ -145,5 +154,146 @@ theorem ep1BridgeCells_companion_witness (V : Type) [Ix.Kernel.SetTheory V]
     IxCC.Ixon.Address.blake3Pure thm = pins.theoremDigest ∧ out.argK = out.d.bk.baInd := by
   obtain ⟨h1, _, _, _, _, _, _, h8, _⟩ := IxCC.Correct.Ep1Bridge.Cells.verify_sound V h
   exact ⟨h1, h8⟩
+
+/-! ## 4. Wave 5B.2 & Wave 5D `IxNN` Companion Non-Vacuity Witnesses -/
+
+/-- Companion non-vacuity & round-trip structural witness for `Ix.CompileM.compileAndFinalize`
+(`W5B2-R56-compileWritten_sound_live`): live finalized output guarantees zero failures and
+lossless `serEnvWithCircuitMeta` / `deEnvWithCircuitMeta` wire round-trip. -/
+theorem compileWritten_companion_witness (V : Type) [Ix.Kernel.SetTheory V]
+    {source : Lean.Environment} {constants : List (Lean.Name × Lean.ConstantInfo)}
+    {workers : Nat} {log : String → IO Unit}
+    {certSource : IO Lean.Environment} {strip : Ixon.Env → Ixon.Env}
+    {prefetch : Bool}
+    {onBinders : Ix.Compile.BinderData.Report → Ixon.Env → IO Unit}
+    {modeCheck : Ix.CompileM.ModeChecker} {limits : Ix.Kernel.Admission.Limits}
+    {circuitMeta : Ix.CompileM.CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta)}
+    {allowedAliases : Option (List (Ix.Name × Ix.Name))}
+    {rw rw' : ST.Internal.Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
+    {artifact : Ixon.Env} {bytes : ByteArray}
+    (hdone : Ix.CompileM.compileAndFinalize source constants workers false log certSource
+                strip true prefetch .inline onBinders modeCheck limits
+                circuitMeta allowedAliases rw = EST.Out.ok (.ok (out, .done artifact bytes)) rw') :
+    out.failures.isEmpty = true ∧
+    (∃ cm? decoded cm?',
+      Ixon.serEnvWithCircuitMeta artifact cm? = .ok bytes ∧
+      Ixon.deEnvWithCircuitMeta bytes = .ok (decoded, cm?') ∧
+      Ix.CompileM.LiveChecks.envWireEqB artifact decoded = true ∧
+      cm?' = cm?) := by
+  obtain ⟨_, hfail, _, _, hrt⟩ := Ix.Cert.compileWritten_sound_live V hdone
+  exact ⟨hfail, hrt⟩
+
+/-- Companion non-vacuity & fail-closed separation witness for
+`Ix.Frontend.VerifyElabV1.verifyPairedElabV1` (`W5B2-R26-elab_proof_e2e`):
+acceptance strictly proves unconditional (`assumptions = none`) linkage and rejects any
+conditional target claim with `some asm` assumptions. -/
+theorem verifyElabProof_companion_witness
+    {elabClaimBytes targetClaimBytes srcBytes : ByteArray}
+    {importBundle? : Option Ix.Frontend.VerifyElabV1.ImportBundleV1}
+    {targetConstName? : Option Ix.Name}
+    {surfaceMatches : Array (Ix.Name × Array Ix.Frontend.ImportManifest.SurfaceMatchArm)}
+    {adviceMap : List (Ixon.Univ × Ixon.Univ)}
+    {maxMinor? : Option UInt8}
+    {expectedBinding? expectedSpec? : Option AddressV1}
+    {allowedAxiomSets : Array AddressV1}
+    {link : Ix.Frontend.VerifyElabV1.PairedElabLinkV1}
+    (h : Ix.Frontend.VerifyElabV1.verifyPairedElabV1 elabClaimBytes targetClaimBytes srcBytes
+           importBundle? targetConstName? surfaceMatches adviceMap maxMinor?
+           expectedBinding? expectedSpec? allowedAxiomSets = .ok link) :
+    AddressV1.b2m16Pure srcBytes = link.elabResult.claim.sourceAddr ∧
+    Ix.Frontend.Sym.validateUtf8SourceSafe (Ix.Frontend.Sym.ofUInt8List srcBytes.data.toList) = true ∧
+    link.elabResult.outputAddr = link.linkedAddr := by
+  obtain ⟨hSt, _, hCases⟩ := Ix.Cert.Frontend.verifyElabProof_e2e_sound h
+  refine ⟨hSt.2.1, hSt.2.2.1, ?_⟩
+  rcases hCases with ⟨_, _, _, _, h1, h2, _⟩ | ⟨_, _, _, _, _, _, h1, h2, _⟩
+  · exact h1.trans h2.symm
+  · exact h1.trans h2.symm
+
+/-- Companion non-vacuity & pin-isolation witness for
+`Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2Profile`
+(`W5B2-R28-R30-v7_outer_qrom128`): wrong outer VK digest is rejected on every key-pinned
+Mode `0x03` profile, all 4 pinned digests are pairwise distinct, and `FixedRootCircuit`
+`fixedRootVkOk = true`. -/
+theorem v7_outer_qrom128_companion_witness
+    (p : Ix.Cert.MultiStark.OuterZkCompiled.Ep1Mode03Profile)
+    {wantVk : Cryptix.CertiFRI.P3.Digest}
+    (hpin : p.pinnedVkDigest? = some wantVk)
+    {bs vkBytes claimBytes compactBytes : ByteArray}
+    (hdec : Ix.Cert.MultiStark.OuterCompiled.decodeEp1Frame bs =
+      some (vkBytes, claimBytes, compactBytes))
+    (hne : Cryptix.CertiFRI.P3.Blake3.hash vkBytes ≠ wantVk) :
+    Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2Profile p bs = false ∧
+    Ix.Cert.Aggr.RelativizedQrom.fixedRootVkOk = true :=
+  ⟨Ix.Cert.MultiStark.OuterZkCompiled.verifyEp1ClaimTiling2Profile_rejects_wrong_vk
+      p hpin hdec hne,
+   Ix.Cert.Aggr.RelativizedQrom.fixedRootVkOk_true⟩
+
+/-- Companion non-vacuity witness for `IxNN.Cert.batchThreadChunkInvariant_e909_capstone`:
+combines `v10_exe_argument_bundle_nonvacuous` with concrete 2-config constructive witness
+`IxNN.batchThreadChunkInvariant_nonvacuous`. -/
+theorem ixnn_batchThreadChunkInvariant_nonvacuous
+    {expectedShrinkerVkDigest64 shrinkerVkBytes : ByteArray}
+    {image : ByteArray} {coreSz : Nat} {certBytes claimBytes : ByteArray}
+    {policy : ExeArgPolicy} {arts : List CtArtifact} {expectedFunIds? : Option (List Nat)}
+    {b : VerifiedV10Bundle}
+    (h : verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
+      image coreSz certBytes claimBytes policy arts expectedFunIds? = .ok b) :
+    b.v7Header.shrinkerVkDigest64.toBytes = expectedShrinkerVkDigest64 ∧
+    (let cfg₁ : IxNN.ExecConfig := { batchSize := 2, prefillChunks := [4], cacheLen := 0, pageSize := 64, splitK := 1, splitKV := 1, nThreads := 1, simdTier := .zmm512 }
+     let cfg₂ : IxNN.ExecConfig := { batchSize := 2, prefillChunks := [2, 1], cacheLen := 1, pageSize := 1, splitK := 2, splitKV := 2, nThreads := 4, simdTier := .xmm128 }
+     let prompts : Array (Array Nat) := #[#[0, 1, 0, 1], #[1, 1, 0, 0]]
+     ∃ (h₁ : 0 < (IxNN.forwardConfigured IxNN.ElfEmit.elfMiniWeights cfg₁ prompts 4).size)
+       (h₂ : 0 < (IxNN.forwardConfigured IxNN.ElfEmit.elfMiniWeights cfg₂ prompts 4).size),
+       (IxNN.forwardConfigured IxNN.ElfEmit.elfMiniWeights cfg₁ prompts 4)[0]'h₁ =
+         (IxNN.forwardConfigured IxNN.ElfEmit.elfMiniWeights cfg₂ prompts 4)[0]'h₂) := by
+  have hnv := v10_exe_argument_bundle_nonvacuous h
+  refine ⟨hnv.1, ?_⟩
+  let cfg₁ : IxNN.ExecConfig := { batchSize := 2, prefillChunks := [4], cacheLen := 0, pageSize := 64, splitK := 1, splitKV := 1, nThreads := 1, simdTier := .zmm512 }
+  let cfg₂ : IxNN.ExecConfig := { batchSize := 2, prefillChunks := [2, 1], cacheLen := 1, pageSize := 1, splitK := 2, splitKV := 2, nThreads := 4, simdTier := .xmm128 }
+  let prompts : Array (Array Nat) := #[#[0, 1, 0, 1], #[1, 1, 0, 0]]
+  obtain ⟨⟨h₁, h₂, _, _, heq, _, _, _⟩, _, _, _, _, _⟩ :=
+    IxNN.BatchThreadChunkInvariant IxNN.ElfEmit.elfMiniWeights IxNN.ElfEmit.elfMiniWeights_shapeOk
+      cfg₁ cfg₂ prompts 4 0 (by decide)
+  exact ⟨h₁, h₂, heq⟩
+
+/-- Companion non-vacuity witness for `IxNN.Cert.wholeNetFiniteNoNaN_e909_capstone`:
+combines `v10_exe_argument_bundle_nonvacuous` with concrete `0xE9 14` (`flags = 0x03`)
+constructive finiteness witness `IxNN.wholeNetFiniteNoNaN_nonvacuous`. -/
+theorem ixnn_wholeNetFiniteNoNaN_nonvacuous
+    {expectedShrinkerVkDigest64 shrinkerVkBytes : ByteArray}
+    {image : ByteArray} {coreSz : Nat} {certBytes claimBytes : ByteArray}
+    {policy : ExeArgPolicy} {arts : List CtArtifact} {expectedFunIds? : Option (List Nat)}
+    {b : VerifiedV10Bundle}
+    (h : verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
+      image coreSz certBytes claimBytes policy arts expectedFunIds? = .ok b) :
+    b.v7Header.shrinkerVkDigest64.toBytes = expectedShrinkerVkDigest64 ∧
+    (let out := IxNN.forwardSeq IxNN.ElfEmit.elfMiniWeights #[0, 1, 0, 1]
+     (∀ t (ht : t < out.logits.size) i (hi : i < (out.logits[t]'ht).size),
+       IxNN.F32WholeNetSafe ((out.logits[t]'ht)[i]'hi)) ∧
+     (∀ t (ht : t < out.nextTokens.size), out.nextTokens[t]'ht < IxNN.ElfEmit.elfMiniCfg.vocabSize)) := by
+  have hnv := v10_exe_argument_bundle_nonvacuous h
+  have hW := IxNN.WholeNetFiniteNoNaN IxNN.ElfEmit.elfMiniWeights IxNN.ElfEmit.elfMiniWeights_shapeOk
+    IxNN.ElfEmit.elfMiniHeaders 0x3F80_0000 IxNN.ElfEmit.elfMiniWeights_committed
+    IxNN.ElfEmit.elfMiniWeights_budget #[0, 1, 0, 1] (by decide)
+  exact ⟨hnv.1, hW.2.2.1, hW.2.2.2.2⟩
+
+/-- Companion non-vacuity witness for `IxNN.Cert.machineRefinesSpec_e909_capstone`:
+combines `v10_exe_argument_bundle_nonvacuous` with constructive dirty-`MXCSR` reset,
+92/92 block verification, `@[ct]`, Zen 5 Erratum 1625, and `f32_fma_tree16_zmm` witness
+`IxNN.machineRefinesSpec_nonvacuous`. -/
+theorem ixnn_machineRefinesSpec_nonvacuous
+    {expectedShrinkerVkDigest64 shrinkerVkBytes : ByteArray}
+    {image : ByteArray} {coreSz : Nat} {certBytes claimBytes : ByteArray}
+    {policy : ExeArgPolicy} {arts : List CtArtifact} {expectedFunIds? : Option (List Nat)}
+    {b : VerifiedV10Bundle}
+    (h : verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
+      image coreSz certBytes claimBytes policy arts expectedFunIds? = .ok b) :
+    b.v7Header.shrinkerVkDigest64.toBytes = expectedShrinkerVkDigest64 ∧
+    IxCC.Recheck.BinaryCert.FpContract.ieeeRne1f80Det.toUInt8 = 0x01 ∧
+    IxCC.X86.ELF.checkTextNoDeniedControl [] IxNN.ElfEmit.ixnnWorkerText = .ok () ∧
+    IxCC.X86.ELF.checkTextNoDeniedControl [] IxCC.X86.Avx2.Avx512.LeafKernel.f32_fma_tree16_zmm.emitBytes = .ok () := by
+  have hnv := v10_exe_argument_bundle_nonvacuous h
+  have hM := IxNN.machineRefinesSpec_nonvacuous
+  exact ⟨hnv.1, hM.1, IxNN.ElfEmit.ixnnElf_no_denied_fp_control.1, hM.2.2.2.2.2.2⟩
 
 end IxE2EAudit.NonVacuity

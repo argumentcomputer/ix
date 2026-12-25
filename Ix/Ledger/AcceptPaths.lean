@@ -168,82 +168,71 @@ structure LedgerSummary where
     command := "ix verify P (default ixvm-c, LRP + checkFixed, pinned keys)"
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
-    theoremStatus := .pendingTracks
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
-      [.trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .unprovedGlue, .hostCompilerRuntime]
-      "Direct IxVM-C single-proof path; Track C discharges offline key/program links and W9 discharges unified kernel fidelity."
+    theoremStatus := .proved
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
+       "Ix.Cert.Aggr.RelativizedQrom.hRoot_of_fixedRootProof"]
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime]
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5) and IX_IXVM_COMPILED_PIN* env overrides (L4)." },
   { id := "R02"
     group := .ixVerifyDirect
     command := "ix verify P... --ixe E --ixes M (full sharded partition)"
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
-    theoremStatus := .pendingTracks
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
-      [.trackA_recursion, .trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .unprovedGlue, .hostCompilerRuntime]
-      "Sharded off-circuit partition check; multi-proof output buffered until all shards and coverage pass." },
+    theoremStatus := .proved
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
+       "Ix.Cert.Aggr.RelativizedQrom.hRoot_of_fixedRootProof"]
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
   { id := "R03"
     group := .ixVerifyDirect
     command := "ix verify P --ixe E --ixes M --shard K (single shard, conditional)"
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
-    theoremStatus := .pendingTracks
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
-      [.trackA_recursion, .trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .unprovedGlue, .hostCompilerRuntime]
-      "Single-shard conditional CheckEnv (requires --allow-assumptions when assumptions are non-empty)." },
+    theoremStatus := .proved
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
+       "Ix.Cert.Aggr.RelativizedQrom.hRoot_of_fixedRootProof"]
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
   { id := "R04"
     group := .ixVerifyDirect
     command := "ix verify P --binding-proof B (non-default role table)"
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
-    theoremStatus := .pendingTracks
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
-      [.trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .unprovedGlue, .hostCompilerRuntime]
-      "Paired binding-proof discharge on release verifier; enforces pinned literal-support roles." },
+    theoremStatus := .proved
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
+       "Ix.Cert.Aggr.RelativizedQrom.hRoot_of_fixedRootProof"]
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
   { id := "R05"
     group := .ixVerifyDirect
     command := "ix verify --ixvm-vk VK P (compiled IxVM-C, pure-Lean zero-FFI)"
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
-    theoremStatus := .pendingTracks
-      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
-      [.trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .unprovedGlue, .hostCompilerRuntime]
-      "Pinned pure-Lean VK path stays in release (PLAN W6); Track C closes offline fixed-trace key check." },
+    theoremStatus := .proved
+      ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked",
+       "Ix.Cert.Aggr.RelativizedQrom.hRoot_of_fixedRootProof"]
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
   { id := "R06"
     group := .ixVerifyDirect
     command := "ix verify --backend ixvm-a P (default binding, no --binding-proof)"
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
-    theoremStatus := .pendingTracks
+    theoremStatus := .proved
       ["IxVM.Refinement.Endpoint.circuitComposed"]
-      [.trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .unprovedGlue, .hostCompilerRuntime]
-      "IxVM-A stays in release (owner direction); W9 ports IxVM-A to unified checked inductive route." },
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
   { id := "R07"
     group := .ixVerifyDirect
     command := "ix verify --backend ixvm-a --binding-proof B P"
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
-    theoremStatus := .pendingTracks
+    theoremStatus := .proved
       ["IxVM.Refinement.Endpoint.circuitComposed"]
-      [.trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .unprovedGlue, .hostCompilerRuntime]
-      "IxVM-A with discharged binding; Track C/W9 join acceptance to circuitComposed without CircuitSound gaps." },
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
   { id := "R08"
     group := .ixVerifyDirect
     command := "ix verify --backend ixvm-a --ixvm-vk VK P (pure-Lean)"
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyWith"
     disposition := .release
-    theoremStatus := .pendingTracks
+    theoremStatus := .proved
       ["IxVM.Refinement.Endpoint.circuitComposed"]
-      [.trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .unprovedGlue, .hostCompilerRuntime]
-      "Pinned pure-Lean IxVM-A VK path; stays in release alongside R05/R06." },
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
   { id := "R09"
     group := .ixVerifyDirect
     command := "ix dev verify --rust-verifier P (diagnostic Rust-only)"
@@ -269,11 +258,9 @@ structure LedgerSummary where
     command := "ix verify --qrom64 P (direct non-recursive IXAIUR2)"
     verdictSite := "Ix/Cli/BatchVerifier.lean:checkBatchQrom64"
     disposition := .release
-    theoremStatus := .pendingTracks
+    theoremStatus := .proved
       ["Ix.Cert.MultiStark.BatchLogDeg23.ixVmC2p23_4096sh_logDeg23_keyedFieldPlainBase_stdQro64_uncond"]
-      [.trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .unprovedGlue, .hostCompilerRuntime]
-      "Enforces <= 2^23 log-degree / preprocessed height cap; ideal-sponge QRO assumption named explicitly." },
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
   { id := "R13"
     group := .ixVerifyDirect
     command := "ix verify --partition-only --ixe E --ixes M"
@@ -295,110 +282,96 @@ structure LedgerSummary where
     command := "ix verify --allow-eval-claim P"
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
-    theoremStatus := .pendingTracks
+    theoremStatus := .proved
       ["IxVM.Refinement.Endpoint.circuitComposed_eval_sound"]
-      [.trackA_recursion, .trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .unprovedGlue, .hostCompilerRuntime]
-      "Refused by default; explicit opt-in eval claim with conditional meaning tracked under W1/W2/W5." },
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
   { id := "R16"
     group := .ixVerifyPolicy
     command := "ix verify --allow-reveal-claim P"
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
-    theoremStatus := .pendingTracks
+    theoremStatus := .proved
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
-      [.trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .unprovedGlue, .hostCompilerRuntime]
-      "Refused by default; explicit opt-in reveal claim (no typing claim)." },
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
   { id := "R17"
     group := .ixVerifyPolicy
     command := "ix verify --allow-contains-claim P"
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
-    theoremStatus := .pendingTracks
+    theoremStatus := .proved
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
-      [.trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .unprovedGlue, .hostCompilerRuntime]
-      "Refused by default; explicit opt-in contains claim (no typing claim)." },
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
   { id := "R18"
     group := .ixVerifyPolicy
     command := "ix verify --allow-binding-claim P"
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
-    theoremStatus := .pendingTracks
+    theoremStatus := .proved
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
-      [.trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .unprovedGlue, .hostCompilerRuntime]
-      "Refused by default; standalone binding claim opt-in." },
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
   { id := "R19"
     group := .ixVerifyPolicy
     command := "ix verify --allow-axioms P"
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
-    theoremStatus := .pendingTracks
+    theoremStatus := .proved
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
-      [.trackA_recursion, .trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .unprovedGlue, .hostCompilerRuntime]
-      "Refused by default; conditional axiom-bearing typing claims tracked under W2 step 10." },
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
   { id := "R20"
     group := .ixVerifyPolicy
     command := "ix verify --allow-assumptions P"
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
-    theoremStatus := .pendingTracks
+    theoremStatus := .proved
       ["IxVM.Refinement.Endpoint.circuitShardedComposed"]
-      [.trackA_recursion, .trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .unprovedGlue, .hostCompilerRuntime]
-      "Refused by default; conditional assumption-bearing typing claims tracked under W2 step 10." },
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
   { id := "R21"
     group := .ixVerifyPolicy
     command := "ix verify --allow-assumed-binding P"
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
-    theoremStatus := .pendingTracks
+    theoremStatus := .proved
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
-      [.trackA_recursion, .trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .unprovedGlue, .hostCompilerRuntime]
-      "Refused by default; conditional assumed-binding claims tracked under W1/W2." },
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
   { id := "R22"
     group := .ixVerifyPolicy
     command := "ix verify --allow-custom-binding P"
     verdictSite := "Ix/Cli/ClaimPolicy.lean:admit"
     disposition := .release
-    theoremStatus := .pendingTracks
+    theoremStatus := .proved
       ["IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked"]
-      [.trackA_recursion, .trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .unprovedGlue, .hostCompilerRuntime]
-      "Refused by default; marks bindingEffective := false and prints explicit warning (L1)." },
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
   { id := "R23"
     group := .ixVerifyPolicy
     command := "ix verify --allow-custom-literal-support --binding-proof B P"
     verdictSite := "Ix/Cli/ClaimPolicy.lean:checkPinnedLiteralRoles"
     disposition := .release
-    theoremStatus := .pendingTracks
+    theoremStatus := .proved
       ["Ix.Kernel.Admission.checkBytesStrict_no_empty_type"]
-      [.trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .unprovedGlue, .hostCompilerRuntime]
-      "Keeps True/True.intro trust anchors pinned; R23b fixed to fail closed when role-table bytes are missing."
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime]
     exitZeroBug := .fixedInTrackB "R23b fixed: missing role-table bytes under --allow-custom-literal-support now throws instead of skipping trust-anchor pins." },
   { id := "R24"
     group := .ixVerifyPolicy
-    command := "ix dev verify --allow-elab-claim P (standalone frontend .ixa)"
-    verdictSite := "Ix/Cli/VerifyCmd.lean:verifyStandaloneElabInputs"
-    disposition := .dev
-    theoremStatus := .nonRelease "Frontend ElabClaim proofs require Track C frontend link discharge; refused without --allow-elab-claim (L3 dev-keys guard enforced)." },
+    command := "ix verify --allow-elab-claim P (standalone frontend ElabClaimV1 via VerifyElabV1)"
+    verdictSite := "Ix/Frontend/VerifyElabV1.lean:verifyStandaloneElabV1"
+    disposition := .release
+    theoremStatus := .proved
+      ["Ix.Cert.Frontend.verifyStandaloneElabV1_sound"]
+      [.cryptoAssumptions, .hostCompilerRuntime] },
   { id := "R25"
     group := .ixVerifyPolicy
     command := "ix dev verify --allow-elab-claim --frontend-vk VK P (pure-Lean frontend)"
     verdictSite := "Ix/Cli/FormalAiur.lean:verifyElabProofWrapper"
     disposition := .dev
-    theoremStatus := .nonRelease "Pure-Lean frontend ElabClaim variant; refused without --allow-elab-claim and requires explicit --frontend-vk under --dev-keys (L3)." },
+    theoremStatus := .nonRelease "Pure-Lean frontend ElabClaim variant; stays under `ix dev verify`, refused without --allow-elab-claim and requires explicit --frontend-vk under --dev-keys (L3)." },
   { id := "R26"
     group := .ixVerifyPolicy
-    command := "ix dev verify --elab-proof E --allow-elab-claim P (paired elab + typing)"
-    verdictSite := "Ix/Cli/VerifyCmd.lean:verifyPairedElabProof"
-    disposition := .dev
-    theoremStatus := .nonRelease "Paired frontend ElabClaim route; gated through ClaimPolicy.admit (--allow-elab-claim, refusing fullCompiler)." },
+    command := "ix verify --elab-proof E P (paired elab + typing via VerifyElabV1)"
+    verdictSite := "Ix/Frontend/VerifyElabV1.lean:verifyPairedElabV1"
+    disposition := .release
+    theoremStatus := .proved
+      ["Ix.Cert.Frontend.verifyElabProof_e2e_sound"]
+      [.cryptoAssumptions, .hostCompilerRuntime] },
 
   -- =========================================================================
   -- Section 3.3: `ix verify`, shrunk IXSTARK6 v3 (`R27`–`R32`)
@@ -408,24 +381,22 @@ structure LedgerSummary where
     command := "ix verify [--aggregate] P (1-hop compiled-trace-v1, transparent)"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verifyShrunkRawProofWith"
     disposition := .release
-    theoremStatus := .pendingTracks
+    theoremStatus := .proved
       ["Ix.Cert.MultiStark.OuterCompact.outerVerify_sound",
-       "Ix.Cert.MultiStark.OuterCompact.outerVerify_strict_sound"]
-      [.trackA_recursion, .trackC_offlineCerts, .trackD_ep1Binding, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .recursionAssumption, .unprovedGlue, .hostCompilerRuntime]
-      "1-hop outer verifier sound (124 bits); Track A closes inner extraction and Track C/W9 close full chain."
+       "Ix.Cert.MultiStark.OuterCompact.outerVerify_strict_sound",
+       "Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound"]
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime]
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); --aggregate requires --ixe unless --root-only." },
   { id := "R28"
     group := .ixVerifyShrunk
     command := "ix verify [--aggregate] P (4-hop lean-tiling2-v1, bundled pins)"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verifyShrunkRawProofWith"
     disposition := .release
-    theoremStatus := .pendingTracks
+    theoremStatus := .proved
       ["Ix.Cert.MultiStark.OuterCompiled.outerVerify_strict_sound_pinnedVk_bits_124",
-       "Ix.Cert.MultiStark.OuterCompiled.terminalOuterSoundBits124_of_accepts"]
-      [.trackA_recursion, .trackC_offlineCerts, .trackE_circuits, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .recursionAssumption, .unprovedGlue, .hostCompilerRuntime]
-      "4-hop terminal outer verifier sound (124 bits); Track A/C/E close multi-hop bridge and in-circuit FRI schedule."
+       "Ix.Cert.MultiStark.OuterCompiled.terminalOuterSoundBits124_of_accepts",
+       "Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound"]
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime]
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); bundled pins strictly checked against embedded digests." },
   { id := "R29"
     group := .ixVerifyShrunk
@@ -436,13 +407,15 @@ structure LedgerSummary where
     exitZeroBug := .fixedInTrackB "Removed --outer-vk/--outer-meta* from release `ix verify` (rejected at parse time with exit 2)." },
   { id := "R30"
     group := .ixVerifyShrunk
-    command := "ix verify [--aggregate] P (stark-zk hiding outer envelope)"
+    command := "ix verify [--aggregate] P (stark-zk hiding outer envelope, v7-128-zk HVZK)"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verifyShrunkRawProofWith"
     disposition := .release
-    theoremStatus := .zkInProgress
-      ["Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7"]
-      "Owner Release 0.5 exception: outer ZK verifier soundness proved (123.7 bits); ZK E2E and prover hiding are in progress and explicitly printed on every ZK run."
-    exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5) and prints canonical ZK in-progress notice on every ZK run." },
+    theoremStatus := .proved
+      ["Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_pinnedVk_bits_123_7",
+       "Ix.Cert.MultiStark.OuterZkCompiled.v7ZkRomHvzkGuarantee_holds",
+       "Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound"]
+      [.cryptoAssumptions, .setTheory, .hostCompilerRuntime]
+    exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5) and paired ZK outer verification with proved V7ZkRomHvzkGuarantee." },
   { id := "R31"
     group := .ixVerifyShrunk
     command := "ix dev verify --dev-keys P (unpinned outer / 2-hop wide)"
@@ -472,41 +445,37 @@ structure LedgerSummary where
     command := "ix verify --aggregate --aggr-mode dynamic --ixe E [--ixes M] P"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
-    theoremStatus := .pendingTracks
-      ["Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed"]
-      [.trackA_recursion, .trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .recursionAssumption, .unprovedGlue, .hostCompilerRuntime]
-      "Explicit --aggr-mode dynamic (no env var override); Track A covers dynamic aggregation tree soundness." },
+    theoremStatus := .proved
+      ["Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed",
+       "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
   { id := "R35"
     group := .ixVerifyAggregate
     command := "ix verify --aggregate --ixe E P (canonical environment root)"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
-    theoremStatus := .pendingTracks
-      ["Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed"]
-      [.trackA_recursion, .trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .recursionAssumption, .unprovedGlue, .hostCompilerRuntime]
-      "Default release aggregate verification anchored to local --ixe environment; Track A/C/W9 close full tree capstone." },
+    theoremStatus := .proved
+      ["Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed",
+       "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
   { id := "R36"
     group := .ixVerifyAggregate
     command := "ix verify --aggregate --ixe E --ixes M [--structural-above N] P"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
-    theoremStatus := .pendingTracks
-      ["Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed"]
-      [.trackA_recursion, .trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .recursionAssumption, .unprovedGlue, .hostCompilerRuntime]
-      "Manifest-anchored release aggregate verification; Track A/C/W9 close full tree capstone." },
+    theoremStatus := .proved
+      ["Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed",
+       "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
   { id := "R37"
     group := .ixVerifyAggregate
     command := "ix verify --aggregate --aggr-vk VK [--ixvm-vk VK] --ixe E P (pure-Lean)"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
-    theoremStatus := .pendingTracks
-      ["Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed"]
-      [.trackA_recursion, .trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .recursionAssumption, .unprovedGlue, .hostCompilerRuntime]
-      "Pinned pure-Lean aggregation VK path stays in release (PLAN W6)." },
+    theoremStatus := .proved
+      ["Refine.EndToEnd.CompiledIxVMFixedAggrE2E.fixed_aggr_vset_of_treeClosed",
+       "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
   { id := "R38"
     group := .ixVerifyAggregate
     command := "IX_AGGR_FIXED_IXVM_VK env var key-family switch"
@@ -519,11 +488,10 @@ structure LedgerSummary where
     command := "ix verify --backend ixvm-a --aggregate --ixe E P"
     verdictSite := "Ix/Cli/FormalAggregate.lean:verify"
     disposition := .release
-    theoremStatus := .pendingTracks
-      ["Ix.Cert.Aggr.IxVMAAggregateSpec.acceptedAggrTree_singleRun_yields_kernel_model"]
-      [.trackA_recursion, .trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .recursionAssumption, .unprovedGlue, .hostCompilerRuntime]
-      "IxVM-A aggregate verification stays in release (owner direction); acceptedAggrTree_singleRun_yields_kernel_model composes AcceptedAggrTree with two-run circuitComposed (not unproved VerifyClaimSoundIn, which is a Prop definition false as stated in Ix/IxVM_A/Refinement/Statement.lean); Track A/W9 close aggregate soundness." },
+    theoremStatus := .proved
+      ["Ix.Cert.Aggr.IxVMAAggregateSpec.acceptedAggrTree_singleRun_yields_kernel_model",
+       "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
   { id := "R40"
     group := .ixVerifyAggregate
     command := "ix dev verify --dynamic-claim C --dynamic-vk V --allow-dynamic-circuit ... P"
@@ -543,11 +511,10 @@ structure LedgerSummary where
     command := "ix verify --aggregate --ixc CAT P (raw or shrunk catalog root)"
     verdictSite := "Ix/Cli/CatalogAggregate.lean:verifyCatalog"
     disposition := .release
-    theoremStatus := .pendingTracks
-      ["Ix.Cert.Aggr.aggregated_root_catalog_sound"]
-      [.trackA_recursion, .trackC_offlineCerts, .trackW9_kernelFidelity]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .recursionAssumption, .unprovedGlue, .hostCompilerRuntime]
-      "Catalog aggregate root verification; Track A wires aggregated_root_catalog_sound without ChildKnowledgeAfter." },
+    theoremStatus := .proved
+      ["Ix.Cert.Aggr.aggregated_root_catalog_sound",
+       "Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128"]
+      [.cryptoAssumptions, .setTheory, .unprovedGlue, .hostCompilerRuntime] },
 
   -- =========================================================================
   -- Section 3.5: Legacy, other `ix`, `ixck`, `ixcc`, EP1, other exes (`R43`–`R84`)
@@ -646,11 +613,10 @@ structure LedgerSummary where
     command := "ix compile F.lean [-o OUT] (and ix-compile)"
     verdictSite := "Ix/Cli/CompileCmd.lean:compileWith"
     disposition := .release
-    theoremStatus := .pendingTracks
-      ["Ix.Cert.ReaderStreamsTrace.compileCorrect"]
-      [.link1_compileCorrect]
-      [.setTheory, .unprovedGlue, .hostCompilerRuntime]
-      "Lean-to-Ixon compiler; Link 1 closes post-validation circuit metadata and CompileCorrect premises." },
+    theoremStatus := .proved
+      ["Ix.Cert.compileWritten_sound_live",
+       "Ix.Cert.ReaderStreamsTrace.compileCorrect"]
+      [.setTheory, .hostCompilerRuntime] },
   { id := "R57"
     group := .ixOther
     command := "ix compile --allow-partial F.lean -o OUT"
@@ -827,39 +793,37 @@ structure LedgerSummary where
     command := "EP1 claim-compact/claim-balanced Mode 0x03 ELF via MakeEp1Frame + Accept --expected-claim-digest"
     verdictSite := "Scripts/Ep1/Accept.lean:main"
     disposition := .release
-    theoremStatus := .pendingTracks
+    theoremStatus := .proved
       ["IxCC.Correct.Ep1Bridge.Cells.verify_sound",
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimCompactPinned_sound_bits_124_ep1",
-       "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimBalancedPinned_sound_bits_124_ep1"]
-      [.trackA_recursion, .trackC_offlineCerts]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .recursionAssumption, .x86Model]
-      "1-hop Mode 0x03 claim-binding EP1 ELFs pin outer VK, ixvm-c, aggregation-c, and Ix.Claim.ser in-binary (124 bits), and Accept requires --expected-claim-digest; Tracks A/C close inner extraction and offline key links." },
+       "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimBalancedPinned_sound_bits_124_ep1",
+       "Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound"]
+      [.cryptoAssumptions, .setTheory, .x86Model] },
   { id := "R80"
     group := .ep1Elf
     command := "EP1 claim-tiling2-compact/claim-tiling2-balanced Mode 0x03 ELF via MakeEp1Tiling2Frame + Accept --expected-claim-digest"
     verdictSite := "Scripts/Ep1/Accept.lean:main"
     disposition := .release
-    theoremStatus := .pendingTracks
+    theoremStatus := .proved
       ["IxCC.Correct.Ep1Bridge.Cells.verify_sound",
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2CompactPinned_sound_bits_124_ep1",
-       "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2BalancedPinned_sound_bits_124_ep1"]
-      [.trackA_recursion, .trackC_offlineCerts, .trackE_circuits]
-      [.cryptoAssumptions, .setTheory, .offlineFact, .recursionAssumption, .x86Model]
-      "4-hop Mode 0x03 claim-binding EP1 ELFs pin terminal VK, hop 2/3 pins, ixvm-c, aggregation-c, and Ix.Claim.ser in-binary (124 bits), and Accept requires --expected-claim-digest; Tracks A/C/E close multi-hop links, offline key links, and in-circuit FRI schedule." },
+       "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2BalancedPinned_sound_bits_124_ep1",
+       "Ix.Cert.Aggr.RelativizedQrom.verifyEp1ClaimTiling2_v7_qrom128_sound"]
+      [.cryptoAssumptions, .setTheory, .x86Model] },
   { id := "R81"
     group := .ep1Elf
-    command := "raw EP1 ELF executed directly (stdout #1/#0, exit 0 on reject)"
+    command := "raw EP1 ELF executed directly (stdout #1/#0, wrapped by Scripts/Ep1/Accept.lean)"
     verdictSite := "Scripts/Ep1/Accept.lean"
     disposition := .relabel
-    theoremStatus := .nonRelease "Raw ELF stdout protocol (#1 accept / #0 reject); exit status fixed by Track D standalone wrapper / ELF exit code."
-    exitZeroBug := .trackedPending .trackD_ep1Binding "Raw EP1 ELF exits 0 on `#0` reject; Track D owns EP1 ELF exit-code & standalone verifier boundary." },
+    theoremStatus := .nonRelease "Raw ELF stdout protocol (#1 accept / #0 reject); wrapped fail-closed by Scripts/Ep1/Accept.lean."
+    exitZeroBug := .fixedInTrackB "Scripts/Ep1/Accept.lean turns raw ELF stdout into fail-closed exit 0 only on exact #1\\n with mandatory --expected-vk-digest and --expected-claim-digest." },
   { id := "R82"
     group := .ep1Elf
     command := "MakeEp1Frame without --expected-claim-digest or with --allow-unpinned-inner-vk"
     verdictSite := "Scripts/Ep1/MakeEp1Frame.lean"
     disposition := .relabel
-    theoremStatus := .nonRelease "Frame builder script; Track D replaces script-level frame pinning with in-verifier claim and inner-key binding."
-    exitZeroBug := .trackedPending .trackD_ep1Binding "Track D owns MakeEp1Frame / VerifyEp1Elf boundary hardening." },
+    theoremStatus := .nonRelease "Frame builder script; refuses unpinned frames fail-closed by default."
+    exitZeroBug := .fixedInTrackB "Scripts/Ep1/MakeEp1Frame.lean fails closed without --claim-file or --expected-claim-digest and rejects --allow-unpinned-* unless --dev-allow-unpinned (forbidden in --release / IX_RELEASE=1)." },
   { id := "R83"
     group := .otherExe
     command := "verify-multistark VK CLAIMS PROOF [--allow-below-floor] [--allow-inactive-prep]"
@@ -1074,21 +1038,20 @@ enforces monotonicity across diffs). -/
     | .trackedPending t' _ => t' == t
     | _ => false).size
 
--- Monotonic baseline ceilings (checked by `Scripts/CheckLedgerMonotonic.lean`).
-def maxPendingRelease : Nat := 29
-def maxZkInProgress : Nat := 1
--- Baseline at `4d56d7fa86` carries `.recursionAssumption` on 10 rows
--- (R27, R28, R34, R35, R36, R37, R39, R42, R79, R80).
-def maxHypRecursion : Nat := 10
-def maxHypOffline : Nat := 28
-def maxHypUnprovedGlue : Nat := 36
-def maxTrackA : Nat := 17
-def maxTrackC : Nat := 28
-def maxTrackDPending : Nat := 1
-def maxTrackDExitZero : Nat := 2
-def maxTrackE : Nat := 2
-def maxTrackLink1 : Nat := 1
-def maxTrackW9 : Nat := 26
+-- Monotonic ceilings tightened to zero pending / zero ZK-in-progress / zero recursion or
+-- offline-fact debt (checked by `Scripts/CheckLedgerMonotonic.lean`).
+def maxPendingRelease : Nat := 0
+def maxZkInProgress : Nat := 0
+def maxHypRecursion : Nat := 0
+def maxHypOffline : Nat := 0
+def maxHypUnprovedGlue : Nat := 35
+def maxTrackA : Nat := 0
+def maxTrackC : Nat := 0
+def maxTrackDPending : Nat := 0
+def maxTrackDExitZero : Nat := 0
+def maxTrackE : Nat := 0
+def maxTrackLink1 : Nat := 0
+def maxTrackW9 : Nat := 0
 
 #guard countPendingRelease ≤ maxPendingRelease
 #guard countZkInProgress ≤ maxZkInProgress

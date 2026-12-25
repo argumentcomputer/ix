@@ -55,14 +55,15 @@ def suite : IO Spec := do
   let ledgerOk := match ledgerRes with
     | .ok s =>
       s.total == 84 &&
-      s.releaseCount > 0 &&
-      s.provedReleaseCount > 0 &&
-      s.pendingReleaseCount > 0 &&
-      s.zkInProgressCount == 1 &&
+      s.releaseCount == 41 &&
+      s.provedReleaseCount == 41 &&
+      s.pendingReleaseCount == 0 &&
+      s.zkInProgressCount == 0 &&
       s.devCount > 0 &&
       s.relabelCount > 0 &&
       s.removeCount > 0 &&
-      s.fixedExitZeroCount ≥ 15
+      s.fixedExitZeroCount ≥ 17 &&
+      s.pendingExitZeroCount == 0
     | .error _ => false
   let allIdsFound := expectedIds.all fun id => (findById? id).isSome
   let noProverInputOnProved := acceptPaths.all fun e =>

@@ -44,6 +44,9 @@ inductive VerifyReturnShape where
   | exceptOkSigma2
   /-- `verifyFn ... = Option.some out` (one distinct output fvar). -/
   | optionSome
+  /-- `verifyFn ... rw = EST.Out.ok (Except.ok (Prod.mk o1 (Ix.CompileM.Finalization.done o2 o3))) rw'`
+      (three distinct payload output fvars + `ST.Internal.Void IO.RealWorld` state token). -/
+  | ioExceptOkProdDone
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- A verifier argument position that MUST be pinned to a closed constant (no FVars)

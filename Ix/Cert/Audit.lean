@@ -1519,7 +1519,7 @@ constructor:
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.closureCorrect
 
-/-- info: 'Ix.Cert.blockAddr_mk'' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.blockAddr_mk'' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.blockAddr_mk'
 
@@ -1924,7 +1924,7 @@ fun names large n =>
 #guard_msgs (whitespace := lax) in
 #check Ix.Cert.Canon.universeBridge
 
-/-- info: 'Ix.Cert.Canon.ingressName_nameS' depends on axioms: [propext, Classical.choice] -/
+/-- info: 'Ix.Cert.Canon.ingressName_nameS' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Canon.ingressName_nameS
 
@@ -3126,11 +3126,11 @@ constructors (`inductive_projection_resolves`,
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.CompileCert.ProjectionLayout.dispatch_layout
 
-/-- info: 'Ix.CompileCert.ProjectionLayout.inductive_projection_resolves' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.CompileCert.ProjectionLayout.inductive_projection_resolves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.CompileCert.ProjectionLayout.inductive_projection_resolves
 
-/-- info: 'Ix.CompileCert.ProjectionLayout.constructor_projection_resolves' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.CompileCert.ProjectionLayout.constructor_projection_resolves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.CompileCert.ProjectionLayout.constructor_projection_resolves
 

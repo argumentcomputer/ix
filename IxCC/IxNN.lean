@@ -10,6 +10,7 @@ import IxNN.Attention
 import IxNN.Transformer
 import IxNN.Capstones
 import IxNN.ElfEmit
+import IxNN.Cert
 
 /-!
 # IxNN

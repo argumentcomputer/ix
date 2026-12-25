@@ -7,3 +7,6 @@ import IxCCArgument.InertSilent
 import IxCCArgument.AlignedRead
 import IxCCArgument.Fence
 import IxCCArgument.AlignedFence
+import IxCCArgument.V10ExeArgument
+import IxCCArgument.V10ExeArgumentFence
+import IxCCArgument.IxNNE909Cert
