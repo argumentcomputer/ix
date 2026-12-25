@@ -5,12 +5,16 @@ import IxCCAiurNative.RuntimeLir
 import IxCCAiurNative.LowerExec
 import IxCCAiurNative.ElfEmit
 import IxCCAiurNative.DifferentialParity
+import IxCCAiurNative.PopulateMir
+import IxCCAiurNative.BatchInvLir
+import IxCCAiurNative.LowerPopulate
+import IxCCAiurNative.TraceParity
 
 /-!
-# `IxCCAiurNative`: Standalone Native `IxCC`-Compiled `Aiur` `0.6` MVP
+# `IxCCAiurNative`: Standalone Native `IxCC`-Compiled `Aiur` Execution & Stage-1 Trace Population
 
-Direct `Aiur → AiurExecMir → IxCC.Lir → x86-64 ProverShell ELF64 || E9 09` compiler
-with ZERO Rust, ZERO libc, ZERO `Ix.*` imports, and ZERO `IxVM_A*` imports!
+Direct `Aiur → AiurExecMir / AiurPopulateMir → IxCC.Lir + AVX-512 → x86-64 ProverShell ELF64 || E9 09`
+compiler with ZERO Rust, ZERO libc, ZERO `Ix.*` imports, and ZERO `IxVM_A*` imports!
 -/
 
 set_option autoImplicit false
