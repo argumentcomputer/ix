@@ -646,6 +646,295 @@ private theorem foldl_concat_addr64_extract (xs : List Addr64) (init : ByteArray
         simp only [ByteArray.size_append, ha]; omega
       rwa [heq] at h
 
+private theorem foldl_pushU32LE_size (xs : List UInt32) (init : ByteArray) :
+    (xs.foldl pushU32LE init).size = init.size + xs.length * 4 := by
+  induction xs generalizing init with
+  | nil => simp
+  | cons x xs ih =>
+    rw [List.foldl_cons, ih, pushU32LE_size, List.length_cons]; omega
+
+private theorem foldl_pushU32LE_split (xs : List UInt32) (init : ByteArray) :
+    xs.foldl pushU32LE init = init ++ xs.foldl pushU32LE ByteArray.empty := by
+  induction xs generalizing init with
+  | nil => simp
+  | cons x xs ih =>
+    rw [List.foldl_cons, ih, List.foldl_cons, pushU32LE_cat init x,
+      ih (pushU32LE ByteArray.empty x), ByteArray.append_assoc]
+
+private theorem readU32LE_foldl_pushU32LE (xs : List UInt32) (pre post : ByteArray)
+    (i : Nat) (hi : i < xs.length) :
+    readU32LE (pre ++ xs.foldl pushU32LE ByteArray.empty ++ post) (pre.size + i * 4) = xs[i]'hi := by
+  induction xs generalizing pre i with
+  | nil => cases hi
+  | cons x xs ih =>
+    rw [List.foldl_cons, foldl_pushU32LE_split xs (pushU32LE ByteArray.empty x)]
+    cases i with
+    | zero =>
+      simp only [Nat.zero_mul, Nat.add_zero, List.getElem_cons_zero]
+      have heq : pre ++ (pushU32LE ByteArray.empty x ++ xs.foldl pushU32LE ByteArray.empty) ++ post =
+          pushU32LE pre x ++ (xs.foldl pushU32LE ByteArray.empty ++ post) := by
+        rw [pushU32LE_cat pre x]; simp [ByteArray.append_assoc]
+      rw [heq]; exact readU32LE_pushU32LE pre x _
+    | succ i =>
+      simp only [List.getElem_cons_succ]
+      have hpre' : (pre ++ pushU32LE ByteArray.empty x).size = pre.size + 4 := by
+        simp [ByteArray.size_append, pushU32LE_size]
+      have heq : pre ++ (pushU32LE ByteArray.empty x ++ xs.foldl pushU32LE ByteArray.empty) ++ post =
+          (pre ++ pushU32LE ByteArray.empty x) ++ xs.foldl pushU32LE ByteArray.empty ++ post := by
+        simp [ByteArray.append_assoc]
+      rw [heq, show pre.size + (i + 1) * 4 = (pre ++ pushU32LE ByteArray.empty x).size + i * 4 by omega]
+      exact ih (pre ++ pushU32LE ByteArray.empty x) i (by simpa using hi)
+
+private theorem foldl_pushU8_size (xs : List UInt8) (init : ByteArray) :
+    (xs.foldl ByteArray.push init).size = init.size + xs.length := by
+  induction xs generalizing init with
+  | nil => simp
+  | cons x xs ih =>
+    rw [List.foldl_cons, ih, ByteArray.size_push, List.length_cons]; omega
+
+private theorem foldl_pushU8_split (xs : List UInt8) (init : ByteArray) :
+    xs.foldl ByteArray.push init = init ++ xs.foldl ByteArray.push ByteArray.empty := by
+  induction xs generalizing init with
+  | nil => simp
+  | cons x xs ih =>
+    rw [List.foldl_cons, ih, List.foldl_cons, byteArray_push_eq_append init x,
+      byteArray_push_eq_append ByteArray.empty x, ByteArray.empty_append,
+      ih (ByteArray.mk #[x]), ByteArray.append_assoc]
+
+private theorem getElemBang_foldl_pushU8 (xs : List UInt8) (pre post : ByteArray)
+    (i : Nat) (hi : i < xs.length) :
+    (pre ++ xs.foldl ByteArray.push ByteArray.empty ++ post)[pre.size + i]! = xs[i]'hi := by
+  induction xs generalizing pre i with
+  | nil => cases hi
+  | cons x xs ih =>
+    rw [List.foldl_cons, foldl_pushU8_split xs (ByteArray.empty.push x)]
+    cases i with
+    | zero =>
+      simp only [Nat.add_zero, List.getElem_cons_zero]
+      have hlt : pre.size < (pre ++ (ByteArray.empty.push x ++ xs.foldl ByteArray.push ByteArray.empty) ++ post).size := by
+        simp only [ByteArray.size_append, ByteArray.size_push, ByteArray.size_empty]; omega
+      rw [getElem!_pos (pre ++ (ByteArray.empty.push x ++ xs.foldl ByteArray.push ByteArray.empty) ++ post) pre.size hlt]
+      have heq : pre ++ (ByteArray.empty.push x ++ xs.foldl ByteArray.push ByteArray.empty) ++ post =
+          pre.push x ++ (xs.foldl ByteArray.push ByteArray.empty ++ post) := by
+        rw [byteArray_push_eq_append pre x, byteArray_push_eq_append ByteArray.empty x,
+          ByteArray.empty_append]; simp [ByteArray.append_assoc]
+      have hlt' : pre.size < (pre.push x ++ (xs.foldl ByteArray.push ByteArray.empty ++ post)).size := by
+        rw [← heq]; exact hlt
+      calc (pre ++ (ByteArray.empty.push x ++ xs.foldl ByteArray.push ByteArray.empty) ++ post)[pre.size]'hlt
+          = (pre.push x ++ (xs.foldl ByteArray.push ByteArray.empty ++ post))[pre.size]'hlt' := by
+            congr 1
+        _ = (pre.push x)[pre.size]'(by simp) :=
+            ByteArray.getElem_append_left (by simp)
+        _ = x := byteArray_getElem_push_eq pre x
+    | succ i =>
+      simp only [List.getElem_cons_succ]
+      have hpre' : (pre ++ ByteArray.empty.push x).size = pre.size + 1 := by
+        simp [ByteArray.size_append, ByteArray.size_push]
+      have heq : pre ++ (ByteArray.empty.push x ++ xs.foldl ByteArray.push ByteArray.empty) ++ post =
+          (pre ++ ByteArray.empty.push x) ++ xs.foldl ByteArray.push ByteArray.empty ++ post := by
+        simp [ByteArray.append_assoc]
+      rw [heq, show pre.size + (i + 1) = (pre ++ ByteArray.empty.push x).size + i by omega]
+      exact ih (pre ++ ByteArray.empty.push x) i (by simpa using hi)
+
+private def namePrefixLens : List NameRowV6 → Nat → List Nat
+  | [], acc => [acc]
+  | r :: rs, acc => acc :: namePrefixLens rs (acc + r.payload.size)
+
+private theorem verifyNamesSection_encodeNamesSection (names : Array NameRowV6)
+    (hne : names.size ≠ 0) (hv : namesValid names = true) :
+    verifyNamesSection names.size (encodeNamesSection names) = true := by
+  have hvalid := hv
+  unfold namesValid at hvalid
+  simp only [hne, ↓reduceDIte, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hvalid
+  rcases hvalid with ⟨⟨⟨⟨⟨hk0, hp0⟩, hpl0⟩, hnsz⟩, htot32⟩, hall⟩
+  have hfor_id : ∀ {α β : Type} (xs : Array α) (init : β) (f : α → β → β),
+      forIn (m := Id) xs init (fun a b => pure (ForInStep.yield (f a b))) =
+        xs.foldl (fun b a => f a b) init := by
+    intro α β xs init f
+    rw [← Array.forIn_toList, ← Array.foldl_toList]
+    induction xs.toList generalizing init with
+    | nil => rfl
+    | cons x xs ih => rw [List.forIn_cons, List.foldl_cons]; exact ih (f x init)
+  -- Express `encodeNamesSection` as 4 independent components: parents, offs, kinds, payloads.
+  let parentsList : List UInt32 := names.toList.map (·.parentRank)
+  let kindsList : List UInt8 := names.toList.map (·.kind)
+  have hpl_len : ∀ (xs : List NameRowV6) (acc : Nat), (namePrefixLens xs acc).length = xs.length + 1 := by
+    intro xs; induction xs with
+    | nil => intro _; rfl
+    | cons r rs ih => intro acc; simp [namePrefixLens, ih]
+  have hpl_head : ∀ (xs : List NameRowV6) (acc : Nat), (namePrefixLens xs acc)[0]'(by rw [hpl_len]; omega) = acc := by
+    intro xs; cases xs <;> intro acc <;> rfl
+  have hpl_last : ∀ (xs : List NameRowV6) (acc : Nat),
+      (namePrefixLens xs acc)[xs.length]'(by rw [hpl_len]; omega) =
+        xs.foldl (fun a r => a + r.payload.size) acc := by
+    intro xs; induction xs with
+    | nil => intro acc; rfl
+    | cons r rs ih => intro acc; simpa [namePrefixLens, List.foldl_cons] using ih (acc + r.payload.size)
+  have hpl_step : ∀ (xs : List NameRowV6) (acc : Nat) (i : Nat) (hi : i < xs.length),
+      (namePrefixLens xs acc)[i + 1]'(by rw [hpl_len]; omega) =
+        (namePrefixLens xs acc)[i]'(by rw [hpl_len]; omega) + (xs[i]'hi).payload.size := by
+    intro xs; induction xs with
+    | nil => intro _ _ hi; cases hi
+    | cons r rs ih =>
+      intro acc i hi
+      cases i with
+      | zero =>
+        simp only [namePrefixLens, List.getElem_cons_zero, List.getElem_cons_succ, hpl_head]
+      | succ i =>
+        simpa [namePrefixLens] using ih (acc + r.payload.size) i (by simpa using hi)
+  have hpl_le_last : ∀ (xs : List NameRowV6) (acc : Nat) (i : Nat) (hi : i ≤ xs.length),
+      (namePrefixLens xs acc)[i]'(by rw [hpl_len]; omega) ≤
+        xs.foldl (fun a r => a + r.payload.size) acc := by
+    intro xs; induction xs with
+    | nil => intro acc i hi; simp at hi; subst hi; simp [namePrefixLens]
+    | cons r rs ih =>
+      intro acc i hi
+      cases i with
+      | zero =>
+        simp only [namePrefixLens, List.getElem_cons_zero, List.foldl_cons]
+        have h0 := ih (acc + r.payload.size) 0 (Nat.zero_le _)
+        rw [hpl_head] at h0; omega
+      | succ i =>
+        simpa [namePrefixLens, List.foldl_cons] using ih (acc + r.payload.size) i (by simpa using hi)
+  let offsList : List UInt32 := (namePrefixLens names.toList 0).map Nat.toUInt32
+  let payloadsBA : ByteArray := names.toList.foldl (fun acc r => acc ++ r.payload) ByteArray.empty
+  have hpay_sz : ∀ (xs : List NameRowV6) (init : ByteArray),
+      (xs.foldl (fun acc r => acc ++ r.payload) init).size =
+        xs.foldl (fun acc r => acc + r.payload.size) init.size := by
+    intro xs; induction xs with
+    | nil => intro _; rfl
+    | cons r rs ih => intro init; rw [List.foldl_cons, List.foldl_cons, ih, ByteArray.size_append]
+  have henc_decomp : encodeNamesSection names =
+      parentsList.foldl pushU32LE ByteArray.empty ++
+      offsList.foldl pushU32LE ByteArray.empty ++
+      kindsList.foldl ByteArray.push ByteArray.empty ++
+      payloadsBA := by
+    have hgen : ∀ (xs : List NameRowV6) (p o k d : ByteArray),
+        let st := xs.foldl (fun (st : ByteArray × ByteArray × ByteArray × ByteArray) r =>
+          (pushU32LE st.1 r.parentRank, pushU32LE st.2.1 st.2.2.2.size.toUInt32,
+           st.2.2.1.push r.kind, st.2.2.2 ++ r.payload)) (p, o, k, d)
+        st.1 = (xs.map (·.parentRank)).foldl pushU32LE p ∧
+        pushU32LE st.2.1 st.2.2.2.size.toUInt32 = ((namePrefixLens xs d.size).map Nat.toUInt32).foldl pushU32LE o ∧
+        st.2.2.1 = (xs.map (·.kind)).foldl ByteArray.push k ∧
+        st.2.2.2 = xs.foldl (fun acc r => acc ++ r.payload) d := by
+      intro xs; induction xs with
+      | nil => intro p o k d; exact ⟨rfl, rfl, rfl, rfl⟩
+      | cons r rs ih =>
+        intro p o k d
+        simp only [List.foldl_cons, List.map_cons, namePrefixLens]
+        have h := ih (pushU32LE p r.parentRank) (pushU32LE o d.size.toUInt32)
+          (k.push r.kind) (d ++ r.payload)
+        rw [ByteArray.size_append] at h
+        exact h
+    unfold encodeNamesSection
+    dsimp only
+    rw [← Array.foldl_toList]
+    have h := hgen names.toList ByteArray.empty ByteArray.empty ByteArray.empty ByteArray.empty
+    rw [ByteArray.size_empty] at h
+    change (let st := names.toList.foldl _ (ByteArray.empty, ByteArray.empty, ByteArray.empty, ByteArray.empty)
+      st.1 ++ pushU32LE st.2.1 st.2.2.2.size.toUInt32 ++ st.2.2.1 ++ st.2.2.2) = _
+    dsimp only
+    rw [h.1, h.2.1, h.2.2.1, h.2.2.2]
+  have hp_sz : (parentsList.foldl pushU32LE ByteArray.empty).size = names.size * 4 := by
+    rw [foldl_pushU32LE_size]; simp [parentsList]
+  have ho_sz : (offsList.foldl pushU32LE ByteArray.empty).size = (names.size + 1) * 4 := by
+    rw [foldl_pushU32LE_size]; simp [offsList, hpl_len]
+  have hk_sz : (kindsList.foldl ByteArray.push ByteArray.empty).size = names.size := by
+    rw [foldl_pushU8_size]; simp [kindsList]
+  have htot_eq : payloadsBA.size = names.foldl (fun acc r => acc + r.payload.size) 0 := by
+    dsimp only [payloadsBA]; rw [hpay_sz, ByteArray.size_empty, ← Array.foldl_toList]
+  have htotal_sz : (encodeNamesSection names).size = names.size * 9 + 4 + payloadsBA.size := by
+    rw [henc_decomp]
+    simp only [ByteArray.size_append, hp_sz, ho_sz, hk_sz]; omega
+  have hread_pr : ∀ (i : Nat) (hi : i < names.size),
+      readU32LE (encodeNamesSection names) (i * 4) = (names[i]'hi).parentRank := by
+    intro i hi
+    rw [henc_decomp]
+    have h1 := readU32LE_foldl_pushU32LE parentsList ByteArray.empty
+      (offsList.foldl pushU32LE ByteArray.empty ++ kindsList.foldl ByteArray.push ByteArray.empty ++ payloadsBA)
+      i (by simpa [parentsList] using hi)
+    simp only [ByteArray.size_empty, Nat.zero_add, ByteArray.empty_append, ByteArray.append_assoc] at h1 ⊢
+    rw [h1]; simp [parentsList]
+  have hread_off : ∀ (i : Nat) (hi : i ≤ names.size),
+      (readU32LE (encodeNamesSection names) (names.size * 4 + i * 4)).toNat =
+        (namePrefixLens names.toList 0)[i]'(by rw [hpl_len]; simp; omega) := by
+    intro i hi
+    rw [henc_decomp]
+    have h1 := readU32LE_foldl_pushU32LE offsList (parentsList.foldl pushU32LE ByteArray.empty)
+      (kindsList.foldl ByteArray.push ByteArray.empty ++ payloadsBA)
+      i (by simp only [offsList, List.length_map, hpl_len, Array.length_toList]; omega)
+    rw [hp_sz] at h1
+    have hassoc : parentsList.foldl pushU32LE ByteArray.empty ++
+        offsList.foldl pushU32LE ByteArray.empty ++
+        kindsList.foldl ByteArray.push ByteArray.empty ++ payloadsBA =
+        parentsList.foldl pushU32LE ByteArray.empty ++
+        offsList.foldl pushU32LE ByteArray.empty ++
+        (kindsList.foldl ByteArray.push ByteArray.empty ++ payloadsBA) := by
+      simp [ByteArray.append_assoc]
+    rw [hassoc, h1]
+    simp only [offsList, List.getElem_map]
+    have hlt32 : (namePrefixLens names.toList 0)[i]'(by rw [hpl_len]; simp; omega) < UInt32.size := by
+      have hle := hpl_le_last names.toList 0 i (by simpa using hi)
+      rw [← Array.foldl_toList] at htot32; omega
+    exact Nat.mod_eq_of_lt hlt32
+  have hread_k : ∀ (i : Nat) (hi : i < names.size),
+      (encodeNamesSection names)[names.size * 8 + 4 + i]! = (names[i]'hi).kind := by
+    intro i hi
+    rw [henc_decomp]
+    have hpre_sz : (parentsList.foldl pushU32LE ByteArray.empty ++
+        offsList.foldl pushU32LE ByteArray.empty).size = names.size * 8 + 4 := by
+      rw [ByteArray.size_append, hp_sz, ho_sz]; omega
+    have h1 := getElemBang_foldl_pushU8 kindsList
+      (parentsList.foldl pushU32LE ByteArray.empty ++ offsList.foldl pushU32LE ByteArray.empty)
+      payloadsBA i (by simpa [kindsList] using hi)
+    rw [hpre_sz] at h1
+    rw [h1]; simp [kindsList]
+  have hpos : 0 < names.size := Nat.pos_of_ne_zero hne
+  unfold verifyNamesSection
+  have hneB : (names.size == 0) = false := beq_false_of_ne hne
+  have hnot_gt : ¬ (names.size * 9 + 4 > (encodeNamesSection names).size) := by rw [htotal_sz]; omega
+  simp only [hneB, Bool.false_eq_true, ↓reduceIte, hnot_gt, Bool.and_eq_true, beq_iff_eq]
+  have hdlen : (encodeNamesSection names).size - (names.size * 9 + 4) = payloadsBA.size := by
+    rw [htotal_sz]; omega
+  rw [hdlen]
+  refine ⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩
+  · simpa using (hread_pr 0 hpos).trans hp0
+  · simpa using (hread_k 0 hpos).trans hk0
+  · rw [← UInt32.toNat_inj]
+    have h0 := hread_off 0 (Nat.zero_le _)
+    simpa [hpl_head] using h0
+  · rw [← UInt32.toNat_inj]
+    have h1 := hread_off 1 (by omega)
+    simp only [Nat.one_mul] at h1
+    have hs := hpl_step names.toList 0 0 (by simpa using hpos)
+    rw [hpl_head] at hs
+    have hp0' : (names.toList[0]'(by simpa using hpos)).payload.size = 0 := by
+      simpa using hpl0
+    rw [hp0'] at hs
+    rw [h1]; exact hs
+  · rw [hread_off names.size (Nat.le_refl _)]
+    have hlast := hpl_last names.toList 0
+    simp only [Array.length_toList] at hlast
+    rw [hlast, htot_eq, Array.foldl_toList]
+  · rw [Array.all_eq_true]
+    intro i hi
+    simp only [Array.size_range] at hi
+    simp only [Array.getElem_range]
+    by_cases hi0 : i = 0
+    · subst hi0; rfl
+    · simp only [hi0, ↓reduceIte, Bool.and_eq_true, decide_eq_true_eq,
+        Bool.or_eq_true, beq_iff_eq]
+      have hall_i := Array.all_eq_true.mp hall i (by simpa using hi)
+      simp only [Array.getElem_range, hi0, ↓reduceIte,
+        Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq,
+        getElem!_pos names i hi] at hall_i
+      rw [hread_pr i hi, hread_k i hi, hread_off i (Nat.le_of_lt hi),
+        hread_off (i + 1) hi, hpl_step names.toList 0 i (by simpa using hi)]
+      have hle_last := hpl_le_last names.toList 0 (i + 1) (by simp; omega)
+      rw [hpl_step names.toList 0 i (by simpa using hi)] at hle_last
+      rw [htot_eq, ← Array.foldl_toList]
+      exact ⟨⟨⟨hall_i.2, hall_i.1⟩, Nat.le_add_right _ _⟩, hle_last⟩
+
 /-- A section entry recorded by `IxeContainerV6.encode` that remains intact
 under subsequent appends. -/
 private structure SectionInv (buf : ByteArray) (e : DirEntry64) : Prop where
@@ -658,6 +947,8 @@ private structure SectionInv (buf : ByteArray) (e : DirEntry64) : Prop where
     e.count.toNat * 80 ≤ payload.size ∧
     Addr64.tableValid (Array.ofFn (n := e.count.toNat) fun ⟨j, _⟩ =>
       ⟨payload.extract (j * 64) (j * 64 + 64)⟩)
+  names_ok : e.id = SEC_NAMES →
+    verifyNamesSection e.count.toNat (buf.extract e.off.toNat (e.off.toNat + e.len.toNat)) = true
 
 private theorem SectionInv.of_fields {buf : ByteArray} {e : DirEntry64}
     {off len cnt : Nat} {payload : ByteArray}
@@ -667,11 +958,13 @@ private theorem SectionInv.of_fields {buf : ByteArray} {e : DirEntry64}
     (hext : buf.extract off (off + len) = payload)
     (hcid : e.id = SEC_CONSTS_IDX → cnt * 80 ≤ payload.size ∧
       Addr64.tableValid (Array.ofFn (n := cnt) fun ⟨j, _⟩ =>
-        ⟨payload.extract (j * 64) (j * 64 + 64)⟩)) :
+        ⟨payload.extract (j * 64) (j * 64 + 64)⟩))
+    (hnid : e.id = SEC_NAMES → verifyNamesSection cnt payload = true) :
     SectionInv buf e := by
   subst off; subst len; subst cnt
   exact ⟨hb2m ▸ b2m16Prefix32_size payload, halign, hbnd, by rw [hext, hb2m],
-    by intro hid; dsimp only; rw [hext]; exact hcid hid⟩
+    by intro hid; dsimp only; rw [hext]; exact hcid hid,
+    by intro hid; rw [hext]; exact hnid hid⟩
 
 private theorem SectionInv.mono {b₁ b₂ : ByteArray} {e : DirEntry64}
     (h : SectionInv b₁ e) (hsz : b₁.size ≤ b₂.size)
@@ -681,7 +974,8 @@ private theorem SectionInv.mono {b₁ b₂ : ByteArray} {e : DirEntry64}
     rw [← hpfx, ByteArray.extract_extract]
     simp [Nat.min_eq_left h.bound]
   exact ⟨h.b2m_size, h.aligned, Nat.le_trans h.bound hsz, by rw [hext]; exact h.digest,
-    fun hid => by rw [hext]; exact h.consts_ok hid⟩
+    fun hid => by rw [hext]; exact h.consts_ok hid,
+    fun hid => by rw [hext]; exact h.names_ok hid⟩
 
 private theorem extract_append_self_left (a b : ByteArray) :
     (a ++ b).extract 0 a.size = a :=
@@ -738,12 +1032,13 @@ theorem encode_verifyAndReadHeader {c : IxeContainerV6} {bytes : ByteArray}
       (id = SEC_CONSTS_IDX → count * 80 ≤ payload.size ∧
         Addr64.tableValid (Array.ofFn (n := count) fun ⟨j, _⟩ =>
           ⟨payload.extract (j * 64) (j * 64 + 64)⟩)) →
+      (id = SEC_NAMES → verifyNamesSection count payload = true) →
       let (b', d') := appendStep b d id count payload
       b'.size < UInt64.size →
       count < UInt64.size →
       b.size ≤ b'.size ∧ b'.extract 0 b.size = b ∧
       b'.size % 64 = 0 ∧ (∀ e ∈ d'.toList, SectionInv b' e) := by
-    intro b d id count payload hold hcid hsz' hcnt
+    intro b d id count payload hold hcid hnid hsz' hcnt
     let aligned := padTo64 b
     have h1 : b.size ≤ aligned.size := padTo64_size_ge b
     have h2 : aligned.size ≤ (aligned ++ payload).size := by simp [ByteArray.size_append]
@@ -787,7 +1082,7 @@ theorem encode_verifyAndReadHeader {c : IxeContainerV6} {bytes : ByteArray}
         (Nat.mod_eq_of_lt hcnt) rfl (padTo64_size_mod b)
         (by change aligned.size + payload.size ≤ (padTo64 (aligned ++ payload)).size
             rw [← ByteArray.size_append]; exact h3)
-        hpay_ext hcid
+        hpay_ext hcid hnid
   -- Unwrap the guard checks and apply `hstep` cleanly through the body.
   dsimp only at he
   rw [ite_eq_right (by simp [hbv]), ite_eq_right (by simp [hcv]), ite_eq_right (by simp [hav])] at he
@@ -808,7 +1103,12 @@ theorem encode_verifyAndReadHeader {c : IxeContainerV6} {bytes : ByteArray}
     · simp only [hcs, Bool.false_eq_true, ↓reduceIte] at he
       by_cases hhc : (c.consts.any (·.cost.isSome) && !c.consts.all (·.cost.isSome)) = true
       · simp only [hhc, ↓reduceIte] at he; cases he
-      · simp only [hhc, Bool.false_eq_true, ↓reduceIte, pure, Except.pure] at he
+      · simp only [hhc, Bool.false_eq_true, ↓reduceIte] at he
+        by_cases hnv : (!namesValid c.names) = true
+        · simp only [hnv, ↓reduceIte] at he; cases he
+        simp only [hnv, Bool.false_eq_true, ↓reduceIte, pure, Except.pure] at he
+        have hnames_valid : namesValid c.names = true := by
+          simpa [Bool.not_eq_true'] using hnv
         clear he'
         -- Extract `bytes = buf_final ++ footer` where `buf_final` begins with `headerBytes`.
         let pfx0 := headerBytes ++ pushU32LE ByteArray.empty 0
@@ -1155,6 +1455,9 @@ theorem encode_verifyAndReadHeader {c : IxeContainerV6} {bytes : ByteArray}
                   ca := ca.push ⟨payload.extract (j * 64) (j * 64 + 64)⟩
                 if !Addr64.tableValid ca then
                   throw "IxeContainerV6: §2i consts_idx addrs not strictly ascending"
+              if e.id == SEC_NAMES then
+                if !verifyNamesSection e.count.toNat payload then
+                  throw "IxeContainerV6: invalid §4 compact names section"
               pure (ForInStep.yield (entries.push e, ca))
           have hloop : forIn (m := Except String) (List.range' 0 dir.size)
               ((Array.mkEmpty dir.size : Array DirEntry64), (#[] : Array Addr64)) bodyFnDef =
@@ -1371,7 +1674,9 @@ theorem encode_verifyAndReadHeader {c : IxeContainerV6} {bytes : ByteArray}
                     simp [Std.Legacy.Range.size]
                   simp only [hcid, ↓reduceIte, hnot_trunc, Std.Legacy.Range.forIn_eq_forIn_range', hrng_sz, pure, Except.pure]
                   rw [hca_loop]
-                  simp only [hconsts_valid, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+                  have hne_nm : ((dir[k]'hklt).id == SEC_NAMES) = false := by
+                    rw [hid]; decide
+                  simp only [hconsts_valid, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hne_nm]
                   have hnext := ih (k + 1) (by omega) (accE.push (dir[k]'hklt)) (c.consts.map (·.addr))
                     (by simp [htail_none]) (by
                       have hdrop_f : (dir.toList.drop (k + 1)).filter (fun e => e.id == SEC_CONSTS_IDX) = [] := by
@@ -1394,7 +1699,12 @@ theorem encode_verifyAndReadHeader {c : IxeContainerV6} {bytes : ByteArray}
                     exact hrem
                   have hnext := ih (k + 1) (by omega) (accE.push (dir[k]'hklt)) accC haccC hrem' hlen
                   rw [hpush] at hnext
-                  exact hnext
+                  by_cases hnm : ((dir[k]'hklt).id == SEC_NAMES) = true
+                  · have hv := hi.names_ok (beq_iff_eq.mp hnm)
+                    simp only [hnm, ↓reduceIte, hv, Bool.not_true, Bool.false_eq_true]
+                    exact hnext
+                  · simp only [Bool.eq_false_iff.mpr hnm, Bool.false_eq_true, ↓reduceIte]
+                    exact hnext
             have h0 := hstep_ok bodyFnDef rfl 0 (Nat.zero_le _) (Array.mkEmpty dir.size) #[] (by
               have : dir.toList.any (fun e => e.id == SEC_CONSTS_IDX) = true := by
                 have hf : (dir.toList.filter (fun e => e.id == SEC_CONSTS_IDX)).length = 1 := by
@@ -1457,8 +1767,8 @@ theorem encode_verifyAndReadHeader {c : IxeContainerV6} {bytes : ByteArray}
           rw [hloop]
           simp only [bind, Except.bind, hrm, Bool.false_eq_true, ↓reduceIte, pure, Except.pure]
         -- Instantiate `hpfx_ok` with `encode`'s exact flag/section sequence.
-        -- Let `buf0` be the 64B header, followed by §1, §2, §1i, §2i and the 6 optional sections.
-        have hdir_lt10 : ∀ (n : Nat), n ≤ 10 → n < UInt32.size :=
+        -- Let `buf0` be the 64B header, followed by §1, §2, §1i, §2i and the 7 optional sections.
+        have hdir_lt11 : ∀ (n : Nat), n ≤ 11 → n < UInt32.size :=
           fun _ hn => Nat.lt_of_le_of_lt hn (by decide)
         have hconsts_idx_payload :
             let cAddrs := c.consts.foldl (fun acc row => acc ++ row.addr.hash) ByteArray.empty
@@ -1541,6 +1851,7 @@ theorem encode_verifyAndReadHeader {c : IxeContainerV6} {bytes : ByteArray}
         have hopt : ∀ (b : ByteArray) (d : Array DirEntry64) (id : UInt32) (cnt : Nat) (p : ByteArray)
             (b0sz : Nat) (b0 : ByteArray),
             id ≠ SEC_CONSTS_IDX →
+            (id = SEC_NAMES → verifyNamesSection cnt p = true) →
             b0sz ≤ b.size → b.extract 0 b0sz = b0 →
             (∀ e ∈ d.toList, SectionInv b e) →
             (∀ e ∈ d.toList, e.id = SEC_CONSTS_IDX → e.count.toNat = c.consts.size ∧
@@ -1558,8 +1869,8 @@ theorem encode_verifyAndReadHeader {c : IxeContainerV6} {bytes : ByteArray}
                 c.consts.map (·.addr)) ∧
             (d'.filter (fun e => e.id == SEC_CONSTS_IDX)).size = 1 ∧
             d'.size = d.size + 1 := by
-          intro b d id cnt p b0sz b0 hne hle0 hpfx0 hinv hci h1ci hsz' hcnt
-          have hst := hstep b d id cnt p hinv (fun h => absurd h hne) hsz' hcnt
+          intro b d id cnt p b0sz b0 hne hnid hle0 hpfx0 hinv hci h1ci hsz' hcnt
+          have hst := hstep b d id cnt p hinv (fun h => absurd h hne) hnid hsz' hcnt
           refine ⟨Nat.le_trans hle0 hst.1, ?_, hst.2.2.2, ?_, ?_, by simp⟩
           · have hx := byteArray_extract_extract (appendStep b d id cnt p).1 0 b.size 0 b0sz
             rw [hst.2.1, Nat.zero_add, Nat.zero_add, Nat.min_eq_left hle0] at hx; rw [← hx, hpfx0]
@@ -1585,6 +1896,7 @@ theorem encode_verifyAndReadHeader {c : IxeContainerV6} {bytes : ByteArray}
         have hopt_cond : ∀ (b : ByteArray) (d : Array DirEntry64) (cond : Bool)
             (id : UInt32) (cnt : Nat) (p : ByteArray) (b0sz : Nat) (b0 : ByteArray),
             id ≠ SEC_CONSTS_IDX →
+            (cond = true → id = SEC_NAMES → verifyNamesSection cnt p = true) →
             b0sz ≤ b.size → b.extract 0 b0sz = b0 →
             (∀ e ∈ d.toList, SectionInv b e) →
             (∀ e ∈ d.toList, e.id = SEC_CONSTS_IDX → e.count.toNat = c.consts.size ∧
@@ -1602,11 +1914,11 @@ theorem encode_verifyAndReadHeader {c : IxeContainerV6} {bytes : ByteArray}
                 c.consts.map (·.addr)) ∧
             (d'.filter (fun e => e.id == SEC_CONSTS_IDX)).size = 1 ∧
             d'.size ≤ d.size + 1 := by
-          intro b d cond id cnt p b0sz b0 hne hle0 hpfx0 hinv hci h1ci hsz' hcnt
+          intro b d cond id cnt p b0sz b0 hne hnid hle0 hpfx0 hinv hci h1ci hsz' hcnt
           cases cond with
           | false => exact ⟨hle0, hpfx0, hinv, hci, h1ci, Nat.le_succ _⟩
           | true =>
-            have ho := hopt b d id cnt p b0sz b0 hne hle0 hpfx0 hinv hci h1ci hsz' hcnt
+            have ho := hopt b d id cnt p b0sz b0 hne (hnid rfl) hle0 hpfx0 hinv hci h1ci hsz' hcnt
             exact ⟨ho.1, ho.2.1, ho.2.2.1, ho.2.2.2.1, ho.2.2.2.2.1, Nat.le_of_eq ho.2.2.2.2.2⟩
         have hopt_mono : ∀ (b : ByteArray) (d : Array DirEntry64) (cond : Bool)
             (id : UInt32) (cnt : Nat) (p : ByteArray),
@@ -1725,6 +2037,7 @@ theorem encode_verifyAndReadHeader {c : IxeContainerV6} {bytes : ByteArray}
             cases hc : c.consts[x]!.hint <;> exact ih _
         let hasCost := c.consts.any (·.cost.isSome)
         let flags : UInt32 :=
+          (if !c.names.isEmpty then FLAG_HAS_NAMES else 0) |||
           (if c.circuitMeta.isSome then FLAG_HAS_CIRCUIT_META else 0) |||
           (if hasCost then FLAG_HAS_COST_INDEX else 0) |||
           (if c.roleBinding.isSome then FLAG_ROLE_BOUND else 0)
@@ -1892,12 +2205,13 @@ theorem encode_verifyAndReadHeader {c : IxeContainerV6} {bytes : ByteArray}
         let s8 := hstep_opt s7.1 s7.2 hasCost SEC_COST_INDEX c.consts.size costBytes
         let s9 := hstep_opt s8.1 s8.2 (!c.comms.isEmpty) SEC_COMMS c.comms.size commsBytes
         let s10 := hstep_opt s9.1 s9.2 c.circuitMeta.isSome SEC_CIRCUIT_META 1 (c.circuitMeta.getD ByteArray.empty)
+        let s11 := hstep_opt s10.1 s10.2 (!c.names.isEmpty) SEC_NAMES c.names.size (encodeNamesSection c.names)
         have he_bytes : (let storedRoot := merkleV1Root (c.consts.map (·.addr))
-            let dirBytes := s10.2.foldl (fun acc e => acc ++ e.encode)
-              (pushU32LE (pushU32LE ByteArray.empty s10.2.size.toUInt32) 0 ++ storedRoot.hash)
-            let dirOff := (padTo64 s10.1).size
+            let dirBytes := s11.2.foldl (fun acc e => acc ++ e.encode)
+              (pushU32LE (pushU32LE ByteArray.empty s11.2.size.toUInt32) 0 ++ storedRoot.hash)
+            let dirOff := (padTo64 s11.1).size
             let dirLen := dirBytes.size
-            let bufFinal := padTo64 (padTo64 s10.1 ++ dirBytes)
+            let bufFinal := padTo64 (padTo64 s11.1 ++ dirBytes)
             let footerCore := pushU32LE (pushU32LE (pushU64LE (pushU64LE ByteArray.empty dirOff.toUInt64) dirLen.toUInt64) c.mainRank) flags
             let footer := footerCore ++ b2m16Prefix32 (footerCore ++ storedRoot.hash) ++ headerBytes ++ pushU32LE ByteArray.empty 0
             bufFinal ++ footer) = bytes := by
@@ -2118,7 +2432,17 @@ theorem encode_verifyAndReadHeader {c : IxeContainerV6} {bytes : ByteArray}
               k p'.1 p'.2 = Except.ok bytes := by
             intro k p h
             cases hme : c.circuitMeta <;> rw [hme] at h <;> simpa only [hstep_opt, hme, Option.isSome, Option.getD, Bool.false_eq_true, ↓reduceIte] using h
-          let k10 (buf : ByteArray) (dir : Array DirEntry64) : Except String ByteArray :=
+          have hpeel_names : ∀ (k : ByteArray → Array DirEntry64 → Except String ByteArray)
+              (p : ByteArray × Array DirEntry64),
+              (if (!c.names.isEmpty) = true then
+                k (appendStep p.1 p.2 SEC_NAMES c.names.size (encodeNamesSection c.names)).1
+                  (appendStep p.1 p.2 SEC_NAMES c.names.size (encodeNamesSection c.names)).2
+               else k p.1 p.2) = Except.ok bytes →
+              let p' := hstep_opt p.1 p.2 (!c.names.isEmpty) SEC_NAMES c.names.size (encodeNamesSection c.names)
+              k p'.1 p'.2 = Except.ok bytes := by
+            intro k p h
+            cases hnm : (!c.names.isEmpty) <;> rw [hnm] at h <;> simpa only [hstep_opt, hnm, Bool.false_eq_true, ↓reduceIte] using h
+          let k11 (buf : ByteArray) (dir : Array DirEntry64) : Except String ByteArray :=
             let storedRoot := merkleV1Root (c.consts.map (·.addr))
             Except.map.match_1 (fun _ => Except String ByteArray)
               (forIn (m := Except String) dir
@@ -2132,6 +2456,11 @@ theorem encode_verifyAndReadHeader {c : IxeContainerV6} {bytes : ByteArray}
                 let footerCore := pushU32LE (pushU32LE (pushU64LE (pushU64LE ByteArray.empty dirOff.toUInt64) dirLen.toUInt64) c.mainRank) flags
                 let footer := footerCore ++ b2m16Prefix32 (footerCore ++ storedRoot.hash) ++ headerBytes ++ pushU32LE ByteArray.empty 0
                 Except.ok (bufFinal ++ footer))
+          let k10 (buf : ByteArray) (dir : Array DirEntry64) : Except String ByteArray :=
+            if (!c.names.isEmpty) = true then
+              k11 (appendStep buf dir SEC_NAMES c.names.size (encodeNamesSection c.names)).1
+                (appendStep buf dir SEC_NAMES c.names.size (encodeNamesSection c.names)).2
+            else k11 buf dir
           let k9 (buf : ByteArray) (dir : Array DirEntry64) : Except String ByteArray :=
             match c.circuitMeta with
             | some cm => k10 (appendStep buf dir SEC_CIRCUIT_META 1 cm).1 (appendStep buf dir SEC_CIRCUIT_META 1 cm).2
@@ -2192,12 +2521,15 @@ theorem encode_verifyAndReadHeader {c : IxeContainerV6} {bytes : ByteArray}
           have h8 := hpeel_cost k8 s7 h7
           have h9 := hpeel_comms k9 s8 h8
           have h10 := hpeel_cm k10 s9 h9
-          have h10' := hpeel_sh (hfor_ok_arr s10.2
-            (pushU32LE (pushU32LE ByteArray.empty s10.2.size.toUInt32) 0 ++ (merkleV1Root (c.consts.map (·.addr))).hash)
-            (fun e __s => __s ++ e.encode)) h10
-          exact Except.ok.inj h10'
+          have h11 := hpeel_names k11 s10 h10
+          have h11' := hpeel_sh (hfor_ok_arr s11.2
+            (pushU32LE (pushU32LE ByteArray.empty s11.2.size.toUInt32) 0 ++ (merkleV1Root (c.consts.map (·.addr))).hash)
+            (fun e __s => __s ++ e.encode)) h11
+          exact Except.ok.inj h11'
         rw [← he_bytes] at hfit ⊢
-        have h10_lt : s10.1.size < UInt64.size := Nat.lt_of_le_of_lt (hbody_bound flags s10.1 s10.2) hfit
+        have h11_lt : s11.1.size < UInt64.size := Nat.lt_of_le_of_lt (hbody_bound flags s11.1 s11.2) hfit
+        have h10_le : s10.1.size ≤ s11.1.size := hopt_mono s10.1 s10.2 _ _ _ _
+        have h10_lt : s10.1.size < UInt64.size := Nat.lt_of_le_of_lt h10_le h11_lt
         have h9_le : s9.1.size ≤ s10.1.size := hopt_mono s9.1 s9.2 _ _ _ _
         have h8_le : s8.1.size ≤ s9.1.size := hopt_mono s8.1 s8.2 _ _ _ _
         have h7_le : s7.1.size ≤ s8.1.size := hopt_mono s7.1 s7.2 _ _ _ _
@@ -2305,17 +2637,29 @@ theorem encode_verifyAndReadHeader {c : IxeContainerV6} {bytes : ByteArray}
               simp only [s9, hstep_opt, hemp, Bool.not_false, ↓reduceIte, appendStep]
               exact Nat.le_trans (by simp [ByteArray.size_append]) (padTo64_size_ge _)
             omega
+        have hnames_cnt : c.names.size < UInt64.size := by
+          cases hemp : c.names.isEmpty with
+          | true => have := Array.isEmpty_iff_size_eq_zero.mp hemp; rw [this]; decide
+          | false =>
+            have hne : c.names.size ≠ 0 := fun h0 => by
+              rw [Array.isEmpty_iff_size_eq_zero.mpr h0] at hemp; cases hemp
+            have hv := hnames_valid
+            unfold namesValid at hv
+            simp only [hne, ↓reduceDIte, Bool.and_eq_true, decide_eq_true_eq] at hv
+            have hlt32 : c.names.size < UInt32.size := hv.1.1.2
+            exact Nat.lt_trans hlt32 (by decide)
         -- Step through §1, §2, §1i, §2i with `hstep`.
         have hs1 := hstep buf0 #[] SEC_BLOBS_DATA c.blobs.size blobsData
-          (by simp) (fun h => absurd h (by decide)) h1_lt hblobs_cnt
+          (by simp) (fun h => absurd h (by decide)) (fun h => absurd h (by decide)) h1_lt hblobs_cnt
         have hs2 := hstep s1.1 s1.2 SEC_CONSTS_DATA c.consts.size constsData
-          hs1.2.2.2 (fun h => absurd h (by decide)) h2_lt hconsts_cnt
+          hs1.2.2.2 (fun h => absurd h (by decide)) (fun h => absurd h (by decide)) h2_lt hconsts_cnt
         have hs3 := hstep s2.1 s2.2 SEC_BLOBS_IDX c.blobs.size blobsIdx
-          hs2.2.2.2 (fun h => absurd h (by decide)) h3_lt hblobs_cnt
+          hs2.2.2.2 (fun h => absurd h (by decide)) (fun h => absurd h (by decide)) h3_lt hblobs_cnt
         have hs4 := hstep s3.1 s3.2 SEC_CONSTS_IDX c.consts.size constsIdx
           hs3.2.2.2 (fun _ => by
             rw [hconstsIdx_unfold, hconsts_idx_payload.1]
             exact ⟨Nat.le_refl _, by rw [hconsts_idx_payload.2]; exact hconsts_valid⟩)
+          (fun h => absurd h (by decide))
           h4_lt hconsts_cnt
         have hs4_pfx : s4.1.extract 0 buf0.size = buf0 := by
           have h12 : s2.1.extract 0 s1.1.size = s1.1 := hs2.2.1
@@ -2363,30 +2707,36 @@ theorem encode_verifyAndReadHeader {c : IxeContainerV6} {bytes : ByteArray}
           simp [s4, s3, s2, s1, appendStep,
             SEC_BLOBS_DATA, SEC_CONSTS_DATA, SEC_BLOBS_IDX, SEC_CONSTS_IDX]
         have hs4_dsz : s4.2.size = 4 := by simp [s4, s3, s2, s1, appendStep]
-        -- Chain the 6 optional sections via `hopt_cond`.
+        -- Chain the 7 optional sections via `hopt_cond`.
         have hs5 := hopt_cond s4.1 s4.2 (!sparseHints.isEmpty) SEC_ANON_HINTS sparseHints.size hintsBytes
-          buf0.size buf0 (by decide) (by omega) hs4_pfx hs4.2.2.2 hs4_ci hs4_1ci h5_lt hsh_cnt
+          buf0.size buf0 (by decide) (fun _ h => absurd h (by decide)) (by omega) hs4_pfx hs4.2.2.2 hs4_ci hs4_1ci h5_lt hsh_cnt
         have hs6 := hopt_cond s5.1 s5.2 c.roleBinding.isSome SEC_ROLE_BINDING 1 (c.roleBinding.getD ByteArray.empty)
-          buf0.size buf0 (by decide) hs5.1 hs5.2.1 hs5.2.2.1 hs5.2.2.2.1 hs5.2.2.2.2.1 h6_lt (by decide)
+          buf0.size buf0 (by decide) (fun _ h => absurd h (by decide)) hs5.1 hs5.2.1 hs5.2.2.1 hs5.2.2.2.1 hs5.2.2.2.2.1 h6_lt (by decide)
         have hs7 := hopt_cond s6.1 s6.2 (!c.assumptions.isEmpty) SEC_ASSUMPTIONS c.assumptions.size assBytes
-          buf0.size buf0 (by decide) hs6.1 hs6.2.1 hs6.2.2.1 hs6.2.2.2.1 hs6.2.2.2.2.1 h7_lt hass_cnt
+          buf0.size buf0 (by decide) (fun _ h => absurd h (by decide)) hs6.1 hs6.2.1 hs6.2.2.1 hs6.2.2.2.1 hs6.2.2.2.2.1 h7_lt hass_cnt
         have hs8 := hopt_cond s7.1 s7.2 hasCost SEC_COST_INDEX c.consts.size costBytes
-          buf0.size buf0 (by decide) hs7.1 hs7.2.1 hs7.2.2.1 hs7.2.2.2.1 hs7.2.2.2.2.1 h8_lt hconsts_cnt
+          buf0.size buf0 (by decide) (fun _ h => absurd h (by decide)) hs7.1 hs7.2.1 hs7.2.2.1 hs7.2.2.2.1 hs7.2.2.2.2.1 h8_lt hconsts_cnt
         have hs9 := hopt_cond s8.1 s8.2 (!c.comms.isEmpty) SEC_COMMS c.comms.size commsBytes
-          buf0.size buf0 (by decide) hs8.1 hs8.2.1 hs8.2.2.1 hs8.2.2.2.1 hs8.2.2.2.2.1 h9_lt hcomms_cnt
+          buf0.size buf0 (by decide) (fun _ h => absurd h (by decide)) hs8.1 hs8.2.1 hs8.2.2.1 hs8.2.2.2.1 hs8.2.2.2.2.1 h9_lt hcomms_cnt
         have hs10 := hopt_cond s9.1 s9.2 c.circuitMeta.isSome SEC_CIRCUIT_META 1 (c.circuitMeta.getD ByteArray.empty)
-          buf0.size buf0 (by decide) hs9.1 hs9.2.1 hs9.2.2.1 hs9.2.2.2.1 hs9.2.2.2.2.1 h10_lt (by decide)
-        have hdsz_le10 : s10.2.size ≤ 10 := by
+          buf0.size buf0 (by decide) (fun _ h => absurd h (by decide)) hs9.1 hs9.2.1 hs9.2.2.1 hs9.2.2.2.1 hs9.2.2.2.2.1 h10_lt (by decide)
+        have hs11 := hopt_cond s10.1 s10.2 (!c.names.isEmpty) SEC_NAMES c.names.size (encodeNamesSection c.names)
+          buf0.size buf0 (by decide)
+          (fun hcond _ => verifyNamesSection_encodeNamesSection c.names
+            (fun h0 => by simp [Array.isEmpty_iff_size_eq_zero.mpr h0] at hcond) hnames_valid)
+          hs10.1 hs10.2.1 hs10.2.2.1 hs10.2.2.2.1 hs10.2.2.2.2.1 h11_lt hnames_cnt
+        have hdsz_le11 : s11.2.size ≤ 11 := by
           have h5d : s5.2.size ≤ s4.2.size + 1 := hs5.2.2.2.2.2
           have h6d : s6.2.size ≤ s5.2.size + 1 := hs6.2.2.2.2.2
           have h7d : s7.2.size ≤ s6.2.size + 1 := hs7.2.2.2.2.2
           have h8d : s8.2.size ≤ s7.2.size + 1 := hs8.2.2.2.2.2
           have h9d : s9.2.size ≤ s8.2.size + 1 := hs9.2.2.2.2.2
           have h10d : s10.2.size ≤ s9.2.size + 1 := hs10.2.2.2.2.2
+          have h11d : s11.2.size ≤ s10.2.size + 1 := hs11.2.2.2.2.2
           omega
-        refine ⟨flags, s10.2, ?_⟩
-        exact hpfx_ok flags s10.2 s10.1 hs10.1 hs10.2.1 hs10.2.2.1
-          hs10.2.2.2.1 hs10.2.2.2.2.1 (hdir_lt10 s10.2.size hdsz_le10) hfit
+        refine ⟨flags, s11.2, ?_⟩
+        exact hpfx_ok flags s11.2 s11.1 hs11.1 hs11.2.1 hs11.2.2.1
+          hs11.2.2.2.1 hs11.2.2.2.2.1 (hdir_lt11 s11.2.size hdsz_le11) hfit
 
 
 /-! ## 2. `--base` Incremental `CompileOverlay` -/

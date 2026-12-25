@@ -52,6 +52,8 @@ pub const SEC_ASSUMPTIONS: u32 = 0x05;
 pub const SEC_COST_INDEX: u32 = 0x20;
 pub const SEC_COMMS: u32 = 0x06;
 pub const SEC_CIRCUIT_META: u32 = 0x07;
+/// Optional compact topological SoA `§4 names` (`parent_ranks[u32] | offs[u32; N+1] | kinds[u8] | payloads`).
+pub const SEC_NAMES: u32 = 0x14;
 
 /// Fixed byte alignment for every section in `.ixe` v6.
 pub const SECTION_ALIGN: usize = 64;
@@ -376,6 +378,7 @@ pub enum SoaRadixError {
   PartialCostIndex,
   MerkleRootMismatch,
   EntryTooLarge { index: usize, len: usize },
+  InvalidNameEntry { index: usize },
   OffsetOverflow,
 }
 
@@ -419,6 +422,28 @@ pub struct ConstEntryV6 {
   pub bytes: Vec<u8>,
   pub cost: Option<CostRowV6>,
   pub hint: Option<u32>,
+}
+
+/// Compact topological `§4` name component in `.ixe` v6 (`SEC_NAMES = 0x14`).
+///
+/// Replaces the v4/v5 wire format's two 64-byte addresses (`key` + `parent`)
+/// with a 4-byte `u32` topological `parent_rank` (`0` for the root anonymous
+/// component at rank `0`, strictly `< rank` for every child component).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NameEntryV6 {
+  pub parent_rank: u32,
+  /// `0` = anonymous (rank 0 only, empty payload), `1` = UTF-8 string, `2` = LE nat bytes.
+  pub kind: u8,
+  pub payload: Vec<u8>,
+}
+
+/// Zero-copy view of one compact `§4` name component inside a mapped `.ixe` v6 container.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NameView<'a> {
+  pub rank: usize,
+  pub parent_rank: u32,
+  pub kind: u8,
+  pub payload: &'a [u8],
 }
 
 /// Fixed 64-byte `§D` directory entry.
@@ -479,6 +504,7 @@ pub struct IxeContainerV6 {
   pub assumptions: Vec<Digest64>,
   pub comms: Vec<CommEntry192>,
   pub circuit_meta: Option<Vec<u8>>,
+  pub names: Vec<NameEntryV6>,
   pub main_rank: u32,
 }
 
@@ -499,6 +525,11 @@ fn key_prefix_u64(k: &Digest64) -> u64 {
 /// Zero-move 256-way MSB radix index sort over `&[T]`: computes exact 256
 /// sorted buckets of `u32` indices without moving `T` elements, rejecting
 /// duplicate 64-byte keys fail-closed.
+///
+/// For large parallel inputs (`items.len() >= PAR_RADIX_MIN_ITEMS`), uses a
+/// 2-level L2-cache-local parallel scatter (each worker partitions its own
+/// contiguous chunk into 256 local slices, then all 256 buckets are gathered
+/// and sorted in parallel) so zero single-threaded scatter bottleneck remains.
 fn radix_sort_index_buckets_in_pool<T: Sync>(
   items: &[T],
   parallel: bool,
@@ -512,55 +543,6 @@ fn radix_sort_index_buckets_in_pool<T: Sync>(
     return Ok(vec![vec![0u32]]);
   }
   debug_assert!(u32::try_from(items.len()).is_ok());
-
-  // Pass 1: 256-way MSB histogram on byte 0 (parallel zero-alloc chunk histograms).
-  let counts: [usize; 256] = {
-    #[cfg(not(target_arch = "riscv64"))]
-    if parallel && items.len() >= PAR_RADIX_MIN_ITEMS {
-      use rayon::prelude::*;
-      let chunk_len = (items.len() / 64).max(4096);
-      let hists: Vec<[usize; 256]> = items
-        .par_chunks(chunk_len)
-        .map(|ch| {
-          let mut c = [0usize; 256];
-          for item in ch {
-            c[usize::from(key_of(item)[0])] += 1;
-          }
-          c
-        })
-        .collect();
-      let mut total = [0usize; 256];
-      for h in hists {
-        for b in 0..256 {
-          total[b] += h[b];
-        }
-      }
-      total
-    } else {
-      let mut c = [0usize; 256];
-      for item in items {
-        c[usize::from(key_of(item)[0])] += 1;
-      }
-      c
-    }
-    #[cfg(target_arch = "riscv64")]
-    {
-      let mut c = [0usize; 256];
-      for item in items {
-        c[usize::from(key_of(item)[0])] += 1;
-      }
-      c
-    }
-  };
-
-  // Single pre-sized scatter of 12/16-byte PrefixIdx (zero reallocations, zero T moves!).
-  let mut buckets: Vec<Vec<PrefixIdx>> =
-    (0..256).map(|b| Vec::with_capacity(counts[b])).collect();
-  for (i, item) in items.iter().enumerate() {
-    let k = key_of(item);
-    let b = usize::from(k[0]);
-    buckets[b].push(PrefixIdx { prefix: key_prefix_u64(k), idx: i as u32 });
-  }
 
   let sort_one = |mut b: Vec<PrefixIdx>| -> Result<Vec<u32>, SoaRadixError> {
     if b.len() <= 1 {
@@ -584,14 +566,79 @@ fn radix_sort_index_buckets_in_pool<T: Sync>(
   #[cfg(not(target_arch = "riscv64"))]
   if parallel && items.len() >= PAR_RADIX_MIN_ITEMS {
     use rayon::prelude::*;
-    return buckets
+    struct ChunkBuckets {
+      offs: [usize; 257],
+      buf: Vec<PrefixIdx>,
+    }
+
+    let n_chunks = rayon::current_num_threads().clamp(1, 32);
+    let chunk_len = items.len().div_ceil(n_chunks).max(2048);
+    let chunk_parts: Vec<ChunkBuckets> = items
+      .par_chunks(chunk_len)
+      .enumerate()
+      .map(|(chunk_idx, ch)| {
+        let base = chunk_idx * chunk_len;
+        let mut counts = [0usize; 256];
+        for item in ch {
+          counts[usize::from(key_of(item)[0])] += 1;
+        }
+        let mut offs = [0usize; 257];
+        let mut acc = 0usize;
+        for b in 0..256 {
+          offs[b] = acc;
+          acc += counts[b];
+        }
+        offs[256] = acc;
+        let mut write_pos = [0usize; 256];
+        write_pos.copy_from_slice(&offs[..256]);
+        let mut buf = vec![PrefixIdx { prefix: 0, idx: 0 }; ch.len()];
+        for (local_i, item) in ch.iter().enumerate() {
+          let k = key_of(item);
+          let b = usize::from(k[0]);
+          let dst = write_pos[b];
+          write_pos[b] = dst + 1;
+          buf[dst] = PrefixIdx { prefix: key_prefix_u64(k), idx: (base + local_i) as u32 };
+        }
+        ChunkBuckets { offs, buf }
+      })
+      .collect();
+
+    return (0..256usize)
       .into_par_iter()
       .with_min_len(4)
-      .map(sort_one)
+      .map(|b| {
+        let total: usize = chunk_parts
+          .iter()
+          .map(|p| p.offs[b + 1] - p.offs[b])
+          .sum();
+        if total == 0 {
+          return Ok(Vec::new());
+        }
+        let mut bucket = Vec::with_capacity(total);
+        for p in &chunk_parts {
+          let lo = p.offs[b];
+          let hi = p.offs[b + 1];
+          if lo < hi {
+            bucket.extend_from_slice(&p.buf[lo..hi]);
+          }
+        }
+        sort_one(bucket)
+      })
       .collect::<Result<Vec<_>, SoaRadixError>>();
   }
   let _ = parallel;
 
+  let mut counts = [0usize; 256];
+  for item in items {
+    counts[usize::from(key_of(item)[0])] += 1;
+  }
+  let mut buckets: Vec<Vec<PrefixIdx>> =
+    (0..256).map(|b| Vec::with_capacity(counts[b])).collect();
+  for (i, item) in items.iter().enumerate() {
+    let k = key_of(item);
+    let b = usize::from(k[0]);
+    buckets[b].push(PrefixIdx { prefix: key_prefix_u64(k), idx: i as u32 });
+  }
   buckets
     .into_iter()
     .map(sort_one)
@@ -767,6 +814,7 @@ pub fn encode_ixe_v6_parallel(
       &container.comms,
       &comm_idx,
       container.circuit_meta.as_deref(),
+      &container.names,
       container.main_rank,
       parallel,
     )
@@ -826,6 +874,7 @@ pub fn encode_ixe_v6_sorted(c: &IxeContainerV6) -> Result<Vec<u8>, SoaRadixError
     &c.comms,
     &comm_idx,
     c.circuit_meta.as_deref(),
+    &c.names,
     c.main_rank,
     false,
   )
@@ -866,6 +915,7 @@ fn encode_ixe_v6_indexed_in_pool(
   comms: &[CommEntry192],
   comm_buckets: &[Vec<u32>],
   circuit_meta: Option<&[u8]>,
+  names: &[NameEntryV6],
   main_rank: u32,
   parallel: bool,
 ) -> Result<Vec<u8>, SoaRadixError> {
@@ -951,8 +1001,27 @@ fn encode_ixe_v6_indexed_in_pool(
   if has_cost && total_cost_some != total_consts {
     return Err(SoaRadixError::PartialCostIndex);
   }
+  let has_names = !names.is_empty();
+  let mut total_name_payload = 0usize;
+  if has_names {
+    if names[0].kind != 0 || names[0].parent_rank != 0 || !names[0].payload.is_empty() {
+      return Err(SoaRadixError::InvalidNameEntry { index: 0 });
+    }
+    for (i, row) in names.iter().enumerate().skip(1) {
+      if (row.kind != 1 && row.kind != 2) || (row.parent_rank as usize) >= i {
+        return Err(SoaRadixError::InvalidNameEntry { index: i });
+      }
+      total_name_payload = total_name_payload
+        .checked_add(row.payload.len())
+        .ok_or(SoaRadixError::OffsetOverflow)?;
+    }
+    if u32::try_from(total_name_payload).is_err() || u32::try_from(names.len()).is_err() {
+      return Err(SoaRadixError::OffsetOverflow);
+    }
+  }
   let flags: u32 =
-    (if circuit_meta.is_some() { FLAG_HAS_CIRCUIT_META } else { 0 })
+    (if has_names { FLAG_HAS_NAMES } else { 0 })
+      | (if circuit_meta.is_some() { FLAG_HAS_CIRCUIT_META } else { 0 })
       | (if has_cost { FLAG_HAS_COST_INDEX } else { 0 })
       | (if role_binding.is_some() { FLAG_ROLE_BOUND } else { 0 });
 
@@ -968,7 +1037,7 @@ fn encode_ixe_v6_indexed_in_pool(
   };
 
   // Plan exact 64-byte-aligned layout of every section directly in `buf`.
-  let mut plans: Vec<SectionPlan> = Vec::with_capacity(10);
+  let mut plans: Vec<SectionPlan> = Vec::with_capacity(11);
   let mut cursor = SECTION_ALIGN;
   let mut push_sec = |id: u32, count: u64, len: usize| -> usize {
     let off = cursor;
@@ -999,6 +1068,10 @@ fn encode_ixe_v6_indexed_in_pool(
   }
   if let Some(cm) = circuit_meta {
     let _ = push_sec(SEC_CIRCUIT_META, 1, cm.len());
+  }
+  if has_names {
+    let names_sec_len = names.len() * 9 + 4 + total_name_payload;
+    let _ = push_sec(SEC_NAMES, names.len() as u64, names_sec_len);
   }
 
   let dir_off = cursor;
@@ -1039,6 +1112,7 @@ fn encode_ixe_v6_indexed_in_pool(
   let mut cost_dst: Option<&mut [u8]> = None;
   let mut comms_dst: Option<&mut [u8]> = None;
   let mut cmeta_dst: Option<&mut [u8]> = None;
+  let mut names_dst: Option<&mut [u8]> = None;
 
   for (id, slice) in sec_slices {
     match id {
@@ -1052,6 +1126,7 @@ fn encode_ixe_v6_indexed_in_pool(
       SEC_COST_INDEX => cost_dst = Some(slice),
       SEC_COMMS => comms_dst = Some(slice),
       SEC_CIRCUIT_META => cmeta_dst = Some(slice),
+      SEC_NAMES => names_dst = Some(slice),
       _ => {},
     }
   }
@@ -1325,6 +1400,74 @@ fn encode_ixe_v6_indexed_in_pool(
   if let (Some(dst), Some(cm)) = (cmeta_dst, circuit_meta) {
     dst.copy_from_slice(cm);
   }
+  if let Some(dst) = names_dst {
+    let n = names.len();
+    let (parents_out, rem) = dst.split_at_mut(n * 4);
+    let (offs_out, rem) = rem.split_at_mut((n + 1) * 4);
+    let (kinds_out, payloads_out) = rem.split_at_mut(n);
+    #[cfg(not(target_arch = "riscv64"))]
+    let filled_parallel = if parallel && n >= PAR_RADIX_MIN_ITEMS * 4 {
+      use rayon::prelude::*;
+      let n_chunks = rayon::current_num_threads().clamp(1, 32);
+      let chunk_len = n.div_ceil(n_chunks).max(4096);
+      let row_chunks: Vec<&[NameEntryV6]> = names.chunks(chunk_len).collect();
+      let payload_lens: Vec<usize> = row_chunks
+        .par_iter()
+        .map(|ch| ch.iter().map(|r| r.payload.len()).sum())
+        .collect();
+      let mut payload_offs = Vec::with_capacity(payload_lens.len());
+      let mut acc = 0usize;
+      for &l in &payload_lens {
+        payload_offs.push(acc);
+        acc += l;
+      }
+      let p_chunks = split_mut_by_sizes(parents_out, row_chunks.iter().map(|c| c.len() * 4));
+      let o_chunks = split_mut_by_sizes(&mut offs_out[..n * 4], row_chunks.iter().map(|c| c.len() * 4));
+      let k_chunks = split_mut_by_sizes(kinds_out, row_chunks.iter().map(|c| c.len()));
+      let d_chunks = split_mut_by_sizes(payloads_out, payload_lens.iter().copied());
+      row_chunks
+        .into_par_iter()
+        .zip(payload_offs.into_par_iter())
+        .zip(p_chunks.into_par_iter().zip(o_chunks.into_par_iter()))
+        .zip(k_chunks.into_par_iter().zip(d_chunks.into_par_iter()))
+        .for_each(|(((ch, base_off), (p_out, o_out)), (k_out, d_out))| {
+          let mut d_pos = 0usize;
+          for (i, row) in ch.iter().enumerate() {
+            p_out[i * 4..(i + 1) * 4].copy_from_slice(&row.parent_rank.to_le_bytes());
+            o_out[i * 4..(i + 1) * 4].copy_from_slice(&((base_off + d_pos) as u32).to_le_bytes());
+            k_out[i] = row.kind;
+            let plen = row.payload.len();
+            if plen > 0 {
+              d_out[d_pos..d_pos + plen].copy_from_slice(&row.payload);
+              d_pos += plen;
+            }
+          }
+        });
+      offs_out[n * 4..(n + 1) * 4].copy_from_slice(&(acc as u32).to_le_bytes());
+      true
+    } else {
+      false
+    };
+    #[cfg(target_arch = "riscv64")]
+    let filled_parallel = false;
+    if !filled_parallel {
+      let mut p_off = 0usize;
+      for (i, row) in names.iter().enumerate() {
+        parents_out[i * 4..(i + 1) * 4]
+          .copy_from_slice(&row.parent_rank.to_le_bytes());
+        offs_out[i * 4..(i + 1) * 4]
+          .copy_from_slice(&(p_off as u32).to_le_bytes());
+        kinds_out[i] = row.kind;
+        let plen = row.payload.len();
+        if plen > 0 {
+          payloads_out[p_off..p_off + plen].copy_from_slice(&row.payload);
+          p_off += plen;
+        }
+      }
+      offs_out[n * 4..(n + 1) * 4]
+        .copy_from_slice(&(p_off as u32).to_le_bytes());
+    }
+  }
 
   // Compute all section B2M16 digests (parallel across sections AND across 16 KiB
   // chunks inside large sections) concurrently with L1-blocked parallel MerkleV1!
@@ -1441,9 +1584,152 @@ pub struct IxeV6Reader {
   blobs_data_len: usize,
   blobs_idx_off: usize,
   blob_count: usize,
+  names_off: usize,
+  names_len: usize,
+  name_count: usize,
   /// `radix_bounds[b]..radix_bounds[b + 1]` is the rank range of constants
   /// whose `addr[0] == b`.
   radix_bounds: [usize; 257],
+}
+
+fn verify_consts_ascending(
+  payload: &[u8],
+  cnt_u: usize,
+  parallel: bool,
+) -> Result<(), SoaRadixError> {
+  if cnt_u <= 1 {
+    return Ok(());
+  }
+  #[cfg(not(target_arch = "riscv64"))]
+  if parallel && cnt_u >= 4096 {
+    use rayon::prelude::*;
+    let chunk_items = (cnt_u / 32).max(2048);
+    let n_chunks = cnt_u.div_ceil(chunk_items);
+    let errs: Vec<Option<SoaRadixError>> = (0..n_chunks)
+      .into_par_iter()
+      .map(|c| {
+        let lo = (c * chunk_items).max(1);
+        let hi = ((c + 1) * chunk_items).min(cnt_u);
+        for j in lo..hi {
+          let prev = &payload[(j - 1) * 64..j * 64];
+          let cur = &payload[j * 64..(j + 1) * 64];
+          if cur == prev {
+            return Some(SoaRadixError::DuplicateKey {
+              section: "consts_idx",
+              index: j,
+            });
+          }
+          if cur < prev {
+            return Some(SoaRadixError::UnsortedKeys {
+              section: "consts_idx",
+              index: j,
+            });
+          }
+        }
+        None
+      })
+      .collect();
+    for err in errs.into_iter().flatten() {
+      return Err(err);
+    }
+    return Ok(());
+  }
+  let _ = parallel;
+  for j in 1..cnt_u {
+    let prev = &payload[(j - 1) * 64..j * 64];
+    let cur = &payload[j * 64..(j + 1) * 64];
+    if cur == prev {
+      return Err(SoaRadixError::DuplicateKey {
+        section: "consts_idx",
+        index: j,
+      });
+    }
+    if cur < prev {
+      return Err(SoaRadixError::UnsortedKeys {
+        section: "consts_idx",
+        index: j,
+      });
+    }
+  }
+  Ok(())
+}
+
+fn verify_names_section(
+  payload: &[u8],
+  nc: usize,
+  parallel: bool,
+) -> Result<(), SoaRadixError> {
+  let fixed = nc
+    .checked_mul(9)
+    .and_then(|v| v.checked_add(4))
+    .ok_or(SoaRadixError::OffsetOverflow)?;
+  if payload.len() < fixed {
+    return Err(SoaRadixError::TruncatedIndex {
+      id: SEC_NAMES,
+      needed: fixed,
+      actual: payload.len(),
+    });
+  }
+  if nc == 0 {
+    return Err(SoaRadixError::InvalidNameEntry { index: 0 });
+  }
+  let parents_bytes = &payload[0..nc * 4];
+  let offs_bytes = &payload[nc * 4..nc * 8 + 4];
+  let kinds_bytes = &payload[nc * 8 + 4..fixed];
+  let data_len = payload.len() - fixed;
+
+  let read_u32 = |buf: &[u8], i: usize| -> u32 {
+    u32::from_le_bytes(buf[i * 4..(i + 1) * 4].try_into().unwrap())
+  };
+  if read_u32(parents_bytes, 0) != 0
+    || kinds_bytes[0] != 0
+    || read_u32(offs_bytes, 0) != 0
+    || read_u32(offs_bytes, 1) != 0
+  {
+    return Err(SoaRadixError::InvalidNameEntry { index: 0 });
+  }
+  if read_u32(offs_bytes, nc) as usize != data_len {
+    return Err(SoaRadixError::InvalidNameEntry { index: nc - 1 });
+  }
+
+  #[cfg(not(target_arch = "riscv64"))]
+  if parallel && nc >= 4096 {
+    use rayon::prelude::*;
+    let chunk_items = (nc / 32).max(2048);
+    let n_chunks = nc.div_ceil(chunk_items);
+    let errs: Vec<Option<usize>> = (0..n_chunks)
+      .into_par_iter()
+      .map(|c| {
+        let lo = (c * chunk_items).max(1);
+        let hi = ((c + 1) * chunk_items).min(nc);
+        for i in lo..hi {
+          let pr = read_u32(parents_bytes, i) as usize;
+          let k = kinds_bytes[i];
+          let o0 = read_u32(offs_bytes, i);
+          let o1 = read_u32(offs_bytes, i + 1);
+          if pr >= i || (k != 1 && k != 2) || o0 > o1 || (o1 as usize) > data_len {
+            return Some(i);
+          }
+        }
+        None
+      })
+      .collect();
+    for bad in errs.into_iter().flatten() {
+      return Err(SoaRadixError::InvalidNameEntry { index: bad });
+    }
+    return Ok(());
+  }
+  let _ = parallel;
+  for i in 1..nc {
+    let pr = read_u32(parents_bytes, i) as usize;
+    let k = kinds_bytes[i];
+    let o0 = read_u32(offs_bytes, i);
+    let o1 = read_u32(offs_bytes, i + 1);
+    if pr >= i || (k != 1 && k != 2) || o0 > o1 || (o1 as usize) > data_len {
+      return Err(SoaRadixError::InvalidNameEntry { index: i });
+    }
+  }
+  Ok(())
 }
 
 impl IxeV6Reader {
@@ -1451,21 +1737,50 @@ impl IxeV6Reader {
   /// When `verify_digests` is `false`, validates header, footer, alignment,
   /// bounds, and footer B2M16 digest in `O(1)` (`<< 1 ms`). When `true`, also
   /// verifies every section's `B2M16` prefix digest, strict ascending key order,
-  /// and the canonical `MerkleV1` `stored_root`.
+  /// optional `SEC_NAMES` topology, and the canonical `MerkleV1` `stored_root`
+  /// in parallel across available cores.
   pub fn open_mmap(path: &Path, verify_digests: bool) -> Result<Self, SoaRadixError> {
+    let default_threads = std::thread::available_parallelism()
+      .map(|n| usize::from(n).min(32))
+      .unwrap_or(1);
+    Self::open_mmap_parallel(path, verify_digests, default_threads)
+  }
+
+  /// Opens via `mmap` with explicit verification thread count (`1` = sequential).
+  pub fn open_mmap_parallel(
+    path: &Path,
+    verify_digests: bool,
+    num_threads: usize,
+  ) -> Result<Self, SoaRadixError> {
     let file = File::open(path).map_err(|e| SoaRadixError::Io(e.to_string()))?;
     // SAFETY: read-only immutable `.ixe` v6 file; all accesses use bounds-checked
     // slice operations with zero raw pointer casts.
     let mmap = unsafe { Mmap::map(&file) }.map_err(|e| SoaRadixError::Io(e.to_string()))?;
-    Self::from_backing(Backing::Mmap(mmap), verify_digests)
+    Self::from_backing(Backing::Mmap(mmap), verify_digests, num_threads)
   }
 
   /// Opens from an in-memory byte vector (for tests and embedded buffers).
   pub fn from_bytes(bytes: Vec<u8>, verify_digests: bool) -> Result<Self, SoaRadixError> {
-    Self::from_backing(Backing::Owned(bytes), verify_digests)
+    let default_threads = std::thread::available_parallelism()
+      .map(|n| usize::from(n).min(32))
+      .unwrap_or(1);
+    Self::from_bytes_parallel(bytes, verify_digests, default_threads)
   }
 
-  fn from_backing(backing: Backing, verify_digests: bool) -> Result<Self, SoaRadixError> {
+  /// Opens from an in-memory byte vector with explicit verification thread count.
+  pub fn from_bytes_parallel(
+    bytes: Vec<u8>,
+    verify_digests: bool,
+    num_threads: usize,
+  ) -> Result<Self, SoaRadixError> {
+    Self::from_backing(Backing::Owned(bytes), verify_digests, num_threads)
+  }
+
+  fn from_backing(
+    backing: Backing,
+    verify_digests: bool,
+    num_threads: usize,
+  ) -> Result<Self, SoaRadixError> {
     let bytes = backing.as_bytes();
     if bytes.len() < MIN_CONTAINER_SIZE {
       return Err(SoaRadixError::FileTooSmall { actual: bytes.len() });
@@ -1537,6 +1852,7 @@ impl IxeV6Reader {
     }
 
     let mut entries = Vec::with_capacity(n_secs);
+    let mut sec_spans: Vec<(u32, usize, usize, [u8; 32])> = Vec::with_capacity(n_secs);
     let mut consts_data_off = 0usize;
     let mut consts_data_len = 0usize;
     let mut consts_idx_off = 0usize;
@@ -1545,6 +1861,9 @@ impl IxeV6Reader {
     let mut blobs_data_len = 0usize;
     let mut blobs_idx_off = 0usize;
     let mut blob_count = 0usize;
+    let mut names_off = 0usize;
+    let mut names_len = 0usize;
+    let mut name_count = 0usize;
 
     for i in 0..n_secs {
       let e = DirEntry64::decode(bytes, dir_off_u + DIR_HEADER_SIZE + i * DIR_ENTRY_SIZE)?;
@@ -1559,9 +1878,6 @@ impl IxeV6Reader {
         });
       }
       let payload = &bytes[off_u..end_u];
-      if verify_digests && b2m16_prefix32_seq(payload) != e.b2m16_prefix32 {
-        return Err(SoaRadixError::SectionDigestMismatch { id: e.id });
-      }
       let cnt_u = usize::try_from(e.count).map_err(|_| SoaRadixError::OffsetOverflow)?;
       match e.id {
         SEC_CONSTS_DATA => {
@@ -1579,24 +1895,6 @@ impl IxeV6Reader {
           }
           consts_idx_off = off_u;
           const_count = cnt_u;
-          if verify_digests {
-            for j in 1..cnt_u {
-              let prev = &payload[(j - 1) * 64..j * 64];
-              let cur = &payload[j * 64..(j + 1) * 64];
-              if cur == prev {
-                return Err(SoaRadixError::DuplicateKey {
-                  section: "consts_idx",
-                  index: j,
-                });
-              }
-              if cur < prev {
-                return Err(SoaRadixError::UnsortedKeys {
-                  section: "consts_idx",
-                  index: j,
-                });
-              }
-            }
-          }
         },
         SEC_BLOBS_DATA => {
           blobs_data_off = off_u;
@@ -1614,18 +1912,104 @@ impl IxeV6Reader {
           blobs_idx_off = off_u;
           blob_count = cnt_u;
         },
+        SEC_NAMES => {
+          let needed = cnt_u
+            .checked_mul(9)
+            .and_then(|v| v.checked_add(4))
+            .ok_or(SoaRadixError::OffsetOverflow)?;
+          if payload.len() < needed {
+            return Err(SoaRadixError::TruncatedIndex {
+              id: e.id,
+              needed,
+              actual: payload.len(),
+            });
+          }
+          names_off = off_u;
+          names_len = len_u;
+          name_count = cnt_u;
+        },
         _ => {},
       }
+      sec_spans.push((e.id, off_u, end_u, e.b2m16_prefix32));
       entries.push(e);
     }
 
     if verify_digests {
       let const_addr_bytes =
         &bytes[consts_idx_off..consts_idx_off + const_count * 64];
-      if merkle_root_v1_from_addr_bytes_in_pool(const_addr_bytes, false)
-        != stored_root
+      let names_payload = &bytes[names_off..names_off + names_len];
+      let use_parallel = num_threads > 1 && bytes.len() >= 64 * 1024;
+
+      let verify_all = |parallel: bool| -> Result<(), SoaRadixError> {
+        #[cfg(not(target_arch = "riscv64"))]
+        if parallel {
+          use rayon::prelude::*;
+          let (sec_res, (asc_and_names_res, root_ok)) = rayon::join(
+            || -> Vec<Option<u32>> {
+              sec_spans
+                .par_iter()
+                .map(|&(id, off_u, end_u, expected)| {
+                  if b2m16_prefix32_in_pool(&bytes[off_u..end_u], true) != expected {
+                    Some(id)
+                  } else {
+                    None
+                  }
+                })
+                .collect()
+            },
+            || {
+              rayon::join(
+                || -> Result<(), SoaRadixError> {
+                  verify_consts_ascending(const_addr_bytes, const_count, true)?;
+                  if name_count > 0 {
+                    verify_names_section(names_payload, name_count, true)?;
+                  }
+                  Ok(())
+                },
+                || {
+                  merkle_root_v1_from_addr_bytes_in_pool(const_addr_bytes, true)
+                    == stored_root
+                },
+              )
+            },
+          );
+          for bad_id in sec_res.into_iter().flatten() {
+            return Err(SoaRadixError::SectionDigestMismatch { id: bad_id });
+          }
+          asc_and_names_res?;
+          if !root_ok {
+            return Err(SoaRadixError::MerkleRootMismatch);
+          }
+          return Ok(());
+        }
+        let _ = parallel;
+        for &(id, off_u, end_u, expected) in &sec_spans {
+          if b2m16_prefix32_seq(&bytes[off_u..end_u]) != expected {
+            return Err(SoaRadixError::SectionDigestMismatch { id });
+          }
+        }
+        verify_consts_ascending(const_addr_bytes, const_count, false)?;
+        if name_count > 0 {
+          verify_names_section(names_payload, name_count, false)?;
+        }
+        if merkle_root_v1_from_addr_bytes_in_pool(const_addr_bytes, false)
+          != stored_root
+        {
+          return Err(SoaRadixError::MerkleRootMismatch);
+        }
+        Ok(())
+      };
+
+      #[cfg(not(target_arch = "riscv64"))]
+      if use_parallel {
+        with_thread_pool(num_threads, || verify_all(true))??;
+      } else {
+        verify_all(false)?;
+      }
+      #[cfg(target_arch = "riscv64")]
       {
-        return Err(SoaRadixError::MerkleRootMismatch);
+        let _ = use_parallel;
+        verify_all(false)?;
       }
     }
 
@@ -1664,6 +2048,9 @@ impl IxeV6Reader {
       blobs_data_len,
       blobs_idx_off,
       blob_count,
+      names_off,
+      names_len,
+      name_count,
       radix_bounds,
     })
   }
@@ -1696,6 +2083,43 @@ impl IxeV6Reader {
   #[inline]
   pub fn blob_count(&self) -> usize {
     self.blob_count
+  }
+
+  #[inline]
+  pub fn name_count(&self) -> usize {
+    self.name_count
+  }
+
+  /// Zero-copy `O(1)` access to a compact `§4` name component by topological rank.
+  pub fn name_at(&self, rank: usize) -> Option<NameView<'_>> {
+    if rank >= self.name_count {
+      return None;
+    }
+    let sec = &self.backing.as_bytes()[self.names_off..self.names_off + self.names_len];
+    let n = self.name_count;
+    let fixed = n.checked_mul(9)?.checked_add(4)?;
+    if sec.len() < fixed {
+      return None;
+    }
+    let parent_rank = u32::from_le_bytes(sec[rank * 4..(rank + 1) * 4].try_into().ok()?);
+    let offs_base = n * 4;
+    let o0 = u32::from_le_bytes(
+      sec[offs_base + rank * 4..offs_base + (rank + 1) * 4].try_into().ok()?,
+    ) as usize;
+    let o1 = u32::from_le_bytes(
+      sec[offs_base + (rank + 1) * 4..offs_base + (rank + 2) * 4].try_into().ok()?,
+    ) as usize;
+    let kind = sec[n * 8 + 4 + rank];
+    let payloads = &sec[fixed..];
+    if o0 > o1 || o1 > payloads.len() {
+      return None;
+    }
+    Some(NameView {
+      rank,
+      parent_rank,
+      kind,
+      payload: &payloads[o0..o1],
+    })
   }
 
   #[inline]

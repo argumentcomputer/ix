@@ -76,6 +76,8 @@ def SEC_ASSUMPTIONS  : UInt32 := 0x05
 def SEC_COST_INDEX   : UInt32 := 0x20
 def SEC_COMMS        : UInt32 := 0x06
 def SEC_CIRCUIT_META : UInt32 := 0x07
+/-- Optional compact topological SoA `§4 names` (`parent_ranks[u32] | offs[u32; N+1] | kinds[u8] | payloads`). -/
+def SEC_NAMES        : UInt32 := 0x14
 
 /-- Fixed 64-byte `§D` directory entry. -/
 structure DirEntry64 where
@@ -141,6 +143,73 @@ structure ConstRowV6 where
   hint : Option UInt32 := none
   deriving BEq, Inhabited
 
+/-- Compact topological `§4` name component in `.ixe` v6 (`SEC_NAMES = 0x14`).
+Replaces two raw 64-byte addresses (`key` + `parent`) with a 4-byte `u32`
+topological `parentRank` (`0` for root anonymous rank `0`, strictly `< rank`
+for every child component). -/
+structure NameRowV6 where
+  parentRank : UInt32
+  /-- `0` = anonymous (rank 0 only, empty payload), `1` = UTF-8 string, `2` = LE nat bytes. -/
+  kind : UInt8
+  payload : ByteArray
+  deriving BEq, Inhabited
+
+/-- Whether `names` satisfies the compact topological `§4` invariants. -/
+def namesValid (names : Array NameRowV6) : Bool :=
+  if h0 : names.size = 0 then true
+  else
+    let n0 := names[0]
+    let totalPayload := names.foldl (fun acc r => acc + r.payload.size) 0
+    n0.kind == 0 && n0.parentRank == 0 && n0.payload.size == 0 &&
+    names.size < UInt32.size && totalPayload < UInt32.size &&
+    (Array.range names.size).all fun i =>
+      if i == 0 then true
+      else
+        let r := names[i]!
+        (r.kind == 1 || r.kind == 2) && r.parentRank.toNat < i
+
+/-- Encode compact `§4` SoA section (`SEC_NAMES = 0x14`):
+`parent_ranks[u32 LE; N] || offs[u32 LE; N+1] || kinds[u8; N] || payloads`. -/
+def encodeNamesSection (names : Array NameRowV6) : ByteArray :=
+  let n := names.size
+  let totalPayload := names.foldl (fun acc r => acc + r.payload.size) 0
+  let (parents, offs, kinds, payloads) :=
+    names.foldl (init := (ByteArray.emptyWithCapacity (n * 4),
+                          ByteArray.emptyWithCapacity ((n + 1) * 4),
+                          ByteArray.emptyWithCapacity n,
+                          ByteArray.emptyWithCapacity totalPayload))
+      fun (parents, offs, kinds, payloads) row =>
+        (pushU32LE parents row.parentRank,
+         pushU32LE offs payloads.size.toUInt32,
+         kinds.push row.kind,
+         payloads ++ row.payload)
+  let offs := pushU32LE offs payloads.size.toUInt32
+  parents ++ offs ++ kinds ++ payloads
+
+/-- Verify `SEC_NAMES` (`0x14`) structural & topological invariants on raw section bytes. -/
+def verifyNamesSection (nc : Nat) (payload : ByteArray) : Bool :=
+  if nc == 0 then false
+  else
+    let fixed := nc * 9 + 4
+    if fixed > payload.size then false
+    else
+      let dataLen := payload.size - fixed
+      let offsBase := nc * 4
+      let kindsBase := nc * 8 + 4
+      readU32LE payload 0 == 0 &&
+      payload[kindsBase]! == 0 &&
+      readU32LE payload offsBase == 0 &&
+      readU32LE payload (offsBase + 4) == 0 &&
+      (readU32LE payload (offsBase + nc * 4)).toNat == dataLen &&
+      (Array.range nc).all fun i =>
+        if i == 0 then true
+        else
+          let pr := (readU32LE payload (i * 4)).toNat
+          let k := payload[kindsBase + i]!
+          let o0 := (readU32LE payload (offsBase + i * 4)).toNat
+          let o1 := (readU32LE payload (offsBase + (i + 1) * 4)).toNat
+          pr < i && (k == 1 || k == 2) && o0 ≤ o1 && o1 ≤ dataLen
+
 /-- Complete in-memory `.ixe` v6 container payload. -/
 structure IxeContainerV6 where
   blobs : Array BlobRowV6 := #[]
@@ -149,6 +218,7 @@ structure IxeContainerV6 where
   assumptions : Array Addr64 := #[]
   comms : Array CommEntry192 := #[]
   circuitMeta : Option ByteArray := none
+  names : Array NameRowV6 := #[]
   mainRank : UInt32 := 0
   deriving BEq, Inhabited
 
@@ -182,7 +252,10 @@ def encode (c : IxeContainerV6) : Except String ByteArray := do
   let hasCost := c.consts.any (·.cost.isSome)
   if hasCost && !c.consts.all (·.cost.isSome) then
     throw "IxeContainerV6.encode: §2m cost_index must cover all constants or none"
+  if !namesValid c.names then
+    throw "IxeContainerV6.encode: §4 names must satisfy compact topological invariants"
   let flags : UInt32 :=
+    (if !c.names.isEmpty then FLAG_HAS_NAMES else 0) |||
     (if c.circuitMeta.isSome then FLAG_HAS_CIRCUIT_META else 0) |||
     (if hasCost then FLAG_HAS_COST_INDEX else 0) |||
     (if c.roleBinding.isSome then FLAG_ROLE_BOUND else 0)
@@ -202,11 +275,11 @@ def encode (c : IxeContainerV6) : Except String ByteArray := do
     }
     (padTo64 (aligned ++ payload), d.push entry)
   -- §1 blobs_data & §1i blobs_idx SoA
-  let mut blobsData := ByteArray.empty
-  let mut bAddrs := ByteArray.empty
-  let mut bOffs := ByteArray.empty
-  let mut bLens := ByteArray.empty
-  let mut bKinds := ByteArray.empty
+  let mut blobsData := ByteArray.emptyWithCapacity (c.blobs.foldl (fun a r => a + r.bytes.size) 0)
+  let mut bAddrs := ByteArray.emptyWithCapacity (c.blobs.size * 64)
+  let mut bOffs := ByteArray.emptyWithCapacity (c.blobs.size * 8)
+  let mut bLens := ByteArray.emptyWithCapacity (c.blobs.size * 8)
+  let mut bKinds := ByteArray.emptyWithCapacity c.blobs.size
   for row in c.blobs do
     let off := blobsData.size.toUInt64
     blobsData := blobsData ++ row.bytes
@@ -217,11 +290,11 @@ def encode (c : IxeContainerV6) : Except String ByteArray := do
   let (b1, d1) := appendSection buf dir SEC_BLOBS_DATA c.blobs.size blobsData
   buf := b1; dir := d1
   -- §2 consts_data & §2i consts_idx SoA
-  let mut constsData := ByteArray.empty
-  let mut cAddrs := ByteArray.empty
-  let mut cOffs := ByteArray.empty
-  let mut cLens := ByteArray.empty
-  let mut cFlags := ByteArray.empty
+  let mut constsData := ByteArray.emptyWithCapacity (c.consts.foldl (fun a r => a + r.bytes.size) 0)
+  let mut cAddrs := ByteArray.emptyWithCapacity (c.consts.size * 64)
+  let mut cOffs := ByteArray.emptyWithCapacity (c.consts.size * 8)
+  let mut cLens := ByteArray.emptyWithCapacity (c.consts.size * 4)
+  let mut cFlags := ByteArray.emptyWithCapacity (c.consts.size * 4)
   for row in c.consts do
     let off := constsData.size.toUInt64
     constsData := constsData ++ row.bytes
@@ -288,6 +361,11 @@ def encode (c : IxeContainerV6) : Except String ByteArray := do
   if let some cm := c.circuitMeta then
     let (b10, d10) := appendSection buf dir SEC_CIRCUIT_META 1 cm
     buf := b10; dir := d10
+  -- §4 compact SoA names (`SEC_NAMES = 0x14`)
+  if !c.names.isEmpty then
+    let nBytes := encodeNamesSection c.names
+    let (b11, d11) := appendSection buf dir SEC_NAMES c.names.size nBytes
+    buf := b11; dir := d11
   -- §D directory (header: n_sections:u32 | pad:u32 | stored_root:64B, then 64B entries)
   let storedRoot := merkleV1Root (c.consts.map (·.addr))
   let mut dirBytes := ByteArray.empty
@@ -366,6 +444,9 @@ def verifyAndReadHeader (bytes : ByteArray) :
         constAddrs := constAddrs.push ⟨payload.extract (j * 64) (j * 64 + 64)⟩
       if !Addr64.tableValid constAddrs then
         throw "IxeContainerV6: §2i consts_idx addrs not strictly ascending"
+    if e.id == SEC_NAMES then
+      if !verifyNamesSection e.count.toNat payload then
+        throw "IxeContainerV6: invalid §4 compact names section"
     entries := entries.push e
   let computedRoot := merkleV1Root constAddrs
   if computedRoot != storedRoot then

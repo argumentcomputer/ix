@@ -6,8 +6,9 @@ static BENCH_LOCK: Mutex<()> = Mutex::new(());
 use ix_common::b2m16;
 use ix_common::domain::Digest64;
 use ixon::soa_radix::{
-  BlobEntryV6, CommEntry192, ConstEntryV6, CostRowV6, FOOTER_SIZE, IxeContainerV6, IxeV6Reader,
-  SoaRadixError, b2m16_root_parallel, encode_ixe_v6_parallel, encode_ixe_v6_sorted,
+  BlobEntryV6, CommEntry192, ConstEntryV6, CostRowV6, FLAG_HAS_NAMES, FOOTER_SIZE,
+  IxeContainerV6, IxeV6Reader, NameEntryV6, SEC_NAMES, SoaRadixError, b2m16_root_parallel,
+  encode_ixe_v6_parallel, encode_ixe_v6_sorted,
 };
 
 /// Pure Rust FIPS 180-4 SHA-256 (avoids touching workspace `Cargo.toml`).
@@ -129,6 +130,7 @@ fn build_synthetic_container(count: usize, seed_xor: u64) -> IxeContainerV6 {
     assumptions,
     comms,
     circuit_meta: Some(vec![0xE8, 0x10, 0x00, 0x06]),
+    names: Vec::new(),
     main_rank: 42,
   }
 }
@@ -257,8 +259,20 @@ fn roundtrip_100k_determinism_sha256_and_fast_mmap_lookup() {
   assert!(reader.lookup_const(&synthetic_addr(0x99, 1)).is_none());
 
   // Full verified mmap open checks every section B2M16 digest, ascending order,
-  // and canonical MerkleV1 stored_root.
-  let verified = IxeV6Reader::open_mmap(&tmp_path, true).expect("mmap open verified");
+  // and canonical MerkleV1 stored_root (benchmark 1T vs parallel!).
+  let t_ver_1 = Instant::now();
+  let verified_1t = IxeV6Reader::open_mmap_parallel(&tmp_path, true, 1).expect("mmap open verified 1t");
+  let ver_1t = t_ver_1.elapsed();
+  let t_ver_par = Instant::now();
+  let verified = IxeV6Reader::open_mmap(&tmp_path, true).expect("mmap open verified par");
+  let ver_par = t_ver_par.elapsed();
+  eprintln!(
+    ".ixe v6 100k mmap verify: 1T={:?}, parallel={:?} ({:.2}x)",
+    ver_1t,
+    ver_par,
+    ver_1t.as_secs_f64() / ver_par.as_secs_f64()
+  );
+  assert_eq!(verified_1t.stored_root(), reader.stored_root());
   assert_eq!(verified.stored_root(), reader.stored_root());
   assert_eq!(verified.blob_at(0).unwrap().2.len(), 16);
 
@@ -310,8 +324,20 @@ fn parallel_write_500k_determinism_and_scaling() {
     b1.len()
   );
 
-  // Verify container parses cleanly with full digest + MerkleV1 verification.
-  let reader = IxeV6Reader::from_bytes(b64, true).expect("500k verified open");
+  // Verify container parses cleanly with full digest + MerkleV1 verification (1T vs parallel).
+  let t_ver_1 = Instant::now();
+  let r1 = IxeV6Reader::from_bytes_parallel(b64.clone(), true, 1).expect("500k verified open 1t");
+  let ver_1t = t_ver_1.elapsed();
+  let t_ver_par = Instant::now();
+  let reader = IxeV6Reader::from_bytes(b64, true).expect("500k verified open par");
+  let ver_par = t_ver_par.elapsed();
+  eprintln!(
+    ".ixe v6 500k verify: 1T={:?}, parallel={:?} ({:.2}x)",
+    ver_1t,
+    ver_par,
+    ver_1t.as_secs_f64() / ver_par.as_secs_f64()
+  );
+  assert_eq!(r1.stored_root(), reader.stored_root());
   assert_eq!(reader.const_count(), N);
   assert_eq!(reader.blob_count(), 16);
 
@@ -400,5 +426,77 @@ fn rejects_corrupt_headers_footers_keys_and_alignment() {
   assert!(matches!(
     encode_ixe_v6_sorted(&unsorted),
     Err(SoaRadixError::UnsortedKeys { .. })
+  ));
+}
+
+#[test]
+fn compact_names_section_roundtrip_and_fail_closed() {
+  let mut c = build_synthetic_container(32, 0);
+  let mut names = Vec::with_capacity(10_000);
+  names.push(NameEntryV6 { parent_rank: 0, kind: 0, payload: Vec::new() });
+  for i in 1..10_000u32 {
+    let parent_rank = i / 4;
+    if i % 7 == 0 {
+      names.push(NameEntryV6 {
+        parent_rank,
+        kind: 2,
+        payload: i.to_le_bytes()[..2].to_vec(),
+      });
+    } else {
+      names.push(NameEntryV6 {
+        parent_rank,
+        kind: 1,
+        payload: format!("comp_{i}").into_bytes(),
+      });
+    }
+  }
+  c.names = names;
+
+  let b1 = encode_ixe_v6_parallel(c.clone(), 1).expect("encode names 1t");
+  let b16 = encode_ixe_v6_parallel(c.clone(), 16).expect("encode names 16t");
+  let b64 = encode_ixe_v6_parallel(c.clone(), 64).expect("encode names 64t");
+  assert_eq!(b1, b16, "names container 1T vs 16T mismatch");
+  assert_eq!(b1, b64, "names container 1T vs 64T mismatch");
+
+  let reader = IxeV6Reader::from_bytes(b1, true).expect("verified read names");
+  assert_ne!(reader.flags() & FLAG_HAS_NAMES, 0);
+  assert_eq!(reader.name_count(), 10_000);
+  let names_entry = reader.entries().iter().find(|e| e.id == SEC_NAMES).expect("SEC_NAMES entry");
+  // v4/v5 would spend >= 130 B/name = 1.3 MB for 10k names; compact v6 SoA is < 180 KB (>7x smaller).
+  assert!(
+    names_entry.len < 200_000,
+    "expected compact SEC_NAMES < 200 KB, got {} bytes",
+    names_entry.len
+  );
+  let v0 = reader.name_at(0).expect("anon");
+  assert_eq!((v0.rank, v0.parent_rank, v0.kind, v0.payload), (0, 0, 0, &[][..]));
+  let v7 = reader.name_at(7).expect("num");
+  assert_eq!((v7.rank, v7.parent_rank, v7.kind), (7, 1, 2));
+  let v9999 = reader.name_at(9999).expect("last");
+  assert_eq!(v9999.payload, b"comp_9999");
+  assert!(reader.name_at(10_000).is_none());
+
+  // Reject bad entry 0 (non-anon).
+  let mut bad0 = c.clone();
+  bad0.names[0].kind = 1;
+  assert!(matches!(
+    encode_ixe_v6_parallel(bad0, 1),
+    Err(SoaRadixError::InvalidNameEntry { index: 0 })
+  ));
+
+  // Reject non-topological parent_rank >= i.
+  let mut bad_parent = c.clone();
+  bad_parent.names[5].parent_rank = 5;
+  assert!(matches!(
+    encode_ixe_v6_parallel(bad_parent, 1),
+    Err(SoaRadixError::InvalidNameEntry { index: 5 })
+  ));
+
+  // Reject invalid kind byte.
+  let mut bad_kind = c;
+  bad_kind.names[3].kind = 3;
+  assert!(matches!(
+    encode_ixe_v6_parallel(bad_kind, 1),
+    Err(SoaRadixError::InvalidNameEntry { index: 3 })
   ));
 }

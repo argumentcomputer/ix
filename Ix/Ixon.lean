@@ -16,6 +16,7 @@ public import IxCK.Ixon.Codec
 public import IxCK.Ixon.Bounded.Constant
 public import IxCK.Kernel.Admission.Depth
 import all IxCK.Ixon.Codec
+import all Ix.Common
 public import Ix.Ixon.CircuitMeta
 public import Ix.Merkle
 
@@ -78,6 +79,164 @@ in `Ix.CompileCert.SharingRoots`. -/
 @[csimp] theorem putTagN_eq_I : @putTagN = @putTagNI := by
   funext f flag value
   rfl
+
+@[csimp] theorem putU8_eq_I : @putU8 = @putU8I := by
+  funext x
+  rfl
+
+/-- Inlined `getU8` for host decoders. -/
+@[inline] def getU8I : GetM UInt8 := do
+  let st ← get
+  if st.idx < st.bytes.size then
+    let b := st.bytes[st.idx]!
+    set { st with idx := st.idx + 1 }
+    return b
+  else
+    throw "EOF"
+
+@[csimp] theorem getU8_eq_I : @getU8 = @getU8I := by
+  funext st
+  rfl
+
+@[inline] def getU64TrimmedLEAuxI : Nat → GetM UInt64
+  | 0 => pure 0
+  | len + 1 => do
+    let low ← getU8I
+    let high ← getU64TrimmedLEAuxI len
+    return low.toUInt64 ||| (high <<< 8)
+
+@[inline] def getTagNWideI (f : Nat) (flag : UInt8) (c : Nat) : GetM TagN :=
+  if c = 0 then do
+    let x ← getU64TrimmedLEAuxI 2
+    pure ⟨flag, (tagNEnd2I f + x.toNat).toUInt64⟩
+  else if c = 1 then do
+    let x ← getU64TrimmedLEAuxI 3
+    pure ⟨flag, (tagNEnd3I f + x.toNat).toUInt64⟩
+  else if c = 2 then do
+    let x ← getU64TrimmedLEAuxI 4
+    pure ⟨flag, (tagNEnd4I f + x.toNat).toUInt64⟩
+  else if c = 3 then do
+    let x ← getU64TrimmedLEAuxI 8
+    if tagNEnd5I f + x.toNat < 2 ^ 64 then
+      pure ⟨flag, (tagNEnd5I f + x.toNat).toUInt64⟩
+    else
+      throw "TagN value exceeds UInt64"
+  else
+    throw s!"invalid TagN code {c}"
+
+/-- `getTagN` with every helper inlined so constant `f ∈ {0, 2, 4}` folds all
+powers of two to constants at every host call site. -/
+@[inline] def getTagNI (f : Nat) : GetM TagN := do
+  let b ← getU8I
+  let flag := (b.toNat / 2 ^ (8 - f)).toUInt8
+  let p := b.toNat % 2 ^ (8 - f)
+  if p < 2 ^ (8 - f - 1) then
+    pure ⟨flag, p.toUInt64⟩
+  else if p - 2 ^ (8 - f - 1) < 2 ^ (8 - f - 2) then do
+    let lo ← getU8I
+    pure ⟨flag, (tagNEnd1I f + (p - 2 ^ (8 - f - 1)) * 256 + lo.toNat).toUInt64⟩
+  else
+    getTagNWideI f flag (p - 2 ^ (8 - f - 1) - 2 ^ (8 - f - 2))
+
+@[csimp] theorem getTagN_eq_I : @getTagN = @getTagNI := by
+  funext f
+  rfl
+
+/-- Inlined `tagNByteWidth` so constant `f` folds all rung ends to constants. -/
+@[inline] def tagNByteWidthI (f value : Nat) : Nat :=
+  if value < tagNEnd1I f then 1
+  else if value < tagNEnd2I f then 2
+  else if value < tagNEnd3I f then 3
+  else if value < tagNEnd4I f then 4
+  else if value < tagNEnd5I f then 5
+  else 9
+
+@[csimp] theorem tagNByteWidth_eq_I : @tagNByteWidth = @tagNByteWidthI := by
+  funext f value
+  rfl
+
+/-- Native C `memcmp` (`lean_sarray_dec_eq`) byte-array equality, replacing
+    `Ix.Common`'s derived `BEq ByteArray` (which boxed both buffers into
+    8×-larger `Array UInt8`s via `lean_byte_array_data`). -/
+@[inline] def byteArrayBeqFast (a b : ByteArray) : Bool := decide (a = b)
+
+@[inline, instance_reducible] def instBEqByteArrayFast : BEq ByteArray := ⟨byteArrayBeqFast⟩
+
+@[csimp] theorem instBEqByteArray_ix_beq_eq_fast :
+    @instBEqByteArray_ix.beq = @byteArrayBeqFast := by
+  funext a b
+  cases a with | mk da => cases b with | mk db =>
+    simp only [instBEqByteArray_ix.beq, byteArrayBeqFast, ByteArray.mk.injEq]
+    by_cases h : da = db <;> simp [h]
+
+@[csimp] theorem instBEqByteArray_ix_eq_fast :
+    @instBEqByteArray_ix = @instBEqByteArrayFast := by
+  change (⟨@instBEqByteArray_ix.beq⟩ : BEq ByteArray) = ⟨@byteArrayBeqFast⟩
+  rw [instBEqByteArray_ix_beq_eq_fast]
+
+/-- Fast unboxed `TagN (f = 0, flag = 0)` writer (bit-identical to `putTagN 0 0 v`). -/
+@[inline] def putTag0 (v : UInt64) : PutM Unit := fun s =>
+  if v < 128 then
+    ((), s.push v.toUInt8)
+  else if v < 16512 then
+    let d := v - 128
+    ((), (s.push ((128 : UInt8) + (d >>> 8).toUInt8)).push d.toUInt8)
+  else if v < 82048 then
+    let d := v - 16512
+    ((), ((s.push 192).push d.toUInt8).push (d >>> 8).toUInt8)
+  else if v < 16859264 then
+    let d := v - 82048
+    ((), (((s.push 193).push d.toUInt8).push (d >>> 8).toUInt8).push (d >>> 16).toUInt8)
+  else if v < 4311826560 then
+    let d := v - 16859264
+    ((), ((((s.push 194).push d.toUInt8).push (d >>> 8).toUInt8).push (d >>> 16).toUInt8).push (d >>> 24).toUInt8)
+  else
+    let d := v - 4311826560
+    let s := s.push 195
+    let s := (((s.push d.toUInt8).push (d >>> 8).toUInt8).push (d >>> 16).toUInt8).push (d >>> 24).toUInt8
+    let s := (((s.push (d >>> 32).toUInt8).push (d >>> 40).toUInt8).push (d >>> 48).toUInt8).push (d >>> 56).toUInt8
+    ((), s)
+
+/-- Fast unboxed `TagN (f = 0)` value reader (identical to `(·.value) <$> getTagN 0`). -/
+@[inline] def getTag0Val : GetM UInt64 := fun st =>
+  let idx := st.idx
+  let bytes := st.bytes
+  let sz := bytes.size
+  if idx < sz then
+    let b := bytes[idx]!
+    if b < 128 then
+      .ok b.toUInt64 { st with idx := idx + 1 }
+    else if b < 192 then
+      if idx + 1 < sz then
+        let lo := bytes[idx + 1]!
+        .ok ((128 : UInt64) + ((b - 128).toUInt64 <<< 8) + lo.toUInt64) { st with idx := idx + 2 }
+      else .error "EOF" { st with idx := idx + 1 }
+    else if b == 192 then
+      if idx + 2 < sz then
+        let x0 := bytes[idx + 1]!.toUInt64
+        let x1 := bytes[idx + 2]!.toUInt64
+        .ok ((16512 : UInt64) + x0 + (x1 <<< 8)) { st with idx := idx + 3 }
+      else .error "EOF" { st with idx := Nat.min sz (idx + 3) }
+    else if b == 193 then
+      if idx + 3 < sz then
+        let x0 := bytes[idx + 1]!.toUInt64
+        let x1 := bytes[idx + 2]!.toUInt64
+        let x2 := bytes[idx + 3]!.toUInt64
+        .ok ((82048 : UInt64) + x0 + (x1 <<< 8) + (x2 <<< 16)) { st with idx := idx + 4 }
+      else .error "EOF" { st with idx := Nat.min sz (idx + 4) }
+    else if b == 194 then
+      if idx + 4 < sz then
+        let x0 := bytes[idx + 1]!.toUInt64
+        let x1 := bytes[idx + 2]!.toUInt64
+        let x2 := bytes[idx + 3]!.toUInt64
+        let x3 := bytes[idx + 4]!.toUInt64
+        .ok ((16859264 : UInt64) + x0 + (x1 <<< 8) + (x2 <<< 16) + (x3 <<< 24)) { st with idx := idx + 5 }
+      else .error "EOF" { st with idx := Nat.min sz (idx + 5) }
+    else
+      match (getTagNI 0).run st with
+      | .ok t s' => .ok t.value s'
+      | .error e s' => .error e s'
+  else .error "EOF" st
 
 -- These defaults intentionally use the host's BLAKE3-derived default address.
 -- The pure data module does not import that backend or replace its value.
@@ -802,55 +961,176 @@ def resolveExprMetaSlots (slots : Array UInt64) (mask : UInt8) (i : Nat)
         position {top - 1} (noncanonical)"
   return (cs, top)
 
+@[inline] private def getIdxFast (rev : @& NameReverseIndex) : GetM Address := do
+  let i := (← getTag0Val).toNat
+  if h : i < rev.size then
+    pure rev[i]
+  else
+    throw s!"invalid name index {i}, max {rev.size}"
+
+@[inline] private def getIdxVecFast (rev : @& NameReverseIndex) : GetM (Array Address) := do
+  let len := (← getTag0Val).toNat
+  let st ← get
+  let cap := Nat.min len (st.bytes.size - st.idx)
+  let mut v := Array.emptyWithCapacity cap
+  for _ in [0:len] do
+    v := v.push (← getIdxFast rev)
+  pure v
+
+@[inline] private def getDataValueFast (rev : @& NameReverseIndex) : GetM DataValue := do
+  match ← getU8I with
+  | 0 => .ofString <$> Serialize.get
+  | 1 => .ofBool <$> Serialize.get
+  | 2 => .ofName <$> getIdxFast rev
+  | 3 => .ofNat <$> Serialize.get
+  | 4 => .ofInt <$> Serialize.get
+  | 5 => .ofSyntax <$> Serialize.get
+  | x => throw s!"invalid DataValue tag {x}"
+
+private def getKVMapFast (rev : @& NameReverseIndex) : GetM KVMap := do
+  let len := (← getTag0Val).toNat
+  let st ← get
+  let cap := Nat.min len ((st.bytes.size - st.idx) / 2)
+  let mut kvmap := Array.emptyWithCapacity cap
+  for _ in [0:len] do
+    let k ← getIdxFast rev
+    let v ← getDataValueFast rev
+    kvmap := kvmap.push (k, v)
+  pure kvmap
+
+private def getMdataStackFast (rev : @& NameReverseIndex) : GetM (Array KVMap) := do
+  let len := (← getTag0Val).toNat
+  let st ← get
+  let cap := Nat.min len (st.bytes.size - st.idx)
+  let mut mdata := Array.emptyWithCapacity cap
+  for _ in [0:len] do
+    mdata := mdata.push (← getKVMapFast rev)
+  pure mdata
+
+@[inline] private def getExprMetaRefFast (i : Nat) : GetM UInt64 := do
+  let d ← getTag0Val
+  if d.toNat ≥ i then
+    throw s!"metadata child must precede node {i}"
+  pure (i.toUInt64 - 1 - d)
+
 /-- Read node `i` of an arena, given the block starts `lo[0..i]`; returns the
-node and `lo[i]`. -/
+node and `lo[i]`. Uses specialized zero-allocation 1/2/3-slot resolvers. -/
 def getExprMetaNode (rev : NameReverseIndex) (i : Nat) (lo : Array Nat) :
     GetM (ExprMetaData × Nat) := do
-  let tag ← getU8
+  let tag ← getU8I
   let kind := (tag >>> 3).toNat
   let mask := tag &&& 7
-  match exprMetaSlotCount kind with
-  | some n => if mask.toNat ≥ 2 ^ n then throw s!"invalid ExprMetaData tag {tag}"
-  | none => throw s!"invalid ExprMetaData tag {tag}"
-  let slot (s : UInt8) : GetM UInt64 :=
-    if mask &&& ((1 : UInt8) <<< s) == 0 then getExprMetaRef i else pure 0
   match kind with
-  | 0 => pure (.leaf, i)
+  | 0 =>
+    if mask != 0 then throw s!"invalid ExprMetaData tag {tag}"
+    pure (.leaf, i)
   | 1 =>
-    let f ← slot 0
-    let a ← slot 1
-    let (cs, top) ← resolveExprMetaSlots #[f, a] mask i lo
-    pure (.app cs[0]! cs[1]!, top)
+    if mask ≥ 4 then throw s!"invalid ExprMetaData tag {tag}"
+    let f ← if mask &&& 1 == 0 then getExprMetaRefFast i else pure 0
+    let a ← if mask &&& 2 == 0 then getExprMetaRefFast i else pure 0
+    let (a', top1) ←
+      if mask &&& 2 != 0 then
+        if i == 0 then throw s!"ExprMeta: node {i}: implicit child slot 1 with no preceding node"
+        pure ((i - 1).toUInt64, lo[i - 1]!)
+      else if i > 0 && a.toNat == i - 1 then
+        throw s!"ExprMeta: node {i}: explicit child slot 1 refers to the implicit \
+          position {i - 1} (noncanonical)"
+      else pure (a, i)
+    let (f', top0) ←
+      if mask &&& 1 != 0 then
+        if top1 == 0 then throw s!"ExprMeta: node {i}: implicit child slot 0 with no preceding node"
+        pure ((top1 - 1).toUInt64, lo[top1 - 1]!)
+      else if top1 > 0 && f.toNat == top1 - 1 then
+        throw s!"ExprMeta: node {i}: explicit child slot 0 refers to the implicit \
+          position {top1 - 1} (noncanonical)"
+      else pure (f, top1)
+    pure (.app f' a', top0)
   | 2 | 3 | 4 | 5 =>
+    if mask ≥ 4 then throw s!"invalid ExprMetaData tag {tag}"
     let info := match kind with
       | 2 => Lean.BinderInfo.default | 3 => .implicit
       | 4 => .strictImplicit | _ => .instImplicit
-    let name ← getIdx rev
-    let t ← slot 0
-    let b ← slot 1
-    let (cs, top) ← resolveExprMetaSlots #[t, b] mask i lo
-    pure (.binder name info cs[0]! cs[1]!, top)
+    let name ← getIdxFast rev
+    let t ← if mask &&& 1 == 0 then getExprMetaRefFast i else pure 0
+    let b ← if mask &&& 2 == 0 then getExprMetaRefFast i else pure 0
+    let (b', top1) ←
+      if mask &&& 2 != 0 then
+        if i == 0 then throw s!"ExprMeta: node {i}: implicit child slot 1 with no preceding node"
+        pure ((i - 1).toUInt64, lo[i - 1]!)
+      else if i > 0 && b.toNat == i - 1 then
+        throw s!"ExprMeta: node {i}: explicit child slot 1 refers to the implicit \
+          position {i - 1} (noncanonical)"
+      else pure (b, i)
+    let (t', top0) ←
+      if mask &&& 1 != 0 then
+        if top1 == 0 then throw s!"ExprMeta: node {i}: implicit child slot 0 with no preceding node"
+        pure ((top1 - 1).toUInt64, lo[top1 - 1]!)
+      else if top1 > 0 && t.toNat == top1 - 1 then
+        throw s!"ExprMeta: node {i}: explicit child slot 0 refers to the implicit \
+          position {top1 - 1} (noncanonical)"
+      else pure (t, top1)
+    pure (.binder name info t' b', top0)
   | 6 =>
-    let name ← getIdx rev
-    let t ← slot 0
-    let v ← slot 1
-    let b ← slot 2
-    let (cs, top) ← resolveExprMetaSlots #[t, v, b] mask i lo
-    pure (.letBinder name cs[0]! cs[1]! cs[2]!, top)
+    let name ← getIdxFast rev
+    let t ← if mask &&& 1 == 0 then getExprMetaRefFast i else pure 0
+    let v ← if mask &&& 2 == 0 then getExprMetaRefFast i else pure 0
+    let b ← if mask &&& 4 == 0 then getExprMetaRefFast i else pure 0
+    let (b', top2) ←
+      if mask &&& 4 != 0 then
+        if i == 0 then throw s!"ExprMeta: node {i}: implicit child slot 2 with no preceding node"
+        pure ((i - 1).toUInt64, lo[i - 1]!)
+      else if i > 0 && b.toNat == i - 1 then
+        throw s!"ExprMeta: node {i}: explicit child slot 2 refers to the implicit \
+          position {i - 1} (noncanonical)"
+      else pure (b, i)
+    let (v', top1) ←
+      if mask &&& 2 != 0 then
+        if top2 == 0 then throw s!"ExprMeta: node {i}: implicit child slot 1 with no preceding node"
+        pure ((top2 - 1).toUInt64, lo[top2 - 1]!)
+      else if top2 > 0 && v.toNat == top2 - 1 then
+        throw s!"ExprMeta: node {i}: explicit child slot 1 refers to the implicit \
+          position {top2 - 1} (noncanonical)"
+      else pure (v, top2)
+    let (t', top0) ←
+      if mask &&& 1 != 0 then
+        if top1 == 0 then throw s!"ExprMeta: node {i}: implicit child slot 0 with no preceding node"
+        pure ((top1 - 1).toUInt64, lo[top1 - 1]!)
+      else if top1 > 0 && t.toNat == top1 - 1 then
+        throw s!"ExprMeta: node {i}: explicit child slot 0 refers to the implicit \
+          position {top1 - 1} (noncanonical)"
+      else pure (t, top1)
+    pure (.letBinder name t' v' b', top0)
   | 7 =>
-    let name ← getIdx rev
+    if mask != 0 then throw s!"invalid ExprMetaData tag {tag}"
+    let name ← getIdxFast rev
     pure (.ref name, i)
   | 8 =>
-    let structName ← getIdx rev
-    let c ← slot 0
-    let (cs, top) ← resolveExprMetaSlots #[c] mask i lo
-    pure (.prj structName cs[0]!, top)
+    if mask ≥ 2 then throw s!"invalid ExprMetaData tag {tag}"
+    let structName ← getIdxFast rev
+    let c ← if mask &&& 1 == 0 then getExprMetaRefFast i else pure 0
+    let (c', top) ←
+      if mask &&& 1 != 0 then
+        if i == 0 then throw s!"ExprMeta: node {i}: implicit child slot 0 with no preceding node"
+        pure ((i - 1).toUInt64, lo[i - 1]!)
+      else if i > 0 && c.toNat == i - 1 then
+        throw s!"ExprMeta: node {i}: explicit child slot 0 refers to the implicit \
+          position {i - 1} (noncanonical)"
+      else pure (c, i)
+    pure (.prj structName c', top)
   | 9 =>
-    let mdata ← getMdataStackIndexed rev
-    let c ← slot 0
-    let (cs, top) ← resolveExprMetaSlots #[c] mask i lo
-    pure (.mdata mdata cs[0]!, top)
-  | k => throw s!"invalid ExprMetaData tag: kind {k}"
+    if mask ≥ 2 then throw s!"invalid ExprMetaData tag {tag}"
+    let mdata ← getMdataStackFast rev
+    let c ← if mask &&& 1 == 0 then getExprMetaRefFast i else pure 0
+    let (c', top) ←
+      if mask &&& 1 != 0 then
+        if i == 0 then throw s!"ExprMeta: node {i}: implicit child slot 0 with no preceding node"
+        pure ((i - 1).toUInt64, lo[i - 1]!)
+      else if i > 0 && c.toNat == i - 1 then
+        throw s!"ExprMeta: node {i}: explicit child slot 0 refers to the implicit \
+          position {i - 1} (noncanonical)"
+      else pure (c, i)
+    pure (.mdata mdata c', top)
+  | _ => throw s!"invalid ExprMetaData tag {tag}"
 
 /-- Serialize ExprMetaArena (length-prefixed array of nodes; see the arena
 wire format above). -/
@@ -865,9 +1145,11 @@ def putExprMetaArenaIndexed (arena : ExprMetaArena) (idx : NameIndex) : PutM Uni
     i := i + 1
 
 def getExprMetaArenaIndexed (rev : NameReverseIndex) : GetM ExprMetaArena := do
-  let len := (← getTagN 0).value.toNat
-  let mut nodes : Array ExprMetaData := #[]
-  let mut lo : Array Nat := #[]
+  let len := (← getTag0Val).toNat
+  let st ← get
+  let cap := Nat.min len (st.bytes.size - st.idx)
+  let mut nodes : Array ExprMetaData := Array.emptyWithCapacity cap
+  let mut lo : Array Nat := Array.emptyWithCapacity cap
   for i in [0:len] do
     let (node, top) ← getExprMetaNode rev i lo
     nodes := nodes.push node
@@ -972,7 +1254,13 @@ def putConstantMetaIndexed (cm : ConstantMeta) (idx : NameIndex) : PutM Unit := 
     for i in p.univIdxs do putTagN 0 0 i
 
 /-- Exact byte length written by `putTagN 0 _ v`. -/
-@[inline] def tag0ByteSize (v : UInt64) : Nat := tagNByteWidth 0 v.toNat
+@[inline] def tag0ByteSize (v : UInt64) : Nat :=
+  if v < 128 then 1
+  else if v < 16512 then 2
+  else if v < 82048 then 3
+  else if v < 16859264 then 4
+  else if v < 4311826560 then 5
+  else 9
 
 /-- Exact byte length written by `putIdx addr idx`. -/
 @[inline] def idxByteSize (addr : Address) (idx : NameIndex) : Nat :=
@@ -1222,79 +1510,84 @@ def putConstantMetaWithMasks (cm : ConstantMeta) (masks : ByteArray) (idx : Name
     for i in p.univIdxs do putTagN 0 0 i
 
 def getConstantMetaInfoIndexed (rev : NameReverseIndex) : GetM ConstantMetaInfo := do
-  let cm ← match ← getU8 with
+  let cm ← match ← getU8I with
     | 255 => pure .empty
     | 0 =>
-      let name ← getIdx rev
-      let lvls ← getIdxVec rev
-      let all ← getIdxVec rev
-      let ctx ← getIdxVec rev
+      let name ← getIdxFast rev
+      let lvls ← getIdxVecFast rev
+      let all ← getIdxVecFast rev
+      let ctx ← getIdxVecFast rev
       let arena ← getExprMetaArenaIndexed rev
-      let typeRoot := (← getTagN 0).value
-      let valueRoot := (← getTagN 0).value
+      let typeRoot ← getTag0Val
+      let valueRoot ← getTag0Val
       pure (.defn name lvls all ctx arena typeRoot valueRoot)
     | 1 =>
-      let name ← getIdx rev
-      let lvls ← getIdxVec rev
+      let name ← getIdxFast rev
+      let lvls ← getIdxVecFast rev
       let arena ← getExprMetaArenaIndexed rev
-      let typeRoot := (← getTagN 0).value
+      let typeRoot ← getTag0Val
       pure (.axio name lvls arena typeRoot)
     | 2 =>
-      let name ← getIdx rev
-      let lvls ← getIdxVec rev
+      let name ← getIdxFast rev
+      let lvls ← getIdxVecFast rev
       let arena ← getExprMetaArenaIndexed rev
-      let typeRoot := (← getTagN 0).value
+      let typeRoot ← getTag0Val
       pure (.quot name lvls arena typeRoot)
     | 3 =>
-      let name ← getIdx rev
-      let lvls ← getIdxVec rev
-      let ctors ← getIdxVec rev
-      let all ← getIdxVec rev
-      let ctx ← getIdxVec rev
+      let name ← getIdxFast rev
+      let lvls ← getIdxVecFast rev
+      let ctors ← getIdxVecFast rev
+      let all ← getIdxVecFast rev
+      let ctx ← getIdxVecFast rev
       let arena ← getExprMetaArenaIndexed rev
-      let typeRoot := (← getTagN 0).value
+      let typeRoot ← getTag0Val
       pure (.indc name lvls ctors all ctx arena typeRoot)
     | 4 =>
-      let name ← getIdx rev
-      let lvls ← getIdxVec rev
-      let induct ← getIdx rev
+      let name ← getIdxFast rev
+      let lvls ← getIdxVecFast rev
+      let induct ← getIdxFast rev
       let arena ← getExprMetaArenaIndexed rev
-      let typeRoot := (← getTagN 0).value
+      let typeRoot ← getTag0Val
       pure (.ctor name lvls induct arena typeRoot)
     | 5 =>
-      let name ← getIdx rev
-      let lvls ← getIdxVec rev
-      let rules ← getIdxVec rev
-      let all ← getIdxVec rev
-      let ctx ← getIdxVec rev
+      let name ← getIdxFast rev
+      let lvls ← getIdxVecFast rev
+      let rules ← getIdxVecFast rev
+      let all ← getIdxVecFast rev
+      let ctx ← getIdxVecFast rev
       let arena ← getExprMetaArenaIndexed rev
-      let typeRoot := (← getTagN 0).value
-      let numRuleRoots := (← getTagN 0).value.toNat
-      let mut ruleRoots : Array UInt64 := #[]
+      let typeRoot ← getTag0Val
+      let numRuleRoots := (← getTag0Val).toNat
+      let st ← get
+      let mut ruleRoots : Array UInt64 := Array.emptyWithCapacity (Nat.min numRuleRoots (st.bytes.size - st.idx))
       for _ in [0:numRuleRoots] do
-        ruleRoots := ruleRoots.push (← getTagN 0).value
+        ruleRoots := ruleRoots.push (← getTag0Val)
       pure (.recr name lvls rules all ctx arena typeRoot ruleRoots)
     | 6 =>
-      let n := (← getTagN 0).value.toNat
-      let mut all : Array (Array Address) := #[]
+      let n := (← getTag0Val).toNat
+      let st ← get
+      let mut all : Array (Array Address) := Array.emptyWithCapacity (Nat.min n (st.bytes.size - st.idx))
       for _ in [0:n] do
-        all := all.push (← getIdxVec rev)
-      let auxLayoutTag ← getU8
+        all := all.push (← getIdxVecFast rev)
+      let auxLayoutTag ← getU8I
       let auxLayout ← match auxLayoutTag with
         | 0 => pure none
         | 1 => do
-          let nPerm := (← getTagN 0).value.toNat
-          let mut perm : Array UInt64 := #[]
+          let nPerm := (← getTag0Val).toNat
+          let st1 ← get
+          let mut perm : Array UInt64 := Array.emptyWithCapacity (Nat.min nPerm (st1.bytes.size - st1.idx))
           for _ in [0:nPerm] do
-            perm := perm.push (← getTagN 0).value
-          let nCounts := (← getTagN 0).value.toNat
-          let mut sourceCtorCounts : Array UInt64 := #[]
+            perm := perm.push (← getTag0Val)
+          let nCounts := (← getTag0Val).toNat
+          let st2 ← get
+          let mut sourceCtorCounts : Array UInt64 := Array.emptyWithCapacity (Nat.min nCounts (st2.bytes.size - st2.idx))
           for _ in [0:nCounts] do
-            sourceCtorCounts := sourceCtorCounts.push (← getTagN 0).value
-          let nEvap := (← getTagN 0).value.toNat
-          let mut evaporated : Array UInt64 := #[]
+            sourceCtorCounts := sourceCtorCounts.push (← getTag0Val)
+          let nEvap := (← getTag0Val).toNat
+          let st3 ← get
+          let mut evaporated : Array UInt64 := Array.emptyWithCapacity (Nat.min nEvap (st3.bytes.size - st3.idx))
           for _ in [0:nEvap] do
-            match ← getU8 with
+            match ← getU8I with
             | 0 => evaporated := evaporated.push 0
             | 1 => evaporated := evaporated.push 1
             | x => throw s!"invalid ConstantMeta muts evaporated flag {x}"
@@ -1311,26 +1604,31 @@ def getConstantMetaInfoIndexed (rev : NameReverseIndex) : GetM ConstantMetaInfo 
     hint. -/
 def getConstantMetaIndexed (rev : NameReverseIndex) : GetM ConstantMeta := do
   let info ← getConstantMetaInfoIndexed rev
-  let sharingLen := (← getTagN 0).value.toNat
-  let mut metaSharing : Array Expr := #[]
+  let sharingLen := (← getTag0Val).toNat
+  let stS ← get
+  let mut metaSharing : Array Expr := Array.emptyWithCapacity (Nat.min sharingLen (stS.bytes.size - stS.idx))
   for _ in [0:sharingLen] do
     metaSharing := metaSharing.push (← getExpr)
-  let refsLen := (← getTagN 0).value.toNat
-  let mut metaRefs : Array Address := #[]
+  let refsLen := (← getTag0Val).toNat
+  let stR ← get
+  let mut metaRefs : Array Address := Array.emptyWithCapacity (Nat.min refsLen ((stR.bytes.size - stR.idx) / 64))
   for _ in [0:refsLen] do
     metaRefs := metaRefs.push (← Serialize.get (α := Address))
-  let univsLen := (← getTagN 0).value.toNat
-  let mut metaUnivs : Array Univ := #[]
+  let univsLen := (← getTag0Val).toNat
+  let stU ← get
+  let mut metaUnivs : Array Univ := Array.emptyWithCapacity (Nat.min univsLen (stU.bytes.size - stU.idx))
   for _ in [0:univsLen] do
     metaUnivs := metaUnivs.push (← getUniv)
-  let patchesLen := (← getTagN 0).value.toNat
-  let mut univPatches : Array UnivPatch := #[]
+  let patchesLen := (← getTag0Val).toNat
+  let stP ← get
+  let mut univPatches : Array UnivPatch := Array.emptyWithCapacity (Nat.min patchesLen ((stP.bytes.size - stP.idx) / 2))
   for _ in [0:patchesLen] do
-    let arenaIdx := (← getTagN 0).value
-    let idxsLen := (← getTagN 0).value.toNat
-    let mut univIdxs : Array UInt64 := #[]
+    let arenaIdx ← getTag0Val
+    let idxsLen := (← getTag0Val).toNat
+    let stI ← get
+    let mut univIdxs : Array UInt64 := Array.emptyWithCapacity (Nat.min idxsLen (stI.bytes.size - stI.idx))
     for _ in [0:idxsLen] do
-      univIdxs := univIdxs.push (← getTagN 0).value
+      univIdxs := univIdxs.push (← getTag0Val)
     univPatches := univPatches.push { arenaIdx, univIdxs }
   pure { info, metaSharing, metaRefs, metaUnivs, univPatches }
 
@@ -1583,19 +1881,54 @@ structure DeserCursor where
 
 namespace DeserCursor
 
-def u8? (c : DeserCursor) : Option (UInt8 × DeserCursor) :=
+@[inline] def u8? (c : DeserCursor) : Option (UInt8 × DeserCursor) :=
   if h : c.pos < c.bytes.size then
     some (c.bytes[c.pos], { c with pos := c.pos + 1 })
   else none
 
-/-- A TagN (`f = 0`) integer, read by `getTagN 0`; `none` on a malformed
-    or truncated integer. -/
-def tagN0? (c : DeserCursor) : Option (UInt64 × DeserCursor) :=
-  match (getTagN 0).run { idx := c.pos, bytes := c.bytes } with
-  | .ok t s => some (t.value, { c with pos := s.idx })
-  | .error _ _ => none
+/-- A TagN (`f = 0`) integer, read directly for rungs 1–4 without `GetState` or
+    `TagN` allocation, falling back to `getTagN 0` on wider/invalid tags. -/
+@[inline] def tagN0? (c : DeserCursor) : Option (UInt64 × DeserCursor) :=
+  let pos := c.pos
+  let bytes := c.bytes
+  let sz := bytes.size
+  if pos < sz then
+    let b := bytes[pos]!
+    if b < 128 then
+      some (b.toUInt64, { c with pos := pos + 1 })
+    else if b < 192 then
+      if pos + 1 < sz then
+        let lo := bytes[pos + 1]!
+        some ((128 : UInt64) + ((b - 128).toUInt64 <<< 8) + lo.toUInt64, { c with pos := pos + 2 })
+      else none
+    else if b == 192 then
+      if pos + 2 < sz then
+        let x0 := bytes[pos + 1]!.toUInt64
+        let x1 := bytes[pos + 2]!.toUInt64
+        some ((16512 : UInt64) + x0 + (x1 <<< 8), { c with pos := pos + 3 })
+      else none
+    else if b == 193 then
+      if pos + 3 < sz then
+        let x0 := bytes[pos + 1]!.toUInt64
+        let x1 := bytes[pos + 2]!.toUInt64
+        let x2 := bytes[pos + 3]!.toUInt64
+        some ((82048 : UInt64) + x0 + (x1 <<< 8) + (x2 <<< 16), { c with pos := pos + 4 })
+      else none
+    else if b == 194 then
+      if pos + 4 < sz then
+        let x0 := bytes[pos + 1]!.toUInt64
+        let x1 := bytes[pos + 2]!.toUInt64
+        let x2 := bytes[pos + 3]!.toUInt64
+        let x3 := bytes[pos + 4]!.toUInt64
+        some ((16859264 : UInt64) + x0 + (x1 <<< 8) + (x2 <<< 16) + (x3 <<< 24), { c with pos := pos + 5 })
+      else none
+    else
+      match (getTagNI 0).run { idx := pos, bytes } with
+      | .ok t s => some (t.value, { c with pos := s.idx })
+      | .error _ _ => none
+  else none
 
-def addr? (c : DeserCursor) : Option (Address × DeserCursor) :=
+@[inline] def addr? (c : DeserCursor) : Option (Address × DeserCursor) :=
   if c.pos + 64 ≤ c.bytes.size then
     some (⟨c.bytes.extract c.pos (c.pos + 64)⟩, { c with pos := c.pos + 64 })
   else none
@@ -1650,7 +1983,7 @@ def deserPreresolved (env : Env) (c : DeserCursor) :
     let (nameAddr, c) ← c.addr?
     let name ← env.names[nameAddr]?
     let (count, c) ← c.tagN0?
-    let mut fields : Array String := #[]
+    let mut fields : Array String := Array.emptyWithCapacity (Nat.min count.toNat ((c.bytes.size - c.pos) / 64))
     let mut cur := c
     for _ in [0:count.toNat] do
       let (fieldAddr, c') ← cur.addr?
@@ -1672,7 +2005,7 @@ partial def deserSyntax (env : Env) (c : DeserCursor) :
     let (kindAddr, c) ← c.addr?
     let kind ← env.names[kindAddr]?
     let (argCount, c) ← c.tagN0?
-    let mut args : Array Ix.Syntax := #[]
+    let mut args : Array Ix.Syntax := Array.emptyWithCapacity (Nat.min argCount.toNat (c.bytes.size - c.pos))
     let mut cur := c
     for _ in [0:argCount.toNat] do
       let (arg, c') ← deserSyntax env cur
@@ -1690,7 +2023,7 @@ partial def deserSyntax (env : Env) (c : DeserCursor) :
     let (valAddr, c) ← c.addr?
     let val ← env.names[valAddr]?
     let (prCount, c) ← c.tagN0?
-    let mut preresolved : Array Ix.SyntaxPreresolved := #[]
+    let mut preresolved : Array Ix.SyntaxPreresolved := Array.emptyWithCapacity (Nat.min prCount.toNat ((c.bytes.size - c.pos) / 65))
     let mut cur := c
     for _ in [0:prCount.toNat] do
       let (pr, c') ← deserPreresolved env cur
@@ -1847,13 +2180,178 @@ end RawEnv
 
 /-! ## Env Serialization -/
 
+/-- Tight recursive byte-loop comparison for `addrLt` (zero `Range` or `Ordering`
+    allocation; agrees identically with `Address.cmpBytes a b == .lt`). -/
+private def addrLtBytesLoop (x y : @& ByteArray) (i n : Nat) : Bool :=
+  if _ : i < n then
+    let xi := x[i]!
+    let yi := y[i]!
+    if xi < yi then true
+    else if yi < xi then false
+    else addrLtBytesLoop x y (i + 1) n
+  else
+    x.size < y.size
+termination_by n - i
+
 /-- The section order of the env writer: ascending address bytes, the order
-    of `Ord Address` (lexicographic over the hash bytes). Decided by
-    `Address.cmpBytes`, which agrees with `Ord Address` without building the
-    two byte lists that instance compares; the sections sort hundreds of
-    thousands of addresses (a whole-environment names table has millions),
-    and the list-building comparison was most of the writer's time. -/
-@[inline] def addrLt (a b : Address) : Bool := a.cmpBytes b == .lt
+    of `Ord Address` (lexicographic over the hash bytes). -/
+@[inline] def addrLt (a b : @& Address) : Bool :=
+  let x := a.hash
+  let y := b.hash
+  addrLtBytesLoop x y 0 (Nat.min x.size y.size)
+
+/-- Fast total zero-filled `ByteArray` builder via `O(log n)` doubling appends
+    (avoids intermediate boxed `Array UInt8` allocation). -/
+private def zeroByteArray (n : Nat) : ByteArray := Id.run do
+  if n == 0 then return ByteArray.empty
+  let mut b := ByteArray.emptyWithCapacity n
+  let initLen := Nat.min n 64
+  for _ in [:initLen] do b := b.push 0
+  for _ in [:32] do
+    if b.size * 2 ≤ n then
+      b := b ++ b
+    else
+      break
+  if b.size < n then
+    b := b ++ b.extract 0 (n - b.size)
+  return b
+
+/-- Lock-free, zero-allocation open-addressed hash table mapping 64-byte `Address`
+    keys (held in an immutable backing `Array (Address × β)`) to their `UInt32`
+    array index. Slots are stored as unboxed LE `UInt32` values (`0` = empty,
+    `idx + 1` = entry at `idx`) inside a `ByteArray`, so parallel `Task.spawn`
+    workers probe it with zero heap allocations and zero atomic RC contention. -/
+structure FlatPairTable (β : Type) where
+  pairs : Array (Address × β)
+  slots : ByteArray
+  mask : Nat
+  deriving Inhabited
+
+namespace FlatPairTable
+
+def NOT_FOUND : UInt64 := 0xFFFFFFFFFFFFFFFF
+
+@[inline] def readSlot (slots : @& ByteArray) (slotIdx : Nat) : UInt32 :=
+  let o := slotIdx <<< 2
+  (slots[o]!).toUInt32
+    ||| ((slots[o + 1]!).toUInt32 <<< 8)
+    ||| ((slots[o + 2]!).toUInt32 <<< 16)
+    ||| ((slots[o + 3]!).toUInt32 <<< 24)
+
+@[inline] def writeSlot (slots : ByteArray) (slotIdx : Nat) (v : UInt32) : ByteArray :=
+  let o := slotIdx <<< 2
+  (((slots.set! o v.toUInt8).set! (o + 1) (v >>> 8).toUInt8).set! (o + 2) (v >>> 16).toUInt8).set! (o + 3) (v >>> 24).toUInt8
+
+@[inline] def hashSlot (a : @& Address) (mask : Nat) : Nat :=
+  let h := hash a
+  let folded := h ^^^ (h >>> 32)
+  let mixed := folded ^^^ (folded >>> 16)
+  mixed.toNat &&& mask
+
+private def probeLoop {β : Type} (pairs : @& Array (Address × β)) (slots : @& ByteArray)
+    (mask : Nat) (a : @& Address) (p : Nat) : Nat → UInt64
+  | 0 => NOT_FOUND
+  | fuel + 1 =>
+    let cur := readSlot slots p
+    if cur == 0 then NOT_FOUND
+    else
+      let idx := (cur - 1).toNat
+      if h : idx < pairs.size then
+        if pairs[idx].1 == a then idx.toUInt64
+        else probeLoop pairs slots mask a ((p + 1) &&& mask) fuel
+      else NOT_FOUND
+
+@[inline] def getIdxOrMax {β : Type} (t : @& FlatPairTable β) (a : @& Address) : UInt64 :=
+  if t.slots.size == 0 then NOT_FOUND
+  else probeLoop t.pairs t.slots t.mask a (hashSlot a t.mask) (t.mask + 1)
+
+def insertAt {β : Type} (pairs : @& Array (Address × β)) (slots : ByteArray) (mask : Nat)
+    (addr : @& Address) (idxPlus1 : UInt32) : ByteArray := Id.run do
+  let mut slots := slots
+  let mut p := hashSlot addr mask
+  for _ in [:mask + 1] do
+    let cur := readSlot slots p
+    if cur == 0 then
+      slots := writeSlot slots p idxPlus1
+      break
+    else
+      let i := (cur - 1).toNat
+      if h : i < pairs.size then
+        if pairs[i].1 == addr then
+          slots := writeSlot slots p idxPlus1
+          break
+      p := (p + 1) &&& mask
+  return slots
+
+def rehash {β : Type} (pairs : @& Array (Address × β)) (newNumSlots : Nat) : ByteArray × Nat := Id.run do
+  let mask := newNumSlots - 1
+  let mut slots := zeroByteArray (newNumSlots * 4)
+  for h : i in [:pairs.size] do
+    slots := insertAt pairs slots mask pairs[i].1 (i + 1).toUInt32
+  return (slots, mask)
+
+def build {β : Type} (pairs : Array (Address × β)) : FlatPairTable β :=
+  let n := pairs.size
+  if n == 0 || n + 1 ≥ UInt32.size then
+    { pairs := #[], slots := ByteArray.empty, mask := 0 }
+  else
+    let numSlots := Nat.max 16 (Nat.nextPowerOfTwo (n * 2))
+    let (slots, mask) := rehash pairs numSlots
+    { pairs, slots, mask }
+
+end FlatPairTable
+
+/-- Lock-free open-addressed hash table over a flat `Array Address` (e.g. §4 `nameRev`). -/
+structure FlatAddrTable where
+  addrs : Array Address
+  slots : ByteArray
+  mask : Nat
+  deriving Inhabited
+
+namespace FlatAddrTable
+
+private def probeLoop (addrs : @& Array Address) (slots : @& ByteArray)
+    (mask : Nat) (a : @& Address) (p : Nat) : Nat → UInt64
+  | 0 => FlatPairTable.NOT_FOUND
+  | fuel + 1 =>
+    let cur := FlatPairTable.readSlot slots p
+    if cur == 0 then FlatPairTable.NOT_FOUND
+    else
+      let idx := (cur - 1).toNat
+      if h : idx < addrs.size then
+        if addrs[idx] == a then idx.toUInt64
+        else probeLoop addrs slots mask a ((p + 1) &&& mask) fuel
+      else FlatPairTable.NOT_FOUND
+
+@[inline] def getIdxOrMax (t : @& FlatAddrTable) (a : @& Address) : UInt64 :=
+  if t.slots.size == 0 then FlatPairTable.NOT_FOUND
+  else probeLoop t.addrs t.slots t.mask a (FlatPairTable.hashSlot a t.mask) (t.mask + 1)
+
+def build (addrs : Array Address) : FlatAddrTable := Id.run do
+  let n := addrs.size
+  if n == 0 || n + 1 ≥ UInt32.size then
+    return { addrs := #[], slots := ByteArray.empty, mask := 0 }
+  let numSlots := Nat.max 16 (Nat.nextPowerOfTwo (n * 2))
+  let mask := numSlots - 1
+  let mut slots := zeroByteArray (numSlots * 4)
+  for h : i in [:n] do
+    let a := addrs[i]
+    let mut p := FlatPairTable.hashSlot a mask
+    for _ in [:numSlots] do
+      let cur := FlatPairTable.readSlot slots p
+      if cur == 0 then
+        slots := FlatPairTable.writeSlot slots p (i + 1).toUInt32
+        break
+      else
+        let j := (cur - 1).toNat
+        if hj : j < n then
+          if addrs[j] == a then
+            slots := FlatPairTable.writeSlot slots p (i + 1).toUInt32
+            break
+        p := (p + 1) &&& mask
+  return { addrs, slots, mask }
+
+end FlatAddrTable
 
 /-- Parallel 256-bucket sort by byte 0 of `Address.hash` across 32 tasks for
     large arrays (`size ≥ 8192`); falls back to sequential `Array.qsort` on
@@ -2038,9 +2536,271 @@ def topologicalSortNames (names : Std.HashMap Address Ix.Name) :
     topologicalSortVisit name nameIdx result
   (result, nameIdx)
 
+/-- Structural DFS post-order visit directly into a flat unboxed `ByteArray`
+    open-addressed table (exact same traversal order as `topologicalSortVisit`,
+    avoiding 700k–2.5M `AssocList.cons` and boxed `UInt64` allocations). -/
+private def topologicalSortVisitFlat (name : Ix.Name)
+    (slots : ByteArray) (mask : Nat) (result : Array (Address × Ix.Name)) :
+    ByteArray × Nat × Array (Address × Ix.Name) :=
+  let addr := name.getHash
+  if FlatPairTable.probeLoop result slots mask addr (FlatPairTable.hashSlot addr mask) (mask + 1) !=
+      FlatPairTable.NOT_FOUND then
+    (slots, mask, result)
+  else
+    let (slots, mask, result) := match name with
+      | .anonymous _ => (slots, mask, result)
+      | .str parent _ _ => topologicalSortVisitFlat parent slots mask result
+      | .num parent _ _ => topologicalSortVisitFlat parent slots mask result
+    let (slots, mask) :=
+      if (result.size + 1) * 4 ≥ (mask + 1) * 3 then
+        FlatPairTable.rehash result ((mask + 1) * 2)
+      else
+        (slots, mask)
+    let idx := result.size
+    let result := result.push (addr, name)
+    let slots := FlatPairTable.insertAt result slots mask addr (idx + 1).toUInt32
+    (slots, mask, result)
+termination_by name
+
+/-- Fast topological sort of names producing the exact same `Array (Address × Ix.Name)`
+    as `topologicalSortNames` paired with a lock-free `FlatPairTable` (or falling back
+    to `Std.HashMap` if `names.size` ever approached `2^32`). -/
+private def topologicalSortNamesFlat (names : Std.HashMap Address Ix.Name) :
+    Array (Address × Ix.Name) × Option (FlatPairTable Ix.Name) × Option NameIndex :=
+  if names.size + 2 ≥ UInt32.size then
+    let (res, idx) := topologicalSortNames names
+    (res, none, some idx)
+  else
+    let anonAddr := Ix.Name.mkAnon.getHash
+    let numSlots := Nat.max 16 (Nat.nextPowerOfTwo ((names.size + 1) * 2))
+    let mask := numSlots - 1
+    let initResult : Array (Address × Ix.Name) :=
+      (Array.emptyWithCapacity (names.size + 1)).push (anonAddr, Ix.Name.mkAnon)
+    let initSlots := FlatPairTable.writeSlot (zeroByteArray (numSlots * 4))
+      (FlatPairTable.hashSlot anonAddr mask) 1
+    let sortedEntries := qsortByAddrPar names.toArray (·.1) fun a b => addrLt a.1 b.1
+    let (slots, mask, result) := sortedEntries.foldl (init := (initSlots, mask, initResult))
+      fun (slots, mask, result) (_, name) =>
+        topologicalSortVisitFlat name slots mask result
+    if result.size + 1 ≥ UInt32.size then
+      let (res, idx) := topologicalSortNames names
+      (res, none, some idx)
+    else
+      (result, some { pairs := result, slots, mask }, none)
+
 /-- Run a `PutM` writer on a pre-allocated buffer of capacity `cap`. -/
 @[inline] def runPutWithCapacity (cap : Nat) (p : PutM Unit) : ByteArray :=
   (p.run (ByteArray.emptyWithCapacity cap)).2
+
+@[inline] private def putIdxFlat (addr : @& Address) (tbl : @& FlatPairTable Ix.Name)
+    (anonAddr : @& Address) : PutM Unit :=
+  if addr == anonAddr then
+    putU8I 0
+  else
+    let i := tbl.getIdxOrMax addr
+    putTag0 (if i == FlatPairTable.NOT_FOUND then 0 else i)
+
+@[inline] private def putIdxVecFlat (addrs : @& Array Address)
+    (tbl : @& FlatPairTable Ix.Name) (anonAddr : @& Address) : PutM Unit := do
+  putTag0 addrs.size.toUInt64
+  for a in addrs do putIdxFlat a tbl anonAddr
+
+@[inline] private def putDataValueFlat (dv : DataValue)
+    (tbl : @& FlatPairTable Ix.Name) (anonAddr : @& Address) : PutM Unit := do
+  match dv with
+  | .ofString a => putU8I 0; putBytes a.hash
+  | .ofBool b => putU8I 1; putU8I (if b then 1 else 0)
+  | .ofName a => putU8I 2; putIdxFlat a tbl anonAddr
+  | .ofNat a => putU8I 3; putBytes a.hash
+  | .ofInt a => putU8I 4; putBytes a.hash
+  | .ofSyntax a => putU8I 5; putBytes a.hash
+
+private def putKVMapFlat (kvmap : @& KVMap)
+    (tbl : @& FlatPairTable Ix.Name) (anonAddr : @& Address) : PutM Unit := do
+  putTag0 kvmap.size.toUInt64
+  for (k, v) in kvmap do
+    putIdxFlat k tbl anonAddr
+    putDataValueFlat v tbl anonAddr
+
+private def putMdataStackFlat (mdata : @& Array KVMap)
+    (tbl : @& FlatPairTable Ix.Name) (anonAddr : @& Address) : PutM Unit := do
+  putTag0 mdata.size.toUInt64
+  for kv in mdata do putKVMapFlat kv tbl anonAddr
+
+@[inline] private def putExprMetaNodeFlat (em : ExprMetaData) (i : Nat) (mask : UInt8)
+    (tbl : @& FlatPairTable Ix.Name) (anonAddr : @& Address) : PutM Unit := do
+  let slot (s : UInt8) (c : UInt64) : PutM Unit :=
+    if mask &&& ((1 : UInt8) <<< s) == 0 then putTag0 (i.toUInt64 - 1 - c) else pure ()
+  match em with
+  | .leaf => putU8I 0
+  | .app f a =>
+    putU8I (exprMetaTag 1 mask)
+    slot 0 f
+    slot 1 a
+  | .binder name info tyChild bodyChild =>
+    let kind : UInt8 := 2 + match info with
+      | .default => 0 | .implicit => 1 | .strictImplicit => 2 | .instImplicit => 3
+    putU8I (exprMetaTag kind mask)
+    putIdxFlat name tbl anonAddr
+    slot 0 tyChild
+    slot 1 bodyChild
+  | .letBinder name tyChild valChild bodyChild =>
+    putU8I (exprMetaTag 6 mask)
+    putIdxFlat name tbl anonAddr
+    slot 0 tyChild
+    slot 1 valChild
+    slot 2 bodyChild
+  | .ref name =>
+    putU8I (exprMetaTag 7 0)
+    putIdxFlat name tbl anonAddr
+  | .prj structName child =>
+    putU8I (exprMetaTag 8 mask)
+    putIdxFlat structName tbl anonAddr
+    slot 0 child
+  | .mdata mdata child =>
+    putU8I (exprMetaTag 9 mask)
+    putMdataStackFlat mdata tbl anonAddr
+    slot 0 child
+
+private def putExprMetaArenaFlat (arena : @& ExprMetaArena)
+    (tbl : @& FlatPairTable Ix.Name) (anonAddr : @& Address) : PutM Unit := do
+  let n := arena.nodes.size
+  putTag0 n.toUInt64
+  let mut lo : Array Nat := Array.emptyWithCapacity n
+  for h : i in [:n] do
+    let node := arena.nodes[i]
+    let (mask, top) := exprMetaImplicitMask node i lo
+    putExprMetaNodeFlat node i mask tbl anonAddr
+    lo := lo.push top
+
+private def putConstantMetaInfoFlat (cm : ConstantMetaInfo)
+    (tbl : @& FlatPairTable Ix.Name) (anonAddr : @& Address) : PutM Unit := do
+  match cm with
+  | .empty => putU8I 255
+  | .defn name lvls all ctx arena typeRoot valueRoot =>
+    putU8I 0
+    putIdxFlat name tbl anonAddr
+    putIdxVecFlat lvls tbl anonAddr
+    putIdxVecFlat all tbl anonAddr
+    putIdxVecFlat ctx tbl anonAddr
+    putExprMetaArenaFlat arena tbl anonAddr
+    putTag0 typeRoot
+    putTag0 valueRoot
+  | .axio name lvls arena typeRoot =>
+    putU8I 1
+    putIdxFlat name tbl anonAddr
+    putIdxVecFlat lvls tbl anonAddr
+    putExprMetaArenaFlat arena tbl anonAddr
+    putTag0 typeRoot
+  | .quot name lvls arena typeRoot =>
+    putU8I 2
+    putIdxFlat name tbl anonAddr
+    putIdxVecFlat lvls tbl anonAddr
+    putExprMetaArenaFlat arena tbl anonAddr
+    putTag0 typeRoot
+  | .indc name lvls ctors all ctx arena typeRoot =>
+    putU8I 3
+    putIdxFlat name tbl anonAddr
+    putIdxVecFlat lvls tbl anonAddr
+    putIdxVecFlat ctors tbl anonAddr
+    putIdxVecFlat all tbl anonAddr
+    putIdxVecFlat ctx tbl anonAddr
+    putExprMetaArenaFlat arena tbl anonAddr
+    putTag0 typeRoot
+  | .ctor name lvls induct arena typeRoot =>
+    putU8I 4
+    putIdxFlat name tbl anonAddr
+    putIdxVecFlat lvls tbl anonAddr
+    putIdxFlat induct tbl anonAddr
+    putExprMetaArenaFlat arena tbl anonAddr
+    putTag0 typeRoot
+  | .recr name lvls rules all ctx arena typeRoot ruleRoots =>
+    putU8I 5
+    putIdxFlat name tbl anonAddr
+    putIdxVecFlat lvls tbl anonAddr
+    putIdxVecFlat rules tbl anonAddr
+    putIdxVecFlat all tbl anonAddr
+    putIdxVecFlat ctx tbl anonAddr
+    putExprMetaArenaFlat arena tbl anonAddr
+    putTag0 typeRoot
+    putTag0 ruleRoots.size.toUInt64
+    for r in ruleRoots do putTag0 r
+  | .muts all auxLayout =>
+    putU8I 6
+    putTag0 all.size.toUInt64
+    for cls in all do
+      putIdxVecFlat cls tbl anonAddr
+    match auxLayout with
+    | none => putU8I 0
+    | some layout =>
+      putU8I 1
+      putTag0 layout.perm.size.toUInt64
+      for p in layout.perm do putTag0 p
+      putTag0 layout.sourceCtorCounts.size.toUInt64
+      for c in layout.sourceCtorCounts do putTag0 c
+      let evaporated := if layout.evaporated.isEmpty && !layout.perm.isEmpty
+        then Array.replicate layout.perm.size 0 else layout.evaporated
+      putTag0 evaporated.size.toUInt64
+      for b in evaporated do putU8I (if b != 0 then 1 else 0)
+
+private def putConstantMetaFlat (cm : ConstantMeta)
+    (tbl : @& FlatPairTable Ix.Name) (anonAddr : @& Address) : PutM Unit := do
+  putConstantMetaInfoFlat cm.info tbl anonAddr
+  putTag0 cm.metaSharing.size.toUInt64
+  for e in cm.metaSharing do putExpr e
+  putTag0 cm.metaRefs.size.toUInt64
+  for a in cm.metaRefs do putBytes a.hash
+  putTag0 cm.metaUnivs.size.toUInt64
+  for u in cm.metaUnivs do putUniv u
+  putTag0 cm.univPatches.size.toUInt64
+  for p in cm.univPatches do
+    putTag0 p.arenaIdx
+    putTag0 p.univIdxs.size.toUInt64
+    for i in p.univIdxs do putTag0 i
+
+@[inline] private def estimateMetaBytes (cm : ConstantMeta) : Nat :=
+  cm.info.exprMetaCount * 4 + cm.metaRefs.size * 64 + cm.metaSharing.size * 16 +
+    cm.metaUnivs.size * 4 + cm.univPatches.size * 8 + 64
+
+/-- Single-pass, lock-free §5 entry writer using `FlatPairTable` (produces
+    bit-identical bytes to `putNamedEntries` while halving name-table lookups
+    and eliminating atomic RC contention across worker threads). -/
+private def putNamedEntriesFast (named : Array (Ix.Name × Named)) (lo hi : Nat)
+    (nameTbl : FlatPairTable Ix.Name) (constTbl : FlatPairTable LazyConstant) :
+    ExceptT String PutM Unit := do
+  -- Per-worker unshared copy of anonymous hash avoids shared RC traffic on hot index 0.
+  let anonHash := Ix.Name.mkAnon.getHash.hash
+  let localAnon : Address := ⟨anonHash.extract 0 anonHash.size⟩
+  let hi := Nat.min hi named.size
+  for i in [lo:hi] do
+    let (name, namedEntry) := named[i]!
+    let nh := name.getHash
+    let nIdx := nameTbl.getIdxOrMax nh
+    if nIdx == FlatPairTable.NOT_FOUND then
+      throw s!"putEnv: named key {reprStr (toString nh)} \
+               not present in the name table"
+    putTag0 nIdx
+    let cRank := constTbl.getIdxOrMax namedEntry.addr
+    if cRank == FlatPairTable.NOT_FOUND then
+      throw s!"putEnv: named entry constant \
+               {reprStr (toString namedEntry.addr)} not present in \
+               consts — named entries must reference stored constants"
+    putTag0 cRank
+    putFusedOptHint namedEntry.hints
+    let est := estimateMetaBytes namedEntry.constMeta +
+      match namedEntry.original with
+      | none => 1
+      | some (_, om) => 65 + estimateMetaBytes om
+    let blob := runPutWithCapacity est do
+      putConstantMetaFlat namedEntry.constMeta nameTbl localAnon
+      match namedEntry.original with
+      | none => putU8I 0
+      | some (origAddr, origMeta) =>
+        putU8I 1
+        putBytes origAddr.hash
+        putConstantMetaFlat origMeta nameTbl localAnon
+    putTag0 blob.size.toUInt64
+    putBytes blob
 
 /-- §5 entries `named[lo:hi]`, exactly as `putEnv` writes them one after the
     other: the entry's §4 name index, its §2 constant rank, its exact hint,
@@ -2097,16 +2857,44 @@ bytes in section order: `putBytes` of a section's or chunk's bytes is the
 output of its writes, so the bytes are those of writing the sections one after
 the other. -/
 
+private def encodeBlobsChunk (blobs : Array (Address × ByteArray)) (lo hi : Nat) : ByteArray :=
+  let hi := Nat.min hi blobs.size
+  let cap := Id.run do
+    let mut c := 0
+    for i in [lo:hi] do
+      let sz := blobs[i]!.2.size
+      c := c + 64 + tag0ByteSize sz.toUInt64 + sz
+    return c
+  runPutWithCapacity cap do
+    for i in [lo:hi] do
+      let (addr, bytes) := blobs[i]!
+      putBytes addr.hash
+      putTag0 bytes.size.toUInt64
+      putBytes bytes
+
 /-- Section 1: Blobs (Address -> bytes). -/
 def blobsSection (env : Env) : ByteArray :=
   let blobs := qsortByAddrPar env.blobs.toArray (·.1) fun a b => addrLt a.1 b.1
-  let cap := blobs.foldl (fun acc (_, bytes) => acc + 37 + bytes.size) 9
-  runPutWithCapacity cap do
-    putTagN 0 0 blobs.size.toUInt64
-    for (addr, bytes) in blobs do
-      Serialize.put addr
-      putTagN 0 0 bytes.size.toUInt64
-      putBytes bytes
+  if blobs.size ≤ 4096 then
+    let cap := blobs.foldl (fun acc (_, bytes) =>
+      acc + 64 + tag0ByteSize bytes.size.toUInt64 + bytes.size) 9
+    runPutWithCapacity cap do
+      putTag0 blobs.size.toUInt64
+      for (addr, bytes) in blobs do
+        putBytes addr.hash
+        putTag0 bytes.size.toUInt64
+        putBytes bytes
+  else
+    let chunkSize := Nat.max 1024 ((blobs.size + 15) / 16)
+    let numChunks := (blobs.size + chunkSize - 1) / chunkSize
+    let tasks := (Array.range numChunks).map fun c => Task.spawn fun _ =>
+      encodeBlobsChunk blobs (c * chunkSize) ((c + 1) * chunkSize)
+    let chunks := tasks.map (·.get)
+    let bodySize := chunks.foldl (fun acc ch => acc + ch.size) 0
+    let cap := tag0ByteSize blobs.size.toUInt64 + bodySize
+    runPutWithCapacity cap do
+      putTag0 blobs.size.toUInt64
+      for ch in chunks do putBytes ch
 
 /-- Encode `consts[lo:hi]` for Section 2 (Address -> TagN-length-prefixed
     constant bytes, sorted by address). The TagN length sidecar is added at the
@@ -2118,33 +2906,80 @@ def encodeConstsChunk (consts : Array (Address × LazyConstant)) (lo hi : Nat) :
   let cap := Id.run do
     let mut c := 0
     for i in [lo:hi] do
-      c := c + 37 + consts[i]!.2.len
+      let len := consts[i]!.2.len
+      c := c + 64 + tag0ByteSize len.toUInt64 + len
     return c
   runPutWithCapacity cap do
-    for (addr, lc) in consts[lo:hi] do
-      Serialize.put addr
+    for i in [lo:hi] do
+      let (addr, lc) := consts[i]!
+      putBytes addr.hash
       let bytes := lc.rawBytes
-      putTagN 0 0 bytes.size.toUInt64
+      putTag0 bytes.size.toUInt64
       putBytes bytes
+
+@[inline] private def putNameComponentFast (name : Ix.Name) : PutM Unit := do
+  match name with
+  | .anonymous _ => putU8I 0
+  | .str parent s _ =>
+    putU8I 1
+    putBytes parent.getHash.hash
+    putTag0 s.utf8ByteSize.toUInt64
+    putBytes s.toUTF8
+  | .num parent n _ =>
+    putU8I 2
+    putBytes parent.getHash.hash
+    let bytes := ByteArray.mk (Nat.toBytesLE n)
+    putTag0 bytes.size.toUInt64
+    putBytes bytes
+
+private def encodeNamesChunk (sortedNames : Array (Address × Ix.Name)) (lo hi : Nat) : ByteArray :=
+  let hi := Nat.min hi sortedNames.size
+  let cap := Id.run do
+    let mut c := 0
+    for i in [lo:hi] do
+      match sortedNames[i]!.2 with
+      | .anonymous _ => c := c + 65
+      | .str _ s _ =>
+        let slen := s.utf8ByteSize
+        c := c + 129 + tag0ByteSize slen.toUInt64 + slen
+      | .num _ _ _ => c := c + 144
+    return c
+  runPutWithCapacity cap do
+    for i in [lo:hi] do
+      let (addr, name) := sortedNames[i]!
+      putBytes addr.hash
+      putNameComponentFast name
 
 /-- Encode Section 4 (Names: Address -> Name component) from topologically
     sorted names (parents before children, ties broken by address). -/
 def encodeNamesSection (sortedNames : Array (Address × Ix.Name)) : ByteArray :=
-  let cap := sortedNames.size * 48 + 9
-  runPutWithCapacity cap do
-    putTagN 0 0 sortedNames.size.toUInt64
-    for (addr, name) in sortedNames do
-      Serialize.put addr
-      putNameComponent name
+  if sortedNames.size ≤ 2048 then
+    let cap := sortedNames.size * 140 + 9
+    runPutWithCapacity cap do
+      putTag0 sortedNames.size.toUInt64
+      for (addr, name) in sortedNames do
+        putBytes addr.hash
+        putNameComponentFast name
+  else
+    let chunkSize := Nat.max 1024 ((sortedNames.size + 31) / 32)
+    let numChunks := (sortedNames.size + chunkSize - 1) / chunkSize
+    let tasks := (Array.range numChunks).map fun c => Task.spawn fun _ =>
+      encodeNamesChunk sortedNames (c * chunkSize) ((c + 1) * chunkSize)
+    let chunks := tasks.map (·.get)
+    let bodySize := chunks.foldl (fun acc ch => acc + ch.size) 0
+    let cap := tag0ByteSize sortedNames.size.toUInt64 + bodySize
+    runPutWithCapacity cap do
+      putTag0 sortedNames.size.toUInt64
+      for ch in chunks do putBytes ch
 
 /-- Section 6: Comms (Address -> Comm). -/
 def commsSection (env : Env) : ByteArray :=
   let comms := qsortByAddrPar env.comms.toArray (·.1) fun a b => addrLt a.1 b.1
-  let cap := comms.size * 97 + 9
+  let cap := comms.size * 192 + 9
   runPutWithCapacity cap do
-    putTagN 0 0 comms.size.toUInt64
+    putTag0 comms.size.toUInt64
     for (addr, comm) in comms do
-      Serialize.put addr
+      putBytes addr.hash
       putComm comm
 
 /-- Background tasks spawned by `putEnv` / `serEnv`. -/
@@ -2152,10 +2987,10 @@ structure PutTasks where
   constsSortTask : Task (Array (Address × LazyConstant))
   constsTasksTask : Task (Nat × Array (Task ByteArray))
   rootTask : Task Address
-  constIdxTask : Task (Std.HashMap Address UInt64)
+  constIdxTask : Task (Option (FlatPairTable LazyConstant) × Option (Std.HashMap Address UInt64))
   blobsTask : Task ByteArray
   commsTask : Task ByteArray
-  sortedNamesTask : Task (Array (Address × Ix.Name) × NameIndex)
+  sortedNamesTask : Task (Array (Address × Ix.Name) × Option (FlatPairTable Ix.Name) × Option NameIndex)
   namesBytesTask : Task ByteArray
   hintsSortTask : Task (Array (Address × Lean.ReducibilityHints))
   namedSortTask : Task (Array (Ix.Name × Named))
@@ -2173,34 +3008,49 @@ structure PutTasks where
       encodeConstsChunk consts (c * chunkSize) ((c + 1) * chunkSize)
     (consts.size, tasks)
   -- Canonical merkle root over consts addresses (matches Rust Env::put).
-  -- Always 32 bytes: for empty const sets, the sentinel
-  -- `Ix.Merkle.zeroAddress` is used (cannot collide with any non-empty
-  -- canonical root, which is always a Blake3 hash).
+  -- Always 64 bytes: for empty const sets, the sentinel
+  -- `Ix.Merkle.zeroAddress` is used.
   let rootTask := Task.spawn fun _ =>
     (Ix.Merkle.merkleRootCanonical (constsSortTask.get.map (·.1))).getD
       Ix.Merkle.zeroAddress
-  let constIdxTask := Task.spawn fun _ => buildConstIdx constsSortTask.get
+  let constIdxTask := Task.spawn fun _ =>
+    let consts := constsSortTask.get
+    if consts.size + 1 ≥ UInt32.size then
+      (none, some (buildConstIdx consts))
+    else
+      (some (FlatPairTable.build consts), none)
   let blobsTask := Task.spawn fun _ => blobsSection env
   let commsTask := Task.spawn fun _ => commsSection env
-  let sortedNamesTask := Task.spawn fun _ => topologicalSortNames env.names
+  let sortedNamesTask := Task.spawn fun _ => topologicalSortNamesFlat env.names
   let namesBytesTask := Task.spawn fun _ => encodeNamesSection sortedNamesTask.get.1
   let hintsSortTask := Task.spawn fun _ =>
     qsortByAddrPar env.anonHints.toArray (·.1) fun a b => addrLt a.1 b.1
   let namedSortTask := Task.spawn fun _ =>
     qsortByAddrPar env.named.toArray (·.1.getHash) fun a b => addrLt a.1.getHash b.1.getHash
-  -- The §5 entries are independent given `nameIdx` and `constIdx`: spawn their
-  -- chunk tasks as soon as the sort and two index tables finish, so §5 runs in
-  -- parallel while `namesBytesTask` (§4) is encoding.
+  -- The §5 entries are independent given the §4 and §2 indices: spawn balanced
+  -- lock-free chunk tasks as soon as the sort and flat index tables finish, so
+  -- §5 runs in parallel while `namesBytesTask` (§4) is encoding.
   let namedTasksTask := Task.spawn fun _ =>
     let named := namedSortTask.get
-    let nameIdx := sortedNamesTask.get.2
-    let constIdx := constIdxTask.get
-    let chunks := (named.size + namedChunk - 1) / namedChunk
-    let tasks := (Array.range chunks).map fun c => Task.spawn fun _ =>
-      match ((putNamedEntries named (c * namedChunk) ((c + 1) * namedChunk) nameIdx
-        constIdx).run).run (ByteArray.emptyWithCapacity (namedChunk * 64)) with
-      | (.ok _, bytes) => Except.ok bytes
-      | (.error e, _) => Except.error e
+    let (_, nameTbl?, nameIdx?) := sortedNamesTask.get
+    let (constTbl?, constIdx?) := constIdxTask.get
+    let chunkSize := Nat.max 512 ((named.size + 63) / 64)
+    let chunks := (named.size + chunkSize - 1) / chunkSize
+    let tasks := match nameTbl?, constTbl? with
+      | some nameTbl, some constTbl =>
+        (Array.range chunks).map fun c => Task.spawn fun _ =>
+          match ((putNamedEntriesFast named (c * chunkSize) ((c + 1) * chunkSize)
+              nameTbl constTbl).run).run (ByteArray.emptyWithCapacity (chunkSize * 768)) with
+          | (.ok _, bytes) => Except.ok bytes
+          | (.error e, _) => Except.error e
+      | _, _ =>
+        let nameIdx := nameIdx?.getD (topologicalSortNames env.names).2
+        let constIdx := constIdx?.getD (buildConstIdx constsSortTask.get)
+        (Array.range chunks).map fun c => Task.spawn fun _ =>
+          match ((putNamedEntries named (c * chunkSize) ((c + 1) * chunkSize) nameIdx
+              constIdx).run).run (ByteArray.emptyWithCapacity (chunkSize * 768)) with
+          | (.ok _, bytes) => Except.ok bytes
+          | (.error e, _) => Except.error e
     (named.size, tasks)
   { constsSortTask, constsTasksTask, rootTask, constIdxTask, blobsTask, commsTask,
     sortedNamesTask, namesBytesTask, hintsSortTask, namedSortTask, namedTasksTask }
@@ -2211,13 +3061,13 @@ structure PutTasks where
 @[noinline] def putSections
     (blobsTask commsTask namesBytesTask : Task ByteArray)
     (constsTasksTask : Task (Nat × Array (Task ByteArray)))
-    (constIdxTask : Task (Std.HashMap Address UInt64))
+    (constIdxTask : Task (Option (FlatPairTable LazyConstant) × Option (Std.HashMap Address UInt64)))
     (hintsSortTask : Task (Array (Address × Lean.ReducibilityHints)))
     (namedTasksTask : Task (Nat × Array (Task (Except String ByteArray)))) :
     ExceptT String PutM Unit := do
   putBytes blobsTask.get
   let (constsSize, constTasks) := constsTasksTask.get
-  putTagN 0 0 constsSize.toUInt64
+  putTag0 constsSize.toUInt64
   for t in constTasks do
     putBytes t.get
 
@@ -2227,19 +3077,32 @@ structure PutTasks where
   -- single home for hints, as delta-coded §2 ranks + fused hints (the
   -- address sort is load-bearing: it makes the ranks strictly
   -- ascending). Matches Rust `Env::put`.
-  let constIdx := constIdxTask.get
+  let (constTbl?, constIdx?) := constIdxTask.get
   let hintPairs := hintsSortTask.get
-  putTagN 0 0 hintPairs.size.toUInt64
+  putTag0 hintPairs.size.toUInt64
   let mut prevRank : UInt64 := 0 -- rank + 1 of the previous entry
-  for (addr, hints) in hintPairs do
-    match constIdx.get? addr with
-    | none => throw s!"putEnv: anon_hints key {reprStr (toString addr)} not \
-                       present in consts — hints must be keyed by stored \
-                       constant addresses"
-    | some rank =>
-      putTagN 0 0 (rank + 1 - prevRank)
+  match constTbl? with
+  | some constTbl =>
+    for (addr, hints) in hintPairs do
+      let rank := constTbl.getIdxOrMax addr
+      if rank == FlatPairTable.NOT_FOUND then
+        throw s!"putEnv: anon_hints key {reprStr (toString addr)} not \
+                 present in consts — hints must be keyed by stored \
+                 constant addresses"
+      putTag0 (rank + 1 - prevRank)
       putFusedHint hints
       prevRank := rank + 1
+  | none =>
+    let constIdx := constIdx?.getD {}
+    for (addr, hints) in hintPairs do
+      match constIdx.get? addr with
+      | none => throw s!"putEnv: anon_hints key {reprStr (toString addr)} not \
+                         present in consts — hints must be keyed by stored \
+                         constant addresses"
+      | some rank =>
+        putTag0 (rank + 1 - prevRank)
+        putFusedHint hints
+        prevRank := rank + 1
 
   putBytes namesBytesTask.get
 
@@ -2250,7 +3113,7 @@ structure PutTasks where
   -- bodies. `original` keeps a raw address: it can reference an
   -- assumed constant that is NOT stored in §2 (prune cut bundles).
   let (namedSize, tasks) := namedTasksTask.get
-  putTagN 0 0 namedSize.toUInt64
+  putTag0 namedSize.toUInt64
   for t in tasks do
     match t.get with
     | .ok bytes => putBytes bytes
@@ -2306,12 +3169,364 @@ abbrev loadMaxUnivNodes : Nat := Ixon.loadMaxUnivNodes
 def deConstantLoaded (bytes : ByteArray) : Except String Constant :=
   Bounded.deConstant bytes.size loadMaxUnivNodes bytes
 
+@[inline] private def getIdxFastAnon (rev : @& NameReverseIndex) (anon0 : Address) : GetM Address := do
+  let i := (← getTag0Val).toNat
+  if i == 0 then
+    if 0 < rev.size then pure anon0
+    else throw s!"invalid name index {i}, max {rev.size}"
+  else if h : i < rev.size then
+    pure rev[i]
+  else
+    throw s!"invalid name index {i}, max {rev.size}"
+
+@[inline] private def getIdxVecFastAnon (rev : @& NameReverseIndex) (anon0 : Address) : GetM (Array Address) := do
+  let len := (← getTag0Val).toNat
+  let st ← get
+  let cap := Nat.min len (st.bytes.size - st.idx)
+  let mut v := Array.emptyWithCapacity cap
+  for _ in [0:len] do
+    v := v.push (← getIdxFastAnon rev anon0)
+  pure v
+
+@[inline] private def getDataValueFastAnon (rev : @& NameReverseIndex) (anon0 : Address) : GetM DataValue := do
+  match ← getU8I with
+  | 0 => .ofString <$> Serialize.get
+  | 1 => .ofBool <$> Serialize.get
+  | 2 => .ofName <$> getIdxFastAnon rev anon0
+  | 3 => .ofNat <$> Serialize.get
+  | 4 => .ofInt <$> Serialize.get
+  | 5 => .ofSyntax <$> Serialize.get
+  | x => throw s!"invalid DataValue tag {x}"
+
+private def getKVMapFastAnon (rev : @& NameReverseIndex) (anon0 : Address) : GetM KVMap := do
+  let len := (← getTag0Val).toNat
+  let st ← get
+  let cap := Nat.min len ((st.bytes.size - st.idx) / 2)
+  let mut kvmap := Array.emptyWithCapacity cap
+  for _ in [0:len] do
+    let k ← getIdxFastAnon rev anon0
+    let v ← getDataValueFastAnon rev anon0
+    kvmap := kvmap.push (k, v)
+  pure kvmap
+
+private def getMdataStackFastAnon (rev : @& NameReverseIndex) (anon0 : Address) : GetM (Array KVMap) := do
+  let len := (← getTag0Val).toNat
+  let st ← get
+  let cap := Nat.min len (st.bytes.size - st.idx)
+  let mut mdata := Array.emptyWithCapacity cap
+  for _ in [0:len] do
+    mdata := mdata.push (← getKVMapFastAnon rev anon0)
+  pure mdata
+
+private def getExprMetaNodeAnon (rev : @& NameReverseIndex) (anon0 : Address)
+    (i : Nat) (lo : @& Array Nat) : GetM (ExprMetaData × Nat) := do
+  let tag ← getU8I
+  let kind := (tag >>> 3).toNat
+  let mask := tag &&& 7
+  match kind with
+  | 0 =>
+    if mask != 0 then throw s!"invalid ExprMetaData tag {tag}"
+    pure (.leaf, i)
+  | 1 =>
+    if mask ≥ 4 then throw s!"invalid ExprMetaData tag {tag}"
+    let f ← if mask &&& 1 == 0 then getExprMetaRefFast i else pure 0
+    let a ← if mask &&& 2 == 0 then getExprMetaRefFast i else pure 0
+    let (a', top1) ←
+      if mask &&& 2 != 0 then
+        if i == 0 then throw s!"ExprMeta: node {i}: implicit child slot 1 with no preceding node"
+        pure ((i - 1).toUInt64, lo[i - 1]!)
+      else if i > 0 && a.toNat == i - 1 then
+        throw s!"ExprMeta: node {i}: explicit child slot 1 refers to the implicit \
+          position {i - 1} (noncanonical)"
+      else pure (a, i)
+    let (f', top0) ←
+      if mask &&& 1 != 0 then
+        if top1 == 0 then throw s!"ExprMeta: node {i}: implicit child slot 0 with no preceding node"
+        pure ((top1 - 1).toUInt64, lo[top1 - 1]!)
+      else if top1 > 0 && f.toNat == top1 - 1 then
+        throw s!"ExprMeta: node {i}: explicit child slot 0 refers to the implicit \
+          position {top1 - 1} (noncanonical)"
+      else pure (f, top1)
+    pure (.app f' a', top0)
+  | 2 | 3 | 4 | 5 =>
+    if mask ≥ 4 then throw s!"invalid ExprMetaData tag {tag}"
+    let info := match kind with
+      | 2 => Lean.BinderInfo.default | 3 => .implicit
+      | 4 => .strictImplicit | _ => .instImplicit
+    let name ← getIdxFastAnon rev anon0
+    let t ← if mask &&& 1 == 0 then getExprMetaRefFast i else pure 0
+    let b ← if mask &&& 2 == 0 then getExprMetaRefFast i else pure 0
+    let (b', top1) ←
+      if mask &&& 2 != 0 then
+        if i == 0 then throw s!"ExprMeta: node {i}: implicit child slot 1 with no preceding node"
+        pure ((i - 1).toUInt64, lo[i - 1]!)
+      else if i > 0 && b.toNat == i - 1 then
+        throw s!"ExprMeta: node {i}: explicit child slot 1 refers to the implicit \
+          position {i - 1} (noncanonical)"
+      else pure (b, i)
+    let (t', top0) ←
+      if mask &&& 1 != 0 then
+        if top1 == 0 then throw s!"ExprMeta: node {i}: implicit child slot 0 with no preceding node"
+        pure ((top1 - 1).toUInt64, lo[top1 - 1]!)
+      else if top1 > 0 && t.toNat == top1 - 1 then
+        throw s!"ExprMeta: node {i}: explicit child slot 0 refers to the implicit \
+          position {top1 - 1} (noncanonical)"
+      else pure (t, top1)
+    pure (.binder name info t' b', top0)
+  | 6 =>
+    let name ← getIdxFastAnon rev anon0
+    let t ← if mask &&& 1 == 0 then getExprMetaRefFast i else pure 0
+    let v ← if mask &&& 2 == 0 then getExprMetaRefFast i else pure 0
+    let b ← if mask &&& 4 == 0 then getExprMetaRefFast i else pure 0
+    let (b', top2) ←
+      if mask &&& 4 != 0 then
+        if i == 0 then throw s!"ExprMeta: node {i}: implicit child slot 2 with no preceding node"
+        pure ((i - 1).toUInt64, lo[i - 1]!)
+      else if i > 0 && b.toNat == i - 1 then
+        throw s!"ExprMeta: node {i}: explicit child slot 2 refers to the implicit \
+          position {i - 1} (noncanonical)"
+      else pure (b, i)
+    let (v', top1) ←
+      if mask &&& 2 != 0 then
+        if top2 == 0 then throw s!"ExprMeta: node {i}: implicit child slot 1 with no preceding node"
+        pure ((top2 - 1).toUInt64, lo[top2 - 1]!)
+      else if top2 > 0 && v.toNat == top2 - 1 then
+        throw s!"ExprMeta: node {i}: explicit child slot 1 refers to the implicit \
+          position {top2 - 1} (noncanonical)"
+      else pure (v, top2)
+    let (t', top0) ←
+      if mask &&& 1 != 0 then
+        if top1 == 0 then throw s!"ExprMeta: node {i}: implicit child slot 0 with no preceding node"
+        pure ((top1 - 1).toUInt64, lo[top1 - 1]!)
+      else if top1 > 0 && t.toNat == top1 - 1 then
+        throw s!"ExprMeta: node {i}: explicit child slot 0 refers to the implicit \
+          position {top1 - 1} (noncanonical)"
+      else pure (t, top1)
+    pure (.letBinder name t' v' b', top0)
+  | 7 =>
+    if mask != 0 then throw s!"invalid ExprMetaData tag {tag}"
+    let name ← getIdxFastAnon rev anon0
+    pure (.ref name, i)
+  | 8 =>
+    if mask ≥ 2 then throw s!"invalid ExprMetaData tag {tag}"
+    let structName ← getIdxFastAnon rev anon0
+    let c ← if mask &&& 1 == 0 then getExprMetaRefFast i else pure 0
+    let (c', top) ←
+      if mask &&& 1 != 0 then
+        if i == 0 then throw s!"ExprMeta: node {i}: implicit child slot 0 with no preceding node"
+        pure ((i - 1).toUInt64, lo[i - 1]!)
+      else if i > 0 && c.toNat == i - 1 then
+        throw s!"ExprMeta: node {i}: explicit child slot 0 refers to the implicit \
+          position {i - 1} (noncanonical)"
+      else pure (c, i)
+    pure (.prj structName c', top)
+  | 9 =>
+    if mask ≥ 2 then throw s!"invalid ExprMetaData tag {tag}"
+    let mdata ← getMdataStackFastAnon rev anon0
+    let c ← if mask &&& 1 == 0 then getExprMetaRefFast i else pure 0
+    let (c', top) ←
+      if mask &&& 1 != 0 then
+        if i == 0 then throw s!"ExprMeta: node {i}: implicit child slot 0 with no preceding node"
+        pure ((i - 1).toUInt64, lo[i - 1]!)
+      else if i > 0 && c.toNat == i - 1 then
+        throw s!"ExprMeta: node {i}: explicit child slot 0 refers to the implicit \
+          position {i - 1} (noncanonical)"
+      else pure (c, i)
+    pure (.mdata mdata c', top)
+  | _ => throw s!"invalid ExprMetaData tag {tag}"
+
+private def getExprMetaArenaFastAnon (rev : @& NameReverseIndex) (anon0 : Address) :
+    GetM ExprMetaArena := do
+  let len := (← getTag0Val).toNat
+  let st ← get
+  let cap := Nat.min len (st.bytes.size - st.idx)
+  let mut nodes : Array ExprMetaData := Array.emptyWithCapacity cap
+  let mut lo : Array Nat := Array.emptyWithCapacity cap
+  for i in [0:len] do
+    let (node, top) ← getExprMetaNodeAnon rev anon0 i lo
+    nodes := nodes.push node
+    lo := lo.push top
+  pure ⟨nodes⟩
+
+private def getConstantMetaInfoFastAnon (rev : @& NameReverseIndex) (anon0 : Address) :
+    GetM ConstantMetaInfo := do
+  match ← getU8I with
+  | 255 => pure .empty
+  | 0 =>
+    let name ← getIdxFastAnon rev anon0
+    let lvls ← getIdxVecFastAnon rev anon0
+    let all ← getIdxVecFastAnon rev anon0
+    let ctx ← getIdxVecFastAnon rev anon0
+    let arena ← getExprMetaArenaFastAnon rev anon0
+    let typeRoot ← getTag0Val
+    let valueRoot ← getTag0Val
+    pure (.defn name lvls all ctx arena typeRoot valueRoot)
+  | 1 =>
+    let name ← getIdxFastAnon rev anon0
+    let lvls ← getIdxVecFastAnon rev anon0
+    let arena ← getExprMetaArenaFastAnon rev anon0
+    let typeRoot ← getTag0Val
+    pure (.axio name lvls arena typeRoot)
+  | 2 =>
+    let name ← getIdxFastAnon rev anon0
+    let lvls ← getIdxVecFastAnon rev anon0
+    let arena ← getExprMetaArenaFastAnon rev anon0
+    let typeRoot ← getTag0Val
+    pure (.quot name lvls arena typeRoot)
+  | 3 =>
+    let name ← getIdxFastAnon rev anon0
+    let lvls ← getIdxVecFastAnon rev anon0
+    let ctors ← getIdxVecFastAnon rev anon0
+    let all ← getIdxVecFastAnon rev anon0
+    let ctx ← getIdxVecFastAnon rev anon0
+    let arena ← getExprMetaArenaFastAnon rev anon0
+    let typeRoot ← getTag0Val
+    pure (.indc name lvls ctors all ctx arena typeRoot)
+  | 4 =>
+    let name ← getIdxFastAnon rev anon0
+    let lvls ← getIdxVecFastAnon rev anon0
+    let induct ← getIdxFastAnon rev anon0
+    let arena ← getExprMetaArenaFastAnon rev anon0
+    let typeRoot ← getTag0Val
+    pure (.ctor name lvls induct arena typeRoot)
+  | 5 =>
+    let name ← getIdxFastAnon rev anon0
+    let lvls ← getIdxVecFastAnon rev anon0
+    let rules ← getIdxVecFastAnon rev anon0
+    let all ← getIdxVecFastAnon rev anon0
+    let ctx ← getIdxVecFastAnon rev anon0
+    let arena ← getExprMetaArenaFastAnon rev anon0
+    let typeRoot ← getTag0Val
+    let numRuleRoots := (← getTag0Val).toNat
+    let st ← get
+    let mut ruleRoots : Array UInt64 := Array.emptyWithCapacity (Nat.min numRuleRoots (st.bytes.size - st.idx))
+    for _ in [0:numRuleRoots] do
+      ruleRoots := ruleRoots.push (← getTag0Val)
+    pure (.recr name lvls rules all ctx arena typeRoot ruleRoots)
+  | 6 =>
+    let n := (← getTag0Val).toNat
+    let st ← get
+    let mut all : Array (Array Address) := Array.emptyWithCapacity (Nat.min n (st.bytes.size - st.idx))
+    for _ in [0:n] do
+      all := all.push (← getIdxVecFastAnon rev anon0)
+    let auxLayoutTag ← getU8I
+    let auxLayout ← match auxLayoutTag with
+      | 0 => pure none
+      | 1 => do
+        let nPerm := (← getTag0Val).toNat
+        let st1 ← get
+        let mut perm : Array UInt64 := Array.emptyWithCapacity (Nat.min nPerm (st1.bytes.size - st1.idx))
+        for _ in [0:nPerm] do
+          perm := perm.push (← getTag0Val)
+        let nCounts := (← getTag0Val).toNat
+        let st2 ← get
+        let mut sourceCtorCounts : Array UInt64 := Array.emptyWithCapacity (Nat.min nCounts (st2.bytes.size - st2.idx))
+        for _ in [0:nCounts] do
+          sourceCtorCounts := sourceCtorCounts.push (← getTag0Val)
+        let nEvap := (← getTag0Val).toNat
+        let st3 ← get
+        let mut evaporated : Array UInt64 := Array.emptyWithCapacity (Nat.min nEvap (st3.bytes.size - st3.idx))
+        for _ in [0:nEvap] do
+          match ← getU8I with
+          | 0 => evaporated := evaporated.push 0
+          | 1 => evaporated := evaporated.push 1
+          | x => throw s!"invalid ConstantMeta muts evaporated flag {x}"
+        pure (some { perm, sourceCtorCounts, evaporated : AuxLayout })
+      | x => throw s!"invalid ConstantMeta muts aux_layout tag {x}"
+    pure (.muts all auxLayout)
+  | x => throw s!"invalid ConstantMeta tag {x}"
+
+private def getConstantMetaIndexedWithAnon (rev : @& NameReverseIndex) (anon0 : Address) :
+    GetM ConstantMeta := do
+  let info ← getConstantMetaInfoFastAnon rev anon0
+  let sharingLen := (← getTag0Val).toNat
+  let stS ← get
+  let mut metaSharing : Array Expr := Array.emptyWithCapacity (Nat.min sharingLen (stS.bytes.size - stS.idx))
+  for _ in [0:sharingLen] do
+    metaSharing := metaSharing.push (← getExpr)
+  let refsLen := (← getTag0Val).toNat
+  let stR ← get
+  let mut metaRefs : Array Address := Array.emptyWithCapacity (Nat.min refsLen ((stR.bytes.size - stR.idx) / 64))
+  for _ in [0:refsLen] do
+    metaRefs := metaRefs.push (← Serialize.get (α := Address))
+  let univsLen := (← getTag0Val).toNat
+  let stU ← get
+  let mut metaUnivs : Array Univ := Array.emptyWithCapacity (Nat.min univsLen (stU.bytes.size - stU.idx))
+  for _ in [0:univsLen] do
+    metaUnivs := metaUnivs.push (← getUniv)
+  let patchesLen := (← getTag0Val).toNat
+  let stP ← get
+  let mut univPatches : Array UnivPatch := Array.emptyWithCapacity (Nat.min patchesLen ((stP.bytes.size - stP.idx) / 2))
+  for _ in [0:patchesLen] do
+    let arenaIdx ← getTag0Val
+    let idxsLen := (← getTag0Val).toNat
+    let stI ← get
+    let mut univIdxs : Array UInt64 := Array.emptyWithCapacity (Nat.min idxsLen (stI.bytes.size - stI.idx))
+    for _ in [0:idxsLen] do
+      univIdxs := univIdxs.push (← getTag0Val)
+    univPatches := univPatches.push { arenaIdx, univIdxs }
+  pure { info, metaSharing, metaRefs, metaUnivs, univPatches }
+
+private structure DeBlobSpan where
+  addr : Address
+  bodyStart : Nat
+  eEnd : Nat
+  deriving Inhabited
+
+private structure DeConstSpan where
+  addr : Address
+  bodyStart : Nat
+  eEnd : Nat
+  deriving Inhabited
+
+private structure DeNameSpan where
+  addr : Address
+  tag : UInt8
+  parentAddr : Address
+  payloadOff : Nat
+  payloadLen : Nat
+  deriving Inhabited
+
+private inductive ParsedNameItem where
+  | anon (addr : Address)
+  | str (addr parentAddr : Address) (s : String)
+  | num (addr parentAddr : Address) (n : Nat)
+  deriving Inhabited
+
+private structure DeNamedSpan where
+  name : Ix.Name
+  constAddr : Address
+  hints : Option Lean.ReducibilityHints
+  metaOff : Nat
+  metaLen : Nat
+  deriving Inhabited
+
+/-- Single-allocation B2M16 hash matching `Ix.Name.mkStr`. -/
+@[inline] private def hashNameStrBytes (parentAddr : @& Address) (sBytes : @& ByteArray) : Address :=
+  let ph := parentAddr.hash
+  let buf := ((ByteArray.emptyWithCapacity (1 + ph.size + sBytes.size)).push Ix.TAG_NSTR) ++ ph ++ sBytes
+  Address.blake3 buf
+
+/-- Single-allocation B2M16 hash matching `Ix.Name.mkNat`. -/
+@[inline] private def hashNameNatVal (parentAddr : @& Address) (n : Nat) : Address :=
+  let ph := parentAddr.hash
+  let nBytes := ByteArray.mk n.toBytesLE
+  let buf := ((ByteArray.emptyWithCapacity (1 + ph.size + nBytes.size)).push Ix.TAG_NNUM) ++ ph ++ nBytes
+  Address.blake3 buf
+
+/-- Advance read cursor by `len` bytes without copying. -/
+@[inline] private def skipBytesDe (len : Nat) : GetM Nat := do
+  let st ← get
+  if st.idx + len <= st.bytes.size then
+    let start := st.idx
+    set { st with idx := st.idx + len }
+    return start
+  else throw s!"EOF: need {len} bytes at index {st.idx}, but size is {st.bytes.size}"
+
 /-- Deserialize an Env and its optional unhashed §7 circuit-metadata section
-    from bytes (pure Lean, full metadata). Used for round-trip (`deEnv` /
-    `deEnvWithCircuitMeta`) on small/in-memory envs. The lazy/anon `.ixe` check
-    path does **not** go through here — it uses the Rust parser via
-    `deEnvAnon` / `rsDeEnvLazyFFI`, which handles every metadata variant and
-    returns zero-copy constant windows. -/
+    from bytes (pure Lean, full metadata, parallelized across worker chunks for
+    §1 blobs, §2 constants, §4 name hashing, and §5 metadata decoding with
+    overlapped Merkle root verification). -/
 def getEnvWithCircuitMeta (maxDepth : Nat := loadMaxDepth) : GetM (Env × Option CircuitMeta) := do
   -- Header
   let tag ← getTagN 4
@@ -2320,128 +3535,284 @@ def getEnvWithCircuitMeta (maxDepth : Nat := loadMaxDepth) : GetM (Env × Option
   unless supportedEnvelopeVersion tag.value do
     throw s!"Env.get: unsupported .ixe envelope version {tag.value} (expected 4 or 5)"
 
-  -- Canonical merkle root (fixed 32 bytes). For empty const sets the
+  -- Canonical merkle root (fixed 64 bytes). For empty const sets the
   -- stored value is `Ix.Merkle.zeroAddress`. Verified at end against
   -- the recomputed root.
   let storedRoot : Address ← Serialize.get
 
   -- Bundle header fields: main (Option) + strictly ascending
-  -- assumptions list. A pre-bundle-format `.ixe` has the §1 blob
-  -- count here, so a bad tag most likely means a stale file.
-  let mainTag ← getU8
+  -- assumptions list.
+  let mainTag ← getU8I
   let main : Option Address ← match mainTag with
     | 0 => pure none
     | 1 => some <$> Serialize.get
     | x => throw s!"Env.get: invalid main tag {x} in bundle header — \
                     possibly a pre-bundle-format .ixe; recompile it"
-  let numAssumptions := (← getTagN 0).value
-  let mut assumptionArr : Array Address := #[]
-  for _ in [:numAssumptions.toNat] do
+  let numAssumptions := (← getTag0Val).toNat
+  let stA ← get
+  let mut assumptionArr : Array Address :=
+    Array.emptyWithCapacity (Nat.min numAssumptions ((stA.bytes.size - stA.idx) / 64))
+  for _ in [:numAssumptions] do
     let addr : Address ← Serialize.get
     if let some prev := assumptionArr.back? then
-      if !(compare prev addr).isLT then
+      if !addrLt prev addr then
         throw "Env.get: assumptions not strictly ascending"
     assumptionArr := assumptionArr.push addr
 
   let roleBinding ← getBindingHeader tag.value
-  let mut env : Env := {
-    main
-    roleBinding
-    assumptions := assumptionArr.foldl (·.insert ·) {}
-  }
+  let backing := (← get).bytes
+  let workers := 32
 
-  -- Section 1: Blobs (hash-verified per entry: a swapped blob would
-  -- otherwise silently change a Nat/String literal's value — the
-  -- consts merkle root covers only constant addresses)
-  let numBlobs := (← getTagN 0).value
-  for _ in [:numBlobs.toNat] do
+  -- Section 1: Blobs (linear zero-copy framing scan + async parallel B2M16
+  -- verification and HashMap construction overlapped with §2–§6).
+  let numBlobs := (← getTag0Val).toNat
+  let st1 ← get
+  let mut blobSpans : Array DeBlobSpan :=
+    Array.emptyWithCapacity (Nat.min numBlobs ((st1.bytes.size - st1.idx) / 65))
+  for _ in [:numBlobs] do
     let addr ← Serialize.get
-    let len := (← getTagN 0).value
-    let bytes ← getBytes len.toNat
-    if Address.blake3 bytes != addr then
-      throw s!"Env.get: blob bytes hash mismatch for {reprStr (toString addr)}"
-    env := { env with blobs := env.blobs.insert addr bytes }
+    let len := (← getTag0Val).toNat
+    let bodyStart ← skipBytesDe len
+    blobSpans := blobSpans.push { addr, bodyStart, eEnd := bodyStart + len }
+  let verifyBlobChunk (lo hi : Nat) : Except String (Array (Address × ByteArray)) := do
+    let mut out : Array (Address × ByteArray) := Array.emptyWithCapacity (hi - lo)
+    for i in [lo:hi] do
+      let s := blobSpans[i]!
+      let bytes := backing.extract s.bodyStart s.eEnd
+      if Address.blake3 bytes != s.addr then
+        throw s!"Env.get: blob bytes hash mismatch for {reprStr (toString s.addr)}"
+      out := out.push (s.addr, bytes)
+    return out
+  let blobsMapTask : Task (Except String (Std.HashMap Address ByteArray)) :=
+    Task.spawn fun _ => do
+      let mut blobs : Std.HashMap Address ByteArray :=
+        Std.HashMap.emptyWithCapacity blobSpans.size
+      if blobSpans.size ≤ 256 then
+        let pairs ← verifyBlobChunk 0 blobSpans.size
+        for (addr, bytes) in pairs do
+          blobs := blobs.insert addr bytes
+      else
+        let chunkSize := Nat.max 256 ((blobSpans.size + 15) / 16)
+        let numChunks := (blobSpans.size + chunkSize - 1) / chunkSize
+        let tasks := (Array.range numChunks).map fun c =>
+          let lo := c * chunkSize
+          let hi := Nat.min ((c + 1) * chunkSize) blobSpans.size
+          Task.spawn fun _ => verifyBlobChunk lo hi
+        for t in tasks do
+          let pairs ← t.get
+          for (addr, bytes) in pairs do
+            blobs := blobs.insert addr bytes
+      return blobs
 
-  -- Section 2: Consts (length-prefixed; see putEnv for rationale).
-  -- Per-entry integrity: bytes must hash to the stored address. The
-  -- file order (strictly ascending addresses — enforced, since §3/§5
-  -- indices resolve against it) is retained as `constOrder`.
-  let numConsts := (← getTagN 0).value
-  let mut constOrder : Array Address := #[]
-  for _ in [:numConsts.toNat] do
+  -- Section 2: Consts (linear zero-copy framing scan + async Merkle task
+  -- + async parallel B2M16, depth check, bounded decode into `ofVerifiedSlice`,
+  -- and HashMap construction overlapped with §3–§6).
+  let numConsts := (← getTag0Val).toNat
+  let st2 ← get
+  let constCap := Nat.min numConsts ((st2.bytes.size - st2.idx) / 65)
+  let mut constSpans : Array DeConstSpan := Array.emptyWithCapacity constCap
+  let mut constOrder : Array Address := Array.emptyWithCapacity constCap
+  for _ in [:numConsts] do
     let addr ← Serialize.get
-    let len := (← getTagN 0).value
-    let bytes ← getBytes len.toNat
-    if Address.blake3 bytes != addr then
-      throw s!"Env.get: const bytes hash mismatch for {reprStr (toString addr)}"
+    let len := (← getTag0Val).toNat
+    let bodyStart ← skipBytesDe len
     if let some prev := constOrder.back? then
-      if !(compare prev addr).isLT then
+      if !addrLt prev addr then
         throw "Env.get: §2 constants not in strictly ascending address order"
     constOrder := constOrder.push addr
-    unless Ix.Kernel.Admission.Depth.within maxDepth bytes do throw (depthLimitError maxDepth addr)
-    match deConstantLoaded bytes with
-    | .ok constant => env := env.storeConst addr constant
-    | .error e =>
-      throw s!"Env.get: bad constant bytes for addr {reprStr (toString addr)}: {e}"
+    constSpans := constSpans.push { addr, bodyStart, eEnd := bodyStart + len }
 
-  -- `main` must reference a constant actually present in the file.
-  if let some m := main then
-    if !env.consts.contains m then
-      throw s!"Env.get: main {reprStr (toString m)} not present in consts"
+  -- Compute canonical merkle root asynchronously while §2–§6 decode.
+  let merkleTask := Task.spawn fun _ =>
+    (Ix.Merkle.merkleRootCanonical constOrder).getD Ix.Merkle.zeroAddress
 
-  -- Section 3: anon_hints — delta-coded §2 ranks + fused hints.
-  let numHints := (← getTagN 0).value
-  if numHints.toNat > constOrder.size then
+  let decodeConstChunk (lo hi : Nat) : Except String (Array (Address × LazyConstant)) := do
+    let mut out : Array (Address × LazyConstant) := Array.emptyWithCapacity (hi - lo)
+    for i in [lo:hi] do
+      let s := constSpans[i]!
+      let body := backing.extract s.bodyStart s.eEnd
+      if Address.blake3 body != s.addr then
+        throw s!"Env.get: const bytes hash mismatch for {reprStr (toString s.addr)}"
+      unless Ix.Kernel.Admission.Depth.within maxDepth body do
+        throw (depthLimitError maxDepth s.addr)
+      match deConstantLoaded body with
+      | .ok constant =>
+        out := out.push (s.addr, LazyConstant.ofVerifiedSlice body 0 body.size constant)
+      | .error e =>
+        throw s!"Env.get: bad constant bytes for addr {reprStr (toString s.addr)}: {e}"
+    return out
+  let constsMapTask : Task (Except String (Std.HashMap Address LazyConstant)) :=
+    Task.spawn fun _ => do
+      let mut consts : Std.HashMap Address LazyConstant :=
+        Std.HashMap.emptyWithCapacity constSpans.size
+      if constSpans.size ≤ 64 then
+        let pairs ← decodeConstChunk 0 constSpans.size
+        for (addr, lc) in pairs do
+          consts := consts.insert addr lc
+      else
+        let chunkSize := Nat.max 64 ((constSpans.size + workers - 1) / workers)
+        let numChunks := (constSpans.size + chunkSize - 1) / chunkSize
+        let tasks := (Array.range numChunks).map fun c =>
+          let lo := c * chunkSize
+          let hi := Nat.min ((c + 1) * chunkSize) constSpans.size
+          Task.spawn fun _ => decodeConstChunk lo hi
+        for t in tasks do
+          let pairs ← t.get
+          for (addr, lc) in pairs do
+            consts := consts.insert addr lc
+      return consts
+
+  -- Section 3: anon_hints — delta-coded §2 ranks + fused hints (uses
+  -- `constOrder` directly while §1 and §2 decode in the background).
+  let numHints := (← getTag0Val).toNat
+  if numHints > constOrder.size then
     throw s!"Env.get: hint count {numHints} exceeds const count \
              {constOrder.size} — possibly a pre-compact-keys .ixe; \
              recompile it"
+  let st3 ← get
+  let mut anonHints : Std.HashMap Address Lean.ReducibilityHints :=
+    Std.HashMap.emptyWithCapacity (Nat.min numHints ((st3.bytes.size - st3.idx) / 2))
   let mut cursor : Nat := 0
-  for _ in [:numHints.toNat] do
-    let delta := (← getTagN 0).value
+  for _ in [:numHints] do
+    let delta := (← getTag0Val).toNat
     if delta == 0 then
       throw "Env.get: zero hint index delta (§3 must be strictly \
              ascending) — possibly a pre-compact-keys .ixe; recompile it"
-    let idx := cursor + delta.toNat - 1
+    let idx := cursor + delta - 1
     let addr ← match constOrder[idx]? with
       | some a => pure a
       | none =>
         throw s!"Env.get: hint index {idx} out of range ({constOrder.size} \
                  consts) — possibly a pre-compact-keys .ixe; recompile it"
     let hints ← getFusedHint
-    env := { env with anonHints := env.anonHints.insert addr hints }
+    anonHints := anonHints.insert addr hints
     cursor := idx + 1
 
-  -- Section 4: Names (build lookup table AND reverse index)
-  let numNames := (← getTagN 0).value
-  let mut namesLookup : Std.HashMap Address Ix.Name := {}
-  let mut nameRev : NameReverseIndex := #[]
-  -- Always include anonymous name
-  namesLookup := namesLookup.insert Ix.Name.mkAnon.getHash Ix.Name.mkAnon
-  for _ in [:numNames.toNat] do
+  -- Section 4: Names (linear zero-copy framing scan + parallel UTF-8/B2M16
+  -- verification + single-HashMap parent linking without redundant re-hashing).
+  let numNames := (← getTag0Val).toNat
+  let st4 ← get
+  let nameCap := Nat.min numNames ((st4.bytes.size - st4.idx) / 65)
+  let mut nameSpans : Array DeNameSpan := Array.emptyWithCapacity nameCap
+  for _ in [:numNames] do
     let addr ← Serialize.get
-    let name ← getNameComponent namesLookup
-    -- §5 and the metadata name a name by this address: it must be the hash
-    if name.getHash != addr then
-      throw s!"Env.get: §4 name stored under {reprStr (toString addr)} hashes elsewhere"
-    nameRev := nameRev.push addr
-    namesLookup := namesLookup.insert addr name
-    env := { env with names := env.names.insert addr name }
+    let nTag ← getU8I
+    match nTag with
+    | 0 =>
+      nameSpans := nameSpans.push
+        { addr, tag := 0, parentAddr := Address.zero, payloadOff := 0, payloadLen := 0 }
+    | 1 | 2 =>
+      let parentAddr ← Serialize.get
+      let len := (← getTag0Val).toNat
+      let payloadOff ← skipBytesDe len
+      nameSpans := nameSpans.push
+        { addr, tag := nTag, parentAddr, payloadOff, payloadLen := len }
+    | t => throw s!"getNameComponent: invalid tag {t}"
 
-  -- Section 5: Named (name §4-index -> Named with metadata; the
-  -- entry's constant is a §2 rank; the per-name hint sits in the
-  -- header before the length-prefixed metadata blob; `original` stays
-  -- a raw address)
-  let numNamed := (← getTagN 0).value
-  let mut prevName : Option Ix.Name := none
-  for _ in [:numNamed.toNat] do
-    let nameIdx := (← getTagN 0).value.toNat
-    let nameAddr ← match nameRev[nameIdx]? with
-      | some a => pure (a : Address)
+  let anonName := Ix.Name.mkAnon
+  let anonAddr := anonName.getHash
+  let verifyNameChunk (lo hi : Nat) : Except String (Array ParsedNameItem) := do
+    let mut out : Array ParsedNameItem := Array.emptyWithCapacity (hi - lo)
+    for i in [lo:hi] do
+      let s := nameSpans[i]!
+      if s.tag == 0 then
+        if anonAddr != s.addr then
+          throw s!"Env.get: §4 name stored under {reprStr (toString s.addr)} hashes elsewhere"
+        out := out.push (.anon s.addr)
+      else if s.tag == 1 then
+        let sBytes := backing.extract s.payloadOff (s.payloadOff + s.payloadLen)
+        match String.fromUTF8? sBytes with
+        | none => throw "getNameComponent: invalid UTF-8"
+        | some str =>
+          if hashNameStrBytes s.parentAddr sBytes != s.addr then
+            throw s!"Env.get: §4 name stored under {reprStr (toString s.addr)} hashes elsewhere"
+          out := out.push (.str s.addr s.parentAddr str)
+      else
+        let nBytes := backing.extract s.payloadOff (s.payloadOff + s.payloadLen)
+        let n := Nat.fromBytesLE nBytes.data
+        if hashNameNatVal s.parentAddr n != s.addr then
+          throw s!"Env.get: §4 name stored under {reprStr (toString s.addr)} hashes elsewhere"
+        out := out.push (.num s.addr s.parentAddr n)
+    return out
+
+  let mut envNames : Std.HashMap Address Ix.Name := Std.HashMap.emptyWithCapacity nameSpans.size
+  let mut nameRev : NameReverseIndex := Array.emptyWithCapacity nameSpans.size
+  let mut nameArr : Array Ix.Name := Array.emptyWithCapacity nameSpans.size
+  let linkItem (envNames : Std.HashMap Address Ix.Name) (nameRev : NameReverseIndex)
+      (nameArr : Array Ix.Name) (item : ParsedNameItem) :
+      Except String (Std.HashMap Address Ix.Name × NameReverseIndex × Array Ix.Name) :=
+    match item with
+    | .anon addr =>
+      .ok (envNames.insert addr anonName, nameRev.push addr, nameArr.push anonName)
+    | .str addr parentAddr str =>
+      let parent? := match envNames.get? parentAddr with
+        | some p => some p
+        | none => if parentAddr == anonAddr then some anonName else none
+      match parent? with
+      | some parent =>
+        let nm := Ix.Name.str parent str addr
+        .ok (envNames.insert addr nm, nameRev.push addr, nameArr.push nm)
       | none =>
+        .error s!"getNameComponent: missing parent address {reprStr (toString parentAddr)}"
+    | .num addr parentAddr n =>
+      let parent? := match envNames.get? parentAddr with
+        | some p => some p
+        | none => if parentAddr == anonAddr then some anonName else none
+      match parent? with
+      | some parent =>
+        let nm := Ix.Name.num parent n addr
+        .ok (envNames.insert addr nm, nameRev.push addr, nameArr.push nm)
+      | none =>
+        .error s!"getNameComponent: missing parent address {reprStr (toString parentAddr)}"
+
+  if nameSpans.size ≤ 256 then
+    match verifyNameChunk 0 nameSpans.size with
+    | .error e => throw e
+    | .ok items =>
+      for item in items do
+        match linkItem envNames nameRev nameArr item with
+        | .ok (m, r, a) => envNames := m; nameRev := r; nameArr := a
+        | .error e => throw e
+  else
+    let chunkSize := Nat.max 512 ((nameSpans.size + workers - 1) / workers)
+    let numChunks := (nameSpans.size + chunkSize - 1) / chunkSize
+    let tasks := (Array.range numChunks).map fun c =>
+      let lo := c * chunkSize
+      let hi := Nat.min ((c + 1) * chunkSize) nameSpans.size
+      Task.spawn fun _ => verifyNameChunk lo hi
+    for t in tasks do
+      match t.get with
+      | .error e => throw e
+      | .ok items =>
+        for item in items do
+          match linkItem envNames nameRev nameArr item with
+          | .ok (m, r, a) => envNames := m; nameRev := r; nameArr := a
+          | .error e => throw e
+
+  -- Section 5: Named (linear zero-copy framing scan + ascending check +
+  -- parallel metadata decode + overlapped `addrToName` HashMap build).
+  let numNamed := (← getTag0Val).toNat
+  let st5 ← get
+  let namedCap := Nat.min numNamed ((st5.bytes.size - st5.idx) / 4)
+  let mut namedSpans : Array DeNamedSpan := Array.emptyWithCapacity namedCap
+  let mut prevName : Option Ix.Name := none
+  let uniqueNames := envNames.size == nameArr.size
+  for _ in [:numNamed] do
+    let nameIdx := (← getTag0Val).toNat
+    let name ←
+      if h : nameIdx < nameRev.size then
+        if uniqueNames then
+          pure nameArr[nameIdx]!
+        else
+          match envNames.get? nameRev[nameIdx] with
+          | some n => pure n
+          | none =>
+            throw s!"getEnv: named entry references unknown name address {reprStr (toString nameRev[nameIdx])}"
+      else
         throw s!"Env.get: §5 name index {nameIdx} out of range \
                  ({nameRev.size} names) — possibly a pre-compact-keys .ixe; \
                  recompile it"
-    let constRank := (← getTagN 0).value.toNat
+    let constRank := (← getTag0Val).toNat
     let constAddr ← match constOrder[constRank]? with
       | some a => pure a
       | none =>
@@ -2449,64 +3820,130 @@ def getEnvWithCircuitMeta (maxDepth : Nat := loadMaxDepth) : GetM (Env × Option
                  ({constOrder.size} consts) — possibly a pre-compact-keys \
                  .ixe; recompile it"
     let hints ← getFusedOptHint
-    let metaLen := (← getTagN 0).value.toNat
+    let metaLen := (← getTag0Val).toNat
     let stBefore ← get
     if stBefore.bytes.size - stBefore.idx < metaLen then
       throw s!"Env.get: §5 metadata blob needs {metaLen} bytes, have \
                {stBefore.bytes.size - stBefore.idx} — possibly a \
                pre-compact-keys .ixe; recompile it"
-    let constMeta ← getConstantMetaIndexed nameRev
-    -- Deserialize original as Option: 0 = None, 1 = Some(addr, meta)
-    let origTag ← getU8
-    let original ← match origTag with
-    | 0 => pure none
-    | 1 => do
-      let origAddr ← Serialize.get (α := Address)
-      let origMeta ← getConstantMetaIndexed nameRev
-      pure (some (origAddr, origMeta))
-    | x => throw s!"getEnv: Named.original: invalid tag {x}"
-    -- The header's length must frame exactly the parsed bytes.
-    let stAfter ← get
-    if stAfter.idx - stBefore.idx != metaLen then
-      throw s!"Env.get: §5 metadata blob length mismatch (header says \
-               {metaLen}, parsed {stAfter.idx - stBefore.idx}) — possibly a \
-               pre-normal-levels .ixe; recompile it"
-    match namesLookup.get? nameAddr with
-    | some name =>
-      if let some prev := prevName then
-        if !(compare prev name).isLT then
-          throw "Env.get: §5 names must be strictly ascending by hash"
-      prevName := some name
-      let namedEntry : Named := { addr := constAddr, constMeta, original, hints }
-      env := { env with
-        named := env.named.insert name namedEntry
-        addrToName := env.addrToName.insert constAddr name }
-    | none =>
-      throw s!"getEnv: named entry references unknown name address {reprStr (toString nameAddr)}"
+    let metaOff := stBefore.idx
+    set { stBefore with idx := metaOff + metaLen }
+    if let some prev := prevName then
+      if !addrLt prev.getHash name.getHash then
+        throw "Env.get: §5 names must be strictly ascending by hash"
+    prevName := some name
+    namedSpans := namedSpans.push { name, constAddr, hints, metaOff, metaLen }
 
-  -- Section 6: Comms
-  let numComms := (← getTagN 0).value
-  for _ in [:numComms.toNat] do
+  -- Build `addrToName` asynchronously from `namedSpans` while §5 metadata decodes.
+  let addrToNameTask : Task (Std.HashMap Address Ix.Name) :=
+    Task.spawn fun _ => Id.run do
+      let mut m : Std.HashMap Address Ix.Name := Std.HashMap.emptyWithCapacity namedSpans.size
+      for s in namedSpans do
+        m := m.insert s.constAddr s.name
+      return m
+
+  let decodeNamedChunk (lo hi : Nat) : Except String (Array (Ix.Name × Named)) := do
+    if lo ≥ hi then return #[]
+    let baseOff := namedSpans[lo]!.metaOff
+    let lastSpan := namedSpans[hi - 1]!
+    let endOff := lastSpan.metaOff + lastSpan.metaLen
+    let chunkBuf := backing.extract baseOff endOff
+    let anon0 : Address :=
+      if h : 0 < nameRev.size then ⟨nameRev[0].hash.extract 0 nameRev[0].hash.size⟩
+      else Address.zero
+    let mut out : Array (Ix.Name × Named) := Array.emptyWithCapacity (hi - lo)
+    for i in [lo:hi] do
+      let s := namedSpans[i]!
+      let relOff := s.metaOff - baseOff
+      let parseOne : GetM (ConstantMeta × Option (Address × ConstantMeta)) := do
+        let constMeta ← getConstantMetaIndexedWithAnon nameRev anon0
+        let origTag ← getU8I
+        let original ← match origTag with
+          | 0 => pure none
+          | 1 => do
+            let origAddr ← Serialize.get (α := Address)
+            let origMeta ← getConstantMetaIndexedWithAnon nameRev anon0
+            pure (some (origAddr, origMeta))
+          | x => throw s!"getEnv: Named.original: invalid tag {x}"
+        pure (constMeta, original)
+      match parseOne.run { idx := relOff, bytes := chunkBuf } with
+      | .ok (constMeta, original) stAfter =>
+        if stAfter.idx - relOff != s.metaLen then
+          throw s!"Env.get: §5 metadata blob length mismatch (header says \
+                   {s.metaLen}, parsed {stAfter.idx - relOff}) — possibly a \
+                   pre-normal-levels .ixe; recompile it"
+        out := out.push (s.name, { addr := s.constAddr, constMeta, original, hints := s.hints })
+      | .error e _ => throw e
+    return out
+
+  let namedMapTask : Task (Except String (Std.HashMap Ix.Name Named)) :=
+    Task.spawn fun _ => do
+      let mut named : Std.HashMap Ix.Name Named := Std.HashMap.emptyWithCapacity namedSpans.size
+      if namedSpans.size ≤ 64 then
+        let entries ← decodeNamedChunk 0 namedSpans.size
+        for (name, namedEntry) in entries do
+          named := named.insert name namedEntry
+      else
+        let chunkSize := Nat.max 128 ((namedSpans.size + workers - 1) / workers)
+        let numChunks := (namedSpans.size + chunkSize - 1) / chunkSize
+        let tasks := (Array.range numChunks).map fun c =>
+          let lo := c * chunkSize
+          let hi := Nat.min ((c + 1) * chunkSize) namedSpans.size
+          Task.spawn fun _ => decodeNamedChunk lo hi
+        for t in tasks do
+          let entries ← t.get
+          for (name, namedEntry) in entries do
+            named := named.insert name namedEntry
+      return named
+
+  -- Section 6: Comms (runs while §5 metadata + `addrToName` build).
+  let numComms := (← getTag0Val).toNat
+  let st6 ← get
+  let mut comms : Std.HashMap Address Comm :=
+    Std.HashMap.emptyWithCapacity (Nat.min numComms ((st6.bytes.size - st6.idx) / 192))
+  for _ in [:numComms] do
     let addr ← Serialize.get (α := Address)
     let comm ← getComm
-    env := { env with comms := env.comms.insert addr comm }
+    comms := comms.insert addr comm
 
   -- Optional Section 7: unhashed circuit metadata (`0xE8 0x10`).
   let circuitMeta? ← CircuitMeta.getOptSection
 
-  -- Verify the stored merkle root against the recomputed value —
-  -- `constOrder` is the §2 key set (ascending, enforced above). Empty
-  -- const set → expected = zeroAddress.
-  let computedRoot :=
-    (Ix.Merkle.merkleRootCanonical constOrder).getD Ix.Merkle.zeroAddress
+  -- Join all overlapped section tasks and validate `main`, Merkle root, and EOF.
+  let blobs ← match blobsMapTask.get with
+    | .ok m => pure m
+    | .error e => throw e
+  let consts ← match constsMapTask.get with
+    | .ok m => pure m
+    | .error e => throw e
+  if let some m := main then
+    if !consts.contains m then
+      throw s!"Env.get: main {reprStr (toString m)} not present in consts"
+  let named ← match namedMapTask.get with
+    | .ok m => pure m
+    | .error e => throw e
+  let addrToName := addrToNameTask.get
+
+  let computedRoot := merkleTask.get
   if computedRoot != storedRoot then
     throw "Env.get: merkle root mismatch"
 
-  -- No bytes may follow the selected envelope's last section.
   let st ← get
   if st.idx != st.bytes.size then
     throw s!"Env.get: {st.bytes.size - st.idx} trailing bytes after final section"
 
+  let env : Env := {
+    consts
+    named
+    blobs
+    names := envNames
+    comms
+    addrToName
+    main
+    roleBinding
+    assumptions := assumptionArr.foldl (·.insert ·) (Std.HashSet.emptyWithCapacity assumptionArr.size)
+    anonHints
+  }
   pure (env, circuitMeta?)
 
 /-- Deserialize an Env from bytes (pure Lean, full metadata), validating any
@@ -2684,12 +4121,14 @@ private def getEnvVerifiedPrefix (maxDepth : Nat) (retainConsts : Bool)
     | 1 => some <$> Serialize.get
     | x => throw s!"Env.get: invalid main tag {x} in bundle header — \
                     possibly a pre-bundle-format .ixe; recompile it"
-  let numAssumptions := (← getTagN 0).value
-  let mut assumptionArr : Array Address := #[]
-  for _ in [:numAssumptions.toNat] do
+  let numAssumptions := (← getTag0Val).toNat
+  let stA ← get
+  let mut assumptionArr : Array Address :=
+    Array.emptyWithCapacity (Nat.min numAssumptions ((stA.bytes.size - stA.idx) / 64))
+  for _ in [:numAssumptions] do
     let addr : Address ← Serialize.get
     if let some prev := assumptionArr.back? then
-      if !(compare prev addr).isLT then
+      if !addrLt prev addr then
         throw "Env.get: assumptions not strictly ascending"
     assumptionArr := assumptionArr.push addr
   let roleBinding ← Env.getBindingHeader tag.value
@@ -2699,27 +4138,29 @@ private def getEnvVerifiedPrefix (maxDepth : Nat) (retainConsts : Bool)
     match main with
     | none => putU8 0
     | some addr => do putU8 1; Serialize.put addr
-    putTagN 0 0 assumptionArr.size.toUInt64
+    putTag0 assumptionArr.size.toUInt64
     for addr in assumptionArr do Serialize.put addr
     Env.putBindingHeader roleBinding
 
   let mut env : Env := {
     main
     roleBinding
-    assumptions := assumptionArr.foldl (·.insert ·) {}
+    assumptions := assumptionArr.foldl (·.insert ·) (Std.HashSet.emptyWithCapacity assumptionArr.size)
   }
   let backing := (← get).bytes
 
   -- Section 1: Blobs (hash-verified; ascending order is the writer's
   -- sort contract, asserted here since no whole-image compare runs).
   let s1Start := (← get).idx
-  let numBlobs := (← getTagN 0).value
-  reserCheck "§1 count" s1Start <| runPut (putTagN 0 0 numBlobs)
-  let mut blobEntries : Array BlobEntrySpan := #[]
+  let numBlobs := ← getTag0Val
+  reserCheck "§1 count" s1Start <| runPut (putTag0 numBlobs)
+  let st1 ← get
+  let mut blobEntries : Array BlobEntrySpan :=
+    Array.emptyWithCapacity (Nat.min numBlobs.toNat ((st1.bytes.size - st1.idx) / 65))
   for _ in [:numBlobs.toNat] do
     let eStart := (← get).idx
     let addr ← Serialize.get
-    let len := (← getTagN 0).value
+    let len ← getTag0Val
     let bodyStart ← skipBytes len.toNat
     let eEnd := bodyStart + len.toNat
     blobEntries := blobEntries.push { eStart, addr, len, bodyStart, eEnd }
@@ -2733,11 +4174,11 @@ private def getEnvVerifiedPrefix (maxDepth : Nat) (retainConsts : Bool)
         throw s!"Env.get: blob bytes hash mismatch for {reprStr (toString e.addr)}"
       if i > 0 then
         let prev := blobEntries[i - 1]!.addr
-        if !(compare prev e.addr).isLT then
+        if !addrLt prev e.addr then
           throw "Env.get: §1 blobs not in strictly ascending address order"
       let hdrFrag := runPut do
-        Serialize.put e.addr
-        putTagN 0 0 bytes.size.toUInt64
+        putBytes e.addr.hash
+        putTag0 bytes.size.toUInt64
       checkSpan "§1 blob" backing e.eStart e.bodyStart hdrFrag
       if e.bodyStart + bytes.size != e.eEnd then
         throw s!"serde gate (§1 blob): writer produced {hdrFrag.size + bytes.size} bytes for \
@@ -2767,22 +4208,26 @@ the {e.eEnd - e.eStart}-byte span at offset {e.eStart}"
       | .error err => throw err
   env := { env with blobs }
 
-  -- Section 2: Consts. Scan framing offsets linearly, then verify BLAKE3,
-  -- ascending order, bounded decode and exact writer roundtrip in parallel
-  -- chunks.
+  -- Section 2: Consts. Scan framing offsets linearly, spawn Merkle immediately,
+  -- then verify B2M16, ascending order, bounded decode and exact writer
+  -- roundtrip in parallel chunks.
   let s2Start := (← get).idx
-  let numConsts := (← getTagN 0).value
-  reserCheck "§2 count" s2Start <| runPut (putTagN 0 0 numConsts)
-  let mut constEntries : Array ConstEntrySpan := #[]
-  let mut constOrder : Array Address := #[]
+  let numConsts ← getTag0Val
+  reserCheck "§2 count" s2Start <| runPut (putTag0 numConsts)
+  let st2 ← get
+  let constCap := Nat.min numConsts.toNat ((st2.bytes.size - st2.idx) / 65)
+  let mut constEntries : Array ConstEntrySpan := Array.emptyWithCapacity constCap
+  let mut constOrder : Array Address := Array.emptyWithCapacity constCap
   for _ in [:numConsts.toNat] do
     let eStart := (← get).idx
     let addr ← Serialize.get
-    let len := (← getTagN 0).value
+    let len ← getTag0Val
     let bodyStart ← skipBytes len.toNat
     let eEnd := bodyStart + len.toNat
     constEntries := constEntries.push { eStart, addr, len, bodyStart, eEnd }
     constOrder := constOrder.push addr
+  let merkleTask := Task.spawn fun _ =>
+    (Ix.Merkle.merkleRootCanonical constOrder).getD Ix.Merkle.zeroAddress
   let verifyConstRange (lo hi : Nat) :
       Except String (Array (Address × LazyConstant)) := do
     let mut out : Array (Address × LazyConstant) :=
@@ -2794,14 +4239,14 @@ the {e.eEnd - e.eStart}-byte span at offset {e.eStart}"
         throw s!"Env.get: const bytes hash mismatch for {reprStr (toString e.addr)}"
       if i > 0 then
         let prev := constEntries[i - 1]!.addr
-        if !(compare prev e.addr).isLT then
+        if !addrLt prev e.addr then
           throw "Env.get: §2 constants not in strictly ascending address order"
       unless Ix.Kernel.Admission.Depth.within maxDepth body do throw (depthLimitError maxDepth e.addr)
       match Env.deConstantLoaded body with
       | .ok constant =>
         let hdrFrag := runPut do
-          Serialize.put e.addr
-          putTagN 0 0 e.len
+          putBytes e.addr.hash
+          putTag0 e.len
         checkSpan "§2 const" backing e.eStart e.bodyStart hdrFrag
         let reser := serConstant constant
         if reser.size != body.size then
@@ -2844,25 +4289,25 @@ the {e.eEnd - e.eStart}-byte span at offset {e.eStart}"
         (LazyConstant.ofSlice backing e.bodyStart e.len.toNat)
   env := { env with consts }
 
-  let merkleTask := Task.spawn fun _ =>
-    (Ix.Merkle.merkleRootCanonical constOrder).getD Ix.Merkle.zeroAddress
-
   if let some m := main then
     if !env.consts.contains m then
       throw s!"Env.get: main {reprStr (toString m)} not present in consts"
 
   -- Section 3: anon_hints (delta-coded §2 ranks; ascending by design).
   let s3Start := (← get).idx
-  let numHints := (← getTagN 0).value
-  reserCheck "§3 count" s3Start <| runPut (putTagN 0 0 numHints)
+  let numHints ← getTag0Val
+  reserCheck "§3 count" s3Start <| runPut (putTag0 numHints)
   if numHints.toNat > constOrder.size then
     throw s!"Env.get: hint count {numHints} exceeds const count \
              {constOrder.size} — possibly a pre-compact-keys .ixe; \
              recompile it"
+  let st3 ← get
+  let mut anonHints : Std.HashMap Address Lean.ReducibilityHints :=
+    Std.HashMap.emptyWithCapacity (Nat.min numHints.toNat ((st3.bytes.size - st3.idx) / 2))
   let mut cursor : Nat := 0
   for _ in [:numHints.toNat] do
     let eStart := (← get).idx
-    let delta := (← getTagN 0).value
+    let delta ← getTag0Val
     if delta == 0 then
       throw "Env.get: zero hint index delta (§3 must be strictly \
              ascending) — possibly a pre-compact-keys .ixe; recompile it"
@@ -2873,11 +4318,12 @@ the {e.eEnd - e.eStart}-byte span at offset {e.eStart}"
         throw s!"Env.get: hint index {idx} out of range ({constOrder.size} \
                  consts) — possibly a pre-compact-keys .ixe; recompile it"
     let hints ← getFusedHint
-    env := { env with anonHints := env.anonHints.insert addr hints }
+    anonHints := anonHints.insert addr hints
     cursor := idx + 1
     reserCheck "§3 hint" eStart <| runPut do
-      putTagN 0 0 delta
+      putTag0 delta
       putFusedHint hints
+  env := { env with anonHints }
 
   pure { env, storedRoot, constOrder, merkleTask, backing }
 
@@ -2888,21 +4334,25 @@ private def getEnvVerifiedTail (env : Env) (storedRoot : Address)
   let mut env := env
   -- Section 6: Comms.
   let s6Start := (← get).idx
-  let numComms := (← getTagN 0).value
-  reserCheck "§6 count" s6Start <| runPut (putTagN 0 0 numComms)
+  let numComms ← getTag0Val
+  reserCheck "§6 count" s6Start <| runPut (putTag0 numComms)
+  let st6 ← get
+  let mut comms : Std.HashMap Address Comm :=
+    Std.HashMap.emptyWithCapacity (Nat.min numComms.toNat ((st6.bytes.size - st6.idx) / 192))
   let mut prevCommAddr : Option Address := none
   for _ in [:numComms.toNat] do
     let eStart := (← get).idx
     let addr : Address ← Serialize.get
     let comm ← getComm
     if let some prev := prevCommAddr then
-      if !(compare prev addr).isLT then
+      if !addrLt prev addr then
         throw "Env.get: §6 comms not in strictly ascending address order"
     prevCommAddr := some addr
-    env := { env with comms := env.comms.insert addr comm }
+    comms := comms.insert addr comm
     reserCheck "§6 comm" eStart <| runPut do
-      Serialize.put addr
+      putBytes addr.hash
       putComm comm
+  env := { env with comms }
 
   -- Optional Section 7: unhashed circuit metadata (`0xE8 0x10`), writer-checked.
   let circuitMeta ← if ← CircuitMeta.peekHasSection then
@@ -2934,71 +4384,105 @@ private structure LazyPreVerify where
   namedSpans : Array NamedEntrySpan
   rowIdx : Std.HashMap Ix.Name Nat
   nameRev : NameReverseIndex
+  flatNameTbl : Option (FlatPairTable Ix.Name)
   fileNameIdx : NameIndex
 
 private def verifyNamedRangeWith (backing : ByteArray) (namedSpans : Array NamedEntrySpan)
-    (nameRev : NameReverseIndex) (fileNameIdx : NameIndex) (lo hi : Nat) :
+    (nameRev : NameReverseIndex) (flatNameTbl? : Option (FlatPairTable Ix.Name))
+    (fileNameIdx : NameIndex) (lo hi : Nat) :
     Except String Unit := do
+  if lo ≥ hi then return ()
+  let baseOff := namedSpans[lo]!.metaOff
+  let endOff := namedSpans[hi - 1]!.eEnd
+  let chunkBuf := backing.extract baseOff endOff
+  let anon0 : Address :=
+    if h : 0 < nameRev.size then ⟨nameRev[0].hash.extract 0 nameRev[0].hash.size⟩
+    else Address.zero
+  let anonHash := Ix.Name.mkAnon.getHash.hash
+  let localAnon : Address := ⟨anonHash.extract 0 anonHash.size⟩
   for i in [lo:hi] do
     let s := namedSpans[i]!
-    let metaSlice := backing.extract s.metaOff s.eEnd
+    let relOff := s.metaOff - baseOff
     let parseOne : GetM (ConstantMeta × Option (Address × ConstantMeta)) := do
-      let constMeta ← getConstantMetaIndexed nameRev
-      let origTag ← getU8
+      let constMeta ← Env.getConstantMetaIndexedWithAnon nameRev anon0
+      let origTag ← getU8I
       let original ← match origTag with
         | 0 => pure none
         | 1 => do
           let origAddr : Address ← Serialize.get
-          let origMeta ← getConstantMetaIndexed nameRev
+          let origMeta ← Env.getConstantMetaIndexedWithAnon nameRev anon0
           pure (some (origAddr, origMeta))
         | x => throw s!"getEnv: Named.original: invalid tag {x}"
       pure (constMeta, original)
-    let (constMeta, original) ← match parseOne.run { idx := 0, bytes := metaSlice } with
+    let (constMeta, original) ← match parseOne.run { idx := relOff, bytes := chunkBuf } with
       | .ok pair stAfter =>
-        if stAfter.idx != s.metaLen then
+        if stAfter.idx - relOff != s.metaLen then
           throw s!"Env.get: §5 metadata blob length mismatch (header says \
-                   {s.metaLen}, parsed {stAfter.idx}) — possibly a \
+                   {s.metaLen}, parsed {stAfter.idx - relOff}) — possibly a \
                    pre-normal-levels .ixe; recompile it"
         pure pair
       | .error err _ => throw err
-    let blob := runPut do
-      putConstantMetaIndexed constMeta fileNameIdx
-      match original with
-      | none => putU8 0
-      | some (origAddr, origMeta) =>
-        putU8 1
-        Serialize.put origAddr
-        putConstantMetaIndexed origMeta fileNameIdx
-    let hdrFrag := runPut do
-      putTagN 0 0 s.nameIdx
-      putTagN 0 0 s.constRank
+    let blob := match flatNameTbl? with
+      | some nameTbl =>
+        Env.runPutWithCapacity s.metaLen do
+          Env.putConstantMetaFlat constMeta nameTbl localAnon
+          match original with
+          | none => putU8I 0
+          | some (origAddr, origMeta) =>
+            putU8I 1
+            putBytes origAddr.hash
+            Env.putConstantMetaFlat origMeta nameTbl localAnon
+      | none =>
+        Env.runPutWithCapacity s.metaLen do
+          putConstantMetaIndexed constMeta fileNameIdx
+          match original with
+          | none => putU8I 0
+          | some (origAddr, origMeta) =>
+            putU8I 1
+            putBytes origAddr.hash
+            putConstantMetaIndexed origMeta fileNameIdx
+    let hdrFrag := Env.runPutWithCapacity 32 do
+      putTag0 s.nameIdx
+      putTag0 s.constRank
       putFusedOptHint s.hints
-      putTagN 0 0 blob.size.toUInt64
+      putTag0 blob.size.toUInt64
     checkSpan "§5 named" backing s.eStart s.metaOff hdrFrag
-    if blob.size != metaSlice.size then
+    if blob.size != s.metaLen then
       throw s!"serde gate (§5 named): writer produced {hdrFrag.size + blob.size} bytes for \
 the {s.eEnd - s.eStart}-byte span at offset {s.eStart}"
-    if blob != metaSlice then
+    unless fragMatchesAt chunkBuf relOff blob do
       throw s!"serde gate (§5 named): writer bytes differ from input in span \
 {s.eStart}..{s.eEnd}"
 
 private def verifyAllNamedSpans (backing : ByteArray) (namedSpans : Array NamedEntrySpan)
-    (nameRev : NameReverseIndex) (fileNameIdx : NameIndex) (workers : Nat) :
+    (nameRev : NameReverseIndex) (flatNameTbl? : Option (FlatPairTable Ix.Name))
+    (fileNameIdx : NameIndex) (workers : Nat) :
     Except String Unit := do
   let maxTasks := Nat.max 1 workers
   if maxTasks == 1 || namedSpans.size ≤ 256 then
-    verifyNamedRangeWith backing namedSpans nameRev fileNameIdx 0 namedSpans.size
+    verifyNamedRangeWith backing namedSpans nameRev flatNameTbl? fileNameIdx 0 namedSpans.size
   else
     let namedChunkSize := Nat.max 256 ((namedSpans.size + maxTasks - 1) / maxTasks)
     let numNamedChunks := (namedSpans.size + namedChunkSize - 1) / namedChunkSize
     let namedTasks := (Array.range numNamedChunks).map fun c =>
       let lo := c * namedChunkSize
       let hi := Nat.min ((c + 1) * namedChunkSize) namedSpans.size
-      Task.spawn fun _ => verifyNamedRangeWith backing namedSpans nameRev fileNameIdx lo hi
+      Task.spawn fun _ =>
+        verifyNamedRangeWith backing namedSpans nameRev flatNameTbl? fileNameIdx lo hi
     for task in namedTasks do
       match task.get with
       | .ok () => pure ()
       | .error err => throw err
+
+private structure LazyNameEntrySpan where
+  eStart : Nat
+  addr : Address
+  tag : UInt8
+  parentAddr : Address
+  payloadOff : Nat
+  payloadLen : Nat
+  eEnd : Nat
+  deriving Inhabited
 
 private def getEnvVerifiedLazyPreVerify (maxDepth : Nat) (retainConsts : Bool)
     (workers : Nat) : GetM LazyPreVerify := do
@@ -3006,54 +4490,184 @@ private def getEnvVerifiedLazyPreVerify (maxDepth : Nat) (retainConsts : Bool)
   let mut env := p.env
   let backing := p.backing
   let constOrder := p.constOrder
+  let maxTasks := Nat.max 1 workers
 
-  -- Section 4: Names. Order must equal the writer's topological sort of
-  -- the parsed set (the whole-image compare used to pin this).
+  -- Section 4: Names. Scan framing linearly, verify UTF-8 + B2M16 + writer
+  -- span round-trip in parallel chunks, link into one pre-sized HashMap, then
+  -- verify order equals the writer's topological sort.
   let s4Start := (← get).idx
-  let numNames := (← getTagN 0).value
-  reserCheck "§4 count" s4Start <| runPut (putTagN 0 0 numNames)
-  let mut namesLookup : Std.HashMap Address Ix.Name := {}
-  let mut nameRev : NameReverseIndex := #[]
-  namesLookup := namesLookup.insert Ix.Name.mkAnon.getHash Ix.Name.mkAnon
+  let numNames ← getTag0Val
+  reserCheck "§4 count" s4Start <| runPut (putTag0 numNames)
+  let st4 ← get
+  let nameCap := Nat.min numNames.toNat ((st4.bytes.size - st4.idx) / 65)
+  let mut nameSpans : Array LazyNameEntrySpan := Array.emptyWithCapacity nameCap
   for _ in [:numNames.toNat] do
     let eStart := (← get).idx
     let addr ← Serialize.get
-    let name ← Env.getNameComponent namesLookup
-    nameRev := nameRev.push addr
-    namesLookup := namesLookup.insert addr name
-    env := { env with names := env.names.insert addr name }
-    reserCheck "§4 name" eStart <| runPut do
-      Serialize.put addr
-      Env.putNameComponent name
-  let (sortedNames, _) := Env.topologicalSortNames env.names
-  if sortedNames.map (·.1) != nameRev then
+    let nTag ← getU8I
+    match nTag with
+    | 0 =>
+      nameSpans := nameSpans.push
+        { eStart, addr, tag := 0, parentAddr := Address.zero,
+          payloadOff := 0, payloadLen := 0, eEnd := (← get).idx }
+    | 1 | 2 =>
+      let parentAddr ← Serialize.get
+      let len := (← getTag0Val).toNat
+      let payloadOff ← skipBytes len
+      nameSpans := nameSpans.push
+        { eStart, addr, tag := nTag, parentAddr, payloadOff, payloadLen := len,
+          eEnd := payloadOff + len }
+    | t => throw s!"getNameComponent: invalid tag {t}"
+
+  let anonName := Ix.Name.mkAnon
+  let anonAddr := anonName.getHash
+  let verifyNameChunk (lo hi : Nat) : Except String (Array Env.ParsedNameItem) := do
+    let mut out : Array Env.ParsedNameItem := Array.emptyWithCapacity (hi - lo)
+    for i in [lo:hi] do
+      let s := nameSpans[i]!
+      if s.tag == 0 then
+        if anonAddr != s.addr then
+          throw s!"Env.get: §4 name stored under {reprStr (toString s.addr)} hashes elsewhere"
+        let frag := Env.runPutWithCapacity 65 do
+          putBytes s.addr.hash
+          putU8I 0
+        checkSpan "§4 name" backing s.eStart s.eEnd frag
+        out := out.push (.anon s.addr)
+      else if s.tag == 1 then
+        let sBytes := backing.extract s.payloadOff (s.payloadOff + s.payloadLen)
+        match String.fromUTF8? sBytes with
+        | none => throw "getNameComponent: invalid UTF-8"
+        | some str =>
+          if Env.hashNameStrBytes s.parentAddr sBytes != s.addr then
+            throw s!"Env.get: §4 name stored under {reprStr (toString s.addr)} hashes elsewhere"
+          let frag := Env.runPutWithCapacity (129 + tag0ByteSize sBytes.size.toUInt64 + sBytes.size) do
+            putBytes s.addr.hash
+            putU8I 1
+            putBytes s.parentAddr.hash
+            putTag0 sBytes.size.toUInt64
+            putBytes sBytes
+          checkSpan "§4 name" backing s.eStart s.eEnd frag
+          out := out.push (.str s.addr s.parentAddr str)
+      else
+        let nBytes := backing.extract s.payloadOff (s.payloadOff + s.payloadLen)
+        let n := Nat.fromBytesLE nBytes.data
+        if Env.hashNameNatVal s.parentAddr n != s.addr then
+          throw s!"Env.get: §4 name stored under {reprStr (toString s.addr)} hashes elsewhere"
+        let canonBytes := ByteArray.mk (Nat.toBytesLE n)
+        let frag := Env.runPutWithCapacity (129 + tag0ByteSize canonBytes.size.toUInt64 + canonBytes.size) do
+          putBytes s.addr.hash
+          putU8I 2
+          putBytes s.parentAddr.hash
+          putTag0 canonBytes.size.toUInt64
+          putBytes canonBytes
+        checkSpan "§4 name" backing s.eStart s.eEnd frag
+        out := out.push (.num s.addr s.parentAddr n)
+    return out
+
+  let mut envNames : Std.HashMap Address Ix.Name := Std.HashMap.emptyWithCapacity nameSpans.size
+  let mut nameRev : NameReverseIndex := Array.emptyWithCapacity nameSpans.size
+  let mut nameArr : Array Ix.Name := Array.emptyWithCapacity nameSpans.size
+  let linkItem (envNames : Std.HashMap Address Ix.Name) (nameRev : NameReverseIndex)
+      (nameArr : Array Ix.Name) (item : Env.ParsedNameItem) :
+      Except String (Std.HashMap Address Ix.Name × NameReverseIndex × Array Ix.Name) :=
+    match item with
+    | .anon addr =>
+      .ok (envNames.insert addr anonName, nameRev.push addr, nameArr.push anonName)
+    | .str addr parentAddr str =>
+      let parent? := match envNames.get? parentAddr with
+        | some p => some p
+        | none => if parentAddr == anonAddr then some anonName else none
+      match parent? with
+      | some parent =>
+        let nm := Ix.Name.str parent str addr
+        .ok (envNames.insert addr nm, nameRev.push addr, nameArr.push nm)
+      | none =>
+        .error s!"getNameComponent: missing parent address {reprStr (toString parentAddr)}"
+    | .num addr parentAddr n =>
+      let parent? := match envNames.get? parentAddr with
+        | some p => some p
+        | none => if parentAddr == anonAddr then some anonName else none
+      match parent? with
+      | some parent =>
+        let nm := Ix.Name.num parent n addr
+        .ok (envNames.insert addr nm, nameRev.push addr, nameArr.push nm)
+      | none =>
+        .error s!"getNameComponent: missing parent address {reprStr (toString parentAddr)}"
+
+  if maxTasks == 1 || nameSpans.size ≤ 256 then
+    match verifyNameChunk 0 nameSpans.size with
+    | .error e => throw e
+    | .ok items =>
+      for item in items do
+        match linkItem envNames nameRev nameArr item with
+        | .ok (m, r, a) => envNames := m; nameRev := r; nameArr := a
+        | .error e => throw e
+  else
+    let chunkSize := Nat.max 512 ((nameSpans.size + maxTasks - 1) / maxTasks)
+    let numChunks := (nameSpans.size + chunkSize - 1) / chunkSize
+    let tasks := (Array.range numChunks).map fun c =>
+      let lo := c * chunkSize
+      let hi := Nat.min ((c + 1) * chunkSize) nameSpans.size
+      Task.spawn fun _ => verifyNameChunk lo hi
+    for t in tasks do
+      match t.get with
+      | .error e => throw e
+      | .ok items =>
+        for item in items do
+          match linkItem envNames nameRev nameArr item with
+          | .ok (m, r, a) => envNames := m; nameRev := r; nameArr := a
+          | .error e => throw e
+  env := { env with names := envNames }
+
+  let (sortedNames, flatNameTbl?, fallbackIdx?) := Env.topologicalSortNamesFlat envNames
+  let orderMatches := sortedNames.size == nameRev.size && Id.run do
+    for i in [:nameRev.size] do
+      if sortedNames[i]!.1 != nameRev[i]! then return false
+    return true
+  if !orderMatches then
     throw "serde gate (§4): name order differs from the writer's \
            topological sort of the same name set"
 
-  -- §5 metadata re-serialization resolves name references through the
-  -- §4 positions, exactly as the writer does.
-  let fileNameIdx : NameIndex := nameRev.zipIdx.foldl
-    (fun acc (addr, i) => acc.insert addr i.toUInt64) {}
+  -- §5 metadata re-serialization resolves name references through the §4
+  -- positions. Since `sortedNames.map (·.1) == nameRev`, `flatNameTbl?`
+  -- already maps every §4 name address to its exact position without building
+  -- an extra HashMap.
+  let fileNameIdx : NameIndex := match flatNameTbl? with
+    | some _ => {}
+    | none => fallbackIdx?.getD (nameRev.zipIdx.foldl
+        (fun acc (addr, i) => acc.insert addr i.toUInt64)
+        (Std.HashMap.emptyWithCapacity nameRev.size))
 
   -- Section 5: Named — header fields scanned linearly, metadata parsed and
   -- writer-checked transiently in parallel chunks, retained as windows.
   let s5Start := (← get).idx
-  let numNamed := (← getTagN 0).value
-  reserCheck "§5 count" s5Start <| runPut (putTagN 0 0 numNamed)
-  let mut namedRows : Array NamedRow := #[]
-  let mut namedSpans : Array NamedEntrySpan := #[]
-  let mut rowIdx : Std.HashMap Ix.Name Nat := {}
+  let numNamed ← getTag0Val
+  reserCheck "§5 count" s5Start <| runPut (putTag0 numNamed)
+  let st5 ← get
+  let namedCap := Nat.min numNamed.toNat ((st5.bytes.size - st5.idx) / 4)
+  let mut namedRows : Array NamedRow := Array.emptyWithCapacity namedCap
+  let mut namedSpans : Array NamedEntrySpan := Array.emptyWithCapacity namedCap
+  let mut rowIdx : Std.HashMap Ix.Name Nat := Std.HashMap.emptyWithCapacity namedCap
+  let mut addrToName : Std.HashMap Address Ix.Name := Std.HashMap.emptyWithCapacity namedCap
   let mut prevName : Option Ix.Name := none
+  let uniqueNames := envNames.size == nameArr.size
   for _ in [:numNamed.toNat] do
     let eStart := (← get).idx
-    let nameIdx := (← getTagN 0).value
-    let nameAddr ← match nameRev[nameIdx.toNat]? with
-      | some a => pure (a : Address)
-      | none =>
+    let nameIdx ← getTag0Val
+    let name ←
+      if h : nameIdx.toNat < nameRev.size then
+        if uniqueNames then
+          pure nameArr[nameIdx.toNat]!
+        else
+          match envNames.get? nameRev[nameIdx.toNat] with
+          | some name => pure name
+          | none =>
+            throw s!"getEnv: named entry references unknown name address {reprStr (toString nameRev[nameIdx.toNat])}"
+      else
         throw s!"Env.get: §5 name index {nameIdx} out of range \
                  ({nameRev.size} names) — possibly a pre-compact-keys .ixe; \
                  recompile it"
-    let constRank := (← getTagN 0).value
+    let constRank ← getTag0Val
     let constAddr ← match constOrder[constRank.toNat]? with
       | some a => pure a
       | none =>
@@ -3061,7 +4675,7 @@ private def getEnvVerifiedLazyPreVerify (maxDepth : Nat) (retainConsts : Bool)
                  ({constOrder.size} consts) — possibly a pre-compact-keys \
                  .ixe; recompile it"
     let hints ← getFusedOptHint
-    let metaLen := (← getTagN 0).value.toNat
+    let metaLen := (← getTag0Val).toNat
     let stBefore ← get
     if stBefore.bytes.size - stBefore.idx < metaLen then
       throw s!"Env.get: §5 metadata blob needs {metaLen} bytes, have \
@@ -3070,12 +4684,8 @@ private def getEnvVerifiedLazyPreVerify (maxDepth : Nat) (retainConsts : Bool)
     let metaOff := stBefore.idx
     let eEnd := metaOff + metaLen
     set { stBefore with idx := eEnd }
-    let name ← match namesLookup.get? nameAddr with
-      | some name => pure name
-      | none =>
-        throw s!"getEnv: named entry references unknown name address {reprStr (toString nameAddr)}"
     if let some prev := prevName then
-      if !(compare prev name).isLT then
+      if !addrLt prev.getHash name.getHash then
         throw "serde gate (§5): named entries not in ascending name order"
     prevName := some name
     namedSpans := namedSpans.push { eStart, nameIdx, constRank, hints, metaOff, metaLen, eEnd }
@@ -3083,16 +4693,17 @@ private def getEnvVerifiedLazyPreVerify (maxDepth : Nat) (retainConsts : Bool)
     namedRows := namedRows.push
       { name, nameIdx, constRank, addr := constAddr, hints,
         metaOff, metaLen }
-    env := { env with addrToName := env.addrToName.insert constAddr name }
+    addrToName := addrToName.insert constAddr name
+  env := { env with addrToName }
   pure { env, storedRoot := p.storedRoot, merkleTask := p.merkleTask,
-         backing, namedRows, namedSpans, rowIdx, nameRev, fileNameIdx }
+         backing, namedRows, namedSpans, rowIdx, nameRev, flatNameTbl := flatNameTbl?, fileNameIdx }
 
 /-- Streaming counterpart of `deEnv` + `serEnv` roundtrip verification.
     See the section comment above. -/
 def getEnvVerifiedLazy (maxDepth : Nat := loadMaxDepth) (retainConsts : Bool := false)
     (workers : Nat := 32) : GetM LazyEnvParts := do
   let pre ← getEnvVerifiedLazyPreVerify maxDepth retainConsts workers
-  match verifyAllNamedSpans pre.backing pre.namedSpans pre.nameRev pre.fileNameIdx workers with
+  match verifyAllNamedSpans pre.backing pre.namedSpans pre.nameRev pre.flatNameTbl pre.fileNameIdx workers with
   | .ok () => pure ()
   | .error err => throw err
   let (env', circuitMeta) ← getEnvVerifiedTail pre.env pre.storedRoot pre.merkleTask
@@ -3122,7 +4733,7 @@ def deEnvVerifiedLazyIO (bytes : ByteArray) (maxDepth : Nat := loadMaxDepth)
         let fni ← unsafe Runtime.markPersistent pre.fileNameIdx
         pure (nr, fni)
       else pure (pre.nameRev, pre.fileNameIdx)
-    match verifyAllNamedSpans pre.backing pre.namedSpans nameRev fileNameIdx maxTasks with
+    match verifyAllNamedSpans pre.backing pre.namedSpans nameRev pre.flatNameTbl fileNameIdx maxTasks with
     | .error e => return .error e
     | .ok () =>
       match (getEnvVerifiedTail pre.env pre.storedRoot pre.merkleTask).run st with
@@ -3277,10 +4888,10 @@ def LazyEnvParts.materializeAll (parts : LazyEnvParts) : Except String Env := do
 def serEnvWithCircuitMeta (env : Env) (circuitMeta? : Option CircuitMeta) :
     Except String ByteArray :=
   let tasks := Env.spawnPutTasks env
-  let cap := env.consts.fold (fun acc _ lc => acc + 37 + lc.len)
-    (env.blobs.fold (fun acc _ b => acc + 37 + b.size)
-      (env.named.size * 64 + env.names.size * 48 +
-        env.anonHints.size * 8 + env.comms.size * 97 + 128))
+  let cap := env.consts.fold (fun acc _ lc => acc + 68 + lc.len)
+    (env.blobs.fold (fun acc _ b => acc + 68 + b.size)
+      (env.named.size * 768 + env.names.size * 140 +
+        env.anonHints.size * 8 + env.comms.size * 192 + 256))
   match (Env.putEnv env (some tasks) circuitMeta?).run.run (ByteArray.emptyWithCapacity cap) with
   | (.ok _, bytes) => .ok bytes
   | (.error e, _) => .error e
@@ -3301,6 +4912,397 @@ def deEnvWithCircuitMeta (bytes : ByteArray) (maxDepth : Nat := loadMaxDepth) :
 /-- Deserialize an Env from bytes (full metadata, pure Lean). -/
 def deEnv (bytes : ByteArray) (maxDepth : Nat := loadMaxDepth) : Except String Env :=
   runGet (Env.getEnv maxDepth) bytes
+
+/-! ### Proved parallel wire-equality and parallel `Env` deallocation
+
+Provides `envWireEqBPar`, `parallelDropEnv`, and `checkDecodedRoundTripPar`
+with exact propositional equality theorems (`envWireEqBPar_eq`,
+`parallelDropEnv_eq`, `checkDecodedRoundTripPar_eq`) ready for drop-in
+`@[csimp]` wiring into `Ix.CompileM.LiveChecks`. -/
+
+/-- Whether `lc'` preserves the wire bytes and decoded record of `lc`
+    (identical to `Ix.CompileM.lazyConstantPreserved`). -/
+@[expose] def lazyConstantWireEq (lc lc' : LazyConstant) : Bool :=
+  if lc.off == lc'.off && lc.len == lc'.len &&
+     lc.cache.isNone && lc'.cache.isNone &&
+     lc.buf == lc'.buf then
+    true
+  else
+    lc.rawBytes == lc'.rawBytes && lc.get? == lc'.get?
+
+@[specialize] private def checkArrayRangeGo {α : Type} (arr : @& Array α) (p : α → Bool) (i : Nat) : Nat → Bool
+  | 0 => true
+  | fuel + 1 =>
+    if h : i < arr.size then
+      p arr[i] && checkArrayRangeGo arr p (i + 1) fuel
+    else
+      true
+
+private theorem checkArrayRangeGo_add {α : Type} (arr : Array α) (p : α → Bool) (i a b : Nat) :
+    checkArrayRangeGo arr p i (a + b) =
+      (checkArrayRangeGo arr p i a && checkArrayRangeGo arr p (i + a) b) := by
+  induction a generalizing i with
+  | zero => simp [checkArrayRangeGo]
+  | succ a ih =>
+    rw [Nat.succ_add]
+    simp only [checkArrayRangeGo]
+    by_cases h : i < arr.size
+    · simp only [h, ↓reduceDIte, Bool.and_assoc]
+      have hidx : i + (a + 1) = (i + 1) + a := by omega
+      rw [hidx, ih (i + 1)]
+    · simp only [h, ↓reduceDIte, Bool.true_and]
+      have h' : ¬ (i + (a + 1) < arr.size) := by omega
+      cases b with
+      | zero => rfl
+      | succ b' => simp [checkArrayRangeGo, h']
+
+private theorem checkArrayRangeGo_ge {α : Type} (arr : Array α) (p : α → Bool)
+    (i fuel : Nat) (hge : arr.size ≤ i + fuel) :
+    checkArrayRangeGo arr p i fuel = checkArrayRangeGo arr p i (arr.size - i) := by
+  induction fuel generalizing i with
+  | zero =>
+    have hsub : arr.size - i = 0 := by omega
+    rw [hsub]
+  | succ fuel ih =>
+    simp only [checkArrayRangeGo]
+    by_cases h : i < arr.size
+    · have hsub : arr.size - i = (arr.size - (i + 1)) + 1 := by omega
+      rw [hsub]
+      simp only [checkArrayRangeGo, h, ↓reduceDIte]
+      rw [ih (i + 1) (by omega)]
+    · have hsub : arr.size - i = 0 := by omega
+      rw [hsub]
+      simp [checkArrayRangeGo, h]
+
+private theorem checkArrayRangeGo_eq_list_all {α : Type} (arr : Array α) (p : α → Bool) (i : Nat) :
+    checkArrayRangeGo arr p i (arr.size - i) = (arr.toList.drop i).all p := by
+  have hgo : ∀ k, ∀ i, k = arr.size - i →
+      checkArrayRangeGo arr p i k = (arr.toList.drop i).all p := by
+    intro k
+    induction k with
+    | zero =>
+      intro i hk
+      have hge : arr.size ≤ i := by omega
+      have hdrop : arr.toList.drop i = [] := List.drop_eq_nil_of_le (by simpa using hge)
+      rw [hdrop]
+      rfl
+    | succ k ih =>
+      intro i hk
+      have hi : i < arr.size := by omega
+      have hiL : i < arr.toList.length := by simpa using hi
+      have hdrop : arr.toList.drop i = arr[i] :: arr.toList.drop (i + 1) := by
+        rw [List.drop_eq_getElem_cons hiL]
+        rfl
+      rw [hdrop, List.all_cons]
+      simp only [checkArrayRangeGo, hi, ↓reduceDIte]
+      rw [ih (i + 1) (by omega)]
+  exact hgo (arr.size - i) i rfl
+
+@[specialize] private def spawnArrayAllTasks {α : Type} (arr : Array α) (p : α → Bool) (chunkSize : Nat) :
+    Nat → Nat → List (Task Bool)
+  | _, 0 => []
+  | lo, k + 1 =>
+    let t := Task.spawn fun _ => checkArrayRangeGo arr p lo chunkSize
+    t :: spawnArrayAllTasks arr p chunkSize (lo + chunkSize) k
+
+private theorem spawnArrayAllTasks_all {α : Type} (arr : Array α) (p : α → Bool)
+    (chunkSize lo k : Nat) :
+    (spawnArrayAllTasks arr p chunkSize lo k).all (·.get) =
+      checkArrayRangeGo arr p lo (k * chunkSize) := by
+  induction k generalizing lo with
+  | zero => simp [spawnArrayAllTasks, checkArrayRangeGo]
+  | succ k ih =>
+    simp only [spawnArrayAllTasks, List.all_cons, ih]
+    have hmul : (k + 1) * chunkSize = chunkSize + k * chunkSize := by
+      rw [Nat.succ_mul, Nat.add_comm]
+    rw [hmul, checkArrayRangeGo_add]
+    rfl
+
+/-- Parallel `all` over an `Array` across `workers` tasks. Proved equal to
+    `arr.toList.all p` (`arrayAllPar_eq`). -/
+@[specialize] def arrayAllPar {α : Type} (arr : Array α) (p : α → Bool) (workers : Nat := 32) : Bool :=
+  let n := arr.size
+  if workers ≤ 1 || n ≤ 256 then
+    checkArrayRangeGo arr p 0 n
+  else
+    let chunkSize := Nat.max 64 ((n + workers - 1) / workers)
+    let numChunks := (n + chunkSize - 1) / chunkSize
+    let tasks := spawnArrayAllTasks arr p chunkSize 0 numChunks
+    tasks.all (·.get)
+
+theorem arrayAllPar_eq {α : Type} (arr : Array α) (p : α → Bool) (workers : Nat) :
+    arrayAllPar arr p workers = arr.toList.all p := by
+  have hBase : checkArrayRangeGo arr p 0 arr.size = arr.toList.all p := by
+    have h0 := checkArrayRangeGo_eq_list_all arr p 0
+    simpa only [Nat.sub_zero, List.drop_zero] using h0
+  unfold arrayAllPar
+  dsimp only
+  split
+  · exact hBase
+  · rw [spawnArrayAllTasks_all]
+    let c := Nat.max 64 ((arr.size + workers - 1) / workers)
+    have hc : 0 < c := Nat.lt_of_lt_of_le (by decide : 0 < 64) (Nat.le_max_left _ _)
+    have hge : arr.size ≤ 0 + ((arr.size + c - 1) / c) * c := by
+      have hdiv := Nat.div_add_mod (arr.size + c - 1) c
+      have hmod := Nat.mod_lt (arr.size + c - 1) hc
+      have hmul : ((arr.size + c - 1) / c) * c = c * ((arr.size + c - 1) / c) := Nat.mul_comm _ _
+      omega
+    rw [checkArrayRangeGo_ge _ _ _ _ hge, Nat.sub_zero]
+    exact hBase
+
+/-- Parallel `all` over a `Std.HashMap` via `toArray` and `arrayAllPar`.
+    Proved equal to `m.toList.all p` (`hashMapAllPar_eq`). -/
+@[specialize] def hashMapAllPar {α β : Type} [BEq α] [Hashable α] (m : @& Std.HashMap α β)
+    (p : α × β → Bool) (workers : Nat := 32) : Bool :=
+  arrayAllPar m.toArray p workers
+
+theorem hashMapAllPar_eq {α β : Type} [BEq α] [Hashable α] (m : Std.HashMap α β)
+    (p : α × β → Bool) (workers : Nat) :
+    hashMapAllPar m p workers = m.toList.all p := by
+  rw [hashMapAllPar, arrayAllPar_eq, Std.HashMap.toList_toArray]
+
+/-- Reference specification matching `Ix.CompileM.LiveChecks.envWireEqB`. -/
+@[expose] def envWireEqBSpec (a b : Env) : Bool :=
+  a.consts.size == b.consts.size &&
+  a.consts.toList.all (fun (k, lc) =>
+    match b.consts.get? k with
+    | some lc' => lazyConstantWireEq lc lc'
+    | none => false) &&
+  a.blobs.size == b.blobs.size &&
+  a.blobs.toList.all (fun (k, v) => b.blobs.get? k == some v) &&
+  a.anonHints.size == b.anonHints.size &&
+  a.anonHints.toList.all (fun (k, v) => b.anonHints.get? k == some v) &&
+  a.names.size == b.names.size &&
+  a.names.toList.all (fun (k, n) =>
+    match b.names.get? k with
+    | some n' => Ix.Name.beqRaw n n'
+    | none => false) &&
+  a.named.size == b.named.size &&
+  a.named.toList.all (fun (k, d) =>
+    match b.named.getKey? k, b.named.get? k with
+    | some k', some d' => Ix.Name.beqRaw k' k && d' == d
+    | _, _ => false) &&
+  a.comms.size == b.comms.size &&
+  a.comms.toList.all (fun (k, v) => b.comms.get? k == some v) &&
+  a.main == b.main &&
+  a.assumptions.size == b.assumptions.size &&
+  a.assumptions.toList.all (fun x => b.assumptions.contains x) &&
+  a.roleBinding == b.roleBinding &&
+  a.envelopeVersion == b.envelopeVersion
+
+/-- Parallel, `Array`-chunked implementation of `envWireEqBSpec`.
+    Proved equal via `envWireEqBPar_eq`. -/
+def envWireEqBPar (a b : @& Env) (workers : Nat := 32) : Bool :=
+  let scalarOk :=
+    a.consts.size == b.consts.size &&
+    a.blobs.size == b.blobs.size &&
+    a.anonHints.size == b.anonHints.size &&
+    a.names.size == b.names.size &&
+    a.named.size == b.named.size &&
+    a.comms.size == b.comms.size &&
+    a.main == b.main &&
+    a.assumptions.size == b.assumptions.size &&
+    a.roleBinding == b.roleBinding &&
+    a.envelopeVersion == b.envelopeVersion
+  if !scalarOk then
+    false
+  else
+    let wBig := Nat.max 1 (workers / 2)
+    let wSmall := Nat.max 1 (workers / 8)
+    let tConsts := Task.spawn fun _ =>
+      hashMapAllPar a.consts (fun (k, lc) =>
+        match b.consts.get? k with
+        | some lc' => lazyConstantWireEq lc lc'
+        | none => false) wBig
+    let tBlobs := Task.spawn fun _ =>
+      hashMapAllPar a.blobs (fun (k, v) => b.blobs.get? k == some v) wSmall
+    let tHints := Task.spawn fun _ =>
+      hashMapAllPar a.anonHints (fun (k, v) => b.anonHints.get? k == some v) wSmall
+    let tNames := Task.spawn fun _ =>
+      hashMapAllPar a.names (fun (k, n) =>
+        match b.names.get? k with
+        | some n' => Ix.Name.beqRaw n n'
+        | none => false) wBig
+    let tNamed := Task.spawn fun _ =>
+      hashMapAllPar a.named (fun (k, d) =>
+        match b.named.getKey? k, b.named.get? k with
+        | some k', some d' => Ix.Name.beqRaw k' k && d' == d
+        | _, _ => false) wBig
+    let tComms := Task.spawn fun _ =>
+      hashMapAllPar a.comms (fun (k, v) => b.comms.get? k == some v) wSmall
+    let assumOk := a.assumptions.toList.all (fun x => b.assumptions.contains x)
+    tConsts.get && tBlobs.get && tHints.get && tNames.get && tNamed.get && tComms.get && assumOk
+
+private theorem bool_and_rearrange
+    (s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 b1 b2 b3 b4 b5 b6 b7 : Bool) :
+    (if !(s1 && s2 && s3 && s4 && s5 && s6 && s7 && s8 && s9 && s10) then false
+     else b1 && b2 && b3 && b4 && b5 && b6 && b7) =
+    (s1 && b1 && s2 && b2 && s3 && b3 && s4 && b4 && s5 && b5 && s6 && b6 &&
+      s7 && s8 && b7 && s9 && s10) := by
+  by_cases hs : (s1 && s2 && s3 && s4 && s5 && s6 && s7 && s8 && s9 && s10) = true
+  · simp only [hs, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    simp only [Bool.and_eq_true] at hs
+    rcases hs with ⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩
+    simp [h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, Bool.and_assoc]
+  · have hsf : (s1 && s2 && s3 && s4 && s5 && s6 && s7 && s8 && s9 && s10) = false :=
+      Bool.eq_false_iff.mpr hs
+    simp only [hsf, Bool.not_false, ↓reduceIte]
+    symm
+    apply Bool.eq_false_iff.mpr
+    intro htrue
+    simp only [Bool.and_eq_true] at htrue
+    rcases htrue with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, _⟩, h2⟩, _⟩, h3⟩, _⟩, h4⟩, _⟩, h5⟩, _⟩, h6⟩, _⟩, h7⟩, h8⟩, _⟩, h9⟩, h10⟩
+    exact hs (by simp [h1, h2, h3, h4, h5, h6, h7, h8, h9, h10])
+
+theorem envWireEqBPar_eq (a b : Env) (workers : Nat) :
+    envWireEqBPar a b workers = envWireEqBSpec a b := by
+  unfold envWireEqBPar envWireEqBSpec
+  let wBig := Nat.max 1 (workers / 2)
+  let wSmall := Nat.max 1 (workers / 8)
+  have h1 : (Task.spawn fun _ =>
+      hashMapAllPar a.consts (fun (k, lc) =>
+        match b.consts.get? k with
+        | some lc' => lazyConstantWireEq lc lc'
+        | none => false) wBig).get =
+      a.consts.toList.all (fun (k, lc) =>
+        match b.consts.get? k with
+        | some lc' => lazyConstantWireEq lc lc'
+        | none => false) := hashMapAllPar_eq _ _ _
+  have h2 : (Task.spawn fun _ =>
+      hashMapAllPar a.blobs (fun (k, v) => b.blobs.get? k == some v) wSmall).get =
+      a.blobs.toList.all (fun (k, v) => b.blobs.get? k == some v) := hashMapAllPar_eq _ _ _
+  have h3 : (Task.spawn fun _ =>
+      hashMapAllPar a.anonHints (fun (k, v) => b.anonHints.get? k == some v) wSmall).get =
+      a.anonHints.toList.all (fun (k, v) => b.anonHints.get? k == some v) := hashMapAllPar_eq _ _ _
+  have h4 : (Task.spawn fun _ =>
+      hashMapAllPar a.names (fun (k, n) =>
+        match b.names.get? k with
+        | some n' => Ix.Name.beqRaw n n'
+        | none => false) wBig).get =
+      a.names.toList.all (fun (k, n) =>
+        match b.names.get? k with
+        | some n' => Ix.Name.beqRaw n n'
+        | none => false) := hashMapAllPar_eq _ _ _
+  have h5 : (Task.spawn fun _ =>
+      hashMapAllPar a.named (fun (k, d) =>
+        match b.named.getKey? k, b.named.get? k with
+        | some k', some d' => Ix.Name.beqRaw k' k && d' == d
+        | _, _ => false) wBig).get =
+      a.named.toList.all (fun (k, d) =>
+        match b.named.getKey? k, b.named.get? k with
+        | some k', some d' => Ix.Name.beqRaw k' k && d' == d
+        | _, _ => false) := hashMapAllPar_eq _ _ _
+  have h6 : (Task.spawn fun _ =>
+      hashMapAllPar a.comms (fun (k, v) => b.comms.get? k == some v) wSmall).get =
+      a.comms.toList.all (fun (k, v) => b.comms.get? k == some v) := hashMapAllPar_eq _ _ _
+  dsimp only
+  rw [h1, h2, h3, h4, h5, h6]
+  exact bool_and_rearrange _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+@[noinline] private def dropSliceCount {α : Type} (slice : Array α) : Nat :=
+  slice.size
+
+private def sliceArrayForDrop {α : Type} (arr : Array α) (workers : Nat) : List (Array α) :=
+  let n := arr.size
+  if n == 0 then []
+  else
+    let w := Nat.max 1 workers
+    let chunkSize := Nat.max 64 ((n + w - 1) / w)
+    let numChunks := (n + chunkSize - 1) / chunkSize
+    go 0 numChunks chunkSize n []
+where
+  go (lo : Nat) : Nat → Nat → Nat → List (Array α) → List (Array α)
+    | 0, _, _, acc => acc
+    | k + 1, chunkSize, n, acc =>
+      let hi := Nat.min (lo + chunkSize) n
+      go hi k chunkSize n (arr.extract lo hi :: acc)
+
+@[noinline] private def spawnDropSlices {α : Type} : List (Array α) → List (Task Nat)
+  | [] => []
+  | slice :: rest => Task.spawn (fun _ => dropSliceCount slice) :: spawnDropSlices rest
+
+@[noinline] private def waitDropTasks : List (Task Nat) → Nat
+  | [] => 0
+  | t :: rest => t.get + waitDropTasks rest
+
+@[noinline] private def keepBoolWithDropCount (n : Nat) (b : Bool) : Bool :=
+  Nat.beq n (n + 1) || b
+
+private theorem keepBoolWithDropCount_eq (n : Nat) (b : Bool) :
+    keepBoolWithDropCount n b = b := by
+  unfold keepBoolWithDropCount
+  have h : Nat.beq n (n + 1) = false := by
+    apply Bool.eq_false_iff.mpr
+    intro heq
+    have := Nat.eq_of_beq_eq_true heq
+    omega
+  rw [h, Bool.false_or]
+
+/-- Deallocate an owned `Env`'s hash-map bucket arrays in parallel across worker
+    tasks before returning `b`. Propositionally equal to `b`
+    (`parallelDropEnv_eq`), avoiding multi-second single-threaded teardown of
+    MT-marked `deEnvWithCircuitMeta` environments. -/
+@[noinline] def parallelDropEnv (env : Env) (b : Bool) (workers : Nat := 32) : Bool :=
+  let { consts, named, blobs, names, comms, addrToName, main, assumptions, anonHints, roleBinding, .. } := env
+  -- Phase 1: slice all bucket arrays BEFORE spawning workers so the parent maps
+  -- are dropped first (decrementing bucket-head RCs 2 -> 1 in ~5 ms), giving
+  -- each worker sole ownership (RC = 1) to free all interior nodes in parallel.
+  let sConsts := sliceArrayForDrop consts.inner.inner.buckets workers
+  let sNamed  := sliceArrayForDrop named.inner.inner.buckets workers
+  let sNames  := sliceArrayForDrop names.inner.inner.buckets (Nat.max 1 (workers / 2))
+  let sA2N    := sliceArrayForDrop addrToName.inner.inner.buckets (Nat.max 1 (workers / 4))
+  let sBlobs  := sliceArrayForDrop blobs.inner.inner.buckets (Nat.max 1 (workers / 4))
+  let tConsts := spawnDropSlices sConsts
+  let tNamed  := spawnDropSlices sNamed
+  let tNames  := spawnDropSlices sNames
+  let tA2N    := spawnDropSlices sA2N
+  let tBlobs  := spawnDropSlices sBlobs
+  let tRest   := Task.spawn fun _ =>
+    comms.size + assumptions.size + anonHints.size +
+      (if main.isSome then 1 else 0) + (if roleBinding.isSome then 1 else 0)
+  let total :=
+    waitDropTasks tConsts + waitDropTasks tNamed + waitDropTasks tNames +
+    waitDropTasks tA2N + waitDropTasks tBlobs + tRest.get
+  keepBoolWithDropCount total b
+
+theorem parallelDropEnv_eq (env : Env) (b : Bool) (workers : Nat) :
+    parallelDropEnv env b workers = b := by
+  unfold parallelDropEnv
+  exact keepBoolWithDropCount_eq _ _
+
+/-- Specification matching `Ix.CompileM.LiveChecks.checkDecodedRoundTrip`. -/
+@[expose] def checkDecodedRoundTripSpec (artifact : Env) (cm? : Option CircuitMeta)
+    (bytes : ByteArray) : Except String Unit := do
+  let (decoded, cm?') ← deEnvWithCircuitMeta bytes
+  unless envWireEqBSpec artifact decoded do
+    throw "live cert check: deEnvWithCircuitMeta env mismatch after serialization"
+  unless cm?' == cm? do
+    throw "live cert check: deEnvWithCircuitMeta §7 circuit_meta mismatch after serialization"
+
+/-- Parallel decoded round-trip check: decodes via `deEnvWithCircuitMeta`,
+    compares via `envWireEqBPar`, and deallocates `decoded` in parallel via
+    `parallelDropEnv`. Proved equal to `checkDecodedRoundTripSpec`. -/
+def checkDecodedRoundTripPar (artifact : Env) (cm? : Option CircuitMeta)
+    (bytes : ByteArray) (workers : Nat := 32) : Except String Unit := do
+  let (decoded, cm?') ← deEnvWithCircuitMeta bytes
+  let eqOk := envWireEqBPar artifact decoded workers
+  let eqOk := parallelDropEnv decoded eqOk workers
+  unless eqOk do
+    throw "live cert check: deEnvWithCircuitMeta env mismatch after serialization"
+  unless cm?' == cm? do
+    throw "live cert check: deEnvWithCircuitMeta §7 circuit_meta mismatch after serialization"
+
+theorem checkDecodedRoundTripPar_eq (artifact : Env) (cm? : Option CircuitMeta)
+    (bytes : ByteArray) (workers : Nat) :
+    checkDecodedRoundTripPar artifact cm? bytes workers =
+      checkDecodedRoundTripSpec artifact cm? bytes := by
+  unfold checkDecodedRoundTripPar checkDecodedRoundTripSpec
+  cases deEnvWithCircuitMeta bytes with
+  | error e => rfl
+  | ok p =>
+    rcases p with ⟨decoded, cm?'⟩
+    dsimp only [bind, Except.bind]
+    rw [parallelDropEnv_eq, envWireEqBPar_eq]
 
 /-- Compute section sizes for debugging.
     Returns (blobs, consts, anonHints, names, named, comms). -/
