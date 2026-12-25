@@ -56,8 +56,6 @@ where
 
 open Ix.Cli Ix.Cli.FormalAiur in
 def main (args : List String) : IO UInt32 := do
-  Ix.Cli.FormalAiur.installFixedIxvmKeyAdmissible
-    Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible
   if let ["--check-tiling2", outerDir] := args then
     let dir := System.FilePath.mk outerDir
     let manifestPath := dir / "manifest.json"
@@ -145,7 +143,13 @@ def main (args : List String) : IO UInt32 := do
       let some cs := ixvmCSelected?
         | throw (IO.userError "--with-aggr-c requires an ixvm-c artifact (--ixvm-c or --with-ixvm-c)")
       let cKey ← (← cs.system).key
-      let s ← fixedIxvmAggregationArtifact default registry cKey
+      let admCfg : BatchVerifier.Config := {
+        hooks := {
+          fixedIxvmKeyAdmissible? :=
+            some Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible
+        }
+      }
+      let s ← fixedIxvmAggregationArtifact default registry cKey (vcfg := admCfg)
       pure (some s)
     | none, false => pure none
   let aggrASelected? : Option Selected ← match opts.aggrAPath?, opts.withAggrA with
@@ -156,7 +160,13 @@ def main (args : List String) : IO UInt32 := do
       let some (_, ixvmASel) := (targets.zip selected).find? (·.1 == .ixvm)
         | throw (IO.userError "missing ixvm-a program for --with-aggr-a")
       let aKey ← (← ixvmASel.system).key
-      let s ← fixedIxvmAggregationArtifact default registry aKey
+      let admCfg : BatchVerifier.Config := {
+        hooks := {
+          fixedIxvmKeyAdmissible? :=
+            some Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible
+        }
+      }
+      let s ← fixedIxvmAggregationArtifact default registry aKey (vcfg := admCfg)
       pure (some s)
     | none, false => pure none
   if let some dir := opts.exportDir? then

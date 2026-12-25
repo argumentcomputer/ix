@@ -601,7 +601,114 @@ impl CompileClaimV1 {
   }
 }
 
-/// `Ix 1.0` claim with wire scope `[tag] [major, minor] [validator: TagN(0)]`.
+/// Output commitment kind for [`ElabClaimV1`] (`0..3`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum ElabOutputKindV1 {
+  ParseOnly = 0,
+  AlphaEnv = 1,
+  IxonEnv = 2,
+  SingleConst = 3,
+}
+
+impl ElabOutputKindV1 {
+  pub fn from_u8(v: u8) -> Result<Self, String> {
+    match v {
+      0 => Ok(Self::ParseOnly),
+      1 => Ok(Self::AlphaEnv),
+      2 => Ok(Self::IxonEnv),
+      3 => Ok(Self::SingleConst),
+      _ => Err(format!("ElabClaimV1: invalid output kind {v}")),
+    }
+  }
+}
+
+/// `Ix 0.6.0` unified frontend elaboration claim (`E8 0B | 00 06 03`) over
+/// 64-byte `B2M16` [`AddressV1`] digests.
+///
+/// Base wire size is `135 B` (`2 + 3 + 1 + 1 + 64 + 64`), plus `64 B` per
+/// present optional address (`imports`, `syntax`, `exports`). Bits `0xF0`
+/// (including retired `FLAG_FULL_COMPILER = 0x10`) are rejected fail-closed.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ElabClaimV1 {
+  pub kind: ElabOutputKindV1,
+  pub seed_prelude: bool,
+  pub source_addr: AddressV1,
+  pub output_addr: AddressV1,
+  pub imports_addr: Option<AddressV1>,
+  pub syntax_addr: Option<AddressV1>,
+  pub exports_addr: Option<AddressV1>,
+}
+
+impl ElabClaimV1 {
+  pub const FLAG_SEED_PRELUDE: u8 = 0x01;
+  pub const FLAG_HAS_IMPORTS: u8 = 0x02;
+  pub const FLAG_HAS_SYNTAX: u8 = 0x04;
+  pub const FLAG_HAS_EXPORTS: u8 = 0x08;
+  pub const FLAG_RESERVED_MASK: u8 = 0xF0;
+  pub const BASE_WIRE_SIZE: usize = 135;
+
+  pub fn flags_byte(&self) -> u8 {
+    (if self.seed_prelude { Self::FLAG_SEED_PRELUDE } else { 0 })
+      | (if self.imports_addr.is_some() { Self::FLAG_HAS_IMPORTS } else { 0 })
+      | (if self.syntax_addr.is_some() { Self::FLAG_HAS_SYNTAX } else { 0 })
+      | (if self.exports_addr.is_some() { Self::FLAG_HAS_EXPORTS } else { 0 })
+  }
+
+  pub fn put(&self, buf: &mut Vec<u8>) {
+    buf.push(self.kind as u8);
+    buf.push(self.flags_byte());
+    put_addr_v1(&self.source_addr, buf);
+    put_addr_v1(&self.output_addr, buf);
+    if let Some(ref a) = self.imports_addr {
+      put_addr_v1(a, buf);
+    }
+    if let Some(ref a) = self.syntax_addr {
+      put_addr_v1(a, buf);
+    }
+    if let Some(ref a) = self.exports_addr {
+      put_addr_v1(a, buf);
+    }
+  }
+
+  pub fn get(buf: &mut &[u8]) -> Result<Self, String> {
+    let kind = ElabOutputKindV1::from_u8(get_u8(buf)?)?;
+    let flags = get_u8(buf)?;
+    if (flags & Self::FLAG_RESERVED_MASK) != 0 {
+      return Err(format!(
+        "ElabClaimV1: reserved/retired flag bits set in {flags:#x} (flags & 0xF0 must be 0)"
+      ));
+    }
+    let source_addr = get_addr_v1(buf)?;
+    let output_addr = get_addr_v1(buf)?;
+    let imports_addr = if (flags & Self::FLAG_HAS_IMPORTS) != 0 {
+      Some(get_addr_v1(buf)?)
+    } else {
+      None
+    };
+    let syntax_addr = if (flags & Self::FLAG_HAS_SYNTAX) != 0 {
+      Some(get_addr_v1(buf)?)
+    } else {
+      None
+    };
+    let exports_addr = if (flags & Self::FLAG_HAS_EXPORTS) != 0 {
+      Some(get_addr_v1(buf)?)
+    } else {
+      None
+    };
+    Ok(Self {
+      kind,
+      seed_prelude: (flags & Self::FLAG_SEED_PRELUDE) != 0,
+      source_addr,
+      output_addr,
+      imports_addr,
+      syntax_addr,
+      exports_addr,
+    })
+  }
+}
+
+/// `Ix 0.6.0` claim with wire scope `[tag] [0x00, 0x06] [validator: TagN(0)]`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ClaimV1 {
   Eval {
@@ -637,6 +744,7 @@ pub enum ClaimV1 {
     binding: AddressV1,
   },
   Compile(CompileClaimV1),
+  Elab(ElabClaimV1),
 }
 
 fn validator_for_variant_v1(variant: u64) -> u8 {
@@ -719,6 +827,7 @@ impl ClaimV1 {
       Self::Catalog { .. } => VARIANT_CATALOG_CLAIM,
       Self::Binding { .. } => VARIANT_BINDING_CLAIM,
       Self::Compile(_) => VARIANT_COMPILE_CLAIM,
+      Self::Elab(_) => VARIANT_ELAB_CLAIM,
     }
   }
 
@@ -782,6 +891,7 @@ impl ClaimV1 {
         put_addr_v1(binding, buf);
       },
       Self::Compile(cc) => cc.put(buf),
+      Self::Elab(ec) => ec.put(buf),
     }
   }
 
@@ -808,9 +918,6 @@ impl ClaimV1 {
     }
     if tag.value == VARIANT_RESOURCE_CLAIM_RETIRED {
       return Err(format!("ClaimV1: variant {} (resource claim) is retired", tag.value));
-    }
-    if tag.value == VARIANT_ELAB_CLAIM {
-      return Err("ClaimV1: E8 0B elab claim handled by ElabClaim codec".into());
     }
     let (_, validator) = get_scope_v1(tag.value, buf, max_minor)?;
     let assumed = validator == VALIDATOR_ERASED_LEAN_ASSUMED;
@@ -855,6 +962,7 @@ impl ClaimV1 {
         binding: get_addr_v1(buf)?,
       }),
       VARIANT_COMPILE_CLAIM => Ok(Self::Compile(CompileClaimV1::get(buf)?)),
+      VARIANT_ELAB_CLAIM => Ok(Self::Elab(ElabClaimV1::get(buf)?)),
       v => Err(format!("ClaimV1::get_v1: invalid claim variant {v}")),
     }
   }
@@ -948,6 +1056,15 @@ mod tests {
         policy: CompilePolicyV1::ZeroRc,
         abi_arity: 3,
         elf_hash: a1(b"elf"),
+      }),
+      ClaimV1::Elab(ElabClaimV1 {
+        kind: ElabOutputKindV1::IxonEnv,
+        seed_prelude: true,
+        source_addr: a1(b"elab-src"),
+        output_addr: a1(b"elab-out"),
+        imports_addr: Some(a1(b"elab-imp")),
+        syntax_addr: Some(a1(b"elab-stx")),
+        exports_addr: Some(a1(b"elab-exp")),
       }),
     ];
 

@@ -2820,6 +2820,87 @@ def CompileClaimV1.get : GetM CompileClaimV1 := do
   let elfHash ← getAddrV1
   return { env, roleTable, target, policy, abiArity, elfHash }
 
+/-- `Ix 0.6.0` unified content-addressed elaboration claim (`E8 0B | 00 06 03`)
+over 64-byte `B2M16` `AddressV1` digests.
+
+Wire layout (`135 B` base, up to `327 B` with all three optional addresses):
+`[0xE8, 0x0B] [0x00, 0x06, 0x03] [kind: u8 (0..3)] [flags: u8 (0x00..0x0F)]
+ [sourceAddr: 64B] [outputAddr: 64B]
+ [importsAddr?: 64B] [syntaxAddr?: 64B] [exportsAddr?: 64B]`
+
+`FLAG_FULL_COMPILER` (`0x10`) and bits `0x20..0x80` are retired/reserved and
+strictly rejected (`flags &&& 0xF0 == 0`). -/
+structure ElabClaimV1 where
+  kind : Ixon.ElabOutputKind := .alphaEnv
+  seedPrelude : Bool := true
+  sourceAddr : AddressV1
+  outputAddr : AddressV1
+  importsAddr : Option AddressV1 := none
+  syntaxAddr : Option AddressV1 := none
+  exportsAddr : Option AddressV1 := none
+  deriving BEq, Repr, Inhabited
+
+namespace ElabClaimV1
+
+def FLAG_SEED_PRELUDE : UInt8 := 0x01
+def FLAG_HAS_IMPORTS  : UInt8 := 0x02
+def FLAG_HAS_SYNTAX   : UInt8 := 0x04
+def FLAG_HAS_EXPORTS  : UInt8 := 0x08
+def FLAG_RESERVED_MASK : UInt8 := 0xF0
+
+def flagsByte (c : ElabClaimV1) : UInt8 :=
+  (if c.seedPrelude then FLAG_SEED_PRELUDE else 0) |||
+  (if c.importsAddr.isSome then FLAG_HAS_IMPORTS else 0) |||
+  (if c.syntaxAddr.isSome then FLAG_HAS_SYNTAX else 0) |||
+  (if c.exportsAddr.isSome then FLAG_HAS_EXPORTS else 0)
+
+def WF (c : ElabClaimV1) : Prop :=
+  c.sourceAddr.hash.size = 64 ∧
+  c.outputAddr.hash.size = 64 ∧
+  (∀ a, c.importsAddr = some a → a.hash.size = 64) ∧
+  (∀ a, c.syntaxAddr = some a → a.hash.size = 64) ∧
+  (∀ a, c.exportsAddr = some a → a.hash.size = 64)
+
+def putFlagOptAddrV1 : Option AddressV1 → PutM Unit
+  | none => pure ()
+  | some a => putAddrV1 a
+
+def getFlagOptAddrV1 (present : Bool) : GetM (Option AddressV1) :=
+  if present then some <$> getAddrV1 else pure none
+
+def put (c : ElabClaimV1) : PutM Unit := do
+  putU8 c.kind.toU8
+  putU8 c.flagsByte
+  putAddrV1 c.sourceAddr
+  putAddrV1 c.outputAddr
+  putFlagOptAddrV1 c.importsAddr
+  putFlagOptAddrV1 c.syntaxAddr
+  putFlagOptAddrV1 c.exportsAddr
+
+def get : GetM ElabClaimV1 := do
+  let kindByte ← getU8
+  let some kind := Ixon.ElabOutputKind.ofU8? kindByte
+    | throw s!"ElabClaimV1.get: invalid output kind {kindByte}"
+  let flags ← getU8
+  if (flags &&& FLAG_RESERVED_MASK) != 0 then
+    throw s!"ElabClaimV1.get: reserved/retired flag bits set in {flags} (flags &&& 0xF0 must be 0)"
+  let sourceAddr ← getAddrV1
+  let outputAddr ← getAddrV1
+  let importsAddr ← getFlagOptAddrV1 ((flags &&& FLAG_HAS_IMPORTS) != 0)
+  let syntaxAddr ← getFlagOptAddrV1 ((flags &&& FLAG_HAS_SYNTAX) != 0)
+  let exportsAddr ← getFlagOptAddrV1 ((flags &&& FLAG_HAS_EXPORTS) != 0)
+  return {
+    kind
+    seedPrelude := (flags &&& FLAG_SEED_PRELUDE) != 0
+    sourceAddr
+    outputAddr
+    importsAddr
+    syntaxAddr
+    exportsAddr
+  }
+
+end ElabClaimV1
+
 /-- `Ix 0.6.0` claim with wire scope `[tag] [0x00, 0x06] [validator: TagN(0)]`,
 matching `crates/ixon/src/claim_v1.rs` bit-for-bit. -/
 inductive ClaimV1 where
@@ -2831,6 +2912,7 @@ inductive ClaimV1 where
   | catalog (members : AddressV1)
   | binding (spec binding : AddressV1)
   | compile (c : CompileClaimV1)
+  | «elab» (e : ElabClaimV1)
   deriving BEq, Repr, Inhabited
 
 def variantOf : ClaimV1 → UInt64
@@ -2842,6 +2924,7 @@ def variantOf : ClaimV1 → UInt64
   | .catalog .. => Ix.Claim.VARIANT_CATALOG_CLAIM
   | .binding .. => Ix.Claim.VARIANT_BINDING_CLAIM
   | .compile .. => Ix.Claim.VARIANT_COMPILE_CLAIM
+  | .elab .. => Ix.Claim.VARIANT_ELAB_CLAIM
 
 def validatorOf : ClaimV1 → UInt8
   | .checkEnv ctx .. =>
@@ -2916,6 +2999,7 @@ def put (claim : ClaimV1) (ver : Ix.IxVersion := Ix.IxVersion.current) : PutM Un
   | .catalog members => putAddrV1 members
   | .binding spec bound => do putAddrV1 spec; putAddrV1 bound
   | .compile cc => CompileClaimV1.put cc
+  | .elab ec => ElabClaimV1.put ec
 
 def get (maxMinor? : Option UInt8 := none) : GetM ClaimV1 := do
   let tag ← getTagN 4
@@ -2944,6 +3028,8 @@ def get (maxMinor? : Option UInt8 := none) : GetM ClaimV1 := do
     return .binding (← getAddrV1) (← getAddrV1)
   else if tag.value == Ix.Claim.VARIANT_COMPILE_CLAIM then
     return .compile (← CompileClaimV1.get)
+  else if tag.value == Ix.Claim.VARIANT_ELAB_CLAIM then
+    return .elab (← ElabClaimV1.get)
   else
     throw s!"ClaimV1.get: invalid claim variant {tag.value}"
 
@@ -2959,6 +3045,35 @@ def commit (c : ClaimV1) : AddressV1 :=
 
 theorem commit_size (c : ClaimV1) : (commit c).hash.size = 64 :=
   AddressV1.b2m16Pure_size _
+
+/-- Base wire size (`135 B`) for an `ElabClaimV1` with no optional addresses. -/
+def ElabClaimV1.baseWireSize : Nat := 135
+
+theorem ElabClaimV1.ser_base_size (ec : ElabClaimV1)
+    (hsrc : ec.sourceAddr.hash.size = 64) (hout : ec.outputAddr.hash.size = 64)
+    (himp : ec.importsAddr = none) (hstx : ec.syntaxAddr = none) (hexp : ec.exportsAddr = none) :
+    (ser (.elab ec)).size = 135 := by
+  have hvar : variantOf (.elab ec) = 19 := rfl
+  have hval : validatorOf (.elab ec) = 3 := rfl
+  have hhdr1 : putTagN 4 Ix.Claim.FLAG_CLAIM 19 = (putU8 0xE8 >>= fun _ => putU8 0x0B) := by
+    simp [putTagN, tagNEnd1, tagNEnd2, tagNHeader, Ix.Claim.FLAG_CLAIM]
+  have hhdr2 : putTagN 0 0 (UInt8.toUInt64 3) = putU8 0x03 := by
+    simp [putTagN, tagNEnd1, tagNHeader]
+  unfold ser ClaimV1.put putScopeV1 ElabClaimV1.put ElabClaimV1.putFlagOptAddrV1 putAddrV1
+  rw [hvar, hval, hhdr1, hhdr2]
+  dsimp only
+  rw [himp, hstx, hexp]
+  simp [runPut, putU8, putBytes, IxVersion.toBytes, IxVersion.current,
+    Bind.bind, StateT.bind, StateT.run, StateT.modifyGet, Pure.pure, StateT.pure,
+    ByteArray.size_push, ByteArray.size_append, ByteArray.emptyWithCapacity, hsrc, hout]
+  rfl
+
+/-- Compute the 64-byte `B2M16` commitment digest of an `ElabClaimV1`. -/
+def ElabClaimV1.commitV1 (ec : ElabClaimV1) : AddressV1 :=
+  commit (.elab ec)
+
+theorem ElabClaimV1.commitV1_size (ec : ElabClaimV1) : ec.commitV1.hash.size = 64 :=
+  commit_size (.elab ec)
 
 end Ix.ClaimV1
 

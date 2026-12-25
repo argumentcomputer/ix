@@ -1,4 +1,5 @@
 import Ix.Cli.FormalAggregate
+import Ix.Cli.IxProdBundle
 import Ix.Cli.PureStarkVerifierKernel
 
 /-! `formal-aiur-tests pins [ROOT]`: acceptance against the pinned verifying
@@ -165,6 +166,7 @@ def run (root : String) (fixed := false) (ixvmA := false) : IO Unit := do
           let ixvmASel ← Selected.load registry ixvmAPath
           let ixvmAKey ← (← ixvmASel.system).key
           fixedIxvmAggregationArtifactPath default ixvmAKey (allowExternalOverride := false)
+            (vcfg := { hooks := Ix.Cli.IxProdBundle.prodHooks })
       let aggrSelected ← Selected.load registry aggrPath
       let aggrSystem ← aggrSelected.system
       let aggrId ← FormalAggregate.identity aggrSystem true
@@ -176,6 +178,7 @@ def run (root : String) (fixed := false) (ixvmA := false) : IO Unit := do
       let some pin ← FormalKeys.pinned? FormalKeys.compiledAggrProgram
         | throw (IO.userError "missing aggregation-c pin")
       let ctx ← FormalAggregate.verifyContext default
+        (vcfg := { hooks := Ix.Cli.IxProdBundle.prodHooks })
       unless ctx.compiledIxvm && ctx.fixedIxvmVk && !ctx.uncertified do
         throw (IO.userError "expected the pinned compiled fixed-key verifier")
       FormalKeys.checkCompiledAggrPin pin ctx.aggr.key ctx.aggr.index
@@ -192,7 +195,8 @@ def run (root : String) (fixed := false) (ixvmA := false) : IO Unit := do
       pure (aggr, allowed)
   let claim := Ix.Claim.ser wrapper.claim
   let verifies (blob : ByteArray) : IO Bool := do
-    match ← (Ix.Cli.PureStarkVerifier.verifyAggrRawProof aggr.key blob aggr.index claim raw).toBaseIO with
+    match ← (Ix.Cli.PureStarkVerifier.verifyAggrRawProof aggr.key blob aggr.index claim raw
+      Ix.Cli.IxProdBundle.prodHooks.pureStark?).toBaseIO with
     | .ok () => pure true
     | .error _ => pure false
   unless ← verifies allowed do

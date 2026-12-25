@@ -10,13 +10,13 @@ import Ix.Cert.MultiStark.OuterClaimTiling2Pinned
 import Ix.Cert.MultiStark.FixedIxvmKeyCheck
 import Ix.Cli.BatchVerifier
 import Ix.Cli.BatchVerifierOnce
-import Ix.Cli.FormalAiur
 
 /-! # The Lean batch verifier, for the command line
 
-`Ix.Cli.BatchVerifier` decides acceptance of batch proofs in `ix verify` with the Lean checks it
-receives at startup, because `Ix.Cert.MultiStark` is outside the module system. This file hands
-it the byte-limited decode-once equivalent of `Ix.Cert.MultiStark.Pinned.ixVerifyAccepts` (acceptance by
+`Ix.Cli.BatchVerifier` decides acceptance of batch proofs in `ix verify` with the immutable Lean
+`Hooks` constructed here and threaded by `Ix.Cli.IxProdBundle`, because `Ix.Cert.MultiStark` is
+outside the module system. This file supplies the byte-limited decode-once equivalent of
+`Ix.Cert.MultiStark.Pinned.ixVerifyAccepts` (acceptance by
 `Ix.Cert.MultiStark.verifyBatchBytes` of a key that passes every key hypothesis of the
 field-balance statements, `ixVerifyAccepts_spec`) and
 `Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyCheck` (CertiFRI's bundled key checker on the
@@ -131,23 +131,21 @@ def verifyEp1ClaimTiling2 (profile : String) (vkBytes rawClaimBytes proofBytes :
       vkBytes rawClaimBytes proofBytes
   | _ => false
 
-/-- Hand the Lean checks to the command line. -/
-def install : IO Unit := do
-  Ix.Cli.StarkShrinker.wideKeyDerivationRef.set (some deriveWideKey)
-  Ix.Cli.BatchVerifier.install fun key claims proof =>
+/-- Immutable Lean batch/outer verifier hooks (zero mutable `IO.Ref` globals). -/
+def hooks : Ix.Cli.BatchVerifier.Hooks where
+  verifier? := some fun key claims proof =>
     Ix.Cert.MultiStark.Pinned.ixVerifyOnce key claims proof
-  Ix.Cli.BatchVerifier.installQrom64
-    Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23
-  Ix.Cli.BatchVerifier.installFixed Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyCheck
-  Ix.Cli.BatchVerifier.installFixedKeyOnly Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyOnlyCheck
-  Ix.Cli.BatchVerifier.installOuter Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict
-  Ix.Cli.BatchVerifier.installOuterKey Ix.Cert.MultiStark.OuterCompact.outerKeyChecks
-  Ix.Cli.BatchVerifier.installOuterPinnedKey Ix.Cert.MultiStark.OuterCompact.outerKeyChecksPinnedVk
-  Ix.Cli.BatchVerifier.installOuterClaimWide outerClaimOkWideCompatWithEntry
-  Ix.Cli.BatchVerifier.installOuterClaimTiling2 outerClaimOkTiling2CheckedAdapter
-  Ix.Cli.FormalAiur.installFixedIxvmKeyAdmissible
-    Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible
-  Ix.Cli.BatchVerifier.installOuterClaim1HopVerifier verifyEp1Claim1Hop
-  Ix.Cli.BatchVerifier.installOuterClaimTiling2Verifier verifyEp1ClaimTiling2
+  qrom64Verifier? := some Ix.Cert.MultiStark.BatchLogDeg23.verifyBatchBytesPinnedLogDeg23
+  fixedChecker? := some Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyCheck
+  fixedKeyOnlyChecker? := some Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyOnlyCheck
+  outerClaimWideChecker? := some outerClaimOkWideCompatWithEntry
+  outerClaimTiling2Checker? := some outerClaimOkTiling2CheckedAdapter
+  outerChecker? := some Ix.Cert.MultiStark.OuterCompact.outerAcceptsStrict
+  outerKeyChecker? := some Ix.Cert.MultiStark.OuterCompact.outerKeyChecks
+  outerPinnedKeyChecker? := some Ix.Cert.MultiStark.OuterCompact.outerKeyChecksPinnedVk
+  outerClaim1HopVerifier? := some verifyEp1Claim1Hop
+  outerClaimTiling2Verifier? := some verifyEp1ClaimTiling2
+  deriveWideKey? := some deriveWideKey
+  fixedIxvmKeyAdmissible? := some Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible
 
 end Ix.Cli.BatchVerifierLean

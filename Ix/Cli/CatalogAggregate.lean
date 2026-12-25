@@ -287,7 +287,8 @@ def catalogTheoremLine (vctx : FormalAggregate.VerifyContext)
 /-- `ix verify --aggregate <root> --ixc <cat.ixc>`: recompute the catalog's
 root claim from its manifest and pieces, check that each proof states it, and
 verify each proof. -/
-def verifyCatalog (p : Cli.Parsed) (ixc : String) : IO UInt32 := do
+def verifyCatalog (p : Cli.Parsed) (ixc : String) (vcfg : BatchVerifier.Config := {}) :
+    IO UInt32 := do
   if p.hasFlag "require-theorem" then
     IO.eprintln "refused: --require-theorem requires a proof from catalog verifier acceptance"
     return 1
@@ -342,12 +343,12 @@ def verifyCatalog (p : Cli.Parsed) (ixc : String) : IO UInt32 := do
     let piece := (System.FilePath.mk ixc / s!"{m.label}.ixe").toString
     try
       let statement ← ClaimPolicy.admit p m.claim
-        (envs := do return [← TableAdmission.readEnv piece]) (route := prelimRoute)
+        (envs := do return [← TableAdmission.readEnv piece]) (route := prelimRoute) (vcfg := vcfg)
       memberStatements := memberStatements.push (m.label, m.claim, statement)
     catch e =>
       IO.eprintln s!"error: member {m.label}: {e}"
       return 1
-  let vctx ← FormalAggregate.verifyContext p
+  let vctx ← FormalAggregate.verifyContext p vcfg
   let liveRoute := catalogMemberRoute (some vctx) (compressed := anyCompressed)
     (zk := allCompressedZk) (devKeysOuter := devKeysOuter)
   for (label, claim, prelimStmt) in memberStatements do
@@ -356,7 +357,7 @@ def verifyCatalog (p : Cli.Parsed) (ixc : String) : IO UInt32 := do
       else
         let piece := (System.FilePath.mk ixc / s!"{label}.ixe").toString
         ClaimPolicy.admit p claim (envs := do return [← TableAdmission.readEnv piece])
-          (route := liveRoute)
+          (route := liveRoute) (vcfg := vcfg)
     IO.println s!"[catalog] member {label} admitted, claim {Ix.Claim.commit claim}:\n{statement}"
   let memberClaims := members.map (·.1.claim)
   let constants := members.foldl (fun n m => n + m.2.2) 0

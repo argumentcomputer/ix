@@ -265,7 +265,7 @@ to `ix margin export` or `ix margin verify` (`IX-35`), forwarding caller
 verification flags and refusing unverified, non-`CheckEnv`, or policy-violating
 proofs fail-closed. -/
 private def verifyCheckEnvBackingProof (p : Cli.Parsed) (input : String)
-    (devMode : Bool := false) : IO (Address × Address) := do
+    (devMode : Bool := false) (hooks : BatchVerifier.Hooks := {}) : IO (Address × Address) := do
   let (proofAddr, wrapper) ← Compression.readProofInput input
   let .checkEnv _ root _ := wrapper.claim
     | throw <| IO.userError s!"proof {proofAddr} does not bundle a CheckEnv claim"
@@ -288,7 +288,8 @@ private def verifyCheckEnvBackingProof (p : Cli.Parsed) (input : String)
       if parsed.hasFlag flag then
         throw <| IO.userError s!"--{flag} applies only to lean-tiling2-v1 IXSTARK6 v3 envelopes"
   if isDirect then
-    let rc ← if devMode then VerifyCmd.runDevVerifyCmd parsed else VerifyCmd.runVerifyCmd parsed
+    let rc ← if devMode then VerifyCmd.runDevVerifyCmdWith hooks parsed
+             else VerifyCmd.runVerifyCmdWith hooks parsed
     unless rc == 0 do
       throw <| IO.userError s!"backing IxVM proof {proofAddr} failed verification \
         (see verify error above; direct proofs must be stored at {proofAddr})"
@@ -296,7 +297,7 @@ private def verifyCheckEnvBackingProof (p : Cli.Parsed) (input : String)
   FormalAiur.rejectIxvmACompiledConflict parsed
   FormalAiur.rejectVerifyEnvVars parsed
   let _ ← IO.ofExcept (ClaimPolicy.ofParsedChecked parsed)
-  BatchVerifier.select parsed
+  let vcfg := BatchVerifier.Config.select parsed hooks
   if parsed.hasFlag BatchVerifier.qrom64Flag && parsed.hasFlag BatchVerifier.rustFlag then
     throw <| IO.userError s!"--{BatchVerifier.qrom64Flag} cannot be combined with \
       --{BatchVerifier.rustFlag} (--{BatchVerifier.qrom64Flag} requires Lean verifier \
@@ -335,18 +336,19 @@ private def verifyCheckEnvBackingProof (p : Cli.Parsed) (input : String)
     else
       if isShrunk then .compressed (devKeysOuter := devKeysOuter) else .aggregate
   let _ ← ClaimPolicy.admit parsed wrapper.claim (envs := pure tableEnvs) (route := prelimRoute)
+    (vcfg := vcfg)
   if isShrunk then
-    let vctx ← FormalAggregate.verifyContext parsed
+    let vctx ← FormalAggregate.verifyContext parsed vcfg
     let stmt ← ClaimPolicy.admit parsed wrapper.claim (envs := pure tableEnvs)
-      (route := vctx.route true (zk := isZk) (devKeysOuter := devKeysOuter))
+      (route := vctx.route true (zk := isZk) (devKeysOuter := devKeysOuter)) (vcfg := vcfg)
     let rc ← FormalAggregate.verifyShrunkProofWith parsed proofAddr wrapper stmt (some vctx)
     unless rc == 0 do
       throw <| IO.userError s!"backing shrunk STARK proof {proofAddr} failed verification"
   else
     FormalAiur.checkDevKeysIxvmGuard parsed
-    let vctx ← FormalAggregate.verifyContext parsed
+    let vctx ← FormalAggregate.verifyContext parsed vcfg
     let _ ← ClaimPolicy.admit parsed wrapper.claim (envs := pure tableEnvs)
-      (route := vctx.route false)
+      (route := vctx.route false) (vcfg := vcfg)
     FormalAggregate.verifyAggrWrapper vctx wrapper
   return (proofAddr, root)
 
@@ -362,7 +364,8 @@ private def readInclusionBytes (input : String) : IO ByteArray := do
 
 /-! ## `ix margin export` -/
 
-private def runMarginExportCore (devMode : Bool) (p : Cli.Parsed) : IO UInt32 := do
+private def runMarginExportCore (devMode : Bool) (p : Cli.Parsed)
+    (hooks : BatchVerifier.Hooks := {}) : IO UInt32 := do
   try
     unless p.hasFlag "proof" do
       rejectBackingVerifyFlagsWithoutProof p
@@ -383,7 +386,8 @@ private def runMarginExportCore (devMode : Bool) (p : Cli.Parsed) : IO UInt32 :=
         throw <| IO.userError
           s!"exported table root {table.root} does not match expected --root {expected}"
     if let some proofFlag := p.flag? "proof" then
-      let (proofAddr, claimRoot) ← verifyCheckEnvBackingProof p (proofFlag.as! String) (devMode := devMode)
+      let (proofAddr, claimRoot) ← verifyCheckEnvBackingProof p (proofFlag.as! String)
+        (devMode := devMode) (hooks := hooks)
       if claimRoot != table.root then
         throw <| IO.userError
           s!"proof {proofAddr} commits to CheckEnv root {claimRoot}, which does not match exported table root {table.root}"
@@ -406,15 +410,22 @@ private def runMarginExportCore (devMode : Bool) (p : Cli.Parsed) : IO UInt32 :=
     IO.eprintln s!"margin export: {err}"
     return exitError
 
+def runMarginExportWith (hooks : BatchVerifier.Hooks) (p : Cli.Parsed) : IO UInt32 :=
+  runMarginExportCore false p hooks
+
+def runDevMarginExportWith (hooks : BatchVerifier.Hooks) (p : Cli.Parsed) : IO UInt32 :=
+  runMarginExportCore true p hooks
+
 def runMarginExport (p : Cli.Parsed) : IO UInt32 :=
-  runMarginExportCore false p
+  runMarginExportWith {} p
 
 def runDevMarginExport (p : Cli.Parsed) : IO UInt32 :=
-  runMarginExportCore true p
+  runDevMarginExportWith {} p
 
-def marginExportCmd : Cli.Cmd :=
+def marginExportCmdWith (hooks : BatchVerifier.Hooks) : Cli.Cmd :=
+  let handler := runMarginExportWith hooks
   withFlags `[Cli|
-    "export" VIA runMarginExport;
+    "export" VIA handler;
     "Curate and export a canonical table of up to 256 constants (257 B inclusion proofs <= 262 B Fermat margin budget; use --max 128 for embedded-leaf proofs)."
 
     FLAGS:
@@ -503,7 +514,8 @@ private def reportMarginVerify (_asJson proofVerified : Bool) (mode : String)
     IO.println s!"unauthenticated: {kind} matches unverified root (not backed by a verified proof; {byteCount} B <= {fermatMarginBudget} B, index={idx}, depth={depth}, leaf={leaf}, root={root})"
   return if proofVerified then exitOk else exitUnauthenticated
 
-private def runMarginVerifyCore (devMode : Bool) (p : Cli.Parsed) : IO UInt32 := do
+private def runMarginVerifyCore (devMode : Bool) (p : Cli.Parsed)
+    (hooks : BatchVerifier.Hooks := {}) : IO UInt32 := do
   try
     let some incArg := p.positionalArg? "inclusion"
       | throw <| IO.userError "must specify <inclusion> (binary proof file path or hex string)"
@@ -517,7 +529,8 @@ private def runMarginVerifyCore (devMode : Bool) (p : Cli.Parsed) : IO UInt32 :=
         let r ← addrOfHex! "root" (rf.as! String)
         let mut verified := false
         if let some pf := p.flag? "proof" then
-          let (proofAddr, claimRoot) ← verifyCheckEnvBackingProof p (pf.as! String) (devMode := devMode)
+          let (proofAddr, claimRoot) ← verifyCheckEnvBackingProof p (pf.as! String)
+            (devMode := devMode) (hooks := hooks)
           if claimRoot != r then
             throw <| IO.userError
               s!"proof {proofAddr} commits to root {claimRoot}, mismatching --root {r}"
@@ -588,15 +601,22 @@ private def runMarginVerifyCore (devMode : Bool) (p : Cli.Parsed) : IO UInt32 :=
     IO.eprintln s!"margin verify: {err}"
     return exitError
 
+def runMarginVerifyWith (hooks : BatchVerifier.Hooks) (p : Cli.Parsed) : IO UInt32 :=
+  runMarginVerifyCore false p hooks
+
+def runDevMarginVerifyWith (hooks : BatchVerifier.Hooks) (p : Cli.Parsed) : IO UInt32 :=
+  runMarginVerifyCore true p hooks
+
 def runMarginVerify (p : Cli.Parsed) : IO UInt32 :=
-  runMarginVerifyCore false p
+  runMarginVerifyWith {} p
 
 def runDevMarginVerify (p : Cli.Parsed) : IO UInt32 :=
-  runMarginVerifyCore true p
+  runDevMarginVerifyWith {} p
 
-def marginVerifyCmd : Cli.Cmd :=
+def marginVerifyCmdWith (hooks : BatchVerifier.Hooks) : Cli.Cmd :=
+  let handler := runMarginVerifyWith hooks
   withFlags `[Cli|
-    verify VIA runMarginVerify;
+    verify VIA handler;
     "Verify a compact canonical Merkle inclusion proof (binary file or hex string) against a CheckEnv proof (exits 0), or check inclusion against an unauthenticated root or margin table (exits 6)."
 
     FLAGS:
@@ -612,15 +632,23 @@ def marginVerifyCmd : Cli.Cmd :=
       inclusion : String; "Compact binary inclusion proof file path or hex-encoded proof bytes."
   ] (#[jsonFlag] ++ backingProofVerifyFlags)
 
-def devMarginExportCmd : Cli.Cmd :=
-  let c := renameCmd (withFlags marginExportCmd devBackingProofVerifyFlags) "export"
-    (some "Developer variant of `ix margin export` enabling `--dev-keys`, `--allow-uncertified-ixvm`, and `--rust-verifier` alongside `--proof` (not production-secure).")
-  .init c.meta runDevMarginExport c.subCmds c.extension?
+def marginExportCmd : Cli.Cmd := marginExportCmdWith {}
 
-def devMarginVerifyCmd : Cli.Cmd :=
-  let c := renameCmd (withFlags marginVerifyCmd devBackingProofVerifyFlags) "verify"
+def marginVerifyCmd : Cli.Cmd := marginVerifyCmdWith {}
+
+def devMarginExportCmdWith (hooks : BatchVerifier.Hooks) : Cli.Cmd :=
+  let c := renameCmd (withFlags (marginExportCmdWith hooks) devBackingProofVerifyFlags) "export"
+    (some "Developer variant of `ix margin export` enabling `--dev-keys`, `--allow-uncertified-ixvm`, and `--rust-verifier` alongside `--proof` (not production-secure).")
+  .init c.meta (runDevMarginExportWith hooks) c.subCmds c.extension?
+
+def devMarginVerifyCmdWith (hooks : BatchVerifier.Hooks) : Cli.Cmd :=
+  let c := renameCmd (withFlags (marginVerifyCmdWith hooks) devBackingProofVerifyFlags) "verify"
     (some "Developer variant of `ix margin verify` enabling `--dev-keys`, `--allow-uncertified-ixvm`, and `--rust-verifier` alongside `--proof` (not production-secure).")
-  .init c.meta runDevMarginVerify c.subCmds c.extension?
+  .init c.meta (runDevMarginVerifyWith hooks) c.subCmds c.extension?
+
+def devMarginExportCmd : Cli.Cmd := devMarginExportCmdWith {}
+
+def devMarginVerifyCmd : Cli.Cmd := devMarginVerifyCmdWith {}
 
 /-! ## Top-level `ix margin` -/
 
@@ -631,21 +659,30 @@ def runMargin (p : Cli.Parsed) : IO UInt32 := do
 end Ix.Cli.MarginCmd
 
 open Ix.Cli.MarginCmd in
-def marginCmd : Cli.Cmd := `[Cli|
-  margin VIA runMargin;
-  "Curate 256-constant export tables and generate/verify compact Merkle inclusion proofs (257 B for 256 constants, fitting Fermat's 262-byte margin note; 257 B for 128 constants with --embed-leaf)."
+def marginCmdWith (hooks : Ix.Cli.BatchVerifier.Hooks) : Cli.Cmd :=
+  let expCmd := marginExportCmdWith hooks
+  let verCmd := marginVerifyCmdWith hooks
+  `[Cli|
+    margin VIA runMargin;
+    "Curate 256-constant export tables and generate/verify compact Merkle inclusion proofs (257 B for 256 constants, fitting Fermat's 262-byte margin note; 257 B for 128 constants with --embed-leaf)."
 
-  SUBCOMMANDS:
-    marginExportCmd;
-    marginProveCmd;
-    marginVerifyCmd
-]
+    SUBCOMMANDS:
+      expCmd;
+      marginProveCmd;
+      verCmd
+  ]
+
+open Ix.Cli.MarginCmd in
+def marginCmd : Cli.Cmd := marginCmdWith {}
 
 open Ix.Cli.MarginCmd Ix.Cli.Options in
-def devMarginCmd : Cli.Cmd :=
+def devMarginCmdWith (hooks : Ix.Cli.BatchVerifier.Hooks) : Cli.Cmd :=
   mkGroupCmd
     "margin"
     "Developer variant of `ix margin` enabling `--dev-keys`, `--allow-uncertified-ixvm`, and `--rust-verifier` on `export` and `verify` (not production-secure)."
-    #[devMarginExportCmd, devMarginVerifyCmd]
+    #[devMarginExportCmdWith hooks, devMarginVerifyCmdWith hooks]
+
+open Ix.Cli.MarginCmd Ix.Cli.Options in
+def devMarginCmd : Cli.Cmd := devMarginCmdWith {}
 
 end

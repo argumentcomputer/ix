@@ -19,7 +19,8 @@ Covers:
 4. Handwritten direct route (`R07`): `theoremApplies` returns `false` and `theoremLine` begins
    with `"theorem: none"` (while retaining `IxVM.Refinement.Endpoint.circuitComposed` in
    explanatory prose); `admitPure` / `admit` refuse under `--require-theorem`; aggregation
-   lines no longer describe `ChildKnowledgeAfter` as `"heuristic per-level error"`.
+   lines no longer mention `heuristic per-level error` or stale `ChildKnowledgeAfter` and note
+   the relativized-ROM model.
 5. `admitDynamicBytes` and `statementDynamicBytes`: `checkPinnedLiteralRoles` runs for every
    non-default concrete role table, and `verifierMode` propagates into `statementDynamicBytes`
    without emitting a duplicate `theorem:` line.
@@ -62,10 +63,7 @@ private def parseDevVerify (args : List String) : IO Cli.Parsed := do
   | .ok (_, parsed) => pure parsed
   | .error _ => throw (IO.userError s!"claim-policy-negative: failed to parse dev verify args {args}")
 
-private def withMode (m : BatchVerifier.Mode) (act : IO α) : IO α := do
-  let saved ← BatchVerifier.modeRef.get
-  BatchVerifier.modeRef.set m
-  try act finally BatchVerifier.modeRef.set saved
+private def cfgFor (m : BatchVerifier.Mode) : BatchVerifier.Config := { mode := m }
 
 private def mkMovedTable (defaultTbl : Ix.Kernel.RoleTable) (role : Ix.Kernel.Role)
     (tag : String) : Address × ByteArray × Ixon.Env :=
@@ -273,19 +271,22 @@ def verifierModeAndRouteTests : IO Spec := do
       })
       "--require-theorem"
   let pReq ← parseVerify ["--require-theorem", zeroHex]
-  let r07RequireTheoremIo ← withMode .lean <| failsSaying
-    (admit pReq checkClaim (bindingProof := some defaultTable) (route := .direct))
+  let r07RequireTheoremIo ← failsSaying
+    (admit pReq checkClaim (bindingProof := some defaultTable) (route := .direct)
+      (vcfg := cfgFor .lean))
     "--require-theorem"
   let pPlain ← parseVerify [zeroHex]
-  let internalAdmitIo ← withMode .internal do
+  let internalAdmitIo ← do
     let stmt ← admit pPlain checkEnvClaim (bindingProof := some defaultTable) (route := .direct)
+      (vcfg := cfgFor .internal)
     pure (hasSubstr stmt nonLeanVerifierTheoremLine && countOccurrences stmt "theorem:" == 1)
   let aggrNoHeuristic :=
     [Route.aggregate, .aggregate true, .compressed, .compressed false false true].all fun r =>
       match theoremLine checkEnvClaim false false r .lean (some defaultTable) with
       | some line =>
         !hasSubstr line "heuristic per-level error" &&
-        hasSubstr line "unproved ChildKnowledgeAfter"
+        !hasSubstr line "ChildKnowledgeAfter" &&
+        hasSubstr line "relativized-ROM model"
       | none => false
 
   return do
@@ -298,7 +299,7 @@ def verifierModeAndRouteTests : IO Spec := do
     itBool "R07: --require-theorem rejects .direct with bindingDischarged=true in admitPure and admit"
       (r07RequireTheoremPure && r07RequireTheoremIo)
     itBool "admit in Mode.internal reports the Rust-only theorem line once" internalAdmitIo
-    itBool "aggregation theoremLine drops `heuristic per-level error` and marks ChildKnowledgeAfter unproved"
+    itBool "aggregation theoremLine drops `heuristic per-level error` and stale `ChildKnowledgeAfter`"
       aggrNoHeuristic
 
 /-- Negative controls for `statementDynamicBytes`, `admitDynamicBytes`, and `CodecTag.custom`. -/
@@ -342,14 +343,13 @@ def dynamicBytesAndCodecTests : IO Spec := do
 
   -- 2. admitDynamicBytes: verifierMode propagation without duplicate theorem: line
   let pDyn ← parseDevVerify ["--allow-dynamic-circuit", s!"{vk}:2:2:1", zeroHex]
-  let admitDynModeOk ← [BatchVerifier.Mode.lean, .rust, .internal].allM fun m =>
-    withMode m do
-      let sStd ← admitDynamicBytes pDyn stdBytes (route := .direct)
-      let sDl ← admitDynamicBytes pDyn dlBytes (validatedVkDigests := some #[vk])
-      let check (s : String) :=
-        countOccurrences s "theorem:" == 1 &&
-        (isLeanVerifier m || hasSubstr s nonLeanVerifierTheoremLine)
-      pure (check sStd && check sDl)
+  let admitDynModeOk ← [BatchVerifier.Mode.lean, .rust, .internal].allM fun m => do
+    let sStd ← admitDynamicBytes pDyn stdBytes (route := .direct) (vcfg := cfgFor m)
+    let sDl ← admitDynamicBytes pDyn dlBytes (validatedVkDigests := some #[vk]) (vcfg := cfgFor m)
+    let check (s : String) :=
+      countOccurrences s "theorem:" == 1 &&
+      (isLeanVerifier m || hasSubstr s nonLeanVerifierTheoremLine)
+    pure (check sStd && check sDl)
 
   -- 3. admitDynamicBytes: checkPinnedLiteralRoles enforced for non-default custom role tables
   let pDynCustom ← parseDevVerify [
@@ -385,38 +385,38 @@ def dynamicBytesAndCodecTests : IO Spec := do
   let movedDlBytes := mkBridgedDl movedAddr
   let movedTrueDlBytes := mkBridgedDl movedTrueAddr
 
-  let dynMissingBytesRefused ← withMode .lean do
+  let dynMissingBytesRefused ← do
     let a ← failsSaying
-      (admitDynamicBytes pDynCustomLit movedStdBytes (envs := pure []))
+      (admitDynamicBytes pDynCustomLit movedStdBytes (envs := pure []) (vcfg := cfgFor .lean))
       "requires role-table bytes"
     let b ← failsSaying
-      (admitDynamicBytes pDynCustomLit movedDcBytes (envs := pure []))
+      (admitDynamicBytes pDynCustomLit movedDcBytes (envs := pure []) (vcfg := cfgFor .lean))
       "requires role-table bytes"
     let c ← failsSaying
       (admitDynamicBytes pDynCustomLit movedLinkedBytes (linkedEntries := some #[movedEntry])
-        (envs := pure []) (validatedVkDigests := some #[vk]))
+        (envs := pure []) (validatedVkDigests := some #[vk]) (vcfg := cfgFor .lean))
       "requires role-table bytes"
     let d ← failsSaying
       (admitDynamicBytes pDynCustomLit movedDlBytes (envs := pure [])
-        (validatedVkDigests := some #[vk]))
+        (validatedVkDigests := some #[vk]) (vcfg := cfgFor .lean))
       "requires role-table bytes"
     pure (a && b && c && d)
-  let dynMovedStrRefused ← withMode .lean do
+  let dynMovedStrRefused ← do
     let a ← failsSaying
-      (admitDynamicBytes pDynCustom movedStdBytes (envs := pure [movedEnv]))
+      (admitDynamicBytes pDynCustom movedStdBytes (envs := pure [movedEnv]) (vcfg := cfgFor .lean))
       "moves a pinned literal-support role"
     let b ← failsSaying
       (admitDynamicBytes pDynCustom movedDlBytes (envs := pure [movedEnv])
-        (validatedVkDigests := some #[vk]))
+        (validatedVkDigests := some #[vk]) (vcfg := cfgFor .lean))
       "moves a pinned literal-support role"
     pure (a && b)
-  let dynMovedTrueRefused ← withMode .lean <| failsSaying
+  let dynMovedTrueRefused ← failsSaying
     (admitDynamicBytes pDynCustomLit movedTrueDlBytes (envs := pure [movedTrueEnv])
-      (validatedVkDigests := some #[vk]))
+      (validatedVkDigests := some #[vk]) (vcfg := cfgFor .lean))
     "moves a trust-anchor role"
-  let dynMovedStrOptInOk ← withMode .lean do
+  let dynMovedStrOptInOk ← do
     match ← (admitDynamicBytes pDynCustomLit movedDlBytes (envs := pure [movedEnv])
-        (validatedVkDigests := some #[vk])).toBaseIO with
+        (validatedVkDigests := some #[vk]) (vcfg := cfgFor .lean)).toBaseIO with
     | .ok _ => pure true
     | .error _ => pure false
 

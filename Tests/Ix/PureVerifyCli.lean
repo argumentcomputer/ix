@@ -111,7 +111,8 @@ def verifyEp1Fixtures : IO Unit := do
   -- 1. Wave 17 Finding 18A / 20: synthetic pinned `fast_aiur_v3` (`q=62, qpow=24`,
   -- `Preset.pinned .fast = false`) MUST be REJECTED by all pinned EP1 entrypoints!
   let (vk, vkUnpinned, clm, env, svk, ivk, cd) ← loadDir "fast_aiur_v3"
-  match ← (PureStarkVerifier.verifyEp1AiurV3 vk clm env svk ivk cd 1 2 0 true 3).toBaseIO with
+  match ← (PureStarkVerifier.verifyEp1AiurV3 vk clm env svk ivk cd 1 2 0 true 3
+      (some PureStarkVerifierKernel.backend)).toBaseIO with
   | .ok _ => throw (IO.userError "pure-verify-cli(ep1): fast_aiur_v3: accepted pinned ep1Fast (Finding 18A/20 regression)")
   | .error e =>
     unless mentions (toString e) "ep1Fast" do
@@ -122,7 +123,8 @@ def verifyEp1Fixtures : IO Unit := do
   if Ix.Cert.MultiStark.Ep1PureVerifier.verifyCompactV1PinnedDirect vk clm fastCompactPayload then
     throw (IO.userError "pure-verify-cli(ep1): Ep1PureVerifier.verifyCompactV1PinnedDirect accepted pinned ep1Fast")
   -- Unpinned VK (`stage_1_pinning = 0`) rejected with clear error
-  match ← (PureStarkVerifier.verifyEp1AiurV3 vkUnpinned clm env svk ivk cd 1 2 0 true 3).toBaseIO with
+  match ← (PureStarkVerifier.verifyEp1AiurV3 vkUnpinned clm env svk ivk cd 1 2 0 true 3
+      (some PureStarkVerifierKernel.backend)).toBaseIO with
   | .ok _ => throw (IO.userError "pure-verify-cli(ep1): fast_aiur_v3: accepted stage_1_pinning=0 outer VK")
   | .error e =>
     unless mentions (toString e) "stage_1_pinning=0" do
@@ -203,7 +205,8 @@ def verifyEp1Fixtures : IO Unit := do
       throw (IO.userError s!"pure-verify-cli(ep1): validateV6PinnedEp1 accepted {lbl}")
     if Ix.Cert.MultiStark.Ep1PureVerifier.verifyCompactV1PinnedDirect badVk clm fastCompactPayload then
       throw (IO.userError s!"pure-verify-cli(ep1): verifyCompactV1PinnedDirect accepted {lbl}")
-    if (← (PureStarkVerifier.verifyEp1AiurV3 badVk clm env svk ivk cd 1 2 0 true 1).toBaseIO).isOk then
+    if (← (PureStarkVerifier.verifyEp1AiurV3 badVk clm env svk ivk cd 1 2 0 true 1
+        (some PureStarkVerifierKernel.backend)).toBaseIO).isOk then
       throw (IO.userError s!"pure-verify-cli(ep1): verifyEp1AiurV3 accepted {lbl}")
     if Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction badVk clm fastCompactPayload then
       throw (IO.userError s!"pure-verify-cli(ep1): standalone verifyBytesPinnedProduction accepted {lbl}")
@@ -213,9 +216,10 @@ def verifyEp1Fixtures : IO Unit := do
 /-- Fast deterministic unit & negative-control suite (runs in `IxTests` `.primary` tier). -/
 def run : IO UInt32 := do
   try
-    -- 1. Pure-Lean verifier backend is installed via PureStarkVerifierKernel
-    unless ← PureStarkVerifier.isInstalled do
-      throw (IO.userError "pure-verify-cli: PureStarkVerifier backend not installed")
+    -- 1. Pure-Lean verifier backend is constructed directly by PureStarkVerifierKernel (no IO.Ref)
+    let b := some PureStarkVerifierKernel.backend
+    if (← (verifyProtocolV6 ByteArray.empty ByteArray.empty ByteArray.empty none).toBaseIO).isOk then
+      throw (IO.userError "pure-verify-cli: verifyProtocolV6 accepted none backend")
 
     -- 2. Envelope prefix stripping (`IXAIUR2\0`)
     let payload := "abc123".toUTF8
@@ -264,18 +268,18 @@ def run : IO UInt32 := do
       let clmBytes ← IO.FS.readBinFile (dir / "claims.bin")
       let prfBytes ← IO.FS.readBinFile (dir / "proof.bin")
       -- Positive: full production pure-Lean verifier accepts!
-      verifyProtocolV6 sysBytes clmBytes prfBytes
+      verifyProtocolV6 sysBytes clmBytes prfBytes b
       -- Negative: 1-bit proof tamper rejected
-      if (← (verifyProtocolV6 sysBytes clmBytes (flipByte prfBytes (prfBytes.size - 1))).toBaseIO).isOk then
+      if (← (verifyProtocolV6 sysBytes clmBytes (flipByte prfBytes (prfBytes.size - 1)) b).toBaseIO).isOk then
         throw (IO.userError s!"pure-verify-cli: {label}: accepted 1-bit tampered proof")
       -- Negative: trailing byte on proof rejected
-      if (← (verifyProtocolV6 sysBytes clmBytes (prfBytes.push 0)).toBaseIO).isOk then
+      if (← (verifyProtocolV6 sysBytes clmBytes (prfBytes.push 0) b).toBaseIO).isOk then
         throw (IO.userError s!"pure-verify-cli: {label}: accepted proof with trailing byte")
       -- Negative: 1-bit claims tamper rejected
-      if (← (verifyProtocolV6 sysBytes (flipByte clmBytes (clmBytes.size - 1)) prfBytes).toBaseIO).isOk then
+      if (← (verifyProtocolV6 sysBytes (flipByte clmBytes (clmBytes.size - 1)) prfBytes b).toBaseIO).isOk then
         throw (IO.userError s!"pure-verify-cli: {label}: accepted 1-bit tampered claims")
       -- Negative: 1-bit VK tamper rejected by `StarkKey.validateV6`
-      match ← (verifyProtocolV6 (flipByte sysBytes 6) clmBytes prfBytes).toBaseIO with
+      match ← (verifyProtocolV6 (flipByte sysBytes 6) clmBytes prfBytes b).toBaseIO with
       | .ok () => throw (IO.userError s!"pure-verify-cli: {label}: accepted 1-bit tampered VK")
       | .error e =>
         unless mentions (toString e) "verifying key validation failed" do
@@ -287,7 +291,7 @@ def run : IO UInt32 := do
     let lowSys ← IO.FS.readBinFile (belowFloorDir / "system.bin")
     let lowClm ← IO.FS.readBinFile (belowFloorDir / "claims.bin")
     let lowPrf ← IO.FS.readBinFile (belowFloorDir / "proof.bin")
-    match ← (verifyProtocolV6 lowSys lowClm lowPrf).toBaseIO with
+    match ← (verifyProtocolV6 lowSys lowClm lowPrf b).toBaseIO with
     | .ok () => throw (IO.userError "pure-verify-cli: below_floor unexpectedly accepted")
     | .error e =>
       unless mentions (toString e) "verifying key validation failed" do
@@ -300,7 +304,7 @@ def run : IO UInt32 := do
     let npSys ← IO.FS.readBinFile (npDir / "system.bin")
     let npClm ← IO.FS.readBinFile (npDir / "claims.bin")
     let badCpowPrf ← IO.FS.readBinFile nonzeroCpowPath
-    if (← (verifyProtocolV6 npSys npClm badCpowPrf).toBaseIO).isOk then
+    if (← (verifyProtocolV6 npSys npClm badCpowPrf b).toBaseIO).isOk then
       throw (IO.userError "pure-verify-cli: nonzero_cpow unexpectedly accepted")
     -- Inactive preprocessed circuit fixture (`two_shard`) is rejected by production `verifyProtocolV6`
     let twoShardDir : System.FilePath := "Tests/Fixtures/MultiStark/two_shard"
@@ -309,7 +313,7 @@ def run : IO UInt32 := do
     let sysBytes ← IO.FS.readBinFile (twoShardDir / "system.bin")
     let clmBytes ← IO.FS.readBinFile (twoShardDir / "claims.bin")
     let prfBytes ← IO.FS.readBinFile (twoShardDir / "proof.bin")
-    if (← (verifyProtocolV6 sysBytes clmBytes prfBytes).toBaseIO).isOk then
+    if (← (verifyProtocolV6 sysBytes clmBytes prfBytes b).toBaseIO).isOk then
       throw (IO.userError "pure-verify-cli: two_shard (inactive preprocessed circuit) unexpectedly accepted")
 
     -- 5. Pure-Lean `.ixe` loading (`Ixon.deEnvVerifiedLazy`) via `ix verify --ixe --ixes`

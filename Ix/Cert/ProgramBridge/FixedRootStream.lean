@@ -1614,18 +1614,19 @@ def cosetGroupDigests (p : StreamPar) (salt : ByteArray) (twFwd : Array ByteArra
     cosetGroupDigestsLoop p.cols twFwd k cosetStep coeffs (numSlabs - 1) 0 st0
 
 /-- Fold a `B2bDigest` array bottom-up into its Merkle root using single-compression `128 B` joins,
-injecting height-group digests from `subLvls` matching `Tree.nodeFrom`. -/
+injecting height-group digests from `subLvls` (`subLvls.getD d` holds `2^d` digests for level `d`),
+matching `Tree.nodeFrom`. -/
 def foldLevelRoot (salt : ByteArray) (subLvls : Array (Option (Array B2bDigest))) :
-    (dist j : Nat) → B2bDigest
-  | 0, j =>
-    match subLvls.getD 0 none with
+    (dist d j : Nat) → B2bDigest
+  | 0, d, j =>
+    match subLvls.getD d none with
     | some ds => ds.getD j Ix.Crypto.Blake2b512.Digest64.zero
     | none => Ix.Crypto.Blake2b512.Digest64.zero
-  | dist + 1, j =>
-    let l := foldLevelRoot salt subLvls dist (2 * j)
-    let r := foldLevelRoot salt subLvls dist (2 * j + 1)
+  | dist + 1, d, j =>
+    let l := foldLevelRoot salt subLvls dist (d + 1) (2 * j)
+    let r := foldLevelRoot salt subLvls dist (d + 1) (2 * j + 1)
     let combined := nodeCompress salt l r
-    match subLvls.getD (dist + 1) none with
+    match subLvls.getD d none with
     | some ds => nodeCompress salt combined (ds.getD j Ix.Crypto.Blake2b512.Digest64.zero)
     | none => combined
 
@@ -1639,7 +1640,7 @@ def cosetSubtreeRoot (p : StreamPar) (salt : ByteArray) (lb maxK : Nat)
       match coeffGroups.getD k.val none with
       | none => none
       | some coeffs => some (cosetGroupDigests p salt twFwd k.val lb u coeffs)
-  foldLevelRoot salt subLvls maxK 0
+  foldLevelRoot salt subLvls maxK 0 0
 
 /-- **Pure reference specification** of `fixedRootStreamedB2b512` over precomputed coset subtree
 roots (used to prove exact equivalence cleanly under the standard 3 axioms). -/
@@ -1673,25 +1674,30 @@ def fixedRootStreamedB2b512 {D : Type} (p : StreamPar) (sys : System Goldilocks 
     (logRows : Nat → Nat) (col : Nat → Nat → Array Goldilocks) : B2bDigest :=
   fixedRootStreamedWithSalt p ByteArray.empty sys logRows col
 
-/-- **64-coset (`lb = 6`) `BLAKE2b-512` ZK fixed-root commitment** (`fixedRootZk`):
-enforces `lb = 6` (64 independent coset subtrees, streamed sequentially when `p.cosets = 0` or
-bounded-parallel otherwise so RSS stays strictly `≤ 20 GiB`) and threads the 16-byte RFC 7693
-`salt` into every leaf and internal node compression. Returns `.error` if `sys.fri.logBlowup ≠ 6`
-or `salt.size ≠ 16`. -/
+/-- **32- or 64-coset (`lb ∈ {5, 6}`) `BLAKE2b-512` ZK fixed-root commitment** (`fixedRootZk`):
+enforces `lb ∈ {5, 6}` (32 or 64 independent coset subtrees, streamed sequentially when
+`p.cosets = 0` or bounded-parallel otherwise so RSS stays strictly `≤ 20 GiB`) and threads
+the 16-byte RFC 7693 `salt` into every leaf and internal node compression. Returns `.error`
+if `sys.fri.logBlowup ∉ {5, 6}` or `salt.size ≠ 16`. -/
 def fixedRootZkStreamedB2b512 {D : Type} (p : StreamPar) (salt : ByteArray)
     (sys : System Goldilocks D) (logRows : Nat → Nat)
     (col : Nat → Nat → Array Goldilocks) : Except String B2bDigest :=
-  if sys.fri.logBlowup != 6 then
-    .error s!"fixedRootZkStreamedB2b512: expected logBlowup = 6 (64 cosets), got {sys.fri.logBlowup}"
+  if sys.fri.logBlowup != 5 && sys.fri.logBlowup != 6 then
+    .error s!"fixedRootZkStreamedB2b512: expected logBlowup ∈ [5, 6] (32 or 64 cosets), got {sys.fri.logBlowup}"
   else if salt.size != 16 then
     .error s!"fixedRootZkStreamedB2b512: expected 16-byte RFC 7693 salt, got {salt.size}"
   else
     .ok (fixedRootStreamedWithSalt p salt sys logRows col)
 
-/-- Number of cosets committed by `fixedRootZkStreamedB2b512`. -/
-def zkCosetCount : Nat := 2 ^ 6
+/-- Number of cosets committed by `fixedRootZkStreamedB2b512` for blowup `lb`. -/
+def zkCosetCountFor (lb : Nat) : Nat := 2 ^ lb
+
+/-- Default 64-coset count (`lb = 6`) for `fixedRootZkStreamedB2b512`. -/
+def zkCosetCount : Nat := zkCosetCountFor 6
 
 theorem zkCosetCount_eq : zkCosetCount = 64 := rfl
+
+theorem zkCosetCountFor_lb5 : zkCosetCountFor 5 = 32 := rfl
 
 /-! ### Exact Equivalence & System-Congruence Theorems -/
 
@@ -1745,21 +1751,26 @@ theorem fixedRootZkStreamedB2b512_ok_iff {D : Type} (p : StreamPar) (salt : Byte
     (sys : System Goldilocks D) (logRows : Nat → Nat) (col : Nat → Nat → Array Goldilocks)
     (d : B2bDigest) :
     fixedRootZkStreamedB2b512 p salt sys logRows col = .ok d ↔
-      sys.fri.logBlowup = 6 ∧ salt.size = 16 ∧
+      (sys.fri.logBlowup = 5 ∨ sys.fri.logBlowup = 6) ∧ salt.size = 16 ∧
         d = fixedRootStreamedWithSalt p salt sys logRows col := by
   unfold fixedRootZkStreamedB2b512
   constructor
   · intro h
-    by_cases hlb : (sys.fri.logBlowup != 6) = true
+    by_cases hlb : (sys.fri.logBlowup != 5 && sys.fri.logBlowup != 6) = true
     · simp [hlb] at h
     · simp only [hlb, Bool.false_eq_true, ↓reduceIte] at h
       by_cases hs : (salt.size != 16) = true
       · simp [hs] at h
       · simp only [hs, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at h
-        simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hlb hs
-        exact ⟨hlb, hs, h.symm⟩
+        simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, not_and, Decidable.not_not] at hlb hs
+        refine ⟨?_, hs, h.symm⟩
+        by_cases h5 : sys.fri.logBlowup = 5
+        · exact Or.inl h5
+        · exact Or.inr (hlb h5)
   · rintro ⟨hlb, hs, hd⟩
-    simp [hlb, hs, hd]
+    rcases hlb with h5 | h6
+    · simp [h5, hs, hd]
+    · simp [h6, hs, hd]
 
 /-- **Sequential/zero-salt `B2b512` `fixedRootZk` digest uniqueness:** changing the salt
 changes the RFC 7693 `p4`/`p5` parameter words of every leaf and internal node initialization. -/

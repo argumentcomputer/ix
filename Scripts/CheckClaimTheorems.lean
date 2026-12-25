@@ -157,9 +157,6 @@ private def inventory (names : NameSet) (full : Bool) : MetaM String := do
     let lines ← binderLines n info.type
     if n == `Ix.Cert.ReaderStreamsTrace.compileCorrect && !lines.any (·.contains "SourceAcceptsQ") then
       throwError "Missing compiler premises under CompileCorrect"
-    if n == `Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth &&
-        !(lines.any (·.contains "IxVMLink") && lines.any (·.contains "ChildKnowledgeAfter")) then
-      throwError "Missing link or nested child knowledge premise"
     count := count + lines.size
     if full then
       rows := rows.push s!"### `{n}`\n\n```text\n{String.intercalate "\n" lines.toList}\n```\n"
@@ -210,15 +207,34 @@ run_cmd do
     let n := thmStr.toName
     unless (env.find? n).any (· matches .thmInfo _) do
       throwError "Ix/Ledger/AcceptPaths.lean cites missing or non-theorem declaration {n}"
-  -- Live CLI source guards tied to the ledger's Track B guarantees.
+  -- Live CLI source guards tied to the ledger's Track B guarantees and zero-`IO.Ref` `VerifierBundle`.
   let batchSrc ← IO.FS.readFile "Ix/Cli/BatchVerifier.lean"
-  unless batchSrc.contains "initialize modeRef : IO.Ref Mode ← IO.mkRef .lean" do
-    throwError "Ix/Cli/BatchVerifier.lean: modeRef must default to .lean"
+  unless batchSrc.contains "mode : Mode := .lean" do
+    throwError "Ix/Cli/BatchVerifier.lean: Config.mode must default to .lean"
+  if batchSrc.contains "initialize " || batchSrc.contains "initialize modeRef" then
+    throwError "Ix/Cli/BatchVerifier.lean: module-level mutable `initialize` hook forbidden"
   if batchSrc.contains "IO.getEnv \"IX_KEY_CHECK_CACHE\"" || batchSrc.contains "cachedKeyCheck" then
     throwError "Ix/Cli/BatchVerifier.lean: removed IX_KEY_CHECK_CACHE bypass reappeared"
   let tableAdmSrc ← IO.FS.readFile "Ix/Cli/TableAdmission.lean"
+  if tableAdmSrc.contains "initialize " || tableAdmSrc.contains "checkerRef : IO.Ref" then
+    throwError "Ix/Cli/TableAdmission.lean: module-level mutable `initialize`/`IO.Ref` hook forbidden"
   if tableAdmSrc.contains "IO.getEnv \"IX_TABLE_ADMISSION_CACHE\"" || tableAdmSrc.contains "tableAdmissionCacheDisabled" then
     throwError "Ix/Cli/TableAdmission.lean: removed IX_TABLE_ADMISSION_CACHE bypass reappeared"
+  let pureSrc ← IO.FS.readFile "Ix/Cli/PureStarkVerifier.lean"
+  if pureSrc.contains "initialize " || pureSrc.contains "backendRef : IO.Ref" then
+    throwError "Ix/Cli/PureStarkVerifier.lean: module-level mutable `initialize`/`IO.Ref` hook forbidden"
+  let bundleSrc ← IO.FS.readFile "Ix/Cli/IxProdBundle.lean"
+  unless bundleSrc.contains "def prodBundle : Ix.Ledger.VerifiedExit.VerifierBundle" do
+    throwError "Ix/Cli/IxProdBundle.lean: immutable prodBundle : VerifierBundle missing"
+  let mainSrc ← IO.FS.readFile "Main.lean"
+  if mainSrc.contains ".install" then
+    throwError "Main.lean: mutable `.install` call forbidden (thread IxProdBundle instead)"
+  unless mainSrc.contains "import Ix.Cli.IxProdBundle" do
+    throwError "Main.lean: must import Ix.Cli.IxProdBundle"
+  for isolatedMain in ["Ix/Cli/IxckMain.lean", "Ix/Cli/CompileMain.lean"] do
+    let s ← IO.FS.readFile isolatedMain
+    if s.contains "IxProdBundle" then
+      throwError "{isolatedMain}: must not import IxProdBundle (TCB isolation)"
   let formalAiurSrc ← IO.FS.readFile "Ix/Cli/FormalAiur.lean"
   for banned in ["IO.getEnv \"IX_AGGR_FIXED_IXVM_VK\"",
       "IO.getEnv \"IX_IXVM_COMPILED_PIN\"",

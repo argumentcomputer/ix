@@ -22,8 +22,8 @@ import Ix.Aiur.Artifact
 
 Covers:
 1. Structural & soundness invariant validation of `Ix.Ledger.AcceptPaths` (`R01`–`R84`);
-2. Strictest verifier defaults (`BatchVerifier.modeRef` default `.lean`, ZK in-progress notice,
-   IXHC v2 default on `ixck check --host-out` / `ixck verify-host`);
+2. Strictest verifier defaults (`BatchVerifier.Config.mode` default `.lean`, zero module-level
+   `IO.Ref` hooks, ZK in-progress notice, IXHC v2 default on `ixck check --host-out` / `ixck verify-host`);
 3. Release vs `ix dev` CLI parse split (positive and negative tests across producers and verifiers,
    plus belt-and-suspenders runtime guard in `VerifyCmd.runVerifyCmd`);
 4. `L2` (`CheckLeanCmd.runExit`, `runStatus`, and `runExit_zero` theorem witness);

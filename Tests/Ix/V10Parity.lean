@@ -25,6 +25,7 @@ public import Ix.Version
 public import Ix.TagRegistry
 public import Ix.Crypto.Blake2b512
 public import Ix.Address.B2M16
+public import Ix.Claim
 
 set_option autoImplicit false
 
@@ -269,6 +270,78 @@ def checkMinorBumpAndWidthWrapMutants : IO Unit := do
   if nodeSalt false == nodeSalt true then
     throw <| IO.userError "nodeSalt ignored is_root_u32_le"
 
+def elabAddr (tag : String) : AddressV1 :=
+  AddressV1.b2m16Pure tag.toUTF8
+
+/-- Verify `ClaimV1.elab` (`ElabClaimV1`, `[0xE8, 0x0B | 00 06 03]`) wire layout,
+exact `135 B` base / `327 B` full round-trip, and fail-closed reject matrix
+(bad flags `0x10`, bad kind `4`, wrong version `[0x01, 0x00]`, trailing bytes). -/
+def checkElabClaimV1Parity : IO Unit := do
+  let base : Ix.ClaimV1.ElabClaimV1 := {
+    kind := .singleConst
+    seedPrelude := false
+    sourceAddr := elabAddr "ix/elab/v1/kat/src"
+    outputAddr := elabAddr "ix/elab/v1/kat/out"
+  }
+  let baseBytes := Ix.ClaimV1.ser (.elab base)
+  if baseBytes.size != 135 then
+    throw <| IO.userError s!"ElabClaimV1 base size: expected 135, got {baseBytes.size}"
+  if baseBytes.extract 0 7 != ByteArray.mk #[0xE8, 0x0B, 0x00, 0x06, 0x03, 0x03, 0x00] then
+    throw <| IO.userError "ElabClaimV1 base header bytes mismatch"
+  match Ix.ClaimV1.de baseBytes with
+  | .ok (.elab dec) =>
+    if dec != base then
+      throw <| IO.userError "ElabClaimV1 base round-trip value mismatch"
+  | other =>
+    throw <| IO.userError s!"ElabClaimV1 base decode failed: {repr other}"
+
+  let full : Ix.ClaimV1.ElabClaimV1 := {
+    kind := .ixonEnv
+    seedPrelude := true
+    sourceAddr := elabAddr "ix/elab/v1/kat/src"
+    outputAddr := elabAddr "ix/elab/v1/kat/out"
+    importsAddr := some (elabAddr "ix/elab/v1/kat/imp")
+    syntaxAddr := some (elabAddr "ix/elab/v1/kat/stx")
+    exportsAddr := some (elabAddr "ix/elab/v1/kat/exp")
+  }
+  let fullBytes := Ix.ClaimV1.ser (.elab full)
+  if fullBytes.size != 327 then
+    throw <| IO.userError s!"ElabClaimV1 full size: expected 327, got {fullBytes.size}"
+  if fullBytes.extract 0 7 != ByteArray.mk #[0xE8, 0x0B, 0x00, 0x06, 0x03, 0x02, 0x0F] then
+    throw <| IO.userError "ElabClaimV1 full header bytes mismatch"
+  match Ix.ClaimV1.de fullBytes with
+  | .ok (.elab dec) =>
+    if dec != full then
+      throw <| IO.userError "ElabClaimV1 full round-trip value mismatch"
+  | other =>
+    throw <| IO.userError s!"ElabClaimV1 full decode failed: {repr other}"
+
+  -- Negative tests: bad flags 0x10 (and 0x80), bad kind 4, wrong version [0x01, 0x00], trailing byte.
+  for badFlags in #[0x10, 0x11, 0x20, 0x40, 0x80, 0xFF] do
+    let bad := baseBytes.set! 6 badFlags
+    if (Ix.ClaimV1.de bad).isOk then
+      throw <| IO.userError s!"ElabClaimV1 accepted reserved/retired flags {badFlags}"
+  let badKind := baseBytes.set! 5 0x04
+  if (Ix.ClaimV1.de badKind).isOk then
+    throw <| IO.userError "ElabClaimV1 accepted invalid kind 4"
+  let badVer := (baseBytes.set! 2 0x01).set! 3 0x00
+  if (Ix.ClaimV1.de badVer).isOk then
+    throw <| IO.userError "ElabClaimV1 accepted wrong version [0x01, 0x00]"
+  if (Ix.ClaimV1.de (baseBytes.push 0x00)).isOk then
+    throw <| IO.userError "ElabClaimV1 accepted trailing byte"
+  if (Ix.ClaimV1.de (baseBytes.extract 0 134)).isOk then
+    throw <| IO.userError "ElabClaimV1 accepted truncated payload"
+  -- Verify commitV1 produces 64-byte B2M16 digest matching AddressV1.b2m16Pure.
+  if base.commitV1 != AddressV1.b2m16Pure baseBytes || base.commitV1.hash.size != 64 then
+    throw <| IO.userError "ElabClaimV1.commitV1 mismatch"
+  -- Print digest tag for cross-check with Rust test when invoked via runAll.
+  let baseCommitHex := toString (Ix.ClaimV1.commit (.elab base))
+  let fullCommitHex := toString (Ix.ClaimV1.commit (.elab full))
+  if baseCommitHex.length != 128 || fullCommitHex.length != 128 then
+    throw <| IO.userError "ElabClaimV1 commitV1 hex length mismatch"
+  IO.println s!"  ElabClaimV1 base commitV1 = {baseCommitHex}"
+  IO.println s!"  ElabClaimV1 full commitV1 = {fullCommitHex}"
+
 def runAll : IO Unit := do
   checkHeadersProdValid
   checkHeadersReject
@@ -276,6 +349,7 @@ def runAll : IO Unit := do
   checkB2m16Vectors
   checkDomainsV1
   checkMinorBumpAndWidthWrapMutants
+  checkElabClaimV1Parity
   IO.println "OK Tests.Ix.V10Parity: all binary .ixon fixtures, KATs, B2M16, and mutants passed"
 
 end Tests.Ix.V10Parity

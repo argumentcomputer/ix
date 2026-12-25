@@ -48,22 +48,13 @@ structure Ep1VerifiedSummary where
   deriving BEq
 
 /-- Executable pure-Lean Protocol `v6` Multi-STARK & transparent Endpoint 1 verifier backend
-(`CertiFri.Stark.Profile.verifyBytesPinned`, installed by `Ix.Cli.PureStarkVerifierKernel`). -/
+(`CertiFri.Stark.Profile.verifyBytesPinned`, constructed by `Ix.Cli.PureStarkVerifierKernel`
+and threaded via `Ix.Cli.IxProdBundle`; zero mutable `IO.Ref` state). -/
 structure Backend where
   verifyBatchBytes : ByteArray → ByteArray → ByteArray → Bool
   verifyEp1AiurV3 :
     ByteArray → ByteArray → ByteArray → ByteArray → ByteArray → ByteArray →
     Nat → Nat → Nat → Except String Ep1VerifiedSummary
-
-/-- Installed pure-Lean batch verifier backend (`none` fails closed until
-`Ix.Cli.PureStarkVerifierKernel.install` runs). -/
-initialize backendRef : IO.Ref (Option Backend) ← IO.mkRef none
-
-/-- Install the pure-Lean Protocol `v6` batch verifier backend. -/
-def install (b : Backend) : IO Unit := backendRef.set (some b)
-
-/-- Whether a pure-Lean Protocol `v6` batch verifier backend is installed. -/
-def isInstalled : IO Bool := return (← backendRef.get).isSome
 
 /-- 8-byte prefix carried by direct IxVM (`IXAIUR2\0`) proofs. -/
 def ixvmMagic : ByteArray := "IXAIUR2\x00".toUTF8
@@ -91,28 +82,30 @@ def aggrClaimsBytes (allowed : ByteArray) (aggrEntry : Nat) (outClaimBytes : Byt
 
 /-- Pure-Lean Protocol `v6` STARK batch verification: validates `vkBytes` with
 `Ix.Cert.MultiStark.StarkKey.validateV6` and verifies `(vkBytes, claimsBytes, rawProofBytes)`
-via the installed `Ix.Cert.MultiStark.verifyBatchBytesTensorCapped` backend. -/
-def verifyProtocolV6 (vkBytes claimsBytes rawProofBytes : ByteArray) : IO Unit := do
+via the supplied `backend?` (failing closed when `none`). -/
+def verifyProtocolV6 (vkBytes claimsBytes rawProofBytes : ByteArray)
+    (backend? : Option Backend := none) : IO Unit := do
   if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 vkBytes then
     throw (IO.userError s!"Protocol v6 verifying key validation failed: {err}")
-  let some backend ← backendRef.get
-    | throw (IO.userError "pure-Lean Protocol v6 STARK verifier backend is not installed \
-        (import Ix.Cli.PureStarkVerifierKernel)")
+  let some backend := backend?
+    | throw (IO.userError "pure-Lean Protocol v6 STARK verifier backend is not provided \
+        (thread Ix.Cli.PureStarkVerifierKernel.backend)")
   unless backend.verifyBatchBytes vkBytes claimsBytes rawProofBytes do
     throw (IO.userError "Protocol v6 STARK batch proof verification failed")
 
 /-- Verify a direct `IXAIUR2` IxVM `Ixon.Proof` wrapper purely in Lean. -/
-def verifyIxvmProof (vkBytes : ByteArray) (ixvmEntry : Nat) (wrapper : Ixon.Proof) : IO Unit := do
+def verifyIxvmProof (vkBytes : ByteArray) (ixvmEntry : Nat) (wrapper : Ixon.Proof)
+    (backend? : Option Backend := none) : IO Unit := do
   let raw ← IO.ofExcept (stripIxvmMagic wrapper.proof)
   let claimsBytes := ixvmClaimsBytes ixvmEntry wrapper.claim
-  verifyProtocolV6 vkBytes claimsBytes raw
+  verifyProtocolV6 vkBytes claimsBytes raw backend?
 
 /-- Verify a raw (unprefixed) `MultiStark::ix_aggr` Protocol `v6` batch proof against
 `outClaimBytes` purely in Lean. -/
 def verifyAggrRawProof (vkBytes allowed : ByteArray) (aggrEntry : Nat)
-    (outClaimBytes rawProofBytes : ByteArray) : IO Unit := do
+    (outClaimBytes rawProofBytes : ByteArray) (backend? : Option Backend := none) : IO Unit := do
   let claimsBytes := aggrClaimsBytes allowed aggrEntry outClaimBytes
-  verifyProtocolV6 vkBytes claimsBytes rawProofBytes
+  verifyProtocolV6 vkBytes claimsBytes rawProofBytes backend?
 
 private def hexByte (b : UInt8) : String :=
   let digits := "0123456789abcdef"
@@ -127,10 +120,10 @@ private def bytesToHex (bs : ByteArray) : String :=
       s := s ++ hexByte (bs.get! i)
     return s
 
-private def requireBackend : IO Backend := do
-  let some backend ← backendRef.get
-    | throw (IO.userError "pure-Lean Protocol v6 STARK verifier backend is not installed \
-        (import Ix.Cli.PureStarkVerifierKernel)")
+private def requireBackend (backend? : Option Backend) : IO Backend := do
+  let some backend := backend?
+    | throw (IO.userError "pure-Lean Protocol v6 STARK verifier backend is not provided \
+        (thread Ix.Cli.PureStarkVerifierKernel.backend)")
   return backend
 
 private def formatMs (elapsedNs : Nat) : String :=
@@ -147,10 +140,11 @@ def verifyEp1AiurV3
     (outerVkBytes expectedClaimsBytes envelope : ByteArray)
     (expectedShrinkerVkDigest expectedInnerVkDigest expectedClaimDigest : ByteArray)
     (expectedHops expectedLowering expectedKeyPolicy : Nat)
-    (pinVerified : Bool) (totalCircuits : Nat) : IO String := do
+    (pinVerified : Bool) (totalCircuits : Nat)
+    (backend? : Option Backend := none) : IO String := do
   if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6PinnedEp1 outerVkBytes then
     throw (IO.userError s!"Endpoint 1 Protocol v6 outer verifying key validation failed: {err}")
-  let backend ← requireBackend
+  let backend ← requireBackend backend?
   let t0 ← IO.monoNanosNow
   let summary ← IO.ofExcept <|
     backend.verifyEp1AiurV3 outerVkBytes expectedClaimsBytes envelope

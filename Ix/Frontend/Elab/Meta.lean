@@ -1692,4 +1692,24 @@ def synthInstancePure (ctx : ElabContext) :
     let (res, st') := synthInstancePure ctx fuel st goalType
     .ok res st'
 
+/-- Canonical TC instance ordering key (Pollack Defense 3):
+    `(priority desc, local-before-imported, name asc)`. -/
+def instanceEntryCanonLt (localSet : NameSet) (a b : InstanceEntry) : Bool :=
+  if a.prio > b.prio then true
+  else if a.prio < b.prio then false
+  else
+    let aLoc := localSet.contains a.instName
+    let bLoc := localSet.contains b.instName
+    if aLoc && !bLoc then true
+    else if !aLoc && bLoc then false
+    else Name.cmpStruct a.instName b.instName == .lt
+
+/-- Sort typeclass instance bucket canonically by `(priority desc, local-before-imported, name asc)`. -/
+def sortInstancesCanonical (localSet : NameSet) (entries : List InstanceEntry) :
+    List InstanceEntry :=
+  let rec insert (x : InstanceEntry) : List InstanceEntry → List InstanceEntry
+    | [] => [x]
+    | y :: ys => if instanceEntryCanonLt localSet y x then y :: insert x ys else x :: y :: ys
+  entries.foldr insert []
+
 end Ix.Frontend.Elab

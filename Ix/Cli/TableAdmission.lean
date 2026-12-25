@@ -27,10 +27,9 @@
   supplied records (and the committed prelude), and draws in nothing.
 
   The check lives outside the module system (`Ix.Cert.TableAdmission` imports
-  the refinement's statement), so the command line receives it at startup
-  (`install`, called by the `ix` executable's `Main` through
-  `Ix.Cli.TableAdmissionKernel`); a program that installs none admits no table
-  other than the default one.
+  the refinement's statement), so `Main.lean` threads the immutable `Checker`
+  explicitly from `Ix.Cli.IxProdBundle` (zero mutable `IO.Ref` state); a caller
+  that supplies `none` admits no table other than the default one.
 
   Disk caching of table admissions (`IX_TABLE_ADMISSION_CACHE`) was removed so
   no local file under `~/.ix/cache/` is read or trusted on any verification path.
@@ -61,13 +60,6 @@ environment: `check`, whose `true` establishes `IxVM.consistent`'s premise
 structure Checker where
   check : Ix.Kernel.Admission.Binding → Ixon.Env → Bool
   explain : Ix.Kernel.Admission.Binding → Ixon.Env → String
-
-/-- The checker this program runs, installed at startup (`install`); `none` until
-then, when every table other than the default one is refused. -/
-initialize checkerRef : IO.Ref (Option Checker) ← IO.mkRef none
-
-/-- Install the checker this program runs. -/
-def install (c : Checker) : IO Unit := checkerRef.set (some c)
 
 /-- The flag naming an `.ixe` that supplies a table and its records. -/
 def envFlag : String := "binding-env"

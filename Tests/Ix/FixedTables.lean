@@ -280,28 +280,34 @@ def checkOuterKeys (dir : System.FilePath) : IO (Array String) := do
     unless ok do failures := failures.push s!"{stem}: CertiFRI's outer key checker rejects the key"
     -- `ix verify` fails closed: fixed traces other than those the key commits to, and a program
     -- without the key check, are refused before anything is accepted.
-    Ix.Cli.BatchVerifier.modeRef.set .lean
-    Ix.Cli.BatchVerifier.installOuter fun _ _ _ _ _ => true
-    Ix.Cli.BatchVerifier.installOuterClaimWide fun _ _ _ _ => true
-    Ix.Cli.BatchVerifier.installOuterKey OuterCompact.outerKeyChecks
+    let cfgOk : Ix.Cli.BatchVerifier.Config := {
+      mode := .lean
+      hooks := {
+        outerChecker? := some fun _ _ _ _ _ => true
+        outerClaimWideChecker? := some fun _ _ _ _ => true
+        outerKeyChecker? := some OuterCompact.outerKeyChecks
+      }
+    }
     let mid := 4 + (fixed.size - 4) / 2
     let tampered := fixed.set! mid (fixed.get! mid ^^^ 1)
     let refused ← try
         Ix.Cli.BatchVerifier.checkOuter stem zk profile key .empty .empty tampered .empty .empty
-          (expectedWideEntry? := some 0)
+          (expectedWideEntry? := some 0) (cfg := cfgOk)
         pure false
       catch _ => pure true
     IO.println s!"[fixed-tables] {stem}: ix verify refuses changed fixed traces {refused}"
     unless refused do failures := failures.push s!"{stem}: changed fixed traces are accepted"
-    Ix.Cli.BatchVerifier.outerKeyCheckerRef.set none
+    let cfgNoKey : Ix.Cli.BatchVerifier.Config := {
+      mode := .lean
+      hooks := { cfgOk.hooks with outerKeyChecker? := none }
+    }
     let refusedNone ← try
         Ix.Cli.BatchVerifier.checkOuter stem zk profile key .empty .empty fixed .empty .empty
-          (expectedWideEntry? := some 0)
+          (expectedWideEntry? := some 0) (cfg := cfgNoKey)
         pure false
       catch _ => pure true
     IO.println s!"[fixed-tables] {stem}: ix verify refuses without a key check {refusedNone}"
     unless refusedNone do failures := failures.push s!"{stem}: accepted without a key check"
-    Ix.Cli.BatchVerifier.modeRef.set .internal
   return failures
 
 def run : IO UInt32 := do

@@ -45,8 +45,9 @@ use stark_key::{
 const V7_ROUND_BUDGET: u128 = 432_345_563_724_251_136;
 
 /// Maximum number of shards permitted in a Protocol `v7` / `v7-zk` batch on
-/// `Fp^5` (`CDHZ25` cap: `<= 1,000` shards; `Fp^6` raises this to `4,096`).
-const MAX_V7_BATCH_SHARDS: usize = 1_000;
+/// `Fp^5` (`CDHZ25` cap harmonized to `<= 4,096` shards with `+2`-bit union bound:
+/// inner `q = 187` / `142`).
+const MAX_V7_BATCH_SHARDS: usize = 4_096;
 
 /// Maximum number of shards permitted in a Protocol `v7` / `v7-zk` batch on
 /// `Fp^6` (`CDHZ25` cap: `<= 4,096` shards).
@@ -615,11 +616,11 @@ pub struct V7Parameters {
 
 impl V7Parameters {
   /// Canonical Protocol `v7` inner-layer parameters (IxVM, Recursion,
-  /// Aggregation): `(lb=3, q=185, cpow=0, qpow=28, max_log_arity=1, lfp=0)`.
-  /// Clears 128-bit QROM-Q1 under `CDHZ25`.
+  /// Aggregation): `(lb=3, q=187, cpow=0, qpow=28, max_log_arity=1, lfp=0)`.
+  /// Clears 128-bit QROM-Q1 under `CDHZ25` for up to `4,096` shards.
   pub const INNER_DEFAULT: Self = Self {
     log_blowup: V7_INNER_COMMIT_PARAMS.log_blowup,
-    num_queries: V7_INNER_FRI_PARAMS.num_queries,
+    num_queries: stark_key::security::V7_INNER_NUM_QUERIES,
     commit_proof_of_work_bits: V7_INNER_FRI_PARAMS.commit_proof_of_work_bits,
     query_proof_of_work_bits: V7_INNER_FRI_PARAMS.query_proof_of_work_bits,
     max_log_arity: V7_INNER_FRI_PARAMS.max_log_arity,
@@ -2462,7 +2463,7 @@ mod tests {
       "unexpected err: {err}"
     );
 
-    // 2. Exceeding CDHZ25 Fp^5 shard count (1001 > 1000) must be rejected.
+    // 2. Exceeding CDHZ25 Fp^5 shard count (4097 > 4096) must be rejected.
     let mut small_header = proof.preamble.headers[0].clone();
     small_header.claims.clear();
     let over_shards_preamble = BatchPreamble {
@@ -2477,7 +2478,7 @@ mod tests {
       false,
       V7_INNER_LINEAR_TENSOR_CAP,
     )
-    .expect_err("shard count 1001 > 1000 must be rejected on Fp^5");
+    .expect_err("shard count 4097 > 4096 must be rejected on Fp^5");
     assert!(err.contains("invalid batch shard count"), "unexpected err: {err}");
 
     // 3. Zero shards must be rejected.
@@ -2552,12 +2553,12 @@ mod tests {
     )
     .expect_err("weighted rows > MAX_BATCH_ROWS must be rejected");
     assert!(
-      err.contains("invalid batch shard count"),
+      err.contains("batch rows exceed the row bound (2^39)"),
       "unexpected err: {err}"
     );
 
     // 7. LogUp field-characteristic lookup budget (>= Val::ORDER_U64) and v7
-    // QROM-Q1 lookup-row budget must both be enforced within MAX_V7_BATCH_SHARDS (1,000).
+    // QROM-Q1 lookup-row budget must both be enforced within MAX_V7_BATCH_SHARDS (4,096).
     let params = fast_v7_params();
     let base_input = CircuitInputs {
       main_width: 2,

@@ -209,3 +209,27 @@ srcDir = ".."
 root = "Scripts.EmitIxvmCChainCerts"
 moreLinkObjs = ["@ix/ix_rs"]
 leanOptions = { warningAsError = true }
+
+# Sharded per-function compile-chain & per-circuit `CircuitSemRefines` certificates for
+# the certified frontend circuits (`frontend-parse`, `frontend-elab-stx`, `frontend-elab`,
+# `frontend-ixon-lite`), eliminating native trust in `FrontendLinkGate.ok`.
+# Generated into the gitignored `.lake/frontend-chain-certs` source tree by
+# `emit-frontend-chain-certs` (`Scripts/EmitFrontendChainCerts.lean`, pure Lean, never
+# committed to git). Non-default library target; clean-checkout `lake -d IxCCAiur build`
+# succeeds without `.lake/frontend-chain-certs` present.
+[[lean_lib]]
+name = "FrontendChainCerts"
+srcDir = ".lake/frontend-chain-certs"
+roots = ["FrontendChainCerts.All"]
+globs = ["FrontendChainCerts.All", "FrontendChainCerts.Circuits.+", "FrontendChainCerts.Functions.+"]
+leanOptions = { warningAsError = true, maxHeartbeats = 40000000, maxRecDepth = 65536 }
+
+# `Scripts/EmitFrontendChainCerts.lean` compiled: pure-Lean sharded certificate emitter for
+# frontend circuits generating `FrontendChainCerts.{Functions.*,Circuits.*,All}` into
+# `IxCCAiur/.lake/frontend-chain-certs` (links `ix_rs` first, matching `emit-ixvmc-chain-certs`).
+[[lean_exe]]
+name = "emit-frontend-chain-certs"
+srcDir = ".."
+root = "Scripts.EmitFrontendChainCerts"
+moreLinkObjs = ["@ix/ix_rs"]
+leanOptions = { warningAsError = true }

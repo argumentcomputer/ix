@@ -246,6 +246,8 @@ jobs:
               - 'Ix/Benchmark/Results.lean'
               - 'Ix/Check.lean'
               - 'Ix/Cli/BatchVerifier.lean'
+              - 'Ix/Ledger/AcceptPaths.lean'
+              - 'Ix/Ledger/VerifiedExit.lean'
               - 'Ix/Cli/ClaimPolicy.lean'
               - 'Ix/Cli/Common.lean'
               - 'Ix/Cli/Compression.lean'
@@ -452,6 +454,8 @@ jobs:
               - 'Ix/Benchmark/Results.lean'
               - 'Ix/Check.lean'
               - 'Ix/Cli/BatchVerifier.lean'
+              - 'Ix/Ledger/AcceptPaths.lean'
+              - 'Ix/Ledger/VerifiedExit.lean'
               - 'Ix/Cli/ClaimPolicy.lean'
               - 'Ix/Cli/Common.lean'
               - 'Ix/Cli/Compression.lean'
@@ -735,6 +739,13 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: lean --run Scripts/CheckNewTaskLabels.lean "$BASE_SHA"
+      - name: Check ledger monotonicity, exit-site guards, and CI script coverage
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+        run: |
+          lean --run Scripts/CheckLedgerMonotonic.lean
+          lean --run Scripts/CheckExitSites.lean
+          lean --run Scripts/CheckScriptCoverage.lean
       - name: Run ixck-native mock harness tests
         run: make -C tools/ixck-native test-mock WORKERS=4
 
@@ -1951,6 +1962,7 @@ jobs:
             IxCCAiur.Compression.Refine.Aggr.FixedTraversal \
             IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMFixedGate
           lake -d IxCCAiur env lean -DwarningAsError=true Scripts/CheckIxvmChildKeys.lean
+          lake -d IxCCAiur env lean -DwarningAsError=true Scripts/CheckFrontendFir.lean
       - name: Exercise the general certified-build gate
         run: lake -d IxCCAiur env lean --run IxCCAiur/tests/GeneralCertifiedGate.lean
       - name: Exercise the certified compiled-IxVM gate

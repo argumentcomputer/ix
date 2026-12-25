@@ -1682,15 +1682,6 @@ def fixedIxvmExpectedDigest? (p : Cli.Parsed) (allowExternalOverride : Bool) : I
   else
     pure none
 
-/-- The Lean fixed-IxVM verifying-key admissibility check
-(`Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible`), installed at startup so
-`checkFixedIxvmKeyAdmissible` fails closed when absent. -/
-initialize fixedIxvmKeyAdmissibleRef : IO.Ref (Option (ByteArray → Bool)) ← IO.mkRef none
-
-/-- Install the Lean fixed-IxVM verifying-key admissibility check. -/
-def installFixedIxvmKeyAdmissible (f : ByteArray → Bool) : IO Unit :=
-  fixedIxvmKeyAdmissibleRef.set (some f)
-
 /-- The fixed verifier skips the dynamic MEMSEG and unsegmented-ROM policy checks because its key
 is constant. Apply the same predicate before resolving or exporting that key,
 including the cache-hit path used by `formal-keys --with-aggr-c`. -/
@@ -1700,15 +1691,14 @@ def checkFixedIxvmMemseg (ixvmKey : ByteArray) : Except String Unit := do
     throw "fixed IxVM verifying key contains a forbidden MEMSEG lookup"
 
 /-- Enforce fixed-`kind = 0` `IxVM` verifying-key admissibility before resolving, exporting, or
-loading a fixed-IxVM aggregation artifact: runs `checkFixedIxvmMemseg` and then the installed Lean
-check (`Pinned.keyOk && !Pinned.keyHasUnsegmentedRom`), failing closed if no check is installed or
-if the check returns `false`. -/
-def checkFixedIxvmKeyAdmissible (ixvmKey : ByteArray) : IO Unit := do
+loading a fixed-IxVM aggregation artifact: runs `checkFixedIxvmMemseg` and then the Lean
+check supplied in `vcfg.hooks.fixedIxvmKeyAdmissible?`, failing closed when absent or `false`. -/
+def checkFixedIxvmKeyAdmissible (ixvmKey : ByteArray) (vcfg : BatchVerifier.Config := {}) :
+    IO Unit := do
   IO.ofExcept (checkFixedIxvmMemseg ixvmKey)
-  let some check ← fixedIxvmKeyAdmissibleRef.get
-    | throw (IO.userError "the Lean fixed-IxVM key admissibility check is not installed \
-        (call Ix.Cli.FormalAiur.installFixedIxvmKeyAdmissible or \
-        Ix.Cli.BatchVerifierLean.install)")
+  let some check := vcfg.hooks.fixedIxvmKeyAdmissible?
+    | throw (IO.userError "the Lean fixed-IxVM key admissibility check is not provided \
+        (thread Ix.Cli.IxProdBundle.prodHooks)")
   unless ← IO.lazyPure fun _ => check ixvmKey do
     throw (IO.userError "fixed IxVM verifying key failed the Lean admissibility check \
       (Pinned.keyOk && !Pinned.keyHasUnsegmentedRom)")
@@ -1718,8 +1708,8 @@ def checkFixedIxvmKeyAdmissible (ixvmKey : ByteArray) : IO Unit := do
 `allowExternalOverride = true`) or compiled and cached under `.lake/aiur` via
 `MultiStark.FixedIxvmKey`. -/
 def fixedIxvmAggregationArtifactPath (p : Cli.Parsed) (ixvmKey : ByteArray)
-    (allowExternalOverride : Bool := true) : IO String := do
-  checkFixedIxvmKeyAdmissible ixvmKey
+    (allowExternalOverride : Bool := true) (vcfg : BatchVerifier.Config := {}) : IO String := do
+  checkFixedIxvmKeyAdmissible ixvmKey vcfg
   if allowExternalOverride then
     if let some path ← fixedIxvmExternalArtifactPath? p then
       return path
@@ -1902,8 +1892,8 @@ def aggregationArtifact (p : Cli.Parsed) (registry : FormalProver.Registry) : IO
 into `registry`, verifying fail-closed that its baked-in `FixedIxvmKey` digest
 equals `blake3(ixvmKey)`. -/
 def fixedIxvmAggregationArtifact (p : Cli.Parsed) (registry : FormalProver.Registry)
-    (ixvmKey : ByteArray) : IO Selected := do
-  let path ← fixedIxvmAggregationArtifactPath p ixvmKey
+    (ixvmKey : ByteArray) (vcfg : BatchVerifier.Config := {}) : IO Selected := do
+  let path ← fixedIxvmAggregationArtifactPath p ixvmKey (vcfg := vcfg)
   let selected ← Selected.load registry path
   checkFixedAggrExecutor selected
   let some baked ← selected.program.fixedIxvmKey
@@ -1925,7 +1915,7 @@ A file is rewritten only when its contents change, so Cargo recompiles only what
 changed; files that are no longer generated, CUDA output in a CPU build included,
 are removed. Prints each program's package, native fingerprint and linked executor. -/
 def writeGenerated (p : Cli.Parsed) (directory : System.FilePath) (cuda : Bool)
-    (ixvmA : Bool := false) : IO Unit := do
+    (ixvmA : Bool := false) (vcfg : BatchVerifier.Config := {}) : IO Unit := do
   rejectIxvmACompiledConflict p
   checkDevKeysIxvmGuard p
   let forceIxvmA := ixvmA || ixvmASelected p
@@ -1940,6 +1930,7 @@ def writeGenerated (p : Cli.Parsed) (directory : System.FilePath) (cuda : Bool)
   let ixvmKey ← (← ixvmSelected.system).key
   let fixedAggrPath ← fixedIxvmAggregationArtifactPath p ixvmKey
     (allowExternalOverride := (Ix.Cli.Options.parseAggrMode p).toOption == some (some .fixed))
+    (vcfg := vcfg)
   let items : Array (String × String × Option CompiledIxvmPin × Bool) := #[
     ("ixvm", ixvmPath, ixvmPin?, cuda),
     ("verifier", verifierPath, none, false),
@@ -2171,7 +2162,8 @@ def ixvmClaimsBytes (index : Nat) (claim : Ix.Claim) : ByteArray :=
 selects decides: the Lean verifier on the system's key, the claim's public claim and the batch
 proof, cross-checked by the prover library's verifier and by the pure-Lean production verifier
 (`Ix.Cli.PureStarkVerifier.verifyIxvmProof`), or the prover library's verifier alone. -/
-def verifyWrapper (system : FormalProver.System) (wrapper : Ixon.Proof) : IO Unit := do
+def verifyWrapper (system : FormalProver.System) (wrapper : Ixon.Proof)
+    (vcfg : BatchVerifier.Config := {}) : IO Unit := do
   let digest := Address.blake3 (Ix.Claim.ser wrapper.claim)
   let rust : IO Unit := do
     let _ ← system.verify "IxVM::verify_claim" ((packedDigestKey digest).map (·.val)) wrapper.proof
@@ -2180,24 +2172,25 @@ def verifyWrapper (system : FormalProver.System) (wrapper : Ixon.Proof) : IO Uni
   let (key, index, _) ← system.identity false
   BatchVerifier.check s!"IxVM proof of claim {digest}" key (ixvmClaimsBytes index wrapper.claim)
     (wrapper.proof.extract ixvmProofMagic.size wrapper.proof.size) rust
-    (PureStarkVerifier.verifyIxvmProof key index wrapper)
-  BatchVerifier.checkFixed "the IxVM key" BatchVerifier.ixvmClaimLength key system.fixedSource
+    (PureStarkVerifier.verifyIxvmProof key index wrapper vcfg.hooks.pureStark?) vcfg
+  BatchVerifier.checkFixed "the IxVM key" BatchVerifier.ixvmClaimLength key system.fixedSource vcfg
 
 /-- **The pure-Lean production path** (`ix verify --ixvm-vk`): verify an `IXAIUR2` IxVM proof
 wrapper with no Rust FFI and no `.ixa` against the pinned key `vkBytes` (`loadPinnedVk`).
 `Ix.Cli.PureStarkVerifier.verifyIxvmProof` (`StarkKey.validateV6`, then
 `Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction`) must accept, and so must the
 Lean verifier of the default path (`BatchVerifier.checkProduction`). -/
-def verifyWrapperPure (vkBytes : ByteArray) (entryIndex : Nat) (wrapper : Ixon.Proof) :
+def verifyWrapperPure (vkBytes : ByteArray) (entryIndex : Nat) (wrapper : Ixon.Proof)
+    (vcfg : BatchVerifier.Config := {}) :
     IO Unit := do
   let digest := Address.blake3 (Ix.Claim.ser wrapper.claim)
   unless wrapper.proof.extract 0 ixvmProofMagic.size == ixvmProofMagic do
     throw (IO.userError "not a formal Aiur proof")
-  BatchVerifier.checkFixedKeyOnly "the verifying key" BatchVerifier.ixvmClaimLength vkBytes
+  BatchVerifier.checkFixedKeyOnly "the verifying key" BatchVerifier.ixvmClaimLength vkBytes vcfg
   BatchVerifier.checkProduction s!"IxVM proof of claim {digest}" vkBytes
     (ixvmClaimsBytes entryIndex wrapper.claim)
     (wrapper.proof.extract ixvmProofMagic.size wrapper.proof.size)
-    (PureStarkVerifier.verifyIxvmProof vkBytes entryIndex wrapper)
+    (PureStarkVerifier.verifyIxvmProof vkBytes entryIndex wrapper vcfg.hooks.pureStark?) vcfg
 
 private def readVkInput (input : String) : IO ByteArray := do
   if ← System.FilePath.pathExists input then
@@ -2839,7 +2832,8 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
     (checkIdentity : ByteArray → Nat → Nat → IO Unit := checkPinnedIxvmIdentity)
     (directRoute : ClaimPolicy.Route := .direct)
     (shrunkRoute? : Option (Ixon.Proof → IO ClaimPolicy.Route) := none)
-    (usePinnedBinding : Bool := true) :
+    (usePinnedBinding : Bool := true)
+    (vcfg : BatchVerifier.Config := {}) :
     IO UInt32 := do
   rejectFlags p #["aggregate", "structural-above"]
   let proofs := p.variableArgsAs! String
@@ -2946,9 +2940,8 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
       return 1
     IO.println s!"ok: binding proof {bPath} verifies claim \
       {Address.blake3 (Ix.Claim.ser bWrapper.claim)}"
-    let mode ← BatchVerifier.modeRef.get
     IO.println (← IO.ofExcept (ClaimPolicy.statement bWrapper.claim (route := directRoute)
-      (verifierMode := mode)))
+      (verifierMode := vcfg.mode)))
   let deferOutput := !expected.isEmpty && shard.isNone
   let mut result : UInt32 := 0
   let mut covered : Array Ix.Claim := #[]
@@ -3023,7 +3016,7 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
         else pure directRoute
       let admitCtx ← ClaimPolicy.buildAdmitCtx p wrapper.claim
         (bindingProof := effectiveBindingTable?) (assumptionsDischarged := deferOutput)
-        (envs := pure tableEnvs) (route := effectiveRoute)
+        (envs := pure tableEnvs) (route := effectiveRoute) (vcfg := vcfg)
       let adm ← IO.ofExcept (ClaimPolicy.admitPure admitCtx)
       for w in adm.warnings do
         IO.eprintln w
@@ -3292,7 +3285,8 @@ def checkCompiledIxvmIdentity (pin : CompiledIxvmPin)
 def verify (p : Cli.Parsed)
     (verifyShrunk : Address → Ixon.Proof → String → IO UInt32 :=
       fun _ _ _ => throw (IO.userError "shrunk IXSTARK6 verification requires aggregate context"))
-    (shrunkRoute? : Option (Ixon.Proof → IO ClaimPolicy.Route) := none) :
+    (shrunkRoute? : Option (Ixon.Proof → IO ClaimPolicy.Route) := none)
+    (vcfg : BatchVerifier.Config := {}) :
     IO UInt32 := do
   rejectIxvmACompiledConflict p
   rejectVerifyEnvVars p
@@ -3305,13 +3299,14 @@ def verify (p : Cli.Parsed)
       (fun _ => pure ((key, index), key, index, channel))
       (fun (key, index) wrapper => do
         checkCompiledProofRowCap key wrapper rowCap?
-        verifyWrapperPure key index wrapper)
+        verifyWrapperPure key index wrapper vcfg)
       (checkIdentity := fun _ _ chan => do
         unless chan == Aiur.functionChannel.n do
           throw (IO.userError s!"unexpected formal call namespace: expected {Aiur.functionChannel.n}, got {chan}"))
       (directRoute := .compiledDirect certified)
       (shrunkRoute? := shrunkRoute?)
       (usePinnedBinding := usePinnedBinding)
+      (vcfg := vcfg)
   else if compiledIxvmSelected p then
     -- default compiled IxVM (`IxVM-C`) path: lazy 3-tier resolution so shrunk IXSTARK6 proofs
     -- and claim-policy refusals never eagerly load or build the IxVM-C `.ixa`.
@@ -3357,7 +3352,7 @@ def verify (p : Cli.Parsed)
       (fun system wrapper => do
         let rowCap? := (← pinRef.get).bind (·.rowCap?)
         checkCompiledProofRowCap (← system.key) wrapper rowCap?
-        verifyWrapper system wrapper)
+        verifyWrapper system wrapper vcfg)
       (checkIdentity := fun key index channel => do
         let some pin ← pinRef.get
           | throw (IO.userError "internal error: missing compiled IxVM pin after load")
@@ -3367,6 +3362,7 @@ def verify (p : Cli.Parsed)
       (directRoute := .compiledDirect (!allowUncertified && !allowDevKeys && hasAuthoritativePin))
       (shrunkRoute? := shrunkRoute?)
       (usePinnedBinding := committedPin?.isSome && !allowDevKeys)
+      (vcfg := vcfg)
   else if productionSelected p .ixvm then
     -- isolated IxVM-A pure-Lean production path (`--ixvm-a --ixvm-vk`)
     verifyWith p verifyShrunk
@@ -3374,8 +3370,9 @@ def verify (p : Cli.Parsed)
         checkDevKeysIxvmGuard p
         let (key, index, channel) ← loadPinnedVk p .ixvm
         pure ((key, index), key, index, channel))
-      (fun (key, index) wrapper => verifyWrapperPure key index wrapper)
+      (fun (key, index) wrapper => verifyWrapperPure key index wrapper vcfg)
       (shrunkRoute? := shrunkRoute?)
+      (vcfg := vcfg)
   else
     -- isolated IxVM-A full `.ixa` path (`--ixvm-a`)
     verifyWith p verifyShrunk
@@ -3386,8 +3383,9 @@ def verify (p : Cli.Parsed)
         FormalKeys.checkSystem FormalKeys.ixvmAProgram system
         let (key, index, channel) ← system.identity false
         pure (system, key, index, channel))
-      verifyWrapper
+      (fun system wrapper => verifyWrapper system wrapper vcfg)
       (shrunkRoute? := shrunkRoute?)
+      (vcfg := vcfg)
 
 /-! ## Certified Frontend Circuit Artifact, Key, and Direct Verification Support -/
 
@@ -3556,7 +3554,8 @@ def selectFrontendKindForElab (p : Cli.Parsed) (ec : Ixon.ElabClaim) :
 /-- Verify a single `Ixon.Proof` wrapping an `Ix.Claim.elab` against its certified frontend
 circuit (pure-Lean zero-FFI via `--frontend-vk`, or loaded `.ixa` via `--frontend-artifact` /
 `IX_FRONTEND_*_ARTIFACT`). Returns `(programName, certified)`. -/
-def verifyElabProofWrapper (p : Cli.Parsed) (wrapper : Ixon.Proof) : IO (String × Bool) := do
+def verifyElabProofWrapper (p : Cli.Parsed) (wrapper : Ixon.Proof)
+    (vcfg : BatchVerifier.Config := {}) : IO (String × Bool) := do
   rejectVerifyEnvVars p
   let .elab ec := wrapper.claim
     | throw (IO.userError s!"expected an ElabClaim proof, got {wrapper.claim}")
@@ -3567,7 +3566,7 @@ def verifyElabProofWrapper (p : Cli.Parsed) (wrapper : Ixon.Proof) : IO (String 
     unless channel == Aiur.functionChannel.n do
       throw (IO.userError s!"unexpected formal call namespace: expected {Aiur.functionChannel.n}, got {channel}")
     checkCompiledProofRowCap vkBytes wrapper rowCap?
-    verifyWrapperPure vkBytes entryIndex wrapper
+    verifyWrapperPure vkBytes entryIndex wrapper vcfg
     return (program, certified)
   else
     let (path, pin) ← resolveCompiledFrontendArtifact p kind
@@ -3591,7 +3590,7 @@ def verifyElabProofWrapper (p : Cli.Parsed) (wrapper : Ixon.Proof) : IO (String 
     let authoritativePin ← FormalKeys.checkCompiledFrontend program livePkgAddr key index
       explicitPkg? explicitVk? (pin.vkBlake3?.map toString) cliEntry? allowDevKeys pin.entryIndex?
     checkCompiledProofRowCap key wrapper pin.rowCap?
-    verifyWrapper system wrapper
+    verifyWrapper system wrapper vcfg
     let certified := !allowUncertified && !allowDevKeys && authoritativePin &&
       pin.certifiedOk && pin.pinAuthenticated
     return (program, certified)

@@ -570,8 +570,7 @@ artifacts, unpinned `--dev-keys` outer shrinker keys, or known-trapdoor
         supported leaf and shard layout (or an observed TreeClosed witness tree under StaticPolicy \
         on the 19-shape fixed-key route). Relativized R24 PCD theorems \
         (MultiStarkAggrPcd.{if fixedIxvmVk then "fixed_ixvm_aggr" else "handwritten_aggr"}_relativized_pcd_bits_123 / \
-        multiHopShrink_relativized_pcd) discharge recursion in the relativized-ROM model without \
-        ChildKnowledgeAfter (legacy CompiledIxVMAggrE2E retains that premise if invoked directly). \
+        multiHopShrink_relativized_pcd) discharge recursion in the relativized-ROM model. \
         A root proof alone does not supply an accepted witness tree"
   let typingScope (isCheckEnv : Bool) (ctx : Ix.ClaimContext) (asm : Option Address) : String :=
     match route with
@@ -620,9 +619,8 @@ artifacts, unpinned `--dev-keys` outer shrinker keys, or known-trapdoor
           aggregation tree under the dependency acyclicity assumption (WellFounded Dep), paired \
           with " ++ pcdCitation ++ " (relativized R24 PCD theorems \
           MultiStarkAggrPcd.fixed_ixvm_aggr_relativized_pcd_bits_123 / \
-          handwritten_aggr_relativized_pcd_bits_123 / outerShrink_relativized_pcd eliminate \
-          ChildKnowledgeAfter in the relativized-ROM model; legacy ix_aggregation_consumer_sound_pcd_depth \
-          retains it if invoked directly); \
+          handwritten_aggr_relativized_pcd_bits_123 / outerShrink_relativized_pcd discharge \
+          recursion unconditionally in the relativized-ROM model); \
           IxVM.Refinement.Endpoint.circuitComposed covers each leaf IxVM circuit run (not STARK \
           acceptance) paired with a binding \
           proof (Shape 18 Mode 2 equality-reflection roots use distinct validators 14/15 and cannot \
@@ -923,7 +921,7 @@ pass the resulting context into a pure verdict (such as `PartitionVerdict`) shar
 the exact same `AdmitCtx` passed to `admitPure`. -/
 def buildAdmitCtx (p : Cli.Parsed) (claim : Ix.Claim) (bindingProof : Option Address := none)
     (assumptionsDischarged : Bool := false) (envs : IO (List Ixon.Env) := pure [])
-    (route : Route := .direct) : IO AdmitCtx := do
+    (route : Route := .direct) (vcfg : BatchVerifier.Config := {}) : IO AdmitCtx := do
   let pol ← IO.ofExcept (ofParsedChecked p)
   let default ← IO.ofExcept Ix.Kernel.Reader.defaultTableAddress
   let mut tableAdmitted := false
@@ -933,7 +931,7 @@ def buildAdmitCtx (p : Cli.Parsed) (claim : Ix.Claim) (bindingProof : Option Add
     if !ctx.literalClass && ctx.binding != default then
       let es ← TableAdmission.withSupplied p envs
       unless pol.customBinding do
-        match ← TableAdmission.standing ctx (pure es) (← TableAdmission.checkerRef.get) with
+        match ← TableAdmission.standing ctx (pure es) vcfg.hooks.tableChecker? with
         | .default => pure ()
         | .admitted recorded =>
           tableAdmitted := true
@@ -941,7 +939,6 @@ def buildAdmitCtx (p : Cli.Parsed) (claim : Ix.Claim) (bindingProof : Option Add
             {if recorded then " (recorded by an earlier run)" else ""}"
         | .unestablished why => unestablished := some why
       roleTableBytes? ← resolveRoleTableBytes ctx es
-  let mode ← BatchVerifier.modeRef.get
   return {
     policy := pol
     claim
@@ -951,7 +948,7 @@ def buildAdmitCtx (p : Cli.Parsed) (claim : Ix.Claim) (bindingProof : Option Add
     unestablished? := unestablished
     roleTableBytes?
     route
-    verifierMode := mode
+    verifierMode := vcfg.mode
     requireTheorem := p.hasFlag "require-theorem"
   }
 
@@ -966,8 +963,8 @@ keeping `True`/`True.intro` pinned. Delegates the admission decision directly to
 `admitPure`. -/
 def admit (p : Cli.Parsed) (claim : Ix.Claim) (bindingProof : Option Address := none)
     (assumptionsDischarged : Bool := false) (envs : IO (List Ixon.Env) := pure [])
-    (route : Route := .direct) : IO String := do
-  let ctx ← buildAdmitCtx p claim bindingProof assumptionsDischarged envs route
+    (route : Route := .direct) (vcfg : BatchVerifier.Config := {}) : IO String := do
+  let ctx ← buildAdmitCtx p claim bindingProof assumptionsDischarged envs route vcfg
   let adm ← IO.ofExcept (admitPure ctx)
   for w in adm.warnings do
     IO.eprintln w
@@ -1316,7 +1313,7 @@ def statementDynamicBytes (bytes : ByteArray)
               Refine.EndToEnd.CompiledIxVMOuterE2E / Refine.EndToEnd.CompiledIxVMOuterExtract for compiled IxVM / outer STARK) proves Shape-18 \
               Mode-3a linked-circuit soundness (validator {lc.validator}, linkedCircuits \
               {lc.linkedCircuits}) under WellFounded Dep, relativized R24 PCD (discharging \
-              recursion without ChildKnowledgeAfter; legacy direct statements retain it), and out-of-band \
+              recursion in the relativized-ROM model), and out-of-band \
               TraceRelation/EvalSound premises for each allowlisted --allow-linked-circuit \
               external VK validated via --dynamic-vk (distinct from unlinked validator 3/4/5 \
               aggregated_root_checkEnv_sound)"
@@ -1342,7 +1339,7 @@ def statementDynamicBytes (bytes : ByteArray)
                 Refine.EndToEnd.CompiledIxVMOuterE2E / Refine.EndToEnd.CompiledIxVMOuterExtract for compiled IxVM / outer STARK) proves Shape-17 \
                 DynamicLink aggregation soundness (EvalSound -> R x y / PropSound -> P x) under \
                 WellFounded Dep, relativized R24 PCD (discharging recursion without \
-                ChildKnowledgeAfter; legacy direct statements retain it), and out-of-band TraceRelation + \
+                recursion in the relativized-ROM model), and out-of-band TraceRelation + \
                 EvalSound/PropSound specification for the allowlisted --allow-dynamic-circuit \
                 external VK validated via --dynamic-vk"
           return s!"  kind: dynamic-link (external Multi-STARK circuit execution)\n  \
@@ -1365,7 +1362,7 @@ def admitDynamicBytes (p : Cli.Parsed) (bytes : ByteArray)
     (bindingDischarged : Bool := false) (assumptionsDischarged : Bool := false)
     (envs : IO (List Ixon.Env) := pure [])
     (validatedVkDigests : Option (Array Address) := none)
-    (route : Route := .aggregate) : IO String := do
+    (route : Route := .aggregate) (vcfg : BatchVerifier.Config := {}) : IO String := do
   let pol ← IO.ofExcept (ofParsedChecked p)
   let default ← IO.ofExcept Ix.Kernel.Reader.defaultTableAddress
   let ctx? : Option Ix.ClaimContext :=
@@ -1391,7 +1388,7 @@ def admitDynamicBytes (p : Cli.Parsed) (bytes : ByteArray)
       suppliedEnvs? := some es
       unless pol.customBinding do
         match ← TableAdmission.standing ctx (pure es)
-            (← TableAdmission.checkerRef.get) with
+            vcfg.hooks.tableChecker? with
         | .default => pure ()
         | .admitted recorded =>
           tableAdmitted := true
@@ -1411,12 +1408,11 @@ def admitDynamicBytes (p : Cli.Parsed) (bytes : ByteArray)
         | some es => pure es
         | none => TableAdmission.withSupplied p envs
       checkPinnedLiteralRoles pol default ctx es
-  let mode ← BatchVerifier.modeRef.get
   let stmt ← IO.ofExcept
-    (statementDynamicBytes bytes bindingDischarged assumptionsDischarged tableAdmitted route mode)
+    (statementDynamicBytes bytes bindingDischarged assumptionsDischarged tableAdmitted route vcfg.mode)
   -- Every dynamic-link form reports `theorem: none` (`statementDynamicBytes`).
   let covered := match Ix.Claim.de bytes with
-    | .ok c => theoremApplies c bindingDischarged route mode
+    | .ok c => theoremApplies c bindingDischarged route vcfg.mode
     | .error _ => false
   if p.hasFlag "require-theorem" && !covered then
     throw (IO.userError "refused: --require-theorem requires a proved soundness theorem covering this verification route")

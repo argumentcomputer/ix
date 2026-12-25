@@ -2000,26 +2000,30 @@ def getNameComponent (namesLookup : Std.HashMap Address Ix.Name) : GetM Ix.Name 
     pure (Ix.Name.mkNat parent (Nat.fromBytesLE nBytes.data))
   | t => throw s!"getNameComponent: invalid tag {t}"
 
+/-- DFS post-order visit for `topologicalSortNames`: visits `name`'s parent
+    before inserting `name`, terminating structurally on `name`. -/
+def topologicalSortVisit (name : Ix.Name) (nameIdx : NameIndex)
+    (result : Array (Address × Ix.Name)) : NameIndex × Array (Address × Ix.Name) :=
+  let addr := name.getHash
+  if nameIdx.contains addr then (nameIdx, result)
+  else
+    -- Visit parent first
+    let (nameIdx, result) := match name with
+      | .anonymous _ => (nameIdx, result)
+      | .str parent _ _ => topologicalSortVisit parent nameIdx result
+      | .num parent _ _ => topologicalSortVisit parent nameIdx result
+    let nameIdx := nameIdx.insert addr result.size.toUInt64
+    let result := result.push (addr, name)
+    (nameIdx, result)
+termination_by name
+
 /-- Topologically sort names so parents come before children, building the §4
     name address → index table (`NameIndex`) directly during the traversal. -/
-partial def topologicalSortNames (names : Std.HashMap Address Ix.Name) :
+def topologicalSortNames (names : Std.HashMap Address Ix.Name) :
     Array (Address × Ix.Name) × NameIndex :=
   -- DFS topological sort: visit parent before child
   -- This matches the Rust implementation
   let anonAddr := Ix.Name.mkAnon.getHash
-  let rec visit (name : Ix.Name) (nameIdx : NameIndex) (result : Array (Address × Ix.Name))
-      : NameIndex × Array (Address × Ix.Name) :=
-    let addr := name.getHash
-    if nameIdx.contains addr then (nameIdx, result)
-    else
-      -- Visit parent first
-      let (nameIdx, result) := match name with
-        | .anonymous _ => (nameIdx, result)
-        | .str parent _ _ => visit parent nameIdx result
-        | .num parent _ _ => visit parent nameIdx result
-      let nameIdx := nameIdx.insert addr result.size.toUInt64
-      let result := result.push (addr, name)
-      (nameIdx, result)
   -- Include the anonymous name first so it gets index 0 in the name
   -- index (arena nodes frequently reference it as a binder name).
   -- Matches Rust `topological_sort_names`, which emits it explicitly —
@@ -2031,7 +2035,7 @@ partial def topologicalSortNames (names : Std.HashMap Address Ix.Name) :
   -- Sort names by address before iterating to ensure deterministic DFS order
   let sortedEntries := qsortByAddrPar names.toArray (·.1) fun a b => addrLt a.1 b.1
   let (nameIdx, result) := sortedEntries.foldl (init := (initIdx, initResult)) fun (nameIdx, result) (_, name) =>
-    visit name nameIdx result
+    topologicalSortVisit name nameIdx result
   (result, nameIdx)
 
 /-- Run a `PutM` writer on a pre-allocated buffer of capacity `cap`. -/

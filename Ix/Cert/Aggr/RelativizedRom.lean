@@ -1711,4 +1711,424 @@ theorem not_relativized_acceptAllChildCheck :
     (fun _ => false)
     rfl
 
+/-! ## 6. Closed ROM Soundness Theorems (No `ValidTreeCallsLogged` / `ValidTreeOracleConsistent`)
+
+The theorems below split **strictly** on the `(a, l)`-only logging predicate `PairLogged P a l`
+(never peeking at an oracle `G` outside `l`, so `prob_resolveWith_fst` applies without
+circularity) and bound the unlogged branch via `prob_unlogged_pairs_le_inv_card` (`≤ 1 / 2 ^ 256`
+on `v6` / `Digest`, `≤ 1 / 2 ^ 512` on `v7` / `Digest64`). They eliminate `ValidTreeCallsLogged`
+and `ValidTreeOracleConsistent` from user-facing theorem statements while preserving the legacy
+definitions above for downstream compatibility (`RelativizedRomSetup`). -/
+
+/-- Every claimed `(query, answer)` pair in `P a l` is already recorded with the same answer in
+the first-phase log `l` (`P a l ⊆ l`). Depends strictly on `(a, l)` — never on `G` or `l'`. -/
+def PairLogged {X : Type} {Y : X → Type} [DecidableEq X] {α : Type}
+    (P : α → Log Y → Sigma Y → Prop) (a : α) (l : Log Y) : Prop :=
+  ∀ e, P a l e → l.dlookup e.1 = some e.2
+
+/-- Every claimed `(query, answer)` pair in `P a l` agrees with the resolved oracle log `l'`. -/
+def PairResolved {X : Type} {Y : X → Type} [DecidableEq X] {α : Type}
+    (P : α → Log Y → Sigma Y → Prop) (a : α) (l l' : Log Y) : Prop :=
+  ∀ e, P a l e → l'.dlookup e.1 = some e.2
+
+/-- All `(query, answer)` entries resolved by `R.calls l n c` across every edge from nodes at depth
+`< d` in the `l`-extracted tree rooted at `root a`. Depends strictly on `(a, l)`. -/
+def treeClaimedPairs {X : Type} {Y : X → Type} [DecidableEq X] {Node α : Type}
+    (R : RecSystem Y Node) (root : α → Node) (d : ℕ) (a : α) (l : Log Y) (e : Sigma Y) : Prop :=
+  ∃ (p : List ℕ) (n : Node), p.length < d ∧ nodeAt R.children l (root a) p = some n ∧
+    ∃ c ∈ R.children l n, (R.calls l n c).dlookup e.1 = some e.2
+
+/-- **Non-circular `(a, l)`-only split lemma.** For any `(a, l)`-only pair family `P` and event
+`Ev`, the probability in `resolveWith E₀ post` that all pairs in `P a l` match the resolved log
+`l'` and `Ev a l` holds is at most the probability in `E₀` alone that `P a l ⊆ l` and `Ev a l`,
+plus `1 / M`. Splitting strictly on `(a, l)`-only `PairLogged P a l` keeps `prob_resolveWith_fst`
+completely non-circular; the unlogged branch is bounded by `prob_unlogged_pairs_le_inv_card`. -/
+theorem prob_rom_split_logged_le
+    {X : Type} {Y : X → Type} [DecidableEq X] [∀ x, Fintype (Y x)] [∀ x, Nonempty (Y x)]
+    {α β : Type} (E₀ : OracleComp Y α) (post : α → Log Y → OracleComp Y β)
+    (P : α → Log Y → Sigma Y → Prop) (Ev : α → Log Y → Prop)
+    {M : ℕ} (hM : 0 < M) (hcard : ∀ x, M ≤ Fintype.card (Y x)) :
+    prob (fun al l' => PairResolved P al.1 al.2 l' ∧ Ev al.1 al.2) (resolveWith E₀ post) [] ≤
+      prob (fun a l => PairLogged P a l ∧ Ev a l) E₀ [] + 1 / (M : ℝ) := by
+  refine (prob_le_add_of_outcome
+    (E₁ := fun al _ => PairLogged P al.1 al.2 ∧ Ev al.1 al.2)
+    (E₂ := fun al l' => PairResolved P al.1 al.2 l' ∧ ¬ PairLogged P al.1 al.2)
+    fun al l' _ ⟨hres, hev⟩ => ?_).trans ?_
+  · refine add_le_add ?_
+      (prob_unlogged_pairs_le_inv_card E₀ post P hM hcard)
+    rw [prob_resolveWith_fst (E := fun a l => PairLogged P a l ∧ Ev a l)]
+  · by_cases hlog : PairLogged P al.1 al.2
+    · exact Or.inl ⟨hlog, hev⟩
+    · exact Or.inr ⟨hres, hlog⟩
+
+/-- **Closed generic ROM PCD soundness (`prob_rom_treeFails_le`).** Eliminates both
+`ValidTreeCallsLogged` and `ValidTreeOracleConsistent` from the user-facing statement. Splits
+strictly on `(a, l)`-only `PairLogged P r l` (never peeking at `G` outside `l`), applies
+`prob_resolveWith_fst` to the logged branch (reduced to `BadLog` via `all_relativizedValid_of_not_badLog`
+and `hSim`), and bounds the unlogged branch by `1 / M` via `prob_unlogged_pairs_le_inv_card`. -/
+theorem prob_rom_treeFails_le
+    {X : Type} {Y : X → Type} [DecidableEq X] [∀ x, Fintype (Y x)] [∀ x, Nonempty (Y x)]
+    {Node K ι α_post : Type} {setup : OracleComp Y K} {R : RecSystem Y Node}
+    {Leaf Holds : Node → Prop} {Witnessed : Node → List Node → Prop}
+    {wt : ι → X → ℕ} {κ : ℕ → (ι → ℕ) → ℝ} {M : ℕ}
+    (hM : 0 < M) (hcard : ∀ x, M ≤ Fintype.card (Y x))
+    (hRel : Relativized R)
+    (hSim : SimKnowledgeSoundAfterLoad setup R.verifier R.Good wt κ)
+    (hAcc : AcceptedSound R Leaf Holds Witnessed)
+    (TreeFails : (Log Y → Node → List Node) → Node → ℕ → Log Y → Prop)
+    (d : ℕ)
+    (hNotFails : ∀ (l : Log Y) (n₀ : Node),
+      (∀ p n, p.length ≤ d → nodeAt (pruneLeaves Leaf R.children) l n₀ p = some n →
+        RelativizedValid R l n) →
+      (∀ l' n, RelativizedValid R l' n → Leaf n → Holds n) →
+      (∀ l' n, RelativizedValid R l' n → ¬ Leaf n →
+        Witnessed n (pruneLeaves Leaf R.children l' n)) →
+      (∀ l' n, Leaf n → pruneLeaves Leaf R.children l' n = []) →
+      ¬ TreeFails (pruneLeaves Leaf R.children) n₀ d l)
+    {A : Type} (adv : K → OracleComp Y A) {Q : ℕ} (hQ : ∀ k, (adv k).QueryBound Q)
+    (root : K × A → Node) {W : ι → ℕ} (hW : LoadBounded wt W A adv root)
+    (P : ((K × A) × Bool) → Log Y → Sigma Y → Prop)
+    (post : ((K × A) × Bool) → Log Y → OracleComp Y α_post)
+    (hcover : ∀ r l, r.2 = true → PairLogged P r l →
+      ∀ (p : List ℕ) (n : Node), p.length < d → nodeAt R.children l (root r.1) p = some n →
+        ∀ c ∈ R.children l n, CallsLogged (R.calls l n c) l) :
+    prob (fun rl l' =>
+        rl.1.2 = true ∧
+        PairResolved P rl.1 rl.2 l' ∧
+        TreeFails (pruneLeaves Leaf R.children) (root rl.1.1) d rl.2)
+      (resolveWith (experiment R.verifier (afterSetup setup adv) root) post) [] ≤
+      min 1 (κ Q W) + 1 / (M : ℝ) := by
+  let E₀ := experiment R.verifier (afterSetup setup adv) root
+  have hsplit := prob_rom_split_logged_le E₀ post P
+    (fun r l => r.2 = true ∧ TreeFails (pruneLeaves Leaf R.children) (root r.1) d l)
+    hM hcard
+  refine (prob_mono (fun rl l' ⟨hacc, hres, hF⟩ => ⟨hres, hacc, hF⟩) _ []).trans (hsplit.trans ?_)
+  refine add_le_add ?_ le_rfl
+  refine le_min ((prob_le_one _ _ _)) ?_
+  refine (prob_mono_of_outcome (E' := fun _ l => BadLog R.verifier R.Good l)
+    fun r l hr ⟨hlog, hacc, hF⟩ => ?_).trans (hSim A adv Q W hQ root hW)
+  by_contra hnb
+  have hvalidLog : ValidTreeCallsLogged R l (root r.1) d :=
+    fun p n hp hn _ c hc => hcover r l hacc hlog p n hp hn c hc
+  exact not_treeFails_of_all_valid hAcc hNotFails
+    (all_relativizedValid_of_not_badLog hRel (root_stays_after hr hacc) hnb hvalidLog) hF
+
+/-- **Closed ROM PCD soundness specialized to `treeClaimedPairs` in `resolveTree`.** Zero
+`ValidTreeCallsLogged`, zero `ValidTreeOracleConsistent`, zero `∃ G` quantifier. -/
+theorem prob_rom_treeFails_claimedPairs_le
+    {X : Type} {Y : X → Type} [DecidableEq X] [∀ x, Fintype (Y x)] [∀ x, Nonempty (Y x)]
+    {Node K ι : Type} {setup : OracleComp Y K} {R : RecSystem Y Node}
+    {Leaf Holds : Node → Prop} {Witnessed : Node → List Node → Prop}
+    {wt : ι → X → ℕ} {κ : ℕ → (ι → ℕ) → ℝ} {M : ℕ}
+    (hM : 0 < M) (hcard : ∀ x, M ≤ Fintype.card (Y x))
+    (hRel : Relativized R)
+    (hSim : SimKnowledgeSoundAfterLoad setup R.verifier R.Good wt κ)
+    (hAcc : AcceptedSound R Leaf Holds Witnessed)
+    (TreeFails : (Log Y → Node → List Node) → Node → ℕ → Log Y → Prop)
+    (d : ℕ)
+    (hNotFails : ∀ (l : Log Y) (n₀ : Node),
+      (∀ p n, p.length ≤ d → nodeAt (pruneLeaves Leaf R.children) l n₀ p = some n →
+        RelativizedValid R l n) →
+      (∀ l' n, RelativizedValid R l' n → Leaf n → Holds n) →
+      (∀ l' n, RelativizedValid R l' n → ¬ Leaf n →
+        Witnessed n (pruneLeaves Leaf R.children l' n)) →
+      (∀ l' n, Leaf n → pruneLeaves Leaf R.children l' n = []) →
+      ¬ TreeFails (pruneLeaves Leaf R.children) n₀ d l)
+    {A : Type} (adv : K → OracleComp Y A) {Q : ℕ} (hQ : ∀ k, (adv k).QueryBound Q)
+    (root : K × A → Node) {W : ι → ℕ} (hW : LoadBounded wt W A adv root) :
+    prob (fun rl l' =>
+        rl.1.2 = true ∧
+        PairResolved (treeClaimedPairs R (fun r => root r.1) d) rl.1 rl.2 l' ∧
+        TreeFails (pruneLeaves Leaf R.children) (root rl.1.1) d rl.2)
+      (resolveTree R d (fun r => root r.1)
+        (experiment R.verifier (afterSetup setup adv) root)) [] ≤
+      min 1 (κ Q W) + 1 / (M : ℝ) :=
+  prob_rom_treeFails_le hM hcard hRel hSim hAcc TreeFails d hNotFails adv hQ root hW
+    (treeClaimedPairs R (fun r => root r.1) d)
+    (fun r l => queryAll (treeCalls R l (root r.1) d))
+    (fun _ _ _ hlog p n hp hn c hc x y hxy =>
+      hlog ⟨x, y⟩ ⟨p, n, hp, hn, c, hc, hxy⟩)
+
+/-- **Closed ROM PCD soundness specialized to `treeCalls` in `resolveTree`.** Requires only that
+every entry in `treeCalls R l (root r.1) d` matches the resolved oracle log `l'`. -/
+theorem prob_rom_treeFails_treeCalls_le
+    {X : Type} {Y : X → Type} [DecidableEq X] [∀ x, Fintype (Y x)] [∀ x, Nonempty (Y x)]
+    {Node K ι : Type} {setup : OracleComp Y K} {R : RecSystem Y Node}
+    {Leaf Holds : Node → Prop} {Witnessed : Node → List Node → Prop}
+    {wt : ι → X → ℕ} {κ : ℕ → (ι → ℕ) → ℝ} {M : ℕ}
+    (hM : 0 < M) (hcard : ∀ x, M ≤ Fintype.card (Y x))
+    (hRel : Relativized R)
+    (hSim : SimKnowledgeSoundAfterLoad setup R.verifier R.Good wt κ)
+    (hAcc : AcceptedSound R Leaf Holds Witnessed)
+    (TreeFails : (Log Y → Node → List Node) → Node → ℕ → Log Y → Prop)
+    (d : ℕ)
+    (hNotFails : ∀ (l : Log Y) (n₀ : Node),
+      (∀ p n, p.length ≤ d → nodeAt (pruneLeaves Leaf R.children) l n₀ p = some n →
+        RelativizedValid R l n) →
+      (∀ l' n, RelativizedValid R l' n → Leaf n → Holds n) →
+      (∀ l' n, RelativizedValid R l' n → ¬ Leaf n →
+        Witnessed n (pruneLeaves Leaf R.children l' n)) →
+      (∀ l' n, Leaf n → pruneLeaves Leaf R.children l' n = []) →
+      ¬ TreeFails (pruneLeaves Leaf R.children) n₀ d l)
+    {A : Type} (adv : K → OracleComp Y A) {Q : ℕ} (hQ : ∀ k, (adv k).QueryBound Q)
+    (root : K × A → Node) {W : ι → ℕ} (hW : LoadBounded wt W A adv root) :
+    prob (fun rl l' =>
+        rl.1.2 = true ∧
+        (∀ e ∈ treeCalls R rl.2 (root rl.1.1) d, l'.dlookup e.1 = some e.2) ∧
+        TreeFails (pruneLeaves Leaf R.children) (root rl.1.1) d rl.2)
+      (resolveTree R d (fun r => root r.1)
+        (experiment R.verifier (afterSetup setup adv) root)) [] ≤
+      min 1 (κ Q W) + 1 / (M : ℝ) :=
+  prob_rom_treeFails_le hM hcard hRel hSim hAcc TreeFails d hNotFails adv hQ root hW
+    (fun r l e => e ∈ treeCalls R l (root r.1) d)
+    (fun r l => queryAll (treeCalls R l (root r.1) d))
+    (fun _ _ _ hlog _p _n hp hn _c hc x y hxy =>
+      hlog ⟨x, y⟩ (mem_treeCalls_of_nodeAt hp hn hc (mem_of_dlookup_eq_some hxy)))
+
+/-- **Closed `v6` ROM PCD soundness (`≤ min 1 (κ Q W) + 1 / 2 ^ 256`)** over `ByteAns` (`Digest`). -/
+theorem prob_rom_treeFails_v6_le
+    {Node K ι : Type} {setup : OracleComp ByteAns K} {R : RecSystem ByteAns Node}
+    {Leaf Holds : Node → Prop} {Witnessed : Node → List Node → Prop}
+    {wt : ι → DomainSep.KeyedInput → ℕ} {κ : ℕ → (ι → ℕ) → ℝ}
+    (hRel : Relativized R)
+    (hSim : SimKnowledgeSoundAfterLoad setup R.verifier R.Good wt κ)
+    (hAcc : AcceptedSound R Leaf Holds Witnessed)
+    (TreeFails : (Log ByteAns → Node → List Node) → Node → ℕ → Log ByteAns → Prop)
+    (d : ℕ)
+    (hNotFails : ∀ (l : Log ByteAns) (n₀ : Node),
+      (∀ p n, p.length ≤ d → nodeAt (pruneLeaves Leaf R.children) l n₀ p = some n →
+        RelativizedValid R l n) →
+      (∀ l' n, RelativizedValid R l' n → Leaf n → Holds n) →
+      (∀ l' n, RelativizedValid R l' n → ¬ Leaf n →
+        Witnessed n (pruneLeaves Leaf R.children l' n)) →
+      (∀ l' n, Leaf n → pruneLeaves Leaf R.children l' n = []) →
+      ¬ TreeFails (pruneLeaves Leaf R.children) n₀ d l)
+    {A : Type} (adv : K → OracleComp ByteAns A) {Q : ℕ} (hQ : ∀ k, (adv k).QueryBound Q)
+    (root : K × A → Node) {W : ι → ℕ} (hW : LoadBounded wt W A adv root) :
+    prob (fun rl l' =>
+        rl.1.2 = true ∧
+        PairResolved (treeClaimedPairs R (fun r => root r.1) d) rl.1 rl.2 l' ∧
+        TreeFails (pruneLeaves Leaf R.children) (root rl.1.1) d rl.2)
+      (resolveTree R d (fun r => root r.1)
+        (experiment R.verifier (afterSetup setup adv) root)) [] ≤
+      min 1 (κ Q W) + 1 / (2 : ℝ) ^ 256 := by
+  have h := prob_rom_treeFails_claimedPairs_le (M := 2 ^ 256) (by positivity)
+    (fun _ => card_digest.ge) hRel hSim hAcc TreeFails d hNotFails adv hQ root hW
+  rwa [Nat.cast_pow, Nat.cast_ofNat] at h
+
+/-- **Closed `v7` ROM PCD soundness (`≤ min 1 (κ Q W) + 1 / 2 ^ 512`)** over any 512-bit answer
+family (in particular `fun _ => CertiFri.P3.Digest64` via `CertiFri.P3.card_digest64`). -/
+theorem prob_rom_treeFails_v7_le
+    {X : Type} {Y : X → Type} [DecidableEq X] [∀ x, Fintype (Y x)] [∀ x, Nonempty (Y x)]
+    (hcard512 : ∀ x, 2 ^ 512 ≤ Fintype.card (Y x))
+    {Node K ι : Type} {setup : OracleComp Y K} {R : RecSystem Y Node}
+    {Leaf Holds : Node → Prop} {Witnessed : Node → List Node → Prop}
+    {wt : ι → X → ℕ} {κ : ℕ → (ι → ℕ) → ℝ}
+    (hRel : Relativized R)
+    (hSim : SimKnowledgeSoundAfterLoad setup R.verifier R.Good wt κ)
+    (hAcc : AcceptedSound R Leaf Holds Witnessed)
+    (TreeFails : (Log Y → Node → List Node) → Node → ℕ → Log Y → Prop)
+    (d : ℕ)
+    (hNotFails : ∀ (l : Log Y) (n₀ : Node),
+      (∀ p n, p.length ≤ d → nodeAt (pruneLeaves Leaf R.children) l n₀ p = some n →
+        RelativizedValid R l n) →
+      (∀ l' n, RelativizedValid R l' n → Leaf n → Holds n) →
+      (∀ l' n, RelativizedValid R l' n → ¬ Leaf n →
+        Witnessed n (pruneLeaves Leaf R.children l' n)) →
+      (∀ l' n, Leaf n → pruneLeaves Leaf R.children l' n = []) →
+      ¬ TreeFails (pruneLeaves Leaf R.children) n₀ d l)
+    {A : Type} (adv : K → OracleComp Y A) {Q : ℕ} (hQ : ∀ k, (adv k).QueryBound Q)
+    (root : K × A → Node) {W : ι → ℕ} (hW : LoadBounded wt W A adv root) :
+    prob (fun rl l' =>
+        rl.1.2 = true ∧
+        PairResolved (treeClaimedPairs R (fun r => root r.1) d) rl.1 rl.2 l' ∧
+        TreeFails (pruneLeaves Leaf R.children) (root rl.1.1) d rl.2)
+      (resolveTree R d (fun r => root r.1)
+        (experiment R.verifier (afterSetup setup adv) root)) [] ≤
+      min 1 (κ Q W) + 1 / (2 : ℝ) ^ 512 := by
+  have h := prob_rom_treeFails_claimedPairs_le (M := 2 ^ 512) (by positivity)
+    hcard512 hRel hSim hAcc TreeFails d hNotFails adv hQ root hW
+  rwa [Nat.cast_pow, Nat.cast_ofNat] at h
+
+/-- **Closed `Digest64` specialization of `prob_rom_treeFails_v7_le`** using
+`CertiFri.P3.card_digest64` (`Fintype.card Digest64 = 2 ^ 512`). -/
+theorem prob_rom_treeFails_digest64_le
+    {X : Type} {Node K ι : Type} [DecidableEq X]
+    {setup : OracleComp (fun _ : X => CertiFri.P3.Digest64) K}
+    {R : RecSystem (fun _ : X => CertiFri.P3.Digest64) Node}
+    {Leaf Holds : Node → Prop} {Witnessed : Node → List Node → Prop}
+    {wt : ι → X → ℕ} {κ : ℕ → (ι → ℕ) → ℝ}
+    (hRel : Relativized R)
+    (hSim : SimKnowledgeSoundAfterLoad setup R.verifier R.Good wt κ)
+    (hAcc : AcceptedSound R Leaf Holds Witnessed)
+    (TreeFails : (Log (fun _ : X => CertiFri.P3.Digest64) → Node → List Node) →
+      Node → ℕ → Log (fun _ : X => CertiFri.P3.Digest64) → Prop)
+    (d : ℕ)
+    (hNotFails : ∀ (l : Log (fun _ : X => CertiFri.P3.Digest64)) (n₀ : Node),
+      (∀ p n, p.length ≤ d → nodeAt (pruneLeaves Leaf R.children) l n₀ p = some n →
+        RelativizedValid R l n) →
+      (∀ l' n, RelativizedValid R l' n → Leaf n → Holds n) →
+      (∀ l' n, RelativizedValid R l' n → ¬ Leaf n →
+        Witnessed n (pruneLeaves Leaf R.children l' n)) →
+      (∀ l' n, Leaf n → pruneLeaves Leaf R.children l' n = []) →
+      ¬ TreeFails (pruneLeaves Leaf R.children) n₀ d l)
+    {A : Type} (adv : K → OracleComp (fun _ : X => CertiFri.P3.Digest64) A)
+    {Q : ℕ} (hQ : ∀ k, (adv k).QueryBound Q)
+    (root : K × A → Node) {W : ι → ℕ} (hW : LoadBounded wt W A adv root) :
+    prob (fun rl l' =>
+        rl.1.2 = true ∧
+        PairResolved (treeClaimedPairs R (fun r => root r.1) d) rl.1 rl.2 l' ∧
+        TreeFails (pruneLeaves Leaf R.children) (root rl.1.1) d rl.2)
+      (resolveTree R d (fun r => root r.1)
+        (experiment R.verifier (afterSetup setup adv) root)) [] ≤
+      min 1 (κ Q W) + 1 / (2 : ℝ) ^ 512 :=
+  prob_rom_treeFails_v7_le (fun _ => CertiFri.P3.card_digest64.ge)
+    hRel hSim hAcc TreeFails d hNotFails adv hQ root hW
+
+/-- **Closed two-key `v6` weak-verifier 123-bit ROM PCD soundness** — zero `ValidTreeCallsLogged`
+and zero `ValidTreeOracleConsistent` in the theorem statement. -/
+theorem twoKeyWeak_rom_treeFails_bits_123
+    {vkA vkV : ByteArray} {kA kV : Key}
+    {TA TV : FixedTrace Goldilocks} {sysA sysV : System Goldilocks Digest}
+    (hdecA : decodeKey vkA = some kA)
+    (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
+    (hsA : kA.toPinnedSystem = some sysA)
+    (hdecV : decodeKey vkV = some kV)
+    (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (s₀ : Digest) :
+    ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
+      (hvA : ComputesByteVerifier
+        (fixedCheckWeakOf (aiurProfile kA) kA (sysA.withFixedCommit default) TA)
+        (nodeQueries (aiurProfile kA) (sysA.withFixedCommit default) TA) vA)
+      (vV : Digest × PinnedBatch → OracleComp ByteAns Bool)
+      (hvV : ComputesByteVerifier
+        (fixedCheckWeakOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV)
+        (nodeQueries (aiurProfile kV) (sysV.withFixedCommit default) TV) vV),
+      ∀ (children : Log ByteAns → ByteNode → List ByteNode)
+        (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns),
+        let R := twoKeyRecSystemWeak (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes
+          hvA hvV children calls
+        Relativized R →
+        ∀ (Holds : ByteNode → Prop) (Witnessed : ByteNode → List ByteNode → Prop),
+        AcceptedSound R (IsVmNode kA kV) Holds Witnessed →
+        ∀ (TreeFails : (Log ByteAns → ByteNode → List ByteNode) → ByteNode → ℕ → Log ByteAns → Prop)
+          (d : ℕ),
+        (∀ (l : Log ByteAns) (n₀ : ByteNode),
+          (∀ p n, p.length ≤ d → nodeAt (pruneLeaves (IsVmNode kA kV) R.children) l n₀ p = some n →
+            RelativizedValid R l n) →
+          (∀ l' n, RelativizedValid R l' n → IsVmNode kA kV n → Holds n) →
+          (∀ l' n, RelativizedValid R l' n → ¬ IsVmNode kA kV n →
+            Witnessed n (pruneLeaves (IsVmNode kA kV) R.children l' n)) →
+          (∀ l' n, IsVmNode kA kV n → pruneLeaves (IsVmNode kA kV) R.children l' n = []) →
+          ¬ TreeFails (pruneLeaves (IsVmNode kA kV) R.children) n₀ d l) →
+        ∀ (A : Type) (adv : Digest × Digest → OracleComp ByteAns A) (Q : ℕ),
+          (∀ k, (adv k).QueryBound Q) → ∀ (root : (Digest × Digest) × A → ByteNode),
+          ∀ W : Bool → ℕ, LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W A adv root →
+          let NS := fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
+            fixedRootQueries starkModel (sysV.withFixedCommit default) TV
+          prob (fun rl l' =>
+              rl.1.2 = true ∧
+              PairResolved (treeClaimedPairs R (fun r => root r.1) d) rl.1 rl.2 l' ∧
+              TreeFails (pruneLeaves (IsVmNode kA kV) R.children) (root rl.1.1) d rl.2)
+            (resolveTree R d (fun r => root r.1)
+              (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
+                (sysV.withFixedCommit default) TV) adv) root)) [] ≤
+            (((NS + Q) + R.verifier.queries + max (W true) (W false) : ℕ) : ℝ) / 2 ^ 123 +
+              1 / (2 : ℝ) ^ 256 := by
+  obtain ⟨sysA', hsA', -, -, -, -, -, hchkA', htsA⟩ := deployed_family hdecA hchkA
+  obtain ⟨sysV', hsV', -, -, -, -, -, hchkV', htsV⟩ := deployed_family hdecV hchkV
+  have eA : sysA' = sysA := Option.some.inj (hsA'.symm.trans hsA)
+  have eV : sysV' = sysV := Option.some.inj (hsV'.symm.trans hsV)
+  subst sysA'
+  subst sysV'
+  obtain ⟨hwA, hckA, hksA, hTA, hmaA, hblA, hqnA, hqpowA, hcpowA, hadmA, hpinOkA, hmainOkA,
+    hplainCA⟩ := checked_hyps hchkA' htsA
+  obtain ⟨hwV, hckV, hksV, hTV, hmaV, hblV, hqnV, hqpowV, hcpowV, hadmV, hpinOkV, hmainOkV,
+    hplainCV⟩ := checked_hyps hchkV' htsV
+  obtain ⟨vA, hvA, vV, hvV, hSim⟩ := twoKeyWeak_simKnowledgeSoundLoad proofMessagesBytes
+    hwA hckA hksA hTA hmaA hblA hqnA hqpowA hcpowA hadmA hpinOkA hmainOkA hplainCA s₀
+    hwV hckV hksV hTV hmaV hblV hqnV hqpowV hcpowV hadmV hpinOkV hmainOkV hplainCV
+  refine ⟨vA, hvA, vV, hvV, ?_⟩
+  intro children calls R hRel Holds Witnessed hAcc TreeFails d hNotFails A adv Q hQ root W hW NS
+  have hS : (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default)
+      TV).QueryBound NS :=
+    queryBound_pairSetup (queryBound_keygenRootComp .v6Batch _ _)
+      (queryBound_keygenRootComp .v6Batch _ _)
+  have hcore := prob_rom_treeFails_v6_le (R := R) hRel
+    (simKnowledgeSoundAfterLoad_of_simLoad hS
+      (B := fun b => (bif b then aiurProfile kA else aiurProfile kV).bounds.shards + 1)
+      (fun _ x => CertiFri.P3.TranscriptSim.transcriptLoad_le _ _ x) hSim)
+    hAcc TreeFails d hNotFails adv hQ root hW
+  exact hcore.trans (add_le_add (twoKeyTightErr_sum_bits_123_weak hdecA hchkA hsA hdecV hchkV hsV
+    hvA hvV children calls Q W) le_rfl)
+
+/-- Non-vacuity witness for `prob_rom_treeFails_claimedPairs_le` (no `ValidTreeCallsLogged` /
+`ValidTreeOracleConsistent`): on `honestChainSystem`, acceptance and `PairResolved` hold with
+probability `1` while `TreeFails` is bounded by `1 / 2 ^ 256 < 1`. -/
+theorem honestChain_rom_treeFails_nonvacuous (d : ℕ) :
+    let Leaf : Option (ℕ × Digest) → Prop :=
+      fun n => match n with | some (0, _) => True | _ => False
+    let TreeFails : (Log DigestAns → Option (ℕ × Digest) → List (Option (ℕ × Digest))) →
+        Option (ℕ × Digest) → ℕ → Log DigestAns → Prop :=
+      fun ch n₀ d' l => ∃ p m, p.length ≤ d' ∧ nodeAt ch l n₀ p = some m ∧ Leaf m ∧ m.isSome ≠ true
+    let setup : OracleComp DigestAns Unit := .pure ()
+    let adv : Unit → OracleComp DigestAns Digest := fun _ => query ()
+    let root : Unit × Digest → Option (ℕ × Digest) := fun p => some (d, p.2)
+    prob (fun rl l' => rl.1.2 = true ∧
+        PairResolved (treeClaimedPairs honestChainSystem (fun r => root r.1) d) rl.1 rl.2 l')
+      (resolveTree honestChainSystem d (fun r => root r.1)
+        (experiment honestChainVerifier (afterSetup setup adv) root)) [] = 1 ∧
+    prob (fun rl l' => rl.1.2 = true ∧
+        PairResolved (treeClaimedPairs honestChainSystem (fun r => root r.1) d) rl.1 rl.2 l' ∧
+        TreeFails (pruneLeaves Leaf honestChainSystem.children) (root rl.1.1) d rl.2)
+      (resolveTree honestChainSystem d (fun r => root r.1)
+        (experiment honestChainVerifier (afterSetup setup adv) root)) [] ≤ 1 / (2 : ℝ) ^ 256 := by
+  intro Leaf TreeFails setup adv root
+  have hNotFails : ∀ (l : Log DigestAns) (n₀ : Option (ℕ × Digest)),
+      (∀ p n, p.length ≤ d → nodeAt (pruneLeaves Leaf honestChainSystem.children) l n₀ p = some n →
+        RelativizedValid honestChainSystem l n) →
+      (∀ l' n, RelativizedValid honestChainSystem l' n → Leaf n → n.isSome = true) →
+      (∀ l' n, RelativizedValid honestChainSystem l' n → ¬ Leaf n →
+        n.isSome = true ∧ ∀ c ∈ pruneLeaves Leaf honestChainSystem.children l' n, c.isSome = true) →
+      (∀ l' n, Leaf n → pruneLeaves Leaf honestChainSystem.children l' n = []) →
+      ¬ TreeFails (pruneLeaves Leaf honestChainSystem.children) n₀ d l := by
+    rintro l n₀ hall hleaf _ _ ⟨p, m, hp, hm, hL, hne⟩
+    exact hne (hleaf l m (hall p m hp hm) hL)
+  have hbound := prob_rom_treeFails_claimedPairs_le (M := 2 ^ 256) (by positivity)
+    (fun _ => card_digest.ge) honestChain_relativized
+    (simKnowledgeSoundAfterLoad_of_simLoad (setup := setup) (NS := 0) trivial (B := fun _ => 0)
+      (fun i => Empty.elim i) honestChain_simKnowledgeSoundLoad)
+    honestChain_acceptedSound TreeFails d hNotFails adv (Q := 1)
+    (fun _ => queryBound_query ()) root (W := fun _ => 0) (fun i => Empty.elim i)
+  refine ⟨?_, ?_⟩
+  · refine prob_eq_one_of_outcome fun ⟨⟨⟨⟨⟩, dVal⟩, b⟩, l⟩ l' hout => ?_
+    obtain ⟨hr, ⟨_, hq⟩⟩ := outcome_resolveWith hout
+    obtain ⟨⟨⟨⟩, a⟩, l₁, ha, hv⟩ := outcome_bind.mp hr
+    obtain ⟨⟨⟩, l₀, hsetup, ha'⟩ := outcome_bind.mp ha
+    obtain ⟨-, rfl⟩ := hsetup
+    obtain ⟨d', l₁', hd', hpureA⟩ := outcome_bind.mp ha'
+    obtain ⟨hpEq, rfl⟩ := hpureA
+    obtain rfl : a = d' := congrArg Prod.snd hpEq
+    obtain ⟨y₁, hyEq, rfl⟩ := (outcome_queryBind_of_fresh rfl _ _ _).mp hd'
+    cases hyEq
+    obtain ⟨v, l₂, hv', hpureV⟩ := outcome_bind.mp hv
+    obtain ⟨rEq, rfl⟩ := hpureV
+    cases rEq
+    have hdl : ([(⟨(), dVal⟩ : Sigma DigestAns)]).dlookup () = some dVal := by simp
+    change Outcome (.queryBind () fun y =>
+      .pure (@decide (dVal = y) (Classical.propDecidable _)))
+      ([(⟨(), dVal⟩ : Sigma DigestAns)]) b l at hv'
+    rw [outcome_queryBind_of_lookup hdl, outcome_pure] at hv'
+    obtain ⟨rfl, rfl⟩ := hv'
+    refine ⟨@decide_eq_true _ (Classical.propDecidable _) rfl, ?_⟩
+    rintro ⟨x, y⟩ ⟨p, n, _, hn, c, _, hxy⟩
+    obtain ⟨m, rfl⟩ := honestChain_nodeAt_digest hn
+    cases x
+    simp only [honestChainSystem, List.dlookup_cons_eq, Option.some.injEq] at hxy
+    subst hxy
+    exact dlookup_of_prefix hdl hq.prefix
+  · refine hbound.trans (le_of_eq ?_)
+    norm_num
+
 end Ix.Cert.Aggr.RelativizedRom

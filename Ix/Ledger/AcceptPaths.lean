@@ -66,7 +66,7 @@ inductive PendingTrack where
   | trackC_offlineCerts
   /-- Track D (W3): standalone EP1 claim/inner-key binding and ELF exit status. -/
   | trackD_ep1Binding
-  /-- Track E (W4): circuit hardening (in-circuit FRI multi-arity schedule, strict codec, L9). -/
+  /-- Track E (W4): circuit hardening (in-circuit FRI multi-arity schedule, strict codec). -/
   | trackE_circuits
   /-- Link 1 (W5 step 6): `CompileCorrect` end-to-end Lean-to-Ixon artifact & metadata closure. -/
   | link1_compileCorrect
@@ -151,11 +151,11 @@ structure LedgerSummary where
   pendingExitZeroCount : Nat
   deriving BEq, Repr, Inhabited
 
-private def pad2 (n : Nat) : String :=
+@[expose] def pad2 (n : Nat) : String :=
   if n < 10 then s!"0{n}" else toString n
 
 /-- Canonical ordered list of all 84 path identifiers `R01`..`R84`. -/
-def expectedIds : Array String :=
+@[expose] def expectedIds : Array String :=
   (List.range 84).toArray.map fun i => s!"R{pad2 (i + 1)}"
 
 /-- Complete 84-accept-path ledger (`R01`–`R84`, synchronized with R20). -/
@@ -425,7 +425,7 @@ def expectedIds : Array String :=
        "Ix.Cert.MultiStark.OuterCompiled.terminalOuterSoundBits124_of_accepts"]
       [.trackA_recursion, .trackC_offlineCerts, .trackE_circuits, .trackW9_kernelFidelity]
       [.cryptoAssumptions, .setTheory, .offlineFact, .recursionAssumption, .unprovedGlue, .hostCompilerRuntime]
-      "4-hop terminal outer verifier sound (124 bits); Track A/C/E close multi-hop bridge, L9, and in-circuit FRI schedule."
+      "4-hop terminal outer verifier sound (124 bits); Track A/C/E close multi-hop bridge and in-circuit FRI schedule."
     exitZeroBug := .fixedInTrackB "Removed IX_KEY_CHECK_CACHE disk bypass (L5); bundled pins strictly checked against embedded digests." },
   { id := "R29"
     group := .ixVerifyShrunk
@@ -626,21 +626,21 @@ def expectedIds : Array String :=
     verdictSite := "Ix/Cli/FormalAiur.lean:reusedProof"
     disposition := .relabel
     theoremStatus := .nonRelease "Index reuse now runs under default `BatchVerifier.Mode.lean` (Lean+Rust+pure-Lean + checkFixed) instead of Rust-only `.internal`."
-    exitZeroBug := .fixedInTrackB "Flipped BatchVerifier.modeRef default from .internal (Rust-only) to .lean." },
+    exitZeroBug := .fixedInTrackB "Flipped BatchVerifier default mode (now Config.mode) from .internal (Rust-only) to .lean." },
   { id := "R54"
     group := .ixOther
     command := "ix aggregate --ixe --ixes ...; ix prove env --aggregate self-check"
     verdictSite := "Ix/Cli/FormalAggregate.lean:accept"
     disposition := .relabel
     theoremStatus := .nonRelease "Producer self-check now runs under default `BatchVerifier.Mode.lean` (Lean+Rust+pure-Lean + checkFixed)."
-    exitZeroBug := .fixedInTrackB "Flipped BatchVerifier.modeRef default from .internal (Rust-only) to .lean." },
+    exitZeroBug := .fixedInTrackB "Flipped BatchVerifier default mode (now Config.mode) from .internal (Rust-only) to .lean." },
   { id := "R55"
     group := .ixOther
     command := "ix aggregate --ixc CAT ... catalog self-check"
     verdictSite := "Ix/Cli/CatalogAggregate.lean:acceptCatalog"
     disposition := .relabel
     theoremStatus := .nonRelease "Catalog producer self-check now runs under default `BatchVerifier.Mode.lean` (Lean+Rust+pure-Lean + checkFixed)."
-    exitZeroBug := .fixedInTrackB "Flipped BatchVerifier.modeRef default from .internal (Rust-only) to .lean." },
+    exitZeroBug := .fixedInTrackB "Flipped BatchVerifier default mode (now Config.mode) from .internal (Rust-only) to .lean." },
   { id := "R56"
     group := .ixOther
     command := "ix compile F.lean [-o OUT] (and ix-compile)"
@@ -845,7 +845,7 @@ def expectedIds : Array String :=
        "Ix.Cert.MultiStark.OuterCompiled.verifyEp1ClaimTiling2BalancedPinned_sound_bits_124_ep1"]
       [.trackA_recursion, .trackC_offlineCerts, .trackE_circuits]
       [.cryptoAssumptions, .setTheory, .offlineFact, .recursionAssumption, .x86Model]
-      "4-hop Mode 0x03 claim-binding EP1 ELFs pin terminal VK, hop 2/3 pins, ixvm-c, aggregation-c, and Ix.Claim.ser in-binary (124 bits), and Accept requires --expected-claim-digest; Tracks A/C/E close multi-hop links, offline key links, and L9/M1." },
+      "4-hop Mode 0x03 claim-binding EP1 ELFs pin terminal VK, hop 2/3 pins, ixvm-c, aggregation-c, and Ix.Claim.ser in-binary (124 bits), and Accept requires --expected-claim-digest; Tracks A/C/E close multi-hop links, offline key links, and in-circuit FRI schedule." },
   { id := "R81"
     group := .ep1Elf
     command := "raw EP1 ELF executed directly (stdout #1/#0, exit 0 on reject)"
@@ -875,7 +875,7 @@ def expectedIds : Array String :=
 ]
 
 /-- Look up a ledger entry by its canonical `R01`..`R84` ID. -/
-def findById? (id : String) : Option AcceptPathEntry :=
+@[expose] def findById? (id : String) : Option AcceptPathEntry :=
   acceptPaths.find? (·.id == id)
 
 /-- Collect every theorem name cited across `.proved`, `.pendingTracks`, and `.zkInProgress`
@@ -1025,6 +1025,83 @@ theorem proved_rows_no_offlineFact :
   have : hyps.contains .offlineFact = true := List.contains_iff_mem.mpr hmem
   rw [this] at hrow
   cases hrow.2
+
+/-! ## Compile-time monotonic soundness ratchets
+
+Each `max*` constant below records the exact baseline ceiling at `4d56d7fa86` and may
+only stay equal or decrease as soundness tracks land (`Scripts/CheckLedgerMonotonic.lean`
+enforces monotonicity across diffs). -/
+
+/-- True iff an accept-path entry is a `.release` path whose soundness theorem is `.proved`. -/
+@[expose] def isProvedRelease (e : AcceptPathEntry) : Bool :=
+  match e.disposition, e.theoremStatus with
+  | .release, .proved _ _ => true
+  | _, _ => false
+
+/-- Count of `.release` paths still in `.pendingTracks`. -/
+@[expose] def countPendingRelease : Nat :=
+  (acceptPaths.filter fun e =>
+    e.disposition == .release && match e.theoremStatus with
+      | .pendingTracks _ _ _ _ => true
+      | _ => false).size
+
+/-- Count of `.release` paths in `.zkInProgress`. -/
+@[expose] def countZkInProgress : Nat :=
+  (acceptPaths.filter fun e =>
+    e.disposition == .release && match e.theoremStatus with
+      | .zkInProgress _ _ => true
+      | _ => false).size
+
+/-- Count of `.proved` / `.pendingTracks` paths carrying hypothesis class `h`. -/
+@[expose] def countHyp (h : HypClass) : Nat :=
+  (acceptPaths.filter fun e =>
+    match e.theoremStatus with
+    | .proved _ hyps => hyps.contains h
+    | .pendingTracks _ _ hyps _ => hyps.contains h
+    | _ => false).size
+
+/-- Count of `.pendingTracks` paths waiting on track `t`. -/
+@[expose] def countTrackPending (t : PendingTrack) : Nat :=
+  (acceptPaths.filter fun e =>
+    match e.theoremStatus with
+    | .pendingTracks _ tracks _ _ => tracks.contains t
+    | _ => false).size
+
+/-- Count of paths with `.trackedPending t _` exit-0 bugs. -/
+@[expose] def countTrackExitZero (t : PendingTrack) : Nat :=
+  (acceptPaths.filter fun e =>
+    match e.exitZeroBug with
+    | .trackedPending t' _ => t' == t
+    | _ => false).size
+
+-- Monotonic baseline ceilings (checked by `Scripts/CheckLedgerMonotonic.lean`).
+def maxPendingRelease : Nat := 29
+def maxZkInProgress : Nat := 1
+-- Baseline at `4d56d7fa86` carries `.recursionAssumption` on 10 rows
+-- (R27, R28, R34, R35, R36, R37, R39, R42, R79, R80).
+def maxHypRecursion : Nat := 10
+def maxHypOffline : Nat := 28
+def maxHypUnprovedGlue : Nat := 36
+def maxTrackA : Nat := 17
+def maxTrackC : Nat := 28
+def maxTrackDPending : Nat := 1
+def maxTrackDExitZero : Nat := 2
+def maxTrackE : Nat := 2
+def maxTrackLink1 : Nat := 1
+def maxTrackW9 : Nat := 26
+
+#guard countPendingRelease ≤ maxPendingRelease
+#guard countZkInProgress ≤ maxZkInProgress
+#guard countHyp .recursionAssumption ≤ maxHypRecursion
+#guard countHyp .offlineFact ≤ maxHypOffline
+#guard countHyp .unprovedGlue ≤ maxHypUnprovedGlue
+#guard countTrackPending .trackA_recursion ≤ maxTrackA
+#guard countTrackPending .trackC_offlineCerts ≤ maxTrackC
+#guard countTrackPending .trackD_ep1Binding ≤ maxTrackDPending
+#guard countTrackExitZero .trackD_ep1Binding ≤ maxTrackDExitZero
+#guard countTrackPending .trackE_circuits ≤ maxTrackE
+#guard countTrackPending .link1_compileCorrect ≤ maxTrackLink1
+#guard countTrackPending .trackW9_kernelFidelity ≤ maxTrackW9
 
 end Ix.Ledger.AcceptPaths
 

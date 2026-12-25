@@ -374,6 +374,87 @@ theorem validateUtf8_isValidUTF8 (s : Sym) (h : validateUtf8 s = true) :
   obtain ⟨m, hm⟩ := validateUtf8_exists_chars s h
   exact ByteArray.IsValidUTF8.intro m (by rw [toByteArray_eq_toByteArray, hm, List.utf8Encode]; exact ByteArray.ext (by simp [List.data_toByteArray]))
 
+/-- Pollack Defense 2: ban Unicode bidi overrides/isolates (Trojan Source CVE-2021-42574),
+    zero-width/invisible formatters, BOM, DEL, C1 controls, and C0 controls other than
+    TAB (0x09), LF (0x0A), and CR (0x0D). Pure `Nat` comparisons only. -/
+def isBannedBidiOrControlCp (cp : Nat) : Bool :=
+  -- C0 controls (except TAB=9, LF=10, CR=13) and DEL (127)
+  Nat.blt cp 9 || Nat.beq cp 11 || Nat.beq cp 12 ||
+  (Nat.ble 14 cp && Nat.ble cp 31) || Nat.beq cp 127 ||
+  -- C1 controls (U+0080..U+009F) and soft hyphen (U+00AD)
+  (Nat.ble 0x0080 cp && Nat.ble cp 0x009F) || Nat.beq cp 0x00AD ||
+  -- Combining Grapheme Joiner (U+034F), Arabic Letter Mark (U+061C)
+  Nat.beq cp 0x034F || Nat.beq cp 0x061C ||
+  -- Hangul fillers (U+115F..U+1160, U+3164, U+FFA0) & Khmer inherent vowels (U+17B4..U+17B5)
+  Nat.beq cp 0x115F || Nat.beq cp 0x1160 ||
+  Nat.beq cp 0x17B4 || Nat.beq cp 0x17B5 ||
+  Nat.beq cp 0x180E || Nat.beq cp 0x3164 || Nat.beq cp 0xFFA0 ||
+  -- Zero-width / directional marks (U+200B..U+200F)
+  (Nat.ble 0x200B cp && Nat.ble cp 0x200F) ||
+  -- Line/paragraph separators and bidi embedding/override controls (U+2028..U+202E)
+  (Nat.ble 0x2028 cp && Nat.ble cp 0x202E) ||
+  -- Word joiner, invisible math ops, bidi isolates, deprecated format (U+2060..U+206F)
+  (Nat.ble 0x2060 cp && Nat.ble cp 0x206F) ||
+  -- BOM / ZWNBSP (U+FEFF) and interlinear annotation controls (U+FFF9..U+FFFB)
+  Nat.beq cp 0xFEFF || (Nat.ble 0xFFF9 cp && Nat.ble cp 0xFFFB)
+
+/-- Strict RFC 3629 UTF-8 validation combined with the Pollack Defense 2 ban on
+    bidirectional override/isolate controls and invisible/control characters.
+    (Kept separate from `Sym.validateUtf8` so `Ix.Frontend.Circuit.Wire.validateUtf8_ofString`
+    holds unconditionally for arbitrary Lean `String`s.) -/
+def validateUtf8NoBidiOrControl : ByteList → Bool
+  | .nil => true
+  | .cons b0 r1 =>
+    if Nat.blt b0 128 then
+      if isBannedBidiOrControlCp b0 then false
+      else validateUtf8NoBidiOrControl r1
+    else if Nat.ble 194 b0 && Nat.ble b0 223 then
+      match r1 with
+      | .cons b1 r2 =>
+        if Nat.ble 128 b1 && Nat.ble b1 191 then
+          let cp := (b0 - 192) * 64 + (b1 - 128)
+          if isBannedBidiOrControlCp cp then false
+          else validateUtf8NoBidiOrControl r2
+        else false
+      | _ => false
+    else if Nat.ble 224 b0 && Nat.ble b0 239 then
+      match r1 with
+      | .cons b1 (.cons b2 r3) =>
+        let ok1 :=
+          if Nat.beq b0 224 then Nat.ble 160 b1 && Nat.ble b1 191
+          else if Nat.beq b0 237 then Nat.ble 128 b1 && Nat.ble b1 159
+          else Nat.ble 128 b1 && Nat.ble b1 191
+        if ok1 && Nat.ble 128 b2 && Nat.ble b2 191 then
+          let cp := (b0 - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128)
+          if isBannedBidiOrControlCp cp then false
+          else validateUtf8NoBidiOrControl r3
+        else false
+      | _ => false
+    else if Nat.ble 240 b0 && Nat.ble b0 244 then
+      match r1 with
+      | .cons b1 (.cons b2 (.cons b3 r4)) =>
+        let ok1 :=
+          if Nat.beq b0 240 then Nat.ble 144 b1 && Nat.ble b1 191
+          else if Nat.beq b0 244 then Nat.ble 128 b1 && Nat.ble b1 143
+          else Nat.ble 128 b1 && Nat.ble b1 191
+        if ok1 && Nat.ble 128 b2 && Nat.ble b2 191 &&
+           Nat.ble 128 b3 && Nat.ble b3 191 then
+          validateUtf8NoBidiOrControl r4
+        else false
+      | _ => false
+    else
+      false
+
+/-- Combined source-safety validator: valid RFC 3629 UTF-8 with zero bidi/invisible controls. -/
+def validateUtf8SourceSafe (s : ByteList) : Bool :=
+  validateUtf8 s && validateUtf8NoBidiOrControl s
+
+theorem validateUtf8SourceSafe_isValidUTF8 (s : Sym) (h : validateUtf8SourceSafe s = true) :
+    (toByteArray s).IsValidUTF8 := by
+  unfold validateUtf8SourceSafe at h
+  simp only [Bool.and_eq_true] at h
+  exact validateUtf8_isValidUTF8 s h.1
+
 /-- Circuit-safe and kernel-reducible conversion `Sym → String`
     (zero `ByteArray.IsValidUTF8.decidable`, zero `panicWithPosWithDecl`, zero `Lit.str`). -/
 def toString (s : Sym) : String :=

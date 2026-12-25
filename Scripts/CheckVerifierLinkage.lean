@@ -13,8 +13,9 @@ verification paths keep disk caches and custom-exporter overrides fail-closed:
      `aiur-tracegen`, `formal-generated`, `ix-proof-compression`).
    - `ix-ffi` (default CPU features) pulls in zero `cuda` features.
 2. **Verifier env-var / cache fail-closed invariants:**
-   - `Ix/Cli/BatchVerifier.lean` defaults `modeRef` to `.lean` and contains no
-     disk key-check cache (`IX_KEY_CHECK_CACHE` / `cachedKeyCheck` removed, `L5`).
+   - `Ix/Cli/BatchVerifier.lean` defaults `Config.mode` to `.lean`, carries zero
+     module-level `initialize` hooks, and contains no disk key-check cache
+     (`IX_KEY_CHECK_CACHE` / `cachedKeyCheck` removed, `L5`).
    - `crates/ffi/src/shrinker.rs` enforces `require_dev_keys_for_custom_inputs`
      and gates `resolve_wide_exporter` behind `if dev_keys`, preventing
      `IX_WIDE_EXPORT_CACHE` or custom artifacts from altering pinned `verify`.
@@ -194,8 +195,10 @@ def checkSourceGuards (repo : FilePath) : IO (List String) := do
   let batchSrc ← IO.FS.readFile batchPath
   if hasSubstr batchSrc "IO.getEnv \"IX_KEY_CHECK_CACHE\"" || hasSubstr batchSrc "cachedKeyCheck" then
     errs := errs ++ [s!"{batchPath}: removed disk key-check cache (IX_KEY_CHECK_CACHE / cachedKeyCheck) reappeared (L5)"]
-  unless hasSubstr batchSrc "initialize modeRef : IO.Ref Mode ← IO.mkRef .lean" do
-    errs := errs ++ [s!"{batchPath}: BatchVerifier.modeRef must default to .lean"]
+  unless hasSubstr batchSrc "mode : Mode := .lean" do
+    errs := errs ++ [s!"{batchPath}: BatchVerifier.Config.mode must default to .lean"]
+  if hasSubstr batchSrc "initialize " then
+    errs := errs ++ [s!"{batchPath}: module-level `initialize` hook forbidden"]
 
   let shrinkerFfiPath := repo / "crates" / "ffi" / "src" / "shrinker.rs"
   let shrinkerFfiSrc ← IO.FS.readFile shrinkerFfiPath

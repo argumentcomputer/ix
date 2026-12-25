@@ -424,6 +424,27 @@ private local instance : LawfulBEq Ixon.Constant where
     cases a; cases b; dsimp only [BEq.beq] at h; rw [Ixon.instBEqConstant.beq] at h; simp_all
   rfl {a} := by cases a; dsimp only [BEq.beq]; rw [Ixon.instBEqConstant.beq]; simp
 
+private theorem const_eq_of_beq {a b : Ixon.Constant} (h : (a == b) = true) : a = b :=
+  eq_of_beq h
+
+private theorem const_beq_refl (a : Ixon.Constant) : (a == a) = true :=
+  beq_self_eq_true a
+
+private theorem hint_eq_of_beq {a b : Lean.ReducibilityHints} (h : (a == b) = true) : a = b :=
+  eq_of_beq h
+
+private theorem hint_beq_refl (a : Lean.ReducibilityHints) : (a == a) = true :=
+  beq_self_eq_true a
+
+private theorem opt_const_eq_of_beq {x y : Option Ixon.Constant} (h : (x == y) = true) : x = y := by
+  cases x <;> cases y <;> first | rfl | cases h | (exact congrArg some (const_eq_of_beq h))
+
+private theorem opt_const_beq_refl (x : Option Ixon.Constant) : (x == x) = true := by
+  cases x <;> first | rfl | exact const_beq_refl _
+
+private theorem opt_hint_eq_of_beq {x y : Option Lean.ReducibilityHints} (h : (x == y) = true) : x = y := by
+  cases x <;> cases y <;> first | rfl | cases h | (exact congrArg some (hint_eq_of_beq h))
+
 /-! ## §7 circuit-metadata validation soundness -/
 
 /-- Validated §7 circuit metadata against `artifact`: every referenced address
@@ -1158,7 +1179,7 @@ theorem compileCorrect_transfer_checked
 /-! ## Unfolding `Ix.CompileM.compileAndFinalize` -/
 
 private theorem io_bind_ok {α β : Type} {x : IO α} {f : α → IO β}
-    {rw rw' : Void IO.RealWorld} {b : β}
+    {rw rw' : ST.Internal.Void IO.RealWorld} {b : β}
     (h : (x >>= f) rw = EST.Out.ok b rw') :
     ∃ a rw₁, x rw = EST.Out.ok a rw₁ ∧ f a rw₁ = EST.Out.ok b rw' := by
   change EST.bind x f rw = EST.Out.ok b rw' at h
@@ -1167,12 +1188,12 @@ private theorem io_bind_ok {α β : Type} {x : IO α} {f : α → IO β}
   · exact ⟨_, _, ‹_›, h⟩
   · cases h
 
-private theorem io_pure_ok {α : Type} {a b : α} {rw rw' : Void IO.RealWorld}
+private theorem io_pure_ok {α : Type} {a b : α} {rw rw' : ST.Internal.Void IO.RealWorld}
     (h : (pure a : IO α) rw = EST.Out.ok b rw') : a = b := by
   cases h; rfl
 
 private theorem io_ofExcept_ok {α : Type} {x : Except String α}
-    {rw rw' : Void IO.RealWorld} {a : α}
+    {rw rw' : ST.Internal.Void IO.RealWorld} {a : α}
     (h : (IO.ofExcept x : IO α) rw = EST.Out.ok a rw') :
     x = .ok a := by
   cases x with
@@ -1180,12 +1201,12 @@ private theorem io_ofExcept_ok {α : Type} {x : Except String α}
   | ok _ => cases h; rfl
 
 private theorem io_throw_ne_ok {α : Type} {e : IO.Error} {a : α}
-    {rw rw' : Void IO.RealWorld}
+    {rw rw' : ST.Internal.Void IO.RealWorld}
     (h : (throw e : IO α) rw = EST.Out.ok a rw') : False := by
   cases h
 
 private theorem io_tryCatch_ok {α : Type} {body : IO α} {handler : IO.Error → IO α}
-    {rw rw' : Void IO.RealWorld} {a : α}
+    {rw rw' : ST.Internal.Void IO.RealWorld} {a : α}
     (h : (tryCatch body handler) rw = EST.Out.ok a rw') :
     body rw = EST.Out.ok a rw' ∨
       ∃ e rw₁, body rw = EST.Out.error e rw₁ ∧ handler e rw₁ = EST.Out.ok a rw' := by
@@ -1196,13 +1217,13 @@ private theorem io_tryCatch_ok {α : Type} {body : IO α} {handler : IO.Error �
   · exact .inr ⟨_, _, ‹_›, h⟩
 
 private theorem io_bind_throw_ne_ok {α β : Type} {e : IO.Error} {f : α → IO β}
-    {rw rw' : Void IO.RealWorld} {b : β}
+    {rw rw' : ST.Internal.Void IO.RealWorld} {b : β}
     (h : ((throw e : IO α) >>= f) rw = EST.Out.ok b rw') : False := by
   obtain ⟨_, _, ht, _⟩ := io_bind_ok h
   exact io_throw_ne_ok ht
 
 private theorem io_tryFinally'_ok {α β : Type} {body : IO α} {fin : Option α → IO β}
-    {rw rw' : Void IO.RealWorld} {p : α × β}
+    {rw rw' : ST.Internal.Void IO.RealWorld} {p : α × β}
     (h : (tryFinally' body fin : IO (α × β)) rw = EST.Out.ok p rw') :
     ∃ rw₁, body rw = EST.Out.ok p.1 rw₁ := by
   dsimp only [tryFinally', instMonadFinallyEIO] at h
@@ -1220,7 +1241,7 @@ private theorem io_tryFinally'_ok {α β : Type} {body : IO α} {fin : Option α
     | error _ _ => simp only [hfin] at h; cases h
 
 private theorem io_tryFinally_ok {α β : Type} {body : IO α} {fin : IO β}
-    {rw rw' : Void IO.RealWorld} {a : α}
+    {rw rw' : ST.Internal.Void IO.RealWorld} {a : α}
     (h : (tryFinally body fin : IO α) rw = EST.Out.ok a rw') :
     ∃ rw₁, body rw = EST.Out.ok a rw₁ := by
   obtain ⟨p, _, htf, hret⟩ := io_bind_ok
@@ -1229,7 +1250,7 @@ private theorem io_tryFinally_ok {α β : Type} {body : IO α} {fin : IO β}
   subst hp
   exact io_tryFinally'_ok htf
 
-private theorem io_ite_ok {α : Type} {c : Bool} {t e : IO α} {rw rw' : Void IO.RealWorld} {a : α}
+private theorem io_ite_ok {α : Type} {c : Bool} {t e : IO α} {rw rw' : ST.Internal.Void IO.RealWorld} {a : α}
     (h : (if c = true then t else e) rw = EST.Out.ok a rw') :
     (c = true ∧ t rw = EST.Out.ok a rw') ∨ (c = false ∧ e rw = EST.Out.ok a rw') := by
   cases c with
@@ -1237,7 +1258,7 @@ private theorem io_ite_ok {α : Type} {c : Bool} {t e : IO α} {rw rw' : Void IO
   | false => exact .inr ⟨rfl, h⟩
 
 private theorem io_prefetch_ok {α β : Type} {c : Bool} {x : IO α} {k : Option α → IO β}
-    {rw rw' : Void IO.RealWorld} {b : β}
+    {rw rw' : ST.Internal.Void IO.RealWorld} {b : β}
     (h : (if c = true then ((some <$> x) >>= k) else (pure (none : Option α) >>= k)) rw =
       EST.Out.ok b rw') :
     ∃ opt rw₁, k opt rw₁ = EST.Out.ok b rw' := by
@@ -1249,7 +1270,7 @@ private theorem io_prefetch_ok {α β : Type} {c : Bool} {x : IO α} {k : Option
     exact ⟨none, rw₁, hk⟩
 
 private theorem io_undecided_ok {α : Type} {c : Bool} {err : IO.Error} {k : Unit → IO α}
-    {rw rw' : Void IO.RealWorld} {a : α}
+    {rw rw' : ST.Internal.Void IO.RealWorld} {a : α}
     (h : (if c = true then k () else ((throw err : IO Unit) >>= k)) rw = EST.Out.ok a rw') :
     k () rw = EST.Out.ok a rw' := by
   rcases io_ite_ok h with ⟨_, hk⟩ | ⟨_, hth⟩
@@ -1257,7 +1278,7 @@ private theorem io_undecided_ok {α : Type} {c : Bool} {err : IO.Error} {k : Uni
   · exact (io_bind_throw_ne_ok hth).elim
 
 private theorem io_bind_pure_ok {α β : Type} {x : α} {k : α → IO β}
-    {rw rw' : Void IO.RealWorld} {b : β}
+    {rw rw' : ST.Internal.Void IO.RealWorld} {b : β}
     (h : ((pure x : IO α) >>= k) rw = EST.Out.ok b rw') :
     k x rw = EST.Out.ok b rw' := by
   obtain ⟨v, _, hp, hk⟩ := io_bind_ok h
@@ -1265,7 +1286,7 @@ private theorem io_bind_pure_ok {α β : Type} {x : α} {k : α → IO β}
   exact hk
 
 private theorem io_ite_bind_ok {α β : Type} {c : Bool} {x y : IO α} {k : α → IO β}
-    {rw rw' : Void IO.RealWorld} {b : β}
+    {rw rw' : ST.Internal.Void IO.RealWorld} {b : β}
     (h : (if c = true then (x >>= k) else (y >>= k)) rw = EST.Out.ok b rw') :
     ∃ a rw₁, k a rw₁ = EST.Out.ok b rw' := by
   rcases io_ite_ok h with ⟨_, h⟩ | ⟨_, h⟩
@@ -1273,7 +1294,7 @@ private theorem io_ite_bind_ok {α β : Type} {c : Bool} {x y : IO α} {k : α �
   · obtain ⟨a, rw₁, _, hk⟩ := io_bind_ok h; exact ⟨a, rw₁, hk⟩
 
 private theorem io_unless_ok {α : Type} {c : Bool} {x : IO Unit} {k : Unit → IO α}
-    {rw rw' : Void IO.RealWorld} {a : α}
+    {rw rw' : ST.Internal.Void IO.RealWorld} {a : α}
     (h : (if c = true then k () else (x >>= k)) rw = EST.Out.ok a rw') :
     ∃ rw₁, k () rw₁ = EST.Out.ok a rw' := by
   rcases io_ite_ok h with ⟨_, hk⟩ | ⟨_, h⟩
@@ -1329,7 +1350,7 @@ private theorem compileCertifiedPrepared_ok
     {log : String → IO Unit} {defaultRoles binderData keepAnnotator : Bool}
     {modeCheck : Ix.CompileM.ModeChecker} {deferModeCheck : Bool}
     {installExtra : List (Lean.Name × Lean.ConstantInfo)}
-    {rw rw' : Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
+    {rw rw' : ST.Internal.Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
     (h : Ix.CompileM.compileCertifiedPrepared prepared annotated workers log defaultRoles
             binderData keepAnnotator modeCheck deferModeCheck installExtra rw =
           EST.Out.ok (.ok out) rw') :
@@ -1368,7 +1389,7 @@ private theorem compileCertifiedPrepared_ok
                    existing? := some existing, annotator?, undecided }
     have hAnnStep : ∀ {ixe : Ixon.Env} {failures : Failures}
         {annotator? : Option Ix.BinderAnnotator} {existing : Std.HashMap Ix.Kernel.Name Address}
-        {s1 : Void IO.RealWorld},
+        {s1 : ST.Internal.Void IO.RealWorld},
         annTail ixe failures annotator? existing s1 = EST.Out.ok (.ok out) rw' →
         out.prepared = prepared ∧ out.annotated = annotated ∧
         out.env = ixe ∧ out.failures = failures ∧
@@ -1409,7 +1430,7 @@ private theorem compileCertifiedPrepared_ok
     have hAfterInstall : ∀ (drop : Ix.Environment → IO (Task (Except IO.Error Unit)))
         {env1 : Ix.Environment}
         {report : { r : Ix.Compile.ReadyCompile.ReportResult // r = compileReport env1 }}
-        {s1 : Void IO.RealWorld},
+        {s1 : ST.Internal.Void IO.RealWorld},
         env1.consts = canon.consts →
         afterInstall drop env1 report s1 = EST.Out.ok (.ok out) rw' →
         out.prepared = prepared ∧ out.annotated = annotated ∧
@@ -1473,7 +1494,7 @@ private theorem compileCertifiedPrepared_ok
     have hAfterPrep : ∀ (drop : Ix.Environment → IO (Task (Except IO.Error Unit)))
         (env1 : Ix.Environment)
         (inst1 : Option (Task (Except String Ix.Compile.KernelAnnotate.Installed)))
-        (s1 : Void IO.RealWorld),
+        (s1 : ST.Internal.Void IO.RealWorld),
         env1.consts = canon.consts →
         runAndFinish drop env1 inst1 s1 = EST.Out.ok (.ok out) rw' →
         out.prepared = prepared ∧ out.annotated = annotated ∧
@@ -1516,13 +1537,100 @@ private theorem compileCertifiedPrepared_ok
       · exact hAfterPrep _ canon none _ rfl h
   · cases h
 
+/-- A `LiveChecks.checkDecodedRoundTrip` success yields exact `deEnvWithCircuitMeta`
+decoding back to wire-equal `Env` and identical optional §7 `CircuitMeta`. -/
+theorem checkDecodedRoundTrip_ok {artifact : Ixon.Env} {cm? : Option Ixon.CircuitMeta}
+    {bytes : ByteArray}
+    (h : Ix.CompileM.LiveChecks.checkDecodedRoundTrip artifact cm? bytes = .ok ()) :
+    ∃ decoded cm?',
+      Ixon.deEnvWithCircuitMeta bytes = .ok (decoded, cm?') ∧
+      Ix.CompileM.LiveChecks.envWireEqB artifact decoded = true ∧
+      cm?' = cm? := by
+  unfold Ix.CompileM.LiveChecks.checkDecodedRoundTrip at h
+  obtain ⟨⟨decoded, cm?'⟩, hde, h⟩ := except_bind_ok h
+  dsimp only at h
+  by_cases hwire : Ix.CompileM.LiveChecks.envWireEqB artifact decoded = true
+  · simp only [hwire, ↓reduceIte] at h
+    by_cases hcm : (cm?' == cm?) = true
+    · have hcmEq : cm?' = cm? := by
+        cases cm?' <;> cases cm?
+        · rfl
+        · cases hcm
+        · cases hcm
+        · exact congrArg some (circuitMeta_eq_of_beq hcm)
+      exact ⟨decoded, cm?', hde, hwire, hcmEq⟩
+    · simp [hcm, throw, throwThe, MonadExceptOf.throw] at h
+  · have hwf : Ix.CompileM.LiveChecks.envWireEqB artifact decoded = false := by
+      cases hx : Ix.CompileM.LiveChecks.envWireEqB artifact decoded <;> simp_all
+    simp [hwf, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+
+private theorem io_inline_binder_check_ok {α : Type}
+    {defaultRoles : Bool} {log : String → IO Unit} {art : Ixon.Env}
+    {und : Array String} {k : Ixon.Env → IO α} {er : α}
+    {s1 s2 : ST.Internal.Void IO.RealWorld}
+    (hb : (do
+      if defaultRoles && Ix.CompileM.defaultRoleTableCurrent then
+        if let some b := art.roleBinding then
+          if let some t := Ix.Kernel.RoleTable.ofBytes b.bytes then
+            if t.bound.size == Ix.Kernel.Role.all.length then
+              let d ← IO.ofExcept Ix.Kernel.Reader.defaultTableAddress
+              unless b.address == d do
+                throw (IO.userError s!"role check failed: the compile binds every role in the \
+                  table at {b.address}, not at the default table's address {d}")
+      log (toString "binder data: " ++ toString und.size ++
+        toString " safe record(s) with an undecided binder")
+      forIn (und.extract 0 20) PUnit.unit fun names _ => do
+        log (toString "binder data: undecided binder in safe " ++ toString names)
+        pure (ForInStep.yield PUnit.unit)
+      unless und.isEmpty do
+        throw (IO.userError s!"binder data: {und.size} safe record(s) with an undecided \
+          binder")
+      k art) s1 = EST.Out.ok er s2) :
+    ∃ s1' s2', k art s1' = EST.Out.ok er s2' := by
+  have hDone : ∀ {s1 s2 : ST.Internal.Void IO.RealWorld}
+      (hc : (do
+        log (toString "binder data: " ++ toString und.size ++
+          toString " safe record(s) with an undecided binder")
+        forIn (und.extract 0 20) PUnit.unit fun names _ => do
+          log (toString "binder data: undecided binder in safe " ++ toString names)
+          pure (ForInStep.yield PUnit.unit)
+        let __jp : Unit → _ := fun _ => k art
+        if und.isEmpty = true then __jp ()
+        else (throw (IO.userError (toString "binder data: " ++ toString und.size ++
+          toString " safe record(s) with an undecided binder")) : IO Unit) >>= __jp) s1 =
+        EST.Out.ok er s2),
+      ∃ s1' s2', k art s1' = EST.Out.ok er s2' := by
+    intro _ _ hc
+    obtain ⟨_, _, _, hc⟩ := io_bind_ok hc
+    obtain ⟨_, _, _, hc⟩ := io_bind_ok hc
+    have hc := io_undecided_ok hc
+    exact ⟨_, _, hc⟩
+  rcases io_ite_ok hb with ⟨_, hb⟩ | ⟨_, hb⟩
+  · cases hrb : art.roleBinding with
+    | none => simp only [hrb] at hb; exact hDone hb
+    | some b =>
+      simp only [hrb] at hb
+      cases ht : Ix.Kernel.RoleTable.ofBytes b.bytes with
+      | none => simp only [ht] at hb; exact hDone hb
+      | some t =>
+        simp only [ht] at hb
+        rcases io_ite_ok hb with ⟨_, hb⟩ | ⟨_, hb⟩
+        · obtain ⟨_, _, _, hb⟩ := io_bind_ok hb
+          exact hDone (io_undecided_ok hb)
+        · exact hDone hb
+  · exact hDone hb
+
+set_option maxRecDepth 2048 in
 /-- **Outcome inversion for `Ix.CompileM.compileAndFinalize`**: whenever
 `compileAndFinalize` returns `.ok (out, .done artifact bytes)`, it prepared the
 input, complied with `allowPartial` (or zero failures), produced `out.env` and
 `out.failures` via `compileReport` on an environment with the canonicalized
 input constants, validated optional §7 metadata via `validateFinalized` before
-`strip`, enforced `checkCircuitMetaAnon` after `strip`, and serialized `bytes`
-via `Ixon.serEnvWithCircuitMeta artifact cm?`. -/
+`strip`, enforced `checkCircuitMetaAnon` after `strip`, serialized `bytes`
+via `Ixon.serEnvWithCircuitMeta artifact cm?`, verified decoded round-trip via
+`LiveChecks.checkDecodedRoundTrip`, and (for `allowPartial = false`,
+`defaultRoles = true`, `binderData = .inline`) executed all live R56
+`CompileCorrect.finalizedCheckedFull` and alias-fiber audit checks. -/
 theorem compileAndFinalize_done
     {source : Lean.Environment} {constants : List (Lean.Name × Lean.ConstantInfo)}
     {workers : Nat} {allowPartial : Bool} {log : String → IO Unit}
@@ -1531,11 +1639,12 @@ theorem compileAndFinalize_done
     {onBinders : Ix.Compile.BinderData.Report → Ixon.Env → IO Unit}
     {modeCheck : Ix.CompileM.ModeChecker} {limits : Ix.Kernel.Admission.Limits}
     {circuitMeta : Ix.CompileM.CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta)}
-    {rw rw' : Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
+    {allowedAliases : List (Ix.Name × Ix.Name)}
+    {rw rw' : ST.Internal.Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
     {artifact : Ixon.Env} {bytes : ByteArray}
     (h : Ix.CompileM.compileAndFinalize source constants workers allowPartial log certSource
             strip defaultRoles prefetch binderData onBinders modeCheck limits
-            circuitMeta rw = EST.Out.ok (.ok (out, .done artifact bytes)) rw') :
+            circuitMeta allowedAliases rw = EST.Out.ok (.ok (out, .done artifact bytes)) rw') :
     Ix.CompileM.prepareCertified source constants = .ok (out.prepared, out.annotated) ∧
     (allowPartial = true ∨ out.failures.isEmpty = true) ∧
     (∃ env : Ix.Environment,
@@ -1548,7 +1657,20 @@ theorem compileAndFinalize_done
       Ix.CompileM.validateFinalized out.annotated modeCheck preStrip cm? = .ok () ∧
       artifact = strip preStrip ∧
       Ix.CompileM.checkCircuitMetaAnon artifact cm? = .ok () ∧
-      Ixon.serEnvWithCircuitMeta artifact cm? = .ok bytes := by
+      Ixon.serEnvWithCircuitMeta artifact cm? = .ok bytes ∧
+      Ix.CompileM.LiveChecks.checkDecodedRoundTrip artifact cm? bytes = .ok () ∧
+      (allowPartial = false → defaultRoles = true → binderData = .inline →
+        let canon := Ix.CompileM.canonInput out.prepared.toArray workers
+        let roots := out.prepared.map (fun (n, _) => Ix.Name.fromLeanName n)
+        let sub := Ix.CompileM.LiveChecks.closure canon roots
+        Ix.CompileM.finalizedExtends out.env preStrip = true ∧
+        ∃ t envQ,
+          Ix.Kernel.Reader.defaultTable = .ok t ∧
+          Ix.CompileM.LiveChecks.roleEvidenceCheck = true ∧
+          Ix.CompileM.LiveChecks.artifactCheck t out.env = .ok () ∧
+          Ix.LeanIngress.checkSourceCollapsedBundledAt out.env t sub (blocksOf sub) = .ok envQ ∧
+          Ix.CompileM.LiveChecks.aliasFiberAuditCheck preStrip sub allowedAliases = .ok () ∧
+          Ix.CompileM.LiveChecks.finalizeExtendsCheck t out.env preStrip = .ok ()) := by
   unfold Ix.CompileM.compileAndFinalize at h
   obtain ⟨_, _, h⟩ := io_prefetch_ok h
   obtain ⟨_, hrun⟩ := io_tryFinally_ok h
@@ -1567,106 +1689,373 @@ theorem compileAndFinalize_done
         cases er <;> (cases her; simp)
       rcases io_tryCatch_ok htc with hbody | ⟨_, _, _, hcatch⟩
       · obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
-        obtain ⟨art0, _, _, hbody⟩ := io_bind_ok hbody
-        obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
-        obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
-        obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
-        let postFn (preStrip : Ixon.Env) :
-            IO (Except (Except String (Ix.CompileM.CertifiedOut × Ix.CompileM.Finalization))
-              (Except String (Ix.CompileM.CertifiedOut × Ix.CompileM.Finalization))) := do
-          let cm? ← IO.ofExcept (circuitMeta out₀ preStrip)
-          IO.ofExcept (Ix.CompileM.validateFinalized out₀.annotated modeCheck preStrip cm?)
-          let t1 ← liftM IO.monoMsNow
-          have a := strip preStrip
-          IO.ofExcept (Ix.CompileM.checkCircuitMetaAnon a cm?)
-          let bs ← IO.ofExcept (Ixon.serEnvWithCircuitMeta a cm?)
-          let t2 ← liftM IO.monoMsNow
-          log (toString "serialize (" ++ toString bs.size ++ toString " bytes): " ++
-            toString (t2 - t1) ++ toString "ms")
-          EarlyReturnT.return (Except.ok (out₀, Ix.CompileM.Finalization.done a bs))
-        have hPost : ∃ preStrip s1 s2, postFn preStrip s1 = EST.Out.ok er s2 := by
+        have hPost : ∃ (preStrip : Ixon.Env) (cm? : Option Ixon.CircuitMeta),
+            out₀ = out ∧
+            circuitMeta out preStrip = .ok cm? ∧
+            Ix.CompileM.validateFinalized out.annotated modeCheck preStrip cm? = .ok () ∧
+            artifact = strip preStrip ∧
+            Ix.CompileM.checkCircuitMetaAnon artifact cm? = .ok () ∧
+            Ixon.serEnvWithCircuitMeta artifact cm? = .ok bytes ∧
+            Ix.CompileM.LiveChecks.checkDecodedRoundTrip artifact cm? bytes = .ok () ∧
+            (allowPartial = false → defaultRoles = true → binderData = .inline →
+              let canon := Ix.CompileM.canonInput out.prepared.toArray workers
+              let roots := out.prepared.map (fun (n, _) => Ix.Name.fromLeanName n)
+              let sub := Ix.CompileM.LiveChecks.closure canon roots
+              Ix.CompileM.finalizedExtends out.env preStrip = true ∧
+              ∃ t envQ,
+                Ix.Kernel.Reader.defaultTable = .ok t ∧
+                Ix.CompileM.LiveChecks.roleEvidenceCheck = true ∧
+                Ix.CompileM.LiveChecks.artifactCheck t out.env = .ok () ∧
+                Ix.LeanIngress.checkSourceCollapsedBundledAt out.env t sub (blocksOf sub) = .ok envQ ∧
+                Ix.CompileM.LiveChecks.aliasFiberAuditCheck preStrip sub allowedAliases = .ok () ∧
+                Ix.CompileM.LiveChecks.finalizeExtendsCheck t out.env preStrip = .ok ()) := by
+          have hTail : ∀ (preStrip : Ixon.Env) {s1 s2 : ST.Internal.Void IO.RealWorld}
+              (hjt : (do
+                let cm? ← IO.ofExcept (circuitMeta out₀ preStrip)
+                IO.ofExcept (Ix.CompileM.validateFinalized out₀.annotated modeCheck preStrip cm?)
+                let t1 ← liftM IO.monoMsNow
+                have a := strip preStrip
+                IO.ofExcept (Ix.CompileM.checkCircuitMetaAnon a cm?)
+                let bs ← IO.ofExcept (Ixon.serEnvWithCircuitMeta a cm?)
+                IO.ofExcept (Ix.CompileM.LiveChecks.checkDecodedRoundTrip a cm? bs)
+                let t2 ← liftM IO.monoMsNow
+                log (toString "serialize (" ++ toString bs.size ++ toString " bytes): " ++
+                  toString (t2 - t1) ++ toString "ms")
+                EarlyReturnT.return (Except.ok (out₀, Ix.CompileM.Finalization.done a bs))) s1 =
+                EST.Out.ok er s2),
+              ∃ cm?,
+                out₀ = out ∧
+                circuitMeta out preStrip = .ok cm? ∧
+                Ix.CompileM.validateFinalized out.annotated modeCheck preStrip cm? = .ok () ∧
+                artifact = strip preStrip ∧
+                Ix.CompileM.checkCircuitMetaAnon artifact cm? = .ok () ∧
+                Ixon.serEnvWithCircuitMeta artifact cm? = .ok bytes ∧
+                Ix.CompileM.LiveChecks.checkDecodedRoundTrip artifact cm? bytes = .ok () := by
+            intro preStrip _ _ hjt
+            obtain ⟨cm?, _, hCm, hjt⟩ := io_bind_ok hjt
+            obtain ⟨uVal, _, hVal, hjt⟩ := io_bind_ok hjt; cases uVal
+            obtain ⟨_, _, _, hjt⟩ := io_bind_ok hjt
+            obtain ⟨uAnon, _, hAnon, hjt⟩ := io_bind_ok hjt; cases uAnon
+            obtain ⟨bs, _, hSer, hjt⟩ := io_bind_ok hjt
+            obtain ⟨uRt, _, hRt, hjt⟩ := io_bind_ok hjt; cases uRt
+            obtain ⟨_, _, _, hjt⟩ := io_bind_ok hjt
+            obtain ⟨_, _, _, hjt⟩ := io_bind_ok hjt
+            have herVal := io_pure_ok hjt
+            rcases herEq with h1 | h1
+            · rw [h1] at herVal; cases herVal
+              exact ⟨cm?, rfl, io_ofExcept_ok hCm, io_ofExcept_ok hVal, rfl,
+                io_ofExcept_ok hAnon, io_ofExcept_ok hSer, io_ofExcept_ok hRt⟩
+            · rw [h1] at herVal; cases herVal
           cases binderData with
           | off =>
+            dsimp only at hbody
             have hbody := io_bind_pure_ok hbody
-            exact ⟨art0, _, _, hbody⟩
+            obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+            obtain ⟨art, _, _, hbody⟩ := io_bind_ok hbody
+            obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+            obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+            obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+            have hbody := io_bind_pure_ok hbody
+            rcases io_ite_ok hbody with ⟨_, hbody⟩ | ⟨_, hbody⟩
+            · have hcond : (!allowPartial && defaultRoles && (Ix.CompileM.BinderDataMode.off != Ix.CompileM.BinderDataMode.off)) = false := by
+                cases allowPartial <;> cases defaultRoles <;> decide
+              simp only [hcond, Bool.false_eq_true, ↓reduceIte] at hbody
+              obtain ⟨cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt⟩ := hTail art hbody
+              exact ⟨art, cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt, fun _ _ h => by cases h⟩
+            · exact (io_bind_throw_ne_ok hbody).elim
+          | inline =>
+            dsimp only at hbody
+            have hbody := io_bind_pure_ok hbody
+            obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+            obtain ⟨art, _, _, hbody⟩ := io_bind_ok hbody
+            obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+            obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+            obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+            let und := out₀.undecided ++
+              (art.consts.fold (init := #[]) fun acc a lc =>
+                if out₀.env.consts.contains a then acc else acc.push (a, lc)).filterMap
+              fun (p : Address × Ixon.LazyConstant) => match p.2.get? with
+                | some c =>
+                  if !Ix.Compile.KernelAnnotate.unsafeOrPartial c &&
+                      c.binders.any (·.nodes.any (·.isUndecided)) then some (toString p.1) else none
+                | none => none
+            have hInlineDone : ∀ {s1 s2 : ST.Internal.Void IO.RealWorld}
+                {und : Array String}
+                {k1 k2 : IO (Except (Except String (Ix.CompileM.CertifiedOut × Ix.CompileM.Finalization))
+                  (Except String (Ix.CompileM.CertifiedOut × Ix.CompileM.Finalization)))}
+                (hc : (log (toString "binder data: " ++ toString und.size ++
+                    toString " safe record(s) with an undecided binder") >>= fun _ =>
+                  forIn (und.extract 0 20) PUnit.unit (fun names _ => do
+                    log (toString "binder data: undecided binder in safe " ++ toString names)
+                    pure (ForInStep.yield PUnit.unit)) >>= fun _ =>
+                  if und.isEmpty = true then k1
+                  else (throw (IO.userError (toString "binder data: " ++ toString und.size ++
+                    toString " safe record(s) with an undecided binder")) : IO Unit) >>= fun _ => k2) s1 =
+                  EST.Out.ok er s2),
+                ∃ s1', k1 s1' = EST.Out.ok er s2 := by
+              intro _ _ _ _ _ hc
+              obtain ⟨_, _, _, hc⟩ := io_bind_ok hc
+              obtain ⟨_, _, _, hc⟩ := io_bind_ok hc
+              rcases io_ite_ok hc with ⟨_, hc⟩ | ⟨_, hc⟩
+              · exact ⟨_, hc⟩
+              · exact (io_bind_throw_ne_ok hc).elim
+            have hPeelIfThrow : ∀ {s1' s2' : ST.Internal.Void IO.RealWorld} {c : Bool} {m : String}
+                {e1 e2 : IO (Except (Except String (Ix.CompileM.CertifiedOut × Ix.CompileM.Finalization))
+                  (Except String (Ix.CompileM.CertifiedOut × Ix.CompileM.Finalization)))}
+                (_ : (if c = true then e1 else (throw (IO.userError m) : IO Unit) >>= fun _ => e2) s1' =
+                  EST.Out.ok er s2'),
+                c = true ∧ e1 s1' = EST.Out.ok er s2' := by
+              intro _ _ _ _ _ _ h
+              rcases io_ite_ok h with ⟨hc, h⟩ | ⟨_, h⟩
+              · exact ⟨hc, h⟩
+              · exact (io_bind_throw_ne_ok h).elim
+            have hPeelMatchThrow : ∀ {β : Type} {s1' s2' : ST.Internal.Void IO.RealWorld}
+                {q : Except String β} {m : String}
+                {e1 : IO (Except (Except String (Ix.CompileM.CertifiedOut × Ix.CompileM.Finalization))
+                  (Except String (Ix.CompileM.CertifiedOut × Ix.CompileM.Finalization)))}
+                {e2 : IO (Except (Except String (Ix.CompileM.CertifiedOut × Ix.CompileM.Finalization))
+                  (Except String (Ix.CompileM.CertifiedOut × Ix.CompileM.Finalization)))}
+                (_ : (match q with | .ok _ => e1 | .error _ => (throw (IO.userError m) : IO Unit) >>= fun _ => e2) s1' =
+                  EST.Out.ok er s2'),
+                (∃ envQ, q = .ok envQ) ∧ e1 s1' = EST.Out.ok er s2' := by
+              intro _ _ _ q _ _ _ h
+              cases q with
+              | ok envQ => exact ⟨⟨envQ, rfl⟩, h⟩
+              | error _ => exact (io_bind_throw_ne_ok h).elim
+            -- Peel `h1` identically in each of the 5 `hInlineDone` branches without `isDefEq` on nested tails.
+            have hGetRes : ∀ {s1' s2' : ST.Internal.Void IO.RealWorld}
+                (hfe : Ix.CompileM.finalizedExtends out₀.env art = true)
+                (hlive : (!allowPartial && defaultRoles && (Ix.CompileM.BinderDataMode.inline != Ix.CompileM.BinderDataMode.off)) = true →
+                  ∃ t envQ,
+                    Ix.Kernel.Reader.defaultTable = .ok t ∧
+                    Ix.CompileM.LiveChecks.roleEvidenceCheck = true ∧
+                    Ix.CompileM.LiveChecks.artifactCheck t out₀.env = .ok () ∧
+                    Ix.LeanIngress.checkSourceCollapsedBundledAt out₀.env t
+                      (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
+                        (List.map (fun (x : Lean.Name × Lean.ConstantInfo) => Ix.Name.fromLeanName x.fst) out₀.prepared))
+                      (blocksOf (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
+                        (List.map (fun (x : Lean.Name × Lean.ConstantInfo) => Ix.Name.fromLeanName x.fst) out₀.prepared))) = .ok envQ ∧
+                    Ix.CompileM.LiveChecks.aliasFiberAuditCheck art
+                      (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
+                        (List.map (fun (x : Lean.Name × Lean.ConstantInfo) => Ix.Name.fromLeanName x.fst) out₀.prepared))
+                      allowedAliases = .ok () ∧
+                    Ix.CompileM.LiveChecks.finalizeExtendsCheck t out₀.env art = .ok ())
+                (ht : (do
+                  let cm? ← IO.ofExcept (circuitMeta out₀ art)
+                  IO.ofExcept (Ix.CompileM.validateFinalized out₀.annotated modeCheck art cm?)
+                  let t1 ← liftM IO.monoMsNow
+                  IO.ofExcept (Ix.CompileM.checkCircuitMetaAnon (strip art) cm?)
+                  let bytes ← IO.ofExcept (Ixon.serEnvWithCircuitMeta (strip art) cm?)
+                  IO.ofExcept (Ix.CompileM.LiveChecks.checkDecodedRoundTrip (strip art) cm? bytes)
+                  let __do_lift ← liftM IO.monoMsNow
+                  log (toString "serialize (" ++ toString bytes.size ++ toString " bytes): " ++
+                    toString (__do_lift - t1) ++ toString "ms")
+                  EarlyReturnT.return (Except.ok (out₀, Ix.CompileM.Finalization.done (strip art) bytes))) s1' =
+                  EST.Out.ok er s2'),
+                ∃ (preStrip : Ixon.Env) (cm? : Option Ixon.CircuitMeta),
+                  out₀ = out ∧
+                  circuitMeta out preStrip = .ok cm? ∧
+                  Ix.CompileM.validateFinalized out.annotated modeCheck preStrip cm? = .ok () ∧
+                  artifact = strip preStrip ∧
+                  Ix.CompileM.checkCircuitMetaAnon artifact cm? = .ok () ∧
+                  Ixon.serEnvWithCircuitMeta artifact cm? = .ok bytes ∧
+                  Ix.CompileM.LiveChecks.checkDecodedRoundTrip artifact cm? bytes = .ok () ∧
+                  (allowPartial = false → defaultRoles = true → Ix.CompileM.BinderDataMode.inline = .inline →
+                    let canon := Ix.CompileM.canonInput out.prepared.toArray workers
+                    let roots := out.prepared.map (fun (n, _) => Ix.Name.fromLeanName n)
+                    let sub := Ix.CompileM.LiveChecks.closure canon roots
+                    Ix.CompileM.finalizedExtends out.env preStrip = true ∧
+                    ∃ t envQ,
+                      Ix.Kernel.Reader.defaultTable = .ok t ∧
+                      Ix.CompileM.LiveChecks.roleEvidenceCheck = true ∧
+                      Ix.CompileM.LiveChecks.artifactCheck t out.env = .ok () ∧
+                      Ix.LeanIngress.checkSourceCollapsedBundledAt out.env t sub (blocksOf sub) = .ok envQ ∧
+                      Ix.CompileM.LiveChecks.aliasFiberAuditCheck preStrip sub allowedAliases = .ok () ∧
+                      Ix.CompileM.LiveChecks.finalizeExtendsCheck t out.env preStrip = .ok ()) := by
+              intro _ _ hfe hlive ht
+              obtain ⟨cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt⟩ := hTail art ht
+              subst houtEq
+              exact ⟨art, cm?, rfl, hCm, hVal, hStrip, hAnon, hSer, hRt, fun ha hd _ =>
+                ⟨hfe, hlive (by rw [ha, hd]; decide)⟩⟩
+            rcases io_ite_ok hbody with ⟨_, hbody⟩ | ⟨_, hbody⟩
+            · cases hrb : art.roleBinding with
+              | none =>
+                simp only [hrb] at hbody
+                obtain ⟨_, h1⟩ := hInlineDone hbody
+                have h1 := io_bind_pure_ok h1
+                obtain ⟨hfe, h1⟩ := hPeelIfThrow h1
+                rcases io_ite_ok h1 with ⟨hcond, h1⟩ | ⟨hcond, h1⟩
+                · obtain ⟨t, _, ht, h1⟩ := io_bind_ok h1
+                  obtain ⟨hrec, h1⟩ := hPeelIfThrow h1
+                  obtain ⟨uArt, _, hArt, h1⟩ := io_bind_ok h1; cases uArt
+                  cases hq : Ix.LeanIngress.checkSourceCollapsedBundledAt out₀.env t
+                      (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
+                        (List.map (fun x => Ix.Name.fromLeanName x.fst) out₀.prepared))
+                      (blocksOf (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
+                        (List.map (fun x => Ix.Name.fromLeanName x.fst) out₀.prepared))) with
+                  | ok envQ =>
+                    rw [hq] at h1; dsimp only at h1
+                    obtain ⟨uAl, _, hAl, h1⟩ := io_bind_ok h1; cases uAl
+                    obtain ⟨uFin, _, hFin, h1⟩ := io_bind_ok h1; cases uFin
+                    exact hGetRes hfe (fun _ => ⟨t, envQ, io_ofExcept_ok ht, hrec, io_ofExcept_ok hArt, hq, io_ofExcept_ok hAl, io_ofExcept_ok hFin⟩) h1
+                  | error _ =>
+                    rw [hq] at h1; exact (io_bind_throw_ne_ok h1).elim
+                · exact hGetRes hfe (fun h2 => by rw [h2] at hcond; cases hcond) h1
+              | some b =>
+                simp only [hrb] at hbody
+                cases ht : Ix.Kernel.RoleTable.ofBytes b.bytes with
+                | none =>
+                  simp only [ht] at hbody
+                  obtain ⟨_, h1⟩ := hInlineDone hbody
+                  have h1 := io_bind_pure_ok h1
+                  obtain ⟨hfe, h1⟩ := hPeelIfThrow h1
+                  rcases io_ite_ok h1 with ⟨hcond, h1⟩ | ⟨hcond, h1⟩
+                  · obtain ⟨t, _, ht, h1⟩ := io_bind_ok h1
+                    obtain ⟨hrec, h1⟩ := hPeelIfThrow h1
+                    obtain ⟨uArt, _, hArt, h1⟩ := io_bind_ok h1; cases uArt
+                    cases hq : Ix.LeanIngress.checkSourceCollapsedBundledAt out₀.env t
+                        (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
+                          (List.map (fun x => Ix.Name.fromLeanName x.fst) out₀.prepared))
+                        (blocksOf (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
+                          (List.map (fun x => Ix.Name.fromLeanName x.fst) out₀.prepared))) with
+                    | ok envQ =>
+                      rw [hq] at h1; dsimp only at h1
+                      obtain ⟨uAl, _, hAl, h1⟩ := io_bind_ok h1; cases uAl
+                      obtain ⟨uFin, _, hFin, h1⟩ := io_bind_ok h1; cases uFin
+                      exact hGetRes hfe (fun _ => ⟨t, envQ, io_ofExcept_ok ht, hrec, io_ofExcept_ok hArt, hq, io_ofExcept_ok hAl, io_ofExcept_ok hFin⟩) h1
+                    | error _ =>
+                      rw [hq] at h1; exact (io_bind_throw_ne_ok h1).elim
+                  · exact hGetRes hfe (fun h2 => by rw [h2] at hcond; cases hcond) h1
+                | some t =>
+                  simp only [ht] at hbody
+                  rcases io_ite_ok hbody with ⟨_, hbody⟩ | ⟨_, hbody⟩
+                  · obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+                    obtain ⟨_, h1⟩ := hInlineDone (io_undecided_ok hbody)
+                    have h1 := io_bind_pure_ok h1
+                    obtain ⟨hfe, h1⟩ := hPeelIfThrow h1
+                    rcases io_ite_ok h1 with ⟨hcond, h1⟩ | ⟨hcond, h1⟩
+                    · obtain ⟨t, _, ht, h1⟩ := io_bind_ok h1
+                      obtain ⟨hrec, h1⟩ := hPeelIfThrow h1
+                      obtain ⟨uArt, _, hArt, h1⟩ := io_bind_ok h1; cases uArt
+                      cases hq : Ix.LeanIngress.checkSourceCollapsedBundledAt out₀.env t
+                          (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
+                            (List.map (fun x => Ix.Name.fromLeanName x.fst) out₀.prepared))
+                          (blocksOf (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
+                            (List.map (fun x => Ix.Name.fromLeanName x.fst) out₀.prepared))) with
+                      | ok envQ =>
+                        rw [hq] at h1; dsimp only at h1
+                        obtain ⟨uAl, _, hAl, h1⟩ := io_bind_ok h1; cases uAl
+                        obtain ⟨uFin, _, hFin, h1⟩ := io_bind_ok h1; cases uFin
+                        exact hGetRes hfe (fun _ => ⟨t, envQ, io_ofExcept_ok ht, hrec, io_ofExcept_ok hArt, hq, io_ofExcept_ok hAl, io_ofExcept_ok hFin⟩) h1
+                      | error _ =>
+                        rw [hq] at h1; exact (io_bind_throw_ne_ok h1).elim
+                    · exact hGetRes hfe (fun h2 => by rw [h2] at hcond; cases hcond) h1
+                  · obtain ⟨_, h1⟩ := hInlineDone hbody
+                    have h1 := io_bind_pure_ok h1
+                    obtain ⟨hfe, h1⟩ := hPeelIfThrow h1
+                    rcases io_ite_ok h1 with ⟨hcond, h1⟩ | ⟨hcond, h1⟩
+                    · obtain ⟨t, _, ht, h1⟩ := io_bind_ok h1
+                      obtain ⟨hrec, h1⟩ := hPeelIfThrow h1
+                      obtain ⟨uArt, _, hArt, h1⟩ := io_bind_ok h1; cases uArt
+                      cases hq : Ix.LeanIngress.checkSourceCollapsedBundledAt out₀.env t
+                          (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
+                            (List.map (fun x => Ix.Name.fromLeanName x.fst) out₀.prepared))
+                          (blocksOf (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
+                            (List.map (fun x => Ix.Name.fromLeanName x.fst) out₀.prepared))) with
+                      | ok envQ =>
+                        rw [hq] at h1; dsimp only at h1
+                        obtain ⟨uAl, _, hAl, h1⟩ := io_bind_ok h1; cases uAl
+                        obtain ⟨uFin, _, hFin, h1⟩ := io_bind_ok h1; cases uFin
+                        exact hGetRes hfe (fun _ => ⟨t, envQ, io_ofExcept_ok ht, hrec, io_ofExcept_ok hArt, hq, io_ofExcept_ok hAl, io_ofExcept_ok hFin⟩) h1
+                      | error _ =>
+                        rw [hq] at h1; exact (io_bind_throw_ne_ok h1).elim
+                    · exact hGetRes hfe (fun h2 => by rw [h2] at hcond; cases hcond) h1
+            · obtain ⟨_, h1⟩ := hInlineDone hbody
+              have h1 := io_bind_pure_ok h1
+              obtain ⟨hfe, h1⟩ := hPeelIfThrow h1
+              rcases io_ite_ok h1 with ⟨hcond, h1⟩ | ⟨hcond, h1⟩
+              · obtain ⟨t, _, ht, h1⟩ := io_bind_ok h1
+                obtain ⟨hrec, h1⟩ := hPeelIfThrow h1
+                obtain ⟨uArt, _, hArt, h1⟩ := io_bind_ok h1; cases uArt
+                cases hq : Ix.LeanIngress.checkSourceCollapsedBundledAt out₀.env t
+                    (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
+                      (List.map (fun x => Ix.Name.fromLeanName x.fst) out₀.prepared))
+                    (blocksOf (Ix.CompileM.LiveChecks.closure (Ix.CompileM.canonInput out₀.prepared.toArray workers)
+                      (List.map (fun x => Ix.Name.fromLeanName x.fst) out₀.prepared))) with
+                | ok envQ =>
+                  rw [hq] at h1; dsimp only at h1
+                  obtain ⟨uAl, _, hAl, h1⟩ := io_bind_ok h1; cases uAl
+                  obtain ⟨uFin, _, hFin, h1⟩ := io_bind_ok h1; cases uFin
+                  exact hGetRes hfe (fun _ => ⟨t, envQ, io_ofExcept_ok ht, hrec, io_ofExcept_ok hArt, hq, io_ofExcept_ok hAl, io_ofExcept_ok hFin⟩) h1
+                | error _ =>
+                  rw [hq] at h1; exact (io_bind_throw_ne_ok h1).elim
+              · exact hGetRes hfe (fun h2 => by rw [h2] at hcond; cases hcond) h1
           | post =>
-            obtain ⟨⟨art1, _⟩, _, _, hbody⟩ := io_bind_ok hbody
+            dsimp only at hbody
+            have hPrelim : ∀ {s1 s2 : ST.Internal.Void IO.RealWorld}
+                {k : Ixon.Env → IO (Except (Except String (Ix.CompileM.CertifiedOut × Ix.CompileM.Finalization))
+                  (Except String (Ix.CompileM.CertifiedOut × Ix.CompileM.Finalization)))}
+                {c : Bool} {m1 m2 : IO Ixon.Env}
+                (h : (if c = true then m1 >>= k else m2 >>= k) s1 = EST.Out.ok er s2),
+                ∃ prelim s1' s2', k prelim s1' = EST.Out.ok er s2' := by
+              intro _ _ _ _ _ _ h
+              rcases io_ite_ok h with ⟨_, h⟩ | ⟨_, h⟩ <;>
+                (obtain ⟨p, _, _, h⟩ := io_bind_ok h; exact ⟨p, _, _, h⟩)
+            obtain ⟨prelim, _, _, hbody⟩ := hPrelim hbody
+            obtain ⟨ab, _, _, hbody⟩ := io_bind_ok hbody
             obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
             obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
             obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
             obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
             have hbody := io_undecided_ok hbody
             have hbody := io_bind_pure_ok hbody
-            exact ⟨art1, _, _, hbody⟩
-          | inline =>
-            have hInlineDone : ∀ (und : Array String) {s1 s2 : Void IO.RealWorld}
-                (hcont : (do
-                  log (toString "binder data: " ++ toString und.size ++
-                    toString " safe record(s) with an undecided binder")
-                  forIn (und.extract 0 20) PUnit.unit fun names _ => do
-                    log (toString "binder data: undecided binder in safe " ++ toString names)
-                    pure (ForInStep.yield PUnit.unit)
-                  let __jp : Unit → _ := fun _ => (pure art0 : IO Ixon.Env) >>= postFn
-                  if und.isEmpty = true then __jp ()
-                  else (throw (IO.userError (toString "binder data: " ++ toString und.size ++
-                    toString " safe record(s) with an undecided binder")) : IO Unit) >>= __jp) s1 =
-                  EST.Out.ok er s2),
-                ∃ preStrip s1' s2', postFn preStrip s1' = EST.Out.ok er s2' := by
-              intro _ _ _ hcont
-              obtain ⟨_, _, _, hcont⟩ := io_bind_ok hcont
-              obtain ⟨_, _, _, hcont⟩ := io_bind_ok hcont
-              have hcont := io_undecided_ok hcont
-              have hcont := io_bind_pure_ok hcont
-              exact ⟨art0, _, _, hcont⟩
+            obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+            obtain ⟨art, _, _, hbody⟩ := io_bind_ok hbody
+            obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+            obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+            obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+            have hbody := io_bind_pure_ok hbody
             rcases io_ite_ok hbody with ⟨_, hbody⟩ | ⟨_, hbody⟩
-            · cases hrb : art0.roleBinding with
-              | none => simp only [hrb] at hbody; exact hInlineDone _ hbody
-              | some b =>
-                simp only [hrb] at hbody
-                cases ht : Ix.Kernel.RoleTable.ofBytes b.bytes with
-                | none => simp only [ht] at hbody; exact hInlineDone _ hbody
-                | some t =>
-                  simp only [ht] at hbody
-                  rcases io_ite_ok hbody with ⟨_, hbody⟩ | ⟨_, hbody⟩
-                  · obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
-                    have hbody := io_undecided_ok hbody
-                    exact hInlineDone _ hbody
-                  · exact hInlineDone _ hbody
-            · exact hInlineDone _ hbody
-        obtain ⟨preStrip, _, _, hp⟩ := hPost
-        dsimp only [postFn] at hp
-        obtain ⟨cm?, _, hCm, hp⟩ := io_bind_ok hp
-        obtain ⟨uVal, _, hVal, hp⟩ := io_bind_ok hp; cases uVal
-        obtain ⟨_, _, _, hp⟩ := io_bind_ok hp
-        obtain ⟨uAnon, _, hAnon, hp⟩ := io_bind_ok hp; cases uAnon
-        obtain ⟨bs, _, hSer, hp⟩ := io_bind_ok hp
-        obtain ⟨_, _, _, hp⟩ := io_bind_ok hp
-        obtain ⟨_, _, _, hp⟩ := io_bind_ok hp
-        have herVal := io_pure_ok hp
-        rcases herEq with h1 | h1
-        · rw [h1] at herVal; cases herVal
-          unfold Ix.CompileM.compileCertified at hCert
+            · rcases io_ite_ok hbody with ⟨_, hbody⟩ | ⟨_, hbody⟩
+              · obtain ⟨t, _, _, hbody⟩ := io_bind_ok hbody
+                cases hrec : Ix.CompileM.LiveChecks.roleEvidenceCheck with
+                | false => simp [hrec] at hbody; exact (io_bind_throw_ne_ok hbody).elim
+                | true =>
+                  simp only [hrec, ↓reduceIte] at hbody
+                  obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+                  cases hq : Ix.LeanIngress.checkSourceCollapsedBundledAt ab.1 t _ _ with
+                  | error _ => rw [hq] at hbody; exact (io_bind_throw_ne_ok hbody).elim
+                  | ok _ =>
+                    rw [hq] at hbody; dsimp only at hbody
+                    obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+                    obtain ⟨_, _, _, hbody⟩ := io_bind_ok hbody
+                    obtain ⟨cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt⟩ := hTail art hbody
+                    exact ⟨art, cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt, fun _ _ h => by cases h⟩
+              · obtain ⟨cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt⟩ := hTail art hbody
+                exact ⟨art, cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt, fun _ _ h => by cases h⟩
+            · exact (io_bind_throw_ne_ok hbody).elim
+        obtain ⟨preStrip, cm?, houtEq, hCm, hVal, hStrip, hAnon, hSer, hRt, hlive⟩ := hPost
+        subst houtEq
+        unfold Ix.CompileM.compileCertified at hCert
+        obtain ⟨_, _, _, hCert⟩ := io_bind_ok hCert
+        cases hprep : Ix.CompileM.prepareCertified source constants with
+        | error _ => simp only [hprep] at hCert; cases hCert
+        | ok p =>
+          rcases p with ⟨prepared, annotated⟩
+          simp only [hprep] at hCert
+          have hCert := io_bind_pure_ok hCert
           obtain ⟨_, _, _, hCert⟩ := io_bind_ok hCert
-          cases hprep : Ix.CompileM.prepareCertified source constants with
-          | error _ => simp only [hprep] at hCert; cases hCert
-          | ok p =>
-            rcases p with ⟨prepared, annotated⟩
-            simp only [hprep] at hCert
-            have hCert := io_bind_pure_ok hCert
-            obtain ⟨_, _, _, hCert⟩ := io_bind_ok hCert
-            obtain ⟨_, _, _, hCert⟩ := io_bind_ok hCert
-            obtain ⟨hpr, han, henv, hann⟩ := compileCertifiedPrepared_ok hCert
-            subst hpr han
-            have hap : allowPartial = true ∨ out.failures.isEmpty = true := by
-              cases allowPartial with
-              | true => exact .inl rfl
-              | false =>
-                cases hfe : out.failures.isEmpty with
-                | true => exact .inr rfl
-                | false => rw [hfe] at href; cases href
-            exact ⟨rfl, hap, henv, hann, preStrip, cm?,
-              io_ofExcept_ok hCm, io_ofExcept_ok hVal, rfl, io_ofExcept_ok hAnon, io_ofExcept_ok hSer⟩
-        · rw [h1] at herVal; cases herVal
+          obtain ⟨_, _, _, hCert⟩ := io_bind_ok hCert
+          obtain ⟨hpr, han, henv, hann⟩ := compileCertifiedPrepared_ok hCert
+          subst hpr han
+          have hap : allowPartial = true ∨ out₀.failures.isEmpty = true := by
+            cases allowPartial with
+            | true => exact .inl rfl
+            | false =>
+              cases hfe' : out₀.failures.isEmpty with
+              | true => exact .inr rfl
+              | false => rw [hfe'] at href; cases href
+          exact ⟨rfl, hap, henv, hann, preStrip, cm?, hCm, hVal, hStrip, hAnon, hSer, hRt, hlive⟩
       · cases hcatch
         rcases herEq with h1 | h1 <;> cases h1
 
@@ -1730,13 +2119,13 @@ theorem compileWritten_sound_anon
     {onBinders : Ix.Compile.BinderData.Report → Ixon.Env → IO Unit}
     {modeCheck : Ix.CompileM.ModeChecker} {limits : Ix.Kernel.Admission.Limits}
     {circuitMeta : Ix.CompileM.CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta)}
-    {rw rw' : Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
+    {rw rw' : ST.Internal.Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
     {artifact : Ixon.Env} {bytes : ByteArray}
     {roots : List Ix.Name} {sub : Ix.Environment} {t : Ix.Kernel.RoleTable}
     {envQ : Ix.Kernel.Env .source}
     (hdone : Ix.CompileM.compileAndFinalize source constants workers allowPartial log certSource
                 strip defaultRoles prefetch binderData onBinders modeCheck limits
-                circuitMeta rw = EST.Out.ok (.ok (out, .done artifact bytes)) rw')
+                circuitMeta [] rw = EST.Out.ok (.ok (out, .done artifact bytes)) rw')
     (table : Ix.Kernel.Reader.defaultTable = .ok t)
     (sourceQ : SourceAcceptsQ blocksOf (Ix.CompileM.canonInput out.prepared.toArray workers)
       roots sub out.env t envQ)
@@ -1748,7 +2137,7 @@ theorem compileWritten_sound_anon
     (allowPartial = true ∨ out.failures.isEmpty = true) ∧
     PreservesPublishedClosure.{w} out.env artifact sub t envQ ∧
     WrittenBytesSpec out modeCheck strip circuitMeta artifact bytes := by
-  obtain ⟨hprep, hap, ⟨env, hconsts, hrep, -⟩, -, preStrip, cm?, hCm, hVal, hStrip, hAnon, hSer⟩ :=
+  obtain ⟨hprep, hap, ⟨env, hconsts, hrep, -⟩, -, preStrip, cm?, hCm, hVal, hStrip, hAnon, hSer, -, -⟩ :=
     compileAndFinalize_done hdone
   obtain ⟨hbound, hagree, hev⟩ := artifactCheck_sound hart
   have hsrc := sourceAcceptsQ_of_consts_eq hconsts.symm sourceQ
@@ -1768,13 +2157,13 @@ theorem compileWritten_sound
     {onBinders : Ix.Compile.BinderData.Report → Ixon.Env → IO Unit}
     {modeCheck : Ix.CompileM.ModeChecker} {limits : Ix.Kernel.Admission.Limits}
     {circuitMeta : Ix.CompileM.CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta)}
-    {rw rw' : Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
+    {rw rw' : ST.Internal.Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
     {artifact : Ixon.Env} {bytes : ByteArray}
     {roots : List Ix.Name} {sub : Ix.Environment} {t : Ix.Kernel.RoleTable}
     {envQ : Ix.Kernel.Env .source}
     (hdone : Ix.CompileM.compileAndFinalize source constants workers allowPartial log certSource
                 strip defaultRoles prefetch binderData onBinders modeCheck limits
-                circuitMeta rw = EST.Out.ok (.ok (out, .done artifact bytes)) rw')
+                circuitMeta [] rw = EST.Out.ok (.ok (out, .done artifact bytes)) rw')
     (table : Ix.Kernel.Reader.defaultTable = .ok t)
     (sourceQ : SourceAcceptsQ blocksOf (Ix.CompileM.canonInput out.prepared.toArray workers)
       roots sub out.env t envQ)
@@ -1813,12 +2202,12 @@ theorem compileWritten_sound_checked (V : Type w) [SetTheory V]
     {onBinders : Ix.Compile.BinderData.Report → Ixon.Env → IO Unit}
     {modeCheck : Ix.CompileM.ModeChecker} {limits : Ix.Kernel.Admission.Limits}
     {circuitMeta : Ix.CompileM.CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta)}
-    {rw rw' : Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
+    {rw rw' : ST.Internal.Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
     {artifact : Ixon.Env} {bytes : ByteArray}
     {roots : List Ix.Name} {t : Ix.Kernel.RoleTable} {envQ : Ix.Kernel.Env .source}
     (hdone : Ix.CompileM.compileAndFinalize source constants workers false log certSource
                 strip defaultRoles prefetch binderData onBinders modeCheck limits
-                circuitMeta rw = EST.Out.ok (.ok (out, .done artifact bytes)) rw')
+                circuitMeta [] rw = EST.Out.ok (.ok (out, .done artifact bytes)) rw')
     (table : Ix.Kernel.Reader.defaultTable = .ok t)
     (quotient :
       let canon := Ix.CompileM.canonInput out.prepared.toArray workers
@@ -1840,5 +2229,658 @@ theorem compileWritten_sound_checked (V : Type w) [SetTheory V]
   obtain ⟨hprep, -, hpub, hext, hpres, hspec⟩ := compileWritten_sound.{w} hdone table hsrc
     (noFailure_of_isEmpty hemp) hart (RoleClosure.roleEvidenceChecks_of_check V evidence) hfe
   exact ⟨hprep, hemp, hpub, hext, hpres, hspec⟩
+
+/-! ## Closed live R56 soundness (`compileWritten_sound_live`) -/
+
+private theorem isClosure_congr_consts {env₁ env₂ : Ix.Environment} {roots : List Ix.Name}
+    {sub : Ix.Environment} (heq : env₁.consts = env₂.consts)
+    (h : IsClosure env₁ roots sub) : IsClosure env₂ roots sub := by
+  have hreach : ∀ n, Reaches env₁ roots n ↔ Reaches env₂ roots n := by
+    intro n; constructor <;> intro hr
+    · induction hr with
+      | root hm => exact .root hm
+      | step _ hd ih => exact .step ih (by unfold DependsOn at hd ⊢; rwa [← heq])
+    · induction hr with
+      | root hm => exact .root hm
+      | step _ hd ih => exact .step ih (by unfold DependsOn at hd ⊢; rwa [heq])
+  intro n
+  exact ⟨fun hr => by rw [← heq]; exact (h n).1 ((hreach n).mpr hr),
+    fun hr => (h n).2 (fun h1 => hr ((hreach n).mp h1))⟩
+
+private theorem liveChecks_nameEq_eq : Ix.CompileM.LiveChecks.nameEq = nameEq := by
+  funext a b
+  induction a generalizing b with
+  | anonymous h => cases b <;> simp [Ix.CompileM.LiveChecks.nameEq, nameEq]
+  | str p s h ih => cases b <;> simp [Ix.CompileM.LiveChecks.nameEq, nameEq, ih]
+  | num p i h ih => cases b <;> simp [Ix.CompileM.LiveChecks.nameEq, nameEq, ih]
+
+private theorem liveChecks_hasStrLit_eq : Ix.CompileM.LiveChecks.hasStrLit = hasStrLit := by
+  funext e
+  induction e with
+  | lit l _ => cases l <;> rfl
+  | app f a _ ihf iha => simp only [Ix.CompileM.LiveChecks.hasStrLit, hasStrLit, ihf, iha]
+  | lam _ t b _ _ iht ihb => simp only [Ix.CompileM.LiveChecks.hasStrLit, hasStrLit, iht, ihb]
+  | forallE _ t b _ _ iht ihb => simp only [Ix.CompileM.LiveChecks.hasStrLit, hasStrLit, iht, ihb]
+  | letE _ t v b _ _ iht ihv ihb => simp only [Ix.CompileM.LiveChecks.hasStrLit, hasStrLit, iht, ihv, ihb]
+  | mdata _ e _ ih => simp only [Ix.CompileM.LiveChecks.hasStrLit, hasStrLit, ih]
+  | proj _ _ e _ ih => simp only [Ix.CompileM.LiveChecks.hasStrLit, hasStrLit, ih]
+  | _ => rfl
+
+private theorem liveChecks_hasNatLit_eq : Ix.CompileM.LiveChecks.hasNatLit = hasNatLit := by
+  funext e
+  induction e with
+  | lit l _ => cases l <;> rfl
+  | app f a _ ihf iha => simp only [Ix.CompileM.LiveChecks.hasNatLit, hasNatLit, ihf, iha]
+  | lam _ t b _ _ iht ihb => simp only [Ix.CompileM.LiveChecks.hasNatLit, hasNatLit, iht, ihb]
+  | forallE _ t b _ _ iht ihb => simp only [Ix.CompileM.LiveChecks.hasNatLit, hasNatLit, iht, ihb]
+  | letE _ t v b _ _ iht ihv ihb => simp only [Ix.CompileM.LiveChecks.hasNatLit, hasNatLit, iht, ihv, ihb]
+  | mdata _ e _ ih => simp only [Ix.CompileM.LiveChecks.hasNatLit, hasNatLit, ih]
+  | proj _ _ e _ ih => simp only [Ix.CompileM.LiveChecks.hasNatLit, hasNatLit, ih]
+  | _ => rfl
+
+private theorem liveChecks_literalSupport_eq :
+    Ix.CompileM.LiveChecks.literalSupport = literalSupport := by
+  funext ci
+  unfold Ix.CompileM.LiveChecks.literalSupport literalSupport
+  rw [liveChecks_hasStrLit_eq, liveChecks_hasNatLit_eq]
+  rfl
+
+private theorem liveChecks_dependencies_eq :
+    Ix.CompileM.LiveChecks.dependencies = dependencies := by
+  funext recursors ci
+  unfold Ix.CompileM.LiveChecks.dependencies dependencies
+  rw [liveChecks_literalSupport_eq, liveChecks_nameEq_eq]
+  rfl
+
+private theorem liveChecks_closureStep_eq :
+    Ix.CompileM.LiveChecks.closureStep = closureStep := by
+  funext env recursors s
+  unfold Ix.CompileM.LiveChecks.closureStep closureStep
+  rw [liveChecks_dependencies_eq]
+  rfl
+
+private theorem liveChecks_closure_eq (env : Ix.Environment) (roots : List Ix.Name) :
+    Ix.CompileM.LiveChecks.closure env roots = closure env roots := by
+  unfold Ix.CompileM.LiveChecks.closure closure closureLoop
+  rw [liveChecks_closureStep_eq]
+  rfl
+
+private theorem liveChecks_preludeAgreeB_eq :
+    Ix.CompileM.LiveChecks.preludeAgreeB = PreludeAgree.preludeAgreeB := by
+  funext preS preA
+  unfold Ix.CompileM.LiveChecks.preludeAgreeB PreludeAgree.preludeAgreeB
+  rfl
+
+private theorem liveChecks_admitsOf_eq :
+    Ix.CompileM.LiveChecks.admitsOf = RoleClosure.admitsOf := by
+  funext bd; cases bd <;> rfl
+
+private theorem liveChecks_defaultAdmits_eq :
+    Ix.CompileM.LiveChecks.defaultAdmits = RoleClosure.defaultAdmits :=
+  congrArg (fun f => f Ix.Kernel.Admission.defaultBinding) liveChecks_admitsOf_eq
+
+private theorem liveChecks_preludeAgreesOf_eq :
+    Ix.CompileM.LiveChecks.preludeAgreesOf = RoleClosure.preludeAgreesOf := by
+  funext tbl
+  cases tbl with
+  | error _ => rfl
+  | ok t =>
+    dsimp only [Ix.CompileM.LiveChecks.preludeAgreesOf, RoleClosure.preludeAgreesOf,
+      RoleClosure.agreesOfReadings]
+    cases Ix.Kernel.Reader.preludeFor (md := .source) t with
+    | error _ => rfl
+    | ok preS =>
+      cases Ix.Kernel.Reader.preludeFor (md := .anon) t with
+      | error _ => rfl
+      | ok preA =>
+        have h : Ix.CompileM.LiveChecks.preludeAgreeB = PreludeAgree.preludeAgreeB :=
+          liveChecks_preludeAgreeB_eq
+        rw [h]
+
+private theorem liveChecks_preludeAgrees_eq :
+    Ix.CompileM.LiveChecks.preludeAgrees = RoleClosure.preludeAgrees :=
+  congrArg (fun f => f Ix.Kernel.Reader.defaultTable) liveChecks_preludeAgreesOf_eq
+
+private theorem liveChecks_roleEvidenceCheck_eq :
+    Ix.CompileM.LiveChecks.roleEvidenceCheck = RoleClosure.roleEvidenceCheck := by
+  unfold Ix.CompileM.LiveChecks.roleEvidenceCheck RoleClosure.roleEvidenceCheck
+  rw [liveChecks_defaultAdmits_eq, liveChecks_preludeAgrees_eq]
+  have h1 : Ix.CompileM.LiveChecks.closureCheck = RoleClosure.closureCheck := rfl
+  have h2 : Ix.CompileM.LiveChecks.preparedDefault = RoleClosure.preparedDefault := rfl
+  have h3 : Ix.CompileM.LiveChecks.fallbackHashed = RoleClosure.fallbackHashed := rfl
+  rw [h1, h2, h3]
+
+private theorem liveChecks_recordOk_eq :
+    Ix.CompileM.LiveChecks.recordOk = EvidenceCheck.recordOk := by
+  funext ixe b full fb roles bound fbBlobs inReach rename a
+  unfold Ix.CompileM.LiveChecks.recordOk EvidenceCheck.recordOk
+  have hopt_eq : ∀ x y : Option Ixon.Constant, (x == y) = decide (x = y) := by
+    intro x y
+    by_cases h : x = y
+    · subst h; simp [opt_const_beq_refl]
+    · have hf : (x == y) = false := by
+        cases hb : (x == y)
+        · rfl
+        · exact absurd (opt_const_eq_of_beq hb) h
+      simp [h, hf]
+  have hconst_eq : ∀ x y : Ixon.Constant, (x == y) = decide (x = y) := by
+    intro x y
+    by_cases h : x = y
+    · subst h; simp [const_beq_refl]
+    · have hf : (x == y) = false := by
+        cases hb : (x == y)
+        · rfl
+        · exact absurd (const_eq_of_beq hb) h
+      simp [h, hf]
+  have hbr : Ix.CompileM.LiveChecks.bundleRecord b a = EvidenceCheck.bundleRecord b a := rfl
+  have hrec : Ix.CompileM.LiveChecks.recordAt ixe a = recordAt ixe a := rfl
+  have hty : Ix.CompileM.LiveChecks.typeOf b = EvidenceReading.typeOf b := rfl
+  rw [hbr, hrec, hty]
+  cases EvidenceCheck.bundleRecord b a with
+  | none => rfl
+  | some c =>
+    dsimp only
+    cases c.info with
+    | defn d =>
+      dsimp only
+      simp only [hopt_eq, hconst_eq]
+      cases recordAt ixe a with
+      | none => rfl
+      | some c' => dsimp only; rfl
+    | _ => rfl
+
+private theorem liveChecks_evidenceCheckB_eq :
+    Ix.CompileM.LiveChecks.evidenceCheckB = EvidenceCheck.check := by
+  funext ixe t b tA preA
+  unfold Ix.CompileM.LiveChecks.evidenceCheckB EvidenceCheck.check
+  rw [liveChecks_recordOk_eq]
+  have hconst_eq : ∀ x y : Ixon.Constant, (x == y) = decide (x = y) := by
+    intro x y
+    by_cases h : x = y
+    · subst h; simp [const_beq_refl]
+    · have hf : (x == y) = false := by
+        cases hb : (x == y)
+        · rfl
+        · exact absurd (const_eq_of_beq hb) h
+      simp [h, hf]
+  have htail : ∀ (xs : List (Address × Ixon.Constant)),
+      xs.all (fun p =>
+        match recordAt ixe p.1, EvidenceCheck.fallbackStore preA p.1 with
+        | some c', some c => c' == c
+        | _, _ => true) =
+      xs.all (fun p =>
+        match recordAt ixe p.1, EvidenceCheck.fallbackStore preA p.1 with
+        | some c', some c => decide (c' = c)
+        | _, _ => true) := by
+    intro xs
+    induction xs with
+    | nil => rfl
+    | cons p ps ih =>
+      simp only [List.all_cons, ih]
+      cases recordAt ixe p.1 <;> cases EvidenceCheck.fallbackStore preA p.1 <;> simp [hconst_eq]
+  have hrecEq : Ix.CompileM.LiveChecks.recordAt = recordAt := rfl
+  have hownEq : Ix.CompileM.LiveChecks.ownerOf = ownerOf := rfl
+  have hgrEq : Ix.CompileM.LiveChecks.groundRoles = groundRoles := rfl
+  have hfbEq : Ix.CompileM.LiveChecks.fallbackStore = EvidenceCheck.fallbackStore := rfl
+  have hfsEq : Ix.CompileM.LiveChecks.fullStore = EvidenceCheck.fullStore := rfl
+  have hrsEq : Ix.CompileM.LiveChecks.recordSuccs = EvidenceCheck.recordSuccs := by
+    funext e a; unfold Ix.CompileM.LiveChecks.recordSuccs EvidenceCheck.recordSuccs
+    rw [hrecEq, hownEq]
+    cases recordAt e a <;> rfl
+  have hrlEq : Ix.CompileM.LiveChecks.reachLoop = EvidenceCheck.reachLoop := by
+    funext e fuel s fr
+    induction fuel generalizing s fr with
+    | zero => rfl
+    | succ fuel ih =>
+      unfold Ix.CompileM.LiveChecks.reachLoop EvidenceCheck.reachLoop
+      have hst : Ix.CompileM.LiveChecks.reachStep e s fr = EvidenceCheck.reachStep e s fr := by
+        unfold Ix.CompileM.LiveChecks.reachStep EvidenceCheck.reachStep; rw [hrsEq]
+      rw [hst]
+      split
+      · rfl
+      · exact ih _ _
+  have hrdEq : Ix.CompileM.LiveChecks.reachSeeds = EvidenceCheck.reachSeeds := by
+    funext e tbl ro a; unfold Ix.CompileM.LiveChecks.reachSeeds EvidenceCheck.reachSeeds
+    rw [hgrEq]
+  have hroEq : Ix.CompileM.LiveChecks.reachOf = EvidenceCheck.reachOf := by
+    funext e tbl ro a; unfold Ix.CompileM.LiveChecks.reachOf EvidenceCheck.reachOf
+    rw [hrdEq, hrlEq]
+  have hpaEq : Ix.CompileM.LiveChecks.proofAddrs = EvidenceCheck.proofAddrs := rfl
+  have hexEq : Ix.CompileM.LiveChecks.expectedOf = EvidenceCheck.expectedOf := rfl
+  rw [hrecEq, hfbEq, hfsEq, hroEq, hpaEq, hexEq]
+  have hpair : ∀ {x y z : Bool}, x = y → (z && x) = (z && y) := fun h => by rw [h]
+  exact hpair (htail (preA.records ++ preA.evidence).toList)
+
+private theorem liveChecks_evidenceCheckOf_eq (t : Ix.Kernel.RoleTable) (ixe : Ixon.Env) :
+    (fun qb db => Ix.CompileM.LiveChecks.evidenceCheckOf qb db t ixe) =
+    (fun qb db => EvidenceCheck.evidenceCheckOf qb db Ix.Kernel.Reader.preludeFor t ixe) := by
+  funext qb db
+  cases qb with
+  | error _ => cases db <;> rfl
+  | ok b =>
+    cases db with
+    | error _ => rfl
+    | ok bd =>
+      dsimp only [Ix.CompileM.LiveChecks.evidenceCheckOf, EvidenceCheck.evidenceCheckOf]
+      generalize Ix.Kernel.Admission.admitBinding Address.admissionHash bd = adm
+      cases adm with
+      | error _ => rfl
+      | ok tA =>
+        dsimp only
+        cases Ix.Kernel.Reader.preludeFor tA with
+        | error _ => rfl
+        | ok preA =>
+          dsimp only
+          rw [liveChecks_evidenceCheckB_eq]
+
+private theorem liveChecks_evidenceCheck_eq (t : Ix.Kernel.RoleTable) (ixe : Ixon.Env) :
+    Ix.CompileM.LiveChecks.evidenceCheck t ixe = EvidenceCheck.evidenceCheck t ixe :=
+  congrFun (congrFun (liveChecks_evidenceCheckOf_eq t ixe) (Ix.RoleEvidence.quotientBundle ()))
+    Ix.Kernel.Admission.defaultBinding
+
+private theorem liveChecks_artifactCheck_eq (t : Ix.Kernel.RoleTable) (ixe : Ixon.Env) :
+    Ix.CompileM.LiveChecks.artifactCheck t ixe = artifactCheck t ixe := by
+  unfold Ix.CompileM.LiveChecks.artifactCheck artifactCheck
+  rw [liveChecks_evidenceCheck_eq]
+  have h1 : Ix.CompileM.LiveChecks.publishedRolesBound t ixe = publishedRolesBound t ixe := rfl
+  have h2 : Ix.CompileM.LiveChecks.publishedAgree ixe = publishedAgree ixe := rfl
+  rw [h1, h2]
+
+private theorem liveChecks_aliasFiberAuditCheck_eq (ixe : Ixon.Env) (sub : Ix.Environment)
+    (allowed : List (Ix.Name × Ix.Name)) :
+    Ix.CompileM.LiveChecks.aliasFiberAuditCheck ixe sub allowed =
+      aliasFiberAuditCheck ixe sub allowed := rfl
+
+private theorem liveCheckStep_bind_ok {b : Bool} {msg : String} {k : Unit → Except String Unit}
+    (h : (Ix.CompileM.LiveChecks.checkStep b msg >>= k) = .ok ()) : b = true ∧ k () = .ok () := by
+  cases b with
+  | false => simp [Ix.CompileM.LiveChecks.checkStep, bind, Except.bind] at h
+  | true => simpa [Ix.CompileM.LiveChecks.checkStep, bind, Except.bind] using h
+
+/-- Soundness of the `module`-visible `LiveChecks.finalizeExtendsCheck`:
+yields `Ix.Cert.FinalizedExtends t ixe ixeFinal` identically to
+`Ix.Cert.finalizeExtendsCheck_sound`. -/
+theorem liveChecks_finalizeExtendsCheck_sound {t : Ix.Kernel.RoleTable} {ixe ixeFinal : Ixon.Env}
+    (table : Ix.Kernel.Reader.defaultTable = .ok t)
+    (h : Ix.CompileM.LiveChecks.finalizeExtendsCheck t ixe ixeFinal = .ok ()) :
+    FinalizedExtends t ixe ixeFinal := by
+  unfold Ix.CompileM.LiveChecks.finalizeExtendsCheck at h
+  obtain ⟨h1, h⟩ := liveCheckStep_bind_ok h
+  obtain ⟨h2, h⟩ := liveCheckStep_bind_ok h
+  obtain ⟨h3, h⟩ := liveCheckStep_bind_ok h
+  obtain ⟨h4, h⟩ := liveCheckStep_bind_ok h
+  obtain ⟨h5a, h⟩ := liveCheckStep_bind_ok h
+  obtain ⟨h5b, h⟩ := liveCheckStep_bind_ok h
+  obtain ⟨h6a, h⟩ := liveCheckStep_bind_ok h
+  obtain ⟨h6b, h⟩ := liveCheckStep_bind_ok h
+  obtain ⟨h7a, h⟩ := liveCheckStep_bind_ok h
+  obtain ⟨h7b, h⟩ := liveCheckStep_bind_ok h
+  obtain ⟨h8a, h⟩ := liveCheckStep_bind_ok h
+  obtain ⟨h8b, h⟩ := liveCheckStep_bind_ok h
+  obtain ⟨h8c, h⟩ := liveCheckStep_bind_ok h
+  obtain ⟨h9a, h⟩ := liveCheckStep_bind_ok h
+  obtain ⟨h9b, h⟩ := liveCheckStep_bind_ok h
+  obtain ⟨h9c, h⟩ := liveCheckStep_bind_ok h
+  have hConsts : ∀ a lc, ixe.consts.get? a = some lc →
+      ∃ lc', ixeFinal.consts.get? a = some lc' ∧ lc'.rawBytes = lc.rawBytes ∧ lc'.get? = lc.get? := by
+    intro a lc hlk
+    have hmem : (a, lc) ∈ ixe.consts.toList :=
+      Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr (by rwa [← Std.HashMap.get?_eq_getElem?])
+    have hi := List.all_eq_true.mp h1 (a, lc) hmem
+    dsimp only at hi
+    cases hlk' : ixeFinal.consts.get? a with
+    | none => rw [hlk'] at hi; cases hi
+    | some lc' =>
+      rw [hlk'] at hi
+      simp only [Bool.and_eq_true, beq_iff_eq] at hi
+      exact ⟨lc', rfl, ByteArray.ext hi.1, opt_const_eq_of_beq hi.2⟩
+  have hSeeds : ∀ n d, ixe.named.get? n = some d →
+      ixeFinal.consts.contains d.addr = true → ixe.consts.contains d.addr = true := by
+    intro n d hlk hcF
+    obtain ⟨n', _, hmem⟩ := Std.HashMap.getElem?_eq_some_iff_exists_beq_and_mem_toList.mp
+      (by rwa [← Std.HashMap.get?_eq_getElem?])
+    have hi := List.all_eq_true.mp h2 (n', d) hmem
+    simpa [hcF] using hi
+  have hOwner : ∀ a c, recordAt ixe a = some c → ownerOf a c ≠ a →
+      ixe.consts.contains (ownerOf a c) = true := by
+    intro a c hrec hne
+    unfold recordAt at hrec
+    cases hlk : ixe.consts.get? a with
+    | none => rw [hlk] at hrec; cases hrec
+    | some lc =>
+      rw [hlk] at hrec
+      have hmem : (a, lc) ∈ ixe.consts.toList :=
+        Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr (by rwa [← Std.HashMap.get?_eq_getElem?])
+      have hi := List.all_eq_true.mp h3 (a, lc) hmem
+      dsimp only at hi
+      have hget : lc.get? = some c := hrec
+      rw [hget] at hi
+      simp only [Bool.or_eq_true, beq_iff_eq] at hi
+      exact hi.resolve_left hne
+  have hRefs : ∀ a c, recordAt ixe a = some c → ∀ b, c.refs.contains b = true →
+      ixeFinal.consts.contains b = true → ixe.consts.contains b = true := by
+    intro a c hrec b href hcF
+    unfold recordAt at hrec
+    cases hlk : ixe.consts.get? a with
+    | none => rw [hlk] at hrec; cases hrec
+    | some lc =>
+      rw [hlk] at hrec
+      have hmem : (a, lc) ∈ ixe.consts.toList :=
+        Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr (by rwa [← Std.HashMap.get?_eq_getElem?])
+      have hi := List.all_eq_true.mp h4 (a, lc) hmem
+      dsimp only at hi
+      have hget : lc.get? = some c := hrec
+      rw [hget] at hi
+      have hbi := List.all_eq_true.mp hi b (Array.mem_toList_iff.mpr (Array.contains_iff_mem.mp href))
+      simpa [hcF] using hbi
+  have hGround : ∀ a b, ixe.consts.contains a = true → GroundEdge ixeFinal a b → GroundEdge ixe a b := by
+    intro a b ha hg
+    obtain ⟨hbF, t', hdt, s, hs, hbr⟩ := hg
+    rw [table] at hdt; cases hdt
+    have hgrEq : ∀ r, Ix.CompileM.LiveChecks.groundRoles r = groundRoles r := fun _ => rfl
+    have hlitEq : ∀ c, Ix.CompileM.LiveChecks.literalRoles c = literalRoles c := fun _ => rfl
+    have hrecEq : ∀ e x, Ix.CompileM.LiveChecks.recordAt e x = recordAt e x := fun _ _ => rfl
+    have hownEq : ∀ x c, Ix.CompileM.LiveChecks.ownerOf x c = ownerOf x c := fun _ _ => rfl
+    have hbOrig : ixe.consts.contains b = true := by
+      cases hbc : ixe.consts.contains b with
+      | true => rfl
+      | false =>
+        have hsi := List.all_eq_true.mp h5b s (Ix.Kernel.Role.mem_all s)
+        simp only [hs, hbF, hbc, Bool.not_false, Bool.and_self, ↓reduceIte, Bool.and_eq_true] at hsi
+        rcases hbr with ⟨r, p, hrp, hgr, hpEq | ⟨c, hrecP, hown⟩⟩ | ⟨c, hrecA, hlit⟩
+        · have hri := List.all_eq_true.mp hsi.1 r (Ix.Kernel.Role.mem_all r)
+          have hgrB : (groundRoles r).contains s = true := List.elem_eq_true_of_mem hgr
+          simp only [hgrEq, hgrB, ↓reduceIte, hrp, Bool.and_eq_true] at hri
+          subst hpEq; rw [ha] at hri; cases hri.1
+        · have hri := List.all_eq_true.mp hsi.1 r (Ix.Kernel.Role.mem_all r)
+          have hgrB : (groundRoles r).contains s = true := List.elem_eq_true_of_mem hgr
+          simp only [hgrEq, hgrB, ↓reduceIte, hrp, hrecEq, hrecP, hownEq, hown, ha, Bool.not_true, Bool.and_false] at hri
+          cases hri
+        · have hlcA : ∃ lc, ixe.consts.get? a = some lc := by
+            rw [Std.HashMap.contains_eq_isSome_getElem?, Option.isSome_iff_exists] at ha
+            obtain ⟨lc, hlc⟩ := ha; exact ⟨lc, by rwa [Std.HashMap.get?_eq_getElem?]⟩
+          obtain ⟨lc, hlc⟩ := hlcA
+          obtain ⟨lcF, hlcF, _, hget⟩ := hConsts a lc hlc
+          have hrecOrig : lc.get? = some c := by
+            unfold recordAt at hrecA; rw [hlcF] at hrecA; exact hget.symm.trans hrecA
+          have hmem : (a, lc) ∈ ixe.consts.toList :=
+            Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr (by rwa [← Std.HashMap.get?_eq_getElem?])
+          have hai := List.all_eq_true.mp hsi.2 (a, lc) hmem
+          have hlitB : (literalRoles c).contains s = true := List.elem_eq_true_of_mem hlit
+          simp only [hlitEq, hrecOrig, hlitB, Bool.not_true] at hai; cases hai
+    refine ⟨hbOrig, t, table, s, hs, ?_⟩
+    rcases hbr with ⟨r, p, hrp, hgr, hpEq | ⟨c, hrecP, hown⟩⟩ | ⟨c, hrecA, hlit⟩
+    · exact Or.inl ⟨r, p, hrp, hgr, Or.inl hpEq⟩
+    · have hpOrig : ixe.consts.contains p = true := by
+        cases hpc : ixe.consts.contains p with
+        | true => rfl
+        | false =>
+          unfold recordAt at hrecP
+          cases hlkF : ixeFinal.consts.get? p with
+          | none => rw [hlkF] at hrecP; cases hrecP
+          | some lcF =>
+            rw [hlkF] at hrecP
+            have hmem : (p, lcF) ∈ ixeFinal.consts.toList :=
+              Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr (by rwa [← Std.HashMap.get?_eq_getElem?])
+            have hpi := List.all_eq_true.mp h5a (p, lcF) hmem
+            have hget : lcF.get? = some c := hrecP
+            simp only [hpc, Bool.false_eq_true, ↓reduceIte, hget, hownEq, hown, ha, Bool.not_true] at hpi
+      have hlcP : ∃ lc, ixe.consts.get? p = some lc := by
+        rw [Std.HashMap.contains_eq_isSome_getElem?, Option.isSome_iff_exists] at hpOrig
+        obtain ⟨lc, hlc⟩ := hpOrig; exact ⟨lc, by rwa [Std.HashMap.get?_eq_getElem?]⟩
+      obtain ⟨lc, hlc⟩ := hlcP
+      obtain ⟨lcF, hlcF, _, hget⟩ := hConsts p lc hlc
+      have hrecOrig : recordAt ixe p = some c := by
+        unfold recordAt at hrecP ⊢; rw [hlcF] at hrecP; rw [hlc]; exact hget.symm.trans hrecP
+      exact Or.inl ⟨r, p, hrp, hgr, Or.inr ⟨c, hrecOrig, hown⟩⟩
+    · have hlcA : ∃ lc, ixe.consts.get? a = some lc := by
+        rw [Std.HashMap.contains_eq_isSome_getElem?, Option.isSome_iff_exists] at ha
+        obtain ⟨lc, hlc⟩ := ha; exact ⟨lc, by rwa [Std.HashMap.get?_eq_getElem?]⟩
+      obtain ⟨lc, hlc⟩ := hlcA
+      obtain ⟨lcF, hlcF, _, hget⟩ := hConsts a lc hlc
+      have hrecOrig : recordAt ixe a = some c := by
+        unfold recordAt at hrecA ⊢; rw [hlcF] at hrecA; rw [hlc]; exact hget.symm.trans hrecA
+      exact Or.inr ⟨c, hrecOrig, hlit⟩
+  have hRecs : ∀ a b, ixe.consts.contains a = true →
+      (RecursorEdge ixeFinal a b ↔ RecursorEdge ixe a b) := by
+    intro a b ha
+    have hidxEq : ∀ e, Ix.CompileM.LiveChecks.artifactRecIndex e = artifactRecIndex e := fun _ => rfl
+    constructor
+    · rintro ⟨_, hne, shapeNew, hblk, r, hrMem, rfl⟩
+      have hmem : (a, shapeNew) ∈ (artifactRecIndex ixeFinal).blocks.toList :=
+        Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr hblk
+      have hai := List.all_eq_true.mp h6a (a, shapeNew) hmem
+      simp only [ha, ↓reduceIte] at hai
+      have hri := List.all_eq_true.mp hai r (Array.mem_toList_iff.mpr hrMem)
+      simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true] at hri
+      obtain ⟨hbc, hsh⟩ := hri.resolve_left hne
+      rw [hidxEq] at hsh
+      cases hshOld : (artifactRecIndex ixe).blocks[a]? with
+      | none => rw [hshOld] at hsh; cases hsh
+      | some shapeOld =>
+        rw [hshOld] at hsh
+        obtain ⟨r0, hr0Mem, hr0Eq⟩ := List.any_eq_true.mp hsh
+        exact ⟨hbc, hne, shapeOld, hshOld, r0, Array.mem_toList_iff.mp hr0Mem, beq_iff_eq.mp hr0Eq⟩
+    · rintro ⟨_, hne, shapeOld, hblk, r, hrMem, rfl⟩
+      have hmem : (a, shapeOld) ∈ (artifactRecIndex ixe).blocks.toList :=
+        Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr hblk
+      have hai := List.all_eq_true.mp h6b (a, shapeOld) hmem
+      simp only [ha, ↓reduceIte] at hai
+      have hri := List.all_eq_true.mp hai r (Array.mem_toList_iff.mpr hrMem)
+      simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true] at hri
+      obtain ⟨hbc, hsh⟩ := hri.resolve_left hne
+      rw [hidxEq] at hsh
+      cases hshNew : (artifactRecIndex ixeFinal).blocks[a]? with
+      | none => rw [hshNew] at hsh; cases hsh
+      | some shapeNew =>
+        rw [hshNew] at hsh
+        obtain ⟨r0, hr0Mem, hr0Eq⟩ := List.any_eq_true.mp hsh
+        exact ⟨hbc, hne, shapeNew, hshNew, r0, Array.mem_toList_iff.mp hr0Mem, beq_iff_eq.mp hr0Eq⟩
+  have hBlobsP : ∀ a bs, ixe.blobs.get? a = some bs → ixeFinal.blobs.get? a = some bs := by
+    intro a bs hlk
+    have hmem : (a, bs) ∈ ixe.blobs.toList :=
+      Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr (by rwa [← Std.HashMap.get?_eq_getElem?])
+    have hi := List.all_eq_true.mp h7a (a, bs) hmem
+    dsimp only at hi
+    cases hlk' : ixeFinal.blobs.get? a with
+    | none => rw [hlk'] at hi; cases hi
+    | some bs' =>
+      rw [hlk'] at hi
+      exact congrArg some (ByteArray.ext (beq_iff_eq.mp hi))
+  have hBlobsC : ∀ a c, recordAt ixe a = some c → ∀ b, c.refs.contains b = true →
+      ixeFinal.blobs.contains b = true → ixe.blobs.contains b = true := by
+    intro a c hrec b href hbF
+    unfold recordAt at hrec
+    cases hlk : ixe.consts.get? a with
+    | none => rw [hlk] at hrec; cases hrec
+    | some lc =>
+      rw [hlk] at hrec
+      have hmem : (a, lc) ∈ ixe.consts.toList :=
+        Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr (by rwa [← Std.HashMap.get?_eq_getElem?])
+      have hi := List.all_eq_true.mp h7b (a, lc) hmem
+      dsimp only at hi
+      have hget : lc.get? = some c := hrec
+      rw [hget] at hi
+      have hbi := List.all_eq_true.mp hi b (Array.mem_toList_iff.mpr (Array.contains_iff_mem.mp href))
+      simpa [hbF] using hbi
+  have hHints : ∀ a i, ixe.consts.contains a = true →
+      hintsOf ixeFinal (.member a i) = hintsOf ixe (.member a i) := by
+    intro a i ha
+    unfold hintsOf
+    change (hintOf <$> ixeFinal.anonHints.get?
+        (((Ix.CompileM.LiveChecks.projAtOf ixeFinal).get? (.member a i)).getD a)) =
+      (hintOf <$> ixe.anonHints.get?
+        (((Ix.CompileM.LiveChecks.projAtOf ixe).get? (.member a i)).getD a))
+    cases hpo : (Ix.CompileM.LiveChecks.projAtOf ixe).get? (.member a i) with
+    | some aOld =>
+      have hmem : (Ix.Kernel.ConstRef.member a i, aOld) ∈ (Ix.CompileM.LiveChecks.projAtOf ixe).toList :=
+        Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr (by rwa [← Std.HashMap.get?_eq_getElem?])
+      have hi := List.all_eq_true.mp h8b (.member a i, aOld) hmem
+      simp only [Ix.Kernel.ConstRef.block, ha, ↓reduceIte, Bool.and_eq_true] at hi
+      rw [beq_iff_eq.mp hi.1]; simp only [Option.getD_some, opt_hint_eq_of_beq hi.2]
+    | none =>
+      have hpn : (Ix.CompileM.LiveChecks.projAtOf ixeFinal).get? (.member a i) = none := by
+        cases hpn' : (Ix.CompileM.LiveChecks.projAtOf ixeFinal).get? (.member a i) with
+        | none => rfl
+        | some aNew =>
+          have hmem : (Ix.Kernel.ConstRef.member a i, aNew) ∈ (Ix.CompileM.LiveChecks.projAtOf ixeFinal).toList :=
+            Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr (by rwa [← Std.HashMap.get?_eq_getElem?])
+          have hi := List.all_eq_true.mp h8c (.member a i, aNew) hmem
+          simp only [Ix.Kernel.ConstRef.block, ha, ↓reduceIte,
+            Std.HashMap.contains_eq_isSome_getElem?, ← Std.HashMap.get?_eq_getElem?, hpo] at hi
+          cases hi
+      rw [hpn]; simp only [Option.getD_none]
+      have hlcA : ∃ lc, ixe.consts.get? a = some lc := by
+        rw [Std.HashMap.contains_eq_isSome_getElem?, Option.isSome_iff_exists] at ha
+        obtain ⟨lc, hlc⟩ := ha; exact ⟨lc, by rwa [Std.HashMap.get?_eq_getElem?]⟩
+      obtain ⟨lc, hlc⟩ := hlcA
+      have hmem : (a, lc) ∈ ixe.consts.toList :=
+        Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr (by rwa [← Std.HashMap.get?_eq_getElem?])
+      rw [opt_hint_eq_of_beq (List.all_eq_true.mp h8a (a, lc) hmem)]
+  have hNamed : ∀ n d, ixe.named.get? n = some d →
+      ∃ d', ixeFinal.named.get? n = some d' ∧ d'.addr = d.addr := by
+    intro n d hlk
+    obtain ⟨n', hn'eq, hmem⟩ := Std.HashMap.getElem?_eq_some_iff_exists_beq_and_mem_toList.mp
+      (by rwa [← Std.HashMap.get?_eq_getElem?])
+    have hi := List.all_eq_true.mp h9a (n', d) hmem
+    dsimp only at hi
+    cases hlk' : ixeFinal.named.get? n' with
+    | none => rw [hlk'] at hi; cases hi
+    | some d' =>
+      rw [hlk'] at hi
+      have hcongr : ixeFinal.named.get? n = ixeFinal.named.get? n' := by
+        rw [Std.HashMap.get?_eq_getElem?, Std.HashMap.get?_eq_getElem?]
+        exact Std.HashMap.getElem?_congr hn'eq
+      exact ⟨d', hcongr.trans hlk', beq_iff_eq.mp hi⟩
+  have hSA : ∀ (x : Ix.Kernel.Name) (a : Address), (Ix.LeanIngress.sourceAddrs ixe)[x]? = some a →
+      (Ix.LeanIngress.sourceAddrs ixeFinal)[x]? = some a := by
+    intro x a hlk
+    have hmem : (x, a) ∈ (Ix.LeanIngress.sourceAddrs ixe).toList :=
+      Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr hlk
+    have hi := List.all_eq_true.mp h9b (x, a) hmem
+    simp only [Bool.and_eq_true, beq_iff_eq] at hi
+    exact hi.1
+  have hFA : ∀ (x : Ix.Kernel.Name), ((Ix.LeanIngress.sourceAddrs ixe)[x]?).isSome = true →
+      Ix.LeanIngress.Key.subst (Ix.LeanIngress.fiberAliasAt ixeFinal (Ix.LeanIngress.roleAtMap t)) (.id x) =
+        Ix.LeanIngress.Key.subst (Ix.LeanIngress.fiberAliasAt ixe (Ix.LeanIngress.roleAtMap t)) (.id x) := by
+    intro x hsome
+    obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp hsome
+    have hmem : (x, a) ∈ (Ix.LeanIngress.sourceAddrs ixe).toList :=
+      Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr ha
+    have hi := List.all_eq_true.mp h9b (x, a) hmem
+    simp only [Bool.and_eq_true, beq_iff_eq] at hi
+    exact hi.2
+  have hRB : PublishedRolesBound t ixeFinal := (publishedRolesBound_iff t ixeFinal).mp h9c
+  have hBun : ∀ b, Ix.RoleEvidence.quotientBundle () = .ok b →
+      Ix.LeanIngress.bundleDisjointB ixeFinal b = true ∧
+      ∀ (x : Ix.Kernel.Name), Ix.LeanIngress.BundleOnly ixe b x → (Ix.LeanIngress.sourceAddrs ixeFinal)[x]? = none := by
+    intro b hb
+    rw [hb] at h
+    obtain ⟨h10a, h⟩ := liveCheckStep_bind_ok h
+    obtain ⟨h10b, _⟩ := liveCheckStep_bind_ok h
+    refine ⟨h10a, fun x ⟨_, hnone, hbun⟩ => ?_⟩
+    obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp hbun
+    have hmem : (x, a) ∈ (Ix.LeanIngress.bundleAddrs b).toList :=
+      Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr ha
+    have hi := List.all_eq_true.mp h10b (x, a) hmem
+    simp only [hnone, Option.isNone_none, ↓reduceIte, Option.isNone_iff_eq_none] at hi
+    exact hi
+  exact ⟨hConsts, hSeeds, hOwner, hRefs, hGround, hRecs, hBlobsP, hBlobsC, hHints, hNamed,
+    Or.inr ⟨hSA, hFA, hRB, hBun⟩⟩
+
+/-- **Closed live written-artifact soundness (`compileWritten_sound_live`)**:
+derives EVERY `CompileCorrect.finalizedCheckedFull` premise (`defaultTable`,
+`roleEvidenceCheck`, `artifactCheck`, `checkSourceCollapsedBundledAt`,
+`NoFailure`, `FinalizedExtends`, `aliasFiberAuditCheck`, `finalizedExtends`,
+and `deEnvWithCircuitMeta` round-trip equality) directly from
+`hdone : Ix.CompileM.compileAndFinalize ... false ... true ... .inline ... = .ok (out, .done artifact bytes)`. -/
+theorem compileWritten_sound_live (V : Type w) [SetTheory V]
+    {source : Lean.Environment} {constants : List (Lean.Name × Lean.ConstantInfo)}
+    {workers : Nat} {log : String → IO Unit}
+    {certSource : IO Lean.Environment} {strip : Ixon.Env → Ixon.Env}
+    {prefetch : Bool}
+    {onBinders : Ix.Compile.BinderData.Report → Ixon.Env → IO Unit}
+    {modeCheck : Ix.CompileM.ModeChecker} {limits : Ix.Kernel.Admission.Limits}
+    {circuitMeta : Ix.CompileM.CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta)}
+    {allowedAliases : List (Ix.Name × Ix.Name)}
+    {rw rw' : ST.Internal.Void IO.RealWorld} {out : Ix.CompileM.CertifiedOut}
+    {artifact : Ixon.Env} {bytes : ByteArray}
+    (hdone : Ix.CompileM.compileAndFinalize source constants workers false log certSource
+                strip true prefetch .inline onBinders modeCheck limits
+                circuitMeta allowedAliases rw = EST.Out.ok (.ok (out, .done artifact bytes)) rw') :
+    let canon := Ix.CompileM.canonInput out.prepared.toArray workers
+    let roots := out.prepared.map (fun (n, _) => Ix.Name.fromLeanName n)
+    let sub := closure canon roots
+    Ix.CompileM.prepareCertified source constants = .ok (out.prepared, out.annotated) ∧
+    out.failures.isEmpty = true ∧
+    (∃ t envQ preStrip,
+      Ix.Kernel.Reader.defaultTable = .ok t ∧
+      RoleClosure.roleEvidenceCheck = true ∧
+      artifactCheck t out.env = .ok () ∧
+      Ix.LeanIngress.checkSourceCollapsedBundledAt out.env t sub (blocksOf sub) = .ok envQ ∧
+      aliasFiberAuditCheck preStrip sub allowedAliases = .ok () ∧
+      FinalizedExtends t out.env preStrip ∧
+      Ix.CompileM.finalizedExtends out.env preStrip = true ∧
+      Published preStrip sub ∧
+      IxonCommutesCovering.{w} preStrip sub t envQ ∧
+      AliasFiberAuditContract preStrip sub allowedAliases ∧
+      PreservesPublishedClosure.{w} out.env preStrip sub t envQ ∧
+      (∀ members : List (Ix.Name × Ix.ConstantInfo),
+        ∃ binding, Ix.Kernel.Admission.defaultBinding = .ok binding ∧
+          ∃ limits' order envA cx,
+            IxonAcceptsRef binding limits' preStrip (Seed preStrip sub) order envA ∧
+            admissionContext binding limits' preStrip order = some cx ∧
+            MutualBlockAligned preStrip sub t cx envQ envA members)) ∧
+    WrittenBytesSpec out modeCheck strip circuitMeta artifact bytes ∧
+    (∃ cm? decoded cm?',
+      Ixon.serEnvWithCircuitMeta artifact cm? = .ok bytes ∧
+      Ixon.deEnvWithCircuitMeta bytes = .ok (decoded, cm?') ∧
+      Ix.CompileM.LiveChecks.envWireEqB artifact decoded = true ∧
+      cm?' = cm?) := by
+  obtain ⟨hprep, hap, ⟨env, hconsts, hrep, -⟩, -, preStrip, cm?, hCm, hVal, hStrip, hAnon, hSer, hRt, hlive⟩ :=
+    compileAndFinalize_done hdone
+  have hemp : out.failures.isEmpty = true := hap.resolve_left Bool.false_ne_true
+  obtain ⟨hfe, t, envQ, ht, hrev, hart, hq, hal, hfin⟩ := hlive rfl rfl rfl
+  let canon := Ix.CompileM.canonInput out.prepared.toArray workers
+  let roots := out.prepared.map (fun (n, _) => Ix.Name.fromLeanName n)
+  let sub := closure canon roots
+  have hrev' : RoleClosure.roleEvidenceCheck = true := by
+    rw [liveChecks_roleEvidenceCheck_eq] at hrev; exact hrev
+  have hart' : artifactCheck t out.env = .ok () := by
+    rw [liveChecks_artifactCheck_eq t out.env] at hart; exact hart
+  have hal' : aliasFiberAuditCheck preStrip sub allowedAliases = .ok () := by
+    have h1 : Ix.CompileM.LiveChecks.closure canon roots = sub := liveChecks_closure_eq canon roots
+    have h2 : Ix.CompileM.LiveChecks.aliasFiberAuditCheck preStrip sub allowedAliases =
+        aliasFiberAuditCheck preStrip sub allowedAliases :=
+      liveChecks_aliasFiberAuditCheck_eq preStrip sub allowedAliases
+    rw [h1] at hal
+    rw [h2] at hal; exact hal
+  have hq' : Ix.LeanIngress.checkSourceCollapsedBundledAt out.env t sub (blocksOf sub) = .ok envQ := by
+    have h1 : Ix.CompileM.LiveChecks.closure canon roots = sub := liveChecks_closure_eq canon roots
+    rw [h1] at hq; exact hq
+  have hfinExt : FinalizedExtends t out.env preStrip :=
+    liveChecks_finalizeExtendsCheck_sound ht hfin
+  have hcompiled : compileChecked t env = .ok (out.env, out.failures) := by
+    show Except.bind (compileReport env) (fun o => Except.bind (artifactCheck t o.1) fun _ => Except.ok o) = _
+    rw [hrep]; dsimp only [Except.bind]; rw [hart']
+  have hnone : NoFailure out.failures sub := noFailure_of_isEmpty hemp
+  have hsrc : SourceAcceptsQ blocksOf env roots sub out.env t envQ :=
+    sourceAcceptsQ_of_check V (isClosure_congr_consts hconsts.symm (closureCorrect canon roots)) hq'
+  have hevChecks : RoleClosure.RoleEvidenceChecks :=
+    RoleClosure.roleEvidenceChecks_of_check V hrev'
+  obtain ⟨hbound, hagree, hevAgrees⟩ := artifactCheck_sound hart'
+  obtain ⟨hpub0, hcov0, _, _⟩ :=
+    ReaderStreamsTrace.compileCorrect.artifactChecked.{w} ht hsrc hcompiled hnone hevChecks
+  obtain ⟨hpubFinal, hcovFinal⟩ := hcov0.finalized ht hpub0 hfinExt
+  have hmutFinal := fun members => hcovFinal.mutualBlockAligned members
+  have halias := aliasFiberAuditCheck_sound hal'
+  have hpres := compileCorrect_transfer_anon.{w} ht hsrc hrep hnone hbound hagree hevAgrees hevChecks
+    (by unfold Ix.CompileM.finalizedExtends at hfe; exact ((Bool.and_eq_true _ _).mp hfe).1)
+  obtain ⟨decoded, cm?', hde, hwire, hcmEq⟩ := checkDecodedRoundTrip_ok hRt
+  exact ⟨hprep, hemp,
+    ⟨t, envQ, preStrip, ht, hrev', hart', hq', hal', hfinExt, hfe,
+      hpubFinal, hcovFinal, halias, hpres, hmutFinal⟩,
+    writtenBytesSpec_of_done hCm hVal hStrip hAnon hSer,
+    ⟨cm?, decoded, cm?', hSer, hde, hwire, hcmEq⟩⟩
 
 end Ix.Cert

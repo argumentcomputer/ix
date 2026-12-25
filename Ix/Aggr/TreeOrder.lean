@@ -494,6 +494,303 @@ theorem inorder_discharge_ax_of_closed_union {α : Type u} {β : Type v} {γ : T
     InorderDischargedAx subj asm ax (leavesL ++ leavesR) Sout (fun _ => False) AxOut :=
   inorder_discharge_ax_of_joinRel hL hR (JoinRel.of_closed_union hSubj) hAx
 
+/-! ### Full Semantic-Leaf Tracking (`checkEnv | bindingAux | eqCheckAux`) -/
+
+/-- Role of a leaf in a full semantic aggregation tree traversal:
+- `checkEnv`: contributes to `(rootS, rootA)` (in-order discharged) and to `rootAx`.
+- `bindingAux`: right child of `dischargeBinding` (Shapes `13–14`); proves a role binding, does
+  not contribute to `rootS`, `rootA`, or `rootAx`.
+- `eqCheckAux`: right child of `dischargeEvalMode2` (Shape `18` Mode 2); discharges an
+  `EvalAssumption` via `@Eq` `Claim.check`, does not contribute to `rootS` or `rootA`, and does
+  contribute to `rootAx`. -/
+inductive SemanticLeafKind where
+  | checkEnv
+  | bindingAux
+  | eqCheckAux
+  deriving DecidableEq, Repr
+
+namespace SemanticLeafKind
+
+/-- Whether a leaf contributes to the root's `A7` user-axiom union (`checkEnv` or `eqCheckAux`). -/
+@[expose] def isAxContributor : SemanticLeafKind → Bool
+  | .checkEnv => true
+  | .eqCheckAux => true
+  | .bindingAux => false
+
+/-- Retag any leaf appearing in a `dischargeBinding` right child as `.bindingAux`. -/
+@[expose] def retagBinding : SemanticLeafKind → SemanticLeafKind
+  | _ => .bindingAux
+
+/-- Retag leaves appearing in a `dischargeEvalMode2` right child: axiom contributors
+(`checkEnv | eqCheckAux`) become `.eqCheckAux`, while `.bindingAux` stays `.bindingAux`. -/
+@[expose] def retagEqCheck : SemanticLeafKind → SemanticLeafKind
+  | .checkEnv => .eqCheckAux
+  | .eqCheckAux => .eqCheckAux
+  | .bindingAux => .bindingAux
+
+@[simp] theorem isAxContributor_retagEqCheck (k : SemanticLeafKind) :
+    k.retagEqCheck.isAxContributor = k.isAxContributor := by
+  cases k <;> rfl
+
+@[simp] theorem retagEqCheck_ne_checkEnv (k : SemanticLeafKind) :
+    k.retagEqCheck ≠ .checkEnv := by
+  cases k <;> decide
+
+@[simp] theorem retagBinding_ne_checkEnv (k : SemanticLeafKind) :
+    k.retagBinding ≠ .checkEnv := by
+  cases k <;> decide
+
+end SemanticLeafKind
+
+/-- A leaf paired with its `SemanticLeafKind` role. -/
+structure TaggedLeaf (β : Type v) where
+  kind : SemanticLeafKind
+  leaf : β
+  deriving DecidableEq, Repr
+
+/-- Extract the in-order `checkEnv` leaves from a tagged leaf list. -/
+@[expose] def checkEnvProjection {β : Type v} (leaves : List (TaggedLeaf β)) : List β :=
+  (leaves.filter (fun lf => lf.kind == .checkEnv)).map (·.leaf)
+
+/-- Extract the axiom-contributing leaves (`checkEnv | eqCheckAux`) from a tagged leaf list. -/
+@[expose] def axLeavesProjection {β : Type v} (leaves : List (TaggedLeaf β)) : List β :=
+  (leaves.filter (fun lf => lf.kind.isAxContributor)).map (·.leaf)
+
+/-- Extract the `bindingAux` leaves from a tagged leaf list. -/
+@[expose] def bindingAuxProjection {β : Type v} (leaves : List (TaggedLeaf β)) : List β :=
+  (leaves.filter (fun lf => lf.kind == .bindingAux)).map (·.leaf)
+
+/-- Extract the `eqCheckAux` leaves from a tagged leaf list. -/
+@[expose] def eqCheckAuxProjection {β : Type v} (leaves : List (TaggedLeaf β)) : List β :=
+  (leaves.filter (fun lf => lf.kind == .eqCheckAux)).map (·.leaf)
+
+theorem checkEnvProjection_append {β : Type v} (l r : List (TaggedLeaf β)) :
+    checkEnvProjection (l ++ r) = checkEnvProjection l ++ checkEnvProjection r := by
+  simp [checkEnvProjection, List.filter_append]
+
+theorem checkEnvProjection_map_retagBinding {β : Type v} (l : List (TaggedLeaf β)) :
+    checkEnvProjection (l.map fun lf => ⟨lf.kind.retagBinding, lf.leaf⟩) = [] := by
+  simp [checkEnvProjection, List.filter_map, SemanticLeafKind.retagBinding]
+
+theorem checkEnvProjection_map_retagEqCheck {β : Type v} (l : List (TaggedLeaf β)) :
+    checkEnvProjection (l.map fun lf => ⟨lf.kind.retagEqCheck, lf.leaf⟩) = [] := by
+  have h : (l.map fun lf => (⟨lf.kind.retagEqCheck, lf.leaf⟩ : TaggedLeaf β)).filter
+      (fun lf => lf.kind == .checkEnv) = [] := by
+    induction l with
+    | nil => rfl
+    | cons a rest ih =>
+      simp only [List.map_cons, List.filter_cons]
+      have hne : (a.kind.retagEqCheck == .checkEnv) = false := by
+        cases a.kind <;> rfl
+      simp [hne, ih]
+  simp [checkEnvProjection, h]
+
+/-- Full semantic-leaf in-order discharge invariant covering `checkEnv`, `bindingAux`
+(Shapes `13–14`), and `eqCheckAux` (Shape `18` Mode 2):
+1. `toInorderDischarged`: `InorderDischarged` on `checkEnvProjection leaves`.
+2. `axioms_iff`: `rootAx` is the exact union of `ax` over all `checkEnv | eqCheckAux` leaves.
+3. `binding_aux_ok`: every `bindingAux` leaf satisfies `bindingOk`.
+4. `eqCheck_aux_ok`: every `eqCheckAux` leaf satisfies `eqOk`. -/
+structure InorderDischargedFull {α : Type u} {β : Type v} {γ : Type w}
+    (subj asm : β → α → Prop) (ax : β → γ → Prop)
+    (bindingOk eqOk : β → Prop)
+    (leaves : List (TaggedLeaf β))
+    (rootS rootA : α → Prop) (rootAx : γ → Prop) : Prop
+    extends InorderDischarged subj asm (checkEnvProjection leaves) rootS rootA where
+  axioms_iff : ∀ a, rootAx a ↔
+    ∃ lf ∈ leaves, lf.kind.isAxContributor = true ∧ ax lf.leaf a
+  binding_aux_ok : ∀ lf ∈ leaves, lf.kind = .bindingAux → bindingOk lf.leaf
+  eqCheck_aux_ok : ∀ lf ∈ leaves, lf.kind = .eqCheckAux → eqOk lf.leaf
+
+/-- A single `checkEnv` leaf trivially satisfies `InorderDischargedFull`. -/
+theorem InorderDischargedFull.singleton {α : Type u} {β : Type v} {γ : Type w}
+    (subj asm : β → α → Prop) (ax : β → γ → Prop)
+    (bindingOk eqOk : β → Prop) (lf : β) :
+    InorderDischargedFull subj asm ax bindingOk eqOk
+      [⟨.checkEnv, lf⟩] (subj lf) (asm lf) (ax lf) where
+  toInorderDischarged := InorderDischarged.singleton subj asm lf
+  axioms_iff a := by
+    constructor
+    · intro h
+      exact ⟨⟨.checkEnv, lf⟩, List.mem_cons_self, rfl, h⟩
+    · rintro ⟨g, hg, _, ha⟩
+      rcases List.mem_singleton.mp hg with rfl
+      exact ha
+  binding_aux_ok g hg hk := by
+    rcases List.mem_singleton.mp hg with rfl
+    cases hk
+  eqCheck_aux_ok g hg hk := by
+    rcases List.mem_singleton.mp hg with rfl
+    cases hk
+
+/-- Extensional transport of `InorderDischargedFull` across equivalent root predicates. -/
+theorem InorderDischargedFull.congr {α : Type u} {β : Type v} {γ : Type w}
+    {subj asm : β → α → Prop} {ax : β → γ → Prop} {bindingOk eqOk : β → Prop}
+    {leaves : List (TaggedLeaf β)}
+    {rootS rootA rootS' rootA' : α → Prop} {rootAx rootAx' : γ → Prop}
+    (hS : ∀ x, rootS x ↔ rootS' x) (hA : ∀ x, rootA x ↔ rootA' x)
+    (hAx : ∀ a, rootAx a ↔ rootAx' a)
+    (h : InorderDischargedFull subj asm ax bindingOk eqOk leaves rootS rootA rootAx) :
+    InorderDischargedFull subj asm ax bindingOk eqOk leaves rootS' rootA' rootAx' where
+  toInorderDischarged := h.toInorderDischarged.congr hS hA
+  axioms_iff a := (hAx a).symm.trans (h.axioms_iff a)
+  binding_aux_ok := h.binding_aux_ok
+  eqCheck_aux_ok := h.eqCheck_aux_ok
+
+/-- Recover `InorderDischargedAx` whenever a tagged leaf list carries no `eqCheckAux` leaves. -/
+theorem InorderDischargedFull.toInorderDischargedAx_of_no_eqCheck {α : Type u} {β : Type v}
+    {γ : Type w} {subj asm : β → α → Prop} {ax : β → γ → Prop} {bindingOk eqOk : β → Prop}
+    {leaves : List (TaggedLeaf β)} {rootS rootA : α → Prop} {rootAx : γ → Prop}
+    (h : InorderDischargedFull subj asm ax bindingOk eqOk leaves rootS rootA rootAx)
+    (hNoEq : ∀ lf ∈ leaves, lf.kind ≠ .eqCheckAux) :
+    InorderDischargedAx subj asm ax (checkEnvProjection leaves) rootS rootA rootAx where
+  toInorderDischarged := h.toInorderDischarged
+  axioms_iff a := by
+    rw [h.axioms_iff]
+    constructor
+    · rintro ⟨lf, hm, haxC, ha⟩
+      have hce : lf.kind = .checkEnv := by
+        cases hk : lf.kind
+        · rfl
+        · rw [hk] at haxC; cases haxC
+        · exact (hNoEq lf hm hk).elim
+      refine ⟨lf.leaf, List.mem_map.mpr ⟨lf, List.mem_filter.mpr ⟨hm, ?_⟩, rfl⟩, ha⟩
+      simp [hce]
+    · rintro ⟨b, hb, ha⟩
+      obtain ⟨lf, hflt, rfl⟩ := List.mem_map.mp hb
+      obtain ⟨hm, hce⟩ := List.mem_filter.mp hflt
+      have hkeq : lf.kind = .checkEnv := beq_iff_eq.mp hce
+      exact ⟨lf, hm, by simp [hkeq, SemanticLeafKind.isAxContributor], ha⟩
+
+/-- Binary join preserving `InorderDischargedFull` under `JoinRel` and `AxiomMergeRel`. -/
+theorem inorder_discharge_full_of_joinRel {α : Type u} {β : Type v} {γ : Type w}
+    {subj asm : β → α → Prop} {ax : β → γ → Prop} {bindingOk eqOk : β → Prop}
+    {leavesL leavesR : List (TaggedLeaf β)}
+    {SL AL SR AR Sout Aout : α → Prop} {AxL AxR AxOut : γ → Prop}
+    (hL : InorderDischargedFull subj asm ax bindingOk eqOk leavesL SL AL AxL)
+    (hR : InorderDischargedFull subj asm ax bindingOk eqOk leavesR SR AR AxR)
+    (hJoin : JoinRel SL AL SR AR Sout Aout)
+    (hAx : AxiomMergeRel AxL AxR AxOut) :
+    InorderDischargedFull subj asm ax bindingOk eqOk
+      (leavesL ++ leavesR) Sout Aout AxOut where
+  toInorderDischarged := by
+    rw [checkEnvProjection_append]
+    exact inorder_discharge_of_joinRel hL.toInorderDischarged hR.toInorderDischarged hJoin
+  axioms_iff a := by
+    rw [hAx a, hL.axioms_iff, hR.axioms_iff]
+    constructor
+    · rintro (⟨lf, hm, hc, ha⟩ | ⟨lf, hm, hc, ha⟩)
+      · exact ⟨lf, List.mem_append_left leavesR hm, hc, ha⟩
+      · exact ⟨lf, List.mem_append_right leavesL hm, hc, ha⟩
+    · rintro ⟨lf, hm, hc, ha⟩
+      rcases List.mem_append.mp hm with hmL | hmR
+      · exact Or.inl ⟨lf, hmL, hc, ha⟩
+      · exact Or.inr ⟨lf, hmR, hc, ha⟩
+  binding_aux_ok lf hmem hk :=
+    (List.mem_append.mp hmem).elim (fun h => hL.binding_aux_ok lf h hk)
+      (fun h => hR.binding_aux_ok lf h hk)
+  eqCheck_aux_ok lf hmem hk :=
+    (List.mem_append.mp hmem).elim (fun h => hL.eqCheck_aux_ok lf h hk)
+      (fun h => hR.eqCheck_aux_ok lf h hk)
+
+/-- Specialization of `inorder_discharge_full_of_joinRel` to `StructuralJoinRel`. -/
+theorem inorder_discharge_full_of_structuralJoinRel {α : Type u} {β : Type v} {γ : Type w}
+    {subj asm : β → α → Prop} {ax : β → γ → Prop} {bindingOk eqOk : β → Prop}
+    {leavesL leavesR : List (TaggedLeaf β)}
+    {SL AL SR AR Sout Aout : α → Prop} {AxL AxR AxOut : γ → Prop}
+    (hL : InorderDischargedFull subj asm ax bindingOk eqOk leavesL SL AL AxL)
+    (hR : InorderDischargedFull subj asm ax bindingOk eqOk leavesR SR AR AxR)
+    (hJoin : StructuralJoinRel SL AL SR AR Sout Aout)
+    (hAx : AxiomMergeRel AxL AxR AxOut) :
+    InorderDischargedFull subj asm ax bindingOk eqOk
+      (leavesL ++ leavesR) Sout Aout AxOut :=
+  inorder_discharge_full_of_joinRel hL hR hJoin.toJoinRel hAx
+
+/-- Attach a binding-discharge auxiliary leaf list (Shapes `13–14`): preserves `(rootS, rootA)` and
+`rootAx` from the left `CheckEnv` subtree while recording all right-child leaves as `.bindingAux`. -/
+theorem inorder_discharge_full_with_binding {α : Type u} {β : Type v} {γ : Type w}
+    {subj asm : β → α → Prop} {ax : β → γ → Prop} {bindingOk eqOk : β → Prop}
+    {leavesL leavesR : List (TaggedLeaf β)}
+    {rootS rootA rootS' rootA' : α → Prop} {rootAx rootAx' : γ → Prop}
+    (hL : InorderDischargedFull subj asm ax bindingOk eqOk leavesL rootS rootA rootAx)
+    (hS : ∀ x, rootS x ↔ rootS' x) (hA : ∀ x, rootA x ↔ rootA' x)
+    (hAx : ∀ a, rootAx a ↔ rootAx' a)
+    (hBindR : ∀ lf ∈ leavesR, bindingOk lf.leaf) :
+    InorderDischargedFull subj asm ax bindingOk eqOk
+      (leavesL ++ leavesR.map fun lf => ⟨lf.kind.retagBinding, lf.leaf⟩)
+      rootS' rootA' rootAx' where
+  toInorderDischarged := by
+    rw [checkEnvProjection_append, checkEnvProjection_map_retagBinding, List.append_nil]
+    exact hL.toInorderDischarged.congr hS hA
+  axioms_iff a := by
+    rw [← hAx a, hL.axioms_iff]
+    constructor
+    · rintro ⟨lf, hm, hc, ha⟩
+      exact ⟨lf, List.mem_append_left _ hm, hc, ha⟩
+    · rintro ⟨lf, hm, hc, ha⟩
+      rcases List.mem_append.mp hm with hmL | hmR
+      · exact ⟨lf, hmL, hc, ha⟩
+      · obtain ⟨g, _, rfl⟩ := List.mem_map.mp hmR
+        simp [SemanticLeafKind.retagBinding, SemanticLeafKind.isAxContributor] at hc
+  binding_aux_ok lf hm hk := by
+    rcases List.mem_append.mp hm with hmL | hmR
+    · exact hL.binding_aux_ok lf hmL hk
+    · obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hmR
+      exact hBindR g hg
+  eqCheck_aux_ok lf hm hk := by
+    rcases List.mem_append.mp hm with hmL | hmR
+    · exact hL.eqCheck_aux_ok lf hmL hk
+    · obtain ⟨g, _, rfl⟩ := List.mem_map.mp hmR
+      simp [SemanticLeafKind.retagBinding] at hk
+
+/-- Attach an `@Eq` `Claim.check` auxiliary leaf tree (Shape `18` Mode 2): preserves
+`(rootS, rootA)` from the left `evalAssumed` subtree, retags right-child axiom contributors as
+`.eqCheckAux`, preserves right-child `.bindingAux` leaves, and merges `AxL ∪ AxR = AxOut`. -/
+theorem inorder_discharge_full_with_eqCheck {α : Type u} {β : Type v} {γ : Type w}
+    {subj asm : β → α → Prop} {ax : β → γ → Prop} {bindingOk eqOk : β → Prop}
+    {leavesL leavesR : List (TaggedLeaf β)}
+    {rootS rootA rootS' rootA' SR AR : α → Prop} {AxL AxR AxOut : γ → Prop}
+    (hL : InorderDischargedFull subj asm ax bindingOk eqOk leavesL rootS rootA AxL)
+    (hR : InorderDischargedFull subj asm ax bindingOk eqOk leavesR SR AR AxR)
+    (hS : ∀ x, rootS x ↔ rootS' x) (hA : ∀ x, rootA x ↔ rootA' x)
+    (hAx : AxiomMergeRel AxL AxR AxOut)
+    (hEqR : ∀ lf ∈ leavesR, lf.kind.isAxContributor = true → eqOk lf.leaf) :
+    InorderDischargedFull subj asm ax bindingOk eqOk
+      (leavesL ++ leavesR.map fun lf => ⟨lf.kind.retagEqCheck, lf.leaf⟩)
+      rootS' rootA' AxOut where
+  toInorderDischarged := by
+    rw [checkEnvProjection_append, checkEnvProjection_map_retagEqCheck, List.append_nil]
+    exact hL.toInorderDischarged.congr hS hA
+  axioms_iff a := by
+    rw [hAx a, hL.axioms_iff, hR.axioms_iff]
+    constructor
+    · rintro (⟨lf, hm, hc, ha⟩ | ⟨lf, hm, hc, ha⟩)
+      · exact ⟨lf, List.mem_append_left _ hm, hc, ha⟩
+      · exact ⟨⟨lf.kind.retagEqCheck, lf.leaf⟩,
+          List.mem_append_right _ (List.mem_map_of_mem hm), by simpa using hc, ha⟩
+    · rintro ⟨lf, hm, hc, ha⟩
+      rcases List.mem_append.mp hm with hmL | hmR
+      · exact Or.inl ⟨lf, hmL, hc, ha⟩
+      · obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hmR
+        exact Or.inr ⟨g, hg, by simpa using hc, ha⟩
+  binding_aux_ok lf hm hk := by
+    rcases List.mem_append.mp hm with hmL | hmR
+    · exact hL.binding_aux_ok lf hmL hk
+    · obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hmR
+      have hgk : g.kind = .bindingAux := by
+        cases hkk : g.kind <;> simp [hkk, SemanticLeafKind.retagEqCheck] at hk
+        rfl
+      exact hR.binding_aux_ok g hg hgk
+  eqCheck_aux_ok lf hm hk := by
+    rcases List.mem_append.mp hm with hmL | hmR
+    · exact hL.eqCheck_aux_ok lf hmL hk
+    · obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hmR
+      have hgc : g.kind.isAxContributor = true := by
+        cases hkk : g.kind <;> simp [hkk, SemanticLeafKind.retagEqCheck] at hk
+        · rfl
+        · rfl
+      exact hEqR g hg hgc
+
 /-! ### Explicit Binary Join Trees & `AggrDerivation` Extraction -/
 
 /-- Binary aggregation tree with leaf payload `β`, pass-through wraps, and `JoinRel` nodes. -/
@@ -850,6 +1147,31 @@ theorem cut_compose_ax_of_inorder_closed {α : Type u} {β : Type v} {γ : Type 
     Holds rootAx rootS (fun _ => False) :=
   hMono (fun _ h => h) (fun x hx => False.elim (hRootEmpty x hx))
     (cut_compose_ax_of_inorder (Holds := Holds) hMonoAx hMono hCut hEmpty hOrd hLeaves)
+
+/-- Axiom-monotone in-order cut composition over `InorderDischargedFull`: every `checkEnv` leaf
+contributes its axioms to `rootAx` (alongside any `eqCheckAux` leaves), so folding `Holds` across
+`checkEnvProjection leaves` yields `Holds rootAx rootS rootA`. -/
+theorem cut_compose_ax_of_inorder_full {α : Type u} {β : Type v} {γ : Type w}
+    {Holds : (γ → Prop) → (α → Prop) → (α → Prop) → Prop}
+    (hMonoAx : ∀ {Ax Ax' S A}, (∀ a, Ax a → Ax' a) → Holds Ax S A → Holds Ax' S A)
+    (hMono : ∀ {Ax S S' A A'}, (∀ x, S' x → S x) → (∀ x, A x → A' x) →
+      Holds Ax S A → Holds Ax S' A')
+    (hCut : ∀ {Ax SL AL SR AR}, (∀ x, AR x → AL x ∨ SL x) →
+      Holds Ax SL AL → Holds Ax SR AR → Holds Ax (fun x => SL x ∨ SR x) AL)
+    (hEmpty : ∀ Ax, Holds Ax (fun _ => False) (fun _ => False))
+    {subj asm : β → α → Prop} {ax : β → γ → Prop} {bindingOk eqOk : β → Prop}
+    {leaves : List (TaggedLeaf β)} {rootS rootA : α → Prop} {rootAx : γ → Prop}
+    (hOrd : InorderDischargedFull subj asm ax bindingOk eqOk leaves rootS rootA rootAx)
+    (hLeaves : ∀ lf ∈ checkEnvProjection leaves, Holds (ax lf) (subj lf) (asm lf)) :
+    Holds rootAx rootS rootA :=
+  cut_compose_of_inorder (Holds := Holds rootAx) hMono hCut (hEmpty rootAx)
+    hOrd.toInorderDischarged fun b hb => by
+      obtain ⟨lf, hflt, rfl⟩ := List.mem_map.mp hb
+      obtain ⟨hm, hce⟩ := List.mem_filter.mp hflt
+      have hkeq : lf.kind = .checkEnv := beq_iff_eq.mp hce
+      exact hMonoAx
+        (fun a ha => (hOrd.axioms_iff a).mpr ⟨lf, hm, by simp [hkeq, SemanticLeafKind.isAxContributor], ha⟩)
+        (hLeaves lf.leaf hb)
 
 /-! ### Stateful Extension (`Base` / `Ext`) Folds -/
 

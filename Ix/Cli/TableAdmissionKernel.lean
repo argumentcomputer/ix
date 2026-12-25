@@ -4,10 +4,10 @@ import Ix.Cli.TableAdmission
 /-! # The kernel's admission of a role table, for the command line
 
 `Ix.Cli.TableAdmission` holds the admission `ix verify` and `ix compress` run on
-a claim's role table, and receives it at startup, because the check
-(`Ix.Cert.TableAdmission.check`) is outside the module system. This file joins
-the two: `checker` is that check, with `explain`, the first of its stages that
-refuses, for the refusal's message; `install` hands it to the command line.
+a claim's role table, receiving it immutably from `Ix.Cli.IxProdBundle`, because
+the check (`Ix.Cert.TableAdmission.check`) is outside the module system. This file
+joins the two: `checker` is that check, with `explain`, the first of its stages
+that refuses, for the refusal's message.
 
 `explain` reruns `check`'s stages in `check`'s order (the table's admission, a
 string literal's support bound with `String`, the stored seeds, the closure's
@@ -95,7 +95,14 @@ def checker : Ix.Cli.TableAdmission.Checker where
   check := Ix.Cert.TableAdmission.check
   explain := explain
 
-/-- Hand the kernel's admission to the command line. -/
-def install : IO Unit := Ix.Cli.TableAdmission.install checker
+/-- Byte-level role-table admission entrypoint for `Ix.Ledger.VerifiedExit.VerifierBundle`. -/
+def admitRoleTableBytes (addrBytes bindingBytes envIxeBytes : ByteArray) : Bool :=
+  if addrBytes.size != 32 then false
+  else
+    match Ixon.deEnvVerifiedLazy envIxeBytes Ixon.loadMaxDepth with
+    | .error _ => false
+    | .ok parts =>
+      let b : Admission.Binding := ⟨⟨addrBytes⟩, bindingBytes⟩
+      Ix.Cert.TableAdmission.check b parts.env
 
 end Ix.Cli.TableAdmissionKernel

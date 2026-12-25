@@ -1470,6 +1470,28 @@ def collectAutoImplicitGroups (scope : ScopeSnapshot) (modIdx : ModuleIndex)
       { names := #[nm], typeStx? := some defaultTypeStx, binderInfo := .implicit, contract := default } :: mkGroups rest
   mkGroups autoNames
 
+/-- Pollack Defense 1: return the list of unbound auto-implicit identifiers in a declaration
+    signature so strict elaboration fails closed instead of silently synthesizing `{x : _}`. -/
+def findBannedAutoImplicits (scope : ScopeSnapshot) (modIdx : ModuleIndex)
+    (env : IxElabEnv) (varGroups : List ParsedBinderGroup)
+    (paramGroups : List ParsedBinderGroup) (optTypeNode : Stx) : List Ix.Name :=
+  let rec collectVarBound (s : NameSet) : List ParsedBinderGroup → NameSet
+    | [] => s
+    | g :: rest => collectVarBound (insertNameListSet s g.names.toList) rest
+  let initBound := collectVarBound NameSet.empty varGroups
+  let rec scanParams (bSet : NameSet) (a : List Ix.Name) : List ParsedBinderGroup → NameSet × List Ix.Name
+    | [] => (bSet, a)
+    | g :: rest =>
+      let a' := match g.typeStx? with
+        | some ts => scanAutoImplicitStx scope modIdx env 64 bSet ts a
+        | none => a
+      scanParams (insertNameListSet bSet g.names.toList) a' rest
+  let (boundAfterParams, autoNames1) := scanParams initBound [] paramGroups
+  scanAutoImplicitStx scope modIdx env 64 boundAfterParams optTypeNode autoNames1
+
+/-- Pollack Defense 1: strict variant that always forbids auto-implicit parameter insertion. -/
+def collectAutoImplicitGroupsStrict : List ParsedBinderGroup := []
+
 /-! ## Universe Levels of Finished Declarations -/
 
 /-- The error for a universe level metavariable that is left in a finished declaration.

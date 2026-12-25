@@ -440,4 +440,49 @@ structure IxParserContext where
 /-- A pure, total parser combinator. -/
 abbrev ParserFn := IxParserContext → ParserState → ParserState
 
+/-- Scope layer for authenticated `IxParserEnv` entries (Pollack Defense 2). -/
+inductive ParserLayer where
+  | globalLayer
+  | scopedLayer
+  | localLayer
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+namespace ParserLayer
+
+def toU8 : ParserLayer → UInt8
+  | .globalLayer => 0
+  | .scopedLayer => 1
+  | .localLayer  => 2
+
+def ofU8? : UInt8 → Option ParserLayer
+  | 0 => some .globalLayer
+  | 1 => some .scopedLayer
+  | 2 => some .localLayer
+  | _ => none
+
+end ParserLayer
+
+/-- Tagged entry in an authenticated `(global, scoped, local)` `IxParserEnv`. -/
+inductive ParserEntryKind where
+  | operator (fixity : FixityKind) (prec : Nat)
+  | notation (prec : Nat)
+  | macro
+  deriving BEq, Repr, Inhabited
+
+/-- A single authenticated parser environment entry bound into `importsAddr`. -/
+structure AuthParserEntry where
+  layer : ParserLayer
+  symbol : Sym
+  kind : ParserEntryKind
+  deriving BEq, Repr, Inhabited
+
+/-- Authenticated `(global, scoped, local)` parser environment bundle preventing
+    unauthenticated syntax/operator/macro spoofing (Pollack Defense 2). -/
+structure LayeredParserEnv where
+  globalEnv : IxParserEnv := { tokens := Trie.empty, keywords := Trie.empty }
+  scopedEnv : IxParserEnv := { tokens := Trie.empty, keywords := Trie.empty }
+  localEnv  : IxParserEnv := { tokens := Trie.empty, keywords := Trie.empty }
+  entries : List AuthParserEntry := []
+  deriving Repr, Inhabited
+
 end Ix.Frontend.Parser

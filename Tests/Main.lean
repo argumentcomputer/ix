@@ -370,6 +370,4 @@ def required : List (String × String) := [
   ("exact-sharing-full", "ci:nightly")]
 
 def main (args : List String) : IO UInt32 := do
-  Ix.Cli.FormalAiur.installFixedIxvmKeyAdmissible
-    Ix.Cert.MultiStark.FixedIxvmKeyCheck.fixedIxvmKeyAdmissible
   Tests.Registry.runScoped "ixtests-registry" .primary true ownedJobs registry required get_env! args

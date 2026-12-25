@@ -529,3 +529,81 @@ fn v1_domains_include_mrk_and_comm_single_block_tags() {
   assert_eq!(DomainTag::IxMrkNode.personal(), *b"ix/mrk/node/v1\0\0");
   assert_eq!(DomainTag::IxComm.personal(), *b"ix/comm/v1\0\0\0\0\0\0");
 }
+
+#[test]
+fn elab_claim_v1_wire_parity_and_reject_matrix() {
+  use ix_common::address::AddressV1;
+  use ixon::claim_v1::{ClaimV1, ElabClaimV1, ElabOutputKindV1};
+
+  let a = |s: &[u8]| AddressV1::hash(s);
+  let base = ElabClaimV1 {
+    kind: ElabOutputKindV1::SingleConst,
+    seed_prelude: false,
+    source_addr: a(b"ix/elab/v1/kat/src"),
+    output_addr: a(b"ix/elab/v1/kat/out"),
+    imports_addr: None,
+    syntax_addr: None,
+    exports_addr: None,
+  };
+  let base_bytes = ClaimV1::Elab(base.clone()).to_bytes_v1();
+  assert_eq!(base_bytes.len(), ElabClaimV1::BASE_WIRE_SIZE);
+  assert_eq!(base_bytes.len(), 135);
+  assert_eq!(&base_bytes[..7], &[0xE8, 0x0B, 0x00, 0x06, 0x03, 0x03, 0x00]);
+  assert_eq!(
+    ClaimV1::from_bytes_v1(&base_bytes, None).unwrap(),
+    ClaimV1::Elab(base.clone())
+  );
+
+  let full = ElabClaimV1 {
+    kind: ElabOutputKindV1::IxonEnv,
+    seed_prelude: true,
+    source_addr: a(b"ix/elab/v1/kat/src"),
+    output_addr: a(b"ix/elab/v1/kat/out"),
+    imports_addr: Some(a(b"ix/elab/v1/kat/imp")),
+    syntax_addr: Some(a(b"ix/elab/v1/kat/stx")),
+    exports_addr: Some(a(b"ix/elab/v1/kat/exp")),
+  };
+  let full_bytes = ClaimV1::Elab(full.clone()).to_bytes_v1();
+  assert_eq!(full_bytes.len(), 327);
+  assert_eq!(&full_bytes[..7], &[0xE8, 0x0B, 0x00, 0x06, 0x03, 0x02, 0x0F]);
+  assert_eq!(
+    ClaimV1::from_bytes_v1(&full_bytes, None).unwrap(),
+    ClaimV1::Elab(full.clone())
+  );
+
+  // Negative tests: bad flags 0x10 (and upper bits), bad kind 4, wrong version [0x01, 0x00],
+  // trailing byte, truncated payload, wrong validator byte.
+  for bad_flags in [0x10u8, 0x11, 0x20, 0x40, 0x80, 0xFF] {
+    let mut bad = base_bytes.clone();
+    bad[6] = bad_flags;
+    assert!(
+      ClaimV1::from_bytes_v1(&bad, None).is_err(),
+      "accepted bad flags {bad_flags:#x}"
+    );
+  }
+  let mut bad_kind = base_bytes.clone();
+  bad_kind[5] = 4;
+  assert!(ClaimV1::from_bytes_v1(&bad_kind, None).is_err());
+
+  let mut bad_ver = base_bytes.clone();
+  bad_ver[2] = 0x01;
+  bad_ver[3] = 0x00;
+  assert!(ClaimV1::from_bytes_v1(&bad_ver, None).is_err());
+
+  let mut bad_val = base_bytes.clone();
+  bad_val[4] = 0x04;
+  assert!(ClaimV1::from_bytes_v1(&bad_val, None).is_err());
+
+  let mut trailing = base_bytes.clone();
+  trailing.push(0x00);
+  assert!(ClaimV1::from_bytes_v1(&trailing, None).is_err());
+
+  assert!(ClaimV1::from_bytes_v1(&base_bytes[..134], None).is_err());
+
+  let base_commit = ClaimV1::Elab(base).commit();
+  let full_commit = ClaimV1::Elab(full).commit();
+  assert_eq!(base_commit, AddressV1::hash(&base_bytes));
+  assert_eq!(full_commit, AddressV1::hash(&full_bytes));
+  println!("  ElabClaimV1 base commitV1 = {}", to_hex(base_commit.as_bytes()));
+  println!("  ElabClaimV1 full commitV1 = {}", to_hex(full_commit.as_bytes()));
+}

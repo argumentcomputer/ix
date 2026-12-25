@@ -176,6 +176,49 @@ theorem frontend_link_gate_single_run_instantiated
     hSem hFront hLink hBind (frontend_root_runTrans_instantiated fr.levels.src hag)
     hb hex hk hOk s₀
 
+/-- **Full-closure `FrontendChainCerts` replay wrapper for `@ROOT@`**:
+takes the kernel-checked `hFront`, `hLink`, `hBind`, `hag` (`Manifest.agrees`), and `hOk`
+(`FrontendLinkGate.ok = true`) equalities emitted into `FrontendChainCerts` by
+`emit-frontend-chain-certs` and produces the closed single-run theorem with zero residual
+`hRunTrans`, `hBound`, or native-trust binders (replayed under `Scripts/KernelReplay.lean`). -/
+theorem frontend_link_gate_chain_certs_discharged
+    {Concl : Ix.Cert.IxVMBridge.Digest8 → Prop}
+    (hSem : ∀ (p : VerifyParams) (d8 : Ix.Cert.IxVMBridge.Digest8),
+      let d := IxCCAiur.IxVM.CompiledChain.digestWordsOfDigest8 d8
+      IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk p →
+      @ROOT@ p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 →
+      Concl d8)
+    {cfg : IxCC.AiurBackend.FrontendLinkGate.Config}
+    {bytes : ByteArray}
+    {ci : IxCC.AiurBackend.Driver.CertifiedFrontInputs}
+    {fr : IxCC.AiurBackend.Driver.Front}
+    {l : IxCC.AiurBackend.Driver.TypedLinked}
+    {groups : List (String × List String)}
+    {id : String → Except String Nat}
+    {pc : Ix.Cert.ProgramBridge.CompiledCertOfPerChip l.prepared.environment.source l.entry id}
+    {ex : Aiur.Execution.Export Ix.Cert.MultiStark.Fp}
+    {key : CertiFri.P3.Wire.Key}
+    {pins : IxCC.AiurBackend.FrontendLinkGate.Pins}
+    (hFrontCert : IxCC.AiurBackend.FrontendLinkGate.front cfg bytes ci = .ok fr)
+    (hLinkCert : IxCC.AiurBackend.FrontendLinkGate.link cfg ci fr = .ok l)
+    (hagCert : IxccAll.manifest.agrees fr.levels.src = true)
+    (hBindCert : IxCC.AiurBackend.Translate.checkTranslatorBinding fr.levels fr.input.env 0
+      IxccAll.manifest.root pureVerifyCIds = true)
+    (hbCert : Ix.Cert.ProgramBridge.buildExportedOfPerChip l.prepared.environment.source l.entry
+      groups cfg.pCfg = .ok ⟨id, pc⟩)
+    (hexCert : l.prepared.environment.source.exportExecution [l.entry] = .ok ex)
+    (hkCert : Ix.Cert.ProgramBridge.formalKeyOfCertPerChip pc ex 0 = .ok key)
+    (hOkCert : IxCC.AiurBackend.FrontendLinkGate.ok cfg fr l pc ex key pins = true)
+    (s₀ : CertiFri.P3.Digest) :
+    ∃ sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest,
+      key.toPinnedSystem = some sys ∧
+      IxCCAiur.Frontend.CompiledDriverBridge.FrontendSingleRunBoundPerChip cfg.rowCap Concl
+        pc ex 0 key sys pins.packageBytes (CertiFri.P3.Wire.encodeKey key)
+        (IxCC.AiurBackend.FrontendLinkGate.sourceBytes pc ex)
+        pins.pkgDigest pins.vkDigest :=
+  frontend_link_gate_single_run_instantiated hSem hFrontCert hLinkCert hagCert hBindCert
+    hbCert hexCert hkCert hOkCert s₀
+
 /-! ## Kernel-checked per-root `FrontendLinkGateSound` instantiation
 
 Dispatches on `@ROOT@` and synthesizes & kernel-checks the concrete per-root

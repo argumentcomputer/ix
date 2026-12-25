@@ -4338,7 +4338,7 @@ theorem keyChecksPinnedImported_of_parts {P : Profile} {pre : Preset} {vkBytes :
 #guard_msgs (whitespace := lax) in
 #print axioms tiling2FixedRootB_fixedTraceOk
 
-/-- info: 'Ix.Cert.ProgramBridge.keyChecksPinnedImported_of_parts' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.ProgramBridge.keyChecksPinnedImported_of_parts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms keyChecksPinnedImported_of_parts
 

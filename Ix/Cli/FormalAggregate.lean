@@ -49,6 +49,7 @@ structure Context extends Keys where
   uncertified : Bool := false
   fixedIxvmVk : Bool := false
   rowCap? : Option Nat := none
+  vcfg : BatchVerifier.Config := {}
 
 def aggrIdentity (p : Cli.Parsed) (registry : FormalProver.Registry) :
     IO (Selected × FormalProver.System × Identity) := do
@@ -71,11 +72,12 @@ structure VerifyContext where
   uncertified : Bool := false
   fixedIxvmVk : Bool := false
   devKeysOuter : Bool := false
+  vcfg : BatchVerifier.Config := {}
 
 def VerifyContext.ofContext (ctx : Context) : VerifyContext :=
   { aggr := ctx.aggr, allowed := ctx.allowed, aggrSystem? := some ctx.aggrSystem,
     compiledIxvm := ctx.compiledIxvm, uncertified := ctx.uncertified,
-    fixedIxvmVk := ctx.fixedIxvmVk }
+    fixedIxvmVk := ctx.fixedIxvmVk, vcfg := ctx.vcfg }
 
 /-- The `ClaimPolicy.Route` for `ctx` and whether the proof is compressed / shrunk. -/
 def VerifyContext.route (ctx : VerifyContext) (packed : Bool) (zk : Bool := false)
@@ -248,7 +250,8 @@ private def admitCompiledIxvmSystem (p : Cli.Parsed)
   - with `--aggr-vk`, the pure-Lean production path (`FormalKeys.pinnedAllowedForIxvmAAggr`);
   - with `--fixed-ixvm-vk`, the table-backed fixed `kind = 0` IxVM-A aggregation artifact;
   - otherwise the aggregation system only with `FormalKeys.pinnedAllowedForIxvmAAggr`. -/
-private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
+private def verifyContextCore (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {}) :
+    IO VerifyContext := do
   FormalAiur.rejectIxvmACompiledConflict p
   let fixed ← FormalAiur.fixedIxvmVkEnabled p
   if FormalAiur.compiledIxvmSelected p then
@@ -325,13 +328,13 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
       let cliEntry? := (p.flag? "ixvm-compiled-entry").map (·.as! Nat)
       let registry ← FormalProver.Registry.new
       if fixed then
-        FormalAiur.checkFixedIxvmKeyAdmissible ixvmKey
+        FormalAiur.checkFixedIxvmKeyAdmissible ixvmKey vcfg
         let aggrSelected ← match ← FormalAiur.fixedIxvmExternalArtifactPath? p with
           | some aggrPath => do
             let s ← Selected.load registry aggrPath
             checkFixedAggrExecutor s
             pure s
-          | none => FormalAiur.fixedIxvmAggregationArtifact p registry ixvmKey
+          | none => FormalAiur.fixedIxvmAggregationArtifact p registry ixvmKey vcfg
         let aggrSystem ← aggrSelected.system
         let aggr ← identity aggrSystem true
         let baked ← aggrSelected.program.fixedIxvmKey
@@ -387,13 +390,13 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
       "compiled IxVM aggregate verification requires --ixvm-compiled <ARTIFACT.ixa> \
        (or --ixvm-vk <VK> on the pure-Lean zero-FFI path)" (allowAutoBuild := false)
     if fixed then
-      FormalAiur.checkFixedIxvmKeyAdmissible c.identity.key
+      FormalAiur.checkFixedIxvmKeyAdmissible c.identity.key vcfg
       let aggrSelected ← match ← FormalAiur.fixedIxvmExternalArtifactPath? p with
         | some aggrPath => do
           let s ← Selected.load registry aggrPath
           checkFixedAggrExecutor s
           pure s
-        | none => FormalAiur.fixedIxvmAggregationArtifact p registry c.identity.key
+        | none => FormalAiur.fixedIxvmAggregationArtifact p registry c.identity.key vcfg
       let aggrSystem ← aggrSelected.system
       let aggr ← identity aggrSystem true
       let baked ← aggrSelected.program.fixedIxvmKey
@@ -447,7 +450,7 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
     let ixvm ← identity ixvmSystem false
     FormalKeys.check FormalKeys.ixvmAProgram ixvm.key
     FormalKeys.checkEntry FormalKeys.ixvmAProgram ixvm.index
-    let aggrSelected ← FormalAiur.fixedIxvmAggregationArtifact p registry ixvm.key
+    let aggrSelected ← FormalAiur.fixedIxvmAggregationArtifact p registry ixvm.key vcfg
     let aggrSystem ← aggrSelected.system
     let aggr ← identity aggrSystem true
     let baked ← aggrSelected.program.fixedIxvmKey
@@ -457,9 +460,9 @@ private def verifyContextCore (p : Cli.Parsed) : IO VerifyContext := do
   let allowed ← FormalKeys.pinnedAllowedForIxvmAAggr aggr.key aggr.index
   return { aggr, allowed, aggrSystem? := some aggrSystem }
 
-def verifyContext (p : Cli.Parsed) : IO VerifyContext := do
-  let vc ← verifyContextCore p
-  return { vc with devKeysOuter := p.hasFlag "dev-keys" }
+def verifyContext (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {}) : IO VerifyContext := do
+  let vc ← verifyContextCore p vcfg
+  return { vc with devKeysOuter := p.hasFlag "dev-keys", vcfg }
 
 /-- The certified IxVM and aggregation systems of the command, whose keys
 must be the pinned ones (`FormalKeys.pinnedAllowedCompiledIxvm` for default
@@ -469,14 +472,14 @@ compiled `IxVM-C`, or `FormalKeys.pinnedAllowedIxvmA` under
 artifact's baked-in `FixedIxvmKey` digest must equal that IxVM key digest
 (`FormalKeys.pinnedAllowedForCompiledFixedIxvmAggr` or
 `FormalKeys.pinnedAllowedFixedIxvm`). -/
-def context (p : Cli.Parsed) : IO Context := do
+def context (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {}) : IO Context := do
   FormalAiur.rejectIxvmACompiledConflict p
   let fixed ← FormalAiur.fixedIxvmVkEnabled p
   if FormalAiur.compiledIxvmSelected p then
     let (registry, c) ← admitCompiledIxvmSystem p
       "compiled IxVM aggregation requires --ixvm-compiled <ARTIFACT.ixa>"
     if fixed then
-      let aggrSelected ← FormalAiur.fixedIxvmAggregationArtifact p registry c.identity.key
+      let aggrSelected ← FormalAiur.fixedIxvmAggregationArtifact p registry c.identity.key vcfg
       let aggrSystem ← aggrSelected.system
       let aggr ← identity aggrSystem true
       let baked ← aggrSelected.program.fixedIxvmKey
@@ -505,7 +508,7 @@ def context (p : Cli.Parsed) : IO Context := do
     let ixvm ← identity ixvmSystem false
     FormalKeys.check FormalKeys.ixvmAProgram ixvm.key
     FormalKeys.checkEntry FormalKeys.ixvmAProgram ixvm.index
-    let aggrSelected ← FormalAiur.fixedIxvmAggregationArtifact p registry ixvm.key
+    let aggrSelected ← FormalAiur.fixedIxvmAggregationArtifact p registry ixvm.key vcfg
     let aggrSystem ← aggrSelected.system
     let aggr ← identity aggrSystem true
     let baked ← aggrSelected.program.fixedIxvmKey
@@ -689,18 +692,18 @@ def verifyAggrRaw (ctx : VerifyContext) (label : String) (outClaimBytes raw : By
     BatchVerifier.check label ctx.aggr.key statement raw
       (do let _ ← system.verify "MultiStark::ix_aggr" (pub.map (·.val)) raw)
       (PureStarkVerifier.verifyAggrRawProof ctx.aggr.key ctx.allowed ctx.aggr.index
-        outClaimBytes raw)
+        outClaimBytes raw ctx.vcfg.hooks.pureStark?) ctx.vcfg
     BatchVerifier.checkFixed "the aggregation key" BatchVerifier.aggregationClaimLength
-      ctx.aggr.key system.fixedSource
-    if (← BatchVerifier.modeRef.get) == .lean then
+      ctx.aggr.key system.fixedSource ctx.vcfg
+    if ctx.vcfg.mode == .lean then
       BatchVerifier.checkFixedKeyOnly "the aggregation key" BatchVerifier.aggregationClaimLength
-        ctx.aggr.key
+        ctx.aggr.key ctx.vcfg
   | none =>
     BatchVerifier.checkFixedKeyOnly "the aggregation key" BatchVerifier.aggregationClaimLength
-      ctx.aggr.key
+      ctx.aggr.key ctx.vcfg
     BatchVerifier.checkProduction label ctx.aggr.key statement raw
       (PureStarkVerifier.verifyAggrRawProof ctx.aggr.key ctx.allowed ctx.aggr.index
-        outClaimBytes raw)
+        outClaimBytes raw ctx.vcfg.hooks.pureStark?) ctx.vcfg
 
 /-- Verify an aggregation proof of `wrapper.claim` (`verifyAggrRaw` on the root statement
 `VerifyContext.statementBytes`). -/
@@ -716,7 +719,7 @@ def verifyWrapper (ctx : Context) (kind : ChildKind) (wrapper : Ixon.Proof) : IO
   if kind == .ixvm then
     if ctx.compiledIxvm then
       FormalAiur.checkCompiledProofRowCap ctx.ixvm.key wrapper ctx.rowCap?
-    return ← FormalAiur.verifyWrapper ctx.ixvmSystem wrapper
+    return ← FormalAiur.verifyWrapper ctx.ixvmSystem wrapper ctx.vcfg
   verifyAggrWrapper (VerifyContext.ofContext ctx) wrapper
 
 def manifest (p : Cli.Parsed) (override : Option String := none) : IO (Ixon.Env × Ix.Shard.IxesManifestView × Array Nat) := do
@@ -828,7 +831,7 @@ private def bindingProof (p : Cli.Parsed) (ctx : Context) (env : Ixon.Env) (pers
     throw (IO.userError s!"binding proof {path} states {wrapper.claim}, expected {expected}")
   if ctx.compiledIxvm then
     FormalAiur.checkCompiledProofRowCap ctx.ixvm.key wrapper ctx.rowCap?
-  FormalAiur.verifyWrapper ctx.ixvmSystem wrapper
+  FormalAiur.verifyWrapper ctx.ixvmSystem wrapper ctx.vcfg
   let bytes := Ixon.Proof.ser wrapper
   unless persist do return some (Address.admissionHash bytes, bytes)
   let _ ← StoreIO.toIO (Store.write (Ix.Claim.ser wrapper.claim))
@@ -895,7 +898,7 @@ private def autoBindingProof (p : Cli.Parsed) (ctx : Context) (env : Ixon.Env)
             throw (IO.userError "cached claim mismatch")
           if ctx.compiledIxvm then
             FormalAiur.checkCompiledProofRowCap ctx.ixvm.key wrapper ctx.rowCap?
-          FormalAiur.verifyWrapper ctx.ixvmSystem wrapper
+          FormalAiur.verifyWrapper ctx.ixvmSystem wrapper ctx.vcfg
           let bytes := Ixon.Proof.ser wrapper
           IO.eprintln s!"[aiur aggregate] binding proof {addr} reused from shard-proof index \
             ({shardCount} shards will assume binding; pass --no-assume-binding to disable)"
@@ -925,7 +928,7 @@ private def autoBindingProof (p : Cli.Parsed) (ctx : Context) (env : Ixon.Env)
     let wrapper : Ixon.Proof := { claim, proof := rawProof }
     if ctx.compiledIxvm then
       FormalAiur.checkCompiledProofRowCap ctx.ixvm.key wrapper ctx.rowCap?
-    FormalAiur.verifyWrapper ctx.ixvmSystem wrapper
+    FormalAiur.verifyWrapper ctx.ixvmSystem wrapper ctx.vcfg
     let bytes := Ixon.Proof.ser wrapper
     let _ ← StoreIO.toIO (Store.write claimBytes)
     let addr ← StoreIO.toIO (Store.write bytes)
@@ -1477,27 +1480,28 @@ def verifyShrunkRawProofWith (p : Cli.Parsed) (label : String)
       if devKeys then
         some <$> IO.ofExcept (parseWideOuterEntryFromBanner banner)
       else do
-        let some derive ← StarkShrinker.wideKeyDerivationRef.get
-          | throw (IO.userError "the Lean wide key derivation is not installed")
+        let some derive := vctx.vcfg.hooks.deriveWideKey?
+          | throw (IO.userError "the Lean wide key derivation is not provided")
         some <$> IO.ofExcept (StarkShrinker.pinnedWideEntry derive proofBytes outer.key)
     else
       pure none
   BatchVerifier.checkOuter s!"shrunk STARK proof {label}" outer.zk outer.profile outer.key
     outer.claims outer.proof outer.fixed checkInnerVk checkClaim tiling2Meta? expectedWideEntry?
+    vctx.vcfg
   if !devKeys && !outer.zk && vctx.compiledIxvm && vctx.fixedIxvmVk && !vctx.uncertified then
     if lowering == .compiledTraceV1 && hops == 1 &&
         (outer.profile == "compact" || outer.profile == "balanced") then
       BatchVerifier.checkOuterEp1Claim s!"shrunk STARK proof {label}" false outer.profile
-        outer.key outClaimBytes outer.proof
+        outer.key outClaimBytes outer.proof vctx.vcfg
     else if usedBundledTiling2 && hops == 4 &&
         (outer.profile == "compact-lb5" || outer.profile == "balanced-lb5") then
       BatchVerifier.checkOuterEp1Claim s!"shrunk STARK proof {label}" true outer.profile
-        outer.key outClaimBytes outer.proof
+        outer.key outClaimBytes outer.proof vctx.vcfg
   if outer.zk then
     IO.eprintln BatchVerifier.zkInProgressNotice
   IO.println s!"ok: shrunk Fp^3 STARK proof {label} verifies claim {Address.blake3 outClaimBytes}"
   IO.println banner
-  IO.println (BatchVerifier.outerNoticeFor (← BatchVerifier.modeRef.get) outer.zk devKeys)
+  IO.println (BatchVerifier.outerNoticeFor vctx.vcfg.mode outer.zk devKeys)
   IO.println statement
   return 0
 
@@ -1566,7 +1570,8 @@ def expectedClaimForVerify (p : Cli.Parsed) : IO (Option Ix.Claim × List Ixon.E
     printCoverageSummary rep.summary
     pure (some (.checkEnv envCtx rep.root none), [env])
 
-def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
+def verify (p : Cli.Parsed) (allowLegacy : Bool := false)
+    (vcfg : BatchVerifier.Config := {}) : IO UInt32 := do
   FormalAiur.rejectIxvmACompiledConflict p
   FormalAiur.rejectVerifyEnvVars p
   rejectFlags p #["shard", "record"]
@@ -1593,7 +1598,7 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
     match ← vctxRef.get with
     | some c => pure c
     | none =>
-      let c ← verifyContext p
+      let c ← verifyContext p vcfg
       vctxRef.set (some c)
       pure c
   let mut devSrsAccepted := false
@@ -1624,7 +1629,7 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
         if packed then .compressed (devKeysOuter := devKeysOuter) (devSrs := devSrs) else .aggregate
     -- Enforce ClaimPolicy before loading any STARK artifact or verifying key.
     let prelimStatement ← ClaimPolicy.admit p wrapper.claim (envs := pure tableEnvs)
-      (route := prelimRoute)
+      (route := prelimRoute) (vcfg := vcfg)
     if isL3Proof wrapper.proof then
       throw (IO.userError s!"L3 compressed proof {addr} is a legacy pairing proof; verify via \
         `ix legacy verify --backend ixvm-a --l3-verifier <bundle> --l3-verifier-digest <pin>`")
@@ -1638,7 +1643,7 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
       let vctx ← getVerifyCtx
       let statement ← if compiledMode || vctx.fixedIxvmVk then
           ClaimPolicy.admit p wrapper.claim (envs := pure tableEnvs)
-            (route := vctx.route true (zk := isZk) (devKeysOuter := devKeysOuter))
+            (route := vctx.route true (zk := isZk) (devKeysOuter := devKeysOuter)) (vcfg := vcfg)
         else pure prelimStatement
       let rc ← verifyShrunkProofWith p addr wrapper statement (some vctx)
       if rc != 0 then return rc
@@ -1653,7 +1658,7 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
         let statement ← if vctx.fixedIxvmVk then
             ClaimPolicy.admit p wrapper.claim (envs := pure tableEnvs)
               (route := .compressed (devKeysOuter := devKeysOuter) (devSrs := devSrs)
-                (fixedIxvmVk := true))
+                (fixedIxvmVk := true)) (vcfg := vcfg)
           else pure prelimStatement
         AiurCompression.verifyProof opts addr wrapper vctx.aggr.key (vctx.statementBytes wrapper.claim) (p.hasFlag "dev-srs") statement
         IO.println BatchVerifier.legacyRustOnlyNotice
@@ -1665,7 +1670,7 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false) : IO UInt32 := do
       let vctx ← getVerifyCtx
       let statement ← if compiledMode || vctx.fixedIxvmVk then
           ClaimPolicy.admit p wrapper.claim (envs := pure tableEnvs)
-            (route := vctx.route false)
+            (route := vctx.route false) (vcfg := vcfg)
         else pure prelimStatement
       verifyAggrWrapper vctx wrapper
       IO.println s!"ok: aggregate {addr} verifies claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}"

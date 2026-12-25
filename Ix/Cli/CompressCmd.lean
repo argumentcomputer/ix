@@ -161,7 +161,7 @@ def checkInput (wrapper : Ixon.Proof) (nativeStark : Bool := false) : IO Unit :=
 /-- Admit `claim` for compression: non-catalog claims go through `ClaimPolicy.admit`;
 a `.catalog` root with native STARK shrinking is formatted via `ClaimPolicy.statement`. -/
 def admitForCompress (p : Cli.Parsed) (claim : Ix.Claim) (nativeStark : Bool)
-    (route : ClaimPolicy.Route) : IO String := do
+    (route : ClaimPolicy.Route) (vcfg : BatchVerifier.Config := {}) : IO String := do
   match claim with
   | .catalog _ =>
     unless nativeStark do
@@ -169,7 +169,7 @@ def admitForCompress (p : Cli.Parsed) (claim : Ix.Claim) (nativeStark : Bool)
     let base ← IO.ofExcept (ClaimPolicy.statement claim (route := route))
     pure (base ++
       "\n  note: verifying the shrunk catalog proof requires `ix verify --aggregate --ixc <CATALOG>`")
-  | _ => ClaimPolicy.admit p claim (route := route)
+  | _ => ClaimPolicy.admit p claim (route := route) (vcfg := vcfg)
 
 /-- Typed summary decoded from a legacy stage envelope check. -/
 structure StageEnvelopeSummary where
@@ -471,7 +471,8 @@ def compressRoot (p : Cli.Parsed) (addr : Address) (opts : Options)
   compressProof p addr (← Compression.readProof addr) opts setup vctx?
 
 /-- Handler for production `ix compress`: Endpoint 1 STARK shrinking only. -/
-def runCompressCmd (p : Cli.Parsed) : IO UInt32 := do
+def runCompressCmdWith (hooks : BatchVerifier.Hooks) (p : Cli.Parsed) : IO UInt32 := do
+  let vcfg := BatchVerifier.Config.select p hooks
   let ep1 ←
     try
       FormalAiur.rejectIxvmACompiledConflict p
@@ -492,10 +493,10 @@ def runCompressCmd (p : Cli.Parsed) : IO UInt32 := do
     let compiledMode := FormalAiur.compiledIxvmSelected p
     let prelimRoute : ClaimPolicy.Route :=
       if compiledMode then .compiledAggregated else .aggregate
-    let prelimStatement ← admitForCompress p wrapper.claim true prelimRoute
+    let prelimStatement ← admitForCompress p wrapper.claim true prelimRoute vcfg
     let (vctx?, statement) ← if compiledMode || (← FormalAiur.fixedIxvmVkEnabled p) then
-        let c ← FormalAggregate.verifyContext p
-        let s ← admitForCompress p wrapper.claim true (c.route false)
+        let c ← FormalAggregate.verifyContext p vcfg
+        let s ← admitForCompress p wrapper.claim true (c.route false) vcfg
         pure (some c, s)
       else
         pure (none, prelimStatement)
@@ -511,6 +512,9 @@ def runCompressCmd (p : Cli.Parsed) : IO UInt32 := do
   catch e =>
     IO.eprintln s!"compress: {e}"
     return exitError
+
+def runCompressCmd (p : Cli.Parsed) : IO UInt32 :=
+  runCompressCmdWith {} p
 
 /-- Handler for `ix legacy compress` (`--aiur-gl` / `--aiur-chain`; `--aiur-stages` is
 dispatched by `Ix.Cli.AiurStages.legacyCompressCmd`). -/
@@ -581,9 +585,10 @@ def legacyCompressBaseCmd : Cli.Cmd :=
 end Ix.Cli.CompressCmd
 
 open Ix.Cli.CompressCmd Ix.Cli.Options in
-def compressCmd : Cli.Cmd :=
+def compressCmdWith (hooks : Ix.Cli.BatchVerifier.Hooks) : Cli.Cmd :=
+  let handler := runCompressCmdWith hooks
   withFlags `[Cli|
-    compress VIA runCompressCmd;
+    compress VIA handler;
     "Shrink a formal aggregate CheckEnv or Catalog root into an Endpoint 1 STARK (IXSTARK6 v3; default: --mode stark --profile compact --hops 1, ~5 MiB). Pass --hops 4 or --tiling2-bundle <dir> (or set IX_TILING2_BUNDLE_DIR) for < 500 KiB 4-hop lean-tiling2-v1 shrinking."
 
     ARGS:
@@ -592,7 +597,13 @@ def compressCmd : Cli.Cmd :=
      claimPolicyBaseFlags ++ #[jsonFlag])
 
 open Ix.Cli.CompressCmd Ix.Cli.Options in
-def devCompressCmd : Cli.Cmd :=
-  withFlags compressCmd ixvmDevFlags
+def compressCmd : Cli.Cmd := compressCmdWith {}
+
+open Ix.Cli.CompressCmd Ix.Cli.Options in
+def devCompressCmdWith (hooks : Ix.Cli.BatchVerifier.Hooks) : Cli.Cmd :=
+  withFlags (compressCmdWith hooks) ixvmDevFlags
+
+open Ix.Cli.CompressCmd Ix.Cli.Options in
+def devCompressCmd : Cli.Cmd := devCompressCmdWith {}
 
 end

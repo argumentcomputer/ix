@@ -11,14 +11,20 @@ import Aiur.Library.Blake2b512
 import Aiur.Artifact
 import Aiur.Trace.Export
 import MultiStark.Modules.V7.Primitives
+import MultiStark.Modules.V7.TranscriptV7
+import MultiStark.Modules.V7.MmcsV7
+import MultiStark.Modules.V7.PcsFriExt5
+import MultiStark.Modules.V7.StarkVerifierV7
+import MultiStark.Modules.V7.StarkShrinkV7
+import MultiStark.Modules.V7.AggregateProgramV7
+import MultiStark.FixedRootCircuit
 
-/-! # Compiled Protocol `v7` In-Circuit Verifier Primitives Package
+/-! # Compiled Protocol `v7` In-Circuit Verifier, Shrinker & Aggregator Package
 
-Composes the Goldilocks-specialized Aiur `Blake2b512`, `GoldilocksExt5`, and
-`V7Primitives` modules with flat `Field`-array test/verification entry points
-so the verified Aiur compiler produces an executable + provable `.ixa` package
-verifiable bit-for-bit against Rust `multi-stark` Protocol `v7` (`BLAKE2b-512`
-+ `Goldilocks^5`) and provable under `V7Backend` on CPU.
+Composes the Goldilocks-specialized Aiur `Blake2b512`, `GoldilocksExt5`, `V7Primitives`,
+`TranscriptV7`, `MmcsV7`, `PcsFriExt5`, `StarkVerifierV7`, `FixedHopV7`, `StarkShrinkV7`,
+`AggregateProgramV7`, and `FixedRootCircuit` modules so `lake -d MultiStark build` builds
+and `#aiur_check`s every Protocol `v7` module together.
 -/
 namespace MultiStark.V7
 open Aiur
@@ -29,7 +35,7 @@ abbrev F := Library.U32.Goldilocks.F
 theorem u64_compatible : Library.U64.Compatible F :=
   Library.U64.compatible_of_charP F modulus (by decide)
 
-def entryModule : Modules.Program Nat := aiur_library% (dependencies.append primitives) ⟦
+def entryModule : Modules.Program Nat := aiur_library% (aggregateProgramV7Deps.append aggregateProgramV7) ⟦
 module V7Entry {
   type U8 = UInt8::U8;
   type U64 = UInt64::U64;
@@ -41,8 +47,7 @@ module V7Entry {
      UInt8::to_field(w[4]), UInt8::to_field(w[5]), UInt8::to_field(w[6]), UInt8::to_field(w[7])]
   }
 
-  -- Compute RFC 7693 `BLAKE2b-512("abc")` in-circuit and return its first 8 bytes
-  -- plus last 8 bytes (and check all 64 bytes via `digest64_eq` against the KAT).
+  -- Compute RFC 7693 `BLAKE2b-512("abc")` in-circuit and check all 64 bytes against the KAT.
   fn verify_blake2b_abc() -> Field {
     let m0: U64 = [UInt8::BYTE_97, UInt8::BYTE_98, UInt8::BYTE_99, UInt8::BYTE_0,
                    UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0];
@@ -53,9 +58,6 @@ module V7Entry {
       UInt64::ZERO, UInt64::ZERO, UInt64::ZERO, UInt64::ZERO
     ];
     let got = Blake2b512::hash_single_block(Blake2b512::plain_init(), block, UInt8::BYTE_3);
-    -- Expected RFC 7693 BLAKE2b-512("abc"):
-    -- ba80a53f981c4d0d 6a2797b69f12f6e9 4c212f14685ac4b7 4b12bb6fdbffa2d1
-    -- 7d87c5392aab792d c252d5de4533cc95 18d38aa8dbf1925a b92386edd4009923
     let expected: Digest64 = [
       [UInt8::BYTE_186, UInt8::BYTE_128, UInt8::BYTE_165, UInt8::BYTE_63, UInt8::BYTE_152, UInt8::BYTE_28, UInt8::BYTE_77, UInt8::BYTE_13],
       [UInt8::BYTE_106, UInt8::BYTE_39, UInt8::BYTE_151, UInt8::BYTE_182, UInt8::BYTE_159, UInt8::BYTE_18, UInt8::BYTE_246, UInt8::BYTE_233],
@@ -69,29 +71,35 @@ module V7Entry {
     V7Primitives::digest64_eq(got, expected)
   }
 
-  -- Exercise `GoldilocksExt5` 14-mul split-Karatsuba product + hinted inverse
-  -- AND `Blake2b512` `v7_merkle_compress` + `v7_batch_sample_ext5` in one entry.
+  -- Exercise `GoldilocksExt5` 14-mul split-Karatsuba product + hinted inverse,
+  -- `MmcsV7`, `TranscriptV7`, `PcsFriExt5` (`CDHZ25` 187/142/136), `StarkVerifierV7`,
+  -- `FixedHopV7`, `StarkShrinkV7`, and `AggregateProgramV7`.
   fn verify_v7_roundtrip(a: Ext5, b: Ext5) -> Ext5 {
     assert_eq!(verify_blake2b_abc(), 1);
     let prod = GoldilocksExt5::eg5_mul(a, b);
     let a_inv = GoldilocksExt5::eg5_inv_nonzero(a);
     let back = GoldilocksExt5::eg5_mul(prod, a_inv);
     assert_eq!(GoldilocksExt5::eg5_eq(back, b), 1);
-    -- Also exercise domain-separated v7 Merkle compress & counter-mode squeeze:
-    let h0 = Blake2b512::v7_merkle_leaf_init();
-    let node = V7Primitives::v7_merkle_compress(h0, h0);
-    let chal = V7Primitives::v7_batch_sample_ext5(UInt64::ONE, node, UInt64::ZERO);
+    let h0 = TranscriptV7::init_v7_merkle_leaf();
+    let node = MmcsV7::mmcs_compress(h0, h0, 0);
+    let (chal, _) = TranscriptV7::ch_sample_ext5(UInt64::ONE, node, UInt64::ZERO, 0, 1);
+    let _ = PcsFriExt5::assert_cdhz25_params(3, 187, 0, 28, 1, 0, 0);
+    let _ = PcsFriExt5::assert_max_shards_v7(4096);
+    let _ = StarkVerifierV7::fixed_active_ok(1, 65536, 65536);
+    let _ = AggregateProgramV7::verify_eq_check_record_flags_v10(1);
     GoldilocksExt5::eg5_add(prod, chal)
   }
 }
 ⟧
 
+/-- Complete Protocol `v7` module template including `TranscriptV7`, `MmcsV7`,
+`PcsFriExt5`, `StarkVerifierV7`, `FixedHopV7`, `StarkShrinkV7`, and `AggregateProgramV7`. -/
 def fullTemplate : Modules.Program Nat :=
-  dependencies.append primitives |>.append entryModule
+  aggregateProgramV7Deps.append aggregateProgramV7 |>.append entryModule
 
 #aiur_check fullTemplate
 
-/-- Complete Goldilocks-specialized Protocol `v7` primitives Aiur program. -/
+/-- Complete Goldilocks-specialized Protocol `v7` primitives, verifier, shrinker & aggregator Aiur program. -/
 def v7Program : Modules.Program F :=
   Library.U8.source.toField F
     |>.append (Library.U64.specialize F u64_compatible)
@@ -102,9 +110,21 @@ def v7Program : Modules.Program F :=
     |>.append (Library.Field.GoldilocksExt5.declarations.toField F)
     |>.append (Library.Blake2b512.declarations.toField F)
     |>.append (primitives.toField F)
+    |>.append (transcriptV7.toField F)
+    |>.append (mmcsV7.toField F)
+    |>.append (pcsFriExt5.toField F)
+    |>.append (starkVerifierV7.toField F)
+    |>.append (starkShrinkV7.toField F)
+    |>.append (aggregateProgramV7.toField F)
     |>.append (entryModule.toField F)
 
-/-- Compile the Protocol `v7` primitives program into a certified `.ixa` package. -/
+/-- Exported reference ensuring `MultiStark.FixedRootCircuit` builds alongside `V7Program`. -/
+def fixedRootVkReady : Bool := MultiStark.FixedRootCircuit.fixedRootVkOk
+
+theorem fixedRootVkReady_true : fixedRootVkReady = true :=
+  MultiStark.FixedRootCircuit.fixedRootVkOk_true
+
+/-- Compile the Protocol `v7` verifier/shrinker/aggregator program into a certified `.ixa` package. -/
 def compileV7PrimitivesPackage (trace : Bool := true) : IO ByteArray := do
   let prepared ← IO.ofExcept (Modules.prepare v7Program ["V7Entry::verify_v7_roundtrip"])
   let exported ← IO.ofExcept prepared.exportExecution

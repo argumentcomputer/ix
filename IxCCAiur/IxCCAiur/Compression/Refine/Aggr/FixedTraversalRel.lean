@@ -1573,6 +1573,168 @@ private theorem stmt_evalDischargeOut_eq {preTbl : List ByteArray} {dec : AggrTr
   rw [← keyDigest_eq_packDigest] at hs
   simp only [stmtSubjects, stmtAssumptions, stmtAxioms, hs, and_self]
 
+private theorem stmt_check_axioms_eq {preTbl : List ByteArray} {dec : AggrTreeDecoders}
+    (stmts : AggrTreeWireStmts preTbl dec) {bs : List UInt8}
+    (hok : (aggrParseCheck (ofBytes bs)).ok = 1) (hm : baOf bs ∈ preTbl) :
+    stmtAxioms dec (keyDigest bs) = optAddrSet dec.addrSet (aggrParseCheck (ofBytes bs)).ctx.axioms := by
+  have hs := stmts.stmt_check hok (by rwa [baOf_eq])
+  rw [← keyDigest_eq_packDigest] at hs
+  simp only [stmtAxioms, hs]
+
+/-- Left-to-right semantic leaves across `checkEnv`, `bindingAux` (right children of
+`dischargeBinding`, Shapes `13–14`), and `eqCheckAux` (right children of `dischargeEvalMode2`,
+Shape `18` Mode 2). Keeps `TreeRel.checkEnvLeaves` unchanged for backwards compatibility. -/
+def TreeRel.allSemanticLeaves :
+    ∀ {od : Digest32Words}, TreeRel od →
+      List (_root_.Aggr.TaggedLeaf (Digest32Words × ByteNode))
+  | _, .ixvmLeaf od node => [⟨.checkEnv, (od, node)⟩]
+  | _, .rangeRoot od node => [⟨.checkEnv, (od, node)⟩]
+  | _, .wrap _ sub => sub.allSemanticLeaves
+  | _, .pairFlat _ _ _ _ _ _ tL tR => tL.allSemanticLeaves ++ tR.allSemanticLeaves
+  | _, .pairStructural _ _ _ _ _ _ tL tR => tL.allSemanticLeaves ++ tR.allSemanticLeaves
+  | _, .dischargeBinding _ _ _ _ tL tR =>
+    tL.allSemanticLeaves ++
+      tR.allSemanticLeaves.map (fun lf => ⟨lf.kind.retagBinding, lf.leaf⟩)
+  | _, .crossBinding _ _ _ _ _ _ _ _ tL tR => tL.allSemanticLeaves ++ tR.allSemanticLeaves
+  | _, .catalogJoin _ _ _ _ _ _ _ _ _ _ _ => []
+  | _, .dynamicLinkNoBridge _ _ _ => []
+  | _, .dynamicLinkBridge _ _ _ _ _ _ => []
+  | _, .dischargeEvalMode2 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ tL tR =>
+    tL.allSemanticLeaves ++
+      tR.allSemanticLeaves.map (fun lf => ⟨lf.kind.retagEqCheck, lf.leaf⟩)
+  | _, .dischargeEvalMode3a _ _ _ _ _ _ _ _ _ _ _ tL _ => tL.allSemanticLeaves
+
+theorem TreeRel.checkEnvProjection_allSemanticLeaves :
+    ∀ {od : Digest32Words} (t : TreeRel od),
+      _root_.Aggr.checkEnvProjection t.allSemanticLeaves = t.checkEnvLeaves
+  | _, .ixvmLeaf _ _ => rfl
+  | _, .rangeRoot _ _ => rfl
+  | _, .wrap _ sub => sub.checkEnvProjection_allSemanticLeaves
+  | _, .pairFlat _ _ _ _ _ _ tL tR => by
+    simp only [TreeRel.allSemanticLeaves, _root_.Aggr.checkEnvProjection_append,
+      TreeRel.checkEnvLeaves, tL.checkEnvProjection_allSemanticLeaves,
+      tR.checkEnvProjection_allSemanticLeaves]
+  | _, .pairStructural _ _ _ _ _ _ tL tR => by
+    simp only [TreeRel.allSemanticLeaves, _root_.Aggr.checkEnvProjection_append,
+      TreeRel.checkEnvLeaves, tL.checkEnvProjection_allSemanticLeaves,
+      tR.checkEnvProjection_allSemanticLeaves]
+  | _, .dischargeBinding _ _ _ _ tL _ => by
+    simp only [TreeRel.allSemanticLeaves, _root_.Aggr.checkEnvProjection_append,
+      _root_.Aggr.checkEnvProjection_map_retagBinding, List.append_nil,
+      TreeRel.checkEnvLeaves, tL.checkEnvProjection_allSemanticLeaves]
+  | _, .crossBinding _ _ _ _ _ _ _ _ tL tR => by
+    simp only [TreeRel.allSemanticLeaves, _root_.Aggr.checkEnvProjection_append,
+      TreeRel.checkEnvLeaves, tL.checkEnvProjection_allSemanticLeaves,
+      tR.checkEnvProjection_allSemanticLeaves]
+  | _, .catalogJoin _ _ _ _ _ _ _ _ _ _ _ => rfl
+  | _, .dynamicLinkNoBridge _ _ _ => rfl
+  | _, .dynamicLinkBridge _ _ _ _ _ _ => rfl
+  | _, .dischargeEvalMode2 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ tL _ => by
+    simp only [TreeRel.allSemanticLeaves, _root_.Aggr.checkEnvProjection_append,
+      _root_.Aggr.checkEnvProjection_map_retagEqCheck, List.append_nil,
+      TreeRel.checkEnvLeaves, tL.checkEnvProjection_allSemanticLeaves]
+  | _, .dischargeEvalMode3a _ _ _ _ _ _ _ _ _ _ _ tL _ => by
+    simp only [TreeRel.allSemanticLeaves, TreeRel.checkEnvLeaves,
+      tL.checkEnvProjection_allSemanticLeaves]
+
+theorem TreeRel.allSemanticLeaves_subset_leaves :
+    ∀ {od : Digest32Words} (t : TreeRel od)
+      (lf : _root_.Aggr.TaggedLeaf (Digest32Words × ByteNode)),
+      lf ∈ t.allSemanticLeaves → lf.leaf ∈ t.leaves
+  | _, .ixvmLeaf _ _, _, h => by
+    rcases List.mem_singleton.mp h with rfl; exact List.mem_cons_self
+  | _, .rangeRoot _ _, _, h => by
+    rcases List.mem_singleton.mp h with rfl; exact List.mem_cons_self
+  | _, .wrap _ sub, lf, h => sub.allSemanticLeaves_subset_leaves lf h
+  | _, .pairFlat _ _ _ _ _ _ tL tR, lf, h =>
+    (List.mem_append.mp h).elim
+      (fun hL => List.mem_append_left _ (tL.allSemanticLeaves_subset_leaves lf hL))
+      (fun hR => List.mem_append_right _ (tR.allSemanticLeaves_subset_leaves lf hR))
+  | _, .pairStructural _ _ _ _ _ _ tL tR, lf, h =>
+    (List.mem_append.mp h).elim
+      (fun hL => List.mem_append_left _ (tL.allSemanticLeaves_subset_leaves lf hL))
+      (fun hR => List.mem_append_right _ (tR.allSemanticLeaves_subset_leaves lf hR))
+  | _, .dischargeBinding _ _ _ _ tL tR, lf, h => by
+    rcases List.mem_append.mp h with hL | hR
+    · exact List.mem_append_left _ (tL.allSemanticLeaves_subset_leaves lf hL)
+    · obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hR
+      exact List.mem_append_right _ (tR.allSemanticLeaves_subset_leaves g hg)
+  | _, .crossBinding _ _ _ _ _ _ _ _ tL tR, lf, h =>
+    (List.mem_append.mp h).elim
+      (fun hL => List.mem_append_left _ (tL.allSemanticLeaves_subset_leaves lf hL))
+      (fun hR => List.mem_append_right _ (tR.allSemanticLeaves_subset_leaves lf hR))
+  | _, .catalogJoin _ _ _ _ _ _ _ _ _ _ _, _, h => nomatch h
+  | _, .dynamicLinkNoBridge _ _ _, _, h => nomatch h
+  | _, .dynamicLinkBridge _ _ _ _ _ _, _, h => nomatch h
+  | _, .dischargeEvalMode2 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ tL tR, lf, h => by
+    rcases List.mem_append.mp h with hL | hR
+    · exact List.mem_append_left _ (tL.allSemanticLeaves_subset_leaves lf hL)
+    · obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hR
+      exact List.mem_append_right _ (tR.allSemanticLeaves_subset_leaves g hg)
+  | _, .dischargeEvalMode3a _ _ _ _ _ _ _ _ _ _ _ tL _, lf, h =>
+    List.mem_append_left _ (tL.allSemanticLeaves_subset_leaves lf h)
+
+/-- Full `CheckEnv` axiom-tracking predicate covering Shapes `0–9`, `12`, `13–14`
+(`dischargeBinding`), `15` (`crossBinding`), and `18` (`dischargeEvalMode2` &
+`dischargeEvalMode3a`), tracking `tR` of `dischargeEvalMode2` as an `@Eq` `Claim.check` auxiliary
+subtree whose axioms merge into the root. Keeps `IsCheckEnvAxTree` unchanged. -/
+def IsCheckEnvAxWithEqTree : ∀ {od : Digest32Words}, TreeRel od → Prop
+  | _, .ixvmLeaf _ _ => True
+  | _, .rangeRoot _ _ => True
+  | _, .wrap _ sub => IsCheckEnvAxWithEqTree sub
+  | _, .pairFlat _ _ _ _ _ _ tL tR => IsCheckEnvAxWithEqTree tL ∧ IsCheckEnvAxWithEqTree tR
+  | _, .pairStructural _ _ _ _ _ _ tL tR => IsCheckEnvAxWithEqTree tL ∧ IsCheckEnvAxWithEqTree tR
+  | _, .dischargeBinding _ _ _ _ tL _ => IsCheckEnvAxWithEqTree tL
+  | _, .crossBinding _ _ _ _ _ _ _ _ tL tR => IsCheckEnvAxWithEqTree tL ∧ IsCheckEnvAxWithEqTree tR
+  | _, .catalogJoin _ _ _ _ _ _ _ _ _ _ _ => False
+  | _, .dynamicLinkNoBridge _ _ _ => False
+  | _, .dynamicLinkBridge _ _ _ _ _ _ => False
+  | _, .dischargeEvalMode2 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ tL tR =>
+    IsCheckEnvAxWithEqTree tL ∧ IsCheckEnvAxWithEqTree tR
+  | _, .dischargeEvalMode3a _ _ _ _ _ _ _ _ _ _ _ tL _ => IsCheckEnvAxWithEqTree tL
+
+theorem IsCheckEnvAxTree.toAxWithEqTree : ∀ {od : Digest32Words} {t : TreeRel od},
+    IsCheckEnvAxTree t → IsCheckEnvAxWithEqTree t
+  | _, .ixvmLeaf _ _, h => h
+  | _, .rangeRoot _ _, h => h
+  | _, .wrap _ sub, h => IsCheckEnvAxTree.toAxWithEqTree (t := sub) h
+  | _, .pairFlat _ _ _ _ _ _ tL tR, h =>
+    ⟨IsCheckEnvAxTree.toAxWithEqTree (t := tL) h.1, IsCheckEnvAxTree.toAxWithEqTree (t := tR) h.2⟩
+  | _, .pairStructural _ _ _ _ _ _ tL tR, h =>
+    ⟨IsCheckEnvAxTree.toAxWithEqTree (t := tL) h.1, IsCheckEnvAxTree.toAxWithEqTree (t := tR) h.2⟩
+  | _, .dischargeBinding _ _ _ _ tL _, hL => IsCheckEnvAxTree.toAxWithEqTree (t := tL) hL
+  | _, .crossBinding _ _ _ _ _ _ _ _ tL tR, h =>
+    ⟨IsCheckEnvAxTree.toAxWithEqTree (t := tL) h.1, IsCheckEnvAxTree.toAxWithEqTree (t := tR) h.2⟩
+  | _, .catalogJoin _ _ _ _ _ _ _ _ _ _ _, h => h
+  | _, .dynamicLinkNoBridge _ _ _, h => h
+  | _, .dynamicLinkBridge _ _ _ _ _ _, h => h
+  | _, .dischargeEvalMode2 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _, h => False.elim h
+  | _, .dischargeEvalMode3a _ _ _ _ _ _ _ _ _ _ _ tL _, hL =>
+    IsCheckEnvAxTree.toAxWithEqTree (t := tL) hL
+
+theorem IsCheckEnvAxWithEqTree.toJoinTreePred : ∀ {od : Digest32Words} {t : TreeRel od},
+    IsCheckEnvAxWithEqTree t → IsCheckEnvJoinTree t
+  | _, .ixvmLeaf _ _, h => h
+  | _, .rangeRoot _ _, h => h
+  | _, .wrap _ sub, h => IsCheckEnvAxWithEqTree.toJoinTreePred (t := sub) h
+  | _, .pairFlat _ _ _ _ _ _ tL tR, h =>
+    ⟨IsCheckEnvAxWithEqTree.toJoinTreePred (t := tL) h.1,
+     IsCheckEnvAxWithEqTree.toJoinTreePred (t := tR) h.2⟩
+  | _, .pairStructural _ _ _ _ _ _ tL tR, h =>
+    ⟨IsCheckEnvAxWithEqTree.toJoinTreePred (t := tL) h.1,
+     IsCheckEnvAxWithEqTree.toJoinTreePred (t := tR) h.2⟩
+  | _, .dischargeBinding _ _ _ _ tL _, hL => IsCheckEnvAxWithEqTree.toJoinTreePred (t := tL) hL
+  | _, .crossBinding _ _ _ _ _ _ _ _ tL tR, h =>
+    ⟨IsCheckEnvAxWithEqTree.toJoinTreePred (t := tL) h.1,
+     IsCheckEnvAxWithEqTree.toJoinTreePred (t := tR) h.2⟩
+  | _, .catalogJoin _ _ _ _ _ _ _ _ _ _ _, h => h
+  | _, .dynamicLinkNoBridge _ _ _, h => h
+  | _, .dynamicLinkBridge _ _ _ _ _ _, h => h
+  | _, .dischargeEvalMode2 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ tL _, h =>
+    IsCheckEnvAxWithEqTree.toJoinTreePred (t := tL) h.1
+  | _, .dischargeEvalMode3a _ _ _ _ _ _ _ _ _ _ _ tL _, hL =>
+    IsCheckEnvAxWithEqTree.toJoinTreePred (t := tL) hL
+
 /-- Construct a semantic `_root_.Aggr.JoinTree` on `_root_.Address` from any valid
 `CheckEnv`-joinable `TreeRel` under witness-local `AggrTreeCommitments` and
 `AggrTreeWireStmts`. -/
@@ -1981,6 +2143,249 @@ theorem fixedTraversal_cut_compose_ax_of_inorder {s : Source F} {kb vkA : ByteAr
       (canonicalAggrDecodersOn_commitments hB) (canonicalAggrDecodersOn_wireStmts hB)
       hvt hpre hax)
     hLeaves
+
+/-- Full semantic-leaf in-order discharge (`_root_.Aggr.InorderDischargedFull`) across Shapes
+`0–9`, `12`, `13–14` (`dischargeBinding`), `15` (`crossBinding`), and `18` (`dischargeEvalMode2`
+& `dischargeEvalMode3a`), tracking `checkEnv`, `bindingAux`, and `eqCheckAux` leaves together with
+exact `A7` axiom union over `checkEnv | eqCheckAux`. -/
+theorem TreeRel.inorderDischargedFull {kb : ByteArray} {ixvmTbl : FlatIxvmTables}
+    {ap : AllowedParams} {ad : Digest32Words} {preTbl : List ByteArray} (dec : AggrTreeDecoders)
+    (com : AggrTreeCommitments preTbl dec) (stmts : AggrTreeWireStmts preTbl dec)
+    (bindingOk eqOk : (Digest32Words × ByteNode) → Prop) :
+    ∀ {od : Digest32Words} (t : TreeRel od),
+      TreeRelValid kb ixvmTbl ap ad t →
+      PreimagesIn t.preimages preTbl →
+      IsCheckEnvAxWithEqTree t →
+      (∀ lf ∈ t.leaves, bindingOk lf) →
+      (∀ lf ∈ t.leaves, eqOk lf) →
+      _root_.Aggr.InorderDischargedFull
+        (fun lf : Digest32Words × ByteNode => stmtSubjects dec lf.1)
+        (fun lf : Digest32Words × ByteNode => stmtAssumptions dec lf.1)
+        (fun lf : Digest32Words × ByteNode => stmtAxioms dec lf.1)
+        bindingOk eqOk
+        t.allSemanticLeaves
+        (stmtSubjects dec od) (stmtAssumptions dec od) (stmtAxioms dec od)
+  | _, .ixvmLeaf od node, _, _, _, _, _ =>
+    _root_.Aggr.InorderDischargedFull.singleton _ _ _ bindingOk eqOk (od, node)
+  | _, .rangeRoot od node, _, _, _, _, _ =>
+    _root_.Aggr.InorderDischargedFull.singleton _ _ _ bindingOk eqOk (od, node)
+  | _, .wrap _ sub, hv, hsub, hce, hB, hE =>
+    sub.inorderDischargedFull dec com stmts bindingOk eqOk hv hsub hce hB hE
+  | _, .pairFlat _ _ l r o w tL tR, hv, hsub, hce, hB, hE => by
+    obtain ⟨hceL, hceR⟩ := hce
+    obtain ⟨okL, okR, okO, hw, hvL, hvR⟩ := hv
+    have ml : baOf l ∈ preTbl := hsub _ (by simp [TreeRel.preimages])
+    have mr : baOf r ∈ preTbl := hsub _ (by simp [TreeRel.preimages])
+    have mo : baOf o ∈ preTbl := hsub _ (by simp [TreeRel.preimages])
+    have mw : PreimagesIn w.preimages preTbl := fun x hx => hsub x (by simp [TreeRel.preimages, hx])
+    have msL : PreimagesIn tL.preimages preTbl := fun x hx => hsub x (by simp [TreeRel.preimages, hx])
+    have msR : PreimagesIn tR.preimages preTbl := fun x hx => hsub x (by simp [TreeRel.preimages, hx])
+    obtain ⟨hJ, hAx⟩ := hw.addrJoinRel com.addrSet_canonical mw
+    obtain ⟨sL, aL, xL⟩ := stmt_checkEnv_eq stmts okL ml
+    obtain ⟨sR, aR, xR⟩ := stmt_checkEnv_eq stmts okR mr
+    obtain ⟨sO, aO, xO⟩ := stmt_checkEnv_eq stmts okO mo
+    exact _root_.Aggr.inorder_discharge_full_of_joinRel
+      (tL.inorderDischargedFull dec com stmts bindingOk eqOk hvL msL hceL
+        (fun lf h => hB lf (List.mem_append_left _ h))
+        (fun lf h => hE lf (List.mem_append_left _ h)))
+      (tR.inorderDischargedFull dec com stmts bindingOk eqOk hvR msR hceR
+        (fun lf h => hB lf (List.mem_append_right _ h))
+        (fun lf h => hE lf (List.mem_append_right _ h)))
+      (by rwa [sL, aL, sR, aR, sO, aO])
+      (by rwa [xL, xR, xO])
+  | _, .pairStructural _ _ l r o w tL tR, hv, hsub, hce, hB, hE => by
+    obtain ⟨hceL, hceR⟩ := hce
+    obtain ⟨okL, okR, okO, hw, hvL, hvR⟩ := hv
+    have ml : baOf l ∈ preTbl := hsub _ (by simp [TreeRel.preimages])
+    have mr : baOf r ∈ preTbl := hsub _ (by simp [TreeRel.preimages])
+    have mo : baOf o ∈ preTbl := hsub _ (by simp [TreeRel.preimages])
+    have mw : PreimagesIn
+        (w.preimages (aggrParseCheckEnv (ofBytes l)) (aggrParseCheckEnv (ofBytes r))) preTbl :=
+      fun x hx => hsub x (by simp [TreeRel.preimages, hx])
+    have msL : PreimagesIn tL.preimages preTbl := fun x hx => hsub x (by simp [TreeRel.preimages, hx])
+    have msR : PreimagesIn tR.preimages preTbl := fun x hx => hsub x (by simp [TreeRel.preimages, hx])
+    obtain ⟨hJ, hAx⟩ := hw.addrStructuralJoinRel com.addrSet_canonical com.addrSet_nodeHash
+      com.addrSet_merklePath mw
+    obtain ⟨sL, aL, xL⟩ := stmt_checkEnv_eq stmts okL ml
+    obtain ⟨sR, aR, xR⟩ := stmt_checkEnv_eq stmts okR mr
+    obtain ⟨sO, aO, xO⟩ := stmt_checkEnv_eq stmts okO mo
+    exact _root_.Aggr.inorder_discharge_full_of_structuralJoinRel
+      (tL.inorderDischargedFull dec com stmts bindingOk eqOk hvL msL hceL
+        (fun lf h => hB lf (List.mem_append_left _ h))
+        (fun lf h => hE lf (List.mem_append_left _ h)))
+      (tR.inorderDischargedFull dec com stmts bindingOk eqOk hvR msR hceR
+        (fun lf h => hB lf (List.mem_append_right _ h))
+        (fun lf h => hE lf (List.mem_append_right _ h)))
+      (by rwa [sL, aL, sR, aR, sO, aO])
+      (by rwa [xL, xR, xO])
+  | _, .dischargeBinding _ l _ o tL tR, hv, hsub, hceL, hB, hE => by
+    obtain ⟨⟨okC, _, _, _, _, okO, hctx, hrt, hasm⟩, hvL, _⟩ := hv
+    have ml : baOf l ∈ preTbl := hsub _ (by simp [TreeRel.preimages])
+    have mo : baOf o ∈ preTbl := hsub _ (by simp [TreeRel.preimages])
+    have msL : PreimagesIn tL.preimages preTbl := fun x hx => hsub x (by simp [TreeRel.preimages, hx])
+    obtain ⟨sL, aL, xL⟩ := stmt_checkEnv_eq stmts okC ml
+    obtain ⟨sO, aO, xO⟩ := stmt_checkEnv_eq stmts okO mo
+    have hax : (aggrParseCheckEnv (ofBytes o)).ctx.axioms =
+        (aggrParseCheckEnv (ofBytes l)).ctx.axioms := by simp [hctx]
+    exact _root_.Aggr.inorder_discharge_full_with_binding
+      (tL.inorderDischargedFull dec com stmts bindingOk eqOk hvL msL hceL
+        (fun lf h => hB lf (List.mem_append_left _ h))
+        (fun lf h => hE lf (List.mem_append_left _ h)))
+      (by rw [sL, sO, hrt]; exact fun _ => Iff.rfl)
+      (by rw [aL, aO, hasm]; exact fun _ => Iff.rfl)
+      (by rw [xL, xO, hax]; exact fun _ => Iff.rfl)
+      (fun lf hm => hB lf.leaf (List.mem_append_right _ (tR.allSemanticLeaves_subset_leaves lf hm)))
+  | _, .crossBinding l r o _ _ tl tr to_ tL tR, hv, hsub, hce, hB, hE => by
+    obtain ⟨hceL, hceR⟩ := hce
+    obtain ⟨okL, okR, okO, _, _, _, _, _, _, _, _, _, haxOk, _, hrtO, haL, haR, haO, hvL, hvR⟩ := hv
+    have ml : baOf l ∈ preTbl := hsub _ (by simp [TreeRel.preimages])
+    have mr : baOf r ∈ preTbl := hsub _ (by simp [TreeRel.preimages])
+    have mo : baOf o ∈ preTbl := hsub _ (by simp [TreeRel.preimages])
+    have mnd : aggrNodePreimage (aggrParseCheckEnv (ofBytes l)).root
+        (aggrParseCheckEnv (ofBytes r)).root ∈ preTbl :=
+      hsub _ (by simp [TreeRel.preimages])
+    have maxP : PreimagesIn (axiomMergePreimages tl tr to_) preTbl :=
+      fun x hx => hsub x (by simp [TreeRel.preimages, hx])
+    have msL : PreimagesIn tL.preimages preTbl := fun x hx => hsub x (by simp [TreeRel.preimages, hx])
+    have msR : PreimagesIn tR.preimages preTbl := fun x hx => hsub x (by simp [TreeRel.preimages, hx])
+    obtain ⟨sL, aL, xL⟩ := stmt_checkEnv_eq stmts okL ml
+    obtain ⟨sR, aR, xR⟩ := stmt_checkEnv_eq stmts okR mr
+    obtain ⟨sO, aO, xO⟩ := stmt_checkEnv_eq stmts okO mo
+    have hAx := axiomsMerge_sound_of_preimages com.addrSet_canonical maxP haxOk
+    have hJ : _root_.Aggr.JoinRel
+        (stmtSubjects dec (keyDigest l)) (stmtAssumptions dec (keyDigest l))
+        (stmtSubjects dec (keyDigest r)) (stmtAssumptions dec (keyDigest r))
+        (stmtSubjects dec (keyDigest o)) (stmtAssumptions dec (keyDigest o)) := by
+      rw [sL, aL, sR, aR, sO, aO, haL, haR, haO]
+      exact _root_.Aggr.JoinRel.of_closed_union fun x => by
+        rw [hrtO]; exact com.addrSet_nodeHash mnd
+    exact _root_.Aggr.inorder_discharge_full_of_joinRel
+      (tL.inorderDischargedFull dec com stmts bindingOk eqOk hvL msL hceL
+        (fun lf h => hB lf (List.mem_append_left _ h))
+        (fun lf h => hE lf (List.mem_append_left _ h)))
+      (tR.inorderDischargedFull dec com stmts bindingOk eqOk hvR msR hceR
+        (fun lf h => hB lf (List.mem_append_right _ h))
+        (fun lf h => hE lf (List.mem_append_right _ h)))
+      hJ (by rwa [xL, xR, xO])
+  | _, .catalogJoin _ _ _ _ _ _ _ _ _ _ _, _, _, hce, _, _ => False.elim hce
+  | _, .dynamicLinkNoBridge _ _ _, _, _, hce, _, _ => False.elim hce
+  | _, .dynamicLinkBridge _ _ _ _ _ _, _, _, hce, _, _ => False.elim hce
+  | _, .dischargeEvalMode2 _ _ l r o _ _ _ _ _ tl tr to_ _ _ tL tR, hv, hsub, hce, hB, hE => by
+    obtain ⟨hceL, hceR⟩ := hce
+    obtain ⟨ok0, okO, _, _, eTgt, eAsm, _, _, _, _, _, _, _, okC1, _, _, _, _, _, haxOk, hvL, hvR⟩ := hv
+    have ml : baOf l ∈ preTbl := hsub _ (by simp [TreeRel.preimages])
+    have mr : baOf r ∈ preTbl := hsub _ (by simp [TreeRel.preimages])
+    have mo : baOf o ∈ preTbl := hsub _ (by simp [TreeRel.preimages])
+    have maxP : PreimagesIn (axiomMergePreimages tl tr to_) preTbl :=
+      fun x hx => hsub x (by simp [TreeRel.preimages, hx])
+    have msL : PreimagesIn tL.preimages preTbl := fun x hx => hsub x (by simp [TreeRel.preimages, hx])
+    have msR : PreimagesIn tR.preimages preTbl := fun x hx => hsub x (by simp [TreeRel.preimages, hx])
+    obtain ⟨sL, aL, xL⟩ := stmt_evalAssumed_eq stmts ok0 ml
+    obtain ⟨sO, aO, xO⟩ := stmt_evalDischargeOut_eq stmts okO mo
+    have xR := stmt_check_axioms_eq stmts okC1 mr
+    have hAx := axiomsMerge_sound_of_preimages com.addrSet_canonical maxP haxOk
+    exact _root_.Aggr.inorder_discharge_full_with_eqCheck
+      (tL.inorderDischargedFull dec com stmts bindingOk eqOk hvL msL hceL
+        (fun lf h => hB lf (List.mem_append_left _ h))
+        (fun lf h => hE lf (List.mem_append_left _ h)))
+      (tR.inorderDischargedFull dec com stmts bindingOk eqOk hvR msR hceR
+        (fun lf h => hB lf (List.mem_append_right _ h))
+        (fun lf h => hE lf (List.mem_append_right _ h)))
+      (by rw [sL, sO, eTgt]; exact fun _ => Iff.rfl)
+      (by rw [aL, aO, eAsm]; exact fun _ => Iff.rfl)
+      (by rwa [xL, xR, xO])
+      (fun lf hm _ => hE lf.leaf (List.mem_append_right _ (tR.allSemanticLeaves_subset_leaves lf hm)))
+  | _, .dischargeEvalMode3a _ l _ o _ _ _ _ _ _ _ tL _, hv, hsub, hceL, hB, hE => by
+    obtain ⟨ok0, okO, _, _, eTgt, eAsm, _, _, _, _, _, _, hm3, hvL, _⟩ := hv
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, haxEq⟩ := hm3
+    have ml : baOf l ∈ preTbl := hsub _ (by simp [TreeRel.preimages])
+    have mo : baOf o ∈ preTbl := hsub _ (by simp [TreeRel.preimages])
+    have msL : PreimagesIn tL.preimages preTbl := fun x hx => hsub x (by simp [TreeRel.preimages, hx])
+    obtain ⟨sL, aL, xL⟩ := stmt_evalAssumed_eq stmts ok0 ml
+    obtain ⟨sO, aO, xO⟩ := stmt_evalDischargeOut_eq stmts okO mo
+    exact (tL.inorderDischargedFull dec com stmts bindingOk eqOk hvL msL hceL
+      (fun lf h => hB lf (List.mem_append_left _ h))
+      (fun lf h => hE lf (List.mem_append_left _ h))).congr
+      (by rw [sL, sO, eTgt]; exact fun _ => Iff.rfl)
+      (by rw [aL, aO, eAsm]; exact fun _ => Iff.rfl)
+      (by rw [xL, xO, haxEq]; exact fun _ => Iff.rfl)
+
+/-- Full tree-order in-order assumption discharge, auxiliary binding/eq-check leaf tracking, and
+exact `A7` axiom union across Shapes `0–9`, `12`, `13–14`, `15`, and `18` (both Mode 2 and
+Mode 3a) under `¬ Collision sum.hashed` and `NoZeroMerkleOn sum.preimages`. -/
+theorem fixedTraversal_checkEnv_inorder_discharged_full {s : Source F} {kb vkA : ByteArray}
+    {ixvmTbl : FlatIxvmTables} {kA kV : Key} {idxA idxV : Nat} {blob : List UInt8}
+    {sum : TreeSummaryRel s} {od : Digest32Words}
+    (hvSum : TreeSummaryValidRel s kb vkA kA kV idxA idxV blob sum)
+    (t : TreeRel od)
+    (hvt : TreeRelValid kb ixvmTbl (params blob) (keyDigest blob) t)
+    (hpre : PreimagesIn t.preimages sum.preimages)
+    (hlfSub : t.leaves ⊆ sum.leaves)
+    (hax : IsCheckEnvAxWithEqTree t)
+    (nc : ¬ Collision sum.hashed)
+    (hnoZero : NoZeroMerkleOn sum.preimages) :
+    let dec := canonicalAggrDecodersOn sum.preimages
+    _root_.Aggr.InorderDischargedFull
+      (fun lf : Digest32Words × ByteNode => stmtSubjects dec lf.1)
+      (fun lf : Digest32Words × ByteNode => stmtAssumptions dec lf.1)
+      (fun lf : Digest32Words × ByteNode => stmtAxioms dec lf.1)
+      (fun lf => LeafChildGates kA kV idxV kb lf.1 lf.2)
+      (fun lf => LeafChildGates kA kV idxV kb lf.1 lf.2)
+      t.allSemanticLeaves
+      (stmtSubjects dec od) (stmtAssumptions dec od) (stmtAxioms dec od) :=
+  let hB := hvSum.blake3BindingOn nc hnoZero
+  t.inorderDischargedFull (canonicalAggrDecodersOn sum.preimages)
+    (canonicalAggrDecodersOn_commitments hB) (canonicalAggrDecodersOn_wireStmts hB)
+    (fun lf => LeafChildGates kA kV idxV kb lf.1 lf.2)
+    (fun lf => LeafChildGates kA kV idxV kb lf.1 lf.2)
+    hvt hpre hax
+    (fun lf h => hvSum.leavesValid lf (hlfSub h))
+    (fun lf h => hvSum.leavesValid lf (hlfSub h))
+
+/-- Axiom-monotone tree-order cut composition for `IsCheckEnvAxWithEqTree` trees (covering
+Shapes `0–9`, `12`, `13–14`, `15`, and `18` Mode 2 & Mode 3a). -/
+theorem fixedTraversal_cut_compose_ax_of_inorder_full {s : Source F} {kb vkA : ByteArray}
+    {ixvmTbl : FlatIxvmTables} {kA kV : Key} {idxA idxV : Nat} {blob : List UInt8}
+    {sum : TreeSummaryRel s} {od : Digest32Words}
+    {Holds : (_root_.Address → Prop) → (_root_.Address → Prop) → (_root_.Address → Prop) → Prop}
+    (hMonoAx : ∀ {Ax Ax' S A}, (∀ a, Ax a → Ax' a) → Holds Ax S A → Holds Ax' S A)
+    (hMono : ∀ {Ax S S' A A'}, (∀ x, S' x → S x) → (∀ x, A x → A' x) →
+      Holds Ax S A → Holds Ax S' A')
+    (hCut : ∀ {Ax SL AL SR AR}, (∀ x, AR x → AL x ∨ SL x) →
+      Holds Ax SL AL → Holds Ax SR AR → Holds Ax (fun x => SL x ∨ SR x) AL)
+    (hEmptyHolds : ∀ Ax, Holds Ax (fun _ => False) (fun _ => False))
+    (hvSum : TreeSummaryValidRel s kb vkA kA kV idxA idxV blob sum)
+    (t : TreeRel od)
+    (hvt : TreeRelValid kb ixvmTbl (params blob) (keyDigest blob) t)
+    (hpre : PreimagesIn t.preimages sum.preimages)
+    (hlfSub : t.leaves ⊆ sum.leaves)
+    (hax : IsCheckEnvAxWithEqTree t)
+    (nc : ¬ Collision sum.hashed)
+    (hnoZero : NoZeroMerkleOn sum.preimages)
+    (hLeaves : ∀ lf ∈ t.checkEnvLeaves,
+      let dec := canonicalAggrDecodersOn sum.preimages
+      Holds (stmtAxioms dec lf.1) (stmtSubjects dec lf.1) (stmtAssumptions dec lf.1)) :
+    let dec := canonicalAggrDecodersOn sum.preimages
+    Holds (stmtAxioms dec od) (stmtSubjects dec od) (stmtAssumptions dec od) :=
+  _root_.Aggr.cut_compose_ax_of_inorder_full (Holds := Holds) hMonoAx hMono hCut hEmptyHolds
+    (fixedTraversal_checkEnv_inorder_discharged_full hvSum t hvt hpre hlfSub hax nc hnoZero)
+    (by
+      rw [t.checkEnvProjection_allSemanticLeaves]
+      exact hLeaves)
+
+/-! ## Axiom fences (full semantic-leaf discharge) -/
+
+/-- info: 'Refine.Aggr.FixedTraversalRel.TreeRel.inorderDischargedFull' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms TreeRel.inorderDischargedFull
+
+/-- info: 'Refine.Aggr.FixedTraversalRel.fixedTraversal_checkEnv_inorder_discharged_full' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms fixedTraversal_checkEnv_inorder_discharged_full
+
+/-- info: 'Refine.Aggr.FixedTraversalRel.fixedTraversal_cut_compose_ax_of_inorder_full' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms fixedTraversal_cut_compose_ax_of_inorder_full
 
 /-! ## Section 7: Full 19-shape `_root_.Aggr.AggrDerivation19` and leaf-acyclic soundness -/
 

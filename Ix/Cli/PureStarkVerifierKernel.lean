@@ -22,8 +22,7 @@ and `Aiur.Optimized.Vectorize.Plan.weightedRowCount`):
 - `max callPulls 1` (`K` for `K`-lane horizontally vectorized chips, `1` for scalar chips
   and function groups) for non-preprocessed, non-ROM function circuits.
 
-Importing this module automatically registers the pure-Lean verifier via `initialize`;
-`Main.lean` also invokes `Ix.Cli.PureStarkVerifierKernel.install` explicitly at startup.
+`Ix.Cli.IxProdBundle` threads `backend` directly into the CLI with zero mutable `IO.Ref` state.
 -/
 
 namespace Ix.Cli.PureStarkVerifierKernel
@@ -120,11 +119,6 @@ def backend : Ix.Cli.PureStarkVerifier.Backend where
       claimDigest := hdr.claimDigest
       proofBytes := hdr.proofLen
     }
-
-/-- Register the pure-Lean Protocol `v6` verifier backend with the CLI. -/
-def install : IO Unit := Ix.Cli.PureStarkVerifier.install backend
-
-initialize Ix.Cli.PureStarkVerifier.install backend
 
 /-! ## Kernel-Checked Parity Unit Tests (`D1-6`) -/
 

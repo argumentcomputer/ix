@@ -3,6 +3,9 @@ import Ix.Cert.Aggr.RelativizedRomSetup
 import IxCCAiur.Compression.Refine.EndToEnd.OuterRelExtract
 import IxCCAiur.Compression.Refine.EndToEnd.MultiHopRelExtract
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMOuterEp1Claim
+import IxCCAiur.Compression.Oracle.CallsLogMulti
+import IxCCAiur.Compression.Oracle.RefG.NarrowCompressWrapG
+import IxCCAiur.Compression.Oracle.RefG.NarrowFixedHopG
 
 set_option autoImplicit false
 set_option maxRecDepth 4000
@@ -4736,6 +4739,645 @@ theorem ep1_relativized_rejects_wrong_claim_4hop
       simp [verifyEp1ClaimTiling2BalancedPinnedSpec, hdec, hf],
    ep1Tiling2OuterClaims_eq_implies_eq_or_blake3_collision⟩
 
+/-! ## Section 6: Zero-Rewinding Discharge of `OuterRelativizedAfter` & `MultiHopRelativizedAfter` via `CallsLogged` and `Narrow*G` -/
+
+section NarrowShrinkRelativized
+
+open CompressWrapPureG (ByteOracleFn verifyRootBytesG verifyMultiStarkProofPureG)
+open CompressWrapPure (rowsBudgetOfPreset)
+open WireBridge (ofBytes rootCanonicalScheduleOk)
+open CertiFri.P3.Wire (encodeKey_of_decodeKey)
+open CallsLogBase (oracleTraceToLog verifyRootBytesGWithLog)
+open Oracle.ObsFnGBridge (ObsFnV6 V6Entry)
+open Oracle.CallsLogMulti (fixedCheckWithM_complete_of_batchCheck_outcome)
+open Ix.Cert.MultiStark.KeyBounds (tensorKeyOk)
+open Ix.Cert.Aggr.FixedCheckM (runQueries outcome_of_callsLogged_agrees
+  fixedCheckM fixedCheckWithM pinnedBatchCheckWeakM pinnedBatchCheckWeakQueries
+  outcome_twoKeySetup_roots familyDigest_encodeKey_keyWith
+  twoKeyEntryRecSystemWeakM_complete_of_aggr_logged
+  twoKeyVerifiersWeakM)
+open Ix.Cert.Aggr.MultiStarkAggrPcd (familyGateWeak familyGateWeak_eq_true_iff)
+open Ix.Cert.Aggr.RecursionPinned (twoKeySetup familyIdx)
+open Ix.Cert.Aggr.RecursionPcdDepth (entryClaimOk aggrEntryGate aggrEntryGate_eq_true_iff)
+open WireBridgeG.OuterHopWeak (verifyBytesPinnedWeakOf_of_outerRoot_multiG)
+open CertiFri.P3.Wire (decodeBatchPinned)
+open Refine.EndToEnd.MultiHopRelExtract (midHopGate midHopGate_eq_true_iff)
+
+/-- **Deterministic zero-rewinding `verifyM` completeness from `CallsLogged`:** if `T` is logged
+in `l`, covers every oracle query made by `verifyM x` against an oracle `G` agreeing with `l`, and
+`verifyM x` evaluates to `true` under `G`, then `Outcome (verifyM x) l true l` holds directly with
+no rewinding and no `ChildKnowledgeAfter`. -/
+theorem verifyM_of_callsLogged {α : Type}
+    {verifyM : α → OracleComp ByteAns Bool} {x : α}
+    {G : DomainSep.KeyedInput → Digest} {T l : Log ByteAns}
+    (hlogged : CallsLogged T l)
+    (hcov : ∀ q ∈ runQueries G (verifyM x), ∃ y : Digest, T.dlookup q = some y)
+    (hG : ∀ q y, l.dlookup q = some y → G q = y)
+    (hrun : (verifyM x).run G = true) :
+    Outcome (verifyM x) l true l := by
+  have hout := outcome_of_callsLogged_agrees hlogged hcov hG
+  rwa [hrun] at hout
+
+/-- **Zero-rewinding discharge of `OuterRelativizedAfter.outerStays`** via `CallsLogged` and
+`outcome_of_callsLogged_agrees` (zero `ChildKnowledgeAfter`). -/
+theorem outerStays_of_callsLogged {K AttO : Type}
+    (setup : OracleComp ByteAns K)
+    (specO : ThreeStageOuterSpec Digest AttO)
+    {V : (DomainSep.KeyedInput → Digest) → AttO → Bool}
+    (hvO : ComputesByteVerifier V specO.queryBoundVerifyO specO.verifyO)
+    (R_inner : RecSystem ByteAns ByteNode)
+    (outerChildren : Log ByteAns → Digest → ByteArray × ByteArray → List ByteNode)
+    (outerCalls : Log ByteAns → Digest → ByteArray × ByteArray → ByteNode → Log ByteAns)
+    (hstep : ∀ k l₀ l ko cp,
+      Outcome setup [] k l₀ → l₀ <+: l →
+      Accepts (outerOnlyRomVerifier specO hvO) l (.outer ko cp) →
+      specO.OuterStmt ko cp →
+      ∀ c ∈ outerChildren l ko cp,
+        CallsLogged (outerCalls l ko cp c) l →
+        ∃ G : DomainSep.KeyedInput → Digest,
+          (∀ q y, l.dlookup q = some y → G q = y) ∧
+          (∀ q ∈ runQueries G (R_inner.verifier.verifyM c),
+            ∃ y, (outerCalls l ko cp c).dlookup q = some y) ∧
+          (R_inner.verifier.verifyM c).run G = true) :
+    ∀ k l₀ l ko cp,
+      Outcome setup [] k l₀ → l₀ <+: l →
+      Accepts (outerOnlyRomVerifier specO hvO) l (.outer ko cp) →
+      specO.OuterStmt ko cp →
+      ∀ c ∈ outerChildren l ko cp,
+        CallsLogged (outerCalls l ko cp c) l →
+        Outcome (R_inner.verifier.verifyM c) l true l := by
+  intro k l₀ l ko cp hsetup hpre hAcc hStmt c hc hlogged
+  obtain ⟨G, hG, hcov, hrun⟩ := hstep k l₀ l ko cp hsetup hpre hAcc hStmt c hc hlogged
+  exact verifyM_of_callsLogged hlogged hcov hG hrun
+
+/-- **Zero-rewinding `OuterRelativizedAfter` constructor** discharging `outerStays` directly via
+`verifyM_of_callsLogged`. -/
+theorem outerRelativizedAfter_of_callsLogged {K AttO : Type}
+    (setup : OracleComp ByteAns K)
+    (specO : ThreeStageOuterSpec Digest AttO)
+    {V : (DomainSep.KeyedInput → Digest) → AttO → Bool}
+    (hvO : ComputesByteVerifier V specO.queryBoundVerifyO specO.verifyO)
+    (R_inner : RecSystem ByteAns ByteNode)
+    (outerChildren : Log ByteAns → Digest → ByteArray × ByteArray → List ByteNode)
+    (outerCalls : Log ByteAns → Digest → ByteArray × ByteArray → ByteNode → Log ByteAns)
+    (hstep : ∀ k l₀ l ko cp,
+      Outcome setup [] k l₀ → l₀ <+: l →
+      Accepts (outerOnlyRomVerifier specO hvO) l (.outer ko cp) →
+      specO.OuterStmt ko cp →
+      ∀ c ∈ outerChildren l ko cp,
+        CallsLogged (outerCalls l ko cp c) l →
+        ∃ G : DomainSep.KeyedInput → Digest,
+          (∀ q y, l.dlookup q = some y → G q = y) ∧
+          (∀ q ∈ runQueries G (R_inner.verifier.verifyM c),
+            ∃ y, (outerCalls l ko cp c).dlookup q = some y) ∧
+          (R_inner.verifier.verifyM c).run G = true)
+    (hInner : RelativizedAfter setup (fun _ => R_inner)) :
+    OuterRelativizedAfter setup specO hvO R_inner outerChildren outerCalls :=
+  ⟨outerStays_of_callsLogged setup specO hvO R_inner outerChildren outerCalls hstep, hInner⟩
+
+/-- **Zero-rewinding discharge of `MultiHopRelativizedAfter.finalStays`** via
+`verifyM_of_callsLogged`. -/
+theorem finalStays_of_callsLogged {K : Type} {m : ℕ} {AttO : Type}
+    (setup : OracleComp ByteAns K)
+    (specFinal : ThreeStageOuterSpec Digest AttO)
+    (VFinal : (DomainSep.KeyedInput → Digest) → AttO → Bool)
+    (vMid : Fin m → RomVerifier ByteAns ByteNode)
+    (RInner : RecSystem ByteAns ByteNode)
+    (chFinal : Log ByteAns → Digest → ByteArray × ByteArray → List ByteNode)
+    (callsFinal : Log ByteAns → Digest → ByteArray × ByteArray → ByteNode → Log ByteAns)
+    (hstep : ∀ k l₀ l ko cp,
+      Outcome setup [] k l₀ → l₀ <+: l →
+      (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+        VFinal G (specFinal.attemptO ko cp) = true) →
+      specFinal.OuterStmt ko cp →
+      ∀ c ∈ chFinal l ko cp, CallsLogged (callsFinal l ko cp c) l →
+        ∃ G : DomainSep.KeyedInput → Digest,
+          (∀ q y, l.dlookup q = some y → G q = y) ∧
+          (∀ q ∈ runQueries G (finalChildVerifyM m vMid RInner.verifier c),
+            ∃ y, (callsFinal l ko cp c).dlookup q = some y) ∧
+          (finalChildVerifyM m vMid RInner.verifier c).run G = true) :
+    ∀ k l₀ l ko cp,
+      Outcome setup [] k l₀ → l₀ <+: l →
+      (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+        VFinal G (specFinal.attemptO ko cp) = true) →
+      specFinal.OuterStmt ko cp →
+      ∀ c ∈ chFinal l ko cp, CallsLogged (callsFinal l ko cp c) l →
+        Outcome (finalChildVerifyM m vMid RInner.verifier c) l true l := by
+  intro k l₀ l ko cp hsetup hpre hAcc hStmt c hc hlogged
+  obtain ⟨G, hG, hcov, hrun⟩ := hstep k l₀ l ko cp hsetup hpre hAcc hStmt c hc hlogged
+  exact verifyM_of_callsLogged hlogged hcov hG hrun
+
+/-- **Zero-rewinding discharge of `MultiHopRelativizedAfter.midStays`** via
+`verifyM_of_callsLogged`. -/
+theorem midStays_of_callsLogged {K : Type} {m : ℕ}
+    (setup : OracleComp ByteAns K)
+    (vMid : Fin m → RomVerifier ByteAns ByteNode)
+    (goodMid : Fin m → Log ByteAns → ByteNode → Prop)
+    (RInner : RecSystem ByteAns ByteNode)
+    (chMid : Fin m → Log ByteAns → ByteNode → List ByteNode)
+    (callsMid : Fin m → Log ByteAns → ByteNode → ByteNode → Log ByteAns)
+    (hstep : ∀ k l₀ (i : Fin m) l bn,
+      Outcome setup [] k l₀ → l₀ <+: l →
+      Accepts (vMid i) l bn → goodMid i l bn →
+      ∀ c ∈ chMid i l bn, CallsLogged (callsMid i l bn c) l →
+        ∃ G : DomainSep.KeyedInput → Digest,
+          (∀ q y, l.dlookup q = some y → G q = y) ∧
+          (∀ q ∈ runQueries G (midChildVerifyM vMid RInner.verifier i c),
+            ∃ y, (callsMid i l bn c).dlookup q = some y) ∧
+          (midChildVerifyM vMid RInner.verifier i c).run G = true) :
+    ∀ k l₀ (i : Fin m) l bn,
+      Outcome setup [] k l₀ → l₀ <+: l →
+      Accepts (vMid i) l bn → goodMid i l bn →
+      ∀ c ∈ chMid i l bn, CallsLogged (callsMid i l bn c) l →
+        Outcome (midChildVerifyM vMid RInner.verifier i c) l true l := by
+  intro k l₀ i l bn hsetup hpre hAcc hGood c hc hlogged
+  obtain ⟨G, hG, hcov, hrun⟩ := hstep k l₀ i l bn hsetup hpre hAcc hGood c hc hlogged
+  exact verifyM_of_callsLogged hlogged hcov hG hrun
+
+/-- **Zero-rewinding `MultiHopRelativizedAfter` constructor** discharging both `finalStays` and
+`midStays` via `verifyM_of_callsLogged`. -/
+theorem multiHopRelativizedAfter_of_callsLogged {K : Type} {m : ℕ} {AttO : Type}
+    (setup : OracleComp ByteAns K)
+    (specFinal : ThreeStageOuterSpec Digest AttO)
+    (VFinal : (DomainSep.KeyedInput → Digest) → AttO → Bool)
+    (vMid : Fin m → RomVerifier ByteAns ByteNode)
+    (goodMid : Fin m → Log ByteAns → ByteNode → Prop)
+    (RInner : RecSystem ByteAns ByteNode)
+    (chFinal : Log ByteAns → Digest → ByteArray × ByteArray → List ByteNode)
+    (chMid : Fin m → Log ByteAns → ByteNode → List ByteNode)
+    (callsFinal : Log ByteAns → Digest → ByteArray × ByteArray → ByteNode → Log ByteAns)
+    (callsMid : Fin m → Log ByteAns → ByteNode → ByteNode → Log ByteAns)
+    (hFinal : ∀ k l₀ l ko cp,
+      Outcome setup [] k l₀ → l₀ <+: l →
+      (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+        VFinal G (specFinal.attemptO ko cp) = true) →
+      specFinal.OuterStmt ko cp →
+      ∀ c ∈ chFinal l ko cp, CallsLogged (callsFinal l ko cp c) l →
+        ∃ G : DomainSep.KeyedInput → Digest,
+          (∀ q y, l.dlookup q = some y → G q = y) ∧
+          (∀ q ∈ runQueries G (finalChildVerifyM m vMid RInner.verifier c),
+            ∃ y, (callsFinal l ko cp c).dlookup q = some y) ∧
+          (finalChildVerifyM m vMid RInner.verifier c).run G = true)
+    (hMid : ∀ k l₀ (i : Fin m) l bn,
+      Outcome setup [] k l₀ → l₀ <+: l →
+      Accepts (vMid i) l bn → goodMid i l bn →
+      ∀ c ∈ chMid i l bn, CallsLogged (callsMid i l bn c) l →
+        ∃ G : DomainSep.KeyedInput → Digest,
+          (∀ q y, l.dlookup q = some y → G q = y) ∧
+          (∀ q ∈ runQueries G (midChildVerifyM vMid RInner.verifier i c),
+            ∃ y, (callsMid i l bn c).dlookup q = some y) ∧
+          (midChildVerifyM vMid RInner.verifier i c).run G = true)
+    (hInner : RelativizedAfter setup (fun _ => RInner)) :
+    MultiHopRelativizedAfter setup specFinal VFinal vMid goodMid RInner
+      chFinal chMid callsFinal callsMid :=
+  ⟨finalStays_of_callsLogged setup specFinal VFinal vMid RInner chFinal callsFinal hFinal,
+   midStays_of_callsLogged setup vMid goodMid RInner chMid callsMid hMid,
+   hInner⟩
+
+/-- **Zero-rewinding `twoKeyEntryRecSystemWeakM` completeness (aggregation child)** directly
+discharging `OuterRelativizedAfter.outerStays` via
+`FixedCheckM.twoKeyEntryRecSystemWeakM_complete_of_aggr_logged`. -/
+theorem outerStays_twoKeyEntryRecSystemWeakM_of_aggr_logged {AttO : Type}
+    (specO : ThreeStageOuterSpec Digest AttO)
+    {V : (DomainSep.KeyedInput → Digest) → AttO → Bool}
+    (hvO : ComputesByteVerifier V specO.queryBoundVerifyO specO.verifyO)
+    {PA PV : Profile} {kA kV : Key} {sysA sysV : System Goldilocks Digest}
+    {TA TV : FixedTrace Goldilocks} {idxA : ℕ}
+    {chInner : Log ByteAns → ByteNode → List ByteNode}
+    {callsInner : Log ByteAns → ByteNode → ByteNode → Log ByteAns}
+    (hdecA : ∀ e, decodeKey (encodeKey (keyWith kA e)) = some (keyWith kA e))
+    (hsysA : ∀ e, (keyWith kA e).toPinnedSystem = some (sysA.withFixedCommit e))
+    (outerChildren : Log ByteAns → Digest → ByteArray × ByteArray → List ByteNode)
+    (outerCalls : Log ByteAns → Digest → ByteArray × ByteArray → ByteNode → Log ByteAns)
+    (hcert : ∀ k l₀ l ko cp,
+      Outcome (twoKeySetup sysA TA sysV TV) [] k l₀ → l₀ <+: l →
+      Accepts (outerOnlyRomVerifier specO hvO) l (.outer ko cp) →
+      specO.OuterStmt ko cp →
+      ∀ c ∈ outerChildren l ko cp, CallsLogged (outerCalls l ko cp c) l →
+        ∃ G : DomainSep.KeyedInput → Digest,
+          c.1 = encodeKey (keyWith kA k.1) ∧
+          (∀ x y, l.dlookup x = some y → G x = y) ∧
+          (∀ x ∈ pinnedBatchCheckWeakQueries PA (keyWith kA k.1) (sysA.withFixedCommit k.1) G
+              (pinnedBatchOf c.2.2), ∃ y, (outerCalls l ko cp c).dlookup x = some y) ∧
+          PA.verifyBytesPinnedWeakOf G c.1 c.2.1 (proofMessagesBytes c.2.2) c.2.2 = true ∧
+          Ix.Cert.MultiStark.Pinned.batchPolicyOk kA (proofMessagesBytes c.2.2) c.2.2 = true ∧
+          Ix.Cert.Aggr.RecursionPcdDepth.entryClaimOk idxA c = true) :
+    ∀ k l₀ l ko cp,
+      Outcome (twoKeySetup sysA TA sysV TV) [] k l₀ → l₀ <+: l →
+      Accepts (outerOnlyRomVerifier specO hvO) l (.outer ko cp) →
+      specO.OuterStmt ko cp →
+      ∀ c ∈ outerChildren l ko cp, CallsLogged (outerCalls l ko cp c) l →
+        Outcome ((twoKeyEntryRecSystemWeakM PA PV kA kV proofMessagesBytes
+          sysA sysV TA TV idxA chInner callsInner).verifier.verifyM c) l true l := by
+  intro k l₀ l ko cp hsetup hpre hAcc hStmt c hc hlogged
+  obtain ⟨G, hvk, hG, hcov, hacc, hpol, hentry⟩ :=
+    hcert k l₀ l ko cp hsetup hpre hAcc hStmt c hc hlogged
+  exact twoKeyEntryRecSystemWeakM_complete_of_aggr_logged hdecA hsysA hsetup hpre hvk hG
+    hlogged hcov hacc hpol hentry
+
+/-- **Concrete `OuterRelativizedAfter` discharge from `NarrowCW` (`CompressWrap::verify_root`)**:
+composes `RefineG.NarrowCW.verify_root_compressWrap_narrow_strict64G` with
+`Oracle.CallsLogMulti.pinnedBatchCheckWeakM_complete_of_outerRoot_multiG` and
+`FixedCheckM.fixedCheckWithM_complete_of_batchCheck_outcome` for a `twoKeyEntryRecSystemWeakM`
+aggregation child with zero rewinding and zero `ChildKnowledgeAfter`. -/
+theorem outerRelativizedAfter_of_narrow_compressWrap {AttO : Type}
+    (specO : ThreeStageOuterSpec Digest AttO)
+    {V : (DomainSep.KeyedInput → Digest) → AttO → Bool}
+    (hvO : ComputesByteVerifier V specO.queryBoundVerifyO specO.verifyO)
+    {PA PV : Profile} {kA kV : Key} {sysA sysV : System Goldilocks Digest}
+    {TA TV : FixedTrace Goldilocks} {idxA : ℕ}
+    {chInner : Log ByteAns → ByteNode → List ByteNode}
+    {callsInner : Log ByteAns → ByteNode → ByteNode → Log ByteAns}
+    (hdecA : ∀ e, decodeKey (encodeKey (keyWith kA e)) = some (keyWith kA e))
+    (hsysA : ∀ e, (keyWith kA e).toPinnedSystem = some (sysA.withFixedCommit e))
+    (hstmtA : PA.statementChecks = false)
+    (outerChildren : Log ByteAns → Digest → ByteArray × ByteArray → List ByteNode)
+    (outerCalls : Log ByteAns → Digest → ByteArray × ByteArray → ByteNode → Log ByteAns)
+    (hnarrow : ∀ k l₀ l ko cp,
+      Outcome (twoKeySetup sysA TA sysV TV) [] k l₀ → l₀ <+: l →
+      Accepts (outerOnlyRomVerifier specO hvO) l (.outer ko cp) →
+      specO.OuterStmt ko cp →
+      ∀ c ∈ outerChildren l ko cp, CallsLogged (outerCalls l ko cp c) l →
+        ∃ (G : ByteOracleFn) (reserved stmtDig : Ix.Cert.IxVMBridge.Digest8)
+          (val : SourceValue Fp)
+          (hp : Heap Fp)
+          (cs : List (Call Fp)) (tr : List V6Entry),
+          ObsFnV6 Refine.Outer.NarrowCW.W G MultiStark.StarkShrinkNarrow.compressWrapEntry
+            [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+            [] val hp cs tr ∧
+          FieldArgsBoundedOn (· ∈ retainedNamesRec) cs (2 ^ 39) ∧
+          RefineG.Transcript.SampleBoundG G 64 cs ∧
+          CallsLogged (oracleTraceToLog tr) (outerCalls l ko cp c) ∧
+          (∀ kb cb pb : ByteArray,
+            c.1 = kb ∧ c.2.1 = cb ∧ c.2.2 = pb →
+            c.1 = encodeKey (keyWith kA k.1) ∧
+            KeyChecks.pinnedGateOk PA (sysA.withFixedCommit k.1) = true ∧
+            (sysA.withFixedCommit k.1).admissible = true ∧
+            Admissible.mainWidthOk (sysA.withFixedCommit k.1) = true ∧
+            tensorKeyOk (sysA.withFixedCommit k.1) 3 = true ∧
+            kb.size < 2 ^ 40 ∧ pb.size < 2 ^ 40 ∧
+            rowsBudgetOfPreset (keyWith kA k.1).params.logBlowup (keyWith kA k.1).params.numQueries ≤
+              PA.bounds.rows ∧
+            Pinned.lookupRowsBudget (sysA.withFixedCommit k.1)
+              (Pinned.aiurSizeBounds (keyWith kA k.1)) ≤ PA.bounds.lookupRows ∧
+            (∀ a, decodeBatchPinned pb = some a →
+              Admissible.preambleCoveredOk PA.bounds a.batch.preamble = true) ∧
+            rootCanonicalScheduleOk kb pb = true ∧
+            Ix.Cert.MultiStark.Pinned.batchPolicyOk kA (proofMessagesBytes pb) pb = true ∧
+            entryClaimOk idxA c = true) ∧
+          (∀ kb cb : ByteArray,
+            kb.size ≤ 8 * Refine.callBound + 7 → cb.size ≤ 8 * Refine.callBound + 7 →
+            c.1 = kb ∧ c.2.1 = cb ∧ cb.size < 2 ^ 35 ∧
+            (∀ pb : ByteArray,
+              verifyRootBytesG G
+                (reserved 0).val (reserved 1).val (reserved 2).val (reserved 3).val
+                (reserved 4).val (reserved 5).val (reserved 6).val (reserved 7).val
+                (stmtDig 0).val (stmtDig 1).val (stmtDig 2).val (stmtDig 3).val
+                (stmtDig 4).val (stmtDig 5).val (stmtDig 6).val (stmtDig 7).val
+                (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1 →
+              c.2.2 = pb)))
+    (hInner : RelativizedAfter (twoKeySetup sysA TA sysV TV)
+      (fun _ => twoKeyEntryRecSystemWeakM PA PV kA kV proofMessagesBytes
+        sysA sysV TA TV idxA chInner callsInner)) :
+    OuterRelativizedAfter (twoKeySetup sysA TA sysV TV) specO hvO
+      (twoKeyEntryRecSystemWeakM PA PV kA kV proofMessagesBytes
+        sysA sysV TA TV idxA chInner callsInner)
+      outerChildren outerCalls := by
+  refine ⟨fun k l₀ l ko cp hsetup hpre hAcc hStmt c hc hlogged => ?_, hInner⟩
+  obtain ⟨G, reserved, stmtDig, val, hp, cs, tr, ob, hb, h64, htrLog, hmeta, hbind⟩ :=
+    hnarrow k l₀ l ko cp hsetup hpre hAcc hStmt c hc hlogged
+  obtain ⟨-, kb, cb, -, -, hkbLe, hcbLe, -, -, -, -, -, -, hacc⟩ :=
+    RefineG.NarrowCW.verify_root_compressWrap_narrow_strict64G ob hb h64
+  obtain ⟨hc1, hc2, hcb35, hpbEq⟩ := hbind kb cb hkbLe hcbLe
+  obtain ⟨pb, hroot, hrootLog⟩ := hacc hcb35
+  have hc3 : c.2.2 = pb := hpbEq pb hroot
+  obtain ⟨hvk, hgate, hadm, hmw, htb, hkb40, hpb40, hBr, hBl, hpreC, hcan, hpol, hentry⟩ :=
+    hmeta kb cb pb ⟨hc1, hc2, hc3⟩
+  have hlogRoot : CallsLogged
+      (oracleTraceToLog (verifyRootBytesGWithLog G
+        (reserved 0).val (reserved 1).val (reserved 2).val (reserved 3).val
+        (reserved 4).val (reserved 5).val (reserved 6).val (reserved 7).val
+        (stmtDig 0).val (stmtDig 1).val (stmtDig 2).val (stmtDig 3).val
+        (stmtDig 4).val (stmtDig 5).val (stmtDig 6).val (stmtDig 7).val
+        (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList)).2) l :=
+    fun q y hq => hlogged q y (htrLog q y (hrootLog q y hq))
+  have hbatch := Oracle.CallsLogMulti.pinnedBatchCheckWeakM_complete_of_outerRoot_multiG G
+    hroot (hc1 ▸ hvk ▸ hdecA k.1) (hsysA k.1) hgate hstmtA hadm hmw htb hkb40 hpb40
+    hBr hBl hpreC hcan hlogRoot
+  have hfd : familyDigest kA c.1 = k.1 := by
+    rw [hvk, familyDigest_encodeKey_keyWith hdecA k.1]
+  have hfc := fixedCheckWithM_complete_of_batchCheck_outcome (qlog := fun _ => 0)
+    (att := familyAttempt kA c)
+    (outcome_twoKeySetup_roots hsetup).1 hpre hfd (by simpa [familyAttempt, hc3] using hbatch)
+  have hidx : familyIdx kA kV c = some true := by
+    unfold familyIdx
+    have hex : ∃ d, c.1 = encodeKey (keyWith kA d) := ⟨k.1, hvk⟩
+    simp only [hex, ↓reduceIte]
+  have hgateW : familyGateWeak PA kA proofMessagesBytes c = true :=
+    familyGateWeak_eq_true_iff.mpr
+      ⟨⟨k.1, hvk⟩, ⟨G, by
+        rw [hc1, hc2, hc3]
+        exact verifyBytesPinnedWeakOf_of_outerRoot_multiG G hroot
+          (hc1 ▸ hvk ▸ hdecA k.1) (hsysA k.1) hgate hstmtA hadm hmw htb hkb40 hpb40
+          hBr hBl hpreC hcan⟩, hc3 ▸ hpol⟩
+  have hdisp := RomVerifier.dispatch_verifyM
+    (V := twoKeyVerifiersWeakM PA PV kA kV proofMessagesBytes
+      sysA sysV TA TV) (Y := ByteAns) hidx
+  have hg : aggrEntryGate kA kV idxA c = true :=
+    aggrEntryGate_eq_true_iff.mpr fun _ => hentry
+  exact outcome_bind.mpr
+    ⟨true, l, by
+      change Outcome ((RomVerifier.dispatch (familyIdx kA kV)
+        (twoKeyVerifiersWeakM PA PV kA kV proofMessagesBytes
+          sysA sysV TA TV)).verifyM c) l true l
+      rw [hdisp]
+      exact outcome_bind.mpr ⟨true, l, hfc, by simp [hgateW]⟩,
+     by simp [hg]⟩
+
+/-- **Concrete `OuterRelativizedAfter` discharge from `NarrowFixedHop` (`FixedHop::verify_root`)**:
+composes `RefineG.NarrowFixedHop.verify_root_fixedHop_narrow_strict64G` with
+`Oracle.CallsLogMulti.pinnedBatchCheckWeakM_complete_of_outerRoot_multiG` with zero rewinding
+and zero `ChildKnowledgeAfter`. -/
+theorem outerRelativizedAfter_of_narrow_fixedHop_root {AttO : Type}
+    (specO : ThreeStageOuterSpec Digest AttO)
+    {V : (DomainSep.KeyedInput → Digest) → AttO → Bool}
+    (hvO : ComputesByteVerifier V specO.queryBoundVerifyO specO.verifyO)
+    {PA PV : Profile} {kA kV : Key} {sysA sysV : System Goldilocks Digest}
+    {TA TV : FixedTrace Goldilocks} {idxA : ℕ}
+    {chInner : Log ByteAns → ByteNode → List ByteNode}
+    {callsInner : Log ByteAns → ByteNode → ByteNode → Log ByteAns}
+    (hdecA : ∀ e, decodeKey (encodeKey (keyWith kA e)) = some (keyWith kA e))
+    (hsysA : ∀ e, (keyWith kA e).toPinnedSystem = some (sysA.withFixedCommit e))
+    (hstmtA : PA.statementChecks = false)
+    (outerChildren : Log ByteAns → Digest → ByteArray × ByteArray → List ByteNode)
+    (outerCalls : Log ByteAns → Digest → ByteArray × ByteArray → ByteNode → Log ByteAns)
+    (hnarrow : ∀ k l₀ l ko cp,
+      Outcome (twoKeySetup sysA TA sysV TV) [] k l₀ → l₀ <+: l →
+      Accepts (outerOnlyRomVerifier specO hvO) l (.outer ko cp) →
+      specO.OuterStmt ko cp →
+      ∀ c ∈ outerChildren l ko cp, CallsLogged (outerCalls l ko cp c) l →
+        ∃ (G : ByteOracleFn) (predKey : ByteArray) (reserved stmtDig : Ix.Cert.IxVMBridge.Digest8)
+          (val : SourceValue Fp)
+          (hp : Heap Fp)
+          (cs : List (Call Fp)) (tr : List V6Entry),
+          predKey.size < 2 ^ 40 ∧
+          ObsFnV6 (Refine.Outer.NarrowFixedHop.W predKey) G
+            MultiStark.StarkShrinkNarrow.FixedHopKey.rootEntry
+            [IxVM.Refinement.digestValue reserved, IxVM.Refinement.digestValue stmtDig]
+            [] val hp cs tr ∧
+          Refine.FieldArgsBounded cs Refine.callBound ∧
+          RefineG.Transcript.SampleBoundG G 64 cs ∧
+          CallsLogged (oracleTraceToLog tr) (outerCalls l ko cp c) ∧
+          (∀ cb pb : ByteArray,
+            c.1 = predKey ∧ c.2.1 = cb ∧ c.2.2 = pb →
+            c.1 = encodeKey (keyWith kA k.1) ∧
+            KeyChecks.pinnedGateOk PA (sysA.withFixedCommit k.1) = true ∧
+            (sysA.withFixedCommit k.1).admissible = true ∧
+            Admissible.mainWidthOk (sysA.withFixedCommit k.1) = true ∧
+            tensorKeyOk (sysA.withFixedCommit k.1) 3 = true ∧
+            pb.size < 2 ^ 40 ∧
+            rowsBudgetOfPreset (keyWith kA k.1).params.logBlowup (keyWith kA k.1).params.numQueries ≤
+              PA.bounds.rows ∧
+            Pinned.lookupRowsBudget (sysA.withFixedCommit k.1)
+              (Pinned.aiurSizeBounds (keyWith kA k.1)) ≤ PA.bounds.lookupRows ∧
+            (∀ a, decodeBatchPinned pb = some a →
+              Admissible.preambleCoveredOk PA.bounds a.batch.preamble = true) ∧
+            rootCanonicalScheduleOk predKey pb = true ∧
+            Ix.Cert.MultiStark.Pinned.batchPolicyOk kA (proofMessagesBytes pb) pb = true ∧
+            entryClaimOk idxA c = true) ∧
+          (∀ cb : ByteArray, cb.size ≤ 8 * Refine.callBound + 7 →
+            c.1 = predKey ∧ c.2.1 = cb ∧ cb.size < 2 ^ 35 ∧
+            (∀ pb : ByteArray,
+              verifyRootBytesG G 0 0 0 0 0 0 0 0
+                (stmtDig 0).val (stmtDig 1).val (stmtDig 2).val (stmtDig 3).val
+                (stmtDig 4).val (stmtDig 5).val (stmtDig 6).val (stmtDig 7).val
+                (ofBytes predKey.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1 →
+              c.2.2 = pb)))
+    (hInner : RelativizedAfter (twoKeySetup sysA TA sysV TV)
+      (fun _ => twoKeyEntryRecSystemWeakM PA PV kA kV proofMessagesBytes
+        sysA sysV TA TV idxA chInner callsInner)) :
+    OuterRelativizedAfter (twoKeySetup sysA TA sysV TV) specO hvO
+      (twoKeyEntryRecSystemWeakM PA PV kA kV proofMessagesBytes
+        sysA sysV TA TV idxA chInner callsInner)
+      outerChildren outerCalls := by
+  refine ⟨fun k l₀ l ko cp hsetup hpre hAcc hStmt c hc hlogged => ?_, hInner⟩
+  obtain ⟨G, predKey, reserved, stmtDig, val, hp, cs, tr, hpk40, ob, hb, h64, htrLog, hmeta, hbind⟩ :=
+    hnarrow k l₀ l ko cp hsetup hpre hAcc hStmt c hc hlogged
+  have hpk64 : predKey.size < 2 ^ 64 := lt_trans hpk40 (by decide)
+  obtain ⟨-, cb, -, hcbLe, -, -, hacc⟩ :=
+    RefineG.NarrowFixedHop.verify_root_fixedHop_narrow_strict64G hpk64 ob hb h64
+  obtain ⟨hc1, hc2, hcb35, hpbEq⟩ := hbind cb hcbLe
+  obtain ⟨pb, hroot, hrootLog⟩ := hacc hcb35
+  have hc3 : c.2.2 = pb := hpbEq pb hroot
+  obtain ⟨hvk, hgate, hadm, hmw, htb, hpb40, hBr, hBl, hpreC, hcan, hpol, hentry⟩ :=
+    hmeta cb pb ⟨hc1, hc2, hc3⟩
+  have hlogRoot : CallsLogged
+      (oracleTraceToLog (verifyRootBytesGWithLog G 0 0 0 0 0 0 0 0
+        (stmtDig 0).val (stmtDig 1).val (stmtDig 2).val (stmtDig 3).val
+        (stmtDig 4).val (stmtDig 5).val (stmtDig 6).val (stmtDig 7).val
+        (ofBytes predKey.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList)).2) l :=
+    fun q y hq => hlogged q y (htrLog q y (hrootLog q y hq))
+  have hbatch := Oracle.CallsLogMulti.pinnedBatchCheckWeakM_complete_of_outerRoot_multiG G
+    hroot (hc1 ▸ hvk ▸ hdecA k.1) (hsysA k.1) hgate hstmtA hadm hmw htb hpk40 hpb40
+    hBr hBl hpreC hcan hlogRoot
+  have hfd : familyDigest kA c.1 = k.1 := by
+    rw [hvk, familyDigest_encodeKey_keyWith hdecA k.1]
+  have hfc := fixedCheckWithM_complete_of_batchCheck_outcome (qlog := fun _ => 0)
+    (att := familyAttempt kA c)
+    (outcome_twoKeySetup_roots hsetup).1 hpre hfd (by simpa [familyAttempt, hc3] using hbatch)
+  have hidx : familyIdx kA kV c = some true := by
+    unfold familyIdx
+    have hex : ∃ d, c.1 = encodeKey (keyWith kA d) := ⟨k.1, hvk⟩
+    simp only [hex, ↓reduceIte]
+  have hgateW : familyGateWeak PA kA proofMessagesBytes c = true :=
+    familyGateWeak_eq_true_iff.mpr
+      ⟨⟨k.1, hvk⟩, ⟨G, by
+        rw [hc1, hc2, hc3]
+        exact verifyBytesPinnedWeakOf_of_outerRoot_multiG G hroot
+          (hc1 ▸ hvk ▸ hdecA k.1) (hsysA k.1) hgate hstmtA hadm hmw htb hpk40 hpb40
+          hBr hBl hpreC hcan⟩, hc3 ▸ hpol⟩
+  have hdisp := RomVerifier.dispatch_verifyM
+    (V := twoKeyVerifiersWeakM PA PV kA kV proofMessagesBytes
+      sysA sysV TA TV) (Y := ByteAns) hidx
+  have hg : aggrEntryGate kA kV idxA c = true :=
+    aggrEntryGate_eq_true_iff.mpr fun _ => hentry
+  exact outcome_bind.mpr
+    ⟨true, l, by
+      change Outcome ((RomVerifier.dispatch (familyIdx kA kV)
+        (twoKeyVerifiersWeakM PA PV kA kV proofMessagesBytes
+          sysA sysV TA TV)).verifyM c) l true l
+      rw [hdisp]
+      exact outcome_bind.mpr ⟨true, l, hfc, by simp [hgateW]⟩,
+     by simp [hg]⟩
+
+/-- **Concrete `MultiHopRelativizedAfter` discharge for `midHopNodeVerifier` chains** via
+`Oracle.CallsLogMulti.fixedCheckM_complete_of_outerRoot_multiG` (on `midHopNodeVerifier`
+transitions) and `verifyM_of_callsLogged` (at the `m = 0` / `i = 0` inner boundary), with zero
+rewinding and zero `ChildKnowledgeAfter`. -/
+theorem multiHopRelativizedAfter_of_narrow_midHops {K : Type} {m : ℕ} {AttO : Type}
+    (setup : OracleComp ByteAns K)
+    (specFinal : ThreeStageOuterSpec Digest AttO)
+    (VFinal : (DomainSep.KeyedInput → Digest) → AttO → Bool)
+    (mid : Fin m → MidHopPinnedSpec)
+    (hvMid : ∀ i : Fin m, ComputesByteVerifier
+      (fixedCheckOf (mid i).P (mid i).key (mid i).sys (mid i).T)
+      (mid i).verifyQueries
+      (fun att => fixedCheckM (mid i).P (mid i).key (mid i).sys (mid i).T att))
+    (RInner : RecSystem ByteAns ByteNode)
+    (chFinal : Log ByteAns → Digest → ByteArray × ByteArray → List ByteNode)
+    (chMid : Fin m → Log ByteAns → ByteNode → List ByteNode)
+    (callsFinal : Log ByteAns → Digest → ByteArray × ByteArray → ByteNode → Log ByteAns)
+    (callsMid : Fin m → Log ByteAns → ByteNode → ByteNode → Log ByteAns)
+    (hFinalInner : m = 0 → ∀ k l₀ l ko cp,
+      Outcome setup [] k l₀ → l₀ <+: l →
+      (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+        VFinal G (specFinal.attemptO ko cp) = true) →
+      specFinal.OuterStmt ko cp →
+      ∀ c ∈ chFinal l ko cp, CallsLogged (callsFinal l ko cp c) l →
+        ∃ G : DomainSep.KeyedInput → Digest,
+          (∀ q y, l.dlookup q = some y → G q = y) ∧
+          (∀ q ∈ runQueries G (RInner.verifier.verifyM c),
+            ∃ y, (callsFinal l ko cp c).dlookup q = some y) ∧
+          (RInner.verifier.verifyM c).run G = true)
+    (hFinalMid : ∀ (m' : ℕ) (hm : m = m' + 1) k l₀ l ko cp,
+      Outcome setup [] k l₀ → l₀ <+: l →
+      (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+        VFinal G (specFinal.attemptO ko cp) = true) →
+      specFinal.OuterStmt ko cp →
+      ∀ c ∈ chFinal l ko cp, CallsLogged (callsFinal l ko cp c) l →
+        let idx : Fin m := hm ▸ Fin.last m'
+        ∃ (G : ByteOracleFn) (d : Digest) (r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat)
+          (kb cb pb : ByteArray),
+          Outcome (keygenRoot (mid idx).sys (mid idx).T) l₀ d l₀ ∧
+          c.1 = kb ∧ c.2.1 = cb ∧ c.2.2 = pb ∧
+          familyDigest (mid idx).key c.1 = d ∧
+          decodeKey kb = some (keyWith (mid idx).key d) ∧
+          (keyWith (mid idx).key d).toPinnedSystem = some ((mid idx).sys.withFixedCommit d) ∧
+          KeyChecks.pinnedGateOk (mid idx).P ((mid idx).sys.withFixedCommit d) = true ∧
+          (mid idx).P.statementChecks = false ∧
+          ((mid idx).sys.withFixedCommit d).admissible = true ∧
+          Admissible.mainWidthOk ((mid idx).sys.withFixedCommit d) = true ∧
+          tensorKeyOk ((mid idx).sys.withFixedCommit d) 3 = true ∧
+          kb.size < 2 ^ 40 ∧ pb.size < 2 ^ 40 ∧
+          rowsBudgetOfPreset (keyWith (mid idx).key d).params.logBlowup
+            (keyWith (mid idx).key d).params.numQueries ≤ (mid idx).P.bounds.rows ∧
+          Pinned.lookupRowsBudget ((mid idx).sys.withFixedCommit d)
+            (Pinned.aiurSizeBounds (keyWith (mid idx).key d)) ≤ (mid idx).P.bounds.lookupRows ∧
+          (∀ a, decodeBatchPinned pb = some a →
+            Admissible.preambleCoveredOk (mid idx).P.bounds a.batch.preamble = true) ∧
+          (∀ (a : PinnedBatch) (ii : Nat) (P' : Wire.ShardProof),
+            decodeBatchPinned pb = some a → a.batch.proofs[ii]? = some P' →
+            ∀ ci pos, (activeIndices P'.active)[pos]? = some ci →
+              P'.logDegrees.getD pos 0 +
+                Nat.log2 (((mid idx).sys.withFixedCommit d).circuits.getD ci default).quotientDegree ≤
+                32 - (keyWith (mid idx).key d).params.logBlowup) ∧
+          verifyRootBytesG G r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
+            (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1 ∧
+          rootCanonicalScheduleOk kb pb = true ∧
+          CallsLogged (oracleTraceToLog (verifyRootBytesGWithLog G
+            r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
+            (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList)).2) l)
+    (hMidInner : ∀ k l₀ (i : Fin m) l bn,
+      i.val = 0 →
+      Outcome setup [] k l₀ → l₀ <+: l →
+      Accepts (midHopNodeVerifier (mid i).P (mid i).key proofMessagesBytes (hvMid i)) l bn →
+      midHopGood (mid i).P (mid i).key (mid i).sys (mid i).T (mid i).pre.theta l bn →
+      ∀ c ∈ chMid i l bn, CallsLogged (callsMid i l bn c) l →
+        ∃ G : DomainSep.KeyedInput → Digest,
+          (∀ q y, l.dlookup q = some y → G q = y) ∧
+          (∀ q ∈ runQueries G (RInner.verifier.verifyM c),
+            ∃ y, (callsMid i l bn c).dlookup q = some y) ∧
+          (RInner.verifier.verifyM c).run G = true)
+    (hMidStep : ∀ k l₀ (i : Fin m) (j : ℕ) (hj : j + 1 = i.val) l bn,
+      Outcome setup [] k l₀ → l₀ <+: l →
+      Accepts (midHopNodeVerifier (mid i).P (mid i).key proofMessagesBytes (hvMid i)) l bn →
+      midHopGood (mid i).P (mid i).key (mid i).sys (mid i).T (mid i).pre.theta l bn →
+      ∀ c ∈ chMid i l bn, CallsLogged (callsMid i l bn c) l →
+        let idx : Fin m := ⟨j, by omega⟩
+        ∃ (G : ByteOracleFn) (d : Digest) (r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat)
+          (kb cb pb : ByteArray),
+          Outcome (keygenRoot (mid idx).sys (mid idx).T) l₀ d l₀ ∧
+          c.1 = kb ∧ c.2.1 = cb ∧ c.2.2 = pb ∧
+          familyDigest (mid idx).key c.1 = d ∧
+          decodeKey kb = some (keyWith (mid idx).key d) ∧
+          (keyWith (mid idx).key d).toPinnedSystem = some ((mid idx).sys.withFixedCommit d) ∧
+          KeyChecks.pinnedGateOk (mid idx).P ((mid idx).sys.withFixedCommit d) = true ∧
+          (mid idx).P.statementChecks = false ∧
+          ((mid idx).sys.withFixedCommit d).admissible = true ∧
+          Admissible.mainWidthOk ((mid idx).sys.withFixedCommit d) = true ∧
+          tensorKeyOk ((mid idx).sys.withFixedCommit d) 3 = true ∧
+          kb.size < 2 ^ 40 ∧ pb.size < 2 ^ 40 ∧
+          rowsBudgetOfPreset (keyWith (mid idx).key d).params.logBlowup
+            (keyWith (mid idx).key d).params.numQueries ≤ (mid idx).P.bounds.rows ∧
+          Pinned.lookupRowsBudget ((mid idx).sys.withFixedCommit d)
+            (Pinned.aiurSizeBounds (keyWith (mid idx).key d)) ≤ (mid idx).P.bounds.lookupRows ∧
+          (∀ a, decodeBatchPinned pb = some a →
+            Admissible.preambleCoveredOk (mid idx).P.bounds a.batch.preamble = true) ∧
+          (∀ (a : PinnedBatch) (ii : Nat) (P' : Wire.ShardProof),
+            decodeBatchPinned pb = some a → a.batch.proofs[ii]? = some P' →
+            ∀ ci pos, (activeIndices P'.active)[pos]? = some ci →
+              P'.logDegrees.getD pos 0 +
+                Nat.log2 (((mid idx).sys.withFixedCommit d).circuits.getD ci default).quotientDegree ≤
+                32 - (keyWith (mid idx).key d).params.logBlowup) ∧
+          verifyRootBytesG G r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
+            (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1 ∧
+          rootCanonicalScheduleOk kb pb = true ∧
+          CallsLogged (oracleTraceToLog (verifyRootBytesGWithLog G
+            r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
+            (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList)).2) l)
+    (hInner : RelativizedAfter setup (fun _ => RInner)) :
+    MultiHopRelativizedAfter setup specFinal VFinal
+      (fun i => midHopNodeVerifier (mid i).P (mid i).key proofMessagesBytes (hvMid i))
+      (fun i => midHopGood (mid i).P (mid i).key (mid i).sys (mid i).T (mid i).pre.theta)
+      RInner chFinal chMid callsFinal callsMid := by
+  cases m with
+  | zero =>
+    refine ⟨?_, fun _ _ i => i.elim0, hInner⟩
+    intro k l₀ l ko cp hsetup hpre hAcc hStmt c hc hlogged
+    obtain ⟨G, hG, hcov, hrun⟩ := hFinalInner rfl k l₀ l ko cp hsetup hpre hAcc hStmt c hc hlogged
+    exact verifyM_of_callsLogged hlogged hcov hG hrun
+  | succ m' =>
+    refine ⟨?_, ?_, hInner⟩
+    · intro k l₀ l ko cp hsetup hpre hAcc hStmt c hc hlogged
+      obtain ⟨G, d, r0, r1, r2, r3, r4, r5, r6, r7, s0, s1, s2, s3, s4, s5, s6, s7,
+        kb, cb, pb, hroot0, hc1, hc2, hc3, hfd, hk, hS, hgate, hstmt, hadm, hmw, htb,
+        hkb40, hpb40, hBr, hBl, hpreC, hqdom, hacc, hcan, hlog⟩ :=
+        hFinalMid m' rfl k l₀ l ko cp hsetup hpre hAcc hStmt c hc hlogged
+      have hfc := Oracle.CallsLogMulti.fixedCheckM_complete_of_outerRoot_multiG
+        (att := familyAttempt (mid (Fin.last m')).key c) G
+        hroot0 hpre hfd (by simp [familyAttempt, hc3]) hk hS hgate hstmt hadm hmw htb hkb40 hpb40
+        hBr hBl hpreC hqdom hacc hcan hlog
+      have hgateM : midHopGate (mid (Fin.last m')).P (mid (Fin.last m')).key proofMessagesBytes c = true :=
+        midHopGate_eq_true_iff.mpr ⟨⟨d, by rw [hc1, ← encodeKey_of_decodeKey hk]⟩, ⟨G, by
+          rw [hc1, hc2, hc3]
+          exact WireBridgeG.OuterHopWeak.verifyBytesPinnedOf_of_outerRoot_multiG G hacc hk hS
+            hgate hstmt hadm hmw htb hkb40 hpb40 hBr hBl hpreC hqdom hcan⟩⟩
+      exact outcome_bind.mpr ⟨true, l, hfc, by simp [hgateM]⟩
+    · intro k l₀ i l bn hsetup hpre hAcc hGood c hc hlogged
+      rcases i with ⟨iv, ilt⟩
+      cases iv with
+      | zero =>
+        obtain ⟨G, hG, hcov, hrun⟩ :=
+          hMidInner k l₀ ⟨0, ilt⟩ l bn rfl hsetup hpre hAcc hGood c hc hlogged
+        exact verifyM_of_callsLogged hlogged hcov hG hrun
+      | succ j =>
+        obtain ⟨G, d, r0, r1, r2, r3, r4, r5, r6, r7, s0, s1, s2, s3, s4, s5, s6, s7,
+          kb, cb, pb, hroot0, hc1, hc2, hc3, hfd, hk, hS, hgate, hstmt, hadm, hmw, htb,
+          hkb40, hpb40, hBr, hBl, hpreC, hqdom, hacc, hcan, hlog⟩ :=
+          hMidStep k l₀ ⟨j + 1, ilt⟩ j rfl l bn hsetup hpre hAcc hGood c hc hlogged
+        have hfc := Oracle.CallsLogMulti.fixedCheckM_complete_of_outerRoot_multiG
+          (att := familyAttempt (mid ⟨j, by omega⟩).key c) G
+          hroot0 hpre hfd (by simp [familyAttempt, hc3]) hk hS hgate hstmt hadm hmw htb hkb40 hpb40
+          hBr hBl hpreC hqdom hacc hcan hlog
+        have hgateM : midHopGate (mid ⟨j, by omega⟩).P (mid ⟨j, by omega⟩).key proofMessagesBytes c = true :=
+          midHopGate_eq_true_iff.mpr ⟨⟨d, by rw [hc1, ← encodeKey_of_decodeKey hk]⟩, ⟨G, by
+            rw [hc1, hc2, hc3]
+            exact WireBridgeG.OuterHopWeak.verifyBytesPinnedOf_of_outerRoot_multiG G hacc hk hS
+              hgate hstmt hadm hmw htb hkb40 hpb40 hBr hBl hpreC hqdom hcan⟩⟩
+        exact outcome_bind.mpr ⟨true, l, hfc, by simp [hgateM]⟩
+
+end NarrowShrinkRelativized
+
 /-! ## Axiom Guards -/
 
 /-- info: 'Refine.EndToEnd.OuterRelEp1Claim.outer_relativizedAfter_extract_fixed_ixvm_aggr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -4797,5 +5439,29 @@ theorem ep1_relativized_rejects_wrong_claim_4hop
 /-- info: 'Refine.EndToEnd.OuterRelEp1Claim.verifyEp1ClaimTiling2BalancedPinned_deployed_4hop_relativized_extract_ep1' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifyEp1ClaimTiling2BalancedPinned_deployed_4hop_relativized_extract_ep1
+
+/-- info: 'Refine.EndToEnd.OuterRelEp1Claim.verifyM_of_callsLogged' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyM_of_callsLogged
+
+/-- info: 'Refine.EndToEnd.OuterRelEp1Claim.outerRelativizedAfter_of_callsLogged' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerRelativizedAfter_of_callsLogged
+
+/-- info: 'Refine.EndToEnd.OuterRelEp1Claim.multiHopRelativizedAfter_of_callsLogged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms multiHopRelativizedAfter_of_callsLogged
+
+/-- info: 'Refine.EndToEnd.OuterRelEp1Claim.outerRelativizedAfter_of_narrow_compressWrap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerRelativizedAfter_of_narrow_compressWrap
+
+/-- info: 'Refine.EndToEnd.OuterRelEp1Claim.outerRelativizedAfter_of_narrow_fixedHop_root' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerRelativizedAfter_of_narrow_fixedHop_root
+
+/-- info: 'Refine.EndToEnd.OuterRelEp1Claim.multiHopRelativizedAfter_of_narrow_midHops' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms multiHopRelativizedAfter_of_narrow_midHops
 
 end Refine.EndToEnd.OuterRelEp1Claim

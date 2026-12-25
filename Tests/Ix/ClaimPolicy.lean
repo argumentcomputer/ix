@@ -1749,13 +1749,11 @@ def pinnedLiteralSupportTests : IO Spec := do
     | .ok (_, p) => pure p
     | .error _ => throw (IO.userError "L1 test parse failed")
   let hasSub (hay needle : String) : Bool := (hay.splitOn needle).length > 1
-  let savedMode ← Ix.Cli.BatchVerifier.modeRef.get
-  Ix.Cli.BatchVerifier.modeRef.set .lean
-  let (l1MovedRefused, l1ReqRefused, l1PositiveOk) ← try
+  let (l1MovedRefused, l1ReqRefused, l1PositiveOk) ← do
     let pBypass ← parseVerifyL1 ["--allow-custom-binding", toString (addr "p")]
     let (_, rMoved) ← IO.FS.withIsolatedStreams
       (admit pBypass movedClaim (bindingProof := some movedAddr) (envs := pure [movedEnv])
-        (route := .direct)).toBaseIO
+        (route := .direct) (vcfg := { mode := .lean })).toBaseIO
     let movedBlocked := match rMoved with
       | .error e => hasSub (toString e) "moves a pinned literal-support role"
       | .ok _ => false
@@ -1771,22 +1769,20 @@ def pinnedLiteralSupportTests : IO Spec := do
     let pCleanReq ← parseVerifyL1 ["--require-theorem", toString (addr "p")]
     let (_, rReq) ← IO.FS.withIsolatedStreams
       (admit pCleanReq pinnedOkClaim (bindingProof := some pinnedOkAddr) (envs := pure [pinnedOkEnv])
-        (route := .direct)).toBaseIO
+        (route := .direct) (vcfg := { mode := .lean })).toBaseIO
     let reqRefused := match rReq with
       | .error e => hasSub (toString e) "--require-theorem requires a proved soundness theorem"
       | .ok _ => false
     let pClean ← parseVerifyL1 [toString (addr "p")]
     let (_, rClean) ← IO.FS.withIsolatedStreams
       (admit pClean pinnedOkClaim (bindingProof := some pinnedOkAddr) (envs := pure [pinnedOkEnv])
-        (route := .direct)).toBaseIO
+        (route := .direct) (vcfg := { mode := .lean })).toBaseIO
     let positiveOk := match rClean with
       | .ok stmt =>
         pinnedOkAddr != defaultTable &&
         hasSub stmt "established by the binding proof verified with it"
       | .error _ => false
     pure (movedBlocked, reqRefused, positiveOk)
-  finally
-    Ix.Cli.BatchVerifier.modeRef.set savedMode
   return do
     itBool "IX-7: custom role table without table bytes refuses fail-closed" missingRefused
     itBool "IX-7: moved String.ofList role refuses without --allow-custom-literal-support" movedRefused

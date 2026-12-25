@@ -1,5 +1,6 @@
 module
 public import Cli
+public import Ix.Ledger.VerifiedExit
 public import Ix.Diagnostics.Report
 public import Ix.Cli.Compression
 public import Ix.Cli.FormalAiur
@@ -39,7 +40,7 @@ public section
 
 namespace Ix.Cli.VerifyCmd
 
-open Ix.Cli.Options Ix.Diagnostics
+open Ix.Cli.Options Ix.Diagnostics Ix.Ledger.VerifiedExit
 
 /-- Emit a typed `VerifyReport`: canonical `IxON` (`E9 0F 00 06`) raw bytes to stdout when
 `ixonMode = true`, otherwise pure human-readable text via `VerifyReport.formatText`. -/
@@ -60,15 +61,16 @@ def emitVerifyReport (ixonMode : Bool) (report : VerifyReport) : IO UInt32 := do
 private def emitVerifyError (ixonMode : Bool) (tool target : String)
     (code : DiagnosticCode) (exitCode : UInt32) (msg : String)
     (hint? : Option String := none) : IO UInt32 := do
-  let outcome : VerifyOutcome := if exitCode == exitUsage then .usageError else .rejected
-  let report := VerifyReport.mkCapped outcome exitCode.toUInt8 tool target none "" #[
+  let nz := (VerifiedExitCode.nonZero exitCode).toUInt32
+  let outcome : VerifyOutcome := if nz == exitUsage then .usageError else .rejected
+  let report := VerifyReport.mkCapped outcome nz.toUInt8 tool target none "" #[
     Diagnostic.mkCapped .error code target msg hint?
   ]
   if ixonMode then
     emitVerifyReport true report
   else
     IO.eprintln s!"verify: {msg}"
-    return exitCode
+    return nz
 
 private def readBytesInput (input : String) : IO ByteArray := do
   if let some addr := Address.fromString input then
@@ -79,7 +81,7 @@ private def readBytesInput (input : String) : IO ByteArray := do
     return bytes
   Compression.readProofFile input
 
-private def verifyL3Inputs (p : Cli.Parsed) : IO UInt32 := do
+private def verifyL3Inputs (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {}) : IO UInt32 := do
   try
     unless p.hasFlag "l3-verifier" && p.hasFlag "l3-verifier-digest" do
       throw <| IO.userError "--l3-verifier and --l3-verifier-digest must be supplied together"
@@ -101,7 +103,7 @@ private def verifyL3Inputs (p : Cli.Parsed) : IO UInt32 := do
       unless expected.all (· == wrapper.claim) do
         throw <| IO.userError "L3 proof does not match the requested environment/manifest"
       let statement ← ClaimPolicy.admit p wrapper.claim (envs := pure tableEnvs)
-        (route := .compressed (devSrs := allowDev))
+        (route := .compressed (devSrs := allowDev)) (vcfg := vcfg)
       let .checkEnv .. := wrapper.claim
         | throw <| IO.userError s!"L3 proof {addr} must bundle a CheckEnv claim"
       unless FormalAggregate.isL3Proof wrapper.proof do
@@ -134,7 +136,7 @@ private def verifyL3Inputs (p : Cli.Parsed) : IO UInt32 := do
 Mode-3a `LinkedClaim` validators `12`/`13`, or `EvalAssumedClaim` validators `10`/`11`)
 paired with `IXAGGR2` aggregate proof(s) or Endpoint 1 `IXSTARK6\0` v3 shrunk STARK
 envelope(s). -/
-def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
+def verifyDynamicInputs (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {}) : IO UInt32 := do
   try
     for flag in #["ixe", "ixes", "shard", "ixc", "record", "structural-above",
         "l3-verifier", "l3-verifier-digest", "binding-proof"] do
@@ -168,8 +170,8 @@ def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
     if inputs.isEmpty then
       throw <| IO.userError "expected an IXAGGR2 aggregate proof or IXSTARK6 shrunk STARK proof file or store address for --dynamic-claim"
     let _ ← ClaimPolicy.admitDynamicBytes p claimBytes linkedEntries?
-      (validatedVkDigests := some validatedVks)
-    let vctx ← FormalAggregate.verifyContext p
+      (validatedVkDigests := some validatedVks) (vcfg := vcfg)
+    let vctx ← FormalAggregate.verifyContext p vcfg
     let uncertifiedNote? : Option String :=
       if vctx.compiledIxvm && vctx.uncertified then
         some "  note: compiled IxVM artifact is uncertified or unpinned (--allow-uncertified-ixvm / --dev-keys); no compiled-IxVM soundness theorem covers this proof"
@@ -181,7 +183,7 @@ def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
       let isShrunk := StarkShrinker.isShrunk proofBytes
       let isZk := isShrunk && (StarkShrinker.aiurEnvelopeIsZk proofBytes == some true)
       let statement ← ClaimPolicy.admitDynamicBytes p claimBytes linkedEntries?
-        (validatedVkDigests := some validatedVks) (route := vctx.route isShrunk isZk)
+        (validatedVkDigests := some validatedVks) (route := vctx.route isShrunk isZk) (vcfg := vcfg)
       if isShrunk then
         let stmtWithNote := match uncertifiedNote? with
           | some note => s!"{note}\n{statement}"
@@ -206,7 +208,8 @@ def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
 
 /-- Verify standalone frontend `ElabClaim` proofs (`Ix.Claim.elab`, `0xF8 0x02`) under
 fail-closed `ClaimPolicy` (`--allow-elab-claim`, rejecting `fullCompiler = true`). -/
-private def verifyStandaloneElabInputs (p : Cli.Parsed) : IO UInt32 := do
+private def verifyStandaloneElabInputs (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {}) :
+    IO UInt32 := do
   try
     let inputs := p.variableArgsAs! String
     if inputs.isEmpty then
@@ -215,9 +218,9 @@ private def verifyStandaloneElabInputs (p : Cli.Parsed) : IO UInt32 := do
       let (addr, wrapper) ← Compression.readProofInput input
       let .elab _ := wrapper.claim
         | throw <| IO.userError s!"proof {addr} states {wrapper.claim}, not an ElabClaim"
-      let (program, certified) ← FormalAiur.verifyElabProofWrapper p wrapper
+      let (program, certified) ← FormalAiur.verifyElabProofWrapper p wrapper vcfg
       let route := ClaimPolicy.Route.compiledFrontend certified program
-      let statement ← ClaimPolicy.admit p wrapper.claim (route := route)
+      let statement ← ClaimPolicy.admit p wrapper.claim (route := route) (vcfg := vcfg)
       let claimDigest := Address.blake3 (Ix.Claim.ser wrapper.claim)
       IO.println s!"ok: frontend proof {addr} ({program}) verifies elab claim {claimDigest}"
       IO.println statement
@@ -228,7 +231,8 @@ private def verifyStandaloneElabInputs (p : Cli.Parsed) : IO UInt32 := do
 
 /-- Verify a paired `--elab-proof <proof>` alongside target typing proof(s) and check
 end-to-end linkage (`elabClaim.outputAddr == checkEnv.root` or `check.const`). -/
-private def verifyPairedElabProof (p : Cli.Parsed) (elabInput : String) : IO (Ixon.ElabClaim × String × String) := do
+private def verifyPairedElabProof (p : Cli.Parsed) (elabInput : String)
+    (vcfg : BatchVerifier.Config := {}) : IO (Ixon.ElabClaim × String × String) := do
   let (elabAddr, elabWrapper) ← Compression.readProofInput elabInput
   let .elab ec := elabWrapper.claim
     | throw <| IO.userError s!"--elab-proof {elabInput} states {elabWrapper.claim}, not an ElabClaim"
@@ -252,9 +256,9 @@ private def verifyPairedElabProof (p : Cli.Parsed) (elabInput : String) : IO (Ix
         throw <| IO.userError s!"--elab-proof {elabAddr} outputAddr {ec.outputAddr} does not match check const {constAddr} in proof {targetAddr}"
     | other =>
       throw <| IO.userError s!"--elab-proof cannot link against non-typing claim {other} in proof {targetAddr}"
-  let (program, certified) ← FormalAiur.verifyElabProofWrapper p elabWrapper
+  let (program, certified) ← FormalAiur.verifyElabProofWrapper p elabWrapper vcfg
   let route := ClaimPolicy.Route.compiledFrontend certified program
-  let stmt ← ClaimPolicy.admit p elabWrapper.claim (route := route)
+  let stmt ← ClaimPolicy.admit p elabWrapper.claim (route := route) (vcfg := vcfg)
   return (ec, program, stmt)
 
 /-- Flags prohibited on release `ix verify` and confined strictly to `ix dev verify`. -/
@@ -266,7 +270,8 @@ def devOnlyVerifyFlags : Array String := #[
   "outer-vk", "outer-vk-digest", "outer-meta", "outer-meta-digest"
 ]
 
-private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool := false) : IO UInt32 := do
+private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool := false)
+    (hooks : BatchVerifier.Hooks := {}) : IO UInt32 := do
   let ixonMode := p.hasFlag "ixon"
   let toolName :=
     if devMode then "ix dev verify"
@@ -295,7 +300,7 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
           "require-theorem", "ixc", "rust-verifier"].any p.hasFlag) || AiurCompression.selected p then
       return ← emitVerifyError ixonMode toolName targetLabel .usage exitUsage
         "--partition-only requires --ixe and --ixes without any proof or verifier mode"
-  BatchVerifier.select p
+  let vcfg := BatchVerifier.Config.select p hooks
   if p.hasFlag BatchVerifier.qrom64Flag && p.hasFlag BatchVerifier.rustFlag then
     return ← emitVerifyError ixonMode toolName targetLabel .usage exitUsage
       s!"--{BatchVerifier.qrom64Flag} cannot be combined with --{BatchVerifier.rustFlag} \
@@ -341,7 +346,10 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
     if (← FormalAiur.devKeysForIxvm p) && FormalAiur.compiledIxvmSelected p then
       IO.eprintln "WARNING: --dev-keys: compiled IxVM (IxVM-C) artifact and verifying key pins \
         are not enforced against tools/formal-aiur.keys; not production-secure"
-  let finishCode (rc : UInt32) (msg : String := "") : IO UInt32 := do
+  let routeExit (id : AcceptPathId) (rc : UInt32) : UInt32 :=
+    (VerifiedExitCode.runPending id (rc == exitOk) rc).toUInt32
+  let finishCode (id : AcceptPathId) (rc : UInt32) (msg : String := "") : IO UInt32 := do
+    let rc := routeExit id rc
     if ixonMode then
       let (outcome, diagCode, sev) :=
         if rc == exitOk then (.accepted, .ok, .info)
@@ -360,7 +368,7 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
     else
       return rc
   if p.hasFlag "dynamic-claim" then
-    return ← finishCode (← verifyDynamicInputs p)
+    return ← finishCode .R40 (← verifyDynamicInputs p vcfg)
   -- Detect standalone ElabClaim proofs (when `--elab-proof` is absent) and dispatch directly to
   -- the certified frontend verifier path before loading any IxVM artifact or key.
   let elabProofFlag? := (p.flag? "elab-proof").map (·.as! String)
@@ -383,25 +391,25 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
         if !allElab then
           return ← emitVerifyError ixonMode toolName targetLabel .usage exitUsage
             "cannot mix ElabClaim proofs and non-ElabClaim proofs in one command (use --elab-proof <elab.proof> <typing.proof> to pair them)"
-        return ← finishCode (← verifyStandaloneElabInputs p)
+        return ← finishCode .R24 (← verifyStandaloneElabInputs p vcfg)
   let pairedElab? : Option (Ixon.ElabClaim × String × String) ← match elabProofFlag? with
     | none => pure none
     | some ep =>
       try
-        pure (some (← verifyPairedElabProof p ep))
+        pure (some (← verifyPairedElabProof p ep vcfg))
       catch error =>
         return ← emitVerifyError ixonMode toolName targetLabel .verifierRejected exitError (toString error)
-  let reportPairedElab (code : UInt32) : IO UInt32 := do
+  let reportPairedElab (id : AcceptPathId) (code : UInt32) : IO UInt32 := do
     if code == exitOk && !ixonMode then
       if let some (ec, program, stmt) := pairedElab? then
         IO.println s!"ok: paired elab proof ({program}) links source {ec.sourceAddr} -> output {ec.outputAddr}"
         IO.println stmt
-    finishCode code
+    finishCode id code
   if p.hasFlag "l3-verifier" || p.hasFlag "l3-verifier-digest" then
     unless legacyMode do
       return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
         "legacy pairing proofs require `ix legacy verify`"
-    return ← finishCode (← verifyL3Inputs p)
+    return ← finishCode .R43 (← verifyL3Inputs p vcfg)
   if AiurCompression.selected p then
     unless legacyMode do
       return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
@@ -413,8 +421,8 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
     let _ ← AiurCompression.options p
   if p.hasFlag "aggregate" then
     if let some ixc := (p.flag? "ixc").map (·.as! String) then
-      return ← reportPairedElab (← CatalogAggregate.verifyCatalog p ixc)
-    return ← reportPairedElab (← FormalAggregate.verify p legacyMode)
+      return ← reportPairedElab .R42 (← CatalogAggregate.verifyCatalog p ixc vcfg)
+    return ← reportPairedElab .R35 (← FormalAggregate.verify p legacyMode vcfg)
   for input in p.variableArgsAs! String do
     if let .ok (addr, wrapper) ← (Compression.readProofInput input).toBaseIO then
       if FormalAggregate.isV7ZkEnvelopeHeader wrapper.proof then
@@ -437,7 +445,7 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
     match ← vctxRef.get with
     | some c => pure c
     | none =>
-      let c ← FormalAggregate.verifyContext p
+      let c ← FormalAggregate.verifyContext p vcfg
       vctxRef.set (some c)
       pure c
   let shrunkRoute (wrapper : Ixon.Proof) : IO ClaimPolicy.Route := do
@@ -447,18 +455,28 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
   let verifyShrunk (addr : Address) (wrapper : Ixon.Proof) (stmt : String) : IO UInt32 := do
     let vctx ← getVerifyCtx
     FormalAggregate.verifyShrunkProofWith p addr wrapper stmt (some vctx)
-  reportPairedElab (← FormalAiur.verify p verifyShrunk (shrunkRoute? := some shrunkRoute))
+  reportPairedElab .R01 (← FormalAiur.verify p verifyShrunk (shrunkRoute? := some shrunkRoute)
+    (vcfg := vcfg))
+
+def runVerifyCmdWith (hooks : BatchVerifier.Hooks) (p : Cli.Parsed) : IO UInt32 :=
+  runVerifyCore p false false hooks
+
+def runDevVerifyCmdWith (hooks : BatchVerifier.Hooks) (p : Cli.Parsed) : IO UInt32 := do
+  IO.eprintln "[DEV — NOT A RELEASE VERIFIER] ix dev verify: non-release developer verifier; bypasses or unpinned keys carry no release soundness theorem."
+  runVerifyCore p false true hooks
+
+def runLegacyVerifyCmdWith (hooks : BatchVerifier.Hooks) (p : Cli.Parsed) : IO UInt32 := do
+  IO.eprintln AiurCompression.legacyPairingNotice
+  runVerifyCore p true false hooks
 
 def runVerifyCmd (p : Cli.Parsed) : IO UInt32 :=
-  runVerifyCore p false false
+  runVerifyCmdWith {} p
 
-def runDevVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
-  IO.eprintln "[DEV — NOT A RELEASE VERIFIER] ix dev verify: non-release developer verifier; bypasses or unpinned keys carry no release soundness theorem."
-  runVerifyCore p false true
+def runDevVerifyCmd (p : Cli.Parsed) : IO UInt32 :=
+  runDevVerifyCmdWith {} p
 
-def runLegacyVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
-  IO.eprintln AiurCompression.legacyPairingNotice
-  runVerifyCore p true false
+def runLegacyVerifyCmd (p : Cli.Parsed) : IO UInt32 :=
+  runLegacyVerifyCmdWith {} p
 
 private def verifySpecificFlags : Array Cli.Flag := #[
   ixonFlag,
@@ -503,9 +521,10 @@ private def legacyVerifyExtraFlags : Array Cli.Flag := #[
 end Ix.Cli.VerifyCmd
 
 open Ix.Cli.VerifyCmd Ix.Cli.Options in
-def verifyCmd : Cli.Cmd :=
+def verifyCmdWith (hooks : Ix.Cli.BatchVerifier.Hooks) : Cli.Cmd :=
+  let handler := runVerifyCmdWith hooks
   withFlags `[Cli|
-    verify VIA runVerifyCmd;
+    verify VIA handler;
     "Verify formal STARK proof(s) against their bundled claims under fail-closed ClaimPolicy and Lean+Rust verification (direct IXAIUR2, aggregate IXAGGR2 requiring --ixe unless --root-only, catalog --aggregate --ixc, shrunk IXSTARK6 v3, or --partition-only). Bypass and prover-chosen-key flags live under `ix dev verify`."
 
     ARGS:
@@ -514,9 +533,13 @@ def verifyCmd : Cli.Cmd :=
      claimPolicyBaseFlags ++ claimPolicyVerifyExtraFlags)
 
 open Ix.Cli.VerifyCmd Ix.Cli.Options in
-def devVerifyCmd : Cli.Cmd :=
+def verifyCmd : Cli.Cmd := verifyCmdWith {}
+
+open Ix.Cli.VerifyCmd Ix.Cli.Options in
+def devVerifyCmdWith (hooks : Ix.Cli.BatchVerifier.Hooks) : Cli.Cmd :=
+  let handler := runDevVerifyCmdWith hooks
   withFlags `[Cli|
-    verify VIA runDevVerifyCmd;
+    verify VIA handler;
     "DEV ONLY (NOT A RELEASE VERIFIER): verify STARK proofs with developer bypass flags (--rust-verifier, --dev-keys, --allow-uncertified-ixvm) or prover-chosen/custom keys (--dynamic-claim, --outer-vk/--outer-meta)."
 
     ARGS:
@@ -526,14 +549,21 @@ def devVerifyCmd : Cli.Cmd :=
      outerVerifyFlags ++ claimPolicyBaseFlags ++ claimPolicyVerifyExtraFlags ++ claimPolicyDevDynamicFlags)
 
 open Ix.Cli.VerifyCmd Ix.Cli.Options in
-def legacyVerifyCmd : Cli.Cmd :=
+def devVerifyCmd : Cli.Cmd := devVerifyCmdWith {}
+
+open Ix.Cli.VerifyCmd Ix.Cli.Options in
+def legacyVerifyCmdWith (hooks : Ix.Cli.BatchVerifier.Hooks) : Cli.Cmd :=
+  let handler := runLegacyVerifyCmdWith hooks
   withFlags `[Cli|
-    verify VIA runLegacyVerifyCmd;
+    verify VIA handler;
     "Verify legacy BN254 / BLS12-381 pairing proofs (--l3-verifier, --aiur-gl, --aiur-chain; not supported in production — see docs/legacy-pairing.md)."
 
     ARGS:
       ...proofs : String; "64-hex store addresses or proof-wrapper file paths to verify."
   ] (legacyVerifyExtraFlags ++ verifySpecificFlags ++ ixvmBackendFlags ++ frontendArtifactFlags ++ aggrBackendFlags ++
      verifierArtifactFlags ++ claimPolicyBaseFlags ++ claimPolicyVerifyExtraFlags)
+
+open Ix.Cli.VerifyCmd Ix.Cli.Options in
+def legacyVerifyCmd : Cli.Cmd := legacyVerifyCmdWith {}
 
 end

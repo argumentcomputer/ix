@@ -36,7 +36,7 @@ def goldilocksOrder : Nat := 0xFFFFFFFF00000001
 def v7HeaderLen : Nat := 141
 def flagFixedOuterShape : UInt8 := 0x01
 def zkLeafSaltBytes : Nat := 64
-def maxBatchShardsFp5 : Nat := 1000
+def maxBatchShardsFp5 : Nat := 4096
 def maxBatchShardsFp6 : Nat := 4096
 
 /-- Supported Goldilocks extension degrees (`Fp^5` / `Fp^6`). -/
@@ -77,11 +77,11 @@ structure V7Params where
   deriving BEq, DecidableEq, Repr, Inhabited
 
 def innerLb3Params : V7Params :=
-  { logBlowup := 3, numQueries := 185, commitPowBits := 0, queryPowBits := 28,
+  { logBlowup := 3, numQueries := 187, commitPowBits := 0, queryPowBits := 28,
     maxLogArity := 1, logFinalPolyLen := 0, capHeight := 0 }
 
 def innerLb4Params : V7Params :=
-  { logBlowup := 4, numQueries := 140, commitPowBits := 0, queryPowBits := 28,
+  { logBlowup := 4, numQueries := 142, commitPowBits := 0, queryPowBits := 28,
     maxLogArity := 1, logFinalPolyLen := 0, capHeight := 0 }
 
 def ep1Lb4Params : V7Params :=
@@ -92,8 +92,8 @@ def meetsCdhz25Floor (p : V7Params) : Bool :=
   p.capHeight == 0 &&
   p.commitPowBits == 0 &&
   p.queryPowBits == 28 &&
-  ((p.logBlowup == 3 && p.maxLogArity == 1 && p.logFinalPolyLen == 0 && p.numQueries ≥ 185) ||
-   (p.logBlowup == 4 && p.maxLogArity == 1 && p.logFinalPolyLen == 0 && p.numQueries ≥ 140) ||
+  ((p.logBlowup == 3 && p.maxLogArity == 1 && p.logFinalPolyLen == 0 && p.numQueries ≥ 187) ||
+   (p.logBlowup == 4 && p.maxLogArity == 1 && p.logFinalPolyLen == 0 && p.numQueries ≥ 142) ||
    (p.logBlowup == 4 && p.maxLogArity == 3 && p.logFinalPolyLen == 8 && p.numQueries ≥ 136))
 
 def validBatchShards (ext : ExtDegree) (shards : Nat) : Bool :=
@@ -104,6 +104,13 @@ theorem locked_presets_meet_cdhz25_floor :
     meetsCdhz25Floor innerLb4Params = true ∧
     meetsCdhz25Floor ep1Lb4Params = true := by
   exact ⟨rfl, rfl, rfl⟩
+
+theorem cdhz25_4096_rejects_185_140_and_4097 :
+    meetsCdhz25Floor { innerLb3Params with numQueries := 185 } = false ∧
+    meetsCdhz25Floor { innerLb4Params with numQueries := 140 } = false ∧
+    validBatchShards .fp5 4096 = true ∧
+    validBatchShards .fp5 4097 = false := by
+  exact ⟨rfl, rfl, rfl, rfl⟩
 
 /-! ## Exact 141-Byte `F9 00` / `F9 02 [0x00, 0x06]` Header Codec -/
 

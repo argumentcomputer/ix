@@ -7,6 +7,13 @@ public import Ix.Cli.Common
 public import Ix.Compile.BinderData
 public import Ix.Compile.KernelAnnotate
 public import Ix.EnvScope
+public import Ix.RoleEvidence
+public import Ix.Address.Admission
+public import IxCK.Kernel.Admission
+public import IxCK.Kernel.Verify.Cached.Reference
+public import Ix.LeanIngress.Collapse
+public import IxCK.Kernel.Verify.Frontend.InModelProjRec
+public import Ix.GraphM
 public section
 
 /-!
@@ -466,12 +473,639 @@ inductive Finalization where
   /-- Not finalized: a constant failed to compile, and a partial artifact was
   not allowed. -/
   | refused
-  /-- `finalize`, `validateFinalized`, `checkCircuitMetaAnon`, or
-  `Ixon.serEnvWithCircuitMeta` failed. -/
+  /-- `finalize`, `validateFinalized`, `checkCircuitMetaAnon`, live R56
+  certification checks, `Ixon.serEnvWithCircuitMeta`, or decoded round-trip
+  verification failed. -/
   | failed (error : String)
   /-- The finalized artifact, after `strip`, and its serialization (including
   any validated §7 circuit-metadata section). -/
   | done (artifact : Ixon.Env) (bytes : ByteArray)
+
+/-! ## Live R56 certification checks (`module`-visible mirror of `Ix.Cert.*`)
+
+`Ix.CompileCertified` is a `module` file (required by all CLI callers), whereas
+`Ix.Cert.CompileCorrect` and `Ix.Cert.RoleClosure` are non-`module` proof files.
+These pure, total definitions execute the exact same boolean/except checks live
+inside `compileAndFinalize`, and `Ix.Cert.CompileWritten` proves their exact
+equality with `Ix.Cert.artifactCheck`, `Ix.Cert.RoleClosure.roleEvidenceCheck`,
+`Ix.Cert.aliasFiberAuditCheck`, and `Ix.Cert.finalizeExtendsCheck`. -/
+
+namespace LiveChecks
+
+open Ix.Kernel Ix.Kernel.Reader
+
+@[expose] def recordAt (ixe : Ixon.Env) (a : Address) : Option Ixon.Constant :=
+  (ixe.consts.get? a).bind (·.get?)
+
+@[expose] def ownerOf (a : Address) (c : Ixon.Constant) : Address :=
+  match c.info with
+  | .dPrj p => p.block
+  | .iPrj p => p.block
+  | .rPrj p => p.block
+  | .cPrj p => p.block
+  | _ => a
+
+@[expose] def keyRoles {md : Ix.Kernel.Mode} (ks : List (Ix.Kernel.Key md)) : List Ix.Kernel.Role :=
+  ks.filterMap fun
+    | .role r => some r
+    | _ => none
+
+@[expose] def groundRoles (r : Ix.Kernel.Role) : List Ix.Kernel.Role :=
+  let k : Ix.Kernel.Key .anon := Ix.Kernel.roleKey r
+  if Ix.Kernel.natOpNames.contains k || Ix.Kernel.natDivModNames.contains k then
+    keyRoles (Ix.Kernel.natOpDeps k)
+  else []
+
+@[expose] def literalRoles (c : Ixon.Constant) : List Ix.Kernel.Role :=
+  let kinds := Ix.Kernel.Reader.literalKinds c
+  keyRoles (if kinds.2 then (Ix.Kernel.Reader.strLitSupportNames : List (Ix.Kernel.Key .anon))
+    else if kinds.1 then Ix.Kernel.Reader.natLitSupportNames else [])
+
+@[expose] def storedRecords (ixe : Ixon.Env) : Array (Address × Ixon.Constant) :=
+  ixe.consts.toArray.filterMap fun (a, lc) => lc.get?.map (a, ·)
+
+@[expose] def artifactRecIndex (ixe : Ixon.Env) : Ix.Kernel.Reader.RecIndex :=
+  Ix.Kernel.Reader.buildIndex (recordAt ixe) (storedRecords ixe)
+
+@[expose] def projAtOf (ixe : Ixon.Env) : Std.HashMap (Ix.Kernel.ConstRef Address) Address :=
+  ixe.consts.fold (init := {}) fun m a lc =>
+    match lc.get? with
+    | some c =>
+      match c.info with
+      | .dPrj p => m.insert (.member p.block p.idx.toNat) a
+      | _ => m
+    | none => m
+
+@[expose] def nameEq : Ix.Name → Ix.Name → Bool
+  | .anonymous h, .anonymous h' => h == h'
+  | .str p s h, .str p' s' h' => h == h' && s == s' && nameEq p p'
+  | .num p i h, .num p' i' h' => h == h' && i == i' && nameEq p p'
+  | _, _ => false
+
+@[expose] def refsOf (ci : Ix.ConstantInfo) : Ix.Set Ix.Name :=
+  (Ix.GraphM.run { consts := {} } .init (Ix.graphConst ci)).1
+
+@[expose] def hasStrLit : Ix.Expr → Bool
+  | .lit (.strVal _) _ => true
+  | .app f a _ => hasStrLit f || hasStrLit a
+  | .lam _ t b _ _ | .forallE _ t b _ _ => hasStrLit t || hasStrLit b
+  | .letE _ t v b _ _ => hasStrLit t || hasStrLit v || hasStrLit b
+  | .mdata _ e _ | .proj _ _ e _ => hasStrLit e
+  | _ => false
+
+@[expose] def hasNatLit : Ix.Expr → Bool
+  | .lit (.natVal _) _ => true
+  | .app f a _ => hasNatLit f || hasNatLit a
+  | .lam _ t b _ _ | .forallE _ t b _ _ => hasNatLit t || hasNatLit b
+  | .letE _ t v b _ _ => hasNatLit t || hasNatLit v || hasNatLit b
+  | .mdata _ e _ | .proj _ _ e _ => hasNatLit e
+  | _ => false
+
+@[expose] def termsOf : Ix.ConstantInfo → List Ix.Expr
+  | .defnInfo v => [v.cnst.type, v.value]
+  | .thmInfo v => [v.cnst.type, v.value]
+  | .opaqueInfo v => [v.cnst.type, v.value]
+  | .recInfo v => v.cnst.type :: v.rules.toList.map (·.rhs)
+  | ci => [ci.getCnst.type]
+
+@[expose] def supportNames (keys : List (Ix.Kernel.Key .source)) : Array Ix.Name :=
+  keys.toArray.map fun k => Ix.Name.fromLeanName (Ix.RoleEvidence.toLeanName k)
+
+@[expose] def literalSupport (ci : Ix.ConstantInfo) : Array Ix.Name :=
+  if (termsOf ci).any hasStrLit then supportNames Ix.Kernel.Reader.strLitSupportNames
+  else if (termsOf ci).any hasNatLit then supportNames Ix.Kernel.Reader.natLitSupportNames
+  else #[]
+
+@[expose] def recursorsByBlock (env : Ix.Environment) : Ix.Map Ix.Name (Array (Ix.Name × Ix.Name)) :=
+  env.consts.fold (init := {}) fun m n ci =>
+    match ci with
+    | .recInfo rv =>
+      match rv.all[0]? with
+      | some first => m.insert first ((m.getD first #[]).push (first, n))
+      | none => m
+    | _ => m
+
+@[expose] def dependencies (recursors : Ix.Map Ix.Name (Array (Ix.Name × Ix.Name)))
+    (ci : Ix.ConstantInfo) : Array Ix.Name :=
+  (refsOf ci).toArray ++ literalSupport ci ++
+    match ci with
+    | .inductInfo v =>
+      v.all ++ match v.all[0]? with
+        | some first => ((recursors.getD first #[]).filter (nameEq ·.1 first)).map (·.2)
+        | none => #[]
+    | .recInfo rv => rv.all
+    | _ => #[]
+
+@[expose] def closureStep (env : Ix.Environment) (recursors : Ix.Map Ix.Name (Array (Ix.Name × Ix.Name))) :
+    Ix.Set Ix.Name × List Ix.Name → (Ix.Set Ix.Name × List Ix.Name) ⊕ Ix.Set Ix.Name
+  | (seen, []) => .inr seen
+  | (seen, n :: todo) =>
+    if seen.contains n then .inl (seen, todo)
+    else match env.consts.get? n with
+      | none => .inl (seen, todo)
+      | some ci => .inl (seen.insert n, (dependencies recursors ci).toList ++ todo)
+
+@[expose] def closure (env : Ix.Environment) (roots : List Ix.Name) : Ix.Environment :=
+  let seen := Id.run (repeatM (fun s => pure (closureStep env (recursorsByBlock env) s)) (∅, roots))
+  { consts := env.consts.filter fun n _ => seen.contains n }
+
+/-! ### `publishedRolesBound`, `publishedAgree`, `evidenceCheck`, `artifactCheck` -/
+
+@[expose] def publishedRolesBound (t : Ix.Kernel.RoleTable) (ixe : Ixon.Env) : Bool :=
+  ixe.named.toList.all fun p =>
+    let n := Ix.LeanIngress.ingressName p.1
+    Ix.Kernel.Role.all.all fun r => if n = r.leanName then t.addressOf? r == some p.2.addr else true
+
+@[expose] def publishedAgree (ixe : Ixon.Env) : Bool :=
+  let addrs := Ix.LeanIngress.sourceAddrs ixe
+  ixe.named.toList.all fun (m, d) => addrs[Ix.LeanIngress.ingressName m]? == some d.addr
+
+@[expose] def tableOf (t : RoleTable) (r : Role) : List (Evidence Address) :=
+  match t.evidence.toList.find? (·.1 == r) with
+  | some (_, es) => es.toList
+  | none => []
+
+@[expose] def proofAddrs (t : RoleTable) (r : Role) : List Address :=
+  (tableOf t r).filterMap fun
+    | .proof a => some a
+    | .defeq => none
+
+@[expose] def bundleRecord (b : Ix.RoleEvidence.Bundle) (a : Address) : Option Ixon.Constant :=
+  (b.records.find? (·.1 == a)).map (·.2)
+
+@[expose] def opRoles : List Role :=
+  [.natPred, .natAdd, .natSub, .natMul, .natPow, .natBeq, .natBle,
+   .natDiv, .natMod, .natGcd, .natLand, .natLor, .natXor, .natShiftLeft, .natShiftRight]
+
+@[expose] def renameKey (ρ : Ix.LeanIngress.FiberMap)
+    (f : Ix.Kernel.Mode.Id .source → Ix.Kernel.Mode.Id .anon) (k : Ix.Kernel.Key .source) :
+    Ix.Kernel.Key .anon :=
+  (Ix.LeanIngress.Key.subst ρ k).map f
+
+@[expose] def tableB (b : Ix.RoleEvidence.Bundle) (c : Ixon.Constant) (univs : Array CLevel) :
+    Array (Except String (Ix.Kernel.Expr .source)) :=
+  c.sharing.foldl (fun t e => t.push (b.conv c univs t e)) (Array.mkEmpty c.sharing.size)
+
+@[expose] def typeOf (b : Ix.RoleEvidence.Bundle) (c : Ixon.Constant) :
+    Except String (Ix.Kernel.Expr .source) :=
+  match c.info with
+  | .defn d =>
+    b.conv c (c.univs.map (Ix.Kernel.Reader.convUniv id))
+      (tableB b c (c.univs.map (Ix.Kernel.Reader.convUniv id))) d.typ
+  | _ => .error "not a definition record"
+
+@[expose] def expectedOf (b : Ix.RoleEvidence.Bundle) (t : RoleTable) (r : Role) :
+    Option (List (Evidence (Key .source × Ix.Kernel.Expr .source))) :=
+  (tableOf t r).mapM fun
+    | .defeq => some .defeq
+    | .proof a => do
+      let c ← bundleRecord b a
+      let n ← b.names[a]?
+      let p ← (b.proofOf c).toOption
+      pure (.proof (Ix.RoleEvidence.ofLeanName n, p))
+
+@[expose] def fallbackStore (preA : Prelude .anon) : Store :=
+  let fm := recordMap (preA.records ++ preA.evidence)
+  fun a => fm[a]?
+
+@[expose] def fullStore (ixe : Ixon.Env) (preA : Prelude .anon) : Store :=
+  let fb := fallbackStore preA
+  fun a => recordAt ixe a <|> fb a
+
+@[expose] def firstBlob (blobs : List (Address × ByteArray)) (x : Address) : Option ByteArray :=
+  (blobs.find? (·.1 == x)).map (·.2)
+
+@[expose] def recordSuccs (ixe : Ixon.Env) (a : Address) : List Address :=
+  match recordAt ixe a with
+  | some c =>
+    (if ownerOf a c = a then [] else [ownerOf a c]) ++
+      c.refs.toList.filter (ixe.consts.contains ·)
+  | none => []
+
+@[expose] def reachStep (ixe : Ixon.Env) (s : Std.HashSet Address) (frontier : List Address) :
+    Std.HashSet Address × List Address :=
+  frontier.foldl (fun acc a =>
+    (recordSuccs ixe a).foldl (fun (acc : Std.HashSet Address × List Address) x =>
+      if acc.1.contains x then acc else (acc.1.insert x, x :: acc.2)) acc) (s, [])
+
+@[expose] def reachLoop (ixe : Ixon.Env) : Nat → Std.HashSet Address → List Address → Std.HashSet Address
+  | 0, s, _ => s
+  | fuel + 1, s, frontier =>
+    if frontier.isEmpty then s
+    else
+      let (s', frontier') := reachStep ixe s frontier
+      reachLoop ixe fuel s' frontier'
+
+@[expose] def reachSeeds (ixe : Ixon.Env) (t : RoleTable) (r : Role) (a : Address) : List Address :=
+  a :: (groundRoles r).filterMap fun s => do
+    let g ← t.addressOf? s
+    if ixe.consts.contains g then some g else none
+
+@[expose] def reachOf (ixe : Ixon.Env) (t : RoleTable) (r : Role) (a : Address) : Std.HashSet Address :=
+  let seeds := reachSeeds ixe t r a
+  reachLoop ixe (ixe.consts.size + 1) (seeds.foldl (·.insert ·) {}) seeds
+
+@[expose] def citedOk (full fb : Store) (roles : Bindings .anon) (bound : List (Role × Address))
+    (inReach : Address → Bool) (rename : Key .source → Key .anon) (x : Address) (n : Lean.Name) : Bool :=
+  match resolve full x with
+  | none => false
+  | some R =>
+    decide (keyOfAddress full roles x = some (rename (Ix.RoleEvidence.ofLeanName n))) &&
+      bound.all (fun e => !decide (resolve full e.2 = some R) || decide (e.2 = x)) &&
+      (inReach x || decide (resolve fb x = some R))
+
+@[expose] def blobOk (ixe : Ixon.Env) (fbBlobs : List (Address × ByteArray)) (x : Address) (bs : ByteArray) : Bool :=
+  (match ixe.blobs.get? x with
+    | none => true
+    | some bs' => decide (bs' = bs)) &&
+    decide (firstBlob fbBlobs x = some bs)
+
+@[expose] def recordOk (ixe : Ixon.Env) (b : Ix.RoleEvidence.Bundle) (full fb : Store)
+    (roles : Bindings .anon) (bound : List (Role × Address)) (fbBlobs : List (Address × ByteArray))
+    (inReach : Address → Bool) (rename : Key .source → Key .anon) (a : Address) : Bool :=
+  match bundleRecord b a with
+  | none => false
+  | some c =>
+    match c.info with
+    | .defn d =>
+      decide (d.kind = .thm) && (fb a == some c) &&
+        (match recordAt ixe a with
+          | none => true
+          | some c' => c' == c) &&
+        (match b.proofOf c, typeOf b c with
+          | .ok p, .ok _ =>
+            match Ix.Kernel.Frontend.lamBody p with
+            | .proj _ _ (.bvar 0) => false
+            | _ => true
+          | _, _ => false) &&
+        c.refs.toList.all (fun x =>
+          (match b.names[x]? with
+            | some n => citedOk full fb roles bound inReach rename x n
+            | none => true) &&
+          (match b.blobs[x]? with
+            | some bs => blobOk ixe fbBlobs x bs
+            | none => true))
+    | _ => false
+
+@[expose] def evidenceCheckB (ixe : Ixon.Env) (t : RoleTable) (b : Ix.RoleEvidence.Bundle)
+    (tA : RoleTable) (preA : Prelude .anon) : Bool :=
+  let fb := fallbackStore preA
+  let full := fullStore ixe preA
+  let roles : Bindings .anon := bindingsOf full tA
+  let bound := tA.bound.toList
+  let ρ := Ix.LeanIngress.fiberAliasAt ixe (Ix.LeanIngress.roleAtMap t)
+  let src := Ix.LeanIngress.sourceAddrs ixe
+  let ba := Ix.LeanIngress.bundleAddrs b
+  let f : Mode.Id .source → Mode.Id .anon := fun n =>
+    match src[n]? with
+    | some a => a
+    | none => (ba[n]?).getD default
+  let rename := renameKey ρ f
+  let ev := Ix.RoleEvidence.quotientEvidence ()
+  Role.all.all (fun r => decide (t.addressOf? r = tA.addressOf? r)) &&
+    opRoles.all (fun r =>
+      decide (expectedOf b tA r = some (ev.of r)) &&
+        (match tA.addressOf? r with
+          | some a => decide (fb a = none) &&
+            (if (recordAt ixe a).isSome then
+              let reach := reachOf ixe t r a
+              let inReach := fun x => reach.contains x && (recordAt ixe x).isSome
+              (proofAddrs tA r).all (recordOk ixe b full fb roles bound preA.blobs inReach rename)
+            else true)
+          | none => true)) &&
+    (preA.records ++ preA.evidence).toList.all (fun (a, _) =>
+      match recordAt ixe a, fb a with
+      | some c', some c => c' == c
+      | _, _ => true)
+
+@[expose] def evidenceCheckOf (bundle : Except String Ix.RoleEvidence.Bundle)
+    (binding : Except String Ix.Kernel.Admission.Binding) (t : RoleTable) (ixe : Ixon.Env) :
+    Except String Unit :=
+  match bundle, binding with
+  | .ok b, .ok bd =>
+    match Ix.Kernel.Admission.admitBinding Address.admissionHash bd with
+    | .ok tA =>
+      match preludeFor tA with
+      | .ok preA =>
+        if evidenceCheckB ixe t b tA preA then .ok ()
+        else .error "evidence check: the quotient bundle does not agree with the role table's evidence on the artifact"
+      | .error e => .error e
+    | .error _ => .error "evidence check: the default binding does not admit"
+  | .error e, _ => .error e
+  | _, .error e => .error e
+
+@[expose] def evidenceCheck (t : RoleTable) (ixe : Ixon.Env) : Except String Unit :=
+  evidenceCheckOf (Ix.RoleEvidence.quotientBundle ()) Ix.Kernel.Admission.defaultBinding t ixe
+
+@[expose] def artifactCheck (t : RoleTable) (ixe : Ixon.Env) : Except String Unit :=
+  if publishedRolesBound t ixe then
+    if publishedAgree ixe then evidenceCheck t ixe
+    else .error "artifact check: two published names with one ingress name are at different addresses"
+  else
+    .error "artifact check: a published role name is not at its role's address in the role table"
+
+/-! ### `roleEvidenceCheck` -/
+
+@[expose] def hintOfString (s : String) : Option ReducibilityHint :=
+  if s = "opaque" then some .opaque
+  else if s = "abbrev" then some .abbrev
+  else ReducibilityHint.regular <$> s.toNat?
+
+@[expose] def hintLookup (records : Array (Address × Ixon.Constant)) (hints : Array (Address × ReducibilityHint)) :
+    ConstRef Address → Option ReducibilityHint :=
+  let projAt : Std.HashMap (ConstRef Address) Address := records.foldl (init := {}) fun m (a, c) =>
+    match c.info with
+    | .dPrj p => m.insert (.member p.block p.idx.toNat) a
+    | _ => m
+  let hintAt : Std.HashMap Address ReducibilityHint := hints.foldl (init := {}) fun m (a, h) => m.insert a h
+  fun r => hintAt[(projAt[r]?).getD r.block]?
+
+@[expose] def prepareClosure (t : RoleTable) (pre : Prelude .anon) (records : Array (Address × Ixon.Constant))
+    (blobs : List (Address × ByteArray)) (hints : Array (Address × ReducibilityHint)) :
+    Except String (Evidences .anon × List (Declaration .anon)) :=
+  match Admission.readStream Address.admissionHash t pre records.toList blobs (hintLookup records hints) with
+  | .ok (ev, decls) => .ok (ev, (Frontend.preparePrelude pre.ix decls).toList)
+  | .error e => .error s!"the role closure does not read: {e}"
+
+@[expose] def definesAll (ds : List (Declaration .anon)) : Bool :=
+  (natDivModNames : List (Key .anon)).all fun k => ds.any fun
+    | .defnDecl cv _ _ => cv.name == k
+    | _ => false
+
+@[expose] def closureCheck (prepared : Except String (Evidences .anon × List (Declaration .anon))) : Bool :=
+  match prepared with
+  | .ok (ev, ds) => definesAll ds && (Cached.checkDecls .verified ev ds.toArray).isOk
+  | .error _ => false
+
+@[expose] def closureRecords : Except String (Array (Address × Ixon.Constant)) :=
+  decodeCommitted "closure" RoleData.closure
+
+@[expose] def closureBlobs : Except String (List (Address × ByteArray)) :=
+  RoleData.closureBlobs.toList.mapM fun (hex, bytes) => do
+    let some a := addressOfHex hex | throw s!"closure blob: bad address {hex}"
+    let some b := bytesOfHex bytes | throw s!"closure blob: bad bytes at {hex}"
+    pure (a, b)
+
+@[expose] def closureHints : Except String (Array (Address × ReducibilityHint)) :=
+  RoleData.closureHints.mapM fun (hex, s) => do
+    let some a := addressOfHex hex | throw s!"closure hint: bad address {hex}"
+    let some h := hintOfString s | throw s!"closure hint: bad hint {s} at {hex}"
+    pure (a, h)
+
+@[expose] def preparedDefault : Except String (Evidences .anon × List (Declaration .anon)) := do
+  let t ← defaultTable
+  let pre ← preludeFor t
+  prepareClosure t pre (← closureRecords) (← closureBlobs) (← closureHints)
+
+@[expose] def fallbackHashed : Bool :=
+  (RoleData.prelude ++ RoleData.evidence).all fun row =>
+    (bytesOfHex row.2).map Address.admissionHash == addressOfHex row.1
+
+@[expose] def admitsOf (bd : Except String Admission.Binding) : Bool :=
+  match bd with
+  | .ok binding => (Admission.admitBinding Address.admissionHash binding).isOk
+  | .error _ => false
+
+@[expose] def defaultAdmits : Bool := admitsOf Admission.defaultBinding
+
+@[expose] def noId : Mode.Id .source → Bool := fun _ => false
+
+@[expose] def exprOk (e : Ix.Kernel.Expr .source) : Bool := (Ix.LeanIngress.Expr.goodBGo noId {} e).1
+
+@[expose] def cvalOk (cv : Ix.Kernel.ConstantVal .source) : Bool :=
+  Ix.LeanIngress.Key.goodB noId cv.name && exprOk cv.type
+
+@[expose] def ruleOk (r : RecRule .source) : Bool :=
+  Ix.LeanIngress.Key.goodB noId r.ctor && exprOk r.rhs &&
+    match r.fire with
+    | .nested _ pins => pins.all exprOk
+    | _ => true
+
+@[expose] def blockOk (b : Ix.Kernel.Frontend.InModel.BlockRec .source) : Bool :=
+  b.types.all (fun t => cvalOk t.cv && t.ctors.all (Ix.LeanIngress.Key.goodB noId)) &&
+    b.ctors.all (fun c => cvalOk c.cv) && b.recs.all (fun r => cvalOk r.cv && r.rules.all ruleOk)
+
+@[expose] def ownerOk (o : Ix.Kernel.Frontend.ProjRecOwner .source) : Bool :=
+  Ix.LeanIngress.Key.goodB noId o.T && Ix.LeanIngress.Key.goodB noId o.ctor &&
+    Ix.LeanIngress.Key.goodB noId o.recName && exprOk o.recType
+
+@[expose] def eraseId : Mode.Id .source → Mode.Id .anon := fun _ => default
+
+@[expose] def fieldAgreeB {α β : Type} [BEq β] (mS : Std.HashMap (Key .source) α) (mA : Std.HashMap (Key .anon) β)
+    (ok : α → Bool) (erase : α → β) : Bool :=
+  mS.toList.all (fun p => Ix.LeanIngress.Key.goodB noId p.1 && ok p.2 && mA[p.1.map eraseId]? == some (erase p.2)) &&
+    mA.toList.all (fun q => mS.toList.any fun p => p.1.map eraseId == q.1)
+
+@[expose] def stateAgreeB (stS : State .source) (stA : State .anon) : Bool :=
+  fieldAgreeB stS.constTypes stA.constTypes (fun v => exprOk v.2) (fun v => (v.1, v.2.mapKeys eraseId)) &&
+    fieldAgreeB stS.heights stA.heights (fun _ => true) id &&
+    fieldAgreeB stS.indBlocks stA.indBlocks blockOk (Ix.Kernel.Frontend.InModel.BlockRec.mapKeys eraseId) &&
+    fieldAgreeB stS.projOwners stA.projOwners ownerOk (Ix.Kernel.Frontend.ProjRecOwner.mapKeys eraseId) &&
+    fieldAgreeB stS.projLevels stA.projLevels (fun _ => true) id &&
+    fieldAgreeB stS.defValues stA.defValues (fun v => exprOk v.2) (fun v => (v.1, v.2.mapKeys eraseId))
+
+@[expose] def preludeAgreeB (preS : Prelude .source) (preA : Prelude .anon) : Bool :=
+  Ix.LeanIngress.declsGoodB noId preS.ix.decls &&
+    preA.ix.decls == preS.ix.decls.map (Ix.Kernel.Declaration.mapKeys eraseId) &&
+    stateAgreeB preS.state preA.state
+
+@[expose] def preludeAgreesOf (tbl : Except String RoleTable) : Bool :=
+  match tbl with
+  | .ok t =>
+    match preludeFor (md := .source) t, preludeFor (md := .anon) t with
+    | .ok preS, .ok preA => preludeAgreeB preS preA
+    | _, _ => false
+  | .error _ => false
+
+@[expose] def preludeAgrees : Bool := preludeAgreesOf defaultTable
+
+@[expose] def roleEvidenceCheck : Bool :=
+  closureCheck preparedDefault && fallbackHashed && defaultAdmits && preludeAgrees
+
+/-! ### `aliasFiberAuditCheck` and `finalizeExtendsCheck` -/
+
+@[expose] def pairAllowedB (allowed : List (Ix.Name × Ix.Name)) (n₁ n₂ : Ix.Name) : Bool :=
+  allowed.any fun p => decide (p.1 = n₁ ∧ p.2 = n₂) || decide (p.1 = n₂ ∧ p.2 = n₁)
+
+@[expose] def optAddrEqB : Option Address → Option Address → Bool
+  | some a₁, some a₂ => a₁.hash.data == a₂.hash.data
+  | _, _ => false
+
+@[expose] def checkStep (b : Bool) (msg : String) : Except String Unit :=
+  if b then .ok () else .error msg
+
+@[expose] def aliasFiberAuditCheck (ixe : Ixon.Env) (sub : Ix.Environment)
+    (allowed : List (Ix.Name × Ix.Name)) : Except String Unit := do
+  let entries := sub.consts.toList
+  checkStep (entries.all fun p₁ =>
+      entries.all fun p₂ =>
+        decide (p₁.1 = p₂.1) ||
+        !optAddrEqB ((ixe.named.get? p₁.1).map (·.addr)) ((ixe.named.get? p₂.1).map (·.addr)) ||
+        pairAllowedB allowed p₁.1 p₂.1)
+    "alias-fiber audit: unrecorded alias-fiber collapse in compiled artifact"
+  checkStep (allowed.all fun p =>
+      !decide (p.1 = p.2) &&
+      entries.any (fun e => decide (e.1 = p.1)) &&
+      entries.any (fun e => decide (e.1 = p.2)) &&
+      optAddrEqB ((ixe.named.get? p.1).map (·.addr)) ((ixe.named.get? p.2).map (·.addr)))
+    "alias-fiber audit: audit entry does not witness an active alias-fiber collapse"
+
+@[expose] def finalizeExtendsCheck (t : Ix.Kernel.RoleTable) (ixe ixeFinal : Ixon.Env) : Except String Unit := do
+  checkStep (ixe.consts.toList.all fun (a, lc) =>
+      match ixeFinal.consts.get? a with
+      | some lc' => lc'.rawBytes.data == lc.rawBytes.data && (lc'.get? == lc.get?)
+      | none => false)
+    "finalize check: an original constant record changed or disappeared"
+  checkStep (ixe.named.toList.all fun (_, d) =>
+      !ixeFinal.consts.contains d.addr || ixe.consts.contains d.addr)
+    "finalize check: a published address absent from original consts was added"
+  checkStep (ixe.consts.toList.all fun (a, lc) =>
+      match lc.get? with
+      | some c => ownerOf a c == a || ixe.consts.contains (ownerOf a c)
+      | none => true)
+    "finalize check: an original projection record's block is missing from original consts"
+  checkStep (ixe.consts.toList.all fun (_, lc) =>
+      match lc.get? with
+      | some c => c.refs.toList.all fun b => !ixeFinal.consts.contains b || ixe.consts.contains b
+      | none => true)
+    "finalize check: an original record references a newly added constant"
+  checkStep (ixeFinal.consts.toList.all fun (p, lc) =>
+      if ixe.consts.contains p then true
+      else match lc.get? with
+        | some c => !ixe.consts.contains (ownerOf p c)
+        | none => true)
+    "finalize check: a newly added projection targets an original block"
+  checkStep (Ix.Kernel.Role.all.all fun s =>
+      match t.addressOf? s with
+      | some b =>
+        if ixeFinal.consts.contains b && !ixe.consts.contains b then
+          (Ix.Kernel.Role.all.all fun r =>
+            if (groundRoles r).contains s then
+              match t.addressOf? r with
+              | some p =>
+                !ixe.consts.contains p &&
+                match recordAt ixeFinal p with
+                | some c => !ixe.consts.contains (ownerOf p c)
+                | none => true
+              | none => true
+            else true) &&
+          (ixe.consts.toList.all fun (_, lc) =>
+            match lc.get? with
+            | some c => !(literalRoles c).contains s
+            | none => true)
+        else true
+      | none => true)
+    "finalize check: a newly added role record introduces a new ground edge from original consts"
+  let idxOld := artifactRecIndex ixe
+  let idxNew := artifactRecIndex ixeFinal
+  checkStep (idxNew.blocks.toList.all fun (a, shapeNew) =>
+      if ixe.consts.contains a then
+        shapeNew.recs.toList.all fun r =>
+          r.block == a ||
+          (ixe.consts.contains r.block &&
+            match idxOld.blocks[a]? with
+            | some shapeOld => shapeOld.recs.toList.any fun r0 => r0.block == r.block
+            | none => false)
+      else true)
+    "finalize check: a newly added recursor attaches to an original inductive block"
+  checkStep (idxOld.blocks.toList.all fun (a, shapeOld) =>
+      if ixe.consts.contains a then
+        shapeOld.recs.toList.all fun r =>
+          r.block == a ||
+          (ixeFinal.consts.contains r.block &&
+            match idxNew.blocks[a]? with
+            | some shapeNew => shapeNew.recs.toList.any fun r0 => r0.block == r.block
+            | none => false)
+      else true)
+    "finalize check: an original recursor edge disappeared"
+  checkStep (ixe.blobs.toList.all fun (a, bs) =>
+      match ixeFinal.blobs.get? a with
+      | some bs' => bs'.data == bs.data
+      | none => false)
+    "finalize check: an original blob changed or disappeared"
+  checkStep (ixe.consts.toList.all fun (_, lc) =>
+      match lc.get? with
+      | some c => c.refs.toList.all fun b => !ixeFinal.blobs.contains b || ixe.blobs.contains b
+      | none => true)
+    "finalize check: an original record references a newly added blob"
+  checkStep (ixe.consts.toList.all fun (a, _) =>
+      ixeFinal.anonHints.get? a == ixe.anonHints.get? a)
+    "finalize check: an original record's reducibility hint changed"
+  let pOld := projAtOf ixe
+  let pNew := projAtOf ixeFinal
+  checkStep (pOld.toList.all fun (r, aOld) =>
+      if ixe.consts.contains r.block then
+        (pNew.get? r == some aOld) &&
+        (ixeFinal.anonHints.get? aOld == ixe.anonHints.get? aOld)
+      else true)
+    "finalize check: an original definition projection hint changed"
+  checkStep (pNew.toList.all fun (r, _) =>
+      if ixe.consts.contains r.block then pOld.contains r else true)
+    "finalize check: a newly added definition projection attaches to an original block"
+  checkStep (ixe.named.toList.all fun (n, d) =>
+      match ixeFinal.named.get? n with
+      | some d' => d'.addr == d.addr
+      | none => false)
+    "finalize check: an original published name changed address or disappeared"
+  let saOld := Ix.LeanIngress.sourceAddrs ixe
+  let saNew := Ix.LeanIngress.sourceAddrs ixeFinal
+  let faOld := Ix.LeanIngress.fiberAliasAt ixe (Ix.LeanIngress.roleAtMap t)
+  let faNew := Ix.LeanIngress.fiberAliasAt ixeFinal (Ix.LeanIngress.roleAtMap t)
+  checkStep (saOld.toList.all fun (x, a) =>
+      (saNew[x]? == some a) &&
+      (Ix.LeanIngress.Key.subst faNew (.id x) == Ix.LeanIngress.Key.subst faOld (.id x)))
+    "finalize check: sourceAddrs or fiberAliasAt changed on an original name"
+  checkStep (publishedRolesBound t ixeFinal)
+    "finalize check: finalized artifact violates PublishedRolesBound"
+  match Ix.RoleEvidence.quotientBundle () with
+  | .error _ => pure ()
+  | .ok b => do
+    checkStep (Ix.LeanIngress.bundleDisjointB ixeFinal b)
+      "finalize check: finalized artifact is not disjoint from the quotient bundle"
+    checkStep ((Ix.LeanIngress.bundleAddrs b).toList.all fun (x, _) =>
+        if saOld[x]?.isNone then saNew[x]?.isNone else true)
+      "finalize check: finalized artifact published a bundle-only name"
+    pure ()
+
+/-! ### Live decoded round-trip equality (`Ixon.deEnvWithCircuitMeta`) -/
+
+@[expose] def envWireEqB (a b : Ixon.Env) : Bool :=
+  a.consts.size == b.consts.size &&
+  a.consts.toList.all (fun (k, lc) =>
+    match b.consts.get? k with
+    | some lc' => lazyConstantPreserved lc lc'
+    | none => false) &&
+  a.blobs.size == b.blobs.size &&
+  a.blobs.toList.all (fun (k, v) => b.blobs.get? k == some v) &&
+  a.anonHints.size == b.anonHints.size &&
+  a.anonHints.toList.all (fun (k, v) => b.anonHints.get? k == some v) &&
+  a.names.size == b.names.size &&
+  a.names.toList.all (fun (k, n) =>
+    match b.names.get? k with
+    | some n' => Ix.Name.beqRaw n n'
+    | none => false) &&
+  a.named.size == b.named.size &&
+  a.named.toList.all (fun (k, d) =>
+    match b.named.getKey? k, b.named.get? k with
+    | some k', some d' => Ix.Name.beqRaw k' k && d' == d
+    | _, _ => false) &&
+  a.comms.size == b.comms.size &&
+  a.comms.toList.all (fun (k, v) => b.comms.get? k == some v) &&
+  a.main == b.main &&
+  a.assumptions.size == b.assumptions.size &&
+  a.assumptions.toList.all (fun x => b.assumptions.contains x) &&
+  a.roleBinding == b.roleBinding &&
+  a.envelopeVersion == b.envelopeVersion
+
+@[expose] def checkDecodedRoundTrip (artifact : Ixon.Env) (cm? : Option Ixon.CircuitMeta)
+    (bytes : ByteArray) : Except String Unit := do
+  let (decoded, cm?') ← Ixon.deEnvWithCircuitMeta bytes
+  unless envWireEqB artifact decoded do
+    throw "live cert check: deEnvWithCircuitMeta env mismatch after serialization"
+  unless cm?' == cm? do
+    throw "live cert check: deEnvWithCircuitMeta §7 circuit_meta mismatch after serialization"
+
+end LiveChecks
 
 /-- **The certified compile, finalized**, as the compile commands run it:
 `compileCertified`; then, unless a constant failed and `allowPartial` is false,
@@ -515,7 +1149,8 @@ def compileAndFinalize (source : Lean.Environment)
     (modeCheck : ModeChecker := noModeChecker)
     (limits : Ix.Kernel.Admission.Limits := Ix.Typing.typingLimits)
     (circuitMeta : CertifiedOut → Ixon.Env → Except String (Option Ixon.CircuitMeta) :=
-      fun _ _ => .ok none) :
+      fun _ _ => .ok none)
+    (allowedAliases : List (Ix.Name × Ix.Name) := []) :
     IO (Except String (CertifiedOut × Finalization)) := do
   let inline := binderData == .inline
   let backend := Ix.RoleBinding.Compile.certifiedBackend workers defaultRoles inline modeCheck
@@ -531,26 +1166,37 @@ def compileAndFinalize (source : Lean.Environment)
     if !allowPartial && !out.failures.isEmpty then return .ok (out, .refused)
     try
       let t0 ← IO.monoMsNow
-      let artifact ← Ix.RoleBinding.Compile.finalize backend source certSource
-        (.plain constants) out.env limits (existing? := out.existing?)
-        (prefetched? := certificates?) (binderData := inline)
-      let tb ← IO.monoMsNow
-      log s!"finalize: {tb - t0}ms, rss {← Ix.Cli.residentSetSize}"
-      let artifact ← match binderData with
+      let baseEnv ← match binderData with
         | .post =>
-          let (artifact, binders) ← IO.ofExcept (Ix.Compile.BinderData.apply artifact)
-          log s!"binder data: {(← IO.monoMsNow) - tb}ms, rss {← Ix.Cli.residentSetSize}; \
+          -- Run `BinderData.apply` BEFORE `finalize` so `finalize` extends the
+          -- already-annotated environment without post-`finalize` re-addressing.
+          let prelim ← if out.env.roleBinding.isSome then pure out.env else
+            Ix.RoleBinding.Compile.finalize backend source certSource
+              (.plain constants) out.env limits (existing? := out.existing?)
+              (prefetched? := certificates?) (binderData := false)
+          let (annotated, binders) ← IO.ofExcept (Ix.Compile.BinderData.apply prelim)
+          log s!"binder data: {(← IO.monoMsNow) - t0}ms, rss {← Ix.Cli.residentSetSize}; \
             {binders.summary}"
-          onBinders binders artifact
-          let undecided := Ix.Compile.KernelAnnotate.undecidedSafe artifact workers
+          onBinders binders annotated
+          let undecided := Ix.Compile.KernelAnnotate.undecidedSafe annotated workers
           unless undecided.isEmpty do
             throw (IO.userError s!"binder data: {undecided.size} safe record(s) with an undecided \
               binder")
-          pure artifact
+          pure annotated
+        | _ => pure out.env
+      let tf ← IO.monoMsNow
+      let artifact ← Ix.RoleBinding.Compile.finalize backend source certSource
+        (.plain constants) baseEnv limits
+        (existing? := if binderData == .post then none else out.existing?)
+        (prefetched? := certificates?) (binderData := inline)
+      let tb ← IO.monoMsNow
+      log s!"finalize: {tb - tf}ms, rss {← Ix.Cli.residentSetSize}"
+      let artifact ← match binderData with
+        | .post => pure artifact
         | .inline =>
           -- the records `finalize` added (support, certificates, evidence) too
           let added : Array (Address × Ixon.LazyConstant) := artifact.consts.fold (init := #[])
-            fun acc a lc => if out.env.consts.contains a then acc else acc.push (a, lc)
+            fun acc a lc => if baseEnv.consts.contains a then acc else acc.push (a, lc)
           let addedUndecided := added.filterMap fun (a, lc) => match lc.get? with
             | some c =>
               if !Ix.Compile.KernelAnnotate.unsafeOrPartial c &&
@@ -573,12 +1219,30 @@ def compileAndFinalize (source : Lean.Environment)
               binder")
           pure artifact
         | .off => pure artifact
+      -- Live R56 `CompileCorrect.finalizedCheckedFull` checks before `strip` and serialization.
+      unless finalizedExtends baseEnv artifact do
+        throw (IO.userError "live cert check: finalizedExtends failed")
+      if !allowPartial && defaultRoles && binderData != .off then
+        let t ← IO.ofExcept Ix.Kernel.Reader.defaultTable
+        unless LiveChecks.roleEvidenceCheck do
+          throw (IO.userError "live cert check: roleEvidenceCheck failed")
+        IO.ofExcept (LiveChecks.artifactCheck t baseEnv)
+        let canon := canonInput out.prepared.toArray workers
+        let roots := out.prepared.map (fun (n, _) => Ix.Name.fromLeanName n)
+        let sub := LiveChecks.closure canon roots
+        match Ix.LeanIngress.checkSourceCollapsedBundledAt baseEnv t sub (Ix.Cert.blocksOf sub) with
+        | .ok _ => pure ()
+        | .error _ =>
+          throw (IO.userError "live cert check: checkSourceCollapsedBundledAt failed")
+        IO.ofExcept (LiveChecks.aliasFiberAuditCheck artifact sub allowedAliases)
+        IO.ofExcept (LiveChecks.finalizeExtendsCheck t baseEnv artifact)
       let cm? ← IO.ofExcept (circuitMeta out artifact)
       IO.ofExcept (validateFinalized out.annotated modeCheck artifact cm?)
       let t1 ← IO.monoMsNow
       let artifact := strip artifact
       IO.ofExcept (checkCircuitMetaAnon artifact cm?)
       let bytes ← IO.ofExcept (Ixon.serEnvWithCircuitMeta artifact cm?)
+      IO.ofExcept (LiveChecks.checkDecodedRoundTrip artifact cm? bytes)
       log s!"serialize ({bytes.size} bytes): {(← IO.monoMsNow) - t1}ms"
       return .ok (out, .done artifact bytes)
     catch e => return .ok (out, .failed e.toString)
