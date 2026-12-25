@@ -56,6 +56,15 @@ open IxOS
 /-- info: 'IxOS.account_slab_quota_enforced' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.account_slab_quota_enforced
 
+/-- info: 'IxOS.grantFsMount_unique' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.grantFsMount_unique
+
+/-- info: 'IxOS.fsMount_revoked_on_exit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.fsMount_revoked_on_exit
+
+/-- info: 'IxOS.fsMount_revoked_on_kill' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.fsMount_revoked_on_kill
+
 /-- info: 'IxOS.killSip_reclaims_all' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.killSip_reclaims_all
 
@@ -578,6 +587,42 @@ def runAll : IO Unit := do
 
   IO.println "ALL IXOS LIVING-RUNTIME TESTS PASSED!"
 
+def runFsTests : IO Unit := do
+  -- Unique `grantFsMount`, `openChanToPeer` (zero SipId leak), and `recvAny` multiplexing
+  let fsAddr := Digest.ofNats 0xF5 1 2 3
+  let pureEntry : EntrySpec :=
+    { targetAddr := fsAddr
+      textOffset := 0
+      kind := .pure
+      params := [.chanSend typePacket]
+      retType := typePacket }
+  let pureMod : CodeModule :=
+    { id := 0, elfHash := Digest.ofNats 0xAA 0xBB 0xCC 0xDD,
+      envRoot := Digest.ofNats 1 2 3 4, targetAddr := fsAddr,
+      codeBase := 0xFFFFFFFFC0001000, textSize := 4096,
+      ring0Admitted := true, entries := [pureEntry] }
+  let fSt0 := MonitorState.init 2 (MemPool.mkUniform 0xFFFF880000000000 65536 8 8)
+  let (fSt1, _) := fSt0.step (.admitCode pureMod)
+  let (fSt2, _) := fSt1.step (.spawnSip 0 1000 0xFFFF880000100000 4096) -- fs sip 0
+  let (fSt3, _) := fSt2.step (.spawnSip 0 1000 0xFFFF880000200000 4096) -- client sip 1
+  let (fSt4, fg1) := fSt3.step (.grantFsMount 0)
+  let (fSt5, fg2) := fSt4.step (.grantFsMount 1) -- second FS mount holder MUST be rejected!
+  let (fSt6, fc0) := fSt5.step (.openChannel 1 0 typePacket 4) -- client 1 -> fs 0 (cid 0)
+  let (fSt7, fc1) := fSt6.step (.openChanToPeer 0 0 false typePacket 4) -- subReq 1 -> 0 (cid 1)
+  let (fSt8, fc2) := fSt7.step (.openChanToPeer 0 0 true typePacket 4)  -- subResp 0 -> 1 (cid 2)
+  let (fSt9, _)   := fSt8.step (.dispatch 0) -- run fs sip 0 on core 0
+  let (fSt10, fr1) := fSt9.step (.recvAny 0 [0, 1] 4) -- parks in blockedRecvAny [0, 1]!
+  let (fSt11, _)  := fSt10.step (.sendWord 1 1 777 typePacket) -- wakes fs sip 0 via cid 1!
+  let (fSt12, fr2) := fSt11.step (.recvAny 0 [0, 1] 4) -- receives from cid 1!
+  let (fSt13, _)  := fSt12.step (.exitSip 0 0) -- revokes fsMountHolder!
+  check "grantFsMount unique + openChanToPeer + recvAny wake/multiplex + revocation on exit"
+    (fg1 == .ok && fg2 == .rejected "fs mount capability already held or sip not live" &&
+     fc0 == .chanOpened 0 && fc1 == .chanOpened 1 && fc2 == .chanOpened 2 &&
+     fr1 == .blockedAny && fr2 == .msgReceivedFrom 1 (.inlineWord 777 typePacket) &&
+     fSt13.fsMountHolder == none)
+
 end IxOSTests
 
-def main : IO Unit := IxOSTests.runAll
+def main : IO Unit := do
+  IxOSTests.runAll
+  IxOSTests.runFsTests

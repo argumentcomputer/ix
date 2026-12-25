@@ -1794,7 +1794,59 @@ theorem blockRecv_wellFormed {sc sc' : SchedState} {sid : SipId} {cid : ChanId}
             split <;> exact hwf.fuelPos r hr }
       · intro r' hr'; obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hr'
         exact ⟨r, hr, by split <;> rfl, by split <;> rfl⟩
-    | runnable | blockedRecv _ | blockedSend _ | exited _ | killed _ =>
+    | runnable | blockedRecv _ | blockedRecvAny _ | blockedSend _ | exited _ | killed _ =>
+      rw [hst] at h; cases h
+
+theorem blockRecvAny_wellFormed {sc sc' : SchedState} {sid : SipId} {cids : List ChanId}
+    (hwf : sc.WellFormed) (h : sc.blockRecvAny sid cids = some sc') :
+    sc'.WellFormed ∧
+    (∀ r ∈ sc'.sips, ∃ r₀ ∈ sc.sips, r₀.id = r.id ∧ r₀.codeId = r.codeId) := by
+  unfold SchedState.blockRecvAny at h
+  cases hf : sc.findSip? sid with
+  | none => rw [hf] at h; cases h
+  | some rec =>
+    rw [hf] at h; dsimp only at h
+    cases hst : rec.state with
+    | running c =>
+      rw [hst] at h; cases h
+      refine ⟨?_, ?_⟩
+      · exact
+        { idsNodup := nodup_map_map hwf.idsNodup (fun r _ => by split <;> rfl)
+          idsLt := by
+            intro r' hr'; obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hr'
+            split <;> exact hwf.idsLt r hr
+          queueNodup := removeFromQueue_nodup hwf.queueNodup sid
+          queueRunnable := by
+            intro x hx
+            obtain ⟨hxq, hne⟩ := (mem_removeFromQueue_iff _ _ _).mp hx
+            obtain ⟨r, hr, hrid, hrst⟩ := hwf.queueRunnable x hxq
+            have hne' : r.id ≠ sid := by rw [hrid]; exact hne
+            refine ⟨r, List.mem_map.mpr ⟨r, hr, by simp [hne']⟩, hrid, hrst⟩
+          coreExcl :=
+            { coreLt := by
+                intro r' hr' c' hc'
+                obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hr'
+                by_cases heq : r.id = sid
+                · simp [heq] at hc'
+                · simp only [beq_false_of_ne heq, Bool.false_eq_true, ↓reduceIte] at hc'
+                  exact hwf.coreExcl.coreLt r hr c' hc'
+              uniquePerCore := by
+                intro r₁' hr₁' r₂' hr₂' c' hc₁ hc₂
+                obtain ⟨r₁, hr₁, rfl⟩ := List.mem_map.mp hr₁'
+                obtain ⟨r₂, hr₂, rfl⟩ := List.mem_map.mp hr₂'
+                by_cases h1 : r₁.id = sid
+                · simp [h1] at hc₁
+                · by_cases h2 : r₂.id = sid
+                  · simp [h2] at hc₂
+                  · simp only [beq_false_of_ne h1, Bool.false_eq_true, ↓reduceIte] at hc₁ ⊢
+                    simp only [beq_false_of_ne h2, Bool.false_eq_true, ↓reduceIte] at hc₂ ⊢
+                    exact hwf.coreExcl.uniquePerCore r₁ hr₁ r₂ hr₂ c' hc₁ hc₂ }
+          fuelPos := by
+            intro r' hr'; obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hr'
+            split <;> exact hwf.fuelPos r hr }
+      · intro r' hr'; obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hr'
+        exact ⟨r, hr, by split <;> rfl, by split <;> rfl⟩
+    | runnable | blockedRecv _ | blockedRecvAny _ | blockedSend _ | exited _ | killed _ =>
       rw [hst] at h; cases h
 
 theorem wakeBlockedRecv_wellFormed (sc : SchedState) (sid : SipId) (cid : ChanId)
@@ -1897,7 +1949,7 @@ theorem wakeChannelClosed_wellFormed (sc : SchedState) (cid : ChanId) (hwf : sc.
         rw [mem_foldl_pushRunnable_iff] at hx
         rcases hx with hq | hw
         · obtain ⟨r, hr, hrid, hrst⟩ := hwf.queueRunnable x hq
-          refine ⟨if r.state == .blockedRecv cid || r.state == .blockedSend cid
+          refine ⟨if r.state.isBlockedOnChan cid
                     then { r with state := .runnable } else r,
             List.mem_map.mpr ⟨r, hr, rfl⟩, ?_, ?_⟩
           · split <;> exact hrid
@@ -1919,14 +1971,14 @@ theorem wakeChannelClosed_wellFormed (sc : SchedState) (cid : ChanId) (hwf : sc.
             intro r₁' hr₁' r₂' hr₂' c hc₁ hc₂
             obtain ⟨r₁, hr₁, rfl⟩ := List.mem_map.mp hr₁'
             obtain ⟨r₂, hr₂, rfl⟩ := List.mem_map.mp hr₂'
-            by_cases h1 : (r₁.state == .blockedRecv cid || r₁.state == .blockedSend cid) = true
+            by_cases h1 : r₁.state.isBlockedOnChan cid = true
             · simp [h1] at hc₁
-            · have h1f : (r₁.state == .blockedRecv cid || r₁.state == .blockedSend cid) = false := by
-                cases hx : (r₁.state == .blockedRecv cid || r₁.state == .blockedSend cid) <;> simp_all
-              by_cases h2 : (r₂.state == .blockedRecv cid || r₂.state == .blockedSend cid) = true
+            · have h1f : r₁.state.isBlockedOnChan cid = false := by
+                cases hx : r₁.state.isBlockedOnChan cid <;> simp_all
+              by_cases h2 : r₂.state.isBlockedOnChan cid = true
               · simp [h2] at hc₂
-              · have h2f : (r₂.state == .blockedRecv cid || r₂.state == .blockedSend cid) = false := by
-                  cases hx : (r₂.state == .blockedRecv cid || r₂.state == .blockedSend cid) <;> simp_all
+              · have h2f : r₂.state.isBlockedOnChan cid = false := by
+                  cases hx : r₂.state.isBlockedOnChan cid <;> simp_all
                 simp only [h1f, h2f, Bool.false_eq_true, ↓reduceIte] at hc₁ hc₂ ⊢
                 exact hwf.coreExcl.uniquePerCore r₁ hr₁ r₂ hr₂ c hc₁ hc₂ }
       fuelPos := by
@@ -2691,6 +2743,291 @@ private theorem foldl_terminateAndReclaim_wellFormed (sips : List SipId) (reason
       exact ⟨hw2, hlen2.trans hlen1⟩
 
 /-! ## 6. Master Soundness & Conservation Theorems (`MonitorState.step`) -/
+
+private theorem openChannel_state_wellFormed {st : MonitorState} {s r : SipId} {ta : Digest}
+    {cap : Nat} {cid : ChanId} {ipc' : ChannelTable}
+    (hwf : st.WellFormed) (ho : st.ipc.openChannel s r ta cap = some (cid, ipc')) :
+    ({ st with ipc := ipc' }).WellFormed ∧ st.mem.slabs.length = st.mem.slabs.length := by
+  obtain ⟨hipc', hcidEq, hchans⟩ := openChannel_wellTyped hwf.ipcOk ho
+  refine ⟨?_, rfl⟩
+  exact
+    { codeIdsNodup := hwf.codeIdsNodup
+      codeHashesNodup := hwf.codeHashesNodup
+      codeIdsLt := hwf.codeIdsLt
+      codeAdmitted := hwf.codeAdmitted
+      sipCodeAdmitted := hwf.sipCodeAdmitted
+      schedOk := hwf.schedOk
+      memOk := hwf.memOk
+      ipcOk := hipc'
+      ownedInTransit := by
+        intro ch hch sid off ta' hp
+        rw [hchans] at hch
+        rcases List.mem_cons.mp hch with rfl | ht
+        · cases hp
+        · exact hwf.ownedInTransit ch ht sid off ta' hp
+      frozenInQueueLive := by
+        intro ch hch aid off ta' hp
+        rw [hchans] at hch
+        rcases List.mem_cons.mp hch with rfl | ht
+        · cases hp
+        · exact hwf.frozenInQueueLive ch ht aid off ta' hp
+      arenaChanRefBalance := by
+        intro a ha ch hch
+        rw [hchans] at hch
+        rcases List.mem_cons.mp hch with rfl | ht
+        · change countOf (.inChannel cid) a.refs = 0
+          rw [countOf_eq_zero_iff_not_mem]
+          intro hm
+          obtain ⟨c₀, hc₀, hc₀id⟩ := hwf.arenaChanRefExists a ha cid hm
+          have hlt := hwf.ipcOk.idsLt c₀ hc₀
+          rw [hc₀id, hcidEq] at hlt
+          exact Nat.lt_irrefl _ hlt
+        · exact hwf.arenaChanRefBalance a ha ch ht
+      arenaChanRefExists := by
+        intro a ha cid' hm
+        obtain ⟨c, hc, hcid'⟩ := hwf.arenaChanRefExists a ha cid' hm
+        exact ⟨c, by rw [hchans]; exact List.mem_cons_of_mem _ hc, hcid'⟩ }
+
+private theorem recvInline_state_wellFormed {st : MonitorState} {receiver : SipId} {cid : ChanId}
+    {val : UInt64} {ta : Digest} {ipc' : ChannelTable}
+    (hwf : st.WellFormed) (hdq : st.ipc.dequeue receiver cid = .msg (.inlineWord val ta) ipc') :
+    ({ st with ipc := ipc' }).WellFormed ∧ st.mem.slabs.length = st.mem.slabs.length := by
+  obtain ⟨hipc', ch, hchMem, rest, hchId, _, hqEq, _, hchans⟩ :=
+    dequeue_wellTyped hwf.ipcOk hdq
+  refine ⟨?_, rfl⟩
+  exact
+    { codeIdsNodup := hwf.codeIdsNodup
+      codeHashesNodup := hwf.codeHashesNodup
+      codeIdsLt := hwf.codeIdsLt
+      codeAdmitted := hwf.codeAdmitted
+      sipCodeAdmitted := hwf.sipCodeAdmitted
+      schedOk := hwf.schedOk
+      memOk := hwf.memOk
+      ipcOk := hipc'
+      ownedInTransit := by
+        intro c' hc' sid off ta' hp
+        rw [hchans] at hc'
+        obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hc'
+        by_cases hceq : c.id = cid
+        · simp only [hceq, beq_self_eq_true, ↓reduceIte] at hp ⊢
+          obtain ⟨hsl, hcnt⟩ := hwf.ownedInTransit ch hchMem sid off ta'
+            (by rw [hqEq]; exact List.mem_cons_of_mem _ hp)
+          refine ⟨hsl, ?_⟩
+          unfold MonitorState.queuedOwnedCount at hcnt ⊢
+          rw [hqEq] at hcnt; simpa using hcnt
+        · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte] at hp ⊢
+          exact hwf.ownedInTransit c hc sid off ta' hp
+      frozenInQueueLive := by
+        intro c' hc' aid off ta' hp
+        rw [hchans] at hc'
+        obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hc'
+        by_cases hceq : c.id = cid
+        · simp only [hceq, beq_self_eq_true, ↓reduceIte] at hp
+          exact hwf.frozenInQueueLive ch hchMem aid off ta'
+            (by rw [hqEq]; exact List.mem_cons_of_mem _ hp)
+        · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte] at hp
+          exact hwf.frozenInQueueLive c hc aid off ta' hp
+      arenaChanRefBalance := by
+        intro a ha c' hc'
+        rw [hchans] at hc'
+        obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hc'
+        by_cases hceq : c.id = cid
+        · simp only [hceq, beq_self_eq_true, ↓reduceIte]
+          have hbal := hwf.arenaChanRefBalance a ha ch hchMem
+          have hcons := queuedFrozenCount_cons_inline ch val ta rest a.id hqEq
+          rw [← hcons]; exact hbal
+        · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]
+          exact hwf.arenaChanRefBalance a ha c hc
+      arenaChanRefExists := by
+        intro a ha cid' hm
+        obtain ⟨c, hc, hcid'⟩ := hwf.arenaChanRefExists a ha cid' hm
+        refine ⟨if c.id == cid then { ch with queue := rest } else c,
+          by rw [hchans]; exact List.mem_map.mpr ⟨c, hc, rfl⟩, ?_⟩
+        by_cases hceq : c.id = cid
+        · simp only [hceq, beq_self_eq_true, ↓reduceIte]; exact hchId.trans (hceq.symm.trans hcid')
+        · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]; exact hcid' }
+
+private theorem recvFrozen_state_wellFormed {st : MonitorState} {receiver : SipId} {cid : ChanId}
+    {aid : ArenaId} {off : Nat} {ta : Digest} {ipc' : ChannelTable} {mem' : MemPool}
+    (hwf : st.WellFormed)
+    (hdq : st.ipc.dequeue receiver cid = .msg (.frozen aid off ta) ipc')
+    (hm : st.mem.moveArenaRef aid (.inChannel cid) (.sip receiver) = some mem') :
+    ({ st with mem := mem', ipc := ipc' }).WellFormed ∧ mem'.slabs.length = st.mem.slabs.length := by
+  obtain ⟨hipc', ch, hchMem, rest, hchId, _, hqEq, _, hchans⟩ :=
+    dequeue_wellTyped hwf.ipcOk hdq
+  obtain ⟨hmem', hslabs, harenas⟩ := moveArenaRef_wellFormed hwf.memOk hm
+  refine ⟨?_, by rw [hslabs]⟩
+  exact
+    { codeIdsNodup := hwf.codeIdsNodup
+      codeHashesNodup := hwf.codeHashesNodup
+      codeIdsLt := hwf.codeIdsLt
+      codeAdmitted := hwf.codeAdmitted
+      sipCodeAdmitted := hwf.sipCodeAdmitted
+      schedOk := hwf.schedOk
+      memOk := hmem'
+      ipcOk := hipc'
+      ownedInTransit := by
+        intro c' hc' sid off' ta' hp
+        rw [hslabs]; rw [hchans] at hc'
+        obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hc'
+        by_cases hceq : c.id = cid
+        · simp only [hceq, beq_self_eq_true, ↓reduceIte] at hp ⊢
+          obtain ⟨hsl, hcnt⟩ := hwf.ownedInTransit ch hchMem sid off' ta'
+            (by rw [hqEq]; exact List.mem_cons_of_mem _ hp)
+          refine ⟨hsl, ?_⟩
+          unfold MonitorState.queuedOwnedCount at hcnt ⊢
+          rw [hqEq] at hcnt; simpa using hcnt
+        · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte] at hp ⊢
+          exact hwf.ownedInTransit c hc sid off' ta' hp
+      frozenInQueueLive := by
+        intro c' hc' aid' off' ta' hp
+        rw [hchans] at hc'
+        obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hc'
+        have hex : ∃ a ∈ st.mem.arenas, a.id = aid' ∧ a.typeAddr = ta' := by
+          by_cases hceq : c.id = cid
+          · simp only [hceq, beq_self_eq_true, ↓reduceIte] at hp
+            exact hwf.frozenInQueueLive ch hchMem aid' off' ta'
+              (by rw [hqEq]; exact List.mem_cons_of_mem _ hp)
+          · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte] at hp
+            exact hwf.frozenInQueueLive c hc aid' off' ta' hp
+        obtain ⟨a, haM, haid', hta'⟩ := hex
+        refine ⟨if a.id == aid then { a with refs := .sip receiver :: eraseFirst (.inChannel cid) a.refs } else a,
+          by rw [harenas]; exact List.mem_map.mpr ⟨a, haM, rfl⟩, ?_, ?_⟩
+        · split <;> exact haid'
+        · split <;> exact hta'
+      arenaChanRefBalance := by
+        intro a' ha' c' hc'
+        rw [harenas] at ha'; rw [hchans] at hc'
+        obtain ⟨a, haM, rfl⟩ := List.mem_map.mp ha'
+        obtain ⟨c, hcM, rfl⟩ := List.mem_map.mp hc'
+        by_cases haeq : a.id = aid <;> by_cases hceq : c.id = cid
+        · have hbal := hwf.arenaChanRefBalance a haM ch hchMem
+          have hcons := queuedFrozenCount_cons_frozen ch aid off ta rest a.id hqEq
+          simp only [haeq, beq_self_eq_true, ↓reduceIte] at hcons
+          simp only [haeq, hceq, beq_self_eq_true, ↓reduceIte]
+          rw [countOf_cons_ne (by intro hEq; cases hEq)]
+          have hchRef : ArenaRef.inChannel ch.id = .inChannel cid := by rw [hchId]
+          rw [hchRef, countOf_eraseFirst_self, ← hchRef]
+          rw [haeq] at hbal
+          omega
+        · simp only [haeq, beq_self_eq_true, ↓reduceIte, beq_false_of_ne hceq,
+            Bool.false_eq_true]
+          rw [countOf_cons_ne (by intro hEq; cases hEq),
+            countOf_eraseFirst_ne (fun hEq => by cases hEq; exact hceq rfl)]
+          simpa [haeq] using hwf.arenaChanRefBalance a haM c hcM
+        · simp only [beq_false_of_ne haeq, Bool.false_eq_true, ↓reduceIte, hceq,
+            beq_self_eq_true]
+          have hbal := hwf.arenaChanRefBalance a haM ch hchMem
+          have hcons := queuedFrozenCount_cons_frozen ch aid off ta rest a.id hqEq
+          have hneB : (aid == a.id) = false := beq_false_of_ne (Ne.symm haeq)
+          simp only [hneB, Bool.false_eq_true, ↓reduceIte, Nat.add_zero] at hcons
+          rw [← hcons]; exact hbal
+        · simp only [beq_false_of_ne haeq, beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]
+          exact hwf.arenaChanRefBalance a haM c hcM
+      arenaChanRefExists := by
+        intro a' ha' cid' hm'
+        rw [harenas] at ha'
+        obtain ⟨a, haM, rfl⟩ := List.mem_map.mp ha'
+        have hmOld : .inChannel cid' ∈ a.refs := by
+          by_cases haeq : a.id = aid
+          · simp only [haeq, beq_self_eq_true, ↓reduceIte, List.mem_cons] at hm'
+            rcases hm' with hEq | ht
+            · cases hEq
+            · exact mem_eraseFirst_subset ht
+          · simp only [beq_false_of_ne haeq, Bool.false_eq_true, ↓reduceIte] at hm'
+            exact hm'
+        obtain ⟨c, hcM, hcid'⟩ := hwf.arenaChanRefExists a haM cid' hmOld
+        refine ⟨if c.id == cid then { ch with queue := rest } else c,
+          by rw [hchans]; exact List.mem_map.mpr ⟨c, hcM, rfl⟩, ?_⟩
+        by_cases hceq : c.id = cid
+        · simp only [hceq, beq_self_eq_true, ↓reduceIte]; exact hchId.trans (hceq.symm.trans hcid')
+        · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]; exact hcid' }
+
+private theorem recvOwned_state_wellFormed {st : MonitorState} {receiver : SipId} {cid : ChanId}
+    {sid : SlabId} {off : Nat} {ta : Digest} {recvCls : Nat}
+    {ipc' : ChannelTable} {mem' : MemPool}
+    (hwf : st.WellFormed)
+    (hdq : st.ipc.dequeue receiver cid = .msg (.owned sid off ta) ipc')
+    (ha : st.mem.attachFromChannel receiver sid cid recvCls = some mem') :
+    ({ st with mem := mem', ipc := ipc' }).WellFormed ∧ mem'.slabs.length = st.mem.slabs.length := by
+  obtain ⟨hipc', ch, hchMem, rest, hchId, _, hqEq, _, hchans⟩ :=
+    dequeue_wellTyped hwf.ipcOk hdq
+  obtain ⟨hmem', hlen, harenas, _, hkeep⟩ := attachFromChannel_wellFormed hwf.memOk ha
+  obtain ⟨⟨sTr0, hsTr0M, hsTr0Id, hsTr0Own⟩, hcnt0⟩ :=
+    hwf.ownedInTransit ch hchMem sid off ta (by rw [hqEq]; exact List.mem_cons_self)
+  have hrestNoSid : ∀ off' ta', Payload.owned sid off' ta' ∉ rest := by
+    intro off' ta' hm
+    have hpos : 0 < MonitorState.queuedOwnedCount { ch with queue := rest } sid :=
+      (queuedOwnedCount_pos_iff _ _).mpr ⟨off', ta', hm⟩
+    unfold MonitorState.queuedOwnedCount at hcnt0 hpos
+    dsimp only at hpos
+    rw [hqEq, List.filter_cons] at hcnt0
+    simp only [beq_self_eq_true, ↓reduceIte, List.length_cons] at hcnt0
+    omega
+  refine ⟨?_, hlen⟩
+  exact
+    { codeIdsNodup := hwf.codeIdsNodup
+      codeHashesNodup := hwf.codeHashesNodup
+      codeIdsLt := hwf.codeIdsLt
+      codeAdmitted := hwf.codeAdmitted
+      sipCodeAdmitted := hwf.sipCodeAdmitted
+      schedOk := hwf.schedOk
+      memOk := hmem'
+      ipcOk := hipc'
+      ownedInTransit := by
+        intro c' hc' sid' off' ta' hp
+        rw [hchans] at hc'
+        obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hc'
+        by_cases hceq : c.id = cid
+        · simp only [hceq, beq_self_eq_true, ↓reduceIte] at hp ⊢
+          have hne : sid' ≠ sid := by
+            intro hEq; subst hEq; exact hrestNoSid off' ta' hp
+          obtain ⟨⟨s, hsM, hsid', ho⟩, hcnt⟩ := hwf.ownedInTransit ch hchMem sid' off' ta'
+            (by rw [hqEq]; exact List.mem_cons_of_mem _ hp)
+          refine ⟨⟨s, hkeep s hsM (by rw [hsid']; exact hne), hsid', ho⟩, ?_⟩
+          unfold MonitorState.queuedOwnedCount at hcnt ⊢
+          rw [hqEq, List.filter_cons] at hcnt
+          have hneB : (sid == sid') = false := beq_false_of_ne (Ne.symm hne)
+          simpa [hneB] using hcnt
+        · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte] at hp ⊢
+          obtain ⟨⟨s, hsM, hsid', ho⟩, hcnt⟩ := hwf.ownedInTransit c hc sid' off' ta' hp
+          have hne : sid' ≠ sid := by
+            intro hEq; subst hEq
+            have hseq := findSlab_unique hwf.memOk hsM hsTr0M (hsid'.trans hsTr0Id.symm)
+            rw [hseq, hsTr0Own] at ho
+            injection ho with hcidEq
+            exact hceq (hcidEq.symm.trans hchId)
+          exact ⟨⟨s, hkeep s hsM (by rw [hsid']; exact hne), hsid', ho⟩, hcnt⟩
+      frozenInQueueLive := by
+        intro c' hc' aid' off' ta' hp
+        rw [harenas]; rw [hchans] at hc'
+        obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hc'
+        by_cases hceq : c.id = cid
+        · simp only [hceq, beq_self_eq_true, ↓reduceIte] at hp
+          exact hwf.frozenInQueueLive ch hchMem aid' off' ta'
+            (by rw [hqEq]; exact List.mem_cons_of_mem _ hp)
+        · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte] at hp
+          exact hwf.frozenInQueueLive c hc aid' off' ta' hp
+      arenaChanRefBalance := by
+        intro a ha c' hc'
+        rw [harenas] at ha; rw [hchans] at hc'
+        obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hc'
+        by_cases hceq : c.id = cid
+        · simp only [hceq, beq_self_eq_true, ↓reduceIte]
+          have hbal := hwf.arenaChanRefBalance a ha ch hchMem
+          have hcons := queuedFrozenCount_cons_owned ch sid off ta rest a.id hqEq
+          rw [← hcons]; exact hbal
+        · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]
+          exact hwf.arenaChanRefBalance a ha c hc
+      arenaChanRefExists := by
+        intro a ha cid' hm
+        rw [harenas] at ha
+        obtain ⟨c, hc, hcid'⟩ := hwf.arenaChanRefExists a ha cid' hm
+        refine ⟨if c.id == cid then { ch with queue := rest } else c,
+          by rw [hchans]; exact List.mem_map.mpr ⟨c, hc, rfl⟩, ?_⟩
+        by_cases hceq : c.id = cid
+        · simp only [hceq, beq_self_eq_true, ↓reduceIte]; exact hchId.trans (hceq.symm.trans hcid')
+        · simp only [beq_false_of_ne hceq, Bool.false_eq_true, ↓reduceIte]; exact hcid' }
 
 /-- **Master Inductive Invariant (`step_preserves_wellFormed_and_slabs`)**:
 Every transition of the executed `MonitorState.step` function preserves
@@ -3836,6 +4173,111 @@ theorem step_preserves_wellFormed_and_slabs {st st' : MonitorState} {req : Monit
     cases hstep
     exact foldl_terminateAndReclaim_wellFormed (st.liveAccountSips account) reason hwf
 
+  | grantFsMount sip =>
+    simp only [MonitorState.step] at hstep
+    split at hstep
+    · cases hstep; exact ⟨hwf, rfl⟩
+    · cases hstep
+      exact ⟨{ codeIdsNodup := hwf.codeIdsNodup
+               codeHashesNodup := hwf.codeHashesNodup
+               codeIdsLt := hwf.codeIdsLt
+               codeAdmitted := hwf.codeAdmitted
+               sipCodeAdmitted := hwf.sipCodeAdmitted
+               schedOk := hwf.schedOk
+               memOk := hwf.memOk
+               ipcOk := hwf.ipcOk
+               ownedInTransit := hwf.ownedInTransit
+               frozenInQueueLive := hwf.frozenInQueueLive
+               arenaChanRefBalance := hwf.arenaChanRefBalance
+               arenaChanRefExists := hwf.arenaChanRefExists }, rfl⟩
+
+  | openChanToPeer caller viaChan senderIsCaller ta cap =>
+    simp only [MonitorState.step] at hstep
+    split at hstep; · cases hstep; exact ⟨hwf, rfl⟩
+    cases hf : st.ipc.find? viaChan with
+    | none => rw [hf] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+    | some ch =>
+      rw [hf] at hstep; dsimp only at hstep
+      split at hstep; · cases hstep; exact ⟨hwf, rfl⟩
+      cases hpeer : (if ch.sender == caller then some ch.receiver
+                     else if ch.receiver == caller then some ch.sender else none) with
+      | none => rw [hpeer] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+      | some peer =>
+        rw [hpeer] at hstep; dsimp only at hstep
+        split at hstep; · cases hstep; exact ⟨hwf, rfl⟩
+        cases ho : st.ipc.openChannel (if senderIsCaller then caller else peer)
+                                      (if senderIsCaller then peer else caller) ta cap with
+        | none => rw [ho] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+        | some pair =>
+          rcases pair with ⟨cid, ipc'⟩
+          rw [ho] at hstep; dsimp only at hstep; cases hstep
+          exact openChannel_state_wellFormed hwf ho
+
+  | recvAny receiver cids recvCls =>
+    simp only [MonitorState.step] at hstep
+    split at hstep; · cases hstep; exact ⟨hwf, rfl⟩
+    cases hfr : MonitorState.findReadyChan? st.ipc receiver cids with
+    | none =>
+      rw [hfr] at hstep; dsimp only at hstep
+      cases hfc : MonitorState.findClosedChan? st.ipc receiver cids with
+      | some cid => rw [hfc] at hstep; dsimp only at hstep; cases hstep; exact ⟨hwf, rfl⟩
+      | none =>
+        rw [hfc] at hstep; dsimp only at hstep
+        cases hb : st.sched.blockRecvAny receiver cids with
+        | none => rw [hb] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+        | some sched' =>
+          rw [hb] at hstep; dsimp only at hstep; cases hstep
+          obtain ⟨hsc', hcode⟩ := blockRecvAny_wellFormed hwf.schedOk hb
+          refine ⟨?_, rfl⟩
+          exact
+            { codeIdsNodup := hwf.codeIdsNodup
+              codeHashesNodup := hwf.codeHashesNodup
+              codeIdsLt := hwf.codeIdsLt
+              codeAdmitted := hwf.codeAdmitted
+              sipCodeAdmitted := by
+                intro r hr
+                obtain ⟨r₀, hr₀, _, hEq⟩ := hcode r hr
+                rw [← hEq]; exact hwf.sipCodeAdmitted r₀ hr₀
+              schedOk := hsc'
+              memOk := hwf.memOk
+              ipcOk := hwf.ipcOk
+              ownedInTransit := hwf.ownedInTransit
+              frozenInQueueLive := hwf.frozenInQueueLive
+              arenaChanRefBalance := hwf.arenaChanRefBalance
+              arenaChanRefExists := hwf.arenaChanRefExists }
+    | some triple =>
+      rcases triple with ⟨cid, payload, ipc'⟩
+      have hdq : st.ipc.dequeue receiver cid = .msg payload ipc' := by
+        rename_i hpre
+        clear hstep hwf hpre
+        induction cids with
+        | nil => cases hfr
+        | cons c cs ih =>
+          unfold MonitorState.findReadyChan? at hfr
+          cases h1 : st.ipc.dequeue receiver c with
+          | msg p₁ ipc₁ => rw [h1] at hfr; cases hfr; exact h1
+          | empty b => rw [h1] at hfr; exact ih hfr
+          | badCapability => rw [h1] at hfr; exact ih hfr
+      rw [hfr] at hstep; dsimp only at hstep
+      cases payload with
+      | inlineWord val ta =>
+        dsimp only at hstep; cases hstep
+        exact recvInline_state_wellFormed hwf hdq
+      | frozen aid off ta =>
+        dsimp only at hstep
+        cases hm : st.mem.moveArenaRef aid (.inChannel cid) (.sip receiver) with
+        | none => rw [hm] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+        | some mem' =>
+          rw [hm] at hstep; dsimp only at hstep; cases hstep
+          exact recvFrozen_state_wellFormed hwf hdq hm
+      | owned sid off ta =>
+        dsimp only at hstep
+        cases ha : st.mem.attachFromChannel receiver sid cid recvCls with
+        | none => rw [ha] at hstep; cases hstep; exact ⟨hwf, rfl⟩
+        | some mem' =>
+          rw [ha] at hstep; dsimp only at hstep; cases hstep
+          exact recvOwned_state_wellFormed hwf hdq ha
+
 /-- Corollary: `MonitorState.step` preserves `MonitorState.WellFormed`. -/
 theorem step_preserves_wellFormed {st st' : MonitorState} {req : MonitorReq} {resp : MonitorResp}
     (hwf : st.WellFormed) (hstep : st.step req = (st', resp)) : st'.WellFormed :=
@@ -4061,6 +4503,39 @@ theorem killSip_reclaims_all {st st' : MonitorState} {sip : SipId} {reason : Kil
     have hnw : s.writableBy sip = false := by
       simp [Slab.writableBy, ho, beq_false_of_ne hne]
     exact hkeep2 s hs1 hnw hnotFr
+
+/-- **Unique Host-Mount `IoCap` (`grantFsMount_unique`)**:
+at most one SIP can hold the Stage 1 Linux host-mount `IoCap` (`fsMountHolder`) at any time;
+any attempt to grant it while already held fails closed with zero state change. -/
+theorem grantFsMount_unique {st : MonitorState} {holder sip : SipId}
+    (hheld : st.fsMountHolder = some holder) :
+    st.step (.grantFsMount sip) = (st, .rejected "fs mount capability already held or sip not live") := by
+  simp [MonitorState.step, hheld]
+
+/-- **Automatic Host-Mount `IoCap` Revocation (`fsMount_revoked_on_exit` / `kill`)**:
+when the SIP holding `fsMountHolder` exits or is killed, the monitor unconditionally revokes
+`fsMountHolder` back to `none`. -/
+theorem fsMount_revoked_on_exit {st st' : MonitorState} {sip : SipId} {code : UInt8}
+    (hheld : st.fsMountHolder = some sip)
+    (hexit : st.step (.exitSip sip code) = (st', .ok)) :
+    st'.fsMountHolder = none := by
+  simp only [MonitorState.step, MonitorState.exitAndReclaim] at hexit
+  cases ht : st.sched.terminateSip sip (.exited code) with
+  | none => rw [ht] at hexit; cases hexit
+  | some sched1 =>
+    rw [ht] at hexit; dsimp only at hexit; cases hexit
+    simp [hheld]
+
+theorem fsMount_revoked_on_kill {st st' : MonitorState} {sip : SipId} {reason : KillReason}
+    (hheld : st.fsMountHolder = some sip)
+    (hkill : st.step (.killSip sip reason) = (st', .ok)) :
+    st'.fsMountHolder = none := by
+  simp only [MonitorState.step, MonitorState.terminateAndReclaim] at hkill
+  cases ht : st.sched.terminateSip sip (.killed reason) with
+  | none => rw [ht] at hkill; cases hkill
+  | some sched1 =>
+    rw [ht] at hkill; dsimp only at hkill; cases hkill
+    simp [hheld]
 
 /-- **Fail-Closed Function Registry (`spawnEntry_unloaded_rejected`)**:
 spawning any `targetAddr` that has not been loaded into the living runtime's Function Registry

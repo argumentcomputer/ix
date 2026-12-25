@@ -38,6 +38,11 @@ def main (args : List String) : IO UInt32 := do
     | "spawn-bidir" :: acc :: aHex :: bHex :: reqHex :: respHex :: cap :: rest =>
       some (s!"SPAWNBIDIR {acc} {aHex} {bHex} {reqHex} {respHex} {cap}" ++
         (if rest.isEmpty then "" else " " ++ String.intercalate " " rest))
+    | ["spawn-fs", acc, fsHex] =>
+      some s!"SPAWNFS {acc} {fsHex}"
+    | "spawn-fs-bidir" :: acc :: clientHex :: fsHex :: reqHex :: respHex :: cap :: rest =>
+      some (s!"SPAWNFSBIDIR {acc} {clientHex} {fsHex} {reqHex} {respHex} {cap}" ++
+        (if rest.isEmpty then "" else " " ++ String.intercalate " " rest))
     | ["ps"] => some "PS"
     | ["memstat"] => some "MEMSTAT"
     | ["kill", sid] => some s!"KILL {sid}"

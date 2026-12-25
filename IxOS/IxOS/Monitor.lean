@@ -42,6 +42,9 @@ structure MonitorState where
   ipc           : ChannelTable
   accounts      : List Account := []
   nextAccountId : Nat := 0
+  /-- Unique Stage 1 host-mount filesystem driver SIP holding Linux `--mount` `IoCap`.
+  All other SIPs are unconditionally refused host-FS `ixos_io` operations (`-EPERM`). -/
+  fsMountHolder : Option SipId := none
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Requests delivered by the platform tender (from CLI/control socket or from running SIPs
@@ -93,6 +96,18 @@ inductive MonitorReq where
       (args : List SpawnArg) (fuelBudget : Nat) (stackBase : UInt64) (stackSize : Nat)
   /-- Tear down every live SIP belonging to `account` and reclaim all of their slabs/refs. -/
   | killAccount (account : AccountId) (reason : KillReason)
+  /-- Bootstrap-only grant of the unique Stage 1 host-mount `IoCap` (`fsMountHolder`) to a
+  live FS Driver SIP. Fails closed if already held or if `sip` is not live. -/
+  | grantFsMount (sip : SipId)
+  /-- Open a typed channel between `caller` and the peer SIP on the opposite end of existing
+  open channel `viaChan` — without ever disclosing either SIP's `SipId`!
+  When `senderIsCaller = true`, opens `caller → peer`; otherwise opens `peer → caller`. -/
+  | openChanToPeer (caller : SipId) (viaChan : ChanId) (senderIsCaller : Bool)
+      (typeAddr : Digest) (capacity : Nat)
+  /-- Multi-channel receive/multiplex across `cids` (all owned by `receiver`): returns the
+  first ready message, or the first closed-empty channel, or parks `receiver` in
+  `SipState.blockedRecvAny cids`. -/
+  | recvAny (receiver : SipId) (cids : List ChanId) (recvCls : Nat)
   deriving BEq, DecidableEq, Repr
 
 /-- Typed monitor responses returned to the tender / calling SIP. -/
@@ -106,8 +121,11 @@ inductive MonitorResp where
   | arenaFrozen (aid : ArenaId)
   | chanOpened (cid : ChanId)
   | msgReceived (payload : Payload)
+  | msgReceivedFrom (cid : ChanId) (payload : Payload)
   | blocked (cid : ChanId)
+  | blockedAny
   | chanClosedEmpty
+  | chanClosedFrom (cid : ChanId)
   | dispatched (sipId : SipId)
   | ok
   | rejected (reason : String)
@@ -236,9 +254,34 @@ def isLiveCaller (st : MonitorState) : Option SipId → Bool
   | none => true
   | some c => st.isLiveSip c
 
+/-- Scan `cids` in order for the first channel owned by `receiver` with a queued message. -/
+def findReadyChan? (ipc : ChannelTable) (receiver : SipId) :
+    List ChanId → Option (ChanId × Payload × ChannelTable)
+  | [] => none
+  | cid :: rest =>
+    match ipc.dequeue receiver cid with
+    | .msg p ipc' => some (cid, p, ipc')
+    | _ => findReadyChan? ipc receiver rest
+
+/-- Scan `cids` in order for the first closed/EOF channel owned by `receiver`. -/
+def findClosedChan? (ipc : ChannelTable) (receiver : SipId) : List ChanId → Option ChanId
+  | [] => none
+  | cid :: rest =>
+    match ipc.dequeue receiver cid with
+    | .empty true => some cid
+    | _ => findClosedChan? ipc receiver rest
+
+/-- Whether every `cid ∈ cids` is a valid channel whose receiver is `receiver`. -/
+def allRecvOwned (ipc : ChannelTable) (receiver : SipId) (cids : List ChanId) : Bool :=
+  cids.all fun cid =>
+    match ipc.find? cid with
+    | some ch => ch.receiver == receiver
+    | none => false
+
 /-- Cleanly exit `sip`, half-closing sender-only non-empty channels so still-live receivers
 can drain already-enqueued replies (e.g. `.pure` typed return values), closing receiver and
-empty channels, and reclaiming all of `sip`'s private slabs and `.sip` arena refs. -/
+empty channels, revoking any held `fsMountHolder` `IoCap`, and reclaiming all of `sip`'s
+private slabs and `.sip` arena refs. -/
 def exitAndReclaim (st : MonitorState) (sip : SipId) (code : UInt8) :
     MonitorState × MonitorResp :=
   match st.sched.terminateSip sip (.exited code) with
@@ -248,11 +291,13 @@ def exitAndReclaim (st : MonitorState) (sip : SipId) (code : UInt8) :
     let sched2 := closedCids.foldl SchedState.wakeChannelClosed sched1
     let mem1 := closedCids.foldl MemPool.reclaimChannel st.mem
     let mem2 := mem1.reclaimSip sip
-    ({ st with sched := sched2, mem := mem2, ipc := ipc' }, .ok)
+    let fs' := if st.fsMountHolder == some sip then none else st.fsMountHolder
+    ({ st with sched := sched2, mem := mem2, ipc := ipc', fsMountHolder := fs' }, .ok)
 
-/-- Terminate `sip` into `finalState`, closing all its channels, reclaiming every
-in-flight exchange slab and `.inChannel` arena ref on those channels, waking any peer
-SIPs blocked on those channels, and reclaiming all private slabs and `.sip` arena refs. -/
+/-- Terminate `sip` into `finalState`, closing all its channels, revoking any held
+`fsMountHolder` `IoCap`, reclaiming every in-flight exchange slab and `.inChannel` arena
+ref on those channels, waking any peer SIPs blocked on those channels, and reclaiming all
+private slabs and `.sip` arena refs. -/
 def terminateAndReclaim (st : MonitorState) (sip : SipId) (finalState : SipState) :
     MonitorState × MonitorResp :=
   match st.sched.terminateSip sip finalState with
@@ -262,7 +307,8 @@ def terminateAndReclaim (st : MonitorState) (sip : SipId) (finalState : SipState
     let sched2 := closedCids.foldl SchedState.wakeChannelClosed sched1
     let mem1 := closedCids.foldl MemPool.reclaimChannel st.mem
     let mem2 := mem1.reclaimSip sip
-    ({ st with sched := sched2, mem := mem2, ipc := ipc' }, .ok)
+    let fs' := if st.fsMountHolder == some sip then none else st.fsMountHolder
+    ({ st with sched := sched2, mem := mem2, ipc := ipc', fsMountHolder := fs' }, .ok)
 
 /-- **Executed IxOS Monitor Transition Function (`Monitor.step`)**:
 total, pure, fail-closed state transition handling every runtime request. -/
@@ -461,6 +507,60 @@ def step (st : MonitorState) (req : MonitorReq) : MonitorState × MonitorResp :=
     let targets := st.liveAccountSips account
     let st' := targets.foldl (fun accSt sid => (accSt.terminateAndReclaim sid (.killed reason)).1) st
     (st', .ok)
+
+  | .grantFsMount sip =>
+    if st.fsMountHolder.isSome || !st.isLiveSip sip then
+      (st, .rejected "fs mount capability already held or sip not live")
+    else
+      ({ st with fsMountHolder := some sip }, .ok)
+
+  | .openChanToPeer caller viaChan senderIsCaller typeAddr capacity =>
+    if !st.isLiveSip caller then (st, .rejected "caller not live")
+    else
+      match st.ipc.find? viaChan with
+      | none => (st, .rejected "unknown via channel")
+      | some ch =>
+        if ch.closed then (st, .rejected "via channel closed")
+        else
+          let peer? :=
+            if ch.sender == caller then some ch.receiver
+            else if ch.receiver == caller then some ch.sender
+            else none
+          match peer? with
+          | none => (st, .rejected "caller does not hold via channel")
+          | some peer =>
+            if !st.isLiveSip peer then (st, .rejected "peer sip not live")
+            else
+              let s := if senderIsCaller then caller else peer
+              let r := if senderIsCaller then peer else caller
+              match st.ipc.openChannel s r typeAddr capacity with
+              | none => (st, .rejected "invalid channel capacity")
+              | some (cid, ipc') => ({ st with ipc := ipc' }, .chanOpened cid)
+
+  | .recvAny receiver cids recvCls =>
+    if !st.isLiveSip receiver || cids.isEmpty || !allRecvOwned st.ipc receiver cids then
+      (st, .rejected "invalid receiver, empty list, or bad channel capability")
+    else
+      match findReadyChan? st.ipc receiver cids with
+      | some (cid, payload, ipc') =>
+        match payload with
+        | .inlineWord _ _ =>
+          ({ st with ipc := ipc' }, .msgReceivedFrom cid payload)
+        | .frozen aid _ _ =>
+          match st.mem.moveArenaRef aid (.inChannel cid) (.sip receiver) with
+          | none => (st, .rejected "internal: missing channel arena ref")
+          | some mem' => ({ st with mem := mem', ipc := ipc' }, .msgReceivedFrom cid payload)
+        | .owned sid _ _ =>
+          match st.mem.attachFromChannel receiver sid cid recvCls with
+          | none => (st, .rejected "receiver quota exceeded, invalid class, or slab not in transit")
+          | some mem' => ({ st with mem := mem', ipc := ipc' }, .msgReceivedFrom cid payload)
+      | none =>
+        match findClosedChan? st.ipc receiver cids with
+        | some cid => (st, .chanClosedFrom cid)
+        | none =>
+          match st.sched.blockRecvAny receiver cids with
+          | some sched' => ({ st with sched := sched' }, .blockedAny)
+          | none => (st, .blockedAny)
 
 /-- Execute a finite sequence of monitor requests, recording every response. -/
 def steps (st : MonitorState) : List MonitorReq → MonitorState × List MonitorResp

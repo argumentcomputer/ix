@@ -12,8 +12,10 @@
  */
 
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/openat2.h>
 #include <poll.h>
 #include <pthread.h>
 #include <sched.h>
@@ -25,6 +27,8 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
@@ -51,6 +55,8 @@ extern void ixos_trampoline_stub_11(void);
 extern void ixos_trampoline_stub_12(void);
 extern void ixos_trampoline_stub_13(void);
 extern void ixos_trampoline_stub_14(void);
+extern void ixos_trampoline_stub_15(void);
+extern void ixos_trampoline_stub_16(void);
 extern void ixos_sip_bootstrap_trampoline(void);
 extern uint64_t ixos_call_ixcc_init(uint64_t fn, uint64_t region, uint64_t size, uint64_t budget);
 extern uint64_t ixos_call_ixcc_step(uint64_t fn, uint64_t region, uint64_t state, uint64_t event,
@@ -78,10 +84,12 @@ extern uint64_t ixos_call_ixcc_pure(uint64_t fn, uint64_t region, const uint64_t
 #define REQ_SPAWN        11u
 #define REQ_KILL_SIP     12u
 #define REQ_LOAD_CODE    13u
-#define REQ_OPEN_CHAN    14u
-#define REQ_SPAWN_TYPED  15u
-#define REQ_CTL_LINE     100u
-#define REQ_SHUTDOWN     255u
+#define REQ_OPEN_CHAN     14u
+#define REQ_SPAWN_TYPED   15u
+#define REQ_IPC_RECV_ANY  16u
+#define REQ_OPEN_CHAN_PEER 17u
+#define REQ_CTL_LINE      100u
+#define REQ_SHUTDOWN      255u
 
 /* Exact layout matching `trampoline.S`! (384 bytes: 14 GPRs + 16 XMMs + stub_or_ret + ret_rip) */
 typedef struct {
@@ -109,6 +117,7 @@ __thread WorkerCtx *ixos_tls_worker __attribute__((tls_model("initial-exec"))) =
 typedef struct {
     bool     active;
     bool     pending_recv;
+    bool     pending_recv_any;
     bool     fuel_debt_pending;
     uint64_t saved_rsp;
     void    *stack_mmap;     /* includes 4 KiB bottom guard page */
@@ -122,6 +131,11 @@ typedef struct {
     uint64_t recv_chan;
     uint64_t recv_cls;
     uint64_t recv_out_ptr;
+    uint64_t recv_any_cids[64];
+    uint64_t recv_any_ncids;
+    uint64_t recv_any_cls;
+    uint64_t recv_any_out_cid;
+    uint64_t recv_any_out_msg;
 } SipExecSlot;
 
 typedef struct RpcSlot {
@@ -150,6 +164,11 @@ static struct {
     uint64_t        fuel_quantum;
     char            socket_path[256];
     char            store_dir[256];
+    int             mount_root_fd;
+    bool            mount_ro;
+    volatile bool   has_fs_holder;
+    volatile uint64_t fs_holder_sip;
+    uint64_t        fs_tmp_seq;
     int             listen_fd;
     pthread_t       ctl_thread;
     volatile bool   shutting_down;
@@ -258,9 +277,323 @@ static void rpc_call(uint32_t kind, uint64_t core_id, uint64_t sip_id,
     pthread_mutex_unlock(&G.mbox_lock);
 }
 
+/* ---------- Stage 1 Capability-Confined Linux Host-FS Backend (`openat2`) ---------- */
+
+static int sys_openat2(int dirfd, const char *path, struct open_how *how) {
+    return (int)syscall(SYS_openat2, dirfd, path, how, sizeof(*how));
+}
+
+/* Fail-closed relative path check (defense-in-depth on top of kernel `RESOLVE_BENEATH`). */
+static bool fs_validate_relpath(const char *raw, char out[512]) {
+    if (!raw) return false;
+    if (raw[0] == '\0' || (raw[0] == '.' && raw[1] == '\0')) {
+        out[0] = '.'; out[1] = '\0';
+        return true;
+    }
+    if (raw[0] == '/') return false;
+    size_t len = 0;
+    size_t comp_start = 0;
+    while (raw[len] != '\0') {
+        unsigned char c = (unsigned char)raw[len];
+        if (len >= 510 || c < 0x20 || c == '\\') return false;
+        if (c == '/') {
+            size_t clen = len - comp_start;
+            if (clen == 0) return false; /* no '//' or trailing '/' */
+            if (clen == 2 && raw[comp_start] == '.' && raw[comp_start + 1] == '.') return false;
+            if (clen == 1 && raw[comp_start] == '.') return false;
+            comp_start = len + 1;
+        }
+        out[len] = (char)c;
+        len++;
+    }
+    size_t last_len = len - comp_start;
+    if (last_len == 0) return false;
+    if (last_len == 2 && raw[comp_start] == '.' && raw[comp_start + 1] == '.') return false;
+    if (last_len == 1 && raw[comp_start] == '.') return false;
+    out[len] = '\0';
+    return true;
+}
+
+/* Open parent directory of `rel` strictly beneath `G.mount_root_fd` via `openat2` and write
+ * the final path component into `leaf`. Rejects `"."` as target leaf. */
+static int fs_open_parent_beneath(const char *rel, int *out_pfd, char leaf[256]) {
+    if (strcmp(rel, ".") == 0) return -EINVAL;
+    const char *slash = strrchr(rel, '/');
+    const char *lptr = slash ? (slash + 1) : rel;
+    size_t llen = strlen(lptr);
+    if (llen == 0 || llen >= 256 || strcmp(lptr, ".") == 0 || strcmp(lptr, "..") == 0)
+        return -EINVAL;
+    memcpy(leaf, lptr, llen + 1);
+
+    char parent[512];
+    if (!slash) {
+        parent[0] = '.'; parent[1] = '\0';
+    } else {
+        size_t plen = (size_t)(slash - rel);
+        if (plen == 0 || plen >= sizeof(parent)) return -EINVAL;
+        memcpy(parent, rel, plen);
+        parent[plen] = '\0';
+    }
+    struct open_how how;
+    memset(&how, 0, sizeof(how));
+    how.flags   = O_RDONLY | O_DIRECTORY | O_CLOEXEC;
+    how.resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS;
+    int pfd = sys_openat2(G.mount_root_fd, parent, &how);
+    if (pfd < 0) return -errno;
+    *out_pfd = pfd;
+    return 0;
+}
+
+typedef struct {
+    char     kind;
+    uint64_t size;
+    char     name[256];
+} FsDirEntry;
+
+static int fs_dir_entry_cmp(const void *a, const void *b) {
+    const FsDirEntry *ea = (const FsDirEntry *)a;
+    const FsDirEntry *eb = (const FsDirEntry *)b;
+    return strcmp(ea->name, eb->name);
+}
+
+static int64_t handle_sip_fs_io(uint64_t sip_id, uint64_t op,
+                                uint64_t a1, uint64_t a2, uint64_t a3) {
+    /* Monitor-enforced capability gate: ONLY the unique `fsMountHolder` SIP may touch `--mount`! */
+    if (!G.has_fs_holder || sip_id != G.fs_holder_sip || G.mount_root_fd < 0) {
+        return -EPERM;
+    }
+
+    if (op == IXOS_IO_FS_STAT) {
+        const char *raw = (const char *)(uintptr_t)a1;
+        struct ixos_fs_stat *out = (struct ixos_fs_stat *)(uintptr_t)a2;
+        if (!raw || !out) return -EINVAL;
+        char rel[512];
+        if (!fs_validate_relpath(raw, rel)) return -EINVAL;
+        struct open_how how;
+        memset(&how, 0, sizeof(how));
+        how.flags   = O_PATH | O_CLOEXEC;
+        how.resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS;
+        int fd = sys_openat2(G.mount_root_fd, rel, &how);
+        if (fd < 0) return -errno;
+        struct stat st;
+        int rc = fstatat(fd, "", &st, AT_EMPTY_PATH);
+        int e = errno;
+        close(fd);
+        if (rc < 0) return -e;
+        out->size = S_ISREG(st.st_mode) ? (uint64_t)st.st_size : 0ULL;
+        out->kind = S_ISDIR(st.st_mode) ? IXOS_FS_KIND_DIR :
+                    (S_ISREG(st.st_mode) ? IXOS_FS_KIND_FILE : 0ULL);
+        out->mtime_ns = (uint64_t)st.st_mtim.tv_sec * 1000000000ULL +
+                        (uint64_t)st.st_mtim.tv_nsec;
+        out->mode = (uint64_t)(st.st_mode & 07777u);
+        return 0;
+    } else if (op == IXOS_IO_FS_READ) {
+        const struct ixos_fs_io_req *req = (const struct ixos_fs_io_req *)(uintptr_t)a1;
+        uint8_t *dst = (uint8_t *)(uintptr_t)a2;
+        uint64_t max_len = a3;
+        if (!req || !req->path || (!dst && max_len > 0)) return -EINVAL;
+        char rel[512];
+        if (!fs_validate_relpath(req->path, rel) || strcmp(rel, ".") == 0) return -EINVAL;
+        uint64_t want = req->len < max_len ? req->len : max_len;
+        if (want > SLAB_BYTES) want = SLAB_BYTES;
+        struct open_how how;
+        memset(&how, 0, sizeof(how));
+        how.flags   = O_RDONLY | O_CLOEXEC;
+        how.resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS;
+        int fd = sys_openat2(G.mount_root_fd, rel, &how);
+        if (fd < 0) return -errno;
+        struct stat st;
+        if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) {
+            int e = S_ISDIR(st.st_mode) ? EISDIR : EINVAL;
+            close(fd);
+            return -e;
+        }
+        size_t got = 0;
+        while (got < (size_t)want) {
+            ssize_t r = pread(fd, dst + got, (size_t)want - got,
+                              (off_t)(req->offset + (uint64_t)got));
+            if (r < 0) {
+                if (errno == EINTR) continue;
+                int e = errno;
+                close(fd);
+                return -e;
+            }
+            if (r == 0) break;
+            got += (size_t)r;
+        }
+        close(fd);
+        return (int64_t)got;
+    } else if (op == IXOS_IO_FS_WRITE) {
+        if (G.mount_ro) return -EROFS;
+        const struct ixos_fs_io_req *req = (const struct ixos_fs_io_req *)(uintptr_t)a1;
+        const uint8_t *src = (const uint8_t *)(uintptr_t)a2;
+        uint64_t len = a3;
+        if (!req || !req->path || (!src && len > 0)) return -EINVAL;
+        if (len > SLAB_BYTES) len = SLAB_BYTES;
+        char rel[512], leaf[256];
+        if (!fs_validate_relpath(req->path, rel)) return -EINVAL;
+        int pfd = -1;
+        int prc = fs_open_parent_beneath(rel, &pfd, leaf);
+        if (prc < 0) return prc;
+
+        if ((req->flags & IXOS_FS_O_ATOMIC) != 0ULL) {
+            /* Copy-on-write atomic replacement: write temp file in same dir, then renameat! */
+            uint64_t seq = __sync_fetch_and_add(&G.fs_tmp_seq, 1ULL);
+            char tmpname[64];
+            snprintf(tmpname, sizeof(tmpname), ".ixos.tmp.%llu.%llu",
+                     (unsigned long long)sip_id, (unsigned long long)seq);
+            struct open_how how;
+            memset(&how, 0, sizeof(how));
+            how.flags   = O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC;
+            how.mode    = 0644;
+            how.resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS;
+            int tfd = sys_openat2(pfd, tmpname, &how);
+            if (tfd < 0) { int e = errno; close(pfd); return -e; }
+            size_t done = 0;
+            while (done < (size_t)len) {
+                ssize_t w = write(tfd, src + done, (size_t)len - done);
+                if (w < 0) {
+                    if (errno == EINTR) continue;
+                    int e = errno;
+                    close(tfd);
+                    (void)unlinkat(pfd, tmpname, 0);
+                    close(pfd);
+                    return -e;
+                }
+                done += (size_t)w;
+            }
+            close(tfd);
+            if (renameat(pfd, tmpname, pfd, leaf) < 0) {
+                int e = errno;
+                (void)unlinkat(pfd, tmpname, 0);
+                close(pfd);
+                return -e;
+            }
+            close(pfd);
+            return (int64_t)done;
+        } else {
+            struct open_how how;
+            memset(&how, 0, sizeof(how));
+            how.flags = O_WRONLY | O_CLOEXEC;
+            if ((req->flags & IXOS_FS_O_CREATE) != 0ULL) { how.flags |= O_CREAT; how.mode = 0644; }
+            if ((req->flags & IXOS_FS_O_TRUNC)  != 0ULL) { how.flags |= O_TRUNC; }
+            how.resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS;
+            int fd = sys_openat2(pfd, leaf, &how);
+            int e0 = errno;
+            close(pfd);
+            if (fd < 0) return -e0;
+            size_t done = 0;
+            while (done < (size_t)len) {
+                ssize_t w = pwrite(fd, src + done, (size_t)len - done,
+                                   (off_t)(req->offset + (uint64_t)done));
+                if (w < 0) {
+                    if (errno == EINTR) continue;
+                    int e = errno;
+                    close(fd);
+                    return -e;
+                }
+                done += (size_t)w;
+            }
+            close(fd);
+            return (int64_t)done;
+        }
+    } else if (op == IXOS_IO_FS_READDIR) {
+        const char *raw = (const char *)(uintptr_t)a1;
+        char *dst = (char *)(uintptr_t)a2;
+        uint64_t max_len = a3;
+        if (!raw || !dst || max_len == 0) return -EINVAL;
+        if (max_len > SLAB_BYTES) max_len = SLAB_BYTES;
+        char rel[512];
+        if (!fs_validate_relpath(raw, rel)) return -EINVAL;
+        struct open_how how;
+        memset(&how, 0, sizeof(how));
+        how.flags   = O_RDONLY | O_DIRECTORY | O_CLOEXEC;
+        how.resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS;
+        int fd = sys_openat2(G.mount_root_fd, rel, &how);
+        if (fd < 0) return -errno;
+        DIR *d = fdopendir(fd);
+        if (!d) { int e = errno; close(fd); return -e; }
+        FsDirEntry *ents = (FsDirEntry *)malloc(512 * sizeof(FsDirEntry));
+        if (!ents) { closedir(d); return -ENOMEM; }
+        size_t nent = 0;
+        struct dirent *de;
+        while ((de = readdir(d)) != NULL && nent < 512) {
+            if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+            if (strncmp(de->d_name, ".ixos.tmp.", 10) == 0) continue;
+            struct stat st;
+            if (fstatat(dirfd(d), de->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
+            char k = 0;
+            if (S_ISREG(st.st_mode)) k = 'F';
+            else if (S_ISDIR(st.st_mode)) k = 'D';
+            else continue; /* skip symlinks, FIFOs, sockets, device nodes */
+            ents[nent].kind = k;
+            ents[nent].size = (k == 'F') ? (uint64_t)st.st_size : 0ULL;
+            snprintf(ents[nent].name, sizeof(ents[nent].name), "%s", de->d_name);
+            nent++;
+        }
+        closedir(d);
+        qsort(ents, nent, sizeof(FsDirEntry), fs_dir_entry_cmp);
+        size_t pos = 0;
+        for (size_t i = 0; i < nent; i++) {
+            int wn = snprintf(dst + pos, (size_t)max_len - pos, "%c %llu %s\n",
+                              ents[i].kind, (unsigned long long)ents[i].size, ents[i].name);
+            if (wn <= 0 || pos + (size_t)wn >= (size_t)max_len) break;
+            pos += (size_t)wn;
+        }
+        if (pos < (size_t)max_len) dst[pos] = '\0';
+        free(ents);
+        return (int64_t)pos;
+    } else if (op == IXOS_IO_FS_MKDIR) {
+        if (G.mount_ro) return -EROFS;
+        const char *raw = (const char *)(uintptr_t)a1;
+        char rel[512], leaf[256];
+        if (!fs_validate_relpath(raw, rel)) return -EINVAL;
+        int pfd = -1;
+        int prc = fs_open_parent_beneath(rel, &pfd, leaf);
+        if (prc < 0) return prc;
+        int rc = mkdirat(pfd, leaf, 0755);
+        int e = errno;
+        close(pfd);
+        return (rc < 0) ? -e : 0;
+    } else if (op == IXOS_IO_FS_UNLINK) {
+        if (G.mount_ro) return -EROFS;
+        const char *raw = (const char *)(uintptr_t)a1;
+        uint64_t flags = a2;
+        char rel[512], leaf[256];
+        if (!fs_validate_relpath(raw, rel)) return -EINVAL;
+        int pfd = -1;
+        int prc = fs_open_parent_beneath(rel, &pfd, leaf);
+        if (prc < 0) return prc;
+        int rc = unlinkat(pfd, leaf, (flags != 0ULL) ? AT_REMOVEDIR : 0);
+        int e = errno;
+        close(pfd);
+        return (rc < 0) ? -e : 0;
+    } else if (op == IXOS_IO_FS_RENAME) {
+        if (G.mount_ro) return -EROFS;
+        const char *raw1 = (const char *)(uintptr_t)a1;
+        const char *raw2 = (const char *)(uintptr_t)a2;
+        char rel1[512], rel2[512], leaf1[256], leaf2[256];
+        if (!fs_validate_relpath(raw1, rel1) || !fs_validate_relpath(raw2, rel2)) return -EINVAL;
+        int pfd1 = -1, pfd2 = -1;
+        int r1 = fs_open_parent_beneath(rel1, &pfd1, leaf1);
+        if (r1 < 0) return r1;
+        int r2 = fs_open_parent_beneath(rel2, &pfd2, leaf2);
+        if (r2 < 0) { close(pfd1); return r2; }
+        int rc = renameat(pfd1, leaf1, pfd2, leaf2);
+        int e = errno;
+        close(pfd1);
+        close(pfd2);
+        return (rc < 0) ? -e : 0;
+    }
+    return -ENOSYS;
+}
+
 /* Handle `ixos_io` locally on worker core without stalling the Monitor thread. */
 static int64_t handle_sip_io(uint64_t sip_id, uint64_t core_id,
                              uint64_t op, uint64_t fd, uint64_t buf_ptr, uint64_t len) {
+    if (op >= IXOS_IO_FS_STAT && op <= IXOS_IO_FS_RENAME) {
+        return handle_sip_fs_io(sip_id, op, fd, buf_ptr, len);
+    }
     if (op == IXOS_IO_READ) {
         if (fd != 0) return -EBADF;
         if (!buf_ptr || len == 0) return 0;
@@ -381,10 +714,19 @@ static void *worker_thread_main(void *arg) {
         }
         uint64_t sip_rsp = slot->saved_rsp;
         bool retry_recv = slot->pending_recv;
+        bool retry_recv_any = slot->pending_recv_any;
         bool debt_pending = slot->fuel_debt_pending;
         uint64_t r_chan = slot->recv_chan;
         uint64_t r_cls  = slot->recv_cls;
         uint64_t r_out  = slot->recv_out_ptr;
+        uint64_t ra_cids[64];
+        uint64_t ra_ncids = slot->recv_any_ncids;
+        uint64_t ra_cls   = slot->recv_any_cls;
+        uint64_t ra_ocid  = slot->recv_any_out_cid;
+        uint64_t ra_omsg  = slot->recv_any_out_msg;
+        if (retry_recv_any && ra_ncids > 0 && ra_ncids <= 64) {
+            memcpy(ra_cids, slot->recv_any_cids, (size_t)ra_ncids * sizeof(uint64_t));
+        }
         pthread_mutex_unlock(&G.sip_lock);
 
         /* Deficit round-robin debt carry: if a heavy block overshot multiple quanta
@@ -433,6 +775,35 @@ static void *worker_thread_main(void *arg) {
             f->stub_or_ret = (uint64_t)st_code;
             pthread_mutex_lock(&G.sip_lock);
             slot->pending_recv = false;
+            pthread_mutex_unlock(&G.sip_lock);
+        }
+
+        /* If SIP was parked in blockedRecvAny and just woke up, retry recvAny! */
+        if (retry_recv_any) {
+            int64_t st_code = 0;
+            uint64_t r0 = 0, r1 = 0, r2 = 0;
+            rpc_call(REQ_IPC_RECV_ANY, w->core_id, sip_id,
+                     ra_cls, 0, 0, 0, 0, 0,
+                     (const uint8_t *)ra_cids, (size_t)(ra_ncids * 8ULL),
+                     &st_code, &r0, &r1, &r2, NULL);
+            if (st_code == 1) {
+                continue;
+            }
+            SipFrame *f = (SipFrame *)(uintptr_t)sip_rsp;
+            if (st_code == 0) {
+                if (ra_ocid != 0) *(uint64_t *)(uintptr_t)ra_ocid = (r0 >> 8);
+                if (ra_omsg != 0) {
+                    struct ixos_msg *m = (struct ixos_msg *)(uintptr_t)ra_omsg;
+                    m->kind = r0 & 0xFFULL;
+                    m->value = r1;
+                    m->handle = r2;
+                }
+            } else if (st_code == -104) {
+                if (ra_ocid != 0) *(uint64_t *)(uintptr_t)ra_ocid = r0;
+            }
+            f->stub_or_ret = (uint64_t)st_code;
+            pthread_mutex_lock(&G.sip_lock);
+            slot->pending_recv_any = false;
             pthread_mutex_unlock(&G.sip_lock);
         }
 
@@ -668,6 +1039,68 @@ static void *worker_thread_main(void *arg) {
                 frame->stub_or_ret = (st_code == 0) ? child_sid : (uint64_t)st_code;
                 break;
             }
+            case 15: { /* ixos_ipc_recv_any(cids, ncids, recv_cls, out_cid, out_msg) */
+                uint64_t cids_ptr = frame->rdi;
+                uint64_t ncids    = frame->rsi;
+                uint64_t r_cls    = frame->rdx;
+                uint64_t out_cid  = frame->rcx;
+                uint64_t out_msg  = frame->r8;
+                if (cids_ptr == 0 || ncids == 0 || ncids > 64) {
+                    frame->stub_or_ret = (uint64_t)(-EINVAL);
+                    break;
+                }
+                uint64_t cids_copy[64];
+                memcpy(cids_copy, (const void *)(uintptr_t)cids_ptr, (size_t)ncids * 8ULL);
+                /* Publish saved frame & watch set BEFORE REQ_IPC_RECV_ANY (race-free wakeup!). */
+                pthread_mutex_lock(&G.sip_lock);
+                slot->saved_rsp = sip_rsp;
+                slot->pending_recv_any = true;
+                memcpy(slot->recv_any_cids, cids_copy, (size_t)ncids * 8ULL);
+                slot->recv_any_ncids   = ncids;
+                slot->recv_any_cls     = r_cls;
+                slot->recv_any_out_cid = out_cid;
+                slot->recv_any_out_msg = out_msg;
+                pthread_mutex_unlock(&G.sip_lock);
+
+                int64_t st_code = 0;
+                uint64_t r0 = 0, r1 = 0, r2 = 0;
+                rpc_call(REQ_IPC_RECV_ANY, w->core_id, sip_id,
+                         r_cls, 0, 0, 0, 0, 0,
+                         (const uint8_t *)cids_copy, (size_t)ncids * 8ULL,
+                         &st_code, &r0, &r1, &r2, NULL);
+                if (st_code == 1) {
+                    keep_running = false;
+                } else {
+                    pthread_mutex_lock(&G.sip_lock);
+                    slot->pending_recv_any = false;
+                    pthread_mutex_unlock(&G.sip_lock);
+                    if (st_code == 0) {
+                        if (out_cid != 0) *(uint64_t *)(uintptr_t)out_cid = (r0 >> 8);
+                        if (out_msg != 0) {
+                            struct ixos_msg *m = (struct ixos_msg *)(uintptr_t)out_msg;
+                            m->kind = r0 & 0xFFULL;
+                            m->value = r1;
+                            m->handle = r2;
+                        }
+                    } else if (st_code == -104) {
+                        if (out_cid != 0) *(uint64_t *)(uintptr_t)out_cid = r0;
+                    }
+                    frame->stub_or_ret = (uint64_t)st_code;
+                }
+                break;
+            }
+            case 16: { /* ixos_open_chan_peer(via_chan, sender_is_caller, type_addr_ptr, cap) */
+                int64_t st_code = -EINVAL;
+                uint64_t chan_id = 0;
+                if (frame->rdx != 0) {
+                    rpc_call(REQ_OPEN_CHAN_PEER, w->core_id, sip_id,
+                             frame->rdi, frame->rsi, frame->rcx, 0, 0, 0,
+                             (const uint8_t *)(uintptr_t)frame->rdx, 32,
+                             &st_code, &chan_id, NULL, NULL, NULL);
+                }
+                frame->stub_or_ret = (st_code == 0) ? chan_id : (uint64_t)st_code;
+                break;
+            }
             case 8: /* ixos_exit(code) */
             default: {
                 rpc_call(REQ_EXIT_SIP, w->core_id, sip_id, frame->rdi, 0, 0, 0, 0, 0, NULL, 0,
@@ -726,15 +1159,16 @@ static void *ctl_thread_main(void *arg) {
 }
 
 static void populate_trampoline_page(uint8_t *page) {
-    void (*targets[15])(void) = {
+    void (*targets[17])(void) = {
         ixos_trampoline_stub_0, ixos_trampoline_stub_1, ixos_trampoline_stub_2,
         ixos_trampoline_stub_3, ixos_trampoline_stub_4, ixos_trampoline_stub_5,
         ixos_trampoline_stub_6, ixos_trampoline_stub_7, ixos_trampoline_stub_8,
         ixos_trampoline_stub_9, ixos_trampoline_stub_10, ixos_trampoline_stub_11,
-        ixos_trampoline_stub_12, ixos_trampoline_stub_13, ixos_trampoline_stub_14
+        ixos_trampoline_stub_12, ixos_trampoline_stub_13, ixos_trampoline_stub_14,
+        ixos_trampoline_stub_15, ixos_trampoline_stub_16
     };
     memset(page, 0x90, 4096);
-    for (int i = 0; i < 15; i++) {
+    for (int i = 0; i < 17; i++) {
         uint8_t *slot = page + 16 * i;
         uint64_t addr = (uint64_t)(uintptr_t)targets[i];
         /* movabs rax, addr (48 B8 <8B>); jmp rax (FF E0) */
@@ -764,6 +1198,7 @@ LEAN_EXPORT lean_obj_res ixos_tender_start(uint64_t num_cores, uint64_t num_slab
     G.num_cores = num_cores;
     G.num_slabs = num_slabs;
     G.fuel_quantum = 4096ULL;
+    G.mount_root_fd = -1;
     G.listen_fd = -1;
     const char *sdir = lean_string_cstr(store_dir_obj);
     if (sdir && sdir[0] != '\0') {
@@ -839,6 +1274,24 @@ fail: ;
 
 LEAN_EXPORT lean_obj_res ixos_tender_set_fuel_quantum(uint64_t quantum) {
     G.fuel_quantum = (quantum > 0ULL) ? quantum : 1ULL;
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+LEAN_EXPORT lean_obj_res ixos_tender_set_mount(b_lean_obj_arg mount_dir_obj, uint8_t read_only) {
+    const char *mdir = lean_string_cstr(mount_dir_obj);
+    if (!mdir || mdir[0] == '\0') return lean_io_result_mk_ok(lean_box(0));
+    int fd = open(mdir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return lean_io_result_mk_ok(lean_box(0));
+    if (G.mount_root_fd >= 0) close(G.mount_root_fd);
+    G.mount_root_fd = fd;
+    G.mount_ro = (read_only != 0);
+    return lean_io_result_mk_ok(lean_box(1));
+}
+
+LEAN_EXPORT lean_obj_res ixos_tender_set_fs_holder(uint8_t has_holder, uint64_t sip_id) {
+    G.fs_holder_sip = sip_id;
+    __sync_synchronize();
+    G.has_fs_holder = (has_holder != 0);
     return lean_io_result_mk_ok(lean_box(0));
 }
 
@@ -2618,6 +3071,7 @@ LEAN_EXPORT lean_obj_res ixos_tender_prepare_sip(uint64_t sip_id, uint64_t entry
     if (slot->arg_blob) free(slot->arg_blob);
     slot->active = true;
     slot->pending_recv = false;
+    slot->pending_recv_any = false;
     slot->fuel_debt_pending = false;
     slot->saved_rsp = (uint64_t)(uintptr_t)f;
     slot->stack_mmap = mem;
@@ -2637,6 +3091,7 @@ LEAN_EXPORT lean_obj_res ixos_tender_destroy_sip(uint64_t sip_id) {
         pthread_mutex_lock(&G.sip_lock);
         G.sips[sip_id].active = false;
         G.sips[sip_id].pending_recv = false;
+        G.sips[sip_id].pending_recv_any = false;
         G.sips[sip_id].fuel_debt_pending = false;
         pthread_mutex_unlock(&G.sip_lock);
     }
@@ -2702,6 +3157,10 @@ LEAN_EXPORT lean_obj_res ixos_tender_stop(lean_obj_arg u) {
             free(G.sips[i].pending_spawn_blob);
             G.sips[i].pending_spawn_blob = NULL;
         }
+    }
+    if (G.mount_root_fd >= 0) {
+        close(G.mount_root_fd);
+        G.mount_root_fd = -1;
     }
     if (G.socket_path[0] != '\0') unlink(G.socket_path);
     return lean_io_result_mk_ok(lean_box(0));

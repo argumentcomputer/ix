@@ -38,24 +38,26 @@ open IxOS.Format
 def alignUp (n align : Nat) : Nat :=
   if align == 0 then n else ((n + align - 1) / align) * align
 
-/-- Map the 15 canonical IxOS runtime stub C symbol names to `StubId`. -/
+/-- Map the 17 canonical IxOS runtime stub C symbol names to `StubId`. -/
 def stubOfSymbol? : String → Option StubId
-  | "ixos_yield"        => some .yield
-  | "ixos_slab_alloc"   => some .slabAlloc
-  | "ixos_slab_free"    => some .slabFree
-  | "ixos_ipc_send"     => some .ipcSend
-  | "ixos_ipc_recv"     => some .ipcRecv
-  | "ixos_freeze_arena" => some .freezeArena
-  | "ixos_drop_arena"   => some .dropArena
-  | "ixos_io"           => some .io
-  | "ixos_exit"         => some .exit
-  | "ixos_lookup_entry" => some .lookupEntry
-  | "ixos_spawn"        => some .spawn
-  | "ixos_kill"         => some .kill
-  | "ixos_load_code"    => some .loadCode
-  | "ixos_open_chan"    => some .openChan
-  | "ixos_spawn_typed"  => some .spawnTyped
-  | _                   => none
+  | "ixos_yield"          => some .yield
+  | "ixos_slab_alloc"     => some .slabAlloc
+  | "ixos_slab_free"      => some .slabFree
+  | "ixos_ipc_send"       => some .ipcSend
+  | "ixos_ipc_recv"       => some .ipcRecv
+  | "ixos_freeze_arena"   => some .freezeArena
+  | "ixos_drop_arena"     => some .dropArena
+  | "ixos_io"             => some .io
+  | "ixos_exit"           => some .exit
+  | "ixos_lookup_entry"   => some .lookupEntry
+  | "ixos_spawn"          => some .spawn
+  | "ixos_kill"           => some .kill
+  | "ixos_load_code"      => some .loadCode
+  | "ixos_open_chan"      => some .openChan
+  | "ixos_spawn_typed"    => some .spawnTyped
+  | "ixos_ipc_recv_any"   => some .ipcRecvAny
+  | "ixos_open_chan_peer" => some .openChanPeer
+  | _                     => none
 
 /-! ## Little-Endian Helpers Over `ByteArray` -/
 
@@ -313,7 +315,7 @@ def packElfObject (objBytes : ByteArray) (opts : PackOptions) :
         -- Undefined external symbol: must be one of the 9 fixed IxOS runtime stubs!
         match stubOfSymbol? sym.name with
         | none =>
-          throw s!"forbidden external symbol '{sym.name}' (only the 15 ixos_* runtime stubs are allowed)"
+          throw s!"forbidden external symbol '{sym.name}' (only the 17 ixos_* runtime stubs are allowed)"
         | some stub =>
           if rel.offset == 0 then throw s!"stub call to '{sym.name}' at offset 0 lacks 0xE8 opcode"
           let callOff := rel.offset - 1

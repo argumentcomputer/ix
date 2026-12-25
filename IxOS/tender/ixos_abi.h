@@ -24,6 +24,36 @@
 #define IXOS_IO_WRITE_RAW  3ULL
 #define IXOS_IO_READ_STORE 4ULL
 
+/* Stage 1 Linux host-mount FS I/O ops (callable ONLY by the unique Monitor `fsMountHolder` SIP!). */
+#define IXOS_IO_FS_STAT    10ULL
+#define IXOS_IO_FS_READ    11ULL
+#define IXOS_IO_FS_WRITE   12ULL
+#define IXOS_IO_FS_READDIR 13ULL
+#define IXOS_IO_FS_MKDIR   14ULL
+#define IXOS_IO_FS_UNLINK  15ULL
+#define IXOS_IO_FS_RENAME  16ULL
+
+#define IXOS_FS_KIND_FILE  1ULL
+#define IXOS_FS_KIND_DIR   2ULL
+
+#define IXOS_FS_O_CREATE   1ULL
+#define IXOS_FS_O_TRUNC    2ULL
+#define IXOS_FS_O_ATOMIC   4ULL
+
+struct ixos_fs_stat {
+    uint64_t size;
+    uint64_t kind;     /* IXOS_FS_KIND_FILE (1) / IXOS_FS_KIND_DIR (2) */
+    uint64_t mtime_ns;
+    uint64_t mode;
+};
+
+struct ixos_fs_io_req {
+    const char *path;
+    uint64_t    offset;
+    uint64_t    len;
+    uint64_t    flags;
+};
+
 #define IXOS_SPAWN_ARG_WORD      0ULL
 #define IXOS_SPAWN_ARG_FROZEN    1ULL
 #define IXOS_SPAWN_ARG_OWNED     2ULL
@@ -48,7 +78,7 @@ struct ixos_spawn_arg {
     uint64_t type_addr[4]; /* 256-bit Ixon typeAddr */
 };
 
-/* The 15 fixed runtime service stubs (StubId 0..14 in IxOS.Format). */
+/* The 17 fixed runtime service stubs (StubId 0..16 in IxOS.Format). */
 extern void    ixos_yield(void);
 extern void   *ixos_slab_alloc(uint64_t size_class);
 extern int64_t ixos_slab_free(void *slab_base);
@@ -68,6 +98,10 @@ extern int64_t ixos_load_code(const void *ixsip_bytes, uint64_t len);
 extern int64_t ixos_open_chan(uint64_t receiver_sip, const uint64_t type_addr[4], uint64_t cap);
 extern int64_t ixos_spawn_typed(uint64_t account, const uint64_t target_addr[4],
                                 const struct ixos_spawn_arg *args, uint64_t nargs);
+extern int64_t ixos_ipc_recv_any(const uint64_t *cids, uint64_t ncids, uint64_t recv_cls,
+                                 uint64_t *out_cid, struct ixos_msg *out_msg);
+extern int64_t ixos_open_chan_peer(uint64_t via_chan, uint64_t sender_is_caller,
+                                   const uint64_t type_addr[4], uint64_t cap);
 
 /*
  * Direct isolated typed call helper: opens a self-typed reply channel (`IXOS_SELF_SIP`),

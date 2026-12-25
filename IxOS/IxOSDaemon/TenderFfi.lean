@@ -43,10 +43,12 @@ def reqLookupEntry : UInt32 := 10
 def reqSpawn       : UInt32 := 11
 def reqKillSip     : UInt32 := 12
 def reqLoadCode    : UInt32 := 13
-def reqOpenChan    : UInt32 := 14
-def reqSpawnTyped  : UInt32 := 15
-def reqCtlLine     : UInt32 := 100
-def reqShutdown    : UInt32 := 255
+def reqOpenChan     : UInt32 := 14
+def reqSpawnTyped   : UInt32 := 15
+def reqIpcRecvAny   : UInt32 := 16
+def reqOpenChanPeer : UInt32 := 17
+def reqCtlLine      : UInt32 := 100
+def reqShutdown     : UInt32 := 255
 
 /-- Slab hardware protection modes for `tenderSlabProtect`. -/
 def protNone : UInt64 := 0 -- `.inTransit` (sender hardware-faults on stray write!)
@@ -70,6 +72,17 @@ opaque tenderStart (numCores numSlabs : UInt64) (socketPath : @& String)
 SIP startup and every compiler-inserted `ixos_yield` safepoint. -/
 @[extern "ixos_tender_set_fuel_quantum"]
 opaque tenderSetFuelQuantum (quantum : UInt64) : IO Unit
+
+/-- Open the Stage 1 Linux `--mount` root directory (`O_RDONLY | O_DIRECTORY | O_CLOEXEC`)
+for kernel-enforced `openat2(RESOLVE_BENEATH)` access by the unique `fsMountHolder` SIP.
+Returns `1` on success, `0` on failure. -/
+@[extern "ixos_tender_set_mount"]
+opaque tenderSetMount (mountDir : @& String) (readOnly : UInt8) : IO UInt8
+
+/-- Synchronize `MonitorState.fsMountHolder` into the platform tender so only that exact
+`SipId` can invoke `IXOS_IO_FS_*` operations (all other SIPs receive `-EPERM`). -/
+@[extern "ixos_tender_set_fs_holder"]
+opaque tenderSetFsHolder (hasHolder : UInt8) (sipId : UInt64) : IO Unit
 
 /-- Block until a worker core or `ixosctl` client posts a request to the Monitor mailbox. -/
 @[extern "ixos_tender_next_req"]

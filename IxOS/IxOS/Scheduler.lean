@@ -24,10 +24,24 @@ inductive SipState where
   | runnable
   | running (core : CoreId)
   | blockedRecv (chan : ChanId)
+  | blockedRecvAny (chans : List ChanId)
   | blockedSend (chan : ChanId)
   | exited (code : UInt8)
   | killed (reason : KillReason)
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+/-- Whether a SIP state is waiting to receive on channel `cid` (single or multi-channel wait). -/
+def SipState.isBlockedOnRecv (cid : ChanId) : SipState → Bool
+  | .blockedRecv c => c == cid
+  | .blockedRecvAny cs => cs.contains cid
+  | _ => false
+
+/-- Whether a SIP state is blocked on either end of channel `cid`. -/
+def SipState.isBlockedOnChan (cid : ChanId) : SipState → Bool
+  | .blockedRecv c => c == cid
+  | .blockedRecvAny cs => cs.contains cid
+  | .blockedSend c => c == cid
+  | _ => false
 
 /-- Whether a `SipState` is terminal (cannot be scheduled again). -/
 def SipState.isTerminal : SipState → Bool
@@ -149,24 +163,35 @@ def blockRecv (sc : SchedState) (sid : SipId) (cid : ChanId) : Option SchedState
     | _ => none
   | none => none
 
-/-- Wake a SIP if it is currently parked in `.blockedRecv cid`, moving it back to `.runnable`
-at the tail of `runQueue`. No-op if the SIP is not blocked on `cid`. -/
+/-- Park a running SIP in `.blockedRecvAny cids` (releasing its core until any channel in
+`cids` receives a message or closes). -/
+def blockRecvAny (sc : SchedState) (sid : SipId) (cids : List ChanId) : Option SchedState :=
+  match sc.findSip? sid with
+  | some rec =>
+    match rec.state with
+    | .running _ =>
+      let sips' := updateSip sc.sips sid fun r => { r with state := .blockedRecvAny cids }
+      some { sc with sips := sips', runQueue := removeFromQueue sc.runQueue sid }
+    | _ => none
+  | none => none
+
+/-- Wake a SIP if it is currently parked in `.blockedRecv cid` or `.blockedRecvAny cids`
+containing `cid`, moving it back to `.runnable` at the tail of `runQueue`. -/
 def wakeBlockedRecv (sc : SchedState) (sid : SipId) (cid : ChanId) : SchedState :=
   match sc.findSip? sid with
   | some rec =>
-    if rec.state == .blockedRecv cid then
+    if rec.state.isBlockedOnRecv cid then
       let sips' := updateSip sc.sips sid fun r => { r with state := .runnable }
       { sc with sips := sips', runQueue := pushRunnable sc.runQueue sid }
     else sc
   | none => sc
 
-/-- Wake any SIP blocked on `cid` (either `.blockedRecv cid` or `.blockedSend cid`) when
+/-- Wake any SIP blocked on `cid` (`.blockedRecv`, `.blockedRecvAny`, or `.blockedSend`) when
 a channel is closed. -/
 def wakeChannelClosed (sc : SchedState) (cid : ChanId) : SchedState :=
-  let toWake := (sc.sips.filter fun r =>
-    r.state == .blockedRecv cid || r.state == .blockedSend cid).map (·.id)
+  let toWake := (sc.sips.filter fun r => r.state.isBlockedOnChan cid).map (·.id)
   let sips' := sc.sips.map fun r =>
-    if r.state == .blockedRecv cid || r.state == .blockedSend cid then
+    if r.state.isBlockedOnChan cid then
       { r with state := .runnable }
     else r
   let q' := toWake.foldl pushRunnable sc.runQueue

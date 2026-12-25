@@ -126,41 +126,45 @@ def CompilePolicyTag.ofUInt8? : UInt8 → Option CompilePolicyTag
   | 2 => some .plainRc
   | _ => none
 
-/-- The 15 fixed IxOS living-runtime service stubs callable via direct `call rel32`. -/
+/-- The 17 fixed IxOS living-runtime service stubs callable via direct `call rel32`. -/
 inductive StubId where
-  | yield       -- 0: cooperative fuel safepoint / voluntary yield
-  | slabAlloc   -- 1: acquire private slab for size class `cls`
-  | slabFree    -- 2: return empty private slab to global `.free` pool
-  | ipcSend     -- 3: send `.inlineWord` / `.frozen` / `.owned` over `Chan a_T`
-  | ipcRecv     -- 4: receive (or block-recv) from `Chan a_T`
-  | freezeArena -- 5: seal private slab into `PF_R` frozen arena (`rc < 0`)
-  | dropArena   -- 6: release SIP's reference on a frozen arena
-  | io          -- 7: capability-checked I/O bridge (Stage 1 Linux → Stage 3 VirtIO)
-  | exit        -- 8: clean SIP exit with status code
-  | lookupEntry -- 9: query the Monitor Function Registry by 256-bit `targetAddr`
-  | spawn       -- 10: spawn a child SIP by 256-bit `targetAddr` via `MonitorState.step (.spawnEntry ...)`
-  | kill        -- 11: terminate a SIP by `SipId` via `MonitorState.step (.killSip ...)`
-  | loadCode    -- 12: admit a `.ixsip` byte image into the Monitor Function Registry
-  | openChan    -- 13: open a typed `Chan a_T` from caller SIP to a live receiver SIP
-  | spawnTyped  -- 14: spawn a child SIP with typed zero-copy `SpawnArg`s (`applySpawnArgs`)
+  | yield        -- 0: cooperative fuel safepoint / voluntary yield
+  | slabAlloc    -- 1: acquire private slab for size class `cls`
+  | slabFree     -- 2: return empty private slab to global `.free` pool
+  | ipcSend      -- 3: send `.inlineWord` / `.frozen` / `.owned` over `Chan a_T`
+  | ipcRecv      -- 4: receive (or block-recv) from `Chan a_T`
+  | freezeArena  -- 5: seal private slab into `PF_R` frozen arena (`rc < 0`)
+  | dropArena    -- 6: release SIP's reference on a frozen arena
+  | io           -- 7: capability-checked I/O bridge (Stage 1 Linux → Stage 3 VirtIO)
+  | exit         -- 8: clean SIP exit with status code
+  | lookupEntry  -- 9: query the Monitor Function Registry by 256-bit `targetAddr`
+  | spawn        -- 10: spawn a child SIP by 256-bit `targetAddr` via `MonitorState.step (.spawnEntry ...)`
+  | kill         -- 11: terminate a SIP by `SipId` via `MonitorState.step (.killSip ...)`
+  | loadCode     -- 12: admit a `.ixsip` byte image into the Monitor Function Registry
+  | openChan     -- 13: open a typed `Chan a_T` from caller SIP to a live receiver SIP
+  | spawnTyped   -- 14: spawn a child SIP with typed zero-copy `SpawnArg`s (`applySpawnArgs`)
+  | ipcRecvAny   -- 15: multi-channel receive/multiplex across a list of owned `ChanId`s
+  | openChanPeer -- 16: open a typed `Chan a_T` to the peer of an existing channel (zero `SipId` leak)
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 def StubId.toUInt8 : StubId → UInt8
-  | .yield       => 0
-  | .slabAlloc   => 1
-  | .slabFree    => 2
-  | .ipcSend     => 3
-  | .ipcRecv     => 4
-  | .freezeArena => 5
-  | .dropArena   => 6
-  | .io          => 7
-  | .exit        => 8
-  | .lookupEntry => 9
-  | .spawn       => 10
-  | .kill        => 11
-  | .loadCode    => 12
-  | .openChan    => 13
-  | .spawnTyped  => 14
+  | .yield        => 0
+  | .slabAlloc    => 1
+  | .slabFree     => 2
+  | .ipcSend      => 3
+  | .ipcRecv      => 4
+  | .freezeArena  => 5
+  | .dropArena    => 6
+  | .io           => 7
+  | .exit         => 8
+  | .lookupEntry  => 9
+  | .spawn        => 10
+  | .kill         => 11
+  | .loadCode     => 12
+  | .openChan     => 13
+  | .spawnTyped   => 14
+  | .ipcRecvAny   => 15
+  | .openChanPeer => 16
 
 def StubId.ofUInt8? : UInt8 → Option StubId
   | 0 => some .yield
@@ -178,6 +182,8 @@ def StubId.ofUInt8? : UInt8 → Option StubId
   | 12 => some .loadCode
   | 13 => some .openChan
   | 14 => some .spawnTyped
+  | 15 => some .ipcRecvAny
+  | 16 => some .openChanPeer
   | _ => none
 
 /-- Whether a stub is permitted inside a `.pure`-only `.ixsip` module: only cooperative

@@ -104,6 +104,13 @@ private def syncFreedSlabs (oldSt newSt : MonitorState) : IO Unit := do
           tenderSlabProtect (UInt64.ofNat sNew.id) protRW 1
       | none => pure ()
 
+/-- Synchronize `MonitorState.fsMountHolder` into the tender so only that exact SIP
+may invoke Linux `--mount` `IXOS_IO_FS_*` operations (all other SIPs get `-EPERM`). -/
+private def syncFsHolder (st : MonitorState) : IO Unit :=
+  match st.fsMountHolder with
+  | some sid => tenderSetFsHolder 1 (UInt64.ofNat sid)
+  | none     => tenderSetFsHolder 0 0
+
 /-- Per-daemon mutable state owned strictly by the single Lean Monitor thread. -/
 structure DaemonCtx where
   st             : MonitorState
@@ -415,11 +422,141 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
       | _, _ => return (ctx, "ERR client or server entrypoint not loaded", false, false)
     | _, _, _, _, _, _ => return (ctx, "ERR usage: SPAWNBIDIR <acc> <clientHex64> <serverHex64> <reqTypeHex64> <respTypeHex64> <cap>", false, false)
 
+  | ["SPAWNFS", accStr, fsHex] =>
+    match accStr.toNat?, parseDigestHex? fsHex with
+    | some acc, some fsTa =>
+      match ctx.st.lookupEntry? fsTa with
+      | none => return (ctx, "ERR fs entrypoint not loaded", false, false)
+      | some (mod, entry) =>
+        let (st1, resp1) := ctx.st.step (.spawnEntry none acc fsTa [] 10000 0 131072)
+        match resp1 with
+        | .sipSpawned fsSid =>
+          let (st2, rGrant) := st1.step (.grantFsMount fsSid)
+          match rGrant with
+          | .ok =>
+            let (st3, rAlloc) := st2.step (.allocSlab fsSid 1)
+            match rAlloc with
+            | .slabAllocated fsCtx =>
+              tenderSlabProtect (UInt64.ofNat fsCtx) protRW 1
+              let fsBase := slabAddrOfId ctx.poolBase fsCtx
+              let entryAddr := mod.codeBase + UInt64.ofNat entry.textOffset.toNat
+              let initOff := (ctx.initOffsets.find? (fun p => p.1 == mod.id)).map (·.2) |>.getD 0
+              let initAddr := if initOff != entry.textOffset && initOff != 0 then mod.codeBase + UInt64.ofNat initOff.toNat else 0
+              syncFsHolder st3
+              let stBase ← tenderPrepareSip (UInt64.ofNat fsSid) entryAddr initAddr fsBase
+                131072 (UInt64.ofNat acc) 0 0 0 0 0 ""
+              if stBase == 0 then
+                let (stRoll, _) := st3.step (.killSip fsSid .oom)
+                syncFreedSlabs st3 stRoll
+                syncFsHolder stRoll
+                return ({ ctx with st := stRoll }, "ERR failed to allocate fs coroutine stack", false, false)
+              let ctx' := { ctx with st := st3, ctxSlabs := (fsSid, fsCtx) :: ctx.ctxSlabs }
+              return (ctx', s!"OK SPAWNFS sip={fsSid} account={acc} codeId={mod.id}", true, false)
+            | _ =>
+              let (stRoll, _) := st2.step (.killSip fsSid .oom)
+              syncFsHolder stRoll
+              return ({ ctx with st := stRoll }, "ERR fs ctx slab failed", false, false)
+          | .rejected reason =>
+            let (stRoll, _) := st1.step (.killSip fsSid .oom)
+            return ({ ctx with st := stRoll }, s!"ERR grantFsMount rejected: {reason}", false, false)
+          | _ =>
+            let (stRoll, _) := st1.step (.killSip fsSid .oom)
+            return ({ ctx with st := stRoll }, "ERR unexpected grantFsMount response", false, false)
+        | .rejected reason => return (ctx, s!"ERR spawn fs rejected: {reason}", false, false)
+        | _ => return (ctx, "ERR unexpected spawn fs response", false, false)
+    | _, _ => return (ctx, "ERR usage: SPAWNFS <acc> <fsHex64>", false, false)
+
+  | "SPAWNFSBIDIR" :: accStr :: aTargetHex :: bTargetHex :: reqTaHex :: respTaHex :: capStr :: extraArgs =>
+    match accStr.toNat?, parseDigestHex? aTargetHex, parseDigestHex? bTargetHex,
+          parseDigestHex? reqTaHex, parseDigestHex? respTaHex, capStr.toNat? with
+    | some acc, some aTa, some bTa, some reqTa, some respTa, some cap =>
+      match ctx.st.lookupEntry? aTa, ctx.st.lookupEntry? bTa with
+      | some (aMod, aEntry), some (bMod, bEntry) =>
+        let aStep := aEntry.kind == .monadicStep
+        let aActor := aEntry.kind == .actor
+        let aBlob := aStep || aActor
+        let aStackSz : Nat := if aBlob then 262144 else 65536
+        let (st1, resp1) := ctx.st.step (.spawnEntry none acc aTa [] 10000 0 aStackSz)
+        match resp1 with
+        | .sipSpawned aSid =>
+          let (st2, resp2) := st1.step (.spawnEntry none acc bTa [] 10000 0 131072)
+          match resp2 with
+          | .sipSpawned bSid =>
+            let (st2g, rGrant) := st2.step (.grantFsMount bSid)
+            match rGrant with
+            | .ok =>
+              let (st3, resp3) := st2g.step (.openChannel aSid bSid reqTa cap)
+              let (st4, resp4) := st3.step (.openChannel bSid aSid respTa cap)
+              match resp3, resp4 with
+              | .chanOpened reqCid, .chanOpened respCid =>
+                let (st5, rAllocA) := st4.step (.allocSlab aSid 1)
+                let (st6, rAllocB) := st5.step (.allocSlab bSid 1)
+                match rAllocA, rAllocB with
+                | .slabAllocated aCtx, .slabAllocated bCtx =>
+                  tenderSlabProtect (UInt64.ofNat aCtx) protRW 1
+                  tenderSlabProtect (UInt64.ofNat bCtx) protRW 1
+                  let aBase := slabAddrOfId ctx.poolBase aCtx
+                  let bBase := slabAddrOfId ctx.poolBase bCtx
+                  let aEntryAddr := aMod.codeBase + UInt64.ofNat aEntry.textOffset.toNat
+                  let bEntryAddr := bMod.codeBase + UInt64.ofNat bEntry.textOffset.toNat
+                  let aInitOff := (ctx.initOffsets.find? (fun p => p.1 == aMod.id)).map (·.2) |>.getD 0
+                  let bInitOff := (ctx.initOffsets.find? (fun p => p.1 == bMod.id)).map (·.2) |>.getD 0
+                  let aInit := if aInitOff != aEntry.textOffset && (aBlob || aInitOff != 0) then aMod.codeBase + UInt64.ofNat aInitOff.toNat else 0
+                  let bInit := if bInitOff != bEntry.textOffset && bInitOff != 0 then bMod.codeBase + UInt64.ofNat bInitOff.toNat else 0
+                  let extraLines := if extraArgs.isEmpty then "" else "\n" ++ String.intercalate "\n" extraArgs
+                  let bidirBlob := digestToHex reqTa ++ "\n" ++ digestToHex respTa ++ extraLines
+                  let aKind : UInt64 := if aActor then 3 else if aStep then 2 else 0
+                  syncFsHolder st6
+                  let sb1 ← tenderPrepareSip (UInt64.ofNat aSid) aEntryAddr aInit aBase
+                    (UInt64.ofNat aStackSz) (UInt64.ofNat reqCid) (UInt64.ofNat respCid) (UInt64.ofNat acc) 0 0
+                    aKind (if aBlob then bidirBlob else "")
+                  let sb2 ← tenderPrepareSip (UInt64.ofNat bSid) bEntryAddr bInit bBase
+                    131072 (UInt64.ofNat reqCid) (UInt64.ofNat respCid) (UInt64.ofNat acc) 0 0 0 ""
+                  if sb1 == 0 || sb2 == 0 then
+                    let (stK1, _) := st6.step (.killSip aSid .oom)
+                    let (stK2, _) := stK1.step (.killSip bSid .oom)
+                    syncFreedSlabs st6 stK2
+                    syncFsHolder stK2
+                    return ({ ctx with st := stK2 }, "ERR failed to allocate fs-bidir coroutine stacks", false, false)
+                  let ctx' :=
+                    { ctx with
+                      st := st6
+                      ctxSlabs := (aSid, aCtx) :: (bSid, bCtx) :: ctx.ctxSlabs }
+                  return (ctx', s!"OK SPAWNFSBIDIR client={aSid} fsSip={bSid} reqChan={reqCid} respChan={respCid}", true, false)
+                | _, _ =>
+                  let (stK1, _) := st6.step (.killSip aSid .oom)
+                  let (stK2, _) := stK1.step (.killSip bSid .oom)
+                  syncFreedSlabs st6 stK2
+                  syncFsHolder stK2
+                  return ({ ctx with st := stK2 }, "ERR fs-bidir ctx slab allocation failed", false, false)
+              | _, _ =>
+                let (stK1, _) := st4.step (.killSip aSid .oom)
+                let (stK2, _) := stK1.step (.killSip bSid .oom)
+                syncFsHolder stK2
+                return ({ ctx with st := stK2 }, "ERR fs-bidir openChannel failed", false, false)
+            | .rejected reason =>
+              let (stK1, _) := st2.step (.killSip aSid .oom)
+              let (stK2, _) := stK1.step (.killSip bSid .oom)
+              return ({ ctx with st := stK2 }, s!"ERR grantFsMount rejected: {reason}", false, false)
+            | _ =>
+              let (stK1, _) := st2.step (.killSip aSid .oom)
+              let (stK2, _) := stK1.step (.killSip bSid .oom)
+              return ({ ctx with st := stK2 }, "ERR unexpected grantFsMount response", false, false)
+          | .rejected r =>
+            let (stK, _) := st1.step (.killSip aSid .oom)
+            return ({ ctx with st := stK }, s!"ERR fs server spawn failed: {r}", false, false)
+          | _ => return (ctx, "ERR unexpected fs server spawn response", false, false)
+        | .rejected r => return (ctx, s!"ERR client spawn failed: {r}", false, false)
+        | _ => return (ctx, "ERR unexpected client spawn response", false, false)
+      | _, _ => return (ctx, "ERR client or fs server entrypoint not loaded", false, false)
+    | _, _, _, _, _, _ => return (ctx, "ERR usage: SPAWNFSBIDIR <acc> <clientHex64> <fsHex64> <reqTypeHex64> <respTypeHex64> <cap>", false, false)
+
   | ["KILL", sidStr] =>
     match sidStr.toNat? with
     | some sid =>
       let (st', resp) := ctx.st.step (.killSip sid .monitorKill)
       syncFreedSlabs ctx.st st'
+      syncFsHolder st'
       tenderDestroySip (UInt64.ofNat sid)
       match resp with
       | .ok => return ({ ctx with st := st' }, s!"OK KILLED sip={sid}", true, false)
@@ -433,6 +570,7 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
       let victims := ctx.st.liveAccountSips acc
       let (st', _) := ctx.st.step (.killAccount acc .monitorKill)
       syncFreedSlabs ctx.st st'
+      syncFsHolder st'
       for v in victims do
         tenderDestroySip (UInt64.ofNat v)
       return ({ ctx with st := st' }, s!"OK KILLED_ACCOUNT acc={acc} count={victims.length}", true, false)
@@ -592,6 +730,7 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
     else if req.kind == reqExitSip then
       let (st', _) := ctx.st.step (.exitSip req.sipId.toNat (UInt8.ofNat req.a0.toNat))
       syncFreedSlabs ctx.st st'
+      syncFsHolder st'
       tenderDestroySip req.sipId
       ctx := { ctx with st := st' }
       tenderReply req.reqId 0 0 0 0 "" 1
@@ -658,6 +797,7 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
       let targetSid := req.a0.toNat
       let (st', resp) := ctx.st.step (.killSip targetSid .monitorKill)
       syncFreedSlabs ctx.st st'
+      syncFsHolder st'
       tenderDestroySip req.a0
       match resp with
       | .ok =>
@@ -784,6 +924,48 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
               tenderReply req.reqId (-12) 0 0 0 "" 0
           | _ =>
             tenderReply req.reqId (-22) 0 0 0 "" 0 -- type or capability mismatch
+    else if req.kind == reqIpcRecvAny then
+      -- a0 = recvCls, payload = N × 8B little-endian ChanId list
+      let recvCls := if req.a0.toNat == 0 then 1 else req.a0.toNat
+      let n := req.payload.size / 8
+      let mut cids : List ChanId := []
+      for i in List.range n do
+        cids := cids ++ [(readU64LE req.payload (i * 8)).toNat]
+      let (st', resp) := ctx.st.step (.recvAny req.sipId.toNat cids recvCls)
+      match resp with
+      | .msgReceivedFrom cid payload =>
+        ctx := { ctx with st := st' }
+        let cidShift := (UInt64.ofNat cid) <<< 8
+        match payload with
+        | .inlineWord val _ =>
+          tenderReply req.reqId 0 (cidShift ||| 0) val 0 "" 0
+        | .frozen aid off _ =>
+          let ptr := arenaBaseAddr st' ctx.poolBase aid + UInt64.ofNat off
+          tenderReply req.reqId 0 (cidShift ||| 1) ptr (UInt64.ofNat aid) "" 0
+        | .owned sid off _ =>
+          tenderSlabProtect (UInt64.ofNat sid) protRW 0
+          let ptr := slabAddrOfId ctx.poolBase sid + UInt64.ofNat off
+          tenderReply req.reqId 0 (cidShift ||| 2) ptr (UInt64.ofNat sid) "" 0
+      | .blockedAny =>
+        ctx := { ctx with st := st' }
+        tenderReply req.reqId 1 0 0 0 "" 0
+      | .chanClosedFrom cid =>
+        tenderReply req.reqId (-104) (UInt64.ofNat cid) 0 0 "" 0
+      | _ =>
+        tenderReply req.reqId (-22) 0 0 0 "" 0
+    else if req.kind == reqOpenChanPeer then
+      -- a0 = viaChan, a1 = senderIsCaller (0/1), a2 = cap, payload = 32B typeAddr
+      let viaChan := req.a0.toNat
+      let senderIsCaller := req.a1 != 0
+      let cap := req.a2.toNat
+      let ta := bytesToDigest req.payload
+      let (st', resp) := ctx.st.step (.openChanToPeer req.sipId.toNat viaChan senderIsCaller ta cap)
+      match resp with
+      | .chanOpened cid =>
+        ctx := { ctx with st := st' }
+        tenderReply req.reqId 0 (UInt64.ofNat cid) 0 0 "" 0
+      | _ =>
+        tenderReply req.reqId (-22) 0 0 0 "" 0
     else
       tenderReply req.reqId (-38) 0 0 0 "" 0
 
@@ -797,6 +979,8 @@ def main (args : List String) : IO UInt32 := do
   let mut fuelQuantum : Nat := 4096
   let mut socketPath : String := "/tmp/ixosd.sock"
   let mut storeDir : String := ""
+  let mut mountDir : String := ""
+  let mut mountRo : Bool := false
   let mut devUnsigned : Bool := false
 
   let mut rem := args
@@ -822,6 +1006,10 @@ def main (args : List String) : IO UInt32 := do
       socketPath := p; rem := tl
     | "--store-dir" :: p :: tl =>
       storeDir := p; rem := tl
+    | "--mount" :: p :: tl =>
+      mountDir := p; rem := tl
+    | "--mount-ro" :: tl =>
+      mountRo := true; rem := tl
     | "--dev-allow-unsigned" :: tl =>
       devUnsigned := true; rem := tl
     | flag :: _ =>
@@ -836,6 +1024,12 @@ def main (args : List String) : IO UInt32 := do
     IO.eprintln "[ixosd] FATAL: failed to initialize platform tender"
     return 1
   IxOSDaemon.tenderSetFuelQuantum (UInt64.ofNat fuelQuantum)
+  if !mountDir.isEmpty then
+    let okM ← IxOSDaemon.tenderSetMount mountDir (if mountRo then 1 else 0)
+    if okM == 0 then
+      IO.eprintln s!"[ixosd] FATAL: failed to open --mount directory '{mountDir}'"
+      IxOSDaemon.tenderStop ()
+      return 1
 
   let mem := IxOS.MemPool.mkUniform poolBase 65536 numSlabs sipQuota
   let initSt := IxOS.MonitorState.init numCores mem
