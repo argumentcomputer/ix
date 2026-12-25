@@ -1,0 +1,32 @@
+name = "ix-fp-real"
+allowNonModules = true
+defaultTargets = ["IxFPReal"]
+
+# Standalone Mathlib-backed real-analysis error-bound leaf package (`IxFPReal`).
+#
+# Embeds `IxFP.Spec` directly into Mathlib `ℝ` via `toReal v := (v.toRat : ℝ)`
+# with zero duplicate float carriers and zero isomorphism shims. Nothing in
+# `ix-cc`, `ix-ck`, or root `ix` imports `IxFPReal`.
+#
+# Shares the root workspace's `packagesDir` (`../.lake/packages`) and vendored
+# `Blake3` (`../vendor/Blake3`) so zero network fetches occur.
+packagesDir = "../.lake/packages"
+
+[[require]]
+name = "ix-cc"
+path = "../IxCC"
+
+[[require]]
+name = "Blake3"
+path = "../vendor/Blake3"
+
+[[require]]
+name = "mathlib"
+git = "https://github.com/leanprover-community/mathlib4"
+rev = "v4.37.1"
+
+[[lean_lib]]
+name = "IxFPReal"
+roots = ["IxFPReal"]
+globs = ["IxFPReal", "IxFPReal.+"]
+leanOptions = { warningAsError = true }
