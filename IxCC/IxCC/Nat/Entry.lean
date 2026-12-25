@@ -95,7 +95,7 @@ def mul (a b : Nat) : Nat :=
 
 /-- Slow path of `Nat.div` (`a / 0 = 0`). -/
 def div (a b : Nat) : Nat :=
-  ofLimbs (IxMP.Mpn.barrettDivMod (toNatural a) (toNatural b)).q.limbs
+  ofLimbs (IxMP.Mpn.barrettDiv (toNatural a) (toNatural b)).limbs
 
 /-- Slow path of `Nat.mod` (`a % 0 = a`). -/
 def mod (a b : Nat) : Nat :=

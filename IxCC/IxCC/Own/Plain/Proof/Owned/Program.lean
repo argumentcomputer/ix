@@ -140,7 +140,7 @@ theorem checkBodyE_ok {fd : Fir.Fun} {body : Code} {borrows : BorrowSigs} {selfB
     cases hju : checkCode .leaf (Ctx.entryWith (fd.params.map (·.1)) selfBorrows selfUniq.1) body
         borrows uniqs selfUniq.2 ctors known
         (inferJUniq (Ctx.entryWith (fd.params.map (·.1)) selfBorrows selfUniq.1) body borrows uniqs
-          ctors known)
+          ctors known nc)
         allowUniqReset nc with
     | ok u =>
       cases u
@@ -819,7 +819,7 @@ theorem checkBodyEJ_effective_iff {fd : Fir.Fun} {body : Code} {borrows : Borrow
     cases hju : checkCode .leaf (Ctx.entryWith (fd.params.map (·.1)) selfBorrows selfUniq.1) body
         borrows uniqs selfUniq.2 ctors known
         (inferJUniq (Ctx.entryWith (fd.params.map (·.1)) selfBorrows selfUniq.1) body borrows uniqs
-          ctors known)
+          ctors known nc)
         allowUniqReset nc with
     | ok u => cases u; simp [hju, Except.isOk, Except.toBool]
     | error e =>

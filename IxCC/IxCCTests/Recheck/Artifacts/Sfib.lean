@@ -15,7 +15,8 @@ set_option maxRecDepth 100000
 
 /-- An address from its 32 bytes. -/
 private def addr (bs : List UInt8) : IxCC.Ixon.Address :=
-  (IxCC.Ixon.Address.ofBytes? ⟨bs.toArray⟩).getD default
+  let bs64 := if bs.length == 32 then List.replicate 32 0 ++ bs else bs
+  (IxCC.Ixon.Address.ofBytes? ⟨bs64.toArray⟩).getD default
 
 noncomputable def a0 : Ixon.Address := addr [1, 158, 35, 75, 237, 188, 246, 3, 172, 13, 74, 174, 44, 73, 238, 95, 13, 31, 199, 89, 24, 170, 252, 12, 175, 62, 109, 187, 255, 190, 207, 25]
 noncomputable def a1 : Ixon.Address := addr [9, 121, 85, 143, 33, 193, 8, 255, 38, 163, 187, 78, 147, 149, 119, 145, 37, 119, 223, 227, 205, 148, 191, 27, 11, 54, 40, 148, 45, 167, 81, 158]

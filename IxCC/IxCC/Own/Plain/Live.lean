@@ -1973,7 +1973,7 @@ def canFuseReset (s : Nat) (natCells : Bool := false) : Code → Bool
   | .bind _ (.arg (.lit _)) k => canFuseReset s natCells k
   | .bind _ (.arg .erased) k => canFuseReset s natCells k
   | .bind _ (.prim (.arr _) _) _ => false
-  | .bind _ (.prim _ _) k => !natCells && canFuseReset s natCells k
+  | .bind _ (.prim op _) k => (!natCells || scalarImmResult op) && canFuseReset s natCells k
   | .case _ alts dflt => canFuseResetAlts s natCells alts || canFuseResetOpt s natCells dflt
   | _ => false
 
@@ -2049,7 +2049,7 @@ def sinkOneReset (s : Nat) (x : Var) (c : Fir.CtorInfo) (fs : List (Option Var))
   | .bind y (.prim (.arr op) args) k =>
     (.reset s x c fs u (.bind y (.prim (.arr op) args) k), ns)
   | .bind y (.prim op args) k =>
-    if !natCells && y != x && !fVars.contains y && !(argVars args).contains x && canFuseReset s natCells k then
+    if (!natCells || scalarImmResult op) && y != x && !fVars.contains y && !(argVars args).contains x && canFuseReset s natCells k then
       let (k', ns') := sinkOneReset s x c fs fVars u splitBudget k ns natCells
       (.bind y (.prim op args) k', ns')
     else (.reset s x c fs u (.bind y (.prim op args) k), ns)

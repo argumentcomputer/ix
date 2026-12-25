@@ -643,7 +643,7 @@ theorem divModBZ_ok : ∀ (depth : Nat) (x y : Natural),
   | depth + 1, x, y => by
     change QROk x y (divModBZ (depth + 1) x y)
     unfold divModBZ
-    by_cases hbase : y.limbs.size < bzThreshold ∨ x.limbs.size < y.limbs.size ∨ y.limbs.size < 4
+    by_cases hbase : y.limbs.size < bzThreshold ∨ x.limbs.size < y.limbs.size + bzMinQ ∨ y.limbs.size < 4
     · rw [ite_eq_left (by simp only [Bool.or_eq_true, decide_eq_true_eq]; somega)]
       exact divModSchool_ok x y
     · rw [ite_eq_right (by simp only [Bool.or_eq_true, decide_eq_true_eq]; somega)]
@@ -722,7 +722,7 @@ theorem divModFast_ok (x y : Natural) :
     DivModOk x.toNat y.toNat (divModFast x y).q.toNat (divModFast x y).r.toNat := by
   change QROk x y (divModFast x y)
   unfold divModFast
-  by_cases hbase : (y.limbs.size < bzThreshold || x.limbs.size < y.limbs.size || y.limbs.size < 4) = true
+  by_cases hbase : (y.limbs.size < bzThreshold || x.limbs.size < y.limbs.size + bzMinQ || y.limbs.size < 4) = true
   · rw [ite_eq_left hbase]
     exact divModSchool_ok x y
   · rw [ite_eq_right hbase]

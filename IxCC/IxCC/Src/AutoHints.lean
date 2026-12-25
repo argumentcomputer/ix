@@ -365,16 +365,16 @@ private structure PinIndex where
   natDiv? : Option Ixon.Address
   natMod? : Option Ixon.Address
   natSub? : Option Ixon.Address
-  cond? : Option Ixon.Address
+  conds : List Ixon.Address
   /-- Optional project-local `IxCC.Nat.LimbOps` pins (`discoverWithLimbs`). -/
   limbOps : AddrMap LimbOp
-  /-- The pinned `Array` operations with a stored-equation table entry (`Table.ArrayPins.fixed`
-  and `Table.ArrayPins.v437`, the pins `Table.checkArrayOp` checks against; `Array.mk` has none). -/
+  /-- The pinned `Array` operations with a stored-equation table entry (`Table.ArrayPins.fixed`,
+  `v437`, and `v437B2M16`, the pins `Table.checkArrayOp` checks against; `Array.mk` has none). -/
   arrayOps : List Ixon.Address
-  arrayToList? : Option Ixon.Address
-  /-- The pinned representation primitives `toLimbs` (both `v4.34.1` and `v4.37.1`) and `ofLimbs`. -/
+  arrayToLists : List Ixon.Address
+  /-- The pinned representation primitives `toLimbs` and `ofLimbs` across pin sets. -/
   natRepTo : List Ixon.Address
-  natRepOf? : Option Ixon.Address
+  natRepOfs : List Ixon.Address
 
 private def PinIndex.of (pins : Pins) (limbPins : Pinned.LimbPins := {}) : PinIndex :=
   let eqAddr? := pins.eq.map Pinned.addrOfNat
@@ -386,18 +386,26 @@ private def PinIndex.of (pins : Pins) (limbPins : Pinned.LimbPins := {}) : PinIn
   let natDiv? := (pins.prims.lookup .div).map Pinned.addrOfNat
   let natMod? := (pins.prims.lookup .mod).map Pinned.addrOfNat
   let natSub? := (pins.prims.lookup .sub).map Pinned.addrOfNat
-  let cond? := some (Pinned.addrOfNat 0x559de6cf0d74533ecbc4626b11c44afca490bb8093f6d73fec4ce53e4e4834e0)
+  let conds :=
+    [ Pinned.addrOfNat 0x559de6cf0d74533ecbc4626b11c44afca490bb8093f6d73fec4ce53e4e4834e0,
+      Pinned.addrOfNat 0xb38ec1e545ad3d9f2fd077fc9163888f1f0a79899202c6b427c3b9dd0502727492fdc6e844fe0d1d93c714894e251ba70788baf9eb31c39bda58a3bc2bcc5ad9 ]
   let limbOps := limbPins.ops.foldl (init := (AddrMap.empty : AddrMap LimbOp))
     fun m (op, n) => m.insert (Pinned.addrOfNat n) op
-  let arrayOps := (Table.ArrayPins.fixed.arrayOps ++ Table.ArrayPins.v437.arrayOps).filterMap
+  let arrayOps := (Table.ArrayPins.fixed.arrayOps ++ Table.ArrayPins.v437.arrayOps ++
+      Table.ArrayPins.v437B2M16.arrayOps).filterMap
     fun (op, n) => if op == .mk then none else some (Pinned.addrOfNat n)
-  let arrayToList? := Table.ArrayPins.fixed.arrayToList.map Pinned.addrOfNat
-  let natRepTo :=
-    [Table.ArrayPins.fixed.arrayOp? .toLimbs, Table.ArrayPins.v437.arrayOp? .toLimbs].filterMap
+  let arrayToLists :=
+    [Table.ArrayPins.fixed.arrayToList, Table.ArrayPins.v437B2M16.arrayToList].filterMap
       (·.map Pinned.addrOfNat)
-  let natRepOf? := (Table.ArrayPins.fixed.arrayOp? .ofLimbs).map Pinned.addrOfNat
-  { eqAddr?, wordOps, wordOfNat, u64Type?, natDiv?, natMod?, natSub?, cond?, limbOps,
-    arrayOps, arrayToList?, natRepTo, natRepOf? }
+  let natRepTo :=
+    [Table.ArrayPins.fixed.arrayOp? .toLimbs, Table.ArrayPins.v437.arrayOp? .toLimbs,
+      Table.ArrayPins.v437B2M16.arrayOp? .toLimbs].filterMap
+      (·.map Pinned.addrOfNat)
+  let natRepOfs :=
+    [Table.ArrayPins.fixed.arrayOp? .ofLimbs, Table.ArrayPins.v437B2M16.arrayOp? .ofLimbs].filterMap
+      (·.map Pinned.addrOfNat)
+  { eqAddr?, wordOps, wordOfNat, u64Type?, natDiv?, natMod?, natSub?, conds, limbOps,
+    arrayOps, arrayToLists, natRepTo, natRepOfs }
 
 /-- Classify one safe theorem as an `.array` proposal: a 1-level statement `@Eq _ lhs _` whose
 left side is a pinned `Array` operation applied (`Array.size a = …`, `Array.getD a i d = …`) or
@@ -420,7 +428,7 @@ private def classifyArrayTheorem (pidx : PinIndex)
   let fAddr ← refAt fIdx
   if pidx.arrayOps.contains fAddr then
     return { kind := .array, subject := fAddr, theorem? := some thmAddr }
-  guard (pidx.arrayToList? == some fAddr && lhsArgs.size == 2)
+  guard (pidx.arrayToLists.contains fAddr && lhsArgs.size == 2)
   let (inner, _) := spineUnshared resolve 2048 (lhsArgs[1]!) []
   let .ref gIdx _ := inner | none
   let gAddr ← refAt gIdx
@@ -444,9 +452,9 @@ private def natRepEqnOf? (pidx : PinIndex)
   let (lhsHead, lhsArgs) := spineUnshared resolve 2048 (eqArgs[1]!) []
   let .ref fIdx _ := lhsHead | none
   let fAddr ← refAt fIdx
-  if pidx.natRepOf? == some fAddr && lhsArgs.size == 1 then
+  if pidx.natRepOfs.contains fAddr && lhsArgs.size == 1 then
     return (.ofLimbs, k, fAddr)
-  guard (pidx.arrayToList? == some fAddr && lhsArgs.size == 2)
+  guard (pidx.arrayToLists.contains fAddr && lhsArgs.size == 2)
   let (inner, _) := spineUnshared resolve 2048 (lhsArgs[1]!) []
   let .ref gIdx _ := inner | none
   let gAddr ← refAt gIdx
@@ -508,7 +516,8 @@ private def isStatementWordShape (pidx : PinIndex)
             match spineUnshared resolve 64 (ofArgs[0]!) [] with
             | (.ref inIdx inUs, inArgs) =>
               if k == 1 then
-                inUs.size == 1 && inArgs.size == 4 && pidx.cond? == refAt inIdx
+                inUs.size == 1 && inArgs.size == 4 &&
+                  (match refAt inIdx with | some a => pidx.conds.contains a | none => false)
               else if !inUs.isEmpty || inArgs.size != 2 then false
               else match refAt inIdx with
                 | none => false

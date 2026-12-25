@@ -243,4 +243,79 @@ private def straightDefault : Code :=
   | .ok _ => true
   | .error _ => false
 
+/-! ## FBIP `liveMapCellsFull` regression: `Nat.succ` + `.jp` and `reset`/`reuse` across `natBlt`
+
+Regression tests for the two counted-cells (`natCells := true`) ownership bugs that previously
+blocked FBIP reuse on `rbmap_fbip`:
+1. `inferJUniq`/`inferDun` must thread `natCells := true` so a `Nat.succ` predecessor passed into
+   a `.jp` loop is tracked as an owned fresh `Nat` cell rather than a borrowed projection.
+2. `canFuseReset`/`sinkOneReset` must sink `reset` across `scalarImmResult` primitives (`natBlt`,
+   `natBle`, `natBeq`) under `natCells := true` so tree/zipper constructors after a key comparison
+   reuse the scrutinee cell in place. -/
+
+private def nodeKey : Key.CtorKey := .src 985
+private def nodeInfo : Fir.CtorInfo :=
+  { key := nodeKey, tag := 0, nobj := 2, nscalar := 0, fieldKinds := [.shared, .shared] }
+
+private def fbipTreeProg : Fir.Program :=
+  let body : Fir.Code :=
+    .case 0
+      [ .mk nodeKey
+          (.bind 2 (.proj 0 nodeKey 0) <|
+           .bind 3 (.proj 0 nodeKey 1) <|
+           .bind 4 (.prim .natBlt [.var 1, .var 2]) <|
+           .case 4
+             [ .mk boolTrueKey
+                 (.bind 5 (.ctor nodeInfo [.var 1, .var 3]) <| .ret (.var 5)),
+               .mk boolFalseKey
+                 (.bind 6 (.ctor nodeInfo [.var 2, .var 1]) <| .ret (.var 6)) ] none) ]
+      (some (.ret (.var 0)))
+  { funs := Src.NatMap.ofDense
+      [{ key := .const 971 [], params := [(0, .tobj), (1, .tobj)], body, vars := 7, joins := 0 }]
+    size := 1, exports := [0]
+    ctors := ctors ++ [{ key := nodeKey, tag := 0, arity := 2 }]
+    known }
+
+private def succJpProg : Fir.Program :=
+  let body : Fir.Code :=
+    .jp 0 [2] false
+      (.bind 3 (.prim .natAdd [.var 2, .lit (.nat 1)]) <| .ret (.var 3))
+      (.case 0
+        [ .mk natSuccKey
+            (.bind 1 (.proj 0 natSuccKey 0) <| .jmp 0 [.var 1]),
+          .mk natZeroKey (.ret (.lit (.nat 0))) ] none)
+  { oneNat body [0] 4 with
+    funs := Src.NatMap.ofDense
+      [{ key := .const 972 [], params := [(0, .tobj)], body, vars := 4, joins := 1 }] }
+
+mutual
+private def hasResetReuse : Code → Bool
+  | .reset .. | .reuse .. => true
+  | .act _ k | .bind _ _ k | .dropSlot _ k | .ensureUnique _ _ k => hasResetReuse k
+  | .jp _ _ _ _ b k => hasResetReuse b || hasResetReuse k
+  | .case _ alts d => hasResetReuseAlts alts || hasResetReuseOpt d
+  | _ => false
+
+private def hasResetReuseAlts : List Alt → Bool
+  | [] => false
+  | .mk _ body :: rest => hasResetReuse body || hasResetReuseAlts rest
+
+private def hasResetReuseOpt : Option Code → Bool
+  | none => false
+  | some c => hasResetReuse c
+end
+
+private def admitsCellsFull (F : Fir.Program) : Bool :=
+  let (bodies, borrows, uniqs) := Live.liveMapCellsFull F
+  match Certificate.admitNatCells F (Certificate.proposalNatCells F bodies borrows uniqs) with
+  | .ok p =>
+    match Cfg.Rc.generate F p.bodies with
+    | some cfg => Cfg.Rc.checkScopedProgramN true F p.bodies cfg p.borrows p.uniqs
+    | none => false
+  | .error _ => false
+
+#guard admitsCellsFull fbipTreeProg
+#guard ((Live.liveMapCellsFull fbipTreeProg).1.get? 0).any hasResetReuse
+#guard admitsCellsFull succJpProg
+
 end IxCCTests.Own.Plain.NatCellsOwnTests

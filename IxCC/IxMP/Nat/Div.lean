@@ -170,6 +170,11 @@ structure QR where
 Every value is correct. -/
 def bzThreshold : Nat := 192
 
+/-- Minimum quotient limb count (`x.limbs.size - y.limbs.size`) from which Burnikel-Ziegler is
+dispatched; short-quotient divisions (`qLen < bzMinQ`) run Knuth D `divModSchool` in `O(qLen · n)`
+instead of recursive splitting. -/
+def bzMinQ : Nat := 32
+
 /-- Copy limbs `src[i ..< n)` into `dst`. -/
 def takeLimbsLoop (dst src : Array UInt64) (i n : Nat) : Array UInt64 :=
   if hi : i < n then
@@ -235,7 +240,7 @@ def bzAddBack (fuel : Nat) (x y q r d : Natural) : QR :=
 def divModBZ : Nat → Natural → Natural → QR
   | 0, x, y => divModSchool x y
   | depth + 1, x, y =>
-    if y.limbs.size < bzThreshold || x.limbs.size < y.limbs.size || y.limbs.size < 4 then
+    if y.limbs.size < bzThreshold || x.limbs.size < y.limbs.size + bzMinQ || y.limbs.size < 4 then
       divModSchool x y
     else
       let k := y.limbs.size
@@ -260,7 +265,7 @@ def divModBZ : Nat → Natural → Natural → QR
 /-- Normalized entry to Burnikel-Ziegler recursive division: normalizes `y` once by `s = clz y_top`
 so `divModBZ` performs zero bit-shifts internally, then unnormalizes the remainder once. -/
 def divModFast (x y : Natural) : QR :=
-  if y.limbs.size < bzThreshold || x.limbs.size < y.limbs.size || y.limbs.size < 4 then
+  if y.limbs.size < bzThreshold || x.limbs.size < y.limbs.size + bzMinQ || y.limbs.size < 4 then
     divModSchool x y
   else if hy : 0 < y.limbs.size then
     let t := y.limbs[y.limbs.size - 1]

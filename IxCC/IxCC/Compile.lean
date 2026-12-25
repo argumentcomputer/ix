@@ -728,7 +728,8 @@ def checkGroundReplayAExt (inp : Recheck.Input) (rep : Replay) (n : Nat) (target
     Except Err IxCC.Correct.FoTyExtP :=
   match rep with
   | .plain cert rc _ =>
-    (IxCC.Correct.trapFreeAExt (IxCC.Correct.arrayLtRecordFor inp.program) IxCC.Correct.arrayLtThm inp rc.front.src
+    (IxCC.Correct.trapFreeAExt (IxCC.Correct.arrayLtRecordFor inp.program)
+      (IxCC.Correct.arrayLtThmFor inp.program) inp rc.front.src
       cert.base.relevance n target (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked)
       rc.front.anf.ctors (rc.front.tys 0)).mapError
       fun msg => { stage := .cert, code := "ground.ext", message := msg }
@@ -747,7 +748,8 @@ def checkGroundReplayAStr (inp : Recheck.Input) (rep : Replay) (n : Nat) (target
     Except Err Unit :=
   match rep with
   | .plain cert rc _ =>
-    (IxCC.Correct.trapFreeAStr (IxCC.Correct.arrayLtRecordFor inp.program) IxCC.Correct.arrayLtThm inp rc.front.src
+    (IxCC.Correct.trapFreeAStr (IxCC.Correct.arrayLtRecordFor inp.program)
+      (IxCC.Correct.arrayLtThmFor inp.program) inp rc.front.src
       cert.base.relevance n target (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked)
       rc.front.anf.ctors (rc.front.tys 0)).mapError
       fun msg => { stage := .cert, code := "ground.strResult", message := msg }
@@ -781,7 +783,8 @@ the replayed front) at the in-range record `IxCC.Correct.arrayLtRecord`, against
 `checkShapeT` verified. A program that may trap is refused (`trapFree.*`). -/
 def checkGroundReplayT (inp : Recheck.Input) (rep : Replay) (kind : X86.Exe.Cert.ExeKind)
     (target : Ixon.Address) (sc : SrcShape.Cert) : Except Err IxCC.Correct.Abi :=
-  checkGroundReplayTWith (IxCC.Correct.arrayLtRecordFor inp.program) IxCC.Correct.arrayLtThm inp rep kind target sc
+  checkGroundReplayTWith (IxCC.Correct.arrayLtRecordFor inp.program)
+    (IxCC.Correct.arrayLtThmFor inp.program) inp rep kind target sc
 
 /-- **HOOK (b): production kernel-meaning grounding hook** for `compileGrounded`.
 Runs `IxCC.Correct.groundShapeCheck` (zero-RC / immortal) or `groundShapeCheckRc`

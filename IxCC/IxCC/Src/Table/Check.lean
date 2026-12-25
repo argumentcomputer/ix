@@ -1085,31 +1085,46 @@ def sparseCasesShape (p : Program) (c : CId) : Option (Nat × Nat) := do
 `(arity, strictArgIndices, branchArgIndicesWithLamCount)`. -/
 def lazyCallSpec (addr : Nat) : Option (Nat × List Nat × List (Nat × Nat)) :=
   if addr == 0x1c4df88ba829b7b808219c037f304dde11b0c9d8ca752713c15ed5493c5fd1cf ||
-     addr == 0x62d3763d6be4318800f97360e1a400f65c588b383d8ea8853409a2be851e59a0 then
-    some (5, [2], [(3, 0), (4, 0)]) -- ite (v4.34.1 / v4.37.1)
+     addr == 0x62d3763d6be4318800f97360e1a400f65c588b383d8ea8853409a2be851e59a0 ||
+     addr == 0x0a3a8bafdcf4b63bba16a27888ea3386f27eeb8585b86c5962e4f3a45fa398fe4f94b2649d95dfa02ae6586b6b1209f94d981a2333c6621bd38fd407050b2c31 then
+    some (5, [2], [(3, 0), (4, 0)]) -- ite (v4.34.1 / v4.37.1 / v4.37.1 B2M16)
   else if addr == 0x1d157fb39979a14262b7c96f561a83d326dd2dd707b81691b9428116021fc695 ||
-          addr == 0xe373d2dbaf8e2acc4dafe88c97f6fc70d0d7aece54c17fdbfaa20135f7c5293d then
-    some (5, [2], [(3, 1), (4, 1)]) -- dite (v4.34.1 / v4.37.1)
+          addr == 0xe373d2dbaf8e2acc4dafe88c97f6fc70d0d7aece54c17fdbfaa20135f7c5293d ||
+          addr == 0x004440d865b616059eed8830dbcb839b1aa56a2fc7718c4bef1a6aaff958fa5743ddbc2720daf5e09b0e8921c7ee845d835229b0b7b9a9eb8e3a64d9f02a578b then
+    some (5, [2], [(3, 1), (4, 1)]) -- dite (v4.34.1 / v4.37.1 / v4.37.1 B2M16)
   else if addr == 0xc1e85af689a23980e3e15aa8a0783d66bf6098e69c6647c2de7f10b212bf6480 ||
-          addr == 0x0ddd4bdcb234266204bb7a489dbf34c52d21eba3b3b7c2b5e389bdeb40fe8e86 then
-    some (5, [2], [(3, 1), (4, 1)]) -- Decidable.byCases (v4.34.1 / v4.37.1)
-  else if addr == 0x559de6cf0d74533ecbc4626b11c44afca490bb8093f6d73fec4ce53e4e4834e0 then
+          addr == 0x0ddd4bdcb234266204bb7a489dbf34c52d21eba3b3b7c2b5e389bdeb40fe8e86 ||
+          addr == 0xc3ffb92aec9e4e4b3e5539afc6f12a84efdda72a2216cf0fe93b6aad04ab23ab972b5fa1dff89cc3399fd2336a2731345ae6a9e43c4423cd878b2fe0d608f225 then
+    some (5, [2], [(3, 1), (4, 1)]) -- Decidable.byCases (v4.34.1 / v4.37.1 / v4.37.1 B2M16)
+  else if addr == 0x559de6cf0d74533ecbc4626b11c44afca490bb8093f6d73fec4ce53e4e4834e0 ||
+          addr == 0xb38ec1e545ad3d9f2fd077fc9163888f1f0a79899202c6b427c3b9dd0502727492fdc6e844fe0d1d93c714894e251ba70788baf9eb31c39bda58a3bc2bcc5ad9 then
     some (4, [1], [(2, 0), (3, 0)]) -- cond
-  else if addr == 0xbdb78fb5445cba0cd32c073163e2639f73a799fb400a18e15d1c5d4b8a96afdd then
+  else if addr == 0xbdb78fb5445cba0cd32c073163e2639f73a799fb400a18e15d1c5d4b8a96afdd ||
+          addr == 0x02e7f57b79a1c617d5aeb8d50ba8b422afda5df0b6c325301ec9a60f6501db22f38d66ea5babb7ff04b44a943bcf4b8ad46596cdbef7964081611a856f71c628 then
     some (4, [1], [(2, 1), (3, 1)]) -- Bool.dcond
   else if addr == 0xce948c1b65e29bed8a29906edf2c590ba1437fdeb0f05c56a440f04bdf6b7389 ||
           addr == 0x207828ca439dbd1ba681a6a52ef9ab12fe87433b00f5ffd2b7bc6c257fe91bfe ||
           addr == 0xa5fdd2b9dda72494da8456a3f5238df464d4c31b508f7d9f63d19b9f660a64f9 ||
           addr == 0xeda55fc8e9ad7ffde288ff95c372dae8d3aaa70428fbe251ac59341db4406472 ||
           addr == 0xd11d833e8aa2f04019eab97498e7836be293495c96adddee2530fdc5bce5c1ba ||
-          addr == 0x61161f5793634266810f8e861297d15ccabbe8079c2e07e55f53a6bcd78f79d7 then
+          addr == 0x61161f5793634266810f8e861297d15ccabbe8079c2e07e55f53a6bcd78f79d7 ||
+          addr == 0x3926add4904c86b01c9f9f6dc63831f277bdf76b8675db706bf292fe49a1a6f77825437910964a73c4913f494ed0d5372473bfacd182e49d76f550cde07338fb ||
+          addr == 0xc2a968efbc5916eb78edf721e923620779b2d24992013672f3cacf4cb6519195930fc886970c3ac261265a26916b961602c6ece86a352913b259407c894ce1be ||
+          addr == 0xf3bd08ed1cadfd685320d8316bf51254ecfeb04ed48c3696f3ccb5cc048bfb1bdf47fca32a5f0453fa6d7b3c2cf8e57dd8c2b261ccb9faf3d71cda0d24ee54b4 ||
+          addr == 0x600b1d6ac7596587ed395491a9295221e688c6878dafbedd096b80746d80962128c88fb6670dbffe14879a442c505b32b449cc814bedadc7639bb4e5cd43f8d5 ||
+          addr == 0x486d61863a2b6bb5f5c97df6485018d33c9a0e9e35d9191009f996b4b138ba2bbeba004fdfedb72421c410c2e3d3959d63927e1f560f9adfcaaa786b2c66f04f then
     some (2, [0], []) -- Bool.and, Bool.Internal.and, Bool.or, Bool.Internal.or, Ordering.then
   else if addr == 0x3acceb9f17335493d53a4d0ca61358bc00fce8814b294913dfc4b16f6e2ad5f7 ||
           addr == 0x79144189ad3fa5b35b92ce28f38cbabb61f76d730bd9efcfce139c31ecc071a2 ||
-          addr == 0xecb79859410b47e92d29163c23e4ab7f2d5ceccc2191da4d43802934c9199974 then
+          addr == 0xecb79859410b47e92d29163c23e4ab7f2d5ceccc2191da4d43802934c9199974 ||
+          addr == 0x192090cf1dd19887ca7a50fb2a35c63d96549c2642b9585ee777712fa7f69b2c7d53000419297bfee75651517005b6b954011c4910626d9e0abd224b4ab10d8d ||
+          addr == 0x70cf09c6562876ad1700066ee21fc7d46fdcf4eb1cb3552c773126930dd0b793593464939c7049606db8abde247012da3856027fd2122f19c0c7db3adcdde279 ||
+          addr == 0x329f1f35f44c7a1d8ec31147bfbedc1df9d74d2be959caffbc7bb0414dfa5e10cbf23574845ada4a265aa87e4c788c00d61b3224fc9759664d47646827dd54ca then
     some (3, [1], []) -- Option.getD, Option.or, Option.orElse
   else if addr == 0x448d444158d5fd51384fe60e8678b0c2f7393fba59262815b50cf958bc697a1c ||
-          addr == 0x5ff0d608be0093bb13e0ba60b412ea753a1ccfacc7d679223d71ceb1861bb0c2 then
+          addr == 0x5ff0d608be0093bb13e0ba60b412ea753a1ccfacc7d679223d71ceb1861bb0c2 ||
+          addr == 0x6cf62aad82a62e546b6376835c12b7d7eb8e1de63ccc01585af8c8739db941f09580bac1b05d88ce1bc97c3a43cc35ad026280c570aa459b6410e0e22591edb7 ||
+          addr == 0xa89c752019aa7463544a353439478f146017475603d0817f81817312c9a5a168d688796a250e1aafe2dc6b440f57240283132fb2c1159404d5103bf458b0b7f3 then
     some (4, [3], []) -- cast, Eq.mp, Eq.mpr
   else
     match Pinned.allLazyPins.find? (·.1 == addr) with

@@ -245,14 +245,14 @@ def checkGroundReplayCellsAExt (inp : Recheck.Input) (cfg : Recheck.Config)
     { stage := .cert, code := "ground.trapFree", message := msg }
   let res ← (IxCC.Correct.groundCheckAExtResRTB inp.kernel k' a.src cert.base.relevance n target
       (Lam.Erase.Input.ofProgram a.src a.checked) a.anf.ctors (cellsTys a 0)
-      IxCC.Correct.arrayLtThm).mapError fun msg =>
+      (IxCC.Correct.arrayLtThmFor inp.program)).mapError fun msg =>
     { stage := .cert, code := "ground.ext", message := msg }
   let () ← (IxCC.Correct.groundNatEntries inp.kernel a.src cert.base.relevance
       (E.map fun e => (e.op, e.entry, e.thm))).mapError fun msg =>
     { stage := .cert, code := "ground.natlib", message := msg }
   let () ← (IxCC.Correct.groundNatEntriesT k' a.src cert.base.relevance
       (E.map fun e => (e.op, e.entry, e.thm))
-      (IxCC.Correct.ltKeysOf a.src IxCC.Correct.arrayLtThm)).mapError fun msg =>
+      (IxCC.Correct.ltKeysOf a.src (IxCC.Correct.arrayLtThmFor inp.program))).mapError fun msg =>
     { stage := .cert, code := "ground.natlib.trapFree", message := msg }
   pure res
 
@@ -271,14 +271,14 @@ def checkGroundReplayCellsAStr (inp : Recheck.Input) (cfg : Recheck.Config)
     { stage := .cert, code := "ground.trapFree", message := msg }
   let () ← (IxCC.Correct.groundCheckAStrResRTB inp.kernel k' a.src cert.base.relevance n target
       (Lam.Erase.Input.ofProgram a.src a.checked) a.anf.ctors (cellsTys a 0)
-      IxCC.Correct.arrayLtThm).mapError fun msg =>
+      (IxCC.Correct.arrayLtThmFor inp.program)).mapError fun msg =>
     { stage := .cert, code := "ground.strResult", message := msg }
   let () ← (IxCC.Correct.groundNatEntries inp.kernel a.src cert.base.relevance
       (E.map fun e => (e.op, e.entry, e.thm))).mapError fun msg =>
     { stage := .cert, code := "ground.natlib", message := msg }
   let () ← (IxCC.Correct.groundNatEntriesT k' a.src cert.base.relevance
       (E.map fun e => (e.op, e.entry, e.thm))
-      (IxCC.Correct.ltKeysOf a.src IxCC.Correct.arrayLtThm)).mapError fun msg =>
+      (IxCC.Correct.ltKeysOf a.src (IxCC.Correct.arrayLtThmFor inp.program))).mapError fun msg =>
     { stage := .cert, code := "ground.natlib.trapFree", message := msg }
   pure ()
 
@@ -439,12 +439,12 @@ theorem checkGroundReplayCellsAExt_ok {inp : Recheck.Input} {cfg : Recheck.Confi
       IxCC.Correct.groundCheckAExtResR inp.kernel a.src cert.base.relevance n target
         (Lam.Erase.Input.ofProgram a.src a.checked) a.anf.ctors (cellsTys a 0) = .ok res ∧
       (∃ res', IxCC.Correct.groundCheckAExtResT k' a.src cert.base.relevance n target
-        (IxCC.Correct.ltKeysOf a.src IxCC.Correct.arrayLtThm) = .ok res') ∧
+        (IxCC.Correct.ltKeysOf a.src (IxCC.Correct.arrayLtThmFor inp.program)) = .ok res') ∧
       IxCC.Correct.groundNatEntries inp.kernel a.src cert.base.relevance
         (E.map fun e => (e.op, e.entry, e.thm)) = .ok () ∧
       IxCC.Correct.groundNatEntriesT k' a.src cert.base.relevance
         (E.map fun e => (e.op, e.entry, e.thm))
-        (IxCC.Correct.ltKeysOf a.src IxCC.Correct.arrayLtThm) = .ok () := by
+        (IxCC.Correct.ltKeysOf a.src (IxCC.Correct.arrayLtThmFor inp.program)) = .ok () := by
   unfold checkGroundReplayCellsAExt at h
   obtain ⟨_, _, h⟩ := bind_ok h
   obtain ⟨k', _, h⟩ := bind_ok h
@@ -462,7 +462,7 @@ theorem checkGroundReplayCellsAExt_ok {inp : Recheck.Input} {cfg : Recheck.Confi
     rw [hR] at hrtb'
     dsimp only at hrtb'
     cases hT : IxCC.Correct.groundCheckAExtResT k' a.src cert.base.relevance n target
-        (IxCC.Correct.ltKeysOf a.src IxCC.Correct.arrayLtThm) with
+        (IxCC.Correct.ltKeysOf a.src (IxCC.Correct.arrayLtThmFor inp.program)) with
     | error _ => rw [hT] at hrtb'; cases hrtb'
     | ok r2 =>
       rw [hT] at hrtb'
@@ -478,12 +478,12 @@ theorem checkGroundReplayCellsAStr_ok {inp : Recheck.Input} {cfg : Recheck.Confi
       IxCC.Correct.groundCheckAStrResR inp.kernel a.src cert.base.relevance n target
         (Lam.Erase.Input.ofProgram a.src a.checked) a.anf.ctors (cellsTys a 0) = .ok () ∧
       IxCC.Correct.groundCheckAStrResT k' a.src cert.base.relevance n target
-        (IxCC.Correct.ltKeysOf a.src IxCC.Correct.arrayLtThm) = .ok () ∧
+        (IxCC.Correct.ltKeysOf a.src (IxCC.Correct.arrayLtThmFor inp.program)) = .ok () ∧
       IxCC.Correct.groundNatEntries inp.kernel a.src cert.base.relevance
         (E.map fun e => (e.op, e.entry, e.thm)) = .ok () ∧
       IxCC.Correct.groundNatEntriesT k' a.src cert.base.relevance
         (E.map fun e => (e.op, e.entry, e.thm))
-        (IxCC.Correct.ltKeysOf a.src IxCC.Correct.arrayLtThm) = .ok () := by
+        (IxCC.Correct.ltKeysOf a.src (IxCC.Correct.arrayLtThmFor inp.program)) = .ok () := by
   unfold checkGroundReplayCellsAStr at h
   obtain ⟨_, _, h⟩ := bind_ok h
   obtain ⟨k', _, h⟩ := bind_ok h

@@ -183,7 +183,7 @@ def getAnonymousEnv (maxEntries : Nat := 16384)
   let binding ← if tag.value == boundEnvVersion then some <$> getBinding else pure none
   let blobs ← getObjectTable false maxEntries maxObjectBytes
   let constants ← getObjectTable true maxEntries maxObjectBytes
-  unless Merkle.rootCanonical (constants.map Prod.fst) == root do
+  unless Merkle.rootCanonicalBy Address.blake3Pure (constants.map Prod.fst) == root do
     throw "ixon-v4: constant root mismatch"
   let consts := constants.foldl (fun table (address, bytes) => table.insert address bytes)
     (Src.AddrMap.empty : Src.AddrMap ByteArray)

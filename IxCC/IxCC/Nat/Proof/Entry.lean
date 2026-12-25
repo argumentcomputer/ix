@@ -228,7 +228,7 @@ theorem mul_eq (a b : Nat) : mul a b = a * b := by
 
 theorem div_eq (a b : Nat) : div a b = a / b := by
   unfold div
-  rw [ofLimbs_ixmp_limbs, (IxMP.Spec.divModOk_iff.mp (IxMP.Mpn.barrettDivMod_ok _ _)).1,
+  rw [ofLimbs_ixmp_limbs, IxMP.Mpn.toNat_barrettDiv,
     ixmp_toNat_ofLimbs_toLimbs, ixmp_toNat_ofLimbs_toLimbs]
 
 theorem mod_eq (a b : Nat) : mod a b = a % b := by

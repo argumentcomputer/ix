@@ -1589,7 +1589,7 @@ private theorem divModPow_ok (x : Natural) (tab : Array UInt64) (k : Nat)
           have hsch : divModFast x (getPow tab k) = ⟨div22 x (getPow tab k), mod22 x (getPow tab k)⟩ := by
             unfold divModFast
             have hc : ((getPow tab k).limbs.size < bzThreshold ||
-                x.limbs.size < (getPow tab k).limbs.size || (getPow tab k).limbs.size < 4) = true := by
+                x.limbs.size < (getPow tab k).limbs.size + bzMinQ || (getPow tab k).limbs.size < 4) = true := by
               rw [hsz]; simp [hbz]
             rw [ite_eq_left hc]
             unfold divModSchool
@@ -1611,7 +1611,7 @@ private theorem divModPow_ok (x : Natural) (tab : Array UInt64) (k : Nat)
                   trimWindowLen tab (chunkCount k - 1) (chunkCount k) - 1]'(by omega))))⟩ := by
             unfold divModFast
             have hc : ((getPow tab k).limbs.size < bzThreshold ||
-                x.limbs.size < (getPow tab k).limbs.size || (getPow tab k).limbs.size < 4) = true := by
+                x.limbs.size < (getPow tab k).limbs.size + bzMinQ || (getPow tab k).limbs.size < 4) = true := by
               rw [hsz]; simp [hbz]
             rw [ite_eq_left hc]
             unfold divModSchool

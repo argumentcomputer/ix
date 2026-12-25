@@ -43,12 +43,12 @@ masks (`seedJUniqMap`), whose join deep masks serve as the join `@[unique]` mask
 def inferDeepAuto (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
     (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
     DunSigs × Src.NatMap JUniq × Src.NatMap JDun :=
-  let jUniqsMap := inferJUniqMap F candidate borrows uniqs
-  let (duns, jDunsMap) := inferDun F candidate borrows uniqs jUniqsMap
+  let jUniqsMap := inferJUniqMap F candidate borrows uniqs natCells
+  let (duns, jDunsMap) := inferDun F candidate borrows uniqs jUniqsMap natCells
   if checkDeepOwned F candidate borrows uniqs duns jUniqsMap jDunsMap natCells then
     (duns, jUniqsMap, jDunsMap)
   else
-    let (duns2, jDuns2) := inferDun F candidate borrows uniqs (seedJUniqMap F candidate)
+    let (duns2, jDuns2) := inferDun F candidate borrows uniqs (seedJUniqMap F candidate) natCells
     (duns2, jDuns2, jDuns2)
 
 /-- The ownership gate: `checkOwnedJ` at the producer's triple `ownSigs`. -/

@@ -19,10 +19,10 @@ def fixtureProvenance : Provenance :=
   .ixir1Policy (Address.replicate 0x42) 1 1
 
 #guard (Provenance.bytes fixtureProvenance).size ==
-  provenanceDomain.size + 1 + 32 + 8
+  provenanceDomain.size + 1 + 64 + 8
 
 #guard (Provenance.bytes (.ixir2 (Address.replicate 0x42))).size ==
-  provenanceDomain.size + 1 + 32
+  provenanceDomain.size + 1 + 64
 
 def encodeObject (program : Program) : Except String (Encode.Output × ByteArray) := do
   let encoded ← Encode.Program.encode program |>.mapError reprStr

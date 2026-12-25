@@ -489,12 +489,12 @@ def compileClaims (a : Assert) : IO String := do
       CompilePolicy.ofUInt8? 3 == none)
     "CompilePolicy: wire tag round-trip"
   let vecClaim : CompileClaim := {
-    env := ⟨ByteArray.mk (Array.replicate 32 0x11), by decide⟩
+    env := ⟨ByteArray.mk (Array.replicate 64 0x11), by decide⟩
     roleTable := none
-    target := ⟨ByteArray.mk (Array.replicate 32 0x22), by decide⟩
+    target := ⟨ByteArray.mk (Array.replicate 64 0x22), by decide⟩
     policy := .plainRc
     abiArity := 3
-    elfHash := ⟨ByteArray.mk (Array.replicate 32 0x33), by decide⟩
+    elfHash := ⟨ByteArray.mk (Array.replicate 64 0x33), by decide⟩
   }
   -- The claim names the role table (`roleTable`, validator `07`). ix's `Tests/Ix/Claim.lean`
   -- pins the same vectors: `00` after `env` for an unbound environment, `01` and the
@@ -502,45 +502,45 @@ def compileClaims (a : Assert) : IO String := do
   -- table) is refused.
   let expectedVecBytes : ByteArray :=
     ByteArray.mk (#[0xE8, 0x05, 0x04, 0x07] ++
-      Array.replicate 32 0x11 ++ #[0x00] ++
-      Array.replicate 32 0x22 ++
+      Array.replicate 64 0x11 ++ #[0x00] ++
+      Array.replicate 64 0x22 ++
       #[0x02, 0x03] ++
-      Array.replicate 32 0x33)
+      Array.replicate 64 0x33)
   let boundVecClaim : CompileClaim :=
-    { vecClaim with roleTable := some ⟨ByteArray.mk (Array.replicate 32 0x44), by decide⟩ }
+    { vecClaim with roleTable := some ⟨ByteArray.mk (Array.replicate 64 0x44), by decide⟩ }
   let expectedBoundVecBytes : ByteArray :=
     ByteArray.mk (#[0xE8, 0x05, 0x04, 0x07] ++
-      Array.replicate 32 0x11 ++ #[0x01] ++ Array.replicate 32 0x44 ++
-      Array.replicate 32 0x22 ++
+      Array.replicate 64 0x11 ++ #[0x01] ++ Array.replicate 64 0x44 ++
+      Array.replicate 64 0x22 ++
       #[0x02, 0x03] ++
-      Array.replicate 32 0x33)
+      Array.replicate 64 0x33)
   let formerVecBytes : ByteArray :=
     ByteArray.mk (#[0xE8, 0x05, 0x04, 0x06] ++
-      Array.replicate 32 0x11 ++
-      Array.replicate 32 0x22 ++
+      Array.replicate 64 0x11 ++
+      Array.replicate 64 0x22 ++
       #[0x02, 0x03] ++
-      Array.replicate 32 0x33)
+      Array.replicate 64 0x33)
   expect a (vecClaim.toClaimBytes == expectedVecBytes &&
-      vecClaim.toClaimBytes.size == 103 &&
+      vecClaim.toClaimBytes.size == 199 &&
       CompileClaim.ofClaimBytes vecClaim.toClaimBytes == some vecClaim &&
       CompileClaim.ofPayloadBytes vecClaim.toPayloadBytes == some vecClaim)
-    "CompileClaim: deterministic 103-byte wire vector (#[0xE8, 0x05, 0x04, 0x07, ...], no role table) and roundtrip"
+    "CompileClaim: deterministic 199-byte wire vector (#[0xE8, 0x05, 0x04, 0x07, ...], no role table) and roundtrip"
   expect a (boundVecClaim.toClaimBytes == expectedBoundVecBytes &&
-      boundVecClaim.toClaimBytes.size == 135 &&
+      boundVecClaim.toClaimBytes.size == 263 &&
       CompileClaim.ofClaimBytes boundVecClaim.toClaimBytes == some boundVecClaim &&
       CompileClaim.ofPayloadBytes boundVecClaim.toPayloadBytes == some boundVecClaim)
-    "CompileClaim: deterministic 135-byte wire vector with a role table, and roundtrip"
+    "CompileClaim: deterministic 263-byte wire vector with a role table, and roundtrip"
   expect a (CompileClaim.ofClaimBytes formerVecBytes == none &&
       CompileClaim.ofClaimBytes (formerVecBytes.set! 3 0x07) == none &&
       CompileClaim.ofClaimBytes (expectedVecBytes.set! 3 0x06) == none &&
-      CompileClaim.ofClaimBytes (expectedVecBytes.set! 36 0x02) == none)
+      CompileClaim.ofClaimBytes (expectedVecBytes.set! 68 0x02) == none)
     "CompileClaim: the former format (validator 06, no role table), either header over the other payload, and an invalid role-table tag are refused"
   -- `abiArity` is ix's `N0` code. ix's `Tests/Ix/Claim.lean` pins the same
   -- vectors: one byte below 128, then the TagN rungs; `80 80` is 256 (IxCC's former
   -- Tag0 spelling of 128); the invalid code `C4` and the code of `2 ^ 64` are refused.
   let arityClaimBytes (arity : List UInt8) : ByteArray :=
-    ByteArray.mk (#[0xE8, 0x05, 0x04, 0x07] ++ Array.replicate 32 0x11 ++ #[0x00] ++
-      Array.replicate 32 0x22 ++ #[0x02] ++ arity.toArray ++ Array.replicate 32 0x33)
+    ByteArray.mk (#[0xE8, 0x05, 0x04, 0x07] ++ Array.replicate 64 0x11 ++ #[0x00] ++
+      Array.replicate 64 0x22 ++ #[0x02] ++ arity.toArray ++ Array.replicate 64 0x33)
   let arityVectors : List (Nat × List UInt8) := [
     (0, [0x00]), (5, [0x05]), (6, [0x06]), (127, [0x7F]), (128, [0x80, 0x00]),
     (256, [0x80, 0x80]), (16511, [0xBF, 0xFF]), (16512, [0xC0, 0x00, 0x00]),

@@ -830,8 +830,10 @@ def listOpsKeysOfEnv? (env : KEnv) (kLength kConcat kDropLast kSet kGetD : KKey)
 
 /-- Untrusted search for `ArrayAuxKeys` over `(env, keyAt)`. Checked by `arrayB`. -/
 def arrayAuxOfEnv? (env : KEnv) (keyAt : Ixon.Address → Option KKey) : Option ArrayAuxKeys := do
-  let pins := IxCC.Src.Table.ArrayPins.fixed
   let key := fun (n : Option Nat) => n.bind fun n => keyAt (IxCC.Src.Pinned.addrOfNat n)
+  let pins := match key IxCC.Src.Table.ArrayPins.v437B2M16.arrayType with
+    | some _ => IxCC.Src.Table.ArrayPins.v437B2M16
+    | none => IxCC.Src.Table.ArrayPins.fixed
   let array ← key pins.arrayType
   let arrayMk ← key pins.arrayMk
   let toList ← key pins.arrayToList

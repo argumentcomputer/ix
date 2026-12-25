@@ -128,15 +128,21 @@ entries). Stage W-a admits `mulWideHi`, the high word of the 128-bit product; st
 carry components, with a word carry: carry in `c ≠ 0`, carry out `0` or `1`
 (`WordOp.eval3`). -/
 
-/-- Pinned `cond` address (`IxCC.Src.Pinned.lazyPins`, shared across `v4.34.1` and `v4.37.1`). -/
+/-- Pinned `cond` address (`IxCC.Src.Pinned.lazyPins`, shared across 32-byte `v4.34.1`/`v4.37.1`). -/
 def statementCondPin : Nat :=
   0x559de6cf0d74533ecbc4626b11c44afca490bb8093f6d73fec4ce53e4e4834e0
 
-/-- Pinned `Nat.log2` addresses (`v4.34.1` and `v4.37.1` `Ixon` addresses; untrusted lookup
-verified by `Log2Stored` from the recurrence equation in grounding). -/
+/-- Pinned `cond` addresses (32-byte legacy + 64-byte `B2M16` `v4.37.1`). -/
+def statementCondPins : List Nat :=
+  [statementCondPin,
+   0xb38ec1e545ad3d9f2fd077fc9163888f1f0a79899202c6b427c3b9dd0502727492fdc6e844fe0d1d93c714894e251ba70788baf9eb31c39bda58a3bc2bcc5ad9]
+
+/-- Pinned `Nat.log2` addresses (`v4.34.1`, `v4.37.1`, and `v4.37.1` 64-byte `B2M16` `Ixon`
+addresses; untrusted lookup verified by `Log2Stored` from the recurrence equation in grounding). -/
 def statementNatLog2Pins : List Nat :=
   [0x2b8efe390d0cc4f042906f261b453bf3ab520913003a3d6d0dd5b06ccd834317,
-   0x9ab07a0665640537e04924cad2072e25f387788f25696cd2572303747cacf5f4]
+   0x9ab07a0665640537e04924cad2072e25f387788f25696cd2572303747cacf5f4,
+   0xb2a4fa65954dc3f7a28557436e9af7448aa423b17c9ebfeaabde817f6f1e8d64da334be33deadc6ea0e2eaadac2519629cfa4b538ee0484f12acb188b0119388]
 
 /-- The limb components a `word` entry names by statement (stages W-a, W-b, and W2-H.2), all at
 width 64. -/
@@ -170,7 +176,7 @@ def statementWordEqnType (p : Program) (op : WordOp) (k : CId) : Option Term := 
   let ofNT := fun (t : Term) => app (.const ofN []) t
   let body := fun (lhs rhs : Term) => eqT eqC (.const tyC []) lhs (ofNT rhs)
   if op == .clz64 then
-    let condC ← pinnedId p (some statementCondPin)
+    let condC ← statementCondPins.findSome? fun n => pinnedId p (some n)
     let log2C ← statementNatLog2Pins.findSome? fun n => pinnedId p (some n)
     let xm ← nop .mod (.var 0) m
     let isZero ← nop .beq xm (.natLit 0)

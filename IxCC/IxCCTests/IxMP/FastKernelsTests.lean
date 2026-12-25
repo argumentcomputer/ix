@@ -1,9 +1,15 @@
 import IxMP.Mpn.Proof.Work
 import IxMP.Mpn.Proof.Sqr
 import IxMP.Mpn.Proof.Div
+import IxMP.Mpn.Proof.Barrett
+import IxMP.Mpn.Proof.Push
+import IxMP.Mpn.Proof.Row
 import IxMP.Nat.Proof.Add
+import IxMP.Nat.Proof.Sub
 import IxMP.Nat.Proof.Decimal
 import IxMP.Nat.Proof.MulFast
+import IxCC.Nat.Proof.Entry
+import IxCC.Rt.Rc.Array.Proof.OpsCopy
 
 /-! # Fast IxMP Kernels Axiom Fences & Lean-Oracle Regression Tests
 
@@ -79,6 +85,30 @@ namespace IxCCTests.IxMP.FastKernelsTests
 
 /-- info: 'IxMP.Natural.toDecimal_eq_repr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.toDecimal_eq_repr
+
+/-- info: 'IxMP.Mpn.toNat_divTopFast' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.toNat_divTopFast
+
+/-- info: 'IxMP.Mpn.toNat_barrettDiv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.toNat_barrettDiv
+
+/-- info: 'IxMP.Mpn.mul1PushFast4_eq_loop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.mul1PushFast4_eq_loop
+
+/-- info: 'IxMP.Mpn.addPushFast4_eq_loop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.addPushFast4_eq_loop
+
+/-- info: 'IxMP.Mpn.subPushFast4_eq_loop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.subPushFast4_eq_loop
+
+/-- info: 'IxMP.Natural.toNat_sub' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_sub
+
+/-- info: 'IxCC.NatEntry.div_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.NatEntry.div_eq
+
+/-- info: 'IxCC.Rt.Rc.Array.copy_returns' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.copy_returns
 
 /-! ## Helpers for Lean `Nat` oracle verification -/
 
@@ -162,5 +192,43 @@ private def sampleWork : Array UInt64 :=
   (Natural.add x y).toNat == (2 ^ 512 - 1) + (2 ^ 256 - 1) &&
   (Natural.add y x).toNat == (2 ^ 512 - 1) + (2 ^ 256 - 1) &&
   (Natural.add x (ofNat 1)).toNat == 2 ^ 512
+
+/-! ## `barrettDiv`, `divTopFast`, `mul1PushFast4`, `addPushFast4`, `subPushFast4` oracle checks -/
+
+private def checkBarrettDiv (a b : Nat) : Bool :=
+  (Mpn.barrettDiv (ofNat a) (ofNat b)).toNat == a / b
+
+private def checkSub (a b : Nat) : Bool :=
+  (Natural.sub (ofNat a) (ofNat b)).toNat == a - b
+
+private def checkMul1 (a : Nat) (m : UInt64) : Bool :=
+  let x := ofNat a
+  natOfLimbs (Mpn.mul1Push x.limbs m).toList == a * m.toNat
+
+#guard
+  let xs := [0, 1, 2 ^ 64 - 1, 2 ^ 128 - 1, 2 ^ 192 + 7, 2 ^ 256 - 1,
+             2 ^ 320 + 17, 2 ^ 512 - 1, 3 ^ 250, 2 ^ 768 - 1, 2 ^ 1024 + 99]
+  let ys := [0, 1, 2, 10, 2 ^ 64 - 1, 2 ^ 64 + 1, 2 ^ 128 - 1, 2 ^ 192 + 3,
+             2 ^ 256 - 1, 2 ^ 384 + 13, 2 ^ 512 - 1, 3 ^ 200]
+  xs.all fun a =>
+    ys.all fun b =>
+      checkBarrettDiv a b && checkSub a b && checkAdd a b
+
+-- `divTopFast` boundary cases: same-size and +1-limb quotient across 0..10 and near-2^64 top limbs
+#guard
+  let pairs : List (Nat × Nat) :=
+    [ (2 ^ 128 + 5, 2 ^ 128 + 3),
+      (10 * (2 ^ 256 + 17) + 9, 2 ^ 256 + 17),
+      (9 * (2 ^ 320 - 1) + 7, 2 ^ 320 - 1),
+      ((2 ^ 64 - 1) * (2 ^ 512 + 12345) + 2 ^ 511, 2 ^ 512 + 12345),
+      (2 ^ 576 - 1, 2 ^ 512 + 1),
+      (2 ^ 512 + 2 ^ 448, 2 ^ 512 + 2 ^ 448 + 1) ]
+  pairs.all fun (a, b) => checkBarrettDiv a b
+
+-- 4×-unrolled `mul1Push` across limb counts 0..11 (testing 0, 1, 2 full 4-limb chunks + all tails 0..3)
+#guard
+  let ms : List UInt64 := [0, 1, 2, 10, 0x8000000000000000, 0xFFFFFFFFFFFFFFFF]
+  let vals := (List.range 12).map fun k => 2 ^ (64 * k) - 1
+  vals.all fun a => ms.all fun m => checkMul1 a m
 
 end IxCCTests.IxMP.FastKernelsTests

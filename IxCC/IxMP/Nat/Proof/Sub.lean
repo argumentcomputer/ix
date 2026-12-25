@@ -116,14 +116,14 @@ theorem natOfLimbs_subLimbs (a b : Array UInt64) (ha : Canonical a.toList)
   split
   · split
     · exact natOfLimbs_sub11 a b (by assumption) (by assumption)
-    · exact natOfLimbs_subLimbsIn a b ha hb
+    · exact natOfLimbs_subLimbsPush a b ha hb
   · split
     · split
       · exact natOfLimbs_sub22 a b (by assumption) (by assumption)
       · split
         · exact natOfLimbs_sub21 a b (by assumption) (by assumption)
-        · exact natOfLimbs_subLimbsIn a b ha hb
-    · exact natOfLimbs_subLimbsIn a b ha hb
+        · exact natOfLimbs_subLimbsPush a b ha hb
+    · exact natOfLimbs_subLimbsPush a b ha hb
 
 /-- **`sub` is Lean's truncating subtraction.** -/
 theorem toNat_sub (x y : Natural) : (sub x y).toNat = x.toNat - y.toNat := by

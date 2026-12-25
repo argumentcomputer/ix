@@ -71,11 +71,57 @@ def addPushFast (dst a b : Array UInt64) (n m : Nat) (hnm : n ≤ m) (ha : m ≤
   else carryPushFast dst a m ha i c
 termination_by n - i
 
+private theorem lt0_of_add3 {i n m : Nat} (h4 : i + 3 < n) (hnm : n ≤ m) : i < m :=
+  Nat.lt_of_lt_of_le (Nat.lt_of_succ_lt (Nat.lt_of_succ_lt (Nat.lt_of_succ_lt h4))) hnm
+
+private theorem lt1_of_add3 {i n m : Nat} (h4 : i + 3 < n) (hnm : n ≤ m) : i + 1 < m :=
+  Nat.lt_of_lt_of_le (Nat.lt_of_succ_lt (Nat.lt_of_succ_lt h4)) hnm
+
+private theorem lt2_of_add3 {i n m : Nat} (h4 : i + 3 < n) (hnm : n ≤ m) : i + 2 < m :=
+  Nat.lt_of_lt_of_le (Nat.lt_of_succ_lt h4) hnm
+
+private theorem lt3_of_add3 {i n m : Nat} (h4 : i + 3 < n) (hnm : n ≤ m) : i + 3 < m :=
+  Nat.lt_of_lt_of_le h4 hnm
+
+/-- Structural fuel-driven 4×-unrolled proof-indexed fast loop of `addPushLoop` for `n ≤ m`,
+`m ≤ a.size`, `n ≤ b.size`: amortizes bounds/empty/push header checks 4× across multi-limb
+additions while using structural recursion on `Nat` (zero `WellFounded.fix`/`PSigma` overhead,
+trivially accepted by `Fir.Descent`). -/
+def addPushFast4Fuel (dst a b : Array UInt64) (n m : Nat) (hnm : n ≤ m) (ha : m ≤ a.size)
+    (hb : n ≤ b.size) (i : Nat) (c : UInt64) : Nat → Array UInt64
+  | 0 => addPushFast dst a b n m hnm ha hb i c
+  | fuel + 1 =>
+    if h4 : i + 3 < n then
+      let hna : n ≤ a.size := Nat.le_trans hnm ha
+      let x0 := a[i]'(lt0_of_add3 h4 hna)
+      let y0 := b[i]'(lt0_of_add3 h4 hb)
+      let r0 := IxMP.Word.addCarryLo x0 y0 c
+      let c1 := IxMP.Word.addCarryOut x0 y0 c
+      let x1 := a[i + 1]'(lt1_of_add3 h4 hna)
+      let y1 := b[i + 1]'(lt1_of_add3 h4 hb)
+      let r1 := IxMP.Word.addCarryLo x1 y1 c1
+      let c2 := IxMP.Word.addCarryOut x1 y1 c1
+      let x2 := a[i + 2]'(lt2_of_add3 h4 hna)
+      let y2 := b[i + 2]'(lt2_of_add3 h4 hb)
+      let r2 := IxMP.Word.addCarryLo x2 y2 c2
+      let c3 := IxMP.Word.addCarryOut x2 y2 c2
+      let x3 := a[i + 3]'(lt3_of_add3 h4 hna)
+      let y3 := b[i + 3]'(lt3_of_add3 h4 hb)
+      let r3 := IxMP.Word.addCarryLo x3 y3 c3
+      let c4 := IxMP.Word.addCarryOut x3 y3 c3
+      addPushFast4Fuel ((((dst.push r0).push r1).push r2).push r3) a b n m hnm ha hb (i + 4) c4 fuel
+    else addPushFast dst a b n m hnm ha hb i c
+
+/-- 4×-unrolled proof-indexed fast loop of `addPushLoop` for `n ≤ m`, `m ≤ a.size`, `n ≤ b.size`. -/
+def addPushFast4 (dst a b : Array UInt64) (n m : Nat) (hnm : n ≤ m) (ha : m ≤ a.size)
+    (hb : n ≤ b.size) (i : Nat) (c : UInt64) : Array UInt64 :=
+  addPushFast4Fuel dst a b n m hnm ha hb i c (n - i)
+
 /-- **`addPush a b`**: the limbs of `a + b` in a fresh array of `a.size + 1` limbs, for
 `b.size ≤ a.size`. -/
 def addPush (a b : Array UInt64) : Array UInt64 :=
   if h : b.size ≤ a.size then
-    addPushFast (Array.emptyWithCapacity (a.size + 1)) a b b.size a.size h (Nat.le_refl _)
+    addPushFast4 (Array.emptyWithCapacity (a.size + 1)) a b b.size a.size h (Nat.le_refl _)
       (Nat.le_refl _) 0 0
   else addPushLoop (Array.emptyWithCapacity (a.size + 1)) a b 0 0
 
@@ -128,11 +174,45 @@ def subPushFast (dst a b : Array UInt64) (n m : Nat) (hnm : n ≤ m) (ha : m ≤
   else borrowPushFast dst a m ha i c
 termination_by n - i
 
+/-- Structural fuel-driven 4×-unrolled proof-indexed fast loop of `subPushLoop` for `n ≤ m`,
+`m ≤ a.size`, `n ≤ b.size`: amortizes bounds/empty/push header checks 4× across multi-limb
+subtractions while using structural recursion on `Nat` (zero `WellFounded.fix`/`PSigma` overhead,
+trivially accepted by `Fir.Descent`). -/
+def subPushFast4Fuel (dst a b : Array UInt64) (n m : Nat) (hnm : n ≤ m) (ha : m ≤ a.size)
+    (hb : n ≤ b.size) (i : Nat) (c : UInt64) : Nat → Array UInt64
+  | 0 => subPushFast dst a b n m hnm ha hb i c
+  | fuel + 1 =>
+    if h4 : i + 3 < n then
+      let hna : n ≤ a.size := Nat.le_trans hnm ha
+      let x0 := a[i]'(lt0_of_add3 h4 hna)
+      let y0 := b[i]'(lt0_of_add3 h4 hb)
+      let r0 := IxMP.Word.subBorrowLo x0 y0 c
+      let c1 := IxMP.Word.subBorrowOut x0 y0 c
+      let x1 := a[i + 1]'(lt1_of_add3 h4 hna)
+      let y1 := b[i + 1]'(lt1_of_add3 h4 hb)
+      let r1 := IxMP.Word.subBorrowLo x1 y1 c1
+      let c2 := IxMP.Word.subBorrowOut x1 y1 c1
+      let x2 := a[i + 2]'(lt2_of_add3 h4 hna)
+      let y2 := b[i + 2]'(lt2_of_add3 h4 hb)
+      let r2 := IxMP.Word.subBorrowLo x2 y2 c2
+      let c3 := IxMP.Word.subBorrowOut x2 y2 c2
+      let x3 := a[i + 3]'(lt3_of_add3 h4 hna)
+      let y3 := b[i + 3]'(lt3_of_add3 h4 hb)
+      let r3 := IxMP.Word.subBorrowLo x3 y3 c3
+      let c4 := IxMP.Word.subBorrowOut x3 y3 c3
+      subPushFast4Fuel ((((dst.push r0).push r1).push r2).push r3) a b n m hnm ha hb (i + 4) c4 fuel
+    else subPushFast dst a b n m hnm ha hb i c
+
+/-- 4×-unrolled proof-indexed fast loop of `subPushLoop` for `n ≤ m`, `m ≤ a.size`, `n ≤ b.size`. -/
+def subPushFast4 (dst a b : Array UInt64) (n m : Nat) (hnm : n ≤ m) (ha : m ≤ a.size)
+    (hb : n ≤ b.size) (i : Nat) (c : UInt64) : Array UInt64 :=
+  subPushFast4Fuel dst a b n m hnm ha hb i c (n - i)
+
 /-- **`subPush a b`**: the limbs of `a - b` modulo `(2^64)^a.size` in a fresh array of `a.size` limbs,
 for `b.size ≤ a.size`. -/
 def subPush (a b : Array UInt64) : Array UInt64 :=
   if h : b.size ≤ a.size then
-    subPushFast (Array.emptyWithCapacity a.size) a b b.size a.size h (Nat.le_refl _)
+    subPushFast4 (Array.emptyWithCapacity a.size) a b b.size a.size h (Nat.le_refl _)
       (Nat.le_refl _) 0 0
   else subPushLoop (Array.emptyWithCapacity a.size) a b 0 0
 

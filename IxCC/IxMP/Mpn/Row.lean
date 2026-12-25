@@ -217,10 +217,75 @@ def mul1PushFastFuel (dst a : Array UInt64) (n : Nat) (m : UInt64)
       mul1PushFastFuel (dst.push r) a n m ha (i + 1) c' rem
     else if c = 0 then dst else dst.push c
 
+/-- Single-counter tail loop for `mul1Push` (`n ≤ a.size`). -/
+def mul1PushFast (dst a : Array UInt64) (n : Nat) (m : UInt64)
+    (ha : n ≤ a.size) (i : Nat) (c : UInt64) : Array UInt64 :=
+  if hi : i < n then
+    let x := a[i]'(by omega)
+    let hw := IxMP.Word.mulWideHi x m
+    let lw := IxMP.Word.mulWideLo x m
+    let r := IxMP.Word.addCarryLo lw c 0
+    let k := IxMP.Word.addCarryOut lw c 0
+    let c' := hw + k
+    mul1PushFast (dst.push r) a n m ha (i + 1) c'
+  else if c = 0 then dst else dst.push c
+termination_by n - i
+
+private theorem row_lt0_of_add3 {i n m : Nat} (h4 : i + 3 < n) (hnm : n ≤ m) : i < m :=
+  Nat.lt_of_lt_of_le (Nat.lt_of_succ_lt (Nat.lt_of_succ_lt (Nat.lt_of_succ_lt h4))) hnm
+
+private theorem row_lt1_of_add3 {i n m : Nat} (h4 : i + 3 < n) (hnm : n ≤ m) : i + 1 < m :=
+  Nat.lt_of_lt_of_le (Nat.lt_of_succ_lt (Nat.lt_of_succ_lt h4)) hnm
+
+private theorem row_lt2_of_add3 {i n m : Nat} (h4 : i + 3 < n) (hnm : n ≤ m) : i + 2 < m :=
+  Nat.lt_of_lt_of_le (Nat.lt_of_succ_lt h4) hnm
+
+private theorem row_lt3_of_add3 {i n m : Nat} (h4 : i + 3 < n) (hnm : n ≤ m) : i + 3 < m :=
+  Nat.lt_of_lt_of_le h4 hnm
+
+private theorem row_sub_lt_of_add3 {i n : Nat} (h4 : i + 3 < n) : n - (i + 4) < n - i :=
+  Nat.sub_lt_sub_left (Nat.lt_of_succ_lt (Nat.lt_of_succ_lt (Nat.lt_of_succ_lt h4)))
+    (Nat.lt_add_of_pos_right (Nat.zero_lt_succ 3))
+
+/-- 4×-unrolled single-counter fast loop for `mul1Push` (`n ≤ a.size`), eliminating the dual
+`rem`/`i` loop counters and amortizing loop branch overhead 4× across `pi-digits` single-limb
+multiplications. -/
+def mul1PushFast4 (dst a : Array UInt64) (n : Nat) (m : UInt64)
+    (ha : n ≤ a.size) (i : Nat) (c : UInt64) : Array UInt64 :=
+  if h4 : i + 3 < n then
+    let x0 := a[i]'(row_lt0_of_add3 h4 ha)
+    let hw0 := IxMP.Word.mulWideHi x0 m
+    let lw0 := IxMP.Word.mulWideLo x0 m
+    let r0 := IxMP.Word.addCarryLo lw0 c 0
+    let k0 := IxMP.Word.addCarryOut lw0 c 0
+    let c1 := hw0 + k0
+    let x1 := a[i + 1]'(row_lt1_of_add3 h4 ha)
+    let hw1 := IxMP.Word.mulWideHi x1 m
+    let lw1 := IxMP.Word.mulWideLo x1 m
+    let r1 := IxMP.Word.addCarryLo lw1 c1 0
+    let k1 := IxMP.Word.addCarryOut lw1 c1 0
+    let c2 := hw1 + k1
+    let x2 := a[i + 2]'(row_lt2_of_add3 h4 ha)
+    let hw2 := IxMP.Word.mulWideHi x2 m
+    let lw2 := IxMP.Word.mulWideLo x2 m
+    let r2 := IxMP.Word.addCarryLo lw2 c2 0
+    let k2 := IxMP.Word.addCarryOut lw2 c2 0
+    let c3 := hw2 + k2
+    let x3 := a[i + 3]'(row_lt3_of_add3 h4 ha)
+    let hw3 := IxMP.Word.mulWideHi x3 m
+    let lw3 := IxMP.Word.mulWideLo x3 m
+    let r3 := IxMP.Word.addCarryLo lw3 c3 0
+    let k3 := IxMP.Word.addCarryOut lw3 c3 0
+    let c4 := hw3 + k3
+    mul1PushFast4 ((((dst.push r0).push r1).push r2).push r3) a n m ha (i + 4) c4
+  else mul1PushFast dst a n m ha i c
+termination_by n - i
+decreasing_by exact row_sub_lt_of_add3 h4
+
 /-- **`mul1Push a m`**: single-pass `a * m` into a fresh array with zero pre-fill copy. -/
 def mul1Push (a : Array UInt64) (m : UInt64) : Array UInt64 :=
   if m = 0 then Array.emptyWithCapacity 0
-  else mul1PushFastFuel (Array.emptyWithCapacity (a.size + 1)) a a.size m (Nat.le_refl _) 0 0 a.size
+  else mul1PushFast4 (Array.emptyWithCapacity (a.size + 1)) a a.size m (Nat.le_refl _) 0 0
 
 /-- In-place `dst[i ..] := dst[i ..] * m + c`, pushing a nonzero final carry limb. -/
 def mulLimbInPlaceLoop (dst : Array UInt64) (m : UInt64) (i : Nat) (c : UInt64) : Array UInt64 :=

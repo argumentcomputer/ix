@@ -432,6 +432,42 @@ theorem mul1PushLoop_spec (a : Array UInt64) (m : UInt64) :
       rw [hm, natOfWindow_succ r, natOfWindow_succ a, hrd, hai, add_mul_base, hv, Nat.mul_add]
       omega
 
+theorem mul1PushFast_eq_loop (a : Array UInt64) (m : UInt64) :
+    ∀ (k : Nat) (dst : Array UInt64) (i : Nat) (c : UInt64) (ha : a.size ≤ a.size),
+      a.size - i = k → i ≤ a.size →
+      mul1PushFast dst a a.size m ha i c = mul1PushLoop dst a m i c
+  | 0, dst, i, c, ha, hk, _ => by
+    rw [mul1PushFast, mul1PushLoop, dite_eq_right (by omega : ¬ i < a.size),
+      dite_eq_right (by omega : ¬ i < a.size)]
+  | k + 1, dst, i, c, ha, hk, _ => by
+    have hin : i < a.size := by omega
+    rw [mul1PushFast, dite_eq_left hin, mul1PushLoop, dite_eq_left hin]
+    exact mul1PushFast_eq_loop a m k _ (i + 1) _ ha (by omega) hin
+
+theorem mul1PushFast4_eq_loop (a : Array UInt64) (m : UInt64) :
+    ∀ (k : Nat) (dst : Array UInt64) (i : Nat) (c : UInt64) (ha : a.size ≤ a.size),
+      a.size - i ≤ k → i ≤ a.size →
+      mul1PushFast4 dst a a.size m ha i c = mul1PushLoop dst a m i c
+  | 0, dst, i, c, ha, hk, hi => by
+    have h4 : ¬ i + 3 < a.size := by omega
+    rw [mul1PushFast4, dite_eq_right h4]
+    exact mul1PushFast_eq_loop a m (a.size - i) dst i c ha rfl hi
+  | k + 1, dst, i, c, ha, hk, hi => by
+    by_cases h4 : i + 3 < a.size
+    · rw [mul1PushFast4, dite_eq_left h4]
+      dsimp only
+      conv => rhs; rw [mul1PushLoop, dite_eq_left (by omega : i < a.size)]
+      dsimp only
+      conv => rhs; rw [mul1PushLoop, dite_eq_left (by omega : i + 1 < a.size)]
+      dsimp only
+      conv => rhs; rw [mul1PushLoop, dite_eq_left (by omega : i + 2 < a.size)]
+      dsimp only
+      conv => rhs; rw [mul1PushLoop, dite_eq_left (by omega : i + 3 < a.size)]
+      dsimp only
+      exact mul1PushFast4_eq_loop a m k _ (i + 4) _ ha (by omega) (by omega)
+    · rw [mul1PushFast4, dite_eq_right h4]
+      exact mul1PushFast_eq_loop a m (a.size - i) dst i c ha rfl hi
+
 /-- **`mul1Push` multiplies a limb array by one limb in a single pass.** -/
 theorem mul1Push_spec (a : Array UInt64) (m : UInt64) :
     (mul1Push a m).size ≤ a.size + 1 ∧
@@ -440,7 +476,7 @@ theorem mul1Push_spec (a : Array UInt64) (m : UInt64) :
   by_cases hm : m = 0
   · rw [ite_eq_left hm, hm, UInt64.toNat_zero, Nat.mul_zero]
     exact ⟨by show 0 ≤ a.size + 1; omega, by rw [natOfLimbs_toList]; show natOfWindow (Array.emptyWithCapacity 0) 0 0 = 0; exact natOfWindow_zero _ _⟩
-  · rw [ite_eq_right hm, mul1PushFastFuel_eq_loop a m a.size _ 0 0 (Nat.le_refl _) (Nat.sub_zero _) (Nat.zero_le _)]
+  · rw [ite_eq_right hm, mul1PushFast4_eq_loop a m a.size _ 0 0 (Nat.le_refl _) (by omega) (Nat.zero_le _)]
     obtain ⟨hsz, _, hv⟩ := mul1PushLoop_spec a m a.size (Array.emptyWithCapacity (a.size + 1)) 0 0
       (Nat.sub_zero _) (Nat.zero_le _)
     have he0 : (Array.emptyWithCapacity (a.size + 1) : Array UInt64).size = 0 := rfl

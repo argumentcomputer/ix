@@ -1,4 +1,5 @@
 import IxCC.Ground.ArrayLtRecord
+import IxCC.Ground.ArrayLtRecordV437B2M16
 import IxCC.Src.Table.Array
 
 /-!
@@ -191,8 +192,15 @@ def arrayLtRecordV437Hex : String :=
 def arrayLtRecordV437 : ByteArray :=
   (hexBytes? arrayLtRecordV437Hex.toList .empty).getD .empty
 
-/-- Select the `v4.37.1` or `v4.34.1` in-range theorem record to match `p`'s pins. -/
+/-- Select the 64-byte `B2M16` `v4.37.1`, legacy `v4.37.1`, or `v4.34.1` in-range theorem
+record to match `p`'s pins. -/
 def arrayLtRecordFor (p : Src.Program) : ByteArray :=
-  if Src.Table.ArrayPins.isV437 p then arrayLtRecordV437 else arrayLtRecord
+  if Src.Table.ArrayPins.isV437B2M16 p then arrayLtRecordV437B2M16
+  else if Src.Table.ArrayPins.isV437 p then arrayLtRecordV437
+  else arrayLtRecord
+
+/-- Select the 64-byte `B2M16` `v4.37.1` or legacy in-range theorem address to match `p`'s pins. -/
+def arrayLtThmFor (p : Src.Program) : Ixon.Address :=
+  if Src.Table.ArrayPins.isV437B2M16 p then arrayLtThmV437B2M16 else arrayLtThm
 
 end IxCC.Correct

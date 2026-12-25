@@ -184,7 +184,7 @@ def bytes (env : Environment) : ByteArray := _root_.Ixon.runPut do
   let constants := env.consts.toArray.qsort (fun a b => a.1.cmpBytes b.1 == .lt)
   let blobs := env.blobs.toArray.qsort (fun a b => a.1.cmpBytes b.1 == .lt)
   _root_.Ixon.putTagN 4 0xE envVersion
-  _root_.Ixon.putBytes (Merkle.rootCanonical (constants.map Prod.fst)).hash
+  _root_.Ixon.putBytes (Merkle.rootCanonicalBy IxCC.Ixon.Address.blake3Pure (constants.map Prod.fst)).hash
   _root_.Ixon.putU8 0
   _root_.Ixon.putTagN 0 0 env.assumptions.size.toUInt64
   for address in env.assumptions do _root_.Ixon.putBytes address.hash

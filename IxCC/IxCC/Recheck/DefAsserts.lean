@@ -1167,7 +1167,10 @@ theorem packedOpsExtract_callees (t : Rt.Rc.Array.Ops.Fns) (pw : X86.Width) :
     callees (Rt.Rc.Array.Ops.extract t (.packed pw)) = [t.alloc, t.copy] := rfl
 
 /-- The element copy calls nothing (lane D). -/
-theorem opsCopy_callees (k : Rt.Rc.Array.ElemKind) : callees (Rt.Rc.Array.Ops.copy k) = [] := rfl
+theorem opsCopy_callees (k : Rt.Rc.Array.ElemKind) : callees (Rt.Rc.Array.Ops.copy k) = [] := by
+  cases k with
+  | boxed => rfl
+  | packed w => cases w <;> rfl
 
 /-- The count-free push wrapper calls its kind's `ops.alloc` (the empty array) and `Ops.pushUniq`
 (lane D, D3). -/

@@ -553,10 +553,10 @@ def groundCellsPlain (lib : Recheck.NatLib.Prepared) (art : CellsArtifact)
       { stage := .cert, code := "ground.trapfree", message := msg }
     let abi ← (IxCC.Correct.groundShapeCheckSrcATB lib.input.kernel k' art.src art.checked
         cert.base.relevance (treeViewOf art.anf.ctors (fun _ => root0.ty) 0) sc
-        IxCC.Correct.arrayLtThm target).mapError fun msg =>
+        (IxCC.Correct.arrayLtThmFor lib.input.program) target).mapError fun msg =>
       { stage := .cert, code := "ground.tier1", message := msg }
     let () ← (IxCC.Correct.groundNatEntriesTB lib.input.kernel k' art.src cert.base.relevance
-        (lib.entries.map fun e => (e.op, e.entry, e.thm)) IxCC.Correct.arrayLtThm).mapError fun msg =>
+        (lib.entries.map fun e => (e.op, e.entry, e.thm)) (IxCC.Correct.arrayLtThmFor lib.input.program)).mapError fun msg =>
       { stage := .cert, code := "ground.natlib", message := msg }
     pure abi
 
@@ -792,9 +792,9 @@ structure CellsGroundedWitness (exeBytes : ByteArray) (limits : Ix.Kernel.Admiss
   groundArray : vg.isScalarShape = false →
     ∃ k', IxCC.Correct.groundShapeCheckSrcATB lib.input.kernel k' vg.art.src vg.art.checked
       vg.cert.base.relevance (treeViewOf vg.art.anf.ctors (fun _ => root0.ty) 0) vg.shapeCert
-      IxCC.Correct.arrayLtThm vg.claim.target = .ok vg.abi ∧
+      (IxCC.Correct.arrayLtThmFor lib.input.program) vg.claim.target = .ok vg.abi ∧
     IxCC.Correct.groundNatEntriesTB lib.input.kernel k' vg.art.src vg.cert.base.relevance
-      (lib.entries.map fun e => (e.op, e.entry, e.thm)) IxCC.Correct.arrayLtThm = .ok ()
+      (lib.entries.map fun e => (e.op, e.entry, e.thm)) (IxCC.Correct.arrayLtThmFor lib.input.program) = .ok ()
   srcRootHead : vg.art.src.roots.head? = some (rootAddr, rootCId)
   resTyEq : IxCC.Correct.resTy vg.art.src rootCId = some res
   shapeRoot : IxCC.Correct.shapeRootB vg.art.src vg.shapeCert rootCId
@@ -820,9 +820,9 @@ theorem groundCellsPlain_parts {lib : Recheck.NatLib.Prepared} {art : CellsArtif
     (isScalarShape = false →
       ∃ k', IxCC.Correct.groundShapeCheckSrcATB lib.input.kernel k' art.src art.checked
         cert.base.relevance (treeViewOf art.anf.ctors (fun _ => root0.ty) 0) sc
-        IxCC.Correct.arrayLtThm target = .ok abi ∧
+        (IxCC.Correct.arrayLtThmFor lib.input.program) target = .ok abi ∧
       IxCC.Correct.groundNatEntriesTB lib.input.kernel k' art.src cert.base.relevance
-        (lib.entries.map fun e => (e.op, e.entry, e.thm)) IxCC.Correct.arrayLtThm = .ok ()) ∧
+        (lib.entries.map fun e => (e.op, e.entry, e.thm)) (IxCC.Correct.arrayLtThmFor lib.input.program) = .ok ()) ∧
     IxCC.Correct.groundNatEntries lib.input.kernel art.src cert.base.relevance
       (lib.entries.map fun e => (e.op, e.entry, e.thm)) = .ok () := by
   unfold groundCellsPlain at h
@@ -1021,10 +1021,10 @@ def groundCellsStdin (lib : Recheck.NatLib.Prepared) (art : CellsArtifact)
     { stage := .cert, code := "ground.trapfree", message := msg }
   let abi ← (IxCC.Correct.groundShapeCheckStdinATB lib.input.kernel k' art.src art.checked
       cert.base.relevance (treeViewOf art.anf.ctors (fun _ => root0.ty) 0) ids sc
-      IxCC.Correct.arrayLtThm target).mapError fun msg =>
+      (IxCC.Correct.arrayLtThmFor lib.input.program) target).mapError fun msg =>
     { stage := .cert, code := "ground.tier1", message := msg }
   let () ← (IxCC.Correct.groundNatEntriesTB lib.input.kernel k' art.src cert.base.relevance
-      (lib.entries.map fun e => (e.op, e.entry, e.thm)) IxCC.Correct.arrayLtThm).mapError fun msg =>
+      (lib.entries.map fun e => (e.op, e.entry, e.thm)) (IxCC.Correct.arrayLtThmFor lib.input.program)).mapError fun msg =>
     { stage := .cert, code := "ground.natlib", message := msg }
   pure abi
 
@@ -1178,9 +1178,9 @@ theorem groundCellsStdin_parts {lib : Recheck.NatLib.Prepared} {art : CellsArtif
     ∃ k',
       IxCC.Correct.groundShapeCheckStdinATB lib.input.kernel k' art.src art.checked
         cert.base.relevance (treeViewOf art.anf.ctors (fun _ => root0.ty) 0) ids sc
-        IxCC.Correct.arrayLtThm target = .ok abi ∧
+        (IxCC.Correct.arrayLtThmFor lib.input.program) target = .ok abi ∧
       IxCC.Correct.groundNatEntriesTB lib.input.kernel k' art.src cert.base.relevance
-        (lib.entries.map fun e => (e.op, e.entry, e.thm)) IxCC.Correct.arrayLtThm = .ok () ∧
+        (lib.entries.map fun e => (e.op, e.entry, e.thm)) (IxCC.Correct.arrayLtThmFor lib.input.program) = .ok () ∧
       IxCC.Correct.groundNatEntries lib.input.kernel art.src cert.base.relevance
         (lib.entries.map fun e => (e.op, e.entry, e.thm)) = .ok () := by
   unfold groundCellsStdin at h
@@ -1249,10 +1249,10 @@ structure CellsGroundedBytesProofs (exeBytes : ByteArray) (extEnv? : Option Byte
   groundStdinATB :
     IxCC.Correct.groundShapeCheckStdinATB lib.input.kernel k' vg.art.src vg.art.checked
       vg.cert.base.relevance (treeViewOf vg.art.anf.ctors (fun _ => root0.ty) 0) vg.ids
-      vg.shapeCert IxCC.Correct.arrayLtThm vg.claim.target = .ok vg.abi
+      vg.shapeCert (IxCC.Correct.arrayLtThmFor lib.input.program) vg.claim.target = .ok vg.abi
   groundNatTB :
     IxCC.Correct.groundNatEntriesTB lib.input.kernel k' vg.art.src vg.cert.base.relevance
-      (lib.entries.map fun e => (e.op, e.entry, e.thm)) IxCC.Correct.arrayLtThm = .ok ()
+      (lib.entries.map fun e => (e.op, e.entry, e.thm)) (IxCC.Correct.arrayLtThmFor lib.input.program) = .ok ()
   groundNat : IxCC.Correct.groundNatEntries lib.input.kernel vg.art.src vg.cert.base.relevance
     (lib.entries.map fun e => (e.op, e.entry, e.thm)) = .ok ()
   gates : CellsGroundedBytesGates vg lib
@@ -2012,10 +2012,10 @@ structure CellsGroundedBytesProofsV4 (exeBytes : ByteArray) (extEnv? : Option By
   groundStdinATB :
     IxCC.Correct.groundShapeCheckStdinATB lib.input.kernel k' vg.art.src vg.art.checked
       vg.cert.base.relevance (treeViewOf vg.art.anf.ctors (fun _ => root0.ty) 0) vg.ids
-      vg.shapeCert IxCC.Correct.arrayLtThm vg.claim.target = .ok vg.abi
+      vg.shapeCert (IxCC.Correct.arrayLtThmFor lib.input.program) vg.claim.target = .ok vg.abi
   groundNatTB :
     IxCC.Correct.groundNatEntriesTB lib.input.kernel k' vg.art.src vg.cert.base.relevance
-      (lib.entries.map fun e => (e.op, e.entry, e.thm)) IxCC.Correct.arrayLtThm = .ok ()
+      (lib.entries.map fun e => (e.op, e.entry, e.thm)) (IxCC.Correct.arrayLtThmFor lib.input.program) = .ok ()
   groundNat : IxCC.Correct.groundNatEntries lib.input.kernel vg.art.src vg.cert.base.relevance
     (lib.entries.map fun e => (e.op, e.entry, e.thm)) = .ok ()
   gates : CellsGroundedBytesGatesV4 vg lib
