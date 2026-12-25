@@ -225,6 +225,30 @@ theorem v7_profile_rejects_off_preset_bypasses :
 #guard Aiur.meetsSecurityFloorV7Pq128 Aiur.extensionDegreeV7 Aiur.protocolVersionV7
     Aiur.digestBytesBlake2b512 true 3 8 ⟨4, 0⟩ ⟨0, 3, 136, 0, 28⟩ == false
 
+/-- `P1-2.3` strict Lean↔Rust `CDHZ25` parity negative controls: rejects `extDegree = 6`,
+nonzero `commitProofOfWorkBits` on inner `lb = 3`/`lb = 4`, and EP-1 `numQueries = 137`. -/
+theorem v7_profile_rejects_p1_2_3_drifts :
+    ¬ Security128PqProfile 6 Aiur.protocolVersionV7
+        Aiur.digestBytesBlake2b512 true 1 0
+        Aiur.defaultV7InnerCommitmentParameters Aiur.defaultV7InnerFriParameters ∧
+    ¬ Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+        Aiur.digestBytesBlake2b512 true 1 0 ⟨3, 0⟩ ⟨0, 1, 187, 1, 28⟩ ∧
+    ¬ Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+        Aiur.digestBytesBlake2b512 true 1 0 ⟨4, 0⟩ ⟨0, 1, 142, 16, 28⟩ ∧
+    ¬ Security128PqProfile Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+        Aiur.digestBytesBlake2b512 true 3 8 ⟨4, 0⟩ ⟨8, 3, 137, 0, 28⟩ := by
+  unfold Security128PqProfile; decide
+
+#guard Aiur.meetsSecurityFloorV7Pq128 6 Aiur.protocolVersionV7
+    Aiur.digestBytesBlake2b512 true 1 0
+    Aiur.defaultV7InnerCommitmentParameters Aiur.defaultV7InnerFriParameters == false
+#guard Aiur.meetsSecurityFloorV7Pq128 Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+    Aiur.digestBytesBlake2b512 true 1 0 ⟨3, 0⟩ ⟨0, 1, 187, 16, 28⟩ == false
+#guard Aiur.meetsSecurityFloorV7Pq128 Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+    Aiur.digestBytesBlake2b512 true 1 0 ⟨4, 0⟩ ⟨0, 1, 142, 1, 28⟩ == false
+#guard Aiur.meetsSecurityFloorV7Pq128 Aiur.extensionDegreeV7 Aiur.protocolVersionV7
+    Aiur.digestBytesBlake2b512 true 3 8 ⟨4, 0⟩ ⟨8, 3, 137, 0, 28⟩ == false
+
 /-! ## 2. Concrete Ix Production Shape Ceilings & Discharged QROM-Q1 Theorems
 
 Each structure below records the exact concrete upper bounds from Ix's production circuit shapes

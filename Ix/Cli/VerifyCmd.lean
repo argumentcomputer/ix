@@ -230,7 +230,14 @@ private def verifyStandaloneElabInputs (p : Cli.Parsed) (vcfg : BatchVerifier.Co
     return exitError
 
 /-- Verify a paired `--elab-proof <proof>` alongside target typing proof(s) and check
-end-to-end linkage (`elabClaim.outputAddr == checkEnv.root` or `check.const`). -/
+strict end-to-end linkage (`P0-2.5`):
+- `elabClaim.outputAddr == checkEnv.root` or `check.const`,
+- `assumptions = none` (rejects self-assuming `A ⊢ A` and conditional claims),
+- `ctx.bindingAssumed = false`, `ctx.literalClass = false`,
+- `ctx.axioms = none` (approved standard three axioms only),
+- `ctx.spec` matches this build's specification digest, and
+- `ctx.binding` matches the expected role table (default role table, or the binding
+  digest of `--binding-proof`). -/
 private def verifyPairedElabProof (p : Cli.Parsed) (elabInput : String)
     (vcfg : BatchVerifier.Config := {}) : IO (Ixon.ElabClaim × String × String) := do
   let (elabAddr, elabWrapper) ← Compression.readProofInput elabInput
@@ -241,15 +248,45 @@ private def verifyPairedElabProof (p : Cli.Parsed) (elabInput : String)
   let inputs := p.variableArgsAs! String
   if inputs.isEmpty then
     throw <| IO.userError "--elab-proof requires at least one typing proof (`checkEnv` or `check`) to link against"
+  let expectedSpec ← IO.ofExcept Ix.SpecDigest.specDigest
+  let expectedBinding : Address ←
+    match (p.flag? "binding-proof").map (·.as! String) with
+    | some bpInput =>
+      let (bpAddr, bpWrapper) ← Compression.readProofInput bpInput
+      match bpWrapper.claim with
+      | .binding bpSpec bpBinding =>
+        unless bpSpec == expectedSpec do
+          throw <| IO.userError s!"--elab-proof: --binding-proof {bpAddr} names spec {bpSpec}, expected {expectedSpec}"
+        pure bpBinding
+      | other =>
+        throw <| IO.userError s!"--elab-proof: --binding-proof {bpAddr} states {other}, not a binding claim"
+    | none =>
+      IO.ofExcept Ix.Kernel.Reader.defaultTableAddress
+  let checkStrictPairedCtx (targetAddr : Address) (ctx : Ix.ClaimContext)
+      (assumptions : Option Address) : IO Unit := do
+    if let some asm := assumptions then
+      throw <| IO.userError s!"--elab-proof {elabAddr} refuses conditional typing claim {targetAddr} with non-empty assumptions {asm} (self-assuming claims are forbidden)"
+    if ctx.bindingAssumed then
+      throw <| IO.userError s!"--elab-proof {elabAddr} refuses typing claim {targetAddr} with bindingAssumed = true"
+    if ctx.literalClass then
+      throw <| IO.userError s!"--elab-proof {elabAddr} refuses typing claim {targetAddr} with literalClass = true"
+    if let some ax := ctx.axioms then
+      throw <| IO.userError s!"--elab-proof {elabAddr} refuses typing claim {targetAddr} with non-standard axioms {ax} (standard three axioms only)"
+    unless ctx.spec == expectedSpec do
+      throw <| IO.userError s!"--elab-proof {elabAddr} target claim {targetAddr} spec {ctx.spec} != expected {expectedSpec}"
+    unless ctx.binding == expectedBinding do
+      throw <| IO.userError s!"--elab-proof {elabAddr} target claim {targetAddr} role-table binding {ctx.binding} != expected {expectedBinding}"
   for input in inputs do
     let (targetAddr, targetWrapper) ← Compression.readProofInput input
     match targetWrapper.claim with
-    | .checkEnv _ root _ =>
+    | .checkEnv ctx root assumptions =>
+      checkStrictPairedCtx targetAddr ctx assumptions
       unless ec.kind == .ixonEnv do
         throw <| IO.userError s!"--elab-proof {elabAddr} has kind {repr ec.kind}, expected ixonEnv to link with checkEnv proof {targetAddr}"
       unless ec.outputAddr == root do
         throw <| IO.userError s!"--elab-proof {elabAddr} outputAddr {ec.outputAddr} does not match checkEnv root {root} in proof {targetAddr}"
-    | .check _ constAddr _ =>
+    | .check ctx constAddr assumptions =>
+      checkStrictPairedCtx targetAddr ctx assumptions
       unless ec.kind == .singleConst do
         throw <| IO.userError s!"--elab-proof {elabAddr} has kind {repr ec.kind}, expected singleConst to link with check proof {targetAddr}"
       unless ec.outputAddr == constAddr do

@@ -88,6 +88,7 @@ guesses covering all feasible-oracle conflicts (`Conflict parent child`),
 -/
 
 set_option autoImplicit false
+set_option maxRecDepth 8192
 
 namespace Refine.EndToEnd.CompiledIxVMRecursiveQrom
 
@@ -1778,7 +1779,7 @@ end Counterexamples
 #guard_msgs (whitespace := lax) in
 #print axioms batchClaimsFp_mkTaggedAttempt
 
-/-- info: 'Refine.EndToEnd.CompiledIxVMRecursiveQrom.mkTaggedAttempt_injective' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Refine.EndToEnd.CompiledIxVMRecursiveQrom.mkTaggedAttempt_injective' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms mkTaggedAttempt_injective
 

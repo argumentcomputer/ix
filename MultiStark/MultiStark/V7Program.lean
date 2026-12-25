@@ -68,7 +68,8 @@ module V7Entry {
       [UInt8::BYTE_24, UInt8::BYTE_211, UInt8::BYTE_138, UInt8::BYTE_168, UInt8::BYTE_219, UInt8::BYTE_241, UInt8::BYTE_146, UInt8::BYTE_90],
       [UInt8::BYTE_185, UInt8::BYTE_35, UInt8::BYTE_134, UInt8::BYTE_237, UInt8::BYTE_212, UInt8::BYTE_0, UInt8::BYTE_153, UInt8::BYTE_35]
     ];
-    V7Primitives::digest64_eq(got, expected)
+    assert_eq!(V7Primitives::digest64_eq(got, expected), 1);
+    1
   }
 
   -- Exercise `GoldilocksExt5` 14-mul split-Karatsuba product + hinted inverse,
@@ -82,6 +83,7 @@ module V7Entry {
     assert_eq!(GoldilocksExt5::eg5_eq(back, b), 1);
     let h0 = TranscriptV7::init_v7_merkle_leaf();
     let node = MmcsV7::mmcs_compress(h0, h0, 0);
+    let _ = MmcsV7::assert_digest64_eq(node, node);
     let (chal, _) = TranscriptV7::ch_sample_ext5(UInt64::ONE, node, UInt64::ZERO, 0, 1);
     let _ = PcsFriExt5::assert_cdhz25_params(3, 187, 0, 28, 1, 0, 0);
     let _ = PcsFriExt5::assert_max_shards_v7(4096);

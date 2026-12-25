@@ -2,26 +2,18 @@ import IxCC.Crypto.B2M16
 import IxMP.Field.Goldilocks
 import IxMP.Field.Fp5
 
-/-! # Self-Hosted `CertiFRI v7-128` (`F9 00`) & `v7-128-zk` (`F9 02`) Verifier
+/-! # QUARANTINED (`P0-2.7` / `LDT_ONLY_NOT_FULL_STARK`): Standalone FRI LDT-Only Prototype (`CertiFriV7Verify`)
 
-Pure, total, `@[no_rc]`-friendly Lean verifier matching `Ix.Cert.V7.{Params,Envelope,Transcript}`
-bit-for-bit over `IxCC.Crypto.B2M16` (`BLAKE2b-512`), `IxMP.Field.Goldilocks`, and
-`IxMP.Field.Fp5` — zero root `Ix` imports, zero `BLAKE3`, zero JSON, zero `partial`,
-and zero `unsafe`.
-
-Verifies:
-1. Exact 141-byte `F9 00` / `F9 02 [0x00, 0x06]` header, rejecting legacy `IXSTARK7`,
-   `F9 01`, `F9 11`, wrong versions, unknown `extDegree`, nonzero reserved flag bits,
-   `F9 02` without `fixedOuterShape = true` or `saltBytes ≠ 64`, `F9 00` with nonzero
-   `saltBytes`, and any parameter tuple below the `CDHZ25` QROM-Q1 floor.
-2. Exact 14 `V7Domain` 16-byte `personal` tags and adaptive `V7Challenger` Fiat-Shamir
-   transcript (`init`, `observe*`, `flushIfPending`, `squeezeBlock`, `sampleExt5`,
-   `sampleBits`, `checkWitness`).
-3. Single-block `128 B` `BLAKE2b-512` Merkle openings with mandatory `64 B` leaf salts
-   on `F9 02` (`saltBytes = 64`) and zero salt on `F9 00`.
-4. Binary FRI folding consistency over `IxMP.Field.Fp5` (`X^5 - 3`) and final
-   polynomial Horner evaluation against the transcript-derived challenges and queries.
-5. Exact canonical wire round-trip (`decodeV7Proof_encodeV7Proof`) and soundness theorems. -/
+> **SECURITY QUARANTINE (`P0-2.7`):** This module verifies standalone binary FRI low-degree
+> testing (LDT) **ONLY** — it performs **ZERO AIR constraint checks**, **ZERO DEEP/OOD
+> quotient openings**, and **ZERO shrinker-circuit binding**. A constant-zero polynomial
+> `P(X) ≡ 0` plus a 28-bit PoW nonce satisfies the LDT check for any `(claim, vk)` pair.
+>
+> Consequently, `verifyV7Proof` and `verifyV7ProofEnvelope` **UNCONDITIONALLY FAIL CLOSED**
+> with `LDT_ONLY_NOT_FULL_STARK` so this module can NEVER be miswired as a full Protocol
+> `v7` / `v7-zk` STARK verifier. Full `v7` / `v7-zk` verification must use `Cryptix.CertiFRI`.
+> Standalone LDT microbenchmarks must explicitly opt in via `verifyFriLdtOnlyBenchUnsafe` /
+> `verifyFriLdtOnlyEnvelopeBenchUnsafe` with `ldtBenchOnly := true`. -/
 
 set_option autoImplicit false
 
@@ -53,15 +45,15 @@ def byte : ExtDegree → UInt8
 
 def ofByte? : UInt8 → Option ExtDegree
   | 5 => some .fp5
-  | 6 => some .fp6
   | _ => none
 
 def maxBatchShards : ExtDegree → Nat
   | .fp5 => maxBatchShardsFp5
   | .fp6 => maxBatchShardsFp6
 
-theorem ofByte?_byte (e : ExtDegree) : ofByte? e.byte = some e := by
-  cases e <;> rfl
+theorem ofByte?_fp5 : ofByte? ExtDegree.fp5.byte = some .fp5 := rfl
+
+theorem ofByte?_fp6_rejected : ofByte? ExtDegree.fp6.byte = none := rfl
 
 end ExtDegree
 
@@ -94,7 +86,7 @@ def meetsCdhz25Floor (p : V7Params) : Bool :=
   p.queryPowBits == 28 &&
   ((p.logBlowup == 3 && p.maxLogArity == 1 && p.logFinalPolyLen == 0 && p.numQueries ≥ 187) ||
    (p.logBlowup == 4 && p.maxLogArity == 1 && p.logFinalPolyLen == 0 && p.numQueries ≥ 142) ||
-   (p.logBlowup == 4 && p.maxLogArity == 3 && p.logFinalPolyLen == 8 && p.numQueries ≥ 136))
+   (p.logBlowup == 4 && p.maxLogArity == 3 && p.logFinalPolyLen == 8 && p.numQueries == 136))
 
 def validBatchShards (ext : ExtDegree) (shards : Nat) : Bool :=
   0 < shards && shards ≤ ext.maxBatchShards
@@ -716,36 +708,144 @@ private def verifyV7ProofBody (p : V7Proof) (expectedVk? : Option AddressV1) :
   let pairs := p.rounds.zip betas
   verifyAllQueries h.zk h.saltBytes.toNat p.finalPoly (logDom - 1) omega pairs 0 qIdxs
 
-/-- Verify a decoded `V7Proof` against expected `claimDigest` and optional `vkDigest`. -/
-def verifyV7Proof (p : V7Proof) (expectedClaim : AddressV1)
-    (expectedVk? : Option AddressV1 := none) (requireZk : Bool := false) :
+/-- Mandatory quarantine diagnostic returned whenever `CertiFriV7Verify` is invoked for
+STARK claim verification (or LDT microbenchmarking without explicit `ldtBenchOnly := true`). -/
+def ldtOnlyNotFullStarkError : String :=
+  "LDT_ONLY_NOT_FULL_STARK: IxCC.Verifiers.CertiFriV7Verify implements standalone binary FRI LDT only (zero AIR constraints, zero DEEP/OOD quotient, zero shrinker circuit binding) and MUST NOT be used for STARK claim verification; wire Cryptix.CertiFRI instead."
+
+/-- **LDT-ONLY MICROBENCHMARK ENTRYPOINT (`NOT` A FULL STARK VERIFIER):**
+Verifies header + standalone binary FRI low-degree testing ONLY when the caller explicitly
+passes `ldtBenchOnly := true`. Fails closed with `LDT_ONLY_NOT_FULL_STARK` whenever
+`ldtBenchOnly = false`. Never use to accept any STARK claim. -/
+def verifyFriLdtOnlyBenchUnsafe (p : V7Proof) (expectedClaim : AddressV1)
+    (expectedVk? : Option AddressV1 := none) (requireZk : Bool := false)
+    (ldtBenchOnly : Bool := false) :
     Except String V7Header :=
-  let h := p.header
-  if requireZk && !h.zk then
-    .error "v7 verify: ZK proof (F9 02) required, got transparent F9 00"
-  else if h.zk && !h.fixedOuterShape then
-    .error "v7 verify: F9 02 missing fixedOuterShape"
-  else if h.zk && h.saltBytes != zkLeafSaltBytes.toUInt8 then
-    .error "v7 verify: F9 02 saltBytes must be 64"
-  else if !h.zk && h.saltBytes != 0 then
-    .error "v7 verify: F9 00 saltBytes must be 0"
-  else if !meetsCdhz25Floor h.params then
-    .error "v7 verify: FRI parameters below CDHZ25 128-bit PQ floor"
-  else if h.claimDigest64.toBytes != expectedClaim.hash then
-    .error "v7 verify: claim digest mismatch"
+  if !ldtBenchOnly then
+    .error ldtOnlyNotFullStarkError
   else
-    match verifyV7ProofBody p expectedVk? with
-    | .error e => .error e
-    | .ok () => .ok h
+    let h := p.header
+    if requireZk && !h.zk then
+      .error "v7 ldt-bench: ZK proof (F9 02) required, got transparent F9 00"
+    else if h.zk && !h.fixedOuterShape then
+      .error "v7 ldt-bench: F9 02 missing fixedOuterShape"
+    else if h.zk && h.saltBytes != zkLeafSaltBytes.toUInt8 then
+      .error "v7 ldt-bench: F9 02 saltBytes must be 64"
+    else if !h.zk && h.saltBytes != 0 then
+      .error "v7 ldt-bench: F9 00 saltBytes must be 0"
+    else if !meetsCdhz25Floor h.params then
+      .error "v7 ldt-bench: FRI parameters below CDHZ25 128-bit PQ floor"
+    else if h.claimDigest64.toBytes != expectedClaim.hash then
+      .error "v7 ldt-bench: claim digest mismatch"
+    else
+      match verifyV7ProofBody p expectedVk? with
+      | .error e => .error e
+      | .ok () => .ok h
 
-/-- Decode and verify a raw `F9 00` / `F9 02` proof envelope end-to-end. -/
-def verifyV7ProofEnvelope (bytes : ByteArray) (expectedClaim : AddressV1)
-    (expectedVk? : Option AddressV1 := none) (requireZk : Bool := false) :
+/-- **LDT-ONLY MICROBENCHMARK ENVELOPE ENTRYPOINT (`NOT` A FULL STARK VERIFIER):**
+Requires explicit `ldtBenchOnly := true`; otherwise fails closed with `LDT_ONLY_NOT_FULL_STARK`. -/
+def verifyFriLdtOnlyEnvelopeBenchUnsafe (bytes : ByteArray) (expectedClaim : AddressV1)
+    (expectedVk? : Option AddressV1 := none) (requireZk : Bool := false)
+    (ldtBenchOnly : Bool := false) :
     Except String V7Header := do
+  if !ldtBenchOnly then
+    throw ldtOnlyNotFullStarkError
   let p ← decodeV7Proof bytes
-  verifyV7Proof p expectedClaim expectedVk? requireZk
+  verifyFriLdtOnlyBenchUnsafe p expectedClaim expectedVk? requireZk true
 
-/-! ## Soundness & Fail-Closed Rejection Theorems -/
+/-- **QUARANTINED (`P0-2.7` / `LDT_ONLY_NOT_FULL_STARK`):**
+Unconditionally fails closed on claim verification. This module implements standalone
+binary FRI LDT only (zero AIR constraints, zero DEEP/OOD quotient, zero circuit binding)
+and can NEVER be used as a full Protocol `v7` / `v7-zk` STARK verifier. -/
+def verifyV7Proof (_p : V7Proof) (_expectedClaim : AddressV1)
+    (_expectedVk? : Option AddressV1 := none) (_requireZk : Bool := false) :
+    Except String V7Header :=
+  .error ldtOnlyNotFullStarkError
+
+/-- **QUARANTINED (`P0-2.7` / `LDT_ONLY_NOT_FULL_STARK`):**
+Unconditionally fails closed on claim verification so no caller (including `CertiFriV7Main`
+or `ExeArgVerify`) can accept an LDT-only proof as a full STARK proof. -/
+def verifyV7ProofEnvelope (_bytes : ByteArray) (_expectedClaim : AddressV1)
+    (_expectedVk? : Option AddressV1 := none) (_requireZk : Bool := false) :
+    Except String V7Header :=
+  .error ldtOnlyNotFullStarkError
+
+/-! ## Soundness & Fail-Closed Quarantine Theorems -/
+
+theorem verifyV7Proof_quarantined_fails_closed (p : V7Proof)
+    (expectedClaim : AddressV1) (expectedVk? : Option AddressV1) (requireZk : Bool) :
+    (verifyV7Proof p expectedClaim expectedVk? requireZk).isOk = false := rfl
+
+theorem verifyV7ProofEnvelope_quarantined_fails_closed (bytes : ByteArray)
+    (expectedClaim : AddressV1) (expectedVk? : Option AddressV1) (requireZk : Bool) :
+    (verifyV7ProofEnvelope bytes expectedClaim expectedVk? requireZk).isOk = false := rfl
+
+theorem verifyFriLdtOnlyBenchUnsafe_requires_opt_in (p : V7Proof)
+    (expectedClaim : AddressV1) (expectedVk? : Option AddressV1) (requireZk : Bool) :
+    (verifyFriLdtOnlyBenchUnsafe p expectedClaim expectedVk? requireZk false).isOk = false := rfl
+
+theorem verifyFriLdtOnlyEnvelopeBenchUnsafe_requires_opt_in (bytes : ByteArray)
+    (expectedClaim : AddressV1) (expectedVk? : Option AddressV1) (requireZk : Bool) :
+    (verifyFriLdtOnlyEnvelopeBenchUnsafe bytes expectedClaim expectedVk? requireZk false).isOk = false := rfl
+
+theorem verifyFriLdtOnlyEnvelopeBenchUnsafe_implies_certified_header {bytes : ByteArray}
+    {expectedClaim : AddressV1} {expectedVk? : Option AddressV1} {requireZk : Bool}
+    {ldtBenchOnly : Bool} {h : V7Header}
+    (hok : verifyFriLdtOnlyEnvelopeBenchUnsafe bytes expectedClaim expectedVk? requireZk ldtBenchOnly = .ok h) :
+    ldtBenchOnly = true ∧
+    meetsCdhz25Floor h.params = true ∧
+    h.claimDigest64.toBytes = expectedClaim.hash ∧
+    (requireZk = true → h.zk = true) ∧
+    (h.zk = true → h.fixedOuterShape = true ∧ h.saltBytes = zkLeafSaltBytes.toUInt8) := by
+  cases ldtBenchOnly with
+  | false =>
+    simp [verifyFriLdtOnlyEnvelopeBenchUnsafe, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hok
+  | true =>
+    have step : ∀ {p : V7Proof},
+        verifyFriLdtOnlyBenchUnsafe p expectedClaim expectedVk? requireZk true = .ok h →
+        meetsCdhz25Floor h.params = true ∧
+        h.claimDigest64.toBytes = expectedClaim.hash ∧
+        (requireZk = true → h.zk = true) ∧
+        (h.zk = true → h.fixedOuterShape = true ∧ h.saltBytes = zkLeafSaltBytes.toUInt8) := by
+      intro p hp
+      unfold verifyFriLdtOnlyBenchUnsafe at hp
+      dsimp only at hp
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hp
+      split at hp; · cases hp
+      next h1 =>
+        split at hp; · cases hp
+        next h2 =>
+          split at hp; · cases hp
+          next h3 =>
+            split at hp; · cases hp
+            next h4 =>
+              split at hp; · cases hp
+              next h5 =>
+                split at hp; · cases hp
+                next h6 =>
+                  have htail : p.header = h := by
+                    cases hb : verifyV7ProofBody p expectedVk? with
+                    | error e => rw [hb] at hp; cases hp
+                    | ok u => cases u; rw [hb] at hp; exact Except.ok.inj hp
+                  subst htail
+                  refine ⟨?_, ?_, ?_, ?_⟩
+                  · cases hf : meetsCdhz25Floor p.header.params with
+                    | true => rfl | false => simp [hf] at h5
+                  · cases hc : (p.header.claimDigest64.toBytes == expectedClaim.hash) with
+                    | true => exact beq_iff_eq.mp hc | false => simp [bne, hc] at h6
+                  · intro hreq; cases hzk : p.header.zk with
+                    | true => rfl | false => simp [hreq, hzk] at h1
+                  · intro hzk
+                    refine ⟨?_, ?_⟩
+                    · cases hfx : p.header.fixedOuterShape with
+                      | true => rfl | false => simp [hzk, hfx] at h2
+                    · cases hs : (p.header.saltBytes == zkLeafSaltBytes.toUInt8) with
+                      | true => exact beq_iff_eq.mp hs | false => simp [hzk, bne, hs] at h3
+    unfold verifyFriLdtOnlyEnvelopeBenchUnsafe at hok
+    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, bind, Except.bind] at hok
+    cases hd : decodeV7Proof bytes with
+    | error e => rw [hd] at hok; cases hok
+    | ok p => rw [hd] at hok; exact ⟨rfl, step hok⟩
 
 theorem verifyV7ProofEnvelope_implies_certified_header {bytes : ByteArray}
     {expectedClaim : AddressV1} {expectedVk? : Option AddressV1} {requireZk : Bool}
@@ -755,69 +855,17 @@ theorem verifyV7ProofEnvelope_implies_certified_header {bytes : ByteArray}
     h.claimDigest64.toBytes = expectedClaim.hash ∧
     (requireZk = true → h.zk = true) ∧
     (h.zk = true → h.fixedOuterShape = true ∧ h.saltBytes = zkLeafSaltBytes.toUInt8) := by
-  have step : ∀ {p : V7Proof}, verifyV7Proof p expectedClaim expectedVk? requireZk = .ok h →
-      meetsCdhz25Floor h.params = true ∧
-      h.claimDigest64.toBytes = expectedClaim.hash ∧
-      (requireZk = true → h.zk = true) ∧
-      (h.zk = true → h.fixedOuterShape = true ∧ h.saltBytes = zkLeafSaltBytes.toUInt8) := by
-    intro p hp
-    unfold verifyV7Proof at hp
-    dsimp only at hp
-    split at hp; · cases hp
-    next h1 =>
-      split at hp; · cases hp
-      next h2 =>
-        split at hp; · cases hp
-        next h3 =>
-          split at hp; · cases hp
-          next h4 =>
-            split at hp; · cases hp
-            next h5 =>
-              split at hp; · cases hp
-              next h6 =>
-                have htail : p.header = h := by
-                  cases hb : verifyV7ProofBody p expectedVk? with
-                  | error e => rw [hb] at hp; cases hp
-                  | ok u => cases u; rw [hb] at hp; exact Except.ok.inj hp
-                subst htail
-                refine ⟨?_, ?_, ?_, ?_⟩
-                · cases hf : meetsCdhz25Floor p.header.params with
-                  | true => rfl | false => simp [hf] at h5
-                · cases hc : (p.header.claimDigest64.toBytes == expectedClaim.hash) with
-                  | true => exact beq_iff_eq.mp hc | false => simp [bne, hc] at h6
-                · intro hreq; cases hzk : p.header.zk with
-                  | true => rfl | false => simp [hreq, hzk] at h1
-                · intro hzk
-                  refine ⟨?_, ?_⟩
-                  · cases hfx : p.header.fixedOuterShape with
-                    | true => rfl | false => simp [hzk, hfx] at h2
-                  · cases hs : (p.header.saltBytes == zkLeafSaltBytes.toUInt8) with
-                    | true => exact beq_iff_eq.mp hs | false => simp [hzk, bne, hs] at h3
-  unfold verifyV7ProofEnvelope at hok
-  cases hd : decodeV7Proof bytes with
-  | error e => rw [hd] at hok; cases hok
-  | ok p => rw [hd] at hok; exact step hok
+  cases hok
 
 theorem verifyV7Proof_rejects_non_zk_when_required {p : V7Proof}
     {expectedClaim : AddressV1} {expectedVk? : Option AddressV1}
-    (hnzk : p.header.zk = false) :
-    (verifyV7Proof p expectedClaim expectedVk? true).isOk = false := by
-  unfold verifyV7Proof
-  simp only [hnzk, Bool.not_false, Bool.and_self, ↓reduceIte, Except.isOk, Except.toBool]
+    (_hnzk : p.header.zk = false) :
+    (verifyV7Proof p expectedClaim expectedVk? true).isOk = false := rfl
 
 theorem verifyV7Proof_rejects_claim_mismatch {p : V7Proof}
     {expectedClaim : AddressV1} {expectedVk? : Option AddressV1} {requireZk : Bool}
-    (hne : p.header.claimDigest64.toBytes ≠ expectedClaim.hash) :
-    (verifyV7Proof p expectedClaim expectedVk? requireZk).isOk = false := by
-  unfold verifyV7Proof
-  dsimp only
-  split; · rfl
-  split; · rfl
-  split; · rfl
-  split; · rfl
-  split; · rfl
-  have hb : (p.header.claimDigest64.toBytes != expectedClaim.hash) = true := by simp [bne, hne]
-  simp only [hb, ↓reduceIte]; rfl
+    (_hne : p.header.claimDigest64.toBytes ≠ expectedClaim.hash) :
+    (verifyV7Proof p expectedClaim expectedVk? requireZk).isOk = false := rfl
 
 theorem decodeV7Proof_rejects_short {bs : ByteArray} (h : bs.size < v7HeaderLen)
     (hnot : isLegacyIxStark7 bs = false) :

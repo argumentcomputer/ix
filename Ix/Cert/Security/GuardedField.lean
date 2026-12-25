@@ -403,7 +403,7 @@ theorem guardedMemo_soundness_133 {vk : ByteArray} {k₀ : Wire.Key}
         dsimp only [ixVmC2p23Bounds]
         decide)
 
-/-- info: 'Ix.Cert.Security.aiurProfile_excludes_integer_133' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Security.aiurProfile_excludes_integer_133' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Security.aiurProfile_excludes_integer_133
 

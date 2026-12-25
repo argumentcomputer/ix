@@ -81,7 +81,8 @@ module MmcsV7 {
 
   -- Assert two `Digest64` values are equal word-for-word.
   fn assert_digest64_eq(a: Digest64, b: Digest64) -> Field {
-    V7Primitives::digest64_eq(a, b)
+    assert_eq!(V7Primitives::digest64_eq(a, b), 1);
+    1
   }
 }
 ⟧

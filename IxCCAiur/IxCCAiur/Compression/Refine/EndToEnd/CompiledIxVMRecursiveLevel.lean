@@ -91,6 +91,7 @@ theorem single_outer_ixvm_qrom_eight (V : Type*) [Ix.Kernel.SetTheory V]
   push_cast
   exact le_of_eq (by ring)
 
+set_option maxRecDepth 4096 in
 /-- At a total query ceiling of 2^62.5, the nine verifier terms leave
 1/64 for all extraction and binding errors together. -/
 theorem eight_hop_sub_one (queries : n ^ 2 ≤ 2 ^ 125) (err : δ < 1 / 512) :

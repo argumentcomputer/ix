@@ -1214,7 +1214,7 @@ end DriverHeadline
 #guard_msgs (whitespace := lax) in
 #print axioms IxCC.AiurBackend.CertifiedBuild.frontendRootNames_ne_default
 
-/-- info: 'IxCCAiur.Frontend.CompiledDriverBridge.frontFrontendAgreement_of_pureVerifyRun' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.Frontend.CompiledDriverBridge.frontFrontendAgreement_of_pureVerifyRun' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms frontFrontendAgreement_of_pureVerifyRun
 

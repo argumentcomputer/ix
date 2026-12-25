@@ -109,6 +109,14 @@ lean_lib IxFP where
   roots := #[`IxFP]
   globs := #[.andSubmodules `IxFP]
 
+/- IxNN, the deterministic batch-invariant neural-network kernel and proof library (`IxNN/`):
+built directly over `IxFP` (zero Mathlib, zero duplicate float carrier), proving bit-exact
+batch/thread/chunk/prefix-cache invariance and whole-net finiteness for argument-carrying
+`ELF64 || E9 09` (`fpContract = 0x01`) executables. Every module under `IxNN/` is built with it. -/
+lean_lib IxNN where
+  roots := #[`IxNN]
+  globs := #[.andSubmodules `IxNN]
+
 lean_exe «translate-dump» where
   root := `IxCCTranslate.Tools.DumpMain
 

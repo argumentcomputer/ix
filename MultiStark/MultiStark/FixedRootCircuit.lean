@@ -123,7 +123,8 @@ module FixedRootAir {
     let denom = GoldilocksExt5::eg5_sub(zeta, GoldilocksExt5::eg5_embed(domain_pt));
     let prod = GoldilocksExt5::eg5_mul(bary_weight, denom);
     let rhs = GoldilocksExt5::eg5_embed(domain_pt * n_inv);
-    GoldilocksExt5::eg5_eq(prod, rhs)
+    assert_eq!(GoldilocksExt5::eg5_eq(prod, rhs), 1);
+    1
   }
 
   -- Verify one shard transition of the `4,096 × 2^16 = 2^28`-row `hRoot` circuit:
@@ -150,7 +151,8 @@ module FixedRootAir {
     assert_eq!(V7Primitives::digest64_eq(parent, expected_parent), 1);
     assert_eq!(assert_barycentric_weight(bary_weight, n_inv, zeta, domain_pt), 1);
     let next_acc = barycentric_step(eval_acc, eval_i, bary_weight);
-    GoldilocksExt5::eg5_eq(next_acc, expected_acc)
+    assert_eq!(GoldilocksExt5::eg5_eq(next_acc, expected_acc), 1);
+    1
   }
 
   -- Verify the final $O(N)$ Schwartz–Zippel barycentric identity:
@@ -161,7 +163,8 @@ module FixedRootAir {
     claimed_eval: Ext5
   ) -> Field {
     let lhs = GoldilocksExt5::eg5_mul(bary_sum, z_pow_n_minus_1);
-    GoldilocksExt5::eg5_eq(lhs, claimed_eval)
+    assert_eq!(GoldilocksExt5::eg5_eq(lhs, claimed_eval), 1);
+    1
   }
 }
 ⟧

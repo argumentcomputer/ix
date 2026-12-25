@@ -1243,7 +1243,7 @@ private theorem checkExprR4_eq_slow (nodes : Array (Node Goldilocks))
   | main col | mainNext col | preprocessed col | isFirstRow | isLastRow | isTransition =>
     intro z h; unfold checkExprR4 checkExpr
     cases h <;> try rfl
-    all_goals (rw [R4.get_ofList _ hnodes, Array.getElem?_toList]; rfl)
+    rw [R4.get_ofList _ hnodes, Array.getElem?_toList]; rfl
   | add a b iha ihb =>
     intro z h; unfold checkExprR4 checkExpr
     cases h with
@@ -2928,7 +2928,7 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms programLink_of_perCircuit_semRefines_fields8
 
-/-- info: 'Refine.EndToEnd.CompileChainCerts.firLower_of_sharded' depends on axioms: [propext] -/
+/-- info: 'Refine.EndToEnd.CompileChainCerts.firLower_of_sharded' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs (whitespace := lax) in
 #print axioms firLower_of_sharded
 

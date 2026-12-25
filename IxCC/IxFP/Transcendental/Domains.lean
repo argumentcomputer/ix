@@ -18,8 +18,18 @@ overflow/NaN/subnormal/Payne-Hanek branches on `Softmax`, `RMSNorm`, and `RoPE`:
   (discharges `rsqrtf` `≤ 0` and subnormal-zero checks).
 * `rope_angle_bounded`: `pos < L_max ∧ 0 ≤ freq ≤ 1 → 0 ≤ pos * freq < L_max`
   (discharges 1,100-bit Payne-Hanek `2/π` reduction).
+* `rope_domain_guard_rejects_gt_65536` / `rope_angle_within_guard` / `rope_in_domain_finite`:
+  explicit `|θ| ≤ 65536.0f` (`ropeMaxAngleBits = 0x4780_0000`) domain guard on `ropeSinf`/`ropeCosf`.
 * `expf_no_overflow_of_nonpos`: `x ≤ 0` never hits `expf`'s `+∞` branch.
 * `rsqrtf_no_nan_of_pos`: finite positive `x` never hits `rsqrtf`'s `NaN` / `-∞` branch.
+* **Cross-ISA `Environment.flags` contract (`P1-3.3`):** `IxFP.Spec.Environment.flags`
+  (architectural `MXCSR` sticky exception flags `IE/DE/ZE/OE/UE/PE`) is **internal-only**
+  and MUST NEVER be exposed as part of cross-ISA observable outputs! In particular,
+  `fma(0, ∞, qNaN)` raises `invalid = false` on x86 (`x86Policy`) vs `invalid = true` on
+  AArch64/RISC-V (IEEE 754-2019 optional `NV` flag), and `add(qNaN, 0)` vs `add(sNaN, 0)`
+  differs in `invalid` (`NaNRel.add_flags_counterexample`). All `IxFP.Transcendental` and
+  `IxNN` pure specifications project value bits only (`.1` / `*v`), matching `IxCC`'s
+  `stmxcsr` denylist (`checkTextNoDeniedControl`).
 -/
 
 namespace IxFP
@@ -191,6 +201,65 @@ theorem rope_angle_bounded_nat {pos lMax : Nat} {freq : Rat}
     (hpos : pos < lMax) (hf0 : 0 ≤ freq) (hf1 : freq ≤ 1) :
     0 ≤ (pos : Rat) * freq ∧ (pos : Rat) * freq < (lMax : Rat) :=
   rope_angle_bounded Rat.natCast_nonneg (by exact_mod_cast hpos) hf0 hf1
+
+/-- Explicit `|θ| ≤ 65536.0f` (`ropeMaxAngleBits = 0x4780_0000`) domain guard predicate for
+`ropeSinf` and `ropeCosf` (`P1-3.3`). -/
+@[inline] def ropeAngleInDomain (theta : UInt32) : Bool :=
+  (theta &&& 0x7FFF_FFFF) ≤ ropeMaxAngleBits
+
+/-- Any angle violating `|θ| ≤ 65536.0f` (including `±∞`, `NaN`, and `|θ| > 2^63`)
+fails closed deterministically to canonical `+qNaN` (`0x7FC0_0000`) in both `ropeSinf`
+and `ropeCosf`. -/
+theorem rope_domain_guard_rejects_gt_65536 (theta : UInt32)
+    (h : (theta &&& 0x7FFF_FFFF) > ropeMaxAngleBits) :
+    ropeSinf theta = 0x7FC0_0000 ∧ ropeCosf theta = 0x7FC0_0000 := by
+  unfold ropeSinf ropeCosf
+  simp [h, fQNaN]
+
+/-- Any angle satisfying `ropeAngleInDomain theta` (`|θ| ≤ 65536.0f`) is strictly finite
+(not `±∞` and not `NaN`). -/
+theorem rope_in_domain_finite (theta : UInt32) (h : ropeAngleInDomain theta = true) :
+    (fromBits32 theta).isFinite = true := by
+  unfold ropeAngleInDomain ropeMaxAngleBits at h
+  have hle : (theta &&& 0x7FFF_FFFF).toNat ≤ 0x4780_0000 :=
+    UInt32.le_iff_toNat_le.mp (of_decide_eq_true h)
+  have hmod : (theta &&& 0x7FFF_FFFF).toNat = theta.toNat % 2 ^ 31 := by
+    rw [UInt32.toNat_and]; exact Nat.and_two_pow_sub_one_eq_mod theta.toNat 31
+  rw [hmod] at hle
+  have hbe : (fromBits32 theta).bexp < Format.binary32.maxBExp := by
+    change (theta.toNat / 2 ^ 23) % 2 ^ 8 < 255
+    have hsplit : theta.toNat % 2 ^ 31 =
+        ((theta.toNat / 2 ^ 23) % 2 ^ 8) * 2 ^ 23 + theta.toNat % 2 ^ 23 := by omega
+    omega
+  have hbne : (fromBits32 theta).bexp ≠ Format.binary32.maxBExp := Nat.ne_of_lt hbe
+  unfold Bits.isFinite
+  simp [IEEEFloat.decode_eq_decodeFields, IEEEFloat.decodeFields, hbne, Value.isFinite]
+
+/-- For `pos < L_max ≤ 65536` and `0 ≤ freq ≤ 1`, the exact rational RoPE angle stays
+strictly inside the `|θ| ≤ 65536` Cody-Waite guard window. -/
+theorem rope_angle_within_guard {pos lMax : Nat} {freq : Rat}
+    (hpos : pos < lMax) (hmax : lMax ≤ 65536) (hf0 : 0 ≤ freq) (hf1 : freq ≤ 1) :
+    0 ≤ (pos : Rat) * freq ∧ (pos : Rat) * freq < (65536 : Rat) := by
+  have ⟨h0, hlt⟩ := rope_angle_bounded_nat hpos hf0 hf1
+  have hle : (lMax : Rat) ≤ (65536 : Rat) := by exact_mod_cast hmax
+  exact ⟨h0, rat_lt_of_lt_of_le hlt hle⟩
+
+/-! ## `siluf`/`geluf` `-∞` Continuity & Internal-Only `Environment.flags` (`P1-3.3`) -/
+
+/-- `siluf(-∞) = -0.0f` and `siluf(+∞) = +∞` (never `(-∞) * 0 = qNaN`). -/
+theorem siluf_inf_guards :
+    siluf 0xFF80_0000 = 0x8000_0000 ∧ siluf 0x7F80_0000 = 0x7F80_0000 := by decide
+
+/-- `geluf(-∞) = -0.0f` and `geluf(+∞) = +∞` (never `(-∞) * 0 = qNaN`). -/
+theorem geluf_inf_guards :
+    geluf 0xFF80_0000 = 0x8000_0000 ∧ geluf 0x7F80_0000 = 0x7F80_0000 := by decide
+
+/-- Sticky-flag observability witness (`P1-3.3`): under `x86Policy`, `fma(0, +∞, +qNaN)`
+raises `invalid = false` (whereas AArch64/RISC-V raise `invalid = true`). Therefore
+`IxFP.Spec.Environment.flags` is **internal-only** and MUST NEVER enter cross-ISA
+observable outputs, hashes, or certificates. -/
+theorem fma_zero_inf_qnan_x86_flags_internal_only :
+    (fma32 0x0000_0000 0x7F80_0000 0x7FC0_0000).2.invalid = false := by decide
 
 end Domains
 end Transcendental

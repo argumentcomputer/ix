@@ -43,6 +43,12 @@ module V7Primitives {
     Fields::is_zero(8 - (e0 + e1 + e2 + e3 + e4 + e5 + e6 + e7))
   }
 
+  -- Enforce word-by-word equality of two 64-byte `BLAKE2b-512` digests.
+  fn assert_digest64_eq(a: Digest64, b: Digest64) -> Field {
+    assert_eq!(digest64_eq(a, b), 1);
+    1
+  }
+
   -- Domain-separated 2-to-1 Protocol `v7` Merkle node compression
   -- (`personal = "ix/v7/merkle/nd\0"`, single 128-byte BLAKE2b compression).
   fn v7_merkle_compress(left: Digest64, right: Digest64) -> Digest64 {
@@ -101,7 +107,10 @@ module V7Primitives {
       _ => { words[7] },
     };
     let ok = Blake2b512::gl_is_canonical(w);
-    (ok, Goldilocks::gl_from_bytes(w))
+    match ok {
+      1 => { (1, Goldilocks::gl_from_bytes(w)) },
+      _ => { (0, 0) },
+    }
   }
 
   -- Verify a claimed `Goldilocks^5` squeeze block against `v7_batch_squeeze_block`

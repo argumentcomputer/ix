@@ -79,9 +79,8 @@ module StarkVerifierV7 {
     assert_eq!(is_v7 + is_v7zk, 1);
     assert_eq!(ver_maj, IX_VERSION_MAJOR);
     assert_eq!(ver_min, IX_VERSION_MINOR);
-    let is_fp5 = Fields::is_zero(ext_deg - 5);
-    let is_fp6 = Fields::is_zero(ext_deg - 6);
-    assert_eq!(is_fp5 + is_fp6, 1);
+    -- Strict `P1-2.3` policy: Protocol `v7` implements quintic `Goldilocks^5` (`ext_deg == 5`) only.
+    assert_eq!(ext_deg, 5);
     -- Only bit 0 (`fixedOuterShape`) may be set in `flags`.
     assert_eq!(flags * (flags - 1), 0);
     -- `F9 02` requires `fixedOuterShape = 1 && salt_bytes = 64`; `F9 00` requires `salt_bytes = 0`.
@@ -127,7 +126,7 @@ module StarkVerifierV7 {
     let y1 = PcsFriExt5::ext5_from_words(y1_words);
     let folded = PcsFriExt5::fri_fold2_ext5(y0, y1, x, x_inv, beta);
     assert_eq!(GoldilocksExt5::eg5_eq(folded, expected_folded), 1);
-    let _ = V7Primitives::digest64_eq(parent, round_commit);
+    assert_eq!(V7Primitives::digest64_eq(parent, round_commit), 1);
     st3
   }
 }

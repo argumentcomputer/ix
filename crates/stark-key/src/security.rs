@@ -948,12 +948,12 @@ pub const fn v7_linear_tensor_cap(log_blowup: usize) -> Option<u128> {
 }
 
 /// Accept exactly CertiFRI's proved Protocol `v7` / `v7-zk` 128-bit QROM-Q1
-/// `CDHZ25` parameter presets:
+/// `CDHZ25` parameter presets (strict `P1-2.3` Lean↔Rust parity):
 /// - **Inner (`log_blowup = 3`, `<= 4,096` shards):** `cap_height = 0`, `log_final_poly_len = 0`,
-///   `max_log_arity = 1`, `num_queries >= 187`, `commit_proof_of_work_bits <= 32`,
+///   `max_log_arity = 1`, `num_queries >= 187`, `commit_proof_of_work_bits = 0`,
 ///   `query_proof_of_work_bits = 28`.
 /// - **Inner (`log_blowup = 4`, `<= 4,096` shards):** `cap_height = 0`, `log_final_poly_len = 0`,
-///   `max_log_arity = 1`, `num_queries >= 142`, `commit_proof_of_work_bits <= 32`,
+///   `max_log_arity = 1`, `num_queries >= 142`, `commit_proof_of_work_bits = 0`,
 ///   `query_proof_of_work_bits = 28`.
 /// - **Endpoint 1 (`log_blowup = 4`, 1-shard):** `cap_height = 0`, `log_final_poly_len = 8`,
 ///   `max_log_arity = 3`, `num_queries = 136`, `commit_proof_of_work_bits = 0`,
@@ -973,7 +973,7 @@ pub fn check_v7_proved_preset(
       if fri.max_log_arity == 1
         && fri.log_final_poly_len == 0
         && fri.num_queries >= V7_INNER_NUM_QUERIES
-        && fri.commit_proof_of_work_bits <= MAX_PROOF_OF_WORK_BITS
+        && fri.commit_proof_of_work_bits == 0
         && fri.query_proof_of_work_bits == V7_INNER_QUERY_POW_BITS
       {
         return Ok(());
@@ -981,7 +981,7 @@ pub fn check_v7_proved_preset(
       Err(format!(
         "Protocol v7 inner parameters outside proved preset (lb={V7_INNER_LOG_BLOWUP}): \
          got (lfp={}, mla={}, q={}, cpow={}, qpow={}), expected \
-         (lfp=0, mla=1, q>={V7_INNER_NUM_QUERIES}, cpow<={MAX_PROOF_OF_WORK_BITS}, qpow={V7_INNER_QUERY_POW_BITS})",
+         (lfp=0, mla=1, q>={V7_INNER_NUM_QUERIES}, cpow=0, qpow={V7_INNER_QUERY_POW_BITS})",
         fri.log_final_poly_len,
         fri.max_log_arity,
         fri.num_queries,
@@ -993,7 +993,7 @@ pub fn check_v7_proved_preset(
       if fri.max_log_arity == 1
         && fri.log_final_poly_len == 0
         && fri.num_queries >= V7_INNER_LB4_NUM_QUERIES
-        && fri.commit_proof_of_work_bits <= MAX_PROOF_OF_WORK_BITS
+        && fri.commit_proof_of_work_bits == 0
         && fri.query_proof_of_work_bits == V7_INNER_QUERY_POW_BITS
       {
         return Ok(());
@@ -1009,7 +1009,7 @@ pub fn check_v7_proved_preset(
       Err(format!(
         "Protocol v7 lb={V7_EP1_LOG_BLOWUP} parameters outside proved CDHZ25 presets: \
          got (lfp={}, mla={}, q={}, cpow={}, qpow={}), expected inner \
-         (lfp=0, mla=1, q>={V7_INNER_LB4_NUM_QUERIES}, cpow<={MAX_PROOF_OF_WORK_BITS}, qpow={V7_INNER_QUERY_POW_BITS}) \
+         (lfp=0, mla=1, q>={V7_INNER_LB4_NUM_QUERIES}, cpow=0, qpow={V7_INNER_QUERY_POW_BITS}) \
          or EP1 (lfp={V7_EP1_LOG_FINAL_POLY_LEN}, mla={V7_EP1_MAX_LOG_ARITY}, q={V7_EP1_NUM_QUERIES}, cpow=0, qpow={V7_EP1_QUERY_POW_BITS})",
         fri.log_final_poly_len,
         fri.max_log_arity,
@@ -1024,9 +1024,9 @@ pub fn check_v7_proved_preset(
   }
 }
 
-/// Reject parameters below the Protocol `v7` / `v7-zk` 128-bit QROM-Q1
+/// Reject parameters outside the Protocol `v7` / `v7-zk` 128-bit QROM-Q1
 /// post-quantum security floor:
-/// - `extension_degree >= 5` (`Goldilocks^5`, ~320-bit field),
+/// - `extension_degree == 5` (`Goldilocks^5`, ~320-bit field; strict `P1-2.3` parity),
 /// - `protocol_version >= 7`,
 /// - `digest_bytes >= 64` (512-bit RFC 7693 `BLAKE2b-512` state),
 /// - `stage_1_pinning == true` (multi-shard Johnson-regime LogUp balance),
@@ -1041,9 +1041,9 @@ pub fn check_v7_pq_128(
   fri: &FriParameters,
   shape: ShapeLimits,
 ) -> Result<(), String> {
-  if extension_degree < EXTENSION_DEGREE_V7 {
+  if extension_degree != EXTENSION_DEGREE_V7 {
     return Err(format!(
-      "extension_degree {extension_degree} below Protocol v7 128-bit PQ floor \
+      "unsupported Protocol v7 extension_degree {extension_degree}: expected exact \
        {EXTENSION_DEGREE_V7} (Goldilocks^5)"
     ));
   }
@@ -2051,7 +2051,7 @@ mod tests {
       &inner_cp,
       &FriParameters {
         num_queries: 190,
-        commit_proof_of_work_bits: MAX_PROOF_OF_WORK_BITS,
+        commit_proof_of_work_bits: 0,
         ..inner_fp
       },
       wide,
@@ -2081,8 +2081,31 @@ mod tests {
     assert_eq!(min_queries_for_log_blowup_v7_pq(4), Some(136));
     assert_eq!(min_queries_for_log_blowup_v7_pq(2), None);
 
-    // Finding 15C regression: all off-preset & pre-CDHZ25 bypasses must be REJECTED.
-    let off_preset_cases: [(&str, CommitmentParameters, FriParameters); 15] = [
+    // Finding 15C & P1-2.3 regression: all off-preset, pre-CDHZ25, and nonzero-cpow bypasses must be REJECTED.
+    let off_preset_cases: [(&str, CommitmentParameters, FriParameters); 18] = [
+      (
+        "(lb=3, q=187, cpow=1)",
+        inner_cp,
+        FriParameters { commit_proof_of_work_bits: 1, ..inner_fp },
+      ),
+      (
+        "(lb=3, q=190, cpow=16)",
+        inner_cp,
+        FriParameters {
+          num_queries: 190,
+          commit_proof_of_work_bits: 16,
+          ..inner_fp
+        },
+      ),
+      (
+        "(lb=4, inner q=142, cpow=1)",
+        ep1_cp,
+        FriParameters {
+          num_queries: V7_INNER_LB4_NUM_QUERIES,
+          commit_proof_of_work_bits: 1,
+          ..inner_fp
+        },
+      ),
       (
         "(lb=3, q=158, qpow=32)",
         inner_cp,
@@ -2203,6 +2226,19 @@ mod tests {
     assert!(
       check_v7_pq_128(
         EXTENSION_DEGREE_V6,
+        PROTOCOL_VERSION_V7,
+        DIGEST_BYTES_BLAKE2B512,
+        true,
+        &inner_cp,
+        &inner_fp,
+        wide,
+      )
+      .is_err()
+    );
+    // Strict P1-2.3 parity: `extDegree = 6` (`Fp^6`) is rejected until implemented end-to-end.
+    assert!(
+      check_v7_pq_128(
+        6,
         PROTOCOL_VERSION_V7,
         DIGEST_BYTES_BLAKE2B512,
         true,

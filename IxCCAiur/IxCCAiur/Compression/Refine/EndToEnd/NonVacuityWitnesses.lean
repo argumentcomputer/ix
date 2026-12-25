@@ -685,6 +685,7 @@ theorem nonempty_sq8Coherence_bidirectionalClaim_and_row11 :
       exact ⟨_, _, _, res1, hDAG, hCons⟩,
     WireBridge.keyRowWeightsMirrorOk_empty_rfl⟩⟩
 
+set_option maxRecDepth 4096 in
 /-- Local controls for the new conditional results. Use the pinned driver
 dimensions, reject a missing primitive library, forbid a second claim at the
 same index and a missing outer child, reject empty child claims even under a
@@ -746,7 +747,7 @@ theorem nonempty_stream_and_extraction_controls :
     Refine.EndToEnd.CompiledIxVMAggrChecks.zero_depth, ?_, ?_, ?_,
     fun _ _ A => Refine.EndToEnd.CompiledIxVMRecursiveQrom.Machine.minimum_cover A,
     Refine.EndToEnd.CompiledIxVMRecursiveQrom.eight_hop_sub_one (n := 2 ^ 62)
-      (by decide) (by norm_num)⟩⟩
+      (by norm_num) (by norm_num)⟩⟩
   · intro l h linked
     rcases linked with old | ⟨_, _, _, _, _, used, _⟩
     · cases h.symm.trans old.1

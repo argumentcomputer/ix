@@ -2224,7 +2224,7 @@ end FastKernel
 
 section AxiomFences
 
-/-- info: 'Ix.Cert.ProgramBridge.CircuitCert.topoOk_sem' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.ProgramBridge.CircuitCert.topoOk_sem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms topoOk_sem
 

@@ -461,6 +461,7 @@ private def verifyContextCore (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {
   return { aggr, allowed, aggrSystem? := some aggrSystem }
 
 def verifyContext (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {}) : IO VerifyContext := do
+  FormalAiur.rejectVerifyEnvVars p
   let vc ← verifyContextCore p vcfg
   return { vc with devKeysOuter := p.hasFlag "dev-keys", vcfg }
 

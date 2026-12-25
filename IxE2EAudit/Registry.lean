@@ -62,7 +62,7 @@ def ep1BridgeCellsVerifyPin : SpecHashPin :=
 
 def v10BundleSpecPins : Array SpecHashPin := #[
   { declName := `IxCC.Argument.V10.verifyV10ExeArgumentBundle
-    expectedSha256 := "f8cb63fcd95d052ee8216bf6dae28d8aae8856c9cd91f1ab83e80607027c4edf" },
+    expectedSha256 := "df1018a5de993893700b25fffece87242a6bf67326d2bb4cb653bbff373062e4" },
   { declName := `IxCC.Argument.V10.ExeArgPolicy.Satisfied
     expectedSha256 := "4b7e7fcaa4489d7855a0d546ee22b3528f7bb79faf13ac7fc056546f14482e25" }
 ]
@@ -282,7 +282,9 @@ def releasePolicies : Array PremisePolicy := #[
     pinnedBodyConsts := #[
       `IxCC.Recheck.BinaryCert.verifyUnifiedCertAgainstElfV1,
       `Ix.Cert.V7.V7Header.decode,
-      `IxCC.CompileClaimV1.ofClaimBytes
+      `IxCC.CompileClaimV1.ofClaimBytes,
+      `IxCC.Argument.V10.verifyV7StarkPayload,
+      `CertiFri.Stark.verifyTensor
     ]
     allowTypeCarrier := false
     allowedDataTypes := #[
@@ -295,7 +297,7 @@ def releasePolicies : Array PremisePolicy := #[
     allowedInsts := #[]
     allowedHyps := #[]
     requireNonVac := `IxE2EAudit.NonVacuity.v10_exe_argument_bundle_nonvacuous
-    nonVacKind := .positiveAccept
+    nonVacKind := .companionTheorem
     specHashPins := v10BundleSpecPins
     phase := .strictProved },
 
@@ -307,7 +309,9 @@ def releasePolicies : Array PremisePolicy := #[
     pinnedBodyConsts := #[
       `IxCC.Recheck.BinaryCert.verifyUnifiedCertAgainstElfV1,
       `Ix.Cert.V7.V7Header.decode,
-      `IxCC.CompileClaimV1.ofClaimBytes
+      `IxCC.CompileClaimV1.ofClaimBytes,
+      `IxCC.Argument.V10.verifyV7StarkPayload,
+      `CertiFri.Stark.verifyTensor
     ]
     allowTypeCarrier := true
     allowedDataTypes := #[
@@ -320,11 +324,11 @@ def releasePolicies : Array PremisePolicy := #[
     allowedInsts := #[`Ix.Kernel.SetTheory]
     allowedHyps := #[]
     requireNonVac := `IxE2EAudit.NonVacuity.v10_exe_argument_bundle_nonvacuous
-    nonVacKind := .positiveAccept
+    nonVacKind := .companionTheorem
     specHashPins := (kernelCoreSpecPins ++ v10BundleSpecPins).push v10QromSpecPin
     phase := .baselineRatchet
       (expectedPendingSymbols := #[`IxCC.Argument.V10.V7KnowledgeSound128])
-      (expectedExtraDataBinders := 21)
+      (expectedExtraDataBinders := 20)
       (expectedExtraPropHyps := #[
         `IxCC.Argument.V10.V7KnowledgeSound128,
         `IxCC.X86.Spec.StateRel,

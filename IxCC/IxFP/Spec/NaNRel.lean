@@ -18,7 +18,13 @@ and proves:
 
 * Equivalence (`refl`, `symm`, `trans`) and `isNaN_eq` / `eq_of_not_isNaN`.
 * Arithmetic & conversion congruence at `x86Policy` for:
-  `add`, `sub`, `mul`, `div`, `sqrt`, `fma`, `convert`, `min`, `max`.
+  `add`, `sub`, `mul`, `div`, `sqrt`, `fma`, `convert`.
+  (NOTE: x86 `SSE.min` / `SSE.max` (`minss`/`maxss`/`vminps`/`vmaxps`) do **NOT**
+  respect `NaNRel`, do **NOT** quiet `sNaN` in `SRC2`, and are **NOT** commutative
+  on `±0.0`; explicit counterexamples are proved below.)
+* Portable IEEE-754-2019 deterministic `minimum` / `maximum` specs
+  (`detMin`, `detMax`, `detMinF32`, `detMaxF32`, `detMinF64`, `detMaxF64`)
+  with proved `NaNRel` congruence, `noSNaN` preservation, and signed-zero commutativity.
 * Comparison & float-to-int invariance:
   `cmp`, `comi` (bits + flags), `ucomi` (bits), `lt`, `le`, `eq` (bits),
   `unordered` (bits), `toInt?`, `cvtt` (bits + flags).
@@ -559,6 +565,373 @@ theorem ucomi_flags_counterexample :
     (IEEEFloat.Spec.compare x86Policy Format.binary64 false
       0x7FF0_0000_0000_0001#64 0#64).2 := by
   decide
+
+/-! ## Explicit Counterexamples for x86 `SSE.min` / `SSE.max` (`P0-3.1`) -/
+
+private theorem rat_zero_f32 (s : Bool) :
+    (Value.finite s 0 0 : Value Format.binary32).rat = 0 := by
+  unfold Value.rat Value.toRat? Value.sig Value.signRat; simp
+
+private theorem rat_zero_f64 (s : Bool) :
+    (Value.finite s 0 0 : Value Format.binary64).rat = 0 := by
+  unfold Value.rat Value.toRat? Value.sig Value.signRat; simp
+
+private theorem bits_ne_of_toNat_ne {f : Format} {a b : Bits f} (h : a.toNat ≠ b.toNat) : a ≠ b :=
+  fun heq => h (congrArg BitVec.toNat heq)
+
+private theorem cmp_negZero_posZero_f32 :
+    IEEEFloat.Spec.cmp Format.binary32 0x8000_0000#32 0x0000_0000#32 = .eq := by
+  have hd1 : decode (f := Format.binary32) 0x8000_0000#32 = .finite true 0 0 := by decide
+  have hd2 : decode (f := Format.binary32) 0x0000_0000#32 = .finite false 0 0 := by decide
+  unfold IEEEFloat.Spec.cmp
+  rw [hd1, hd2]
+  simp [Value.isNaN, rat_zero_f32]
+
+private theorem cmp_posZero_negZero_f32 :
+    IEEEFloat.Spec.cmp Format.binary32 0x0000_0000#32 0x8000_0000#32 = .eq := by
+  have hd1 : decode (f := Format.binary32) 0x0000_0000#32 = .finite false 0 0 := by decide
+  have hd2 : decode (f := Format.binary32) 0x8000_0000#32 = .finite true 0 0 := by decide
+  unfold IEEEFloat.Spec.cmp
+  rw [hd1, hd2]
+  simp [Value.isNaN, rat_zero_f32]
+
+private theorem cmp_negZero_posZero_f64 :
+    IEEEFloat.Spec.cmp Format.binary64 0x8000_0000_0000_0000#64 0#64 = .eq := by
+  have hd1 : decode (f := Format.binary64) 0x8000_0000_0000_0000#64 = .finite true 0 0 := by decide
+  have hd2 : decode (f := Format.binary64) 0#64 = .finite false 0 0 := by decide
+  unfold IEEEFloat.Spec.cmp
+  rw [hd1, hd2]
+  simp [Value.isNaN, rat_zero_f64]
+
+private theorem cmp_posZero_negZero_f64 :
+    IEEEFloat.Spec.cmp Format.binary64 0#64 0x8000_0000_0000_0000#64 = .eq := by
+  have hd1 : decode (f := Format.binary64) 0#64 = .finite false 0 0 := by decide
+  have hd2 : decode (f := Format.binary64) 0x8000_0000_0000_0000#64 = .finite true 0 0 := by decide
+  unfold IEEEFloat.Spec.cmp
+  rw [hd1, hd2]
+  simp [Value.isNaN, rat_zero_f64]
+
+private theorem cmp_nan_l_eq (f : Format) (a b : Bits f) (ha : Bits.isNaN a = true) :
+    IEEEFloat.Spec.cmp f a b = .unordered := by
+  unfold IEEEFloat.Spec.cmp
+  have h : (decode a).isNaN = true := ha
+  simp [h]
+
+private theorem cmp_nan_r_eq (f : Format) (a b : Bits f) (hb : Bits.isNaN b = true) :
+    IEEEFloat.Spec.cmp f a b = .unordered := by
+  unfold IEEEFloat.Spec.cmp
+  have h : (decode b).isNaN = true := hb
+  simp [h]
+
+/-- x86 `SSE.max(qNaN, +0.0) = +0.0` silently erases a left-operand `qNaN`,
+breaking cross-ISA `~_qNaN` equivalence against IEEE-754 `maximum` / AArch64 `fmax`. -/
+theorem sse_max_erases_left_nan_f32 :
+    (X86Float.SSE.max Format.binary32 0x7FC0_0000#32 0x0000_0000#32).1 = 0x0000_0000#32 := by
+  have hc := cmp_nan_l_eq Format.binary32 0x7FC0_0000#32 0x0000_0000#32 (by decide)
+  change (if (IEEEFloat.Spec.cmp Format.binary32 0x7FC0_0000#32 0x0000_0000#32 == .gt) then 0x7FC0_0000#32 else 0x0000_0000#32) = 0x0000_0000#32
+  rw [hc]; rfl
+
+/-- x86 `SSE.max` is NOT `NaNRel`-congruent across operand order or vs IEEE `maximum`:
+`SSE.max(qNaN, +0.0) = +0.0` is not `NaNRel`-related to `SSE.max(+0.0, qNaN) = qNaN`. -/
+theorem sse_max_not_nanrel_comm_f32 :
+    ¬ NaNRel (f := Format.binary32)
+      (X86Float.SSE.max Format.binary32 0x7FC0_0000#32 0x0000_0000#32).1
+      (X86Float.SSE.max Format.binary32 0x0000_0000#32 0x7FC0_0000#32).1 := by
+  have h1 : (X86Float.SSE.max Format.binary32 0x7FC0_0000#32 0x0000_0000#32).1 = 0x0000_0000#32 :=
+    sse_max_erases_left_nan_f32
+  have h2 : (X86Float.SSE.max Format.binary32 0x0000_0000#32 0x7FC0_0000#32).1 = 0x7FC0_0000#32 := by
+    have hc := cmp_nan_r_eq Format.binary32 0x0000_0000#32 0x7FC0_0000#32 (by decide)
+    change (if (IEEEFloat.Spec.cmp Format.binary32 0x0000_0000#32 0x7FC0_0000#32 == .gt) then 0x0000_0000#32 else 0x7FC0_0000#32) = 0x7FC0_0000#32
+    rw [hc]; rfl
+  rw [h1, h2]
+  rintro (heq | ⟨hnan, _⟩)
+  · exact (bits_ne_of_toNat_ne (f := Format.binary32) (a := 0x0000_0000#32) (b := 0x7FC0_0000#32) (by decide)) heq
+  · revert hnan; decide
+
+/-- x86 `SSE.min(qNaN, +0.0) = +0.0` silently erases a left-operand `qNaN`. -/
+theorem sse_min_erases_left_nan_f32 :
+    (X86Float.SSE.min Format.binary32 0x7FC0_0000#32 0x0000_0000#32).1 = 0x0000_0000#32 := by
+  have hc := cmp_nan_l_eq Format.binary32 0x7FC0_0000#32 0x0000_0000#32 (by decide)
+  change (if (IEEEFloat.Spec.cmp Format.binary32 0x7FC0_0000#32 0x0000_0000#32 == .lt) then 0x7FC0_0000#32 else 0x0000_0000#32) = 0x0000_0000#32
+  rw [hc]; rfl
+
+/-- x86 `SSE.min(1.0, sNaN) = sNaN` returns `SRC2` unchanged WITHOUT quieting `sNaN`,
+breaking the `noSNaN` post-arithmetic invariant. -/
+theorem sse_min_preserves_right_sNaN_f32 :
+    (X86Float.SSE.min Format.binary32 0x3F80_0000#32 0x7F80_0001#32).1 = 0x7F80_0001#32 ∧
+    (X86Float.SSE.min Format.binary32 0x3F80_0000#32 0x7F80_0001#32).1.isSNaN = true := by
+  have heq : (X86Float.SSE.min Format.binary32 0x3F80_0000#32 0x7F80_0001#32).1 = 0x7F80_0001#32 := by
+    have hc := cmp_nan_r_eq Format.binary32 0x3F80_0000#32 0x7F80_0001#32 (by decide)
+    change (if (IEEEFloat.Spec.cmp Format.binary32 0x3F80_0000#32 0x7F80_0001#32 == .lt) then 0x3F80_0000#32 else 0x7F80_0001#32) = 0x7F80_0001#32
+    rw [hc]; rfl
+  exact ⟨heq, by rw [heq]; decide⟩
+
+/-- x86 `SSE.max(1.0, sNaN) = sNaN` also fails to quiet `sNaN` in `SRC2`. -/
+theorem sse_max_preserves_right_sNaN_f32 :
+    (X86Float.SSE.max Format.binary32 0x3F80_0000#32 0x7F80_0001#32).1 = 0x7F80_0001#32 ∧
+    (X86Float.SSE.max Format.binary32 0x3F80_0000#32 0x7F80_0001#32).1.isSNaN = true := by
+  have heq : (X86Float.SSE.max Format.binary32 0x3F80_0000#32 0x7F80_0001#32).1 = 0x7F80_0001#32 := by
+    have hc := cmp_nan_r_eq Format.binary32 0x3F80_0000#32 0x7F80_0001#32 (by decide)
+    change (if (IEEEFloat.Spec.cmp Format.binary32 0x3F80_0000#32 0x7F80_0001#32 == .gt) then 0x3F80_0000#32 else 0x7F80_0001#32) = 0x7F80_0001#32
+    rw [hc]; rfl
+  exact ⟨heq, by rw [heq]; decide⟩
+
+/-- x86 `SSE.min(-0.0, +0.0) = +0.0 ≠ -0.0 = SSE.min(+0.0, -0.0)` (non-commutative on signed
+zeros, amplifying via `1 / x` to `+∞` vs `-∞`). -/
+theorem sse_min_signed_zero_noncomm_f32 :
+    (X86Float.SSE.min Format.binary32 0x8000_0000#32 0x0000_0000#32).1 ≠
+    (X86Float.SSE.min Format.binary32 0x0000_0000#32 0x8000_0000#32).1 := by
+  have h1 : (X86Float.SSE.min Format.binary32 0x8000_0000#32 0x0000_0000#32).1 = 0x0000_0000#32 := by
+    change (if (IEEEFloat.Spec.cmp Format.binary32 0x8000_0000#32 0x0000_0000#32 == .lt) then 0x8000_0000#32 else 0x0000_0000#32) = 0x0000_0000#32
+    rw [cmp_negZero_posZero_f32]; rfl
+  have h2 : (X86Float.SSE.min Format.binary32 0x0000_0000#32 0x8000_0000#32).1 = 0x8000_0000#32 := by
+    change (if (IEEEFloat.Spec.cmp Format.binary32 0x0000_0000#32 0x8000_0000#32 == .lt) then 0x0000_0000#32 else 0x8000_0000#32) = 0x8000_0000#32
+    rw [cmp_posZero_negZero_f32]; rfl
+  rw [h1, h2]; intro h; have := congrArg BitVec.toNat h; revert this; decide
+
+/-- x86 `SSE.max(-0.0, +0.0) = +0.0 ≠ -0.0 = SSE.max(+0.0, -0.0)`. -/
+theorem sse_max_signed_zero_noncomm_f32 :
+    (X86Float.SSE.max Format.binary32 0x8000_0000#32 0x0000_0000#32).1 ≠
+    (X86Float.SSE.max Format.binary32 0x0000_0000#32 0x8000_0000#32).1 := by
+  have h1 : (X86Float.SSE.max Format.binary32 0x8000_0000#32 0x0000_0000#32).1 = 0x0000_0000#32 := by
+    change (if (IEEEFloat.Spec.cmp Format.binary32 0x8000_0000#32 0x0000_0000#32 == .gt) then 0x8000_0000#32 else 0x0000_0000#32) = 0x0000_0000#32
+    rw [cmp_negZero_posZero_f32]; rfl
+  have h2 : (X86Float.SSE.max Format.binary32 0x0000_0000#32 0x8000_0000#32).1 = 0x8000_0000#32 := by
+    change (if (IEEEFloat.Spec.cmp Format.binary32 0x0000_0000#32 0x8000_0000#32 == .gt) then 0x0000_0000#32 else 0x8000_0000#32) = 0x8000_0000#32
+    rw [cmp_posZero_negZero_f32]; rfl
+  rw [h1, h2]; intro h; have := congrArg BitVec.toNat h; revert this; decide
+
+/-- `F64` counterparts of the `SSE.min`/`SSE.max` counterexamples. -/
+theorem sse_max_erases_left_nan_f64 :
+    (X86Float.SSE.max Format.binary64 0x7FF8_0000_0000_0000#64 0#64).1 = 0#64 := by
+  have hc := cmp_nan_l_eq Format.binary64 0x7FF8_0000_0000_0000#64 0#64 (by decide)
+  change (if (IEEEFloat.Spec.cmp Format.binary64 0x7FF8_0000_0000_0000#64 0#64 == .gt) then 0x7FF8_0000_0000_0000#64 else 0#64) = 0#64
+  rw [hc]; rfl
+
+theorem sse_min_preserves_right_sNaN_f64 :
+    (X86Float.SSE.min Format.binary64 0x3FF0_0000_0000_0000#64 0x7FF0_0000_0000_0001#64).1.isSNaN = true := by
+  have heq : (X86Float.SSE.min Format.binary64 0x3FF0_0000_0000_0000#64 0x7FF0_0000_0000_0001#64).1 = 0x7FF0_0000_0000_0001#64 := by
+    have hc := cmp_nan_r_eq Format.binary64 0x3FF0_0000_0000_0000#64 0x7FF0_0000_0000_0001#64 (by decide)
+    change (if (IEEEFloat.Spec.cmp Format.binary64 0x3FF0_0000_0000_0000#64 0x7FF0_0000_0000_0001#64 == .lt) then 0x3FF0_0000_0000_0000#64 else 0x7FF0_0000_0000_0001#64) = 0x7FF0_0000_0000_0001#64
+    rw [hc]; rfl
+  rw [heq]; decide
+
+theorem sse_min_signed_zero_noncomm_f64 :
+    (X86Float.SSE.min Format.binary64 0x8000_0000_0000_0000#64 0#64).1 ≠
+    (X86Float.SSE.min Format.binary64 0#64 0x8000_0000_0000_0000#64).1 := by
+  have h1 : (X86Float.SSE.min Format.binary64 0x8000_0000_0000_0000#64 0#64).1 = 0#64 := by
+    change (if (IEEEFloat.Spec.cmp Format.binary64 0x8000_0000_0000_0000#64 0#64 == .lt) then 0x8000_0000_0000_0000#64 else 0#64) = 0#64
+    rw [cmp_negZero_posZero_f64]; rfl
+  have h2 : (X86Float.SSE.min Format.binary64 0#64 0x8000_0000_0000_0000#64).1 = 0x8000_0000_0000_0000#64 := by
+    change (if (IEEEFloat.Spec.cmp Format.binary64 0#64 0x8000_0000_0000_0000#64 == .lt) then 0#64 else 0x8000_0000_0000_0000#64) = 0x8000_0000_0000_0000#64
+    rw [cmp_posZero_negZero_f64]; rfl
+  rw [h1, h2]; intro h; have := congrArg BitVec.toNat h; revert this; decide
+
+end NaNRel
+
+/-! ## Portable IEEE-754-2019 Deterministic `minimum` / `maximum` (`detMin` / `detMax`, `P0-3.1`) -/
+
+/-- Canonical positive quiet NaN of format `f` (`sign = 0`, quiet bit set, payload 0):
+`0x7FC0_0000` for `binary32`, `0x7FF8_0000_0000_0000` for `binary64`. -/
+def canonicalQNaN (f : Format) : Bits f :=
+  encode (.nan false (Value.quietBit f))
+
+theorem decode_canonicalQNaN {f : Format} (hf : f.WF) :
+    decode (canonicalQNaN f) = .nan false (Value.quietBit f) :=
+  decode_encode ⟨Bits.quietBit_pos f, Bits.quietBit_lt hf⟩
+
+theorem canonicalQNaN_isNaN {f : Format} (hf : f.WF) :
+    (canonicalQNaN f).isNaN = true := by
+  unfold Bits.isNaN; rw [decode_canonicalQNaN hf]; rfl
+
+theorem canonicalQNaN_isQNaN {f : Format} (hf : f.WF) :
+    (canonicalQNaN f).isQNaN = true := by
+  unfold Bits.isQNaN; rw [decode_canonicalQNaN hf]
+  simp [Value.isQNaN, Value.cls, Nat.div_self (Bits.quietBit_pos f)]
+
+theorem canonicalQNaN_noSNaN {f : Format} (hf : f.WF) :
+    noSNaN (canonicalQNaN f) :=
+  NaNRel.isSNaN_of_isQNaN (canonicalQNaN_isQNaN hf)
+
+theorem canonicalQNaN_binary32 : canonicalQNaN Format.binary32 = 0x7FC0_0000#32 := rfl
+theorem canonicalQNaN_binary64 : canonicalQNaN Format.binary64 = 0x7FF8_0000_0000_0000#64 := rfl
+
+/-- Portable IEEE-754-2019 `minimum`: propagates any NaN (quiet or signaling, left or right)
+as canonical `+qNaN`, never emits `sNaN`, and orders `-0.0 < +0.0` commutatively. -/
+def detMin (f : Format) (a b : Bits f) : Bits f :=
+  if a.isNaN || b.isNaN then canonicalQNaN f
+  else match IEEEFloat.Spec.cmp f a b with
+    | .lt => a
+    | .gt => b
+    | .eq => if a.sign then a else b
+    | .unordered => canonicalQNaN f
+
+/-- Portable IEEE-754-2019 `maximum`: propagates any NaN (quiet or signaling, left or right)
+as canonical `+qNaN`, never emits `sNaN`, and orders `+0.0 > -0.0` commutatively. -/
+def detMax (f : Format) (a b : Bits f) : Bits f :=
+  if a.isNaN || b.isNaN then canonicalQNaN f
+  else match IEEEFloat.Spec.cmp f a b with
+    | .gt => a
+    | .lt => b
+    | .eq => if a.sign then b else a
+    | .unordered => canonicalQNaN f
+
+abbrev detMinF32 (a b : Bits Format.binary32) : Bits Format.binary32 := detMin Format.binary32 a b
+abbrev detMaxF32 (a b : Bits Format.binary32) : Bits Format.binary32 := detMax Format.binary32 a b
+abbrev detMinF64 (a b : Bits Format.binary64) : Bits Format.binary64 := detMin Format.binary64 a b
+abbrev detMaxF64 (a b : Bits Format.binary64) : Bits Format.binary64 := detMax Format.binary64 a b
+
+namespace NaNRel
+
+theorem detMin_isNaN_left {f : Format} (hf : f.WF) (a b : Bits f) (ha : a.isNaN = true) :
+    (detMin f a b).isNaN = true := by
+  unfold detMin; simp [ha, canonicalQNaN_isNaN hf]
+
+theorem detMin_isNaN_right {f : Format} (hf : f.WF) (a b : Bits f) (hb : b.isNaN = true) :
+    (detMin f a b).isNaN = true := by
+  unfold detMin; simp [hb, canonicalQNaN_isNaN hf]
+
+theorem detMax_isNaN_left {f : Format} (hf : f.WF) (a b : Bits f) (ha : a.isNaN = true) :
+    (detMax f a b).isNaN = true := by
+  unfold detMax; simp [ha, canonicalQNaN_isNaN hf]
+
+theorem detMax_isNaN_right {f : Format} (hf : f.WF) (a b : Bits f) (hb : b.isNaN = true) :
+    (detMax f a b).isNaN = true := by
+  unfold detMax; simp [hb, canonicalQNaN_isNaN hf]
+
+/-- `detMin` respects `NaNRel` for every well-formed IEEE format. -/
+theorem detMin_congr {f : Format} (hf : f.WF) {a a' b b' : Bits f}
+    (ha : NaNRel a a') (hb : NaNRel b b') :
+    NaNRel (detMin f a b) (detMin f a' b') :=
+  IEEEFloat.C.NaNRel.map₂ (detMin f) (detMin_isNaN_left hf) (detMin_isNaN_right hf) ha hb
+
+/-- `detMax` respects `NaNRel` for every well-formed IEEE format. -/
+theorem detMax_congr {f : Format} (hf : f.WF) {a a' b b' : Bits f}
+    (ha : NaNRel a a') (hb : NaNRel b b') :
+    NaNRel (detMax f a b) (detMax f a' b') :=
+  IEEEFloat.C.NaNRel.map₂ (detMax f) (detMax_isNaN_left hf) (detMax_isNaN_right hf) ha hb
+
+theorem detMinF32_congr {a a' b b' : Bits Format.binary32}
+    (ha : NaNRel a a') (hb : NaNRel b b') :
+    NaNRel (detMinF32 a b) (detMinF32 a' b') :=
+  detMin_congr (by decide) ha hb
+
+theorem detMaxF32_congr {a a' b b' : Bits Format.binary32}
+    (ha : NaNRel a a') (hb : NaNRel b b') :
+    NaNRel (detMaxF32 a b) (detMaxF32 a' b') :=
+  detMax_congr (by decide) ha hb
+
+theorem detMinF64_congr {a a' b b' : Bits Format.binary64}
+    (ha : NaNRel a a') (hb : NaNRel b b') :
+    NaNRel (detMinF64 a b) (detMinF64 a' b') :=
+  detMin_congr (by decide) ha hb
+
+theorem detMaxF64_congr {a a' b b' : Bits Format.binary64}
+    (ha : NaNRel a a') (hb : NaNRel b b') :
+    NaNRel (detMaxF64 a b) (detMaxF64 a' b') :=
+  detMax_congr (by decide) ha hb
+
+/-- `detMin` NEVER emits a signaling NaN (quiets any `sNaN` in either operand). -/
+theorem detMin_noSNaN {f : Format} (hf : f.WF) (a b : Bits f) :
+    noSNaN (detMin f a b) := by
+  unfold detMin
+  cases ha : a.isNaN
+  · cases hb : b.isNaN
+    · simp only [Bool.false_or, Bool.false_eq_true, ite_false]
+      split
+      · exact Bits.isSNaN_of_not_isNaN ha
+      · exact Bits.isSNaN_of_not_isNaN hb
+      · split
+        · exact Bits.isSNaN_of_not_isNaN ha
+        · exact Bits.isSNaN_of_not_isNaN hb
+      · exact canonicalQNaN_noSNaN hf
+    · simp only [Bool.or_true, ite_true]; exact canonicalQNaN_noSNaN hf
+  · simp only [Bool.true_or, ite_true]; exact canonicalQNaN_noSNaN hf
+
+/-- `detMax` NEVER emits a signaling NaN (quiets any `sNaN` in either operand). -/
+theorem detMax_noSNaN {f : Format} (hf : f.WF) (a b : Bits f) :
+    noSNaN (detMax f a b) := by
+  unfold detMax
+  cases ha : a.isNaN
+  · cases hb : b.isNaN
+    · simp only [Bool.false_or, Bool.false_eq_true, ite_false]
+      split
+      · exact Bits.isSNaN_of_not_isNaN ha
+      · exact Bits.isSNaN_of_not_isNaN hb
+      · split
+        · exact Bits.isSNaN_of_not_isNaN hb
+        · exact Bits.isSNaN_of_not_isNaN ha
+      · exact canonicalQNaN_noSNaN hf
+    · simp only [Bool.or_true, ite_true]; exact canonicalQNaN_noSNaN hf
+  · simp only [Bool.true_or, ite_true]; exact canonicalQNaN_noSNaN hf
+
+/-- `detMinF32` and `detMaxF32` are commutative on signed zeros (`-0.0 < +0.0`). -/
+theorem detMinF32_signed_zero_comm :
+    detMinF32 0x8000_0000#32 0x0000_0000#32 = detMinF32 0x0000_0000#32 0x8000_0000#32 ∧
+    detMinF32 0x8000_0000#32 0x0000_0000#32 = 0x8000_0000#32 := by
+  have h1 : detMinF32 0x8000_0000#32 0x0000_0000#32 = 0x8000_0000#32 := by
+    unfold detMinF32 detMin
+    have hn1 : Bits.isNaN (f := Format.binary32) 0x8000_0000#32 = false := by decide
+    have hn2 : Bits.isNaN (f := Format.binary32) 0x0000_0000#32 = false := by decide
+    have hs1 : Bits.sign (f := Format.binary32) 0x8000_0000#32 = true := by decide
+    simp only [hn1, hn2, Bool.false_or, Bool.false_eq_true, ↓reduceIte, cmp_negZero_posZero_f32, hs1]; rfl
+  have h2 : detMinF32 0x0000_0000#32 0x8000_0000#32 = 0x8000_0000#32 := by
+    unfold detMinF32 detMin
+    have hn1 : Bits.isNaN (f := Format.binary32) 0x0000_0000#32 = false := by decide
+    have hn2 : Bits.isNaN (f := Format.binary32) 0x8000_0000#32 = false := by decide
+    have hs1 : Bits.sign (f := Format.binary32) 0x0000_0000#32 = false := by decide
+    simp only [hn1, hn2, Bool.false_or, Bool.false_eq_true, ↓reduceIte, cmp_posZero_negZero_f32, hs1]; rfl
+  exact ⟨h1.trans h2.symm, h1⟩
+
+theorem detMaxF32_signed_zero_comm :
+    detMaxF32 0x8000_0000#32 0x0000_0000#32 = detMaxF32 0x0000_0000#32 0x8000_0000#32 ∧
+    detMaxF32 0x8000_0000#32 0x0000_0000#32 = 0x0000_0000#32 := by
+  have h1 : detMaxF32 0x8000_0000#32 0x0000_0000#32 = 0x0000_0000#32 := by
+    unfold detMaxF32 detMax
+    have hn1 : Bits.isNaN (f := Format.binary32) 0x8000_0000#32 = false := by decide
+    have hn2 : Bits.isNaN (f := Format.binary32) 0x0000_0000#32 = false := by decide
+    have hs1 : Bits.sign (f := Format.binary32) 0x8000_0000#32 = true := by decide
+    simp only [hn1, hn2, Bool.false_or, Bool.false_eq_true, ↓reduceIte, cmp_negZero_posZero_f32, hs1]; rfl
+  have h2 : detMaxF32 0x0000_0000#32 0x8000_0000#32 = 0x0000_0000#32 := by
+    unfold detMaxF32 detMax
+    have hn1 : Bits.isNaN (f := Format.binary32) 0x0000_0000#32 = false := by decide
+    have hn2 : Bits.isNaN (f := Format.binary32) 0x8000_0000#32 = false := by decide
+    have hs1 : Bits.sign (f := Format.binary32) 0x0000_0000#32 = false := by decide
+    simp only [hn1, hn2, Bool.false_or, Bool.false_eq_true, ↓reduceIte, cmp_posZero_negZero_f32, hs1]; rfl
+  exact ⟨h1.trans h2.symm, h1⟩
+
+theorem detMinF64_signed_zero_comm :
+    detMinF64 0x8000_0000_0000_0000#64 0#64 = detMinF64 0#64 0x8000_0000_0000_0000#64 ∧
+    detMinF64 0x8000_0000_0000_0000#64 0#64 = 0x8000_0000_0000_0000#64 := by
+  have h1 : detMinF64 0x8000_0000_0000_0000#64 0#64 = 0x8000_0000_0000_0000#64 := by
+    unfold detMinF64 detMin
+    have hn1 : Bits.isNaN (f := Format.binary64) 0x8000_0000_0000_0000#64 = false := by decide
+    have hn2 : Bits.isNaN (f := Format.binary64) 0#64 = false := by decide
+    have hs1 : Bits.sign (f := Format.binary64) 0x8000_0000_0000_0000#64 = true := by decide
+    simp only [hn1, hn2, Bool.false_or, Bool.false_eq_true, ↓reduceIte, cmp_negZero_posZero_f64, hs1]; rfl
+  have h2 : detMinF64 0#64 0x8000_0000_0000_0000#64 = 0x8000_0000_0000_0000#64 := by
+    unfold detMinF64 detMin
+    have hn1 : Bits.isNaN (f := Format.binary64) 0#64 = false := by decide
+    have hn2 : Bits.isNaN (f := Format.binary64) 0x8000_0000_0000_0000#64 = false := by decide
+    have hs1 : Bits.sign (f := Format.binary64) 0#64 = false := by decide
+    simp only [hn1, hn2, Bool.false_or, Bool.false_eq_true, ↓reduceIte, cmp_posZero_negZero_f64, hs1]; rfl
+  exact ⟨h1.trans h2.symm, h1⟩
+
+/-- `detMaxF32` separates cleanly from `SSE.max` on `(qNaN, +0.0)`. -/
+theorem detMaxF32_propagates_left_nan :
+    detMaxF32 0x7FC0_0000#32 0x0000_0000#32 = 0x7FC0_0000#32 ∧
+    ¬ NaNRel (f := Format.binary32)
+      (X86Float.SSE.max Format.binary32 0x7FC0_0000#32 0x0000_0000#32).1
+      (detMaxF32 0x7FC0_0000#32 0x0000_0000#32) := by
+  have hd : detMaxF32 0x7FC0_0000#32 0x0000_0000#32 = 0x7FC0_0000#32 := by
+    unfold detMaxF32 detMax
+    have hn : Bits.isNaN (f := Format.binary32) 0x7FC0_0000#32 = true := by decide
+    simp only [hn, Bool.true_or, ↓reduceIte, canonicalQNaN_binary32]; rfl
+  refine ⟨hd, ?_⟩
+  rw [sse_max_erases_left_nan_f32, hd]
+  rintro (heq | ⟨hnan, _⟩)
+  · exact (bits_ne_of_toNat_ne (f := Format.binary32) (a := 0x0000_0000#32) (b := 0x7FC0_0000#32) (by decide)) heq
+  · revert hnan; decide
 
 end NaNRel
 

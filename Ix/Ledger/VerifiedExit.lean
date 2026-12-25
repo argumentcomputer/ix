@@ -135,34 +135,132 @@ namespace VerifierBundle
 
 end VerifierBundle
 
+/-- Fine-grained verification route selector (`P1-2.5`) so non-aggregate, shrunk, ZK,
+pure-Lean, QROM-64, partition-only, dev, and legacy verification paths are tagged with their
+exact `AcceptPathId` rather than collapsing every non-aggregate path to `.R01`. -/
+inductive VerifyPathRoute where
+  | directCompiled            -- R01
+  | directPureLean            -- R02
+  | directIxvmA               -- R03
+  | directQrom64              -- R06
+  | directPartitionOnly       -- R07
+  | devRustVerifier           -- R09
+  | devKeys                   -- R10
+  | standaloneElab            -- R24
+  | pairedElab                -- R26
+  | directShrunkTransparent   -- R27
+  | aggregateShrunk           -- R28
+  | shrunkZkInProgress        -- R30
+  | aggregateIxe              -- R35
+  | aggregateRootOnly         -- R36
+  | dynamicClaim              -- R40
+  | catalogAggregate          -- R42
+  | legacyL3                  -- R43
+  | legacyAiurCompression     -- R44
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Exact `AcceptPathId` mapping for every `VerifyPathRoute` (zero collapse to `.R01`). -/
+@[expose] def AcceptPathId.ofVerifyRoute : VerifyPathRoute → AcceptPathId
+  | .directCompiled          => .R01
+  | .directPureLean          => .R02
+  | .directIxvmA             => .R03
+  | .directQrom64            => .R06
+  | .directPartitionOnly     => .R07
+  | .devRustVerifier         => .R09
+  | .devKeys                 => .R10
+  | .standaloneElab          => .R24
+  | .pairedElab              => .R26
+  | .directShrunkTransparent => .R27
+  | .aggregateShrunk         => .R28
+  | .shrunkZkInProgress      => .R30
+  | .aggregateIxe            => .R35
+  | .aggregateRootOnly       => .R36
+  | .dynamicClaim            => .R40
+  | .catalogAggregate        => .R42
+  | .legacyL3                => .R43
+  | .legacyAiurCompression   => .R44
+
+/-- Classify a non-aggregate `ix verify` / `ix dev verify` / `ix legacy verify` invocation
+into its exact `AcceptPathId` (never collapsing legacy, ZK-in-progress, shrunk, pure-Lean,
+QROM-64, partition-only, or dev routes to `.R01`). -/
+@[expose] def AcceptPathId.forNonAggregateVerify
+    (legacyMode devMode isZk isShrunk isPureLean isQrom64 isPartitionOnly
+     isIxvmA isRustVerifier isDevKeys isPairedElab : Bool) : AcceptPathId :=
+  if legacyMode then .R44
+  else if isZk then .R30
+  else if isShrunk then .R27
+  else if devMode && isRustVerifier then .R09
+  else if devMode && isDevKeys then .R10
+  else if isPairedElab then .R26
+  else if isPartitionOnly then .R07
+  else if isQrom64 then .R06
+  else if isPureLean then .R02
+  else if isIxvmA then .R03
+  else .R01
+
+/-- Classify an `--aggregate` verification invocation into its exact `AcceptPathId`. -/
+@[expose] def AcceptPathId.forAggregateVerify
+    (legacyMode isCatalog isZk isShrunk isRootOnly : Bool) : AcceptPathId :=
+  if legacyMode then .R44
+  else if isCatalog then .R42
+  else if isZk then .R30
+  else if isShrunk then .R28
+  else if isRootOnly then .R36
+  else .R35
+
+#guard AcceptPathId.ofVerifyRoute .legacyL3 == .R43
+#guard AcceptPathId.ofVerifyRoute .legacyAiurCompression == .R44
+#guard AcceptPathId.ofVerifyRoute .shrunkZkInProgress == .R30
+#guard AcceptPathId.forNonAggregateVerify true false false false false false false false false false false == .R44
+#guard AcceptPathId.forNonAggregateVerify false false true true false false false false false false false == .R30
+#guard AcceptPathId.forNonAggregateVerify false false false true false false false false false false false == .R27
+#guard AcceptPathId.forNonAggregateVerify false false false false true false false false false false false == .R02
+#guard AcceptPathId.forNonAggregateVerify false false false false false true false false false false false == .R06
+#guard AcceptPathId.forNonAggregateVerify false false false false false false true false false false false == .R07
+#guard AcceptPathId.forNonAggregateVerify false false false false false false false true false false false == .R03
+#guard AcceptPathId.forNonAggregateVerify false false false false false false false false false false false == .R01
+#guard AcceptPathId.forAggregateVerify false true false false false == .R42
+#guard AcceptPathId.forAggregateVerify false false true true false == .R30
+#guard AcceptPathId.forAggregateVerify false false false true false == .R28
+#guard AcceptPathId.forAggregateVerify false false false false true == .R36
+#guard AcceptPathId.forAggregateVerify false false false false false == .R35
+
 /-- Exit code with a private constructor so exit `0` can only be produced through
 `runProved` (for a compile-time-verified `.proved` `.release` row) or `runPending`
-(explicitly tagged with its `AcceptPathId`). `nonZero` coerces `0` to `1`. -/
+(explicitly carrying its `AcceptPathId` in `pathId?` rather than discarding it).
+`nonZero` coerces `0` to `1`. -/
 structure VerifiedExitCode where
   private mk ::
   code : UInt32
+  pathId? : Option AcceptPathId := none
   deriving BEq, DecidableEq, Repr
 
 namespace VerifiedExitCode
 
 /-- Construct a guaranteed non-zero exit code (mapping `0` to `1`). -/
 def nonZero (c : UInt32) : VerifiedExitCode :=
-  if c == 0 then ⟨1⟩ else ⟨c⟩
+  if c == 0 then ⟨1, none⟩ else ⟨c, none⟩
 
 /-- Extract the raw process exit status. -/
 def toUInt32 (v : VerifiedExitCode) : UInt32 := v.code
 
-/-- Exit code for a `.proved` `.release` accept path (`h` proves ledger status at compile time). -/
+/-- Exit code for a `.proved` `.release` accept path (`h` proves ledger status at compile time),
+retaining `some id` in `pathId?`. -/
 def runProved (id : AcceptPathId)
     (_h : id.isProvedRelease = true)
     (ok : Bool) (errCode : UInt32 := 1) : VerifiedExitCode :=
-  if ok then ⟨0⟩ else nonZero errCode
+  if ok then ⟨0, some id⟩ else { nonZero errCode with pathId? := some id }
 
-/-- Exit code for an explicitly tagged pending, ZK-in-progress, or non-release path. -/
+/-- Exit code for an explicitly tagged pending, ZK-in-progress, or non-release path,
+retaining `some id` in `pathId?` (never discarding `id`). -/
 def runPending (id : AcceptPathId) (ok : Bool) (errCode : UInt32 := 1) :
     VerifiedExitCode :=
-  let _ := id
-  if ok then ⟨0⟩ else nonZero errCode
+  if ok then ⟨0, some id⟩ else { nonZero errCode with pathId? := some id }
+
+/-- Exit code tagged via `VerifyPathRoute`. -/
+def runRoute (route : VerifyPathRoute) (ok : Bool) (errCode : UInt32 := 1) :
+    VerifiedExitCode :=
+  runPending (AcceptPathId.ofVerifyRoute route) ok errCode
 
 theorem nonZero_ne_zero (c : UInt32) : (nonZero c).code ≠ 0 := by
   unfold nonZero
@@ -177,12 +275,25 @@ theorem runPending_zero_iff (id : AcceptPathId) (ok : Bool) (errCode : UInt32) :
     (runPending id ok errCode).code = 0 ↔ ok = true := by
   cases ok <;> simp [runPending, nonZero_ne_zero]
 
+theorem runProved_pathId (id : AcceptPathId) (h : id.isProvedRelease = true)
+    (ok : Bool) (errCode : UInt32) :
+    (runProved id h ok errCode).pathId? = some id := by
+  cases ok <;> rfl
+
+theorem runPending_pathId (id : AcceptPathId) (ok : Bool) (errCode : UInt32) :
+    (runPending id ok errCode).pathId? = some id := by
+  cases ok <;> rfl
+
 #guard (nonZero 0).toUInt32 == 1
 #guard (nonZero 2).toUInt32 == 2
 #guard (runProved .R61 (by decide) true).toUInt32 == 0
+#guard (runProved .R61 (by decide) true).pathId? == some .R61
 #guard (runProved .R61 (by decide) false 4).toUInt32 == 4
 #guard (runPending .R01 true).toUInt32 == 0
+#guard (runPending .R30 true).pathId? == some .R30
 #guard (runPending .R01 false 0).toUInt32 == 1
+#guard (runRoute .shrunkZkInProgress false 0).toUInt32 == 1
+#guard (runRoute .shrunkZkInProgress true).pathId? == some .R30
 #guard !VerifierBundle.rejectAll.verifyPureStark .empty .empty .empty
 #guard !VerifierBundle.rejectAll.verifyBatch .empty .empty .empty
 #guard !VerifierBundle.rejectAll.admitRoleTable .empty .empty .empty

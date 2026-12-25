@@ -2583,7 +2583,7 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms fibDlcEntryIdx_matches_fibId
 
-/-- info: 'Refine.EndToEnd.CompiledIxVMDlcWitness.fibDlcEncodeEval_inj' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Refine.EndToEnd.CompiledIxVMDlcWitness.fibDlcEncodeEval_inj' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms fibDlcEncodeEval_inj
 

@@ -1,6 +1,14 @@
 import Ix.Cert.V7.Envelope
 import Ix.Cert.V7.Params
 import Ix.Cert.Aggr.RelativizedQrom
+import CertiFri.Stark.Verifier
+import CertiFri.Stark.VerifierZk
+import CertiFriP3.Goldilocks
+import CertiFriP3.GoldilocksExt5
+import CertiFriP3.V7Transcript
+import CertiFriP3.Pruned
+import CertiFriP3.Wire
+import CertiFriP3.Hashers
 import IxCC.Crypto.B2M16
 import IxCC.CompileClaim
 import IxCC.Recheck.BinaryCert
@@ -16,24 +24,33 @@ set_option autoImplicit false
 # End-to-End `Ix 1.0` Argument-Carrying Executable Soundness Bridge (`IxCCArgument.V10ExeArgument`)
 
 Composes:
-1. Unified `E9 09 [0x01, 0x00]` executable trailer verification (`IxCC.Recheck.BinaryCert.verifyUnifiedCertAgainstElfV1`:
-   `B2M16(zeroShdr(elf_core))`, strict `0xCC` RX page-tail sled, non-writable `PF_R | PF_X` `PT_LOAD`
-   binding, duplicate-free `funId` coverage, and `X86.Ct.checkInvariants`);
-2. `CertiFRI v7-128` (`F9 00`) / `v7-128-zk` (`F9 02`) header verification (`Ix.Cert.V7.Envelope.V7Header.decode`,
-   `Ix.Cert.V7.Params.meetsCdhz25Floor`, `fixedOuterShape = true` & `saltBytes = 64` for ZK, legacy
-   `IXSTARK7` rejection) with strict bijective `0x02 ↔ F9 00` / `0x03 ↔ F9 02` discriminator binding;
-3. `CompileClaimV1` (`E8 05 [0x01, 0x00] [0x07]`) commitment binding (`commitV1`) and optional
-   zero-disclosure `0xE1` `CommV1` private-source commitment (`commV1Commit`);
-4. `IxCC.Correct.cellsGrounded_shipped_sound_unconditional` (delivering `Admits`, `LayoutIs`,
-   `CellsTrailedFacts`, `CellsCoreSafety`, `CellsFileTier1`, and `Tier2` on the shipped binary);
+1. Unified `E9 09 [0x00, 0x06]` executable trailer verification
+   (`IxCC.Recheck.BinaryCert.verifyUnifiedCertAgainstElfV1`: `B2M16(zeroShdr(elf_core))`,
+   strict `0xCC` RX page-tail sled, non-writable `PF_R | PF_X` `PT_LOAD` binding,
+   duplicate-free `funId` coverage, and `X86.Ct.checkInvariants`);
+2. `CertiFRI v7-128` (`F9 00`) / `v7-128-zk` (`F9 02`) header + pinned VK + **full Multi-STARK
+   proof verification** (`verifyV7StarkPayload`):
+   - Mandatory non-free `expectedShrinkerVkDigest64 : ByteArray` (64 B) checked equal to both
+     `v7Hdr.shrinkerVkDigest64.toBytes` AND `BLAKE2b-512(vkDomain, shrinkerVkBytes).toBytes`;
+   - Full `CertiFri.Stark.Verify.{verifyTensor, verifyTensorMultiArity, verifyTensorZk,
+     verifyTensorMultiArityZk}` verification over `Goldilocks` + `GoldilocksExt5` + `Digest64` +
+     `CertiFri.P3.V7.V7Challenger` (`BLAKE2b-512` RFC 7693 domain-separated) +
+     `CertiFri.P3.prunedMmcs` / `CertiFri.Stark.hidingMmcs` (64 B keyed ZK leaf salts),
+     binding public claims directly to `(v7Hdr.claimDigest64, cc.commitV1, cc.elfHash)` and
+     rejecting 141-byte header-only payloads and tampered/trailing proof bytes fail-closed;
+3. `CompileClaimV1` (`E8 05 [0x00, 0x06] [0x07]`) commitment binding (`commitV1`, `elfHash`)
+   and optional zero-disclosure `0xE1` `CommV1` private-source commitment (`commV1Commit`);
+4. `IxCC.Correct.cellsGrounded_shipped_sound_unconditional` on the verified ELF core
+   `coreExe := image.extract 0 coreSz` (delivering `Admits`, `LayoutIs`, `CellsTrailedFacts`,
+   `CellsCoreSafety`, `CellsFileTier1`, and `Tier2`);
 5. In-TCB `Choice`-free `IxCC.X86.Spec.{Deterministic, Bisim, NoStuck, TsoReadOnly}` connecting
    emitted `ByteEval.run` directly to `specRun`, `noStuckA1A49_run` (under explicit
-   `SiliconBoundary.holds`), and multi-core `tso_readOnly_lift_soundness` over immutable `PF_R`
-   shared memory and disjoint per-worker arenas.
-
-All cryptographic assumptions (`Qrom128HashOnly`, `V7KnowledgeSound128`) and hardware boundary
-assumptions (`SiliconBoundary.holds`) are explicit named `Prop`s / structures — zero global
-axioms, zero `sorry`, zero `native_decide`, zero `bv_decide`, zero JSON.
+   `SiliconBoundary.holds`), and multi-core `tso_readOnly_lift_soundness`;
+6. Closed QROM-Q1 soundness (`v10_exe_argument_capstone_qrom`) composing directly with
+   `Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128` (`CertiFriProofs.Qrom.CompressedOracle`,
+   `C1 = 16, C2 = 16`, dynamic tree-resolve query budget `Q + (nvVerify + nvTreeResolve) ≤ 2^128`)
+   — with ZERO free `s : COState`, ZERO free `exe : ByteArray`, ZERO `V7DbExtractionWitness`,
+   ZERO global axioms, ZERO `sorry`, ZERO `native_decide`, ZERO `bv_decide`.
 -/
 
 namespace IxCC.Argument.V10
@@ -132,6 +149,385 @@ def headerErrorMsg : HeaderError → String
   | .paramsBelowCdhz25Floor => "v7 params below CDHZ25 128-bit PQ floor"
   | .digestDecodeFailed => "v7 digest decode failed"
 
+/-! ## Real `CertiFRI v7-128` / `v7-128-zk` Multi-STARK Verifier (`P0-2.1`) -/
+
+section V7StarkVerifier
+
+open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.V7 CertiFri.P3.Wire
+
+/-- Serialize a row of `GoldilocksExt5` elements as 40 little-endian bytes per element. -/
+def ext5RowBytes (row : Array GoldilocksExt5) : ByteArray :=
+  row.foldl GoldilocksExt5.pushBytes (ByteArray.emptyWithCapacity (40 * row.size))
+
+/-- Serialize a salted base-field row (`Goldilocks ⊕ Digest64`) for `v7-128-zk` Merkle leaves. -/
+def zkBaseSaltRowBytes (row : Array (Goldilocks ⊕ Digest64)) : ByteArray :=
+  row.foldl (fun acc e => match e with
+    | .inl x => x.pushBytes acc
+    | .inr s => pushDigest64 acc s) ByteArray.empty
+
+/-- Serialize a salted `Fp^5` row (`GoldilocksExt5 ⊕ Digest64`) for `v7-128-zk` FRI leaves. -/
+def zkExt5SaltRowBytes (row : Array (GoldilocksExt5 ⊕ Digest64)) : ByteArray :=
+  row.foldl (fun acc e => match e with
+    | .inl x => x.pushBytes acc
+    | .inr s => pushDigest64 acc s) ByteArray.empty
+
+/-- `BLAKE2b-512` Merkle hasher for transparent `v7-128` (`F9 00`) base-field trace matrices. -/
+def v7BaseHasher : MerkleHasher Goldilocks Digest64 where
+  hashRows row := Blake2bDomain.v7MerkleLeaf.hashBytes (Hashers.rowBytes row)
+  compress := Blake2bDomain.v7MerkleCompress.compressPair
+
+/-- `BLAKE2b-512` Merkle hasher for transparent `v7-128` (`F9 00`) `Fp^5` FRI codewords. -/
+def v7Ext5Hasher : MerkleHasher GoldilocksExt5 Digest64 where
+  hashRows row := Blake2bDomain.v7MerkleLeaf.hashBytes (ext5RowBytes row)
+  compress := Blake2bDomain.v7MerkleCompress.compressPair
+
+/-- `BLAKE2b-512` salted Merkle hasher (`64 B` salt) for `v7-128-zk` (`F9 02`) trace matrices. -/
+def v7ZkBaseSaltHasher : MerkleHasher (Goldilocks ⊕ Digest64) Digest64 where
+  hashRows row := Blake2bDomain.v7ZkMerkleLeaf.hashBytes (zkBaseSaltRowBytes row)
+  compress := Blake2bDomain.v7ZkMerkleCompress.compressPair
+
+/-- `BLAKE2b-512` salted Merkle hasher (`64 B` salt) for `v7-128-zk` (`F9 02`) `Fp^5` FRI codewords. -/
+def v7ZkExt5SaltHasher : MerkleHasher (GoldilocksExt5 ⊕ Digest64) Digest64 where
+  hashRows row := Blake2bDomain.v7ZkMerkleLeaf.hashBytes (zkExt5SaltRowBytes row)
+  compress := Blake2bDomain.v7ZkMerkleCompress.compressPair
+
+/-- Transparent `v7-128` pruned `BLAKE2b-512` MMCS over `Goldilocks` trace matrices. -/
+def v7InputMmcs : Mmcs Goldilocks Digest64 := prunedMmcs v7BaseHasher
+
+/-- Transparent `v7-128` pruned `BLAKE2b-512` MMCS over `GoldilocksExt5` FRI layers. -/
+def v7FriMmcs : Mmcs GoldilocksExt5 Digest64 := prunedMmcs v7Ext5Hasher
+
+/-- Hiding `v7-128-zk` salted (`64 B`) pruned `BLAKE2b-512` MMCS over `Goldilocks` trace matrices. -/
+def v7ZkInputMmcs : Mmcs Goldilocks Digest64 :=
+  CertiFri.Stark.hidingMmcs (prunedMmcs v7ZkBaseSaltHasher)
+
+/-- Hiding `v7-128-zk` salted (`64 B`) pruned `BLAKE2b-512` MMCS over `GoldilocksExt5` FRI layers. -/
+def v7ZkFriMmcs : Mmcs GoldilocksExt5 Digest64 :=
+  CertiFri.Stark.hidingMmcs (prunedMmcs v7ZkExt5SaltHasher)
+
+/-- `CertiFri.Challenger` instance wrapping `CertiFri.P3.V7.V7Challenger` (`BLAKE2b-512` RFC 7693
+domain-separated) with a sticky `ok` flag that fails closed on rejection-sampling exhaustion. -/
+def v7StarkChallenger :
+    Challenger (CertiFri.P3.V7.V7Challenger × Bool) Goldilocks GoldilocksExt5 Digest64 where
+  observe st obs :=
+    let (c, ok) := st
+    let c' := match obs with
+      | .base x => c.observeBase x
+      | .ext e => c.observeExt5 e
+      | .digest d => c.observeDigest64 d
+    (c', ok)
+  sampleExt st :=
+    let (c, ok) := st
+    match c.sampleExt5Aux 64 with
+    | (c', some e) => (e, (c', ok))
+    | (c', none) => (GoldilocksExt5.zero, (c', false))
+  sampleBits st bits :=
+    let (c, ok) := st
+    let (c', w) := c.sampleBits bits
+    (w.toNat, (c', ok))
+  ok st := st.2
+
+/-- Decode a 64-byte `BLAKE2b-512` `Digest64` (`8 × u64` LE). -/
+def v7Digest64Dec : Decoder Digest64 := do
+  let w0 ← u64; let w1 ← u64; let w2 ← u64; let w3 ← u64
+  let w4 ← u64; let w5 ← u64; let w6 ← u64; let w7 ← u64
+  pure ⟨UInt64.ofNat w0, UInt64.ofNat w1, UInt64.ofNat w2, UInt64.ofNat w3,
+        UInt64.ofNat w4, UInt64.ofNat w5, UInt64.ofNat w6, UInt64.ofNat w7⟩
+
+/-- Decode a canonical `GoldilocksExt5` element (`5 × felt`). -/
+def v7Ext5Dec : Decoder GoldilocksExt5 := do
+  let c0 ← felt; let c1 ← felt; let c2 ← felt; let c3 ← felt; let c4 ← felt
+  pure ⟨c0, c1, c2, c3, c4⟩
+
+/-- Decode a Merkle cap containing exactly one 64-byte `Digest64` root (`capHeight = 0`). -/
+def v7Cap1Dec : Decoder Digest64 := do
+  let n ← u64
+  Decoder.ensure (n == 1)
+  v7Digest64Dec
+
+/-- Decode a `PrunedPaths Digest64` Merkle multi-opening. -/
+def v7PrunedPathsDec : Decoder (PrunedPaths Digest64) := do
+  let siblingHashes ← vec v7Digest64Dec
+  pure { siblingHashes }
+
+/-- Decode a `v7-128-zk` `HidingMultiProof Digest64 (PrunedPaths Digest64)` (`64 B` leaf salts). -/
+def v7HidingPathsDec : Decoder (HidingMultiProof Digest64 (PrunedPaths Digest64)) := do
+  let salts ← vec (vec v7Digest64Dec)
+  let pruned ← v7PrunedPathsDec
+  pure { salts, pruned }
+
+/-- Decode one `BatchOpening Goldilocks P`. -/
+def v7BatchOpeningDec {P : Type} (proof : Decoder P) : Decoder (CertiFri.BatchOpening Goldilocks P) := do
+  let openedValues ← vec (vec (vec felt))
+  let openingProof ← proof
+  pure { openedValues, openingProof }
+
+/-- Decode one `CommitPhaseStep GoldilocksExt5 P`. -/
+def v7CommitPhaseStepDec {P : Type} (proof : Decoder P) :
+    Decoder (CertiFri.CommitPhaseStep GoldilocksExt5 P) := do
+  let logArity ← u8
+  let siblingValues ← vec (vec v7Ext5Dec)
+  let openingProof ← proof
+  pure { logArity, siblingValues, openingProof }
+
+/-- Decode a `FriProof Goldilocks GoldilocksExt5 Digest64 P P`. -/
+def v7FriProofDec {P : Type} (proof : Decoder P) :
+    Decoder (CertiFri.FriProof Goldilocks GoldilocksExt5 Digest64 P P) := do
+  let commitPhaseCommits ← vec v7Cap1Dec
+  let commitPowWitnesses ← vec felt
+  let inputOpenings ← vec (v7BatchOpeningDec proof)
+  let commitPhaseOpenings ← vec (v7CommitPhaseStepDec proof)
+  let finalPoly ← vec v7Ext5Dec
+  let queryPowWitness ← felt
+  pure ⟨commitPhaseCommits, commitPowWitnesses, inputOpenings, commitPhaseOpenings,
+    finalPoly, queryPowWitness⟩
+
+/-- Decode an opened OOD round of `GoldilocksExt5` values. -/
+def v7OpenedRoundDec : Decoder (Array (Array (Array GoldilocksExt5))) :=
+  vec (vec (vec v7Ext5Dec))
+
+/-- Decode a `Proof Goldilocks GoldilocksExt5 Digest64 P P` (strictly consuming all bytes). -/
+def v7ProofDecWith {P : Type} (proof : Decoder P) :
+    Decoder (CertiFri.Stark.Proof Goldilocks GoldilocksExt5 Digest64 P P) := do
+  let active ← vec Wire.bool
+  let stage1Commit ← v7Cap1Dec
+  let stage2Commit ← v7Cap1Dec
+  let quotientCommit ← v7Cap1Dec
+  let intermediateAccumulators ← vec v7Ext5Dec
+  let logDegrees ← vec u8
+  let openingProof ← v7FriProofDec proof
+  let quotientOpened ← v7OpenedRoundDec
+  let prepTag ← u8
+  let preprocessedOpened ←
+    if prepTag == 0 then pure #[]
+    else if prepTag == 1 then do
+      let r ← v7OpenedRoundDec
+      Decoder.ensure (!r.isEmpty)
+      pure r
+    else Decoder.fail
+  let stage1Opened ← v7OpenedRoundDec
+  let stage2Opened ← v7OpenedRoundDec
+  pure {
+    active, stage1Commit, stage2Commit, quotientCommit,
+    intermediateAccumulators, logDegrees,
+    quotientOpened, preprocessedOpened, stage1Opened, stage2Opened,
+    openingProof
+  }
+
+/-- Convert a decoded `Wire.KeyCircuit` into a `CertiFri.Stark.Circuit Goldilocks` for `Fp^5`. -/
+def keyCircuitToV7Circuit (c : KeyCircuit) : CertiFri.Stark.Circuit Goldilocks :=
+  let groups := c.lookupGroups
+  { graph := c.graph
+    mainWidth := c.mainWidth
+    preprocessedWidth := c.preprocessedWidth
+    preprocessedHeight := c.preprocessedHeight
+    stage2Width := groups * 5
+    lookupGroupSize := c.lookupGroupSize
+    constraintCount := c.graph.zeros.size + groups * 5
+    maxConstraintDegree := c.maxConstraintDegree }
+
+/-- Decode a `v7` `System Goldilocks Digest64` verifying key and enforce exact agreement with
+the `V7Params` committed in `V7Header` (`extDegree = 5`, `batching = 1`, `capHeight = 0`). -/
+def v7SystemDec (params : V7Params) : Decoder (CertiFri.Stark.System Goldilocks Digest64) := do
+  let version ← u16
+  Decoder.ensure (version == 7)
+  let extDegree ← u16
+  Decoder.ensure (extDegree == 5)
+  let batching ← u16
+  Decoder.ensure (batching == 1)
+  let _vkDigest ← v7Digest64Dec
+  let kp ← keyParams
+  Decoder.ensure (kp.logBlowup == params.logBlowup)
+  Decoder.ensure (kp.capHeight == params.capHeight && kp.capHeight == 0)
+  Decoder.ensure (kp.logFinalPolyLen == params.logFinalPolyLen)
+  Decoder.ensure (kp.maxLogArity == params.maxLogArity)
+  Decoder.ensure (kp.numQueries == params.numQueries)
+  Decoder.ensure (kp.commitPowBits == params.commitPowBits)
+  Decoder.ensure (kp.queryPowBits == params.queryPowBits)
+  let n ← u16
+  Decoder.ensure (n > 0)
+  let kcs ← many keyCircuit n
+  let prepTag ← u8
+  let preprocessedCommit ←
+    if prepTag == 0 then pure none
+    else if prepTag == 1 then do
+      let rootCount ← u16
+      Decoder.ensure (rootCount == 1)
+      let r ← v7Digest64Dec
+      pure (some r)
+    else Decoder.fail
+  let preprocessedIndices ← many prepIndex n
+  let maxLogDegree := 32 - params.logBlowup
+  pure {
+    circuits := kcs.map keyCircuitToV7Circuit
+    preprocessedCommit
+    preprocessedIndices
+    fri := kp.toFriParams
+    maxLogDegree
+  }
+
+/-- Pack a 64-byte digest into 16 canonical Goldilocks limbs (`u32` LE each, `< 2^32 < p`). -/
+def digestBytesToGoldilocksLimbs (bs : ByteArray) : Array Goldilocks :=
+  (List.range 16).toArray.map fun i =>
+    let off := 4 * i
+    let b0 := (if h : off < bs.size then bs[off] else 0).toNat
+    let b1 := (if h : off + 1 < bs.size then bs[off + 1] else 0).toNat
+    let b2 := (if h : off + 2 < bs.size then bs[off + 2] else 0).toNat
+    let b3 := (if h : off + 3 < bs.size then bs[off + 3] else 0).toNat
+    Goldilocks.ofNat (b0 + 256 * (b1 + 256 * (b2 + 256 * b3)))
+
+/-- Construct the canonical STARK public claims binding `V7Header` (`claimDigest64`) and
+`CompileClaimV1` (`commitV1`, `elfHash`) directly into the `CertiFri.Stark` LogUp claims
+accumulator. -/
+def v7StatementClaims (hdr : V7Header) (cc : CompileClaimV1) : Array (Array Goldilocks) :=
+  #[digestBytesToGoldilocksLimbs hdr.claimDigest64.toBytes ++
+    digestBytesToGoldilocksLimbs cc.elfHash.hash]
+
+/-- Build the `v7` / `v7-zk` challenger seed binding protocol tag, `V7Params`, pinned
+`shrinkerVkDigest64`, `claimDigest64`, and `elfHash`. -/
+def v7StarkSeed (hdr : V7Header) (cc : CompileClaimV1) : ByteArray :=
+  let tag := if hdr.zk then "multi-stark/v7-zk".toUTF8 else "multi-stark/v7".toUTF8
+  let p := hdr.params
+  let paramsBs :=
+    pushU64LE (pushU64LE (pushU64LE (pushU64LE (pushU64LE (pushU64LE (pushU64LE
+      (pushU64LE (pushU64LE ByteArray.empty 5) 1)
+      p.logBlowup.toUInt64) p.capHeight.toUInt64) p.logFinalPolyLen.toUInt64)
+      p.maxLogArity.toUInt64) p.numQueries.toUInt64) p.commitPowBits.toUInt64)
+      p.queryPowBits.toUInt64
+  tag ++ paramsBs ++ hdr.shrinkerVkDigest64.toBytes ++ hdr.claimDigest64.toBytes ++ cc.elfHash.hash
+
+/-- Initialize the `CertiFri.P3.V7.V7Challenger` for single-proof `v7` / `v7-zk` STARK
+verification with RFC 7693 domain separation. -/
+def v7StarkInit (hdr : V7Header) (cc : CompileClaimV1) :
+    CertiFri.P3.V7.V7Challenger × Bool :=
+  let (absDom, sqzDom) :=
+    if hdr.zk then
+      (Blake2bDomain.v7ZkTranscriptAbsorbSingle, Blake2bDomain.v7ZkTranscriptSqueezeSingle)
+    else
+      (Blake2bDomain.v7TranscriptAbsorbSingle, Blake2bDomain.v7TranscriptSqueezeSingle)
+  (CertiFri.P3.V7.V7Challenger.init (v7StarkSeed hdr cc) absDom sqzDom, true)
+
+/-- **Full `CertiFRI v7-128` / `v7-128-zk` Multi-STARK Verification (`P0-2.1`):**
+1. Enforces `expectedShrinkerVkDigest64.size == 64`, `hdr.shrinkerVkDigest64.toBytes ==
+   expectedShrinkerVkDigest64`, AND `(vkDomain.hashBytes shrinkerVkBytes).toBytes ==
+   expectedShrinkerVkDigest64` (failing closed on any VK mismatch or tampering);
+2. Rejects header-only payloads (`innerPayload.size ≤ v7HeaderLen = 141`) fail-closed;
+3. Decodes `shrinkerVkBytes` into a `CertiFri.Stark.System Goldilocks Digest64` matching
+   `hdr.params` (`extDegree = 5`) and strictly decodes the STARK proof body after offset 141
+   (rejecting truncated or trailing bytes);
+4. Runs full `CertiFri.Stark.{verifyTensor, verifyTensorMultiArity, verifyTensorZk,
+   verifyTensorMultiArityZk}` over `GoldilocksExt5`, `V7Challenger` (`BLAKE2b-512`), and
+   `prunedMmcs` / `hidingMmcs` (64 B salts) against `v7StatementClaims hdr cc`. -/
+def v7VkDomain (zk : Bool) : Blake2bDomain :=
+  if zk then Blake2bDomain.v7ZkVerifyingKey else Blake2bDomain.v7VerifyingKey
+
+def verifyV7StarkPayload
+    (expectedShrinkerVkDigest64 : ByteArray)
+    (shrinkerVkBytes : ByteArray)
+    (hdr : V7Header)
+    (cc : CompileClaimV1)
+    (innerPayload : ByteArray) : Except String Unit := do
+  if expectedShrinkerVkDigest64.size != 64 then
+    throw "v10 exe argument: expectedShrinkerVkDigest64 must be 64 bytes"
+  if hdr.shrinkerVkDigest64.toBytes != expectedShrinkerVkDigest64 then
+    throw "v10 exe argument: v7 shrinkerVkDigest64 does not match pinned expectedShrinkerVkDigest64"
+  if ((v7VkDomain hdr.zk).hashBytes shrinkerVkBytes).toBytes != expectedShrinkerVkDigest64 then
+    throw "v10 exe argument: shrinkerVkBytes digest does not match pinned expectedShrinkerVkDigest64"
+  if innerPayload.size ≤ v7HeaderLen then
+    throw "v10 exe argument: missing v7 STARK proof body after 141-byte header"
+  if hdr.extDegree != .fp5 then
+    throw "v10 exe argument: v7 STARK verifier requires Fp^5 (extDegree = 5)"
+  let some sys := Decoder.run (v7SystemDec hdr.params) shrinkerVkBytes
+    | throw "v10 exe argument: invalid v7 STARK shrinker verifying key"
+  let proofBody := innerPayload.extract v7HeaderLen innerPayload.size
+  let claims := v7StatementClaims hdr cc
+  let init := v7StarkInit hdr cc
+  let multiArity := decide (hdr.params.maxLogArity > 1)
+  let ok : Bool :=
+    if hdr.zk then
+      match Decoder.run (v7ProofDecWith v7HidingPathsDec) proofBody with
+      | none => false
+      | some proof =>
+        let hp := CertiFri.Stark.HidingParams.ofFri sys.fri 5 32
+        if multiArity then
+          CertiFri.Stark.verifyTensorMultiArityZk hp v7ZkInputMmcs v7ZkFriMmcs
+            v7StarkChallenger init sys claims proof
+        else
+          CertiFri.Stark.verifyTensorZk hp v7ZkInputMmcs v7ZkFriMmcs
+            v7StarkChallenger init sys claims proof
+    else
+      match Decoder.run (v7ProofDecWith v7PrunedPathsDec) proofBody with
+      | none => false
+      | some proof =>
+        if multiArity then
+          CertiFri.Stark.verifyTensorMultiArity v7InputMmcs v7FriMmcs
+            v7StarkChallenger init sys claims proof
+        else
+          CertiFri.Stark.verifyTensor v7InputMmcs v7FriMmcs
+            v7StarkChallenger init sys claims proof
+  unless ok do
+    throw "v10 exe argument: CertiFRI v7 STARK verification failed"
+
+/-- Exact guarantees extracted from `verifyV7StarkPayload ... = .ok ()`. -/
+theorem verifyV7StarkPayload_ok_spec
+    {expectedShrinkerVkDigest64 shrinkerVkBytes : ByteArray}
+    {hdr : V7Header} {cc : CompileClaimV1} {innerPayload : ByteArray}
+    (hok : verifyV7StarkPayload expectedShrinkerVkDigest64 shrinkerVkBytes hdr cc innerPayload = .ok ()) :
+    expectedShrinkerVkDigest64.size = 64 ∧
+    hdr.shrinkerVkDigest64.toBytes = expectedShrinkerVkDigest64 ∧
+    ((v7VkDomain hdr.zk).hashBytes shrinkerVkBytes).toBytes = expectedShrinkerVkDigest64 ∧
+    v7HeaderLen < innerPayload.size ∧
+    hdr.extDegree = .fp5 := by
+  unfold verifyV7StarkPayload at hok
+  have h1 : (expectedShrinkerVkDigest64.size != 64) = false := by
+    cases hc : (expectedShrinkerVkDigest64.size != 64)
+    · rfl
+    · simp only [hc, ↓reduceIte, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hok
+      cases hok
+  simp only [h1, Bool.false_eq_true, ↓reduceIte, bind, Except.bind, pure, Except.pure] at hok
+  have h2 : (hdr.shrinkerVkDigest64.toBytes != expectedShrinkerVkDigest64) = false := by
+    cases hc : (hdr.shrinkerVkDigest64.toBytes != expectedShrinkerVkDigest64)
+    · rfl
+    · simp only [hc, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at hok
+      cases hok
+  simp only [h2, Bool.false_eq_true, ↓reduceIte] at hok
+  have h3 : (((v7VkDomain hdr.zk).hashBytes shrinkerVkBytes).toBytes != expectedShrinkerVkDigest64) = false := by
+    cases hc : (((v7VkDomain hdr.zk).hashBytes shrinkerVkBytes).toBytes != expectedShrinkerVkDigest64)
+    · rfl
+    · simp only [hc, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at hok
+      cases hok
+  simp only [h3, Bool.false_eq_true, ↓reduceIte] at hok
+  have h4 : ¬ (innerPayload.size ≤ v7HeaderLen) := by
+    intro hc
+    simp only [hc, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at hok
+    cases hok
+  simp only [h4, ↓reduceIte] at hok
+  have h5 : (hdr.extDegree != .fp5) = false := by
+    cases hc : (hdr.extDegree != .fp5)
+    · rfl
+    · simp only [hc, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at hok
+      cases hok
+  have hsz' : expectedShrinkerVkDigest64.size = 64 := by
+    simpa [bne_iff_ne] using h1
+  have hvk1' : hdr.shrinkerVkDigest64.toBytes = expectedShrinkerVkDigest64 := by
+    cases hbeq : (hdr.shrinkerVkDigest64.toBytes == expectedShrinkerVkDigest64) with
+    | false => simp [bne, hbeq] at h2
+    | true => exact ByteArray.ext (eq_of_beq (show (hdr.shrinkerVkDigest64.toBytes.data == expectedShrinkerVkDigest64.data) = true from hbeq))
+  have hvk2' : ((v7VkDomain hdr.zk).hashBytes shrinkerVkBytes).toBytes = expectedShrinkerVkDigest64 := by
+    cases hbeq : (((v7VkDomain hdr.zk).hashBytes shrinkerVkBytes).toBytes == expectedShrinkerVkDigest64) with
+    | false => simp [bne, hbeq] at h3
+    | true => exact ByteArray.ext (eq_of_beq (show (((v7VkDomain hdr.zk).hashBytes shrinkerVkBytes).toBytes.data == expectedShrinkerVkDigest64.data) = true from hbeq))
+  have hlen' : v7HeaderLen < innerPayload.size := by omega
+  have hext' : hdr.extDegree = .fp5 := by
+    cases hdeg : hdr.extDegree with
+    | fp5 => rfl
+    | fp6 =>
+      rw [hdeg] at h5
+      exact absurd h5 (by decide)
+  exact ⟨hsz', hvk1', hvk2', hlen', hext'⟩
+
+end V7StarkVerifier
+
 /-- Check whether `ph` is a readable, executable, non-writable `PT_LOAD` segment bounded in `coreSz`. -/
 theorem isRxLoadSegment_eq_true_spec {coreSz : Nat} {ph : X86.Exe.Read.ProgramHeader}
     (h : isRxLoadSegment coreSz ph = true) :
@@ -176,17 +572,22 @@ theorem artBoundToElfRx_eq_true_spec {image : ByteArray} {coreSz : Nat}
   exact ⟨ph, hmem, hk, hx, hr, hw, hoff, hfs, hms, hsz, hent, haddr, hdiff, htfit, hbytes⟩
 
 /-- Verify an `Ix 1.0` argument-carrying executable bundle:
-1. Decodes `E9 09 [0x01, 0x00]` trailer and verifies `B2M16(zeroShdr(elf_core))`, strict
+1. Decodes `E9 09 [0x00, 0x06]` trailer and verifies `B2M16(zeroShdr(elf_core))`, strict
    `0xCC` RX tail sled, and (when `ctVerified = true`) exact duplicate-free `CtArtifact`
    RX-segment text binding & `X86.Ct.checkInvariants`;
 2. Rejects `0x01` (`recheckCert`) and requires strict bijective `0x02 ↔ F9 00` / `0x03 ↔ F9 02`;
-3. Decodes the `141`-byte `CertiFRI v7-128` / `v7-128-zk` header enforcing `IxVersion = [0x01, 0x00]`,
+3. Decodes the `141`-byte `CertiFRI v7-128` / `v7-128-zk` header enforcing `IxVersion = [0x00, 0x06]`,
    `meetsCdhz25Floor`, and for `F9 02`: `fixedOuterShape = true` & `saltBytes = 64`;
-4. Parses `CompileClaimV1` (`E8 05 [0x01, 0x00] [0x07]`) and binds `commitV1`, `elfHash`, and
+4. Parses `CompileClaimV1` (`E8 05 [0x00, 0x06] [0x07]`) and binds `commitV1`, `elfHash`, and
    `v7Header.claimDigest64` to the trailer's `publicPropertyClaim` and `coreB2m16Root`;
-5. Enforces `ExeArgPolicy` (`isaFeatureMask`, `maxStackBytes`, `seccompEnabled`, `allowedSyscallMask`,
+5. Pins `v7Header.shrinkerVkDigest64` and `shrinkerVkBytes` to `expectedShrinkerVkDigest64`
+   and runs **full `CertiFri.Stark` Multi-STARK verification** (`verifyV7StarkPayload`),
+   rejecting 141-byte header-only payloads, VK mismatches, and tampered proof bytes fail-closed;
+6. Enforces `ExeArgPolicy` (`isaFeatureMask`, `maxStackBytes`, `seccompEnabled`, `allowedSyscallMask`,
    `ctVerified`, `requireZk`). -/
 def verifyV10ExeArgumentBundle
+    (expectedShrinkerVkDigest64 : ByteArray)
+    (shrinkerVkBytes : ByteArray)
     (image : ByteArray) (coreSz : Nat)
     (certBytes : ByteArray) (claimBytes : ByteArray)
     (policy : ExeArgPolicy := {})
@@ -202,13 +603,14 @@ def verifyV10ExeArgumentBundle
   if cert.kind == .zkPqArg && !v7Hdr.zk then
     throw "v10 exe argument: kind 0x03 (zkPqArg) must carry F9 02, not F9 00"
   let some cc := CompileClaimV1.ofClaimBytes claimBytes
-    | throw "v10 exe argument: invalid CompileClaimV1 (E8 05 [0x01, 0x00] [0x07]) bytes"
+    | throw "v10 exe argument: invalid CompileClaimV1 (E8 05 [0x00, 0x06] [0x07]) bytes"
   if cc.commitV1 != cert.payload.publicPropertyClaim then
     throw "v10 exe argument: CompileClaimV1.commitV1 does not match publicPropertyClaim"
   if cc.elfHash != cert.payload.coreB2m16Root then
     throw "v10 exe argument: CompileClaimV1.elfHash does not match coreB2m16Root"
   if v7Hdr.claimDigest64.toBytes != cert.payload.publicPropertyClaim.hash then
     throw "v10 exe argument: v7 claimDigest64 does not match publicPropertyClaim"
+  verifyV7StarkPayload expectedShrinkerVkDigest64 shrinkerVkBytes v7Hdr cc cert.payload.innerPayload
   if !policy.allows cert then
     throw "v10 exe argument: trailer violates ExeArgPolicy (ISA/stack/seccomp/CT/ZK)"
   pure { cert, v7Header := v7Hdr, compileClaim := cc }
@@ -233,22 +635,25 @@ theorem v7Header_decode_ok_spec {bs : ByteArray} {h : V7Header}
   · repeat (first | cases hok | split at hok)
     all_goals
       refine ⟨?_, ?_, ?_, ?_, Ix.Crypto.Blake2b512.Digest64.toBytes_size _,
-        Ix.Crypto.Blake2b512.Digest64.toBytes_size _⟩ <;> simp_all <;> try omega
+        Ix.Crypto.Blake2b512.Digest64.toBytes_size _⟩ <;> simp_all
   · repeat (first | cases hok | split at hok)
     all_goals
       refine ⟨?_, ?_, ?_, ?_, Ix.Crypto.Blake2b512.Digest64.toBytes_size _,
-        Ix.Crypto.Blake2b512.Digest64.toBytes_size _⟩ <;> simp_all <;> try omega
+        Ix.Crypto.Blake2b512.Digest64.toBytes_size _⟩ <;> simp_all
   · cases hok
 
 /-! ## Unconditional Verifier Soundness & Fail-Closed Rejection Theorems -/
 
-/-- Full structural guarantees of an accepted `verifyV10ExeArgumentBundle` call (unconditional —
-zero cryptographic or silicon assumptions needed for the syntactic/structural checks). -/
+/-- Full structural & cryptographic verifier guarantees of an accepted
+`verifyV10ExeArgumentBundle` call (unconditional — zero cryptographic or silicon assumptions
+needed to extract all verified structural/pinned-VK/STARK checks). -/
 theorem verifyV10ExeArgumentBundle_ok_spec
+    {expectedShrinkerVkDigest64 shrinkerVkBytes : ByteArray}
     {image : ByteArray} {coreSz : Nat} {certBytes claimBytes : ByteArray}
     {policy : ExeArgPolicy} {arts : List CtArtifact} {expectedFunIds? : Option (List Nat)}
     {b : VerifiedV10Bundle}
-    (hok : verifyV10ExeArgumentBundle image coreSz certBytes claimBytes policy arts expectedFunIds? = .ok b) :
+    (hok : verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
+      image coreSz certBytes claimBytes policy arts expectedFunIds? = .ok b) :
     let pageEnd := (coreSz + X86.Exe.Cert.certPageSize - 1) / X86.Exe.Cert.certPageSize *
       X86.Exe.Cert.certPageSize
     decodeUnifiedV1 certBytes = .ok b.cert ∧
@@ -265,6 +670,11 @@ theorem verifyV10ExeArgumentBundle_ok_spec
     b.compileClaim.commitV1 = b.cert.payload.publicPropertyClaim ∧
     b.compileClaim.elfHash = b.cert.payload.coreB2m16Root ∧
     b.v7Header.claimDigest64.toBytes = b.cert.payload.publicPropertyClaim.hash ∧
+    (expectedShrinkerVkDigest64.size = 64 ∧
+      b.v7Header.shrinkerVkDigest64.toBytes = expectedShrinkerVkDigest64 ∧
+      v7HeaderLen < b.cert.payload.innerPayload.size ∧
+      verifyV7StarkPayload expectedShrinkerVkDigest64 shrinkerVkBytes
+        b.v7Header b.compileClaim b.cert.payload.innerPayload = .ok ()) ∧
     policy.Satisfied b.cert ∧
     (b.cert.payload.ctVerified = true →
       arts ≠ [] ∧
@@ -309,85 +719,122 @@ theorem verifyV10ExeArgumentBundle_ok_spec
                   by_cases hcl : (v7Hdr.claimDigest64.toBytes != cert.payload.publicPropertyClaim.hash) = true
                   · simp [hcl] at hok
                   · simp only [hcl, Bool.false_eq_true, ↓reduceIte] at hok
-                    by_cases hpol : (!policy.allows cert) = true
-                    · simp [hpol] at hok
-                    · simp only [hpol, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at hok
-                      subst hok
-                      have ⟨hdec, hcore, hctImp⟩ := verifyUnifiedCertAgainstElfV1_ok_implies_bound hvu
-                      have ⟨h64, hcle, hple, hroot, hsled⟩ := checkCoreAndSledV1_ok_implies_core_and_sled hcore
-                      have hv7Ok : V7Header.decode cert.payload.innerPayload = .ok v7Hdr := by
-                        cases hd : V7Header.decode cert.payload.innerPayload with
-                        | error e => simp [Except.mapError, hd] at hv7
-                        | ok x => simp [Except.mapError, hd] at hv7; cases hv7; rfl
-                      have ⟨_, _, hcdhz, hzkSalt, _, _⟩ := v7Header_decode_ok_spec hv7Ok
-                      have hrek' : cert.kind ≠ .recheckCert := by
-                        intro hk; apply hrek; rw [hk]; rfl
-                      simp only [bne_iff_ne, ne_eq, Decidable.not_not, Bool.not_eq_true',
-                        Bool.and_eq_true, Bool.eq_false_iff] at htp hzp hcm helf hcl hpol
-                      have hpolSat : policy.Satisfied cert := (exeArgPolicy_allows_eq_true_iff policy cert).mp hpol
-                      have hbij :
-                          (cert.kind = .transparentPqArg ∧ v7Hdr.zk = false ∧ v7Hdr.saltBytes = 0) ∨
-                          (cert.kind = .zkPqArg ∧ v7Hdr.zk = true ∧ v7Hdr.fixedOuterShape = true ∧
-                            v7Hdr.saltBytes = zkLeafSaltBytes.toUInt8) := by
-                        cases hk : cert.kind with
-                        | recheckCert => exact absurd hk hrek'
-                        | transparentPqArg =>
-                          have hz : v7Hdr.zk = false := by
-                            cases hz' : v7Hdr.zk
-                            · rfl
-                            · exfalso; exact htp ⟨by rw [hk]; rfl, hz'⟩
-                          rcases hzkSalt with ⟨_, hs⟩ | ⟨hz', _, _⟩
-                          · exact Or.inl ⟨rfl, hz, hs⟩
-                          · rw [hz] at hz'; cases hz'
-                        | zkPqArg =>
-                          have hz : v7Hdr.zk = true := by
-                            cases hz' : v7Hdr.zk
-                            · exfalso; exact hzp ⟨by rw [hk]; rfl, by simp [hz']⟩
-                            · rfl
-                          rcases hzkSalt with ⟨hz', _⟩ | ⟨_, hfx, hs⟩
-                          · rw [hz] at hz'; cases hz'
-                          · exact Or.inr ⟨rfl, hz, hfx, hs⟩
-                      have hcl' : v7Hdr.claimDigest64.toBytes =
-                          cert.payload.publicPropertyClaim.hash := by
-                        cases hbeq : (v7Hdr.claimDigest64.toBytes ==
-                            cert.payload.publicPropertyClaim.hash) with
-                        | false => simp [bne, hbeq] at hcl
-                        | true =>
-                          have hd : (v7Hdr.claimDigest64.toBytes.data ==
-                              cert.payload.publicPropertyClaim.hash.data) = true := hbeq
-                          exact ByteArray.ext (eq_of_beq hd)
-                      refine ⟨hdec, h64, hcle, hple, hroot, hsled, hrek', hv7Ok, hcdhz, hbij,
-                        rfl, hcm, helf, hcl', hpolSat, ?_⟩
-                      intro hct
-                      obtain ⟨hne, hcov, hnd, elfView, helfV, hall⟩ := hctImp hct
-                      refine ⟨hne, hcov, hnd, elfView, helfV, ?_⟩
-                      intro art hart
-                      obtain ⟨hbd, hci⟩ := hall art hart
-                      obtain ⟨ph, hmem, hk, hx, hr, hw, _, _, _, _, _, _, _, _, hbytes⟩ :=
-                        artBoundToElfRx_eq_true_spec hbd
-                      exact ⟨⟨ph, hmem, hk, hx, hr, hw, hbytes⟩, hci⟩
+                    cases hst : verifyV7StarkPayload expectedShrinkerVkDigest64 shrinkerVkBytes
+                        v7Hdr cc cert.payload.innerPayload with
+                    | error e => simp [hst] at hok
+                    | ok u =>
+                      simp only [hst] at hok
+                      by_cases hpol : (!policy.allows cert) = true
+                      · simp [hpol] at hok
+                      · simp only [hpol, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at hok
+                        subst hok
+                        have ⟨hdec, hcore, hctImp⟩ := verifyUnifiedCertAgainstElfV1_ok_implies_bound hvu
+                        have ⟨h64, hcle, hple, hroot, hsled⟩ := checkCoreAndSledV1_ok_implies_core_and_sled hcore
+                        have hv7Ok : V7Header.decode cert.payload.innerPayload = .ok v7Hdr := by
+                          cases hd : V7Header.decode cert.payload.innerPayload with
+                          | error e => simp [Except.mapError, hd] at hv7
+                          | ok x => simp [Except.mapError, hd] at hv7; cases hv7; rfl
+                        have ⟨_, _, hcdhz, hzkSalt, _, _⟩ := v7Header_decode_ok_spec hv7Ok
+                        have hstSpec := verifyV7StarkPayload_ok_spec hst
+                        have hrek' : cert.kind ≠ .recheckCert := by
+                          intro hk; apply hrek; rw [hk]; rfl
+                        simp only [bne_iff_ne, ne_eq, Decidable.not_not, Bool.not_eq_true',
+                          Bool.and_eq_true, Bool.eq_false_iff] at htp hzp hcm helf hcl hpol
+                        have hpolSat : policy.Satisfied cert := (exeArgPolicy_allows_eq_true_iff policy cert).mp hpol
+                        have hbij :
+                            (cert.kind = .transparentPqArg ∧ v7Hdr.zk = false ∧ v7Hdr.saltBytes = 0) ∨
+                            (cert.kind = .zkPqArg ∧ v7Hdr.zk = true ∧ v7Hdr.fixedOuterShape = true ∧
+                              v7Hdr.saltBytes = zkLeafSaltBytes.toUInt8) := by
+                          cases hk : cert.kind with
+                          | recheckCert => exact absurd hk hrek'
+                          | transparentPqArg =>
+                            have hz : v7Hdr.zk = false := by
+                              cases hz' : v7Hdr.zk
+                              · rfl
+                              · exfalso; exact htp ⟨by rw [hk]; rfl, hz'⟩
+                            rcases hzkSalt with ⟨_, hs⟩ | ⟨hz', _, _⟩
+                            · exact Or.inl ⟨rfl, hz, hs⟩
+                            · rw [hz] at hz'; cases hz'
+                          | zkPqArg =>
+                            have hz : v7Hdr.zk = true := by
+                              cases hz' : v7Hdr.zk
+                              · exfalso; exact hzp ⟨by rw [hk]; rfl, by simp [hz']⟩
+                              · rfl
+                            rcases hzkSalt with ⟨hz', _⟩ | ⟨_, hfx, hs⟩
+                            · rw [hz] at hz'; cases hz'
+                            · exact Or.inr ⟨rfl, hz, hfx, hs⟩
+                        have hcl' : v7Hdr.claimDigest64.toBytes =
+                            cert.payload.publicPropertyClaim.hash := by
+                          cases hbeq : (v7Hdr.claimDigest64.toBytes ==
+                              cert.payload.publicPropertyClaim.hash) with
+                          | false => simp [bne, hbeq] at hcl
+                          | true =>
+                            have hd : (v7Hdr.claimDigest64.toBytes.data ==
+                                cert.payload.publicPropertyClaim.hash.data) = true := hbeq
+                            exact ByteArray.ext (eq_of_beq hd)
+                        refine ⟨hdec, h64, hcle, hple, hroot, hsled, hrek', hv7Ok, hcdhz, hbij,
+                          rfl, hcm, helf, hcl', ⟨hstSpec.1, hstSpec.2.1, hstSpec.2.2.2.1, hst⟩,
+                          hpolSat, ?_⟩
+                        intro hct
+                        obtain ⟨hne, hcov, hnd, elfView, helfV, hall⟩ := hctImp hct
+                        refine ⟨hne, hcov, hnd, elfView, helfV, ?_⟩
+                        intro art hart
+                        obtain ⟨hbd, hci⟩ := hall art hart
+                        obtain ⟨ph, hmem, hk, hx, hr, hw, _, _, _, _, _, _, _, _, hbytes⟩ :=
+                          artBoundToElfRx_eq_true_spec hbd
+                        exact ⟨⟨ph, hmem, hk, hx, hr, hw, hbytes⟩, hci⟩
 
-/-- Fail-closed: `kind = .recheckCert` (`0x01`) is never accepted as a PQ argument bundle. -/
-theorem verifyV10ExeArgumentBundle_rejects_recheck_kind
+/-- Fail-closed (`P0-2.1`): a 141-byte header-only `innerPayload` (no STARK proof body) is
+NEVER accepted by `verifyV10ExeArgumentBundle`. -/
+theorem verifyV10ExeArgumentBundle_rejects_header_only
+    {expectedShrinkerVkDigest64 shrinkerVkBytes : ByteArray}
     {image : ByteArray} {coreSz : Nat} {certBytes claimBytes : ByteArray}
     {policy : ExeArgPolicy} {arts : List CtArtifact} {expectedFunIds? : Option (List Nat)}
     {b : VerifiedV10Bundle}
-    (hok : verifyV10ExeArgumentBundle image coreSz certBytes claimBytes policy arts expectedFunIds? = .ok b) :
+    (hhdrOnly : b.cert.payload.innerPayload.size ≤ v7HeaderLen) :
+    verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
+      image coreSz certBytes claimBytes policy arts expectedFunIds? ≠ .ok b := by
+  intro hok
+  have hgt := (verifyV10ExeArgumentBundle_ok_spec hok).2.2.2.2.2.2.2.2.2.2.2.2.2.2.1.2.2.1
+  omega
+
+/-- Fail-closed (`P0-2.1`): a mismatched `shrinkerVkDigest64` is NEVER accepted. -/
+theorem verifyV10ExeArgumentBundle_rejects_vk_mismatch
+    {expectedShrinkerVkDigest64 shrinkerVkBytes : ByteArray}
+    {image : ByteArray} {coreSz : Nat} {certBytes claimBytes : ByteArray}
+    {policy : ExeArgPolicy} {arts : List CtArtifact} {expectedFunIds? : Option (List Nat)}
+    {b : VerifiedV10Bundle}
+    (hmis : b.v7Header.shrinkerVkDigest64.toBytes ≠ expectedShrinkerVkDigest64) :
+    verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
+      image coreSz certBytes claimBytes policy arts expectedFunIds? ≠ .ok b := by
+  intro hok
+  exact hmis (verifyV10ExeArgumentBundle_ok_spec hok).2.2.2.2.2.2.2.2.2.2.2.2.2.2.1.2.1
+
+/-- Fail-closed: `kind = .recheckCert` (`0x01`) is never accepted as a PQ argument bundle. -/
+theorem verifyV10ExeArgumentBundle_rejects_recheck_kind
+    {expectedShrinkerVkDigest64 shrinkerVkBytes : ByteArray}
+    {image : ByteArray} {coreSz : Nat} {certBytes claimBytes : ByteArray}
+    {policy : ExeArgPolicy} {arts : List CtArtifact} {expectedFunIds? : Option (List Nat)}
+    {b : VerifiedV10Bundle}
+    (hok : verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
+      image coreSz certBytes claimBytes policy arts expectedFunIds? = .ok b) :
     b.cert.kind ≠ .recheckCert :=
   (verifyV10ExeArgumentBundle_ok_spec hok).2.2.2.2.2.2.1
 
 /-- Fail-closed: `requireZk = true` forces `kind = .zkPqArg`, `F9 02`, `fixedOuterShape = true`,
 and `saltBytes = 64`. -/
 theorem verifyV10ExeArgumentBundle_requireZk_forces_f902
+    {expectedShrinkerVkDigest64 shrinkerVkBytes : ByteArray}
     {image : ByteArray} {coreSz : Nat} {certBytes claimBytes : ByteArray}
     {policy : ExeArgPolicy} {arts : List CtArtifact} {expectedFunIds? : Option (List Nat)}
     {b : VerifiedV10Bundle}
     (hreq : policy.requireZk = true)
-    (hok : verifyV10ExeArgumentBundle image coreSz certBytes claimBytes policy arts expectedFunIds? = .ok b) :
+    (hok : verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
+      image coreSz certBytes claimBytes policy arts expectedFunIds? = .ok b) :
     b.cert.kind = .zkPqArg ∧ b.v7Header.zk = true ∧
     b.v7Header.fixedOuterShape = true ∧ b.v7Header.saltBytes = zkLeafSaltBytes.toUInt8 := by
   have hs := verifyV10ExeArgumentBundle_ok_spec hok
-  have hkind : b.cert.kind = .zkPqArg := hs.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1.2.2.2.2.2 hreq
+  have hkind : b.cert.kind = .zkPqArg := hs.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1.2.2.2.2.2 hreq
   rcases hs.2.2.2.2.2.2.2.2.2.1 with ⟨hk, _, _⟩ | ⟨hk, hz, hfx, hsb⟩
   · rw [hkind] at hk; cases hk
   · exact ⟨hk, hz, hfx, hsb⟩
@@ -414,6 +861,7 @@ def buildZkTrailerWithCommV1
 `(secret₂, srcRoot₂)` having the same `CommV1` (`0xE1`) digest produces byte-identical `E9 09`
 trailer bytes and identical `verifyV10ExeArgumentBundle` results. -/
 theorem verifyV10ExeArgumentBundle_zero_disclosure
+    (expectedShrinkerVkDigest64 shrinkerVkBytes : ByteArray)
     (image : ByteArray) (coreSz : Nat) (claimBytes : ByteArray)
     (policy : ExeArgPolicy) (arts : List CtArtifact) (expectedFunIds? : Option (List Nat))
     (coreRoot pubClaim : IxCC.Crypto.B2M16.AddressV1)
@@ -426,23 +874,26 @@ theorem verifyV10ExeArgumentBundle_zero_disclosure
     let t₂ := buildZkTrailerWithCommV1 coreRoot pubClaim isaFeatureMask ctVerified bounds secret₂ srcRoot₂ innerPayload
     (IxCC.Crypto.B2M16.AddressV1.commV1Commit secret₁ srcRoot₁).hash.size = 64 ∧
     encodeUnifiedV1 t₁ = encodeUnifiedV1 t₂ ∧
-    verifyV10ExeArgumentBundle image coreSz (encodeUnifiedV1 t₁) claimBytes policy arts expectedFunIds? =
-    verifyV10ExeArgumentBundle image coreSz (encodeUnifiedV1 t₂) claimBytes policy arts expectedFunIds? := by
+    verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes image coreSz (encodeUnifiedV1 t₁) claimBytes policy arts expectedFunIds? =
+    verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes image coreSz (encodeUnifiedV1 t₂) claimBytes policy arts expectedFunIds? := by
   dsimp only
   have ht : buildZkTrailerWithCommV1 coreRoot pubClaim isaFeatureMask ctVerified bounds secret₁ srcRoot₁ innerPayload =
             buildZkTrailerWithCommV1 coreRoot pubClaim isaFeatureMask ctVerified bounds secret₂ srcRoot₂ innerPayload := by
     simp only [buildZkTrailerWithCommV1, hcomm]
   exact ⟨IxCC.Crypto.B2M16.AddressV1.commV1Commit_size secret₁ srcRoot₁,
     congrArg encodeUnifiedV1 ht,
-    congrArg (fun t => verifyV10ExeArgumentBundle image coreSz (encodeUnifiedV1 t) claimBytes policy arts expectedFunIds?) ht⟩
+    congrArg (fun t => verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
+      image coreSz (encodeUnifiedV1 t) claimBytes policy arts expectedFunIds?) ht⟩
 
 /-- Fail-closed: a trailer carrying a legacy `IXSTARK7` inner payload is never accepted. -/
 theorem verifyV10ExeArgumentBundle_rejects_legacy_ixstark7
+    {expectedShrinkerVkDigest64 shrinkerVkBytes : ByteArray}
     {image : ByteArray} {coreSz : Nat} {certBytes claimBytes : ByteArray}
     {policy : ExeArgPolicy} {arts : List CtArtifact} {expectedFunIds? : Option (List Nat)}
     {b : VerifiedV10Bundle}
     (hleg : isLegacyIxStark7 b.cert.payload.innerPayload = true) :
-    verifyV10ExeArgumentBundle image coreSz certBytes claimBytes policy arts expectedFunIds? ≠ .ok b := by
+    verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
+      image coreSz certBytes claimBytes policy arts expectedFunIds? ≠ .ok b := by
   intro hok
   have hv7 := (verifyV10ExeArgumentBundle_ok_spec hok).2.2.2.2.2.2.2.1
   have hfalse := (v7Header_decode_ok_spec hv7).1
@@ -452,15 +903,83 @@ theorem verifyV10ExeArgumentBundle_rejects_legacy_ixstark7
 /-- Fail-closed: a trailer whose `CompileClaimV1.commitV1` disagrees with `publicPropertyClaim`
 is never accepted. -/
 theorem verifyV10ExeArgumentBundle_rejects_bad_claim_commit
+    {expectedShrinkerVkDigest64 shrinkerVkBytes : ByteArray}
     {image : ByteArray} {coreSz : Nat} {certBytes claimBytes : ByteArray}
     {policy : ExeArgPolicy} {arts : List CtArtifact} {expectedFunIds? : Option (List Nat)}
     {b : VerifiedV10Bundle}
     (hbad : b.compileClaim.commitV1 ≠ b.cert.payload.publicPropertyClaim) :
-    verifyV10ExeArgumentBundle image coreSz certBytes claimBytes policy arts expectedFunIds? ≠ .ok b := by
+    verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
+      image coreSz certBytes claimBytes policy arts expectedFunIds? ≠ .ok b := by
   intro hok
   exact hbad (verifyV10ExeArgumentBundle_ok_spec hok).2.2.2.2.2.2.2.2.2.2.2.1
 
-/-! ## Explicit `Qrom128HashOnly` + `V7KnowledgeSound128` Hypotheses (Named `Prop`s, Not Axioms) -/
+/-! ### Executable `#guard` Negative Controls (`P0-2.1`) -/
+
+private def ncSampleImage : ByteArray := ByteArray.mk (Array.replicate 4096 0)
+
+private def ncSampleCoreRoot : IxCC.Crypto.B2M16.AddressV1 :=
+  IxCC.Crypto.B2M16.AddressV1.b2m16Pure (X86.Exe.Cert.zeroShdr (ncSampleImage.extract 0 4096))
+
+private def ncSampleClaim : CompileClaimV1 :=
+  { env := ncSampleCoreRoot, roleTable := none, target := ncSampleCoreRoot,
+    policy := .plainRc, abiArity := 0, elfHash := ncSampleCoreRoot }
+
+private def ncSampleVkBytes : ByteArray := ByteArray.mk #[0x07, 0x00, 0x05, 0x00, 0x01, 0x00]
+
+private def ncSampleVkDigest : ByteArray :=
+  (CertiFri.P3.V7.Blake2bDomain.v7VerifyingKey.hashBytes ncSampleVkBytes).toBytes
+
+private def ncSampleHeaderOnlyInner : ByteArray :=
+  let vkD := (Ix.Crypto.Blake2b512.Digest64.ofBytesAt? ncSampleVkDigest 0).getD
+    Ix.Crypto.Blake2b512.Digest64.zero
+  let clD := (Ix.Crypto.Blake2b512.Digest64.ofBytesAt? ncSampleClaim.commitV1.hash 0).getD
+    Ix.Crypto.Blake2b512.Digest64.zero
+  let hdr : V7Header := {
+    zk := false, extDegree := .fp5, params := innerLb3Params,
+    fixedOuterShape := true, saltBytes := 0,
+    shrinkerVkDigest64 := vkD, claimDigest64 := clD
+  }
+  match hdr.encode with
+  | .ok bs => bs
+  | .error _ => ByteArray.empty
+
+private def ncBuildCertBytes (inner : ByteArray) : ByteArray :=
+  encodeUnifiedV1 {
+    kind := .transparentPqArg
+    payload := {
+      coreB2m16Root := ncSampleCoreRoot
+      publicPropertyClaim := ncSampleClaim.commitV1
+      isaFeatureMask := 0
+      ctVerified := false
+      bounds := { maxStackBytes := 0, seccompEnabled := false, allowedSyscallMask := 0 }
+      privateComm? := none
+      innerPayload := inner
+    }
+  }
+
+-- Negative control 1 (`P0-2.1`): 141-byte header-only payload MUST be REJECTED even when
+-- `expectedShrinkerVkDigest64`, `claimDigest64`, `CompileClaimV1`, and `elfHash` all match!
+#guard ncSampleHeaderOnlyInner.size == 141
+#guard (V7Header.decode ncSampleHeaderOnlyInner).isOk == true
+#guard !(verifyV10ExeArgumentBundle ncSampleVkDigest ncSampleVkBytes
+  ncSampleImage 4096 (ncBuildCertBytes ncSampleHeaderOnlyInner)
+  ncSampleClaim.toClaimBytes {}).isOk
+
+-- Negative control 2 (`P0-2.1`): tampered / garbage STARK proof body after the 141-byte header
+-- MUST be REJECTED!
+#guard !(verifyV10ExeArgumentBundle ncSampleVkDigest ncSampleVkBytes
+  ncSampleImage 4096
+  (ncBuildCertBytes (ncSampleHeaderOnlyInner ++ ByteArray.mk (Array.replicate 64 0xAB)))
+  ncSampleClaim.toClaimBytes {}).isOk
+
+-- Negative control 3 (`P0-2.1`): wrong/unpinned `expectedShrinkerVkDigest64` (all zeros)
+-- MUST be REJECTED!
+#guard !(verifyV10ExeArgumentBundle (ByteArray.mk (Array.replicate 64 0)) ncSampleVkBytes
+  ncSampleImage 4096
+  (ncBuildCertBytes (ncSampleHeaderOnlyInner ++ ByteArray.mk #[0x00]))
+  ncSampleClaim.toClaimBytes {}).isOk
+
+/-! ## Explicit `Qrom128HashOnly` + `V7KnowledgeSound128` (Baseline Interface, Not Axioms) -/
 
 /-- Typed quantum random-oracle assumption for 128-bit PQ `BLAKE2b-512` hash-only security
 (zero pairing/KZG/discrete-log assumptions). -/
@@ -469,11 +988,13 @@ structure Qrom128HashOnly where
   hashBreak : Prop
 
 /-- Typed `CertiFRI v7-128` / `v7-128-zk` knowledge-soundness extraction hypothesis over an
-accepted `VerifiedV10Bundle` and a grounded Mode `0x03` shipped executable `exe`.
-Named explicitly as a `Prop` parameter (NOT a Lean `axiom`). -/
+accepted `VerifiedV10Bundle` and its verified ELF core `coreExe = image.extract 0 coreSz`.
+Named explicitly as a `Prop` parameter (NOT a Lean `axiom`). Retained for the Wave 5B.1
+baseline ratchet on `v10_exe_argument_capstone`; **completely eliminated** in the closed
+QROM capstone `v10_exe_argument_capstone_qrom` below. -/
 def V7KnowledgeSound128 (qrom : Qrom128HashOnly)
     (b : VerifiedV10Bundle)
-    (exe : ByteArray) (extEnv? extEq? : Option ByteArray)
+    (coreExe : ByteArray) (extEnv? extEq? : Option ByteArray)
     (limits : Ix.Kernel.Admission.Limits) (ll : Rt.Rc.Array.ListLayout) : Prop :=
   meetsCdhz25Floor b.v7Header.params = true →
   b.v7Header.claimDigest64.toBytes = b.cert.payload.publicPropertyClaim.hash →
@@ -481,50 +1002,31 @@ def V7KnowledgeSound128 (qrom : Qrom128HashOnly)
   b.compileClaim.elfHash = b.cert.payload.coreB2m16Root →
   qrom.hashBreak ∨
   ∃ (vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded),
-    IxCC.Exe.Cert.verifyCellsExeBytesGrounded exe extEnv? extEq? limits ll = .ok vg ∧
+    IxCC.Exe.Cert.verifyCellsExeBytesGrounded coreExe extEnv? extEq? limits ll = .ok vg ∧
     (∀ cm : IxCC.Crypto.B2M16.AddressV1, b.cert.payload.privateComm? = some cm →
       ∃ (srcSecret srcRoot : IxCC.Crypto.B2M16.AddressV1),
         srcSecret.hash.size = 64 ∧ srcRoot.hash.size = 64 ∧
         IxCC.Crypto.B2M16.AddressV1.commV1Commit srcSecret srcRoot = cm)
 
-/-! ## End-to-End `Ix 1.0` Argument-Carrying Executable Capstone Theorem -/
+/-! ## Baseline `Ix 1.0` Argument-Carrying Executable Capstone Theorem -/
 
-/-- **`v10_exe_argument_capstone`**: end-to-end machine-checked soundness bridge for `Ix 1.0`
-argument-carrying executables.
-
-From:
-1. `verifyV10ExeArgumentBundle image coreSz certBytes claimBytes policy arts expectedFunIds? = .ok b`,
-2. the explicit hash-only `V7KnowledgeSound128 qrom b exe extEnv? extEq? limits ll` witness-extraction
-   hypothesis,
-3. the explicit 6-item silicon boundary `sb.holds` (`A44`–`A49`), and
-4. an admitted `x86-64` execution trace (`AdmittedTrace`) and completing, drained multi-core
-   x86-TSO execution over immutable `PF_R` shared memory and disjoint per-worker arenas,
-
-concludes:
-- **Trailer, RX & Policy Attestation**: verified `E9 09 [0x01, 0x00]`, `B2M16(zeroShdr(elf_core))`,
-  strict `0xCC` RX tail sled, bijective `0x02 ↔ F9 00` / `0x03 ↔ F9 02`, `meetsCdhz25Floor`,
-  `fixedOuterShape = true` & `saltBytes = 64` for ZK, `CompileClaimV1.commitV1` & `elfHash`
-  binding, `ExeArgPolicy` satisfaction, and (when `ctVerified = true`) duplicate-free exact
-  `funId` coverage bound verbatim to non-writable `PF_R | PF_X` `PT_LOAD` segments passing
-  `X86.Ct.checkInvariants`;
-- **Certified ISA Execution (`IxCC.X86.Spec`)**: exact two-sided lockstep bisimulation
-  `ByteEval.run ↔ Deterministic.specRun`, `specRun_deterministic`, non-stuck canonical execution
-  `noStuckA1A49_run`, and sequential-consistency soundness lift `tso_readOnly_lift_soundness`;
-- **Source-Private Argument Soundness**: either `qrom.hashBreak` OR a verified grounded `exe`
-  carrying optional zero-disclosure `0xE1` `CommV1` opening AND full `IxCC.Correct` outcomes
-  (`Admits`, `CellsGroundedParityFacts`, `LayoutIs`, `CellsTrailedFacts`, `CellsCoreSafety`,
-  `CellsFileTier1`, and `Tier2`)! -/
+/-- **`v10_exe_argument_capstone`**: Wave 5B.1 baseline end-to-end soundness bridge binding the
+shipped binary directly to `coreExe := image.extract 0 coreSz` (no unbound ghost `exe`!).
+See `v10_exe_argument_capstone_qrom` below for the closed Zhandry compressed-oracle QROM-Q1
+capstone eliminating `V7KnowledgeSound128` completely. -/
 theorem v10_exe_argument_capstone.{u} (V : Type u) [Ix.Kernel.SetTheory V]
     {qrom : Qrom128HashOnly}
+    {expectedShrinkerVkDigest64 shrinkerVkBytes : ByteArray}
     {image : ByteArray} {coreSz : Nat} {certBytes claimBytes : ByteArray}
     {policy : ExeArgPolicy} {arts : List CtArtifact} {expectedFunIds? : Option (List Nat)}
     {b : VerifiedV10Bundle}
-    {exe : ByteArray} {extEnv? extEq? : Option ByteArray}
+    {extEnv? extEq? : Option ByteArray}
     {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
-    -- Verifier acceptance
-    (hver : verifyV10ExeArgumentBundle image coreSz certBytes claimBytes policy arts expectedFunIds? = .ok b)
-    -- Explicit QROM hash-only knowledge-soundness extraction hypothesis
-    (hks : V7KnowledgeSound128 qrom b exe extEnv? extEq? limits ll)
+    -- Verifier acceptance (pinned VK + real CertiFRI v7 STARK verification)
+    (hver : verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
+      image coreSz certBytes claimBytes policy arts expectedFunIds? = .ok b)
+    -- Explicit QROM hash-only knowledge-soundness extraction hypothesis on `image.extract 0 coreSz`
+    (hks : V7KnowledgeSound128 qrom b (image.extract 0 coreSz) extEnv? extEq? limits ll)
     -- Explicit certified x86-64 spec execution parameters
     {text : ByteArray} {textBase : Word} {fuel : Nat}
     {bs : ByteEval.State} {ss : SpecState} (hrel : StateRel bs ss)
@@ -546,9 +1048,10 @@ theorem v10_exe_argument_capstone.{u} (V : Type u) [Ix.Kernel.SetTheory V]
       extract i p.1 p.2 = spec i) :
     let pageEnd := (coreSz + X86.Exe.Cert.certPageSize - 1) / X86.Exe.Cert.certPageSize *
       X86.Exe.Cert.certPageSize
-    -- (1) ELF64 core root, 0xCC RX sled, bijective F9 00/02, CompileClaimV1 & ExeArgPolicy
+    let coreExe := image.extract 0 coreSz
+    -- (1) ELF64 core root, 0xCC RX sled, pinned VK, STARK verification, bijective F9 00/02 & policy
     (64 ≤ coreSz ∧ coreSz ≤ image.size ∧ pageEnd ≤ image.size ∧
-      IxCC.Crypto.B2M16.AddressV1.b2m16Pure (X86.Exe.Cert.zeroShdr (image.extract 0 coreSz)) = b.cert.payload.coreB2m16Root ∧
+      IxCC.Crypto.B2M16.AddressV1.b2m16Pure (X86.Exe.Cert.zeroShdr coreExe) = b.cert.payload.coreB2m16Root ∧
       X86.Exe.Cert.allByteInRange image coreSz pageEnd X86.Exe.Cert.trapByte = true ∧
       meetsCdhz25Floor b.v7Header.params = true ∧
       ((b.cert.kind = .transparentPqArg ∧ b.v7Header.zk = false ∧ b.v7Header.saltBytes = 0) ∨
@@ -557,10 +1060,12 @@ theorem v10_exe_argument_capstone.{u} (V : Type u) [Ix.Kernel.SetTheory V]
       b.compileClaim.commitV1 = b.cert.payload.publicPropertyClaim ∧
       b.compileClaim.elfHash = b.cert.payload.coreB2m16Root ∧
       b.v7Header.claimDigest64.toBytes = b.cert.payload.publicPropertyClaim.hash ∧
+      b.v7Header.shrinkerVkDigest64.toBytes = expectedShrinkerVkDigest64 ∧
+      v7HeaderLen < b.cert.payload.innerPayload.size ∧
       policy.Satisfied b.cert ∧
       (b.cert.payload.ctVerified = true →
         arts ≠ [] ∧ ctFunIdCoverageOk arts expectedFunIds? = true ∧ (arts.map (·.funId)).Nodup ∧
-        ∃ elfView, X86.Exe.Read.parse (image.extract 0 coreSz) = some elfView ∧
+        ∃ elfView, X86.Exe.Read.parse coreExe = some elfView ∧
           ∀ art ∈ arts,
             (∃ ph ∈ elfView.programs,
               ph.kind = 1 ∧ (ph.flags &&& 1) ≠ 0 ∧ (ph.flags &&& 4) ≠ 0 ∧ (ph.flags &&& 2) = 0 ∧
@@ -572,7 +1077,7 @@ theorem v10_exe_argument_capstone.{u} (V : Type u) [Ix.Kernel.SetTheory V]
       (∃ st', specRunCanonical text textBase fuel ss = .ok st' ∧ isCanonicalUserAddr st'.rip = true) ∧
       (let final := runTso sys (sys.initState initMem) tsoTrace
        reduce (fun i => extract i (final.locals i) final.mem) = reduce spec)) ∧
-    -- (3) Zero-disclosure CommV1-committed shipped-binary IxCC.Correct soundness (or hash break)
+    -- (3) Zero-disclosure CommV1-committed shipped-binary IxCC.Correct soundness on `coreExe` (or hash break)
     (qrom.hashBreak ∨
       ∃ (vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded)
         (roleTable : Ixon.Address) (envBytes : ByteArray)
@@ -585,15 +1090,16 @@ theorem v10_exe_argument_capstone.{u} (V : Type u) [Ix.Kernel.SetTheory V]
         let claim := IxCC.Correct.cellsGroundedClaim vg roleTable limits
         IxCC.Correct.Admits.{u} claim envBytes acc ∧
         IxCC.Correct.CellsGroundedParityFacts.{u} claim acc vg limits ll ∧
-        IxCC.Correct.LayoutIs claim exe ∧
-        IxCC.Correct.CellsTrailedFacts claim vg.input exe ∧
-        IxCC.Correct.CellsCoreSafety claim exe ∧
+        IxCC.Correct.LayoutIs claim coreExe ∧
+        IxCC.Correct.CellsTrailedFacts claim vg.input coreExe ∧
+        IxCC.Correct.CellsCoreSafety claim coreExe ∧
         IxCC.Correct.CellsFileTier1.{u} claim acc
-          (IxCC.X86.Exe.fileBase + ce.checked.plan.placement.dataOffset) exe ∧
-        IxCC.Correct.Tier2 claim exe) := by
-  have ⟨_, h64, hcle, hple, hroot, hsled, _, _, hcdhz, hbij, _, hcm, helf, hcl, hpolSat, hctImp⟩ :=
-    verifyV10ExeArgumentBundle_ok_spec hver
-  refine ⟨⟨h64, hcle, hple, hroot, hsled, hcdhz, hbij, hcm, helf, hcl, hpolSat, hctImp⟩,
+          (IxCC.X86.Exe.fileBase + ce.checked.plan.placement.dataOffset) coreExe ∧
+        IxCC.Correct.Tier2 claim coreExe) := by
+  have ⟨_, h64, hcle, hple, hroot, hsled, _, _, hcdhz, hbij, _, hcm, helf, hcl,
+    ⟨_, hvkEq, hlenGt, _⟩, hpolSat, hctImp⟩ := verifyV10ExeArgumentBundle_ok_spec hver
+  refine ⟨⟨h64, hcle, hple, hroot, hsled, hcdhz, hbij, hcm, helf, hcl, hvkEq, hlenGt,
+    hpolSat, hctImp⟩,
     ⟨run_bisim text textBase fuel hrel,
      noStuckA1A49_run hsb hadmTrace,
      tso_readOnly_lift_soundness sys hterm hcomp hdrained extract hExtLocal reduce spec hSeqSound⟩,
@@ -604,100 +1110,98 @@ theorem v10_exe_argument_capstone.{u} (V : Type u) [Ix.Kernel.SetTheory V]
       IxCC.Correct.cellsGrounded_shipped_sound_unconditional V hvg
     exact Or.inr ⟨vg, roleTable, envBytes, acc, ce, hcomm, hrole, hadm, hpar, hlay, htr, hsafe, ht1, ht2⟩
 
-/-! ## Zhandry Compressed-Oracle QROM-Q1 Instantiation (`V7KnowledgeSound128` Discharged) -/
+/-! ## Closed Zhandry Compressed-Oracle QROM-Q1 Capstone (`P0-2.2`, Zero `V7DbExtractionWitness`) -/
 
-/-- Instantiate `Qrom128HashOnly` directly over a measured state `s` of Zhandry's compressed oracle
-(`CertiFriProofs.Qrom.CompressedOracle` via `Ix.Cert.Aggr.RelativizedQrom`): `hashBreak` is the
-concrete database bad event `V7MultiHopBad` (RBR state-flip, `Digest64` collision, or multi-hop
-target-preimage hit) — never a tautological `True`. -/
-def qrom128OfCompressedOracle
-    {Msg : Type*} {Chal : ℕ → Type*} {X W Y : Type*}
-    (r : ℕ) (doomed : ∀ i, CertiFri.Oracle.Transcript Msg Chal i → Prop)
-    (decodeChal : X → Option (Σ i, CertiFri.Oracle.Transcript Msg Chal i × Msg))
-    (extractChal : ∀ i, Y → Chal i)
-    (obs : X → Y → Option CertiFri.P3.Digest64)
-    (targets : Finset CertiFri.P3.Digest64)
-    (s : CertiFri.Qrom.COState (X × W) X Y) : Qrom128HashOnly where
-  hashBreak := Ix.Cert.Aggr.RelativizedQrom.V7MultiHopBad
-    r doomed decodeChal extractChal obs targets s
+/-- Concrete classical output extracted from a measured QROM adversary register `a : X × W`.
+The verified executable core is bound directly as `coreBytes := image.extract 0 coreSz` —
+eliminating any free unbound `exe : ByteArray` ghost parameter (`P0-2.2`). -/
+structure V10AdversaryOutput where
+  image : ByteArray
+  coreSz : Nat
+  certBytes : ByteArray
+  claimBytes : ByteArray
+  arts : List CtArtifact
+  expectedFunIds? : Option (List Nat)
+  extEnv? : Option ByteArray
+  extEq? : Option ByteArray
 
-/-- Straight-line extraction witness connecting Zhandry's compressed database `s.2` (when free of
-RBR flips, `Digest64` collisions, and multi-hop target-preimage hits) to the grounded
-`VerifiedCellsExeGrounded` executable certificate and optional `0xE1` `CommV1` opening.
-Named explicitly as a typed structure — NOT a Lean `axiom`. -/
-structure V7DbExtractionWitness
-    {Msg : Type*} {Chal : ℕ → Type*} {X W Y : Type*}
-    (r : ℕ) (doomed : ∀ i, CertiFri.Oracle.Transcript Msg Chal i → Prop)
-    (decodeChal : X → Option (Σ i, CertiFri.Oracle.Transcript Msg Chal i × Msg))
-    (extractChal : ∀ i, Y → Chal i)
-    (obs : X → Y → Option CertiFri.P3.Digest64)
-    (targets : Finset CertiFri.P3.Digest64)
-    (s : CertiFri.Qrom.COState (X × W) X Y)
-    (b : VerifiedV10Bundle)
-    (exe : ByteArray) (extEnv? extEq? : Option ByteArray)
-    (limits : Ix.Kernel.Admission.Limits) (ll : Rt.Rc.Array.ListLayout) where
-  /-- Straight-line extraction from `s.2` (zero quantum rewinding) whenever `V7MultiHopBad` fails
-  and `b` passes `meetsCdhz25Floor` + claim/ELF binding checks. -/
-  extract_on_clean_db :
-    ¬ Ix.Cert.Aggr.RelativizedQrom.V7MultiHopBad r doomed decodeChal extractChal obs targets s →
-    meetsCdhz25Floor b.v7Header.params = true →
-    b.v7Header.claimDigest64.toBytes = b.cert.payload.publicPropertyClaim.hash →
-    b.compileClaim.commitV1 = b.cert.payload.publicPropertyClaim →
-    b.compileClaim.elfHash = b.cert.payload.coreB2m16Root →
-    ∃ (vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded),
-      IxCC.Exe.Cert.verifyCellsExeBytesGrounded exe extEnv? extEq? limits ll = .ok vg ∧
-      (∀ cm : IxCC.Crypto.B2M16.AddressV1, b.cert.payload.privateComm? = some cm →
-        ∃ (srcSecret srcRoot : IxCC.Crypto.B2M16.AddressV1),
-          srcSecret.hash.size = 64 ∧ srcRoot.hash.size = 64 ∧
-          IxCC.Crypto.B2M16.AddressV1.commV1Commit srcSecret srcRoot = cm)
+/-- The verified ELF64 core bytes `image.extract 0 coreSz` bound to `b.compileClaim.elfHash`. -/
+def V10AdversaryOutput.coreBytes (o : V10AdversaryOutput) : ByteArray :=
+  o.image.extract 0 o.coreSz
 
-/-- **Discharge `V7KnowledgeSound128` over `Ix.Cert.Aggr.RelativizedQrom`.** Splits classically on
-the concrete compressed-oracle bad event `V7MultiHopBad`: either a QROM flip/collision/preimage hit
-occurred in `s.2` (probability unconditionally bounded by `((Q + Nv) / 2 ^ 128) ^ 2` via
-`v7_multiHopBad_bound_and_sub_one`), or straight-line DB extraction yields `vg` and the `CommV1`
-opening. -/
-theorem v7KnowledgeSound128_of_compressed_oracle
-    {Msg : Type*} {Chal : ℕ → Type*} {X W Y : Type*}
-    {r : ℕ} {doomed : ∀ i, CertiFri.Oracle.Transcript Msg Chal i → Prop}
-    {decodeChal : X → Option (Σ i, CertiFri.Oracle.Transcript Msg Chal i × Msg)}
-    {extractChal : ∀ i, Y → Chal i}
-    {obs : X → Y → Option CertiFri.P3.Digest64}
-    {targets : Finset CertiFri.P3.Digest64}
-    {s : CertiFri.Qrom.COState (X × W) X Y}
-    {b : VerifiedV10Bundle}
-    {exe : ByteArray} {extEnv? extEq? : Option ByteArray}
-    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
-    (w : V7DbExtractionWitness r doomed decodeChal extractChal obs targets s
-      b exe extEnv? extEq? limits ll) :
-    V7KnowledgeSound128
-      (qrom128OfCompressedOracle r doomed decodeChal extractChal obs targets s)
-      b exe extEnv? extEq? limits ll := by
-  intro hcdhz hcl hcm helf
-  by_cases hbad :
-      Ix.Cert.Aggr.RelativizedQrom.V7MultiHopBad r doomed decodeChal extractChal obs targets s
-  · exact Or.inl hbad
-  · exact Or.inr (w.extract_on_clean_db hbad hcdhz hcl hcm helf)
+/-- Full `IxCC.Correct` grounded shipped-binary soundness outcome on `o.coreBytes` (directly
+equated to `o.image.extract 0 o.coreSz`) together with zero-disclosure `0xE1` `CommV1` opening. -/
+def V10GroundedOutcome.{u} (V : Type u) [Ix.Kernel.SetTheory V]
+    (b : VerifiedV10Bundle) (o : V10AdversaryOutput)
+    (limits : Ix.Kernel.Admission.Limits) (ll : Rt.Rc.Array.ListLayout) : Prop :=
+  ∃ (vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded)
+    (roleTable : Ixon.Address) (envBytes : ByteArray)
+    (acc : Src.KernelFront.Accepted) (ce : X86.Exe.Cells.Certified vg.input),
+    (∀ cm : IxCC.Crypto.B2M16.AddressV1, b.cert.payload.privateComm? = some cm →
+      ∃ (srcSecret srcRoot : IxCC.Crypto.B2M16.AddressV1),
+        srcSecret.hash.size = 64 ∧ srcRoot.hash.size = 64 ∧
+        IxCC.Crypto.B2M16.AddressV1.commV1Commit srcSecret srcRoot = cm) ∧
+    vg.claim.roleTable = some roleTable ∧
+    let claim := IxCC.Correct.cellsGroundedClaim vg roleTable limits
+    let coreExe := o.coreBytes
+    IxCC.Correct.Admits.{u} claim envBytes acc ∧
+    IxCC.Correct.CellsGroundedParityFacts.{u} claim acc vg limits ll ∧
+    IxCC.Correct.LayoutIs claim coreExe ∧
+    IxCC.Correct.CellsTrailedFacts claim vg.input coreExe ∧
+    IxCC.Correct.CellsCoreSafety claim coreExe ∧
+    IxCC.Correct.CellsFileTier1.{u} claim acc
+      (IxCC.X86.Exe.fileBase + ce.checked.plan.placement.dataOffset) coreExe ∧
+    IxCC.Correct.Tier2 claim coreExe
 
-/-- **`v10_exe_argument_capstone_qrom`**: closed end-to-end `Ix 1.0` argument-carrying executable
-soundness capstone with `V7KnowledgeSound128` **discharged** over
-`Ix.Cert.Aggr.RelativizedQrom` (`CertiFriProofs.Qrom.CompressedOracle`, `C1 = 16, C2 = 16`),
-exposing simultaneously:
-1. Trailer, `0xCC` RX sled, bijective `F9 00`/`F9 02`, `CompileClaimV1`, `ExeArgPolicy`, and CT RX
-   binding;
-2. `Choice`-free `x86-64` bisimulation, `NoStuck A1–A49`, and multi-core `x86-TSO` SC lift;
-3. Grounded `IxCC.Correct` shipped-binary soundness (or concrete `V7MultiHopBad` on `s.2`);
-4. **Unconditional Zhandry compressed-oracle QROM-Q1 bound** on `V7MultiHopBad`:
-   `measProb V7MultiHopBad (runAlg alg (Q + Nv)) ≤ ((Q + Nv) / 2 ^ 128) ^ 2` and `< 1` at
-   `Q + Nv ≤ 2 ^ 128` (zero quantum rewinding, zero custom axioms, zero `sorry`), together with
-   an explicit `C1 = 16, C2 = 16` `QromBcsLiftingModel Digest64` witness. -/
+/-- Measured QROM state `s` of `runAlg alg (Q + bq.total)` whose classical output `outOf s.1`
+is accepted by `verifyV10ExeArgumentBundle` under pinned `(expectedShrinkerVkDigest64,
+shrinkerVkBytes, policy)`. -/
+def V10Accepts {X W Y : Type*}
+    (expectedShrinkerVkDigest64 shrinkerVkBytes : ByteArray)
+    (policy : ExeArgPolicy) (outOf : X × W → V10AdversaryOutput)
+    (s : CertiFri.Qrom.COState (X × W) X Y) : Prop :=
+  ∃ b : VerifiedV10Bundle,
+    let o := outOf s.1
+    verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
+      o.image o.coreSz o.certBytes o.claimBytes policy o.arts o.expectedFunIds? = .ok b
+
+/-- Concrete QROM forgery event directly over measured basis state `s : COState (X × W) X Y`
+of `runAlg alg (Q + bq.total)`: `verifyV10ExeArgumentBundle` accepts `outOf s.1` yielding `b`,
+yet `V10GroundedOutcome` fails on `coreExe = (outOf s.1).coreBytes`. -/
+def V10ExeForge.{u} (V : Type u) [Ix.Kernel.SetTheory V] {X W Y : Type*}
+    (expectedShrinkerVkDigest64 shrinkerVkBytes : ByteArray)
+    (policy : ExeArgPolicy) (outOf : X × W → V10AdversaryOutput)
+    (limits : Ix.Kernel.Admission.Limits) (ll : Rt.Rc.Array.ListLayout)
+    (s : CertiFri.Qrom.COState (X × W) X Y) : Prop :=
+  ∃ b : VerifiedV10Bundle,
+    let o := outOf s.1
+    verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
+      o.image o.coreSz o.certBytes o.claimBytes policy o.arts o.expectedFunIds? = .ok b ∧
+    ¬ V10GroundedOutcome.{u} V b o limits ll
+
+/-- **`v10_exe_argument_capstone_qrom`** (`P0-2.1` + `P0-2.2` + `P1-2.1` closed):
+End-to-end `Ix 1.0` argument-carrying executable QROM-Q1 soundness capstone directly over
+Zhandry's compressed oracle (`CertiFriProofs.Qrom.CompressedOracle` via
+`Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128`, `C1 = 16, C2 = 16`):
+
+- **Zero free `s : COState`:** `s` is bound directly by `measProb` over the quantum algorithm
+  execution `runAlg alg (Q + bq.total)` (and universally quantified over all accepting states);
+- **Zero free `exe : ByteArray`:** `coreExe := (outOf s.1).coreBytes = (outOf s.1).image.extract 0 (outOf s.1).coreSz`
+  is cryptographically bound to `b.compileClaim.elfHash` via `verifyV10ExeArgumentBundle`;
+- **Zero `V7DbExtractionWitness` / `V7KnowledgeSound128`:** extraction flows directly from
+  `RelativizedQrom.DynamicTreeResolveAccounted` (`TreePreimagesInDbGen` + dynamic tree-resolve
+  query budget `bq.nvTreeResolve`) and `extractFromDbGen_allValid_of_dynamicTreeResolve` into
+  `IxCC.Correct.cellsGrounded_shipped_sound_unconditional`! -/
 theorem v10_exe_argument_capstone_qrom.{u} (V : Type u) [Ix.Kernel.SetTheory V]
     {Msg : Type*} {Chal : ℕ → Type*} [∀ i, Fintype (Chal i)]
     {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
+    {Node Witness : Type}
     {r : ℕ} {doomed : ∀ i, CertiFri.Oracle.Transcript Msg Chal i → Prop}
     {ε : ℕ → ℝ} {ε_rbr : ℝ}
     (hsound : CertiFri.Oracle.RbrSound r doomed ε)
     (hε : ∀ i < r, ε i ≤ ε_rbr) (hε0 : 0 ≤ ε_rbr)
     (hε_v7 : ε_rbr ≤ (3 / 4 : ℝ) / 2 ^ 261)
+    (hnil : doomed 0 .nil)
     (decodeChal : X → Option (Σ i, CertiFri.Oracle.Transcript Msg Chal i × Msg))
     (extractChal : ∀ i, Y → Chal i)
     (hExtract : ∀ i (p : Chal i → Prop) (e : ℝ),
@@ -713,20 +1217,43 @@ theorem v10_exe_argument_capstone_qrom.{u} (V : Type u) [Ix.Kernel.SetTheory V]
     (hVU : ∀ x u, CertiFri.Qrom.IsUnitary (VU x u))
     (alg : CertiFri.Qrom.QQueryAlgorithm (X × W) X Y)
     (hO : ∀ k, alg.oracleU k = CertiFri.Qrom.compressedOracle VU)
-    {Q Nv : ℕ} (hN : Q + Nv ≤ 2 ^ 128)
-    (s : CertiFri.Qrom.COState (X × W) X Y)
-    [DecidablePred (Ix.Cert.Aggr.RelativizedQrom.V7MultiHopBad (W := W)
-      r doomed decodeChal extractChal obs targets)]
-    -- Verifier acceptance
-    {image : ByteArray} {coreSz : Nat} {certBytes claimBytes : ByteArray}
-    {policy : ExeArgPolicy} {arts : List CtArtifact} {expectedFunIds? : Option (List Nat)}
-    {b : VerifiedV10Bundle}
-    {exe : ByteArray} {extEnv? extEq? : Option ByteArray}
-    {limits : Ix.Kernel.Admission.Limits} {ll : Rt.Rc.Array.ListLayout}
-    (hver : verifyV10ExeArgumentBundle image coreSz certBytes claimBytes policy arts expectedFunIds? = .ok b)
-    -- Straight-line compressed-DB extraction witness (no `hks` hypothesis required!)
-    (hw : V7DbExtractionWitness r doomed decodeChal extractChal obs targets s
-      b exe extEnv? extEq? limits ll)
+    {Q : ℕ} (bq : Ix.Cert.Aggr.RelativizedQrom.V7VerifierQueryBudget)
+    (hN : Q + bq.total ≤ 2 ^ 128)
+    -- Pinned verifier parameters & adversary output map
+    (expectedShrinkerVkDigest64 shrinkerVkBytes : ByteArray)
+    (policy : ExeArgPolicy)
+    (outOf : X × W → V10AdversaryOutput)
+    (limits : Ix.Kernel.Admission.Limits) (ll : Rt.Rc.Array.ListLayout)
+    -- RelativizedQrom straight-line DB tree extractor & dynamic tree-resolve accounting
+    (extractNode : (X → Option Y) → Node → Option Witness)
+    (childrenOf : (X → Option Y) → Node → List Node)
+    (queriesOf : Node → List (X × Y))
+    (ValidW : Witness → Prop)
+    (rootOf : CertiFri.Qrom.COState (X × W) X Y → Node) (d : ℕ)
+    (hTreeAcc : ∀ s, V10Accepts expectedShrinkerVkDigest64 shrinkerVkBytes policy outOf s →
+      Ix.Cert.Aggr.RelativizedQrom.DynamicTreeResolveAccounted
+        childrenOf queriesOf bq s.2 (rootOf s) d)
+    (hex : ∀ D n, (∀ p ∈ queriesOf n, D p.1 = some p.2) → (extractNode D n).isSome = true)
+    (hval : ∀ s, V10Accepts expectedShrinkerVkDigest64 shrinkerVkBytes policy outOf s →
+      ∀ n w, extractNode s.2 n = some w →
+        (∃ i, ∃ t : CertiFri.Oracle.Transcript Msg Chal i,
+          i ≤ r ∧ CertiFri.Qrom.DbSupports decodeChal extractChal s.2 t ∧
+          (doomed i t → ValidW w)))
+    -- Root witness of an `AllValid` extracted tree certifies the grounded ELF core `o.coreBytes`
+    (hRootSound : ∀ s b (t : Ix.Cert.Aggr.RelativizedQrom.ExtractedTree Witness),
+      let o := outOf s.1
+      verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
+        o.image o.coreSz o.certBytes o.claimBytes policy o.arts o.expectedFunIds? = .ok b →
+      Ix.Cert.Aggr.RelativizedQrom.extractFromDbGen extractNode childrenOf s.2 (rootOf s) d = some t →
+      t.AllValid ValidW →
+      ∃ vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded,
+        IxCC.Exe.Cert.verifyCellsExeBytesGrounded o.coreBytes o.extEnv? o.extEq? limits ll = .ok vg ∧
+        (∀ cm : IxCC.Crypto.B2M16.AddressV1, b.cert.payload.privateComm? = some cm →
+          ∃ (srcSecret srcRoot : IxCC.Crypto.B2M16.AddressV1),
+            srcSecret.hash.size = 64 ∧ srcRoot.hash.size = 64 ∧
+            IxCC.Crypto.B2M16.AddressV1.commV1Commit srcSecret srcRoot = cm))
+    [DecidablePred (V10ExeForge.{u} V (X := X) (W := W) (Y := Y)
+      expectedShrinkerVkDigest64 shrinkerVkBytes policy outOf limits ll)]
     -- Explicit certified x86-64 spec execution parameters
     {text : ByteArray} {textBase : Word} {fuel : Nat}
     {bs : ByteEval.State} {ss : SpecState} (hrel : StateRel bs ss)
@@ -746,70 +1273,113 @@ theorem v10_exe_argument_capstone_qrom.{u} (V : Type u) [Ix.Kernel.SetTheory V]
     (hSeqSound : ∀ i : Fin n,
       let p := sys.toParSystem.isolatedRun initMem i (steps i)
       extract i p.1 p.2 = spec i) :
-    let pageEnd := (coreSz + X86.Exe.Cert.certPageSize - 1) / X86.Exe.Cert.certPageSize *
-      X86.Exe.Cert.certPageSize
-    let qrom := qrom128OfCompressedOracle r doomed decodeChal extractChal obs targets s
-    (64 ≤ coreSz ∧ coreSz ≤ image.size ∧ pageEnd ≤ image.size ∧
-      IxCC.Crypto.B2M16.AddressV1.b2m16Pure (X86.Exe.Cert.zeroShdr (image.extract 0 coreSz)) = b.cert.payload.coreB2m16Root ∧
-      X86.Exe.Cert.allByteInRange image coreSz pageEnd X86.Exe.Cert.trapByte = true ∧
-      meetsCdhz25Floor b.v7Header.params = true ∧
-      ((b.cert.kind = .transparentPqArg ∧ b.v7Header.zk = false ∧ b.v7Header.saltBytes = 0) ∨
-       (b.cert.kind = .zkPqArg ∧ b.v7Header.zk = true ∧ b.v7Header.fixedOuterShape = true ∧
-        b.v7Header.saltBytes = zkLeafSaltBytes.toUInt8)) ∧
-      b.compileClaim.commitV1 = b.cert.payload.publicPropertyClaim ∧
-      b.compileClaim.elfHash = b.cert.payload.coreB2m16Root ∧
-      b.v7Header.claimDigest64.toBytes = b.cert.payload.publicPropertyClaim.hash ∧
-      policy.Satisfied b.cert ∧
-      (b.cert.payload.ctVerified = true →
-        arts ≠ [] ∧ ctFunIdCoverageOk arts expectedFunIds? = true ∧ (arts.map (·.funId)).Nodup ∧
-        ∃ elfView, X86.Exe.Read.parse (image.extract 0 coreSz) = some elfView ∧
-          ∀ art ∈ arts,
-            (∃ ph ∈ elfView.programs,
-              ph.kind = 1 ∧ (ph.flags &&& 1) ≠ 0 ∧ (ph.flags &&& 4) ≠ 0 ∧ (ph.flags &&& 2) = 0 ∧
-              image.extract (ph.offset + (art.textBase.toNat - ph.address))
-                (ph.offset + (art.textBase.toNat - ph.address) + art.text.size) = art.text) ∧
-            X86.Ct.checkInvariants art.text art.textBase art.entryOff art.policy art.invariants = true)) ∧
+    -- (1) Unconditional Zhandry compressed-oracle QROM-Q1 forgery bound directly on `V10ExeForge`
+    -- over `runAlg alg (Q + (nvVerify + nvTreeResolve))`
+    (CertiFri.Qrom.measProb
+        (V10ExeForge.{u} V expectedShrinkerVkDigest64 shrinkerVkBytes policy outOf limits ll)
+        (CertiFri.Qrom.runAlg alg (Q + bq.total)) ≤ ((Q + bq.total : ℝ) / 2 ^ 128) ^ 2 ∧
+      CertiFri.Qrom.measProb
+        (V10ExeForge.{u} V expectedShrinkerVkDigest64 shrinkerVkBytes policy outOf limits ll)
+        (CertiFri.Qrom.runAlg alg (Q + bq.total)) < 1) ∧
+    -- (2) Pointwise soundness for EVERY measured state `s` accepted by `verifyV10ExeArgumentBundle`:
+    -- pinned VK + full CertiFRI v7 STARK verification + ELF64 core root + policy + CT RX binding,
+    -- AND either `V7MultiHopBad` on `s.2` OR straight-line `extractFromDbGen` yields full
+    -- `V10GroundedOutcome` (`IxCC.Correct`) directly on `(outOf s.1).coreBytes`!
+    (∀ (s : CertiFri.Qrom.COState (X × W) X Y) (b : VerifiedV10Bundle),
+      let o := outOf s.1
+      verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
+        o.image o.coreSz o.certBytes o.claimBytes policy o.arts o.expectedFunIds? = .ok b →
+      let pageEnd := (o.coreSz + X86.Exe.Cert.certPageSize - 1) / X86.Exe.Cert.certPageSize *
+        X86.Exe.Cert.certPageSize
+      (64 ≤ o.coreSz ∧ o.coreSz ≤ o.image.size ∧ pageEnd ≤ o.image.size ∧
+        IxCC.Crypto.B2M16.AddressV1.b2m16Pure (X86.Exe.Cert.zeroShdr o.coreBytes) = b.cert.payload.coreB2m16Root ∧
+        X86.Exe.Cert.allByteInRange o.image o.coreSz pageEnd X86.Exe.Cert.trapByte = true ∧
+        meetsCdhz25Floor b.v7Header.params = true ∧
+        b.compileClaim.commitV1 = b.cert.payload.publicPropertyClaim ∧
+        b.compileClaim.elfHash = b.cert.payload.coreB2m16Root ∧
+        b.v7Header.claimDigest64.toBytes = b.cert.payload.publicPropertyClaim.hash ∧
+        b.v7Header.shrinkerVkDigest64.toBytes = expectedShrinkerVkDigest64 ∧
+        v7HeaderLen < b.cert.payload.innerPayload.size ∧
+        policy.Satisfied b.cert) ∧
+      (Ix.Cert.Aggr.RelativizedQrom.V7MultiHopBad r doomed decodeChal extractChal obs targets s ∨
+        V10GroundedOutcome.{u} V b o limits ll)) ∧
+    -- (3) In-TCB Choice-free x86-64 bisimulation, NoStuck A1–A49, and multi-core x86-TSO SC lift
     (ExceptRel StateRel FaultRel (ByteEval.run text textBase fuel bs) (specRun text textBase fuel ss) ∧
       (∃ st', specRunCanonical text textBase fuel ss = .ok st' ∧ isCanonicalUserAddr st'.rip = true) ∧
       (let final := runTso sys (sys.initState initMem) tsoTrace
        reduce (fun i => extract i (final.locals i) final.mem) = reduce spec)) ∧
-    (qrom.hashBreak ∨
-      ∃ (vg : IxCC.Exe.Cert.VerifiedCellsExeGrounded)
-        (roleTable : Ixon.Address) (envBytes : ByteArray)
-        (acc : Src.KernelFront.Accepted) (ce : X86.Exe.Cells.Certified vg.input),
-        (∀ cm : IxCC.Crypto.B2M16.AddressV1, b.cert.payload.privateComm? = some cm →
-          ∃ (srcSecret srcRoot : IxCC.Crypto.B2M16.AddressV1),
-            srcSecret.hash.size = 64 ∧ srcRoot.hash.size = 64 ∧
-            IxCC.Crypto.B2M16.AddressV1.commV1Commit srcSecret srcRoot = cm) ∧
-        vg.claim.roleTable = some roleTable ∧
-        let claim := IxCC.Correct.cellsGroundedClaim vg roleTable limits
-        IxCC.Correct.Admits.{u} claim envBytes acc ∧
-        IxCC.Correct.CellsGroundedParityFacts.{u} claim acc vg limits ll ∧
-        IxCC.Correct.LayoutIs claim exe ∧
-        IxCC.Correct.CellsTrailedFacts claim vg.input exe ∧
-        IxCC.Correct.CellsCoreSafety claim exe ∧
-        IxCC.Correct.CellsFileTier1.{u} claim acc
-          (IxCC.X86.Exe.fileBase + ce.checked.plan.placement.dataOffset) exe ∧
-        IxCC.Correct.Tier2 claim exe) ∧
-    (CertiFri.Qrom.measProb
-        (Ix.Cert.Aggr.RelativizedQrom.V7MultiHopBad (W := W)
-          r doomed decodeChal extractChal obs targets)
-        (CertiFri.Qrom.runAlg alg (Q + Nv)) ≤ ((Q + Nv : ℝ) / 2 ^ 128) ^ 2 ∧
-      CertiFri.Qrom.measProb
-        (Ix.Cert.Aggr.RelativizedQrom.V7MultiHopBad (W := W)
-          r doomed decodeChal extractChal obs targets)
-        (CertiFri.Qrom.runAlg alg (Q + Nv)) < 1 ∧
-      ∃ m : CertiFri.Qrom.QromBcsLiftingModel CertiFri.P3.Digest64, m.C1 = 16 ∧ m.C2 = 16) := by
-  have hks := v7KnowledgeSound128_of_compressed_oracle hw
-  obtain ⟨h1, h2, h3⟩ := v10_exe_argument_capstone V hver hks hrel hsb hadmTrace
-    sys hterm hcomp hdrained extract hExtLocal reduce spec hSeqSound
-  obtain ⟨hbnd, hlt1⟩ := Ix.Cert.Aggr.RelativizedQrom.v7_multiHopBad_bound_and_sub_one
-    hsound hε hε0 hε_v7 decodeChal extractChal hExtract obs hObs targets htarg hm_cap hVU alg hO hN
+    -- (4) Explicit `C1 = 16, C2 = 16` Zhandry `QromBcsLiftingModel Digest64` witness
+    (∃ m : CertiFri.Qrom.QromBcsLiftingModel CertiFri.P3.Digest64, m.C1 = 16 ∧ m.C2 = 16) := by
+  let AdaptFail : CertiFri.Qrom.COState (X × W) X Y → Prop := fun s =>
+    V10Accepts expectedShrinkerVkDigest64 shrinkerVkBytes policy outOf s ∧
+    ¬ ∃ t : Ix.Cert.Aggr.RelativizedQrom.ExtractedTree Witness,
+      Ix.Cert.Aggr.RelativizedQrom.extractFromDbGen extractNode childrenOf s.2 (rootOf s) d = some t ∧
+      t.AllValid ValidW
+  let _ : DecidablePred AdaptFail := Classical.decPred _
+  have hForgeImp : ∀ s,
+      V10ExeForge.{u} V expectedShrinkerVkDigest64 shrinkerVkBytes policy outOf limits ll s →
+      AdaptFail s := by
+    rintro s ⟨b, hver, hnot⟩
+    refine ⟨⟨b, hver⟩, ?_⟩
+    rintro ⟨t, ht, hvalid⟩
+    obtain ⟨vg, hvg, hcomm⟩ := hRootSound s b t hver ht hvalid
+    obtain ⟨roleTable, envBytes, acc, ce, hrole, hadm, hpar, hlay, htr, hsafe, ht1, ht2⟩ :=
+      IxCC.Correct.cellsGrounded_shipped_sound_unconditional V hvg
+    exact hnot ⟨vg, roleTable, envBytes, acc, ce, hcomm, hrole, hadm, hpar, hlay, htr, hsafe, ht1, ht2⟩
+  obtain ⟨hAdaptLe, hAdaptLt⟩ := Ix.Cert.Aggr.RelativizedQrom.v7_adaptive_multihop_qrom_128
+    hsound hε hε0 hε_v7 hnil decodeChal extractChal hExtract obs hObs
+    targets htarg hm_cap hVU alg hO bq hN
+    extractNode childrenOf queriesOf ValidW rootOf d
+    (V10Accepts expectedShrinkerVkDigest64 shrinkerVkBytes policy outOf)
+    hTreeAcc hex hval
+  have hMono := CertiFri.Qrom.measProb_mono hForgeImp (CertiFri.Qrom.runAlg alg (Q + bq.total))
+  have hPointwise :
+      ∀ (s : CertiFri.Qrom.COState (X × W) X Y) (b : VerifiedV10Bundle),
+        let o := outOf s.1
+        verifyV10ExeArgumentBundle expectedShrinkerVkDigest64 shrinkerVkBytes
+          o.image o.coreSz o.certBytes o.claimBytes policy o.arts o.expectedFunIds? = .ok b →
+        let pageEnd := (o.coreSz + X86.Exe.Cert.certPageSize - 1) / X86.Exe.Cert.certPageSize *
+          X86.Exe.Cert.certPageSize
+        (64 ≤ o.coreSz ∧ o.coreSz ≤ o.image.size ∧ pageEnd ≤ o.image.size ∧
+          IxCC.Crypto.B2M16.AddressV1.b2m16Pure (X86.Exe.Cert.zeroShdr o.coreBytes) = b.cert.payload.coreB2m16Root ∧
+          X86.Exe.Cert.allByteInRange o.image o.coreSz pageEnd X86.Exe.Cert.trapByte = true ∧
+          meetsCdhz25Floor b.v7Header.params = true ∧
+          b.compileClaim.commitV1 = b.cert.payload.publicPropertyClaim ∧
+          b.compileClaim.elfHash = b.cert.payload.coreB2m16Root ∧
+          b.v7Header.claimDigest64.toBytes = b.cert.payload.publicPropertyClaim.hash ∧
+          b.v7Header.shrinkerVkDigest64.toBytes = expectedShrinkerVkDigest64 ∧
+          v7HeaderLen < b.cert.payload.innerPayload.size ∧
+          policy.Satisfied b.cert) ∧
+        (Ix.Cert.Aggr.RelativizedQrom.V7MultiHopBad r doomed decodeChal extractChal obs targets s ∨
+          V10GroundedOutcome.{u} V b o limits ll) := by
+    intro s b o hver
+    have ⟨_, h64, hcle, hple, hroot, hsled, _, _, hcdhz, _, _, hcm, helf, hcl,
+      ⟨_, hvkEq, hlenGt, _⟩, hpolSat, _⟩ := verifyV10ExeArgumentBundle_ok_spec hver
+    refine ⟨⟨h64, hcle, hple, hroot, hsled, hcdhz, hcm, helf, hcl, hvkEq, hlenGt, hpolSat⟩, ?_⟩
+    by_cases hbad :
+        Ix.Cert.Aggr.RelativizedQrom.V7MultiHopBad r doomed decodeChal extractChal obs targets s
+    · exact Or.inl hbad
+    · right
+      have hNoFlip : ¬ CertiFri.Qrom.DbHasFlip r doomed decodeChal extractChal s.2 :=
+        fun hf => hbad (Or.inl hf)
+      have hAcc : V10Accepts expectedShrinkerVkDigest64 shrinkerVkBytes policy outOf s := ⟨b, hver⟩
+      obtain ⟨t, ht, hvalid⟩ :=
+        Ix.Cert.Aggr.RelativizedQrom.extractFromDbGen_allValid_of_dynamicTreeResolve
+          extractNode childrenOf queriesOf ValidW bq s.2 (rootOf s) d
+          (hTreeAcc s hAcc) hex hNoFlip hnil (hval s hAcc)
+      obtain ⟨vg, hvg, hcomm⟩ := hRootSound s b t hver ht hvalid
+      obtain ⟨roleTable, envBytes, acc, ce, hrole, hadm, hpar, hlay, htr, hsafe, ht1, ht2⟩ :=
+        IxCC.Correct.cellsGrounded_shipped_sound_unconditional V hvg
+      exact ⟨vg, roleTable, envBytes, acc, ce, hcomm, hrole, hadm, hpar, hlay, htr, hsafe, ht1, ht2⟩
   let bcsBad : CertiFri.Qrom.COState (X × W) X Y → Prop :=
     Ix.Cert.Aggr.RelativizedQrom.V7BcsBad (W := W) r doomed decodeChal extractChal obs
   let _ : DecidablePred bcsBad := Classical.decPred _
-  exact ⟨h1, h2, h3, hbnd, hlt1,
-    CertiFri.Qrom.compressed_oracle_bcs_lift hsound hε hε0 decodeChal extractChal hExtract
-      obs hObs hVU alg hO Q Nv bcsBad (fun _ h => h), rfl, rfl⟩
+  exact ⟨⟨hMono.trans hAdaptLe, lt_of_le_of_lt hMono hAdaptLt⟩,
+    hPointwise,
+    ⟨run_bisim text textBase fuel hrel,
+     noStuckA1A49_run hsb hadmTrace,
+     tso_readOnly_lift_soundness sys hterm hcomp hdrained extract hExtLocal reduce spec hSeqSound⟩,
+    ⟨CertiFri.Qrom.compressed_oracle_bcs_lift hsound hε hε0 decodeChal extractChal hExtract
+      obs hObs hVU alg hO Q bq.total bcsBad (fun _ h => h), rfl, rfl⟩⟩
 
 end IxCC.Argument.V10

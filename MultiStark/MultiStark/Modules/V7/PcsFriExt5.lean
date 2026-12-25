@@ -116,7 +116,7 @@ module PcsFriExt5 {
   -- `cap_height == 0`, `cpow == 0`, `qpow == 28`, and one of:
   --   * `(lb == 3, mla == 1, lfp == 0, q >= 187)`
   --   * `(lb == 4, mla == 1, lfp == 0, q >= 142)`
-  --   * `(lb == 4, mla == 3, lfp == 8, q >= 136)`
+  --   * `(lb == 4, mla == 3, lfp == 8, q == 136)`
   fn assert_cdhz25_params(
     log_blowup: Field,
     num_queries: Field,
@@ -142,7 +142,11 @@ module PcsFriExt5 {
     let min_q = is_inner_lb3 * CDHZ25_INNER_LB3_MIN_Q
       + is_inner_lb4 * CDHZ25_INNER_LB4_MIN_Q
       + is_ep1_lb4 * CDHZ25_EP1_LB4_MIN_Q;
-    assert_u32_le(min_q, num_queries)
+    let _ = assert_u32_le(min_q, num_queries);
+    -- EP-1 8-ary preset fixes `num_queries == 136` (matching Rust `check_v7_proved_preset`
+    -- and Lean `Ix.Cert.V7.meetsCdhz25Floor` / `Aiur.meetsV7ProvedPreset`).
+    assert_eq!(is_ep1_lb4 * (num_queries - CDHZ25_EP1_LB4_MIN_Q), 0);
+    1
   }
 }
 ⟧

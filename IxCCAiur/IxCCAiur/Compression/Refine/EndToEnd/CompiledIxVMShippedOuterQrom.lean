@@ -4526,7 +4526,13 @@ theorem stdQro_verifySingleMultiZk_fixedKeygenFieldBase_dom_aux
         sys.circuits.size * sw ≤ rowMax := by
       have hle : sys.circuits.size * maxWidthBoundZk sys 3 + sys.circuits.size * sw ≤
           sys.circuits.size * (maxWidthBoundZk sys 3 + 3) + prm.randomizerWidth +
-            (sys.circuits.size + 1) * sw := by nlinarith
+            (sys.circuits.size + 1) * sw := by
+        have h1 : sys.circuits.size * maxWidthBoundZk sys 3 ≤
+            sys.circuits.size * (maxWidthBoundZk sys 3 + 3) :=
+          Nat.mul_le_mul_left _ (Nat.le_add_right _ _)
+        have h2 : sys.circuits.size * sw ≤ (sys.circuits.size + 1) * sw :=
+          Nat.mul_le_mul_right _ (Nat.le_succ _)
+        omega
       exact (hle.trans (Nat.le_max_left _ _)).trans hrowMax
     have hdom_root : CompInDomain encQuery rootCompSponge
         (sharedSpongeOracle stepMax chunkMax rowMax H) :=
@@ -12976,6 +12982,7 @@ private theorem stdQro61_5_shared_pinned_aux {fslots slots width stepMax chunkMa
         hfslots hwidth hAdvU hψ0 hQ hNv (fun dout a => pinnedBatchOf (output dout a).2)
         hfri hpinOk hsl56)
 
+set_option maxHeartbeats 800000 in
 theorem stdQro61_5_shared {fslots slots width stepMax chunkMax rowMax : ℕ}
     {D_out W_aux : Type} [Fintype W_aux]
     (h : ShippedQromHop61_5) (s₀ : Digest)
@@ -13022,35 +13029,51 @@ theorem stdQro61_5_shared {fslots slots width stepMax chunkMax rowMax : ℕ}
   classical
   cases h with
   | transparentSingle _ _ _ _ pre hpre _ _ _ _ hdec hks hchk _ _ _ _ _ _ =>
-    exact avg_measProb_dec_congr
-      (outerCompact_imported_fixedKeygenFieldBase_stdQro61_5_shared pre hpre hdec hks hchk s₀
-        hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
-        hfslots hslots hwidth hAdvU hψ0 hQ hNv output)
+    have hbase := outerCompact_imported_fixedKeygenFieldBase_stdQro61_5_shared pre hpre hdec hks hchk s₀
+      hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
+      hfslots hslots hwidth hAdvU hψ0 hQ hNv output
+    refine avg_measProb_iff_congr ?_ hbase
+    intro H a
+    simp only [ShippedQromHop61_5.acceptedShared, ShippedQromHop61_5.statementHolds,
+      QromAcceptedOuterCompactShared, outerCompactPreamble]
   | transparentMixedStrict _ _ _ _ _ pre hpre _ _ _ _ hdec hks hchk _ _ _ _ _ _ =>
-    exact avg_measProb_dec_congr
-      (outerCompact_imported_fixedKeygenFieldBase_stdQro61_5_shared pre hpre hdec hks hchk s₀
-        hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
-        hfslots hslots hwidth hAdvU hψ0 hQ hNv output)
+    have hbase := outerCompact_imported_fixedKeygenFieldBase_stdQro61_5_shared pre hpre hdec hks hchk s₀
+      hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
+      hfslots hslots hwidth hAdvU hψ0 hQ hNv output
+    refine avg_measProb_iff_congr ?_ hbase
+    intro H a
+    simp only [ShippedQromHop61_5.acceptedShared, ShippedQromHop61_5.statementHolds,
+      QromAcceptedOuterCompactShared, outerCompactPreamble]
   | zkSingle _ _ _ _ pre _ _ _ _ hdec hks hchk _ _ _ _ _ _ =>
-    exact avg_measProb_dec_congr
-      (outerCompactZk_imported_fixedKeygenFieldBase_stdQro61_5_shared pre hdec hks hchk s₀
-        hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
-        hfslots hslots hwidth hAdvU hψ0 hQ hNv output)
+    have hbase := outerCompactZk_imported_fixedKeygenFieldBase_stdQro61_5_shared pre hdec hks hchk s₀
+      hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
+      hfslots hslots hwidth hAdvU hψ0 hQ hNv output
+    refine avg_measProb_iff_congr ?_ hbase
+    intro H a
+    simp only [ShippedQromHop61_5.acceptedShared, ShippedQromHop61_5.statementHolds,
+      QromAcceptedOuterZkCompactShared, outerZkCompactPreamble]
   | zkMixedStrict _ _ _ _ _ pre _ _ _ _ hdec hks hchk _ _ _ _ _ _ =>
-    exact avg_measProb_dec_congr
-      (outerCompactZk_imported_fixedKeygenFieldBase_stdQro61_5_shared pre hdec hks hchk s₀
-        hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
-        hfslots hslots hwidth hAdvU hψ0 hQ hNv output)
+    have hbase := outerCompactZk_imported_fixedKeygenFieldBase_stdQro61_5_shared pre hdec hks hchk s₀
+      hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
+      hfslots hslots hwidth hAdvU hψ0 hQ hNv output
+    refine avg_measProb_iff_congr ?_ hbase
+    intro H a
+    simp only [ShippedQromHop61_5.acceptedShared, ShippedQromHop61_5.statementHolds,
+      QromAcceptedOuterZkCompactShared, outerZkCompactPreamble]
   | pinnedSingle _ _ _ P pre hpre _ _ _ _ hdec hks hchk _ _ _ _ _ _ =>
-    exact avg_measProb_dec_congr
-      (stdQro61_5_shared_pinned_aux P pre hpre hdec hks hchk s₀
-        hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
-        hfslots hslots hwidth hAdvU hψ0 hQ hNv output)
+    have hbase := stdQro61_5_shared_pinned_aux P pre hpre hdec hks hchk s₀
+      hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
+      hfslots hslots hwidth hAdvU hψ0 hQ hNv output
+    refine avg_measProb_iff_congr ?_ hbase
+    intro H a
+    simp only [ShippedQromHop61_5.acceptedShared, ShippedQromHop61_5.statementHolds]
   | pinnedMixedStrict _ _ _ P _ pre hpre _ _ _ _ hdec hks hchk _ _ _ _ _ _ =>
-    exact avg_measProb_dec_congr
-      (stdQro61_5_shared_pinned_aux P pre hpre hdec hks hchk s₀
-        hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
-        hfslots hslots hwidth hAdvU hψ0 hQ hNv output)
+    have hbase := stdQro61_5_shared_pinned_aux P pre hpre hdec hks hchk s₀
+      hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
+      hfslots hslots hwidth hAdvU hψ0 hQ hNv output
+    refine avg_measProb_iff_congr ?_ hbase
+    intro H a
+    simp only [ShippedQromHop61_5.acceptedShared, ShippedQromHop61_5.statementHolds]
 
 end ShippedQromHop61_5
 
@@ -13343,6 +13366,7 @@ theorem to_compressWrapMirrorLenient {fslots slots width stepMax chunkMax rowMax
     exact shippedOuterPinned_mixedStrict_to_compressWrapMirrorLenient_of_qrom (pubBytes := pub) hrej op prep hm LO hsrc
       hfind hres hret (CertiFri.Stark.System.admissible_sound hshape.hadm).1 hplain hT hacc.1 hstmt
 
+set_option maxHeartbeats 800000 in
 private theorem stdQro64_shared_transparent_aux {fslots slots width stepMax chunkMax rowMax : ℕ}
     {D_out W_aux : Type} [Fintype W_aux]
     (P : Profile) (s₀ : Digest) {k : Key} {s : System Goldilocks Digest}
@@ -13395,11 +13419,14 @@ private theorem stdQro64_shared_transparent_aux {fslots slots width stepMax chun
           (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q) ≤
       (7 / 8 : ℝ) * (((Q + Nv + 2 * fixedRootQueries starkModel s T + NT_aux : ℝ) / 2 ^ 64) ^ 2) := by
   classical
-  exact avg_measProb_iff_congr (fun _ _ => Iff.rfl)
-    (outerCompact_shape64_fixedKeygenFieldBase_stdQro64_shared P s₀ hw hck hks hroot hT hshape
-      hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
-      hfslots hslots hwidth hAdvU hψ0 hQ hNv output)
+  have hbase := outerCompact_shape64_fixedKeygenFieldBase_stdQro64_shared P s₀ hw hck hks hroot
+    hT hshape hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
+    hfslots hslots hwidth hAdvU hψ0 hQ hNv output
+  refine avg_measProb_iff_congr ?_ hbase
+  intro H a
+  simp only [QromAcceptedOuterCompactShared64, outerCompactPreamble]
 
+set_option maxHeartbeats 800000 in
 private theorem stdQro64_shared_zk_aux {fslots slots width stepMax chunkMax rowMax : ℕ}
     {D_out W_aux : Type} [Fintype W_aux]
     (P : Profile) (s₀ : Digest) {k : ZkKey} {s : System Goldilocks Digest}
@@ -13456,10 +13483,12 @@ private theorem stdQro64_shared_zk_aux {fslots slots width stepMax chunkMax rowM
           (runWithOracle H (advU (keygenComp.run H)) (permOracleV pinnedOpY) ψ0 Q) ≤
       (7 / 8 : ℝ) * (((Q + Nv + 2 * fixedRootQueriesZk starkModel s T + NT_aux : ℝ) / 2 ^ 64) ^ 2) := by
   classical
-  exact avg_measProb_iff_congr (fun _ _ => Iff.rfl)
-    (outerCompactZk_shape64_fixedKeygenFieldBase_stdQro64_shared P s₀ hw hrw hml hck hks hroot
-      hT hshape hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
-      hfslots hslots hwidth hAdvU hψ0 hQ hNv output)
+  have hbase := outerCompactZk_shape64_fixedKeygenFieldBase_stdQro64_shared P s₀ hw hrw hml hck
+    hks hroot hT hshape hstepMax hchunkMax hrowMax keygenComp d0 projD NT_aux hNT_all hkg_proj
+    hfslots hslots hwidth hAdvU hψ0 hQ hNv output
+  refine avg_measProb_iff_congr ?_ hbase
+  intro H a
+  simp only [QromAcceptedOuterZkCompactShared64, outerZkCompactPreamble]
 
 private theorem stdQro64_shared_pinnedSingle_aux {fslots slots width stepMax chunkMax rowMax : ℕ}
     {D_out W_aux : Type} [Fintype W_aux]
@@ -14732,8 +14761,8 @@ private theorem nat_log2_two_pow_av (k : ℕ) : Nat.log2 (2 ^ k) = k := by
     have hdiv : 2 ^ (k + 1) / 2 = 2 ^ k := by rw [Nat.pow_succ]; omega
     rw [hdiv, ih]
 
-private theorem nat_log2_16_av : Nat.log2 16 = 4 := by
-  simpa using nat_log2_two_pow_av 4
+private theorem nat_log2_16_av : Nat.log2 16 = 4 :=
+  nat_log2_two_pow_av 4
 
 private theorem nonvacuousOuterKeyCircuit_wireOk :
     nonvacuousOuterKeyCircuit.wireOk = true := by

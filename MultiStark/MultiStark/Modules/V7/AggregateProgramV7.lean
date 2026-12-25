@@ -237,7 +237,7 @@ module AggregateProgramV7 {
     eq_flags: Field,
     codec: Field
   ) -> Field {
-    let _ = V7Primitives::digest64_eq(allowed_digest, out_claim_digest);
+    assert_eq!(V7Primitives::digest64_eq(allowed_digest, out_claim_digest), 1);
     match shape {
       10 => { aggr_range_leaf_v7(lo_limb, hi_limb, count_limb, 1, 65536, 65536,
                 GoldilocksExt5::eg5_zero(), GoldilocksExt5::eg5_zero()) },

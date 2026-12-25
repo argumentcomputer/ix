@@ -116,7 +116,7 @@ module StarkShrinkV7 {
       vk_digest, claim_digest, round_commit, pow_nonce,
       y0_words, y1_words, salt, sibling, dir, x, x_inv, expected_folded
     );
-    let _ = V7Primitives::digest64_eq(st, statement_digest);
+    assert_eq!(V7Primitives::digest64_eq(st, statement_digest), 1);
     1
   }
 }

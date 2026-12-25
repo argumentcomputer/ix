@@ -184,11 +184,45 @@ module TranscriptV7 {
     val
   }
 
-  -- Sample one `GoldilocksExt5` challenge in a single counter-mode squeeze compression
-  -- (`words[0..4]`, each strictly `< p`).
+  -- Sample one canonical Goldilocks element (`< p = 2^64 - 2^32 + 1`) by exact
+  -- rejection sampling across `words[pos..7]` and subsequent counter blocks
+  -- `ctr_w, ctr_w + 1, ...`, matching `Ix.Cert.V7.V7Challenger.sampleBaseAux` and
+  -- Rust `Blake2b512V7Challenger::sample` (zero modulo bias, zero completeness failure).
+  fn ch_sample_base_rej(
+    round_w: U64,
+    state: Digest64,
+    ctr_w: U64,
+    words: Digest64,
+    pos: Field,
+    is_zk: Field,
+    is_batch: Field
+  ) -> (Field, Digest64, Field, U64) {
+    match pos {
+      8 => {
+        let (next_words, next_ctr) = ch_sample8(round_w, state, ctr_w, is_zk, is_batch);
+        ch_sample_base_rej(round_w, state, next_ctr, next_words, 0, is_zk, is_batch)
+      },
+      _ => {
+        let (ok, val) = V7Primitives::v7_sample_canonical_base_step(pos, words);
+        match ok {
+          1 => { (val, words, pos + 1, ctr_w) },
+          _ => { ch_sample_base_rej(round_w, state, ctr_w, words, pos + 1, is_zk, is_batch) },
+        }
+      },
+    }
+  }
+
+  -- Sample one `GoldilocksExt5` challenge via exact canonical (`< p`) rejection
+  -- sampling over counter-mode squeeze blocks (`words[0..7]`, spilling to `ctr_w + 1, ...`
+  -- whenever non-canonical words `>= p` are encountered), matching `V7Challenger.sampleExt5`.
   fn ch_sample_ext5(round_w: U64, state: Digest64, ctr_w: U64, is_zk: Field, is_batch: Field) -> (Ext5, U64) {
-    let (words, next_ctr) = ch_sample8(round_w, state, ctr_w, is_zk, is_batch);
-    (V7Primitives::v7_ext5_from_squeeze_block(words), next_ctr)
+    let (w0, c0) = ch_sample8(round_w, state, ctr_w, is_zk, is_batch);
+    let (x0, w1, p1, c1) = ch_sample_base_rej(round_w, state, c0, w0, 0, is_zk, is_batch);
+    let (x1, w2, p2, c2) = ch_sample_base_rej(round_w, state, c1, w1, p1, is_zk, is_batch);
+    let (x2, w3, p3, c3) = ch_sample_base_rej(round_w, state, c2, w2, p2, is_zk, is_batch);
+    let (x3, w4, p4, c4) = ch_sample_base_rej(round_w, state, c3, w3, p3, is_zk, is_batch);
+    let (x4, _, _, c5) = ch_sample_base_rej(round_w, state, c4, w4, p4, is_zk, is_batch);
+    ([x0, x1, x2, x3, x4], c5)
   }
 
   -- Check a PoW grinding witness (`observeU64(nonce); low_bits == 0`).
@@ -197,13 +231,12 @@ module TranscriptV7 {
     let (words, _) = ch_sample8(r1, s1, UInt64::ZERO, is_zk, is_batch);
     let w0 = words[0];
     -- Low 28 bits of `w0` must be zero: `w0[0] == 0, w0[1] == 0, w0[2] == 0`,
-    -- and low 4 bits of `w0[3]` == 0 (`w0[3] = 16 * q` for some `q < 16`).
+    -- and `(w0[3] & 0x0F) == 0` (checked via `UInt8::and`, avoiding tautological field division).
     assert_eq!(UInt8::to_field(w0[0]), 0);
     assert_eq!(UInt8::to_field(w0[1]), 0);
     assert_eq!(UInt8::to_field(w0[2]), 0);
-    let b3 = UInt8::to_field(w0[3]);
-    let q = b3 / 16;
-    assert_eq!(q * 16, b3);
+    let low4 = UInt8::and(w0[3], UInt8::BYTE_15);
+    assert_eq!(UInt8::to_field(low4), 0);
     (r1, s1)
   }
 }

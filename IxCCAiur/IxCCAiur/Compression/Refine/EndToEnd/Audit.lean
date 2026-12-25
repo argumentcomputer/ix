@@ -126,7 +126,7 @@ namespace Refine.EndToEnd.Audit
 /-- info: 'WireBridge.AggrChildren.leafV_hypotheses_honest' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms WireBridge.AggrChildren.leafV_hypotheses_honest
-/-- info: 'WireBridge.AggrChildren.wholeVmAccepted_of_vmBatchNodeAccepted' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'WireBridge.AggrChildren.wholeVmAccepted_of_vmBatchNodeAccepted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms WireBridge.AggrChildren.wholeVmAccepted_of_vmBatchNodeAccepted
 /-- info: 'WireBridge.NativeRootConsumer.vmChildStatement_of_runnable_batch' depends on axioms: [propext,

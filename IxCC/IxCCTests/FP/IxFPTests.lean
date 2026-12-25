@@ -93,6 +93,34 @@ example : ¬ NaNRel (f := Format.binary64)
     (IEEEFloat.C.copysign (f := Format.binary64) 0x3FF0_0000_0000_0000#64 0xFFF8_0000_0000_0000#64) :=
   NaNRel.copysign_arg2_counterexample
 
+-- P0-3.1: x86 `SSE.min`/`SSE.max` non-congruence, sNaN non-quieting, & ±0.0 non-commutativity
+example : (X86Float.SSE.max Format.binary32 (0x7FC0_0000#32 : Bits Format.binary32) (0x0000_0000#32 : Bits Format.binary32)).1 =
+    (0x0000_0000#32 : Bits Format.binary32) :=
+  NaNRel.sse_max_erases_left_nan_f32
+example : (X86Float.SSE.min Format.binary32 (0x3F80_0000#32 : Bits Format.binary32) (0x7F80_0001#32 : Bits Format.binary32)).1 =
+    (0x7F80_0001#32 : Bits Format.binary32) :=
+  NaNRel.sse_min_preserves_right_sNaN_f32.1
+example : (X86Float.SSE.min Format.binary32 (0x3F80_0000#32 : Bits Format.binary32) (0x7F80_0001#32 : Bits Format.binary32)).1.isSNaN = true :=
+  NaNRel.sse_min_preserves_right_sNaN_f32.2
+example : (X86Float.SSE.min Format.binary32 (0x8000_0000#32 : Bits Format.binary32) (0x0000_0000#32 : Bits Format.binary32)).1 ≠
+    (X86Float.SSE.min Format.binary32 (0x0000_0000#32 : Bits Format.binary32) (0x8000_0000#32 : Bits Format.binary32)).1 :=
+  NaNRel.sse_min_signed_zero_noncomm_f32
+example : ¬ NaNRel (f := Format.binary32)
+    (X86Float.SSE.max Format.binary32 (0x7FC0_0000#32 : Bits Format.binary32) (0x0000_0000#32 : Bits Format.binary32)).1
+    (detMaxF32 (0x7FC0_0000#32 : Bits Format.binary32) (0x0000_0000#32 : Bits Format.binary32)) :=
+  NaNRel.detMaxF32_propagates_left_nan.2
+
+-- P0-3.1: Portable IEEE-754-2019 `detMin`/`detMax` propagate NaNs, quiet sNaNs, and commute on ±0.0
+example : detMinF32 (0x8000_0000#32 : Bits Format.binary32) (0x0000_0000#32 : Bits Format.binary32) =
+    detMinF32 (0x0000_0000#32 : Bits Format.binary32) (0x8000_0000#32 : Bits Format.binary32) :=
+  NaNRel.detMinF32_signed_zero_comm.1
+example : detMaxF32 (0x8000_0000#32 : Bits Format.binary32) (0x0000_0000#32 : Bits Format.binary32) =
+    detMaxF32 (0x0000_0000#32 : Bits Format.binary32) (0x8000_0000#32 : Bits Format.binary32) :=
+  NaNRel.detMaxF32_signed_zero_comm.1
+example : detMinF64 (0x8000_0000_0000_0000#64 : Bits Format.binary64) (0#64 : Bits Format.binary64) =
+    detMinF64 (0#64 : Bits Format.binary64) (0x8000_0000_0000_0000#64 : Bits Format.binary64) :=
+  NaNRel.detMinF64_signed_zero_comm.1
+
 /-! ## 2. `Environment` / `MXCSR = 0x1F80` -/
 
 example : Environment.x86Default.toMxcsr = 0x1F80 := by decide
@@ -113,6 +141,17 @@ private def assertTrue (label : String) (ok : Bool) : IO Unit := do
 private def assertNear32 (label : String) (actual expected maxUlp : UInt32) : IO Unit := do
   if !f32Near actual expected maxUlp then
     throw (IO.userError s!"FAIL {label}: got 0x{String.ofList (Nat.toDigits 16 actual.toNat)}, expected 0x{String.ofList (Nat.toDigits 16 expected.toNat)} (ulp={ulpDist32 actual expected} > {maxUlp})")
+
+-- P0-3.1: Executable checks on `detMin`/`detMax` (`F32` & `F64`)
+#eval show IO Unit from do
+  assertEq "detMaxF32(qNaN, +0.0)" (detMaxF32 0x7FC0_0000#32 0x0000_0000#32).toNat 0x7FC0_0000
+  assertEq "detMaxF32(+0.0, qNaN)" (detMaxF32 0x0000_0000#32 0x7FC0_0000#32).toNat 0x7FC0_0000
+  assertEq "detMinF32(1.0, sNaN)" (detMinF32 0x3F80_0000#32 0x7F80_0001#32).toNat 0x7FC0_0000
+  assertEq "detMinF32(1.0, sNaN).isSNaN" (detMinF32 0x3F80_0000#32 0x7F80_0001#32).isSNaN false
+  assertEq "detMinF32(-1.0, 1.0)" (detMinF32 0xBF80_0000#32 0x3F80_0000#32).toNat 0xBF80_0000
+  assertEq "detMaxF32(-1.0, 1.0)" (detMaxF32 0xBF80_0000#32 0x3F80_0000#32).toNat 0x3F80_0000
+  assertEq "detMinF64(1.0, sNaN)" (detMinF64 0x3FF0_0000_0000_0000#64 0x7FF0_0000_0000_0001#64).toNat 0x7FF8_0000_0000_0000
+  assertEq "detMaxF64(qNaN, +0.0)" (detMaxF64 0x7FF8_0000_0000_0000#64 0#64).toNat 0x7FF8_0000_0000_0000
 
 /-! ## 3. Error-Free `TwoSum` & `TwoProduct` (Elaboration-Time Check) -/
 
@@ -199,6 +238,34 @@ example : TensorDType.checkElemF64 false 0 0x7FF8_0000_0000_0000 = true := by de
 example : TensorDType.checkElemF64 false 0 0x7FF0_0000_0000_0001 = false := by decide -- sNaN rejected!
 example : TensorDType.checkElemF64 false 0 0xFFF8_0000_0000_0000 = false := by decide -- -qNaN rejected!
 
+-- P0-3.2: `WholeNetFiniteNoNaN` requires BOTH `FLAG_FINITE_ONLY` (0x01) + `FLAG_CANONICAL_QNAN` (0x02) == 0x03!
+example : TensorBlobFlags.checkTensorHeaderFinite 0x03 = true := by decide
+example : TensorBlobFlags.checkTensorHeaderFinite 0x02 = false := by decide -- canonicalQNaNOnly alone REJECTED!
+example : TensorBlobFlags.checkTensorHeaderFinite 0x01 = false := by decide -- finiteOnly alone REJECTED!
+example : TensorBlobFlags.checkTensorHeaderFinite 0x00 = false := by decide
+-- Exploit regression: flags = 0x02 with maxAbsBits = 1.0f MUST reject +∞, -∞, +qNaN, and 3.4e38f!
+example : TensorBlobFlags.checkWholeNetElemF32 0x02 0x3F80_0000 0x7F80_0000 = false := by decide -- +∞ rejected
+example : TensorBlobFlags.checkWholeNetElemF32 0x02 0x3F80_0000 0xFF80_0000 = false := by decide -- -∞ rejected
+example : TensorBlobFlags.checkWholeNetElemF32 0x02 0x3F80_0000 0x7FC0_0000 = false := by decide -- +qNaN rejected
+example : TensorBlobFlags.checkWholeNetElemF32 0x02 0x3F80_0000 0x7F7F_FFFF = false := by decide -- 3.4e38f rejected
+example : TensorBlobFlags.checkWholeNetElemF32 0x03 0x3F80_0000 0x3F80_0000 = true := by decide  -- 1.0f accepted
+example : TensorBlobFlags.checkWholeNetElemF32 0x03 0x3F80_0000 0x4000_0000 = false := by decide -- 2.0f > 1.0f rejected
+example : TensorBlobFlags.checkWholeNetElemF32 0x03 0x3F80_0000 0x7FC0_0000 = false := by decide -- +qNaN rejected
+example : TensorBlobFlags.checkWholeNetElemF64 0x02 0x3FF0_0000_0000_0000 0x7FF8_0000_0000_0000 = false := by decide
+example : TensorBlobFlags.checkWholeNetElemF64 0x03 0x3FF0_0000_0000_0000 0x3FF0_0000_0000_0000 = true := by decide
+
+-- P0-3.2: Branchless canonical egress helpers (`0xFFC0_0000 → 0x7FC0_0000`, identity on finite/±∞)
+example : canonicalizeEgressF32 0xFFC0_0000 = 0x7FC0_0000 := by decide -- x86 -qNaN -> +qNaN!
+example : canonicalizeEgressF32 0x7F80_0001 = 0x7FC0_0000 := by decide -- sNaN -> +qNaN!
+example : canonicalizeEgressF32 0xFFFF_FFFF = 0x7FC0_0000 := by decide -- neg payload qNaN -> +qNaN!
+example : canonicalizeEgressF32 0x7F80_0000 = 0x7F80_0000 := by decide -- +∞ unchanged
+example : canonicalizeEgressF32 0xFF80_0000 = 0xFF80_0000 := by decide -- -∞ unchanged
+example : canonicalizeEgressF32 0x8000_0000 = 0x8000_0000 := by decide -- -0.0 unchanged
+example : canonicalizeEgressF32 0x3F80_0000 = 0x3F80_0000 := by decide -- 1.0 unchanged
+example : canonicalizeEgressF64 0xFFF8_0000_0000_0000 = 0x7FF8_0000_0000_0000 := by decide
+example : canonicalizeEgressF64 0x7FF0_0000_0000_0001 = 0x7FF8_0000_0000_0000 := by decide
+example : canonicalizeEgressF64 0xBFF0_0000_0000_0000 = 0xBFF0_0000_0000_0000 := by decide
+
 /-! ## 7. Transcendentals vs IEEE-754 `F32` Reference Values (Elaboration-Time Check) -/
 
 #eval show IO Unit from do
@@ -234,22 +301,46 @@ example : TensorDType.checkElemF64 false 0 0xFFF8_0000_0000_0000 = false := by d
   assertNear32 "tanhf(-1)" (tanhf 0xBF80_0000) 0xBF42_F7D6 2
   assertEq "tanhf(20)" (tanhf 0x41A0_0000) 0x3F80_0000
 
-  -- siluf: 0 -> 0, 1 -> 0.7310586f, -100 -> -2700 * 2^-149 (no overflow), -200 -> -0.0f
+  -- siluf: 0 -> 0, 1 -> 0.7310586f, -100 -> -2700 * 2^-149 (no overflow), -200 -> -0.0f,
+  --        -∞ -> -0.0f (NOT -qNaN!), +∞ -> +∞, -1e30 -> -0.0f
   assertEq "siluf(0)" (siluf 0x0000_0000) 0x0000_0000
   assertNear32 "siluf(1)" (siluf 0x3F80_0000) 0x3F3B_26A8 2
   assertEq "siluf(-100)" (siluf 0xC2C8_0000) 0x8000_0A8C
   assertEq "siluf(-200)" (siluf 0xC348_0000) 0x8000_0000
+  assertEq "siluf(-∞)" (siluf 0xFF80_0000) 0x8000_0000
+  assertEq "siluf(+∞)" (siluf 0x7F80_0000) 0x7F80_0000
+  assertEq "siluf(-1e30)" (siluf 0xF1A1_B2C3) 0x8000_0000
 
-  -- geluf: 0 -> 0, 1 -> 0.841192f
+  -- geluf: 0 -> 0, 1 -> 0.841192f, negative tail free of cancellation, -∞ -> -0.0f, +∞ -> +∞
   assertEq "geluf(0)" (geluf 0x0000_0000) 0x0000_0000
   assertNear32 "geluf(1)" (geluf 0x3F80_0000) 0x3F57_585C 4
+  assertNear32 "geluf(-1)" (geluf 0xBF80_0000) 0xBE22_9E94 4
+  -- Negative-tail cancellation regression: at x = -5.0f, exact Hendrycks gelu(-5) ≈ -2.291798e-7f
+  -- (0xB476_147F); old `1 + tanhf(u)` lost >14 bits to catastrophic cancellation whereas
+  -- `x * exp(2u) / (1 + exp(2u))` stays within 16 ULP (matching `|2u| ≈ 16.9` F32 input rounding).
+  assertNear32 "geluf(-5)" (geluf 0xC0A0_0000) 0xB476_147F 16
+  -- At x = -10.0f, geluf(-10) is non-zero negative subnormal/normal (not prematurely clamped to 0!)
+  assertTrue "geluf(-10) non-zero negative" ((geluf 0xC120_0000) != 0x8000_0000 && ((geluf 0xC120_0000) &&& 0x8000_0000) != 0)
+  assertEq "geluf(-∞)" (geluf 0xFF80_0000) 0x8000_0000
+  assertEq "geluf(+∞)" (geluf 0x7F80_0000) 0x7F80_0000
+  assertEq "geluf(-1e20)" (geluf 0xE0AD_78EC) 0x8000_0000
+  assertEq "geluf(+1e20)" (geluf 0x60AD_78EC) 0x60AD_78EC
 
-  -- RoPE bounded-angle sinf/cosf
+  -- RoPE bounded-angle sinf/cosf & |θ| ≤ 65536.0f domain guard (`P1-3.3`)
   assertEq "ropeSinf(0)" (ropeSinf 0x0000_0000) 0x0000_0000
   assertEq "ropeCosf(0)" (ropeCosf 0x0000_0000) 0x3F80_0000
   assertNear32 "ropeSinf(1)" (ropeSinf 0x3F80_0000) 0x3F57_6AA4 2
   assertNear32 "ropeCosf(1)" (ropeCosf 0x3F80_0000) 0x3F0A_5140 2
   assertNear32 "ropeSinf(100)" (ropeSinf 0x42C8_0000) 0xBF01_A12E 4
   assertNear32 "ropeCosf(100)" (ropeCosf 0x42C8_0000) 0x3F5C_C0EE 4
+  -- Boundary: |θ| = 65536.0f (0x4780_0000) is IN domain (non-NaN), while > 65536.0f -> +qNaN!
+  assertTrue "ropeSinf(65536.0f) in-domain" ((ropeSinf 0x4780_0000) != 0x7FC0_0000)
+  assertTrue "ropeCosf(-65536.0f) in-domain" ((ropeCosf 0xC780_0000) != 0x7FC0_0000)
+  assertEq "ropeSinf(65536.004f) OOB -> +qNaN" (ropeSinf 0x4780_0001) 0x7FC0_0000
+  assertEq "ropeCosf(-65536.004f) OOB -> +qNaN" (ropeCosf 0xC780_0001) 0x7FC0_0000
+  assertEq "ropeSinf(2^64) OOB -> +qNaN" (ropeSinf 0x5F80_0000) 0x7FC0_0000
+  assertEq "ropeCosf(2^64) OOB -> +qNaN" (ropeCosf 0x5F80_0000) 0x7FC0_0000
+  assertEq "ropeSinf(+∞) -> +qNaN" (ropeSinf 0x7F80_0000) 0x7FC0_0000
+  assertEq "ropeCosf(-∞) -> +qNaN" (ropeCosf 0xFF80_0000) 0x7FC0_0000
 
 end IxCCTests.FP.IxFPTests

@@ -159,7 +159,7 @@ def ExtractedTree.rootWitness {Witness : Type} : ExtractedTree Witness → Witne
 
 /-- Generic predicate: every hash query justifying node `n₀` and all descendants up to depth `d`
 is recorded in Zhandry's compressed database `D : X → Option Y`. -/
-def TreePreimagesInDbGen {X Y Node : Type}
+def TreePreimagesInDbGen {X Y : Type*} {Node : Type}
     (childrenOf : (X → Option Y) → Node → List Node)
     (queriesOf : Node → List (X × Y))
     (D : X → Option Y) : Node → ℕ → Prop
@@ -177,14 +177,14 @@ abbrev TreePreimagesInDb {Node : Type}
   TreePreimagesInDbGen childrenOf queriesOf D n₀ d
 
 /-- Traverse a list with a partial extractor, returning `none` if any child fails. -/
-def mapMOption {α β : Type} (f : α → Option β) : List α → Option (List β)
+def mapMOption {α β : Type*} (f : α → Option β) : List α → Option (List β)
   | [] => some []
   | a :: rest =>
       match f a, mapMOption f rest with
       | some b, some bs => some (b :: bs)
       | _, _ => none
 
-theorem mapMOption_some_iff {α β : Type} {f : α → Option β} {xs : List α} :
+theorem mapMOption_some_iff {α β : Type*} {f : α → Option β} {xs : List α} :
     (∀ x ∈ xs, (f x).isSome = true) →
       ∃ ys : List β, mapMOption f xs = some ys ∧ ys.length = xs.length := by
   induction xs with
@@ -200,7 +200,7 @@ theorem mapMOption_some_iff {α β : Type} {f : α → Option β} {xs : List α}
 
 /-- Straight-line witness extractor over any compressed database `D : X → Option Y` (zero quantum
 rewinding, zero adversary invocation, pure total recursion on depth `d`). -/
-def extractFromDbGen {X Y Node Witness : Type}
+def extractFromDbGen {X Y : Type*} {Node Witness : Type}
     (extractNode : (X → Option Y) → Node → Option Witness)
     (childrenOf : (X → Option Y) → Node → List Node)
     (D : X → Option Y) : Node → ℕ → Option (ExtractedTree Witness)
@@ -223,7 +223,7 @@ def extract_from_db {Node Witness : Type}
 and `extractNode D n` succeeds whenever `queriesOf n` is recorded in `D`, extraction succeeds
 straight-line with zero rewinding and preserves child branching at every level. -/
 theorem extractFromDbGen_some_of_treePreimagesInDbGen
-    {X Y Node Witness : Type}
+    {X Y : Type*} {Node Witness : Type}
     (extractNode : (X → Option Y) → Node → Option Witness)
     (childrenOf : (X → Option Y) → Node → List Node)
     (queriesOf : Node → List (X × Y))
@@ -266,10 +266,77 @@ theorem extract_from_db_some_of_treePreimagesInDb
 def ExtractedTree.AllValid {Witness : Type} (ValidW : Witness → Prop) : ExtractedTree Witness → Prop
   | .node w ts => ValidW w ∧ ∀ t ∈ ts, t.AllValid ValidW
 
+/-- Flatten all `(query, answer)` pairs required to resolve adaptive node `n₀` and all its
+descendants up to depth `d` under database `D`. -/
+def treeQueryList {X Y : Type*} {Node : Type}
+    (childrenOf : (X → Option Y) → Node → List Node)
+    (queriesOf : Node → List (X × Y))
+    (D : X → Option Y) : Node → ℕ → List (X × Y)
+  | n, 0 => queriesOf n
+  | n, d + 1 =>
+      queriesOf n ++ (childrenOf D n).flatMap fun c =>
+        treeQueryList childrenOf queriesOf D c d
+
+/-- Exact dynamic number of oracle queries needed to resolve the adaptive multi-hop tree
+rooted at `n₀` up to depth `d` under `D`. -/
+def treeQueryCount {X Y : Type*} {Node : Type}
+    (childrenOf : (X → Option Y) → Node → List Node)
+    (queriesOf : Node → List (X × Y))
+    (D : X → Option Y) (n₀ : Node) (d : ℕ) : ℕ :=
+  (treeQueryList childrenOf queriesOf D n₀ d).length
+
+/-- `TreePreimagesInDbGen` holds iff every pair in `treeQueryList` is recorded in `D`. -/
+theorem treePreimagesInDbGen_iff_forall_mem_treeQueryList
+    {X Y : Type*} {Node : Type}
+    (childrenOf : (X → Option Y) → Node → List Node)
+    (queriesOf : Node → List (X × Y))
+    (D : X → Option Y) :
+    ∀ (d : ℕ) (n₀ : Node),
+      TreePreimagesInDbGen childrenOf queriesOf D n₀ d ↔
+        ∀ p ∈ treeQueryList childrenOf queriesOf D n₀ d, D p.1 = some p.2
+  | 0, _ => Iff.rfl
+  | d + 1, n₀ => by
+      simp only [TreePreimagesInDbGen, treeQueryList, List.mem_append, List.mem_flatMap]
+      constructor
+      · rintro ⟨hq, hch⟩ p (hp | ⟨c, hc, hpc⟩)
+        · exact hq p hp
+        · exact (treePreimagesInDbGen_iff_forall_mem_treeQueryList
+            childrenOf queriesOf D d c).mp (hch c hc) p hpc
+      · intro hall
+        refine ⟨fun p hp => hall p (Or.inl hp), fun c hc => ?_⟩
+        exact (treePreimagesInDbGen_iff_forall_mem_treeQueryList
+          childrenOf queriesOf D d c).mpr fun p hpc => hall p (Or.inr ⟨c, hc, hpc⟩)
+
+/-- Explicit split of verifier oracle queries `Nv = nvVerify + nvTreeResolve`, ensuring that
+dynamic tree-resolution queries across adaptive multi-hop trees (whose intermediate child
+digests are chosen by the adversary rather than fixed in static `targets`) are explicitly
+charged to the QROM collision/extraction query budget `Q + Nv`. -/
+structure V7VerifierQueryBudget where
+  /-- Oracle queries performed by the outer / root STARK verifier itself. -/
+  nvVerify : ℕ
+  /-- Dynamic tree-resolution oracle queries charged for walking all adaptive multi-hop
+  descendants up to depth `d` (`treeQueryCount ... ≤ nvTreeResolve`). -/
+  nvTreeResolve : ℕ
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Total verifier oracle query budget `nvVerify + nvTreeResolve`. -/
+def V7VerifierQueryBudget.total (b : V7VerifierQueryBudget) : ℕ :=
+  b.nvVerify + b.nvTreeResolve
+
+/-- Sound dynamic tree-resolution accounting at database `D`: the adaptive multi-hop tree
+rooted at `n₀` up to depth `d` uses at most `b.nvTreeResolve` oracle queries AND every query
+along that resolved tree is recorded in Zhandry's compressed database `D`. -/
+def DynamicTreeResolveAccounted {X Y : Type*} {Node : Type}
+    (childrenOf : (X → Option Y) → Node → List Node)
+    (queriesOf : Node → List (X × Y))
+    (b : V7VerifierQueryBudget) (D : X → Option Y) (n₀ : Node) (d : ℕ) : Prop :=
+  treeQueryCount childrenOf queriesOf D n₀ d ≤ b.nvTreeResolve ∧
+  TreePreimagesInDbGen childrenOf queriesOf D n₀ d
+
 /-- Straight-line extraction delivers `AllValid` whenever `D` satisfies no-flip and every extracted
 node witness is valid under `doomed` (contradicting any accepting witness-invalid node). -/
 theorem extractFromDbGen_allValid_of_no_flip
-    {Msg : Type*} {Chal : ℕ → Type*} {X Y Node Witness : Type}
+    {Msg : Type*} {Chal : ℕ → Type*} {X Y : Type*} {Node Witness : Type}
     {r : ℕ} {doomed : ∀ i, Transcript Msg Chal i → Prop}
     {decodeChal : X → Option (Σ i, Transcript Msg Chal i × Msg)}
     {extractChal : ∀ i, Y → Chal i}
@@ -281,9 +348,7 @@ theorem extractFromDbGen_allValid_of_no_flip
     (hnil : doomed 0 .nil)
     (hval : ∀ n w, extractNode D n = some w →
       (∃ i, ∃ t : Transcript Msg Chal i, i ≤ r ∧ DbSupports decodeChal extractChal D t ∧
-        (doomed i t → ValidW w)))
-    (hsup : ∀ n w, extractNode D n = some w →
-      ∀ c ∈ childrenOf D n, ∀ wc, extractNode D c = some wc → True) :
+        (doomed i t → ValidW w))) :
     ∀ (d : ℕ) (n₀ : Node) (t : ExtractedTree Witness),
       extractFromDbGen extractNode childrenOf D n₀ d = some t → t.AllValid ValidW
   | 0, n₀, t, ht => by
@@ -330,9 +395,37 @@ theorem extractFromDbGen_allValid_of_no_flip
                 subst hmr
                 rcases List.mem_cons.mp htc with rfl | hrest
                 · exact extractFromDbGen_allValid_of_no_flip extractNode childrenOf ValidW
-                    D hno hnil hval hsup d c tc hc
+                    D hno hnil hval d c tc hc
                 · exact ih tcs hr tc hrest
         exact hmem (childrenOf D n₀) ts hm
+
+/-- Combined straight-line extraction completeness + validity under `DynamicTreeResolveAccounted`:
+whenever `D` is flip-free and records all `≤ b.nvTreeResolve` queries of the adaptive tree rooted
+at `n₀` up to depth `d`, `extractFromDbGen` succeeds straight-line and every extracted node witness
+satisfies `ValidW`. -/
+theorem extractFromDbGen_allValid_of_dynamicTreeResolve
+    {Msg : Type*} {Chal : ℕ → Type*} {X Y : Type*} {Node Witness : Type}
+    {r : ℕ} {doomed : ∀ i, Transcript Msg Chal i → Prop}
+    {decodeChal : X → Option (Σ i, Transcript Msg Chal i × Msg)}
+    {extractChal : ∀ i, Y → Chal i}
+    (extractNode : (X → Option Y) → Node → Option Witness)
+    (childrenOf : (X → Option Y) → Node → List Node)
+    (queriesOf : Node → List (X × Y))
+    (ValidW : Witness → Prop)
+    (b : V7VerifierQueryBudget) (D : X → Option Y) (n₀ : Node) (d : ℕ)
+    (hacc : DynamicTreeResolveAccounted childrenOf queriesOf b D n₀ d)
+    (hex : ∀ D' n, (∀ p ∈ queriesOf n, D' p.1 = some p.2) → (extractNode D' n).isSome = true)
+    (hno : ¬ DbHasFlip r doomed decodeChal extractChal D)
+    (hnil : doomed 0 .nil)
+    (hval : ∀ n w, extractNode D n = some w →
+      (∃ i, ∃ t : Transcript Msg Chal i, i ≤ r ∧ DbSupports decodeChal extractChal D t ∧
+        (doomed i t → ValidW w))) :
+    ∃ t : ExtractedTree Witness,
+      extractFromDbGen extractNode childrenOf D n₀ d = some t ∧ t.AllValid ValidW := by
+  obtain ⟨t, ht⟩ := extractFromDbGen_some_of_treePreimagesInDbGen
+    extractNode childrenOf queriesOf hex D d n₀ hacc.2
+  exact ⟨t, ht, extractFromDbGen_allValid_of_no_flip extractNode childrenOf ValidW
+    D hno hnil hval d n₀ t ht⟩
 
 /-! ## 3. Unrecorded-Preimage Bounds (Quantum Compressed Oracle & Classical Post-Measurement) -/
 
@@ -997,7 +1090,208 @@ theorem v7_ep1_multihop_qrom_128
     sdoomedPinnedL_nil decodeChal extractChal hExtract obs hObs
     targets htarg hm_cap hV alg hO hN Forge hForge
 
+/-- **Adaptive Multi-Hop 128-Bit QROM-Q1 Soundness with Dynamic Tree-Resolve Query Accounting.**
+Instead of relying solely on a static pre-fixed `targets : Finset Digest64`, the verifier query
+budget `bq : V7VerifierQueryBudget` explicitly charges `bq.nvTreeResolve` dynamic tree-resolution
+queries into `Q + bq.total = Q + (bq.nvVerify + bq.nvTreeResolve)`. On every accepting state `s`
+satisfying `DynamicTreeResolveAccounted childrenOf queriesOf bq s.2 (rootOf s) d`, straight-line
+DB extraction `extractFromDbGen` succeeds and yields an `AllValid` tree unless `DbHasFlip` holds —
+discharging `hForge` completely with zero quantum rewinding and zero external extraction witness. -/
+theorem v7_adaptive_multihop_qrom_128
+    {Msg : Type*} {Chal : ℕ → Type*} [∀ i, Fintype (Chal i)]
+    {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
+    {Node Witness : Type}
+    {r : ℕ} {doomed : ∀ i, Transcript Msg Chal i → Prop}
+    {ε : ℕ → ℝ} {ε_rbr : ℝ}
+    (hsound : RbrSound r doomed ε) (hε : ∀ i < r, ε i ≤ ε_rbr) (hε0 : 0 ≤ ε_rbr)
+    (hε_v7 : ε_rbr ≤ (3 / 4 : ℝ) / 2 ^ 261)
+    (hnil : doomed 0 .nil)
+    (decodeChal : X → Option (Σ i, Transcript Msg Chal i × Msg))
+    (extractChal : ∀ i, Y → Chal i)
+    (hExtract : ∀ i (p : Chal i → Prop) (e : ℝ),
+      FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
+    (obs : X → Y → Option CertiFri.P3.Digest64)
+    (hObs : ∀ (x : X) (z : CertiFri.P3.Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card CertiFri.P3.Digest64 : ℝ)))
+    (targets : Finset CertiFri.P3.Digest64) {m_hops : ℕ}
+    (htarg : targets.card ≤ m_hops) (hm_cap : m_hops ≤ 2 ^ 250)
+    {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
+    (alg : QQueryAlgorithm (X × W) X Y)
+    (hO : ∀ k, alg.oracleU k = compressedOracle V)
+    {Q : ℕ} (bq : V7VerifierQueryBudget) (hN : Q + bq.total ≤ 2 ^ 128)
+    (extractNode : (X → Option Y) → Node → Option Witness)
+    (childrenOf : (X → Option Y) → Node → List Node)
+    (queriesOf : Node → List (X × Y))
+    (ValidW : Witness → Prop)
+    (rootOf : COState (X × W) X Y → Node) (d : ℕ)
+    (Accepts : COState (X × W) X Y → Prop)
+    (hTreeAcc : ∀ s, Accepts s →
+      DynamicTreeResolveAccounted childrenOf queriesOf bq s.2 (rootOf s) d)
+    (hex : ∀ D n, (∀ p ∈ queriesOf n, D p.1 = some p.2) → (extractNode D n).isSome = true)
+    (hval : ∀ s, Accepts s → ∀ n w, extractNode s.2 n = some w →
+      (∃ i, ∃ t : Transcript Msg Chal i, i ≤ r ∧ DbSupports decodeChal extractChal s.2 t ∧
+        (doomed i t → ValidW w)))
+    [DecidablePred (fun s : COState (X × W) X Y =>
+      Accepts s ∧ ¬ ∃ t : ExtractedTree Witness,
+        extractFromDbGen extractNode childrenOf s.2 (rootOf s) d = some t ∧ t.AllValid ValidW)] :
+    measProb (fun s : COState (X × W) X Y =>
+        Accepts s ∧ ¬ ∃ t : ExtractedTree Witness,
+          extractFromDbGen extractNode childrenOf s.2 (rootOf s) d = some t ∧ t.AllValid ValidW)
+        (runAlg alg (Q + bq.total)) ≤ ((Q + bq.total : ℝ) / 2 ^ 128) ^ 2 ∧
+      measProb (fun s : COState (X × W) X Y =>
+        Accepts s ∧ ¬ ∃ t : ExtractedTree Witness,
+          extractFromDbGen extractNode childrenOf s.2 (rootOf s) d = some t ∧ t.AllValid ValidW)
+        (runAlg alg (Q + bq.total)) < 1 := by
+  let _ : DecidablePred (V7MultiHopBad (W := W) r doomed decodeChal extractChal obs targets) :=
+    Classical.decPred _
+  have himp : ∀ s : COState (X × W) X Y,
+      (Accepts s ∧ ¬ ∃ t : ExtractedTree Witness,
+        extractFromDbGen extractNode childrenOf s.2 (rootOf s) d = some t ∧ t.AllValid ValidW) →
+      V7MultiHopBad (W := W) r doomed decodeChal extractChal obs targets s := by
+    rintro s ⟨hAcc, hFail⟩
+    by_contra hNotBad
+    have hNoFlip : ¬ DbHasFlip r doomed decodeChal extractChal s.2 :=
+      fun hf => hNotBad (Or.inl hf)
+    exact hFail (extractFromDbGen_allValid_of_dynamicTreeResolve
+      extractNode childrenOf queriesOf ValidW bq s.2 (rootOf s) d
+      (hTreeAcc s hAcc) hex hNoFlip hnil (hval s hAcc))
+  have hmono := measProb_mono himp (runAlg alg (Q + bq.total))
+  obtain ⟨hbnd, hlt1⟩ := v7_multiHopBad_bound_and_sub_one
+    hsound hε hε0 hε_v7 decodeChal extractChal hExtract obs hObs
+    targets htarg hm_cap hV alg hO hN
+  exact ⟨hmono.trans hbnd, lt_of_le_of_lt hmono hlt1⟩
+
+/-- **Quadratic decay for adaptive multi-hop QROM-Q1 soundness** with dynamic tree-resolve
+query accounting (`Q + (nvVerify + nvTreeResolve) ≤ 2 ^ (128 - s)`). -/
+theorem v7_adaptive_multihop_qrom_128_decay
+    {Msg : Type*} {Chal : ℕ → Type*} [∀ i, Fintype (Chal i)]
+    {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
+    {Node Witness : Type}
+    {r : ℕ} {doomed : ∀ i, Transcript Msg Chal i → Prop}
+    {ε : ℕ → ℝ} {ε_rbr : ℝ}
+    (hsound : RbrSound r doomed ε) (hε : ∀ i < r, ε i ≤ ε_rbr) (hε0 : 0 ≤ ε_rbr)
+    (hε_v7 : ε_rbr ≤ (3 / 4 : ℝ) / 2 ^ 261)
+    (hnil : doomed 0 .nil)
+    (decodeChal : X → Option (Σ i, Transcript Msg Chal i × Msg))
+    (extractChal : ∀ i, Y → Chal i)
+    (hExtract : ∀ i (p : Chal i → Prop) (e : ℝ),
+      FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
+    (obs : X → Y → Option CertiFri.P3.Digest64)
+    (hObs : ∀ (x : X) (z : CertiFri.P3.Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card CertiFri.P3.Digest64 : ℝ)))
+    (targets : Finset CertiFri.P3.Digest64) {m_hops : ℕ}
+    (htarg : targets.card ≤ m_hops) (hm_cap : m_hops ≤ 2 ^ 250)
+    {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
+    (alg : QQueryAlgorithm (X × W) X Y)
+    (hO : ∀ k, alg.oracleU k = compressedOracle V)
+    {s Q : ℕ} (bq : V7VerifierQueryBudget) (hs : s ≤ 128) (hN : Q + bq.total ≤ 2 ^ (128 - s))
+    (extractNode : (X → Option Y) → Node → Option Witness)
+    (childrenOf : (X → Option Y) → Node → List Node)
+    (queriesOf : Node → List (X × Y))
+    (ValidW : Witness → Prop)
+    (rootOf : COState (X × W) X Y → Node) (d : ℕ)
+    (Accepts : COState (X × W) X Y → Prop)
+    (hTreeAcc : ∀ st, Accepts st →
+      DynamicTreeResolveAccounted childrenOf queriesOf bq st.2 (rootOf st) d)
+    (hex : ∀ D n, (∀ p ∈ queriesOf n, D p.1 = some p.2) → (extractNode D n).isSome = true)
+    (hval : ∀ st, Accepts st → ∀ n w, extractNode st.2 n = some w →
+      (∃ i, ∃ t : Transcript Msg Chal i, i ≤ r ∧ DbSupports decodeChal extractChal st.2 t ∧
+        (doomed i t → ValidW w)))
+    [DecidablePred (fun st : COState (X × W) X Y =>
+      Accepts st ∧ ¬ ∃ t : ExtractedTree Witness,
+        extractFromDbGen extractNode childrenOf st.2 (rootOf st) d = some t ∧ t.AllValid ValidW)] :
+    measProb (fun st : COState (X × W) X Y =>
+        Accepts st ∧ ¬ ∃ t : ExtractedTree Witness,
+          extractFromDbGen extractNode childrenOf st.2 (rootOf st) d = some t ∧ t.AllValid ValidW)
+        (runAlg alg (Q + bq.total)) ≤ 1 / (2 : ℝ) ^ (2 * s) := by
+  have hN128 : Q + bq.total ≤ 2 ^ 128 :=
+    hN.trans (Nat.pow_le_pow_right (by norm_num) (Nat.sub_le _ _))
+  have hbase := (v7_adaptive_multihop_qrom_128 hsound hε hε0 hε_v7 hnil decodeChal extractChal
+    hExtract obs hObs targets htarg hm_cap hV alg hO bq hN128 extractNode childrenOf queriesOf
+    ValidW rootOf d Accepts hTreeAcc hex hval).1
+  refine hbase.trans ?_
+  have hNr : (Q + bq.total : ℝ) ≤ (2 : ℝ) ^ (128 - s) := by exact_mod_cast hN
+  calc ((Q + bq.total : ℝ) / 2 ^ 128) ^ 2
+      ≤ ((2 : ℝ) ^ (128 - s) / 2 ^ 128) ^ 2 :=
+        pow_le_pow_left₀ (by positivity) (div_le_div_of_nonneg_right hNr (by positivity)) 2
+    _ = 1 / (2 : ℝ) ^ (2 * s) := by
+        have hsplit : (2 : ℝ) ^ 128 = (2 : ℝ) ^ (128 - s) * (2 : ℝ) ^ s := by
+          rw [← pow_add, Nat.sub_add_cancel hs]
+        rw [hsplit, div_mul_eq_div_div, div_self (by positivity), one_div_pow, ← pow_mul, mul_comm s 2]
+
+/-- Combined adaptive QROM + post-measurement classical unrecorded-preimage bound:
+even if an adversary chooses intermediate child digests adaptively post-measurement without
+fixing them in `targets`, resolving them lazily contributes at most `1 / 2 ^ 512`, while all
+budgeted tree-resolution queries `bq.nvTreeResolve` are charged into `Q + bq.total`. -/
+theorem v7_adaptive_multihop_with_unrecorded_post_le
+    {Msg : Type*} {Chal : ℕ → Type*} [∀ i, Fintype (Chal i)]
+    {X W Y : Type*} [Fintype X] [DecidableEq X] [Fintype W] [Fintype Y] [Nonempty Y]
+    {X_post α β : Type} [DecidableEq X_post]
+    {Node Witness : Type}
+    {r : ℕ} {doomed : ∀ i, Transcript Msg Chal i → Prop}
+    {ε : ℕ → ℝ} {ε_rbr : ℝ}
+    (hsound : RbrSound r doomed ε) (hε : ∀ i < r, ε i ≤ ε_rbr) (hε0 : 0 ≤ ε_rbr)
+    (hε_v7 : ε_rbr ≤ (3 / 4 : ℝ) / 2 ^ 261)
+    (hnil : doomed 0 .nil)
+    (decodeChal : X → Option (Σ i, Transcript Msg Chal i × Msg))
+    (extractChal : ∀ i, Y → Chal i)
+    (hExtract : ∀ i (p : Chal i → Prop) (e : ℝ),
+      FractionLE p e → FractionLE (fun y => p (extractChal i y)) e)
+    (obs : X → Y → Option CertiFri.P3.Digest64)
+    (hObs : ∀ (x : X) (z : CertiFri.P3.Digest64),
+      FractionLE (fun y : Y => obs x y = some z) (1 / (Fintype.card CertiFri.P3.Digest64 : ℝ)))
+    (targets : Finset CertiFri.P3.Digest64) {m_hops : ℕ}
+    (htarg : targets.card ≤ m_hops) (hm_cap : m_hops ≤ 2 ^ 250)
+    {V : X → Y → QState W → QState W} (hV : ∀ x u, IsUnitary (V x u))
+    (alg : QQueryAlgorithm (X × W) X Y)
+    (hO : ∀ k, alg.oracleU k = compressedOracle V)
+    {Q : ℕ} (bq : V7VerifierQueryBudget) (hN : Q + bq.total ≤ 2 ^ 128)
+    (extractNode : (X → Option Y) → Node → Option Witness)
+    (childrenOf : (X → Option Y) → Node → List Node)
+    (queriesOf : Node → List (X × Y))
+    (ValidW : Witness → Prop)
+    (rootOf : COState (X × W) X Y → Node) (d : ℕ)
+    (Accepts : COState (X × W) X Y → Prop)
+    (hTreeAcc : ∀ st, Accepts st →
+      DynamicTreeResolveAccounted childrenOf queriesOf bq st.2 (rootOf st) d)
+    (hex : ∀ D n, (∀ p ∈ queriesOf n, D p.1 = some p.2) → (extractNode D n).isSome = true)
+    (hval : ∀ st, Accepts st → ∀ n w, extractNode st.2 n = some w →
+      (∃ i, ∃ t : Transcript Msg Chal i, i ≤ r ∧ DbSupports decodeChal extractChal st.2 t ∧
+        (doomed i t → ValidW w)))
+    [DecidablePred (fun st : COState (X × W) X Y =>
+      Accepts st ∧ ¬ ∃ t : ExtractedTree Witness,
+        extractFromDbGen extractNode childrenOf st.2 (rootOf st) d = some t ∧ t.AllValid ValidW)]
+    (E₀ : CertiFri.Oracle.OracleComp (fun _ : X_post => CertiFri.P3.Digest64) α)
+    (post : α → CertiFri.Oracle.Log (fun _ : X_post => CertiFri.P3.Digest64) →
+      CertiFri.Oracle.OracleComp (fun _ : X_post => CertiFri.P3.Digest64) β)
+    (P : α → CertiFri.Oracle.Log (fun _ : X_post => CertiFri.P3.Digest64) →
+      Sigma (fun _ : X_post => CertiFri.P3.Digest64) → Prop) :
+    measProb (fun st : COState (X × W) X Y =>
+        Accepts st ∧ ¬ ∃ t : ExtractedTree Witness,
+          extractFromDbGen extractNode childrenOf st.2 (rootOf st) d = some t ∧ t.AllValid ValidW)
+        (runAlg alg (Q + bq.total)) +
+      CertiFri.Oracle.OracleComp.prob (fun al l' =>
+        PairResolved P al.1 al.2 l' ∧ ¬ PairLogged P al.1 al.2)
+        (resolveWith E₀ post) [] ≤
+      ((Q + bq.total : ℝ) / 2 ^ 128) ^ 2 + 1 / (2 : ℝ) ^ 512 :=
+  add_le_add
+    (v7_adaptive_multihop_qrom_128 hsound hε hε0 hε_v7 hnil decodeChal extractChal hExtract
+      obs hObs targets htarg hm_cap hV alg hO bq hN extractNode childrenOf queriesOf ValidW
+      rootOf d Accepts hTreeAcc hex hval).1
+    (prob_unrecorded_preimages_v7_le E₀ post P)
+
 /-! ## 5. Non-Vacuity & Negative Controls -/
+
+/-- Negative control: an adaptive multi-hop tree whose dynamic query count exceeds
+`b.nvTreeResolve` fails `DynamicTreeResolveAccounted` (fail-closed budget accounting). -/
+theorem not_dynamicTreeResolveAccounted_of_underbudget
+    {X Y : Type*} {Node : Type}
+    (childrenOf : (X → Option Y) → Node → List Node)
+    (queriesOf : Node → List (X × Y))
+    (b : V7VerifierQueryBudget) (D : X → Option Y) (n₀ : Node) (d : ℕ)
+    (hunder : b.nvTreeResolve < treeQueryCount childrenOf queriesOf D n₀ d) :
+    ¬ DynamicTreeResolveAccounted childrenOf queriesOf b D n₀ d :=
+  fun h => Nat.not_le_of_gt hunder h.1
 
 /-- Polymorphic sanity check: `cdhz25_inner_lb3_query_floor` accepts any `lb = 3` preset with
 `numQueries ≥ 185` (including bumped `187`) and rejects `numQueries = 174`. -/

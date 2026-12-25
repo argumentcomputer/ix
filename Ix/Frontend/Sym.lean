@@ -395,8 +395,16 @@ def isBannedBidiOrControlCp (cp : Nat) : Bool :=
   (Nat.ble 0x2028 cp && Nat.ble cp 0x202E) ||
   -- Word joiner, invisible math ops, bidi isolates, deprecated format (U+2060..U+206F)
   (Nat.ble 0x2060 cp && Nat.ble cp 0x206F) ||
+  -- BMP Variation Selectors (U+FE00..U+FE0F, P1-2.2 confusable ban)
+  (Nat.ble 0xFE00 cp && Nat.ble cp 0xFE0F) ||
   -- BOM / ZWNBSP (U+FEFF) and interlinear annotation controls (U+FFF9..U+FFFB)
-  Nat.beq cp 0xFEFF || (Nat.ble 0xFFF9 cp && Nat.ble cp 0xFFFB)
+  Nat.beq cp 0xFEFF || (Nat.ble 0xFFF9 cp && Nat.ble cp 0xFFFB) ||
+  -- Musical Symbol invisible format controls (U+1D173..U+1D17A)
+  (Nat.ble 0x1D173 cp && Nat.ble cp 0x1D17A) ||
+  -- Plane-14 invisible Tag characters (U+E0000..U+E007F, P1-2.2)
+  (Nat.ble 0xE0000 cp && Nat.ble cp 0xE007F) ||
+  -- Plane-14 Supplementary Variation Selectors (U+E0100..U+E01EF, P1-2.2)
+  (Nat.ble 0xE0100 cp && Nat.ble cp 0xE01EF)
 
 /-- Strict RFC 3629 UTF-8 validation combined with the Pollack Defense 2 ban on
     bidirectional override/isolate controls and invisible/control characters.
@@ -439,7 +447,9 @@ def validateUtf8NoBidiOrControl : ByteList → Bool
           else Nat.ble 128 b1 && Nat.ble b1 191
         if ok1 && Nat.ble 128 b2 && Nat.ble b2 191 &&
            Nat.ble 128 b3 && Nat.ble b3 191 then
-          validateUtf8NoBidiOrControl r4
+          let cp := (b0 - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + (b3 - 128)
+          if isBannedBidiOrControlCp cp then false
+          else validateUtf8NoBidiOrControl r4
         else false
       | _ => false
     else

@@ -42,9 +42,11 @@ def byte : ExtDegree → UInt8
   | .fp5 => 5
   | .fp6 => 6
 
+/-- Strict Protocol `v7` wire decoder (`P1-2.3`): `multi-stark` `v7` implements
+quintic `Goldilocks^5` (`Fp[X] / (X^5 - 3)`) only, so wire byte `6` (`fp6`) is
+rejected fail-closed until `Fp^6` is implemented end-to-end. -/
 def ofByte? : UInt8 → Option ExtDegree
   | 5 => some .fp5
-  | 6 => some .fp6
   | _ => none
 
 /-- Binomial constant `w` in `Fp[X] / (X^d - w)`. -/
@@ -52,8 +54,9 @@ def binomialW : ExtDegree → Nat
   | .fp5 => 3
   | .fp6 => 7
 
-theorem ofByte_byte (e : ExtDegree) : ofByte? e.byte = some e := by
-  cases e <;> rfl
+theorem ofByte_fp5 : ofByte? ExtDegree.fp5.byte = some .fp5 := rfl
+
+theorem ofByte_fp6_rejected : ofByte? ExtDegree.fp6.byte = none := rfl
 
 end ExtDegree
 
@@ -105,14 +108,16 @@ def zkFixedOuterShape : Bool := true
 def isLockedPreset (p : V7Params) : Bool :=
   p == innerLb3Params || p == innerLb4Params || p == ep1Lb4Params
 
-/-- Check whether `p` satisfies the `CDHZ25` query floor for its `logBlowup`. -/
+/-- Check whether `p` satisfies the strict `CDHZ25` policy (`P1-2.3` Lean↔Rust parity):
+`capHeight == 0`, `commitPowBits == 0`, `queryPowBits == 28`, inner `lb = 3` (`q >= 187`),
+inner `lb = 4` (`q >= 142`), or Endpoint 1 `lb = 4` (`mla = 3, lfp = 8, q == 136`). -/
 def meetsCdhz25Floor (p : V7Params) : Bool :=
   p.capHeight == 0 &&
   p.commitPowBits == 0 &&
   p.queryPowBits == 28 &&
   ((p.logBlowup == 3 && p.maxLogArity == 1 && p.logFinalPolyLen == 0 && p.numQueries ≥ 187) ||
    (p.logBlowup == 4 && p.maxLogArity == 1 && p.logFinalPolyLen == 0 && p.numQueries ≥ 142) ||
-   (p.logBlowup == 4 && p.maxLogArity == 3 && p.logFinalPolyLen == 8 && p.numQueries ≥ 136))
+   (p.logBlowup == 4 && p.maxLogArity == 3 && p.logFinalPolyLen == 8 && p.numQueries == 136))
 
 /-- Validate a batch shard count against the `CDHZ25` cap (`1..4096` on `Fp^5` & `Fp^6`). -/
 def validBatchShards (ext : ExtDegree) (shards : Nat) : Bool :=
@@ -145,6 +150,17 @@ theorem batch_shard_bounds :
     validBatchShards .fp5 4097 = false ∧
     validBatchShards .fp6 4096 = true ∧
     validBatchShards .fp6 4097 = false := by
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Kernel-checked `P1-2.3` strict parity controls: rejects `extDegree = 6` on the wire,
+nonzero `commitPowBits` on inner presets, and off-preset `numQueries ≠ 136` on EP-1. -/
+theorem cdhz25_strict_policy_controls :
+    ExtDegree.ofByte? 5 = some .fp5 ∧
+    ExtDegree.ofByte? 6 = none ∧
+    meetsCdhz25Floor { innerLb3Params with commitPowBits := 1 } = false ∧
+    meetsCdhz25Floor { innerLb4Params with commitPowBits := 16 } = false ∧
+    meetsCdhz25Floor { ep1Lb4Params with numQueries := 135 } = false ∧
+    meetsCdhz25Floor { ep1Lb4Params with numQueries := 137 } = false := by
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-! Axiom audit fence. -/

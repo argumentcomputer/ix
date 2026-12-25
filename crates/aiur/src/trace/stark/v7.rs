@@ -45,14 +45,9 @@ use stark_key::{
 const V7_ROUND_BUDGET: u128 = 432_345_563_724_251_136;
 
 /// Maximum number of shards permitted in a Protocol `v7` / `v7-zk` batch on
-/// `Fp^5` (`CDHZ25` cap harmonized to `<= 4,096` shards with `+2`-bit union bound:
-/// inner `q = 187` / `142`).
+/// `Goldilocks^5` (`EXTENSION_DEGREE_V7 == 5`, `CDHZ25` cap harmonized to
+/// `<= 4,096` shards with `+2`-bit union bound: inner `q = 187` / `142`).
 const MAX_V7_BATCH_SHARDS: usize = 4_096;
-
-/// Maximum number of shards permitted in a Protocol `v7` / `v7-zk` batch on
-/// `Fp^6` (`CDHZ25` cap: `<= 4,096` shards).
-#[allow(dead_code)]
-const MAX_V7_BATCH_SHARDS_FP6: usize = 4_096;
 
 /// Worst-case Protocol `v7` / `v7-zk` Johnson list size across INNER (`L = 10`)
 /// and Endpoint 1 (`L = 14`), with `C(14, 2) = 91`.
@@ -178,8 +173,8 @@ fn v7_plain_prefix_len(nodes: &[Node<Val>]) -> usize {
 
 /// Admissible Protocol `v7` / `v7-zk` batch row budgets, enforcing the
 /// 128-bit QROM-Q1 `Goldilocks^5` pinning and LogUp round budgets
-/// (`V7_ROUND_BUDGET`). Note: the `CDHZ25` `<= 1,000` cap (`<= 4,096` on
-/// `Fp^6`) bounds shard count (`MAX_V7_BATCH_SHARDS`), not row count.
+/// (`V7_ROUND_BUDGET`). Note: the `CDHZ25` `<= 4,096`-shard cap bounds shard
+/// count (`MAX_V7_BATCH_SHARDS`), not row count.
 fn v7_row_budget(circuits: &[Circuit<Val>]) -> BatchRowBudget {
   let len = MIN_MESSAGE_LEN.max(v7_max_lookup_len(circuits));
   let rows = (V7_ROUND_BUDGET / V7_MAX_PINNED_PAIRS)
@@ -365,9 +360,10 @@ fn check_v7_inputs_before_system_new(
 /// Fail-closed Aiur preamble validation for Protocol `v7` and `v7-zk` proofs
 /// (mirroring `batch::validate_preamble_with` plus `check_shard_htensor_cap`
 /// and Protocol `v7` QROM-Q1 admission checks):
-/// - enforces shard count `1..=65536`, and requires `headers.len() == 1`
-///   whenever any circuit in `system.circuits` is an unsegmented `<ROM:w>`
-///   circuit (preventing cross-shard ROM equivocation at `base_addr = 0`);
+/// - enforces shard count `1..=4,096` (`MAX_V7_BATCH_SHARDS`), and requires
+///   `headers.len() == 1` whenever any circuit in `system.circuits` is an
+///   unsegmented `<ROM:w>` circuit (preventing cross-shard ROM equivocation at
+///   `base_addr = 0`);
 /// - verifies `preamble.headers[*].claims` matches expected `claims` exactly;
 /// - rejects inactive fixed/preprocessed tables and height mismatches;
 /// - enforces `min_log_degree <= log_degree <= v7_effective_max_log_degree`
@@ -1527,6 +1523,47 @@ mod tests {
     // Binary shape limit rejects 8-ary EP1 parameters.
     assert!(
       V7Parameters::EP1_DEFAULT.check_with_shape(ShapeLimits::BINARY).is_err()
+    );
+    // Strict P1-2.3 parity: `cpow == 0` on all presets and exact `q == 136` on EP-1.
+    assert!(
+      V7Parameters {
+        commit_proof_of_work_bits: 1,
+        ..V7Parameters::INNER_DEFAULT
+      }
+      .check()
+      .is_err()
+    );
+    assert!(
+      V7Parameters {
+        commit_proof_of_work_bits: 16,
+        ..V7Parameters::INNER_DEFAULT
+      }
+      .check()
+      .is_err()
+    );
+    let inner_lb4 = V7Parameters {
+      log_blowup: 4,
+      num_queries: stark_key::security::V7_INNER_LB4_NUM_QUERIES,
+      ..V7Parameters::INNER_DEFAULT
+    };
+    inner_lb4.check().unwrap();
+    assert!(
+      V7Parameters { commit_proof_of_work_bits: 1, ..inner_lb4 }
+        .check()
+        .is_err()
+    );
+    assert!(
+      V7Parameters { num_queries: 137, ..V7Parameters::EP1_DEFAULT }
+        .check()
+        .is_err()
+    );
+    assert!(
+      V7Parameters {
+        commit_proof_of_work_bits: 1,
+        ..V7Parameters::EP1_DEFAULT
+      }
+      .check()
+      .is_err()
     );
   }
 

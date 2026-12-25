@@ -1397,6 +1397,7 @@ theorem innerV6_keyOk_fixedKeygenFieldBase_stdQro61_5 :
     (Ix.Cert.MultiStark.Pinned.aiurProfile key).bounds hbl hqn hqpow hadm hpinOk hmainOk
     hT hfslots hslots (hcpow.trans hwidth) (by omega) hwidth hAdvU hψ0 hQ hNv attempt
 
+set_option maxRecDepth 8192 in
 /-- Strict sub-unit (`< 1`) `61.5`-bit corollary for `innerV6_keyOk_fixedKeygenFieldBase_stdQro61_5`. -/
 theorem innerV6_keyOk_fixedKeygenFieldBase_stdQro61_5_sub_one :
     (1 / (Fintype.card
@@ -1562,6 +1563,7 @@ theorem ixVm2p23_4096sh_fixedKeygenFieldBase_stdQro64_uncond :
     hT hpreH hk hC hZ hβ hγ hpin hshape.hNp hfslots hslots hcommit hquery hwidth
     hAdvU hψ0 hQ hNv attempt
 
+set_option maxRecDepth 8192 in
 /-- Strict sub-unit (`< 1`) `64.0`-bit corollary for
 `ixVm2p23_4096sh_fixedKeygenFieldBase_stdQro64_uncond`. -/
 theorem ixVm2p23_4096sh_fixedKeygenFieldBase_stdQro64_uncond_sub_one :

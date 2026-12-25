@@ -725,11 +725,11 @@ end Controls
 #guard_msgs (whitespace := lax) in
 #print axioms not_rangeClosed_of_shape12
 
-/-- info: 'Refine.Aggr.FixedTraversalControls.not_joinOk_of_nonAdjacent' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Refine.Aggr.FixedTraversalControls.not_joinOk_of_nonAdjacent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms not_joinOk_of_nonAdjacent
 
-/-- info: 'Refine.Aggr.FixedTraversalControls.not_joinOk_of_batchDigest_mismatch' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Refine.Aggr.FixedTraversalControls.not_joinOk_of_batchDigest_mismatch' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms not_joinOk_of_batchDigest_mismatch
 
@@ -737,7 +737,7 @@ end Controls
 #guard_msgs (whitespace := lax) in
 #print axioms not_rangeClosed_of_nonAdjacent_join
 
-/-- info: 'Refine.Aggr.FixedTraversalControls.not_rangeLeaf_of_inverted_interval' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Refine.Aggr.FixedTraversalControls.not_rangeLeaf_of_inverted_interval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms not_rangeLeaf_of_inverted_interval
 

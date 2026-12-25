@@ -1083,9 +1083,19 @@ def verifyForbiddenOuterEnvVars : Array (String × String) := #[
   ("IX_TILING2_OUTER_DIR", "--outer-vk / --outer-meta (ix dev verify only)")
 ]
 
+/-- Ambient path and default-binding environment variables forbidden on release verification
+paths (`P1-2.4`): release `ix verify` must not silently redirect checkout root, artifact
+cache, or default binding proof path via ambient environment variables. -/
+def verifyForbiddenPathEnvVars : Array (String × String) := #[
+  ("IX_DEFAULT_BINDING_PROOF", "--binding-proof"),
+  ("IX_AIUR_CACHE", "--ixvm-compiled / --aggr-artifact / --ixvm-vk / --aggr-vk"),
+  ("IX_ROOT", "--ixvm-compiled / --aggr-artifact / --ixvm-vk / --aggr-vk")
+]
+
 /-- All trust-affecting environment variables forbidden on release verification paths. -/
 def verifyForbiddenEnvVars : Array (String × String) :=
-  verifyForbiddenIxvmEnvVars ++ verifyForbiddenFrontendEnvVars ++ verifyForbiddenOuterEnvVars
+  verifyForbiddenIxvmEnvVars ++ verifyForbiddenFrontendEnvVars ++
+  verifyForbiddenOuterEnvVars ++ verifyForbiddenPathEnvVars
 
 /-- Whether an explicit CLI custom IxVM artifact or verifying-key flag was supplied
 (`--ixvm-compiled`, `--aiur-artifact`, or `--ixvm-vk`), ignoring environment variables. -/
@@ -1139,6 +1149,7 @@ def rejectVerifyEnvVarsWith (p : Cli.Parsed) (getEnv : String → IO (Option Str
     rejectEnvVarListWith getEnv verifyForbiddenVerifierEnvVars
   rejectEnvVarListWith getEnv verifyForbiddenProverRuntimeEnvVars
   rejectEnvVarListWith getEnv verifyForbiddenOuterEnvVars
+  rejectEnvVarListWith getEnv verifyForbiddenPathEnvVars
   unless verifyAllowsFrontendEnvOverrides p do
     rejectEnvVarListWith getEnv verifyForbiddenFrontendEnvVars
 
@@ -2786,7 +2797,8 @@ when `pinned?` is `none`. Fails closed on missing object, BLAKE3 digest mismatch
 wrong bundled claim, or proof verification failure. -/
 def verifyPinnedDefaultBinding {Sys : Type} (ixvmKey : ByteArray)
     (system : Sys) (verifyOne : Sys → Ixon.Proof → IO Unit)
-    (pinned? : Option Address) (explicitPath? : Option String := none) :
+    (pinned? : Option Address) (explicitPath? : Option String := none)
+    (allowEnvFallback : Bool := false) :
     IO (Option Address) := do
   let some pinnedDigest := pinned? | return none
   let defaultTable ← IO.ofExcept Ix.Kernel.Reader.defaultTableAddress
@@ -2795,7 +2807,9 @@ def verifyPinnedDefaultBinding {Sys : Type} (ixvmKey : ByteArray)
     return some defaultTable
   let source? ← match explicitPath? with
     | some p => pure (some p)
-    | none => IO.getEnv "IX_DEFAULT_BINDING_PROOF"
+    | none =>
+      if allowEnvFallback then IO.getEnv "IX_DEFAULT_BINDING_PROOF"
+      else pure none
   let bytes ← match source? with
     | some path =>
       if ← System.FilePath.pathExists path then

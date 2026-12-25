@@ -1489,6 +1489,81 @@ def findBannedAutoImplicits (scope : ScopeSnapshot) (modIdx : ModuleIndex)
   let (boundAfterParams, autoNames1) := scanParams initBound [] paramGroups
   scanAutoImplicitStx scope modIdx env 64 boundAfterParams optTypeNode autoNames1
 
+/-- Pollack Defense 1 (`P1-2.2`): scan ANY top-level declaration (`def`, `theorem`, `abbrev`,
+    `opaque`, `axiom`, `instance`, `inductive`, `structure`, `class`) — including constructor
+    signatures of `inductive` and `extends` / field types of `structure`/`class` — for
+    unbound auto-implicit identifiers. -/
+def findBannedAutoImplicitsInDecl (decl : ModuleDecl) (modIdx : ModuleIndex)
+    (env : IxElabEnv) : List Ix.Name :=
+  let cmd := decl.stx
+  let k := Syntax.getKind cmd
+  let rec decodeList : List Stx → List ParsedBinderGroup
+    | [] => []
+    | b :: rest => decodeBinderNode b :: decodeList rest
+  let rec collectVarBound (s : NameSet) : List ParsedBinderGroup → NameSet
+    | [] => s
+    | g :: rest => collectVarBound (insertNameListSet s g.names.toList) rest
+  let rec scanParams (bSet : NameSet) (a : List Ix.Name) : List ParsedBinderGroup → NameSet × List Ix.Name
+    | [] => (bSet, a)
+    | g :: rest =>
+      let a' := match g.typeStx? with
+        | some ts => scanAutoImplicitStx decl.scope modIdx env 64 bSet ts a
+        | none => a
+      scanParams (insertNameListSet bSet g.names.toList) a' rest
+  let rec scanCtors (paramBound : NameSet) (acc : List Ix.Name) : List Stx → List Ix.Name
+    | [] => acc
+    | ctorStx :: rest =>
+      let cGroups := decodeList (Syntax.getArgs (Syntax.getArg ctorStx 2)).toList
+      let cOptTy := Syntax.getArg ctorStx 4
+      let (bAfterCtor, acc1) := scanParams paramBound acc cGroups
+      let acc2 := scanAutoImplicitStx decl.scope modIdx env 64 bAfterCtor cOptTy acc1
+      scanCtors paramBound acc2 rest
+  let rec collectIdNames : List Stx → List Ix.Name
+    | [] => []
+    | idStx :: rest => Syntax.getId idStx :: collectIdNames rest
+  let rec scanFields (curBound : NameSet) (acc : List Ix.Name) : List Stx → List Ix.Name
+    | [] => acc
+    | item :: rest =>
+      if Syntax.isOfKind item SyntaxKind.ctorDecl then
+        let cGroups := decodeList (Syntax.getArgs (Syntax.getArg item 2)).toList
+        let cOptTy := Syntax.getArg item 4
+        let (bAfterCtor, acc1) := scanParams curBound acc cGroups
+        let acc2 := scanAutoImplicitStx decl.scope modIdx env 64 bAfterCtor cOptTy acc1
+        scanFields curBound acc2 rest
+      else
+        let firstAtom := Syntax.getAtomVal (Syntax.getArg item 0)
+        let isBrack := firstAtom == (str% "(") || firstAtom == (str% "{")
+        let idsNode := if isBrack then Syntax.getArg item 2 else Syntax.getArg item 1
+        let tyStx := if isBrack then Syntax.getArg item 5 else Syntax.getArg item 4
+        let acc1 := scanAutoImplicitStx decl.scope modIdx env 64 curBound tyStx acc
+        let nextBound := insertNameListSet curBound (collectIdNames (Syntax.getArgs idsNode).toList)
+        scanFields nextBound acc1 rest
+  let varGroups := decodeList decl.scope.varBinders.toList
+  let rawParamGroups := decodeList (Syntax.getArgs (Syntax.getArg cmd 4)).toList
+  if k == SyntaxKind.defDecl || k == SyntaxKind.theoremDecl ||
+     k == SyntaxKind.abbrevDecl || k == SyntaxKind.opaqueDecl ||
+     k == SyntaxKind.axiomDecl || k == SyntaxKind.instanceDecl then
+    let optTypeNode := Syntax.getArg cmd 6
+    findBannedAutoImplicits decl.scope modIdx env varGroups rawParamGroups optTypeNode
+  else if k == SyntaxKind.inductiveDecl then
+    let optTypeNode := Syntax.getArg cmd 6
+    let ctorsNode := Syntax.getArg cmd 7
+    let initBound := collectVarBound NameSet.empty varGroups
+    let (boundAfterParams, acc1) := scanParams initBound [] rawParamGroups
+    let acc2 := scanAutoImplicitStx decl.scope modIdx env 64 boundAfterParams optTypeNode acc1
+    scanCtors boundAfterParams acc2 (Syntax.getArgs ctorsNode).toList
+  else if k == SyntaxKind.structureDecl || k == SyntaxKind.classDecl then
+    let extendsNode := Syntax.getArg cmd 5
+    let optTypeNode := Syntax.getArg cmd 7
+    let fieldsOrCtorsNode := Syntax.getArg cmd 9
+    let initBound := collectVarBound NameSet.empty varGroups
+    let (boundAfterParams, acc1) := scanParams initBound [] rawParamGroups
+    let acc2 := scanAutoImplicitStx decl.scope modIdx env 64 boundAfterParams extendsNode acc1
+    let acc3 := scanAutoImplicitStx decl.scope modIdx env 64 boundAfterParams optTypeNode acc2
+    scanFields boundAfterParams acc3 (Syntax.getArgs fieldsOrCtorsNode).toList
+  else
+    []
+
 /-- Pollack Defense 1: strict variant that always forbids auto-implicit parameter insertion. -/
 def collectAutoImplicitGroupsStrict : List ParsedBinderGroup := []
 

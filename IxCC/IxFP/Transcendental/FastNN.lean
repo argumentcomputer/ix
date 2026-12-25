@@ -42,7 +42,8 @@ private def fOne : UInt32 := 0x3F80_0000         -- 1.0f
 private def fTwo : UInt32 := 0x4000_0000         -- 2.0f
 private def fNegTwo : UInt32 := 0xC000_0000      -- -2.0f
 private def fInf : UInt32 := 0x7F80_0000         -- +∞
-private def fQNaN : UInt32 := 0x7FC0_0000        -- canonical +qNaN
+private def fNegInf : UInt32 := 0xFF80_0000      -- -∞
+def fQNaN : UInt32 := 0x7FC0_0000        -- canonical +qNaN
 
 /-- Exact `2^k` as `F32` for `-126 ≤ k ≤ 127` (normal power of two). -/
 @[inline] def pow2f (k : Int) : UInt32 :=
@@ -195,30 +196,59 @@ def tanhf (x : UInt32) : UInt32 :=
     let den := add32v fOne e
     (div32v num den) ||| sign
 
-/-! ## `siluf` & `geluf` -/
+/-! ## `siluf` & `geluf` (Stable Negative Tail & `±∞` Guards, `P1-3.3`) -/
 
-/-- Overflow-free deterministic `siluf(x) = x * sigmoid(x)`. -/
+/-- Overflow-free deterministic `siluf(x) = x * sigmoid(x)`:
+* `NaN ↦ +qNaN` (`0x7FC0_0000`)
+* `-∞ ↦ -0.0f` (`0x8000_0000`, avoiding `(-∞) * 0 = -qNaN`), `+∞ ↦ +∞`
+* `x < 0`: computes `(x * expf(x)) / (1 + expf(x))` (overflow-free, preserves subnormal mantissa)
+* `x ≥ 0`: computes `x / (1 + expf(-x))`. -/
 def siluf (x : UInt32) : UInt32 :=
   if (x &&& 0x7FFF_FFFF) > 0x7F80_0000 then fQNaN
+  else if x == fNegInf then fNegZero
+  else if x == fInf then fInf
   else
     let ax := x &&& 0x7FFF_FFFF
-    let p := expf (ax ||| 0x8000_0000)  -- expf(-|x|), never overflows!
+    let p := expf (ax ||| 0x8000_0000)  -- expf(-|x|) ∈ [0, 1], never overflows!
     let den := add32v fOne p
-    let sig := if (x &&& 0x8000_0000) != 0 then div32v p den else div32v fOne den
-    mul32v x sig
+    if (x &&& 0x8000_0000) != 0 then
+      div32v (mul32v x p) den
+    else
+      div32v x den
 
 private def geluSqrt2OverPi : UInt32 := 0x3F4C_422A  -- sqrt(2/π) = 0.79788458f
 private def geluCoeff       : UInt32 := 0x3D37_2713  -- 0.044715f
+private def geluSatBound    : UInt32 := 0x4160_0000  -- 14.0f (|2u| > 218 > 104: exp(-2|u|) == 0 in F32)
 
-/-- Deterministic Hendrycks `geluf(x) = 0.5 * x * (1 + tanhf(sqrt(2/π) * (x + 0.044715 * x^3)))`. -/
+/-- Cancellation-free, overflow-free deterministic Hendrycks
+`geluf(x) = 0.5 * x * (1 + tanh(sqrt(2/π) * (x + 0.044715 * x^3)))`:
+* `NaN ↦ +qNaN` (`0x7FC0_0000`), `-∞ ↦ -0.0f` (`0x8000_0000`), `+∞ ↦ +∞`
+* `x < 0`: uses the algebraically exact cancellation-free negative-tail identity
+  `x * exp(2u) / (1 + exp(2u))` (`u ≤ 0`, zero `1 + (-1)` cancellation, and short-circuits
+  `|x| ≥ 14.0f` to `-0.0f` before squaring so large finite `x` never overflows `x^2`)
+* `x ≥ 0`: short-circuits `x ≥ 14.0f` to `x` (where `tanh(u) = 1.0f` to full `F32` precision)
+  and evaluates `0.5 * x * (1 + tanhf(u))` on `[0, 14)`. -/
 def geluf (x : UInt32) : UInt32 :=
-  if (x &&& 0x7FFF_FFFF) > 0x7F80_0000 then fQNaN
+  let ax := x &&& 0x7FFF_FFFF
+  if ax > 0x7F80_0000 then fQNaN
+  else if x == fNegInf then fNegZero
+  else if x == fInf then fInf
+  else if (x &&& 0x8000_0000) != 0 then
+    if ax ≥ geluSatBound then fNegZero
+    else
+      let x2 := mul32v x x
+      let inner := fma32v geluCoeff x2 fOne
+      let u := mul32v geluSqrt2OverPi (mul32v x inner)
+      let e := expf (mul32v fTwo u)  -- exp(2u) ∈ [0, 1], never overflows, zero cancellation!
+      div32v (mul32v x e) (add32v fOne e)
   else
-    let x2 := mul32v x x
-    let inner := fma32v geluCoeff x2 fOne
-    let arg := mul32v geluSqrt2OverPi (mul32v x inner)
-    let t := tanhf arg
-    mul32v (mul32v fHalf x) (add32v fOne t)
+    if ax ≥ geluSatBound then x
+    else
+      let x2 := mul32v x x
+      let inner := fma32v geluCoeff x2 fOne
+      let u := mul32v geluSqrt2OverPi (mul32v x inner)
+      let t := tanhf u
+      mul32v (mul32v fHalf x) (add32v fOne t)
 
 /-! ## Bounded-Angle `RoPE` `sinf` / `cosf` (3-part Cody-Waite `π/2`, zero Payne-Hanek!) -/
 
@@ -270,9 +300,15 @@ Returns `(quadrant mod 4, r ∈ [-π/4, π/4])` without Payne-Hanek. -/
   let r := sub32v r (mul32v qf pio2_3)
   ((q.emod 4).toNat, r)
 
-/-- Bounded-angle pure-Lean `RoPE` `sinf` (`pos < L_max`, no Payne-Hanek). -/
+/-- Explicit bounded-angle domain limit `|θ| ≤ 65536.0f` (`0x4780_0000`), matching
+the 16-bit exactness window of 3-part Cody-Waite `pio2_{1,2,3}` (`P1-3.3`).
+Any angle with `|θ| > 65536.0f` (including `±∞`, `NaN`, and `cvttss2si`-overflowing
+angles `|θ| > 2^63`) fails closed deterministically to canonical `+qNaN` (`0x7FC0_0000`). -/
+def ropeMaxAngleBits : UInt32 := 0x4780_0000  -- 65536.0f
+
+/-- Bounded-angle pure-Lean `RoPE` `sinf` (`|θ| ≤ 65536.0f`, no Payne-Hanek). -/
 def ropeSinf (theta : UInt32) : UInt32 :=
-  if (theta &&& 0x7FFF_FFFF) ≥ 0x7F80_0000 then fQNaN
+  if (theta &&& 0x7FFF_FFFF) > ropeMaxAngleBits then fQNaN
   else
     let (quad, r) := ropeReduce theta
     match quad with
@@ -281,9 +317,9 @@ def ropeSinf (theta : UInt32) : UInt32 :=
     | 2 => neg32 (sinKernel r)
     | _ => neg32 (cosKernel r)
 
-/-- Bounded-angle pure-Lean `RoPE` `cosf` (`pos < L_max`, no Payne-Hanek). -/
+/-- Bounded-angle pure-Lean `RoPE` `cosf` (`|θ| ≤ 65536.0f`, no Payne-Hanek). -/
 def ropeCosf (theta : UInt32) : UInt32 :=
-  if (theta &&& 0x7FFF_FFFF) ≥ 0x7F80_0000 then fQNaN
+  if (theta &&& 0x7FFF_FFFF) > ropeMaxAngleBits then fQNaN
   else
     let (quad, r) := ropeReduce theta
     match quad with

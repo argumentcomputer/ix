@@ -338,7 +338,376 @@ theorem checkElemF64_noSNaN (finiteOnly : Bool) (maxAbsBits : UInt64) (w : UInt6
       unfold Bits.isSNaN
       simp [IEEEFloat.decode_eq_decodeFields, IEEEFloat.decodeFields, hbeq, hfr0, Value.isSNaN, Value.cls]
 
+/-- Accepted `F64` elements with `finiteOnly = true` are strictly finite (not NaN, not Inf). -/
+theorem checkElemF64_finite (maxAbsBits : UInt64) (w : UInt64)
+    (h : checkElemF64 true maxAbsBits w = true) :
+    (bitsOfUInt64 w).isFinite = true := by
+  unfold checkElemF64 at h
+  rw [bexp64_eq_mask] at h
+  cases hbe : (bitsOfUInt64 w).bexp == Format.binary64.maxBExp
+  · have hbne : (bitsOfUInt64 w).bexp ≠ Format.binary64.maxBExp := beq_eq_false_iff_ne.mp hbe
+    unfold Bits.isFinite
+    simp [IEEEFloat.decode_eq_decodeFields, IEEEFloat.decodeFields, hbne, Value.isFinite]
+  · simp only [hbe, ite_true] at h
+    split at h <;> simp at h
+
+/-- Accepted `F32` elements with `finiteOnly = true` satisfy `(w &&& 0x7FFF_FFFF).toUInt64 ≤ maxAbsBits`. -/
+theorem checkElemF32_maxAbs (maxAbsBits : UInt64) (w : UInt32)
+    (h : checkElemF32 true maxAbsBits w = true) :
+    (w &&& 0x7FFF_FFFF).toUInt64 ≤ maxAbsBits := by
+  unfold checkElemF32 at h
+  split at h
+  · split at h <;> simp at h
+  · simpa using h
+
+/-- Accepted `F64` elements with `finiteOnly = true` satisfy `(w &&& 0x7FFF_FFFF_FFFF_FFFF) ≤ maxAbsBits`. -/
+theorem checkElemF64_maxAbs (maxAbsBits : UInt64) (w : UInt64)
+    (h : checkElemF64 true maxAbsBits w = true) :
+    (w &&& 0x7FFF_FFFF_FFFF_FFFF) ≤ maxAbsBits := by
+  unfold checkElemF64 at h
+  split at h
+  · split at h <;> simp at h
+  · simpa using h
+
 end TensorDType
+
+/-! ## `TensorBlobFlags` (`0xE9 14`) & `WholeNetFiniteNoNaN` Admission (`P0-3.2`) -/
+
+namespace TensorBlobFlags
+
+/-- `TensorBlobV1` (`0xE9 14`) header bit `0x01`: every element is finite and `|x| ≤ maxAbsBits`. -/
+def FLAG_FINITE_ONLY : UInt8 := 0x01
+
+/-- `TensorBlobV1` (`0xE9 14`) header bit `0x02`: any NaN must be canonical `+qNaN`. -/
+def FLAG_CANONICAL_QNAN : UInt8 := 0x02
+
+/-- Mandatory combined header flag mask (`0x03`) for `WholeNetFiniteNoNaN` admission:
+both `FLAG_FINITE_ONLY` (`0x01`) AND `FLAG_CANONICAL_QNAN` (`0x02`) must be set so
+`±∞`, `+qNaN`, and out-of-range finite weights can NEVER slip past `maxAbsBits`. -/
+def wholeNetFiniteFlags : UInt8 := FLAG_FINITE_ONLY ||| FLAG_CANONICAL_QNAN
+
+@[inline] def finiteOnly (flags : UInt8) : Bool :=
+  (flags &&& FLAG_FINITE_ONLY) != 0
+
+@[inline] def canonicalQNaNOnly (flags : UInt8) : Bool :=
+  (flags &&& FLAG_CANONICAL_QNAN) != 0
+
+/-- Required header flag gate for `WholeNetFiniteNoNaN`: `(flags &&& 0x03) == 0x03`. -/
+@[inline] def checkTensorHeaderFinite (flags : UInt8) : Bool :=
+  (flags &&& wholeNetFiniteFlags) == wholeNetFiniteFlags
+
+theorem checkTensorHeaderFinite_iff (flags : UInt8) :
+    checkTensorHeaderFinite flags = true ↔
+      finiteOnly flags = true ∧ canonicalQNaNOnly flags = true := by
+  have h03 : (flags &&& wholeNetFiniteFlags).toNat = flags.toNat % 4 := by
+    rw [UInt8.toNat_and]
+    exact Nat.and_two_pow_sub_one_eq_mod flags.toNat 2
+  have h01 : (flags &&& FLAG_FINITE_ONLY).toNat = flags.toNat % 2 := by
+    rw [UInt8.toNat_and]
+    exact Nat.and_two_pow_sub_one_eq_mod flags.toNat 1
+  have h02 : (flags &&& FLAG_CANONICAL_QNAN).toNat = ((flags.toNat / 2) % 2) * 2 := by
+    rw [UInt8.toNat_and]
+    change flags.toNat &&& 2 = ((flags.toNat / 2) % 2) * 2
+    apply Nat.eq_of_testBit_eq; intro i
+    rw [Nat.testBit_and]
+    cases i with
+    | zero =>
+      have h1 : (2 : Nat).testBit 0 = false := rfl
+      have h2 : (((flags.toNat / 2) % 2) * 2).testBit 0 = false := by
+        rw [Nat.testBit, Nat.shiftRight_zero, Nat.and_comm, Nat.and_one_is_mod]
+        have : (((flags.toNat / 2) % 2) * 2) % 2 = 0 := by omega
+        rw [this]; rfl
+      rw [h1, h2, Bool.and_false]
+    | succ k =>
+      cases k with
+      | zero =>
+        have h1 : (2 : Nat).testBit 1 = true := rfl
+        rw [h1, Bool.and_true, Nat.testBit, Nat.testBit,
+            Nat.shiftRight_eq_div_pow, Nat.shiftRight_eq_div_pow, Nat.pow_one]
+        have hd : (((flags.toNat / 2) % 2) * 2) / 2 = (flags.toNat / 2) % 2 := by omega
+        rw [hd, Nat.and_comm 1, Nat.and_comm 1, Nat.and_one_is_mod, Nat.and_one_is_mod, Nat.mod_mod]
+      | succ m =>
+        have h1 : (2 : Nat).testBit (m + 2) = false := by
+          rw [Nat.testBit, Nat.shiftRight_eq_div_pow]
+          have hpow : 2 ^ 2 ≤ 2 ^ (m + 2) := Nat.pow_le_pow_right (by decide) (by omega)
+          have hlt : 2 < 2 ^ (m + 2) := by omega
+          rw [Nat.div_eq_of_lt hlt]; rfl
+        have h2 : (((flags.toNat / 2) % 2) * 2).testBit (m + 2) = false := by
+          rw [Nat.testBit, Nat.shiftRight_eq_div_pow]
+          have hpow : 2 ^ 2 ≤ 2 ^ (m + 2) := Nat.pow_le_pow_right (by decide) (by omega)
+          have hlt : ((flags.toNat / 2) % 2) * 2 < 2 ^ (m + 2) := by omega
+          rw [Nat.div_eq_of_lt hlt]; rfl
+        rw [h1, h2, Bool.and_false]
+  have hEq3 : ((flags &&& wholeNetFiniteFlags) == wholeNetFiniteFlags) = true ↔ flags.toNat % 4 = 3 := by
+    rw [beq_iff_eq]
+    constructor
+    · intro h; have := congrArg UInt8.toNat h; rw [h03] at this; exact this
+    · intro h; apply UInt8.toNat_inj.mp; rw [h03]; exact h
+  have hNe01 : ((flags &&& FLAG_FINITE_ONLY) != 0) = true ↔ flags.toNat % 2 ≠ 0 := by
+    simp only [bne_iff_ne, ne_eq]
+    constructor
+    · intro h hz; apply h; apply UInt8.toNat_inj.mp; rw [h01]; exact hz
+    · intro h heq; apply h; have := congrArg UInt8.toNat heq; rw [h01] at this; exact this
+  have hNe02 : ((flags &&& FLAG_CANONICAL_QNAN) != 0) = true ↔ ((flags.toNat / 2) % 2) * 2 ≠ 0 := by
+    simp only [bne_iff_ne, ne_eq]
+    constructor
+    · intro h hz; apply h; apply UInt8.toNat_inj.mp; rw [h02]; exact hz
+    · intro h heq; apply h; have := congrArg UInt8.toNat heq; rw [h02] at this; exact this
+  unfold checkTensorHeaderFinite finiteOnly canonicalQNaNOnly
+  rw [hEq3, hNe01, hNe02]
+  omega
+
+/-- `checkTensorHeaderFinite flags = true` proves BOTH `finiteOnly flags = true` AND
+`canonicalQNaNOnly flags = true`. -/
+theorem checkTensorHeaderFinite_implies_both (flags : UInt8)
+    (h : checkTensorHeaderFinite flags = true) :
+    finiteOnly flags = true ∧ canonicalQNaNOnly flags = true :=
+  (checkTensorHeaderFinite_iff flags).mp h
+
+/-- Negative control: `flags = 0x02` (`canonicalQNaNOnly` without `FLAG_FINITE_ONLY`) is rejected! -/
+theorem checkTensorHeaderFinite_rejects_qnanOnly :
+    checkTensorHeaderFinite FLAG_CANONICAL_QNAN = false := by decide
+
+/-- Negative control: `flags = 0x01` (`FLAG_FINITE_ONLY` without `FLAG_CANONICAL_QNAN`) is rejected! -/
+theorem checkTensorHeaderFinite_rejects_finiteOnlyAlone :
+    checkTensorHeaderFinite FLAG_FINITE_ONLY = false := by decide
+
+/-- `WholeNetFiniteNoNaN` gated `F32` element admission (header flags + element check). -/
+@[inline] def checkWholeNetElemF32 (flags : UInt8) (maxAbsBits : UInt64) (w : UInt32) : Bool :=
+  checkTensorHeaderFinite flags && TensorDType.checkElemF32 (finiteOnly flags) maxAbsBits w
+
+/-- `WholeNetFiniteNoNaN` gated `F64` element admission (header flags + element check). -/
+@[inline] def checkWholeNetElemF64 (flags : UInt8) (maxAbsBits : UInt64) (w : UInt64) : Bool :=
+  checkTensorHeaderFinite flags && TensorDType.checkElemF64 (finiteOnly flags) maxAbsBits w
+
+/-- Any `F32` element admitted by `checkWholeNetElemF32` is strictly finite, non-NaN,
+non-Inf, non-sNaN, and bounded by `maxAbsBits` (and header has both flags `0x03`). -/
+theorem checkWholeNetElemF32_spec (flags : UInt8) (maxAbsBits : UInt64) (w : UInt32)
+    (h : checkWholeNetElemF32 flags maxAbsBits w = true) :
+    finiteOnly flags = true ∧
+    canonicalQNaNOnly flags = true ∧
+    (bitsOfUInt32 w).isFinite = true ∧
+    (bitsOfUInt32 w).isNaN = false ∧
+    (bitsOfUInt32 w).isInf = false ∧
+    (w &&& 0x7FFF_FFFF).toUInt64 ≤ maxAbsBits := by
+  unfold checkWholeNetElemF32 at h
+  rw [Bool.and_eq_true] at h
+  have ⟨hf, hc⟩ := checkTensorHeaderFinite_implies_both flags h.1
+  have he := h.2
+  rw [hf] at he
+  have hfin := TensorDType.checkElemF32_finite maxAbsBits w he
+  have hmax := TensorDType.checkElemF32_maxAbs maxAbsBits w he
+  exact ⟨hf, hc, hfin,
+    Bits.isNaN_eq_false_of_isFinite hfin,
+    Bits.isInf_eq_false_of_isFinite hfin,
+    hmax⟩
+
+/-- Any `F64` element admitted by `checkWholeNetElemF64` is strictly finite, non-NaN,
+non-Inf, non-sNaN, and bounded by `maxAbsBits` (and header has both flags `0x03`). -/
+theorem checkWholeNetElemF64_spec (flags : UInt8) (maxAbsBits : UInt64) (w : UInt64)
+    (h : checkWholeNetElemF64 flags maxAbsBits w = true) :
+    finiteOnly flags = true ∧
+    canonicalQNaNOnly flags = true ∧
+    (bitsOfUInt64 w).isFinite = true ∧
+    (bitsOfUInt64 w).isNaN = false ∧
+    (bitsOfUInt64 w).isInf = false ∧
+    (w &&& 0x7FFF_FFFF_FFFF_FFFF) ≤ maxAbsBits := by
+  unfold checkWholeNetElemF64 at h
+  rw [Bool.and_eq_true] at h
+  have ⟨hf, hc⟩ := checkTensorHeaderFinite_implies_both flags h.1
+  have he := h.2
+  rw [hf] at he
+  have hfin := TensorDType.checkElemF64_finite maxAbsBits w he
+  have hmax := TensorDType.checkElemF64_maxAbs maxAbsBits w he
+  exact ⟨hf, hc, hfin,
+    Bits.isNaN_eq_false_of_isFinite hfin,
+    Bits.isInf_eq_false_of_isFinite hfin,
+    hmax⟩
+
+end TensorBlobFlags
+
+/-! ## Branchless Canonical Egress NaN Normalization (`P0-3.2`) -/
+
+/-- Branchless `F32` egress canonicalizer: maps EVERY `NaN` (including x86 negative
+indefinite `0xFFC0_0000`, signaling NaNs, and payload NaNs) to canonical `+qNaN`
+(`0x7FC0_0000`), leaving every non-NaN value bit-for-bit identical. -/
+@[inline] def canonicalizeEgressF32 (w : UInt32) : UInt32 :=
+  if (w &&& 0x7FFF_FFFF) > 0x7F80_0000 then f32CanonicalQNaN else w
+
+/-- Branchless `F64` egress canonicalizer: maps EVERY `NaN` (including x86 negative
+indefinite `0xFFF8_0000_0000_0000`, signaling NaNs, and payload NaNs) to canonical `+qNaN`
+(`0x7FF8_0000_0000_0000`), leaving every non-NaN value bit-for-bit identical. -/
+@[inline] def canonicalizeEgressF64 (w : UInt64) : UInt64 :=
+  if (w &&& 0x7FFF_FFFF_FFFF_FFFF) > 0x7FF0_0000_0000_0000 then f64CanonicalQNaN else w
+
+private theorem f32_abs_gt_inf_iff_isNaN (w : UInt32) :
+    ((w &&& 0x7FFF_FFFF) > 0x7F80_0000) ↔ (bitsOfUInt32 w).isNaN = true := by
+  have hmod : (w &&& 0x7FFF_FFFF).toNat = w.toNat % 2 ^ 31 := by
+    rw [UInt32.toNat_and]; exact Nat.and_two_pow_sub_one_eq_mod w.toNat 31
+  have hbe : (bitsOfUInt32 w).bexp = (w.toNat / 2 ^ 23) % 2 ^ 8 := rfl
+  have hfr : (bitsOfUInt32 w).frac = w.toNat % 2 ^ 23 := rfl
+  have hsplit : w.toNat % 2 ^ 31 = ((w.toNat / 2 ^ 23) % 2 ^ 8) * 2 ^ 23 + w.toNat % 2 ^ 23 := by
+    omega
+  have hgt : ((w &&& 0x7FFF_FFFF) > 0x7F80_0000) ↔ (w &&& 0x7FFF_FFFF).toNat > 0x7F80_0000 := by
+    exact UInt32.lt_iff_toNat_lt
+  rw [hgt, hmod, hsplit]
+  unfold Bits.isNaN
+  rw [IEEEFloat.decode_eq_decodeFields, IEEEFloat.decodeFields]
+  have hmax : Format.binary32.maxBExp = 255 := rfl
+  rw [hmax, hbe, hfr]
+  have hblt : (w.toNat / 2 ^ 23) % 2 ^ 8 < 256 := Nat.mod_lt _ (by decide)
+  have hflt : w.toNat % 2 ^ 23 < 2 ^ 23 := Nat.mod_lt _ (by decide)
+  split
+  · rename_i hbeq
+    split
+    · rename_i hfr0
+      simp [Value.isNaN, hbeq, hfr0]
+    · rename_i hfrne
+      simp only [Value.isNaN, iff_true]
+      omega
+  · rename_i hbne
+    simp only [Value.isNaN, Bool.false_eq_true, iff_false]
+    omega
+
+private theorem f64_abs_gt_inf_iff_isNaN (w : UInt64) :
+    ((w &&& 0x7FFF_FFFF_FFFF_FFFF) > 0x7FF0_0000_0000_0000) ↔ (bitsOfUInt64 w).isNaN = true := by
+  have hmod : (w &&& 0x7FFF_FFFF_FFFF_FFFF).toNat = w.toNat % 2 ^ 63 := by
+    rw [UInt64.toNat_and]; exact Nat.and_two_pow_sub_one_eq_mod w.toNat 63
+  have hbe : (bitsOfUInt64 w).bexp = (w.toNat / 2 ^ 52) % 2 ^ 11 := rfl
+  have hfr : (bitsOfUInt64 w).frac = w.toNat % 2 ^ 52 := rfl
+  have hsplit : w.toNat % 2 ^ 63 = ((w.toNat / 2 ^ 52) % 2 ^ 11) * 2 ^ 52 + w.toNat % 2 ^ 52 := by
+    omega
+  have hgt : ((w &&& 0x7FFF_FFFF_FFFF_FFFF) > 0x7FF0_0000_0000_0000) ↔
+      (w &&& 0x7FFF_FFFF_FFFF_FFFF).toNat > 0x7FF0_0000_0000_0000 := by
+    exact UInt64.lt_iff_toNat_lt
+  rw [hgt, hmod, hsplit]
+  unfold Bits.isNaN
+  rw [IEEEFloat.decode_eq_decodeFields, IEEEFloat.decodeFields]
+  have hmax : Format.binary64.maxBExp = 2047 := rfl
+  rw [hmax, hbe, hfr]
+  have hblt : (w.toNat / 2 ^ 52) % 2 ^ 11 < 2048 := Nat.mod_lt _ (by decide)
+  have hflt : w.toNat % 2 ^ 52 < 2 ^ 52 := Nat.mod_lt _ (by decide)
+  split
+  · rename_i hbeq
+    split
+    · rename_i hfr0
+      simp [Value.isNaN, hbeq, hfr0]
+    · rename_i hfrne
+      simp only [Value.isNaN, iff_true]
+      omega
+  · rename_i hbne
+    simp only [Value.isNaN, Bool.false_eq_true, iff_false]
+    omega
+
+/-- On any non-NaN `F32` value (finite or `±∞`), `canonicalizeEgressF32` is the identity. -/
+theorem canonicalizeEgressF32_eq_of_not_isNaN (w : UInt32)
+    (h : (bitsOfUInt32 w).isNaN = false) :
+    canonicalizeEgressF32 w = w := by
+  unfold canonicalizeEgressF32
+  have hnot : ¬((w &&& 0x7FFF_FFFF) > 0x7F80_0000) := by
+    intro hgt; have := (f32_abs_gt_inf_iff_isNaN w).mp hgt; rw [h] at this; cases this
+  simp [hnot]
+
+/-- Under `WholeNetFiniteNoNaN`, `canonicalizeEgressF32` is the exact identity (0 instructions!). -/
+theorem canonicalizeEgressF32_eq_of_finite (w : UInt32)
+    (h : (bitsOfUInt32 w).isFinite = true) :
+    canonicalizeEgressF32 w = w :=
+  canonicalizeEgressF32_eq_of_not_isNaN w (Bits.isNaN_eq_false_of_isFinite h)
+
+/-- On any `F32` NaN (including x86 `-qNaN` `0xFFC0_0000` and all `sNaN`s),
+`canonicalizeEgressF32` emits canonical `+qNaN` (`0x7FC0_0000`). -/
+theorem canonicalizeEgressF32_of_isNaN (w : UInt32)
+    (h : (bitsOfUInt32 w).isNaN = true) :
+    canonicalizeEgressF32 w = f32CanonicalQNaN := by
+  unfold canonicalizeEgressF32
+  have hgt : (w &&& 0x7FFF_FFFF) > 0x7F80_0000 := (f32_abs_gt_inf_iff_isNaN w).mpr h
+  simp [hgt]
+
+theorem canonicalizeEgressF32_nanRel (w : UInt32) :
+    NaNRel (bitsOfUInt32 w) (bitsOfUInt32 (canonicalizeEgressF32 w)) := by
+  cases hn : (bitsOfUInt32 w).isNaN
+  · rw [canonicalizeEgressF32_eq_of_not_isNaN w hn]; exact NaNRel.refl _
+  · rw [canonicalizeEgressF32_of_isNaN w hn]
+    exact Or.inr ⟨hn, by decide⟩
+
+/-- Cross-ISA determinism theorem: any two `~_qNaN`-equivalent `F32` outputs
+(e.g. x86 `0xFFC0_0000` vs ARM/RISC-V/FastNN `0x7FC0_0000`) canonicalize to
+BIT-IDENTICAL `UInt32` egress words! -/
+theorem canonicalizeEgressF32_congr_nanRel {a b : UInt32}
+    (h : NaNRel (bitsOfUInt32 a) (bitsOfUInt32 b)) :
+    canonicalizeEgressF32 a = canonicalizeEgressF32 b := by
+  cases ha : (bitsOfUInt32 a).isNaN
+  · have hab : bitsOfUInt32 a = bitsOfUInt32 b := h.eq_of_not_isNaN ha
+    have heq : a = b := by
+      rw [← uint32OfBits_bitsOfUInt32 a, ← uint32OfBits_bitsOfUInt32 b, hab]
+    rw [heq]
+  · have hb : (bitsOfUInt32 b).isNaN = true := h.isNaN_eq ▸ ha
+    rw [canonicalizeEgressF32_of_isNaN a ha, canonicalizeEgressF32_of_isNaN b hb]
+
+theorem canonicalizeEgressF32_noSNaN (w : UInt32) :
+    noSNaN (bitsOfUInt32 (canonicalizeEgressF32 w)) := by
+  cases hn : (bitsOfUInt32 w).isNaN
+  · rw [canonicalizeEgressF32_eq_of_not_isNaN w hn]
+    exact Bits.isSNaN_of_not_isNaN hn
+  · rw [canonicalizeEgressF32_of_isNaN w hn]
+    exact f32CanonicalQNaN_not_isSNaN
+
+theorem canonicalizeEgressF32_x86_default :
+    canonicalizeEgressF32 0xFFC0_0000 = f32CanonicalQNaN := by decide
+
+/-- On any non-NaN `F64` value (finite or `±∞`), `canonicalizeEgressF64` is the identity. -/
+theorem canonicalizeEgressF64_eq_of_not_isNaN (w : UInt64)
+    (h : (bitsOfUInt64 w).isNaN = false) :
+    canonicalizeEgressF64 w = w := by
+  unfold canonicalizeEgressF64
+  have hnot : ¬((w &&& 0x7FFF_FFFF_FFFF_FFFF) > 0x7FF0_0000_0000_0000) := by
+    intro hgt; have := (f64_abs_gt_inf_iff_isNaN w).mp hgt; rw [h] at this; cases this
+  simp [hnot]
+
+/-- Under `WholeNetFiniteNoNaN`, `canonicalizeEgressF64` is the exact identity (0 instructions!). -/
+theorem canonicalizeEgressF64_eq_of_finite (w : UInt64)
+    (h : (bitsOfUInt64 w).isFinite = true) :
+    canonicalizeEgressF64 w = w :=
+  canonicalizeEgressF64_eq_of_not_isNaN w (Bits.isNaN_eq_false_of_isFinite h)
+
+/-- On any `F64` NaN (including x86 `-qNaN` `0xFFF8_0000_0000_0000` and all `sNaN`s),
+`canonicalizeEgressF64` emits canonical `+qNaN` (`0x7FF8_0000_0000_0000`). -/
+theorem canonicalizeEgressF64_of_isNaN (w : UInt64)
+    (h : (bitsOfUInt64 w).isNaN = true) :
+    canonicalizeEgressF64 w = f64CanonicalQNaN := by
+  unfold canonicalizeEgressF64
+  have hgt : (w &&& 0x7FFF_FFFF_FFFF_FFFF) > 0x7FF0_0000_0000_0000 :=
+    (f64_abs_gt_inf_iff_isNaN w).mpr h
+  simp [hgt]
+
+theorem canonicalizeEgressF64_nanRel (w : UInt64) :
+    NaNRel (bitsOfUInt64 w) (bitsOfUInt64 (canonicalizeEgressF64 w)) := by
+  cases hn : (bitsOfUInt64 w).isNaN
+  · rw [canonicalizeEgressF64_eq_of_not_isNaN w hn]; exact NaNRel.refl _
+  · rw [canonicalizeEgressF64_of_isNaN w hn]
+    exact Or.inr ⟨hn, by decide⟩
+
+theorem canonicalizeEgressF64_congr_nanRel {a b : UInt64}
+    (h : NaNRel (bitsOfUInt64 a) (bitsOfUInt64 b)) :
+    canonicalizeEgressF64 a = canonicalizeEgressF64 b := by
+  cases ha : (bitsOfUInt64 a).isNaN
+  · have hab : bitsOfUInt64 a = bitsOfUInt64 b := h.eq_of_not_isNaN ha
+    have heq : a = b := by
+      rw [← uint64OfBits_bitsOfUInt64 a, ← uint64OfBits_bitsOfUInt64 b, hab]
+    rw [heq]
+  · have hb : (bitsOfUInt64 b).isNaN = true := h.isNaN_eq ▸ ha
+    rw [canonicalizeEgressF64_of_isNaN a ha, canonicalizeEgressF64_of_isNaN b hb]
+
+theorem canonicalizeEgressF64_noSNaN (w : UInt64) :
+    noSNaN (bitsOfUInt64 (canonicalizeEgressF64 w)) := by
+  cases hn : (bitsOfUInt64 w).isNaN
+  · rw [canonicalizeEgressF64_eq_of_not_isNaN w hn]
+    exact Bits.isSNaN_of_not_isNaN hn
+  · rw [canonicalizeEgressF64_of_isNaN w hn]
+    exact f64CanonicalQNaN_not_isSNaN
+
+theorem canonicalizeEgressF64_x86_default :
+    canonicalizeEgressF64 0xFFF8_0000_0000_0000 = f64CanonicalQNaN := by decide
 
 end Bridge
 end IxFP
