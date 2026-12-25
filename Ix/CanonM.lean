@@ -974,6 +974,119 @@ def chunks (arr : Array α) (chunkSize : Nat) : Array (Array α) := Id.run do
     let const' ← canonConst const
     pure (name', const')).run initState
 
+/-- State for collecting unique `Lean.Name` pointers from a slice of constants
+without allocating `Ix.Expr` nodes. -/
+private structure NameScanState where
+  names : HashMap USize Lean.Name := {}
+  levels : Std.HashSet USize := {}
+  exprs : Std.HashSet USize := {}
+
+private abbrev NameScanM := StateT NameScanState Id
+
+private def scanName (n : Lean.Name) : NameScanM Unit := do
+  let ptr := leanNamePtr n
+  modify fun s =>
+    if s.names.contains ptr then s
+    else { s with names := s.names.insert ptr n }
+
+private def scanLevel : Lean.Level → NameScanM Unit
+  | .zero => pure ()
+  | l => do
+    let ptr := leanLevelPtr l
+    let seen ← modifyGet fun s =>
+      if s.levels.contains ptr then (true, s)
+      else (false, { s with levels := s.levels.insert ptr })
+    if seen then return
+    match l with
+    | .zero => pure ()
+    | .succ x => scanLevel x
+    | .max x y | .imax x y => scanLevel x; scanLevel y
+    | .param n => scanName n
+    | .mvar n => scanName n.name
+
+private def scanDataValue : Lean.DataValue → NameScanM Unit
+  | .ofName n => scanName n
+  | _ => pure ()
+
+private def scanExpr : Lean.Expr → NameScanM Unit
+  | .bvar _ | .lit _ => pure ()
+  | e => do
+    let ptr := leanExprPtr e
+    let seen ← modifyGet fun s =>
+      if s.exprs.contains ptr then (true, s)
+      else (false, { s with exprs := s.exprs.insert ptr })
+    if seen then return
+    match e with
+    | .bvar _ | .lit _ => pure ()
+    | .fvar x => scanName x.name
+    | .mvar x => scanName x.name
+    | .sort u => scanLevel u
+    | .const n us => scanName n; us.forM scanLevel
+    | .app f a => scanExpr f; scanExpr a
+    | .lam n t b _ => scanName n; scanExpr t; scanExpr b
+    | .forallE n t b _ => scanName n; scanExpr t; scanExpr b
+    | .letE n t v b _ => scanName n; scanExpr t; scanExpr v; scanExpr b
+    | .mdata d x =>
+      d.entries.forM fun (n, v) => do scanName n; scanDataValue v
+      scanExpr x
+    | .proj s _ x => scanName s; scanExpr x
+
+private def scanConstVal (cv : Lean.ConstantVal) : NameScanM Unit := do
+  scanName cv.name
+  cv.levelParams.forM scanName
+  scanExpr cv.type
+
+private def scanConst : Lean.ConstantInfo → NameScanM Unit
+  | .axiomInfo v => scanConstVal v.toConstantVal
+  | .defnInfo v => do scanConstVal v.toConstantVal; scanExpr v.value; v.all.forM scanName
+  | .thmInfo v => do scanConstVal v.toConstantVal; scanExpr v.value; v.all.forM scanName
+  | .opaqueInfo v => do scanConstVal v.toConstantVal; scanExpr v.value; v.all.forM scanName
+  | .quotInfo v => scanConstVal v.toConstantVal
+  | .inductInfo v => do scanConstVal v.toConstantVal; v.all.forM scanName; v.ctors.forM scanName
+  | .ctorInfo v => do scanConstVal v.toConstantVal; scanName v.induct
+  | .recInfo v => do
+    scanConstVal v.toConstantVal
+    v.all.forM scanName
+    v.rules.forM fun r => do scanName r.ctor; scanExpr r.rhs
+
+private def scanNamesChunk (chunk : Array (Lean.Name × Lean.ConstantInfo)) :
+    Array (USize × Lean.Name) :=
+  let init : NameScanState := {
+    names := HashMap.emptyWithCapacity (chunk.size * 4)
+    levels := Std.HashSet.emptyWithCapacity 1024
+    exprs := Std.HashSet.emptyWithCapacity (chunk.size * 8)
+  }
+  let st := (chunk.forM fun (n, ci) => do scanName n; scanConst ci).run init |>.2
+  st.names.fold (init := Array.emptyWithCapacity st.names.size) fun acc p n => acc.push (p, n)
+
+private def canonUniqueNamesChunk (ns : Array Lean.Name) : Array (USize × NameEntry) :=
+  let initSt : CanonState := { names := HashMap.emptyWithCapacity (ns.size * 2) }
+  let finalSt := (ns.forM fun n => do let _ ← canonNameS n; pure ()).run initSt |>.2
+  finalSt.names.fold (init := Array.emptyWithCapacity finalSt.names.size) fun acc p e => acc.push (p, e)
+
+/-- Pre-canonicalize all `Lean.Name`s appearing across `consts` into a single
+deduplicated `HashMap USize NameEntry` before any `Ix.Expr` is canonicalized.
+Packing surviving `Ix.Name` / `Address` objects onto their own contiguous pages
+prevents them from pinning freed `Ix.Expr` pages in RSS and avoids duplicating
+common names across parallel canonicalization chunks. -/
+def preseedNames (consts : Array (Lean.Name × Lean.ConstantInfo)) (workers : Nat) :
+    HashMap USize NameEntry :=
+  let w := max 1 workers
+  let size := max 1 ((consts.size + w - 1) / w)
+  let scanTasks := (chunks consts size).map fun part =>
+    Task.spawn fun _ => scanNamesChunk part
+  -- Deduplicate unique `Lean.Name` pointers across slices before hashing in parallel.
+  let dedup : HashMap USize Lean.Name :=
+    scanTasks.foldl (init := HashMap.emptyWithCapacity (consts.size * 4)) fun m t =>
+      t.get.foldl (init := m) fun m (p, n) => if m.contains p then m else m.insert p n
+  let uniqueArr : Array Lean.Name :=
+    dedup.fold (init := Array.emptyWithCapacity dedup.size) fun acc _ n => acc.push n
+  let nSize := max 1 ((uniqueArr.size + w - 1) / w)
+  let hashTasks := (chunks uniqueArr nSize).map fun part =>
+    Task.spawn fun _ => canonUniqueNamesChunk part
+  hashTasks.foldl (init := HashMap.emptyWithCapacity (uniqueArr.size * 2)) fun m t =>
+    t.get.foldl (init := m) fun m (p, e) => if m.contains p then m else m.insert p e
+
 /-- Process a chunk of constants through one memo (pure), in order. Returns
     just the canonicalized constants. -/
 @[expose] def canonChunk (chunk : Array (Lean.Name × Lean.ConstantInfo))
@@ -982,6 +1095,56 @@ def chunks (arr : Array α) (chunkSize : Nat) : Array (Array α) := Id.run do
     let name' ← canonName name
     let const' ← canonConst const
     pure (name', const')).run' (CanonState.withCapacity chunk.size)
+
+/-- Process a chunk of constants through one memo seeded with `sharedNames`.
+When `sharedNames` covers every name in `chunk`, `canonNameS` hits read-only
+without mutating `names` or allocating surviving `Ix.Name`s on `Ix.Expr` pages. -/
+@[expose] def canonChunkWith (sharedNames : HashMap USize NameEntry)
+    (chunk : Array (Lean.Name × Lean.ConstantInfo))
+    : Array (Ix.Name × Ix.ConstantInfo) :=
+  Id.run <| (chunk.mapM (m := CanonM) fun (name, const) => do
+    let name' ← canonName name
+    let const' ← canonConst const
+    pure (name', const')).run'
+    { names := sharedNames
+      levels := HashMap.emptyWithCapacity 1024
+      exprs := HashMap.emptyWithCapacity (chunk.size * 16) }
+
+private theorem canonName_run_spec (n : Lean.Name) (s : CanonState) :
+    (Id.run ((canonName n).run s)).1 = nameS n :=
+  (Id.run ((canonNameS n).run s)).1.property
+
+private theorem canonConst_run_spec (c : Lean.ConstantInfo) (s : CanonState) :
+    (Id.run ((canonConst c).run s)).1 = constS c :=
+  (Id.run ((canonConstS c).run s)).1.property
+
+private theorem list_mapM_run_spec {σ α β : Type} (f : α → StateT σ Id β) (g : α → β)
+    (hf : ∀ x s, (Id.run ((f x).run s)).1 = g x) :
+    ∀ (xs : List α) (s : σ), (Id.run ((xs.mapM f).run s)).1 = xs.map g := by
+  intro xs
+  induction xs with
+  | nil => intro s; rfl
+  | cons x xs ih =>
+    intro s
+    simp only [List.mapM_cons, StateT.run_bind, Id.run_bind, StateT.run_pure, Id.run_pure, hf,
+      ih, List.map_cons]
+
+theorem canonChunkWith_eq (sharedNames : HashMap USize NameEntry)
+    (chunk : Array (Lean.Name × Lean.ConstantInfo)) :
+    canonChunkWith sharedNames chunk = canonChunk chunk := by
+  have hf : ∀ (p : Lean.Name × Lean.ConstantInfo) (s : CanonState),
+      (Id.run (((fun (p : Lean.Name × Lean.ConstantInfo) => do
+        let name' ← canonName p.1
+        let const' ← canonConst p.2
+        pure (name', const') : Lean.Name × Lean.ConstantInfo → CanonM _) p).run s)).1 =
+        (nameS p.1, constS p.2) := by
+    intro p s
+    simp only [StateT.run_bind, Id.run_bind, StateT.run_pure, Id.run_pure, canonName_run_spec,
+      canonConst_run_spec]
+  unfold canonChunkWith canonChunk
+  rw [Array.mapM_eq_mapM_toList]
+  simp only [StateT.run'_eq, StateT.run_map, Id.run_map]
+  rw [list_mapM_run_spec _ _ hf, list_mapM_run_spec _ _ hf]
 
 end Ix.CanonM
 

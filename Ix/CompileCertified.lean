@@ -95,13 +95,13 @@ runs, so its reference count is decremented inside `dropAsync`'s task. -/
 @[noinline] private def keepAlive (α : Type) (x : α) : IO α :=
   pure x
 
-/-- Drop a large arena or environment (`CompileState`, `Ixon.Env`,
-`Ix.Environment`, `Lean.Environment`) on a background dedicated task so that
-recursive Arena/RC teardown does not block the critical compilation path. -/
-private def dropAsync (α : Type) (x : α) : IO (Task (Except IO.Error Unit)) :=
-  IO.asTask (prio := .dedicated) do
-    let _ ← keepAlive α x
-    pure ()
+/-- Release a large arena or environment (`CompileState`, `Ixon.Env`,
+`Ix.Environment`, `Lean.Environment`) synchronously before returning an
+already-completed task so freed pages return to the OS before the next
+compilation or live-verification phase allocates on top of them. -/
+private def dropAsync (α : Type) (x : α) : IO (Task (Except IO.Error Unit)) := do
+  let _ ← keepAlive α x
+  pure (Task.pure (.ok ()))
 
 /-- **The certified compiler's input**: the canonical environment of a prepared
 list, canonicalized on `workers` tasks over consecutive slices, joined in order. -/
@@ -112,6 +112,30 @@ def canonInput (consts : Array (Lean.Name × Lean.ConstantInfo)) (workers : Nat)
     Task.spawn fun _ => Ix.CanonM.canonChunk part
   { consts := tasks.foldl (init := Std.HashMap.emptyWithCapacity consts.size) fun m t =>
       t.get.foldl (fun m (n, c) => m.insert n c) m }
+
+/-- Shared-names `canonInput`: pre-canonicalizes all `Lean.Name`s onto compact
+contiguous pages before parallel `Ix.Expr` canonicalization so surviving
+`Ix.Name`s never pin freed `Ix.Expr` pages in RSS (`canonInput_eq_shared`). -/
+@[expose] def canonInputShared (consts : Array (Lean.Name × Lean.ConstantInfo)) (workers : Nat) :
+    Ix.Environment :=
+  let sharedNames := Ix.CanonM.preseedNames consts workers
+  let size := max 1 ((consts.size + workers - 1) / workers)
+  let tasks := (Ix.CanonM.chunks consts size).map fun part =>
+    Task.spawn fun _ => Ix.CanonM.canonChunkWith sharedNames part
+  { consts := tasks.foldl (init := Std.HashMap.emptyWithCapacity consts.size) fun m t =>
+      t.get.foldl (fun m (n, c) => m.insert n c) m }
+
+private theorem task_get_spawn_canon {α : Type} (fn : Unit → α) (prio : Task.Priority) :
+    (Task.spawn fn prio).get = fn () := rfl
+
+@[csimp] theorem canonInput_eq_shared : @canonInput = @canonInputShared := by
+  funext consts workers
+  unfold canonInput canonInputShared
+  dsimp only
+  congr 1
+  rw [← Array.foldl_toList, ← Array.foldl_toList, Array.toList_map, Array.toList_map,
+      List.foldl_map, List.foldl_map]
+  simp only [task_get_spawn_canon, Ix.CanonM.canonChunkWith_eq]
 
 /-- A failure that `failures` reports for a name that is not an input constant. -/
 def failureOutside (env : Ix.Environment) (failures : Ix.Cert.Failures) : Option Ix.Name :=

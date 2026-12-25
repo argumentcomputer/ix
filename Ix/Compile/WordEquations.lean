@@ -14,9 +14,10 @@
   `close` adds the theorem of every word operation the closure reaches outside theorems
   (`reachedOutsideTheorems`, from the compile's roots), with the bridges its statement mentions
   (`neededFor`), by elaborating the statements in the environment being compiled (Lean's `Init` is
-  all they need), so that they join the closure as seeds. The decisions
-  (`decEq`, `decLt`, `decLe`) have no theorem: their reference bodies reduce to `Nat`'s own and
-  compile as they are.
+  all they need), so that they join the closure as seeds. The decisions (`decEq`, `decLt`, `decLe`)
+  also have `.eqn` equations (`decEquations`) rewriting them via `@Decidable.intro` over
+  `UIntN.toNat` and `Nat.beq`/`Nat.ble` so Lean 4.37+ closures do not unfold `BitVec`/`Fin` into
+  `Nat.pow`; reaching any decision also triggers `UIntN.toNat` and its `ofNat` bridge.
 -/
 module
 public import Lean.Elab.Frontend
@@ -98,6 +99,58 @@ def all : List Equation := widths.flatMap equations
 /-- The operations that have an equation. -/
 def operations : Lean.NameSet := all.foldl (fun s e => s.insert e.operation) {}
 
+/-- The decision equations of width `w` (`decEq`, `decLt`, `decLe`), rewriting each decision to
+`@Decidable.intro` over `UIntN.toNat` and `Nat.beq`/`Nat.ble` (matching IxCC's
+`Src.Table.Word.decWordEqnType` / `checkDecWord`). Emitted as `.eqn` associations (not `.word`
+proposals) so `UIntN` comparisons avoid unfolding through `BitVec`/`Fin` into `Nat.pow`. -/
+def decEquationsFor (w : Width) : List Equation :=
+  let t := w.name
+  let thm := fun (op : String) => (theoremNamespace ++ "." ++ t ++ "_" ++ op).toName
+  let refl := fun (op : String) => (theoremNamespace ++ "." ++ t ++ "_" ++ op ++ "_reflects").toName
+  [ { operation := s!"{t}.decEq".toName, theoremName := thm "decEq"
+      text := s!"theorem {refl "decEq"} (a b : {t}) : \
+        (Nat.beq ({t}.toNat a) ({t}.toNat b)).Reflects (a = b) := by\n  \
+        cases h : Nat.beq ({t}.toNat a) ({t}.toNat b) with\n  \
+        | true => exact {t}.toNat_inj.mp (Nat.eq_of_beq_eq_true h)\n  \
+        | false => exact fun heq => by subst heq; exact Bool.noConfusion (h.symm.trans (Nat.beq_refl ({t}.toNat a)))\n\
+        theorem {thm "decEq"} (a b : {t}) : {t}.decEq a b = \
+        @Decidable.intro (a = b) (Nat.beq ({t}.toNat a) ({t}.toNat b)) ({refl "decEq"} a b) :=\n  \
+        Subsingleton.elim _ _\n" },
+    { operation := s!"{t}.decLt".toName, theoremName := thm "decLt"
+      text := s!"theorem {refl "decLt"} (a b : {t}) : \
+        (Nat.ble (Nat.succ ({t}.toNat a)) ({t}.toNat b)).Reflects (a < b) := by\n  \
+        cases h : Nat.ble (Nat.succ ({t}.toNat a)) ({t}.toNat b) with\n  \
+        | true => exact {t}.lt_iff_toNat_lt.mpr (Nat.ble_eq.mp h)\n  \
+        | false => exact fun hlt => Bool.noConfusion (h.symm.trans (Nat.ble_eq.mpr ({t}.lt_iff_toNat_lt.mp hlt)))\n\
+        theorem {thm "decLt"} (a b : {t}) : {t}.decLt a b = \
+        @Decidable.intro (a < b) (Nat.ble (Nat.succ ({t}.toNat a)) ({t}.toNat b)) ({refl "decLt"} a b) :=\n  \
+        Subsingleton.elim _ _\n" },
+    { operation := s!"{t}.decLe".toName, theoremName := thm "decLe"
+      text := s!"theorem {refl "decLe"} (a b : {t}) : \
+        (Nat.ble ({t}.toNat a) ({t}.toNat b)).Reflects (a ≤ b) := by\n  \
+        cases h : Nat.ble ({t}.toNat a) ({t}.toNat b) with\n  \
+        | true => exact {t}.le_iff_toNat_le.mpr (Nat.ble_eq.mp h)\n  \
+        | false => exact fun hle => Bool.noConfusion (h.symm.trans (Nat.ble_eq.mpr ({t}.le_iff_toNat_le.mp hle)))\n\
+        theorem {thm "decLe"} (a b : {t}) : {t}.decLe a b = \
+        @Decidable.intro (a ≤ b) (Nat.ble ({t}.toNat a) ({t}.toNat b)) ({refl "decLe"} a b) :=\n  \
+        Subsingleton.elim _ _\n" } ]
+
+/-- Every decision equation of every width (12 total). -/
+def decEquations : List Equation := widths.flatMap decEquationsFor
+
+/-- The decision operations that have an `.eqn` equation. -/
+def decOperations : Lean.NameSet := decEquations.foldl (fun s e => s.insert e.operation) {}
+
+/-- The decision equations to add for `ops` (`reachedOutsideTheorems`) not yet in `env`. -/
+def neededDecFor (env : Lean.Environment) (ops : Lean.NameSet) : List Equation :=
+  decEquations.filter fun e => ops.contains e.operation && !env.contains e.theoremName
+
+/-- The (operation, theorem) pairs of the word decision equations a closed constant list holds,
+in the order of `decEquations`: the sidecar's `equations` rows for them (`Ix.Compile.Equations.close`). -/
+def decAssociations (closed : List Lean.Name) : List (Lean.Name × Lean.Name) :=
+  let present : Lean.NameSet := closed.foldl (·.insert ·) {}
+  (decEquations.filter (present.contains ·.theoremName)).map fun e => (e.operation, e.theoremName)
+
 /-- **Limb components named by statement** (IxCC's `Src.Table.statementWordOps`, stages W-a and W-b): each a
 function of IxMP's word layer with the theorem, proved in IxMP, stating its equation in the form
 IxCC's table check expects (`IxCC/IxCC/Src/Table/Word.lean`, `statementWordEqnType`). These
@@ -128,27 +181,41 @@ a binder's type or an irrelevant argument of a value (an equation too many, harm
 one that runs only through a theorem (the target of a `csimp` redirect), for which IxCC's hint
 names the operation. -/
 partial def reachedOutsideTheorems (env : Lean.Environment) (roots : List Lean.Name) :
-    Lean.NameSet :=
-  go roots {} {}
-where
-  go : List Lean.Name → Lean.NameSet → Lean.NameSet → Lean.NameSet
-    | [], _, found => found
-    | n :: rest, seen, found =>
-      if seen.contains n then go rest seen found
-      else if operations.contains n || statementStop env n then go rest (seen.insert n) (found.insert n)
-      else
-        let refs : Array Lean.Name := match env.find? n with
-          | some (.defnInfo v) => v.value.getUsedConstants
-          | some (.opaqueInfo v) => v.value.getUsedConstants
-          | some (.recInfo v) => v.rules.foldl (fun acc r => acc ++ r.rhs.getUsedConstants) #[]
-          | _ => #[]
-        go (refs.toList ++ rest) (seen.insert n) found
+    Lean.NameSet := Id.run do
+  let mut seen : Std.HashSet Lean.Name := Std.HashSet.emptyWithCapacity 1024
+  let mut found : Lean.NameSet := {}
+  let mut stack : Array Lean.Name := roots.toArray.reverse
+  while !stack.isEmpty do
+    let n := stack.back!
+    stack := stack.pop
+    if seen.contains n then continue
+    seen := seen.insert n
+    if operations.contains n || decOperations.contains n || statementStop env n then
+      found := found.insert n
+      continue
+    let pushExpr (e : Lean.Expr) (stk : Array Lean.Name) : Array Lean.Name :=
+      e.getUsedConstantsAsSet.foldl (init := stk) fun acc r =>
+        if seen.contains r then acc else acc.push r
+    match env.find? n with
+    | some (.defnInfo v) => stack := pushExpr v.value stack
+    | some (.opaqueInfo v) => stack := pushExpr v.value stack
+    | some (.recInfo v) =>
+      for r in v.rules do
+        stack := pushExpr r.rhs stack
+    | _ => pure ()
+  return found
 
 /-- The equations to add for the word operations `ops` (`reachedOutsideTheorems`): each
 operation's, and the bridges its statement mentions (its width's `ofNat`, and a conversion's
 target width's), unless already in the environment; in the order of `all`. -/
 def neededFor (env : Lean.Environment) (ops : Lean.NameSet) : List Equation :=
   let ofNat := fun (w : Width) => s!"{w.name}.ofNat".toName
+  -- Any reached `{T}.dec{Eq,Lt,Le}` rewrites through `{T}.toNat`, so trigger `{T}.toNat`
+  -- (and its `{T}.ofNat` bridge below) as well.
+  let ops : Lean.NameSet := widths.foldl (init := ops) fun s w =>
+    if (decEquationsFor w).any (fun e => ops.contains e.operation) then
+      s.insert s!"{w.name}.toNat".toName
+    else s
   let bridges : Lean.NameSet := widths.foldl (init := {}) fun s w =>
     (equations w).foldl (init := s) fun s e =>
       if !ops.contains e.operation then s

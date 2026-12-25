@@ -14,15 +14,10 @@
   fuel-bounded UTF-8 byte validator over `ByteArray`. Being theorems the kernel checks, they hold
   in every model of the environment.
 
-  The proof of `String_length` re-proves locally the decoding lemmas it needs
-  (`utf8Decode?_utf8Encode` and what it uses) through lists, not through `Array.extract_append`
-  or `Array.extract_extract`, whose proofs are over IxCC's limits on what it reads of a record
-  (`Ixon.V3.Constant.withinBudget`) or on the expanded size of a body its axiom walk inspects
-  (`Src.Table.maxBodyNodes`): a proposed equation whose proof reaches a record over the first
-  refuses every compile of the artifact at IxCC's ingress. The statement itself reaches the
-  decoder, whose body reaches `Array.extract_append_extract`
-  (`ByteArray.le_size_of_utf8DecodeChar?_eq_some`), over the second; IxCC's axiom walk refuses
-  the equation where it walks (a program holding a theorem read by its statement).
+  The proof of `String_length` uses `String.length_ofList` (pure list-based
+  `String.Internal.utf8DecodeList_utf8Encode` in Lean 4.37+), avoiding `Array.extract_append`
+  and `Array.extract_extract`, whose proofs exceed IxCC's limits on record size
+  (`Ixon.V3.Constant.withinBudget`) or axiom-walk body nodes (`Src.Table.maxBodyNodes`).
 
   `close` (`Ix.Compile.Equations`) adds the text of every operation reached outside theorems and
   types (`reachedOutsideTheorems`), by elaborating it in the environment being compiled (Lean's
@@ -100,98 +95,11 @@ theorem countP_utf8EncodeChar (c : Char) :
       simp [hx, hxs]
   exact key _ (fun i hi => UInt8.isUTF8FirstByte_getElem_utf8EncodeChar (hi := hi)) hpos
 
-/-- `ByteArray.extract_append_eq_right`, proved through lists. -/
-theorem extract_append_eq_right {a b : ByteArray} {i j : Nat} (hi : i = a.size)
-    (hj : j = a.size + b.size) : (a ++ b).extract i j = b := by
-  subst hi hj
-  apply ByteArray.ext
-  apply Array.toList_inj.1
-  rw [ByteArray.data_extract, ByteArray.data_append, Array.toList_extract, List.extract,
-    Array.toList_append, ← ByteArray.size_data, List.drop_append_of_le_length (by simp),
-    List.drop_of_length_le (by simp), List.nil_append, ← ByteArray.size_data,
-    Nat.add_sub_cancel_left, List.take_of_length_le (by simp)]
-
-/-- `ByteArray.extract_extract`, proved through lists. -/
-theorem extract_extract {a : ByteArray} {i j k l : Nat} :
-    (a.extract i j).extract k l = a.extract (i + k) (min (i + l) j) := by
-  apply ByteArray.ext
-  apply Array.toList_inj.1
-  simp only [ByteArray.data_extract, Array.toList_extract, List.extract, List.drop_take,
-    List.drop_drop, List.take_take]
-  rw [show min (l - k) (j - i - k) = min (i + l) j - (i + k) by omega]
-
-theorem utf8Decode?go_eq_utf8Decode?go_extract {b : ByteArray} {i : Nat} {hi : i ≤ b.size}
-    {acc : Array Char} :
-    ByteArray.utf8Decode?.go b i acc hi =
-      (ByteArray.utf8Decode?.go (b.extract i b.size) 0 #[] (by simp)).map (acc ++ ·) := by
-  fun_cases ByteArray.utf8Decode?.go b i acc hi with
-  | case1 h₁ h₂ =>
-    rw [ByteArray.utf8Decode?.go]
-    simp only [ByteArray.size_extract, Nat.le_refl, Nat.min_eq_left, Nat.zero_add,
-      List.push_toArray, List.nil_append]
-    rw [ite_eq_left (by omega)]
-    rw [ByteArray.utf8DecodeChar?_eq_utf8DecodeChar?_extract] at h₂
-    split <;> simp_all
-  | case2 h₁ c h₂ =>
-    conv => rhs; rw [ByteArray.utf8Decode?.go]
-    simp only [ByteArray.size_extract, Nat.le_refl, Nat.min_eq_left, Nat.zero_add,
-      List.push_toArray, List.nil_append]
-    rw [ite_eq_left (by omega)]
-    rw [ByteArray.utf8DecodeChar?_eq_utf8DecodeChar?_extract] at h₂
-    split
-    · simp_all
-    · rename_i c' hc'
-      obtain rfl : c = c' := by
-        rw [← Option.some_inj, ← h₂, hc']
-      have := c.utf8Size_pos
-      conv => lhs; rw [utf8Decode?go_eq_utf8Decode?go_extract]
-      conv => rhs; rw [utf8Decode?go_eq_utf8Decode?go_extract]
-      simp only [ByteArray.size_extract, Nat.le_refl, Nat.min_eq_left, Option.map_map,
-        extract_extract]
-      have : (fun x => acc ++ x) ∘ (fun x => #[c] ++ x) = fun x => acc.push c ++ x := by
-        funext; simp
-      simp [(by omega : i + (b.size - i) = b.size), this]
-  | case3 =>
-      rw [ByteArray.utf8Decode?.go]
-      simp only [ByteArray.size_extract, Nat.le_refl, Nat.min_eq_left, Nat.zero_add,
-        List.push_toArray, List.nil_append]
-      rw [ite_eq_right (by omega)]
-      simp
-termination_by b.size - i
-
-/-- `ByteArray.utf8Decode?_utf8Encode_singleton_append`, through `extract_append_eq_right`. -/
-theorem utf8Decode?_utf8Encode_singleton_append {l : ByteArray} {c : Char} :
-    ([c].utf8Encode ++ l).utf8Decode? = l.utf8Decode?.map (#[c] ++ ·) := by
-  rw [ByteArray.utf8Decode?, ByteArray.utf8Decode?.go,
-    ite_eq_left (by simp [List.utf8Encode_singleton]; have := c.utf8Size_pos; omega)]
-  split
-  · simp_all [List.utf8DecodeChar?_utf8Encode_singleton_append]
-  · rename_i d h
-    obtain rfl : c = d := by simpa [List.utf8DecodeChar?_utf8Encode_singleton_append] using h
-    rw [utf8Decode?go_eq_utf8Decode?go_extract, ByteArray.utf8Decode?]
-    simp only [List.push_toArray, List.nil_append, Nat.zero_add]
-    congr 2
-    apply extract_append_eq_right _ (by simp)
-    simp [List.utf8Encode_singleton]
-
-/-- `List.utf8Decode?_utf8Encode`, through `utf8Decode?_utf8Encode_singleton_append`. -/
-theorem utf8Decode?_utf8Encode {l : List Char} : l.utf8Encode.utf8Decode? = some l.toArray := by
-  induction l with
-  | nil => rfl
-  | cons c l ih =>
-    rw [← List.singleton_append, List.utf8Encode_append, utf8Decode?_utf8Encode_singleton_append,
-      ih]
-    simp
-
 theorem String_length (s : String) : String.length s = length s := by
   obtain ⟨m, rfl⟩ := String.exists_eq_ofList s
-  have hl : (String.ofList m).length = m.length := by
-    show (String.ofList m).toList.length = m.length
-    simp only [String.toList, String.Internal.toArray, String.toByteArray_ofList]
-    simp only [utf8Decode?_utf8Encode, Option.get_some]
-  rw [hl, length, String.toByteArray_ofList, ← Array.foldl_toList, List.utf8Encode,
-    List.toList_data_toByteArray, foldl_firstStep]
-  clear hl
+  rw [String.length_ofList, length, String.toByteArray_ofList, ← Array.foldl_toList,
+    List.utf8Encode, foldl_firstStep]
+  dsimp only
   induction m with
   | nil => simp
   | cons c cs ih =>
@@ -280,27 +188,30 @@ entering a definition of type `Lean.Syntax` (tactic syntax is data for the elabo
 `ArrayEquations.reachedOutsideTheorems`). An operation reached only through a proof or a type
 adds none. -/
 partial def reachedOutsideTheorems (env : Lean.Environment) (roots : List Lean.Name) :
-    Lean.NameSet :=
-  go roots {} {}
-where
-  go (todo : List Lean.Name) (seen found : Lean.NameSet) : Lean.NameSet :=
-    match todo with
-    | [] => found
-    | n :: rest =>
-      if seen.contains n then go rest seen found
-      else
-        let seen := seen.insert n
-        if operations.contains n then go rest seen (found.insert n)
-        else
-          let refs : Array Lean.Name := match env.find? n with
-            | some (.defnInfo v) =>
-              if v.type.isConstOf ``Lean.Syntax then #[]
-              else Ix.Compile.ArrayEquations.runConsts v.value
-            | some (.opaqueInfo v) => Ix.Compile.ArrayEquations.runConsts v.value
-            | some (.recInfo v) =>
-              v.rules.foldl (fun acc r => Ix.Compile.ArrayEquations.runConsts r.rhs acc) #[]
-            | _ => #[]
-          go (refs.toList ++ rest) seen found
+    Lean.NameSet := Id.run do
+  let mut seen : Std.HashSet Lean.Name := Std.HashSet.emptyWithCapacity 1024
+  let mut found : Lean.NameSet := {}
+  let mut stack : Array Lean.Name := roots.toArray.reverse
+  while !stack.isEmpty do
+    let n := stack.back!
+    stack := stack.pop
+    if seen.contains n then continue
+    seen := seen.insert n
+    if operations.contains n then
+      found := found.insert n
+      continue
+    let refs : Array Lean.Name := match env.find? n with
+      | some (.defnInfo v) =>
+        if v.type.isConstOf ``Lean.Syntax then #[]
+        else Ix.Compile.ArrayEquations.runConsts v.value
+      | some (.opaqueInfo v) => Ix.Compile.ArrayEquations.runConsts v.value
+      | some (.recInfo v) =>
+        v.rules.foldl (fun acc r => Ix.Compile.ArrayEquations.runConsts r.rhs acc) #[]
+      | _ => #[]
+    for r in refs do
+      if !seen.contains r then
+        stack := stack.push r
+  return found
 
 /-- The equations to add for the operations `ops` (`reachedOutsideTheorems`): each operation's
 not already in the environment, in the order of `equations`. Empty when `ops` is. -/

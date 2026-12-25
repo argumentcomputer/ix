@@ -47,7 +47,7 @@ def Ix.Cli.publishedEnvelopeVersion (published : Bool) (path : FilePath) : IO (O
 /-- Close `constList` over the companion declarations (`checkDecl`, `uniqueThm`, optional
 `compThm`) of every `@[circuit_guess]` / `checked def` subject in `constList`, re-running
 `collectSelectedDepsWith` until fixpoint without mutating any `ConstantInfo`. -/
-private def closeCircuitGuesses (env : Lean.Environment)
+private def closeCircuitGuesses (env : Lean.Environment) (units : UnitIndex)
     (constList : List (Lean.Name × Lean.ConstantInfo)) :
     List (Lean.Name × Lean.ConstantInfo) × Nat :=
   let regSize := (Ix.Compile.CircuitContract.circuitAttrExtension.getState env).size
@@ -59,7 +59,6 @@ private def closeCircuitGuesses (env : Lean.Environment)
     if extra0.isEmpty then
       (constList, 0)
     else
-      let units := unitIndex env.constants
       let next0 := collectSelectedDepsWith env units (constList.map (·.1) ++ extra0.toList)
       go units regSize next0 extra0.size
 where
@@ -75,6 +74,58 @@ where
         let seeds := cur.map (·.1) ++ extra.toList
         let next := collectSelectedDepsWith env units seeds
         go units fuel next (added + extra.size)
+
+/-- Pre-close a selected constant list with the role-binding support closure that
+`Ix.RoleBinding.Compile.finalize` would otherwise compile and merge post-compile.
+Including the support closure up front keeps `finalize` on its covered slice path
+(`artifact.named = baseEnv.named`), preventing newly merged support aliases (e.g.,
+`Int.decEq.match_1` sharing an address with `instDecidableEqRaw.match_1`) from
+shifting an original fiber representative in `LiveChecks.finalizeExtendsCheck`,
+while avoiding a redundant second compilation of the support closure. -/
+private def closeRoleSupport (env : Lean.Environment) (units : UnitIndex)
+    (constList : List (Lean.Name × Lean.ConstantInfo)) :
+    IO (List (Lean.Name × Lean.ConstantInfo) × Nat) := do
+  let present : Std.HashSet Lean.Name :=
+    constList.foldl (init := Std.HashSet.emptyWithCapacity constList.length) fun s (n, _) => s.insert n
+  let initialRoles := Ix.Kernel.Role.all.filter fun r =>
+    present.contains (Ix.RoleBinding.Compile.roleName r)
+  let mut seed := initialRoles
+  let mut supportConsts : List (Lean.Name × Lean.ConstantInfo) := []
+  let mut ok := false
+  for _ in [:Ix.Kernel.Role.all.length + 1] do
+    let mut innerReq := Ix.RoleBinding.Compile.closeRoles
+      (Ix.RoleBinding.Compile.alwaysBoundFor env ++ seed)
+    let mut innerConsts : List (Lean.Name × Lean.ConstantInfo) := []
+    let mut innerOk := false
+    for _ in [:Ix.Kernel.Role.all.length + 1] do
+      let roots := innerReq.map Ix.RoleBinding.Compile.roleName
+      if !roots.all env.contains then
+        return (constList, 0)
+      let cs := collectSelectedDepsWith env units roots
+      let found := cs.filterMap fun (name, _) =>
+        Ix.Kernel.Role.ofLeanName? (Ix.Kernel.Name.ofLeanName name)
+      let next := Ix.RoleBinding.Compile.closeRoles (innerReq ++ found)
+      if next == innerReq then
+        innerConsts := cs
+        innerOk := true
+        break
+      innerReq := next
+    if !innerOk then return (constList, 0)
+    let mut extra : List Ix.Kernel.Role := []
+    if Ix.RoleBinding.retainsCertificates innerReq &&
+        innerReq.length < Ix.Kernel.Role.all.length then
+      let certEnv ← Ix.RoleBinding.Compile.nativeCertSource
+      extra := (Ix.RoleBinding.Compile.certificateRoles certEnv innerReq).filter (!innerReq.contains ·)
+    if extra.isEmpty then
+      supportConsts := innerConsts
+      ok := true
+      break
+    seed := Ix.Kernel.Role.all.filter (innerReq ++ extra).contains
+  if !ok then return (constList, 0)
+  let missing := supportConsts.filter fun (n, _) => !present.contains n
+  if missing.isEmpty then return (constList, 0)
+  let merged := ((constList ++ missing).toArray.qsort fun a b => Lean.Name.lt a.1 b.1).toList
+  return (merged, missing.length)
 
 /-- The compile, on the thread `runCompileCmd` sized for it. `--workers` is the compiler's
 worker count (default 32) and, given, also the bound on the tasks of the typing entry's phase
@@ -161,13 +212,14 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
   -- scope, as `compile-lean` without `--local`), whose compile publishes every
   -- role: that compile prefetches every role's certificates. With them, the
   -- constants the compile selected (the roots of the word-equation walk).
-  let (constList, wholeEnv, roots) ←
+  let (constList, wholeEnv, roots, units?) ←
     if p.hasFlag "local" then do
-      let closed := localConstList fe
-      IO.println s!"[compile] local: {closed.length} constants (the file's own and their dependencies)"
+      let units := unitIndex leanEnv.constants
       let own := leanEnv.constants.toList.filterMap fun (n, _) =>
         if (leanEnv.getModuleIdxFor? n).isNone then some n else none
-      pure (closed, false, own)
+      let closed := collectSelectedDepsWith leanEnv units own
+      IO.println s!"[compile] local: {closed.length} constants (the file's own and their dependencies)"
+      pure (closed, false, own, some units)
     else if !constsSeeds.isEmpty then do
       let mut seeds : List Lean.Name := []
       let mut missing : List String := []
@@ -190,14 +242,15 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
         p.printError s!"error: no constant(s) named {missing} in the environment"
         return 1
       IO.println s!"[compile] consts: {seeds.length} seed constant(s)"
-      let closed := collectSelectedDeps leanEnv seeds
+      let units := unitIndex leanEnv.constants
+      let closed := collectSelectedDepsWith leanEnv units seeds
       IO.println s!"[compile] consts: {closed.length} constants after transitive-dep closure"
-      pure (closed, false, seeds)
+      pure (closed, false, seeds, some units)
     else match p.flag? "module" with
     | none =>
       if excludeSet.isEmpty then
         let whole ← defaultConstList fe pathStr
-        pure (whole, true, whole.map (·.1))
+        pure (whole, true, whole.map (·.1), none)
       else
         -- Exclusion applies on top of the default scope (full env for classic
         -- files, module-visible closure for module-mode files).
@@ -205,13 +258,14 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
         let seeds := base.filterMap fun (n, _) =>
           if excludeSet.contains n then none else some n
         IO.println s!"[compile] exclude applied: {seeds.length} seed constants"
-        pure (collectSelectedDeps leanEnv seeds, false, seeds)
+        let units := unitIndex leanEnv.constants
+        pure (collectSelectedDepsWith leanEnv units seeds, false, seeds, some units)
     | some flag =>
       let raw := flag.as! String
       let prefixes := parsePrefixes raw
       if prefixes.isEmpty then
         IO.println s!"[compile] warning: --module '{raw}' parsed to empty list; compiling full env"
-        pure (leanEnv.constants.toList, true, leanEnv.constants.toList.map (·.1))
+        pure (leanEnv.constants.toList, true, leanEnv.constants.toList.map (·.1), none)
       else
         let moduleNames := leanEnv.allImportedModuleNames
         let seeds := leanEnv.constants.toList.filterMap fun (n, _) =>
@@ -222,9 +276,10 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
             let mod := moduleNames[idx.toNat]!
             if prefixes.any (·.isPrefixOf mod) then some n else none
         IO.println s!"[compile] filter: {prefixes.length} module-prefix(es), {seeds.length} seed constants"
-        let closed := collectSelectedDeps leanEnv seeds
+        let units := unitIndex leanEnv.constants
+        let closed := collectSelectedDepsWith leanEnv units seeds
         IO.println s!"[compile] filter: {closed.length} constants after transitive-dep closure"
-        pure (closed, false, seeds)
+        pure (closed, false, seeds, some units)
 
   -- Unfolding theorems (`Ix.Compile.Equations`) and stored word equations
   -- (`Ix.Compile.WordEquations`). On by default for a selected closure
@@ -248,8 +303,12 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
     (Ix.Compile.CircuitContract.circuitAttrExtension.getState leanEnv).size > 0
   let includeCircuitGuesses :=
     wantCircuitSchedule || wantCircuitGuesses || hasRegisteredCircuitAttrs
+  let needUnits := includeCircuitGuesses || equations || (!wholeEnv && !p.hasFlag "allow-partial")
+  let units0 : UnitIndex := match units? with
+    | some u => u
+    | none => if needUnits then unitIndex leanEnv.constants else {}
   let (constList, guessWordRoots) ← if includeCircuitGuesses then do
-      let (closed, added) := closeCircuitGuesses leanEnv constList
+      let (closed, added) := closeCircuitGuesses leanEnv units0 constList
       if added > 0 then
         IO.println s!"[compile] circuit-guesses: added {added} companion declaration(s); {closed.length} constants"
       let present : Std.HashSet Lean.Name := closed.foldl (init := {}) fun s (n, _) => s.insert n
@@ -257,17 +316,48 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
       pure (closed, checkers.toList)
     else pure (constList, [])
 
-  let (leanEnv, constList, unfoldings) ← if equations then do
-      let (env, closed, found, failed) ←
-        Ix.Compile.Equations.close leanEnv (constList.map (·.1))
-          (words := !p.hasFlag "no-word-equations") (roots := roots ++ guessWordRoots)
-      let (closed, postAdded) :=
-        if includeCircuitGuesses then closeCircuitGuesses env closed else (closed, 0)
-      if postAdded > 0 then
-        IO.println s!"[compile] circuit-guesses (post-equations): added {postAdded} companion declaration(s); {closed.length} constants"
-      IO.println s!"[compile] equations: {found.size} unfolding theorem(s), {failed.size} failure(s); {closed.length} constants"
-      pure (env, closed, found.toList.map (fun a => (a.definition, a.equation)))
-    else pure (leanEnv, constList, [])
+  let allowPartial := p.hasFlag "allow-partial"
+  -- Pre-warm `nativeCertSource` (`Certs.lean` elaboration, ~28s single-threaded) on a
+  -- background task alongside `Equations.close` whenever a selected non-partial closure
+  -- already contains a role with certificate theorems (`allCertTheorems`). Never spawned
+  -- for closures without certificate roles (e.g. `IxCC.Lam.erase`), `--allow-partial`, or
+  -- whole-environment compiles (which use `prefetch := true` inside `compileAndFinalize`).
+  let certWarmupTask? : Option (Task (Except IO.Error Lean.Environment)) ←
+    if !wholeEnv && !allowPartial && equations then
+      let certRoleNames : Std.HashSet Lean.Name :=
+        Ix.RoleEvidence.allCertTheorems.foldl (init := {}) fun s (r, _) =>
+          s.insert (Ix.RoleBinding.Compile.roleName r)
+      if constList.any fun (n, _) => certRoleNames.contains n then
+        some <$> IO.asTask Ix.RoleBinding.Compile.nativeCertSource
+      else pure none
+    else pure none
+  let joinCertWarmup : IO Unit := do
+    if let some t := certWarmupTask? then
+      let _ ← IO.wait t
+  let (leanEnv, constList, unfoldings) ← try
+    let (leanEnv, units1, constList, unfoldings) ← if equations then do
+        let (env, units', closed, found, failed) ←
+          Ix.Compile.Equations.closeWithUnits leanEnv units0 (constList.map (·.1))
+            (words := !p.hasFlag "no-word-equations") (roots := roots ++ guessWordRoots)
+            (initClosed? := some constList)
+        let (closed, postAdded) :=
+          if includeCircuitGuesses then closeCircuitGuesses env units' closed else (closed, 0)
+        if postAdded > 0 then
+          IO.println s!"[compile] circuit-guesses (post-equations): added {postAdded} companion declaration(s); {closed.length} constants"
+        IO.println s!"[compile] equations: {found.size} unfolding theorem(s), {failed.size} failure(s); {closed.length} constants"
+        pure (env, units', closed, found.toList.map (fun a => (a.definition, a.equation)))
+      else pure (leanEnv, units0, constList, [])
+
+    let constList ← if !wholeEnv && !allowPartial then do
+        let (closed, added) ← closeRoleSupport leanEnv units1 constList
+        if added > 0 then
+          IO.println s!"[compile] role-support: pre-closed {added} support constant(s); {closed.length} constants"
+        pure closed
+      else pure constList
+    pure (leanEnv, constList, unfoldings)
+  catch e =>
+    joinCertWarmup
+    throw e
 
   let totalConsts := constList.length
   println! "Total constants: {totalConsts}"
@@ -282,7 +372,6 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
 
   -- Keep the raw compile private until its actual support, evidence and
   -- binding are generated. Publication is atomic after final serialization.
-  let allowPartial := p.hasFlag "allow-partial"
   let strictAnon := p.hasFlag "anon"
   let start ← IO.monoMsNow
   let verbose := (← IO.getEnv "IX_VERBOSE").isSome || (← IO.getEnv "IX_COMPILE_DBG").isSome
@@ -308,10 +397,14 @@ def compileWith (p : Cli.Parsed) (settings : Ix.Kernel.Host.Resolved) : IO UInt3
       | .error e => .error s!"circuit metadata export failed: {e}"
       | .ok cm? => .ok cm?
     else .ok none
-  let (out, finalization) ← match ← Ix.CompileM.compileAndFinalize leanEnv constList workers
+  let compileRes ← try
+    Ix.CompileM.compileAndFinalize leanEnv constList workers
       allowPartial log (strip := strip) (prefetch := wholeEnv)
       (modeCheck := fun ixe => Ix.ModeCheck.checkArtifact ixe settings.limits unfoldings)
-      (limits := settings.limits) (circuitMeta := circuitMetaCb) with
+      (limits := settings.limits) (circuitMeta := circuitMetaCb)
+  finally
+    joinCertWarmup
+  let (out, finalization) ← match compileRes with
     | .ok r => pure r
     | .error e =>
       match ← decline e with
