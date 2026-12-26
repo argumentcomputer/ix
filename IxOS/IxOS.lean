@@ -12,6 +12,7 @@ import IxOS.Util.Tail
 import IxOS.Util.Grepn
 import IxOS.Util.Grepv
 import IxOS.Util.Lower
+import IxOS.Util.Uniq
 import IxOS.Shell
 import IxOS.Steward
 import IxOS.RtM
