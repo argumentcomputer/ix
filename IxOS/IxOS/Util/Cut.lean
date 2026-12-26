@@ -469,9 +469,9 @@ theorem cutAll_nil (delim : UInt8) (targetField : UInt64) :
 
 private theorem cutStepRev_outRev (delim : UInt8) (targetField : UInt64)
     (outRev : List UInt8) (curField : UInt64) (chunk : List UInt8) :
-    cutStepRev delim targetField outRev curField chunk =
-      let r := cutStepRev delim targetField [] curField chunk
-      (outRev.reverse ++ r.1, r.2) := by
+    (let r := cutStepRev delim targetField [] curField chunk
+     (outRev.reverse ++ r.1, r.2)) =
+      cutStepRev delim targetField outRev curField chunk := by
   induction chunk generalizing outRev curField with
   | nil =>
     simp [cutStepRev, revAcc_eq]
@@ -479,7 +479,7 @@ private theorem cutStepRev_outRev (delim : UInt8) (targetField : UInt64)
     unfold cutStepRev
     by_cases hnl : isNewlineByte b = true
     · simp only [hnl, ↓reduceIte]
-      rw [ih (b :: outRev) 1, ih [b] 1]
+      rw [← ih (b :: outRev) 1, ← ih [b] 1]
       simp [List.reverse_cons, List.append_assoc]
     · simp only [hnl, Bool.false_eq_true, ↓reduceIte]
       by_cases hdel : u8Eq b delim = true
@@ -488,7 +488,7 @@ private theorem cutStepRev_outRev (delim : UInt8) (targetField : UInt64)
       · simp only [hdel, Bool.false_eq_true, ↓reduceIte]
         by_cases hmatch : (!u64Eq curField 0 && u64Eq curField targetField) = true
         · simp only [hmatch, ↓reduceIte]
-          rw [ih (b :: outRev) curField, ih [b] curField]
+          rw [← ih (b :: outRev) curField, ← ih [b] curField]
           simp [List.reverse_cons, List.append_assoc]
         · simp only [hmatch, Bool.false_eq_true, ↓reduceIte]
           exact ih outRev curField
@@ -501,7 +501,7 @@ private theorem cutStepRev_append (delim : UInt8) (targetField : UInt64)
   induction c1 generalizing outRev curField with
   | nil =>
     simp only [List.nil_append, cutStepRev, revAcc_eq, List.append_nil]
-    exact (cutStepRev_outRev delim targetField outRev curField c2).symm
+    exact cutStepRev_outRev delim targetField outRev curField c2
   | cons b rest ih =>
     simp only [List.cons_append, cutStepRev]
     by_cases hnl : isNewlineByte b = true

@@ -267,8 +267,8 @@ theorem replaceLine_nil_line (old repl : List UInt8) :
   cases old <;> rfl
 
 private theorem replaceLineLoop_outRev (p : UInt8) (ps repl outRev skip line : List UInt8) :
-    replaceLineLoop p ps repl outRev skip line =
-      outRev.reverse ++ replaceLineLoop p ps repl [] skip line := by
+    outRev.reverse ++ replaceLineLoop p ps repl [] skip line =
+      replaceLineLoop p ps repl outRev skip line := by
   induction line generalizing outRev skip with
   | nil =>
     simp [replaceLineLoop, revAcc_eq]
@@ -282,13 +282,13 @@ private theorem replaceLineLoop_outRev (p : UInt8) (ps repl outRev skip line : L
       · simp only [hpb, ↓reduceIte]
         cases hsp : stripPrefix ps rest with
         | some after =>
-          rw [ih (revAcc outRev repl) ps, ih (revAcc [] repl) ps]
+          rw [← ih (revAcc outRev repl) ps, ← ih (revAcc [] repl) ps]
           simp [revAcc_eq, List.append_assoc]
         | none =>
-          rw [ih (b :: outRev) [], ih [b] []]
+          rw [← ih (b :: outRev) [], ← ih [b] []]
           simp [List.reverse_cons, List.append_assoc]
       · simp only [hpb, Bool.false_eq_true, ↓reduceIte]
-        rw [ih (b :: outRev) [], ih [b] []]
+        rw [← ih (b :: outRev) [], ← ih [b] []]
         simp [List.reverse_cons, List.append_assoc]
 
 private theorem replaceLineLoop_skip (p : UInt8) (ps repl outRev skip line after : List UInt8)
@@ -327,7 +327,7 @@ theorem replaceLine_cons_match (p : UInt8) (ps repl : List UInt8)
     rw [replaceLineLoop]
     simp only [hpb, ↓reduceIte, hMatch]
     rw [replaceLineLoop_skip p ps repl (revAcc [] repl) ps rest after hMatch,
-      replaceLineLoop_outRev]
+      ← replaceLineLoop_outRev]
     simp [revAcc_eq]
 
 /-- **Exact non-match step specification of `replaceLine`:** when `p :: ps` does not match at
@@ -342,12 +342,12 @@ theorem replaceLine_cons_nomatch (p : UInt8) (ps repl : List UInt8)
   cases hpb : u8Eq p b with
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte]
-    rw [replaceLineLoop_outRev]
+    rw [← replaceLineLoop_outRev]
     simp
   | true =>
     simp only [hpb, ↓reduceIte] at hNoMatch
     simp only [↓reduceIte, hNoMatch]
-    rw [replaceLineLoop_outRev]
+    rw [← replaceLineLoop_outRev]
     simp
 
 /-- **No-occurrence identity:** if `old` does not occur contiguously anywhere in `line`,
@@ -421,9 +421,9 @@ theorem replaceFlushCarry_eq (old repl carry : List UInt8) :
   | cons _ _ => rfl
 
 private theorem replaceStepRev_outRev (old repl outRev lineRev chunk : List UInt8) :
-    replaceStepRev old repl outRev lineRev chunk =
-      let r := replaceStepRev old repl [] lineRev chunk
-      (outRev.reverse ++ r.1, r.2) := by
+    (let r := replaceStepRev old repl [] lineRev chunk
+     (outRev.reverse ++ r.1, r.2)) =
+      replaceStepRev old repl outRev lineRev chunk := by
   induction chunk generalizing outRev lineRev with
   | nil =>
     simp [replaceStepRev, revAcc_eq]
@@ -432,8 +432,8 @@ private theorem replaceStepRev_outRev (old repl outRev lineRev chunk : List UInt
     cases hnl : isNewlineByte b with
     | true =>
       simp only [↓reduceIte]
-      rw [ih (b :: revAcc outRev (replaceLine old repl (revAcc [] lineRev))) []]
-      rw [ih (b :: revAcc [] (replaceLine old repl (revAcc [] lineRev))) []]
+      rw [← ih (b :: revAcc outRev (replaceLine old repl (revAcc [] lineRev))) []]
+      rw [← ih (b :: revAcc [] (replaceLine old repl (revAcc [] lineRev))) []]
       simp [revAcc_eq, List.reverse_cons, List.append_assoc]
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte]
@@ -447,7 +447,7 @@ private theorem replaceStepRev_append (old repl outRev lineRev c1 c2 : List UInt
   | nil =>
     simp only [List.nil_append, replaceStepRev, replaceStepChunk, revAcc_eq,
       List.append_nil, List.reverse_reverse]
-    exact (replaceStepRev_outRev old repl outRev lineRev c2).symm
+    exact replaceStepRev_outRev old repl outRev lineRev c2
   | cons b rest ih =>
     simp only [List.cons_append, replaceStepRev]
     cases hnl : isNewlineByte b with

@@ -229,9 +229,9 @@ private theorem grepvAll_eq_lineFilter (needle bs : List UInt8) :
 
 private theorem lineFilterStepRev_outRev (keep : List UInt8 → Bool)
     (outRev lineRev chunk : List UInt8) :
-    lineFilterStepRev keep outRev lineRev chunk =
-      let r := lineFilterStepRev keep [] lineRev chunk
-      (outRev.reverse ++ r.1, r.2) := by
+    (let r := lineFilterStepRev keep [] lineRev chunk
+     (outRev.reverse ++ r.1, r.2)) =
+      lineFilterStepRev keep outRev lineRev chunk := by
   induction chunk generalizing outRev lineRev with
   | nil =>
     simp [lineFilterStepRev, revAcc_eq]
@@ -241,8 +241,8 @@ private theorem lineFilterStepRev_outRev (keep : List UInt8 → Bool)
     · simp only [hnl, ↓reduceIte]
       by_cases hk : keep (revAcc [] (b :: lineRev)) = true
       · simp only [hk, ↓reduceIte]
-        rw [ih (revAcc outRev (revAcc [] (b :: lineRev))) []]
-        rw [ih (revAcc [] (revAcc [] (b :: lineRev))) []]
+        rw [← ih (revAcc outRev (revAcc [] (b :: lineRev))) []]
+        rw [← ih (revAcc [] (revAcc [] (b :: lineRev))) []]
         simp [revAcc_eq, List.append_assoc]
       · simp only [hk, Bool.false_eq_true, ↓reduceIte]
         exact ih outRev []
@@ -257,7 +257,7 @@ private theorem lineFilterStepRev_append (keep : List UInt8 → Bool)
   induction c1 generalizing outRev lineRev with
   | nil =>
     simp only [List.nil_append, lineFilterStepRev, revAcc_eq, List.append_nil, List.reverse_reverse]
-    exact (lineFilterStepRev_outRev keep outRev lineRev c2).symm
+    exact lineFilterStepRev_outRev keep outRev lineRev c2
   | cons b rest ih =>
     simp only [List.cons_append, lineFilterStepRev]
     by_cases hnl : isNewlineByte b = true
@@ -436,7 +436,7 @@ private theorem lineFilterStepRev_comp (p q : List UInt8 → Bool)
         exact hsub
       | true =>
         simp only [↓reduceIte, Bool.and_true]
-        rw [lineFilterStepRev_outRev q (revAcc [] (revAcc [] (b :: lineRev))) [] rest]
+        rw [← lineFilterStepRev_outRev q (revAcc [] (revAcc [] (b :: lineRev))) [] rest]
         have hrr : (revAcc [] (revAcc [] (b :: lineRev))).reverse = revAcc [] (b :: lineRev) := by
           simp [revAcc_eq]
         rw [hrr]
@@ -451,7 +451,7 @@ private theorem lineFilterStepRev_comp (p q : List UInt8 → Bool)
           exact ⟨trivial, hsub.2⟩
         | true =>
           simp only [↓reduceIte]
-          rw [lineFilterStepRev_outRev (fun l => p l && q l)
+          rw [← lineFilterStepRev_outRev (fun l => p l && q l)
             (revAcc [] (revAcc [] (b :: lineRev))) [] rest]
           rw [hrr]
           exact ⟨rfl, hsub.2⟩

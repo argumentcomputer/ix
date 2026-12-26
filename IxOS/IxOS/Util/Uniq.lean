@@ -161,9 +161,9 @@ theorem uniqFlushCarry_idem (prev : Option (List UInt8)) (carry : List UInt8) :
 
 private theorem uniqStepRev_outRev (outRev : List UInt8) (prev : Option (List UInt8))
     (lineRev chunk : List UInt8) :
-    uniqStepRev outRev prev lineRev chunk =
-      let r := uniqStepRev [] prev lineRev chunk
-      (outRev.reverse ++ r.1, r.2.1, r.2.2) := by
+    (let r := uniqStepRev [] prev lineRev chunk
+     (outRev.reverse ++ r.1, r.2.1, r.2.2)) =
+      uniqStepRev outRev prev lineRev chunk := by
   induction chunk generalizing outRev prev lineRev with
   | nil =>
     simp [uniqStepRev, revAcc_eq]
@@ -175,8 +175,8 @@ private theorem uniqStepRev_outRev (outRev : List UInt8) (prev : Option (List UI
       · simp only [hdup, ↓reduceIte]
         exact ih outRev prev []
       · simp only [hdup, Bool.false_eq_true, ↓reduceIte]
-        rw [ih ((10 : UInt8) :: revAcc outRev (revAcc [] lineRev)) (some (revAcc [] lineRev)) []]
-        rw [ih ((10 : UInt8) :: revAcc [] (revAcc [] lineRev)) (some (revAcc [] lineRev)) []]
+        rw [← ih ((10 : UInt8) :: revAcc outRev (revAcc [] lineRev)) (some (revAcc [] lineRev)) []]
+        rw [← ih ((10 : UInt8) :: revAcc [] (revAcc [] lineRev)) (some (revAcc [] lineRev)) []]
         simp [revAcc_eq, List.reverse_cons, List.append_assoc]
     · simp only [hnl, Bool.false_eq_true, ↓reduceIte]
       exact ih outRev prev (b :: lineRev)
@@ -189,7 +189,7 @@ private theorem uniqStepRev_append (outRev : List UInt8) (prev : Option (List UI
   induction c1 generalizing outRev prev lineRev with
   | nil =>
     simp only [List.nil_append, uniqStepRev, revAcc_eq, List.append_nil, List.reverse_reverse]
-    exact (uniqStepRev_outRev outRev prev lineRev c2).symm
+    exact uniqStepRev_outRev outRev prev lineRev c2
   | cons b rest ih =>
     simp only [List.cons_append, uniqStepRev]
     by_cases hnl : isNewlineByte b = true

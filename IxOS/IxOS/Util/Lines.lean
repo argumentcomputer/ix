@@ -435,9 +435,9 @@ theorem linesAll_gt_empty_of_lt (startLine endLine : UInt64) (bs : List UInt8)
 
 private theorem linesStepRev_outRev (startLine endLine lineNo : UInt64)
     (outRev chunk : List UInt8) :
-    linesStepRev startLine endLine lineNo outRev chunk =
-      let r := linesStepRev startLine endLine lineNo [] chunk
-      (outRev.reverse ++ r.1, r.2) := by
+    (let r := linesStepRev startLine endLine lineNo [] chunk
+     (outRev.reverse ++ r.1, r.2)) =
+      linesStepRev startLine endLine lineNo outRev chunk := by
   induction chunk generalizing lineNo outRev with
   | nil =>
     simp [linesStepRev, revAcc_eq]
@@ -462,10 +462,10 @@ private theorem linesStepRev_outRev (startLine endLine lineNo : UInt64)
           by_cases h3 : u64Lt endLine (lineNo + 1) = true
           · simp [h3, revAcc_eq]
           · simp only [h3, Bool.false_eq_true, ↓reduceIte]
-            rw [ih (lineNo + 1) (b :: outRev), ih (lineNo + 1) [b]]
+            rw [← ih (lineNo + 1) (b :: outRev), ← ih (lineNo + 1) [b]]
             simp [List.reverse_cons, List.append_assoc]
         · simp only [hnl, Bool.false_eq_true, ↓reduceIte]
-          rw [ih lineNo (b :: outRev), ih lineNo [b]]
+          rw [← ih lineNo (b :: outRev), ← ih lineNo [b]]
           simp [List.reverse_cons, List.append_assoc]
 
 private theorem linesStepRev_past_end (startLine endLine lineNo : UInt64)
@@ -486,7 +486,7 @@ private theorem linesStepRev_append (startLine endLine lineNo : UInt64)
     · simp [linesStepChunk_past_end, h1, linesStepRev_past_end]
     · have h1F : u64Lt endLine lineNo = false := Bool.eq_false_iff.mpr h1
       simp only [linesStepChunk, hge, h1F, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
-      exact (linesStepRev_outRev startLine endLine lineNo outRev c2).symm
+      exact linesStepRev_outRev startLine endLine lineNo outRev c2
   | cons b rest ih =>
     simp only [List.cons_append, linesStepRev]
     by_cases h1 : u64Lt endLine lineNo = true

@@ -270,7 +270,7 @@ theorem u64DecBytes_head_ne_zero {n : UInt64} (hn : n ≠ 0) :
   exact u64DecGo_head_ne_zero 20 n [] (by decide) hn (by rw [h20]; omega)
 
 private theorem u64DecGo_acc (rem n : UInt64) (acc : List UInt8) :
-    u64DecGo rem n acc = u64DecGo rem n [] ++ acc := by
+    u64DecGo rem n [] ++ acc = u64DecGo rem n acc := by
   induction hr : rem.toNat generalizing rem n acc with
   | zero =>
     unfold u64DecGo
@@ -285,7 +285,7 @@ private theorem u64DecGo_acc (rem n : UInt64) (acc : List UInt8) :
       · simp [hq]
       · simp only [hq, Bool.false_eq_true, ↓reduceIte]
         have hsub := u64_sub_one_toNat hr
-        rw [ih (rem - 1) (n / 10) _ hsub, ih (rem - 1) (n / 10) [_] hsub]
+        rw [← ih (rem - 1) (n / 10) (_ :: acc) hsub, ← ih (rem - 1) (n / 10) [_] hsub]
         simp [List.append_assoc]
 
 private theorem u64DecGo_val (rem n : UInt64) (hpos : 0 < rem.toNat)
@@ -314,7 +314,7 @@ private theorem u64DecGo_val (rem n : UInt64) (hpos : 0 < rem.toNat)
           cases k with
           | zero => simp at hqlt; omega
           | succ _ => omega
-        rw [u64DecGo_acc (rem - 1) (n / 10) [_], List.foldl_append]
+        rw [← u64DecGo_acc (rem - 1) (n / 10) [_], List.foldl_append]
         rw [ih (rem - 1) (n / 10) (by omega) (by rw [hsub]; exact hqlt) hsub]
         simp only [List.foldl_cons, List.foldl_nil, hqNat, hdig]
         omega
@@ -350,9 +350,9 @@ theorem nlAll_nil : nlAll [] = [] := rfl
 
 private theorem nlStepRev_outRev (outRev : List UInt8) (lineNo : UInt64) (atLineStart : Bool)
     (chunk : List UInt8) :
-    nlStepRev outRev lineNo atLineStart chunk =
-      let r := nlStepRev [] lineNo atLineStart chunk
-      (outRev.reverse ++ r.1, r.2.1, r.2.2) := by
+    (let r := nlStepRev [] lineNo atLineStart chunk
+     (outRev.reverse ++ r.1, r.2.1, r.2.2)) =
+      nlStepRev outRev lineNo atLineStart chunk := by
   induction chunk generalizing outRev lineNo atLineStart with
   | nil =>
     simp [nlStepRev, revAcc_eq]
@@ -363,21 +363,21 @@ private theorem nlStepRev_outRev (outRev : List UInt8) (lineNo : UInt64) (atLine
       simp only [Bool.false_eq_true, ↓reduceIte]
       by_cases hnl : isNewlineByte b = true
       · simp only [hnl, ↓reduceIte]
-        rw [ih (b :: outRev) (lineNo + 1) true, ih [b] (lineNo + 1) true]
+        rw [← ih (b :: outRev) (lineNo + 1) true, ← ih [b] (lineNo + 1) true]
         simp [List.reverse_cons, List.append_assoc]
       · simp only [hnl, Bool.false_eq_true, ↓reduceIte]
-        rw [ih (b :: outRev) lineNo false, ih [b] lineNo false]
+        rw [← ih (b :: outRev) lineNo false, ← ih [b] lineNo false]
         simp [List.reverse_cons, List.append_assoc]
     | true =>
       simp only [↓reduceIte]
       by_cases hnl : isNewlineByte b = true
       · simp only [hnl, ↓reduceIte]
-        rw [ih (b :: revAcc outRev (formatLinePrefix lineNo)) (lineNo + 1) true]
-        rw [ih (b :: revAcc [] (formatLinePrefix lineNo)) (lineNo + 1) true]
+        rw [← ih (b :: revAcc outRev (formatLinePrefix lineNo)) (lineNo + 1) true]
+        rw [← ih (b :: revAcc [] (formatLinePrefix lineNo)) (lineNo + 1) true]
         simp [revAcc_eq, List.reverse_cons, List.append_assoc]
       · simp only [hnl, Bool.false_eq_true, ↓reduceIte]
-        rw [ih (b :: revAcc outRev (formatLinePrefix lineNo)) lineNo false]
-        rw [ih (b :: revAcc [] (formatLinePrefix lineNo)) lineNo false]
+        rw [← ih (b :: revAcc outRev (formatLinePrefix lineNo)) lineNo false]
+        rw [← ih (b :: revAcc [] (formatLinePrefix lineNo)) lineNo false]
         simp [revAcc_eq, List.reverse_cons, List.append_assoc]
 
 private theorem nlStepRev_append (outRev : List UInt8) (lineNo : UInt64) (atLineStart : Bool)
@@ -388,7 +388,7 @@ private theorem nlStepRev_append (outRev : List UInt8) (lineNo : UInt64) (atLine
   induction c1 generalizing outRev lineNo atLineStart with
   | nil =>
     simp only [List.nil_append, nlStepRev, revAcc_eq, List.append_nil]
-    exact (nlStepRev_outRev outRev lineNo atLineStart c2).symm
+    exact nlStepRev_outRev outRev lineNo atLineStart c2
   | cons b rest ih =>
     simp only [List.cons_append, nlStepRev]
     by_cases hnl : isNewlineByte b = true

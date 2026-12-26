@@ -758,7 +758,7 @@ theorem u64DecBytes_zero : u64DecBytes 0 = [48] := by
   simp [h0]
 
 private theorem u64DecGo_acc (rem n : UInt64) (acc : List UInt8) :
-    u64DecGo rem n acc = u64DecGo rem n [] ++ acc := by
+    u64DecGo rem n [] ++ acc = u64DecGo rem n acc := by
   induction hr : rem.toNat generalizing rem n acc with
   | zero =>
     unfold u64DecGo
@@ -773,7 +773,7 @@ private theorem u64DecGo_acc (rem n : UInt64) (acc : List UInt8) :
       · simp [hq]
       · simp only [hq, Bool.false_eq_true, ↓reduceIte]
         have hsub := u64_sub_one_toNat hr
-        rw [ih (rem - 1) (n / 10) _ hsub, ih (rem - 1) (n / 10) [_] hsub]
+        rw [← ih (rem - 1) (n / 10) (_ :: acc) hsub, ← ih (rem - 1) (n / 10) [_] hsub]
         simp [List.append_assoc]
 
 private theorem u64DecGo_val (rem n : UInt64) (hpos : 0 < rem.toNat)
@@ -802,7 +802,7 @@ private theorem u64DecGo_val (rem n : UInt64) (hpos : 0 < rem.toNat)
           cases k with
           | zero => simp at hqlt; omega
           | succ _ => omega
-        rw [u64DecGo_acc, List.foldl_append, List.foldl_cons, List.foldl_nil]
+        rw [← u64DecGo_acc, List.foldl_append, List.foldl_cons, List.foldl_nil]
         rw [ih (rem - 1) (n / 10) (by omega) (by rw [hsub]; exact hqlt) hsub, hqNat, hdig]
         omega
 

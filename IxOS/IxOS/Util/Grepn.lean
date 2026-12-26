@@ -149,9 +149,9 @@ theorem grepnAll_nil (needle : List UInt8) :
 
 private theorem grepnStepRev_outRev (needle : List UInt8) (lineNo : UInt64)
     (outRev lineRev chunk : List UInt8) :
-    grepnStepRev needle lineNo outRev lineRev chunk =
-      let r := grepnStepRev needle lineNo [] lineRev chunk
-      (outRev.reverse ++ r.1, r.2.1, r.2.2) := by
+    (let r := grepnStepRev needle lineNo [] lineRev chunk
+     (outRev.reverse ++ r.1, r.2.1, r.2.2)) =
+      grepnStepRev needle lineNo outRev lineRev chunk := by
   induction chunk generalizing lineNo outRev lineRev with
   | nil =>
     simp [grepnStepRev, revAcc_eq]
@@ -163,9 +163,9 @@ private theorem grepnStepRev_outRev (needle : List UInt8) (lineNo : UInt64)
       cases hmatch : listContains needle (revAcc [] (b :: lineRev)) with
       | true =>
         simp only [↓reduceIte]
-        rw [ih (lineNo + 1)
+        rw [← ih (lineNo + 1)
           (revAcc (revAcc outRev (grepnPrefix lineNo)) (revAcc [] (b :: lineRev))) []]
-        rw [ih (lineNo + 1)
+        rw [← ih (lineNo + 1)
           (revAcc (revAcc [] (grepnPrefix lineNo)) (revAcc [] (b :: lineRev))) []]
         simp [revAcc_eq, List.append_assoc]
       | false =>
@@ -185,7 +185,7 @@ private theorem grepnStepRev_append (needle : List UInt8) (lineNo : UInt64)
   | nil =>
     simp only [List.nil_append, grepnStepRev, grepnStepChunk, revAcc_eq,
       List.append_nil, List.reverse_reverse]
-    exact (grepnStepRev_outRev needle lineNo outRev lineRev c2).symm
+    exact grepnStepRev_outRev needle lineNo outRev lineRev c2
   | cons b rest ih =>
     simp only [List.cons_append, grepnStepRev]
     cases hnl : isNewlineByte b with

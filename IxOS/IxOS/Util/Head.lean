@@ -127,9 +127,9 @@ theorem headAll_nil (n : UInt64) : headAll n [] = [] := by
   · simp [hn, headStepRev, revAcc_eq, headFlushCarry, listApp_eq]
 
 private theorem headStepRev_outRev (rem : UInt64) (outRev lineRev chunk : List UInt8) :
-    headStepRev rem outRev lineRev chunk =
-      let r := headStepRev rem [] lineRev chunk
-      (outRev.reverse ++ r.1, r.2.1, r.2.2) := by
+    (let r := headStepRev rem [] lineRev chunk
+     (outRev.reverse ++ r.1, r.2.1, r.2.2)) =
+      headStepRev rem outRev lineRev chunk := by
   induction chunk generalizing rem outRev lineRev with
   | nil =>
     unfold headStepRev
@@ -144,8 +144,8 @@ private theorem headStepRev_outRev (rem : UInt64) (outRev lineRev chunk : List U
         by_cases hr' : u64Eq (rem - 1) 0 = true
         · simp [hr', revAcc_eq, List.append_assoc]
         · simp only [hr', Bool.false_eq_true, ↓reduceIte]
-          rw [ih (rem - 1) (revAcc outRev (revAcc [] (b :: lineRev))) []]
-          rw [ih (rem - 1) (revAcc [] (revAcc [] (b :: lineRev))) []]
+          rw [← ih (rem - 1) (revAcc outRev (revAcc [] (b :: lineRev))) []]
+          rw [← ih (rem - 1) (revAcc [] (revAcc [] (b :: lineRev))) []]
           simp [revAcc_eq, List.append_assoc]
       · simp only [hnl, Bool.false_eq_true, ↓reduceIte]
         exact ih rem outRev (b :: lineRev)
@@ -167,7 +167,7 @@ private theorem headStepRev_append (rem : UInt64) (outRev lineRev c1 c2 : List U
       simp [headStepRev_zero, headStepChunk_zero]
     · simp only [headStepRev, hr, Bool.false_eq_true, ↓reduceIte, headStepChunk,
         revAcc_eq, List.append_nil, List.reverse_reverse]
-      exact (headStepRev_outRev rem outRev lineRev c2).symm
+      exact headStepRev_outRev rem outRev lineRev c2
   | cons b rest ih =>
     simp only [List.cons_append, headStepRev]
     by_cases hr : u64Eq rem 0 = true
