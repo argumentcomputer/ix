@@ -198,6 +198,24 @@ open IxOS
 /-- info: 'IxOS.Util.sanitizeAscii_idem' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.Util.sanitizeAscii_idem
 
+/-- info: 'IxOS.Util.splitBytesSlice_append' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.splitBytesSlice_append
+
+/-- info: 'IxOS.Util.splitBytesSlice_fst_length_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.splitBytesSlice_fst_length_le
+
+/-- info: 'IxOS.Util.parseU64Bound63_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.parseU64Bound63_lt
+
+/-- info: 'IxOS.Util.unescapeBytes_no_backslash' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.unescapeBytes_no_backslash
+
+/-- info: 'IxOS.Util.unescapeBytes_length_le' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.unescapeBytes_length_le
+
+/-- info: 'IxOS.Util.bytesLexLt_irrefl' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.bytesLexLt_irrefl
+
 /-- info: 'IxOS.Util.strOfBytes_toByteArray' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.Util.strOfBytes_toByteArray
 
@@ -926,11 +944,23 @@ def runFsTests : IO Unit := do
      Stream.grepAll "NO_MATCH".toByteArray.data.toList mixed == [])
 
   -- `IxOS.Util.Common` zero-NatLib helpers
-  check "IxOS.Util.Common parseU64/u64ToDec/hex/strOfBytes/bytesEq"
+  check "IxOS.Util.Common parseU64/u64ToDec/hex/strOfBytes/bytesEq/splitBytesSlice/unescape/parseU64Bound63"
     (Util.parseU64Str "0" == some 0 &&
      Util.parseU64Str "42" == some 42 &&
      Util.parseU64Str "" == none &&
      Util.parseU64Str "12a" == none &&
+     Util.parseU64StrBound63 "9223372036854775807" == some 9223372036854775807 &&
+     Util.parseU64StrBound63 "9223372036854775808" == none &&
+     Util.parseU64StrBound63 "18446744073709551616" == none &&
+     Util.parseU64StrBound63 "" == none &&
+     Util.splitBytesSlice 3 [1, 2, 3, 4, 5] == ([1, 2, 3], [4, 5]) &&
+     Util.splitBytesSlice 0 [1, 2] == ([], [1, 2]) &&
+     Util.unescapeBytes "a\\nb\\tc\\rd\\se\\0\\\\".toByteArray.data.toList ==
+       some [97, 10, 98, 9, 99, 13, 100, 32, 101, 0, 92] &&
+     Util.unescapeBytes "abc\\".toByteArray.data.toList == none &&
+     Util.unescapeBytes "abc\\z".toByteArray.data.toList == none &&
+     Util.bytesLexLt [65, 66] [65, 67] == true &&
+     Util.bytesLexLt [65, 66] [65, 66] == false &&
      Util.strOfBytes (Util.u64ToDecBytes 0) == "0" &&
      Util.strOfBytes (Util.u64ToDecBytes 123456) == "123456" &&
      Util.strOfBytes (Util.u64ToHex16Bytes 0x0123456789abcdef) == "0123456789abcdef" &&

@@ -386,4 +386,288 @@ inductive ConsoleFsEvent where
   | okReply (rep : FsResp) (info : UInt64)
   | okCfg   (cfg : StreamConfig) (info : UInt64)
 
+/-! ## 5. Reusable Bounded Slicer, Overflow-Checked `< 2^63` Parser, Escape Decoder & Lex Order -/
+
+private def takeBytesSliceRev (rem : UInt64) (acc : List UInt8) :
+    List UInt8 → List UInt8 × List UInt8
+  | [] => (acc, [])
+  | b :: bs =>
+    if u64Eq rem 0 then (acc, b :: bs)
+    else takeBytesSliceRev (rem - 1) (b :: acc) bs
+
+/-- Tail-recursive, structurally recursive O(1)-stack byte-list slicer (zero `NatLib`):
+splits `bs` into `(hd, tl)` with `hd ++ tl = bs` and `hd.length ≤ cap.toNat`. -/
+def splitBytesSlice (cap : UInt64) (bs : List UInt8) : List UInt8 × List UInt8 :=
+  let (hdRev, tl) := takeBytesSliceRev cap [] bs
+  (revAcc [] hdRev, tl)
+
+private theorem takeBytesSliceRev_len_ge (rem : UInt64) (acc bs : List UInt8) :
+    acc.length ≤ (takeBytesSliceRev rem acc bs).1.length := by
+  induction bs generalizing rem acc with
+  | nil => simp [takeBytesSliceRev]
+  | cons b rest ih =>
+    unfold takeBytesSliceRev
+    split
+    · exact Nat.le_refl _
+    · have h := ih (rem - 1) (b :: acc)
+      simp only [List.length_cons] at h
+      omega
+
+private theorem takeBytesSliceRev_spec (rem : UInt64) (acc bs : List UInt8) :
+    let r := takeBytesSliceRev rem acc bs
+    r.1.reverse ++ r.2 = acc.reverse ++ bs ∧
+    r.1.length ≤ acc.length + rem.toNat ∧
+    (0 < rem.toNat → bs ≠ [] → acc.length < r.1.length) := by
+  induction bs generalizing rem acc with
+  | nil =>
+    simp [takeBytesSliceRev]
+  | cons b rest ih =>
+    unfold takeBytesSliceRev
+    by_cases hz : rem = 0
+    · subst hz
+      have heq : u64Eq 0 0 = true := by decide
+      simp [heq]
+    · have hpos : 0 < rem.toNat := by
+        cases h : rem.toNat with
+        | zero => exact absurd (UInt64.toNat_inj.mp h) hz
+        | succ _ => omega
+      have hne : u64Eq rem 0 = false := by
+        unfold u64Eq
+        have hx : (rem ^^^ 0).toNat = rem.toNat := by simp
+        cases h : (rem ^^^ 0).toNat with
+        | zero => omega
+        | succ _ => rfl
+      simp only [hne, Bool.false_eq_true, ↓reduceIte]
+      have hsub : (rem - 1).toNat = rem.toNat - 1 := by
+        have hle : (1 : UInt64) ≤ rem := UInt64.le_iff_toNat_le.mpr hpos
+        rw [UInt64.toNat_sub_of_le rem 1 hle]; rfl
+      have ⟨h1, h2, _⟩ := ih (rem - 1) (b :: acc)
+      have hge := takeBytesSliceRev_len_ge (rem - 1) (b :: acc) rest
+      simp only [List.length_cons, List.reverse_cons, List.append_assoc, List.singleton_append] at h1 h2 hge
+      refine ⟨h1, by omega, fun _ _ => by omega⟩
+
+theorem splitBytesSlice_append (cap : UInt64) (bs : List UInt8) :
+    (splitBytesSlice cap bs).1 ++ (splitBytesSlice cap bs).2 = bs := by
+  unfold splitBytesSlice
+  have h := (takeBytesSliceRev_spec cap [] bs).1
+  simpa [revAcc_eq] using h
+
+theorem splitBytesSlice_fst_length_le (cap : UInt64) (bs : List UInt8) :
+    (splitBytesSlice cap bs).1.length ≤ cap.toNat := by
+  unfold splitBytesSlice
+  have h := (takeBytesSliceRev_spec cap [] bs).2.1
+  simpa [revAcc_eq] using h
+
+theorem splitBytesSlice_fst_ne_nil (cap : UInt64) (hcap : 0 < cap.toNat)
+    (bs : List UInt8) (hbs : bs ≠ []) :
+    (splitBytesSlice cap bs).1 ≠ [] := by
+  have h := (takeBytesSliceRev_spec cap [] bs).2.2 hcap hbs
+  intro hnil
+  simp only [splitBytesSlice] at hnil
+  have hlen : (revAcc [] (takeBytesSliceRev cap [] bs).1).length = 0 := by rw [hnil]; rfl
+  rw [revAcc_eq, List.append_nil, List.length_reverse] at hlen
+  omega
+
+theorem splitBytesSlice_snd_length_lt (cap : UInt64) (hcap : 0 < cap.toNat)
+    (bs : List UInt8) (hbs : bs ≠ []) :
+    (splitBytesSlice cap bs).2.length < bs.length := by
+  have happ := congrArg List.length (splitBytesSlice_append cap bs)
+  rw [List.length_append] at happ
+  have hne := splitBytesSlice_fst_ne_nil cap hcap bs hbs
+  cases h1 : (splitBytesSlice cap bs).1 with
+  | nil => exact absurd h1 hne
+  | cons _ _ =>
+    rw [h1] at happ
+    simp only [List.length_cons] at happ
+    omega
+
+/-- Overflow-checked `UInt64` decimal parser guaranteeing result `< 2^63` (zero `NatLib`).
+Rejects empty input, non-digits, and any value `≥ 2^63`. -/
+private def maxU63Div10 : UInt64 := 922337203685477580
+
+private def parseU64Bound63Go (acc : UInt64) : List UInt8 → Option UInt64
+  | [] => some acc
+  | b :: rest =>
+    let v := b.toUInt64
+    if u64Lt 47 v && u64Lt v 58 then
+      let d := v - 48
+      if u64Lt maxU63Div10 acc then none
+      else if u64Eq acc maxU63Div10 && u64Lt 7 d then none
+      else parseU64Bound63Go (acc * 10 + d) rest
+    else none
+
+/-- Parse a non-empty ASCII decimal byte list into a `UInt64` strictly `< 2^63` (zero `NatLib`). -/
+def parseU64Bound63 : List UInt8 → Option UInt64
+  | [] => none
+  | bs => parseU64Bound63Go 0 bs
+
+/-- Parse a decimal `String` into a `UInt64` strictly `< 2^63`. -/
+def parseU64StrBound63 (s : String) : Option UInt64 :=
+  parseU64Bound63 s.toByteArray.data.toList
+
+theorem parseU64Bound63_nil : parseU64Bound63 [] = none := rfl
+
+private theorem parseU64Bound63Go_lt (acc : UInt64) (hacc : acc.toNat < 2 ^ 63)
+    (bs : List UInt8) (v : UInt64) (h : parseU64Bound63Go acc bs = some v) :
+    v.toNat < 2 ^ 63 := by
+  induction bs generalizing acc with
+  | nil =>
+    simp only [parseU64Bound63Go, Option.some.injEq] at h
+    subst h
+    exact hacc
+  | cons b rest ih =>
+    unfold parseU64Bound63Go at h
+    dsimp only at h
+    have hb256 : b.toNat < 256 := b.toBitVec.isLt
+    have hb64 : b.toUInt64.toNat = b.toNat := UInt8.toNat_toUInt64 b
+    have hmax : maxU63Div10.toNat = 922337203685477580 := by decide
+    have h1 : u64Lt 47 b.toUInt64 = decide (47 < b.toNat) := by
+      rw [u64Lt_eq_decide (by decide) (by omega), hb64]; rfl
+    have h2 : u64Lt b.toUInt64 58 = decide (b.toNat < 58) := by
+      rw [u64Lt_eq_decide (by omega) (by decide), hb64]; rfl
+    rw [h1, h2] at h
+    by_cases hdig : 47 < b.toNat ∧ b.toNat < 58
+    · simp only [hdig.1, hdig.2, decide_true, Bool.and_self, ↓reduceIte] at h
+      have hd : (b.toUInt64 - 48).toNat = b.toNat - 48 := by
+        have hle : (48 : UInt64) ≤ b.toUInt64 := UInt64.le_iff_toNat_le.mpr (by rw [hb64]; show 48 ≤ b.toNat; omega)
+        rw [UInt64.toNat_sub_of_le b.toUInt64 48 hle, hb64]; rfl
+      have h3 : u64Lt maxU63Div10 acc = decide (922337203685477580 < acc.toNat) := by
+        rw [u64Lt_eq_decide (by omega) hacc, hmax]
+      rw [h3] at h
+      by_cases hgt : 922337203685477580 < acc.toNat
+      · simp [hgt] at h
+      · simp only [hgt, decide_false, Bool.false_eq_true, ↓reduceIte] at h
+        have h4 : u64Lt 7 (b.toUInt64 - 48) = decide (7 < b.toNat - 48) := by
+          rw [u64Lt_eq_decide (by decide) (by omega), hd]; rfl
+        rw [h4] at h
+        have heq_iff : u64Eq acc maxU63Div10 = decide (acc.toNat = 922337203685477580) := by
+          unfold u64Eq
+          by_cases he : acc = maxU63Div10
+          · subst he
+            simp [hmax]
+          · have hneNat : acc.toNat ≠ 922337203685477580 := fun hn =>
+              he (UInt64.toNat_inj.mp (by omega))
+            have hneXor : (acc ^^^ maxU63Div10).toNat ≠ 0 := by
+              intro hz
+              apply he
+              apply UInt64.toNat_inj.mp
+              apply Nat.eq_of_testBit_eq
+              intro i
+              have htb : (acc ^^^ maxU63Div10).toNat.testBit i = false := by simp [hz]
+              rw [UInt64.toNat_xor, Nat.testBit_xor] at htb
+              cases ha : acc.toNat.testBit i <;> cases hb : maxU63Div10.toNat.testBit i <;> simp_all
+            cases hx : (acc ^^^ maxU63Div10).toNat with
+            | zero => exact absurd hx hneXor
+            | succ _ => simp [hneNat]
+        rw [heq_iff] at h
+        by_cases hcap : acc.toNat = 922337203685477580 ∧ 7 < b.toNat - 48
+        · simp [hcap.1, hcap.2] at h
+        · have hcond : (decide (acc.toNat = 922337203685477580) && decide (7 < b.toNat - 48)) = false := by
+            cases hca : decide (acc.toNat = 922337203685477580) <;>
+            cases hcb : decide (7 < b.toNat - 48) <;> simp_all
+          rw [hcond] at h
+          simp only [Bool.false_eq_true, ↓reduceIte] at h
+          have hmul : (acc * 10).toNat = acc.toNat * 10 := by
+            rw [UInt64.toNat_mul]
+            have h10 : (10 : UInt64).toNat = 10 := rfl
+            rw [h10, Nat.mod_eq_of_lt (by omega)]
+          have hadd : (acc * 10 + (b.toUInt64 - 48)).toNat = acc.toNat * 10 + (b.toNat - 48) := by
+            rw [UInt64.toNat_add, hmul, hd, Nat.mod_eq_of_lt (by omega)]
+          have hnext : (acc * 10 + (b.toUInt64 - 48)).toNat < 2 ^ 63 := by omega
+          exact ih (acc * 10 + (b.toUInt64 - 48)) hnext h
+    · have hcond : (decide (47 < b.toNat) && decide (b.toNat < 58)) = false := by
+        by_cases ha : 47 < b.toNat <;> by_cases hb : b.toNat < 58 <;> simp_all
+      rw [hcond] at h
+      simp at h
+
+theorem parseU64Bound63_lt (bs : List UInt8) (v : UInt64)
+    (h : parseU64Bound63 bs = some v) : v.toNat < 2 ^ 63 := by
+  cases bs with
+  | nil => simp [parseU64Bound63] at h
+  | cons b rest =>
+    exact parseU64Bound63Go_lt 0 (by decide) (b :: rest) v h
+
+private def unescapeBytesRev (acc : List UInt8) : List UInt8 → Option (List UInt8)
+  | [] => some (revAcc [] acc)
+  | b :: rest =>
+    if u8Eq b 92 then
+      match rest with
+      | [] => none
+      | c :: more =>
+        if u8Eq c 110 then unescapeBytesRev (10 :: acc) more       -- \n
+        else if u8Eq c 114 then unescapeBytesRev (13 :: acc) more  -- \r
+        else if u8Eq c 116 then unescapeBytesRev (9 :: acc) more   -- \t
+        else if u8Eq c 115 then unescapeBytesRev (32 :: acc) more  -- \s (space)
+        else if u8Eq c 48 then unescapeBytesRev (0 :: acc) more    -- \0 (NUL)
+        else if u8Eq c 92 then unescapeBytesRev (92 :: acc) more   -- \\
+        else none
+    else unescapeBytesRev (b :: acc) rest
+
+/-- Tail-recursive escape decoder (`\n`, `\r`, `\t`, `\s`, `\0`, `\\`); fails closed (`none`)
+on trailing `\` or unknown escape sequences. Zero `NatLib`. -/
+def unescapeBytes (bs : List UInt8) : Option (List UInt8) :=
+  unescapeBytesRev [] bs
+
+private theorem unescapeBytesRev_no_bs (acc bs : List UInt8) (h : ∀ b ∈ bs, b ≠ 92) :
+    some (acc.reverse ++ bs) = unescapeBytesRev acc bs := by
+  induction bs generalizing acc with
+  | nil => simp [unescapeBytesRev, revAcc_eq]
+  | cons b rest ih =>
+    have hb : b ≠ 92 := h b (List.mem_cons_self ..)
+    have hne : u8Eq b 92 = false := by rw [u8Eq_eq_decide]; simp [hb]
+    unfold unescapeBytesRev
+    simp only [hne, Bool.false_eq_true, ↓reduceIte]
+    have hrec := ih (b :: acc) (fun x hx => h x (List.mem_cons_of_mem b hx))
+    simpa [List.reverse_cons, List.append_assoc] using hrec
+
+theorem unescapeBytes_no_backslash (bs : List UInt8) (h : ∀ b ∈ bs, b ≠ 92) :
+    unescapeBytes bs = some bs := by
+  simpa [unescapeBytes] using (unescapeBytesRev_no_bs [] bs h).symm
+
+private theorem unescapeBytesRev_length_le (acc bs out : List UInt8)
+    (h : unescapeBytesRev acc bs = some out) :
+    out.length ≤ acc.length + bs.length := by
+  fun_induction unescapeBytesRev acc bs with
+  | case1 acc =>
+    simp only [revAcc_eq, List.append_nil, Option.some.injEq] at h
+    subst h
+    simp
+  | case2 acc b _ =>
+    simp at h
+  | case3 acc b c more _ _ ih =>
+    have hl := ih h; simp at hl ⊢; omega
+  | case4 acc b c more _ _ _ ih =>
+    have hl := ih h; simp at hl ⊢; omega
+  | case5 acc b c more _ _ _ _ ih =>
+    have hl := ih h; simp at hl ⊢; omega
+  | case6 acc b c more _ _ _ _ _ ih =>
+    have hl := ih h; simp at hl ⊢; omega
+  | case7 acc b c more _ _ _ _ _ _ ih =>
+    have hl := ih h; simp at hl ⊢; omega
+  | case8 acc b c more _ _ _ _ _ _ _ ih =>
+    have hl := ih h; simp at hl ⊢; omega
+  | case9 acc b c more _ _ _ _ _ _ _ =>
+    simp at h
+  | case10 acc b rest _ ih =>
+    have hl := ih h; simp at hl ⊢; omega
+
+theorem unescapeBytes_length_le (bs out : List UInt8)
+    (h : unescapeBytes bs = some out) : out.length ≤ bs.length := by
+  simpa [unescapeBytes] using unescapeBytesRev_length_le [] bs out h
+
+/-- Tail-recursive lexicographical strict `<` on `List UInt8` using branchless `u8Eq`/`u64Lt`. -/
+def bytesLexLt : List UInt8 → List UInt8 → Bool
+  | [], [] => false
+  | [], _ :: _ => true
+  | _ :: _, [] => false
+  | a :: as, b :: bs =>
+    if u8Eq a b then bytesLexLt as bs
+    else u64Lt a.toUInt64 b.toUInt64
+
+theorem bytesLexLt_irrefl (xs : List UInt8) : bytesLexLt xs xs = false := by
+  induction xs with
+  | nil => rfl
+  | cons a rest ih =>
+    simp [bytesLexLt, u8Eq_eq_decide, ih]
+
 end IxOS.Util

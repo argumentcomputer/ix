@@ -775,6 +775,10 @@ private def shellMsgPack : PackStr := pk!"EPERM~ENOENT~ENOMEM~EACCES~EEXIST~ENOT
 ~, sink=^~  [pipe-done]^
 ~ ^=^^^~(^)~ls~enter~info~mkdir~remove~mv~write~read~analyze read~MockFS(virtual-ram, ro)~source~sink~ix-analyze~ix_analyze.ixsip~<hash>~ix-tee~loaded   ~in-store ~missing  ~rw~ro~dir~file~,~[ix:xfm-pair] ~StreamIn + StreamConfig(pair) -> StreamOut
 ~  error: stage '^' requires two arguments
+~[ix:src-pair] ~[ix:src-lit]  ~[ix:fs-dyn]   ~[ix:fs-pair]  ~DirCap(ro) + StreamConfig(pair) -> StreamOut
+~StreamConfig(text) -> StreamOut (zero-FS)
+~DirCap + StreamConfig -> stdout (FsReq/FsResp)
+~DirCap + StreamConfig(pair) -> stdout (FsReq/FsResp)
 "
 
 private def fmtSplitRev (args : List String) (curRev : List UInt8) (acc : List String) :
@@ -935,6 +939,14 @@ private def mComma           : UInt64 := 165
 private def mBadgeXfmPair    : UInt64 := 166
 private def mDescXfmPair     : UInt64 := 167
 private def mPairNeedArgs    : UInt64 := 168
+private def mBadgeSrcPair    : UInt64 := 169
+private def mBadgeSrcLit     : UInt64 := 170
+private def mBadgeFsDyn      : UInt64 := 171
+private def mBadgeFsPair     : UInt64 := 172
+private def mDescSrcPair     : UInt64 := 173
+private def mDescSrcLit      : UInt64 := 174
+private def mDescFsDyn       : UInt64 := 175
+private def mDescFsPair      : UInt64 := 176
 
 private def errnoNameGo (f : Step2) (e : UInt64) : String :=
   match f with
@@ -1095,19 +1107,19 @@ ix-cat|ix stream pipe src fs cat dyn|100% Ix dynamic source: streams any <path> 
 ix-grep|ix stream pipe xform filter grep dyn|100% Ix dynamic filter: keeps lines matching <pattern>|ix_streams.ixsip
 ix-save-to|ix stream pipe sink fs write dyn|100% Ix dynamic sink: writes Stream -> any <path> (--rw)|ix_streams.ixsip
 ix-tee|ix stream pipe tee fanout zero-copy|100% Ix fan-out: zero-copy PF_R tee to 2 downstream sinks|ix_streams.ixsip
-ix-print|ix stream pipe sink print stdout console cat|100% Ix sink: prints Stream to console stdout|ix_print.ixsip
-ix-nl|ix stream pipe xform nl number lines|100% Ix transform: prefixes each line with 1-indexed line number|ix_nl.ixsip
-ix-head|ix stream pipe xform head lines slice dyn|100% Ix filter: emits first <N> lines of Stream|ix_head.ixsip
-ix-tail|ix stream pipe xform tail lines slice dyn|100% Ix filter: emits last <N> lines of Stream|ix_tail.ixsip
-ix-lines|ix stream pipe xform lines slice range pair|100% Ix filter: emits 1-indexed inclusive line range <start> <end>|ix_lines.ixsip
-ix-grepn|ix stream pipe xform grep search match line number dyn|100% Ix filter: keeps matching lines prefixed with line number|ix_grepn.ixsip
-ix-grepv|ix stream pipe xform grep invert exclude filter dyn|100% Ix filter: keeps lines NOT matching <pattern>|ix_grepv.ixsip
-ix-lower|ix stream pipe xform lower ascii lowercase|100% Ix transform: Stream -> ASCII lowercase -> Stream|ix_lower.ixsip
-ix-replace|ix stream pipe xform replace sed edit substitute pair|100% Ix transform: literal substring find-and-replace <old> <new>|ix_replace.ixsip
-ix-cut|ix stream pipe xform cut field column delim csv pair|100% Ix filter: extracts 1-indexed field <N> split by 1-byte <delim>|ix_cut.ixsip
-ix-uniq|ix stream pipe xform uniq dedup duplicate lines|100% Ix filter: collapses adjacent duplicate lines in Stream|ix_uniq.ixsip
-ix-cksum|ix stream pipe sink cksum hash fnv checksum|100% Ix sink: streaming 64-bit FNV-1a checksum + byte/line count|ix_cksum.ixsip
-ix-tree|ix fs actor tree dir find list recursive|100% Ix actor: capability-scoped recursive directory tree via DirCap or MockFS|ix_tree.ixsip
+ix-print|ix coreutils stream pipe sink print stdout console cat|100% Ix sink: prints Stream to console stdout|ix_print.ixsip
+ix-nl|ix coreutils stream pipe xform nl number lines|100% Ix transform: prefixes each line with 1-indexed line number|ix_nl.ixsip
+ix-head|ix coreutils stream pipe xform head lines slice dyn|100% Ix filter: emits first <N> lines of Stream|ix_head.ixsip
+ix-tail|ix coreutils stream pipe xform tail lines slice dyn|100% Ix filter: emits last <N> lines of Stream|ix_tail.ixsip
+ix-lines|ix coreutils stream pipe xform lines slice range pair|100% Ix filter: emits 1-indexed inclusive line range <start> <end>|ix_lines.ixsip
+ix-grepn|ix coreutils stream pipe xform grep search match line number dyn|100% Ix filter: keeps matching lines prefixed with line number|ix_grepn.ixsip
+ix-grepv|ix coreutils stream pipe xform grep invert exclude filter dyn|100% Ix filter: keeps lines NOT matching <pattern>|ix_grepv.ixsip
+ix-lower|ix coreutils stream pipe xform lower ascii lowercase|100% Ix transform: Stream -> ASCII lowercase -> Stream|ix_lower.ixsip
+ix-replace|ix coreutils stream pipe xform replace sed edit substitute pair|100% Ix transform: literal substring find-and-replace <old> <new>|ix_replace.ixsip
+ix-cut|ix coreutils stream pipe xform cut field column delim csv pair|100% Ix filter: extracts 1-indexed field <N> split by 1-byte <delim>|ix_cut.ixsip
+ix-uniq|ix coreutils stream pipe xform uniq dedup duplicate lines|100% Ix filter: collapses adjacent duplicate lines in Stream|ix_uniq.ixsip
+ix-cksum|ix coreutils stream pipe sink cksum hash fnv checksum|100% Ix sink: streaming 64-bit FNV-1a checksum + byte/line count|ix_cksum.ixsip
+ix-tree|ix coreutils fs actor tree dir find list recursive|100% Ix actor: capability-scoped recursive directory tree via DirCap or MockFS|ix_tree.ixsip
 ix-fib|ix ixcc math compute store|100% Ix StepMachine fib(n) (no FS cap; on-demand Store load)|ix_fib.ixsip
 fib|math compute fibonacci|Compute Fibonacci(n) natively (arg: n; no FS cap)|
 primes|math compute sieve|Count primes <= limit cooperatively (arg: limit; no FS cap)|
@@ -1375,7 +1387,7 @@ inductive FsCont where
   | write       (path : String)
   | readChunk   (path : String) (off chunks firstSlab totalSz : UInt64) (lastByte : UInt8)
   | analyzeRead (path : String)
-  | runMint     (target : Hash256) (name fullDir : String) (wantRw : Bool)
+  | runMint     (target : Hash256) (name fullDir : String) (wantRw : Bool) (cfgOpt : Option StreamConfig)
   | pipeMint    (cfg : PipeCfg) (stages : List PipeStage) (caps : PipeCaps) (mintRole : UInt64)
   | shutdown
 
@@ -1417,10 +1429,10 @@ inductive LoadPhase where
 
 inductive RunPhase where
   | rawSpawn   (name : String)
-  | mockReq    (target : Hash256) (name : String)
-  | mockResp   (target : Hash256) (name : String) (mreq : UInt64)
-  | mockSpawn  (target : Hash256) (name : String) (mreq mresp : UInt64)
-  | openDone   (target : Hash256) (name grantDesc : String) (cReq cResp : UInt64)
+  | mockReq    (target : Hash256) (name : String) (cfgOpt : Option StreamConfig)
+  | mockResp   (target : Hash256) (name : String) (mreq : UInt64) (cfgOpt : Option StreamConfig)
+  | mockSpawn  (target : Hash256) (name : String) (mreq mresp : UInt64) (cfgOpt : Option StreamConfig)
+  | openDone   (target : Hash256) (name grantDesc : String) (cReq cResp : UInt64) (cfgOpt : Option StreamConfig)
   | actorSpawn (name grantDesc : String) (doneCid : UInt64)
   | actorDone  (name : String)
 
@@ -1623,14 +1635,24 @@ private def actRecvChan (cid hid evTag : UInt64) (next : ShellState) : ShellStep
 
 private def capKindBadge (k : UInt64) : String :=
   if u64Eq k capStreamXformPair then shellMsg mBadgeXfmPair
+  else if u64Eq k capStreamSrcPair then shellMsg mBadgeSrcPair
+  else if u64Eq k capStreamSrcLit then shellMsg mBadgeSrcLit
+  else if u64Eq k capFsActorDyn then shellMsg mBadgeFsDyn
+  else if u64Eq k capFsActorPair then shellMsg mBadgeFsPair
   else shellMsg (11 + if u64Lt k 11 then k else 0)
 
 private def capKindDesc (k : UInt64) : String :=
   if u64Eq k capStreamXformPair then shellMsg mDescXfmPair
+  else if u64Eq k capStreamSrcPair then shellMsg mDescSrcPair
+  else if u64Eq k capStreamSrcLit then shellMsg mDescSrcLit
+  else if u64Eq k capFsActorDyn then shellMsg mDescFsDyn
+  else if u64Eq k capFsActorPair then shellMsg mDescFsPair
   else shellMsg (22 + if u64Lt k 11 then k else 0)
 
-private def isStreamCapKind (k : UInt64) : Bool := u64Lt 2 k && u64Lt k 12
-private def isSrcCapKind    (k : UInt64) : Bool := u64Eq k capStreamSrc || u64Eq k capStreamSrcDyn
+private def isStreamCapKind (k : UInt64) : Bool := u64Lt 2 k && u64Lt k 14
+private def isSrcCapKind    (k : UInt64) : Bool :=
+  u64Eq k capStreamSrc || u64Eq k capStreamSrcDyn ||
+  u64Eq k capStreamSrcPair || u64Eq k capStreamSrcLit
 private def isXformCapKind  (k : UInt64) : Bool :=
   u64Eq k capStreamXform || u64Eq k capStreamXformDyn || u64Eq k capStreamXformPair
 private def isSinkCapKind   (k : UInt64) : Bool :=
@@ -1638,6 +1660,8 @@ private def isSinkCapKind   (k : UInt64) : Bool :=
 private def isFsSinkCapKind (k : UInt64) : Bool := u64Eq k capStreamFsSink || u64Eq k capStreamSinkDyn
 private def isDynCapKind    (k : UInt64) : Bool :=
   u64Eq k capStreamSrcDyn || u64Eq k capStreamXformDyn || u64Eq k capStreamSinkDyn
+private def isPairCapKind   (k : UInt64) : Bool :=
+  u64Eq k capStreamXformPair || u64Eq k capStreamSrcPair
 
 private def formatCatalogEntryLine (e : CatalogEntry) : String :=
   let stStr :=
@@ -1807,7 +1831,7 @@ private def validatePipeStages : List PipeStage → Option (UInt64 × String)
     match roleErr with
     | some e => some e
     | none =>
-      if u64Eq k capStreamXformPair && (strIsEmpty s.arg || strIsEmpty s.arg2) then
+      if isPairCapKind k && (strIsEmpty s.arg || strIsEmpty s.arg2) then
         some (mPairNeedArgs, s.entry.name)
       else if isDynCapKind k && strIsEmpty s.arg then some (mDynNeedArg, s.entry.name)
       else validatePipeStages rest
@@ -1828,11 +1852,18 @@ private def buildStageArgs (caps : PipeCaps) (streamChs doneChs : List UInt64)
   let doneArg := argSend (nthU64 doneChs idx) hNatWord
   match s.role with
   | PipeRole.src =>
-    let base := [argSend caps.srcReq hFsReq, argRecv caps.srcResp hFsResp,
-                 argSend (nthU64 streamChs 0) hStreamMsg]
-    if u64Eq k capStreamSrcDyn then
-      listApp base [DynSpawnArg.frozen (StreamConfig.file s.arg) (hashById hStreamCfg), doneArg]
-    else listApp base [doneArg]
+    if u64Eq k capStreamSrcLit then
+      [argSend (nthU64 streamChs 0) hStreamMsg,
+       DynSpawnArg.frozen (StreamConfig.pattern s.arg) (hashById hStreamCfg),
+       doneArg]
+    else
+      let base := [argSend caps.srcReq hFsReq, argRecv caps.srcResp hFsResp,
+                   argSend (nthU64 streamChs 0) hStreamMsg]
+      if u64Eq k capStreamSrcPair then
+        listApp base [DynSpawnArg.frozen (StreamConfig.pair s.arg s.arg2) (hashById hStreamCfg), doneArg]
+      else if u64Eq k capStreamSrcDyn then
+        listApp base [DynSpawnArg.frozen (StreamConfig.file s.arg) (hashById hStreamCfg), doneArg]
+      else listApp base [doneArg]
   | PipeRole.xform =>
     let base := [argRecv (nthU64 streamChs (idx - 1)) hStreamMsg,
                  argSend (nthU64 streamChs idx) hStreamMsg]
@@ -1941,14 +1972,20 @@ private def pipeMintSinkA (ctx : ShellCtx) (cfg : PipeCfg) (stages : List PipeSt
       (FsCont.pipeMint cfg stages caps 1)
   else pipeMintSinkB ctx cfg stages caps
 
+private def pipeSrcNeedsFs : List PipeStage → Bool
+  | s :: _ => !u64Eq s.entry.capKind capStreamSrcLit
+  | [] => false
+
 private def pipeLoadNext (ctx : ShellCtx) (cfg : PipeCfg) (stages loadTodo : List PipeStage) :
     ShellStep ShellState :=
   match loadTodo with
   | [] =>
     let caps0 : PipeCaps := { srcReq := 0, srcResp := 0, sinkAReq := 0, sinkAResp := 0,
                               sinkBReq := 0, sinkBResp := 0 }
-    actFsRpc ctx (DirCap.mintSubdirReq cfg.fullDir false)
-      (FsCont.pipeMint cfg stages caps0 0)
+    if pipeSrcNeedsFs stages then
+      actFsRpc ctx (DirCap.mintSubdirReq cfg.fullDir false)
+        (FsCont.pipeMint cfg stages caps0 0)
+    else pipeMintSinkA ctx cfg stages caps0
   | s :: rest =>
     actEnsureLoad ctx s.entry.target s.entry.name s.entry.storeFile
       (LoadCont.pipeLoad cfg stages rest)
@@ -1978,18 +2015,29 @@ private def pipeResolveNext (ctx : ShellCtx) (cfg : PipeCfg)
 
 /-! ### `run` & Continuation Handlers -/
 
-private def parseRunFlags (toks : List String) : Bool × Bool × String × List String :=
-  let dot := shellMsg mDot
-  match toks with
+private def isRunFlagTok (t : String) : Bool :=
+  eqWord8 t pw!"--mock" || eqWord8 t pw!"--ro" || eqWord8 t pw!"--rw"
+
+private def countNonFlagsGo (acc : UInt64) : List String → UInt64
+  | [] => acc
+  | t :: rest => countNonFlagsGo (if isRunFlagTok t then acc else acc + 1) rest
+
+private def parseRunFlagsGo (needArgs : UInt64) (useMock wantRw expectDir : Bool) (capDir : String)
+    (posRev : List String) : List String → Bool × Bool × String × List String
+  | [] => (useMock, wantRw, capDir, listRev posRev)
   | t :: rest =>
-    if eqWord8 t pw!"--mock" then (true, false, dot, rest)
+    if expectDir && !startsWithDash t &&
+       u64Lt needArgs (listLenU64 posRev + countNonFlagsGo 0 (t :: rest)) then
+      parseRunFlagsGo needArgs useMock wantRw false t posRev rest
+    else if eqWord8 t pw!"--mock" then
+      parseRunFlagsGo needArgs true wantRw false capDir posRev rest
     else if eqWord8 t pw!"--ro" || eqWord8 t pw!"--rw" then
-      let rw := eqWord8 t pw!"--rw"
-      match rest with
-      | d :: more => if startsWithDash d then (false, rw, dot, rest) else (false, rw, d, more)
-      | [] => (false, rw, dot, [])
-    else (false, false, dot, toks)
-  | [] => (false, false, dot, [])
+      parseRunFlagsGo needArgs useMock (eqWord8 t pw!"--rw") true capDir posRev rest
+    else parseRunFlagsGo needArgs useMock wantRw false capDir (t :: posRev) rest
+
+private def parseRunFlagsFor (needArgs : UInt64) (toks : List String) :
+    Bool × Bool × String × List String :=
+  parseRunFlagsGo needArgs false false false (shellMsg mDot) [] toks
 
 private def parseOptU64 (s : String) : UInt64 :=
   match parseU64Bytes (bytesOfStr s) with
@@ -2000,20 +2048,48 @@ private def launchRunAfterLoadGo (f : Step2) (ctx : ShellCtx) (target : Hash256)
     (capKind : UInt64) (restToks : List String) : ShellStep ShellState :=
   match f with
   | Step2.stop =>
-    let (useMock, wantRw, capDir, args) := parseRunFlags restToks
+    let needArgs : UInt64 :=
+      if u64Eq capKind capFsActorPair then 2
+      else if u64Eq capKind capFsActorDyn then 1
+      else 0
+    let (useMock, wantRw, capDir, args) := parseRunFlagsFor needArgs restToks
     if u64Eq capKind capCompute then
       let a0 := match args with | x :: _ => parseOptU64 x | _ => 0
       let a1 := match args with | _ :: y :: _ => parseOptU64 y | _ => 0
       let a2 := match args with | _ :: _ :: z :: _ => parseOptU64 z | _ => 0
       ExtendedActorStep.spawnRaw target a0 a1 a2
         (ShellState.run ctx (RunPhase.rawSpawn name))
+    else if u64Eq capKind capFsActorDyn then
+      match args with
+      | a :: _ =>
+        let cfgOpt := some (StreamConfig.pattern a)
+        if useMock then
+          actOpenChan hFsReq 4 (ShellState.run ctx (RunPhase.mockReq target name cfgOpt))
+        else if wantRw && !ctx.sessionRw then actSayM ctx mDenyRw
+        else
+          let fullDir := joinScopePath ctx.scope capDir
+          actFsRpc ctx (DirCap.mintSubdirReq fullDir wantRw)
+            (FsCont.runMint target name fullDir wantRw cfgOpt)
+      | [] => actSay1 ctx mDynNeedArg name
+    else if u64Eq capKind capFsActorPair then
+      match args with
+      | a :: b :: _ =>
+        let cfgOpt := some (StreamConfig.pair a b)
+        if useMock then
+          actOpenChan hFsReq 4 (ShellState.run ctx (RunPhase.mockReq target name cfgOpt))
+        else if wantRw && !ctx.sessionRw then actSayM ctx mDenyRw
+        else
+          let fullDir := joinScopePath ctx.scope capDir
+          actFsRpc ctx (DirCap.mintSubdirReq fullDir wantRw)
+            (FsCont.runMint target name fullDir wantRw cfgOpt)
+      | _ => actSay1 ctx mPairNeedArgs name
     else if useMock then
-      actOpenChan hFsReq 4 (ShellState.run ctx (RunPhase.mockReq target name))
+      actOpenChan hFsReq 4 (ShellState.run ctx (RunPhase.mockReq target name none))
     else if wantRw && !ctx.sessionRw then actSayM ctx mDenyRw
     else
       let fullDir := joinScopePath ctx.scope capDir
       actFsRpc ctx (DirCap.mintSubdirReq fullDir wantRw)
-        (FsCont.runMint target name fullDir wantRw)
+        (FsCont.runMint target name fullDir wantRw none)
   | Step2.go _ s => forceStep (launchRunAfterLoadGo s ctx target name capKind restToks)
 
 private def launchRunAfterLoad (ctx : ShellCtx) (target : Hash256) (name : String)
@@ -2185,14 +2261,14 @@ private def handleFsRespGo (f : Step2) (ctx : ShellCtx) (k : FsCont) (resp : FsR
           (hashById hIxAnalyze) (hashById hFsResp) (hashById hNatWord) resp
           (ShellState.util ctx (UtilPhase.analyzePure path slabPtr))
       | _ => actSayErr ctx mOpAnalyzeRead errInval
-    | FsCont.runMint target name fullDir wantRw =>
+    | FsCont.runMint target name fullDir wantRw cfgOpt =>
       match resp with
       | FsResp.err e => actSay2 ctx mMintForFmt fullDir (errnoName e)
       | FsResp.okSubdir cReq cResp =>
         let dirDisp := if eqWord8 fullDir pw!"." then shellMsg mEmpty else fullDir
         let grantDesc := fmtMsg mDirCapFmt [dirDisp, shellMsg (if wantRw then mRw else mRo)]
         actOpenChan hNatWord 1
-          (ShellState.run ctx (RunPhase.openDone target name grantDesc cReq cResp))
+          (ShellState.run ctx (RunPhase.openDone target name grantDesc cReq cResp cfgOpt))
       | _ => actSayM ctx mErrMintIpc
     | FsCont.pipeMint cfg stages caps mintRole =>
       match resp with
@@ -2504,29 +2580,35 @@ private def stepRunGo (f : Step2) (ctx : ShellCtx) (rp : RunPhase) (ev : ShellEv
         actSayThen ctx (fmtMsg mRunComputeFmt [name, u64ToDecStr child])
           WriteNext.yieldThenPrompt
       | _ => actSay1 ctx mSpawnFailFmt name
-    | RunPhase.mockReq target name =>
+    | RunPhase.mockReq target name cfgOpt =>
       match ev with
       | ExtendedActorEvent.okWord mreq =>
-        actOpenChan hFsResp 4 (ShellState.run ctx (RunPhase.mockResp target name mreq))
+        actOpenChan hFsResp 4 (ShellState.run ctx (RunPhase.mockResp target name mreq cfgOpt))
       | _ => actSayM ctx mErrMockChan
-    | RunPhase.mockResp target name mreq =>
+    | RunPhase.mockResp target name mreq cfgOpt =>
       match ev with
       | ExtendedActorEvent.okWord mresp =>
         ExtendedActorStep.spawnTyped (hashById hMockFs)
           [argRecv mreq hFsReq, argSend mresp hFsResp]
-          (ShellState.run ctx (RunPhase.mockSpawn target name mreq mresp))
+          (ShellState.run ctx (RunPhase.mockSpawn target name mreq mresp cfgOpt))
       | _ => actSayM ctx mErrMockChan
-    | RunPhase.mockSpawn target name mreq mresp =>
+    | RunPhase.mockSpawn target name mreq mresp cfgOpt =>
       match ev with
       | ExtendedActorEvent.okWord _ =>
         actOpenChan hNatWord 1
-          (ShellState.run ctx (RunPhase.openDone target name (shellMsg mMockDesc) mreq mresp))
+          (ShellState.run ctx (RunPhase.openDone target name (shellMsg mMockDesc) mreq mresp cfgOpt))
       | _ => actSayM ctx mErrMockSpawn
-    | RunPhase.openDone target name grantDesc cReq cResp =>
+    | RunPhase.openDone target name grantDesc cReq cResp cfgOpt =>
       match ev with
       | ExtendedActorEvent.okWord doneCid =>
-        ExtendedActorStep.spawnTyped target
-          [argSend cReq hFsReq, argRecv cResp hFsResp, argSend doneCid hNatWord]
+        let spawnArgs :=
+          match cfgOpt with
+          | some cfg =>
+            [argSend cReq hFsReq, argRecv cResp hFsResp,
+             DynSpawnArg.frozen cfg (hashById hStreamCfg), argSend doneCid hNatWord]
+          | none =>
+            [argSend cReq hFsReq, argRecv cResp hFsResp, argSend doneCid hNatWord]
+        ExtendedActorStep.spawnTyped target spawnArgs
           (ShellState.run ctx (RunPhase.actorSpawn name grantDesc doneCid))
       | _ => actSayM ctx mErrDoneChan
     | RunPhase.actorSpawn name grantDesc doneCid =>
