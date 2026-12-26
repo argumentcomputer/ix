@@ -45,6 +45,8 @@ import IxCCTests.Fences.SelectTarget
 import IxCCTests.Fences.LirTrmc
 import IxCCTests.Fences.WordRing0
 import IxCCTests.Fences.FirUnitShape
+import IxCC.Shape.Src.ByteCheckT
+import IxCC.Shape.Src.WordRoots
 
 /-! Complete proof and fence collection: elaboration-time proofs of the kept
 foundations, every exact axiom fence, and the kernel-evaluable/runtime-closure

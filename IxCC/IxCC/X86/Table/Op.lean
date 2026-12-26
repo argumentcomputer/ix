@@ -40,7 +40,84 @@ inductive Mnemonic where
   | aesenc | aesenclast | aesdec | aesdeclast | aesimc | aeskeygenassist | pclmulqdq
   | rorx | shlx | shrx | sarx | mulx
   | adcx | adox
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving Repr, Inhabited
+
+private def condTag : Condition → Nat
+  | .eq => 0 | .ne => 1 | .unsignedLt => 2 | .unsignedLe => 3
+  | .unsignedGt => 4 | .unsignedGe => 5 | .signedLt => 6
+  | .signedLe => 7 | .signedGt => 8 | .signedGe => 9
+
+private def condOfTag? : Nat → Option Condition
+  | 0 => some .eq | 1 => some .ne | 2 => some .unsignedLt | 3 => some .unsignedLe
+  | 4 => some .unsignedGt | 5 => some .unsignedGe | 6 => some .signedLt
+  | 7 => some .signedLe | 8 => some .signedGt | 9 => some .signedGe
+  | _ => none
+
+def Mnemonic.toTag : Mnemonic → Nat
+  | .add => 0 | .adc => 1 | .or => 2 | .and => 3 | .sub => 4 | .sbb => 5
+  | .xor => 6 | .cmp => 7 | .test => 8 | .not => 9 | .neg => 10 | .dec => 11
+  | .shl => 12 | .shr => 13 | .sar => 14 | .rol => 15 | .ror => 16
+  | .bswap => 17 | .bsr => 18 | .lzcnt => 19 | .tzcnt => 20
+  | .mov => 21 | .movzx => 22 | .movsx => 23 | .movsxd => 24 | .lea => 25
+  | .imul => 26 | .mul => 27 | .div => 28 | .idiv => 29 | .cdq => 30 | .cqo => 31
+  | .push => 32 | .pop => 33 | .call => 34 | .jmp => 35 | .ret => 36
+  | .movdqu => 37 | .movdqa => 38 | .pxor => 39 | .por => 40 | .pand => 41
+  | .paddb => 42 | .paddd => 43 | .paddq => 44 | .psubb => 45 | .psubd => 46
+  | .pslld => 47 | .psrld => 48 | .punpckldq => 49 | .punpckhdq => 50
+  | .pshufd => 51 | .pcmpeqb => 52 | .pcmpeqd => 53 | .pmovmskb => 54
+  | .movd => 55 | .movq => 56 | .pshufb => 57 | .popcnt => 58
+  | .aesenc => 59 | .aesenclast => 60 | .aesdec => 61 | .aesdeclast => 62
+  | .aesimc => 63 | .aeskeygenassist => 64 | .pclmulqdq => 65
+  | .rorx => 66 | .shlx => 67 | .shrx => 68 | .sarx => 69 | .mulx => 70
+  | .adcx => 71 | .adox => 72
+  | .setcc c => 73 + condTag c
+  | .cmovcc c => 83 + condTag c
+  | .jcc c => 93 + condTag c
+
+def Mnemonic.ofTag? : Nat → Option Mnemonic
+  | 0 => some .add | 1 => some .adc | 2 => some .or | 3 => some .and
+  | 4 => some .sub | 5 => some .sbb | 6 => some .xor | 7 => some .cmp
+  | 8 => some .test | 9 => some .not | 10 => some .neg | 11 => some .dec
+  | 12 => some .shl | 13 => some .shr | 14 => some .sar | 15 => some .rol
+  | 16 => some .ror | 17 => some .bswap | 18 => some .bsr | 19 => some .lzcnt
+  | 20 => some .tzcnt | 21 => some .mov | 22 => some .movzx | 23 => some .movsx
+  | 24 => some .movsxd | 25 => some .lea | 26 => some .imul | 27 => some .mul
+  | 28 => some .div | 29 => some .idiv | 30 => some .cdq | 31 => some .cqo
+  | 32 => some .push | 33 => some .pop | 34 => some .call | 35 => some .jmp
+  | 36 => some .ret | 37 => some .movdqu | 38 => some .movdqa | 39 => some .pxor
+  | 40 => some .por | 41 => some .pand | 42 => some .paddb | 43 => some .paddd
+  | 44 => some .paddq | 45 => some .psubb | 46 => some .psubd | 47 => some .pslld
+  | 48 => some .psrld | 49 => some .punpckldq | 50 => some .punpckhdq
+  | 51 => some .pshufd | 52 => some .pcmpeqb | 53 => some .pcmpeqd
+  | 54 => some .pmovmskb | 55 => some .movd | 56 => some .movq
+  | 57 => some .pshufb | 58 => some .popcnt | 59 => some .aesenc
+  | 60 => some .aesenclast | 61 => some .aesdec | 62 => some .aesdeclast
+  | 63 => some .aesimc | 64 => some .aeskeygenassist | 65 => some .pclmulqdq
+  | 66 => some .rorx | 67 => some .shlx | 68 => some .shrx | 69 => some .sarx
+  | 70 => some .mulx | 71 => some .adcx | 72 => some .adox
+  | n =>
+    if n < 83 then (condOfTag? (n - 73)).map .setcc
+    else if n < 93 then (condOfTag? (n - 83)).map .cmovcc
+    else (condOfTag? (n - 93)).map .jcc
+
+theorem Mnemonic.ofTag_toTag (m : Mnemonic) : Mnemonic.ofTag? m.toTag = some m := by
+  cases m with
+  | setcc c => cases c <;> rfl
+  | cmovcc c => cases c <;> rfl
+  | jcc c => cases c <;> rfl
+  | _ => rfl
+
+theorem Mnemonic.toTag_inj {a b : Mnemonic} (h : a.toTag = b.toTag) : a = b := by
+  have ha := Mnemonic.ofTag_toTag a
+  have hb := Mnemonic.ofTag_toTag b
+  rw [h] at ha
+  exact Option.some.inj (ha.symm.trans hb)
+
+instance : DecidableEq Mnemonic := fun a b =>
+  if h : a.toTag = b.toTag then isTrue (Mnemonic.toTag_inj h)
+  else isFalse fun hab => h (hab ▸ rfl)
+
+instance : BEq Mnemonic := instBEqOfDecidableEq
 
 /-- Hardware ISA tier required to execute a table row:
 - `base`: portable x86-64-v1 + SSE2 (guaranteed on every 64-bit x86 CPU);
@@ -62,7 +139,40 @@ inductive IsaTier where
   | avx512f | avx512cd | avx512bw | avx512dq | avx512vl
   | avx512vbmi | avx512vbmi2 | avx512bitalg | avx512vpopcntdq | avx512vnni | avx512ifma
   | gfni | vaes | vpclmulqdq | shani
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving Repr, Inhabited
+
+def IsaTier.toTag : IsaTier → Nat
+  | .base => 0 | .ssse3 => 1 | .sse42 => 2 | .aesni => 3 | .pclmulqdq => 4
+  | .abm => 5 | .bmi1 => 6 | .bmi2 => 7 | .adx => 8 | .avx2 => 9
+  | .avx512f => 10 | .avx512cd => 11 | .avx512bw => 12 | .avx512dq => 13
+  | .avx512vl => 14 | .avx512vbmi => 15 | .avx512vbmi2 => 16 | .avx512bitalg => 17
+  | .avx512vpopcntdq => 18 | .avx512vnni => 19 | .avx512ifma => 20
+  | .gfni => 21 | .vaes => 22 | .vpclmulqdq => 23 | .shani => 24
+
+def IsaTier.ofTag? : Nat → Option IsaTier
+  | 0 => some .base | 1 => some .ssse3 | 2 => some .sse42 | 3 => some .aesni
+  | 4 => some .pclmulqdq | 5 => some .abm | 6 => some .bmi1 | 7 => some .bmi2
+  | 8 => some .adx | 9 => some .avx2 | 10 => some .avx512f | 11 => some .avx512cd
+  | 12 => some .avx512bw | 13 => some .avx512dq | 14 => some .avx512vl
+  | 15 => some .avx512vbmi | 16 => some .avx512vbmi2 | 17 => some .avx512bitalg
+  | 18 => some .avx512vpopcntdq | 19 => some .avx512vnni | 20 => some .avx512ifma
+  | 21 => some .gfni | 22 => some .vaes | 23 => some .vpclmulqdq | 24 => some .shani
+  | _ => none
+
+theorem IsaTier.ofTag_toTag (t : IsaTier) : IsaTier.ofTag? t.toTag = some t := by
+  cases t <;> rfl
+
+theorem IsaTier.toTag_inj {a b : IsaTier} (h : a.toTag = b.toTag) : a = b := by
+  have ha := IsaTier.ofTag_toTag a
+  have hb := IsaTier.ofTag_toTag b
+  rw [h] at ha
+  exact Option.some.inj (ha.symm.trans hb)
+
+instance : DecidableEq IsaTier := fun a b =>
+  if h : a.toTag = b.toTag then isTrue (IsaTier.toTag_inj h)
+  else isFalse fun hab => h (hab ▸ rfl)
+
+instance : BEq IsaTier := instBEqOfDecidableEq
 
 /-- SDM "Op/En" encoding classes: which operand lives in ModRM.rm, ModRM.reg,
 the opcode's low three bits, or the immediate. -/
@@ -95,7 +205,34 @@ inductive OpEn where
   | D32
   /-- no operands -/
   | ZO
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving Repr, Inhabited
+
+def OpEn.toTag : OpEn → Nat
+  | .MR => 0 | .RM => 1 | .MI => 2 | .MI8 => 3 | .M => 4 | .MC => 5
+  | .OI => 6 | .O => 7 | .RMI => 8 | .RMI8 => 9 | .RMV => 10 | .VRM => 11
+  | .D32 => 12 | .ZO => 13
+
+def OpEn.ofTag? : Nat → Option OpEn
+  | 0 => some .MR | 1 => some .RM | 2 => some .MI | 3 => some .MI8
+  | 4 => some .M | 5 => some .MC | 6 => some .OI | 7 => some .O
+  | 8 => some .RMI | 9 => some .RMI8 | 10 => some .RMV | 11 => some .VRM
+  | 12 => some .D32 | 13 => some .ZO
+  | _ => none
+
+theorem OpEn.ofTag_toTag (e : OpEn) : OpEn.ofTag? e.toTag = some e := by
+  cases e <;> rfl
+
+theorem OpEn.toTag_inj {a b : OpEn} (h : a.toTag = b.toTag) : a = b := by
+  have ha := OpEn.ofTag_toTag a
+  have hb := OpEn.ofTag_toTag b
+  rw [h] at ha
+  exact Option.some.inj (ha.symm.trans hb)
+
+instance : DecidableEq OpEn := fun a b =>
+  if h : a.toTag = b.toTag then isTrue (OpEn.toTag_inj h)
+  else isFalse fun hab => h (hab ▸ rfl)
+
+instance : BEq OpEn := instBEqOfDecidableEq
 
 /-- One table row: one opcode at one operand size. -/
 structure Op where
@@ -103,7 +240,9 @@ structure Op where
   w : Width
   form : OpEn
   src : Width := w
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq Op := instBEqOfDecidableEq
 
 /-- Rows that transfer control have dedicated typed constructors and byte
 effects. -/
@@ -134,7 +273,9 @@ inductive Arg where
   | xmm (register : XMM)
   | mem (address : MemAddr)
   | imm (value : Word)
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq Arg := instBEqOfDecidableEq
 
 /-- As byte registers, codes 4–7 name AH–BH unless a REX prefix is present;
 with REX they name SPL, BPL, SIL and DIL. -/
@@ -144,7 +285,9 @@ def GPR.highByteCode : GPR → Bool
 
 inductive ImmKind where
   | none | imm8 | imm16 | imm32 | imm64
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq ImmKind := instBEqOfDecidableEq
 
 def ImmKind.bytes : ImmKind → Nat
   | .none => 0
@@ -199,7 +342,9 @@ def Width.bswap (width : Width) (value : Word) : Word :=
 
 inductive ArgKind where
   | reg | xmm | mem | imm8 | imm16 | imm32 | imm64 | rel32
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq ArgKind := instBEqOfDecidableEq
 
 /-- Scale bits have no effect without an index; the canonical address
 records scale one. -/
@@ -220,14 +365,18 @@ inductive Role where
   | read | write | readWrite
   /-- The slot contributes its effective address, not its contents (`lea`). -/
   | address
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq Role := instBEqOfDecidableEq
 
 structure Slot where
   kinds : List ArgKind
   width : Width
   role : Role
   vec : Bool := false
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq Slot := instBEqOfDecidableEq
 
 /-- Memory footprint size of a slot in bytes (`16` for 128-bit vector slots). -/
 def Slot.bytes (s : Slot) : Nat :=
@@ -240,7 +389,9 @@ def Slot.isXmm (s : Slot) : Bool :=
 /-- Implicit stack traffic through `rsp`. -/
 inductive StackEffect where
   | none | push | pop
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq StackEffect := instBEqOfDecidableEq
 
 /-- An implicit register operand: `div`'s `rax`/`rdx`, or a shift's `cl`.
 Reads see the full register (the semantics truncates); writes follow the
@@ -249,7 +400,9 @@ structure Implicit where
   reg : GPR
   width : Width
   role : Role
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq Implicit := instBEqOfDecidableEq
 
 def Role.reads : Role → Bool
   | .read | .readWrite => true
@@ -263,11 +416,15 @@ def Role.writes : Role → Bool
 
 inductive Flag where
   | cf | zf | sf | of
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq Flag := instBEqOfDecidableEq
 
 inductive FlagEffect where
   | set | undefined | unchanged
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq FlagEffect := instBEqOfDecidableEq
 
 /-- The value of one flag after a row with this effect. -/
 def FlagEffect.pick : FlagEffect → Option Bool → Option Bool → Option Bool
@@ -284,7 +441,9 @@ structure Flags where
   zero : Option Bool := none
   sign : Option Bool := none
   overflow : Option Bool := none
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq Flags := instBEqOfDecidableEq
 
 def Flags.test (flags : Flags) : Condition → Option Bool
   | .eq => flags.zero
@@ -381,11 +540,15 @@ end ByteEval
 
 inductive ShiftOp where
   | shl | shr | sar
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq ShiftOp := instBEqOfDecidableEq
 
 inductive RotateOp where
   | rol | ror
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq RotateOp := instBEqOfDecidableEq
 
 /-- The count a shift uses: the low five bits, or six at width 64. -/
 def shiftCount (width : Width) (count : Word) : Nat :=
@@ -512,7 +675,9 @@ inductive SemFault where
   | undefinedCondition (condition : Condition)
   /-- `#DE`: a zero divisor or a quotient that does not fit. -/
   | divideError
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq SemFault := instBEqOfDecidableEq
 
 structure SemIn where
   /-- Values of the read slots in order, then the implicit registers read,
@@ -533,7 +698,9 @@ structure SemOut where
 
 inductive LegacyPrefix where
   | none | p66 | pF2 | pF3
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq LegacyPrefix := instBEqOfDecidableEq
 
 def LegacyPrefix.code : LegacyPrefix → Nat
   | .none => 0
@@ -558,7 +725,9 @@ def LegacyPrefix.bytes : LegacyPrefix → List UInt8
 inductive RegVal where
   | word (w : Word)
   | vec (v : Vec128)
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq RegVal := instBEqOfDecidableEq
 
 def RegVal.asVec : RegVal → Vec128
   | .vec v => v
@@ -573,7 +742,9 @@ ModRM/REX encoding). -/
 inductive RegOp where
   | gpr (register : GPR)
   | xmm (register : XMM)
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq RegOp := instBEqOfDecidableEq
 
 def RegOp.toArg : RegOp → Arg
   | .gpr r => .reg r
@@ -590,7 +761,9 @@ def Arg.regOp? : Arg → Option RegOp
 
 inductive OpMap where
   | legacy | x0F | x0F38 | x0F3A | vex0F | vex0F38 | vex0F3A
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq OpMap := instBEqOfDecidableEq
 
 @[simp] def OpMap.isVex : OpMap → Bool
   | .vex0F | .vex0F38 | .vex0F3A => true
@@ -616,13 +789,17 @@ inductive ModRMUse where
   | reg
   /-- ModRM.reg holds an opcode extension `/d`. -/
   | digit (value : Nat)
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq ModRMUse := instBEqOfDecidableEq
 
 inductive Emb where
   | none
   /-- The register operand lives in the opcode's low three bits. -/
   | regLow3
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq Emb := instBEqOfDecidableEq
 
 structure EncDesc where
   lprefix : LegacyPrefix := .none
@@ -637,7 +814,9 @@ structure EncDesc where
   byteReg : Bool := false
   /-- The ModRM.rm register (when mod = 3) is a byte register. -/
   byteRM : Bool := false
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq EncDesc := instBEqOfDecidableEq
 
 structure OpDesc where
   slots : List Slot

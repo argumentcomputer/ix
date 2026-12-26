@@ -1,4 +1,4 @@
-import IxCC.X86.Exe.Thread.Proof
+import IxCC.X86.Exe.ThreadShell
 import IxCC.Sys.Thread.Par
 
 /-!
@@ -41,7 +41,6 @@ namespace IxCC.Cli.Thread
 open IxCC.X86
 open IxCC.X86.Exe
 open IxCC.X86.Exe.ThreadShell
-open IxCC.X86.Exe.Thread.Proof
 open System
 
 /-! ## CLI Options & Usage -/

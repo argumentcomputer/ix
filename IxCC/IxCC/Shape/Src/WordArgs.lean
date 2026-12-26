@@ -1,4 +1,5 @@
 import IxCC.Shape.Src.Hook
+import IxCC.Shape.Src.WordArgsCore
 import IxCC.Lam.Erase.Proof.WordArgs
 
 /-! # Functional progress at a root with word parameters
@@ -17,15 +18,6 @@ open IxCC.Src
 open IxCC.Sem (Result Lang)
 open IxCC.Lam.Erase.Proof (CheckedProgramW argValW argValsW ArgsFitW)
 open IxCC.Shape (Shape arrows)
-
-/-- The shape of a parameter of kind `t`. -/
-def paramShape : Option Width → Shape
-  | none => .nat
-  | some w => .word w
-
-/-- The parameter shapes of a list of kinds. -/
-def paramShapes (ts : List (Option Width)) : List Shape :=
-  ts.map paramShape
 
 variable {p : Program} {sig : Sig}
 

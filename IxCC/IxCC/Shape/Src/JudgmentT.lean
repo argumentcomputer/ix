@@ -46,22 +46,7 @@ open IxCC.Lam.Erase.Proof (CheckedProgram)
 open IxCC.Progress
 open IxCC.Shape (Shape arrows)
 
-/-! ## The word operations of the judgment -/
-
-/-- **The operand and result shapes of a word operation**, `wordArgs` and the limb components:
-`clz64`, `mulWideLo`, `mulWideHi` (binary) and the carry and borrow components (ternary). F6w never
-sticks on them (`wordValueT_ok`). Not the decisions (not primitives in W1) and not `divWideQ`,
-`divWideR` (stuck when the high word is not below the divisor). -/
-def wordArgsT (w : Width) : WordOp → Option (List Shape × Shape)
-  | .ofNat => some ([.nat], .word w)
-  | .toNat => some ([.word w], .nat)
-  | .convert w' => some ([.word w], .word w')
-  | .complement | .neg | .clz64 => some ([.word w], .word w)
-  | .add | .sub | .mul | .div | .mod | .land | .lor | .xor | .shiftLeft | .shiftRight
-  | .mulWideLo | .mulWideHi => some ([.word w, .word w], .word w)
-  | .addCarryLo | .addCarryOut | .subBorrowLo | .subBorrowOut =>
-    some ([.word w, .word w, .word w], .word w)
-  | .decEq | .decLt | .decLe | .divWideQ | .divWideR => none
+/-! ## The word operations of the judgment (`wordArgsT` is defined in `IxCC.Shape.Src.CheckCore`) -/
 
 /-- `wordArgsT` extends `wordArgs`. -/
 theorem wordArgsT_of_wordArgs {w : Width} {op : WordOp} {x : List Shape × Shape}

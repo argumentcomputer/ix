@@ -61,6 +61,7 @@ program build imports either
 closures by the required check `ixcc-grounding`. -/
 lean_lib IxCCGrounding where
   roots := #[`IxCCGrounding]
+  moreLeancArgs := #["-O0"]
 
 /- The target statements (`IxCCCorrect`): the public claim, the proposition
 `Correct` an accepted argument has to establish about a shipped file, the two
@@ -72,6 +73,7 @@ a shared program imports it (`check-build-graph`). Built, with its axiom fence
 grounding library's build. -/
 lean_lib IxCCCorrect where
   roots := #[`IxCCCorrect]
+  moreLeancArgs := #["-O0"]
 
 /- The proof-producing translator (docs/certification-design.md, CD3): the relation between Lean
 values and SrcEval values, the lemmas that evaluate SrcEval one rule at a time, and the

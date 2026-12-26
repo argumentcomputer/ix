@@ -1,4 +1,4 @@
-import IxCC.Recheck.Run
+import IxCC.Recheck.View
 import IxCC.X86.Linked
 
 /-!
@@ -18,11 +18,6 @@ returns.
 -/
 
 namespace IxCC.Recheck
-
-/-- The artifact's levels from the checked source to Lir. -/
-def Artifact.front (a : Artifact) : Front :=
-  { src := a.src, checked := a.checked, lam := a.lam, anf := a.anf, fir := a.fir, own := a.own, cfg := a.cfg
-    lowered := a.lowered }
 
 /-- The roots the object exports, as the driver calls them. -/
 def Artifact.linkedRoots (a : Artifact) : List X86.Linked.Root :=

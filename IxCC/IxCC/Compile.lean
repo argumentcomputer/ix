@@ -3,8 +3,8 @@ import IxCC.Recheck.Rc.Produce
 import IxCC.Src.AutoHints
 import IxCC.Exe
 import IxCC.X86.Exe.Cert
-import IxCC.Shape.Src.Hook
-import IxCC.Shape.Src.Tree
+import IxCC.Shape.Src.HookCore
+import IxCC.Shape.Src.TreeCore
 import IxCC.Shape.Src.Produce
 import IxCC.Shape.Src.ProduceT
 import IxCC.Ground.Pipeline

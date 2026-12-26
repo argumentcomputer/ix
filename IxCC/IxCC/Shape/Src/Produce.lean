@@ -1,4 +1,4 @@
-import IxCC.Shape.Src.Check
+import IxCC.Shape.Src.CheckCore
 
 /-!
 # An untrusted shape producer (`IxCC.Shape.Src.Produce`; was `IxCCCorrect.Shape2Produce`)

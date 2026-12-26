@@ -32,7 +32,7 @@ inductive Zmm where
   | zmm8  | zmm9  | zmm10 | zmm11 | zmm12 | zmm13 | zmm14 | zmm15
   | zmm16 | zmm17 | zmm18 | zmm19 | zmm20 | zmm21 | zmm22 | zmm23
   | zmm24 | zmm25 | zmm26 | zmm27 | zmm28 | zmm29 | zmm30 | zmm31
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving Repr, Inhabited
 
 namespace Zmm
 
@@ -109,6 +109,12 @@ theorem code_inj {a b : Zmm} (h : a.code = b.code) : a = b := by
 theorem mem_all (r : Zmm) : r ∈ all := by cases r <;> simp [all]
 
 end Zmm
+
+instance : DecidableEq Zmm := fun a b =>
+  if h : a.code = b.code then isTrue (Zmm.code_inj h)
+  else isFalse fun hab => h (hab ▸ rfl)
+
+instance : BEq Zmm := instBEqOfDecidableEq
 
 /-! ## 512-bit Vector Representation & Lane Views (8×64, 16×32, 32×16, 64×8, 2×256) -/
 
@@ -336,7 +342,9 @@ inductive Avx512Instr where
   | vpermb (dst idx src : Zmm)
   /-- `vzeroupper` (zero bits `[128..511]` of vector registers; `VEX.128.0F.WIG 77`). -/
   | vzeroupper
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq Avx512Instr := instBEqOfDecidableEq
 
 /-- Canonical-operand predicate ensuring memory forms have canonical ModRM/SIB addressing. -/
 def Avx512Instr.canonical : Avx512Instr → Bool

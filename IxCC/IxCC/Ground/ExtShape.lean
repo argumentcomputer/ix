@@ -1,5 +1,5 @@
 import IxCC.Ground.ExtRead
-import IxCC.Shape.Src.Check
+import IxCC.Shape.Src.CheckCore
 
 /-!
 # The result shape of a data root, against its grounded result type (`IxCC.Ground.ExtShape`)

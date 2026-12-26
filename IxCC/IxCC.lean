@@ -716,6 +716,8 @@ import IxCC.Recheck.Codec.Own
 import IxCC.Exe.Bytes.RcExe
 import IxCC.Shape.Src.ByteCheck
 import IxCC.Shape.Src.ByteCheckT
+import IxCC.Shape.Src.WordArgs
+import IxCC.Shape.Src.WordRoots
 import IxCC.Cfg.Rc.Proof.Native.Pipeline
 import IxCC.Lir.Fp
 import IxCC.X86.Fp.Proof

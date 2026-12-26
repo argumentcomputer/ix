@@ -1,11 +1,10 @@
 import IxCC.Rt.Rc.Proof.AllocFree
+import IxCC.Rt.Rc.Context
 
 namespace IxCC.Rt.Rc.Procs
 open Lir
 open IxCC.Rt.Proof
 
-def bumpAddress (context : Word) : Word := context + dispWord bumpOff
-def limitAddress (context : Word) : Word := context + dispWord limitOff
 def reserveBump (mem : X86.Memory) (context cell next : Word) (fields tag : Nat) : X86.Memory :=
   (mem.write .w64 (bumpAddress context) next).write .w64 cell
     (dynamicHeader fields (smallClass fields) tag 1)

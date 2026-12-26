@@ -30,7 +30,7 @@ inductive Ymm where
   | ymm4 | ymm5 | ymm6 | ymm7
   | ymm8 | ymm9 | ymm10 | ymm11
   | ymm12 | ymm13 | ymm14 | ymm15
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving Repr, Inhabited
 
 namespace Ymm
 
@@ -94,7 +94,10 @@ theorem ofBits_hi_lo (r : Ymm) : ofBits r.hiBit r.loBit = some r := by
   cases r <;> rfl
 
 theorem code_inj {a b : Ymm} (h : a.code = b.code) : a = b := by
-  cases a <;> cases b <;> first | rfl | cases h
+  have ha := ofCode_code a
+  have hb := ofCode_code b
+  rw [h] at ha
+  exact Option.some.inj (ha.symm.trans hb)
 
 theorem ofXmm_toXmm (r : Ymm) : ofXmm r.toXmm = r := by
   cases r <;> rfl
@@ -106,6 +109,12 @@ theorem mem_all (r : Ymm) : r ∈ all := by
   cases r <;> simp [all]
 
 end Ymm
+
+instance : DecidableEq Ymm := fun a b =>
+  if h : a.code = b.code then isTrue (Ymm.code_inj h)
+  else isFalse fun hab => h (hab ▸ rfl)
+
+instance : BEq Ymm := instBEqOfDecidableEq
 
 /-! ## 256-bit Vector Representation & Lane Views (4×64, 8×32, 32×8, 2×128) -/
 
@@ -323,7 +332,9 @@ inductive Avx2Instr where
   | vpaddw (dst src1 src2 : Ymm)
   /-- `vpmullw dst, src1, src2` (16×16-bit low wrapping multiply; `VEX.256.66.0F.WIG D5 /r`). -/
   | vpmullw (dst src1 src2 : Ymm)
-  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Repr, Inhabited
+
+instance : BEq Avx2Instr := instBEqOfDecidableEq
 
 /-- Whether any memory operand in `i` satisfies `MemAddr.canonical` (no unused SIB scale bits). -/
 def Avx2Instr.canonical : Avx2Instr → Bool

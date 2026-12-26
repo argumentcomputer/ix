@@ -1,5 +1,5 @@
 import IxCC.Compile
-import IxCC.Shape.Src.WordRoots
+import IxCC.Shape.Src.WordRootsCore
 import IxCC.Ground.ExtResW
 import IxCC.Ground.ExtShape
 

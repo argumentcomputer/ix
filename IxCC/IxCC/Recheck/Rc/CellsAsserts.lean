@@ -1,4 +1,4 @@
-import IxCC.Recheck.DefAsserts
+import IxCC.Recheck.DefAssertsCore
 import IxCC.Recheck.Rc.CellsReplay
 
 /-! # `DefAsserts` Enforcement for Certified Counted-Cells Replay (`IxCC.Recheck.Rc.CellsAsserts`)
