@@ -810,4 +810,8 @@ theorem writeCheckedK_eq (input : Input) : writeCheckedK input = writeChecked in
     · rw [dite_eq_left (by rw [checkK_eq]; exact accepted), dite_eq_left accepted]
     · rw [dite_eq_right (by rw [checkK_eq]; exact accepted), dite_eq_right accepted]
 
+/-- Compiled code runs the `ByteArray`-backed `writeChecked` in place of `writeCheckedK`. -/
+@[csimp] theorem writeCheckedK_csimp : @writeCheckedK = @writeChecked :=
+  funext writeCheckedK_eq
+
 end IxCC.X86.ELF

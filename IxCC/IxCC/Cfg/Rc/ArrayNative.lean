@@ -694,4 +694,385 @@ operand fails `toListOk` under `L`. -/
 def packedToListRefusal (F : Fir.Program) (L : Raw.ArrLayout) : Option (Fir.FunId × Fir.Var) :=
   F.funs.toList.findSome? fun (f, fd) => (packedToListRefusedCode L f fd.body).map (f, ·)
 
+/-! ## Compiled fast paths for `consumeAll` and `verifiedArrLayoutCells` -/
+
+/-- `consume` with `O(1)` array lookup into `ctorsArr = l.ctors.toArray`. -/
+private def consumeWithArr (P : Program) (l : Layout) (ctorsArr : Array Lam.CtorInfo)
+    (L : Raw.ArrLayout) (f : Nat) (i : Instr)
+    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true)
+    (natCells : Bool := false) : Except String Instr := do
+  if reserved P.base.size i then
+    match decode P.base.size i with
+    | some (dummy, .inc x 1) =>
+      if (L.varWidth f x).isSome || isImmShape P L.cert ((L.cert.fn f).var x) then
+        return .bind dummy (.fir (.arg (.lit (.nat 0))))
+      else
+        return i
+    | some (dummy, .dec x) =>
+      if (L.varWidth f x).isSome || isImmShape P L.cert ((L.cert.fn f).var x) then
+        return .bind dummy (.fir (.arg (.lit (.nat 0))))
+      else if staticDrop L uniqSets f x then
+        return .bind dummy (.fir (.call (freeLeafId l) [.var x]))
+      else
+        return i
+    | _ => throw "certified RC array lowering accepts only well-formed inc1/dec markers"
+  if isReuseOp P.base.size i then
+    unless allowReuse do
+      throw "certified RC array lowering does not admit reset/reuse markers"
+    match decodeReset P.base.size i, decodeReuse P.base.size i with
+    | some (slotReg, x, ci, mask, uniq), none =>
+      let some c := ctorsArr[ci]? | throw "reset references unknown constructor index"
+      if c.key == .arr then throw "reserved array constructor key cannot be reset"
+      if c.tag > Rt.maxTag then throw "reset constructor tag exceeds physical header"
+      if c.arity > Rt.maxFields then throw "reset constructor exceeds scanned fields"
+      if (L.varWidth f slotReg).isSome || (L.varWidth f x).isSome then
+        throw "reset requires tagged slot and cell registers"
+      if natCells then
+        if ((L.cert.fn f).var slotReg).le (.natLt (2 ^ 63)) then
+          throw "reset requires non-immediate slot register"
+      let callee := if uniq then arrResetUWrapper l ci else arrResetWrapper l ci
+      return .bind slotReg (.fir (.call callee [.var x, .lit (.nat mask)]))
+    | none, some (dst, slotReg, ci, uniq, args) =>
+      let some c := ctorsArr[ci]? | throw "reuse references unknown constructor index"
+      if c.key == .arr then throw "reserved array constructor key cannot be reused"
+      if args.length != c.arity then throw "reuse argument count mismatch"
+      if c.tag > Rt.maxTag then throw "reuse constructor tag exceeds physical header"
+      if c.arity > Rt.maxFields then throw "reuse constructor exceeds scanned fields"
+      if args.contains (.var dst) || dst == slotReg then
+        throw "reuse overwrites an input register"
+      if (L.varWidth f dst).isSome || (L.varWidth f slotReg).isSome then
+        throw "reuse requires tagged destination and slot registers"
+      let callee := if uniq then arrReuseUWrapper l ci else arrReuseWrapper l ci
+      return .bind dst (.fir (.call callee (.var slotReg :: args)))
+    | _, _ => throw "certified RC array lowering accepts only well-formed reset/reuse markers"
+  if isEnsureUniqOp P.base.size i then
+    match decodeEnsureUniq P.base.size i with
+    | some (dst, src) =>
+      unless ArrayUniq.isArrVar L f src && L.arrKind f dst == L.arrKind f src do
+        throw "certified RC array lowering requires static array shape on ensureUnique"
+      let k := L.arrKind f src
+      return .bind dst (.fir (.call (ArrayUniq.ensureUniqId l k) [.var src]))
+    | none => throw "certified RC array lowering accepts only well-formed ensureUnique markers"
+  match i with
+  | .bind x (.alloc c args kind) =>
+    unless kind == .shared && c.fieldKinds.length == c.nobj &&
+        c.fieldKinds.all (· == .shared) && args.length == c.arity &&
+        Fir.CtorInfo.ofKey P.base.ctors c.key == some c do
+      throw "allocation is not a table-bound shared constructor"
+    if c.key == .arr then throw "reserved array constructor key cannot be allocated directly"
+    if c.tag > Rt.maxTag then throw "constructor tag exceeds physical header"
+    if P.base.known.natZero == some c.key || P.base.known.natSucc == some c.key then
+      throw "Nat constructor allocation is not admitted"
+    if c.fieldless then return i
+    if args.contains (.var x) then throw "allocation overwrites an input field"
+    if c.arity > Rt.maxFields then throw "constructor exceeds the counted heap's scanned fields"
+    let some index := ctorIndex l c.key | throw "missing allocation wrapper"
+    return .bind x (.fir (.call (l.allocWrapper index) args))
+  | .bind x (.fir (.prim (.arr op) args)) =>
+    let k := arrOpKind L f x op args natCells
+    let some callee :=
+      if op == .set && uniqSets.isUniqSet f x then some (ArrayUniq.setUniqId l k)
+      else if op == .push && staticPush L uniqSets f x args then pushUniqId l k
+      else arrStaticOpId l k op natCells |
+      throw s!"array primitive '{op.name}' is not supported on the certified RC array route"
+    unless args.length == op.arity do
+      throw s!"array primitive '{op.name}' arity mismatch"
+    return .bind x (.fir (.call callee args))
+  | _ => return i
+
+private theorem consumeWithArr_eq (P : Program) (l : Layout) (L : Raw.ArrLayout) (f : Nat)
+    (i : Instr) (uniqSets : ArrayUniq.ProgramUniqSets) (allowReuse natCells : Bool) :
+    consumeWithArr P l l.ctors.toArray L f i uniqSets allowReuse natCells =
+      consume P l L f i uniqSets allowReuse natCells := by
+  unfold consumeWithArr consume
+  simp only [List.getElem?_toArray]
+
+private def consumeFunctionWithArr (P : Program) (l : Layout) (ctorsArr : Array Lam.CtorInfo)
+    (L : Raw.ArrLayout) (f : Nat) (fd : Cfg.Fun)
+    (uniqSets : ArrayUniq.ProgramUniqSets) (allowReuse natCells : Bool) : Except String Cfg.Fun := do
+  let blocks ← fd.blocks.mapM fun b => do
+    let body ← b.body.mapM fun i =>
+      consumeWithArr P l ctorsArr L f i uniqSets allowReuse natCells
+    pure { b with body }
+  return { fd with blocks }
+
+private theorem consumeFunctionWithArr_eq (P : Program) (l : Layout) (L : Raw.ArrLayout) (f : Nat)
+    (fd : Cfg.Fun) (uniqSets : ArrayUniq.ProgramUniqSets) (allowReuse natCells : Bool) :
+    consumeFunctionWithArr P l l.ctors.toArray L f fd uniqSets allowReuse natCells =
+      consumeFunction P l L f fd uniqSets allowReuse natCells := by
+  unfold consumeFunctionWithArr consumeFunction
+  simp only [consumeWithArr_eq]
+
+private def consumeSliceGo (P : Program) (l : Layout) (ctorsArr : Array Lam.CtorInfo)
+    (L : Raw.ArrLayout) (uniqSets : ArrayUniq.ProgramUniqSets) (allowReuse natCells : Bool) :
+    Nat → Nat → Except String (List (Nat × Cfg.Fun))
+  | 0, _ => pure []
+  | rem + 1, f => do
+    let some fd := P.base.fun? f | throw "missing admitted source function"
+    let lowered ← consumeFunctionWithArr P l ctorsArr L f fd uniqSets allowReuse natCells
+    let rest ← consumeSliceGo P l ctorsArr L uniqSets allowReuse natCells rem (f + 1)
+    pure ((f, lowered) :: rest)
+
+private theorem consumeSliceGo_eq_mapM (P : Program) (l : Layout) (L : Raw.ArrLayout)
+    (uniqSets : ArrayUniq.ProgramUniqSets) (allowReuse natCells : Bool) :
+    ∀ (rem lo : Nat),
+      consumeSliceGo P l l.ctors.toArray L uniqSets allowReuse natCells rem lo =
+        (List.range' lo rem 1).mapM fun f => do
+          let some fd := P.base.fun? f | throw "missing admitted source function"
+          let lowered ← consumeFunction P l L f fd uniqSets allowReuse natCells
+          pure (f, lowered)
+  | 0, _ => rfl
+  | rem + 1, lo => by
+    simp only [consumeSliceGo, List.range', List.mapM_cons, consumeFunctionWithArr_eq,
+      consumeSliceGo_eq_mapM P l L uniqSets allowReuse natCells rem (lo + 1)]
+    cases P.base.fun? lo with
+    | none => rfl
+    | some fd =>
+      simp only [bind, Except.bind]
+      cases consumeFunction P l L lo fd uniqSets allowReuse natCells with
+      | error _ => rfl
+      | ok lowered => rfl
+
+private theorem list_mapM_except_append {α β ε : Type} (g : α → Except ε β) :
+    ∀ (xs ys : List α),
+      (xs ++ ys).mapM g = (do let a ← xs.mapM g; let b ← ys.mapM g; pure (a ++ b))
+  | [], ys => by
+    simp only [List.nil_append, List.mapM_nil, bind, Except.bind, pure, Except.pure]
+    cases ys.mapM g <;> rfl
+  | x :: xs, ys => by
+    simp only [List.cons_append, List.mapM_cons, list_mapM_except_append g xs ys]
+    cases g x with
+    | error _ => rfl
+    | ok y =>
+      simp only [bind, Except.bind, pure, Except.pure]
+      cases xs.mapM g with
+      | error _ => rfl
+      | ok a =>
+        cases ys.mapM g with
+        | error _ => rfl
+        | ok b => rfl
+
+private def isConsumeSpan : List (Nat × Nat) → Nat → Nat → Prop
+  | [], lo, hi => lo = hi
+  | (a, b) :: rest, lo, hi => lo = a ∧ a ≤ b ∧ isConsumeSpan rest b hi
+
+private theorem isConsumeSpan_le : ∀ {spans : List (Nat × Nat)} {lo hi : Nat},
+    isConsumeSpan spans lo hi → lo ≤ hi
+  | [], _, _, h => by cases h; exact Nat.le_refl _
+  | (_, _) :: _, _, _, ⟨rfl, hab, hrest⟩ => Nat.le_trans hab (isConsumeSpan_le hrest)
+
+private theorem isConsumeSpan_append {xs ys : List (Nat × Nat)} {a b c : Nat}
+    (hx : isConsumeSpan xs a b) (hy : isConsumeSpan ys b c) :
+    isConsumeSpan (xs ++ ys) a c := by
+  induction xs generalizing a with
+  | nil => cases hx; exact hy
+  | cons p rest ih =>
+    rcases p with ⟨l, r⟩
+    rcases hx with ⟨rfl, hlr, hrest⟩
+    exact ⟨rfl, hlr, ih hrest⟩
+
+private def consumeChunksFuel (step : Nat) : Nat → Nat → Nat → List (Nat × Nat) → List (Nat × Nat)
+  | 0, rem, lo, acc => (if rem > 0 then (lo, lo + rem) :: acc else acc).reverse
+  | _ + 1, 0, _, acc => acc.reverse
+  | fuel + 1, rem + 1, lo, acc =>
+    let take := min (rem + 1) (max step 1)
+    consumeChunksFuel step fuel (rem + 1 - take) (lo + take) ((lo, lo + take) :: acc)
+
+private theorem consumeChunksFuel_partition (step : Nat) :
+    ∀ (fuel rem lo : Nat) (acc : List (Nat × Nat)),
+      isConsumeSpan acc.reverse 0 lo →
+      isConsumeSpan (consumeChunksFuel step fuel rem lo acc) 0 (lo + rem) := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro rem lo acc hacc
+    simp only [consumeChunksFuel]
+    split
+    · rename_i hpos
+      rw [List.reverse_cons]
+      exact isConsumeSpan_append hacc ⟨rfl, by omega, rfl⟩
+    · rename_i h0
+      have hr : rem = 0 := by omega
+      subst hr
+      simpa using hacc
+  | succ fuel ih =>
+    intro rem lo acc hacc
+    cases rem with
+    | zero => simpa [consumeChunksFuel] using hacc
+    | succ rem =>
+      simp only [consumeChunksFuel]
+      let take := min (rem + 1) (max step 1)
+      have hle : take ≤ rem + 1 := Nat.min_le_left _ _
+      have hacc' : isConsumeSpan (((lo, lo + take) :: acc).reverse) 0 (lo + take) := by
+        rw [List.reverse_cons]
+        exact isConsumeSpan_append hacc ⟨rfl, by omega, rfl⟩
+      have h := ih (rem + 1 - take) (lo + take) ((lo, lo + take) :: acc) hacc'
+      rw [show lo + take + (rem + 1 - take) = lo + (rem + 1) by omega] at h
+      exact h
+
+private def joinConsumeTasks :
+    List (Task (Except String (List (Nat × Cfg.Fun)))) → Except String (List (Nat × Cfg.Fun))
+  | [] => pure []
+  | t :: rest => do
+    let xs ← t.get
+    let ys ← joinConsumeTasks rest
+    pure (xs ++ ys)
+
+private theorem joinConsumeTasks_eq (P : Program) (l : Layout) (L : Raw.ArrLayout)
+    (uniqSets : ArrayUniq.ProgramUniqSets) (allowReuse natCells : Bool) :
+    ∀ (spans : List (Nat × Nat)) (lo hi : Nat),
+      isConsumeSpan spans lo hi →
+      joinConsumeTasks (spans.map fun (a, b) =>
+        Task.spawn fun _ =>
+          consumeSliceGo P l l.ctors.toArray L uniqSets allowReuse natCells (b - a) a) =
+        ((List.range' lo (hi - lo) 1).mapM fun f => do
+          let some fd := P.base.fun? f | throw "missing admitted source function"
+          let lowered ← consumeFunction P l L f fd uniqSets allowReuse natCells
+          pure (f, lowered)) := by
+  intro spans
+  induction spans with
+  | nil =>
+    intro lo hi hpart
+    cases hpart
+    simp [joinConsumeTasks]
+  | cons s rest ih =>
+    intro lo hi hpart
+    rcases s with ⟨a, b⟩
+    rcases hpart with ⟨rfl, hab, hrest⟩
+    have hble : b ≤ hi := isConsumeSpan_le hrest
+    simp only [List.map_cons, joinConsumeTasks]
+    have hget : (Task.spawn fun _ =>
+        consumeSliceGo P l l.ctors.toArray L uniqSets allowReuse natCells (b - lo) lo).get =
+      consumeSliceGo P l l.ctors.toArray L uniqSets allowReuse natCells (b - lo) lo := rfl
+    rw [hget, consumeSliceGo_eq_mapM, ih b hi hrest, ← list_mapM_except_append]
+    have hcat : List.range' lo (b - lo) 1 ++ List.range' b (hi - b) 1 = List.range' lo (hi - lo) 1 := by
+      have h := List.range'_append (s := lo) (m := b - lo) (n := hi - b) (step := 1)
+      simpa [show lo + (b - lo) = b by omega, show (b - lo) + (hi - b) = hi - lo by omega] using h
+    rw [hcat]
+
+/-- Parallel compiled fast path for `consumeAll`: uses `O(1)` constructor array lookup and
+distributes source functions across CPU cores via `Task.spawn`. -/
+def consumeAllFast (P : Program) (L : Raw.ArrLayout)
+    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf) (allowReuse : Bool := true)
+    (natCells : Bool := false) : Except String (List (Nat × Cfg.Fun)) :=
+  let l : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+  let ctorsArr := l.ctors.toArray
+  if P.base.size < 4 then
+    consumeSliceGo P l ctorsArr L uniqSets allowReuse natCells P.base.size 0
+  else
+    let step := max 1 ((P.base.size + 31) / 32)
+    let spans := consumeChunksFuel step 64 P.base.size 0 []
+    let tasks := spans.map fun (a, b) =>
+      Task.spawn fun _ =>
+        consumeSliceGo P l ctorsArr L uniqSets allowReuse natCells (b - a) a
+    joinConsumeTasks tasks
+
+theorem consumeAll_eq_fast_apply (P : Program) (L : Raw.ArrLayout)
+    (uniqSets : ArrayUniq.ProgramUniqSets) (allowReuse natCells : Bool) :
+    consumeAll P L uniqSets allowReuse natCells = consumeAllFast P L uniqSets allowReuse natCells := by
+  unfold consumeAll consumeAllFast
+  dsimp only
+  have hrange : List.range P.base.size = List.range' 0 P.base.size 1 := by
+    rw [List.range_eq_range']
+  split
+  · rw [consumeSliceGo_eq_mapM, hrange]
+  · have hpart := consumeChunksFuel_partition (max 1 ((P.base.size + 31) / 32)) 64 P.base.size 0 [] rfl
+    simp only [Nat.zero_add] at hpart
+    have hjoin := joinConsumeTasks_eq P
+      ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩ L uniqSets allowReuse natCells
+      (consumeChunksFuel (max 1 ((P.base.size + 31) / 32)) 64 P.base.size 0 []) 0 P.base.size hpart
+    simp only [Nat.sub_zero] at hjoin
+    rw [hjoin, hrange]
+
+@[csimp] theorem consumeAll_eq_fast : @consumeAll = @consumeAllFast := by
+  funext P L uniqSets allowReuse natCells
+  exact consumeAll_eq_fast_apply P L uniqSets allowReuse natCells
+
+/-- Returns `(verifiedArrLayout F, Raw.arrLayoutOk F (verifiedArrLayout F))` while evaluating
+`Raw.arrLayoutOk` at most once on the happy path. -/
+def verifiedArrLayoutChecked (F : Fir.Program) : Raw.ArrLayout × Bool :=
+  let L := Raw.inferArr F
+  if Raw.arrLayoutOk F L then (L, true)
+  else
+    let T := Raw.trivialArrLayout F
+    (T, Raw.arrLayoutOk F T)
+
+theorem verifiedArrLayoutChecked_fst (F : Fir.Program) :
+    (verifiedArrLayoutChecked F).1 = verifiedArrLayout F := by
+  unfold verifiedArrLayoutChecked verifiedArrLayout
+  dsimp only
+  generalize Raw.inferArr F = L
+  generalize Raw.trivialArrLayout F = T
+  cases Raw.arrLayoutOk F L <;> rfl
+
+theorem verifiedArrLayoutChecked_snd (F : Fir.Program) :
+    (verifiedArrLayoutChecked F).2 = Raw.arrLayoutOk F (verifiedArrLayout F) := by
+  unfold verifiedArrLayoutChecked verifiedArrLayout
+  dsimp only
+  generalize Raw.inferArr F = L
+  generalize Raw.trivialArrLayout F = T
+  cases h : Raw.arrLayoutOk F L <;> simp [h]
+
+/-- Returns `(verifiedArrLayoutCells F, Raw.arrLayoutOk F (verifiedArrLayoutCells F))` while
+evaluating `Raw.arrLayoutOk` at most once on the happy path (saving 2 redundant full-program
+checks in `ArrayInline.lowerNative`). -/
+def verifiedArrLayoutCellsChecked (F : Fir.Program) : Raw.ArrLayout × Bool :=
+  let (sc, ok) := Fir.ShapeInfer.runCells F
+  let cand := Raw.demote F (Raw.layoutOfCert F sc)
+  if ok && Raw.arrLayoutOk F cand then (cand, true)
+  else
+    let L := Raw.inferArr F
+    if Raw.arrLayoutOk F L then (L, true)
+    else
+      let T := Raw.trivialArrLayout F
+      (T, Raw.arrLayoutOk F T)
+
+theorem verifiedArrLayoutCellsChecked_fst (F : Fir.Program) :
+    (verifiedArrLayoutCellsChecked F).1 = verifiedArrLayoutCells F := by
+  unfold verifiedArrLayoutCellsChecked verifiedArrLayoutCells inferArrCells
+  dsimp only
+  generalize Fir.ShapeInfer.runCells F = r
+  rcases r with ⟨sc, ok⟩
+  dsimp only
+  generalize Raw.demote F (Raw.layoutOfCert F sc) = cand
+  generalize Raw.inferArr F = L
+  generalize Raw.trivialArrLayout F = T
+  cases hok : Raw.arrLayoutOk F cand <;> cases ok
+  · simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+    cases Raw.arrLayoutOk F L <;> rfl
+  · simp only [Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+    cases Raw.arrLayoutOk F L <;> rfl
+  · simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+    cases Raw.arrLayoutOk F L <;> rfl
+  · simp only [Bool.and_self, ↓reduceIte, hok]
+
+theorem verifiedArrLayoutCellsChecked_snd (F : Fir.Program) :
+    (verifiedArrLayoutCellsChecked F).2 = Raw.arrLayoutOk F (verifiedArrLayoutCells F) := by
+  unfold verifiedArrLayoutCellsChecked verifiedArrLayoutCells inferArrCells
+  dsimp only
+  generalize Fir.ShapeInfer.runCells F = r
+  rcases r with ⟨sc, ok⟩
+  dsimp only
+  generalize Raw.demote F (Raw.layoutOfCert F sc) = cand
+  generalize Raw.inferArr F = L
+  generalize Raw.trivialArrLayout F = T
+  cases hok : Raw.arrLayoutOk F cand <;> cases ok
+  · simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+    cases h2 : Raw.arrLayoutOk F L <;> simp [h2]
+  · simp only [Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+    cases h2 : Raw.arrLayoutOk F L <;> simp [h2]
+  · simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+    cases h2 : Raw.arrLayoutOk F L <;> simp [h2]
+  · simp only [Bool.and_self, ↓reduceIte, hok]
+
+/-- Fast compiled twin of `verifiedArrLayoutCells`: skips the redundant second `Raw.arrLayoutOk`
+check when `inferArrCells` already validated its candidate. -/
+def verifiedArrLayoutCellsFast (F : Fir.Program) : Raw.ArrLayout :=
+  (verifiedArrLayoutCellsChecked F).1
+
+@[csimp] theorem verifiedArrLayoutCells_eq_fast :
+    @verifiedArrLayoutCells = @verifiedArrLayoutCellsFast := by
+  funext F
+  exact (verifiedArrLayoutCellsChecked_fst F).symm
+
 end IxCC.Cfg.Rc.ArrayNative

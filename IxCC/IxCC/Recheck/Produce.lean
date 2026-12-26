@@ -125,6 +125,706 @@ def decodeEnvAt (bytes : ByteArray) (limits : Ix.Kernel.Admission.Limits) :
   V3.decodeAnonymousEnv bytes (decodeCaps limits).1 (decodeCaps limits).2.1
     (decodeCaps limits).2.2
 
+/-! ### Parallel `decodeEnvAt` (provably identical via `@[csimp]`) -/
+
+private def validateObjEntry (constants : Bool) (maxObjectBytes : Nat)
+    (entry : Ixon.Address × ByteArray) : Except String Unit :=
+  let (address, bytes) := entry
+  if !(Ixon.Address.blake3Pure bytes == address) then
+    .error "ixon-v4: object hash mismatch"
+  else if constants then
+    match _root_.Ixon.Canonical.deConstant maxObjectBytes V3.univNodeLimit bytes with
+    | .ok c =>
+      if V3.withinKernelDepth c then .ok ()
+      else .error s!"ixon-v4: record {address} nests deeper than the kernel reads ({V3.kernelDepthLimit}, shares expanded)"
+    | .error error => .error error
+  else .ok ()
+
+private def frameOneObjEntry (maxObjectBytes : Nat) (prev : Option Ixon.Address) :
+    V3.EnvM (Ixon.Address × ByteArray) := do
+  let address ← V3.getAddress
+  V3.requireAscending prev address
+  let size ← V3.getNat
+  if size > maxObjectBytes then throw "ixon-v4: object byte budget exceeded"
+  let bytes ← _root_.Ixon.getBytes size
+  return (address, bytes)
+
+private def frameObjEntries (maxObjectBytes : Nat) :
+    Nat → Array (Ixon.Address × ByteArray) → _root_.Ixon.GetState →
+      Array (Ixon.Address × ByteArray) × Option String × _root_.Ixon.GetState
+  | 0, acc, st => (acc, none, st)
+  | n + 1, acc, st =>
+    match frameOneObjEntry maxObjectBytes (acc.back?.map Prod.fst) st with
+    | .error e st' => (acc, some e, st')
+    | .ok entry st' => frameObjEntries maxObjectBytes n (acc.push entry) st'
+
+private def firstValidationError : List (Except String Unit) → Option String
+  | [] => none
+  | .error e :: _ => some e
+  | .ok () :: rest => firstValidationError rest
+
+private def getAnonymousEnvFast (maxEntries : Nat := 16384)
+    (maxObjectBytes : Nat := 1024 * 1024) : V3.EnvM V3.Env := do
+  let tag ← _root_.Ixon.getTagN 4
+  unless tag.flag == 0xE && (tag.value == V3.envVersion || tag.value == V3.boundEnvVersion) do
+    throw "ixon-v4: expected environment format 4 (unbound) or 5 (role-bound)"
+  let root ← V3.getAddress
+  let main ← V3.getOptionalAddress
+  let assumptions ← V3.getAddressList maxEntries
+  let binding ← if tag.value == V3.boundEnvVersion then some <$> V3.getBinding else pure none
+  let blobCount ← V3.getBoundedCount maxEntries 33
+  let stBlobs ← get
+  let (blobEntries, blobTailErr?, stAfterBlobs) :=
+    frameObjEntries maxObjectBytes blobCount (Array.mkEmpty blobCount) stBlobs
+  let blobValTask := Task.spawn fun _ =>
+    firstValidationError (Src.KernelFront.parMap 32 (validateObjEntry false maxObjectBytes) blobEntries).toList
+  match blobTailErr? with
+  | some tailErr =>
+    match blobValTask.get with
+    | some e => throw e
+    | none => throw tailErr
+  | none =>
+    let blobsMapTask := Task.spawn fun _ =>
+      blobEntries.foldl (fun table (address, bytes) => table.insert address bytes)
+        (Src.AddrMap.empty : Src.AddrMap ByteArray)
+    match V3.getBoundedCount maxEntries 33 stAfterBlobs with
+    | .error e _ =>
+      match blobValTask.get with
+      | some be => throw be
+      | none => throw e
+    | .ok constCount stConsts =>
+      let (constEntries, constTailErr?, stAfterConsts) :=
+        frameObjEntries maxObjectBytes constCount (Array.mkEmpty constCount) stConsts
+      let constValTask := Task.spawn fun _ =>
+        firstValidationError (Src.KernelFront.parMap 32 (validateObjEntry true maxObjectBytes) constEntries).toList
+      let merkleTask := Task.spawn fun _ =>
+        Merkle.rootCanonicalBy Address.blake3Pure (constEntries.map Prod.fst)
+      let constsMapTask := Task.spawn fun _ =>
+        constEntries.foldl (fun table (address, bytes) => table.insert address bytes)
+          (Src.AddrMap.empty : Src.AddrMap ByteArray)
+      match blobValTask.get with
+      | some be => throw be
+      | none =>
+        match constValTask.get with
+        | some ce => throw ce
+        | none =>
+          match constTailErr? with
+          | some tailErr => throw tailErr
+          | none =>
+            set stAfterConsts
+            unless merkleTask.get == root do
+              throw "ixon-v4: constant root mismatch"
+            let consts := constsMapTask.get
+            if let some address := main then
+              unless consts.contains address do throw "ixon-v4: main is absent from constants"
+            let count ← V3.getBoundedCount constEntries.size 2
+            let mut cursor := 0
+            let mut hints := #[]
+            for _ in [:count] do
+              let delta ← V3.getNat
+              if delta == 0 then throw "ixon-v4: zero hint delta"
+              let index := cursor + delta - 1
+              let some (address, _) := constEntries[index]?
+                | throw "ixon-v4: hint index out of range"
+              let hint := (← _root_.Ixon.getTagN 0).value
+              if hint.toNat > UInt32.size + 1 then throw "ixon-v4: hint height out of range"
+              hints := hints.push (address, hint)
+              cursor := index + 1
+            let state ← get
+            let metadata ← _root_.Ixon.getBytes (state.bytes.size - state.idx)
+            let blobs := blobsMapTask.get
+            return { consts, blobs, root, main, assumptions, hints, metadata, binding }
+
+/-- Parallel wire decoder for `.ixe` envelopes, provably identical to `decodeEnvAt`
+(`decodeEnvAt_eq_fast`): frames object tables sequentially to preserve exact byte offsets and
+first-error precedence, validates every blob and constant hash + canonical decode + kernel depth
+32-way in parallel via `Src.KernelFront.parMap`, and overlaps `Merkle.rootCanonicalBy` and
+`Src.AddrMap` construction concurrently via `Task.spawn`. -/
+def decodeEnvAtFast (bytes : ByteArray) (limits : Ix.Kernel.Admission.Limits) :
+    Except String V3.Env := do
+  let caps := decodeCaps limits
+  if bytes.size > caps.1 then throw "ixon-v4: environment byte budget exceeded"
+  _root_.Ixon.runGetExact (getAnonymousEnvFast caps.2.1 caps.2.2) bytes
+
+private def GetResEq {α : Type} :
+    EStateM.Result String _root_.Ixon.GetState α →
+    EStateM.Result String _root_.Ixon.GetState α → Prop
+  | .ok a s₁, .ok b s₂ => a = b ∧ s₁ = s₂
+  | .error e₁ _, .error e₂ _ => e₁ = e₂
+  | _, _ => False
+
+private theorem getResEq_refl {α : Type} (r : EStateM.Result String _root_.Ixon.GetState α) :
+    GetResEq r r := by
+  cases r with
+  | ok _ _ => exact ⟨rfl, rfl⟩
+  | error _ _ => rfl
+
+private theorem getResEq_trans {α : Type} {r₁ r₂ r₃ : EStateM.Result String _root_.Ixon.GetState α}
+    (h₁ : GetResEq r₁ r₂) (h₂ : GetResEq r₂ r₃) : GetResEq r₁ r₃ := by
+  cases r₁ <;> cases r₂ <;> cases r₃ <;> simp only [GetResEq] at h₁ h₂ ⊢
+  · exact ⟨h₁.1.trans h₂.1, h₁.2.trans h₂.2⟩
+  · exact h₁.trans h₂
+
+private theorem es_bind {α β : Type} (m : V3.EnvM α) (k : α → V3.EnvM β) (st : _root_.Ixon.GetState) :
+    (m >>= k) st = match m st with | .ok a s => k a s | .error e s => .error e s := by
+  simp only [bind, EStateM.bind]
+  cases m st <;> rfl
+
+private theorem es_pure {α : Type} (a : α) (st : _root_.Ixon.GetState) :
+    (pure a : V3.EnvM α) st = .ok a st := rfl
+
+private theorem es_throw {α : Type} (e : String) (st : _root_.Ixon.GetState) :
+    (throw e : V3.EnvM α) st = .error e st := rfl
+
+private theorem es_get (st : _root_.Ixon.GetState) :
+    (get : V3.EnvM _root_.Ixon.GetState) st = .ok st st := rfl
+
+private theorem es_set (s st : _root_.Ixon.GetState) :
+    (set s : V3.EnvM PUnit) st = .ok PUnit.unit s := rfl
+
+private theorem es_bind_pure {α : Type} (m : V3.EnvM α) (st : _root_.Ixon.GetState) :
+    (m >>= fun a => pure a) st = m st := by
+  rw [es_bind]
+  cases m st <;> rfl
+
+private theorem forIn_range'_succ {β : Type} (start n : Nat) (b : β)
+    (f : Nat → β → V3.EnvM (ForInStep β)) (st : _root_.Ixon.GetState) :
+    forIn (m := V3.EnvM) (List.range' start (n + 1) 1) b f st =
+      match f start b st with
+      | .error e st' => .error e st'
+      | .ok (.done b') st' => .ok b' st'
+      | .ok (.yield b') st' => forIn (m := V3.EnvM) (List.range' (start + 1) n 1) b' f st' := by
+  rw [List.range'_succ, List.forIn_cons, es_bind]
+  cases f start b st with
+  | error _ _ => rfl
+  | ok step st' => cases step <;> rfl
+
+private theorem array_extract_empty {α : Type} (xs : Array α) :
+    (xs.extract xs.size xs.size).toList = [] := by
+  rw [Array.toList_extract]
+  simp only [List.extract, Nat.sub_self, List.take_zero]
+
+private theorem getResEq_bind {α β : Type} {m₁ m₂ : V3.EnvM α} {k₁ k₂ : α → V3.EnvM β}
+    {st : _root_.Ixon.GetState}
+    (hm : GetResEq (m₁ st) (m₂ st))
+    (hk : ∀ a st', m₁ st = .ok a st' → GetResEq (k₁ a st') (k₂ a st')) :
+    GetResEq ((m₁ >>= k₁) st) ((m₂ >>= k₂) st) := by
+  rw [es_bind, es_bind]
+  cases h1 : m₁ st with
+  | error e₁ s₁ =>
+    cases h2 : m₂ st with
+    | error e₂ s₂ => simp only [h1, h2, GetResEq] at hm; exact hm
+    | ok _ _ => simp only [h1, h2, GetResEq] at hm
+  | ok a₁ s₁ =>
+    cases h2 : m₂ st with
+    | error _ _ => simp only [h1, h2, GetResEq] at hm
+    | ok a₂ s₂ =>
+      simp only [h1, h2, GetResEq] at hm
+      obtain ⟨rfl, rfl⟩ := hm
+      exact hk a₁ s₁ h1
+
+private theorem runGetExact_of_getResEq {α : Type} {m₁ m₂ : V3.EnvM α} {bytes : ByteArray}
+    (h : GetResEq (m₁ { idx := 0, bytes }) (m₂ { idx := 0, bytes })) :
+    _root_.Ixon.runGetExact m₁ bytes = _root_.Ixon.runGetExact m₂ bytes := by
+  unfold _root_.Ixon.runGetExact EStateM.run
+  cases h1 : m₁ { idx := 0, bytes } with
+  | error e₁ s₁ =>
+    cases h2 : m₂ { idx := 0, bytes } with
+    | error e₂ s₂ => simp only [h1, h2, GetResEq] at h; rw [h]
+    | ok _ _ => simp only [h1, h2, GetResEq] at h
+  | ok a₁ s₁ =>
+    cases h2 : m₂ { idx := 0, bytes } with
+    | error _ _ => simp only [h1, h2, GetResEq] at h
+    | ok a₂ s₂ =>
+      simp only [h1, h2, GetResEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      rfl
+
+private theorem frameObjEntries_prefix (maxObjectBytes : Nat) :
+    ∀ (n : Nat) (acc : Array (Ixon.Address × ByteArray)) (st : _root_.Ixon.GetState),
+      ∃ suf : List (Ixon.Address × ByteArray),
+        (frameObjEntries maxObjectBytes n acc st).1.toList = acc.toList ++ suf
+  | 0, acc, st => ⟨[], by simp [frameObjEntries]⟩
+  | n + 1, acc, st => by
+    unfold frameObjEntries
+    cases frameOneObjEntry maxObjectBytes (acc.back?.map Prod.fst) st with
+    | error _ _ => exact ⟨[], by simp⟩
+    | ok entry st' =>
+      obtain ⟨suf, hsuf⟩ := frameObjEntries_prefix maxObjectBytes n (acc.push entry) st'
+      exact ⟨entry :: suf, by simp [hsuf, List.append_assoc]⟩
+
+private theorem array_extract_toList_append {α : Type} (xs : Array α) (pref suf : List α)
+    (h : xs.toList = pref ++ suf) :
+    (xs.extract pref.length xs.size).toList = suf := by
+  have h1 : (xs.extract pref.length xs.size).toList =
+      (xs.toList.drop pref.length).take (xs.size - pref.length) := by
+    rw [Array.toList_extract]
+  rw [h1, h, List.drop_left]
+  have hlen : xs.size = pref.length + suf.length := by
+    rw [← Array.length_toList, h, List.length_append]
+  rw [hlen, Nat.add_sub_cancel_left, List.take_length]
+
+private theorem objTable_step_eq (constants : Bool) (maxObjectBytes : Nat)
+    (result : Array (Ixon.Address × ByteArray)) (st : _root_.Ixon.GetState) :
+    GetResEq
+      ((do
+        let address ← V3.getAddress
+        V3.requireAscending (result.back?.map Prod.fst) address
+        let size ← V3.getNat
+        if size > maxObjectBytes then throw "ixon-v4: object byte budget exceeded"
+        let bytes ← _root_.Ixon.getBytes size
+        unless Address.blake3Pure bytes == address do throw "ixon-v4: object hash mismatch"
+        if constants then
+          match _root_.Ixon.Canonical.deConstant maxObjectBytes V3.univNodeLimit bytes with
+          | .ok c =>
+            unless V3.withinKernelDepth c do
+              throw s!"ixon-v4: record {address} nests deeper than the kernel reads ({V3.kernelDepthLimit}, shares expanded)"
+          | .error error => throw error
+        pure (ForInStep.yield (result.push (address, bytes))) :
+          V3.EnvM (ForInStep (Array (Ixon.Address × ByteArray)))) st)
+      ((do
+        let entry ← frameOneObjEntry maxObjectBytes (result.back?.map Prod.fst)
+        match validateObjEntry constants maxObjectBytes entry with
+        | .error e => throw e
+        | .ok () => pure (ForInStep.yield (result.push entry)) :
+          V3.EnvM (ForInStep (Array (Ixon.Address × ByteArray)))) st) := by
+  unfold frameOneObjEntry validateObjEntry
+  rw [es_bind, es_bind, es_bind]
+  cases V3.getAddress st with
+  | error _ _ => exact getResEq_refl _
+  | ok address st1 =>
+    dsimp only
+    rw [es_bind, es_bind]
+    cases V3.requireAscending (Option.map Prod.fst result.back?) address st1 with
+    | error _ _ => exact getResEq_refl _
+    | ok _ st2 =>
+      dsimp only
+      rw [es_bind, es_bind]
+      cases V3.getNat st2 with
+      | error _ _ => exact getResEq_refl _
+      | ok size st3 =>
+        dsimp only
+        by_cases hsz : size > maxObjectBytes
+        · simp only [hsz, ↓reduceIte, es_bind, es_throw, GetResEq]
+        · simp only [hsz, ↓reduceIte, es_bind]
+          cases _root_.Ixon.getBytes size st3 with
+          | error _ _ => exact getResEq_refl _
+          | ok bytes st4 =>
+            dsimp only
+            rw [es_pure]
+            dsimp only
+            cases hhash : (Address.blake3Pure bytes == address) with
+            | false =>
+              simp only [Bool.false_eq_true, ↓reduceIte, Bool.not_false, es_bind, es_throw, GetResEq]
+            | true =>
+              simp only [↓reduceIte, Bool.not_true, Bool.false_eq_true]
+              cases constants with
+              | false =>
+                simp only [Bool.false_eq_true, ↓reduceIte, es_pure]
+                exact getResEq_refl _
+              | true =>
+                simp only [↓reduceIte]
+                cases _root_.Ixon.Canonical.deConstant maxObjectBytes V3.univNodeLimit bytes with
+                | error _ => simp only [es_bind, es_throw, GetResEq]
+                | ok c =>
+                  cases hkd : V3.withinKernelDepth c with
+                  | false =>
+                    simp only [hkd, Bool.false_eq_true, ↓reduceIte, es_bind, es_throw, GetResEq]
+                  | true =>
+                    simp only [hkd, ↓reduceIte, es_pure]
+                    exact getResEq_refl _
+
+private theorem forIn_envM_congr {α β : Type} {f g : α → β → V3.EnvM (ForInStep β)}
+    (hfg : ∀ a b st, GetResEq (f a b st) (g a b st)) :
+    ∀ (xs : List α) (b : β) (st : _root_.Ixon.GetState),
+      GetResEq (forIn (m := V3.EnvM) xs b f st) (forIn (m := V3.EnvM) xs b g st)
+  | [], _, _ => getResEq_refl _
+  | a :: rest, b, st => by
+    rw [List.forIn_cons, List.forIn_cons]
+    apply getResEq_bind (hfg a b st)
+    intro step st' _
+    cases step with
+    | done _ => exact getResEq_refl _
+    | yield b' => exact forIn_envM_congr hfg rest b' st'
+
+private theorem frameObjEntries_eq_forIn (maxObjectBytes : Nat)
+    (validate : (Ixon.Address × ByteArray) → Except String Unit) :
+    ∀ (n start : Nat) (acc : Array (Ixon.Address × ByteArray)) (st : _root_.Ixon.GetState)
+      (entries : Array (Ixon.Address × ByteArray)) (tailErr? : Option String) (finalSt : _root_.Ixon.GetState),
+      frameObjEntries maxObjectBytes n acc st = (entries, tailErr?, finalSt) →
+      GetResEq
+        ((forIn (m := V3.EnvM) (List.range' start n 1) acc fun _ result => do
+          let entry ← frameOneObjEntry maxObjectBytes (result.back?.map Prod.fst)
+          match validate entry with
+          | .error e => throw e
+          | .ok () => pure (ForInStep.yield (result.push entry))) st)
+        (match firstValidationError
+            ((entries.extract acc.size entries.size).toList.map validate) with
+         | some e => .error e finalSt
+         | none =>
+           match tailErr? with
+           | some e => .error e finalSt
+           | none => .ok entries finalSt)
+  | 0, _, acc, st, entries, tailErr?, finalSt, hrec => by
+    simp only [frameObjEntries, Prod.mk.injEq] at hrec
+    obtain ⟨rfl, rfl, rfl⟩ := hrec
+    rw [List.range'_zero, List.forIn_nil, array_extract_empty]
+    exact ⟨rfl, rfl⟩
+  | n + 1, start, acc, st, entries, tailErr?, finalSt, hrec => by
+    rw [forIn_range'_succ, es_bind]
+    unfold frameObjEntries at hrec
+    cases hf : frameOneObjEntry maxObjectBytes (acc.back?.map Prod.fst) st with
+    | error e st' =>
+      rw [hf] at hrec
+      simp only [Prod.mk.injEq] at hrec
+      obtain ⟨rfl, rfl, rfl⟩ := hrec
+      rw [array_extract_empty]
+      rfl
+    | ok entry st' =>
+      rw [hf] at hrec
+      dsimp only at hrec ⊢
+      cases frameObjEntries_prefix maxObjectBytes n (acc.push entry) st' with
+      | intro suf hsuf =>
+        rw [hrec] at hsuf
+        dsimp only at hsuf
+        have ih := frameObjEntries_eq_forIn maxObjectBytes validate n (start + 1)
+          (acc.push entry) st' entries tailErr? finalSt hrec
+        have hlist : entries.toList = acc.toList ++ (entry :: suf) := by
+          rw [hsuf, Array.toList_push, List.append_assoc, List.singleton_append]
+        have hex1 : (entries.extract acc.size entries.size).toList = entry :: suf := by
+          rw [← Array.length_toList (xs := acc)]
+          exact array_extract_toList_append entries acc.toList (entry :: suf) hlist
+        have hex2 : (entries.extract (acc.push entry).size entries.size).toList = suf := by
+          rw [← Array.length_toList (xs := acc.push entry)]
+          exact array_extract_toList_append entries (acc.push entry).toList suf hsuf
+        rw [hex1, List.map_cons]
+        rw [hex2] at ih
+        cases hv : validate entry with
+        | error e =>
+          simp only [firstValidationError, es_throw, GetResEq]
+        | ok u =>
+          cases u
+          simp only [firstValidationError, es_pure]
+          exact ih
+
+private theorem getObjectTable_eq_frame (constants : Bool) (maxEntries maxObjectBytes : Nat)
+    (st : _root_.Ixon.GetState) :
+    GetResEq (V3.getObjectTable constants maxEntries maxObjectBytes st)
+      (match V3.getBoundedCount maxEntries 33 st with
+       | .error e st' => .error e st'
+       | .ok count st' =>
+         let (entries, tailErr?, finalSt) :=
+           frameObjEntries maxObjectBytes count (Array.mkEmpty count) st'
+         let valErr? := firstValidationError
+           (Src.KernelFront.parMap 32 (validateObjEntry constants maxObjectBytes) entries).toList
+         match valErr? with
+         | some e => .error e finalSt
+         | none =>
+           match tailErr? with
+           | some e => .error e finalSt
+           | none => .ok entries finalSt) := by
+  unfold V3.getObjectTable
+  rw [es_bind]
+  cases hcnt : V3.getBoundedCount maxEntries 33 st with
+  | error e st' => exact getResEq_refl _
+  | ok count st' =>
+    dsimp only
+    rw [es_bind_pure]
+    simp only [Std.Legacy.Range.forIn_eq_forIn_range', Std.Legacy.Range.size,
+      Nat.sub_zero, Nat.add_sub_cancel, Nat.div_one]
+    have hmkEmpty : Array.mkEmpty count = (#[] : Array (Ixon.Address × ByteArray)) := rfl
+    rw [hmkEmpty]
+    cases hrec : frameObjEntries maxObjectBytes count #[] st' with
+    | mk entries rest =>
+      cases rest with
+      | mk tailErr? finalSt =>
+        dsimp only
+        have hpar : (Src.KernelFront.parMap 32 (validateObjEntry constants maxObjectBytes) entries).toList =
+            (entries.extract (#[] : Array (Ixon.Address × ByteArray)).size entries.size).toList.map
+              (validateObjEntry constants maxObjectBytes) := by
+          rw [Src.KernelFront.parMap_eq, Array.toList_map, Array.size_empty, Array.toList_extract]
+          simp only [List.extract, List.drop_zero, Nat.sub_zero, List.map_take]
+          rw [← Array.length_toList, ← List.length_map (f := validateObjEntry constants maxObjectBytes),
+            List.take_length]
+        rw [hpar]
+        exact getResEq_trans
+          (forIn_envM_congr (fun _ result s => objTable_step_eq constants maxObjectBytes result s)
+            (List.range' 0 count 1) #[] st')
+          (frameObjEntries_eq_forIn maxObjectBytes (validateObjEntry constants maxObjectBytes)
+            count 0 #[] st' entries tailErr? finalSt hrec)
+
+private theorem getAnonymousEnv_tail_eq (maxEntries maxObjectBytes : Nat)
+    (root : Ixon.Address) (main : Option Ixon.Address)
+    (assumptions : Array Ixon.Address) (binding : Option V3.Binding)
+    (st5 : _root_.Ixon.GetState) :
+    GetResEq
+      ((do
+        let blobs ← V3.getObjectTable false maxEntries maxObjectBytes
+        let constants ← V3.getObjectTable true maxEntries maxObjectBytes
+        unless Merkle.rootCanonicalBy Address.blake3Pure (constants.map Prod.fst) == root do
+          throw "ixon-v4: constant root mismatch"
+        let consts := constants.foldl (fun table (address, bytes) => table.insert address bytes)
+          (Src.AddrMap.empty : Src.AddrMap ByteArray)
+        if let some address := main then
+          unless consts.contains address do throw "ixon-v4: main is absent from constants"
+        let count ← V3.getBoundedCount constants.size 2
+        let mut cursor := 0
+        let mut hints := #[]
+        for _ in [:count] do
+          let delta ← V3.getNat
+          if delta == 0 then throw "ixon-v4: zero hint delta"
+          let index := cursor + delta - 1
+          let some (address, _) := constants[index]?
+            | throw "ixon-v4: hint index out of range"
+          let hint := (← _root_.Ixon.getTagN 0).value
+          if hint.toNat > UInt32.size + 1 then throw "ixon-v4: hint height out of range"
+          hints := hints.push (address, hint)
+          cursor := index + 1
+        let state ← get
+        let metadata ← _root_.Ixon.getBytes (state.bytes.size - state.idx)
+        let blobs := blobs.foldl (fun table (address, bytes) => table.insert address bytes)
+          (Src.AddrMap.empty : Src.AddrMap ByteArray)
+        return { consts, blobs, root, main, assumptions, hints, metadata, binding } : V3.EnvM V3.Env) st5)
+      ((do
+        let blobCount ← V3.getBoundedCount maxEntries 33
+        let stBlobs ← get
+        let (blobEntries, blobTailErr?, stAfterBlobs) :=
+          frameObjEntries maxObjectBytes blobCount (Array.mkEmpty blobCount) stBlobs
+        let blobValTask := Task.spawn fun _ =>
+          firstValidationError (Src.KernelFront.parMap 32 (validateObjEntry false maxObjectBytes) blobEntries).toList
+        match blobTailErr? with
+        | some tailErr =>
+          match blobValTask.get with
+          | some e => throw e
+          | none => throw tailErr
+        | none =>
+          let blobsMapTask := Task.spawn fun _ =>
+            blobEntries.foldl (fun table (address, bytes) => table.insert address bytes)
+              (Src.AddrMap.empty : Src.AddrMap ByteArray)
+          match V3.getBoundedCount maxEntries 33 stAfterBlobs with
+          | .error e _ =>
+            match blobValTask.get with
+            | some be => throw be
+            | none => throw e
+          | .ok constCount stConsts =>
+            let (constEntries, constTailErr?, stAfterConsts) :=
+              frameObjEntries maxObjectBytes constCount (Array.mkEmpty constCount) stConsts
+            let constValTask := Task.spawn fun _ =>
+              firstValidationError (Src.KernelFront.parMap 32 (validateObjEntry true maxObjectBytes) constEntries).toList
+            let merkleTask := Task.spawn fun _ =>
+              Merkle.rootCanonicalBy Address.blake3Pure (constEntries.map Prod.fst)
+            let constsMapTask := Task.spawn fun _ =>
+              constEntries.foldl (fun table (address, bytes) => table.insert address bytes)
+                (Src.AddrMap.empty : Src.AddrMap ByteArray)
+            match blobValTask.get with
+            | some be => throw be
+            | none =>
+              match constValTask.get with
+              | some ce => throw ce
+              | none =>
+                match constTailErr? with
+                | some tailErr => throw tailErr
+                | none =>
+                  set stAfterConsts
+                  unless merkleTask.get == root do
+                    throw "ixon-v4: constant root mismatch"
+                  let consts := constsMapTask.get
+                  if let some address := main then
+                    unless consts.contains address do throw "ixon-v4: main is absent from constants"
+                  let count ← V3.getBoundedCount constEntries.size 2
+                  let mut cursor := 0
+                  let mut hints := #[]
+                  for _ in [:count] do
+                    let delta ← V3.getNat
+                    if delta == 0 then throw "ixon-v4: zero hint delta"
+                    let index := cursor + delta - 1
+                    let some (address, _) := constEntries[index]?
+                      | throw "ixon-v4: hint index out of range"
+                    let hint := (← _root_.Ixon.getTagN 0).value
+                    if hint.toNat > UInt32.size + 1 then throw "ixon-v4: hint height out of range"
+                    hints := hints.push (address, hint)
+                    cursor := index + 1
+                  let state ← get
+                  let metadata ← _root_.Ixon.getBytes (state.bytes.size - state.idx)
+                  let blobs := blobsMapTask.get
+                  return { consts, blobs, root, main, assumptions, hints, metadata, binding } : V3.EnvM V3.Env) st5) := by
+  have hsp : ∀ {α : Type} (x : α), (Task.spawn fun _ => x).get = x := fun _ => rfl
+  have hblobs := getObjectTable_eq_frame false maxEntries maxObjectBytes st5
+  rw [es_bind, es_bind]
+  cases hbc : V3.getBoundedCount maxEntries 33 st5 with
+  | error e stB =>
+    rw [hbc] at hblobs
+    cases horig : V3.getObjectTable false maxEntries maxObjectBytes st5 with
+    | ok _ _ => simp [horig, GetResEq] at hblobs
+    | error e' _ =>
+      simp only [horig, GetResEq] at hblobs ⊢
+      exact hblobs
+  | ok blobCount stB =>
+    rw [hbc] at hblobs
+    dsimp only
+    rw [es_bind, es_get]
+    dsimp only
+    cases hfB : frameObjEntries maxObjectBytes blobCount (Array.mkEmpty blobCount) stB with
+    | mk blobEntries restB =>
+      cases restB with
+      | mk blobTailErr? stAfterBlobs =>
+        simp only [hfB] at hblobs
+        dsimp only
+        cases hbv : firstValidationError
+            (Src.KernelFront.parMap 32 (validateObjEntry false maxObjectBytes) blobEntries).toList with
+        | some be =>
+          simp only [hbv] at hblobs
+          cases horig : V3.getObjectTable false maxEntries maxObjectBytes st5 with
+          | ok _ _ => simp [horig, GetResEq] at hblobs
+          | error e' _ =>
+            simp only [horig, GetResEq] at hblobs
+            cases blobTailErr? with
+            | some _ =>
+              dsimp only
+              rw [hsp]
+              dsimp only
+              rw [es_throw]
+              exact hblobs
+            | none =>
+              dsimp only
+              cases V3.getBoundedCount maxEntries 33 stAfterBlobs with
+              | error _ _ =>
+                dsimp only
+                rw [hsp]
+                dsimp only
+                rw [es_throw]
+                exact hblobs
+              | ok constCount stC =>
+                dsimp only
+                rw [hsp]
+                dsimp only
+                rw [es_throw]
+                exact hblobs
+        | none =>
+          simp only [hbv] at hblobs
+          cases blobTailErr? with
+          | some te =>
+            cases horig : V3.getObjectTable false maxEntries maxObjectBytes st5 with
+            | ok _ _ => simp [horig, GetResEq] at hblobs
+            | error e' _ =>
+              simp only [horig, GetResEq] at hblobs
+              dsimp only
+              rw [hsp]
+              dsimp only
+              rw [es_throw]
+              exact hblobs
+          | none =>
+            cases horig : V3.getObjectTable false maxEntries maxObjectBytes st5 with
+            | error _ _ => simp [horig, GetResEq] at hblobs
+            | ok bOrig stOrig =>
+              simp only [horig, GetResEq] at hblobs
+              obtain ⟨rfl, rfl⟩ := hblobs
+              dsimp only
+              rw [es_bind]
+              have hconsts := getObjectTable_eq_frame true maxEntries maxObjectBytes stOrig
+              cases hcc : V3.getBoundedCount maxEntries 33 stOrig with
+              | error e stC =>
+                rw [hcc] at hconsts
+                cases hcOrig : V3.getObjectTable true maxEntries maxObjectBytes stOrig with
+                | ok _ _ => simp [hcOrig, GetResEq] at hconsts
+                | error e' _ =>
+                  simp only [hcOrig, GetResEq] at hconsts
+                  dsimp only
+                  rw [hsp]
+                  dsimp only
+                  rw [es_throw]
+                  exact hconsts
+              | ok constCount stC =>
+                rw [hcc] at hconsts
+                dsimp only
+                cases hfC : frameObjEntries maxObjectBytes constCount (Array.mkEmpty constCount) stC with
+                | mk constEntries restC =>
+                  cases restC with
+                  | mk constTailErr? stAfterConsts =>
+                    simp only [hfC] at hconsts
+                    dsimp only
+                    rw [hsp]
+                    dsimp only
+                    cases hcv : firstValidationError
+                        (Src.KernelFront.parMap 32 (validateObjEntry true maxObjectBytes) constEntries).toList with
+                    | some ce =>
+                      simp only [hcv] at hconsts
+                      cases hcOrig : V3.getObjectTable true maxEntries maxObjectBytes stOrig with
+                      | ok _ _ => simp [hcOrig, GetResEq] at hconsts
+                      | error e' _ =>
+                        simp only [hcOrig, GetResEq] at hconsts
+                        rw [hsp]
+                        dsimp only
+                        rw [es_throw]
+                        exact hconsts
+                    | none =>
+                      simp only [hcv] at hconsts
+                      rw [hsp]
+                      dsimp only
+                      cases constTailErr? with
+                      | some te =>
+                        cases hcOrig : V3.getObjectTable true maxEntries maxObjectBytes stOrig with
+                        | ok _ _ => simp [hcOrig, GetResEq] at hconsts
+                        | error e' _ =>
+                          simp only [hcOrig, GetResEq] at hconsts
+                          dsimp only
+                          rw [es_throw]
+                          exact hconsts
+                      | none =>
+                        cases hcOrig : V3.getObjectTable true maxEntries maxObjectBytes stOrig with
+                        | error _ _ => simp [hcOrig, GetResEq] at hconsts
+                        | ok cOrig stCOrig =>
+                          simp only [hcOrig, GetResEq] at hconsts
+                          obtain ⟨rfl, rfl⟩ := hconsts
+                          dsimp only
+                          rw [es_bind, es_set]
+                          dsimp only
+                          exact getResEq_refl _
+
+private theorem getAnonymousEnv_eq_fast (maxEntries maxObjectBytes : Nat)
+    (st : _root_.Ixon.GetState) :
+    GetResEq (V3.getAnonymousEnv maxEntries maxObjectBytes st)
+      (getAnonymousEnvFast maxEntries maxObjectBytes st) := by
+  unfold V3.getAnonymousEnv getAnonymousEnvFast
+  apply getResEq_bind (getResEq_refl _)
+  intro tag st1 _
+  cases (tag.flag == 0xE && (tag.value == V3.envVersion || tag.value == V3.boundEnvVersion)) with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    exact getResEq_refl _
+  | true =>
+    simp only [↓reduceIte]
+    apply getResEq_bind (getResEq_refl _)
+    intro root st2 _
+    apply getResEq_bind (getResEq_refl _)
+    intro main st3 _
+    apply getResEq_bind (getResEq_refl _)
+    intro assumptions st4 _
+    cases (tag.value == V3.boundEnvVersion) with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      apply getResEq_bind (getResEq_refl _)
+      intro binding st5 _
+      exact getAnonymousEnv_tail_eq maxEntries maxObjectBytes root main assumptions binding st5
+    | true =>
+      simp only [↓reduceIte]
+      apply getResEq_bind (getResEq_refl _)
+      intro binding st5 _
+      exact getAnonymousEnv_tail_eq maxEntries maxObjectBytes root main assumptions binding st5
+
+@[csimp] theorem decodeEnvAt_eq_fast : @decodeEnvAt = @decodeEnvAtFast := by
+  funext bytes limits
+  unfold decodeEnvAt decodeEnvAtFast V3.decodeAnonymousEnv
+  cases hsz : decide (bytes.size > (decodeCaps limits).1) with
+  | true =>
+    have hgt : bytes.size > (decodeCaps limits).1 := of_decide_eq_true hsz
+    simp only [hgt, ↓reduceIte]
+    rfl
+  | false =>
+    have hle : ¬ bytes.size > (decodeCaps limits).1 := of_decide_eq_false hsz
+    simp only [hle, ↓reduceIte]
+    exact runGetExact_of_getResEq (getAnonymousEnv_eq_fast (decodeCaps limits).2.1 (decodeCaps limits).2.2 _)
+
 /-- **Ingress**: decode the envelope (`decodeEnvAt` under `limits`), choose the roots, the
 certified kernel's
 acceptance of the whole environment (refused with the kernel's reason and
@@ -187,21 +887,26 @@ def ingressAuto (bytes : ByteArray) (roots : List String := [])
   let chosen ← (Src.AutoHints.resolveRoots env roots).mapError fun m => { stage := .cli, code := "cli.root", message := m }
   let acc ← (Src.KernelFront.accept env limits).mapError fun r =>
     { stage := .ingress, code := (r.limit.map kernelLimitCode).getD "kernel", message := r.report }
+  let feTask := Task.spawn fun _ => Ix.Kernel.mkFEnv acc.env
   let pins := Src.KernelFront.pinsOfTable acc.table
   let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
   let namedRoots := chosen.zipIdx.map fun ((a, n), i) => (a, some (n.getD s!"root{i}"))
   let hints : Src.Hints := { roots := namedRoots, proposals := Src.AutoHints.discover env pins ++ extraProposals }
   let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of hints pins)).mapError fun m =>
     { stage := .ingress, code := "decode", message := m }
+  -- Overlap `readConsts` + `Reading.build` with `modeCheck`, while preserving exact error precedence.
+  let readTask := Task.spawn fun _ => do
+    let p ← (Src.Ingress.readConsts env records (namedRoots.map (·.1))).mapError fun m =>
+      { stage := .ingress, code := "ingress", message := m }
+    let p := { p with known := { pins } }
+    let p := { p with known := Src.Pinned.known p }
+    let rd ← (Src.KernelFront.Reading.build acc p).mapError fun m =>
+      { stage := .ingress, code := "faithful", message := m }
+    pure (p, rd)
   (modeCheck { acc with eqns := modeCheckEqns hints }).mapError fun r =>
     { stage := .ingress, code := "mode-check", message := r.report }
-  let p ← (Src.Ingress.readConsts env records (namedRoots.map (·.1))).mapError fun m =>
-    { stage := .ingress, code := "ingress", message := m }
-  let p := { p with known := { pins } }
-  let p := { p with known := Src.Pinned.known p }
-  let rd ← (Src.KernelFront.Reading.build acc p).mapError fun m =>
-    { stage := .ingress, code := "faithful", message := m }
-  pure { env, hints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
+  let (p, rd) ← readTask.get
+  pure { env, hints, program := p, names, kernel := { acc, rd, fe := feTask.get } }
 
 /-- What `produce` found beside the certificate, for reports. -/
 structure Produced where

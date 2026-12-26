@@ -45,6 +45,124 @@ abbrev Steps := Array PStep
 
 /-- Runs stating `child` against `parent`: maximal copies of contiguous parent ranges, items
 where no parent item matches. `cur` is the copy being extended. -/
+private def hMixP (a b : UInt64) : UInt64 :=
+  ((a ^^^ b) + 0x9e3779b97f4a7c15) * 0xbf58476d1ce4e5b9
+
+private def hashWidthP : Lir.Width → UInt64
+  | .w8 => 1 | .w16 => 2 | .w32 => 3 | .w64 => 4
+
+private def hashExtP : Lir.Ext → UInt64
+  | .zero => 1 | .sign => 2
+
+private def hashBinOpP : Lir.BinOp → UInt64
+  | .add => 1 | .sub => 2 | .and => 3 | .or => 4 | .xor => 5 | .mul => 6
+  | .shl => 7 | .shr => 8 | .sar => 9 | .rol => 10 | .ror => 11 | .udiv => 12 | .urem => 13
+
+private def hashCondP : Lir.Cond → UInt64
+  | .eq => 1 | .ne => 2 | .ult => 3 | .ule => 4 | .ugt => 5 | .uge => 6
+  | .slt => 7 | .sle => 8 | .sgt => 9 | .sge => 10 | .tz => 11 | .tnz => 12
+
+private def hashSymP : SymExpr → UInt64
+  | .reg x => hMixP 1 (UInt64.ofNat x)
+  | .imm w => hMixP 2 w
+  | .ctx => 0x243f6a8885a308d3
+  | .bin o w a b =>
+      hMixP (hMixP (hMixP 3 (hashBinOpP o ||| (hashWidthP w <<< 8))) (hashSymP a)) (hashSymP b)
+  | .select c w a b t f =>
+      hMixP (hMixP (hMixP (hMixP (hMixP 4 (hashCondP c ||| (hashWidthP w <<< 8)))
+        (hashSymP a)) (hashSymP b)) (hashSymP t)) (hashSymP f)
+  | .test c w a b =>
+      hMixP (hMixP (hMixP 5 (hashCondP c ||| (hashWidthP w <<< 8))) (hashSymP a)) (hashSymP b)
+  | .bsr64 a => hMixP 6 (hashSymP a)
+  | .mulHi a b => hMixP (hMixP 7 (hashSymP a)) (hashSymP b)
+  | .divQ hi lo d => hMixP (hMixP (hMixP 8 (hashSymP hi)) (hashSymP lo)) (hashSymP d)
+  | .divR hi lo d => hMixP (hMixP (hMixP 9 (hashSymP hi)) (hashSymP lo)) (hashSymP d)
+  | .addCLo a b c => hMixP (hMixP (hMixP 10 (hashSymP a)) (hashSymP b)) (hashSymP c)
+  | .addCHi a b c => hMixP (hMixP (hMixP 11 (hashSymP a)) (hashSymP b)) (hashSymP c)
+  | .subBLo a b c => hMixP (hMixP (hMixP 12 (hashSymP a)) (hashSymP b)) (hashSymP c)
+  | .subBHi a b c => hMixP (hMixP (hMixP 13 (hashSymP a)) (hashSymP b)) (hashSymP c)
+  | .load snap w e addr =>
+      hMixP (hMixP (hMixP 14 (UInt64.ofNat snap)) (hashWidthP w ||| (hashExtP e <<< 8))) (hashSymP addr)
+
+private def bucket64 (h : UInt64) : Nat := ((h ^^^ (h >>> 32)) &&& 0xffff).toNat
+
+private def hashRegSymP (p : VReg × SymExpr) : Nat :=
+  bucket64 (hMixP (UInt64.ofNat p.1) (hashSymP p.2))
+
+private def hashPFactP (f : PFact) : Nat :=
+  let tag := hashCondP f.cond ||| (hashWidthP f.width <<< 8) ||| (if f.result then 0x10000 else 0)
+  bucket64 (hMixP (hMixP tag (hashSymP f.lhs)) (hashSymP f.rhs))
+
+private def hashMemFactP (m : MemFact) : Nat :=
+  bucket64 (hMixP (hMixP (hashWidthP m.width) (hashSymP m.addr)) (hashSymP m.val))
+
+/-- Build a hashed position index mapping `hash a ↦ ascending indices in parent` so looking up
+the first index matching `x` takes $O(1)$ expected time instead of $O(|\text{parent}|)$. -/
+private def buildPosIdx {α : Type} (hash : α → Nat) (parent : Array α) : Src.NatMap (List Nat) :=
+  let rec go : Nat → Src.NatMap (List Nat) → Src.NatMap (List Nat)
+    | 0, m => m
+    | i + 1, m =>
+        match parent[i]? with
+        | some a =>
+            let k := hash a
+            go i (m.insert k (i :: m.getD k []))
+        | none => go i m
+  go parent.size .leaf
+
+private def findIdxHashed {α : Type} [BEq α] (hash : α → Nat) (parent : Array α)
+    (pos : Src.NatMap (List Nat)) (x : α) : Option Nat :=
+  match pos.get? (hash x) with
+  | some idxs => idxs.find? fun i => parent[i]? == some x
+  | none => none
+
+/-- Indexed `encodeRuns`: $O(1)$ hashed run-boundary lookup instead of $O(|\text{parent}|)$ scans. -/
+private def encodeRunsIdx {α : Type} [BEq α] (hash : α → Nat) (parent : Array α)
+    (pos : Src.NatMap (List Nat)) : Option (Nat × Nat) → List α → List (Run α)
+  | none, [] => []
+  | some (s, n), [] => [.copy s n]
+  | some (s, n), x :: xs =>
+      if parent[s + n]? == some x then encodeRunsIdx hash parent pos (some (s, n + 1)) xs
+      else .copy s n :: match findIdxHashed hash parent pos x with
+        | some i => encodeRunsIdx hash parent pos (some (i, 1)) xs
+        | none => .lit x :: encodeRunsIdx hash parent pos none xs
+  | none, x :: xs =>
+      match findIdxHashed hash parent pos x with
+      | some i => encodeRunsIdx hash parent pos (some (i, 1)) xs
+      | none => .lit x :: encodeRunsIdx hash parent pos none xs
+
+/-- Pre-indexed `BlockInv` with cached arrays and hashed position tables built once per entry. -/
+private structure IndexedInv where
+  srcDef : Array VReg
+  srcDefPos : Src.NatMap Nat
+  tgtOf : Array (VReg × SymExpr)
+  tgtOfPos : Src.NatMap (List Nat)
+  srcEq : Array (VReg × SymExpr)
+  srcEqPos : Src.NatMap (List Nat)
+  facts : Array PFact
+  factsPos : Src.NatMap (List Nat)
+  memEq : Array MemFact
+  memEqPos : Src.NatMap (List Nat)
+
+private def firstRegPositions (parent : Array VReg) : Src.NatMap Nat :=
+  let rec go : Nat → Src.NatMap Nat → Src.NatMap Nat
+    | 0, m => m
+    | i + 1, m => go i (m.insert parent[i]! i)
+  go parent.size .leaf
+
+private def indexInv (inv : BlockInv) : IndexedInv :=
+  let srcDef := inv.srcDef.toArray
+  let tgtOf := inv.tgtOf.toArray
+  let srcEq := inv.srcEq.toArray
+  let facts := inv.facts.toArray
+  let memEq := inv.memEq.toArray
+  { srcDef, srcDefPos := firstRegPositions srcDef
+    tgtOf, tgtOfPos := buildPosIdx hashRegSymP tgtOf
+    srcEq, srcEqPos := buildPosIdx hashRegSymP srcEq
+    facts, factsPos := buildPosIdx hashPFactP facts
+    memEq, memEqPos := buildPosIdx hashMemFactP memEq }
+
+/-- Runs stating `child` against `parent`: maximal copies of contiguous parent ranges, items
+where no parent item matches. `cur` is the copy being extended. -/
 def encodeRuns {α : Type} [BEq α] (parent : Array α) : Option (Nat × Nat) → List α → List (Run α)
   | none, [] => []
   | some (s, n), [] => [.copy s n]
@@ -57,69 +175,6 @@ def encodeRuns {α : Type} [BEq α] (parent : Array α) : Option (Nat × Nat) �
       match parent.findIdx? (· == x) with
       | some i => encodeRuns parent (some (i, 1)) xs
       | none => .lit x :: encodeRuns parent none xs
-
-/-- `inv` stated against invariant `parent` of `done`. -/
-def encodeInv (done : Array BlockInv) (parent : Option Nat) (inv : BlockInv) : InvCode :=
-  let base : BlockInv := match parent with
-    | some i => done[i]?.getD {}
-    | none => {}
-  { parent
-    srcDef := encodeRuns base.srcDef.toArray none inv.srcDef
-    tgtOf := encodeRuns base.tgtOf.toArray none inv.tgtOf
-    srcEq := encodeRuns base.srcEq.toArray none inv.srcEq
-    facts := encodeRuns base.facts.toArray none inv.facts
-    memEq := encodeRuns base.memEq.toArray none inv.memEq }
-
-/-- Number of runs of a coded invariant. -/
-def InvCode.cost (c : InvCode) : Nat :=
-  c.srcDef.length + c.tgtOf.length + c.srcEq.length + c.facts.length + c.memEq.length
-
-/-- `inv` stated against whichever candidate parent (or none) needs the fewest runs. -/
-def bestInv (done : Array BlockInv) (cands : List Nat) (inv : BlockInv) : InvCode :=
-  cands.foldl (init := encodeInv done none inv) fun best i =>
-    if i < done.size then
-      let c := encodeInv done (some i) inv
-      if c.cost < best.cost then c else best
-    else best
-
-/-- Code a block plan, its invariants numbered from `done.size`; each may be stated against the
-invariant just before it or against `cands`. -/
-def encodeBlock (done : Array BlockInv) (cands : List Nat) (bp : BlockPlan) :
-    Array BlockInv × BlockCode :=
-  let (done', codes) := (bp.entryInv :: bp.afterCalls).foldl (init := (done, (#[] : Array InvCode)))
-    fun (d, cs) inv =>
-      let cands' := if d.size = 0 then cands else (d.size - 1) :: cands
-      (d.push inv, cs.push (bestInv d cands' inv))
-  (done', { target := bp.target, invs := codes.toList })
-
-/-- Code `pl` (a plan for source function `F`), stating each block's invariants against those of
-its immediate dominator in `F`, and an extra block's against its source block's. -/
-def encodePlan (F : Func) (pl : FuncPlan) : PlanCode :=
-  let idom := F.idoms
-  let spanOf (span : Array (Option (Nat × Nat))) (l : Label) : List Nat :=
-    match span[l]? with
-    | some (some (a, b)) => if a = b then [a] else [a, b]
-    | _ => []
-  let domCands (span : Array (Option (Nat × Nat))) (l : Label) : List Nat :=
-    match idom[l]? with
-    | some (some d) => spanOf span d
-    | _ => []
-  let (done, span, blocks) := (List.range pl.blocks.size).foldl
-    (init := ((#[] : Array BlockInv), Array.replicate pl.blocks.size (none : Option (Nat × Nat)),
-      (#[] : Array (Option BlockCode))))
-    fun (done, span, out) l =>
-      match pl.blocks[l]? with
-      | some (some bp) =>
-          let (done', bc) := encodeBlock done (domCands span l) bp
-          (done', span.set! l (some (done.size, done'.size - 1)), out.push (some bc))
-      | _ => (done, span, out.push none)
-  let (_, extra) := pl.extra.foldl (init := (done, (#[] : Array (Label × BlockCode))))
-    fun (done, out) (l, bp) =>
-      let (done', bc) := encodeBlock done (spanOf span l ++ domCands span l) bp
-      (done', out.push (l, bc))
-  { blocks, extra := extra.toList }
-
-/-! ## Coding availability maps against earlier rows -/
 
 /-- `encodeRuns` for a register list, with `pos` giving a position in `parent` of each register
 it holds, so a run boundary costs one lookup rather than a scan. -/
@@ -137,14 +192,138 @@ def encodeRegRuns (parent : Array VReg) (pos : Src.NatMap Nat) :
       | some i => encodeRegRuns parent pos (some (i, 1)) xs
       | none => .lit x :: encodeRegRuns parent pos none xs
 
+private def encodeInvIndexed (done : Array IndexedInv) (parent : Option Nat) (inv : BlockInv) :
+    InvCode :=
+  match parent with
+  | none =>
+      { parent := none
+        srcDef := inv.srcDef.map .lit
+        tgtOf := inv.tgtOf.map .lit
+        srcEq := inv.srcEq.map .lit
+        facts := inv.facts.map .lit
+        memEq := inv.memEq.map .lit }
+  | some i =>
+      match done[i]? with
+      | none =>
+          { parent
+            srcDef := inv.srcDef.map .lit
+            tgtOf := inv.tgtOf.map .lit
+            srcEq := inv.srcEq.map .lit
+            facts := inv.facts.map .lit
+            memEq := inv.memEq.map .lit }
+      | some base =>
+          { parent
+            srcDef := encodeRegRuns base.srcDef base.srcDefPos none inv.srcDef
+            tgtOf := encodeRunsIdx hashRegSymP base.tgtOf base.tgtOfPos none inv.tgtOf
+            srcEq := encodeRunsIdx hashRegSymP base.srcEq base.srcEqPos none inv.srcEq
+            facts := encodeRunsIdx hashPFactP base.facts base.factsPos none inv.facts
+            memEq := encodeRunsIdx hashMemFactP base.memEq base.memEqPos none inv.memEq }
+
+/-- `inv` stated against invariant `parent` of `done`. -/
+def encodeInv (done : Array BlockInv) (parent : Option Nat) (inv : BlockInv) : InvCode :=
+  match parent with
+  | none =>
+      { parent := none
+        srcDef := inv.srcDef.map .lit
+        tgtOf := inv.tgtOf.map .lit
+        srcEq := inv.srcEq.map .lit
+        facts := inv.facts.map .lit
+        memEq := inv.memEq.map .lit }
+  | some i =>
+      match done[i]? with
+      | none =>
+          { parent
+            srcDef := inv.srcDef.map .lit
+            tgtOf := inv.tgtOf.map .lit
+            srcEq := inv.srcEq.map .lit
+            facts := inv.facts.map .lit
+            memEq := inv.memEq.map .lit }
+      | some baseInv =>
+          let base := indexInv baseInv
+          { parent
+            srcDef := encodeRegRuns base.srcDef base.srcDefPos none inv.srcDef
+            tgtOf := encodeRunsIdx hashRegSymP base.tgtOf base.tgtOfPos none inv.tgtOf
+            srcEq := encodeRunsIdx hashRegSymP base.srcEq base.srcEqPos none inv.srcEq
+            facts := encodeRunsIdx hashPFactP base.facts base.factsPos none inv.facts
+            memEq := encodeRunsIdx hashMemFactP base.memEq base.memEqPos none inv.memEq }
+
+/-- Number of runs of a coded invariant. -/
+def InvCode.cost (c : InvCode) : Nat :=
+  c.srcDef.length + c.tgtOf.length + c.srcEq.length + c.facts.length + c.memEq.length
+
+private def bestInvIndexed (done : Array IndexedInv) (cands : List Nat) (inv : BlockInv) :
+    InvCode :=
+  cands.foldl (init := encodeInvIndexed done none inv) fun best i =>
+    if i < done.size then
+      let c := encodeInvIndexed done (some i) inv
+      if c.cost < best.cost then c else best
+    else best
+
+/-- `inv` stated against whichever candidate parent (or none) needs the fewest runs. -/
+def bestInv (done : Array BlockInv) (cands : List Nat) (inv : BlockInv) : InvCode :=
+  cands.foldl (init := encodeInv done none inv) fun best i =>
+    if i < done.size then
+      let c := encodeInv done (some i) inv
+      if c.cost < best.cost then c else best
+    else best
+
+private def encodeBlockIndexed (done : Array IndexedInv) (cands : List Nat) (bp : BlockPlan) :
+    Array IndexedInv × BlockCode :=
+  let (done', codes) := (bp.entryInv :: bp.afterCalls).foldl (init := (done, (#[] : Array InvCode)))
+    fun (d, cs) inv =>
+      let cands' := if d.size = 0 then cands else (d.size - 1) :: cands
+      (d.push (indexInv inv), cs.push (bestInvIndexed d cands' inv))
+  (done', { target := bp.target, invs := codes.toList })
+
+/-- Code a block plan, its invariants numbered from `done.size`; each may be stated against the
+invariant just before it or against `cands`. -/
+def encodeBlock (done : Array BlockInv) (cands : List Nat) (bp : BlockPlan) :
+    Array BlockInv × BlockCode :=
+  let (done', codes) := (bp.entryInv :: bp.afterCalls).foldl (init := (done, (#[] : Array InvCode)))
+    fun (d, cs) inv =>
+      let cands' := if d.size = 0 then cands else (d.size - 1) :: cands
+      (d.push inv, cs.push (bestInv d cands' inv))
+  (done', { target := bp.target, invs := codes.toList })
+
+/-- Code `pl` (a plan for source function `F`), stating each block's invariants against those of
+its immediate dominator in `F`, and an extra block's against its source block's. Uses $O(B + E)$
+`DomInfo.compute` (no bignum dominators) and $O(1)$ hashed run indexing. -/
+def encodePlan (F : Func) (pl : FuncPlan) : PlanCode :=
+  let idom := (DomInfo.compute F).idoms
+  let spanOf (span : Array (Option (Nat × Nat))) (l : Label) : List Nat :=
+    match span[l]? with
+    | some (some (a, b)) => if a = b then [a] else [a, b]
+    | _ => []
+  let domCands (span : Array (Option (Nat × Nat))) (l : Label) : List Nat :=
+    match idom[l]? with
+    | some (some d) => spanOf span d
+    | _ => []
+  let (done, span, blocks) := (List.range pl.blocks.size).foldl
+    (init := ((#[] : Array IndexedInv), Array.replicate pl.blocks.size (none : Option (Nat × Nat)),
+      (#[] : Array (Option BlockCode))))
+    fun (done, span, out) l =>
+      match pl.blocks[l]? with
+      | some (some bp) =>
+          let (done', bc) := encodeBlockIndexed done (domCands span l) bp
+          (done', span.set! l (some (done.size, done'.size - 1)), out.push (some bc))
+      | _ => (done, span, out.push none)
+  let (_, extra) := pl.extra.foldl (init := (done, (#[] : Array (Label × BlockCode))))
+    fun (done, out) (l, bp) =>
+      let (done', bc) := encodeBlockIndexed done (spanOf span l ++ domCands span l) bp
+      (done', out.push (l, bc))
+  { blocks, extra := extra.toList }
+
+/-! ## Coding availability maps against earlier rows -/
+
 /-- The position of each register of `l` (its last occurrence). -/
 def regPositions (l : List VReg) : Src.NatMap Nat :=
   (l.foldl (fun (m, i) x => (m.insert x i, i + 1)) ((.leaf : Src.NatMap Nat), 0)).1
 
 /-- The availability map `av` of `F` as rows, each stated against whichever of the row of its
-immediate dominator, the row before it, or the empty list needs the fewest runs. -/
+immediate dominator, the row before it, or the empty list needs the fewest runs. Uses $O(B + E)$
+`DomInfo.compute` (no bignum dominators). -/
 def encodeAvail (F : Func) (av : Array (List VReg)) : List AvailRow :=
-  let idom := F.idoms
+  let idom := (DomInfo.compute F).idoms
   let (_, out) := av.toList.foldl
     (init := ((#[] : Array (Array VReg × Src.NatMap Nat)), (#[] : Array AvailRow)))
     fun (done, out) l =>
@@ -162,6 +341,9 @@ def encodeAvail (F : Func) (av : Array (List VReg)) : List AvailRow :=
             if r.runs.length < best.runs.length then r else best
       (done.push (l.toArray, regPositions l), out.push best)
   out.toList
+
+private def sumsUnaffectedByT (F G : Func) : Bool :=
+  G == F || ((oddDispatchIdxs F).isNone && (oddDispatchIdxs G).isNone)
 
 /-- Replace function `fi` (currently `F`) by the validated `G` under `pl`, as its patch, with
 the plan coded so that it expands to `pl` within `planListBound`; `none` if it cannot be. -/
@@ -379,23 +561,39 @@ steps are replayed by the checker, so a mistaken transplant only makes the repla
 def specPassT (step : Program → FunId → Program × Steps) (fis : List FunId) (p : Program) :
     Program × Steps :=
   let sums0 := localSums p
+  let spawnOrder := fis.mergeSort fun a b =>
+    (p.funcs[a]?.map (·.blocks.size)).getD 0 ≥ (p.funcs[b]?.map (·.blocks.size)).getD 0
   let spec : Src.NatMap (Task (Program × Steps)) :=
-    fis.foldl (init := .leaf) fun m fi => m.insert fi (Task.spawn fun _ => step p fi)
-  fis.foldl (init := (p, #[])) fun (q, acc) fi =>
-    let fresh : Unit → Program × Steps := fun _ => step q fi
-    let (r, s) : Program × Steps :=
-      match spec.get? fi with
-      | none => fresh ()
-      | some t =>
-          if q.funcs[fi]? == p.funcs[fi]? && localSums q == sums0 then
-            let (r0, s0) := t.get
-            if s0.isEmpty then (q, s0)
-            else match r0.funcs[fi]? with
-              | some G => if r0.funcs.size == p.funcs.size then ({ q with funcs := q.funcs.set! fi G }, s0)
-                          else fresh ()
-              | none => fresh ()
-          else fresh ()
-    (r, acc ++ s)
+    spawnOrder.foldl (init := .leaf) fun m fi => m.insert fi (Task.spawn fun _ => step p fi)
+  let updateMatch (q' : Program) (oldF newF : Func) (curMatch : Bool) : Bool :=
+    if sums0.isEmpty || sumsUnaffectedByT oldF newF then curMatch
+    else localSums q' == sums0
+  let (qFinal, accFinal, _) :=
+    fis.foldl (init := (p, (#[] : Steps), true)) fun (q, acc, sumsMatch) fi =>
+      let fresh : Unit → Program × Steps × Bool := fun _ =>
+        let (r, s) := step q fi
+        let m' :=
+          match q.funcs[fi]?, r.funcs[fi]? with
+          | some oldF, some newF => updateMatch r oldF newF sumsMatch
+          | _, _ => if sums0.isEmpty then true else localSums r == sums0
+        (r, s, m')
+      let (r, s, m') : Program × Steps × Bool :=
+        match spec.get? fi with
+        | none => fresh ()
+        | some t =>
+            if sumsMatch && q.funcs[fi]? == p.funcs[fi]? then
+              let (r0, s0) := t.get
+              if s0.isEmpty then (q, s0, sumsMatch)
+              else match q.funcs[fi]?, r0.funcs[fi]? with
+                | some oldF, some G =>
+                    if r0.funcs.size == p.funcs.size then
+                      let q' := { q with funcs := q.funcs.set! fi G }
+                      (q', s0, updateMatch q' oldF G sumsMatch)
+                    else fresh ()
+                | _, _ => fresh ()
+            else fresh ()
+      (r, acc ++ s, m')
+  (qFinal, accFinal)
 
 /-- `slowExitPass` with its steps (`fis` duplicate-free: callers pass `List.range`). -/
 def slowExitPassT (fis : List FunId) (p : Program) : Program × Steps :=
@@ -483,17 +681,30 @@ def structStepT (p : Program) (fi : FunId) (s : Step) : Option (Program × Steps
       let (q, sc) := cleanupAtT p1 fi
       some (q, #[.step s] ++ sc)
 
-private def versionOddFuncSimplifiesFast (p : Program) (fi : FunId)
-    (oddParams : List Lir.VReg) : Bool :=
+private def hotCalleeSet (F : Func) : Src.NatSet :=
+  F.blocks.foldl (init := .leaf) fun acc blk =>
+    if blk.cold then acc
+    else
+      let acc1 := blk.body.foldl (init := acc) fun a s =>
+        match s with
+        | .call _ g _ => a.insert g
+        | _ => a
+      match blk.term with
+      | .tail g _ => acc1.insert g
+      | _ => acc1
+
+private def versionOddFuncSimplifiesFast (p : Program) (sums : Array (Option CallSummary))
+    (fi : FunId) (oddParams : List Lir.VReg) : Bool :=
   match versionOddFuncSite p fi oddParams with
   | none => false
   | some q =>
-      hotCostAt (mergeJumpAtT (localAtT q fi).1 fi).1 fi <
-        hotCostAt (mergeJumpAtT (localAtT p fi).1 fi).1 fi + oddParams.length + 1
+      hotCostAt (mergeJumpOnlyAt (runLocalAtWithSums q fi sums) fi) fi <
+        hotCostAt (mergeJumpOnlyAt (runLocalAtWithSums p fi sums) fi) fi + oddParams.length + 1
 
-private def findNextVersionOddFuncSiteT (doneFns : Src.NatSet) (p : Program) :
+private def findNextVersionOddFuncSiteWithOrder (order : List FunId)
+    (sums : Array (Option CallSummary)) (doneFns : Src.NatSet) (p : Program) :
     Option (FunId × List Lir.VReg) :=
-  (hotFuncOrder p.funcs).findSome? fun fi =>
+  order.findSome? fun fi =>
     if doneFns.contains fi then none
     else match p.funcs[fi]? with
     | none => none
@@ -501,19 +712,31 @@ private def findNextVersionOddFuncSiteT (doneFns : Src.NatSet) (p : Program) :
         match findVersionOddFuncSiteIn p fi F with
         | none => none
         | some oddParams =>
-            if versionOddFuncSimplifiesFast p fi oddParams then some (fi, oddParams) else none
+            if versionOddFuncSimplifiesFast p sums fi oddParams then some (fi, oddParams) else none
 
-/-- `versionOddFuncLoop` with its steps, recomputing `hotFuncOrder p.funcs` after each accepted
-versioning step for strict parity with `Driver.versionOddFuncLoop`. -/
-def versionOddFuncLoopT : Nat → Src.NatSet → Program → Steps → Program × Steps
-  | 0, _, p, acc => (p, acc)
-  | fuel + 1, doneFns, p, acc =>
-      match findNextVersionOddFuncSiteT doneFns p with
-      | none => (p, acc)
-      | some (fi, oddParams) =>
-          match structStepT p fi (.versionOddFunc fi oddParams) with
-          | none => (p, acc)
-          | some (q, s) => versionOddFuncLoopT fuel (doneFns.insert fi) q (acc ++ s)
+/-- `versionOddFuncLoop` with its steps: caches `hotFuncOrder` and `localSums` across steps
+(recomputing `hotFuncOrder` only when a versioned function's non-cold callee set changes) for
+strict parity with `Driver.versionOddFuncLoop` without repeated full-program scans. -/
+def versionOddFuncLoopT (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (acc : Steps) :
+    Program × Steps :=
+  let rec go (order : List FunId) : Nat → Src.NatSet → Program → Steps → Program × Steps
+    | 0, _, q, out => (q, out)
+    | f + 1, done, q, out =>
+        let sums := localSums q
+        match findNextVersionOddFuncSiteWithOrder order sums done q with
+        | none => (q, out)
+        | some (fi, oddParams) =>
+            match structStepT q fi (.versionOddFunc fi oddParams) with
+            | none => (q, out)
+            | some (q', s) =>
+                let order' :=
+                  match q.funcs[fi]?, q'.funcs[fi]? with
+                  | some oldF, some newF =>
+                      if (hotCalleeSet oldF).toList == (hotCalleeSet newF).toList then order else hotFuncOrder q'.funcs
+                  | _, _ => hotFuncOrder q'.funcs
+                go order' f (done.insert fi) q' (out ++ s)
+  if fuel == 0 then (p, acc)
+  else go (hotFuncOrder p.funcs) fuel doneFns p acc
 
 /-- `inlineTailLoop deny` with its steps. -/
 def inlineTailLoopT (deny : CopyDeny) : Nat → Program → Steps → Program × Steps
@@ -594,10 +817,9 @@ private def ifConvFuncStepsT (fuel : Nat) (p : Program) (fi : FunId) :
                 | none => (q, acc, used + 1)
   go fuel 0 p #[]
 
-/-- `ifConvLoop` with its steps (single linear scan over functions). Each function's if-conversion
-steps modify only that function and read others only via `localSums` and their shapes, so
-candidate functions run ahead in parallel tasks and are transplanted while `localSums` still
-matches `p`'s and remaining `fuel` suffices, falling back to sequential execution otherwise. -/
+/-- `ifConvLoop` with its steps (single linear scan over functions). Candidate functions spawn
+largest-first (LPT) in parallel tasks and transplant in deterministic order while `localSums`
+stays unchanged and remaining `fuel` suffices. -/
 def ifConvLoopT (fuel : Nat) (skipFns : Src.NatSet) (p : Program) (acc : Steps) :
     Program × Steps :=
   let sums0 := localSums p
@@ -606,28 +828,38 @@ def ifConvLoopT (fuel : Nat) (skipFns : Src.NatSet) (p : Program) (acc : Steps) 
       match p.funcs[fi]? with
       | some F => (findIfConvDiamondSite F).isSome
       | none => false
+  let spawnOrder := fis.mergeSort fun a b =>
+    (p.funcs[a]?.map (·.blocks.size)).getD 0 ≥ (p.funcs[b]?.map (·.blocks.size)).getD 0
   let spec : Src.NatMap (Task (Program × Steps × Nat)) :=
-    fis.foldl (init := .leaf) fun m fi =>
+    spawnOrder.foldl (init := .leaf) fun m fi =>
       m.insert fi (Task.spawn fun _ => ifConvFuncStepsT fuel p fi)
-  let (q, steps, _) := fis.foldl (init := (p, acc, fuel)) fun (q, out, rem) fi =>
-    if rem == 0 then (q, out, 0)
+  let updateMatch (q' : Program) (oldF newF : Func) (curMatch : Bool) : Bool :=
+    if sums0.isEmpty || sumsUnaffectedByT oldF newF then curMatch
+    else localSums q' == sums0
+  let (q, steps, _, _) := fis.foldl (init := (p, acc, fuel, true)) fun (q, out, rem, sumsMatch) fi =>
+    if rem == 0 then (q, out, 0, sumsMatch)
     else
-      let runSeq : Unit → Program × Steps × Nat := fun _ =>
+      let runSeq : Unit → Program × Steps × Nat × Bool := fun _ =>
         let (r, s, used) := ifConvFuncStepsT rem q fi
-        (r, out ++ s, rem - used)
+        let m' :=
+          match q.funcs[fi]?, r.funcs[fi]? with
+          | some oldF, some newF => updateMatch r oldF newF sumsMatch
+          | _, _ => if sums0.isEmpty then true else localSums r == sums0
+        (r, out ++ s, rem - used, m')
       match spec.get? fi with
       | none => runSeq ()
       | some t =>
-          if q.funcs[fi]? == p.funcs[fi]? && localSums q == sums0 then
+          if sumsMatch && q.funcs[fi]? == p.funcs[fi]? then
             let (r0, s0, used) := t.get
             if used ≤ rem then
-              if s0.isEmpty then (q, out, rem - used)
-              else match r0.funcs[fi]? with
-                | some G =>
+              if s0.isEmpty then (q, out, rem - used, sumsMatch)
+              else match q.funcs[fi]?, r0.funcs[fi]? with
+                | some oldF, some G =>
                     if r0.funcs.size == p.funcs.size then
-                      ({ q with funcs := q.funcs.set! fi G }, out ++ s0, rem - used)
+                      let q' := { q with funcs := q.funcs.set! fi G }
+                      (q', out ++ s0, rem - used, updateMatch q' oldF G sumsMatch)
                     else runSeq ()
-                | none => runSeq ()
+                | _, _ => runSeq ()
             else runSeq ()
           else runSeq ()
   (q, steps)
@@ -660,46 +892,55 @@ def unrollLoopT : Nat → Src.NatSet → Program → Steps → Program × Steps
             | some (q, s) => unrollLoopT fuel (doneFns.insert fi) q (acc ++ s)
           else (p, acc)
 
-/-- Apply per-function validated candidates `pair i = (G, some pl)` to every function at once.
-Each function's candidate computation and plan coding reads only `p` and `fi`, so they run in
-parallel tasks and fold sequentially in function order. -/
+/-- Apply per-function validated candidates `pair i = (G, some pl)` to every function at once,
+spawning tasks largest-first (LPT) and folding sequentially in function order. -/
 def checkedPairsT (p : Program) (pair : Nat → Func × Option FuncPlan) : Program × Steps :=
-  let tasks : Array (Task (Option (Func × Step))) :=
-    p.funcs.mapIdx fun fi F => Task.spawn fun _ =>
-      match pair fi with
-      | (G, some pl) =>
-          match setChecked p fi F G pl with
-          | some (q', s) => (q'.funcs[fi]?).map (·, s)
-          | none => none
-      | _ => none
+  let spawnOrder := (List.range p.funcs.size).mergeSort fun a b =>
+    (p.funcs[a]?.map (·.blocks.size)).getD 0 ≥ (p.funcs[b]?.map (·.blocks.size)).getD 0
+  let taskMap : Src.NatMap (Task (Option (Func × Step))) :=
+    spawnOrder.foldl (init := .leaf) fun m fi =>
+      match p.funcs[fi]? with
+      | none => m
+      | some F =>
+          m.insert fi (Task.spawn fun _ =>
+            match pair fi with
+            | (G, some pl) =>
+                match setChecked p fi F G pl with
+                | some (q', s) => (q'.funcs[fi]?).map (·, s)
+                | none => none
+            | _ => none)
   (List.range p.funcs.size).foldl (init := (p, #[])) fun (q, acc) fi =>
-    match tasks[fi]? with
+    match taskMap.get? fi with
     | some t =>
         match t.get with
         | some (G', s) => ({ q with funcs := q.funcs.set! fi G' }, acc.push (.step s))
         | none => (q, acc)
     | none => (q, acc)
 
-/-- `runLocal` with its steps and a tier entry for every function. Each function's tier search
-(`tierEntry`), shape/SSA check, and plan coding (`setChecked`) read only `p` and that function, so
-they run as parallel tasks; the fold that applies them stays sequential, so the result is the
-sequential one. -/
+/-- `runLocal` with its steps and a tier entry for every function. Spawns parallel tasks
+largest-first (LPT) and folds sequentially in function order. -/
 def runLocalT (p : Program) : Program × Steps :=
-  let tasks : Array (Task (TierEntry × Option (Func × Step))) :=
-    p.funcs.mapIdx fun fi F => Task.spawn fun _ =>
-      match tierEntry fi F with
-      | (e, some (G, some pl)) =>
-          if (G.checkShape p fi).toBool && (G.checkSsa fi).toBool then
-            match setChecked p fi F G pl with
-            | some (q', s) =>
-                match q'.funcs[fi]? with
-                | some G' => ({ e with applied := true }, some (G', s))
-                | none => (e, none)
-            | none => (e, none)
-          else (e, none)
-      | (e, _) => (e, none)
+  let spawnOrder := (List.range p.funcs.size).mergeSort fun a b =>
+    (p.funcs[a]?.map (·.blocks.size)).getD 0 ≥ (p.funcs[b]?.map (·.blocks.size)).getD 0
+  let taskMap : Src.NatMap (Task (TierEntry × Option (Func × Step))) :=
+    spawnOrder.foldl (init := .leaf) fun m fi =>
+      match p.funcs[fi]? with
+      | none => m
+      | some F =>
+          m.insert fi (Task.spawn fun _ =>
+            match tierEntry fi F with
+            | (e, some (G, some pl)) =>
+                if (G.checkShape p fi).toBool && (G.checkSsa fi).toBool then
+                  match setChecked p fi F G pl with
+                  | some (q', s) =>
+                      match q'.funcs[fi]? with
+                      | some G' => ({ e with applied := true }, some (G', s))
+                      | none => (e, none)
+                  | none => (e, none)
+                else (e, none)
+            | (e, _) => (e, none))
   (List.range p.funcs.size).foldl (init := (p, #[])) fun (q, acc) fi =>
-    match tasks[fi]? with
+    match taskMap.get? fi with
     | some t =>
         match t.get with
         | (e, some (G', s)) =>

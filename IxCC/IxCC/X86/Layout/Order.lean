@@ -75,6 +75,150 @@ def Order.check (p : Program) (s : Shape) (o : Order) : Bool :=
   placed.contains p.entry.toNat &&
   placedClosed p placed
 
+/-- All non-entry cold blocks across all groups of `s`, collected into a `NatSet`
+so `Order.checkFast` tests membership in `O(log |cold|)` per block instead of
+scanning all groups linearly (`O(B_cold × G)`). -/
+def coldSetOfShape (s : Shape) : NatSet :=
+  s.groups.foldl (init := {}) fun acc g =>
+    g.cold.foldl (init := acc) fun acc b =>
+      if g.contains b && g.entry != some b then acc.insert b else acc
+
+private theorem foldl_groupCold_contains (g : Group) (bs : List Nat) (acc : NatSet) (b : Nat) :
+    (bs.foldl (fun acc x => if g.contains x && g.entry != some x then acc.insert x else acc) acc).contains b =
+      (acc.contains b || (g.contains b && bs.contains b && g.entry != some b)) := by
+  induction bs generalizing acc with
+  | nil => simp
+  | cons x xs ih =>
+      simp only [List.foldl_cons, List.contains_cons]
+      rw [ih]
+      by_cases hok : g.contains x && g.entry != some x
+      · simp only [hok, ↓reduceIte, Std.TreeSet.contains_insert]
+        by_cases hxb : x = b
+        · subst hxb
+          simp only [Bool.and_eq_true] at hok
+          simp [hok.1, hok.2]
+        · have hne : (b == x) = false := beq_false_of_ne (Ne.symm hxb)
+          have hcmp : (compare x b == Ordering.eq) = false := by
+            cases hc : compare x b == Ordering.eq
+            · rfl
+            · exact absurd (Nat.compare_eq_eq.1 (beq_iff_eq.1 hc)) hxb
+          simp [hne, hcmp]
+      · simp only [hok, Bool.false_eq_true, ↓reduceIte]
+        by_cases hxb : x = b
+        · subst hxb
+          simp only [Bool.and_eq_true, not_and] at hok
+          cases hc : g.contains x
+          · simp
+          · have he : (g.entry != some x) = false := by
+              cases hne : g.entry != some x
+              · rfl
+              · exact absurd hne (hok hc)
+            simp [he]
+        · have hne : (b == x) = false := beq_false_of_ne (Ne.symm hxb)
+          simp [hne]
+
+private theorem foldl_groupsCold_contains (gs : List Group) (acc : NatSet) (b : Nat) :
+    (gs.foldl (fun acc g => g.cold.foldl (fun acc x =>
+      if g.contains x && g.entry != some x then acc.insert x else acc) acc) acc).contains b =
+      (acc.contains b || gs.any fun g => g.contains b && g.cold.contains b && g.entry != some b) := by
+  induction gs generalizing acc with
+  | nil => simp
+  | cons g gs ih =>
+      simp only [List.foldl_cons, List.any_cons]
+      rw [ih, foldl_groupCold_contains]
+      cases acc.contains b <;> cases (g.contains b && g.cold.contains b && g.entry != some b) <;> rfl
+
+theorem coldSetOfShape_contains (s : Shape) (b : Nat) :
+    (coldSetOfShape s).contains b = isColdInShape s b := by
+  unfold coldSetOfShape isColdInShape
+  rw [foldl_groupsCold_contains]
+  simp
+
+private def blockTargetsPlaced (placed : NatSet) (blk : Block) : Bool :=
+  blk.instructions.all (fun | .call t => placed.contains t.toNat | _ => true) &&
+    match blk.terminator with
+    | .jump t | .tailCall t => placed.contains t.toNat
+    | .branch _ _ _ yes no _ => placed.contains yes.toNat && placed.contains no.toNat
+    | .ret => true
+
+private theorem blockTargetsPlaced_eq (placed : NatSet) (blk : Block) :
+    blockTargetsPlaced placed blk = blk.targets.all (fun t => placed.contains t.toNat) := by
+  have hcalls : ∀ (is : List Instr) (f : Instr → Option BlockId),
+      (∀ i, f i = match i with | .call t => some t | _ => none) →
+      is.all (fun | .call t => placed.contains t.toNat | _ => true) =
+        (is.filterMap f).all (fun t => placed.contains t.toNat) := by
+    intro is f hf
+    induction is with
+    | nil => rfl
+    | cons i is ih =>
+        rw [List.all_cons, List.filterMap_cons, hf i]
+        cases i <;> simp [ih]
+  unfold blockTargetsPlaced Block.targets
+  rw [List.all_append, ← Array.all_toList, ← hcalls blk.instructions.toList _ (fun i => by cases i <;> rfl)]
+  cases blk.terminator <;> simp only [List.all_cons, List.all_nil, Bool.and_true]
+
+private def placedClosedAux (blocks : Array Block) (placed : NatSet) (i : Nat) : Bool :=
+  if h : i < blocks.size then
+    (!placed.contains i || blockTargetsPlaced placed blocks[i]) &&
+      placedClosedAux blocks placed (i + 1)
+  else true
+termination_by blocks.size - i
+
+private theorem placedClosedAux_eq (blocks : Array Block) (placed : NatSet) (i : Nat) :
+    placedClosedAux blocks placed i =
+      ((blocks.toList.drop i).zipIdx i).all fun (blk, b) =>
+        !placed.contains b || blk.targets.all fun t => placed.contains t.toNat := by
+  unfold placedClosedAux
+  by_cases hlt : i < blocks.size
+  · simp only [hlt, ↓reduceDIte]
+    have hdrop : blocks.toList.drop i = blocks[i] :: blocks.toList.drop (i + 1) := by
+      rw [List.drop_eq_getElem_cons (by simpa using hlt)]
+      rfl
+    rw [hdrop, List.zipIdx_cons, List.all_cons, blockTargetsPlaced_eq,
+        placedClosedAux_eq blocks placed (i + 1)]
+  · simp only [hlt, ↓reduceDIte]
+    have hge : blocks.toList.length ≤ i := by simpa using Nat.le_of_not_lt hlt
+    simp [List.drop_eq_nil_of_le hge]
+termination_by blocks.size - i
+
+/-- Compiled twin of `Order.check` (`Order.check_csimp`): checks `.text.cold`
+membership against a prebuilt `NatSet` (`O(B_cold log B_cold)`) and walks
+`p.blocks` directly without intermediate `toList.zipIdx` / `targets` lists. -/
+def Order.checkFast (p : Program) (s : Shape) (o : Order) : Bool :=
+  let seen := reachable p s.roots
+  let flat := o.flatten
+  let placed : NatSet := flat.foldl (fun acc b => acc.insert b) {}
+  let tailOk : Bool :=
+    match o.drop s.groups.length with
+    | [] => o.length == s.groups.length
+    | [coldTail] =>
+        let coldSet := coldSetOfShape s
+        coldTail.all coldSet.contains
+    | _ => false
+  tailOk &&
+  placed.size == flat.length &&
+  flat.all (· < p.blocks.size) &&
+  (s.groups.zip o).all (fun (g, bs) =>
+    bs.all g.contains &&
+      match g.entry with
+      | some e => !seen.contains e || bs.head? == some e
+      | none => true) &&
+  seen.toList.all placed.contains &&
+  placed.contains p.entry.toNat &&
+  placedClosedAux p.blocks placed 0
+
+@[csimp] theorem Order.check_csimp : @Order.check = @Order.checkFast := by
+  funext p s o
+  unfold Order.check Order.checkFast
+  have hcold : (coldSetOfShape s).contains = isColdInShape s :=
+    funext (coldSetOfShape_contains s)
+  have hclosed : placedClosedAux p.blocks (o.flatten.foldl (fun acc b => acc.insert b) {}) 0 =
+      placedClosed p (o.flatten.foldl (fun acc b => acc.insert b) {}) := by
+    simpa [placedClosed, List.drop_zero] using placedClosedAux_eq p.blocks
+      (o.flatten.foldl (fun acc b => acc.insert b) {}) 0
+  dsimp only
+  rw [hcold, hclosed]
+
 /-! ## The oracle (untrusted)
 
 Its cost is near-linear in a group's blocks and edges: the depth-first search

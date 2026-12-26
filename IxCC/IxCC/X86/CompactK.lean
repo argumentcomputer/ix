@@ -207,6 +207,935 @@ def encodeKWith (checked : Checked) (plan : EncodingPlan) : Except Encode.Error 
   let (text, relocations) ← resolveChunksKAux startTree chunks slotOffsets [] []
   pure (Output.ofLists text blockOffsets relocations)
 
+/-! ## Equivalence proof `encodeKWith = encodeWith` -/
+
+private def Chunk.toK (c : Chunk) : ChunkK := ⟨c.bytes.data.toList, c.fixups.toList⟩
+
+private theorem Chunk.toK_append (a b : Chunk) : (a.append b).toK = a.toK.append b.toK := by
+  simp only [Chunk.append, ChunkK.append, Chunk.toK, ByteArray.toList_data_append,
+    Array.toList_append, Array.toList_map, Encode.size_eq_length]
+
+private theorem Chunk.toK_ofEncode (c : Encode.Chunk) :
+    (Chunk.ofEncode c).toK = ChunkK.ofEncodeK c.toK := by
+  simp [Chunk.ofEncode, ChunkK.ofEncodeK, Chunk.toK, Encode.Chunk.toK, Array.toList_map]
+
+private theorem rel32Chunk_toK (o : Op) (target : FixupTarget) :
+    (rel32Chunk o target).toK = rel32K o target := by
+  simp [rel32Chunk, rel32K, Chunk.toK_ofEncode, Encode.rel32_toK]
+
+private theorem rel8Chunk_toK (o : Op) (target : FixupTarget) :
+    (rel8Chunk o target).toK = rel8K o target := by
+  simp [rel8Chunk, rel8K, Chunk.toK, encodeOp, Encode.bytes, Encode.size_eq_length]
+
+private theorem encodeTerminatorWith_toK (enc : BlockEnc) (t : Terminator) :
+    (encodeTerminatorWith enc t).toK = encodeTerminatorKWith enc t := by
+  cases t with
+  | jump target =>
+    unfold encodeTerminatorWith encodeTerminatorKWith
+    cases enc.jmpFall
+    · cases enc.jmpShort
+      · simp [rel32Chunk_toK]
+      · simp [rel8Chunk_toK]
+    · rfl
+  | tailCall target =>
+    unfold encodeTerminatorWith encodeTerminatorKWith
+    cases enc.jmpShort
+    · simp [rel32Chunk_toK]
+    · simp [rel8Chunk_toK]
+  | ret =>
+    simp [encodeTerminatorWith, encodeTerminatorKWith, Chunk.raw, Chunk.toK, encodeOp, Encode.bytes]
+  | branch producer args condition ifTrue ifFalse reach =>
+    cases reach <;> cases hj : enc.jccShort <;> cases hp : enc.jmpShort <;>
+      simp only [encodeTerminatorWith, encodeTerminatorKWith, hj, hp, Bool.false_eq_true,
+        ↓reduceIte, Chunk.toK_append, rel32Chunk_toK, rel8Chunk_toK] <;>
+      rfl
+
+private theorem appendRevBytes_eq : ∀ (xs acc : List UInt8), appendRevBytes xs acc = xs.reverse ++ acc
+  | [], acc => rfl
+  | b :: bs, acc => by simp [appendRevBytes, appendRevBytes_eq bs (b :: acc)]
+
+private theorem prependShiftedFixups_eq (base : Nat) :
+    ∀ (fs : List Encode.Fixup) (acc : List Fixup),
+      prependShiftedFixups base fs acc =
+        (fs.map fun f => { offset := base + f.offset, width := .rel32, target := f.target }).reverse ++ acc
+  | [], acc => rfl
+  | f :: fs, acc => by simp [prependShiftedFixups, prependShiftedFixups_eq base fs]
+
+private theorem prependShiftedCompactFixups_eq (base : Nat) :
+    ∀ (fs acc : List Fixup),
+      prependShiftedCompactFixups base fs acc =
+        (fs.map fun f => { f with offset := base + f.offset }).reverse ++ acc
+  | [], acc => rfl
+  | f :: fs, acc => by simp [prependShiftedCompactFixups, prependShiftedCompactFixups_eq base fs]
+
+private theorem encodeInstrsKAux_eq :
+    ∀ (ins : List Instr) (acc : Chunk),
+      encodeInstrsKAux ins acc.bytes.data.toList.length acc.bytes.data.toList.reverse
+        acc.fixups.toList.reverse =
+      let res := ins.foldl (fun output instruction =>
+        output.append (Chunk.ofEncode (encodeInstr instruction))) acc
+      (res.bytes.data.toList.length, res.bytes.data.toList.reverse, res.fixups.toList.reverse)
+  | [], acc => rfl
+  | instr :: rest, acc => by
+      simp only [encodeInstrsKAux, List.foldl_cons]
+      have hbytes :
+          appendRevBytes (encodeInstrK instr).bytes acc.bytes.data.toList.reverse =
+            (acc.append (Chunk.ofEncode (encodeInstr instr))).bytes.data.toList.reverse := by
+        rw [appendRevBytes_eq, ← Encode.encodeInstr_toK]
+        simp only [Chunk.append, Chunk.ofEncode, Encode.Chunk.toK, ByteArray.toList_data_append,
+          List.reverse_append]
+      have hlen :
+          acc.bytes.data.toList.length + (encodeInstrK instr).bytes.length =
+            (acc.append (Chunk.ofEncode (encodeInstr instr))).bytes.data.toList.length := by
+        rw [← Encode.encodeInstr_toK]
+        simp only [Chunk.append, Chunk.ofEncode, Encode.Chunk.toK, ByteArray.toList_data_append,
+          List.length_append]
+      have hfix :
+          prependShiftedFixups acc.bytes.data.toList.length (encodeInstrK instr).fixups
+            acc.fixups.toList.reverse =
+            (acc.append (Chunk.ofEncode (encodeInstr instr))).fixups.toList.reverse := by
+        rw [prependShiftedFixups_eq, ← Encode.encodeInstr_toK]
+        simp only [Chunk.append, Chunk.ofEncode, Encode.Chunk.toK, Encode.size_eq_length,
+          Array.toList_append, Array.toList_map, List.map_map, Function.comp_def, List.reverse_append]
+      rw [hlen, hbytes, hfix]
+      exact encodeInstrsKAux_eq rest (acc.append (Chunk.ofEncode (encodeInstr instr)))
+
+private theorem encodeBlockWith_toK (enc : BlockEnc) (block : Block) :
+    (encodeBlockWith enc block).toK = encodeBlockKWith enc block := by
+  unfold encodeBlockWith encodeBlockKWith
+  dsimp only
+  have hpadBytes : (Chunk.raw (nopPadBytes enc.padBefore)).bytes.data.toList = nopPadList enc.padBefore := rfl
+  have hpadFix : (Chunk.raw (nopPadBytes enc.padBefore)).fixups.toList.reverse = [] := rfl
+  simp only [appendRevBytes_eq, List.append_nil, prependShiftedCompactFixups_eq]
+  rw [← Array.foldl_toList, ← hpadBytes, ← hpadFix, encodeInstrsKAux_eq]
+  dsimp only
+  rw [← encodeTerminatorWith_toK]
+  simp only [Chunk.toK, Chunk.append, ByteArray.toList_data_append, Array.toList_append,
+    Array.toList_map, Encode.size_eq_length, List.reverse_append, List.reverse_reverse]
+
+private def FixupsOk : Nat → Nat → List Fixup → Prop
+  | _, _, [] => True
+  | pos, len, f :: fs =>
+      match f.target with
+      | .intrinsic _ => FixupsOk pos len fs
+      | .block _ =>
+          let w := match f.width with | .rel32 => 4 | .rel8 => 1
+          pos ≤ f.offset ∧ f.offset + w ≤ len ∧ FixupsOk (f.offset + w) len fs
+
+private theorem fixupsOk_mono {pos len len' : Nat} {fs : List Fixup}
+    (h : FixupsOk pos len fs) (hle : len ≤ len') : FixupsOk pos len' fs := by
+  induction fs generalizing pos with
+  | nil => trivial
+  | cons f fs ih =>
+    cases ht : f.target with
+    | intrinsic r =>
+      simp only [FixupsOk, ht] at h ⊢
+      exact ih h
+    | block t =>
+      simp only [FixupsOk, ht] at h ⊢
+      exact ⟨h.1, Nat.le_trans h.2.1 hle, ih h.2.2⟩
+
+private theorem fixupsOk_shift {pos len delta : Nat} {fs : List Fixup}
+    (h : FixupsOk pos len fs) :
+    FixupsOk (delta + pos) (delta + len) (fs.map fun f => { f with offset := delta + f.offset }) := by
+  induction fs generalizing pos with
+  | nil => trivial
+  | cons f fs ih =>
+    cases ht : f.target with
+    | intrinsic r =>
+      simp only [List.map_cons, FixupsOk, ht] at h ⊢
+      exact ih h
+    | block t =>
+      simp only [List.map_cons, FixupsOk, ht] at h ⊢
+      refine ⟨by omega, by omega, ?_⟩
+      simpa [Nat.add_assoc] using ih h.2.2
+
+private theorem fixupsOk_weaken_pos {pos pos' len : Nat} {fs : List Fixup}
+    (hle : pos' ≤ pos) (h : FixupsOk pos len fs) : FixupsOk pos' len fs := by
+  induction fs generalizing pos pos' with
+  | nil => trivial
+  | cons f fs ih =>
+    cases ht : f.target with
+    | intrinsic r =>
+      simp only [FixupsOk, ht] at h ⊢
+      exact ih hle h
+    | block t =>
+      simp only [FixupsOk, ht] at h ⊢
+      exact ⟨Nat.le_trans hle h.1, h.2.1, h.2.2⟩
+
+private theorem fixupsOk_append {pos mid len : Nat} {fs₁ fs₂ : List Fixup}
+    (hpm : pos ≤ mid) (hml : mid ≤ len)
+    (h1 : FixupsOk pos mid fs₁) (h2 : FixupsOk mid len fs₂) :
+    FixupsOk pos len (fs₁ ++ fs₂) := by
+  induction fs₁ generalizing pos with
+  | nil => exact fixupsOk_weaken_pos hpm h2
+  | cons f fs ih =>
+    cases ht : f.target with
+    | intrinsic r =>
+      simp only [List.cons_append, FixupsOk, ht] at h1 ⊢
+      exact ih hpm h1
+    | block t =>
+      simp only [List.cons_append, FixupsOk, ht] at h1 ⊢
+      exact ⟨h1.1, Nat.le_trans h1.2.1 hml, ih h1.2.1 h1.2.2⟩
+
+private theorem ChunkK.append_fixupsOk {a b : ChunkK}
+    (ha : FixupsOk 0 a.bytes.length a.fixups) (hb : FixupsOk 0 b.bytes.length b.fixups) :
+    FixupsOk 0 (a.append b).bytes.length (a.append b).fixups := by
+  simp only [ChunkK.append, List.length_append]
+  exact fixupsOk_append (Nat.zero_le _) (Nat.le_add_right _ _) ha
+    (by simpa using fixupsOk_shift (delta := a.bytes.length) hb)
+
+private theorem len_callRel32 : (encodeList Op.callRel32 [.imm 0]).length = 5 := by decide
+private theorem len_jmpRel32 : (encodeList Op.jmpRel32 [.imm 0]).length = 5 := by decide
+private theorem len_jmpRel8 : (encodeList Op.jmpRel8 [.imm 0]).length = 2 := by decide
+private theorem len_jccRel32 (c : Condition) : (encodeList (Op.jccRel32 c) [.imm 0]).length = 6 := by
+  cases c <;> decide
+private theorem len_jccRel8 (c : Condition) : (encodeList (Op.jccRel8 c) [.imm 0]).length = 2 := by
+  cases c <;> decide
+
+private theorem rel32K_fixupsOk {o : Op} (hlen : 4 ≤ (encodeList o [.imm 0]).length)
+    (target : FixupTarget) :
+    FixupsOk 0 (rel32K o target).bytes.length (rel32K o target).fixups := by
+  cases target with
+  | intrinsic r => simp [rel32K, ChunkK.ofEncodeK, Encode.rel32K, FixupsOk]
+  | block t =>
+    simp only [rel32K, ChunkK.ofEncodeK, Encode.rel32K, List.map_cons, List.map_nil, FixupsOk]
+    exact ⟨Nat.zero_le _, by omega, trivial⟩
+
+private theorem rel8K_fixupsOk {o : Op} (hlen : 1 ≤ (encodeList o [.imm 0]).length)
+    (target : FixupTarget) :
+    FixupsOk 0 (rel8K o target).bytes.length (rel8K o target).fixups := by
+  cases target with
+  | intrinsic r => simp [rel8K, FixupsOk]
+  | block t =>
+    simp only [rel8K, FixupsOk]
+    exact ⟨Nat.zero_le _, by omega, trivial⟩
+
+private theorem encodeInstrK_fixupsOk (instr : Instr) :
+    FixupsOk 0 (ChunkK.ofEncodeK (encodeInstrK instr)).bytes.length
+      (ChunkK.ofEncodeK (encodeInstrK instr)).fixups := by
+  cases instr with
+  | op _ _ | fused _ _ _ _ | chain _ _ | unwind _ =>
+    simp [encodeInstrK, ChunkK.ofEncodeK, FixupsOk]
+  | call t =>
+    exact rel32K_fixupsOk (by rw [len_callRel32]; omega) (.block t)
+  | callRuntime r =>
+    exact rel32K_fixupsOk (by rw [len_callRel32]; omega) (.intrinsic r)
+
+private theorem encodeTerminatorKWith_fixupsOk (enc : BlockEnc) (t : Terminator) :
+    FixupsOk 0 (encodeTerminatorKWith enc t).bytes.length (encodeTerminatorKWith enc t).fixups := by
+  cases t with
+  | jump target =>
+    unfold encodeTerminatorKWith
+    cases enc.jmpFall
+    · cases enc.jmpShort
+      · exact rel32K_fixupsOk (by rw [len_jmpRel32]; omega) (.block target)
+      · exact rel8K_fixupsOk (by rw [len_jmpRel8]; omega) (.block target)
+    · simp [FixupsOk]
+  | tailCall target =>
+    unfold encodeTerminatorKWith
+    cases enc.jmpShort
+    · exact rel32K_fixupsOk (by rw [len_jmpRel32]; omega) (.block target)
+    · exact rel8K_fixupsOk (by rw [len_jmpRel8]; omega) (.block target)
+  | ret => simp [encodeTerminatorKWith, FixupsOk]
+  | branch producer args condition ifTrue ifFalse reach =>
+    cases reach with
+    | rel32 =>
+      unfold encodeTerminatorKWith
+      apply ChunkK.append_fixupsOk (by simp [FixupsOk])
+      apply ChunkK.append_fixupsOk
+      · cases enc.jccShort
+        · exact rel32K_fixupsOk (by rw [len_jccRel32]; omega) (.block ifTrue)
+        · exact rel8K_fixupsOk (by rw [len_jccRel8]; omega) (.block ifTrue)
+      · cases enc.jmpShort
+        · exact rel32K_fixupsOk (by rw [len_jmpRel32]; omega) (.block ifFalse)
+        · exact rel8K_fixupsOk (by rw [len_jmpRel8]; omega) (.block ifFalse)
+    | fall =>
+      unfold encodeTerminatorKWith
+      apply ChunkK.append_fixupsOk (by simp [FixupsOk])
+      cases enc.jccShort
+      · exact rel32K_fixupsOk (by rw [len_jccRel32]; omega) (.block ifTrue)
+      · exact rel8K_fixupsOk (by rw [len_jccRel8]; omega) (.block ifTrue)
+
+private theorem encodeBlockWith_fixupsOk (enc : BlockEnc) (block : Block) :
+    FixupsOk 0 (encodeBlockWith enc block).toK.bytes.length (encodeBlockWith enc block).toK.fixups := by
+  unfold encodeBlockWith
+  dsimp only
+  rw [Chunk.toK_append, encodeTerminatorWith_toK]
+  apply ChunkK.append_fixupsOk _ (encodeTerminatorKWith_fixupsOk enc block.terminator)
+  rw [← Array.foldl_toList]
+  have hfold : ∀ (ins : List Instr) (acc : Chunk),
+      FixupsOk 0 acc.toK.bytes.length acc.toK.fixups →
+      FixupsOk 0
+        (ins.foldl (fun output instruction => output.append (Chunk.ofEncode (encodeInstr instruction))) acc).toK.bytes.length
+        (ins.foldl (fun output instruction => output.append (Chunk.ofEncode (encodeInstr instruction))) acc).toK.fixups := by
+    intro ins
+    induction ins with
+    | nil => intro acc hacc; exact hacc
+    | cons i rest ih =>
+      intro acc hacc
+      simp only [List.foldl_cons]
+      apply ih
+      rw [Chunk.toK_append, Chunk.toK_ofEncode, Encode.encodeInstr_toK]
+      exact ChunkK.append_fixupsOk hacc (encodeInstrK_fixupsOk i)
+  exact hfold block.instructions.toList _ (by simp [Chunk.raw, Chunk.toK, FixupsOk])
+
+private theorem planListForAux_eq (plan : EncodingPlan) :
+    ∀ (start : Nat) (blocks : List Block) (accRev : List BlockEnc),
+      planListForAux plan start blocks accRev =
+        accRev.reverse ++ (List.range' start blocks.length).map plan.at
+  | _, [], accRev => by simp [planListForAux]
+  | start, _ :: rest, accRev => by
+      simp [planListForAux, planListForAux_eq plan (start + 1) rest, List.range'_succ]
+
+private theorem planListFor_eq (plan : EncodingPlan) (blocks : List Block) :
+    planListFor plan 0 blocks = (List.range blocks.length).map plan.at := by
+  simp [planListFor, planListForAux_eq, List.range_eq_range']
+
+private theorem encodeChunksKAux_eq :
+    ∀ (bs : List Block) (es : List BlockEnc) (accRev : List ChunkK),
+      encodeChunksKAux bs es accRev =
+        accRev.reverse ++ (bs.zip es).map fun (b, e) => encodeBlockKWith e b
+  | [], _, accRev => by simp [encodeChunksKAux]
+  | _ :: _, [], accRev => by simp [encodeChunksKAux]
+  | b :: bs, e :: es, accRev => by
+      simp [encodeChunksKAux, encodeChunksKAux_eq bs es]
+
+private theorem layoutSlotsKAux_eq :
+    ∀ (chunks : List ChunkK) (cursor : Nat) (accRev : List Nat),
+      layoutSlotsKAux chunks cursor accRev =
+        accRev.reverse ++ (chunks.foldl (fun (r : List Nat × Nat) c =>
+          (r.1 ++ [r.2], r.2 + c.bytes.length)) ([], cursor)).1
+  | [], _, accRev => by simp [layoutSlotsKAux]
+  | c :: cs, cursor, accRev => by
+      simp only [layoutSlotsKAux, List.foldl_cons, layoutSlotsKAux_eq cs (cursor + c.bytes.length)]
+      have hshift : ∀ (l : List ChunkK) (pfx : List Nat) (cur : Nat),
+          (l.foldl (fun (r : List Nat × Nat) c => (r.1 ++ [r.2], r.2 + c.bytes.length)) (pfx, cur)).1 =
+            pfx ++ (l.foldl (fun (r : List Nat × Nat) c => (r.1 ++ [r.2], r.2 + c.bytes.length)) ([], cur)).1 := by
+        intro l
+        induction l with
+        | nil => intro pfx cur; simp
+        | cons x xs ih =>
+          intro pfx cur
+          simp only [List.foldl_cons, List.nil_append]
+          rw [ih (pfx ++ [cur]), ih [cur], List.append_assoc]
+      rw [List.nil_append, hshift cs [cursor]]
+      simp
+
+private theorem layoutSlots_toList (chunks : Array Chunk) :
+    (layoutSlots chunks).toList = layoutSlotsK (chunks.toList.map Chunk.toK) 0 := by
+  unfold layoutSlots layoutSlotsK
+  simp only [Id.run, Array.forIn_pure_yield_eq_foldl, pure_bind]
+  change (chunks.foldl (fun r c => (r.1.push r.2, r.2 + c.bytes.size)) (#[], 0)).1.toList = _
+  rw [← Array.foldl_toList, layoutSlotsKAux_eq, List.reverse_nil, List.nil_append]
+  suffices ∀ (cs : List Chunk) (offsets : Array Nat) (cursor : Nat),
+      (cs.foldl (fun r c => (r.1.push r.2, r.2 + c.bytes.size)) (offsets, cursor)).1.toList =
+        offsets.toList ++
+          ((cs.map Chunk.toK).foldl (fun (r : List Nat × Nat) c =>
+            (r.1 ++ [r.2], r.2 + c.bytes.length)) ([], cursor)).1 by
+    simpa using this chunks.toList #[] 0
+  intro cs
+  induction cs with
+  | nil => intro offsets cursor; simp
+  | cons c cs ih =>
+    intro offsets cursor
+    simp only [List.foldl_cons, List.map_cons, ih, Array.toList_push, List.nil_append]
+    have hshift : ∀ (l : List ChunkK) (pfx : List Nat) (cur : Nat),
+        (l.foldl (fun (r : List Nat × Nat) c => (r.1 ++ [r.2], r.2 + c.bytes.length)) (pfx, cur)).1 =
+          pfx ++ (l.foldl (fun (r : List Nat × Nat) c => (r.1 ++ [r.2], r.2 + c.bytes.length)) ([], cur)).1 := by
+      intro l
+      induction l with
+      | nil => intro pfx cur; simp
+      | cons x xs ih2 =>
+        intro pfx cur
+        simp only [List.foldl_cons, List.nil_append]
+        rw [ih2 (pfx ++ [cur]), ih2 [cur], List.append_assoc]
+    rw [hshift (cs.map Chunk.toK) [cursor]]
+    simp only [Chunk.toK, Encode.size_eq_length, List.append_assoc, List.singleton_append]
+
+private theorem layoutSlots_size (chunks : Array Chunk) :
+    (layoutSlots chunks).size = chunks.size := by
+  have h := congrArg List.length (layoutSlots_toList chunks)
+  rw [Array.length_toList] at h
+  rw [h]
+  unfold layoutSlotsK
+  suffices ∀ (cs : List ChunkK) (cur : Nat) (acc : List Nat),
+      (layoutSlotsKAux cs cur acc).length = acc.length + cs.length by
+    simpa using this (chunks.toList.map Chunk.toK) 0 []
+  intro cs
+  induction cs with
+  | nil => intro _ acc; simp [layoutSlotsKAux]
+  | cons c cs ih => intro cur acc; simp [layoutSlotsKAux, ih]; omega
+
+private theorem blockStartsKAux_eq :
+    ∀ (slots : List Nat) (encs : List BlockEnc) (accRev : List Nat),
+      slots.length = encs.length →
+      blockStartsKAux slots encs accRev =
+        accRev.reverse ++ (slots.zip encs).map fun (s, e) => s + e.padBefore
+  | [], [], accRev, _ => by simp [blockStartsKAux]
+  | s :: slots, e :: encs, accRev, hlen => by
+      simp only [List.length_cons, Nat.add_right_cancel_iff] at hlen
+      simp [blockStartsKAux, blockStartsKAux_eq slots encs _ hlen]
+
+private theorem concatenateChunks_toList (chunks : Array Chunk) :
+    (concatenateChunks chunks).data.toList = (chunks.toList.map Chunk.toK).flatMap (·.bytes) := by
+  unfold concatenateChunks
+  rw [← Array.foldl_toList]
+  suffices ∀ (l : List Chunk) (acc : ByteArray),
+      (l.foldl (fun output chunk => output ++ chunk.bytes) acc).data.toList =
+        acc.data.toList ++ (l.map Chunk.toK).flatMap (·.bytes) by
+    simpa using this chunks.toList ByteArray.empty
+  intro l
+  induction l with
+  | nil => simp
+  | cons c cs ih =>
+    intro acc
+    simp only [List.foldl_cons, ih, ByteArray.toList_data_append, List.map_cons,
+      List.flatMap_cons, List.append_assoc, Chunk.toK]
+
+private theorem locatedCompactFixups_toList (chunks : Array Chunk) (slotOffsets : Array Nat) :
+    (locatedCompactFixups chunks slotOffsets).toList =
+      (List.range chunks.size).flatMap fun i =>
+        let base := slotOffsets[i]!
+        chunks[i]!.fixups.toList.map fun f => { f with offset := base + f.offset } := by
+  unfold locatedCompactFixups
+  simp only [Id.run, Array.forIn_pure_yield_eq_foldl, List.forIn_pure_yield_eq_foldl,
+    pure_bind, bind_pure]
+  change ((List.range chunks.size).foldl (fun b a => Array.foldl
+    (fun b f => b.push { f with offset := slotOffsets[a]! + f.offset }) b chunks[a]!.fixups) #[]).toList = _
+  have hpush : ∀ (fs : List Fixup) (g : Fixup → Fixup) (acc : Array Fixup),
+      (fs.foldl (fun s f => s.push (g f)) acc).toList = acc.toList ++ fs.map g := by
+    intro fs g
+    induction fs with
+    | nil => intro acc; simp
+    | cons f fs ih => intro acc; simp [List.foldl_cons]
+  suffices ∀ (idxs : List Nat) (acc : Array Fixup),
+      (idxs.foldl (fun b a => Array.foldl (fun b f => b.push { f with offset := slotOffsets[a]! + f.offset })
+        b chunks[a]!.fixups) acc).toList =
+        acc.toList ++ idxs.flatMap fun a =>
+          chunks[a]!.fixups.toList.map fun f => { f with offset := slotOffsets[a]! + f.offset } by
+    simpa using this (List.range chunks.size) #[]
+  intro idxs
+  induction idxs with
+  | nil => intro acc; simp
+  | cons a rest ih =>
+    intro acc
+    rw [List.foldl_cons, ih, ← Array.foldl_toList, hpush]
+    simp
+
+private theorem splitAtRevK_spec :
+    ∀ (n : Nat) (xs accRev : List UInt8),
+      splitAtRevK n xs accRev = ((xs.take n).reverse ++ accRev, xs.drop n)
+  | 0, xs, accRev => by simp [splitAtRevK]
+  | _ + 1, [], accRev => by simp [splitAtRevK]
+  | n + 1, x :: xs, accRev => by simp [splitAtRevK, splitAtRevK_spec n xs (x :: accRev)]
+
+private theorem list_set_append_cons {α : Type} (pfx : List α) (x y : α) (sfx : List α) :
+    (pfx ++ x :: sfx).set pfx.length y = pfx ++ y :: sfx := by
+  induction pfx with
+  | nil => rfl
+  | cons a pfx ih => simp [ih]
+
+private theorem patchSigned8_splice (text : ByteArray) (pfx tail : List UInt8) (b0 : UInt8)
+    (value : Int) (htext : text.data.toList = pfx ++ b0 :: tail) :
+    ∃ text', patchSigned8 text pfx.length value = .ok text' ∧
+      text'.data.toList = pfx ++ signed8Byte value :: tail := by
+  unfold patchSigned8
+  have hsz : text.size = pfx.length + 1 + tail.length := by
+    rw [Encode.size_eq_length, htext]; simp; omega
+  have hle : pfx.length + 1 ≤ text.size := by omega
+  simp only [hle, ↓reduceIte]
+  refine ⟨text.set! pfx.length (signed8Byte value), rfl, ?_⟩
+  cases text with
+  | mk data =>
+    simp only [ByteArray.set!, Array.toList_set!]
+    simp only at htext
+    rw [htext]
+    exact list_set_append_cons pfx b0 (signed8Byte value) tail
+
+private theorem signed32List_length (value : Int) : (Encode.signed32List value).length = 4 := by
+  simp [Encode.signed32List, Encode.le]
+
+private theorem patchSigned32_splice (text : ByteArray) (pfx tail : List UInt8)
+    (b0 b1 b2 b3 : UInt8) (value : Int)
+    (htext : text.data.toList = pfx ++ b0 :: b1 :: b2 :: b3 :: tail) :
+    ∃ text', patchSigned32 text pfx.length value = .ok text' ∧
+      text'.data.toList = pfx ++ Encode.signed32List value ++ tail := by
+  have hle : pfx.length + 4 ≤ text.size := by
+    rw [Encode.size_eq_length, htext]; simp
+  have hpk := Encode.patchK_eq text pfx.length value
+  unfold Encode.patchK at hpk
+  rw [← Encode.size_eq_length] at hpk
+  simp only [hle, ↓reduceIte] at hpk
+  cases hp : patchSigned32 text pfx.length value with
+  | error e => rw [hp] at hpk; cases hpk
+  | ok text' =>
+    rw [hp] at hpk
+    simp only [Except.map, Except.ok.injEq] at hpk
+    refine ⟨text', rfl, ?_⟩
+    rw [hpk, htext]
+    have hlen := signed32List_length value
+    generalize Encode.signed32List value = ps at hlen ⊢
+    rcases ps with _ | ⟨p0, _ | ⟨p1, _ | ⟨p2, _ | ⟨p3, _ | _⟩⟩⟩⟩
+    · simp at hlen
+    · simp at hlen
+    · simp at hlen
+    · simp at hlen
+    · simp only [List.range_succ, List.range_zero, List.foldl_append, List.foldl_cons, List.foldl_nil,
+        List.nil_append, List.getElem?_cons_zero, List.getElem?_cons_succ, Option.getD_some,
+        Nat.add_zero]
+      rw [list_set_append_cons pfx b0 p0]
+      have h1 : pfx ++ p0 :: b1 :: b2 :: b3 :: tail = (pfx ++ [p0]) ++ b1 :: b2 :: b3 :: tail := by simp
+      have hl1 : pfx.length + 1 = (pfx ++ [p0]).length := by simp
+      rw [h1, hl1, list_set_append_cons]
+      have h2 : (pfx ++ [p0]) ++ p1 :: b2 :: b3 :: tail = (pfx ++ [p0, p1]) ++ b2 :: b3 :: tail := by simp
+      have hl2 : pfx.length + 2 = (pfx ++ [p0, p1]).length := by simp
+      rw [h2, hl2, list_set_append_cons]
+      have h3 : (pfx ++ [p0, p1]) ++ p2 :: b3 :: tail = (pfx ++ [p0, p1, p2]) ++ b3 :: tail := by simp
+      have hl3 : pfx.length + 3 = (pfx ++ [p0, p1, p2]).length := by simp
+      rw [h3, hl3, list_set_append_cons]
+      simp
+    · simp at hlen
+
+private def resolveStep (blockOffsets : Array Nat) (fixup : Fixup)
+    (st : ByteArray × Array Relocation) : Except Encode.Error (ForInStep (ByteArray × Array Relocation)) :=
+  match fixup.target with
+  | .intrinsic intrinsic =>
+      .ok (.yield (st.1, st.2.push { offset := fixup.offset, symbol := intrinsicSymbol intrinsic }))
+  | .block target =>
+      match blockOffsets[target.toNat]? with
+      | some targetOffset =>
+        match fixup.width with
+        | .rel32 =>
+            let afterPatch := fixup.offset + 4
+            let displacement := Int.ofNat targetOffset - Int.ofNat afterPatch
+            if fitsSigned32 displacement then
+              match patchSigned32 st.1 fixup.offset displacement with
+              | .error e => .error e
+              | .ok text' => .ok (.yield (text', st.2))
+            else
+              .error (Encode.Error.displacementOutOfRange afterPatch targetOffset)
+        | .rel8 =>
+            let afterPatch := fixup.offset + 1
+            let displacement := Int.ofNat targetOffset - Int.ofNat afterPatch
+            if fitsSigned8 displacement then
+              match patchSigned8 st.1 fixup.offset displacement with
+              | .error e => .error e
+              | .ok text' => .ok (.yield (text', st.2))
+            else
+              .error (Encode.Error.displacementOutOfRange afterPatch targetOffset)
+      | _ => .error (.missingBlock target)
+
+private theorem forIn_resolveStep_append (blockOffsets : Array Nat) (xs ys : List Fixup)
+    (st : ByteArray × Array Relocation) :
+    forIn (m := Except Encode.Error) (xs ++ ys) st (resolveStep blockOffsets) =
+      (forIn (m := Except Encode.Error) xs st (resolveStep blockOffsets)) >>= fun st' =>
+        forIn (m := Except Encode.Error) ys st' (resolveStep blockOffsets) := by
+  induction xs generalizing st with
+  | nil => simp [bind, Except.bind, pure, Except.pure]
+  | cons f fs ih =>
+    simp only [List.cons_append, List.forIn_cons]
+    have hstep : ∀ s, (∃ e, resolveStep blockOffsets f s = .error e) ∨
+        (∃ s', resolveStep blockOffsets f s = .ok (.yield s')) := by
+      intro s
+      unfold resolveStep
+      split
+      · exact .inr ⟨_, rfl⟩
+      · split
+        · split
+          · dsimp only
+            split
+            · split
+              · exact .inl ⟨_, rfl⟩
+              · exact .inr ⟨_, rfl⟩
+            · exact .inl ⟨_, rfl⟩
+          · dsimp only
+            split
+            · split
+              · exact .inl ⟨_, rfl⟩
+              · exact .inr ⟨_, rfl⟩
+            · exact .inl ⟨_, rfl⟩
+        · exact .inl ⟨_, rfl⟩
+    rcases hstep st with ⟨e, he⟩ | ⟨st', hs⟩
+    · simp [he, bind, Except.bind]
+    · simp only [hs, bind, Except.bind]
+      exact ih st'
+
+private theorem patchChunkLinearK_eq (starts : Stream.OffsetTree) (blockOffsets : Array Nat)
+    (hstarts : ∀ i, starts.get? i = blockOffsets[i]?) (base : Nat) (suffix : List UInt8) :
+    ∀ (fixups : List Fixup) (pos : Nat) (bytes outRev : List UInt8)
+      (relocsRev : List Relocation) (text : ByteArray) (relocs : Array Relocation),
+      outRev.length = base + pos →
+      text.data.toList = outRev.reverse ++ bytes ++ suffix →
+      relocs.toList = relocsRev.reverse →
+      FixupsOk pos (pos + bytes.length) fixups →
+      match patchChunkLinearK starts base pos bytes fixups outRev relocsRev,
+            forIn (m := Except Encode.Error) (fixups.map fun f => { f with offset := base + f.offset })
+              (text, relocs) (resolveStep blockOffsets) with
+      | .error e1, .error e2 => e1 = e2
+      | .ok (outRev', relocsRev'), .ok (text', relocs') =>
+          outRev'.length = base + pos + bytes.length ∧
+          text'.data.toList = outRev'.reverse ++ suffix ∧
+          relocs'.toList = relocsRev'.reverse
+      | _, _ => False
+  | [], pos, bytes, outRev, relocsRev, text, relocs, hlen, htext, hrel, _ => by
+      simp only [patchChunkLinearK, List.map_nil, List.forIn_nil, pure, Except.pure,
+        appendRevBytes_eq, List.length_append, List.length_reverse, List.reverse_append,
+        List.reverse_reverse, hlen, htext]
+      exact ⟨by omega, by simp, hrel⟩
+  | fixup :: fixups, pos, bytes, outRev, relocsRev, text, relocs, hlen, htext, hrel, hok => by
+      simp only [patchChunkLinearK, List.map_cons, List.forIn_cons]
+      cases ht : fixup.target with
+      | intrinsic intrinsic =>
+        simp only [FixupsOk, ht] at hok
+        simp only [resolveStep, bind, Except.bind]
+        exact patchChunkLinearK_eq starts blockOffsets hstarts base suffix fixups pos bytes outRev
+          ({ offset := base + fixup.offset, symbol := intrinsicSymbol intrinsic } :: relocsRev)
+          text (relocs.push { offset := base + fixup.offset, symbol := intrinsicSymbol intrinsic })
+          hlen htext (by simp [Array.toList_push, hrel]) hok
+      | block target =>
+        simp only [FixupsOk, ht] at hok
+        simp only [resolveStep, hstarts target.toNat]
+        cases hto : blockOffsets[target.toNat]? with
+        | none => rfl
+        | some targetOffset =>
+          have hge : pos ≤ fixup.offset := hok.1
+          have hnotlt : ¬ fixup.offset < pos := Nat.not_lt.mpr hge
+          simp only [hnotlt, ↓reduceIte, splitAtRevK_spec]
+          cases hw : fixup.width with
+          | rel32 =>
+            simp only [hw] at hok
+            have hdroplen : 4 ≤ (bytes.drop (fixup.offset - pos)).length := by
+              simp; omega
+            rcases hdrop : bytes.drop (fixup.offset - pos) with _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | ⟨b3, tail⟩⟩⟩⟩
+            · simp [hdrop] at hdroplen
+            · simp [hdrop] at hdroplen
+            · simp [hdrop] at hdroplen
+            · simp [hdrop] at hdroplen
+            · dsimp only
+              by_cases hfit : fitsSigned32 (Int.ofNat targetOffset - Int.ofNat (base + fixup.offset + 4)) = true
+              · simp only [hfit, ↓reduceIte]
+                have hsplit : bytes = bytes.take (fixup.offset - pos) ++ b0 :: b1 :: b2 :: b3 :: tail := by
+                  rw [← hdrop, List.take_append_drop]
+                have hpfxLen : (outRev.reverse ++ bytes.take (fixup.offset - pos)).length = base + fixup.offset := by
+                  simp [hlen]; omega
+                have htext2 : text.data.toList =
+                    (outRev.reverse ++ bytes.take (fixup.offset - pos)) ++ b0 :: b1 :: b2 :: b3 :: (tail ++ suffix) := by
+                  have hrew : outRev.reverse ++ bytes ++ suffix =
+                      outRev.reverse ++ (bytes.take (fixup.offset - pos) ++ b0 :: b1 :: b2 :: b3 :: tail) ++ suffix :=
+                    congrArg (fun x => outRev.reverse ++ x ++ suffix) hsplit
+                  rw [htext, hrew]
+                  simp [List.append_assoc]
+                obtain ⟨text', hpatch, htext'⟩ := patchSigned32_splice text
+                  (outRev.reverse ++ bytes.take (fixup.offset - pos)) (tail ++ suffix) b0 b1 b2 b3
+                  (Int.ofNat targetOffset - Int.ofNat (base + fixup.offset + 4)) htext2
+                rw [hpfxLen] at hpatch
+                simp only [hpatch, bind, Except.bind]
+                have htaillen : pos + bytes.length = (fixup.offset + 4) + tail.length := by
+                  have := congrArg List.length hsplit
+                  simp at this
+                  omega
+                have hres := patchChunkLinearK_eq starts blockOffsets hstarts base suffix fixups
+                  (fixup.offset + 4) tail
+                  (appendRevBytes (Encode.signed32List (Int.ofNat targetOffset - Int.ofNat (base + fixup.offset + 4)))
+                    ((bytes.take (fixup.offset - pos)).reverse ++ outRev))
+                  relocsRev text' relocs
+                  (by simp [appendRevBytes_eq, signed32List_length, hlen]; omega)
+                  (by rw [htext']; simp [appendRevBytes_eq, List.append_assoc])
+                  hrel (htaillen ▸ hok.2.2)
+                cases h1 : patchChunkLinearK starts base (fixup.offset + 4) tail fixups
+                    (appendRevBytes (Encode.signed32List (Int.ofNat targetOffset - Int.ofNat (base + fixup.offset + 4)))
+                      ((bytes.take (fixup.offset - pos)).reverse ++ outRev)) relocsRev <;>
+                  cases h2 : forIn (m := Except Encode.Error)
+                    (fixups.map fun f => { f with offset := base + f.offset })
+                    (text', relocs) (resolveStep blockOffsets) <;>
+                  simp only [h1, h2] at hres ⊢
+                · exact hres
+                · exact ⟨by omega, hres.2.1, hres.2.2⟩
+              · simp only [hfit, Bool.false_eq_true, ↓reduceIte, bind, Except.bind]
+          | rel8 =>
+            simp only [hw] at hok
+            have hdroplen : 1 ≤ (bytes.drop (fixup.offset - pos)).length := by
+              simp; omega
+            rcases hdrop : bytes.drop (fixup.offset - pos) with _ | ⟨b0, tail⟩
+            · simp [hdrop] at hdroplen
+            · dsimp only
+              by_cases hfit : fitsSigned8 (Int.ofNat targetOffset - Int.ofNat (base + fixup.offset + 1)) = true
+              · simp only [hfit, ↓reduceIte]
+                have hsplit : bytes = bytes.take (fixup.offset - pos) ++ b0 :: tail := by
+                  rw [← hdrop, List.take_append_drop]
+                have hpfxLen : (outRev.reverse ++ bytes.take (fixup.offset - pos)).length = base + fixup.offset := by
+                  simp [hlen]; omega
+                have htext2 : text.data.toList =
+                    (outRev.reverse ++ bytes.take (fixup.offset - pos)) ++ b0 :: (tail ++ suffix) := by
+                  have hrew : outRev.reverse ++ bytes ++ suffix =
+                      outRev.reverse ++ (bytes.take (fixup.offset - pos) ++ b0 :: tail) ++ suffix :=
+                    congrArg (fun x => outRev.reverse ++ x ++ suffix) hsplit
+                  rw [htext, hrew]
+                  simp [List.append_assoc]
+                obtain ⟨text', hpatch, htext'⟩ := patchSigned8_splice text
+                  (outRev.reverse ++ bytes.take (fixup.offset - pos)) (tail ++ suffix) b0
+                  (Int.ofNat targetOffset - Int.ofNat (base + fixup.offset + 1)) htext2
+                rw [hpfxLen] at hpatch
+                simp only [hpatch, bind, Except.bind]
+                have htaillen : pos + bytes.length = (fixup.offset + 1) + tail.length := by
+                  have := congrArg List.length hsplit
+                  simp at this
+                  omega
+                have hres := patchChunkLinearK_eq starts blockOffsets hstarts base suffix fixups
+                  (fixup.offset + 1) tail
+                  (signed8Byte (Int.ofNat targetOffset - Int.ofNat (base + fixup.offset + 1)) ::
+                    ((bytes.take (fixup.offset - pos)).reverse ++ outRev))
+                  relocsRev text' relocs
+                  (by simp [hlen]; omega)
+                  (by rw [htext']; simp [List.append_assoc])
+                  hrel (htaillen ▸ hok.2.2)
+                cases h1 : patchChunkLinearK starts base (fixup.offset + 1) tail fixups
+                    (signed8Byte (Int.ofNat targetOffset - Int.ofNat (base + fixup.offset + 1)) ::
+                      ((bytes.take (fixup.offset - pos)).reverse ++ outRev)) relocsRev <;>
+                  cases h2 : forIn (m := Except Encode.Error)
+                    (fixups.map fun f => { f with offset := base + f.offset })
+                    (text', relocs) (resolveStep blockOffsets) <;>
+                  simp only [h1, h2] at hres ⊢
+                · exact hres
+                · exact ⟨by omega, hres.2.1, hres.2.2⟩
+              · simp only [hfit, Bool.false_eq_true, ↓reduceIte, bind, Except.bind]
+
+private def BasesMatch : List ChunkK → List Nat → Nat → Prop
+  | [], [], _ => True
+  | c :: cs, b :: bs, cur => b = cur ∧ BasesMatch cs bs (cur + c.bytes.length)
+  | _, _, _ => False
+
+private theorem basesMatch_layoutSlotsK (cs : List ChunkK) (cur : Nat) :
+    BasesMatch cs (layoutSlotsK cs cur) cur := by
+  unfold layoutSlotsK
+  induction cs generalizing cur with
+  | nil => simp [layoutSlotsKAux, BasesMatch]
+  | cons c cs ih =>
+    rw [layoutSlotsKAux_eq, List.reverse_nil, List.nil_append]
+    simp only [List.foldl_cons, List.nil_append]
+    have hshift : ∀ (l : List ChunkK) (pfx : List Nat) (k : Nat),
+        (l.foldl (fun (r : List Nat × Nat) c => (r.1 ++ [r.2], r.2 + c.bytes.length)) (pfx, k)).1 =
+          pfx ++ (l.foldl (fun (r : List Nat × Nat) c => (r.1 ++ [r.2], r.2 + c.bytes.length)) ([], k)).1 := by
+      intro l
+      induction l with
+      | nil => intro pfx k; simp
+      | cons x xs ih2 =>
+        intro pfx k
+        simp only [List.foldl_cons, List.nil_append]
+        rw [ih2 (pfx ++ [k]), ih2 [k], List.append_assoc]
+    rw [hshift cs [cur], List.singleton_append]
+    refine ⟨rfl, ?_⟩
+    have ih' := ih (cur + c.bytes.length)
+    rw [layoutSlotsKAux_eq, List.reverse_nil, List.nil_append] at ih'
+    exact ih'
+
+private theorem resolveChunksKAux_eq (starts : Stream.OffsetTree) (blockOffsets : Array Nat)
+    (hstarts : ∀ i, starts.get? i = blockOffsets[i]?) :
+    ∀ (chunks : List ChunkK) (bases : List Nat) (outRev : List UInt8)
+      (relocsRev : List Relocation) (text : ByteArray) (relocs : Array Relocation),
+      BasesMatch chunks bases outRev.length →
+      (∀ c ∈ chunks, FixupsOk 0 c.bytes.length c.fixups) →
+      text.data.toList = outRev.reverse ++ chunks.flatMap (·.bytes) →
+      relocs.toList = relocsRev.reverse →
+      match resolveChunksKAux starts chunks bases outRev relocsRev,
+            forIn (m := Except Encode.Error)
+              ((chunks.zip bases).flatMap fun (c, base) =>
+                c.fixups.map fun f => { f with offset := base + f.offset })
+              (text, relocs) (resolveStep blockOffsets) with
+      | .error e1, .error e2 => e1 = e2
+      | .ok (textL, relocsL), .ok (text', relocs') =>
+          text'.data.toList = textL ∧ relocs'.toList = relocsL
+      | _, _ => False
+  | [], [], outRev, relocsRev, text, relocs, _, _, htext, hrel => by
+      simp [resolveChunksKAux, pure, Except.pure, htext, hrel]
+  | _ :: _, [], _, _, _, _, hbm, _, _, _ => False.elim hbm
+  | [], _ :: _, _, _, _, _, hbm, _, _, _ => False.elim hbm
+  | c :: cs, b :: bs, outRev, relocsRev, text, relocs, hbm, hok, htext, hrel => by
+      rcases hbm with ⟨rfl, hbm'⟩
+      simp only [resolveChunksKAux, List.zip_cons_cons, List.flatMap_cons]
+      rw [forIn_resolveStep_append]
+      have hchunk := patchChunkLinearK_eq starts blockOffsets hstarts outRev.length
+        (cs.flatMap (·.bytes)) c.fixups 0 c.bytes outRev relocsRev text relocs
+        (by omega) (by simpa [List.flatMap_cons, List.append_assoc] using htext) hrel
+        (by simpa using hok c (by simp))
+      cases hp1 : patchChunkLinearK starts outRev.length 0 c.bytes c.fixups outRev relocsRev with
+      | error e1 =>
+        cases hp2 : forIn (m := Except Encode.Error)
+            (c.fixups.map fun f => { f with offset := outRev.length + f.offset })
+            (text, relocs) (resolveStep blockOffsets) with
+        | error e2 =>
+          simp only [hp1, hp2] at hchunk
+          simpa [bind, Except.bind] using hchunk
+        | ok _ =>
+          simp [hp1, hp2] at hchunk
+      | ok res1 =>
+        rcases res1 with ⟨outRev', relocsRev'⟩
+        cases hp2 : forIn (m := Except Encode.Error)
+            (c.fixups.map fun f => { f with offset := outRev.length + f.offset })
+            (text, relocs) (resolveStep blockOffsets) with
+        | error e2 =>
+          simp [hp1, hp2] at hchunk
+        | ok res2 =>
+          rcases res2 with ⟨text', relocs'⟩
+          simp only [hp1, hp2] at hchunk
+          simp only [bind, Except.bind]
+          have hlen' : outRev'.length = outRev.length + c.bytes.length := by omega
+          exact resolveChunksKAux_eq starts blockOffsets hstarts cs bs outRev' relocsRev'
+            text' relocs' (hlen' ▸ hbm') (fun x hx => hok x (by simp [hx]))
+            hchunk.2.1 hchunk.2.2
+
+/-- The kernel-reducible list compact encoder produces the exact same result as `encodeWith`. -/
+theorem encodeKWith_eq (checked : Checked) (plan : EncodingPlan) :
+    encodeKWith checked plan = encodeWith checked plan := by
+  unfold encodeKWith encodeWith
+  dsimp only
+  have hblocksLen : checked.program.blocks.toList.length = checked.program.blocks.size :=
+    Array.length_toList
+  have hencs : planListFor plan 0 checked.program.blocks.toList =
+      (List.range checked.program.blocks.size).map plan.at := by
+    rw [planListFor_eq, hblocksLen]
+  rw [hencs]
+  have hany : ((List.range checked.program.blocks.size).map plan.at).any (fun e => e.padBefore == 1) =
+      (List.range checked.program.blocks.size).any (fun index => (plan.at index).padBefore == 1) := by
+    simp [List.any_map, Function.comp_def]
+  rw [hany]
+  by_cases hbad : ((List.range checked.program.blocks.size).any fun index => (plan.at index).padBefore == 1) = true
+  · simp [hbad, throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
+  · simp only [hbad, Bool.false_eq_true, ↓reduceIte, bind, Except.bind, pure, Except.pure]
+    let chunksArr : Array Chunk := (List.range checked.program.blocks.size).toArray.map fun index =>
+      encodeBlockWith (plan.at index) checked.program.blocks[index]!
+    have hchunksSize : chunksArr.size = checked.program.blocks.size := by
+      simp [chunksArr]
+    have hchunksEq : encodeChunksKAux checked.program.blocks.toList
+        ((List.range checked.program.blocks.size).map plan.at) [] =
+        chunksArr.toList.map Chunk.toK := by
+      rw [encodeChunksKAux_eq, List.reverse_nil, List.nil_append]
+      apply List.ext_getElem
+      · simp [chunksArr]
+      · intro i hi1 hi2
+        have hi : i < checked.program.blocks.size := by simp at hi1; omega
+        simp only [List.getElem_map, List.getElem_zip, Array.getElem_toList, List.getElem_range,
+          chunksArr, Array.getElem_map, List.getElem_toArray, getElem!_def,
+          Array.getElem?_eq_getElem hi, encodeBlockWith_toK]
+    have hslotsEq : layoutSlotsK (chunksArr.toList.map Chunk.toK) 0 = (layoutSlots chunksArr).toList :=
+      (layoutSlots_toList chunksArr).symm
+    have hslotsLen : (layoutSlots chunksArr).size = checked.program.blocks.size := by
+      rw [layoutSlots_size, hchunksSize]
+    let blockOffsetsArr : Array Nat := (List.range checked.program.blocks.size).toArray.map fun index =>
+      (layoutSlots chunksArr)[index]! + (plan.at index).padBefore
+    have hboEq : blockStartsK (layoutSlotsK (chunksArr.toList.map Chunk.toK) 0)
+        ((List.range checked.program.blocks.size).map plan.at) = blockOffsetsArr.toList := by
+      rw [hslotsEq, blockStartsK, blockStartsKAux_eq _ _ [] (by simp [hslotsLen]),
+        List.reverse_nil, List.nil_append]
+      apply List.ext_getElem
+      · simp [blockOffsetsArr, hslotsLen]
+      · intro i hi1 hi2
+        have hi : i < checked.program.blocks.size := by simp [blockOffsetsArr] at hi2; omega
+        have hiS : i < (layoutSlots chunksArr).size := by omega
+        simp only [List.getElem_map, List.getElem_zip, Array.getElem_toList, List.getElem_range,
+          blockOffsetsArr, Array.getElem_map, List.getElem_toArray, getElem!_def,
+          Array.getElem?_eq_getElem hiS]
+    rw [hchunksEq, hboEq]
+    have hstarts : ∀ i, (Stream.OffsetTree.ofList blockOffsetsArr.toList).get? i = blockOffsetsArr[i]? := by
+      intro i
+      rw [Stream.OffsetTree.get?_ofList, Array.getElem?_toList]
+    have hfixOk : ∀ c ∈ chunksArr.toList.map Chunk.toK, FixupsOk 0 c.bytes.length c.fixups := by
+      intro c hc
+      rcases List.mem_map.mp hc with ⟨ch, hch, rfl⟩
+      simp only [chunksArr, Array.toList_map, List.mem_map] at hch
+      rcases hch with ⟨idx, _, rfl⟩
+      exact encodeBlockWith_fixupsOk (plan.at idx) checked.program.blocks[idx]!
+    have hlocEq : (locatedCompactFixups chunksArr (layoutSlots chunksArr)).toList =
+        ((chunksArr.toList.map Chunk.toK).zip (layoutSlotsK (chunksArr.toList.map Chunk.toK) 0)).flatMap
+          fun (c, base) => c.fixups.map fun f => { f with offset := base + f.offset } := by
+      rw [locatedCompactFixups_toList, hslotsEq]
+      have hzip : ((chunksArr.toList.map Chunk.toK).zip (layoutSlots chunksArr).toList) =
+          (List.range chunksArr.size).map fun i => (chunksArr[i]!.toK, (layoutSlots chunksArr)[i]!) := by
+        apply List.ext_getElem
+        · simp [layoutSlots_size]
+        · intro i hi1 hi2
+          have hi : i < chunksArr.size := by simp at hi2; omega
+          have hiS : i < (layoutSlots chunksArr).size := by rw [layoutSlots_size]; exact hi
+          simp [getElem!_def, Array.getElem?_eq_getElem hi, Array.getElem?_eq_getElem hiS]
+      rw [hzip, List.flatMap_map]
+      rfl
+    have hres := resolveChunksKAux_eq (Stream.OffsetTree.ofList blockOffsetsArr.toList) blockOffsetsArr
+      hstarts (chunksArr.toList.map Chunk.toK) (layoutSlotsK (chunksArr.toList.map Chunk.toK) 0)
+      [] [] (concatenateChunks chunksArr) #[]
+      (basesMatch_layoutSlotsK _ 0) hfixOk
+      (by simp [concatenateChunks_toList]) rfl
+    rw [← hlocEq] at hres
+    simp only [throw, throwThe, MonadExceptOf.throw]
+    have hforInEq : ∀ (xs : List Fixup) (init : ByteArray × Array Relocation)
+        (f g : Fixup → ByteArray × Array Relocation →
+          Except Encode.Error (ForInStep (ByteArray × Array Relocation))),
+        (∀ fx st, f fx st = g fx st) →
+        forIn (m := Except Encode.Error) xs init f = forIn (m := Except Encode.Error) xs init g := by
+      intro xs init f g hfg
+      rw [funext fun fx => funext fun st => hfg fx st]
+    rw [← Array.forIn_toList, hforInEq _ _ _ (resolveStep blockOffsetsArr) (by
+      intro fx st
+      unfold resolveStep
+      dsimp only [blockOffsetsArr, chunksArr]
+      cases fx.target with
+      | intrinsic _ => rfl
+      | block t =>
+        dsimp only
+        cases hbo : (Array.map (fun index =>
+            (layoutSlots (Array.map (fun index => encodeBlockWith (plan.at index) checked.program.blocks[index]!)
+              (List.range checked.program.blocks.size).toArray))[index]! + (plan.at index).padBefore)
+          (List.range checked.program.blocks.size).toArray)[t.toNat]? with
+        | none => rfl
+        | some toff =>
+          cases fx.width with
+          | rel32 =>
+            dsimp only
+            split
+            · cases patchSigned32 st.1 fx.offset (Int.ofNat toff - Int.ofNat (fx.offset + 4)) <;> rfl
+            · rfl
+          | rel8 =>
+            dsimp only
+            split
+            · cases patchSigned8 st.1 fx.offset (Int.ofNat toff - Int.ofNat (fx.offset + 1)) <;> rfl
+            · rfl)]
+    cases h1 : resolveChunksKAux (Stream.OffsetTree.ofList blockOffsetsArr.toList)
+        (chunksArr.toList.map Chunk.toK) (layoutSlotsK (chunksArr.toList.map Chunk.toK) 0) [] [] with
+    | error e1 =>
+      cases h2 : forIn (m := Except Encode.Error)
+          (locatedCompactFixups chunksArr (layoutSlots chunksArr)).toList
+          (concatenateChunks chunksArr, (#[] : Array Relocation))
+          (resolveStep blockOffsetsArr) with
+      | error e2 =>
+        simp only [h1, h2] at hres
+        rw [hres]
+      | ok _ => simp [h1, h2] at hres
+    | ok res1 =>
+      rcases res1 with ⟨textL, relocsL⟩
+      cases h2 : forIn (m := Except Encode.Error)
+          (locatedCompactFixups chunksArr (layoutSlots chunksArr)).toList
+          (concatenateChunks chunksArr, (#[] : Array Relocation))
+          (resolveStep blockOffsetsArr) with
+      | error e2 => simp [h1, h2] at hres
+      | ok res2 =>
+        rcases res2 with ⟨text', relocs'⟩
+        simp only [h1, h2] at hres
+        simp only [Output.ofLists, Except.ok.injEq]
+        rcases hres with ⟨ht, hr⟩
+        cases text' with
+        | mk td =>
+          cases td with
+          | mk tl =>
+            cases relocs' with
+            | mk rl =>
+              dsimp only at ht hr
+              subst ht hr
+              rfl
+
+/-- Compiled code runs the `ByteArray`-backed `encodeWith` in place of `encodeKWith`. -/
+@[csimp] theorem encodeKWith_csimp : @encodeKWith = @encodeWith :=
+  funext fun checked => funext fun plan => encodeKWith_eq checked plan
+
 end IxCC.X86.EncodeCompact
 
 namespace IxCC.X86.StreamCompact
@@ -702,6 +1631,13 @@ theorem checkWithStreamK_eq (program : Program) (plan : EncodingPlan) (output : 
   have walk := blocksStreamK_eq (compactWalk_fits program plan externals) output 0 (Nat.zero_le _)
   simp only [List.drop_zero, slotOffsetWith_zero, Nat.sub_zero, ← List.range_eq_range'] at walk
   simp only [offsets, relocations, walk]
+
+/-- Compiled code runs the `ByteArray`- and `Array`-backed `checkWithIndexed` in place of
+`checkWithStreamK`. -/
+@[csimp] theorem checkWithStreamK_csimp : @checkWithStreamK = @checkWithIndexed := by
+  funext program plan output externals
+  exact (checkWithStreamK_eq program plan output externals).trans
+    (checkWithIndexed_eq program plan output externals).symm
 
 /-- Kernel-evaluable compact encoder + certified stream validation via `checkWithStreamK`
 and `checkWith_sound`. -/

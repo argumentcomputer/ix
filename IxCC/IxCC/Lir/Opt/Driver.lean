@@ -63,12 +63,14 @@ def refusedTermKeys (F G : Func) (plan : FuncPlan) (sums : Array (Option CallSum
   let refused (L : Label) (bp : BlockPlan) : Option Term :=
     match F.blocks[L]?, G.blocks[bp.target]? with
     | some b1, some b2 =>
-        let segOk := bp.entryInv.isMemFree &&
-          (checkSeg valOff bp.entryInv (splitByCalls b1.body.toList).1
-            (splitByCalls b2.body.toList).1).isSome
         let changed := termKeepKey? b1.term != termKeepKey? b2.term ||
           b1.term.edges.map (·.args) != b2.term.edges.map (·.args)
-        if segOk && changed && !checkBlockAt valOff F G plan L bp sums then termKeepKey? b1.term else none
+        if !changed then none
+        else
+          let segOk := bp.entryInv.isMemFree &&
+            (checkSeg valOff bp.entryInv (splitByCalls b1.body.toList).1
+              (splitByCalls b2.body.toList).1).isSome
+          if segOk && !checkBlockAt valOff F G plan L bp sums then termKeepKey? b1.term else none
     | _, _ => none
   let main := (List.range F.blocks.size).filterMap fun L =>
     match plan.blocks[L]? with
@@ -196,6 +198,30 @@ def runLocal (p : Program) : Program :=
 /-- The `ProgPlan` under which `runLocal p` is validated. -/
 def localPlan (p : Program) : ProgPlan :=
   { funcs := (List.range p.funcs.size).toArray.map fun fi => (localOptPair p fi).2 }
+
+/-- Call summaries used by local optimization passes in `runProducer` and `versionOddFuncSimplifies`:
+skip whole-program `progSums` when the program has many or very large odd-entry dispatch candidates
+(e.g. large `--nat-cells` closures where `progSums` scans hundreds of functions per step). -/
+def boundedLocalSums (p : Program) : Array (Option CallSummary) :=
+  let cands := sumCandidates p
+  if cands.length ≤ 64 && cands.all fun (fi, _) =>
+      ((p.funcs[fi]?.map (·.blocks.size)).getD 0) ≤ 512 then
+    progSums p
+  else #[]
+
+/-- Validated single-function local optimization using precomputed call summaries `sums`:
+optimizes only function `fi`, validates with `checkFuncWithPlan` under `sums`, and checks
+only function `fi`'s shape and SSA (`checkFuncWf`). -/
+def runLocalAtWithSums (p : Program) (fi : FunId) (sums : Array (Option CallSummary)) : Program :=
+  match p.funcs[fi]? with
+  | none => p
+  | some F =>
+      if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then p
+      else match optimizeFuncWithPlan F sums with
+      | (_, none) => p
+      | (G, some _) =>
+          let cand : Program := { p with funcs := p.funcs.set! fi G }
+          if checkFuncWf cand fi then cand else p
 
 /-- Validated single-function local optimization: optimizes only function `fi` and
 keeps the tier `optimizeFuncWithPlan` validated with `checkFuncWithPlan` under the call summaries
@@ -365,28 +391,95 @@ def hotFuncOrder (funcs : Array Func) : List FunId :=
         if hot[fi]?.getD false then (fi :: hAcc, cAcc) else (hAcc, fi :: cAcc)
     hs.reverse ++ cs.reverse
 
-/-- Extended forward jump-block merge site finder: runs `findMergeJumpSite` first, and also
-allows merging larger sole-predecessor straight-line blocks (up to 256 stmts, zero code
-duplication since the target block is cleared to a dead stub) to expose cross-block forwarding
-and dead-store elimination on unrolled straight-line rounds. -/
+/-- Extended forward jump-block merge site finder in $O(B + S)$ time (precomputed `predCounts`
+and lazy single-pass register-use locations instead of $O(B^2 \cdot S)$ scans): finds the first
+site matching `findMergeJumpSite` (`≤ 64` stmts: sole-predecessor merges, multi-predecessor
+store-only/single-succ merges, and constant-arg threading into empty forward `.br` blocks), or
+falls back to the first larger sole-predecessor straight-line merge (`≤ 256` stmts, zero code
+duplication since the target block is cleared to a dead stub). -/
 def findMergeJumpSiteDriver (F : Func) : Option (Label × Label) :=
-  (findMergeJumpSite F).orElse fun _ =>
-    let preds := F.preds
-    (List.range F.blocks.size).findSome? fun a =>
-      match F.blocks[a]? with
-      | none => none
-      | some blkA =>
-          if blkA.cold then none
-          else match blkA.term with
-          | .jump { target := b, .. } =>
-              if preds[b]?.getD [] != [a] then none
-              else match F.blocks[b]? with
-              | none => none
-              | some blkB =>
-                  if blkA.body.size + blkB.body.size ≤ 256 && mergeJumpMode F a b == some true then
-                    some (a, b)
-                  else none
-          | _ => none
+  let n := F.blocks.size
+  if n ≤ 1 then none
+  else
+    let predCounts := F.predCounts
+    let edgesMono (a b : Label) (blkB : Block) : Bool :=
+      blkB.term.edges.all fun e => decide (e.target ≤ a) == decide (e.target ≤ b)
+    let needsUseMap : Bool :=
+      (List.range n).any fun a =>
+        match F.blocks[a]? with
+        | none => false
+        | some blkA =>
+            !blkA.cold &&
+            match blkA.term with
+            | .jump { target := b, args := jArgs } =>
+                a < b && b < n &&
+                match F.blocks[b]? with
+                | none => false
+                | some blkB =>
+                    !blkB.params.isEmpty &&
+                    jArgs.length == blkB.params.length &&
+                    blkA.body.size + blkB.body.size ≤ 256
+            | _ => false
+    -- `none`: unused; `some (some u)`: used only in block `u`; `some none`: used in ≥ 2 blocks.
+    let regUseLoc : Src.NatMap (Option Label) :=
+      if !needsUseMap then .leaf
+      else
+        let recUse (u : Label) (m : Src.NatMap (Option Label)) (x : VReg) :
+            Src.NatMap (Option Label) :=
+          match m.get? x with
+          | none => m.insert x (some u)
+          | some (some v) => if v == u then m else m.insert x none
+          | some none => m
+        (List.range n).foldl (init := .leaf) fun m u =>
+          match F.blocks[u]? with
+          | none => m
+          | some blk =>
+              let m1 := blk.body.foldl (init := m) fun acc s => s.uses.foldl (recUse u) acc
+              let m2 := blk.term.uses.foldl (recUse u) m1
+              blk.term.edgeUses.foldl (recUse u) m2
+    let paramsUnusedFast (ps : List VReg) : Bool :=
+      ps.isEmpty || ps.all fun p => (regUseLoc.get? p).isNone
+    let paramsLocalToFast (b : Label) (ps : List VReg) : Bool :=
+      ps.isEmpty || ps.all fun p =>
+        match regUseLoc.get? p with
+        | none => true
+        | some (some u) => u == b
+        | some none => false
+    let rec scan : Nat → Nat → Option (Label × Label) → Option (Label × Label)
+      | 0, _, pass2 => pass2
+      | fuel + 1, a, pass2 =>
+          if a ≥ n then pass2
+          else
+            let blkA := F.blocks[a]!
+            if blkA.cold then scan fuel (a + 1) pass2
+            else match blkA.term with
+            | .jump { target := b, args := jArgs } =>
+                if !(a < b) || b ≥ n then scan fuel (a + 1) pass2
+                else
+                  let blkB := F.blocks[b]!
+                  let totalBody := blkA.body.size + blkB.body.size
+                  if totalBody > 256 || jArgs.length != blkB.params.length || !edgesMono a b blkB then
+                    scan fuel (a + 1) pass2
+                  else if predCounts[b]! == 1 && paramsUnusedFast blkB.params then
+                    if totalBody ≤ 64 then some (a, b)
+                    else scan fuel (a + 1) (pass2.orElse fun _ => some (a, b))
+                  else if totalBody ≤ 64 then
+                    let multiCand :=
+                      (blkB.body.size ≤ 16 && blkB.term.edges.length ≤ 1) ||
+                      (blkB.body.isEmpty && !blkB.params.isEmpty &&
+                        jArgs.any (fun | .imm _ => true | .v _ => false) &&
+                        blkB.term.edges.all (fun e => decide (b < e.target)) &&
+                        match blkB.term with | .br .. => true | _ => false)
+                    if multiCand &&
+                       noDupRegs blkB.params &&
+                       paramsLocalToFast b blkB.params &&
+                       (mjSubstStmts? (blkB.params.zip jArgs) blkB.body.toList).isSome &&
+                       (mjSubstTerm? (blkB.params.zip jArgs) blkB.term).isSome then
+                      some (a, b)
+                    else scan fuel (a + 1) pass2
+                  else scan fuel (a + 1) pass2
+            | _ => scan fuel (a + 1) pass2
+    scan n 0 none
 
 def findNextMergeJumpFunc (doneFns : Src.NatSet) (p : Program) : Option FunId :=
   (hotFuncOrder p.funcs).findSome? fun fi =>
@@ -599,11 +692,12 @@ is smaller than the dispatch (`oddParams.length + 1`) plus the hot cost of the u
 after the same cleanup (all blocks of the slow copy are cold). -/
 def versionOddFuncSimplifies (funcs : Array Func) (fi : FunId) (oddParams : List VReg) : Bool :=
   let p : Program := { funcs, main := 0 }
+  let sums := boundedLocalSums p
   match versionOddFuncSite p fi oddParams with
   | none => false
   | some q =>
-      hotCostAt (mergeJumpAt (runLocalAt q fi) fi) fi <
-        hotCostAt (mergeJumpAt (runLocalAt p fi) fi) fi + oddParams.length + 1
+      hotCostAt (mergeJumpOnlyAt (runLocalAtWithSums q fi sums) fi) fi <
+        hotCostAt (mergeJumpOnlyAt (runLocalAtWithSums p fi sums) fi) fi + oddParams.length + 1
 
 /-- The first function outside `doneFns` (hot-reachable functions first) with an odd-entry
 versioning site (`findVersionOddFuncSiteIn`) whose version simplifies its fast copy
@@ -806,6 +900,666 @@ def run (p : Program) (deny : CopyDeny := .leaf) : Program :=
   let p8 := sinkLoadPassLoop sinkLoadPassFuel .leaf p7
   let p9 := loopStages p8
   postLoopStages (sameFuncs p8 p9) p9
+
+/-! ## Parallel producer driver (`Lir.Opt.runProducer`)
+
+Untrusted parallel counterpart of `Lir.Opt.run` (mirroring `Xv.Alloc.runProducer` beside
+`Xv.Alloc.run`): keeps `Lir.Opt.run` intact for `Lir.Proof.Opt.Sim` while running independent
+per-function passes across cores via `Task.spawn` (largest-function-first LPT scheduling to
+minimize the Amdahl's-law tail), hoisting capped call summaries (`boundedLocalSums`) once per
+pass, batching forward jump coalescing in a single $O(B + S)$ sweep, and avoiding duplicate
+`runLocalAt` / `checkFuncWf` / `checkProgramWithPlan` cycles. Every individual transformation
+is still gated by the exact same trusted checkers (`checkFuncWithPlan`, `checkFuncWf`, and the
+proved site steps). -/
+
+/-- Parallel map over function indices `fis`, spawning tasks in descending `blocks.size` order
+(LPT scheduling so giant functions launch first on worker threads) while returning results in
+exact `fis` order. -/
+private def parMapFuncsLpt {β : Type} (funcs : Array Func) (fis : Array FunId) (f : FunId → β) :
+    Array β :=
+  if fis.size < 2 then fis.map f
+  else
+    let order := fis.toList.mergeSort fun a b =>
+      (funcs[a]?.map (·.blocks.size)).getD 0 ≥ (funcs[b]?.map (·.blocks.size)).getD 0
+    let taskMap : Src.NatMap (Task β) :=
+      order.foldl (init := .leaf) fun m fi => m.insert fi (Task.spawn fun _ => f fi)
+    fis.map fun fi =>
+      match taskMap.get? fi with
+      | some t => t.get
+      | none => f fi
+
+/-- Updating function `fi` from `F` to `G` cannot change `boundedLocalSums` (whose `progSums`
+only inspects functions with `oddDispatchIdxs`) when `G == F` or neither has an odd-entry
+dispatch. -/
+private def sumsUnaffectedBy (F G : Func) : Bool :=
+  G == F || ((oddDispatchIdxs F).isNone && (oddDispatchIdxs G).isNone)
+
+/-- Speculative parallel per-function pass over duplicate-free `fis` in deterministic order,
+spawning tasks largest-first (LPT) and skipping redundant `boundedLocalSums` recomputations
+whenever `sums0` is empty or the updated function has no odd-entry dispatch. -/
+private def specPassProducer
+    (step : Program → Array (Option CallSummary) → FunId → Program)
+    (fis : List FunId) (p : Program) : Program :=
+  match fis with
+  | [] => p
+  | [fi] => step p (boundedLocalSums p) fi
+  | _ =>
+      let sums0 := boundedLocalSums p
+      let spawnOrder := fis.mergeSort fun a b =>
+        (p.funcs[a]?.map (·.blocks.size)).getD 0 ≥ (p.funcs[b]?.map (·.blocks.size)).getD 0
+      let taskMap : Src.NatMap (Task Program) :=
+        spawnOrder.foldl (init := .leaf) fun m fi =>
+          m.insert fi (Task.spawn fun _ => step p sums0 fi)
+      let updateSums (q' : Program) (oldF newF : Func) (curSums : Array (Option CallSummary))
+          (curMatch : Bool) : Array (Option CallSummary) × Bool :=
+        if sums0.isEmpty || sumsUnaffectedBy oldF newF then (curSums, curMatch)
+        else
+          let s' := boundedLocalSums q'
+          (s', s' == sums0)
+      (fis.foldl (init := (p, sums0, true)) fun (q, curSums, sumsMatch) fi =>
+        let runFresh : Unit → Program × Array (Option CallSummary) × Bool := fun _ =>
+          let r := step q curSums fi
+          match q.funcs[fi]?, r.funcs[fi]? with
+          | some oldF, some newF =>
+              let (s', m') := updateSums r oldF newF curSums sumsMatch
+              (r, s', m')
+          | _, _ =>
+              if sums0.isEmpty then (r, curSums, true)
+              else let s' := boundedLocalSums r; (r, s', s' == sums0)
+        match taskMap.get? fi with
+        | none => runFresh ()
+        | some t =>
+            if sumsMatch && q.funcs[fi]? == p.funcs[fi]? then
+              let r0 := t.get
+              match q.funcs[fi]?, r0.funcs[fi]? with
+              | some oldF, some G =>
+                  if r0.funcs.size == p.funcs.size then
+                    if oldF == G then (q, curSums, sumsMatch)
+                    else
+                      let q' := { q with funcs := q.funcs.set! fi G }
+                      let (s', m') := updateSums q' oldF G curSums sumsMatch
+                      (q', s', m')
+                  else runFresh ()
+              | _, _ => runFresh ()
+            else runFresh ()).1
+
+/-- Single-pass / incremental forward jump-block coalescing in $O(B + S)$ time (maintaining
+`predCounts` and `regUseLoc` incrementally instead of re-scanning the entire function up to
+`mergeJumpFuel` times): performs only valid `mergeJumpMode` sole-predecessor (`≤ 64`, then
+`≤ 256`) and multi-predecessor (`≤ 64` def-free / constant-arg `.br` threading) merges. -/
+private def mergeJumpFuncBatch (fuel : Nat) (F : Func) : Func :=
+  let n := F.blocks.size
+  if n ≤ 1 || fuel == 0 then F
+  else
+    let hasCandJump := F.blocks.any fun blk =>
+      !blk.cold && match blk.term with | .jump _ => true | _ => false
+    if !hasCandJump then F
+    else
+      let predCounts0 := F.predCounts
+      let needsUseMap : Bool :=
+        (List.range n).any fun a =>
+          match F.blocks[a]? with
+          | none => false
+          | some blkA =>
+              !blkA.cold &&
+              match blkA.term with
+              | .jump { target := b, args := jArgs } =>
+                  a < b && b < n &&
+                  match F.blocks[b]? with
+                  | none => false
+                  | some blkB =>
+                      !blkB.params.isEmpty &&
+                      jArgs.length == blkB.params.length &&
+                      blkA.body.size + blkB.body.size ≤ 256
+              | _ => false
+      let regUseLoc : Src.NatMap (Option Label) :=
+        if !needsUseMap then .leaf
+        else
+          let recUse (u : Label) (m : Src.NatMap (Option Label)) (x : VReg) :
+              Src.NatMap (Option Label) :=
+            match m.get? x with
+            | none => m.insert x (some u)
+            | some (some v) => if v == u then m else m.insert x none
+            | some none => m
+          (List.range n).foldl (init := .leaf) fun m u =>
+            match F.blocks[u]? with
+            | none => m
+            | some blk =>
+                let m1 := blk.body.foldl (init := m) fun acc s => s.uses.foldl (recUse u) acc
+                let m2 := blk.term.uses.foldl (recUse u) m1
+                blk.term.edgeUses.foldl (recUse u) m2
+      let paramsUnusedFast (ps : List VReg) : Bool :=
+        ps.isEmpty || ps.all fun p => (regUseLoc.get? p).isNone
+      let paramsLocalToFast (b : Label) (ps : List VReg) : Bool :=
+        ps.isEmpty || ps.all fun p =>
+          match regUseLoc.get? p with
+          | none => true
+          | some (some u) => u == b
+          | some none => false
+      let edgesMono (a b : Label) (blkB : Block) : Bool :=
+        blkB.term.edges.all fun e => decide (e.target ≤ a) == decide (e.target ≤ b)
+      let rec mergeFrom (bodyLimit : Nat) (allowMulti : Bool) (a : Label) :
+          Nat → Array Block → Array Nat → Array Bool → Bool →
+          Nat × Array Block × Array Nat × Array Bool × Bool
+        | 0, bs, pcs, dead, ch => (0, bs, pcs, dead, ch)
+        | rem + 1, bs, pcs, dead, ch =>
+            if dead[a]! then (rem + 1, bs, pcs, dead, ch)
+            else
+              let blkA := bs[a]!
+              if blkA.cold then (rem + 1, bs, pcs, dead, ch)
+              else match blkA.term with
+              | .jump { target := b, args := jArgs } =>
+                  if !(a < b) || b ≥ n || dead[b]! then (rem + 1, bs, pcs, dead, ch)
+                  else
+                    let blkB := bs[b]!
+                    let totalBody := blkA.body.size + blkB.body.size
+                    if totalBody > bodyLimit || jArgs.length != blkB.params.length || !edgesMono a b blkB then
+                      (rem + 1, bs, pcs, dead, ch)
+                    else if pcs[b]! == 1 && paramsUnusedFast blkB.params then
+                      let merged : Block :=
+                        { blkA with body := blkA.body ++ blkB.body, term := blkB.term }
+                      let bs' := (bs.set! a merged).set! b deadTrapBlock
+                      let pcs' := pcs.set! b 0
+                      let dead' := dead.set! b true
+                      mergeFrom bodyLimit allowMulti a rem bs' pcs' dead' true
+                    else if allowMulti && totalBody ≤ 64 then
+                      let multiCand :=
+                        (blkB.body.size ≤ 16 && blkB.term.edges.length ≤ 1) ||
+                        (blkB.body.isEmpty && !blkB.params.isEmpty &&
+                          jArgs.any (fun | .imm _ => true | .v _ => false) &&
+                          blkB.term.edges.all (fun e => decide (b < e.target)) &&
+                          match blkB.term with | .br .. => true | _ => false)
+                      if multiCand && noDupRegs blkB.params && paramsLocalToFast b blkB.params then
+                        let sub := blkB.params.zip jArgs
+                        match mjSubstStmts? sub blkB.body.toList, mjSubstTerm? sub blkB.term with
+                        | some body', some term' =>
+                            let merged : Block :=
+                              { blkA with body := blkA.body ++ body'.toArray, term := term' }
+                            let bs' := bs.set! a merged
+                            let pcs1 := pcs.modify b (· - 1)
+                            let pcs' := term'.edges.foldl (init := pcs1) fun acc e =>
+                              if e.target < acc.size then acc.modify e.target (· + 1) else acc
+                            mergeFrom bodyLimit allowMulti a rem bs' pcs' dead true
+                        | _, _ => (rem + 1, bs, pcs, dead, ch)
+                      else (rem + 1, bs, pcs, dead, ch)
+                    else (rem + 1, bs, pcs, dead, ch)
+              | _ => (rem + 1, bs, pcs, dead, ch)
+      let rec sweepRev (bodyLimit : Nat) (allowMulti : Bool) :
+          Nat → Nat → Array Block → Array Nat → Array Bool → Bool →
+          Nat × Array Block × Array Nat × Array Bool × Bool
+        | 0, rem, bs, pcs, dead, ch => (rem, bs, pcs, dead, ch)
+        | i + 1, rem, bs, pcs, dead, ch =>
+            if rem == 0 then (0, bs, pcs, dead, ch)
+            else
+              let (rem', bs', pcs', dead', ch') := mergeFrom bodyLimit allowMulti i rem bs pcs dead ch
+              sweepRev bodyLimit allowMulti i rem' bs' pcs' dead' ch'
+      let (rem1, bs1, pcs1, dead1, ch1) :=
+        sweepRev 64 true n fuel F.blocks predCounts0 (Array.replicate n false) false
+      let (_, bs2, _, _, ch2) :=
+        if rem1 == 0 then (0, bs1, pcs1, dead1, ch1)
+        else sweepRev 256 false n rem1 bs1 pcs1 dead1 ch1
+      if ch2 then { F with blocks := bs2 } else F
+
+/-- Producer single-function unreachable-block pruning: validates `F → pruneUnreachable F`
+directly with `checkFuncWithPlan` (avoiding `checkProgramWithPlan`'s $O(|p|)$ deep equality
+over all untouched functions). -/
+private def runPruneAtProducer (p : Program) (fi : FunId) : Program :=
+  match p.funcs[fi]? with
+  | none => p
+  | some F =>
+      if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then p
+      else
+        let G := pruneUnreachable F
+        if G == F then p
+        else
+          let cand : Program := { p with funcs := p.funcs.set! fi G }
+          if checkFuncWf cand fi && checkFuncWithPlan F G (inferFuncPlan F G) then cand else p
+
+/-- Producer single-function VReg compaction validating directly with `checkFuncWithPlan`. -/
+private def runCompactAtProducer (p : Program) (fi : FunId) : Program :=
+  match p.funcs[fi]? with
+  | none => p
+  | some F =>
+      if F.defBound ≤ 2048 then p
+      else
+        let G := compactVRegs F
+        if G == F then p
+        else
+          let cand : Program := { p with funcs := p.funcs.set! fi G }
+          if checkFuncWf cand fi && checkFuncWithPlan F G (inferFuncPlan F G) then cand else p
+
+/-- Producer local pipeline matching `optimizeFuncWithPlan`, skipping the redundant second
+`gvnFunc` when `F1 == F && F2 == F1` and the redundant `gvnFunc F2p` fallback when `F2p == F2`. -/
+private def optimizeFuncWithPlanProducer (F : Func) (sums : Array (Option CallSummary) := #[]) :
+    Func × Option FuncPlan :=
+  let F1 := gvnFunc F (sums := sums)
+  let F2 := licmFunc F1
+  let F3 := if F2 == F1 && F1 == F then F1 else gvnFunc F2 (sums := sums)
+  let G := hoistLargeConstsFunc F3
+  if G == F then (F, none)
+  else
+    let plG := inferFuncPlan F G sums
+    if checkFuncWithPlan F G plG sums then (G, some plG)
+    else match repairFullWithPlan F sums repairRounds [] G plG with
+    | some (Gk, plK) => (Gk, some plK)
+    | none =>
+      let F2p := licmPureFunc F1
+      let Gp :=
+        if F2p == F2 then G
+        else if F2p == F1 && F1 == F then hoistLargeConstsFunc F1
+        else hoistLargeConstsFunc (gvnFunc F2p (sums := sums))
+      if Gp != G && Gp != F && Gp != F1 then
+        let plP := inferFuncPlan F Gp sums
+        if checkFuncWithPlan F Gp plP sums then (Gp, some plP)
+        else
+          let pl1 := inferFuncPlan F F1 sums
+          if F1 != F && checkFuncWithPlan F F1 pl1 sums then (F1, some pl1)
+          else pruneFuncWithPlan F sums
+      else if F1 != G then
+        let pl1 := inferFuncPlan F F1 sums
+        if F1 != F && checkFuncWithPlan F F1 pl1 sums then (F1, some pl1)
+        else pruneFuncWithPlan F sums
+      else pruneFuncWithPlan F sums
+
+/-- Producer single-function local optimization with hoisted summaries `sums`. -/
+private def runLocalAtWithSumsProducer (p : Program) (fi : FunId)
+    (sums : Array (Option CallSummary)) : Program × Bool :=
+  match p.funcs[fi]? with
+  | none => (p, false)
+  | some F =>
+      if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then (p, false)
+      else match optimizeFuncWithPlanProducer F sums with
+      | (_, none) => (p, false)
+      | (G, some _) =>
+          let cand : Program := { p with funcs := p.funcs.set! fi G }
+          if checkFuncWf cand fi then (cand, true) else (p, false)
+
+/-- Producer jump-only coalescing using single-pass `mergeJumpFuncBatch` and
+`runPruneAtProducer`. Returns `(p', changed)` with `p'` guaranteed well-formed if changed. -/
+private def mergeJumpOnlyAtProducer (p : Program) (fi : FunId) : Program × Bool :=
+  match p.funcs[fi]? with
+  | none => (p, false)
+  | some F =>
+      let F0 := mergeJumpFuncBatch mergeJumpFuel F
+      if F0 == F then (p, false)
+      else
+        let q0 : Program := { p with funcs := p.funcs.set! fi F0 }
+        let q1 := if checkFuncWf q0 fi then q0 else splitCriticalEdgesAt q0 fi
+        let q2 := runPruneAtProducer q1 fi
+        if q2 != q1 then (q2, true)
+        else if checkFuncWf q2 fi then (q2, true)
+        else (p, false)
+
+/-- Single-`runLocalAtWithSumsProducer` cleanup after a structural rewrite at `fi`: batch-coalesce
+ready forward jump chains in $O(B + S)$, run ONE validated `runLocalAtWithSumsProducer` with
+hoisted `sums`, coalesce newly exposed jump chains & prune dead stubs via
+`mergeJumpOnlyAtProducer`, and gate on `checkFuncWf` without redundant re-checks. -/
+def cleanupAtProducer (p : Program) (sums : Array (Option CallSummary)) (fi : FunId) : Program :=
+  match p.funcs[fi]? with
+  | none => p
+  | some F =>
+      let F0 := mergeJumpFuncBatch mergeJumpFuel F
+      let (q0', needWf0) : Program × Bool :=
+        if F0 == F then (p, false)
+        else
+          let q0 : Program := { p with funcs := p.funcs.set! fi F0 }
+          if checkFuncWf q0 fi then (q0, false)
+          else (splitCriticalEdgesAt q0 fi, true)
+      let (q1, ch1) := runLocalAtWithSumsProducer q0' fi sums
+      let (q2, ch2) := mergeJumpOnlyAtProducer q1 fi
+      if ch1 || ch2 || !needWf0 then q2
+      else if checkFuncWf q2 fi then q2 else p
+
+/-- Parallel validated per-function local optimization (`runLocal` counterpart) with LPT
+largest-first task spawning. -/
+def runLocalProducer (p : Program) : Program :=
+  let sums := boundedLocalSums p
+  let newFuncs := parMapFuncsLpt p.funcs (List.range p.funcs.size).toArray fun fi =>
+    match p.funcs[fi]? with
+    | none => default
+    | some F =>
+        if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then F
+        else match optimizeFuncWithPlanProducer F sums with
+        | (_, none) => F
+        | (G, some _) =>
+            if (G.checkShape p fi).toBool && (G.checkSsa fi).toBool then G else F
+  { p with funcs := newFuncs }
+
+/-- Single-`runLocalAtWithSumsProducer` slow-exit step at `fi`: checks `checkFuncWf` before
+cleanup and defers `inferFuncPlan F G` + `checkFuncWithPlan F G` until cleanup actually lowers
+`hotCostAt`, avoiding wasted plan inference on functions whose hot cost does not improve. -/
+def slowExitStepProducer (p : Program) (sums : Array (Option CallSummary)) (fi : FunId) : Program :=
+  match p.funcs[fi]? with
+  | none => p
+  | some F =>
+      if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then p
+      else match slowExitFunc F with
+        | none => p
+        | some G =>
+            if G.blocks.size > maxLocalOptBlocks then p
+            else
+              let cand : Program := { p with funcs := p.funcs.set! fi G }
+              if !checkFuncWf cand fi then p
+              else
+                let r := cleanupAtProducer cand sums fi
+                if r == cand || !(hotCostAt r fi < hotCostAt p fi) then p
+                else if checkFuncWithPlan F G (inferFuncPlan F G) then r else p
+
+/-- Parallel slow-exit pass across all non-trivial functions within `maxLocalOptBlocks`. -/
+def slowExitPassProducer (p : Program) : Program :=
+  let fis := (List.range p.funcs.size).filter fun fi =>
+    match p.funcs[fi]? with
+    | some F => !isTrivialStub F && F.blocks.size ≤ maxLocalOptBlocks
+    | none => false
+  specPassProducer slowExitStepProducer fis p
+
+/-- Single-function forward jump coalescing with hoisted `sums` (single-pass batch merge + one
+`runLocalAtWithSumsProducer`). -/
+def mergeJumpAtProducer (p : Program) (sums : Array (Option CallSummary)) (fi : FunId) : Program :=
+  match p.funcs[fi]? with
+  | none => p
+  | some F =>
+      let F0 := mergeJumpFuncBatch mergeJumpFuel F
+      if F0 == F then p
+      else
+        let q0 : Program := { p with funcs := p.funcs.set! fi F0 }
+        let (q1, needWf1) := if checkFuncWf q0 fi then (q0, false) else (splitCriticalEdgesAt q0 fi, true)
+        let (q2, ch2) := runLocalAtWithSumsProducer q1 fi sums
+        let (q3, ch3) := mergeJumpOnlyAtProducer q2 fi
+        if ch2 || ch3 || !needWf1 then q3
+        else if checkFuncWf q3 fi then q3 else p
+
+/-- Parallel forward jump coalescing pass (`mergeJumpPassLoop` counterpart): scans candidate
+functions once in `hotFuncOrder` and optimizes up to `fuel` of them in parallel. -/
+def mergeJumpPassProducer (fuel : Nat) (doneFns : Src.NatSet) (p : Program) : Program :=
+  let fis := ((hotFuncOrder p.funcs).filter fun fi =>
+    !doneFns.contains fi &&
+      match p.funcs[fi]? with
+      | some F => F.blocks.size ≤ 2000 && (findMergeJumpSiteDriver F).isSome
+      | none => false).take fuel
+  specPassProducer mergeJumpAtProducer fis p
+
+/-- Parallel odd-fixnum entry function versioning pass (`versionOddFuncLoop` counterpart):
+evaluates all candidate functions in parallel (LPT order) with hoisted `sums` and one cleanup
+cycle, retaining up to `fuel` functions whose hot cost strictly improves. -/
+def versionOddFuncPassProducer (fuel : Nat) (p : Program) : Program :=
+  let cands : List (FunId × List Lir.VReg) :=
+    (hotFuncOrder p.funcs).filterMap fun fi =>
+      match p.funcs[fi]? with
+      | none => none
+      | some F => (findVersionOddFuncSiteIn p fi F).map (fi, ·)
+  if cands.isEmpty || fuel == 0 then p
+  else
+    let sums0 := boundedLocalSums p
+    let evalCand (q : Program) (sums : Array (Option CallSummary)) (fi : FunId)
+        (oddParams : List Lir.VReg) : Option Func :=
+      let (q1, ch) := acceptFuncStep q fi (versionOddFuncSite q fi oddParams)
+      if !ch then none
+      else
+        let q2 := cleanupAtProducer q1 sums fi
+        if checkFuncWf q2 fi && hotCostAt q2 fi < hotCostAt q fi + oddParams.length + 1 then
+          q2.funcs[fi]?
+        else none
+    let spawnOrder := cands.mergeSort fun a b =>
+      (p.funcs[a.1]?.map (·.blocks.size)).getD 0 ≥ (p.funcs[b.1]?.map (·.blocks.size)).getD 0
+    let taskMap : Src.NatMap (Task (Option Func)) :=
+      spawnOrder.foldl (init := .leaf) fun m (fi, ps) =>
+        m.insert fi (Task.spawn fun _ => evalCand p sums0 fi ps)
+    (cands.foldl (init := (p, fuel, sums0, true)) fun (q, rem, curSums, sumsMatch) (fi, ps) =>
+      if rem == 0 then (q, 0, curSums, sumsMatch)
+      else
+        let res? :=
+          match taskMap.get? fi with
+          | some t =>
+              if sumsMatch && q.funcs[fi]? == p.funcs[fi]? then t.get
+              else evalCand q curSums fi ps
+          | none => evalCand q curSums fi ps
+        match res? with
+        | some G =>
+            let q' := { q with funcs := q.funcs.set! fi G }
+            let (s', m') :=
+              if sums0.isEmpty then (curSums, true)
+              else
+                let s := boundedLocalSums q'
+                (s, s == sums0)
+            (q', rem - 1, s', m')
+        | none => (q, rem, curSums, sumsMatch)).1
+
+/-- Bounded tail-helper inlining with hoisted `boundedLocalSums` and single-local cleanup. -/
+def inlineTailLoopProducer (deny : CopyDeny) : Nat → Program → Program
+  | 0, p => p
+  | fuel + 1, p =>
+      match findNextTailHelperSite p deny with
+      | none => p
+      | some (fi, blk) =>
+          let (p1, ch) := acceptFuncStep p fi (inlineTailSite p fi blk)
+          if ch then inlineTailLoopProducer deny fuel (cleanupAtProducer p1 (boundedLocalSums p1) fi)
+          else p
+
+/-- Bounded helper-call inlining with hoisted `boundedLocalSums` and single-local cleanup. -/
+def inlineHelpersLoopProducer (deny : CopyDeny) : Nat → Program → Program
+  | 0, p => p
+  | fuel + 1, p =>
+      match findNextHelperSite p deny with
+      | none => p
+      | some (fi, blk, pos) =>
+          let (p1, ch) := acceptFuncStep p fi (inlineCallSite p fi blk pos)
+          if ch then inlineHelpersLoopProducer deny fuel (cleanupAtProducer p1 (boundedLocalSums p1) fi)
+          else p
+
+/-- Self-tail-call-to-loop conversion at `fi` with hoisted `sums` and single-local cleanup. -/
+def tailLoopAtProducer (p : Program) (sums : Array (Option CallSummary)) (fi : FunId) : Program :=
+  match p.funcs[fi]? with
+  | none => p
+  | some F =>
+      if isTrivialStub F || 2 * F.blocks.size > maxLocalOptBlocks then p
+      else match tailLoopFunc F fi with
+        | none => p
+        | some G =>
+            let cand : Program := { p with funcs := p.funcs.set! fi G }
+            if checkFuncWf cand fi && checkFuncWithPlan F G (inferFuncPlan F G) #[] (some fi) then
+              cleanupAtProducer cand sums fi
+            else p
+
+/-- Parallel self-tail-call-to-loop pass across all eligible functions. -/
+def tailLoopPassProducer (p : Program) : Program :=
+  let fis := (List.range p.funcs.size).filter fun fi =>
+    match p.funcs[fi]? with
+    | some F => !isTrivialStub F && 2 * F.blocks.size ≤ maxLocalOptBlocks
+    | none => false
+  specPassProducer tailLoopAtProducer fis p
+
+/-- Parallel odd-fixnum loop versioning pass (`versionOddLoop` counterpart). -/
+def versionOddLoopProducer (fuel : Nat) (p : Program) : Program :=
+  let fis := ((hotFuncOrder p.funcs).filter fun fi =>
+    match p.funcs[fi]? with
+    | some F => (findVersionOddLoopSite F).isSome
+    | none => false).take fuel
+  let step (q : Program) (sums : Array (Option CallSummary)) (fi : FunId) : Program :=
+    match q.funcs[fi]? >>= findVersionOddLoopSite with
+    | none => q
+    | some (h, idxs, outers) =>
+        let (q1, ch) := acceptFuncStep q fi (versionOddLoopSite q fi h idxs outers)
+        if ch then cleanupAtProducer q1 sums fi else q
+  specPassProducer step fis p
+
+private def ifConvDiamondStepProducer (p : Program) (sums : Array (Option CallSummary))
+    (fi : FunId) (b : Label) : Program × Bool :=
+  match ifConvDiamondSite p fi b with
+  | none => (p, false)
+  | some q0 =>
+      let q1 := runPruneAtProducer (ifConvFuncLoop ifConvFuel q0 fi) fi
+      let (q1m, _) := mergeJumpOnlyAtProducer q1 fi
+      let (q1l, _) := runLocalAtWithSumsProducer q1m fi sums
+      let (q1m2, _) := mergeJumpOnlyAtProducer q1l fi
+      let q2 := runCompactAtProducer q1m2 fi
+      if checkFuncWf q2 fi then (q2, true) else (p, false)
+
+private def ifConvFuncStepsProducer (fuel : Nat) (p : Program) (sums : Array (Option CallSummary))
+    (fi : FunId) : Program × Nat :=
+  let rec go : Nat → Nat → Program → Program × Nat
+    | 0, used, q => (q, used)
+    | f + 1, used, q =>
+        match q.funcs[fi]? with
+        | none => (q, used)
+        | some F =>
+            match findIfConvDiamondSite F with
+            | none => (q, used)
+            | some b =>
+                let (q', ch) := ifConvDiamondStepProducer q sums fi b
+                if ch then go f (used + 1) q' else (q, used + 1)
+  go fuel 0 p
+
+/-- Parallel branchless diamond if-conversion pass (`ifConvLoop` counterpart) with LPT
+spawning and cached summary tracking. -/
+def ifConvLoopProducer (fuel : Nat) (p : Program) : Program :=
+  let fis := (hotFuncOrder p.funcs).filter fun fi =>
+    match p.funcs[fi]? with
+    | some F => (findIfConvDiamondSite F).isSome
+    | none => false
+  if fis.isEmpty || fuel == 0 then p
+  else
+    let sums0 := boundedLocalSums p
+    let spawnOrder := fis.mergeSort fun a b =>
+      (p.funcs[a]?.map (·.blocks.size)).getD 0 ≥ (p.funcs[b]?.map (·.blocks.size)).getD 0
+    let taskMap : Src.NatMap (Task (Program × Nat)) :=
+      spawnOrder.foldl (init := .leaf) fun m fi =>
+        m.insert fi (Task.spawn fun _ => ifConvFuncStepsProducer fuel p sums0 fi)
+    let updateSums (q' : Program) (oldF newF : Func) (curSums : Array (Option CallSummary))
+        (curMatch : Bool) : Array (Option CallSummary) × Bool :=
+      if sums0.isEmpty || sumsUnaffectedBy oldF newF then (curSums, curMatch)
+      else
+        let s' := boundedLocalSums q'
+        (s', s' == sums0)
+    (fis.foldl (init := (p, fuel, sums0, true)) fun (q, rem, curSums, sumsMatch) fi =>
+      if rem == 0 then (q, 0, curSums, sumsMatch)
+      else
+        let runSeq : Unit → Program × Nat × Array (Option CallSummary) × Bool := fun _ =>
+          let (r, used) := ifConvFuncStepsProducer rem q curSums fi
+          match q.funcs[fi]?, r.funcs[fi]? with
+          | some oldF, some newF =>
+              let (s', m') := updateSums r oldF newF curSums sumsMatch
+              (r, rem - used, s', m')
+          | _, _ =>
+              if sums0.isEmpty then (r, rem - used, curSums, true)
+              else let s' := boundedLocalSums r; (r, rem - used, s', s' == sums0)
+        match taskMap.get? fi with
+        | none => runSeq ()
+        | some t =>
+            if sumsMatch && q.funcs[fi]? == p.funcs[fi]? then
+              let (r0, used) := t.get
+              if used ≤ rem then
+                match q.funcs[fi]?, r0.funcs[fi]? with
+                | some oldF, some G =>
+                    if r0.funcs.size == p.funcs.size then
+                      if oldF == G then (q, rem - used, curSums, sumsMatch)
+                      else
+                        let q' := { q with funcs := q.funcs.set! fi G }
+                        let (s', m') := updateSums q' oldF G curSums sumsMatch
+                        (q', rem - used, s', m')
+                    else runSeq ()
+                | _, _ => runSeq ()
+              else runSeq ()
+            else runSeq ()).1
+
+/-- Bounded self-recursive peeling with hoisted `boundedLocalSums` and single-local cleanup. -/
+def inlineSelfLoopProducer : Nat → Src.NatMap Nat → Program → Program
+  | 0, _, p => p
+  | fuel + 1, counts, p =>
+      match findNextSelfSite counts p with
+      | none => p
+      | some (fi, blk, pos) =>
+          let (p1, ch) := acceptFuncStep p fi (inlineCallSite p fi blk pos)
+          if ch then
+            let sums := boundedLocalSums p1
+            let q := slowExitStepProducer (cleanupAtProducer p1 sums fi) sums fi
+            let counts' := counts.insert fi (counts.getD fi 0 + 1)
+            inlineSelfLoopProducer fuel counts' q
+          else p
+
+/-- Parallel bounded hot-loop unrolling pass (`unrollLoop` counterpart). -/
+def unrollLoopProducer (fuel : Nat) (doneFns : Src.NatSet) (p : Program) : Program :=
+  let fis := ((hotFuncOrder p.funcs).filter fun fi =>
+    !doneFns.contains fi &&
+      match p.funcs[fi]? with
+      | some F => (findUnrollLoopSite F).isSome
+      | none => false).take fuel
+  let step (q : Program) (sums : Array (Option CallSummary)) (fi : FunId) : Program :=
+    match q.funcs[fi]? >>= findUnrollLoopSite with
+    | none => q
+    | some (h, U) =>
+        if 1 ≤ U && U ≤ 4 then
+          let (q1, ch) := acceptFuncStep q fi (unrollLoopSite q fi h U)
+          if ch then cleanupAtProducer q1 sums fi else q
+        else q
+  specPassProducer step fis p
+
+/-- Single-function dead-load sinking with hoisted `sums`. -/
+def sinkLoadAtProducer (p : Program) (sums : Array (Option CallSummary)) (fi : FunId) : Program :=
+  let q0 := sinkLoadFuncLoop sinkLoadFuel p fi
+  if q0 == p then p
+  else
+    let (q1, ch1) := runLocalAtWithSumsProducer q0 fi sums
+    let (q2, ch2) := mergeJumpOnlyAtProducer q1 fi
+    if ch1 || ch2 then q2
+    else if checkFuncWf q2 fi then q2 else p
+
+/-- Parallel dead-load sinking pass (`sinkLoadPassLoop` counterpart). -/
+def sinkLoadPassProducer (fuel : Nat) (p : Program) : Program :=
+  let fis := ((hotFuncOrder p.funcs).filter fun fi =>
+    match p.funcs[fi]? with
+    | some F => F.blocks.size ≤ 1000 && (findSinkLoadSite F).isSome
+    | none => false).take fuel
+  specPassProducer sinkLoadAtProducer fis p
+
+/-- Parallel validated loop versioning (`runLoopVersion` counterpart) with LPT spawning. Each
+accepted function already passed `checkFuncWithPlan`, `checkShape`, and `checkSsa` in
+`loopVersionPair`. -/
+def runLoopVersionProducer (p : Program) : Program :=
+  let newFuncs := parMapFuncsLpt p.funcs (List.range p.funcs.size).toArray fun fi =>
+    (loopVersionPair p fi).1
+  { p with funcs := newFuncs }
+
+/-- Parallel validated 4× loop strip-mining (`runStripMine` counterpart) with LPT spawning. Each
+accepted function already passed `checkFuncWithPlan`, `checkShape`, and `checkSsa` in
+`stripMinePair`. -/
+def runStripMineProducer (p : Program) : Program :=
+  let newFuncs := parMapFuncsLpt p.funcs (List.range p.funcs.size).toArray fun fi =>
+    (stripMinePair p fi).1
+  { p with funcs := newFuncs }
+
+/-- Parallel loop versioning followed by jump coalescing on changed functions. -/
+def loopStagesProducer (p : Program) : Program :=
+  let q := runLoopVersionProducer p
+  mergeJumpPassProducer mergeJumpPassFuel (sameFuncs p q) q
+
+/-- Parallel post-versioning strip-mining, unrolling, and straight-line block coalescing. -/
+def postLoopStagesProducer (unchanged : Src.NatSet) (p : Program) : Program :=
+  let q0 := stripMine4Program p
+  let q1 := unrollLoopProducer postUnrollFuel (unionNatSets unchanged (diffFuncs p q0)) q0
+  let q2 := runStripMineProducer q1
+  mergeJumpPassProducer mergeJumpPassFuel (sameFuncs p q2) q2
+
+/-- Parallel validated Lir SSA + structural optimizer for the uncertified producer path
+(`Recheck.NatCells.produceObject`): runs the same 13 stages as `Lir.Opt.run` with per-function
+`Task.spawn` parallelism (largest-first LPT scheduling), hoisted capped call summaries
+(`boundedLocalSums`), single-pass $O(B + S)$ jump coalescing, and single-local cleanup, with
+every transformation validated by `checkFuncWithPlan`, `checkFuncWf`, and the proved site steps. -/
+def runProducer (p : Program) (deny : CopyDeny := .leaf) : Program :=
+  let p1 := runLocalProducer p
+  let p1s := slowExitPassProducer p1
+  let p1m := mergeJumpPassProducer mergeJumpPassFuel .leaf p1s
+  let p1v := versionOddFuncPassProducer versionOddFuncFuel p1m
+  let p2 := inlineTailLoopProducer deny tailInlineFuel p1v
+  let p3 := inlineHelpersLoopProducer deny helperInlineFuel p2
+  let p3t := tailLoopPassProducer p3
+  let p4 := versionOddLoopProducer versionOddFuel p3t
+  let p5 := ifConvLoopProducer ifConvFuel p4
+  let p6 := inlineSelfLoopProducer selfInlineFuel .leaf p5
+  let p7 := unrollLoopProducer unrollFuel .leaf p6
+  let p8 := sinkLoadPassProducer sinkLoadPassFuel p7
+  let p9 := loopStagesProducer p8
+  postLoopStagesProducer (sameFuncs p8 p9) p9
 
 /-- Validate an externally supplied optimized `Lir.Program` certificate `cert`
 against source program `p`, requiring both semantic equivalence (`check p cert`)

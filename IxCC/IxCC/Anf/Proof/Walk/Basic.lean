@@ -118,6 +118,8 @@ theorem WEnt.suffix {ρ' ρ₂ : List Val} (hs : ρ' <:+ ρ₂) :
   | _, _, .fn henv hnd hn hv => .fn (WEnv.suffix hs henv) hnd hn fun ρ'' h => hv ρ'' (hs.trans h)
   | _, _, .fnEmit henv hnd hn hv hw hvw =>
     .fnEmit (WEnv.suffix hs henv) hnd hn (fun ρ'' h => hv ρ'' (hs.trans h)) (Opd.val_suffix hs hw) hvw
+  | _, _, .inlGlob hnd hn hv hw hvw =>
+    .inlGlob hnd hn (fun ρ'' h => hv ρ'' (hs.trans h)) (Opd.val_suffix hs hw) hvw
 
 theorem WEnv.suffix {ρ' ρ₂ : List Val} (hs : ρ' <:+ ρ₂) :
     ∀ {live : List Bool} {σ : List Ent} {ρ : List Val}, WEnv Q Valid Xc C live σ ρ ρ' → WEnv Q Valid Xc C live σ ρ ρ₂
@@ -182,6 +184,12 @@ theorem resolve_rel {env : Walk.Env} {live : List Bool} {ρ ρ' : List Val}
           cases hent with
           | fnEmit _ _ _ _ hw hvw =>
             exact ⟨rfl, _, _, by simp [Atom.eval, hv], hw, hvw⟩
+      | inlGlob l _ _ =>
+        obtain ⟨rfl, rfl⟩ := Walk.run_pure_ok h
+        obtain ⟨v, hv, hent⟩ := henv.get he (hlive i rfl)
+        cases hent with
+        | inlGlob _ _ _ hw hvw =>
+          exact ⟨rfl, _, _, by simp [Atom.eval, hv], hw, hvw⟩
   | lit l =>
     simp only [Walk.resolve] at h
     obtain ⟨rfl, rfl⟩ := Walk.run_pure_ok h

@@ -582,14 +582,19 @@ def buildBlockChunksFull (prog : Program) (mask : Array Bool) (costs : Array Nat
     (refillSites : List SlabRefillSite) :
     Array Chunk × Array Nat × Array (Option (SlabRefillSite × Nat)) := Id.run do
   let n := prog.blocks.size
+  let mut refillByBlock : Array (Option SlabRefillSite) := Array.replicate n none
+  for s in refillSites do
+    if h : s.blockB < refillByBlock.size then
+      if refillByBlock[s.blockB].isNone then
+        refillByBlock := refillByBlock.set s.blockB (some s) h
   let mut chunks : Array Chunk := Array.mkEmpty n
   let mut hdrLens : Array Nat := Array.mkEmpty n
   let mut refillPatches : Array (Option (SlabRefillSite × Nat)) := Array.mkEmpty n
-  for i in List.range n do
+  for i in [:n] do
     let blk := prog.blocks[i]!
     let hdr := if mask[i]?.getD false then fastHeaderBytesFor (costs[i]?.getD 1) else ByteArray.empty
     let hLen := hdr.size
-    match refillSites.find? (fun s => s.blockB == i) with
+    match refillByBlock[i]?.join with
     | some site =>
       match encodeRefillBranchBlock blk site.trueIsOom with
       | some (bChunk, dispInOrig) =>

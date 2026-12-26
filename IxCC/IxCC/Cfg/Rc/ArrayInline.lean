@@ -1126,4 +1126,477 @@ def lowerPublic (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.
   program.check
   return { runtime := { original with program }, drop }
 
+/-! ## Compiled fast paths for `inlineProgram`, `lowerNative`, and `lowerPublic` -/
+
+private def inlineChunkRangesGo (funcs : Array Lir.Func) (minBlocks maxFuncs : Nat) :
+    Nat → Nat → Nat → Nat → Nat → List (Nat × Nat) → List (Nat × Nat)
+  | 0, start, cur, _, _, acc =>
+    (if start < cur then (start, cur) :: acc else acc).reverse
+  | rem + 1, start, cur, blkSum, fnCnt, acc =>
+    let b := (funcs[cur]?.map (·.blocks.size)).getD 0
+    let cur' := cur + 1
+    let blkSum' := blkSum + b
+    let fnCnt' := fnCnt + 1
+    if blkSum' ≥ minBlocks || fnCnt' ≥ maxFuncs then
+      inlineChunkRangesGo funcs minBlocks maxFuncs rem cur' cur' 0 0 ((start, cur') :: acc)
+    else
+      inlineChunkRangesGo funcs minBlocks maxFuncs rem start cur' blkSum' fnCnt' acc
+
+private def isInlineSpan : List (Nat × Nat) → Nat → Nat → Prop
+  | [], lo, hi => lo = hi
+  | (a, b) :: rest, lo, hi => lo = a ∧ a ≤ b ∧ isInlineSpan rest b hi
+
+private theorem isInlineSpan_le : ∀ {spans : List (Nat × Nat)} {lo hi : Nat},
+    isInlineSpan spans lo hi → lo ≤ hi
+  | [], _, _, h => by cases h; exact Nat.le_refl _
+  | (_, _) :: _, _, _, ⟨rfl, hab, hrest⟩ => Nat.le_trans hab (isInlineSpan_le hrest)
+
+private theorem isInlineSpan_append {xs ys : List (Nat × Nat)} {a b c : Nat}
+    (hx : isInlineSpan xs a b) (hy : isInlineSpan ys b c) :
+    isInlineSpan (xs ++ ys) a c := by
+  induction xs generalizing a with
+  | nil => cases hx; exact hy
+  | cons p rest ih =>
+    rcases p with ⟨l, r⟩
+    rcases hx with ⟨rfl, hlr, hrest⟩
+    exact ⟨rfl, hlr, ih hrest⟩
+
+private theorem inlineChunkRangesGo_partition (funcs : Array Lir.Func) (minBlocks maxFuncs : Nat) :
+    ∀ (rem start cur blkSum fnCnt : Nat) (acc : List (Nat × Nat)),
+      start ≤ cur → isInlineSpan acc.reverse 0 start →
+      isInlineSpan (inlineChunkRangesGo funcs minBlocks maxFuncs rem start cur blkSum fnCnt acc)
+        0 (cur + rem) := by
+  intro rem
+  induction rem with
+  | zero =>
+    intro start cur blkSum fnCnt acc hle hacc
+    simp only [inlineChunkRangesGo, Nat.add_zero]
+    split
+    · rename_i hlt
+      rw [List.reverse_cons]
+      exact isInlineSpan_append hacc ⟨rfl, Nat.le_of_lt hlt, rfl⟩
+    · rename_i hge
+      have heq : start = cur := by omega
+      subst heq
+      exact hacc
+  | succ rem ih =>
+    intro start cur blkSum fnCnt acc hle hacc
+    simp only [inlineChunkRangesGo]
+    split
+    · have hacc' : isInlineSpan (((start, cur + 1) :: acc).reverse) 0 (cur + 1) := by
+        rw [List.reverse_cons]
+        exact isInlineSpan_append hacc ⟨rfl, by omega, rfl⟩
+      have h := ih (cur + 1) (cur + 1) 0 0 ((start, cur + 1) :: acc) (Nat.le_refl _) hacc'
+      simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using h
+    · have h := ih start (cur + 1)
+        (blkSum + (funcs[cur]?.map (·.blocks.size)).getD 0) (fnCnt + 1) acc (by omega) hacc
+      simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using h
+
+private def inlineSliceGo (l : Layout) (funcs : Array Lir.Func) :
+    Nat → Nat → Array Lir.Func → Array Lir.Func
+  | 0, _, acc => acc
+  | rem + 1, i, acc =>
+    if h : i < funcs.size then
+      let fn := if i < l.sourceCount then inlineFunc l funcs[i] else funcs[i]
+      inlineSliceGo l funcs rem (i + 1) (acc.push fn)
+    else acc
+
+private theorem inlineSliceGo_size (l : Layout) (funcs : Array Lir.Func) :
+    ∀ (rem i : Nat) (acc : Array Lir.Func), i + rem ≤ funcs.size →
+      (inlineSliceGo l funcs rem i acc).size = acc.size + rem
+  | 0, _, _, _ => by simp [inlineSliceGo]
+  | rem + 1, i, acc, hle => by
+    have hlt : i < funcs.size := by omega
+    simp only [inlineSliceGo, hlt, ↓reduceDIte]
+    rw [inlineSliceGo_size l funcs rem (i + 1) _ (by omega), Array.size_push]
+    omega
+
+private theorem inlineSliceGo_getElem? (l : Layout) (funcs : Array Lir.Func) :
+    ∀ (rem i : Nat) (acc : Array Lir.Func), i + rem ≤ funcs.size →
+      (∀ j, j < acc.size → (inlineSliceGo l funcs rem i acc)[j]? = acc[j]?) ∧
+      (∀ k, k < rem →
+        (inlineSliceGo l funcs rem i acc)[acc.size + k]? =
+          funcs[i + k]?.map fun fn => if i + k < l.sourceCount then inlineFunc l fn else fn)
+  | 0, _, _, _ => ⟨fun _ _ => rfl, fun _ hk => by omega⟩
+  | rem + 1, i, acc, hle => by
+    have hlt : i < funcs.size := by omega
+    simp only [inlineSliceGo, hlt, ↓reduceDIte]
+    let fn := if i < l.sourceCount then inlineFunc l funcs[i] else funcs[i]
+    obtain ⟨hpre, hrest⟩ := inlineSliceGo_getElem? l funcs rem (i + 1) (acc.push fn) (by omega)
+    refine ⟨fun j hj => ?_, fun k hk => ?_⟩
+    · rw [hpre j (by rw [Array.size_push]; omega), Array.getElem?_push_lt hj,
+        Array.getElem?_eq_getElem hj]
+    · cases k with
+      | zero =>
+        dsimp only [fn] at hpre
+        simp only [Nat.add_zero]
+        rw [hpre acc.size (by rw [Array.size_push]; omega),
+          Array.getElem?_push_size, Array.getElem?_eq_getElem hlt]
+        rfl
+      | succ k' =>
+        have hk' : k' < rem := by omega
+        have hr := hrest k' hk'
+        rw [Array.size_push] at hr
+        have h1 : acc.size + 1 + k' = acc.size + (k' + 1) := by omega
+        have h2 : i + 1 + k' = i + (k' + 1) := by omega
+        rw [h1, h2] at hr
+        exact hr
+
+private theorem joinInlineTasks_size (l : Layout) (funcs : Array Lir.Func) :
+    ∀ (spans : List (Nat × Nat)) (lo hi : Nat) (acc : Array Lir.Func),
+      isInlineSpan spans lo hi → hi ≤ funcs.size →
+      ((spans.map fun (a, b) =>
+        Task.spawn fun _ => inlineSliceGo l funcs (b - a) a (Array.mkEmpty (b - a))).foldl
+        (init := acc) fun out t => out ++ t.get).size = acc.size + (hi - lo)
+  | [], lo, hi, acc, hpart, _ => by cases hpart; simp
+  | (a, b) :: rest, lo, hi, acc, hpart, hhi => by
+    rcases hpart with ⟨rfl, hab, hrest⟩
+    have hble : b ≤ hi := isInlineSpan_le hrest
+    simp only [List.map_cons, List.foldl_cons]
+    have hget : (Task.spawn fun _ => inlineSliceGo l funcs (b - lo) lo (Array.mkEmpty (b - lo))).get =
+        inlineSliceGo l funcs (b - lo) lo (Array.mkEmpty (b - lo)) := rfl
+    rw [hget, joinInlineTasks_size l funcs rest b hi _ hrest hhi, Array.size_append,
+      inlineSliceGo_size l funcs (b - lo) lo _ (by omega)]
+    have hmkSz : (Array.mkEmpty (b - lo) : Array Lir.Func).size = 0 := rfl
+    omega
+
+private theorem joinInlineTasks_getElem? (l : Layout) (funcs : Array Lir.Func) :
+    ∀ (spans : List (Nat × Nat)) (lo hi : Nat) (acc : Array Lir.Func),
+      isInlineSpan spans lo hi → hi ≤ funcs.size →
+      let res := (spans.map fun (a, b) =>
+        Task.spawn fun _ => inlineSliceGo l funcs (b - a) a (Array.mkEmpty (b - a))).foldl
+        (init := acc) fun out t => out ++ t.get
+      (∀ j, j < acc.size → res[j]? = acc[j]?) ∧
+      (∀ k, k < hi - lo →
+        res[acc.size + k]? =
+          funcs[lo + k]?.map fun fn => if lo + k < l.sourceCount then inlineFunc l fn else fn)
+  | [], lo, hi, acc, hpart, _ => by cases hpart; exact ⟨fun _ _ => rfl, fun _ hk => by omega⟩
+  | (a, b) :: rest, lo, hi, acc, hpart, hhi => by
+    rcases hpart with ⟨rfl, hab, hrest⟩
+    have hble : b ≤ hi := isInlineSpan_le hrest
+    dsimp only
+    simp only [List.map_cons, List.foldl_cons]
+    have hget : (Task.spawn fun _ => inlineSliceGo l funcs (b - lo) lo (Array.mkEmpty (b - lo))).get =
+        inlineSliceGo l funcs (b - lo) lo (Array.mkEmpty (b - lo)) := rfl
+    rw [hget]
+    let chunk := inlineSliceGo l funcs (b - lo) lo (Array.mkEmpty (b - lo))
+    have hcsz : chunk.size = b - lo := by
+      have h := inlineSliceGo_size l funcs (b - lo) lo (Array.mkEmpty (b - lo)) (by omega)
+      have hmkSz : (Array.mkEmpty (b - lo) : Array Lir.Func).size = 0 := rfl
+      change chunk.size = _ at h
+      rw [hmkSz, Nat.zero_add] at h
+      exact h
+    obtain ⟨_, hcrest⟩ := inlineSliceGo_getElem? l funcs (b - lo) lo (Array.mkEmpty (b - lo)) (by omega)
+    obtain ⟨hpre, htail⟩ := joinInlineTasks_getElem? l funcs rest b hi (acc ++ chunk) hrest hhi
+    have haccSz : (acc ++ chunk).size = acc.size + (b - lo) := by rw [Array.size_append, hcsz]
+    refine ⟨fun j hj => ?_, fun k hk => ?_⟩
+    · rw [hpre j (by omega), Array.getElem?_append_left hj]
+    · by_cases hkb : k < b - lo
+      · rw [hpre (acc.size + k) (by omega), Array.getElem?_append_right (by omega)]
+        have hk0 : acc.size + k - acc.size = k := by omega
+        have hmkSz : (Array.mkEmpty (b - lo) : Array Lir.Func).size = 0 := rfl
+        have hch := hcrest k hkb
+        simpa [chunk, hk0, hmkSz] using hch
+      · have hk2 : k - (b - lo) < hi - b := by omega
+        have ht := htail (k - (b - lo)) hk2
+        rw [haccSz] at ht
+        have h1 : acc.size + (b - lo) + (k - (b - lo)) = acc.size + k := by omega
+        have h2 : b + (k - (b - lo)) = lo + k := by omega
+        rw [h1, h2] at ht
+        exact ht
+
+/-- Fused parallel compiled fast path for `inlineProgram`: runs `inlineCoreFunc` and
+`inlineReuseFunc` in one pass over source functions (`i < l.sourceCount`), distributed across
+CPU cores via block-weighted `Task.spawn` chunks, copying untouched runtime functions directly. -/
+def inlineProgramFast (l : Layout) (p : Lir.Program) : Lir.Program :=
+  let srcN := min l.sourceCount p.funcs.size
+  if srcN < 2 then
+    { p with
+      funcs := p.funcs.mapIdx fun i F => if i < l.sourceCount then inlineFunc l F else F }
+  else
+    let spans := inlineChunkRangesGo p.funcs 32 8 srcN 0 0 0 0 []
+    let tasks := spans.map fun (a, b) =>
+      Task.spawn fun _ => inlineSliceGo l p.funcs (b - a) a (Array.mkEmpty (b - a))
+    let srcOut := tasks.foldl (init := Array.mkEmpty p.funcs.size) fun out t => out ++ t.get
+    let out := srcOut ++ p.funcs.extract srcN p.funcs.size
+    { p with funcs := out }
+
+theorem inlineProgram_eq_fast_apply (l : Layout) (p : Lir.Program) :
+    inlineProgram l p = inlineProgramFast l p := by
+  rw [inlineProgram_eq_mapIdx]
+  unfold inlineProgramFast
+  dsimp only
+  split
+  · rfl
+  · refine congrArg (fun fs => { p with funcs := fs }) ?_
+    let srcN := min l.sourceCount p.funcs.size
+    have hsrcLe : srcN ≤ p.funcs.size := Nat.min_le_right _ _
+    have hpart := inlineChunkRangesGo_partition p.funcs 32 8 srcN 0 0 0 0 [] (Nat.le_refl 0) rfl
+    simp only [Nat.zero_add] at hpart
+    have hmkSz : (Array.mkEmpty p.funcs.size : Array Lir.Func).size = 0 := rfl
+    have hsz := joinInlineTasks_size l p.funcs
+      (inlineChunkRangesGo p.funcs 32 8 srcN 0 0 0 0 []) 0 srcN
+      (Array.mkEmpty p.funcs.size) hpart hsrcLe
+    rw [hmkSz, Nat.zero_add, Nat.sub_zero] at hsz
+    obtain ⟨_, hget⟩ := joinInlineTasks_getElem? l p.funcs
+      (inlineChunkRangesGo p.funcs 32 8 srcN 0 0 0 0 []) 0 srcN
+      (Array.mkEmpty p.funcs.size) hpart hsrcLe
+    let srcOut := ((inlineChunkRangesGo p.funcs 32 8 srcN 0 0 0 0 []).map fun (a, b) =>
+        Task.spawn fun _ => inlineSliceGo l p.funcs (b - a) a (Array.mkEmpty (b - a))).foldl
+      (init := Array.mkEmpty p.funcs.size) fun out t => out ++ t.get
+    have hsz' : srcOut.size = srcN := hsz
+    apply Array.ext'
+    apply List.ext_getElem?
+    intro i
+    rw [Array.getElem?_toList, Array.getElem?_toList, Array.getElem?_mapIdx]
+    change _ = (srcOut ++ p.funcs.extract srcN p.funcs.size)[i]?
+    by_cases hi : i < srcN
+    · rw [Array.getElem?_append_left (by omega)]
+      have hg := hget i (by omega)
+      change srcOut[0 + i]? = _ at hg
+      simp only [Nat.zero_add] at hg
+      exact hg.symm
+    · by_cases hiP : i < p.funcs.size
+      · rw [Array.getElem?_append_right (by omega), Array.getElem?_extract]
+        have hltExt : i - srcN < p.funcs.size - srcN := by omega
+        have hlt2 : srcN + (i - srcN) = i := by omega
+        have hgeSrc : ¬ i < l.sourceCount := by omega
+        rw [hsz', Nat.min_self]
+        simp only [hltExt, ↓reduceIte, hlt2, Array.getElem?_eq_getElem hiP, Option.map_some, hgeSrc]
+      · have hgeOut : (srcOut ++ p.funcs.extract srcN p.funcs.size).size ≤ i := by
+          rw [Array.size_append, hsz', Array.size_extract]; omega
+        rw [Array.getElem?_eq_none (by omega), Array.getElem?_eq_none hgeOut]
+        rfl
+
+@[csimp] theorem inlineProgram_eq_fast : @inlineProgram = @inlineProgramFast := by
+  funext l p
+  exact inlineProgram_eq_fast_apply l p
+
+/-- Parallel compiled fast path for `lowerNative`:
+* Overlaps `checkScopedProgramN`, `verifiedArrLayoutCellsChecked`/`verifiedArrLayoutChecked`,
+  `DropUniq.collectAll`, and `Rt.checkSwitches` concurrently via `Task.spawn`;
+* Evaluates `Raw.arrLayoutOk` once (instead of 3×);
+* Computes `NatCells.reachFrom` and `NatCells.cellsLayout` once (instead of 4× each), overlapping
+  `reachFrom` with `WordDefs.checkedWordDefs`, and overlapping `NatCells.libraryRefusalWith`,
+  `consumeAll`, and `PtrEq.buildPlan` concurrently via `Task.spawn`;
+* Passes precomputed `lib` and `effL` into `NatCells.lowerFunctionsWith`. -/
+def lowerNativeFast (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
+    (uniqs : Own.Plain.UniqSigs := .leaf)
+    (ll : Rt.Rc.Array.ListLayout := {})
+    (natCells : Bool := false) (slow : Rt.NatCells.NatSlow := {}) :
+    Except String Rt.Lowered := do
+  let tScoped := Task.spawn fun _ => checkScopedProgramN natCells F bodies P borrows uniqs
+  let tSwitches := Task.spawn fun _ => (Rt.checkSwitches P.base).mapError (·.render)
+  let tArrL := Task.spawn fun _ =>
+    if natCells then verifiedArrLayoutCellsChecked F else verifiedArrLayoutChecked F
+  let tUniqSets := Task.spawn fun _ =>
+    DropUniq.collectAll F bodies borrows uniqs (Own.Plain.ownSigs F bodies borrows uniqs natCells)
+  unless tScoped.get do
+    throw "unchecked RC Cfg candidate"
+  unless !P.base.ctors.any (·.key == .arr) do
+    throw "constructor table must not contain the reserved array key"
+  unless P.base.known.natZero != some .arr && P.base.known.natSucc != some .arr do
+    throw "known Nat constructors must not use the reserved array key"
+  unless ll.ok do
+    throw "list layout tags exceed physical header"
+  unless (!F.hasToList && (Fir.listCtors P.base.ctors P.base.known).isNone) ||
+      listLayoutMatches P.base.ctors P.base.known ll do
+    throw "list constructor pins must match list layout when toList or pinned List is used"
+  tSwitches.get
+  let some main := P.base.exports.head? | throw "no exports"
+  let l : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+  unless l.ctors.all (fun c => (Rt.Rc.CellLayout.ofFields c.arity c.tag).ok) do
+    throw "constructor table has a layout the counted heap does not allocate"
+  let (arrL, arrOk) := tArrL.get
+  unless arrOk do
+    throw (Raw.arrLayoutRefusal F arrL)
+  let named := P.base.exports.zipIdx.map fun (f, i) =>
+    (f, Rt.Lower.symbolOf ((config.names[i]?).getD s!"root{i}"))
+  let roots := named.map fun (f, symbol) => (f, (named.lookup f).getD symbol)
+  if natCells then
+    let entries := Rt.NatCells.natPrims.filterMap slow.entry
+    let tLib := Task.spawn fun _ => NatCells.reachFrom F entries
+    let W := WordDefs.checkedWordDefs P.base l arrL
+    let lib := tLib.get
+    let effL := NatCells.cellsLayout W arrL
+    let tLibRefusal := Task.spawn fun _ => NatCells.libraryRefusalWith F arrL effL entries lib
+    let tConsume := Task.spawn fun _ => consumeAll P effL tUniqSets.get true true
+    let tPtrPlan := Task.spawn fun _ => PtrEq.buildPlan F effL borrows lib.contains W.ret
+    if let some why := tLibRefusal.get then throw why
+    let pairs ← tConsume.get
+    let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
+    let rawFuncs ← NatCells.lowerFunctionsWith F l arrL W consumed slow P.base.size lib effL
+    let funcs := PtrEq.instrumentFuncs l tPtrPlan.get rawFuncs
+    let base : Lir.Program :=
+      (finishProgram l (rawProgram l funcs main ll)).splitCriticalEdges
+    let program := NatCells.wrapRoots l consumed (cellsUserRoots slow roots) base
+    let roots := NatCells.wrappedRoots base.funcs.size (cellsUserRoots slow roots)
+    program.check
+    return {
+      program
+      init := l.init
+      natPow := l.init + 1
+      natGcd := l.init + 2
+      roots }
+  else
+    let tPtrPlan := Task.spawn fun _ => PtrEq.buildPlan F arrL borrows (fun _ => false) (fun _ => false)
+    let pairs ← consumeAll P arrL tUniqSets.get true false
+    let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
+    let rtables := rawTables l arrL consumed
+    let rawFuncs ←
+      (Rt.LowerRaw.functions rtables consumed roots (List.range P.base.size)).mapError
+        Rt.Error.render
+    let funcs := PtrEq.instrumentFuncs l tPtrPlan.get rawFuncs
+    let program : Lir.Program :=
+      (finishProgram l (rawProgram l funcs main ll)).splitCriticalEdges
+    program.check
+    return {
+      program
+      init := l.init
+      natPow := l.init + 1
+      natGcd := l.init + 2
+      roots }
+
+theorem lowerNative_eq_fast_apply (config : Rt.Config) (F : Fir.Program)
+    (bodies : Src.NatMap Own.Plain.Code) (P : Program) (borrows : Own.Plain.BorrowSigs)
+    (uniqs : Own.Plain.UniqSigs) (ll : Rt.Rc.Array.ListLayout) (natCells : Bool)
+    (slow : Rt.NatCells.NatSlow) :
+    lowerNative config F bodies P borrows uniqs ll natCells slow =
+      lowerNativeFast config F bodies P borrows uniqs ll natCells slow := by
+  unfold lowerNative lowerNativeFast
+  dsimp only [Task.spawn]
+  cases natCells
+  · simp only [Bool.false_eq_true, ↓reduceIte,
+      verifiedArrLayoutChecked_fst, verifiedArrLayoutChecked_snd]
+  · simp only [↓reduceIte,
+      verifiedArrLayoutCellsChecked_fst, verifiedArrLayoutCellsChecked_snd]
+    have hlib : NatCells.libraryRefusal F (verifiedArrLayoutCells F)
+        (WordDefs.checkedWordDefs P.base ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+          (verifiedArrLayoutCells F)) slow =
+      NatCells.libraryRefusalWith F (verifiedArrLayoutCells F)
+        (NatCells.cellsLayout
+          (WordDefs.checkedWordDefs P.base ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+            (verifiedArrLayoutCells F))
+          (verifiedArrLayoutCells F))
+        (Rt.NatCells.natPrims.filterMap slow.entry)
+        (NatCells.reachFrom F (Rt.NatCells.natPrims.filterMap slow.entry)) := rfl
+    simp only [hlib, NatCells.lowerFunctions_eq_with]
+
+@[csimp] theorem lowerNative_eq_fast : @lowerNative = @lowerNativeFast := by
+  funext config F bodies P borrows uniqs ll natCells slow
+  exact lowerNative_eq_fast_apply config F bodies P borrows uniqs ll natCells slow
+
+/-- Every program returned by `lowerNative` has passed `Lir.Program.check`. -/
+theorem lowerNative_program_check {config : Rt.Config} {F : Fir.Program}
+    {bodies : Src.NatMap Own.Plain.Code} {P : Program} {borrows : Own.Plain.BorrowSigs}
+    {uniqs : Own.Plain.UniqSigs} {ll : Rt.Rc.Array.ListLayout} {natCells : Bool}
+    {slow : Rt.NatCells.NatSlow} {out : Rt.Lowered}
+    (h : lowerNative config F bodies P borrows uniqs ll natCells slow = .ok out) :
+    out.program.check = .ok () := by
+  have hpeel : ∀ {α : Type} {a : Except String α} {k : α → Except String Rt.Lowered},
+      (a >>= k) = .ok out → ∃ x, k x = .ok out := by
+    intro _ a k hbk
+    cases ha : a with
+    | error _ => rw [ha] at hbk; cases hbk
+    | ok x => rw [ha] at hbk; exact ⟨x, hbk⟩
+  have hunless : ∀ {c : Bool} {msg : String} {k1 k2 : Except String Rt.Lowered},
+      (if c = true then k1 else do throw msg; k2) = .ok out → k1 = .ok out := by
+    intro c msg k1 k2 hif
+    cases c
+    · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hif
+    · exact hif
+  have hchk : ∀ {prog : Lir.Program} {i np ng : Nat} {rs : List (Lir.FunId × String)},
+      ((do prog.check; return ({ program := prog, init := i, natPow := np, natGcd := ng, roots := rs } : Rt.Lowered)) : Except String Rt.Lowered) = .ok out →
+      out.program.check = .ok () := by
+    intro prog i np ng rs hdo
+    cases hc : prog.check with
+    | error _ => simp [hc, bind, Except.bind] at hdo
+    | ok u =>
+      cases u
+      simp only [hc, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hdo
+      subst hdo
+      exact hc
+  unfold lowerNative at h
+  dsimp only at h
+  have h := hunless h
+  have h := hunless h
+  have h := hunless h
+  have h := hunless h
+  have h := hunless h
+  obtain ⟨_, h⟩ := hpeel h
+  cases hm : P.base.exports.head? with
+  | none => rw [hm] at h; simp [throw, throwThe, MonadExceptOf.throw] at h
+  | some main =>
+    rw [hm] at h; dsimp only at h
+    have h := hunless h
+    have h := hunless h
+    cases natCells
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨_, h⟩ := hpeel h
+      obtain ⟨_, h⟩ := hpeel h
+      exact hchk h
+    · simp only [↓reduceIte] at h
+      cases hlib : NatCells.libraryRefusal F (verifiedArrLayoutCells F)
+          (WordDefs.checkedWordDefs P.base ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+            (verifiedArrLayoutCells F)) slow with
+      | some why =>
+        rw [hlib] at h
+        simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
+      | none =>
+        rw [hlib] at h
+        dsimp only at h
+        obtain ⟨_, h⟩ := hpeel h
+        obtain ⟨_, h⟩ := hpeel h
+        exact hchk h
+
+/-- Compiled fast path for `lowerPublic`: skips the redundant second whole-program
+`Lir.Program.check` over all existing functions (already verified by `lowerNative`) and checks
+only the newly appended `Public.dropWrapper` function. -/
+def lowerPublicFast (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
+    (uniqs : Own.Plain.UniqSigs := .leaf)
+    (ll : Rt.Rc.Array.ListLayout := {})
+    (natCells : Bool := false) (slow : Rt.NatCells.NatSlow := {}) :
+    Except String Public.Lowered := do
+  let original ← lowerNative config F bodies P borrows uniqs ll natCells slow
+  let layout : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+  let drop := original.program.funcs.size
+  let dropFn := Public.dropWrapper layout.decProc
+  let program : Lir.Program :=
+    { original.program with funcs := original.program.funcs.push dropFn }
+  dropFn.checkShape program drop
+  dropFn.checkSsa drop
+  return { runtime := { original with program }, drop }
+
+theorem lowerPublic_eq_fast_apply (config : Rt.Config) (F : Fir.Program)
+    (bodies : Src.NatMap Own.Plain.Code) (P : Program) (borrows : Own.Plain.BorrowSigs)
+    (uniqs : Own.Plain.UniqSigs) (ll : Rt.Rc.Array.ListLayout) (natCells : Bool)
+    (slow : Rt.NatCells.NatSlow) :
+    lowerPublic config F bodies P borrows uniqs ll natCells slow =
+      lowerPublicFast config F bodies P borrows uniqs ll natCells slow := by
+  unfold lowerPublic lowerPublicFast
+  dsimp only [bind, Except.bind]
+  cases hn : lowerNative config F bodies P borrows uniqs ll natCells slow with
+  | error _ => rfl
+  | ok original =>
+    have hchk := lowerNative_program_check hn
+    let layout : Layout := ⟨P.base.size, P.base.ctors.filter (fun c => c.arity > 0)⟩
+    have hpush := Lir.Program.check_push_eq original.program (Public.dropWrapper layout.decProc) hchk
+    dsimp only at hpush ⊢
+    rw [hpush]
+    cases (Public.dropWrapper layout.decProc).checkShape
+        { original.program with funcs := original.program.funcs.push (Public.dropWrapper layout.decProc) }
+        original.program.funcs.size with
+    | error _ => rfl
+    | ok u =>
+      cases u
+      cases (Public.dropWrapper layout.decProc).checkSsa original.program.funcs.size with
+      | error _ => rfl
+      | ok u' => cases u'; rfl
+
+@[csimp] theorem lowerPublic_eq_fast : @lowerPublic = @lowerPublicFast := by
+  funext config F bodies P borrows uniqs ll natCells slow
+  exact lowerPublic_eq_fast_apply config F bodies P borrows uniqs ll natCells slow
+
 end IxCC.Cfg.Rc.ArrayInline

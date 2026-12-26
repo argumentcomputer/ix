@@ -82,7 +82,7 @@ def RInfo.ofInfo (numParams : Nat) : Ix.Kernel.ConstantInfo .anon → RInfo
 
 /-- The kernel's declarations by key. -/
 def indexDecls (decls : Array (Ix.Kernel.Declaration .anon)) : Std.HashMap KKey RInfo := Id.run do
-  let mut m : Std.HashMap KKey RInfo := {}
+  let mut m : Std.HashMap KKey RInfo := Std.HashMap.emptyWithCapacity (decls.size * 2)
   for d in decls do
     match d with
     | .axiomDecl cv => m := m.insert cv.name (.axio cv)
@@ -538,11 +538,26 @@ constant has the key the kernel's reader gives its identity, keyed by the
 address IxCC keys it by, a backing v5 record in the kernel's store (`RecSource`),
 and a kernel declaration under that key whose header corresponds (`headerCheck`). -/
 def Reading.build (a : Accepted) (p : Program) : Except String Reading := do
-  let cx := a.ctx
-  let index := indexTier (indexDecls a.decls) a.tierDecls
+  -- Overlap declaration indexing with reader-context construction and key resolution.
+  let indexTask := Task.spawn fun _ => indexTier (indexDecls a.decls) a.tierDecls
+  -- Build the reader's store, role bindings, and key tables without running
+  -- `buildIndex` (recursor symbolic shape analysis) or building `blobMap`:
+  -- `Reading.build` reads only `cx.memberKey`, `cx.addressOf`, and `cx.store`.
+  let records := a.constants.toArray
+  let fallback := a.pre.records ++ a.pre.evidence
+  let m := Ix.Kernel.Reader.recordMap records
+  let fm := Ix.Kernel.Reader.recordMap fallback
+  let store : Ix.Kernel.Reader.Store := fun addr => m[addr]? <|> (fm[addr]? <|> none)
+  let known : Std.HashSet KAddr :=
+    records.foldl (fun s (addr, _) => s.insert addr) (Std.HashSet.emptyWithCapacity records.size)
+  let all := records ++ fallback.filter (fun (addr, _) => !known.contains addr)
+  let cx : Ix.Kernel.Reader.Ctx .anon :=
+    Ix.Kernel.Reader.contextWith (md := .anon) store (fun _ => none) a.table all
+      (fun _ => none) (Ix.Kernel.Admission.projectionAddress hash store) #[]
   let mut keys : Array KKey := Array.mkEmpty p.size
-  let mut sources : Array RecSource := Array.mkEmpty p.size
-  let mut binderfulCache : Std.HashMap KAddr (Array Bool) := {}
+  let mut rawSources : Array (KAddr × KConstant × UInt64) := Array.mkEmpty p.size
+  let mut seenBlocks : Std.HashSet KAddr := Std.HashSet.emptyWithCapacity p.size
+  let mut uniqueBlocks : Array (KAddr × KConstant) := Array.mkEmpty p.size
   for c in [0:p.size] do
     let cref := p.cref c
     let ref := kref cref
@@ -559,20 +574,27 @@ def Reading.build (a : Accepted) (p : Program) : Except String Reading := do
       | throw s!"constant {c} ({p.addr c}): no v5 record for block {blockAddr}"
     let some rootIdx := rootStartOf kc cref
       | throw s!"constant {c} ({p.addr c}): invalid binder root for {repr cref}"
-    let binderful ← match binderfulCache[blockAddr]? with
-      | some bf => pure bf
-      | none =>
-        let bf := _root_.Ixon.binderfulEntries kc.sharing
-        binderfulCache := binderfulCache.insert blockAddr bf
-        pure bf
+    if !seenBlocks.contains blockAddr then
+      seenBlocks := seenBlocks.insert blockAddr
+      uniqueBlocks := uniqueBlocks.push (blockAddr, kc)
     keys := keys.push key
-    sources := sources.push { constant := kc, binderful, rootIdx }
+    rawSources := rawSources.push (blockAddr, kc, rootIdx)
+  let binderfulPairs :=
+    parMap 32 (fun (b, kc) => (b, _root_.Ixon.binderfulEntries kc.sharing)) uniqueBlocks
+  let binderfulCache : Std.HashMap KAddr (Array Bool) :=
+    binderfulPairs.foldl (fun acc (b, bf) => acc.insert b bf)
+      (Std.HashMap.emptyWithCapacity uniqueBlocks.size)
+  let sources : Array RecSource := rawSources.map fun (blockAddr, kc, rootIdx) =>
+    { constant := kc, binderful := binderfulCache.getD blockAddr #[], rootIdx }
+  let index := indexTask.get
   let rd : Reading := { keys, index, sources }
-  for c in [0:p.size] do
+  let checkHeader (c : Nat) : Except String Unit := do
     let some d := p.decl? c | throw s!"constant {c} is missing"
     let some k := keys[c]? | throw s!"constant {c} has no key"
     let some info := index[k]? | throw s!"constant {c} ({p.addr c}): no kernel declaration under {k}"
     (headerCheck rd d info).mapError fun e => s!"constant {c} ({p.addr c}): {e}"
+  let headerRes := parMap 32 checkHeader (Array.range p.size)
+  for r in headerRes do r
   return rd
 
 /-- The kernel's type and v5 record of a Src constant correspond to IxCC's. -/

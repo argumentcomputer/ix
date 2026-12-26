@@ -38,6 +38,102 @@ open IxCC.Lir (VReg Label FunId Width Ext Base Addr Arg Cond BinOp Ovf LimbOp
 
 /-! ## Helpers -/
 
+/-- Fast $O(B + E)$ dominator information (Cooper–Harvey–Kennedy immediate dominators plus
+dominator-tree Euler entry/exit intervals for $O(1)$ dominance queries with zero bignums). -/
+structure DomInfo where
+  n : Nat
+  rpo : Array Label
+  rpoIdx : Array (Option Nat)
+  preds : Array (List Label)
+  idoms : Array (Option Label)
+  children : Array (List Label)
+  tin : Array Nat
+  tout : Array Nat
+
+/-- Compute `DomInfo` for `F` in $O(B + E)$ time without bignum bitsets. -/
+def DomInfo.compute (F : Func) : DomInfo :=
+  let n := F.blocks.size
+  if n == 0 then
+    { n := 0, rpo := #[], rpoIdx := #[], preds := #[], idoms := #[], children := #[],
+      tin := #[], tout := #[] }
+  else
+    let rpo := F.rpo
+    let rpoIdx : Array (Option Nat) :=
+      (List.range rpo.size).foldl (init := Array.replicate n none) fun acc i =>
+        let b := rpo[i]!
+        if b < n then acc.set! b (some i) else acc
+    let preds := F.preds
+    let rec intersect (fuel : Nat) (idoms : Array (Option Label)) (b1 b2 : Label) : Label :=
+      match fuel with
+      | 0 => 0
+      | fuel' + 1 =>
+          if b1 == b2 then b1
+          else
+            let i1 := (rpoIdx[b1]!).getD 0
+            let i2 := (rpoIdx[b2]!).getD 0
+            if i1 > i2 then
+              match idoms[b1]! with
+              | some p => if p == b1 then b1 else intersect fuel' idoms p b2
+              | none => b2
+            else
+              match idoms[b2]! with
+              | some p => if p == b2 then b2 else intersect fuel' idoms b1 p
+              | none => b1
+    let pass (idoms : Array (Option Label)) : Array (Option Label) × Bool :=
+      rpo.foldl (init := (idoms, false)) fun (cur, ch) b =>
+        if b == 0 then (cur, ch)
+        else
+          let newIdom? : Option Label :=
+            (preds[b]!).foldl (init := none) fun acc p =>
+              if p < n && (cur[p]!).isSome then
+                match acc with
+                | none => some p
+                | some d => some (intersect (2 * n + 2) cur d p)
+              else acc
+          match newIdom? with
+          | none => (cur, ch)
+          | some d =>
+              if cur[b]! == some d then (cur, ch)
+              else (cur.set! b (some d), true)
+    let rec fix (fuel : Nat) (idoms : Array (Option Label)) : Array (Option Label) :=
+      match fuel with
+      | 0 => idoms
+      | fuel' + 1 =>
+          let (next, ch) := pass idoms
+          if !ch then next else fix fuel' next
+    let idoms0 := (Array.replicate n (none : Option Label)).set! 0 (some 0)
+    let idoms := (fix (n * n + 2) idoms0).set! 0 none
+    let children := ((List.range n).foldl (init := Array.replicate n ([] : List Label)) fun ch b =>
+      match idoms[b]? with
+      | some (some p) => if p < ch.size then ch.modify p (b :: ·) else ch
+      | _ => ch).map List.reverse
+    let rec dfs (fuel : Nat) (stack : List (Sum Label Label)) (clk : Nat)
+        (tin tout : Array Nat) : Array Nat × Array Nat :=
+      match fuel, stack with
+      | 0, _ | _, [] => (tin, tout)
+      | fuel' + 1, .inl b :: rest =>
+          let tin' := tin.set! b clk
+          let kids := (children[b]!).map Sum.inl
+          dfs fuel' (kids ++ (.inr b :: rest)) (clk + 1) tin' tout
+      | fuel' + 1, .inr b :: rest =>
+          dfs fuel' rest (clk + 1) tin (tout.set! b clk)
+    let (tin, tout) := dfs (2 * n + 2) [.inl 0] 1 (Array.replicate n 0) (Array.replicate n 0)
+    { n, rpo, rpoIdx, preds, idoms, children, tin, tout }
+
+/-- $O(1)$ reflexive dominance query matching `Lir.Func.dominates F.dominators d b`. -/
+def DomInfo.dominates (di : DomInfo) (d b : Label) : Bool :=
+  if h1 : d < di.tin.size then
+    if h2 : b < di.tin.size then
+      let td := di.tin[d]
+      td > 0 && td ≤ di.tin[b] && di.tout[b]! ≤ di.tout[d]!
+    else false
+  else false
+
+/-- Natural loop headers of `di` in ascending block order. -/
+def DomInfo.loopHeaders (di : DomInfo) : List Label :=
+  (List.range di.n).filter fun h =>
+    h > 0 && (di.preds[h]?.getD []).any fun b => di.dominates h b
+
 /-- Fresh register strictly above every register appearing in `F`. -/
 def nextFreshVReg (F : Func) : VReg :=
   let maxList (xs : List VReg) (acc : VReg) : VReg := xs.foldl max acc
@@ -223,30 +319,30 @@ def unconditionalLoopBlocks (F : Func) (loopNodes : Src.NatSet) (h : Label) : Li
             | _ => acc'.reverse
   go (F.blocks.size + 1) h (Src.NatSet.ofList [h]) []
 
-/-- Optimize one natural loop with header `h` (recomputing dominators cleanly).
-Returns the updated function and a label-remapping function from old labels to new labels. -/
-def optimizeLoop (F : Func) (h : Label) : Func × (Label → Label) :=
+/-- Optimize one natural loop with header `h` given precomputed `(di, defMap)`.
+Returns `none` when `F` is unchanged, or `some (F', remap, cfgChanged)` where `cfgChanged`
+indicates whether blocks/edges changed (so callers can reuse `(di, defMap)` when false). -/
+private def optimizeLoopWith (F : Func) (di : DomInfo) (defMap : Src.NatMap Label) (h : Label) :
+    Option (Func × (Label → Label) × Bool) :=
   let n := F.blocks.size
-  if h == 0 || h ≥ n then (F, id)
+  if h == 0 || h ≥ n then none
   else
-    let doms := F.dominators
-    let preds := F.preds
-    let backSrcs := (preds[h]!).filter fun b => Lir.Func.dominates doms h b
-    if backSrcs.isEmpty then (F, id)
+    let preds := di.preds
+    let backSrcs := (preds[h]!).filter fun b => di.dominates h b
+    if backSrcs.isEmpty then none
     else
       let loopNodes := naturalLoopNodes n preds h backSrcs
       let outsidePreds := (preds[h]!).filter fun p => !loopNodes.contains p
-      if outsidePreds.isEmpty then (F, id)
+      if outsidePreds.isEmpty then none
       else
         -- Step 1: Loop-invariant block parameter substitution
         let hdr := F.blocks[h]!
-        let defMap := defBlockMap F
         let domStrictH (a : Arg) : Bool :=
           match a with
           | .imm _ => true
           | .v x =>
               match defMap.get? x with
-              | some db => db != h && Lir.Func.dominates doms db h
+              | some db => db != h && di.dominates db h
               | none => false
         let invSub : Src.NatMap Arg :=
           hdr.params.zipIdx.foldl (init := Src.NatMap.empty) fun sub (p, idx) =>
@@ -263,19 +359,19 @@ def optimizeLoop (F : Func) (h : Label) : Func × (Label → Label) :=
                       e.args[idx]? == some (.v p) || e.args[idx]? == some a0
                   if backOk then sub.insert p a0 else sub
                 else sub
+        let invChanged := !invSub.toList.isEmpty
         let F1 : Func :=
-          if invSub.toList.isEmpty then F
+          if !invChanged then F
           else
             let newBlocks := (List.range n).toArray.map fun b =>
               let blk := F.blocks[b]!
-              if Lir.Func.dominates doms h b then substBlock invSub blk else blk
+              if di.dominates h b then substBlock invSub blk else blk
             { F with blocks := newBlocks }
         -- Step 2: Check whether there is anything hoistable BEFORE inserting a new preheader
-        let doms1 := F1.dominators
-        let defMap1 := defBlockMap F1
+        -- (`F1` keeps the exact same CFG and defining blocks as `F`, so `di` and `defMap` stay valid!)
         let domStrictH1 (x : VReg) : Bool :=
-          match defMap1.get? x with
-          | some db => db != h && Lir.Func.dominates doms1 db h
+          match defMap.get? x with
+          | some db => db != h && di.dominates db h
           | none => false
         let anyHoistable : Bool :=
           (loopNodes.toList.map Prod.fst).any fun b =>
@@ -288,7 +384,8 @@ def optimizeLoop (F : Func) (h : Label) : Func × (Label → Label) :=
                      ((failEdgeResource? F1 t).isSome || (failEdgeResource? F1 f).isSome) &&
                      (a.uses ++ b'.uses).all domStrictH1
                  | _ => false)
-        if !anyHoistable then (F1, id)
+        if !anyHoistable then
+          if invChanged then some (F1, id, false) else none
         else
           -- Step 3: Locate existing dedicated preheader, or insert one for multi-entry loops
           let uniqueOutside := outsidePreds.eraseDups
@@ -302,20 +399,19 @@ def optimizeLoop (F : Func) (h : Label) : Func × (Label → Label) :=
                     | _ => none
                 | none => none
             | _ => none
-          let (F2, ph, h2, loopNodes2, remap1) :=
+          let (F2, ph, h2, loopNodes2, remap1, di2, defMap2, insertedPh) :=
             match dedicatedPh? with
-            | some ph => (F1, ph, h, loopNodes, (id : Label → Label))
+            | some ph => (F1, ph, h, loopNodes, (id : Label → Label), di, defMap, false)
             | none =>
                 let (Fins, phNew) := insertPreheader F1 h loopNodes
                 let shiftedLoop := Src.NatSet.ofList ((loopNodes.toList.map Prod.fst).map fun b => if b ≥ h then b + 1 else b)
-                (Fins, phNew, h + 1, shiftedLoop, fun l => if l ≥ h then l + 1 else l)
+                (Fins, phNew, h + 1, shiftedLoop, fun l => if l ≥ h then l + 1 else l,
+                 DomInfo.compute Fins, defBlockMap Fins, true)
           -- Step 4: Iteratively hoist pure total loop-invariant statements into `ph`
-          let doms2 := F2.dominators
-          let defMap2 := defBlockMap F2
           let initHoisted : Src.NatSet :=
             Src.NatSet.ofList <| defMap2.toList.filterMap fun (x, db) =>
-              if Lir.Func.dominates doms2 db ph then some x else none
-          let loopOrder := F2.rpo.toList.filter loopNodes2.contains
+              if di2.dominates db ph then some x else none
+          let loopOrder := di2.rpo.toList.filter loopNodes2.contains
           let hoistRound (cur : Func) (avail : Src.NatSet) : Func × Src.NatSet × Bool :=
             loopOrder.foldl (init := (cur, avail, false)) fun (fAcc, avAcc, chAcc) b =>
               match fAcc.blocks[b]? with
@@ -389,9 +485,16 @@ def optimizeLoop (F : Func) (h : Label) : Func × (Label → Label) :=
                   let remap2 (l : Label) : Label :=
                     let l' := remap1 l
                     if l' ≥ cut then l' + 1 else l'
-                  ({ F3 with blocks := (before ++ [hopBlk] ++ after ++ [failBlk]).toArray }, remap2)
-              | _ => (F3, remap1)
-          | _, _ => (F3, remap1)
+                  some ({ F3 with blocks := (before ++ [hopBlk] ++ after ++ [failBlk]).toArray }, remap2, true)
+              | _ => some (F3, remap1, true)
+          | _, _ => some (F3, remap1, insertedPh || true)
+
+/-- Optimize one natural loop with header `h` (recomputing dominators cleanly).
+Returns the updated function and a label-remapping function from old labels to new labels. -/
+def optimizeLoop (F : Func) (h : Label) : Func × (Label → Label) :=
+  match optimizeLoopWith F (DomInfo.compute F) (defBlockMap F) h with
+  | some (F', remap, _) => (F', remap)
+  | none => (F, id)
 
 /-! ## Preheader BCE loop versioning & straight-line constant-index BCE hoisting -/
 
@@ -520,6 +623,29 @@ def stepStmtParitySum (oddSums : Array (Option (List Nat))) (pm : Src.NatMap Par
           else stepStmtParity pm (.call rs g as)
       | _ => stepStmtParity pm (.call rs g as)
   | s => stepStmtParity pm s
+private def meetParityTrie : Src.NatMap Parity → Src.NatMap Parity → Src.NatMap Parity
+  | .leaf, _ | _, .leaf => .leaf
+  | .node va za oa, .node vb zb ob =>
+      let v := match va, vb with
+        | some pa, some pb =>
+            let p := pa.join pb
+            if p == .unknown then none else some p
+        | _, _ => none
+      let z := meetParityTrie za zb
+      let o := meetParityTrie oa ob
+      match v, z, o with
+      | none, .leaf, .leaf => .leaf
+      | _, _, _ => .node v z o
+
+private def parityTrieAllUnknown : Src.NatMap Parity → Bool
+  | .leaf => true
+  | .node v z o => (v.getD .unknown == .unknown) && parityTrieAllUnknown z && parityTrieAllUnknown o
+
+private def eqParityTrie : Src.NatMap Parity → Src.NatMap Parity → Bool
+  | .leaf, b => parityTrieAllUnknown b
+  | a, .leaf => parityTrieAllUnknown a
+  | .node va za oa, .node vb zb ob =>
+      va.getD .unknown == vb.getD .unknown && eqParityTrie za zb && eqParityTrie oa ob
 
 /-- Forward parity dataflow over `F.rpo`, returning per-block entry parity maps; `oddSums` are
 the odd parameter indices of the summarised callees. -/
@@ -532,18 +658,21 @@ def inferBlockParityMaps (F : Func) (oddSums : Array (Option (List Nat)) := #[])
     let pArg (pm : Src.NatMap Parity) : Arg → Parity
       | .imm k => if k &&& 1 == 0 then .even else .odd
       | .v x => pm.getD x .unknown
-    let meetMap (a b : Src.NatMap Parity) : Src.NatMap Parity :=
-      a.toList.foldl (init := .leaf) fun acc (x, pa) =>
-        let p := pa.join (b.getD x .unknown)
-        if p == .unknown then acc else acc.insert x p
     let rec upsert (xs : List ((Label × Nat) × Src.NatMap Parity)) (k : Label × Nat)
-        (v : Src.NatMap Parity) : List ((Label × Nat) × Src.NatMap Parity) :=
+        (v : Src.NatMap Parity) : List ((Label × Nat) × Src.NatMap Parity) × Bool :=
       match xs with
-      | [] => [(k, v)]
-      | (k', v') :: rest => if k' == k then (k, v) :: rest else (k', v') :: upsert rest k v
+      | [] => ([(k, v)], true)
+      | (k', v') :: rest =>
+          if k' == k then
+            if eqParityTrie v' v then ((k', v') :: rest, false)
+            else ((k, v) :: rest, true)
+          else
+            let (rest', ch) := upsert rest k v
+            ((k', v') :: rest', ch)
     let mergeIn : List ((Label × Nat) × Src.NatMap Parity) → Src.NatMap Parity
       | [] => .leaf
-      | (_, m) :: rest => rest.foldl (fun acc (_, m') => meetMap acc m') m
+      | [(_, m)] => m
+      | (_, m) :: rest => rest.foldl (fun acc (_, m') => meetParityTrie acc m') m
     let rec markAndOdd (fuel : Nat) (pm : Src.NatMap Parity)
         (andPairs : Src.NatMap (VReg × VReg)) (x : VReg) : Src.NatMap Parity :=
       match fuel with
@@ -583,59 +712,69 @@ def inferBlockParityMaps (F : Func) (oddSums : Array (Option (List Nat)) := #[])
       | _, _ => none
     let initBlocks : Array (Option (Src.NatMap Parity)) := (Array.replicate n none).set! 0 (some .leaf)
     let initEdges : Array (List ((Label × Nat) × Src.NatMap Parity)) := Array.replicate n []
+    let initDirty : Array Bool := (Array.replicate n false).set! 0 true
     let pass (bs : Array (Option (Src.NatMap Parity)))
-        (es : Array (List ((Label × Nat) × Src.NatMap Parity))) :
-        Array (Option (Src.NatMap Parity)) × Array (List ((Label × Nat) × Src.NatMap Parity)) × Bool :=
-      order.foldl (init := (bs, es, false)) fun (cur, edges, ch) L =>
-        match cur[L]?, F.blocks[L]? with
-        | some (some pm0), some blk =>
-            let (pm1, andPairs) := blk.body.foldl (init := (pm0, (Src.NatMap.leaf : Src.NatMap (VReg × VReg))))
-              fun (pm, ap) s =>
-                let ap' := match s with
-                  | .assign x (.bin .and .w64 (.v r1) (.v r2)) => ap.insert x (r1, r2)
-                  | _ => ap
-                (stepStmtParitySum oddSums pm s, ap')
-            let outs : List (Nat × Edge × Src.NatMap Parity) := match blk.term with
-              | .jump e => [(0, e, pm1)]
-              | .br c w a b t f =>
-                  match evalBrParity pm1 c w a b with
-                  | some true => [(0, t, refineBr pm1 andPairs c w a b true)]
-                  | some false => [(1, f, refineBr pm1 andPairs c w a b false)]
-                  | none =>
-                      [(0, t, refineBr pm1 andPairs c w a b true),
-                       (1, f, refineBr pm1 andPairs c w a b false)]
-              | .brOvf o x a b ok ovf =>
-                  let px := match o with
-                    | .addC | .subB => (pArg pm1 a).xor (pArg pm1 b)
-                    | .mulOvf => (pArg pm1 a).mul (pArg pm1 b)
-                  let pm2 := if px == .unknown then pm1 else pm1.insert x px
-                  [(0, ok, pm2), (1, ovf, pm2)]
-              | _ => []
-            outs.foldl (init := (cur, edges, ch)) fun (cAcc, eAcc, chAcc) (eIdx, e, pmEdge) =>
-              match F.blocks[e.target]? with
-              | none => (cAcc, eAcc, chAcc)
-              | some tBlk =>
-                  if e.target < cAcc.size then
-                    let pVals := e.args.map (pArg pmEdge)
-                    let pmTgt := (tBlk.params.zip pVals).foldl (init := pmEdge) fun m (p, pv) =>
-                      if pv == .unknown then m.insert p .unknown else m.insert p pv
-                    let esTgt := upsert eAcc[e.target]! (L, eIdx) pmTgt
-                    let eAcc' := eAcc.set! e.target esTgt
-                    let merged := mergeIn esTgt
-                    match cAcc[e.target]! with
-                    | none => (cAcc.set! e.target (some merged), eAcc', true)
-                    | some old =>
-                        if merged.toList == old.toList then (cAcc, eAcc', chAcc)
-                        else (cAcc.set! e.target (some merged), eAcc', true)
-                  else (cAcc, eAcc, chAcc)
-        | _, _ => (cur, edges, ch)
+        (es : Array (List ((Label × Nat) × Src.NatMap Parity)))
+        (dirty : Array Bool) :
+        Array (Option (Src.NatMap Parity)) × Array (List ((Label × Nat) × Src.NatMap Parity)) ×
+          Array Bool × Bool :=
+      order.foldl (init := (bs, es, Array.replicate n false, false)) fun (cur, edges, dNext, ch) L =>
+        if !(dirty[L]?.getD false || dNext[L]?.getD false) then (cur, edges, dNext, ch)
+        else
+          let dNext0 := if L < dNext.size then dNext.set! L false else dNext
+          match cur[L]?, F.blocks[L]? with
+          | some (some pm0), some blk =>
+              let (pm1, andPairs) := blk.body.foldl (init := (pm0, (Src.NatMap.leaf : Src.NatMap (VReg × VReg))))
+                fun (pm, ap) s =>
+                  let ap' := match s with
+                    | .assign x (.bin .and .w64 (.v r1) (.v r2)) => ap.insert x (r1, r2)
+                    | _ => ap
+                  (stepStmtParitySum oddSums pm s, ap')
+              let outs : List (Nat × Edge × Src.NatMap Parity) := match blk.term with
+                | .jump e => [(0, e, pm1)]
+                | .br c w a b t f =>
+                    match evalBrParity pm1 c w a b with
+                    | some true => [(0, t, refineBr pm1 andPairs c w a b true)]
+                    | some false => [(1, f, refineBr pm1 andPairs c w a b false)]
+                    | none =>
+                        [(0, t, refineBr pm1 andPairs c w a b true),
+                         (1, f, refineBr pm1 andPairs c w a b false)]
+                | .brOvf o x a b ok ovf =>
+                    let px := match o with
+                      | .addC | .subB => (pArg pm1 a).xor (pArg pm1 b)
+                      | .mulOvf => (pArg pm1 a).mul (pArg pm1 b)
+                    let pm2 := if px == .unknown then pm1 else pm1.insert x px
+                    [(0, ok, pm2), (1, ovf, pm2)]
+                | _ => []
+              outs.foldl (init := (cur, edges, dNext0, ch)) fun (cAcc, eAcc, dnAcc, chAcc) (eIdx, e, pmEdge) =>
+                match F.blocks[e.target]? with
+                | none => (cAcc, eAcc, dnAcc, chAcc)
+                | some tBlk =>
+                    if e.target < cAcc.size then
+                      let pVals := e.args.map (pArg pmEdge)
+                      let pmTgt := (tBlk.params.zip pVals).foldl (init := pmEdge) fun m (p, pv) =>
+                        if pv == .unknown then (if m.contains p then m.insert p .unknown else m)
+                        else m.insert p pv
+                      let (esTgt, edgeCh) := upsert eAcc[e.target]! (L, eIdx) pmTgt
+                      if !edgeCh && cAcc[e.target]!.isSome then (cAcc, eAcc, dnAcc, chAcc)
+                      else
+                        let eAcc' := eAcc.set! e.target esTgt
+                        let merged := mergeIn esTgt
+                        match cAcc[e.target]! with
+                        | none => (cAcc.set! e.target (some merged), eAcc', dnAcc.set! e.target true, true)
+                        | some old =>
+                            if eqParityTrie merged old then (cAcc, eAcc', dnAcc, chAcc)
+                            else (cAcc.set! e.target (some merged), eAcc', dnAcc.set! e.target true, true)
+                    else (cAcc, eAcc, dnAcc, chAcc)
+          | _, _ => (cur, edges, dNext0, ch)
     let rec fix : Nat → Array (Option (Src.NatMap Parity)) →
-        Array (List ((Label × Nat) × Src.NatMap Parity)) → Array (Option (Src.NatMap Parity))
-      | 0, bs, _ => bs
-      | fuel + 1, bs, es =>
-          let (bs', es', ch) := pass bs es
-          if !ch then bs' else fix fuel bs' es'
-    fix (4 * n + 4) initBlocks initEdges
+        Array (List ((Label × Nat) × Src.NatMap Parity)) → Array Bool →
+        Array (Option (Src.NatMap Parity))
+      | 0, bs, _, _ => bs
+      | fuel + 1, bs, es, dirty =>
+          let (bs', es', dNext, ch) := pass bs es dirty
+          if !ch then bs' else fix fuel bs' es' dNext
+    fix (4 * n + 4) initBlocks initEdges initDirty
 
 /-- Forward parity dataflow over `F.rpo` to discover inductive LSB parity facts at loop
 headers and merge points (e.g., odd tagged `Nat` accumulators and counters), with odd results
@@ -644,6 +783,7 @@ def inferBlockParities (F : Func) (oddSums : Array (Option (List Nat)) := #[]) :
     Array (List PFact) :=
   let n := F.blocks.size
   if n == 0 then #[]
+  else if !F.blocks.any (fun blk => !blk.params.isEmpty) then Array.replicate n []
   else
     let finalMaps := inferBlockParityMaps F oddSums
     (List.range n).toArray.map fun b =>
@@ -715,18 +855,18 @@ private def blockAllUses (blk : Block) : List VReg :=
 private def isTrapOrFailEdge (F : Func) (e : Edge) : Bool :=
   isTrapEdge F e || (failEdgeResource? F e).isSome
 
-/-- 2-way preheader BCE loop versioning for one natural loop `h` given precomputed `(doms, preds,
+/-- 2-way preheader BCE loop versioning for one natural loop `h` given precomputed `(di,
 defMap)` and lazily-supplied entry parity maps. Returns `some (F', remap, parityMaps')` iff `F`
-was transformed; `none` (with updated `parityMaps'`) otherwise so callers can reuse `(doms, preds,
+was transformed; `none` (with updated `parityMaps'`) otherwise so callers can reuse `(di,
 defMap)` across untouched loop headers without recomputation. -/
-private def bceVersionLoopWith (F : Func) (doms : Array Nat)
-    (preds : Array (List Label)) (defMap : Src.NatMap Label)
+private def bceVersionLoopWith (F : Func) (di : DomInfo) (defMap : Src.NatMap Label)
     (parityCache : Option (Array (Option (Src.NatMap Parity)))) (h : Label) :
     Option (Func × (Label → Label)) × Option (Array (Option (Src.NatMap Parity))) :=
   let n := F.blocks.size
   if h == 0 || h ≥ n then (none, parityCache)
   else
-    let backSrcs := (preds[h]!).filter fun b => Lir.Func.dominates doms h b
+    let preds := di.preds
+    let backSrcs := (preds[h]!).filter fun b => di.dominates h b
     if backSrcs.isEmpty then (none, parityCache)
     else
       let loopNodes := naturalLoopNodes n preds h backSrcs
@@ -744,7 +884,7 @@ private def bceVersionLoopWith (F : Func) (doms : Array Nat)
         else
         let domStrictH (x : VReg) : Bool :=
           match defMap.get? x with
-          | some db => db != h && Lir.Func.dominates doms db h
+          | some db => db != h && di.dominates db h
           | none => false
         let domStrictHArg : Arg → Bool
           | .imm _ => true
@@ -761,7 +901,7 @@ private def bceVersionLoopWith (F : Func) (doms : Array Nat)
               -- Map `r ↦ arr` for in-loop `r := load64 [arr + 8]` and `arr ↦ len0` for dominating loads
               let domLenLoad : Src.NatMap VReg :=
                 (List.range n).foldl (init := .leaf) fun acc b =>
-                  if b != h && Lir.Func.dominates doms b h then
+                  if b != h && di.dominates b h then
                     match F.blocks[b]? with
                     | some blk =>
                         blk.body.foldl (init := acc) fun m s =>
@@ -775,7 +915,7 @@ private def bceVersionLoopWith (F : Func) (doms : Array Nat)
                 let lenToArr : Src.NatMap VReg :=
                   domLenLoad.toList.foldl (init := .leaf) fun m (arr, len0) => m.insert len0 arr
                 (List.range n).foldl (init := .leaf) fun acc b =>
-                  if b != h && Lir.Func.dominates doms b h then
+                  if b != h && di.dominates b h then
                     match F.blocks[b]? with
                     | some blk =>
                         let (m1, _) := blk.body.foldl (init := (acc, (Src.NatMap.leaf : Src.NatMap VReg)))
@@ -1174,37 +1314,33 @@ when `h` has an unsigned loop upper bound `iv < limit` (or `iv ≤ limit`) with 
 copy (guarded by `limit ≤ len` and, when scaled stores exist, `limit < 2^58`) and the original
 slow copy. Validated fail-closed by `Lir.Opt.check` (no speculative loads or traps). -/
 def bceVersionLoop (F : Func) (h : Label) : Func × (Label → Label) :=
-  match (bceVersionLoopWith F F.dominators F.preds (defBlockMap F) none h).1 with
+  match (bceVersionLoopWith F (DomInfo.compute F) (defBlockMap F) none h).1 with
   | some res => res
   | none => (F, id)
 
-/-- Run preheader BCE loop versioning across all natural loops of `F` (innermost first),
-reusing `(doms, preds, defMap, parityMaps)` across loop headers that are not transformed. -/
-def bceVersionLoops (F : Func) : Func :=
-  let n := F.blocks.size
-  if n ≤ 1 then F
+private def bceVersionLoopsWith (F : Func) (di0 : DomInfo) : Func :=
+  let headers := di0.loopHeaders.reverse
+  if headers.isEmpty then F
   else
-      let doms0 := F.dominators
-      let preds0 := F.preds
-      let headers := ((List.range n).filter fun h =>
-        h > 0 && (preds0[h]!).any fun b => Lir.Func.dominates doms0 h b).reverse
-      if headers.isEmpty then F
-      else
-        let defMap0 := defBlockMap F
-        let rec go : Nat → List Label → Func →
-            Array Nat → Array (List Label) → Src.NatMap Label →
-            Option (Array (Option (Src.NatMap Parity))) → Func
-          | 0, _, cur, _, _, _, _ => cur
-          | _, [], cur, _, _, _, _ => cur
-          | fuel + 1, h :: rest, cur, doms, preds, defMap, pCache =>
-              match bceVersionLoopWith cur doms preds defMap pCache h with
-              | (some (cur', remap), _) =>
-                  let rest' := rest.map remap
-                  if rest'.isEmpty then cur'
-                  else go fuel rest' cur' cur'.dominators cur'.preds (defBlockMap cur') none
-              | (none, pCache') =>
-                  go fuel rest cur doms preds defMap pCache'
-        go (headers.length + 1) headers F doms0 preds0 defMap0 none
+    let defMap0 := defBlockMap F
+    let rec go : Nat → List Label → Func → DomInfo → Src.NatMap Label →
+        Option (Array (Option (Src.NatMap Parity))) → Func
+      | 0, _, cur, _, _, _ => cur
+      | _, [], cur, _, _, _ => cur
+      | fuel + 1, h :: rest, cur, di, defMap, pCache =>
+          match bceVersionLoopWith cur di defMap pCache h with
+          | (some (cur', remap), _) =>
+              let rest' := rest.map remap
+              if rest'.isEmpty then cur'
+              else go fuel rest' cur' (DomInfo.compute cur') (defBlockMap cur') none
+          | (none, pCache') =>
+              go fuel rest cur di defMap pCache'
+    go (headers.length + 1) headers F di0 defMap0 none
+
+/-- Run preheader BCE loop versioning across all natural loops of `F` (innermost first),
+reusing `(di, defMap, parityMaps)` across loop headers that are not transformed. -/
+def bceVersionLoops (F : Func) : Func :=
+  if F.blocks.size ≤ 1 then F else bceVersionLoopsWith F (DomInfo.compute F)
 
 /-- Extract `(k, lenReg, okEdge)` from a constant-index trap bounds check (`k < len` on `okEdge`,
 `k < 2^62`, `okEdge.args.isEmpty`). -/
@@ -1231,19 +1367,21 @@ private def hotReachable (F : Func) : Src.NatSet :=
 
 /-- Perform one straight-line constant-index `len ≥ K` 2-way BCE versioning on `F`, returning
 `some F'` when a call-free chain with `≥ 3` constant-index bounds checks on the same `len`
+`some F'` when a call-free chain with `≥ 3` constant-index bounds checks on the same `len`
 (and `maxK > k0`) is hoisted. Validated fail-closed by `Lir.Opt.check` via `checkBrSplitArm`. -/
 private def hoistConstBceOnce (F : Func) : Option Func :=
   let n := F.blocks.size
   if n ≤ 2 then none
+  else if !F.blocks.any (fun blk => !blk.cold && (extractConstTrapBound F blk.term).isSome) then none
   else
-    let preds := F.preds
+    let predCnts := F.predCounts
     let hotReach := hotReachable F
     -- Walk a straight-line chain starting at `start` collecting `(blkLabel, boundK?, okNext?)`
     let rec walkChain : Nat → Label → Label → VReg → List (Label × Option (Lir.Word × Edge)) →
         List (Label × Option (Lir.Word × Edge))
       | 0, _, _, _, acc => acc.reverse
       | fuel + 1, prev, b, lenReg, acc =>
-          if b ≤ prev || b ≥ n || (preds[b]!).length != 1 then acc.reverse
+          if b ≤ prev || b ≥ n || predCnts[b]! != 1 then acc.reverse
           else match F.blocks[b]? with
           | none => acc.reverse
           | some blk =>
@@ -1300,7 +1438,7 @@ private def hoistConstBceOnce (F : Func) : Option Func :=
                       else match F.blocks[u]? with
                         | some blk => (blockAllUses blk).filter chainDefSet.contains
                         | none => []).eraseDups
-                    if !outsideUses.isEmpty && (preds[postChain]!).length != 1 then none
+                    if !outsideUses.isEmpty && predCnts[postChain]! != 1 then none
                     else
                       -- Build versioned blocks:
                       -- L0 -> br .uge len (maxK + 1) fastStart origRelay
@@ -1384,17 +1522,17 @@ outside `h` yet). Guards `tz arr, 1` (and `limit < 2^58` when scaled stores exis
 preheader, runs 1 peeled iteration (`h_peel`, placed after `h_even` so backedges charge the clock)
 to non-speculatively load `[arr + 8]`, and routes `bLoad`-dominated backedges into `h_even` where
 `load.64 [arr + 8]` and `2*len + 1` strictly dominate the loop for LICM/CSE/BCE. -/
-private def peelArrayLoopOnce (F : Func) : Option Func :=
+private def peelArrayLoopOnceWith (F : Func) (di : DomInfo) : Option Func :=
   let n := F.blocks.size
   if n ≤ 1 then none
   else
-    let doms := F.dominators
-    let preds := F.preds
+    let headers := di.loopHeaders.reverse
+    if headers.isEmpty then none
+    else
+    let preds := di.preds
     let defMap := defBlockMap F
-    let headers := ((List.range n).filter fun h =>
-      h > 0 && (preds[h]!).any fun b => Lir.Func.dominates doms h b).reverse
     headers.findSome? fun h =>
-      let backSrcs := (preds[h]!).filter fun b => Lir.Func.dominates doms h b
+      let backSrcs := (preds[h]!).filter fun b => di.dominates h b
       if backSrcs.isEmpty then none
       else
         let loopNodes := naturalLoopNodes n preds h backSrcs
@@ -1432,7 +1570,7 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
           else
             let domStrictH (x : VReg) : Bool :=
               match defMap.get? x with
-              | some db => db != h && Lir.Func.dominates doms db h
+              | some db => db != h && di.dominates db h
               | none => false
             let domStrictHArg : Arg → Bool
               | .imm _ => true
@@ -1440,7 +1578,7 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
             -- Arrays that already have a dominating `load.64 [arr + 8]` outside `h`
             let domLenArrays : Src.NatSet :=
               (List.range n).foldl (init := .leaf) fun acc b =>
-                if b != h && Lir.Func.dominates doms b h then
+                if b != h && di.dominates b h then
                   match F.blocks[b]? with
                   | some blk =>
                       blk.body.foldl (init := acc) fun s st =>
@@ -1471,10 +1609,10 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
             -- Arrays already known even (`arr & 1 == 0`) from a dominating tag check outside `h`
             let domArrEven : Src.NatSet :=
               (List.range n).foldl (init := .leaf) fun acc b =>
-                if b != h && Lir.Func.dominates doms b h then
+                if b != h && di.dominates b h then
                   match F.blocks[b]? >>= (fun blk => extractArrTagCheck blk.term) with
                   | some (arr, evenE) =>
-                      if Lir.Func.dominates doms evenE.target h then acc.insert arr else acc
+                      if di.dominates evenE.target h then acc.insert arr else acc
                   | none => acc
                 else acc
             -- Find a loop-invariant array `arr` (either strictly dominating `h` or an invariant
@@ -1675,12 +1813,12 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
                             let uniqueDomOk := (List.range n).all fun u =>
                               loopNodes.contains u ||
                               !((F.blocks[u]?.map blockAllUses).getD []).any loopDefSet.contains ||
-                              (nonTrapExits.filter fun ex => Lir.Func.dominates doms ex u).length == 1
+                              (nonTrapExits.filter fun ex => di.dominates ex u).length == 1
                             if uniqueDomOk then
                               let specs := nonTrapExits.filterMap fun ex =>
                                 let us := outsideUses.filter fun v =>
                                   (List.range n).any fun u =>
-                                    !loopNodes.contains u && Lir.Func.dominates doms ex u &&
+                                    !loopNodes.contains u && di.dominates ex u &&
                                     ((F.blocks[u]?.map blockAllUses).getD []).contains v
                                 if us.isEmpty then none else some (ex, us)
                               some specs
@@ -1759,7 +1897,7 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
                                           (pAcc ++ [frC], sAcc.insert v (.v frC), frC + 1)
                                       let exSh := shift (rmFn exOrig)
                                       let dm' := (List.range n).foldl (init := dm) fun acc u =>
-                                        if !loopNodes.contains u && Lir.Func.dominates doms exOrig u then
+                                        if !loopNodes.contains u && di.dominates exOrig u then
                                           acc.insert (shift (rmFn u)) sub
                                         else acc
                                       (pm.insert exSh ps, um.insert exSh us, dm', fr')
@@ -1888,16 +2026,41 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
                                 some { F2 with blocks := allBlocks }
                             | _ => none
 
+private def peelArrayLoopsWith (F : Func) (di0 : DomInfo) : Func × Bool :=
+  let rec go : Nat → Func → DomInfo → Bool → Func × Bool
+    | 0, cur, _, ch => (cur, ch)
+    | fuel + 1, cur, di, ch =>
+        match peelArrayLoopOnceWith cur di with
+        | some cur' => go fuel cur' (DomInfo.compute cur') true
+        | none => (cur, ch)
+  go 2 F di0 false
+
 /-- Peel up to 2 call-free natural loops whose invariant array pointer-tag check and length load
 live inside the loop body. -/
 def peelArrayLoops (F : Func) : Func :=
-  let rec go : Nat → Func → Func
-    | 0, cur => cur
-    | fuel + 1, cur =>
-        match peelArrayLoopOnce cur with
-        | some cur' => go fuel cur'
-        | none => cur
-  go 2 F
+  if F.blocks.size ≤ 1 then F else (peelArrayLoopsWith F (DomInfo.compute F)).1
+
+/-- Compute, in one $O(B + E)$ reverse pass over `F.blocks`, `(noBackEdge, cmpUpper)`:
+`noBackEdge[b]` holds iff every block reachable from `b` has only strictly-forward edges
+(`e.target > cur`), and `cmpUpper[b]` is a sound upper bound (capped at 4) on the number of
+blocks matching `hasCmp` reachable from `b` when `noBackEdge[b]` holds. -/
+private def forwardDagPrefilter (F : Func) (hasCmp : Block → Bool) : Array Bool × Array Nat :=
+  let n := F.blocks.size
+  let rec go : Nat → Array Bool → Array Nat → Array Bool × Array Nat
+    | 0, nb, cu => (nb, cu)
+    | i + 1, nb, cu =>
+        match F.blocks[i]? with
+        | none => go i nb cu
+        | some blk =>
+            let es := blk.term.edges
+            let ok := es.all fun e => e.target > i && nb[e.target]?.getD false
+            if !ok then go i nb cu
+            else
+              let selfC : Nat := if hasCmp blk then 1 else 0
+              let sumC := es.foldl (init := selfC) fun acc e =>
+                min 4 (acc + cu[e.target]?.getD 0)
+              go i (nb.set! i true) (cu.set! i sumC)
+  go n (Array.replicate n false) (Array.replicate n 0)
 
 /-- Version one acyclic entry diamond-BCE site: a non-cold block `L0` that loads `len := [arr + 8]`,
 tags `tagLen := 2*len + 1`, and jumps to a 1-parameter merge `M` whose reachable acyclic DAG `R`
@@ -1908,7 +2071,25 @@ private def hoistDiamondBceOnce (F : Func) : Option Func :=
   let n := F.blocks.size
   if n ≤ 4 || n > 2000 then none
   else
-    let preds := F.preds
+    let hasLenLoadJump := F.blocks.any fun blk =>
+      !blk.cold &&
+      (match blk.term with | .jump _ => true | _ => false) &&
+      blk.body.any fun
+        | .assign _ (.load .w64 .zero { base := some (.v _), index := none, disp := 8 }) => true
+        | _ => false
+    if !hasLenLoadJump then none
+    else
+    let hasConstBoundCmp (blk : Block) : Bool :=
+      match blk.term with
+      | .br .ult .w64 (.imm k) (.v _) _ _
+      | .br .ugt .w64 (.v _) (.imm k) _ _ => k.toNat < 512
+      | .br .uge .w64 (.imm k) (.v _) _ _
+      | .br .ule .w64 (.v _) (.imm k) _ _ => k.toNat < 256
+      | _ => false
+    let (noBackEdge, cmpUpper) := forwardDagPrefilter F hasConstBoundCmp
+    if !(List.range n).any (fun b => noBackEdge[b]! && cmpUpper[b]! ≥ 4) then none
+    else
+    let predCnts := F.predCounts
     let hotReach := hotReachable F
     -- Scan `blk.body` for `[arr + 8]` length loads and `2*len + 1` tagged length definitions.
     let scanTagLenLoads (blk : Block) : Src.NatMap VReg × Src.NatMap VReg × Option (VReg × VReg × VReg) :=
@@ -1971,18 +2152,18 @@ private def hoistDiamondBceOnce (F : Func) : Option Func :=
           else match blk0.term with
           | .jump eToM =>
               let M := eToM.target
-              if M ≤ L0 then none
+              if M ≤ L0 || !noBackEdge[M]?.getD false || cmpUpper[M]?.getD 0 < 4 then none
               else match F.blocks[M]? with
               | none => none
               | some mBlk =>
                   let site? : Option (VReg × VReg × VReg) :=
                     match eToM.args, mBlk.params with
                     | [.v tagLen], [tagParam] =>
-                        if (preds[M]?.getD []).length == 2 then
+                        if predCnts[M]?.getD 0 == 2 then
                           (extractTagLenLoad blk0 tagLen).map fun (arr, lenReg) => (arr, lenReg, tagParam)
                         else none
                     | [], [] =>
-                        if (preds[M]?.getD []).length == 1 then
+                        if predCnts[M]?.getD 0 == 1 then
                           (scanTagLenLoads blk0).2.2
                         else none
                     | _, _ => none
@@ -2102,6 +2283,17 @@ private def hoistBrDiamondBceOnce (F : Func) : Option Func :=
   let n := F.blocks.size
   if n ≤ 4 || n > 2000 then none
   else
+    let matchConstGt (t : Term) : Option (Nat × VReg × Edge × Edge) :=
+      match t with
+      | .br .ult .w64 (.imm k) (.v r) te fe
+      | .br .ugt .w64 (.v r) (.imm k) te fe =>
+          if k.toNat < 512 then some (k.toNat, r, te, fe) else none
+      | _ => none
+    if !F.blocks.any (fun blk => !blk.cold && (matchConstGt blk.term).isSome) then none
+    else
+    let (noBackEdge, cmpUpper) := forwardDagPrefilter F (fun blk => (matchConstGt blk.term).isSome)
+    if !(List.range n).any (fun b => noBackEdge[b]! && cmpUpper[b]! ≥ 4) then none
+    else
     let hotReach := hotReachable F
     let collectDag (start : Label) : Option (List Label) :=
       let rec bfs : Nat → List Label → Src.NatSet → Nat → Option Src.NatSet
@@ -2119,63 +2311,67 @@ private def hoistBrDiamondBceOnce (F : Func) : Option Func :=
       match bfs 3000 [start] .leaf 0 with
       | none => none
       | some s => some ((s.toList.map Prod.fst).mergeSort (· ≤ ·))
-    let matchConstGt (t : Term) : Option (Nat × VReg × Edge × Edge) :=
-      match t with
-      | .br .ult .w64 (.imm k) (.v r) te fe
-      | .br .ugt .w64 (.v r) (.imm k) te fe =>
-          if k.toNat < 512 then some (k.toNat, r, te, fe) else none
-      | _ => none
-    let scoreCand (L0 : Label) : Option (Nat × Label × VReg × List Label × Nat) :=
-      if !hotReach.contains L0 then none
-      else match F.blocks[L0]? with
-      | none => none
-      | some blk0 =>
-          if blk0.cold then none
-          else match matchConstGt blk0.term with
-          | none => none
-          | some (k0, r0, tEdge, fEdge) =>
-              if !tEdge.args.isEmpty || !fEdge.args.isEmpty ||
-                 tEdge.target ≤ L0 || fEdge.target ≤ L0 then none
-              else match collectDag tEdge.target with
-              | none => none
-              | some dag =>
-                  if n + dag.length + 4 > 2500 then none
-                  else
-                    let rSet := dag.foldl (init := Src.NatSet.ofList [r0]) fun rs b =>
-                      match F.blocks[b]? with
-                      | none => rs
-                      | some blk =>
-                          let rs1 := blk.body.foldl (init := rs) fun s st =>
-                            match st with
-                            | .assign r (.arg (.v x)) => if s.contains x then s.insert r else s
-                            | _ => s
-                          blk.term.edges.foldl (init := rs1) fun s e =>
-                            match F.blocks[e.target]? with
-                            | none => s
-                            | some tb =>
-                                (tb.params.zip e.args).foldl (init := s) fun s' (p, arg) =>
-                                  match arg with
-                                  | .v x => if s'.contains x then s'.insert p else s'
-                                  | _ => s'
-                    let (cnt, maxK) := dag.foldl (init := (0, k0)) fun (c, mk) b =>
-                      match F.blocks[b]? with
-                      | none => (c, mk)
-                      | some blk =>
-                          match matchConstGt blk.term with
-                          | some (kv, r, _, _) =>
-                              if rSet.contains r then (c + 1, max mk kv) else (c, mk)
-                          | none => (c, mk)
-                    if cnt ≥ 4 && maxK > k0 && maxK < 512 then
-                      some (cnt, L0, r0, dag, maxK)
-                    else none
-    let best? := (List.range n).foldl (init := (none : Option (Nat × Label × VReg × List Label × Nat)))
-      fun acc L0 =>
-        match scoreCand L0 with
-        | none => acc
-        | some cand =>
-            match acc with
-            | none => some cand
-            | some prev => if cand.1 > prev.1 then some cand else acc
+    let (best?, _) := (List.range n).foldl
+      (init := ((none : Option (Nat × Label × VReg × List Label × Nat)),
+                (.leaf : Src.NatMap Src.NatSet)))
+      fun (acc, covered) L0 =>
+        if !hotReach.contains L0 then (acc, covered)
+        else match F.blocks[L0]? with
+        | none => (acc, covered)
+        | some blk0 =>
+            if blk0.cold then (acc, covered)
+            else match matchConstGt blk0.term with
+            | none => (acc, covered)
+            | some (k0, r0, tEdge, fEdge) =>
+                if !tEdge.args.isEmpty || !fEdge.args.isEmpty ||
+                   tEdge.target ≤ L0 || fEdge.target ≤ L0 ||
+                   !noBackEdge[tEdge.target]?.getD false ||
+                   cmpUpper[tEdge.target]?.getD 0 < 4 ||
+                   (covered.get? r0).any (·.contains L0) then
+                  (acc, covered)
+                else match collectDag tEdge.target with
+                | none => (acc, covered)
+                | some dag =>
+                    if n + dag.length + 4 > 2500 then (acc, covered)
+                    else
+                      let rSet := dag.foldl (init := Src.NatSet.ofList [r0]) fun rs b =>
+                        match F.blocks[b]? with
+                        | none => rs
+                        | some blk =>
+                            let rs1 := blk.body.foldl (init := rs) fun s st =>
+                              match st with
+                              | .assign r (.arg (.v x)) => if s.contains x then s.insert r else s
+                              | _ => s
+                            blk.term.edges.foldl (init := rs1) fun s e =>
+                              match F.blocks[e.target]? with
+                              | none => s
+                              | some tb =>
+                                  (tb.params.zip e.args).foldl (init := s) fun s' (p, arg) =>
+                                    match arg with
+                                    | .v x => if s'.contains x then s'.insert p else s'
+                                    | _ => s'
+                      let (cnt, maxK, covered') := dag.foldl (init := (0, k0, covered)) fun (c, mk, cov) b =>
+                        match F.blocks[b]? with
+                        | none => (c, mk, cov)
+                        | some blk =>
+                            match matchConstGt blk.term with
+                            | some (kv, r, _, _) =>
+                                if rSet.contains r then
+                                  let cov' :=
+                                    if kv ≥ k0 then
+                                      cov.insert r ((cov.getD r .leaf).insert b)
+                                    else cov
+                                  (c + 1, max mk kv, cov')
+                                else (c, mk, cov)
+                            | none => (c, mk, cov)
+                      let acc' :=
+                        if cnt ≥ 4 && maxK > k0 && maxK < 512 then
+                          let cand := (cnt, L0, r0, dag, maxK)
+                          match acc with
+                          | none => some cand
+                          | some prev => if cand.1 > prev.1 then some cand else acc
+                        else acc
+                      (acc', covered')
     match best? with
     | none => none
     | some (_, L0, r0, dag, maxK) =>
@@ -2210,33 +2406,44 @@ can version a second array if needed without inflating intermediate block counts
 def hoistDiamondBceFunc (F : Func) : Func :=
   ((hoistDiamondBceOnce F).orElse fun _ => hoistBrDiamondBceOnce F).getD F
 
+private def licmPureFuncWith (F : Func) (di0 : DomInfo) : Func × Bool :=
+  let headers := di0.loopHeaders.reverse
+  if headers.isEmpty then (F, false)
+  else
+    let defMap0 := defBlockMap F
+    let rec go : Nat → List Label → Func → DomInfo → Src.NatMap Label → Bool → Func × Bool
+      | 0, _, cur, _, _, ch => (cur, ch)
+      | _, [], cur, _, _, ch => (cur, ch)
+      | fuel + 1, h :: rest, cur, di, defMap, ch =>
+          match optimizeLoopWith cur di defMap h with
+          | none => go fuel rest cur di defMap ch
+          | some (cur', remap, cfgCh) =>
+              let rest' := rest.map remap
+              if rest'.isEmpty then (cur', true)
+              else if cfgCh then go fuel rest' cur' (DomInfo.compute cur') (defBlockMap cur') true
+              else go fuel rest' cur' di defMap true
+    go (headers.length + 1) headers F di0 defMap0 false
+
 /-- Pure natural-loop LICM across all loops of `F` (invariant block-param substitution, pure
 loop-invariant hoisting, and invariant `.fail` guard hoisting, without peeling or BCE cloning). -/
-def licmPureFunc (F : Func) : Func :=
-  let n := F.blocks.size
-  if n ≤ 1 then F
-  else
-    let doms := F.dominators
-    let preds := F.preds
-    let headers := ((List.range n).filter fun h =>
-      h > 0 && (preds[h]!).any fun b => Lir.Func.dominates doms h b).reverse
-    let rec go : Nat → List Label → Func → Func
-      | 0, _, cur => cur
-      | _, [], cur => cur
-      | fuel + 1, h :: rest, cur =>
-          let (cur', remap) := optimizeLoop cur h
-          go fuel (rest.map remap) cur'
-    go (headers.length + 1) headers F
+@[irreducible] def licmPureFunc (F : Func) : Func :=
+  if F.blocks.size ≤ 1 then F else (licmPureFuncWith F (DomInfo.compute F)).1
 
 /-- Run LICM across all natural loops of `F` (innermost first, by descending header index),
 followed by 1-iteration array-loop peeling, 2-way preheader BCE loop versioning,
 straight-line constant-index BCE hoisting, and entry diamond-BCE versioning. -/
-def licmFunc (F : Func) : Func :=
+@[irreducible] def licmFunc (F : Func) : Func :=
   if F.blocks.size ≤ 1 then F
   else
-    let F1 := licmPureFunc F
-    let F2 := peelArrayLoops F1
-    let F3 := bceVersionLoops F2
+    let di0 := DomInfo.compute F
+    let F3 :=
+      if di0.loopHeaders.isEmpty then F
+      else
+        let (F1, ch1) := licmPureFuncWith F di0
+        let di1 := if ch1 then DomInfo.compute F1 else di0
+        let (F2, ch2) := peelArrayLoopsWith F1 di1
+        let di2 := if ch2 then DomInfo.compute F2 else di1
+        bceVersionLoopsWith F2 di2
     let F4 := hoistConstBceFunc F3
     hoistDiamondBceFunc F4
 
@@ -2306,13 +2513,13 @@ GVN so GVN does not copy-propagate the constants back; validated by `Lir.Opt.che
 def hoistLargeConstsFunc (F : Func) : Func :=
   let n := F.blocks.size
   if n == 0 then F
+  else if !F.blocks.any (fun blk => !(collectLargeBlock [] blk).isEmpty) then F
   else
-    let doms := F.dominators
-    let preds := F.preds
-    let headers := ((List.range n).filter fun h =>
-      h > 0 && (preds[h]!).any fun b => Lir.Func.dominates doms h b).reverse
+    let di := DomInfo.compute F
+    let preds := di.preds
+    let headers := di.loopHeaders.reverse
     let F1 := headers.foldl (init := F) fun cur h =>
-      let backSrcs := (preds[h]!).filter fun b => Lir.Func.dominates doms h b
+      let backSrcs := (preds[h]!).filter fun b => di.dominates h b
       let loopNodes := naturalLoopNodes n preds h backSrcs
       let hasCall := (loopNodes.toList.map Prod.fst).any fun b =>
         match cur.blocks[b]? with
@@ -2323,7 +2530,7 @@ def hoistLargeConstsFunc (F : Func) : Func :=
         let outsidePreds := ((preds[h]!).filter fun p => !loopNodes.contains p).eraseDups
         match outsidePreds with
         | [ph] =>
-            if !Lir.Func.dominates doms ph h then cur
+            if !di.dominates ph h then cur
             else match cur.blocks[ph]? with
             | some phBlk =>
                 match phBlk.term with

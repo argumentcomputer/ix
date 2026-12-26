@@ -279,12 +279,14 @@ def produceAnfAdaptive (src : Src.Program) (budgets : Anf.Pipeline.Budgets)
       match finishTrace trace with
       | .ok r => pure r
       | .error e =>
-        -- The schedule fit `cap`, but the closures step or the root separation after it
-        -- pushed the program past it: re-run the schedule with a quarter of `cap` left for
-        -- them before abandoning it (the fallback schedule costs far more on these programs).
-        match dictTrace (cap - cap / 4) >>= finishTrace with
-        | .ok r => pure r
-        | .error _ => throw e
+        -- A `defun.*` failure (e.g. `defun.budget`: too many closure keys) cannot be fixed by
+        -- starving `DictSpec` of budget; only a post-P8 `backWork` overflow benefits from
+        -- reserving headroom.
+        if e.code.startsWith "defun." then throw e
+        else
+          match dictTrace (cap - cap / 4) >>= finishTrace with
+          | .ok r => pure r
+          | .error _ => throw e
   if Anf.DictSpec.shouldPreferDictSpec lam then
     match runDict () with
     | .ok r => .ok r

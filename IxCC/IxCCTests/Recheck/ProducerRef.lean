@@ -197,11 +197,13 @@ def inlineProduce (B : Anf.Inline.Budgets) (P : Program) : Anf.Inline.Round :=
   let recs := inlineRecursive P
   P.globalList.filterMap fun (f, gd) =>
     let sites := gd.body.sites
+    let paps := Anf.Inline.papSites gd
     let cs := gd.body.refs.eraseDups.filter fun g =>
       g != f && (match P.global? g with
         | some gd' =>
-          -- a function `glob` is a closure, not a site: only calls and CAFs
-          Anf.Inline.inlinable B recs gd' g && (gd'.ps.isEmpty || sites.contains g)
+          -- inline CAFs, saturated call sites, and PAP-applied function globals
+          Anf.Inline.inlinable B recs gd' g &&
+            (gd'.ps.isEmpty || sites.contains g || (paps.contains g && gd'.body.nodesLe 256))
         | none => false)
     if cs.isEmpty then none else some (f, cs)
 

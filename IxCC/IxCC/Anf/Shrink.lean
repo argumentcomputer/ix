@@ -93,10 +93,11 @@ def runGlobals (P : Program) (p : Params) (cert : Cert) :
     match rounds P p gd work (cert.getD g 0) with
     | .error e => .error s!"shrink global {g}: {e}"
     | .ok (gd', work') =>
-      if nodes + gd'.body.nodesUpTo maxProgramNodes > maxProgramNodes then
+      let n := gd'.body.nodesUpTo maxProgramNodes
+      if nodes + n > maxProgramNodes then
         .error "shrink: the program exceeds the node budget"
       else
-        match runGlobals P p cert rest (nodes + gd'.body.nodesUpTo maxProgramNodes) work' with
+        match runGlobals P p cert rest (nodes + n) work' with
         | .error e => .error e
         | .ok gs => .ok ((g, gd') :: gs)
 
@@ -109,10 +110,11 @@ def runGlobalsArr (P : Program) (p : Params) (cert : Array Nat) :
     match rounds P p gd work (cert.getD g 0) with
     | .error e => .error s!"shrink global {g}: {e}"
     | .ok (gd', work') =>
-      if nodes + gd'.body.nodesUpTo maxProgramNodes > maxProgramNodes then
+      let n := gd'.body.nodesUpTo maxProgramNodes
+      if nodes + n > maxProgramNodes then
         .error "shrink: the program exceeds the node budget"
       else
-        match runGlobalsArr P p cert rest (nodes + gd'.body.nodesUpTo maxProgramNodes) work' with
+        match runGlobalsArr P p cert rest (nodes + n) work' with
         | .error e => .error e
         | .ok gs => .ok ((g, gd') :: gs)
 
@@ -185,9 +187,23 @@ before it, so the certificate never asks for more than the re-run's budgets
 allow (its program nodes are checked after the step, by
 `Pipeline.checkGlobalNodes`). -/
 def produce (B : Budgets) (P : Program) : Except String (Cert × Program × Walk.Fires) := do
-  let (rs, _) := P.globalList.foldl (init := (#[], 0)) fun (rs, work) (g, gd) =>
-    let (gd', n, work, f) := fixpointWithin B.pendForce P B.params gd B.rounds 0 work {}
-    (rs.push (g, gd', n, f), work)
+  let items := P.globalList.toArray
+  let parRes :=
+    if items.size < 4 then
+      items.map fun (_, gd) => fixpointWithin B.pendForce P B.params gd B.rounds 0 0 {}
+    else
+      let tasks := items.map fun (_, gd) =>
+        Task.spawn fun _ => fixpointWithin B.pendForce P B.params gd B.rounds 0 0 {}
+      tasks.map Task.get
+  let (rs, _) := (List.range items.size).foldl (init := (#[], 0)) fun (rs, work) i =>
+    match items[i]?, parRes[i]? with
+    | some (g, gd), some (gd', n, dw, f) =>
+      if work + dw ≤ maxStepWork then
+        (rs.push (g, gd', n, f), work + dw)
+      else
+        let (gd2, n2, work2, f2) := fixpointWithin B.pendForce P B.params gd B.rounds 0 work {}
+        (rs.push (g, gd2, n2, f2), work2)
+    | _, _ => (rs, work)
   let rs := rs.toList
   let P' := { P with globals := Src.NatMap.ofList (rs.map fun (g, gd, _) => (g, gd)) }
   -- each global's round count, looked up in a map (the globals' ids are distinct)

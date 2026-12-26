@@ -221,8 +221,14 @@ def usePositions (b : Block VReg) : Std.HashMap VReg (Array Nat) := Id.run do
   let n := b.body.size
   let mut m : Std.HashMap VReg (Array Nat) := {}
   for i in [:n + 1] do
-    for x in opUses (opsAt b i) do m := m.insert x ((m.getD x #[]).push i)
-  for x in b.term.edgeUses do m := m.insert x ((m.getD x #[]).push n)
+    for x in opUses (opsAt b i) do
+      let a := m.getD x #[]
+      m := m.erase x
+      m := m.insert x (a.push i)
+  for x in b.term.edgeUses do
+    let a := m.getD x #[]
+    m := m.erase x
+    m := m.insert x (a.push n)
   return m
 
 end IxCC.Xv.Alloc

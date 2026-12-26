@@ -160,41 +160,68 @@ height memoized, so linear in the stored expressions; false on a sharing entry
 that reaches itself. -/
 def expandedWithin (sharing : Array _root_.Ixon.Expr) (limit : Nat)
     (roots : Array _root_.Ixon.Expr) : Bool := Id.run do
-  let mut memo : Std.HashMap UInt64 Nat := {}
-  let mut active : Std.HashSet UInt64 := {}
+  -- Per-sharing-entry state: 0 = unvisited, 1 = active (on stack), h + 2 = memoized height h.
+  let mut state : Array Nat := Array.replicate sharing.size 0
+  let mut stack : Array (_root_.Ixon.Expr × Bool) := Array.mkEmpty 64
+  let mut vals : Array Nat := Array.mkEmpty 64
   for e0 in roots do
-    let mut stack : Array (_root_.Ixon.Expr × Bool) := #[(e0, false)]
-    let mut vals : Array Nat := #[]
+    stack := (stack.shrink 0).push (e0, false)
+    vals := vals.shrink 0
     while !stack.isEmpty do
       let some (x, after) := stack.back? | break
       stack := stack.pop
       match x with
       | .share i =>
+        let idx := i.toNat
         if after then
-          memo := memo.insert i (vals.back?.getD 0)
-          active := active.erase i
-        else if let some h := memo[i]? then
-          vals := vals.push h
-        else if active.contains i then
-          return false
+          let hv := vals.back?.getD 0
+          if h : idx < state.size then
+            state := state.set idx (hv + 2)
+        else if h1 : idx < sharing.size then
+          if h2 : idx < state.size then
+            let st := state[idx]
+            if st ≥ 2 then
+              vals := vals.push (st - 2)
+            else if st == 1 then
+              return false
+            else
+              state := state.set idx 1
+              stack := (stack.push (x, true)).push (sharing[idx], false)
+          else
+            vals := vals.push 1
         else
-          match sharing[i.toNat]? with
-          | some s =>
-            active := active.insert i
-            stack := (stack.push (x, true)).push (s, false)
-          | none => vals := vals.push 1
-      | _ =>
-        let cs := ixonChildren x
-        if cs.isEmpty then
           vals := vals.push 1
-        else if after then
-          let k := cs.length
-          let h := (vals.extract (vals.size - k) vals.size).foldl max 0 + 1
+      | .prj _ _ b =>
+        if after then
+          let h := vals.back?.getD 0 + 1
           if h > limit then return false
-          vals := (vals.extract 0 (vals.size - k)).push h
+          vals := vals.pop.push h
         else
-          stack := stack.push (x, true)
-          for c in cs do stack := stack.push (c, false)
+          stack := (stack.push (x, true)).push (b, false)
+      | .app f a | .lam f a | .all f a =>
+        if after then
+          let h1 := vals.back?.getD 0
+          let v1 := vals.pop
+          let h2 := v1.back?.getD 0
+          let h := max h1 h2 + 1
+          if h > limit then return false
+          vals := v1.pop.push h
+        else
+          stack := ((stack.push (x, true)).push (f, false)).push (a, false)
+      | .letE _ _ t v b =>
+        if after then
+          let h1 := vals.back?.getD 0
+          let v1 := vals.pop
+          let h2 := v1.back?.getD 0
+          let v2 := v1.pop
+          let h3 := v2.back?.getD 0
+          let h := max h1 (max h2 h3) + 1
+          if h > limit then return false
+          vals := v2.pop.push h
+        else
+          stack := (((stack.push (x, true)).push (t, false)).push (v, false)).push (b, false)
+      | _ =>
+        vals := vals.push 1
     if vals.back?.getD 0 > limit then return false
   return true
 

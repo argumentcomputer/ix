@@ -55,6 +55,22 @@ structure Cfg where
   chaos : Chaos
   order : List X86.GPR
   uses : Array (Std.HashMap VReg (Array Nat))
+  /-- For each block `b` and instruction index `i`, the index of the next `.call` strictly after
+  `i` (or `b.body.size` if none follows). Computed once per block in `O(|body|)`. -/
+  nextCalls : Array (Array Nat) := #[]
+
+/-- Precompute, for every instruction index `k ≤ b.body.size`, the index of the next `.call`
+strictly after `k` (or `b.body.size` if no call follows `k`), in one `O(|body|)` reverse sweep. -/
+def nextCallPositions (b : Block VReg) : Array Nat := Id.run do
+  let n := b.body.size
+  let mut next := Array.replicate (n + 1) n
+  let mut cur := n
+  for k in [:n] do
+    let idx := n - 1 - k
+    next := next.set! idx cur
+    if let .call .. := b.body[idx]! then
+      cur := idx
+  return next
 
 structure St where
   homes : Std.HashMap VReg Loc := {}
@@ -148,7 +164,10 @@ def liveAfter (b : Label) (i : Nat) (v : VReg) : M Bool := do
   let cfg ← read
   if cfg.info.liveOut[b]!.contains v then return true
   match cfg.uses[b]![v]? with
-  | some ps => return ps.any (· > i)
+  | some ps =>
+      match ps.back? with
+      | some last => return last > i
+      | none => return false
   | none => return false
 
 /-- Instructions to `v`'s next use in block `b` after `i` (far when none). -/
@@ -301,8 +320,14 @@ def grabLate (hint : Option X86.GPR) (acrossCall : Bool) (preferDying : Bool)
 live across it: then `u` must leave `r` before that call anyway. -/
 def leavesBeforeCall (b : Label) (i : Nat) (u : VReg) (r : X86.GPR) : M Bool := do
   let cfg ← read
+  if !cfg.info.crossCall.contains u then return false
+  if !(cfg.info.callClobbers.getD u []).contains r then return false
   let body := cfg.f.blocks[b]!.body
-  for c in [i + 1:body.size] do
+  let n := body.size
+  let next := cfg.nextCalls[b]!
+  let mut c := if i < next.size then next[i]! else n
+  for _ in [:n] do
+    if c >= n then break
     if let .call g .. := body[c]! then
       let ops := (body[c]!).operands
       let fixedOverwrite := ops.any fun o =>
@@ -310,6 +335,9 @@ def leavesBeforeCall (b : Label) (i : Nat) (u : VReg) (r : X86.GPR) : M Bool := 
         | .fixed qr => qr == r && (o.kind == .define || o.v != u)
         | _ => false
       if (cfg.env.clobbers g).contains r || fixedOverwrite then return ← liveAfter b c u
+    let nxt := next[c]!
+    if nxt ≤ c then break
+    c := nxt
   return false
 
 /-- Give a definition its hinted register `h` when the value there would
@@ -729,7 +757,8 @@ def run (env : Xl.Env) (f : Func VReg) (chaos : Chaos := {}) : Except String Out
         mix64 (rng0 + UInt64.ofNat (gprIndex a)) < mix64 (rng0 + UInt64.ofNat (gprIndex b)) ||
           (mix64 (rng0 + UInt64.ofNat (gprIndex a)) == mix64 (rng0 + UInt64.ofNat (gprIndex b)) && i < j)).toList.map (·.1)
     else baseOrder
-  let cfg : Cfg := { f, info, env, chaos, order, uses := f.blocks.map usePositions }
+  let cfg : Cfg := { f, info, env, chaos, order, uses := f.blocks.map usePositions
+                     nextCalls := f.blocks.map nextCallPositions }
   -- The entry: parameters where the convention puts them.
   let mut homes : Std.HashMap VReg Loc := {}
   let mut E : RState := {}

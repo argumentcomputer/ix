@@ -520,13 +520,18 @@ def checkRuntimeWith (roots : Array Name) (prefixes : Array Name) (rulings : Run
   unless flagged.isEmpty do
     throwError m!"project-level execution replacements reached from {roots}:\n{flagged.qsort Name.lt}"
 
-/-- Exact `IxCC` recheck rulings: the 4 modules carrying the 6 proved `@[csimp]`
+/-- Exact `IxCC` recheck rulings: the 18 modules carrying the 26 proved `@[csimp]`
 tail-recursion/fast-path replacements (each verified to depend ONLY on
 `[propext, Classical.choice, Quot.sound]`), plus `IxCC.Key`'s compiler-generated
 `deriving Repr` helper (diagnostic formatting only). Zero `extern`, zero `unsafe`,
 zero `implemented_by`, zero non-`Key` `partial`. -/
 def recheckRulings : RuntimeRulings where
-  csimpModules := #[`IxCC.Anf.Shrink, `IxCC.X86.EncodeK, `IxCC.Xv.Alloc.Apply, `IxCC.Xv.Validate.State]
+  csimpModules := #[`IxCC.Anf.Shrink, `IxCC.X86.EncodeK, `IxCC.X86.ELFWriteK, `IxCC.X86.CompactK,
+    `IxCC.X86.BlockSharing, `IxCC.X86.Layout.Order, `IxCC.Xv.Stacking.Run, `IxCC.Backend,
+    `IxCC.Lir.SplitEdges, `IxCC.Lir.WellFormed, `IxCC.Lir.Opt.Check,
+    `IxCC.Cfg.Rc.ArrayNative, `IxCC.Cfg.Rc.NatCells, `IxCC.Cfg.Rc.ArrayInline,
+    `IxCC.Src.KernelFront.Accept, `IxCC.Recheck.Produce,
+    `IxCC.Xv.Alloc.Apply, `IxCC.Xv.Validate.State]
   partialModules := #[`IxCC.Key]
 
 /-- Exact `IxCK` + `IxCC` rulings (matching `IxCK/Kernel/Audit/Roots.lean` +
@@ -534,7 +539,12 @@ def recheckRulings : RuntimeRulings where
 def kernelRulings : RuntimeRulings where
   computedFieldTypes := #[`Ix.Kernel.Level, `Ix.Kernel.Expr, `Ix.Kernel.Name, `Ix.Kernel.Key]
   csimpModules := #[`IxCK.Kernel, `IxCK.Ixon.Codec,
-    `IxCC.Anf.Shrink, `IxCC.X86.EncodeK, `IxCC.Xv.Alloc.Apply, `IxCC.Xv.Validate.State]
+    `IxCC.Anf.Shrink, `IxCC.X86.EncodeK, `IxCC.X86.ELFWriteK, `IxCC.X86.CompactK,
+    `IxCC.X86.BlockSharing, `IxCC.X86.Layout.Order, `IxCC.Xv.Stacking.Run, `IxCC.Backend,
+    `IxCC.Lir.SplitEdges, `IxCC.Lir.WellFormed, `IxCC.Lir.Opt.Check,
+    `IxCC.Cfg.Rc.ArrayNative, `IxCC.Cfg.Rc.NatCells, `IxCC.Cfg.Rc.ArrayInline,
+    `IxCC.Src.KernelFront.Accept, `IxCC.Recheck.Produce,
+    `IxCC.Xv.Alloc.Apply, `IxCC.Xv.Validate.State]
   primitives := #[``withPtrEq, ``withPtrEqUnsafe, ``withPtrEqDecEq, ``withPtrAddr,
     ``withPtrAddrUnsafe, ``ptrEq, ``ptrAddrUnsafe, ``isExclusiveUnsafe]
   implementations := #[(`Ix.Kernel.withExclusive, `Ix.Kernel.withExclusiveUnsafe)]

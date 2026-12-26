@@ -138,21 +138,44 @@ def slowChecked (F : Fir.Program) (E : List Entry) (nUser : Nat)
               primitive{if why.isEmpty then "" else s!" ({"; ".intercalate why})"}" }
   pure S
 
+private def rereadRecords (inp : Input) (cands : Array (Ixon.Address × Ixon.Address)) :
+    Except Err (Array Src.Ingress.Read) :=
+  if cands.isEmpty then
+    pure #[]
+  else
+    let pins := Src.KernelFront.pinsOfTable inp.kernel.acc.table
+    let seeds := (Src.Ingress.Seeds.of inp.hints pins).withNatLib cands
+    (Src.Ingress.reach inp.env seeds).mapError fun m =>
+      { stage := .ingress, code := "decode", message := m }
+
+private def rereadProgram (inp : Input) (cands : Array (Ixon.Address × Ixon.Address))
+    (records : Array Src.Ingress.Read) : Except Err Src.Program :=
+  if cands.isEmpty then
+    pure inp.program
+  else
+    let pins := Src.KernelFront.pinsOfTable inp.kernel.acc.table
+    let roots := (inp.hints.roots.toList.map (·.1)).toArray
+    (Src.Ingress.readConsts inp.env records roots).mapError (fun m =>
+      { stage := .ingress, code := "ingress", message := m }) |>.map fun p =>
+      let p := { p with known := { pins } }
+      { p with known := Src.Pinned.known p }
+
+private def rereadReading (inp : Input) (cands : Array (Ixon.Address × Ixon.Address))
+    (p : Src.Program) : Except Err Src.KernelFront.Reading :=
+  if cands.isEmpty then
+    pure inp.kernel.rd
+  else
+    (Src.KernelFront.Reading.build inp.kernel.acc p).mapError fun m =>
+      { stage := .ingress, code := "faithful", message := m }
+
 /-- `inp` read again with the candidates `cands` among its seeds (`Seeds.withNatLib`), over the
 environment and kernel acceptance ingress already established: the same roots, pins and
-faithful reading (`Reading.build`) as `Recheck.ingressHints`. -/
+faithful reading (`Reading.build`) as `Recheck.ingressHints`. When `cands` is empty, reuses
+`inp.program` and `inp.kernel.rd` directly without re-running reachability or decoding. -/
 def reread (inp : Input) (cands : Array (Ixon.Address × Ixon.Address)) : Except Err Input := do
-  let pins := Src.KernelFront.pinsOfTable inp.kernel.acc.table
-  let seeds := (Src.Ingress.Seeds.of inp.hints pins).withNatLib cands
-  let records ← (Src.Ingress.reach inp.env seeds).mapError fun m =>
-    { stage := .ingress, code := "decode", message := m }
-  let roots := (inp.hints.roots.toList.map (·.1)).toArray
-  let p ← (Src.Ingress.readConsts inp.env records roots).mapError fun m =>
-    { stage := .ingress, code := "ingress", message := m }
-  let p := { p with known := { pins } }
-  let p := { p with known := Src.Pinned.known p }
-  let rd ← (Src.KernelFront.Reading.build inp.kernel.acc p).mapError fun m =>
-    { stage := .ingress, code := "faithful", message := m }
+  let records ← rereadRecords inp cands
+  let p ← rereadProgram inp cands records
+  let rd ← rereadReading inp cands p
   pure { inp with program := p, kernel := { inp.kernel with rd } }
 
 /-- The representation primitives the program's table binds, each with whether it is bound in
@@ -389,23 +412,26 @@ What the rule does not see, since it decides by statements and not by names:
   is in `L` and keeps only its own unfolding for every caller. -/
 def libraryProposals (p : Src.Program) (L : Src.NatSet) (props : Array Src.Proposal) :
     Array Src.Proposal :=
-  let index := Src.Table.addrIndex p
-  let about (prop : Src.Proposal) : Option Src.CId :=
-    if prop.kind == .eqn then (index.get? prop.subject).filter L.contains else none
-  let (infoRev, _) := props.toList.foldl (init := ([], Src.Table.RefsCache.empty p))
-    fun (acc, cache) prop =>
-      match about prop with
-      | none => ((prop, none) :: acc, cache)
-      | some c =>
-        let (o, cache') := ownUnfoldingC? p index cache L c prop
-        ((prop, some o) :: acc, cache')
-  let info := infoRev.reverse
-  let own := info.filterMap fun (_, o) => o.bind id
-  (info.filterMap fun
-    | (prop, none) => some prop
-    | (_, some none) => none
-    | (prop, some (some (c, ty))) =>
-      if own.all fun (d, ty') => d != c || ty'.eqv ty then some prop else none).toArray
+  match L with
+  | .leaf => props
+  | _ =>
+    let index := Src.Table.addrIndex p
+    let about (prop : Src.Proposal) : Option Src.CId :=
+      if prop.kind == .eqn then (index.get? prop.subject).filter L.contains else none
+    let (infoRev, _) := props.toList.foldl (init := ([], Src.Table.RefsCache.empty p))
+      fun (acc, cache) prop =>
+        match about prop with
+        | none => ((prop, none) :: acc, cache)
+        | some c =>
+          let (o, cache') := ownUnfoldingC? p index cache L c prop
+          ((prop, some o) :: acc, cache')
+    let info := infoRev.reverse
+    let own := info.filterMap fun (_, o) => o.bind id
+    (info.filterMap fun
+      | (prop, none) => some prop
+      | (_, some none) => none
+      | (prop, some (some (c, ty))) =>
+        if own.all fun (d, ty') => d != c || ty'.eqv ty then some prop else none).toArray
 
 /-- Collect the constants `t` mentions and whether `t` contains a `Nat` literal outside the
 immediate word range (`Rt.natWord n = none`, which `Cfg.Rc.NatCells.Box` lowers via `.natAdd`). -/

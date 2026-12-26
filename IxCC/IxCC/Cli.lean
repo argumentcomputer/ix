@@ -371,28 +371,31 @@ def ingressAuto (bytes : ByteArray) (roots : List String)
   let acc ← lift fun _ =>
     (Src.KernelFront.accept env limits).mapError fun r =>
       { stage := .ingress, code := (r.limit.map kernelLimitCode).getD "kernel", message := r.report }
+  let feTask := Task.spawn fun _ => Ix.Kernel.mkFEnv acc.env
   let pins := Src.KernelFront.pinsOfTable acc.table
   let (proposals, tAutoMs) ← timed (lift fun _ => .ok (Src.AutoHints.discover env pins))
   let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
   let namedRoots := chosen.zipIdx.map fun ((a, n), i) => (a, some (n.getD s!"root{i}"))
   let hints : Src.Hints := { roots := namedRoots, proposals }
+  let eqTask := Task.spawn fun _ => if needEqBytes then hints.encode else ByteArray.empty
   let records ← lift fun _ =>
     (Src.Ingress.reach env (Src.Ingress.Seeds.of hints pins)).mapError fun m =>
       { stage := .ingress, code := "decode", message := m }
+  -- Overlap `readConsts` + `Reading.build` with `defaultModeCheck`, while preserving exact refusal precedence.
+  let readTask := Task.spawn fun _ => do
+    let p ← (Src.Ingress.readConsts env records (namedRoots.map (·.1))).mapError fun m =>
+      { stage := .ingress, code := "ingress", message := m }
+    let p := { p with known := { pins } }
+    let p := { p with known := Src.Pinned.known p }
+    let rd ← (Src.KernelFront.Reading.build acc p).mapError fun m =>
+      { stage := .ingress, code := "faithful", message := m }
+    pure (p, rd)
   lift fun _ =>
     (Src.KernelFront.defaultModeCheck { acc with eqns := modeCheckEqns hints }).mapError fun r =>
       { stage := .ingress, code := "mode-check", message := r.report }
-  let p ← lift fun _ =>
-    (Src.Ingress.readConsts env records (namedRoots.map (·.1))).mapError fun m =>
-      { stage := .ingress, code := "ingress", message := m }
-  let p := { p with known := { pins } }
-  let p := { p with known := Src.Pinned.known p }
-  let rd ← lift fun _ =>
-    (Src.KernelFront.Reading.build acc p).mapError fun m =>
-      { stage := .ingress, code := "faithful", message := m }
-  let inp : Input := { env, hints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
-  let eqBytes := if needEqBytes then hints.encode else ByteArray.empty
-  pure (inp, proposals.size, tAutoMs, eqBytes)
+  let (p, rd) ← lift fun _ => readTask.get
+  let inp : Input := { env, hints, program := p, names, kernel := { acc, rd, fe := feTask.get } }
+  pure (inp, proposals.size, tAutoMs, eqTask.get)
 
 /-- Short CLI flag name for each published x86-64 profile. -/
 def isaName : Xv.Select.IsaTarget → String

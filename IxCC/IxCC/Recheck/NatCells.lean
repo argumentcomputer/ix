@@ -136,18 +136,16 @@ def produceObject (cfg : Config) (inp : Recheck.Input) : Except Err Produced := 
   do
     (Own.Plain.Certificate.checkParamTotal Anf.maxParamTotal front.fir).mapError fun message =>
       { stage := .cert, code := "own.plain", message }
-    (Own.Plain.writtenHonouredE front.enrichedFir .leaf .leaf).mapError fun message =>
+    let enriched := front.enrichedFir
+    (Own.Plain.writtenHonouredE enriched .leaf .leaf).mapError fun message =>
       { stage := .cert, code := "assert.contract.written", message }
-    let bodies := Own.Plain.Live.liveMap front.enrichedFir true
+    let bodies := Own.Plain.Live.liveMap enriched true
     let ownP := Own.Plain.Certificate.proposalNatCells front.fir bodies .leaf .leaf
     RcReplay.checkProposalFits ownP
     let admittedOwn ← (Own.Plain.Certificate.admitNatCells front.fir ownP).mapError fun message =>
       { stage := .cert, code := "own.plain", message }
     let some candidate := Cfg.Rc.generate front.fir admittedOwn.bodies |
       throw { stage := .rt, code := "rc.cfg", message := "ownership candidate lowering declined" }
-    unless Cfg.Rc.checkScopedProgramN true front.fir admittedOwn.bodies candidate admittedOwn.borrows
-        admittedOwn.uniqs do
-      throw { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
     if !(Rt.lowerStrs candidate.base).isEmpty then
       throw { stage := .rt, code := "rt.string",
               message := "surviving string literal on the plain-RC path" }
@@ -155,9 +153,12 @@ def produceObject (cfg : Config) (inp : Recheck.Input) : Except Err Produced := 
     let lowered ← (Cfg.Rc.ArrayInline.lowerPublic { names := cfg.names } front.fir admittedOwn.bodies
         candidate admittedOwn.borrows admittedOwn.uniqs {} (natCells := true)
         (slow := slow)).mapError fun message =>
-      { stage := .rt, code := "rc.lower", message }
+      if message == "unchecked RC Cfg candidate" then
+        { stage := .rt, code := "rc.scope", message := "scoped dense-source RC gate refused" }
+      else
+        { stage := .rt, code := "rc.lower", message }
     let (preLir, preMap) := Lir.Gc.compactExports lowered.runtime.program
-    let (compactLir, postMap) := Lir.Gc.compactExports (Lir.Opt.run preLir)
+    let (compactLir, postMap) := Lir.Gc.compactExports (Lir.Opt.runProducer preLir)
     let gcMap := preMap.map fun m => m.bind fun mid => (postMap[mid]?).join
     let layout : Cfg.Rc.Native.Layout :=
       ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩

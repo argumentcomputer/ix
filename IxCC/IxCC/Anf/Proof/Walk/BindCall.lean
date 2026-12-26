@@ -111,19 +111,60 @@ theorem walkBind_glob (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n fu
         simp only [Bool.and_eq_true, beq_iff_eq] at hc
         exact skip_sim hW (run_fire_then h) (hctx.push hV) henv hJ hd hdj hf hnd hk
           (.inr ⟨_, hval, .inr ⟨rfl, hc.2⟩⟩)
-      · obtain ⟨e, s2, h3, h4⟩ := Walk.run_bind_ok h
-        obtain ⟨rfl, rfl⟩ := Walk.run_pure_ok h4
-        refine hemit h3 fun k w hw => hf.insert' hd ?_
-        rw [evalBind_glob, hQ] at hw
-        simp only [Result.ofOption, Result.bind_ok] at hw
-        unfold globVal at hw
-        cases hp : gdQ.ps with
-        | nil => exact absurd hp hpsQ
-        | cons _ _ =>
-          rw [hp] at hw
-          cases hw
-          refine ⟨gdQ, hQ, hpsQ, hctx.arity_of hP (by rw [hlenQ, hlenP]), ?_⟩
-          rw [lvl_top hd, hp]
+      · have hglobFact : ∀ k w, evalBind Q k ρ' (.glob g) = .ok w →
+            FactsOk Q Valid (here.facts.insert here.d (.glob g)) (w :: ρ') := by
+          intro k w hw
+          refine hf.insert' hd ?_
+          rw [evalBind_glob, hQ] at hw
+          simp only [Result.ofOption, Result.bind_ok] at hw
+          unfold globVal at hw
+          cases hp : gdQ.ps with
+          | nil => exact absurd hp hpsQ
+          | cons _ _ =>
+            rw [hp] at hw
+            cases hw
+            refine ⟨gdQ, hQ, hpsQ, hctx.arity_of hP (by rw [hlenQ, hlenP]), ?_⟩
+            rw [lvl_top hd, hp]
+        split at h
+        · next hin =>
+          have hgdP : gd = gdP := by
+            have := hctx.vbody hV g hin
+            rw [hgd, hP] at this; exact Option.some.inj this
+          subst hgdP
+          obtain ⟨e, s2, h3, h4⟩ := Walk.run_bind_ok h
+          obtain ⟨rfl, rfl⟩ := Walk.run_pure_ok h4
+          have hndg : NoDead (List.replicate gd.ps.length true) [] gd.body :=
+            ⟨fun i hi => by simp [List.getElem?_replicate] at hi, fun j hj => by simp at hj⟩
+          have hpos : 0 < gd.ps.length := by rw [hps]; simp
+          have hvalQ : ∀ k, evalBind Q k ρ' (.glob g) = .ok (.clos [] gdQ.ps.length gdQ.body []) := by
+            intro k; rw [evalBind_glob, hQ]; simp only [Result.ofOption, Result.bind_ok]
+            unfold globVal
+            cases hp : gdQ.ps with
+            | nil => exact absurd hp hpsQ
+            | cons _ _ => rfl
+          have hwv : WV Q Valid Xc (.clos [] gd.ps.length gd.body []) (.clos [] gdQ.ps.length gdQ.body []) := by
+            have hgSim := Rel.compat_glob structural.toBase hctx.glob ρ ρ' g
+            obtain ⟨k', hk'⟩ := hgSim.fwd 0 (Nat.zero_le n) (by rw [hval 0]; simp)
+            rw [hval 0, hvalQ k'] at hk'
+            cases hk' with | ok hvw => exact hvw
+          have hsuf : ρ' <:+ (.clos [] gdQ.ps.length gdQ.body []) :: ρ' := List.suffix_cons _ _
+          have hfacts' : FactsOk Q Valid (here.facts.insert here.d (.glob g))
+              ((.clos [] gdQ.ps.length gdQ.body []) :: ρ') := hglobFact 0 _ (hvalQ 0)
+          refine (hW.walk h3 (.clos [] gd.ps.length gd.body [] :: ρ) J
+              (.clos [] gdQ.ps.length gdQ.body [] :: ρ') J' (true :: live) jlive SK
+              (hctx.vsuffix hV (List.suffix_cons _ _) hsuf)
+              (.live (.inlGlob hndg hpos
+                (fun ρ'' h'' => hctx.vinl [] (hctx.ext hV ρ'' (hsuf.trans h'')))
+                (lvl_top hd _) hwv)
+                (henv.suffix hsuf))
+              (hJ.suffixK hsuf (List.suffix_refl _)) (by simp [hd]) hdj hfacts'
+              (hnd.bind_body true fun e => nomatch e)
+              (hk.suffix hsuf (List.suffix_refl _))).congr
+            (fun k => by rw [eval_bind, hval k]; rfl)
+            (fun k => by rw [eval_bind, hvalQ k]; rfl)
+        · obtain ⟨e, s2, h3, h4⟩ := Walk.run_bind_ok h
+          obtain ⟨rfl, rfl⟩ := Walk.run_pure_ok h4
+          exact hemit h3 hglobFact
   · exact absurd h (fun h => Walk.run_throw_ok h)
 
 theorem walkBind_call (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n fuel) {C : Cfg} {env : Walk.Env}
