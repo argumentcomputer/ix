@@ -19,6 +19,7 @@ import IxOSTests.Util.TouchTest
 import IxOSTests.Util.CpTest
 import IxOSTests.Util.HexdumpTest
 import IxOSTests.Util.MkdirpTest
+import IxOSTests.Util.DuTest
 
 /-!
 # IxOS Axiom Fences, Non-Vacuity & Multi-SIP Execution Suite (`IxOSTests.Main`)
@@ -1001,3 +1002,4 @@ def main : IO Unit := do
   IxOSTests.Util.CpTest.runTests
   IxOSTests.Util.HexdumpTest.runTests
   IxOSTests.Util.MkdirpTest.runTests
+  IxOSTests.Util.DuTest.runTests
