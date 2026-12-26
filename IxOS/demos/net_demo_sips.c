@@ -1,16 +1,17 @@
 /*
  * Stage 1 Linux Networking Multi-SIP Client, Server, HTTP/1.1, UDP, Attenuated
- * Worker & Adversarial Test SIPs (`net_demo_sips.c`)
+ * Worker, Port-Range, Kill-Cleanup & Adversarial Test SIPs (`net_demo_sips.c`)
  *
- * Uses the canonical native `IxCC` heap ABI (`ixos_net_abi.h`). Three freestanding,
+ * Uses the canonical native `IxCC` heap ABI (`ixos_net_abi.h`). Six freestanding,
  * zero-libc, zero-syscall x86-64 SIP entrypoints:
  *
- *   1. `net_orchestrator_main`: Root test orchestrator wired to `linux_net_sip` via
- *      `spawn-net-bidir`. Verifies `GET_INFO`, runs a loopback TCP Echo + HTTP/1.1
+ *   1. `net_orchestrator_main`: Root test orchestrator wired to `linux_net_sip`
+ *      (`spawn-net-bidir`) OR zero-IoCap `virt_net_sip` (`spawn-bidir`). Verifies
+ *      `GET_INFO` (`LINUX_SOCK` or `VIRTIO_NET`), runs a loopback TCP Echo + HTTP/1.1
  *      server, mints a single-port connect-only attenuated `NetCap`, delegates it to
  *      `net_worker_main` via `ixos_spawn_typed`, runs a UDP ping/pong datagram
  *      exchange, checks loopback-only enforcement against `8.8.8.8:80`, and cleanly
- *      stops `linux_net_sip` with `QUIT(0)`.
+ *      stops the net driver SIP with `QUIT(0)`.
  *   2. `net_worker_main`: Confined worker holding ONLY the attenuated `NetCap`
  *      (`TCP_CONNECT` only, loopback only, `[server_port .. server_port]`, `maxSocks=2`).
  *      Runs positive TCP Echo + HTTP/1.1 client requests and 7 adversarial escape/
@@ -18,6 +19,12 @@
  *   3. `rogue_net_main`: Adversarial SIP with ZERO network capabilities attempting
  *      direct `ixos_io(IXOS_IO_NET_*)` calls (`INFO`, `TCP_LISTEN`, `PIN_SLAB`) —
  *      verifies every direct call fails closed with `-EPERM (-1)`.
+ *   4. `net_port_range_main`: Verifies host `--net-port-range 20000:20050` enforcement
+ *      (in-range UDP bind 20010 succeeds; out-of-range 19999 / 20051 / TCP 80 fail
+ *      closed with `-EACCES`).
+ *   5. `net_kill_cleanup_orch_main` & `net_kill_victim_main`: Mid-connection client
+ *      kill test verifying `linux_net_sip` detects `-104` channel EOF upon `ixosctl kill`
+ *      and automatically closes all OS sockets held by the killed victim SIP.
  */
 
 #include "ixos_net_abi.h"
@@ -29,6 +36,9 @@ static const uint64_t NAT_WORD_TYPE[4] = {
 };
 static const uint64_t NET_WORKER_ADDR[4] = {
     0x0000000000007e00ULL, 0ULL, 0ULL, 0x0000000000000002ULL
+};
+static const uint64_t NET_KILL_VICTIM_ADDR[4] = {
+    0x0000000000007e00ULL, 0ULL, 0ULL, 0x0000000000000009ULL
 };
 
 static void d_log(const char *s) {
@@ -523,7 +533,7 @@ uint64_t net_orchestrator_main(void *region_base, uint64_t net_req_cid,
     uint64_t aid = 0ULL;
     uint8_t buf[128];
 
-    /* 1. GET_INFO -> verify LINUX_SOCK backend and loopback-only mask (bit 3 OFF). */
+    /* 1. GET_INFO -> verify LINUX_SOCK or VIRTIO_NET backend and loopback-only mask (bit 3 OFF). */
     if (rpc_get_info(net_req_cid, net_resp_cid, &r, &aid) != 0LL) {
         return 41ULL;
     }
@@ -531,7 +541,8 @@ uint64_t net_orchestrator_main(void *region_base, uint64_t net_req_cid,
         (void)ixos_drop_arena(aid);
         return 41ULL;
     }
-    if (r.backend_kind != IXOS_NET_BACKEND_LINUX_SOCK ||
+    if ((r.backend_kind != IXOS_NET_BACKEND_LINUX_SOCK &&
+         r.backend_kind != IXOS_NET_BACKEND_VIRTIO_NET) ||
         r.allow_mask != IXOS_NET_CAP_LOOPBACK_ALL) {
         (void)ixos_drop_arena(aid);
         return 42ULL;
@@ -814,5 +825,236 @@ uint64_t rogue_net_main(void *region_base) {
     if (ixos_slab_free(slab) != 0LL) return 5ULL;
 
     d_log("ROGUE_NET_DIRECT_IO_BLOCKED\n");
+    return 0ULL;
+}
+
+/* ==================== 4. Host `--net-port-range` Enforcement SIP ==================== */
+
+uint64_t net_port_range_main(void *region_base, uint64_t net_req_cid, uint64_t net_resp_cid) {
+    (void)region_base;
+    struct ixos_net_resp_view r;
+    uint64_t aid = 0ULL;
+
+    /* 1. GET_INFO -> verify host port range [20000 .. 20050]. */
+    if (rpc_get_info(net_req_cid, net_resp_cid, &r, &aid) != 0LL) {
+        return 81ULL;
+    }
+    if (r.status != 0LL || r.tag != IXOS_NET_RESP_OK_INFO ||
+        r.port_min != 20000ULL || r.port_max != 20050ULL) {
+        (void)ixos_drop_arena(aid);
+        return 82ULL;
+    }
+    (void)ixos_drop_arena(aid);
+
+    /* 2. In-range UDP_BIND(127.0.0.1, 20010) -> must succeed and close cleanly. */
+    if (rpc_udp_bind(net_req_cid, net_resp_cid, IXOS_NET_IPV4_LOOPBACK, 20010ULL,
+                     &r, &aid) != 0LL) {
+        return 83ULL;
+    }
+    if (r.status != 0LL || r.tag != IXOS_NET_RESP_OK_SOCKET || r.port != 20010ULL) {
+        (void)ixos_drop_arena(aid);
+        return 84ULL;
+    }
+    uint64_t sid = r.sock_id;
+    (void)ixos_drop_arena(aid);
+
+    if (rpc_close(net_req_cid, net_resp_cid, sid, &r, &aid) != 0LL) {
+        return 85ULL;
+    }
+    if (r.status != 0LL) {
+        (void)ixos_drop_arena(aid);
+        return 85ULL;
+    }
+    (void)ixos_drop_arena(aid);
+
+    /* 3. Below-range UDP_BIND(127.0.0.1, 19999) -> ERR(EACCES=13). */
+    if (rpc_udp_bind(net_req_cid, net_resp_cid, IXOS_NET_IPV4_LOOPBACK, 19999ULL,
+                     &r, &aid) != 0LL) {
+        return 86ULL;
+    }
+    if (r.tag != IXOS_NET_RESP_ERR || r.status != -13LL) {
+        (void)ixos_drop_arena(aid);
+        return 87ULL;
+    }
+    (void)ixos_drop_arena(aid);
+
+    /* 4. Above-range UDP_BIND(127.0.0.1, 20051) -> ERR(EACCES=13). */
+    if (rpc_udp_bind(net_req_cid, net_resp_cid, IXOS_NET_IPV4_LOOPBACK, 20051ULL,
+                     &r, &aid) != 0LL) {
+        return 88ULL;
+    }
+    if (r.tag != IXOS_NET_RESP_ERR || r.status != -13LL) {
+        (void)ixos_drop_arena(aid);
+        return 89ULL;
+    }
+    (void)ixos_drop_arena(aid);
+
+    /* 5. Out-of-range TCP_CONNECT(127.0.0.1, 80) -> ERR(EACCES=13). */
+    if (rpc_tcp_connect(net_req_cid, net_resp_cid, IXOS_NET_IPV4_LOOPBACK, 80ULL,
+                        &r, &aid) != 0LL) {
+        return 90ULL;
+    }
+    if (r.tag != IXOS_NET_RESP_ERR || r.status != -13LL) {
+        (void)ixos_drop_arena(aid);
+        return 91ULL;
+    }
+    (void)ixos_drop_arena(aid);
+
+    /* 6. Cleanly stop `linux_net_sip` via root NetCap QUIT(0). */
+    if (rpc_quit(net_req_cid, net_resp_cid, 0ULL, &r, &aid) != 0LL) {
+        return 92ULL;
+    }
+    if (r.status != 0LL) {
+        (void)ixos_drop_arena(aid);
+        return 92ULL;
+    }
+    (void)ixos_drop_arena(aid);
+
+    d_log("NET_PORT_RANGE_OK\n");
+    return 0ULL;
+}
+
+/* ==================== 5. Mid-Connection Kill & Auto-Cleanup SIPs ==================== */
+
+uint64_t net_kill_victim_main(void *region_base, uint64_t sub_req_cid,
+                              uint64_t sub_resp_cid, uint64_t ready_cid) {
+    (void)region_base;
+    struct ixos_net_resp_view r;
+    uint64_t aid = 0ULL;
+
+    /* Open 1 real loopback TCP listener and leave it open. */
+    if (rpc_tcp_listen(sub_req_cid, sub_resp_cid, IXOS_NET_IPV4_LOOPBACK, 0ULL, 4ULL,
+                       &r, &aid) != 0LL) {
+        (void)ixos_ipc_send(ready_cid, IXOS_MSG_INLINE_WORD, 0ULL, 0ULL, NAT_WORD_TYPE);
+        return 101ULL;
+    }
+    if (r.status != 0LL || r.tag != IXOS_NET_RESP_OK_SOCKET) {
+        (void)ixos_drop_arena(aid);
+        (void)ixos_ipc_send(ready_cid, IXOS_MSG_INLINE_WORD, 0ULL, 0ULL, NAT_WORD_TYPE);
+        return 102ULL;
+    }
+    (void)ixos_drop_arena(aid);
+
+    /* Open 1 real loopback UDP socket and leave it open. */
+    if (rpc_udp_bind(sub_req_cid, sub_resp_cid, IXOS_NET_IPV4_LOOPBACK, 0ULL,
+                     &r, &aid) != 0LL) {
+        (void)ixos_ipc_send(ready_cid, IXOS_MSG_INLINE_WORD, 0ULL, 0ULL, NAT_WORD_TYPE);
+        return 103ULL;
+    }
+    if (r.status != 0LL || r.tag != IXOS_NET_RESP_OK_SOCKET) {
+        (void)ixos_drop_arena(aid);
+        (void)ixos_ipc_send(ready_cid, IXOS_MSG_INLINE_WORD, 0ULL, 0ULL, NAT_WORD_TYPE);
+        return 104ULL;
+    }
+    (void)ixos_drop_arena(aid);
+
+    /* Report sock_count = 2 on ready_cid and yield forever awaiting `ixosctl kill`. */
+    (void)ixos_ipc_send(ready_cid, IXOS_MSG_INLINE_WORD, 2ULL, 0ULL, NAT_WORD_TYPE);
+    for (;;) {
+        ixos_yield();
+    }
+}
+
+uint64_t net_kill_cleanup_orch_main(void *region_base, uint64_t net_req_cid,
+                                    uint64_t net_resp_cid, uint64_t account) {
+    (void)region_base;
+    struct ixos_net_resp_view r;
+    uint64_t aid = 0ULL;
+
+    /* 1. Mint child NetCap (maxSocks = 4) for the victim SIP. */
+    if (rpc_mint_cap(net_req_cid, net_resp_cid,
+                     IXOS_NET_CAP_LOOPBACK_ALL, 1ULL, 65535ULL, 4ULL,
+                     &r, &aid) != 0LL) {
+        return 111ULL;
+    }
+    if (r.status != 0LL || r.tag != IXOS_NET_RESP_OK_SUBCAP) {
+        (void)ixos_drop_arena(aid);
+        return 112ULL;
+    }
+    uint64_t sub_req_cid  = r.sub_req_cid;
+    uint64_t sub_resp_cid = r.sub_resp_cid;
+    (void)ixos_drop_arena(aid);
+
+    int64_t ready_cid = ixos_open_chan(IXOS_SELF_SIP, NAT_WORD_TYPE, 1ULL);
+    if (ready_cid < 0LL) return 113ULL;
+
+    struct ixos_spawn_arg sa[3];
+    sa[0].kind = IXOS_SPAWN_ARG_CHAN_SEND;
+    sa[0].arg0 = sub_req_cid; sa[0].offset = 0ULL; sa[0].cls = 0ULL;
+    d_copy_digest(sa[0].type_addr, IXOS_NET_REQ_TYPE);
+
+    sa[1].kind = IXOS_SPAWN_ARG_CHAN_RECV;
+    sa[1].arg0 = sub_resp_cid; sa[1].offset = 0ULL; sa[1].cls = 0ULL;
+    d_copy_digest(sa[1].type_addr, IXOS_NET_RESP_TYPE);
+
+    sa[2].kind = IXOS_SPAWN_ARG_CHAN_SEND;
+    sa[2].arg0 = (uint64_t)ready_cid; sa[2].offset = 0ULL; sa[2].cls = 0ULL;
+    d_copy_digest(sa[2].type_addr, NAT_WORD_TYPE);
+
+    if (ixos_spawn_typed(account, NET_KILL_VICTIM_ADDR, sa, 3ULL) < 0LL) {
+        return 114ULL;
+    }
+
+    /* 2. Wait for victim to open its 2 loopback sockets. */
+    struct ixos_msg rm;
+    rm.kind = 0ULL; rm.value = 0ULL; rm.handle = 0ULL;
+    if (ixos_ipc_recv((uint64_t)ready_cid, 4ULL, &rm) != 0LL ||
+        rm.kind != IXOS_MSG_INLINE_WORD || rm.value != 2ULL) {
+        return 115ULL;
+    }
+
+    /* 3. Verify GET_INFO reports active_sockets == 2 before kill. */
+    if (rpc_get_info(net_req_cid, net_resp_cid, &r, &aid) != 0LL) {
+        return 116ULL;
+    }
+    if (r.status != 0LL || r.tag != IXOS_NET_RESP_OK_INFO || r.active_sockets != 2ULL) {
+        (void)ixos_drop_arena(aid);
+        return 117ULL;
+    }
+    (void)ixos_drop_arena(aid);
+
+    d_log("NET_KILL_VICTIM_READY\n");
+
+    /* 4. Poll GET_INFO + ixos_yield() until `ixosctl kill` triggers -104 EOF cleanup. */
+    int64_t t0 = ixos_io(IXOS_IO_CLOCK, 0ULL, 0, 0ULL);
+    int cleaned = 0;
+    for (uint64_t it = 0ULL; it < 200000ULL; it++) {
+        if (rpc_get_info(net_req_cid, net_resp_cid, &r, &aid) != 0LL) {
+            return 118ULL;
+        }
+        uint64_t active = (r.status == 0LL && r.tag == IXOS_NET_RESP_OK_INFO)
+            ? r.active_sockets
+            : 999ULL;
+        (void)ixos_drop_arena(aid);
+        if (active == 0ULL) {
+            cleaned = 1;
+            break;
+        }
+        if (t0 > 0LL) {
+            int64_t now = ixos_io(IXOS_IO_CLOCK, 0ULL, 0, 0ULL);
+            if (now > t0 && (uint64_t)(now - t0) > 15000000000ULL) {
+                break;
+            }
+        }
+        for (uint64_t y = 0ULL; y < 32ULL; y++) {
+            ixos_yield();
+        }
+    }
+    if (!cleaned) {
+        return 119ULL;
+    }
+
+    d_log("NET_KILL_AUTO_CLEANUP_OK\n");
+
+    /* 5. Cleanly stop `linux_net_sip` via root NetCap QUIT(0). */
+    if (rpc_quit(net_req_cid, net_resp_cid, 0ULL, &r, &aid) != 0LL) {
+        return 120ULL;
+    }
+    if (r.status != 0LL) {
+        (void)ixos_drop_arena(aid);
+        return 120ULL;
+    }
+    (void)ixos_drop_arena(aid);
+
     return 0ULL;
 }

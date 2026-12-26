@@ -317,10 +317,16 @@ IxOS Networking follows the exact same zero-ambient-authority, Driver-as-SIP mod
   `allowExternal`, `[portMin, portMax]`, `maxSockets`). Clients mint strictly narrower child
   `NetCap`s via `NetReq.mintCap` + `ixos_open_chan_peer` with zero `SipId` disclosure; any
   amplification attempt fails closed (`-EPERM`, proved in `NetPolicy.canMint_non_amplification`).
-- **Stage-3-ready verified wire codecs (`IxOS.NetPacket`, `IxOS.Net`):** Pure-Lean (`Init`-only)
-  IPv4/CIDR, Ethernet II, RFC 1071 Internet checksum (with self-verification), IPv4/UDP/TCP/ARP
-  wire codecs, UDP-over-IPv4 encapsulation/decapsulation, RFC 9293 TCP lifecycle FSM, and
-  HTTP/1.1 framing codecs proved lossless and fail-closed under standard Lean axioms only.
+- **Stage-3-ready verified wire codecs & virtual NIC stack (`IxOS.NetPacket`, `IxOS.Net`, `IxOS.NetDns`, `IxOS.NetStack`):**
+  Pure-Lean (`Init`-only) IPv4/CIDR, Ethernet II, RFC 1071 Internet checksum (with self-verification),
+  IPv4/UDP/TCP/ARP wire codecs, UDP-over-IPv4 encapsulation/decapsulation, RFC 1035 DNS wire codec
+  with compression-loop/OOB/reserved-tag rejection, RFC 9293 TCP lifecycle FSM, HTTP/1.1 framing,
+  and an executable Stage-3 virtual NIC/ARP/CIDR-router/wire-TCP-handshake/L2-switch stack proved
+  lossless, fail-closed, and unicast-isolated under standard Lean axioms only.
+- **Zero-kernel per-process network virtualization (`virt_net_sip.c`):** Because clients talk solely
+  through typed `NetReq`/`NetResp` channels, the exact same compiled client binary runs unchanged
+  against an unprivileged pure-IPC virtual switch SIP holding zero `netHolder` capability and zero
+  OS sockets.
 
 ---
 
@@ -345,6 +351,8 @@ IxOS Networking follows the exact same zero-ambient-authority, Driver-as-SIP mod
 | `IxOS.Fs` | Reusable pure-Ix capability filesystem client library (`FsReq`/`FsResp` pinned to real α-invariant 256-bit Ixon v5 hashes `fsReqTypeHash`/`fsRespTypeHash`, explicit `DirCap` handle, `TextStats` with proved chunk-boundary invariance `updateList_append` and lossless bit-packing `unpack_pack`, multi-chunk `splitChunks`/`repeatBytes`, and reusable `runFsActor` driver supporting single-RPC, atomic/multi-chunk `writeAll`, multi-chunk `PF_R` streaming `readStatsAll`, and zero-copy `callPure`) |
 | `IxOS.NetPacket` | Stage-3-ready verified wire-format packet parser/encoder & RFC 1071 checksum library (72 standard-axiom theorems: IPv4/CIDR, Ethernet II, one's-complement checksum self-verification + RFC 1071 vector, IPv4/UDP/TCP/ARP headers, and end-to-end `decapsulateUdpIpv4_encapsulateUdpIpv4`) |
 | `IxOS.Net` | Native-`IxCC` capability networking protocol (`NetReq`/`NetResp`), explicit `NetCap`, `NetPolicy` non-amplification & loopback/port/quota confinement proofs (`canMint_non_amplification`, `loopbackOnly_confines_*`, `portRange_confines_connect`, `socketQuota_enforced`), verified RFC 9293 TCP lifecycle FSM, and verified HTTP/1.1 request/response framing codecs (34 standard-axiom theorems) |
+| `IxOS.NetDns` | Verified RFC 1035 DNS wire codec & compression-loop-safe parser (`DnsHeader`/`DnsFlags`, `DnsName` with strict backward-pointer & 255B bounds, `DnsQuestion`/`DnsRR`/`DnsMessage`, 38 standard-axiom theorems including `decodeDnsNameAt_rejects_any_two_cycle` and `decodeDnsMessage_encodeDnsMessage`) |
+| `IxOS.NetStack` | Executable Stage-3 verified Virtual NIC, ARP table/responder, longest-prefix-match CIDR router (`RouteTable.lookup_longest_prefix`), policy-gated UDP demux (`udp_end_to_end_delivery`), parametric & concrete 3-packet wire TCP handshake (`tcp_wire_handshake_end_to_end`), and L2 `VirtualSwitch` port isolation (`unicast_isolation`, 26 standard-axiom theorems) |
 | `IxOS.Abi` | Shared cross-SIP pure-Ix wire types & pinned real α-invariant 256-bit Ixon v5 hashes: immediate-safe `Hash256` (`8 × 32-bit` lanes, zero big-Nat in `IxCC`), `StreamConfig` (`file \| pattern \| pair`), `DynSpawnArg`, native `CatalogReq`/`CatalogResp`/`CatalogEntry`, and capability masks + `StewardReq`/`StewardResp` |
 | `IxOS.Steward` | 100% pure-Ix zero-ambient-authority **Steward SIP** (`runStewardActor`), confined client (`runStewardClientActor`), and adversarial rogue-capability actor (`runRogueCapActor`) compiled via `ixcc --ixos --replay-only` with zero C and zero `NatLib` |
 | `IxOS.Stream` | Monitor-typed zero-copy streams & concurrent multi-core pipelines (`StreamMsg` pinned to real α-invariant 256-bit Ixon v5 hash `streamMsgTypeHash`, `StreamIn`/`StreamOut`, tail-recursive O(1)-stack `asciiUpperBytes` and streaming line-grep `grepStepChunk`/`grepAll` with proved `u64Lt_eq_decide`, `u8Eq_eq_decide`, `asciiUpperByte_idem`, `asciiUpperList_{eq_map,length,append,idem}`, `listHasPrefix_iff`, `listContains_iff`, `grepStepChunk_append`, `grepAll_append`, and reusable pure-Ix drivers `runStreamMap`, zero-copy `PF_R` `runStreamPass`, `runStreamStatsSink`, `runFsSource`/`runFsSourceDyn`, `runFsSink`/`runFsSinkDyn`, `runStreamGrepDyn`, and zero-copy `PF_R` 1→2 fan-out `runStreamTee`) |
@@ -443,7 +451,7 @@ nix develop --command bash IxOS/demos/run_lean_multislab_demo.sh
 #     and swaps the exact same worker binary onto an unprivileged in-memory Overlay/Mock FS SIP!
 nix develop --command bash IxOS/demos/run_linux_fs_demo.sh
 
-# Run the Stage 1 Linux host-network SIP, attenuated NetCap, DMA pin & adversarial demo:
+# Run the Stage 1 Linux host-network SIP, attenuated NetCap, DMA pin, virtual switch & adversarial demo:
 #   - starts 4-core `ixosd --net-loopback` with unique `netHolder` `IoCap` granted to
 #     `linux_net_sip.c` (zero libc, zero syscalls, round-robin `ixos_ipc_recv_any` multiplexing)
 #   - exercises loopback TCP Echo, HTTP/1.1 (`GET /status` -> `200 OK`), UDP ping/pong,
@@ -451,7 +459,10 @@ nix develop --command bash IxOS/demos/run_linux_fs_demo.sh
 #     and attenuated connect-only single-port `NetCap` delegation (`NetReq.mintCap` via `ixos_open_chan_peer`)
 #   - verifies all adversarial controls fail closed (listen/UDP refusal, wrong-port & 8.8.8.8 escape,
 #     `mintCap` amplification, cross-client socket hijack, non-root quit, rogue direct `ixos_io` -> `-EPERM`,
-#     duplicate `spawn-net` -> rejected) plus clean-exit & `kill` `netHolder` revocation with 64/64 slabs free
+#     duplicate `spawn-net` -> rejected) plus clean-exit & `kill` `netHolder` revocation
+#   - runs Tests E–G: zero-`IoCap` pure-IPC virtual switch (`virt_net_sip.c`) reusing the exact same
+#     client binary with zero Linux sockets, host `--net-port-range 20000:20050` enforcement, and
+#     forcible mid-connection client `kill` automatic OS socket reclamation with 64/64 slabs free
 nix develop --command bash IxOS/demos/run_linux_net_demo.sh
 
 # Run the 100% Static Zero-Libc Self-Hosted Native IxCC Monitor (`ixosd-native`) E2E suite:

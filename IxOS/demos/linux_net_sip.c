@@ -111,14 +111,15 @@ static void net_send_err(uint64_t resp_cid, int64_t err_no) {
 }
 
 static void net_send_ok_info(uint64_t resp_cid, uint64_t backend_kind,
-                             const struct net_cap_slot *cap) {
+                             const struct net_cap_slot *cap,
+                             uint64_t active_sockets) {
     void *slab = ixos_slab_alloc(4);
     if (!slab) return;
     struct ixos_ixcc_builder b;
     ixos_ixcc_builder_init(&b, slab, 1);
     if (!ixos_net_encode_resp_ok_info(&b, backend_kind, cap->allow_mask,
                                       cap->port_min, cap->port_max,
-                                      cap->max_sockets, cap->active_sockets)) {
+                                      cap->max_sockets, active_sockets)) {
         (void)ixos_slab_free(slab);
         return;
     }
@@ -438,7 +439,20 @@ void linux_net_main(void *region_base, uint64_t root_req_cid, uint64_t root_resp
         }
 
         if (req.op == IXOS_NET_REQ_GET_INFO) {
-            net_send_ok_info(cap->resp_cid, st->host_info.backend_kind, cap);
+            uint64_t active = cap->active_sockets;
+            if (cap->is_root != 0ULL) {
+                struct ixos_net_host_info live_info;
+                live_info.backend_kind   = 0ULL;
+                live_info.allow_mask     = 0ULL;
+                live_info.port_min       = 0ULL;
+                live_info.port_max       = 0ULL;
+                live_info.max_sockets    = 0ULL;
+                live_info.active_sockets = 0ULL;
+                if (ixos_io(IXOS_IO_NET_INFO, 0ULL, &live_info, sizeof(live_info)) == 0LL) {
+                    active = live_info.active_sockets;
+                }
+            }
+            net_send_ok_info(cap->resp_cid, st->host_info.backend_kind, cap, active);
 
         } else if (req.op == IXOS_NET_REQ_TCP_LISTEN) {
             if ((cap->allow_mask & IXOS_NET_CAP_TCP_LISTEN) == 0ULL) {
