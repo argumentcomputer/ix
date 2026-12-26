@@ -281,6 +281,54 @@ theorem parseAddrWords_ok_iff_skipAddrBytes (s : ByteList) :
       exact skipBytesN_add_false hf0.2.2
     rw [hpaF, hskF]; exact ⟨Iff.rfl, fun h => nomatch h⟩
 
+/-- `parseAddr64 s` and `skipAddr64Bytes s` succeed on the exact same buffers and leave the
+exact same remaining tail `rest`. -/
+theorem parseAddr64_ok_iff_skipAddr64Bytes (s : ByteList) :
+    ((parseAddr64 s).ok = true ↔ (skipAddr64Bytes s).ok = true) ∧
+    ((parseAddr64 s).ok = true → (parseAddr64 s).rest = (skipAddr64Bytes s).rest) := by
+  unfold skipAddr64Bytes parseAddr64
+  dsimp only
+  obtain ⟨hLoIff, hLoRest⟩ := parseAddrWords_ok_iff_skipAddrBytes s
+  cases hLo : (parseAddrWords s).ok with
+  | false =>
+    have hSkLoF : (skipBytesN 32 s).ok = false := by
+      cases h : (skipBytesN 32 s).ok with
+      | false => rfl
+      | true => exact absurd (hLoIff.mpr h) (by rw [hLo]; decide)
+    have hSk64F : (skipBytesN 64 s).ok = false := by
+      rw [show (64 : Nat) = 32 + 32 from rfl]
+      exact skipBytesN_add_false hSkLoF
+    simp only [hSk64F]
+    exact ⟨trivial, fun h => nomatch h⟩
+  | true =>
+    have hSkLoT : skipBytesN 32 s = { ok := true, rest := (parseAddrWords s).rest } := by
+      have hSkOk : (skipBytesN 32 s).ok = true := hLoIff.mp hLo
+      have hSkR : (skipBytesN 32 s).rest = (parseAddrWords s).rest := (hLoRest hLo).symm
+      cases hsk : skipBytesN 32 s with
+      | mk ok rest =>
+        rw [hsk] at hSkOk hSkR; dsimp only at hSkOk hSkR; rw [hSkOk, hSkR]
+    obtain ⟨hHiIff, hHiRest⟩ := parseAddrWords_ok_iff_skipAddrBytes (parseAddrWords s).rest
+    have hAdd := skipBytesN_add_true (m := 32) (n := 32) hSkLoT
+    cases hHi : (parseAddrWords (parseAddrWords s).rest).ok with
+    | false =>
+      have hSkHiF : (skipBytesN 32 (parseAddrWords s).rest).ok = false := by
+        cases h : (skipBytesN 32 (parseAddrWords s).rest).ok with
+        | false => rfl
+        | true => exact absurd (hHiIff.mpr h) (by rw [hHi]; decide)
+      have hSk64F : (skipBytesN 64 s).ok = false := by
+        rw [show (64 : Nat) = 32 + 32 from rfl, hAdd.1, hSkHiF]
+      simp only [hSk64F]
+      exact ⟨trivial, fun h => nomatch h⟩
+    | true =>
+      have hSkHiT : (skipBytesN 32 (parseAddrWords s).rest).ok = true := hHiIff.mp hHi
+      have hSk64Eq : skipBytesN 64 s = skipBytesN 32 (parseAddrWords s).rest :=
+        hAdd.2 hSkHiT
+      have hSk64T : (skipBytesN 64 s).ok = true := by rw [hSk64Eq]; exact hSkHiT
+      simp only [hSk64T]
+      refine ⟨trivial, fun _ => ?_⟩
+      rw [hSk64Eq]
+      exact hHiRest hHi
+
 /-- For validators `3` and `4`, `checkTrailingRest` requires immediate EOF (`rest = .nil`). -/
 theorem checkTrailingRest_3_4 {v : Nat} {rest : ByteList} (hv : v = 3 ∨ v = 4) :
     checkTrailingRest v rest = true ↔ rest = .nil := by
@@ -296,26 +344,26 @@ theorem checkTrailingRest_3_4 {v : Nat} {rest : ByteList} (hv : v = 3 ∨ v = 4)
 `eval_root` address followed immediately by EOF. -/
 theorem checkTrailingRest_10_11 {v : Nat} {rest : ByteList} (hv : v = 10 ∨ v = 11) :
     checkTrailingRest v rest = true ↔
-      (parseAddrWords rest).ok = true ∧ (parseAddrWords rest).rest = .nil := by
+      (parseAddr64 rest).ok = true ∧ (parseAddr64 rest).rest = .nil := by
   have hye : (Nat.beq v 10 || Nat.beq v 11) = true := by
     rcases hv with rfl | rfl <;> rfl
   unfold checkTrailingRest
   rw [hye]
   dsimp only
-  obtain ⟨hiff, hrestEq⟩ := parseAddrWords_ok_iff_skipAddrBytes rest
+  obtain ⟨hiff, hrestEq⟩ := parseAddr64_ok_iff_skipAddr64Bytes rest
   constructor
   · intro h
-    cases hok : (skipAddrBytes rest).ok with
+    cases hok : (skipAddr64Bytes rest).ok with
     | false => rw [hok] at h; exact nomatch h
     | true =>
       rw [hok] at h; dsimp only at h
-      have hpaOk : (parseAddrWords rest).ok = true := hiff.mpr hok
-      cases hrem : (skipAddrBytes rest).rest with
+      have hpaOk : (parseAddr64 rest).ok = true := hiff.mpr hok
+      cases hrem : (skipAddr64Bytes rest).rest with
       | cons _ _ => rw [hrem] at h; exact nomatch h
       | nil => exact ⟨hpaOk, (hrestEq hpaOk).trans hrem⟩
   · rintro ⟨hpaOk, hpaRest⟩
-    have hskOk : (skipAddrBytes rest).ok = true := hiff.mp hpaOk
-    have hskRest : (skipAddrBytes rest).rest = .nil := (hrestEq hpaOk).symm.trans hpaRest
+    have hskOk : (skipAddr64Bytes rest).ok = true := hiff.mp hpaOk
+    have hskRest : (skipAddr64Bytes rest).rest = .nil := (hrestEq hpaOk).symm.trans hpaRest
     rw [hskOk, hskRest]
 
 /-! ### Direct Wire Refinement to `Ix.DynamicLink.deEvalAssumedClaim` -/
@@ -459,74 +507,74 @@ private theorem parseClaimContext_split {s : ByteList} {pCtx : ParseClaimContext
     ∃ (cSpec cBind cAx : ByteList),
       s = byteListAppend cSpec (byteListAppend cBind (byteListAppend cAx pCtx.rest)) ∧
       Reads (Ixon.Serialize.get : Ixon.GetM Address) (byteArrayOfByteList cSpec)
-        (addressOfDigestWords specDigestWords) ∧
+        (addressOfAddr64 specDigest64) ∧
       Reads (Ixon.Serialize.get : Ixon.GetM Address) (byteArrayOfByteList cBind)
-        (addressOfDigestWords pCtx.bindingAddr) ∧
+        (addressOfAddr64 pCtx.bindingAddr) ∧
       Reads Ix.Claim.getOptAddr (byteArrayOfByteList cAx)
-        (if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none) := by
+        (if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none) := by
   unfold parseClaimContext at hCtx
   dsimp only at hCtx
-  generalize hpSpecDef : parseAddrWords s = pSpec at hCtx
-  cases hpSpecOk : (pSpec.ok && digestWordsEq pSpec.addr specDigestWords) with
+  generalize hpSpecDef : parseAddr64 s = pSpec at hCtx
+  cases hpSpecOk : (pSpec.ok && addr64Eq pSpec.addr specDigest64) with
   | false => simp only [hpSpecOk] at hCtx; subst hCtx; cases hCtxOk
   | true =>
     simp only [hpSpecOk] at hCtx
     obtain ⟨hS1, hS2⟩ := (Bool.and_eq_true _ _).mp hpSpecOk
-    have hSpecEq : pSpec.addr = specDigestWords := (digestWordsEq_iff _ _).mp hS2
-    generalize hpBindDef : parseAddrWords pSpec.rest = pBind at hCtx
+    have hSpecEq : pSpec.addr = specDigest64 := (addr64Eq_iff _ _).mp hS2
+    generalize hpBindDef : parseAddr64 pSpec.rest = pBind at hCtx
     cases hpBindOk : pBind.ok with
     | false => simp only [hpBindOk] at hCtx; subst hCtx; cases hCtxOk
     | true =>
       simp only [hpBindOk] at hCtx
-      generalize hpAxDef : parseOptAddrWords pBind.rest = pAx at hCtx
+      generalize hpAxDef : parseOptAddr64 pBind.rest = pAx at hCtx
       cases hpAxOk : pAx.ok with
       | false => simp only [hpAxOk] at hCtx; subst hCtx; cases hCtxOk
       | true =>
         simp only [hpAxOk] at hCtx; subst hCtx
-        obtain ⟨_, hSRest, _, _, _, cSpec, hspSpec, _, _, hrSpec⟩ := parseAddrWords_reads hok hpSpecDef hS1
-        obtain ⟨_, hBRest, _, _, _, cBind, hspBind, _, _, hrBind⟩ := parseAddrWords_reads hSRest hpBindDef hpBindOk
-        obtain ⟨_, hAxRest, cAx, hspAx, _, _, hrAx⟩ := parseOptAddrWords_reads hBRest hpAxDef hpAxOk
+        obtain ⟨_, hSRest, _, _, _, cSpec, hspSpec, _, _, hrSpec⟩ := parseAddr64_reads hok hpSpecDef hS1
+        obtain ⟨_, hBRest, _, _, _, cBind, hspBind, _, _, hrBind⟩ := parseAddr64_reads hSRest hpBindDef hpBindOk
+        obtain ⟨_, hAxRest, cAx, hspAx, _, _, hrAx⟩ := parseOptAddr64_reads hBRest hpAxDef hpAxOk
         rw [hSpecEq] at hrSpec
         refine ⟨hAxRest, cSpec, cBind, cAx, ?_, hrSpec, hrBind, hrAx⟩
         rw [hspSpec, hspBind, hspAx]
 
 private theorem wireCheckOrCheckEnv_v10_11_refines_deEvalAssumedClaim
     {bs : ByteList} {hdr : ClaimHeader}
-    {pCtx : ParseClaimContext} {pBody : ParseAddrWords}
-    {pAsm : ParseOptAddrWords} {pEval : ParseAddrWords}
+    {pCtx : ParseClaimContext} {pBody : ParseAddr64}
+    {pAsm : ParseOptAddr64} {pEval : ParseAddr64}
     (hok : ByteListOk bs)
     (hhdr : parseClaimHeader bs = hdr) (hhdrOk : hdr.ok = true)
     (hkind : hdr.kind = .check ∨ hdr.kind = .checkEnv)
     (hval : hdr.validator = 10 ∨ hdr.validator = 11)
     (hCtx : parseClaimContext hdr.rest = pCtx) (hCtxOk : pCtx.ok = true)
-    (hBody : parseAddrWords pCtx.rest = pBody) (hBodyOk : pBody.ok = true)
-    (hAsm : parseOptAddrWords pBody.rest = pAsm) (hAsmOk : pAsm.ok = true)
-    (hEval : parseAddrWords pAsm.rest = pEval) (hEvalOk : pEval.ok = true)
+    (hBody : parseAddr64 pCtx.rest = pBody) (hBodyOk : pBody.ok = true)
+    (hAsm : parseOptAddr64 pBody.rest = pAsm) (hAsmOk : pAsm.ok = true)
+    (hEval : parseAddr64 pAsm.rest = pEval) (hEvalOk : pEval.ok = true)
     (hEnd : pEval.rest = .nil) :
     Ix.DynamicLink.deEvalAssumedClaim (byteArrayOfByteList bs) =
       .ok {
         ctx := {
-          spec := addressOfDigestWords specDigestWords
-          binding := addressOfDigestWords pCtx.bindingAddr
-          axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+          spec := addressOfAddr64 specDigest64
+          binding := addressOfAddr64 pCtx.bindingAddr
+          axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
           bindingAssumed := Nat.beq hdr.validator 11
           literalClass := false
         }
         kind := match hdr.kind with
-          | .check => .check (addressOfDigestWords pBody.addr)
-          | _ => .checkEnv (addressOfDigestWords pBody.addr)
-        assumptions := if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none
-        evalAssumptions := addressOfDigestWords pEval.addr
+          | .check => .check (addressOfAddr64 pBody.addr)
+          | _ => .checkEnv (addressOfAddr64 pBody.addr)
+        assumptions := if pAsm.hasAddr then some (addressOfAddr64 pAsm.addr) else none
+        evalAssumptions := addressOfAddr64 pEval.addr
       } := by
   obtain ⟨hRestOk, _, hbsEq⟩ := parseClaimHeader_check_or_checkEnv_bytes hok hhdr hhdrOk hkind
   obtain ⟨hCtxRestOk, cSpec, cBind, cAx, hspCtx, hrSpec, hrBind, hrAx⟩ :=
     parseClaimContext_split hRestOk hCtx hCtxOk
   obtain ⟨_, hBodyRestOk, _, _, _, cBody, hspBody, _, _, hrBody⟩ :=
-    parseAddrWords_reads hCtxRestOk hBody hBodyOk
+    parseAddr64_reads hCtxRestOk hBody hBodyOk
   obtain ⟨_, hAsmRestOk, cAsm, hspAsm, _, _, hrAsm⟩ :=
-    parseOptAddrWords_reads hBodyRestOk hAsm hAsmOk
+    parseOptAddr64_reads hBodyRestOk hAsm hAsmOk
   obtain ⟨_, _, _, _, _, cEval, hspEval, _, _, hrEval⟩ :=
-    parseAddrWords_reads hAsmRestOk hEval hEvalOk
+    parseAddr64_reads hAsmRestOk hEval hEvalOk
   rw [hEnd, byteListAppend_nil_right] at hspEval
   set tagByte : Nat := match hdr.kind with | .check => 228 | _ => 229
   set tagVal : UInt64 := match hdr.kind with
@@ -566,17 +614,17 @@ private theorem wireCheckOrCheckEnv_v10_11_refines_deEvalAssumedClaim
       Ix.DynamicLink.getEvalAssumedClaim { idx := 0, bytes := byteArrayOfByteList bs } =
         .ok
           { ctx := {
-              spec := addressOfDigestWords specDigestWords
-              binding := addressOfDigestWords pCtx.bindingAddr
-              axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+              spec := addressOfAddr64 specDigest64
+              binding := addressOfAddr64 pCtx.bindingAddr
+              axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
               bindingAssumed := Nat.beq hdr.validator 11
               literalClass := false
             }
             kind := match hdr.kind with
-              | .check => .check (addressOfDigestWords pBody.addr)
-              | _ => .checkEnv (addressOfDigestWords pBody.addr)
-            assumptions := if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none
-            evalAssumptions := addressOfDigestWords pEval.addr }
+              | .check => .check (addressOfAddr64 pBody.addr)
+              | _ => .checkEnv (addressOfAddr64 pBody.addr)
+            assumptions := if pAsm.hasAddr then some (addressOfAddr64 pAsm.addr) else none
+            evalAssumptions := addressOfAddr64 pEval.addr }
           { idx := (byteArrayOfByteList bs).size, bytes := byteArrayOfByteList bs } := by
     have hidx0 : (0 : Nat) = ByteArray.empty.size := rfl
     have hrunAux :
@@ -595,17 +643,17 @@ private theorem wireCheckOrCheckEnv_v10_11_refines_deEvalAssumedClaim
               (byteArrayOfByteList cEval ++ ByteArray.empty))))))))) } =
         .ok
           { ctx := {
-              spec := addressOfDigestWords specDigestWords
-              binding := addressOfDigestWords pCtx.bindingAddr
-              axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+              spec := addressOfAddr64 specDigest64
+              binding := addressOfAddr64 pCtx.bindingAddr
+              axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
               bindingAssumed := Nat.beq hdr.validator 11
               literalClass := false
             }
             kind := match hdr.kind with
-              | .check => .check (addressOfDigestWords pBody.addr)
-              | _ => .checkEnv (addressOfDigestWords pBody.addr)
-            assumptions := if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none
-            evalAssumptions := addressOfDigestWords pEval.addr }
+              | .check => .check (addressOfAddr64 pBody.addr)
+              | _ => .checkEnv (addressOfAddr64 pBody.addr)
+            assumptions := if pAsm.hasAddr then some (addressOfAddr64 pAsm.addr) else none
+            evalAssumptions := addressOfAddr64 pEval.addr }
           { idx :=
               (((((((((ByteArray.empty ++ byteArrayOfByteList (.cons tagByte .nil)) ++
                 byteArrayOfByteList (.cons 4 .nil)) ++
@@ -672,17 +720,17 @@ private theorem wireCheckOrCheckEnv_v10_11_refines_deEvalAssumedClaim
                 (byteArrayOfByteList cEval ++ ByteArray.empty)))))) } =
           .ok
             { ctx := {
-                spec := addressOfDigestWords specDigestWords
-                binding := addressOfDigestWords pCtx.bindingAddr
-                axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+                spec := addressOfAddr64 specDigest64
+                binding := addressOfAddr64 pCtx.bindingAddr
+                axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
                 bindingAssumed := Nat.beq hdr.validator 11
                 literalClass := false
               }
               kind := match hdr.kind with
-                | .check => .check (addressOfDigestWords pBody.addr)
-                | _ => .checkEnv (addressOfDigestWords pBody.addr)
-              assumptions := if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none
-              evalAssumptions := addressOfDigestWords pEval.addr }
+                | .check => .check (addressOfAddr64 pBody.addr)
+                | _ => .checkEnv (addressOfAddr64 pBody.addr)
+              assumptions := if pAsm.hasAddr then some (addressOfAddr64 pAsm.addr) else none
+              evalAssumptions := addressOfAddr64 pEval.addr }
             { idx :=
                 (((((((((ByteArray.empty ++ byteArrayOfByteList (.cons tagByte .nil)) ++
                   byteArrayOfByteList (.cons 4 .nil)) ++
@@ -774,28 +822,28 @@ every valid `ByteListOk` `Check` claim buffer under validator `10` or `11` passi
 `EvalAssumedClaim` with trailing 32-byte `evalAssumptions` (`eval_root`). -/
 theorem wireCheck_v10_11_refines_deEvalAssumedClaim
     {bs : ByteList} {hdr : ClaimHeader}
-    {pCtx : ParseClaimContext} {pTarget : ParseAddrWords}
-    {pAsm : ParseOptAddrWords} {pEval : ParseAddrWords}
+    {pCtx : ParseClaimContext} {pTarget : ParseAddr64}
+    {pAsm : ParseOptAddr64} {pEval : ParseAddr64}
     (hok : ByteListOk bs)
     (hhdr : parseClaimHeader bs = hdr) (hhdrOk : hdr.ok = true)
     (hkind : hdr.kind = .check) (hval : hdr.validator = 10 ∨ hdr.validator = 11)
     (hCtx : parseClaimContext hdr.rest = pCtx) (hCtxOk : pCtx.ok = true)
-    (hTarget : parseAddrWords pCtx.rest = pTarget) (hTargetOk : pTarget.ok = true)
-    (hAsm : parseOptAddrWords pTarget.rest = pAsm) (hAsmOk : pAsm.ok = true)
-    (hEval : parseAddrWords pAsm.rest = pEval) (hEvalOk : pEval.ok = true)
+    (hTarget : parseAddr64 pCtx.rest = pTarget) (hTargetOk : pTarget.ok = true)
+    (hAsm : parseOptAddr64 pTarget.rest = pAsm) (hAsmOk : pAsm.ok = true)
+    (hEval : parseAddr64 pAsm.rest = pEval) (hEvalOk : pEval.ok = true)
     (hEnd : pEval.rest = .nil) :
     Ix.DynamicLink.deEvalAssumedClaim (byteArrayOfByteList bs) =
       .ok {
         ctx := {
-          spec := addressOfDigestWords specDigestWords
-          binding := addressOfDigestWords pCtx.bindingAddr
-          axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+          spec := addressOfAddr64 specDigest64
+          binding := addressOfAddr64 pCtx.bindingAddr
+          axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
           bindingAssumed := Nat.beq hdr.validator 11
           literalClass := false
         }
-        kind := .check (addressOfDigestWords pTarget.addr)
-        assumptions := if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none
-        evalAssumptions := addressOfDigestWords pEval.addr
+        kind := .check (addressOfAddr64 pTarget.addr)
+        assumptions := if pAsm.hasAddr then some (addressOfAddr64 pAsm.addr) else none
+        evalAssumptions := addressOfAddr64 pEval.addr
       } := by
   have h := wireCheckOrCheckEnv_v10_11_refines_deEvalAssumedClaim
     hok hhdr hhdrOk (Or.inl hkind) hval hCtx hCtxOk hTarget hTargetOk hAsm hAsmOk hEval hEvalOk hEnd
@@ -808,28 +856,28 @@ every valid `ByteListOk` `CheckEnv` claim buffer under validator `10` or `11` pa
 `EvalAssumedClaim` with trailing 32-byte `evalAssumptions` (`eval_root`). -/
 theorem wireCheckEnv_v10_11_refines_deEvalAssumedClaim
     {bs : ByteList} {hdr : ClaimHeader}
-    {pCtx : ParseClaimContext} {pRoot : ParseAddrWords}
-    {pAsm : ParseOptAddrWords} {pEval : ParseAddrWords}
+    {pCtx : ParseClaimContext} {pRoot : ParseAddr64}
+    {pAsm : ParseOptAddr64} {pEval : ParseAddr64}
     (hok : ByteListOk bs)
     (hhdr : parseClaimHeader bs = hdr) (hhdrOk : hdr.ok = true)
     (hkind : hdr.kind = .checkEnv) (hval : hdr.validator = 10 ∨ hdr.validator = 11)
     (hCtx : parseClaimContext hdr.rest = pCtx) (hCtxOk : pCtx.ok = true)
-    (hRoot : parseAddrWords pCtx.rest = pRoot) (hRootOk : pRoot.ok = true)
-    (hAsm : parseOptAddrWords pRoot.rest = pAsm) (hAsmOk : pAsm.ok = true)
-    (hEval : parseAddrWords pAsm.rest = pEval) (hEvalOk : pEval.ok = true)
+    (hRoot : parseAddr64 pCtx.rest = pRoot) (hRootOk : pRoot.ok = true)
+    (hAsm : parseOptAddr64 pRoot.rest = pAsm) (hAsmOk : pAsm.ok = true)
+    (hEval : parseAddr64 pAsm.rest = pEval) (hEvalOk : pEval.ok = true)
     (hEnd : pEval.rest = .nil) :
     Ix.DynamicLink.deEvalAssumedClaim (byteArrayOfByteList bs) =
       .ok {
         ctx := {
-          spec := addressOfDigestWords specDigestWords
-          binding := addressOfDigestWords pCtx.bindingAddr
-          axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+          spec := addressOfAddr64 specDigest64
+          binding := addressOfAddr64 pCtx.bindingAddr
+          axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
           bindingAssumed := Nat.beq hdr.validator 11
           literalClass := false
         }
-        kind := .checkEnv (addressOfDigestWords pRoot.addr)
-        assumptions := if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none
-        evalAssumptions := addressOfDigestWords pEval.addr
+        kind := .checkEnv (addressOfAddr64 pRoot.addr)
+        assumptions := if pAsm.hasAddr then some (addressOfAddr64 pAsm.addr) else none
+        evalAssumptions := addressOfAddr64 pEval.addr
       } := by
   have h := wireCheckOrCheckEnv_v10_11_refines_deEvalAssumedClaim
     hok hhdr hhdrOk (Or.inr hkind) hval hCtx hCtxOk hRoot hRootOk hAsm hAsmOk hEval hEvalOk hEnd
@@ -896,9 +944,9 @@ optional `axioms` tree, and proves the checked kernel environment satisfies `Axi
 and `SeedStoredInEnv`. -/
 def CheckEvalAssumedSemantic (V : Type w) [SetTheory V]
     (p : VerifyParams) (d : DigestWords) : Prop :=
-  blake3PureWords p.claim = d ∧
-  ∃ (hdr : ClaimHeader) (pCtx : ParseClaimContext) (pTarget : ParseAddrWords)
-    (pAsm : ParseOptAddrWords) (pEval : ParseAddrWords) (evalLeaves : List DigestWords)
+  (b2m16PureAddr64 p.claim).lo = d ∧
+  ∃ (hdr : ClaimHeader) (pCtx : ParseClaimContext) (pTarget : ParseAddr64)
+    (pAsm : ParseOptAddr64) (pEval : ParseAddr64) (evalLeaves : List Addr64)
     (rt : WRoleTable) (st : LoadedEnv) (env : Env .anon),
     parseClaimHeader p.claim = hdr ∧
     hdr.ok = true ∧
@@ -906,12 +954,12 @@ def CheckEvalAssumedSemantic (V : Type w) [SetTheory V]
     (hdr.validator = 10 ∨ hdr.validator = 11) ∧
     parseClaimContext hdr.rest = pCtx ∧
     pCtx.ok = true ∧
-    parseAddrWords pCtx.rest = pTarget ∧
+    parseAddr64 pCtx.rest = pTarget ∧
     pTarget.ok = true ∧
-    parseOptAddrWords pTarget.rest = pAsm ∧
+    parseOptAddr64 pTarget.rest = pAsm ∧
     pAsm.ok = true ∧
     pAsm.hasAddr = false ∧
-    parseAddrWords pAsm.rest = pEval ∧
+    parseAddr64 pAsm.rest = pEval ∧
     pEval.ok = true ∧
     pEval.rest = .nil ∧
     AuthATreeIn p pEval.addr evalLeaves ∧
@@ -920,15 +968,15 @@ def CheckEvalAssumedSemantic (V : Type w) [SetTheory V]
       Ix.DynamicLink.deEvalAssumedClaim (byteArrayOfByteList p.claim) =
         .ok {
           ctx := {
-            spec := addressOfDigestWords specDigestWords
-            binding := addressOfDigestWords pCtx.bindingAddr
-            axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+            spec := addressOfAddr64 specDigest64
+            binding := addressOfAddr64 pCtx.bindingAddr
+            axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
             bindingAssumed := Nat.beq hdr.validator 11
             literalClass := false
           }
-          kind := .check (addressOfDigestWords pTarget.addr)
+          kind := .check (addressOfAddr64 pTarget.addr)
           assumptions := none
-          evalAssumptions := addressOfDigestWords pEval.addr
+          evalAssumptions := addressOfAddr64 pEval.addr
         }) ∧
     AuthRoleTableIn p pCtx.bindingAddr rt ∧
     (pCtx.hasAxioms = true → ∃ axLeaves, AuthATreeIn p pCtx.axiomsAddr axLeaves) ∧
@@ -948,22 +996,22 @@ def CheckEvalAssumedSemantic (V : Type w) [SetTheory V]
 `eval_root` in `p.trees`. -/
 def CheckEnvEvalAssumedSemantic (V : Type w) [SetTheory V]
     (p : VerifyParams) (d : DigestWords) : Prop :=
-  blake3PureWords p.claim = d ∧
-  ∃ (hdr : ClaimHeader) (pCtx : ParseClaimContext) (pRoot : ParseAddrWords)
-    (pAsm : ParseOptAddrWords) (pEval : ParseAddrWords) (evalLeaves : List DigestWords)
-    (rt : WRoleTable) (st : LoadedEnv) (seeds : List DigestWords) (env : Env .anon),
+  (b2m16PureAddr64 p.claim).lo = d ∧
+  ∃ (hdr : ClaimHeader) (pCtx : ParseClaimContext) (pRoot : ParseAddr64)
+    (pAsm : ParseOptAddr64) (pEval : ParseAddr64) (evalLeaves : List Addr64)
+    (rt : WRoleTable) (st : LoadedEnv) (seeds : List Addr64) (env : Env .anon),
     parseClaimHeader p.claim = hdr ∧
     hdr.ok = true ∧
     hdr.kind = .checkEnv ∧
     (hdr.validator = 10 ∨ hdr.validator = 11) ∧
     parseClaimContext hdr.rest = pCtx ∧
     pCtx.ok = true ∧
-    parseAddrWords pCtx.rest = pRoot ∧
+    parseAddr64 pCtx.rest = pRoot ∧
     pRoot.ok = true ∧
-    parseOptAddrWords pRoot.rest = pAsm ∧
+    parseOptAddr64 pRoot.rest = pAsm ∧
     pAsm.ok = true ∧
     pAsm.hasAddr = false ∧
-    parseAddrWords pAsm.rest = pEval ∧
+    parseAddr64 pAsm.rest = pEval ∧
     pEval.ok = true ∧
     pEval.rest = .nil ∧
     AuthATreeIn p pEval.addr evalLeaves ∧
@@ -972,15 +1020,15 @@ def CheckEnvEvalAssumedSemantic (V : Type w) [SetTheory V]
       Ix.DynamicLink.deEvalAssumedClaim (byteArrayOfByteList p.claim) =
         .ok {
           ctx := {
-            spec := addressOfDigestWords specDigestWords
-            binding := addressOfDigestWords pCtx.bindingAddr
-            axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+            spec := addressOfAddr64 specDigest64
+            binding := addressOfAddr64 pCtx.bindingAddr
+            axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
             bindingAssumed := Nat.beq hdr.validator 11
             literalClass := false
           }
-          kind := .checkEnv (addressOfDigestWords pRoot.addr)
+          kind := .checkEnv (addressOfAddr64 pRoot.addr)
           assumptions := none
-          evalAssumptions := addressOfDigestWords pEval.addr
+          evalAssumptions := addressOfAddr64 pEval.addr
         }) ∧
     AuthRoleTableIn p pCtx.bindingAddr rt ∧
     (pCtx.hasAxioms = true → ∃ axLeaves, AuthATreeIn p pCtx.axiomsAddr axLeaves) ∧
@@ -1015,13 +1063,13 @@ theorem verify_check_v10_11_selfContained_semantic (V : Type w) [SetTheory V]
   have hValHdr : hdr.validator = 10 ∨ hdr.validator = 11 := hhdr ▸ hVal
   obtain ⟨pEval, evalRes, hpEval, hpEvalOk, hpEvalEnd, hEvalLoad, hEvalOk, hEvalNe⟩ :=
     (checkTrailingEvalRootStore_10_11 hValHdr).mp hTrail
-  have hEvalTree : AuthATreeIn p pEval.addr (digestWordsListToList evalRes.leaves) :=
+  have hEvalTree : AuthATreeIn p pEval.addr (addr64ListToList evalRes.leaves) :=
     loadAssumptionTreeStore_sound hEvalLoad hEvalOk
-  have hEvalListNe : digestWordsListToList evalRes.leaves ≠ [] := by
+  have hEvalListNe : addr64ListToList evalRes.leaves ≠ [] := by
     cases hl : evalRes.leaves with
     | nil => exact absurd hl hEvalNe
-    | cons _ _ => simp [digestWordsListToList]
-  refine ⟨hHash, hdr, pCtx, pTarget, pAsm, pEval, digestWordsListToList evalRes.leaves, rt, st, env,
+    | cons _ _ => simp [addr64ListToList]
+  refine ⟨hHash, hdr, pCtx, pTarget, pAsm, pEval, addr64ListToList evalRes.leaves, rt, st, env,
     hhdr, hhdrOk, hk, hValHdr, hpCtx, hpCtxOk, hpTarget, hpTargetOk,
     hpAsm, hpAsmOk, hpAsmNone, hpEval, hpEvalOk, hpEvalEnd, hEvalTree, hEvalListNe, ?_,
     hRT, hAx, hNotInert, hModT, hBundle, hMod, hCons, ?_, hSeed, hInv, hBlobs, hOrig⟩
@@ -1052,13 +1100,13 @@ theorem verify_checkEnv_v10_11_selfContained_semantic (V : Type w) [SetTheory V]
   have hValHdr : hdr.validator = 10 ∨ hdr.validator = 11 := hhdr ▸ hVal
   obtain ⟨pEval, evalRes, hpEval, hpEvalOk, hpEvalEnd, hEvalLoad, hEvalOk, hEvalNe⟩ :=
     (checkTrailingEvalRootStore_10_11 hValHdr).mp hTrail
-  have hEvalTree : AuthATreeIn p pEval.addr (digestWordsListToList evalRes.leaves) :=
+  have hEvalTree : AuthATreeIn p pEval.addr (addr64ListToList evalRes.leaves) :=
     loadAssumptionTreeStore_sound hEvalLoad hEvalOk
-  have hEvalListNe : digestWordsListToList evalRes.leaves ≠ [] := by
+  have hEvalListNe : addr64ListToList evalRes.leaves ≠ [] := by
     cases hl : evalRes.leaves with
     | nil => exact absurd hl hEvalNe
-    | cons _ _ => simp [digestWordsListToList]
-  refine ⟨hHash, hdr, pCtx, pRoot, pAsm, pEval, digestWordsListToList evalRes.leaves, rt, st, seeds, env,
+    | cons _ _ => simp [addr64ListToList]
+  refine ⟨hHash, hdr, pCtx, pRoot, pAsm, pEval, addr64ListToList evalRes.leaves, rt, st, seeds, env,
     hhdr, hhdrOk, hk, hValHdr, hpCtx, hpCtxOk, hpRoot, hpRootOk,
     hpAsm, hpAsmOk, hpAsmNone, hpEval, hpEvalOk, hpEvalEnd, hEvalTree, hEvalListNe, ?_,
     hRT, hAx, hSeedsTree, hSeedsNe, hModT, hBundle, hMod, hCons, ?_, hAll, hInv, hBlobs, hOrig⟩
@@ -1083,9 +1131,9 @@ theorem verify_check_v10_11_evalRoot_auth
             (parseClaimHeader p.claim).validator = 11) :
     let hdr := parseClaimHeader p.claim
     let pCtx := parseClaimContext hdr.rest
-    let pTarget := parseAddrWords pCtx.rest
-    let pAsm := parseOptAddrWords pTarget.rest
-    let pEval := parseAddrWords pAsm.rest
+    let pTarget := parseAddr64 pCtx.rest
+    let pAsm := parseOptAddr64 pTarget.rest
+    let pEval := parseAddr64 pAsm.rest
     pEval.ok = true ∧
     pEval.rest = .nil ∧
     ∃ evalLeaves, AuthATreeIn p pEval.addr evalLeaves ∧ evalLeaves ≠ [] := by
@@ -1117,12 +1165,12 @@ theorem verify_check_v10_11_evalRoot_auth
           | false => rw [hcok] at hprep; exact nomatch hprep
           | true =>
             rw [hcok] at hprep; dsimp only at hprep
-            set pTarget := parseAddrWords pCtx.rest
+            set pTarget := parseAddr64 pCtx.rest
             cases htok : pTarget.ok with
             | false => rw [htok] at hprep; exact nomatch hprep
             | true =>
               rw [htok] at hprep; dsimp only at hprep
-              set pAsm := parseOptAddrWords pTarget.rest
+              set pAsm := parseOptAddr64 pTarget.rest
               cases haok : pAsm.ok with
               | false => rw [haok] at hprep; exact nomatch hprep
               | true =>
@@ -1133,16 +1181,16 @@ theorem verify_check_v10_11_evalRoot_auth
                   obtain ⟨pEval', evalRes, hpEval, hpEvalOk, hpEvalEnd, hEvalLoad, hEvalOk, hEvalNe⟩ :=
                     (checkTrailingEvalRootStore_10_11 hVal).mp htr
                   have hEvalTree :
-                      AuthATreeIn p pEval'.addr (digestWordsListToList evalRes.leaves) :=
+                      AuthATreeIn p pEval'.addr (addr64ListToList evalRes.leaves) :=
                     loadAssumptionTreeStore_sound hEvalLoad hEvalOk
-                  have hEvalListNe : digestWordsListToList evalRes.leaves ≠ [] := by
+                  have hEvalListNe : addr64ListToList evalRes.leaves ≠ [] := by
                     cases hl : evalRes.leaves with
                     | nil => exact absurd hl hEvalNe
-                    | cons _ _ => simp [digestWordsListToList]
+                    | cons _ _ => simp [addr64ListToList]
                   dsimp only
                   rw [hpEval]
                   exact ⟨hpEvalOk, hpEvalEnd,
-                    digestWordsListToList evalRes.leaves, hEvalTree, hEvalListNe⟩
+                    addr64ListToList evalRes.leaves, hEvalTree, hEvalListNe⟩
 
 /-- **Unconditional Validator `10`/`11` `CheckEnv` `eval_root` Merkle Authentication (`S8-08` part 3):**
 for ANY accepted validator `10` or `11` `CheckEnv` claim (self-contained OR compositional, zero
@@ -1157,9 +1205,9 @@ theorem verify_checkEnv_v10_11_evalRoot_auth
             (parseClaimHeader p.claim).validator = 11) :
     let hdr := parseClaimHeader p.claim
     let pCtx := parseClaimContext hdr.rest
-    let pRoot := parseAddrWords pCtx.rest
-    let pAsm := parseOptAddrWords pRoot.rest
-    let pEval := parseAddrWords pAsm.rest
+    let pRoot := parseAddr64 pCtx.rest
+    let pAsm := parseOptAddr64 pRoot.rest
+    let pEval := parseAddr64 pAsm.rest
     pEval.ok = true ∧
     pEval.rest = .nil ∧
     ∃ evalLeaves, AuthATreeIn p pEval.addr evalLeaves ∧ evalLeaves ≠ [] := by
@@ -1191,12 +1239,12 @@ theorem verify_checkEnv_v10_11_evalRoot_auth
           | false => rw [hcok] at hprep; exact nomatch hprep
           | true =>
             rw [hcok] at hprep; dsimp only at hprep
-            set pRoot := parseAddrWords pCtx.rest
+            set pRoot := parseAddr64 pCtx.rest
             cases hrok : pRoot.ok with
             | false => rw [hrok] at hprep; exact nomatch hprep
             | true =>
               rw [hrok] at hprep; dsimp only at hprep
-              set pAsm := parseOptAddrWords pRoot.rest
+              set pAsm := parseOptAddr64 pRoot.rest
               cases haok : pAsm.ok with
               | false => rw [haok] at hprep; exact nomatch hprep
               | true =>
@@ -1207,16 +1255,16 @@ theorem verify_checkEnv_v10_11_evalRoot_auth
                   obtain ⟨pEval', evalRes, hpEval, hpEvalOk, hpEvalEnd, hEvalLoad, hEvalOk, hEvalNe⟩ :=
                     (checkTrailingEvalRootStore_10_11 hVal).mp htr
                   have hEvalTree :
-                      AuthATreeIn p pEval'.addr (digestWordsListToList evalRes.leaves) :=
+                      AuthATreeIn p pEval'.addr (addr64ListToList evalRes.leaves) :=
                     loadAssumptionTreeStore_sound hEvalLoad hEvalOk
-                  have hEvalListNe : digestWordsListToList evalRes.leaves ≠ [] := by
+                  have hEvalListNe : addr64ListToList evalRes.leaves ≠ [] := by
                     cases hl : evalRes.leaves with
                     | nil => exact absurd hl hEvalNe
-                    | cons _ _ => simp [digestWordsListToList]
+                    | cons _ _ => simp [addr64ListToList]
                   dsimp only
                   rw [hpEval]
                   exact ⟨hpEvalOk, hpEvalEnd,
-                    digestWordsListToList evalRes.leaves, hEvalTree, hEvalListNe⟩
+                    addr64ListToList evalRes.leaves, hEvalTree, hEvalListNe⟩
 
 /-- **Axioms-tree non-installation theorem for self-contained `Check` (ALL validators `3, 4, 10, 11`,
 ):** when an accepted self-contained `Check` claim carries a non-empty `axioms`
@@ -1231,8 +1279,8 @@ theorem verify_check_axiomsTree_sound (V : Type w) [SetTheory V]
     (hHasAx : (parseClaimContext (parseClaimHeader p.claim).rest).hasAxioms = true) :
     let hdr := parseClaimHeader p.claim
     let pCtx := parseClaimContext hdr.rest
-    let pTarget := parseAddrWords pCtx.rest
-    ∃ (axLeaves : List DigestWords) (rt : WRoleTable) (st : LoadedEnv) (env : Env .anon),
+    let pTarget := parseAddr64 pCtx.rest
+    ∃ (axLeaves : List Addr64) (rt : WRoleTable) (st : LoadedEnv) (env : Env .anon),
       AuthATreeIn p pCtx.axiomsAddr axLeaves ∧
       AuthRoleTableIn p pCtx.bindingAddr rt ∧
       EnvModelT V .verified env ∧
@@ -1262,8 +1310,8 @@ theorem verify_checkEnv_axiomsTree_sound (V : Type w) [SetTheory V]
     (hHasAx : (parseClaimContext (parseClaimHeader p.claim).rest).hasAxioms = true) :
     let hdr := parseClaimHeader p.claim
     let pCtx := parseClaimContext hdr.rest
-    let pRoot := parseAddrWords pCtx.rest
-    ∃ (axLeaves seeds : List DigestWords) (rt : WRoleTable) (st : LoadedEnv) (env : Env .anon),
+    let pRoot := parseAddr64 pCtx.rest
+    ∃ (axLeaves seeds : List Addr64) (rt : WRoleTable) (st : LoadedEnv) (env : Env .anon),
       AuthATreeIn p pCtx.axiomsAddr axLeaves ∧
       AuthATreeIn p pRoot.addr seeds ∧
       seeds ≠ [] ∧
@@ -1297,9 +1345,9 @@ theorem verify_eval_axiomsTree_sound (V : Type w) [SetTheory V]
     (hHasAx : (parseClaimContext (parseClaimHeader p.claim).rest).hasAxioms = true) :
     let hdr := parseClaimHeader p.claim
     let pCtx := parseClaimContext hdr.rest
-    let pIn := parseAddrWords pCtx.rest
-    let pOut := parseAddrWords pIn.rest
-    ∃ (axLeaves : List DigestWords) (rt : WRoleTable) (st : LoadedEnv) (env : Env .anon)
+    let pIn := parseAddr64 pCtx.rest
+    let pOut := parseAddr64 pIn.rest
+    ∃ (axLeaves : List Addr64) (rt : WRoleTable) (st : LoadedEnv) (env : Env .anon)
       (hsem : EvalSound.EvalPairSemantic env (keyOfAddr rt pIn.addr) (keyOfAddr rt pOut.addr)),
       AuthATreeIn p pCtx.axiomsAddr axLeaves ∧
       AuthRoleTableIn p pCtx.bindingAddr rt ∧
@@ -1372,27 +1420,28 @@ theorem coreFinal_thmPlaceholder_irrel {md : Mode} {ctx₁ ctx₂ : FinalEnv md}
 a genuine `ByteArray` collision specifically between `p.claim` and the consumer's `refClaim`. -/
 def ClaimBytesCollision (p : VerifyParams) (refClaim : ByteArray) : Prop :=
   byteArrayOfByteList p.claim ≠ refClaim ∧
-  _root_.Address.blake3Pure (byteArrayOfByteList p.claim) = _root_.Address.blake3Pure refClaim
+  digestWordsOfAddress (_root_.Address.blake3Pure (byteArrayOfByteList p.claim)) =
+    digestWordsOfAddress (_root_.Address.blake3Pure refClaim)
 
 /-- **Strictly role-table run-scoped BLAKE3 collision:**
 a genuine `ByteArray` collision specifically between an authenticated `p.roles` entry at `bindAddr`
 and the consumer's reference role-table bytes `refRoleBytes`. -/
-def RoleTableBytesCollision (p : VerifyParams) (bindAddr : DigestWords) (refRoleBytes : ByteArray) : Prop :=
+def RoleTableBytesCollision (p : VerifyParams) (bindAddr : Addr64) (refRoleBytes : ByteArray) : Prop :=
   ∃ raw : ByteList,
-    (bindAddr, raw) ∈ p.roles ∧
+    (bindAddr.lo, raw) ∈ p.roles ∧
     byteArrayOfByteList raw ≠ refRoleBytes ∧
     _root_.Address.blake3Pure (byteArrayOfByteList raw) = _root_.Address.blake3Pure refRoleBytes
 
 /-- **Concrete projection image of an authenticated `.muts` block in `p.consts`**
 (exact compiled counterpart to `Ix.IxVM.Consistency.StatementRel.HashedBlockProjImage`):
-`blkRaw` is an authenticated `.muts ms` entry in `p.consts` (`blake3PureWords blkRaw = blk`), and
+`blkRaw` is an authenticated `.muts ms` entry in `p.consts` (`b2m16PureAddr64 blkRaw = blk`), and
 `image` is the exact `ByteArray` encoding of `serWProjConstant v idx optCidx blk` for an actual
 member `ms[idx]?` (or constructor `ct ∈ ind.ctors`) of that block. For any fixed `p`, the set of
 such images is strictly finite. -/
 def BlockProjImageIn (p : VerifyParams) (image : ByteArray) : Prop :=
-  ∃ (blk : DigestWords) (blkRaw : ByteList) (blkPC : ParsedWConst) (ms : List WMutConst),
-    (blk, blkRaw) ∈ p.consts ∧
-    blake3PureWords blkRaw = blk ∧
+  ∃ (blk : Addr64) (blkRaw : ByteList) (blkPC : ParsedWConst) (ms : List WMutConst),
+    (blk.lo, blkRaw) ∈ p.consts ∧
+    b2m16PureAddr64 blkRaw = blk ∧
     parseWConstantWithRefs blkRaw = some blkPC ∧
     blkPC.c.info = .muts ms ∧
     ((∃ (idx : Nat) (ind : WInd) (ct : WCtor),
@@ -1414,9 +1463,9 @@ with the same pure BLAKE3 hash, OR a finite block projection image (`BlockProjIm
 authenticated `.muts` block in `p.consts` has different `ByteArray` content with the same pure
 BLAKE3 hash. Zero unbounded `∃ raw' : ByteArray` escape! -/
 def ConstBytesCollision (p : VerifyParams) (refConstBytes : ByteArray) : Prop :=
-  let targetAddr := digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes)
+  let targetAddr := addr64OfAddress (_root_.Address.blake3Pure refConstBytes)
   (∃ raw' : ByteList,
-    (targetAddr, raw') ∈ p.consts ∧
+    (targetAddr.lo, raw') ∈ p.consts ∧
     byteArrayOfByteList raw' ≠ refConstBytes ∧
     _root_.Address.blake3Pure (byteArrayOfByteList raw') = _root_.Address.blake3Pure refConstBytes) ∨
   (∃ image : ByteArray,
@@ -1426,10 +1475,10 @@ def ConstBytesCollision (p : VerifyParams) (refConstBytes : ByteArray) : Prop :=
 
 /-- **Run-scoped byte-array role-table collision between a `Binding` run `pB` and typing run `pT`
 .** -/
-def GenuineRoleTableCollisionAt (pB pT : VerifyParams) (bindAddr : DigestWords) : Prop :=
+def GenuineRoleTableCollisionAt (pB pT : VerifyParams) (bindAddr : Addr64) : Prop :=
   ∃ rawB rawT : ByteList,
-    (bindAddr, rawB) ∈ pB.roles ∧
-    (bindAddr, rawT) ∈ pT.roles ∧
+    (bindAddr.lo, rawB) ∈ pB.roles ∧
+    (bindAddr.lo, rawT) ∈ pT.roles ∧
     byteArrayOfByteList rawB ≠ byteArrayOfByteList rawT ∧
     _root_.Address.blake3Pure (byteArrayOfByteList rawB) =
       _root_.Address.blake3Pure (byteArrayOfByteList rawT)
@@ -1442,20 +1491,20 @@ theorem byteArrayOfByteList_inj_of_ok {xs ys : ByteList}
   rw [byteListOfByteArray_ofByteList hx, byteListOfByteArray_ofByteList hy] at h1
   exact h1
 
-/-- Two distinct `ByteListOk` buffers with equal `blake3PureWords` have distinct `ByteArray`
+/-- Two distinct `ByteListOk` buffers with equal `b2m16PureAddr64` have distinct `ByteArray`
 representations with equal `_root_.Address.blake3Pure`. -/
 theorem byteArray_collision_of_byteListOk {raw₁ raw₂ : ByteList}
     (h1 : ByteListOk raw₁) (h2 : ByteListOk raw₂)
-    (hne : raw₁ ≠ raw₂) (hhash : blake3PureWords raw₁ = blake3PureWords raw₂) :
+    (hne : raw₁ ≠ raw₂) (hhash : b2m16PureAddr64 raw₁ = b2m16PureAddr64 raw₂) :
     byteArrayOfByteList raw₁ ≠ byteArrayOfByteList raw₂ ∧
     _root_.Address.blake3Pure (byteArrayOfByteList raw₁) =
       _root_.Address.blake3Pure (byteArrayOfByteList raw₂) :=
   ⟨fun hEq => hne (byteArrayOfByteList_inj_of_ok h1 h2 hEq),
-   PartitionGlue.addressBlake3_eq_of_blake3PureWords_eq_words hhash⟩
+   PartitionGlue.addressBlake3_eq_of_b2m16PureAddr64_eq_words hhash⟩
 
 /-- Lift `LoadedBlockProjOrigin` under `LoadedEnvInv p.index st` directly to `BlockProjImageIn p`. -/
 theorem loadedBlockProjOrigin_to_blockProjImageIn {p : VerifyParams} {st : LoadedEnv}
-    {v idx : Nat} {optCidx : Option Nat} {blk : DigestWords}
+    {v idx : Nat} {optCidx : Option Nat} {blk : Addr64}
     (hInv : LoadedEnvInv p.index st)
     (hProj : LoadedBlockProjOrigin st v idx optCidx blk) :
     BlockProjImageIn p (byteArrayOfByteList (serWProjConstant v idx optCidx blk)) := by
@@ -1475,28 +1524,29 @@ theorem loadedBlockProjOrigin_to_blockProjImageIn {p : VerifyParams} {st : Loade
   · exact Or.inr (Or.inr (Or.inl ⟨idx, ind, hAt, rfl⟩))
   · exact Or.inr (Or.inr (Or.inr ⟨idx, wd, hAt, rfl⟩))
 
-/-- If `blake3PureWords p.claim` matches `Address.blake3Pure refClaim`, then either `p.claim`
-decodes to `refClaim` identically or `ClaimBytesCollision p refClaim` holds. -/
+/-- If `(b2m16PureAddr64 p.claim).lo` matches `digestWordsOfAddress (Address.blake3Pure refClaim)`,
+then either `p.claim` decodes to `refClaim` identically or `ClaimBytesCollision p refClaim` holds. -/
 theorem claim_eq_or_claimBytesCollision {p : VerifyParams} {refClaim : ByteArray}
-    (hhash : blake3PureWords p.claim = digestWordsOfAddress (_root_.Address.blake3Pure refClaim)) :
+    (hhash : (b2m16PureAddr64 p.claim).lo = digestWordsOfAddress (_root_.Address.blake3Pure refClaim)) :
     byteArrayOfByteList p.claim = refClaim ∨ ClaimBytesCollision p refClaim := by
   by_cases hEq : byteArrayOfByteList p.claim = refClaim
   · exact Or.inl hEq
   · refine Or.inr ⟨hEq, ?_⟩
-    exact PartitionGlue.addressBlake3_eq_of_blake3PureWords_eq
-      (Blake3.Pure.hash refClaim).property hhash
+    change digestWordsOfAddress (_root_.Address.b2m16Pure (byteArrayOfByteList p.claim)) = _
+    rw [WireLift.digestWordsOfAddress_b2m16Pure]
+    exact hhash
 
 /-- Under `ParamsByteListOk p`, any authenticated role table `rt'` at `bindAddr` either equals
 the consumer's parsed reference role table `rt` or witnesses a genuine `RoleTableBytesCollision`. -/
-theorem authRoleTableIn_eq_ref_or_collision {p : VerifyParams} {bindAddr : DigestWords}
+theorem authRoleTableIn_eq_ref_or_collision {p : VerifyParams} {bindAddr : Addr64}
     {refRoleBytes : ByteArray} {rt rt' : WRoleTable}
     (hPOk : PartitionGlue.ParamsByteListOk p)
     (hRT' : AuthRoleTableIn p bindAddr rt')
-    (hRefHash : digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) = bindAddr)
+    (hRefHash : addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) = bindAddr)
     (hRefParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt) :
     rt' = rt ∨ RoleTableBytesCollision p bindAddr refRoleBytes := by
   obtain ⟨raw, hmem, hhash, hparse, _⟩ := hRT'
-  have hRawOk : ByteListOk raw := hPOk.2.2.2.1 (bindAddr, raw) hmem
+  have hRawOk : ByteListOk raw := hPOk.2.2.2.1 (bindAddr.lo, raw) hmem
   by_cases hEq : byteArrayOfByteList raw = refRoleBytes
   · have hRawEq : raw = byteListOfByteArray refRoleBytes := by
       rw [← hEq, byteListOfByteArray_ofByteList hRawOk]
@@ -1504,21 +1554,21 @@ theorem authRoleTableIn_eq_ref_or_collision {p : VerifyParams} {bindAddr : Diges
     cases hparse
     exact Or.inl rfl
   · refine Or.inr ⟨raw, hmem, hEq, ?_⟩
-    exact PartitionGlue.addressBlake3_eq_of_blake3PureWords_eq
-      (Blake3.Pure.hash refRoleBytes).property (hhash.trans hRefHash.symm)
+    exact PartitionGlue.addressBlake3_eq_of_b2m16PureAddr64_eq
+      (_root_.Address.b2m16Pure_size refRoleBytes) (hhash.trans hRefHash.symm)
 
 /-- Under `ParamsByteListOk pB ∧ ParamsByteListOk pT`, `RoleTableCollisionAt` upgrades directly
 to `GenuineRoleTableCollisionAt`. -/
 theorem genuineRoleTableCollisionAt_of_roleTableCollisionAt {pB pT : VerifyParams}
-    {bindAddr : DigestWords}
+    {bindAddr : Addr64}
     (hBOk : PartitionGlue.ParamsByteListOk pB) (hTOk : PartitionGlue.ParamsByteListOk pT)
     (h : RoleTableCollisionAt pB pT bindAddr) :
     GenuineRoleTableCollisionAt pB pT bindAddr := by
   obtain ⟨rawB, rawT, hmB, hmT, hne, hhB, hhT⟩ := h
-  have hOkB : ByteListOk rawB := hBOk.2.2.2.1 (bindAddr, rawB) hmB
-  have hOkT : ByteListOk rawT := hTOk.2.2.2.1 (bindAddr, rawT) hmT
+  have hOkB : ByteListOk rawB := hBOk.2.2.2.1 (bindAddr.lo, rawB) hmB
+  have hOkT : ByteListOk rawT := hTOk.2.2.2.1 (bindAddr.lo, rawT) hmT
   refine ⟨rawB, rawT, hmB, hmT, ?_,
-    PartitionGlue.addressBlake3_eq_of_blake3PureWords_eq_words (hhB.trans hhT.symm)⟩
+    PartitionGlue.addressBlake3_eq_of_b2m16PureAddr64_eq_words (hhB.trans hhT.symm)⟩
   intro hArrEq
   exact hne (byteArrayOfByteList_inj_of_ok hOkB hOkT hArrEq)
 
@@ -1555,11 +1605,11 @@ private theorem byteListOk_prependTagNSmall (f flag v r1 r2 r3 r4 : Nat)
 
 /-- Every serialized projection record `serWProjConstant` unconditionally satisfies `ByteListOk`
 (every emitted byte is strictly `< 256`). -/
-theorem byteListOk_serWProjConstant (v idx : Nat) (optCidx : Option Nat) (blk : DigestWords) :
+theorem byteListOk_serWProjConstant (v idx : Nat) (optCidx : Option Nat) (blk : Addr64) :
     ByteListOk (serWProjConstant v idx optCidx blk) := by
   unfold serWProjConstant prependTagN4 prependTagN0
-  have hTail : ByteListOk (prependDigestWords blk (.cons 0 (.cons 0 (.cons 0 (.cons 0 .nil))))) :=
-    byteListOk_prependDigestWords blk ⟨by decide, by decide, by decide, by decide, trivial⟩
+  have hTail : ByteListOk (prependAddr64 blk (.cons 0 (.cons 0 (.cons 0 (.cons 0 .nil))))) :=
+    byteListOk_prependAddr64 blk ⟨by decide, by decide, by decide, by decide, trivial⟩
   cases optCidx with
   | none =>
     exact byteListOk_prependTagNSmall _ _ _ _ _ _ _ (byteListOk_prependTagNSmall _ _ _ _ _ _ _ hTail)
@@ -1582,7 +1632,7 @@ EITHER
 2. `reservedBasisNames.contains (keyOfAddr rt addr) = true`, OR
 3. **`ConstBytesCollision p (byteArrayOfByteList raw)`** (strictly run-hashed `ByteArray` collision
    against a `p.consts` entry or finite `BlockProjImageIn p` — zero unbounded `∃ raw' : ByteArray`). -/
-theorem singleton_keptIn_of_origin_runHashed {p : VerifyParams} {rAddr addr : DigestWords}
+theorem singleton_keptIn_of_origin_runHashed {p : VerifyParams} {rAddr addr : Addr64}
     {rt : WRoleTable} {st : LoadedEnv} {env : Env .anon} {ci : ConstantInfo .anon}
     {raw : ByteList} {pc : ParsedWConst}
     (hPOk : PartitionGlue.ParamsByteListOk p)
@@ -1591,25 +1641,25 @@ theorem singleton_keptIn_of_origin_runHashed {p : VerifyParams} {rAddr addr : Di
     (hInv : LoadedEnvInv p.index st)
     (hFind : env.find? (keyOfAddr rt addr) = some ci)
     (hOrig : ConstOriginInLoaded rt st ci)
-    (hHash : blake3PureWords raw = addr)
+    (hHash : b2m16PureAddr64 raw = addr)
     (hParse : parseWConstantWithRefs raw = some pc)
     (hKind : (∃ wd, pc.c.info = .defn wd) ∨ (∃ a, pc.c.info = .axio a)) :
     DeclMatchesSingleton rt st.blobs addr pc.c ci ∨
     reservedBasisNames.contains (keyOfAddr rt addr) = true ∨
     ConstBytesCollision p (byteArrayOfByteList raw) := by
   have hciName : ci.name = keyOfAddr rt addr := find?_name_eq_aux hFind
-  have hOkAddr : DigestWordsOk addr := hHash ▸ digestWordsOk_blake3PureWords raw
+  have hOkAddr : Addr64Ok addr := hHash ▸ addr64Ok_b2m16PureAddr64 raw
   have hNotAux : ci.name.isAux = false := hciName ▸ keyOfAddr_isAux_false rt addr
-  have hTargetEq : digestWordsOfAddress (_root_.Address.blake3Pure (byteArrayOfByteList raw)) = addr := by
-    rw [← PartitionGlue.blake3PureWords_eq_digestWordsOfAddress, hHash]
-  have hProjColl : ∀ (v idx : Nat) (optCidx : Option Nat) (blk : DigestWords),
+  have hTargetEq : addr64OfAddress (_root_.Address.blake3Pure (byteArrayOfByteList raw)) = addr := by
+    rw [← PartitionGlue.b2m16PureAddr64_eq_addr64OfAddress, hHash]
+  have hProjColl : ∀ (v idx : Nat) (optCidx : Option Nat) (blk : Addr64),
       (v = 4 ∨ v = 5 ∨ v = 6 ∨ v = 7) →
       LoadedBlockProjOrigin st v idx optCidx blk →
-      keyOfAddr rt (blake3PureWords (serWProjConstant v idx optCidx blk)) = keyOfAddr rt addr →
+      keyOfAddr rt (b2m16PureAddr64 (serWProjConstant v idx optCidx blk)) = keyOfAddr rt addr →
       ConstBytesCollision p (byteArrayOfByteList raw) := by
     intro v idx optCidx blk hv hProj hkeyDirect
-    have hEqAddr : blake3PureWords (serWProjConstant v idx optCidx blk) = addr :=
-      keyOfAddr_inj_of_authRoleTable hRT (digestWordsOk_blake3PureWords _) hOkAddr hkeyDirect
+    have hEqAddr : b2m16PureAddr64 (serWProjConstant v idx optCidx blk) = addr :=
+      keyOfAddr_inj_of_authRoleTable hRT (addr64Ok_b2m16PureAddr64 _) hOkAddr hkeyDirect
     have hNeRaw : serWProjConstant v idx optCidx blk ≠ raw := by
       intro hRawEq
       have hpProj : parseWConstantWithRefs (serWProjConstant v idx optCidx blk) = some pc :=
@@ -1622,7 +1672,7 @@ theorem singleton_keptIn_of_origin_runHashed {p : VerifyParams} {rAddr addr : Di
       (byteListOk_serWProjConstant v idx optCidx blk) hRawOk hNeRaw (hEqAddr.trans hHash.symm)
     exact Or.inr ⟨byteArrayOfByteList (serWProjConstant v idx optCidx blk),
       loadedBlockProjOrigin_to_blockProjImageIn hInv hProj, hNeArr, hHashArr⟩
-  have hRecColl : ∀ (recAddr : DigestWords) (recC : WConstant) (r : WRec),
+  have hRecColl : ∀ (recAddr : Addr64) (recC : WConstant) (r : WRec),
       AuthConstStoreEq p.index recAddr recC →
       recC.info = .recr r →
       keyOfAddr rt recAddr = keyOfAddr rt addr →
@@ -1630,9 +1680,9 @@ theorem singleton_keptIn_of_origin_runHashed {p : VerifyParams} {rAddr addr : Di
     intro recAddr recC r hAuth hRecInfo hkeyDirect
     obtain ⟨recRaw, recPC, hRead, hRecParse, hRecCEq⟩ := hAuth
     obtain ⟨hLkRec, hRecHash⟩ := readAuth_sound hRead
-    have hRecRawOk : ByteListOk recRaw := hPOk.2.1 (recAddr, recRaw) (index_consts_mem hLkRec)
+    have hRecRawOk : ByteListOk recRaw := hPOk.2.1 (recAddr.lo, recRaw) (index_consts_mem hLkRec)
     have hAddrEq : recAddr = addr :=
-      keyOfAddr_inj_of_authRoleTable hRT (hRecHash ▸ digestWordsOk_blake3PureWords recRaw) hOkAddr hkeyDirect
+      keyOfAddr_inj_of_authRoleTable hRT (hRecHash ▸ addr64Ok_b2m16PureAddr64 recRaw) hOkAddr hkeyDirect
     have hNeRaw : recRaw ≠ raw := by
       intro hRawEq
       subst hRawEq
@@ -1660,9 +1710,9 @@ theorem singleton_keptIn_of_origin_runHashed {p : VerifyParams} {rAddr addr : Di
     · rw [hciName] at hEqKey
       obtain ⟨srcRaw, srcPC, hSrcRead, hSrcParse, hSrcCEq⟩ := hInv.consts srcAddr lc hlk
       obtain ⟨hLkSrc, hSrcHash⟩ := readAuth_sound hSrcRead
-      have hSrcRawOk : ByteListOk srcRaw := hPOk.2.1 (srcAddr, srcRaw) (index_consts_mem hLkSrc)
+      have hSrcRawOk : ByteListOk srcRaw := hPOk.2.1 (srcAddr.lo, srcRaw) (index_consts_mem hLkSrc)
       have hSrcAddrEq : srcAddr = addr :=
-        keyOfAddr_inj_of_authRoleTable hRT (hSrcHash ▸ digestWordsOk_blake3PureWords srcRaw) hOkAddr hEqKey.symm
+        keyOfAddr_inj_of_authRoleTable hRT (hSrcHash ▸ addr64Ok_b2m16PureAddr64 srcRaw) hOkAddr hEqKey.symm
       subst hSrcAddrEq
       by_cases hRawEq : srcRaw = raw
       · subst hRawEq
@@ -1704,26 +1754,26 @@ theorem singleton_keptIn_of_origin_runHashed {p : VerifyParams} {rAddr addr : Di
 under `ParamsByteListOk p`, if `refAxBytes` parses to an `.axio` wire constant whose key under `rt`
 is not reserved, not `propext`, and not `Classical.choice`, then `env.find? (keyOfAddr rt addr) = some ci`
 forces a run-hashed `ConstBytesCollision p refAxBytes`. -/
-theorem no_user_axiom_stored_runHashed {p : VerifyParams} {rAddr : DigestWords}
+theorem no_user_axiom_stored_runHashed {p : VerifyParams} {rAddr : Addr64}
     {rt : WRoleTable} {st : LoadedEnv} {env : Env .anon} {ci : ConstantInfo .anon}
     {refAxBytes : ByteArray} {pc : ParsedWConst} {a : WAxiom}
     (hPOk : PartitionGlue.ParamsByteListOk p)
     (hRT : AuthRoleTableIn p rAddr rt)
     (hInv : LoadedEnvInv p.index st)
     (hOrig : ∀ c ∈ env.consts, ConstOriginInLoaded rt st c)
-    (hFind : env.find? (keyOfAddr rt (digestWordsOfAddress (_root_.Address.blake3Pure refAxBytes))) = some ci)
+    (hFind : env.find? (keyOfAddr rt (addr64OfAddress (_root_.Address.blake3Pure refAxBytes))) = some ci)
     (hParse : parseWConstantWithRefs (byteListOfByteArray refAxBytes) = some pc)
     (hAxInfo : pc.c.info = .axio a)
     (hNotRes : reservedBasisNames.contains
-      (keyOfAddr rt (digestWordsOfAddress (_root_.Address.blake3Pure refAxBytes))) = false)
-    (hNotPropext : keyOfAddr rt (digestWordsOfAddress (_root_.Address.blake3Pure refAxBytes)) ≠ propextName)
-    (hNotChoice : keyOfAddr rt (digestWordsOfAddress (_root_.Address.blake3Pure refAxBytes)) ≠ choiceName) :
+      (keyOfAddr rt (addr64OfAddress (_root_.Address.blake3Pure refAxBytes))) = false)
+    (hNotPropext : keyOfAddr rt (addr64OfAddress (_root_.Address.blake3Pure refAxBytes)) ≠ propextName)
+    (hNotChoice : keyOfAddr rt (addr64OfAddress (_root_.Address.blake3Pure refAxBytes)) ≠ choiceName) :
     ConstBytesCollision p refAxBytes := by
   set raw := byteListOfByteArray refAxBytes
   have hRawOk : ByteListOk raw := byteListOk_ofByteArray refAxBytes
   have hArrEq : byteArrayOfByteList raw = refAxBytes := byteArrayOfByteList_ofByteArray refAxBytes
-  have hHash : blake3PureWords raw = digestWordsOfAddress (_root_.Address.blake3Pure refAxBytes) := by
-    rw [PartitionGlue.blake3PureWords_eq_digestWordsOfAddress, hArrEq]
+  have hHash : b2m16PureAddr64 raw = addr64OfAddress (_root_.Address.blake3Pure refAxBytes) := by
+    rw [PartitionGlue.b2m16PureAddr64_eq_addr64OfAddress, hArrEq]
   have hciMem := List.mem_of_find?_eq_some hFind
   rcases singleton_keptIn_of_origin_runHashed hPOk hRawOk hRT hInv hFind (hOrig ci hciMem)
       hHash hParse (Or.inr ⟨a, hAxInfo⟩) with hMatch | hRes | hCol
@@ -1925,7 +1975,7 @@ private theorem splitQuad_four_mul_add3_r (q : Nat) : (splitQuad (4 * q + 3)).r 
   rw [hm]; rfl
 
 private theorem idxKeyBlockLookup_buildRefKeysTreeAux_lt (rt : WRoleTable) :
-    ∀ (q : Nat) (acc : IdxKeyTree) (refs : List DigestWords) (j : Nat),
+    ∀ (q : Nat) (acc : IdxKeyTree) (refs : List Addr64) (j : Nat),
       j < q →
       idxKeyBlockLookup (buildRefKeysTreeAux rt q acc refs) j = idxKeyBlockLookup acc j
   | _, _, [], _, _ => rfl
@@ -1944,7 +1994,7 @@ private theorem idxKeyBlockLookup_buildRefKeysTreeAux_lt (rt : WRoleTable) :
     exact idxKeyBlockLookup_idxKeyBlockInsertFuel_ne 17 acc q j _ (by omega)
 
 private theorem idxKeyLookup_buildRefKeysTreeAux (rt : WRoleTable) :
-    ∀ (q : Nat) (acc : IdxKeyTree) (refs : List DigestWords) (k : Nat) (a : DigestWords),
+    ∀ (q : Nat) (acc : IdxKeyTree) (refs : List Addr64) (k : Nat) (a : Addr64),
       refs[k]? = some a → q + k / 4 < 4 ^ 16 →
       idxKeyLookup (buildRefKeysTreeAux rt q acc refs) (4 * q + k) =
         some (keyOfAddr rt a)
@@ -2048,7 +2098,7 @@ private theorem idxKeyLookup_buildRefKeysTreeAux (rt : WRoleTable) :
 
 /-- Exact lookup in `buildRefKeysTree rt refs` at any reference index `rIdx < 4 ^ 16`. -/
 theorem idxKeyLookup_buildRefKeysTree (rt : WRoleTable)
-    {refs : List DigestWords} {rIdx : Nat} {a : DigestWords}
+    {refs : List Addr64} {rIdx : Nat} {a : Addr64}
     (hMem : refs[rIdx]? = some a) (hLt : rIdx < 4 ^ 16) :
     idxKeyLookup (buildRefKeysTree rt refs) rIdx = some (keyOfAddr rt a) := by
   unfold buildRefKeysTree
@@ -2113,7 +2163,7 @@ theorem convertRootSlotCtx_ref_nil (rctx : RootConvCtx) (rootIdx rIdx : Nat) {k 
 /-- **Zero-`blobs`, zero-`hintTag` type extraction for any singleton `.defn` or `.axio` whose wire
 type is `.ref rIdx .nil`:** `wSingletonToDeclPre` ALWAYS sets `cv.type = .const (keyOfAddr rt falseAddr) []`. -/
 theorem wSingletonToDeclPre_ref_nil_type {rt : WRoleTable}
-    {selfAddr falseAddr : DigestWords} {c : WConstant} {hint : ReducibilityHint} {blobs : BlobTrie}
+    {selfAddr falseAddr : Addr64} {c : WConstant} {hint : ReducibilityHint} {blobs : BlobTrie}
     {rIdx : Nat} {d₀ : Declaration .anon} {pre1 : Bool}
     (hTyp : (∃ wd, c.info = .defn wd ∧ wd.typ = .ref rIdx .nil) ∨
             (∃ a, c.info = .axio a ∧ a.typ = .ref rIdx .nil))
@@ -2184,8 +2234,8 @@ theorem wSingletonToDeclPre_ref_nil_type {rt : WRoleTable}
 depends ONLY on the consumer's ONE concrete role table `rt`, ONE concrete constant byte array
 `refConstBytes`, and ONE concrete `falseAddr` — ZERO `∀ rt`, ZERO `∀ mk`, ZERO `∀ blobs`,
 ZERO `∀ hintTag`, and ZERO reference to hidden prover parameters `p`. -/
-def IsRefFalseConst (rt : WRoleTable) (refConstBytes : ByteArray) (falseAddr : DigestWords) : Prop :=
-  let targetAddr := digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes)
+def IsRefFalseConst (rt : WRoleTable) (refConstBytes : ByteArray) (falseAddr : Addr64) : Prop :=
+  let targetAddr := addr64OfAddress (_root_.Address.blake3Pure refConstBytes)
   reservedBasisNames.contains (keyOfAddr rt targetAddr) = false ∧
   keyOfAddr rt falseAddr = falseName ∧
   ∃ (pc : ParsedWConst) (rIdx : Nat),
@@ -2196,21 +2246,21 @@ def IsRefFalseConst (rt : WRoleTable) (refConstBytes : ByteArray) (falseAddr : D
     rIdx < 4 ^ 16
 
 private theorem seedStoredInEnv_singleton_find_or_constCollision
-    {p : VerifyParams} {rt : WRoleTable} {env : Env .anon} {addr : DigestWords}
+    {p : VerifyParams} {rt : WRoleTable} {env : Env .anon} {addr : Addr64}
     {refConstBytes : ByteArray} {pc : ParsedWConst}
     (hPOk : PartitionGlue.ParamsByteListOk p)
     (hSeed : SeedStoredInEnv rt p env addr)
-    (hHash : digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) = addr)
+    (hHash : addr64OfAddress (_root_.Address.blake3Pure refConstBytes) = addr)
     (hParse : parseWConstantWithRefs (byteListOfByteArray refConstBytes) = some pc)
     (hKind : (∃ wd, pc.c.info = .defn wd) ∨ (∃ a, pc.c.info = .axio a)) :
     (∃ ci, env.find? (keyOfAddr rt addr) = some ci) ∨ ConstBytesCollision p refConstBytes := by
   set raw := byteListOfByteArray refConstBytes
   have hRawOk : ByteListOk raw := byteListOk_ofByteArray refConstBytes
   have hArrEq : byteArrayOfByteList raw = refConstBytes := byteArrayOfByteList_ofByteArray refConstBytes
-  have hRawHash : blake3PureWords raw = addr := by
-    rw [PartitionGlue.blake3PureWords_eq_digestWordsOfAddress, hArrEq]; exact hHash
+  have hRawHash : b2m16PureAddr64 raw = addr := by
+    rw [PartitionGlue.b2m16PureAddr64_eq_addr64OfAddress, hArrEq]; exact hHash
   obtain ⟨raw', pc', hMem', hHash', hParse', hStore⟩ := hSeed
-  have hRaw'Ok : ByteListOk raw' := hPOk.2.1 (addr, raw') hMem'
+  have hRaw'Ok : ByteListOk raw' := hPOk.2.1 (addr.lo, raw') hMem'
   by_cases hRawEq : raw' = raw
   · subst hRawEq
     rw [hParse] at hParse'
@@ -2224,7 +2274,7 @@ private theorem seedStoredInEnv_singleton_find_or_constCollision
     exact Or.inr (Or.inl ⟨raw', by rw [hHash]; exact hMem', hNeArr, hHashArr⟩)
 
 private theorem refFalse_contradiction_or_collision
-    {p : VerifyParams} {rAddr targetAddr falseAddr : DigestWords}
+    {p : VerifyParams} {rAddr targetAddr falseAddr : Addr64}
     {rt : WRoleTable} {st : LoadedEnv} {env : Env .anon}
     {refConstBytes : ByteArray}
     (hPOk : PartitionGlue.ParamsByteListOk p)
@@ -2233,7 +2283,7 @@ private theorem refFalse_contradiction_or_collision
     (hOrig : ∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci)
     (hCons : Ix.Kernel.Consistent env)
     (hSeed : SeedStoredInEnv rt p env targetAddr)
-    (hConstHash : digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) = targetAddr)
+    (hConstHash : addr64OfAddress (_root_.Address.blake3Pure refConstBytes) = targetAddr)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     ConstBytesCollision p refConstBytes := by
   obtain ⟨hNotRes, hFalseKey, pc, rIdx, hParse, hTyp, hRef, hLt⟩ := hFalseConst
@@ -2246,8 +2296,8 @@ private theorem refFalse_contradiction_or_collision
   · set raw := byteListOfByteArray refConstBytes
     have hRawOk : ByteListOk raw := byteListOk_ofByteArray refConstBytes
     have hArrEq : byteArrayOfByteList raw = refConstBytes := byteArrayOfByteList_ofByteArray refConstBytes
-    have hRawHash : blake3PureWords raw = targetAddr := by
-      rw [PartitionGlue.blake3PureWords_eq_digestWordsOfAddress, hArrEq]; exact hConstHash
+    have hRawHash : b2m16PureAddr64 raw = targetAddr := by
+      rw [PartitionGlue.b2m16PureAddr64_eq_addr64OfAddress, hArrEq]; exact hConstHash
     have hciMem := List.mem_of_find?_eq_some hFind
     rcases singleton_keptIn_of_origin_runHashed hPOk hRawOk hRT hInv hFind (hOrig ci hciMem)
         hRawHash hParse hKind with hMatch | hRes | hCol2
@@ -2283,24 +2333,24 @@ EITHER
 theorem verify_check_no_False_runHashed_anyAdvice (V : Type w) [SetTheory V]
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
     (hPOk : PartitionGlue.ParamsByteListOk p)
     (hRef : digestWordsOfAddress (_root_.Address.blake3Pure refClaim) = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩)
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
-    (hRoleHash : digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
+    (hConstHash : addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     ClaimBytesCollision p refClaim ∨
     RoleTableBytesCollision p
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr
       refRoleBytes ∨
     ConstBytesCollision p refConstBytes := by
-  have hClaimHash : blake3PureWords p.claim = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
+  have hClaimHash : (b2m16PureAddr64 p.claim).lo = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
     unfold IxCCAiur.IxVM.verify verifyClaimStore at h
     cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
     | none => rw [hrc] at h; exact nomatch h
@@ -2320,7 +2370,7 @@ theorem verify_check_no_False_runHashed_anyAdvice (V : Type w) [SetTheory V]
       verify_check_selfContained_semantic V h hKindP hNoAsm
     have hpCtxEq : pCtx = parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest := by
       rw [← hpCtx, ← hhdr, hClaimEq]
-    have hpTargetEq : pTarget = parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest := by
+    have hpTargetEq : pTarget = parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest := by
       rw [← hpTarget, hpCtxEq]
     rw [hpCtxEq] at hRT'
     rw [hpTargetEq] at hSeed
@@ -2337,18 +2387,18 @@ holds for arbitrary `p.advice`). -/
 theorem verify_check_no_False_runHashed (V : Type w) [SetTheory V]
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
     (hPOk : PartitionGlue.ParamsByteListOk p)
     (_hNoAdv : p.advice = [])
     (hRef : digestWordsOfAddress (_root_.Address.blake3Pure refClaim) = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩)
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
-    (hRoleHash : digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
+    (hConstHash : addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     ClaimBytesCollision p refClaim ∨
     RoleTableBytesCollision p
@@ -2364,27 +2414,27 @@ unconditionally eliminates `ModelAdviceRemapsAddr` for arbitrary `p.advice`. -/
 theorem verify_checkEnv_no_False_runHashed_anyAdvice (V : Type w) [SetTheory V]
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
     (hPOk : PartitionGlue.ParamsByteListOk p)
     (hRef : digestWordsOfAddress (_root_.Address.blake3Pure refClaim) = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩)
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
-    (hRoleHash : digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
     (hSeedMem : ∀ seeds,
       AuthATreeIn p
-        (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr
+        (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr
         seeds →
-      digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds)
+      addr64OfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     ClaimBytesCollision p refClaim ∨
     RoleTableBytesCollision p
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr
       refRoleBytes ∨
     ConstBytesCollision p refConstBytes := by
-  have hClaimHash : blake3PureWords p.claim = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
+  have hClaimHash : (b2m16PureAddr64 p.claim).lo = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
     unfold IxCCAiur.IxVM.verify verifyClaimStore at h
     cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
     | none => rw [hrc] at h; exact nomatch h
@@ -2404,7 +2454,7 @@ theorem verify_checkEnv_no_False_runHashed_anyAdvice (V : Type w) [SetTheory V]
       verify_checkEnv_selfContained_semantic V h hKindP hNoAsm
     have hpCtxEq : pCtx = parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest := by
       rw [← hpCtx, ← hhdr, hClaimEq]
-    have hpRootEq : pRoot = parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest := by
+    have hpRootEq : pRoot = parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest := by
       rw [← hpRoot, hpCtxEq]
     rw [hpCtxEq] at hRT'
     rw [hpRootEq] at hAuthTree
@@ -2421,21 +2471,21 @@ theorem verify_checkEnv_no_False_runHashed_anyAdvice (V : Type w) [SetTheory V]
 theorem verify_checkEnv_no_False_runHashed (V : Type w) [SetTheory V]
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
     (hPOk : PartitionGlue.ParamsByteListOk p)
     (_hNoAdv : p.advice = [])
     (hRef : digestWordsOfAddress (_root_.Address.blake3Pure refClaim) = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩)
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
-    (hRoleHash : digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
     (hSeedMem : ∀ seeds,
       AuthATreeIn p
-        (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr
+        (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).rest).addr
         seeds →
-      digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds)
+      addr64OfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     ClaimBytesCollision p refClaim ∨
     RoleTableBytesCollision p
@@ -2460,10 +2510,10 @@ theorem verify_binding_and_check_composed_runHashed (V : Type w) [SetTheory V]
     (hKindT : (parseClaimHeader pT.claim).kind = .check)
     (hSC : ClaimBytesSelfContained pT.claim)
     (hBindEq :
-      (parseAddrWords (parseAddrWords (parseClaimHeader pB.claim).rest).rest).addr =
+      (parseAddr64 (parseAddr64 (parseClaimHeader pB.claim).rest).rest).addr =
         (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr) :
     let bindAddr := (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr
-    let targetAddr := (parseAddrWords (parseClaimContext (parseClaimHeader pT.claim).rest).rest).addr
+    let targetAddr := (parseAddr64 (parseClaimContext (parseClaimHeader pT.claim).rest).rest).addr
     BindingSemantic V pB ⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩ ∧
     CheckSelfContainedSemantic V pT ⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩ ∧
     (GenuineRoleTableCollisionAt pB pT bindAddr ∨
@@ -2510,14 +2560,14 @@ theorem verify_binding_and_checkEnv_composed_runHashed (V : Type w) [SetTheory V
     (hKindT : (parseClaimHeader pT.claim).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained pT.claim)
     (hBindEq :
-      (parseAddrWords (parseAddrWords (parseClaimHeader pB.claim).rest).rest).addr =
+      (parseAddr64 (parseAddr64 (parseClaimHeader pB.claim).rest).rest).addr =
         (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr) :
     let bindAddr := (parseClaimContext (parseClaimHeader pT.claim).rest).bindingAddr
-    let rootAddr := (parseAddrWords (parseClaimContext (parseClaimHeader pT.claim).rest).rest).addr
+    let rootAddr := (parseAddr64 (parseClaimContext (parseClaimHeader pT.claim).rest).rest).addr
     BindingSemantic V pB ⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩ ∧
     CheckEnvSelfContainedSemantic V pT ⟨dT0, dT1, dT2, dT3, dT4, dT5, dT6, dT7⟩ ∧
     (GenuineRoleTableCollisionAt pB pT bindAddr ∨
-      ∃ (rt : WRoleTable) (stB stT : LoadedEnv) (seeds : List DigestWords) (envB envT : Env .anon),
+      ∃ (rt : WRoleTable) (stB stT : LoadedEnv) (seeds : List Addr64) (envB envT : Env .anon),
         AuthRoleTableIn pB bindAddr rt ∧
         AuthRoleTableIn pT bindAddr rt ∧
         AuthATreeIn pT rootAddr seeds ∧
@@ -2563,11 +2613,11 @@ theorem verify_binding_refRole_runHashed (V : Type w) [SetTheory V]
     (hRefB : digestWordsOfAddress (_root_.Address.blake3Pure refClaimB) =
       ⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩)
     (hKindB : (parseClaimHeader (byteListOfByteArray refClaimB)).kind = .binding)
-    (hRoleHash : digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
-      (parseAddrWords (parseAddrWords (parseClaimHeader (byteListOfByteArray refClaimB)).rest).rest).addr)
+    (hRoleHash : addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
+      (parseAddr64 (parseAddr64 (parseClaimHeader (byteListOfByteArray refClaimB)).rest).rest).addr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt) :
     let bindAddr :=
-      (parseAddrWords (parseAddrWords (parseClaimHeader (byteListOfByteArray refClaimB)).rest).rest).addr
+      (parseAddr64 (parseAddr64 (parseClaimHeader (byteListOfByteArray refClaimB)).rest).rest).addr
     ClaimBytesCollision pB refClaimB ∨
     RoleTableBytesCollision pB bindAddr refRoleBytes ∨
     (allRolesBoundB rt = true ∧
@@ -2582,7 +2632,7 @@ theorem verify_binding_refRole_runHashed (V : Type w) [SetTheory V]
          ∀ pe : PrimEnable, PrimEnableValid pe X ∧ PrimEnableValidND pe X) ∧
        Nonempty (Ix.Kernel.Model V envB) ∧
        Ix.Kernel.Consistent envB) := by
-  have hClaimHash : blake3PureWords pB.claim = ⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩ := by
+  have hClaimHash : (b2m16PureAddr64 pB.claim).lo = ⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩ := by
     unfold IxCCAiur.IxVM.verify verifyClaimStore at hB
     cases hrc : pB.index.readClaim ⟨dB0, dB1, dB2, dB3, dB4, dB5, dB6, dB7⟩ with
     | none => rw [hrc] at hB; exact nomatch hB
@@ -2599,7 +2649,7 @@ theorem verify_binding_refRole_runHashed (V : Type w) [SetTheory V]
       hpBind, _, _, _, hRTB, hallB, _, hallE, _, _, _, _, _, _, _, _, _, hModB, hConsB,
       _, _, hbrS, hpe, hpeE, hPVal, hPValND, _, _, _⟩ := hSemB
     have hpBindEq :
-        pBind = parseAddrWords (parseAddrWords (parseClaimHeader (byteListOfByteArray refClaimB)).rest).rest := by
+        pBind = parseAddr64 (parseAddr64 (parseClaimHeader (byteListOfByteArray refClaimB)).rest).rest := by
       rw [← hpBind, ← hpSpec, ← hhdrB, hClaimEq]
     rw [hpBindEq] at hRTB
     rcases authRoleTableIn_eq_ref_or_collision hBOk hRTB hRoleHash hRoleParse with rfl | hRoleCol
@@ -2628,7 +2678,7 @@ theorem verify_binding_and_check_no_False_runHashed_anyAdvice (V : Type w) [SetT
     {dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 : Nat}
     {dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 : Nat}
     {refClaimB refClaimT refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (hBOk : PartitionGlue.ParamsByteListOk pB)
     (hTOk : PartitionGlue.ParamsByteListOk pT)
     (hB : IxCCAiur.IxVM.verify pB dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 = 1)
@@ -2641,13 +2691,13 @@ theorem verify_binding_and_check_no_False_runHashed_anyAdvice (V : Type w) [SetT
     (hKindT : (parseClaimHeader (byteListOfByteArray refClaimT)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaimT))
     (hBindEq :
-      (parseAddrWords (parseAddrWords (parseClaimHeader (byteListOfByteArray refClaimB)).rest).rest).addr =
+      (parseAddr64 (parseAddr64 (parseClaimHeader (byteListOfByteArray refClaimB)).rest).rest).addr =
         (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).bindingAddr)
-    (hRoleHash : digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).rest).addr)
+    (hConstHash : addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).rest).addr)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     let bindAddr :=
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).bindingAddr
@@ -2685,7 +2735,7 @@ theorem verify_binding_and_checkEnv_no_False_runHashed_anyAdvice (V : Type w) [S
     {dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 : Nat}
     {dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7 : Nat}
     {refClaimB refClaimT refRoleBytes refConstBytes : ByteArray}
-    {rt : WRoleTable} {falseAddr : DigestWords}
+    {rt : WRoleTable} {falseAddr : Addr64}
     (hBOk : PartitionGlue.ParamsByteListOk pB)
     (hTOk : PartitionGlue.ParamsByteListOk pT)
     (hB : IxCCAiur.IxVM.verify pB dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 = 1)
@@ -2698,16 +2748,16 @@ theorem verify_binding_and_checkEnv_no_False_runHashed_anyAdvice (V : Type w) [S
     (hKindT : (parseClaimHeader (byteListOfByteArray refClaimT)).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaimT))
     (hBindEq :
-      (parseAddrWords (parseAddrWords (parseClaimHeader (byteListOfByteArray refClaimB)).rest).rest).addr =
+      (parseAddr64 (parseAddr64 (parseClaimHeader (byteListOfByteArray refClaimB)).rest).rest).addr =
         (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).bindingAddr)
-    (hRoleHash : digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).bindingAddr)
     (hRoleParse : parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt)
     (hSeedMem : ∀ seeds,
       AuthATreeIn pT
-        (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).rest).addr
+        (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).rest).addr
         seeds →
-      digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds)
+      addr64OfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
     let bindAddr :=
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaimT)).rest).bindingAddr
@@ -2737,45 +2787,45 @@ theorem verify_binding_and_checkEnv_no_False_runHashed_anyAdvice (V : Type w) [S
 
 /-! ## Section 6: Machine-Checked Positive Satisfiability Witness (Non-Vacuity Witness) -/
 
-/-- Synthetic 1-entry role table bytes binding `zeroDigestWords` to `Role.false` (`roleIdx = 16`). -/
+/-- Synthetic 1-entry role table bytes binding `zeroAddr64` to `Role.false` (`roleIdx = 16`). -/
 def witnessFalseRoleBytes : ByteArray :=
   byteArrayOfByteList
     (.cons 0xE8 (.cons 0x03 (.cons Ix.Kernel.specVersion (.cons 1
-      (.cons 16 (prependDigestWords zeroDigestWords (.cons 0 .nil)))))))
+      (.cons 16 (prependAddr64 zeroAddr64 (.cons 0 .nil)))))))
 
 /-- Synthetic 40-byte `.axio` wire constant declaring `lvls := lvls`, `typ := .ref 0 .nil`,
-`refs := [zeroDigestWords]`. -/
+`refs := [zeroAddr64]`. -/
 def witnessFalseConstBytes (lvls : Nat) : ByteArray :=
   byteArrayOfByteList
     (.cons 210 (.cons 0 (.cons lvls (.cons 32 (.cons 0 (.cons 0 (.cons 1
-      (prependDigestWords zeroDigestWords (.cons 0 (.cons 0 .nil))))))))))
+      (prependAddr64 zeroAddr64 (.cons 0 (.cons 0 .nil))))))))))
 
 /-- Synthetic self-contained `Check` claim bytes for validator `3` (`Ix.Claim.de`) or `10`
 (`Ix.DynamicLink.deEvalAssumedClaim`) targeting `targetAddr` under `bindingAddr`. -/
-def witnessCheckClaimBytes (val : Nat) (bindingAddr targetAddr : DigestWords) : ByteArray :=
+def witnessCheckClaimBytes (val : Nat) (bindingAddr targetAddr : Addr64) : ByteArray :=
   let tail : ByteList :=
-    if val == 10 then prependDigestWords zeroDigestWords .nil else .nil
+    if val == 10 then prependAddr64 zeroAddr64 .nil else .nil
   byteArrayOfByteList
     (.cons 228 (.cons 4 (.cons val
-      (prependDigestWords specDigestWords
-        (prependDigestWords bindingAddr
-          (.cons 0 (prependDigestWords targetAddr (.cons 0 tail))))))))
+      (prependAddr64 specDigest64
+        (prependAddr64 bindingAddr
+          (.cons 0 (prependAddr64 targetAddr (.cons 0 tail))))))))
 
 private theorem witnessFalseRoleBytes_ok :
     ByteListOk (.cons 0xE8 (.cons 0x03 (.cons Ix.Kernel.specVersion (.cons 1
-      (.cons 16 (prependDigestWords zeroDigestWords (.cons 0 .nil))))))) :=
+      (.cons 16 (prependAddr64 zeroAddr64 (.cons 0 .nil))))))) :=
   ⟨by decide, by decide, by decide, by decide, by decide,
-    byteListOk_prependDigestWords zeroDigestWords ⟨by decide, trivial⟩⟩
+    byteListOk_prependAddr64 zeroAddr64 ⟨by decide, trivial⟩⟩
 
 private theorem witnessFalseConstBytes_ok {lvls : Nat} (h : lvls < 128) :
     ByteListOk (.cons 210 (.cons 0 (.cons lvls (.cons 32 (.cons 0 (.cons 0 (.cons 1
-      (prependDigestWords zeroDigestWords (.cons 0 (.cons 0 .nil)))))))))) :=
+      (prependAddr64 zeroAddr64 (.cons 0 (.cons 0 .nil)))))))))) :=
   ⟨by decide, by decide, by omega, by decide, by decide, by decide, by decide,
-    byteListOk_prependDigestWords zeroDigestWords ⟨by decide, by decide, trivial⟩⟩
+    byteListOk_prependAddr64 zeroAddr64 ⟨by decide, by decide, trivial⟩⟩
 
-private theorem witnessCheckClaimBytes_parse {val : Nat} {bindingAddr targetAddr : DigestWords}
+private theorem witnessCheckClaimBytes_parse {val : Nat} {bindingAddr targetAddr : Addr64}
     (hv : val = 3 ∨ val = 10)
-    (hBOk : DigestWordsOk bindingAddr) (hTOk : DigestWordsOk targetAddr) :
+    (hBOk : Addr64Ok bindingAddr) (hTOk : Addr64Ok targetAddr) :
     let claim := witnessCheckClaimBytes val bindingAddr targetAddr
     let bs := byteListOfByteArray claim
     (parseClaimHeader bs).ok = true ∧
@@ -2783,58 +2833,58 @@ private theorem witnessCheckClaimBytes_parse {val : Nat} {bindingAddr targetAddr
     (parseClaimHeader bs).validator = val ∧
     ClaimBytesSelfContained bs ∧
     (parseClaimContext (parseClaimHeader bs).rest).bindingAddr = bindingAddr ∧
-    (parseAddrWords (parseClaimContext (parseClaimHeader bs).rest).rest).addr = targetAddr := by
-  have hSpecOk : DigestWordsOk specDigestWords := by
-    unfold DigestWordsOk specDigestWords; decide
-  have hTailOk : ByteListOk (if val == 10 then prependDigestWords zeroDigestWords .nil else .nil) := by
+    (parseAddr64 (parseClaimContext (parseClaimHeader bs).rest).rest).addr = targetAddr := by
+  have hSpecOk : Addr64Ok specDigest64 := by
+    unfold Addr64Ok DigestWordsOk specDigest64; decide
+  have hTailOk : ByteListOk (if val == 10 then prependAddr64 zeroAddr64 .nil else .nil) := by
     rcases hv with rfl | rfl
     · trivial
-    · exact byteListOk_prependDigestWords zeroDigestWords trivial
+    · exact byteListOk_prependAddr64 zeroAddr64 trivial
   have hValLt : val < 256 := by rcases hv with rfl | rfl <;> decide
   have hBsOk : ByteListOk (.cons 228 (.cons 4 (.cons val
-      (prependDigestWords specDigestWords
-        (prependDigestWords bindingAddr
-          (.cons 0 (prependDigestWords targetAddr
-            (.cons 0 (if val == 10 then prependDigestWords zeroDigestWords .nil else .nil))))))))) :=
+      (prependAddr64 specDigest64
+        (prependAddr64 bindingAddr
+          (.cons 0 (prependAddr64 targetAddr
+            (.cons 0 (if val == 10 then prependAddr64 zeroAddr64 .nil else .nil))))))))) :=
     ⟨by decide, by decide, hValLt,
-      byteListOk_prependDigestWords specDigestWords
-        (byteListOk_prependDigestWords bindingAddr
-          ⟨by decide, byteListOk_prependDigestWords targetAddr ⟨by decide, hTailOk⟩⟩)⟩
+      byteListOk_prependAddr64 specDigest64
+        (byteListOk_prependAddr64 bindingAddr
+          ⟨by decide, byteListOk_prependAddr64 targetAddr ⟨by decide, hTailOk⟩⟩)⟩
   dsimp only [witnessCheckClaimBytes]
   rw [byteListOfByteArray_ofByteList hBsOk]
   have hHdr : parseClaimHeader
       (.cons 228 (.cons 4 (.cons val
-        (prependDigestWords specDigestWords
-          (prependDigestWords bindingAddr
-            (.cons 0 (prependDigestWords targetAddr
-              (.cons 0 (if val == 10 then prependDigestWords zeroDigestWords .nil else .nil))))))))) =
+        (prependAddr64 specDigest64
+          (prependAddr64 bindingAddr
+            (.cons 0 (prependAddr64 targetAddr
+              (.cons 0 (if val == 10 then prependAddr64 zeroAddr64 .nil else .nil))))))))) =
       { ok := true, kind := .check, validator := val,
-        rest := prependDigestWords specDigestWords
-          (prependDigestWords bindingAddr
-            (.cons 0 (prependDigestWords targetAddr
-              (.cons 0 (if val == 10 then prependDigestWords zeroDigestWords .nil else .nil))))) } := rfl
+        rest := prependAddr64 specDigest64
+          (prependAddr64 bindingAddr
+            (.cons 0 (prependAddr64 targetAddr
+              (.cons 0 (if val == 10 then prependAddr64 zeroAddr64 .nil else .nil))))) } := rfl
   rw [hHdr]
   dsimp only [ClaimBytesSelfContained]
   have hCtx : parseClaimContext
-      (prependDigestWords specDigestWords
-        (prependDigestWords bindingAddr
-          (.cons 0 (prependDigestWords targetAddr
-            (.cons 0 (if val == 10 then prependDigestWords zeroDigestWords .nil else .nil)))))) =
-      { ok := true, bindingAddr := bindingAddr, hasAxioms := false, axiomsAddr := zeroDigestWords,
-        rest := prependDigestWords targetAddr
-          (.cons 0 (if val == 10 then prependDigestWords zeroDigestWords .nil else .nil)) } := by
+      (prependAddr64 specDigest64
+        (prependAddr64 bindingAddr
+          (.cons 0 (prependAddr64 targetAddr
+            (.cons 0 (if val == 10 then prependAddr64 zeroAddr64 .nil else .nil)))))) =
+      { ok := true, bindingAddr := bindingAddr, hasAxioms := false, axiomsAddr := zeroAddr64,
+        rest := prependAddr64 targetAddr
+          (.cons 0 (if val == 10 then prependAddr64 zeroAddr64 .nil else .nil)) } := by
     unfold parseClaimContext
     dsimp only
-    rw [parseAddrWords_prependDigestWords hSpecOk]
+    rw [parseAddr64_prependAddr64 hSpecOk]
     dsimp only
-    have hEqSpec : digestWordsEq specDigestWords specDigestWords = true :=
-      (digestWordsEq_iff _ _).mpr rfl
+    have hEqSpec : addr64Eq specDigest64 specDigest64 = true :=
+      (addr64Eq_iff _ _).mpr rfl
     rw [hEqSpec]
-    rw [parseAddrWords_prependDigestWords hBOk]
+    rw [parseAddr64_prependAddr64 hBOk]
     rfl
   rw [hCtx]
   dsimp only
-  rw [parseAddrWords_prependDigestWords hTOk]
+  rw [parseAddr64_prependAddr64 hTOk]
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- **Synthetic consumer-hypothesis satisfiability witness:**
@@ -2850,30 +2900,30 @@ theorem consumer_no_False_hyps_satisfiable :
       _root_.Address.blake3Pure (witnessFalseConstBytes 1) =
         _root_.Address.blake3Pure (witnessFalseConstBytes 0)) ∨
     ∃ (refClaim3 refClaim10 refRoleBytes refConstBytes : ByteArray)
-      (rt : WRoleTable) (falseAddr : DigestWords),
+      (rt : WRoleTable) (falseAddr : Addr64),
       -- Validator 3 (`Ix.Claim.de`) hypotheses
       (parseClaimHeader (byteListOfByteArray refClaim3)).kind = .check ∧
       (parseClaimHeader (byteListOfByteArray refClaim3)).validator = 3 ∧
       ClaimBytesSelfContained (byteListOfByteArray refClaim3) ∧
-      digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+      addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
         (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim3)).rest).bindingAddr ∧
-      digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-        (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim3)).rest).rest).addr ∧
+      addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+        (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim3)).rest).rest).addr ∧
       -- Validator 10 (`Ix.DynamicLink.deEvalAssumedClaim`) hypotheses
       (parseClaimHeader (byteListOfByteArray refClaim10)).kind = .check ∧
       (parseClaimHeader (byteListOfByteArray refClaim10)).validator = 10 ∧
       ClaimBytesSelfContained (byteListOfByteArray refClaim10) ∧
-      digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+      addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
         (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim10)).rest).bindingAddr ∧
-      digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-        (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim10)).rest).rest).addr ∧
+      addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+        (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim10)).rest).rest).addr ∧
       -- Shared single-table `IsRefFalseConst` hypotheses
       parseWRoleTableExact (byteListOfByteArray refRoleBytes) = some rt ∧
       IsRefFalseConst rt refConstBytes falseAddr := by
   have hRoleParse : ∃ rt,
       parseWRoleTableExact (byteListOfByteArray witnessFalseRoleBytes) = some rt ∧
-      rt.byAddr = addrNatInsert .empty zeroDigestWords 17 ∧
-      keyOfAddr rt zeroDigestWords = falseName := by
+      rt.byAddr = addrNatInsert .empty zeroAddr64 17 ∧
+      keyOfAddr rt zeroAddr64 = falseName := by
     unfold witnessFalseRoleBytes
     rw [byteListOfByteArray_ofByteList witnessFalseRoleBytes_ok]
     refine ⟨_, rfl, rfl, rfl⟩
@@ -2881,7 +2931,7 @@ theorem consumer_no_False_hyps_satisfiable :
   have hConstParse : ∀ (lvls : Nat), lvls < 128 →
       ∃ pc, parseWConstantWithRefs (byteListOfByteArray (witnessFalseConstBytes lvls)) = some pc ∧
         pc.c.info = .axio { isUnsafe := false, lvls := lvls, typ := .ref 0 .nil } ∧
-        pc.c.refs[0]? = some zeroDigestWords := by
+        pc.c.refs[0]? = some zeroAddr64 := by
     intro lvls hlt
     unfold witnessFalseConstBytes
     rw [byteListOfByteArray_ofByteList (witnessFalseConstBytes_ok hlt)]
@@ -2900,20 +2950,20 @@ theorem consumer_no_False_hyps_satisfiable :
     have hU0 : ∀ s : ByteList,
         parseU8 (.cons 0 s) = { ok := true, val := 0, rest := s } :=
       fun _ => rfl
-    have hZeroOk : DigestWordsOk zeroDigestWords := by unfold DigestWordsOk zeroDigestWords; decide
+    have hZeroOk : Addr64Ok zeroAddr64 := by unfold Addr64Ok DigestWordsOk zeroAddr64 zeroDigestWords; decide
     have hRefParse : parseAddrWordsList 1
-        (prependDigestWords zeroDigestWords (.cons 0 (.cons 0 .nil))) =
-        { ok := true, vals := [zeroDigestWords], rest := .cons 0 (.cons 0 .nil) } := by
+        (prependAddr64 zeroAddr64 (.cons 0 (.cons 0 .nil))) =
+        { ok := true, vals := [zeroAddr64], rest := .cons 0 (.cons 0 .nil) } := by
       unfold parseAddrWordsList
-      rw [parseAddrWords_prependDigestWords hZeroOk]
+      rw [parseAddr64_prependAddr64 hZeroOk]
       rfl
     have hExpr : parseWExprFuel (f + 2) emptyWConstRefs
         (.cons 32 (.cons 0 (.cons 0 (.cons 1
-          (prependDigestWords zeroDigestWords (.cons 0 (.cons 0 .nil))))))) =
+          (prependAddr64 zeroAddr64 (.cons 0 (.cons 0 .nil))))))) =
         { ok := true, val := .ref 0 .nil,
           refs := recordConstRefIdx emptyWConstRefs 0,
           rest := .cons 0 (.cons 1
-            (prependDigestWords zeroDigestWords (.cons 0 (.cons 0 .nil)))) } := by
+            (prependAddr64 zeroAddr64 (.cons 0 (.cons 0 .nil)))) } := by
       unfold parseWExprFuel
       have hT32 : ∀ s : ByteList,
           parseTagN4 (.cons 32 s) = { ok := true, flag := 2, lo32 := 0, hi32 := 0, rest := s } :=
@@ -2925,12 +2975,12 @@ theorem consumer_no_False_hyps_satisfiable :
       rfl
     have hInfo : parseWConstInfo (f + 2) emptyWConstRefs
         (.cons 210 (.cons 0 (.cons lvls (.cons 32 (.cons 0 (.cons 0 (.cons 1
-          (prependDigestWords zeroDigestWords (.cons 0 (.cons 0 .nil)))))))))) =
+          (prependAddr64 zeroAddr64 (.cons 0 (.cons 0 .nil)))))))))) =
         { ok := true,
           val := .axio { isUnsafe := false, lvls := lvls, typ := .ref 0 .nil },
           refs := recordConstRefIdx emptyWConstRefs 0,
           rest := .cons 0 (.cons 1
-            (prependDigestWords zeroDigestWords (.cons 0 (.cons 0 .nil)))) } := by
+            (prependAddr64 zeroAddr64 (.cons 0 (.cons 0 .nil)))) } := by
       unfold parseWConstInfo
       rw [hT210]
       dsimp only
@@ -2962,7 +3012,7 @@ theorem consumer_no_False_hyps_satisfiable :
     rw [hN0 0 _ (by decide)]
     dsimp only [parseWBinderBlockList]
     refine ⟨_, rfl, rfl, rfl⟩
-  have hNotResOfNe : ∀ a : DigestWords, a ≠ zeroDigestWords →
+  have hNotResOfNe : ∀ a : Addr64, a ≠ zeroAddr64 →
       reservedBasisNames.contains (keyOfAddr rt a) = false := by
     intro a hne
     have hLkNone : lookupRoleByAddr rt a = none := by
@@ -2970,25 +3020,25 @@ theorem consumer_no_False_hyps_satisfiable :
       rw [hByAddr]
       unfold addrNatInsert addrNatLookup addrNatLookupLeaf
       dsimp only
-      have hdeq : digestWordsEq zeroDigestWords a = false := by
-        cases hq : digestWordsEq zeroDigestWords a with
+      have hdeq : addr64Eq zeroAddr64 a = false := by
+        cases hq : addr64Eq zeroAddr64 a with
         | false => rfl
-        | true => exact False.elim (hne ((digestWordsEq_iff _ _).mp hq).symm)
+        | true => exact False.elim (hne ((addr64Eq_iff _ _).mp hq).symm)
       rw [hdeq]
     unfold keyOfAddr
     rw [hLkNone]
     rfl
-  set bAddr := digestWordsOfAddress (_root_.Address.blake3Pure witnessFalseRoleBytes)
-  have hBOk : DigestWordsOk bAddr :=
-    digestWordsOk_ofAddress (Blake3.Pure.hash witnessFalseRoleBytes).property
-  set t0 := digestWordsOfAddress (_root_.Address.blake3Pure (witnessFalseConstBytes 0))
-  set t1 := digestWordsOfAddress (_root_.Address.blake3Pure (witnessFalseConstBytes 1))
-  have hT0Ok : DigestWordsOk t0 :=
-    digestWordsOk_ofAddress (Blake3.Pure.hash (witnessFalseConstBytes 0)).property
-  have hT1Ok : DigestWordsOk t1 :=
-    digestWordsOk_ofAddress (Blake3.Pure.hash (witnessFalseConstBytes 1)).property
-  by_cases h0 : t0 = zeroDigestWords
-  · by_cases h1 : t1 = zeroDigestWords
+  set bAddr := addr64OfAddress (_root_.Address.blake3Pure witnessFalseRoleBytes)
+  have hBOk : Addr64Ok bAddr :=
+    addr64Ok_ofAddress (_root_.Address.b2m16Pure_size witnessFalseRoleBytes)
+  set t0 := addr64OfAddress (_root_.Address.blake3Pure (witnessFalseConstBytes 0))
+  set t1 := addr64OfAddress (_root_.Address.blake3Pure (witnessFalseConstBytes 1))
+  have hT0Ok : Addr64Ok t0 :=
+    addr64Ok_ofAddress (_root_.Address.b2m16Pure_size (witnessFalseConstBytes 0))
+  have hT1Ok : Addr64Ok t1 :=
+    addr64Ok_ofAddress (_root_.Address.b2m16Pure_size (witnessFalseConstBytes 1))
+  by_cases h0 : t0 = zeroAddr64
+  · by_cases h1 : t1 = zeroAddr64
     · refine Or.inl ⟨?_, ?_⟩
       · intro hEq
         have hByte := congrArg (fun ba => ba.data[2]?) hEq
@@ -2999,25 +3049,25 @@ theorem consumer_no_False_hyps_satisfiable :
             _root_.Address.blake3Pure (witnessFalseConstBytes 0) := by
           let a1 : Address := _root_.Address.blake3Pure (witnessFalseConstBytes 1)
           let a0 : Address := _root_.Address.blake3Pure (witnessFalseConstBytes 0)
-          have hsz1 : a1.hash.size = 32 := (Blake3.Pure.hash (witnessFalseConstBytes 1)).property
-          have hsz0 : a0.hash.size = 32 := (Blake3.Pure.hash (witnessFalseConstBytes 0)).property
-          have hW : digestWordsOfAddress a1 = digestWordsOfAddress a0 := h1.trans h0.symm
-          have h1' := congrArg addressOfDigestWords hW
-          rw [addressOfDigestWords_ofAddress hsz1, addressOfDigestWords_ofAddress hsz0] at h1'
+          have hsz1 : a1.hash.size = 64 := _root_.Address.b2m16Pure_size (witnessFalseConstBytes 1)
+          have hsz0 : a0.hash.size = 64 := _root_.Address.b2m16Pure_size (witnessFalseConstBytes 0)
+          have hW : addr64OfAddress a1 = addr64OfAddress a0 := h1.trans h0.symm
+          have h1' := congrArg addressOfAddr64 hW
+          rw [addressOfAddr64_ofAddress hsz1, addressOfAddr64_ofAddress hsz0] at h1'
           exact h1'
         exact hAdEq
     · obtain ⟨pc1, hP1, hI1, hR1⟩ := hConstParse 1 (by decide)
       obtain ⟨_, hk3, hv3, hsc3, hb3, ht3⟩ := witnessCheckClaimBytes_parse (Or.inl rfl) hBOk hT1Ok
       obtain ⟨_, hk10, hv10, hsc10, hb10, ht10⟩ := witnessCheckClaimBytes_parse (Or.inr rfl) hBOk hT1Ok
       exact Or.inr ⟨witnessCheckClaimBytes 3 bAddr t1, witnessCheckClaimBytes 10 bAddr t1,
-        witnessFalseRoleBytes, witnessFalseConstBytes 1, rt, zeroDigestWords,
+        witnessFalseRoleBytes, witnessFalseConstBytes 1, rt, zeroAddr64,
         hk3, hv3, hsc3, hb3.symm, ht3.symm, hk10, hv10, hsc10, hb10.symm, ht10.symm, hRTParse,
         hNotResOfNe t1 h1, hKeyFalse, pc1, 0, hP1, Or.inr ⟨_, hI1, rfl⟩, hR1, by decide⟩
   · obtain ⟨pc0, hP0, hI0, hR0⟩ := hConstParse 0 (by decide)
     obtain ⟨_, hk3, hv3, hsc3, hb3, ht3⟩ := witnessCheckClaimBytes_parse (Or.inl rfl) hBOk hT0Ok
     obtain ⟨_, hk10, hv10, hsc10, hb10, ht10⟩ := witnessCheckClaimBytes_parse (Or.inr rfl) hBOk hT0Ok
     exact Or.inr ⟨witnessCheckClaimBytes 3 bAddr t0, witnessCheckClaimBytes 10 bAddr t0,
-      witnessFalseRoleBytes, witnessFalseConstBytes 0, rt, zeroDigestWords,
+      witnessFalseRoleBytes, witnessFalseConstBytes 0, rt, zeroAddr64,
       hk3, hv3, hsc3, hb3.symm, ht3.symm, hk10, hv10, hsc10, hb10.symm, ht10.symm, hRTParse,
       hNotResOfNe t0 h0, hKeyFalse, pc0, 0, hP0, Or.inr ⟨_, hI0, rfl⟩, hR0, by decide⟩
 

@@ -131,7 +131,7 @@ open IxCCAiur.IxVM.CompiledVerifyBridge (effectiveRomDepthBound)
 open IxCCAiur.IxVM.CompiledChain
 open IxCCAiur.IxVM.CompiledEndToEnd
 open IxCCAiur.IxVM.CompiledDriverBridge
-open IxCCAiur.IxVM.Wire (DigestWords)
+open IxCCAiur.IxVM.Wire (DigestWords Addr64)
 open IxCCAiur.IxVM.IxonWire (WRoleTable)
 open IxCCAiur.IxVM.PartitionGlue (ParamsByteListOk)
 open IxCCAiur.Frontend (verifyElabIxonLitePure)
@@ -2578,7 +2578,7 @@ private theorem extractShardLeafInputs_of_conclusions
           ParamsByteListOk s.params ∧
           Ix.Claim.de s.claimBytes = .ok s.claim ∧
           IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b s.claim ∧
-          IxCCAiur.IxVM.blake3PureWords s.params.claim =
+          (IxCCAiur.IxVM.b2m16PureAddr64 s.params.claim).lo =
             IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure s.claimBytes) ∧
           (ClaimBytesCollision s.params s.claimBytes ∨
             (let dS' := IxCCAiur.IxVM.WireLift.digestWordsOfAddress
@@ -2602,11 +2602,8 @@ private theorem extractShardLeafInputs_of_conclusions
           dsimp only
           rw [hDig0]
           exact hv0
-        · have hSz : (_root_.Address.blake3Pure (shardSpecs 0).1).hash.size = 32 :=
-            (_root_.Blake3.Pure.hash (shardSpecs 0).1).property
-          refine Or.inl ⟨hEq, ?_⟩
-          apply IxCCAiur.IxVM.PartitionGlue.addressBlake3_eq_of_blake3PureWords_eq hSz
-          rw [hHash0, ← hDig0]
+        · refine Or.inl ⟨hEq, ?_⟩
+          rw [IxCCAiur.IxVM.WireLift.digestWordsOfAddress_b2m16Pure, hHash0, ← hDig0]
       · exact hAllRest s hmem
 
 /-- **Pure Deterministic `ShardedTopo` Gluing Lift (ZERO classical `ByteAns` oracle!):**
@@ -2618,7 +2615,7 @@ with `TopoShardOrdered VSet.{u}` on matching verified partitions, directly disch
 theorem shardedPartitionGluedOutcome_of_compiledConclusions_topoOrdered
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {bindRef : ByteArray} {b : _root_.Address}
-    (hBindDe : Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b))
+    (hBindDe : Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b))
     {dB : Digest8}
     (hDigB : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
       digestWordsOfDigest8 dB)
@@ -2695,11 +2692,8 @@ theorem shardedPartitionGluedOutcome_of_compiledConclusions_topoOrdered
         · exact ⟨s, hs, hCol⟩
         · exact absurd hOk hnot
       exact Or.inr (Or.inl hColEx)
-  · have hSzB : (_root_.Address.blake3Pure bindRef).hash.size = 32 :=
-      (_root_.Blake3.Pure.hash bindRef).property
-    refine Or.inl ⟨hBindEq, ?_⟩
-    apply IxCCAiur.IxVM.PartitionGlue.addressBlake3_eq_of_blake3PureWords_eq hSzB
-    rw [hHashB, ← hDigB]
+  · refine Or.inl ⟨hBindEq, ?_⟩
+    rw [IxCCAiur.IxVM.WireLift.digestWordsOfAddress_b2m16Pure, hHashB, ← hDigB]
 
 end ShardedTopoDeterministic
 
@@ -3221,7 +3215,7 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom61_5_strict_withCap :
           ∃ (bindRef : ByteArray) (b : _root_.Address)
             (shardSpecs : Fin m → ByteArray × Ix.Claim)
             (dB : Digest8) (dS : Fin m → Digest8),
-            Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+            Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
             batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
             IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
               digestWordsOfDigest8 dB ∧
@@ -3251,7 +3245,7 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom61_5_strict_withCap :
             ∃ (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
               (dB : Digest8) (dS : Fin m → Digest8),
-              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
               batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
               IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
                 digestWordsOfDigest8 dB ∧
@@ -3305,7 +3299,7 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom61_5_strict_withCap :
             ∃ (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
               (dB : Digest8) (dS : Fin m → Digest8),
-              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
               batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
               IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
                 digestWordsOfDigest8 dB ∧
@@ -3335,7 +3329,7 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom61_5_strict_withCap :
             ∃ (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
               (dB : Digest8) (dS : Fin m → Digest8),
-              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
               batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
               IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
                 digestWordsOfDigest8 dB ∧
@@ -3435,7 +3429,7 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_strict_withCap
           ∃ (bindRef : ByteArray) (b : _root_.Address)
             (shardSpecs : Fin m → ByteArray × Ix.Claim)
             (dB : Digest8) (dS : Fin m → Digest8),
-            Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+            Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
             batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
             IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
               digestWordsOfDigest8 dB ∧
@@ -3468,7 +3462,7 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_strict_withCap
             ∃ (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
               (dB : Digest8) (dS : Fin m → Digest8),
-              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
               batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
               IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
                 digestWordsOfDigest8 dB ∧
@@ -3525,7 +3519,7 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_strict_withCap
             ∃ (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
               (dB : Digest8) (dS : Fin m → Digest8),
-              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
               batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
               IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
                 digestWordsOfDigest8 dB ∧
@@ -3558,7 +3552,7 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_strict_withCap
             ∃ (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
               (dB : Digest8) (dS : Fin m → Digest8),
-              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
               batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
               IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
                 digestWordsOfDigest8 dB ∧
@@ -3682,7 +3676,7 @@ theorem compiled_ixvm_aggr_sharded_topoOrdered_vset_qrom61_strict_withCap :
             (dB : Digest8) (dS : Fin m → Digest8),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
-            Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+            Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
             batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
             IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
               digestWordsOfDigest8 dB ∧
@@ -3719,7 +3713,7 @@ theorem compiled_ixvm_aggr_sharded_topoOrdered_vset_qrom61_strict_withCap :
               (dB : Digest8) (dS : Fin m → Digest8),
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
-              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
               batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
               IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
                 digestWordsOfDigest8 dB ∧
@@ -3881,7 +3875,7 @@ theorem compiled_ixvm_aggr_sharded_topoOrdered_vset_qrom63_5_strict_withCap
             (dB : Digest8) (dS : Fin m → Digest8),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
-            Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+            Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
             batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
             IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
               digestWordsOfDigest8 dB ∧
@@ -3922,7 +3916,7 @@ theorem compiled_ixvm_aggr_sharded_topoOrdered_vset_qrom63_5_strict_withCap
               (dB : Digest8) (dS : Fin m → Digest8),
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
-              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
               batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
               IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
                 digestWordsOfDigest8 dB ∧
@@ -4100,7 +4094,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom61_5_
             (dB : Digest8) (dS : Fin m → Digest8),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
-            Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+            Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
             batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
             IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
               digestWordsOfDigest8 dB ∧
@@ -4144,7 +4138,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom61_5_
               (dB : Digest8) (dS : Fin m → Digest8),
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
-              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
               batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
               IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
                 digestWordsOfDigest8 dB ∧
@@ -4349,7 +4343,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_st
             (dB : Digest8) (dS : Fin m → Digest8),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
-            Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+            Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
             batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
             IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
               digestWordsOfDigest8 dB ∧
@@ -4398,7 +4392,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_st
               (dB : Digest8) (dS : Fin m → Digest8),
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
-              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
               batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
               IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
                 digestWordsOfDigest8 dB ∧
@@ -5439,7 +5433,7 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
-            Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+            Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
             batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
             IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
               digestWordsOfDigest8 dB ∧
@@ -5489,7 +5483,7 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_
               batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
-              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
               batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
               IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
                 digestWordsOfDigest8 dB ∧
@@ -5735,7 +5729,7 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
-            Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+            Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
             batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
             IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
               digestWordsOfDigest8 dB ∧
@@ -5791,7 +5785,7 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_
               batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
-              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
               batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
               IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
                 digestWordsOfDigest8 dB ∧
@@ -6071,7 +6065,7 @@ theorem compiled_ixvm_ep1_balanced_tiling2_single_check_no_False_VSet_qrom61_str
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptV ds a) ∧
           ∃ (dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
             IsFalseCheckClaimFor dV refClaim refRoleBytes refConstBytes rt falseAddr ∧
             ¬ (OuterTiling2NarrowMirrorLenientHolds LO.base (attemptO ds a).batch.preamble ∧
@@ -6090,7 +6084,7 @@ theorem compiled_ixvm_ep1_balanced_tiling2_single_check_no_False_VSet_qrom61_str
             QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
               (attemptV ds a) ∧
             ∃ (dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
               IsFalseCheckClaimFor dV refClaim refRoleBytes refConstBytes rt falseAddr ∧
               ¬ (OuterTiling2NarrowMirrorLenientHolds LO.base (attemptO ds a).batch.preamble ∧
@@ -6181,7 +6175,7 @@ theorem compiled_ixvm_ep1_tiling2_single_checkEnv_no_False_VSet_qrom63_5_strict_
             (attemptV ds a) ∧
           BatchLogDegLE 23 (attemptV ds a) ∧
           ∃ (dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
             IsFalseCheckEnvClaimFor dV refClaim refRoleBytes refConstBytes rt falseAddr ∧
             ¬ (OuterTiling2NarrowMirrorLenientHolds LO.base (attemptO ds a).batch.preamble ∧
@@ -6202,7 +6196,7 @@ theorem compiled_ixvm_ep1_tiling2_single_checkEnv_no_False_VSet_qrom63_5_strict_
               (attemptV ds a) ∧
             BatchLogDegLE 23 (attemptV ds a) ∧
             ∃ (dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
               IsFalseCheckEnvClaimFor dV refClaim refRoleBytes refConstBytes rt falseAddr ∧
               ¬ (OuterTiling2NarrowMirrorLenientHolds LO.base (attemptO ds a).batch.preamble ∧
@@ -6295,7 +6289,7 @@ theorem compiled_ixvm_two_run_ep1_balanced_tiling2_single_binding_check_no_False
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptA ds a) ∧
           ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
             batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
             IsFalseBindingAndCheckClaimFor dB dA
@@ -6322,7 +6316,7 @@ theorem compiled_ixvm_two_run_ep1_balanced_tiling2_single_binding_check_no_False
             QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
               (attemptA ds a) ∧
             ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
               batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
               IsFalseBindingAndCheckClaimFor dB dA
@@ -6422,7 +6416,7 @@ theorem compiled_ixvm_two_run_ep1_tiling2_single_binding_checkEnv_no_False_VSet_
             (attemptA ds a) ∧
           BatchLogDegLE 23 (attemptA ds a) ∧
           ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
             batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
             IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -6452,7 +6446,7 @@ theorem compiled_ixvm_two_run_ep1_tiling2_single_binding_checkEnv_no_False_VSet_
               (attemptA ds a) ∧
             BatchLogDegLE 23 (attemptA ds a) ∧
             ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
               batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
               IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -6565,7 +6559,7 @@ theorem compiled_ixvm_aggr_catalog_binding_checkEnv_no_False_VSet_qrom61_strict_
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H
             (attemptV ds a) ∧
           ∃ (aDig bDig dB dV : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -6594,7 +6588,7 @@ theorem compiled_ixvm_aggr_catalog_binding_checkEnv_no_False_VSet_qrom61_strict_
               (attemptV ds a) ∧
             ∃ (aDig bDig dB dV : Digest8)
               (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
               batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -6696,7 +6690,7 @@ theorem compiled_ixvm_aggr_dynamicLink_binding_check_no_False_VSet_qrom63_5_stri
             (attemptV ds a) ∧
           BatchLogDegLE 23 (attemptV ds a) ∧
           ∃ (aDig bDig dB dV : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -6728,7 +6722,7 @@ theorem compiled_ixvm_aggr_dynamicLink_binding_check_no_False_VSet_qrom63_5_stri
             BatchLogDegLE 23 (attemptV ds a) ∧
             ∃ (aDig bDig dB dV : Digest8)
               (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
               batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -6830,7 +6824,7 @@ theorem compiled_ixvm_aggr_linkedCheckEnv_binding_checkEnv_no_False_VSet_qrom63_
             (attemptV ds a) ∧
           BatchLogDegLE 23 (attemptV ds a) ∧
           ∃ (aDig bDig dB dV : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -6862,7 +6856,7 @@ theorem compiled_ixvm_aggr_linkedCheckEnv_binding_checkEnv_no_False_VSet_qrom63_
             BatchLogDegLE 23 (attemptV ds a) ∧
             ∃ (aDig bDig dB dV : Digest8)
               (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
               batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
@@ -6983,7 +6977,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False_VSet_qro
           QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
             (attemptO ds a) ∧
           ∃ (aDig bDig dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
@@ -7010,7 +7004,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False_VSet_qro
             QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
               (attemptO ds a) ∧
             ∃ (aDig bDig dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
               batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
@@ -7124,7 +7118,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_dynamicLink_checkEnv_no_False_VSet
             (attemptO ds a) ∧
           BatchLogDegLE 23 (attemptO ds a) ∧
           ∃ (aDig bDig dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
@@ -7154,7 +7148,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_dynamicLink_checkEnv_no_False_VSet
               (attemptO ds a) ∧
             BatchLogDegLE 23 (attemptO ds a) ∧
             ∃ (aDig bDig dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
               batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
@@ -7324,7 +7318,7 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False
           QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
             (attemptO ds a) ∧
           ∃ (dF dV aDig bDig : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
             batchClaimsFp (attemptA ds a).batch.preamble =
@@ -7357,7 +7351,7 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False
             QromAcceptedEp1OuterBatchShared stepMax chunkMax rowMax s₀ sysO BO H dO_H
               (attemptO ds a) ∧
             ∃ (dF dV aDig bDig : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
               batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
               batchClaimsFp (attemptA ds a).batch.preamble =
@@ -7534,7 +7528,7 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False
             (attemptO ds a) ∧
           BatchLogDegLE 23 (attemptO ds a) ∧
           ∃ (dF dV aDig bDig : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
             batchClaimsFp (attemptA ds a).batch.preamble =
@@ -7571,7 +7565,7 @@ theorem compiled_frontend_ixvm_aggr_ep1_tiling2_single_catalog_checkEnv_no_False
               (attemptO ds a) ∧
             BatchLogDegLE 23 (attemptO ds a) ∧
             ∃ (dF dV aDig bDig : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
               batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
               batchClaimsFp (attemptA ds a).batch.preamble =
@@ -9131,7 +9125,7 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_withCap_fused_str
           ∃ (bindRef : ByteArray) (b : _root_.Address)
             (shardSpecs : Fin m → ByteArray × Ix.Claim)
             (dB : Digest8) (dS : Fin m → Digest8),
-            Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+            Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
             batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
             IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
               digestWordsOfDigest8 dB ∧
@@ -9164,7 +9158,7 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_withCap_fused_str
             ∃ (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
               (dB : Digest8) (dS : Fin m → Digest8),
-              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
               batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
               IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
                 digestWordsOfDigest8 dB ∧
@@ -9221,7 +9215,7 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_withCap_fused_str
             ∃ (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
               (dB : Digest8) (dS : Fin m → Digest8),
-              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
               batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
               IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
                 digestWordsOfDigest8 dB ∧
@@ -9254,7 +9248,7 @@ theorem compiled_ixvm_sharded_topoOrdered_vset_qrom64_ixvm2p23_withCap_fused_str
             ∃ (bindRef : ByteArray) (b : _root_.Address)
               (shardSpecs : Fin m → ByteArray × Ix.Claim)
               (dB : Digest8) (dS : Fin m → Digest8),
-              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
               batchClaimsFp (attemptBind dV_H a).batch.preamble = [claimFp entryIdxV dB] ∧
               IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
                 digestWordsOfDigest8 dB ∧
@@ -9369,7 +9363,7 @@ theorem compiled_ixvm_ep1_tiling2_single_checkEnv_no_False_VSet_qrom63_5_withCap
             (attemptV ds a) ∧
           BatchLogDegLE 23 (attemptV ds a) ∧
           ∃ (dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
             IsFalseCheckEnvClaimFor dV refClaim refRoleBytes refConstBytes rt falseAddr ∧
             ¬ (OuterTiling2NarrowMirrorLenientHolds LO.base (attemptO ds a).batch.preamble ∧
@@ -9390,7 +9384,7 @@ theorem compiled_ixvm_ep1_tiling2_single_checkEnv_no_False_VSet_qrom63_5_withCap
               (attemptV ds a) ∧
             BatchLogDegLE 23 (attemptV ds a) ∧
             ∃ (dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
               IsFalseCheckEnvClaimFor dV refClaim refRoleBytes refConstBytes rt falseAddr ∧
               ¬ (OuterTiling2NarrowMirrorLenientHolds LO.base (attemptO ds a).batch.preamble ∧
@@ -9484,7 +9478,7 @@ theorem compiled_ixvm_two_run_ep1_tiling2_single_binding_checkEnv_no_False_VSet_
             (attemptA ds a) ∧
           BatchLogDegLE 23 (attemptA ds a) ∧
           ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
             batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
             IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -9514,7 +9508,7 @@ theorem compiled_ixvm_two_run_ep1_tiling2_single_binding_checkEnv_no_False_VSet_
               (attemptA ds a) ∧
             BatchLogDegLE 23 (attemptA ds a) ∧
             ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
               batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
               IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -9778,7 +9772,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_wi
             (dB : Digest8) (dS : Fin m → Digest8),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
-            Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+            Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
             batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
             IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
               digestWordsOfDigest8 dB ∧
@@ -9827,7 +9821,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_sharded_topoOrdered_vset_qrom64_wi
               (dB : Digest8) (dS : Fin m → Digest8),
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
-              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b) ∧
+              Ix.Claim.de bindRef = .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specAddr64) b) ∧
               batchClaimsFp (attemptBind ds a).batch.preamble = [claimFp entryIdxV dB] ∧
               IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure bindRef) =
                 digestWordsOfDigest8 dB ∧
@@ -10023,7 +10017,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_dynamicLink_checkEnv_no_False_VSet
             (attemptO ds a) ∧
           BatchLogDegLE 23 (attemptO ds a) ∧
           ∃ (aDig bDig dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptA ds a).batch.preamble =
               [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
             batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧
@@ -10053,7 +10047,7 @@ theorem compiled_ixvm_aggr_ep1_tiling2_single_dynamicLink_checkEnv_no_False_VSet
               (attemptO ds a) ∧
             BatchLogDegLE 23 (attemptO ds a) ∧
             ∃ (aDig bDig dV : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptA ds a).batch.preamble =
                 [claimFpOf idxA (tupleWords (digestPair aDig bDig))] ∧
               batchClaimsFp (attemptV ds a).batch.preamble = [claimFp entryIdxV dV] ∧

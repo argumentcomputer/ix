@@ -63,7 +63,7 @@ open IxCC.AiurBackend.Driver
   (Front FrontOptions TypedLinked CompressionOptions frontCertified linkTypedWithEnv)
 open IxCC.AiurBackend.Schedule (CircuitSchedule)
 open IxCC.AiurBackend.Translate (PureVerifyCIds checkTranslatorBinding encVerifyParams)
-open IxCCAiur.IxVM.Wire (DigestWords)
+open IxCCAiur.IxVM.Wire (DigestWords Addr64)
 open IxCCAiur.IxVM.IxonWire (WRoleTable)
 open IxCCAiur.IxVM.CompiledVerifyBridge
   (CertifiedIxVMLinkedBelow Fields8 effectiveRomDepthBound)
@@ -618,7 +618,7 @@ theorem compiled_ixvm_driver_certified_check_no_False_VSet_bits_124
           let p := prob (fun r l =>
               AcceptedBatchIn key l r.1.1 (out r.1.2) ∧
               ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ IxVMNoFalseRunCollision d refClaim refRoleBytes refConstBytes)
@@ -724,7 +724,7 @@ theorem compiled_ixvm_driver_certified_two_run_no_False_VSet_bits_123
               AcceptedBatchIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchIn key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseCheckClaimFor dA refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -1190,7 +1190,7 @@ theorem compiled_ixvm_driver_certified_check_no_False_VSet_bits_124_withCap
           let p := prob (fun r l =>
               AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
               ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ IxVMNoFalseRunCollision d refClaim refRoleBytes refConstBytes)
@@ -1295,7 +1295,7 @@ theorem compiled_ixvm_driver_certified_two_run_no_False_VSet_bits_123_withCap
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseCheckClaimFor dA refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -1399,7 +1399,7 @@ theorem compiled_ixvm_driver_certified_checkEnv_no_False_VSet_bits_124
           let p := prob (fun r l =>
               AcceptedBatchIn key l r.1.1 (out r.1.2) ∧
               ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckEnvClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ IxVMNoFalseCheckEnvRunCollision d refClaim refRoleBytes refConstBytes)
@@ -1501,7 +1501,7 @@ theorem compiled_ixvm_driver_certified_checkEnv_no_False_VSet_bits_124_withCap
           let p := prob (fun r l =>
               AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
               ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckEnvClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ IxVMNoFalseCheckEnvRunCollision d refClaim refRoleBytes refConstBytes)
@@ -1605,7 +1605,7 @@ theorem compiled_ixvm_driver_certified_two_run_binding_check_no_False_VSet_bits_
               AcceptedBatchIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchIn key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseBindingAndCheckClaimFor dB dA
@@ -1716,7 +1716,7 @@ theorem compiled_ixvm_driver_certified_two_run_binding_check_no_False_VSet_bits_
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseBindingAndCheckClaimFor dB dA
@@ -1826,7 +1826,7 @@ theorem compiled_ixvm_driver_certified_two_run_binding_checkEnv_no_False_VSet_bi
               AcceptedBatchIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchIn key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -1937,7 +1937,7 @@ theorem compiled_ixvm_driver_certified_two_run_binding_checkEnv_no_False_VSet_bi
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -2783,7 +2783,7 @@ theorem compiled_ixvm_driver_certified_check_no_False_VSet_bits_124_withCap_fuse
           let p := prob (fun r l =>
               AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
               ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ IxVMNoFalseRunCollision d refClaim refRoleBytes refConstBytes)
@@ -2887,7 +2887,7 @@ theorem compiled_ixvm_driver_certified_checkEnv_no_False_VSet_bits_124_withCap_f
           let p := prob (fun r l =>
               AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
               ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckEnvClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ IxVMNoFalseCheckEnvRunCollision d refClaim refRoleBytes refConstBytes)
@@ -2994,7 +2994,7 @@ theorem compiled_ixvm_driver_certified_two_run_binding_check_no_False_VSet_bits_
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseBindingAndCheckClaimFor dB dA
@@ -3109,7 +3109,7 @@ theorem compiled_ixvm_driver_certified_two_run_binding_checkEnv_no_False_VSet_bi
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseBindingAndCheckEnvClaimFor dB dA

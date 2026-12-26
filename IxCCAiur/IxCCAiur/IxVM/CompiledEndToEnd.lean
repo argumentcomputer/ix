@@ -56,7 +56,7 @@ open IxCC.AiurBackend.CertifiedBuild
   (checkStaticHfuelParametric checkStaticHfuel55 checkActivePtrEqCtorBounded
    activePtrEqSlope activePtrEqSlack bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded)
 open IxCC.AiurBackend.BoundHookBelow (groupedCallDepth)
-open IxCCAiur.IxVM.Wire (DigestWords)
+open IxCCAiur.IxVM.Wire (DigestWords Addr64)
 open IxCCAiur.IxVM.IxonWire (WRoleTable)
 open IxCCAiur.IxVM.CompiledVerifyBridge
   (CertifiedIxVMLinked CertifiedIxVMLinkedBelow Fields8 toPureVerifyParams effectiveRomDepthBound)
@@ -722,7 +722,7 @@ theorem compiled_ixvm_certified_single_run_no_False_prob
           prob (fun r l =>
               AcceptedBatchIn key l r.1.1 (out r.1.2) ∧
               ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ IxVMNoFalseRunCollision d refClaim refRoleBytes refConstBytes)
@@ -798,7 +798,7 @@ theorem compiled_ixvm_certified_two_run_no_False_prob
               AcceptedBatchIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchIn key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseCheckClaimFor dA refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -1166,7 +1166,7 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob
           prob (fun r l =>
               AcceptedBatchIn key l r.1.1 (out r.1.2) ∧
               ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ IxVMNoFalseRunCollision d refClaim refRoleBytes refConstBytes)
@@ -1242,7 +1242,7 @@ theorem compiled_ixvm_certified_fields8_two_run_no_False_prob
               AcceptedBatchIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchIn key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseCheckClaimFor dA refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -1471,7 +1471,7 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap
           prob (fun r l =>
               AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
               ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ IxVMNoFalseRunCollision d refClaim refRoleBytes refConstBytes)
@@ -1547,7 +1547,7 @@ theorem compiled_ixvm_certified_fields8_two_run_no_False_prob_withCap
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseCheckClaimFor dA refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -1628,7 +1628,7 @@ theorem compiled_ixvm_certified_fields8_single_run_checkEnv_no_False_prob
           prob (fun r l =>
               AcceptedBatchIn key l r.1.1 (out r.1.2) ∧
               ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckEnvClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ IxVMNoFalseCheckEnvRunCollision d refClaim refRoleBytes refConstBytes)
@@ -1702,7 +1702,7 @@ theorem compiled_ixvm_certified_fields8_single_run_checkEnv_no_False_prob_withCa
           prob (fun r l =>
               AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
               ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckEnvClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ IxVMNoFalseCheckEnvRunCollision d refClaim refRoleBytes refConstBytes)
@@ -1779,7 +1779,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob
               AcceptedBatchIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchIn key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseBindingAndCheckClaimFor dB dA
@@ -1864,7 +1864,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_with
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseBindingAndCheckClaimFor dB dA
@@ -1949,7 +1949,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob
               AcceptedBatchIn key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchIn key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -2034,7 +2034,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -2067,33 +2067,33 @@ theorem shipped_ixvm_rowCap_2p30_fuel_2p55_ok :
 
 #guard checkStaticHfuelParametric false (2 ^ 30) (2 ^ 55) 3394 5 63 256 0 0 0 0 == true
 
-/-- **Live Rotated Stage 2 Shipped `ixvm-c` Artifact Parameter Witness (`tools/ixvm-c.pin.json`):**
+/-- **Live Rotated v0.6 (`B2M16`) Shipped `ixvm-c` Artifact Parameter Witness (`tools/ixvm-c.pin.json`):**
 Verifies with `by decide` at the exact live rotated constants (`inlineFuse = true`, `u32D = 16`,
-`constFold = true`, `inlinedFnCount = 2391`, `maxExpandDepth = 5`, `bindSlope = 63`,
-`bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 36791858088640512`,
-`romDepthPerRow = 66924`, `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`). -/
+`constFold = true`, `inlinedFnCount = 2335`, `maxExpandDepth = 3`, `bindSlope = 63`,
+`bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 36338859297996800`,
+`romDepthPerRow = 66100`, `rowCap = 2^39`, `fuelEraseMin = 2^62 - 1`). -/
 theorem shipped_ixvm_c_rowCap_2p39_fuel_2p61_opt_ok :
     2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
-    groupedCallDepth (2 ^ 39) 2391 5 ≤ 2 ^ 56 ∧
-    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2391 5 true 16 = true ∧
-    IxCC.AiurBackend.CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 36791858088640512 (some 66924) = true ∧
-    checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2391 5 63 256 1 54 36791858088640512 16 true = true := by
+    groupedCallDepth (2 ^ 39) 2335 3 ≤ 2 ^ 56 ∧
+    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2335 3 true 16 = true ∧
+    IxCC.AiurBackend.CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 36338859297996800 (some 66100) = true ∧
+    checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2335 3 63 256 1 54 36338859297996800 16 true = true := by
   decide
 
-/-- **Live Rotated Stage 2 Shipped Fused `ixvm-c` Parameter Witness (`tools/ixvm-c.pin.json`):**
+/-- **Live Rotated v0.6 (`B2M16`) Shipped Fused `ixvm-c` Parameter Witness (`tools/ixvm-c.pin.json`):**
 Explicitly verifies the live fused `inlineFuse = true, u32D = 16, fuelEraseMin = 2^62 - 1,
-inlinedFnCount = 2391, maxExpandDepth = 5, romDepth = 36791858088640512, romDepthPerRow = 66924`
+inlinedFnCount = 2335, maxExpandDepth = 3, romDepth = 36338859297996800, romDepthPerRow = 66100`
 `8×` depth bound (`inlineFuseDepthBound 16 (groupedCallDepth ...) ≤ 2^56`), fused and unfused
 `checkStaticHfuelParametric`, and `checkRomDepthPerRow` by kernel `decide`. -/
 theorem shipped_ixvm_c_rowCap_2p39_fuel_2p62m1_fused_ok :
     2 ^ 39 ≤ Ix.Cert.MultiStark.MAX_BATCH_ROWS ∧
     IxCC.AiurBackend.InlineFuseDriverBridge.inlineFuseDepthBound
       IxCC.AiurBackend.InlineFuseDriverBridge.u32SpecDepth
-      (groupedCallDepth (2 ^ 39) 2391 5) ≤ 2 ^ 56 ∧
-    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2391 5 true 16 = true ∧
-    IxCC.AiurBackend.CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 36791858088640512 (some 66924) = true ∧
-    checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2391 5 63 256 1 54 36791858088640512 16 true = true ∧
-    checkStaticHfuelParametric false (2 ^ 39) (2 ^ 62 - 1) 2391 5 63 256 1 54 36791858088640512 0 true = true := by
+      (groupedCallDepth (2 ^ 39) 2335 3) ≤ 2 ^ 56 ∧
+    IxCC.AiurBackend.CertifiedBuild.checkGroupedCallDepthCap (2 ^ 39) 2335 3 true 16 = true ∧
+    IxCC.AiurBackend.CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 36338859297996800 (some 66100) = true ∧
+    checkStaticHfuelParametric true (2 ^ 39) (2 ^ 62 - 1) 2335 3 63 256 1 54 36338859297996800 16 true = true ∧
+    checkStaticHfuelParametric false (2 ^ 39) (2 ^ 62 - 1) 2335 3 63 256 1 54 36338859297996800 0 true = true := by
   decide
 
 /-! ## Section 4d: Certified Fused (`InlineFuse` + `DeadJpErase` + `--const-fold`) Parametric `rowCap` Headlines -/
@@ -2314,7 +2314,7 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap_fused
           prob (fun r l =>
               AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
               ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ IxVMNoFalseRunCollision d refClaim refRoleBytes refConstBytes)
@@ -2391,7 +2391,7 @@ theorem compiled_ixvm_certified_fields8_two_run_no_False_prob_withCap_fused
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseCheckClaimFor dA refClaim refRoleBytes refConstBytes rt falseAddr ∧
@@ -2474,7 +2474,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_with
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseBindingAndCheckClaimFor dB dA
@@ -2560,7 +2560,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -2949,7 +2949,7 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob_withCap_fused_f
           prob (fun r l =>
               AcceptedBatchInWithCap rowCap key l r.1.1 (out r.1.2) ∧
               ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ IxVMNoFalseRunCollision d refClaim refRoleBytes refConstBytes)
@@ -3027,7 +3027,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_check_no_False_prob_with
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseBindingAndCheckClaimFor dB dA
@@ -3113,7 +3113,7 @@ theorem compiled_ixvm_certified_fields8_two_run_binding_checkEnv_no_False_prob_w
               AcceptedBatchInWithCap rowCap key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap rowCap key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseBindingAndCheckEnvClaimFor dB dA

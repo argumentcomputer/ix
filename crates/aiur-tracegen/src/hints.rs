@@ -419,7 +419,7 @@ mod tests {
     for (channel, out) in [
       ("ixvm.params.key", fields(8)),
       ("ixvm.params.span", pair.clone()),
-      ("ixvm.params.tagkey", fields(32)),
+      ("ixvm.params.tagkey", fields(64)),
       ("stark.io.info", pair.clone()),
       ("kzg.io.div", Type::Field),
     ] {

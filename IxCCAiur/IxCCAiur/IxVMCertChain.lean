@@ -201,48 +201,36 @@ theorem paramsByteListOk_toPureVerifyParams (p : ParamsEntry.VerifyParams) :
     obtain ⟨kv', _, rfl⟩ := List.mem_map.mp hkv
     exact IxCCAiur.IxVM.WireLift.byteListOk_ofUInt8List kv'.2
 
-/-- `IxCC.Ixon.Address.blake3Pure` and `Address.blake3Pure` produce identical raw hash bytes. -/
-theorem ixcc_blake3Pure_hash_eq (ba : ByteArray) :
-    (IxCC.Ixon.Address.blake3Pure ba).hash = (Address.blake3Pure ba).hash :=
-  rfl
-
-/-- `IxCCAiur.IxVM.blake3PureWords` coincides with `WireLift.digestWordsOfAddress` of
-`Address.blake3Pure` on the decoded `ByteArray`. -/
-theorem blake3PureWords_eq_digestWordsOfAddress (bs : IxCCAiur.IxVM.Wire.ByteList) :
-    IxCCAiur.IxVM.blake3PureWords bs =
+/-- `IxCCAiur.IxVM.b2m16PureAddr64` coincides with `WireLift.addr64OfAddress` of
+`Address.blake3Pure` (`Address.b2m16Pure`, 64 B) on the decoded `ByteArray`, and its low 256-bit
+half coincides with `WireLift.digestWordsOfAddress`. -/
+theorem b2m16PureAddr64_lo_eq_digestWordsOfAddress (bs : IxCCAiur.IxVM.Wire.ByteList) :
+    (IxCCAiur.IxVM.b2m16PureAddr64 bs).lo =
       IxCCAiur.IxVM.WireLift.digestWordsOfAddress
         (Address.blake3Pure (IxCCAiur.IxVM.Wire.byteArrayOfByteList bs)) :=
-  IxCCAiur.IxVM.PartitionGlue.blake3PureWords_eq_digestWordsOfAddress bs
+  (IxCCAiur.IxVM.WireLift.digestWordsOfAddress_b2m16Pure bs).symm
 
-/-- Matching `blake3PureWords bs` against a 32-byte `Address` yields exact
-`Address.blake3Pure` equality on `byteArrayOfByteList bs`. -/
-theorem addressBlake3_eq_of_blake3PureWords_eq {bs : IxCCAiur.IxVM.Wire.ByteList}
-    {a : Address} (hsz : a.hash.size = 32)
-    (heq : IxCCAiur.IxVM.blake3PureWords bs = IxCCAiur.IxVM.WireLift.digestWordsOfAddress a) :
-    Address.blake3Pure (IxCCAiur.IxVM.Wire.byteArrayOfByteList bs) = a := by
-  rw [blake3PureWords_eq_digestWordsOfAddress] at heq
-  set b : Address := Address.blake3Pure (IxCCAiur.IxVM.Wire.byteArrayOfByteList bs)
-  have hszB : b.hash.size = 32 :=
-    (Blake3.Pure.hash (IxCCAiur.IxVM.Wire.byteArrayOfByteList bs)).property
-  have h1 : IxCCAiur.IxVM.Wire.addressOfDigestWords (IxCCAiur.IxVM.WireLift.digestWordsOfAddress b) =
-      IxCCAiur.IxVM.Wire.addressOfDigestWords (IxCCAiur.IxVM.WireLift.digestWordsOfAddress a) :=
-    congrArg IxCCAiur.IxVM.Wire.addressOfDigestWords heq
-  rw [IxCCAiur.IxVM.WireLift.addressOfDigestWords_ofAddress hszB,
-      IxCCAiur.IxVM.WireLift.addressOfDigestWords_ofAddress hsz] at h1
-  exact h1
+/-- Matching `b2m16PureAddr64 bs` against a 64-byte `Address` yields exact
+`Address.blake3Pure` (`Address.b2m16Pure`) equality on `byteArrayOfByteList bs`. -/
+theorem addressBlake3_eq_of_b2m16PureAddr64_eq {bs : IxCCAiur.IxVM.Wire.ByteList}
+    {a : Address} (hsz : a.hash.size = 64)
+    (heq : IxCCAiur.IxVM.b2m16PureAddr64 bs = IxCCAiur.IxVM.WireLift.addr64OfAddress a) :
+    Address.blake3Pure (IxCCAiur.IxVM.Wire.byteArrayOfByteList bs) = a :=
+  IxCCAiur.IxVM.PartitionGlue.addressBlake3_eq_of_b2m16PureAddr64_eq hsz heq
 
 /-- All byte blobs supplied by a prover in `IxCCAiur.IxVM.VerifyParams`. -/
 def allSuppliedBlobs (p : IxCCAiur.IxVM.VerifyParams) : List IxCCAiur.IxVM.Wire.ByteList :=
   p.claim :: (p.consts.map Prod.snd ++ p.blobs.map Prod.snd ++ p.roles.map Prod.snd ++
     p.trees.map Prod.snd ++ p.advice.map Prod.snd)
 
-/-- Explicit `Address.blake3Pure` collision between a prover-supplied byte string in `p`
-and a consumer reference byte string `refBytes`. -/
+/-- Explicit run-scoped 256-bit claim-prefix `B2M16` collision (`packDigest8F (Address.blake3Pure _)`)
+between a prover-supplied byte string in `p` and a consumer reference byte string `refBytes`. -/
 def CollidesWith (p : IxCCAiur.IxVM.VerifyParams) (refBytes : ByteArray) : Prop :=
   ∃ raw ∈ allSuppliedBlobs p,
     IxCCAiur.IxVM.Wire.byteArrayOfByteList raw ≠ refBytes ∧
-    Address.blake3Pure (IxCCAiur.IxVM.Wire.byteArrayOfByteList raw) =
-      Address.blake3Pure refBytes
+    Ix.Cert.Aggr.CompiledLeaf.packDigest8F
+        (Address.blake3Pure (IxCCAiur.IxVM.Wire.byteArrayOfByteList raw)) =
+      Ix.Cert.Aggr.CompiledLeaf.packDigest8F (Address.blake3Pure refBytes)
 
 /-- Decoded `ByteArray` list of every prover-supplied byte blob in `p` (claim + tables). -/
 def suppliedBlobBytes (p : IxCCAiur.IxVM.VerifyParams) : List ByteArray :=
@@ -266,16 +254,16 @@ theorem runHashedCollision_of_collidesWith {p : IxCCAiur.IxVM.VerifyParams}
     List.mem_map.mpr ⟨raw, hmem, rfl⟩,
     refBytes, List.mem_append_right _ List.mem_cons_self, hne, heq⟩
 
-/-- If `p.claim` hashes to the digest words of `Address.blake3Pure refBytes`, then either
-`byteArrayOfByteList p.claim = refBytes` or `CollidesWith p refBytes`. -/
+/-- If `(b2m16PureAddr64 p.claim).lo` matches the digest words of `Address.blake3Pure refBytes`,
+then either `byteArrayOfByteList p.claim = refBytes` or `CollidesWith p refBytes`. -/
 theorem claim_eq_or_collides {p : IxCCAiur.IxVM.VerifyParams} {refBytes : ByteArray}
-    (hhash : IxCCAiur.IxVM.blake3PureWords p.claim =
+    (hhash : (IxCCAiur.IxVM.b2m16PureAddr64 p.claim).lo =
       IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure refBytes)) :
     IxCCAiur.IxVM.Wire.byteArrayOfByteList p.claim = refBytes ∨ CollidesWith p refBytes := by
   by_cases hEq : IxCCAiur.IxVM.Wire.byteArrayOfByteList p.claim = refBytes
   · exact Or.inl hEq
   · refine Or.inr ⟨p.claim, List.mem_cons_self, hEq, ?_⟩
-    exact addressBlake3_eq_of_blake3PureWords_eq (Blake3.Pure.hash refBytes).property hhash
+    exact IxCCAiur.IxVM.PartitionGlue.packDigest8F_eq_of_b2m16Lo_eq hhash
 
 /-- An Aiur source value representing the empty tuple `.tuple []` is itself `.tuple []`. -/
 theorem represents_tuple_nil_eq {F : Type} {rom : Aiur.ROM F} {heap : Heap F}
@@ -325,14 +313,14 @@ def addressToGoldilocksWords (a : Address) :
   ((d.w0 : G), (d.w1 : G), (d.w2 : G), (d.w3 : G),
    (d.w4 : G), (d.w5 : G), (d.w6 : G), (d.w7 : G))
 
-/-- For any 32-byte `Address`, `goldilocksDigestWords` of `addressToGoldilocksWords a`
+/-- For any 64-byte `Address`, `goldilocksDigestWords` of `addressToGoldilocksWords a`
 recovers `WireLift.digestWordsOfAddress a` exactly. -/
-theorem goldilocksDigestWords_addressToGoldilocksWords {a : Address} (hsz : a.hash.size = 32) :
+theorem goldilocksDigestWords_addressToGoldilocksWords {a : Address} (hsz : a.hash.size = 64) :
     let ws := addressToGoldilocksWords a
     goldilocksDigestWords ws.1 ws.2.1 ws.2.2.1 ws.2.2.2.1 ws.2.2.2.2.1
       ws.2.2.2.2.2.1 ws.2.2.2.2.2.2.1 ws.2.2.2.2.2.2.2 =
       IxCCAiur.IxVM.WireLift.digestWordsOfAddress a := by
-  have hok := IxCCAiur.IxVM.WireLift.digestWordsOk_ofAddress hsz
+  have hok := IxCCAiur.IxVM.WireLift.digestWordsOk_ofAddress64 hsz
   obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := hok
   dsimp only [addressToGoldilocksWords, goldilocksDigestWords]
   cases hd : IxCCAiur.IxVM.WireLift.digestWordsOfAddress a with
@@ -975,6 +963,7 @@ theorem ixvmIOWorld_unfusedWorld {s : Generic.Source F} (fns : List Fn)
   read_info := worldHasFn_unfusedWorld_nonProg s fns (by decide) (by decide) hix.read_info
   read_info_words := worldHasFn_unfusedWorld_nonProg s fns (by decide) (by decide) hix.read_info_words
   read_tag := worldHasFn_unfusedWorld_nonProg s fns (by decide) (by decide) hix.read_tag
+  read_tag64 := worldHasFn_unfusedWorld_nonProg s fns (by decide) (by decide) hix.read_tag64
   read_tag_words := worldHasFn_unfusedWorld_nonProg s fns (by decide) (by decide) hix.read_tag_words
   stream_nil := worldHasFn_unfusedWorld_nonProg s fns (by decide) (by decide) hix.stream_nil
   stream_cons := worldHasFn_unfusedWorld_nonProg s fns (by decide) (by decide) hix.stream_cons
@@ -1012,6 +1001,8 @@ theorem ixvmIOWorld_unfusedWorldExcept {skip : List String} {s : Generic.Source 
     (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.read_info_words
   read_tag := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
     (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.read_tag
+  read_tag64 := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
+    (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.read_tag64
   read_tag_words := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
     (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.read_tag_words
   stream_nil := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
@@ -1607,7 +1598,7 @@ def IxVMKernelConclusion (V : Type w) [Ix.Kernel.SetTheory V]
   p.allHintsLt56 ∧
   IxCCAiur.IxVM.WireLift.ByteListOk p'.claim ∧
   IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-  IxCCAiur.IxVM.blake3PureWords p'.claim = d ∧
+  (IxCCAiur.IxVM.b2m16PureAddr64 p'.claim).lo = d ∧
   (IxCCAiur.IxVM.Wire.parseClaimHeader p'.claim).ok = true ∧
   ((let hdr := IxCCAiur.IxVM.Wire.parseClaimHeader p'.claim
     hdr.kind = .eval ∨ hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .binding) →
@@ -3166,7 +3157,7 @@ theorem ixvmC_sound_consumer_ref_of_conclusion (V : Type w) [Ix.Kernel.SetTheory
     IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) ∧
       (CollidesWith (toPureVerifyParams p) refClaim ∨
         IxCCAiur.IxVM.Wire.byteArrayOfByteList (toPureVerifyParams p).claim = refClaim) := by
-  have hhash : IxCCAiur.IxVM.blake3PureWords (toPureVerifyParams p).claim =
+  have hhash : (IxCCAiur.IxVM.b2m16PureAddr64 (toPureVerifyParams p).claim).lo =
       IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure refClaim) :=
     hConc.2.2.2.2.2.1.trans hRef.symm
   rcases claim_eq_or_collides hhash with hEq | hCol
@@ -3327,7 +3318,7 @@ structure CompiledLeafCircuitWitness
     (entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances)
     (bindSlope bindSlack ptrSlope ptrSlack : Nat) : Prop where
   extract : ∀ (claimDigest : Address),
-    claimDigest.hash.size = 32 →
+    claimDigest.hash.size = 64 →
     Ix.Cert.Aggr.CompiledLeaf.CompiledLeafAccepted cfg claimDigest →
     let ws := addressToGoldilocksWords claimDigest
     ∃ (rom : Aiur.WidthROM G)
@@ -3405,9 +3396,9 @@ theorem compiledLeafSound_of_ixvmC (V : Type w) [Ix.Kernel.SetTheory V]
     Ix.Cert.Aggr.CompiledLeaf.CompiledLeafSound cfg (IxVMLeafRunOk V) (IxVMLeafVerdict V) where
   sound := by
     intro claimDigest claimBytes claim hAcc hHash hDe
-    have hszDig : claimDigest.hash.size = 32 := by
+    have hszDig : claimDigest.hash.size = 64 := by
       rw [← hHash]
-      exact (Blake3.Pure.hash claimBytes).property
+      exact Address.b2m16Pure_size claimBytes
     obtain ⟨rom, wires, output, rootMsg, rows, hValid, hSigned, hRooted, hOut,
       hRows, hChk, hArgs, hDec, hFuel⟩ := hExt.extract claimDigest hszDig hAcc
     obtain ⟨p, hConc⟩ := ixvmC_sound V hc prepared lw hbc hix compiled physical certified bits
@@ -3419,7 +3410,7 @@ theorem compiledLeafSound_of_ixvmC (V : Type w) [Ix.Kernel.SetTheory V]
     have hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure claimBytes) =
         IxCCAiur.IxVM.WireLift.digestWordsOfAddress claimDigest :=
       congrArg IxCCAiur.IxVM.WireLift.digestWordsOfAddress hHash
-    have hClaimHash : IxCCAiur.IxVM.blake3PureWords (toPureVerifyParams p).claim =
+    have hClaimHash : (IxCCAiur.IxVM.b2m16PureAddr64 (toPureVerifyParams p).claim).lo =
         IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure claimBytes) :=
       hConc.2.2.2.2.2.1.trans hRef.symm
     refine ⟨suppliedBlobBytes (toPureVerifyParams p), ⟨p, rfl, hConc⟩, ?_⟩
@@ -3571,7 +3562,7 @@ claimed seed of every shard. -/
 theorem ixvmC_partition_glued_of_runOk (V : Type w) [Ix.Kernel.SetTheory V]
     {bindRef : ByteArray} {b : Address} {shardSpecs : List (ByteArray × Ix.Claim)}
     (hBindDe : Ix.Claim.de bindRef =
-      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b))
+      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b))
     (hBindRun : ∃ bindBlobs, IxVMLeafRunOk V (Address.blake3Pure bindRef) bindBlobs)
     (hShards : ∀ pr ∈ shardSpecs,
       Ix.Claim.de pr.1 = .ok pr.2 ∧
@@ -3601,10 +3592,10 @@ theorem ixvmC_partition_glued_of_runOk (V : Type w) [Ix.Kernel.SetTheory V]
           Ix.Kernel.Consistent X_final ∧
           (∀ c ∈ X_final.consts, c.toConstantVal.type = .const Ix.Kernel.emptyName [] → False) ∧
           (shardSpecs ≠ [] → X_final.consts ≠ []) ∧
-          (∀ (j : Fin shards.length) (seeds : List DigestWords),
+          (∀ (j : Fin shards.length) (seeds : List IxCCAiur.IxVM.Wire.Addr64),
             IxCCAiur.IxVM.PartitionGlue.shardSeedsOf
               (shards[j.1]'j.2).params (shards[j.1]'j.2).claim = some seeds →
-            ∀ a : Address, IxCCAiur.IxVM.WireLift.digestWordsOfAddress a ∈ seeds →
+            ∀ a : Address, IxCCAiur.IxVM.WireLift.addr64OfAddress a ∈ seeds →
               IxCCAiur.IxVM.PartitionGlue.PartitionSeedCovered rtB sts X_final a)) := by
   obtain ⟨_, pBind, _, hConcBind⟩ := hBindRun
   obtain ⟨shards, hMapEq, hShardFacts⟩ := shardLeafInputs_of_runOk V hShards
@@ -3691,7 +3682,7 @@ theorem ixvmC_compiled_partition_glued_sound (V : Type w) [Ix.Kernel.SetTheory V
       bindSlope bindSlack ptrSlope ptrSlack)
     {bindRef : ByteArray} {b : Address} {shardSpecs : List (ByteArray × Ix.Claim)}
     (hBindDe : Ix.Claim.de bindRef =
-      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b))
+      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b))
     (hBindAcc : Ix.Cert.Aggr.CompiledLeaf.CompiledLeafAccepted cfg (Address.blake3Pure bindRef))
     (hShardsAcc : ∀ pr ∈ shardSpecs,
       Ix.Claim.de pr.1 = .ok pr.2 ∧
@@ -3721,10 +3712,10 @@ theorem ixvmC_compiled_partition_glued_sound (V : Type w) [Ix.Kernel.SetTheory V
           Ix.Kernel.Consistent X_final ∧
           (∀ c ∈ X_final.consts, c.toConstantVal.type = .const Ix.Kernel.emptyName [] → False) ∧
           (shardSpecs ≠ [] → X_final.consts ≠ []) ∧
-          (∀ (j : Fin shards.length) (seeds : List DigestWords),
+          (∀ (j : Fin shards.length) (seeds : List IxCCAiur.IxVM.Wire.Addr64),
             IxCCAiur.IxVM.PartitionGlue.shardSeedsOf
               (shards[j.1]'j.2).params (shards[j.1]'j.2).claim = some seeds →
-            ∀ a : Address, IxCCAiur.IxVM.WireLift.digestWordsOfAddress a ∈ seeds →
+            ∀ a : Address, IxCCAiur.IxVM.WireLift.addr64OfAddress a ∈ seeds →
               IxCCAiur.IxVM.PartitionGlue.PartitionSeedCovered rtB sts X_final a)) := by
   have hLeafSound := compiledLeafSound_of_ixvmC V hc prepared lw hbc hix compiled physical
     certified bits groupPlan activated selected hname hfun hsz hplan hexp0 desc hdesc hclean

@@ -161,12 +161,12 @@ theorem hyps_of_ok
       fixedTraceOk sys
         (FixedTables.fixedTrace sys
           (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true ∧
-      pc.cert.compiled.inlined.program.functions.length = 2391 ∧
-      pc.cert.compiled.inlined.maxExpandDepth = 5 ∧
+      pc.cert.compiled.inlined.program.functions.length = 2335 ∧
+      pc.cert.compiled.inlined.maxExpandDepth = 3 ∧
       activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1 ∧
       activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54 ∧
       effectiveRomDepthBound pc.cert.compiled.system
-        pc.cert.specialized.program.enums 1 (2 ^ 39) = 36791858088640512 ∧
+        pc.cert.specialized.program.enums 1 (2 ^ 39) = 36338859297996800 ∧
       key.params.logBlowup = 2 ∧ 128 ≤ key.params.numQueries ∧
       key.params.queryPowBits = 20 := by
   obtain ⟨_hNoTmp, _hAlDigest, _hAlSched, _hAlFront, _hFuelErase, hStrict, _hStrictDrv, hLinked,
@@ -205,11 +205,11 @@ theorem pinned_package_and_key_of_ok
     (hOk : IxCC.AiurBackend.ShippedLinkGate.ok ci fr l pc ex key pins = true) :
     checkCompiledIxVMPackageBytesPerChip pc ex pins.packageBytes = true ∧
     (pins.pin.getObjValAs? String "package_blake3").toOption =
-      some (IxCC.Ixon.Address.blake3Pure pins.packageBytes).toHex ∧
+      some (IxCC.AiurBackend.Driver.blake3Hex pins.packageBytes) ∧
     IxCC.AiurBackend.ShippedLinkGate.keysField pins.keysText "ixvm-c" 1 =
-      some (IxCC.Ixon.Address.blake3Pure pins.packageBytes).toHex ∧
+      some (IxCC.AiurBackend.Driver.blake3Hex pins.packageBytes) ∧
     IxCC.AiurBackend.ShippedLinkGate.keysField pins.keysText "ixvm-c" 2 =
-      some (IxCC.Ixon.Address.blake3Pure (encodeKey key)).toHex := by
+      some (IxCC.AiurBackend.Driver.blake3Hex (encodeKey key)) := by
   obtain ⟨_hNoTmp, _hAlDigest, _hAlSched, _hAlFront, _hFuelErase, _hStrict, _hStrictDrv, _hLinked,
     _hSlope, _hSlack, _hPinPtr, _hPinFuel, hPkgHex, hVkHex, _hEntry, _hPinHex, _hsysB, _hdecB,
     _hkey, _hbase, _hplain, _hfixedB, _hroot, hPkgBytes, _hpin, _hTB, _hCount, _hExpand, _hRom,

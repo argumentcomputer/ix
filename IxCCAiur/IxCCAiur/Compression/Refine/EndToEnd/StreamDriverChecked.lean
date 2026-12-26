@@ -57,7 +57,7 @@ open IxCC.AiurBackend.Translate
   (PureVerifyCIds checkTranslatorBinding checkTranslatorBinding_sound
    encVerifyParams cd3RootAgreement_of_certifiedCutoverHyps_translator
    cd3RootAgreement_of_certifiedCutoverOptHyps_translator)
-open IxCCAiur.IxVM.Wire (DigestWords)
+open IxCCAiur.IxVM.Wire (DigestWords Addr64)
 open IxCCAiur.IxVM.IxonWire (WRoleTable)
 open IxCCAiur.IxVM.CompiledVerifyBridge
   (Fields8 FrontRootAgreement CertifiedIxVMLinkedBelow effectiveRomDepthBound)
@@ -112,14 +112,14 @@ theorem compiled_ixvm_driver_fields8_withCap_fused_stream_perChip_of_checkLinked
     (hT : fixedTraceOk sys
       (FixedTables.fixedTrace sys
         (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
-    (hCount : pc.cert.compiled.inlined.program.functions.length = 2391)
-    (hExpand : pc.cert.compiled.inlined.maxExpandDepth = 5)
+    (hCount : pc.cert.compiled.inlined.program.functions.length = 2335)
+    (hExpand : pc.cert.compiled.inlined.maxExpandDepth = 3)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : CompiledVerifyBridge.effectiveRomDepthBound pc.cert.compiled.system
-      pc.cert.specialized.program.enums 1 (2 ^ 39) = 36791858088640512)
+      pc.cert.specialized.program.enums 1 (2 ^ 39) = 36338859297996800)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     let T := FixedTables.fixedTrace sys
@@ -194,14 +194,14 @@ theorem compiled_ixvm_driver_two_run_soundness_withCap_fused_stream_perChip_of_c
     (hT : fixedTraceOk sys
       (FixedTables.fixedTrace sys
         (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
-    (hCount : pc.cert.compiled.inlined.program.functions.length = 2391)
-    (hExpand : pc.cert.compiled.inlined.maxExpandDepth = 5)
+    (hCount : pc.cert.compiled.inlined.program.functions.length = 2335)
+    (hExpand : pc.cert.compiled.inlined.maxExpandDepth = 3)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : CompiledVerifyBridge.effectiveRomDepthBound pc.cert.compiled.system
-      pc.cert.specialized.program.enums 1 (2 ^ 39) = 36791858088640512)
+      pc.cert.specialized.program.enums 1 (2 ^ 39) = 36338859297996800)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -281,14 +281,14 @@ theorem compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_perCh
     (hT : fixedTraceOk sys
       (FixedTables.fixedTrace sys
         (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
-    (hCount : pc.cert.compiled.inlined.program.functions.length = 2391)
-    (hExpand : pc.cert.compiled.inlined.maxExpandDepth = 5)
+    (hCount : pc.cert.compiled.inlined.program.functions.length = 2335)
+    (hExpand : pc.cert.compiled.inlined.maxExpandDepth = 3)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : CompiledVerifyBridge.effectiveRomDepthBound pc.cert.compiled.system
-      pc.cert.specialized.program.enums 1 (2 ^ 39) = 36791858088640512)
+      pc.cert.specialized.program.enums 1 (2 ^ 39) = 36338859297996800)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     let T := FixedTables.fixedTrace sys
@@ -310,7 +310,7 @@ theorem compiled_ixvm_driver_single_run_no_False_prob_withCap_fused_stream_perCh
           prob (fun r l =>
               AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
               ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ IxVMNoFalseRunCollision d refClaim refRoleBytes refConstBytes)
@@ -366,14 +366,14 @@ theorem compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_str
     (hT : fixedTraceOk sys
       (FixedTables.fixedTrace sys
         (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
-    (hCount : pc.cert.compiled.inlined.program.functions.length = 2391)
-    (hExpand : pc.cert.compiled.inlined.maxExpandDepth = 5)
+    (hCount : pc.cert.compiled.inlined.program.functions.length = 2335)
+    (hExpand : pc.cert.compiled.inlined.maxExpandDepth = 3)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : CompiledVerifyBridge.effectiveRomDepthBound pc.cert.compiled.system
-      pc.cert.specialized.program.enums 1 (2 ^ 39) = 36791858088640512)
+      pc.cert.specialized.program.enums 1 (2 ^ 39) = 36338859297996800)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     let T := FixedTables.fixedTrace sys
@@ -395,7 +395,7 @@ theorem compiled_ixvm_driver_single_run_checkEnv_no_False_prob_withCap_fused_str
           prob (fun r l =>
               AcceptedBatchInWithCap (2 ^ 39) key l r.1.1 (out r.1.2) ∧
               ∃ (d : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckEnvClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ IxVMNoFalseCheckEnvRunCollision d refClaim refRoleBytes refConstBytes)
@@ -451,14 +451,14 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_prob_withCap_fused_s
     (hT : fixedTraceOk sys
       (FixedTables.fixedTrace sys
         (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
-    (hCount : pc.cert.compiled.inlined.program.functions.length = 2391)
-    (hExpand : pc.cert.compiled.inlined.maxExpandDepth = 5)
+    (hCount : pc.cert.compiled.inlined.program.functions.length = 2335)
+    (hExpand : pc.cert.compiled.inlined.maxExpandDepth = 3)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : CompiledVerifyBridge.effectiveRomDepthBound pc.cert.compiled.system
-      pc.cert.specialized.program.enums 1 (2 ^ 39) = 36791858088640512)
+      pc.cert.specialized.program.enums 1 (2 ^ 39) = 36338859297996800)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -482,7 +482,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_prob_withCap_fused_s
               AcceptedBatchInWithCap (2 ^ 39) key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap (2 ^ 39) key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseBindingAndCheckClaimFor dB dA
@@ -545,14 +545,14 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_withCap_fuse
     (hT : fixedTraceOk sys
       (FixedTables.fixedTrace sys
         (fixedSourceOf ZMod.val (certBytecodeOf pc.cert ex)).fixedTables) = true)
-    (hCount : pc.cert.compiled.inlined.program.functions.length = 2391)
-    (hExpand : pc.cert.compiled.inlined.maxExpandDepth = 5)
+    (hCount : pc.cert.compiled.inlined.program.functions.length = 2335)
+    (hExpand : pc.cert.compiled.inlined.maxExpandDepth = 3)
     (hFuel : fuelEraseMin = 4611686018427387903)
     (hFold : constFold = true)
     (hPtrSlope : activePtrEqSlope (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 1)
     (hPtrSlack : activePtrEqSlack (functionsOnly l.firWork) l.lowered.cert l.resolvedSched l.bigNatPlan = 54)
     (hRom : CompiledVerifyBridge.effectiveRomDepthBound pc.cert.compiled.system
-      pc.cert.specialized.program.enums 1 (2 ^ 39) = 36791858088640512)
+      pc.cert.specialized.program.enums 1 (2 ^ 39) = 36338859297996800)
     (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
     (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
@@ -576,7 +576,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_prob_withCap_fuse
               AcceptedBatchInWithCap (2 ^ 39) key l out.1.1 (outB out.1.2.1) ∧
               AcceptedBatchInWithCap (2 ^ 39) key l out.1.1 (outA out.1.2.1) ∧
               ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 ClaimsFor entryIdx dB (outB out.1.2.1).1 ∧
                 ClaimsFor entryIdx dA (outA out.1.2.1).1 ∧
                 IsFalseBindingAndCheckEnvClaimFor dB dA

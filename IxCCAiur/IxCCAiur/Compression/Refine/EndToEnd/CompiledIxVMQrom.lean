@@ -1887,7 +1887,7 @@ open IxCC.AiurBackend.Driver
   (Front FrontOptions TypedLinked CompressionOptions frontCertified linkTypedWithEnv)
 open IxCC.AiurBackend.Schedule (CircuitSchedule)
 open IxCC.AiurBackend.Translate (PureVerifyCIds checkTranslatorBinding encVerifyParams)
-open IxCCAiur.IxVM.Wire (DigestWords)
+open IxCCAiur.IxVM.Wire (DigestWords Addr64)
 open IxCCAiur.IxVM.IxonWire (WRoleTable)
 open IxCCAiur.IxVM.CompiledVerifyBridge (effectiveRomDepthBound)
 open IxCCAiur.IxVM.CompiledChain
@@ -4083,7 +4083,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom61_5_strict_withCap :
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
           ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
             ¬ IxVMNoFalseRunCollision d8 refClaim refRoleBytes refConstBytes)],
@@ -4095,7 +4095,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom61_5_strict_withCap :
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
             ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
               ¬ IxVMNoFalseRunCollision d8 refClaim refRoleBytes refConstBytes)
@@ -4148,7 +4148,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_strict_withCap :
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
           ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
             ¬ IxVMNoFalseCheckEnvRunCollision d8 refClaim refRoleBytes refConstBytes)],
@@ -4160,7 +4160,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_strict_withCap :
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
             ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
               ¬ IxVMNoFalseCheckEnvRunCollision d8 refClaim refRoleBytes refConstBytes)
@@ -4215,7 +4215,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_strict
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
           ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
             IsFalseBindingAndCheckClaimFor dB dA
@@ -4234,7 +4234,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_strict
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
             ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
               IsFalseBindingAndCheckClaimFor dB dA
@@ -4295,7 +4295,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_str
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
           ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
             IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -4314,7 +4314,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_str
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
             ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
               IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -4425,7 +4425,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom64_ixvm2p23_strict_withCap 
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
           BatchLogDegLE 23 (attempt d a) ∧
           ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
             ¬ IxVMNoFalseRunCollision d8 refClaim refRoleBytes refConstBytes)],
@@ -4438,7 +4438,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom64_ixvm2p23_strict_withCap 
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
             BatchLogDegLE 23 (attempt d a) ∧
             ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
               ¬ IxVMNoFalseRunCollision d8 refClaim refRoleBytes refConstBytes)
@@ -4491,7 +4491,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withC
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
           BatchLogDegLE 23 (attempt d a) ∧
           ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
             ¬ IxVMNoFalseCheckEnvRunCollision d8 refClaim refRoleBytes refConstBytes)],
@@ -4504,7 +4504,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict_withC
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
             BatchLogDegLE 23 (attempt d a) ∧
             ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
               ¬ IxVMNoFalseCheckEnvRunCollision d8 refClaim refRoleBytes refConstBytes)
@@ -4560,7 +4560,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom64_ixvm2p23
           BatchLogDegLE 23 (attemptB d a) ∧
           BatchLogDegLE 23 (attemptA d a) ∧
           ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
             IsFalseBindingAndCheckClaimFor dB dA
@@ -4581,7 +4581,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom64_ixvm2p23
             BatchLogDegLE 23 (attemptB d a) ∧
             BatchLogDegLE 23 (attemptA d a) ∧
             ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
               IsFalseBindingAndCheckClaimFor dB dA
@@ -4643,7 +4643,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2
           BatchLogDegLE 23 (attemptB d a) ∧
           BatchLogDegLE 23 (attemptA d a) ∧
           ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
             IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -4664,7 +4664,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2
             BatchLogDegLE 23 (attemptB d a) ∧
             BatchLogDegLE 23 (attemptA d a) ∧
             ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
               IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -4810,7 +4810,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom61_5_strict :
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatch s₀ key sys B H d (attempt d a) ∧
           ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
             ¬ IxVMNoFalseRunCollision d8 refClaim refRoleBytes refConstBytes)],
@@ -4822,7 +4822,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom61_5_strict :
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatch s₀ key sys B H d (attempt d a) ∧
             ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
               ¬ IxVMNoFalseRunCollision d8 refClaim refRoleBytes refConstBytes)
@@ -4864,7 +4864,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_strict :
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatch s₀ key sys B H d (attempt d a) ∧
           ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
             ¬ IxVMNoFalseCheckEnvRunCollision d8 refClaim refRoleBytes refConstBytes)],
@@ -4876,7 +4876,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_strict :
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatch s₀ key sys B H d (attempt d a) ∧
             ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
               ¬ IxVMNoFalseCheckEnvRunCollision d8 refClaim refRoleBytes refConstBytes)
@@ -4920,7 +4920,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_strict
           QromAcceptedBatch s₀ key sys B H d (attemptB d a) ∧
           QromAcceptedBatch s₀ key sys B H d (attemptA d a) ∧
           ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
             IsFalseBindingAndCheckClaimFor dB dA
@@ -4939,7 +4939,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_strict
             QromAcceptedBatch s₀ key sys B H d (attemptB d a) ∧
             QromAcceptedBatch s₀ key sys B H d (attemptA d a) ∧
             ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
               IsFalseBindingAndCheckClaimFor dB dA
@@ -4989,7 +4989,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_str
           QromAcceptedBatch s₀ key sys B H d (attemptB d a) ∧
           QromAcceptedBatch s₀ key sys B H d (attemptA d a) ∧
           ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
             IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -5008,7 +5008,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_str
             QromAcceptedBatch s₀ key sys B H d (attemptB d a) ∧
             QromAcceptedBatch s₀ key sys B H d (attemptA d a) ∧
             ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
               IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -5098,7 +5098,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom64_ixvm2p23_strict :
           QromAcceptedBatch s₀ key sys B H d (attempt d a) ∧
           BatchLogDegLE 23 (attempt d a) ∧
           ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
             ¬ IxVMNoFalseRunCollision d8 refClaim refRoleBytes refConstBytes)],
@@ -5111,7 +5111,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom64_ixvm2p23_strict :
             QromAcceptedBatch s₀ key sys B H d (attempt d a) ∧
             BatchLogDegLE 23 (attempt d a) ∧
             ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
               ¬ IxVMNoFalseRunCollision d8 refClaim refRoleBytes refConstBytes)
@@ -5153,7 +5153,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict :
           QromAcceptedBatch s₀ key sys B H d (attempt d a) ∧
           BatchLogDegLE 23 (attempt d a) ∧
           ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
             ¬ IxVMNoFalseCheckEnvRunCollision d8 refClaim refRoleBytes refConstBytes)],
@@ -5166,7 +5166,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_strict :
             QromAcceptedBatch s₀ key sys B H d (attempt d a) ∧
             BatchLogDegLE 23 (attempt d a) ∧
             ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
               ¬ IxVMNoFalseCheckEnvRunCollision d8 refClaim refRoleBytes refConstBytes)
@@ -5211,7 +5211,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom64_ixvm2p23
           BatchLogDegLE 23 (attemptB d a) ∧
           BatchLogDegLE 23 (attemptA d a) ∧
           ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
             IsFalseBindingAndCheckClaimFor dB dA
@@ -5232,7 +5232,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom64_ixvm2p23
             BatchLogDegLE 23 (attemptB d a) ∧
             BatchLogDegLE 23 (attemptA d a) ∧
             ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
               IsFalseBindingAndCheckClaimFor dB dA
@@ -5283,7 +5283,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2
           BatchLogDegLE 23 (attemptB d a) ∧
           BatchLogDegLE 23 (attemptA d a) ∧
           ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
             IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -5304,7 +5304,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2
             BatchLogDegLE 23 (attemptB d a) ∧
             BatchLogDegLE 23 (attemptA d a) ∧
             ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
               IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -5816,7 +5816,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom61_5_withCap_fused_stream_f
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
           ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
             ¬ IxVMNoFalseRunCollision d8 refClaim refRoleBytes refConstBytes)],
@@ -5828,7 +5828,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom61_5_withCap_fused_stream_f
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
             ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
               ¬ IxVMNoFalseRunCollision d8 refClaim refRoleBytes refConstBytes)
@@ -5881,7 +5881,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_withCap_fused_strea
           let d := pinnedFixedRootH s₀ sys T B.toBounds H
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
           ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
             ¬ IxVMNoFalseCheckEnvRunCollision d8 refClaim refRoleBytes refConstBytes)],
@@ -5893,7 +5893,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom61_5_withCap_fused_strea
             let d := pinnedFixedRootH s₀ sys T B.toBounds H
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
             ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
               ¬ IxVMNoFalseCheckEnvRunCollision d8 refClaim refRoleBytes refConstBytes)
@@ -5948,7 +5948,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_withCa
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
           ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
             IsFalseBindingAndCheckClaimFor dB dA
@@ -5967,7 +5967,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom61_5_withCa
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
             ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
               IsFalseBindingAndCheckClaimFor dB dA
@@ -6028,7 +6028,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_wit
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
           ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
             IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -6047,7 +6047,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom61_5_wit
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptB d a) ∧
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attemptA d a) ∧
             ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
               IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -6159,7 +6159,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom64_ixvm2p23_withCap_fused_s
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
           BatchLogDegLE 23 (attempt d a) ∧
           ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
             ¬ IxVMNoFalseRunCollision d8 refClaim refRoleBytes refConstBytes)],
@@ -6172,7 +6172,7 @@ theorem compiled_ixvm_driver_check_no_False_VSet_qrom64_ixvm2p23_withCap_fused_s
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
             BatchLogDegLE 23 (attempt d a) ∧
             ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
               ¬ IxVMNoFalseRunCollision d8 refClaim refRoleBytes refConstBytes)
@@ -6225,7 +6225,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_withCap_fuse
           QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
           BatchLogDegLE 23 (attempt d a) ∧
           ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
             IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
             ¬ IxVMNoFalseCheckEnvRunCollision d8 refClaim refRoleBytes refConstBytes)],
@@ -6238,7 +6238,7 @@ theorem compiled_ixvm_driver_checkEnv_no_False_VSet_qrom64_ixvm2p23_withCap_fuse
             QromAcceptedBatchWithCap rowCap s₀ key sys B H d (attempt d a) ∧
             BatchLogDegLE 23 (attempt d a) ∧
             ∃ (d8 : Digest8) (refClaim refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attempt d a).batch.preamble = [claimFp entryIdx d8] ∧
               IsFalseCheckEnvClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr ∧
               ¬ IxVMNoFalseCheckEnvRunCollision d8 refClaim refRoleBytes refConstBytes)
@@ -6295,7 +6295,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom64_ixvm2p23
           BatchLogDegLE 23 (attemptB d a) ∧
           BatchLogDegLE 23 (attemptA d a) ∧
           ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
             IsFalseBindingAndCheckClaimFor dB dA
@@ -6316,7 +6316,7 @@ theorem compiled_ixvm_driver_two_run_binding_check_no_False_VSet_qrom64_ixvm2p23
             BatchLogDegLE 23 (attemptB d a) ∧
             BatchLogDegLE 23 (attemptA d a) ∧
             ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
               IsFalseBindingAndCheckClaimFor dB dA
@@ -6379,7 +6379,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2
           BatchLogDegLE 23 (attemptB d a) ∧
           BatchLogDegLE 23 (attemptA d a) ∧
           ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
             batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
             IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -6400,7 +6400,7 @@ theorem compiled_ixvm_driver_two_run_binding_checkEnv_no_False_VSet_qrom64_ixvm2
             BatchLogDegLE 23 (attemptB d a) ∧
             BatchLogDegLE 23 (attemptA d a) ∧
             ∃ (dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-              (rt : WRoleTable) (falseAddr : DigestWords),
+              (rt : WRoleTable) (falseAddr : Addr64),
               batchClaimsFp (attemptB d a).batch.preamble = [claimFp entryIdx dB] ∧
               batchClaimsFp (attemptA d a).batch.preamble = [claimFp entryIdx dA] ∧
               IsFalseBindingAndCheckEnvClaimFor dB dA
@@ -6751,7 +6751,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom61_stri
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H (attemptB ds a) ∧
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H (attemptA ds a) ∧
           ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
             batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
@@ -6777,7 +6777,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom61_stri
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H (attemptB ds a) ∧
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H (attemptA ds a) ∧
               ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
                 batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
                 batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
@@ -6901,7 +6901,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom61_s
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H (attemptB ds a) ∧
           QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H (attemptA ds a) ∧
           ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
             batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
@@ -6927,7 +6927,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom61_s
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H (attemptB ds a) ∧
               QromAcceptedBatchSharedWithCap stepMax chunkMax rowMax rowCapV s₀ keyV sysV BV H dV_H (attemptA ds a) ∧
               ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
                 batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
                 batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
@@ -7277,7 +7277,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom63_5_ix
           BatchLogDegLE 23 (attemptB ds a) ∧
           BatchLogDegLE 23 (attemptA ds a) ∧
           ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
             batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
@@ -7306,7 +7306,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom63_5_ix
               BatchLogDegLE 23 (attemptB ds a) ∧
               BatchLogDegLE 23 (attemptA ds a) ∧
               ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
                 batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
                 batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
@@ -7431,7 +7431,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom63_5
           BatchLogDegLE 23 (attemptB ds a) ∧
           BatchLogDegLE 23 (attemptA ds a) ∧
           ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
             batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
@@ -7460,7 +7460,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom63_5
               BatchLogDegLE 23 (attemptB ds a) ∧
               BatchLogDegLE 23 (attemptA ds a) ∧
               ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
                 batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
                 batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
@@ -7784,7 +7784,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom61_stri
           QromAcceptedBatchShared stepMax chunkMax rowMax s₀ keyV sysV BV H dV_H (attemptB ds a) ∧
           QromAcceptedBatchShared stepMax chunkMax rowMax s₀ keyV sysV BV H dV_H (attemptA ds a) ∧
           ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
             batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
@@ -7810,7 +7810,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom61_stri
               QromAcceptedBatchShared stepMax chunkMax rowMax s₀ keyV sysV BV H dV_H (attemptB ds a) ∧
               QromAcceptedBatchShared stepMax chunkMax rowMax s₀ keyV sysV BV H dV_H (attemptA ds a) ∧
               ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
                 batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
                 batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
@@ -7894,7 +7894,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom61_s
           QromAcceptedBatchShared stepMax chunkMax rowMax s₀ keyV sysV BV H dV_H (attemptB ds a) ∧
           QromAcceptedBatchShared stepMax chunkMax rowMax s₀ keyV sysV BV H dV_H (attemptA ds a) ∧
           ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
             batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
@@ -7920,7 +7920,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom61_s
               QromAcceptedBatchShared stepMax chunkMax rowMax s₀ keyV sysV BV H dV_H (attemptB ds a) ∧
               QromAcceptedBatchShared stepMax chunkMax rowMax s₀ keyV sysV BV H dV_H (attemptA ds a) ∧
               ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
                 batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
                 batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
@@ -8193,7 +8193,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom63_5_ix
           BatchLogDegLE 23 (attemptB ds a) ∧
           BatchLogDegLE 23 (attemptA ds a) ∧
           ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
             batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
@@ -8222,7 +8222,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_check_no_False_VSet_qrom63_5_ix
               BatchLogDegLE 23 (attemptB ds a) ∧
               BatchLogDegLE 23 (attemptA ds a) ∧
               ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
                 batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
                 batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
@@ -8307,7 +8307,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom63_5
           BatchLogDegLE 23 (attemptB ds a) ∧
           BatchLogDegLE 23 (attemptA ds a) ∧
           ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-            (rt : WRoleTable) (falseAddr : DigestWords),
+            (rt : WRoleTable) (falseAddr : Addr64),
             batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
             batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
             batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧
@@ -8336,7 +8336,7 @@ theorem compiled_frontend_ixon_lite_ixvm_binding_checkEnv_no_False_VSet_qrom63_5
               BatchLogDegLE 23 (attemptB ds a) ∧
               BatchLogDegLE 23 (attemptA ds a) ∧
               ∃ (dF dB dA : Digest8) (refClaimB refClaimT refRoleBytes refConstBytes : ByteArray)
-                (rt : WRoleTable) (falseAddr : DigestWords),
+                (rt : WRoleTable) (falseAddr : Addr64),
                 batchClaimsFp (attemptF ds a).batch.preamble = [claimFp entryIdxF dF] ∧
                 batchClaimsFp (attemptB ds a).batch.preamble = [claimFp entryIdxV dB] ∧
                 batchClaimsFp (attemptA ds a).batch.preamble = [claimFp entryIdxV dA] ∧

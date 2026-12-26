@@ -42,8 +42,8 @@ def realBlake3 (bs : ByteList) : ByteList :=
   byteListOfByteArray (IxCC.Ixon.Address.blake3Pure (byteArrayOfByteList bs)).hash
 
 /-- Real pure-Lean 8-word BLAKE3 digest over `Wire.ByteList`. -/
-def realBlake3Words (bs : ByteList) : DigestWords :=
-  digestWordsOfByteList (realBlake3 bs)
+def realBlake3Words (bs : ByteList) : Addr64 :=
+  addr64OfByteList (realBlake3 bs)
 
 /-- Real pure-Lean BLAKE3 `IxCK.Address` of an `Ixon.Constant`. -/
 def realConstAddr (c : Ixon.Constant) : Address :=
@@ -91,12 +91,12 @@ def mkStore (consts : List (ByteList × ByteList)) : Frames :=
 
 /-- Run the shipped verifier `IxCCAiur.IxVM.verify` on `p` against the BLAKE3 digest of `p.claim`. -/
 def runVerifyOn (p : IxCCAiur.IxVM.VerifyParams) : Nat :=
-  let d := IxCCAiur.IxVM.blake3PureWords p.claim
+  let d := (IxCCAiur.IxVM.b2m16PureAddr64 p.claim).lo
   IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7
 
 /-- Claim context: the specification digest, the binding `RoleTable` address, and no axioms tree. -/
 def mkClaimCtxBytes (bindingAddr : ByteList) : ByteList :=
-  prependDigestWords specDigestWords (byteListAppend bindingAddr (.cons 0 .nil))
+  prependAddr64 specDigest64 (byteListAppend bindingAddr (.cons 0 .nil))
 
 /-- Variant 4 (`Check`) claim bytes for `target` with no assumption tree. -/
 def checkClaim (validator : Nat) (bindingAddr target : ByteList) : ByteList :=
@@ -121,7 +121,7 @@ def evalClaim (validator : Nat) (bindingAddr inA outA : ByteList) : ByteList :=
 /-- Variant 10 (`Binding`) claim bytes for the `RoleTable` at `bindingAddr`. -/
 def bindingClaim (bindingAddr : ByteList) : ByteList :=
   byteListAppend (byteListOfNatList [232, 2, 4, 3])
-    (prependDigestWords specDigestWords bindingAddr)
+    (prependAddr64 specDigest64 bindingAddr)
 
 /-- `IxCCAiur.IxVM.verify` accepts the validated (`validator = 3`) `Check` claim for `target`. -/
 def acceptsCheck (f : Frames) (bindingAddr target : ByteList) : Bool :=
@@ -219,7 +219,7 @@ private def treeBytes : ByteList := .cons 226 treeBody
 private def treeRoot : ByteList :=
   let h1 := realBlake3 (.cons 0 leaf1)
   let h2 := realBlake3 (.cons 0 leaf2)
-  let hRight := realBlake3 (.cons 1 (byteListAppend h2 zeroAddr32))
+  let hRight := realBlake3 (.cons 1 (byteListAppend h2 zeroAddr64Bytes))
   realBlake3 (.cons 1 (byteListAppend h1 hRight))
 
 #guard match verifyAssumptionTreeWith realBlake3 treeRoot treeBytes with
@@ -236,13 +236,13 @@ private def treeRoot : ByteList :=
     | .defn d =>
       let typDigest := realBlake3Words (serWExpr d.typ)
       let valDigest := realBlake3Words (serWExpr d.value)
-      let badDigest := digestWordsOfByteList leafMissing
+      let badDigest := addr64OfByteList leafMissing
       let goodInfo : RevealInfo := .defn (.some .defn) (.some .safe) (.some 1) (.some typDigest) (.some valDigest) (.some 0)
       let badInfo : RevealInfo := .defn (.some .defn) (.some .safe) (.some 1) (.some badDigest) (.some valDigest) (.some 0)
-      checkRevealConstant realBlake3Words c goodInfo false zeroDigestWords &&
-      !checkRevealConstant realBlake3Words c badInfo false zeroDigestWords &&
-      verifyRevealStreamWith realBlake3Words sealedId.2 goodInfo false zeroDigestWords &&
-      !verifyRevealStreamWith realBlake3Words sealedId.2 badInfo false zeroDigestWords
+      checkRevealConstant realBlake3Words c goodInfo false zeroAddr64 &&
+      !checkRevealConstant realBlake3Words c badInfo false zeroAddr64 &&
+      verifyRevealStreamWith realBlake3Words sealedId.2 goodInfo false zeroAddr64 &&
+      !verifyRevealStreamWith realBlake3Words sealedId.2 badInfo false zeroAddr64
     | _ => false
 
 -- 10. Negative control: Variant 9 (retired resource-v1) MUST be rejected
@@ -385,11 +385,11 @@ private def sealedEvalOut := sealConst evalOutConst
       .recr .none .none .none .none .none .none .none .none (.some [])
     let badInfo : RevealInfo :=
       .recr .none .none .none .none .none .none .none .none
-        (.some [{ ruleIdx := 0, fields := 0, rhsAddr := digestWordsOfByteList sealedId.1 }])
-    checkRevealConstant realBlake3Words c goodInfo false zeroDigestWords &&
-    !checkRevealConstant realBlake3Words c badInfo false zeroDigestWords &&
-    verifyRevealStreamWith realBlake3Words sealedSepRec.2 goodInfo false zeroDigestWords &&
-    !verifyRevealStreamWith realBlake3Words sealedSepRec.2 badInfo false zeroDigestWords
+        (.some [{ ruleIdx := 0, fields := 0, rhsAddr := addr64OfByteList sealedId.1 }])
+    checkRevealConstant realBlake3Words c goodInfo false zeroAddr64 &&
+    !checkRevealConstant realBlake3Words c badInfo false zeroAddr64 &&
+    verifyRevealStreamWith realBlake3Words sealedSepRec.2 goodInfo false zeroAddr64 &&
+    !verifyRevealStreamWith realBlake3Words sealedSepRec.2 badInfo false zeroAddr64
 
 -- 21. `Quot` + `Eq` + `Nat` divmod + `propext`/`choice` implicit deps & `basisRecFallback?`
 #guard roleImplicitRoles .quot == [.eq]
@@ -415,13 +415,13 @@ private def sealedEvalOut := sealConst evalOutConst
 -- 22. Zero-allocation streaming `Reveal` (`verifyRevealStreamWith`) across `sharedIdentity`,
 --     `falseBlock` (out-of-order & duplicate mut indices + OOB negative), `variedBlock`,
 --     binders-section raw-slice hash, trailing bytes, and malformed binder byte
-private def emptyBindersDigest : DigestWords := realBlake3Words (.cons 0 .nil)
+private def emptyBindersDigest : Addr64 := realBlake3Words (.cons 0 .nil)
 private def sealedVaried := sealConst variedBlock
 
 #guard verifyRevealStreamWith realBlake3Words sealedId.2
   (.defn (.some .defn) (.some .safe) (.some 1) .none .none (.some 0)) true emptyBindersDigest
 #guard !verifyRevealStreamWith realBlake3Words sealedId.2
-  (.defn (.some .defn) (.some .safe) (.some 1) .none .none (.some 0)) true specDigestWords
+  (.defn (.some .defn) (.some .safe) (.some 1) .none .none (.some 0)) true specDigest64
 #guard verifyRevealStreamWith realBlake3Words sealedSharedId.2
   (.defn (.some .defn) (.some .safe) (.some 1) .none .none .none) true emptyBindersDigest
 -- Out-of-order & duplicate `muts` indices on `falseBlock`, plus OOB rejection
@@ -429,9 +429,9 @@ private def sealedVaried := sealConst variedBlock
   (.muts [(1, .recr (.some false) (.some false) (.some 1) .none .none (.some 1) (.some 0) .none (.some [])),
           (0, .indc (.some false) (.some 0) (.some 0) (.some 0) .none (.some [])),
           (0, .indc .none (.some 0) .none .none .none .none)])
-  false zeroDigestWords
+  false zeroAddr64
 #guard !verifyRevealStreamWith realBlake3Words sealedFalseBlk.2
-  (.muts [(2, .indc .none .none .none .none .none .none)]) false zeroDigestWords
+  (.muts [(2, .indc .none .none .none .none .none .none)]) false zeroAddr64
 -- `variedBlock` (non-empty sharing/refs/univs, 3 muts components; revealing only component 1 skips 0 & 2)
 #guard verifyRevealStreamWith realBlake3Words sealedVaried.2
   (.muts [(1, .indc (.some true) (.some 3) (.some 4) (.some 5) .none
@@ -440,9 +440,9 @@ private def sealedVaried := sealConst variedBlock
   true emptyBindersDigest
 -- Negative controls: trailing byte after binders & invalid binder section rejected
 #guard !verifyRevealStreamWith realBlake3Words (byteListAppend sealedId.2 (.cons 0 .nil))
-  (.defn .none .none .none .none .none .none) false zeroDigestWords
+  (.defn .none .none .none .none .none .none) false zeroAddr64
 #guard !verifyRevealStreamWith realBlake3Words (byteListAppend sealedId.2 (.cons 11 .nil))
-  (.defn .none .none .none .none .none .none) false zeroDigestWords
+  (.defn .none .none .none .none .none .none) false zeroAddr64
 
 -- 23. Radix `WRoleTable` duplicate-address detection (O(R) `AddrNatTrie` replaces O(R^2) `nodupByteLists`)
 private def dupRoleBytes : ByteList :=
@@ -455,9 +455,9 @@ private def dupRoleBytes : ByteList :=
   | none => false
 
 -- 24. `ConstTrie` & `RecsTrie` forced 12-bit `w0` collision bucket parity
-private def triA : DigestWords := { w0 := 0x00000ABC, w1 := 1, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
-private def triB : DigestWords := { w0 := 0x00001ABC, w1 := 2, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
-private def triC : DigestWords := { w0 := 0x00002ABC, w1 := 3, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+private def triA : Addr64 := { lo := { w0 := 0x00000ABC, w1 := 1, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }, hi := zeroDigestWords }
+private def triB : Addr64 := { lo := { w0 := 0x00001ABC, w1 := 2, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }, hi := zeroDigestWords }
+private def triC : Addr64 := { lo := { w0 := 0x00002ABC, w1 := 3, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }, hi := zeroDigestWords }
 private def lcA : LoadedConst := { addr := triA, c := default, hintTag := 10 }
 private def lcB : LoadedConst := { addr := triB, c := default, hintTag := 20 }
 private def lcC : LoadedConst := { addr := triC, c := default, hintTag := 30 }
@@ -465,7 +465,7 @@ private def lcC : LoadedConst := { addr := triC, c := default, hintTag := 30 }
        (constTrieLookup ct triA).map (·.hintTag) == some 10 &&
        (constTrieLookup ct triB).map (·.hintTag) == some 20 &&
        (constTrieLookup ct triC).map (·.hintTag) == some 30 &&
-       (constTrieLookup ct specDigestWords).isNone
+       (constTrieLookup ct specDigest64).isNone
 #guard let rt := recsTrieCons (recsTrieCons (recsTrieCons .empty triA lcA) triB lcB) triA lcC
        (recsTrieLookup rt triA).length == 2 && (recsTrieLookup rt triB).length == 1 &&
        (recsTrieLookup rt triC).isEmpty
@@ -505,8 +505,8 @@ private def preIdTypeUWConst : WConstant :=
       { shared := false, index := 0, variant := 0, nodes := [.never 0, .never 0] },
       { shared := false, index := 1, variant := 0, nodes := [.never 0, .never 0] }
     ] }
-#guard match wSingletonToDeclPre default specDigestWords preIdSortUWConst (.regular 1) .empty,
-             wSingletonToDeclPre default specDigestWords preIdTypeUWConst (.regular 1) .empty with
+#guard match wSingletonToDeclPre default specDigest64 preIdSortUWConst (.regular 1) .empty,
+             wSingletonToDeclPre default specDigest64 preIdTypeUWConst (.regular 1) .empty with
   | some (d1, p1), some (d2, p2) =>
     p1 && p2 && (runCertifiedKernelTrie true [] [d1]).isSome && (runCertifiedKernelTrie true [] [d2]).isSome
   | _, _ => false
@@ -517,7 +517,7 @@ private def preFalseImpOkConst : WConstant :=
       typ := .all (.ref 0 .nil) (.ref 0 .nil),
       value := .lam (.ref 0 .nil) (.var 0)
     }
-    sharing := [], refs := [digestWordsOfByteList sealedFalseProj.1], univs := [],
+    sharing := [], refs := [addr64OfByteList sealedFalseProj.1], univs := [],
     binders := [
       { shared := false, index := 0, variant := 0, nodes := [.zero 0] },
       { shared := false, index := 1, variant := 0, nodes := [.zero 0] }
@@ -530,7 +530,7 @@ private def preFalseImpBadConst : WConstant :=
     ] }
 -- `False` basis + `False -> False`: `.zero` (`always`) accepted with `pre = true`,
 -- while wrong `.never` on `Prop`-valued `lam` is rejected by `inferFast`!
-#guard let falseAddrW := digestWordsOfByteList sealedFalseProj.1
+#guard let falseAddrW := addr64OfByteList sealedFalseProj.1
        let rt : WRoleTable :=
          { version := 3,
            bound := [{ roleIdx := Ix.Kernel.Role.false.toIdx, addr := falseAddrW }],
@@ -538,8 +538,8 @@ private def preFalseImpBadConst : WConstant :=
            byAddr := addrNatInsert .empty falseAddrW (Nat.succ Ix.Kernel.Role.false.toIdx),
            byRole := idxDigestInsert .empty Ix.Kernel.Role.false.toIdx falseAddrW,
            hasDupAddr := false }
-       match wSingletonToDeclPre rt specDigestWords preFalseImpOkConst (.regular 1) .empty,
-             wSingletonToDeclPre rt specDigestWords preFalseImpBadConst (.regular 1) .empty with
+       match wSingletonToDeclPre rt specDigest64 preFalseImpOkConst (.regular 1) .empty,
+             wSingletonToDeclPre rt specDigest64 preFalseImpBadConst (.regular 1) .empty with
        | some (dOk, pOk), some (dBad, pBad) =>
          pOk && pBad &&
          (runCertifiedKernelTrie true [] [.basisDecl .falseK, dOk]).isSome &&
@@ -554,10 +554,10 @@ private def dummyWRec : WRec :=
 #guard mutsAllRecr [] == false
 #guard mutsAllRecr [.defn { kind := .defn, safety := .safe, assertsCode := 0, lvls := 0, typ := .sort 0, value := .sort 0 }] == false
 
-private def mkTestAddr (tag : Nat) : DigestWords :=
-  { w0 := tag, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+private def mkTestAddr (tag : Nat) : Addr64 :=
+  { lo := { w0 := tag, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }, hi := zeroDigestWords }
 
-#guard let rKey : Ix.Kernel.Key .anon := .id (addressOfDigestWords (mkTestAddr 41))
+#guard let rKey : Ix.Kernel.Key .anon := .id (addressOfAddr64 (mkTestAddr 41))
        let r : WRec :=
          { k := false, isUnsafe := false, lvls := 2, params := 0, indices := 0,
            motives := 1, minors := 0, typ := .all (.sort 0) (.sort 1), rules := [] }
@@ -664,9 +664,9 @@ private def sealedAliasOfAlias := sealConst aliasOfAliasRekeyed
        acceptsCheckEnv store emptyRoleAddr ownedT.1 (some asmT.1)
 
 -- 29b. Exact interleaved topological post-order `[A (owned), B (asm), C (owned)]`:
-#guard let aW := digestWordsOfByteList sealedId.1
-       let bW := digestWordsOfByteList sealedAliasId.1
-       let cW := digestWordsOfByteList sealedAliasOfAlias.1
+#guard let aW := addr64OfByteList sealedId.1
+       let bW := addr64OfByteList sealedAliasId.1
+       let cW := addr64OfByteList sealedAliasOfAlias.1
        let ownedSet := addrSetOfDigestList .empty [cW, aW]
        let asmSet := addrSetOfDigestList .empty [bW]
        let store : Frames :=
@@ -856,9 +856,9 @@ private def sealedUsesNatLit := sealConst usesNatLitConst
                       sealedForgedAx3, sealedUsesNatLit] }
        !acceptsCheckEnv store forgedNatRoleAddr ownedT.1 (some asmT.1)
 
-#guard let axW := digestWordsOfByteList sealedForgedAx0.1
-       let idW := digestWordsOfByteList sealedId.1
-       let aliasW := digestWordsOfByteList sealedAliasId.1
+#guard let axW := addr64OfByteList sealedForgedAx0.1
+       let idW := addr64OfByteList sealedId.1
+       let aliasW := addr64OfByteList sealedAliasId.1
        let ownedSet := addrSetOfDigestList .empty [aliasW]
        let asmSet := addrSetOfDigestList .empty [idW]
        let store : Frames :=
@@ -877,8 +877,8 @@ private def sealedUsesNatLit := sealConst usesNatLitConst
 
 -- 30e (`D6`): `checkEvalEnvPair` uses exact `exprEqFO` and rejects binder `PropWhen` mismatch
 -- even when `exprErasePwEqFO` returns `true`!
-#guard let kIn : Ix.Kernel.Key .anon := .id (addressOfDigestWords (mkTestAddr 101))
-       let kOut : Ix.Kernel.Key .anon := .id (addressOfDigestWords (mkTestAddr 102))
+#guard let kIn : Ix.Kernel.Key .anon := .id (addressOfAddr64 (mkTestAddr 101))
+       let kOut : Ix.Kernel.Key .anon := .id (addressOfAddr64 (mkTestAddr 102))
        let ty : Ix.Kernel.Expr .anon := .forallE (.sort .zero) (.sort .zero) { pw := .never }
        let vNever : Ix.Kernel.Expr .anon := .lam (.sort .zero) (.bvar 0) { pw := .never }
        let vAlways : Ix.Kernel.Expr .anon := .lam (.sort .zero) (.bvar 0) { pw := .ifAllZero [] }
@@ -900,7 +900,7 @@ private def sealedEmptyTypeBlk := sealConst emptyTypeBlk
        | some wc =>
          match wc.info with
          | .muts ms =>
-           let blkW := digestWordsOfByteList sealedEmptyTypeBlk.1
+           let blkW := addr64OfByteList sealedEmptyTypeBlk.1
            let st : LoadedEnv := recordLoadedConst { addr := blkW, c := wc, hintTag := 0 } default
            match buildAssumedMutsIndCis default realBlake3Words st blkW wc ms .empty with
            | some (.indInfo cv caps :: _) =>
@@ -927,9 +927,9 @@ private def sealedLitOnly := sealConst litOnlyConst
 #guard match parseWRoleTableExact natLitRoleIdBytes with
        | none => false
        | some rt =>
-         let idW := digestWordsOfByteList sealedId.1
-         let asmW := digestWordsOfByteList sealedAliasId.1
-         let litW := digestWordsOfByteList sealedLitOnly.1
+         let idW := addr64OfByteList sealedId.1
+         let asmW := addr64OfByteList sealedAliasId.1
+         let litW := addr64OfByteList sealedLitOnly.1
          let origOwned := addrSetOfDigestList .empty [litW]
          let asmSet := addrSetOfDigestList .empty [asmW]
          let store : Frames :=
@@ -1050,7 +1050,7 @@ private def sealedLitOnly := sealConst litOnlyConst
 -- 31f. `Binding` (Variant 10, validator 3) `D5` rejects empty table & Variant 9 retired rejected
 #guard let bindingClaim :=
          byteListAppend (byteListOfNatList [232, 2, 4, 3])
-           (prependDigestWords specDigestWords emptyRoleAddr)
+           (prependAddr64 specDigest64 emptyRoleAddr)
        let retiredClaim := byteListOfNatList [232, 1, 4, 2]
        let pBind : IxCCAiur.IxVM.VerifyParams :=
          { claim := bindingClaim, roles := [wordEntry (emptyRoleAddr, emptyRoleBytes)] }
@@ -1174,9 +1174,9 @@ private def sealedWrapTreeBlk := sealConst wrapTreeBlk
        let selAssumed := selectRecsForInd asmSet false 1 0 0 0 0 [lcAux, lcCanon]
        let selOwned := selectRecsForInd asmSet false 1 0 0 0 0 [lcAux, lcOwnedBad, lcCanon]
        selAssumed.length == 1 &&
-       (match selAssumed with | [x] => digestWordsEq x.addr aCanon | _ => false) &&
+       (match selAssumed with | [x] => addr64Eq x.addr aCanon | _ => false) &&
        selOwned.length == 1 &&
-       (match selOwned with | [x] => digestWordsEq x.addr aOwnedBad | _ => false)
+       (match selOwned with | [x] => addr64Eq x.addr aOwnedBad | _ => false)
 
 /-! ## Suite 33: 108-Role Binding Never-Installed Roles -/
 
@@ -1195,11 +1195,11 @@ private def sealedWrapTreeBlk := sealConst wrapTreeBlk
        let neverOk := neverList.all fun i =>
          roleIdxIsNeverInstalled i &&
          addrIsInertRole rt (mkTestAddr (300 + i)) &&
-         !(nonInert.any fun a => digestWordsEq a (mkTestAddr (300 + i)))
+         !(nonInert.any fun a => addr64Eq a (mkTestAddr (300 + i)))
        let instOk := installedList.all fun i =>
          !roleIdxIsNeverInstalled i &&
          !addrIsInertRole rt (mkTestAddr (300 + i)) &&
-         nonInert.any fun a => digestWordsEq a (mkTestAddr (300 + i))
+         nonInert.any fun a => addr64Eq a (mkTestAddr (300 + i))
        nonInert.length == 102 && neverOk && instOk
 
 /-! ## 34. Wave 18 Positive Witnesses (F44) & Negative Controls (F42, F43-Binding, F51, F57) -/
@@ -1225,7 +1225,7 @@ private def wProdBlock : WConstant :=
     univs := [.var 0, .var 1, .succ (.var 0), .succ (.var 1), .max (.succ (.var 0)) (.succ (.var 1))]
     binders := [] }
 
-private def wProdAddr : DigestWords := mkTestAddr 501
+private def wProdAddr : Addr64 := mkTestAddr 501
 private def wProdKey : Ix.Kernel.Key .anon :=
   keyOfAddr default (mutMemberProjAddr realBlake3Words wProdAddr 0
     (.indc { isUnsafe := false, lvls := 2, params := 2, indices := 0, typ := .sort 0, ctors := [] }))
@@ -1317,11 +1317,11 @@ info: 'IxCCAiur.IxVM.Fixtures.posControl_prod_nonProp_ixvm_coherent' depends on 
 -- `stripPisFO` misses the `def`-aliased tail `.const mySortKey []`, so `normAssumedIndType` falls
 -- back to `checkSumTeleFast` and `buildAssumedStandaloneRecCis` canonicalizes via
 -- `buildAssumedNativeRecCi` — agreeing verbatim (`constantInfoEqFO`) with the owning leaf!
-private def wMySortAddr : DigestWords := mkTestAddr 510
+private def wMySortAddr : Addr64 := mkTestAddr 510
 private def wMySortConst : WConstant :=
   { info := .defn { kind := .defn, safety := .safe, assertsCode := 0, lvls := 0, typ := .sort 1, value := .sort 0 }
     sharing := [], refs := [], univs := [.succ .zero, .succ (.succ .zero)], binders := [] }
-private def wAliasedIndAddr : DigestWords := mkTestAddr 511
+private def wAliasedIndAddr : Addr64 := mkTestAddr 511
 private def wAliasedIndBlock : WConstant :=
   let ind : WInd :=
     { isUnsafe := false, lvls := 0, params := 0, indices := 0,
@@ -1329,12 +1329,12 @@ private def wAliasedIndBlock : WConstant :=
       ctors := [{ isUnsafe := false, lvls := 0, cidx := 0, params := 0, fields := 0,
                   listedModes := false, fieldModes := .nil, typ := .recur 0 .nil }] }
   { info := .muts [.indc ind], sharing := [], refs := [wMySortAddr], univs := [], binders := [] }
-private def wAliasedIPrjAddr : DigestWords :=
+private def wAliasedIPrjAddr : Addr64 :=
   mutMemberProjAddr realBlake3Words wAliasedIndAddr 0
     (.indc { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .ref 0 .nil, ctors := [] })
 private def wAliasedIPrjConst : WConstant :=
   { info := .iPrj 0 wAliasedIndAddr, sharing := [], refs := [], univs := [], binders := [] }
-private def wAliasedRecAddr : DigestWords := mkTestAddr 512
+private def wAliasedRecAddr : Addr64 := mkTestAddr 512
 private def wAliasedRecConst : WConstant :=
   let motiveTy : WExpr := .all (.ref 0 .nil) (.sort 0)
   let recTy : WExpr :=
@@ -1399,7 +1399,7 @@ private def wAliasedRecConst : WConstant :=
 -- `∀ (P : Prop), P → P`) with mixed `rt.isPre ≠ rv.isPre` (slot 0 pre-annotated, slot 1 unannotated,
 -- forcing `effPre = false`) is REJECTED by `planInterleavedLoop` & `buildDeclsFromLoaded`, while
 -- honest `[.zero 0, .zero 0]` passes!
-private def wF42Addr : DigestWords := mkTestAddr 520
+private def wF42Addr : Addr64 := mkTestAddr 520
 private def mkF42Const (b1 : WBinderNode) : WConstant :=
   let ty : WExpr := .all (.sort 0) (.all (.var 0) (.var 1))
   let vl : WExpr := .lam (.sort 0) (.lam (.var 0) (.var 0))
@@ -1492,8 +1492,8 @@ private def mkF42Const (b1 : WBinderNode) : WConstant :=
 private def emptyStoreForCtrl : IxCCAiur.IxVM.Store :=
   { claim := .nil, consts := .empty, blobs := .empty, roles := .empty,
     trees := .empty, hints := .empty }
-private def wF51BlkAddr : DigestWords := mkTestAddr 540
-private def wF51RecPrjAddr : DigestWords := mkTestAddr 541
+private def wF51BlkAddr : Addr64 := mkTestAddr 540
+private def wF51RecPrjAddr : Addr64 := mkTestAddr 541
 private def wF51BlkConst : WConstant :=
   let indA : WInd := { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 0, ctors := [] }
   let indB : WInd := { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 0, ctors := [] }
@@ -1516,20 +1516,20 @@ private def wF51RPrjConst : WConstant :=
 -- 34f (F57 — Negative controls): Non-canonical assumed basis `.muts` (`FakeEq` bound to `Role.eq`),
 -- forged `.quot`, forged `Quot.sound`, and forged standalone basis `.recr` (`Nat.rec`) are ALL
 -- rejected (no blind `some bKind.declsA` / `some BasisKind.quotK.declsA`!).
-private def wFakeEqAddr : DigestWords := mkTestAddr 550
+private def wFakeEqAddr : Addr64 := mkTestAddr 550
 private def wFakeEqConst : WConstant :=
   { info := .muts [.indc { isUnsafe := false, lvls := 1, params := 2, indices := 1, typ := .sort 0, ctors := [] }]
     sharing := [], refs := [], univs := [.zero], binders := [] }
-private def wFakeEqIPrjAddr : DigestWords :=
+private def wFakeEqIPrjAddr : Addr64 :=
   mutMemberProjAddr realBlake3Words wFakeEqAddr 0
     (.indc { isUnsafe := false, lvls := 1, params := 2, indices := 1, typ := .sort 0, ctors := [] })
-private def wFakeQuotAddr : DigestWords := mkTestAddr 551
+private def wFakeQuotAddr : Addr64 := mkTestAddr 551
 private def wFakeQuotConst : WConstant :=
   { info := .quot { kind := .type, lvls := 1, typ := .sort 0 }, sharing := [], refs := [], univs := [.zero], binders := [] }
-private def wFakeQSAddr : DigestWords := mkTestAddr 552
+private def wFakeQSAddr : Addr64 := mkTestAddr 552
 private def wFakeQSConst : WConstant :=
   { info := .axio { isUnsafe := false, lvls := 1, typ := .sort 0 }, sharing := [], refs := [], univs := [.zero], binders := [] }
-private def wFakeNatRecAddr : DigestWords := mkTestAddr 553
+private def wFakeNatRecAddr : Addr64 := mkTestAddr 553
 private def wFakeNatRecConst : WConstant :=
   { info := .recr { k := false, isUnsafe := false, lvls := 1, params := 0, indices := 0,
                     motives := 1, minors := 2, typ := .sort 0, rules := [] }
@@ -1578,7 +1578,7 @@ private def wFakeNatRecConst : WConstant :=
 -- 2) Honest small-eliminating recursor (`r.lvls = 0`, `Prop` motive) is ACCEPTED on both routes.
 -- 3) On `def`-aliased `AliasedWrap` (`34b`), both standalone `.recr r` and singleton `.muts [.recr r]`
 --    match the owning leaf `envOwned` verbatim (`constantInfoEqFO`)!
-private def wMyOrAddr : DigestWords := mkTestAddr 570
+private def wMyOrAddr : Addr64 := mkTestAddr 570
 private def wMyOrBlock : WConstant :=
   let ind : WInd :=
     { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 0,
@@ -1590,13 +1590,13 @@ private def wMyOrBlock : WConstant :=
       ] }
   { info := .muts [.indc ind], sharing := [], refs := [], univs := [.zero], binders := [] }
 
-private def wMyOrIPrjAddr : DigestWords :=
+private def wMyOrIPrjAddr : Addr64 :=
   mutMemberProjAddr realBlake3Words wMyOrAddr 0
     (.indc { isUnsafe := false, lvls := 0, params := 0, indices := 0, typ := .sort 0, ctors := [] })
 private def wMyOrIPrjConst : WConstant :=
   { info := .iPrj 0 wMyOrAddr, sharing := [], refs := [], univs := [], binders := [] }
-private def wMyOrC0Addr : DigestWords := mutCtorProjAddr realBlake3Words wMyOrAddr 0 0
-private def wMyOrC1Addr : DigestWords := mutCtorProjAddr realBlake3Words wMyOrAddr 0 1
+private def wMyOrC0Addr : Addr64 := mutCtorProjAddr realBlake3Words wMyOrAddr 0 0
+private def wMyOrC1Addr : Addr64 := mutCtorProjAddr realBlake3Words wMyOrAddr 0 1
 
 private def mkMyOrWRec (large : Bool) : WRec :=
   let motiveTy : WExpr := .all (.ref 0 .nil) (.sort (if large then 1 else 0))
@@ -1612,23 +1612,23 @@ private def mkMyOrWRec (large : Bool) : WRec :=
       { fields := 0, rhs := .lam motiveTy (.lam (.app (.var 0) (.ref 1 .nil)) (.lam (.app (.var 1) (.ref 2 .nil)) (.var 0))) }
     ] }
 
-private def wMyOrLargeRecAddr : DigestWords := mkTestAddr 571
+private def wMyOrLargeRecAddr : Addr64 := mkTestAddr 571
 private def wMyOrLargeRecConst : WConstant :=
   { info := .recr (mkMyOrWRec true), sharing := [],
     refs := [wMyOrIPrjAddr, wMyOrC0Addr, wMyOrC1Addr], univs := [.zero, .var 0], binders := [] }
-private def wMyOrLargeMutsRecAddr : DigestWords := mkTestAddr 572
+private def wMyOrLargeMutsRecAddr : Addr64 := mkTestAddr 572
 private def wMyOrLargeMutsRecConst : WConstant :=
   { info := .muts [.recr (mkMyOrWRec true)], sharing := [],
     refs := [wMyOrIPrjAddr, wMyOrC0Addr, wMyOrC1Addr], univs := [.zero, .var 0], binders := [] }
-private def wMyOrSmallRecAddr : DigestWords := mkTestAddr 573
+private def wMyOrSmallRecAddr : Addr64 := mkTestAddr 573
 private def wMyOrSmallRecConst : WConstant :=
   { info := .recr (mkMyOrWRec false), sharing := [],
     refs := [wMyOrIPrjAddr, wMyOrC0Addr, wMyOrC1Addr], univs := [.zero], binders := [] }
-private def wMyOrSmallMutsRecAddr : DigestWords := mkTestAddr 574
+private def wMyOrSmallMutsRecAddr : Addr64 := mkTestAddr 574
 private def wMyOrSmallMutsRecConst : WConstant :=
   { info := .muts [.recr (mkMyOrWRec false)], sharing := [],
     refs := [wMyOrIPrjAddr, wMyOrC0Addr, wMyOrC1Addr], univs := [.zero], binders := [] }
-private def wAliasedMutsRecAddr : DigestWords := mkTestAddr 575
+private def wAliasedMutsRecAddr : Addr64 := mkTestAddr 575
 private def wAliasedMutsRecConst : WConstant :=
   let r := match wAliasedRecConst.info with | .recr r => r | _ => default
   { wAliasedRecConst with info := .muts [.recr r] }
@@ -1747,35 +1747,35 @@ private def c1FalseS : Ixon.Constant :=
   let mkWord (kv : ByteList × ByteList) := (digestWordsOfByteList kv.1, kv.2)
   let mkChk (target : ByteList) : ByteList :=
     byteListAppend (byteListOfNatList [228, 4, 4])
-      (byteListAppend (prependDigestWords specDigestWords (byteListAppend emptyRoleAddr (.cons 0 .nil)))
+      (byteListAppend (prependAddr64 specDigest64 (byteListAppend emptyRoleAddr (.cons 0 .nil)))
         (byteListAppend target (.cons 0 .nil)))
   let consts := [mkWord sealedBoxBlk, mkWord sealedBoxProj, mkWord sEqBlk, mkWord sEqIPrj,
     mkWord sD, mkWord sBBlk, mkWord sBIPrj, mkWord sBCPrj, mkWord sR, mkWord sS]
   let roles := [mkWord (emptyRoleAddr, emptyRoleBytes)]
   let runV (p : IxCCAiur.IxVM.VerifyParams) : Nat :=
-    let d := IxCCAiur.IxVM.blake3PureWords p.claim
+    let d := (IxCCAiur.IxVM.b2m16PureAddr64 p.claim).lo
     IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7
   -- Attack A: unloaded dummy type/ctor/iota slots + `recModels = [D]`
   let payA :=
-    prependDigestWords (digestWordsOfByteList sR.1) <|
+    prependAddr64 (addr64OfByteList sR.1) <|
     ByteList.cons 0 <| ByteList.cons 0 <|
-    prependDigestWords (mkTestAddr 711) <|
-    prependDigestWords (mkTestAddr 712) <|
-    prependDigestWords (digestWordsOfByteList sD.1) <|
-    prependDigestWords (mkTestAddr 713) .nil
+    prependAddr64 (mkTestAddr 711) <|
+    prependAddr64 (mkTestAddr 712) <|
+    prependAddr64 (addr64OfByteList sD.1) <|
+    prependAddr64 (mkTestAddr 713) .nil
   -- Attack B: smuggle `D` and non-defn `sEqIPrj`/`sBIPrj`/`sBCPrj` into `pHead.advice`
   let payB :=
-    prependDigestWords (digestWordsOfByteList sR.1) <|
+    prependAddr64 (addr64OfByteList sR.1) <|
     ByteList.cons 4 <|
-    prependDigestWords (digestWordsOfByteList sEqIPrj.1) <|
-    prependDigestWords (digestWordsOfByteList sBIPrj.1) <|
-    prependDigestWords (digestWordsOfByteList sD.1) <|
-    prependDigestWords (digestWordsOfByteList sBCPrj.1) <|
+    prependAddr64 (addr64OfByteList sEqIPrj.1) <|
+    prependAddr64 (addr64OfByteList sBIPrj.1) <|
+    prependAddr64 (addr64OfByteList sD.1) <|
+    prependAddr64 (addr64OfByteList sBCPrj.1) <|
     ByteList.cons 0 <|
-    prependDigestWords (digestWordsOfByteList sEqIPrj.1) <|
-    prependDigestWords (digestWordsOfByteList sBIPrj.1) <|
-    prependDigestWords (digestWordsOfByteList sD.1) <|
-    prependDigestWords (digestWordsOfByteList sBCPrj.1) .nil
+    prependAddr64 (addr64OfByteList sEqIPrj.1) <|
+    prependAddr64 (addr64OfByteList sBIPrj.1) <|
+    prependAddr64 (addr64OfByteList sD.1) <|
+    prependAddr64 (addr64OfByteList sBCPrj.1) .nil
   let blkW := digestWordsOfByteList sBBlk.1
   let claimS := mkChk sS.1
   runV { claim := claimS, roles, consts } == 0 &&
@@ -1945,16 +1945,16 @@ private def sealedNestedBoxTreeIPrj := sealConst nestedBoxTreeIPrj
   let loadList (cs : List (ByteList × ByteList)) : LoadedEnv :=
     cs.foldl (fun st sc =>
       match parseWConstantExact sc.2 with
-      | some c => recordLoadedConst { addr := digestWordsOfByteList sc.1, c, hintTag := 0 } st
+      | some c => recordLoadedConst { addr := addr64OfByteList sc.1, c, hintTag := 0 } st
       | none => st) default
   let stNonInd := loadList [sealedId, sealedSharedId, sealedAliasId]
   let stFalse := loadList [sealedFalseBlk]
   let stSep := loadList [sealedFalseFam, sealedSepProj, sealedSepRec]
-  let cId := plainConstsOf default realBlake3Words stNonInd.consts stNonInd.blobs (digestWordsOfByteList sealedId.1)
-  let cShared := plainConstsOf default realBlake3Words stNonInd.consts stNonInd.blobs (digestWordsOfByteList sealedSharedId.1)
-  let cAlias := plainConstsOf default realBlake3Words stNonInd.consts stNonInd.blobs (digestWordsOfByteList sealedAliasId.1)
-  let cFalse := plainConstsOf default realBlake3Words stFalse.consts stFalse.blobs (digestWordsOfByteList sealedFalseBlk.1)
-  let cSep := plainConstsOf default realBlake3Words stSep.consts stSep.blobs (digestWordsOfByteList sealedSepRec.1)
+  let cId := plainConstsOf default realBlake3Words stNonInd.consts stNonInd.blobs (addr64OfByteList sealedId.1)
+  let cShared := plainConstsOf default realBlake3Words stNonInd.consts stNonInd.blobs (addr64OfByteList sealedSharedId.1)
+  let cAlias := plainConstsOf default realBlake3Words stNonInd.consts stNonInd.blobs (addr64OfByteList sealedAliasId.1)
+  let cFalse := plainConstsOf default realBlake3Words stFalse.consts stFalse.blobs (addr64OfByteList sealedFalseBlk.1)
+  let cSep := plainConstsOf default realBlake3Words stSep.consts stSep.blobs (addr64OfByteList sealedSepRec.1)
   let allPublic (cs : List (Ix.Kernel.ConstantInfo .anon)) : Bool :=
     cs.all (fun ci => !ci.name.isAux)
   let eqRunSteps (st : LoadedEnv) : Bool :=

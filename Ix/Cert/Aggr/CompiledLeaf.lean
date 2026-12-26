@@ -224,14 +224,23 @@ def CompiledLeafAccepted (cfg : CompiledLeafConfig) (claimDigest : Address) : Pr
     cfg.matchesChildClaim claimDigest claimsBytes ∧
     verifyBatchBytes vkBytes claimsBytes proofBytes = true
 
-/-- **Run-scoped BLAKE3 collision (`RunHashedCollision`):**
-A concrete `Address.blake3Pure` collision witnessed specifically by a byte string `a ∈ hashedBlobs`
-that the compiled leaf run(s) actually hashed against either another hashed byte string or a
-reference byte string in `refs`. Unlike a global existential over all `ByteArray`, this predicate
-is non-vacuous (`¬ RunHashedCollision [] refs`). -/
+/-- **Run-scoped `B2M16` collision (`RunHashedCollision`):**
+A concrete collision witnessed specifically by a byte string `a ∈ hashedBlobs` that the compiled
+leaf run(s) actually hashed against either another hashed byte string or a reference byte string
+in `refs`, colliding on the 256-bit `packDigest8F (Address.blake3Pure _)` public claim digest
+prefix (every full 64-byte `Address.blake3Pure` collision implies this immediately via
+`RunHashedCollision.of_address_eq`). Unlike a global existential over all `ByteArray`, this
+predicate is non-vacuous (`¬ RunHashedCollision [] refs`, `¬ RunHashedCollision [b] [b]`). -/
 def RunHashedCollision (hashedBlobs refs : List ByteArray) : Prop :=
   ∃ a ∈ hashedBlobs, ∃ b ∈ hashedBlobs ++ refs,
-    a ≠ b ∧ Address.blake3Pure a = Address.blake3Pure b
+    a ≠ b ∧ packDigest8F (Address.blake3Pure a) = packDigest8F (Address.blake3Pure b)
+
+/-- Any full 64-byte `Address.blake3Pure` (`B2M16`) collision yields `RunHashedCollision`. -/
+theorem RunHashedCollision.of_address_eq {hashedBlobs refs : List ByteArray}
+    {a b : ByteArray} (ha : a ∈ hashedBlobs) (hb : b ∈ hashedBlobs ++ refs)
+    (hne : a ≠ b) (heq : Address.blake3Pure a = Address.blake3Pure b) :
+    RunHashedCollision hashedBlobs refs :=
+  ⟨a, ha, b, hb, hne, congrArg packDigest8F heq⟩
 
 /-- `RunHashedCollision` is monotone in both the hashed-blob and reference lists. -/
 theorem RunHashedCollision.mono {h₁ h₂ r₁ r₂ : List ByteArray}

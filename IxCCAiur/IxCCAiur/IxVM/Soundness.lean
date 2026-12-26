@@ -633,9 +633,9 @@ private theorem env_nonempty_of_finalFind?_isSome {ctx : FinalEnv .anon} {env : 
     simp [Env.find?] at h
 
 private theorem seedStored_env_nonempty {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv}
-    {ctx : FinalEnv .anon} {env : Env .anon} {addr : Wire.DigestWords}
+    {ctx : FinalEnv .anon} {env : Env .anon} {addr : Wire.Addr64}
     (hfind : ∀ k, finalFind? ctx.trie k = env.find? k)
-    (hseed : ClaimVerify.seedStored rt blake3PureWords st ctx.trie addr = true) :
+    (hseed : ClaimVerify.seedStored rt b2m16PureAddr64 st ctx.trie addr = true) :
     env.consts ≠ [] := by
   unfold ClaimVerify.seedStored at hseed
   cases hlk : ClaimVerify.constTrieLookup st.consts addr with
@@ -651,7 +651,7 @@ private theorem seedStored_env_nonempty {rt : IxonWire.WRoleTable} {st : ClaimVe
         unfold ClaimVerify.seedMutsStored at hseed
         dsimp only at hseed
         cases hs : (finalFind? ctx.trie
-            (IxonWire.keyOfAddr rt (ClaimVerify.mutMemberProjAddr blake3PureWords addr 0 m))).isSome with
+            (IxonWire.keyOfAddr rt (ClaimVerify.mutMemberProjAddr b2m16PureAddr64 addr 0 m))).isSome with
         | false => rw [hs] at hseed; exact nomatch hseed
         | true => exact env_nonempty_of_finalFind?_isSome hfind hs
     | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
@@ -660,18 +660,18 @@ private theorem seedStored_env_nonempty {rt : IxonWire.WRoleTable} {st : ClaimVe
 
 private theorem seedsStored_cons_env_nonempty {rt : IxonWire.WRoleTable}
     {st : ClaimVerify.LoadedEnv} {ctx : FinalEnv .anon} {env : Env .anon}
-    {a : Wire.DigestWords} {rest : List Wire.DigestWords}
+    {a : Wire.Addr64} {rest : List Wire.Addr64}
     (hfind : ∀ k, finalFind? ctx.trie k = env.find? k)
-    (hseeds : ClaimVerify.seedsStored rt blake3PureWords st ctx.trie (a :: rest) = true) :
+    (hseeds : ClaimVerify.seedsStored rt b2m16PureAddr64 st ctx.trie (a :: rest) = true) :
     env.consts ≠ [] := by
   unfold ClaimVerify.seedsStored at hseeds
-  cases h1 : ClaimVerify.seedStored rt blake3PureWords st ctx.trie a with
+  cases h1 : ClaimVerify.seedStored rt b2m16PureAddr64 st ctx.trie a with
   | false => rw [h1] at hseeds; exact nomatch hseeds
   | true => exact seedStored_env_nonempty hfind h1
 
 private theorem prepareCheckStore_selfContained_seeds_ne_nil
     {s : Store} {validator : Nat} {payload : Wire.ByteList}
-    {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv} {seeds : List Wire.DigestWords}
+    {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv} {seeds : List Wire.Addr64}
     {ds : List (Declaration .anon)} {ev : Evidences .anon} {preOk : Bool}
     (hp : prepareCheckStore s validator payload =
       some (.selfContained rt st seeds ds ev preOk)) :
@@ -683,7 +683,7 @@ private theorem prepareCheckStore_selfContained_seeds_ne_nil
 
 private theorem prepareCheckEnvStore_selfContained_seeds_ne_nil
     {s : Store} {validator : Nat} {payload : Wire.ByteList}
-    {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv} {seeds : List Wire.DigestWords}
+    {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv} {seeds : List Wire.Addr64}
     {ds : List (Declaration .anon)} {ev : Evidences .anon} {preOk : Bool}
     (hp : prepareCheckEnvStore s validator payload =
       some (.selfContained rt st seeds ds ev preOk)) :
@@ -691,12 +691,12 @@ private theorem prepareCheckEnvStore_selfContained_seeds_ne_nil
   unfold prepareCheckEnvStore at hp
   repeat any_goals (first | split at hp | (dsimp only at hp; split at hp))
   all_goals cases hp
-  have hne : ∀ xs : Wire.DigestWordsList, xs ≠ .nil → Wire.digestWordsListToList xs ≠ [] := by
+  have hne : ∀ xs : Wire.Addr64List, xs ≠ .nil → Wire.addr64ListToList xs ≠ [] := by
     intro xs hx
     cases xs with
     | nil => exact absurd rfl hx
-    | cons _ _ => simp [Wire.digestWordsListToList]
-  exact hne _ ‹_ ≠ Wire.DigestWordsList.nil›
+    | cons _ _ => simp [Wire.addr64ListToList]
+  exact hne _ ‹_ ≠ Wire.Addr64List.nil›
 
 private theorem checkEvalEnvPair_env_nonempty {ctx : FinalEnv .anon} {env : Env .anon}
     {inKey outKey : Key .anon}
@@ -745,7 +745,7 @@ theorem verifyCheckStore_selfContained_sound (V : Type w) [SetTheory V]
         | some res =>
           obtain ⟨ctx, env⟩ := res
           rw [hk] at h; dsimp only at h
-          cases hs : ClaimVerify.seedsStored rt blake3PureWords st ctx.trie (a :: rest) with
+          cases hs : ClaimVerify.seedsStored rt b2m16PureAddr64 st ctx.trie (a :: rest) with
           | false => rw [hs] at h; exact absurd_zero_eq_one h
           | true =>
             exact ⟨env, seedsStored_cons_env_nonempty (runCertifiedKernelTrie_findEq V hk) hs,
@@ -778,7 +778,7 @@ theorem verifyCheckEnvStore_selfContained_sound (V : Type w) [SetTheory V]
         | some res =>
           obtain ⟨ctx, env⟩ := res
           rw [hk] at h; dsimp only at h
-          cases hs : ClaimVerify.seedsStored rt blake3PureWords st ctx.trie (a :: rest) with
+          cases hs : ClaimVerify.seedsStored rt b2m16PureAddr64 st ctx.trie (a :: rest) with
           | false => rw [hs] at h; exact absurd_zero_eq_one h
           | true =>
             exact ⟨env, seedsStored_cons_env_nonempty (runCertifiedKernelTrie_findEq V hk) hs,
@@ -841,7 +841,7 @@ theorem verify_selfContained_kernel_sound (V : Type w) [SetTheory V]
       let hdr := Wire.parseClaimHeader p.claim
       hdr.kind = .eval ∨ hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .binding)
     (hNoAsm : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 = none) :
-    blake3PureWords p.claim = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ ∧
+    (b2m16PureAddr64 p.claim).lo = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ ∧
     (Wire.parseClaimHeader p.claim).ok = true ∧
     ∃ env, env.consts ≠ [] ∧ KernelModelBundle V env := by
   unfold IxCCAiur.IxVM.verify verifyClaimStore at h
@@ -2403,7 +2403,7 @@ theorem runStepsFrom_capsEquiv_env {ctx₁ ctx₂ : FinalEnv .anon}
 /-- `runInterleavedWith` equals planning followed by the shared step driver `runSteps`
 (`W1 S8-a`, `D8 §1.1`). -/
 theorem runInterleavedWith_eq_runSteps (allowNativePrims : Bool)
-    (rt : IxonWire.WRoleTable) (hashWordsFn : Wire.ByteList → Wire.DigestWords)
+    (rt : IxonWire.WRoleTable) (hashWordsFn : Wire.ByteList → Wire.Addr64)
     (st : ClaimVerify.LoadedEnv) :
     ClaimVerify.runInterleavedWith allowNativePrims rt hashWordsFn st =
       let evRes := ClaimVerify.resolveEvEntries rt hashWordsFn st rt.evidence

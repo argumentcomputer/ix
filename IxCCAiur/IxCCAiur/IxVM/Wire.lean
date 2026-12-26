@@ -70,6 +70,32 @@ def specDigestWords : DigestWords :=
   { w0 := 2185988476, w1 := 3364075958, w2 := 4209285905, w3 := 3747017328,
     w4 := 2345301548, w5 := 3541029067, w6 := 616912423, w7 := 2732494177 }
 
+/-- Native 64-byte `B2M16` address represented as two flat 8-word `DigestWords` halves
+(`lo` = bytes `0..31` = `B2M16[..32]`, `hi` = bytes `32..63` = `B2M16[32..64]`).
+Every word stays strictly `< 2^32 < 2^56` (zero `BigNat` taint across wire/trie/kernel types),
+while reusing the certified 32-byte `DigestWords` primitives (`parseAddrWords`, `digestWordsEq`,
+`prependDigestWords`, `digestWordsToByteList`). -/
+structure Addr64 where
+  lo : DigestWords
+  hi : DigestWords
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Exact 64-byte equality on `Addr64` (2× `digestWordsEq`, zero `BEq` closures). -/
+def addr64Eq (a b : Addr64) : Bool :=
+  digestWordsEq a.lo b.lo && digestWordsEq a.hi b.hi
+
+/-- All-zero 64-byte address (`Ix.Merkle.ZERO_SENTINEL` / `Address.zero`). -/
+def zeroAddr64 : Addr64 :=
+  { lo := zeroDigestWords, hi := zeroDigestWords }
+
+/-- Exact 64-byte `B2M16` `IxVM` role-specification digest (`Ix.SpecDigest.specDigest`,
+`"318c988abcca319a6f749bc9076cb257f60813380e5d774b920f3dacababd452d6847bf62293062e25b2d795bd5f724596aaa3934959ec5d5d6d452768acd527"`). -/
+def specDigest64 : Addr64 :=
+  { lo := { w0 := 2325253169, w1 := 2586954428, w2 := 3382408303, w3 := 1471310855,
+            w4 := 940771574,  w5 := 1266113806, w6 := 2889682834, w7 := 1389669291 }
+    hi := { w0 := 4135290070, w1 := 772182818,  w2 := 2513941029, w3 := 1165123517,
+            w4 := 2476976790, w5 := 1575770441, w6 := 658861405,  w7 := 668314728 } }
+
 /-! ## Section 1b: Tier-2 Division-Free Scalar Splitters (Wired Post-Hoc in `Schedule.lean`) -/
 
 /-- Base-4 radix digit (`0..3`), unboxed enum with automatic `U4` range check. -/
@@ -714,6 +740,51 @@ def memDigestWords (target : DigestWords) : List DigestWords → Bool
     | true => true
     | false => memDigestWords target t
 
+/-- Monomorphic list of 64-byte `Addr64` addresses. -/
+inductive Addr64List where
+  | nil
+  | cons (head : Addr64) (tail : Addr64List)
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Check membership in an `Addr64List`. -/
+def addr64InList (target : Addr64) : Addr64List → Bool
+  | .nil => false
+  | .cons h t =>
+    match addr64Eq target h with
+    | true => true
+    | false => addr64InList target t
+
+/-- Append two `Addr64List`s. -/
+def addr64ListAppend : Addr64List → Addr64List → Addr64List
+  | .nil, ys => ys
+  | .cons x xs, ys => .cons x (addr64ListAppend xs ys)
+
+/-- Convert an `Addr64List` to a `List Addr64`. -/
+def addr64ListToList : Addr64List → List Addr64
+  | .nil => []
+  | .cons h t => h :: addr64ListToList t
+
+/-- Pure append on `List Addr64` (zero `HAppend` typeclass dispatch). -/
+def listAppendAddr64 : List Addr64 → List Addr64 → List Addr64
+  | [], ys => ys
+  | x :: xs, ys => x :: listAppendAddr64 xs ys
+
+/-- Reverse-append and reverse on `List Addr64` (O(N) post-order emission). -/
+def listRevAppendAddr64 : List Addr64 → List Addr64 → List Addr64
+  | [], acc => acc
+  | x :: xs, acc => listRevAppendAddr64 xs (x :: acc)
+
+def listReverseAddr64 (xs : List Addr64) : List Addr64 :=
+  listRevAppendAddr64 xs []
+
+/-- Check membership of an `Addr64` in a `List Addr64`. -/
+def memAddr64 (target : Addr64) : List Addr64 → Bool
+  | [] => false
+  | h :: t =>
+    match addr64Eq target h with
+    | true => true
+    | false => memAddr64 target t
+
 /-! ## Section 2: ByteList & DigestWords Conversions -/
 
 /-- Prepend the 4 little-endian bytes of a 32-bit word `w` onto `rest`
@@ -806,6 +877,43 @@ def packDigestBytes? (bs : ByteList) : Option DigestWords :=
 def digestWordsOfByteList (bs : ByteList) : DigestWords :=
   (parseAddrWords bs).addr
 
+/-- Prepend all 64 little-endian bytes of `a : Addr64` onto `rest`. -/
+def prependAddr64 (a : Addr64) (rest : ByteList) : ByteList :=
+  prependDigestWords a.lo (prependDigestWords a.hi rest)
+
+/-- Expand a 64-byte `Addr64` into a 64-byte `ByteList`. -/
+def addr64ToByteList (a : Addr64) : ByteList :=
+  prependAddr64 a .nil
+
+/-- Monomorphic parse result for a 64-byte `B2M16` address (`Addr64`). -/
+structure ParseAddr64 where
+  ok : Bool
+  addr : Addr64
+  rest : ByteList
+  deriving BEq, DecidableEq, Repr
+
+/-- Consume a 64-byte address directly into `Addr64` (2× `parseAddrWords`). -/
+def parseAddr64 (s : ByteList) : ParseAddr64 :=
+  let pLo := parseAddrWords s
+  match pLo.ok with
+  | false => { ok := false, addr := zeroAddr64, rest := s }
+  | true =>
+    let pHi := parseAddrWords pLo.rest
+    match pHi.ok with
+    | false => { ok := false, addr := zeroAddr64, rest := s }
+    | true => { ok := true, addr := { lo := pLo.addr, hi := pHi.addr }, rest := pHi.rest }
+
+/-- Pack a 64-byte `ByteList` into `Addr64` (`none` if fewer than 64 bytes remain). -/
+def packAddr64Bytes? (bs : ByteList) : Option Addr64 :=
+  let p := parseAddr64 bs
+  match p.ok with
+  | true => some p.addr
+  | false => none
+
+/-- Pack a 64-byte `ByteList` into `Addr64` (defaulting to `zeroAddr64` if short). -/
+def addr64OfByteList (bs : ByteList) : Addr64 :=
+  (parseAddr64 bs).addr
+
 /-- Exact structural equality on `ByteList` (nested 1-arg `match`, zero `match_1` wildcard closures). -/
 def byteListEq (xs ys : ByteList) : Bool :=
   match xs with
@@ -886,6 +994,22 @@ def addressOfDigestWordsDirect (d : DigestWords) : Address :=
 theorem addressOfDigestWordsDirect_eq (d : DigestWords) :
     addressOfDigestWordsDirect d = addressOfDigestWords d := rfl
 
+/-- Build an `IxCK` 64-byte `Address` directly from an `Addr64`. -/
+def addressOfAddr64 (a : Addr64) : Address :=
+  addressOfByteList (addr64ToByteList a)
+
+/-- Direct 64-byte `Address` builder from `Addr64` avoiding 64 throwaway intermediate
+`ByteList` cons cells. Definitionally equal to `addressOfAddr64`. -/
+def addressOfAddr64Direct (a : Addr64) : Address :=
+  ⟨ByteArray.mk (Array.mk
+    (prependWordLEU8 a.lo.w0 (prependWordLEU8 a.lo.w1 (prependWordLEU8 a.lo.w2 (prependWordLEU8 a.lo.w3
+    (prependWordLEU8 a.lo.w4 (prependWordLEU8 a.lo.w5 (prependWordLEU8 a.lo.w6 (prependWordLEU8 a.lo.w7
+    (prependWordLEU8 a.hi.w0 (prependWordLEU8 a.hi.w1 (prependWordLEU8 a.hi.w2 (prependWordLEU8 a.hi.w3
+    (prependWordLEU8 a.hi.w4 (prependWordLEU8 a.hi.w5 (prependWordLEU8 a.hi.w6 (prependWordLEU8 a.hi.w7 [])))))))))))))))))⟩
+
+theorem addressOfAddr64Direct_eq (a : Addr64) :
+    addressOfAddr64Direct a = addressOfAddr64 a := rfl
+
 /-- Convert an `IxCK` `Address` into a `ByteList`. -/
 def byteListOfAddress (a : Address) : ByteList :=
   byteListOfByteArray a.hash
@@ -950,6 +1074,11 @@ def parseBytesN (n : Nat) (s : ByteList) : ParseBytes :=
 /-- Consume a 32-byte address as a `ByteList`. -/
 def parseAddrBytes (s : ByteList) : ParseAddr :=
   let r := parseBytesN 32 s
+  { ok := r.ok, addrBytes := r.bytes, rest := r.rest }
+
+/-- Consume a 64-byte address as a `ByteList`. -/
+def parseAddr64Bytes (s : ByteList) : ParseAddr :=
+  let r := parseBytesN 64 s
   { ok := r.ok, addrBytes := r.bytes, rest := r.rest }
 
 /-- `2^32`, strictly below the `2^56` scalar bound. -/
@@ -1077,6 +1206,14 @@ def skipAddrBytes (s : ByteList) : SkipRes :=
 /-- Skip `n` consecutive 32-byte addresses without allocating. -/
 def skipAddrsN (n : Nat) (s : ByteList) : SkipRes :=
   skipBytesN (Nat.mul 32 n) s
+
+/-- Skip a 64-byte address without allocating. -/
+def skipAddr64Bytes (s : ByteList) : SkipRes :=
+  skipBytesN 64 s
+
+/-- Skip `n` consecutive 64-byte addresses without allocating. -/
+def skipAddrs64N (n : Nat) (s : ByteList) : SkipRes :=
+  skipBytesN (Nat.mul 64 n) s
 
 /-- First-order Ixon v5 `TagN(2)` decoder (`f = 2`: universe terms).
 Rungs: `R1=32, R2=4128, R3=69664, R4=16846880, R5=2^32+16846880`.
@@ -1246,6 +1383,30 @@ def parseOptAddrWords (s : ByteList) : ParseOptAddrWords :=
         | true => { ok := true, hasAddr := true, addr := pA.addr, rest := pA.rest }
         | false => { ok := false, hasAddr := false, addr := zeroDigestWords, rest := s }
 
+/-- Monomorphic parse result for an optional 64-byte address (`0` = none, `1 || addr64` = some). -/
+structure ParseOptAddr64 where
+  ok : Bool
+  hasAddr : Bool
+  addr : Addr64
+  rest : ByteList
+  deriving BEq, DecidableEq, Repr
+
+/-- Parse an optional 64-byte address directly into `Addr64`. -/
+def parseOptAddr64 (s : ByteList) : ParseOptAddr64 :=
+  match s with
+  | .nil => { ok := false, hasAddr := false, addr := zeroAddr64, rest := s }
+  | .cons tag rest =>
+    match Nat.beq tag 0 with
+    | true => { ok := true, hasAddr := false, addr := zeroAddr64, rest := rest }
+    | false =>
+      match Nat.beq tag 1 with
+      | false => { ok := false, hasAddr := false, addr := zeroAddr64, rest := s }
+      | true =>
+        let pA := parseAddr64 rest
+        match pA.ok with
+        | true => { ok := true, hasAddr := true, addr := pA.addr, rest := pA.rest }
+        | false => { ok := false, hasAddr := false, addr := zeroAddr64, rest := s }
+
 /-- Parse an optional 32-byte address (`KernelClaim.lean:951-961`). -/
 def parseOptAddr (s : ByteList) : ParseOptAddr :=
   match s with
@@ -1371,6 +1532,16 @@ def ioReadAuthChannel (channel : Nat) (key : DigestWords) : ByteList :=
 #guard (skipAddrBytes (byteListOfNatList (List.replicate 31 1))).ok == false
 #guard (skipAddrBytes (prependDigestWords specDigestWords (.cons 42 .nil))).ok == true
 #guard (skipAddrBytes (prependDigestWords specDigestWords (.cons 42 .nil))).rest == .cons 42 .nil
+#guard byteListLen (addr64ToByteList specDigest64) == 64
+#guard (addressOfAddr64 specDigest64).hash.size == 64
+#guard (addressOfAddr64Direct specDigest64).hash.size == 64
+#guard (parseAddr64 (byteListOfNatList (List.replicate 63 7))).ok == false
+#guard (parseAddr64 (prependAddr64 specDigest64 (.cons 99 .nil))).ok == true
+#guard (parseAddr64 (prependAddr64 specDigest64 (.cons 99 .nil))).addr == specDigest64
+#guard (parseAddr64 (prependAddr64 specDigest64 (.cons 99 .nil))).rest == .cons 99 .nil
+#guard (skipAddr64Bytes (byteListOfNatList (List.replicate 63 1))).ok == false
+#guard (skipAddr64Bytes (prependAddr64 specDigest64 (.cons 42 .nil))).ok == true
+#guard (skipAddr64Bytes (prependAddr64 specDigest64 (.cons 42 .nil))).rest == .cons 42 .nil
 #guard splitTag4Check 0xE7 (splitTag4 0xE7) && splitTag4 0xE7 == { q := 14, r := 7 }
 #guard splitTag2Check 0xC5 (splitTag2 0xC5) && splitTag2 0xC5 == { q := 3, r := 5 }
 #guard splitByte8Check 0xAB (splitByte8 0xAB) && splitByte8 0xAB == { q := 21, r := 3 }

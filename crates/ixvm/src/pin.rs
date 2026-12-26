@@ -63,9 +63,75 @@ pub const CONST_FOLD_FUEL_SLACK: u128 = 1024;
 /// enabled, matching `InlineFuseDriverBridge.u32SpecDepth = 16`.
 pub const U32_SPEC_DEPTH: u64 = 16;
 
+/// A 64-byte (512-bit) `B2M16` digest formatted as 128 lowercase hex characters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Digest64(pub [u8; 64]);
+
+impl Digest64 {
+  /// Parse a 128-character ASCII hexadecimal digest.
+  pub fn from_hex(s: &str) -> Result<Self, String> {
+    if s.len() != 128 {
+      return Err(format!("expected 128 hex characters, got {}", s.len()));
+    }
+    let bytes = s.as_bytes();
+    let hex_val = |b: u8| -> Result<u8, String> {
+      match b {
+        b'0'..=b'9' => Ok(b - b'0'),
+        b'a'..=b'f' => Ok(b - b'a' + 10),
+        b'A'..=b'F' => Ok(b - b'A' + 10),
+        _ => Err(format!("invalid hex byte 0x{b:02x}")),
+      }
+    };
+    let mut out = [0u8; 64];
+    for i in 0..64 {
+      let hi = hex_val(bytes[2 * i])?;
+      let lo = hex_val(bytes[2 * i + 1])?;
+      out[i] = (hi << 4) | lo;
+    }
+    Ok(Self(out))
+  }
+}
+
+impl std::fmt::Display for Digest64 {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    for b in self.0 {
+      write!(f, "{b:02x}")?;
+    }
+    Ok(())
+  }
+}
+
+/// Either a 32-byte BLAKE3 digest (64 hex chars, used by v0.5 frontend pins)
+/// or a 64-byte `B2M16` digest (128 hex chars, used by v0.6 IxVM-C pins).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HashDigest {
+  D32(Digest),
+  D64(Digest64),
+}
+
+impl HashDigest {
+  fn from_hex(s: &str) -> Result<Self, String> {
+    match s.len() {
+      64 => Digest::from_hex(s).map(Self::D32).map_err(|e| e.to_string()),
+      128 => Digest64::from_hex(s).map(Self::D64),
+      n => Err(format!("expected 64 or 128 hex characters, got {n}")),
+    }
+  }
+}
+
+impl std::fmt::Display for HashDigest {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Self::D32(d) => write!(f, "{d}"),
+      Self::D64(d) => write!(f, "{d}"),
+    }
+  }
+}
+
 /// Canonical count of audited certified bindings pinned in
-/// `tools/ixvm-c.certified-bindings.json` (Wave 18 Finding 47).
-pub const CANONICAL_IXVM_ALLOWLIST_COUNT: u64 = 31;
+/// `tools/ixvm-c.certified-bindings.json` (Ix 0.6.0 native 64-byte `B2M16`,
+/// 27 non-BLAKE3 primitives).
+pub const CANONICAL_IXVM_ALLOWLIST_COUNT: u64 = 27;
 
 /// Canonical count of audited certified bindings pinned in
 /// `tools/frontend.certified-bindings.json` (`blake3.hash_words` +
@@ -82,44 +148,44 @@ pub fn canonical_frontend_allowlist_blake3() -> Digest {
   Digest::of(EMBEDDED_FRONTEND_ALLOWLIST_BYTES)
 }
 
-/// Fallback canonical BLAKE3 digest of `tools/ixvm-c.certified-bindings.json`
-/// (Wave 18 Finding 47).
+/// Fallback canonical 64-byte `B2M16` digest of
+/// `tools/ixvm-c.certified-bindings.json` (Ix 0.6.0 native `B2M16` cutover).
 pub const CANONICAL_IXVM_ALLOWLIST_BLAKE3: &str =
-  "8ad0a4a86c23d60de835372e92254b1709b7b37abaf60ec2e3006dd4e0fcd7d8";
+  "9ee964b902832bef7e0b2ce87192ad3180bfae72405a5ad89bf7429d6a2f9623daf11a476b4720cbebea8ac286952db05356d1575461e4302ca2a0d17216d880";
 
-/// Fallback canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify`
-/// (Wave 18 Finding 47).
+/// Fallback canonical 64-byte `B2M16` content-addressed Ixon hash of
+/// `IxCCAiur.IxVM.verify` (Ix 0.6.0 native `B2M16` cutover).
 pub const CANONICAL_IXVM_ROOT_ADDRESS: &str =
-  "237fc55d4c5805604ad98f2fef7e3f985479992e6a2200601efda389770ecfa0";
+  "a7b27dad60aa175288c00a233286de2d46cb9c0c9ae7fcfc5b80de0de9147397c69669b822af50c1c7b6dfa23f99284148e3bbfd580ac18ac72466607a7d553d";
 
 /// Committed `tools/ixvm-c.pin.json` embedded at compile time so Stage 2 key
 /// rotation updates `tools/ixvm-c.pin.json` and auto-syncs `pin.rs`.
 pub const EMBEDDED_IXVM_C_PIN_JSON: &str =
   include_str!("../../../tools/ixvm-c.pin.json");
 
-fn embedded_pin_digest_field(key: &str, fallback: &str) -> Digest {
+fn embedded_pin_digest64_field(key: &str, fallback: &str) -> Digest64 {
   serde_json::from_str::<serde_json::Value>(EMBEDDED_IXVM_C_PIN_JSON)
     .ok()
     .and_then(|v| v.get(key)?.as_str().map(str::to_owned))
-    .and_then(|hex| Digest::from_hex(&hex).ok())
+    .and_then(|hex| Digest64::from_hex(&hex).ok())
     .unwrap_or_else(|| {
-      Digest::from_hex(fallback)
-        .expect("canonical fallback digest is valid 64-hex")
+      Digest64::from_hex(fallback)
+        .expect("canonical fallback digest is valid 128-hex")
     })
 }
 
-/// Canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify`, derived
-/// from [`EMBEDDED_IXVM_C_PIN_JSON`] with fallback to
-/// [`CANONICAL_IXVM_ROOT_ADDRESS`].
-pub fn canonical_ixvm_root_address() -> Digest {
-  embedded_pin_digest_field("root_address", CANONICAL_IXVM_ROOT_ADDRESS)
+/// Canonical 64-byte `B2M16` content-addressed Ixon hash of
+/// `IxCCAiur.IxVM.verify`, derived from [`EMBEDDED_IXVM_C_PIN_JSON`] with
+/// fallback to [`CANONICAL_IXVM_ROOT_ADDRESS`].
+pub fn canonical_ixvm_root_address() -> Digest64 {
+  embedded_pin_digest64_field("root_address", CANONICAL_IXVM_ROOT_ADDRESS)
 }
 
-/// Canonical BLAKE3 digest of `tools/ixvm-c.certified-bindings.json`, derived
-/// from [`EMBEDDED_IXVM_C_PIN_JSON`] with fallback to
+/// Canonical 64-byte `B2M16` digest of `tools/ixvm-c.certified-bindings.json`,
+/// derived from [`EMBEDDED_IXVM_C_PIN_JSON`] with fallback to
 /// [`CANONICAL_IXVM_ALLOWLIST_BLAKE3`].
-pub fn canonical_ixvm_allowlist_blake3() -> Digest {
-  embedded_pin_digest_field(
+pub fn canonical_ixvm_allowlist_blake3() -> Digest64 {
+  embedded_pin_digest64_field(
     "certified_bindings_allowlist_blake3",
     CANONICAL_IXVM_ALLOWLIST_BLAKE3,
   )
@@ -392,6 +458,20 @@ fn opt_digest_field(
   }
 }
 
+fn opt_hash_digest_field(
+  pin: &serde_json::Value,
+  pin_label: &str,
+  key: &str,
+) -> Result<Option<HashDigest>, String> {
+  match pin.get(key) {
+    None | Some(serde_json::Value::Null) => Ok(None),
+    Some(serde_json::Value::String(s)) => HashDigest::from_hex(s)
+      .map(Some)
+      .map_err(|e| format!("pin {pin_label}: {key}: {e}")),
+    Some(_) => Err(format!("pin {pin_label}: invalid digest field {key}")),
+  }
+}
+
 fn is_unit_io_output(output: &Option<IoType>) -> bool {
   match output {
     None => true,
@@ -562,11 +642,14 @@ pub fn check_pin_bytes_with_policy(
   let program_pin = pinned("program_blake3")?;
   let vk_pin = opt_digest_field(&pin, pin_label, "vk_blake3")?;
   let entry_index = opt_u64_field(&pin, pin_label, "entry_index")?;
-  let root_address = opt_digest_field(&pin, pin_label, "root_address")?;
+  let root_address = opt_hash_digest_field(&pin, pin_label, "root_address")?;
   let certified_bindings_allowlist_count =
     opt_u64_field(&pin, pin_label, "certified_bindings_allowlist_count")?;
-  let certified_bindings_allowlist_blake3 =
-    opt_digest_field(&pin, pin_label, "certified_bindings_allowlist_blake3")?;
+  let certified_bindings_allowlist_blake3 = opt_hash_digest_field(
+    &pin,
+    pin_label,
+    "certified_bindings_allowlist_blake3",
+  )?;
   let certified_build = opt_bool_field(&pin, pin_label, "certified_build")?;
   let certified_artifact =
     opt_bool_field(&pin, pin_label, "certified_artifact")?;
@@ -789,9 +872,9 @@ pub fn check_pin_bytes_with_policy(
       require_unfused,
     ) = match policy {
       PinPolicy::CertifiedIxvm => (
-        canonical_ixvm_root_address(),
+        HashDigest::D64(canonical_ixvm_root_address()),
         CANONICAL_IXVM_ALLOWLIST_COUNT,
-        canonical_ixvm_allowlist_blake3(),
+        HashDigest::D64(canonical_ixvm_allowlist_blake3()),
         "canonical IxVM verify root",
         false,
       ),
@@ -800,9 +883,9 @@ pub fn check_pin_bytes_with_policy(
         expected_allowlist_blake3,
         expected_allowlist_count,
       } => (
-        expected_root_address,
+        HashDigest::D32(expected_root_address),
         expected_allowlist_count,
-        expected_allowlist_blake3,
+        HashDigest::D32(expected_allowlist_blake3),
         "pinned certified frontend root",
         true,
       ),
@@ -2394,7 +2477,7 @@ mod tests {
     let pkg_bytes = Package { program: prog.clone(), trace: None }.encode();
     let digest = Digest::of(&pkg_bytes);
     let base = make_certified_pin(&pkg_bytes, &prog, "IxVM::verify_claim");
-    let tampered = "ee".repeat(32);
+    let tampered = "ee".repeat(64);
 
     // Omitted, null, and tampered values fail closed under CertifiedIxvm
     // and are allowed only under explicit AllowUncertified opt-in.
@@ -2474,19 +2557,28 @@ mod tests {
         "certified_bindings_allowlist_count",
       ),
       (
-        "tampered certified_bindings_allowlist_count=30",
+        "tampered certified_bindings_allowlist_count=26",
         {
           let mut v = base.clone();
-          v["certified_bindings_allowlist_count"] = json!(30u64);
+          v["certified_bindings_allowlist_count"] = json!(26u64);
           v
         },
         "certified_bindings_allowlist_count",
       ),
       (
-        "tampered certified_bindings_allowlist_count=32",
+        "tampered certified_bindings_allowlist_count=28",
         {
           let mut v = base.clone();
-          v["certified_bindings_allowlist_count"] = json!(32u64);
+          v["certified_bindings_allowlist_count"] = json!(28u64);
+          v
+        },
+        "certified_bindings_allowlist_count",
+      ),
+      (
+        "tampered certified_bindings_allowlist_count=31",
+        {
+          let mut v = base.clone();
+          v["certified_bindings_allowlist_count"] = json!(31u64);
           v
         },
         "certified_bindings_allowlist_count",
@@ -2630,6 +2722,144 @@ mod tests {
     }
   }
 
+  /// Minimal pure-Rust RFC 7693 `BLAKE2b-512` + `B2M16` test oracle matching
+  /// `IxCC.Crypto.B2M16.root` without adding any `Cargo.toml`/`Cargo.lock`
+  /// dependency to `crates/ixvm`.
+  fn b2m16_hash(bytes: &[u8]) -> Digest64 {
+    const IV: [u64; 8] = [
+      0x6a09e667f3bcc908,
+      0xbb67ae8584caa73b,
+      0x3c6ef372fe94f82b,
+      0xa54ff53a5f1d36f1,
+      0x510e527fade682d1,
+      0x9b05688c2b3e6c1f,
+      0x1f83d9abfb41bd6b,
+      0x5be0cd19137e2179,
+    ];
+    const SIGMA: [[usize; 16]; 10] = [
+      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3],
+      [11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4],
+      [7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8],
+      [9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13],
+      [2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9],
+      [12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11],
+      [13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10],
+      [6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5],
+      [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0],
+    ];
+    fn g(v: &mut [u64; 16], a: usize, b: usize, c: usize, d: usize, x: u64, y: u64) {
+      v[a] = v[a].wrapping_add(v[b]).wrapping_add(x);
+      v[d] = (v[d] ^ v[a]).rotate_right(32);
+      v[c] = v[c].wrapping_add(v[d]);
+      v[b] = (v[b] ^ v[c]).rotate_right(24);
+      v[a] = v[a].wrapping_add(v[b]).wrapping_add(y);
+      v[d] = (v[d] ^ v[a]).rotate_right(16);
+      v[c] = v[c].wrapping_add(v[d]);
+      v[b] = (v[b] ^ v[c]).rotate_right(63);
+    }
+    fn compress(h: [u64; 8], m: [u64; 16], t_lo: u64, t_hi: u64, last: bool) -> [u64; 8] {
+      let mut v = [
+        h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7],
+        IV[0], IV[1], IV[2], IV[3],
+        IV[4] ^ t_lo, IV[5] ^ t_hi,
+        IV[6] ^ if last { u64::MAX } else { 0 }, IV[7],
+      ];
+      for r in 0..12 {
+        let s = &SIGMA[r % 10];
+        g(&mut v, 0, 4, 8, 12, m[s[0]], m[s[1]]);
+        g(&mut v, 1, 5, 9, 13, m[s[2]], m[s[3]]);
+        g(&mut v, 2, 6, 10, 14, m[s[4]], m[s[5]]);
+        g(&mut v, 3, 7, 11, 15, m[s[6]], m[s[7]]);
+        g(&mut v, 0, 5, 10, 15, m[s[8]], m[s[9]]);
+        g(&mut v, 1, 6, 11, 12, m[s[10]], m[s[11]]);
+        g(&mut v, 2, 7, 8, 13, m[s[12]], m[s[13]]);
+        g(&mut v, 3, 4, 9, 14, m[s[14]], m[s[15]]);
+      }
+      let mut out = [0u64; 8];
+      for i in 0..8 {
+        out[i] = h[i] ^ v[i] ^ v[i + 8];
+      }
+      out
+    }
+    fn le_u64(src: &[u8], off: usize) -> u64 {
+      let mut buf = [0u8; 8];
+      for i in 0..8 {
+        if off + i < src.len() {
+          buf[i] = src[off + i];
+        }
+      }
+      u64::from_le_bytes(buf)
+    }
+    fn init_state(salt: [u8; 16], personal: [u8; 16]) -> [u64; 8] {
+      let mut h = IV;
+      h[0] ^= 0x01010040u64;
+      h[4] ^= le_u64(&salt, 0);
+      h[5] ^= le_u64(&salt, 8);
+      h[6] ^= le_u64(&personal, 0);
+      h[7] ^= le_u64(&personal, 8);
+      h
+    }
+    fn hash_sp(salt: [u8; 16], personal: [u8; 16], data: &[u8]) -> [u64; 8] {
+      let mut h = init_state(salt, personal);
+      if data.is_empty() {
+        return compress(h, [0u64; 16], 0, 0, true);
+      }
+      let n_full = (data.len() - 1) / 128;
+      let mut t: u128 = 0;
+      for blk in 0..n_full {
+        t += 128;
+        let mut m = [0u64; 16];
+        for i in 0..16 {
+          m[i] = le_u64(data, blk * 128 + i * 8);
+        }
+        h = compress(h, m, t as u64, (t >> 64) as u64, false);
+      }
+      let rem = data.len() - n_full * 128;
+      t += rem as u128;
+      let mut m = [0u64; 16];
+      for i in 0..16 {
+        m[i] = le_u64(data, n_full * 128 + i * 8);
+      }
+      compress(h, m, t as u64, (t >> 64) as u64, true)
+    }
+    fn hash_subtree(bytes: &[u8], start: usize, count: usize, is_root: bool) -> [u64; 8] {
+      const CHUNK: usize = 16384;
+      const LEAF_P: [u8; 16] = *b"ix/b2m/leaf/v1\0\0";
+      const NODE_P: [u8; 16] = *b"ix/b2m/node/v1\0\0";
+      if count <= 1 {
+        let off = start * CHUNK;
+        let end = (off + CHUNK).min(bytes.len());
+        let chunk = if off < bytes.len() { &bytes[off..end] } else { &[] };
+        let mut salt = [0u8; 16];
+        salt[0..8].copy_from_slice(&(start as u64).to_le_bytes());
+        salt[8..12].copy_from_slice(&(chunk.len() as u32).to_le_bytes());
+        salt[12..16].copy_from_slice(&(u32::from(is_root)).to_le_bytes());
+        hash_sp(salt, LEAF_P, chunk)
+      } else {
+        let mut split = 1usize;
+        while split * 2 < count {
+          split *= 2;
+        }
+        let l = hash_subtree(bytes, start, split, false);
+        let r = hash_subtree(bytes, start + split, count - split, false);
+        let mut salt = [0u8; 16];
+        salt[0..4].copy_from_slice(&(u32::from(is_root)).to_le_bytes());
+        let mut m = [0u64; 16];
+        m[0..8].copy_from_slice(&l);
+        m[8..16].copy_from_slice(&r);
+        compress(init_state(salt, NODE_P), m, 128, 0, true)
+      }
+    }
+    let n = if bytes.is_empty() { 1 } else { bytes.len().div_ceil(16384) };
+    let ws = hash_subtree(bytes, 0, n, true);
+    let mut out = [0u8; 64];
+    for (i, w) in ws.iter().enumerate() {
+      out[i * 8..(i + 1) * 8].copy_from_slice(&w.to_le_bytes());
+    }
+    Digest64(out)
+  }
+
   #[test]
   fn committed_ixvm_c_allowlist_and_pin_match_canonical_f47_constants() {
     let allowlist_path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2637,16 +2867,16 @@ mod tests {
     let allowlist_bytes = std::fs::read(&allowlist_path).unwrap_or_else(|e| {
       panic!("failed to read {}: {e}", allowlist_path.display())
     });
-    let actual_digest = Digest::of(&allowlist_bytes);
+    let actual_digest = b2m16_hash(&allowlist_bytes);
     assert_eq!(
       actual_digest.to_string(),
       CANONICAL_IXVM_ALLOWLIST_BLAKE3,
-      "tools/ixvm-c.certified-bindings.json BLAKE3 diverged from CANONICAL_IXVM_ALLOWLIST_BLAKE3"
+      "tools/ixvm-c.certified-bindings.json B2M16 diverged from CANONICAL_IXVM_ALLOWLIST_BLAKE3"
     );
     assert_eq!(
       actual_digest,
       canonical_ixvm_allowlist_blake3(),
-      "tools/ixvm-c.certified-bindings.json BLAKE3 diverged from canonical_ixvm_allowlist_blake3()"
+      "tools/ixvm-c.certified-bindings.json B2M16 diverged from canonical_ixvm_allowlist_blake3()"
     );
     let allowlist_json: serde_json::Value =
       serde_json::from_slice(&allowlist_bytes).unwrap();

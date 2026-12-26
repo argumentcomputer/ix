@@ -68,7 +68,10 @@ attribute [circuit_inline]
   IxCCAiur.IxVM.Wire.skipBytes4
   IxCCAiur.IxVM.Wire.skipAddrBytes
   IxCCAiur.IxVM.Wire.skipAddrsN
+  IxCCAiur.IxVM.Wire.skipAddr64Bytes
+  IxCCAiur.IxVM.Wire.skipAddrs64N
   IxCCAiur.IxVM.Wire.parseOptAddrWords
+  IxCCAiur.IxVM.Wire.parseOptAddr64
   IxCCAiur.IxVM.Wire.ioReadChannelWords
   IxCCAiur.IxVM.Wire.ioReadTagWords
   IxCCAiur.IxVM.Wire.ioReadAuthChannel
@@ -163,18 +166,31 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.verifyBindingStore
   IxCCAiur.IxVM.verifyContainsStore
   IxCCAiur.IxVM.verifyRevealStore
-  IxCCAiur.IxVM.blake3PureBytes
-  IxCCAiur.IxVM.blake3PureWords
-  IxCCAiur.IxVM.hashLeaf33Pure
-  IxCCAiur.IxVM.hashNode65Pure
+  IxCCAiur.IxVM.b2m16PureBytes
+  IxCCAiur.IxVM.b2m16PureAddr64
+  IxCCAiur.IxVM.addr64OfDigest64Words
+  IxCCAiur.IxVM.hashLeaf65Pure
+  IxCCAiur.IxVM.hashNode129Pure
+  IxCCAiur.IxVM.B2M16Linear.round64Nat
+  IxCCAiur.IxVM.B2M16Linear.compress64Nat
+  IxCCAiur.IxVM.B2M16Linear.b2m16LinearByteListWords
+  IxCCAiur.IxVM.B2M16Linear.xorByte
+  IxCCAiur.IxVM.B2M16Linear.xor32
+  IxCCAiur.IxVM.B2M16Linear.add64_32
+  IxCCAiur.IxVM.B2M16Linear.mix64_32
+  IxCCAiur.IxVM.B2M16Linear.round64Col32
+  IxCCAiur.IxVM.B2M16Linear.round64Diag32
+  IxCCAiur.IxVM.B2M16Linear.round64Nat32
+  IxCCAiur.IxVM.B2M16Linear.compress64Nat32
+  IxCCAiur.IxVM.B2M16Linear.b2m16LinearByteListAddr64
   IxCCAiur.IxVM.Store.readAuth
   IxCCAiur.IxVM.parseATreeBodyPure
   IxCCAiur.IxVM.loadAssumptionTreeStore
   IxCCAiur.IxVM.loadRoleTableStore
   IxCCAiur.IxVM.collectStoreFuel
   IxCCAiur.IxVM.collectOwnedSetEnvStoreFuel
-  IxCCAiur.IxVM.blobTrieOfList
-  IxCCAiur.IxVM.addrNatTrieOfList
+  IxCCAiur.IxVM.keyBlobTrieOfList
+  IxCCAiur.IxVM.keyNatTrieOfList
   IxCCAiur.IxVM.loadBlobsStore
   IxCCAiur.IxVM.loadOneEvConstStore
   IxCCAiur.IxVM.loadEvProofsStore
@@ -201,6 +217,7 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.Wire.parseClaimHeader
   IxCCAiur.IxVM.Wire.finishClaimHeader
   IxCCAiur.IxVM.Wire.parseAddrWords
+  IxCCAiur.IxVM.Wire.parseAddr64
   IxCCAiur.IxVM.Wire.parseTagN0
   IxCCAiur.IxVM.Wire.parseTagN2
   IxCCAiur.IxVM.Wire.parseTagN4
@@ -211,6 +228,10 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.Wire.digestWordsToByteList
   IxCCAiur.IxVM.Wire.digestWordsEq
   IxCCAiur.IxVM.Wire.digestWordsInList
+  IxCCAiur.IxVM.Wire.prependAddr64
+  IxCCAiur.IxVM.Wire.addr64ToByteList
+  IxCCAiur.IxVM.Wire.addr64Eq
+  IxCCAiur.IxVM.Wire.addr64InList
   IxCCAiur.IxVM.IxonWire.prependTagN0
   IxCCAiur.IxVM.IxonWire.prependTagN4
   IxCCAiur.IxVM.IxonWire.quadOfCrumb
@@ -315,6 +336,7 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.IxonWire.annotateWExprSlotColdFuel
   IxCCAiur.IxVM.Wire.prependWordLEU8
   IxCCAiur.IxVM.Wire.addressOfDigestWordsDirect
+  IxCCAiur.IxVM.Wire.addressOfAddr64Direct
   IxCCAiur.IxVM.IxonWire.keyOfAddr
   IxCCAiur.IxVM.IxonWire.annotShareVariants
   IxCCAiur.IxVM.IxonWire.buildShareSlotTreeAux
@@ -332,6 +354,8 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.IxonWire.serWBinderBlocks
   IxCCAiur.IxVM.ClaimVerify.checkEvalEnvPair
   IxCCAiur.IxVM.ClaimVerify.runCertifiedKernelTrie
+  IxCCAiur.IxVM.ClaimVerify.roleEqnsSpecLo?
+  IxCCAiur.IxVM.ClaimVerify.roleEqnsSpecHi?
   IxCCAiur.IxVM.ClaimVerify.roleEqnsSpec?
   IxCCAiur.IxVM.ClaimVerify.checkRoleEquationsStrictFO
   IxCCAiur.IxVM.ClaimVerify.checkBindingRoleShapesFO
@@ -580,12 +604,6 @@ attribute [circuit_intrinsic "ixvm.io.read_auth_claim"]
 attribute [circuit_intrinsic "ixvm.io.read_auth_channel"]
   IxCCAiur.IxVM.Wire.ioReadAuthChannel9
 
-attribute [circuit_intrinsic "blake3.hash"]
-  IxCCAiur.IxVM.blake3PureBytes
-
-attribute [circuit_intrinsic "blake3.hash_words"]
-  IxCCAiur.IxVM.blake3PureWords
-
 attribute [circuit_intrinsic "ixvm.bytes.digest_words_eq"]
   IxCCAiur.IxVM.Wire.digestWordsEq
 
@@ -594,12 +612,6 @@ attribute [circuit_intrinsic "ixvm.bytes.digest_to_stream"]
 
 attribute [circuit_intrinsic "ixvm.bytes.prepend_digest"]
   IxCCAiur.IxVM.Wire.prependDigestWords
-
-attribute [circuit_intrinsic "blake3.hash_leaf33"]
-  IxCCAiur.IxVM.hashLeaf33Pure
-
-attribute [circuit_intrinsic "blake3.hash_node65"]
-  IxCCAiur.IxVM.hashNode65Pure
 
 attribute [circuit_intrinsic "ixvm.bytes.byte_crumbs4"]
   Ix.Kernel.byteCrumbs4
@@ -864,6 +876,7 @@ attribute [circuit_group "ixvm_wire"]
   IxCCAiur.IxVM.Wire.parseClaimHeader
   IxCCAiur.IxVM.Wire.finishClaimHeader
   IxCCAiur.IxVM.Wire.parseAddrWords
+  IxCCAiur.IxVM.Wire.parseAddr64
   IxCCAiur.IxVM.Wire.skipBytesN
   IxCCAiur.IxVM.Wire.parseBytesN
   IxCCAiur.IxVM.Wire.parseTagN0
@@ -874,6 +887,10 @@ attribute [circuit_group "ixvm_wire"]
   IxCCAiur.IxVM.Wire.digestWordsToByteList
   IxCCAiur.IxVM.Wire.digestWordsEq
   IxCCAiur.IxVM.Wire.digestWordsInList
+  IxCCAiur.IxVM.Wire.prependAddr64
+  IxCCAiur.IxVM.Wire.addr64ToByteList
+  IxCCAiur.IxVM.Wire.addr64Eq
+  IxCCAiur.IxVM.Wire.addr64InList
 
 attribute [circuit_group "ixvm_trie"]
   IxCCAiur.IxVM.IxonWire.quadOfCrumb
@@ -931,8 +948,26 @@ attribute [circuit_group "ixvm_trie"]
   IxCCAiur.IxVM.ClaimVerify.recsTrieLookupAux
   IxCCAiur.IxVM.ClaimVerify.recsTrieCons
   IxCCAiur.IxVM.ClaimVerify.recsTrieConsAux
-  IxCCAiur.IxVM.blobTrieOfList
-  IxCCAiur.IxVM.addrNatTrieOfList
+  IxCCAiur.IxVM.keyBlobTrieOfList
+  IxCCAiur.IxVM.keyNatTrieOfList
+  IxCCAiur.IxVM.IxonWire.mkKeyRadixKey
+  IxCCAiur.IxVM.IxonWire.keyRadixQuadAtRem
+  IxCCAiur.IxVM.IxonWire.keyNatPick
+  IxCCAiur.IxVM.IxonWire.keyNatLookupAux
+  IxCCAiur.IxVM.IxonWire.keyNatLookupLeaf
+  IxCCAiur.IxVM.IxonWire.keyNatLookup
+  IxCCAiur.IxVM.IxonWire.keyNatSplitLeaf
+  IxCCAiur.IxVM.IxonWire.keyNatInsertLeaf
+  IxCCAiur.IxVM.IxonWire.keyNatInsertAux
+  IxCCAiur.IxVM.IxonWire.keyNatInsert
+  IxCCAiur.IxVM.IxonWire.keyBlobTriePick
+  IxCCAiur.IxVM.IxonWire.keyBlobTrieLookup
+  IxCCAiur.IxVM.IxonWire.keyBlobTrieLookupAux
+  IxCCAiur.IxVM.IxonWire.keyBlobTrieLookupLeaf
+  IxCCAiur.IxVM.IxonWire.keyBlobTrieInsert
+  IxCCAiur.IxVM.IxonWire.keyBlobTrieSplitLeaf
+  IxCCAiur.IxVM.IxonWire.keyBlobTrieInsertLeaf
+  IxCCAiur.IxVM.IxonWire.keyBlobTrieInsertAux
 
 attribute [circuit_group "ixvm_skip"]
   IxCCAiur.IxVM.IxonWire.skipTagN0ListCountAux
@@ -1019,7 +1054,11 @@ attribute [circuit_group "ixvm_ixon_ser"]
 
 attribute [circuit_group "ixvm_atree"]
   IxCCAiur.IxVM.Store.readAuth
-  IxCCAiur.IxVM.blake3PureBytes
+  IxCCAiur.IxVM.b2m16PureBytes
+  IxCCAiur.IxVM.b2m16PureAddr64
+  IxCCAiur.IxVM.addr64OfDigest64Words
+  IxCCAiur.IxVM.hashLeaf65Pure
+  IxCCAiur.IxVM.hashNode129Pure
   IxCCAiur.IxVM.parseATreeBodyPure
   IxCCAiur.IxVM.loadAssumptionTreeStore
   IxCCAiur.IxVM.axiomsTreeOkStore

@@ -1312,11 +1312,32 @@ private def produceDictSpecCert (B : Anf.Specialize.Budgets) (inv : Nat) (P : An
                 byPair := byPair.insert (f, g) (min oldCost cost, merged)
             | none =>
               byPair := byPair.insert (f, g) (cost, mask)
-  let ranked := byPair.toList.toArray.qsort fun a b =>
-    a.2.1 < b.2.1 || (a.2.1 == b.2.1 && a.1.2 < b.1.2)
+  -- Strictly prefer callees whose live external callers ALL pass a known closure in this phase
+  -- (top-down topological order) so `Anf.Specialize` redirects every caller of `g` to the same
+  -- `GKey.spec` in ONE invocation (`src.size ≤ s`), avoiding cross-invocation key collisions
+  -- where a callee specialized early from a shallow caller cannot later be shared by deeper
+  -- callers specialized in subsequent phases. Fall back to all candidates only if no callee
+  -- is fully ready (e.g., mutual recursion or partial-caller specialization).
+  let mut specCallers : Std.HashMap Anf.GlobalId Nat := {}
+  for ((_, g), _) in byPair.toList do
+    specCallers := specCallers.insert g (specCallers[g]?.getD 0 + 1)
+  let readyList := byPair.toList.filter fun ((_, g), _) =>
+    specCallers[g]?.getD 0 ≥ extCallers.getD g 0
+  let chosenList := if readyList.isEmpty then byPair.toList else readyList
+  let ranked := chosenList.toArray.qsort fun a b =>
+    a.2.1 < b.2.1 || (a.2.1 == b.2.1 && (a.1.2 < b.1.2 || (a.1.2 == b.1.2 && a.1.1 < b.1.1)))
   let cap := min (max B.maxSpecs Anf.Specialize.maxCertDecisions) Anf.Specialize.maxCertDecisions
+  let capped :=
+    if ranked.size ≤ cap then ranked.toList
+    else
+      let pref := ranked.toList.take cap
+      match ranked[cap]? with
+      | some ((_, splitCallee), _) =>
+        let whole := pref.filter fun ((_, g), _) => g != splitCallee
+        if whole.isEmpty then pref else whole
+      | none => pref
   let decisions : List Anf.Specialize.Decision :=
-    (ranked.toList.take cap).map fun ((caller, callee), (_, mask)) => { caller, callee, mask }
+    capped.map fun ((caller, callee), (_, mask)) => { caller, callee, mask }
   return { inv, decisions }
 
 private def takeSpecStep (p : Anf.Shrink.Params) (P : Anf.Program) (sc : Anf.Specialize.Cert)
@@ -1365,11 +1386,22 @@ private def takeSpecStep (p : Anf.Shrink.Params) (P : Anf.Program) (sc : Anf.Spe
     match runOne sc.decisions with
     | some r => some r
     | none =>
-      let good := sc.decisions.filter fun d => (runOne [d]).isSome
+      -- Group decisions by `callee` so fallback filtering never splits a callee's callers
+      -- across two separate `Anf.Specialize.run` invocations (which would trigger a cross-
+      -- invocation `GKey.spec` collision on the second invocation).
+      let groups : List (List Anf.Specialize.Decision) := Id.run do
+        let mut byCallee : Std.HashMap Anf.GlobalId (List Anf.Specialize.Decision) := {}
+        let mut order : Array Anf.GlobalId := #[]
+        for d in sc.decisions do
+          if !byCallee.contains d.callee then order := order.push d.callee
+          byCallee := byCallee.insert d.callee ((byCallee[d.callee]?.getD []) ++ [d])
+        return order.toList.filterMap fun g => byCallee[g]?
+      let goodGroups := groups.filter fun grp => (runOne grp).isSome
+      let good := goodGroups.flatten
       match runOne good with
       | some r => some r
       | none =>
-        match binarySearchPrefix good runOne with
+        match binarySearchPrefix goodGroups (fun gs => runOne gs.flatten) with
         | some (_, r) => some r
         | none => none
 
@@ -2027,18 +2059,26 @@ def chipSummaryOf {moduleProg : Aiur.Modules.Program F}
     List (String × Nat × Nat × Nat) :=
   chipSummaryOfP compiled
 
+private def hexDigit32 (n : Nat) : Char :=
+  if n < 10 then Char.ofNat ('0'.toNat + n) else Char.ofNat ('a'.toNat + (n - 10))
+
+/-- Lowercase 64-char hexadecimal 32-byte BLAKE3 (`Blake3.Pure.hash`). -/
+def blake3Hex (bytes : ByteArray) : String :=
+  (Blake3.Pure.hash bytes).val.data.foldl (fun acc byte =>
+    acc.push (hexDigit32 (byte.toNat / 16)) |>.push (hexDigit32 (byte.toNat % 16))) ""
+
 /-- Result of a single compilation + trace export: carries chip stats, the
 serialized `.ixa` artifact (`IXAIURP\0` program package or `IXAIURX\0` execution
-package), its pure-Lean BLAKE3 digest, the program-only package (`none` trace)
+package), its pure-Lean 32-byte BLAKE3 hex digest, the program-only package (`none` trace)
 and digest for `PACKAGE.ixa.pin.json`, the artifact format version, and the
 effective optimizer `maxDegree`. -/
 structure Compiled where
   chips : List (String × Nat × Nat × Nat)
   kind : CompiledCert.ArtifactKind
   bytes : ByteArray
-  digest : Ixon.Address
+  digest : String
   programBytes : ByteArray := ByteArray.empty
-  programDigest : Ixon.Address := Ixon.Address.blake3Pure ByteArray.empty
+  programDigest : String := blake3Hex ByteArray.empty
   artifactFormatVersion : Nat := Aiur.Artifact.formatVersion
   chosenMaxDegree : Nat := 3
   groupCount : Nat := 0
@@ -2060,10 +2100,6 @@ structure Compiled where
   /-- Final grouping plan passed to `exportPreparedPlanWithEncoding` on certified builds,
   matching the `groups` argument of `Ix.Cert.ProgramBridge.buildFromExportPerChip`. -/
   groupPlan : List (String × List String) := []
-
-/-- Lowercase hexadecimal BLAKE3 (`Ixon.Address.blake3Pure`). -/
-def blake3Hex (bytes : ByteArray) : String :=
-  (Ixon.Address.blake3Pure bytes).toHex
 
 /-- JSON pin (`PACKAGE.ixa.pin.json`, format `"ixcc-aiur-pin/1"`) recording the
 closure/equations digests, roots, export index, entry, arguments, program-only
@@ -2088,9 +2124,9 @@ def pinJson (closure : ByteArray) (equations? : Option ByteArray) (roots : List 
     ("args", Lean.toJson args),
     ("artifact_format_version", c.artifactFormatVersion),
     ("program_bytes", c.programBytes.size),
-    ("program_blake3", c.programDigest.toHex),
+    ("program_blake3", c.programDigest),
     ("package_bytes", c.bytes.size),
-    ("package_blake3", c.digest.toHex),
+    ("package_blake3", c.digest),
     ("certified_build", certifiedBuild),
     ("certified_artifact", c.certifiedArtifact),
     ("const_fold", constFold),
@@ -2124,9 +2160,9 @@ def compilePackage (l : Linked)
     | .execution => Aiur.Artifact.execution execution modulus ZMod.val (some trace) args [] #[]
   return {
     chips, kind, bytes
-    digest := Ixon.Address.blake3Pure bytes
+    digest := blake3Hex bytes
     programBytes
-    programDigest := Ixon.Address.blake3Pure programBytes
+    programDigest := blake3Hex programBytes
     artifactFormatVersion := Aiur.Artifact.formatVersion
     chosenMaxDegree
     groupCount := groups.length
@@ -2368,8 +2404,8 @@ def demandAdviceJson (env : Ixon.V3.Env) (src : Src.Program) (P : Fir.Program)
     ("format", "ixcc-aiur-demand/1"),
     ("note", "prover-side advice: not part of the package, its digest or the verifying key"),
     ("entry", entry),
-    ("program_blake3", c.programDigest.toHex),
-    ("package_blake3", c.digest.toHex),
+    ("program_blake3", c.programDigest),
+    ("package_blake3", c.digest),
     ("probes", Lean.Json.arr (probes.map (demandProbeJson named src P finalFns)).toArray)]
 
 private def addToGroup (groups : List (String × List String)) (groupName chipName : String) :
@@ -6938,9 +6974,9 @@ def compileTypedPackage (l : TypedLinked)
     | .execution => Aiur.Artifact.execution execution modulus ZMod.val (some trace) args [] #[]
   return {
     chips, kind, bytes
-    digest := Ixon.Address.blake3Pure bytes
+    digest := blake3Hex bytes
     programBytes
-    programDigest := Ixon.Address.blake3Pure programBytes
+    programDigest := blake3Hex programBytes
     artifactFormatVersion := Aiur.Artifact.formatVersion
     chosenMaxDegree
     groupCount := finalGroups.length
@@ -7094,8 +7130,8 @@ def compileTypedPackageIO (l : TypedLinked)
     | .execution => Aiur.Artifact.execution execution modulus ZMod.val (some trace) args [] #[])
   let programBytes ← IO.ofExcept progTask.get
   let t5 ← IO.monoMsNow
-  let progDigestTask := Task.spawn fun _ => Ixon.Address.blake3Pure programBytes
-  let digest := Ixon.Address.blake3Pure bytes
+  let progDigestTask := Task.spawn fun _ => blake3Hex programBytes
+  let digest := blake3Hex bytes
   let programDigest := progDigestTask.get
   let t6 ← IO.monoMsNow
   IO.println s!"compile-pkg: exportExec={execMs}ms (wait={t2b - t2}ms), compileAndReplay={t2 - t0}ms, \
@@ -7460,8 +7496,8 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
       | .execution => Aiur.Artifact.execution execution modulus ZMod.val (some trace) args [] #[])
     let programBytes ← IO.ofExcept progTask.get
     let t5 ← IO.monoMsNow
-    let progDigestTask := Task.spawn fun _ => Ixon.Address.blake3Pure programBytes
-    let digest := Ixon.Address.blake3Pure bytes
+    let progDigestTask := Task.spawn fun _ => blake3Hex programBytes
+    let digest := blake3Hex bytes
     let programDigest := progDigestTask.get
     let t6 ← IO.monoMsNow
     IO.println s!"compile-pkg (certified): compileAndReplayCertified={t2 - t0}ms, exportExec={execMs}ms, \
@@ -7622,8 +7658,8 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
       | .execution => Aiur.Artifact.execution execution modulus ZMod.val (some trace) args [] #[])
     let programBytes ← IO.ofExcept progTask.get
     let t6 ← IO.monoMsNow
-    let progDigestTask := Task.spawn fun _ => Ixon.Address.blake3Pure programBytes
-    let digest := Ixon.Address.blake3Pure bytes
+    let progDigestTask := Task.spawn fun _ => blake3Hex programBytes
+    let digest := blake3Hex bytes
     let programDigest := progDigestTask.get
     let t7 ← IO.monoMsNow
     IO.println s!"compile-pkg (certified): specializeInline={t1 - t0}ms, compileUniform={t2 - t1}ms, \
@@ -7741,9 +7777,9 @@ def compileTypedForPrime (p : Nat) [Fact (Nat.Prime p)]
   let fmtVer := if isWide then Aiur.Artifact.wideFormatVersion else Aiur.Artifact.formatVersion
   return {
     chips, kind, bytes
-    digest := Ixon.Address.blake3Pure bytes
+    digest := blake3Hex bytes
     programBytes
-    programDigest := Ixon.Address.blake3Pure programBytes
+    programDigest := blake3Hex programBytes
     artifactFormatVersion := fmtVer
     chosenMaxDegree
     groupCount := finalGroups.length
@@ -8565,6 +8601,87 @@ def frontAutoCertified (bytes : ByteArray) (roots : List String := [])
     { env, hints := certHints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
   frontOfInput input noInlineAddrs opts
 
+private def buildMonoCtorWitness
+    (natCid? : Option Src.CId)
+    (indBuiltCtors : Std.HashMap Src.CId (List (Fir.CtorInfo × List Src.Term)))
+    (vNat : Fir.Var) :
+    Nat → Src.CId → Fir.Var → Option (Fir.Var × List (Fir.Var × Fir.Rhs) × Fir.Var)
+  | 0, _, _ => none
+  | fuel + 1, indCid, nv =>
+    if natCid? == some indCid then some (vNat, [], nv)
+    else
+      let cands :=
+        ((indBuiltCtors.getD indCid []).toArray.qsort fun a b => a.1.arity < b.1.arity).toList
+      cands.findSome? fun (ci, doms) => Id.run do
+        let mut binds : List (Fir.Var × Fir.Rhs) := []
+        let mut args : List Fir.Arg := []
+        let mut curV := nv
+        for dom in doms do
+          match PolyShapeInfer.termHeadConst? dom with
+          | some fInd =>
+            match buildMonoCtorWitness natCid? indBuiltCtors vNat fuel fInd curV with
+            | some (fv, fb, nv') =>
+              binds := binds ++ fb
+              args := args ++ [.var fv]
+              curV := nv'
+            | none => return none
+          | none => return none
+        let resV := curV
+        return some (resV, binds ++ [(resV, .ctor ci args)], curV + 1)
+
+/-- Augment a shape-inference-only seed function with dummy bindings for every unconstructed
+constructor of a live monomorphic inductive in `P` (e.g. `NatRedShape.{succ,pred}`,
+`IntCtorShape.{ofNat,negSucc}`, `Declaration.basisDecl`, `Derived.*`), preventing
+`PolyShapeInfer`'s `fillFast` from filling their dead `case`-arm fields with `.any` and
+polluting downstream monomorphic types (`Expr`, `Key`, `Level`). Zero TCB impact: the seed
+function is discarded and `Fir.Shape.check P certClean` certifies the result on unmodified `P`. -/
+private def appendUnbuiltMonoCtorSeeds (src : Src.Program) (P : Fir.Program)
+    (sfd : Fir.Fun) : Fir.Fun := Id.run do
+  let mut constructed : Std.HashSet Src.CId := {}
+  for (_, fd) in P.funList do
+    constructed := collectConstructedSrcCtorsCode fd.body constructed
+  let mut indBuiltCtors : Std.HashMap Src.CId (List (Fir.CtorInfo × List Src.Term)) := {}
+  let mut unbuiltMonoCtors : List (Fir.CtorInfo × Src.CId × List Src.Term) := []
+  for ce in P.ctors do
+    if let .src ctorCid := ce.key then
+      if let some (.ctor _ _ indCid _ params _ type) := src.decl? ctorCid then
+        if !PolyShapeInfer.isPolyIndOfSrc src indCid then
+          let doms := ctorRelevantFieldDoms params type
+          if doms.length == ce.arity then
+            if let some ci := Fir.CtorInfo.ofKey P.ctors (.src ctorCid) then
+              if constructed.contains ctorCid then
+                indBuiltCtors :=
+                  indBuiltCtors.insert indCid ((ci, doms) :: indBuiltCtors.getD indCid [])
+              else if ce.arity > 0 then
+                unbuiltMonoCtors := (ci, indCid, doms) :: unbuiltMonoCtors
+  let vNat : Fir.Var := sfd.vars
+  let mut curV : Fir.Var := sfd.vars + 1
+  let mut extraBinds : List (Fir.Var × Fir.Rhs) :=
+    [(vNat, .prim .natAdd [.var 0, .lit (.nat 1)])]
+  for (ci, indCid, doms) in unbuiltMonoCtors do
+    if !(indBuiltCtors.getD indCid []).isEmpty then
+      let mut binds : List (Fir.Var × Fir.Rhs) := []
+      let mut args : List Fir.Arg := []
+      let mut ok := true
+      for dom in doms do
+        match PolyShapeInfer.termHeadConst? dom with
+        | some fInd =>
+          match buildMonoCtorWitness src.known.nat indBuiltCtors vNat 4 fInd curV with
+          | some (fv, fb, nv') =>
+            binds := binds ++ fb
+            args := args ++ [.var fv]
+            curV := nv'
+          | none => ok := false
+        | none => ok := false
+      if ok then
+        let resV := curV
+        extraBinds := extraBinds ++ binds ++ [(resV, .ctor ci args)]
+        curV := curV + 1
+  if extraBinds.length ≤ 1 then
+    return sfd
+  let body' := extraBinds.foldr (init := sfd.body) fun (v, r) k => .bind v r k
+  return { sfd with body := body', vars := curV }
+
 /-- Build a temporary shape-inference-only augmented program `PAug` with a synthetic export
 wrapper constructing `VerifyParams` (`ByteList`, `DigestWords`, `List (DigestWords × ByteList)`,
 `List (DigestWords × Nat)`) and tail-calling `root(p, d0..d7)` so `PolyShapeInfer` infers
@@ -8602,12 +8719,13 @@ private def paramsSeedProgram? (env : Ixon.V3.Env) (src : Src.Program)
     .bind 9 (.ctor ciListCons [.var 7, .var 8]) <|
     .bind 10 (.ctor ciParamsMk [.var 2, .var 6, .var 6, .var 6, .var 6, .var 9, .var 6]) <|
     .tcall root (.var 10 :: List.replicate 8 u32Lit)
-  let seedFun : Fir.Fun :=
+  let seedFun0 : Fir.Fun :=
     { key := .const 0 []
       params := [(0, .tobj)]
       body := seedBody
       vars := 11
       joins := 0 }
+  let seedFun := appendUnbuiltMonoCtorSeeds src P seedFun0
   pure {
     P with
     funs := P.funs.insert seedFid seedFun
@@ -8650,14 +8768,27 @@ private def diagnoseParamsDesc (P : Fir.Program) (cert : Fir.Shape.ShapeCert)
     | some DParams =>
       let cStr := s!"D{dParams}.ctors={reprStr DParams.ctors}"
       match DParams.ctors.find? fun (_, fl) => fl.length == 7 with
-      | some (kParams, [.data dBytes, .data dBytesList, sBlobs, sRoles, sTrees, .data dTagsList, sAdvice]) =>
-        let rBytes := (inferByteListLayout? P cert dBytes).map fun d =>
-          s!"bytes(ok={ParamsEntry.checkByteListDesc P cert feat d},d={d.dataId},isPtr={TypedRep.dataIsPtr P cert feat d.dataId},fl={reprStr ((cert.data? d.dataId).map (·.ctors))})"
-        let rBL := (inferListLayout? P cert feat dBytesList).map fun (d, shBP) =>
-          s!"bytesList(d={d.dataId},shBP={reprStr shBP},fl={reprStr ((cert.data? d.dataId).map (·.ctors))})"
-        let rTL := (inferListLayout? P cert feat dTagsList).map fun (d, shTP) =>
-          s!"tagsList(d={d.dataId},shTP={reprStr shTP},fl={reprStr ((cert.data? d.dataId).map (·.ctors))})"
-        s!"{pStr}, {cStr}, kParams={reprStr kParams}, otherListShapes={reprStr [sBlobs, sRoles, sTrees, sAdvice]}, {rBytes.getD "bytes=none"}, {rBL.getD "bytesList=none"}, {rTL.getD "tagsList=none"}"
+      | some (kParams, [.data _dBytes, .data _dBytesList, _sBlobs, _sRoles, _sTrees, .data _dTagsList, _sAdvice]) =>
+        let matchDiag := match ParamsEntry.ParamsDesc.inferRaw? P cert root with
+          | none => "inferRaw=none"
+          | some desc =>
+            let m1 := ParamsEntry.checkByteListDesc P cert feat desc.bytes
+            let m2 := ParamsEntry.checkDigestDesc P cert feat desc.digest
+            let m3 := ParamsEntry.checkPairDesc P cert feat desc.bytesPair desc.digest.dataId
+              (ParamsEntry.dataShapeOk P cert feat desc.bytes.dataId)
+            let m4 := ParamsEntry.checkListDesc P cert feat desc.bytesList desc.bytesPair.dataId
+            let m5 := ParamsEntry.checkPairDesc P cert feat desc.tagsPair desc.digest.dataId
+              (ParamsEntry.u56ShapeOk P cert feat)
+            let m6 := ParamsEntry.checkListDesc P cert feat desc.tagsList desc.tagsPair.dataId
+            let m7 := ParamsEntry.checkParamsStructDesc P cert feat desc
+            let mVar := match P.fun? root with
+              | some fd => (fd.params.map Prod.fst).map fsh.var == fsh.params
+              | none => false
+            let blCtors := match cert.data? desc.bytesList.dataId with | some D => reprStr D.ctors | none => "none"
+            let tlCtors := match cert.data? desc.tagsList.dataId with | some D => reprStr D.ctors | none => "none"
+            let pReps := reprStr (fsh.params.map (TypedRep.repOf P cert feat))
+            s!"clauses=[b={m1},dig={m2},bp={m3},bl={m4},tp={m5},tl={m6},ps={m7},varEq={mVar}], feat=(w8={feat.usesW8},w16={feat.usesW16},w32={feat.usesW32},w64={feat.usesW64}), D{desc.bytesList.dataId}.ctors={blCtors}, D{desc.tagsList.dataId}.ctors={tlCtors}, paramReps={pReps}"
+        s!"{pStr}, {cStr}, kParams={reprStr kParams}, {matchDiag}"
       | _ => s!"{pStr}, {cStr}"
   | _ => pStr
 
@@ -8958,9 +9089,9 @@ def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) 
     ("args", Lean.toJson args),
     ("artifact_format_version", c.artifactFormatVersion),
     ("program_bytes", c.programBytes.size),
-    ("program_blake3", c.programDigest.toHex),
+    ("program_blake3", c.programDigest),
     ("package_bytes", c.bytes.size),
-    ("package_blake3", c.digest.toHex),
+    ("package_blake3", c.digest),
     ("vk_blake3", match vkBlake3? with
       | some h => .str h
       | none => .null),

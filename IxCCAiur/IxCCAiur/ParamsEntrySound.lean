@@ -80,7 +80,7 @@ open IxCC.AiurBackend.TypedBackward
 open IxCC.AiurBackend.WitnessIO
   (ByteStreamRel DataByteListDesc DataByteListRel IxVMIOWorld
    streamToDataByteListName streamToDataByteListBody
-   ixvmIo_read_byte_stream_sound ixvmIo_read_tag_sound streamToDataByteList_sound)
+   ixvmIo_read_byte_stream_sound ixvmIo_read_tag_sound ixvmIo_read_tag64_sound streamToDataByteList_sound)
 open IxCC.AiurBackend.FirPassCompose
   (FirChain typed_backward_sound_firChain_bounded)
 open IxCCAiur.IxVM.Wire (DigestWords)
@@ -732,8 +732,8 @@ def readKeyedTagsBody (desc : ParamsDesc) : Lower.Expr :=
         (.construct (dataName desc.tagsList.dataId) (some []) desc.tagsList.nilCtor [])),
      (.wildcard,
       letE "k" (callE (readDigestName desc) [vE "ch", vE "i"]) <|
-      letE "keyArr" (.hint (.array .field 32) (.tuple [vE "ch", vE "i"]) "ixvm.params.tagkey") <|
-      letE "tag" (callE "IxVMIO::read_tag" [vE "ch", vE "keyArr"]) <|
+      letE "keyArr" (.hint (.array .field 64) (.tuple [vE "ch", vE "i"]) "ixvm.params.tagkey") <|
+      letE "tag" (callE "IxVMIO::read_tag64" [vE "ch", vE "keyArr"]) <|
       letE "pair" (wrapStore desc.tagsPair.isPtr
         (.construct (dataName desc.tagsPair.dataId) (some []) desc.tagsPair.mkCtor
           [wrapStore desc.tagsPair.fstNeedsPtr (vE "k"),
@@ -2807,7 +2807,7 @@ private theorem read_keyed_tags_sound_N_core {world : World F} (hix : IxVMIOWorl
       simp only [letE, callE, vE, litE, addE, subE,
         qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
         List.map, qualifyName_readDigest, qualifyName_readKeyedTags] at evCons
-      have hqTag : qualifyName "IxVMIO::read_tag" = "IxVMIO::read_tag" := by decide
+      have hqTag : qualifyName "IxVMIO::read_tag64" = "IxVMIO::read_tag64" := by decide
       rw [hqTag] at evCons
       -- 1. `k := readDigest(ch, i)`
       obtain ⟨vk, h1, evK, b1⟩ := evalExprN_let_bind_inv evCons
@@ -2819,12 +2819,12 @@ private theorem read_keyed_tags_sound_N_core {world : World F} (hix : IxVMIOWorl
       obtain ⟨vKeyArr, h2, evKeyArr, b2⟩ := evalExprN_let_bind_inv b1
       have hh2 : h2 = h1 := evalExprN_hint_tuple2_var_heap evKeyArr
       subst h2
-      -- 3. `tag := IxVMIO::read_tag(ch, keyArr)`
+      -- 3. `tag := IxVMIO::read_tag64(ch, keyArr)`
       obtain ⟨vTag, h3, evTag, b3⟩ := evalExprN_let_bind_inv b2
       obtain ⟨_, _, _, hmA, hmB, _, eCh2, eKey, fcTag⟩ := evalExprN_call2_inv evTag
       obtain ⟨_, hhA⟩ := evalExprN_var_inv eCh2; subst hmA
       obtain ⟨_, hhB⟩ := evalExprN_var_inv eKey; subst hmB
-      obtain ⟨hh3, tagVal, hTagLt, rfl⟩ := ixvmIo_read_tag_sound hix fcTag.toEvalFn; subst h3
+      obtain ⟨hh3, tagVal, hTagLt, rfl⟩ := ixvmIo_read_tag64_sound hix fcTag.toEvalFn; subst h3
       -- 4. `pair := wrapStore ... (.construct ... [wrapStore ... k, wrapStore ... tag])`
       obtain ⟨vPair, h4, evPair, b4⟩ := evalExprN_let_bind_inv b3
       have hPair : Heap.Extends h1 h4 ∧ KeyedTagsPairRel desc h4 (k, tagVal) vPair := by

@@ -1107,25 +1107,25 @@ def PinnedArtifactManifest.checkRawPinJson (m : PinnedArtifactManifest) (j : Lea
   m.checkPinJson j &&
   (getOptStr "vk_blake3" == some m.vkDigestHex?)
 
-/-- Live rotated Stage 2 reference manifest matching every field of `tools/ixvm-c.pin.json`
-(`--preset ixvm --params-entry --certified-build --const-fold`, fused `inline_fuse = true`,
-`byte_list_elim = true`, `params_stream_entry = true`, `u32_d = 16`, 31 certified bindings,
-`inlined_fn_count = 2391`, `max_expand_depth = 5`, `row_cap = 2^39`,
+/-- Live rotated v0.6 (`B2M16`) reference manifest matching every field of `tools/ixvm-c.pin.json`
+(`--preset ixvm --params-entry --certified-build --stream-elim`, fused `inline_fuse = true`,
+`byte_list_elim = true`, `params_stream_entry = true`, `u32_d = 16`, 27 certified non-BLAKE3 bindings,
+`inlined_fn_count = 2335`, `max_expand_depth = 3`, `row_cap = 2^39`,
 `fuel_erase_min = 2^62 - 1 = 4611686018427387903`, `bind_slope = 63`, `bind_slack = 256`,
-`ptr_slope = 1`, `ptr_slack = 54`, `rom_depth_per_row = 66924`,
-`rom_depth = 36791858088640512 = 2^39 * 66924`, `vk_blake3 = null` bound via
+`ptr_slope = 1`, `ptr_slack = 54`, `rom_depth_per_row = 66100`,
+`rom_depth = 36338859297996800 = 2^39 * 66100`, `vk_blake3 = null` bound via
 `tools/formal-aiur.keys`). -/
 def s6PureVerifyCertManifest : PinnedArtifactManifest := {
   entry := "IxVM::verify_claim"
   roots := ["IxCCAiur.IxVM.verify"]
-  rootAddrHex := some "237fc55d4c5805604ad98f2fef7e3f985479992e6a2200601efda389770ecfa0"
-  closureDigestHex := "df3cefef240933f4348a3faf1cecd16b1a3064dcc4a6ef4dc6a77ae580412b44"
+  rootAddrHex := some "a7b27dad60aa175288c00a233286de2d46cb9c0c9ae7fcfc5b80de0de9147397c69669b822af50c1c7b6dfa23f99284148e3bbfd580ac18ac72466607a7d553d"
+  closureDigestHex := "fd998f9b0f701f2ce44d414b6b6a4df164d480748f0b2fc02b9350167d7541e8"
   equationsDigestHex := none
-  programDigestHex := "3b596a3655809d203ffd173dac4096ee2cf3544f133c0bc905e4179d97a777f4"
-  packageDigestHex := "1bce568f5a164a3fa97594805da2338182dcdeb508e17a495a786e5599d00fa2"
+  programDigestHex := "a3041edd2b4424e053f3e51649f966f7db3a5003f8dc0b2545febf5c124f8df5"
+  packageDigestHex := "4cad49d9c7234a9ce35e3e8882714a54c9ce530541488b9b69ef16143820002a"
   chosenMaxDegree := 4
-  inlinedFnCount := 2391
-  maxExpandDepth := 5
+  inlinedFnCount := 2335
+  maxExpandDepth := 3
   fuelEraseMin := 4611686018427387903
   certifiedBuild := true
   certifiedArtifact := true
@@ -1138,14 +1138,14 @@ def s6PureVerifyCertManifest : PinnedArtifactManifest := {
   staticHfuelOk? := some true
   ptrSlope? := some 1
   ptrSlack? := some 54
-  romDepth? := some 36791858088640512
-  romDepthPerRow? := some 66924
+  romDepth? := some 36338859297996800
+  romDepthPerRow? := some 66100
   u32D? := some 16
-  certifiedBindingsAllowlistCount? := some 31
+  certifiedBindingsAllowlistCount? := some 27
   certifiedBindingsAllowlistDigestHex? :=
-    some "8ad0a4a86c23d60de835372e92254b1709b7b37abaf60ec2e3006dd4e0fcd7d8"
-  programBytes? := some 9357831
-  packageBytes? := some 21159304
+    some "9ee964b902832bef7e0b2ce87192ad3180bfae72405a5ad89bf7429d6a2f9623daf11a476b4720cbebea8ac286952db05356d1575461e4302ca2a0d17216d880"
+  programBytes? := some 8651183
+  packageBytes? := some 19035669
   vectorized? := some false
   vkDigestHex? := none
 }
@@ -1157,8 +1157,8 @@ theorem s6PureVerifyCertManifest_fuelCap_ok :
   decide
 
 /-- The live reference manifest's pinned parameters (`inlineFuse = true`, `rowCap = 2^39`,
-`fuelEraseMin = 2^62 - 1`, `inlinedFnCount = 2391`, `maxExpandDepth = 5`, `bindSlope = 63`,
-`bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 36791858088640512`, `u32D = 16`,
+`fuelEraseMin = 2^62 - 1`, `inlinedFnCount = 2335`, `maxExpandDepth = 3`, `bindSlope = 63`,
+`bindSlack = 256`, `ptrSlope = 1`, `ptrSlack = 54`, `romDepth = 36338859297996800`, `u32D = 16`,
 `constFold = true`) satisfy `CertifiedBuild.checkStaticHfuelParametric` (accounting for
 `constFoldFuelSlack true = 1024`). -/
 theorem s6PureVerifyCertManifest_staticHfuelParametric_ok :
@@ -1167,14 +1167,14 @@ theorem s6PureVerifyCertManifest_staticHfuelParametric_ok :
       s6PureVerifyCertManifest.fuelEraseMin
       s6PureVerifyCertManifest.inlinedFnCount
       s6PureVerifyCertManifest.maxExpandDepth
-      63 256 1 54 36791858088640512 16
+      63 256 1 54 36338859297996800 16
       s6PureVerifyCertManifest.constFold = true := by
   decide
 
-/-- The live reference manifest's `rom_depth = 36791858088640512` equals
-`row_cap * rom_depth_per_row = 2^39 * 66924`. -/
+/-- The live reference manifest's `rom_depth = 36338859297996800` equals
+`row_cap * rom_depth_per_row = 2^39 * 66100`. -/
 theorem s6PureVerifyCertManifest_romDepthPerRow_ok :
-    CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 36791858088640512 (some 66924) = true := by
+    CertifiedBuild.checkRomDepthPerRow (2 ^ 39) 1 36338859297996800 (some 66100) = true := by
   decide
 
 private def s6LiveRawPinJsonSample : Lean.Json :=
@@ -1188,19 +1188,19 @@ private def s6LiveRawPinJsonSample : Lean.Json :=
     ("shape_canon_ok", .bool false),
     ("row_cap", .num 549755813888),
     ("roots", Lean.Json.arr #[.str "IxCCAiur.IxVM.verify"]),
-    ("root_address", .str "237fc55d4c5805604ad98f2fef7e3f985479992e6a2200601efda389770ecfa0"),
-    ("rom_depth_per_row", .num 66924),
-    ("rom_depth", .num 36791858088640512),
+    ("root_address", .str "a7b27dad60aa175288c00a233286de2d46cb9c0c9ae7fcfc5b80de0de9147397c69669b822af50c1c7b6dfa23f99284148e3bbfd580ac18ac72466607a7d553d"),
+    ("rom_depth_per_row", .num 66100),
+    ("rom_depth", .num 36338859297996800),
     ("ptr_slope", .num 1),
     ("ptr_slack", .num 54),
-    ("program_bytes", .num 9357831),
-    ("program_blake3", .str "3b596a3655809d203ffd173dac4096ee2cf3544f133c0bc905e4179d97a777f4"),
+    ("program_bytes", .num 8651183),
+    ("program_blake3", .str "a3041edd2b4424e053f3e51649f966f7db3a5003f8dc0b2545febf5c124f8df5"),
     ("params_stream_entry", .bool true),
     ("params_entry", .bool true),
-    ("package_bytes", .num 21159304),
-    ("package_blake3", .str "1bce568f5a164a3fa97594805da2338182dcdeb508e17a495a786e5599d00fa2"),
-    ("max_expand_depth", .num 5),
-    ("inlined_fn_count", .num 2391),
+    ("package_bytes", .num 19035669),
+    ("package_blake3", .str "4cad49d9c7234a9ce35e3e8882714a54c9ce530541488b9b69ef16143820002a"),
+    ("max_expand_depth", .num 3),
+    ("inlined_fn_count", .num 2335),
     ("inline_fuse", .bool true),
     ("fuel_erase_min", .num 4611686018427387903),
     ("format", .str "ixcc-aiur-pin/1"),
@@ -1209,12 +1209,12 @@ private def s6LiveRawPinJsonSample : Lean.Json :=
     ("entry_index", .num 0),
     ("entry", .str "IxVM::verify_claim"),
     ("const_fold", .bool true),
-    ("closure_blake3", .str "df3cefef240933f4348a3faf1cecd16b1a3064dcc4a6ef4dc6a77ae580412b44"),
+    ("closure_blake3", .str "fd998f9b0f701f2ce44d414b6b6a4df164d480748f0b2fc02b9350167d7541e8"),
     ("chosen_max_degree", .num 4),
     ("certified_build", .bool true),
-    ("certified_bindings_allowlist_count", .num 31),
+    ("certified_bindings_allowlist_count", .num 27),
     ("certified_bindings_allowlist_blake3",
-      .str "8ad0a4a86c23d60de835372e92254b1709b7b37abaf60ec2e3006dd4e0fcd7d8"),
+      .str "9ee964b902832bef7e0b2ce87192ad3180bfae72405a5ad89bf7429d6a2f9623daf11a476b4720cbebea8ac286952db05356d1575461e4302ca2a0d17216d880"),
     ("certified_artifact", .bool true),
     ("byte_list_elim", .bool true),
     ("bind_slope", .num 63),
@@ -1740,21 +1740,21 @@ theorem ixvmC_alias_check_no_False_genuine_VSet
     (hfuel : IxVMCertChain.ixvmGroupedClockBound compiled rom rows.length
       bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel)
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.DigestWords}
+    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.Addr64}
     (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
     (hKind : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).kind = .check)
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim))
-    (hRoleHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
         (IxCCAiur.IxVM.Wire.parseClaimHeader
           (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : IxCCAiur.IxVM.IxonWire.parseWRoleTableExact
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (IxCCAiur.IxVM.Wire.parseAddrWords
+    (hConstHash : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (IxCCAiur.IxVM.Wire.parseAddr64
         (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
           (IxCCAiur.IxVM.Wire.parseClaimHeader
             (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).rest).addr)
@@ -1764,7 +1764,7 @@ theorem ixvmC_alias_check_no_False_genuine_VSet
       let d := IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7
       IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk p' ∧
       IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-      IxCCAiur.IxVM.blake3PureWords p'.claim = d ∧
+      (IxCCAiur.IxVM.b2m16PureAddr64 p'.claim).lo = d ∧
       @IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
         (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) p d ∧
       (IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision p' refClaim ∨
@@ -2286,21 +2286,21 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_certifiedCutover
         logBlowup extDegree isZk hcomp)
       rom rows.length bindSlope bindSlack ptrSlope ptrSlack ≤ fuelEraseMin)
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.DigestWords}
+    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.Addr64}
     (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
     (hKind : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).kind = .check)
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim))
-    (hRoleHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
         (IxCCAiur.IxVM.Wire.parseClaimHeader
           (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : IxCCAiur.IxVM.IxonWire.parseWRoleTableExact
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (IxCCAiur.IxVM.Wire.parseAddrWords
+    (hConstHash : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (IxCCAiur.IxVM.Wire.parseAddr64
         (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
           (IxCCAiur.IxVM.Wire.parseClaimHeader
             (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).rest).addr)
@@ -2314,7 +2314,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_certifiedCutover
         let d := IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7
         IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk p' ∧
         IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-        IxCCAiur.IxVM.blake3PureWords p'.claim = d ∧
+        (IxCCAiur.IxVM.b2m16PureAddr64 p'.claim).lo = d ∧
         @IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
           (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) p d ∧
         (IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision p' refClaim ∨
@@ -2419,21 +2419,21 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified
           (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
             logBlowup extDegree isZk hcomp) rom)) = true)
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.DigestWords}
+    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.Addr64}
     (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
     (hKind : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).kind = .check)
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim))
-    (hRoleHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
         (IxCCAiur.IxVM.Wire.parseClaimHeader
           (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : IxCCAiur.IxVM.IxonWire.parseWRoleTableExact
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (IxCCAiur.IxVM.Wire.parseAddrWords
+    (hConstHash : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (IxCCAiur.IxVM.Wire.parseAddr64
         (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
           (IxCCAiur.IxVM.Wire.parseClaimHeader
             (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).rest).addr)
@@ -2447,7 +2447,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified
         let d := IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7
         IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk p' ∧
         IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-        IxCCAiur.IxVM.blake3PureWords p'.claim = d ∧
+        (IxCCAiur.IxVM.b2m16PureAddr64 p'.claim).lo = d ∧
         @IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
           (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) p d ∧
         (IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision p' refClaim ∨
@@ -2552,21 +2552,21 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_parametric
           (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
             logBlowup extDegree isZk hcomp) rom)) 0 = true)
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.DigestWords}
+    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.Addr64}
     (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
     (hKind : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).kind = .check)
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim))
-    (hRoleHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
         (IxCCAiur.IxVM.Wire.parseClaimHeader
           (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr)
     (hRoleParse : IxCCAiur.IxVM.IxonWire.parseWRoleTableExact
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (IxCCAiur.IxVM.Wire.parseAddrWords
+    (hConstHash : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (IxCCAiur.IxVM.Wire.parseAddr64
         (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
           (IxCCAiur.IxVM.Wire.parseClaimHeader
             (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).rest).addr)
@@ -2580,7 +2580,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_parametric
         let d := IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7
         IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk p' ∧
         IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-        IxCCAiur.IxVM.blake3PureWords p'.claim = d ∧
+        (IxCCAiur.IxVM.b2m16PureAddr64 p'.claim).lo = d ∧
         @IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
           (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) p d ∧
         (IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision p' refClaim ∨
@@ -2686,14 +2686,14 @@ theorem h10_ixvmC_checkEnv_no_False_genuine_VSet_of_driverCertified
           (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
             logBlowup extDegree isZk hcomp) rom)) = true)
     {refClaim refRoleBytes refConstBytes : ByteArray}
-    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.DigestWords}
+    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.Addr64}
     (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
     (hKind : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).kind = .checkEnv)
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim))
-    (hRoleHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
         (IxCCAiur.IxVM.Wire.parseClaimHeader
           (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr)
@@ -2709,17 +2709,17 @@ theorem h10_ixvmC_checkEnv_no_False_genuine_VSet_of_driverCertified
         let d := IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7
         IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk p' ∧
         IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 ∧
-        IxCCAiur.IxVM.blake3PureWords p'.claim = d ∧
+        (IxCCAiur.IxVM.b2m16PureAddr64 p'.claim).lo = d ∧
         @IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
           (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) p d ∧
         ((∀ seeds,
             IxCCAiur.IxVM.VerifySemantics.AuthATreeIn p'
-              (IxCCAiur.IxVM.Wire.parseAddrWords
+              (IxCCAiur.IxVM.Wire.parseAddr64
                 (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
                   (IxCCAiur.IxVM.Wire.parseClaimHeader
                     (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).rest).addr
               seeds →
-            IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds) →
+            IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds) →
          IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision p' refClaim ∨
          IxCCAiur.IxVM.AxiomsTreeSemantics.RoleTableBytesCollision p'
            (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
@@ -2860,7 +2860,7 @@ theorem h10_ixvmC_binding_and_check_no_False_genuine_VSet_of_driverCertified
             logBlowup extDegree isZk hcomp) romT)) = true)
     -- Consumer reference bytes
     {refClaimB refClaimT refRoleBytes refConstBytes : ByteArray}
-    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.DigestWords}
+    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.Addr64}
     (hRefB : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaimB) =
       IxVMCertChain.goldilocksDigestWords dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7)
     (hKindB : (IxCCAiur.IxVM.Wire.parseClaimHeader
@@ -2872,21 +2872,21 @@ theorem h10_ixvmC_binding_and_check_no_False_genuine_VSet_of_driverCertified
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaimT))
     (hBindEq :
-      (IxCCAiur.IxVM.Wire.parseAddrWords
-        (IxCCAiur.IxVM.Wire.parseAddrWords
+      (IxCCAiur.IxVM.Wire.parseAddr64
+        (IxCCAiur.IxVM.Wire.parseAddr64
           (IxCCAiur.IxVM.Wire.parseClaimHeader
             (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaimB)).rest).rest).addr =
       (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
         (IxCCAiur.IxVM.Wire.parseClaimHeader
           (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaimT)).rest).bindingAddr)
-    (hRoleHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
         (IxCCAiur.IxVM.Wire.parseClaimHeader
           (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaimT)).rest).bindingAddr)
     (hRoleParse : IxCCAiur.IxVM.IxonWire.parseWRoleTableExact
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refRoleBytes) = some rt)
-    (hConstHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
-      (IxCCAiur.IxVM.Wire.parseAddrWords
+    (hConstHash : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (IxCCAiur.IxVM.Wire.parseAddr64
         (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
           (IxCCAiur.IxVM.Wire.parseClaimHeader
             (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaimT)).rest).rest).addr)
@@ -2906,12 +2906,12 @@ theorem h10_ixvmC_binding_and_check_no_False_genuine_VSet_of_driverCertified
         let dT := IxVMCertChain.goldilocksDigestWords dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7
         IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk pB' ∧
         IxCCAiur.IxVM.verify pB' dB.w0 dB.w1 dB.w2 dB.w3 dB.w4 dB.w5 dB.w6 dB.w7 = 1 ∧
-        IxCCAiur.IxVM.blake3PureWords pB'.claim = dB ∧
+        (IxCCAiur.IxVM.b2m16PureAddr64 pB'.claim).lo = dB ∧
         @IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
           (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) pB dB ∧
         IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk pT' ∧
         IxCCAiur.IxVM.verify pT' dT.w0 dT.w1 dT.w2 dT.w3 dT.w4 dT.w5 dT.w6 dT.w7 = 1 ∧
-        IxCCAiur.IxVM.blake3PureWords pT'.claim = dT ∧
+        (IxCCAiur.IxVM.b2m16PureAddr64 pT'.claim).lo = dT ∧
         @IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
           (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) pT dT ∧
         (IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision pB' refClaimB ∨
@@ -3075,7 +3075,7 @@ theorem h10_ixvmC_binding_and_checkEnv_no_False_genuine_VSet_of_driverCertified
             logBlowup extDegree isZk hcomp) romT)) = true)
     -- Consumer reference bytes
     {refClaimB refClaimT refRoleBytes refConstBytes : ByteArray}
-    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.DigestWords}
+    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.Addr64}
     (hRefB : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaimB) =
       IxVMCertChain.goldilocksDigestWords dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7)
     (hKindB : (IxCCAiur.IxVM.Wire.parseClaimHeader
@@ -3087,14 +3087,14 @@ theorem h10_ixvmC_binding_and_checkEnv_no_False_genuine_VSet_of_driverCertified
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaimT))
     (hBindEq :
-      (IxCCAiur.IxVM.Wire.parseAddrWords
-        (IxCCAiur.IxVM.Wire.parseAddrWords
+      (IxCCAiur.IxVM.Wire.parseAddr64
+        (IxCCAiur.IxVM.Wire.parseAddr64
           (IxCCAiur.IxVM.Wire.parseClaimHeader
             (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaimB)).rest).rest).addr =
       (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
         (IxCCAiur.IxVM.Wire.parseClaimHeader
           (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaimT)).rest).bindingAddr)
-    (hRoleHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+    (hRoleHash : IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refRoleBytes) =
       (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
         (IxCCAiur.IxVM.Wire.parseClaimHeader
           (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaimT)).rest).bindingAddr)
@@ -3116,22 +3116,22 @@ theorem h10_ixvmC_binding_and_checkEnv_no_False_genuine_VSet_of_driverCertified
         let dT := IxVMCertChain.goldilocksDigestWords dT0 dT1 dT2 dT3 dT4 dT5 dT6 dT7
         IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk pB' ∧
         IxCCAiur.IxVM.verify pB' dB.w0 dB.w1 dB.w2 dB.w3 dB.w4 dB.w5 dB.w6 dB.w7 = 1 ∧
-        IxCCAiur.IxVM.blake3PureWords pB'.claim = dB ∧
+        (IxCCAiur.IxVM.b2m16PureAddr64 pB'.claim).lo = dB ∧
         @IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
           (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) pB dB ∧
         IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk pT' ∧
         IxCCAiur.IxVM.verify pT' dT.w0 dT.w1 dT.w2 dT.w3 dT.w4 dT.w5 dT.w6 dT.w7 = 1 ∧
-        IxCCAiur.IxVM.blake3PureWords pT'.claim = dT ∧
+        (IxCCAiur.IxVM.b2m16PureAddr64 pT'.claim).lo = dT ∧
         @IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
           (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) pT dT ∧
         ((∀ seeds,
             IxCCAiur.IxVM.VerifySemantics.AuthATreeIn pT'
-              (IxCCAiur.IxVM.Wire.parseAddrWords
+              (IxCCAiur.IxVM.Wire.parseAddr64
                 (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
                   (IxCCAiur.IxVM.Wire.parseClaimHeader
                     (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaimT)).rest).rest).addr
               seeds →
-            IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds) →
+            IxCCAiur.IxVM.WireLift.addr64OfAddress (_root_.Address.blake3Pure refConstBytes) ∈ seeds) →
          (IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision pB' refClaimB ∨
           IxCCAiur.IxVM.AxiomsTreeSemantics.RoleTableBytesCollision pB' bindAddr refRoleBytes ∨
           (IxCCAiur.IxVM.IxonWire.allRolesBoundB rt = true ∧

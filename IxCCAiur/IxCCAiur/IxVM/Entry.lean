@@ -125,7 +125,7 @@ def verifyPure (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) 
 #guard verifyPure default 0 0 0 0 0 0 0 0 == 0
 #guard
   let claim : ByteList := .cons 9 .nil
-  let d := IxCCAiur.IxVM.blake3PureWords claim
+  let d := (IxCCAiur.IxVM.b2m16PureAddr64 claim).lo
   verifyPure { claim } d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 == 0
 
 end IxCCAiur.IxVM.Entry

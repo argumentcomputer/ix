@@ -1854,8 +1854,15 @@ def diagnoseInlineFuseDriverExceptDynamic
     if !skip.all (fun nm => !InlineFuseProof.isProgQName nm) then out := out ++ ["skipNonProg=false"]
     if !InlineFuseProof.checkInlineFuseSideCondExceptDynamic skip extraSigs enums fns then
       let extraFiltered := extraSigs.filter fun e => !skip.contains e.1
-      let badDyn := fns.filter fun f => !InlineFuseProof.fnSideCondOkDynamic extraFiltered (InlineFuseProof.fnSigsOf fns) enums f
-      out := out ++ [s!"dynSideCond=false ({badDyn.length}): {(badDyn.map (·.name)).take 10}"]
+      let baseSigs := InlineFuseProof.fnSigsOf fns
+      let badDyn := fns.filter fun f => !InlineFuseProof.fnSideCondOkDynamic extraFiltered baseSigs enums f
+      let detail := (badDyn.take 3).map fun f =>
+        let tc := InlineFuseProof.tcCheckWithExtra extraFiltered baseSigs enums f.params f.body f.result
+        let ns := InlineFuseProof.noLetShadowB (f.params.map Prod.fst) f.body
+        let lb := InlineFuseProof.literalsBounded f.body
+        let nib := InlineFuseProof.noInlinableInBoundedCalls f.body
+        s!"{f.name}(tc={tc},ns={ns},lb={lb},nib={nib},res={reprStr f.result})"
+      out := out ++ [s!"dynSideCond=false ({badDyn.length}): {(badDyn.map (·.name)).take 10} detail={detail}"]
     if !checkTypedTier sPruned lpOrig.tier then out := out ++ ["checkTypedTier=false"]
     if !checkPrunedFunctions sPruned roots fns profileRows then out := out ++ ["checkPrunedFunctions=false"]
     if !checkOnlyPruned sPruned roots fns profileRows then out := out ++ ["checkOnlyPruned=false"]
@@ -1864,7 +1871,14 @@ def diagnoseInlineFuseDriverExceptDynamic
     if !checkProgNonGeneric sPruned then out := out ++ ["checkProgNonGeneric=false"]
     if !checkNoDollarMaps sPruned then out := out ++ ["checkNoDollarMaps=false"]
     if !checkLibNoProgCallsExcept skip sPruned then out := out ++ ["checkLibNoProgCallsExcept=false"]
-    if !InlineFuseProof.checkEmittedHelpersSelfContained sPruned fns then out := out ++ ["checkEmittedHelpersSelfContained=false"]
+    if !InlineFuseProof.checkEmittedHelpersSelfContained sPruned fns then
+      let fixedQNames := (fns.filter InlineFuseProof.isFixedHelperCheck).map fun f => qualified f.name
+      let badH := (fns.filter fun f =>
+        InlineFuseProof.isFixedHelperCheck f &&
+        !((InlineFuseNonVac.progCalleesOf f.body).all fun c => fixedQNames.contains (qualified c))).map fun f =>
+          let badC := (InlineFuseNonVac.progCalleesOf f.body).filter fun c => !fixedQNames.contains (qualified c)
+          s!"{f.name}->{badC.take 4}"
+      out := out ++ [s!"checkEmittedHelpersSelfContained=false (bad={badH.take 5})"]
     if !InlineFuseProof.checkInlineFuseSideCondExt extraTrivial enums fnsCoreAug then
       let sigsExt := InlineFuseProof.fnSigsOfExt enums extraTrivial fnsCoreAug
       let badCore := fnsCoreAug.filter fun f => !InlineFuseProof.fnSideCondOk sigsExt enums f
@@ -2240,62 +2254,60 @@ theorem aliasSelected_of_check {l : Driver.TypedLinked}
       rw [hSel] at hFind
       exact ⟨spec, rfl, hEqEntry, entry, rfl, beq_iff_eq.mp hFind⟩
 
-/-- Transitional v0.5 64-hex -> v0.6 128-hex (64-byte) `IxCC.Ixon.Address` zero-prefix padding,
-matching `IxCC.Ixon.V3.PrimAddrs.h` / `Ix.PrimAddrs.h` until v0.6 `ixvm-c.ixe` is recompiled. -/
-private def padV05Hex (hex64 : String) : String :=
-  "0000000000000000000000000000000000000000000000000000000000000000" ++ hex64
-
-/-- Canonical content-addressed Ixon hash of `IxCCAiur.IxVM.verify` (combining IX-10/IX-11 hardening and `addressOfDigestWordsDirect` in `IxonWire.keyOfAddr`). -/
+/-- Canonical 64-byte `B2M16` content-addressed Ixon hash of `IxCCAiur.IxVM.verify`
+(Ix 0.6.0 native 64-byte `B2M16` cutover; zero `Blake3Linear`/`blake3.*`). -/
 def canonicalIxvmVerifyRootAddressHex : String :=
-  padV05Hex "237fc55d4c5805604ad98f2fef7e3f985479992e6a2200601efda389770ecfa0"
+  "a7b27dad60aa175288c00a233286de2d46cb9c0c9ae7fcfc5b80de0de9147397c69669b822af50c1c7b6dfa23f99284148e3bbfd580ac18ac72466607a7d553d"
 
 /-- Parsed canonical content-addressed Ixon `Address` of `IxCCAiur.IxVM.verify`. -/
 def canonicalIxvmVerifyRootAddress : IxCC.Ixon.Address :=
   (IxCC.Ixon.Address.fromString canonicalIxvmVerifyRootAddressHex).getD default
 
-/-- Canonical count of audited certified bindings in `tools/ixvm-c.certified-bindings.json`. -/
-def canonicalIxvmAllowlistCount : Nat := 31
+/-- Canonical count of audited certified bindings in `tools/ixvm-c.certified-bindings.json`
+(27 non-BLAKE3 primitives; all legacy 32-byte BLAKE3 intrinsics retired and unpinned). -/
+def canonicalIxvmAllowlistCount : Nat := 27
 
-/-- Canonical BLAKE3 digest of `tools/ixvm-c.certified-bindings.json`. -/
+/-- Canonical 64-byte `B2M16` digest of `tools/ixvm-c.certified-bindings.json`. -/
 def canonicalIxvmAllowlistDigestHex : String :=
-  padV05Hex "8ad0a4a86c23d60de835372e92254b1709b7b37abaf60ec2e3006dd4e0fcd7d8"
+  "9ee964b902832bef7e0b2ce87192ad3180bfae72405a5ad89bf7429d6a2f9623daf11a476b4720cbebea8ac286952db05356d1575461e4302ca2a0d17216d880"
 
-/-- Canonical content-addressed Ixon hash for each audited certified binding (Wave 18 Finding 47,
-exact 31 hashes from `tools/ixvm-c.certified-bindings.json`). `.blake3Hash` is intentionally
-unpinned (`none`) and fails closed under `--certified-build`. -/
+/-- Canonical 64-byte `B2M16` content-addressed Ixon hash for each audited certified binding
+(exact 27 non-BLAKE3 hashes from `tools/ixvm-c.certified-bindings.json`). All legacy 32-byte
+BLAKE3 intrinsics (`.blake3Hash`, `.blake3HashWords`, `.blake3HashLeaf33`, `.blake3HashNode65`,
+`.bytesDigestToStream`) are unpinned (`none`) and fail closed under `--certified-build`. -/
 def certifiedBindingCanonicalAddressHex? : CertifiedBindings23.CertifiedBindingKind → Option String
   | .blake3Hash          => none
-  | .blake3HashWords     => some (padV05Hex "b4b52dbaac350b19bde96f063e5db693c454fc177aa0c121d1c4cfc9c817df9e")
-  | .blake3HashLeaf33    => some (padV05Hex "1841984ff9e8b04f831a330cee7af21731ff607646c606489ee191ef4c8610c0")
-  | .blake3HashNode65    => some (padV05Hex "2ad04122e8fd5de2cd1682de705b871fc82aa4b090407db9111f54f7d2c85377")
-  | .bytesDigestWordsEq  => some (padV05Hex "76e516b5a598daba43239e87122f1a34f2a9d42fdda8bf69a2f9a68a0fd0d14f")
-  | .bytesByteCrumbs4    => some (padV05Hex "50cb811a285d38efdb2cf73e6fb9e91d205d5208bd6d7846c55fe4d22a7c86ab")
-  | .primIntNeg          => some (padV05Hex "8c788fdd1bb9e29520311343726ec7b5cae347e0f00159db63dc3e0a33ace1ca")
-  | .primIntNatAbs       => some (padV05Hex "994ccbe261697a5fa89b9c78be93afc5ad6f85614753300bdbfb03dc4ab50956")
-  | .primIntAdd          => some (padV05Hex "82adb391210fe7892d00dcd1ed98e2e2b4fe4c445823c7ae8293f57d10d993d3")
-  | .primIntSub          => some (padV05Hex "dfe52681f413561558b7f673ffc8b42474ebd0d44a2cdafb6978c4df9faa6d04")
-  | .primIntMul          => some (padV05Hex "a0d2315f03510c778f104505995331f6d0402db698d87884b26b06149b6215e6")
-  | .primIntEdiv         => some (padV05Hex "137c80fbdec2bbd789dde1b045df71e7f483731f3fee08b156dc4b9494ce8b72")
-  | .primIntEmod         => some (padV05Hex "8b0d359d17b85384960eeaf33a7f2b2576ce13897066e29ada054ab82cf3e628")
-  | .primIntBdiv         => some (padV05Hex "46a34a3d9c5d2c1787761421d41db6a5aa5e9e866c7d722e0c59254961b2254f")
-  | .primIntBmod         => some (padV05Hex "15bd2535d400b3dca6c6a47c1ebc4b183812506ab5298bc455ac6cb6f5b1d2de")
-  | .primIntPow          => some (padV05Hex "fab74f2496ff47d0ef50ea242d8573ea7dc1b5ee1d7b20d907f289ed08c8d1b8")
-  | .primBitVecToNat     => some (padV05Hex "5733c336c05f44e730885a816dc50a8faf61d83dd60e7a212bbf399ca98e2171")
-  | .primBitVecUlt       => some (padV05Hex "2df34489c1ee0a0e7156d98fc074403f0ce2f4473077e7930424da3351c486f3")
-  | .primStrEq           => some (padV05Hex "dcec91c1fb9a8afda66196e0e92ffe37fcfc8a18b01226962cbd242e645f5fa1")
-  | .primStrAppend       => some (padV05Hex "98c76bbd658c193db885eac64ca5549b84d7fa6d29cd1f26e29f68dd87b24a1e")
-  | .primStrByteSize     => some (padV05Hex "6db74bd4ff524b2cbed4cbd3096f6fb101357bc2b06ab35120a0f9f0c0a884cd")
-  | .primStrLastChar     => some (padV05Hex "839933eff4c78ef72b57418ec48ee6b664b8366f809607b80ee6ac643b11e9a0")
-  | .primStrUtf8Encode   => some (padV05Hex "98d2ce5e734e03c559da00244706d21f2cdf136623b8846742c7817af725ef8d")
-  | .bytesDigestToStream => some (padV05Hex "cbcaaafd9e5636d531401a40836731ac7f5a0f9ee54bfc8aa646374a912828f2")
-  | .bytesPrependDigest  => some (padV05Hex "e59dd145561bf1e54a557a7d63255ba6b68c965e2692145b50fad7228654a864")
-  | .codecReadTag0       => some (padV05Hex "21750f1a6176a519d96d4ec5b13d6890732e5b88fb2777ce7a20f635c8e092f8")
-  | .codecReadTag2       => some (padV05Hex "f7d202f3df9ac13a7f019cb6675b1d45029e685a74fed8cd70e0242df0f580a0")
-  | .codecReadTag4       => some (padV05Hex "57ea1ce5f8b2854d44c7953a23984e448b032d6f4c56cad45144e15ba3e14e83")
-  | .codecReadAddr32     => some (padV05Hex "222664b61c4fb3816e1520fdc898a0e5a8e8f260774c796bf25d6d805113b126")
-  | .codecReadBytesSlice => some (padV05Hex "c5b78d180680b0b17967f9d39ccf603f0bbba69ce60a657d44087cfc017206a2")
-  | .codecSkipBytesN     => some (padV05Hex "d23b24bcc4993dc039bcf9423faa1bfaf58c2eef9f79dc25f34e7552b2c2a1c0")
-  | .codecWriteU32Le     => some (padV05Hex "1a56ca46100046ce843b64d7575493232a11c08afd89d8cdaa9564495f81b03c")
+  | .blake3HashWords     => none
+  | .blake3HashLeaf33    => none
+  | .blake3HashNode65    => none
+  | .bytesDigestWordsEq  => some "b9468a2a59670de6aefbccfc0a07b0d37ae127249668f02250a7648defd27c85ec23ead917088a8303820a6c047a17c414c22c710d23d038b6a4e5a3f773fd5c"
+  | .bytesByteCrumbs4    => some "a240bb566a7ce503d992e1fcc2b428b4e97c0986d8a863b018a68bff132acdd76c405ccc54ff169b7fc9dc76fe172bc4c48f2776efd45dc351e59bcb9bfd21a5"
+  | .primIntNeg          => some "06bb4c30e9c3054bbebd9eaca8648d8ec2603ef0d045921a0d21b5384a79990b3de07217dd5385add7fbb17df66894295e2e2560d2c45ba83bac908c1f484de9"
+  | .primIntNatAbs       => some "53bfa1784738c618127b2c6f18e5110625076c668019130f429f69d39d8ace22cf1195076fb0428cdabaa6f968e4a969c22198805a0d5f49ad03edfe840ae3f0"
+  | .primIntAdd          => some "8a524ea28b49e3401adde170715b1823fd365aa32a269ef9646b24490c87159eb98803d9110aa989a9177618d614da2cecb8c25728cbdc0fd31007cdc82ee8af"
+  | .primIntSub          => some "2fb664d574e2e998f4ddb3f5fa30fe3fcecf3116cc94fcf4b2964080f499f0bcb74f5d9bfccab9f1c57478100682d1dc3073fe8196bb8433cdf180a2de04e1c7"
+  | .primIntMul          => some "bccda407c8e53a37745f561d001494db62e08ba2e5f8bf8a729dd23df89e778a634f103672fb2a047e5c9fd37f359adf8d488057b3e7e3d610ace7fbf68b4ce7"
+  | .primIntEdiv         => some "681de7f02d8b1621bf5a693bedaadc18fb5930f5a8b3c227137813bca7910775a04faf83e4aba5d3eb4dffefcae70720efc0ba87d1ff2c83786d8124799414bb"
+  | .primIntEmod         => some "fddc5d61a6631fe9b46c854c9d693a7db2733fe6af4bc0dcf22a70e33349312bff57bd9c0b03f5b7887f39e3908f8ca72b3c14711bf4c7f9a6e93a0a5921b4e7"
+  | .primIntBdiv         => some "65a74905f9368107acc9b0bae7a51c571c478debbf81c2bf78b3c98cc555797d2b5175a3078070ccfcc3943d8cf7fb23ff4ed1cf43bde45f0e2949a27e460778"
+  | .primIntBmod         => some "90b5e31e3d3ee39d444c69aa4a8f875938012da18da3fe3df918f0727d5ce3763cedd092594bc5bb8312e10fa97226a6c8018f85b5ae477852d570cd552ae699"
+  | .primIntPow          => some "2dea61eb63d4787572037889c4f20c3c4f0745c6129fe66d6f56e1a9b603cde350da40cec0beb4bb5c358439915856cc6eb98435ec43359fd137e7338db9a981"
+  | .primBitVecToNat     => some "64ff31f3e649ad86f4bb95ea135c48e7f922291fa612d2d783b7082f95042847f61dde5bb18bfa19d5bd9b3b82c07d1fd5c1412dfda86172971d14fa8bd29131"
+  | .primBitVecUlt       => some "7516e77b16d872f1b1c3815a7cf3f214373ccf4fe820901f9f3818366e07f08abd203612957c555ab86aa75ad5daa129bebf94cf7802974f2f98f641f141f294"
+  | .primStrEq           => some "223dac7f5da5628d763c9d8d252edfc4ce348910dd1d939ebdbfc10186324660b8cbc0f3432c14d071c61506dfe04e63951f466f062bdd48601f17df99dc7dec"
+  | .primStrAppend       => some "9053c89a19a1aa1747f7ca9c5aac1c7619e34a16e5281e5d60120007bcbaa334f4aa4b2d97853a9d50a46c113804db6639e0702b0aa838c31900f0a15ad238df"
+  | .primStrByteSize     => some "0eab8ca1b76f67cf7b0cc7998f7d704ee9ef5ab108176c386ca09122545c5f845d60b6b0c1939183c79526a5b938bae735d12fac43f1eefa67a71caba58e6e4a"
+  | .primStrLastChar     => some "ad2aadf83fa2290792d99d48e5c3aa1c9a8bb9ea1b3806738e6e5ce858696c98e1e014688d0062a5255c0bbd373f9bbbb6cea131eba8b6e89afd61cc7f589bcc"
+  | .primStrUtf8Encode   => some "a9aa2321abb26808fbadb52eaf35d30c9ec864a71a20dee628b0c2591b07bd69e580b8472c333b9daf63a3b316163bb9040951e770da202823d3f61898aec6ab"
+  | .bytesDigestToStream => none
+  | .bytesPrependDigest  => some "4488d0626511b401cde7c63bb461af765d7afae71f9bc8d18f9d11b26b562882165cee6cebea33bd4a26ede69f95e7ea3b307c9af087691bbc1dc1ebfeec54ce"
+  | .codecReadTag0       => some "8825b19c60ca9882c3250df5188df8322b9400969af0ebd335e2c1efe4ddbd5aa9dfaaa1b1b305c023b461d33bfeaec921c74b9ba4aff0d62845ab14b2da61c1"
+  | .codecReadTag2       => some "6e98a12eaa9f2ce7b7d590f7fc88506c8734100d6d0634610e910b922b05ed442f7797e15cc340856e28cf1198dedb65609c16c8a43fc38dcaba61fd4e274e28"
+  | .codecReadTag4       => some "4f1811e9d187bd693dbd1e75672c19179e4ee69d0c5f6459eb4e076311158a98753782a5460d48b39b4d39b47210415b117a44ea4103fe5f84bc8581ca1faa7f"
+  | .codecReadAddr32     => some "e85b7b9345404372ff8773e5476030f03d53c60adecb2f1ee99e7e9ff89f2e2b5ee96f612cc4cd03b2c6282fdb686b2484a79a566eeaa3bb7856a6a0f047e5c8"
+  | .codecReadBytesSlice => some "2653a423112e8e970ee825aee9835ef8390ee6b51a294fe104a906dc8e0db95025bc39e54da5af5d70eafe49701cd3ea34eb71c28f02a5c79cd8b6da8351fcb0"
+  | .codecSkipBytesN     => some "cfee3d1edbfc7c1115c4af59d21eaec1797e159e99a52d3f2f7b4f486dd87139444cc3edfd87108acd7e3c68e550624c1fa4a27de3015f87673689b589da7b41"
+  | .codecWriteU32Le     => some "20e17ec50f5556329e5ad4d666740a66cf863a7a42c3ae2496da495e0e9576f1481955588e52e714486e5afd5c60830dd0ca011e099ce4bc9b5734a8f3756ae0"
 
 /-- Parsed canonical content-addressed Ixon `Address` for each audited certified binding
 (`none` for unpinned `.blake3Hash`). -/

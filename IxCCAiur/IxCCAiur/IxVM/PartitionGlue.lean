@@ -17,8 +17,8 @@ compositional `runInterleavedWith` shards) accepted by `IxCCAiur.IxVM.verify`:
 
 1. **Strictly Verifier-Hashed Run-Scoped BLAKE3 Collisions (`§1`, closing `A4`):**
    - `leafClaimRoleHashedBytes` & `partitionRunHashedBytes`: ONLY the byte arrays that
-     `verifyClaimStore` / `loadRoleTableStore` actually authenticate via `blake3PureWords`
-     (`p.claim` and, when loaded, `p.index.readRole (digestWordsOfAddress b)`). Never includes
+     `verifyClaimStore` / `loadRoleTableStore` actually authenticate via `b2m16PureAddr64`
+     (`p.claim` and, when loaded, `p.index.readRole (addr64OfAddress b)`). Never includes
      `advice`, `trees`, `hints`, `consts`, `blobs`, or unread `roles` entries.
    - `ActuallyHashedCollision`: refines `Ix.Cert.Aggr.CompiledLeaf.RunHashedCollision` directly
      over `partitionRunHashedBytes` vs `bindRef :: shards.map Prod.snd`, with explicit anti-padding
@@ -88,42 +88,106 @@ universe w u
 
 /-! ## Section 1: Strictly Verifier-Hashed & Run-Scoped BLAKE3 Collisions (`A4`) -/
 
-/-- `IxCC.Ixon.Address.blake3Pure` and `Address.blake3Pure` produce identical raw hash bytes. -/
-theorem ixcc_blake3Pure_hash_eq (ba : ByteArray) :
-    (IxCC.Ixon.Address.blake3Pure ba).hash = (Address.blake3Pure ba).hash :=
-  rfl
+/-- `IxCCAiur.IxVM.b2m16PureAddr64` coincides with `WireLift.addr64OfAddress` of
+`Address.blake3Pure` (`Address.b2m16Pure`, 64 B) on the decoded `ByteArray`. -/
+theorem b2m16PureAddr64_eq_addr64OfAddress (bs : ByteList) :
+    b2m16PureAddr64 bs = addr64OfAddress (Address.blake3Pure (byteArrayOfByteList bs)) :=
+  b2m16PureAddr64_eq_addr64OfAddr bs
 
-/-- `IxCCAiur.IxVM.blake3PureWords` coincides with `WireLift.digestWordsOfAddress` of
-`Address.blake3Pure` on the decoded `ByteArray`. -/
-theorem blake3PureWords_eq_digestWordsOfAddress (bs : ByteList) :
-    blake3PureWords bs = digestWordsOfAddress (Address.blake3Pure (byteArrayOfByteList bs)) := by
-  rw [blake3PureWords_eq_ixcc]
-  unfold digestWordsOfAddress byteListOfAddress
-  rw [ixcc_blake3Pure_hash_eq]
-
-/-- Matching `blake3PureWords bs` against a 32-byte `Address` yields exact
-`Address.blake3Pure` equality on `byteArrayOfByteList bs`. -/
-theorem addressBlake3_eq_of_blake3PureWords_eq {bs : ByteList} {a : Address}
-    (hsz : a.hash.size = 32)
-    (heq : blake3PureWords bs = digestWordsOfAddress a) :
+/-- Matching `b2m16PureAddr64 bs` against a 64-byte `Address` yields exact
+`Address.blake3Pure` (`B2M16`) equality on `byteArrayOfByteList bs`. -/
+theorem addressBlake3_eq_of_b2m16PureAddr64_eq {bs : ByteList} {a : Address}
+    (hsz : a.hash.size = 64)
+    (heq : b2m16PureAddr64 bs = addr64OfAddress a) :
     Address.blake3Pure (byteArrayOfByteList bs) = a := by
-  rw [blake3PureWords_eq_digestWordsOfAddress] at heq
-  let b : Address := Address.blake3Pure (byteArrayOfByteList bs)
-  have hszB : b.hash.size = 32 := (Blake3.Pure.hash (byteArrayOfByteList bs)).property
-  have h1 : addressOfDigestWords (digestWordsOfAddress b) =
-      addressOfDigestWords (digestWordsOfAddress a) :=
-    congrArg addressOfDigestWords heq
-  rw [addressOfDigestWords_ofAddress hszB, addressOfDigestWords_ofAddress hsz] at h1
-  exact h1
+  change Address.b2m16Pure (byteArrayOfByteList bs) = a
+  rw [← addressOfAddr64_b2m16PureAddr64 bs, heq, addressOfAddr64_ofAddress hsz]
 
-/-- Equal `blake3PureWords` digests imply equal `Address.blake3Pure` digests on the decoded
-`ByteArray`s. -/
-theorem addressBlake3_eq_of_blake3PureWords_eq_words {bs₁ bs₂ : ByteList}
-    (heq : blake3PureWords bs₁ = blake3PureWords bs₂) :
+/-- Equal `b2m16PureAddr64` digests imply equal 64-byte `Address.blake3Pure` digests on the
+decoded `ByteArray`s. -/
+theorem addressBlake3_eq_of_b2m16PureAddr64_eq_words {bs₁ bs₂ : ByteList}
+    (heq : b2m16PureAddr64 bs₁ = b2m16PureAddr64 bs₂) :
     Address.blake3Pure (byteArrayOfByteList bs₁) =
       Address.blake3Pure (byteArrayOfByteList bs₂) := by
-  rw [blake3PureWords_eq_digestWordsOfAddress bs₂] at heq
-  exact addressBlake3_eq_of_blake3PureWords_eq (Blake3.Pure.hash (byteArrayOfByteList bs₂)).property heq
+  change Address.b2m16Pure (byteArrayOfByteList bs₁) = Address.b2m16Pure (byteArrayOfByteList bs₂)
+  rw [← addressOfAddr64_b2m16PureAddr64 bs₁, ← addressOfAddr64_b2m16PureAddr64 bs₂, heq]
+
+private theorem byteArray_data_append (x y : ByteArray) :
+    (x ++ y).data = x.data ++ y.data := by
+  apply Array.ext
+  · rw [Array.size_append]; exact ByteArray.size_append
+  · intro i hi1 hi2
+    by_cases hlt : i < x.size
+    · exact (ByteArray.getElem_append_left hlt).trans (Array.getElem_append_left hlt).symm
+    · have hge : x.size ≤ i := Nat.le_of_not_lt hlt
+      have hi2' : i < x.data.size + y.data.size := by rw [← Array.size_append]; exact hi2
+      have hy : i - x.size < y.data.size := by
+        change i - x.data.size < y.data.size
+        change x.data.size ≤ i at hge
+        omega
+      have hL : (x ++ y).data[i]'hi1 = y.data[i - x.size]'hy :=
+        ByteArray.getElem_append_right hge
+      have hR : (x.data ++ y.data)[i]'hi2 = y.data[i - x.size]'hy :=
+        Array.getElem_append_right hge
+      exact hL.trans hR.symm
+
+private theorem byteArray_append_getD_left (x y : ByteArray) {k : Nat} (hk : k < x.size) :
+    (x ++ y).data.getD k 0 = x.data.getD k 0 := by
+  rw [byteArray_data_append]
+  have hkLo : k < x.data.size := hk
+  have hkBoth : k < (x.data ++ y.data).size := by rw [Array.size_append]; omega
+  simp only [Array.getD, hkBoth, hkLo, ↓reduceDIte]
+  exact Array.getElem_append_left hkLo
+
+private theorem addrHash_getD_lt32 {a : Address} (hsz : a.hash.size = 64) {k : Nat} (hk : k < 32) :
+    a.hash.data.getD k 0 =
+      (byteArrayOfByteList (digestWordsToByteList (digestWordsOfAddress a))).data.getD k 0 := by
+  have hEq : a.hash = (addressOfAddr64 (addr64OfAddress a)).hash :=
+    (congrArg Address.hash (addressOfAddr64_ofAddress hsz)).symm
+  have hSplit : (addressOfAddr64 (addr64OfAddress a)).hash =
+      byteArrayOfByteList (digestWordsToByteList (addr64OfAddress a).lo) ++
+        byteArrayOfByteList (digestWordsToByteList (addr64OfAddress a).hi) := by
+    unfold addressOfAddr64 addressOfByteList addr64ToByteList prependAddr64
+    exact byteArrayOfByteList_append (digestWordsToByteList (addr64OfAddress a).lo)
+      (digestWordsToByteList (addr64OfAddress a).hi)
+  have hLo : (addr64OfAddress a).lo = digestWordsOfAddress a :=
+    (digestWordsOfAddress_eq_addr64_lo hsz).symm
+  have hSzLo : (byteArrayOfByteList (digestWordsToByteList (digestWordsOfAddress a))).size = 32 := by
+    rw [byteArrayOfByteList_size]; rfl
+  rw [hEq, hSplit, hLo]
+  exact byteArray_append_getD_left _ _ (hSzLo.symm ▸ hk)
+
+/-- Two 64-byte `Address`es whose first 32 bytes (`digestWordsOfAddress`) match produce the exact
+same 8-field `packDigest8F` public claim digest. -/
+theorem packDigest8F_eq_of_digestWordsOfAddress_eq {a b : Address}
+    (ha : a.hash.size = 64) (hb : b.hash.size = 64)
+    (heq : digestWordsOfAddress a = digestWordsOfAddress b) :
+    Ix.Cert.Aggr.CompiledLeaf.packDigest8F a = Ix.Cert.Aggr.CompiledLeaf.packDigest8F b := by
+  unfold Ix.Cert.Aggr.CompiledLeaf.packDigest8F
+  apply Array.ext
+  · simp
+  · intro i hi1 hi2
+    simp only [Array.size_map, Array.size_range] at hi1
+    simp only [Array.getElem_map, Array.getElem_range]
+    have h0 : a.hash.data.getD (4 * i) 0 = b.hash.data.getD (4 * i) 0 := by
+      rw [addrHash_getD_lt32 ha (by omega), addrHash_getD_lt32 hb (by omega), heq]
+    have h1 : a.hash.data.getD (4 * i + 1) 0 = b.hash.data.getD (4 * i + 1) 0 := by
+      rw [addrHash_getD_lt32 ha (by omega), addrHash_getD_lt32 hb (by omega), heq]
+    have h2 : a.hash.data.getD (4 * i + 2) 0 = b.hash.data.getD (4 * i + 2) 0 := by
+      rw [addrHash_getD_lt32 ha (by omega), addrHash_getD_lt32 hb (by omega), heq]
+    have h3 : a.hash.data.getD (4 * i + 3) 0 = b.hash.data.getD (4 * i + 3) 0 := by
+      rw [addrHash_getD_lt32 ha (by omega), addrHash_getD_lt32 hb (by omega), heq]
+    rw [h0, h1, h2, h3]
+
+/-- Matching `(b2m16PureAddr64 bs).lo` against `digestWordsOfAddress (Address.blake3Pure ref)`
+yields exact `packDigest8F` equality on the 256-bit public claim digest prefix. -/
+theorem packDigest8F_eq_of_b2m16Lo_eq {bs : ByteList} {ref : ByteArray}
+    (heq : (b2m16PureAddr64 bs).lo = digestWordsOfAddress (Address.blake3Pure ref)) :
+    Ix.Cert.Aggr.CompiledLeaf.packDigest8F (Address.blake3Pure (byteArrayOfByteList bs)) =
+      Ix.Cert.Aggr.CompiledLeaf.packDigest8F (Address.blake3Pure ref) := by
+  apply packDigest8F_eq_of_digestWordsOfAddress_eq (Address.b2m16Pure_size _) (Address.b2m16Pure_size _)
+  rw [digestWordsOfAddress_b2m16Pure bs]
+  exact heq
 
 /-- Every byte string carried by `p : VerifyParams` consists of valid bytes (`< 256`).
 Automatically satisfied by every `VerifyParams` decoded from `ByteArray` / `List UInt8`. -/
@@ -206,10 +270,13 @@ theorem mem_partitionHashedBytes_shardParam {pBind : VerifyParams} {bindRef : By
   rw [List.mem_append]
   exact Or.inr (List.mem_flatMap.mpr ⟨pr, h, List.mem_cons_of_mem _ hba⟩)
 
-/-- **Run-scoped BLAKE3 collision predicate (`A3-F1`)**: two distinct byte arrays inside the
-concrete finite pool `pool` hash to the exact same `Address.blake3Pure` digest. -/
+/-- **Run-scoped `B2M16` collision predicate (`A3-F1`)**: two distinct byte arrays inside the
+concrete finite pool `pool` hash to the same 256-bit `packDigest8F (Address.blake3Pure _)`
+digest prefix (subsuming every full 64-byte `Address.blake3Pure` collision). -/
 def HashedCollision (pool : List ByteArray) : Prop :=
-  ∃ a ∈ pool, ∃ b ∈ pool, a ≠ b ∧ Address.blake3Pure a = Address.blake3Pure b
+  ∃ a ∈ pool, ∃ b ∈ pool, a ≠ b ∧
+    Ix.Cert.Aggr.CompiledLeaf.packDigest8F (Address.blake3Pure a) =
+      Ix.Cert.Aggr.CompiledLeaf.packDigest8F (Address.blake3Pure b)
 
 theorem HashedCollision.mono {pool₁ pool₂ : List ByteArray}
     (hsub : ∀ x ∈ pool₁, x ∈ pool₂) (h : HashedCollision pool₁) :
@@ -219,21 +286,21 @@ theorem HashedCollision.mono {pool₁ pool₂ : List ByteArray}
 
 /-- **Strictly verifier-hashed byte arrays for one leaf `(p, b)` (`A4`)**:
 contains ONLY `p.claim` (hashed by `Store.readClaim`) and, when authenticated at
-`digestWordsOfAddress b`, the role-table bytes (hashed by `Store.readRole` inside
+`addr64OfAddress b`, the role-table bytes (hashed by `Store.readRole` inside
 `loadRoleTableStore`). NEVER includes `p.advice`, `p.trees`, `p.hints`, `p.consts`, `p.blobs`,
 or unread entries in `p.roles`! -/
 def leafClaimRoleHashedBytes (p : VerifyParams) (b : Address) : List ByteArray :=
-  match p.index.readRole (digestWordsOfAddress b) with
+  match p.index.readRole (addr64OfAddress b) with
   | some bs => [byteArrayOfByteList p.claim, byteArrayOfByteList bs]
   | none => [byteArrayOfByteList p.claim]
 
 theorem mem_leafClaimRoleHashedBytes_claim (p : VerifyParams) (b : Address) :
     byteArrayOfByteList p.claim ∈ leafClaimRoleHashedBytes p b := by
   unfold leafClaimRoleHashedBytes
-  cases p.index.readRole (digestWordsOfAddress b) <;> exact List.mem_cons_self
+  cases p.index.readRole (addr64OfAddress b) <;> exact List.mem_cons_self
 
 theorem mem_leafClaimRoleHashedBytes_role {p : VerifyParams} {b : Address} {bs : ByteList}
-    (h : p.index.readRole (digestWordsOfAddress b) = some bs) :
+    (h : p.index.readRole (addr64OfAddress b) = some bs) :
     byteArrayOfByteList bs ∈ leafClaimRoleHashedBytes p b := by
   unfold leafClaimRoleHashedBytes
   rw [h]
@@ -243,7 +310,7 @@ theorem leafClaimRoleHashedBytes_subset_paramsHashedBytes (p : VerifyParams) (b 
     ∀ ba ∈ leafClaimRoleHashedBytes p b, ba ∈ paramsHashedBytes p := by
   intro ba hba
   unfold leafClaimRoleHashedBytes at hba
-  cases hr : p.index.readRole (digestWordsOfAddress b) with
+  cases hr : p.index.readRole (addr64OfAddress b) with
   | none =>
     rw [hr] at hba
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hba
@@ -278,7 +345,7 @@ theorem mem_partitionRunHashedBytes_shard {pBind : VerifyParams} {b : Address}
 /-- **Strictly Verifier-Hashed Run-Scoped BLAKE3 Collision (`A4`)**:
 directly refines `Ix.Cert.Aggr.CompiledLeaf.RunHashedCollision` over ONLY the byte arrays
 (`partitionRunHashedBytes`) that `verifyClaimStore` and `loadRoleTableStore` actually hashed
-via `blake3PureWords`, against consumer reference claims `bindRef :: shards.map Prod.snd`.
+via `b2m16PureAddr64`, against consumer reference claims `bindRef :: shards.map Prod.snd`.
 100% immune to witness-padding in `advice`, `trees`, `hints`, `consts`, `blobs`, or unread
 `roles` entries! -/
 abbrev ActuallyHashedCollision (pBind : VerifyParams) (bindRef : ByteArray) (b : Address)
@@ -360,15 +427,16 @@ theorem actuallyHashedCollision_pad_hints_irrel (pBind : VerifyParams) (bindRef 
       ActuallyHashedCollision pBind bindRef b shards :=
   Iff.rfl
 
-/-- Strictly verifier-hashed claim agreement: if `p.claim` hashes to `Address.blake3Pure refBytes`
-with `byteArrayOfByteList p.claim ∈ hashed` and `refBytes ∈ refs`, then either
-`p.claim = byteListOfByteArray refBytes` or `CompiledLeaf.RunHashedCollision hashed refs`. -/
+/-- Strictly verifier-hashed claim agreement: if `(b2m16PureAddr64 p.claim).lo` matches
+`digestWordsOfAddress (Address.blake3Pure refBytes)` with `byteArrayOfByteList p.claim ∈ hashed`
+and `refBytes ∈ refs`, then either `p.claim = byteListOfByteArray refBytes` or
+`CompiledLeaf.RunHashedCollision hashed refs`. -/
 theorem claim_eq_or_runHashedCollision {hashed refs : List ByteArray} {p : VerifyParams}
     {refBytes : ByteArray}
     (hok : ByteListOk p.claim)
     (hpMem : byteArrayOfByteList p.claim ∈ hashed)
     (hrMem : refBytes ∈ refs)
-    (hhash : blake3PureWords p.claim = digestWordsOfAddress (Address.blake3Pure refBytes)) :
+    (hhash : (b2m16PureAddr64 p.claim).lo = digestWordsOfAddress (Address.blake3Pure refBytes)) :
     p.claim = byteListOfByteArray refBytes ∨
       Ix.Cert.Aggr.CompiledLeaf.RunHashedCollision hashed refs := by
   by_cases hEq : byteArrayOfByteList p.claim = refBytes
@@ -376,16 +444,16 @@ theorem claim_eq_or_runHashedCollision {hashed refs : List ByteArray} {p : Verif
     rw [← byteListOfByteArray_ofByteList hok, hEq]
   · right
     exact ⟨byteArrayOfByteList p.claim, hpMem, refBytes, List.mem_append_right hashed hrMem, hEq,
-      addressBlake3_eq_of_blake3PureWords_eq (Blake3.Pure.hash refBytes).property hhash⟩
+      packDigest8F_eq_of_b2m16Lo_eq hhash⟩
 
 /-- Unpack the authenticated raw role-table bytes from `loadRoleTableStore p.index addr = some rt`. -/
-theorem loadRoleTableStore_bytes {p : VerifyParams} {addr : DigestWords} {rt : WRoleTable}
+theorem loadRoleTableStore_bytes {p : VerifyParams} {addr : Addr64} {rt : WRoleTable}
     (hok : ParamsByteListOk p)
     (h : loadRoleTableStore p.index addr = some rt) :
     ∃ bs : ByteList,
       p.index.readRole addr = some bs ∧
       ByteListOk bs ∧
-      blake3PureWords bs = addr ∧
+      b2m16PureAddr64 bs = addr ∧
       parseWRoleTableExact bs = some rt ∧
       checkWRoleTable rt = true := by
   unfold loadRoleTableStore Store.readRole at h
@@ -394,8 +462,8 @@ theorem loadRoleTableStore_bytes {p : VerifyParams} {addr : DigestWords} {rt : W
   | some bs =>
     rw [hr] at h; dsimp only at h
     obtain ⟨hlk, hh⟩ := readAuth_sound hr
-    have hmem : (addr, bs) ∈ p.roles := index_roles_mem hlk
-    have hokBs : ByteListOk bs := hok.2.2.2.1 (addr, bs) hmem
+    have hmem : (addr.lo, bs) ∈ p.roles := index_roles_mem hlk
+    have hokBs : ByteListOk bs := hok.2.2.2.1 (addr.lo, bs) hmem
     cases hp : parseWRoleTableExact bs with
     | none => rw [hp] at h; exact nomatch h
     | some rt0 =>
@@ -415,8 +483,8 @@ theorem roleTable_eq_or_runHashedCollision {hashed refs : List ByteArray}
     (hok₁ : ParamsByteListOk p₁) (hok₂ : ParamsByteListOk p₂)
     (hsub₁ : ∀ ba ∈ leafClaimRoleHashedBytes p₁ b, ba ∈ hashed)
     (hsub₂ : ∀ ba ∈ leafClaimRoleHashedBytes p₂ b, ba ∈ hashed)
-    (h1 : loadRoleTableStore p₁.index (digestWordsOfAddress b) = some rt₁)
-    (h2 : loadRoleTableStore p₂.index (digestWordsOfAddress b) = some rt₂) :
+    (h1 : loadRoleTableStore p₁.index (addr64OfAddress b) = some rt₁)
+    (h2 : loadRoleTableStore p₂.index (addr64OfAddress b) = some rt₂) :
     rt₁ = rt₂ ∨ Ix.Cert.Aggr.CompiledLeaf.RunHashedCollision hashed refs := by
   obtain ⟨bs₁, hr1, hokBs1, hh1, hp1, _⟩ := loadRoleTableStore_bytes hok₁ h1
   obtain ⟨bs₂, hr2, hokBs2, hh2, hp2, _⟩ := loadRoleTableStore_bytes hok₂ h2
@@ -427,29 +495,31 @@ theorem roleTable_eq_or_runHashedCollision {hashed refs : List ByteArray}
     subst hbsEq
     exact Option.some.inj (hp1.symm.trans hp2)
   · right
-    exact ⟨byteArrayOfByteList bs₁, hsub₁ _ (mem_leafClaimRoleHashedBytes_role hr1),
-      byteArrayOfByteList bs₂, List.mem_append_left refs (hsub₂ _ (mem_leafClaimRoleHashedBytes_role hr2)),
-      hbaEq, addressBlake3_eq_of_blake3PureWords_eq_words (hh1.trans hh2.symm)⟩
+    exact Ix.Cert.Aggr.CompiledLeaf.RunHashedCollision.of_address_eq
+      (hsub₁ _ (mem_leafClaimRoleHashedBytes_role hr1))
+      (List.mem_append_left refs (hsub₂ _ (mem_leafClaimRoleHashedBytes_role hr2)))
+      hbaEq (addressBlake3_eq_of_b2m16PureAddr64_eq_words (hh1.trans hh2.symm))
 
-/-- If `p.claim` hashes to `Address.blake3Pure refBytes` and both byte arrays lie in `pool`,
-then either `p.claim = byteListOfByteArray refBytes` or `HashedCollision pool`. -/
+/-- If `(b2m16PureAddr64 p.claim).lo` hashes to `digestWordsOfAddress (Address.blake3Pure refBytes)`
+and both byte arrays lie in `pool`, then either `p.claim = byteListOfByteArray refBytes` or
+`HashedCollision pool`. -/
 theorem claim_eq_or_hashedCollision {pool : List ByteArray} {p : VerifyParams}
     {refBytes : ByteArray}
     (hok : ByteListOk p.claim)
     (hpMem : byteArrayOfByteList p.claim ∈ pool)
     (hrMem : refBytes ∈ pool)
-    (hhash : blake3PureWords p.claim = digestWordsOfAddress (Address.blake3Pure refBytes)) :
+    (hhash : (b2m16PureAddr64 p.claim).lo = digestWordsOfAddress (Address.blake3Pure refBytes)) :
     p.claim = byteListOfByteArray refBytes ∨ HashedCollision pool := by
   by_cases hEq : byteArrayOfByteList p.claim = refBytes
   · left
     rw [← byteListOfByteArray_ofByteList hok, hEq]
   · right
     exact ⟨byteArrayOfByteList p.claim, hpMem, refBytes, hrMem, hEq,
-      addressBlake3_eq_of_blake3PureWords_eq (Blake3.Pure.hash refBytes).property hhash⟩
+      packDigest8F_eq_of_b2m16Lo_eq hhash⟩
 
 /-- Role-table authentication agreement over legacy `HashedCollision pool`. -/
 theorem roleTable_eq_or_hashedCollision {pool : List ByteArray}
-    {p₁ p₂ : VerifyParams} {addr : DigestWords} {rt₁ rt₂ : WRoleTable}
+    {p₁ p₂ : VerifyParams} {addr : Addr64} {rt₁ rt₂ : WRoleTable}
     (hok₁ : ParamsByteListOk p₁) (hok₂ : ParamsByteListOk p₂)
     (hsub₁ : ∀ ba ∈ paramsHashedBytes p₁, ba ∈ pool)
     (hsub₂ : ∀ ba ∈ paramsHashedBytes p₂, ba ∈ pool)
@@ -467,12 +537,13 @@ theorem roleTable_eq_or_hashedCollision {pool : List ByteArray}
   · right
     exact ⟨byteArrayOfByteList bs₁, hsub₁ _ (mem_paramsHashedBytes_roles (index_roles_mem (readAuth_sound hr1).1)),
       byteArrayOfByteList bs₂, hsub₂ _ (mem_paramsHashedBytes_roles (index_roles_mem (readAuth_sound hr2).1)),
-      hbaEq, addressBlake3_eq_of_blake3PureWords_eq_words (hh1.trans hh2.symm)⟩
+      hbaEq, congrArg Ix.Cert.Aggr.CompiledLeaf.packDigest8F
+        (addressBlake3_eq_of_b2m16PureAddr64_eq_words (hh1.trans hh2.symm))⟩
 
 /-- Authenticated constant-byte agreement across leaves: either the exact same `ByteList` was
 loaded at `addr` or `HashedCollision pool`. -/
 theorem constBytes_eq_or_hashedCollision {pool : List ByteArray}
-    {p₁ p₂ : VerifyParams} {addr : DigestWords} {bs₁ bs₂ : ByteList}
+    {p₁ p₂ : VerifyParams} {addr : Addr64} {bs₁ bs₂ : ByteList}
     (hok₁ : ParamsByteListOk p₁) (hok₂ : ParamsByteListOk p₂)
     (hsub₁ : ∀ ba ∈ paramsHashedBytes p₁, ba ∈ pool)
     (hsub₂ : ∀ ba ∈ paramsHashedBytes p₂, ba ∈ pool)
@@ -481,22 +552,23 @@ theorem constBytes_eq_or_hashedCollision {pool : List ByteArray}
     bs₁ = bs₂ ∨ HashedCollision pool := by
   obtain ⟨hlk1, hh1⟩ := readAuth_sound h1
   obtain ⟨hlk2, hh2⟩ := readAuth_sound h2
-  have hmem1 : (addr, bs₁) ∈ p₁.consts := index_consts_mem hlk1
-  have hmem2 : (addr, bs₂) ∈ p₂.consts := index_consts_mem hlk2
-  have hokBs1 : ByteListOk bs₁ := hok₁.2.1 (addr, bs₁) hmem1
-  have hokBs2 : ByteListOk bs₂ := hok₂.2.1 (addr, bs₂) hmem2
+  have hmem1 : (addr.lo, bs₁) ∈ p₁.consts := index_consts_mem hlk1
+  have hmem2 : (addr.lo, bs₂) ∈ p₂.consts := index_consts_mem hlk2
+  have hokBs1 : ByteListOk bs₁ := hok₁.2.1 (addr.lo, bs₁) hmem1
+  have hokBs2 : ByteListOk bs₂ := hok₂.2.1 (addr.lo, bs₂) hmem2
   by_cases hbaEq : byteArrayOfByteList bs₁ = byteArrayOfByteList bs₂
   · left
     rw [← byteListOfByteArray_ofByteList hokBs1, hbaEq, byteListOfByteArray_ofByteList hokBs2]
   · right
     exact ⟨byteArrayOfByteList bs₁, hsub₁ _ (mem_paramsHashedBytes_consts hmem1),
       byteArrayOfByteList bs₂, hsub₂ _ (mem_paramsHashedBytes_consts hmem2),
-      hbaEq, addressBlake3_eq_of_blake3PureWords_eq_words (hh1.trans hh2.symm)⟩
+      hbaEq, congrArg Ix.Cert.Aggr.CompiledLeaf.packDigest8F
+        (addressBlake3_eq_of_b2m16PureAddr64_eq_words (hh1.trans hh2.symm))⟩
 
 /-- Authenticated blob-byte agreement across leaves: either the exact same `ByteList` was
 loaded at `addr` or `HashedCollision pool`. -/
 theorem blobBytes_eq_or_hashedCollision {pool : List ByteArray}
-    {p₁ p₂ : VerifyParams} {addr : DigestWords} {bs₁ bs₂ : ByteList}
+    {p₁ p₂ : VerifyParams} {addr : Addr64} {bs₁ bs₂ : ByteList}
     (hok₁ : ParamsByteListOk p₁) (hok₂ : ParamsByteListOk p₂)
     (hsub₁ : ∀ ba ∈ paramsHashedBytes p₁, ba ∈ pool)
     (hsub₂ : ∀ ba ∈ paramsHashedBytes p₂, ba ∈ pool)
@@ -505,59 +577,62 @@ theorem blobBytes_eq_or_hashedCollision {pool : List ByteArray}
     bs₁ = bs₂ ∨ HashedCollision pool := by
   obtain ⟨hlk1, hh1⟩ := readAuth_sound h1
   obtain ⟨hlk2, hh2⟩ := readAuth_sound h2
-  have hmem1 : (addr, bs₁) ∈ p₁.blobs := index_blobs_mem hlk1
-  have hmem2 : (addr, bs₂) ∈ p₂.blobs := index_blobs_mem hlk2
-  have hokBs1 : ByteListOk bs₁ := hok₁.2.2.1 (addr, bs₁) hmem1
-  have hokBs2 : ByteListOk bs₂ := hok₂.2.2.1 (addr, bs₂) hmem2
+  have hmem1 : (addr.lo, bs₁) ∈ p₁.blobs := index_blobs_mem hlk1
+  have hmem2 : (addr.lo, bs₂) ∈ p₂.blobs := index_blobs_mem hlk2
+  have hokBs1 : ByteListOk bs₁ := hok₁.2.2.1 (addr.lo, bs₁) hmem1
+  have hokBs2 : ByteListOk bs₂ := hok₂.2.2.1 (addr.lo, bs₂) hmem2
   by_cases hbaEq : byteArrayOfByteList bs₁ = byteArrayOfByteList bs₂
   · left
     rw [← byteListOfByteArray_ofByteList hokBs1, hbaEq, byteListOfByteArray_ofByteList hokBs2]
   · right
     exact ⟨byteArrayOfByteList bs₁, hsub₁ _ (mem_paramsHashedBytes_blobs hmem1),
       byteArrayOfByteList bs₂, hsub₂ _ (mem_paramsHashedBytes_blobs hmem2),
-      hbaEq, addressBlake3_eq_of_blake3PureWords_eq_words (hh1.trans hh2.symm)⟩
+      hbaEq, congrArg Ix.Cert.Aggr.CompiledLeaf.packDigest8F
+        (addressBlake3_eq_of_b2m16PureAddr64_eq_words (hh1.trans hh2.symm))⟩
 
 /-! ## Section 2: Collector Provenance, Owned-Seed Full Wire Parse & `verify = 1` Unpacking (`A3`) -/
 
-private theorem digestWordsEq_refl (a : DigestWords) : digestWordsEq a a = true := by
-  cases a
-  unfold digestWordsEq
-  simp [Nat.beq_refl]
+private theorem addr64Eq_refl (a : Addr64) : addr64Eq a a = true := by
+  cases a with
+  | mk lo hi =>
+    cases lo; cases hi
+    unfold addr64Eq digestWordsEq
+    simp [Nat.beq_refl]
 
-private theorem digestWordsEq_false_of_ne {a b : DigestWords} (hne : a ≠ b) :
-    digestWordsEq a b = false := by
-  cases h : digestWordsEq a b with
+private theorem digestWordsEq_false_of_ne {a b : Addr64} (hne : a ≠ b) :
+    addr64Eq a b = false := by
+  cases h : addr64Eq a b with
   | false => rfl
-  | true => exact absurd (digestWordsEq_eq_true h) hne
+  | true => exact absurd (addr64Eq_eq_true h) hne
 
 /-! ### 2.1 `ConstTrie` and `AddrNatTrie` Lookup/Insert Lemmas -/
 
-private theorem constBucketLookup_insert_mem (k k' : DigestWords) (v' : LoadedConst) :
+private theorem constBucketLookup_insert_mem (k k' : Addr64) (v' : LoadedConst) :
     ∀ (es : ConstBucket) {v : LoadedConst},
       constBucketLookup k (constBucketInsert k' v' es) = some v →
       (k = k' ∧ v = v') ∨ constBucketLookup k es = some v
   | .nil, _, h => by
     unfold constBucketInsert constBucketLookup at h
-    cases heq : digestWordsEq k' k with
+    cases heq : addr64Eq k' k with
     | false => rw [heq] at h; exact nomatch h
-    | true => rw [heq] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
+    | true => rw [heq] at h; cases h; exact Or.inl ⟨(addr64Eq_eq_true heq).symm, rfl⟩
   | .cons ek ev rest, _, h => by
     unfold constBucketInsert at h
-    cases h1 : digestWordsEq ek k' with
+    cases h1 : addr64Eq ek k' with
     | true =>
       rw [h1] at h; dsimp only at h
       unfold constBucketLookup at h ⊢
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | true =>
         rw [h2] at h; cases h
-        exact Or.inl ⟨(digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1), rfl⟩
+        exact Or.inl ⟨(addr64Eq_eq_true h2).symm.trans (addr64Eq_eq_true h1), rfl⟩
       | false =>
         rw [h2] at h
         exact Or.inr h
     | false =>
       rw [h1] at h; dsimp only at h
       unfold constBucketLookup at h ⊢
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | true => rw [h2] at h; exact Or.inr h
       | false => rw [h2] at h; exact constBucketLookup_insert_mem k k' v' rest h
 
@@ -605,25 +680,25 @@ private theorem constTriePick_step (rk : RadixKey) (rem c : Nat) (t : ConstTrie)
     simp only [constTrieDescendRem, hc, constTriePick_eq]
     cases quadOfCrumb c <;> rfl
 
-private theorem constTrieLookupAux_eq_descendRem (k : DigestWords) (t : ConstTrie) :
-    constTrieLookupAux k.w0 t = constTrieDescendRem (mkRadixKey k) 6 t := by
+private theorem constTrieLookupAux_eq_descendRem (k : Addr64) (t : ConstTrie) :
+    constTrieLookupAux k.lo.w0 t = constTrieDescendRem (mkRadixKey k) 6 t := by
   rw [constTriePick_step _ 5 _ _ rfl,
       constTriePick_step _ 4 _ _ rfl,
       constTriePick_step _ 3 _ _ rfl,
       constTriePick_step _ 2 _ _ rfl]
   unfold constTrieLookupAux
   dsimp only
-  cases ht4 : constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c3
-      (constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c2
-        (constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c1
-          (constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c0 t))) with
+  cases ht4 : constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.lo.w0)).c3
+      (constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.lo.w0)).c2
+        (constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.lo.w0)).c1
+          (constTriePick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.lo.w0)).c0 t))) with
   | empty | leaf _ _ | bucket _ =>
     exact (constTrieDescendRem_nonBranch _ 2 _ trivial).symm
   | branch a0 a1 a2 a3 =>
     rw [constTriePick_step _ 1 _ _ rfl, constTriePick_step _ 0 _ _ rfl]
     rfl
 
-private theorem constTrieLookup_eq_descendRem (t : ConstTrie) (k : DigestWords) :
+private theorem constTrieLookup_eq_descendRem (t : ConstTrie) (k : Addr64) :
     constTrieLookup t k = constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) 6 t) k := by
   cases t with
   | empty => rfl
@@ -634,18 +709,18 @@ private theorem constTrieLookup_eq_descendRem (t : ConstTrie) (k : DigestWords) 
     rw [constTrieLookupAux_eq_descendRem]
 
 private theorem constTrieSplitLeaf_mem
-    (k k' ek : DigestWords) (v' ev : LoadedConst) :
+    (k k' ek : Addr64) (v' ev : LoadedConst) :
     ∀ (rem : Nat) {v : LoadedConst},
       constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) rem
         (constTrieSplitLeaf (mkRadixKey k') (mkRadixKey ek) v' ev (.leaf k' v') (.leaf ek ev) rem)) k = some v →
       (k = k' ∧ v = v') ∨ constTrieLookupLeaf (.leaf ek ev) k = some v
   | 0, _, h => by
     simp only [constTrieSplitLeaf, mkRadixKey, constTrieDescendRem, constTrieLookupLeaf, constBucketLookup] at h
-    cases h1 : digestWordsEq k' k with
-    | true => rw [h1] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true h1).symm, rfl⟩
+    cases h1 : addr64Eq k' k with
+    | true => rw [h1] at h; cases h; exact Or.inl ⟨(addr64Eq_eq_true h1).symm, rfl⟩
     | false =>
       rw [h1] at h; dsimp only at h
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | false => rw [h2] at h; exact nomatch h
       | true => rw [h2] at h; cases h; exact Or.inr (by simp only [constTrieLookupLeaf, h2])
   | rem + 1, _, h => by
@@ -661,38 +736,38 @@ private theorem constTrieSplitLeaf_mem
       | (rw [constTrieDescendRem_nonBranch _ rem .empty trivial] at h; exact nomatch h)
       | (rw [constTrieDescendRem_nonBranch _ rem (.leaf k' v') trivial] at h;
          simp only [constTrieLookupLeaf] at h;
-         cases h1 : digestWordsEq k' k with
+         cases h1 : addr64Eq k' k with
          | false => rw [h1] at h; exact nomatch h
-         | true => rw [h1] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true h1).symm, rfl⟩)
+         | true => rw [h1] at h; cases h; exact Or.inl ⟨(addr64Eq_eq_true h1).symm, rfl⟩)
 
 private theorem constTrieDescendRem_insertAux_mem
-    (k k' : DigestWords) (v' : LoadedConst) :
+    (k k' : Addr64) (v' : LoadedConst) :
     ∀ (rem : Nat) (t : ConstTrie) {v : LoadedConst},
       constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) rem
         (constTrieInsertAux (mkRadixKey k') v' rem t)) k = some v →
       (k = k' ∧ v = v') ∨ constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) rem t) k = some v
   | 0, .empty, _, h => by
     simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey, constTrieDescendRem, constTrieLookupLeaf] at h
-    cases heq : digestWordsEq k' k with
+    cases heq : addr64Eq k' k with
     | false => rw [heq] at h; exact nomatch h
-    | true => rw [heq] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
+    | true => rw [heq] at h; cases h; exact Or.inl ⟨(addr64Eq_eq_true heq).symm, rfl⟩
   | 0, .leaf ek ev, _, h => by
     simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey, constTrieDescendRem] at h
-    cases h1 : digestWordsEq ek k' with
+    cases h1 : addr64Eq ek k' with
     | true =>
       rw [h1] at h; simp only [constTrieLookupLeaf] at h
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | false => rw [h2] at h; exact nomatch h
       | true =>
         rw [h2] at h; cases h
-        exact Or.inl ⟨(digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1), rfl⟩
+        exact Or.inl ⟨(addr64Eq_eq_true h2).symm.trans (addr64Eq_eq_true h1), rfl⟩
     | false =>
       rw [h1] at h; simp only [constTrieLookupLeaf, constBucketLookup] at h
-      cases h2 : digestWordsEq k' k with
-      | true => rw [h2] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true h2).symm, rfl⟩
+      cases h2 : addr64Eq k' k with
+      | true => rw [h2] at h; cases h; exact Or.inl ⟨(addr64Eq_eq_true h2).symm, rfl⟩
       | false =>
         rw [h2] at h; dsimp only at h
-        cases h3 : digestWordsEq ek k with
+        cases h3 : addr64Eq ek k with
         | false => rw [h3] at h; exact nomatch h
         | true => rw [h3] at h; cases h; exact Or.inr (by simp only [constTrieDescendRem, constTrieLookupLeaf, h3])
   | 0, .bucket es, _, h => by
@@ -704,21 +779,21 @@ private theorem constTrieDescendRem_insertAux_mem
     simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey] at h
     rw [constTrieDescendRem_nonBranch _ (rem + 1) (.leaf k' v') trivial] at h
     simp only [constTrieLookupLeaf] at h
-    cases heq : digestWordsEq k' k with
+    cases heq : addr64Eq k' k with
     | false => rw [heq] at h; exact nomatch h
-    | true => rw [heq] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
+    | true => rw [heq] at h; cases h; exact Or.inl ⟨(addr64Eq_eq_true heq).symm, rfl⟩
   | rem + 1, .leaf ek ev, _, h => by
     simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey] at h
-    cases h1 : digestWordsEq ek k' with
+    cases h1 : addr64Eq ek k' with
     | true =>
       rw [h1] at h; dsimp only at h
       rw [constTrieDescendRem_nonBranch _ (rem + 1) (.leaf ek v') trivial] at h
       simp only [constTrieLookupLeaf] at h
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | false => rw [h2] at h; exact nomatch h
       | true =>
         rw [h2] at h; cases h
-        exact Or.inl ⟨(digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1), rfl⟩
+        exact Or.inl ⟨(addr64Eq_eq_true h2).symm.trans (addr64Eq_eq_true h1), rfl⟩
     | false =>
       rw [h1] at h; dsimp only at h
       rw [constTrieDescendRem_nonBranch _ (rem + 1) (.leaf ek ev) trivial]
@@ -739,16 +814,16 @@ private theorem constTrieDescendRem_insertAux_mem
       | exact constTrieDescendRem_insertAux_mem k k' v' rem _ h
       | exact Or.inr h
 
-theorem constTrieLookup_insert_mem (t : ConstTrie) (k k' : DigestWords) (v' : LoadedConst)
+theorem constTrieLookup_insert_mem (t : ConstTrie) (k k' : Addr64) (v' : LoadedConst)
     {v : LoadedConst}
     (h : constTrieLookup (constTrieInsert t k' v') k = some v) :
     (k = k' ∧ v = v') ∨ constTrieLookup t k = some v := by
   cases t with
   | empty =>
     unfold constTrieInsert constTrieLookup constTrieLookupLeaf at h; dsimp only at h
-    cases heq : digestWordsEq k' k with
+    cases heq : addr64Eq k' k with
     | false => rw [heq] at h; exact nomatch h
-    | true => rw [heq] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
+    | true => rw [heq] at h; cases h; exact Or.inl ⟨(addr64Eq_eq_true heq).symm, rfl⟩
   | leaf ek ev =>
     rw [constTrieLookup_eq_descendRem] at h ⊢
     exact constTrieDescendRem_insertAux_mem k k' v' 6 (.leaf ek ev) h
@@ -792,19 +867,19 @@ private theorem constTrieSplitLeaf_depthLe (rk erk : RadixKey) (v ev : LoadedCon
       | exact hOld rem
       | (cases rem <;> trivial)
 
-private theorem constTrieInsertAux_depthLe (k : DigestWords) (v : LoadedConst) :
+private theorem constTrieInsertAux_depthLe (k : Addr64) (v : LoadedConst) :
     ∀ (rem : Nat) (t : ConstTrie),
       ConstTrieDepthLe rem t → ConstTrieDepthLe rem (constTrieInsertAux (mkRadixKey k) v rem t)
   | 0, .empty, _ => trivial
   | 0, .leaf ek ev, _ => by
     simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey]
-    cases digestWordsEq ek k <;> trivial
+    cases addr64Eq ek k <;> trivial
   | 0, .bucket _, _ => trivial
   | 0, .branch _ _ _ _, h => h
   | rem + 1, .empty, _ => trivial
   | rem + 1, .leaf ek ev, _ => by
     simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey]
-    cases digestWordsEq ek k with
+    cases addr64Eq ek k with
     | true => trivial
     | false =>
       exact constTrieSplitLeaf_depthLe (mkRadixKey k) (mkRadixKey ek) v ev
@@ -819,7 +894,7 @@ private theorem constTrieInsertAux_depthLe (k : DigestWords) (v : LoadedConst) :
     · exact ⟨h0, h1, h2, constTrieInsertAux_depthLe k v rem c3 h3⟩
 
 theorem constTrieInsert_depthLe {t : ConstTrie} (hd : ConstTrieDepthLe 6 t)
-    (k : DigestWords) (v : LoadedConst) :
+    (k : Addr64) (v : LoadedConst) :
     ConstTrieDepthLe 6 (constTrieInsert t k v) := by
   unfold constTrieInsert
   cases t with
@@ -827,16 +902,16 @@ theorem constTrieInsert_depthLe {t : ConstTrie} (hd : ConstTrieDepthLe 6 t)
   | leaf _ _ | branch _ _ _ _ | bucket _ =>
     exact constTrieInsertAux_depthLe k v 6 _ hd
 
-private theorem constBucketLookup_insert_self (k : DigestWords) (v : LoadedConst) :
+private theorem constBucketLookup_insert_self (k : Addr64) (v : LoadedConst) :
     ∀ (es : ConstBucket), constBucketLookup k (constBucketInsert k v es) = some v
-  | .nil => by unfold constBucketInsert constBucketLookup; rw [digestWordsEq_refl]
+  | .nil => by unfold constBucketInsert constBucketLookup; rw [addr64Eq_refl]
   | .cons ek ev rest => by
     unfold constBucketInsert
-    cases h : digestWordsEq ek k with
+    cases h : addr64Eq ek k with
     | true => unfold constBucketLookup; rw [h]
     | false => unfold constBucketLookup; rw [h]; exact constBucketLookup_insert_self k v rest
 
-private theorem constBucketLookup_insert_ne {k k' : DigestWords} (hne : k ≠ k') (v : LoadedConst) :
+private theorem constBucketLookup_insert_ne {k k' : Addr64} (hne : k ≠ k') (v : LoadedConst) :
     ∀ (es : ConstBucket),
       constBucketLookup k (constBucketInsert k' v es) = constBucketLookup k es
   | .nil => by
@@ -845,25 +920,25 @@ private theorem constBucketLookup_insert_ne {k k' : DigestWords} (hne : k ≠ k'
     rfl
   | .cons ek ev rest => by
     unfold constBucketInsert
-    cases h1 : digestWordsEq ek k' with
+    cases h1 : addr64Eq ek k' with
     | true =>
-      have hek : ek = k' := digestWordsEq_eq_true h1
+      have hek : ek = k' := addr64Eq_eq_true h1
       subst hek
       unfold constBucketLookup
       rw [digestWordsEq_false_of_ne hne.symm]
     | false =>
       unfold constBucketLookup
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | true => rfl
       | false => exact constBucketLookup_insert_ne hne v rest
 
-private theorem constTrieSplitLeaf_self (k ek : DigestWords) (v ev : LoadedConst) :
+private theorem constTrieSplitLeaf_self (k ek : Addr64) (v ev : LoadedConst) :
     ∀ (rem : Nat),
       constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) rem
         (constTrieSplitLeaf (mkRadixKey k) (mkRadixKey ek) v ev (.leaf k v) (.leaf ek ev) rem)) k = some v
   | 0 => by
     simp only [constTrieSplitLeaf, mkRadixKey, constTrieDescendRem, constTrieLookupLeaf, constBucketLookup,
-      digestWordsEq_refl]
+      addr64Eq_refl]
   | rem + 1 => by
     unfold constTrieSplitLeaf; dsimp only
     cases hq : radixKeyQuadAtRem (mkRadixKey k) rem <;>
@@ -873,9 +948,9 @@ private theorem constTrieSplitLeaf_self (k ek : DigestWords) (v ev : LoadedConst
       first
       | exact constTrieSplitLeaf_self k ek v ev rem
       | (rw [constTrieDescendRem_nonBranch _ rem (.leaf k v) trivial];
-         simp only [constTrieLookupLeaf, digestWordsEq_refl])
+         simp only [constTrieLookupLeaf, addr64Eq_refl])
 
-private theorem constTrieSplitLeaf_ne {k k' : DigestWords} (hne : k ≠ k') (ek : DigestWords)
+private theorem constTrieSplitLeaf_ne {k k' : Addr64} (hne : k ≠ k') (ek : Addr64)
     (v ev : LoadedConst) :
     ∀ (rem : Nat),
       constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) rem
@@ -899,25 +974,25 @@ private theorem constTrieSplitLeaf_ne {k k' : DigestWords} (hne : k ≠ k') (ek 
          | rw [constTrieDescendRem_nonBranch _ rem (.leaf k' v) trivial];
          simp only [constTrieLookupLeaf];
          try rw [digestWordsEq_false_of_ne hne.symm];
-         cases hekk : digestWordsEq ek k with
+         cases hekk : addr64Eq ek k with
          | false => rfl
          | true =>
-           have hEq : ek = k := digestWordsEq_eq_true hekk
+           have hEq : ek = k := addr64Eq_eq_true hekk
            subst hEq; rw [hq] at heq; cases heq)
 
-private theorem constTrieDescendRem_insertAux_self (k : DigestWords) (v : LoadedConst) :
+private theorem constTrieDescendRem_insertAux_self (k : Addr64) (v : LoadedConst) :
     ∀ (rem : Nat) (t : ConstTrie),
       ConstTrieDepthLe rem t →
       constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) rem
         (constTrieInsertAux (mkRadixKey k) v rem t)) k = some v
   | 0, .empty, _ => by
     simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey, constTrieDescendRem, constTrieLookupLeaf,
-      digestWordsEq_refl]
+      addr64Eq_refl]
   | 0, .leaf ek ev, _ => by
     simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey, constTrieDescendRem]
-    cases h1 : digestWordsEq ek k with
+    cases h1 : addr64Eq ek k with
     | true => simp only [constTrieLookupLeaf, h1]
-    | false => simp only [constTrieLookupLeaf, constBucketLookup, digestWordsEq_refl]
+    | false => simp only [constTrieLookupLeaf, constBucketLookup, addr64Eq_refl]
   | 0, .bucket es, _ => by
     simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey, constTrieDescendRem, constTrieLookupLeaf]
     exact constBucketLookup_insert_self k v es
@@ -925,10 +1000,10 @@ private theorem constTrieDescendRem_insertAux_self (k : DigestWords) (v : Loaded
   | rem + 1, .empty, _ => by
     simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey]
     rw [constTrieDescendRem_nonBranch _ (rem + 1) (.leaf k v) trivial]
-    simp only [constTrieLookupLeaf, digestWordsEq_refl]
+    simp only [constTrieLookupLeaf, addr64Eq_refl]
   | rem + 1, .leaf ek ev, _ => by
     simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey]
-    cases h1 : digestWordsEq ek k with
+    cases h1 : addr64Eq ek k with
     | true =>
       rw [constTrieDescendRem_nonBranch _ (rem + 1) (.leaf ek v) trivial]
       simp only [constTrieLookupLeaf, h1]
@@ -947,7 +1022,7 @@ private theorem constTrieDescendRem_insertAux_self (k : DigestWords) (v : Loaded
     · exact constTrieDescendRem_insertAux_self k v rem c2 h2
     · exact constTrieDescendRem_insertAux_self k v rem c3 h3
 
-private theorem constTrieDescendRem_insertAux_ne {k k' : DigestWords} (hne : k ≠ k')
+private theorem constTrieDescendRem_insertAux_ne {k k' : Addr64} (hne : k ≠ k')
     (v : LoadedConst) :
     ∀ (rem : Nat) (t : ConstTrie),
       constTrieLookupLeaf (constTrieDescendRem (mkRadixKey k) rem
@@ -958,9 +1033,9 @@ private theorem constTrieDescendRem_insertAux_ne {k k' : DigestWords} (hne : k �
     rw [digestWordsEq_false_of_ne hne.symm]
   | 0, .leaf ek ev => by
     simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey, constTrieDescendRem]
-    cases h1 : digestWordsEq ek k' with
+    cases h1 : addr64Eq ek k' with
     | true =>
-      have hek : ek = k' := digestWordsEq_eq_true h1
+      have hek : ek = k' := addr64Eq_eq_true h1
       subst hek
       simp only [constTrieLookupLeaf, digestWordsEq_false_of_ne hne.symm]
     | false =>
@@ -977,9 +1052,9 @@ private theorem constTrieDescendRem_insertAux_ne {k k' : DigestWords} (hne : k �
   | rem + 1, .leaf ek ev => by
     simp only [constTrieInsertAux, constTrieInsertLeaf, mkRadixKey]
     rw [constTrieDescendRem_nonBranch _ (rem + 1) (.leaf ek ev) trivial]
-    cases h1 : digestWordsEq ek k' with
+    cases h1 : addr64Eq ek k' with
     | true =>
-      have hek : ek = k' := digestWordsEq_eq_true h1
+      have hek : ek = k' := addr64Eq_eq_true h1
       subst hek
       rw [constTrieDescendRem_nonBranch _ (rem + 1) (.leaf ek v) trivial]
       simp only [constTrieLookupLeaf, digestWordsEq_false_of_ne hne.symm]
@@ -999,11 +1074,11 @@ private theorem constTrieDescendRem_insertAux_ne {k k' : DigestWords} (hne : k �
     all_goals exact constTrieDescendRem_insertAux_ne hne v rem _
 
 theorem constTrieLookup_insert_self {t : ConstTrie} (hd : ConstTrieDepthLe 6 t)
-    (k : DigestWords) (v : LoadedConst) :
+    (k : Addr64) (v : LoadedConst) :
     constTrieLookup (constTrieInsert t k v) k = some v := by
   unfold constTrieInsert
   cases t with
-  | empty => dsimp only; unfold constTrieLookup constTrieLookupLeaf; dsimp only; rw [digestWordsEq_refl]
+  | empty => dsimp only; unfold constTrieLookup constTrieLookupLeaf; dsimp only; rw [addr64Eq_refl]
   | leaf ek ev =>
     rw [constTrieLookup_eq_descendRem]
     exact constTrieDescendRem_insertAux_self k v 6 (.leaf ek ev) hd
@@ -1014,7 +1089,7 @@ theorem constTrieLookup_insert_self {t : ConstTrie} (hd : ConstTrieDepthLe 6 t)
     rw [constTrieLookup_eq_descendRem]
     exact constTrieDescendRem_insertAux_self k v 6 (.bucket es) hd
 
-theorem constTrieLookup_insert_ne (t : ConstTrie) {k k' : DigestWords} (hne : k ≠ k')
+theorem constTrieLookup_insert_ne (t : ConstTrie) {k k' : Addr64} (hne : k ≠ k')
     (v : LoadedConst) :
     constTrieLookup (constTrieInsert t k' v) k = constTrieLookup t k := by
   unfold constTrieInsert
@@ -1067,19 +1142,19 @@ private theorem addrNatSplitLeaf_depthLe (rk erk : RadixKey) (v ev : Nat)
       | exact hOld rem
       | (cases rem <;> trivial)
 
-private theorem addrNatInsertAux_depthLe (k : DigestWords) (v : Nat) :
+private theorem addrNatInsertAux_depthLe (k : Addr64) (v : Nat) :
     ∀ (rem : Nat) (t : AddrNatTrie),
       AddrTrieDepthLe rem t → AddrTrieDepthLe rem (addrNatInsertAux (mkRadixKey k) v rem t)
   | 0, .empty, _ => trivial
   | 0, .leaf ek ev, _ => by
     simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey]
-    cases digestWordsEq ek k <;> trivial
+    cases addr64Eq ek k <;> trivial
   | 0, .bucket _, _ => trivial
   | 0, .branch _ _ _ _, h => h
   | rem + 1, .empty, _ => trivial
   | rem + 1, .leaf ek ev, _ => by
     simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey]
-    cases digestWordsEq ek k with
+    cases addr64Eq ek k with
     | true => trivial
     | false =>
       exact addrNatSplitLeaf_depthLe (mkRadixKey k) (mkRadixKey ek) v ev
@@ -1093,7 +1168,7 @@ private theorem addrNatInsertAux_depthLe (k : DigestWords) (v : Nat) :
     · exact ⟨h0, h1, addrNatInsertAux_depthLe k v rem c2 h2, h3⟩
     · exact ⟨h0, h1, h2, addrNatInsertAux_depthLe k v rem c3 h3⟩
 
-private theorem addrSetInsert_depthLe {t : AddrNatTrie} (h : AddrTrieDepthLe 6 t) (k : DigestWords) :
+private theorem addrSetInsert_depthLe {t : AddrNatTrie} (h : AddrTrieDepthLe 6 t) (k : Addr64) :
     AddrTrieDepthLe 6 (addrSetInsert t k) := by
   unfold addrSetInsert addrNatInsert
   cases t with
@@ -1101,18 +1176,18 @@ private theorem addrSetInsert_depthLe {t : AddrNatTrie} (h : AddrTrieDepthLe 6 t
   | leaf _ _ | branch _ _ _ _ | bucket _ =>
     exact addrNatInsertAux_depthLe k 1 6 _ h
 
-private theorem addrNatBucketLookup_insert_self (k : DigestWords) (v : Nat) :
+private theorem addrNatBucketLookup_insert_self (k : Addr64) (v : Nat) :
     ∀ (es : AddrNatBucket), addrNatBucketLookup k (addrNatBucketInsert k v es) = v
-  | .nil => by unfold addrNatBucketInsert addrNatBucketLookup; rw [digestWordsEq_refl]
+  | .nil => by unfold addrNatBucketInsert addrNatBucketLookup; rw [addr64Eq_refl]
   | .cons ek ev rest => by
     unfold addrNatBucketInsert
-    cases h : digestWordsEq ek k with
+    cases h : addr64Eq ek k with
     | true => unfold addrNatBucketLookup; rw [h]
     | false =>
       unfold addrNatBucketLookup; rw [h]
       exact addrNatBucketLookup_insert_self k v rest
 
-private theorem addrNatBucketLookup_insert_ne {k k' : DigestWords} (hne : k ≠ k') (v : Nat) :
+private theorem addrNatBucketLookup_insert_ne {k k' : Addr64} (hne : k ≠ k') (v : Nat) :
     ∀ (es : AddrNatBucket),
       addrNatBucketLookup k (addrNatBucketInsert k' v es) = addrNatBucketLookup k es
   | .nil => by
@@ -1121,15 +1196,15 @@ private theorem addrNatBucketLookup_insert_ne {k k' : DigestWords} (hne : k ≠ 
     rfl
   | .cons ek ev rest => by
     unfold addrNatBucketInsert
-    cases h1 : digestWordsEq ek k' with
+    cases h1 : addr64Eq ek k' with
     | true =>
-      have hek : ek = k' := digestWordsEq_eq_true h1
+      have hek : ek = k' := addr64Eq_eq_true h1
       subst hek
       unfold addrNatBucketLookup
       rw [digestWordsEq_false_of_ne hne.symm]
     | false =>
       unfold addrNatBucketLookup
-      cases h2 : digestWordsEq ek k with
+      cases h2 : addr64Eq ek k with
       | true => rfl
       | false => exact addrNatBucketLookup_insert_ne hne v rest
 
@@ -1177,25 +1252,25 @@ private theorem addrNatPick_step (rk : RadixKey) (rem c : Nat) (t : AddrNatTrie)
     simp only [addrNatDescendRem, hc, addrNatPick_eq]
     cases quadOfCrumb c <;> rfl
 
-private theorem addrNatLookupAux_eq_descendRem (k : DigestWords) (t : AddrNatTrie) :
-    addrNatLookupAux k.w0 t = addrNatDescendRem (mkRadixKey k) 6 t := by
+private theorem addrNatLookupAux_eq_descendRem (k : Addr64) (t : AddrNatTrie) :
+    addrNatLookupAux k.lo.w0 t = addrNatDescendRem (mkRadixKey k) 6 t := by
   rw [addrNatPick_step _ 5 _ _ rfl,
       addrNatPick_step _ 4 _ _ rfl,
       addrNatPick_step _ 3 _ _ rfl,
       addrNatPick_step _ 2 _ _ rfl]
   unfold addrNatLookupAux
   dsimp only
-  cases ht4 : addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c3
-      (addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c2
-        (addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c1
-          (addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)).c0 t))) with
+  cases ht4 : addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.lo.w0)).c3
+      (addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.lo.w0)).c2
+        (addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.lo.w0)).c1
+          (addrNatPick (Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.lo.w0)).c0 t))) with
   | empty | leaf _ _ | bucket _ =>
     exact (addrNatDescendRem_nonBranch _ 2 _ trivial).symm
   | branch a0 a1 a2 a3 =>
     rw [addrNatPick_step _ 1 _ _ rfl, addrNatPick_step _ 0 _ _ rfl]
     rfl
 
-private theorem addrNatLookup_eq_descendRem (t : AddrNatTrie) (k : DigestWords) :
+private theorem addrNatLookup_eq_descendRem (t : AddrNatTrie) (k : Addr64) :
     addrNatLookup t k = addrNatLookupLeaf (addrNatDescendRem (mkRadixKey k) 6 t) k := by
   cases t with
   | empty => rfl
@@ -1205,13 +1280,13 @@ private theorem addrNatLookup_eq_descendRem (t : AddrNatTrie) (k : DigestWords) 
     unfold addrNatLookup
     rw [addrNatLookupAux_eq_descendRem]
 
-private theorem addrNatSplitLeaf_self (k ek : DigestWords) (v ev : Nat) :
+private theorem addrNatSplitLeaf_self (k ek : Addr64) (v ev : Nat) :
     ∀ (rem : Nat),
       addrNatLookupLeaf (addrNatDescendRem (mkRadixKey k) rem
         (addrNatSplitLeaf (mkRadixKey k) (mkRadixKey ek) v ev (.leaf k v) (.leaf ek ev) rem)) k = v
   | 0 => by
     simp only [addrNatSplitLeaf, mkRadixKey, addrNatDescendRem, addrNatLookupLeaf, addrNatBucketLookup,
-      digestWordsEq_refl]
+      addr64Eq_refl]
   | rem + 1 => by
     unfold addrNatSplitLeaf; dsimp only
     cases hq : radixKeyQuadAtRem (mkRadixKey k) rem <;>
@@ -1221,9 +1296,9 @@ private theorem addrNatSplitLeaf_self (k ek : DigestWords) (v ev : Nat) :
       first
       | exact addrNatSplitLeaf_self k ek v ev rem
       | (rw [addrNatDescendRem_nonBranch _ rem (.leaf k v) trivial];
-         simp only [addrNatLookupLeaf, digestWordsEq_refl])
+         simp only [addrNatLookupLeaf, addr64Eq_refl])
 
-private theorem addrNatSplitLeaf_ne {k k' : DigestWords} (hne : k ≠ k') (ek : DigestWords)
+private theorem addrNatSplitLeaf_ne {k k' : Addr64} (hne : k ≠ k') (ek : Addr64)
     (v ev : Nat) :
     ∀ (rem : Nat),
       addrNatLookupLeaf (addrNatDescendRem (mkRadixKey k) rem
@@ -1247,25 +1322,25 @@ private theorem addrNatSplitLeaf_ne {k k' : DigestWords} (hne : k ≠ k') (ek : 
          | rw [addrNatDescendRem_nonBranch _ rem (.leaf k' v) trivial];
          simp only [addrNatLookupLeaf];
          try rw [digestWordsEq_false_of_ne hne.symm];
-         cases hekk : digestWordsEq ek k with
+         cases hekk : addr64Eq ek k with
          | false => rfl
          | true =>
-           have hEq : ek = k := digestWordsEq_eq_true hekk
+           have hEq : ek = k := addr64Eq_eq_true hekk
            subst hEq; rw [hq] at heq; cases heq)
 
-private theorem addrNatDescendRem_insertAux_self (k : DigestWords) (v : Nat) :
+private theorem addrNatDescendRem_insertAux_self (k : Addr64) (v : Nat) :
     ∀ (rem : Nat) (t : AddrNatTrie),
       AddrTrieDepthLe rem t →
       addrNatLookupLeaf (addrNatDescendRem (mkRadixKey k) rem
         (addrNatInsertAux (mkRadixKey k) v rem t)) k = v
   | 0, .empty, _ => by
     simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey, addrNatDescendRem, addrNatLookupLeaf,
-      digestWordsEq_refl]
+      addr64Eq_refl]
   | 0, .leaf ek ev, _ => by
     simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey, addrNatDescendRem]
-    cases h1 : digestWordsEq ek k with
+    cases h1 : addr64Eq ek k with
     | true => simp only [addrNatLookupLeaf, h1]
-    | false => simp only [addrNatLookupLeaf, addrNatBucketLookup, digestWordsEq_refl]
+    | false => simp only [addrNatLookupLeaf, addrNatBucketLookup, addr64Eq_refl]
   | 0, .bucket es, _ => by
     simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey, addrNatDescendRem, addrNatLookupLeaf]
     exact addrNatBucketLookup_insert_self k v es
@@ -1273,10 +1348,10 @@ private theorem addrNatDescendRem_insertAux_self (k : DigestWords) (v : Nat) :
   | rem + 1, .empty, _ => by
     simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey]
     rw [addrNatDescendRem_nonBranch _ (rem + 1) (.leaf k v) trivial]
-    simp only [addrNatLookupLeaf, digestWordsEq_refl]
+    simp only [addrNatLookupLeaf, addr64Eq_refl]
   | rem + 1, .leaf ek ev, _ => by
     simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey]
-    cases h1 : digestWordsEq ek k with
+    cases h1 : addr64Eq ek k with
     | true =>
       rw [addrNatDescendRem_nonBranch _ (rem + 1) (.leaf ek v) trivial]
       simp only [addrNatLookupLeaf, h1]
@@ -1295,7 +1370,7 @@ private theorem addrNatDescendRem_insertAux_self (k : DigestWords) (v : Nat) :
     · exact addrNatDescendRem_insertAux_self k v rem c2 h2
     · exact addrNatDescendRem_insertAux_self k v rem c3 h3
 
-private theorem addrNatDescendRem_insertAux_ne {k k' : DigestWords} (hne : k ≠ k') (v : Nat) :
+private theorem addrNatDescendRem_insertAux_ne {k k' : Addr64} (hne : k ≠ k') (v : Nat) :
     ∀ (rem : Nat) (t : AddrNatTrie),
       addrNatLookupLeaf (addrNatDescendRem (mkRadixKey k) rem
         (addrNatInsertAux (mkRadixKey k') v rem t)) k =
@@ -1305,9 +1380,9 @@ private theorem addrNatDescendRem_insertAux_ne {k k' : DigestWords} (hne : k ≠
     rw [digestWordsEq_false_of_ne hne.symm]
   | 0, .leaf ek ev => by
     simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey, addrNatDescendRem]
-    cases h1 : digestWordsEq ek k' with
+    cases h1 : addr64Eq ek k' with
     | true =>
-      have hek : ek = k' := digestWordsEq_eq_true h1
+      have hek : ek = k' := addr64Eq_eq_true h1
       subst hek
       simp only [addrNatLookupLeaf, digestWordsEq_false_of_ne hne.symm]
     | false =>
@@ -1324,9 +1399,9 @@ private theorem addrNatDescendRem_insertAux_ne {k k' : DigestWords} (hne : k ≠
   | rem + 1, .leaf ek ev => by
     simp only [addrNatInsertAux, addrNatInsertLeaf, mkRadixKey]
     rw [addrNatDescendRem_nonBranch _ (rem + 1) (.leaf ek ev) trivial]
-    cases h1 : digestWordsEq ek k' with
+    cases h1 : addr64Eq ek k' with
     | true =>
-      have hek : ek = k' := digestWordsEq_eq_true h1
+      have hek : ek = k' := addr64Eq_eq_true h1
       subst hek
       rw [addrNatDescendRem_nonBranch _ (rem + 1) (.leaf ek v) trivial]
       simp only [addrNatLookupLeaf, digestWordsEq_false_of_ne hne.symm]
@@ -1346,11 +1421,11 @@ private theorem addrNatDescendRem_insertAux_ne {k k' : DigestWords} (hne : k ≠
     all_goals exact addrNatDescendRem_insertAux_ne hne v rem _
 
 private theorem addrSetContains_insert_self {t : AddrNatTrie} (hd : AddrTrieDepthLe 6 t)
-    (k : DigestWords) :
+    (k : Addr64) :
     addrSetContains (addrSetInsert t k) k = true := by
   unfold addrSetContains addrSetInsert addrNatInsert
   cases t with
-  | empty => dsimp only; unfold addrNatLookup addrNatLookupLeaf; dsimp only; rw [digestWordsEq_refl]; rfl
+  | empty => dsimp only; unfold addrNatLookup addrNatLookupLeaf; dsimp only; rw [addr64Eq_refl]; rfl
   | leaf ek ev =>
     rw [addrNatLookup_eq_descendRem]
     rw [addrNatDescendRem_insertAux_self k 1 6 (.leaf ek ev) hd]
@@ -1364,7 +1439,7 @@ private theorem addrSetContains_insert_self {t : AddrNatTrie} (hd : AddrTrieDept
     rw [addrNatDescendRem_insertAux_self k 1 6 (.bucket es) hd]
     rfl
 
-private theorem addrSetContains_insert_ne (t : AddrNatTrie) {k k' : DigestWords} (hne : k ≠ k') :
+private theorem addrSetContains_insert_ne (t : AddrNatTrie) {k k' : Addr64} (hne : k ≠ k') :
     addrSetContains (addrSetInsert t k') k = addrSetContains t k := by
   unfold addrSetContains addrSetInsert addrNatInsert
   cases t with
@@ -1382,13 +1457,13 @@ private theorem addrSetContains_insert_ne (t : AddrNatTrie) {k k' : DigestWords}
     rw [addrNatDescendRem_insertAux_ne hne 1 6 (.bucket es)]
 
 private theorem addrSetContains_insert_mono {t : AddrNatTrie} (hd : AddrTrieDepthLe 6 t)
-    {k k' : DigestWords} (h : addrSetContains t k = true) :
+    {k k' : Addr64} (h : addrSetContains t k = true) :
     addrSetContains (addrSetInsert t k') k = true := by
   by_cases heq : k = k'
   · subst heq; exact addrSetContains_insert_self hd k
   · rw [addrSetContains_insert_ne t heq]; exact h
 
-private theorem addrSetContains_insert_mem {t : AddrNatTrie} {k k' : DigestWords}
+private theorem addrSetContains_insert_mem {t : AddrNatTrie} {k k' : Addr64}
     (h : addrSetContains (addrSetInsert t k') k = true) :
     k = k' ∨ addrSetContains t k = true := by
   by_cases heq : k = k'
@@ -1422,31 +1497,31 @@ private theorem parseRoleEvItems_evSet_spec :
           obtain ⟨hd', heq⟩ := parseRoleEvItems_evSet_spec n evSet (parseU8 s).rest hd hRestOk
           exact ⟨hd', fun addr => by simpa [evItemsContainAddr] using heq addr⟩
       · rw [hTagV] at hok; simp only [Nat.zero_add] at hok ⊢
-        cases hAOk : (parseAddrWords (parseU8 s).rest).ok with
+        cases hAOk : (parseAddr64 (parseU8 s).rest).ok with
         | false => rw [hAOk] at hok; cases hok
         | true =>
           rw [hAOk] at hok; dsimp only at hok ⊢
-          cases hRestOk : (parseRoleEvItems (addrSetInsert evSet (parseAddrWords (parseU8 s).rest).addr) n
-              (parseAddrWords (parseU8 s).rest).rest).ok with
+          cases hRestOk : (parseRoleEvItems (addrSetInsert evSet (parseAddr64 (parseU8 s).rest).addr) n
+              (parseAddr64 (parseU8 s).rest).rest).ok with
           | false => rw [hRestOk] at hok; cases hok
           | true =>
             rw [hRestOk] at hok; dsimp only at hok ⊢
-            have hd1 : AddrTrieDepthLe 6 (addrSetInsert evSet (parseAddrWords (parseU8 s).rest).addr) :=
-              addrSetInsert_depthLe hd (parseAddrWords (parseU8 s).rest).addr
+            have hd1 : AddrTrieDepthLe 6 (addrSetInsert evSet (parseAddr64 (parseU8 s).rest).addr) :=
+              addrSetInsert_depthLe hd (parseAddr64 (parseU8 s).rest).addr
             obtain ⟨hd', heq⟩ := parseRoleEvItems_evSet_spec n
-              (addrSetInsert evSet (parseAddrWords (parseU8 s).rest).addr)
-              (parseAddrWords (parseU8 s).rest).rest hd1 hRestOk
+              (addrSetInsert evSet (parseAddr64 (parseU8 s).rest).addr)
+              (parseAddr64 (parseU8 s).rest).rest hd1 hRestOk
             refine ⟨hd', fun addr => ?_⟩
             rw [heq addr]
             dsimp only [evItemsContainAddr]
-            cases hdeq : digestWordsEq addr (parseAddrWords (parseU8 s).rest).addr with
+            cases hdeq : addr64Eq addr (parseAddr64 (parseU8 s).rest).addr with
             | true =>
-              have hEqA : addr = (parseAddrWords (parseU8 s).rest).addr := digestWordsEq_eq_true hdeq
+              have hEqA : addr = (parseAddr64 (parseU8 s).rest).addr := addr64Eq_eq_true hdeq
               rw [hEqA]
               simp [addrSetContains_insert_self hd]
             | false =>
-              have hNeA : addr ≠ (parseAddrWords (parseU8 s).rest).addr := fun h => by
-                rw [h, digestWordsEq_refl] at hdeq; cases hdeq
+              have hNeA : addr ≠ (parseAddr64 (parseU8 s).rest).addr := fun h => by
+                rw [h, addr64Eq_refl] at hdeq; cases hdeq
               simp [addrSetContains_insert_ne evSet hNeA]
       · rw [hTagV] at hok; cases hok
 
@@ -1500,7 +1575,7 @@ private theorem parseRoleEvEntries_evSet_spec :
 /-- Exact equivalence between O(1) `isEvProofAddr rt addr` (`rt.evProofSet` `AddrNatTrie` lookup)
 and the O(N) list scan `evEntriesContainAddr addr rt.evidence` for every parsed `WRoleTable`. -/
 theorem parseWRoleTableExact_isEvProofAddr_eq {raw : ByteList} {rt : WRoleTable}
-    (hp : parseWRoleTableExact raw = some rt) (addr : DigestWords) :
+    (hp : parseWRoleTableExact raw = some rt) (addr : Addr64) :
     isEvProofAddr rt addr = evEntriesContainAddr addr rt.evidence := by
   unfold parseWRoleTableExact at hp
   cases raw with
@@ -1552,7 +1627,7 @@ theorem parseWRoleTableExact_isEvProofAddr_eq {raw : ByteList} {rt : WRoleTable}
 /-- Parameterized `ConstTrie` provenance: every `(addr, lc)` stored in `consts` came from an
 authenticated `s.readConst addr = some raw` decoded by either full `parseWConstantWithRefs`, OR
 (only when `P addr` holds) `parseWConstantAssumedWithRefs`. -/
-def ConstTrieAuthPred (s : Store) (P : DigestWords → Prop) (consts : ConstTrie) : Prop :=
+def ConstTrieAuthPred (s : Store) (P : Addr64 → Prop) (consts : ConstTrie) : Prop :=
   ∀ addr lc, constTrieLookup consts addr = some lc →
     ∃ raw pc, s.readConst addr = some raw ∧ lc.c = pc.c ∧
       (parseWConstantWithRefs raw = some pc ∨
@@ -1562,7 +1637,7 @@ def ConstTrieAuthPred (s : Store) (P : DigestWords → Prop) (consts : ConstTrie
 abbrev ConstTrieAuthBoth (s : Store) (consts : ConstTrie) : Prop :=
   ConstTrieAuthPred s (fun _ => True) consts
 
-theorem ConstTrieAuthPred.weaken {s : Store} {P Q : DigestWords → Prop} {consts : ConstTrie}
+theorem ConstTrieAuthPred.weaken {s : Store} {P Q : Addr64 → Prop} {consts : ConstTrie}
     (himp : ∀ a, P a → Q a) (h : ConstTrieAuthPred s P consts) :
     ConstTrieAuthPred s Q consts := by
   intro addr lc hlk
@@ -1618,7 +1693,7 @@ theorem parseWConstantAssumedWithRefs_of_muts {raw : ByteList} {pc : ParsedWCons
     parseWConstantWithRefs raw = some pc :=
   parseWConstantAssumedWithRefs_of_not_thmOpaq h (fun _ hd => by rw [hmuts] at hd; exact nomatch hd)
 
-private theorem constTrieAuthPred_recordLoadedConst {s : Store} {P : DigestWords → Prop}
+private theorem constTrieAuthPred_recordLoadedConst {s : Store} {P : Addr64 → Prop}
     {st : LoadedEnv} {lc : LoadedConst}
     (hauth : ConstTrieAuthPred s P st.consts)
     (hlc : ∃ raw pc, s.readConst lc.addr = some raw ∧ lc.c = pc.c ∧
@@ -1649,7 +1724,7 @@ private theorem recordLoadedConst_depthLe (lc : LoadedConst) {st : LoadedEnv}
   | none => exact constTrieInsert_depthLe hd lc.addr lc
 
 private theorem recordLoadedConst_lookup_mono (lc : LoadedConst) {st : LoadedEnv}
-    {a : DigestWords} (h : (constTrieLookup st.consts a).isSome = true) :
+    {a : Addr64} (h : (constTrieLookup st.consts a).isSome = true) :
     (constTrieLookup (recordLoadedConst lc st).consts a).isSome = true := by
   unfold recordLoadedConst
   cases hcur : constTrieLookup st.consts lc.addr with
@@ -1671,11 +1746,11 @@ private theorem recordLoadedConst_lookup_self (lc : LoadedConst) {st : LoadedEnv
 every other entry in `consts` is authenticated by `ConstTrieAuthBoth`. Once established, this
 invariant is preserved by EVERY `recordLoadedConst` across ALL collector/promotion loops regardless
 of how `asmSet` grows! -/
-private def TargetPinnedFull (s : Store) (target : DigestWords) (consts : ConstTrie) : Prop :=
+private def TargetPinnedFull (s : Store) (target : Addr64) (consts : ConstTrie) : Prop :=
   ConstTrieAuthPred s (fun a => a ≠ target) consts ∧
   (constTrieLookup consts target).isSome = true
 
-private theorem targetPinnedFull_recordLoadedConst {s : Store} {target : DigestWords}
+private theorem targetPinnedFull_recordLoadedConst {s : Store} {target : Addr64}
     {st : LoadedEnv} {lc : LoadedConst}
     (hPin : TargetPinnedFull s target st.consts)
     (hSelfBoth : ∃ raw pc, s.readConst lc.addr = some raw ∧ lc.c = pc.c ∧
@@ -1697,7 +1772,7 @@ private theorem targetPinnedFull_recordLoadedConst {s : Store} {target : DigestW
     · rw [constTrieLookup_insert_ne st.consts hne.symm lc]
       exact hPin.2
 
-private theorem targetPinnedFull_not_absent {s : Store} {target : DigestWords} {consts : ConstTrie}
+private theorem targetPinnedFull_not_absent {s : Store} {target : Addr64} {consts : ConstTrie}
     (hPin : TargetPinnedFull s target consts) :
     s.absent target = false := by
   cases hlk : constTrieLookup consts target with
@@ -1714,7 +1789,7 @@ private theorem listAppendOwnedSetItem_mem (xs ys : List OwnedSetItem) (w : Owne
   | nil => simp [listAppendOwnedSetItem]
   | cons _ rest ih => simp only [listAppendOwnedSetItem, List.mem_cons, ih, or_assoc]
 
-private theorem mkOwnedSetItems_enter_mem (cs : Bool) {xs : List DigestWords} {a : DigestWords}
+private theorem mkOwnedSetItems_enter_mem (cs : Bool) {xs : List Addr64} {a : Addr64}
     (h : a ∈ xs) : OwnedSetItem.enter a cs ∈ mkOwnedSetItems cs xs := by
   induction xs with
   | nil => exact nomatch h
@@ -1729,7 +1804,7 @@ private theorem listAppendWorkItem_mem (xs ys : List WorkItem) (w : WorkItem) :
   | nil => simp [listAppendWorkItem]
   | cons x rest ih => simp only [listAppendWorkItem, List.mem_cons, ih, or_assoc]
 
-private theorem mkWorkItems_no_exit (enf : Bool) (xs : List DigestWords) (a : DigestWords) (b : Bool) :
+private theorem mkWorkItems_no_exit (enf : Bool) (xs : List Addr64) (a : Addr64) (b : Bool) :
     WorkItem.exit a b ∉ mkWorkItems enf xs := by
   induction xs with
   | nil => intro h; exact nomatch h
@@ -1739,7 +1814,7 @@ private theorem mkWorkItems_no_exit (enf : Bool) (xs : List DigestWords) (a : Di
     · exact nomatch hEq
     · exact ih hRest
 
-private theorem mkAssumedWorkItems_no_exit (xs : List DigestWords) (a : DigestWords) (b : Bool) :
+private theorem mkAssumedWorkItems_no_exit (xs : List Addr64) (a : Addr64) (b : Bool) :
     WorkItem.exit a b ∉ mkAssumedWorkItems xs := by
   induction xs with
   | nil => intro h; exact nomatch h
@@ -1749,7 +1824,7 @@ private theorem mkAssumedWorkItems_no_exit (xs : List DigestWords) (a : DigestWo
     · exact nomatch hEq
     · exact ih hRest
 
-private theorem mkWorkItems_enter_mem (enf : Bool) {xs : List DigestWords} {a : DigestWords}
+private theorem mkWorkItems_enter_mem (enf : Bool) {xs : List Addr64} {a : Addr64}
     (h : a ∈ xs) : WorkItem.enter a enf false ∈ mkWorkItems enf xs := by
   induction xs with
   | nil => exact nomatch h
@@ -1758,22 +1833,22 @@ private theorem mkWorkItems_enter_mem (enf : Bool) {xs : List DigestWords} {a : 
     · exact List.mem_cons_self
     · exact List.mem_cons_of_mem _ (ih hRest)
 
-private theorem listRevAppendDigestWords_mem (xs acc : List DigestWords) (a : DigestWords) :
-    a ∈ listRevAppendDigestWords xs acc ↔ a ∈ xs ∨ a ∈ acc := by
+private theorem listRevAppendDigestWords_mem (xs acc : List Addr64) (a : Addr64) :
+    a ∈ listRevAppendAddr64 xs acc ↔ a ∈ xs ∨ a ∈ acc := by
   induction xs generalizing acc with
-  | nil => simp [listRevAppendDigestWords]
+  | nil => simp [listRevAppendAddr64]
   | cons x rest ih =>
-    simp only [listRevAppendDigestWords, ih, List.mem_cons]
+    simp only [listRevAppendAddr64, ih, List.mem_cons]
     tauto
 
-private theorem listReverseDigestWords_mem (xs : List DigestWords) (a : DigestWords) :
-    a ∈ listReverseDigestWords xs ↔ a ∈ xs := by
-  unfold listReverseDigestWords
+private theorem listReverseDigestWords_mem (xs : List Addr64) (a : Addr64) :
+    a ∈ listReverseAddr64 xs ↔ a ∈ xs := by
+  unfold listReverseAddr64
   rw [listRevAppendDigestWords_mem]
   simp
 
-private theorem loadOneEvConstStore_authPred {s : Store} {rt : WRoleTable} {addr : DigestWords}
-    {st : LoadedEnv} {P : DigestWords → Prop}
+private theorem loadOneEvConstStore_authPred {s : Store} {rt : WRoleTable} {addr : Addr64}
+    {st : LoadedEnv} {P : Addr64 → Prop}
     (hP : ConstTrieAuthPred s P st.consts) :
     let r := loadOneEvConstStore s rt addr st
     ConstTrieAuthPred s P r.st.consts ∧
@@ -1956,8 +2031,8 @@ private theorem loadOneEvConstStore_authPred {s : Store} {rt : WRoleTable} {addr
               | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | muts _ =>
                 exact ⟨hP, rfl, rfl, rfl⟩
 
-private theorem loadEvProofsStore_authPred {s : Store} {rt : WRoleTable} {P : DigestWords → Prop} :
-    ∀ (ps : List DigestWords) (st : LoadedEnv),
+private theorem loadEvProofsStore_authPred {s : Store} {rt : WRoleTable} {P : Addr64 → Prop} :
+    ∀ (ps : List Addr64) (st : LoadedEnv),
       ConstTrieAuthPred s P st.consts →
       let r := loadEvProofsStore s rt ps st
       ConstTrieAuthPred s P r.st.consts ∧
@@ -1975,8 +2050,8 @@ private theorem loadEvProofsStore_authPred {s : Store} {rt : WRoleTable} {P : Di
       | false => exact ⟨hP, rfl, rfl, rfl⟩
       | true => exact ⟨hP2, ho2.trans ho1, hos2.trans hos1, ha2.trans ha1⟩
 
-private theorem loadBlockCachedStore_authPred {s : Store} {st : LoadedEnv} {blk : DigestWords}
-    {P : DigestWords → Prop} {c : WConstant} {st' : LoadedEnv}
+private theorem loadBlockCachedStore_authPred {s : Store} {st : LoadedEnv} {blk : Addr64}
+    {P : Addr64 → Prop} {c : WConstant} {st' : LoadedEnv}
     (hP : ConstTrieAuthPred s P st.consts)
     (h : loadBlockCachedStore s st blk = some (c, st')) :
     ConstTrieAuthPred s P st'.consts ∧
@@ -1999,7 +2074,7 @@ private theorem loadBlockCachedStore_authPred {s : Store} {st : LoadedEnv} {blk 
         exact ⟨constTrieAuthPred_recordLoadedConst hP ⟨blkBytes, pc, hrc, rfl, Or.inl hp⟩,
           hord.1, hord.2.1, hord.2.2⟩
 
-private theorem loadOneEvConstStore_mono (s : Store) (rt : WRoleTable) (addr : DigestWords)
+private theorem loadOneEvConstStore_mono (s : Store) (rt : WRoleTable) (addr : Addr64)
     (st : LoadedEnv) :
     (ConstTrieDepthLe 6 st.consts → ConstTrieDepthLe 6 (loadOneEvConstStore s rt addr st).st.consts) ∧
     (∀ a, (constTrieLookup st.consts a).isSome = true →
@@ -2088,7 +2163,7 @@ private theorem loadOneEvConstStore_mono (s : Store) (rt : WRoleTable) (addr : D
                 exact ⟨id, fun _ => id⟩
 
 private theorem loadEvProofsStore_mono (s : Store) (rt : WRoleTable) :
-    ∀ (ps : List DigestWords) (st : LoadedEnv),
+    ∀ (ps : List Addr64) (st : LoadedEnv),
       (ConstTrieDepthLe 6 st.consts → ConstTrieDepthLe 6 (loadEvProofsStore s rt ps st).st.consts) ∧
       (∀ a, (constTrieLookup st.consts a).isSome = true →
         (constTrieLookup (loadEvProofsStore s rt ps st).st.consts a).isSome = true)
@@ -2106,7 +2181,7 @@ private theorem loadEvProofsStore_mono (s : Store) (rt : WRoleTable) :
       | true => exact ⟨fun hd => h2.1 (h1.1 hd), fun a ha => h2.2 a (h1.2 a ha)⟩
 
 private theorem collectOwnedSetEnvStoreFuel_target {s : Store} {rt : WRoleTable}
-    {strictOwned : Bool} {asmSet origOwnedSet : AddrNatTrie} {target : DigestWords} :
+    {strictOwned : Bool} {asmSet origOwnedSet : AddrNatTrie} {target : Addr64} :
     ∀ (fuel : Nat) (todo : List OwnedSetItem) (ownedSet : AddrNatTrie) (st : LoadedEnv)
       {ownedOut : AddrNatTrie} {stOut : LoadedEnv},
       ConstTrieAuthPred s (fun a => a ≠ target) st.consts →
@@ -2258,8 +2333,8 @@ private theorem collectOwnedSetEnvStoreFuel_target {s : Store} {rt : WRoleTable}
                               · rw [addrSetContains_insert_ne ownedSet hat] at ho
                                 exact hMono2 target (hImp ho)
 
-private theorem cacheAssumedSelf_authPred {s : Store} {P : DigestWords → Prop}
-    {ac : Bool} {addr : DigestWords} {c : WConstant} {st : LoadedEnv}
+private theorem cacheAssumedSelf_authPred {s : Store} {P : Addr64 → Prop}
+    {ac : Bool} {addr : Addr64} {c : WConstant} {st : LoadedEnv}
     (hP : ConstTrieAuthPred s P st.consts)
     (hSelf : ∃ raw pc, s.readConst addr = some raw ∧ c = pc.c ∧
       (parseWConstantWithRefs raw = some pc ∨ (P addr ∧ parseWConstantAssumedWithRefs raw = some pc))) :
@@ -2274,9 +2349,9 @@ private theorem cacheAssumedSelf_authPred {s : Store} {P : DigestWords → Prop}
     have hord := recordLoadedConst_order_eq { addr, c, hintTag := 0 } st
     exact ⟨constTrieAuthPred_recordLoadedConst hP hSelf, hord.1, hord.2.1, hord.2.2⟩
 
-private theorem finishAssumedRefsStore_invs {s : Store} {rt : WRoleTable} {P : DigestWords → Prop}
-    {addr : DigestWords} {c : WConstant} {ac : Bool} {refInfo : WConstRefs}
-    {refs ownerDeps : List DigestWords} {st : LoadedEnv} {todo : List WorkItem}
+private theorem finishAssumedRefsStore_invs {s : Store} {rt : WRoleTable} {P : Addr64 → Prop}
+    {addr : Addr64} {c : WConstant} {ac : Bool} {refInfo : WConstRefs}
+    {refs ownerDeps : List Addr64} {st : LoadedEnv} {todo : List WorkItem}
     {usedShare : Option IdxBoolTree}
     (hP : ConstTrieAuthPred s P st.consts)
     (hSelf : ∃ raw pc, s.readConst addr = some raw ∧ c = pc.c ∧
@@ -2362,7 +2437,7 @@ private theorem finishAssumedRefsStore_invs {s : Store} {rt : WRoleTable} {P : D
                 · exact Or.inr hTodo
 
 private theorem collectAssumedNodeStore_invs {s : Store} {rt : WRoleTable} {ownedSet : AddrNatTrie}
-    {P : DigestWords → Prop} {addr : DigestWords} {pc : ParsedWConst} {ac : Bool}
+    {P : Addr64 → Prop} {addr : Addr64} {pc : ParsedWConst} {ac : Bool}
     {st : LoadedEnv} {todo : List WorkItem}
     (hP : ConstTrieAuthPred s P st.consts)
     (hSelf : ∃ raw pc', s.readConst addr = some raw ∧ pc.c = pc'.c ∧
@@ -2381,7 +2456,7 @@ private theorem collectAssumedNodeStore_invs {s : Store} {rt : WRoleTable} {owne
   | false =>
     rw [hbad] at hok; dsimp only at hok ⊢
     have hCache := cacheAssumedSelf_authPred (ac := ac) (addr := addr) (c := pc.c) hP hSelf
-    have hEnterExit : ∀ (bAddr : DigestWords),
+    have hEnterExit : ∀ (bAddr : Addr64),
         WorkItem.exit addr true ∈ (WorkItem.enter bAddr false true :: WorkItem.exit addr true :: todo) ∧
         (∀ w ∈ todo, w ∈ (WorkItem.enter bAddr false true :: WorkItem.exit addr true :: todo)) ∧
         (∀ a b, WorkItem.exit a b ∈ (WorkItem.enter bAddr false true :: WorkItem.exit addr true :: todo) →
@@ -2394,7 +2469,7 @@ private theorem collectAssumedNodeStore_invs {s : Store} {rt : WRoleTable} {owne
          · rcases List.mem_cons.mp hm with h2 | h3
            · injection h2 with ha hb; exact Or.inl ⟨ha, hb⟩
            · exact Or.inr h3⟩
-    have hAsmExit : ∀ (ds : List DigestWords),
+    have hAsmExit : ∀ (ds : List Addr64),
         WorkItem.exit addr true ∈ listAppendWorkItem (mkAssumedWorkItems ds) (WorkItem.exit addr true :: todo) ∧
         (∀ w ∈ todo, w ∈ listAppendWorkItem (mkAssumedWorkItems ds) (WorkItem.exit addr true :: todo)) ∧
         (∀ a b, WorkItem.exit a b ∈ listAppendWorkItem (mkAssumedWorkItems ds) (WorkItem.exit addr true :: todo) →
@@ -2581,11 +2656,11 @@ private theorem collectAssumedNodeStore_invs {s : Store} {rt : WRoleTable} {owne
                           | none => rw [h3] at hok; exact nomatch hok
                           | some blobs' =>
                             rw [h3] at hok; dsimp only at hok ⊢
-                            cases h4 : resolveRecurSiblingAddrs blake3PureWords blk idx ms _ with
+                            cases h4 : resolveRecurSiblingAddrs b2m16PureAddr64 blk idx ms _ with
                             | none => rw [h4] at hok; exact nomatch hok
                             | some recurDeps =>
                               rw [h4] at hok; dsimp only at hok ⊢
-                              have hNext : ∀ (implDeps : List DigestWords),
+                              have hNext : ∀ (implDeps : List Addr64),
                                   let nt := listAppendWorkItem (mkAssumedWorkItems cDeps)
                                     (listAppendWorkItem (mkAssumedWorkItems recurDeps)
                                       (listAppendWorkItem (mkAssumedWorkItems implDeps)
@@ -2647,10 +2722,10 @@ private theorem collectAssumedNodeStore_invs {s : Store} {rt : WRoleTable} {owne
         | some pF =>
           obtain ⟨firstPos, firstInd⟩ := pF
           rw [hfi] at hok; dsimp only at hok ⊢
-          cases hbk : basisKindOfKey? (keyOfAddr rt (mutMemberProjAddr blake3PureWords addr firstPos (.indc firstInd))) with
+          cases hbk : basisKindOfKey? (keyOfAddr rt (mutMemberProjAddr b2m16PureAddr64 addr firstPos (.indc firstInd))) with
           | some bk =>
             rw [hbk] at hok; dsimp only at hok ⊢
-            cases hcb : isCanonicalBasisMutsBlock rt blake3PureWords bk addr pc.c ms with
+            cases hcb : isCanonicalBasisMutsBlock rt b2m16PureAddr64 bk addr pc.c ms with
             | false => rw [hcb] at hok; exact nomatch hok
             | true =>
               rw [hcb] at hok; dsimp only at hok ⊢
@@ -2738,7 +2813,7 @@ private theorem collectAssumedNodeStore_invs {s : Store} {rt : WRoleTable} {owne
           exact hfin hok
 
 private theorem collectOwnedNodeStore_invs {s : Store} {rt : WRoleTable} {useAssumed : Bool}
-    {asmSet ownedSet : AddrNatTrie} {P : DigestWords → Prop} {addr : DigestWords}
+    {asmSet ownedSet : AddrNatTrie} {P : Addr64 → Prop} {addr : Addr64}
     {pc : ParsedWConst} {ac childEnforce : Bool} {st : LoadedEnv} {todo : List WorkItem}
     (hP : ConstTrieAuthPred s P st.consts)
     (hSelf : ∃ raw pc', s.readConst addr = some raw ∧ pc.c = pc'.c ∧
@@ -2768,7 +2843,7 @@ private theorem collectOwnedNodeStore_invs {s : Store} {rt : WRoleTable} {useAss
         | none => rw [h3] at hok; exact nomatch hok
         | some blobs' =>
           rw [h3] at hok; dsimp only at hok ⊢
-          have hWrap : ∀ (implDeps childDeps : List DigestWords) (tailTodo : List WorkItem),
+          have hWrap : ∀ (implDeps childDeps : List Addr64) (tailTodo : List WorkItem),
               WorkItem.exit addr false ∈ tailTodo →
               (∀ w ∈ todo, w ∈ tailTodo) →
               (∀ a b, WorkItem.exit a b ∈ tailTodo → (a = addr ∧ b = false) ∨ WorkItem.exit a b ∈ todo) →
@@ -2865,27 +2940,27 @@ private theorem collectOwnedNodeStore_invs {s : Store} {rt : WRoleTable} {useAss
                 · exact Or.inr hT
 
 /-- Exit-uniqueness invariant for a single target in `collectStoreFuel`. -/
-private def TargetExitInv (target : DigestWords) (todo : List WorkItem) (visiting : AddrNatTrie) : Prop :=
+private def TargetExitInv (target : Addr64) (todo : List WorkItem) (visiting : AddrNatTrie) : Prop :=
   (∀ b, WorkItem.exit target b ∈ todo → addrSetContains visiting target = true) ∧
   ¬ (WorkItem.exit target false ∈ todo ∧ WorkItem.exit target true ∈ todo)
 
 /-- Either `target` is full-parsed (`parseWConstantWithRefs`) in `st.consts`, OR `target` is
 already marked assumed, OR `.exit target true` is queued while `target` is not yet in `orderSet`. -/
-private def TargetFullOrAssumed (s : Store) (target : DigestWords)
+private def TargetFullOrAssumed (s : Store) (target : Addr64)
     (todo : List WorkItem) (st : LoadedEnv) : Prop :=
   ConstTrieAuthPred s (fun a => a ≠ target) st.consts ∨
   addrSetContains st.assumedSet target = true ∨
   (WorkItem.exit target true ∈ todo ∧ addrSetContains st.orderSet target = false)
 
 /-- Order-tracking invariant proving `target ∈ stFinal.order` whenever `s.absent target = false`. -/
-private def TargetOrderTracked (target : DigestWords) (todo : List WorkItem)
+private def TargetOrderTracked (target : Addr64) (todo : List WorkItem)
     (visiting : AddrNatTrie) (st : LoadedEnv) : Prop :=
   (target ∈ st.order ∨ (∃ e f, WorkItem.enter target e f ∈ todo) ∨ (∃ b, WorkItem.exit target b ∈ todo)) ∧
   (addrSetContains st.orderSet target = true → target ∈ st.order) ∧
   (addrSetContains visiting target = true → target ∈ st.order ∨ ∃ b, WorkItem.exit target b ∈ todo)
 
 private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
-    {useAssumed strictOwned : Bool} {asmSet ownedSet : AddrNatTrie} {target : DigestWords} :
+    {useAssumed strictOwned : Bool} {asmSet ownedSet : AddrNatTrie} {target : Addr64} :
     ∀ (fuel : Nat) (todo : List WorkItem) (visiting : AddrNatTrie) (st st' : LoadedEnv),
       ConstTrieAuthBoth s st.consts →
       AddrTrieDepthLe 6 visiting →
@@ -3252,7 +3327,7 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
                     hB' hdV' (hos'.symm ▸ hdO) (ha'.symm ▸ hdA) hExInv' hFA' hOrd' h
 
 private theorem collectStoreFuel_from_empty_selfContained {s : Store} {rt : WRoleTable}
-    {strictOwned : Bool} {asmSet ownedSet : AddrNatTrie} {roots : List DigestWords} {fuel : Nat}
+    {strictOwned : Bool} {asmSet ownedSet : AddrNatTrie} {roots : List Addr64} {fuel : Nat}
     {st' : LoadedEnv}
     (hNe : roots ≠ [])
     (hCol : collectStoreFuel s rt false strictOwned asmSet ownedSet fuel
@@ -3296,7 +3371,7 @@ private theorem collectStoreFuel_from_empty_selfContained {s : Store} {rt : WRol
 
 private theorem collectStoreFuel_from_pinned {s : Store} {rt : WRoleTable}
     {useAssumed strictOwned : Bool} {asmSet ownedSet : AddrNatTrie}
-    {roots : List DigestWords} {fuel : Nat}
+    {roots : List Addr64} {fuel : Nat}
     {consts0 : ConstTrie} {blobs0 : BlobTrie} {recs0 : RecsTrie}
     {st' : LoadedEnv}
     (hNe : roots ≠ [])
@@ -3344,7 +3419,7 @@ private theorem collectStoreFuel_from_pinned {s : Store} {rt : WRoleTable}
   | cons r0 rest =>
     exact ⟨(hAt r0 List.mem_cons_self).1, fun target ht => (hAt target ht).2⟩
 
-private theorem anyDigestInSet_false_iff (set : AddrNatTrie) (xs : List DigestWords) :
+private theorem anyDigestInSet_false_iff (set : AddrNatTrie) (xs : List Addr64) :
     anyDigestInSet set xs = false ↔ ∀ a ∈ xs, addrSetContains set a = false := by
   induction xs with
   | nil => simp [anyDigestInSet]
@@ -3400,8 +3475,8 @@ private theorem listReverseInterleavedStep_mem (xs : List InterleavedStep) (s : 
   simp
 
 private theorem buildDeclsFromLoaded_buildList_mono (rt : WRoleTable)
-    (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv) :
-    ∀ (xs : List DigestWords) (em : AddrNatTrie) (revDs : List (Declaration .anon))
+    (hashWordsFn : ByteList → Addr64) (st : LoadedEnv) :
+    ∀ (xs : List Addr64) (em : AddrNatTrie) (revDs : List (Declaration .anon))
       (preOk : Bool)
       {ds : List (Declaration .anon)} {pre' : Bool},
       buildDeclsFromLoaded.buildList rt hashWordsFn st em revDs preOk xs = some (ds, pre') →
@@ -3471,12 +3546,12 @@ private theorem buildDeclsFromLoaded_buildList_mono (rt : WRoleTable)
                     ((listRevPrependDecl_mem _ revDs d).mpr (Or.inr hd))
 
 private theorem buildDeclsFromLoaded_buildList_emits_singleton (rt : WRoleTable)
-    (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv)
-    {a : DigestWords} {lc : LoadedConst}
+    (hashWordsFn : ByteList → Addr64) (st : LoadedEnv)
+    {a : Addr64} {lc : LoadedConst}
     (hNotAsm : addrSetContains st.assumedSet a = false)
     (hlkA : constTrieLookup st.consts a = some lc)
     (hSing : (∃ wd, lc.c.info = .defn wd) ∨ (∃ wa, lc.c.info = .axio wa)) :
-    ∀ (xs : List DigestWords) (em : AddrNatTrie) (revDs : List (Declaration .anon))
+    ∀ (xs : List Addr64) (em : AddrNatTrie) (revDs : List (Declaration .anon))
       (preOk : Bool)
       {ds : List (Declaration .anon)} {pre' : Bool},
       a ∈ xs →
@@ -3522,9 +3597,9 @@ private theorem buildDeclsFromLoaded_buildList_emits_singleton (rt : WRoleTable)
 `lc.c.info` is `.defn` or `.axio`) is emitted into `ds` by `buildDeclsFromLoaded` with its exact
 `ConstantVal` header matching `wSingletonToDeclPre`! -/
 theorem buildDeclsFromLoaded_emits_owned_singleton {rt : WRoleTable}
-    {hashWordsFn : ByteList → DigestWords} {st : LoadedEnv}
+    {hashWordsFn : ByteList → Addr64} {st : LoadedEnv}
     {ds : List (Declaration .anon)} {ev : Evidences .anon} {preOk : Bool}
-    {a : DigestWords} {lc : LoadedConst}
+    {a : Addr64} {lc : LoadedConst}
     (hbuild : buildDeclsFromLoaded rt hashWordsFn st = some (ds, ev, preOk))
     (hOrd : a ∈ st.order)
     (hNotAsm : addrSetContains st.assumedSet a = false)
@@ -3551,9 +3626,9 @@ theorem buildDeclsFromLoaded_emits_owned_singleton {rt : WRoleTable}
     exact buildDeclsFromLoaded_buildList_emits_singleton rt hashWordsFn st hNotAsm hlk hSing
       st.order .empty [] true hOrd hbl
 
-private theorem planInterleavedLoop_mono (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
+private theorem planInterleavedLoop_mono (rt : WRoleTable) (hashWordsFn : ByteList → Addr64)
     (st : LoadedEnv) (evPreOk : Bool) :
-    ∀ (xs : List DigestWords) (em : AddrNatTrie) (acc : PlanAcc) (revSteps : List InterleavedStep)
+    ∀ (xs : List Addr64) (em : AddrNatTrie) (acc : PlanAcc) (revSteps : List InterleavedStep)
       {planned : List (ConstantInfo .anon)} {steps : List InterleavedStep},
       planInterleavedLoop rt hashWordsFn st evPreOk em acc revSteps xs = some (planned, steps) →
       ∀ s ∈ revSteps, s ∈ steps
@@ -3592,12 +3667,12 @@ private theorem planInterleavedLoop_mono (rt : WRoleTable) (hashWordsFn : ByteLi
               exact planInterleavedLoop_mono rt hashWordsFn st evPreOk rest em' acc' _ h s (List.mem_cons_of_mem _ hs)
 
 private theorem planInterleavedLoop_emits_owned_singleton_aux (rt : WRoleTable)
-    (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv) (evPreOk : Bool)
-    {a : DigestWords} {lc : LoadedConst}
+    (hashWordsFn : ByteList → Addr64) (st : LoadedEnv) (evPreOk : Bool)
+    {a : Addr64} {lc : LoadedConst}
     (hNotAsm : addrSetContains st.assumedSet a = false)
     (hlkA : constTrieLookup st.consts a = some lc)
     (hSing : (∃ wd, lc.c.info = .defn wd) ∨ (∃ wa, lc.c.info = .axio wa)) :
-    ∀ (xs : List DigestWords) (em : AddrNatTrie) (acc : PlanAcc) (revSteps : List InterleavedStep)
+    ∀ (xs : List Addr64) (em : AddrNatTrie) (acc : PlanAcc) (revSteps : List InterleavedStep)
       {planned : List (ConstantInfo .anon)} {steps : List InterleavedStep},
       a ∈ xs →
       planInterleavedLoop rt hashWordsFn st evPreOk em acc revSteps xs = some (planned, steps) →
@@ -3695,9 +3770,9 @@ private theorem planInterleavedLoop_emits_owned_singleton_aux (rt : WRoleTable)
 `lc.c.info` is `.defn` or `.axio`) is emitted into an `.owned dsA effPre ∈ steps` step by
 `planInterleavedLoop` with its exact `ConstantVal` header matching `wSingletonToDeclPre`! -/
 theorem planInterleavedLoop_emits_owned_singleton {rt : WRoleTable}
-    {hashWordsFn : ByteList → DigestWords} {st : LoadedEnv} {evPreOk natAssumed : Bool}
+    {hashWordsFn : ByteList → Addr64} {st : LoadedEnv} {evPreOk natAssumed : Bool}
     {planned : List (ConstantInfo .anon)} {steps : List InterleavedStep}
-    {a : DigestWords} {lc : LoadedConst}
+    {a : Addr64} {lc : LoadedConst}
     (hplan : planInterleavedLoop rt hashWordsFn st evPreOk .empty
       { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
         natOps := true, natAssumed := natAssumed } [] st.order =
@@ -3862,18 +3937,18 @@ subsequent outputs are deterministically pinned to `(pB, b)`). -/
 def BindingLeafWitness (pB : VerifyParams) (b : Address)
     (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
     (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon) : Prop :=
-  loadRoleTableStore pB.index (digestWordsOfAddress b) = some rtB ∧
+  loadRoleTableStore pB.index (addr64OfAddress b) = some rtB ∧
   allRolesBoundB rtB = true ∧
   collectStoreFuel pB.index rtB false false .empty .empty claimWalkFuel
       (listAppendWorkItem (mkWorkItems false (bindingAddrs rtB.bound))
         (mkWorkItems false (collectEvProofAddrs rtB.evidence)))
       .empty default = some stB ∧
-  buildDeclsFromLoaded rtB blake3PureWords stB = some (dsB, evB, preB) ∧
+  buildDeclsFromLoaded rtB b2m16PureAddr64 stB = some (dsB, evB, preB) ∧
   runCertifiedKernelTrie preB evB dsB = some resB ∧
   (checkRoleEquationsStrictFO resB.1 rtB evB = true ∧
    resB.1.hasStr = true ∧
    checkBindingRoleShapesFO resB.1 = true) ∧
-  seedsStored rtB blake3PureWords stB resB.1.trie (nonInertBindingAddrs rtB.bound) = true
+  seedsStored rtB b2m16PureAddr64 stB resB.1.trie (nonInertBindingAddrs rtB.bound) = true
 
 /-- **Determinism of `BindingLeafWitness` (`N1` closure):**
 `(rtB, stB, dsB, evB, preB, resB)` are uniquely determined by `(pB, b)` — no synthetic or
@@ -3937,7 +4012,7 @@ theorem verifyBinding_unpack_runHashed {hashed refs : List ByteArray} {pB : Veri
     (hok : ParamsByteListOk pB)
     (hpMem : byteArrayOfByteList pB.claim ∈ hashed)
     (hrMem : bindRef ∈ refs)
-    (hDe : Ix.Claim.de bindRef = .ok (.binding (addressOfDigestWords specDigestWords) b))
+    (hDe : Ix.Claim.de bindRef = .ok (.binding (addressOfAddr64 specDigest64) b))
     (hVer :
       let d := digestWordsOfAddress (Address.blake3Pure bindRef)
       IxCCAiur.IxVM.verify pB d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) :
@@ -3965,21 +4040,21 @@ theorem verifyBinding_unpack_runHashed {hashed refs : List ByteArray} {pB : Veri
         have hhdrRestOk : ByteListOk (parseClaimHeader (byteListOfByteArray bindRef)).rest :=
           (parseClaimHeader_reads (byteListOk_ofByteArray bindRef) rfl hhdrOk
             (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨hkind, hval⟩)))))).1
-        have hpSpecRestOk : ByteListOk (parseAddrWords (parseClaimHeader (byteListOfByteArray bindRef)).rest).rest :=
-          (parseAddrWords_reads hhdrRestOk rfl hpSpecOk).2.1
-        have hdBindOk : DigestWordsOk
-            (parseAddrWords (parseAddrWords (parseClaimHeader (byteListOfByteArray bindRef)).rest).rest).addr :=
-          (parseAddrWords_reads hpSpecRestOk rfl hpBindOk).1
+        have hpSpecRestOk : ByteListOk (parseAddr64 (parseClaimHeader (byteListOfByteArray bindRef)).rest).rest :=
+          (parseAddr64_reads hhdrRestOk rfl hpSpecOk).2.1
+        have hdBindOk : Addr64Ok
+            (parseAddr64 (parseAddr64 (parseClaimHeader (byteListOfByteArray bindRef)).rest).rest).addr :=
+          (parseAddr64_reads hpSpecRestOk rfl hpBindOk).1
         have hBindDig :
-            (parseAddrWords (parseAddrWords (parseClaimHeader (byteListOfByteArray bindRef)).rest).rest).addr =
-              digestWordsOfAddress b := by
-          rw [← hBindAddr, digestWordsOfAddress_ofDigestWords hdBindOk]
+            (parseAddr64 (parseAddr64 (parseClaimHeader (byteListOfByteArray bindRef)).rest).rest).addr =
+              addr64OfAddress b := by
+          rw [← hBindAddr, addr64OfAddress_ofAddr64 hdBindOk]
         rw [hhdrOk, hkind] at hVer; dsimp only at hVer
         unfold verifyBindingStore at hVer
         rw [hval, show Nat.beq 3 3 = true from rfl] at hVer; dsimp only at hVer
         rw [hpSpecOk, hpSpecEq, show (true && true) = true from rfl] at hVer; dsimp only at hVer
         rw [hpBindOk, hBindRest, hBindDig] at hVer; dsimp only at hVer
-        cases hrt : loadRoleTableStore pB.index (digestWordsOfAddress b) with
+        cases hrt : loadRoleTableStore pB.index (addr64OfAddress b) with
         | none => rw [hrt] at hVer; exact absurd_zero_eq_one hVer
         | some rtB =>
           rw [hrt] at hVer; dsimp only at hVer
@@ -3994,7 +4069,7 @@ theorem verifyBinding_unpack_runHashed {hashed refs : List ByteArray} {pB : Veri
             | none => rw [hcol] at hVer; exact absurd_zero_eq_one hVer
             | some stB =>
               rw [hcol] at hVer; dsimp only at hVer
-              cases hbd : buildDeclsFromLoaded rtB blake3PureWords stB with
+              cases hbd : buildDeclsFromLoaded rtB b2m16PureAddr64 stB with
               | none => rw [hbd] at hVer; exact absurd_zero_eq_one hVer
               | some bRes =>
                 obtain ⟨dsB, evB, preB⟩ := bRes
@@ -4015,12 +4090,12 @@ theorem verifyBinding_unpack_runHashed {hashed refs : List ByteArray} {pB : Veri
                       | false => rw [hsh] at hVer; exact absurd_zero_eq_one hVer
                       | true =>
                         rw [hsh] at hVer; dsimp only at hVer
-                        cases hss : seedsStored rtB blake3PureWords stB resB.1.trie
+                        cases hss : seedsStored rtB b2m16PureAddr64 stB resB.1.trie
                             (nonInertBindingAddrs rtB.bound) with
                         | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
                         | true =>
                           rw [hss] at hVer; dsimp only at hVer
-                          cases hrbk : checkRoleBindingKinds rtB blake3PureWords stB rtB.bound with
+                          cases hrbk : checkRoleBindingKinds rtB b2m16PureAddr64 stB rtB.bound with
                           | false => rw [hrbk] at hVer; exact absurd_zero_eq_one hVer
                           | true =>
                             exact ⟨rtB, stB, dsB, evB, preB, resB, hrt, hall, hcol, hbd, hrk,
@@ -4033,7 +4108,7 @@ theorem verifyBinding_unpack {pool : List ByteArray} {pB : VerifyParams}
     (hok : ParamsByteListOk pB)
     (hpMem : byteArrayOfByteList pB.claim ∈ pool)
     (hrMem : bindRef ∈ pool)
-    (hDe : Ix.Claim.de bindRef = .ok (.binding (addressOfDigestWords specDigestWords) b))
+    (hDe : Ix.Claim.de bindRef = .ok (.binding (addressOfAddr64 specDigest64) b))
     (hVer :
       let d := digestWordsOfAddress (Address.blake3Pure bindRef)
       IxCCAiur.IxVM.verify pB d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) :
@@ -4048,42 +4123,42 @@ theorem verifyBinding_unpack {pool : List ByteArray} {pB : VerifyParams}
 
 /-- Execution witness of an accepted `Check` or `CheckEnv` shard leaf: either self-contained
 (`runCertifiedKernelTrie`) or compositional (`runInterleavedWith`), together with `seedsStored = true`. -/
-inductive ShardExec (rt : WRoleTable) (st : LoadedEnv) (seeds : List DigestWords)
+inductive ShardExec (rt : WRoleTable) (st : LoadedEnv) (seeds : List Addr64)
     (res : FinalEnv .anon × Env .anon) : Prop where
   | selfContained (ds : List (Declaration .anon)) (ev : Evidences .anon) (preOk : Bool)
-      (hbuild : buildDeclsFromLoaded rt blake3PureWords st = some (ds, ev, preOk))
+      (hbuild : buildDeclsFromLoaded rt b2m16PureAddr64 st = some (ds, ev, preOk))
       (hrun : runCertifiedKernelTrie preOk ev ds = some res)
-      (hseeds : seedsStored rt blake3PureWords st res.1.trie seeds = true) :
+      (hseeds : seedsStored rt b2m16PureAddr64 st res.1.trie seeds = true) :
       ShardExec rt st seeds res
   | compositional (allowNativePrims : Bool)
-      (hrun : runInterleavedWith allowNativePrims rt blake3PureWords st = some res)
-      (hseeds : seedsStored rt blake3PureWords st res.1.trie seeds = true) :
+      (hrun : runInterleavedWith allowNativePrims rt b2m16PureAddr64 st = some res)
+      (hseeds : seedsStored rt b2m16PureAddr64 st res.1.trie seeds = true) :
       ShardExec rt st seeds res
 
 /-- In-scope `Check` or `CheckEnv` claim under binding `b`, pinned spec digest, and no literal class. -/
 def ShardClaimInScope (b : Address) : Ix.Claim → Prop
   | .check ctx _ _ =>
-      ctx.spec = addressOfDigestWords specDigestWords ∧ ctx.binding = b
+      ctx.spec = addressOfAddr64 specDigest64 ∧ ctx.binding = b
   | .checkEnv ctx _ _ =>
-      ctx.spec = addressOfDigestWords specDigestWords ∧
+      ctx.spec = addressOfAddr64 specDigest64 ∧
       ctx.literalClass = false ∧
       ctx.binding = b
   | _ => False
 
 /-- Deterministic seed-digest extraction from `(p, c)`:
-- `.check _ target _`: singleton `[digestWordsOfAddress target]`;
+- `.check _ target _`: singleton `[addr64OfAddress target]`;
 - `.checkEnv _ root _`: the non-empty Merkle leaf list authenticated by
-  `loadAssumptionTreeStore p.index (digestWordsOfAddress root)`. -/
-def shardSeedsOf (p : VerifyParams) : Ix.Claim → Option (List DigestWords)
-  | .check _ target _ => some [digestWordsOfAddress target]
+  `loadAssumptionTreeStore p.index (addr64OfAddress root)`. -/
+def shardSeedsOf (p : VerifyParams) : Ix.Claim → Option (List Addr64)
+  | .check _ target _ => some [addr64OfAddress target]
   | .checkEnv _ root _ =>
-      let rootRes := loadAssumptionTreeStore p.index (digestWordsOfAddress root)
+      let rootRes := loadAssumptionTreeStore p.index (addr64OfAddress root)
       match rootRes.ok with
       | false => none
       | true =>
         match rootRes.leaves with
         | .nil => none
-        | .cons h t => some (digestWordsListToList (.cons h t))
+        | .cons h t => some (addr64ListToList (.cons h t))
   | _ => none
 
 /-- One verified shard entry in a closed ordered partition. -/
@@ -4098,7 +4173,7 @@ pins `rt`, ALL 6 fields of `st : LoadedEnv` (`consts`, `blobs`, `recsByMajor`, `
 exact native-prim flag `validatorAllowsNativePrims hdr.validator` deterministically to
 `prepareCheckStore` / `prepareCheckEnvStore` on `(s.params.index, hdr.validator, hdr.rest)`. -/
 def ShardCollectorExec (rt : WRoleTable) (s : ShardLeafInput)
-    (st : LoadedEnv) (seeds : List DigestWords) (res : FinalEnv .anon × Env .anon) : Prop :=
+    (st : LoadedEnv) (seeds : List Addr64) (res : FinalEnv .anon × Env .anon) : Prop :=
   let hdr := parseClaimHeader (byteListOfByteArray s.claimBytes)
   let prepOpt : Option PreparedKernelClaim :=
     match s.claim with
@@ -4108,15 +4183,15 @@ def ShardCollectorExec (rt : WRoleTable) (s : ShardLeafInput)
   (∃ ds ev preOk,
       prepOpt = some (.selfContained rt st seeds ds ev preOk) ∧
       runCertifiedKernelTrie preOk ev ds = some res ∧
-      seedsStored rt blake3PureWords st res.1.trie seeds = true) ∨
+      seedsStored rt b2m16PureAddr64 st res.1.trie seeds = true) ∨
   (prepOpt = some (.compositional rt st seeds) ∧
-   runInterleavedWith (validatorAllowsNativePrims hdr.validator) rt blake3PureWords st = some res ∧
-   seedsStored rt blake3PureWords st res.1.trie seeds = true)
+   runInterleavedWith (validatorAllowsNativePrims hdr.validator) rt b2m16PureAddr64 st = some res ∧
+   seedsStored rt b2m16PureAddr64 st res.1.trie seeds = true)
 
 /-- **Determinism of `ShardCollectorExec` (`A3d-1` closure):**
 `(rt, st, seeds, res)` are uniquely determined by `s : ShardLeafInput`! -/
 theorem shardCollectorExec_unique {rt1 rt2 : WRoleTable} {s : ShardLeafInput}
-    {st1 st2 : LoadedEnv} {seeds1 seeds2 : List DigestWords}
+    {st1 st2 : LoadedEnv} {seeds1 seeds2 : List Addr64}
     {res1 res2 : FinalEnv .anon × Env .anon}
     (h1 : ShardCollectorExec rt1 s st1 seeds1 res1)
     (h2 : ShardCollectorExec rt2 s st2 seeds2 res2) :
@@ -4141,8 +4216,8 @@ under shared role table `rt` at binding `b`, carrying collector constant provena
 (`ConstTrieAuthBoth`), per-seed ownership/order/full-wire-parse provenance (`A3`), AND exact
 collector determinism (`ShardCollectorExec`, closing `A3d-1`)! -/
 def ShardPreparedAt (rt : WRoleTable) (b : Address) (s : ShardLeafInput)
-    (st : LoadedEnv) (seeds : List DigestWords) (res : FinalEnv .anon × Env .anon) : Prop :=
-  loadRoleTableStore s.params.index (digestWordsOfAddress b) = some rt ∧
+    (st : LoadedEnv) (seeds : List Addr64) (res : FinalEnv .anon × Env .anon) : Prop :=
+  loadRoleTableStore s.params.index (addr64OfAddress b) = some rt ∧
   ConstTrieAuthBoth s.params.index st.consts ∧
   (∀ a ∈ seeds,
     addrSetContains st.assumedSet a = false ∧
@@ -4158,7 +4233,7 @@ def ShardPreparedAt (rt : WRoleTable) (b : Address) (s : ShardLeafInput)
 all 6 fields of `st`, `seeds`, and `res` are uniquely determined by `s : ShardLeafInput` — no
 synthetic `LoadedEnv` or flipped `allowNativePrims`/execution mode can satisfy `ShardPreparedAt`. -/
 theorem shardPreparedAt_unique {rt1 rt2 : WRoleTable} {b : Address} {s : ShardLeafInput}
-    {st1 st2 : LoadedEnv} {seeds1 seeds2 : List DigestWords}
+    {st1 st2 : LoadedEnv} {seeds1 seeds2 : List Addr64}
     {res1 res2 : FinalEnv .anon × Env .anon}
     (h1 : ShardPreparedAt rt1 b s st1 seeds1 res1)
     (h2 : ShardPreparedAt rt2 b s st2 seeds2 res2) :
@@ -4169,7 +4244,7 @@ private theorem prepareCheckStore_extract {s : Store} {validator : Nat} {payload
     {p : PreparedKernelClaim}
     (hp : prepareCheckStore s validator payload = some p) :
     let pCtx := parseClaimContext payload
-    let pTarget := parseAddrWords pCtx.rest
+    let pTarget := parseAddr64 pCtx.rest
     pCtx.ok = true ∧ pTarget.ok = true ∧
       match p with
       | .selfContained rt st seeds ds ev preOk =>
@@ -4181,7 +4256,7 @@ private theorem prepareCheckStore_extract {s : Store} {validator : Nat} {payload
             ∃ raw pc, s.readConst pTarget.addr = some raw ∧ lc.c = pc.c ∧
               parseWConstantWithRefs raw = some pc) ∧
           (s.absent pTarget.addr = false → pTarget.addr ∈ st.order) ∧
-          buildDeclsFromLoaded rt blake3PureWords st = some (ds, ev, preOk)
+          buildDeclsFromLoaded rt b2m16PureAddr64 st = some (ds, ev, preOk)
       | .compositional rt st seeds =>
           loadRoleTableStore s pCtx.bindingAddr = some rt ∧
           seeds = [pTarget.addr] ∧
@@ -4201,16 +4276,16 @@ private theorem prepareCheckStore_extract {s : Store} {validator : Nat} {payload
     | false => rw [hctx] at hp; exact nomatch hp
     | true =>
       rw [hctx] at hp; dsimp only at hp
-      cases htgt : (parseAddrWords (parseClaimContext payload).rest).ok with
+      cases htgt : (parseAddr64 (parseClaimContext payload).rest).ok with
       | false => rw [htgt] at hp; exact nomatch hp
       | true =>
         rw [htgt] at hp; dsimp only at hp
-        cases hasm : (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).ok with
+        cases hasm : (parseOptAddr64 (parseAddr64 (parseClaimContext payload).rest).rest).ok with
         | false => rw [hasm] at hp; exact nomatch hp
         | true =>
           rw [hasm] at hp; dsimp only at hp
           cases htr : checkTrailingEvalRootStore s validator
-              (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).rest with
+              (parseOptAddr64 (parseAddr64 (parseClaimContext payload).rest).rest).rest with
           | false => rw [htr] at hp; exact nomatch hp
           | true =>
             rw [htr] at hp; dsimp only at hp
@@ -4223,15 +4298,15 @@ private theorem prepareCheckStore_extract {s : Store} {validator : Nat} {payload
               | none => rw [hrt] at hp; exact nomatch hp
               | some rt =>
                 rw [hrt] at hp; dsimp only at hp
-                cases hinert : addrIsInertRole rt (parseAddrWords (parseClaimContext payload).rest).addr with
+                cases hinert : addrIsInertRole rt (parseAddr64 (parseClaimContext payload).rest).addr with
                 | true => rw [hinert] at hp; exact nomatch hp
                 | false =>
                   rw [hinert] at hp; dsimp only at hp
-                  let tgt := (parseAddrWords (parseClaimContext payload).rest).addr
-                  cases hHas : (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).hasAddr with
+                  let tgt := (parseAddr64 (parseClaimContext payload).rest).addr
+                  cases hHas : (parseOptAddr64 (parseAddr64 (parseClaimContext payload).rest).rest).hasAddr with
                   | false =>
                     rw [hHas] at hp; dsimp only at hp
-                    have hAsmEmpty : addrSetOfDigestWordsList .empty .nil = .empty := rfl
+                    have hAsmEmpty : addrSetOfAddr64List .empty .nil = .empty := rfl
                     have hNotInEmpty : addrSetContains .empty tgt = false := rfl
                     have hstInitEq :
                         { (default : LoadedEnv) with
@@ -4247,7 +4322,7 @@ private theorem prepareCheckStore_extract {s : Store} {validator : Nat} {payload
                       | true => rw [hna] at hp; exact nomatch hp
                       | false =>
                         rw [hna] at hp; dsimp only at hp
-                        cases hbd : buildDeclsFromLoaded rt blake3PureWords st with
+                        cases hbd : buildDeclsFromLoaded rt b2m16PureAddr64 st with
                         | none => rw [hbd] at hp; exact nomatch hp
                         | some bRes =>
                           obtain ⟨ds, ev, preOk⟩ := bRes
@@ -4259,12 +4334,12 @@ private theorem prepareCheckStore_extract {s : Store} {validator : Nat} {payload
                   | true =>
                     rw [hHas] at hp; dsimp only at hp
                     let asmRes := loadAssumptionTreeStore s
-                      (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).addr
+                      (parseOptAddr64 (parseAddr64 (parseClaimContext payload).rest).rest).addr
                     cases haok : asmRes.ok with
                     | false => rw [haok] at hp; exact nomatch hp
                     | true =>
                       rw [haok] at hp; dsimp only at hp
-                      let asmSet := addrSetOfDigestWordsList .empty asmRes.leaves
+                      let asmSet := addrSetOfAddr64List .empty asmRes.leaves
                       cases hinAsm : addrSetContains asmSet tgt with
                       | true => rw [hinAsm] at hp; exact nomatch hp
                       | false =>
@@ -4302,11 +4377,11 @@ private theorem prepareCheckEnvStore_extract {s : Store} {validator : Nat} {payl
     {p : PreparedKernelClaim}
     (hp : prepareCheckEnvStore s validator payload = some p) :
     let pCtx := parseClaimContext payload
-    let pRoot := parseAddrWords pCtx.rest
+    let pRoot := parseAddr64 pCtx.rest
     let rootRes := loadAssumptionTreeStore s pRoot.addr
     pCtx.ok = true ∧ pRoot.ok = true ∧ rootRes.ok = true ∧
       ∃ h t, rootRes.leaves = .cons h t ∧
-        let seeds0 := digestWordsListToList (.cons h t)
+        let seeds0 := addr64ListToList (.cons h t)
         match p with
         | .selfContained rt st seeds ds ev preOk =>
             loadRoleTableStore s pCtx.bindingAddr = some rt ∧
@@ -4318,7 +4393,7 @@ private theorem prepareCheckEnvStore_extract {s : Store} {validator : Nat} {payl
                 ∃ raw pc, s.readConst a = some raw ∧ lc.c = pc.c ∧
                   parseWConstantWithRefs raw = some pc) ∧
               (s.absent a = false → a ∈ st.order)) ∧
-            buildDeclsFromLoaded rt blake3PureWords st = some (ds, ev, preOk)
+            buildDeclsFromLoaded rt b2m16PureAddr64 st = some (ds, ev, preOk)
         | .compositional rt st seeds =>
             loadRoleTableStore s pCtx.bindingAddr = some rt ∧
             seeds = seeds0 ∧
@@ -4339,16 +4414,16 @@ private theorem prepareCheckEnvStore_extract {s : Store} {validator : Nat} {payl
     | false => rw [hctx] at hp; exact nomatch hp
     | true =>
       rw [hctx] at hp; dsimp only at hp
-      cases hroot : (parseAddrWords (parseClaimContext payload).rest).ok with
+      cases hroot : (parseAddr64 (parseClaimContext payload).rest).ok with
       | false => rw [hroot] at hp; exact nomatch hp
       | true =>
         rw [hroot] at hp; dsimp only at hp
-        cases hasm : (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).ok with
+        cases hasm : (parseOptAddr64 (parseAddr64 (parseClaimContext payload).rest).rest).ok with
         | false => rw [hasm] at hp; exact nomatch hp
         | true =>
           rw [hasm] at hp; dsimp only at hp
           cases htr : checkTrailingEvalRootStore s validator
-              (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).rest with
+              (parseOptAddr64 (parseAddr64 (parseClaimContext payload).rest).rest).rest with
           | false => rw [htr] at hp; exact nomatch hp
           | true =>
             rw [htr] at hp; dsimp only at hp
@@ -4362,25 +4437,25 @@ private theorem prepareCheckEnvStore_extract {s : Store} {validator : Nat} {payl
               | some rt =>
                 rw [hrt] at hp; dsimp only at hp
                 cases hrok : (loadAssumptionTreeStore s
-                    (parseAddrWords (parseClaimContext payload).rest).addr).ok with
+                    (parseAddr64 (parseClaimContext payload).rest).addr).ok with
                 | false => rw [hrok] at hp; exact nomatch hp
                 | true =>
                   rw [hrok] at hp; dsimp only at hp
                   cases hrl : (loadAssumptionTreeStore s
-                      (parseAddrWords (parseClaimContext payload).rest).addr).leaves with
+                      (parseAddr64 (parseClaimContext payload).rest).addr).leaves with
                   | nil => rw [hrl] at hp; exact nomatch hp
                   | cons hd tl =>
                     rw [hrl] at hp; dsimp only at hp
-                    let ownedList := digestWordsListToList (.cons hd tl)
+                    let ownedList := addr64ListToList (.cons hd tl)
                     have hNeOwned : ownedList ≠ [] := List.cons_ne_nil _ _
                     cases hinert : anyAddrIsInertRole rt ownedList with
                     | true => rw [hinert] at hp; exact nomatch hp
                     | false =>
                       rw [hinert] at hp; dsimp only at hp
-                      cases hHas : (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).hasAddr with
+                      cases hHas : (parseOptAddr64 (parseAddr64 (parseClaimContext payload).rest).rest).hasAddr with
                       | false =>
                         rw [hHas] at hp; dsimp only at hp
-                        have hAsmEmpty : addrSetOfDigestWordsList .empty .nil = .empty := rfl
+                        have hAsmEmpty : addrSetOfAddr64List .empty .nil = .empty := rfl
                         have hstInitEq :
                             { (default : LoadedEnv) with
                               consts := (default : LoadedEnv).consts, blobs := (default : LoadedEnv).blobs,
@@ -4390,7 +4465,7 @@ private theorem prepareCheckEnvStore_extract {s : Store} {validator : Nat} {payl
                         | true => rw [hna0] at hp; exact nomatch hp
                         | false =>
                           rw [hna0] at hp; dsimp only at hp
-                          let origOwnedSet := addrSetOfDigestWordsList .empty (.cons hd tl)
+                          let origOwnedSet := addrSetOfAddr64List .empty (.cons hd tl)
                           cases hcol : collectStoreFuel s rt false true .empty origOwnedSet claimWalkFuel
                               (mkWorkItems false ownedList) .empty default with
                           | none => rw [hcol] at hp; exact nomatch hp
@@ -4400,7 +4475,7 @@ private theorem prepareCheckEnvStore_extract {s : Store} {validator : Nat} {payl
                             | true => rw [hna] at hp; exact nomatch hp
                             | false =>
                               rw [hna] at hp; dsimp only at hp
-                              cases hbd : buildDeclsFromLoaded rt blake3PureWords st with
+                              cases hbd : buildDeclsFromLoaded rt b2m16PureAddr64 st with
                               | none => rw [hbd] at hp; exact nomatch hp
                               | some bRes =>
                                 obtain ⟨ds, ev, preOk⟩ := bRes
@@ -4413,18 +4488,18 @@ private theorem prepareCheckEnvStore_extract {s : Store} {validator : Nat} {payl
                       | true =>
                         rw [hHas] at hp; dsimp only at hp
                         let asmRes := loadAssumptionTreeStore s
-                          (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).addr
+                          (parseOptAddr64 (parseAddr64 (parseClaimContext payload).rest).rest).addr
                         cases haok : asmRes.ok with
                         | false => rw [haok] at hp; exact nomatch hp
                         | true =>
                           rw [haok] at hp; dsimp only at hp
-                          let asmSet := addrSetOfDigestWordsList .empty asmRes.leaves
+                          let asmSet := addrSetOfAddr64List .empty asmRes.leaves
                           cases hinAsm : anyDigestInSet asmSet ownedList with
                           | true => rw [hinAsm] at hp; exact nomatch hp
                           | false =>
                             rw [hinAsm] at hp; dsimp only at hp
                             have hAllNotInAsm := (anyDigestInSet_false_iff asmSet ownedList).mp hinAsm
-                            let origOwnedSet := addrSetOfDigestWordsList .empty (.cons hd tl)
+                            let origOwnedSet := addrSetOfAddr64List .empty (.cons hd tl)
                             cases hpo : collectOwnedSetEnvStoreFuel s rt true asmSet origOwnedSet claimWalkFuel
                                 (mkOwnedSetItems true ownedList) .empty default with
                             | none => rw [hpo] at hp; exact nomatch hp
@@ -4498,15 +4573,15 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
             (parseClaimHeader_reads (byteListOk_ofByteArray s.claimBytes) rfl hhdrOk
               (Or.inr (Or.inl ⟨hkind, hval34⟩))).1
           obtain ⟨hdBind, _, hpCtxRestOk, _⟩ := parseClaimContext_reads hhdrRestOk rfl hpCtxOk
-          have hdTgt : DigestWordsOk
-              (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).rest).addr :=
-            (parseAddrWords_reads hpCtxRestOk rfl hpTgtOk).1
+          have hdTgt : Addr64Ok
+              (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).rest).addr :=
+            (parseAddr64_reads hpCtxRestOk rfl hpTgtOk).1
           have hBindDig : (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).bindingAddr =
-              digestWordsOfAddress b := by
-            rw [← hbind, ← hBindAddr, digestWordsOfAddress_ofDigestWords hdBind]
-          have hTgtDig : (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).rest).addr =
-              digestWordsOfAddress target := by
-            rw [← hTgtAddr, digestWordsOfAddress_ofDigestWords hdTgt]
+              addr64OfAddress b := by
+            rw [← hbind, ← hBindAddr, addr64OfAddress_ofAddr64 hdBind]
+          have hTgtDig : (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).rest).addr =
+              addr64OfAddress target := by
+            rw [← hTgtAddr, addr64OfAddress_ofAddr64 hdTgt]
           rw [hhdrOk, hkind] at hVer; dsimp only at hVer
           unfold verifyCheckStore at hVer
           cases hp : prepareCheckStore s.params.index
@@ -4526,10 +4601,10 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
               | none => rw [hrk] at hVer; exact absurd_zero_eq_one hVer
               | some res =>
                 rw [hrk] at hVer; dsimp only at hVer
-                cases hss : seedsStored rt blake3PureWords st res.1.trie [digestWordsOfAddress target] with
+                cases hss : seedsStored rt b2m16PureAddr64 st res.1.trie [addr64OfAddress target] with
                 | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
                 | true =>
-                  refine ⟨rt, st, [digestWordsOfAddress target], res, hrt, hAuth, ?_, by rw [hcl]; rfl,
+                  refine ⟨rt, st, [addr64OfAddress target], res, hrt, hAuth, ?_, by rw [hcl]; rfl,
                     .selfContained ds ev preOk hbd hrk hss,
                     Or.inl ⟨ds, ev, preOk, by rw [hcl]; exact hp, hrk, hss⟩⟩
                   intro a ha
@@ -4542,14 +4617,14 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
               rw [hTgtDig] at hp hVer hNA hFull hOrd
               cases hri : runInterleavedWith
                   (validatorAllowsNativePrims (parseClaimHeader (byteListOfByteArray s.claimBytes)).validator)
-                  rt blake3PureWords st with
+                  rt b2m16PureAddr64 st with
               | none => rw [hri] at hVer; exact absurd_zero_eq_one hVer
               | some res =>
                 rw [hri] at hVer; dsimp only at hVer
-                cases hss : seedsStored rt blake3PureWords st res.1.trie [digestWordsOfAddress target] with
+                cases hss : seedsStored rt b2m16PureAddr64 st res.1.trie [addr64OfAddress target] with
                 | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
                 | true =>
-                  refine ⟨rt, st, [digestWordsOfAddress target], res, hrt, hAuth, ?_, by rw [hcl]; rfl,
+                  refine ⟨rt, st, [addr64OfAddress target], res, hrt, hAuth, ?_, by rw [hcl]; rfl,
                     .compositional _ hri hss,
                     Or.inr ⟨by rw [hcl]; exact hp, hri, hss⟩⟩
                   intro a ha
@@ -4567,15 +4642,15 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
             (parseClaimHeader_reads (byteListOk_ofByteArray s.claimBytes) rfl hhdrOk
               (Or.inr (Or.inr (Or.inl ⟨hkind, hval34⟩)))).1
           obtain ⟨hdBind, _, hpCtxRestOk, _⟩ := parseClaimContext_reads hhdrRestOk rfl hpCtxOk
-          have hdRoot : DigestWordsOk
-              (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).rest).addr :=
-            (parseAddrWords_reads hpCtxRestOk rfl hpRootOk).1
+          have hdRoot : Addr64Ok
+              (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).rest).addr :=
+            (parseAddr64_reads hpCtxRestOk rfl hpRootOk).1
           have hBindDig : (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).bindingAddr =
-              digestWordsOfAddress b := by
-            rw [← hbind, ← hBindAddr, digestWordsOfAddress_ofDigestWords hdBind]
-          have hRootDig : (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).rest).addr =
-              digestWordsOfAddress root := by
-            rw [← hRootAddr, digestWordsOfAddress_ofDigestWords hdRoot]
+              addr64OfAddress b := by
+            rw [← hbind, ← hBindAddr, addr64OfAddress_ofAddr64 hdBind]
+          have hRootDig : (parseAddr64 (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).rest).addr =
+              addr64OfAddress root := by
+            rw [← hRootAddr, addr64OfAddress_ofAddr64 hdRoot]
           rw [hhdrOk, hkind] at hVer; dsimp only at hVer
           unfold verifyCheckEnvStore at hVer
           cases hp : prepareCheckEnvStore s.params.index
@@ -4588,7 +4663,7 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
             obtain ⟨_, _, hrok, hd, tl, hrl, hbr⟩ := hex
             rw [hRootDig] at hrok hrl
             have hSeedsEq : shardSeedsOf s.params (.checkEnv ctx root asm) =
-                some (digestWordsListToList (.cons hd tl)) := by
+                some (addr64ListToList (.cons hd tl)) := by
               unfold shardSeedsOf; dsimp only; rw [hrok, hrl]
             cases prep with
             | selfContained rt st seeds ds ev preOk =>
@@ -4599,11 +4674,11 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
               | none => rw [hrk] at hVer; exact absurd_zero_eq_one hVer
               | some res =>
                 rw [hrk] at hVer; dsimp only at hVer
-                cases hss : seedsStored rt blake3PureWords st res.1.trie
-                    (digestWordsListToList (.cons hd tl)) with
+                cases hss : seedsStored rt b2m16PureAddr64 st res.1.trie
+                    (addr64ListToList (.cons hd tl)) with
                 | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
                 | true =>
-                  exact ⟨rt, st, digestWordsListToList (.cons hd tl), res, hrt, hAuth, hSeedsProv,
+                  exact ⟨rt, st, addr64ListToList (.cons hd tl), res, hrt, hAuth, hSeedsProv,
                     by rw [hcl]; exact hSeedsEq, .selfContained ds ev preOk hbd hrk hss,
                     Or.inl ⟨ds, ev, preOk, by rw [hcl]; exact hp, hrk, hss⟩⟩
             | compositional rt st seeds =>
@@ -4612,15 +4687,15 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
               rw [hBindDig] at hrt
               cases hri : runInterleavedWith
                   (validatorAllowsNativePrims (parseClaimHeader (byteListOfByteArray s.claimBytes)).validator)
-                  rt blake3PureWords st with
+                  rt b2m16PureAddr64 st with
               | none => rw [hri] at hVer; exact absurd_zero_eq_one hVer
               | some res =>
                 rw [hri] at hVer; dsimp only at hVer
-                cases hss : seedsStored rt blake3PureWords st res.1.trie
-                    (digestWordsListToList (.cons hd tl)) with
+                cases hss : seedsStored rt b2m16PureAddr64 st res.1.trie
+                    (addr64ListToList (.cons hd tl)) with
                 | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
                 | true =>
-                  exact ⟨rt, st, digestWordsListToList (.cons hd tl), res, hrt, hAuth, hSeedsProv,
+                  exact ⟨rt, st, addr64ListToList (.cons hd tl), res, hrt, hAuth, hSeedsProv,
                     by rw [hcl]; exact hSeedsEq, .compositional _ hri hss,
                     Or.inr ⟨by rw [hcl]; exact hp, hri, hss⟩⟩
         | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ | «elab» _ =>
@@ -4639,7 +4714,7 @@ theorem verifyShard_unpack {pool : List ByteArray} {b : Address} {s : ShardLeafI
       IxCCAiur.IxVM.verify s.params d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) :
     HashedCollision pool ∨
       ∃ rt st seeds res,
-        loadRoleTableStore s.params.index (digestWordsOfAddress b) = some rt ∧
+        loadRoleTableStore s.params.index (addr64OfAddress b) = some rt ∧
         shardSeedsOf s.params s.claim = some seeds ∧
         ShardExec rt st seeds res := by
   rcases verifyShard_unpack_runHashed hok hpMem hrMem hDe hScope hVer with
@@ -4725,12 +4800,12 @@ theorem partitionScheduleFrom_envModelT (W : Type u) [SetTheory W] {n : Nat}
 via `DeclKeptIn X d`. -/
 inductive ShardDeclKeptIn (rt : WRoleTable) (st : LoadedEnv) (X : Env .anon) : Prop where
   | selfContained (ds : List (Declaration .anon)) (ev : Evidences .anon) (preOk : Bool)
-      (hbuild : buildDeclsFromLoaded rt blake3PureWords st = some (ds, ev, preOk))
+      (hbuild : buildDeclsFromLoaded rt b2m16PureAddr64 st = some (ds, ev, preOk))
       (hkept : ∀ d ∈ ds, DeclKeptIn X d) :
       ShardDeclKeptIn rt st X
   | compositional (natAssumed : Bool) (planned : List (ConstantInfo .anon)) (steps : List InterleavedStep)
-      (hplan : planInterleavedLoop rt blake3PureWords st
-        (resolveEvEntries rt blake3PureWords st rt.evidence).2 .empty
+      (hplan : planInterleavedLoop rt b2m16PureAddr64 st
+        (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).2 .empty
         { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
           natOps := true, natAssumed := natAssumed } [] st.order =
         some (planned, steps))
@@ -4752,28 +4827,28 @@ couples a concrete accepted `ShardExec rt st seeds res` directly to an actual `D
 or `InterleavedStepsGlue` derivation from the ACTUAL accumulated environment `X` to the ACTUAL
 next environment `X'`. Zero universal `∀ X` quantification and zero `SetTheory` universe
 dependency! -/
-inductive ShardGluesFrom (rt : WRoleTable) (st : LoadedEnv) (seeds : List DigestWords)
+inductive ShardGluesFrom (rt : WRoleTable) (st : LoadedEnv) (seeds : List Addr64)
     (res : FinalEnv .anon × Env .anon) (X X' : Env .anon) : Prop where
   | selfContained (ds : List (Declaration .anon)) (ev : Evidences .anon) (preOk : Bool)
       (planned : List (ConstantInfo .anon))
-      (hbuild : buildDeclsFromLoaded rt blake3PureWords st = some (ds, ev, preOk))
+      (hbuild : buildDeclsFromLoaded rt b2m16PureAddr64 st = some (ds, ev, preOk))
       (hplan : planDeclsFinalFrom preOk KeyTrie.empty Env.empty ds = some planned)
       (hrun : runCertifiedKernelTrie preOk ev ds = some res)
-      (hseeds : seedsStored rt blake3PureWords st res.1.trie seeds = true)
+      (hseeds : seedsStored rt b2m16PureAddr64 st res.1.trie seeds = true)
       (hglue : DeclsGlueFrom claimKernelFuel preOk ev (mkFinalEnv (mkFinalTrie planned) 0)
         0 Env.empty X ds X') :
       ShardGluesFrom rt st seeds res X X'
   | compositional (allowNativePrims : Bool)
       (planned : List (ConstantInfo .anon)) (steps : List InterleavedStep)
-      (hplan : planInterleavedLoop rt blake3PureWords st
-        (resolveEvEntries rt blake3PureWords st rt.evidence).2 .empty
+      (hplan : planInterleavedLoop rt b2m16PureAddr64 st
+        (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).2 .empty
         { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
           natOps := true, natAssumed := allowNativePrims } [] st.order =
         some (planned, steps))
-      (hrun : runInterleavedWith allowNativePrims rt blake3PureWords st = some res)
-      (hseeds : seedsStored rt blake3PureWords st res.1.trie seeds = true)
+      (hrun : runInterleavedWith allowNativePrims rt b2m16PureAddr64 st = some res)
+      (hseeds : seedsStored rt b2m16PureAddr64 st res.1.trie seeds = true)
       (hglue : InterleavedStepsGlue
-        (resolveEvEntries rt blake3PureWords st rt.evidence).1
+        (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).1
         (mkFinalEnvWithPrim
           (match allowNativePrims with
            | true => primEnableForPlan (mkFinalTrie planned) steps
@@ -4787,7 +4862,7 @@ advances `X` to the EXACT `X'` fixed by `ShardGluesFrom rt st seeds res X X'`, y
 `EnvExt X X'`, `EnvModelT V .verified X'`, `EnvExtThmBlind res.2 X'`, every seed stored in `X'`,
 `LeafScheduleFrom Env.empty X res.2 X'`, AND `ShardDeclKeptIn rt st X'`. -/
 theorem shardGluesFrom_advance (V : Type w) [SetTheory V]
-    {rt : WRoleTable} {st : LoadedEnv} {seeds : List DigestWords}
+    {rt : WRoleTable} {st : LoadedEnv} {seeds : List Addr64}
     {res : FinalEnv .anon × Env .anon} {X X' : Env .anon}
     (hM : EnvModelTU V .verified X)
     (hnpf : NoProjFnNames X)
@@ -4796,7 +4871,7 @@ theorem shardGluesFrom_advance (V : Type w) [SetTheory V]
     EnvModelTU V .verified X' ∧
     NoProjFnNames X' ∧
     EnvExtCoherent res.2 X' ∧
-    (∀ a ∈ seeds, SeedStoredInEnv rt blake3PureWords st X' a) ∧
+    (∀ a ∈ seeds, SeedStoredInEnv rt b2m16PureAddr64 st X' a) ∧
     LeafScheduleFrom Env.empty X res.2 X' ∧
     ShardDeclKeptIn rt st X' := by
   cases hGlue with
@@ -4850,11 +4925,11 @@ theorem shardGluesFrom_advance (V : Type w) [SetTheory V]
       | true => primEnableForPlan (mkFinalTrie planned) steps
       | false => PrimEnable.none
     have hglue' : InterleavedStepsGlue
-        (resolveEvEntries rt blake3PureWords st rt.evidence).1
+        (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).1
         (mkFinalEnvWithPrim p (mkFinalTrie planned) 0)
         0 Env.empty X steps X' := by
       cases allowNativePrims <;> exact hglue
-    have hrun' : (match execInterleavedFinalLoop (resolveEvEntries rt blake3PureWords st rt.evidence).1
+    have hrun' : (match execInterleavedFinalLoop (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).1
           (mkFinalEnvWithPrim p (mkFinalTrie planned) 0, 0, Env.empty) steps with
         | none => none
         | some (ctx', limit', env') =>
@@ -4862,7 +4937,7 @@ theorem shardGluesFrom_advance (V : Type w) [SetTheory V]
           | true => some (ctx', env')
           | false => none) = some res := by
       cases allowNativePrims <;> exact hrun
-    cases hexec : execInterleavedFinalLoop (resolveEvEntries rt blake3PureWords st rt.evidence).1
+    cases hexec : execInterleavedFinalLoop (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).1
         (mkFinalEnvWithPrim p (mkFinalTrie planned) 0, 0, Env.empty) steps with
     | none => rw [hexec] at hrun'; exact nomatch hrun'
     | some st1 =>
@@ -4898,19 +4973,19 @@ inductively threads concrete `ShardGluesFrom` derivations across the ACTUAL accu
 environments `X₀ → X₁ → ... → X_fin` for an ordered list of unpacked shard executions.
 Zero universal `∀ X` quantification and zero set-theoretic universe dependence! -/
 inductive ShardExecChain (rtB : WRoleTable) :
-    Env .anon → List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon)) →
+    Env .anon → List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon)) →
     Env .anon → Prop where
   | nil (X : Env .anon) : ShardExecChain rtB X [] X
   | cons {X X1 Xfin : Env .anon}
-      {st : LoadedEnv} {seeds : List DigestWords} {res : FinalEnv .anon × Env .anon}
-      {rest : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+      {st : LoadedEnv} {seeds : List Addr64} {res : FinalEnv .anon × Env .anon}
+      {rest : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
       (hstep : ShardGluesFrom rtB st seeds res X X1)
       (hrest : ShardExecChain rtB X1 rest Xfin) :
       ShardExecChain rtB X ((st, seeds, res) :: rest) Xfin
 
 private theorem shardExecChain_prefix_sound (V : Type w) [SetTheory V] {rtB : WRoleTable}
     {X₀ Xfin : Env .anon}
-    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
     (hM0 : EnvModelTU V .verified X₀)
     (hnpf0 : NoProjFnNames X₀)
     (hChain : ShardExecChain rtB X₀ execs Xfin) :
@@ -4920,7 +4995,7 @@ private theorem shardExecChain_prefix_sound (V : Type w) [SetTheory V] {rtB : WR
     PartitionScheduleFrom execs.length X₀ (fun j => (execs[j.1]'j.2).2.2.2) Xfin ∧
     (∀ j : Fin execs.length, EnvExtCoherent (execs[j.1]'j.2).2.2.2 Xfin) ∧
     (∀ j : Fin execs.length, ∀ a ∈ (execs[j.1]'j.2).2.1,
-      SeedStoredInEnv rtB blake3PureWords (execs[j.1]'j.2).1 Xfin a) ∧
+      SeedStoredInEnv rtB b2m16PureAddr64 (execs[j.1]'j.2).1 Xfin a) ∧
     (∀ j : Fin execs.length, ShardDeclKeptIn rtB (execs[j.1]'j.2).1 Xfin) := by
   -- Prove by reverse-prefix (append-on-left via `PartitionScheduleFrom.step` induction on `hrest`)!
   let consEnv : ∀ {n : Nat}, Env .anon → (Fin n → Env .anon) → Fin (n + 1) → Env .anon :=
@@ -4982,8 +5057,8 @@ private theorem shardExecChain_prefix_sound (V : Type w) [SetTheory V] {rtB : WR
         exact PartitionScheduleFrom.step ih hst'
   induction hChain with
   | nil X =>
-    have hFun : (fun j : Fin ([] : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))).length =>
-        (([] : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon)))[j.1]'j.2).2.2.2) =
+    have hFun : (fun j : Fin ([] : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))).length =>
+        (([] : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon)))[j.1]'j.2).2.2.2) =
         (fun _ => Env.empty) := by
       funext j; exact Fin.elim0 j
     rw [hFun]
@@ -5040,7 +5115,7 @@ turns any universe-free `ShardExecChain rtB X₀ execs Xfin` plus `EnvModelTU V 
 per-shard `EnvExtCoherent`, per-shard `SeedStoredInEnv`, AND per-shard `ShardDeclKeptIn`! -/
 theorem shardExecChain_sound (V : Type w) [SetTheory V] {rtB : WRoleTable}
     {X₀ Xfin : Env .anon}
-    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
     (hM0 : EnvModelTU V .verified X₀)
     (hnpf0 : NoProjFnNames X₀)
     (hChain : ShardExecChain rtB X₀ execs Xfin) :
@@ -5049,7 +5124,7 @@ theorem shardExecChain_sound (V : Type w) [SetTheory V] {rtB : WRoleTable}
     PartitionScheduleFrom execs.length X₀ (fun j => (execs[j.1]'j.2).2.2.2) Xfin ∧
     (∀ j : Fin execs.length, EnvExtCoherent (execs[j.1]'j.2).2.2.2 Xfin) ∧
     (∀ j : Fin execs.length, ∀ a ∈ (execs[j.1]'j.2).2.1,
-      SeedStoredInEnv rtB blake3PureWords (execs[j.1]'j.2).1 Xfin a) ∧
+      SeedStoredInEnv rtB b2m16PureAddr64 (execs[j.1]'j.2).1 Xfin a) ∧
     (∀ j : Fin execs.length, ShardDeclKeptIn rtB (execs[j.1]'j.2).1 Xfin) := by
   obtain ⟨hExt, hM, _, hSched, hCoh, hSeeds, hKept⟩ := shardExecChain_prefix_sound V hM0 hnpf0 hChain
   exact ⟨hExt, hM.toT, hSched, hCoh, hSeeds, hKept⟩
@@ -5057,14 +5132,14 @@ theorem shardExecChain_sound (V : Type w) [SetTheory V] {rtB : WRoleTable}
 /-- **Authenticated Singleton Seed-to-Byte Tie (`A3`)**:
 for any claimed seed `a` of an accepted shard `(rtB, st, p, X_final)`:
 1. `st.consts` stores `lc` at `a`, authenticated directly by `p.index.readConst a = some raw`
-   (`blake3PureWords raw = a`) and decoded in full by `parseWConstantWithRefs raw = some pc`
+   (`b2m16PureAddr64 raw = a`) and decoded in full by `parseWConstantWithRefs raw = some pc`
    with `lc.c = pc.c`;
 2. Whenever `lc.c.info` is a singleton `.defn` or `.axio`, `wSingletonToDeclPre` decodes `lc.c`
    into `d0`, and a declaration `d` matching `d0`'s exact `ConstantVal` header
    (`SingletonDeclHeaderMatch d0 d`) is kept in `X_final` (`DeclKeptIn X_final d`), tying the
    constant stored in `X_final` directly back to the authenticated wire bytes `raw`! -/
 def SeedSingletonByteTied (rtB : WRoleTable) (st : LoadedEnv) (p : VerifyParams)
-    (X : Env .anon) (a : DigestWords) : Prop :=
+    (X : Env .anon) (a : Addr64) : Prop :=
   ∃ lc raw pc,
     constTrieLookup st.consts a = some lc ∧
     p.index.readConst a = some raw ∧
@@ -5077,7 +5152,7 @@ def SeedSingletonByteTied (rtB : WRoleTable) (st : LoadedEnv) (p : VerifyParams)
         DeclKeptIn X d)
 
 theorem SeedSingletonByteTied.weaken {rtB : WRoleTable} {st : LoadedEnv} {p : VerifyParams}
-    {X X' : Env .anon} {a : DigestWords}
+    {X X' : Env .anon} {a : Addr64}
     (hExt : EnvExt X X') (h : SeedSingletonByteTied rtB st p X a) :
     SeedSingletonByteTied rtB st p X' a := by
   obtain ⟨lc, raw, pc, hlk, hrc, hc, hparse, hSing⟩ := h
@@ -5086,10 +5161,10 @@ theorem SeedSingletonByteTied.weaken {rtB : WRoleTable} {st : LoadedEnv} {p : Ve
   exact ⟨d0, p1, d, hw, hm, hdk.weaken hExt⟩
 
 theorem seedSingletonByteTied_of_prepared {rtB : WRoleTable} {b : Address} {s : ShardLeafInput}
-    {st : LoadedEnv} {seeds : List DigestWords} {res : FinalEnv .anon × Env .anon}
-    {X : Env .anon} {a : DigestWords}
+    {st : LoadedEnv} {seeds : List Addr64} {res : FinalEnv .anon × Env .anon}
+    {X : Env .anon} {a : Addr64}
     (hPrep : ShardPreparedAt rtB b s st seeds res)
-    (hSeed : SeedStoredInEnv rtB blake3PureWords st X a)
+    (hSeed : SeedStoredInEnv rtB b2m16PureAddr64 st X a)
     (hKept : ShardDeclKeptIn rtB st X)
     (ha : a ∈ seeds) :
     SeedSingletonByteTied rtB st s.params X a := by
@@ -5116,7 +5191,7 @@ a singleton `.defn` or `.axio` seed `a`, then `wSingletonToDeclPre` CANNOT decod
 authenticated wire constant into a definition, theorem, non-compiler-trust opaque, or
 non-compiler-trust/non-quotSound/non-sorryAx axiom whose wire type is `False` (`.const falseName []`)! -/
 theorem seedSingletonByteTied_no_False {rtB : WRoleTable} {st : LoadedEnv} {p : VerifyParams}
-    {X : Env .anon} {a : DigestWords}
+    {X : Env .anon} {a : Addr64}
     (hCons : Ix.Kernel.Consistent X)
     (hTied : SeedSingletonByteTied rtB st p X a)
     {lc : LoadedConst} (hlk : constTrieLookup st.consts a = some lc)
@@ -5188,7 +5263,7 @@ theorem seedSingletonByteTied_no_False {rtB : WRoleTable} {st : LoadedEnv} {p : 
 structure VerifiedPartition (pBind : VerifyParams) (bindRef : ByteArray) (b : Address)
     (shards : List ShardLeafInput) : Prop where
   bindOk : ParamsByteListOk pBind
-  bindDe : Ix.Claim.de bindRef = .ok (.binding (addressOfDigestWords specDigestWords) b)
+  bindDe : Ix.Claim.de bindRef = .ok (.binding (addressOfAddr64 specDigest64) b)
   bindVer :
     let d := digestWordsOfAddress (Address.blake3Pure bindRef)
     IxCCAiur.IxVM.verify pBind d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1
@@ -5209,7 +5284,7 @@ def PartitionOrderedCoherent (_V : Type w) [_inst : SetTheory _V]
     (pBind : VerifyParams) (b : Address) (shards : List ShardLeafInput) : Prop :=
   ∀ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
     (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
-    (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))),
+    (execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))),
     BindingLeafWitness pBind b rtB stB dsB evB preB resB →
     List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs →
     ∃ X_fin, ShardExecChain rtB resB.2 execs X_fin
@@ -5217,7 +5292,7 @@ def PartitionOrderedCoherent (_V : Type w) [_inst : SetTheory _V]
 private theorem unpackAllShards_runHashed {pBind : VerifyParams} {bindRef : ByteArray}
     {b : Address} {rtB : WRoleTable} {shards : List ShardLeafInput}
     (hBindOk : ParamsByteListOk pBind)
-    (hBindRt : loadRoleTableStore pBind.index (digestWordsOfAddress b) = some rtB)
+    (hBindRt : loadRoleTableStore pBind.index (addr64OfAddress b) = some rtB)
     (hShards : ∀ s ∈ shards,
       ParamsByteListOk s.params ∧
       Ix.Claim.de s.claimBytes = .ok s.claim ∧
@@ -5229,7 +5304,7 @@ private theorem unpackAllShards_runHashed {pBind : VerifyParams} {bindRef : Byte
     ∀ (sub : List ShardLeafInput),
       (∀ s ∈ sub, s ∈ shards) →
       Ix.Cert.Aggr.CompiledLeaf.RunHashedCollision hashed refs ∨
-        ∃ (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))),
+        ∃ (execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))),
           List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) sub execs := by
   intro hashed refs sub
   induction sub with
@@ -5309,8 +5384,8 @@ a strictly verifier-hashed `ActuallyHashedCollision` (ZERO witness padding in `a
 with:
 - Collector-pinned `BindingLeafWitness pBind b rtB stB dsB evB preB resB` (`N1`, unique by
   `bindingLeafWitness_unique`),
-- Content-tied bound role-table bytes (`pBind.index.readRole (digestWordsOfAddress b) = some bsB`,
-  `blake3PureWords bsB = digestWordsOfAddress b`, `parseWRoleTableExact bsB = some rtB`,
+- Content-tied bound role-table bytes (`pBind.index.readRole (addr64OfAddress b) = some bsB`,
+  `b2m16PureAddr64 bsB = addr64OfAddress b`, `parseWRoleTableExact bsB = some rtB`,
   `checkWRoleTable rtB = true`),
 - Unconditional native-primitive validity (`Ix.Kernel.Binding.PrimEqnEnv resB.2.eraseThmVals` and
   `∀ p : PrimEnable, PrimEnableValidND p X_final ∧ PrimEnableValid p X_final`, `B2`),
@@ -5333,11 +5408,11 @@ theorem gluePartition_actually_hashed_byte_tied (V : Type w) [SetTheory V]
       (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
       (X_final : Env .anon)
       (leafSts : Fin shards.length → LoadedEnv)
-      (leafSeeds : Fin shards.length → List DigestWords)
+      (leafSeeds : Fin shards.length → List Addr64)
       (leafRess : Fin shards.length → FinalEnv .anon × Env .anon),
       BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
-      (∃ bsB, pBind.index.readRole (digestWordsOfAddress b) = some bsB ∧
-        blake3PureWords bsB = digestWordsOfAddress b ∧
+      (∃ bsB, pBind.index.readRole (addr64OfAddress b) = some bsB ∧
+        b2m16PureAddr64 bsB = addr64OfAddress b ∧
         parseWRoleTableExact bsB = some rtB ∧
         checkWRoleTable rtB = true) ∧
       Ix.Kernel.Binding.PrimEqnEnv resB.2.eraseThmVals ∧
@@ -5349,11 +5424,11 @@ theorem gluePartition_actually_hashed_byte_tied (V : Type w) [SetTheory V]
       (∀ c ∈ X_final.consts, c.toConstantVal.type = .const emptyName [] → False) ∧
       PartitionScheduleFrom shards.length resB.2 (fun j => (leafRess j).2) X_final ∧
       (∀ j : Fin shards.length, EnvExtCoherent (leafRess j).2 X_final) ∧
-      (∀ s ∈ nonInertBindingAddrs rtB.bound, SeedStoredInEnv rtB blake3PureWords stB X_final s) ∧
+      (∀ s ∈ nonInertBindingAddrs rtB.bound, SeedStoredInEnv rtB b2m16PureAddr64 stB X_final s) ∧
       (∀ j : Fin shards.length,
         ShardPreparedAt rtB b (shards[j.1]'j.2) (leafSts j) (leafSeeds j) (leafRess j) ∧
         ∀ a ∈ leafSeeds j,
-          SeedStoredInEnv rtB blake3PureWords (leafSts j) X_final a ∧
+          SeedStoredInEnv rtB b2m16PureAddr64 (leafSts j) X_final a ∧
           SeedSingletonByteTied rtB (leafSts j) (shards[j.1]'j.2).params X_final a) := by
   have hMapFst : (shards.map fun s => (s.params, s.claimBytes)).map Prod.fst = shards.map (·.params) := by
     rw [List.map_map]; rfl
@@ -5380,7 +5455,7 @@ theorem gluePartition_actually_hashed_byte_tied (V : Type w) [SetTheory V]
       obtain ⟨bsB, hrBsB, _, hhBsB, hpBsB, hcBsB⟩ := loadRoleTableStore_bytes hPart.bindOk hBindW.1
       obtain ⟨hPeB, hPrimX⟩ := bindingLeafWitness_primEqnEnv V hBindW
       have hBindSeeds0 : ∀ s ∈ nonInertBindingAddrs rtB.bound,
-          SeedStoredInEnv rtB blake3PureWords stB resB.2 s :=
+          SeedStoredInEnv rtB b2m16PureAddr64 stB resB.2 s :=
         seedsStored_to_glued hFindB (EnvExtThmBlind.refl resB.2) hBindW.2.2.2.2.2.2
       have hUniv : ∀ (W : Type u) [SetTheory W], Nonempty (Ix.Kernel.Model W X_final) := by
         intro W _
@@ -5425,11 +5500,11 @@ theorem gluePartition_no_False_seed (V : Type w) [SetTheory V]
     ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
       (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
       (leafSts : Fin shards.length → LoadedEnv)
-      (leafSeeds : Fin shards.length → List DigestWords)
+      (leafSeeds : Fin shards.length → List Addr64)
       (leafRess : Fin shards.length → FinalEnv .anon × Env .anon),
       BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
-      (∃ bsB, pBind.index.readRole (digestWordsOfAddress b) = some bsB ∧
-        blake3PureWords bsB = digestWordsOfAddress b ∧
+      (∃ bsB, pBind.index.readRole (addr64OfAddress b) = some bsB ∧
+        b2m16PureAddr64 bsB = addr64OfAddress b ∧
         parseWRoleTableExact bsB = some rtB ∧
         checkWRoleTable rtB = true) ∧
       ∀ (j : Fin shards.length),
@@ -5510,7 +5585,7 @@ theorem gluePartition_schedule_and_model (V : Type w) [SetTheory V]
     HashedCollision (partitionHashedBytes pBind bindRef (shards.map fun s => (s.params, s.claimBytes))) ∨
     ∃ (rtB : WRoleTable) (stB : LoadedEnv) (envB X_final : Env .anon)
       (leafSts : Fin shards.length → LoadedEnv)
-      (leafSeeds : Fin shards.length → List DigestWords)
+      (leafSeeds : Fin shards.length → List Addr64)
       (leafEnvs : Fin shards.length → Env .anon),
       allRolesBoundB rtB = true ∧
       EnvExt envB X_final ∧
@@ -5520,10 +5595,10 @@ theorem gluePartition_schedule_and_model (V : Type w) [SetTheory V]
       (∀ c ∈ X_final.consts, c.toConstantVal.type = .const emptyName [] → False) ∧
       PartitionScheduleFrom shards.length envB leafEnvs X_final ∧
       (∀ j : Fin shards.length, EnvExtCoherent (leafEnvs j) X_final) ∧
-      (∀ s ∈ nonInertBindingAddrs rtB.bound, SeedStoredInEnv rtB blake3PureWords stB X_final s) ∧
+      (∀ s ∈ nonInertBindingAddrs rtB.bound, SeedStoredInEnv rtB b2m16PureAddr64 stB X_final s) ∧
       (∀ j : Fin shards.length,
         shardSeedsOf (shards[j.1]'j.2).params (shards[j.1]'j.2).claim = some (leafSeeds j) ∧
-        ∀ a ∈ leafSeeds j, SeedStoredInEnv rtB blake3PureWords (leafSts j) X_final a) := by
+        ∀ a ∈ leafSeeds j, SeedStoredInEnv rtB b2m16PureAddr64 (leafSts j) X_final a) := by
   rcases gluePartition_actually_hashed_byte_tied.{w, u} V hPart hCoh with
     hCol | ⟨rtB, stB, _, _, _, resB, X_final, leafSts, leafSeeds, leafRess,
       hBindW, _, _, _, hExtB, hMFin, hUniv, hCons, hNoEmpty, hSched, hLeafExt, hBindSeeds, hShards⟩
@@ -5536,13 +5611,13 @@ theorem gluePartition_schedule_and_model (V : Type w) [SetTheory V]
 role table `rtB` and shard `LoadedEnv`s. -/
 def PartitionSeedCovered (rtB : WRoleTable) (sts : List LoadedEnv)
     (env : Env .anon) (a : Address) : Prop :=
-  ∃ st ∈ sts, SeedStoredInEnv rtB blake3PureWords st env (digestWordsOfAddress a)
+  ∃ st ∈ sts, SeedStoredInEnv rtB b2m16PureAddr64 st env (addr64OfAddress a)
 
 /-- `PartitionSeedCovered` is strictly false on `Env.empty` (ruling out `A3-F2` vacuity). -/
 theorem partitionSeedCovered_not_empty (rtB : WRoleTable) (sts : List LoadedEnv) (a : Address) :
     ¬ PartitionSeedCovered rtB sts Env.empty a := by
   rintro ⟨st, _, hs⟩
-  exact SeedStoredInEnv.not_empty rtB blake3PureWords st (digestWordsOfAddress a) hs
+  exact SeedStoredInEnv.not_empty rtB b2m16PureAddr64 st (addr64OfAddress a) hs
 
 /-- **Backwards-compatible Direct Non-Vacuous Coherence Discharger (`A3-F3`)**
 (preserves exact signature consumed by `IxVMCertChain.ixvmC_partition_glued_of_runOk`). -/
@@ -5557,9 +5632,9 @@ theorem gluePartition_discharges_coherence (V : Type w) [SetTheory V]
       Ix.Kernel.Consistent X_final ∧
       (∀ c ∈ X_final.consts, c.toConstantVal.type = .const emptyName [] → False) ∧
       (shards ≠ [] → X_final.consts ≠ []) ∧
-      (∀ (j : Fin shards.length) (seeds : List DigestWords),
+      (∀ (j : Fin shards.length) (seeds : List Addr64),
         shardSeedsOf (shards[j.1]'j.2).params (shards[j.1]'j.2).claim = some seeds →
-        ∀ a : Address, digestWordsOfAddress a ∈ seeds →
+        ∀ a : Address, addr64OfAddress a ∈ seeds →
           PartitionSeedCovered rtB sts X_final a) := by
   rcases gluePartition_schedule_and_model.{w, u} V hPart hCoh with
     hCol | ⟨rtB, _, _, X_final, leafSts, leafSeeds, _, hAllRoles, _, _, hUniv, hCons, hNoEmpty,
@@ -5582,11 +5657,11 @@ theorem gluePartition_discharges_coherence (V : Type w) [SetTheory V]
           rw [← Option.some.inj hSm0]; exact List.cons_ne_nil _ _
         | checkEnv _ root _ =>
           rw [hcl] at hSm0; unfold shardSeedsOf at hSm0; dsimp only at hSm0
-          cases hok : (loadAssumptionTreeStore (shards[0]'hpos).params.index (digestWordsOfAddress root)).ok with
+          cases hok : (loadAssumptionTreeStore (shards[0]'hpos).params.index (addr64OfAddress root)).ok with
           | false => rw [hok] at hSm0; exact nomatch hSm0
           | true =>
             rw [hok] at hSm0; dsimp only at hSm0
-            cases hlv : (loadAssumptionTreeStore (shards[0]'hpos).params.index (digestWordsOfAddress root)).leaves with
+            cases hlv : (loadAssumptionTreeStore (shards[0]'hpos).params.index (addr64OfAddress root)).leaves with
             | nil => rw [hlv] at hSm0; exact nomatch hSm0
             | cons _ _ =>
               rw [hlv] at hSm0; dsimp only at hSm0
@@ -5601,7 +5676,7 @@ theorem gluePartition_discharges_coherence (V : Type w) [SetTheory V]
           cases X_final with
           | mk cs => simp only at hempty; subst hempty; rfl
         rw [hXempty] at hst0
-        exact SeedStoredInEnv.not_empty rtB blake3PureWords (leafSts j0) a0 hst0
+        exact SeedStoredInEnv.not_empty rtB b2m16PureAddr64 (leafSts j0) a0 hst0
     · intro j seeds hSm a ha
       obtain ⟨hSmJ, hCovJ⟩ := hSeeds j
       have hEq : seeds = leafSeeds j := Option.some.inj (hSm.symm.trans hSmJ)
@@ -5627,8 +5702,8 @@ theorem partitionGluesChain_inhabited_two_shard (W : Type u) [SetTheory W] :
         ⟨[witnessCi4, witnessCi1]⟩ ∧
       EnvModelT W .verified ⟨[witnessCi4, witnessCi1]⟩ ∧
       Ix.Kernel.Consistent ⟨[witnessCi4, witnessCi1]⟩ ∧
-      SeedStoredInEnv default blake3PureWords witnessStDefn ⟨[witnessCi4, witnessCi1]⟩ witnessAddr1 ∧
-      SeedStoredInEnv default blake3PureWords witnessStAssumedAndOwned ⟨[witnessCi4, witnessCi1]⟩ witnessAddr4 := by
+      SeedStoredInEnv default b2m16PureAddr64 witnessStDefn ⟨[witnessCi4, witnessCi1]⟩ witnessAddr1 ∧
+      SeedStoredInEnv default b2m16PureAddr64 witnessStAssumedAndOwned ⟨[witnessCi4, witnessCi1]⟩ witnessAddr4 := by
   obtain ⟨fk, hfk⟩ := claimKernelFuel_eq_add16
   obtain ⟨hCoh1, _, _⟩ := interleavedLeafCoherent_inhabited_defn
   obtain ⟨hCoh2, _, _⟩ := interleavedLeafCoherent_inhabited_assumed_and_owned
@@ -5643,8 +5718,8 @@ theorem partitionGluesChain_inhabited_two_shard (W : Type u) [SetTheory W] :
   have hloop1 : checkDeclsTrieFinalLoop claimKernelFuel true [] (ctx0_1, 0, Env.empty) [witnessDecl1] =
       .ok (refreshFinalEnvCaps ctx0_1 1, 1, ⟨[witnessCi1]⟩) := by
     simp only [checkDeclsTrieFinalLoop, hchk1]
-  have hrun1 : runInterleavedWith false default blake3PureWords witnessStDefn = some res1 := by
-    have hev : resolveEvEntries default blake3PureWords witnessStDefn
+  have hrun1 : runInterleavedWith false default b2m16PureAddr64 witnessStDefn = some res1 := by
+    have hev : resolveEvEntries default b2m16PureAddr64 witnessStDefn
         (default : WRoleTable).evidence = ([], true) := rfl
     unfold runInterleavedWith; dsimp only; rw [hev]; dsimp only
     rw [plan_witnessDefn]; dsimp only [execInterleavedFinalLoop]
@@ -5657,8 +5732,8 @@ theorem partitionGluesChain_inhabited_two_shard (W : Type u) [SetTheory W] :
   have hloop4 : checkDeclsTrieFinalLoop claimKernelFuel true [] (ctx1_2, 1, ⟨[witnessCi1]⟩) [witnessDecl4] =
       .ok (refreshFinalEnvCaps ctx1_2 2, 2, ⟨[witnessCi4, witnessCi1]⟩) := by
     simp only [checkDeclsTrieFinalLoop, hchk4]
-  have hrun2 : runInterleavedWith false default blake3PureWords witnessStAssumedAndOwned = some res2 := by
-    have hev : resolveEvEntries default blake3PureWords witnessStAssumedAndOwned
+  have hrun2 : runInterleavedWith false default b2m16PureAddr64 witnessStAssumedAndOwned = some res2 := by
+    have hev : resolveEvEntries default b2m16PureAddr64 witnessStAssumedAndOwned
         (default : WRoleTable).evidence = ([], true) := rfl
     unfold runInterleavedWith; dsimp only; rw [hev]; dsimp only
     rw [plan_witnessAssumedAndOwned]
@@ -5666,8 +5741,8 @@ theorem partitionGluesChain_inhabited_two_shard (W : Type u) [SetTheory W] :
     rw [hadv1]
     unfold execInterleavedFinalLoop; dsimp only
     rw [hloop4]; rfl
-  have hseeds1 : seedsStored default blake3PureWords witnessStDefn res1.1.trie [witnessAddr1] = true := rfl
-  have hseeds2 : seedsStored default blake3PureWords witnessStAssumedAndOwned res2.1.trie [witnessAddr4] = true := rfl
+  have hseeds1 : seedsStored default b2m16PureAddr64 witnessStDefn res1.1.trie [witnessAddr1] = true := rfl
+  have hseeds2 : seedsStored default b2m16PureAddr64 witnessStAssumedAndOwned res2.1.trie [witnessAddr4] = true := rfl
   obtain ⟨X1, hGlue1⟩ := hCoh1 [witnessCi1] [.owned [witnessDecl1] true] plan_witnessDefn
   have hX1Eq : X1 = ⟨[witnessCi1]⟩ := by
     cases hGlue1 with
@@ -5779,17 +5854,17 @@ structure RoleTableRefinesSpec (tblBytes : ByteArray) (rtB : WRoleTable)
   ofBytes : Ix.Kernel.RoleTable.ofBytes tblBytes = some t
   checked : t.check = .ok ()
   allBound : IxVM.Consistency.AllBound t
-  keyEq : ∀ a : Address, a.hash.size = 32 →
-    keyOfAddr rtB (digestWordsOfAddress a) = IxVM.Consistency.keyOf t a
-  memberAddrEq : ∀ (s : Address) (i : Nat) (m : Ixon.MutConst), s.hash.size = 32 →
-    keyOfAddr rtB (mutMemberProjAddr blake3PureWords (digestWordsOfAddress s) i (ofIxonMutConst m)) =
+  keyEq : ∀ a : Address, a.hash.size = 64 →
+    keyOfAddr rtB (addr64OfAddress a) = IxVM.Consistency.keyOf t a
+  memberAddrEq : ∀ (s : Address) (i : Nat) (m : Ixon.MutConst), s.hash.size = 64 →
+    keyOfAddr rtB (mutMemberProjAddr b2m16PureAddr64 (addr64OfAddress s) i (ofIxonMutConst m)) =
       IxVM.Consistency.keyOf t (IxVM.Consistency.memberAddr s i m)
-  ctorAddrEq : ∀ (s : Address) (i j : Nat), s.hash.size = 32 →
-    keyOfAddr rtB (mutCtorProjAddr blake3PureWords (digestWordsOfAddress s) i j) =
+  ctorAddrEq : ∀ (s : Address) (i j : Nat), s.hash.size = 64 →
+    keyOfAddr rtB (mutCtorProjAddr b2m16PureAddr64 (addr64OfAddress s) i j) =
       IxVM.Consistency.keyOf t (IxVM.Consistency.ctorAddr s i j)
 
-private theorem seedMutsKeysStored_getElem {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
-    {env : Env .anon} {blk : DigestWords} :
+private theorem seedMutsKeysStored_getElem {rt : WRoleTable} {hashWordsFn : ByteList → Addr64}
+    {env : Env .anon} {blk : Addr64} :
     ∀ (base : Nat) (ms : List WMutConst),
       SeedMutsKeysStored rt hashWordsFn env blk base ms →
       ∀ (k : Nat) (m : WMutConst), ms[k]? = some m →
@@ -5820,26 +5895,26 @@ theorem seedStoredAt_of_seedStoredInEnv
     {tblBytes : ByteArray} {rtB : WRoleTable} {t : Ix.Kernel.RoleTable}
     {p : VerifyParams} {st : LoadedEnv} {blobs : List ByteArray}
     {env : Env .anon} {s : Address}
-    (hsSize : s.hash.size = 32)
+    (hsSize : s.hash.size = 64)
     (hSpec : RoleTableRefinesSpec tblBytes rtB t)
     (hok : ParamsByteListOk p)
     (hAuth : ConstTrieAuthBoth p.index st.consts)
-    (hBlob : ∀ raw, p.index.readConst (digestWordsOfAddress s) = some raw →
+    (hBlob : ∀ raw, p.index.readConst (addr64OfAddress s) = some raw →
       byteArrayOfByteList raw ∈ blobs)
     (hCidx : ∀ (raw : ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
-      p.index.readConst (digestWordsOfAddress s) = some raw →
+      p.index.readConst (addr64OfAddress s) = some raw →
       Ixon.deConstantExact (byteArrayOfByteList raw) = .ok c →
       c.info = .muts ms →
       ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
       ∀ j < ind.ctors.size, ∃ ct ∈ ind.ctors.toList, ct.cidx.toNat = j)
-    (hSeed : SeedStoredInEnv rtB blake3PureWords st env (digestWordsOfAddress s)) :
+    (hSeed : SeedStoredInEnv rtB b2m16PureAddr64 st env (addr64OfAddress s)) :
     Ix.Cert.Aggr.CompiledLeaf.SeedStoredAt t blobs env s := by
   obtain ⟨lc, hlk, hBody⟩ := hSeed
   cases hinfo : lc.c.info with
   | muts msW =>
     rw [hinfo] at hBody
     obtain ⟨hmsNe, hMuts⟩ := hBody
-    obtain ⟨raw, pc, hrc, hcEq, hParseOr⟩ := hAuth (digestWordsOfAddress s) lc hlk
+    obtain ⟨raw, pc, hrc, hcEq, hParseOr⟩ := hAuth (addr64OfAddress s) lc hlk
     have hPcInfo : pc.c.info = .muts msW := hcEq ▸ hinfo
     have hParse : parseWConstantWithRefs raw = some pc := by
       rcases hParseOr with h1 | ⟨_, h2⟩
@@ -5848,7 +5923,7 @@ theorem seedStoredAt_of_seedStoredInEnv
     obtain ⟨hTrieMem, hHashRaw⟩ := readAuth_sound hrc
     have hOkRaw : ByteListOk raw := hok.2.1 _ (index_consts_mem hTrieMem)
     have hAddrEq : Address.blake3Pure (byteArrayOfByteList raw) = s :=
-      addressBlake3_eq_of_blake3PureWords_eq hsSize hHashRaw
+      addressBlake3_eq_of_b2m16PureAddr64_eq hsSize hHashRaw
     obtain ⟨c, hDeC, hOfC⟩ := parseWConstantWithRefs_refines_deConstantExact_byteList hOkRaw hParse
     have hOfInfo : ofIxonConstInfo c.info = .muts msW := by
       have : (ofIxonConstant c).info = pc.c.info := congrArg WConstant.info hOfC
@@ -5894,7 +5969,7 @@ theorem seedStoredAt_of_seedStoredInEnv
 connects any compiled-leaf `Verdict claimDigest claimBytes c blobs` (such as
 `IxVMCertChain.IxVMLeafVerdict`) to an accepted `IxCCAiur.IxVM.verify p d0..d7 = 1` run whose
 `blobs` record every byte array actually authenticated (`p.claim`, `readRole`, and `readConst`),
-and whose binding/check/checkEnv claims are pinned to `specDigestWords`. -/
+and whose binding/check/checkEnv claims are pinned to `specDigest64`. -/
 def LeafVerdictToVerifyParams
     (Verdict : Address → ByteArray → Ix.Claim → List ByteArray → Prop) (b : Address) : Prop :=
   ∀ (claimDigest : Address) (claimBytes : ByteArray) (c : Ix.Claim) (blobs : List ByteArray),
@@ -5905,16 +5980,16 @@ def LeafVerdictToVerifyParams
       (let d := digestWordsOfAddress claimDigest
        IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) ∧
       byteArrayOfByteList p.claim ∈ blobs ∧
-      (∀ bs, p.index.readRole (digestWordsOfAddress b) = some bs →
+      (∀ bs, p.index.readRole (addr64OfAddress b) = some bs →
         byteArrayOfByteList bs ∈ blobs) ∧
       (∀ a raw, p.index.readConst a = some raw →
         byteArrayOfByteList raw ∈ blobs) ∧
       (∀ bindingSpec, c = .binding bindingSpec b →
-        bindingSpec = addressOfDigestWords specDigestWords) ∧
+        bindingSpec = addressOfAddr64 specDigest64) ∧
       (∀ ctx tgt asm, c = .check ctx tgt asm →
-        ctx.spec = addressOfDigestWords specDigestWords) ∧
+        ctx.spec = addressOfAddr64 specDigest64) ∧
       (∀ ctx root asm, c = .checkEnv ctx root asm →
-        ctx.spec = addressOfDigestWords specDigestWords ∧ ctx.literalClass = false)
+        ctx.spec = addressOfAddr64 specDigest64 ∧ ctx.literalClass = false)
 
 /-- **Constructive Bridge from `PartitionGlue` to `CompiledLeaf.CompiledPartitionCoherence` (`A5`, closing `N3`)**:
 builds `Ix.Cert.Aggr.CompiledLeaf.CompiledPartitionCoherence.{u} Verdict b assumed V entries`
@@ -5931,7 +6006,7 @@ theorem compiledPartitionCoherence_of_partitionGlue (V0 : Type w) [SetTheory V0]
     {Verdict : Address → ByteArray → Ix.Claim → List ByteArray → Prop}
     {b : Address} {assumed : Bool} {V : IxVM.Refinement.View}
     {entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry}
-    (hbSize : b.hash.size = 32)
+    (hbSize : b.hash.size = 64)
     (hToParams : LeafVerdictToVerifyParams Verdict b)
     (hRoleSpecBind : ∀ (tblBytes : ByteArray) (rtB : WRoleTable),
       Address.blake3Pure tblBytes = b →
@@ -5940,18 +6015,18 @@ theorem compiledPartitionCoherence_of_partitionGlue (V0 : Type w) [SetTheory V0]
       allRolesBoundB rtB = true →
       ∃ t, RoleTableRefinesSpec tblBytes rtB t)
     (hSeedsAlign : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
-      (seeds : List DigestWords),
+      (seeds : List Addr64),
       e ∈ entries →
       Ix.Cert.Aggr.ShardClaimSeeds e.claim V e.seeds →
       shardSeedsOf p e.claim = some seeds →
-      ∀ s ∈ e.seeds, s.hash.size = 32 ∧ digestWordsOfAddress s ∈ seeds)
+      ∀ s ∈ e.seeds, s.hash.size = 64 ∧ addr64OfAddress s ∈ seeds)
     (hCidx : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
       (s : Address) (raw : ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
       e ∈ entries →
       ParamsByteListOk p →
       (let d := digestWordsOfAddress (Address.blake3Pure e.claimBytes)
        IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
-      p.index.readConst (digestWordsOfAddress s) = some raw →
+      p.index.readConst (addr64OfAddress s) = some raw →
       Ixon.deConstantExact (byteArrayOfByteList raw) = .ok c →
       c.info = .muts ms →
       ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
@@ -5977,7 +6052,7 @@ theorem compiledPartitionCoherence_of_partitionGlue (V0 : Type w) [SetTheory V0]
       loadRoleTableStore_bytes hokB hBindW.1
     let tblBytes := byteArrayOfByteList bsB
     have hTblHash : Address.blake3Pure tblBytes = b :=
-      addressBlake3_eq_of_blake3PureWords_eq hbSize hHashBsB
+      addressBlake3_eq_of_b2m16PureAddr64_eq hbSize hHashBsB
     have hParseTbl : parseWRoleTableExact (byteListOfByteArray tblBytes) = some rtB := by
       rw [byteListOfByteArray_ofByteList hokBsB]; exact hParseBsB
     obtain ⟨t, hSpec⟩ := hRoleSpecBind tblBytes rtB hTblHash hParseTbl hChkBsB hBindW.2.1
@@ -5997,7 +6072,7 @@ theorem compiledPartitionCoherence_of_partitionGlue (V0 : Type w) [SetTheory V0]
           (∀ bs ∈ subB, ∀ x ∈ bs, x ∈ hashed) →
           Ix.Cert.Aggr.CompiledLeaf.RunHashedCollision hashed refs ∨
             ∃ (shards : List ShardLeafInput)
-              (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))),
+              (execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))),
               shards.map (fun s => (s.claimBytes, s.claim)) =
                 subE.map (fun e => (e.claimBytes, e.claim)) ∧
               (∀ s ∈ shards,
@@ -6011,7 +6086,7 @@ theorem compiledPartitionCoherence_of_partitionGlue (V0 : Type w) [SetTheory V0]
                 ∀ a raw, s.params.index.readConst a = some raw → byteArrayOfByteList raw ∈ hashed)
                 subE shards ∧
               List.Forall₂ (fun e ex =>
-                ∀ s ∈ e.seeds, s.hash.size = 32 ∧ digestWordsOfAddress s ∈ ex.2.1)
+                ∀ s ∈ e.seeds, s.hash.size = 64 ∧ addr64OfAddress s ∈ ex.2.1)
                 subE execs := by
       intro subE subB hF
       induction hF with
@@ -6052,7 +6127,7 @@ theorem compiledPartitionCoherence_of_partitionGlue (V0 : Type w) [SetTheory V0]
         · obtain ⟨bsK, hrBsK, hokBsK, hHashBsK, hParseBsK, _⟩ :=
             loadRoleTableStore_bytes hokK hPrepK.1
           have hAddrK : Address.blake3Pure (byteArrayOfByteList bsK) = b :=
-            addressBlake3_eq_of_blake3PureWords_eq hbSize hHashBsK
+            addressBlake3_eq_of_b2m16PureAddr64_eq hbSize hHashBsK
           by_cases hEqTbl : byteArrayOfByteList bsK = tblBytes
           · have hbsEq : bsK = bsB := by
               rw [← byteListOfByteArray_ofByteList hokBsK, hEqTbl,
@@ -6112,11 +6187,11 @@ theorem compiledPartitionCoherence_of_partitionGlue (V0 : Type w) [SetTheory V0]
           exact hGetMap.1
         rw [hClaimBytesEq] at hVerK
         exact seedStoredAt_of_seedStoredInEnv hAlignK.1 hSpec hokK hPrepK.2.1
-          (fun raw hrc => hConstK (digestWordsOfAddress s) raw hrc)
+          (fun raw hrc => hConstK (addr64OfAddress s) raw hrc)
           (fun raw c ms hrc hde hc =>
             hCidx (entries[k]'hkE) (shards[k]'hkSh).params s raw c ms
               (List.getElem_mem hkE) hokK hVerK hrc hde hc)
-          (hSeedsEx ⟨k, hkEx⟩ (digestWordsOfAddress s) hAlignK.2)
+          (hSeedsEx ⟨k, hkEx⟩ (addr64OfAddress s) hAlignK.2)
       · intro W _
         have hMBW := runCertifiedKernelTrie_envModelTU_facts W hBindW.2.2.2.2.1
         exact (partitionScheduleFrom_envModelT W hMBW.1 hMBW.2.1 hSchedEx).2.2.1
@@ -6127,8 +6202,8 @@ theorem compiledPartitionCoherence_of_partitionGlue (V0 : Type w) [SetTheory V0]
 either `isQuotSoundKey selfKey = true` (emitting standard `BasisKind.quotK.declsA`), or `selfKey`
 is already present in `trie` (emitting `[]`), or `stepAssumedAt` emits the singleton
 `[.axiomInfo ⟨selfKey, levelParamsRange a.lvls, tyA⟩]`. -/
-theorem stepAssumedAt_axio_cases {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
-    {st : LoadedEnv} {emitted emitted' : AddrNatTrie} {addr : DigestWords}
+theorem stepAssumedAt_axio_cases {rt : WRoleTable} {hashWordsFn : ByteList → Addr64}
+    {st : LoadedEnv} {emitted emitted' : AddrNatTrie} {addr : Addr64}
     {trie : FinalTrie .anon} {natOps : Bool} {cis : List (ConstantInfo .anon)}
     {lc : LoadedConst} {a : WAxiom}
     (hlk : constTrieLookup st.consts addr = some lc)
@@ -6216,7 +6291,7 @@ theorem stepAssumedAt_axio_cases {rt : WRoleTable} {hashWordsFn : ByteList → D
 permits ONLY `Quot.sound`, `propext`, `Classical.choice`, compiler-trust axioms, or an address
 explicitly present in the shard's Merkle-authenticated axioms tree set `axSet`. -/
 def assumedAxioAllowedB (rt : WRoleTable) (axSet : AddrNatTrie)
-    (addr : DigestWords) : Bool :=
+    (addr : Addr64) : Bool :=
   let selfKey := keyOfAddr rt addr
   isQuotSoundKey selfKey ||
   keyEqFO selfKey propextName ||
@@ -6227,8 +6302,8 @@ def assumedAxioAllowedB (rt : WRoleTable) (axSet : AddrNatTrie)
 /-- Axioms-tree-checked wrapper around `ClaimVerify.stepAssumedAt`: for every assumed `.axio`
 node, enforces `assumedAxioAllowedB rt axSet addr = true` before delegating to
 `stepAssumedAt`. -/
-def stepAssumedAtWithAxiomsCheck (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
-    (st : LoadedEnv) (axSet : AddrNatTrie) (emitted : AddrNatTrie) (addr : DigestWords)
+def stepAssumedAtWithAxiomsCheck (rt : WRoleTable) (hashWordsFn : ByteList → Addr64)
+    (st : LoadedEnv) (axSet : AddrNatTrie) (emitted : AddrNatTrie) (addr : Addr64)
     (trie : FinalTrie .anon) : Option (AddrNatTrie × List (ConstantInfo .anon)) :=
   match constTrieLookup st.consts addr with
   | none => none
@@ -6241,39 +6316,39 @@ def stepAssumedAtWithAxiomsCheck (rt : WRoleTable) (hashWordsFn : ByteList → D
     | _ => stepAssumedAt rt hashWordsFn st emitted addr trie
 
 private theorem addrSetOfDigestWordsList_mem_aux :
-    ∀ (t : AddrNatTrie) (ds : DigestWordsList) {a : DigestWords},
-      addrSetContains (addrSetOfDigestWordsList t ds) a = true →
-      a ∈ digestWordsListToList ds ∨ addrSetContains t a = true
+    ∀ (t : AddrNatTrie) (ds : Addr64List) {a : Addr64},
+      addrSetContains (addrSetOfAddr64List t ds) a = true →
+      a ∈ addr64ListToList ds ∨ addrSetContains t a = true
   | _, .nil, _, h => Or.inr h
   | t, .cons d rest, a, h => by
-    unfold addrSetOfDigestWordsList at h
+    unfold addrSetOfAddr64List at h
     rcases addrSetOfDigestWordsList_mem_aux (addrSetInsert t d) rest h with hRest | hIns
     · exact Or.inl (List.mem_cons_of_mem _ hRest)
     · rcases addrSetContains_insert_mem hIns with rfl | hOld
       · exact Or.inl List.mem_cons_self
       · exact Or.inr hOld
 
-private theorem addrSetContains_ofDigestWordsList_mem {ds : DigestWordsList} {a : DigestWords}
-    (h : addrSetContains (addrSetOfDigestWordsList .empty ds) a = true) :
-    a ∈ digestWordsListToList ds := by
+private theorem addrSetContains_ofDigestWordsList_mem {ds : Addr64List} {a : Addr64}
+    (h : addrSetContains (addrSetOfAddr64List .empty ds) a = true) :
+    a ∈ addr64ListToList ds := by
   rcases addrSetOfDigestWordsList_mem_aux .empty ds h with hMem | hEmpty
   · exact hMem
   · exact nomatch hEmpty
 
 /-- Single-shard axioms-tree leaf list extracted from a shard's claim context (`[]` when
 `pCtx.hasAxioms = false`). -/
-def shardAxiomsTreeLeaves (s : ShardLeafInput) : List DigestWords :=
+def shardAxiomsTreeLeaves (s : ShardLeafInput) : List Addr64 :=
   let pCtx := parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest
   match pCtx.hasAxioms with
   | false => []
-  | true => digestWordsListToList (loadAssumptionTreeStore s.params.index pCtx.axiomsAddr).leaves
+  | true => addr64ListToList (loadAssumptionTreeStore s.params.index pCtx.axiomsAddr).leaves
 
 /-- Single-shard axioms-tree address trie built from a shard's authenticated axioms tree. -/
 def shardAxiomsTreeSet (s : ShardLeafInput) : AddrNatTrie :=
   let pCtx := parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest
   match pCtx.hasAxioms with
   | false => .empty
-  | true => addrSetOfDigestWordsList .empty (loadAssumptionTreeStore s.params.index pCtx.axiomsAddr).leaves
+  | true => addrSetOfAddr64List .empty (loadAssumptionTreeStore s.params.index pCtx.axiomsAddr).leaves
 
 /-- **Single-shard assumed-`.axio` axioms-tree cross-check predicate (`P1-8`)**:
 every assumed `.axio` node in `st.order` has a key that is either `Quot.sound`, `propext`,
@@ -6282,7 +6357,7 @@ Merkle axioms tree (`pCtx.hasAxioms = true ∧ addr ∈ shardAxiomsTreeLeaves s`
 def ShardAssumedAxioCrossChecked (s : ShardLeafInput) (rt : WRoleTable) (st : LoadedEnv) : Prop :=
   let pCtx := parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest
   ∀ addr ∈ st.order,
-    isAssumedStepNode blake3PureWords st addr = true →
+    isAssumedStepNode b2m16PureAddr64 st addr = true →
     ∀ lc a, constTrieLookup st.consts addr = some lc →
     lc.c.info = .axio a →
     let selfKey := keyOfAddr rt addr
@@ -6296,7 +6371,7 @@ def ShardAssumedAxioCrossChecked (s : ShardLeafInput) (rt : WRoleTable) (st : Lo
 def checkShardAssumedAxioCrossCheck (s : ShardLeafInput) (rt : WRoleTable) (st : LoadedEnv) : Bool :=
   let axSet := shardAxiomsTreeSet s
   st.order.all fun addr =>
-    if isAssumedStepNode blake3PureWords st addr then
+    if isAssumedStepNode b2m16PureAddr64 st addr then
       match constTrieLookup st.consts addr with
       | some lc =>
         match lc.c.info with
@@ -6344,17 +6419,17 @@ for any single shard satisfying `ShardAssumedAxioCrossChecked s rt st` (e.g. via
     addr ∈ shardAxiomsTreeLeaves s`);
 3. When `pCtx.hasAxioms = false`, NO unverified user `.axio` can EVER be emitted by `stepAssumedAt`. -/
 theorem stepAssumedAt_axio_crossCheck_sound {s : ShardLeafInput} {rt : WRoleTable}
-    {st : LoadedEnv} {emitted emitted' : AddrNatTrie} {addr : DigestWords}
+    {st : LoadedEnv} {emitted emitted' : AddrNatTrie} {addr : Addr64}
     {trie : FinalTrie .anon} {cis : List (ConstantInfo .anon)}
     {lc : LoadedConst} {a : WAxiom}
     (hCross : ShardAssumedAxioCrossChecked s rt st)
     (hAxOk : let pCtx := parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest
       axiomsTreeOkStore s.params.index pCtx.hasAxioms pCtx.axiomsAddr = true)
     (hOrd : addr ∈ st.order)
-    (hAsm : isAssumedStepNode blake3PureWords st addr = true)
+    (hAsm : isAssumedStepNode b2m16PureAddr64 st addr = true)
     (hlk : constTrieLookup st.consts addr = some lc)
     (hinfo : lc.c.info = .axio a)
-    (hstep : stepAssumedAt rt blake3PureWords st emitted addr trie = some (emitted', cis)) :
+    (hstep : stepAssumedAt rt b2m16PureAddr64 st emitted addr trie = some (emitted', cis)) :
     let pCtx := parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest
     ∀ (cv : Ix.Kernel.ConstantVal .anon), Ix.Kernel.ConstantInfo.axiomInfo cv ∈ cis →
       Ix.Kernel.ConstantInfo.axiomInfo cv ∈ BasisKind.quotK.declsA ∨
@@ -6396,8 +6471,8 @@ holds (as enforced at every `.assumed` step of `InterleavedStepsGlue` inside `Pa
 3. `cv.type ≠ .const falseName [] ∧ cv.type ≠ .const emptyName []`. -/
 theorem stepAssumedAt_axio_coherent_in_glued (V : Type w) [SetTheory V]
     {n : Nat} {resBEnv X envLeaf : Env .anon} {leafEnvs : Fin n → Env .anon}
-    {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
-    {st : LoadedEnv} {emitted emitted' : AddrNatTrie} {addr : DigestWords}
+    {rt : WRoleTable} {hashWordsFn : ByteList → Addr64}
+    {st : LoadedEnv} {emitted emitted' : AddrNatTrie} {addr : Addr64}
     {trie : FinalTrie .anon} {cis : List (ConstantInfo .anon)}
     {lc : LoadedConst} {a : WAxiom}
     (hM : EnvModelT V .verified X)
@@ -7284,7 +7359,7 @@ theorem interleavedStepsGlue_toCompositional {ev : Evidences .anon}
 /-- **`primValid`-free compositional leaf contract (`InterleavedLeafCoherentCompositional`)**:
 glues a partial compositional leaf onto `X₀` via `InterleavedStepsGlueCompositional` with ZERO
 `AssumedBatchCoherent.primValid` obligation on the leaf. -/
-def InterleavedLeafCoherentCompositional (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
+def InterleavedLeafCoherentCompositional (rt : WRoleTable) (hashWordsFn : ByteList → Addr64)
     (st : LoadedEnv) (X₀ : Env .anon) (prim : PrimEnable) : Prop :=
   ∀ planned steps,
     planInterleavedLoop rt hashWordsFn st (resolveEvEntries rt hashWordsFn st rt.evidence).2
@@ -7500,28 +7575,28 @@ theorem partitionScheduleFromGluedPrim_const_origin {n : Nat} {X₀ X_final : En
 /-- **`primValid`-free single-shard execution-coupled gluing witness (`ShardGluesFromCompositional`)**:
 exact compositional analogue of `ShardGluesFrom` using `InterleavedStepsGlueCompositional`
 (`AssumedBatchCoherentGlued` — ZERO `AssumedBatchCoherent.primValid`!). -/
-inductive ShardGluesFromCompositional (rt : WRoleTable) (st : LoadedEnv) (seeds : List DigestWords)
+inductive ShardGluesFromCompositional (rt : WRoleTable) (st : LoadedEnv) (seeds : List Addr64)
     (res : FinalEnv .anon × Env .anon) (X X' : Env .anon) : Prop where
   | selfContained (ds : List (Declaration .anon)) (ev : Evidences .anon) (preOk : Bool)
       (planned : List (ConstantInfo .anon))
-      (hbuild : buildDeclsFromLoaded rt blake3PureWords st = some (ds, ev, preOk))
+      (hbuild : buildDeclsFromLoaded rt b2m16PureAddr64 st = some (ds, ev, preOk))
       (hplan : planDeclsFinalFrom preOk KeyTrie.empty Env.empty ds = some planned)
       (hrun : runCertifiedKernelTrie preOk ev ds = some res)
-      (hseeds : seedsStored rt blake3PureWords st res.1.trie seeds = true)
+      (hseeds : seedsStored rt b2m16PureAddr64 st res.1.trie seeds = true)
       (hglue : DeclsGlueFrom claimKernelFuel preOk ev (mkFinalEnv (mkFinalTrie planned) 0)
         0 Env.empty X ds X') :
       ShardGluesFromCompositional rt st seeds res X X'
   | compositional (allowNativePrims : Bool)
       (planned : List (ConstantInfo .anon)) (steps : List InterleavedStep)
-      (hplan : planInterleavedLoop rt blake3PureWords st
-        (resolveEvEntries rt blake3PureWords st rt.evidence).2 .empty
+      (hplan : planInterleavedLoop rt b2m16PureAddr64 st
+        (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).2 .empty
         { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
           natOps := true, natAssumed := allowNativePrims } [] st.order =
         some (planned, steps))
-      (hrun : runInterleavedWith allowNativePrims rt blake3PureWords st = some res)
-      (hseeds : seedsStored rt blake3PureWords st res.1.trie seeds = true)
+      (hrun : runInterleavedWith allowNativePrims rt b2m16PureAddr64 st = some res)
+      (hseeds : seedsStored rt b2m16PureAddr64 st res.1.trie seeds = true)
       (hglue : InterleavedStepsGlueCompositional
-        (resolveEvEntries rt blake3PureWords st rt.evidence).1
+        (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).1
         (mkFinalEnvWithPrim
           (match allowNativePrims with
            | true => primEnableForPlan (mkFinalTrie planned) steps
@@ -7532,7 +7607,7 @@ inductive ShardGluesFromCompositional (rt : WRoleTable) (st : LoadedEnv) (seeds 
 
 /-- Every legacy `ShardGluesFrom` weakens to `ShardGluesFromCompositional`. -/
 theorem ShardGluesFrom.toCompositional {rt : WRoleTable} {st : LoadedEnv}
-    {seeds : List DigestWords} {res : FinalEnv .anon × Env .anon} {X X' : Env .anon}
+    {seeds : List Addr64} {res : FinalEnv .anon × Env .anon} {X X' : Env .anon}
     (h : ShardGluesFrom rt st seeds res X X') :
     ShardGluesFromCompositional rt st seeds res X X' := by
   cases h with
@@ -7546,7 +7621,7 @@ theorem ShardGluesFrom.toCompositional {rt : WRoleTable} {st : LoadedEnv}
 advances `X` to `X'` via `ShardGluesFromCompositional`, requiring `PrimEnableValidND` ONLY on the
 enclosing glued environment `X` (never on partial shard leaves!). -/
 theorem shardGluesFromCompositional_advance (V : Type w) [SetTheory V]
-    {rt : WRoleTable} {st : LoadedEnv} {seeds : List DigestWords}
+    {rt : WRoleTable} {st : LoadedEnv} {seeds : List Addr64}
     {res : FinalEnv .anon × Env .anon} {X X' : Env .anon}
     (hM : EnvModelTU V .verified X)
     (hnpf : NoProjFnNames X)
@@ -7556,7 +7631,7 @@ theorem shardGluesFromCompositional_advance (V : Type w) [SetTheory V]
     EnvModelTU V .verified X' ∧
     NoProjFnNames X' ∧
     EnvExtCoherent res.2 X' ∧
-    (∀ a ∈ seeds, SeedStoredInEnv rt blake3PureWords st X' a) ∧
+    (∀ a ∈ seeds, SeedStoredInEnv rt b2m16PureAddr64 st X' a) ∧
     LeafScheduleGluedPrim Env.empty X res.2 X' ∧
     ShardDeclKeptIn rt st X' := by
   cases hGlue with
@@ -7610,11 +7685,11 @@ theorem shardGluesFromCompositional_advance (V : Type w) [SetTheory V]
       | true => primEnableForPlan (mkFinalTrie planned) steps
       | false => PrimEnable.none
     have hglue' : InterleavedStepsGlueCompositional
-        (resolveEvEntries rt blake3PureWords st rt.evidence).1
+        (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).1
         (mkFinalEnvWithPrim p (mkFinalTrie planned) 0)
         0 Env.empty X steps X' := by
       cases allowNativePrims <;> exact hglue
-    have hrun' : (match execInterleavedFinalLoop (resolveEvEntries rt blake3PureWords st rt.evidence).1
+    have hrun' : (match execInterleavedFinalLoop (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).1
           (mkFinalEnvWithPrim p (mkFinalTrie planned) 0, 0, Env.empty) steps with
         | none => none
         | some (ctx', limit', env') =>
@@ -7622,7 +7697,7 @@ theorem shardGluesFromCompositional_advance (V : Type w) [SetTheory V]
           | true => some (ctx', env')
           | false => none) = some res := by
       cases allowNativePrims <;> exact hrun
-    cases hexec : execInterleavedFinalLoop (resolveEvEntries rt blake3PureWords st rt.evidence).1
+    cases hexec : execInterleavedFinalLoop (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).1
         (mkFinalEnvWithPrim p (mkFinalTrie planned) 0, 0, Env.empty) steps with
     | none => rw [hexec] at hrun'; exact nomatch hrun'
     | some st1 =>
@@ -7657,19 +7732,19 @@ theorem shardGluesFromCompositional_advance (V : Type w) [SetTheory V]
 inductively threads `ShardGluesFromCompositional` across `X₀ → X₁ → ... → X_fin` with ZERO
 `AssumedBatchCoherent.primValid` on any shard leaf. Universe-free! -/
 inductive ShardExecChainCompositional (rtB : WRoleTable) :
-    Env .anon → List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon)) →
+    Env .anon → List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon)) →
     Env .anon → Prop where
   | nil (X : Env .anon) : ShardExecChainCompositional rtB X [] X
   | cons {X X1 Xfin : Env .anon}
-      {st : LoadedEnv} {seeds : List DigestWords} {res : FinalEnv .anon × Env .anon}
-      {rest : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+      {st : LoadedEnv} {seeds : List Addr64} {res : FinalEnv .anon × Env .anon}
+      {rest : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
       (hstep : ShardGluesFromCompositional rtB st seeds res X X1)
       (hrest : ShardExecChainCompositional rtB X1 rest Xfin) :
       ShardExecChainCompositional rtB X ((st, seeds, res) :: rest) Xfin
 
 /-- Every legacy `ShardExecChain` weakens to `ShardExecChainCompositional`. -/
 theorem ShardExecChain.toCompositional {rtB : WRoleTable} {X₀ Xfin : Env .anon}
-    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
     (h : ShardExecChain rtB X₀ execs Xfin) :
     ShardExecChainCompositional rtB X₀ execs Xfin := by
   induction h with
@@ -7684,7 +7759,7 @@ shard leaf — and produces `EnvExt X₀ Xfin`, `EnvModelT V .verified Xfin`,
 per-shard `ShardDeclKeptIn`! -/
 theorem shardExecChainCompositional_sound (V : Type w) [SetTheory V] {rtB : WRoleTable}
     {X₀ Xfin : Env .anon}
-    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
     (hM0 : EnvModelTU V .verified X₀)
     (hnpf0 : NoProjFnNames X₀)
     (hPrimExt : ∀ X, EnvExt X₀ X → ∀ p : PrimEnable, PrimEnableValidND p X)
@@ -7694,7 +7769,7 @@ theorem shardExecChainCompositional_sound (V : Type w) [SetTheory V] {rtB : WRol
     PartitionScheduleFromGluedPrim execs.length X₀ (fun j => (execs[j.1]'j.2).2.2.2) Xfin ∧
     (∀ j : Fin execs.length, EnvExtCoherent (execs[j.1]'j.2).2.2.2 Xfin) ∧
     (∀ j : Fin execs.length, ∀ a ∈ (execs[j.1]'j.2).2.1,
-      SeedStoredInEnv rtB blake3PureWords (execs[j.1]'j.2).1 Xfin a) ∧
+      SeedStoredInEnv rtB b2m16PureAddr64 (execs[j.1]'j.2).1 Xfin a) ∧
     (∀ j : Fin execs.length, ShardDeclKeptIn rtB (execs[j.1]'j.2).1 Xfin) := by
   let consEnv : ∀ {n : Nat}, Env .anon → (Fin n → Env .anon) → Fin (n + 1) → Env .anon :=
     fun e0 f j => match j with
@@ -7742,7 +7817,7 @@ theorem shardExecChainCompositional_sound (V : Type w) [SetTheory V] {rtB : WRol
         rw [hFun l1 k envLeaf'] at hst'
         exact PartitionScheduleFromGluedPrim.step ih hst'
   have hMain : ∀ {X₀ Xfin : Env .anon}
-      {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))},
+      {execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))},
       EnvModelTU V .verified X₀ → NoProjFnNames X₀ →
       (∀ X, EnvExt X₀ X → ∀ p : PrimEnable, PrimEnableValidND p X) →
       ShardExecChainCompositional rtB X₀ execs Xfin →
@@ -7752,13 +7827,13 @@ theorem shardExecChainCompositional_sound (V : Type w) [SetTheory V] {rtB : WRol
       PartitionScheduleFromGluedPrim execs.length X₀ (fun j => (execs[j.1]'j.2).2.2.2) Xfin ∧
       (∀ j : Fin execs.length, EnvExtCoherent (execs[j.1]'j.2).2.2.2 Xfin) ∧
       (∀ j : Fin execs.length, ∀ a ∈ (execs[j.1]'j.2).2.1,
-        SeedStoredInEnv rtB blake3PureWords (execs[j.1]'j.2).1 Xfin a) ∧
+        SeedStoredInEnv rtB b2m16PureAddr64 (execs[j.1]'j.2).1 Xfin a) ∧
       (∀ j : Fin execs.length, ShardDeclKeptIn rtB (execs[j.1]'j.2).1 Xfin) := by
     intro X₀ Xfin execs hM0 hnpf0 hPrimExt hChain
     induction hChain with
     | nil X =>
-      have hFun : (fun j : Fin ([] : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))).length =>
-          (([] : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon)))[j.1]'j.2).2.2.2) =
+      have hFun : (fun j : Fin ([] : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))).length =>
+          (([] : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon)))[j.1]'j.2).2.2.2) =
           (fun _ => Env.empty) := by
         funext j; exact Fin.elim0 j
       rw [hFun]
@@ -7820,7 +7895,7 @@ def PartitionOrderedCoherentCompositional
     (pBind : VerifyParams) (b : Address) (shards : List ShardLeafInput) : Prop :=
   ∀ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
     (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
-    (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))),
+    (execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))),
     BindingLeafWitness pBind b rtB stB dsB evB preB resB →
     List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs →
     ∃ X_fin, ShardExecChainCompositional rtB resB.2 execs X_fin
@@ -7842,7 +7917,7 @@ def CompositionalCompiledPartitionCoherence
     (pBind : VerifyParams) (b : Address) (shards : List ShardLeafInput) : Prop :=
   ∀ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
     (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
-    (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))),
+    (execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))),
     BindingLeafWitness pBind b rtB stB dsB evB preB resB →
     List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs →
     (∀ X : Env .anon, EnvExt resB.2 X → ∀ p : PrimEnable, PrimEnableValidND p X) →
@@ -7880,11 +7955,11 @@ theorem gluePartition_compositional_sound (V : Type w) [SetTheory V]
       (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
       (X_final : Env .anon)
       (leafSts : Fin shards.length → LoadedEnv)
-      (leafSeeds : Fin shards.length → List DigestWords)
+      (leafSeeds : Fin shards.length → List Addr64)
       (leafRess : Fin shards.length → FinalEnv .anon × Env .anon),
       BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
-      (∃ bsB, pBind.index.readRole (digestWordsOfAddress b) = some bsB ∧
-        blake3PureWords bsB = digestWordsOfAddress b ∧
+      (∃ bsB, pBind.index.readRole (addr64OfAddress b) = some bsB ∧
+        b2m16PureAddr64 bsB = addr64OfAddress b ∧
         parseWRoleTableExact bsB = some rtB ∧
         checkWRoleTable rtB = true) ∧
       Ix.Kernel.Binding.PrimEqnEnv resB.2.eraseThmVals ∧
@@ -7897,11 +7972,11 @@ theorem gluePartition_compositional_sound (V : Type w) [SetTheory V]
       (shards ≠ [] → X_final.consts ≠ []) ∧
       PartitionScheduleFromGluedPrim shards.length resB.2 (fun j => (leafRess j).2) X_final ∧
       (∀ j : Fin shards.length, EnvExtCoherent (leafRess j).2 X_final) ∧
-      (∀ s ∈ nonInertBindingAddrs rtB.bound, SeedStoredInEnv rtB blake3PureWords stB X_final s) ∧
+      (∀ s ∈ nonInertBindingAddrs rtB.bound, SeedStoredInEnv rtB b2m16PureAddr64 stB X_final s) ∧
       (∀ j : Fin shards.length,
         ShardPreparedAt rtB b (shards[j.1]'j.2) (leafSts j) (leafSeeds j) (leafRess j) ∧
         ∀ a ∈ leafSeeds j,
-          SeedStoredInEnv rtB blake3PureWords (leafSts j) X_final a ∧
+          SeedStoredInEnv rtB b2m16PureAddr64 (leafSts j) X_final a ∧
           SeedSingletonByteTied rtB (leafSts j) (shards[j.1]'j.2).params X_final a) := by
   have hMapFst : (shards.map fun s => (s.params, s.claimBytes)).map Prod.fst = shards.map (·.params) := by
     rw [List.map_map]; rfl
@@ -7931,7 +8006,7 @@ theorem gluePartition_compositional_sound (V : Type w) [SetTheory V]
         shardExecChainCompositional_sound V hMBV hnpfB hPrimExt hChain
       obtain ⟨bsB, hrBsB, _, hhBsB, hpBsB, hcBsB⟩ := loadRoleTableStore_bytes hPart.bindOk hBindW.1
       have hBindSeeds0 : ∀ s ∈ nonInertBindingAddrs rtB.bound,
-          SeedStoredInEnv rtB blake3PureWords stB resB.2 s :=
+          SeedStoredInEnv rtB b2m16PureAddr64 stB resB.2 s :=
         seedsStored_to_glued hFindB (EnvExtThmBlind.refl resB.2) hBindW.2.2.2.2.2.2
       have hUniv : ∀ (W : Type u) [SetTheory W], Nonempty (Ix.Kernel.Model W X_final) := by
         intro W _
@@ -7960,11 +8035,11 @@ theorem gluePartition_compositional_sound (V : Type w) [SetTheory V]
             rw [← Option.some.inj hSm0]; exact List.cons_ne_nil _ _
           | checkEnv _ root _ =>
             rw [hcl] at hSm0; unfold shardSeedsOf at hSm0; dsimp only at hSm0
-            cases hok : (loadAssumptionTreeStore (shards[0]'hpos).params.index (digestWordsOfAddress root)).ok with
+            cases hok : (loadAssumptionTreeStore (shards[0]'hpos).params.index (addr64OfAddress root)).ok with
             | false => rw [hok] at hSm0; exact nomatch hSm0
             | true =>
               rw [hok] at hSm0; dsimp only at hSm0
-              cases hlv : (loadAssumptionTreeStore (shards[0]'hpos).params.index (digestWordsOfAddress root)).leaves with
+              cases hlv : (loadAssumptionTreeStore (shards[0]'hpos).params.index (addr64OfAddress root)).leaves with
               | nil => rw [hlv] at hSm0; exact nomatch hSm0
               | cons _ _ =>
                 rw [hlv] at hSm0; dsimp only at hSm0
@@ -7979,7 +8054,7 @@ theorem gluePartition_compositional_sound (V : Type w) [SetTheory V]
             cases X_final with
             | mk cs => simp only at hempty; subst hempty; rfl
           rw [hXempty] at hst0
-          exact SeedStoredInEnv.not_empty rtB blake3PureWords (execs[0]'(hLen ▸ hpos)).1 a0 hst0
+          exact SeedStoredInEnv.not_empty rtB b2m16PureAddr64 (execs[0]'(hLen ▸ hpos)).1 a0 hst0
       refine Or.inr ⟨rtB, stB, dsB, evB, preB, resB, X_final,
         fun j => (execs[j.1]'(hLen ▸ j.2)).1,
         fun j => (execs[j.1]'(hLen ▸ j.2)).2.1,
@@ -8035,7 +8110,7 @@ theorem compiledPartitionCoherence_compositional_of_partitionGlue (V0 : Type w) 
     {Verdict : Address → ByteArray → Ix.Claim → List ByteArray → Prop}
     {b : Address} {assumed : Bool} {V : IxVM.Refinement.View}
     {entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry}
-    (hbSize : b.hash.size = 32)
+    (hbSize : b.hash.size = 64)
     (hToParams : LeafVerdictToVerifyParams Verdict b)
     (hRoleSpecBind : ∀ (tblBytes : ByteArray) (rtB : WRoleTable),
       Address.blake3Pure tblBytes = b →
@@ -8044,18 +8119,18 @@ theorem compiledPartitionCoherence_compositional_of_partitionGlue (V0 : Type w) 
       allRolesBoundB rtB = true →
       ∃ t, RoleTableRefinesSpec tblBytes rtB t)
     (hSeedsAlign : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
-      (seeds : List DigestWords),
+      (seeds : List Addr64),
       e ∈ entries →
       Ix.Cert.Aggr.ShardClaimSeeds e.claim V e.seeds →
       shardSeedsOf p e.claim = some seeds →
-      ∀ s ∈ e.seeds, s.hash.size = 32 ∧ digestWordsOfAddress s ∈ seeds)
+      ∀ s ∈ e.seeds, s.hash.size = 64 ∧ addr64OfAddress s ∈ seeds)
     (hCidx : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
       (s : Address) (raw : ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
       e ∈ entries →
       ParamsByteListOk p →
       (let d := digestWordsOfAddress (Address.blake3Pure e.claimBytes)
        IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
-      p.index.readConst (digestWordsOfAddress s) = some raw →
+      p.index.readConst (addr64OfAddress s) = some raw →
       Ixon.deConstantExact (byteArrayOfByteList raw) = .ok c →
       c.info = .muts ms →
       ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
@@ -8081,7 +8156,7 @@ theorem compiledPartitionCoherence_compositional_of_partitionGlue (V0 : Type w) 
       loadRoleTableStore_bytes hokB hBindW.1
     let tblBytes := byteArrayOfByteList bsB
     have hTblHash : Address.blake3Pure tblBytes = b :=
-      addressBlake3_eq_of_blake3PureWords_eq hbSize hHashBsB
+      addressBlake3_eq_of_b2m16PureAddr64_eq hbSize hHashBsB
     have hParseTbl : parseWRoleTableExact (byteListOfByteArray tblBytes) = some rtB := by
       rw [byteListOfByteArray_ofByteList hokBsB]; exact hParseBsB
     obtain ⟨t, hSpec⟩ := hRoleSpecBind tblBytes rtB hTblHash hParseTbl hChkBsB hBindW.2.1
@@ -8101,7 +8176,7 @@ theorem compiledPartitionCoherence_compositional_of_partitionGlue (V0 : Type w) 
           (∀ bs ∈ subB, ∀ x ∈ bs, x ∈ hashed) →
           Ix.Cert.Aggr.CompiledLeaf.RunHashedCollision hashed refs ∨
             ∃ (shards : List ShardLeafInput)
-              (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))),
+              (execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))),
               shards.map (fun s => (s.claimBytes, s.claim)) =
                 subE.map (fun e => (e.claimBytes, e.claim)) ∧
               (∀ s ∈ shards,
@@ -8115,7 +8190,7 @@ theorem compiledPartitionCoherence_compositional_of_partitionGlue (V0 : Type w) 
                 ∀ a raw, s.params.index.readConst a = some raw → byteArrayOfByteList raw ∈ hashed)
                 subE shards ∧
               List.Forall₂ (fun e ex =>
-                ∀ s ∈ e.seeds, s.hash.size = 32 ∧ digestWordsOfAddress s ∈ ex.2.1)
+                ∀ s ∈ e.seeds, s.hash.size = 64 ∧ addr64OfAddress s ∈ ex.2.1)
                 subE execs := by
       intro subE subB hF
       induction hF with
@@ -8156,7 +8231,7 @@ theorem compiledPartitionCoherence_compositional_of_partitionGlue (V0 : Type w) 
         · obtain ⟨bsK, hrBsK, hokBsK, hHashBsK, hParseBsK, _⟩ :=
             loadRoleTableStore_bytes hokK hPrepK.1
           have hAddrK : Address.blake3Pure (byteArrayOfByteList bsK) = b :=
-            addressBlake3_eq_of_blake3PureWords_eq hbSize hHashBsK
+            addressBlake3_eq_of_b2m16PureAddr64_eq hbSize hHashBsK
           by_cases hEqTbl : byteArrayOfByteList bsK = tblBytes
           · have hbsEq : bsK = bsB := by
               rw [← byteListOfByteArray_ofByteList hokBsK, hEqTbl,
@@ -8221,11 +8296,11 @@ theorem compiledPartitionCoherence_compositional_of_partitionGlue (V0 : Type w) 
           exact hGetMap.1
         rw [hClaimBytesEq] at hVerK
         exact seedStoredAt_of_seedStoredInEnv hAlignK.1 hSpec hokK hPrepK.2.1
-          (fun raw hrc => hConstK (digestWordsOfAddress s) raw hrc)
+          (fun raw hrc => hConstK (addr64OfAddress s) raw hrc)
           (fun raw c ms hrc hde hc =>
             hCidx (entries[k]'hkE) (shards[k]'hkSh).params s raw c ms
               (List.getElem_mem hkE) hokK hVerK hrc hde hc)
-          (hSeedsEx ⟨k, hkEx⟩ (digestWordsOfAddress s) hAlignK.2)
+          (hSeedsEx ⟨k, hkEx⟩ (addr64OfAddress s) hAlignK.2)
       · intro W _
         have hMBW := runCertifiedKernelTrie_envModelTU_facts W hBindW.2.2.2.2.1
         exact (partitionScheduleFromGluedPrim_envModelT W hMBW.1 hMBW.2.1 hSchedEx).2.2.1
@@ -8238,7 +8313,7 @@ theorem compiledPartitionCoherence_compositional_VSet
     {Verdict : Address → ByteArray → Ix.Claim → List ByteArray → Prop}
     {b : Address} {assumed : Bool} {V : IxVM.Refinement.View}
     {entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry}
-    (hbSize : b.hash.size = 32)
+    (hbSize : b.hash.size = 64)
     (hToParams : LeafVerdictToVerifyParams Verdict b)
     (hRoleSpecBind : ∀ (tblBytes : ByteArray) (rtB : WRoleTable),
       Address.blake3Pure tblBytes = b →
@@ -8247,18 +8322,18 @@ theorem compiledPartitionCoherence_compositional_VSet
       allRolesBoundB rtB = true →
       ∃ t, RoleTableRefinesSpec tblBytes rtB t)
     (hSeedsAlign : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
-      (seeds : List DigestWords),
+      (seeds : List Addr64),
       e ∈ entries →
       Ix.Cert.Aggr.ShardClaimSeeds e.claim V e.seeds →
       shardSeedsOf p e.claim = some seeds →
-      ∀ s ∈ e.seeds, s.hash.size = 32 ∧ digestWordsOfAddress s ∈ seeds)
+      ∀ s ∈ e.seeds, s.hash.size = 64 ∧ addr64OfAddress s ∈ seeds)
     (hCidx : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
       (s : Address) (raw : ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
       e ∈ entries →
       ParamsByteListOk p →
       (let d := digestWordsOfAddress (Address.blake3Pure e.claimBytes)
        IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
-      p.index.readConst (digestWordsOfAddress s) = some raw →
+      p.index.readConst (addr64OfAddress s) = some raw →
       Ixon.deConstantExact (byteArrayOfByteList raw) = .ok c →
       c.info = .muts ms →
       ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
@@ -8296,11 +8371,11 @@ theorem gluePartition_compositional_VSet_no_False
       (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
       (X_final : Env .anon)
       (leafSts : Fin shards.length → LoadedEnv)
-      (leafSeeds : Fin shards.length → List DigestWords)
+      (leafSeeds : Fin shards.length → List Addr64)
       (leafRess : Fin shards.length → FinalEnv .anon × Env .anon),
       BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
-      (∃ bsB, pBind.index.readRole (digestWordsOfAddress b) = some bsB ∧
-        blake3PureWords bsB = digestWordsOfAddress b ∧
+      (∃ bsB, pBind.index.readRole (addr64OfAddress b) = some bsB ∧
+        b2m16PureAddr64 bsB = addr64OfAddress b ∧
         parseWRoleTableExact bsB = some rtB ∧
         checkWRoleTable rtB = true) ∧
       @Nonempty (@Ix.Kernel.Model .anon Ix.Kernel.VSet.{u}
@@ -8846,8 +8921,8 @@ theorem partitionGluesChainCompositional_inhabited_two_shard_VSet
         ⟨[witnessCi4, witnessCi1]⟩ ∧
       EnvModelT Ix.Kernel.VSet.{u} .verified ⟨[witnessCi4, witnessCi1]⟩ ∧
       Ix.Kernel.Consistent ⟨[witnessCi4, witnessCi1]⟩ ∧
-      SeedStoredInEnv default blake3PureWords witnessStDefn ⟨[witnessCi4, witnessCi1]⟩ witnessAddr1 ∧
-      SeedStoredInEnv default blake3PureWords witnessStAssumedAndOwned ⟨[witnessCi4, witnessCi1]⟩ witnessAddr4 := by
+      SeedStoredInEnv default b2m16PureAddr64 witnessStDefn ⟨[witnessCi4, witnessCi1]⟩ witnessAddr1 ∧
+      SeedStoredInEnv default b2m16PureAddr64 witnessStAssumedAndOwned ⟨[witnessCi4, witnessCi1]⟩ witnessAddr4 := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨res1, res2, hChain, hM, hCons, hS1, hS2⟩ :=
     partitionGluesChain_inhabited_two_shard Ix.Kernel.VSet.{u}
@@ -8973,7 +9048,7 @@ private theorem listAppendConstInfo_eq_append :
     rw [listAppendConstInfo_eq_append xs b, List.cons_append]
 
 private theorem wSingletonToDeclPre_nonTwin {rt : WRoleTable}
-    {addr : DigestWords} {c : WConstant} {hint : ReducibilityHint} {blobs : BlobTrie}
+    {addr : Addr64} {c : WConstant} {hint : ReducibilityHint} {blobs : BlobTrie}
     {d : Declaration .anon} {p : Bool}
     (h : wSingletonToDeclPre rt addr c hint blobs = some (d, p)) :
     NonTwinDecl d := by
@@ -9026,7 +9101,7 @@ private theorem wSingletonToDeclPre_nonTwin {rt : WRoleTable}
     rw [hinfo] at h; exact nomatch h
 
 private theorem convertMutsIndBlock_collectInds_nonEmpty
-    (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords) (blockAddr : DigestWords)
+    (rt : WRoleTable) (hashWordsFn : ByteList → Addr64) (blockAddr : Addr64)
     (numParams indLvls : Nat) (ctx : ConvCtx) (shareTree : IdxExprTree) :
     ∀ (idx0 : Nat) (ms' : List WMutConst)
       (indInfos ctorInfos : List (ConstantInfo .anon)) (ctorKeys : List (Key .anon)),
@@ -9051,8 +9126,8 @@ private theorem convertMutsIndBlock_collectInds_nonEmpty
   | _, .defn _ :: _, _, _, _, _, hci => by
     unfold convertMutsIndBlock.collectInds at hci; exact nomatch hci
 
-theorem convertMutsIndBlock_nonTwin {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
-    {st : LoadedEnv} {trieOpt : Option (FinalTrie .anon)} {blockAddr : DigestWords}
+theorem convertMutsIndBlock_nonTwin {rt : WRoleTable} {hashWordsFn : ByteList → Addr64}
+    {st : LoadedEnv} {trieOpt : Option (FinalTrie .anon)} {blockAddr : Addr64}
     {c : WConstant} {ms : List WMutConst} {natOps : Bool} {d : Declaration .anon}
     (hm : mutsHasIndc ms = true)
     (h : convertMutsIndBlock rt hashWordsFn st trieOpt blockAddr c ms natOps = some d) :
@@ -9086,8 +9161,8 @@ theorem convertMutsIndBlock_nonTwin {rt : WRoleTable} {hashWordsFn : ByteList �
     · cases h; exact Or.inr ⟨cv, caps, hMemInd _⟩
 
 private theorem convertMutsDefnBlock_go_nonTwin
-    (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv)
-    (blockAddr : DigestWords) (rctx : RootConvCtx) :
+    (rt : WRoleTable) (hashWordsFn : ByteList → Addr64) (st : LoadedEnv)
+    (blockAddr : Addr64) (rctx : RootConvCtx) :
     ∀ (idx0 ro0 : Nat) (ms' : List WMutConst) (ds : List (Declaration .anon)) (p : Bool),
       convertMutsDefnBlock.go rt hashWordsFn st blockAddr rctx idx0 ro0 ms' = some (ds, p) →
       ∀ d ∈ ds, NonTwinDecl d
@@ -9130,15 +9205,15 @@ private theorem convertMutsDefnBlock_go_nonTwin
   | _, _, .recr _ :: _, _, _, h => by unfold convertMutsDefnBlock.go at h; exact nomatch h
 
 private theorem convertMutsDefnBlock_nonTwin {rt : WRoleTable}
-    {hashWordsFn : ByteList → DigestWords} {st : LoadedEnv} {blockAddr : DigestWords}
+    {hashWordsFn : ByteList → Addr64} {st : LoadedEnv} {blockAddr : Addr64}
     {c : WConstant} {ms : List WMutConst} {ds : List (Declaration .anon)} {p : Bool}
     (h : convertMutsDefnBlock rt hashWordsFn st blockAddr c ms = some (ds, p)) :
     ∀ d ∈ ds, NonTwinDecl d := by
   unfold convertMutsDefnBlock at h; dsimp only at h
   exact convertMutsDefnBlock_go_nonTwin rt hashWordsFn st blockAddr _ 0 0 ms ds p h
 
-theorem buildOwnedDeclsAt_nonTwin {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
-    {st : LoadedEnv} {emitted emitted' : AddrNatTrie} {addr : DigestWords}
+theorem buildOwnedDeclsAt_nonTwin {rt : WRoleTable} {hashWordsFn : ByteList → Addr64}
+    {st : LoadedEnv} {emitted emitted' : AddrNatTrie} {addr : Addr64}
     {planTrie : FinalTrie .anon} {natOps : Bool}
     {ds : List (Declaration .anon)} {preOk : Bool}
     (h : buildOwnedDeclsAt rt hashWordsFn st emitted addr planTrie natOps = some (emitted', ds, preOk)) :
@@ -9257,8 +9332,8 @@ private theorem listReverseDecl_mem_iff (xs : List (Declaration .anon)) (d : Dec
   simp
 
 private theorem buildDeclsFromLoaded_buildList_nonTwin (rt : WRoleTable)
-    (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv) :
-    ∀ (xs : List DigestWords) (em : AddrNatTrie) (revDs : List (Declaration .anon))
+    (hashWordsFn : ByteList → Addr64) (st : LoadedEnv) :
+    ∀ (xs : List Addr64) (em : AddrNatTrie) (revDs : List (Declaration .anon))
       (pre0 : Bool)
       {ds : List (Declaration .anon)} {preOut : Bool},
       (∀ d ∈ revDs, NonTwinDecl d) →
@@ -9349,7 +9424,7 @@ private theorem buildDeclsFromLoaded_buildList_nonTwin (rt : WRoleTable)
                   exact buildDeclsFromLoaded_buildList_nonTwin rt hashWordsFn st rest _ _ _
                     (fun d hm => ((listRevPrependDecl_mem_iff _ _ d).mp hm).elim (hcdNT d) (hrev d)) h
 
-theorem buildDeclsFromLoaded_nonTwin {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
+theorem buildDeclsFromLoaded_nonTwin {rt : WRoleTable} {hashWordsFn : ByteList → Addr64}
     {st : LoadedEnv} {ds : List (Declaration .anon)} {ev : Evidences .anon} {preOk : Bool}
     (h : buildDeclsFromLoaded rt hashWordsFn st = some (ds, ev, preOk)) :
     ∀ d ∈ ds, NonTwinDecl d := by
@@ -9372,8 +9447,8 @@ theorem buildDeclsFromLoaded_nonTwin {rt : WRoleTable} {hashWordsFn : ByteList �
       (fun _ hm => nomatch hm) hbl
 
 private theorem planInterleavedLoop_nonTwin_aux (rt : WRoleTable)
-    (hashWordsFn : ByteList → DigestWords) (st : LoadedEnv) (evPreOk : Bool) :
-    ∀ (xs : List DigestWords) (em : AddrNatTrie) (acc : PlanAcc) (revSteps : List InterleavedStep)
+    (hashWordsFn : ByteList → Addr64) (st : LoadedEnv) (evPreOk : Bool) :
+    ∀ (xs : List Addr64) (em : AddrNatTrie) (acc : PlanAcc) (revSteps : List InterleavedStep)
       {planned : List (ConstantInfo .anon)} {steps : List InterleavedStep},
       (∀ ds effPre, InterleavedStep.owned ds effPre ∈ revSteps → ∀ d ∈ ds, NonTwinDecl d) →
       planInterleavedLoop rt hashWordsFn st evPreOk em acc revSteps xs = some (planned, steps) →
@@ -9424,7 +9499,7 @@ private theorem planInterleavedLoop_nonTwin_aux (rt : WRoleTable)
                   · cases hEq; exact hntA
                   · exact hrev ds effPre hMem) h
 
-theorem planInterleavedLoop_nonTwin {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
+theorem planInterleavedLoop_nonTwin {rt : WRoleTable} {hashWordsFn : ByteList → Addr64}
     {st : LoadedEnv} {evPreOk : Bool} {acc0 : PlanAcc}
     {planned : List (ConstantInfo .anon)} {steps : List InterleavedStep}
     (h : planInterleavedLoop rt hashWordsFn st evPreOk .empty acc0 [] st.order = some (planned, steps)) :
@@ -10550,28 +10625,28 @@ theorem execInterleavedFinalLoop_move1_sound {V : Type w} [SetTheory V]
 /-- Single-shard Move 1 gluing witness (`ShardMove1Step`): couples an accepted `ShardExec` to
 `DeclsMove1Covered` or `StepsMove1Covered` with ZERO `NoLateModel`, ZERO `primValid`, and ZERO
 validator-3/10 `natOpGuard`. -/
-inductive ShardMove1Step (rt : WRoleTable) (st : LoadedEnv) (seeds : List DigestWords)
+inductive ShardMove1Step (rt : WRoleTable) (st : LoadedEnv) (seeds : List Addr64)
     (res : FinalEnv .anon × Env .anon) (X X' : Env .anon) : Prop where
   | selfContained (ds : List (Declaration .anon)) (ev : Evidences .anon) (preOk : Bool)
       (planned : List (ConstantInfo .anon))
-      (hbuild : buildDeclsFromLoaded rt blake3PureWords st = some (ds, ev, preOk))
+      (hbuild : buildDeclsFromLoaded rt b2m16PureAddr64 st = some (ds, ev, preOk))
       (hplan : planDeclsFinalFrom preOk KeyTrie.empty Env.empty ds = some planned)
       (hrun : runCertifiedKernelTrie preOk ev ds = some res)
-      (hseeds : seedsStored rt blake3PureWords st res.1.trie seeds = true)
+      (hseeds : seedsStored rt b2m16PureAddr64 st res.1.trie seeds = true)
       (hcov : DeclsMove1Covered claimKernelFuel preOk ev (mkFinalEnv (mkFinalTrie planned) 0)
         0 Env.empty X ds X') :
       ShardMove1Step rt st seeds res X X'
   | compositional (allowNativePrims : Bool)
       (planned : List (ConstantInfo .anon)) (steps : List InterleavedStep)
-      (hplan : planInterleavedLoop rt blake3PureWords st
-        (resolveEvEntries rt blake3PureWords st rt.evidence).2 .empty
+      (hplan : planInterleavedLoop rt b2m16PureAddr64 st
+        (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).2 .empty
         { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
           natOps := true, natAssumed := allowNativePrims } [] st.order =
         some (planned, steps))
-      (hrun : runInterleavedWith allowNativePrims rt blake3PureWords st = some res)
-      (hseeds : seedsStored rt blake3PureWords st res.1.trie seeds = true)
+      (hrun : runInterleavedWith allowNativePrims rt b2m16PureAddr64 st = some res)
+      (hseeds : seedsStored rt b2m16PureAddr64 st res.1.trie seeds = true)
       (hcov : StepsMove1Covered
-        (resolveEvEntries rt blake3PureWords st rt.evidence).1
+        (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).1
         (mkFinalEnvWithPrim
           (match allowNativePrims with
            | true => primEnableForPlan (mkFinalTrie planned) steps
@@ -10581,7 +10656,7 @@ inductive ShardMove1Step (rt : WRoleTable) (st : LoadedEnv) (seeds : List Digest
       ShardMove1Step rt st seeds res X X'
 
 theorem shardMove1Step_advance (V : Type w) [SetTheory V]
-    {rt : WRoleTable} {st : LoadedEnv} {seeds : List DigestWords}
+    {rt : WRoleTable} {st : LoadedEnv} {seeds : List Addr64}
     {res : FinalEnv .anon × Env .anon} {X X' : Env .anon}
     (hM : EnvModelTU V .verified X)
     (hnpf : NoProjFnNames X)
@@ -10591,7 +10666,7 @@ theorem shardMove1Step_advance (V : Type w) [SetTheory V]
     EnvModelTU V .verified X' ∧
     NoProjFnNames X' ∧
     EnvExtCoherent res.2 X' ∧
-    (∀ a ∈ seeds, SeedStoredInEnv rt blake3PureWords st X' a) ∧
+    (∀ a ∈ seeds, SeedStoredInEnv rt b2m16PureAddr64 st X' a) ∧
     LeafScheduleMove1 Env.empty X res.2 X' ∧
     ShardDeclKeptIn rt st X' := by
   cases hStep with
@@ -10646,11 +10721,11 @@ theorem shardMove1Step_advance (V : Type w) [SetTheory V]
       | true => primEnableForPlan (mkFinalTrie planned) steps
       | false => PrimEnable.none
     have hcov' : StepsMove1Covered
-        (resolveEvEntries rt blake3PureWords st rt.evidence).1
+        (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).1
         (mkFinalEnvWithPrim p (mkFinalTrie planned) 0)
         0 Env.empty X steps X' := by
       cases allowNativePrims <;> exact hcov
-    have hrun' : (match execInterleavedFinalLoop (resolveEvEntries rt blake3PureWords st rt.evidence).1
+    have hrun' : (match execInterleavedFinalLoop (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).1
           (mkFinalEnvWithPrim p (mkFinalTrie planned) 0, 0, Env.empty) steps with
         | none => none
         | some (ctx', limit', env') =>
@@ -10658,7 +10733,7 @@ theorem shardMove1Step_advance (V : Type w) [SetTheory V]
           | true => some (ctx', env')
           | false => none) = some res := by
       cases allowNativePrims <;> exact hrun
-    cases hexec : execInterleavedFinalLoop (resolveEvEntries rt blake3PureWords st rt.evidence).1
+    cases hexec : execInterleavedFinalLoop (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).1
         (mkFinalEnvWithPrim p (mkFinalTrie planned) 0, 0, Env.empty) steps with
     | none => rw [hexec] at hrun'; exact nomatch hrun'
     | some st1 =>
@@ -10691,18 +10766,18 @@ theorem shardMove1Step_advance (V : Type w) [SetTheory V]
 
 /-- Multi-shard Move 1 topological DAG chain (`PartitionMove1DAG`), completely universe-free! -/
 inductive PartitionMove1DAG (rtB : WRoleTable) :
-    Env .anon → List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon)) →
+    Env .anon → List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon)) →
     Env .anon → Prop where
   | nil (X : Env .anon) : PartitionMove1DAG rtB X [] X
   | cons {X X1 Xfin : Env .anon}
-      {st : LoadedEnv} {seeds : List DigestWords} {res : FinalEnv .anon × Env .anon}
-      {rest : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+      {st : LoadedEnv} {seeds : List Addr64} {res : FinalEnv .anon × Env .anon}
+      {rest : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
       (hstep : ShardMove1Step rtB st seeds res X X1)
       (hrest : PartitionMove1DAG rtB X1 rest Xfin) :
       PartitionMove1DAG rtB X ((st, seeds, res) :: rest) Xfin
 
 theorem PartitionMove1DAG.of_indexed {rtB : WRoleTable} {X₀ : Env .anon}
-    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
     (accEnv : Fin (execs.length + 1) → Env .anon)
     (h0 : accEnv ⟨0, Nat.zero_lt_succ _⟩ = X₀)
     (hstep : ∀ i : Fin execs.length,
@@ -10728,7 +10803,7 @@ theorem PartitionMove1DAG.of_indexed {rtB : WRoleTable} {X₀ : Env .anon}
 
 theorem partitionMove1DAG_sound (V : Type w) [SetTheory V] {rtB : WRoleTable}
     {X₀ Xfin : Env .anon}
-    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
     (hM0 : EnvModelTU V .verified X₀)
     (hnpf0 : NoProjFnNames X₀)
     (hPrimExt : ∀ X, EnvExt X₀ X → ∀ p : PrimEnable, PrimEnableValidND p X)
@@ -10738,7 +10813,7 @@ theorem partitionMove1DAG_sound (V : Type w) [SetTheory V] {rtB : WRoleTable}
     PartitionScheduleFromMove1 execs.length X₀ (fun j => (execs[j.1]'j.2).2.2.2) Xfin ∧
     (∀ j : Fin execs.length, EnvExtCoherent (execs[j.1]'j.2).2.2.2 Xfin) ∧
     (∀ j : Fin execs.length, ∀ a ∈ (execs[j.1]'j.2).2.1,
-      SeedStoredInEnv rtB blake3PureWords (execs[j.1]'j.2).1 Xfin a) ∧
+      SeedStoredInEnv rtB b2m16PureAddr64 (execs[j.1]'j.2).1 Xfin a) ∧
     (∀ j : Fin execs.length, ShardDeclKeptIn rtB (execs[j.1]'j.2).1 Xfin) := by
   let consEnv : ∀ {n : Nat}, Env .anon → (Fin n → Env .anon) → Fin (n + 1) → Env .anon :=
     fun e0 f j => match j with
@@ -10786,7 +10861,7 @@ theorem partitionMove1DAG_sound (V : Type w) [SetTheory V] {rtB : WRoleTable}
         rw [hFun l1 k envLeaf'] at hst'
         exact PartitionScheduleFromMove1.step ih hst'
   have hMain : ∀ {X₀ Xfin : Env .anon}
-      {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))},
+      {execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))},
       EnvModelTU V .verified X₀ → NoProjFnNames X₀ →
       (∀ X, EnvExt X₀ X → ∀ p : PrimEnable, PrimEnableValidND p X) →
       PartitionMove1DAG rtB X₀ execs Xfin →
@@ -10796,13 +10871,13 @@ theorem partitionMove1DAG_sound (V : Type w) [SetTheory V] {rtB : WRoleTable}
       PartitionScheduleFromMove1 execs.length X₀ (fun j => (execs[j.1]'j.2).2.2.2) Xfin ∧
       (∀ j : Fin execs.length, EnvExtCoherent (execs[j.1]'j.2).2.2.2 Xfin) ∧
       (∀ j : Fin execs.length, ∀ a ∈ (execs[j.1]'j.2).2.1,
-        SeedStoredInEnv rtB blake3PureWords (execs[j.1]'j.2).1 Xfin a) ∧
+        SeedStoredInEnv rtB b2m16PureAddr64 (execs[j.1]'j.2).1 Xfin a) ∧
       (∀ j : Fin execs.length, ShardDeclKeptIn rtB (execs[j.1]'j.2).1 Xfin) := by
     intro X₀ Xfin execs hM0 hnpf0 hPrimExt hDAG
     induction hDAG with
     | nil X =>
-      have hFun : (fun j : Fin ([] : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))).length =>
-          (([] : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon)))[j.1]'j.2).2.2.2) =
+      have hFun : (fun j : Fin ([] : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))).length =>
+          (([] : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon)))[j.1]'j.2).2.2.2) =
           (fun _ => Env.empty) := by
         funext j; exact Fin.elim0 j
       rw [hFun]
@@ -10867,14 +10942,14 @@ universe-free structural closure over the collector-pinned `(rtB, resB, execs)` 
 def PartitionMove1Closed (pBind : VerifyParams) (b : Address) (shards : List ShardLeafInput) : Prop :=
   ∀ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
     (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
-    (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))),
+    (execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))),
     BindingLeafWitness pBind b rtB stB dsB evB preB resB →
     List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs →
     ∃ X_fin, PartitionMove1DAG rtB resB.2 execs X_fin
 
 private theorem forall₂_shardPreparedAt_unique_m1 {rtB : WRoleTable} {b : Address}
     {shards : List ShardLeafInput}
-    {execs1 execs2 : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {execs1 execs2 : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
     (h1 : List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs1)
     (h2 : List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs2) :
     execs1 = execs2 := by
@@ -10901,7 +10976,7 @@ theorem partitionMove1Closed_of_witness {pBind : VerifyParams} {b : Address}
     {shards : List ShardLeafInput}
     {rtB : WRoleTable} {stB : LoadedEnv} {dsB : List (Declaration .anon)}
     {evB : Evidences .anon} {preB : Bool} {resB : FinalEnv .anon × Env .anon}
-    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
     {X_fin : Env .anon}
     (hBindW : BindingLeafWitness pBind b rtB stB dsB evB preB resB)
     (hF2 : List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs)
@@ -10918,7 +10993,7 @@ theorem partitionMove1Closed_of_indexed {pBind : VerifyParams} {b : Address}
     {shards : List ShardLeafInput}
     {rtB : WRoleTable} {stB : LoadedEnv} {dsB : List (Declaration .anon)}
     {evB : Evidences .anon} {preB : Bool} {resB : FinalEnv .anon × Env .anon}
-    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
     (hBindW : BindingLeafWitness pBind b rtB stB dsB evB preB resB)
     (hF2 : List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs)
     (accEnv : Fin (execs.length + 1) → Env .anon)
@@ -10942,11 +11017,11 @@ theorem gluePartition_move1_sound (V : Type w) [SetTheory V]
       (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
       (X_final : Env .anon)
       (leafSts : Fin shards.length → LoadedEnv)
-      (leafSeeds : Fin shards.length → List DigestWords)
+      (leafSeeds : Fin shards.length → List Addr64)
       (leafRess : Fin shards.length → FinalEnv .anon × Env .anon),
       BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
-      (∃ bsB, pBind.index.readRole (digestWordsOfAddress b) = some bsB ∧
-        blake3PureWords bsB = digestWordsOfAddress b ∧
+      (∃ bsB, pBind.index.readRole (addr64OfAddress b) = some bsB ∧
+        b2m16PureAddr64 bsB = addr64OfAddress b ∧
         parseWRoleTableExact bsB = some rtB ∧
         checkWRoleTable rtB = true) ∧
       Ix.Kernel.Binding.PrimEqnEnv resB.2.eraseThmVals ∧
@@ -10959,11 +11034,11 @@ theorem gluePartition_move1_sound (V : Type w) [SetTheory V]
       (shards ≠ [] → X_final.consts ≠ []) ∧
       PartitionScheduleFromMove1 shards.length resB.2 (fun j => (leafRess j).2) X_final ∧
       (∀ j : Fin shards.length, EnvExtCoherent (leafRess j).2 X_final) ∧
-      (∀ s ∈ nonInertBindingAddrs rtB.bound, SeedStoredInEnv rtB blake3PureWords stB X_final s) ∧
+      (∀ s ∈ nonInertBindingAddrs rtB.bound, SeedStoredInEnv rtB b2m16PureAddr64 stB X_final s) ∧
       (∀ j : Fin shards.length,
         ShardPreparedAt rtB b (shards[j.1]'j.2) (leafSts j) (leafSeeds j) (leafRess j) ∧
         ∀ a ∈ leafSeeds j,
-          SeedStoredInEnv rtB blake3PureWords (leafSts j) X_final a ∧
+          SeedStoredInEnv rtB b2m16PureAddr64 (leafSts j) X_final a ∧
           SeedSingletonByteTied rtB (leafSts j) (shards[j.1]'j.2).params X_final a) := by
   have hMapFst : (shards.map fun s => (s.params, s.claimBytes)).map Prod.fst = shards.map (·.params) := by
     rw [List.map_map]; rfl
@@ -10993,7 +11068,7 @@ theorem gluePartition_move1_sound (V : Type w) [SetTheory V]
         partitionMove1DAG_sound V hMBV hnpfB hPrimExt hDAG
       obtain ⟨bsB, hrBsB, _, hhBsB, hpBsB, hcBsB⟩ := loadRoleTableStore_bytes hPart.bindOk hBindW.1
       have hBindSeeds0 : ∀ s ∈ nonInertBindingAddrs rtB.bound,
-          SeedStoredInEnv rtB blake3PureWords stB resB.2 s :=
+          SeedStoredInEnv rtB b2m16PureAddr64 stB resB.2 s :=
         seedsStored_to_glued hFindB (EnvExtThmBlind.refl resB.2) hBindW.2.2.2.2.2.2
       have hUniv : ∀ (W : Type u) [SetTheory W], Nonempty (Ix.Kernel.Model W X_final) := by
         intro W _
@@ -11022,11 +11097,11 @@ theorem gluePartition_move1_sound (V : Type w) [SetTheory V]
             rw [← Option.some.inj hSm0]; exact List.cons_ne_nil _ _
           | checkEnv _ root _ =>
             rw [hcl] at hSm0; unfold shardSeedsOf at hSm0; dsimp only at hSm0
-            cases hok : (loadAssumptionTreeStore (shards[0]'hpos).params.index (digestWordsOfAddress root)).ok with
+            cases hok : (loadAssumptionTreeStore (shards[0]'hpos).params.index (addr64OfAddress root)).ok with
             | false => rw [hok] at hSm0; exact nomatch hSm0
             | true =>
               rw [hok] at hSm0; dsimp only at hSm0
-              cases hlv : (loadAssumptionTreeStore (shards[0]'hpos).params.index (digestWordsOfAddress root)).leaves with
+              cases hlv : (loadAssumptionTreeStore (shards[0]'hpos).params.index (addr64OfAddress root)).leaves with
               | nil => rw [hlv] at hSm0; exact nomatch hSm0
               | cons _ _ =>
                 rw [hlv] at hSm0; dsimp only at hSm0
@@ -11041,7 +11116,7 @@ theorem gluePartition_move1_sound (V : Type w) [SetTheory V]
             cases X_final with
             | mk cs => simp only at hempty; subst hempty; rfl
           rw [hXempty] at hst0
-          exact SeedStoredInEnv.not_empty rtB blake3PureWords (execs[0]'(hLen ▸ hpos)).1 a0 hst0
+          exact SeedStoredInEnv.not_empty rtB b2m16PureAddr64 (execs[0]'(hLen ▸ hpos)).1 a0 hst0
       refine Or.inr ⟨rtB, stB, dsB, evB, preB, resB, X_final,
         fun j => (execs[j.1]'(hLen ▸ j.2)).1,
         fun j => (execs[j.1]'(hLen ▸ j.2)).2.1,
@@ -11093,7 +11168,7 @@ theorem compiledPartitionCoherence_move1_of_partitionGlue (V0 : Type w) [SetTheo
     {Verdict : Address → ByteArray → Ix.Claim → List ByteArray → Prop}
     {b : Address} {assumed : Bool} {V : IxVM.Refinement.View}
     {entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry}
-    (hbSize : b.hash.size = 32)
+    (hbSize : b.hash.size = 64)
     (hToParams : LeafVerdictToVerifyParams Verdict b)
     (hRoleSpecBind : ∀ (tblBytes : ByteArray) (rtB : WRoleTable),
       Address.blake3Pure tblBytes = b →
@@ -11102,18 +11177,18 @@ theorem compiledPartitionCoherence_move1_of_partitionGlue (V0 : Type w) [SetTheo
       allRolesBoundB rtB = true →
       ∃ t, RoleTableRefinesSpec tblBytes rtB t)
     (hSeedsAlign : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
-      (seeds : List DigestWords),
+      (seeds : List Addr64),
       e ∈ entries →
       Ix.Cert.Aggr.ShardClaimSeeds e.claim V e.seeds →
       shardSeedsOf p e.claim = some seeds →
-      ∀ s ∈ e.seeds, s.hash.size = 32 ∧ digestWordsOfAddress s ∈ seeds)
+      ∀ s ∈ e.seeds, s.hash.size = 64 ∧ addr64OfAddress s ∈ seeds)
     (hCidx : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
       (s : Address) (raw : ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
       e ∈ entries →
       ParamsByteListOk p →
       (let d := digestWordsOfAddress (Address.blake3Pure e.claimBytes)
        IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
-      p.index.readConst (digestWordsOfAddress s) = some raw →
+      p.index.readConst (addr64OfAddress s) = some raw →
       Ixon.deConstantExact (byteArrayOfByteList raw) = .ok c →
       c.info = .muts ms →
       ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
@@ -11139,7 +11214,7 @@ theorem compiledPartitionCoherence_move1_of_partitionGlue (V0 : Type w) [SetTheo
       loadRoleTableStore_bytes hokB hBindW.1
     let tblBytes := byteArrayOfByteList bsB
     have hTblHash : Address.blake3Pure tblBytes = b :=
-      addressBlake3_eq_of_blake3PureWords_eq hbSize hHashBsB
+      addressBlake3_eq_of_b2m16PureAddr64_eq hbSize hHashBsB
     have hParseTbl : parseWRoleTableExact (byteListOfByteArray tblBytes) = some rtB := by
       rw [byteListOfByteArray_ofByteList hokBsB]; exact hParseBsB
     obtain ⟨t, hSpec⟩ := hRoleSpecBind tblBytes rtB hTblHash hParseTbl hChkBsB hBindW.2.1
@@ -11159,7 +11234,7 @@ theorem compiledPartitionCoherence_move1_of_partitionGlue (V0 : Type w) [SetTheo
           (∀ bs ∈ subB, ∀ x ∈ bs, x ∈ hashed) →
           Ix.Cert.Aggr.CompiledLeaf.RunHashedCollision hashed refs ∨
             ∃ (shards : List ShardLeafInput)
-              (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))),
+              (execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))),
               shards.map (fun s => (s.claimBytes, s.claim)) =
                 subE.map (fun e => (e.claimBytes, e.claim)) ∧
               (∀ s ∈ shards,
@@ -11173,7 +11248,7 @@ theorem compiledPartitionCoherence_move1_of_partitionGlue (V0 : Type w) [SetTheo
                 ∀ a raw, s.params.index.readConst a = some raw → byteArrayOfByteList raw ∈ hashed)
                 subE shards ∧
               List.Forall₂ (fun e ex =>
-                ∀ s ∈ e.seeds, s.hash.size = 32 ∧ digestWordsOfAddress s ∈ ex.2.1)
+                ∀ s ∈ e.seeds, s.hash.size = 64 ∧ addr64OfAddress s ∈ ex.2.1)
                 subE execs := by
       intro subE subB hF
       induction hF with
@@ -11214,7 +11289,7 @@ theorem compiledPartitionCoherence_move1_of_partitionGlue (V0 : Type w) [SetTheo
         · obtain ⟨bsK, hrBsK, hokBsK, hHashBsK, hParseBsK, _⟩ :=
             loadRoleTableStore_bytes hokK hPrepK.1
           have hAddrK : Address.blake3Pure (byteArrayOfByteList bsK) = b :=
-            addressBlake3_eq_of_blake3PureWords_eq hbSize hHashBsK
+            addressBlake3_eq_of_b2m16PureAddr64_eq hbSize hHashBsK
           by_cases hEqTbl : byteArrayOfByteList bsK = tblBytes
           · have hbsEq : bsK = bsB := by
               rw [← byteListOfByteArray_ofByteList hokBsK, hEqTbl,
@@ -11279,11 +11354,11 @@ theorem compiledPartitionCoherence_move1_of_partitionGlue (V0 : Type w) [SetTheo
           exact hGetMap.1
         rw [hClaimBytesEq] at hVerK
         exact seedStoredAt_of_seedStoredInEnv hAlignK.1 hSpec hokK hPrepK.2.1
-          (fun raw hrc => hConstK (digestWordsOfAddress s) raw hrc)
+          (fun raw hrc => hConstK (addr64OfAddress s) raw hrc)
           (fun raw c ms hrc hde hc =>
             hCidx (entries[k]'hkE) (shards[k]'hkSh).params s raw c ms
               (List.getElem_mem hkE) hokK hVerK hrc hde hc)
-          (hSeedsEx ⟨k, hkEx⟩ (digestWordsOfAddress s) hAlignK.2)
+          (hSeedsEx ⟨k, hkEx⟩ (addr64OfAddress s) hAlignK.2)
       · intro W _
         have hMBW := runCertifiedKernelTrie_envModelTU_facts W hBindW.2.2.2.2.1
         exact (partitionScheduleFromMove1_envModelT W hMBW.1 hMBW.2.1 hSchedEx).2.2.1
@@ -11294,7 +11369,7 @@ theorem compiledPartitionCoherence_move1_VSet
     {Verdict : Address → ByteArray → Ix.Claim → List ByteArray → Prop}
     {b : Address} {assumed : Bool} {V : IxVM.Refinement.View}
     {entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry}
-    (hbSize : b.hash.size = 32)
+    (hbSize : b.hash.size = 64)
     (hToParams : LeafVerdictToVerifyParams Verdict b)
     (hRoleSpecBind : ∀ (tblBytes : ByteArray) (rtB : WRoleTable),
       Address.blake3Pure tblBytes = b →
@@ -11303,18 +11378,18 @@ theorem compiledPartitionCoherence_move1_VSet
       allRolesBoundB rtB = true →
       ∃ t, RoleTableRefinesSpec tblBytes rtB t)
     (hSeedsAlign : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
-      (seeds : List DigestWords),
+      (seeds : List Addr64),
       e ∈ entries →
       Ix.Cert.Aggr.ShardClaimSeeds e.claim V e.seeds →
       shardSeedsOf p e.claim = some seeds →
-      ∀ s ∈ e.seeds, s.hash.size = 32 ∧ digestWordsOfAddress s ∈ seeds)
+      ∀ s ∈ e.seeds, s.hash.size = 64 ∧ addr64OfAddress s ∈ seeds)
     (hCidx : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
       (s : Address) (raw : ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
       e ∈ entries →
       ParamsByteListOk p →
       (let d := digestWordsOfAddress (Address.blake3Pure e.claimBytes)
        IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
-      p.index.readConst (digestWordsOfAddress s) = some raw →
+      p.index.readConst (addr64OfAddress s) = some raw →
       Ixon.deConstantExact (byteArrayOfByteList raw) = .ok c →
       c.info = .muts ms →
       ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
@@ -11342,11 +11417,11 @@ theorem gluePartition_move1_VSet_no_False
       (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
       (X_final : Env .anon)
       (leafSts : Fin shards.length → LoadedEnv)
-      (leafSeeds : Fin shards.length → List DigestWords)
+      (leafSeeds : Fin shards.length → List Addr64)
       (leafRess : Fin shards.length → FinalEnv .anon × Env .anon),
       BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
-      (∃ bsB, pBind.index.readRole (digestWordsOfAddress b) = some bsB ∧
-        blake3PureWords bsB = digestWordsOfAddress b ∧
+      (∃ bsB, pBind.index.readRole (addr64OfAddress b) = some bsB ∧
+        b2m16PureAddr64 bsB = addr64OfAddress b ∧
         parseWRoleTableExact bsB = some rtB ∧
         checkWRoleTable rtB = true) ∧
       @Nonempty (@Ix.Kernel.Model .anon Ix.Kernel.VSet.{u}
@@ -11502,8 +11577,8 @@ theorem partitionMove1_two_shard_VSet_witness
         ⟨[witnessCi4, witnessCi1]⟩ ∧
       EnvModelT Ix.Kernel.VSet.{u} .verified ⟨[witnessCi4, witnessCi1]⟩ ∧
       Ix.Kernel.Consistent ⟨[witnessCi4, witnessCi1]⟩ ∧
-      SeedStoredInEnv default blake3PureWords witnessStDefn ⟨[witnessCi4, witnessCi1]⟩ witnessAddr1 ∧
-      SeedStoredInEnv default blake3PureWords witnessStAssumedAndOwned ⟨[witnessCi4, witnessCi1]⟩ witnessAddr4 := by
+      SeedStoredInEnv default b2m16PureAddr64 witnessStDefn ⟨[witnessCi4, witnessCi1]⟩ witnessAddr1 ∧
+      SeedStoredInEnv default b2m16PureAddr64 witnessStAssumedAndOwned ⟨[witnessCi4, witnessCi1]⟩ witnessAddr4 := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨fk, hfk⟩ := claimKernelFuel_eq_add16
   let ctx0_1 := mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0
@@ -11517,8 +11592,8 @@ theorem partitionMove1_two_shard_VSet_witness
   have hloop1 : checkDeclsTrieFinalLoop claimKernelFuel true [] (ctx0_1, 0, Env.empty) [witnessDecl1] =
       .ok (refreshFinalEnvCaps ctx0_1 1, 1, ⟨[witnessCi1]⟩) := by
     simp only [checkDeclsTrieFinalLoop, hchk1]
-  have hrun1 : runInterleavedWith false default blake3PureWords witnessStDefn = some res1 := by
-    have hev : resolveEvEntries default blake3PureWords witnessStDefn
+  have hrun1 : runInterleavedWith false default b2m16PureAddr64 witnessStDefn = some res1 := by
+    have hev : resolveEvEntries default b2m16PureAddr64 witnessStDefn
         (default : WRoleTable).evidence = ([], true) := rfl
     unfold runInterleavedWith; dsimp only; rw [hev]; dsimp only
     rw [plan_witnessDefn]; dsimp only [execInterleavedFinalLoop]
@@ -11531,8 +11606,8 @@ theorem partitionMove1_two_shard_VSet_witness
   have hloop4 : checkDeclsTrieFinalLoop claimKernelFuel true [] (ctx1_2, 1, ⟨[witnessCi1]⟩) [witnessDecl4] =
       .ok (refreshFinalEnvCaps ctx1_2 2, 2, ⟨[witnessCi4, witnessCi1]⟩) := by
     simp only [checkDeclsTrieFinalLoop, hchk4]
-  have hrun2 : runInterleavedWith false default blake3PureWords witnessStAssumedAndOwned = some res2 := by
-    have hev : resolveEvEntries default blake3PureWords witnessStAssumedAndOwned
+  have hrun2 : runInterleavedWith false default b2m16PureAddr64 witnessStAssumedAndOwned = some res2 := by
+    have hev : resolveEvEntries default b2m16PureAddr64 witnessStAssumedAndOwned
         (default : WRoleTable).evidence = ([], true) := rfl
     unfold runInterleavedWith; dsimp only; rw [hev]; dsimp only
     rw [plan_witnessAssumedAndOwned]
@@ -11707,7 +11782,7 @@ open Ix.Kernel.Cached
 
 /-- **Strictly verifier-authenticated loaded-store BLAKE3 collision (`PartitionLoadedCollision`)**:
 either an `ActuallyHashedCollision` on claims/role-tables, OR two leaves in `pBind :: shards`
-loaded distinct `ByteList`s via authenticated `readConst` / `readBlob` at the same `DigestWords`
+loaded distinct `ByteList`s via authenticated `readConst` / `readBlob` at the same `Addr64`
 address (hence colliding under `Address.blake3Pure`). Every colliding byte array is strictly inside
 `partitionHashedBytes` and was directly authenticated by `Store.readAuth`. -/
 def PartitionLoadedCollision (pBind : VerifyParams) (bindRef : ByteArray) (b : Address)
@@ -11747,46 +11822,46 @@ theorem partitionLoadedCollision_imp_hashedCollision
         hSubParam p₁ hp₁ _ (mem_paramsHashedBytes_consts (index_consts_mem (readAuth_sound hr1).1)),
         byteArrayOfByteList bs₂,
         hSubParam p₂ hp₂ _ (mem_paramsHashedBytes_consts (index_consts_mem (readAuth_sound hr2).1)),
-        hne, hEq⟩
+        hne, congrArg Ix.Cert.Aggr.CompiledLeaf.packDigest8F hEq⟩
     · exact ⟨byteArrayOfByteList bs₁,
         hSubParam p₁ hp₁ _ (mem_paramsHashedBytes_blobs (index_blobs_mem (readAuth_sound hr1).1)),
         byteArrayOfByteList bs₂,
         hSubParam p₂ hp₂ _ (mem_paramsHashedBytes_blobs (index_blobs_mem (readAuth_sound hr2).1)),
-        hne, hEq⟩
+        hne, congrArg Ix.Cert.Aggr.CompiledLeaf.packDigest8F hEq⟩
 
 theorem no_partitionLoadedCollision_readConst_eq
     {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
     (hNoCol : ¬ PartitionLoadedCollision pBind bindRef b shards)
-    {p₁ p₂ : VerifyParams} {addr : DigestWords} {bs₁ bs₂ : ByteList}
+    {p₁ p₂ : VerifyParams} {addr : Addr64} {bs₁ bs₂ : ByteList}
     (hp₁ : p₁ ∈ pBind :: shards.map (·.params)) (hp₂ : p₂ ∈ pBind :: shards.map (·.params))
     (hok₁ : ParamsByteListOk p₁) (hok₂ : ParamsByteListOk p₂)
     (h1 : p₁.index.readConst addr = some bs₁) (h2 : p₂.index.readConst addr = some bs₂) :
     bs₁ = bs₂ := by
   obtain ⟨hlk1, hh1⟩ := readAuth_sound h1
   obtain ⟨hlk2, hh2⟩ := readAuth_sound h2
-  have hokBs1 : ByteListOk bs₁ := hok₁.2.1 (addr, bs₁) (index_consts_mem hlk1)
-  have hokBs2 : ByteListOk bs₂ := hok₂.2.1 (addr, bs₂) (index_consts_mem hlk2)
+  have hokBs1 : ByteListOk bs₁ := hok₁.2.1 (addr.lo, bs₁) (index_consts_mem hlk1)
+  have hokBs2 : ByteListOk bs₂ := hok₂.2.1 (addr.lo, bs₂) (index_consts_mem hlk2)
   by_cases hbaEq : byteArrayOfByteList bs₁ = byteArrayOfByteList bs₂
   · rw [← byteListOfByteArray_ofByteList hokBs1, hbaEq, byteListOfByteArray_ofByteList hokBs2]
   · exact absurd (Or.inr ⟨p₁, p₂, bs₁, bs₂, hp₁, hp₂, Or.inl ⟨addr, h1, h2⟩, hbaEq,
-      addressBlake3_eq_of_blake3PureWords_eq_words (hh1.trans hh2.symm)⟩) hNoCol
+      addressBlake3_eq_of_b2m16PureAddr64_eq_words (hh1.trans hh2.symm)⟩) hNoCol
 
 theorem no_partitionLoadedCollision_readBlob_eq
     {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
     (hNoCol : ¬ PartitionLoadedCollision pBind bindRef b shards)
-    {p₁ p₂ : VerifyParams} {addr : DigestWords} {bs₁ bs₂ : ByteList}
+    {p₁ p₂ : VerifyParams} {addr : Addr64} {bs₁ bs₂ : ByteList}
     (hp₁ : p₁ ∈ pBind :: shards.map (·.params)) (hp₂ : p₂ ∈ pBind :: shards.map (·.params))
     (hok₁ : ParamsByteListOk p₁) (hok₂ : ParamsByteListOk p₂)
     (h1 : p₁.index.readBlob addr = some bs₁) (h2 : p₂.index.readBlob addr = some bs₂) :
     bs₁ = bs₂ := by
   obtain ⟨hlk1, hh1⟩ := readAuth_sound h1
   obtain ⟨hlk2, hh2⟩ := readAuth_sound h2
-  have hokBs1 : ByteListOk bs₁ := hok₁.2.2.1 (addr, bs₁) (index_blobs_mem hlk1)
-  have hokBs2 : ByteListOk bs₂ := hok₂.2.2.1 (addr, bs₂) (index_blobs_mem hlk2)
+  have hokBs1 : ByteListOk bs₁ := hok₁.2.2.1 (addr.lo, bs₁) (index_blobs_mem hlk1)
+  have hokBs2 : ByteListOk bs₂ := hok₂.2.2.1 (addr.lo, bs₂) (index_blobs_mem hlk2)
   by_cases hbaEq : byteArrayOfByteList bs₁ = byteArrayOfByteList bs₂
   · rw [← byteListOfByteArray_ofByteList hokBs1, hbaEq, byteListOfByteArray_ofByteList hokBs2]
   · exact absurd (Or.inr ⟨p₁, p₂, bs₁, bs₂, hp₁, hp₂, Or.inr ⟨addr, h1, h2⟩, hbaEq,
-      addressBlake3_eq_of_blake3PureWords_eq_words (hh1.trans hh2.symm)⟩) hNoCol
+      addressBlake3_eq_of_b2m16PureAddr64_eq_words (hh1.trans hh2.symm)⟩) hNoCol
 
 /-! ### 8.6.2 Pure Kernel Glued-Env Invariants (`AuxOwnedByInd`, `BasisClosed`) & `checkDeclTrieFinal` Added-Slice Characterization -/
 
@@ -13649,7 +13724,7 @@ end Move1ConstructiveDischarge
 /-! ### 8.6.3 Concrete Non-Circular Cross-Shard Predicates & Canonical F42 Pre-Annotation Discharge -/
 
 private theorem listAppendWorkItem_mkWorkItems (b : Bool) :
-    ∀ (xs ys : List DigestWords),
+    ∀ (xs ys : List Addr64),
       listAppendWorkItem (mkWorkItems b xs) (mkWorkItems b ys) = mkWorkItems b (xs ++ ys)
   | [], _ => rfl
   | _ :: xs, ys => congrArg (List.cons _) (listAppendWorkItem_mkWorkItems b xs ys)
@@ -13679,7 +13754,7 @@ theorem bindingLeafWitness_constTrieAuthBoth
 /-- Earlier owner `(stOwn, envOwn)` strictly preceding shard index `i` in the partition
 topological order: either the binding leaf `(stB, envB)` or an earlier shard `j < i`. -/
 def OwnerLeafBefore (stB : LoadedEnv) (envB : Env .anon)
-    (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon)))
+    (execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon)))
     (i : Nat) (stOwn : LoadedEnv) (envOwn : Env .anon) : Prop :=
   (stOwn = stB ∧ envOwn = envB) ∨
   ∃ (j : Nat) (hj : j < execs.length), j < i ∧
@@ -13712,32 +13787,32 @@ def DeclNonBasisFreshIn (env : Env .anon) : Declaration .anon → Prop
   4. pure key-level structure projection-table sync (ZERO `ProjTable.guards` equality!);
   5. validator-5/11 `Nat` op dependency presence (100% VACUOUS on validators `3`/`10` where `allowNativePrims = false`). -/
 def ShardDagClosedAt (rtB : WRoleTable) (stB : LoadedEnv) (envB : Env .anon)
-    (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon)))
+    (execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon)))
     (i : Fin execs.length) : Prop :=
   let st := (execs[i.1]'i.2).1
   let seeds := (execs[i.1]'i.2).2.1
   let res := (execs[i.1]'i.2).2.2
   (∃ ds ev preOk,
-    buildDeclsFromLoaded rtB blake3PureWords st = some (ds, ev, preOk) ∧
+    buildDeclsFromLoaded rtB b2m16PureAddr64 st = some (ds, ev, preOk) ∧
     runCertifiedKernelTrie preOk ev ds = some res ∧
-    seedsStored rtB blake3PureWords st res.1.trie seeds = true ∧
+    seedsStored rtB b2m16PureAddr64 st res.1.trie seeds = true ∧
     ∀ d ∈ ds, ∀ stOwn envOwn, OwnerLeafBefore stB envB execs i.1 stOwn envOwn →
       DeclNonBasisFreshIn envOwn d) ∨
   (∃ allowNativePrims planned steps,
-    planInterleavedLoop rtB blake3PureWords st
-      (resolveEvEntries rtB blake3PureWords st rtB.evidence).2 .empty
+    planInterleavedLoop rtB b2m16PureAddr64 st
+      (resolveEvEntries rtB b2m16PureAddr64 st rtB.evidence).2 .empty
       { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
         natOps := true, natAssumed := allowNativePrims } [] st.order =
       some (planned, steps) ∧
-    runInterleavedWith allowNativePrims rtB blake3PureWords st = some res ∧
-    seedsStored rtB blake3PureWords st res.1.trie seeds = true ∧
+    runInterleavedWith allowNativePrims rtB b2m16PureAddr64 st = some res ∧
+    seedsStored rtB b2m16PureAddr64 st res.1.trie seeds = true ∧
     (allowNativePrims = true →
       ∀ k, (k ∈ natOpNames ∨ k ∈ natDivModNames) → natOpGuard envB k = true) ∧
     (∀ ds effPre, InterleavedStep.owned ds effPre ∈ steps →
       ∀ d ∈ ds, ∀ stOwn envOwn, OwnerLeafBefore stB envB execs i.1 stOwn envOwn →
         DeclNonBasisFreshIn envOwn d) ∧
     (∀ acc0 acc1 cis,
-      StepPlanRecord rtB blake3PureWords st (.assumed cis) acc0 acc1 →
+      StepPlanRecord rtB b2m16PureAddr64 st (.assumed cis) acc0 acc1 →
       (∀ c ∈ cis, ConstResolvesIn (installIdempSpec acc0.env cis) c) ∧
       (∀ c ∈ cis, ∀ tbl, c = .projInfo tbl → acc0.env.find? tbl.structName = none) ∧
       (∀ c ∈ cis, ∃ stOwn envOwn,
@@ -13760,7 +13835,7 @@ def ShardDagClosedAt (rtB : WRoleTable) (stB : LoadedEnv) (envB : Env .anon)
 
 /-- Unpacked DAG closure across all shards `i : Fin execs.length`. -/
 def ExecDagClosed (rtB : WRoleTable) (stB : LoadedEnv) (envB : Env .anon)
-    (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))) : Prop :=
+    (execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))) : Prop :=
   ∀ i : Fin execs.length, ShardDagClosedAt rtB stB envB execs i
 
 /-- Partition-wide topological DAG closure predicate (`PartitionDagClosed`), completely
@@ -13781,17 +13856,17 @@ def PartitionDagClosed (pBind : VerifyParams) (b : Address)
 - ZERO obligation on theorem proof values (`ConstCoherent` erases `.thmInfo` proof values);
 - ZERO mention of any glued environment `X` or `CoherentAssumed`. -/
 def CrossEnvKernelEvalAgreeExec (rtB : WRoleTable) (stB : LoadedEnv) (envB : Env .anon)
-    (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))) : Prop :=
+    (execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))) : Prop :=
   ∀ (i : Fin execs.length) (allowNativePrims : Bool)
     (planned : List (ConstantInfo .anon)) (steps : List InterleavedStep),
     let st := (execs[i.1]'i.2).1
-    planInterleavedLoop rtB blake3PureWords st
-      (resolveEvEntries rtB blake3PureWords st rtB.evidence).2 .empty
+    planInterleavedLoop rtB b2m16PureAddr64 st
+      (resolveEvEntries rtB b2m16PureAddr64 st rtB.evidence).2 .empty
       { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
         natOps := true, natAssumed := allowNativePrims } [] st.order =
       some (planned, steps) →
     ∀ acc0 acc1 cis,
-      StepPlanRecord rtB blake3PureWords st (.assumed cis) acc0 acc1 →
+      StepPlanRecord rtB b2m16PureAddr64 st (.assumed cis) acc0 acc1 →
       (∀ bk : BasisKind, cis ≠ bk.declsA) →
       ∀ ci ∈ cis,
         (∃ bk : BasisKind, ci ∈ (bk.declsA (md := .anon))) ∨
@@ -13834,7 +13909,7 @@ authenticated stores of the partition has identical `WConstant` payload (`lc₁.
 theorem constTrieLookup_c_eq_of_noCollision
     {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
     (hNoCol : ¬ PartitionLoadedCollision pBind bindRef b shards)
-    {p₁ p₂ : VerifyParams} {st₁ st₂ : LoadedEnv} {addr : DigestWords} {lc₁ lc₂ : LoadedConst}
+    {p₁ p₂ : VerifyParams} {st₁ st₂ : LoadedEnv} {addr : Addr64} {lc₁ lc₂ : LoadedConst}
     (hp₁ : p₁ ∈ pBind :: shards.map (·.params)) (hp₂ : p₂ ∈ pBind :: shards.map (·.params))
     (hok₁ : ParamsByteListOk p₁) (hok₂ : ParamsByteListOk p₂)
     (hAuth₁ : ConstTrieAuthBoth p₁.index st₁.consts) (hAuth₂ : ConstTrieAuthBoth p₂.index st₂.consts)
@@ -13863,8 +13938,8 @@ theorem constTrieLookup_c_eq_of_noCollision
 `checkOwnedPreSlotsAt = true` pins BOTH `cvA.type` and `valA` to `zetaElimIfHasLet` of the
 converted `.okPre` wire slots! -/
 theorem checkOwnedPreSlotsAt_defn_eq
-    {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords} {st : LoadedEnv}
-    {postTrie : FinalTrie .anon} {addr : DigestWords}
+    {rt : WRoleTable} {hashWordsFn : ByteList → Addr64} {st : LoadedEnv}
+    {postTrie : FinalTrie .anon} {addr : Addr64}
     {lc : LoadedConst} {wd : WDef} {tyPre valPre : Ix.Kernel.Expr .anon}
     {cvA : ConstantVal .anon} {valA : Ix.Kernel.Expr .anon} {hint : ReducibilityHint}
     (hChk : checkOwnedPreSlotsAt rt hashWordsFn st postTrie addr = true)
@@ -13907,8 +13982,8 @@ theorem checkOwnedPreSlotsAt_defn_eq
 /-- Direct F42 extraction for a canonical pre-annotated `.axio` (`a.isUnsafe = false`,
 `isQuotSoundKey = false`, `c.binders ≠ []`). -/
 theorem checkOwnedPreSlotsAt_axio_eq
-    {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords} {st : LoadedEnv}
-    {postTrie : FinalTrie .anon} {addr : DigestWords}
+    {rt : WRoleTable} {hashWordsFn : ByteList → Addr64} {st : LoadedEnv}
+    {postTrie : FinalTrie .anon} {addr : Addr64}
     {lc : LoadedConst} {wa : WAxiom} {tyPre : Ix.Kernel.Expr .anon}
     {cvA : ConstantVal .anon}
     (hChk : checkOwnedPreSlotsAt rt hashWordsFn st postTrie addr = true)
@@ -13957,15 +14032,15 @@ def PartitionCanonicalPreAnnot (pBind : VerifyParams) (b : Address)
     ∀ (i : Fin execs.length) (allowNativePrims : Bool)
       (planned : List (ConstantInfo .anon)) (steps : List InterleavedStep),
       let st := (execs[i.1]'i.2).1
-      planInterleavedLoop rtB blake3PureWords st
-        (resolveEvEntries rtB blake3PureWords st rtB.evidence).2 .empty
+      planInterleavedLoop rtB b2m16PureAddr64 st
+        (resolveEvEntries rtB b2m16PureAddr64 st rtB.evidence).2 .empty
         { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
           natOps := true, natAssumed := allowNativePrims } [] st.order =
         some (planned, steps) →
       ∀ addr emitted emitted' (acc0 : PlanAcc) cis,
         addr ∈ st.order →
-        isAssumedStepNode blake3PureWords st addr = true →
-        stepAssumedAt rtB blake3PureWords st emitted addr acc0.trie acc0.natOps acc0.natAssumed =
+        isAssumedStepNode b2m16PureAddr64 st addr = true →
+        stepAssumedAt rtB b2m16PureAddr64 st emitted addr acc0.trie acc0.natOps acc0.natAssumed =
           some (emitted', cis) →
         cis ≠ [] →
         (∀ bk : BasisKind, cis ≠ bk.declsA) →
@@ -13989,7 +14064,7 @@ def PartitionCanonicalPreAnnot (pBind : VerifyParams) (b : Address)
            convertRootSlotCtx rctx 1 wd.value = .okPre valPre) ∧
           ((∃ postTrie cvOwn valOwn,
               lc.c.binders ≠ [] ∧
-              checkOwnedPreSlotsAt rtB blake3PureWords stOwn postTrie addr = true ∧
+              checkOwnedPreSlotsAt rtB b2m16PureAddr64 stOwn postTrie addr = true ∧
               indexedFind? postTrie 0 (keyOfAddr rtB addr) =
                 some (.defnInfo cvOwn valOwn (hintOfTag lcOwn.hintTag)) ∧
               envOwn.find? (keyOfAddr rtB addr) =
@@ -14058,7 +14133,7 @@ theorem crossEnvKernelEvalAgree_of_canonical
       | false =>
         rw [hbad] at hstep; dsimp only at hstep
         rw [hInfo] at hstep; dsimp only at hstep
-        cases hb : buildAssumedSingletonCis rtB blake3PureWords (execs[i.1]'i.2).1 addr lc acc0.trie acc0.natOps with
+        cases hb : buildAssumedSingletonCis rtB b2m16PureAddr64 (execs[i.1]'i.2).1 addr lc acc0.trie acc0.natOps with
         | none => rw [hb] at hstep; exact nomatch hstep
         | some cis0 =>
           rw [hb] at hstep; dsimp only at hstep
@@ -14771,7 +14846,7 @@ private theorem constCoherent_projInfo_of_right {c : ConstantInfo .anon} {tbl : 
 - `natOpGuard_ext` + `natOpGuard_of_envExtCoherent_deps` unconditionally for `natOpsWhenAssumed`! -/
 private theorem assumedBatchCoherentMove1_of_step
     {rtB : WRoleTable} {stB : LoadedEnv} {envB : Env .anon}
-    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
     {i : Fin execs.length} {ev : Evidences .anon} {X_start X : Env .anon}
     {ctx ctx1 : FinalEnv .anon} {limit limit1 : Nat} {envLeaf env1 : Env .anon}
     {acc0 acc1 : PlanAcc} {cis : List (ConstantInfo .anon)}
@@ -14785,7 +14860,7 @@ private theorem assumedBatchCoherentMove1_of_step
     (hx : EnvExtCoherent envLeaf X)
     (hNatB : ctx.prim.natAssumed = true →
       ∀ k, (k ∈ natOpNames ∨ k ∈ natDivModNames) → natOpGuard envB k = true)
-    (hSync : ExecStepSync rtB blake3PureWords (execs[i.1]'i.2).1 ev (.assumed cis)
+    (hSync : ExecStepSync rtB b2m16PureAddr64 (execs[i.1]'i.2).1 ev (.assumed cis)
       (ctx, limit, envLeaf) (ctx1, limit1, env1) acc0 acc1)
     (hDagStep :
       (∀ c ∈ cis, ConstResolvesIn (installIdempSpec acc0.env cis) c) ∧
@@ -15059,7 +15134,7 @@ private theorem declsMove1Covered_of_loop
 /-- Constructive discharge of `StepsMove1Covered` across a synchronized `ExecPlanSync` chain. -/
 private theorem stepsMove1Covered_of_sync
     {rtB : WRoleTable} {stB : LoadedEnv} {envB : Env .anon}
-    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
     {i : Fin execs.length} {ev : Evidences .anon} {stepsAll : List InterleavedStep}
     {X_start : Env .anon}
     (hOwnCoh0 : ∀ stOwn envOwn, OwnerLeafBefore stB envB execs i.1 stOwn envOwn → EnvExtCoherent envOwn X_start)
@@ -15068,7 +15143,7 @@ private theorem stepsMove1Covered_of_sync
     (hExtB0 : EnvExt envB X_start)
     (hOwnedFresh : ∀ ds effPre, InterleavedStep.owned ds effPre ∈ stepsAll → ∀ d ∈ ds, DeclNonBasisFreshIn X_start d)
     (hDagStep : ∀ acc0 acc1 cis,
-      StepPlanRecord rtB blake3PureWords (execs[i.1]'i.2).1 (.assumed cis) acc0 acc1 →
+      StepPlanRecord rtB b2m16PureAddr64 (execs[i.1]'i.2).1 (.assumed cis) acc0 acc1 →
       (∀ c ∈ cis, ConstResolvesIn (installIdempSpec acc0.env cis) c) ∧
       (∀ c ∈ cis, ∀ tbl, c = .projInfo tbl → acc0.env.find? tbl.structName = none) ∧
       (∀ c ∈ cis, ∃ stOwn envOwn,
@@ -15089,7 +15164,7 @@ private theorem stepsMove1Covered_of_sync
           ((c.name = natBeqName ∨ c.name = natBleName ∨ c.name ∈ natDivModNames) →
             (e1.find? boolTrueName).isSome = true ∧ (e1.find? boolFalseName).isSome = true)))
     (hAgreeStep : ∀ acc0 acc1 cis,
-      StepPlanRecord rtB blake3PureWords (execs[i.1]'i.2).1 (.assumed cis) acc0 acc1 →
+      StepPlanRecord rtB b2m16PureAddr64 (execs[i.1]'i.2).1 (.assumed cis) acc0 acc1 →
       (∀ bk : BasisKind, cis ≠ bk.declsA) →
       ∀ ci ∈ cis,
         (∃ bk : BasisKind, ci ∈ (bk.declsA (md := .anon))) ∨
@@ -15109,7 +15184,7 @@ private theorem stepsMove1Covered_of_sync
       IntraShardOrigin X_start s0.2.2 X →
       AuxOwnedByInd X →
       BasisClosed X →
-      ExecPlanSync rtB blake3PureWords (execs[i.1]'i.2).1 ev steps s0 sEnd acc0 accEnd →
+      ExecPlanSync rtB b2m16PureAddr64 (execs[i.1]'i.2).1 ev steps s0 sEnd acc0 accEnd →
       ∃ X',
         StepsMove1Covered ev s0.1 s0.2.1 s0.2.2 X steps X' ∧
         EnvExt X X' ∧
@@ -15157,7 +15232,7 @@ private theorem stepsMove1Covered_of_sync
 
 /-- Inductive DAG gluing state maintained across prefixes of `execs` (100% universe-free!). -/
 private structure GluedDagInv (rtB : WRoleTable) (stB : LoadedEnv) (envB : Env .anon)
-    (prefixExecs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon)))
+    (prefixExecs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon)))
     (X : Env .anon) : Prop where
   dag : PartitionMove1DAG rtB envB prefixExecs X
   ext0 : EnvExt envB X
@@ -15168,7 +15243,7 @@ private structure GluedDagInv (rtB : WRoleTable) (stB : LoadedEnv) (envB : Env .
   basisClosed : BasisClosed X
 
 private theorem partitionMove1DAG_append {rtB : WRoleTable} {X₀ X₁ X₂ : Env .anon}
-    {xs ys : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {xs ys : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
     (h1 : PartitionMove1DAG rtB X₀ xs X₁) (h2 : PartitionMove1DAG rtB X₁ ys X₂) :
     PartitionMove1DAG rtB X₀ (xs ++ ys) X₂ := by
   induction h1 with
@@ -15179,7 +15254,7 @@ private theorem partitionMove1DAG_append {rtB : WRoleTable} {X₀ X₁ X₂ : En
 exact key-origin characterization of `X_fin` (`origin`). -/
 private theorem partitionMove1DAG_of_dagClosed_with_origin
     {rtB : WRoleTable} {stB : LoadedEnv} {envB : Env .anon}
-    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
     (hAux0 : AuxOwnedByInd envB)
     (hBas0 : BasisClosed envB)
     (hDag : ExecDagClosed rtB stB envB execs)
@@ -15303,7 +15378,7 @@ private theorem partitionMove1DAG_of_dagClosed_with_origin
             have hrun0 := hrun
             unfold runInterleavedWith at hrun0; dsimp only at hrun0
             rw [hplan] at hrun0; dsimp only at hrun0
-            cases hexec : execInterleavedFinalLoop (resolveEvEntries rtB blake3PureWords ex.1 rtB.evidence).1
+            cases hexec : execInterleavedFinalLoop (resolveEvEntries rtB b2m16PureAddr64 ex.1 rtB.evidence).1
                 (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie planned) 0, 0, Env.empty) steps with
             | none => rw [hexec] at hrun0; exact nomatch hrun0
             | some stEnd =>
@@ -15334,7 +15409,7 @@ private theorem partitionMove1DAG_of_dagClosed_with_origin
             have hrun0 := hrun
             unfold runInterleavedWith at hrun0; dsimp only at hrun0
             rw [hplan] at hrun0; dsimp only at hrun0
-            cases hexec : execInterleavedFinalLoop (resolveEvEntries rtB blake3PureWords ex.1 rtB.evidence).1
+            cases hexec : execInterleavedFinalLoop (resolveEvEntries rtB b2m16PureAddr64 ex.1 rtB.evidence).1
                 (mkFinalEnvWithPrim (primEnableForPlan (mkFinalTrie planned) steps) (mkFinalTrie planned) 0, 0, Env.empty) steps with
             | none => rw [hexec] at hrun0; exact nomatch hrun0
             | some stEnd =>
@@ -15389,7 +15464,7 @@ constructively builds `∃ X_fin, PartitionMove1DAG rtB envB execs X_fin` direct
 ZERO `[SetTheory V]`, ZERO `PartitionMove1Closed`, ZERO `PartitionOrderedCoherent`! -/
 theorem partitionMove1DAG_of_dagClosed
     {rtB : WRoleTable} {stB : LoadedEnv} {envB : Env .anon}
-    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
     (hAux0 : AuxOwnedByInd envB)
     (hBas0 : BasisClosed envB)
     (hDag : ExecDagClosed rtB stB envB execs)
@@ -15444,11 +15519,11 @@ theorem gluePartition_move1_of_verifiedPartition (V : Type w) [SetTheory V]
       (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
       (X_final : Env .anon)
       (leafSts : Fin shards.length → LoadedEnv)
-      (leafSeeds : Fin shards.length → List DigestWords)
+      (leafSeeds : Fin shards.length → List Addr64)
       (leafRess : Fin shards.length → FinalEnv .anon × Env .anon),
       BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
-      (∃ bsB, pBind.index.readRole (digestWordsOfAddress b) = some bsB ∧
-        blake3PureWords bsB = digestWordsOfAddress b ∧
+      (∃ bsB, pBind.index.readRole (addr64OfAddress b) = some bsB ∧
+        b2m16PureAddr64 bsB = addr64OfAddress b ∧
         parseWRoleTableExact bsB = some rtB ∧
         checkWRoleTable rtB = true) ∧
       Ix.Kernel.Binding.PrimEqnEnv resB.2.eraseThmVals ∧
@@ -15461,11 +15536,11 @@ theorem gluePartition_move1_of_verifiedPartition (V : Type w) [SetTheory V]
       (shards ≠ [] → X_final.consts ≠ []) ∧
       PartitionScheduleFromMove1 shards.length resB.2 (fun j => (leafRess j).2) X_final ∧
       (∀ j : Fin shards.length, EnvExtCoherent (leafRess j).2 X_final) ∧
-      (∀ s ∈ nonInertBindingAddrs rtB.bound, SeedStoredInEnv rtB blake3PureWords stB X_final s) ∧
+      (∀ s ∈ nonInertBindingAddrs rtB.bound, SeedStoredInEnv rtB b2m16PureAddr64 stB X_final s) ∧
       (∀ j : Fin shards.length,
         ShardPreparedAt rtB b (shards[j.1]'j.2) (leafSts j) (leafSeeds j) (leafRess j) ∧
         ∀ a ∈ leafSeeds j,
-          SeedStoredInEnv rtB blake3PureWords (leafSts j) X_final a ∧
+          SeedStoredInEnv rtB b2m16PureAddr64 (leafSts j) X_final a ∧
           SeedSingletonByteTied rtB (leafSts j) (shards[j.1]'j.2).params X_final a) :=
   gluePartition_move1_sound V hPart (partitionMove1Closed_of_verifiedPartition hDag hAgree)
 
@@ -15475,7 +15550,7 @@ theorem compiledPartitionCoherence_move1_of_verifiedPartition (V0 : Type w) [Set
     {Verdict : Address → ByteArray → Ix.Claim → List ByteArray → Prop}
     {b : Address} {assumed : Bool} {V : IxVM.Refinement.View}
     {entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry}
-    (hbSize : b.hash.size = 32)
+    (hbSize : b.hash.size = 64)
     (hToParams : LeafVerdictToVerifyParams Verdict b)
     (hRoleSpecBind : ∀ (tblBytes : ByteArray) (rtB : WRoleTable),
       Address.blake3Pure tblBytes = b →
@@ -15484,18 +15559,18 @@ theorem compiledPartitionCoherence_move1_of_verifiedPartition (V0 : Type w) [Set
       allRolesBoundB rtB = true →
       ∃ t, RoleTableRefinesSpec tblBytes rtB t)
     (hSeedsAlign : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
-      (seeds : List DigestWords),
+      (seeds : List Addr64),
       e ∈ entries →
       Ix.Cert.Aggr.ShardClaimSeeds e.claim V e.seeds →
       shardSeedsOf p e.claim = some seeds →
-      ∀ s ∈ e.seeds, s.hash.size = 32 ∧ digestWordsOfAddress s ∈ seeds)
+      ∀ s ∈ e.seeds, s.hash.size = 64 ∧ addr64OfAddress s ∈ seeds)
     (hCidx : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
       (s : Address) (raw : ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
       e ∈ entries →
       ParamsByteListOk p →
       (let d := digestWordsOfAddress (Address.blake3Pure e.claimBytes)
        IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
-      p.index.readConst (digestWordsOfAddress s) = some raw →
+      p.index.readConst (addr64OfAddress s) = some raw →
       Ixon.deConstantExact (byteArrayOfByteList raw) = .ok c →
       c.info = .muts ms →
       ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
@@ -15522,7 +15597,7 @@ theorem compiledPartitionCoherence_move1_VSet_of_verifiedPartition
     {Verdict : Address → ByteArray → Ix.Claim → List ByteArray → Prop}
     {b : Address} {assumed : Bool} {V : IxVM.Refinement.View}
     {entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry}
-    (hbSize : b.hash.size = 32)
+    (hbSize : b.hash.size = 64)
     (hToParams : LeafVerdictToVerifyParams Verdict b)
     (hRoleSpecBind : ∀ (tblBytes : ByteArray) (rtB : WRoleTable),
       Address.blake3Pure tblBytes = b →
@@ -15531,18 +15606,18 @@ theorem compiledPartitionCoherence_move1_VSet_of_verifiedPartition
       allRolesBoundB rtB = true →
       ∃ t, RoleTableRefinesSpec tblBytes rtB t)
     (hSeedsAlign : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
-      (seeds : List DigestWords),
+      (seeds : List Addr64),
       e ∈ entries →
       Ix.Cert.Aggr.ShardClaimSeeds e.claim V e.seeds →
       shardSeedsOf p e.claim = some seeds →
-      ∀ s ∈ e.seeds, s.hash.size = 32 ∧ digestWordsOfAddress s ∈ seeds)
+      ∀ s ∈ e.seeds, s.hash.size = 64 ∧ addr64OfAddress s ∈ seeds)
     (hCidx : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
       (s : Address) (raw : ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
       e ∈ entries →
       ParamsByteListOk p →
       (let d := digestWordsOfAddress (Address.blake3Pure e.claimBytes)
        IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
-      p.index.readConst (digestWordsOfAddress s) = some raw →
+      p.index.readConst (addr64OfAddress s) = some raw →
       Ixon.deConstantExact (byteArrayOfByteList raw) = .ok c →
       c.info = .muts ms →
       ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
@@ -15575,11 +15650,11 @@ theorem gluePartition_move1_VSet_of_verifiedPartition
       (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
       (X_final : Env .anon)
       (leafSts : Fin shards.length → LoadedEnv)
-      (leafSeeds : Fin shards.length → List DigestWords)
+      (leafSeeds : Fin shards.length → List Addr64)
       (leafRess : Fin shards.length → FinalEnv .anon × Env .anon),
       BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
-      (∃ bsB, pBind.index.readRole (digestWordsOfAddress b) = some bsB ∧
-        blake3PureWords bsB = digestWordsOfAddress b ∧
+      (∃ bsB, pBind.index.readRole (addr64OfAddress b) = some bsB ∧
+        b2m16PureAddr64 bsB = addr64OfAddress b ∧
         parseWRoleTableExact bsB = some rtB ∧
         checkWRoleTable rtB = true) ∧
       @Nonempty (@Ix.Kernel.Model .anon Ix.Kernel.VSet.{u}
@@ -15626,11 +15701,11 @@ theorem gluePartition_move1_VSet_canonical
       (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
       (X_final : Env .anon)
       (leafSts : Fin shards.length → LoadedEnv)
-      (leafSeeds : Fin shards.length → List DigestWords)
+      (leafSeeds : Fin shards.length → List Addr64)
       (leafRess : Fin shards.length → FinalEnv .anon × Env .anon),
       BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
-      (∃ bsB, pBind.index.readRole (digestWordsOfAddress b) = some bsB ∧
-        blake3PureWords bsB = digestWordsOfAddress b ∧
+      (∃ bsB, pBind.index.readRole (addr64OfAddress b) = some bsB ∧
+        b2m16PureAddr64 bsB = addr64OfAddress b ∧
         parseWRoleTableExact bsB = some rtB ∧
         checkWRoleTable rtB = true) ∧
       @Nonempty (@Ix.Kernel.Model .anon Ix.Kernel.VSet.{u}
@@ -15686,8 +15761,8 @@ theorem partitionMove1DAG_of_dagClosed_two_shard_witness
         X_fin ∧
       EnvModelT Ix.Kernel.VSet.{u} .verified X_fin ∧
       Ix.Kernel.Consistent X_fin ∧
-      SeedStoredInEnv default blake3PureWords witnessStDefn X_fin witnessAddr1 ∧
-      SeedStoredInEnv default blake3PureWords witnessStAssumedAndOwned X_fin witnessAddr4 := by
+      SeedStoredInEnv default b2m16PureAddr64 witnessStDefn X_fin witnessAddr1 ∧
+      SeedStoredInEnv default b2m16PureAddr64 witnessStAssumedAndOwned X_fin witnessAddr4 := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨fk, hfk⟩ := claimKernelFuel_eq_add16
   let ctx0_1 := mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0
@@ -15701,8 +15776,8 @@ theorem partitionMove1DAG_of_dagClosed_two_shard_witness
   have hloop1 : checkDeclsTrieFinalLoop claimKernelFuel true [] (ctx0_1, 0, Env.empty) [witnessDecl1] =
       .ok (refreshFinalEnvCaps ctx0_1 1, 1, ⟨[witnessCi1]⟩) := by
     simp only [checkDeclsTrieFinalLoop, hchk1]
-  have hrun1 : runInterleavedWith false default blake3PureWords witnessStDefn = some res1 := by
-    have hev : resolveEvEntries default blake3PureWords witnessStDefn
+  have hrun1 : runInterleavedWith false default b2m16PureAddr64 witnessStDefn = some res1 := by
+    have hev : resolveEvEntries default b2m16PureAddr64 witnessStDefn
         (default : WRoleTable).evidence = ([], true) := rfl
     unfold runInterleavedWith; dsimp only; rw [hev]; dsimp only
     rw [plan_witnessDefn]; dsimp only [execInterleavedFinalLoop]
@@ -15715,8 +15790,8 @@ theorem partitionMove1DAG_of_dagClosed_two_shard_witness
   have hloop4 : checkDeclsTrieFinalLoop claimKernelFuel true [] (ctx1_2, 1, ⟨[witnessCi1]⟩) [witnessDecl4] =
       .ok (refreshFinalEnvCaps ctx1_2 2, 2, ⟨[witnessCi4, witnessCi1]⟩) := by
     simp only [checkDeclsTrieFinalLoop, hchk4]
-  have hrun2 : runInterleavedWith false default blake3PureWords witnessStAssumedAndOwned = some res2 := by
-    have hev : resolveEvEntries default blake3PureWords witnessStAssumedAndOwned
+  have hrun2 : runInterleavedWith false default b2m16PureAddr64 witnessStAssumedAndOwned = some res2 := by
+    have hev : resolveEvEntries default b2m16PureAddr64 witnessStAssumedAndOwned
         (default : WRoleTable).evidence = ([], true) := rfl
     unfold runInterleavedWith; dsimp only; rw [hev]; dsimp only
     rw [plan_witnessAssumedAndOwned]
@@ -15724,7 +15799,7 @@ theorem partitionMove1DAG_of_dagClosed_two_shard_witness
     rw [hadv1]
     unfold execInterleavedFinalLoop; dsimp only
     rw [hloop4]; rfl
-  let execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon)) :=
+  let execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon)) :=
     [(witnessStDefn, [witnessAddr1], res1), (witnessStAssumedAndOwned, [witnessAddr4], res2)]
   have hSortEq : ∀ (rctx : RootConvCtx) (rootIdx uIdx : Nat) (u : Ix.Kernel.Level),
       lookupBinderTree rctx.rootTree rootIdx 0 = none →
@@ -15737,7 +15812,7 @@ theorem partitionMove1DAG_of_dagClosed_two_shard_witness
     dsimp only [convPlainSlotFuel, convPlainSlotColdFuel]
     rw [hu]
   have hStepAssumed2 : ∀ acc0 acc1 cis,
-      StepPlanRecord default blake3PureWords witnessStAssumedAndOwned (.assumed cis) acc0 acc1 →
+      StepPlanRecord default b2m16PureAddr64 witnessStAssumedAndOwned (.assumed cis) acc0 acc1 →
       cis = [witnessCi1] ∨ cis = [] := by
     intro acc0 acc1 cis hrec
     cases hrec with
@@ -15762,8 +15837,8 @@ theorem partitionMove1DAG_of_dagClosed_two_shard_witness
           dsimp only [finalizeAssumedExpr, hasLetFO] at hstep
           obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj hstep)
           exact Or.inl rfl
-      · change isAssumedStepNode blake3PureWords witnessStAssumedAndOwned witnessAddr4 = true at his
-        rw [show isAssumedStepNode blake3PureWords witnessStAssumedAndOwned witnessAddr4 = false from rfl] at his
+      · change isAssumedStepNode b2m16PureAddr64 witnessStAssumedAndOwned witnessAddr4 = true at his
+        rw [show isAssumedStepNode b2m16PureAddr64 witnessStAssumedAndOwned witnessAddr4 = false from rfl] at his
         exact nomatch his
   have hDag : ExecDagClosed default default Env.empty execs := by
     intro i
@@ -15787,7 +15862,7 @@ theorem partitionMove1DAG_of_dagClosed_two_shard_witness
           dsimp only [execs, List.getElem_cons_zero] at hmem his
           have ha : addr = witnessAddr1 := by simpa [witnessStDefn] using hmem
           subst ha
-          rw [show isAssumedStepNode blake3PureWords witnessStDefn witnessAddr1 = false from rfl] at his
+          rw [show isAssumedStepNode b2m16PureAddr64 witnessStDefn witnessAddr1 = false from rfl] at his
           exact nomatch his
     | succ m =>
       cases m with
@@ -15848,7 +15923,7 @@ theorem partitionMove1DAG_of_dagClosed_two_shard_witness
         dsimp only [execs, List.getElem_cons_zero] at hmem his
         have ha : addr = witnessAddr1 := by simpa [witnessStDefn] using hmem
         subst ha
-        rw [show isAssumedStepNode blake3PureWords witnessStDefn witnessAddr1 = false from rfl] at his
+        rw [show isAssumedStepNode b2m16PureAddr64 witnessStDefn witnessAddr1 = false from rfl] at his
         exact nomatch his
     | succ m =>
       cases m with

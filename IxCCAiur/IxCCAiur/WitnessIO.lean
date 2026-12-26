@@ -2650,6 +2650,16 @@ def ixvmIoReadTagFn : Fn :=
     isInline := false
     body := ixvmReadTagBody }
 
+/-- `IxVMIO::read_tag64(channel: Field, key: [Field; 64]) -> Field`: queries `"ixvm.io.tag"`
+with a 64-byte `B2M16` address key (`ixvm.params.tagkey`) and enforces a self-contained
+`< 2^56` byte-decomposition range check via `"bytes_le"` and `UInt8::from_fields`/`UInt8::from_field`. -/
+def ixvmIoReadTag64Fn : Fn :=
+  { name := "read_tag64"
+    params := [("channel", .field), ("key", .array .field 64)]
+    result := .field
+    isInline := false
+    body := ixvmReadTagBody }
+
 private def ixvmStreamConsBody (elemTy : Lower.Ty) : Expr :=
   listConsE elemTy (callE "UInt8::from_field" [vE "b"]) (vE "tail")
 
@@ -2814,6 +2824,7 @@ def ixvmIOModule : Aiur.Modules.Program Nat :=
             ixvmIoReadInfoFn,
             ixvmIoReadInfoWordsFn,
             ixvmIoReadTagFn,
+            ixvmIoReadTag64Fn,
             ixvmIoReadTagWordsFn,
             ixvmIoStreamNilFn,
             ixvmIoStreamConsFn,
@@ -3503,6 +3514,8 @@ structure IxVMIOWorld (world : World F) : Prop where
       ["channel", "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7"] ixvmIoReadInfoWordsBodyF
   read_tag :
     WorldHasFn world "IxVMIO::read_tag" ["channel", "key"] ixvmIoReadTagBodyF
+  read_tag64 :
+    WorldHasFn world "IxVMIO::read_tag64" ["channel", "key"] ixvmIoReadTagBodyF
   read_tag_words :
     WorldHasFn world "IxVMIO::read_tag_words"
       ["channel", "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7"] ixvmIoReadTagWordsBodyF
@@ -3535,6 +3548,7 @@ def checkIxvmIOFunctions (s : Generic.Source F) : Bool :=
   checkFnBody s "IxVMIO::read_info_words"
     ["channel", "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7"] ixvmIoReadInfoWordsBodyF &&
   checkFnBody s "IxVMIO::read_tag" ["channel", "key"] ixvmIoReadTagBodyF &&
+  checkFnBody s "IxVMIO::read_tag64" ["channel", "key"] ixvmIoReadTagBodyF &&
   checkFnBody s "IxVMIO::read_tag_words"
     ["channel", "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7"] ixvmIoReadTagWordsBodyF &&
   checkFnBody s "IxVMIO::stream_nil" [] ixvmIoStreamNilBodyF &&
@@ -3551,7 +3565,7 @@ theorem ixvmIOWorld_of_check {s : Generic.Source F}
     (h : checkIxvmIOFunctions s = true) :
     IxVMIOWorld s.world := by
   simp only [checkIxvmIOFunctions, checkFnBody, Bool.and_eq_true, and_assoc] at h
-  obtain ⟨ht4, hc4, hc16, h1, h2, h3, h4, h4w, h5, h5w, h6, h7, h7b, h7d, h8, h9, h10⟩ := h
+  obtain ⟨ht4, hc4, hc16, h1, h2, h3, h4, h4w, h5, h5_64, h5w, h6, h7, h7b, h7d, h8, h9, h10⟩ := h
   exact {
     bytes := hb
     u8_to_field := htf
@@ -3564,6 +3578,7 @@ theorem ixvmIOWorld_of_check {s : Generic.Source F}
     read_info := worldHasFn_of_check s (by decide) h4
     read_info_words := worldHasFn_of_check s (by decide) h4w
     read_tag := worldHasFn_of_check s (by decide) h5
+    read_tag64 := worldHasFn_of_check s (by decide) h5_64
     read_tag_words := worldHasFn_of_check s (by decide) h5w
     stream_nil := worldHasFn_of_check s (by decide) h6
     stream_cons := worldHasFn_of_check s (by decide) h7
@@ -4181,15 +4196,17 @@ theorem ixvmIo_read_info_words_sound
   subst hh2
   exact ixvmIo_read_info_sound hix evRead
 
-/-- **Certified soundness of `IxVMIO::read_tag`**: regardless of untrusted `"ixvm.io.tag"`
-and `"bytes_le"` advice, any successful derivation leaves the heap unchanged and yields
-a canonical field element `< 2^56`. -/
-theorem ixvmIo_read_tag_sound
+/-- Shared soundness proof for `IxVMIO::read_tag` (`[Field; 32]`) and `IxVMIO::read_tag64`
+(`[Field; 64]`): regardless of untrusted `"ixvm.io.tag"` and `"bytes_le"` advice, any
+successful derivation leaves the heap unchanged and yields a canonical field element `< 2^56`. -/
+private theorem ixvmIo_read_tag_common_sound
     {world : World F} (hix : IxVMIOWorld world)
+    {fnName : String}
+    (hFn : WorldHasFn world fnName ["channel", "key"] ixvmIoReadTagBodyF)
     {ch key r : SourceValue F} {h h' : Heap F}
-    (ev : EvalFn world "IxVMIO::read_tag" [ch, key] h r h') :
+    (ev : EvalFn world fnName [ch, key] h r h') :
     h' = h ∧ ∃ n : Nat, n < 2 ^ 56 ∧ r = .field (n : F) := by
-  obtain ⟨_, body⟩ := evalFn_plain_inv hix.read_tag isPlainExpr_ixvmIoReadTagBodyF ev
+  obtain ⟨_, body⟩ := evalFn_plain_inv hFn isPlainExpr_ixvmIoReadTagBodyF ev
   simp only [ixvmIoReadTagBodyF, ixvmReadTagBody, letE, seqE, callE, vE, litE, addE,
     Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map, Nat.cast_zero] at body
   obtain ⟨vTag, h1, evTagH, body1⟩ := evalExpr_let_bind_inv body
@@ -4279,6 +4296,26 @@ theorem ixvmIo_read_tag_sound
   rw [← hlRet, hlTag]
   push_cast
   rfl
+
+/-- **Certified soundness of `IxVMIO::read_tag`**: regardless of untrusted `"ixvm.io.tag"`
+and `"bytes_le"` advice, any successful derivation leaves the heap unchanged and yields
+a canonical field element `< 2^56`. -/
+theorem ixvmIo_read_tag_sound
+    {world : World F} (hix : IxVMIOWorld world)
+    {ch key r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "IxVMIO::read_tag" [ch, key] h r h') :
+    h' = h ∧ ∃ n : Nat, n < 2 ^ 56 ∧ r = .field (n : F) :=
+  ixvmIo_read_tag_common_sound hix hix.read_tag ev
+
+/-- **Certified soundness of `IxVMIO::read_tag64`**: regardless of untrusted `"ixvm.io.tag"`
+(64-byte `B2M16` key) and `"bytes_le"` advice, any successful derivation leaves the heap
+unchanged and yields a canonical field element `< 2^56`. -/
+theorem ixvmIo_read_tag64_sound
+    {world : World F} (hix : IxVMIOWorld world)
+    {ch key r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "IxVMIO::read_tag64" [ch, key] h r h') :
+    h' = h ∧ ∃ n : Nat, n < 2 ^ 56 ∧ r = .field (n : F) :=
+  ixvmIo_read_tag_common_sound hix hix.read_tag64 ev
 
 /-- **Certified soundness of `IxVMIO::read_tag_words`**: unpacks 8 LE u32 words via
 `"bytes_le"` and delegates to `IxVMIO::read_tag`, leaving the heap unchanged and returning

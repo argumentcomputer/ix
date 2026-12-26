@@ -153,16 +153,16 @@ inductive WMutConst where
   | recr (r : WRec)
   deriving BEq, DecidableEq, Repr, Inhabited
 
-/-- First-order Ixon v5 constant-info payload (flat 8-word `DigestWords` projection owners). -/
+/-- First-order Ixon v5 constant-info payload (64-byte `Addr64` projection owners). -/
 inductive WConstInfo where
   | defn (d : WDef)
   | recr (r : WRec)
   | axio (a : WAxiom)
   | quot (q : WQuot)
-  | cPrj (idx cidx : Nat) (block : DigestWords)
-  | rPrj (idx : Nat) (block : DigestWords)
-  | iPrj (idx : Nat) (block : DigestWords)
-  | dPrj (idx : Nat) (block : DigestWords)
+  | cPrj (idx cidx : Nat) (block : Addr64)
+  | rPrj (idx : Nat) (block : Addr64)
+  | iPrj (idx : Nat) (block : Addr64)
+  | dPrj (idx : Nat) (block : Addr64)
   | muts (members : List WMutConst)
   deriving BEq, DecidableEq, Repr, Inhabited
 
@@ -183,11 +183,11 @@ structure WBinderBlock where
   nodes : List WBinderNode
   deriving BEq, DecidableEq, Repr, Inhabited
 
-/-- First-order Ixon v5 top-level constant record (flat 8-word `DigestWords` refs). -/
+/-- First-order Ixon v5 top-level constant record (64-byte `Addr64` refs). -/
 structure WConstant where
   info : WConstInfo
   sharing : List WExpr
-  refs : List DigestWords
+  refs : List Addr64
   univs : List WUniv
   binders : List WBinderBlock
   deriving BEq, DecidableEq, Repr, Inhabited
@@ -225,24 +225,20 @@ def splitRadix6Fast (w : Nat) : SplitRadix6 :=
     d5 := quadOfCrumb c1.c1,
     hi := 0 }
 
-/-- Boxed 2-constructor radix key handle (`TypedRep.dataIsPtr = true` → 1-word `&D` pointer
-across recursive trie insert calls instead of 15 unboxed words for `DigestWords` + `SplitRadix6`).
-Because `DigestWords` has width `8 > thresh(2) = 4`, `dataFieldNeedsPtr = true`, so the cell is
-`[tag, &DigestWords, c0, c1, c2, c3, c4, c5]` = 8 words (reusing `<ROM:8>`), and storing the raw
-`0..3` crumb `Nat`s keeps `mkRadixKey` completely branch-free (zero lifted join points). -/
+/-- Boxed 2-constructor radix key handle for 64-byte `Addr64` keys (`k.lo.w0` low 12 bits). -/
 inductive RadixKey where
-  | mk (k : DigestWords) (c0 c1 c2 c3 c4 c5 : Nat)
+  | mk (k : Addr64) (c0 c1 c2 c3 c4 c5 : Nat)
   | dummy
   deriving BEq, DecidableEq, Repr, Inhabited
 
-/-- Pre-split the low 12 bits of `k.w0` into 6 base-4 crumb digits inside a 1-word boxed `RadixKey`. -/
-def mkRadixKey (k : DigestWords) : RadixKey :=
-  let b0 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)
-  let b1 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat (Nat.div k.w0 256))
+/-- Pre-split the low 12 bits of `k.lo.w0` into 6 base-4 crumb digits inside a 1-word boxed `RadixKey`. -/
+def mkRadixKey (k : Addr64) : RadixKey :=
+  let b0 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.lo.w0)
+  let b1 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat (Nat.div k.lo.w0 256))
   .mk k b0.c0 b0.c1 b0.c2 b0.c3 b1.c0 b1.c1
 
 /-- Extract the `Quad` digit at countdown step `rem'` (`5 → c0`, `4 → c1`, ..., `0 → c5`),
-without dereferencing the boxed `&DigestWords` pointer. -/
+without dereferencing the boxed `&Addr64` pointer. -/
 def radixKeyQuadAtRem (rk : RadixKey) (rem' : Nat) : Quad :=
   match rk with
   | .mk _ c0 c1 c2 c3 c4 c5 =>
@@ -256,33 +252,33 @@ def radixKeyQuadAtRem (rk : RadixKey) (rem' : Nat) : Quad :=
     quadOfCrumb c
   | .dummy => .q0
 
-/-- Collision bucket for `AddrNatTrie` (rare 12-bit `w0` collisions, verified via `digestWordsEq`). -/
+/-- Collision bucket for `AddrNatTrie` (rare 12-bit `lo.w0` collisions, verified via full 64-byte `addr64Eq`). -/
 inductive AddrNatBucket where
   | nil
-  | cons (key : DigestWords) (val : Nat) (rest : AddrNatBucket)
+  | cons (key : Addr64) (val : Nat) (rest : AddrNatBucket)
   deriving BEq, DecidableEq, Repr, Inhabited
 
-/-- Path-compressed 4-way radix trie mapping `DigestWords → Nat` (`0` = absent, `v > 0` = present;
-4,096 buckets on `w0` low 12 bits + exact collision bucket). Serves as both `AddrSet` (`v = 1`)
-and `RoleTable` reverse map (`v = roleIdx + 1`) with zero `Option` allocations. -/
+/-- Path-compressed 4-way radix trie mapping `Addr64 → Nat` (`0` = absent, `v > 0` = present;
+4,096 buckets on `lo.w0` low 12 bits + exact 64-byte collision bucket). Serves as both `AddrSet`
+(`v = 1`) and `RoleTable` reverse map (`v = roleIdx + 1`) with zero `Option` allocations. -/
 inductive AddrNatTrie where
   | empty
-  | leaf (key : DigestWords) (val : Nat)
+  | leaf (key : Addr64) (val : Nat)
   | branch (c0 c1 c2 c3 : AddrNatTrie)
   | bucket (entries : AddrNatBucket)
   deriving BEq, DecidableEq, Repr, Inhabited
 
-def addrNatBucketLookup (k : DigestWords) : AddrNatBucket → Nat
+def addrNatBucketLookup (k : Addr64) : AddrNatBucket → Nat
   | .nil => 0
   | .cons ek ev rest =>
-    match digestWordsEq ek k with
+    match addr64Eq ek k with
     | true => ev
     | false => addrNatBucketLookup k rest
 
-def addrNatBucketInsert (k : DigestWords) (v : Nat) : AddrNatBucket → AddrNatBucket
+def addrNatBucketInsert (k : Addr64) (v : Nat) : AddrNatBucket → AddrNatBucket
   | .nil => .cons k v .nil
   | .cons ek ev rest =>
-    match digestWordsEq ek k with
+    match addr64Eq ek k with
     | true => .cons ek v rest
     | false => .cons ek ev (addrNatBucketInsert k v rest)
 
@@ -307,21 +303,21 @@ def addrNatLookupAux (w0 : Nat) (t : AddrNatTrie) : AddrNatTrie :=
     addrNatPick c1.c1 (addrNatPick c1.c0 t4)
   | _ => t4
 
-/-- Leaf/bucket terminal check for `addrNatLookup` (outlined so `addrNatLookup` has one `digestWordsEq`). -/
-def addrNatLookupLeaf (t : AddrNatTrie) (k : DigestWords) : Nat :=
+/-- Leaf/bucket terminal check for `addrNatLookup` (outlined so `addrNatLookup` has one `addr64Eq`). -/
+def addrNatLookupLeaf (t : AddrNatTrie) (k : Addr64) : Nat :=
   match t with
   | .empty => 0
   | .leaf ek ev =>
-    match digestWordsEq ek k with
+    match addr64Eq ek k with
     | true => ev
     | false => 0
   | .bucket es => addrNatBucketLookup k es
   | .branch .. => 0
 
-def addrNatLookup (t : AddrNatTrie) (k : DigestWords) : Nat :=
+def addrNatLookup (t : AddrNatTrie) (k : Addr64) : Nat :=
   match t with
   | .empty => 0
-  | .branch .. => addrNatLookupLeaf (addrNatLookupAux k.w0 t) k
+  | .branch .. => addrNatLookupLeaf (addrNatLookupAux k.lo.w0 t) k
   | _ => addrNatLookupLeaf t k
 
 /-- Split two distinct leaves along remaining countdown `rem` (`≤ 6`) using boxed `RadixKey`s. -/
@@ -364,7 +360,7 @@ def addrNatSplitLeaf (rk erk : RadixKey) (v ev : Nat) (leafNew leafOld : AddrNat
       | .q3 => .branch .empty .empty .empty (addrNatSplitLeaf rk erk v ev leafNew leafOld rem)
 
 /-- Terminal `.empty`/`.leaf`/`.bucket`/`rem = 0` handler outlined out of `addrNatInsertAux`
-so the hot `.branch` descent stays `4` input words wide with zero `DigestWords` columns. -/
+so the hot `.branch` descent stays `4` input words wide with zero `Addr64` columns. -/
 def addrNatInsertLeaf (rk : RadixKey) (v : Nat) : Nat → AddrNatTrie → AddrNatTrie
   | 0, t =>
     match rk with
@@ -372,7 +368,7 @@ def addrNatInsertLeaf (rk : RadixKey) (v : Nat) : Nat → AddrNatTrie → AddrNa
       match t with
       | .empty => .leaf k v
       | .leaf ek ev =>
-        match digestWordsEq ek k with
+        match addr64Eq ek k with
         | true => .leaf ek v
         | false => .bucket (.cons k v (.cons ek ev .nil))
       | .bucket es => .bucket (addrNatBucketInsert k v es)
@@ -384,7 +380,7 @@ def addrNatInsertLeaf (rk : RadixKey) (v : Nat) : Nat → AddrNatTrie → AddrNa
       match t with
       | .empty => .leaf k v
       | .leaf ek ev =>
-        match digestWordsEq ek k with
+        match addr64Eq ek k with
         | true => .leaf ek v
         | false => addrNatSplitLeaf rk (mkRadixKey ek) v ev (.leaf k v) t (rem + 1)
       | .bucket es => .bucket (addrNatBucketInsert k v es)
@@ -403,49 +399,49 @@ def addrNatInsertAux (rk : RadixKey) (v : Nat) : Nat → AddrNatTrie → AddrNat
       | .q3 => .branch c0 c1 c2 (addrNatInsertAux rk v rem c3)
     | _ => addrNatInsertLeaf rk v (rem + 1) t
 
-def addrNatInsert (t : AddrNatTrie) (k : DigestWords) (v : Nat) : AddrNatTrie :=
+def addrNatInsert (t : AddrNatTrie) (k : Addr64) (v : Nat) : AddrNatTrie :=
   match t with
   | .empty => .leaf k v
   | .leaf .. | .branch .. | .bucket .. => addrNatInsertAux (mkRadixKey k) v 6 t
 
 /-- Membership check using `AddrNatTrie` as an address set (`0` = absent, `> 0` = present). -/
-def addrSetContains (t : AddrNatTrie) (k : DigestWords) : Bool :=
+def addrSetContains (t : AddrNatTrie) (k : Addr64) : Bool :=
   !Nat.beq (addrNatLookup t k) 0
 
 /-- Insert `k` into an `AddrNatTrie`-backed address set. -/
-def addrSetInsert (t : AddrNatTrie) (k : DigestWords) : AddrNatTrie :=
+def addrSetInsert (t : AddrNatTrie) (k : Addr64) : AddrNatTrie :=
   addrNatInsert t k 1
 
-/-- Build an `AddrNatTrie` address set from a `DigestWordsList`. -/
-def addrSetOfDigestWordsList (acc : AddrNatTrie) : DigestWordsList → AddrNatTrie
+/-- Build an `AddrNatTrie` address set from an `Addr64List`. -/
+def addrSetOfAddr64List (acc : AddrNatTrie) : Addr64List → AddrNatTrie
   | .nil => acc
-  | .cons h t => addrSetOfDigestWordsList (addrSetInsert acc h) t
+  | .cons h t => addrSetOfAddr64List (addrSetInsert acc h) t
 
-/-- Collision bucket for `BlobTrie` (`DigestWords → ByteList`). -/
+/-- Collision bucket for `BlobTrie` (`Addr64 → ByteList`). -/
 inductive BlobBucket where
   | nil
-  | cons (key : DigestWords) (val : ByteList) (rest : BlobBucket)
+  | cons (key : Addr64) (val : ByteList) (rest : BlobBucket)
   deriving BEq, DecidableEq, Repr, Inhabited
 
-/-- Path-compressed 4-way radix trie mapping literal blob `DigestWords → ByteList`. -/
+/-- Path-compressed 4-way radix trie mapping literal blob `Addr64 → ByteList`. -/
 inductive BlobTrie where
   | empty
-  | leaf (key : DigestWords) (val : ByteList)
+  | leaf (key : Addr64) (val : ByteList)
   | branch (c0 c1 c2 c3 : BlobTrie)
   | bucket (entries : BlobBucket)
   deriving BEq, DecidableEq, Repr, Inhabited
 
-def blobBucketLookup (k : DigestWords) : BlobBucket → Option ByteList
+def blobBucketLookup (k : Addr64) : BlobBucket → Option ByteList
   | .nil => none
   | .cons ek ev rest =>
-    match digestWordsEq ek k with
+    match addr64Eq ek k with
     | true => some ev
     | false => blobBucketLookup k rest
 
-def blobBucketInsert (k : DigestWords) (v : ByteList) : BlobBucket → BlobBucket
+def blobBucketInsert (k : Addr64) (v : ByteList) : BlobBucket → BlobBucket
   | .nil => .cons k v .nil
   | .cons ek ev rest =>
-    match digestWordsEq ek k with
+    match addr64Eq ek k with
     | true => .cons ek v rest
     | false => .cons ek ev (blobBucketInsert k v rest)
 
@@ -470,20 +466,20 @@ def blobTrieLookupAux (w0 : Nat) (t : BlobTrie) : BlobTrie :=
   | _ => t4
 
 /-- Leaf/bucket terminal check for `blobTrieLookup`. -/
-def blobTrieLookupLeaf (t : BlobTrie) (k : DigestWords) : Option ByteList :=
+def blobTrieLookupLeaf (t : BlobTrie) (k : Addr64) : Option ByteList :=
   match t with
   | .empty => none
   | .leaf ek ev =>
-    match digestWordsEq ek k with
+    match addr64Eq ek k with
     | true => some ev
     | false => none
   | .bucket es => blobBucketLookup k es
   | .branch .. => none
 
-def blobTrieLookup (t : BlobTrie) (k : DigestWords) : Option ByteList :=
+def blobTrieLookup (t : BlobTrie) (k : Addr64) : Option ByteList :=
   match t with
   | .empty => none
-  | .branch .. => blobTrieLookupLeaf (blobTrieLookupAux k.w0 t) k
+  | .branch .. => blobTrieLookupLeaf (blobTrieLookupAux k.lo.w0 t) k
   | _ => blobTrieLookupLeaf t k
 
 /-- Split two distinct `BlobTrie` leaves along remaining countdown `rem` (`≤ 6`). -/
@@ -533,7 +529,7 @@ def blobTrieInsertLeaf (rk : RadixKey) (v : ByteList) : Nat → BlobTrie → Blo
       match t with
       | .empty => .leaf k v
       | .leaf ek ev =>
-        match digestWordsEq ek k with
+        match addr64Eq ek k with
         | true => .leaf ek v
         | false => .bucket (.cons k v (.cons ek ev .nil))
       | .bucket es => .bucket (blobBucketInsert k v es)
@@ -545,7 +541,7 @@ def blobTrieInsertLeaf (rk : RadixKey) (v : ByteList) : Nat → BlobTrie → Blo
       match t with
       | .empty => .leaf k v
       | .leaf ek ev =>
-        match digestWordsEq ek k with
+        match addr64Eq ek k with
         | true => .leaf ek v
         | false => blobTrieSplitLeaf rk (mkRadixKey ek) v ev (.leaf k v) t (rem + 1)
       | .bucket es => .bucket (blobBucketInsert k v es)
@@ -564,10 +560,307 @@ def blobTrieInsertAux (rk : RadixKey) (v : ByteList) : Nat → BlobTrie → Blob
       | .q3 => .branch c0 c1 c2 (blobTrieInsertAux rk v rem c3)
     | _ => blobTrieInsertLeaf rk v (rem + 1) t
 
-def blobTrieInsert (t : BlobTrie) (k : DigestWords) (v : ByteList) : BlobTrie :=
+def blobTrieInsert (t : BlobTrie) (k : Addr64) (v : ByteList) : BlobTrie :=
   match t with
   | .empty => .leaf k v
   | .leaf .. | .branch .. | .bucket .. => blobTrieInsertAux (mkRadixKey k) v 6 t
+
+/-- Boxed radix key handle for 8-word `DigestWords` (`VerifyParams` `B2M16[..32]` keys). -/
+inductive KeyRadixKey where
+  | mk (k : DigestWords) (c0 c1 c2 c3 c4 c5 : Nat)
+  | dummy
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+def mkKeyRadixKey (k : DigestWords) : KeyRadixKey :=
+  let b0 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat k.w0)
+  let b1 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat (Nat.div k.w0 256))
+  .mk k b0.c0 b0.c1 b0.c2 b0.c3 b1.c0 b1.c1
+
+def keyRadixQuadAtRem (rk : KeyRadixKey) (rem' : Nat) : Quad :=
+  match rk with
+  | .mk _ c0 c1 c2 c3 c4 c5 =>
+    let c := match rem' with
+      | 5 => c0 | 4 => c1 | 3 => c2 | 2 => c3 | 1 => c4 | _ => c5
+    quadOfCrumb c
+  | .dummy => .q0
+
+/-- Collision bucket for `KeyNatTrie` (`DigestWords → Nat` for `Store.hints`). -/
+inductive KeyNatBucket where
+  | nil
+  | cons (key : DigestWords) (val : Nat) (rest : KeyNatBucket)
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Path-compressed 4-way radix trie mapping `DigestWords → Nat` (`Store.hints`). -/
+inductive KeyNatTrie where
+  | empty
+  | leaf (key : DigestWords) (val : Nat)
+  | branch (c0 c1 c2 c3 : KeyNatTrie)
+  | bucket (entries : KeyNatBucket)
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+def keyNatBucketLookup (k : DigestWords) : KeyNatBucket → Nat
+  | .nil => 0
+  | .cons ek ev rest =>
+    match digestWordsEq ek k with
+    | true => ev
+    | false => keyNatBucketLookup k rest
+
+def keyNatBucketInsert (k : DigestWords) (v : Nat) : KeyNatBucket → KeyNatBucket
+  | .nil => .cons k v .nil
+  | .cons ek ev rest =>
+    match digestWordsEq ek k with
+    | true => .cons ek v rest
+    | false => .cons ek ev (keyNatBucketInsert k v rest)
+
+def keyNatPick (c : Nat) : KeyNatTrie → KeyNatTrie
+  | .branch c0 c1 c2 c3 =>
+    match c with | 0 => c0 | 1 => c1 | 2 => c2 | _ => c3
+  | t => t
+
+def keyNatLookupAux (w0 : Nat) (t : KeyNatTrie) : KeyNatTrie :=
+  let c0 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat w0)
+  let t4 := keyNatPick c0.c3 (keyNatPick c0.c2 (keyNatPick c0.c1 (keyNatPick c0.c0 t)))
+  match t4 with
+  | .branch .. =>
+    let c1 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat (Nat.div w0 256))
+    keyNatPick c1.c1 (keyNatPick c1.c0 t4)
+  | _ => t4
+
+def keyNatLookupLeaf (t : KeyNatTrie) (k : DigestWords) : Nat :=
+  match t with
+  | .empty => 0
+  | .leaf ek ev =>
+    match digestWordsEq ek k with
+    | true => ev
+    | false => 0
+  | .bucket es => keyNatBucketLookup k es
+  | .branch .. => 0
+
+def keyNatLookup (t : KeyNatTrie) (k : DigestWords) : Nat :=
+  match t with
+  | .empty => 0
+  | .branch .. => keyNatLookupLeaf (keyNatLookupAux k.w0 t) k
+  | _ => keyNatLookupLeaf t k
+
+def keyNatSplitLeaf (rk erk : KeyRadixKey) (v ev : Nat) (leafNew leafOld : KeyNatTrie) :
+    Nat → KeyNatTrie
+  | 0 =>
+    match rk with
+    | .mk k .. =>
+      match erk with
+      | .mk ek .. => .bucket (.cons k v (.cons ek ev .nil))
+      | .dummy => leafNew
+    | .dummy => leafOld
+  | rem + 1 =>
+    let q := keyRadixQuadAtRem rk rem
+    let eq := keyRadixQuadAtRem erk rem
+    match q with
+    | .q0 =>
+      match eq with
+      | .q0 => .branch (keyNatSplitLeaf rk erk v ev leafNew leafOld rem) .empty .empty .empty
+      | .q1 => .branch leafNew leafOld .empty .empty
+      | .q2 => .branch leafNew .empty leafOld .empty
+      | .q3 => .branch leafNew .empty .empty leafOld
+    | .q1 =>
+      match eq with
+      | .q0 => .branch leafOld leafNew .empty .empty
+      | .q1 => .branch .empty (keyNatSplitLeaf rk erk v ev leafNew leafOld rem) .empty .empty
+      | .q2 => .branch .empty leafNew leafOld .empty
+      | .q3 => .branch .empty leafNew .empty leafOld
+    | .q2 =>
+      match eq with
+      | .q0 => .branch leafOld .empty leafNew .empty
+      | .q1 => .branch .empty leafOld leafNew .empty
+      | .q2 => .branch .empty .empty (keyNatSplitLeaf rk erk v ev leafNew leafOld rem) .empty
+      | .q3 => .branch .empty .empty leafNew leafOld
+    | .q3 =>
+      match eq with
+      | .q0 => .branch leafOld .empty .empty leafNew
+      | .q1 => .branch .empty leafOld .empty leafNew
+      | .q2 => .branch .empty .empty leafOld leafNew
+      | .q3 => .branch .empty .empty .empty (keyNatSplitLeaf rk erk v ev leafNew leafOld rem)
+
+def keyNatInsertLeaf (rk : KeyRadixKey) (v : Nat) : Nat → KeyNatTrie → KeyNatTrie
+  | 0, t =>
+    match rk with
+    | .mk k .. =>
+      match t with
+      | .empty => .leaf k v
+      | .leaf ek ev =>
+        match digestWordsEq ek k with
+        | true => .leaf ek v
+        | false => .bucket (.cons k v (.cons ek ev .nil))
+      | .bucket es => .bucket (keyNatBucketInsert k v es)
+      | .branch .. => t
+    | .dummy => t
+  | rem + 1, t =>
+    match rk with
+    | .mk k .. =>
+      match t with
+      | .empty => .leaf k v
+      | .leaf ek ev =>
+        match digestWordsEq ek k with
+        | true => .leaf ek v
+        | false => keyNatSplitLeaf rk (mkKeyRadixKey ek) v ev (.leaf k v) t (rem + 1)
+      | .bucket es => .bucket (keyNatBucketInsert k v es)
+      | .branch .. => t
+    | .dummy => t
+
+def keyNatInsertAux (rk : KeyRadixKey) (v : Nat) : Nat → KeyNatTrie → KeyNatTrie
+  | 0, t => keyNatInsertLeaf rk v 0 t
+  | rem + 1, t =>
+    match t with
+    | .branch c0 c1 c2 c3 =>
+      match keyRadixQuadAtRem rk rem with
+      | .q0 => .branch (keyNatInsertAux rk v rem c0) c1 c2 c3
+      | .q1 => .branch c0 (keyNatInsertAux rk v rem c1) c2 c3
+      | .q2 => .branch c0 c1 (keyNatInsertAux rk v rem c2) c3
+      | .q3 => .branch c0 c1 c2 (keyNatInsertAux rk v rem c3)
+    | _ => keyNatInsertLeaf rk v (rem + 1) t
+
+def keyNatInsert (t : KeyNatTrie) (k : DigestWords) (v : Nat) : KeyNatTrie :=
+  match t with
+  | .empty => .leaf k v
+  | .leaf .. | .branch .. | .bucket .. => keyNatInsertAux (mkKeyRadixKey k) v 6 t
+
+/-- Collision bucket for `KeyBlobTrie` (`DigestWords → ByteList` for `Store` tables). -/
+inductive KeyBlobBucket where
+  | nil
+  | cons (key : DigestWords) (val : ByteList) (rest : KeyBlobBucket)
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Path-compressed 4-way radix trie mapping `DigestWords → ByteList` (`VerifyParams` `Store` tables). -/
+inductive KeyBlobTrie where
+  | empty
+  | leaf (key : DigestWords) (val : ByteList)
+  | branch (c0 c1 c2 c3 : KeyBlobTrie)
+  | bucket (entries : KeyBlobBucket)
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+def keyBlobBucketLookup (k : DigestWords) : KeyBlobBucket → Option ByteList
+  | .nil => none
+  | .cons ek ev rest =>
+    match digestWordsEq ek k with
+    | true => some ev
+    | false => keyBlobBucketLookup k rest
+
+def keyBlobBucketInsert (k : DigestWords) (v : ByteList) : KeyBlobBucket → KeyBlobBucket
+  | .nil => .cons k v .nil
+  | .cons ek ev rest =>
+    match digestWordsEq ek k with
+    | true => .cons ek v rest
+    | false => .cons ek ev (keyBlobBucketInsert k v rest)
+
+def keyBlobTriePick (c : Nat) : KeyBlobTrie → KeyBlobTrie
+  | .branch c0 c1 c2 c3 =>
+    match c with | 0 => c0 | 1 => c1 | 2 => c2 | _ => c3
+  | t => t
+
+def keyBlobTrieLookupAux (w0 : Nat) (t : KeyBlobTrie) : KeyBlobTrie :=
+  let c0 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat w0)
+  let t4 := keyBlobTriePick c0.c3 (keyBlobTriePick c0.c2 (keyBlobTriePick c0.c1 (keyBlobTriePick c0.c0 t)))
+  match t4 with
+  | .branch .. =>
+    let c1 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat (Nat.div w0 256))
+    keyBlobTriePick c1.c1 (keyBlobTriePick c1.c0 t4)
+  | _ => t4
+
+def keyBlobTrieLookupLeaf (t : KeyBlobTrie) (k : DigestWords) : Option ByteList :=
+  match t with
+  | .empty => none
+  | .leaf ek ev =>
+    match digestWordsEq ek k with
+    | true => some ev
+    | false => none
+  | .bucket es => keyBlobBucketLookup k es
+  | .branch .. => none
+
+def keyBlobTrieLookup (t : KeyBlobTrie) (k : DigestWords) : Option ByteList :=
+  match t with
+  | .empty => none
+  | .branch .. => keyBlobTrieLookupLeaf (keyBlobTrieLookupAux k.w0 t) k
+  | _ => keyBlobTrieLookupLeaf t k
+
+def keyBlobTrieSplitLeaf (rk erk : KeyRadixKey) (v ev : ByteList) (leafNew leafOld : KeyBlobTrie) :
+    Nat → KeyBlobTrie
+  | 0 =>
+    match rk with
+    | .mk k .. =>
+      match erk with
+      | .mk ek .. => .bucket (.cons k v (.cons ek ev .nil))
+      | .dummy => leafNew
+    | .dummy => leafOld
+  | rem + 1 =>
+    let q := keyRadixQuadAtRem rk rem
+    let eq := keyRadixQuadAtRem erk rem
+    match q with
+    | .q0 =>
+      match eq with
+      | .q0 => .branch (keyBlobTrieSplitLeaf rk erk v ev leafNew leafOld rem) .empty .empty .empty
+      | .q1 => .branch leafNew leafOld .empty .empty
+      | .q2 => .branch leafNew .empty leafOld .empty
+      | .q3 => .branch leafNew .empty .empty leafOld
+    | .q1 =>
+      match eq with
+      | .q0 => .branch leafOld leafNew .empty .empty
+      | .q1 => .branch .empty (keyBlobTrieSplitLeaf rk erk v ev leafNew leafOld rem) .empty .empty
+      | .q2 => .branch .empty leafNew leafOld .empty
+      | .q3 => .branch .empty leafNew .empty leafOld
+    | .q2 =>
+      match eq with
+      | .q0 => .branch leafOld .empty leafNew .empty
+      | .q1 => .branch .empty leafOld leafNew .empty
+      | .q2 => .branch .empty .empty (keyBlobTrieSplitLeaf rk erk v ev leafNew leafOld rem) .empty
+      | .q3 => .branch .empty .empty leafNew leafOld
+    | .q3 =>
+      match eq with
+      | .q0 => .branch leafOld .empty .empty leafNew
+      | .q1 => .branch .empty leafOld .empty leafNew
+      | .q2 => .branch .empty .empty leafOld leafNew
+      | .q3 => .branch .empty .empty .empty (keyBlobTrieSplitLeaf rk erk v ev leafNew leafOld rem)
+
+def keyBlobTrieInsertLeaf (rk : KeyRadixKey) (v : ByteList) : Nat → KeyBlobTrie → KeyBlobTrie
+  | 0, t =>
+    match rk with
+    | .mk k .. =>
+      match t with
+      | .empty => .leaf k v
+      | .leaf ek ev =>
+        match digestWordsEq ek k with
+        | true => .leaf ek v
+        | false => .bucket (.cons k v (.cons ek ev .nil))
+      | .bucket es => .bucket (keyBlobBucketInsert k v es)
+      | .branch .. => t
+    | .dummy => t
+  | rem + 1, t =>
+    match rk with
+    | .mk k .. =>
+      match t with
+      | .empty => .leaf k v
+      | .leaf ek ev =>
+        match digestWordsEq ek k with
+        | true => .leaf ek v
+        | false => keyBlobTrieSplitLeaf rk (mkKeyRadixKey ek) v ev (.leaf k v) t (rem + 1)
+      | .bucket es => .bucket (keyBlobBucketInsert k v es)
+      | .branch .. => t
+    | .dummy => t
+
+def keyBlobTrieInsertAux (rk : KeyRadixKey) (v : ByteList) : Nat → KeyBlobTrie → KeyBlobTrie
+  | 0, t => keyBlobTrieInsertLeaf rk v 0 t
+  | rem + 1, t =>
+    match t with
+    | .branch c0 c1 c2 c3 =>
+      match keyRadixQuadAtRem rk rem with
+      | .q0 => .branch (keyBlobTrieInsertAux rk v rem c0) c1 c2 c3
+      | .q1 => .branch c0 (keyBlobTrieInsertAux rk v rem c1) c2 c3
+      | .q2 => .branch c0 c1 (keyBlobTrieInsertAux rk v rem c2) c3
+      | .q3 => .branch c0 c1 c2 (keyBlobTrieInsertAux rk v rem c3)
+    | _ => keyBlobTrieInsertLeaf rk v (rem + 1) t
+
+def keyBlobTrieInsert (t : KeyBlobTrie) (k : DigestWords) (v : ByteList) : KeyBlobTrie :=
+  match t with
+  | .empty => .leaf k v
+  | .leaf .. | .branch .. | .bucket .. => keyBlobTrieInsertAux (mkKeyRadixKey k) v 6 t
 
 /-- 4-way radix index set `Nat → Bool` (`O(log_4 N)` via Tier-2 `splitQuad`). -/
 inductive IdxBoolTree where
@@ -616,16 +909,14 @@ def idxBoolInsertFuel : Nat → IdxBoolTree → Nat → IdxBoolTree
 def idxBoolInsert (t : IdxBoolTree) (idx : Nat) : IdxBoolTree :=
   idxBoolInsertFuel 17 t idx
 
-/-- 4-slot block of `Option DigestWords` boxed behind 1 pointer word (`4` pointers on heap),
-shrinking `IdxDigestTree.node` from 14 → 6 words, cutting `buildIdxDigestTree` inserts by 4×,
-and enabling 2-arg global memoization on `(tree, idx / 4)` across 4 consecutive indices. -/
+/-- 4-slot block of `Option Addr64` boxed behind 1 pointer word (`4` pointers on heap). -/
 inductive Digest4 where
-  | mk (v0 v1 v2 v3 : Option DigestWords)
+  | mk (v0 v1 v2 v3 : Option Addr64)
   deriving BEq, DecidableEq, Repr, Inhabited
 
 def emptyDigest4 : Digest4 := .mk none none none none
 
-def digest4Get (b : Digest4) (r : Quad) : Option DigestWords :=
+def digest4Get (b : Digest4) (r : Quad) : Option Addr64 :=
   match b with
   | .mk v0 v1 v2 v3 =>
     match r with
@@ -634,7 +925,7 @@ def digest4Get (b : Digest4) (r : Quad) : Option DigestWords :=
     | .q2 => v2
     | .q3 => v3
 
-def digest4Set (b : Digest4) (r : Quad) (v : DigestWords) : Digest4 :=
+def digest4Set (b : Digest4) (r : Quad) (v : Addr64) : Digest4 :=
   match b with
   | .mk v0 v1 v2 v3 =>
     match r with
@@ -643,7 +934,7 @@ def digest4Set (b : Digest4) (r : Quad) (v : DigestWords) : Digest4 :=
     | .q2 => .mk v0 v1 (some v) v3
     | .q3 => .mk v0 v1 v2 (some v)
 
-/-- 4-way radix 4-slot block index map `Nat → DigestWords` (`O(log_4 (N/4))` via `splitQuad`). -/
+/-- 4-way radix 4-slot block index map `Nat → Addr64` (`O(log_4 (N/4))` via `splitQuad`). -/
 inductive IdxDigestTree where
   | empty
   | node (vals : Digest4) (c0 c1 c2 c3 : IdxDigestTree)
@@ -662,7 +953,7 @@ def idxDigestBlockLookup : IdxDigestTree → Nat → Digest4
       | .q2 => idxDigestBlockLookup c2 sp.q
       | .q3 => idxDigestBlockLookup c3 sp.q
 
-def idxDigestLookup (t : IdxDigestTree) (idx : Nat) : Option DigestWords :=
+def idxDigestLookup (t : IdxDigestTree) (idx : Nat) : Option Addr64 :=
   let sp := splitQuad idx
   digest4Get (idxDigestBlockLookup t sp.q) sp.r
 
@@ -691,11 +982,11 @@ def idxDigestBlockInsertFuel : Nat → IdxDigestTree → Nat → Digest4 → Idx
         | .q2 => .node ev c0 c1 (idxDigestBlockInsertFuel fuel c2 sp.q b) c3
         | .q3 => .node ev c0 c1 c2 (idxDigestBlockInsertFuel fuel c3 sp.q b)
 
-def idxDigestInsert (t : IdxDigestTree) (idx : Nat) (v : DigestWords) : IdxDigestTree :=
+def idxDigestInsert (t : IdxDigestTree) (idx : Nat) (v : Addr64) : IdxDigestTree :=
   let sp := splitQuad idx
   idxDigestBlockInsertFuel 17 t sp.q (digest4Set (idxDigestBlockLookup t sp.q) sp.r v)
 
-def buildIdxDigestTreeAux (q : Nat) (acc : IdxDigestTree) : List DigestWords → IdxDigestTree
+def buildIdxDigestTreeAux (q : Nat) (acc : IdxDigestTree) : List Addr64 → IdxDigestTree
   | [] => acc
   | [d0] => idxDigestBlockInsertFuel 17 acc q (.mk (some d0) none none none)
   | [d0, d1] => idxDigestBlockInsertFuel 17 acc q (.mk (some d0) (some d1) none none)
@@ -704,7 +995,7 @@ def buildIdxDigestTreeAux (q : Nat) (acc : IdxDigestTree) : List DigestWords →
     buildIdxDigestTreeAux (Nat.succ q)
       (idxDigestBlockInsertFuel 17 acc q (.mk (some d0) (some d1) (some d2) (some d3))) rest
 
-def buildIdxDigestTree (ds : List DigestWords) : IdxDigestTree :=
+def buildIdxDigestTree (ds : List Addr64) : IdxDigestTree :=
   buildIdxDigestTreeAux 0 .empty ds
 
 /-- 4-slot block of `Option (Key .anon)` boxed behind 1 pointer word, shrinking `IdxKeyTree.node`
@@ -2038,7 +2329,7 @@ def parseWConstFlag13 (fuel tag : Nat) (acc : WConstRefs) (s : ByteList) : Parse
       match pCidx.ok with
       | false => fail
       | true =>
-        let pBlk := parseAddrWords pCidx.rest
+        let pBlk := parseAddr64 pCidx.rest
         match pBlk.ok with
         | true => { ok := true, val := .cPrj pIdx.val pCidx.val pBlk.addr, refs := acc, rest := pBlk.rest }
         | false => fail
@@ -2047,7 +2338,7 @@ def parseWConstFlag13 (fuel tag : Nat) (acc : WConstRefs) (s : ByteList) : Parse
     match pIdx.ok with
     | false => fail
     | true =>
-      let pBlk := parseAddrWords pIdx.rest
+      let pBlk := parseAddr64 pIdx.rest
       match pBlk.ok with
       | true => { ok := true, val := .rPrj pIdx.val pBlk.addr, refs := acc, rest := pBlk.rest }
       | false => fail
@@ -2056,7 +2347,7 @@ def parseWConstFlag13 (fuel tag : Nat) (acc : WConstRefs) (s : ByteList) : Parse
     match pIdx.ok with
     | false => fail
     | true =>
-      let pBlk := parseAddrWords pIdx.rest
+      let pBlk := parseAddr64 pIdx.rest
       match pBlk.ok with
       | true => { ok := true, val := .iPrj pIdx.val pBlk.addr, refs := acc, rest := pBlk.rest }
       | false => fail
@@ -2065,7 +2356,7 @@ def parseWConstFlag13 (fuel tag : Nat) (acc : WConstRefs) (s : ByteList) : Parse
     match pIdx.ok with
     | false => fail
     | true =>
-      let pBlk := parseAddrWords pIdx.rest
+      let pBlk := parseAddr64 pIdx.rest
       match pBlk.ok with
       | true => { ok := true, val := .dPrj pIdx.val pBlk.addr, refs := acc, rest := pBlk.rest }
       | false => fail
@@ -2091,14 +2382,14 @@ def parseWConstInfo (fuel : Nat) (acc : WConstRefs) (s : ByteList) : ParseWConst
 
 structure ParseAddrWordsList where
   ok : Bool
-  vals : List DigestWords
+  vals : List Addr64
   rest : ByteList
   deriving BEq, DecidableEq, Repr
 
 def parseAddrWordsList : Nat → ByteList → ParseAddrWordsList
   | 0, s => { ok := true, vals := [], rest := s }
   | n + 1, s =>
-    let pA := parseAddrWords s
+    let pA := parseAddr64 s
     match pA.ok with
     | false => { ok := false, vals := [], rest := s }
     | true =>
@@ -2903,7 +3194,7 @@ def skipConstTailForReveal (fuel : Nat) (afterInfo : ByteList) : Option ByteList
       match pNumRefs.ok with
       | false => none
       | true =>
-        let pRefs := skipAddrsN pNumRefs.val pNumRefs.rest
+        let pRefs := skipAddrs64N pNumRefs.val pNumRefs.rest
         match pRefs.ok with
         | false => none
         | true =>
@@ -3079,25 +3370,25 @@ def serWBinderBlocks (bs : List WBinderBlock) : ByteList :=
 
 /-- Serialize an empty-table projection record (`cPrj`/`rPrj`/`iPrj`/`dPrj`)
 matching `Ingress::projection_addr` for reconstructing omitted projection addresses
-(uses `prependDigestWords`, zero `byteListAppend`). -/
-def serWProjConstant (variant idx : Nat) (optCidx : Option Nat) (blockAddr : DigestWords) : ByteList :=
-  let tail : ByteList := prependDigestWords blockAddr (.cons 0 (.cons 0 (.cons 0 (.cons 0 .nil))))
+(uses `prependAddr64`, zero `byteListAppend`). -/
+def serWProjConstant (variant idx : Nat) (optCidx : Option Nat) (blockAddr : Addr64) : ByteList :=
+  let tail : ByteList := prependAddr64 blockAddr (.cons 0 (.cons 0 (.cons 0 (.cons 0 .nil))))
   match optCidx with
   | some cidx => prependTagN4 13 variant (prependTagN0 idx (prependTagN0 cidx tail))
   | none => prependTagN4 13 variant (prependTagN0 idx tail)
 
 /-! ## Section 5: Pure Radix-Indexed `RoleTable` Decoder, Validator & Spec Constants -/
 
-/-- One role binding entry (`roleIdx` in `Role.all`, flat 8-word `DigestWords`). -/
+/-- One role binding entry (`roleIdx` in `Role.all`, 64-byte `Addr64`). -/
 structure WRoleBinding where
   roleIdx : Nat
-  addr : DigestWords
+  addr : Addr64
   deriving BEq, DecidableEq, Repr
 
-/-- One role evidence item (`0 = defeq`, `1 || addr32 = proof`). -/
+/-- One role evidence item (`0 = defeq`, `1 || addr64 = proof`). -/
 inductive WRoleEvidence where
   | defeq
-  | proof (addr : DigestWords)
+  | proof (addr : Addr64)
   deriving BEq, DecidableEq, Repr
 
 /-- One role's evidence list. -/
@@ -3370,7 +3661,7 @@ def natInList (x : Nat) : List Nat → Bool
   | [] => false
   | h :: t => if Nat.beq h x then true else natInList x t
 
-def bindingAddrs : List WRoleBinding → List DigestWords
+def bindingAddrs : List WRoleBinding → List Addr64
   | [] => []
   | b :: rest => b.addr :: bindingAddrs rest
 
@@ -3411,7 +3702,7 @@ def parseRoleBindingsAux (accRev : List WRoleBinding) (byAddr : AddrNatTrie)
     match pR.ok && Nat.blt pR.val 108 with
     | false => fail
     | true =>
-      let pA := parseAddrWords pR.rest
+      let pA := parseAddr64 pR.rest
       match pA.ok with
       | false => fail
       | true =>
@@ -3445,7 +3736,7 @@ def parseRoleEvItems (evSet : AddrNatTrie) : Nat → ByteList → ParseRoleEvIte
         | true => { ok := true, vals := .defeq :: pRest.vals, evSet := pRest.evSet, rest := pRest.rest }
         | false => { ok := false, vals := [], evSet := evSet, rest := s }
       | 1 =>
-        let pA := parseAddrWords pTag.rest
+        let pA := parseAddr64 pTag.rest
         match pA.ok with
         | false => { ok := false, vals := [], evSet := evSet, rest := s }
         | true =>
@@ -3518,12 +3809,12 @@ def parseWRoleTableExact (bs : ByteList) : Option WRoleTable :=
         | .nil => none
   | _ => none
 
-/-- Look up the bound flat 8-word address for role index `rIdx` in `O(1)` (`≤ 4` steps). -/
-def lookupBoundAddr (t : WRoleTable) (rIdx : Nat) : Option DigestWords :=
+/-- Look up the bound 64-byte `Addr64` address for role index `rIdx` in `O(1)` (`≤ 4` steps). -/
+def lookupBoundAddr (t : WRoleTable) (rIdx : Nat) : Option Addr64 :=
   idxDigestLookup t.byRole rIdx
 
-/-- Look up the `Role` bound to a flat 8-word address `a` in `O(1)` (`≤ 6` steps). -/
-def lookupRoleByAddr (t : WRoleTable) (a : DigestWords) : Option Role :=
+/-- Look up the `Role` bound to a 64-byte `Addr64` address `a` in `O(1)` (`≤ 6` steps). -/
+def lookupRoleByAddr (t : WRoleTable) (a : Addr64) : Option Role :=
   match addrNatLookup t.byAddr a with
   | 0 => none
   | idx + 1 => roleOfIdx? idx
@@ -3602,27 +3893,21 @@ a strictly ascending list of indices `< 108` of length `108` bijects onto `0..10
 def allRolesBoundB (t : WRoleTable) : Bool :=
   Nat.beq t.bound.length 108 && strictAscBindings 0 t.bound
 
-/-- Exact 32-byte `IxVM` role-specification digest (`KernelRoleSpec.lean:25`). -/
+/-- Exact 64-byte `B2M16` `IxVM` role-specification digest (`Ix.SpecDigest.specDigest`). -/
 def specDigestBytes : ByteList :=
-  .cons 124 (.cons 137 (.cons 75 (.cons 130 (.cons 182 (.cons 185 (.cons 131 (.cons 200
-  (.cons 17 (.cons 155 (.cons 228 (.cons 250 (.cons 112 (.cons 242 (.cons 86 (.cons 223
-  (.cons 44 (.cons 118 (.cons 202 (.cons 139 (.cons 203 (.cons 208 (.cons 15 (.cons 211
-  (.cons 39 (.cons 86 (.cons 197 (.cons 36 (.cons 97 (.cons 141 (.cons 222 (.cons 162 .nil)))))))))))))))))))))))))))))))
+  addr64ToByteList specDigest64
 
 /-! ## Section 6: Pure `AssumptionTree` Merkle Decoder & Verifier (`KernelClaim.lean:346-398`) -/
 
-/-- Zero 32-byte digest for padding nodes in an `AssumptionTree`. -/
-def zeroAddr32 : ByteList :=
-  .cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0
-  (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0
-  (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0
-  (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 .nil)))))))))))))))))))))))))))))))
+/-- Zero 64-byte digest for padding nodes in an `AssumptionTree` (`Ix.Merkle.ZERO_SENTINEL`). -/
+def zeroAddr64Bytes : ByteList :=
+  addr64ToByteList zeroAddr64
 
-/-- Monomorphic parse result for an `AssumptionTree` subtree (flat 8-word `DigestWords`). -/
+/-- Monomorphic parse result for an `AssumptionTree` subtree (64-byte `Addr64`). -/
 structure ParseATreeWords where
   ok : Bool
-  rootHash : DigestWords
-  leaves : DigestWordsList
+  rootHash : Addr64
+  leaves : Addr64List
   rest : ByteList
   deriving BEq, DecidableEq, Repr
 
@@ -3635,9 +3920,9 @@ structure ParseATree where
   deriving BEq, DecidableEq, Repr
 
 /-- First-order structurally recursive `AssumptionTree` Merkle body parser
-parameterized by a pure 32-byte hash function `hashFn`.
-* tag `0`: leaf `addr32`, hash = `hashFn (0x00 :: addr32)`, leaves = `[addr32]`.
-* tag `1`: padding, hash = `[0; 32]`, leaves = `[]`.
+parameterized by a pure 64-byte hash function `hashFn`.
+* tag `0`: leaf `addr64`, hash = `hashFn (0x00 :: addr64)`, leaves = `[addr64]`.
+* tag `1`: padding, hash = `[0; 64]`, leaves = `[]`.
 * tag `2`: internal node, hash = `hashFn (0x01 :: lh ++ rh)`, leaves = `ll ++ rl`. -/
 def parseATreeBodyFuel (hashFn : ByteList → ByteList) : Nat → ByteList → ParseATree
   | 0, s => { ok := false, rootHash := .nil, leaves := .nil, rest := s }
@@ -3645,13 +3930,13 @@ def parseATreeBodyFuel (hashFn : ByteList → ByteList) : Nat → ByteList → P
     let pTag := parseU8 s
     if !pTag.ok then { ok := false, rootHash := .nil, leaves := .nil, rest := s }
     else if pTag.val == 0 then
-      let pA := parseAddrBytes pTag.rest
+      let pA := parseAddr64Bytes pTag.rest
       if !pA.ok then { ok := false, rootHash := .nil, leaves := .nil, rest := s }
       else
         let h := hashFn (.cons 0 pA.addrBytes)
         { ok := true, rootHash := h, leaves := .cons pA.addrBytes .nil, rest := pA.rest }
     else if pTag.val == 1 then
-      { ok := true, rootHash := zeroAddr32, leaves := .nil, rest := pTag.rest }
+      { ok := true, rootHash := zeroAddr64Bytes, leaves := .nil, rest := pTag.rest }
     else if pTag.val == 2 then
       let pL := parseATreeBodyFuel hashFn fuel pTag.rest
       if !pL.ok then { ok := false, rootHash := .nil, leaves := .nil, rest := s }
@@ -4186,7 +4471,7 @@ def levelParamsRange (n : Nat) : List LevelParam :=
 
 /-- Authenticated literal blob entry shared between `IxonWire` and `ClaimVerify`. -/
 structure BlobEntry where
-  addr : DigestWords
+  addr : Addr64
   bytes : ByteList
   deriving BEq, DecidableEq, Repr
 
@@ -4195,7 +4480,7 @@ def nthWExpr? : List WExpr → Nat → Option WExpr
   | e :: _, 0 => some e
   | _ :: es, n + 1 => nthWExpr? es n
 
-def nthDigestWords? : List DigestWords → Nat → Option DigestWords
+def nthDigestWords? : List Addr64 → Nat → Option Addr64
   | [], _ => none
   | d :: _, 0 => some d
   | _ :: ds, n + 1 => nthDigestWords? ds n
@@ -4215,20 +4500,20 @@ def resolveUnivIdxsTree (univsTree : IdxLevelTree) : NatList → Option (List Ix
       | some us => some (u :: us)
       | none => none
 
-/-- Convert a flat 8-word `DigestWords` into an `Ix.Kernel.Key .anon`, renaming any address
+/-- Convert a 64-byte `Addr64` into an `Ix.Kernel.Key .anon`, renaming any address
 bound in `roleTable` to its `roleKey` (`O(1)` `AddrNatTrie` lookup). -/
-def keyOfAddr (roleTable : WRoleTable) (addr : DigestWords) : Key .anon :=
+def keyOfAddr (roleTable : WRoleTable) (addr : Addr64) : Key .anon :=
   match lookupRoleByAddr roleTable addr with
   | some r => roleKey r
-  | none => .id (addressOfDigestWordsDirect addr)
+  | none => .id (addressOfAddr64Direct addr)
 
-def mapRefKeys (roleTable : WRoleTable) : List DigestWords → List (Key .anon)
+def mapRefKeys (roleTable : WRoleTable) : List Addr64 → List (Key .anon)
   | [] => []
   | a :: rest => keyOfAddr roleTable a :: mapRefKeys roleTable rest
 
-/-- Build 4-slot block `IdxKeyTree` directly from `c.refs : List DigestWords` in one pass. -/
+/-- Build 4-slot block `IdxKeyTree` directly from `c.refs : List Addr64` in one pass. -/
 def buildRefKeysTreeAux (rt : WRoleTable) (q : Nat) (acc : IdxKeyTree) :
-    List DigestWords → IdxKeyTree
+    List Addr64 → IdxKeyTree
   | [] => acc
   | [a0] =>
     idxKeyBlockInsertFuel 17 acc q (.mk (some (keyOfAddr rt a0)) none none none)
@@ -4245,7 +4530,7 @@ def buildRefKeysTreeAux (rt : WRoleTable) (q : Nat) (acc : IdxKeyTree) :
              (some (keyOfAddr rt a2)) (some (keyOfAddr rt a3))))
       rest
 
-def buildRefKeysTree (rt : WRoleTable) (refs : List DigestWords) : IdxKeyTree :=
+def buildRefKeysTree (rt : WRoleTable) (refs : List Addr64) : IdxKeyTree :=
   buildRefKeysTreeAux rt 0 .empty refs
 
 /-- Read-only constant conversion tables packed into one struct (boxed to 1 pointer
@@ -5096,7 +5381,7 @@ using bottom-up DAG `mkRootConvCtx` + `convertRootSlotCtx` (attaching exact Ixon
 `PropWhen` tags whenever present & decided). -/
 def wSingletonToDeclPre
     (roleTable : WRoleTable)
-    (selfAddr : DigestWords)
+    (selfAddr : Addr64)
     (c : WConstant)
     (hint : ReducibilityHint)
     (blobs : BlobTrie) :
@@ -5169,7 +5454,7 @@ def wSingletonToDeclPre
 `Ix.Kernel.Declaration .anon` (projection over `wSingletonToDeclPre`). -/
 def wSingletonToDecl
     (roleTable : WRoleTable)
-    (selfAddr : DigestWords)
+    (selfAddr : Addr64)
     (c : WConstant)
     (hint : ReducibilityHint)
     (blobs : BlobTrie) :
@@ -5180,8 +5465,8 @@ def wSingletonToDecl
 
 /-! ## Section 8: Pure `#guard` Round-Trip & Fixture Self-Tests -/
 
--- Exact match between flat 8-word `specDigestWords` and 32-byte `specDigestBytes`
-#guard byteListEq (digestWordsToByteList specDigestWords) specDigestBytes
+-- Exact match between 64-byte `specDigest64` and `specDigestBytes`
+#guard byteListEq (addr64ToByteList specDigest64) specDigestBytes && byteListLen specDigestBytes == 64
 
 -- TagN0 / TagN4 roundtrip & exact byte-length check across rung boundaries
 #guard (parseTagN0 (prependTagN0 0 .nil)).lo32 == 0 && tagN0ByteLen 0 == byteListLen (prependTagN0 0 .nil)
@@ -5217,13 +5502,13 @@ private def sampleIdVal : WExpr := .lam (.sort 0) (.lam (.var 0) (.var 0))
        let skf := skipWExprFastFuel 32 bs
        sk.ok && sk.nBytes == byteListLen bs && sk.rest == .nil && skf.ok && skf.rest == .nil
 
--- AddrNatTrie lookup/insert + forced 12-bit w0 collision bucket test
-private def colA : DigestWords := { w0 := 0x00000123, w1 := 1, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
-private def colB : DigestWords := { w0 := 0x00001123, w1 := 2, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
-private def colC : DigestWords := { w0 := 0x00002123, w1 := 3, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+-- AddrNatTrie lookup/insert + forced 12-bit lo.w0 collision bucket test
+private def colA : Addr64 := { lo := { w0 := 0x00000123, w1 := 1, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }, hi := zeroDigestWords }
+private def colB : Addr64 := { lo := { w0 := 0x00001123, w1 := 2, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }, hi := zeroDigestWords }
+private def colC : Addr64 := { lo := { w0 := 0x00002123, w1 := 3, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }, hi := zeroDigestWords }
 #guard let t := addrNatInsert (addrNatInsert (addrNatInsert .empty colA 10) colB 20) colC 30
        addrNatLookup t colA == 10 && addrNatLookup t colB == 20 && addrNatLookup t colC == 30 &&
-       addrNatLookup t specDigestWords == 0
+       addrNatLookup t specDigest64 == 0
 
 -- Deep 40-level chained `.share` DAG (2^40 nodes if expanded naively; O(40) with bottom-up IdxExprTree!)
 private def mkDeepShareTableAux (idx : Nat) : Nat → List WExpr
@@ -5303,7 +5588,7 @@ private def sampleIdBytes : ByteList :=
 #guard match parseWConstantExact sampleIdBytes with
   | none => false
   | some c =>
-    let d1 : DigestWords := { w0 := 1, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+    let d1 : Addr64 := { lo := { w0 := 1, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }, hi := zeroDigestWords }
     match wSingletonToDecl default d1 c (.regular 1) .empty with
     | none => false
     | some d =>

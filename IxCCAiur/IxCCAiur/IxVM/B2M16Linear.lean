@@ -1,5 +1,6 @@
 import Ix.Address.Pure
 import Ix.Address.Admission
+import IxCK.Kernel.Env.KeyTrie
 import IxCCAiur.IxVM.Wire
 
 /-! # O(n) Linear-Time `128 B`/Tick Certified `B2M16` Intrinsic (`IxCCAiur.IxVM.B2M16Linear`)
@@ -2810,5 +2811,1426 @@ Merkle nodes are strictly bounded by `2 * ⌈n / 128⌉ + 2` (linear `128 B`/com
 theorem b2m16Linear_totalCompressions_le (bs : ByteList) :
     totalCompressions64 linearChunkFuel bs 0 0 ≤ 2 * ((byteListLen bs + 127) / 128) + 2 := by
   simpa using totalCompressions64_le_aux linearChunkFuel bs 0 0
+
+/-! ## Section 7: Pure-32-Bit (`< 2^32 < 2^56`) Circuit-Native `B2M16` Engine (`b2m16LinearByteListAddr64`)
+
+Mirrors `b2m16LinearByteListWords` using split `(lo, hi)` 32-bit `Nat` words (`< 2^32 < natLimit`)
+and `UInt8.xor` (in `BigNatFragment.bigAllowedPrim`), guaranteeing:
+- ZERO `Nat` literals `≥ 2^56` (ZERO `BigNat` vars/rets/fields, ZERO `u64_to_obj`),
+- ZERO `Nat.xor`/`Nat.lor`/`Nat.shiftLeft`/`Nat.shiftRight` in compiled FIR,
+- Compact chips well below STARK-key v6's 65,535-node u16 wire ceiling,
+- Unconditional extensional equality to `b2m16LinearByteListWords` and `Address.b2m16Pure`. -/
+
+/-- 64-bit word represented as two 32-bit little-endian `Nat` limbs (`lo < 2^32, hi < 2^32`). -/
+structure W64 where
+  lo : Nat
+  hi : Nat
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Well-formedness invariant: both limbs strictly below `2^32`. -/
+def W64.wf (w : W64) : Prop :=
+  w.lo < mod32 ∧ w.hi < mod32
+
+/-- Mathematical 64-bit `Nat` value of a split `W64`. -/
+def W64.toNat (w : W64) : Nat :=
+  w.lo + mod32 * w.hi
+
+/-- Split a `Nat` (mod `2^64`) into `W64`. -/
+def w64OfNat (n : Nat) : W64 :=
+  ⟨Nat.mod n mod32, Nat.mod (Nat.div n mod32) mod32⟩
+
+/-- 8-word 64-byte state / chaining value in split 32-bit `W64` representation. -/
+structure State8W64 where
+  w0 : W64
+  w1 : W64
+  w2 : W64
+  w3 : W64
+  w4 : W64
+  w5 : W64
+  w6 : W64
+  w7 : W64
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+def State8W64.wf (s : State8W64) : Prop :=
+  s.w0.wf ∧ s.w1.wf ∧ s.w2.wf ∧ s.w3.wf ∧
+  s.w4.wf ∧ s.w5.wf ∧ s.w6.wf ∧ s.w7.wf
+
+def state8ToDigest64 (s : State8W64) : Digest64Words :=
+  ⟨s.w0.toNat, s.w1.toNat, s.w2.toNat, s.w3.toNat,
+   s.w4.toNat, s.w5.toNat, s.w6.toNat, s.w7.toNat⟩
+
+def zeroState8W64 : State8W64 :=
+  ⟨⟨0, 0⟩, ⟨0, 0⟩, ⟨0, 0⟩, ⟨0, 0⟩, ⟨0, 0⟩, ⟨0, 0⟩, ⟨0, 0⟩, ⟨0, 0⟩⟩
+
+/-- Convert `State8W64` directly into `Wire.Addr64` (16 × `u32`, 0-op field repack). -/
+def addr64OfState8 (s : State8W64) : Wire.Addr64 :=
+  { lo := { w0 := s.w0.lo, w1 := s.w0.hi, w2 := s.w1.lo, w3 := s.w1.hi,
+            w4 := s.w2.lo, w5 := s.w2.hi, w6 := s.w3.lo, w7 := s.w3.hi }
+    hi := { w0 := s.w4.lo, w1 := s.w4.hi, w2 := s.w5.lo, w3 := s.w5.hi,
+            w4 := s.w6.lo, w5 := s.w6.hi, w6 := s.w7.lo, w7 := s.w7.hi } }
+
+/-- 16-word `128 B` message block / compression state in split 32-bit `W64` representation. -/
+structure Block128W64 where
+  m0  : W64
+  m1  : W64
+  m2  : W64
+  m3  : W64
+  m4  : W64
+  m5  : W64
+  m6  : W64
+  m7  : W64
+  m8  : W64
+  m9  : W64
+  m10 : W64
+  m11 : W64
+  m12 : W64
+  m13 : W64
+  m14 : W64
+  m15 : W64
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+def Block128W64.wf (b : Block128W64) : Prop :=
+  b.m0.wf ∧ b.m1.wf ∧ b.m2.wf ∧ b.m3.wf ∧
+  b.m4.wf ∧ b.m5.wf ∧ b.m6.wf ∧ b.m7.wf ∧
+  b.m8.wf ∧ b.m9.wf ∧ b.m10.wf ∧ b.m11.wf ∧
+  b.m12.wf ∧ b.m13.wf ∧ b.m14.wf ∧ b.m15.wf
+
+def block128W64ToBlock128 (b : Block128W64) : Block128 :=
+  ⟨b.m0.toNat, b.m1.toNat, b.m2.toNat, b.m3.toNat,
+   b.m4.toNat, b.m5.toNat, b.m6.toNat, b.m7.toNat,
+   b.m8.toNat, b.m9.toNat, b.m10.toNat, b.m11.toNat,
+   b.m12.toNat, b.m13.toNat, b.m14.toNat, b.m15.toNat⟩
+
+def zeroBlock128W64 : Block128W64 :=
+  ⟨⟨0, 0⟩, ⟨0, 0⟩, ⟨0, 0⟩, ⟨0, 0⟩, ⟨0, 0⟩, ⟨0, 0⟩, ⟨0, 0⟩, ⟨0, 0⟩,
+   ⟨0, 0⟩, ⟨0, 0⟩, ⟨0, 0⟩, ⟨0, 0⟩, ⟨0, 0⟩, ⟨0, 0⟩, ⟨0, 0⟩, ⟨0, 0⟩⟩
+
+structure Mix4W64 where
+  a : W64
+  b : W64
+  c : W64
+  d : W64
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- 2-bit crumb XOR (`0..3 × 0..3 → 0..3`), pure `Nat` match (zero `UInt8::raw_xor`). -/
+@[inline] def xorCrumb (a b : Nat) : Nat :=
+  match a with
+  | 0 => b
+  | 1 => match b with | 0 => 1 | 1 => 0 | 2 => 3 | _ => 2
+  | 2 => match b with | 0 => 2 | 1 => 3 | 2 => 0 | _ => 1
+  | _ => match b with | 0 => 3 | 1 => 2 | 2 => 1 | _ => 0
+
+/-- 8-bit XOR over `< 256` `Nat`s via two certified `Ix.Kernel.byteCrumbs4` lookups
+(`ixvm.bytes.byte_crumbs4`, already a certified binding in `s.program.functions`; zero `UInt8::raw_xor`
+and zero `BigNat`). -/
+def xorByte (a b : Nat) : Nat :=
+  let ca := Ix.Kernel.byteCrumbs4 (UInt8.ofNat a)
+  let cb := Ix.Kernel.byteCrumbs4 (UInt8.ofNat b)
+  let r0 := xorCrumb ca.c0 cb.c0
+  let r1 := xorCrumb ca.c1 cb.c1
+  let r2 := xorCrumb ca.c2 cb.c2
+  let r3 := xorCrumb ca.c3 cb.c3
+  Nat.add r0 (Nat.mul 4 (Nat.add r1 (Nat.mul 4 (Nat.add r2 (Nat.mul 4 r3)))))
+
+/-- 32-bit XOR over `< 2^32` `Nat`s via four certified `xorByte` calls (zero `BigNat`,
+zero `UInt8::raw_xor`). -/
+def xor32 (a b : Nat) : Nat :=
+  let a0 := Nat.mod a 256
+  let a1 := Nat.mod (Nat.div a 256) 256
+  let a2 := Nat.mod (Nat.div a 65536) 256
+  let a3 := Nat.mod (Nat.div a 16777216) 256
+  let b0 := Nat.mod b 256
+  let b1 := Nat.mod (Nat.div b 256) 256
+  let b2 := Nat.mod (Nat.div b 65536) 256
+  let b3 := Nat.mod (Nat.div b 16777216) 256
+  let x0 := xorByte a0 b0
+  let x1 := xorByte a1 b1
+  let x2 := xorByte a2 b2
+  let x3 := xorByte a3 b3
+  Nat.add x0 (Nat.mul 256 (Nat.add x1 (Nat.mul 256 (Nat.add x2 (Nat.mul 256 x3)))))
+
+/-- 64-bit addition mod `2^64` on split 32-bit `W64` (max intermediate `< 2^33 < 2^56`). -/
+def add64_32 (a b : W64) : W64 :=
+  let sLo := Nat.add a.lo b.lo
+  let lo := Nat.mod sLo mod32
+  let carry := Nat.div sLo mod32
+  let hi := Nat.mod (Nat.add (Nat.add a.hi b.hi) carry) mod32
+  ⟨lo, hi⟩
+
+/-- 64-bit XOR on split 32-bit `W64`. -/
+@[inline] def xor64_32 (a b : W64) : W64 :=
+  ⟨xor32 a.lo b.lo, xor32 a.hi b.hi⟩
+
+/-- 64-bit right rotate by 32 bits (free limb swap). -/
+@[inline] def rotr32_32 (w : W64) : W64 :=
+  ⟨w.hi, w.lo⟩
+
+/-- 64-bit right rotate by 24 bits on split 32-bit `W64`. -/
+@[inline] def rotr24_32 (w : W64) : W64 :=
+  ⟨Nat.add (Nat.div w.lo 16777216) (Nat.mul (Nat.mod w.hi 16777216) 256),
+   Nat.add (Nat.div w.hi 16777216) (Nat.mul (Nat.mod w.lo 16777216) 256)⟩
+
+/-- 64-bit right rotate by 16 bits on split 32-bit `W64`. -/
+@[inline] def rotr16_32 (w : W64) : W64 :=
+  ⟨Nat.add (Nat.div w.lo 65536) (Nat.mul (Nat.mod w.hi 65536) 65536),
+   Nat.add (Nat.div w.hi 65536) (Nat.mul (Nat.mod w.lo 65536) 65536)⟩
+
+/-- 64-bit right rotate by 63 bits (= left rotate by 1 bit) on split 32-bit `W64`. -/
+@[inline] def rotr63_32 (w : W64) : W64 :=
+  ⟨Nat.add (Nat.div w.hi 2147483648) (Nat.mul (Nat.mod w.lo 2147483648) 2),
+   Nat.add (Nat.div w.lo 2147483648) (Nat.mul (Nat.mod w.hi 2147483648) 2)⟩
+
+/-- RFC 7693 §3.1 quarter-round `G` over pure 32-bit split `W64` (zero `BigNat`). -/
+def mix64_32 (a b c d x y : W64) : Mix4W64 :=
+  let a := add64_32 (add64_32 a b) x
+  let d := rotr32_32 (xor64_32 d a)
+  let c := add64_32 c d
+  let b := rotr24_32 (xor64_32 b c)
+  let a := add64_32 (add64_32 a b) y
+  let d := rotr16_32 (xor64_32 d a)
+  let c := add64_32 c d
+  let b := rotr63_32 (xor64_32 b c)
+  ⟨a, b, c, d⟩
+
+/-- RFC 7693 §2.7 message word permutation `SIGMA[r % 10]` on `Block128W64`. -/
+def sigmaBlock128_32 (r : Nat) (m : Block128W64) : Block128W64 :=
+  match Nat.mod r 10 with
+  | 0 => m
+  | 1 => ⟨m.m14, m.m10, m.m4, m.m8, m.m9, m.m15, m.m13, m.m6,
+          m.m1, m.m12, m.m0, m.m2, m.m11, m.m7, m.m5, m.m3⟩
+  | 2 => ⟨m.m11, m.m8, m.m12, m.m0, m.m5, m.m2, m.m15, m.m13,
+          m.m10, m.m14, m.m3, m.m6, m.m7, m.m1, m.m9, m.m4⟩
+  | 3 => ⟨m.m7, m.m9, m.m3, m.m1, m.m13, m.m12, m.m11, m.m14,
+          m.m2, m.m6, m.m5, m.m10, m.m4, m.m0, m.m15, m.m8⟩
+  | 4 => ⟨m.m9, m.m0, m.m5, m.m7, m.m2, m.m4, m.m10, m.m15,
+          m.m14, m.m1, m.m11, m.m12, m.m6, m.m8, m.m3, m.m13⟩
+  | 5 => ⟨m.m2, m.m12, m.m6, m.m10, m.m0, m.m11, m.m8, m.m3,
+          m.m4, m.m13, m.m7, m.m5, m.m15, m.m14, m.m1, m.m9⟩
+  | 6 => ⟨m.m12, m.m5, m.m1, m.m15, m.m14, m.m13, m.m4, m.m10,
+          m.m0, m.m7, m.m6, m.m3, m.m9, m.m2, m.m8, m.m11⟩
+  | 7 => ⟨m.m13, m.m11, m.m7, m.m14, m.m12, m.m1, m.m3, m.m9,
+          m.m5, m.m0, m.m15, m.m4, m.m8, m.m6, m.m2, m.m10⟩
+  | 8 => ⟨m.m6, m.m15, m.m14, m.m9, m.m11, m.m3, m.m0, m.m8,
+          m.m12, m.m2, m.m13, m.m7, m.m1, m.m4, m.m10, m.m5⟩
+  | _ => ⟨m.m10, m.m2, m.m8, m.m4, m.m7, m.m6, m.m1, m.m5,
+          m.m15, m.m11, m.m9, m.m14, m.m3, m.m12, m.m13, m.m0⟩
+
+def round64Col32 (s pm : Block128W64) : Block128W64 :=
+  let c0 := mix64_32 s.m0 s.m4 s.m8  s.m12 pm.m0 pm.m1
+  let c1 := mix64_32 s.m1 s.m5 s.m9  s.m13 pm.m2 pm.m3
+  let c2 := mix64_32 s.m2 s.m6 s.m10 s.m14 pm.m4 pm.m5
+  let c3 := mix64_32 s.m3 s.m7 s.m11 s.m15 pm.m6 pm.m7
+  ⟨c0.a, c1.a, c2.a, c3.a,
+   c0.b, c1.b, c2.b, c3.b,
+   c0.c, c1.c, c2.c, c3.c,
+   c0.d, c1.d, c2.d, c3.d⟩
+
+def round64Diag32 (s pm : Block128W64) : Block128W64 :=
+  let d0 := mix64_32 s.m0 s.m5 s.m10 s.m15 pm.m8  pm.m9
+  let d1 := mix64_32 s.m1 s.m6 s.m11 s.m12 pm.m10 pm.m11
+  let d2 := mix64_32 s.m2 s.m7 s.m8  s.m13 pm.m12 pm.m13
+  let d3 := mix64_32 s.m3 s.m4 s.m9  s.m14 pm.m14 pm.m15
+  ⟨d0.a, d1.a, d2.a, d3.a,
+   d3.b, d0.b, d1.b, d2.b,
+   d2.c, d3.c, d0.c, d1.c,
+   d1.d, d2.d, d3.d, d0.d⟩
+
+def round64Nat32 (r : Nat) (s m : Block128W64) : Block128W64 :=
+  let pm := sigmaBlock128_32 r m
+  round64Diag32 (round64Col32 s pm) pm
+
+/-- RFC 7693 §2.6 `BLAKE2b` IV in split 32-bit `W64` (every constant `< 2^32`). -/
+def iv64W64 : State8W64 :=
+  { w0 := ⟨0xf3bcc908, 0x6a09e667⟩
+    w1 := ⟨0x84caa73b, 0xbb67ae85⟩
+    w2 := ⟨0xfe94f82b, 0x3c6ef372⟩
+    w3 := ⟨0x5f1d36f1, 0xa54ff53a⟩
+    w4 := ⟨0xade682d1, 0x510e527f⟩
+    w5 := ⟨0x2b3e6c1f, 0x9b05688c⟩
+    w6 := ⟨0xfb41bd6b, 0x1f83d9ab⟩
+    w7 := ⟨0x137e2179, 0x5be0cd19⟩ }
+
+def initCompress64State32 (h : State8W64) (tLo tHi : Nat) (isLast : Bool) : Block128W64 :=
+  let tLoW : W64 := ⟨Nat.mod tLo mod32, Nat.mod (Nat.div tLo mod32) mod32⟩
+  let tHiW : W64 := ⟨Nat.mod tHi mod32, Nat.mod (Nat.div tHi mod32) mod32⟩
+  let v14 : W64 := if isLast then ⟨0x04be4294, 0xe07c2654⟩ else iv64W64.w6
+  ⟨h.w0, h.w1, h.w2, h.w3, h.w4, h.w5, h.w6, h.w7,
+   iv64W64.w0, iv64W64.w1, iv64W64.w2, iv64W64.w3,
+   xor64_32 iv64W64.w4 tLoW,
+   xor64_32 iv64W64.w5 tHiW,
+   v14, iv64W64.w7⟩
+
+def finalizeCompress64_32 (h : State8W64) (v : Block128W64) : State8W64 :=
+  { w0 := xor64_32 (xor64_32 h.w0 v.m0) v.m8
+    w1 := xor64_32 (xor64_32 h.w1 v.m1) v.m9
+    w2 := xor64_32 (xor64_32 h.w2 v.m2) v.m10
+    w3 := xor64_32 (xor64_32 h.w3 v.m3) v.m11
+    w4 := xor64_32 (xor64_32 h.w4 v.m4) v.m12
+    w5 := xor64_32 (xor64_32 h.w5 v.m5) v.m13
+    w6 := xor64_32 (xor64_32 h.w6 v.m6) v.m14
+    w7 := xor64_32 (xor64_32 h.w7 v.m7) v.m15 }
+
+def compress64Nat32 (h : State8W64) (m : Block128W64) (tLo tHi : Nat) (isLast : Bool) :
+    State8W64 :=
+  let s0  := initCompress64State32 h tLo tHi isLast
+  let s1  := round64Nat32 0 s0 m
+  let s2  := round64Nat32 1 s1 m
+  let s3  := round64Nat32 2 s2 m
+  let s4  := round64Nat32 3 s3 m
+  let s5  := round64Nat32 4 s4 m
+  let s6  := round64Nat32 5 s5 m
+  let s7  := round64Nat32 6 s6 m
+  let s8  := round64Nat32 7 s7 m
+  let s9  := round64Nat32 8 s8 m
+  let s10 := round64Nat32 9 s9 m
+  let s11 := round64Nat32 10 s10 m
+  let s12 := round64Nat32 11 s11 m
+  finalizeCompress64_32 h s12
+
+def leafInit64_32 (idx len : Nat) (isRoot : Bool) : State8W64 :=
+  { w0 := ⟨0xf2bdc948, 0x6a09e667⟩
+    w1 := iv64W64.w1
+    w2 := iv64W64.w2
+    w3 := iv64W64.w3
+    w4 := ⟨xor32 0xade682d1 (Nat.mod idx mod32),
+           xor32 0x510e527f (Nat.mod (Nat.div idx mod32) mod32)⟩
+    w5 := ⟨xor32 0x2b3e6c1f (Nat.mod len mod32),
+           if isRoot then 0x9b05688d else 0x9b05688c⟩
+    w6 := ⟨0x996ec502, 0x73acb499⟩
+    w7 := ⟨0x3c18401c, 0x5be0fc6f⟩ }
+
+def nodeInit64_32 (isRoot : Bool) : State8W64 :=
+  { w0 := ⟨0xf2bdc948, 0x6a09e667⟩
+    w1 := iv64W64.w1
+    w2 := iv64W64.w2
+    w3 := iv64W64.w3
+    w4 := ⟨if isRoot then 0xade682d0 else 0xade682d1, 0x510e527f⟩
+    w5 := iv64W64.w5
+    w6 := ⟨0x996ec502, 0x71acb499⟩
+    w7 := ⟨0x3c1b4516, 0x5be0fc6f⟩ }
+
+def pairBlock128_32 (left right : State8W64) : Block128W64 :=
+  ⟨left.w0, left.w1, left.w2, left.w3, left.w4, left.w5, left.w6, left.w7,
+   right.w0, right.w1, right.w2, right.w3, right.w4, right.w5, right.w6, right.w7⟩
+
+def b2m16NodeCV32 (left right : State8W64) (isRoot : Bool) : State8W64 :=
+  compress64Nat32 (nodeInit64_32 isRoot) (pairBlock128_32 left right) 128 0 true
+
+def mergeLoop32 : Nat → Nat → State8W64 → List State8W64 → List State8W64
+  | 0, _, cv, stack => cv :: stack
+  | _ + 1, _, cv, [] => [cv]
+  | cap + 1, t, cv, left :: rest =>
+    if Nat.beq (Nat.mod t 2) 0 then
+      mergeLoop32 cap (Nat.div t 2) (b2m16NodeCV32 left cv false) rest
+    else
+      cv :: left :: rest
+
+def finalizeStack32 (rightCV left : State8W64) : List State8W64 → State8W64
+  | [] => b2m16NodeCV32 left rightCV true
+  | next :: rest => finalizeStack32 (b2m16NodeCV32 left rightCV false) next rest
+
+structure Word8Res32 where
+  word  : W64
+  count : Nat
+  rest  : ByteList
+  deriving BEq, DecidableEq, Repr
+
+def takeWord8_32 (bs : ByteList) : Word8Res32 :=
+  let lo := takeWord4 bs
+  let hi := takeWord4 lo.rest
+  ⟨⟨lo.word, hi.word⟩, lo.count + hi.count, hi.rest⟩
+
+structure Quad32Res32 where
+  w0   : W64
+  w1   : W64
+  w2   : W64
+  w3   : W64
+  len  : Nat
+  rest : ByteList
+  deriving BEq, DecidableEq, Repr
+
+def takeQuad32_32 (bs : ByteList) : Quad32Res32 :=
+  let r0 := takeWord8_32 bs
+  let r1 := takeWord8_32 r0.rest
+  let r2 := takeWord8_32 r1.rest
+  let r3 := takeWord8_32 r2.rest
+  ⟨r0.word, r1.word, r2.word, r3.word,
+   r0.count + r1.count + r2.count + r3.count, r3.rest⟩
+
+structure Block128Res32 where
+  block : Block128W64
+  len   : Nat
+  rest  : ByteList
+  deriving BEq, DecidableEq, Repr
+
+def takeBlock128_32 (bs : ByteList) : Block128Res32 :=
+  let q0 := takeQuad32_32 bs
+  let q1 := takeQuad32_32 q0.rest
+  let q2 := takeQuad32_32 q1.rest
+  let q3 := takeQuad32_32 q2.rest
+  ⟨⟨q0.w0, q0.w1, q0.w2, q0.w3,
+    q1.w0, q1.w1, q1.w2, q1.w3,
+    q2.w0, q2.w1, q2.w2, q2.w3,
+    q3.w0, q3.w1, q3.w2, q3.w3⟩,
+   q0.len + q1.len + q2.len + q3.len, q3.rest⟩
+
+structure Chunk16KRes32 where
+  blocks : List Block128W64
+  len    : Nat
+  rest   : ByteList
+  deriving BEq, DecidableEq, Repr
+
+def readChunkBlocks32 : Nat → ByteList → Chunk16KRes32
+  | 0, bs => ⟨[], 0, bs⟩
+  | rem + 1, bs =>
+    match bs with
+    | .nil => ⟨[], 0, .nil⟩
+    | .cons _ _ =>
+      let blk := takeBlock128_32 bs
+      let tail := readChunkBlocks32 rem blk.rest
+      ⟨blk.block :: tail.blocks, blk.len + tail.len, tail.rest⟩
+
+def compressLeafBlocksLoop32 (h : State8W64) (accLen totalLen : Nat) :
+    List Block128W64 → State8W64
+  | [] => compress64Nat32 h zeroBlock128W64 totalLen 0 true
+  | [lastBlk] => compress64Nat32 h lastBlk totalLen 0 true
+  | blk :: b2 :: rest =>
+    let nextLen := accLen + 128
+    let h' := compress64Nat32 h blk nextLen 0 false
+    compressLeafBlocksLoop32 h' nextLen totalLen (b2 :: rest)
+
+def hashLeafChunk32 (chunkIdx totalLen : Nat) (isRoot : Bool) (blocks : List Block128W64) :
+    State8W64 :=
+  compressLeafBlocksLoop32 (leafInit64_32 chunkIdx totalLen isRoot) 0 totalLen blocks
+
+def finishChunk32 (chunkIdx totalLen : Nat) (blocks : List Block128W64)
+    (stack : List State8W64) : State8W64 :=
+  match stack with
+  | [] => hashLeafChunk32 chunkIdx totalLen true blocks
+  | left :: rest =>
+    let lastCV := hashLeafChunk32 chunkIdx totalLen false blocks
+    finalizeStack32 lastCV left rest
+
+def hashByteLoop32 : ByteList → Nat → ByteList → Nat → List State8W64 → State8W64
+  | .nil, _, revChunk, chunkIdx, stack =>
+    let ch := readChunkBlocks32 128 (byteListReverse revChunk)
+    finishChunk32 chunkIdx ch.len ch.blocks stack
+  | .cons b rest, curLen, revChunk, chunkIdx, stack =>
+    let revChunk' := .cons b revChunk
+    let curLen' := curLen + 1
+    match rest with
+    | .nil =>
+      let ch := readChunkBlocks32 128 (byteListReverse revChunk')
+      finishChunk32 chunkIdx ch.len ch.blocks stack
+    | .cons _ _ =>
+      if Nat.beq curLen' 16384 then
+        let ch := readChunkBlocks32 128 (byteListReverse revChunk')
+        let leafCV := hashLeafChunk32 chunkIdx ch.len false ch.blocks
+        let nextIdx := chunkIdx + 1
+        let nextStack := mergeLoop32 64 nextIdx leafCV stack
+        hashByteLoop32 rest 0 .nil nextIdx nextStack
+      else
+        hashByteLoop32 rest curLen' revChunk' chunkIdx stack
+
+def hashChunkFast32 : Nat → ByteList → Nat → List State8W64 → State8W64
+  | 0, bs, chunkIdx, stack =>
+    hashByteLoop32 bs 0 .nil chunkIdx stack
+  | fuel + 1, bs, chunkIdx, stack =>
+    let ch := readChunkBlocks32 128 bs
+    match ch.rest with
+    | .nil => finishChunk32 chunkIdx ch.len ch.blocks stack
+    | .cons _ _ =>
+      let leafCV := hashLeafChunk32 chunkIdx ch.len false ch.blocks
+      let nextIdx := chunkIdx + 1
+      let nextStack := mergeLoop32 64 nextIdx leafCV stack
+      hashChunkFast32 fuel ch.rest nextIdx nextStack
+
+/-- Pure-32-bit `O(n)` linear-time `128 B`/tick `B2M16` returning `Wire.Addr64` directly
+(zero `BigNat`, zero `Nat` literals `≥ 2^56`, unconditionally equal to `Address.b2m16Pure`). -/
+def b2m16LinearByteListAddr64 (bs : ByteList) : Wire.Addr64 :=
+  addr64OfState8 (hashChunkFast32 linearChunkFuel bs 0 [])
+
+/-! ### Section 7a: Exact Bit-for-Bit Equivalence Proofs (`b2m16LinearByteListAddr64` ↔ `b2m16LinearByteListWords`) -/
+
+private theorem pack_pow2_testBit {a b k : Nat} (ha : a < 2 ^ k) (i : Nat) :
+    (a + 2 ^ k * b).testBit i = if i < k then a.testBit i else b.testBit (i - k) := by
+  rw [Nat.mul_comm (2 ^ k) b, ← nat_or_shift_eq a b k ha, Nat.testBit_or, Nat.testBit_shiftLeft]
+  by_cases h : i < k
+  · have hge : ¬(k ≤ i) := by omega
+    simp [h, hge]
+  · have hge : k ≤ i := by omega
+    have ha0 : a.testBit i = false :=
+      Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le ha (Nat.pow_le_pow_right (by decide) hge))
+    simp [h, hge, ha0]
+
+private theorem pack_pow2_right_testBit {a b k : Nat} (ha : a < 2 ^ k) (i : Nat) :
+    (a + b * 2 ^ k).testBit i = if i < k then a.testBit i else b.testBit (i - k) := by
+  rw [Nat.mul_comm b (2 ^ k)]; exact pack_pow2_testBit ha i
+
+private theorem div_pow2_testBit (a k i : Nat) : (a / 2 ^ k).testBit i = a.testBit (k + i) := by
+  rw [← Nat.shiftRight_eq_div_pow, Nat.testBit_shiftRight]
+
+private theorem mod_pow2_testBit (a k i : Nat) :
+    (a % 2 ^ k).testBit i = if i < k then a.testBit i else false := by
+  rw [Nat.testBit_mod_two_pow]
+  by_cases h : i < k <;> simp [h]
+
+private theorem xorCrumb_lt {a b : Nat} (hb : b < 4) : xorCrumb a b < 4 := by
+  unfold xorCrumb
+  split
+  · exact hb
+  · split <;> decide
+  · split <;> decide
+  · split <;> decide
+
+private theorem xorCrumb_eq {a b : Nat} (ha : a < 4) (hb : b < 4) :
+    xorCrumb a b = Nat.xor a b := by
+  match a, b with
+  | 0, 0 | 0, 1 | 0, 2 | 0, 3
+  | 1, 0 | 1, 1 | 1, 2 | 1, 3
+  | 2, 0 | 2, 1 | 2, 2 | 2, 3
+  | 3, 0 | 3, 1 | 3, 2 | 3, 3 => rfl
+  | _ + 4, _ | _, _ + 4 => omega
+
+private theorem u8_ofNat_toNat (n : Nat) : (UInt8.ofNat n).toNat = n % 256 := by
+  simp only [UInt8.ofNat, UInt8.toNat, BitVec.toNat_ofNat]
+
+private theorem xorByte_lt (a b : Nat) : xorByte a b < 2 ^ 8 := by
+  unfold xorByte Ix.Kernel.byteCrumbs4
+  dsimp only
+  have h0 : xorCrumb ((UInt8.ofNat a).toNat % 4) ((UInt8.ofNat b).toNat % 4) < 4 :=
+    xorCrumb_lt (Nat.mod_lt _ (by decide))
+  have h1 : xorCrumb ((UInt8.ofNat a).toNat / 4 % 4) ((UInt8.ofNat b).toNat / 4 % 4) < 4 :=
+    xorCrumb_lt (Nat.mod_lt _ (by decide))
+  have h2 : xorCrumb ((UInt8.ofNat a).toNat / 16 % 4) ((UInt8.ofNat b).toNat / 16 % 4) < 4 :=
+    xorCrumb_lt (Nat.mod_lt _ (by decide))
+  have h3 : xorCrumb ((UInt8.ofNat a).toNat / 64 % 4) ((UInt8.ofNat b).toNat / 64 % 4) < 4 :=
+    xorCrumb_lt (Nat.mod_lt _ (by decide))
+  change _ + 4 * (_ + 4 * (_ + 4 * _)) < 256
+  omega
+
+private theorem xorByte_eq (a b : Nat) : xorByte a b = Nat.xor (a % 256) (b % 256) := by
+  apply Nat.eq_of_testBit_eq
+  intro i
+  unfold xorByte Ix.Kernel.byteCrumbs4
+  dsimp only
+  rw [u8_ofNat_toNat, u8_ofNat_toNat]
+  have ha0 : a % 256 % 4 < 4 := Nat.mod_lt _ (by decide)
+  have ha1 : a % 256 / 4 % 4 < 4 := Nat.mod_lt _ (by decide)
+  have ha2 : a % 256 / 16 % 4 < 4 := Nat.mod_lt _ (by decide)
+  have ha3 : a % 256 / 64 % 4 < 4 := Nat.mod_lt _ (by decide)
+  have hb0 : b % 256 % 4 < 4 := Nat.mod_lt _ (by decide)
+  have hb1 : b % 256 / 4 % 4 < 4 := Nat.mod_lt _ (by decide)
+  have hb2 : b % 256 / 16 % 4 < 4 := Nat.mod_lt _ (by decide)
+  have hb3 : b % 256 / 64 % 4 < 4 := Nat.mod_lt _ (by decide)
+  have hr0 : xorCrumb (a % 256 % 4) (b % 256 % 4) < 2 ^ 2 := xorCrumb_lt hb0
+  have hr1 : xorCrumb (a % 256 / 4 % 4) (b % 256 / 4 % 4) < 2 ^ 2 := xorCrumb_lt hb1
+  have hr2 : xorCrumb (a % 256 / 16 % 4) (b % 256 / 16 % 4) < 2 ^ 2 := xorCrumb_lt hb2
+  change (xorCrumb (a % 256 % 4) (b % 256 % 4) +
+      2 ^ 2 * (xorCrumb (a % 256 / 4 % 4) (b % 256 / 4 % 4) +
+      2 ^ 2 * (xorCrumb (a % 256 / 16 % 4) (b % 256 / 16 % 4) +
+      2 ^ 2 * xorCrumb (a % 256 / 64 % 4) (b % 256 / 64 % 4)))).testBit i =
+    ((a % 256) ^^^ (b % 256)).testBit i
+  rw [pack_pow2_testBit hr0, pack_pow2_testBit hr1, pack_pow2_testBit hr2, Nat.testBit_xor]
+  rw [xorCrumb_eq ha0 hb0, xorCrumb_eq ha1 hb1, xorCrumb_eq ha2 hb2, xorCrumb_eq ha3 hb3]
+  change (if i < 2 then ((a % 256 % 2 ^ 2) ^^^ (b % 256 % 2 ^ 2)).testBit i
+    else if i - 2 < 2 then ((a % 256 / 2 ^ 2 % 2 ^ 2) ^^^ (b % 256 / 2 ^ 2 % 2 ^ 2)).testBit (i - 2)
+    else if i - 2 - 2 < 2 then ((a % 256 / 2 ^ 4 % 2 ^ 2) ^^^ (b % 256 / 2 ^ 4 % 2 ^ 2)).testBit (i - 2 - 2)
+    else ((a % 256 / 2 ^ 6 % 2 ^ 2) ^^^ (b % 256 / 2 ^ 6 % 2 ^ 2)).testBit (i - 2 - 2 - 2)) =
+      ((a % 256).testBit i ^^ (b % 256).testBit i)
+  by_cases hi2 : i < 2
+  · simp only [hi2, ↓reduceIte, Nat.testBit_xor, mod_pow2_testBit]
+  · by_cases hi4 : i < 4
+    · have h1' : i - 2 < 2 := by omega
+      have hadd : 2 + (i - 2) = i := by omega
+      simp only [hi2, h1', ↓reduceIte, Nat.testBit_xor, mod_pow2_testBit, div_pow2_testBit, hadd]
+    · by_cases hi6 : i < 6
+      · have h1' : ¬(i - 2 < 2) := by omega
+        have h2' : i - 2 - 2 < 2 := by omega
+        have hadd : 4 + (i - 2 - 2) = i := by omega
+        simp only [hi2, h1', h2', ↓reduceIte, Nat.testBit_xor, mod_pow2_testBit, div_pow2_testBit, hadd]
+      · by_cases hi8 : i < 8
+        · have h1' : ¬(i - 2 < 2) := by omega
+          have h2' : ¬(i - 2 - 2 < 2) := by omega
+          have h3' : i - 2 - 2 - 2 < 2 := by omega
+          have hadd : 6 + (i - 2 - 2 - 2) = i := by omega
+          simp only [hi2, h1', h2', h3', ↓reduceIte, Nat.testBit_xor, mod_pow2_testBit, div_pow2_testBit, hadd]
+        · have h1' : ¬(i - 2 < 2) := by omega
+          have h2' : ¬(i - 2 - 2 < 2) := by omega
+          have h3' : ¬(i - 2 - 2 - 2 < 2) := by omega
+          have hge : 8 ≤ i := by omega
+          have haLt : a % 256 < 2 ^ 8 := Nat.mod_lt _ (by decide)
+          have hbLt : b % 256 < 2 ^ 8 := Nat.mod_lt _ (by decide)
+          have ha0' : (a % 256).testBit i = false :=
+            Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le haLt (Nat.pow_le_pow_right (by decide : 0 < 2) hge))
+          have hb0' : (b % 256).testBit i = false :=
+            Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le hbLt (Nat.pow_le_pow_right (by decide : 0 < 2) hge))
+          simp only [hi2, h1', h2', h3', ↓reduceIte, Nat.testBit_xor, mod_pow2_testBit, ha0', hb0', Bool.xor_self]
+
+private theorem xor32_lt (a b : Nat) : xor32 a b < mod32 := by
+  unfold xor32 mod32
+  have h0 := xorByte_lt (Nat.mod a 256) (Nat.mod b 256)
+  have h1 := xorByte_lt (Nat.mod (Nat.div a 256) 256) (Nat.mod (Nat.div b 256) 256)
+  have h2 := xorByte_lt (Nat.mod (Nat.div a 65536) 256) (Nat.mod (Nat.div b 65536) 256)
+  have h3 := xorByte_lt (Nat.mod (Nat.div a 16777216) 256) (Nat.mod (Nat.div b 16777216) 256)
+  change _ + 256 * (_ + 256 * (_ + 256 * _)) < 4294967296
+  omega
+
+private theorem xor32_eq {a b : Nat} (ha : a < mod32) (hb : b < mod32) :
+    xor32 a b = Nat.xor a b := by
+  apply Nat.eq_of_testBit_eq
+  intro i
+  unfold xor32
+  dsimp only
+  have h0 := xorByte_lt (Nat.mod a 256) (Nat.mod b 256)
+  have h1 := xorByte_lt (Nat.mod (Nat.div a 256) 256) (Nat.mod (Nat.div b 256) 256)
+  have h2 := xorByte_lt (Nat.mod (Nat.div a 65536) 256) (Nat.mod (Nat.div b 65536) 256)
+  change (xorByte (Nat.mod a 256) (Nat.mod b 256) +
+      2 ^ 8 * (xorByte (Nat.mod (Nat.div a 256) 256) (Nat.mod (Nat.div b 256) 256) +
+      2 ^ 8 * (xorByte (Nat.mod (Nat.div a 65536) 256) (Nat.mod (Nat.div b 65536) 256) +
+      2 ^ 8 * xorByte (Nat.mod (Nat.div a 16777216) 256) (Nat.mod (Nat.div b 16777216) 256)))).testBit i =
+    (a ^^^ b).testBit i
+  rw [pack_pow2_testBit h0, pack_pow2_testBit h1, pack_pow2_testBit h2, Nat.testBit_xor]
+  simp only [xorByte_eq]
+  change (if i < 8 then ((a % 2 ^ 8 % 2 ^ 8) ^^^ (b % 2 ^ 8 % 2 ^ 8)).testBit i
+    else if i - 8 < 8 then ((a / 2 ^ 8 % 2 ^ 8 % 2 ^ 8) ^^^ (b / 2 ^ 8 % 2 ^ 8 % 2 ^ 8)).testBit (i - 8)
+    else if i - 8 - 8 < 8 then ((a / 2 ^ 16 % 2 ^ 8 % 2 ^ 8) ^^^ (b / 2 ^ 16 % 2 ^ 8 % 2 ^ 8)).testBit (i - 8 - 8)
+    else ((a / 2 ^ 24 % 2 ^ 8 % 2 ^ 8) ^^^ (b / 2 ^ 24 % 2 ^ 8 % 2 ^ 8)).testBit (i - 8 - 8 - 8)) =
+      (a.testBit i ^^ b.testBit i)
+  by_cases hi8 : i < 8
+  · simp only [hi8, ↓reduceIte, Nat.testBit_xor, mod_pow2_testBit]
+  · by_cases hi16 : i < 16
+    · have h1' : i - 8 < 8 := by omega
+      have hadd : 8 + (i - 8) = i := by omega
+      simp only [hi8, h1', ↓reduceIte, Nat.testBit_xor, mod_pow2_testBit, div_pow2_testBit, hadd]
+    · by_cases hi24 : i < 24
+      · have h1' : ¬(i - 8 < 8) := by omega
+        have h2' : i - 8 - 8 < 8 := by omega
+        have hadd : 16 + (i - 8 - 8) = i := by omega
+        simp only [hi8, h1', h2', ↓reduceIte, Nat.testBit_xor, mod_pow2_testBit, div_pow2_testBit, hadd]
+      · by_cases hi32 : i < 32
+        · have h1' : ¬(i - 8 < 8) := by omega
+          have h2' : ¬(i - 8 - 8 < 8) := by omega
+          have h3' : i - 8 - 8 - 8 < 8 := by omega
+          have hadd : 24 + (i - 8 - 8 - 8) = i := by omega
+          simp only [hi8, h1', h2', h3', ↓reduceIte, Nat.testBit_xor, mod_pow2_testBit, div_pow2_testBit, hadd]
+        · have h1' : ¬(i - 8 < 8) := by omega
+          have h2' : ¬(i - 8 - 8 < 8) := by omega
+          have h3' : ¬(i - 8 - 8 - 8 < 8) := by omega
+          have hge : 32 ≤ i := by omega
+          have ha0 : a.testBit i = false :=
+            Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le ha (Nat.pow_le_pow_right (by decide : 0 < 2) hge))
+          have hb0 : b.testBit i = false :=
+            Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le hb (Nat.pow_le_pow_right (by decide : 0 < 2) hge))
+          simp only [hi8, h1', h2', h3', ↓reduceIte, Nat.testBit_xor, mod_pow2_testBit, ha0, hb0, Bool.xor_self]
+
+private theorem add64_32_wf (a b : W64) : (add64_32 a b).wf :=
+  ⟨Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide)⟩
+
+private theorem add64_32_toNat {a b : W64} (ha : a.wf) (hb : b.wf) :
+    (add64_32 a b).toNat = add64 a.toNat b.toNat := by
+  rcases ha with ⟨ha0, ha1⟩; rcases hb with ⟨hb0, hb1⟩
+  unfold add64_32 W64.toNat add64 mod32 mod64 at *
+  change (a.lo + b.lo) % 4294967296 + 4294967296 * ((a.hi + b.hi + (a.lo + b.lo) / 4294967296) % 4294967296) =
+    (a.lo + 4294967296 * a.hi + (b.lo + 4294967296 * b.hi)) % 18446744073709551616
+  omega
+
+private theorem xor64_32_wf (a b : W64) : (xor64_32 a b).wf :=
+  ⟨xor32_lt _ _, xor32_lt _ _⟩
+
+private theorem xor64_32_toNat {a b : W64} (ha : a.wf) (hb : b.wf) :
+    (xor64_32 a b).toNat = Nat.xor a.toNat b.toNat := by
+  rcases ha with ⟨ha0, ha1⟩; rcases hb with ⟨hb0, hb1⟩
+  unfold xor64_32 W64.toNat
+  rw [xor32_eq ha0 hb0, xor32_eq ha1 hb1]
+  apply Nat.eq_of_testBit_eq
+  intro i
+  have hloX : Nat.xor a.lo b.lo < 2 ^ 32 := Nat.xor_lt_two_pow ha0 hb0
+  change (Nat.xor a.lo b.lo + 2 ^ 32 * Nat.xor a.hi b.hi).testBit i =
+    ((a.lo + 2 ^ 32 * a.hi) ^^^ (b.lo + 2 ^ 32 * b.hi)).testBit i
+  rw [pack_pow2_testBit hloX, Nat.testBit_xor, pack_pow2_testBit ha0, pack_pow2_testBit hb0]
+  by_cases h : i < 32 <;> simp [h, Nat.testBit_xor]
+
+private theorem rotr64_testBit {w r : Nat} (hw : w < mod64) (hr0 : 0 < r) (hr64 : r < 64) (i : Nat) :
+    (rotr64 w r).testBit i =
+      if i < 64 - r then w.testBit (r + i)
+      else if i < 64 then w.testBit (i - (64 - r))
+      else false := by
+  unfold rotr64
+  change ((w >>> r) ||| ((w <<< (64 - r)) % 2 ^ 64)).testBit i = _
+  rw [Nat.testBit_or, Nat.testBit_shiftRight, mod_pow2_testBit, Nat.testBit_shiftLeft]
+  by_cases h1 : i < 64 - r
+  · have hge : ¬(64 - r ≤ i) := by omega
+    have h64 : i < 64 := by omega
+    simp [h1, hge, h64]
+  · by_cases h2 : i < 64
+    · have hge : 64 - r ≤ i := by omega
+      have hge64 : 64 ≤ r + i := by omega
+      have hw0 : w.testBit (r + i) = false :=
+        Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le hw (Nat.pow_le_pow_right (by decide : 0 < 2) hge64))
+      simp [h1, h2, hge, hw0]
+    · have hge64 : 64 ≤ r + i := by omega
+      have hw0 : w.testBit (r + i) = false :=
+        Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le hw (Nat.pow_le_pow_right (by decide : 0 < 2) hge64))
+      simp [h1, h2, hw0]
+
+private theorem w64_toNat_lt {w : W64} (hw : w.wf) : w.toNat < mod64 := by
+  rcases hw with ⟨h0, h1⟩; unfold W64.toNat mod32 mod64 at *; omega
+
+private theorem rotr32_32_wf {w : W64} (hw : w.wf) : (rotr32_32 w).wf := ⟨hw.2, hw.1⟩
+
+private theorem rotr32_32_toNat {w : W64} (hw : w.wf) :
+    (rotr32_32 w).toNat = rotr64 w.toNat 32 := by
+  have hw1 : w.lo < 2 ^ 32 := hw.1
+  have hw2 : w.hi < 2 ^ 32 := hw.2
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [rotr64_testBit (w64_toNat_lt hw) (by decide) (by decide)]
+  unfold rotr32_32 W64.toNat
+  change (w.hi + 2 ^ 32 * w.lo).testBit i =
+    if i < 32 then (w.lo + 2 ^ 32 * w.hi).testBit (32 + i)
+    else if i < 64 then (w.lo + 2 ^ 32 * w.hi).testBit (i - 32)
+    else false
+  rw [pack_pow2_testBit hw2]
+  by_cases h1 : i < 32
+  · have hlt : ¬(32 + i < 32) := by omega
+    have hsub : 32 + i - 32 = i := by omega
+    simp [h1, pack_pow2_testBit hw1, hlt, hsub]
+  · by_cases h2 : i < 64
+    · have hsub : i - 32 < 32 := by omega
+      simp [h1, h2, pack_pow2_testBit hw1, hsub]
+    · have hge : 32 ≤ i - 32 := by omega
+      have h0 : w.lo.testBit (i - 32) = false :=
+        Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le hw1 (Nat.pow_le_pow_right (by decide : 0 < 2) hge))
+      simp [h1, h2, h0]
+
+private theorem rotr24_32_wf {w : W64} (hw : w.wf) : (rotr24_32 w).wf := by
+  rcases hw with ⟨h0, h1⟩
+  unfold rotr24_32 W64.wf mod32 at *
+  constructor <;> (change _ / 16777216 + (_ % 16777216) * 256 < 4294967296; omega)
+
+private theorem rotr24_32_toNat {w : W64} (hw : w.wf) :
+    (rotr24_32 w).toNat = rotr64 w.toNat 24 := by
+  have hwf := rotr24_32_wf hw
+  have hw1 : w.lo < 2 ^ 32 := hw.1
+  have hwf1 : (rotr24_32 w).lo < 2 ^ 32 := hwf.1
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [rotr64_testBit (w64_toNat_lt hw) (by decide) (by decide)]
+  unfold W64.toNat
+  change ((rotr24_32 w).lo + 2 ^ 32 * (rotr24_32 w).hi).testBit i =
+    if i < 40 then (w.lo + 2 ^ 32 * w.hi).testBit (24 + i)
+    else if i < 64 then (w.lo + 2 ^ 32 * w.hi).testBit (i - 40)
+    else false
+  rw [pack_pow2_testBit hwf1]
+  unfold rotr24_32
+  have hloDiv : w.lo / 2 ^ 24 < 2 ^ 8 := by have := hw.1; unfold mod32 at this; omega
+  have hhiDiv : w.hi / 2 ^ 24 < 2 ^ 8 := by have := hw.2; unfold mod32 at this; omega
+  by_cases hi8 : i < 8
+  · have hi32 : i < 32 := by omega
+    have hi40 : i < 40 := by omega
+    have h24 : 24 + i < 32 := by omega
+    simp only [hi32, hi40, ↓reduceIte, pack_pow2_testBit hw1, h24]
+    change (w.lo / 2 ^ 24 + (w.hi % 2 ^ 24) * 2 ^ 8).testBit i = w.lo.testBit (24 + i)
+    rw [pack_pow2_right_testBit hloDiv]; simp only [hi8, ↓reduceIte, div_pow2_testBit]
+  · by_cases hi32 : i < 32
+    · have hi40 : i < 40 := by omega
+      have h24 : ¬(24 + i < 32) := by omega
+      have hsub1 : i - 8 < 24 := by omega
+      have hsub2 : 24 + i - 32 = i - 8 := by omega
+      simp only [hi32, hi40, ↓reduceIte, pack_pow2_testBit hw1, h24]
+      change (w.lo / 2 ^ 24 + (w.hi % 2 ^ 24) * 2 ^ 8).testBit i = w.hi.testBit (24 + i - 32)
+      rw [pack_pow2_right_testBit hloDiv]; simp only [hi8, ↓reduceIte, mod_pow2_testBit, hsub1, hsub2]
+    · by_cases hi40 : i < 40
+      · have h24 : ¬(24 + i < 32) := by omega
+        have hj8 : i - 32 < 8 := by omega
+        have hsub : 24 + (i - 32) = 24 + i - 32 := by omega
+        simp only [hi32, hi40, ↓reduceIte, pack_pow2_testBit hw1, h24]
+        change (w.hi / 2 ^ 24 + (w.lo % 2 ^ 24) * 2 ^ 8).testBit (i - 32) = w.hi.testBit (24 + i - 32)
+        rw [pack_pow2_right_testBit hhiDiv]; simp only [hj8, ↓reduceIte, div_pow2_testBit, hsub]
+      · by_cases hi64 : i < 64
+        · have hj8 : ¬(i - 32 < 8) := by omega
+          have hsub1 : i - 40 < 24 := by omega
+          have hsub2 : i - 40 < 32 := by omega
+          have hsub3 : i - 32 - 8 = i - 40 := by omega
+          simp only [hi32, hi40, hi64, ↓reduceIte, pack_pow2_testBit hw1, hsub2]
+          change (w.hi / 2 ^ 24 + (w.lo % 2 ^ 24) * 2 ^ 8).testBit (i - 32) = w.lo.testBit (i - 40)
+          rw [pack_pow2_right_testBit hhiDiv]; simp only [hj8, ↓reduceIte, mod_pow2_testBit, hsub3, hsub1]
+        · have hj8 : ¬(i - 32 < 8) := by omega
+          have hge : ¬(i - 32 - 8 < 24) := by omega
+          simp only [hi32, hi40, hi64, ↓reduceIte]
+          change (w.hi / 2 ^ 24 + (w.lo % 2 ^ 24) * 2 ^ 8).testBit (i - 32) = false
+          rw [pack_pow2_right_testBit hhiDiv]; simp only [hj8, ↓reduceIte, mod_pow2_testBit, hge]
+
+private theorem rotr16_32_wf {w : W64} (hw : w.wf) : (rotr16_32 w).wf := by
+  rcases hw with ⟨h0, h1⟩
+  unfold rotr16_32 W64.wf mod32 at *
+  constructor <;> (change _ / 65536 + (_ % 65536) * 65536 < 4294967296; omega)
+
+private theorem rotr16_32_toNat {w : W64} (hw : w.wf) :
+    (rotr16_32 w).toNat = rotr64 w.toNat 16 := by
+  have hwf := rotr16_32_wf hw
+  have hw1 : w.lo < 2 ^ 32 := hw.1
+  have hwf1 : (rotr16_32 w).lo < 2 ^ 32 := hwf.1
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [rotr64_testBit (w64_toNat_lt hw) (by decide) (by decide)]
+  unfold W64.toNat
+  change ((rotr16_32 w).lo + 2 ^ 32 * (rotr16_32 w).hi).testBit i =
+    if i < 48 then (w.lo + 2 ^ 32 * w.hi).testBit (16 + i)
+    else if i < 64 then (w.lo + 2 ^ 32 * w.hi).testBit (i - 48)
+    else false
+  rw [pack_pow2_testBit hwf1]
+  unfold rotr16_32
+  have hloDiv : w.lo / 2 ^ 16 < 2 ^ 16 := by have := hw.1; unfold mod32 at this; omega
+  have hhiDiv : w.hi / 2 ^ 16 < 2 ^ 16 := by have := hw.2; unfold mod32 at this; omega
+  by_cases hi16 : i < 16
+  · have hi32 : i < 32 := by omega
+    have hi48 : i < 48 := by omega
+    have h16 : 16 + i < 32 := by omega
+    simp only [hi32, hi48, ↓reduceIte, pack_pow2_testBit hw1, h16]
+    change (w.lo / 2 ^ 16 + (w.hi % 2 ^ 16) * 2 ^ 16).testBit i = w.lo.testBit (16 + i)
+    rw [pack_pow2_right_testBit hloDiv]; simp only [hi16, ↓reduceIte, div_pow2_testBit]
+  · by_cases hi32 : i < 32
+    · have hi48 : i < 48 := by omega
+      have h16 : ¬(16 + i < 32) := by omega
+      have hsub1 : i - 16 < 16 := by omega
+      have hsub2 : 16 + i - 32 = i - 16 := by omega
+      simp only [hi32, hi48, ↓reduceIte, pack_pow2_testBit hw1, h16]
+      change (w.lo / 2 ^ 16 + (w.hi % 2 ^ 16) * 2 ^ 16).testBit i = w.hi.testBit (16 + i - 32)
+      rw [pack_pow2_right_testBit hloDiv]; simp only [hi16, ↓reduceIte, mod_pow2_testBit, hsub1, hsub2]
+    · by_cases hi48 : i < 48
+      · have h16 : ¬(16 + i < 32) := by omega
+        have hj16 : i - 32 < 16 := by omega
+        have hsub : 16 + (i - 32) = 16 + i - 32 := by omega
+        simp only [hi32, hi48, ↓reduceIte, pack_pow2_testBit hw1, h16]
+        change (w.hi / 2 ^ 16 + (w.lo % 2 ^ 16) * 2 ^ 16).testBit (i - 32) = w.hi.testBit (16 + i - 32)
+        rw [pack_pow2_right_testBit hhiDiv]; simp only [hj16, ↓reduceIte, div_pow2_testBit, hsub]
+      · by_cases hi64 : i < 64
+        · have hj16 : ¬(i - 32 < 16) := by omega
+          have hsub1 : i - 48 < 16 := by omega
+          have hsub2 : i - 48 < 32 := by omega
+          have hsub3 : i - 32 - 16 = i - 48 := by omega
+          simp only [hi32, hi48, hi64, ↓reduceIte, pack_pow2_testBit hw1, hsub2]
+          change (w.hi / 2 ^ 16 + (w.lo % 2 ^ 16) * 2 ^ 16).testBit (i - 32) = w.lo.testBit (i - 48)
+          rw [pack_pow2_right_testBit hhiDiv]; simp only [hj16, ↓reduceIte, mod_pow2_testBit, hsub3, hsub1]
+        · have hj16 : ¬(i - 32 < 16) := by omega
+          have hge : ¬(i - 32 - 16 < 16) := by omega
+          simp only [hi32, hi48, hi64, ↓reduceIte]
+          change (w.hi / 2 ^ 16 + (w.lo % 2 ^ 16) * 2 ^ 16).testBit (i - 32) = false
+          rw [pack_pow2_right_testBit hhiDiv]; simp only [hj16, ↓reduceIte, mod_pow2_testBit, hge]
+
+private theorem rotr63_32_wf {w : W64} (hw : w.wf) : (rotr63_32 w).wf := by
+  rcases hw with ⟨h0, h1⟩
+  unfold rotr63_32 W64.wf mod32 at *
+  constructor <;> (change _ / 2147483648 + (_ % 2147483648) * 2 < 4294967296; omega)
+
+private theorem rotr63_32_toNat {w : W64} (hw : w.wf) :
+    (rotr63_32 w).toNat = rotr64 w.toNat 63 := by
+  have hwf := rotr63_32_wf hw
+  have hw1 : w.lo < 2 ^ 32 := hw.1
+  have hwf1 : (rotr63_32 w).lo < 2 ^ 32 := hwf.1
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [rotr64_testBit (w64_toNat_lt hw) (by decide) (by decide)]
+  unfold W64.toNat
+  change ((rotr63_32 w).lo + 2 ^ 32 * (rotr63_32 w).hi).testBit i =
+    if i < 1 then (w.lo + 2 ^ 32 * w.hi).testBit (63 + i)
+    else if i < 64 then (w.lo + 2 ^ 32 * w.hi).testBit (i - 1)
+    else false
+  rw [pack_pow2_testBit hwf1]
+  unfold rotr63_32
+  have hloDiv : w.lo / 2 ^ 31 < 2 ^ 1 := by have := hw.1; unfold mod32 at this; omega
+  have hhiDiv : w.hi / 2 ^ 31 < 2 ^ 1 := by have := hw.2; unfold mod32 at this; omega
+  by_cases hi1 : i < 1
+  · have hi0 : i = 0 := by omega
+    subst hi0
+    simp only [Nat.zero_lt_succ, ↓reduceIte, pack_pow2_testBit hw1]
+    change (w.hi / 2 ^ 31 + (w.lo % 2 ^ 31) * 2 ^ 1).testBit 0 = w.hi.testBit 31
+    rw [pack_pow2_right_testBit hhiDiv]; simp only [Nat.zero_lt_succ, ↓reduceIte, div_pow2_testBit, Nat.add_zero]
+  · by_cases hi32 : i < 32
+    · have hi64 : i < 64 := by omega
+      have hsub1 : i - 1 < 31 := by omega
+      have hsub2 : i - 1 < 32 := by omega
+      simp only [hi1, hi32, hi64, ↓reduceIte, pack_pow2_testBit hw1, hsub2]
+      change (w.hi / 2 ^ 31 + (w.lo % 2 ^ 31) * 2 ^ 1).testBit i = w.lo.testBit (i - 1)
+      rw [pack_pow2_right_testBit hhiDiv]; simp only [hi1, ↓reduceIte, mod_pow2_testBit, hsub1]
+    · by_cases hi33 : i < 33
+      · have hi32e : i = 32 := by omega
+        subst hi32e
+        simp only [show ¬(32 < 1) by decide, show ¬(32 < 32) by decide, show 32 < 64 by decide,
+          ↓reduceIte, pack_pow2_testBit hw1, show 32 - 1 < 32 by decide]
+        change (w.lo / 2 ^ 31 + (w.hi % 2 ^ 31) * 2 ^ 1).testBit 0 = w.lo.testBit 31
+        rw [pack_pow2_right_testBit hloDiv]; simp only [Nat.zero_lt_succ, ↓reduceIte, div_pow2_testBit, Nat.add_zero]
+      · by_cases hi64 : i < 64
+        · have hj1 : ¬(i - 32 < 1) := by omega
+          have hsub1 : i - 1 - 32 < 31 := by omega
+          have hsub2 : ¬(i - 1 < 32) := by omega
+          have hsub3 : i - 32 - 1 = i - 1 - 32 := by omega
+          simp only [hi1, hi32, hi64, ↓reduceIte, pack_pow2_testBit hw1, hsub2]
+          change (w.lo / 2 ^ 31 + (w.hi % 2 ^ 31) * 2 ^ 1).testBit (i - 32) = w.hi.testBit (i - 1 - 32)
+          rw [pack_pow2_right_testBit hloDiv]; simp only [hj1, ↓reduceIte, mod_pow2_testBit, hsub3, hsub1]
+        · have hj1 : ¬(i - 32 < 1) := by omega
+          have hge : ¬(i - 32 - 1 < 31) := by omega
+          simp only [hi1, hi32, hi64, ↓reduceIte]
+          change (w.lo / 2 ^ 31 + (w.hi % 2 ^ 31) * 2 ^ 1).testBit (i - 32) = false
+          rw [pack_pow2_right_testBit hloDiv]; simp only [hj1, ↓reduceIte, mod_pow2_testBit, hge]
+
+private theorem mix64_32_wf_eq {a b c d x y : W64}
+    (ha : a.wf) (hb : b.wf) (hc : c.wf) (hd : d.wf) (hx : x.wf) (hy : y.wf) :
+    let r := mix64_32 a b c d x y
+    let s := mix64 a.toNat b.toNat c.toNat d.toNat x.toNat y.toNat
+    (r.a.wf ∧ r.b.wf ∧ r.c.wf ∧ r.d.wf) ∧
+    (r.a.toNat = s.a ∧ r.b.toNat = s.b ∧ r.c.toNat = s.c ∧ r.d.toNat = s.d) := by
+  dsimp only [mix64_32, mix64]
+  let a1 := add64_32 (add64_32 a b) x
+  let d1 := rotr32_32 (xor64_32 d a1)
+  let c1 := add64_32 c d1
+  let b1 := rotr24_32 (xor64_32 b c1)
+  let a2 := add64_32 (add64_32 a1 b1) y
+  let d2 := rotr16_32 (xor64_32 d1 a2)
+  let c2 := add64_32 c1 d2
+  let b2 := rotr63_32 (xor64_32 b1 c2)
+  have ha1_wf : a1.wf := add64_32_wf (add64_32 a b) x
+  have ha1_eq : a1.toNat = add64 (add64 a.toNat b.toNat) x.toNat := by
+    show (add64_32 (add64_32 a b) x).toNat = _
+    rw [add64_32_toNat (add64_32_wf a b) hx, add64_32_toNat ha hb]
+  have hd1_wf : d1.wf := rotr32_32_wf (xor64_32_wf d a1)
+  have hd1_eq : d1.toNat = rotr64 (Nat.xor d.toNat a1.toNat) 32 := by
+    show (rotr32_32 (xor64_32 d a1)).toNat = _
+    rw [rotr32_32_toNat (xor64_32_wf d a1), xor64_32_toNat hd ha1_wf]
+  have hc1_wf : c1.wf := add64_32_wf c d1
+  have hc1_eq : c1.toNat = add64 c.toNat d1.toNat := add64_32_toNat hc hd1_wf
+  have hb1_wf : b1.wf := rotr24_32_wf (xor64_32_wf b c1)
+  have hb1_eq : b1.toNat = rotr64 (Nat.xor b.toNat c1.toNat) 24 := by
+    show (rotr24_32 (xor64_32 b c1)).toNat = _
+    rw [rotr24_32_toNat (xor64_32_wf b c1), xor64_32_toNat hb hc1_wf]
+  have ha2_wf : a2.wf := add64_32_wf (add64_32 a1 b1) y
+  have ha2_eq : a2.toNat = add64 (add64 a1.toNat b1.toNat) y.toNat := by
+    show (add64_32 (add64_32 a1 b1) y).toNat = _
+    rw [add64_32_toNat (add64_32_wf a1 b1) hy, add64_32_toNat ha1_wf hb1_wf]
+  have hd2_wf : d2.wf := rotr16_32_wf (xor64_32_wf d1 a2)
+  have hd2_eq : d2.toNat = rotr64 (Nat.xor d1.toNat a2.toNat) 16 := by
+    show (rotr16_32 (xor64_32 d1 a2)).toNat = _
+    rw [rotr16_32_toNat (xor64_32_wf d1 a2), xor64_32_toNat hd1_wf ha2_wf]
+  have hc2_wf : c2.wf := add64_32_wf c1 d2
+  have hc2_eq : c2.toNat = add64 c1.toNat d2.toNat := add64_32_toNat hc1_wf hd2_wf
+  have hb2_wf : b2.wf := rotr63_32_wf (xor64_32_wf b1 c2)
+  have hb2_eq : b2.toNat = rotr64 (Nat.xor b1.toNat c2.toNat) 63 := by
+    show (rotr63_32 (xor64_32 b1 c2)).toNat = _
+    rw [rotr63_32_toNat (xor64_32_wf b1 c2), xor64_32_toNat hb1_wf hc2_wf]
+  refine ⟨⟨ha2_wf, hb2_wf, hc2_wf, hd2_wf⟩, ?_, ?_, ?_, ?_⟩
+  · change a2.toNat = _; rw [ha2_eq, hb1_eq, hc1_eq, hd1_eq, ha1_eq]
+  · change b2.toNat = _; rw [hb2_eq, hc2_eq, hd2_eq, ha2_eq, hb1_eq, hc1_eq, hd1_eq, ha1_eq]
+  · change c2.toNat = _; rw [hc2_eq, hd2_eq, ha2_eq, hb1_eq, hc1_eq, hd1_eq, ha1_eq]
+  · change d2.toNat = _; rw [hd2_eq, ha2_eq, hb1_eq, hc1_eq, hd1_eq, ha1_eq]
+
+private theorem sigmaBlock128_32_wf_eq (r : Nat) {m : Block128W64} (hm : m.wf) :
+    (sigmaBlock128_32 r m).wf ∧
+    block128W64ToBlock128 (sigmaBlock128_32 r m) = sigmaBlock128 r (block128W64ToBlock128 m) := by
+  rcases hm with ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15⟩
+  unfold sigmaBlock128_32 sigmaBlock128 block128W64ToBlock128 Block128W64.wf
+  cases Nat.mod r 10 with
+  | zero => exact ⟨⟨h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15⟩, rfl⟩
+  | succ k =>
+    cases k with
+    | zero => exact ⟨⟨h14, h10, h4, h8, h9, h15, h13, h6, h1, h12, h0, h2, h11, h7, h5, h3⟩, rfl⟩
+    | succ k =>
+      cases k with
+      | zero => exact ⟨⟨h11, h8, h12, h0, h5, h2, h15, h13, h10, h14, h3, h6, h7, h1, h9, h4⟩, rfl⟩
+      | succ k =>
+        cases k with
+        | zero => exact ⟨⟨h7, h9, h3, h1, h13, h12, h11, h14, h2, h6, h5, h10, h4, h0, h15, h8⟩, rfl⟩
+        | succ k =>
+          cases k with
+          | zero => exact ⟨⟨h9, h0, h5, h7, h2, h4, h10, h15, h14, h1, h11, h12, h6, h8, h3, h13⟩, rfl⟩
+          | succ k =>
+            cases k with
+            | zero => exact ⟨⟨h2, h12, h6, h10, h0, h11, h8, h3, h4, h13, h7, h5, h15, h14, h1, h9⟩, rfl⟩
+            | succ k =>
+              cases k with
+              | zero => exact ⟨⟨h12, h5, h1, h15, h14, h13, h4, h10, h0, h7, h6, h3, h9, h2, h8, h11⟩, rfl⟩
+              | succ k =>
+                cases k with
+                | zero => exact ⟨⟨h13, h11, h7, h14, h12, h1, h3, h9, h5, h0, h15, h4, h8, h6, h2, h10⟩, rfl⟩
+                | succ k =>
+                  cases k with
+                  | zero => exact ⟨⟨h6, h15, h14, h9, h11, h3, h0, h8, h12, h2, h13, h7, h1, h4, h10, h5⟩, rfl⟩
+                  | succ _ => exact ⟨⟨h10, h2, h8, h4, h7, h6, h1, h5, h15, h11, h9, h14, h3, h12, h13, h0⟩, rfl⟩
+
+private theorem round64Col32_wf_eq {s pm : Block128W64} (hs : s.wf) (hp : pm.wf) :
+    (round64Col32 s pm).wf ∧
+    block128W64ToBlock128 (round64Col32 s pm) =
+      round64Col (block128W64ToBlock128 s) (block128W64ToBlock128 pm) := by
+  rcases hs with ⟨s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15⟩
+  rcases hp with ⟨p0, p1, p2, p3, p4, p5, p6, p7, _, _, _, _, _, _, _, _⟩
+  have h0 := mix64_32_wf_eq s0 s4 s8 s12 p0 p1
+  have h1 := mix64_32_wf_eq s1 s5 s9 s13 p2 p3
+  have h2 := mix64_32_wf_eq s2 s6 s10 s14 p4 p5
+  have h3 := mix64_32_wf_eq s3 s7 s11 s15 p6 p7
+  refine ⟨⟨h0.1.1, h1.1.1, h2.1.1, h3.1.1, h0.1.2.1, h1.1.2.1, h2.1.2.1, h3.1.2.1,
+           h0.1.2.2.1, h1.1.2.2.1, h2.1.2.2.1, h3.1.2.2.1, h0.1.2.2.2, h1.1.2.2.2, h2.1.2.2.2, h3.1.2.2.2⟩, ?_⟩
+  unfold round64Col32 round64Col block128W64ToBlock128
+  dsimp only
+  rw [h0.2.1, h1.2.1, h2.2.1, h3.2.1, h0.2.2.1, h1.2.2.1, h2.2.2.1, h3.2.2.1,
+      h0.2.2.2.1, h1.2.2.2.1, h2.2.2.2.1, h3.2.2.2.1, h0.2.2.2.2, h1.2.2.2.2, h2.2.2.2.2, h3.2.2.2.2]
+
+private theorem round64Diag32_wf_eq {s pm : Block128W64} (hs : s.wf) (hp : pm.wf) :
+    (round64Diag32 s pm).wf ∧
+    block128W64ToBlock128 (round64Diag32 s pm) =
+      round64Diag (block128W64ToBlock128 s) (block128W64ToBlock128 pm) := by
+  rcases hs with ⟨s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15⟩
+  rcases hp with ⟨_, _, _, _, _, _, _, _, p8, p9, p10, p11, p12, p13, p14, p15⟩
+  have h0 := mix64_32_wf_eq s0 s5 s10 s15 p8 p9
+  have h1 := mix64_32_wf_eq s1 s6 s11 s12 p10 p11
+  have h2 := mix64_32_wf_eq s2 s7 s8 s13 p12 p13
+  have h3 := mix64_32_wf_eq s3 s4 s9 s14 p14 p15
+  refine ⟨⟨h0.1.1, h1.1.1, h2.1.1, h3.1.1, h3.1.2.1, h0.1.2.1, h1.1.2.1, h2.1.2.1,
+           h2.1.2.2.1, h3.1.2.2.1, h0.1.2.2.1, h1.1.2.2.1, h1.1.2.2.2, h2.1.2.2.2, h3.1.2.2.2, h0.1.2.2.2⟩, ?_⟩
+  unfold round64Diag32 round64Diag block128W64ToBlock128
+  dsimp only
+  rw [h0.2.1, h1.2.1, h2.2.1, h3.2.1, h3.2.2.1, h0.2.2.1, h1.2.2.1, h2.2.2.1,
+      h2.2.2.2.1, h3.2.2.2.1, h0.2.2.2.1, h1.2.2.2.1, h1.2.2.2.2, h2.2.2.2.2, h3.2.2.2.2, h0.2.2.2.2]
+
+private theorem round64Nat32_wf_eq (r : Nat) {s m : Block128W64} (hs : s.wf) (hm : m.wf) :
+    (round64Nat32 r s m).wf ∧
+    block128W64ToBlock128 (round64Nat32 r s m) =
+      round64Nat r (block128W64ToBlock128 s) (block128W64ToBlock128 m) := by
+  have hsig := sigmaBlock128_32_wf_eq r hm
+  have hcol := round64Col32_wf_eq hs hsig.1
+  have hdiag := round64Diag32_wf_eq hcol.1 hsig.1
+  refine ⟨hdiag.1, ?_⟩
+  unfold round64Nat32 round64Nat
+  rw [hdiag.2, hcol.2, hsig.2]
+
+private theorem iv64W64_wf : iv64W64.wf := by
+  unfold iv64W64 State8W64.wf W64.wf mod32; decide
+
+private theorem w64OfNat_mod64_toNat (n : Nat) :
+    ({ lo := Nat.mod n mod32, hi := Nat.mod (Nat.div n mod32) mod32 } : W64).toNat =
+      Nat.mod n mod64 := by
+  unfold W64.toNat mod32 mod64
+  change n % 4294967296 + 4294967296 * ((n / 4294967296) % 4294967296) = n % 18446744073709551616
+  omega
+
+private theorem initCompress64State32_wf_eq {h : State8W64} (hh : h.wf)
+    (tLo tHi : Nat) (isLast : Bool) :
+    (initCompress64State32 h tLo tHi isLast).wf ∧
+    block128W64ToBlock128 (initCompress64State32 h tLo tHi isLast) =
+      initCompress64State (state8ToDigest64 h) tLo tHi isLast := by
+  have htl : ({ lo := Nat.mod tLo mod32, hi := Nat.mod (Nat.div tLo mod32) mod32 } : W64).wf :=
+    ⟨Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide)⟩
+  have hth : ({ lo := Nat.mod tHi mod32, hi := Nat.mod (Nat.div tHi mod32) mod32 } : W64).wf :=
+    ⟨Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide)⟩
+  have hiv := iv64W64_wf
+  have hv14_wf : (if isLast then (⟨0x04be4294, 0xe07c2654⟩ : W64) else iv64W64.w6).wf := by
+    cases isLast <;> (unfold iv64W64 W64.wf mod32; decide)
+  have hv14_eq : (if isLast then (⟨0x04be4294, 0xe07c2654⟩ : W64) else iv64W64.w6).toNat =
+      Nat.xor iv64Words.w6 (if isLast then 0xffffffffffffffff else 0) := by
+    cases isLast <;> decide
+  refine ⟨⟨hh.1, hh.2.1, hh.2.2.1, hh.2.2.2.1, hh.2.2.2.2.1, hh.2.2.2.2.2.1, hh.2.2.2.2.2.2.1, hh.2.2.2.2.2.2.2,
+           hiv.1, hiv.2.1, hiv.2.2.1, hiv.2.2.2.1, xor64_32_wf _ _, xor64_32_wf _ _, hv14_wf, hiv.2.2.2.2.2.2.2⟩, ?_⟩
+  unfold initCompress64State32 initCompress64State block128W64ToBlock128 state8ToDigest64
+  dsimp only
+  have h12 := xor64_32_toNat hiv.2.2.2.2.1 htl
+  have h13 := xor64_32_toNat hiv.2.2.2.2.2.1 hth
+  rw [w64OfNat_mod64_toNat] at h12 h13
+  rw [h12, h13, hv14_eq]
+  have hw0 : iv64W64.w0.toNat = iv64Words.w0 := by decide
+  have hw1 : iv64W64.w1.toNat = iv64Words.w1 := by decide
+  have hw2 : iv64W64.w2.toNat = iv64Words.w2 := by decide
+  have hw3 : iv64W64.w3.toNat = iv64Words.w3 := by decide
+  have hw4 : iv64W64.w4.toNat = iv64Words.w4 := by decide
+  have hw5 : iv64W64.w5.toNat = iv64Words.w5 := by decide
+  have hw7 : iv64W64.w7.toNat = iv64Words.w7 := by decide
+  rw [hw0, hw1, hw2, hw3, hw4, hw5, hw7]
+
+private theorem finalizeCompress64_32_wf_eq {h : State8W64} {v : Block128W64}
+    (hh : h.wf) (hv : v.wf) :
+    (finalizeCompress64_32 h v).wf ∧
+    state8ToDigest64 (finalizeCompress64_32 h v) =
+      finalizeCompress64 (state8ToDigest64 h) (block128W64ToBlock128 v) := by
+  rcases hh with ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩
+  rcases hv with ⟨v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15⟩
+  refine ⟨⟨xor64_32_wf _ _, xor64_32_wf _ _, xor64_32_wf _ _, xor64_32_wf _ _,
+           xor64_32_wf _ _, xor64_32_wf _ _, xor64_32_wf _ _, xor64_32_wf _ _⟩, ?_⟩
+  unfold finalizeCompress64_32 finalizeCompress64 state8ToDigest64 block128W64ToBlock128
+  dsimp only
+  simp only [xor64_32_toNat (xor64_32_wf _ _) v8, xor64_32_toNat h0 v0,
+    xor64_32_toNat (xor64_32_wf _ _) v9, xor64_32_toNat h1 v1,
+    xor64_32_toNat (xor64_32_wf _ _) v10, xor64_32_toNat h2 v2,
+    xor64_32_toNat (xor64_32_wf _ _) v11, xor64_32_toNat h3 v3,
+    xor64_32_toNat (xor64_32_wf _ _) v12, xor64_32_toNat h4 v4,
+    xor64_32_toNat (xor64_32_wf _ _) v13, xor64_32_toNat h5 v5,
+    xor64_32_toNat (xor64_32_wf _ _) v14, xor64_32_toNat h6 v6,
+    xor64_32_toNat (xor64_32_wf _ _) v15, xor64_32_toNat h7 v7]
+
+private theorem compress64Nat32_wf_eq {h : State8W64} {m : Block128W64}
+    (hh : h.wf) (hm : m.wf) (tLo tHi : Nat) (isLast : Bool) :
+    (compress64Nat32 h m tLo tHi isLast).wf ∧
+    state8ToDigest64 (compress64Nat32 h m tLo tHi isLast) =
+      compress64Nat (state8ToDigest64 h) (block128W64ToBlock128 m) tLo tHi isLast := by
+  unfold compress64Nat32 compress64Nat
+  dsimp only
+  have h0  := initCompress64State32_wf_eq hh tLo tHi isLast
+  have h1  := round64Nat32_wf_eq 0 h0.1 hm
+  have h2  := round64Nat32_wf_eq 1 h1.1 hm
+  have h3  := round64Nat32_wf_eq 2 h2.1 hm
+  have h4  := round64Nat32_wf_eq 3 h3.1 hm
+  have h5  := round64Nat32_wf_eq 4 h4.1 hm
+  have h6  := round64Nat32_wf_eq 5 h5.1 hm
+  have h7  := round64Nat32_wf_eq 6 h6.1 hm
+  have h8  := round64Nat32_wf_eq 7 h7.1 hm
+  have h9  := round64Nat32_wf_eq 8 h8.1 hm
+  have h10 := round64Nat32_wf_eq 9 h9.1 hm
+  have h11 := round64Nat32_wf_eq 10 h10.1 hm
+  have h12 := round64Nat32_wf_eq 11 h11.1 hm
+  have hf  := finalizeCompress64_32_wf_eq hh h12.1
+  refine ⟨hf.1, ?_⟩
+  rw [hf.2, h12.2, h11.2, h10.2, h9.2, h8.2, h7.2, h6.2, h5.2, h4.2, h3.2, h2.2, h1.2, h0.2]
+
+private theorem leafInit64_32_wf_eq (idx len : Nat) (isRoot : Bool) :
+    (leafInit64_32 idx len isRoot).wf ∧
+    state8ToDigest64 (leafInit64_32 idx len isRoot) = leafInit64Nat idx len isRoot := by
+  have hiv := iv64W64_wf
+  have hw4_wf : ({ lo := xor32 0xade682d1 (Nat.mod idx mod32),
+                   hi := xor32 0x510e527f (Nat.mod (Nat.div idx mod32) mod32) } : W64).wf :=
+    ⟨xor32_lt _ _, xor32_lt _ _⟩
+  have hw5_wf : ({ lo := xor32 0x2b3e6c1f (Nat.mod len mod32),
+                   hi := if isRoot then 0x9b05688d else 0x9b05688c } : W64).wf :=
+    ⟨xor32_lt _ _, by dsimp only; cases isRoot <;> (unfold mod32; decide)⟩
+  refine ⟨⟨by unfold leafInit64_32 W64.wf mod32; dsimp only; decide,
+           hiv.2.1, hiv.2.2.1, hiv.2.2.2.1,
+           hw4_wf, hw5_wf,
+           by unfold leafInit64_32 W64.wf mod32; dsimp only; decide,
+           by unfold leafInit64_32 W64.wf mod32; dsimp only; decide⟩, ?_⟩
+  unfold leafInit64_32 leafInit64Nat state8ToDigest64
+  dsimp only
+  have hidx_wf : ({ lo := Nat.mod idx mod32, hi := Nat.mod (Nat.div idx mod32) mod32 } : W64).wf :=
+    ⟨Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide)⟩
+  have hw4 := xor64_32_toNat hiv.2.2.2.2.1 hidx_wf
+  rw [w64OfNat_mod64_toNat] at hw4
+  have hlen_wf : ({ lo := Nat.mod len mod32, hi := if isRoot then 1 else 0 } : W64).wf :=
+    ⟨Nat.mod_lt _ (by decide), by dsimp only; cases isRoot <;> (unfold mod32; decide)⟩
+  have hw5 := xor64_32_toNat hiv.2.2.2.2.2.1 hlen_wf
+  have hlen_toNat : ({ lo := Nat.mod len mod32, hi := if isRoot then 1 else 0 } : W64).toNat =
+      Nat.add (Nat.mod len mod32) (if isRoot then mod32 else 0) := by
+    cases isRoot
+    · unfold W64.toNat mod32; dsimp only; rfl
+    · unfold W64.toNat mod32; dsimp only; simp only [↓reduceIte, Nat.mul_one]
+  rw [hlen_toNat] at hw5
+  have hhi5 : xor32 0x9b05688c (if isRoot then 1 else 0) =
+      if isRoot then 0x9b05688d else 0x9b05688c := by
+    cases isRoot <;> decide
+  have hw0 : (⟨0xf2bdc948, 0x6a09e667⟩ : W64).toNat = 0x6a09e667f2bdc948 := by decide
+  have hw1 : iv64W64.w1.toNat = iv64Words.w1 := by decide
+  have hw2 : iv64W64.w2.toNat = iv64Words.w2 := by decide
+  have hw3 : iv64W64.w3.toNat = iv64Words.w3 := by decide
+  have hw4iv : iv64W64.w4.toNat = iv64Words.w4 := by decide
+  have hw5iv : iv64W64.w5.toNat = iv64Words.w5 := by decide
+  have hw6 : (⟨0x996ec502, 0x73acb499⟩ : W64).toNat = 0x73acb499996ec502 := by decide
+  have hw7 : (⟨0x3c18401c, 0x5be0fc6f⟩ : W64).toNat = 0x5be0fc6f3c18401c := by decide
+  change Digest64Words.mk (⟨0xf2bdc948, 0x6a09e667⟩ : W64).toNat iv64W64.w1.toNat
+    iv64W64.w2.toNat iv64W64.w3.toNat
+    (xor64_32 iv64W64.w4 ⟨Nat.mod idx mod32, Nat.mod (Nat.div idx mod32) mod32⟩).toNat
+    ({ lo := xor32 0x2b3e6c1f (Nat.mod len mod32), hi := if isRoot then 0x9b05688d else 0x9b05688c } : W64).toNat
+    (⟨0x996ec502, 0x73acb499⟩ : W64).toNat (⟨0x3c18401c, 0x5be0fc6f⟩ : W64).toNat = _
+  rw [← hhi5]
+  change Digest64Words.mk _ _ _ _ _
+    (xor64_32 iv64W64.w5 ⟨Nat.mod len mod32, if isRoot then 1 else 0⟩).toNat _ _ = _
+  rw [hw0, hw1, hw2, hw3, hw4, hw5, hw4iv, hw5iv, hw6, hw7]
+
+private theorem nodeInit64_32_wf_eq (isRoot : Bool) :
+    (nodeInit64_32 isRoot).wf ∧
+    state8ToDigest64 (nodeInit64_32 isRoot) = nodeInit64Nat isRoot := by
+  constructor
+  · cases isRoot <;> (unfold nodeInit64_32 iv64W64 State8W64.wf W64.wf mod32; decide)
+  · cases isRoot <;> decide
+
+private theorem pairBlock128_32_wf_eq {l r : State8W64} (hl : l.wf) (hr : r.wf) :
+    (pairBlock128_32 l r).wf ∧
+    block128W64ToBlock128 (pairBlock128_32 l r) =
+      pairBlock128 (state8ToDigest64 l) (state8ToDigest64 r) := by
+  refine ⟨⟨hl.1, hl.2.1, hl.2.2.1, hl.2.2.2.1, hl.2.2.2.2.1, hl.2.2.2.2.2.1, hl.2.2.2.2.2.2.1, hl.2.2.2.2.2.2.2,
+           hr.1, hr.2.1, hr.2.2.1, hr.2.2.2.1, hr.2.2.2.2.1, hr.2.2.2.2.2.1, hr.2.2.2.2.2.2.1, hr.2.2.2.2.2.2.2⟩, rfl⟩
+
+private theorem b2m16NodeCV32_wf_eq {l r : State8W64} (hl : l.wf) (hr : r.wf) (isRoot : Bool) :
+    (b2m16NodeCV32 l r isRoot).wf ∧
+    state8ToDigest64 (b2m16NodeCV32 l r isRoot) =
+      b2m16NodeCV (state8ToDigest64 l) (state8ToDigest64 r) isRoot := by
+  have hi := nodeInit64_32_wf_eq isRoot
+  have hp := pairBlock128_32_wf_eq hl hr
+  have hc := compress64Nat32_wf_eq hi.1 hp.1 128 0 true
+  refine ⟨hc.1, ?_⟩
+  unfold b2m16NodeCV32 b2m16NodeCV
+  rw [hc.2, hi.2, hp.2]
+
+private theorem mergeLoop32_wf_eq :
+    ∀ (cap t : Nat) {cv : State8W64} {stack : List State8W64},
+      cv.wf → (∀ s ∈ stack, s.wf) →
+      (∀ s ∈ mergeLoop32 cap t cv stack, s.wf) ∧
+      (mergeLoop32 cap t cv stack).map state8ToDigest64 =
+        mergeLoop64 cap t (state8ToDigest64 cv) (stack.map state8ToDigest64)
+  | 0, _, _, _, hcv, hst => ⟨fun s hs => by (cases hs with | head => exact hcv | tail _ ht => exact hst s ht), rfl⟩
+  | _ + 1, _, _, [], hcv, _ => ⟨fun s hs => by (cases hs with | head => exact hcv | tail _ ht => cases ht), rfl⟩
+  | cap + 1, t, cv, left :: rest, hcv, hst => by
+    have hl : left.wf := hst left (List.mem_cons_self ..)
+    have hr : ∀ s ∈ rest, s.wf := fun s hs => hst s (List.mem_cons_of_mem _ hs)
+    unfold mergeLoop32 mergeLoop64
+    simp only [List.map_cons]
+    split
+    · have hm := b2m16NodeCV32_wf_eq hl hcv false
+      have ih := mergeLoop32_wf_eq cap (Nat.div t 2) hm.1 hr
+      exact ⟨ih.1, by rw [ih.2, hm.2]⟩
+    · refine ⟨fun s hs => ?_, rfl⟩
+      cases hs with
+      | head => exact hcv
+      | tail _ ht => exact hst s ht
+
+private theorem finalizeStack32_wf_eq :
+    ∀ {r l : State8W64} {stack : List State8W64},
+      r.wf → l.wf → (∀ s ∈ stack, s.wf) →
+      (finalizeStack32 r l stack).wf ∧
+      state8ToDigest64 (finalizeStack32 r l stack) =
+        finalizeStack64 (state8ToDigest64 r) (state8ToDigest64 l) (stack.map state8ToDigest64)
+  | _, _, [], hr, hl, _ => b2m16NodeCV32_wf_eq hl hr true
+  | r, l, next :: rest, hr, hl, hst => by
+    have hm := b2m16NodeCV32_wf_eq hl hr false
+    have ih := finalizeStack32_wf_eq hm.1 (hst next (List.mem_cons_self ..))
+      (fun s hs => hst s (List.mem_cons_of_mem _ hs))
+    refine ⟨ih.1, ?_⟩
+    unfold finalizeStack32 finalizeStack64
+    simp only [List.map_cons]
+    rw [ih.2, hm.2]
+
+private theorem takeWord4_lt (bs : ByteList) : (takeWord4 bs).word < mod32 := by
+  unfold takeWord4 mod32
+  match bs with
+  | .nil => decide
+  | .cons b0 .nil =>
+    dsimp only; have := Nat.mod_lt b0 (by decide : 0 < 256); change b0 % 256 < 4294967296; omega
+  | .cons b0 (.cons b1 .nil) =>
+    dsimp only
+    have := Nat.mod_lt b0 (by decide : 0 < 256)
+    have := Nat.mod_lt b1 (by decide : 0 < 256)
+    change b0 % 256 + 256 * (b1 % 256) < 4294967296; omega
+  | .cons b0 (.cons b1 (.cons b2 .nil)) =>
+    dsimp only
+    have := Nat.mod_lt b0 (by decide : 0 < 256)
+    have := Nat.mod_lt b1 (by decide : 0 < 256)
+    have := Nat.mod_lt b2 (by decide : 0 < 256)
+    change b0 % 256 + 256 * (b1 % 256 + 256 * (b2 % 256)) < 4294967296; omega
+  | .cons b0 (.cons b1 (.cons b2 (.cons b3 _))) =>
+    dsimp only
+    have := Nat.mod_lt b0 (by decide : 0 < 256)
+    have := Nat.mod_lt b1 (by decide : 0 < 256)
+    have := Nat.mod_lt b2 (by decide : 0 < 256)
+    have := Nat.mod_lt b3 (by decide : 0 < 256)
+    change b0 % 256 + 256 * (b1 % 256 + 256 * (b2 % 256 + 256 * (b3 % 256))) < 4294967296; omega
+
+private theorem takeWord8_32_wf_eq (bs : ByteList) :
+    (takeWord8_32 bs).word.wf ∧
+    (takeWord8_32 bs).word.toNat = (takeWord8 bs).word ∧
+    (takeWord8_32 bs).count = (takeWord8 bs).count ∧
+    (takeWord8_32 bs).rest = (takeWord8 bs).rest :=
+  ⟨⟨takeWord4_lt bs, takeWord4_lt (takeWord4 bs).rest⟩, rfl, rfl, rfl⟩
+
+private theorem takeQuad32_32_wf_eq (bs : ByteList) :
+    ((takeQuad32_32 bs).w0.wf ∧ (takeQuad32_32 bs).w1.wf ∧
+     (takeQuad32_32 bs).w2.wf ∧ (takeQuad32_32 bs).w3.wf) ∧
+    ((takeQuad32_32 bs).w0.toNat = (takeQuad32 bs).w0 ∧
+     (takeQuad32_32 bs).w1.toNat = (takeQuad32 bs).w1 ∧
+     (takeQuad32_32 bs).w2.toNat = (takeQuad32 bs).w2 ∧
+     (takeQuad32_32 bs).w3.toNat = (takeQuad32 bs).w3 ∧
+     (takeQuad32_32 bs).len = (takeQuad32 bs).len ∧
+     (takeQuad32_32 bs).rest = (takeQuad32 bs).rest) := by
+  unfold takeQuad32_32 takeQuad32
+  have h0 := takeWord8_32_wf_eq bs
+  have h1 := takeWord8_32_wf_eq (takeWord8_32 bs).rest
+  have h2 := takeWord8_32_wf_eq (takeWord8_32 (takeWord8_32 bs).rest).rest
+  have h3 := takeWord8_32_wf_eq (takeWord8_32 (takeWord8_32 (takeWord8_32 bs).rest).rest).rest
+  exact ⟨⟨h0.1, h1.1, h2.1, h3.1⟩, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+
+private theorem takeBlock128_32_wf_eq (bs : ByteList) :
+    (takeBlock128_32 bs).block.wf ∧
+    block128W64ToBlock128 (takeBlock128_32 bs).block = (takeBlock128 bs).block ∧
+    (takeBlock128_32 bs).len = (takeBlock128 bs).len ∧
+    (takeBlock128_32 bs).rest = (takeBlock128 bs).rest := by
+  unfold takeBlock128_32 takeBlock128 block128W64ToBlock128 Block128W64.wf
+  have q0 := takeQuad32_32_wf_eq bs
+  have q1 := takeQuad32_32_wf_eq (takeQuad32_32 bs).rest
+  have q2 := takeQuad32_32_wf_eq (takeQuad32_32 (takeQuad32_32 bs).rest).rest
+  have q3 := takeQuad32_32_wf_eq (takeQuad32_32 (takeQuad32_32 (takeQuad32_32 bs).rest).rest).rest
+  exact ⟨⟨q0.1.1, q0.1.2.1, q0.1.2.2.1, q0.1.2.2.2,
+          q1.1.1, q1.1.2.1, q1.1.2.2.1, q1.1.2.2.2,
+          q2.1.1, q2.1.2.1, q2.1.2.2.1, q2.1.2.2.2,
+          q3.1.1, q3.1.2.1, q3.1.2.2.1, q3.1.2.2.2⟩, rfl, rfl, rfl⟩
+
+private theorem readChunkBlocks32_wf_eq :
+    ∀ (rem : Nat) (bs : ByteList),
+      (∀ b ∈ (readChunkBlocks32 rem bs).blocks, b.wf) ∧
+      (readChunkBlocks32 rem bs).blocks.map block128W64ToBlock128 = (readChunkBlocks rem bs).blocks ∧
+      (readChunkBlocks32 rem bs).len = (readChunkBlocks rem bs).len ∧
+      (readChunkBlocks32 rem bs).rest = (readChunkBlocks rem bs).rest
+  | 0, _ => ⟨(fun _ h => by cases h), rfl, rfl, rfl⟩
+  | rem + 1, .nil => ⟨(fun _ h => by cases h), rfl, rfl, rfl⟩
+  | rem + 1, .cons b rest => by
+    unfold readChunkBlocks32 readChunkBlocks
+    dsimp only
+    have hb := takeBlock128_32_wf_eq (.cons b rest)
+    have ih := readChunkBlocks32_wf_eq rem (takeBlock128_32 (.cons b rest)).rest
+    refine ⟨fun x hx => ?_, ?_, ?_, ?_⟩
+    · cases hx with
+      | head => exact hb.1
+      | tail _ ht => exact ih.1 x ht
+    · rw [List.map_cons, ih.2.1, hb.2.1, hb.2.2.2]
+    · rw [ih.2.2.1, hb.2.2.1, hb.2.2.2]
+    · rw [ih.2.2.2, hb.2.2.2]
+
+private theorem zeroBlock128W64_wf : zeroBlock128W64.wf := by
+  unfold zeroBlock128W64 Block128W64.wf W64.wf mod32; decide
+
+private theorem compressLeafBlocksLoop32_wf_eq :
+    ∀ {h : State8W64} (accLen totalLen : Nat) {blocks : List Block128W64},
+      h.wf → (∀ b ∈ blocks, b.wf) →
+      (compressLeafBlocksLoop32 h accLen totalLen blocks).wf ∧
+      state8ToDigest64 (compressLeafBlocksLoop32 h accLen totalLen blocks) =
+        compressLeafBlocksLoop (state8ToDigest64 h) accLen totalLen (blocks.map block128W64ToBlock128)
+  | h, _, totalLen, [], hh, _ => by
+    have hc := compress64Nat32_wf_eq hh zeroBlock128W64_wf totalLen 0 true
+    exact ⟨hc.1, hc.2⟩
+  | h, _, totalLen, [lastBlk], hh, hbs => by
+    have hc := compress64Nat32_wf_eq hh (hbs lastBlk (List.mem_cons_self ..)) totalLen 0 true
+    exact ⟨hc.1, hc.2⟩
+  | h, accLen, totalLen, blk :: b2 :: rest, hh, hbs => by
+    have hc := compress64Nat32_wf_eq hh (hbs blk (List.mem_cons_self ..)) (accLen + 128) 0 false
+    have ih := compressLeafBlocksLoop32_wf_eq (accLen + 128) totalLen hc.1
+      (fun b hb => hbs b (List.mem_cons_of_mem _ hb))
+    refine ⟨ih.1, ?_⟩
+    unfold compressLeafBlocksLoop32 compressLeafBlocksLoop
+    simp only [List.map_cons]
+    rw [ih.2, hc.2, List.map_cons]
+
+private theorem hashLeafChunk32_wf_eq (chunkIdx totalLen : Nat) (isRoot : Bool)
+    {blocks : List Block128W64} (hbs : ∀ b ∈ blocks, b.wf) :
+    (hashLeafChunk32 chunkIdx totalLen isRoot blocks).wf ∧
+    state8ToDigest64 (hashLeafChunk32 chunkIdx totalLen isRoot blocks) =
+      hashLeafChunk chunkIdx totalLen isRoot (blocks.map block128W64ToBlock128) := by
+  have hi := leafInit64_32_wf_eq chunkIdx totalLen isRoot
+  have hc := compressLeafBlocksLoop32_wf_eq 0 totalLen hi.1 hbs
+  refine ⟨hc.1, ?_⟩
+  unfold hashLeafChunk32 hashLeafChunk
+  rw [hc.2, hi.2]
+
+private theorem finishChunk32_wf_eq (chunkIdx totalLen : Nat)
+    {blocks : List Block128W64} {stack : List State8W64}
+    (hbs : ∀ b ∈ blocks, b.wf) (hst : ∀ s ∈ stack, s.wf) :
+    (finishChunk32 chunkIdx totalLen blocks stack).wf ∧
+    state8ToDigest64 (finishChunk32 chunkIdx totalLen blocks stack) =
+      finishChunk chunkIdx totalLen (blocks.map block128W64ToBlock128) (stack.map state8ToDigest64) := by
+  cases stack with
+  | nil => exact hashLeafChunk32_wf_eq chunkIdx totalLen true hbs
+  | cons left rest =>
+    have hl := hashLeafChunk32_wf_eq chunkIdx totalLen false hbs
+    have hf := finalizeStack32_wf_eq hl.1 (hst left (List.mem_cons_self ..))
+      (fun s hs => hst s (List.mem_cons_of_mem _ hs))
+    refine ⟨hf.1, ?_⟩
+    unfold finishChunk32 finishChunk
+    simp only [List.map_cons]
+    rw [hf.2, hl.2]
+
+private theorem hashByteLoop32_wf_eq :
+    ∀ (bs : ByteList) (curLen : Nat) (revChunk : ByteList) (chunkIdx : Nat)
+      {stack : List State8W64}, (∀ s ∈ stack, s.wf) →
+      (hashByteLoop32 bs curLen revChunk chunkIdx stack).wf ∧
+      state8ToDigest64 (hashByteLoop32 bs curLen revChunk chunkIdx stack) =
+        hashByteLoop64 bs curLen revChunk chunkIdx (stack.map state8ToDigest64)
+  | .nil, _, revChunk, chunkIdx, stack, hst => by
+    unfold hashByteLoop32 hashByteLoop64
+    dsimp only
+    have hch := readChunkBlocks32_wf_eq 128 (byteListReverse revChunk)
+    have hf := finishChunk32_wf_eq chunkIdx (readChunkBlocks32 128 (byteListReverse revChunk)).len hch.1 hst
+    refine ⟨hf.1, ?_⟩
+    rw [hf.2, hch.2.1, hch.2.2.1]
+  | .cons b .nil, _, revChunk, chunkIdx, stack, hst => by
+    unfold hashByteLoop32 hashByteLoop64
+    dsimp only
+    have hch := readChunkBlocks32_wf_eq 128 (byteListReverse (.cons b revChunk))
+    have hf := finishChunk32_wf_eq chunkIdx (readChunkBlocks32 128 (byteListReverse (.cons b revChunk))).len hch.1 hst
+    refine ⟨hf.1, ?_⟩
+    rw [hf.2, hch.2.1, hch.2.2.1]
+  | .cons b (.cons b2 rest), curLen, revChunk, chunkIdx, stack, hst => by
+    unfold hashByteLoop32 hashByteLoop64
+    dsimp only
+    split
+    · have hch := readChunkBlocks32_wf_eq 128 (byteListReverse (.cons b revChunk))
+      have hl := hashLeafChunk32_wf_eq chunkIdx (readChunkBlocks32 128 (byteListReverse (.cons b revChunk))).len false hch.1
+      have hm := mergeLoop32_wf_eq 64 (chunkIdx + 1) hl.1 hst
+      have ih := hashByteLoop32_wf_eq (.cons b2 rest) 0 .nil (chunkIdx + 1) hm.1
+      refine ⟨ih.1, ?_⟩
+      rw [ih.2, hm.2, hl.2, hch.2.1, hch.2.2.1]
+    · exact hashByteLoop32_wf_eq (.cons b2 rest) (curLen + 1) (.cons b revChunk) chunkIdx hst
+
+private theorem hashChunkFast32_wf_eq :
+    ∀ (fuel : Nat) (bs : ByteList) (chunkIdx : Nat) {stack : List State8W64},
+      (∀ s ∈ stack, s.wf) →
+      (hashChunkFast32 fuel bs chunkIdx stack).wf ∧
+      state8ToDigest64 (hashChunkFast32 fuel bs chunkIdx stack) =
+        hashChunkFast fuel bs chunkIdx (stack.map state8ToDigest64)
+  | 0, bs, chunkIdx, stack, hst => hashByteLoop32_wf_eq bs 0 .nil chunkIdx hst
+  | fuel + 1, bs, chunkIdx, stack, hst => by
+    unfold hashChunkFast32 hashChunkFast
+    dsimp only
+    have hch := readChunkBlocks32_wf_eq 128 bs
+    cases hr : (readChunkBlocks32 128 bs).rest with
+    | nil =>
+      have hr' : (readChunkBlocks 128 bs).rest = .nil := by rw [← hch.2.2.2, hr]
+      rw [hr']
+      have hf := finishChunk32_wf_eq chunkIdx (readChunkBlocks32 128 bs).len hch.1 hst
+      refine ⟨hf.1, ?_⟩
+      rw [hf.2, hch.2.1, hch.2.2.1]
+    | cons c cs =>
+      have hr' : (readChunkBlocks 128 bs).rest = .cons c cs := by rw [← hch.2.2.2, hr]
+      rw [hr']
+      have hl := hashLeafChunk32_wf_eq chunkIdx (readChunkBlocks32 128 bs).len false hch.1
+      have hm := mergeLoop32_wf_eq 64 (chunkIdx + 1) hl.1 hst
+      have ih := hashChunkFast32_wf_eq fuel (.cons c cs) (chunkIdx + 1) hm.1
+      refine ⟨ih.1, ?_⟩
+      rw [ih.2, hm.2, hl.2, hch.2.1, hch.2.2.1]
+
+private theorem w64_mod32_lo {w : W64} (hw : w.wf) : Nat.mod w.toNat mod32 = w.lo := by
+  rcases hw with ⟨h0, h1⟩; unfold W64.toNat mod32 at *
+  change (w.lo + 4294967296 * w.hi) % 4294967296 = w.lo; omega
+
+private theorem w64_div32_hi {w : W64} (hw : w.wf) : Nat.mod (Nat.div w.toNat mod32) mod32 = w.hi := by
+  rcases hw with ⟨h0, h1⟩; unfold W64.toNat mod32 at *
+  change ((w.lo + 4294967296 * w.hi) / 4294967296) % 4294967296 = w.hi; omega
+
+/-- **Headline Equivalence:** `b2m16LinearByteListAddr64` is bit-for-bit identical to
+splitting `b2m16LinearByteListWords` into 16 32-bit words (`Wire.Addr64`). -/
+theorem b2m16LinearByteListAddr64_eq (bs : ByteList) :
+    b2m16LinearByteListAddr64 bs =
+      let d := b2m16LinearByteListWords bs
+      { lo := {
+          w0 := Nat.mod d.w0 mod32, w1 := Nat.mod (Nat.div d.w0 mod32) mod32,
+          w2 := Nat.mod d.w1 mod32, w3 := Nat.mod (Nat.div d.w1 mod32) mod32,
+          w4 := Nat.mod d.w2 mod32, w5 := Nat.mod (Nat.div d.w2 mod32) mod32,
+          w6 := Nat.mod d.w3 mod32, w7 := Nat.mod (Nat.div d.w3 mod32) mod32 }
+        hi := {
+          w0 := Nat.mod d.w4 mod32, w1 := Nat.mod (Nat.div d.w4 mod32) mod32,
+          w2 := Nat.mod d.w5 mod32, w3 := Nat.mod (Nat.div d.w5 mod32) mod32,
+          w4 := Nat.mod d.w6 mod32, w5 := Nat.mod (Nat.div d.w6 mod32) mod32,
+          w6 := Nat.mod d.w7 mod32, w7 := Nat.mod (Nat.div d.w7 mod32) mod32 } } := by
+  unfold b2m16LinearByteListAddr64 b2m16LinearByteListWords addr64OfState8
+  have h := hashChunkFast32_wf_eq linearChunkFuel bs 0 (stack := []) (fun _ hm => nomatch hm)
+  rcases h with ⟨hwf, heq⟩
+  simp only [List.map_nil] at heq
+  rw [← heq]
+  unfold state8ToDigest64
+  rcases hwf with ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩
+  simp only [w64_mod32_lo h0, w64_div32_hi h0, w64_mod32_lo h1, w64_div32_hi h1,
+    w64_mod32_lo h2, w64_div32_hi h2, w64_mod32_lo h3, w64_div32_hi h3,
+    w64_mod32_lo h4, w64_div32_hi h4, w64_mod32_lo h5, w64_div32_hi h5,
+    w64_mod32_lo h6, w64_div32_hi h6, w64_mod32_lo h7, w64_div32_hi h7]
 
 end IxCCAiur.IxVM.B2M16Linear

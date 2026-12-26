@@ -2256,6 +2256,11 @@ private def bnCfg := bn254Run.2.2.2.2.2.2.2
   let pk := readPackedKey c raw
   pk.ok == 1 && pk.key.fixed == sharedKey.fixed
 
+private def bumpFirstConst : NodeList → NodeList
+  | .nil => .nil
+  | .cons (.const v) ns => .cons (.const (v + 1)) ns
+  | .cons nd ns => .cons nd (bumpFirstConst ns)
+
 -- 4b. Key-binding transcript seed & BLS12-381 prime-order G1 subgroup rejection in `verifyPacked`!
 #guard
   let pr := readPackedProof bn254CurveParams bnProofBytes
@@ -2266,10 +2271,6 @@ private def bnCfg := bn254Run.2.2.2.2.2.2.2
   let mutFixedKey : PackedKey := { bnS2Key with fixed := .some badFixedComm }
   let mutCircs := match bnS2Key.circuits with
     | .cons c0 rest =>
-      let rec bumpFirstConst : NodeList → NodeList
-        | .nil => .nil
-        | .cons (.const v) ns => .cons (.const (v + 1)) ns
-        | .cons nd ns => .cons nd (bumpFirstConst ns)
       CircuitList.cons { c0 with nodes := bumpFirstConst c0.nodes } rest
     | .nil => .nil
   let mutConstKey : PackedKey := { bnS2Key with circuits := mutCircs }

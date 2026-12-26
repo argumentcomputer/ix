@@ -646,6 +646,7 @@ fn default_chip_gpu_eligible(name: &str) -> bool {
     "IxVMIO::read_claim"
       | "IxVMIO::read_info"
       | "IxVMIO::read_tag"
+      | "IxVMIO::read_tag64"
       | "StarkIO::read_info"
       | "KzgIO::read_length"
       | "KzgIO::div4"

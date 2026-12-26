@@ -210,18 +210,18 @@ def constFoldFuelSlack : Nat := 1024
 def compiledIxvmU32SpecDepth : Nat := 16
 
 /-- Canonical count of audited certified bindings pinned in
-`tools/ixvm-c.certified-bindings.json` (Wave 18 Finding 47). -/
-def compiledIxvmCanonicalAllowlistCount : Nat := 31
+`tools/ixvm-c.certified-bindings.json` (v0.6 native 64 B `B2M16`, 27 non-BLAKE3 bindings). -/
+def compiledIxvmCanonicalAllowlistCount : Nat := 27
 
-/-- Strictly extract a validated 64-hex digest from embedded `tools/ixvm-c.pin.json`
-(`FormalKeys.compiledIxvmPinText`) with NO fallback constant. -/
+/-- Strictly extract a validated 128-hex (64-byte `B2M16`) digest from embedded
+`tools/ixvm-c.pin.json` (`FormalKeys.compiledIxvmPinText`) with NO fallback constant. -/
 def embeddedCompiledPinDigestHex (key : String) : Except String String := do
   let j ← (Json.parse FormalKeys.compiledIxvmPinText).mapError fun e =>
     s!"tools/ixvm-c.pin.json: invalid JSON: {e}"
   let hex ← (j.getObjValAs? String key).mapError fun e =>
     s!"tools/ixvm-c.pin.json: missing or invalid '{key}': {e}"
-  let some addr := AddressV05.fromString hex
-    | throw s!"tools/ixvm-c.pin.json: malformed 64-hex digest for '{key}': '{hex}'"
+  let some addr := Address.fromString hex
+    | throw s!"tools/ixvm-c.pin.json: malformed 128-hex digest for '{key}': '{hex}'"
   pure (toString addr)
 
 -- Fail closed at compile time if embedded `tools/ixvm-c.pin.json` cannot be parsed or lacks
@@ -236,15 +236,15 @@ def compiledIxvmPinnedRootAddressHex : String :=
   | .ok hex => hex
   | .error _ => ""
 
-/-- Pinned canonical BLAKE3 digest of `tools/ixvm-c.certified-bindings.json`, derived strictly
+/-- Pinned canonical digest of `tools/ixvm-c.certified-bindings.json`, derived strictly
 from embedded `tools/ixvm-c.pin.json` (`FormalKeys.compiledIxvmPinText`). -/
 def compiledIxvmPinnedAllowlistBlake3Hex : String :=
   match embeddedCompiledPinDigestHex "certified_bindings_allowlist_blake3" with
   | .ok hex => hex
   | .error _ => ""
 
-#guard compiledIxvmPinnedRootAddressHex.length == 64
-#guard compiledIxvmPinnedAllowlistBlake3Hex.length == 64
+#guard compiledIxvmPinnedRootAddressHex.length == 128
+#guard compiledIxvmPinnedAllowlistBlake3Hex.length == 128
 
 /-- Canonical count of audited certified bindings pinned in
 `tools/frontend.certified-bindings.json` (`blake3.hash_words`, `ixvm.bytes.digest_words_eq`). -/
@@ -362,9 +362,9 @@ structure CompiledIxvmPin where
   vectorized : Bool
   vkBlake3? : Option AddressV05 := none
   entryIndex? : Option Nat := none
-  rootAddress? : Option AddressV05 := none
+  rootAddress? : Option String := none
   certifiedBindingsAllowlistCount? : Option Nat := none
-  certifiedBindingsAllowlistBlake3? : Option AddressV05 := none
+  certifiedBindingsAllowlistBlake3? : Option String := none
   pinAuthenticated : Bool := false
   certifiedOk : Bool
   deriving BEq, Repr, Inhabited
@@ -400,6 +400,19 @@ private def pinOptAddr (j : Json) (pinPath key : String) : Except String (Option
     | none => .error s!"compiled IxVM pin {pinPath}: invalid 64-hex digest in '{key}'"
   | .ok _ => .error s!"compiled IxVM pin {pinPath}: invalid digest field '{key}'"
 
+/-- Parse an optional 128-hex (64-byte `B2M16`) or 64-hex (32-byte `AddressV05`) digest string. -/
+private def pinOptDigestHex (j : Json) (pinPath key : String) : Except String (Option String) :=
+  match j.getObjVal? key with
+  | .error _ | .ok .null => .ok none
+  | .ok (.str hex) =>
+    match Address.fromString hex with
+    | some addr => .ok (some (toString addr))
+    | none =>
+      match AddressV05.fromString hex with
+      | some addr => .ok (some (toString addr))
+      | none => .error s!"compiled IxVM pin {pinPath}: invalid 64/128-hex digest in '{key}'"
+  | .ok _ => .error s!"compiled IxVM pin {pinPath}: invalid digest field '{key}'"
+
 /-- Parse and validate an `ixcc-aiur-pin/1` JSON pin (`PACKAGE.ixa.pin.json`).
 Always enforces `row_cap ∈ [1, 2^39]` whenever `row_cap` is present.
 By default (`allowUncertified = false`), fails closed unless all certified compiled-IxVM
@@ -429,9 +442,9 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
   let programBytes ← pinOptNat j pinPath "program_bytes"
   let vkBlake3? ← pinOptAddr j pinPath "vk_blake3"
   let entryIndex? ← pinOptNat j pinPath "entry_index"
-  let rootAddress? ← pinOptAddr j pinPath "root_address"
+  let rootAddress? ← pinOptDigestHex j pinPath "root_address"
   let certifiedBindingsAllowlistCount? ← pinOptNat j pinPath "certified_bindings_allowlist_count"
-  let certifiedBindingsAllowlistBlake3? ← pinOptAddr j pinPath "certified_bindings_allowlist_blake3"
+  let certifiedBindingsAllowlistBlake3? ← pinOptDigestHex j pinPath "certified_bindings_allowlist_blake3"
   let entry ← (j.getObjValAs? String "entry").mapError fun _ =>
     s!"compiled IxVM pin {pinPath}: missing 'entry'"
   unless entry == "IxVM::verify_claim" do

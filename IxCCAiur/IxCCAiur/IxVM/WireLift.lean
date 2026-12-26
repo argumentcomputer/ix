@@ -334,6 +334,90 @@ theorem digestWordsEq_iff (a b : DigestWords) :
   simp only [digestWordsEq, Bool.and_eq_true, nat_beq_true_iff, DigestWords.mk.injEq,
     and_assoc, iff_self]
 
+/-- Every word of a `Wire.Addr64` (16 × LE `u32` words = 64 bytes) is `< 2^32`. -/
+def Addr64Ok (a : Addr64) : Prop :=
+  DigestWordsOk a.lo ∧ DigestWordsOk a.hi
+
+theorem addr64Ok_zero : Addr64Ok zeroAddr64 :=
+  ⟨digestWordsOk_zero, digestWordsOk_zero⟩
+
+theorem addr64Ok_specDigest64 : Addr64Ok specDigest64 := by
+  unfold Addr64Ok DigestWordsOk specDigest64; decide
+
+/-- Convert an `IxCK` 64-byte `Address` into flat 16-word `Addr64`. -/
+def addr64OfAddress (a : Address) : Addr64 :=
+  addr64OfByteList (byteListOfAddress a)
+
+theorem byteListOk_prependAddr64 (a : Addr64) {rest : ByteList} (hr : ByteListOk rest) :
+    ByteListOk (prependAddr64 a rest) :=
+  byteListOk_prependDigestWords a.lo (byteListOk_prependDigestWords a.hi hr)
+
+theorem byteListOk_addr64ToByteList (a : Addr64) :
+    ByteListOk (addr64ToByteList a) :=
+  byteListOk_prependAddr64 a trivial
+
+theorem byteListLen_addr64ToByteList (a : Addr64) :
+    byteListLen (addr64ToByteList a) = 64 := rfl
+
+theorem addressOfAddr64_size (a : Addr64) :
+    (addressOfAddr64 a).hash.size = 64 := by
+  unfold addressOfAddr64 addressOfByteList
+  rw [byteArrayOfByteList_size]
+  rfl
+
+theorem parseAddr64_prependAddr64 {a : Addr64} (ha : Addr64Ok a) (rest : ByteList) :
+    parseAddr64 (prependAddr64 a rest) = { ok := true, addr := a, rest := rest } := by
+  cases a with
+  | mk lo hi =>
+    obtain ⟨hlo, hhi⟩ := ha
+    unfold parseAddr64 prependAddr64
+    simp only [parseAddrWords_prependDigestWords hlo, parseAddrWords_prependDigestWords hhi]
+
+theorem addr64OfAddress_ofAddr64 {a : Addr64} (ha : Addr64Ok a) :
+    addr64OfAddress (addressOfAddr64 a) = a := by
+  unfold addr64OfAddress addr64OfByteList addressOfAddr64
+    byteListOfAddress addressOfByteList
+  rw [byteListOfByteArray_ofByteList (byteListOk_addr64ToByteList a)]
+  unfold addr64ToByteList
+  rw [parseAddr64_prependAddr64 ha .nil]
+
+theorem digestWordsOfAddress_ofAddr64 {a : Addr64} (ha : Addr64Ok a) :
+    digestWordsOfAddress (addressOfAddr64 a) = a.lo := by
+  unfold digestWordsOfAddress digestWordsOfByteList addressOfAddr64
+    byteListOfAddress addressOfByteList
+  rw [byteListOfByteArray_ofByteList (byteListOk_addr64ToByteList a)]
+  unfold addr64ToByteList prependAddr64
+  rw [parseAddrWords_prependDigestWords ha.1]
+
+theorem addr64Eq_iff (a b : Addr64) :
+    addr64Eq a b = true ↔ a = b := by
+  cases a; cases b
+  simp only [addr64Eq, Bool.and_eq_true, digestWordsEq_iff, Addr64.mk.injEq]
+
+theorem addr64Ok_b2m16PureAddr64 (bs : ByteList) :
+    Addr64Ok (IxCCAiur.IxVM.b2m16PureAddr64 bs) := by
+  unfold IxCCAiur.IxVM.b2m16PureAddr64
+  rw [IxCCAiur.IxVM.B2M16Linear.b2m16LinearByteListAddr64_eq]
+  dsimp only [Addr64Ok, DigestWordsOk, two32, IxCCAiur.IxVM.B2M16Linear.mod32]
+  exact ⟨⟨Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide),
+    Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide),
+    Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide)⟩,
+    ⟨Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide),
+    Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide),
+    Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide)⟩⟩
+
+theorem b2m16PureAddr64_eq_addr64OfAddr (bs : ByteList) :
+    IxCCAiur.IxVM.b2m16PureAddr64 bs =
+      addr64OfAddress (Address.b2m16Pure (byteArrayOfByteList bs)) := by
+  rw [← IxCCAiur.IxVM.addressOfAddr64_b2m16PureAddr64 bs,
+    addr64OfAddress_ofAddr64 (addr64Ok_b2m16PureAddr64 bs)]
+
+theorem digestWordsOfAddress_b2m16Pure (bs : ByteList) :
+    digestWordsOfAddress (Address.b2m16Pure (byteArrayOfByteList bs)) =
+      (IxCCAiur.IxVM.b2m16PureAddr64 bs).lo := by
+  rw [← IxCCAiur.IxVM.addressOfAddr64_b2m16PureAddr64 bs,
+    digestWordsOfAddress_ofAddr64 (addr64Ok_b2m16PureAddr64 bs)]
+
 /-- Compositional prefix-consumption specification: `s = consumed ++ rest`,
 `consumed` contains valid bytes of length at least `minLen`, and `getm` reads
 `byteArrayOfByteList consumed` as `v` in any surrounding buffer. -/
@@ -593,8 +677,8 @@ theorem parseAddrWords_reads {s : ByteList} {res : ParseAddrWords}
       s = prependDigestWords res.addr res.rest ∧
       ByteListOk (digestWordsToByteList res.addr) ∧
       byteListLen (digestWordsToByteList res.addr) = 32 ∧
-      PrefixReadsN (Ixon.Serialize.get : Ixon.GetM Address) 32 s res.rest
-        (addressOfDigestWords res.addr) := by
+      PrefixReadsN (Ixon.getBytes 32) 32 s res.rest
+        (addressOfDigestWords res.addr).hash := by
   unfold parseAddrWords at h
   dsimp only at h
   generalize hp0 : popWordLE s = p0 at h
@@ -638,7 +722,46 @@ theorem parseAddrWords_reads {s : ByteList} {res : ParseAddrWords}
     have hdigLen : byteListLen (digestWordsToByteList d) = 32 := byteListLen_digestWordsToByteList d
     refine ⟨⟨w0Lt, w1Lt, w2Lt, w3Lt, w4Lt, w5Lt, w6Lt, w7Lt⟩, hr7, hfull, hdigOk, hdigLen,
       digestWordsToByteList d, hsp, hdigOk, Nat.le_of_eq hdigLen.symm, ?_⟩
-    exact ConstantTables.getAddress_reads (addressOfDigestWords d) (addressOfDigestWords_size d)
+    have hsz := addressOfDigestWords_size d
+    have hr := ConstantTables.getBytes_reads (addressOfDigestWords d).hash
+    rw [hsz] at hr
+    exact hr
+
+theorem parseAddr64_reads {s : ByteList} {res : ParseAddr64}
+    (hok : ByteListOk s) (h : parseAddr64 s = res) (ht : res.ok = true) :
+    Addr64Ok res.addr ∧
+      ByteListOk res.rest ∧
+      s = prependAddr64 res.addr res.rest ∧
+      ByteListOk (addr64ToByteList res.addr) ∧
+      byteListLen (addr64ToByteList res.addr) = 64 ∧
+      PrefixReadsN (Ixon.Serialize.get : Ixon.GetM Address) 64 s res.rest
+        (addressOfAddr64 res.addr) := by
+  unfold parseAddr64 at h
+  dsimp only at h
+  generalize hpLo : parseAddrWords s = pLo at h
+  cases hLoOk : pLo.ok with
+  | false => simp only [hLoOk] at h; subst h; cases ht
+  | true =>
+    simp only [hLoOk] at h
+    generalize hpHi : parseAddrWords pLo.rest = pHi at h
+    cases hHiOk : pHi.ok with
+    | false => simp only [hHiOk] at h; subst h; cases ht
+    | true =>
+      simp only [hHiOk] at h; subst h
+      obtain ⟨hLoW, hLoRest, hsLo, _, _, _⟩ := parseAddrWords_reads hok hpLo hLoOk
+      obtain ⟨hHiW, hHiRest, hsHi, _, _, _⟩ := parseAddrWords_reads hLoRest hpHi hHiOk
+      let a : Addr64 := { lo := pLo.addr, hi := pHi.addr }
+      have hfull : s = prependAddr64 a pHi.rest := by
+        unfold prependAddr64
+        dsimp only [a]
+        rw [← hsHi, ← hsLo]
+      have hApp : prependAddr64 a pHi.rest = byteListAppend (addr64ToByteList a) pHi.rest := rfl
+      have hsp : s = byteListAppend (addr64ToByteList a) pHi.rest := hfull.trans hApp
+      have hOkA : ByteListOk (addr64ToByteList a) := (byteListOk_append_inv (hsp ▸ hok)).1
+      have hLenA : byteListLen (addr64ToByteList a) = 64 := byteListLen_addr64ToByteList a
+      refine ⟨⟨hLoW, hHiW⟩, hHiRest, hfull, hOkA, hLenA,
+        addr64ToByteList a, hsp, hOkA, Nat.le_of_eq hLenA.symm, ?_⟩
+      exact ConstantTables.getAddress_reads (addressOfAddr64 a) (addressOfAddr64_size a)
 
 private theorem prependWordLE_append_eq {w : Nat} {a r : ByteList}
     (h : prependWordLE w .nil = a) : prependWordLE w r = byteListAppend a r := by
@@ -722,16 +845,90 @@ theorem digestWordsOk_ofAddress {a : Address} (hsz : a.hash.size = 32) :
   rw [byteListAppend_nil_right] at hp
   exact (parseAddrWords_reads hok rfl hp.1).1
 
-theorem parseOptAddrWords_reads {s : ByteList} {res : ParseOptAddrWords}
-    (hok : ByteListOk s) (h : parseOptAddrWords s = res) (ht : res.ok = true) :
-    (res.hasAddr = true → DigestWordsOk res.addr) ∧
+private theorem byteList_split32 {m : Nat} (xs : ByteList) (hok : ByteListOk xs)
+    (hlen : byteListLen xs = m + 32) :
+    ∃ p q, xs = byteListAppend p q ∧ ByteListOk p ∧ ByteListOk q ∧
+      byteListLen p = 32 ∧ byteListLen q = m := by
+  obtain ⟨c0, r0, e0, ok0, okr0, l0, lr0⟩ := byteList_split4 xs hok (by omega)
+  obtain ⟨c1, r1, e1, ok1, okr1, l1, lr1⟩ := byteList_split4 r0 okr0 (by omega)
+  obtain ⟨c2, r2, e2, ok2, okr2, l2, lr2⟩ := byteList_split4 r1 okr1 (by omega)
+  obtain ⟨c3, r3, e3, ok3, okr3, l3, lr3⟩ := byteList_split4 r2 okr2 (by omega)
+  obtain ⟨c4, r4, e4, ok4, okr4, l4, lr4⟩ := byteList_split4 r3 okr3 (by omega)
+  obtain ⟨c5, r5, e5, ok5, okr5, l5, lr5⟩ := byteList_split4 r4 okr4 (by omega)
+  obtain ⟨c6, r6, e6, ok6, okr6, l6, lr6⟩ := byteList_split4 r5 okr5 (by omega)
+  obtain ⟨c7, q, e7, ok7, okq, l7, lq⟩ := byteList_split4 r6 okr6 (by omega)
+  subst e0; subst e1; subst e2; subst e3; subst e4; subst e5; subst e6; subst e7
+  refine ⟨byteListAppend c0 (byteListAppend c1 (byteListAppend c2 (byteListAppend c3
+      (byteListAppend c4 (byteListAppend c5 (byteListAppend c6 c7)))))), q, ?_, ?_, okq, ?_, lq⟩
+  · simp only [byteListAppend_assoc]
+  · exact byteListOk_append ok0 (byteListOk_append ok1 (byteListOk_append ok2
+      (byteListOk_append ok3 (byteListOk_append ok4 (byteListOk_append ok5
+        (byteListOk_append ok6 ok7))))))
+  · simp only [byteListLen_append, l0, l1, l2, l3, l4, l5, l6, l7]
+
+theorem parseAddr64_of_prefix {dBytes rest : ByteList}
+    (hok : ByteListOk dBytes) (hlen : byteListLen dBytes = 64) :
+    let res := parseAddr64 (byteListAppend dBytes rest)
+    res.ok = true ∧ res.rest = rest ∧ addr64ToByteList res.addr = dBytes := by
+  obtain ⟨pLo, pHi, hsp, okLo, okHi, lLo, lHi⟩ := byteList_split32 dBytes hok (by omega)
+  subst hsp
+  rw [byteListAppend_assoc]
+  have hpLo := parseAddrWords_of_prefix (rest := byteListAppend pHi rest) okLo lLo
+  have hpHi := parseAddrWords_of_prefix (rest := rest) okHi lHi
+  dsimp only at hpLo hpHi
+  dsimp only [parseAddr64]
+  rw [hpLo.1, hpLo.2.1, hpHi.1, hpHi.2.1]
+  refine ⟨rfl, rfl, ?_⟩
+  change byteListAppend (digestWordsToByteList (parseAddrWords (byteListAppend pLo (byteListAppend pHi rest))).addr)
+      (digestWordsToByteList (parseAddrWords (byteListAppend pHi rest)).addr) = byteListAppend pLo pHi
+  rw [hpLo.2.2, hpHi.2.2]
+
+theorem addressOfAddr64_ofAddress {a : Address} (hsz : a.hash.size = 64) :
+    addressOfAddr64 (addr64OfAddress a) = a := by
+  unfold addr64OfAddress addr64OfByteList
+  have hok := byteListOk_ofByteArray a.hash
+  have hlen : byteListLen (byteListOfByteArray a.hash) = 64 := by
+    rw [byteListLen_ofByteArray, hsz]
+  have hp := parseAddr64_of_prefix (rest := .nil) hok hlen
+  dsimp only at hp
+  rw [byteListAppend_nil_right] at hp
+  unfold addressOfAddr64 addressOfByteList byteListOfAddress
+  rw [hp.2.2]
+  cases a with
+  | mk ba =>
+    exact congrArg Address.mk (byteArrayOfByteList_ofByteArray ba)
+
+theorem addr64Ok_ofAddress {a : Address} (hsz : a.hash.size = 64) :
+    Addr64Ok (addr64OfAddress a) := by
+  unfold addr64OfAddress addr64OfByteList byteListOfAddress
+  have hok := byteListOk_ofByteArray a.hash
+  have hlen : byteListLen (byteListOfByteArray a.hash) = 64 := by
+    rw [byteListLen_ofByteArray, hsz]
+  have hp := parseAddr64_of_prefix (rest := .nil) hok hlen
+  dsimp only at hp
+  rw [byteListAppend_nil_right] at hp
+  exact (parseAddr64_reads hok rfl hp.1).1
+
+theorem digestWordsOfAddress_eq_addr64_lo {a : Address} (hsz : a.hash.size = 64) :
+    digestWordsOfAddress a = (addr64OfAddress a).lo := by
+  have h := digestWordsOfAddress_ofAddr64 (addr64Ok_ofAddress hsz)
+  rwa [addressOfAddr64_ofAddress hsz] at h
+
+theorem digestWordsOk_ofAddress64 {a : Address} (hsz : a.hash.size = 64) :
+    DigestWordsOk (digestWordsOfAddress a) := by
+  rw [digestWordsOfAddress_eq_addr64_lo hsz]
+  exact (addr64Ok_ofAddress hsz).1
+
+theorem parseOptAddr64_reads {s : ByteList} {res : ParseOptAddr64}
+    (hok : ByteListOk s) (h : parseOptAddr64 s = res) (ht : res.ok = true) :
+    (res.hasAddr = true → Addr64Ok res.addr) ∧
       ByteListOk res.rest ∧
       PrefixReadsN Claim.getOptAddr 1 s res.rest
-        (if res.hasAddr then some (addressOfDigestWords res.addr) else none) := by
+        (if res.hasAddr then some (addressOfAddr64 res.addr) else none) := by
   cases s with
-  | nil => simp [parseOptAddrWords] at h; subst h; cases ht
+  | nil => simp [parseOptAddr64] at h; subst h; cases ht
   | cons tag rest =>
-    unfold parseOptAddrWords at h
+    unfold parseOptAddr64 at h
     cases h0 : Nat.beq tag 0 with
     | true =>
       simp only [h0] at h; subst h
@@ -752,11 +949,11 @@ theorem parseOptAddrWords_reads {s : ByteList} {res : ParseOptAddrWords}
         simp only [h1] at h
         have htag : tag = 1 := Nat.eq_of_beq_eq_true h1
         subst htag
-        cases hp : (parseAddrWords rest).ok with
+        cases hp : (parseAddr64 rest).ok with
         | false => simp only [hp] at h; subst h; cases ht
         | true =>
           simp only [hp] at h; subst h
-          obtain ⟨hdok, hrest, _, _, _, hrA⟩ := parseAddrWords_reads hok.2 rfl hp
+          obtain ⟨hdok, hrest, _, _, _, hrA⟩ := parseAddr64_reads hok.2 rfl hp
           refine ⟨fun _ => hdok, hrest, ?_⟩
           have htagR : PrefixReadsN Ixon.getU8 1 (.cons 1 rest) rest (1 : UInt8) :=
             getU8_reads_byteList 1 (by decide) rest
@@ -764,7 +961,7 @@ theorem parseOptAddrWords_reads {s : ByteList} {res : ParseOptAddrWords}
           refine PrefixReadsN.bind_ge (Nat.le_refl 1) htagR ?_
           simp only [show ((1 : UInt8) == 0) = false by decide, beq_self_eq_true,
             Bool.false_eq_true, ↓reduceIte]
-          exact (hrA.bind (PrefixReadsN.pure (some (addressOfDigestWords (parseAddrWords rest).addr)))).toZero
+          exact (hrA.bind (PrefixReadsN.pure (some (addressOfAddr64 (parseAddr64 rest).addr)))).toZero
 
 private theorem uint64_u8_fold4 (b0 b1 b2 b3 : UInt8) :
     b0.toUInt64 ||| ((b1.toUInt64 ||| ((b2.toUInt64 ||| ((b3.toUInt64 ||| ((0 : UInt64) <<< 8)) <<< 8)) <<< 8)) <<< 8) =
@@ -1433,10 +1630,10 @@ def ofIxonConstInfo : Ixon.ConstantInfo → WConstInfo
   | .recr r => .recr (ofIxonRec r)
   | .axio a => .axio (ofIxonAxiom a)
   | .quot q => .quot (ofIxonQuot q)
-  | .cPrj p => .cPrj p.idx.toNat p.cidx.toNat (digestWordsOfAddress p.block)
-  | .rPrj p => .rPrj p.idx.toNat (digestWordsOfAddress p.block)
-  | .iPrj p => .iPrj p.idx.toNat (digestWordsOfAddress p.block)
-  | .dPrj p => .dPrj p.idx.toNat (digestWordsOfAddress p.block)
+  | .cPrj p => .cPrj p.idx.toNat p.cidx.toNat (addr64OfAddress p.block)
+  | .rPrj p => .rPrj p.idx.toNat (addr64OfAddress p.block)
+  | .iPrj p => .iPrj p.idx.toNat (addr64OfAddress p.block)
+  | .dPrj p => .dPrj p.idx.toNat (addr64OfAddress p.block)
   | .muts ms => .muts (ms.toList.map ofIxonMutConst)
 
 def ofIxonBinderNode : Ixon.BinderNode → WBinderNode
@@ -1454,7 +1651,7 @@ def ofIxonBinderBlock (b : Ixon.BinderBlock) : WBinderBlock :=
 def ofIxonConstant (c : Ixon.Constant) : WConstant :=
   { info := ofIxonConstInfo c.info
     sharing := c.sharing.toList.map ofIxonExpr
-    refs := c.refs.toList.map digestWordsOfAddress
+    refs := c.refs.toList.map addr64OfAddress
     univs := c.univs.toList.map ofIxonUniv
     binders := c.binders.toList.map ofIxonBinderBlock }
 
@@ -3429,18 +3626,18 @@ theorem parseWConstInfo_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList}
           | false => simp only [hpCidxOk] at h; subst h; cases ht
           | true =>
             simp only [hpCidxOk] at h
-            generalize hpBlkDef : parseAddrWords pCidx.rest = pBlk at h
+            generalize hpBlkDef : parseAddr64 pCidx.rest = pBlk at h
             cases hpBlkOk : pBlk.ok with
             | false => simp only [hpBlkOk] at h; subst h; cases ht
             | true =>
               simp only [hpBlkOk] at h; subst h
               obtain ⟨hIdxLt, hIdxRest, hrIdx⟩ := parseTagN0Small_reads hTRest hpIdxDef hpIdxOk
               obtain ⟨hCidxLt, hCidxRest, hrCidx⟩ := parseTagN0Small_reads hIdxRest hpCidxDef hpCidxOk
-              obtain ⟨hdBlk, hBlkRest, _, _, _, hrBlk⟩ := parseAddrWords_reads hCidxRest hpBlkDef hpBlkOk
+              obtain ⟨hdBlk, hBlkRest, _, _, _, hrBlk⟩ := parseAddr64_reads hCidxRest hpBlkDef hpBlkOk
               refine ⟨.cPrj ⟨UInt64.ofNat pIdx.val, UInt64.ofNat pCidx.val,
-                addressOfDigestWords pBlk.addr⟩, ?_, hBlkRest, ?_⟩
+                addressOfAddr64 pBlk.addr⟩, ?_, hBlkRest, ?_⟩
               · simp only [ofIxonConstInfo, uint64_ofNat_toNat_lt hIdxLt,
-                  uint64_ofNat_toNat_lt hCidxLt, digestWordsOfAddress_ofDigestWords hdBlk]
+                  uint64_ofNat_toNat_lt hCidxLt, addr64OfAddress_ofAddr64 hdBlk]
               · unfold Ixon.getConstantInfo
                 refine PrefixReadsN.bind_ge (Nat.le_refl 1) hrTag ?_
                 simp only [Ixon.Constant.FLAG_MUTS, Ixon.Constant.FLAG,
@@ -3460,16 +3657,16 @@ theorem parseWConstInfo_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList}
         | false => simp only [hpIdxOk] at h; subst h; cases ht
         | true =>
           simp only [hpIdxOk] at h
-          generalize hpBlkDef : parseAddrWords pIdx.rest = pBlk at h
+          generalize hpBlkDef : parseAddr64 pIdx.rest = pBlk at h
           cases hpBlkOk : pBlk.ok with
           | false => simp only [hpBlkOk] at h; subst h; cases ht
           | true =>
             simp only [hpBlkOk] at h; subst h
             obtain ⟨hIdxLt, hIdxRest, hrIdx⟩ := parseTagN0Small_reads hTRest hpIdxDef hpIdxOk
-            obtain ⟨hdBlk, hBlkRest, _, _, _, hrBlk⟩ := parseAddrWords_reads hIdxRest hpBlkDef hpBlkOk
-            refine ⟨.rPrj ⟨UInt64.ofNat pIdx.val, addressOfDigestWords pBlk.addr⟩, ?_, hBlkRest, ?_⟩
+            obtain ⟨hdBlk, hBlkRest, _, _, _, hrBlk⟩ := parseAddr64_reads hIdxRest hpBlkDef hpBlkOk
+            refine ⟨.rPrj ⟨UInt64.ofNat pIdx.val, addressOfAddr64 pBlk.addr⟩, ?_, hBlkRest, ?_⟩
             · simp only [ofIxonConstInfo, uint64_ofNat_toNat_lt hIdxLt,
-                digestWordsOfAddress_ofDigestWords hdBlk]
+                addr64OfAddress_ofAddr64 hdBlk]
             · unfold Ixon.getConstantInfo
               refine PrefixReadsN.bind_ge (Nat.le_refl 1) hrTag ?_
               simp only [Ixon.Constant.FLAG_MUTS, Ixon.Constant.FLAG,
@@ -3488,16 +3685,16 @@ theorem parseWConstInfo_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList}
         | false => simp only [hpIdxOk] at h; subst h; cases ht
         | true =>
           simp only [hpIdxOk] at h
-          generalize hpBlkDef : parseAddrWords pIdx.rest = pBlk at h
+          generalize hpBlkDef : parseAddr64 pIdx.rest = pBlk at h
           cases hpBlkOk : pBlk.ok with
           | false => simp only [hpBlkOk] at h; subst h; cases ht
           | true =>
             simp only [hpBlkOk] at h; subst h
             obtain ⟨hIdxLt, hIdxRest, hrIdx⟩ := parseTagN0Small_reads hTRest hpIdxDef hpIdxOk
-            obtain ⟨hdBlk, hBlkRest, _, _, _, hrBlk⟩ := parseAddrWords_reads hIdxRest hpBlkDef hpBlkOk
-            refine ⟨.iPrj ⟨UInt64.ofNat pIdx.val, addressOfDigestWords pBlk.addr⟩, ?_, hBlkRest, ?_⟩
+            obtain ⟨hdBlk, hBlkRest, _, _, _, hrBlk⟩ := parseAddr64_reads hIdxRest hpBlkDef hpBlkOk
+            refine ⟨.iPrj ⟨UInt64.ofNat pIdx.val, addressOfAddr64 pBlk.addr⟩, ?_, hBlkRest, ?_⟩
             · simp only [ofIxonConstInfo, uint64_ofNat_toNat_lt hIdxLt,
-                digestWordsOfAddress_ofDigestWords hdBlk]
+                addr64OfAddress_ofAddr64 hdBlk]
             · unfold Ixon.getConstantInfo
               refine PrefixReadsN.bind_ge (Nat.le_refl 1) hrTag ?_
               simp only [Ixon.Constant.FLAG_MUTS, Ixon.Constant.FLAG,
@@ -3516,16 +3713,16 @@ theorem parseWConstInfo_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList}
         | false => simp only [hpIdxOk] at h; subst h; cases ht
         | true =>
           simp only [hpIdxOk] at h
-          generalize hpBlkDef : parseAddrWords pIdx.rest = pBlk at h
+          generalize hpBlkDef : parseAddr64 pIdx.rest = pBlk at h
           cases hpBlkOk : pBlk.ok with
           | false => simp only [hpBlkOk] at h; subst h; cases ht
           | true =>
             simp only [hpBlkOk] at h; subst h
             obtain ⟨hIdxLt, hIdxRest, hrIdx⟩ := parseTagN0Small_reads hTRest hpIdxDef hpIdxOk
-            obtain ⟨hdBlk, hBlkRest, _, _, _, hrBlk⟩ := parseAddrWords_reads hIdxRest hpBlkDef hpBlkOk
-            refine ⟨.dPrj ⟨UInt64.ofNat pIdx.val, addressOfDigestWords pBlk.addr⟩, ?_, hBlkRest, ?_⟩
+            obtain ⟨hdBlk, hBlkRest, _, _, _, hrBlk⟩ := parseAddr64_reads hIdxRest hpBlkDef hpBlkOk
+            refine ⟨.dPrj ⟨UInt64.ofNat pIdx.val, addressOfAddr64 pBlk.addr⟩, ?_, hBlkRest, ?_⟩
             · simp only [ofIxonConstInfo, uint64_ofNat_toNat_lt hIdxLt,
-                digestWordsOfAddress_ofDigestWords hdBlk]
+                addr64OfAddress_ofAddr64 hdBlk]
             · unfold Ixon.getConstantInfo
               refine PrefixReadsN.bind_ge (Nat.le_refl 1) hrTag ?_
               simp only [Ixon.Constant.FLAG_MUTS, Ixon.Constant.FLAG,
@@ -3545,16 +3742,16 @@ theorem parseWConstInfo_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList}
 theorem parseAddrWordsList_reads : ∀ (n : Nat) {s : ByteList} {res : ParseAddrWordsList},
     ByteListOk s → parseAddrWordsList n s = res → res.ok = true →
     ∃ as : Array Address,
-      as.toList.map digestWordsOfAddress = res.vals ∧
+      as.toList.map addr64OfAddress = res.vals ∧
       ByteListOk res.rest ∧
-      PrefixReadsN (Ixon.getArray (Ixon.Serialize.get : Ixon.GetM Address) n) (32 * n) s res.rest as
+      PrefixReadsN (Ixon.getArray (Ixon.Serialize.get : Ixon.GetM Address) n) (64 * n) s res.rest as
   | 0, s, res, hok, h, _ => by
     simp only [parseAddrWordsList] at h; subst h
     exact ⟨#[], rfl, hok, reads_getArray_zero _ s⟩
   | n + 1, s, res, hok, h, ht => by
     unfold parseAddrWordsList at h
     dsimp only at h
-    generalize hpADef : parseAddrWords s = pA at h
+    generalize hpADef : parseAddr64 s = pA at h
     cases hpAOk : pA.ok with
     | false => simp only [hpAOk] at h; subst h; cases ht
     | true =>
@@ -3564,11 +3761,11 @@ theorem parseAddrWordsList_reads : ∀ (n : Nat) {s : ByteList} {res : ParseAddr
       | false => simp only [hpRestOk] at h; subst h; cases ht
       | true =>
         simp only [hpRestOk] at h; subst h
-        obtain ⟨hdA, hARest, _, _, _, hrA⟩ := parseAddrWords_reads hok hpADef hpAOk
+        obtain ⟨hdA, hARest, _, _, _, hrA⟩ := parseAddr64_reads hok hpADef hpAOk
         obtain ⟨asT, hasT, hRestOk, hrT⟩ := parseAddrWordsList_reads n hARest hpRestDef hpRestOk
-        refine ⟨#[addressOfDigestWords pA.addr] ++ asT, ?_, hRestOk, ?_⟩
+        refine ⟨#[addressOfAddr64 pA.addr] ++ asT, ?_, hRestOk, ?_⟩
         · simp only [Array.toList_append, List.cons_append, List.nil_append,
-            List.map_cons, digestWordsOfAddress_ofDigestWords hdA, hasT]
+            List.map_cons, addr64OfAddress_ofAddr64 hdA, hasT]
         · exact (reads_getArray_succ hrA hrT).weaken (by omega)
 
 theorem parseWUnivList_reads : ∀ (fuel n : Nat) {s : ByteList} {res : ParseWUnivList},
@@ -4225,38 +4422,38 @@ theorem parseClaimHeader_reads {bs : ByteList} {hdr : ClaimHeader}
                         (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, by rw [hv3]; rfl⟩))))) hvalLt⟩
 
 /-- `ClaimVerify.parseClaimContext` refines `Ix.Claim.getContext` and pins
-`spec = addressOfDigestWords specDigestWords`. -/
+`spec = addressOfAddr64 specDigest64`. -/
 theorem parseClaimContext_reads {s : ByteList} {res : ParseClaimContext}
     (hok : ByteListOk s) (h : parseClaimContext s = res) (ht : res.ok = true) :
-    DigestWordsOk res.bindingAddr ∧
-      (res.hasAxioms = true → DigestWordsOk res.axiomsAddr) ∧
+    Addr64Ok res.bindingAddr ∧
+      (res.hasAxioms = true → Addr64Ok res.axiomsAddr) ∧
       ByteListOk res.rest ∧
-      PrefixReadsN Claim.getContext 65 s res.rest
-        { spec := addressOfDigestWords specDigestWords
-          binding := addressOfDigestWords res.bindingAddr
-          axioms := if res.hasAxioms then some (addressOfDigestWords res.axiomsAddr) else none } := by
+      PrefixReadsN Claim.getContext 129 s res.rest
+        { spec := addressOfAddr64 specDigest64
+          binding := addressOfAddr64 res.bindingAddr
+          axioms := if res.hasAxioms then some (addressOfAddr64 res.axiomsAddr) else none } := by
   unfold parseClaimContext at h
   dsimp only at h
-  generalize hpSpecDef : parseAddrWords s = pSpec at h
-  cases hpSpecOk : (pSpec.ok && digestWordsEq pSpec.addr specDigestWords) with
+  generalize hpSpecDef : parseAddr64 s = pSpec at h
+  cases hpSpecOk : (pSpec.ok && addr64Eq pSpec.addr specDigest64) with
   | false => simp only [hpSpecOk] at h; subst h; cases ht
   | true =>
     simp only [hpSpecOk] at h
     obtain ⟨hS1, hS2⟩ := (Bool.and_eq_true _ _).mp hpSpecOk
-    have hSpecEq : pSpec.addr = specDigestWords := (digestWordsEq_iff _ _).mp hS2
-    generalize hpBindDef : parseAddrWords pSpec.rest = pBind at h
+    have hSpecEq : pSpec.addr = specDigest64 := (addr64Eq_iff _ _).mp hS2
+    generalize hpBindDef : parseAddr64 pSpec.rest = pBind at h
     cases hpBindOk : pBind.ok with
     | false => simp only [hpBindOk] at h; subst h; cases ht
     | true =>
       simp only [hpBindOk] at h
-      generalize hpAxDef : parseOptAddrWords pBind.rest = pAx at h
+      generalize hpAxDef : parseOptAddr64 pBind.rest = pAx at h
       cases hpAxOk : pAx.ok with
       | false => simp only [hpAxOk] at h; subst h; cases ht
       | true =>
         simp only [hpAxOk] at h; subst h
-        obtain ⟨_, hSRest, _, _, _, hrSpec⟩ := parseAddrWords_reads hok hpSpecDef hS1
-        obtain ⟨hdBind, hBRest, _, _, _, hrBind⟩ := parseAddrWords_reads hSRest hpBindDef hpBindOk
-        obtain ⟨hdAx, hAxRest, hrAx⟩ := parseOptAddrWords_reads hBRest hpAxDef hpAxOk
+        obtain ⟨_, hSRest, _, _, _, hrSpec⟩ := parseAddr64_reads hok hpSpecDef hS1
+        obtain ⟨hdBind, hBRest, _, _, _, hrBind⟩ := parseAddr64_reads hSRest hpBindDef hpBindOk
+        obtain ⟨hdAx, hAxRest, hrAx⟩ := parseOptAddr64_reads hBRest hpAxDef hpAxOk
         rw [hSpecEq] at hrSpec
         refine ⟨hdBind, hdAx, hAxRest, ?_⟩
         unfold Claim.getContext
@@ -4302,24 +4499,24 @@ private theorem claimGet_eq_hdr_bind :
 accepted by the circuit header + `(spec, binding)` parser decodes identically under
 `Ix.Claim.de`. -/
 theorem wireBinding_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
-    {pSpec pBind : ParseAddrWords}
+    {pSpec pBind : ParseAddr64}
     (hok : ByteListOk bs)
     (hhdr : parseClaimHeader bs = hdr) (hhdrOk : hdr.ok = true)
     (hkind : hdr.kind = .binding) (hval : hdr.validator = 3)
-    (hSpec : parseAddrWords hdr.rest = pSpec) (hSpecOk : pSpec.ok = true)
-    (hSpecEq : digestWordsEq pSpec.addr specDigestWords = true)
-    (hBind : parseAddrWords pSpec.rest = pBind) (hBindOk : pBind.ok = true)
+    (hSpec : parseAddr64 hdr.rest = pSpec) (hSpecOk : pSpec.ok = true)
+    (hSpecEq : addr64Eq pSpec.addr specDigest64 = true)
+    (hBind : parseAddr64 pSpec.rest = pBind) (hBindOk : pBind.ok = true)
     (hEnd : pBind.rest = .nil) :
     Claim.de (byteArrayOfByteList bs) =
-      .ok (.binding (addressOfDigestWords specDigestWords) (addressOfDigestWords pBind.addr)) := by
+      .ok (.binding (addressOfAddr64 specDigest64) (addressOfAddr64 pBind.addr)) := by
   obtain ⟨hRestOk, hrHdr⟩ := parseClaimHeader_reads hok hhdr hhdrOk
     (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨hkind, hval⟩)))))
-  obtain ⟨_, hSRest, _, _, _, hrSpec⟩ := parseAddrWords_reads hRestOk hSpec hSpecOk
-  obtain ⟨_, _, _, _, _, hrBind⟩ := parseAddrWords_reads hSRest hBind hBindOk
-  rw [(digestWordsEq_iff _ _).mp hSpecEq] at hrSpec
+  obtain ⟨_, hSRest, _, _, _, hrSpec⟩ := parseAddr64_reads hRestOk hSpec hSpecOk
+  obtain ⟨_, _, _, _, _, hrBind⟩ := parseAddr64_reads hSRest hBind hBindOk
+  rw [(addr64Eq_iff _ _).mp hSpecEq] at hrSpec
   rw [hEnd] at hrBind
   have hrClaim : PrefixReadsN Claim.get 3 bs .nil
-      (.binding (addressOfDigestWords specDigestWords) (addressOfDigestWords pBind.addr)) := by
+      (.binding (addressOfAddr64 specDigest64) (addressOfAddr64 pBind.addr)) := by
     have hcomb : PrefixReadsN (do
         let pair ← (do
           let tag ← Ixon.getTagN 4
@@ -4330,7 +4527,7 @@ theorem wireBinding_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
           let validator ← Claim.getScope tag.value
           return (tag.value, validator))
         Claim.getPayload pair.1 pair.2) 3 bs .nil
-        (.binding (addressOfDigestWords specDigestWords) (addressOfDigestWords pBind.addr)) := by
+        (.binding (addressOfAddr64 specDigest64) (addressOfAddr64 pBind.addr)) := by
       refine PrefixReadsN.bind_ge (Nat.le_refl 3) hrHdr ?_
       rw [hkind, hval]
       unfold claimVariantOfKind Claim.getPayload
@@ -4349,44 +4546,44 @@ theorem wireBinding_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
 
 /-- Forward refinement for `Check` claims (variant `4`) on specification validators
 (`3` = self-validated binding, `4` = assumed binding). Note: `ClaimVerify.isCheckValidator`
-also accepts extended validators `10`/`11` carrying a trailing 32-byte `eval_root`, which
+also accepts extended validators `10`/`11` carrying a trailing 64-byte `eval_root`, which
 lie outside `Ix.Claim.de`'s validator set `{3, 4}`. -/
 theorem wireCheck_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
-    {pCtx : ParseClaimContext} {pTarget : ParseAddrWords} {pAsm : ParseOptAddrWords}
+    {pCtx : ParseClaimContext} {pTarget : ParseAddr64} {pAsm : ParseOptAddr64}
     (hok : ByteListOk bs)
     (hhdr : parseClaimHeader bs = hdr) (hhdrOk : hdr.ok = true)
     (hkind : hdr.kind = .check) (hval : hdr.validator = 3 ∨ hdr.validator = 4)
     (hCtx : parseClaimContext hdr.rest = pCtx) (hCtxOk : pCtx.ok = true)
-    (hTarget : parseAddrWords pCtx.rest = pTarget) (hTargetOk : pTarget.ok = true)
-    (hAsm : parseOptAddrWords pTarget.rest = pAsm) (hAsmOk : pAsm.ok = true)
+    (hTarget : parseAddr64 pCtx.rest = pTarget) (hTargetOk : pTarget.ok = true)
+    (hAsm : parseOptAddr64 pTarget.rest = pAsm) (hAsmOk : pAsm.ok = true)
     (hEnd : pAsm.rest = .nil) :
     Claim.de (byteArrayOfByteList bs) =
       .ok (.check
-        { spec := addressOfDigestWords specDigestWords
-          binding := addressOfDigestWords pCtx.bindingAddr
-          axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+        { spec := addressOfAddr64 specDigest64
+          binding := addressOfAddr64 pCtx.bindingAddr
+          axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
           bindingAssumed := Nat.beq hdr.validator 4
           literalClass := false }
-        (addressOfDigestWords pTarget.addr)
-        (if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none)) := by
+        (addressOfAddr64 pTarget.addr)
+        (if pAsm.hasAddr then some (addressOfAddr64 pAsm.addr) else none)) := by
   obtain ⟨hRestOk, hrHdr⟩ := parseClaimHeader_reads hok hhdr hhdrOk
     (Or.inr (Or.inl ⟨hkind, hval⟩))
   obtain ⟨_, _, hCtxRest, hrCtx⟩ := parseClaimContext_reads hRestOk hCtx hCtxOk
-  obtain ⟨_, hTRest, _, _, _, hrTarget⟩ := parseAddrWords_reads hCtxRest hTarget hTargetOk
-  obtain ⟨_, _, hrAsm⟩ := parseOptAddrWords_reads hTRest hAsm hAsmOk
+  obtain ⟨_, hTRest, _, _, _, hrTarget⟩ := parseAddr64_reads hCtxRest hTarget hTargetOk
+  obtain ⟨_, _, hrAsm⟩ := parseOptAddr64_reads hTRest hAsm hAsmOk
   rw [hEnd] at hrAsm
   have hAssEq : (UInt8.ofNat hdr.validator == Claim.VALIDATOR_ERASED_LEAN_ASSUMED) =
       Nat.beq hdr.validator 4 := by
     rcases hval with hv | hv <;> rw [hv] <;> decide
   have hrClaim : PrefixReadsN Claim.get 3 bs .nil
       (.check
-        { spec := addressOfDigestWords specDigestWords
-          binding := addressOfDigestWords pCtx.bindingAddr
-          axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+        { spec := addressOfAddr64 specDigest64
+          binding := addressOfAddr64 pCtx.bindingAddr
+          axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
           bindingAssumed := Nat.beq hdr.validator 4
           literalClass := false }
-        (addressOfDigestWords pTarget.addr)
-        (if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none)) := by
+        (addressOfAddr64 pTarget.addr)
+        (if pAsm.hasAddr then some (addressOfAddr64 pAsm.addr) else none)) := by
     have hcomb : PrefixReadsN (do
         let pair ← (do
           let tag ← Ixon.getTagN 4
@@ -4398,13 +4595,13 @@ theorem wireCheck_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
           return (tag.value, validator))
         Claim.getPayload pair.1 pair.2) 3 bs .nil
         (.check
-          { spec := addressOfDigestWords specDigestWords
-            binding := addressOfDigestWords pCtx.bindingAddr
-            axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+          { spec := addressOfAddr64 specDigest64
+            binding := addressOfAddr64 pCtx.bindingAddr
+            axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
             bindingAssumed := Nat.beq hdr.validator 4
             literalClass := false }
-          (addressOfDigestWords pTarget.addr)
-          (if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none)) := by
+          (addressOfAddr64 pTarget.addr)
+          (if pAsm.hasAddr then some (addressOfAddr64 pAsm.addr) else none)) := by
       refine PrefixReadsN.bind_ge (Nat.le_refl 3) hrHdr ?_
       rw [hkind]
       unfold claimVariantOfKind Claim.getPayload
@@ -4421,28 +4618,28 @@ theorem wireCheck_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
 /-- Forward refinement for `CheckEnv` claims (variant `5`) on specification validators
 (`3` = self-validated binding, `4` = assumed binding; `literalClass = false`). -/
 theorem wireCheckEnv_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
-    {pCtx : ParseClaimContext} {pRoot : ParseAddrWords} {pAsm : ParseOptAddrWords}
+    {pCtx : ParseClaimContext} {pRoot : ParseAddr64} {pAsm : ParseOptAddr64}
     (hok : ByteListOk bs)
     (hhdr : parseClaimHeader bs = hdr) (hhdrOk : hdr.ok = true)
     (hkind : hdr.kind = .checkEnv) (hval : hdr.validator = 3 ∨ hdr.validator = 4)
     (hCtx : parseClaimContext hdr.rest = pCtx) (hCtxOk : pCtx.ok = true)
-    (hRoot : parseAddrWords pCtx.rest = pRoot) (hRootOk : pRoot.ok = true)
-    (hAsm : parseOptAddrWords pRoot.rest = pAsm) (hAsmOk : pAsm.ok = true)
+    (hRoot : parseAddr64 pCtx.rest = pRoot) (hRootOk : pRoot.ok = true)
+    (hAsm : parseOptAddr64 pRoot.rest = pAsm) (hAsmOk : pAsm.ok = true)
     (hEnd : pAsm.rest = .nil) :
     Claim.de (byteArrayOfByteList bs) =
       .ok (.checkEnv
-        { spec := addressOfDigestWords specDigestWords
-          binding := addressOfDigestWords pCtx.bindingAddr
-          axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+        { spec := addressOfAddr64 specDigest64
+          binding := addressOfAddr64 pCtx.bindingAddr
+          axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
           bindingAssumed := Nat.beq hdr.validator 4
           literalClass := false }
-        (addressOfDigestWords pRoot.addr)
-        (if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none)) := by
+        (addressOfAddr64 pRoot.addr)
+        (if pAsm.hasAddr then some (addressOfAddr64 pAsm.addr) else none)) := by
   obtain ⟨hRestOk, hrHdr⟩ := parseClaimHeader_reads hok hhdr hhdrOk
     (Or.inr (Or.inr (Or.inl ⟨hkind, hval⟩)))
   obtain ⟨_, _, hCtxRest, hrCtx⟩ := parseClaimContext_reads hRestOk hCtx hCtxOk
-  obtain ⟨_, hRRest, _, _, _, hrRoot⟩ := parseAddrWords_reads hCtxRest hRoot hRootOk
-  obtain ⟨_, _, hrAsm⟩ := parseOptAddrWords_reads hRRest hAsm hAsmOk
+  obtain ⟨_, hRRest, _, _, _, hrRoot⟩ := parseAddr64_reads hCtxRest hRoot hRootOk
+  obtain ⟨_, _, hrAsm⟩ := parseOptAddr64_reads hRRest hAsm hAsmOk
   rw [hEnd] at hrAsm
   have hAssEq : (UInt8.ofNat hdr.validator == Claim.VALIDATOR_ERASED_LEAN_ASSUMED) =
       Nat.beq hdr.validator 4 := by
@@ -4451,13 +4648,13 @@ theorem wireCheckEnv_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
     rcases hval with hv | hv <;> rw [hv] <;> decide
   have hrClaim : PrefixReadsN Claim.get 3 bs .nil
       (.checkEnv
-        { spec := addressOfDigestWords specDigestWords
-          binding := addressOfDigestWords pCtx.bindingAddr
-          axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+        { spec := addressOfAddr64 specDigest64
+          binding := addressOfAddr64 pCtx.bindingAddr
+          axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
           bindingAssumed := Nat.beq hdr.validator 4
           literalClass := false }
-        (addressOfDigestWords pRoot.addr)
-        (if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none)) := by
+        (addressOfAddr64 pRoot.addr)
+        (if pAsm.hasAddr then some (addressOfAddr64 pAsm.addr) else none)) := by
     have hcomb : PrefixReadsN (do
         let pair ← (do
           let tag ← Ixon.getTagN 4
@@ -4469,13 +4666,13 @@ theorem wireCheckEnv_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
           return (tag.value, validator))
         Claim.getPayload pair.1 pair.2) 3 bs .nil
         (.checkEnv
-          { spec := addressOfDigestWords specDigestWords
-            binding := addressOfDigestWords pCtx.bindingAddr
-            axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+          { spec := addressOfAddr64 specDigest64
+            binding := addressOfAddr64 pCtx.bindingAddr
+            axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
             bindingAssumed := Nat.beq hdr.validator 4
             literalClass := false }
-          (addressOfDigestWords pRoot.addr)
-          (if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none)) := by
+          (addressOfAddr64 pRoot.addr)
+          (if pAsm.hasAddr then some (addressOfAddr64 pAsm.addr) else none)) := by
       refine PrefixReadsN.bind_ge (Nat.le_refl 3) hrHdr ?_
       rw [hkind]
       unfold claimVariantOfKind Claim.getPayload
@@ -4491,41 +4688,41 @@ theorem wireCheckEnv_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
 
 /-- Forward refinement for `Eval` claims (variant `3`, validator `3`). -/
 theorem wireEval_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
-    {pCtx : ParseClaimContext} {pIn pOut : ParseAddrWords} {pAsm : ParseOptAddrWords}
+    {pCtx : ParseClaimContext} {pIn pOut : ParseAddr64} {pAsm : ParseOptAddr64}
     (hok : ByteListOk bs)
     (hhdr : parseClaimHeader bs = hdr) (hhdrOk : hdr.ok = true)
     (hkind : hdr.kind = .eval) (hval : hdr.validator = 3)
     (hCtx : parseClaimContext hdr.rest = pCtx) (hCtxOk : pCtx.ok = true)
-    (hIn : parseAddrWords pCtx.rest = pIn) (hInOk : pIn.ok = true)
-    (hOut : parseAddrWords pIn.rest = pOut) (hOutOk : pOut.ok = true)
-    (hAsm : parseOptAddrWords pOut.rest = pAsm) (hAsmOk : pAsm.ok = true)
+    (hIn : parseAddr64 pCtx.rest = pIn) (hInOk : pIn.ok = true)
+    (hOut : parseAddr64 pIn.rest = pOut) (hOutOk : pOut.ok = true)
+    (hAsm : parseOptAddr64 pOut.rest = pAsm) (hAsmOk : pAsm.ok = true)
     (hEnd : pAsm.rest = .nil) :
     Claim.de (byteArrayOfByteList bs) =
       .ok (.eval
-        { spec := addressOfDigestWords specDigestWords
-          binding := addressOfDigestWords pCtx.bindingAddr
-          axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+        { spec := addressOfAddr64 specDigest64
+          binding := addressOfAddr64 pCtx.bindingAddr
+          axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
           bindingAssumed := false
           literalClass := false }
-        (addressOfDigestWords pIn.addr)
-        (addressOfDigestWords pOut.addr)
-        (if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none)) := by
+        (addressOfAddr64 pIn.addr)
+        (addressOfAddr64 pOut.addr)
+        (if pAsm.hasAddr then some (addressOfAddr64 pAsm.addr) else none)) := by
   obtain ⟨hRestOk, hrHdr⟩ := parseClaimHeader_reads hok hhdr hhdrOk (Or.inl ⟨hkind, hval⟩)
   obtain ⟨_, _, hCtxRest, hrCtx⟩ := parseClaimContext_reads hRestOk hCtx hCtxOk
-  obtain ⟨_, hInRest, _, _, _, hrIn⟩ := parseAddrWords_reads hCtxRest hIn hInOk
-  obtain ⟨_, hOutRest, _, _, _, hrOut⟩ := parseAddrWords_reads hInRest hOut hOutOk
-  obtain ⟨_, _, hrAsm⟩ := parseOptAddrWords_reads hOutRest hAsm hAsmOk
+  obtain ⟨_, hInRest, _, _, _, hrIn⟩ := parseAddr64_reads hCtxRest hIn hInOk
+  obtain ⟨_, hOutRest, _, _, _, hrOut⟩ := parseAddr64_reads hInRest hOut hOutOk
+  obtain ⟨_, _, hrAsm⟩ := parseOptAddr64_reads hOutRest hAsm hAsmOk
   rw [hEnd] at hrAsm
   have hrClaim : PrefixReadsN Claim.get 3 bs .nil
       (.eval
-        { spec := addressOfDigestWords specDigestWords
-          binding := addressOfDigestWords pCtx.bindingAddr
-          axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+        { spec := addressOfAddr64 specDigest64
+          binding := addressOfAddr64 pCtx.bindingAddr
+          axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
           bindingAssumed := false
           literalClass := false }
-        (addressOfDigestWords pIn.addr)
-        (addressOfDigestWords pOut.addr)
-        (if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none)) := by
+        (addressOfAddr64 pIn.addr)
+        (addressOfAddr64 pOut.addr)
+        (if pAsm.hasAddr then some (addressOfAddr64 pAsm.addr) else none)) := by
     have hcomb : PrefixReadsN (do
         let pair ← (do
           let tag ← Ixon.getTagN 4
@@ -4537,14 +4734,14 @@ theorem wireEval_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
           return (tag.value, validator))
         Claim.getPayload pair.1 pair.2) 3 bs .nil
         (.eval
-          { spec := addressOfDigestWords specDigestWords
-            binding := addressOfDigestWords pCtx.bindingAddr
-            axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+          { spec := addressOfAddr64 specDigest64
+            binding := addressOfAddr64 pCtx.bindingAddr
+            axioms := if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none
             bindingAssumed := false
             literalClass := false }
-          (addressOfDigestWords pIn.addr)
-          (addressOfDigestWords pOut.addr)
-          (if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none)) := by
+          (addressOfAddr64 pIn.addr)
+          (addressOfAddr64 pOut.addr)
+          (if pAsm.hasAddr then some (addressOfAddr64 pAsm.addr) else none)) := by
       refine PrefixReadsN.bind_ge (Nat.le_refl 3) hrHdr ?_
       rw [hkind]
       unfold claimVariantOfKind Claim.getPayload
@@ -4559,22 +4756,22 @@ theorem wireEval_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
 
 /-- Forward refinement for `Contains` claims (variant `7`, validator `0`). -/
 theorem wireContains_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
-    {pTree pTarget : ParseAddrWords}
+    {pTree pTarget : ParseAddr64}
     (hok : ByteListOk bs)
     (hhdr : parseClaimHeader bs = hdr) (hhdrOk : hdr.ok = true)
     (hkind : hdr.kind = .contains) (hval : hdr.validator = 0)
-    (hTree : parseAddrWords hdr.rest = pTree) (hTreeOk : pTree.ok = true)
-    (hTarget : parseAddrWords pTree.rest = pTarget) (hTargetOk : pTarget.ok = true)
+    (hTree : parseAddr64 hdr.rest = pTree) (hTreeOk : pTree.ok = true)
+    (hTarget : parseAddr64 pTree.rest = pTarget) (hTargetOk : pTarget.ok = true)
     (hEnd : pTarget.rest = .nil) :
     Claim.de (byteArrayOfByteList bs) =
-      .ok (.contains (addressOfDigestWords pTree.addr) (addressOfDigestWords pTarget.addr)) := by
+      .ok (.contains (addressOfAddr64 pTree.addr) (addressOfAddr64 pTarget.addr)) := by
   obtain ⟨hRestOk, hrHdr⟩ := parseClaimHeader_reads hok hhdr hhdrOk
     (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨hkind, hval⟩)))))
-  obtain ⟨_, hTRest, _, _, _, hrTree⟩ := parseAddrWords_reads hRestOk hTree hTreeOk
-  obtain ⟨_, _, _, _, _, hrTarget⟩ := parseAddrWords_reads hTRest hTarget hTargetOk
+  obtain ⟨_, hTRest, _, _, _, hrTree⟩ := parseAddr64_reads hRestOk hTree hTreeOk
+  obtain ⟨_, _, _, _, _, hrTarget⟩ := parseAddr64_reads hTRest hTarget hTargetOk
   rw [hEnd] at hrTarget
   have hrClaim : PrefixReadsN Claim.get 3 bs .nil
-      (.contains (addressOfDigestWords pTree.addr) (addressOfDigestWords pTarget.addr)) := by
+      (.contains (addressOfAddr64 pTree.addr) (addressOfAddr64 pTarget.addr)) := by
     have hcomb : PrefixReadsN (do
         let pair ← (do
           let tag ← Ixon.getTagN 4
@@ -4585,7 +4782,7 @@ theorem wireContains_refines_claimDe {bs : ByteList} {hdr : ClaimHeader}
           let validator ← Claim.getScope tag.value
           return (tag.value, validator))
         Claim.getPayload pair.1 pair.2) 3 bs .nil
-        (.contains (addressOfDigestWords pTree.addr) (addressOfDigestWords pTarget.addr)) := by
+        (.contains (addressOfAddr64 pTree.addr) (addressOfAddr64 pTarget.addr)) := by
       refine PrefixReadsN.bind_ge (Nat.le_refl 3) hrHdr ?_
       rw [hkind]
       unfold claimVariantOfKind Claim.getPayload
@@ -4653,41 +4850,41 @@ private theorem getBytes_ok_consumed {n : Nat} {s s' : Ixon.GetState} {chunk : B
 
 private theorem getAddr_ok_inv {s s' : Ixon.GetState} {a : Address}
     (h : (Ixon.Serialize.get : Ixon.GetM Address) s = .ok a s') :
-    Ixon.Verify.TagN.Consumed s s' a.hash ∧ a.hash.size = 32 ∧ s'.idx ≤ s.bytes.size := by
-  change (Address.mk <$> Ixon.getBytes 32) s = .ok a s' at h
+    Ixon.Verify.TagN.Consumed s s' a.hash ∧ a.hash.size = 64 ∧ s'.idx ≤ s.bytes.size := by
+  change (Address.mk <$> Ixon.getBytes 64) s = .ok a s' at h
   rw [map_eq_pure_bind] at h
   obtain ⟨chunk, s1, hgb, hp⟩ := Ixon.Verify.TagN.bind_ok_inv h
   obtain ⟨rfl, rfl⟩ := Ixon.Verify.TagN.pure_ok_inv hp
   exact getBytes_ok_consumed hgb
 
-private theorem parseAddrWords_of_getAddr {s s' : Ixon.GetState} {a : Address}
+private theorem parseAddr64_of_getAddr {s s' : Ixon.GetState} {a : Address}
     (h : (Ixon.Serialize.get : Ixon.GetM Address) s = .ok a s') :
-    let res := parseAddrWords (tailByteList s.bytes s.idx)
+    let res := parseAddr64 (tailByteList s.bytes s.idx)
     res.ok = true ∧ res.rest = tailByteList s'.bytes s'.idx ∧
-      res.addr = digestWordsOfAddress a ∧ addressOfDigestWords res.addr = a := by
+      res.addr = addr64OfAddress a ∧ addressOfAddr64 res.addr = a := by
   obtain ⟨hc, hsz, hle⟩ := getAddr_ok_inv h
   have htail := tailByteList_of_consumed hc hle
   have hok : ByteListOk (byteListOfByteArray a.hash) := byteListOk_ofByteArray a.hash
-  have hlen : byteListLen (byteListOfByteArray a.hash) = 32 := by
+  have hlen : byteListLen (byteListOfByteArray a.hash) = 64 := by
     rw [byteListLen_ofByteArray, hsz]
-  have hp := parseAddrWords_of_prefix (rest := tailByteList s'.bytes s'.idx) hok hlen
+  have hp := parseAddr64_of_prefix (rest := tailByteList s'.bytes s'.idx) hok hlen
   rw [← htail] at hp
   have hokTail : ByteListOk (tailByteList s.bytes s.idx) := byteListOk_ofByteArray _
-  have hdOk := (parseAddrWords_reads hokTail rfl hp.1).1
-  have haddrEq : addressOfDigestWords (parseAddrWords (tailByteList s.bytes s.idx)).addr = a := by
-    unfold addressOfDigestWords addressOfByteList
+  have hdOk := (parseAddr64_reads hokTail rfl hp.1).1
+  have haddrEq : addressOfAddr64 (parseAddr64 (tailByteList s.bytes s.idx)).addr = a := by
+    unfold addressOfAddr64 addressOfByteList
     rw [hp.2.2]
     cases a with
     | mk ba => exact congrArg Address.mk (byteArrayOfByteList_ofByteArray ba)
   refine ⟨hp.1, hp.2.1, ?_, haddrEq⟩
-  rw [← haddrEq, digestWordsOfAddress_ofDigestWords hdOk]
+  rw [← haddrEq, addr64OfAddress_ofAddr64 hdOk]
 
 private theorem getOptAddr_ok_inv {s s' : Ixon.GetState} {oa : Option Address}
     (h : Claim.getOptAddr s = .ok oa s') (hle : s'.idx ≤ s.bytes.size) :
-    let res := parseOptAddrWords (tailByteList s.bytes s.idx)
+    let res := parseOptAddr64 (tailByteList s.bytes s.idx)
     res.ok = true ∧ res.rest = tailByteList s'.bytes s'.idx ∧
       res.hasAddr = oa.isSome ∧
-      (if res.hasAddr then some (addressOfDigestWords res.addr) else none) = oa ∧
+      (if res.hasAddr then some (addressOfAddr64 res.addr) else none) = oa ∧
       s.idx ≤ s'.idx ∧ s'.bytes = s.bytes := by
   unfold Claim.getOptAddr at h
   obtain ⟨b, s1, hb, h⟩ := Ixon.Verify.TagN.bind_ok_inv h
@@ -4711,10 +4908,10 @@ private theorem getOptAddr_ok_inv {s s' : Ixon.GetState} {oa : Option Address}
       have hs2Bytes : s'.bytes = s1.bytes := by obtain ⟨rfl, _⟩ := hcA; rfl
       have hs1Le : s1.idx ≤ s.bytes.size := by rw [← hs1Bytes]; omega
       have htail := tailByteList_of_consumed hcB hs1Le
-      have hpa := parseAddrWords_of_getAddr ha
+      have hpa := parseAddr64_of_getAddr ha
       dsimp only at hpa
       rw [htail, byteListOfByteArray_singleton]
-      dsimp only [byteListAppend, parseOptAddrWords]
+      dsimp only [byteListAppend, parseOptAddr64]
       rw [hpa.1]
       dsimp only
       exact ⟨rfl, hpa.2.1, rfl, congrArg some hpa.2.2.2, by omega, hs2Bytes.trans hs1Bytes⟩
@@ -4722,12 +4919,12 @@ private theorem getOptAddr_ok_inv {s s' : Ixon.GetState} {oa : Option Address}
 
 private theorem getContext_ok_inv {s s' : Ixon.GetState} {ctx : ClaimContext}
     (h : Claim.getContext s = .ok ctx s')
-    (hspec : ctx.spec = addressOfDigestWords specDigestWords)
+    (hspec : ctx.spec = addressOfAddr64 specDigest64)
     (hle : s'.idx ≤ s.bytes.size) :
     let res := parseClaimContext (tailByteList s.bytes s.idx)
     res.ok = true ∧ res.rest = tailByteList s'.bytes s'.idx ∧
-      addressOfDigestWords res.bindingAddr = ctx.binding ∧
-      (if res.hasAxioms then some (addressOfDigestWords res.axiomsAddr) else none) = ctx.axioms ∧
+      addressOfAddr64 res.bindingAddr = ctx.binding ∧
+      (if res.hasAxioms then some (addressOfAddr64 res.axiomsAddr) else none) = ctx.axioms ∧
       s.idx ≤ s'.idx ∧ s'.bytes = s.bytes := by
   unfold Claim.getContext at h
   obtain ⟨spec, s1, hSpec, h⟩ := Ixon.Verify.TagN.bind_ok_inv h
@@ -4741,13 +4938,13 @@ private theorem getContext_ok_inv {s s' : Ixon.GetState} {ctx : ClaimContext}
   have hs2Bytes : s2.bytes = s1.bytes := by obtain ⟨rfl, _⟩ := hc2; rfl
   have hle2 : s'.idx ≤ s2.bytes.size := by rw [hs2Bytes, hs1Bytes]; exact hle
   obtain ⟨hAxOk, hAxRest, _, hAxVal, hs2Le, hs3Bytes⟩ := getOptAddr_ok_inv hAx hle2
-  have hpSpec := parseAddrWords_of_getAddr hSpec
-  have hpBind := parseAddrWords_of_getAddr hBind
+  have hpSpec := parseAddr64_of_getAddr hSpec
+  have hpBind := parseAddr64_of_getAddr hBind
   dsimp only at hpSpec hpBind
-  have hSpecDig : (parseAddrWords (tailByteList s.bytes s.idx)).addr = specDigestWords := by
-    rw [hpSpec.2.2.1, hspec, digestWordsOfAddress_ofDigestWords digestWordsOk_specDigestWords]
-  have hEqSpec : digestWordsEq (parseAddrWords (tailByteList s.bytes s.idx)).addr specDigestWords = true :=
-    (digestWordsEq_iff _ _).mpr hSpecDig
+  have hSpecDig : (parseAddr64 (tailByteList s.bytes s.idx)).addr = specDigest64 := by
+    rw [hpSpec.2.2.1, hspec, addr64OfAddress_ofAddr64 addr64Ok_specDigest64]
+  have hEqSpec : addr64Eq (parseAddr64 (tailByteList s.bytes s.idx)).addr specDigest64 = true :=
+    (addr64Eq_iff _ _).mpr hSpecDig
   have hSpecIdx : s.idx ≤ s1.idx := by obtain ⟨rfl, _⟩ := hc1; dsimp only; exact Nat.le_add_right _ _
   have hBindIdx : s1.idx ≤ s2.idx := by obtain ⟨rfl, _⟩ := hc2; dsimp only; exact Nat.le_add_right _ _
   dsimp only [parseClaimContext]
@@ -5013,16 +5210,16 @@ private theorem claimKind_of_variant_10 {k : ClaimKind} (h : claimVariantOfKind 
   | _ => exact absurd h (by decide)
 
 /-- Backward refinement for `Binding` claims: any `ByteArray` decoding under `Ix.Claim.de`
-to `.binding (addressOfDigestWords specDigestWords) bound` parses identically through
-`parseClaimHeader` and `parseAddrWords` with `validator = 3` and EOF. -/
+to `.binding (addressOfAddr64 specDigest64) bound` parses identically through
+`parseClaimHeader` and `parseAddr64` with `validator = 3` and EOF. -/
 theorem claimDe_binding_refines_wire {bytes : ByteArray} {bound : Address}
-    (h : Claim.de bytes = .ok (.binding (addressOfDigestWords specDigestWords) bound)) :
+    (h : Claim.de bytes = .ok (.binding (addressOfAddr64 specDigest64) bound)) :
     let hdr := parseClaimHeader (byteListOfByteArray bytes)
-    let pSpec := parseAddrWords hdr.rest
-    let pBind := parseAddrWords pSpec.rest
+    let pSpec := parseAddr64 hdr.rest
+    let pBind := parseAddr64 pSpec.rest
     hdr.ok = true ∧ hdr.kind = .binding ∧ hdr.validator = 3 ∧
-      pSpec.ok = true ∧ digestWordsEq pSpec.addr specDigestWords = true ∧
-      pBind.ok = true ∧ addressOfDigestWords pBind.addr = bound ∧ pBind.rest = .nil := by
+      pSpec.ok = true ∧ addr64Eq pSpec.addr specDigest64 = true ∧
+      pBind.ok = true ∧ addressOfAddr64 pBind.addr = bound ∧ pBind.rest = .nil := by
   obtain ⟨tag, val, s1, s2, s3, hfl, htag, hsc, hpay, hs2b, hs3idx⟩ := runGetExact_claim_inv h
   have hv : tag.value = 10 := getPayload_variant_of_claim hpay
   cases tag with
@@ -5054,8 +5251,8 @@ theorem claimDe_binding_refines_wire {bytes : ByteArray} {bound : Address}
     obtain ⟨hce, rfl⟩ := Ixon.Verify.TagN.pure_ok_inv hp
     injection hce with hSpecEq hBindEq
     subst hSpecEq; subst hBindEq
-    have hpSpec := parseAddrWords_of_getAddr haSpec
-    have hpBind := parseAddrWords_of_getAddr haBind
+    have hpSpec := parseAddr64_of_getAddr haSpec
+    have hpBind := parseAddr64_of_getAddr haBind
     dsimp only at hpSpec hpBind
     obtain ⟨hc1, _, _⟩ := getAddr_ok_inv haSpec
     obtain ⟨hc2, _, _⟩ := getAddr_ok_inv haBind
@@ -5063,35 +5260,35 @@ theorem claimDe_binding_refines_wire {bytes : ByteArray} {bound : Address}
       obtain ⟨rfl, _⟩ := hc1; obtain ⟨rfl, _⟩ := hc2; exact hs2b
     have hEnd : tailByteList s3.bytes s3.idx = .nil := by
       rw [hs3b, hs3idx]; exact tailByteList_end bytes
-    have hSpecDig : (parseAddrWords (parseClaimHeader (byteListOfByteArray bytes)).rest).addr = specDigestWords := by
-      rw [hhdr.2.2.1, hpSpec.2.2.1, digestWordsOfAddress_ofDigestWords digestWordsOk_specDigestWords]
+    have hSpecDig : (parseAddr64 (parseClaimHeader (byteListOfByteArray bytes)).rest).addr = specDigest64 := by
+      rw [hhdr.2.2.1, hpSpec.2.2.1, addr64OfAddress_ofAddr64 addr64Ok_specDigest64]
     refine ⟨hhdr.1, hkind, hhdr.2.1, ?_, ?_, ?_, ?_, ?_⟩
     · rw [hhdr.2.2.1]; exact hpSpec.1
-    · exact (digestWordsEq_iff _ _).mpr hSpecDig
+    · exact (addr64Eq_iff _ _).mpr hSpecDig
     · rw [hhdr.2.2.1, hpSpec.2.1]; exact hpBind.1
     · rw [hhdr.2.2.1, hpSpec.2.1]; exact hpBind.2.2.2
     · rw [hhdr.2.2.1, hpSpec.2.1, hpBind.2.1]; exact hEnd
 
 /-- Backward refinement for `Check` claims: any `ByteArray` decoding under `Ix.Claim.de`
-to `.check ctx target asm` (with `ctx.spec = addressOfDigestWords specDigestWords`)
-parses identically through `parseClaimHeader`, `parseClaimContext`, `parseAddrWords`, and
-`parseOptAddrWords` with `validator ∈ {3, 4}` and EOF. -/
+to `.check ctx target asm` (with `ctx.spec = addressOfAddr64 specDigest64`)
+parses identically through `parseClaimHeader`, `parseClaimContext`, `parseAddr64`, and
+`parseOptAddr64` with `validator ∈ {3, 4}` and EOF. -/
 theorem claimDe_check_refines_wire {bytes : ByteArray} {ctx : ClaimContext}
     {target : Address} {asm : Option Address}
-    (hspec : ctx.spec = addressOfDigestWords specDigestWords)
+    (hspec : ctx.spec = addressOfAddr64 specDigest64)
     (h : Claim.de bytes = .ok (.check ctx target asm)) :
     let hdr := parseClaimHeader (byteListOfByteArray bytes)
     let pCtx := parseClaimContext hdr.rest
-    let pTarget := parseAddrWords pCtx.rest
-    let pAsm := parseOptAddrWords pTarget.rest
+    let pTarget := parseAddr64 pCtx.rest
+    let pAsm := parseOptAddr64 pTarget.rest
     hdr.ok = true ∧ hdr.kind = .check ∧
       hdr.validator = (if ctx.bindingAssumed then 4 else 3) ∧
       pCtx.ok = true ∧
-      addressOfDigestWords pCtx.bindingAddr = ctx.binding ∧
-      (if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none) = ctx.axioms ∧
-      pTarget.ok = true ∧ addressOfDigestWords pTarget.addr = target ∧
+      addressOfAddr64 pCtx.bindingAddr = ctx.binding ∧
+      (if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none) = ctx.axioms ∧
+      pTarget.ok = true ∧ addressOfAddr64 pTarget.addr = target ∧
       pAsm.ok = true ∧
-      (if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none) = asm ∧
+      (if pAsm.hasAddr then some (addressOfAddr64 pAsm.addr) else none) = asm ∧
       pAsm.rest = .nil := by
   obtain ⟨tag, val, s1, s2, s3, hfl, htag, hsc, hpay, hs2b, hs3idx⟩ := runGetExact_claim_inv h
   have hv : tag.value = 4 := getPayload_variant_of_claim hpay
@@ -5121,7 +5318,7 @@ theorem claimDe_check_refines_wire {bytes : ByteArray} {ctx : ClaimContext}
     obtain ⟨hce, rfl⟩ := Ixon.Verify.TagN.pure_ok_inv hp
     injection hce with hCtxEq hTgtEq hAsmEq
     subst hTgtEq; subst hAsmEq
-    have hctx0Spec : ctx0.spec = addressOfDigestWords specDigestWords := by
+    have hctx0Spec : ctx0.spec = addressOfAddr64 specDigest64 := by
       rw [← hCtxEq] at hspec; exact hspec
     have hvalEq : val.toNat = (if ctx.bindingAssumed then 4 else 3) := by
       rw [← hCtxEq]
@@ -5129,7 +5326,6 @@ theorem claimDe_check_refines_wire {bytes : ByteArray} {ctx : ClaimContext}
     obtain ⟨hcTgt, _, hleTgt⟩ := getAddr_ok_inv hTgt
     have hs2bBytes : s2b.bytes = s2a.bytes := by obtain ⟨rfl, _⟩ := hcTgt; rfl
     have hs2aLe : s2a.idx ≤ s2b.idx := by obtain ⟨rfl, _⟩ := hcTgt; dsimp only; exact Nat.le_add_right _ _
-    -- Propagate bytes equality through getContext, getAddr, getOptAddr
     have hctxBytes : s2a.bytes = bytes := by
       unfold Claim.getContext at hCtx
       obtain ⟨_, t1, g1, hCtx⟩ := Ixon.Verify.TagN.bind_ok_inv hCtx
@@ -5153,7 +5349,7 @@ theorem claimDe_check_refines_wire {bytes : ByteArray} {ctx : ClaimContext}
     obtain ⟨hAsmOk, hAsmRest, _, hAsmVal, _, hs3Bytes⟩ := getOptAddr_ok_inv hAsm hleAsm
     have hleCtx : s2a.idx ≤ s2.bytes.size := by rw [hs2b, ← hctxBytes]; omega
     obtain ⟨hCtxOk, hCtxRest, hBindEq, hAxEq, _, _⟩ := getContext_ok_inv hCtx hctx0Spec hleCtx
-    have hpTgt := parseAddrWords_of_getAddr hTgt
+    have hpTgt := parseAddr64_of_getAddr hTgt
     dsimp only at hpTgt
     have hEnd : tailByteList s3.bytes s3.idx = .nil := by
       rw [hs3Bytes, hs2bBytes, hctxBytes, hs3idx]; exact tailByteList_end bytes
@@ -5168,24 +5364,24 @@ theorem claimDe_check_refines_wire {bytes : ByteArray} {ctx : ClaimContext}
     · rw [hhdr.2.2.1, hCtxRest, hpTgt.2.1, hAsmRest]; exact hEnd
 
 /-- Backward refinement for `CheckEnv` claims with `ctx.literalClass = false` and
-`ctx.spec = addressOfDigestWords specDigestWords`. -/
+`ctx.spec = addressOfAddr64 specDigest64`. -/
 theorem claimDe_checkEnv_refines_wire {bytes : ByteArray} {ctx : ClaimContext}
     {root : Address} {asm : Option Address}
-    (hspec : ctx.spec = addressOfDigestWords specDigestWords)
+    (hspec : ctx.spec = addressOfAddr64 specDigest64)
     (hnoClass : ctx.literalClass = false)
     (h : Claim.de bytes = .ok (.checkEnv ctx root asm)) :
     let hdr := parseClaimHeader (byteListOfByteArray bytes)
     let pCtx := parseClaimContext hdr.rest
-    let pRoot := parseAddrWords pCtx.rest
-    let pAsm := parseOptAddrWords pRoot.rest
+    let pRoot := parseAddr64 pCtx.rest
+    let pAsm := parseOptAddr64 pRoot.rest
     hdr.ok = true ∧ hdr.kind = .checkEnv ∧
       hdr.validator = (if ctx.bindingAssumed then 4 else 3) ∧
       pCtx.ok = true ∧
-      addressOfDigestWords pCtx.bindingAddr = ctx.binding ∧
-      (if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none) = ctx.axioms ∧
-      pRoot.ok = true ∧ addressOfDigestWords pRoot.addr = root ∧
+      addressOfAddr64 pCtx.bindingAddr = ctx.binding ∧
+      (if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none) = ctx.axioms ∧
+      pRoot.ok = true ∧ addressOfAddr64 pRoot.addr = root ∧
       pAsm.ok = true ∧
-      (if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none) = asm ∧
+      (if pAsm.hasAddr then some (addressOfAddr64 pAsm.addr) else none) = asm ∧
       pAsm.rest = .nil := by
   obtain ⟨tag, val, s1, s2, s3, hfl, htag, hsc, hpay, hs2b, hs3idx⟩ := runGetExact_claim_inv h
   have hv : tag.value = 5 := getPayload_variant_of_claim hpay
@@ -5223,7 +5419,7 @@ theorem claimDe_checkEnv_refines_wire {bytes : ByteArray} {ctx : ClaimContext}
       · exact Or.inl rfl
       · exact Or.inr rfl
       · rw [← hCtxEq] at hnoClass; cases hnoClass
-    have hctx0Spec : ctx0.spec = addressOfDigestWords specDigestWords := by
+    have hctx0Spec : ctx0.spec = addressOfAddr64 specDigest64 := by
       rw [← hCtxEq] at hspec; exact hspec
     have hvalEq : val.toNat = (if ctx.bindingAssumed then 4 else 3) := by
       rw [← hCtxEq]
@@ -5254,7 +5450,7 @@ theorem claimDe_checkEnv_refines_wire {bytes : ByteArray} {ctx : ClaimContext}
     obtain ⟨hAsmOk, hAsmRest, _, hAsmVal, _, hs3Bytes⟩ := getOptAddr_ok_inv hAsm hleAsm
     have hleCtx : s2a.idx ≤ s2.bytes.size := by rw [hs2b, ← hctxBytes]; omega
     obtain ⟨hCtxOk, hCtxRest, hBindEq, hAxEq, _, _⟩ := getContext_ok_inv hCtx hctx0Spec hleCtx
-    have hpRoot := parseAddrWords_of_getAddr hRoot
+    have hpRoot := parseAddr64_of_getAddr hRoot
     dsimp only at hpRoot
     have hEnd : tailByteList s3.bytes s3.idx = .nil := by
       rw [hs3Bytes, hs2bBytes, hctxBytes, hs3idx]; exact tailByteList_end bytes
@@ -5271,21 +5467,21 @@ theorem claimDe_checkEnv_refines_wire {bytes : ByteArray} {ctx : ClaimContext}
 /-- Backward refinement for `Eval` claims (variant `3`, validator `3`). -/
 theorem claimDe_eval_refines_wire {bytes : ByteArray} {ctx : ClaimContext}
     {input output : Address} {asm : Option Address}
-    (hspec : ctx.spec = addressOfDigestWords specDigestWords)
+    (hspec : ctx.spec = addressOfAddr64 specDigest64)
     (h : Claim.de bytes = .ok (.eval ctx input output asm)) :
     let hdr := parseClaimHeader (byteListOfByteArray bytes)
     let pCtx := parseClaimContext hdr.rest
-    let pIn := parseAddrWords pCtx.rest
-    let pOut := parseAddrWords pIn.rest
-    let pAsm := parseOptAddrWords pOut.rest
+    let pIn := parseAddr64 pCtx.rest
+    let pOut := parseAddr64 pIn.rest
+    let pAsm := parseOptAddr64 pOut.rest
     hdr.ok = true ∧ hdr.kind = .eval ∧ hdr.validator = 3 ∧
       pCtx.ok = true ∧
-      addressOfDigestWords pCtx.bindingAddr = ctx.binding ∧
-      (if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none) = ctx.axioms ∧
-      pIn.ok = true ∧ addressOfDigestWords pIn.addr = input ∧
-      pOut.ok = true ∧ addressOfDigestWords pOut.addr = output ∧
+      addressOfAddr64 pCtx.bindingAddr = ctx.binding ∧
+      (if pCtx.hasAxioms then some (addressOfAddr64 pCtx.axiomsAddr) else none) = ctx.axioms ∧
+      pIn.ok = true ∧ addressOfAddr64 pIn.addr = input ∧
+      pOut.ok = true ∧ addressOfAddr64 pOut.addr = output ∧
       pAsm.ok = true ∧
-      (if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none) = asm ∧
+      (if pAsm.hasAddr then some (addressOfAddr64 pAsm.addr) else none) = asm ∧
       pAsm.rest = .nil := by
   obtain ⟨tag, val, s1, s2, s3, hfl, htag, hsc, hpay, hs2b, hs3idx⟩ := runGetExact_claim_inv h
   have hv : tag.value = 3 := getPayload_variant_of_claim hpay
@@ -5344,8 +5540,8 @@ theorem claimDe_eval_refines_wire {bytes : ByteArray} {ctx : ClaimContext}
     have hleCtx : s2a.idx ≤ s2.bytes.size := by
       rw [hs2b, ← hctxBytes, ← hs2bBytes]; omega
     obtain ⟨hCtxOk, hCtxRest, hBindEq, hAxEq, _, _⟩ := getContext_ok_inv hCtx hspec hleCtx
-    have hpIn := parseAddrWords_of_getAddr hIn
-    have hpOut := parseAddrWords_of_getAddr hOut
+    have hpIn := parseAddr64_of_getAddr hIn
+    have hpOut := parseAddr64_of_getAddr hOut
     dsimp only at hpIn hpOut
     have hEnd : tailByteList s3.bytes s3.idx = .nil := by
       rw [hs3Bytes, hs2cBytes, hs2bBytes, hctxBytes, hs3idx]; exact tailByteList_end bytes
@@ -5365,11 +5561,11 @@ theorem claimDe_eval_refines_wire {bytes : ByteArray} {ctx : ClaimContext}
 theorem claimDe_contains_refines_wire {bytes : ByteArray} {tree target : Address}
     (h : Claim.de bytes = .ok (.contains tree target)) :
     let hdr := parseClaimHeader (byteListOfByteArray bytes)
-    let pTree := parseAddrWords hdr.rest
-    let pTarget := parseAddrWords pTree.rest
+    let pTree := parseAddr64 hdr.rest
+    let pTarget := parseAddr64 pTree.rest
     hdr.ok = true ∧ hdr.kind = .contains ∧ hdr.validator = 0 ∧
-      pTree.ok = true ∧ addressOfDigestWords pTree.addr = tree ∧
-      pTarget.ok = true ∧ addressOfDigestWords pTarget.addr = target ∧
+      pTree.ok = true ∧ addressOfAddr64 pTree.addr = tree ∧
+      pTarget.ok = true ∧ addressOfAddr64 pTarget.addr = target ∧
       pTarget.rest = .nil := by
   obtain ⟨tag, val, s1, s2, s3, hfl, htag, hsc, hpay, hs2b, hs3idx⟩ := runGetExact_claim_inv h
   have hv : tag.value = 7 := getPayload_variant_of_claim hpay
@@ -5400,8 +5596,8 @@ theorem claimDe_contains_refines_wire {bytes : ByteArray} {tree target : Address
     obtain ⟨hce, rfl⟩ := Ixon.Verify.TagN.pure_ok_inv hp
     injection hce with hTreeEq hTgtEq
     subst hTreeEq; subst hTgtEq
-    have hpTree := parseAddrWords_of_getAddr haTree
-    have hpTgt := parseAddrWords_of_getAddr haTgt
+    have hpTree := parseAddr64_of_getAddr haTree
+    have hpTgt := parseAddr64_of_getAddr haTgt
     dsimp only at hpTree hpTgt
     obtain ⟨hc1, _, _⟩ := getAddr_ok_inv haTree
     obtain ⟨hc2, _, _⟩ := getAddr_ok_inv haTgt
@@ -5495,41 +5691,29 @@ def assumptionTreeLeaves : AssumptionTree → List Address
   | .padding => []
   | .node l r => assumptionTreeLeaves l ++ assumptionTreeLeaves r
 
-/-- Pure-`blake3PureWords` root digest computation structurally lifted to `Ix.AssumptionTree`. -/
-def atreeRootPure : AssumptionTree → DigestWords
-  | .leaf a => hashLeaf33Pure (digestWordsOfAddress a)
-  | .padding => zeroDigestWords
-  | .node l r => hashNode65Pure (atreeRootPure l) (atreeRootPure r)
+/-- Pure-`b2m16PureAddr64` root digest computation structurally lifted to `Ix.AssumptionTree`. -/
+def atreeRootPure : AssumptionTree → Addr64
+  | .leaf a => hashLeaf65Pure (addr64OfAddress a)
+  | .padding => zeroAddr64
+  | .node l r => hashNode129Pure (atreeRootPure l) (atreeRootPure r)
 
-/-- Pure-BLAKE3 `Address` root hash of an `Ix.AssumptionTree` (total pure twin of
-`Ix.AssumptionTree.root` using `_root_.Address.blake3Pure`). -/
+/-- Pure-`B2M16` `Address` root hash of an `Ix.AssumptionTree` (total pure twin of
+`Ix.AssumptionTree.root` using `_root_.Address.b2m16Pure`). -/
 def atreeRootPureAddr : AssumptionTree → Address
-  | .leaf a => _root_.Address.blake3Pure (⟨#[Ix.Merkle.LEAF_DOMAIN]⟩ ++ a.hash)
+  | .leaf a => _root_.Address.b2m16Pure (⟨#[Ix.Merkle.LEAF_DOMAIN]⟩ ++ a.hash)
   | .padding => Ix.Merkle.zeroAddress
   | .node l r =>
-    _root_.Address.blake3Pure
+    _root_.Address.b2m16Pure
       (⟨#[Ix.Merkle.NODE_DOMAIN]⟩ ++ (atreeRootPureAddr l).hash ++ (atreeRootPureAddr r).hash)
 
-private theorem digestWordsListToList_append_pure : ∀ xs ys : DigestWordsList,
-    digestWordsListToList (digestWordsListAppend xs ys) =
-      digestWordsListToList xs ++ digestWordsListToList ys
+private theorem addr64ListToList_append_pure : ∀ xs ys : Addr64List,
+    addr64ListToList (addr64ListAppend xs ys) =
+      addr64ListToList xs ++ addr64ListToList ys
   | .nil, _ => rfl
-  | .cons h t, ys => congrArg (h :: ·) (digestWordsListToList_append_pure t ys)
+  | .cons h t, ys => congrArg (h :: ·) (addr64ListToList_append_pure t ys)
 
-private theorem blake3PureWords_eq_digestWordsOfAddr (bs : ByteList) :
-    blake3PureWords bs =
-      digestWordsOfAddress (_root_.Address.blake3Pure (byteArrayOfByteList bs)) := by
-  rw [blake3PureWords_eq_ixcc]
-  rfl
-
-private theorem addressOfDigestWords_blake3PureWords (bs : ByteList) :
-    addressOfDigestWords (blake3PureWords bs) =
-      _root_.Address.blake3Pure (byteArrayOfByteList bs) := by
-  rw [blake3PureWords_eq_digestWordsOfAddr]
-  exact addressOfDigestWords_ofAddress (Blake3.Pure.hash (byteArrayOfByteList bs)).property
-
-private theorem addressOfDigestWords_zero :
-    addressOfDigestWords zeroDigestWords = Ix.Merkle.zeroAddress := by
+private theorem addressOfAddr64_zero :
+    addressOfAddr64 zeroAddr64 = Ix.Merkle.zeroAddress := by
   apply congrArg Address.mk
   apply ByteArray.ext
   decide
@@ -5541,41 +5725,41 @@ private theorem byteArrayOfByteList_cons_eq (b : Nat) (rest : ByteList) :
   rw [byteArrayOfByteList_append, byteArrayOfByteList_singleton]
   rfl
 
-/-- `atreeRootPure` agrees with `atreeRootPureAddr` under `addressOfDigestWords` on every
-`AssumptionTree` whose leaf addresses are 32 bytes. -/
-theorem addressOfDigestWords_atreeRootPure : ∀ (t : AssumptionTree),
-    (∀ a ∈ assumptionTreeLeaves t, a.hash.size = 32) →
-    addressOfDigestWords (atreeRootPure t) = atreeRootPureAddr t
+/-- `atreeRootPure` agrees with `atreeRootPureAddr` under `addressOfAddr64` on every
+`AssumptionTree` whose leaf addresses are 64 bytes. -/
+theorem addressOfAddr64_atreeRootPure : ∀ (t : AssumptionTree),
+    (∀ a ∈ assumptionTreeLeaves t, a.hash.size = 64) →
+    addressOfAddr64 (atreeRootPure t) = atreeRootPureAddr t
   | .leaf a, hsz => by
-    have ha : a.hash.size = 32 := hsz a (List.Mem.head _)
-    unfold atreeRootPure hashLeaf33Pure atreeRootPureAddr
-    rw [addressOfDigestWords_blake3PureWords, byteArrayOfByteList_cons_eq]
-    have hdig : byteArrayOfByteList (digestWordsToByteList (digestWordsOfAddress a)) = a.hash := by
-      change (addressOfDigestWords (digestWordsOfAddress a)).hash = a.hash
-      rw [addressOfDigestWords_ofAddress ha]
+    have ha : a.hash.size = 64 := hsz a (List.Mem.head _)
+    unfold atreeRootPure hashLeaf65Pure atreeRootPureAddr
+    rw [addressOfAddr64_b2m16PureAddr64, byteArrayOfByteList_cons_eq]
+    have hdig : byteArrayOfByteList (addr64ToByteList (addr64OfAddress a)) = a.hash := by
+      change (addressOfAddr64 (addr64OfAddress a)).hash = a.hash
+      rw [addressOfAddr64_ofAddress ha]
     rw [hdig]
     rfl
-  | .padding, _ => addressOfDigestWords_zero
+  | .padding, _ => addressOfAddr64_zero
   | .node l r, hsz => by
-    have hL : addressOfDigestWords (atreeRootPure l) = atreeRootPureAddr l :=
-      addressOfDigestWords_atreeRootPure l fun a ha =>
+    have hL : addressOfAddr64 (atreeRootPure l) = atreeRootPureAddr l :=
+      addressOfAddr64_atreeRootPure l fun a ha =>
         hsz a (List.mem_append.mpr (Or.inl ha))
-    have hR : addressOfDigestWords (atreeRootPure r) = atreeRootPureAddr r :=
-      addressOfDigestWords_atreeRootPure r fun a ha =>
+    have hR : addressOfAddr64 (atreeRootPure r) = atreeRootPureAddr r :=
+      addressOfAddr64_atreeRootPure r fun a ha =>
         hsz a (List.mem_append.mpr (Or.inr ha))
-    unfold atreeRootPure hashNode65Pure atreeRootPureAddr
-    rw [addressOfDigestWords_blake3PureWords, byteArrayOfByteList_cons_eq]
-    have happ : prependDigestWords (atreeRootPure l) (digestWordsToByteList (atreeRootPure r)) =
-        byteListAppend (digestWordsToByteList (atreeRootPure l))
-          (digestWordsToByteList (atreeRootPure r)) := rfl
+    unfold atreeRootPure hashNode129Pure atreeRootPureAddr
+    rw [addressOfAddr64_b2m16PureAddr64, byteArrayOfByteList_cons_eq]
+    have happ : prependAddr64 (atreeRootPure l) (addr64ToByteList (atreeRootPure r)) =
+        byteListAppend (addr64ToByteList (atreeRootPure l))
+          (addr64ToByteList (atreeRootPure r)) := rfl
     rw [happ, byteArrayOfByteList_append]
-    have hLs : byteArrayOfByteList (digestWordsToByteList (atreeRootPure l)) =
+    have hLs : byteArrayOfByteList (addr64ToByteList (atreeRootPure l)) =
         (atreeRootPureAddr l).hash := by
-      change (addressOfDigestWords (atreeRootPure l)).hash = _
+      change (addressOfAddr64 (atreeRootPure l)).hash = _
       rw [hL]
-    have hRs : byteArrayOfByteList (digestWordsToByteList (atreeRootPure r)) =
+    have hRs : byteArrayOfByteList (addr64ToByteList (atreeRootPure r)) =
         (atreeRootPureAddr r).hash := by
-      change (addressOfDigestWords (atreeRootPure r)).hash = _
+      change (addressOfAddr64 (atreeRootPure r)).hash = _
       rw [hR]
     rw [hLs, hRs]
     have hassoc : (⟨#[UInt8.ofNat 1]⟩ : ByteArray) ++ ((atreeRootPureAddr l).hash ++ (atreeRootPureAddr r).hash) =
@@ -5587,7 +5771,7 @@ theorem addressOfDigestWords_atreeRootPure : ∀ (t : AssumptionTree),
 
 /-- Any byte stream accepted by the shipped `IxCCAiur.IxVM.parseATreeBodyPure` decodes identically
 under `Ix.AssumptionTree.getBody depth` for every `depth ≥ assumptionTreeDepth t`, preserving
-both the in-order leaf list and the pure-BLAKE3 Merkle root (`atreeRootPure` / `atreeRootPureAddr`),
+both the in-order leaf list and the pure-`B2M16` Merkle root (`atreeRootPure` / `atreeRootPureAddr`),
 with exact consumed-length depth bound `assumptionTreeDepth t + byteListLen res.rest < byteListLen s`. -/
 theorem parseATreeBodyPure_refines_getBody : ∀ (fuel : Nat) {s : ByteList}
     {res : ParseATreeWords},
@@ -5595,10 +5779,10 @@ theorem parseATreeBodyPure_refines_getBody : ∀ (fuel : Nat) {s : ByteList}
     ∃ t : AssumptionTree,
       assumptionTreeDepth t < fuel ∧
       assumptionTreeDepth t + byteListLen res.rest < byteListLen s ∧
-      (digestWordsListToList res.leaves).map addressOfDigestWords = assumptionTreeLeaves t ∧
-      (∀ d ∈ digestWordsListToList res.leaves, DigestWordsOk d) ∧
+      (addr64ListToList res.leaves).map addressOfAddr64 = assumptionTreeLeaves t ∧
+      (∀ d ∈ addr64ListToList res.leaves, Addr64Ok d) ∧
       res.rootHash = atreeRootPure t ∧
-      addressOfDigestWords res.rootHash = atreeRootPureAddr t ∧
+      addressOfAddr64 res.rootHash = atreeRootPureAddr t ∧
       ByteListOk res.rest ∧
       ∀ depth, assumptionTreeDepth t ≤ depth →
         PrefixReadsN (AssumptionTree.getBody depth) 1 s res.rest t
@@ -5614,31 +5798,31 @@ theorem parseATreeBodyPure_refines_getBody : ∀ (fuel : Nat) {s : ByteList}
       | true =>
         simp only [h0] at h
         have htag : tag = 0 := Nat.eq_of_beq_eq_true h0; subst htag
-        generalize hpADef : parseAddrWords rest = pA at h
+        generalize hpADef : parseAddr64 rest = pA at h
         cases hpAOk : pA.ok with
         | false => simp only [hpAOk] at h; subst h; cases ht
         | true =>
           simp only [hpAOk] at h; subst h
-          obtain ⟨hdA, hARest, hRestEq, _, hDigLen, hrA⟩ := parseAddrWords_reads hok.2 hpADef hpAOk
-          have hLen : byteListLen (.cons 0 rest) = 33 + byteListLen pA.rest := by
-            have hsp : rest = byteListAppend (digestWordsToByteList pA.addr) pA.rest := hRestEq
+          obtain ⟨hdA, hARest, hRestEq, _, hDigLen, hrA⟩ := parseAddr64_reads hok.2 hpADef hpAOk
+          have hLen : byteListLen (.cons 0 rest) = 65 + byteListLen pA.rest := by
+            have hsp : rest = byteListAppend (addr64ToByteList pA.addr) pA.rest := hRestEq
             simp only [byteListLen, hsp, byteListLen_append, hDigLen]
             omega
-          have hRootEq : hashLeaf33Pure pA.addr = atreeRootPure (.leaf (addressOfDigestWords pA.addr)) := by
-            simp only [atreeRootPure, digestWordsOfAddress_ofDigestWords hdA]
-          have hRootAddr : addressOfDigestWords (hashLeaf33Pure pA.addr) =
-              atreeRootPureAddr (.leaf (addressOfDigestWords pA.addr)) := by
+          have hRootEq : hashLeaf65Pure pA.addr = atreeRootPure (.leaf (addressOfAddr64 pA.addr)) := by
+            simp only [atreeRootPure, addr64OfAddress_ofAddr64 hdA]
+          have hRootAddr : addressOfAddr64 (hashLeaf65Pure pA.addr) =
+              atreeRootPureAddr (.leaf (addressOfAddr64 pA.addr)) := by
             rw [hRootEq]
-            apply addressOfDigestWords_atreeRootPure
+            apply addressOfAddr64_atreeRootPure
             intro a ha
             simp only [assumptionTreeLeaves, List.mem_singleton] at ha
             rw [ha]
-            exact addressOfDigestWords_size pA.addr
-          refine ⟨.leaf (addressOfDigestWords pA.addr), Nat.zero_lt_succ _, ?_, rfl, ?_,
+            exact addressOfAddr64_size pA.addr
+          refine ⟨.leaf (addressOfAddr64 pA.addr), Nat.zero_lt_succ _, ?_, rfl, ?_,
             hRootEq, hRootAddr, hARest, ?_⟩
           · dsimp only [assumptionTreeDepth]; omega
           · intro d hd
-            simp only [digestWordsListToList, List.mem_singleton] at hd
+            simp only [addr64ListToList, List.mem_singleton] at hd
             exact hd ▸ hdA
           · intro depth _
             have htagR : PrefixReadsN Ixon.getU8 1 (.cons 0 rest) rest (0 : UInt8) :=
@@ -5663,7 +5847,7 @@ theorem parseATreeBodyPure_refines_getBody : ∀ (fuel : Nat) {s : ByteList}
           simp only [h1] at h; subst h
           have htag : tag = 1 := Nat.eq_of_beq_eq_true h1; subst htag
           refine ⟨.padding, Nat.zero_lt_succ _, ?_, rfl, (fun _ hd => nomatch hd), rfl,
-            addressOfDigestWords_zero, hok.2, ?_⟩
+            addressOfAddr64_zero, hok.2, ?_⟩
           · simp only [assumptionTreeDepth, byteListLen]; omega
           · intro depth _
             have htagR : PrefixReadsN Ixon.getU8 1 (.cons 1 rest) rest (1 : UInt8) :=
@@ -5704,25 +5888,25 @@ theorem parseATreeBodyPure_refines_getBody : ∀ (fuel : Nat) {s : ByteList}
                   parseATreeBodyPure_refines_getBody fuel hok.2 hpLDef hpLOk
                 obtain ⟨tR, hdR, hlenR, hlR, hokR, hrtR, _, hRRest, hrR⟩ :=
                   parseATreeBodyPure_refines_getBody fuel hLRest hpRDef hpROk
-                have hRootEq : hashNode65Pure pL.rootHash pR.rootHash = atreeRootPure (.node tL tR) := by
+                have hRootEq : hashNode129Pure pL.rootHash pR.rootHash = atreeRootPure (.node tL tR) := by
                   simp only [atreeRootPure, hrtL, hrtR]
-                have hLeavesEq : (digestWordsListToList (digestWordsListAppend pL.leaves pR.leaves)).map
-                    addressOfDigestWords = assumptionTreeLeaves (.node tL tR) := by
-                  simp only [digestWordsListToList_append_pure, List.map_append, hlL, hlR,
+                have hLeavesEq : (addr64ListToList (addr64ListAppend pL.leaves pR.leaves)).map
+                    addressOfAddr64 = assumptionTreeLeaves (.node tL tR) := by
+                  simp only [addr64ListToList_append_pure, List.map_append, hlL, hlR,
                     assumptionTreeLeaves]
-                have hRootAddr : addressOfDigestWords (hashNode65Pure pL.rootHash pR.rootHash) =
+                have hRootAddr : addressOfAddr64 (hashNode129Pure pL.rootHash pR.rootHash) =
                     atreeRootPureAddr (.node tL tR) := by
                   rw [hRootEq]
-                  apply addressOfDigestWords_atreeRootPure
+                  apply addressOfAddr64_atreeRootPure
                   intro a ha
                   rw [← hLeavesEq] at ha
                   obtain ⟨d, _, rfl⟩ := List.mem_map.mp ha
-                  exact addressOfDigestWords_size d
+                  exact addressOfAddr64_size d
                 refine ⟨.node tL tR, ?_, ?_, hLeavesEq, ?_, hRootEq, hRootAddr, hRRest, ?_⟩
                 · simp only [assumptionTreeDepth]; omega
                 · simp only [assumptionTreeDepth, byteListLen]; omega
                 · intro d hd
-                  rw [digestWordsListToList_append_pure, List.mem_append] at hd
+                  rw [addr64ListToList_append_pure, List.mem_append] at hd
                   rcases hd with hdl | hdr
                   · exact hokL d hdl
                   · exact hokR d hdr
@@ -5776,9 +5960,9 @@ theorem parseATreePure_refines_assumptionTreeDe {fuel : Nat} {body : ByteList}
     (hEnd : res.rest = .nil) (hFuel : fuel ≤ AssumptionTree.maxDepth + 1) :
     ∃ t : AssumptionTree,
       AssumptionTree.de (byteArrayOfByteList (.cons 226 body)) = .ok t ∧
-      (digestWordsListToList res.leaves).map addressOfDigestWords = assumptionTreeLeaves t ∧
+      (addr64ListToList res.leaves).map addressOfAddr64 = assumptionTreeLeaves t ∧
       res.rootHash = atreeRootPure t ∧
-      addressOfDigestWords res.rootHash = atreeRootPureAddr t := by
+      addressOfAddr64 res.rootHash = atreeRootPureAddr t := by
   obtain ⟨t, hdepth, _, hleaves, _, hroot, hrootAddr, _, hrBody⟩ :=
     parseATreeBodyPure_refines_getBody fuel hok h ht
   have hrMax := hrBody AssumptionTree.maxDepth (by omega)
@@ -5794,9 +5978,9 @@ theorem parseATreePure_refines_assumptionTreeDe_of_len {fuel : Nat} {body : Byte
     (hEnd : res.rest = .nil) (hLen : byteListLen body ≤ AssumptionTree.maxDepth + 1) :
     ∃ t : AssumptionTree,
       AssumptionTree.de (byteArrayOfByteList (.cons 226 body)) = .ok t ∧
-      (digestWordsListToList res.leaves).map addressOfDigestWords = assumptionTreeLeaves t ∧
+      (addr64ListToList res.leaves).map addressOfAddr64 = assumptionTreeLeaves t ∧
       res.rootHash = atreeRootPure t ∧
-      addressOfDigestWords res.rootHash = atreeRootPureAddr t := by
+      addressOfAddr64 res.rootHash = atreeRootPureAddr t := by
   obtain ⟨t, _, hlenT, hleaves, _, hroot, hrootAddr, _, hrBody⟩ :=
     parseATreeBodyPure_refines_getBody fuel hok h ht
   rw [hEnd] at hlenT
@@ -5809,7 +5993,7 @@ theorem parseATreePure_refines_assumptionTreeDe_of_len {fuel : Nat} {body : Byte
 that buffer is `0xE2`-framed and decodes under `Ix.AssumptionTree.getBody depth` (and under
 `Ix.AssumptionTree.de` whenever its byte length is at most `AssumptionTree.maxDepth + 2`),
 matching both the in-order leaf list and the Merkle root hash. -/
-theorem loadAssumptionTreeStore_refines_assumptionTreeDe {s : Store} {rootAddr : DigestWords}
+theorem loadAssumptionTreeStore_refines_assumptionTreeDe {s : Store} {rootAddr : Addr64}
     {res : ParseATreeLoad}
     (hLoad : loadAssumptionTreeStore s rootAddr = res) (hOk : res.ok = true)
     (hBytesOk : ∀ raw, s.readTree rootAddr = some raw → ByteListOk raw) :
@@ -5817,9 +6001,9 @@ theorem loadAssumptionTreeStore_refines_assumptionTreeDe {s : Store} {rootAddr :
       s.readTree rootAddr = some rawBytes ∧
       rawBytes = .cons 226 body ∧
       assumptionTreeDepth t < byteListLen body ∧
-      (digestWordsListToList res.leaves).map addressOfDigestWords = assumptionTreeLeaves t ∧
+      (addr64ListToList res.leaves).map addressOfAddr64 = assumptionTreeLeaves t ∧
       atreeRootPure t = rootAddr ∧
-      addressOfDigestWords rootAddr = atreeRootPureAddr t ∧
+      addressOfAddr64 rootAddr = atreeRootPureAddr t ∧
       (∀ depth, assumptionTreeDepth t ≤ depth →
         PrefixReadsN (AssumptionTree.getBody depth) 1 body .nil t) ∧
       (byteListLen rawBytes ≤ AssumptionTree.maxDepth + 2 →
@@ -5848,12 +6032,12 @@ theorem loadAssumptionTreeStore_refines_assumptionTreeDe {s : Store} {rootAddr :
           | cons _ _ => rw [hpRest] at hLoad; subst hLoad; cases hOk
           | nil =>
             rw [hpRest] at hLoad
-            cases hEq : digestWordsEq p.rootHash rootAddr with
+            cases hEq : addr64Eq p.rootHash rootAddr with
             | false => rw [hEq] at hLoad; subst hLoad; cases hOk
             | true =>
               rw [hEq] at hLoad
               subst hLoad
-              have hRootMatch : p.rootHash = rootAddr := (digestWordsEq_iff _ _).mp hEq
+              have hRootMatch : p.rootHash = rootAddr := (addr64Eq_iff _ _).mp hEq
               have hRawOk : ByteListOk (.cons 226 body) := hBytesOk (.cons 226 body) hrt
               obtain ⟨t, _, hlenT, hleaves, _, hroot, hrootAddr, _, hrBody⟩ :=
                 parseATreeBodyPure_refines_getBody wireParseFuel hRawOk.2 hpDef hpOk
@@ -5866,9 +6050,9 @@ theorem loadAssumptionTreeStore_refines_assumptionTreeDe {s : Store} {rootAddr :
                 simp only [byteListLen] at hRawLen; omega
               exact assumptionTreeDe_of_bodyReads (hrBody AssumptionTree.maxDepth (by omega))
 
-/-- info: 'IxCCAiur.IxVM.WireLift.addressOfDigestWords_atreeRootPure' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.WireLift.addressOfAddr64_atreeRootPure' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms addressOfDigestWords_atreeRootPure
+#print axioms addressOfAddr64_atreeRootPure
 
 /-- info: 'IxCCAiur.IxVM.WireLift.parseATreeBodyPure_refines_getBody' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

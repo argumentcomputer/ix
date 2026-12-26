@@ -599,26 +599,26 @@ topologically onto the accumulated environment `X` yielding `X'`:
 - or as a compositional shard (`runInterleavedWith` + `seedsStored = true`) whose interleaved
   assumed/owned steps satisfy `StepsTopoCovered` (assumed batches covered by `X`, owned
   declarations fresh or coherently idempotent in `X`). -/
-inductive ShardTopoStep (rt : WRoleTable) (st : LoadedEnv) (seeds : List DigestWords)
+inductive ShardTopoStep (rt : WRoleTable) (st : LoadedEnv) (seeds : List Addr64)
     (res : FinalEnv .anon × Env .anon) (X X' : Env .anon) : Prop where
   | selfContained (ds : List (Declaration .anon)) (ev : Evidences .anon) (preOk : Bool)
-      (hbuild : buildDeclsFromLoaded rt blake3PureWords st = some (ds, ev, preOk))
+      (hbuild : buildDeclsFromLoaded rt b2m16PureAddr64 st = some (ds, ev, preOk))
       (hrun : runCertifiedKernelTrie preOk ev ds = some res)
-      (hseeds : seedsStored rt blake3PureWords st res.1.trie seeds = true)
+      (hseeds : seedsStored rt b2m16PureAddr64 st res.1.trie seeds = true)
       (htopo : ∀ planned, planDeclsFinalFrom preOk KeyTrie.empty Env.empty ds = some planned →
         DeclsTopoCovered claimKernelFuel preOk ev
           (mkFinalEnv (mkFinalTrie planned) 0) 0 Env.empty X ds X') :
       ShardTopoStep rt st seeds res X X'
   | compositional (allowNativePrims : Bool)
-      (hrun : runInterleavedWith allowNativePrims rt blake3PureWords st = some res)
-      (hseeds : seedsStored rt blake3PureWords st res.1.trie seeds = true)
+      (hrun : runInterleavedWith allowNativePrims rt b2m16PureAddr64 st = some res)
+      (hseeds : seedsStored rt b2m16PureAddr64 st res.1.trie seeds = true)
       (htopo : ∀ planned steps,
-        planInterleavedLoop rt blake3PureWords st
-          (resolveEvEntries rt blake3PureWords st rt.evidence).2 .empty
+        planInterleavedLoop rt b2m16PureAddr64 st
+          (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).2 .empty
           { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
             natOps := true, natAssumed := allowNativePrims } [] st.order =
           some (planned, steps) →
-        StepsTopoCovered (resolveEvEntries rt blake3PureWords st rt.evidence).1
+        StepsTopoCovered (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).1
           (mkFinalEnvWithPrim (shardPrimEnable allowNativePrims planned steps)
             (mkFinalTrie planned) 0)
           0 Env.empty X steps X') :
@@ -629,7 +629,7 @@ transforms any `ShardTopoStep rt st seeds res X X'` on a store-invariant accumul
 `StoreInv X` into a concrete `ShardGluesFrom rt st seeds res X X'`, together with `EnvExt X X'`,
 `StoreInv X'`, and `EnvExtCoherent res.2 X'`. -/
 theorem shardGluesFrom_of_topoStep (V : Type w) [SetTheory V]
-    {rt : WRoleTable} {st : LoadedEnv} {seeds : List DigestWords}
+    {rt : WRoleTable} {st : LoadedEnv} {seeds : List Addr64}
     {res : FinalEnv .anon × Env .anon} {X X' : Env .anon}
     (hM : EnvModelTU V .verified X) (hnpf : NoProjFnNames X)
     (hStep : ShardTopoStep rt st seeds res X X') :
@@ -686,20 +686,20 @@ theorem shardGluesFrom_of_topoStep (V : Type w) [SetTheory V]
           · simp only [hlim] at hchk; exact nomatch hchk
   | compositional allowNativePrims hrun hseeds htopo =>
     have hCompCore : ∀ (p : PrimEnable) (planned : List (ConstantInfo .anon)) (steps : List InterleavedStep),
-        (match execInterleavedFinalLoop (resolveEvEntries rt blake3PureWords st rt.evidence).1
+        (match execInterleavedFinalLoop (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).1
             (mkFinalEnvWithPrim p (mkFinalTrie planned) 0, 0, Env.empty) steps with
          | none => none
          | some (ctx', limit', env') =>
            match Nat.beq limit' planned.length with
            | true => some (ctx', env')
            | false => none) = some res →
-        StepsTopoCovered (resolveEvEntries rt blake3PureWords st rt.evidence).1
+        StepsTopoCovered (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).1
           (mkFinalEnvWithPrim p (mkFinalTrie planned) 0) 0 Env.empty X steps X' →
-        InterleavedStepsGlue (resolveEvEntries rt blake3PureWords st rt.evidence).1
+        InterleavedStepsGlue (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).1
           (mkFinalEnvWithPrim p (mkFinalTrie planned) 0) 0 Env.empty X steps X' ∧
         EnvExt X X' ∧ EnvModelTU V .verified X' ∧ NoProjFnNames X' ∧ EnvExtCoherent res.2 X' := by
       intro p planned steps hrun' htp
-      cases hexec : execInterleavedFinalLoop (resolveEvEntries rt blake3PureWords st rt.evidence).1
+      cases hexec : execInterleavedFinalLoop (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).1
           (mkFinalEnvWithPrim p (mkFinalTrie planned) 0, 0, Env.empty) steps with
       | none => rw [hexec] at hrun'; exact nomatch hrun'
       | some st1 =>
@@ -723,8 +723,8 @@ theorem shardGluesFrom_of_topoStep (V : Type w) [SetTheory V]
     cases allowNativePrims with
     | false =>
       have hrun0 := hrun; unfold runInterleavedWith at hrun0; dsimp only at hrun0
-      cases hplan : planInterleavedLoop rt blake3PureWords st
-          (resolveEvEntries rt blake3PureWords st rt.evidence).2 .empty
+      cases hplan : planInterleavedLoop rt b2m16PureAddr64 st
+          (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).2 .empty
           { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
             natOps := true, natAssumed := false } [] st.order with
       | none => rw [hplan] at hrun0; exact nomatch hrun0
@@ -734,8 +734,8 @@ theorem shardGluesFrom_of_topoStep (V : Type w) [SetTheory V]
         exact ⟨.compositional false planned steps hplan hrun hseeds hGlue, hXX', hM', hnpf', hx'⟩
     | true =>
       have hrun0 := hrun; unfold runInterleavedWith at hrun0; dsimp only at hrun0
-      cases hplan : planInterleavedLoop rt blake3PureWords st
-          (resolveEvEntries rt blake3PureWords st rt.evidence).2 .empty
+      cases hplan : planInterleavedLoop rt b2m16PureAddr64 st
+          (resolveEvEntries rt b2m16PureAddr64 st rt.evidence).2 .empty
           { trie := KeyTrie.empty, env := Env.empty, revPlanned := [],
             natOps := true, natAssumed := true } [] st.order with
       | none => rw [hplan] at hrun0; exact nomatch hrun0
@@ -753,19 +753,19 @@ inductively witnesses a finite topologically ordered dependency-closed execution
 shard `i` glues cleanly onto `X_i` (covering all assumed dependencies from `X₀` plus shards
 `0 .. i-1`) via `ShardTopoStep`. Completely universe-free! -/
 inductive TopoExecDAG (rtB : WRoleTable) :
-    Env .anon → List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon)) →
+    Env .anon → List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon)) →
     Env .anon → Prop where
   | nil (X : Env .anon) : TopoExecDAG rtB X [] X
   | cons {X X1 Xfin : Env .anon}
-      {st : LoadedEnv} {seeds : List DigestWords} {res : FinalEnv .anon × Env .anon}
-      {rest : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+      {st : LoadedEnv} {seeds : List Addr64} {res : FinalEnv .anon × Env .anon}
+      {rest : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
       (hstep : ShardTopoStep rtB st seeds res X X1)
       (hrest : TopoExecDAG rtB X1 rest Xfin) :
       TopoExecDAG rtB X ((st, seeds, res) :: rest) Xfin
 
 /-- Concatenation of two adjacent topological shard DAGs (`execs₁ ++ execs₂`). -/
 theorem TopoExecDAG.trans {rtB : WRoleTable} {X0 X1 X2 : Env .anon}
-    {execs1 execs2 : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {execs1 execs2 : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
     (h1 : TopoExecDAG rtB X0 execs1 X1) (h2 : TopoExecDAG rtB X1 execs2 X2) :
     TopoExecDAG rtB X0 (execs1 ++ execs2) X2 := by
   induction h1 with
@@ -774,8 +774,8 @@ theorem TopoExecDAG.trans {rtB : WRoleTable} {X0 X1 X2 : Env .anon}
 
 /-- Append a single topologically covered shard at the tail of an existing `TopoExecDAG`. -/
 theorem TopoExecDAG.snoc {rtB : WRoleTable} {X0 X1 X2 : Env .anon}
-    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
-    {st : LoadedEnv} {seeds : List DigestWords} {res : FinalEnv .anon × Env .anon}
+    {execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
+    {st : LoadedEnv} {seeds : List Addr64} {res : FinalEnv .anon × Env .anon}
     (hpref : TopoExecDAG rtB X0 execs X1)
     (hlast : ShardTopoStep rtB st seeds res X1 X2) :
     TopoExecDAG rtB X0 (execs ++ [(st, seeds, res)]) X2 :=
@@ -786,7 +786,7 @@ builds `TopoExecDAG rtB X₀ execs (accEnv ⟨execs.length, _⟩)` for ANY finit
 `n = execs.length` from a sequence of accumulated environments `accEnv : Fin (n + 1) → Env .anon`
 starting at `accEnv 0 = X₀` with a per-index `ShardTopoStep` from `accEnv i` to `accEnv (i + 1)`. -/
 theorem TopoExecDAG.of_indexed {rtB : WRoleTable} {X₀ : Env .anon}
-    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
     (accEnv : Fin (execs.length + 1) → Env .anon)
     (h0 : accEnv ⟨0, Nat.zero_lt_succ _⟩ = X₀)
     (hstep : ∀ i : Fin execs.length,
@@ -810,7 +810,7 @@ theorem TopoExecDAG.of_indexed {rtB : WRoleTable} {X₀ : Env .anon}
 
 /-- Concatenation of two adjacent `ShardExecChain` derivations. -/
 theorem shardExecChain_trans {rtB : WRoleTable} {X0 X1 X2 : Env .anon}
-    {execs1 execs2 : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {execs1 execs2 : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
     (h1 : ShardExecChain rtB X0 execs1 X1) (h2 : ShardExecChain rtB X1 execs2 X2) :
     ShardExecChain rtB X0 (execs1 ++ execs2) X2 := by
   induction h1 with
@@ -830,7 +830,7 @@ Generalizes `PartitionGlue.partitionGluesChain_inhabited_two_shard` from hardcod
 arbitrary finite `n : Nat` (completely universe-free). -/
 theorem shardExecChain_of_topoOrdered (V : Type w) [SetTheory V]
     {rtB : WRoleTable} {X₀ Xfin : Env .anon}
-    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
     (hM0 : EnvModelTU V .verified X₀) (hnpf0 : NoProjFnNames X₀)
     (hTopo : TopoExecDAG rtB X₀ execs Xfin) :
     ShardExecChain rtB X₀ execs Xfin ∧
@@ -858,7 +858,7 @@ composes `shardExecChain_of_topoOrdered` with `PartitionGlue.shardExecChain_soun
 `EnvExtCoherent`, per-shard `SeedStoredInEnv`, and per-shard `ShardDeclKeptIn`. -/
 theorem shardExecChain_sound_of_topoOrdered (V : Type w) [SetTheory V]
     {rtB : WRoleTable} {X₀ Xfin : Env .anon}
-    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
     (hM0 : EnvModelTU V .verified X₀) (hnpf0 : NoProjFnNames X₀)
     (hTopo : TopoExecDAG rtB X₀ execs Xfin) :
     ShardExecChain rtB X₀ execs Xfin ∧
@@ -867,7 +867,7 @@ theorem shardExecChain_sound_of_topoOrdered (V : Type w) [SetTheory V]
     PartitionScheduleFrom execs.length X₀ (fun j => (execs[j.1]'j.2).2.2.2) Xfin ∧
     (∀ j : Fin execs.length, EnvExtCoherent (execs[j.1]'j.2).2.2.2 Xfin) ∧
     (∀ j : Fin execs.length, ∀ a ∈ (execs[j.1]'j.2).2.1,
-      SeedStoredInEnv rtB blake3PureWords (execs[j.1]'j.2).1 Xfin a) ∧
+      SeedStoredInEnv rtB b2m16PureAddr64 (execs[j.1]'j.2).1 Xfin a) ∧
     (∀ j : Fin execs.length, ShardDeclKeptIn rtB (execs[j.1]'j.2).1 Xfin) := by
   have hChain : ShardExecChain rtB X₀ execs Xfin :=
     (shardExecChain_of_topoOrdered V hM0 hnpf0 hTopo).1
@@ -883,7 +883,7 @@ starting from the verified binding environment `resB.2`. -/
 def TopoShardOrderedCore (pB : VerifyParams) (b : Address) (shards : List ShardLeafInput) : Prop :=
   ∀ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
     (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
-    (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))),
+    (execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))),
     BindingLeafWitness pB b rtB stB dsB evB preB resB →
     List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs →
     ∃ X_fin, TopoExecDAG rtB resB.2 execs X_fin
@@ -898,7 +898,7 @@ def TopoShardOrdered (_V : Type w) [_inst : SetTheory _V]
 
 private theorem forall₂_shardPreparedAt_unique {rtB : WRoleTable} {b : Address}
     {shards : List ShardLeafInput}
-    {execs1 execs2 : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {execs1 execs2 : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
     (h1 : List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs1)
     (h2 : List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs2) :
     execs1 = execs2 := by
@@ -931,7 +931,7 @@ theorem topoShardOrdered_of_witness (V : Type w) [SetTheory V]
     {pB : VerifyParams} {b : Address} {shards : List ShardLeafInput}
     {rtB : WRoleTable} {stB : LoadedEnv} {dsB : List (Declaration .anon)}
     {evB : Evidences .anon} {preB : Bool} {resB : FinalEnv .anon × Env .anon}
-    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
     {X_fin : Env .anon}
     (hBindW : BindingLeafWitness pB b rtB stB dsB evB preB resB)
     (hF2 : List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs)
@@ -951,7 +951,7 @@ theorem topoShardOrdered_of_indexed (V : Type w) [SetTheory V]
     {pB : VerifyParams} {b : Address} {shards : List ShardLeafInput}
     {rtB : WRoleTable} {stB : LoadedEnv} {dsB : List (Declaration .anon)}
     {evB : Evidences .anon} {preB : Bool} {resB : FinalEnv .anon × Env .anon}
-    {execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))}
+    {execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))}
     (hBindW : BindingLeafWitness pB b rtB stB dsB evB preB resB)
     (hF2 : List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs)
     (accEnv : Fin (execs.length + 1) → Env .anon)
@@ -1003,8 +1003,8 @@ private theorem witness_shard1_facts :
     let res1 : FinalEnv .anon × Env .anon := (refreshFinalEnvCaps ctx0 1, ⟨[witnessCi1]⟩)
     checkDeclTrieFinal claimKernelFuel true [] (ctx0, 0, Env.empty) witnessDecl1 =
       .ok (refreshFinalEnvCaps ctx0 1, 1, ⟨[witnessCi1]⟩) ∧
-    runInterleavedWith false default blake3PureWords witnessStDefn = some res1 ∧
-    seedsStored default blake3PureWords witnessStDefn res1.1.trie [witnessAddr1] = true := by
+    runInterleavedWith false default b2m16PureAddr64 witnessStDefn = some res1 ∧
+    seedsStored default b2m16PureAddr64 witnessStDefn res1.1.trie [witnessAddr1] = true := by
   obtain ⟨fk, hfk⟩ := claimKernelFuel_eq_add16
   let ctx0 := mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0
   let res1 : FinalEnv .anon × Env .anon := (refreshFinalEnvCaps ctx0 1, ⟨[witnessCi1]⟩)
@@ -1014,8 +1014,8 @@ private theorem witness_shard1_facts :
   have hloop1 : checkDeclsTrieFinalLoop claimKernelFuel true [] (ctx0, 0, Env.empty) [witnessDecl1] =
       .ok (refreshFinalEnvCaps ctx0 1, 1, ⟨[witnessCi1]⟩) := by
     simp only [checkDeclsTrieFinalLoop, hchk1]
-  have hrun1 : runInterleavedWith false default blake3PureWords witnessStDefn = some res1 := by
-    have hev : resolveEvEntries default blake3PureWords witnessStDefn
+  have hrun1 : runInterleavedWith false default b2m16PureAddr64 witnessStDefn = some res1 := by
+    have hev : resolveEvEntries default b2m16PureAddr64 witnessStDefn
         (default : WRoleTable).evidence = ([], true) := rfl
     unfold runInterleavedWith; dsimp only; rw [hev]; dsimp only
     rw [plan_witnessDefn]; dsimp only [execInterleavedFinalLoop]
@@ -1036,7 +1036,7 @@ private theorem witness_shard1_topoStep :
       .ok (refreshFinalEnvCaps (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0) 1,
         1, ⟨[witnessCi1]⟩) := by
     simp only [checkDeclsTrieFinalLoop, hchk1]
-  have hev : (resolveEvEntries default blake3PureWords witnessStDefn
+  have hev : (resolveEvEntries default b2m16PureAddr64 witnessStDefn
       (default : WRoleTable).evidence).1 = [] := rfl
   dsimp only [StepsTopoCovered, shardPrimEnable]
   rw [hev, hloop1]; dsimp only
@@ -1064,7 +1064,7 @@ private theorem witness_shard1_idemp_topoStep {X : Env .anon}
       .ok (refreshFinalEnvCaps (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0) 1,
         1, ⟨[witnessCi1]⟩) := by
     simp only [checkDeclsTrieFinalLoop, hchk1]
-  have hev : (resolveEvEntries default blake3PureWords witnessStDefn
+  have hev : (resolveEvEntries default b2m16PureAddr64 witnessStDefn
       (default : WRoleTable).evidence).1 = [] := rfl
   dsimp only [StepsTopoCovered, shardPrimEnable]
   rw [hev, hloop1]; dsimp only
@@ -1093,9 +1093,9 @@ private theorem witness_shard2_topoStep :
   have hloop4 : checkDeclsTrieFinalLoop claimKernelFuel true [] (ctx1, 1, ⟨[witnessCi1]⟩)
       [witnessDecl4] = .ok (ctx2, 2, ⟨[witnessCi4, witnessCi1]⟩) := by
     simp only [checkDeclsTrieFinalLoop, hchk4]
-  have hrun2 : runInterleavedWith false default blake3PureWords witnessStAssumedAndOwned =
+  have hrun2 : runInterleavedWith false default b2m16PureAddr64 witnessStAssumedAndOwned =
       some (ctx2, ⟨[witnessCi4, witnessCi1]⟩) := by
-    have hev : resolveEvEntries default blake3PureWords witnessStAssumedAndOwned
+    have hev : resolveEvEntries default b2m16PureAddr64 witnessStAssumedAndOwned
         (default : WRoleTable).evidence = ([], true) := rfl
     unfold runInterleavedWith; dsimp only; rw [hev]; dsimp only
     rw [plan_witnessAssumedAndOwned]
@@ -1103,7 +1103,7 @@ private theorem witness_shard2_topoStep :
     rw [hadv1]
     unfold execInterleavedFinalLoop; dsimp only
     rw [hloop4]; rfl
-  have hseeds2 : seedsStored default blake3PureWords witnessStAssumedAndOwned
+  have hseeds2 : seedsStored default b2m16PureAddr64 witnessStAssumedAndOwned
       ctx2.trie [witnessAddr4] = true := rfl
   have hcoh1 : CoherentAssumed Env.empty ⟨[witnessCi1]⟩ [witnessCi1] :=
     { coherent := fun ci hci => by
@@ -1122,7 +1122,7 @@ private theorem witness_shard2_topoStep :
   refine .compositional false hrun2 hseeds2 (fun planned steps hp => ?_)
   have hEq := Option.some.inj (hp.symm.trans plan_witnessAssumedAndOwned)
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj hEq
-  have hev : (resolveEvEntries default blake3PureWords witnessStAssumedAndOwned
+  have hev : (resolveEvEntries default b2m16PureAddr64 witnessStAssumedAndOwned
       (default : WRoleTable).evidence).1 = [] := rfl
   dsimp only [StepsTopoCovered, shardPrimEnable]
   rw [hev, hadv1]; dsimp only
@@ -1162,7 +1162,7 @@ theorem topoExecDAG_one_shard_witness (W : Type u) [SetTheory W] :
       ShardExecChain default Env.empty [(witnessStDefn, [witnessAddr1], res1)] ⟨[witnessCi1]⟩ ∧
       EnvModelT W .verified ⟨[witnessCi1]⟩ ∧
       Ix.Kernel.Consistent ⟨[witnessCi1]⟩ ∧
-      SeedStoredInEnv default blake3PureWords witnessStDefn ⟨[witnessCi1]⟩ witnessAddr1 := by
+      SeedStoredInEnv default b2m16PureAddr64 witnessStDefn ⟨[witnessCi1]⟩ witnessAddr1 := by
   let ctx0 := mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0
   let res1 : FinalEnv .anon × Env .anon := (refreshFinalEnvCaps ctx0 1, ⟨[witnessCi1]⟩)
   have hDAG : TopoExecDAG default Env.empty [(witnessStDefn, [witnessAddr1], res1)] ⟨[witnessCi1]⟩ :=
@@ -1202,17 +1202,17 @@ inhabits the `selfContained` constructor of `ShardTopoStep` & `TopoExecDAG` usin
 `selfContainedLeafCoherent_inhabited_defn` on `[witnessDecl1]`! -/
 theorem topoExecDAG_one_shard_selfContained_witness (W : Type u) [SetTheory W] :
     ∃ (res1 : FinalEnv .anon × Env .anon),
-      buildDeclsFromLoaded default blake3PureWords witnessStDefn = some ([witnessDecl1], [], true) ∧
+      buildDeclsFromLoaded default b2m16PureAddr64 witnessStDefn = some ([witnessDecl1], [], true) ∧
       ShardTopoStep default witnessStDefn [witnessAddr1] res1 Env.empty ⟨[witnessCi1]⟩ ∧
       TopoExecDAG default Env.empty [(witnessStDefn, [witnessAddr1], res1)] ⟨[witnessCi1]⟩ ∧
       ShardExecChain default Env.empty [(witnessStDefn, [witnessAddr1], res1)] ⟨[witnessCi1]⟩ ∧
       EnvModelT W .verified ⟨[witnessCi1]⟩ ∧
       Ix.Kernel.Consistent ⟨[witnessCi1]⟩ := by
   obtain ⟨_, res1, hrun1⟩ := selfContainedLeafCoherent_inhabited_defn
-  have hbuild1 : buildDeclsFromLoaded default blake3PureWords witnessStDefn =
+  have hbuild1 : buildDeclsFromLoaded default b2m16PureAddr64 witnessStDefn =
       some ([witnessDecl1], [], true) := by
     unfold buildDeclsFromLoaded
-    have hev : resolveEvEntries default blake3PureWords witnessStDefn
+    have hev : resolveEvEntries default b2m16PureAddr64 witnessStDefn
         (default : WRoleTable).evidence = ([], true) := rfl
     rw [hev]; dsimp only
     have hord : witnessStDefn.order = [witnessAddr1] := rfl
@@ -1287,7 +1287,7 @@ theorem topoExecDAG_one_shard_selfContained_witness (W : Type u) [SetTheory W] :
       have hCiEq := Option.some.inj hW.symm
       rw [hCiEq]; rfl
   subst he'Eq
-  have hseeds1 : seedsStored default blake3PureWords witnessStDefn res1.1.trie [witnessAddr1] = true := by
+  have hseeds1 : seedsStored default b2m16PureAddr64 witnessStDefn res1.1.trie [witnessAddr1] = true := by
     rw [hres1Eq]; dsimp only; rw [ht1]; rfl
   have hStep : ShardTopoStep default witnessStDefn [witnessAddr1] res1 Env.empty ⟨[witnessCi1]⟩ := by
     refine .selfContained [witnessDecl1] [] true hbuild1 hrun1 hseeds1 (fun planned hp => ?_)
@@ -1325,8 +1325,8 @@ theorem topoExecDAG_two_shard_witness (W : Type u) [SetTheory W] :
         ⟨[witnessCi4, witnessCi1]⟩ ∧
       EnvModelT W .verified ⟨[witnessCi4, witnessCi1]⟩ ∧
       Ix.Kernel.Consistent ⟨[witnessCi4, witnessCi1]⟩ ∧
-      SeedStoredInEnv default blake3PureWords witnessStDefn ⟨[witnessCi4, witnessCi1]⟩ witnessAddr1 ∧
-      SeedStoredInEnv default blake3PureWords witnessStAssumedAndOwned ⟨[witnessCi4, witnessCi1]⟩ witnessAddr4 := by
+      SeedStoredInEnv default b2m16PureAddr64 witnessStDefn ⟨[witnessCi4, witnessCi1]⟩ witnessAddr1 ∧
+      SeedStoredInEnv default b2m16PureAddr64 witnessStAssumedAndOwned ⟨[witnessCi4, witnessCi1]⟩ witnessAddr4 := by
   let ctx0_1 := mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0
   let res1 : FinalEnv .anon × Env .anon := (refreshFinalEnvCaps ctx0_1 1, ⟨[witnessCi1]⟩)
   let ctx0_2 := mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1, witnessCi4]) 0
@@ -1364,8 +1364,8 @@ theorem topoExecDAG_three_shard_witness (W : Type u) [SetTheory W] :
         ⟨[witnessCi4, witnessCi1]⟩ ∧
       EnvModelT W .verified ⟨[witnessCi4, witnessCi1]⟩ ∧
       Ix.Kernel.Consistent ⟨[witnessCi4, witnessCi1]⟩ ∧
-      SeedStoredInEnv default blake3PureWords witnessStDefn ⟨[witnessCi4, witnessCi1]⟩ witnessAddr1 ∧
-      SeedStoredInEnv default blake3PureWords witnessStAssumedAndOwned ⟨[witnessCi4, witnessCi1]⟩ witnessAddr4 := by
+      SeedStoredInEnv default b2m16PureAddr64 witnessStDefn ⟨[witnessCi4, witnessCi1]⟩ witnessAddr1 ∧
+      SeedStoredInEnv default b2m16PureAddr64 witnessStAssumedAndOwned ⟨[witnessCi4, witnessCi1]⟩ witnessAddr4 := by
   let ctx0_1 := mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0
   let res1 : FinalEnv .anon × Env .anon := (refreshFinalEnvCaps ctx0_1 1, ⟨[witnessCi1]⟩)
   let ctx0_2 := mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1, witnessCi4]) 0
@@ -1395,7 +1395,7 @@ theorem topoExecDAG_three_shard_witness (W : Type u) [SetTheory W] :
 proves constructive inhabitation of `TopoExecDAG`, `ShardExecChain`, `EnvModelT W .verified`,
 `Ix.Kernel.Consistent`, and `PartitionScheduleFrom` for ANY finite shard count `n + 2`! -/
 theorem topoExecDAG_n_shard_witness (n : Nat) (W : Type u) [SetTheory W] :
-    ∃ (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))),
+    ∃ (execs : List (LoadedEnv × List Addr64 × (FinalEnv .anon × Env .anon))),
       execs.length = n + 2 ∧
       TopoExecDAG default Env.empty execs ⟨[witnessCi4, witnessCi1]⟩ ∧
       ShardExecChain default Env.empty execs ⟨[witnessCi4, witnessCi1]⟩ ∧
@@ -1447,11 +1447,11 @@ theorem gluePartition_actually_hashed_byte_tied_of_topoOrdered (V : Type w) [Set
       (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
       (X_final : Env .anon)
       (leafSts : Fin shards.length → LoadedEnv)
-      (leafSeeds : Fin shards.length → List DigestWords)
+      (leafSeeds : Fin shards.length → List Addr64)
       (leafRess : Fin shards.length → FinalEnv .anon × Env .anon),
       BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
-      (∃ bsB, pBind.index.readRole (digestWordsOfAddress b) = some bsB ∧
-        blake3PureWords bsB = digestWordsOfAddress b ∧
+      (∃ bsB, pBind.index.readRole (addr64OfAddress b) = some bsB ∧
+        b2m16PureAddr64 bsB = addr64OfAddress b ∧
         parseWRoleTableExact bsB = some rtB ∧
         checkWRoleTable rtB = true) ∧
       Ix.Kernel.Binding.PrimEqnEnv resB.2.eraseThmVals ∧
@@ -1463,11 +1463,11 @@ theorem gluePartition_actually_hashed_byte_tied_of_topoOrdered (V : Type w) [Set
       (∀ c ∈ X_final.consts, c.toConstantVal.type = .const emptyName [] → False) ∧
       PartitionScheduleFrom shards.length resB.2 (fun j => (leafRess j).2) X_final ∧
       (∀ j : Fin shards.length, EnvExtCoherent (leafRess j).2 X_final) ∧
-      (∀ s ∈ nonInertBindingAddrs rtB.bound, SeedStoredInEnv rtB blake3PureWords stB X_final s) ∧
+      (∀ s ∈ nonInertBindingAddrs rtB.bound, SeedStoredInEnv rtB b2m16PureAddr64 stB X_final s) ∧
       (∀ j : Fin shards.length,
         ShardPreparedAt rtB b (shards[j.1]'j.2) (leafSts j) (leafSeeds j) (leafRess j) ∧
         ∀ a ∈ leafSeeds j,
-          SeedStoredInEnv rtB blake3PureWords (leafSts j) X_final a ∧
+          SeedStoredInEnv rtB b2m16PureAddr64 (leafSts j) X_final a ∧
           SeedSingletonByteTied rtB (leafSts j) (shards[j.1]'j.2).params X_final a) :=
   gluePartition_actually_hashed_byte_tied.{w, u} V hPart
     (partitionOrderedCoherent_of_topoOrdered V hTopo)
@@ -1482,11 +1482,11 @@ theorem gluePartition_no_False_seed_of_topoOrdered (V : Type w) [SetTheory V]
     ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
       (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
       (leafSts : Fin shards.length → LoadedEnv)
-      (leafSeeds : Fin shards.length → List DigestWords)
+      (leafSeeds : Fin shards.length → List Addr64)
       (leafRess : Fin shards.length → FinalEnv .anon × Env .anon),
       BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
-      (∃ bsB, pBind.index.readRole (digestWordsOfAddress b) = some bsB ∧
-        blake3PureWords bsB = digestWordsOfAddress b ∧
+      (∃ bsB, pBind.index.readRole (addr64OfAddress b) = some bsB ∧
+        b2m16PureAddr64 bsB = addr64OfAddress b ∧
         parseWRoleTableExact bsB = some rtB ∧
         checkWRoleTable rtB = true) ∧
       ∀ (j : Fin shards.length),
@@ -1545,7 +1545,7 @@ theorem compiledPartitionCoherence_of_topoOrdered (V0 : Type w) [SetTheory V0]
     {Verdict : Address → ByteArray → Ix.Claim → List ByteArray → Prop}
     {b : Address} {assumed : Bool} {V : IxVM.Refinement.View}
     {entries : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry}
-    (hbSize : b.hash.size = 32)
+    (hbSize : b.hash.size = 64)
     (hToParams : LeafVerdictToVerifyParams Verdict b)
     (hRoleSpecBind : ∀ (tblBytes : ByteArray) (rtB : WRoleTable),
       Address.blake3Pure tblBytes = b →
@@ -1554,18 +1554,18 @@ theorem compiledPartitionCoherence_of_topoOrdered (V0 : Type w) [SetTheory V0]
       allRolesBoundB rtB = true →
       ∃ t, RoleTableRefinesSpec tblBytes rtB t)
     (hSeedsAlign : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
-      (seeds : List DigestWords),
+      (seeds : List Addr64),
       e ∈ entries →
       Ix.Cert.Aggr.ShardClaimSeeds e.claim V e.seeds →
       shardSeedsOf p e.claim = some seeds →
-      ∀ s ∈ e.seeds, s.hash.size = 32 ∧ digestWordsOfAddress s ∈ seeds)
+      ∀ s ∈ e.seeds, s.hash.size = 64 ∧ addr64OfAddress s ∈ seeds)
     (hCidx : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
       (s : Address) (raw : ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
       e ∈ entries →
       ParamsByteListOk p →
       (let d := digestWordsOfAddress (Address.blake3Pure e.claimBytes)
        IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
-      p.index.readConst (digestWordsOfAddress s) = some raw →
+      p.index.readConst (addr64OfAddress s) = some raw →
       Ixon.deConstantExact (byteArrayOfByteList raw) = .ok c →
       c.info = .muts ms →
       ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
@@ -1587,7 +1587,7 @@ replacing `PartitionOrderedCoherent` with structural `TopoShardOrdered`! -/
 theorem ixvmC_partition_glued_of_runOk_coherent (V : Type w) [Ix.Kernel.SetTheory V]
     {bindRef : ByteArray} {b : Address} {shardSpecs : List (ByteArray × Ix.Claim)}
     (hBindDe : Ix.Claim.de bindRef =
-      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b))
+      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b))
     (hBindRun : ∃ bindBlobs, IxVMLeafRunOk V (Address.blake3Pure bindRef) bindBlobs)
     (hShards : ∀ pr ∈ shardSpecs,
       Ix.Claim.de pr.1 = .ok pr.2 ∧
@@ -1617,10 +1617,10 @@ theorem ixvmC_partition_glued_of_runOk_coherent (V : Type w) [Ix.Kernel.SetTheor
           Ix.Kernel.Consistent X_final ∧
           (∀ c ∈ X_final.consts, c.toConstantVal.type = .const Ix.Kernel.emptyName [] → False) ∧
           (shardSpecs ≠ [] → X_final.consts ≠ []) ∧
-          (∀ (j : Fin shards.length) (seeds : List DigestWords),
+          (∀ (j : Fin shards.length) (seeds : List Addr64),
             IxCCAiur.IxVM.PartitionGlue.shardSeedsOf
               (shards[j.1]'j.2).params (shards[j.1]'j.2).claim = some seeds →
-            ∀ a : Address, IxCCAiur.IxVM.WireLift.digestWordsOfAddress a ∈ seeds →
+            ∀ a : Address, IxCCAiur.IxVM.WireLift.addr64OfAddress a ∈ seeds →
               IxCCAiur.IxVM.PartitionGlue.PartitionSeedCovered rtB sts X_final a)) :=
   ixvmC_partition_glued_of_runOk.{w, u} V hBindDe hBindRun hShards
     (fun pBind shards hMap hVP =>
@@ -1632,7 +1632,7 @@ theorem ixvmC_partition_glued_of_runOk_coherent_VSet
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {bindRef : ByteArray} {b : Address} {shardSpecs : List (ByteArray × Ix.Claim)}
     (hBindDe : Ix.Claim.de bindRef =
-      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b))
+      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b))
     (hBindRun : ∃ bindBlobs,
       @IxVMLeafRunOk.{u + 1} Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
         (Address.blake3Pure bindRef) bindBlobs)
@@ -1667,10 +1667,10 @@ theorem ixvmC_partition_glued_of_runOk_coherent_VSet
           Ix.Kernel.Consistent X_final ∧
           (∀ c ∈ X_final.consts, c.toConstantVal.type = .const Ix.Kernel.emptyName [] → False) ∧
           (shardSpecs ≠ [] → X_final.consts ≠ []) ∧
-          (∀ (j : Fin shards.length) (seeds : List DigestWords),
+          (∀ (j : Fin shards.length) (seeds : List Addr64),
             IxCCAiur.IxVM.PartitionGlue.shardSeedsOf
               (shards[j.1]'j.2).params (shards[j.1]'j.2).claim = some seeds →
-            ∀ a : Address, IxCCAiur.IxVM.WireLift.digestWordsOfAddress a ∈ seeds →
+            ∀ a : Address, IxCCAiur.IxVM.WireLift.addr64OfAddress a ∈ seeds →
               IxCCAiur.IxVM.PartitionGlue.PartitionSeedCovered rtB sts X_final a)) := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   exact ixvmC_partition_glued_of_runOk_coherent.{u + 1, v} Ix.Kernel.VSet.{u}
@@ -1733,7 +1733,7 @@ theorem ixvmC_compiled_partition_glued_sound_coherent (V : Type w) [Ix.Kernel.Se
       bindSlope bindSlack ptrSlope ptrSlack)
     {bindRef : ByteArray} {b : Address} {shardSpecs : List (ByteArray × Ix.Claim)}
     (hBindDe : Ix.Claim.de bindRef =
-      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b))
+      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b))
     (hBindAcc : Ix.Cert.Aggr.CompiledLeaf.CompiledLeafAccepted cfg (Address.blake3Pure bindRef))
     (hShardsAcc : ∀ pr ∈ shardSpecs,
       Ix.Claim.de pr.1 = .ok pr.2 ∧
@@ -1763,10 +1763,10 @@ theorem ixvmC_compiled_partition_glued_sound_coherent (V : Type w) [Ix.Kernel.Se
           Ix.Kernel.Consistent X_final ∧
           (∀ c ∈ X_final.consts, c.toConstantVal.type = .const Ix.Kernel.emptyName [] → False) ∧
           (shardSpecs ≠ [] → X_final.consts ≠ []) ∧
-          (∀ (j : Fin shards.length) (seeds : List DigestWords),
+          (∀ (j : Fin shards.length) (seeds : List Addr64),
             IxCCAiur.IxVM.PartitionGlue.shardSeedsOf
               (shards[j.1]'j.2).params (shards[j.1]'j.2).claim = some seeds →
-            ∀ a : Address, IxCCAiur.IxVM.WireLift.digestWordsOfAddress a ∈ seeds →
+            ∀ a : Address, IxCCAiur.IxVM.WireLift.addr64OfAddress a ∈ seeds →
               IxCCAiur.IxVM.PartitionGlue.PartitionSeedCovered rtB sts X_final a)) :=
   ixvmC_compiled_partition_glued_sound.{w, u} V hc prepared lw hbc hix compiled physical
     certified bits groupPlan activated selected hname hfun hsz hplan hexp0 desc hdesc hclean
@@ -1830,7 +1830,7 @@ theorem ixvmC_compiled_partition_glued_sound_coherent_VSet
       bindSlope bindSlack ptrSlope ptrSlack)
     {bindRef : ByteArray} {b : Address} {shardSpecs : List (ByteArray × Ix.Claim)}
     (hBindDe : Ix.Claim.de bindRef =
-      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b))
+      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b))
     (hBindAcc : Ix.Cert.Aggr.CompiledLeaf.CompiledLeafAccepted cfg (Address.blake3Pure bindRef))
     (hShardsAcc : ∀ pr ∈ shardSpecs,
       Ix.Claim.de pr.1 = .ok pr.2 ∧
@@ -1861,10 +1861,10 @@ theorem ixvmC_compiled_partition_glued_sound_coherent_VSet
           Ix.Kernel.Consistent X_final ∧
           (∀ c ∈ X_final.consts, c.toConstantVal.type = .const Ix.Kernel.emptyName [] → False) ∧
           (shardSpecs ≠ [] → X_final.consts ≠ []) ∧
-          (∀ (j : Fin shards.length) (seeds : List DigestWords),
+          (∀ (j : Fin shards.length) (seeds : List Addr64),
             IxCCAiur.IxVM.PartitionGlue.shardSeedsOf
               (shards[j.1]'j.2).params (shards[j.1]'j.2).claim = some seeds →
-            ∀ a : Address, IxCCAiur.IxVM.WireLift.digestWordsOfAddress a ∈ seeds →
+            ∀ a : Address, IxCCAiur.IxVM.WireLift.addr64OfAddress a ∈ seeds →
               IxCCAiur.IxVM.PartitionGlue.PartitionSeedCovered rtB sts X_final a)) := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   exact ixvmC_compiled_partition_glued_sound_coherent.{u + 1, v} Ix.Kernel.VSet.{u}
@@ -1903,11 +1903,11 @@ theorem gluePartition_move1_of_canonical (V : Type w) [SetTheory V]
       (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
       (X_final : Env .anon)
       (leafSts : Fin shards.length → LoadedEnv)
-      (leafSeeds : Fin shards.length → List DigestWords)
+      (leafSeeds : Fin shards.length → List Addr64)
       (leafRess : Fin shards.length → FinalEnv .anon × Env .anon),
       BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
-      (∃ bsB, pBind.index.readRole (digestWordsOfAddress b) = some bsB ∧
-        blake3PureWords bsB = digestWordsOfAddress b ∧
+      (∃ bsB, pBind.index.readRole (addr64OfAddress b) = some bsB ∧
+        b2m16PureAddr64 bsB = addr64OfAddress b ∧
         parseWRoleTableExact bsB = some rtB ∧
         checkWRoleTable rtB = true) ∧
       Ix.Kernel.Binding.PrimEqnEnv resB.2.eraseThmVals ∧
@@ -1920,11 +1920,11 @@ theorem gluePartition_move1_of_canonical (V : Type w) [SetTheory V]
       (shards ≠ [] → X_final.consts ≠ []) ∧
       PartitionScheduleFromMove1 shards.length resB.2 (fun j => (leafRess j).2) X_final ∧
       (∀ j : Fin shards.length, EnvExtCoherent (leafRess j).2 X_final) ∧
-      (∀ s ∈ nonInertBindingAddrs rtB.bound, SeedStoredInEnv rtB blake3PureWords stB X_final s) ∧
+      (∀ s ∈ nonInertBindingAddrs rtB.bound, SeedStoredInEnv rtB b2m16PureAddr64 stB X_final s) ∧
       (∀ j : Fin shards.length,
         ShardPreparedAt rtB b (shards[j.1]'j.2) (leafSts j) (leafSeeds j) (leafRess j) ∧
         ∀ a ∈ leafSeeds j,
-          SeedStoredInEnv rtB blake3PureWords (leafSts j) X_final a ∧
+          SeedStoredInEnv rtB b2m16PureAddr64 (leafSts j) X_final a ∧
           SeedSingletonByteTied rtB (leafSts j) (shards[j.1]'j.2).params X_final a) := by
   by_cases hCol : PartitionLoadedCollision pBind bindRef b shards
   · exact Or.inl hCol
@@ -1946,11 +1946,11 @@ theorem gluePartition_move1_VSet_canonical_headline
       (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
       (X_final : Env .anon)
       (leafSts : Fin shards.length → LoadedEnv)
-      (leafSeeds : Fin shards.length → List DigestWords)
+      (leafSeeds : Fin shards.length → List Addr64)
       (leafRess : Fin shards.length → FinalEnv .anon × Env .anon),
       BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
-      (∃ bsB, pBind.index.readRole (digestWordsOfAddress b) = some bsB ∧
-        blake3PureWords bsB = digestWordsOfAddress b ∧
+      (∃ bsB, pBind.index.readRole (addr64OfAddress b) = some bsB ∧
+        b2m16PureAddr64 bsB = addr64OfAddress b ∧
         parseWRoleTableExact bsB = some rtB ∧
         checkWRoleTable rtB = true) ∧
       @Nonempty (@Ix.Kernel.Model .anon Ix.Kernel.VSet.{u}
@@ -2022,7 +2022,7 @@ replaces `TopoShardOrdered` / `PartitionOrderedCoherent` with constructive Move 
 theorem ixvmC_partition_glued_of_runOk_move1_canonical (V : Type w) [Ix.Kernel.SetTheory V]
     {bindRef : ByteArray} {b : Address} {shardSpecs : List (ByteArray × Ix.Claim)}
     (hBindDe : Ix.Claim.de bindRef =
-      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b))
+      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b))
     (hBindRun : ∃ bindBlobs, IxVMLeafRunOk V (Address.blake3Pure bindRef) bindBlobs)
     (hShards : ∀ pr ∈ shardSpecs,
       Ix.Claim.de pr.1 = .ok pr.2 ∧
@@ -2052,9 +2052,9 @@ theorem ixvmC_partition_glued_of_runOk_move1_canonical (V : Type w) [Ix.Kernel.S
           Ix.Kernel.Consistent X_final ∧
           (∀ c ∈ X_final.consts, c.toConstantVal.type = .const Ix.Kernel.emptyName [] → False) ∧
           (shardSpecs ≠ [] → X_final.consts ≠ []) ∧
-          (∀ (j : Fin shards.length) (seeds : List DigestWords),
+          (∀ (j : Fin shards.length) (seeds : List Addr64),
             shardSeedsOf (shards[j.1]'j.2).params (shards[j.1]'j.2).claim = some seeds →
-            ∀ a : Address, digestWordsOfAddress a ∈ seeds →
+            ∀ a : Address, addr64OfAddress a ∈ seeds →
               PartitionSeedCovered rtB sts X_final a)) := by
   obtain ⟨_, pBind, _, hConcBind⟩ := hBindRun
   obtain ⟨shards, hMapEq, hShardFacts⟩ := shardLeafInputs_of_runOk_sq8 V hShards
@@ -2091,7 +2091,7 @@ theorem ixvmC_partition_glued_of_runOk_move1_canonical_VSet
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     {bindRef : ByteArray} {b : Address} {shardSpecs : List (ByteArray × Ix.Claim)}
     (hBindDe : Ix.Claim.de bindRef =
-      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b))
+      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b))
     (hBindRun : ∃ bindBlobs,
       @IxVMLeafRunOk.{u + 1} Ix.Kernel.VSet.{u} (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ)
         (Address.blake3Pure bindRef) bindBlobs)
@@ -2127,9 +2127,9 @@ theorem ixvmC_partition_glued_of_runOk_move1_canonical_VSet
           Ix.Kernel.Consistent X_final ∧
           (∀ c ∈ X_final.consts, c.toConstantVal.type = .const Ix.Kernel.emptyName [] → False) ∧
           (shardSpecs ≠ [] → X_final.consts ≠ []) ∧
-          (∀ (j : Fin shards.length) (seeds : List DigestWords),
+          (∀ (j : Fin shards.length) (seeds : List Addr64),
             shardSeedsOf (shards[j.1]'j.2).params (shards[j.1]'j.2).claim = some seeds →
-            ∀ a : Address, digestWordsOfAddress a ∈ seeds →
+            ∀ a : Address, addr64OfAddress a ∈ seeds →
               PartitionSeedCovered rtB sts X_final a)) := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   exact ixvmC_partition_glued_of_runOk_move1_canonical.{u + 1, v} Ix.Kernel.VSet.{u}
@@ -2191,7 +2191,7 @@ theorem ixvmC_compiled_partition_glued_sound_move1_canonical (V : Type w) [Ix.Ke
       bindSlope bindSlack ptrSlope ptrSlack)
     {bindRef : ByteArray} {b : Address} {shardSpecs : List (ByteArray × Ix.Claim)}
     (hBindDe : Ix.Claim.de bindRef =
-      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b))
+      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b))
     (hBindAcc : Ix.Cert.Aggr.CompiledLeaf.CompiledLeafAccepted cfg (Address.blake3Pure bindRef))
     (hShardsAcc : ∀ pr ∈ shardSpecs,
       Ix.Claim.de pr.1 = .ok pr.2 ∧
@@ -2221,9 +2221,9 @@ theorem ixvmC_compiled_partition_glued_sound_move1_canonical (V : Type w) [Ix.Ke
           Ix.Kernel.Consistent X_final ∧
           (∀ c ∈ X_final.consts, c.toConstantVal.type = .const Ix.Kernel.emptyName [] → False) ∧
           (shardSpecs ≠ [] → X_final.consts ≠ []) ∧
-          (∀ (j : Fin shards.length) (seeds : List DigestWords),
+          (∀ (j : Fin shards.length) (seeds : List Addr64),
             shardSeedsOf (shards[j.1]'j.2).params (shards[j.1]'j.2).claim = some seeds →
-            ∀ a : Address, digestWordsOfAddress a ∈ seeds →
+            ∀ a : Address, addr64OfAddress a ∈ seeds →
               PartitionSeedCovered rtB sts X_final a)) := by
   have hLeafSound := compiledLeafSound_of_ixvmC V hc prepared lw hbc hix compiled physical
     certified bits groupPlan activated selected hname hfun hsz hplan hexp0 desc hdesc hclean
@@ -2297,7 +2297,7 @@ theorem ixvmC_compiled_partition_glued_sound_move1_canonical_VSet
       bindSlope bindSlack ptrSlope ptrSlack)
     {bindRef : ByteArray} {b : Address} {shardSpecs : List (ByteArray × Ix.Claim)}
     (hBindDe : Ix.Claim.de bindRef =
-      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b))
+      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfAddr64 IxCCAiur.IxVM.Wire.specDigest64) b))
     (hBindAcc : Ix.Cert.Aggr.CompiledLeaf.CompiledLeafAccepted cfg (Address.blake3Pure bindRef))
     (hShardsAcc : ∀ pr ∈ shardSpecs,
       Ix.Claim.de pr.1 = .ok pr.2 ∧
@@ -2329,9 +2329,9 @@ theorem ixvmC_compiled_partition_glued_sound_move1_canonical_VSet
           Ix.Kernel.Consistent X_final ∧
           (∀ c ∈ X_final.consts, c.toConstantVal.type = .const Ix.Kernel.emptyName [] → False) ∧
           (shardSpecs ≠ [] → X_final.consts ≠ []) ∧
-          (∀ (j : Fin shards.length) (seeds : List DigestWords),
+          (∀ (j : Fin shards.length) (seeds : List Addr64),
             shardSeedsOf (shards[j.1]'j.2).params (shards[j.1]'j.2).claim = some seeds →
-            ∀ a : Address, digestWordsOfAddress a ∈ seeds →
+            ∀ a : Address, addr64OfAddress a ∈ seeds →
               PartitionSeedCovered rtB sts X_final a)) := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   exact ixvmC_compiled_partition_glued_sound_move1_canonical.{u + 1, v} Ix.Kernel.VSet.{u}
