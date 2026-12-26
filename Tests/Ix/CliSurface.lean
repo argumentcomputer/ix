@@ -69,7 +69,7 @@ public def run : IO UInt32 := do
      "setup", "aiur-key", "aiur-check", "aiur-chain-key", "run-stages", "compress", "verify"]
   checkHelp ix #["legacy", "setup", "--help"]
     ["not supported in production", "~113b classical (limited by Cheon on Filecoin setup)"]
-    ["~126"]
+    ["~126", "--bn254"]
 
   -- 4. `ix dev --help` & `ix dev net --help`
   checkHelp ix #["dev", "--help"]
@@ -96,7 +96,8 @@ public def run : IO UInt32 := do
     ["--mode", "--profile", "--hops", "--hops 1", "--backend"]
     ["--aiur-stages", "--l3-verifier", "--bn254", "--bls12-381", "~361-405 KiB"]
   checkHelp ix #["legacy", "compress", "--help"]
-    ["--aiur-stages", "--bls12-381", "--bn254", "legacy"]
+    ["--aiur-stages", "--bls12-381", "legacy"]
+    ["--bn254"]
 
   -- 8. `ix verify --help`, `ix legacy verify --help`, `ix prove * --help`, `ix check vm --help`, `ix aggregate --help`
   checkHelp ix #["verify", "--help"]

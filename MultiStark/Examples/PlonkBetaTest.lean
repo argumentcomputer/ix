@@ -1,4 +1,3 @@
-import Aiur.Library.Field.BN254
 import Aiur.Library.Field.BLS12381.Prime
 import Aiur.Plonk.BetaGadget
 import Aiur.Library.Blake3.Correctness
@@ -11,13 +10,12 @@ and compares `Beta.betaFn` (the function `beta_functional` says the gates
 force) with the specification of `Aiur.Library.Blake3` (`Correctness.lean`):
 the compression of the block `domain ‖ le32(γ)` with counter 0, length 55
 and flags `1 | 2 | 8`, its 16 output words read as a little-endian integer
-and reduced mod `p`. It checks both BN254 and BLS12-381 scalar fields, also
+and reduced mod `p`. It checks the BLS12-381 scalar field, also
 verifying that the first 8 output words are `compress` and that their bytes
 are `digest` of the same input (the standard 32-byte hash), and that the
 prover's assignment (`witnessAll`) satisfies every gadget gate. The vectors
-are those of `TestAiurLookupBlake3` (`tools/gnark/aiur_plonk_blake3_test.go`):
-`0`, `1`, `2^200`, `p − 1` (and `2^254` for BLS12-381) and `BLAKE3([i, 0xa5])`
-mod `p` for `i < 8` (big-endian, as Go's `SetBytes`).
+are `0`, `1`, `2^200`, `p − 1`, `2^254`, and `BLAKE3([i, 0xa5])`
+mod `p` for `i < 8` (big-endian).
 -/
 
 namespace Aiur.Plonk.BetaTest
@@ -64,10 +62,8 @@ def runFor (p : Nat) [Fact (Nat.Prime p)] (label : String) (extraCases : List Na
   IO.println s!"[{label}] {if bad == 0 then "all agree" else s!"{bad} failures"}"
   return if bad == 0 then 0 else 1
 
-def run : IO UInt32 := do
-  let r1 ← runFor Aiur.Library.Field.BN254.modulus "BN254"
-  let r2 ← runFor Aiur.Library.Field.BLS12381.modulus "BLS12-381" [2 ^ 254]
-  return if r1 == 0 && r2 == 0 then 0 else 1
+def run : IO UInt32 :=
+  runFor Aiur.Library.Field.BLS12381.modulus "BLS12-381" [2 ^ 254]
 
 end Aiur.Plonk.BetaTest
 

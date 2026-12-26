@@ -15,7 +15,7 @@ and declaration docstrings (`.lean` `/-! ... -/` and `.rs` `//! ...`).
 - [claim-binders.md](claim-binders.md) — Generated theorem binder inventory (`Scripts/CheckClaimTheorems.lean`)
 - [security.md](security.md) — Cryptographic endpoints, pinned keys, and security posture
 - [stark-parameters.md](stark-parameters.md) — Protocol `v6` / `v6-zk` STARK parameters and bounds
-- [legacy-pairing.md](legacy-pairing.md) — Legacy BN254 / BLS12-381 pairing demonstration endpoints
+- [legacy-pairing.md](legacy-pairing.md) — Legacy BLS12-381 pairing demonstration endpoint (BN254/EP3 removed in Ix 0.6.0)
 - [ci.md](ci.md) — CI workflows, runners, and merge-queue gates
 - [benchmarking.md](benchmarking.md) — Benchmarking methodology and runner setup
 - [ixcc-x86.md](ixcc-x86.md) — IxCC x86-64 features, formal soundness, architecture profiles, and performance

@@ -1,8 +1,9 @@
 //! Compression helpers shared by the CLI.
 //!
-//! Legacy pairing/KZG claim & Ignition SRS checks (`ix-proof-compression`) are
-//! retired fail-closed in `Ix 1.0`. Host/GPU memory release remains active for
-//! `ix compress --stark` / `--stark-zk`.
+//! Legacy BN254 (`EP3`) was removed in Ix 0.6.0, and pairing/KZG claim &
+//! Ignition SRS checks (`ix-proof-compression`) are retired fail-closed in
+//! `Ix 1.0`. Host/GPU memory release remains active for `ix compress --stark`
+//! / `--stark-zk`.
 
 use lean_ffi::object::{LeanBorrowed, LeanByteArray, LeanIOResult, LeanOwned, LeanString};
 

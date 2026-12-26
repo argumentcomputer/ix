@@ -14,14 +14,14 @@ use aiur::{
 use std::ops::Range;
 
 const FR: [u64; 4] = [
-  0x43e1_f593_f000_0001,
-  0x2833_e848_79b9_7091,
-  0xb850_45b6_8181_585d,
-  0x3064_4e72_e131_a029,
+  0xffff_ffff_0000_0001,
+  0x53bd_a402_fffe_5bfe,
+  0x3339_d808_09a1_d805,
+  0x73ed_a753_299d_7d48,
 ];
 const MINUS_ONE: [u64; 4] = [FR[0] - 1, FR[1], FR[2], FR[3]];
 const BIG: [u64; 4] = [5, 1, 1, 0];
-const LEAN_FIXTURE: &[u8] = include_bytes!("fixtures/bn254-wide.ixa");
+const LEAN_FIXTURE: &[u8] = include_bytes!("fixtures/bls12-381-wide.ixa");
 
 fn constants(polynomial: &Polynomial<FieldWord>, output: &mut Vec<FieldWord>) {
   match polynomial {
@@ -38,7 +38,7 @@ fn constants(polynomial: &Polynomial<FieldWord>, output: &mut Vec<FieldWord>) {
 }
 
 #[test]
-fn lean_bn254_transport_fixture_roundtrips_every_field_bit() {
+fn lean_bls12_381_transport_fixture_roundtrips_every_field_bit() {
   assert_eq!(&LEAN_FIXTURE[..9], b"IXAIURP\0\x03");
   let package = WidePackage::decode(LEAN_FIXTURE).unwrap();
   assert_eq!(package.program.modulus, FieldWord::from_limbs_le(FR));

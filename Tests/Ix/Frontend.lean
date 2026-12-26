@@ -17,7 +17,7 @@
   13. Wave 2 surface idioms & declarative macros (`∃`, bounded `∀`/`∃`, `dite`, `·`, nested `⟨...⟩`, spread, `notation`, `macro_rules`)
   14. Wave 3 decision procedures (`norm_num`, `ring`, `omega`) & tactic `ElabHints` verification
   15. Tracks A-C (`Format` round-trip, multi-module DAG & `.ixe` hydration, certified compiler bridge)
-  16. N-3: Arbitrary-precision 256-bit BN254 hex & binary literals + `Sym.ofNat` exact fidelity
+  16. N-3: Arbitrary-precision 255-bit BLS12-381 Fr hex & binary literals + `Sym.ofNat` exact fidelity
   17. CorePure & monadic soundness: unassigned `.mvar` refusal (`theorem bogus : False := by done`, `:= _`, etc.)
   18. CorePure & monadic safety modifiers: `unsafe`/`partial` preservation & invalid-modifier refusal
   19. E3: Canonical wire codec (`encodeVarNat`/`decodeVarNat`, overlong LEB128 refusal, strict UTF-8 refusal, `DataValue.ofSyntax`, injectivity proofs)
@@ -1423,23 +1423,23 @@ def testTracksABCD : Bool :=
   | .ok b => b
   | .error _ => false
 
-/-! ## 16. Phase 9.1 Regression (`N-3`): 256-Bit BN254 Prime Hex & Binary Literals + `Sym.ofNat` -/
+/-! ## 16. Phase 9.1 Regression (`N-3`): 255-Bit BLS12-381 Scalar Prime Hex & Binary Literals + `Sym.ofNat` -/
 
-def bn254PrimeNat : Nat :=
-  21888242871839275222246405745257275088696311157297823662689037894645226208583
+def bls12381FrPrimeNat : Nat :=
+  52435875175126190479447740508185965837690552500527637822603658699938581184513
 
 def testN3LargeLiteralsResult : Except String Bool := do
-  -- Exact decimal formatting via `Sym.ofNat` for 77-digit 256-bit BN254 base-field prime p (no fuel-20 truncation!)
-  let formatted := Sym.toString (Sym.ofNat bn254PrimeNat)
-  let expectedDec := "21888242871839275222246405745257275088696311157297823662689037894645226208583"
+  -- Exact decimal formatting via `Sym.ofNat` for 77-digit 255-bit BLS12-381 scalar prime r (no fuel-20 truncation!)
+  let formatted := Sym.toString (Sym.ofNat bls12381FrPrimeNat)
+  let expectedDec := "52435875175126190479447740508185965837690552500527637822603658699938581184513"
   if formatted != expectedDec then
-    throw s!"N-3 Sym.ofNat truncated BN254 prime: got '{formatted}', expected '{expectedDec}'"
+    throw s!"N-3 Sym.ofNat truncated BLS12-381 Fr prime: got '{formatted}', expected '{expectedDec}'"
   let src := s!"
-    def bn254Hex : Nat := 0x30644e72e131a029b85045b68181585d97816a916871ca8d3c208c16d87cfd47
-    def bn254Dec : Nat := {expectedDec}
+    def bls12381FrHex : Nat := 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001
+    def bls12381FrDec : Nat := {expectedDec}
     def pow200Bin : Nat := 0b100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
     def pow200Dec : Nat := 1606938044258990275541962092341162602522202993782792835301376
-    theorem bn254_exact : Eq bn254Hex bn254Dec := by rfl
+    theorem bls12381Fr_exact : Eq bls12381FrHex bls12381FrDec := by rfl
     theorem bin200_exact : Eq pow200Bin pow200Dec := by rfl
   "
   let (stx, _) ← parseSource src "<n3.ix>"
@@ -1453,12 +1453,12 @@ def testN3LargeLiteralsResult : Except String Bool := do
         if n != want then throw s!"N-3 {label} {nm}: got {n}, expected {want}" else pure ()
       | _ => throw s!"N-3 {label} {nm}: expected natVal literal"
     | _ => throw s!"N-3 {label} {nm}: missing declaration"
-  checkLit "monadic" envMon "bn254Hex" bn254PrimeNat
-  checkLit "CorePure" envPure "bn254Hex" bn254PrimeNat
+  checkLit "monadic" envMon "bls12381FrHex" bls12381FrPrimeNat
+  checkLit "CorePure" envPure "bls12381FrHex" bls12381FrPrimeNat
   checkLit "monadic" envMon "pow200Bin" (2 ^ 200)
   checkLit "CorePure" envPure "pow200Bin" (2 ^ 200)
-  if !envMon.contains (Name.simple "bn254_exact") || !envPure.contains (Name.simple "bn254_exact") then
-    throw "N-3 bn254_exact theorem missing"
+  if !envMon.contains (Name.simple "bls12381Fr_exact") || !envPure.contains (Name.simple "bls12381Fr_exact") then
+    throw "N-3 bls12381Fr_exact theorem missing"
   if !envMon.contains (Name.simple "bin200_exact") || !envPure.contains (Name.simple "bin200_exact") then
     throw "N-3 bin200_exact theorem missing"
   return true
@@ -1569,8 +1569,8 @@ theorem test_wire_injectivity_linked :
    fun e₁ e₂ bs h1 h2 => encodeAlphaEnv?_injective e₁ e₂ bs h1 h2⟩
 
 def testE3WireCodecResult : Except String Bool := do
-  -- 1. Arbitrary-precision `encodeVarNat` / `decodeVarNat` round-trip (including ≥ 2^119 and 256-bit BN254 prime)
-  for n in [0, 1, 127, 128, 16384, 2 ^ 119, 2 ^ 120 + 7, bn254PrimeNat, 2 ^ 300 + 12345] do
+  -- 1. Arbitrary-precision `encodeVarNat` / `decodeVarNat` round-trip (including ≥ 2^119 and 255-bit BLS12-381 Fr prime)
+  for n in [0, 1, 127, 128, 16384, 2 ^ 119, 2 ^ 120 + 7, bls12381FrPrimeNat, 2 ^ 300 + 12345] do
     let enc := encodeVarNat n .nil
     let dec := decodeVarNat enc
     if !dec.ok || dec.val != n || dec.rest != .nil then
@@ -2652,7 +2652,7 @@ def Tests.Ix.Frontend.suite : LSpec.Spec := do
     testWave3DecisionAndHints
   itBool "15. Tracks A-C (Format Round-Trip, Multi-Module DAG & .ixe Hydration, Certified Compiler Bridge)"
     testTracksABCD
-  itBool "16. N-3: 256-bit BN254 hex & 200-bit binary literals + Sym.ofNat exactness"
+  itBool "16. N-3: 255-bit BLS12-381 Fr hex & 200-bit binary literals + Sym.ofNat exactness"
     testN3LargeLiterals
   itBool "17. CorePure & monadic soundness: unassigned .mvar refusal (theorem bogus : False := by done / _)"
     testCorePureSoundness

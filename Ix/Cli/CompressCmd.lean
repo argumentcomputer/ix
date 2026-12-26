@@ -18,8 +18,9 @@ Endpoint 1 STARK (`IXSTARK6\0` v3):
 - `--hops <N>` (default `1` for fast ~5 MiB 1-hop `compiled-trace-v1`; pass `--hops 4` or
   `--tiling2-bundle <DIR>` / `IX_TILING2_BUNDLE_DIR` for < 500 KiB multi-hop `lean-tiling2-v1`)
 
-All legacy BN254 / BLS12-381 KZG/PLONK pairing endpoints are confined to `ix legacy compress`
-(`runLegacyCompressCmd` / `Ix.Cli.AiurStages.legacyCompressCmd`). -/
+All legacy BLS12-381 KZG/PLONK pairing commands are confined to `ix legacy compress`
+(`runLegacyCompressCmd` / `Ix.Cli.AiurStages.legacyCompressCmd`); legacy BN254 (`EP3`)
+was removed in Ix 0.6.0. -/
 
 public section
 namespace Ix.Cli.CompressCmd
@@ -28,7 +29,7 @@ open Ix.Cli.Options
 
 /-- Selected compression output and its setup policy. -/
 structure Options where
-  curve : String := "bn254"
+  curve : String := "bls12-381"
   /-- `some zk` shrinks into an Endpoint 1 STARK (`stark-zk` when `zk = true`);
   `none` compresses through a legacy pairing backend (`ix legacy compress`). -/
   stark : Option Bool := some false
@@ -139,17 +140,16 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
     throw <| IO.userError "--spill-dir applies to Endpoint 1 STARK shrinking, not legacy pairing compression"
   if opts.hops.isSome || opts.tiling2Bundle.isSome then
     throw <| IO.userError "--hops and --tiling2-bundle apply to Endpoint 1 STARK shrinking, not legacy pairing compression"
-  let some aiur := opts.aiur | throw (IO.userError Compression.stagesRequired)
-  if opts.curve != "bn254" then
-    throw <| IO.userError "--aiur-gl / --aiur-chain produce BN254 KZG proofs; BLS12-381 needs --aiur-stages"
-  let setup ← AiurCompression.preflightOptions aiur opts.devSrs
-  return s!"{aiur.label} under the {setup} KZG setup (a pairing endpoint: legacy demonstration, not supported in production)"
+  let some _aiur := opts.aiur | throw (IO.userError Compression.stagesRequired)
+  throw <| IO.userError "legacy BN254 --aiur-gl / --aiur-chain paths were removed in Ix 0.6.0; \
+    BLS12-381 requires --aiur-stages, or use production `ix compress`"
 
 /-- Refuse an input other than an uncompressed proof of a `CheckEnv` (or `Catalog`
 for native STARK shrinking) claim. -/
 def checkInput (wrapper : Ixon.Proof) (nativeStark : Bool := false) : IO Unit := do
   if Compression.isCompressed wrapper.proof || StarkShrinker.isShrunk wrapper.proof
-      || FormalAggregate.isL3Proof wrapper.proof then
+      || FormalAggregate.isL3Proof wrapper.proof
+      || FormalAggregate.isRetiredL3Bn254Proof wrapper.proof then
     throw <| IO.userError "proof is already compressed or shrunk"
   match wrapper.claim with
   | .checkEnv .. => pure ()
@@ -196,7 +196,7 @@ def readStageEnvelope (summary out curve : String) : IO (StageEnvelopeSummary ×
   unless toString (Address.blake3 l3ProofBytes) == digest do
     throw (IO.userError s!"{envelopePath} differs from the envelope verified by this run")
   let tag ← match curve with
-    | "bn254" => pure FormalAggregate.l3Bn254ProofTag
+    | "bn254" => throw (IO.userError "BN254 (EP3) was removed in Ix 0.6.0; expected bls12-381")
     | "bls12-381" => pure FormalAggregate.l3Bls12381ProofTag
     | _ => throw (IO.userError s!"unknown L3 curve {curve}")
   unless l3ProofBytes.extract 0 tag.size == tag do
@@ -569,7 +569,7 @@ def runLegacyCompressCmd (p : Cli.Parsed) : IO UInt32 := do
 def legacyCompressBaseCmd : Cli.Cmd :=
   withFlags `[Cli|
     compress VIA runLegacyCompressCmd;
-    "Legacy pairing compression (BN254 / BLS12-381 KZG/PLONK; not supported in production — see docs/legacy-pairing.md). Production proofs use `ix compress`."
+    "Legacy BLS12-381 pairing compression (BN254/EP3 removed in Ix 0.6.0; not supported in production — see docs/legacy-pairing.md). Production proofs use `ix compress`."
     FLAGS:
       "memory-gb" : Nat; "Memory budget in GiB for --aiur-stages (default: manifest's memory_gb)."
       "cache" : String; "Export cache directory for --aiur-stages (default: manifest's cache)."

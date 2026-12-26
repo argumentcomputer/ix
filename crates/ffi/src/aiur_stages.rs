@@ -1,8 +1,9 @@
 //! Retired legacy pairing compression stages FFI exports.
 //!
-//! Pairing-based KZG/PLONK compression (`ix-proof-compression`, BN254 and
-//! BLS12-381) is completely removed in `Ix 1.0`. All exported `extern "C"`
-//! symbols remain solely as fail-closed stubs so link closure stays intact.
+//! Legacy BN254 (`EP3`) was removed in Ix 0.6.0, and pairing-based KZG/PLONK
+//! compression (`ix-proof-compression`) is retired in `Ix 1.0`. All exported
+//! `extern "C"` symbols remain solely as fail-closed stubs so link closure
+//! stays intact.
 
 use lean_ffi::object::{
   LeanBorrowed, LeanByteArray, LeanExternal, LeanIOResult, LeanOwned, LeanString,

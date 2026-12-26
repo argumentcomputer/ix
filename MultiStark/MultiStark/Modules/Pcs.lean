@@ -15,8 +15,8 @@ def pcs : Aiur.Modules.Program Nat := aiur⟦
 module Pcs {
   -- Cubic extension field $\mathbb{F}_{p^3} = \mathbb{F}_p[X] / (X^3 - X - 1)$
   -- ($X^3 = X + 1$, Karatsuba multiplication and adjugate norm inversion),
-  -- delegated to `Goldilocks` so both native Goldilocks and BN254-emulated
-  -- Goldilocks (`CompressGL`) execute mod $p_{\mathrm{GL}}$.
+  -- delegated to `Goldilocks` so both native Goldilocks and BLS12-381-emulated
+  -- Goldilocks (`CompressGLBLS`) execute mod $p_{\mathrm{GL}}$.
   inline fn eg3_add(a: ProofDeserialize::Ext, b: ProofDeserialize::Ext) -> ProofDeserialize::Ext {
       Goldilocks::eg_add(a, b)
     }

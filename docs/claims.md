@@ -28,7 +28,7 @@ All other claim classes and relaxations require an explicit flag and print a war
 | `Contains` (`ix claim contains`) | Leaf membership in a Merkle tree (no typing theorem) | **Refused** | `--allow-contains-claim` |
 | `Reveal` (`ix claim reveal`) | Field projection of a committed constant (no typing theorem) | **Refused** | `--allow-reveal-claim` |
 | Dynamic linking (Tier-1 `DynamicLinkStatement` `0xE8 0x0D` / Mode-3a `LinkedClaim` validators `12`/`13`; confined to `ix dev verify`) | External circuit execution or Mode-3a eval bridge (prover-chosen keys; host-validated `--dynamic-vk` required) | **Refused** by `ix verify` | `ix dev verify` + `--allow-dynamic-circuit` / `--allow-linked-circuit` + `--dynamic-vk` |
-| Legacy pairing proofs (`IXL3BN1`/`IXL3BL1`, `--aiur-gl`, `--aiur-chain`; confined to `ix legacy`) | BN254 (~100b exTNFS) / BLS12-381 (~113.4b Cheon) KZG/PLONK demonstrations (0b PQ) | **Refused** by `ix verify` | `ix legacy verify --backend ixvm-a` |
+| Legacy pairing proofs (`IXL3BL1`, `--aiur-gl`, `--aiur-chain`; confined to `ix legacy`; BN254/`IXL3BN1` removed in 0.6.0) | BLS12-381 (~113.4b Cheon) KZG/PLONK demonstration (0b PQ); `IXL3BN1` rejected fail-closed everywhere | **Refused** by `ix verify` | `ix legacy verify --backend ixvm-a` |
 
 The compiler's role table is untrusted input. `roleBindingError` checks
 internal agreement with the published names. A partial table gets its own
@@ -108,14 +108,14 @@ here instead of repeating them.
 | Fixture (`Tests/Fixtures/…`) | Roots | Constants | Pin (`pinnedDigest`) | SHA-256 prefix | Write variable |
 |---|---:|---:|---|---|---|
 | `release-05-closure-manifest.txt` | 121 | 11,418 | `Ix/Cert/Security/ClosureManifest.lean` | `7fd737d8` | `IX_RELEASE05_CLOSURE_MANIFEST_WRITE` |
-| `compiled-ixvm-e2e-closure-manifest.txt` | 466 | 61,429 | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean` | `7f092388` | `IX_COMPILED_IXVM_E2E_CLOSURE_MANIFEST_WRITE` |
+| `compiled-ixvm-e2e-closure-manifest.txt` | 466 | 62,531 | `IxCCAiur/IxCCAiur/Compression/Refine/EndToEnd/CompiledIxVMClosureManifest.lean` | `d84e0cca` | `IX_COMPILED_IXVM_E2E_CLOSURE_MANIFEST_WRITE` |
 | `ixvm-c-closure-manifest.txt` | 55 | 44,658 | `IxCCAiur/IxCCAiur/ClosureManifest.lean` | `6e34e57e` | `IXVM_C_CLOSURE_MANIFEST_WRITE` |
 | `pipeline-closure-manifest.txt` | 29 | 20,999 | `IxCCAiur/IxCCAiur/Compression/PipelineClosureManifest.lean` | `e19f6426` | `IX_PIPELINE_CLOSURE_MANIFEST_WRITE` |
-| `statement-closure-manifest.txt` | 652 | 19,381 | `Ix/Cert/StatementClosureManifest.lean` | `c1fc020f` | `IX_STATEMENT_CLOSURE_MANIFEST_WRITE` |
-| `security-128-closure-manifest.txt` | 90 | 12,054 | `Ix/Cert/Security128ClosureManifest.lean` | `64040ff5` | `IX_SECURITY128_CLOSURE_MANIFEST_WRITE` |
-| `aiur-compression-closure-manifest.txt` | 46 | 9,493 | `Ix/Cert/AiurCompressionClosureManifest.lean` | `79c59fc2` | `IX_AIUR_COMPRESSION_CLOSURE_MANIFEST_WRITE` |
+| `statement-closure-manifest.txt` | 652 | 19,707 | `Ix/Cert/StatementClosureManifest.lean` | `7dfebf3e` | `IX_STATEMENT_CLOSURE_MANIFEST_WRITE` |
+| `security-128-closure-manifest.txt` | 90 | 12,376 | `Ix/Cert/Security128ClosureManifest.lean` | `67c65c1d` | `IX_SECURITY128_CLOSURE_MANIFEST_WRITE` |
+| `aiur-compression-closure-manifest.txt` | 33 | 9,561 | `Ix/Cert/AiurCompressionClosureManifest.lean` | `e63956a7` | `IX_AIUR_COMPRESSION_CLOSURE_MANIFEST_WRITE` |
 | `compile-correct-closure-manifest.txt` | 1 | 11,923 | `Ix/Cert/ClosureManifest.lean` | `932a4421` | `IX_CERT_CLOSURE_MANIFEST_WRITE` |
-| `circuit-composed-closure-manifest.txt` | 1 | 9,076 | `IxVM_A_Refinement/Endpoint/ClosureManifest.lean` | `4145f4ba` | `IXVM_CLOSURE_MANIFEST_WRITE` |
+| `circuit-composed-closure-manifest.txt` | 1 | 9,309 | `IxVM_A_Refinement/Endpoint/ClosureManifest.lean` | `96da40dc` | `IXVM_CLOSURE_MANIFEST_WRITE` |
 | `check-bytes-closure-manifest.txt` | 4 | 7,634 | `IxCK/Kernel/Admission/ClosureManifest.lean` | `b9bce331` | `IXC_CLOSURE_MANIFEST_WRITE` |
 
 To regenerate one, build its module with the write variable set to the

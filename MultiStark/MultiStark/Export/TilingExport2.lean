@@ -2,7 +2,6 @@ import Aiur.Tiling
 import Aiur.Tiling.SingleCircuit
 import Aiur.Tiling.BLS12381
 import Aiur.Tiling.EnablesFast
-import Aiur.Library.Field.BN254.Prime
 import Aiur.Library.Field.BLS12381.Prime
 import Aiur.Library.U32.Goldilocks
 import Aiur.Tiling.Ixa
@@ -54,8 +53,8 @@ order; the exit status is nonzero, and the layout file is not written, unless
 every check accepts. The fixed path may be `/dev/stdout`, so that a consumer
 reads the matrix from a pipe instead of a file.
 
-Usage: `tiling_export2 [--goldilocks | --bls12-381 | --bn254 | --field <name>] [--single-circuit [--pow2-rows] [--min-rows N] [--packed-rows N]] input.json output.json (fixed.bin | /dev/stdout | -) [tables.bin]`.
-The fixed file is in the `IXTLFX01` format of `TilingExport.lean`.
+Usage: `tiling_export2 [--goldilocks | --bls12-381 | --field <name>] [--single-circuit [--pow2-rows] [--min-rows N] [--packed-rows N]] input.json output.json (fixed.bin | /dev/stdout | -) [tables.bin]`.
+The fixed file is in the `IXTLFX01` format.
 
 With `--single-circuit` (non-mixed compact mode only, requiring `tables.bin`),
 all shards and compact tables are horizontally packed via
@@ -68,8 +67,8 @@ per-constituent offsets / optional `active_col`, and serialized `packCircuit`
 graph, and `fixed.bin` receives ONE `IXTLFX01` block for the packed fixed
 matrix (`packedRows × fixed_width`).
 
-Field selection defaults to BN254 (`Aiur.Library.Field.BN254.modulus`) for
-backwards compatibility:
+Field selection defaults to Goldilocks (`2^64 − 2^32 + 1`,
+`Aiur.Library.U32.Goldilocks.modulus`; BN254 was removed in Ix 0.6.0):
 * Pass `--goldilocks` (or `--field goldilocks`, or `"field": "goldilocks"`) to
   run over Goldilocks (`2^64 − 2^32 + 1`, `Aiur.Library.U32.Goldilocks.modulus`),
   enforcing `Aiur.Tiling.Goldilocks.{narrow_heap_sound_compact_goldilocks,
@@ -115,35 +114,30 @@ open Aiur.Tiling.Periodic
 
 /-- The prime field the exporter runs over. -/
 inductive FieldChoice where
-  | bn254
   | goldilocks
   | bls12381
   deriving BEq, DecidableEq
 
 def FieldChoice.name : FieldChoice → String
-  | .bn254 => "bn254"
   | .goldilocks => "goldilocks"
   | .bls12381 => "bls12-381"
 
 def FieldChoice.parse (s : String) : Except String FieldChoice :=
   match s with
-  | "bn254" => pure .bn254
+  | "bn254" => throw "BN254 (EP3) was removed in Ix 0.6.0; expected goldilocks or bls12-381"
   | "goldilocks" => pure .goldilocks
   | "bls12-381" | "bls12381" => pure .bls12381
-  | _ => throw s!"unknown field {s} (expected bn254, goldilocks, or bls12-381)"
+  | _ => throw s!"unknown field {s} (expected goldilocks or bls12-381)"
 
 /-- Maximum `bound` allowed by the field's tiling soundness theorem
-(`2^63` for `Aiur.Tiling.Goldilocks`, `2^254` for `Aiur.Tiling.BLS12381`,
-`BN254.modulus` for BN254). -/
+(`2^63` for `Aiur.Tiling.Goldilocks`, `2^254` for `Aiur.Tiling.BLS12381`). -/
 def FieldChoice.maxBound : FieldChoice → Nat
-  | .bn254 => Aiur.Library.Field.BN254.modulus
   | .goldilocks => 2 ^ 63
   | .bls12381 => 2 ^ 254
 
 /-- Maximum depth-limb bit width (`cfg.bits`) allowed by the field's tiling
 soundness theorem (`24` for Goldilocks, `214` for BLS12-381). -/
 def FieldChoice.maxDepthBits : FieldChoice → Option Nat
-  | .bn254 => none
   | .goldilocks => some 24
   | .bls12381 => some 214
 
@@ -169,14 +163,14 @@ def parseArgsAux (opts : CliOptions) (pos : Array String) : List String →
   | [] => pure (opts, pos)
   | "--goldilocks" :: rest => do
       parseArgsAux (← setFieldOpt opts .goldilocks) pos rest
-  | "--bn254" :: rest => do
-      parseArgsAux (← setFieldOpt opts .bn254) pos rest
+  | "--bn254" :: _ =>
+      throw "BN254 (EP3) was removed in Ix 0.6.0; use --goldilocks or --bls12-381"
   | "--bls12-381" :: rest | "--bls12381" :: rest => do
       parseArgsAux (← setFieldOpt opts .bls12381) pos rest
   | "--field" :: f :: rest => do
       let fc ← FieldChoice.parse f
       parseArgsAux (← setFieldOpt opts fc) pos rest
-  | ["--field"] => throw "--field expects bn254, goldilocks, or bls12-381"
+  | ["--field"] => throw "--field expects goldilocks or bls12-381"
   | "--single-circuit" :: rest =>
       parseArgsAux { opts with singleCircuit := true } pos rest
   | "--pow2-rows" :: rest =>
@@ -203,7 +197,7 @@ def parseArgs (args : List String) :
   match pos.toList with
   | [a, b, c] => pure (opts, a, b, c, none)
   | [a, b, c, d] => pure (opts, a, b, c, some d)
-  | _ => throw "usage: tiling_export2 [--goldilocks | --bls12-381 | --bn254 | --field <name>] [--single-circuit [--pow2-rows] [--min-rows N] [--packed-rows N]] input.json output.json (fixed.bin | -) [tables.bin]"
+  | _ => throw "usage: tiling_export2 [--goldilocks | --bls12-381 | --field <name>] [--single-circuit [--pow2-rows] [--min-rows N] [--packed-rows N]] input.json output.json (fixed.bin | -) [tables.bin]"
 
 /-- Row indices checked directly against `SingleCircuit.packFixed`: row 0,
 each constituent's last active row and first inactive row, and the final packed row. -/
@@ -1222,21 +1216,17 @@ def main (args : List String) : IO UInt32 := do
     | .ok fj => match fj.getStr? with
         | .ok s => match FieldChoice.parse s with
             | .ok fc => pure (some fc)
-            | .error _ => do IO.eprintln "field must be bn254, goldilocks, or bls12-381"; return 1
-        | .error _ => do IO.eprintln "field must be bn254, goldilocks, or bls12-381"; return 1
+            | .error e => do IO.eprintln e; return 1
+        | .error _ => do IO.eprintln "field must be goldilocks or bls12-381"; return 1
   let field : FieldChoice ← match opts.field, jsonField with
     | some c, some f =>
         if c == f then pure c
         else do IO.eprintln s!"CLI field {c.name} conflicts with input field {f.name}"; return 1
     | some c, none => pure c
     | none, some f => pure f
-    | none, none => pure .bn254
+    | none, none => pure .goldilocks
   let base := (System.FilePath.mk input).parent.getD "."
   match field with
-  | .bn254 =>
-      have : Fact (Nat.Prime Aiur.Library.Field.BN254.modulus) :=
-        ⟨Aiur.Library.Field.BN254.modulus_prime⟩
-      run Aiur.Library.Field.BN254.modulus .bn254 opts t0 j base output fixedPath tablesPath
   | .goldilocks =>
       have : Fact (Nat.Prime Aiur.Library.U32.Goldilocks.modulus) :=
         ⟨Aiur.Library.U32.Goldilocks.modulus_prime⟩

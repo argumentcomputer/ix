@@ -5,16 +5,16 @@ import Mathlib.Algebra.Field.Rat
 
 /-! Cross-language transport fixture for the version-three artifact codec.
 The compiler runs over Rat and every emitted coefficient must be integral;
-the encoder stores its canonical residue under the BN254 scalar modulus.
+the encoder stores its canonical residue under the BLS12-381 scalar modulus.
 This tests serialization of compiled structure, not execution or proving over
-BN254, which requires a separate field backend and field instantiation. -/
+BLS12-381, which requires a separate field backend and field instantiation. -/
 
 open Aiur
 
 namespace WideArtifactFixture
 
 def modulus : Nat :=
-  21888242871839275222246405745257275088548364400416034343698204186575808495617
+  52435875175126190479447740508185965837690552500527637822603658699938581184513
 
 def source : Modules.Program Nat := aiur_modules% "
 module Wide {
@@ -22,18 +22,18 @@ module Wide {
     (0,), (340282366920938463481821351505477763077,),
   }
   table outputs: Field {
-    21888242871839275222246405745257275088548364400416034343698204186575808495616,
+    52435875175126190479447740508185965837690552500527637822603658699938581184512,
     340282366920938463481821351505477763077,
   }
   map lookup(x: Field) -> Field = inputs => outputs;
   fn guarded(x: Field) -> Field {
-    let 21888242871839275222246405745257275088548364400416034343698204186575808495616 = x;
+    let 52435875175126190479447740508185965837690552500527637822603658699938581184512 = x;
     x
   }
   fn choice(x: Field) -> Field {
     match x {
       340282366920938463481821351505477763077 => 0,
-      _ => 21888242871839275222246405745257275088548364400416034343698204186575808495616,
+      _ => 52435875175126190479447740508185965837690552500527637822603658699938581184512,
     }
   }
   fn literal(x: Field) -> Field { x + 340282366920938463481821351505477763077 }
@@ -73,7 +73,7 @@ def main (args : List String) : IO Unit := do
   let (exported, trace) ← IO.ofExcept (Trace.exportPlanWide modulus encode
     compiled.circuit.inlined.program compiled.circuit.artifact exported)
   let bytes ← IO.ofExcept (Artifact.packageWide exported modulus encode (some trace))
-  let path := args.headD "crates/aiur/tests/fixtures/bn254-wide.ixa"
+  let path := args.headD "crates/aiur/tests/fixtures/bls12-381-wide.ixa"
   if args.contains "--check" then
     let expected ← IO.FS.readBinFile path
     unless expected.data == bytes.data do

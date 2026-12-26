@@ -58,7 +58,7 @@ Ix 0.5.0 (Lean `4.34.1`, `ix --version` = `4.34.1|0.5.0`, `ixck --version` = `4.
 | Command | Summary |
 |---|---|
 | `ix dev <subcommand>` | Non-release bypass verifiers/producers, diagnostics, benchmarking, and P2P tools (see §6): `verify`, `prove {claim,env,binding,elab}`, `compress`, `aggregate`, `check-vm`, `margin {export,verify}`, `bench`, `codegen`, `validate-lean`, `diff`, `decompile`, `compile-export`, `net {serve, put, get}`. |
-| `ix legacy <subcommand>` | Legacy BN254/BLS12-381 KZG/PLONK pairing demonstrations — **not supported in production** (see §5): `setup`, `aiur-key`, `aiur-check`, `aiur-chain-key`, `run-stages`, `compress`, `verify`. |
+| `ix legacy <subcommand>` | Legacy BLS12-381 KZG/PLONK pairing demonstration (BN254/EP3 removed in Ix 0.6.0) — **not supported in production** (see §5): `setup`, `aiur-key`, `aiur-check`, `aiur-chain-key`, `run-stages`, `compress`, `verify`. |
 
 ---
 
@@ -126,13 +126,13 @@ Human-readable Lean constant names stored in `.ixe` metadata are **unauthenticat
 
 ## 5. Legacy Pairing Group: `ix legacy`
 
-All pairing-based BN254 (~100b classical, 0b PQ) and BLS12-381 (~113.4b classical limited by Cheon on Filecoin setup, 0b PQ) commands are academic demonstrations, **not supported in production**, and strictly confined to `ix legacy` (see [legacy-pairing.md](legacy-pairing.md)):
+Legacy BLS12-381 (`EP2`, ~113.4b classical limited by Cheon on Filecoin setup, 0b PQ) pairing commands are academic demonstrations, **not supported in production**, and strictly confined to `ix legacy` (see [legacy-pairing.md](legacy-pairing.md)). Legacy BN254 (`EP3`, `--bn254`, `IXL3BN1`) was removed in Ix 0.6.0 due to ~100b pairing-curve security margins:
 
-- `ix legacy setup [--bn254 | --bls12-381 | --dev-srs]` — Download/verify KZG powers-of-tau SRS files (`--dev-srs` exits `4` without verifying an SRS).
-- `ix legacy aiur-key` / `ix legacy aiur-check` / `ix legacy aiur-chain-key` — Manage legacy Aiur `CompressGL` / GL-to-BN keys (uses `*-digest` pins).
-- `ix legacy run-stages` — Execute single-process Aiur L3 compression stage manifests.
-- `ix legacy compress` — Legacy pairing compression (`--backend ixvm-a` + `--aiur-stages`/`--aiur-gl`/`--aiur-chain`, `--dev-srs`).
-- `ix legacy verify` — Legacy pairing verification (`--backend ixvm-a` + `--l3-verifier`/`--aiur-gl`/`--aiur-chain`, `*-digest` pins; `--dev-srs` prints development-only notice and exits `4`).
+- `ix legacy setup [--bls12-381 | --dev-srs]` — Configure Filecoin `challenge_19` KZG powers-of-tau SRS cache (`--dev-srs` exits `4` without verifying an SRS; `--curve bn254` is rejected fail-closed).
+- `ix legacy aiur-key` / `ix legacy aiur-check` / `ix legacy aiur-chain-key` — Retired legacy Aiur KZG key management stubs (fail closed).
+- `ix legacy run-stages` — Retired legacy Aiur L3 compression stage runner (fails closed).
+- `ix legacy compress` — Legacy BLS12-381 pairing compression (`--backend ixvm-a` + `--bls12-381` / `--aiur-stages`, `--dev-srs`; fails closed as retired).
+- `ix legacy verify` — Legacy BLS12-381 pairing verification (`--backend ixvm-a` + `--l3-verifier`, `*-digest` pins; `IXL3BN1` rejected fail-closed as retired; `--dev-srs` prints development-only notice and exits `4`).
 
 ---
 

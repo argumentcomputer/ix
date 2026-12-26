@@ -5,16 +5,15 @@
 
   Lean-side KZG Retirement Audit (verified across entire repo incl. `IxCCAiur/`
   and `IxVM_A/`):
-  - `Ix/Cert/AiurCompression/**`, `MultiStark/MultiStark/{BLS,BN}/**`, and
-    `MultiStark/lakefile.lean` CANNOT yet be deleted in Wave 4 because active
-    formalization files import them:
+  - Legacy BN254 (`EP3`: `MultiStark/MultiStark/BN/**`, `Aiur/Examples/BN254*.lean`,
+    BN254 Solidity verifiers, `--bn254`, `IXL3BN1`) was removed in Ix 0.6.0.
+  - `Ix/Cert/AiurCompression/**` and `MultiStark/MultiStark/BLS/**` remain active
+    for legacy BLS12-381 (`EP2`) and `IxCCAiur` formalization dependencies:
     - `IxCCAiur/IxCCAiur/Compression/{CompressWrapCoreSpec,EndToEndChain,KzgPairingSpec,ShplonkAgm,TerminalChain}.lean`
       import `Ix.Cert.AiurCompression.{StatementBinding,DeferredFold,OuterRelation,StageBridge,EndToEnd,Consistency,TerminalRelation}`.
-    - `Ix/Cert/AiurCompression/ProgramPins.lean` imports `MultiStark.{BLS,BN}.KzgPackedTerminal`.
+    - `Ix/Cert/AiurCompression/ProgramPins.lean` imports `MultiStark.BLS.KzgPackedTerminal`.
     - `Ix/Cert/Crypto/AxiomAudit.lean` imports `Ix.Cert.AiurCompression.EndpointSecurity`.
     - `Ix/Cli/{CompressCmd,FormalAggregate,LegacyCmd}.lean` import `Ix.Cli.AiurCompression`.
-    - `MultiStark/Examples/{BNGrouping,CompressBN,KzgPacked,KzgPackedTerminal,KzgSource,KzgXof}.lean`
-      import `MultiStark.BN.*`.
     - `lakefile.lean:1010,1015,1183` references `Ix.Cert.AiurCompression.*`,
       `Ix.Cert.AiurCompressionClosureManifest`, and `Scripts/CheckAiurCompressionFixtures.lean`.
   - Meanwhile, Cargo/Rust pairing crates are 100% purged (`crates/proof-compression/`

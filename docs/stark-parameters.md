@@ -12,12 +12,13 @@ This document specifies:
 1. Production Protocol `v6` and `v6-zk` parameters, wire format invariants, and
    the enforced query-phase 128-bit security floor.
 2. FRI soundness estimation with `lake exe fri-security`.
-3. A concrete security-bit calculation and comparison table across all three
+3. A concrete security-bit calculation and comparison table across the active
    Ix proof endpoints (**Endpoint 1: Native STARK `v6`/`v6-zk`**, the supported
-   production compact output; **Endpoint 2: BLS12-381 Filecoin $2^{27}$ / EIP-2537**
-   and **Endpoint 3: Pre-Pectra BN254 Aztec Ignition**, both legacy demonstrations
-   under `ix legacy`, refused by production `ix verify`), clearly separating
-   Lean-4 kernel-certified properties from cryptanalytic literature estimates.
+   production compact output; **Endpoint 2: BLS12-381 Filecoin $2^{27}$ / EIP-2537**,
+   a legacy demonstration quarantined under `ix legacy` and refused by production
+   `ix verify`; **Endpoint 3: BN254** was removed in Ix 0.6.0 due to ~100-bit
+   exTNFS pairing-curve security margins), clearly separating Lean-4
+   kernel-certified properties from cryptanalytic literature estimates.
 4. How to update parameters safely.
 
 ---
@@ -650,21 +651,20 @@ in Lean by `OuterCompact.outerAcceptsStrict`). The pinned keys cover one
 `compiled-trace-v1` hop, the default, and a 4-hop `lean-tiling2-v1` ladder. The
 envelope format admits up to 8 hops; a chain other than the pinned one is verified
 only with `--outer-vk` / `--outer-vk-digest` / `--outer-meta` / `--outer-meta-digest`.
-The legacy hand-written recursive KZG (`IXCMP…`/`IXBN…`) and Plonkish v2
-(`IXSTARK6` v2) endpoints are retired and unconditionally refused by `ix verify`.
-The pairing-based Aiur compression stages (`ix legacy run-stages`,
-`--aiur-stages`, `--aiur-gl`, `--aiur-chain`) for **Endpoint 2 (BLS12-381)** and
-**Endpoint 3 (BN254)** remain available solely as legacy academic demonstrations
-under `ix legacy` (refused by production `ix verify`, with no
-bundled release L3 verifying key or stage manifest; see
+The legacy hand-written recursive KZG (`IXCMP…`/`IXBN…`), Plonkish v2
+(`IXSTARK6` v2), and **Endpoint 3 (BN254, `IXL3BN1`)** endpoints were removed /
+retired and are unconditionally refused fail-closed. The pairing-based Aiur
+compression endpoint for **Endpoint 2 (BLS12-381)** remains quarantined solely
+as a legacy academic demonstration under `ix legacy` (refused by production
+`ix verify`, with no bundled release L3 verifying key or stage manifest; see
 [legacy-pairing.md](legacy-pairing.md)).
 
 Regardless of whether the inner stages are compiled from Aiur or wrapped by the
-STARK shrinker, every Ix proof terminates at one of **three cryptographic
-endpoints** with distinct classical security, post-quantum security, trust setup,
-and on-chain verification properties:
+STARK shrinker, the active endpoints (plus historical Endpoint 3 for reference)
+have distinct classical security, post-quantum security, trust setup, and
+on-chain verification properties:
 
-| Security Dimension | Endpoint 1: Native STARK (`v6` / `v6-zk`, `--stark` / `--stark-zk`, **supported production output**) | Endpoint 2: BLS12-381 KZG / EIP-2537 PLONK (`ix legacy --bls12-381`; legacy demo only) | Endpoint 3: BN254 KZG / Pre-Pectra PLONK (`ix legacy --bn254`; legacy demo only; recursive KZG & Groth16 retired) |
+| Security Dimension | Endpoint 1: Native STARK (`v6` / `v6-zk`, `--stark` / `--stark-zk`, **supported production output**) | Endpoint 2: BLS12-381 KZG / EIP-2537 PLONK (`ix legacy --bls12-381`; legacy demo only) | Endpoint 3: BN254 (**REMOVED in Ix 0.6.0**; historical comparison only) |
 | --- | --- | --- | --- |
 | **Headline Classical Security** | **124 b byte-ROM** (bits of hashing work) single-proof (`OuterCompact.outerAcceptsStrict`, `outerVerify_sound`) / **123 b** two-run (`123.7b`/`123b` for `--stark-zk` via `outerVerify_zk_sound_*`). Each bounds one verifier call. The multi-hop capstones (`CompiledIxVMOuterE2E`, `ConstructiveMultiHopAllShapesE2E`, `FrontendMultiHopE2E`, `CompressWrapMultiHopE2E`) assume `ChildKnowledgeAfter` and a chain of linked hops and have no instance at the pinned keys ([security.md](security.md), section 3); **127.71 b ideal-sponge hash ceiling** (`136.7–141.9 b` interactive JBR / Johnson query-phase estimate, distinct from overall hashing-work soundness; hash-limited by 32B `BLAKE3-256` `c=3/2` collisions — never `128.0b` classical with 32B digests). `CertiFRI` (`64a17ec8`) + `Ix.Cert.Security.SecurityAudit` (121-root manifest) prove full-cap Johnson-regime multi-shard **field-balance** (`BatchStatementHoldsFieldPlain`, $\varepsilon_{\text{rbr}} \le \tfrac{3}{4}\cdot 2^{-128}$, $\theta = 569/1024, L = 5$ inner; $\theta = 37/128, L = 10$ default `ULTRA_COMPACT_400KB_ZK`; $\theta = 77/256, L = 8$ `--balanced` `COMPACT_400KB_BALANCED`), plus a guarded inner field and integer memo reduction at 133 bits per round for fixed-trace keys passing all shape, shard, row and degree gates (`guardedMemo_soundness_133`), and keyed byte-level soundness for `Profile.verifyBytesPinned` (executed directly by pure-Lean `ix verify --ixvm-vk/--aggr-vk` and `verify-multistark`). The integer side conditions of five concrete shapes (`ixvm-2p23` 64sh/4096sh, `aggr-2p22`, `rec-2p22`, `ep1-v6-hop4`) are discharged in the Lean kernel. `Scripts/CheckFormal.lean` compares the `ixvm-2p23` and `ixvm-c-2p23` ceilings with fixtures of the pinned keys (`Tests/Fixtures/fri-security/`). `ep1-v6-hop4` is the outer shape of the removed Plonkish shrinker, not of the shipped one. | **~113.44 b** *(Cheon $q$-SDH on Filecoin $2^{28}-2$ SRS; curve target-group exTNFS ~117–126 b, Pollard-$\rho$ ~127.25 b)* | **~100–103 b** *(BN254 target-group exTNFS; Botrel 2026: $2^{103.2}$ — rejected by 128-bit profile)* |
 | **Headline Post-Quantum Security** | **61.5 b per verifier call at the full cap**; **64.0 b** under tighter caps (`≤ 2^23`) that only `ix verify --qrom64` enforces, for a direct IxVM-C batch; about 60.0 b and 62.5 b for an explicit chain of eight hops in which every proof is output (a model chain: the shipped ladders have one and four hops, and a compact proof contains only the last proof). Ideal-sponge standard-QRO in **quantum oracle queries** (zero custom axioms, Zhandry compressed oracle + standard-QRO equivalence in `CertiFRI` `64a17ec8` + `Ix.Cert.Security.SecurityAudit` + `CompiledIxVMOuterQrom` + `CompiledIxVMFullQrom`). **Single-outer narrow recursion assumes local `ChildKnowledge`**. Covers inner binary `v6` (`Pinned.keyOk`), transparent EP1 (`compact400KBBalanced`/Fast/Compact + pinned-VK `outerCompact_outerKeyCheckPinnedVk_stdQro*`), **1-shard hiding outer compact `v6-zk`** (`~61.5b` full-cap via `outerCompactZk_outerZkKeyCheck{,PinnedVk}_stdQro*` & `64.0b` for `≤ 2^21/23/18` via `stdQro64_verifySingleMultiZk_*`), and multi-circuit / 4-circuit `Frontend+IxVM+Aggr+EP1` / zero-loss `ShardedTopo` / explicit-chain 8-hop transparent QRO. 32B `BLAKE3-256` gives `~84–85b` BHT (`83.0b` CMS19) hash headroom (`+19b` above 64b); multi-block byte-level BLAKE3 QROM and multi-circuit hiding QRO are post-0.5. *(A 128-bit PQ `v7` architecture with `Goldilocks^5` + `BLAKE2b-512` is documented below for post-0.5.)* | **0 bits** *(Shor breaks ECDLP / pairings in poly-time)* | **0 bits** *(Shor breaks ECDLP / pairings in poly-time)* |
@@ -677,7 +677,7 @@ and on-chain verification properties:
 | **Subgroup Check Requirement** | N/A | **Mandatory `G1` prime-order check** ($h_1 \approx 2^{125.84} > 1$, $3 \mid h_1$; $\psi(P) = [-u^2]P$) | $h_1 = 1$ in $G_1$ (curve check suffices); $G_2$ has $h_2 = 2q - r$ (checked on SRS import/verify) |
 | **Trusted Setup / SRS** | **None (transparent)** | **Filecoin Phase 1 `challenge_19`** ($2^{27}$ trace / $2^{28}-2$ public degree, universal 1-of-$N$, no Phase 2) | **PLONK/KZG:** Aztec Ignition (100.8 M points, exponents $0..100{,}799{,}999$; $2^{28}$ is the 2-adicity of $r$, not the ceremony size; universal 1-of-$N$, 176 participants). **Groth16:** circuit-specific Phase 2 (dev-only / retired) |
 | **Zero-Knowledge Posture** | `v6`: transparent non-ZK; `v6-zk`: hiding PCS by design (32B salt, $2\times$ odd-coset, $W_R \ge 4$, 1-circuit); `CertiFRI` (`64a17ec8`) proves an honest-verifier ZK theorem in the ROM for the Lean-model prover with fixed challenges (`v6-zk`) (including the `max_log_arity` minimum-degree floor fix) with distinguishing bound $N_{\text{RO}} \cdot L_{\text{unopened}} / |\text{Salt}|$ ($|\text{Salt}| = 2^{256}$), while the shipped Rust prover derives salts with keyed BLAKE3 from a 32-byte seed and has **no hiding theorem** | Final PLONK: ZK by design (no hiding theorem for the Rust prover); bare recursive KZG: succinct non-ZK | Final PLONK: ZK by design (no hiding theorem for the Rust prover); bare recursive KZG: succinct non-ZK |
-| **Target Environment** | **Supported production output** (off-chain / pure-Lean `ix verify`) | Legacy demonstration (`ix legacy`, EIP-2537; refused by production `ix verify`) | Legacy demonstration (`ix legacy`, EIP-196/197; refused by production `ix verify`) |
+| **Target Environment** | **Supported production output** (off-chain / pure-Lean `ix verify`) | Legacy demonstration (`ix legacy`, EIP-2537; refused by production `ix verify`) | **Removed in Ix 0.6.0** (`IXL3BN1` rejected fail-closed everywhere) |
 
 **These rows are per-component figures paired with explicit end-to-end theorems.** The end-to-end statements and their proved and heuristic terms are in [security.md](security.md) and [Ix/Cert/Aggr/Recursion.lean](../Ix/Cert/Aggr/Recursion.lean):
 - When the consumer verifies an aggregation root STARK natively (`ix verify`), the root term is CertiFRI's proved bound and the IxVM children rest on `ChildKnowledgeAfter`;
@@ -727,18 +727,9 @@ and on-chain verification properties:
 - **KZG / PLONK Schwartz–Zippel & Fiat–Shamir:** Over $\mathbb{F}_r$ ($\log_2 r \approx 254.86$), polynomial identity checks at degree $2^{27}$ (KZG trace cap) and $2^{25}$ (final PLONK) lose at most 27 and 25 bits respectively ($\ge 227.86$b and $\ge 229.86$b); deferred pairing folding loses $\le 1/r$ ($254.86$b); batched Horner openings over $m$ polynomials lose $\le (m - 1)/r$. Fiat–Shamir uses BLAKE3 (recursive KZG) and SHA-256 (final PLONK / `Bls12381PlonkVerifier.sol`), each providing **128 bits** classical collision resistance.
 - **SRS provenance:** Filecoin Phase 1 `challenge_19` (`FILECOIN_CHALLENGE_19_BLAKE2B` BLAKE2b-512 pin, verified `FILECOIN_TAU_G1` / `FILECOIN_TAU_G2` anchors, `crates/proof-compression/src/kzg/srs/filecoin.rs`). Universal setup (1-of-$N$ honest participant); no circuit-specific Phase 2 setup.
 
-#### 3. Endpoint 3 — BN254 (Aztec Ignition, Pre-Pectra EVM; legacy demonstration under `ix legacy`)
+#### 3. Endpoint 3 — BN254 (**Removed in Ix 0.6.0**; historical rationale)
 
-- **Curve parameters:** Barreto–Naehrig curve (`alt_bn128`, EIP-196/EIP-197), $k = 12$, seed $u = 4965661367192848881$:
-  - $q \approx 2^{253.60}$ ($\log_2 q = 253.60$, $\log_2 q^{12} = 3043.16$),
-  - $r \approx 2^{253.60}$ ($\log_2 r = 253.60$, 2-adicity $28$),
-  - `G1` cofactor $h_1 = 1$ (prime order; `G2` has cofactor $h_2 = 2q - r$).
-- **Discrete logarithm & exTNFS:**
-  - Pollard-$\rho$ in $G_1$: $\approx \mathbf{126.62}$ bits.
-  - Cheon $q$-SDH with the 100.8 M published Ignition powers: the largest usable divisor found is $d = 3 \cdot 2^{25} \mid r - 1$ ($\log_2 d = 26.585$), giving $\frac{1}{2}(253.60 - 26.585) \approx \mathbf{113.5}$ bits ($2^{28} \mid r - 1$ is not usable: only about $2^{26.6}$ powers were published; see [EndpointSecurity.lean](../Ix/Cert/AiurCompression/EndpointSecurity.lean)).
-  - **exTNFS in $\mathbb{F}_{q^{12}}^*$ (bottleneck):** Kim–Barbulescu (2016), Menezes–Sarkar–Singh (2016), Barbulescu–Duquesne (2019), and Guillevic (2020) reduce BN254 target-field DLP to **~100 bits** classical. Consequently, Endpoint 3 fails Ix's Lean 128-bit compression profile (`negControl_bn254_fq_below_380`, `negControl_bn254_rejected_128`) and is retained only as a legacy demonstration under `ix legacy` (refused by production `ix verify`; see [legacy-pairing.md](legacy-pairing.md)).
-  - **Post-quantum:** **0 bits** (Shor's algorithm).
-- **Schwartz–Zippel, Fiat–Shamir, and SRS:** Over $\mathbb{F}_r$ ($\log_2 r = 253.60$), polynomial checks at $2^{28}$ / $2^{25}$ retain $\ge 225.60$b / $\ge 228.60$b; folded pairing retains $253.60$b. Recursive KZG uses BLAKE3 (128b classical) and final PLONK (`PlonkVerifier.sol`) uses SHA-256 (128b classical); Groth16 is non-interactive (AGM / Knowledge-of-Exponent). KZG and PLONK use Aztec MAIN IGNITION (positions 196–197, 176 participants, universal 1-of-$N$). Groth16 requires a circuit-specific Phase 2 setup; the bundled Groth16 key is **development-only** (known trapdoor) and is rejected unless `--dev-srs` / `--dev-final-srs` is passed explicitly.
+- **Why BN254 was removed:** Barreto–Naehrig (`alt_bn128`, $q \approx 2^{253.60}$, $r \approx 2^{253.60}$, $q^{12} \approx 2^{3043.16}$) suffers from extended tower number field sieve (exTNFS) attacks in $\mathbb{F}_{q^{12}}^*$ reducing target-field DLP to **~100–103 bits** classical (Kim–Barbulescu 2016, Menezes–Sarkar–Singh 2016, Barbulescu–Duquesne 2019, Guillevic 2020, Botrel 2026) and **0 bits** post-quantum (Shor's algorithm). Endpoint 3 fails Ix's Lean 128-bit compression profile (`negControl_bn254_fq_below_380`, `negControl_bn254_rejected_128`). All BN254 circuits, Solidity verifiers, CLI flags (`--bn254`), and tests were removed in Ix 0.6.0, and the wire tag `IXL3BN1\0` is permanently reserved/retired and rejected fail-closed (see [legacy-pairing.md](legacy-pairing.md)).
 
 ---
 
@@ -761,7 +752,7 @@ pinned in ten manifests, among them `Ix/Cert/Security/ClosureManifest.lean`
 `Ix/Cert/StatementClosureManifest.lean`
 (`Tests/Fixtures/statement-closure-manifest.txt`, 652 roots), and
 `Ix/Cert/AiurCompressionClosureManifest.lean`
-(`Tests/Fixtures/aiur-compression-closure-manifest.txt`, 46 roots). Their constant
+(`Tests/Fixtures/aiur-compression-closure-manifest.txt`, 33 roots). Their constant
 counts, digests and regeneration commands are in one table,
 [claims.md](claims.md#closure-manifests).
 

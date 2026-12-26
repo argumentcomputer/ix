@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 pragma solidity ^0.8.28;
 
-import {IGroth16Verifier} from "./IxGroth16Verifier.sol";
+interface IGroth16Verifier {
+    function verifyProof(bytes calldata proof, uint256[2] calldata publicInputs) external view;
+}
 
 /// @notice Legacy demonstration only. Do not deploy in production.
 /// Classical security is capped at about 113 bits for BLS12-381.

@@ -6,7 +6,7 @@ interface IPlonkVerifier {
 }
 
 /// @notice Legacy demonstration only. Do not deploy in production.
-/// Classical security is capped at about 100 bits for BN254 and 113 bits for BLS12-381.
+/// Classical security is capped at about 113 bits for BLS12-381 (EIP-2537).
 /// These pairing proofs offer zero bits of post-quantum security.
 /// @dev The verifier address and code hash fix the wrapper circuit and its aggregation-program prefix.
 contract IxPlonkVerifier {

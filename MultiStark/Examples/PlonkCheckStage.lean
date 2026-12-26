@@ -1,4 +1,3 @@
-import Aiur.Library.Field.BN254
 import Aiur.Library.Field.BLS12381.Prime
 import Aiur.Tiling.IxaTrace
 import Aiur.Tiling.WideIxa
@@ -11,7 +10,7 @@ import Aiur.Plonk.Stage
 /-!
 # PLONK checker over a wide stage
 
-`plonk_check_stage terminal.ixa schema.json [only] [maxRows] [selector-maps] [--bn254|--bls12-381]`
+`plonk_check_stage terminal.ixa schema.json [only] [maxRows] [selector-maps] [--bls12-381]`
 builds the stage with `WideIxa.stageOf` (every map kept, power-of-two rows)
 at the schema's capacities and decides `Plonk.stageOk airs P poolIdx`, the
 hypothesis of `stage_sound`, table by table. The map tables are the
@@ -191,15 +190,10 @@ def runFor (p : Nat) [Fact (Nat.Prime p)] (posArgs : List String) : IO UInt32 :=
   return if bad == 0 then 0 else 1
 
 def run (args : List String) : IO UInt32 := do
-  let useBls := args.contains "--bls12-381"
-  let useBn := args.contains "--bn254"
-  if useBls && useBn then
-    throw (IO.userError "cannot specify both --bn254 and --bls12-381")
-  let posArgs := args.filter fun a => a != "--bn254" && a != "--bls12-381"
-  if useBls then
-    runFor Aiur.Library.Field.BLS12381.modulus posArgs
-  else
-    runFor Aiur.Library.Field.BN254.modulus posArgs
+  if args.contains "--bn254" then
+    throw (IO.userError "BN254 (EP3) was removed in Ix 0.6.0; use --bls12-381")
+  let posArgs := args.filter fun a => a != "--bls12-381"
+  runFor Aiur.Library.Field.BLS12381.modulus posArgs
 
 end Aiur.Plonk.CheckStage
 

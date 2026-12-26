@@ -3,14 +3,15 @@ import Ix.Cli.CompressCmd
 import Ix.Cli.Options
 
 /-!
-# Legacy Pairing Compression Stages (Retired in `Ix 1.0`)
+# Legacy BLS12-381 Pairing Compression Stages (Retired in `Ix 1.0`)
 
-All BN254/BLS12-381 pairing/KZG compression stages (`ix-aiur-stages-v1`) are
-retired in `Ix 1.0` in favor of sovereign 128-bit post-quantum transparent/ZK
-STARK shrinking (`ix compress --stark` / `--stark-zk`). All `Lean.Json` /
-`Lean.Json.parse` marshaling has been purged from this module; commands fail
-closed with an explicit retirement message while preserving CLI symbol parity
-for `Ix.Cli.LegacyCmd` and `Tests.Ix.FormalEntryPin`.
+Legacy BN254 (`EP3`) was removed in Ix 0.6.0, and BLS12-381 (`EP2`) pairing/KZG
+compression stages (`ix-aiur-stages-v1`) are retired in `Ix 1.0` in favor of
+sovereign 128-bit post-quantum transparent/ZK STARK shrinking
+(`ix compress --mode stark|stark-zk`). All `Lean.Json` / `Lean.Json.parse`
+marshaling has been purged from this module; commands fail closed with an
+explicit retirement message while preserving CLI symbol parity for
+`Ix.Cli.LegacyCmd` and `Tests.Ix.FormalEntryPin`.
 -/
 
 set_option autoImplicit false

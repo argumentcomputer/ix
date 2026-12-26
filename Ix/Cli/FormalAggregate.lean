@@ -537,17 +537,23 @@ def outerClaim (ctx : Keys) (kind : ChildKind) (claim : Ix.Claim) : Array Aiur.G
 /-- 4-byte family prefix shared by all Aiur L3 compressed proof payloads (`IXL3*`). -/
 def l3ProofFamilyPrefix : ByteArray := "IXL3".toUTF8
 
-/-- 8-byte envelope tag for BN254 Aiur L3 PLONK proofs (`IXL3BN1\0`). -/
-def l3Bn254ProofTag : ByteArray := "IXL3BN1\x00".toUTF8
+/-- Reserved/retired 8-byte envelope tag formerly used for BN254 Aiur L3 PLONK
+proofs (`IXL3BN1\0`). Retired and removed in Ix 0.6.0; rejected fail-closed. -/
+def retiredL3Bn254ProofTag : ByteArray := "IXL3BN1\x00".toUTF8
+
+/-- Whether `proof` carries the retired BN254 Aiur L3 envelope (`IXL3BN1\0`). -/
+def isRetiredL3Bn254Proof (proof : ByteArray) : Bool :=
+  proof.extract 0 retiredL3Bn254ProofTag.size == retiredL3Bn254ProofTag
 
 /-- 8-byte envelope tag for BLS12-381 Aiur L3 PLONK proofs (`IXL3BL1\0`). -/
 def l3Bls12381ProofTag : ByteArray := "IXL3BL1\x00".toUTF8
 
-/-- Whether `proof` carries an Aiur L3 compressed proof envelope (`IXL3*`). -/
+/-- Whether `proof` carries a supported BLS12-381 Aiur L3 compressed proof
+envelope (`IXL3BL1\0`; retired `IXL3BN1\0` returns `false`). -/
 def isL3Proof (proof : ByteArray) : Bool :=
-  proof.extract 0 l3ProofFamilyPrefix.size == l3ProofFamilyPrefix
+  proof.extract 0 l3Bls12381ProofTag.size == l3Bls12381ProofTag
 
-/-- Verify an Aiur L3 proof envelope (`IXL3BN1\0` / `IXL3BL1\0`) against serialized
+/-- Verify a BLS12-381 Aiur L3 proof envelope (`IXL3BL1\0`) against serialized
 claim bytes and an independently BLAKE3-pinned `ix-l3-verifier-v1` bundle file.
 Returns `"<curve>\t<setup>"`. -/
 @[extern "rs_l3_verify_bundle"]
@@ -1609,6 +1615,9 @@ def verify (p : Cli.Parsed) (allowLegacy : Bool := false)
     let some addr := Address.fromString hex | throw (IO.userError "invalid aggregate address")
     let wrapper ← Compression.readProof addr
     rejectUnwiredV7ZkEnvelope s!"aggregate proof {addr}" wrapper.proof
+    if isRetiredL3Bn254Proof wrapper.proof then
+      throw (IO.userError s!"proof {addr} uses retired BN254 L3 wire format (IXL3BN1), \
+        which was removed in Ix 0.6.0; re-compress with `ix compress` (Endpoint 1 STARK)")
     unless expected.all (· == wrapper.claim) do throw (IO.userError "aggregate does not match the requested environment/manifest")
     let isRetiredKzg :=
       wrapper.proof.extract 0 5 == "IXCMP".toUTF8 || wrapper.proof.extract 0 4 == "IXBN".toUTF8

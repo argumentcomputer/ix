@@ -262,8 +262,8 @@ without justification. -/
 structure Ratchet where
   maxHbZeroFiles : Nat := 5
   maxHbExtreme : Nat := 137
-  maxProdGuards : Nat := 873
-  maxTotalGuards : Nat := 4473
+  maxProdGuards : Nat := 862
+  maxTotalGuards : Nat := 4462
   maxBareEvals : Nat := 93
   maxGiantLists : Nat := 206
 

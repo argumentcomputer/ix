@@ -611,7 +611,7 @@ structure LedgerSummary where
     command := "ix legacy verify --l3-verifier B --l3-verifier-digest H [--dev-srs] P"
     verdictSite := "Ix/Cli/VerifyCmd.lean:verifyL3Inputs"
     disposition := .remove
-    theoremStatus := .nonRelease "Legacy BN254/BLS12-381 pairing demonstration confined strictly to `ix legacy`; --dev-srs relabeled away from `ok:`."
+    theoremStatus := .nonRelease "Legacy BLS12-381 pairing demonstration confined strictly to `ix legacy` (BN254/EP3 removed in Ix 0.6.0); --dev-srs relabeled away from `ok:`."
     exitZeroBug := .fixedInTrackB "Relabeled --dev-srs L3 output away from `ok:` and removed dead --allow-legacy flag." },
   { id := "R44"
     group := .ixLegacy
@@ -628,10 +628,10 @@ structure LedgerSummary where
     theoremStatus := .nonRelease "Legacy pairing artifact consistency check confined to `ix legacy`." },
   { id := "R46"
     group := .ixLegacy
-    command := "ix legacy setup [--bn254|--bls12-381|--dev-srs]"
+    command := "ix legacy setup [--bls12-381|--dev-srs]"
     verdictSite := "Ix/Cli/CompressionCmd.lean:runSetup"
     disposition := .remove
-    theoremStatus := .nonRelease "Legacy SRS installer confined to `ix legacy`; --dev-srs returns exitPartial (4) instead of exit 0."
+    theoremStatus := .nonRelease "Legacy BLS12-381 SRS setup confined to `ix legacy` (BN254/EP3 removed in Ix 0.6.0); --dev-srs returns exitPartial (4) instead of exit 0."
     exitZeroBug := .fixedInTrackB "Fixed `ix legacy setup --dev-srs` to exit 4 (exitPartial) instead of exit 0." },
   { id := "R47"
     group := .ixOther

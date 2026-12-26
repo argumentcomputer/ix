@@ -1,4 +1,3 @@
-import Aiur.Library.Field.BN254
 import Aiur.Library.Field.BLS12381.Prime
 import Aiur.Tiling.IxaTrace
 import Aiur.Tiling.WideIxa
@@ -13,7 +12,7 @@ import Aiur.Plonk.BetaGadget
 /-!
 # `plonk_export`: the terminal's sparse R1CS as an `ix-aiur-scs-v1` file
 
-`plonk_export terminal.ixa schema.json out.ixscs [nocheck] [selector-maps] [--bn254|--bls12-381|--curve bn254|bls12-381]`
+`plonk_export terminal.ixa schema.json out.ixscs [nocheck] [selector-maps] [--bls12-381|--curve bls12-381]`
 builds the stage as `plonk_check_stage` does (`WideIxa.stageOf` at the
 entry `Schema.entryOf` resolves from the schema's `callable`, the root table
 last: `rootAir k n` with `CALL` and the entry id `k` as circuit constants, its
@@ -413,16 +412,16 @@ def peekIxaModulus (bytes : ByteArray) : Except String Nat :=
   | .ok m _ => .ok m
   | .error e _ => .error e
 
-/-- The canonical curve name (`bn254` or `bls12-381`) of a `--curve` value or
-a schema's `curve` / `field` entry. -/
+/-- The canonical curve name (`bls12-381`) of a `--curve` value or
+a schema's `curve` / `field` entry. BN254 was removed in Ix 0.6.0. -/
 def normalizeCurve (s : String) : Except String String :=
   match s with
-  | "bn254" => .ok "bn254"
+  | "bn254" => .error "BN254 (EP3) was removed in Ix 0.6.0; expected bls12-381"
   | "bls12-381" | "bls12_381" | "bls12381" => .ok "bls12-381"
-  | other => .error s!"unsupported curve {other}; expected bn254 or bls12-381"
+  | other => .error s!"unsupported curve {other}; expected bls12-381"
 
 /-- The options after the three positional paths: `nocheck`, `selector-maps`
-and at most one curve selection (`--bn254`, `--bls12-381`, `--curve C` or
+and at most one curve selection (`--bls12-381`, `--curve C` or
 `--curve=C`). -/
 def parseOptions : List String → Bool → Bool → Option String →
     Except String (Bool × Bool × Option String)
@@ -431,10 +430,11 @@ def parseOptions : List String → Bool → Bool → Option String →
   | "selector-maps" :: rest, check, _, curve => parseOptions rest check false curve
   | "--curve" :: c :: rest, check, sharedMaps, curve => do
       parseOptions rest check sharedMaps (← selectCurve curve (← normalizeCurve c))
-  | ["--curve"], _, _, _ => throw "--curve needs a value (bn254 or bls12-381)"
+  | ["--curve"], _, _, _ => throw "--curve needs a value (bls12-381)"
+  | "--bn254" :: _, _, _, _ => throw "BN254 (EP3) was removed in Ix 0.6.0; use --bls12-381"
   | o :: rest, check, sharedMaps, curve =>
-      if o == "--bn254" || o == "--bls12-381" then do
-        parseOptions rest check sharedMaps (← selectCurve curve (o.drop 2).toString)
+      if o == "--bls12-381" then do
+        parseOptions rest check sharedMaps (← selectCurve curve "bls12-381")
       else if o.startsWith "--curve=" then do
         parseOptions rest check sharedMaps (← selectCurve curve (← normalizeCurve (o.drop 8).toString))
       else throw s!"unknown option {o}"
@@ -445,12 +445,11 @@ where
     | none => pure (some c)
 
 /-- The curve is the command line's, else the schema's `curve` or `field`
-entry, else the one whose scalar modulus the package header records (BN254
-when the header cannot be read, so that decoding reports the error). -/
+entry, else validated against BLS12-381 from the package header. -/
 def run (args : List String) : IO UInt32 := do
   let (check, sharedMaps, curveArg) ← IO.ofExcept (parseOptions (args.drop 3) true true none)
   unless args.length ≥ 3 do
-    throw (IO.userError "usage: plonk_export terminal.ixa schema.json out.ixscs [nocheck] [selector-maps] [--bn254|--bls12-381|--curve bn254|bls12-381]")
+    throw (IO.userError "usage: plonk_export terminal.ixa schema.json out.ixscs [nocheck] [selector-maps] [--bls12-381|--curve bls12-381]")
   let mut curve := curveArg
   if curve.isNone then
     let j ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile args[1]!))
@@ -461,15 +460,11 @@ def run (args : List String) : IO UInt32 := do
     curve := match peekIxaModulus bytes with
       | .ok m =>
         if m == Aiur.Library.Field.BLS12381.modulus then some "bls12-381"
-        else if m == Aiur.Library.Field.BN254.modulus then some "bn254"
         else none
-      | .error _ => some "bn254"
+      | .error _ => some "bls12-381"
     if curve.isNone then
-      throw (IO.userError "unsupported .ixa scalar modulus; pass --bn254 or --bls12-381")
-  if curve == some "bls12-381" then
-    runFor Aiur.Library.Field.BLS12381.modulus args check sharedMaps
-  else
-    runFor Aiur.Library.Field.BN254.modulus args check sharedMaps
+      throw (IO.userError "unsupported .ixa scalar modulus; expected BLS12-381 Fr")
+  runFor Aiur.Library.Field.BLS12381.modulus args check sharedMaps
 
 end Aiur.Plonk.Export
 

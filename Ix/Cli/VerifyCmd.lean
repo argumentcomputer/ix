@@ -20,8 +20,9 @@ or unpinned-key flags (`--dynamic-claim`, `--dynamic-vk`, `--linked-entry`,
 `--allow-dynamic-circuit`, `--allow-linked-circuit`, `--allow-elab-claim`, `--elab-proof`,
 `--outer-vk*`, `--outer-meta*`) are confined strictly to `ix dev verify` (`devVerifyCmd`).
 
-All legacy BN254 / BLS12-381 pairing verification (`--l3-verifier`, `--aiur-gl`,
-`--aiur-chain`, `--dev-srs`) is confined strictly to `ix legacy verify` (`legacyVerifyCmd`).
+All legacy BLS12-381 pairing verification (`--l3-verifier`, `--aiur-gl`, `--aiur-chain`,
+`--dev-srs`) is confined strictly to `ix legacy verify` (`legacyVerifyCmd`). Legacy BN254
+(`EP3`, `IXL3BN1\0`) was removed in Ix 0.6.0 and is rejected fail-closed everywhere.
 
 **`F9 02 [0x00, 0x06]` (`CertiFRI v7-128-zk`) dispatch note:** `ix verify` recognizes the
 4-byte `F9 02 [0x00, 0x06]` header via `FormalAggregate.isV7ZkEnvelopeHeader` /
@@ -106,12 +107,17 @@ private def verifyL3Inputs (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {}) 
         (route := .compressed (devSrs := allowDev)) (vcfg := vcfg)
       let .checkEnv .. := wrapper.claim
         | throw <| IO.userError s!"L3 proof {addr} must bundle a CheckEnv claim"
+      if FormalAggregate.isRetiredL3Bn254Proof wrapper.proof then
+        throw <| IO.userError s!"proof {addr} uses retired BN254 L3 wire format (IXL3BN1), \
+          which was removed in Ix 0.6.0; re-compress with `ix compress` (Endpoint 1 STARK)"
       unless FormalAggregate.isL3Proof wrapper.proof do
-        throw <| IO.userError s!"proof {addr} is not an Aiur L3 proof envelope (expected IXL3BN1 or IXL3BL1)"
+        throw <| IO.userError s!"proof {addr} is not a BLS12-381 Aiur L3 proof envelope (expected IXL3BL1)"
       let claimBytes := Ix.Claim.ser wrapper.claim
       let info ← FormalAggregate.verifyL3Bundle wrapper.proof claimBytes bundlePath bundlePin allowDev
       let [curve, setup] := info.splitOn "\t"
         | throw <| IO.userError s!"unexpected L3 verifier response: {info}"
+      if curve == "bn254" then
+        throw <| IO.userError "BN254 (EP3) L3 verification was removed in Ix 0.6.0"
       match setup with
       | "development" =>
         unless allowDev do
@@ -119,7 +125,7 @@ private def verifyL3Inputs (p : Cli.Parsed) (vcfg : BatchVerifier.Config := {}) 
         devSrsUsed := true
         IO.println s!"development-only: algebraic checks passed for L3 {curve} PLONK proof {addr}, claim {Address.blake3 claimBytes} under known-trapdoor development SRS (not production-secure)"
       | "ignition" =>
-        IO.println s!"ok: L3 {curve} PLONK proof {addr} verifies claim {Address.blake3 claimBytes} under the Aztec Ignition powers of tau"
+        throw <| IO.userError "Aztec Ignition (BN254/EP3) L3 verification was removed in Ix 0.6.0"
       | "filecoin" =>
         IO.println s!"ok: L3 {curve} PLONK proof {addr} verifies claim {Address.blake3 claimBytes} under the Filecoin powers of tau"
       | other =>
@@ -467,9 +473,13 @@ private def runVerifyCore (p : Cli.Parsed) (legacyMode : Bool) (devMode : Bool :
           FormalAggregate.rejectUnwiredV7ZkEnvelope s!"v7-128-zk proof {addr}" wrapper.proof
         catch err =>
           return ← emitVerifyError ixonMode toolName targetLabel .verifierRejected exitError (toString err)
+      if FormalAggregate.isRetiredL3Bn254Proof wrapper.proof then
+        return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
+          s!"proof {addr} uses retired BN254 L3 wire format (IXL3BN1), which was removed in \
+          Ix 0.6.0; re-compress with `ix compress` (Endpoint 1 STARK)"
       if FormalAggregate.isL3Proof wrapper.proof then
         return ← emitVerifyError ixonMode toolName targetLabel .legacyRouteRefused exitError
-          s!"L3 compressed proof {addr} is a legacy pairing proof; verify via \
+          s!"L3 compressed proof {addr} is a legacy BLS12-381 pairing proof; verify via \
           `ix legacy verify --backend ixvm-a --l3-verifier <bundle> --l3-verifier-digest <pin>`"
     else if let .ok rawBytes ← (readBytesInput input).toBaseIO then
       if FormalAggregate.isV7ZkEnvelopeHeader rawBytes then
@@ -542,16 +552,16 @@ private def devVerifySpecificFlags : Array Cli.Flag := #[
 ]
 
 private def legacyVerifyExtraFlags : Array Cli.Flag := #[
-  strFlag "l3-verifier" "Trusted Aiur L3 verifier bundle JSON (`ix-l3-verifier-v1`); requires `--l3-verifier-digest`.",
+  strFlag "l3-verifier" "Trusted BLS12-381 Aiur L3 verifier bundle JSON (`ix-l3-verifier-v1`); requires `--l3-verifier-digest`.",
   strFlag "l3-verifier-digest" "Independent BLAKE3 digest pin for `--l3-verifier`.",
-  strFlag "aiur-chain" "Legacy BN254 KZG GL-to-BN chain manifest.",
+  strFlag "aiur-chain" "Retired legacy KZG chain manifest.",
   strFlag "aiur-chain-digest" "Independent BLAKE3 digest pin for `--aiur-chain`.",
-  strFlag "aiur-gl" "Legacy BN254 KZG CompressGL compiler artifact.",
+  strFlag "aiur-gl" "Retired legacy CompressGL compiler artifact.",
   strFlag "aiur-gl-digest" "Independent BLAKE3 digest pin for `--aiur-gl`.",
-  strFlag "aiur-kzg-key" "Legacy CompressGL KZG verifier key.",
+  strFlag "aiur-kzg-key" "Retired legacy CompressGL KZG verifier key.",
   strFlag "aiur-kzg-key-digest" "Independent BLAKE3 digest pin for `--aiur-kzg-key`.",
-  natFlag "aiur-max-log-height" "Legacy CompressGL max log height (default 24).",
-  natFlag "aiur-quotient-degree" "Legacy CompressGL quotient degree (default 2).",
+  natFlag "aiur-max-log-height" "Retired legacy CompressGL max log height (default 24).",
+  natFlag "aiur-quotient-degree" "Retired legacy CompressGL quotient degree (default 2).",
   boolFlag "dev-srs" "Accept known-trapdoor development KZG/PLONK proofs (not production-secure; exits 4)."
 ]
 
@@ -593,7 +603,7 @@ def legacyVerifyCmdWith (hooks : Ix.Cli.BatchVerifier.Hooks) : Cli.Cmd :=
   let handler := runLegacyVerifyCmdWith hooks
   withFlags `[Cli|
     verify VIA handler;
-    "Verify legacy BN254 / BLS12-381 pairing proofs (--l3-verifier, --aiur-gl, --aiur-chain; not supported in production — see docs/legacy-pairing.md)."
+    "Verify legacy BLS12-381 pairing proofs (--l3-verifier, --aiur-gl, --aiur-chain; BN254/EP3 removed in Ix 0.6.0; not supported in production — see docs/legacy-pairing.md)."
 
     ARGS:
       ...proofs : String; "64-hex store addresses or proof-wrapper file paths to verify."

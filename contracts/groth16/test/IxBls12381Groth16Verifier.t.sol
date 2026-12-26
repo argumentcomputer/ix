@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 pragma solidity ^0.8.28;
 
-import {IGroth16Verifier} from "../src/IxGroth16Verifier.sol";
-import {IxBls12381Groth16Verifier} from "../src/IxBls12381Groth16Verifier.sol";
+import {IGroth16Verifier, IxBls12381Groth16Verifier} from "../src/IxBls12381Groth16Verifier.sol";
 import {Verifier as BlsPlainVerifier} from "../testdata/bls12-381/plain/Groth16Verifier.sol";
 import {Verifier as BlsCommittedVerifier} from "../testdata/bls12-381/committed/Groth16Verifier.sol";
 

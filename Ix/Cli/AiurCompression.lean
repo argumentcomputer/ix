@@ -5,11 +5,11 @@ public import Ix.Cli.Options
 
 /-! # Legacy Pairing Aiur Compression Bridge (`Ix.Cli.AiurCompression`)
 
-CLI option parsing and Rust FFI bindings for the legacy pairing-based Aiur proof-compression
-demonstrations (`--aiur-gl` / `CompressGL` and `--aiur-chain` / GL-to-BN chain, envelopes
-`IXACG` / `IXAUCH`). Pairing endpoints (BN254 ~100b classical, BLS12-381 ~113.4b classical
-limited by Cheon on the Filecoin setup, 0b PQ) are confined to `ix legacy` and refused on
-release `ix compress` / `ix verify` (`legacyPairingNotice`); use Endpoint 1 STARK shrinking
+CLI option parsing and retired fail-closed Rust FFI bindings for the legacy pairing-based
+Aiur proof-compression demonstrations (`--aiur-gl` / `--aiur-chain`, envelopes `IXACG` /
+`IXAUCH`). Legacy BN254 (`EP3`) was removed in Ix 0.6.0; BLS12-381 (~113.4b classical
+limited by Cheon on the Filecoin setup, 0b PQ) is confined to `ix legacy` and refused on
+release `ix compress` / `ix verify` (`legacyPairingNotice`). Use Endpoint 1 STARK shrinking
 (`ix compress --mode stark|stark-zk`) for supported compressed proofs. -/
 
 public section
@@ -31,15 +31,15 @@ inductive Options where
   | chain (manifest pin : String)
 
 def Options.label : Options → String
-  | .gl _ => "Aiur CompressGL"
-  | .chain .. => "Aiur GL-to-BN chain"
+  | .gl _ => "Aiur CompressGL (retired)"
+  | .chain .. => "Aiur legacy KZG chain (retired)"
 
-/-- The line `ix compress` and `ix verify` print whenever they produce or accept a proof of a
-pairing endpoint (BN254 or BLS12-381 KZG/PLONK: `--aiur-stages`, `--aiur-gl`, `--aiur-chain`,
-`--l3-verifier`). -/
+/-- The line `ix legacy compress` and `ix legacy verify` print whenever they run on a legacy
+BLS12-381 pairing endpoint (`--aiur-stages`, `--aiur-gl`, `--aiur-chain`, `--l3-verifier`). -/
 def legacyPairingNotice : String :=
-  "  note: the pairing endpoints (BN254, BLS12-381) are legacy demonstrations, not supported in \
-  production; the supported compressed proof is the Endpoint 1 STARK of `ix compress`"
+  "  note: the BLS12-381 pairing endpoints are legacy demonstrations, not supported in \
+  production (BN254/EP3 was removed in Ix 0.6.0); the supported compressed proof is the \
+  Endpoint 1 STARK of `ix compress`"
 
 private def glFlags : Array String :=
   #["aiur-gl", "aiur-gl-digest", "aiur-kzg-key", "aiur-kzg-key-digest",
@@ -175,7 +175,7 @@ def checkCmd : Cli.Cmd := `[Cli|
   "aiur-check" VIA runCheck;
   "Check that a pinned Aiur compiler artifact, verifier key, setup and public capacity agree. Legacy pairing demonstration, not supported in production."
   FLAGS:
-    "aiur-chain" : String; "Trusted GL-to-BN chain manifest with artifact/key pins, capacities and resource limits."
+    "aiur-chain" : String; "Retired legacy pairing chain manifest with artifact/key pins, capacities and resource limits."
     "aiur-chain-digest" : String; "Independent BLAKE3 digest pin for the exact --aiur-chain manifest bytes."
     "aiur-gl" : String; "Trusted CompressGL compiler artifact."
     "aiur-gl-digest" : String; "Independent BLAKE3 digest pin for --aiur-gl."

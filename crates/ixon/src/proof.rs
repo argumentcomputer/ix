@@ -298,9 +298,10 @@ pub struct Proof {
 /// inside [`Proof::proof`].
 pub const L3_PROOF_FAMILY_PREFIX: &[u8; 4] = b"IXL3";
 
-/// 8-byte payload magic prefix for an Aiur L3 BN254 PLONK proof carried inside
-/// [`Proof::proof`].
-pub const L3_BN254_PROOF_TAG: &[u8; 8] = b"IXL3BN1\0";
+/// Reserved/retired 8-byte payload magic prefix formerly used for Aiur L3
+/// BN254 PLONK proofs (`IXL3BN1\0`). Retired in Ix 0.6.0 (bytes never reused)
+/// and rejected fail-closed by [`Proof::get`].
+pub const RETIRED_L3_BN254_PROOF_TAG: &[u8; 8] = b"IXL3BN1\0";
 
 /// 8-byte payload magic prefix for an Aiur L3 BLS12-381 PLONK proof carried
 /// inside [`Proof::proof`].
@@ -1705,6 +1706,12 @@ impl Proof {
     }
     let (proof_bytes, rest) = buf.split_at(len);
     *buf = rest;
+    if proof_bytes.starts_with(RETIRED_L3_BN254_PROOF_TAG) {
+      return Err(
+        "proof: legacy BN254 L3 wire format (IXL3BN1) was retired and removed in Ix 0.6.0"
+          .to_string(),
+      );
+    }
 
     Ok(Proof { claim, proof: proof_bytes.to_vec() })
   }
@@ -1717,16 +1724,16 @@ impl Proof {
     (addr, buf)
   }
 
-  /// Whether this proof's payload carries an Aiur L3 compressed proof envelope
-  /// (`IXL3*`).
+  /// Whether this proof's payload carries a supported Aiur L3 compressed proof
+  /// envelope (BLS12-381 `IXL3BL1\0`; retired `IXL3BN1\0` returns `false`).
   pub fn is_l3_proof(&self) -> bool {
-    self.proof.starts_with(L3_PROOF_FAMILY_PREFIX)
+    self.proof.starts_with(L3_BLS12_381_PROOF_TAG)
   }
 
-  /// Whether this proof's payload carries a BN254 Aiur L3 PLONK envelope
+  /// Whether this proof's payload carries the retired BN254 Aiur L3 envelope
   /// (`IXL3BN1\0`).
-  pub fn is_l3_bn254_proof(&self) -> bool {
-    self.proof.starts_with(L3_BN254_PROOF_TAG)
+  pub fn is_retired_l3_bn254_proof(&self) -> bool {
+    self.proof.starts_with(RETIRED_L3_BN254_PROOF_TAG)
   }
 
   /// Whether this proof's payload carries a BLS12-381 Aiur L3 PLONK envelope
@@ -3324,28 +3331,36 @@ mod tests {
       root: Address::hash(b"root"),
       assumptions: None,
     };
-    let mut bn_payload = L3_BN254_PROOF_TAG.to_vec();
+    // Retired IXL3BN1\0 tag is never reused and must fail closed when parsed.
+    let mut bn_payload = RETIRED_L3_BN254_PROOF_TAG.to_vec();
     bn_payload.extend_from_slice(&[0xAB; 48]);
     let bn_proof = Proof::new(claim.clone(), bn_payload);
-    assert!(bn_proof.is_l3_proof());
-    assert!(bn_proof.is_l3_bn254_proof());
+    assert!(!bn_proof.is_l3_proof());
+    assert!(bn_proof.is_retired_l3_bn254_proof());
     assert!(!bn_proof.is_l3_bls12_381_proof());
 
-    let (_, wire) = bn_proof.commit();
-    let mut slice = wire.as_slice();
-    let decoded = Proof::get(&mut slice).unwrap();
-    assert!(slice.is_empty());
-    assert_eq!(decoded, bn_proof);
+    let (_, bn_wire) = bn_proof.commit();
+    let mut bn_slice = bn_wire.as_slice();
+    let bn_err = Proof::get(&mut bn_slice)
+      .expect_err("retired IXL3BN1 proof must be rejected fail-closed");
+    assert!(bn_err.contains("IXL3BN1"), "unexpected error: {bn_err}");
 
     let mut bls_payload = L3_BLS12_381_PROOF_TAG.to_vec();
     bls_payload.extend_from_slice(&[0xCD; 48]);
     let bls_proof = Proof::new(claim.clone(), bls_payload);
     assert!(bls_proof.is_l3_proof());
-    assert!(!bls_proof.is_l3_bn254_proof());
+    assert!(!bls_proof.is_retired_l3_bn254_proof());
     assert!(bls_proof.is_l3_bls12_381_proof());
+
+    let (_, bls_wire) = bls_proof.commit();
+    let mut bls_slice = bls_wire.as_slice();
+    let decoded = Proof::get(&mut bls_slice).unwrap();
+    assert!(bls_slice.is_empty());
+    assert_eq!(decoded, bls_proof);
 
     let plain = Proof::new(claim, b"IXAGGR2\0payload".to_vec());
     assert!(!plain.is_l3_proof());
+    assert!(!plain.is_retired_l3_bn254_proof());
   }
 
   #[test]

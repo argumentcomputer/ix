@@ -1,15 +1,15 @@
-import Aiur.Library.Field.BN254
+import Aiur.Library.Field.BLS12381.Prime
 import Aiur.Plonk.Schema
 import Aiur.Plonk.Template
 
 open Aiur.Plonk Aiur.Plonk.Lower
 
-private abbrev Fr := Aiur.Library.Field.BN254.F
+private abbrev Fr := Aiur.Library.Field.BLS12381.F
 
 def groupOf (n : String) : String :=
   if n.startsWith "<table:" then "fixed"
   else if n == "Blake3::compress" then "blake3"
-  else if n.startsWith "BN254G1" || n.startsWith "BN254Fq" || n.startsWith "KzgMsm" then "g1fq"
+  else if n.startsWith "BLS12381G1" || n.startsWith "BLS12381Fq" || n.startsWith "KzgMsm" then "g1fq"
   else if n.startsWith "KzgBlake3" || n.startsWith "KzgTranscript" then "glue"
   else "other"
 

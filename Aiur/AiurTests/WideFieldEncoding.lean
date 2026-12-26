@@ -42,10 +42,10 @@ def run : IO Unit := do
   for modulus in [0, 1, 2^256] do
     unless (Aiur.Ixon.run (FieldEncoding.wide.putModulus modulus)).toOption.isNone do
       throw (IO.userError "invalid wide artifact modulus accepted")
-  let modulus := 21888242871839275222246405745257275088548364400416034343698204186575808495617
+  let modulus := 52435875175126190479447740508185965837690552500527637822603658699938581184513
   let scalar ← IO.ofExcept (Aiur.Ixon.run (FieldEncoding.wide.putScalar modulus (modulus - 1)))
   unless (← IO.ofExcept (decode getWideNat scalar)) == modulus - 1 do
-    throw (IO.userError "BN254 scalar boundary changed in transport")
+    throw (IO.userError "BLS12-381 scalar boundary changed in transport")
   for value in [modulus, modulus + 1] do
     unless (Aiur.Ixon.run (FieldEncoding.wide.putScalar modulus value)).toOption.isNone do
       throw (IO.userError "noncanonical wide field representative accepted")

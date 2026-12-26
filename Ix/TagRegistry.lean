@@ -23,7 +23,7 @@
   - `0xF9 xx` (Bank 1): proof-system & signature payloads (`00..02`, `10..11`,
     `20..22`, wire `[0xF9, alg, major, minor]`). `securityLevelOf` is a pure
     total function of `0xF9 xx`. Zero slots exist for `SLH-DSA-128s/192s`,
-    KZG (`BN254`/`BLS12-381`), or `Ed25519CompatV05`.
+    KZG (`BLS12-381`, or retired `BN254` / `IXL3BN1\0`), or `Ed25519CompatV05`.
 -/
 
 module
@@ -761,5 +761,28 @@ theorem drift_and_report_slots_ok :
     peekHeader (ByteArray.mk #[0xE9, 0x13, 0x00, 0x06]) =
       .ok ⟨.compileEquations, some IxVersion.current, 4, none⟩ := by
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Reserved/retired 8-byte ASCII payload prefix (`IXL3BN1\0`) formerly used for
+legacy BN254 Aiur L3 PLONK proofs. Retired and removed in Ix 0.6.0; these bytes
+are permanently reserved (never reused) and rejected fail-closed. -/
+def retiredL3Bn254Bytes : List UInt8 :=
+  [0x49, 0x58, 0x4C, 0x33, 0x42, 0x4E, 0x31, 0x00]
+
+/-- `retiredL3Bn254Bytes` as a `ByteArray`. -/
+def retiredL3Bn254Tag : ByteArray :=
+  ByteArray.mk retiredL3Bn254Bytes.toArray
+
+/-- True iff `bytes` begins with the retired `IXL3BN1\0` payload prefix. -/
+def isRetiredL3Bn254Tag (bytes : ByteArray) : Bool :=
+  bytes.data.toList.take 8 == retiredL3Bn254Bytes
+
+/-- Kernel-checked: `retiredL3Bn254Tag` is reserved/detected fail-closed, does not
+match the BLS12-381 `IXL3BL1\0` tag, and is rejected by `peekHeader` (disjoint
+from `0xE*` / `0xF*` top-level `TagN(4)` headers). -/
+theorem retired_l3_bn254_tag_reserved :
+    isRetiredL3Bn254Tag retiredL3Bn254Tag = true ∧
+    isRetiredL3Bn254Tag (ByteArray.mk #[0x49, 0x58, 0x4C, 0x33, 0x42, 0x4C, 0x31, 0x00]) = false ∧
+    peekHeader retiredL3Bn254Tag = .error (.notTopLevelTag 0x49) := by
+  exact ⟨rfl, rfl, rfl⟩
 
 end Ix.TagRegistry

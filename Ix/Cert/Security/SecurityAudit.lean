@@ -132,8 +132,8 @@ from **tightened `≤ 2^23` batch-degree (`64.0`-bit)** guarantees on concrete I
     concrete multi-shard EP1 shape reference alongside the shipped 1-shard outer compact verifiers
     (`OuterCompact.outerAccepts{,Strict}` / `outerKeyCheck{,PinnedVk}` /
     `outerZkKeyCheck{,PinnedVk}`).
-  - Pairing Endpoints 2 & 3 (BLS12-381 / BN254 KZG+PLONK/Groth16, 0 bits PQ) are outside Release
-    0.5 post-quantum scope.
+  - Pairing Endpoint 2 (BLS12-381 KZG+PLONK/Groth16, 0 bits PQ) is quarantined under `ix legacy`
+    outside post-quantum scope (legacy BN254 / EP3 was removed in Ix 0.6.0).
 - Every theorem pinned below depends strictly on `[propext, Classical.choice, Quot.sound]` —
   zero `sorry`, zero `native_decide`, zero `bv_decide`, and zero custom axioms.
 -/

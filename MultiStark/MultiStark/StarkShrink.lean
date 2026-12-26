@@ -4,7 +4,7 @@ import MultiStark.FunctionGroups
 
 /-! # FRI-tailored aggressive function grouping for Endpoint 1 STARK compression
 
-Unlike BN254/BLS12-381 KZG (where ultra-narrow `W = 8` tiling minimizes G1 column
+Unlike BLS12-381 KZG (where ultra-narrow `W = 8` tiling minimizes G1 column
 commitments), Goldilocks `Fp^3` FRI STARK proof size is dominated by:
 1. Per-query opened columns (`stage_1 + stage_2 + quotient + preprocessed` across all
    active circuits, multiplied by `num_queries` and DEEP OOD openings).

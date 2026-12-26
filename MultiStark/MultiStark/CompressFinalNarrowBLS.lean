@@ -1,6 +1,5 @@
 import MultiStark.BLS.KzgPackedTerminal
-import MultiStark.CompressFinal
-import MultiStark.CompressFinalNarrow
+import MultiStark.BLS.FinalConfig
 import Aiur.Library.Field.BLS12381.Pairing
 import Aiur.Library.Field.BLS12381.Pairing.Preparation
 import Blake3.Pure

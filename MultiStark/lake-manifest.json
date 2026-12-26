@@ -14,6 +14,15 @@
   {
    "type": "path",
    "scope": "",
+   "name": "cryptix",
+   "manifestFile": "lake-manifest.json",
+   "inherited": false,
+   "dir": "../../Cryptix",
+   "configFile": "lakefile.toml"
+  },
+  {
+   "type": "path",
+   "scope": "",
    "name": "Blake3",
    "manifestFile": "lake-manifest.json",
    "inherited": false,

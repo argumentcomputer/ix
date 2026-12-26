@@ -48,7 +48,6 @@ import AiurTests.U64
 import AiurTests.U32
 import AiurTests.Goldilocks
 import AiurTests.WideFieldEncoding
-import AiurTests.BN254
 import AiurTests.LibraryInterfaces
 import AiurTests.ProdGuards
 import Mathlib.Algebra.Field.Rat

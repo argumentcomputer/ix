@@ -167,21 +167,20 @@ def claimPolicyDevDynamicFlags : Array Cli.Flag := #[
   strArrayFlag "allow-linked-circuit" "DEV ONLY: allowlist entry `VK:ENTRY[:ixonAddrPair]:TARGET:CERT:EVAL` for Mode-3a linked claims."
 ]
 
-/-- Legacy BN254 / BLS12-381 pairing flags — confined strictly to `ix legacy`. -/
+/-- Legacy BLS12-381 pairing flags — confined strictly to `ix legacy` (BN254/EP3 removed in Ix 0.6.0). -/
 def legacyPairingFlags : Array Cli.Flag := #[
   strFlag "aiur-stages" "Legacy `ix-aiur-stages-v1` manifest path.",
   strFlag "aiur-stages-digest" "Pin the 64-hex BLAKE3 digest of `--aiur-stages` manifest bytes.",
-  strFlag "aiur-chain" "Legacy GL-to-BN chain manifest path.",
+  strFlag "aiur-chain" "Retired legacy pairing chain manifest path.",
   strFlag "aiur-chain-digest" "Pin the 64-hex BLAKE3 digest of `--aiur-chain` manifest bytes.",
-  strFlag "aiur-gl" "Legacy CompressGL compiler artifact path.",
+  strFlag "aiur-gl" "Retired legacy CompressGL compiler artifact path.",
   strFlag "aiur-gl-digest" "Pin the 64-hex BLAKE3 digest of `--aiur-gl` bytes.",
-  strFlag "aiur-kzg-key" "Legacy CompressGL KZG verifier key path.",
+  strFlag "aiur-kzg-key" "Retired legacy CompressGL KZG verifier key path.",
   strFlag "aiur-kzg-key-digest" "Pin the 64-hex BLAKE3 digest of `--aiur-kzg-key` bytes.",
-  natFlag "aiur-max-log-height" "Legacy CompressGL max log height (default 24, range 1..28).",
-  natFlag "aiur-quotient-degree" "Legacy CompressGL quotient degree (default 2).",
+  natFlag "aiur-max-log-height" "Retired legacy CompressGL max log height (default 24, range 1..28).",
+  natFlag "aiur-quotient-degree" "Retired legacy CompressGL quotient degree (default 2).",
   boolFlag "dev-srs" "Use known-trapdoor development KZG SRS (not production-secure).",
-  strFlag "curve" "Legacy pairing curve: `bn254` (default) or `bls12-381`.",
-  boolFlag "bn254" "Shorthand for `--curve bn254`.",
+  strFlag "curve" "Legacy pairing curve: `bls12-381` (default; BN254/EP3 was removed in Ix 0.6.0).",
   boolFlag "bls12-381" "Shorthand for `--curve bls12-381`."
 ]
 
