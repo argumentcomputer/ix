@@ -10,7 +10,7 @@ and `IxOS.Format` state machine** on the main Monitor thread while `K` OS worker
 concurrently inside a shared 2 GiB W^X code window and shared `mmap`/`mprotect` slab pool.
 
 Usage:
-  ixosd [--cores N] [--slabs N] [--sip-quota N] [--fuel-quantum N] [--socket PATH] [--store-dir PATH] [--dev-allow-unsigned]
+  ixosd [--cores N] [--slabs N] [--sip-quota N] [--fuel-quantum N] [--socket PATH] [--store-dir PATH] [--mount DIR [--mount-ro]] [--gpu-dev PATH|sw] [--dev-allow-unsigned]
 -/
 
 set_option autoImplicit false
@@ -110,6 +110,13 @@ private def syncFsHolder (st : MonitorState) : IO Unit :=
   match st.fsMountHolder with
   | some sid => tenderSetFsHolder 1 (UInt64.ofNat sid)
   | none     => tenderSetFsHolder 0 0
+
+/-- Synchronize `MonitorState.gpuHolder` into the tender so only that exact SIP
+may invoke `IXOS_IO_GPU_*` hardware operations (all other SIPs get `-EPERM`). -/
+private def syncGpuHolder (st : MonitorState) : IO Unit :=
+  match st.gpuHolder with
+  | some sid => tenderSetGpuHolder 1 (UInt64.ofNat sid)
+  | none     => tenderSetGpuHolder 0 0
 
 /-- Per-daemon mutable state owned strictly by the single Lean Monitor thread. -/
 structure DaemonCtx where
@@ -561,12 +568,142 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
       | _, _ => return (ctx, "ERR client or fs server entrypoint not loaded", false, false)
     | _, _, _, _, _, _ => return (ctx, "ERR usage: SPAWNFSBIDIR <acc> <clientHex64> <fsHex64> <reqTypeHex64> <respTypeHex64> <cap>", false, false)
 
+  | ["SPAWNGPU", accStr, gpuHex] =>
+    match accStr.toNat?, parseDigestHex? gpuHex with
+    | some acc, some gpuTa =>
+      match ctx.st.lookupEntry? gpuTa with
+      | none => return (ctx, "ERR gpu entrypoint not loaded", false, false)
+      | some (mod, entry) =>
+        let (st1, resp1) := ctx.st.step (.spawnEntry none acc gpuTa [] 10000 0 131072)
+        match resp1 with
+        | .sipSpawned gpuSid =>
+          let (st2, rGrant) := st1.step (.grantGpuDevice gpuSid)
+          match rGrant with
+          | .ok =>
+            let (st3, rAlloc) := st2.step (.allocSlab gpuSid 1)
+            match rAlloc with
+            | .slabAllocated gpuCtx =>
+              tenderSlabProtect (UInt64.ofNat gpuCtx) protRW 1
+              let gpuBase := slabAddrOfId ctx.poolBase gpuCtx
+              let entryAddr := mod.codeBase + UInt64.ofNat entry.textOffset.toNat
+              let initOff := (ctx.initOffsets.find? (fun p => p.1 == mod.id)).map (·.2) |>.getD 0
+              let initAddr := if initOff != entry.textOffset && initOff != 0 then mod.codeBase + UInt64.ofNat initOff.toNat else 0
+              syncGpuHolder st3
+              let stBase ← tenderPrepareSip (UInt64.ofNat gpuSid) entryAddr initAddr gpuBase
+                131072 (UInt64.ofNat acc) 0 0 0 0 0 ""
+              if stBase == 0 then
+                let (stRoll, _) := st3.step (.killSip gpuSid .oom)
+                syncFreedSlabs st3 stRoll
+                syncGpuHolder stRoll
+                return ({ ctx with st := stRoll }, "ERR failed to allocate gpu coroutine stack", false, false)
+              let ctx' := { ctx with st := st3, ctxSlabs := (gpuSid, gpuCtx) :: ctx.ctxSlabs }
+              return (ctx', s!"OK SPAWNGPU sip={gpuSid} account={acc} codeId={mod.id}", true, false)
+            | _ =>
+              let (stRoll, _) := st2.step (.killSip gpuSid .oom)
+              syncGpuHolder stRoll
+              return ({ ctx with st := stRoll }, "ERR gpu ctx slab failed", false, false)
+          | .rejected reason =>
+            let (stRoll, _) := st1.step (.killSip gpuSid .oom)
+            return ({ ctx with st := stRoll }, s!"ERR grantGpuDevice rejected: {reason}", false, false)
+          | _ =>
+            let (stRoll, _) := st1.step (.killSip gpuSid .oom)
+            return ({ ctx with st := stRoll }, "ERR unexpected grantGpuDevice response", false, false)
+        | .rejected reason => return (ctx, s!"ERR spawn gpu rejected: {reason}", false, false)
+        | _ => return (ctx, "ERR unexpected spawn gpu response", false, false)
+    | _, _ => return (ctx, "ERR usage: SPAWNGPU <acc> <gpuHex64>", false, false)
+
+  | "SPAWNGPUBIDIR" :: accStr :: aTargetHex :: bTargetHex :: reqTaHex :: respTaHex :: capStr :: extraArgs =>
+    match accStr.toNat?, parseDigestHex? aTargetHex, parseDigestHex? bTargetHex,
+          parseDigestHex? reqTaHex, parseDigestHex? respTaHex, capStr.toNat? with
+    | some acc, some aTa, some bTa, some reqTa, some respTa, some cap =>
+      match ctx.st.lookupEntry? aTa, ctx.st.lookupEntry? bTa with
+      | some (aMod, aEntry), some (bMod, bEntry) =>
+        let aStep := aEntry.kind == .monadicStep
+        let aActor := aEntry.kind == .actor
+        let aBlob := aStep || aActor
+        let aStackSz : Nat := if aBlob then 262144 else 65536
+        let (st1, resp1) := ctx.st.step (.spawnEntry none acc aTa [] 10000 0 aStackSz)
+        match resp1 with
+        | .sipSpawned aSid =>
+          let (st2, resp2) := st1.step (.spawnEntry none acc bTa [] 10000 0 131072)
+          match resp2 with
+          | .sipSpawned bSid =>
+            let (st2g, rGrant) := st2.step (.grantGpuDevice bSid)
+            match rGrant with
+            | .ok =>
+              let (st3, resp3) := st2g.step (.openChannel aSid bSid reqTa cap)
+              let (st4, resp4) := st3.step (.openChannel bSid aSid respTa cap)
+              match resp3, resp4 with
+              | .chanOpened reqCid, .chanOpened respCid =>
+                let (st5, rAllocA) := st4.step (.allocSlab aSid 1)
+                let (st6, rAllocB) := st5.step (.allocSlab bSid 1)
+                match rAllocA, rAllocB with
+                | .slabAllocated aCtx, .slabAllocated bCtx =>
+                  tenderSlabProtect (UInt64.ofNat aCtx) protRW 1
+                  tenderSlabProtect (UInt64.ofNat bCtx) protRW 1
+                  let aBase := slabAddrOfId ctx.poolBase aCtx
+                  let bBase := slabAddrOfId ctx.poolBase bCtx
+                  let aEntryAddr := aMod.codeBase + UInt64.ofNat aEntry.textOffset.toNat
+                  let bEntryAddr := bMod.codeBase + UInt64.ofNat bEntry.textOffset.toNat
+                  let aInitOff := (ctx.initOffsets.find? (fun p => p.1 == aMod.id)).map (·.2) |>.getD 0
+                  let bInitOff := (ctx.initOffsets.find? (fun p => p.1 == bMod.id)).map (·.2) |>.getD 0
+                  let aInit := if aInitOff != aEntry.textOffset && (aBlob || aInitOff != 0) then aMod.codeBase + UInt64.ofNat aInitOff.toNat else 0
+                  let bInit := if bInitOff != bEntry.textOffset && bInitOff != 0 then bMod.codeBase + UInt64.ofNat bInitOff.toNat else 0
+                  let extraLines := if extraArgs.isEmpty then "" else "\n" ++ String.intercalate "\n" extraArgs
+                  let bidirBlob := digestToHex reqTa ++ "\n" ++ digestToHex respTa ++ extraLines
+                  let aKind : UInt64 := if aActor then 3 else if aStep then 2 else 0
+                  syncGpuHolder st6
+                  let sb1 ← tenderPrepareSip (UInt64.ofNat aSid) aEntryAddr aInit aBase
+                    (UInt64.ofNat aStackSz) (UInt64.ofNat reqCid) (UInt64.ofNat respCid) (UInt64.ofNat acc) 0 0
+                    aKind (if aBlob then bidirBlob else "")
+                  let sb2 ← tenderPrepareSip (UInt64.ofNat bSid) bEntryAddr bInit bBase
+                    131072 (UInt64.ofNat reqCid) (UInt64.ofNat respCid) (UInt64.ofNat acc) 0 0 0 ""
+                  if sb1 == 0 || sb2 == 0 then
+                    let (stK1, _) := st6.step (.killSip aSid .oom)
+                    let (stK2, _) := stK1.step (.killSip bSid .oom)
+                    syncFreedSlabs st6 stK2
+                    syncGpuHolder stK2
+                    return ({ ctx with st := stK2 }, "ERR failed to allocate gpu-bidir coroutine stacks", false, false)
+                  let ctx' :=
+                    { ctx with
+                      st := st6
+                      ctxSlabs := (aSid, aCtx) :: (bSid, bCtx) :: ctx.ctxSlabs }
+                  return (ctx', s!"OK SPAWNGPUBIDIR client={aSid} gpuSip={bSid} reqChan={reqCid} respChan={respCid}", true, false)
+                | _, _ =>
+                  let (stK1, _) := st6.step (.killSip aSid .oom)
+                  let (stK2, _) := stK1.step (.killSip bSid .oom)
+                  syncFreedSlabs st6 stK2
+                  syncGpuHolder stK2
+                  return ({ ctx with st := stK2 }, "ERR gpu-bidir ctx slab allocation failed", false, false)
+              | _, _ =>
+                let (stK1, _) := st4.step (.killSip aSid .oom)
+                let (stK2, _) := stK1.step (.killSip bSid .oom)
+                syncGpuHolder stK2
+                return ({ ctx with st := stK2 }, "ERR gpu-bidir openChannel failed", false, false)
+            | .rejected reason =>
+              let (stK1, _) := st2.step (.killSip aSid .oom)
+              let (stK2, _) := stK1.step (.killSip bSid .oom)
+              return ({ ctx with st := stK2 }, s!"ERR grantGpuDevice rejected: {reason}", false, false)
+            | _ =>
+              let (stK1, _) := st2.step (.killSip aSid .oom)
+              let (stK2, _) := stK1.step (.killSip bSid .oom)
+              return ({ ctx with st := stK2 }, "ERR unexpected grantGpuDevice response", false, false)
+          | .rejected r =>
+            let (stK, _) := st1.step (.killSip aSid .oom)
+            return ({ ctx with st := stK }, s!"ERR gpu server spawn failed: {r}", false, false)
+          | _ => return (ctx, "ERR unexpected gpu server spawn response", false, false)
+        | .rejected r => return (ctx, s!"ERR client spawn failed: {r}", false, false)
+        | _ => return (ctx, "ERR unexpected client spawn response", false, false)
+      | _, _ => return (ctx, "ERR client or gpu server entrypoint not loaded", false, false)
+    | _, _, _, _, _, _ => return (ctx, "ERR usage: SPAWNGPUBIDIR <acc> <clientHex64> <gpuHex64> <reqTypeHex64> <respTypeHex64> <cap>", false, false)
+
   | ["KILL", sidStr] =>
     match sidStr.toNat? with
     | some sid =>
       let (st', resp) := ctx.st.step (.killSip sid .monitorKill)
       syncFreedSlabs ctx.st st'
       syncFsHolder st'
+      syncGpuHolder st'
       tenderDestroySip (UInt64.ofNat sid)
       match resp with
       | .ok => return ({ ctx with st := st' }, s!"OK KILLED sip={sid}", true, false)
@@ -581,6 +718,7 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
       let (st', _) := ctx.st.step (.killAccount acc .monitorKill)
       syncFreedSlabs ctx.st st'
       syncFsHolder st'
+      syncGpuHolder st'
       for v in victims do
         tenderDestroySip (UInt64.ofNat v)
       return ({ ctx with st := st' }, s!"OK KILLED_ACCOUNT acc={acc} count={victims.length}", true, false)
@@ -598,8 +736,9 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
     let free := ctx.st.mem.freeSlabCount
     let frozen := (ctx.st.mem.slabs.filter fun s => match s.owner with | .frozenArena _ => true | _ => false).length
     let transit := (ctx.st.mem.slabs.filter fun s => match s.owner with | .inTransit _ => true | _ => false).length
-    let priv := total - free - frozen - transit
-    let s := s!"OK MEMSTAT totalSlabs={total} free={free} private={priv} frozen={frozen} inTransit={transit} arenas={ctx.st.mem.arenas.length} channels={ctx.st.ipc.channels.length} modules={ctx.st.codeModules.length}"
+    let dma := (ctx.st.mem.slabs.filter fun s => match s.owner with | .gpuDma _ _ _ => true | _ => false).length
+    let priv := total - free - frozen - transit - dma
+    let s := s!"OK MEMSTAT totalSlabs={total} free={free} private={priv} frozen={frozen} inTransit={transit} arenas={ctx.st.mem.arenas.length} channels={ctx.st.ipc.channels.length} modules={ctx.st.codeModules.length} gpuDma={dma}"
     return (ctx, s, false, false)
 
   | _ => return (ctx, s!"ERR unknown command: {line}", false, false)
@@ -749,6 +888,7 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
       let (st', _) := ctx.st.step (.exitSip req.sipId.toNat (UInt8.ofNat req.a0.toNat))
       syncFreedSlabs ctx.st st'
       syncFsHolder st'
+      syncGpuHolder st'
       tenderDestroySip req.sipId
       ctx := { ctx with st := st' }
       tenderReply req.reqId 0 0 0 0 "" 1
@@ -823,6 +963,7 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
       | .ok =>
         syncFreedSlabs ctx.st st'
         syncFsHolder st'
+        syncGpuHolder st'
         tenderDestroySip req.a0
         ctx := { ctx with st := st' }
         tenderReply req.reqId 0 0 0 0 "" 1
@@ -1069,6 +1210,34 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
         tenderReply req.reqId 0 (UInt64.ofNat packed) 0 0 "" 0
       | _ =>
         tenderReply req.reqId (-1) 0 0 0 "" 0 -- EPERM
+    else if req.kind == reqGpuPinSlab then
+      match slabIdOfAddr ctx.poolBase ctx.numSlabs req.a0 with
+      | none => tenderReply req.reqId (-22) 0 0 0 "" 0 -- EINVAL
+      | some sid =>
+        let (st', resp) := ctx.st.step (.pinSlabForGpu req.sipId.toNat sid req.a1.toNat)
+        match resp with
+        | .ok =>
+          tenderSlabProtect (UInt64.ofNat sid) protNone 0
+          ctx := { ctx with st := st' }
+          tenderReply req.reqId 0 0 0 0 "" 0
+        | _ =>
+          tenderReply req.reqId (-1) 0 0 0 "" 0 -- EPERM
+    else if req.kind == reqGpuUnpinSlab then
+      match slabIdOfAddr ctx.poolBase ctx.numSlabs req.a0 with
+      | none => tenderReply req.reqId (-22) 0 0 0 "" 0 -- EINVAL
+      | some sid =>
+        let (st', resp) := ctx.st.step (.unpinSlabFromGpu req.sipId.toNat sid req.a1.toNat)
+        match resp with
+        | .ok =>
+          let scrub : UInt8 :=
+            match st'.mem.findSlab? sid with
+            | some s => if s.owner == .free then 1 else 0
+            | none => 0
+          tenderSlabProtect (UInt64.ofNat sid) protRW scrub
+          ctx := { ctx with st := st' }
+          tenderReply req.reqId 0 0 0 0 "" 0
+        | _ =>
+          tenderReply req.reqId (-1) 0 0 0 "" 0 -- EPERM
     else
       tenderReply req.reqId (-38) 0 0 0 "" 0
 
@@ -1084,6 +1253,7 @@ def main (args : List String) : IO UInt32 := do
   let mut storeDir : String := ""
   let mut mountDir : String := ""
   let mut mountRo : Bool := false
+  let mut gpuDev : String := ""
   let mut devUnsigned : Bool := false
 
   let mut rem := args
@@ -1113,6 +1283,8 @@ def main (args : List String) : IO UInt32 := do
       mountDir := p; rem := tl
     | "--mount-ro" :: tl =>
       mountRo := true; rem := tl
+    | "--gpu-dev" :: p :: tl =>
+      gpuDev := p; rem := tl
     | "--dev-allow-unsigned" :: tl =>
       devUnsigned := true; rem := tl
     | flag :: _ =>
@@ -1131,6 +1303,12 @@ def main (args : List String) : IO UInt32 := do
     let okM ← IxOSDaemon.tenderSetMount mountDir (if mountRo then 1 else 0)
     if okM == 0 then
       IO.eprintln s!"[ixosd] FATAL: failed to open --mount directory '{mountDir}'"
+      IxOSDaemon.tenderStop ()
+      return 1
+  if !gpuDev.isEmpty then
+    let okG ← IxOSDaemon.tenderSetGpuDev gpuDev
+    if okG == 0 then
+      IO.eprintln s!"[ixosd] FATAL: failed to open --gpu-dev '{gpuDev}'"
       IxOSDaemon.tenderStop ()
       return 1
 

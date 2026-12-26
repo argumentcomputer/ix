@@ -43,6 +43,11 @@ def main (args : List String) : IO UInt32 := do
     | "spawn-fs-bidir" :: acc :: clientHex :: fsHex :: reqHex :: respHex :: cap :: rest =>
       some (s!"SPAWNFSBIDIR {acc} {clientHex} {fsHex} {reqHex} {respHex} {cap}" ++
         (if rest.isEmpty then "" else " " ++ String.intercalate " " rest))
+    | ["spawn-gpu", acc, gpuHex] =>
+      some s!"SPAWNGPU {acc} {gpuHex}"
+    | "spawn-gpu-bidir" :: acc :: clientHex :: gpuHex :: reqHex :: respHex :: cap :: rest =>
+      some (s!"SPAWNGPUBIDIR {acc} {clientHex} {gpuHex} {reqHex} {respHex} {cap}" ++
+        (if rest.isEmpty then "" else " " ++ String.intercalate " " rest))
     | ["ps"] => some "PS"
     | ["memstat"] => some "MEMSTAT"
     | ["kill", sid] => some s!"KILL {sid}"
@@ -51,7 +56,7 @@ def main (args : List String) : IO UInt32 := do
     | _ => none
   match cmdLine? with
   | none =>
-    IO.eprintln "usage: ixosctl [--socket PATH] <ping|load|account|lookup|open-chan|spawn|ps|memstat|kill|kill-account|shutdown> ..."
+    IO.eprintln "usage: ixosctl [--socket PATH] <ping|load|account|lookup|open-chan|spawn|spawn-pair|spawn-bidir|spawn-fs|spawn-fs-bidir|spawn-gpu|spawn-gpu-bidir|ps|memstat|kill|kill-account|shutdown> ..."
     return 2
   | some line =>
     let reply ← IxOSDaemon.ctlSend socketPath line

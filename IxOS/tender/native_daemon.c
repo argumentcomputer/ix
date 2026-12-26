@@ -810,6 +810,14 @@ static bool mon_exec_effects(uint64_t list_word) {
             uint64_t sip_id = 0;
             if (escan != 1ULL || !mon_read_imm(ec[1], &sip_id)) return false;
             ixos_tender_destroy_sip_c(sip_id);
+        } else if (etag == (uint64_t)MON_EFF_SET_GPU_HOLDER) {
+            uint64_t has_holder = 0, sip_id = 0;
+            if (escan != 2ULL ||
+                !mon_read_imm(ec[1], &has_holder) ||
+                !mon_read_imm(ec[2], &sip_id)) {
+                return false;
+            }
+            ixos_tender_set_gpu_holder_c((int)(has_holder != 0ULL), sip_id);
         } else {
             return false;
         }
@@ -1252,6 +1260,7 @@ int main(int argc, char **argv) {
     const char *store_dir    = "";
     const char *mount_dir    = "";
     bool        mount_ro     = false;
+    const char *gpu_dev      = "";
     bool        dev_unsigned = false;
 
     for (int i = 1; i < argc; i++) {
@@ -1309,6 +1318,12 @@ int main(int argc, char **argv) {
             mount_dir = argv[++i];
         } else if (strcmp(flag, "--mount-ro") == 0) {
             mount_ro = true;
+        } else if (strcmp(flag, "--gpu-dev") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "missing argument for --gpu-dev\n");
+                return 2;
+            }
+            gpu_dev = argv[++i];
         } else if (strcmp(flag, "--dev-allow-unsigned") == 0) {
             dev_unsigned = true;
         } else {
@@ -1337,6 +1352,14 @@ int main(int argc, char **argv) {
         if (!ixos_tender_set_mount_c(mount_dir, mount_ro)) {
             fprintf(stderr, "[ixosd-native] FATAL: failed to open --mount directory '%s'\n",
                     mount_dir);
+            ixos_tender_stop_c();
+            return 1;
+        }
+    }
+    if (gpu_dev[0] != '\0') {
+        if (ixos_tender_set_gpu_dev_c(gpu_dev) != 0) {
+            fprintf(stderr, "[ixosd-native] FATAL: failed to open --gpu-dev '%s'\n",
+                    gpu_dev);
             ixos_tender_stop_c();
             return 1;
         }

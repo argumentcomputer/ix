@@ -49,6 +49,8 @@ def reqIpcRecvAny   : UInt32 := 16
 def reqOpenChanPeer : UInt32 := 17
 def reqDropCaps     : UInt32 := 18
 def reqMonitorStats : UInt32 := 19
+def reqGpuPinSlab   : UInt32 := 20
+def reqGpuUnpinSlab : UInt32 := 21
 def reqCtlLine      : UInt32 := 100
 def reqShutdown     : UInt32 := 255
 
@@ -85,6 +87,17 @@ opaque tenderSetMount (mountDir : @& String) (readOnly : UInt8) : IO UInt8
 `SipId` can invoke `IXOS_IO_FS_*` operations (all other SIPs receive `-EPERM`). -/
 @[extern "ixos_tender_set_fs_holder"]
 opaque tenderSetFsHolder (hasHolder : UInt8) (sipId : UInt64) : IO Unit
+
+/-- Open or reset the Stage 1 GPU device (`/dev/dri/renderD128` or `"sw"` for software SIMT)
+for capability-confined access by the unique `gpuHolder` SIP.
+Returns `1` on success, `0` on failure. -/
+@[extern "ixos_tender_set_gpu_dev"]
+opaque tenderSetGpuDev (devPath : @& String) : IO UInt8
+
+/-- Synchronize `MonitorState.gpuHolder` into the platform tender so only that exact
+`SipId` can invoke `IXOS_IO_GPU_*` operations (all other SIPs receive `-EPERM`). -/
+@[extern "ixos_tender_set_gpu_holder"]
+opaque tenderSetGpuHolder (hasHolder : UInt8) (sipId : UInt64) : IO Unit
 
 /-- Block until a worker core or `ixosctl` client posts a request to the Monitor mailbox. -/
 @[extern "ixos_tender_next_req"]

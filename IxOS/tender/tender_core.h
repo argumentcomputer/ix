@@ -25,6 +25,8 @@
 #define REQ_OPEN_CHAN_PEER 17u
 #define REQ_DROP_CAPS      18u
 #define REQ_MONITOR_STATS  19u
+#define REQ_GPU_PIN_SLAB   20ULL
+#define REQ_GPU_UNPIN_SLAB 21ULL
 #define REQ_CTL_LINE       100u
 #define REQ_SHUTDOWN       255u
 
@@ -50,6 +52,8 @@ bool     ixos_tender_start_c(uint64_t num_cores, uint64_t num_slabs,
 void     ixos_tender_set_fuel_quantum_c(uint64_t quantum);
 bool     ixos_tender_set_mount_c(const char *mount_dir, bool read_only);
 void     ixos_tender_set_fs_holder_c(bool has_holder, uint64_t sip_id);
+int      ixos_tender_set_gpu_dev_c(const char *dev_path);
+void     ixos_tender_set_gpu_holder_c(int has_holder, uint64_t sip_id);
 void     ixos_tender_next_req_c(IxosTenderReq *out);
 void     ixos_tender_reply_c(uint64_t req_id, int64_t status,
                              uint64_t r0, uint64_t r1, uint64_t r2,

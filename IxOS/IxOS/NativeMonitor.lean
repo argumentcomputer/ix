@@ -967,9 +967,10 @@ inductive NativeEvent where
 
 /-- Synchronous hardware side-effects emitted by the Monitor for the tender to apply. -/
 inductive HwEffect where
-  | slabProtect (slabIdx protMode scrub : Nat)
-  | setFsHolder (hasHolder sipId : Nat)
-  | destroySip  (sipId : Nat)
+  | slabProtect  (slabIdx protMode scrub : Nat)
+  | setFsHolder  (hasHolder sipId : Nat)
+  | destroySip   (sipId : Nat)
+  | setGpuHolder (hasHolder sipId : Nat)
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Next host action requested by `nativeMonitorStep` (either a final `.reply` or a
@@ -1064,6 +1065,8 @@ private def reqIpcRecvAny  : Nat := 16
 private def reqOpenChanPeer : Nat := 17
 private def reqDropCaps    : Nat := 18
 private def reqMonitorStats : Nat := 19
+private def reqGpuPinSlab   : Nat := 20
+private def reqGpuUnpinSlab : Nat := 21
 private def reqCtlLine     : Nat := 100
 private def reqShutdown    : Nat := 255
 
@@ -1434,6 +1437,11 @@ private def syncFsHolderEffect (st : MonitorState) : HwEffect :=
   | some sid => .setFsHolder 1 sid
   | none     => .setFsHolder 0 0
 
+private def syncGpuHolderEffect (st : MonitorState) : HwEffect :=
+  match st.gpuHolder with
+  | some sid => .setGpuHolder 1 sid
+  | none     => .setGpuHolder 0 0
+
 private def mkReplyOk (reqId : Word64) (status : Nat)
     (r0 r1 r2 : UInt64) (text : List UInt8) (wake stop : Nat) : NativeAction :=
   .reply reqId 0 status (Word64.ofUInt64 r0) (Word64.ofUInt64 r1) (Word64.ofUInt64 r2)
@@ -1517,7 +1525,9 @@ private def handleCtlMemstat (ds : DaemonState) (reqId : Word64) : NativeStepRes
     match s.owner with | .frozenArena _ => true | _ => false).length
   let transit := (ds.st.mem.slabs.filter fun s =>
     match s.owner with | .inTransit _ => true | _ => false).length
-  let priv := total - free - frozen - transit
+  let gpuDma := (ds.st.mem.slabs.filter fun s =>
+    match s.owner with | .gpuDma _ _ _ => true | _ => false).length
+  let priv := total - free - frozen - transit - gpuDma
   let msg :=
     pb! "OK MEMSTAT totalSlabs=" ++ natToBytes total ++
     pb! " free=" ++ natToBytes free ++
@@ -1526,7 +1536,8 @@ private def handleCtlMemstat (ds : DaemonState) (reqId : Word64) : NativeStepRes
     pb! " inTransit=" ++ natToBytes transit ++
     pb! " arenas=" ++ natToBytes ds.st.mem.arenas.length ++
     pb! " channels=" ++ natToBytes ds.st.ipc.channels.length ++
-    pb! " modules=" ++ natToBytes ds.st.codeModules.length
+    pb! " modules=" ++ natToBytes ds.st.codeModules.length ++
+    pb! " gpuDma=" ++ natToBytes gpuDma
   stepCtlReply ds reqId msg
 
 private def handleCtlLookup (ds : DaemonState) (reqId : Word64) (arg1 : List UInt8) :
@@ -1552,7 +1563,7 @@ private def handleCtlKill (ds : DaemonState) (reqId : Word64) (arg1 : List UInt8
   | some sid =>
     let (st', resp) := ds.st.step (.killSip sid .monitorKill)
     let effs := syncFreedSlabsEffects ds.st st' ++
-      [syncFsHolderEffect st', .destroySip sid]
+      [syncFsHolderEffect st', syncGpuHolderEffect st', .destroySip sid]
     match resp with
     | .ok =>
       stepCtlReply { ds with st := st' } reqId
@@ -1570,7 +1581,7 @@ private def handleCtlKillAcc (ds : DaemonState) (reqId : Word64) (arg1 : List UI
     let victims := ds.st.liveAccountSips acc
     let (st', _) := ds.st.step (.killAccount acc .monitorKill)
     let effs := syncFreedSlabsEffects ds.st st' ++
-      [syncFsHolderEffect st'] ++ victims.map HwEffect.destroySip
+      [syncFsHolderEffect st', syncGpuHolderEffect st'] ++ victims.map HwEffect.destroySip
     stepCtlReply { ds with st := st' } reqId
       (pb! "OK KILLED_ACCOUNT acc=" ++ natToBytes acc ++
         pb! " count=" ++ natToBytes victims.length)
@@ -2014,6 +2025,160 @@ private def handleCtlSpawnFsBidir (ds : DaemonState) (reqId : Word64)
         (pb! "ERR usage: SPAWNFSBIDIR <acc> <clientHex64> <fsHex64> <reqTypeHex64> <respTypeHex64> <cap>")
   | _ => stepCtlReply ds reqId (pb! "ERR unknown command: " ++ rawLine)
 
+private def handleCtlSpawnGpu (ds : DaemonState) (reqId : Word64)
+    (rawLine : List UInt8) (rest : List (List UInt8)) : NativeStepRes :=
+  match rest with
+  | [accStr, gpuHex] =>
+    match parseNatBytes? accStr, parseDigestHexBytes? gpuHex with
+    | some acc, some gpuTa =>
+      match ds.st.lookupEntry? gpuTa with
+      | none => stepCtlReply ds reqId (pb! "ERR gpu entrypoint not loaded")
+      | some (mod, entry) =>
+        let (st1, resp1) := ds.st.step (.spawnEntry none acc gpuTa [] 10000 0 131072)
+        match resp1 with
+        | .sipSpawned gpuSid =>
+          let (st2, rGrant) := st1.step (.grantGpuDevice gpuSid)
+          match rGrant with
+          | .ok =>
+            let (st3, rAlloc) := st2.step (.allocSlab gpuSid 1)
+            match rAlloc with
+            | .slabAllocated gpuCtx =>
+              let gpuBase := slabAddrOfId ds.poolBase gpuCtx
+              let entryAddr := mod.codeBase + UInt64.ofNat entry.textOffset.toNat
+              let initAddr := computeInitAddr ds.initOffsets mod entry false
+              let okMsg :=
+                pb! "OK SPAWNGPU sip=" ++ natToBytes gpuSid ++
+                pb! " account=" ++ natToBytes acc ++
+                pb! " codeId=" ++ natToBytes mod.id
+              let errMsg := pb! "ERR failed to allocate gpu coroutine stack"
+              { state :=
+                  { ds with
+                    st := st3
+                    pending := .waitPrepareSingle reqId .ctl gpuSid gpuCtx okMsg errMsg true }
+                effects := [.slabProtect gpuCtx protRW 1, syncGpuHolderEffect st3]
+                action := .prepareSip gpuSid
+                  (Word64.ofUInt64 entryAddr) (Word64.ofUInt64 initAddr)
+                  (Word64.ofUInt64 gpuBase) 131072
+                  (Word64.ofNat acc) Word64.zero Word64.zero Word64.zero Word64.zero 0 [] }
+            | _ =>
+              let (stRoll, _) := st2.step (.killSip gpuSid .oom)
+              stepCtlReply { ds with st := stRoll } reqId
+                (pb! "ERR gpu ctx slab failed") [syncGpuHolderEffect stRoll]
+          | .rejected reason =>
+            let (stRoll, _) := st1.step (.killSip gpuSid .oom)
+            stepCtlReply { ds with st := stRoll } reqId
+              (pb! "ERR grantGpuDevice rejected: " ++ strBytes reason)
+          | _ =>
+            let (stRoll, _) := st1.step (.killSip gpuSid .oom)
+            stepCtlReply { ds with st := stRoll } reqId
+              (pb! "ERR unexpected grantGpuDevice response")
+        | .rejected reason =>
+          stepCtlReply ds reqId (pb! "ERR spawn gpu rejected: " ++ strBytes reason)
+        | _ => stepCtlReply ds reqId (pb! "ERR unexpected spawn gpu response")
+    | _, _ => stepCtlReply ds reqId (pb! "ERR usage: SPAWNGPU <acc> <gpuHex64>")
+  | _ => stepCtlReply ds reqId (pb! "ERR unknown command: " ++ rawLine)
+
+private def handleCtlSpawnGpuBidir (ds : DaemonState) (reqId : Word64)
+    (rawLine : List UInt8) (rest : List (List UInt8)) : NativeStepRes :=
+  match rest with
+  | accStr :: aTargetHex :: bTargetHex :: reqTaHex :: respTaHex :: capStr :: extraArgs =>
+    match parseNatBytes? accStr, parseDigestHexBytes? aTargetHex,
+          parseDigestHexBytes? bTargetHex, parseDigestHexBytes? reqTaHex,
+          parseDigestHexBytes? respTaHex, parseNatBytes? capStr with
+    | some acc, some aTa, some bTa, some reqTa, some respTa, some cap =>
+      match ds.st.lookupEntry? aTa, ds.st.lookupEntry? bTa with
+      | some (aMod, aEntry), some (bMod, bEntry) =>
+        let aStep := aEntry.kind == .monadicStep
+        let aActor := aEntry.kind == .actor
+        let aBlob := aStep || aActor
+        let aStackSz : Nat := if aBlob then 262144 else 65536
+        let (st1, resp1) := ds.st.step (.spawnEntry none acc aTa [] 10000 0 aStackSz)
+        match resp1 with
+        | .sipSpawned aSid =>
+          let (st2, resp2) := st1.step (.spawnEntry none acc bTa [] 10000 0 131072)
+          match resp2 with
+          | .sipSpawned bSid =>
+            let (st2g, rGrant) := st2.step (.grantGpuDevice bSid)
+            match rGrant with
+            | .ok =>
+              let (st3, resp3) := st2g.step (.openChannel aSid bSid reqTa cap)
+              let (st4, resp4) := st3.step (.openChannel bSid aSid respTa cap)
+              match resp3, resp4 with
+              | .chanOpened reqCid, .chanOpened respCid =>
+                let (st5, rAllocA) := st4.step (.allocSlab aSid 1)
+                let (st6, rAllocB) := st5.step (.allocSlab bSid 1)
+                match rAllocA, rAllocB with
+                | .slabAllocated aCtx, .slabAllocated bCtx =>
+                  let aBase := slabAddrOfId ds.poolBase aCtx
+                  let bBase := slabAddrOfId ds.poolBase bCtx
+                  let aEntryAddr := aMod.codeBase + UInt64.ofNat aEntry.textOffset.toNat
+                  let bEntryAddr := bMod.codeBase + UInt64.ofNat bEntry.textOffset.toNat
+                  let aInit := computeInitAddr ds.initOffsets aMod aEntry aBlob
+                  let bInit := computeInitAddr ds.initOffsets bMod bEntry false
+                  let extraLines :=
+                    if extraArgs.isEmpty then [] else (0x0A :: joinBytes 0x0A extraArgs)
+                  let bidirBlob :=
+                    digestToHexBytes reqTa ++ [0x0A] ++ digestToHexBytes respTa ++ extraLines
+                  let aKind : Nat := if aActor then 3 else if aStep then 2 else 0
+                  let prep1 : NativeAction := .prepareSip aSid
+                    (Word64.ofUInt64 aEntryAddr) (Word64.ofUInt64 aInit)
+                    (Word64.ofUInt64 aBase) aStackSz
+                    (Word64.ofNat reqCid) (Word64.ofNat respCid) (Word64.ofNat acc)
+                    Word64.zero Word64.zero aKind (if aBlob then bidirBlob else [])
+                  let prep2 : NativeAction := .prepareSip bSid
+                    (Word64.ofUInt64 bEntryAddr) (Word64.ofUInt64 bInit)
+                    (Word64.ofUInt64 bBase) 131072
+                    (Word64.ofNat reqCid) (Word64.ofNat respCid) (Word64.ofNat acc)
+                    Word64.zero Word64.zero 0 []
+                  let okMsg :=
+                    pb! "OK SPAWNGPUBIDIR client=" ++ natToBytes aSid ++
+                    pb! " gpuSip=" ++ natToBytes bSid ++
+                    pb! " reqChan=" ++ natToBytes reqCid ++
+                    pb! " respChan=" ++ natToBytes respCid
+                  let errMsg := pb! "ERR failed to allocate gpu-bidir coroutine stacks"
+                  { state :=
+                      { ds with
+                        st := st6
+                        pending := .waitPreparePair1 reqId aSid bSid aCtx bCtx prep2 okMsg errMsg true }
+                    effects := [.slabProtect aCtx protRW 1, .slabProtect bCtx protRW 1,
+                                syncGpuHolderEffect st6]
+                    action := prep1 }
+                | _, _ =>
+                  let (stK1, _) := st6.step (.killSip aSid .oom)
+                  let (stK2, _) := stK1.step (.killSip bSid .oom)
+                  let effs := syncFreedSlabsEffects st6 stK2 ++ [syncGpuHolderEffect stK2]
+                  stepCtlReply { ds with st := stK2 } reqId
+                    (pb! "ERR gpu-bidir ctx slab allocation failed") effs
+              | _, _ =>
+                let (stK1, _) := st4.step (.killSip aSid .oom)
+                let (stK2, _) := stK1.step (.killSip bSid .oom)
+                stepCtlReply { ds with st := stK2 } reqId
+                  (pb! "ERR gpu-bidir openChannel failed") [syncGpuHolderEffect stK2]
+            | .rejected reason =>
+              let (stK1, _) := st2.step (.killSip aSid .oom)
+              let (stK2, _) := stK1.step (.killSip bSid .oom)
+              stepCtlReply { ds with st := stK2 } reqId
+                (pb! "ERR grantGpuDevice rejected: " ++ strBytes reason)
+            | _ =>
+              let (stK1, _) := st2.step (.killSip aSid .oom)
+              let (stK2, _) := stK1.step (.killSip bSid .oom)
+              stepCtlReply { ds with st := stK2 } reqId
+                (pb! "ERR unexpected grantGpuDevice response")
+          | .rejected r =>
+            let (stK, _) := st1.step (.killSip aSid .oom)
+            stepCtlReply { ds with st := stK } reqId
+              (pb! "ERR gpu server spawn failed: " ++ strBytes r)
+          | _ => stepCtlReply ds reqId (pb! "ERR unexpected gpu server spawn response")
+        | .rejected r =>
+          stepCtlReply ds reqId (pb! "ERR client spawn failed: " ++ strBytes r)
+        | _ => stepCtlReply ds reqId (pb! "ERR unexpected client spawn response")
+      | _, _ =>
+        stepCtlReply ds reqId (pb! "ERR client or gpu server entrypoint not loaded")
+    | _, _, _, _, _, _ =>
+      stepCtlReply ds reqId
+        (pb! "ERR usage: SPAWNGPUBIDIR <acc> <clientHex64> <gpuHex64> <reqTypeHex64> <respTypeHex64> <cap>")
+  | _ => stepCtlReply ds reqId (pb! "ERR unknown command: " ++ rawLine)
+
 private def handleCtl (ds : DaemonState) (reqId : Word64) (rawLine : List UInt8) : NativeStepRes :=
   let parts := tokenizeCtlLine rawLine
   match parts with
@@ -2050,6 +2215,8 @@ private def handleCtl (ds : DaemonState) (reqId : Word64) (rawLine : List UInt8)
     else if cmd == pb! "SPAWNBIDIR" then handleCtlSpawnBidir ds reqId rawLine rest
     else if cmd == pb! "SPAWNFS" then handleCtlSpawnFs ds reqId rawLine rest
     else if cmd == pb! "SPAWNFSBIDIR" then handleCtlSpawnFsBidir ds reqId rawLine rest
+    else if cmd == pb! "SPAWNGPU" then handleCtlSpawnGpu ds reqId rawLine rest
+    else if cmd == pb! "SPAWNGPUBIDIR" then handleCtlSpawnGpuBidir ds reqId rawLine rest
     else stepCtlReply ds reqId (pb! "ERR unknown command: " ++ rawLine)
 
 /-! ## Part 6: Typed Spawn Argument Parsing & Metadata Formatting (`REQ_SPAWN_TYPED`) -/
@@ -2395,7 +2562,7 @@ private def handleRpcIpcRecvAny (ds : DaemonState) (reqId : Word64) (sipId : Nat
     { state := ds, effects := [], action := mkReplyErr reqId 22 }
 
 private def handleRpcMem (ds : DaemonState) (reqId : Word64) (kind sipId : Nat)
-    (a0 : Word64) (payload : List UInt8) : NativeStepRes :=
+    (a0 a1 : Word64) (payload : List UInt8) : NativeStepRes :=
   if kind == reqSlabAlloc then
     let cls := let v := a0.toNat; if v == 0 then 1 else v
     let (st', resp) := ds.st.step (.allocSlab sipId cls)
@@ -2432,7 +2599,7 @@ private def handleRpcMem (ds : DaemonState) (reqId : Word64) (kind sipId : Nat)
           action := mkReplyOk reqId 0 (UInt64.ofNat aid) 0 0 [] 0 0 }
       | _ =>
         { state := ds, effects := [], action := mkReplyErr reqId 1 }
-  else
+  else if kind == reqDropArena then
     let (st', resp) := ds.st.step (.dropArena sipId a0.toNat)
     match resp with
     | .ok =>
@@ -2441,13 +2608,41 @@ private def handleRpcMem (ds : DaemonState) (reqId : Word64) (kind sipId : Nat)
         action := mkReplyOk reqId 0 0 0 0 [] 0 0 }
     | _ =>
       { state := ds, effects := [], action := mkReplyErr reqId 1 }
+  else if kind == reqGpuPinSlab then
+    match slabIdOfAddr ds.poolBase ds.numSlabs a0.toUInt64 with
+    | none => { state := ds, effects := [], action := mkReplyErr reqId 22 }
+    | some sid =>
+      let (st', resp) := ds.st.step (.pinSlabForGpu sipId sid a1.toNat)
+      match resp with
+      | .ok =>
+        { state := { ds with st := st' }
+          effects := [.slabProtect sid protNone 0]
+          action := mkReplyOk reqId 0 0 0 0 [] 0 0 }
+      | _ =>
+        { state := ds, effects := [], action := mkReplyErr reqId 1 }
+  else
+    match slabIdOfAddr ds.poolBase ds.numSlabs a0.toUInt64 with
+    | none => { state := ds, effects := [], action := mkReplyErr reqId 22 }
+    | some sid =>
+      let (st', resp) := ds.st.step (.unpinSlabFromGpu sipId sid a1.toNat)
+      match resp with
+      | .ok =>
+        let scrub : Nat :=
+          match st'.mem.findSlab? sid with
+          | some s => if s.owner == .free then 1 else 0
+          | none => 0
+        { state := { ds with st := st' }
+          effects := [.slabProtect sid protRW scrub]
+          action := mkReplyOk reqId 0 0 0 0 [] 0 0 }
+      | _ =>
+        { state := ds, effects := [], action := mkReplyErr reqId 1 }
 
 private def handleRpcLifecycle (ds : DaemonState) (reqId : Word64) (kind sipId : Nat)
     (a0 a1 a2 : Word64) (payload : List UInt8) : NativeStepRes :=
   if kind == reqExitSip then
     let (st', _) := ds.st.step (.exitSip sipId (UInt8.ofNat a0.toNat))
     let effs := syncFreedSlabsEffects ds.st st' ++
-      [syncFsHolderEffect st', .destroySip sipId]
+      [syncFsHolderEffect st', syncGpuHolderEffect st', .destroySip sipId]
     { state := { ds with st := st' }
       effects := effs
       action := mkReplyOk reqId 0 0 0 0 [] 1 0 }
@@ -2469,7 +2664,7 @@ private def handleRpcLifecycle (ds : DaemonState) (reqId : Word64) (kind sipId :
     match resp with
     | .ok =>
       let effs := syncFreedSlabsEffects ds.st st' ++
-        [syncFsHolderEffect st', .destroySip targetSid]
+        [syncFsHolderEffect st', syncGpuHolderEffect st', .destroySip targetSid]
       { state := { ds with st := st' }
         effects := effs
         action := mkReplyOk reqId 0 0 0 0 [] 1 0 }
@@ -2557,8 +2752,9 @@ private def handleRpc (ds : DaemonState) (reqId : Word64) (kind coreId sipId : N
     | _ =>
       { state := ds, effects := [], action := mkReplyErr reqId 1 }
   else if kind == reqSlabAlloc || kind == reqSlabFree ||
-          kind == reqFreezeArena || kind == reqDropArena then
-    handleRpcMem ds reqId kind sipId a0 payload
+          kind == reqFreezeArena || kind == reqDropArena ||
+          kind == reqGpuPinSlab || kind == reqGpuUnpinSlab then
+    handleRpcMem ds reqId kind sipId a0 a1 payload
   else if kind == reqIpcSend then
     handleRpcIpcSend ds reqId sipId a0 a1 a2 a3 payload
   else if kind == reqIpcRecv then
@@ -2659,7 +2855,7 @@ private def stepPrepareSingle (ds : DaemonState) (reqId : Word64) (origin : Spaw
   if ok == 0 then
     let (stRoll, _) := ds.st.step (.killSip childSid .oom)
     let effs := syncFreedSlabsEffects ds.st stRoll ++
-      (if needSyncFs then [syncFsHolderEffect stRoll] else [])
+      (if needSyncFs then [syncFsHolderEffect stRoll, syncGpuHolderEffect stRoll] else [])
     let ds' := { ds with st := stRoll, pending := .idle }
     match origin with
     | .ctl =>
@@ -2686,7 +2882,7 @@ private def stepPreparePair1 (ds : DaemonState) (reqId : Word64)
     let (stK1, _) := ds.st.step (.killSip sid1 .oom)
     let (stK2, _) := stK1.step (.killSip sid2 .oom)
     let effs := syncFreedSlabsEffects ds.st stK2 ++
-      (if needSyncFs then [syncFsHolderEffect stK2] else [])
+      (if needSyncFs then [syncFsHolderEffect stK2, syncGpuHolderEffect stK2] else [])
     stepCtlReply { ds with st := stK2 } reqId errMsg effs
   else
     { state :=
@@ -2702,7 +2898,7 @@ private def stepPreparePair2 (ds : DaemonState) (reqId : Word64)
     let (stK1, _) := ds.st.step (.killSip sid1 .oom)
     let (stK2, _) := stK1.step (.killSip sid2 .oom)
     let effs := syncFreedSlabsEffects ds.st stK2 ++
-      (if needSyncFs then [syncFsHolderEffect stK2] else []) ++ [.destroySip sid1]
+      (if needSyncFs then [syncFsHolderEffect stK2, syncGpuHolderEffect stK2] else []) ++ [.destroySip sid1]
     stepCtlReply { ds with st := stK2 } reqId errMsg effs
   else
     let ds' :=
