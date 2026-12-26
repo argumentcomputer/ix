@@ -67,6 +67,12 @@ open IxOS.Util.Mkdirp
 /-- info: 'IxOS.Util.Mkdirp.parseMkdirpPrefixes_control_byte' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.Util.Mkdirp.parseMkdirpPrefixes_control_byte
 
+/-- info: 'IxOS.Util.Mkdirp.parseMkdirpPrefixes_non_ascii' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.Mkdirp.parseMkdirpPrefixes_non_ascii
+
+/-- info: 'IxOS.Util.Mkdirp.parseMkdirpPrefixes_strOfBytes_exact' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.Mkdirp.parseMkdirpPrefixes_strOfBytes_exact
+
 /-- info: 'IxOS.Util.Mkdirp.parseMkdirpPrefixes_too_long' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.Util.Mkdirp.parseMkdirpPrefixes_too_long
 
@@ -385,6 +391,8 @@ def runTests : IO Unit := do
     ("CR byte",        "a\rb"),
     ("US 0x1f byte",   String.ofList ['a', Char.ofNat 31, 'b']),
     ("DEL 0x7f byte",  String.ofList ['a', Char.ofNat 127, 'b']),
+    ("non-ASCII café", "café"),
+    ("non-ASCII dir",  "a/café/b"),
     ("256B path",      repeatChar 256 'a'),
     ("5000B path",     repeatChar 5000 'a')
   ]

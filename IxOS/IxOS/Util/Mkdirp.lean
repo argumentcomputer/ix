@@ -65,9 +65,11 @@ inductive MkdirpState where
 
 /-! ## 2. Tail-Recursive O(255) Path Validation, Prefix Expansion & Summary Formatting -/
 
-/-- Reject ASCII control bytes (`< 32` or `127`) and backslash `'\\'` (`92`). Zero `NatLib`. -/
+/-- Reject non-printable/non-ASCII bytes (`< 32` or `≥ 127`) and backslash `'\\'` (`92`).
+Printable ASCII (`32..126`, excluding `'\\'`) guarantees lossless `strOfBytes` roundtrip
+with zero `'?'`-aliasing. Zero `NatLib`. -/
 def isForbiddenPathByte (b : UInt8) : Bool :=
-  u64Lt b.toUInt64 32 || u8Eq b 127 || u8Eq b 92
+  u64Lt b.toUInt64 32 || !u64Lt b.toUInt64 127 || u8Eq b 92
 
 /-- Check whether a byte component equals `"."` (`[46]`) or `".."` (`[46, 46]`).
 Note both palindromes are invariant under reversal. Zero `NatLib`. -/
@@ -274,14 +276,17 @@ private theorem u64_sub_one_toNat {x : UInt64} (hx : x ≠ 0) :
   rfl
 
 private theorem isForbiddenPathByte_iff (b : UInt8) :
-    isForbiddenPathByte b = true ↔ b.toNat < 32 ∨ b = 127 ∨ b = 92 := by
+    isForbiddenPathByte b = true ↔ b.toNat < 32 ∨ 127 ≤ b.toNat ∨ b = 92 := by
   have hb256 : b.toNat < 256 := b.toBitVec.isLt
   have hb64 : b.toUInt64.toNat = b.toNat := UInt8.toNat_toUInt64 b
-  have hlt : u64Lt b.toUInt64 32 = decide (b.toNat < 32) := by
+  have hlt32 : u64Lt b.toUInt64 32 = decide (b.toNat < 32) := by
+    rw [u64Lt_eq_decide (by omega) (by decide), hb64]; rfl
+  have hlt127 : u64Lt b.toUInt64 127 = decide (b.toNat < 127) := by
     rw [u64Lt_eq_decide (by omega) (by decide), hb64]; rfl
   unfold isForbiddenPathByte
-  rw [hlt, u8Eq_eq_decide, u8Eq_eq_decide]
-  simp [Bool.or_eq_true, or_assoc]
+  rw [hlt32, hlt127, u8Eq_eq_decide]
+  simp only [Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq, decide_eq_false_iff_not,
+    Nat.not_lt, or_assoc]
 
 private theorem strOfBytes_size (bs : List UInt8) :
     (strOfBytes bs).toByteArray.size = bs.length := by
@@ -615,9 +620,53 @@ theorem parseMkdirpPrefixes_control_byte (bs : List UInt8) (b : UInt8)
       (by simp) (Nat.le_refl _) (fun _ hm => nomatch hm)
     have hf := hinv.2.1 b hmem
     have ht : isForbiddenPathByte b = true :=
-      (isForbiddenPathByte_iff b).mpr (match hctrl with | Or.inl h => Or.inl h | Or.inr h => Or.inr (Or.inl h))
+      (isForbiddenPathByte_iff b).mpr (match hctrl with
+        | Or.inl h => Or.inl h
+        | Or.inr h => Or.inr (Or.inl (by subst h; decide)))
     rw [hf] at ht
     cases ht
+
+/-- Any path containing a non-ASCII byte (`≥ 128`) is rejected (`none`), preventing
+`strOfBytes` `'?'`-aliasing onto unrelated sibling paths. -/
+theorem parseMkdirpPrefixes_non_ascii (bs : List UInt8) (b : UInt8)
+    (hmem : b ∈ bs) (hhi : 128 ≤ b.toNat) :
+    parseMkdirpPrefixes bs = none := by
+  cases hp : parseMkdirpPrefixes bs with
+  | none => rfl
+  | some ps =>
+    have hinv := parseMkdirpGo_some_inv maxMkdirpPathBytes [] [] [] bs ps hp
+      (by simp) (Nat.le_refl _) (fun _ hm => nomatch hm)
+    have hf := hinv.2.1 b hmem
+    have ht : isForbiddenPathByte b = true :=
+      (isForbiddenPathByte_iff b).mpr (Or.inr (Or.inl (by omega)))
+    rw [hf] at ht
+    cases ht
+
+/-- Lossless `strOfBytes` roundtrip on every prefix emitted by `parseMkdirpPrefixes`:
+no accepted path or cumulative prefix can ever be altered or aliased by ASCII sanitization. -/
+theorem parseMkdirpPrefixes_strOfBytes_exact (bs : List UInt8) (ps : List (List UInt8))
+    (h : parseMkdirpPrefixes bs = some ps) :
+    ∀ p ∈ ps, (strOfBytes p).toByteArray.data.toList = p := by
+  have hinv := parseMkdirpGo_some_inv maxMkdirpPathBytes [] [] [] bs ps h
+    (by simp) (Nat.le_refl _) (fun _ hm => nomatch hm)
+  intro p hp
+  rcases hinv.2.2.2.2 p hp with ⟨_, _, suf, hsuf⟩
+  rw [strOfBytes_toByteArray, sanitizeAscii_eq]
+  have hmap : p.map sanitizeAsciiByte = p.map id := by
+    apply List.map_congr_left
+    intro b hb
+    have hb_bs : b ∈ bs := by
+      have : b ∈ p ++ suf := List.mem_append_left suf hb
+      simpa [hsuf] using this
+    have hf := hinv.2.1 b hb_bs
+    have hlt127 : b.toNat < 127 := by
+      by_cases hlt : b.toNat < 127
+      · exact hlt
+      · have ht : isForbiddenPathByte b = true :=
+          (isForbiddenPathByte_iff b).mpr (Or.inr (Or.inl (by omega)))
+        rw [hf] at ht; cases ht
+    exact sanitizeAsciiByte_ascii (by omega)
+  rw [hmap, List.map_id]
 
 /-- Any path strictly longer than `maxMkdirpPathBytes` (`255` bytes) is rejected (`none`),
 with zero `UInt64` length wraparound for arbitrary list lengths. -/
