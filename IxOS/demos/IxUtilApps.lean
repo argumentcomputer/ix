@@ -25,6 +25,7 @@ import IxOS.Util.Cmp
 import IxOS.Util.Diff
 import IxOS.Util.Find
 import IxOS.Util.Rg
+import IxOS.Util.Dellines
 
 /-!
 # 100% Pure-Ix Shell Utility SIP Entrypoints (`IxUtilApps.lean`)
@@ -67,6 +68,7 @@ open IxOS.Util.Cmp
 open IxOS.Util.Diff
 open IxOS.Util.Find
 open IxOS.Util.Rg
+open IxOS.Util.Dellines
 
 /-- `ix-print`: zero-FS streaming console stdout sink (`capStreamWc`). -/
 def printStep (st : PrintState) (ev : StreamActorEvent) : ConsoleStreamStep PrintState :=
@@ -175,5 +177,9 @@ def findStep (st : FindState) (ev : ConsoleFsEvent) : ConsoleFsStep FindState :=
 /-- `ix-rg`: capability-scoped bounded recursive multi-file grep actor (`capFsActorDyn`). -/
 def rgStep (st : RgState) (ev : ConsoleFsEvent) : ConsoleFsStep RgState :=
   runFsRgDyn st ev
+
+/-- `ix-dellines`: O(1)-state 1-indexed inclusive line-range deletion filter (`capStreamXformPair`). -/
+def dellinesStep (st : DellinesState) (ev : StreamActorEvent) : StreamActorStep DellinesState :=
+  runStreamDellinesPair st ev
 
 end IxUtilMod

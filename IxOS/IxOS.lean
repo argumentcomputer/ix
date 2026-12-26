@@ -32,6 +32,7 @@ import IxOS.Util.Cmp
 import IxOS.Util.Diff
 import IxOS.Util.Find
 import IxOS.Util.Rg
+import IxOS.Util.Dellines
 import IxOS.Shell
 import IxOS.Steward
 import IxOS.RtM
