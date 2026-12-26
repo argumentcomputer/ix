@@ -9,6 +9,7 @@ import IxOSTests.Util.GrepvTest
 import IxOSTests.Util.LowerTest
 import IxOSTests.Util.ReplaceTest
 import IxOSTests.Util.UniqTest
+import IxOSTests.Util.CksumTest
 import IxOSTests.Util.TreeTest
 
 /-!
@@ -952,4 +953,5 @@ def main : IO Unit := do
   IxOSTests.Util.LowerTest.runTests
   IxOSTests.Util.ReplaceTest.runTests
   IxOSTests.Util.UniqTest.runTests
+  IxOSTests.Util.CksumTest.runTests
   IxOSTests.Util.TreeTest.runTests

@@ -8,6 +8,7 @@ import IxOS.Util.Grepv
 import IxOS.Util.Lower
 import IxOS.Util.Replace
 import IxOS.Util.Uniq
+import IxOS.Util.Cksum
 import IxOS.Util.Tree
 
 /-!
@@ -34,6 +35,7 @@ open IxOS.Util.Grepv
 open IxOS.Util.Lower
 open IxOS.Util.Replace
 open IxOS.Util.Uniq
+open IxOS.Util.Cksum
 open IxOS.Util.Tree
 
 /-- `ix-print`: zero-FS streaming console stdout sink (`capStreamWc`). -/
@@ -75,6 +77,10 @@ def replaceStep (st : ReplaceState) (ev : StreamActorEvent) : StreamActorStep Re
 /-- `ix-uniq`: streaming consecutive duplicate-line deduplicator (`capStreamXform`). -/
 def uniqStep (st : UniqState) (ev : StreamActorEvent) : StreamActorStep UniqState :=
   runStreamUniq st ev
+
+/-- `ix-cksum`: zero-FS streaming 64-bit FNV-1a checksum console sink (`capStreamWc`). -/
+def cksumStep (st : CksumState) (ev : StreamActorEvent) : ConsoleStreamStep CksumState :=
+  runStreamCksum st ev
 
 /-- `ix-tree`: capability-scoped recursive directory tree actor (`capFsActor`). -/
 def treeStep (st : TreeState) (ev : ConsoleFsEvent) : ConsoleFsStep TreeState :=
