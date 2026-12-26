@@ -6,6 +6,11 @@ import IxOS.Abi
 import IxOS.Stream
 import IxOS.Shell
 import IxOS.Steward
+import IxOS.GpuIR
+import IxOS.GpuSpirv
+import IxOS.GpuPtx
+import IxOS.GpuAmd
+import IxOS.Gpu
 import IxOS.RtM
 import IxOS.Memory
 import IxOS.Ipc
