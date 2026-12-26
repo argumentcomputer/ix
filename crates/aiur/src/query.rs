@@ -2687,7 +2687,9 @@ impl<F: Copy> MutableCallTable<F> {
   }
 
   /// Iterate over all recorded calls of this mutable function in entry order.
-  pub fn iter(&self) -> impl ExactSizeIterator<Item = MutableCallRecordRef<'_, F>> {
+  pub fn iter(
+    &self,
+  ) -> impl ExactSizeIterator<Item = MutableCallRecordRef<'_, F>> {
     (0..self.len()).map(|i| self.get(i).unwrap())
   }
 }

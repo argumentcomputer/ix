@@ -31,9 +31,21 @@ pub enum RamOpKind {
 /// Errors returned by [`RamStore`] operations.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RamError {
-  WidthMismatch { expected: usize, got: usize },
-  DanglingAddress { width: usize, addr: usize, len: usize },
-  TimestampNotIncreasing { width: usize, addr: usize, prev_ts: u64, cur_ts: u64 },
+  WidthMismatch {
+    expected: usize,
+    got: usize,
+  },
+  DanglingAddress {
+    width: usize,
+    addr: usize,
+    len: usize,
+  },
+  TimestampNotIncreasing {
+    width: usize,
+    addr: usize,
+    prev_ts: u64,
+    cur_ts: u64,
+  },
   AddressOverflow,
 }
 
@@ -147,7 +159,13 @@ impl<F: Copy> RamAccessLog<F> {
   }
 
   #[inline]
-  fn push_alloc(&mut self, width: usize, addr: usize, cur_ts: u64, words: &[F]) {
+  fn push_alloc(
+    &mut self,
+    width: usize,
+    addr: usize,
+    cur_ts: u64,
+    words: &[F],
+  ) {
     let new_offset = self.words.len();
     self.words.extend_from_slice(words);
     self.headers.push(RamEventHeader {
@@ -383,7 +401,10 @@ impl<F: Copy> RamStore<F> {
     ts: u64,
   ) -> Result<usize, RamError> {
     if words.len() != width {
-      return Err(RamError::WidthMismatch { expected: width, got: words.len() });
+      return Err(RamError::WidthMismatch {
+        expected: width,
+        got: words.len(),
+      });
     }
     let idx = self.ensure_bucket(width);
     let bucket = &mut self.buckets[idx];

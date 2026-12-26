@@ -584,8 +584,9 @@ impl<B: FieldBackend<Word = u64>> CheckedProgram<B> {
             },
             I::Alloc { .. } | I::Read { .. } | I::Write { .. } => {
               NativeOp::Fail {
-                message: "mutable RAM instructions are not supported by native codegen"
-                  .into(),
+                message:
+                  "mutable RAM instructions are not supported by native codegen"
+                    .into(),
               }
             },
           };
