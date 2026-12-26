@@ -182,13 +182,24 @@ module ProofDeserializeV7 {
       match n {
         0 => {  ((&(Lists::Node::Nil)), i) } ,
         1 => {
-          let (x, j) = read_u64_at(i);
-          ((&(Lists::Node::Cons(x, (&(Lists::Node::Nil))))), j) } ,
+          let (x0, j0) = read_u64_at(i);
+          ((&(Lists::Node::Cons(x0, (&(Lists::Node::Nil))))), j0) } ,
+        2 => {
+          let (x0, j0) = read_u64_at(i);
+          let (x1, j1) = read_u64_at(j0);
+          ((&(Lists::Node::Cons(x0, (&(Lists::Node::Cons(x1, (&(Lists::Node::Nil)))))))), j1) } ,
+        3 => {
+          let (x0, j0) = read_u64_at(i);
+          let (x1, j1) = read_u64_at(j0);
+          let (x2, j2) = read_u64_at(j1);
+          ((&(Lists::Node::Cons(x0, (&(Lists::Node::Cons(x1, (&(Lists::Node::Cons(x2, (&(Lists::Node::Nil))))))))))), j2) } ,
         _ => {
           let (x0, j0) = read_u64_at(i);
           let (x1, j1) = read_u64_at(j0);
-          let (rest, j2) = read_u64_vec_n(j1, n - 2);
-          ((&(Lists::Node::Cons(x0, (&(Lists::Node::Cons(x1, rest)))))), j2) } ,
+          let (x2, j2) = read_u64_at(j1);
+          let (x3, j3) = read_u64_at(j2);
+          let (rest, j4) = read_u64_vec_n(j3, n - 4);
+          ((&(Lists::Node::Cons(x0, (&(Lists::Node::Cons(x1, (&(Lists::Node::Cons(x2, (&(Lists::Node::Cons(x3, rest)))))))))))), j4) } ,
       }
     }
 

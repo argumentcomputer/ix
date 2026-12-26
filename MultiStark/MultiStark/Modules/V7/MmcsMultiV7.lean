@@ -108,7 +108,7 @@ module MmcsMultiV7 {
       }
     }
 
-  fn take_rows_quad(cur: Lists::List<U64>, rows: Lists::List<Lists::List<U64>>) -> RowsQuadRead {
+  fn take_rows_quad_slow(cur: Lists::List<U64>, rows: Lists::List<Lists::List<U64>>) -> RowsQuadRead {
       let z = UInt64::ZERO;
       let (w0, c0, r0, ok0) = rows_pop(cur, rows);
       match ok0 {
@@ -129,6 +129,32 @@ module MmcsMultiV7 {
                   } } ,
               } } ,
           } } ,
+      }
+    }
+
+  -- Fast-path 4-word unrolled read directly off `cur` (~96% of calls skip `rows_pop`),
+  -- preserving exact canonical `< p` checks on every word and falling back at row boundaries.
+  fn take_rows_quad(cur: Lists::List<U64>, rows: Lists::List<Lists::List<U64>>) -> RowsQuadRead {
+      match (*(cur)) {
+        Lists::Node::Cons(w0, r0) => {
+          match (*(r0)) {
+            Lists::Node::Cons(w1, r1) => {
+              match (*(r1)) {
+                Lists::Node::Cons(w2, r2) => {
+                  match (*(r2)) {
+                    Lists::Node::Cons(w3, r3) => {
+                      assert_eq!(Goldilocks::gl_lt_p(w0), 1);
+                      assert_eq!(Goldilocks::gl_lt_p(w1), 1);
+                      assert_eq!(Goldilocks::gl_lt_p(w2), 1);
+                      assert_eq!(Goldilocks::gl_lt_p(w3), 1);
+                      RowsQuadRead::Full([w0, w1, w2, w3], r3, rows) } ,
+                    _ => { take_rows_quad_slow(cur, rows) } ,
+                  } } ,
+                _ => { take_rows_quad_slow(cur, rows) } ,
+              } } ,
+            _ => { take_rows_quad_slow(cur, rows) } ,
+          } } ,
+        Lists::Node::Nil => { take_rows_quad_slow(cur, rows) } ,
       }
     }
 
@@ -163,7 +189,11 @@ module MmcsMultiV7 {
           Blake2b512::compress(h, *(blk_ref), UInt64::from_field(t_prev + cnt), UInt64::ZERO, 1) } ,
         RowsBlock16Read::Full(blk_ref, c_next, r_next) => {
           let t_next = t_prev + 128;
-          match rows_has_more(c_next, r_next) {
+          let more = match (*(c_next)) {
+            Lists::Node::Cons(_x, _r) => { 1 } ,
+            Lists::Node::Nil => { rows_has_more(c_next, r_next) } ,
+          };
+          match more {
             0 => {
               Blake2b512::compress(h, *(blk_ref), UInt64::from_field(t_next), UInt64::ZERO, 1) } ,
             _ => {

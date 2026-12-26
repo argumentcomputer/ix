@@ -34,6 +34,13 @@ module PcsV7 {
 
   enum HeightInfoV7 { Mk(Field, Ext5, Goldilocks::Goldilocks) }
 
+  -- Precomputed per-matrix OOD dot products `Σ w_j · p_{z_k, j}` and row width,
+  -- turning per-query `Σ w_j · (p_{z_k, j} - p_{x, j})` into one base-field dot product
+  -- `Σ p_{x, j} · w_j` subtracted from the precomputed OOD totals (100% algebraically identical).
+  enum OodDot1 { Mk(Ext5, Field) }
+  enum OodDot2 { Mk(Ext5, Ext5, Field) }
+  enum OodDot3 { Mk(Ext5, Ext5, Ext5, Field) }
+
   fn glist_rev(l: Lists::List<Field>, acc: Lists::List<Field>) -> Lists::List<Field> {
       match (*(l)) {
         Lists::Node::Nil => {  acc } ,
@@ -180,62 +187,102 @@ module PcsV7 {
       }
     }
 
-  fn ro_fold_1pt(p_x: Lists::List<U64>, p_z: Lists::List<Ext5>, col_ws: Lists::List<Ext5>) -> Ext5 {
-      match (*(p_x)) {
-        Lists::Node::Nil => {
-          let Lists::Node::Nil = (*(p_z));
-          [0, 0, 0, 0, 0] } ,
-        Lists::Node::Cons(lane, pxr) => {
-          let &Lists::Node::Cons(pz, pzr) = p_z;
+  fn dot_ext5_ws(pz: Lists::List<Ext5>, col_ws: Lists::List<Ext5>, acc: Ext5, len: Field) -> (Ext5, Field) {
+      match (*(pz)) {
+        Lists::Node::Nil => { (acc, len) } ,
+        Lists::Node::Cons(z, zr) => {
           let &Lists::Node::Cons(w, wr) = col_ws;
-          let s = ro_fold_1pt(pxr, pzr, wr);
-          let v = ProofDeserializeV7::limb_to_field(lane);
-          GoldilocksExt5::eg5_add(
-            GoldilocksExt5::eg5_mul(w, [Goldilocks::gl_sub(pz[0], v), pz[1], pz[2], pz[3], pz[4]]), s) } ,
+          dot_ext5_ws(zr, wr, GoldilocksExt5::eg5_add(acc, GoldilocksExt5::eg5_mul(w, z)), len + 1) } ,
       }
     }
 
-  fn ro_fold_2pt(p_x: Lists::List<U64>, pz0: Lists::List<Ext5>,
-        pz1: Lists::List<Ext5>, col_ws: Lists::List<Ext5>) -> (Ext5, Ext5) {
-      match (*(p_x)) {
-        Lists::Node::Nil => {
-          let Lists::Node::Nil = (*(pz0));
-          let Lists::Node::Nil = (*(pz1));
-          ([0, 0, 0, 0, 0], [0, 0, 0, 0, 0]) } ,
-        Lists::Node::Cons(lane, pxr) => {
-          let &Lists::Node::Cons(z0, r0) = pz0;
-          let &Lists::Node::Cons(z1, r1) = pz1;
-          let &Lists::Node::Cons(w, wr) = col_ws;
-          let (s0, s1) = ro_fold_2pt(pxr, r0, r1, wr);
-          let v = ProofDeserializeV7::limb_to_field(lane);
-          (GoldilocksExt5::eg5_add(
-             GoldilocksExt5::eg5_mul(w, [Goldilocks::gl_sub(z0[0], v), z0[1], z0[2], z0[3], z0[4]]), s0),
-           GoldilocksExt5::eg5_add(
-             GoldilocksExt5::eg5_mul(w, [Goldilocks::gl_sub(z1[0], v), z1[1], z1[2], z1[3], z1[4]]), s1)) } ,
+  fn precompute_dots_1pt(round: OpenedRound5, col_ws: Lists::List<Ext5>) -> Lists::List<OodDot1> {
+      match (*(round)) {
+        Lists::Node::Nil => { (&(Lists::Node::Nil)) } ,
+        Lists::Node::Cons(mat, rest) => {
+          let &Lists::Node::Cons(pz0, m1) = mat;
+          let Lists::Node::Nil = (*(m1));
+          let (d0, len0) = dot_ext5_ws(pz0, col_ws, [0, 0, 0, 0, 0], 0);
+          (&(Lists::Node::Cons(OodDot1::Mk(d0, len0), precompute_dots_1pt(rest, col_ws)))) } ,
       }
     }
 
-  fn ro_fold_3pt(p_x: Lists::List<U64>, pz0: Lists::List<Ext5>,
-        pz1: Lists::List<Ext5>, pz2: Lists::List<Ext5>, col_ws: Lists::List<Ext5>) -> (Ext5, Ext5, Ext5) {
+  fn precompute_dots_2pt(round: OpenedRound5, col_ws: Lists::List<Ext5>) -> Lists::List<OodDot2> {
+      match (*(round)) {
+        Lists::Node::Nil => { (&(Lists::Node::Nil)) } ,
+        Lists::Node::Cons(mat, rest) => {
+          let &Lists::Node::Cons(pz0, m1) = mat;
+          let &Lists::Node::Cons(pz1, m2) = m1;
+          let Lists::Node::Nil = (*(m2));
+          let (d0, len0) = dot_ext5_ws(pz0, col_ws, [0, 0, 0, 0, 0], 0);
+          let (d1, len1) = dot_ext5_ws(pz1, col_ws, [0, 0, 0, 0, 0], 0);
+          assert_eq!(len0, len1);
+          (&(Lists::Node::Cons(OodDot2::Mk(d0, d1, len0), precompute_dots_2pt(rest, col_ws)))) } ,
+      }
+    }
+
+  fn precompute_dots_3pt(round: OpenedRound5, col_ws: Lists::List<Ext5>) -> Lists::List<OodDot3> {
+      match (*(round)) {
+        Lists::Node::Nil => { (&(Lists::Node::Nil)) } ,
+        Lists::Node::Cons(mat, rest) => {
+          let &Lists::Node::Cons(pz0, m1) = mat;
+          let &Lists::Node::Cons(pz1, m2) = m1;
+          let &Lists::Node::Cons(pz2, m3) = m2;
+          let Lists::Node::Nil = (*(m3));
+          let (d0, len0) = dot_ext5_ws(pz0, col_ws, [0, 0, 0, 0, 0], 0);
+          let (d1, len1) = dot_ext5_ws(pz1, col_ws, [0, 0, 0, 0, 0], 0);
+          let (d2, len2) = dot_ext5_ws(pz2, col_ws, [0, 0, 0, 0, 0], 0);
+          assert_eq!(len0, len1);
+          assert_eq!(len0, len2);
+          (&(Lists::Node::Cons(OodDot3::Mk(d0, d1, d2, len0), precompute_dots_3pt(rest, col_ws)))) } ,
+      }
+    }
+
+  -- 4-lane unrolled base-field × Ext5 dot product `Σ p_x[j] · col_ws[j]` (only 5 base muls/lane).
+  fn ro_dot_base4(p_x: Lists::List<U64>, col_ws: Lists::List<Ext5>, acc: Ext5, len: Field) -> (Ext5, Field) {
       match (*(p_x)) {
-        Lists::Node::Nil => {
-          let Lists::Node::Nil = (*(pz0));
-          let Lists::Node::Nil = (*(pz1));
-          let Lists::Node::Nil = (*(pz2));
-          ([0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]) } ,
-        Lists::Node::Cons(lane, pxr) => {
-          let &Lists::Node::Cons(z0, r0) = pz0;
-          let &Lists::Node::Cons(z1, r1) = pz1;
-          let &Lists::Node::Cons(z2, r2) = pz2;
-          let &Lists::Node::Cons(w, wr) = col_ws;
-          let (s0, s1, s2) = ro_fold_3pt(pxr, r0, r1, r2, wr);
-          let v = ProofDeserializeV7::limb_to_field(lane);
-          (GoldilocksExt5::eg5_add(
-             GoldilocksExt5::eg5_mul(w, [Goldilocks::gl_sub(z0[0], v), z0[1], z0[2], z0[3], z0[4]]), s0),
-           GoldilocksExt5::eg5_add(
-             GoldilocksExt5::eg5_mul(w, [Goldilocks::gl_sub(z1[0], v), z1[1], z1[2], z1[3], z1[4]]), s1),
-           GoldilocksExt5::eg5_add(
-             GoldilocksExt5::eg5_mul(w, [Goldilocks::gl_sub(z2[0], v), z2[1], z2[2], z2[3], z2[4]]), s2)) } ,
+        Lists::Node::Nil => { (acc, len) } ,
+        Lists::Node::Cons(l0, r0) => {
+          let &Lists::Node::Cons(w0, wr0) = col_ws;
+          let v0 = ProofDeserializeV7::limb_to_field(l0);
+          match (*(r0)) {
+            Lists::Node::Nil => {
+              ([acc[0] + v0 * w0[0], acc[1] + v0 * w0[1], acc[2] + v0 * w0[2],
+                acc[3] + v0 * w0[3], acc[4] + v0 * w0[4]], len + 1) } ,
+            Lists::Node::Cons(l1, r1) => {
+              let &Lists::Node::Cons(w1, wr1) = wr0;
+              let v1 = ProofDeserializeV7::limb_to_field(l1);
+              match (*(r1)) {
+                Lists::Node::Nil => {
+                  ([acc[0] + v0 * w0[0] + v1 * w1[0],
+                    acc[1] + v0 * w0[1] + v1 * w1[1],
+                    acc[2] + v0 * w0[2] + v1 * w1[2],
+                    acc[3] + v0 * w0[3] + v1 * w1[3],
+                    acc[4] + v0 * w0[4] + v1 * w1[4]], len + 2) } ,
+                Lists::Node::Cons(l2, r2) => {
+                  let &Lists::Node::Cons(w2, wr2) = wr1;
+                  let v2 = ProofDeserializeV7::limb_to_field(l2);
+                  match (*(r2)) {
+                    Lists::Node::Nil => {
+                      ([acc[0] + v0 * w0[0] + v1 * w1[0] + v2 * w2[0],
+                        acc[1] + v0 * w0[1] + v1 * w1[1] + v2 * w2[1],
+                        acc[2] + v0 * w0[2] + v1 * w1[2] + v2 * w2[2],
+                        acc[3] + v0 * w0[3] + v1 * w1[3] + v2 * w2[3],
+                        acc[4] + v0 * w0[4] + v1 * w1[4] + v2 * w2[4]], len + 3) } ,
+                    Lists::Node::Cons(l3, r3) => {
+                      let &Lists::Node::Cons(w3, wr3) = wr2;
+                      let v3 = ProofDeserializeV7::limb_to_field(l3);
+                      let acc4: Ext5 = [
+                        acc[0] + v0 * w0[0] + v1 * w1[0] + v2 * w2[0] + v3 * w3[0],
+                        acc[1] + v0 * w0[1] + v1 * w1[1] + v2 * w2[1] + v3 * w3[1],
+                        acc[2] + v0 * w0[2] + v1 * w1[2] + v2 * w2[2] + v3 * w3[2],
+                        acc[3] + v0 * w0[3] + v1 * w1[3] + v2 * w2[3] + v3 * w3[3],
+                        acc[4] + v0 * w0[4] + v1 * w1[4] + v2 * w2[4] + v3 * w3[4]
+                      ];
+                      ro_dot_base4(r3, wr3, acc4, len + 4) } ,
+                  } } ,
+              } } ,
+          } } ,
       }
     }
 
@@ -351,38 +398,42 @@ module PcsV7 {
     }
 
   fn bucket_update_1pt(buckets: Lists::List<BucketV7>, lh: Field, p_x: Lists::List<U64>,
-        pz0: Lists::List<Ext5>, col_ws: Lists::List<Ext5>) -> Lists::List<BucketV7> {
+        d0: Ext5, exp_len: Field, col_ws: Lists::List<Ext5>) -> Lists::List<BucketV7> {
       let &Lists::Node::Cons(b, rest) = buckets;
       let BucketV7::Mk(h, open_ws, ro0, ro1, ro2) = b;
       match Fields::is_zero(h - lh) {
         1 => {
           let &Lists::Node::Cons(w0, ow1) = open_ws;
-          let s0 = ro_fold_1pt(p_x, pz0, col_ws);
+          let (dx, got_len) = ro_dot_base4(p_x, col_ws, [0, 0, 0, 0, 0], 0);
+          assert_eq!(got_len, exp_len);
+          let s0 = GoldilocksExt5::eg5_sub(d0, dx);
           let ro0_2 = GoldilocksExt5::eg5_add(ro0, GoldilocksExt5::eg5_mul(w0, s0));
           (&(Lists::Node::Cons(BucketV7::Mk(h, ow1, ro0_2, ro1, ro2), rest))) } ,
-        _ => {  (&(Lists::Node::Cons(b, bucket_update_1pt(rest, lh, p_x, pz0, col_ws)))) } ,
+        _ => {  (&(Lists::Node::Cons(b, bucket_update_1pt(rest, lh, p_x, d0, exp_len, col_ws)))) } ,
       }
     }
 
   fn bucket_update_2pt(buckets: Lists::List<BucketV7>, lh: Field, p_x: Lists::List<U64>,
-        pz0: Lists::List<Ext5>, pz1: Lists::List<Ext5>, col_ws: Lists::List<Ext5>) -> Lists::List<BucketV7> {
+        d0: Ext5, d1: Ext5, exp_len: Field, col_ws: Lists::List<Ext5>) -> Lists::List<BucketV7> {
       let &Lists::Node::Cons(b, rest) = buckets;
       let BucketV7::Mk(h, open_ws, ro0, ro1, ro2) = b;
       match Fields::is_zero(h - lh) {
         1 => {
           let &Lists::Node::Cons(w0, ow1) = open_ws;
           let &Lists::Node::Cons(w1, ow2) = ow1;
-          let (s0, s1) = ro_fold_2pt(p_x, pz0, pz1, col_ws);
+          let (dx, got_len) = ro_dot_base4(p_x, col_ws, [0, 0, 0, 0, 0], 0);
+          assert_eq!(got_len, exp_len);
+          let s0 = GoldilocksExt5::eg5_sub(d0, dx);
+          let s1 = GoldilocksExt5::eg5_sub(d1, dx);
           let ro0_2 = GoldilocksExt5::eg5_add(ro0, GoldilocksExt5::eg5_mul(w0, s0));
           let ro1_2 = GoldilocksExt5::eg5_add(ro1, GoldilocksExt5::eg5_mul(w1, s1));
           (&(Lists::Node::Cons(BucketV7::Mk(h, ow2, ro0_2, ro1_2, ro2), rest))) } ,
-        _ => {  (&(Lists::Node::Cons(b, bucket_update_2pt(rest, lh, p_x, pz0, pz1, col_ws)))) } ,
+        _ => {  (&(Lists::Node::Cons(b, bucket_update_2pt(rest, lh, p_x, d0, d1, exp_len, col_ws)))) } ,
       }
     }
 
   fn bucket_update_3pt(buckets: Lists::List<BucketV7>, lh: Field, p_x: Lists::List<U64>,
-        pz0: Lists::List<Ext5>, pz1: Lists::List<Ext5>, pz2: Lists::List<Ext5>,
-        col_ws: Lists::List<Ext5>) -> Lists::List<BucketV7> {
+        d0: Ext5, d1: Ext5, d2: Ext5, exp_len: Field, col_ws: Lists::List<Ext5>) -> Lists::List<BucketV7> {
       let &Lists::Node::Cons(b, rest) = buckets;
       let BucketV7::Mk(h, open_ws, ro0, ro1, ro2) = b;
       match Fields::is_zero(h - lh) {
@@ -390,12 +441,16 @@ module PcsV7 {
           let &Lists::Node::Cons(w0, ow1) = open_ws;
           let &Lists::Node::Cons(w1, ow2) = ow1;
           let &Lists::Node::Cons(w2, ow3) = ow2;
-          let (s0, s1, s2) = ro_fold_3pt(p_x, pz0, pz1, pz2, col_ws);
+          let (dx, got_len) = ro_dot_base4(p_x, col_ws, [0, 0, 0, 0, 0], 0);
+          assert_eq!(got_len, exp_len);
+          let s0 = GoldilocksExt5::eg5_sub(d0, dx);
+          let s1 = GoldilocksExt5::eg5_sub(d1, dx);
+          let s2 = GoldilocksExt5::eg5_sub(d2, dx);
           let ro0_2 = GoldilocksExt5::eg5_add(ro0, GoldilocksExt5::eg5_mul(w0, s0));
           let ro1_2 = GoldilocksExt5::eg5_add(ro1, GoldilocksExt5::eg5_mul(w1, s1));
           let ro2_2 = GoldilocksExt5::eg5_add(ro2, GoldilocksExt5::eg5_mul(w2, s2));
           (&(Lists::Node::Cons(BucketV7::Mk(h, ow3, ro0_2, ro1_2, ro2_2), rest))) } ,
-        _ => {  (&(Lists::Node::Cons(b, bucket_update_3pt(rest, lh, p_x, pz0, pz1, pz2, col_ws)))) } ,
+        _ => {  (&(Lists::Node::Cons(b, bucket_update_3pt(rest, lh, p_x, d0, d1, d2, exp_len, col_ws)))) } ,
       }
     }
 
@@ -438,40 +493,35 @@ module PcsV7 {
 
   fn open_batch_2pt(buckets: Lists::List<BucketV7>, log_blowup: Field,
         log_degrees: Lists::List<UInt8::U8>, base_rows: Lists::List<Lists::List<U64>>,
-        opened: OpenedRound5, col_ws: Lists::List<Ext5>) -> Lists::List<BucketV7> {
+        dots: Lists::List<OodDot2>, col_ws: Lists::List<Ext5>) -> Lists::List<BucketV7> {
       match (*(log_degrees)) {
         Lists::Node::Nil => {
           let Lists::Node::Nil = (*(base_rows));
-          let Lists::Node::Nil = (*(opened));
+          let Lists::Node::Nil = (*(dots));
           buckets } ,
         Lists::Node::Cons(ld, ld_rest) => {
           let &Lists::Node::Cons(p_x, br_rest) = base_rows;
-          let &Lists::Node::Cons(mat, op_rest) = opened;
-          let &Lists::Node::Cons(pz0, mat1) = mat;
-          let &Lists::Node::Cons(pz1, mat2) = mat1;
-          let Lists::Node::Nil = (*(mat2));
-          let b = bucket_update_2pt(buckets, UInt8::to_field(ld) + log_blowup, p_x, pz0, pz1, col_ws);
-          open_batch_2pt(b, log_blowup, ld_rest, br_rest, op_rest, col_ws) } ,
+          let &Lists::Node::Cons(dt, dt_rest) = dots;
+          let OodDot2::Mk(d0, d1, len) = dt;
+          let b = bucket_update_2pt(buckets, UInt8::to_field(ld) + log_blowup, p_x, d0, d1, len, col_ws);
+          open_batch_2pt(b, log_blowup, ld_rest, br_rest, dt_rest, col_ws) } ,
       }
     }
 
   fn open_batch_3pt(buckets: Lists::List<BucketV7>, log_blowup: Field,
         log_degrees: Lists::List<UInt8::U8>, base_rows: Lists::List<Lists::List<U64>>,
-        opened: OpenedRound5, col_ws: Lists::List<Ext5>) -> Lists::List<BucketV7> {
+        dots: Lists::List<OodDot3>, col_ws: Lists::List<Ext5>) -> Lists::List<BucketV7> {
       match (*(log_degrees)) {
         Lists::Node::Nil => {
           let Lists::Node::Nil = (*(base_rows));
-          let Lists::Node::Nil = (*(opened));
+          let Lists::Node::Nil = (*(dots));
           buckets } ,
         Lists::Node::Cons(ld, ld_rest) => {
           let &Lists::Node::Cons(p_x, br_rest) = base_rows;
-          let &Lists::Node::Cons(mat, op_rest) = opened;
-          let &Lists::Node::Cons(pz0, mat1) = mat;
-          let &Lists::Node::Cons(pz1, mat2) = mat1;
-          let &Lists::Node::Cons(pz2, mat3) = mat2;
-          let Lists::Node::Nil = (*(mat3));
-          let b = bucket_update_3pt(buckets, UInt8::to_field(ld) + log_blowup, p_x, pz0, pz1, pz2, col_ws);
-          open_batch_3pt(b, log_blowup, ld_rest, br_rest, op_rest, col_ws) } ,
+          let &Lists::Node::Cons(dt, dt_rest) = dots;
+          let OodDot3::Mk(d0, d1, d2, len) = dt;
+          let b = bucket_update_3pt(buckets, UInt8::to_field(ld) + log_blowup, p_x, d0, d1, d2, len, col_ws);
+          open_batch_3pt(b, log_blowup, ld_rest, br_rest, dt_rest, col_ws) } ,
       }
     }
 
@@ -493,57 +543,53 @@ module PcsV7 {
 
   fn open_quotient(buckets: Lists::List<BucketV7>, log_blowup: Field,
         log_degrees: Lists::List<UInt8::U8>, base_rows: Lists::List<Lists::List<U64>>,
-        q_opened: OpenedRound5, col_ws: Lists::List<Ext5>) -> Lists::List<BucketV7> {
+        q_dots: Lists::List<OodDot1>, col_ws: Lists::List<Ext5>) -> Lists::List<BucketV7> {
       match (*(log_degrees)) {
         Lists::Node::Nil => {
           let Lists::Node::Nil = (*(base_rows));
-          let Lists::Node::Nil = (*(q_opened));
+          let Lists::Node::Nil = (*(q_dots));
           buckets } ,
         Lists::Node::Cons(ld, ld_rest) => {
           let &Lists::Node::Cons(p_x, br_rest) = base_rows;
-          let &Lists::Node::Cons(qmat, qo_rest) = q_opened;
-          let &Lists::Node::Cons(pz0, qmat_rest) = qmat;
-          let Lists::Node::Nil = (*(qmat_rest));
-          let b = bucket_update_1pt(buckets, UInt8::to_field(ld) + log_blowup, p_x, pz0, col_ws);
-          open_quotient(b, log_blowup, ld_rest, br_rest, qo_rest, col_ws) } ,
+          let &Lists::Node::Cons(dt, dt_rest) = q_dots;
+          let OodDot1::Mk(d0, len) = dt;
+          let b = bucket_update_1pt(buckets, UInt8::to_field(ld) + log_blowup, p_x, d0, len, col_ws);
+          open_quotient(b, log_blowup, ld_rest, br_rest, dt_rest, col_ws) } ,
       }
     }
 
   fn open_prep_3pt(buckets: Lists::List<BucketV7>, log_blowup: Field,
         log_degrees: Lists::List<UInt8::U8>, prep_indices: Lists::List<SystemDeserializeV7::OptIdxV7>,
-        base_rows: Lists::List<Lists::List<U64>>, prep_round: OpenedRound5,
+        base_rows: Lists::List<Lists::List<U64>>, prep_dots: Lists::List<OodDot3>,
         col_ws: Lists::List<Ext5>) -> Lists::List<BucketV7> {
       match (*(log_degrees)) {
         Lists::Node::Nil => {
           let Lists::Node::Nil = (*(prep_indices));
           let Lists::Node::Nil = (*(base_rows));
-          let Lists::Node::Nil = (*(prep_round));
+          let Lists::Node::Nil = (*(prep_dots));
           buckets } ,
         Lists::Node::Cons(ld, ld_rest) => {
           let &Lists::Node::Cons(pi, pi_rest) = prep_indices;
           match pi {
             SystemDeserializeV7::OptIdxV7::NoIdx => {
-              open_prep_3pt(buckets, log_blowup, ld_rest, pi_rest, base_rows, prep_round, col_ws) } ,
+              open_prep_3pt(buckets, log_blowup, ld_rest, pi_rest, base_rows, prep_dots, col_ws) } ,
             SystemDeserializeV7::OptIdxV7::SomeIdx(_j) => {
               let &Lists::Node::Cons(p_x, br_rest) = base_rows;
-              let &Lists::Node::Cons(mat, pr_rest) = prep_round;
-              let &Lists::Node::Cons(pz0, mat1) = mat;
-              let &Lists::Node::Cons(pz1, mat2) = mat1;
-              let &Lists::Node::Cons(pz2, mat3) = mat2;
-              let Lists::Node::Nil = (*(mat3));
-              let b = bucket_update_3pt(buckets, UInt8::to_field(ld) + log_blowup, p_x, pz0, pz1, pz2, col_ws);
-              open_prep_3pt(b, log_blowup, ld_rest, pi_rest, br_rest, pr_rest, col_ws) } ,
+              let &Lists::Node::Cons(dt, dt_rest) = prep_dots;
+              let OodDot3::Mk(d0, d1, d2, len) = dt;
+              let b = bucket_update_3pt(buckets, UInt8::to_field(ld) + log_blowup, p_x, d0, d1, d2, len, col_ws);
+              open_prep_3pt(b, log_blowup, ld_rest, pi_rest, br_rest, dt_rest, col_ws) } ,
           } } ,
       }
     }
 
   inline fn open_prep_batch(buckets: Lists::List<BucketV7>, rows_p: Lists::List<Lists::List<U64>>,
-        prep_opt: ProofDeserializeV7::PreprocessedOptV7, prep_indices: Lists::List<SystemDeserializeV7::OptIdxV7>,
+        has_prep: Field, prep_dots: Lists::List<OodDot3>,
+        prep_indices: Lists::List<SystemDeserializeV7::OptIdxV7>,
         log_degrees: Lists::List<UInt8::U8>, log_blowup: Field, col_ws: Lists::List<Ext5>) -> Lists::List<BucketV7> {
-      match prep_opt {
-        ProofDeserializeV7::PreprocessedOptV7::NoPreprocessed => {  buckets } ,
-        ProofDeserializeV7::PreprocessedOptV7::SomePreprocessed(prep_round) => {
-          open_prep_3pt(buckets, log_blowup, log_degrees, prep_indices, rows_p, prep_round, col_ws) } ,
+      match has_prep {
+        0 => {  buckets } ,
+        _ => {  open_prep_3pt(buckets, log_blowup, log_degrees, prep_indices, rows_p, prep_dots, col_ws) } ,
       }
     }
 
@@ -646,15 +692,15 @@ module PcsV7 {
         rows_s2: Lists::List<Lists::List<U64>>, rows_q: Lists::List<Lists::List<U64>>,
         rows_p: Lists::List<Lists::List<U64>>, q_sibs: Lists::List<Lists::List<Ext5>>,
         init_buckets: Lists::List<BucketV7>, height_infos: Lists::List<HeightInfoV7>,
-        col_ws: Lists::List<Ext5>, stage1: OpenedRound5, stage2: OpenedRound5,
-        q_opened: OpenedRound5, prep_opt: ProofDeserializeV7::PreprocessedOptV7,
+        col_ws: Lists::List<Ext5>, s1_dots: Lists::List<OodDot3>, s2_dots: Lists::List<OodDot2>,
+        q_dots: Lists::List<OodDot1>, has_prep: Field, p_dots: Lists::List<OodDot3>,
         prep_indices: Lists::List<SystemDeserializeV7::OptIdxV7>, log_degrees: Lists::List<UInt8::U8>,
         zeta: Ext5, log_blowup: Field, log_gmax: Field,
         betas: Lists::List<Ext5>, final_eval: Ext5, z0: Ext5) -> Lists::List<Lists::List<U64>> {
-      let buckets = open_batch_3pt(init_buckets, log_blowup, log_degrees, rows_s1, stage1, col_ws);
-      let buckets = open_batch_2pt(buckets, log_blowup, log_degrees, rows_s2, stage2, col_ws);
-      let buckets = open_quotient(buckets, log_blowup, log_degrees, rows_q, q_opened, col_ws);
-      let buckets = open_prep_batch(buckets, rows_p, prep_opt, prep_indices, log_degrees, log_blowup, col_ws);
+      let buckets = open_batch_3pt(init_buckets, log_blowup, log_degrees, rows_s1, s1_dots, col_ws);
+      let buckets = open_batch_2pt(buckets, log_blowup, log_degrees, rows_s2, s2_dots, col_ws);
+      let buckets = open_quotient(buckets, log_blowup, log_degrees, rows_q, q_dots, col_ws);
+      let buckets = open_prep_batch(buckets, rows_p, has_prep, p_dots, prep_indices, log_degrees, log_blowup, col_ws);
       let roll_buckets = finalize_buckets_v7(buckets, height_infos, idxbits, log_gmax, log_blowup, zeta, z0);
 
       let &Lists::Node::Cons(b0, ro_rest) = roll_buckets;
@@ -694,8 +740,8 @@ module PcsV7 {
         prows: Lists::List<Lists::List<Lists::List<U64>>>,
         step_sibs: Lists::List<Lists::List<Lists::List<Ext5>>>,
         init_buckets: Lists::List<BucketV7>, height_infos: Lists::List<HeightInfoV7>,
-        col_ws: Lists::List<Ext5>, stage1: OpenedRound5, stage2: OpenedRound5,
-        q_opened: OpenedRound5, prep_opt: ProofDeserializeV7::PreprocessedOptV7,
+        col_ws: Lists::List<Ext5>, s1_dots: Lists::List<OodDot3>, s2_dots: Lists::List<OodDot2>,
+        q_dots: Lists::List<OodDot1>, has_prep: Field, p_dots: Lists::List<OodDot3>,
         prep_indices: Lists::List<SystemDeserializeV7::OptIdxV7>, log_degrees: Lists::List<UInt8::U8>,
         zeta: Ext5, log_blowup: Field, log_gmax: Field,
         betas: Lists::List<Ext5>, final_eval: Ext5, z0: Ext5)
@@ -711,18 +757,18 @@ module PcsV7 {
           let &Lists::Node::Cons(rows_s1, s1rest) = s1rows;
           let &Lists::Node::Cons(rows_s2, s2rest) = s2rows;
           let &Lists::Node::Cons(rows_q, qrest) = qrows;
-          let (rows_p, prest) = match prep_opt {
-            ProofDeserializeV7::PreprocessedOptV7::NoPreprocessed => {  ((&(Lists::Node::Nil)), prows) } ,
-            ProofDeserializeV7::PreprocessedOptV7::SomePreprocessed(_r) => {
+          let (rows_p, prest) = match has_prep {
+            0 => {  ((&(Lists::Node::Nil)), prows) } ,
+            _ => {
               let &Lists::Node::Cons(rp, rpr) = prows;
               (rp, rpr) } ,
           };
           let (q_sibs, next_step_sibs) = peel_step_sibs(step_sibs);
           let qrows_out = verify_one_query_v7(idxbits, rows_s1, rows_s2, rows_q, rows_p, q_sibs,
-            init_buckets, height_infos, col_ws, stage1, stage2, q_opened, prep_opt,
+            init_buckets, height_infos, col_ws, s1_dots, s2_dots, q_dots, has_prep, p_dots,
             prep_indices, log_degrees, zeta, log_blowup, log_gmax, betas, final_eval, z0);
           (&(Lists::Node::Cons(qrows_out, query_loop_v7(irest, s1rest, s2rest, qrest, prest, next_step_sibs,
-            init_buckets, height_infos, col_ws, stage1, stage2, q_opened, prep_opt,
+            init_buckets, height_infos, col_ws, s1_dots, s2_dots, q_dots, has_prep, p_dots,
             prep_indices, log_degrees, zeta, log_blowup, log_gmax, betas, final_eval, z0)))) } ,
       }
     }
@@ -874,8 +920,15 @@ module PcsV7 {
       let init_buckets = build_init_buckets(distinct_hs, open_weights);
       let height_infos = build_height_infos(distinct_hs, log_blowup, zeta);
       let step_sibs = extract_step_sibs(commit_phase_openings);
+      let s1_dots = precompute_dots_3pt(stage1, col_weights);
+      let s2_dots = precompute_dots_2pt(stage2, col_weights);
+      let q_dots = precompute_dots_1pt(q_opened, col_weights);
+      let (has_prep, p_dots) = match prep_opt {
+        ProofDeserializeV7::PreprocessedOptV7::NoPreprocessed => { (0, (&(Lists::Node::Nil))) } ,
+        ProofDeserializeV7::PreprocessedOptV7::SomePreprocessed(pr) => { (1, precompute_dots_3pt(pr, col_weights)) } ,
+      };
       let fri_rows = query_loop_v7(indices, s1rows, s2rows, qrows, prows, step_sibs,
-        init_buckets, height_infos, col_weights, stage1, stage2, q_opened, prep_opt,
+        init_buckets, height_infos, col_weights, s1_dots, s2_dots, q_dots, has_prep, p_dots,
         prep_indices, log_degrees, zeta, log_blowup, log_gmax, betas, final_eval, z0);
       verify_commit_multi_v7(commit_phase_openings, commit_phase_commits, fri_rows, indices, log_gmax)
     }

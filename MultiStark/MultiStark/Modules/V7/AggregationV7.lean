@@ -1322,17 +1322,12 @@ module AggregationV7 {
       let (headers, messages, pinned) = aggr_load_preamble_v7(1, d);
       let k = Lists::length(headers);
       assert_eq!(BatchVerifierV7::assert_shard_count_ok_v7(k), 1);
-      assert_eq!(RomAdmissionV7::assert_batch_bounds(sys, headers), 1);
+      assert_eq!(RomAdmissionV7::assert_system_rom_admission(sys, headers, messages), 1);
       assert_eq!(BatchVerifierV7::assert_row_budget_v7(sys, headers), 1);
       assert_eq!(UInt64::to_field(lo), 0,
         "aggr v7 range: root range does not start at shard 0");
       assert_eq!(UInt64::to_field(hi), k,
         "aggr v7 range: root range does not end at the last shard");
-      assert_eq!(RomAdmissionV7::assert_closure_pairs(messages, 0, 0), 1);
-      let SystemDeserializeV7::SysV7::Mk(_params, _seed, _shape, circuits, _commit, _prep_indices) = sys;
-      assert_eq!(RomAdmissionV7::assert_closure_widths_ok(circuits, headers, messages), 1);
-      assert_eq!(RomAdmissionV7::assert_no_forbidden_memseg(circuits), 1);
-      assert_eq!(RomAdmissionV7::assert_unsegmented_rom_shards_ok(circuits, headers), 1);
       let (_z0, lch, fch, _ch) = BatchVerifierV7::batch_challenges_v7(sys, headers, messages, pinned);
       let total = BatchVerifierV7::messages_acc_v7(r, messages, lch, fch);
       assert_eq!(BatchVerifierV7::ext5_is_zero(total), 1, "aggr v7 range: the batch does not balance");

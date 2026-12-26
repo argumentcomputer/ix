@@ -1105,14 +1105,9 @@ module BatchVerifierV7 {
         -> Lists::List<Lists::List<U64>> {
       let ProofDeserializeV7::BatchV7::Mk(headers, messages, proofs, pinned) = batch;
       assert_eq!(assert_shard_count_ok_v7(Lists::length(headers)), 1);
-      assert_eq!(RomAdmissionV7::assert_batch_bounds(sys, headers), 1);
+      assert_eq!(RomAdmissionV7::assert_system_rom_admission(sys, headers, messages), 1);
       assert_eq!(assert_row_budget_v7(sys, headers), 1);
       assert_eq!(Lists::length(proofs), Lists::length(headers));
-      assert_eq!(RomAdmissionV7::assert_closure_pairs(messages, 0, 0), 1);
-      let SystemDeserializeV7::SysV7::Mk(_params, _seed, _shape, circuits, _commit, _prep_indices) = sys;
-      assert_eq!(RomAdmissionV7::assert_no_forbidden_memseg(circuits), 1);
-      assert_eq!(RomAdmissionV7::assert_closure_widths_ok(circuits, headers, messages), 1);
-      assert_eq!(RomAdmissionV7::assert_unsegmented_rom_shards_ok(circuits, headers), 1);
       let (z0, lch, fch, ch) = batch_challenges_v7(sys, headers, messages, pinned);
       let acc = messages_acc_v7([0, 0, 0, 0, 0], messages, lch, fch);
       let total = verify_shards_v7(sys, headers, proofs, pinned, 0, ch, lch, fch, z0, acc);

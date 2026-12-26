@@ -5,11 +5,30 @@ import Aiur.Modules.Frontend
 Pure-Field ROM / `MEMSEG` closure admission and weighted `MAX_BATCH_ROWS = 2^39`
 bounds for Protocol `v7` (`SystemDeserializeV7::SysV7`, `ProofDeserializeV7::ShardHeaderV7`,
 `ProofDeserializeV7::BatchMessageV7`). Enables `MultiStark::ix_aggr_v7` to recursively
-verify both leaf programs and its own segmented `<ROM:w>` circuits across multi-shard batches. -/
+verify both leaf programs and its own segmented `<ROM:w>` circuits across multi-shard batches.
+
+## Algorithmic Architecture (`O(N)` / `O(N log N)` — Zero `O(N^2)` Pair-List Blowup)
+1. **Single-pass circuit admission (`assert_system_rom_admission`)**: fuses batch row
+   weights, forbidden `MEMSEG = 16` admission, canonical ROM width extraction, and
+   multi-shard unsegmented-ROM rejection into ONE pass per circuit and ONE loop over
+   its lookups, computing `AffTree8` once and caching `BoolFacts` (lite/full) at most once.
+2. **O(1)-depth `AppendTree8<&OptAff>` (`VkDigestV7::AppendTree8`)**: replaces linked-list
+   `aff_lookup_jumps` / `aff_drop_power` with direct depth-<=5 octal lookup over `<ROM:8>`.
+3. **Per-column indexed `ColMap` (depth-3 `Small` for `mw <= 512`, depth-5 `Large` for
+   `mw <= 65536`)** with **unified `(gid, val)` tag disjointness**:
+   - Eliminates `pair_in_list`, `add_clique_pairs`, `lift_tags_inner`, `zwo_step_inner`,
+     and eager `lift_le_sums` completely (`O(N)` linear installation instead of `O(N^2)`/`O(N^3)`).
+   - Direct pairs, cliques (`1 - Σ b_i = 0`, `s - Σ b_i = 0`, uniform `mbool`s), `excls`,
+     `m_excls`, and `TagEq` constraints all compile to linear `(gid, val)` tags per column:
+     two columns `a, b` with `(gid, v1)` and `(gid, v2)` (`v1 != v2`) satisfy `a * b = 0`.
+   - `zwo` dominance `(1 - s) * c = 0` is stored as per-column `parents[c]` and queried via
+     bounded ancestor walk (depth <= 6), eliminating `O(Z^3)` `zwo_close` transitive closure.
+   - `O(k)` `gid`-bucket tight upper bound over `clique_gids` proves dynamic channel tags
+     `< 16` (and `<= 1`) in a single linear pass, with full `build_cliques` fallback. -/
 
 namespace MultiStark.V7
 
-set_option maxRecDepth 16384 in
+set_option maxRecDepth 32768 in
 def romAdmissionV7 : Aiur.Modules.Program Nat := aiur⟦
 module RomAdmissionV7 {
   enum AffTerm { Mk(Field, Field) }
@@ -22,12 +41,42 @@ module RomAdmissionV7 {
   enum TripleZero { Mk(AffNode, AffNode, AffNode) }
   enum ColList { Mk(Lists::List<Field>) }
   enum ColListPair { Mk(Lists::List<Field>, Lists::List<Field>) }
-  enum BoolFacts {
-    Mk(Lists::List<Field>, Lists::List<Field>, Lists::List<FieldPair>,
-       Lists::List<FieldPair>, Lists::List<ZwoAff>, Lists::List<AffNode>)
-  }
   enum Clique { Mk(Lists::List<Field>, Field) }
   enum Bucket { Mk(Field, Lists::List<Field>) }
+
+  -- Per-column indexed boolean/dominance/disjointness facts:
+  -- `(is_zvar, is_vbool, zwo_parents, col_tags: List<(gid, val)>, col_le_sums)`
+  enum ColFacts {
+      Mk(Field, Field, Lists::List<Field>, Lists::List<FieldPair>, Lists::List<ColList>)
+    }
+
+  type CF0 = VkDigestV7::Arr8<&ColFacts>;
+  type CF1 = VkDigestV7::Arr8<CF0>;
+  type CF2 = VkDigestV7::Arr8<CF1>;
+  type CF3 = VkDigestV7::Arr8<CF2>;
+  type CF4 = VkDigestV7::Arr8<CF3>;
+
+  -- Adaptive sparse 8-ary column map: depth 3 (`mw <= 512`) or depth 5+1 (`mw <= 65536`).
+  enum ColMap {
+      Small(CF2),
+      Large(CF4, CF4)
+    }
+
+  type BM0 = VkDigestV7::Arr8<Field>;
+  type BM1 = VkDigestV7::Arr8<BM0>;
+  type BM2 = VkDigestV7::Arr8<BM1>;
+  type BM3 = VkDigestV7::Arr8<BM2>;
+  type BM4 = VkDigestV7::Arr8<BM3>;
+
+  enum BucketMap {
+      Small(BM2),
+      Large(BM4, BM4)
+    }
+
+  -- `(col_map, zaffs, mbools, clique_gids, mw)`
+  enum BoolFacts {
+      Mk(ColMap, Lists::List<ZwoAff>, Lists::List<AffNode>, Lists::List<Field>, Field)
+    }
 
   fn pow2(l: Field) -> Field {
       match l {
@@ -126,18 +175,6 @@ module RomAdmissionV7 {
       }
     }
 
-  fn pair_in_list(ps: Lists::List<FieldPair>, a: Field, b: Field) -> Field {
-      match (*(ps)) {
-        Lists::Node::Nil => {  0 } ,
-        Lists::Node::Cons(p, rest) => {
-          let FieldPair::Mk(x, y) = p;
-          match Fields::is_zero(x - a) * Fields::is_zero(y - b) {
-            1 => {  1 } ,
-            _ => {  pair_in_list(rest, a, b) } ,
-          } } ,
-      }
-    }
-
   inline fn add_field_uniq(xs: Lists::List<Field>, x: Field) -> Lists::List<Field> {
       match field_in_list(xs, x) {
         1 => {  xs } ,
@@ -145,10 +182,178 @@ module RomAdmissionV7 {
       }
     }
 
-  inline fn add_pair_uniq(ps: Lists::List<FieldPair>, a: Field, b: Field) -> Lists::List<FieldPair> {
-      match pair_in_list(ps, a, b) {
-        1 => {  ps } ,
-        _ => {  (&(Lists::Node::Cons(FieldPair::Mk(a, b), ps))) } ,
+  fn tag_in_list(ts: Lists::List<FieldPair>, gid: Field, val: Field) -> Field {
+      match (*(ts)) {
+        Lists::Node::Nil => {  0 } ,
+        Lists::Node::Cons(p, rest) => {
+          let FieldPair::Mk(g, v) = p;
+          match Fields::is_zero(g - gid) * Fields::is_zero(v - val) {
+            1 => {  1 } ,
+            _ => {  tag_in_list(rest, gid, val) } ,
+          } } ,
+      }
+    }
+
+  -- Adaptive sparse 8-ary `ColMap` operations (`O(1)` depth <= 3 for `mw <= 512`, <= 5 for `u16`).
+  fn col_map_empty(mw: Field) -> ColMap {
+      let cf: &ColFacts = &(ColFacts::Mk(0, 0, (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), (&(Lists::Node::Nil))));
+      let e0 = VkDigestV7::arr8_fill(cf);
+      let e1 = VkDigestV7::arr8_fill(e0);
+      let e2 = VkDigestV7::arr8_fill(e1);
+      match UInt32::less_than_fields(mw, 513) {
+        1 => { ColMap::Small(e2) } ,
+        _ => {
+          let e3 = VkDigestV7::arr8_fill(e2);
+          let e4 = VkDigestV7::arr8_fill(e3);
+          ColMap::Large(e4, e4) } ,
+      }
+    }
+
+  fn col_get(cm: ColMap, col: Field) -> &ColFacts {
+      let (d0, d1, d2, d3, d4, d5) = VkDigestV7::u16_to_octal(col);
+      match cm {
+        ColMap::Small(c2) => {
+          VkDigestV7::get8(VkDigestV7::get8(VkDigestV7::get8(c2, d2), d1), d0) } ,
+        ColMap::Large(h0, h1) => {
+          let r4 = match d5 { 0 => { h0 } , _ => { h1 } };
+          let r3 = VkDigestV7::get8(r4, d4);
+          let r2 = VkDigestV7::get8(r3, d3);
+          let r1 = VkDigestV7::get8(r2, d2);
+          let r0 = VkDigestV7::get8(r1, d1);
+          VkDigestV7::get8(r0, d0) } ,
+      }
+    }
+
+  fn col_set(cm: ColMap, col: Field, cf: &ColFacts) -> ColMap {
+      let (d0, d1, d2, d3, d4, d5) = VkDigestV7::u16_to_octal(col);
+      match cm {
+        ColMap::Small(c2) => {
+          let c1 = VkDigestV7::get8(c2, d2);
+          let c0 = VkDigestV7::get8(c1, d1);
+          let nc0 = VkDigestV7::set8(c0, d0, cf);
+          let nc1 = VkDigestV7::set8(c1, d1, nc0);
+          ColMap::Small(VkDigestV7::set8(c2, d2, nc1)) } ,
+        ColMap::Large(h0, h1) => {
+          let r4 = match d5 { 0 => { h0 } , _ => { h1 } };
+          let r3 = VkDigestV7::get8(r4, d4);
+          let r2 = VkDigestV7::get8(r3, d3);
+          let r1 = VkDigestV7::get8(r2, d2);
+          let r0 = VkDigestV7::get8(r1, d1);
+          let nr0 = VkDigestV7::set8(r0, d0, cf);
+          let nr1 = VkDigestV7::set8(r1, d1, nr0);
+          let nr2 = VkDigestV7::set8(r2, d2, nr1);
+          let nr3 = VkDigestV7::set8(r3, d3, nr2);
+          let nr4 = VkDigestV7::set8(r4, d4, nr3);
+          match d5 {
+            0 => { ColMap::Large(nr4, h1) } ,
+            _ => { ColMap::Large(h0, nr4) } ,
+          } } ,
+      }
+    }
+
+  inline fn cm_is_zvar(cm: ColMap, col: Field) -> Field {
+      let ColFacts::Mk(zv, _vb, _ps, _ts, _ls) = *(col_get(cm, col));
+      zv
+    }
+
+  inline fn cm_is_vbool(cm: ColMap, col: Field) -> Field {
+      let ColFacts::Mk(_zv, vb, _ps, _ts, _ls) = *(col_get(cm, col));
+      vb
+    }
+
+  fn cm_mark_zvar(cm: ColMap, col: Field) -> ColMap {
+      let ColFacts::Mk(zv, vb, ps, ts, ls) = *(col_get(cm, col));
+      match zv {
+        1 => { cm } ,
+        _ => { col_set(cm, col, &(ColFacts::Mk(1, vb, ps, ts, ls))) } ,
+      }
+    }
+
+  fn cm_mark_vbool(cm: ColMap, col: Field) -> ColMap {
+      let ColFacts::Mk(zv, vb, ps, ts, ls) = *(col_get(cm, col));
+      match vb {
+        1 => { cm } ,
+        _ => { col_set(cm, col, &(ColFacts::Mk(zv, 1, ps, ts, ls))) } ,
+      }
+    }
+
+  fn cm_add_parent(cm: ColMap, col: Field, parent: Field) -> ColMap {
+      match Fields::is_zero(col - parent) {
+        1 => { cm } ,
+        _ => {
+          let ColFacts::Mk(zv, vb, ps, ts, ls) = *(col_get(cm, col));
+          match field_in_list(ps, parent) {
+            1 => { cm } ,
+            _ => { col_set(cm, col, &(ColFacts::Mk(zv, vb, (&(Lists::Node::Cons(parent, ps))), ts, ls))) } ,
+          } } ,
+      }
+    }
+
+  fn cm_add_tag(cm: ColMap, col: Field, gid: Field, val: Field) -> ColMap {
+      let ColFacts::Mk(zv, vb, ps, ts, ls) = *(col_get(cm, col));
+      match tag_in_list(ts, gid, val) {
+        1 => { cm } ,
+        _ => { col_set(cm, col, &(ColFacts::Mk(zv, vb, ps, (&(Lists::Node::Cons(FieldPair::Mk(gid, val), ts))), ls))) } ,
+      }
+    }
+
+  fn cm_add_le_sum(cm: ColMap, col: Field, cols: Lists::List<Field>) -> ColMap {
+      let ColFacts::Mk(zv, vb, ps, ts, ls) = *(col_get(cm, col));
+      col_set(cm, col, &(ColFacts::Mk(zv, vb, ps, ts, (&(Lists::Node::Cons(ColList::Mk(cols), ls))))))
+    }
+
+  fn cm_all_vbool(cm: ColMap, xs: Lists::List<Field>) -> Field {
+      match (*(xs)) {
+        Lists::Node::Nil => {  1 } ,
+        Lists::Node::Cons(x, rest) => {
+          match cm_is_vbool(cm, x) {
+            1 => {  cm_all_vbool(cm, rest) } ,
+            _ => {  0 } ,
+          } } ,
+      }
+    }
+
+  -- Sparse 8-ary `BucketMap` for `O(k)` clique-bucket upper bounds (column-indexed `val < mw`).
+  fn bucket_map_empty(mw: Field) -> BucketMap {
+      let e0 = VkDigestV7::arr8_fill(0);
+      let e1 = VkDigestV7::arr8_fill(e0);
+      let e2 = VkDigestV7::arr8_fill(e1);
+      match UInt32::less_than_fields(mw, 513) {
+        1 => { BucketMap::Small(e2) } ,
+        _ => {
+          let e3 = VkDigestV7::arr8_fill(e2);
+          let e4 = VkDigestV7::arr8_fill(e3);
+          BucketMap::Large(e4, e4) } ,
+      }
+    }
+
+  fn bucket_map_add(bm: BucketMap, key: Field, delta: Field) -> (BucketMap, Field) {
+      let (d0, d1, d2, d3, d4, d5) = VkDigestV7::u16_to_octal(key);
+      match bm {
+        BucketMap::Small(c2) => {
+          let c1 = VkDigestV7::get8(c2, d2);
+          let c0 = VkDigestV7::get8(c1, d1);
+          let nv = VkDigestV7::get8(c0, d0) + delta;
+          let nc0 = VkDigestV7::set8(c0, d0, nv);
+          let nc1 = VkDigestV7::set8(c1, d1, nc0);
+          (BucketMap::Small(VkDigestV7::set8(c2, d2, nc1)), nv) } ,
+        BucketMap::Large(h0, h1) => {
+          let r4 = match d5 { 0 => { h0 } , _ => { h1 } };
+          let r3 = VkDigestV7::get8(r4, d4);
+          let r2 = VkDigestV7::get8(r3, d3);
+          let r1 = VkDigestV7::get8(r2, d2);
+          let r0 = VkDigestV7::get8(r1, d1);
+          let nv = VkDigestV7::get8(r0, d0) + delta;
+          let nr0 = VkDigestV7::set8(r0, d0, nv);
+          let nr1 = VkDigestV7::set8(r1, d1, nr0);
+          let nr2 = VkDigestV7::set8(r2, d2, nr1);
+          let nr3 = VkDigestV7::set8(r3, d3, nr2);
+          let nr4 = VkDigestV7::set8(r4, d4, nr3);
+          let nbm = match d5 {
+            0 => { BucketMap::Large(nr4, h1) } ,
+            _ => { BucketMap::Large(h0, nr4) } ,
+          };
+          (nbm, nv) } ,
       }
     }
 
@@ -247,46 +452,8 @@ module RomAdmissionV7 {
       }
     }
 
-  -- O(log n) jump-accelerated reverse lookup into `Lists::List<OptAff>`.
-  fn aff_drop_power(xs: Lists::List<OptAff>, log: Field) -> Lists::List<OptAff> {
-      match log {
-        0 => {
-          let Lists::Node::Cons(_x, rest) = (*(xs));
-          rest } ,
-        _ => {
-          let smaller = log - 1;
-          let half = aff_drop_power(xs, smaller);
-          aff_drop_power(half, smaller) } ,
-      }
-    }
-
-  fn aff_lookup_small(xs: Lists::List<OptAff>, dist: Field) -> OptAff {
-      let Lists::Node::Cons(x, rest) = (*(xs));
-      match dist {
-        0 => {  x } ,
-        _ => {  aff_lookup_small(rest, dist - 1) } ,
-      }
-    }
-
-  fn aff_lookup_jumps(xs: Lists::List<OptAff>, distance: Field, rounds: Field) -> OptAff {
-      match UInt32::less_than_fields(distance, 16) {
-        1 => {  aff_lookup_small(xs, distance) } ,
-        _ => {
-          match rounds {
-            0 => {  aff_lookup_small(xs, distance) } ,
-            _ => {
-              let log = rounds + 3;
-              let step = pow2(log);
-              match UInt32::less_than_fields(distance, step) {
-                1 => {  aff_lookup_jumps(xs, distance, rounds - 1) } ,
-                _ => {  aff_lookup_jumps(aff_drop_power(xs, log), distance - step, rounds - 1) } ,
-              } } ,
-          } } ,
-      }
-    }
-
-  inline fn prior_aff(xs: Lists::List<OptAff>, n: Field, child: Field) -> OptAff {
-      aff_lookup_jumps(xs, n - 1 - child, 12)
+  inline fn prior_aff(affs: &VkDigestV7::AppendTree8<&OptAff>, child: Field) -> OptAff {
+      *(VkDigestV7::tree8_get(affs, child))
     }
 
   inline fn aff_as_const(oa: OptAff) -> (Field, Field) {
@@ -300,80 +467,83 @@ module RomAdmissionV7 {
       }
     }
 
-  -- Bottom-up O(n log n) affine normal-form table for `Main` current columns.
-  fn build_affs(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>, acc: Lists::List<OptAff>, idx: Field) -> Lists::List<OptAff> {
+  -- Bottom-up O(n) affine normal-form table over `VkDigestV7::AppendTree8<&OptAff>`.
+  fn build_affs(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>,
+        acc: &VkDigestV7::AppendTree8<&OptAff>, none_ref: &OptAff)
+        -> &VkDigestV7::AppendTree8<&OptAff> {
       match (*(nodes)) {
         Lists::Node::Nil => {  acc } ,
         Lists::Node::Cons(nd, rest) => {
-          let cur = match nd {
-            SystemDeserializeV7::SysNodeV7::Const(c) => {  OptAff::Some(c, (&(Lists::Node::Nil))) } ,
+          let cur_ref = match nd {
+            SystemDeserializeV7::SysNodeV7::Const(c) => {
+              &(OptAff::Some(c, (&(Lists::Node::Nil)))) } ,
             SystemDeserializeV7::SysNodeV7::Var(src, off, col) => {
               match Fields::is_zero(src - 1) * Fields::is_zero(off) {
-                1 => {  OptAff::Some(0, (&(Lists::Node::Cons(AffTerm::Mk(col, 1), (&(Lists::Node::Nil)))))) } ,
-                _ => {  OptAff::None } ,
+                1 => {  &(OptAff::Some(0, (&(Lists::Node::Cons(AffTerm::Mk(col, 1), (&(Lists::Node::Nil))))))) } ,
+                _ => {  none_ref } ,
               } } ,
             SystemDeserializeV7::SysNodeV7::Neg(a) => {
-              match prior_aff(acc, idx, a) {
-                OptAff::Some(ca, ta) => {  OptAff::Some(0 - ca, aff_terms_scale(ta, 0 - 1)) } ,
-                _ => {  OptAff::None } ,
+              match prior_aff(acc, a) {
+                OptAff::Some(ca, ta) => {  &(OptAff::Some(0 - ca, aff_terms_scale(ta, 0 - 1))) } ,
+                _ => {  none_ref } ,
               } } ,
             SystemDeserializeV7::SysNodeV7::Add(a, b) => {
-              match prior_aff(acc, idx, a) {
+              match prior_aff(acc, a) {
                 OptAff::Some(ca, ta) => {
-                  match prior_aff(acc, idx, b) {
+                  match prior_aff(acc, b) {
                     OptAff::Some(cb, tb) => {
                       let (ok, ts) = aff_terms_add(ta, tb, 128);
                       match ok {
-                        1 => {  OptAff::Some(ca + cb, ts) } ,
-                        _ => {  OptAff::None } ,
+                        1 => {  &(OptAff::Some(ca + cb, ts)) } ,
+                        _ => {  none_ref } ,
                       } } ,
-                    _ => {  OptAff::None } ,
+                    _ => {  none_ref } ,
                   } } ,
-                _ => {  OptAff::None } ,
+                _ => {  none_ref } ,
               } } ,
             SystemDeserializeV7::SysNodeV7::Sub(a, b) => {
-              match prior_aff(acc, idx, a) {
+              match prior_aff(acc, a) {
                 OptAff::Some(ca, ta) => {
-                  match prior_aff(acc, idx, b) {
+                  match prior_aff(acc, b) {
                     OptAff::Some(cb, tb) => {
                       let (ok, ts) = aff_terms_add(ta, aff_terms_scale(tb, 0 - 1), 128);
                       match ok {
-                        1 => {  OptAff::Some(ca - cb, ts) } ,
-                        _ => {  OptAff::None } ,
+                        1 => {  &(OptAff::Some(ca - cb, ts)) } ,
+                        _ => {  none_ref } ,
                       } } ,
-                    _ => {  OptAff::None } ,
+                    _ => {  none_ref } ,
                   } } ,
-                _ => {  OptAff::None } ,
+                _ => {  none_ref } ,
               } } ,
             SystemDeserializeV7::SysNodeV7::Mul(a, b) => {
-              let oa = prior_aff(acc, idx, a);
-              let ob = prior_aff(acc, idx, b);
+              let oa = prior_aff(acc, a);
+              let ob = prior_aff(acc, b);
               let (is_ca, ca) = aff_as_const(oa);
               match is_ca {
                 1 => {
                   match ob {
-                    OptAff::Some(cb, tb) => {  OptAff::Some(ca * cb, aff_terms_scale(tb, ca)) } ,
-                    _ => {  OptAff::None } ,
+                    OptAff::Some(cb, tb) => {  &(OptAff::Some(ca * cb, aff_terms_scale(tb, ca))) } ,
+                    _ => {  none_ref } ,
                   } } ,
                 _ => {
                   let (is_cb, cb) = aff_as_const(ob);
                   match is_cb {
                     1 => {
                       match oa {
-                        OptAff::Some(ca2, ta) => {  OptAff::Some(ca2 * cb, aff_terms_scale(ta, cb)) } ,
-                        _ => {  OptAff::None } ,
+                        OptAff::Some(ca2, ta) => {  &(OptAff::Some(ca2 * cb, aff_terms_scale(ta, cb))) } ,
+                        _ => {  none_ref } ,
                       } } ,
-                    _ => {  OptAff::None } ,
+                    _ => {  none_ref } ,
                   } } ,
               } } ,
-            _ => {  OptAff::None } ,
+            _ => {  none_ref } ,
           };
-          build_affs(rest, (&(Lists::Node::Cons(cur, acc))), idx + 1) } ,
+          build_affs(rest, VkDigestV7::tree8_push(acc, cur_ref, none_ref), none_ref) } ,
       }
     }
 
-  inline fn node_is_const_eq(affs_rev: Lists::List<OptAff>, nc: Field, id: Field, target: Field) -> Field {
-      let (is_c, c) = aff_as_const(prior_aff(affs_rev, nc, id));
+  inline fn node_is_const_eq(affs: &VkDigestV7::AppendTree8<&OptAff>, id: Field, target: Field) -> Field {
+      let (is_c, c) = aff_as_const(prior_aff(affs, id));
       is_c * Fields::is_zero(c - target)
     }
 
@@ -453,7 +623,8 @@ module RomAdmissionV7 {
       }
     }
 
-  fn find_memseg_cand_w(affs_rev: Lists::List<OptAff>, nc: Field, lks: Lists::List<SystemDeserializeV7::SysLookupV7>) -> (Field, Field) {
+  fn find_memseg_cand_w(affs: &VkDigestV7::AppendTree8<&OptAff>,
+        lks: Lists::List<SystemDeserializeV7::SysLookupV7>) -> (Field, Field) {
       match (*(lks)) {
         Lists::Node::Nil => {  (0, 0) } ,
         Lists::Node::Cons(lk, rest) => {
@@ -466,8 +637,8 @@ module RomAdmissionV7 {
                     Lists::Node::Cons(_a2, r3) => {
                       match (*(r3)) {
                         Lists::Node::Nil => {
-                          let (ok0, c0) = aff_as_const(prior_aff(affs_rev, nc, a0));
-                          let (ok1, w) = aff_as_const(prior_aff(affs_rev, nc, a1));
+                          let (ok0, c0) = aff_as_const(prior_aff(affs, a0));
+                          let (ok1, w) = aff_as_const(prior_aff(affs, a1));
                           let ok = ok0 * ok1 * Fields::is_zero(c0 - 16);
                           (ok, ok * w) } ,
                         _ => {  (0, 0) } ,
@@ -481,12 +652,13 @@ module RomAdmissionV7 {
           let (found, w) = hit;
           match found {
             1 => {  (1, w) } ,
-            _ => {  find_memseg_cand_w(affs_rev, nc, rest) } ,
+            _ => {  find_memseg_cand_w(affs, rest) } ,
           } } ,
       }
     }
 
-  fn rom_payload_match(affs_rev: Lists::List<OptAff>, nc: Field, args: Lists::List<Field>, col: Field, rem: Field) -> Field {
+  fn rom_payload_match(affs: &VkDigestV7::AppendTree8<&OptAff>,
+        args: Lists::List<Field>, col: Field, rem: Field) -> Field {
       match rem {
         0 => {
           match (*(args)) {
@@ -496,8 +668,8 @@ module RomAdmissionV7 {
         _ => {
           match (*(args)) {
             Lists::Node::Cons(a, rest) => {
-              match aff_is_main_plus_const(prior_aff(affs_rev, nc, a), col, 0) {
-                1 => {  rom_payload_match(affs_rev, nc, rest, col + 1, rem - 1) } ,
+              match aff_is_main_plus_const(prior_aff(affs, a), col, 0) {
+                1 => {  rom_payload_match(affs, rest, col + 1, rem - 1) } ,
                 _ => {  0 } ,
               } } ,
             _ => {  0 } ,
@@ -505,13 +677,14 @@ module RomAdmissionV7 {
       }
     }
 
-  fn has_lookup_rom_pull(affs_rev: Lists::List<OptAff>, nc: Field, lks: Lists::List<SystemDeserializeV7::SysLookupV7>,
+  fn has_lookup_rom_pull(affs: &VkDigestV7::AppendTree8<&OptAff>,
+        lks: Lists::List<SystemDeserializeV7::SysLookupV7>,
         count_col: Field, w: Field, base_col: Field, addr_off: Field, payload_col: Field) -> Field {
       match (*(lks)) {
         Lists::Node::Nil => {  0 } ,
         Lists::Node::Cons(lk, rest) => {
           let SystemDeserializeV7::SysLookupV7::Mk(mid, args) = lk;
-          let hit = match aff_is_neg_main(prior_aff(affs_rev, nc, mid), count_col) {
+          let hit = match aff_is_neg_main(prior_aff(affs, mid), count_col) {
             1 => {
               match (*(args)) {
                 Lists::Node::Cons(a0, r1) => {
@@ -519,11 +692,11 @@ module RomAdmissionV7 {
                     Lists::Node::Cons(a1, r2) => {
                       match (*(r2)) {
                         Lists::Node::Cons(a2, r3) => {
-                          let ok = node_is_const_eq(affs_rev, nc, a0, 2)
-                                 * node_is_const_eq(affs_rev, nc, a1, w)
-                                 * aff_is_main_plus_const(prior_aff(affs_rev, nc, a2), base_col, addr_off);
+                          let ok = node_is_const_eq(affs, a0, 2)
+                                 * node_is_const_eq(affs, a1, w)
+                                 * aff_is_main_plus_const(prior_aff(affs, a2), base_col, addr_off);
                           match ok {
-                            1 => {  rom_payload_match(affs_rev, nc, r3, payload_col, w) } ,
+                            1 => {  rom_payload_match(affs, r3, payload_col, w) } ,
                             _ => {  0 } ,
                           } } ,
                         _ => {  0 } ,
@@ -536,22 +709,23 @@ module RomAdmissionV7 {
           };
           match hit {
             1 => {  1 } ,
-            _ => {  has_lookup_rom_pull(affs_rev, nc, rest, count_col, w, base_col, addr_off, payload_col) } ,
+            _ => {  has_lookup_rom_pull(affs, rest, count_col, w, base_col, addr_off, payload_col) } ,
           } } ,
       }
     }
 
   -- `is_pull == 0`: push `+active`, `[16, w, addr_col]`.
   -- `is_pull == 1`: pull `-active`, `[16, w, addr_col + 1]` (if `lanes == 1`) or `[16, w, base + sum active_l]`.
-  fn has_lookup_memseg(affs_rev: Lists::List<OptAff>, nc: Field, lks: Lists::List<SystemDeserializeV7::SysLookupV7>,
+  fn has_lookup_memseg(affs: &VkDigestV7::AppendTree8<&OptAff>,
+        lks: Lists::List<SystemDeserializeV7::SysLookupV7>,
         is_pull: Field, active_col: Field, w: Field, addr_col: Field, stride: Field, lanes: Field) -> Field {
       match (*(lks)) {
         Lists::Node::Nil => {  0 } ,
         Lists::Node::Cons(lk, rest) => {
           let SystemDeserializeV7::SysLookupV7::Mk(mid, args) = lk;
           let m_ok = match is_pull {
-            0 => {  aff_is_main_plus_const(prior_aff(affs_rev, nc, mid), active_col, 0) } ,
-            _ => {  aff_is_neg_main(prior_aff(affs_rev, nc, mid), active_col) } ,
+            0 => {  aff_is_main_plus_const(prior_aff(affs, mid), active_col, 0) } ,
+            _ => {  aff_is_neg_main(prior_aff(affs, mid), active_col) } ,
           };
           let hit = match m_ok {
             1 => {
@@ -564,14 +738,14 @@ module RomAdmissionV7 {
                           match (*(r3)) {
                             Lists::Node::Nil => {
                               let a2_ok = match is_pull {
-                                0 => {  aff_is_main_plus_const(prior_aff(affs_rev, nc, a2), addr_col, 0) } ,
+                                0 => {  aff_is_main_plus_const(prior_aff(affs, a2), addr_col, 0) } ,
                                 _ => {
                                   match lanes {
-                                    1 => {  aff_is_main_plus_const(prior_aff(affs_rev, nc, a2), addr_col, 1) } ,
-                                    _ => {  aff_is_base_plus_actives(prior_aff(affs_rev, nc, a2), stride, lanes) } ,
+                                    1 => {  aff_is_main_plus_const(prior_aff(affs, a2), addr_col, 1) } ,
+                                    _ => {  aff_is_base_plus_actives(prior_aff(affs, a2), stride, lanes) } ,
                                   } } ,
                               };
-                              node_is_const_eq(affs_rev, nc, a0, 16) * node_is_const_eq(affs_rev, nc, a1, w) * a2_ok } ,
+                              node_is_const_eq(affs, a0, 16) * node_is_const_eq(affs, a1, w) * a2_ok } ,
                             _ => {  0 } ,
                           } } ,
                         _ => {  0 } ,
@@ -584,20 +758,21 @@ module RomAdmissionV7 {
           };
           match hit {
             1 => {  1 } ,
-            _ => {  has_lookup_memseg(affs_rev, nc, rest, is_pull, active_col, w, addr_col, stride, lanes) } ,
+            _ => {  has_lookup_memseg(affs, rest, is_pull, active_col, w, addr_col, stride, lanes) } ,
           } } ,
       }
     }
 
-  fn check_vec_rom_lookups(affs_rev: Lists::List<OptAff>, nc: Field, lks: Lists::List<SystemDeserializeV7::SysLookupV7>,
+  fn check_vec_rom_lookups(affs: &VkDigestV7::AppendTree8<&OptAff>,
+        lks: Lists::List<SystemDeserializeV7::SysLookupV7>,
         w: Field, stride: Field, l: Field, lanes: Field) -> Field {
       match Fields::is_zero(l - lanes) {
         1 => {  1 } ,
         _ => {
           let c_col = 1 + l * stride;
           let p_col = 1 + l * stride + 2;
-          match has_lookup_rom_pull(affs_rev, nc, lks, c_col, w, 0, l, p_col) {
-            1 => {  check_vec_rom_lookups(affs_rev, nc, lks, w, stride, l + 1, lanes) } ,
+          match has_lookup_rom_pull(affs, lks, c_col, w, 0, l, p_col) {
+            1 => {  check_vec_rom_lookups(affs, lks, w, stride, l + 1, lanes) } ,
             _ => {  0 } ,
           } } ,
       }
@@ -650,32 +825,29 @@ module RomAdmissionV7 {
 
   -- Match `±((MainNext(addr_col) - MainCur(addr_col)) - step)` for canonical ROM stride checks.
   fn node_is_addr_step(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>,
-        affs_rev: Lists::List<OptAff>, nc: Field, id: Field, addr_col: Field, step: Field) -> Field {
+        affs: &VkDigestV7::AppendTree8<&OptAff>, id: Field, addr_col: Field, step: Field) -> Field {
       let id2 = match Lists::lookup(nodes, id) {
         SystemDeserializeV7::SysNodeV7::Neg(inner) => {  inner } ,
         _ => {  id } ,
       };
       match Lists::lookup(nodes, id2) {
         SystemDeserializeV7::SysNodeV7::Sub(a, b) => {
-          -- Case 1: `(MainNext(addr) - MainCur(addr)) - step`
           let c1 = match Lists::lookup(nodes, a) {
             SystemDeserializeV7::SysNodeV7::Sub(x, y) => {
               node_is_main_next_col(nodes, x, addr_col)
-                * aff_is_main_plus_const(prior_aff(affs_rev, nc, y), addr_col, 0)
-                * node_is_const_eq(affs_rev, nc, b, step) } ,
+                * aff_is_main_plus_const(prior_aff(affs, y), addr_col, 0)
+                * node_is_const_eq(affs, b, step) } ,
             _ => {  0 } ,
           };
           match c1 {
             1 => {  1 } ,
             _ => {
-              -- Case 2: `MainNext(addr) - (MainCur(addr) + step)`
               let c2 = node_is_main_next_col(nodes, a, addr_col)
-                * aff_is_main_plus_const(prior_aff(affs_rev, nc, b), addr_col, step);
+                * aff_is_main_plus_const(prior_aff(affs, b), addr_col, step);
               match c2 {
                 1 => {  1 } ,
                 _ => {
-                  -- Case 3: `(MainCur(addr) + step) - MainNext(addr)`
-                  aff_is_main_plus_const(prior_aff(affs_rev, nc, a), addr_col, step)
+                  aff_is_main_plus_const(prior_aff(affs, a), addr_col, step)
                     * node_is_main_next_col(nodes, b, addr_col) } ,
               } } ,
           } } ,
@@ -718,11 +890,8 @@ module RomAdmissionV7 {
       }
     }
 
-  -- Check whether `zeros` contains canonical ROM constraint:
-  -- `kind == 0`: `Main(c1) * (1 - Main(c2))` (covers `active*(active-1)`, `count*(1-active)`, `active_{l+1}*(1-active_l)`).
-  -- `kind == 1`: `IsTransition * MainNext(c1) * (Main(c2) - 1)`.
-  -- `kind == 2`: `IsTransition * MainNext(c1) * (MainNext(c2) - Main(c2) - k)`.
-  fn has_zero_rom_eq(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>, affs_rev: Lists::List<OptAff>, nc: Field,
+  fn has_zero_rom_eq(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>,
+        affs: &VkDigestV7::AppendTree8<&OptAff>,
         zeros: Lists::List<Field>, kind: Field, c1: Field, c2: Field, k: Field) -> Field {
       match (*(zeros)) {
         Lists::Node::Nil => {  0 } ,
@@ -735,52 +904,54 @@ module RomAdmissionV7 {
             SystemDeserializeV7::SysNodeV7::Mul(a, b) => {
               match kind {
                 0 => {
-                  let oa = prior_aff(affs_rev, nc, a);
-                  let ob = prior_aff(affs_rev, nc, b);
+                  let oa = prior_aff(affs, a);
+                  let ob = prior_aff(affs, b);
                   let p1 = aff_is_var_up_to_sign(oa, c1) * aff_is_one_minus_var_up_to_sign(ob, c2);
                   let p2 = aff_is_var_up_to_sign(ob, c1) * aff_is_one_minus_var_up_to_sign(oa, c2);
                   1 - (1 - p1) * (1 - p2) } ,
                 1 => {
-                  let p1 = node_is_trans_and_next(nodes, a, c1) * aff_is_one_minus_var_up_to_sign(prior_aff(affs_rev, nc, b), c2);
-                  let p2 = node_is_trans_and_next(nodes, b, c1) * aff_is_one_minus_var_up_to_sign(prior_aff(affs_rev, nc, a), c2);
+                  let p1 = node_is_trans_and_next(nodes, a, c1) * aff_is_one_minus_var_up_to_sign(prior_aff(affs, b), c2);
+                  let p2 = node_is_trans_and_next(nodes, b, c1) * aff_is_one_minus_var_up_to_sign(prior_aff(affs, a), c2);
                   1 - (1 - p1) * (1 - p2) } ,
                 _ => {
-                  let p1 = node_is_trans_and_next(nodes, a, c1) * node_is_addr_step(nodes, affs_rev, nc, b, c2, k);
-                  let p2 = node_is_trans_and_next(nodes, b, c1) * node_is_addr_step(nodes, affs_rev, nc, a, c2, k);
+                  let p1 = node_is_trans_and_next(nodes, a, c1) * node_is_addr_step(nodes, affs, b, c2, k);
+                  let p2 = node_is_trans_and_next(nodes, b, c1) * node_is_addr_step(nodes, affs, a, c2, k);
                   1 - (1 - p1) * (1 - p2) } ,
               } } ,
             _ => {  0 } ,
           };
           match hit {
             1 => {  1 } ,
-            _ => {  has_zero_rom_eq(nodes, affs_rev, nc, rest, kind, c1, c2, k) } ,
+            _ => {  has_zero_rom_eq(nodes, affs, rest, kind, c1, c2, k) } ,
           } } ,
       }
     }
 
-  fn check_vec_rom_zeros(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>, affs_rev: Lists::List<OptAff>, nc: Field,
+  fn check_vec_rom_zeros(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>,
+        affs: &VkDigestV7::AppendTree8<&OptAff>,
         zeros: Lists::List<Field>, stride: Field, l: Field, lanes: Field) -> Field {
       match Fields::is_zero(l - lanes) {
         1 => {  1 } ,
         _ => {
           let c_col = 1 + l * stride;
           let a_col = 2 + l * stride;
-          let ok_lane = has_zero_rom_eq(nodes, affs_rev, nc, zeros, 0, a_col, a_col, 0)
-                      * has_zero_rom_eq(nodes, affs_rev, nc, zeros, 0, c_col, a_col, 0);
+          let ok_lane = has_zero_rom_eq(nodes, affs, zeros, 0, a_col, a_col, 0)
+                      * has_zero_rom_eq(nodes, affs, zeros, 0, c_col, a_col, 0);
           let ok_pref = match Fields::is_zero(l + 1 - lanes) {
             1 => {  1 } ,
-            _ => {  has_zero_rom_eq(nodes, affs_rev, nc, zeros, 0, 2 + (l + 1) * stride, a_col, 0) } ,
+            _ => {  has_zero_rom_eq(nodes, affs, zeros, 0, 2 + (l + 1) * stride, a_col, 0) } ,
           };
           match ok_lane * ok_pref {
-            1 => {  check_vec_rom_zeros(nodes, affs_rev, nc, zeros, stride, l + 1, lanes) } ,
+            1 => {  check_vec_rom_zeros(nodes, affs, zeros, stride, l + 1, lanes) } ,
             _ => {  0 } ,
           } } ,
       }
     }
 
   -- Exact canonical segmented `<ROM:w>` verifier (`AdmissionSpec.circuitMemsegWidth?`, `rom.rs:143-290`).
-  fn circuit_memseg_width(circ: SystemDeserializeV7::SysCircuitV7, affs_rev: Lists::List<OptAff>) -> (Field, Field) {
-      let SystemDeserializeV7::SysCircuitV7::Mk(nodes, nc, zeros, _md, lks, _k, mw, pw, ph, _s2w) = circ;
+  fn circuit_memseg_width(circ: SystemDeserializeV7::SysCircuitV7,
+        affs: &VkDigestV7::AppendTree8<&OptAff>) -> (Field, Field) {
+      let SystemDeserializeV7::SysCircuitV7::Mk(nodes, _nc, zeros, _md, lks, _k, mw, pw, ph, _s2w) = circ;
       let lcount = Lists::length(lks);
       let zcount = Lists::length(zeros);
       let pre_ok = Fields::is_zero(ph) * Fields::is_zero(pw)
@@ -789,7 +960,7 @@ module RomAdmissionV7 {
       match pre_ok {
         0 => {  (0, 0) } ,
         _ => {
-          let (found_w, w) = find_memseg_cand_w(affs_rev, nc, lks);
+          let (found_w, w) = find_memseg_cand_w(affs, lks);
           match found_w {
             0 => {  (0, 0) } ,
             _ => {
@@ -805,23 +976,23 @@ module RomAdmissionV7 {
                 _ => {
                   match lanes {
                     1 => {
-                      let lks_ok = has_lookup_rom_pull(affs_rev, nc, lks, 0, w, 2, 0, 3)
-                                 * has_lookup_memseg(affs_rev, nc, lks, 0, 1, w, 2, stride, 1)
-                                 * has_lookup_memseg(affs_rev, nc, lks, 1, 1, w, 2, stride, 1);
-                      let zs_ok = has_zero_rom_eq(nodes, affs_rev, nc, zeros, 0, 1, 1, 0)
-                                * has_zero_rom_eq(nodes, affs_rev, nc, zeros, 0, 0, 1, 0)
-                                * has_zero_rom_eq(nodes, affs_rev, nc, zeros, 1, 1, 1, 0)
-                                * has_zero_rom_eq(nodes, affs_rev, nc, zeros, 2, 1, 2, 1);
+                      let lks_ok = has_lookup_rom_pull(affs, lks, 0, w, 2, 0, 3)
+                                 * has_lookup_memseg(affs, lks, 0, 1, w, 2, stride, 1)
+                                 * has_lookup_memseg(affs, lks, 1, 1, w, 2, stride, 1);
+                      let zs_ok = has_zero_rom_eq(nodes, affs, zeros, 0, 1, 1, 0)
+                                * has_zero_rom_eq(nodes, affs, zeros, 0, 0, 1, 0)
+                                * has_zero_rom_eq(nodes, affs, zeros, 1, 1, 1, 0)
+                                * has_zero_rom_eq(nodes, affs, zeros, 2, 1, 2, 1);
                       let ok = lks_ok * zs_ok;
                       (ok, ok * w) } ,
                     _ => {
-                      let lks_ok = check_vec_rom_lookups(affs_rev, nc, lks, w, stride, 0, lanes)
-                                 * has_lookup_memseg(affs_rev, nc, lks, 0, 2, w, 0, stride, lanes)
-                                 * has_lookup_memseg(affs_rev, nc, lks, 1, 2, w, 0, stride, lanes);
+                      let lks_ok = check_vec_rom_lookups(affs, lks, w, stride, 0, lanes)
+                                 * has_lookup_memseg(affs, lks, 0, 2, w, 0, stride, lanes)
+                                 * has_lookup_memseg(affs, lks, 1, 2, w, 0, stride, lanes);
                       let last_act = 2 + (lanes - 1) * stride;
-                      let zs_ok = check_vec_rom_zeros(nodes, affs_rev, nc, zeros, stride, 0, lanes)
-                                * has_zero_rom_eq(nodes, affs_rev, nc, zeros, 1, 2, last_act, 0)
-                                * has_zero_rom_eq(nodes, affs_rev, nc, zeros, 2, 2, 0, lanes);
+                      let zs_ok = check_vec_rom_zeros(nodes, affs, zeros, stride, 0, lanes)
+                                * has_zero_rom_eq(nodes, affs, zeros, 1, 2, last_act, 0)
+                                * has_zero_rom_eq(nodes, affs, zeros, 2, 2, 0, lanes);
                       let ok = lks_ok * zs_ok;
                       (ok, ok * w) } ,
                   } } ,
@@ -914,7 +1085,6 @@ module RomAdmissionV7 {
       }
     }
 
-  -- Drop term `(u, u_coeff)` from `ts` for boolean self-cancellation `u * (c + ts) = 0`.
   fn aff_drop_term(ts: Lists::List<AffTerm>, u: Field, u_coeff: Field) -> (Field, Lists::List<AffTerm>) {
       match (*(ts)) {
         Lists::Node::Nil => {  (0, (&(Lists::Node::Nil))) } ,
@@ -936,9 +1106,9 @@ module RomAdmissionV7 {
       }
     }
 
-  fn collect_mul_factors(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>, nc: Field,
-        affs_rev: Lists::List<OptAff>, id: Field, fuel: Field) -> (Field, Field, Lists::List<AffNode>) {
-      match prior_aff(affs_rev, nc, id) {
+  fn collect_mul_factors(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>,
+        affs: &VkDigestV7::AppendTree8<&OptAff>, id: Field, fuel: Field) -> (Field, Field, Lists::List<AffNode>) {
+      match prior_aff(affs, id) {
         OptAff::Some(c, ts) => {
           (1, 1, (&(Lists::Node::Cons(AffNode::Mk(c, ts), (&(Lists::Node::Nil)))))) } ,
         _ => {
@@ -947,12 +1117,12 @@ module RomAdmissionV7 {
             _ => {
               match Lists::lookup(nodes, id) {
                 SystemDeserializeV7::SysNodeV7::Neg(a) => {
-                  collect_mul_factors(nodes, nc, affs_rev, a, fuel - 1) } ,
+                  collect_mul_factors(nodes, affs, a, fuel - 1) } ,
                 SystemDeserializeV7::SysNodeV7::Mul(a, b) => {
-                  let (ok1, n1, f1) = collect_mul_factors(nodes, nc, affs_rev, a, fuel - 1);
+                  let (ok1, n1, f1) = collect_mul_factors(nodes, affs, a, fuel - 1);
                   match ok1 {
                     1 => {
-                      let (ok2, n2, f2) = collect_mul_factors(nodes, nc, affs_rev, b, fuel - 1);
+                      let (ok2, n2, f2) = collect_mul_factors(nodes, affs, b, fuel - 1);
                       match ok2 {
                         1 => {
                           let tot = n1 + n2;
@@ -1012,17 +1182,14 @@ module RomAdmissionV7 {
       }
     }
 
-  -- Extract multi-var boolean facts `a * (a ± 1) = 0` and uniform multi-var exclusion edges
-  -- `A * (±(1 - A) + R) = 0` / `A * B = 0`.
-  fn check_mbool_pair(ca: Field, ta: Lists::List<AffTerm>, cb: Field, tb: Lists::List<AffTerm>,
-        mbools: Lists::List<AffNode>, m_excls: Lists::List<ColListPair>)
-        -> (Lists::List<AffNode>, Lists::List<ColListPair>) {
+  fn check_mbool_only(ca: Field, ta: Lists::List<AffTerm>, cb: Field, tb: Lists::List<AffTerm>,
+        mbools: Lists::List<AffNode>) -> Lists::List<AffNode> {
       match Fields::is_zero(ca) * aff_terms_has_two(ta) {
-        0 => {  (mbools, m_excls) } ,
+        0 => {  mbools } ,
         _ => {
           let is_cb_m1 = Fields::is_zero(cb + 1);
           let is_cb_p1 = Fields::is_zero(cb - 1);
-          let mb1 = match is_cb_m1 + is_cb_p1 {
+          match is_cb_m1 + is_cb_p1 {
             1 => {
               let eq_same = aff_terms_eq(ta, tb);
               match is_cb_m1 * eq_same {
@@ -1044,7 +1211,19 @@ module RomAdmissionV7 {
                   } } ,
               } } ,
             _ => {  mbools } ,
-          };
+          } } ,
+      }
+    }
+
+  fn check_mbool_pair(ca: Field, ta: Lists::List<AffTerm>, cb: Field, tb: Lists::List<AffTerm>,
+        mbools: Lists::List<AffNode>, m_excls: Lists::List<ColListPair>)
+        -> (Lists::List<AffNode>, Lists::List<ColListPair>) {
+      match Fields::is_zero(ca) * aff_terms_has_two(ta) {
+        0 => {  (mbools, m_excls) } ,
+        _ => {
+          let mb1 = check_mbool_only(ca, ta, cb, tb, mbools);
+          let is_cb_m1 = Fields::is_zero(cb + 1);
+          let is_cb_p1 = Fields::is_zero(cb - 1);
           let (is_ua, acols) = aff_uniform_cols(0, ta);
           let me1 = match is_ua {
             0 => {  m_excls } ,
@@ -1077,7 +1256,6 @@ module RomAdmissionV7 {
       }
     }
 
-  -- Extract `u * (±(Σ b_i - u)) = 0` (`u = 1 => Σ b_i = 1`) for sum-dominance disjointness.
   fn check_le_sum_pair(u: Field, cb: Field, tb: Lists::List<AffTerm>, le_sums: Lists::List<ExclEdge>) -> Lists::List<ExclEdge> {
       match Fields::is_zero(cb) * aff_terms_has_two(tb) {
         0 => {  le_sums } ,
@@ -1106,18 +1284,17 @@ module RomAdmissionV7 {
     }
 
   fn process_pair_dir(ca: Field, ta: Lists::List<AffTerm>, cb: Field, tb: Lists::List<AffTerm>,
-        vbool: Lists::List<Field>, zwo: Lists::List<FieldPair>, disj: Lists::List<FieldPair>,
-        zaffs: Lists::List<ZwoAff>, excls: Lists::List<ExclEdge>, tags: Lists::List<TagEq>,
-        mbools: Lists::List<AffNode>, m_excls: Lists::List<ColListPair>, le_sums: Lists::List<ExclEdge>)
-        -> (Lists::List<Field>, Lists::List<FieldPair>, Lists::List<FieldPair>,
-            Lists::List<ZwoAff>, Lists::List<ExclEdge>, Lists::List<TagEq>,
+        cm: ColMap, zaffs: Lists::List<ZwoAff>, excls: Lists::List<ExclEdge>,
+        tags: Lists::List<TagEq>, mbools: Lists::List<AffNode>,
+        m_excls: Lists::List<ColListPair>, le_sums: Lists::List<ExclEdge>)
+        -> (ColMap, Lists::List<ZwoAff>, Lists::List<ExclEdge>, Lists::List<TagEq>,
             Lists::List<AffNode>, Lists::List<ColListPair>, Lists::List<ExclEdge>) {
       let (mb1, me1) = check_mbool_pair(ca, ta, cb, tb, mbools, m_excls);
       let (is_om, s_om) = aff_one_minus_var(ca, ta);
       let (is_sv_b, col_b) = aff_single_var(cb, tb);
-      let zwo1 = match is_om * is_sv_b {
-        1 => {  add_pair_uniq(zwo, s_om, col_b) } ,
-        _ => {  zwo } ,
+      let cm1 = match is_om * is_sv_b {
+        1 => {  cm_add_parent(cm, col_b, s_om) } ,
+        _ => {  cm } ,
       };
       let zaffs1 = match is_om * (1 - is_sv_b) * Fields::is_zero(cb) {
         1 => {
@@ -1129,13 +1306,9 @@ module RomAdmissionV7 {
       };
       let (is_sv_a, u) = aff_single_var(ca, ta);
       let (is_om_b, s_b) = aff_one_minus_var(cb, tb);
-      let vbool1 = match is_sv_a * is_om_b * Fields::is_zero(u - s_b) {
-        1 => {  add_field_uniq(vbool, u) } ,
-        _ => {  vbool } ,
-      };
-      let disj1 = match is_sv_a * is_sv_b * (1 - Fields::is_zero(u - col_b)) {
-        1 => {  add_pair_uniq(disj, u, col_b) } ,
-        _ => {  disj } ,
+      let cm2 = match is_sv_a * is_om_b * Fields::is_zero(u - s_b) {
+        1 => {  cm_mark_vbool(cm1, u) } ,
+        _ => {  cm1 } ,
       };
       let excls1 = match is_sv_a {
         1 => {
@@ -1144,7 +1317,6 @@ module RomAdmissionV7 {
             1 => {  (&(Lists::Node::Cons(ExclEdge::Mk(u, cols), excls))) } ,
             _ => {  excls } ,
           };
-          -- Boolean self-cancellation: `u * (±(1 - u) + r) = 0 => u * r = 0`.
           match Fields::is_zero(cb - 1) + Fields::is_zero(cb + 1) {
             1 => {
               let (dropped, r_ts) = aff_drop_term(tb, u, 0 - cb);
@@ -1174,101 +1346,103 @@ module RomAdmissionV7 {
           } } ,
         _ => {  tags } ,
       };
-      (vbool1, zwo1, disj1, zaffs1, excls1, tags1, mb1, me1, ls1)
+      (cm2, zaffs1, excls1, tags1, mb1, me1, ls1)
     }
 
   fn process_pair(a: AffNode, b: AffNode,
-        zvars: Lists::List<Field>, vbool: Lists::List<Field>, zwo: Lists::List<FieldPair>,
-        disj: Lists::List<FieldPair>, zaffs: Lists::List<ZwoAff>, excls: Lists::List<ExclEdge>,
-        tags: Lists::List<TagEq>, mbools: Lists::List<AffNode>, m_excls: Lists::List<ColListPair>,
+        cm: ColMap, disj: Lists::List<FieldPair>, zaffs: Lists::List<ZwoAff>,
+        excls: Lists::List<ExclEdge>, tags: Lists::List<TagEq>,
+        mbools: Lists::List<AffNode>, m_excls: Lists::List<ColListPair>,
         le_sums: Lists::List<ExclEdge>)
-        -> (Lists::List<Field>, Lists::List<Field>, Lists::List<FieldPair>,
-            Lists::List<FieldPair>, Lists::List<ZwoAff>, Lists::List<ExclEdge>, Lists::List<TagEq>,
-            Lists::List<AffNode>, Lists::List<ColListPair>, Lists::List<ExclEdge>) {
+        -> (ColMap, Lists::List<FieldPair>, Lists::List<ZwoAff>, Lists::List<ExclEdge>,
+            Lists::List<TagEq>, Lists::List<AffNode>, Lists::List<ColListPair>, Lists::List<ExclEdge>) {
       let AffNode::Mk(ca, ta) = a;
       let AffNode::Mk(cb, tb) = b;
       let (is_sv_a, u) = aff_single_var(ca, ta);
-      let zvars1 = match is_sv_a * aff_eq_up_to_sign(ca, ta, cb, tb) {
-        1 => {  add_field_uniq(zvars, u) } ,
-        _ => {  zvars } ,
+      let (is_sv_b, v) = aff_single_var(cb, tb);
+      let cm0 = match is_sv_a * aff_eq_up_to_sign(ca, ta, cb, tb) {
+        1 => {  cm_mark_zvar(cm, u) } ,
+        _ => {  cm } ,
       };
-      let (vb1, zw1, dj1, za1, ex1, tg1, mb1, me1, ls1) =
-        process_pair_dir(ca, ta, cb, tb, vbool, zwo, disj, zaffs, excls, tags, mbools, m_excls, le_sums);
-      let (vb2, zw2, dj2, za2, ex2, tg2, mb2, me2, ls2) =
-        process_pair_dir(cb, tb, ca, ta, vb1, zw1, dj1, za1, ex1, tg1, mb1, me1, ls1);
-      (zvars1, vb2, zw2, dj2, za2, ex2, tg2, mb2, me2, ls2)
+      let disj1 = match is_sv_a * is_sv_b * (1 - Fields::is_zero(u - v)) {
+        1 => {  (&(Lists::Node::Cons(FieldPair::Mk(u, v), disj))) } ,
+        _ => {  disj } ,
+      };
+      let (cm1, za1, ex1, tg1, mb1, me1, ls1) =
+        process_pair_dir(ca, ta, cb, tb, cm0, zaffs, excls, tags, mbools, m_excls, le_sums);
+      let (cm2, za2, ex2, tg2, mb2, me2, ls2) =
+        process_pair_dir(cb, tb, ca, ta, cm1, za1, ex1, tg1, mb1, me1, ls1);
+      (cm2, disj1, za2, ex2, tg2, mb2, me2, ls2)
     }
 
-  fn scan_zeros_facts(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>, nc: Field,
-        affs_rev: Lists::List<OptAff>, zeros: Lists::List<Field>,
-        zvars: Lists::List<Field>, vbool: Lists::List<Field>, zwo: Lists::List<FieldPair>,
-        disj: Lists::List<FieldPair>, zaffs: Lists::List<ZwoAff>, excls: Lists::List<ExclEdge>,
-        tags: Lists::List<TagEq>, mbools: Lists::List<AffNode>, m_excls: Lists::List<ColListPair>,
+  fn scan_zeros_facts(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>,
+        affs: &VkDigestV7::AppendTree8<&OptAff>, zeros: Lists::List<Field>,
+        cm: ColMap, disj: Lists::List<FieldPair>, zaffs: Lists::List<ZwoAff>,
+        excls: Lists::List<ExclEdge>, tags: Lists::List<TagEq>,
+        mbools: Lists::List<AffNode>, m_excls: Lists::List<ColListPair>,
         le_sums: Lists::List<ExclEdge>, lins: Lists::List<AffNode>, triples: Lists::List<TripleZero>)
-        -> (Lists::List<Field>, Lists::List<Field>, Lists::List<FieldPair>,
-            Lists::List<FieldPair>, Lists::List<ZwoAff>, Lists::List<ExclEdge>,
+        -> (ColMap, Lists::List<FieldPair>, Lists::List<ZwoAff>, Lists::List<ExclEdge>,
             Lists::List<TagEq>, Lists::List<AffNode>, Lists::List<ColListPair>,
             Lists::List<ExclEdge>, Lists::List<AffNode>, Lists::List<TripleZero>) {
       match (*(zeros)) {
-        Lists::Node::Nil => {  (zvars, vbool, zwo, disj, zaffs, excls, tags, mbools, m_excls, le_sums, lins, triples) } ,
+        Lists::Node::Nil => {  (cm, disj, zaffs, excls, tags, mbools, m_excls, le_sums, lins, triples) } ,
         Lists::Node::Cons(z, rest) => {
-          let (ok, cnt, fs) = collect_mul_factors(nodes, nc, affs_rev, z, 8);
+          let (ok, cnt, fs) = collect_mul_factors(nodes, affs, z, 8);
           match ok {
-            0 => {  scan_zeros_facts(nodes, nc, affs_rev, rest, zvars, vbool, zwo, disj, zaffs, excls, tags, mbools, m_excls, le_sums, lins, triples) } ,
+            0 => {  scan_zeros_facts(nodes, affs, rest, cm, disj, zaffs, excls, tags, mbools, m_excls, le_sums, lins, triples) } ,
             _ => {
               match cnt {
                 1 => {
                   let Lists::Node::Cons(f0, _r0) = (*(fs));
                   let AffNode::Mk(c0, t0) = f0;
                   let (is_sv, col) = aff_single_var(c0, t0);
-                  let zv1 = match is_sv {
-                    1 => {  add_field_uniq(zvars, col) } ,
-                    _ => {  zvars } ,
+                  let cm1 = match is_sv {
+                    1 => {  cm_mark_zvar(cm, col) } ,
+                    _ => {  cm } ,
                   };
                   let ln1 = match is_sv {
                     0 => {  (&(Lists::Node::Cons(f0, lins))) } ,
                     _ => {  lins } ,
                   };
-                  scan_zeros_facts(nodes, nc, affs_rev, rest, zv1, vbool, zwo, disj, zaffs, excls, tags, mbools, m_excls, le_sums, ln1, triples) } ,
+                  scan_zeros_facts(nodes, affs, rest, cm1, disj, zaffs, excls, tags, mbools, m_excls, le_sums, ln1, triples) } ,
                 2 => {
                   let Lists::Node::Cons(f0, r1) = (*(fs));
                   let Lists::Node::Cons(f1, _r2) = (*(r1));
-                  let (zv1, vb1, zw1, dj1, za1, ex1, tg1, mb1, me1, ls1) =
-                    process_pair(f0, f1, zvars, vbool, zwo, disj, zaffs, excls, tags, mbools, m_excls, le_sums);
-                  scan_zeros_facts(nodes, nc, affs_rev, rest, zv1, vb1, zw1, dj1, za1, ex1, tg1, mb1, me1, ls1, lins, triples) } ,
+                  let (cm1, dj1, za1, ex1, tg1, mb1, me1, ls1) =
+                    process_pair(f0, f1, cm, disj, zaffs, excls, tags, mbools, m_excls, le_sums);
+                  scan_zeros_facts(nodes, affs, rest, cm1, dj1, za1, ex1, tg1, mb1, me1, ls1, lins, triples) } ,
                 3 => {
                   let Lists::Node::Cons(f0, r1) = (*(fs));
                   let Lists::Node::Cons(f1, r2) = (*(r1));
                   let Lists::Node::Cons(f2, _r3) = (*(r2));
                   let tr1 = (&(Lists::Node::Cons(TripleZero::Mk(f0, f1, f2), triples)));
-                  scan_zeros_facts(nodes, nc, affs_rev, rest, zvars, vbool, zwo, disj, zaffs, excls, tags, mbools, m_excls, le_sums, lins, tr1) } ,
-                _ => {  scan_zeros_facts(nodes, nc, affs_rev, rest, zvars, vbool, zwo, disj, zaffs, excls, tags, mbools, m_excls, le_sums, lins, triples) } ,
+                  scan_zeros_facts(nodes, affs, rest, cm, disj, zaffs, excls, tags, mbools, m_excls, le_sums, lins, tr1) } ,
+                _ => {  scan_zeros_facts(nodes, affs, rest, cm, disj, zaffs, excls, tags, mbools, m_excls, le_sums, lins, triples) } ,
               } } ,
           } } ,
       }
     }
 
-  fn scan_vbool_lite(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>, nc: Field,
-        affs_rev: Lists::List<OptAff>, zeros: Lists::List<Field>,
-        zvars: Lists::List<Field>, vbool: Lists::List<Field>)
-        -> (Lists::List<Field>, Lists::List<Field>) {
+  fn scan_vbool_lite(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>,
+        affs: &VkDigestV7::AppendTree8<&OptAff>, zeros: Lists::List<Field>,
+        cm: ColMap, mbools: Lists::List<AffNode>) -> (ColMap, Lists::List<AffNode>) {
       match (*(zeros)) {
-        Lists::Node::Nil => {  (zvars, vbool) } ,
+        Lists::Node::Nil => {  (cm, mbools) } ,
         Lists::Node::Cons(z, rest) => {
-          let (ok, cnt, fs) = collect_mul_factors(nodes, nc, affs_rev, z, 8);
+          let (ok, cnt, fs) = collect_mul_factors(nodes, affs, z, 8);
           match ok {
-            0 => {  scan_vbool_lite(nodes, nc, affs_rev, rest, zvars, vbool) } ,
+            0 => {  scan_vbool_lite(nodes, affs, rest, cm, mbools) } ,
             _ => {
               match cnt {
                 1 => {
                   let Lists::Node::Cons(f0, _r0) = (*(fs));
                   let AffNode::Mk(c0, t0) = f0;
                   let (is_sv, col) = aff_single_var(c0, t0);
-                  let zv1 = match is_sv {
-                    1 => {  add_field_uniq(zvars, col) } ,
-                    _ => {  zvars } ,
+                  let cm1 = match is_sv {
+                    1 => {  cm_mark_zvar(cm, col) } ,
+                    _ => {  cm } ,
                   };
-                  scan_vbool_lite(nodes, nc, affs_rev, rest, zv1, vbool) } ,
+                  scan_vbool_lite(nodes, affs, rest, cm1, mbools) } ,
                 2 => {
                   let Lists::Node::Cons(f0, r1) = (*(fs));
                   let Lists::Node::Cons(f1, _r2) = (*(r1));
@@ -1276,169 +1450,232 @@ module RomAdmissionV7 {
                   let AffNode::Mk(cb, tb) = f1;
                   let (is_sv_a, ua) = aff_single_var(ca, ta);
                   let (is_om_b, sb) = aff_one_minus_var(cb, tb);
-                  let vb1 = match is_sv_a * is_om_b * Fields::is_zero(ua - sb) {
-                    1 => {  add_field_uniq(vbool, ua) } ,
-                    _ => {  vbool } ,
+                  let cm1 = match is_sv_a * is_om_b * Fields::is_zero(ua - sb) {
+                    1 => {  cm_mark_vbool(cm, ua) } ,
+                    _ => {  cm } ,
                   };
                   let (is_sv_b, ub) = aff_single_var(cb, tb);
                   let (is_om_a, sa) = aff_one_minus_var(ca, ta);
-                  let vb2 = match is_sv_b * is_om_a * Fields::is_zero(ub - sa) {
-                    1 => {  add_field_uniq(vb1, ub) } ,
-                    _ => {  vb1 } ,
+                  let cm2 = match is_sv_b * is_om_a * Fields::is_zero(ub - sa) {
+                    1 => {  cm_mark_vbool(cm1, ub) } ,
+                    _ => {  cm1 } ,
                   };
-                  scan_vbool_lite(nodes, nc, affs_rev, rest, zvars, vb2) } ,
-                _ => {  scan_vbool_lite(nodes, nc, affs_rev, rest, zvars, vbool) } ,
+                  let mb1 = check_mbool_only(ca, ta, cb, tb, mbools);
+                  let mb2 = check_mbool_only(cb, tb, ca, ta, mb1);
+                  scan_vbool_lite(nodes, affs, rest, cm2, mb2) } ,
+                _ => {  scan_vbool_lite(nodes, affs, rest, cm, mbools) } ,
               } } ,
           } } ,
       }
     }
 
-  fn zwo_step_inner(zwo_scan: Lists::List<FieldPair>, s: Field, p: Field, acc: Lists::List<FieldPair>) -> Lists::List<FieldPair> {
-      match (*(zwo_scan)) {
-        Lists::Node::Nil => {  acc } ,
-        Lists::Node::Cons(pr, rest) => {
-          let FieldPair::Mk(x, gc) = pr;
-          let acc1 = match Fields::is_zero(x - p) * (1 - Fields::is_zero(s - gc)) {
-            1 => {  add_pair_uniq(acc, s, gc) } ,
-            _ => {  acc } ,
-          };
-          zwo_step_inner(rest, s, p, acc1) } ,
+  -- Bounded upward ancestor walk in `zwo_parents` (depth <= 6, zero `O(Z^3)` transitive closure).
+  fn push_unseen_parents(ps: Lists::List<Field>, vis: Lists::List<Field>, next_f: Lists::List<Field>)
+        -> (Lists::List<Field>, Lists::List<Field>) {
+      match (*(ps)) {
+        Lists::Node::Nil => { (vis, next_f) } ,
+        Lists::Node::Cons(p, rest) => {
+          match field_in_list(vis, p) {
+            1 => { push_unseen_parents(rest, vis, next_f) } ,
+            _ => {
+              push_unseen_parents(rest,
+                (&(Lists::Node::Cons(p, vis))),
+                (&(Lists::Node::Cons(p, next_f)))) } ,
+          } } ,
       }
     }
 
-  fn zwo_step(rem: Lists::List<FieldPair>, zwo_all: Lists::List<FieldPair>, acc: Lists::List<FieldPair>) -> Lists::List<FieldPair> {
-      match (*(rem)) {
-        Lists::Node::Nil => {  acc } ,
-        Lists::Node::Cons(pr, rest) => {
-          let FieldPair::Mk(s, p) = pr;
-          let acc1 = zwo_step_inner(zwo_all, s, p, acc);
-          zwo_step(rest, zwo_all, acc1) } ,
+  fn expand_frontier(cm: ColMap, frontier: Lists::List<Field>,
+        vis: Lists::List<Field>, next_f: Lists::List<Field>)
+        -> (Lists::List<Field>, Lists::List<Field>) {
+      match (*(frontier)) {
+        Lists::Node::Nil => { (vis, next_f) } ,
+        Lists::Node::Cons(u, rest) => {
+          let ColFacts::Mk(_zv, _vb, ps, _ts, _ls) = *(col_get(cm, u));
+          let (vis1, nf1) = push_unseen_parents(ps, vis, next_f);
+          expand_frontier(cm, rest, vis1, nf1) } ,
       }
     }
 
-  fn zwo_close(zwo: Lists::List<FieldPair>, rounds: Field) -> Lists::List<FieldPair> {
-      match rounds {
-        0 => {  zwo } ,
-        _ => {  zwo_close(zwo_step(zwo, zwo, zwo), rounds - 1) } ,
+  fn collect_ancs_bfs(cm: ColMap, frontier: Lists::List<Field>, vis: Lists::List<Field>, fuel: Field)
+        -> Lists::List<Field> {
+      match fuel {
+        0 => { vis } ,
+        _ => {
+          match (*(frontier)) {
+            Lists::Node::Nil => { vis } ,
+            _ => {
+              let (vis1, nf1) = expand_frontier(cm, frontier, vis, (&(Lists::Node::Nil)));
+              collect_ancs_bfs(cm, nf1, vis1, fuel - 1) } ,
+          } } ,
       }
     }
 
-  fn aff_terms_zwo(ts: Lists::List<AffTerm>, s: Field, zwo: Lists::List<FieldPair>) -> Field {
+  inline fn collect_all_ancs(cm: ColMap, col: Field) -> Lists::List<Field> {
+      let init = (&(Lists::Node::Cons(col, (&(Lists::Node::Nil)))));
+      collect_ancs_bfs(cm, init, init, 6)
+    }
+
+  fn filter_vbool_ancs(cm: ColMap, root: Field, xs: Lists::List<Field>) -> Lists::List<Field> {
+      match (*(xs)) {
+        Lists::Node::Nil => { (&(Lists::Node::Nil)) } ,
+        Lists::Node::Cons(x, rest) => {
+          let keep = 1 - (1 - Fields::is_zero(x - root)) * (1 - cm_is_vbool(cm, x));
+          let tail = filter_vbool_ancs(cm, root, rest);
+          match keep {
+            1 => { (&(Lists::Node::Cons(x, tail))) } ,
+            _ => { tail } ,
+          } } ,
+      }
+    }
+
+  inline fn collect_vbool_ancs(cm: ColMap, col: Field) -> Lists::List<Field> {
+      filter_vbool_ancs(cm, col, collect_all_ancs(cm, col))
+    }
+
+  inline fn has_zwo_anc(cm: ColMap, col: Field, target: Field) -> Field {
+      match Fields::is_zero(col - target) {
+        1 => { 1 } ,
+        _ => { field_in_list(collect_all_ancs(cm, col), target) } ,
+      }
+    }
+
+  fn aff_terms_zwo(ts: Lists::List<AffTerm>, s: Field, cm: ColMap) -> Field {
       match (*(ts)) {
         Lists::Node::Nil => {  1 } ,
         Lists::Node::Cons(t, rest) => {
           let AffTerm::Mk(col, _v) = t;
-          let ok = 1 - (1 - Fields::is_zero(col - s)) * (1 - pair_in_list(zwo, s, col));
-          match ok {
-            1 => {  aff_terms_zwo(rest, s, zwo) } ,
+          match has_zwo_anc(cm, col, s) {
+            1 => {  aff_terms_zwo(rest, s, cm) } ,
             _ => {  0 } ,
           } } ,
       }
     }
 
-  inline fn aff_vanishes_at(a: AffNode, s: Field, zwo: Lists::List<FieldPair>) -> Field {
+  inline fn aff_vanishes_at(a: AffNode, s: Field, cm: ColMap) -> Field {
       let AffNode::Mk(c, ts) = a;
-      Fields::is_zero(c) * aff_terms_zwo(ts, s, zwo)
+      Fields::is_zero(c) * aff_terms_zwo(ts, s, cm)
+    }
+
+  fn cm_add_parent_list(cm: ColMap, cols: Lists::List<Field>, s: Field) -> ColMap {
+      match (*(cols)) {
+        Lists::Node::Nil => { cm } ,
+        Lists::Node::Cons(c, rest) => {
+          cm_add_parent_list(cm_add_parent(cm, c, s), rest, s) } ,
+      }
+    }
+
+  fn lift_zaffs_zwo(zaffs: Lists::List<ZwoAff>, cm: ColMap) -> ColMap {
+      match (*(zaffs)) {
+        Lists::Node::Nil => {  cm } ,
+        Lists::Node::Cons(za, rest) => {
+          let ZwoAff::Mk(s, c, ts) = za;
+          let (is_u, cols) = aff_uniform_cols(c, ts);
+          let ok = is_u * cm_all_vbool(cm, cols) * field_le_128(Lists::length(cols));
+          let cm1 = match ok {
+            1 => {  cm_add_parent_list(cm, cols, s) } ,
+            _ => {  cm } ,
+          };
+          lift_zaffs_zwo(rest, cm1) } ,
+      }
     }
 
   fn try_lift_triple_perm(sf: AffNode, af: AffNode, bf: AffNode,
-        zvars: Lists::List<Field>, vbool: Lists::List<Field>, zwo: Lists::List<FieldPair>,
-        disj: Lists::List<FieldPair>, zaffs: Lists::List<ZwoAff>, excls: Lists::List<ExclEdge>,
-        tags: Lists::List<TagEq>, mbools: Lists::List<AffNode>, m_excls: Lists::List<ColListPair>,
+        cm: ColMap, disj: Lists::List<FieldPair>, zaffs: Lists::List<ZwoAff>,
+        excls: Lists::List<ExclEdge>, tags: Lists::List<TagEq>,
+        mbools: Lists::List<AffNode>, m_excls: Lists::List<ColListPair>,
         le_sums: Lists::List<ExclEdge>)
-        -> (Lists::List<Field>, Lists::List<Field>, Lists::List<FieldPair>,
-            Lists::List<FieldPair>, Lists::List<ZwoAff>, Lists::List<ExclEdge>, Lists::List<TagEq>,
-            Lists::List<AffNode>, Lists::List<ColListPair>, Lists::List<ExclEdge>) {
+        -> (ColMap, Lists::List<FieldPair>, Lists::List<ZwoAff>, Lists::List<ExclEdge>,
+            Lists::List<TagEq>, Lists::List<AffNode>, Lists::List<ColListPair>, Lists::List<ExclEdge>) {
       let AffNode::Mk(cs, ts) = sf;
       let (is_sv, s) = aff_single_var(cs, ts);
-      let ok = is_sv * field_in_list(vbool, s)
-             * (1 - (1 - aff_vanishes_at(af, s, zwo)) * (1 - aff_vanishes_at(bf, s, zwo)));
+      let ok = is_sv * cm_is_vbool(cm, s)
+             * (1 - (1 - aff_vanishes_at(af, s, cm)) * (1 - aff_vanishes_at(bf, s, cm)));
       match ok {
-        1 => {  process_pair(af, bf, zvars, vbool, zwo, disj, zaffs, excls, tags, mbools, m_excls, le_sums) } ,
-        _ => {  (zvars, vbool, zwo, disj, zaffs, excls, tags, mbools, m_excls, le_sums) } ,
+        1 => {  process_pair(af, bf, cm, disj, zaffs, excls, tags, mbools, m_excls, le_sums) } ,
+        _ => {  (cm, disj, zaffs, excls, tags, mbools, m_excls, le_sums) } ,
       }
     }
 
   fn lift_triples(triples: Lists::List<TripleZero>,
-        zvars: Lists::List<Field>, vbool: Lists::List<Field>, zwo: Lists::List<FieldPair>,
-        disj: Lists::List<FieldPair>, zaffs: Lists::List<ZwoAff>, excls: Lists::List<ExclEdge>,
-        tags: Lists::List<TagEq>, mbools: Lists::List<AffNode>, m_excls: Lists::List<ColListPair>,
+        cm: ColMap, disj: Lists::List<FieldPair>, zaffs: Lists::List<ZwoAff>,
+        excls: Lists::List<ExclEdge>, tags: Lists::List<TagEq>,
+        mbools: Lists::List<AffNode>, m_excls: Lists::List<ColListPair>,
         le_sums: Lists::List<ExclEdge>)
-        -> (Lists::List<Field>, Lists::List<Field>, Lists::List<FieldPair>,
-            Lists::List<FieldPair>, Lists::List<ZwoAff>, Lists::List<ExclEdge>, Lists::List<TagEq>,
-            Lists::List<AffNode>, Lists::List<ColListPair>, Lists::List<ExclEdge>) {
+        -> (ColMap, Lists::List<FieldPair>, Lists::List<ZwoAff>, Lists::List<ExclEdge>,
+            Lists::List<TagEq>, Lists::List<AffNode>, Lists::List<ColListPair>, Lists::List<ExclEdge>) {
       match (*(triples)) {
-        Lists::Node::Nil => {  (zvars, vbool, zwo, disj, zaffs, excls, tags, mbools, m_excls, le_sums) } ,
+        Lists::Node::Nil => {  (cm, disj, zaffs, excls, tags, mbools, m_excls, le_sums) } ,
         Lists::Node::Cons(tr, rest) => {
           let TripleZero::Mk(f0, f1, f2) = tr;
-          let (zv1, vb1, zw1, dj1, za1, ex1, tg1, mb1, me1, ls1) =
-            try_lift_triple_perm(f0, f1, f2, zvars, vbool, zwo, disj, zaffs, excls, tags, mbools, m_excls, le_sums);
-          let (zv2, vb2, zw2, dj2, za2, ex2, tg2, mb2, me2, ls2) =
-            try_lift_triple_perm(f1, f0, f2, zv1, vb1, zw1, dj1, za1, ex1, tg1, mb1, me1, ls1);
-          let (zv3, vb3, zw3, dj3, za3, ex3, tg3, mb3, me3, ls3) =
-            try_lift_triple_perm(f2, f0, f1, zv2, vb2, zw2, dj2, za2, ex2, tg2, mb2, me2, ls2);
-          lift_triples(rest, zv3, vb3, zw3, dj3, za3, ex3, tg3, mb3, me3, ls3) } ,
+          let (cm1, dj1, za1, ex1, tg1, mb1, me1, ls1) =
+            try_lift_triple_perm(f0, f1, f2, cm, disj, zaffs, excls, tags, mbools, m_excls, le_sums);
+          let (cm2, dj2, za2, ex2, tg2, mb2, me2, ls2) =
+            try_lift_triple_perm(f1, f0, f2, cm1, dj1, za1, ex1, tg1, mb1, me1, ls1);
+          let (cm3, dj3, za3, ex3, tg3, mb3, me3, ls3) =
+            try_lift_triple_perm(f2, f0, f1, cm2, dj2, za2, ex2, tg2, mb2, me2, ls2);
+          lift_triples(rest, cm3, dj3, za3, ex3, tg3, mb3, me3, ls3) } ,
       }
     }
 
-  fn all_in_list(xs: Lists::List<Field>, set: Lists::List<Field>) -> Field {
-      match (*(xs)) {
-        Lists::Node::Nil => {  1 } ,
-        Lists::Node::Cons(x, rest) => {
-          match field_in_list(set, x) {
-            1 => {  all_in_list(rest, set) } ,
-            _ => {  0 } ,
-          } } ,
+  -- Linear `O(N)` tag installation helpers into `ColMap` (odd `gid = 2*next_id + 1`, even `2*x_col`).
+  fn cm_install_clique_tags(cm: ColMap, cols: Lists::List<Field>, gid: Field) -> ColMap {
+      match (*(cols)) {
+        Lists::Node::Nil => { cm } ,
+        Lists::Node::Cons(c, rest) => {
+          cm_install_clique_tags(cm_add_tag(cm, c, gid, c), rest, gid) } ,
       }
     }
 
-  fn add_pairs_with(u: Field, vs: Lists::List<Field>, disj: Lists::List<FieldPair>) -> Lists::List<FieldPair> {
-      match (*(vs)) {
-        Lists::Node::Nil => {  disj } ,
-        Lists::Node::Cons(v, rest) => {
-          let d1 = match Fields::is_zero(u - v) {
-            1 => {  disj } ,
-            _ => {  add_pair_uniq(disj, u, v) } ,
+  fn cm_install_const_tags(cm: ColMap, cols: Lists::List<Field>, gid: Field, val: Field, skip: Field) -> ColMap {
+      match (*(cols)) {
+        Lists::Node::Nil => { cm } ,
+        Lists::Node::Cons(c, rest) => {
+          let cm1 = match Fields::is_zero(c - skip) {
+            1 => { cm } ,
+            _ => { cm_add_tag(cm, c, gid, val) } ,
           };
-          add_pairs_with(u, rest, d1) } ,
+          cm_install_const_tags(cm1, rest, gid, val, skip) } ,
       }
     }
 
-  fn add_clique_pairs(vs: Lists::List<Field>, disj: Lists::List<FieldPair>) -> Lists::List<FieldPair> {
-      match (*(vs)) {
-        Lists::Node::Nil => {  disj } ,
-        Lists::Node::Cons(v, rest) => {
-          add_clique_pairs(rest, add_pairs_with(v, rest, disj)) } ,
+  fn cm_install_const_tags_all(cm: ColMap, cols: Lists::List<Field>, gid: Field, val: Field) -> ColMap {
+      match (*(cols)) {
+        Lists::Node::Nil => { cm } ,
+        Lists::Node::Cons(c, rest) => {
+          cm_install_const_tags_all(cm_add_tag(cm, c, gid, val), rest, gid, val) } ,
       }
     }
 
-  fn add_zwo_list(s: Field, vs: Lists::List<Field>, zwo: Lists::List<FieldPair>) -> Lists::List<FieldPair> {
-      match (*(vs)) {
-        Lists::Node::Nil => {  zwo } ,
-        Lists::Node::Cons(v, rest) => {
-          add_zwo_list(s, rest, add_pair_uniq(zwo, s, v)) } ,
+  fn install_disj_pairs(ps: Lists::List<FieldPair>, cm: ColMap, next_id: Field) -> (ColMap, Field) {
+      match (*(ps)) {
+        Lists::Node::Nil => { (cm, next_id) } ,
+        Lists::Node::Cons(p, rest) => {
+          let FieldPair::Mk(u, v) = p;
+          let gid = 2 * next_id + 1;
+          let cm1 = cm_add_tag(cm_add_tag(cm, u, gid, 0), v, gid, 1);
+          install_disj_pairs(rest, cm1, next_id + 1) } ,
       }
     }
 
-  -- Inspect linear zero `s - Σ b_i = 0` (`pos_cnt == 1`, all `b_i` have coeff `-1`, all boolean).
   fn split_lin_sb(ts: Lists::List<AffTerm>, pos_cnt: Field, pos_col: Field, negs: Lists::List<Field>,
-        vbool: Lists::List<Field>) -> (Field, Field, Lists::List<Field>) {
+        cm: ColMap) -> (Field, Field, Lists::List<Field>) {
       match (*(ts)) {
         Lists::Node::Nil => {  (Fields::is_zero(pos_cnt - 1), pos_col, negs) } ,
         Lists::Node::Cons(t, rest) => {
           let AffTerm::Mk(col, v) = t;
-          match field_in_list(vbool, col) {
+          match cm_is_vbool(cm, col) {
             0 => {  (0, 0, (&(Lists::Node::Nil))) } ,
             _ => {
               match Fields::is_zero(v - 1) {
                 1 => {
                   match pos_cnt {
-                    0 => {  split_lin_sb(rest, 1, col, negs, vbool) } ,
+                    0 => {  split_lin_sb(rest, 1, col, negs, cm) } ,
                     _ => {  (0, 0, (&(Lists::Node::Nil))) } ,
                   } } ,
                 _ => {
                   match Fields::is_zero(v + 1) {
-                    1 => {  split_lin_sb(rest, pos_cnt, pos_col, (&(Lists::Node::Cons(col, negs))), vbool) } ,
+                    1 => {  split_lin_sb(rest, pos_cnt, pos_col, (&(Lists::Node::Cons(col, negs))), cm) } ,
                     _ => {  (0, 0, (&(Lists::Node::Nil))) } ,
                   } } ,
               } } ,
@@ -1446,113 +1683,94 @@ module RomAdmissionV7 {
       }
     }
 
-  fn lift_lins(lins: Lists::List<AffNode>, vbool: Lists::List<Field>,
-        zwo: Lists::List<FieldPair>, disj: Lists::List<FieldPair>) -> (Lists::List<FieldPair>, Lists::List<FieldPair>) {
+  fn install_lins(lins: Lists::List<AffNode>, cm: ColMap, next_id: Field,
+        best_sz: Field, best_gid: Field, cgids: Lists::List<Field>)
+        -> (ColMap, Field, Field, Field, Lists::List<Field>) {
       match (*(lins)) {
-        Lists::Node::Nil => {  (zwo, disj) } ,
+        Lists::Node::Nil => {  (cm, next_id, best_sz, best_gid, cgids) } ,
         Lists::Node::Cons(ln, rest) => {
           let AffNode::Mk(c, ts) = ln;
-          -- Case 1: `±(1 - Σ b_i) = 0`
-          let (zw1, dj1) = match Fields::is_zero(c - 1) + Fields::is_zero(c + 1) {
+          match Fields::is_zero(c - 1) + Fields::is_zero(c + 1) {
             1 => {
               let (ok_u, cols) = aff_uniform_vars(ts, 0 - c);
-              match ok_u * all_in_list(cols, vbool) {
-                1 => {  (zwo, add_clique_pairs(cols, disj)) } ,
-                _ => {  (zwo, disj) } ,
+              let clen = Lists::length(cols);
+              match ok_u * cm_all_vbool(cm, cols) * field_le_128(clen) {
+                1 => {
+                  let gid = 2 * next_id + 1;
+                  let cm1 = cm_install_clique_tags(cm, cols, gid);
+                  let (bs1, bg1) = match UInt32::less_than_fields(best_sz, clen) {
+                    1 => { (clen, gid) } ,
+                    _ => { (best_sz, best_gid) } ,
+                  };
+                  install_lins(rest, cm1, next_id + 1, bs1, bg1, (&(Lists::Node::Cons(gid, cgids)))) } ,
+                _ => {  install_lins(rest, cm, next_id, best_sz, best_gid, cgids) } ,
               } } ,
             _ => {
-              -- Case 2: `±(s - Σ b_i) = 0`
               match Fields::is_zero(c) {
                 1 => {
-                  let (ok1, s1, ns1) = split_lin_sb(ts, 0, 0, (&(Lists::Node::Nil)), vbool);
-                  match ok1 {
-                    1 => {  (add_zwo_list(s1, ns1, zwo), add_clique_pairs(ns1, disj)) } ,
-                    _ => {
-                      let (ok2, s2, ns2) = split_lin_sb(aff_terms_scale(ts, 0 - 1), 0, 0, (&(Lists::Node::Nil)), vbool);
-                      match ok2 {
-                        1 => {  (add_zwo_list(s2, ns2, zwo), add_clique_pairs(ns2, disj)) } ,
-                        _ => {  (zwo, disj) } ,
-                      } } ,
+                  let (ok1, s1, ns1) = split_lin_sb(ts, 0, 0, (&(Lists::Node::Nil)), cm);
+                  let (ok_f, s_f, ns_f) = match ok1 {
+                    1 => { (1, s1, ns1) } ,
+                    _ => { split_lin_sb(aff_terms_scale(ts, 0 - 1), 0, 0, (&(Lists::Node::Nil)), cm) } ,
+                  };
+                  let clen = Lists::length(ns_f);
+                  match ok_f * field_le_128(clen) {
+                    1 => {
+                      let gid = 2 * next_id + 1;
+                      let cm1 = cm_add_parent_list(cm, ns_f, s_f);
+                      let cm2 = cm_install_clique_tags(cm1, ns_f, gid);
+                      let (bs1, bg1) = match UInt32::less_than_fields(best_sz, clen) {
+                        1 => { (clen, gid) } ,
+                        _ => { (best_sz, best_gid) } ,
+                      };
+                      install_lins(rest, cm2, next_id + 1, bs1, bg1, (&(Lists::Node::Cons(gid, cgids)))) } ,
+                    _ => { install_lins(rest, cm, next_id, best_sz, best_gid, cgids) } ,
                   } } ,
-                _ => {  (zwo, disj) } ,
+                _ => {  install_lins(rest, cm, next_id, best_sz, best_gid, cgids) } ,
               } } ,
-          };
-          lift_lins(rest, vbool, zw1, dj1) } ,
+          } } ,
       }
     }
 
-  fn lift_excls(excls: Lists::List<ExclEdge>, vbool: Lists::List<Field>, disj: Lists::List<FieldPair>) -> Lists::List<FieldPair> {
-      match (*(excls)) {
-        Lists::Node::Nil => {  disj } ,
-        Lists::Node::Cons(ex, rest) => {
-          let ExclEdge::Mk(u, vs) = ex;
-          let d1 = match field_in_list(vbool, u) * all_in_list(vs, vbool) {
-            1 => {  add_pairs_with(u, vs, disj) } ,
-            _ => {  disj } ,
-          };
-          lift_excls(rest, vbool, d1) } ,
-      }
-    }
-
-  fn lift_tags_inner(x1: Field, u1: Field, v1: Field, rest: Lists::List<TagEq>,
-        vbool: Lists::List<Field>, disj: Lists::List<FieldPair>) -> Lists::List<FieldPair> {
-      match (*(rest)) {
-        Lists::Node::Nil => {  disj } ,
-        Lists::Node::Cons(tg, tail) => {
-          let TagEq::Mk(x2, u2, v2) = tg;
-          let hit = Fields::is_zero(x1 - x2) * (1 - Fields::is_zero(u1 - u2))
-                  * (1 - Fields::is_zero(v1 - v2)) * field_in_list(vbool, u2);
-          let d1 = match hit {
-            1 => {  add_pair_uniq(disj, u1, u2) } ,
-            _ => {  disj } ,
-          };
-          lift_tags_inner(x1, u1, v1, tail, vbool, d1) } ,
-      }
-    }
-
-  fn lift_tags(tags: Lists::List<TagEq>, vbool: Lists::List<Field>, disj: Lists::List<FieldPair>) -> Lists::List<FieldPair> {
-      match (*(tags)) {
-        Lists::Node::Nil => {  disj } ,
-        Lists::Node::Cons(tg, rest) => {
-          let TagEq::Mk(x1, u1, v1) = tg;
-          let d1 = match field_in_list(vbool, u1) {
-            1 => {  lift_tags_inner(x1, u1, v1, rest, vbool, disj) } ,
-            _ => {  disj } ,
-          };
-          lift_tags(rest, vbool, d1) } ,
-      }
-    }
-
-  fn lift_zaffs_zwo(zaffs: Lists::List<ZwoAff>, vbool: Lists::List<Field>,
-        zwo: Lists::List<FieldPair>) -> Lists::List<FieldPair> {
-      match (*(zaffs)) {
-        Lists::Node::Nil => {  zwo } ,
-        Lists::Node::Cons(za, rest) => {
-          let ZwoAff::Mk(s, c, ts) = za;
-          let (is_u, cols) = aff_uniform_cols(c, ts);
-          let ok = is_u * all_in_list(cols, vbool) * field_le_128(Lists::length(cols));
-          let zw1 = match ok {
-            1 => {  add_zwo_list(s, cols, zwo) } ,
-            _ => {  zwo } ,
-          };
-          lift_zaffs_zwo(rest, vbool, zw1) } ,
-      }
-    }
-
-  fn lift_mbools_cliques(mbools: Lists::List<AffNode>, vbool: Lists::List<Field>,
-        disj: Lists::List<FieldPair>, unif_mbools: Lists::List<ColList>)
-        -> (Lists::List<FieldPair>, Lists::List<ColList>) {
+  fn install_mbools_cliques(mbools: Lists::List<AffNode>, cm: ColMap, next_id: Field,
+        unif_mbools: Lists::List<ColList>, best_sz: Field, best_gid: Field, cgids: Lists::List<Field>)
+        -> (ColMap, Field, Lists::List<ColList>, Field, Field, Lists::List<Field>) {
       match (*(mbools)) {
-        Lists::Node::Nil => {  (disj, unif_mbools) } ,
+        Lists::Node::Nil => {  (cm, next_id, unif_mbools, best_sz, best_gid, cgids) } ,
         Lists::Node::Cons(mb, rest) => {
           let AffNode::Mk(_c, ts) = mb;
           let (ok_u, cols) = aff_uniform_vars(ts, 1);
-          let ok = ok_u * all_in_list(cols, vbool) * field_le_128(Lists::length(cols));
-          let (dj1, um1) = match ok {
-            1 => {  (add_clique_pairs(cols, disj), (&(Lists::Node::Cons(ColList::Mk(cols), unif_mbools)))) } ,
-            _ => {  (disj, unif_mbools) } ,
-          };
-          lift_mbools_cliques(rest, vbool, dj1, um1) } ,
+          let clen = Lists::length(cols);
+          match ok_u * cm_all_vbool(cm, cols) * field_le_128(clen) {
+            1 => {
+              let gid = 2 * next_id + 1;
+              let cm1 = cm_install_clique_tags(cm, cols, gid);
+              let (bs1, bg1) = match UInt32::less_than_fields(best_sz, clen) {
+                1 => { (clen, gid) } ,
+                _ => { (best_sz, best_gid) } ,
+              };
+              install_mbools_cliques(rest, cm1, next_id + 1,
+                (&(Lists::Node::Cons(ColList::Mk(cols), unif_mbools))),
+                bs1, bg1, (&(Lists::Node::Cons(gid, cgids)))) } ,
+            _ => {  install_mbools_cliques(rest, cm, next_id, unif_mbools, best_sz, best_gid, cgids) } ,
+          } } ,
+      }
+    }
+
+  fn install_excls(excls: Lists::List<ExclEdge>, cm: ColMap, next_id: Field) -> (ColMap, Field) {
+      match (*(excls)) {
+        Lists::Node::Nil => { (cm, next_id) } ,
+        Lists::Node::Cons(ex, rest) => {
+          let ExclEdge::Mk(u, vs) = ex;
+          let ok = cm_is_vbool(cm, u) * cm_all_vbool(cm, vs) * field_le_128(Lists::length(vs));
+          match ok {
+            1 => {
+              let gid = 2 * next_id + 1;
+              let cm1 = cm_add_tag(cm, u, gid, 0);
+              let cm2 = cm_install_const_tags(cm1, vs, gid, 1, u);
+              install_excls(rest, cm2, next_id + 1) } ,
+            _ => { install_excls(rest, cm, next_id) } ,
+          } } ,
       }
     }
 
@@ -1587,75 +1805,199 @@ module RomAdmissionV7 {
       }
     }
 
-  fn add_cross_pairs(as_: Lists::List<Field>, bs: Lists::List<Field>,
-        disj: Lists::List<FieldPair>) -> Lists::List<FieldPair> {
-      match (*(as_)) {
-        Lists::Node::Nil => {  disj } ,
-        Lists::Node::Cons(a, rest) => {
-          add_cross_pairs(rest, bs, add_pairs_with(a, bs, disj)) } ,
-      }
-    }
-
-  fn lift_m_excls(m_excls: Lists::List<ColListPair>, unif_mbools: Lists::List<ColList>,
-        vbool: Lists::List<Field>, disj: Lists::List<FieldPair>) -> Lists::List<FieldPair> {
+  fn install_m_excls(m_excls: Lists::List<ColListPair>, unif_mbools: Lists::List<ColList>,
+        cm: ColMap, next_id: Field) -> (ColMap, Field) {
       match (*(m_excls)) {
-        Lists::Node::Nil => {  disj } ,
+        Lists::Node::Nil => { (cm, next_id) } ,
         Lists::Node::Cons(me, rest) => {
           let ColListPair::Mk(acols, rcols) = me;
-          let ok = cols_in_list(unif_mbools, acols) * all_in_list(rcols, vbool)
+          let ok = cols_in_list(unif_mbools, acols) * cm_all_vbool(cm, rcols)
                  * field_le_128(Lists::length(rcols));
-          let dj1 = match ok {
-            1 => {  add_cross_pairs(acols, rcols, disj) } ,
-            _ => {  disj } ,
-          };
-          lift_m_excls(rest, unif_mbools, vbool, dj1) } ,
+          match ok {
+            1 => {
+              let gid = 2 * next_id + 1;
+              let cm1 = cm_install_const_tags_all(cm, acols, gid, 0);
+              let cm2 = cm_install_const_tags_all(cm1, rcols, gid, 1);
+              install_m_excls(rest, unif_mbools, cm2, next_id + 1) } ,
+            _ => { install_m_excls(rest, unif_mbools, cm, next_id) } ,
+          } } ,
       }
     }
 
-  fn collect_ancestors(zwo: Lists::List<FieldPair>, vbool: Lists::List<Field>, col: Field, acc: Lists::List<Field>) -> Lists::List<Field> {
-      match (*(zwo)) {
-        Lists::Node::Nil => {  acc } ,
-        Lists::Node::Cons(pr, rest) => {
-          let FieldPair::Mk(s, c) = pr;
-          let acc1 = match Fields::is_zero(c - col) * field_in_list(vbool, s) {
-            1 => {  add_field_uniq(acc, s) } ,
-            _ => {  acc } ,
+  -- `TagEq(x_col, u, val)` uses even namespace `gid = 2 * x_col` (never collides with odd `2*k + 1`).
+  fn install_tags(tags: Lists::List<TagEq>, cm: ColMap) -> ColMap {
+      match (*(tags)) {
+        Lists::Node::Nil => { cm } ,
+        Lists::Node::Cons(tg, rest) => {
+          let TagEq::Mk(x_col, u, val) = tg;
+          let cm1 = match cm_is_vbool(cm, u) {
+            1 => { cm_add_tag(cm, u, 2 * x_col, val) } ,
+            _ => { cm } ,
           };
-          collect_ancestors(rest, vbool, col, acc1) } ,
+          install_tags(rest, cm1) } ,
       }
     }
 
-  fn anc_disj_one(a: Field, bs: Lists::List<Field>, disj: Lists::List<FieldPair>) -> Field {
+  fn install_le_sums(le_sums: Lists::List<ExclEdge>, cm: ColMap) -> ColMap {
+      match (*(le_sums)) {
+        Lists::Node::Nil => { cm } ,
+        Lists::Node::Cons(ls, rest) => {
+          let ExclEdge::Mk(u, cols) = ls;
+          let ok = cm_is_vbool(cm, u) * cm_all_vbool(cm, cols) * field_le_128(Lists::length(cols));
+          let cm1 = match ok {
+            1 => { cm_add_le_sum(cm, u, cols) } ,
+            _ => { cm } ,
+          };
+          install_le_sums(rest, cm1) } ,
+      }
+    }
+
+  fn build_bool_facts(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>,
+        zeros: Lists::List<Field>, affs: &VkDigestV7::AppendTree8<&OptAff>, mw: Field) -> BoolFacts {
+      let cm0 = col_map_empty(mw);
+      let (cm1, dj0, za0, ex0, tg0, mb0, me0, ls0, lins, triples) =
+        scan_zeros_facts(nodes, affs, zeros, cm0,
+          (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), (&(Lists::Node::Nil)),
+          (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), (&(Lists::Node::Nil)),
+          (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), (&(Lists::Node::Nil)));
+      let cm2 = lift_zaffs_zwo(za0, cm1);
+      let (cm3, dj2, za2, ex2, tg2, mb2, me2, ls2) =
+        lift_triples(triples, cm2, dj0, za0, ex0, tg0, mb0, me0, ls0);
+      let cm4 = lift_zaffs_zwo(za2, cm3);
+      let (cm5, nid1) = install_disj_pairs(dj2, cm4, 0);
+      let (cm6, nid2, bsz1, bgid1, cg1) = install_lins(lins, cm5, nid1, 0, 0, (&(Lists::Node::Nil)));
+      let (cm7, nid3, um2, bsz2, bgid2, cg2) =
+        install_mbools_cliques(mb2, cm6, nid2, (&(Lists::Node::Nil)), bsz1, bgid1, cg1);
+      let (cm8, nid4) = install_excls(ex2, cm7, nid3);
+      let (cm9, _nid5) = install_m_excls(me2, um2, cm8, nid4);
+      let cm10 = install_tags(tg2, cm9);
+      let cm11 = install_le_sums(ls2, cm10);
+      let cg_final = match Fields::is_zero(bsz2) {
+        1 => { cg2 } ,
+        _ => { (&(Lists::Node::Cons(bgid2, cg2))) } ,
+      };
+      BoolFacts::Mk(cm11, za2, mb2, cg_final, mw)
+    }
+
+  fn build_bool_facts_lite(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>,
+        zeros: Lists::List<Field>, affs: &VkDigestV7::AppendTree8<&OptAff>, mw: Field) -> BoolFacts {
+      let (cm, mbools) = scan_vbool_lite(nodes, affs, zeros, col_map_empty(mw), (&(Lists::Node::Nil)));
+      BoolFacts::Mk(cm, (&(Lists::Node::Nil)), mbools, (&(Lists::Node::Nil)), mw)
+    }
+
+  -- Tag-conflict check: returns 1 iff `t1` and `t2` share a `gid` with distinct values `v1 != v2`.
+  fn tags_conflict_one(gid: Field, val: Field, t2: Lists::List<FieldPair>) -> Field {
+      match (*(t2)) {
+        Lists::Node::Nil => { 0 } ,
+        Lists::Node::Cons(p, rest) => {
+          let FieldPair::Mk(g2, v2) = p;
+          match Fields::is_zero(gid - g2) * (1 - Fields::is_zero(val - v2)) {
+            1 => { 1 } ,
+            _ => { tags_conflict_one(gid, val, rest) } ,
+          } } ,
+      }
+    }
+
+  fn tags_conflict(t1: Lists::List<FieldPair>, t2: Lists::List<FieldPair>) -> Field {
+      match (*(t1)) {
+        Lists::Node::Nil => { 0 } ,
+        Lists::Node::Cons(p, rest) => {
+          let FieldPair::Mk(g1, v1) = p;
+          match tags_conflict_one(g1, v1, t2) {
+            1 => { 1 } ,
+            _ => { tags_conflict(rest, t2) } ,
+          } } ,
+      }
+    }
+
+  fn ancs_tags_disj_one(cm: ColMap, ta: Lists::List<FieldPair>, bs: Lists::List<Field>) -> Field {
       match (*(bs)) {
-        Lists::Node::Nil => {  0 } ,
+        Lists::Node::Nil => { 0 } ,
         Lists::Node::Cons(b, rest) => {
-          let hit = 1 - (1 - pair_in_list(disj, a, b)) * (1 - pair_in_list(disj, b, a));
-          match hit {
-            1 => {  1 } ,
-            _ => {  anc_disj_one(a, rest, disj) } ,
+          let ColFacts::Mk(_zv, _vb, _ps, tb, _ls) = *(col_get(cm, b));
+          match tags_conflict(ta, tb) {
+            1 => { 1 } ,
+            _ => { ancs_tags_disj_one(cm, ta, rest) } ,
           } } ,
       }
     }
 
-  fn anc_disj_lists(as_: Lists::List<Field>, bs: Lists::List<Field>, disj: Lists::List<FieldPair>) -> Field {
+  fn ancs_tags_disj(cm: ColMap, as_: Lists::List<Field>, bs: Lists::List<Field>) -> Field {
       match (*(as_)) {
-        Lists::Node::Nil => {  0 } ,
+        Lists::Node::Nil => { 0 } ,
         Lists::Node::Cons(a, rest) => {
-          match anc_disj_one(a, bs, disj) {
-            1 => {  1 } ,
-            _ => {  anc_disj_lists(rest, bs, disj) } ,
+          let ColFacts::Mk(_zv, _vb, _ps, ta, _ls) = *(col_get(cm, a));
+          let hit = match (*(ta)) {
+            Lists::Node::Nil => { 0 } ,
+            _ => { ancs_tags_disj_one(cm, ta, bs) } ,
+          };
+          match hit {
+            1 => { 1 } ,
+            _ => { ancs_tags_disj(cm, rest, bs) } ,
           } } ,
       }
     }
 
-  inline fn vars_disjoint(facts: BoolFacts, u: Field, v: Field) -> Field {
+  fn vars_disj_direct(cm: ColMap, u: Field, v: Field) -> Field {
+      match Fields::is_zero(u - v) {
+        1 => { 0 } ,
+        _ => {
+          let au = collect_vbool_ancs(cm, u);
+          let av = collect_vbool_ancs(cm, v);
+          ancs_tags_disj(cm, au, av) } ,
+      }
+    }
+
+  fn all_disj_direct(cm: ColMap, v: Field, cols: Lists::List<Field>) -> Field {
+      match (*(cols)) {
+        Lists::Node::Nil => { 1 } ,
+        Lists::Node::Cons(c, rest) => {
+          match vars_disj_direct(cm, v, c) {
+            1 => { all_disj_direct(cm, v, rest) } ,
+            _ => { 0 } ,
+          } } ,
+      }
+    }
+
+  fn any_le_sum_disj(cm: ColMap, lss: Lists::List<ColList>, other: Field) -> Field {
+      match (*(lss)) {
+        Lists::Node::Nil => { 0 } ,
+        Lists::Node::Cons(cl, rest) => {
+          let ColList::Mk(cols) = cl;
+          match all_disj_direct(cm, other, cols) {
+            1 => { 1 } ,
+            _ => { any_le_sum_disj(cm, rest, other) } ,
+          } } ,
+      }
+    }
+
+  fn ancs_le_sum_disj(cm: ColMap, ancs: Lists::List<Field>, other: Field) -> Field {
+      match (*(ancs)) {
+        Lists::Node::Nil => { 0 } ,
+        Lists::Node::Cons(a, rest) => {
+          let ColFacts::Mk(_zv, _vb, _ps, _ts, ls) = *(col_get(cm, a));
+          match any_le_sum_disj(cm, ls, other) {
+            1 => { 1 } ,
+            _ => { ancs_le_sum_disj(cm, rest, other) } ,
+          } } ,
+      }
+    }
+
+  fn vars_disjoint(facts: BoolFacts, u: Field, v: Field) -> Field {
       match Fields::is_zero(u - v) {
         1 => {  0 } ,
         _ => {
-          let BoolFacts::Mk(_zv, vbool, zwo, disj, _za, _mb) = facts;
-          let au = collect_ancestors(zwo, vbool, u, (&(Lists::Node::Cons(u, (&(Lists::Node::Nil))))));
-          let av = collect_ancestors(zwo, vbool, v, (&(Lists::Node::Cons(v, (&(Lists::Node::Nil))))));
-          anc_disj_lists(au, av, disj) } ,
+          let BoolFacts::Mk(cm, _za, _mb, _cg, _mw) = facts;
+          let au = collect_vbool_ancs(cm, u);
+          let av = collect_vbool_ancs(cm, v);
+          match ancs_tags_disj(cm, au, av) {
+            1 => { 1 } ,
+            _ => {
+              match ancs_le_sum_disj(cm, au, v) {
+                1 => { 1 } ,
+                _ => { ancs_le_sum_disj(cm, av, u) } ,
+              } } ,
+          } } ,
       }
     }
 
@@ -1670,69 +2012,6 @@ module RomAdmissionV7 {
       }
     }
 
-  fn lift_le_sums_inner(u: Field, cols: Lists::List<Field>, vs: Lists::List<Field>,
-        facts: BoolFacts, disj: Lists::List<FieldPair>) -> Lists::List<FieldPair> {
-      match (*(vs)) {
-        Lists::Node::Nil => {  disj } ,
-        Lists::Node::Cons(v, rest) => {
-          let hit = (1 - Fields::is_zero(u - v)) * all_disj_with(facts, v, cols);
-          let d1 = match hit {
-            1 => {  add_pair_uniq(disj, u, v) } ,
-            _ => {  disj } ,
-          };
-          lift_le_sums_inner(u, cols, rest, facts, d1) } ,
-      }
-    }
-
-  fn lift_le_sums(le_sums: Lists::List<ExclEdge>, vbool: Lists::List<Field>,
-        facts: BoolFacts, disj: Lists::List<FieldPair>) -> Lists::List<FieldPair> {
-      match (*(le_sums)) {
-        Lists::Node::Nil => {  disj } ,
-        Lists::Node::Cons(ls, rest) => {
-          let ExclEdge::Mk(u, cols) = ls;
-          let ok = field_in_list(vbool, u) * all_in_list(cols, vbool)
-                 * field_le_128(Lists::length(cols));
-          let d1 = match ok {
-            1 => {  lift_le_sums_inner(u, cols, vbool, facts, disj) } ,
-            _ => {  disj } ,
-          };
-          lift_le_sums(rest, vbool, facts, d1) } ,
-      }
-    }
-
-  fn build_bool_facts(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>, nc: Field,
-        zeros: Lists::List<Field>, affs_rev: Lists::List<OptAff>) -> BoolFacts {
-      let nil_f = (&(Lists::Node::Nil));
-      let nil_p = (&(Lists::Node::Nil));
-      let (zv0, vb0, zw0, dj0, za0, ex0, tg0, mb0, me0, ls0, lins, triples) =
-        scan_zeros_facts(nodes, nc, affs_rev, zeros, nil_f, nil_f, nil_p, nil_p,
-          (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), (&(Lists::Node::Nil)),
-          (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), (&(Lists::Node::Nil)),
-          (&(Lists::Node::Nil)), (&(Lists::Node::Nil)));
-      let zw0b = lift_zaffs_zwo(za0, vb0, zw0);
-      let zw1 = zwo_close(zw0b, 4);
-      let (zv2, vb2, zw2, dj2, za2, ex2, tg2, mb2, me2, ls2) =
-        lift_triples(triples, zv0, vb0, zw1, dj0, za0, ex0, tg0, mb0, me0, ls0);
-      let zw2b = lift_zaffs_zwo(za2, vb2, zw2);
-      let (zw3, dj3) = lift_lins(lins, vb2, zw2b, dj2);
-      let (dj3b, um2) = lift_mbools_cliques(mb2, vb2, dj3, (&(Lists::Node::Nil)));
-      let zw4 = zwo_close(zw3, 2);
-      let dj4 = lift_excls(ex2, vb2, dj3b);
-      let dj5 = lift_m_excls(me2, um2, vb2, dj4);
-      let dj6 = lift_tags(tg2, vb2, dj5);
-      let facts_pre = BoolFacts::Mk(zv2, vb2, zw4, dj6, za2, mb2);
-      let dj7 = lift_le_sums(ls2, vb2, facts_pre, dj6);
-      BoolFacts::Mk(zv2, vb2, zw4, dj7, za2, mb2)
-    }
-
-  fn build_bool_facts_lite(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>, nc: Field,
-        zeros: Lists::List<Field>, affs_rev: Lists::List<OptAff>) -> BoolFacts {
-      let nil_f = (&(Lists::Node::Nil));
-      let nil_p = (&(Lists::Node::Nil));
-      let (zv, vb) = scan_vbool_lite(nodes, nc, affs_rev, zeros, nil_f, nil_f);
-      BoolFacts::Mk(zv, vb, nil_p, nil_p, (&(Lists::Node::Nil)), (&(Lists::Node::Nil)))
-    }
-
   fn all_pairs_disjoint(facts: BoolFacts, xs: Lists::List<Field>) -> Field {
       match (*(xs)) {
         Lists::Node::Nil => {  1 } ,
@@ -1744,14 +2023,61 @@ module RomAdmissionV7 {
       }
     }
 
-  fn aff_drop_zeros(ts: Lists::List<AffTerm>, zvars: Lists::List<Field>) -> Lists::List<AffTerm> {
+  -- `O(k)` clique-bucket upper bound: if every term `(col, coeff)` in `pos_terms` has an
+  -- ancestor tagged `(gid, val)` (with `gid ∈ clique_gids`, so `val < mw`), then at most
+  -- one `val` can be active per row, giving sound bound `c + max_val Σ_{val} coeff`.
+  fn find_tag_val(ts: Lists::List<FieldPair>, gid: Field) -> (Field, Field) {
+      match (*(ts)) {
+        Lists::Node::Nil => { (0, 0) } ,
+        Lists::Node::Cons(p, rest) => {
+          let FieldPair::Mk(g, v) = p;
+          match Fields::is_zero(g - gid) {
+            1 => { (1, v) } ,
+            _ => { find_tag_val(rest, gid) } ,
+          } } ,
+      }
+    }
+
+  fn find_anc_tag_val(cm: ColMap, ancs: Lists::List<Field>, gid: Field) -> (Field, Field) {
+      match (*(ancs)) {
+        Lists::Node::Nil => { (0, 0) } ,
+        Lists::Node::Cons(a, rest) => {
+          let ColFacts::Mk(_zv, _vb, _ps, ts, _ls) = *(col_get(cm, a));
+          let (ok, val) = find_tag_val(ts, gid);
+          match ok {
+            1 => { (1, val) } ,
+            _ => { find_anc_tag_val(cm, rest, gid) } ,
+          } } ,
+      }
+    }
+
+  fn gid_bucket_loop(cm: ColMap, pos_terms: Lists::List<AffTerm>, gid: Field,
+        bm: BucketMap, cur_max: Field) -> (Field, Field) {
+      match (*(pos_terms)) {
+        Lists::Node::Nil => { (1, cur_max) } ,
+        Lists::Node::Cons(t, rest) => {
+          let AffTerm::Mk(col, coeff) = t;
+          let (ok, val) = find_anc_tag_val(cm, collect_vbool_ancs(cm, col), gid);
+          match ok {
+            0 => { (0, 0) } ,
+            _ => {
+              let (bm1, nv) = bucket_map_add(bm, val, coeff);
+              match field_le_u24(nv) {
+                1 => { gid_bucket_loop(cm, rest, gid, bm1, field_max(cur_max, nv)) } ,
+                _ => { (0, 0) } ,
+              } } ,
+          } } ,
+      }
+    }
+
+  fn aff_drop_zeros(ts: Lists::List<AffTerm>, cm: ColMap) -> Lists::List<AffTerm> {
       match (*(ts)) {
         Lists::Node::Nil => {  (&(Lists::Node::Nil)) } ,
         Lists::Node::Cons(t, rest) => {
           let AffTerm::Mk(col, _v) = t;
-          match field_in_list(zvars, col) {
-            1 => {  aff_drop_zeros(rest, zvars) } ,
-            _ => {  (&(Lists::Node::Cons(t, aff_drop_zeros(rest, zvars)))) } ,
+          match cm_is_zvar(cm, col) {
+            1 => {  aff_drop_zeros(rest, cm) } ,
+            _ => {  (&(Lists::Node::Cons(t, aff_drop_zeros(rest, cm)))) } ,
           } } ,
       }
     }
@@ -1763,28 +2089,30 @@ module RomAdmissionV7 {
       }
     }
 
-  fn partition_aff_terms(ts: Lists::List<AffTerm>, vbool: Lists::List<Field>)
-        -> (Field, Lists::List<AffTerm>, Lists::List<Field>, Field) {
+  fn partition_aff_terms(ts: Lists::List<AffTerm>, cm: ColMap)
+        -> (Field, Lists::List<AffTerm>, Lists::List<Field>, Field, Field, Field) {
       match (*(ts)) {
-        Lists::Node::Nil => {  (1, (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), 1) } ,
+        Lists::Node::Nil => {  (1, (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), 1, 0, 1) } ,
         Lists::Node::Cons(t, rest) => {
           let AffTerm::Mk(col, coeff) = t;
-          match field_in_list(vbool, col) {
-            0 => {  (0, (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), 0) } ,
+          match cm_is_vbool(cm, col) {
+            0 => {  (0, (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), 0, 0, 0) } ,
             _ => {
-              let (ok_r, pos_r, neg_r, small_r) = partition_aff_terms(rest, vbool);
+              let (ok_r, pos_r, neg_r, small_r, sum_r, sum_ok_r) = partition_aff_terms(rest, cm);
               match ok_r {
-                0 => {  (0, (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), 0) } ,
+                0 => {  (0, (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), 0, 0, 0) } ,
                 _ => {
                   match (1 - Fields::is_zero(coeff)) * field_le_u24(coeff) {
                     1 => {
                       let sm = field_le_64(coeff) * small_r;
-                      (1, (&(Lists::Node::Cons(t, pos_r))), neg_r, sm) } ,
+                      let ns = sum_r + coeff;
+                      let ns_ok = sum_ok_r * field_le_u24(ns);
+                      (1, (&(Lists::Node::Cons(t, pos_r))), neg_r, sm, ns_ok * ns, ns_ok) } ,
                     _ => {
                       let (is_neg, d) = field_is_neg_le_64(coeff);
                       match is_neg {
-                        1 => {  (1, pos_r, push_copies(col, d, neg_r), small_r) } ,
-                        _ => {  (0, (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), 0) } ,
+                        1 => {  (1, pos_r, push_copies(col, d, neg_r), small_r, sum_r, sum_ok_r) } ,
+                        _ => {  (0, (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), 0, 0, 0) } ,
                       } } ,
                   } } ,
               } } ,
@@ -1845,29 +2173,29 @@ module RomAdmissionV7 {
       }
     }
 
-  fn place_neg_in_buckets(facts: BoolFacts, zwo: Lists::List<FieldPair>, buckets: Lists::List<Bucket>, n: Field)
+  fn place_neg_in_buckets(facts: BoolFacts, cm: ColMap, buckets: Lists::List<Bucket>, n: Field)
         -> (Field, Lists::List<Bucket>) {
       match (*(buckets)) {
         Lists::Node::Nil => {  (0, (&(Lists::Node::Nil))) } ,
         Lists::Node::Cons(bk, rest) => {
           let Bucket::Mk(p, placed) = bk;
-          let dom = 1 - (1 - Fields::is_zero(n - p)) * (1 - pair_in_list(zwo, p, n));
+          let dom = has_zwo_anc(cm, n, p);
           match dom * all_disj_with(facts, n, placed) {
             1 => {  (1, (&(Lists::Node::Cons(Bucket::Mk(p, (&(Lists::Node::Cons(n, placed)))), rest)))) } ,
             _ => {
-              let (ok, r2) = place_neg_in_buckets(facts, zwo, rest, n);
+              let (ok, r2) = place_neg_in_buckets(facts, cm, rest, n);
               (ok, (&(Lists::Node::Cons(bk, r2)))) } ,
           } } ,
       }
     }
 
-  fn match_all_negs(facts: BoolFacts, zwo: Lists::List<FieldPair>, buckets: Lists::List<Bucket>, negs: Lists::List<Field>) -> Field {
+  fn match_all_negs(facts: BoolFacts, cm: ColMap, buckets: Lists::List<Bucket>, negs: Lists::List<Field>) -> Field {
       match (*(negs)) {
         Lists::Node::Nil => {  1 } ,
         Lists::Node::Cons(n, rest) => {
-          let (ok, b2) = place_neg_in_buckets(facts, zwo, buckets, n);
+          let (ok, b2) = place_neg_in_buckets(facts, cm, buckets, n);
           match ok {
-            1 => {  match_all_negs(facts, zwo, b2, rest) } ,
+            1 => {  match_all_negs(facts, cm, b2, rest) } ,
             _ => {  0 } ,
           } } ,
       }
@@ -1885,68 +2213,110 @@ module RomAdmissionV7 {
       }
     }
 
+  -- Compute a sound upper bound `<= 2^24` on `c + pos_terms`.
+  -- When `need_tight == 0` and `c + pos_sum <= 2^24`, returns `c + pos_sum` in `O(k)`.
+  -- When `need_tight == 1` (e.g. `< 16` or `<= 1`), tries the `O(k)` `gid`-bucket pass first,
+  -- falling back to `build_cliques` only if needed.
+  fn compute_pos_ub(facts: BoolFacts, c: Field, pos_terms: Lists::List<AffTerm>,
+        pos_sum: Field, pos_sum_ok: Field, need_tight: Field, tight_cap: Field) -> (Field, Field) {
+      let naive = c + pos_sum;
+      let naive_ok = pos_sum_ok * field_le_u24(naive);
+      let use_naive = match need_tight {
+        0 => { naive_ok } ,
+        _ => { naive_ok * UInt32::less_than_fields(naive, tight_cap + 1) } ,
+      };
+      match use_naive {
+        1 => { (1, naive) } ,
+        _ => {
+          let BoolFacts::Mk(cm, _za, _mb, cgids, mw) = facts;
+          let (fast_ok, fast_ub) = match (*(cgids)) {
+            Lists::Node::Cons(g0, _grest) => {
+              let (ok_g, max_g) = gid_bucket_loop(cm, pos_terms, g0, bucket_map_empty(mw), 0);
+              let tot = c + max_g;
+              let ok_tot = ok_g * field_le_u24(tot);
+              let tight_enough = match need_tight {
+                0 => { ok_tot } ,
+                _ => { ok_tot * UInt32::less_than_fields(tot, tight_cap + 1) } ,
+              };
+              (tight_enough, tight_enough * tot) } ,
+            Lists::Node::Nil => { (0, 0) } ,
+          };
+          match fast_ok {
+            1 => { (1, fast_ub) } ,
+            _ => {
+              let cliques = build_cliques(facts, pos_terms, (&(Lists::Node::Nil)));
+              sum_cliques_ub(cliques, c) } ,
+          } } ,
+      }
+    }
+
   -- Core sound tight upper bound `M <= 2^24` without multi-var boolean peeling.
-  fn aff_nonneg_ub_core(facts: BoolFacts, c: Field, ts: Lists::List<AffTerm>) -> (Field, Field) {
-      let BoolFacts::Mk(zvars, vbool, zwo, _disj, zaffs, _mbools) = facts;
-      let ts1 = aff_drop_zeros(ts, zvars);
+  fn aff_nonneg_ub_core(facts: BoolFacts, c: Field, ts: Lists::List<AffTerm>,
+        need_tight: Field, tight_cap: Field) -> (Field, Field) {
+      let BoolFacts::Mk(cm, zaffs, mbools, _cg, _mw) = facts;
+      let ts1 = aff_drop_zeros(ts, cm);
       match (*(ts1)) {
         Lists::Node::Nil => {
           let ok = field_le_u24(c);
           (ok, ok * c) } ,
         _ => {
-          let (ok_p, pos_terms, neg_cols, pos_small) = partition_aff_terms(ts1, vbool);
-          match ok_p * field_le_u24(c) {
-            0 => {  (0, 0) } ,
+          -- Direct `mbool` fast path: if `c == 0` and `ts1 * (ts1 - 1) == 0`, then `ts1 ∈ {0, 1}`.
+          let is_direct_mb = match Fields::is_zero(c) {
+            1 => { aff_node_in_list(mbools, ts1) } ,
+            _ => { 0 } ,
+          };
+          match is_direct_mb {
+            1 => { (1, 1) } ,
             _ => {
-              let cliques = build_cliques(facts, pos_terms, (&(Lists::Node::Nil)));
-              let (ok_ub, ub) = sum_cliques_ub(cliques, c);
-              match ok_ub {
+              let (ok_p, pos_terms, neg_cols, pos_small, pos_sum, pos_sum_ok) = partition_aff_terms(ts1, cm);
+              match ok_p * field_le_u24(c) {
                 0 => {  (0, 0) } ,
                 _ => {
-                  match (*(neg_cols)) {
-                    Lists::Node::Nil => {  (1, ub) } ,
+                  let (ok_ub, ub) = compute_pos_ub(facts, c, pos_terms, pos_sum, pos_sum_ok, need_tight, tight_cap);
+                  match ok_ub {
+                    0 => {  (0, 0) } ,
                     _ => {
-                      -- Require small constant & positive coefficients for negative-term cancellation.
-                      match field_le_64(c) * pos_small {
-                        0 => {  (0, 0) } ,
+                      match (*(neg_cols)) {
+                        Lists::Node::Nil => {  (1, ub) } ,
                         _ => {
-                          -- Rule 1: constant covers negatives (`c >= 1` and `#negs <= c` or pairwise disjoint).
-                          let r1 = match Fields::is_zero(c) {
-                            1 => {  0 } ,
+                          match field_le_64(c) * pos_small {
+                            0 => {  (0, 0) } ,
                             _ => {
-                              let nlen = Lists::length(neg_cols);
-                              match UInt32::less_than_fields(nlen, c + 1) {
-                                1 => {  1 } ,
-                                _ => {  all_pairs_disjoint(facts, neg_cols) } ,
-                              } } ,
-                          };
-                          match r1 {
-                            1 => {  (1, ub) } ,
-                            _ => {
-                              -- Rule 2: single positive `s` (`c == 0`), `(1 - s) * aff == 0`, pairwise disjoint negs.
-                              let r2 = match Fields::is_zero(c) {
-                                1 => {
-                                  match (*(pos_terms)) {
-                                    Lists::Node::Cons(pt0, pr1) => {
-                                      match (*(pr1)) {
-                                        Lists::Node::Nil => {
-                                          let AffTerm::Mk(s_col, s_v) = pt0;
-                                          Fields::is_zero(s_v - 1)
-                                            * has_zwo_aff(zaffs, s_col, c, ts1)
-                                            * all_pairs_disjoint(facts, neg_cols) } ,
+                              let r1 = match Fields::is_zero(c) {
+                                1 => {  0 } ,
+                                _ => {
+                                  let nlen = Lists::length(neg_cols);
+                                  match UInt32::less_than_fields(nlen, c + 1) {
+                                    1 => {  1 } ,
+                                    _ => {  all_pairs_disjoint(facts, neg_cols) } ,
+                                  } } ,
+                              };
+                              match r1 {
+                                1 => {  (1, ub) } ,
+                                _ => {
+                                  let r2 = match Fields::is_zero(c) {
+                                    1 => {
+                                      match (*(pos_terms)) {
+                                        Lists::Node::Cons(pt0, pr1) => {
+                                          match (*(pr1)) {
+                                            Lists::Node::Nil => {
+                                              let AffTerm::Mk(s_col, s_v) = pt0;
+                                              Fields::is_zero(s_v - 1)
+                                                * has_zwo_aff(zaffs, s_col, c, ts1)
+                                                * all_pairs_disjoint(facts, neg_cols) } ,
+                                            _ => {  0 } ,
+                                          } } ,
                                         _ => {  0 } ,
                                       } } ,
                                     _ => {  0 } ,
+                                  };
+                                  match r2 {
+                                    1 => {  (1, 1) } ,
+                                    _ => {
+                                      let buckets = expand_pos_buckets(pos_terms);
+                                      let ok_m = match_all_negs(facts, cm, buckets, neg_cols);
+                                      (ok_m, ok_m * ub) } ,
                                   } } ,
-                                _ => {  0 } ,
-                              };
-                              match r2 {
-                                1 => {  (1, 1) } ,
-                                _ => {
-                                  -- Rule 3: greedy bucket dominance matching.
-                                  let buckets = expand_pos_buckets(pos_terms);
-                                  let ok_m = match_all_negs(facts, zwo, buckets, neg_cols);
-                                  (ok_m, ok_m * ub) } ,
                               } } ,
                           } } ,
                       } } ,
@@ -1957,52 +2327,51 @@ module RomAdmissionV7 {
     }
 
   -- Score peeling `mb ∈ {0, 1}` from `cur` (`cur - mb`) via sorted merge.
-  -- Returns `(ok, score)` where `score = neg_h * 65536 + unexp_h * 256 + exact_h` (`|mb| <= 128 => score < 2^24`).
-  fn score_mbool_peel(cur: Lists::List<AffTerm>, mb: Lists::List<AffTerm>, vbool: Lists::List<Field>,
+  fn score_mbool_peel(cur: Lists::List<AffTerm>, mb: Lists::List<AffTerm>, cm: ColMap,
         neg_h: Field, unexp_h: Field, exact_h: Field) -> (Field, Field) {
       match (*(mb)) {
         Lists::Node::Nil => {
           let ok = 1 - Fields::is_zero(unexp_h);
           (ok, ok * (neg_h * 65536 + unexp_h * 256 + exact_h)) } ,
         Lists::Node::Cons(tm, mbr) => {
-          let AffTerm::Mk(km, cm) = tm;
+          let AffTerm::Mk(km, cm_c) = tm;
           match (*(cur)) {
             Lists::Node::Nil => {
-              match Fields::is_zero(cm + 1) * field_in_list(vbool, km) {
-                1 => {  score_mbool_peel(cur, mbr, vbool, neg_h, unexp_h, exact_h) } ,
+              match Fields::is_zero(cm_c + 1) * cm_is_vbool(cm, km) {
+                1 => {  score_mbool_peel(cur, mbr, cm, neg_h, unexp_h, exact_h) } ,
                 _ => {  (0, 0) } ,
               } } ,
             Lists::Node::Cons(tc, curr) => {
               let AffTerm::Mk(kc, cc) = tc;
               match Fields::is_zero(kc - km) {
                 1 => {
-                  let is_vb = field_in_list(vbool, km);
+                  let is_vb = cm_is_vbool(cm, km);
                   let is_unexp = 1 - (1 - Fields::is_zero(cc)) * field_le_64(cc) * is_vb;
-                  match Fields::is_zero(cc - cm) {
+                  match Fields::is_zero(cc - cm_c) {
                     1 => {
                       let nh1 = neg_h + Fields::is_zero(cc + 1);
-                      score_mbool_peel(curr, mbr, vbool, nh1, unexp_h + is_unexp, exact_h + 1) } ,
+                      score_mbool_peel(curr, mbr, cm, nh1, unexp_h + is_unexp, exact_h + 1) } ,
                     _ => {
-                      let can_pos = match (1 - Fields::is_zero(cm)) * field_le_64(cm) * field_le_128(cc) {
-                        1 => {  UInt32::less_than_fields(cm, cc) } ,
+                      let can_pos = match (1 - Fields::is_zero(cm_c)) * field_le_64(cm_c) * field_le_128(cc) {
+                        1 => {  UInt32::less_than_fields(cm_c, cc) } ,
                         _ => {  0 } ,
                       };
                       match can_pos {
-                        1 => {  score_mbool_peel(curr, mbr, vbool, neg_h, unexp_h + is_unexp, exact_h) } ,
+                        1 => {  score_mbool_peel(curr, mbr, cm, neg_h, unexp_h + is_unexp, exact_h) } ,
                         _ => {
-                          let can_bump = Fields::is_zero(cm + 1) * field_le_64(cc + 1) * is_vb;
+                          let can_bump = Fields::is_zero(cm_c + 1) * field_le_64(cc + 1) * is_vb;
                           match can_bump {
-                            1 => {  score_mbool_peel(curr, mbr, vbool, neg_h, unexp_h, exact_h) } ,
+                            1 => {  score_mbool_peel(curr, mbr, cm, neg_h, unexp_h, exact_h) } ,
                             _ => {  (0, 0) } ,
                           } } ,
                       } } ,
                   } } ,
                 _ => {
                   match UInt32::less_than_fields(kc, km) {
-                    1 => {  score_mbool_peel(curr, mb, vbool, neg_h, unexp_h, exact_h) } ,
+                    1 => {  score_mbool_peel(curr, mb, cm, neg_h, unexp_h, exact_h) } ,
                     _ => {
-                      match Fields::is_zero(cm + 1) * field_in_list(vbool, km) {
-                        1 => {  score_mbool_peel(cur, mbr, vbool, neg_h, unexp_h, exact_h) } ,
+                      match Fields::is_zero(cm_c + 1) * cm_is_vbool(cm, km) {
+                        1 => {  score_mbool_peel(cur, mbr, cm, neg_h, unexp_h, exact_h) } ,
                         _ => {  (0, 0) } ,
                       } } ,
                   } } ,
@@ -2011,13 +2380,13 @@ module RomAdmissionV7 {
       }
     }
 
-  fn pick_best_mbool(cur: Lists::List<AffTerm>, mbools: Lists::List<AffNode>, vbool: Lists::List<Field>,
+  fn pick_best_mbool(cur: Lists::List<AffTerm>, mbools: Lists::List<AffNode>, cm: ColMap,
         best_ok: Field, best_score: Field, best_mb: Lists::List<AffTerm>) -> (Field, Lists::List<AffTerm>) {
       match (*(mbools)) {
         Lists::Node::Nil => {  (best_ok, best_mb) } ,
         Lists::Node::Cons(nd, rest) => {
           let AffNode::Mk(_c, mb) = nd;
-          let (ok, sc) = score_mbool_peel(cur, mb, vbool, 0, 0, 0);
+          let (ok, sc) = score_mbool_peel(cur, mb, cm, 0, 0, 0);
           let take = match ok {
             1 => {
               match best_ok {
@@ -2027,18 +2396,19 @@ module RomAdmissionV7 {
             _ => {  0 } ,
           };
           match take {
-            1 => {  pick_best_mbool(cur, rest, vbool, 1, sc, mb) } ,
-            _ => {  pick_best_mbool(cur, rest, vbool, best_ok, best_score, best_mb) } ,
+            1 => {  pick_best_mbool(cur, rest, cm, 1, sc, mb) } ,
+            _ => {  pick_best_mbool(cur, rest, cm, best_ok, best_score, best_mb) } ,
           } } ,
       }
     }
 
   fn peel_mbools_loop(facts: BoolFacts, c: Field, cur: Lists::List<AffTerm>,
-        mbools: Lists::List<AffNode>, vbool: Lists::List<Field>, peeled: Field, fuel: Field) -> (Field, Field) {
+        mbools: Lists::List<AffNode>, cm: ColMap, peeled: Field, fuel: Field,
+        need_tight: Field, tight_cap: Field) -> (Field, Field) {
       match fuel {
         0 => {  (0, 0) } ,
         _ => {
-          let (found, best_mb) = pick_best_mbool(cur, mbools, vbool, 0, 0, (&(Lists::Node::Nil)));
+          let (found, best_mb) = pick_best_mbool(cur, mbools, cm, 0, 0, (&(Lists::Node::Nil)));
           match found {
             0 => {  (0, 0) } ,
             _ => {
@@ -2047,45 +2417,44 @@ module RomAdmissionV7 {
                 0 => {  (0, 0) } ,
                 _ => {
                   let p1 = peeled + 1;
-                  let (ok_r, ub_r) = aff_nonneg_ub_core(facts, c, cur1);
+                  let (ok_r, ub_r) = aff_nonneg_ub_core(facts, c, cur1, need_tight, tight_cap);
                   match ok_r {
                     1 => {
                       let tot = p1 + ub_r;
                       let ok_ub = field_le_u24(tot);
                       (ok_ub, ok_ub * tot) } ,
-                    _ => {  peel_mbools_loop(facts, c, cur1, mbools, vbool, p1, fuel - 1) } ,
+                    _ => {  peel_mbools_loop(facts, c, cur1, mbools, cm, p1, fuel - 1, need_tight, tight_cap) } ,
                   } } ,
               } } ,
           } } ,
       }
     }
 
-  -- Sound tight upper bound `M <= 2^24` iff affine expression `(c, ts)` is proven in `[0, M]`.
-  fn aff_nonneg_ub(facts: BoolFacts, c: Field, ts: Lists::List<AffTerm>) -> (Field, Field) {
-      let (ok0, ub0) = aff_nonneg_ub_core(facts, c, ts);
+  fn aff_nonneg_ub(facts: BoolFacts, c: Field, ts: Lists::List<AffTerm>,
+        need_tight: Field, tight_cap: Field) -> (Field, Field) {
+      let (ok0, ub0) = aff_nonneg_ub_core(facts, c, ts, need_tight, tight_cap);
       match ok0 {
         1 => {  (1, ub0) } ,
         _ => {
-          let BoolFacts::Mk(zvars, vbool, _zwo, _disj, _zaffs, mbools) = facts;
+          let BoolFacts::Mk(cm, _za, mbools, _cg, _mw) = facts;
           match (*(mbools)) {
             Lists::Node::Nil => {  (0, 0) } ,
             _ => {
               match field_le_64(c) {
                 1 => {
-                  let ts1 = aff_drop_zeros(ts, zvars);
-                  peel_mbools_loop(facts, c, ts1, mbools, vbool, 0, 16) } ,
+                  let ts1 = aff_drop_zeros(ts, cm);
+                  peel_mbools_loop(facts, c, ts1, mbools, cm, 0, 16, need_tight, tight_cap) } ,
                 _ => {  (0, 0) } ,
               } } ,
           } } ,
       }
     }
 
-  -- Sound bounded-fuel non-negative DAG evaluator returning `(1, ub)` with `ub <= 2^24`
-  -- iff `nodes[id]` is mathematically proven to evaluate in `[0, ub]` on every valid row.
-  fn node_nonneg_ub(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>, nc: Field,
-        affs_rev: Lists::List<OptAff>, facts: BoolFacts, id: Field, fuel: Field) -> (Field, Field) {
-      let aff_res = match prior_aff(affs_rev, nc, id) {
-        OptAff::Some(c, ts) => {  aff_nonneg_ub(facts, c, ts) } ,
+  fn node_nonneg_ub(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>,
+        affs: &VkDigestV7::AppendTree8<&OptAff>, facts: BoolFacts, id: Field, fuel: Field,
+        need_tight: Field, tight_cap: Field) -> (Field, Field) {
+      let aff_res = match prior_aff(affs, id) {
+        OptAff::Some(c, ts) => {  aff_nonneg_ub(facts, c, ts, need_tight, tight_cap) } ,
         _ => {  (0, 0) } ,
       };
       let (ok_a, ub_a) = aff_res;
@@ -2097,19 +2466,19 @@ module RomAdmissionV7 {
             _ => {
               match Lists::lookup(nodes, id) {
                 SystemDeserializeV7::SysNodeV7::Add(x, y) => {
-                  let (ok1, u1) = node_nonneg_ub(nodes, nc, affs_rev, facts, x, fuel - 1);
+                  let (ok1, u1) = node_nonneg_ub(nodes, affs, facts, x, fuel - 1, need_tight, tight_cap);
                   match ok1 {
                     1 => {
-                      let (ok2, u2) = node_nonneg_ub(nodes, nc, affs_rev, facts, y, fuel - 1);
+                      let (ok2, u2) = node_nonneg_ub(nodes, affs, facts, y, fuel - 1, need_tight, tight_cap);
                       let ok = ok2 * field_le_u24(u1 + u2);
                       (ok, ok * (u1 + u2)) } ,
                     _ => {  (0, 0) } ,
                   } } ,
                 SystemDeserializeV7::SysNodeV7::Mul(x, y) => {
-                  let (ok1, u1) = node_nonneg_ub(nodes, nc, affs_rev, facts, x, fuel - 1);
+                  let (ok1, u1) = node_nonneg_ub(nodes, affs, facts, x, fuel - 1, need_tight, tight_cap);
                   match ok1 {
                     1 => {
-                      let (ok2, u2) = node_nonneg_ub(nodes, nc, affs_rev, facts, y, fuel - 1);
+                      let (ok2, u2) = node_nonneg_ub(nodes, affs, facts, y, fuel - 1, need_tight, tight_cap);
                       let ok = ok2 * field_le_u24(u1 * u2);
                       (ok, ok * (u1 * u2)) } ,
                     _ => {  (0, 0) } ,
@@ -2120,9 +2489,8 @@ module RomAdmissionV7 {
       }
     }
 
-  inline fn empty_bool_facts() -> BoolFacts {
-      BoolFacts::Mk((&(Lists::Node::Nil)), (&(Lists::Node::Nil)), (&(Lists::Node::Nil)),
-        (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), (&(Lists::Node::Nil)))
+  inline fn empty_bool_facts(mw: Field) -> BoolFacts {
+      BoolFacts::Mk(col_map_empty(mw), (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), mw)
     }
 
   fn node_is_main_cur(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>, id: Field) -> Field {
@@ -2151,195 +2519,272 @@ module RomAdmissionV7 {
       }
     }
 
-  fn circuit_lane_pulls_loop(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>, nc: Field,
-        zeros: Lists::List<Field>, affs_rev: Lists::List<OptAff>,
-        lks: Lists::List<SystemDeserializeV7::SysLookupV7>,
-        has_f: Field, facts: BoolFacts, pulls: Field, send_sum: Field) -> (Field, Field) {
+  -- Bottom-up O(n) pass over `AppendTree8<Field>` marking nodes referencing any `Main` column (`src == 1`).
+  fn build_refs_main(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>,
+        acc: &VkDigestV7::AppendTree8<Field>) -> &VkDigestV7::AppendTree8<Field> {
+      match (*(nodes)) {
+        Lists::Node::Nil => {  acc } ,
+        Lists::Node::Cons(nd, rest) => {
+          let r = match nd {
+            SystemDeserializeV7::SysNodeV7::Var(src, _off, _idx) => {  Fields::is_zero(src - 1) } ,
+            SystemDeserializeV7::SysNodeV7::Add(a, b) => {
+              1 - (1 - VkDigestV7::tree8_get(acc, a)) * (1 - VkDigestV7::tree8_get(acc, b)) } ,
+            SystemDeserializeV7::SysNodeV7::Sub(a, b) => {
+              1 - (1 - VkDigestV7::tree8_get(acc, a)) * (1 - VkDigestV7::tree8_get(acc, b)) } ,
+            SystemDeserializeV7::SysNodeV7::Mul(a, b) => {
+              1 - (1 - VkDigestV7::tree8_get(acc, a)) * (1 - VkDigestV7::tree8_get(acc, b)) } ,
+            SystemDeserializeV7::SysNodeV7::Neg(a) => {  VkDigestV7::tree8_get(acc, a) } ,
+            _ => {  0 } ,
+          };
+          build_refs_main(rest, VkDigestV7::tree8_push(acc, r, 0)) } ,
+      }
+    }
+
+  fn args_ref_main(refs: &VkDigestV7::AppendTree8<Field>, args: Lists::List<Field>) -> Field {
+      match (*(args)) {
+        Lists::Node::Nil => {  0 } ,
+        Lists::Node::Cons(a, rest) => {
+          match VkDigestV7::tree8_get(refs, a) {
+            1 => {  1 } ,
+            _ => {  args_ref_main(refs, rest) } ,
+          } } ,
+      }
+    }
+
+  fn lookups_ref_main_arg(refs: &VkDigestV7::AppendTree8<Field>,
+        lks: Lists::List<SystemDeserializeV7::SysLookupV7>) -> Field {
       match (*(lks)) {
-        Lists::Node::Nil => {  (pulls, send_sum) } ,
+        Lists::Node::Nil => {  0 } ,
+        Lists::Node::Cons(lk, rest) => {
+          let SystemDeserializeV7::SysLookupV7::Mk(_mid, args) = lk;
+          match args_ref_main(refs, args) {
+            1 => {  1 } ,
+            _ => {  lookups_ref_main_arg(refs, rest) } ,
+          } } ,
+      }
+    }
+
+  -- Prove `node[id] ∈ [0, ub]` with cached `(has_lite, fl, has_full, ff)`.
+  -- When `need_tight == 1`, requires `ub <= tight_cap` to accept the lite fast path before escalating to full.
+  fn prove_node_ub_cached(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>,
+        zeros: Lists::List<Field>, affs: &VkDigestV7::AppendTree8<&OptAff>, mw: Field,
+        id: Field, need_tight: Field, tight_cap: Field,
+        has_l: Field, fl: BoolFacts, has_f: Field, ff: BoolFacts)
+        -> (Field, Field, Field, BoolFacts, Field, BoolFacts) {
+      match has_f {
+        1 => {
+          let (ok, ub) = node_nonneg_ub(nodes, affs, ff, id, 32, need_tight, tight_cap);
+          (ok, ub, has_l, fl, 1, ff) } ,
+        _ => {
+          let fl1 = match has_l {
+            1 => { fl } ,
+            _ => { build_bool_facts_lite(nodes, zeros, affs, mw) } ,
+          };
+          let (ok_l, ub_l) = node_nonneg_ub(nodes, affs, fl1, id, 32, need_tight, tight_cap);
+          let accept_l = match need_tight {
+            0 => { ok_l } ,
+            _ => { ok_l * UInt32::less_than_fields(ub_l, tight_cap + 1) } ,
+          };
+          match accept_l {
+            1 => { (1, ub_l, 1, fl1, 0, ff) } ,
+            _ => {
+              let ff1 = build_bool_facts(nodes, zeros, affs, mw);
+              let (ok_f, ub_f) = node_nonneg_ub(nodes, affs, ff1, id, 32, need_tight, tight_cap);
+              (ok_f, ub_f, 1, fl1, 1, ff1) } ,
+          } } ,
+      }
+    }
+
+  -- Single fused lookup pass for a non-canonical circuit: computes `(pulls, send_sum)`,
+  -- checks explicit forbidden `MEMSEG = 16`, checks dynamic `args[0] < 16` (and `<= 1`
+  -- on multi-shard), detects unsegmented `ROM = 2` width, and enforces multi-shard
+  -- `rom_send_sum <= 2^24`, building `BoolFacts` (lite/full) AT MOST ONCE per circuit.
+  fn analyze_noncanon_lks(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>,
+        zeros: Lists::List<Field>, affs: &VkDigestV7::AppendTree8<&OptAff>, mw: Field,
+        lks: Lists::List<SystemDeserializeV7::SysLookupV7>, multi_shard: Field,
+        has_l: Field, fl: BoolFacts, has_f: Field, ff: BoolFacts,
+        pulls: Field, send_sum: Field, rom_send_sum: Field,
+        dyn_memseg_bad: Field, unseg_rom_ok: Field, unseg_has_w: Field, unseg_w: Field)
+        -> (Field, Field, Field, Field, Field) {
+      match (*(lks)) {
+        Lists::Node::Nil => {
+          (pulls, send_sum, dyn_memseg_bad, unseg_rom_ok * unseg_has_w, unseg_rom_ok * unseg_has_w * unseg_w) } ,
         Lists::Node::Cons(lk, rest) => {
           let SystemDeserializeV7::SysLookupV7::Mk(mid, args) = lk;
-          let (is_mc, mc) = aff_as_const(prior_aff(affs_rev, nc, mid));
+          let (is_mc, mc) = aff_as_const(prior_aff(affs, mid));
           match is_mc * Fields::is_zero(mc) {
-            1 => {  circuit_lane_pulls_loop(nodes, nc, zeros, affs_rev, rest, has_f, facts, pulls, send_sum) } ,
+            1 => {
+              -- `mConst == 0`: skip row weight, forbidden-memseg, and multi-shard ROM checks;
+              -- an unsegmented ROM circuit cannot have zero-mult lookups (`circuit_unseg_rom_loop`).
+              analyze_noncanon_lks(nodes, zeros, affs, mw, rest, multi_shard,
+                has_l, fl, has_f, ff, pulls, send_sum, rom_send_sum, dyn_memseg_bad, 0, 0, 0) } ,
             _ => {
-              let skip_ch = match (*(args)) {
-                Lists::Node::Cons(a0, _r) => {
-                  let (is_c0, c0) = aff_as_const(prior_aff(affs_rev, nc, a0));
-                  is_c0 * (1 - Fields::is_zero(c0 - 1)) * (1 - Fields::is_zero(c0 - 2)) } ,
-                _ => {  0 } ,
+              -- Non-zero multiplicity MUST have non-empty `args` (explicit forbidden `MEMSEG` ban).
+              let Lists::Node::Cons(a0, r1) = (*(args));
+              let (is_c0, c0) = aff_as_const(prior_aff(affs, a0));
+              assert_eq!(is_c0 * Fields::is_zero(c0 - 16), 0,
+                "vk: forbidden non-canonical MEMSEG = 16 lookup");
+
+              -- Dynamic `args[0]` check: prove `a0 < 16` (and check `a0 <= 1` for multi-shard receive skip).
+              let (ch_ok16, ch_is_bool, has_l1, fl1, has_f1, ff1) = match is_c0 {
+                1 => { (1, 0, has_l, fl, has_f, ff) } ,
+                _ => {
+                  -- On multi-shard with receive pull (`-Main(cur)`), try tight_cap = 1 first so `ch ∈ {0,1}` is proven!
+                  let ch_cap = match multi_shard * node_is_neg_main_cur(nodes, mid) {
+                    1 => { 1 } ,
+                    _ => { 15 } ,
+                  };
+                  let (ok_ch, ub_ch, hl1, fl_n, hf1, ff_n) = prove_node_ub_cached(
+                    nodes, zeros, affs, mw, a0, 1, ch_cap, has_l, fl, has_f, ff);
+                  let lt16 = ok_ch * field_lt_16(ub_ch);
+                  let is_b = ok_ch * (Fields::is_zero(ub_ch) + Fields::is_zero(ub_ch - 1));
+                  (lt16, is_b, hl1, fl_n, hf1, ff_n) } ,
               };
-              match skip_ch {
-                1 => {  circuit_lane_pulls_loop(nodes, nc, zeros, affs_rev, rest, has_f, facts, pulls, send_sum) } ,
+              let dyn_bad1 = 1 - (1 - dyn_memseg_bad) * ch_ok16;
+              assert_eq!(multi_shard * dyn_bad1, 0,
+                "batch: multi-shard batch not allowed for unsegmented ROM / dynamic MEMSEG circuit");
+
+              -- Row weight & non-negativity of `mid` (only needed when `a0` is dynamic, `CALL=1`, or `ROM=2`).
+              let relevant_ch = (1 - is_c0) + is_c0 * (Fields::is_zero(c0 - 1) + Fields::is_zero(c0 - 2));
+              let (m_ok_nn, m_ub, pulls1, send_sum1, has_l2, fl2, has_f2, ff2) = match relevant_ch {
+                0 => { (0, 0, pulls, send_sum, has_l1, fl1, has_f1, ff1) } ,
                 _ => {
                   match is_mc * Fields::is_zero(mc - 1) {
-                    1 => {  circuit_lane_pulls_loop(nodes, nc, zeros, affs_rev, rest, has_f, facts, pulls, send_sum + 1) } ,
+                    1 => { (1, 1, pulls, send_sum + 1, has_l1, fl1, has_f1, ff1) } ,
                     _ => {
                       match node_is_neg_main_cur(nodes, mid) {
-                        1 => {  circuit_lane_pulls_loop(nodes, nc, zeros, affs_rev, rest, has_f, facts, pulls + 1, send_sum) } ,
+                        1 => { (0, 0, pulls + 1, send_sum, has_l1, fl1, has_f1, ff1) } ,
                         _ => {
-                          let (lite_ok, lite_ub) = match has_f {
-                            1 => {  (0, 0) } ,
-                            _ => {
-                              let fl = build_bool_facts_lite(nodes, nc, zeros, affs_rev);
-                              let (ok_l, ub_l) = node_nonneg_ub(nodes, nc, affs_rev, fl, mid, 32);
-                              (ok_l * field_le_u24(send_sum + ub_l), ub_l) } ,
+                          let (ok_m, ub_m, hl2, fl_m, hf2, ff_m) = prove_node_ub_cached(
+                            nodes, zeros, affs, mw, mid, 0, 16777216, has_l1, fl1, has_f1, ff1);
+                          -- If naive sum would push `send_sum` over 2^24, retry tight!
+                          let (ok_m2, ub_m2, hl3, fl_m2, hf3, ff_m2) = match ok_m * (1 - field_le_u24(send_sum + ub_m)) {
+                            1 => {
+                              prove_node_ub_cached(nodes, zeros, affs, mw, mid, 1, 16777216, hl2, fl_m, hf2, ff_m) } ,
+                            _ => { (ok_m, ub_m, hl2, fl_m, hf2, ff_m) } ,
                           };
-                          match lite_ok {
-                            1 => {  circuit_lane_pulls_loop(nodes, nc, zeros, affs_rev, rest, 0, facts, pulls, send_sum + lite_ub) } ,
-                            _ => {
-                              let f2 = match has_f {
-                                1 => {  facts } ,
-                                _ => {  build_bool_facts(nodes, nc, zeros, affs_rev) } ,
-                              };
-                              let (ok_nn, ub) = node_nonneg_ub(nodes, nc, affs_rev, f2, mid, 32);
-                              match ok_nn {
-                                1 => {  circuit_lane_pulls_loop(nodes, nc, zeros, affs_rev, rest, 1, f2, pulls, send_sum + ub) } ,
-                                _ => {  circuit_lane_pulls_loop(nodes, nc, zeros, affs_rev, rest, 1, f2, pulls + 1, send_sum) } ,
-                              } } ,
+                          match ok_m2 {
+                            1 => { (1, ub_m2, pulls, send_sum + ub_m2, hl3, fl_m2, hf3, ff_m2) } ,
+                            _ => { (0, 0, pulls + 1, send_sum, hl3, fl_m2, hf3, ff_m2) } ,
                           } } ,
                       } } ,
                   } } ,
-              } } ,
-          } } ,
-      }
-    }
+              };
 
-  -- Unsegmented `ROM = 2` circuit width detection (`AdmissionSpec.circuitRomWidth?`).
-  fn circuit_unseg_rom_loop(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>, nc: Field,
-        zeros: Lists::List<Field>, affs_rev: Lists::List<OptAff>,
-        lks: Lists::List<SystemDeserializeV7::SysLookupV7>,
-        has_w: Field, cur_w: Field, has_f: Field, facts: BoolFacts) -> (Field, Field) {
-      match (*(lks)) {
-        Lists::Node::Nil => {  (has_w, has_w * cur_w) } ,
-        Lists::Node::Cons(lk, rest) => {
-          let SystemDeserializeV7::SysLookupV7::Mk(mid, args) = lk;
-          let (hdr_ok, w) = match (*(args)) {
-            Lists::Node::Cons(a0, r1) => {
-              match (*(r1)) {
-                Lists::Node::Cons(a1, r2) => {
-                  match (*(r2)) {
-                    Lists::Node::Cons(_a2, r3) => {
-                      let (ok0, c0) = aff_as_const(prior_aff(affs_rev, nc, a0));
-                      let (ok1, wv) = aff_as_const(prior_aff(affs_rev, nc, a1));
-                      let len = 3 + Lists::length(r3);
-                      let ok = ok0 * ok1 * Fields::is_zero(c0 - 2) * Fields::is_zero(wv + 3 - len);
-                      (ok, ok * wv) } ,
-                    _ => {  (0, 0) } ,
-                  } } ,
-                _ => {  (0, 0) } ,
-              } } ,
-            _ => {  (0, 0) } ,
-          };
-          let w_match = hdr_ok * (1 - has_w * (1 - Fields::is_zero(w - cur_w)));
-          match w_match {
-            0 => {  (0, 0) } ,
-            _ => {
-              let (is_mc, mc) = aff_as_const(prior_aff(affs_rev, nc, mid));
-              match is_mc * (Fields::is_zero(mc) + Fields::is_zero(mc - 1)) {
-                1 => {  (0, 0) } ,
+              -- Unsegmented `ROM = 2` circuit width tracking (matches `circuit_unseg_rom_loop`).
+              let (u_ok1, u_hw1, u_w1) = match unseg_rom_ok * is_c0 * Fields::is_zero(c0 - 2) * (1 - m_ok_nn) {
+                0 => { (0, 0, 0) } ,
                 _ => {
-                  match node_is_neg_main_cur(nodes, mid) {
-                    1 => {  circuit_unseg_rom_loop(nodes, nc, zeros, affs_rev, rest, 1, w, has_f, facts) } ,
+                  match (*(r1)) {
+                    Lists::Node::Cons(a1, r2) => {
+                      match (*(r2)) {
+                        Lists::Node::Cons(_a2, r3) => {
+                          let (ok1, wv) = aff_as_const(prior_aff(affs, a1));
+                          let len = 3 + Lists::length(r3);
+                          let hdr_ok = ok1 * Fields::is_zero(wv + 3 - len);
+                          let w_match = hdr_ok * (1 - unseg_has_w * (1 - Fields::is_zero(wv - unseg_w)));
+                          (w_match, w_match, w_match * wv) } ,
+                        _ => { (0, 0, 0) } ,
+                      } } ,
+                    _ => { (0, 0, 0) } ,
+                  } } ,
+              };
+
+              -- Multi-shard unsegmented ROM check (matches `circuit_unseg_rom_lks_loop`).
+              let rom_send1 = match multi_shard {
+                0 => { rom_send_sum } ,
+                _ => {
+                  let skip_rom = is_c0 * (1 - Fields::is_zero(c0 - 2)) + (1 - is_c0) * ch_is_bool;
+                  match skip_rom {
+                    1 => { rom_send_sum } ,
                     _ => {
-                      let lite_ok = match has_f {
-                        1 => {  0 } ,
+                      -- If `mid` was `-Main(cur)` we didn't check `zvars` yet; check via `prove_node_ub_cached` if needed!
+                      let (ok_r, ub_r) = match m_ok_nn {
+                        1 => { (1, m_ub) } ,
                         _ => {
-                          let fl = build_bool_facts_lite(nodes, nc, zeros, affs_rev);
-                          let (ok_l, _ub_l) = node_nonneg_ub(nodes, nc, affs_rev, fl, mid, 32);
-                          ok_l } ,
+                          let (ok_z, ub_z, _hl, _fl, _hf, _ff) = prove_node_ub_cached(
+                            nodes, zeros, affs, mw, mid, 0, 16777216, has_l2, fl2, has_f2, ff2);
+                          (ok_z, ub_z) } ,
                       };
-                      match lite_ok {
-                        1 => {  (0, 0) } ,
-                        _ => {
-                          let f2 = match has_f {
-                            1 => {  facts } ,
-                            _ => {  build_bool_facts(nodes, nc, zeros, affs_rev) } ,
-                          };
-                          let (ok_nn, _ub) = node_nonneg_ub(nodes, nc, affs_rev, f2, mid, 32);
-                          match ok_nn {
-                            1 => {  (0, 0) } ,
-                            _ => {  circuit_unseg_rom_loop(nodes, nc, zeros, affs_rev, rest, 1, w, 1, f2) } ,
-                          } } ,
-                      } } ,
+                      let rs1 = rom_send_sum + ub_r;
+                      assert_eq!(ok_r * field_le_u24(rs1), 1,
+                        "batch: multi-shard batch not allowed for unsegmented ROM circuit");
+                      rs1 } ,
                   } } ,
-              } } ,
+              };
+
+              analyze_noncanon_lks(nodes, zeros, affs, mw, rest, multi_shard,
+                has_l2, fl2, has_f2, ff2, pulls1, send_sum1, rom_send1, dyn_bad1, u_ok1, u_hw1, u_w1) } ,
           } } ,
       }
     }
 
-  fn circuit_row_weights(circuits: Lists::List<SystemDeserializeV7::SysCircuitV7>) -> Lists::List<Field> {
+  -- Single-pass system circuit admission: computes `(weights, rom_widths, has_canon, has_dyn_memseg)`.
+  fn analyze_circuits(circuits: Lists::List<SystemDeserializeV7::SysCircuitV7>, multi_shard: Field)
+        -> (Lists::List<Field>, Lists::List<Field>, Field, Field) {
       match (*(circuits)) {
-        Lists::Node::Nil => {  (&(Lists::Node::Nil)) } ,
+        Lists::Node::Nil => {  ((&(Lists::Node::Nil)), (&(Lists::Node::Nil)), 0, 0) } ,
         Lists::Node::Cons(circ, rest) => {
-          let SystemDeserializeV7::SysCircuitV7::Mk(nodes, nc, zeros, _md, lks, _k, mw, _pw, ph, _s2w) = circ;
-          let wt = match (*(lks)) {
-            Lists::Node::Nil => {  1 } ,
+          let SystemDeserializeV7::SysCircuitV7::Mk(nodes, _nc, zeros, _md, lks, _k, mw, _pw, ph, _s2w) = circ;
+          -- Enforce `lks.len < 2^24` (`lookups_ok`).
+          let lb = Goldilocks::gl_to_bytes(Lists::length(lks));
+          assert_eq!(UInt8::to_field(lb[3]) + UInt8::to_field(lb[4]) + UInt8::to_field(lb[5]) +
+            UInt8::to_field(lb[6]) + UInt8::to_field(lb[7]), 0);
+
+          let (wt, is_canon, canon_w, dyn_bad) = match (*(lks)) {
+            Lists::Node::Nil => { (1, 0, 0, 0) } ,
             _ => {
-              let affs_rev = build_affs(nodes, (&(Lists::Node::Nil)), 0);
-              let (found, w) = circuit_memseg_width(circ, affs_rev);
-              match found {
+              let none_ref = &(OptAff::None);
+              let affs = build_affs(nodes, VkDigestV7::tree8_empty(none_ref), none_ref);
+              let (found_c, w_c) = circuit_memseg_width(circ, affs);
+              match found_c {
                 1 => {
-                  let k = rom_lanes_of(w);
+                  let k = rom_lanes_of(w_c);
                   let lcount = Lists::length(lks);
-                  match Fields::is_zero(lcount - (k + 2)) * Fields::is_zero(mw - (1 + k * (w + 2))) {
-                    1 => {  k } ,
-                    _ => {  1 } ,
-                  } } ,
+                  let wt_c = match Fields::is_zero(lcount - (k + 2)) * Fields::is_zero(mw - (1 + k * (w_c + 2))) {
+                    1 => { k } ,
+                    _ => { 1 } ,
+                  };
+                  (wt_c, 1, w_c, 0) } ,
                 _ => {
-                  -- No `ph != 0` bypass (F40 Part C); conservative pull + overflow weight (`AdmissionSpec.circuitRowWeight`).
-                  let (pulls, send_sum) = circuit_lane_pulls_loop(
-                    nodes, nc, zeros, affs_rev, lks, 0, empty_bool_facts(), 0, 0);
+                  let _prep_ok = match multi_shard * (1 - Fields::is_zero(ph)) {
+                    1 => {
+                      let refs = build_refs_main(nodes, VkDigestV7::tree8_empty(0));
+                      assert_eq!(lookups_ref_main_arg(refs, lks), 0,
+                        "batch: multi-shard batch not allowed for witness-valued preprocessed circuit");
+                      1 } ,
+                    _ => { 1 } ,
+                  };
+                  let ef = empty_bool_facts(mw);
+                  let (pulls, send_sum, d_bad, found_urom, w_urom) = analyze_noncanon_lks(
+                    nodes, zeros, affs, mw, lks, multi_shard,
+                    0, ef, 0, ef, 0, 0, 0, 0, Fields::is_zero(ph), 0, 0);
                   let raw = pulls + overflow_weight_of(send_sum);
                   let w_fn = call_pull_weight(raw);
                   assert_eq!(Fields::is_zero(w_fn), 0, "vk: circuit exceeds max vectorization lanes (16)");
-                  match ph {
-                    0 => {
-                      let (found_rom, w_rom) = circuit_unseg_rom_loop(
-                        nodes, nc, zeros, affs_rev, lks, 0, 0, 0, empty_bool_facts());
-                      match found_rom {
-                        1 => {
-                          let k = rom_lanes_of(w_rom);
-                          match Fields::is_zero(Lists::length(lks) - k) * Fields::is_zero(mw - (1 + k * (w_rom + 2))) {
-                            1 => {  field_max(k, w_fn) } ,
-                            _ => {  w_fn } ,
-                          } } ,
-                        _ => {  w_fn } ,
+                  let wt_nc = match found_urom {
+                    1 => {
+                      let k = rom_lanes_of(w_urom);
+                      match Fields::is_zero(Lists::length(lks) - k) * Fields::is_zero(mw - (1 + k * (w_urom + 2))) {
+                        1 => { field_max(k, w_fn) } ,
+                        _ => { w_fn } ,
                       } } ,
-                    _ => {  w_fn } ,
-                  } } ,
+                    _ => { w_fn } ,
+                  };
+                  (wt_nc, 0, 0, d_bad) } ,
               } } ,
           };
-          (&(Lists::Node::Cons(wt, circuit_row_weights(rest)))) } ,
+          let (w_tail, rw_tail, hc_tail, db_tail) = analyze_circuits(rest, multi_shard);
+          let rw_out = match is_canon {
+            1 => { add_field_uniq(rw_tail, canon_w) } ,
+            _ => { rw_tail } ,
+          };
+          ((&(Lists::Node::Cons(wt, w_tail))), rw_out,
+           1 - (1 - is_canon) * (1 - hc_tail),
+           1 - (1 - dyn_bad) * (1 - db_tail)) } ,
       }
     }
 
-  fn system_rom_widths(circuits: Lists::List<SystemDeserializeV7::SysCircuitV7>) -> Lists::List<Field> {
-      match (*(circuits)) {
-        Lists::Node::Nil => {  (&(Lists::Node::Nil)) } ,
-        Lists::Node::Cons(circ, rest) => {
-          let SystemDeserializeV7::SysCircuitV7::Mk(nodes, _nc, _zeros, _md, lks, _k, _mw, _pw, _ph, _s2w) = circ;
-          let (found, w) = match (*(lks)) {
-            Lists::Node::Nil => {  (0, 0) } ,
-            _ => {
-              let affs_rev = build_affs(nodes, (&(Lists::Node::Nil)), 0);
-              circuit_memseg_width(circ, affs_rev) } ,
-          };
-          let tail = system_rom_widths(rest);
-          match found {
-            1 => {
-              match field_in_list(tail, w) {
-                1 => {  tail } ,
-                _ => {  (&(Lists::Node::Cons(w, tail))) } ,
-              } } ,
-            _ => {  tail } ,
-          } } ,
-      }
-    }
-
-  -- A shard's logical rows: `weight(c) * 2^ld` summed over its active circuits,
-  -- weighting `C6` vectorized `<ROM:w>` circuits by their lane count `K` so
-  -- `rom.entries.length <= 2^39` holds unconditionally.
   fn shard_rows(weights: Lists::List<Field>, active: Lists::List<Field>, lds: Lists::List<UInt8::U8>) -> Field {
       match (*(weights)) {
         Lists::Node::Nil => {
@@ -2359,8 +2804,6 @@ module RomAdmissionV7 {
       }
     }
 
-  -- The running total of a batch's weighted rows stays at most 2^39, so that
-  -- the next shard's sum (each `wt * 2^ld <= 2^35`) cannot wrap the field.
   fn batch_rows(weights: Lists::List<Field>, headers: Lists::List<ProofDeserializeV7::ShardHeaderV7>, acc: Field) -> Field {
       match (*(headers)) {
         Lists::Node::Nil => {  acc } ,
@@ -2370,34 +2813,6 @@ module RomAdmissionV7 {
           assert_eq!(at_most_row_bound(rows), 1);
           batch_rows(weights, rest, rows) } ,
       }
-    }
-
-  -- Every circuit has fewer than 2^24 lookups (already bounded by u16 lcount in read_sys_circuit).
-  fn lookups_ok(circuits: Lists::List<SystemDeserializeV7::SysCircuitV7>) -> Field {
-      match (*(circuits)) {
-        Lists::Node::Nil => {  1 } ,
-        Lists::Node::Cons(circ, rest) => {
-          let SystemDeserializeV7::SysCircuitV7::Mk(_nodes, _node_count, _zeros, _md, lks, _k, _mw, _pw, _ph, _s2w) = circ;
-          let b = Goldilocks::gl_to_bytes(Lists::length(lks));
-          assert_eq!(UInt8::to_field(b[3]) + UInt8::to_field(b[4]) + UInt8::to_field(b[5]) +
-            UInt8::to_field(b[6]) + UInt8::to_field(b[7]), 0);
-          lookups_ok(rest) } ,
-      }
-    }
-
-  -- The bounds every verifier of these proofs enforces, mirroring Rust's
-  -- `validate_preamble`. The weighted rows of a batch, summed over shards and
-  -- active circuits (with `C6` vectorized ROM circuits weighted by `K` lanes),
-  -- are at most 2^39 (`MAX_BATCH_ROWS`): the depth pass (Track A, H1) excludes
-  -- memo cycles because a cycle needs `p / 2^24` rows, and `rom.entries.length <= 2^39`
-  -- holds unconditionally. With every circuit below 2^24 lookups, the lookup
-  -- budget `claims + sum of height * max(lookups, 1)` is below `2^63 + claims < p`.
-  fn assert_batch_bounds(sys: SystemDeserializeV7::SysV7, headers: Lists::List<ProofDeserializeV7::ShardHeaderV7>) -> Field {
-      let SystemDeserializeV7::SysV7::Mk(_params, _seed, _shape, circuits, _commit, _prep_indices) = sys;
-      assert_eq!(lookups_ok(circuits), 1);
-      let weights = circuit_row_weights(circuits);
-      let _rows = batch_rows(weights, headers, 0);
-      1
     }
 
   fn three_limbs(args: Lists::List<UInt64::U64>) -> (UInt64::U64, UInt64::U64, UInt64::U64) {
@@ -2470,277 +2885,24 @@ module RomAdmissionV7 {
       }
     }
 
-  fn assert_closure_widths_ok(circuits: Lists::List<SystemDeserializeV7::SysCircuitV7>,
+  -- Unified single-pass Protocol `v7` ROM / `MEMSEG` / `MAX_BATCH_ROWS = 2^39` admission gate,
+  -- enforcing 100% of `assert_batch_bounds`, `assert_closure_pairs`, `assert_no_forbidden_memseg`,
+  -- `assert_closure_widths_ok`, and `assert_unsegmented_rom_shards_ok` in ONE circuit pass.
+  fn assert_system_rom_admission(sys: SystemDeserializeV7::SysV7,
         headers: Lists::List<ProofDeserializeV7::ShardHeaderV7>,
-        ms: Lists::List<ProofDeserializeV7::BatchMessageV7>) -> Field {
-      let rom_widths = system_rom_widths(circuits);
-      let pairs = assert_closure_widths_loop(ms, rom_widths, 0);
-      let max_pairs = Lists::length(headers) * Lists::length(rom_widths);
+        messages: Lists::List<ProofDeserializeV7::BatchMessageV7>) -> Field {
+      let SystemDeserializeV7::SysV7::Mk(_params, _seed, _shape, circuits, _commit, _prep_indices) = sys;
+      let n_headers = Lists::length(headers);
+      let multi_shard = 1 - Fields::is_zero(n_headers - 1);
+      let (weights, rom_widths, has_canon, has_dyn_memseg) = analyze_circuits(circuits, multi_shard);
+      assert_eq!(has_canon * has_dyn_memseg, 0,
+        "vk: forbidden non-canonical MEMSEG = 16 lookup");
+      let _rows = batch_rows(weights, headers, 0);
+      assert_eq!(assert_closure_pairs(messages, 0, 0), 1);
+      let pairs = assert_closure_widths_loop(messages, rom_widths, 0);
+      let max_pairs = n_headers * Lists::length(rom_widths);
       assert_eq!(UInt32::less_than_fields(pairs, max_pairs + 1), 1);
       1
-    }
-
-  -- Bottom-up O(n log n) pass marking nodes that transitively reference any `Main` column (`src == 1`).
-  fn build_refs_main(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>, acc: Lists::List<Field>, idx: Field) -> Lists::List<Field> {
-      match (*(nodes)) {
-        Lists::Node::Nil => {  acc } ,
-        Lists::Node::Cons(nd, rest) => {
-          let r = match nd {
-            SystemDeserializeV7::SysNodeV7::Var(src, _off, _idx) => {  Fields::is_zero(src - 1) } ,
-            SystemDeserializeV7::SysNodeV7::Add(a, b) => {
-              1 - (1 - VkDigestV7::prior(acc, idx, a)) * (1 - VkDigestV7::prior(acc, idx, b)) } ,
-            SystemDeserializeV7::SysNodeV7::Sub(a, b) => {
-              1 - (1 - VkDigestV7::prior(acc, idx, a)) * (1 - VkDigestV7::prior(acc, idx, b)) } ,
-            SystemDeserializeV7::SysNodeV7::Mul(a, b) => {
-              1 - (1 - VkDigestV7::prior(acc, idx, a)) * (1 - VkDigestV7::prior(acc, idx, b)) } ,
-            SystemDeserializeV7::SysNodeV7::Neg(a) => {  VkDigestV7::prior(acc, idx, a) } ,
-            _ => {  0 } ,
-          };
-          build_refs_main(rest, (&(Lists::Node::Cons(r, acc))), idx + 1) } ,
-      }
-    }
-
-  fn args_ref_main(refs_rev: Lists::List<Field>, nc: Field, args: Lists::List<Field>) -> Field {
-      match (*(args)) {
-        Lists::Node::Nil => {  0 } ,
-        Lists::Node::Cons(a, rest) => {
-          match VkDigestV7::prior(refs_rev, nc, a) {
-            1 => {  1 } ,
-            _ => {  args_ref_main(refs_rev, nc, rest) } ,
-          } } ,
-      }
-    }
-
-  fn lookups_ref_main_arg(refs_rev: Lists::List<Field>, nc: Field, lks: Lists::List<SystemDeserializeV7::SysLookupV7>) -> Field {
-      match (*(lks)) {
-        Lists::Node::Nil => {  0 } ,
-        Lists::Node::Cons(lk, rest) => {
-          let SystemDeserializeV7::SysLookupV7::Mk(_mid, args) = lk;
-          match args_ref_main(refs_rev, nc, args) {
-            1 => {  1 } ,
-            _ => {  lookups_ref_main_arg(refs_rev, nc, rest) } ,
-          } } ,
-      }
-    }
-
-  -- Check forbidden `MEMSEG = 16` lookups on a non-canonical circuit (`AdmissionSpec.circuitHasForbiddenMemseg`):
-  -- `check_dyn == 0`: explicit `Const(16)` or empty `args` only (`circuitHasExplicitForbiddenMemseg`).
-  -- `check_dyn == 1`: also reject any dynamic `args[0]` not statically proven `< 16`.
-  fn circuit_forbidden_memseg_loop(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>, nc: Field,
-        zeros: Lists::List<Field>, affs_rev: Lists::List<OptAff>,
-        lks: Lists::List<SystemDeserializeV7::SysLookupV7>, check_dyn: Field,
-        has_f: Field, facts: BoolFacts) -> Field {
-      match (*(lks)) {
-        Lists::Node::Nil => {  0 } ,
-        Lists::Node::Cons(lk, rest) => {
-          let SystemDeserializeV7::SysLookupV7::Mk(mid, args) = lk;
-          let (is_mc, mc) = aff_as_const(prior_aff(affs_rev, nc, mid));
-          match is_mc * Fields::is_zero(mc) {
-            1 => {  circuit_forbidden_memseg_loop(nodes, nc, zeros, affs_rev, rest, check_dyn, has_f, facts) } ,
-            _ => {
-              match (*(args)) {
-                Lists::Node::Nil => {  1 } ,
-                Lists::Node::Cons(a0, _r) => {
-                  let (is_c0, c0) = aff_as_const(prior_aff(affs_rev, nc, a0));
-                  match is_c0 {
-                    1 => {
-                      match Fields::is_zero(c0 - 16) {
-                        1 => {  1 } ,
-                        _ => {  circuit_forbidden_memseg_loop(nodes, nc, zeros, affs_rev, rest, check_dyn, has_f, facts) } ,
-                      } } ,
-                    _ => {
-                      match check_dyn {
-                        0 => {  circuit_forbidden_memseg_loop(nodes, nc, zeros, affs_rev, rest, check_dyn, has_f, facts) } ,
-                        _ => {
-                          let f2 = match has_f {
-                            1 => {  facts } ,
-                            _ => {  build_bool_facts(nodes, nc, zeros, affs_rev) } ,
-                          };
-                          let (ok_ch, ub_ch) = node_nonneg_ub(nodes, nc, affs_rev, f2, a0, 32);
-                          match ok_ch * field_lt_16(ub_ch) {
-                            1 => {  circuit_forbidden_memseg_loop(nodes, nc, zeros, affs_rev, rest, check_dyn, 1, f2) } ,
-                            _ => {  1 } ,
-                          } } ,
-                      } } ,
-                  } } ,
-              } } ,
-          } } ,
-      }
-    }
-
-  fn sys_has_canon_rom(circuits: Lists::List<SystemDeserializeV7::SysCircuitV7>) -> Field {
-      match (*(circuits)) {
-        Lists::Node::Nil => {  0 } ,
-        Lists::Node::Cons(circ, rest) => {
-          let SystemDeserializeV7::SysCircuitV7::Mk(nodes, _nc, _zeros, _md, lks, _k, _mw, _pw, _ph, _s2w) = circ;
-          let hit = match (*(lks)) {
-            Lists::Node::Nil => {  0 } ,
-            _ => {
-              let affs_rev = build_affs(nodes, (&(Lists::Node::Nil)), 0);
-              let (found, _w) = circuit_memseg_width(circ, affs_rev);
-              found } ,
-          };
-          match hit {
-            1 => {  1 } ,
-            _ => {  sys_has_canon_rom(rest) } ,
-          } } ,
-      }
-    }
-
-  fn sys_has_forbidden_memseg_loop(circuits: Lists::List<SystemDeserializeV7::SysCircuitV7>, check_dyn: Field) -> Field {
-      match (*(circuits)) {
-        Lists::Node::Nil => {  0 } ,
-        Lists::Node::Cons(circ, rest) => {
-          let SystemDeserializeV7::SysCircuitV7::Mk(nodes, nc, zeros, _md, lks, _k, _mw, _pw, _ph, _s2w) = circ;
-          let bad = match (*(lks)) {
-            Lists::Node::Nil => {  0 } ,
-            _ => {
-              let affs_rev = build_affs(nodes, (&(Lists::Node::Nil)), 0);
-              let (is_canon, _w) = circuit_memseg_width(circ, affs_rev);
-              match is_canon {
-                1 => {  0 } ,
-                _ => {  circuit_forbidden_memseg_loop(nodes, nc, zeros, affs_rev, lks, check_dyn, 0, empty_bool_facts()) } ,
-              } } ,
-          };
-          match bad {
-            1 => {  1 } ,
-            _ => {  sys_has_forbidden_memseg_loop(rest, check_dyn) } ,
-          } } ,
-      }
-    }
-
-  -- Unconditional forbidden non-canonical `MEMSEG = 16` gate (`AdmissionSpec.systemHasForbiddenMemseg`, F58 + F59).
-  fn assert_no_forbidden_memseg(circuits: Lists::List<SystemDeserializeV7::SysCircuitV7>) -> Field {
-      let has_canon = sys_has_canon_rom(circuits);
-      assert_eq!(sys_has_forbidden_memseg_loop(circuits, has_canon), 0,
-        "vk: forbidden non-canonical MEMSEG = 16 lookup");
-      1
-    }
-
-  fn circuit_unseg_rom_lks_loop(nodes: Lists::List<SystemDeserializeV7::SysNodeV7>, nc: Field,
-        zeros: Lists::List<Field>, affs_rev: Lists::List<OptAff>,
-        lks: Lists::List<SystemDeserializeV7::SysLookupV7>,
-        has_f: Field, facts: BoolFacts, rom_send_sum: Field) -> Field {
-      match (*(lks)) {
-        Lists::Node::Nil => {  0 } ,
-        Lists::Node::Cons(lk, rest) => {
-          let SystemDeserializeV7::SysLookupV7::Mk(mid, args) = lk;
-          match (*(args)) {
-            Lists::Node::Nil => {  1 } ,
-            Lists::Node::Cons(a0, _r) => {
-              let (is_mc, mc) = aff_as_const(prior_aff(affs_rev, nc, mid));
-              match is_mc * Fields::is_zero(mc) {
-                1 => {  circuit_unseg_rom_lks_loop(nodes, nc, zeros, affs_rev, rest, has_f, facts, rom_send_sum) } ,
-                _ => {
-                  let ch_aff = prior_aff(affs_rev, nc, a0);
-                  let (is_c0, c0) = aff_as_const(ch_aff);
-                  match is_c0 * (1 - Fields::is_zero(c0 - 2)) {
-                    1 => {  circuit_unseg_rom_lks_loop(nodes, nc, zeros, affs_rev, rest, has_f, facts, rom_send_sum) } ,
-                    _ => {
-                      match is_mc * Fields::is_zero(mc - 1) {
-                        1 => {
-                          let s1 = rom_send_sum + 1;
-                          match field_le_u24(s1) {
-                            1 => {  circuit_unseg_rom_lks_loop(nodes, nc, zeros, affs_rev, rest, has_f, facts, s1) } ,
-                            _ => {  1 } ,
-                          } } ,
-                        _ => {
-                          let (lite_ok, lite_s1) = match (1 - has_f) * is_c0 {
-                            1 => {
-                              let fl = build_bool_facts_lite(nodes, nc, zeros, affs_rev);
-                              let (ok_l, ub_l) = node_nonneg_ub(nodes, nc, affs_rev, fl, mid, 32);
-                              let s1_l = rom_send_sum + ub_l;
-                              (ok_l * field_le_u24(s1_l), s1_l) } ,
-                            _ => {  (0, 0) } ,
-                          };
-                          match lite_ok {
-                            1 => {  circuit_unseg_rom_lks_loop(nodes, nc, zeros, affs_rev, rest, 0, facts, lite_s1) } ,
-                            _ => {
-                              let f2 = match has_f {
-                                1 => {  facts } ,
-                                _ => {  build_bool_facts(nodes, nc, zeros, affs_rev) } ,
-                              };
-                              -- Honest function-group receive has dynamic `args[0] = Σ sel_i ∈ {0, 1} != 2`.
-                              let ch_is_bool = match is_c0 {
-                                1 => {  0 } ,
-                                _ => {
-                                  match ch_aff {
-                                    OptAff::Some(cc, ct) => {
-                                      let (ok_b, ub_b) = aff_nonneg_ub(f2, cc, ct);
-                                      ok_b * (Fields::is_zero(ub_b) + Fields::is_zero(ub_b - 1)) } ,
-                                    _ => {  0 } ,
-                                  } } ,
-                              };
-                              match ch_is_bool {
-                                1 => {  circuit_unseg_rom_lks_loop(nodes, nc, zeros, affs_rev, rest, 1, f2, rom_send_sum) } ,
-                                _ => {
-                                  let (ok_nn, ub) = node_nonneg_ub(nodes, nc, affs_rev, f2, mid, 32);
-                                  let s1 = rom_send_sum + ub;
-                                  match ok_nn * field_le_u24(s1) {
-                                    1 => {  circuit_unseg_rom_lks_loop(nodes, nc, zeros, affs_rev, rest, 1, f2, s1) } ,
-                                    _ => {  1 } ,
-                                  } } ,
-                              } } ,
-                          } } ,
-                      } } ,
-                  } } ,
-              } } ,
-          } } ,
-      }
-    }
-
-  -- True (1) iff `circ` is an unsegmented ROM / witness-valued fixed-address circuit
-  -- (sound only for 1 shard), matching `AdmissionSpec.circuitHasUnsegmentedRomPull`.
-  fn circuit_has_unsegmented_rom(circ: SystemDeserializeV7::SysCircuitV7) -> Field {
-      let SystemDeserializeV7::SysCircuitV7::Mk(nodes, nc, zeros, _md, lks, _k, _mw, _pw, ph, _s2w) = circ;
-      match (*(lks)) {
-        Lists::Node::Nil => {  0 } ,
-        _ => {
-          let affs_rev = build_affs(nodes, (&(Lists::Node::Nil)), 0);
-          let (is_canon, _w) = circuit_memseg_width(circ, affs_rev);
-          match is_canon {
-            1 => {  0 } ,
-            _ => {
-              let prep_main = match ph {
-                0 => {  0 } ,
-                _ => {
-                  let refs_rev = build_refs_main(nodes, (&(Lists::Node::Nil)), 0);
-                  lookups_ref_main_arg(refs_rev, nc, lks) } ,
-              };
-              match prep_main {
-                1 => {  1 } ,
-                _ => {
-                  match circuit_forbidden_memseg_loop(nodes, nc, zeros, affs_rev, lks, 1, 0, empty_bool_facts()) {
-                    1 => {  1 } ,
-                    _ => {  circuit_unseg_rom_lks_loop(nodes, nc, zeros, affs_rev, lks, 0, empty_bool_facts(), 0) } ,
-                  } } ,
-              } } ,
-          } } ,
-      }
-    }
-
-  fn sys_has_unsegmented_rom(circuits: Lists::List<SystemDeserializeV7::SysCircuitV7>) -> Field {
-      match (*(circuits)) {
-        Lists::Node::Nil => {  0 } ,
-        Lists::Node::Cons(circ, rest) => {
-          match circuit_has_unsegmented_rom(circ) {
-            1 => {  1 } ,
-            _ => {  sys_has_unsegmented_rom(rest) } ,
-          } } ,
-      }
-    }
-
-  -- Any system containing an unsegmented ROM / witness-valued fixed-address circuit
-  -- is restricted to a single shard (`headers.len == 1`).
-  fn assert_unsegmented_rom_shards_ok(circuits: Lists::List<SystemDeserializeV7::SysCircuitV7>,
-        headers: Lists::List<ProofDeserializeV7::ShardHeaderV7>) -> Field {
-      match Fields::is_zero(Lists::length(headers) - 1) {
-        1 => {  1 } ,
-        _ => {
-          assert_eq!(sys_has_unsegmented_rom(circuits), 0,
-            "batch: multi-shard batch not allowed for unsegmented ROM circuit");
-          1 } ,
-      }
     }
 }
 ⟧

@@ -51,13 +51,13 @@ module SystemDeserializeV7 {
          OptCommitV7, Lists::List<OptIdxV7>)
     }
 
-  fn read_vk_u8(s: Bytes::Stream) -> (UInt8::U8, Bytes::Stream) {
+  inline fn read_vk_u8(s: Bytes::Stream) -> (UInt8::U8, Bytes::Stream) {
       match (*(s)) {
         Lists::Node::Cons(byte, rest) => {  (byte, rest) } ,
       }
     }
 
-  fn read_vk_tag(s: Bytes::Stream) -> (Field, Bytes::Stream) {
+  inline fn read_vk_tag(s: Bytes::Stream) -> (Field, Bytes::Stream) {
       let (b, rest) = read_vk_u8(s);
       (UInt8::to_field(b), rest)
     }
@@ -269,109 +269,127 @@ module SystemDeserializeV7 {
       bits[0] + bits[1] + bits[2] + bits[3] + bits[4] + bits[5] + bits[6] + bits[7]
     }
 
-  fn node_deg(nd: SysNodeV7, ds: Lists::List<Field>, n: Field, s2w: Field) -> Field {
+  -- Content-addressed `(deg, tdeg)` pair padded to width 3 so it reuses `<ROM:3>`
+  -- (zero new ROM circuits, ~20 unique pairs across an entire VK) and cuts
+  -- `AppendTree8` lookups & pushes in half vs separate `degs` + `tdegs` trees.
+  enum DegPair { Mk(Field, Field, Field) }
+
+  inline fn prior_deg_pair(dt: &VkDigestV7::AppendTree8<&DegPair>, n: Field, child: Field) -> (Field, Field) {
+      assert_eq!(UInt32::less_than_fields(child, n), 1, "vk v7: invalid degree reference");
+      let DegPair::Mk(d, td, _pad) = *(VkDigestV7::tree8_get(dt, child));
+      (d, td)
+    }
+
+  -- Single fused pass over `nodes`: computes `(deg, tdeg)` via O(1)-depth `AppendTree8<&DegPair>`,
+  -- enforces `s2w` column bounds, lookup-prefix (`idx < lp`) restrictions, and tracks `plain_len`.
+  fn node_deg_tdeg(nd: SysNodeV7, dt: &VkDigestV7::AppendTree8<&DegPair>,
+        n: Field, s2w: Field, in_prefix: Field) -> (Field, Field, Field) {
       match nd {
-        SysNodeV7::Const(_v) => {  0 } ,
+        SysNodeV7::Const(_v) => {  (0, 0, 0) } ,
         SysNodeV7::Var(src, _off, col) => {
-          let _s2_ok = match Fields::is_zero(src - 2) {
+          let is_s2 = Fields::is_zero(src - 2);
+          let _s2_ok = match is_s2 {
             1 => {
+              assert_eq!(in_prefix, 0, "vk v7: stage-2 column in lookup prefix");
               assert_eq!(UInt32::less_than_fields(col, s2w), 1,
                 "vk v7: stage-2 column index out of bounds");
               1 } ,
             _ => { 1 } ,
           };
-          1 } ,
-        SysNodeV7::Public(_i) => {  0 } ,
-        SysNodeV7::IsFirstRow => {  1 } ,
-        SysNodeV7::IsLastRow => {  1 } ,
-        SysNodeV7::IsTransition => {  0 } ,
+          (1, 0, is_s2) } ,
+        SysNodeV7::Public(_i) => {
+          assert_eq!(in_prefix, 0, "vk v7: public input in lookup prefix");
+          (0, 0, 1) } ,
+        SysNodeV7::IsFirstRow => {
+          assert_eq!(in_prefix, 0, "vk v7: row selector in lookup prefix");
+          (1, 0, 0) } ,
+        SysNodeV7::IsLastRow => {
+          assert_eq!(in_prefix, 0, "vk v7: row selector in lookup prefix");
+          (1, 0, 0) } ,
+        SysNodeV7::IsTransition => {
+          assert_eq!(in_prefix, 0, "vk v7: row selector in lookup prefix");
+          (0, 1, 0) } ,
         SysNodeV7::Add(a, b) => {
-          BatchVerifierV7::field_max(VkDigestV7::prior(ds, n, a), VkDigestV7::prior(ds, n, b)) } ,
+          let (da, ta) = prior_deg_pair(dt, n, a);
+          let (db, tb) = prior_deg_pair(dt, n, b);
+          (BatchVerifierV7::field_max(da, db), BatchVerifierV7::field_max(ta, tb), 0) } ,
         SysNodeV7::Sub(a, b) => {
-          BatchVerifierV7::field_max(VkDigestV7::prior(ds, n, a), VkDigestV7::prior(ds, n, b)) } ,
+          let (da, ta) = prior_deg_pair(dt, n, a);
+          let (db, tb) = prior_deg_pair(dt, n, b);
+          (BatchVerifierV7::field_max(da, db), BatchVerifierV7::field_max(ta, tb), 0) } ,
         SysNodeV7::Mul(a, b) => {
-          let d = VkDigestV7::prior(ds, n, a) + VkDigestV7::prior(ds, n, b);
+          let (da, ta) = prior_deg_pair(dt, n, a);
+          let (db, tb) = prior_deg_pair(dt, n, b);
+          let d = da + db;
+          let td = ta + tb;
           UInt32::from_field(d);
-          d } ,
-        SysNodeV7::Neg(a) => {  VkDigestV7::prior(ds, n, a) } ,
+          UInt32::from_field(td);
+          (d, td, 0) } ,
+        SysNodeV7::Neg(a) => {
+          let (da, ta) = prior_deg_pair(dt, n, a);
+          (da, ta, 0) } ,
       }
     }
 
-  fn build_degs(nodes: Lists::List<SysNodeV7>, ds: Lists::List<Field>, idx: Field, s2w: Field, max_d: Field)
-        -> (Lists::List<Field>, Field) {
+  fn build_degs_tdegs(nodes: Lists::List<SysNodeV7>,
+        dt: &VkDigestV7::AppendTree8<&DegPair>, zero_dp: &DegPair,
+        idx: Field, lp: Field, s2w: Field, max_d: Field, max_t: Field,
+        plain_done: Field, plain_len: Field)
+        -> (&VkDigestV7::AppendTree8<&DegPair>, Field, Field, Field) {
       match (*(nodes)) {
-        Lists::Node::Nil => {  (ds, max_d) } ,
+        Lists::Node::Nil => {
+          let pl = match plain_done {
+            1 => { plain_len } ,
+            _ => { idx } ,
+          };
+          (dt, max_d, max_t, pl) } ,
         Lists::Node::Cons(nd, rest) => {
-          let d = node_deg(nd, ds, idx, s2w);
-          build_degs(rest, (&(Lists::Node::Cons(d, ds))), idx + 1, s2w, BatchVerifierV7::field_max(max_d, d)) } ,
-      }
-    }
-
-  fn node_tdeg(nd: SysNodeV7, ts: Lists::List<Field>, n: Field) -> Field {
-      match nd {
-        SysNodeV7::IsTransition => {  1 } ,
-        SysNodeV7::Add(a, b) => {
-          BatchVerifierV7::field_max(VkDigestV7::prior(ts, n, a), VkDigestV7::prior(ts, n, b)) } ,
-        SysNodeV7::Sub(a, b) => {
-          BatchVerifierV7::field_max(VkDigestV7::prior(ts, n, a), VkDigestV7::prior(ts, n, b)) } ,
-        SysNodeV7::Mul(a, b) => {
-          let s = VkDigestV7::prior(ts, n, a) + VkDigestV7::prior(ts, n, b);
-          UInt32::from_field(s);
-          s } ,
-        SysNodeV7::Neg(a) => {  VkDigestV7::prior(ts, n, a) } ,
-        _ => {  0 } ,
-      }
-    }
-
-  fn build_tdegs(nodes: Lists::List<SysNodeV7>, ts: Lists::List<Field>, idx: Field, max_t: Field)
-        -> (Lists::List<Field>, Field) {
-      match (*(nodes)) {
-        Lists::Node::Nil => {  (ts, max_t) } ,
-        Lists::Node::Cons(nd, rest) => {
-          let d = node_tdeg(nd, ts, idx);
-          build_tdegs(rest, (&(Lists::Node::Cons(d, ts))), idx + 1, BatchVerifierV7::field_max(max_t, d)) } ,
-      }
-    }
-
-  fn plain_prefix_len(nodes: Lists::List<SysNodeV7>, idx: Field) -> Field {
-      match (*(nodes)) {
-        Lists::Node::Nil => {  idx } ,
-        Lists::Node::Cons(nd, rest) => {
-          match nd {
-            SysNodeV7::Var(src, _off, _col) => {
-              match Fields::is_zero(src - 2) {
-                1 => {  idx } ,
-                _ => {  plain_prefix_len(rest, idx + 1) } ,
+          let in_pref = UInt32::less_than_fields(idx, lp);
+          let (d, td, stops_plain) = node_deg_tdeg(nd, dt, idx, s2w, in_pref);
+          let (pd1, pl1) = match plain_done {
+            1 => { (1, plain_len) } ,
+            _ => {
+              match stops_plain {
+                1 => { (1, idx) } ,
+                _ => { (0, 0) } ,
               } } ,
-            SysNodeV7::Public(_i) => {  idx } ,
-            _ => {  plain_prefix_len(rest, idx + 1) } ,
-          } } ,
+          };
+          let dp = &(DegPair::Mk(d, td, 0));
+          build_degs_tdegs(rest,
+            VkDigestV7::tree8_push(dt, dp, zero_dp),
+            zero_dp,
+            idx + 1, lp, s2w,
+            BatchVerifierV7::field_max(max_d, d),
+            BatchVerifierV7::field_max(max_t, td),
+            pd1, pl1) } ,
       }
     }
 
-  fn check_zeros(zeros: Lists::List<Field>, degs: Lists::List<Field>, tdegs: Lists::List<Field>,
+  fn check_zeros(zeros: Lists::List<Field>,
+        dt: &VkDigestV7::AppendTree8<&DegPair>,
         n: Field, plain_len: Field, cap: Field, acc: Field) -> Field {
       match (*(zeros)) {
         Lists::Node::Nil => {  acc } ,
         Lists::Node::Cons(z, rest) => {
           assert_eq!(UInt32::less_than_fields(z, plain_len), 1,
             "vk v7: zero constraint outside plain prefix");
-          assert_eq!(UInt32::less_than_fields(VkDigestV7::prior(tdegs, n, z), cap), 1,
+          let (d, td) = prior_deg_pair(dt, n, z);
+          assert_eq!(UInt32::less_than_fields(td, cap), 1,
             "vk v7: zero constraint exceeds quotient degree");
-          let d = VkDigestV7::prior(degs, n, z);
-          check_zeros(rest, degs, tdegs, n, plain_len, cap, BatchVerifierV7::field_max(acc, d)) } ,
+          check_zeros(rest, dt, n, plain_len, cap, BatchVerifierV7::field_max(acc, d)) } ,
       }
     }
 
-  fn args_max_deg(args: Lists::List<Field>, degs: Lists::List<Field>, n: Field, acc: Field) -> Field {
+  fn args_max_deg(args: Lists::List<Field>, dt: &VkDigestV7::AppendTree8<&DegPair>, n: Field, acc: Field) -> Field {
       match (*(args)) {
         Lists::Node::Nil => {  acc } ,
         Lists::Node::Cons(a, rest) => {
-          args_max_deg(rest, degs, n, BatchVerifierV7::field_max(acc, VkDigestV7::prior(degs, n, a))) } ,
+          let (d, _td) = prior_deg_pair(dt, n, a);
+          args_max_deg(rest, dt, n, BatchVerifierV7::field_max(acc, d)) } ,
       }
     }
 
-  fn lookup_group_pass1(lks: Lists::List<SysLookupV7>, rem: Field, degs: Lists::List<Field>,
+  fn lookup_group_pass1(lks: Lists::List<SysLookupV7>, rem: Field, dt: &VkDigestV7::AppendTree8<&DegPair>,
         n: Field, sum: Field) -> (Lists::List<SysLookupV7>, Lists::List<Field>, Field) {
       match rem {
         0 => {  (lks, (&(Lists::Node::Nil)), sum) } ,
@@ -380,56 +398,58 @@ module SystemDeserializeV7 {
             Lists::Node::Nil => {  (lks, (&(Lists::Node::Nil)), sum) } ,
             Lists::Node::Cons(lk, rest) => {
               let SysLookupV7::Mk(_m, args) = lk;
-              let md_l = args_max_deg(args, degs, n, 0);
+              let md_l = args_max_deg(args, dt, n, 0);
               let s1 = sum + md_l;
               UInt32::from_field(s1);
-              let (after, mds, total) = lookup_group_pass1(rest, rem - 1, degs, n, s1);
+              let (after, mds, total) = lookup_group_pass1(rest, rem - 1, dt, n, s1);
               (after, (&(Lists::Node::Cons(md_l, mds))), total) } ,
           } } ,
       }
     }
 
-  fn lookup_group_pass2(lks: Lists::List<SysLookupV7>, mds: Lists::List<Field>, degs: Lists::List<Field>,
+  fn lookup_group_pass2(lks: Lists::List<SysLookupV7>, mds: Lists::List<Field>, dt: &VkDigestV7::AppendTree8<&DegPair>,
         n: Field, total: Field, best: Field) -> Field {
       match (*(mds)) {
         Lists::Node::Nil => {  best } ,
         Lists::Node::Cons(md_l, mrest) => {
           let Lists::Node::Cons(lk, lrest) = (*(lks));
           let SysLookupV7::Mk(m, _args) = lk;
-          let term = VkDigestV7::prior(degs, n, m) + (total - md_l);
+          let (dm, _tm) = prior_deg_pair(dt, n, m);
+          let term = dm + (total - md_l);
           UInt32::from_field(term);
-          lookup_group_pass2(lrest, mrest, degs, n, total, BatchVerifierV7::field_max(best, term)) } ,
+          lookup_group_pass2(lrest, mrest, dt, n, total, BatchVerifierV7::field_max(best, term)) } ,
       }
     }
 
-  fn derive_lookup_deg(lks: Lists::List<SysLookupV7>, k: Field, degs: Lists::List<Field>,
+  fn derive_lookup_deg(lks: Lists::List<SysLookupV7>, k: Field, dt: &VkDigestV7::AppendTree8<&DegPair>,
         n: Field, best: Field) -> Field {
       match (*(lks)) {
         Lists::Node::Nil => {  best } ,
         Lists::Node::Cons(_lk, _rest) => {
-          let (after, mds, total) = lookup_group_pass1(lks, k, degs, n, 0);
+          let (after, mds, total) = lookup_group_pass1(lks, k, dt, n, 0);
           let prod_term = total + 1;
           UInt32::from_field(prod_term);
           let b1 = BatchVerifierV7::field_max(best, prod_term);
-          let b2 = lookup_group_pass2(lks, mds, degs, n, total, b1);
-          derive_lookup_deg(after, k, degs, n, b2) } ,
+          let b2 = lookup_group_pass2(lks, mds, dt, n, total, b1);
+          derive_lookup_deg(after, k, dt, n, b2) } ,
       }
     }
 
-  fn validate_sys_circuit(nodes: Lists::List<SysNodeV7>, ncount: Field, zeros: Lists::List<Field>,
-        lks: Lists::List<SysLookupV7>, k: Field, md: Field, s2w: Field) -> (Field, Field) {
+  fn validate_sys_circuit(nodes: Lists::List<SysNodeV7>, ncount: Field, lp: Field, zeros: Lists::List<Field>,
+        lks: Lists::List<SysLookupV7>, k: Field, md: Field, s2w: Field) -> (Field, Field, Field) {
       let qd = BatchVerifierV7::quotient_degree_of(md);
       let cap = qd + 1;
       assert_eq!(UInt32::less_than_fields(md, cap + 1), 1,
         "vk v7: max_constraint_degree exceeds quotient capacity");
-      let (degs, max_d) = build_degs(nodes, (&(Lists::Node::Nil)), 0, s2w, 0);
-      let (tdegs, max_t) = build_tdegs(nodes, (&(Lists::Node::Nil)), 0, 0);
-      let plain_len = plain_prefix_len(nodes, 0);
-      let user_md = check_zeros(zeros, degs, tdegs, ncount, plain_len, cap, 0);
-      let lkp_md = derive_lookup_deg(lks, k, degs, ncount, 1);
+      let zero_dp = &(DegPair::Mk(0, 0, 0));
+      let empty = VkDigestV7::tree8_empty(zero_dp);
+      let (dt, max_d, max_t, plain_len) =
+        build_degs_tdegs(nodes, empty, zero_dp, 0, lp, s2w, 0, 0, 0, 0);
+      let user_md = check_zeros(zeros, dt, ncount, plain_len, cap, 0);
+      let lkp_md = derive_lookup_deg(lks, k, dt, ncount, 1);
       let expected_md = BatchVerifierV7::field_max(user_md, lkp_md);
       assert_eq!(md, expected_md, "vk v7: max_constraint_degree does not match derived");
-      (max_d, max_t)
+      (max_d, max_t, user_md)
     }
 
   fn u64_max(a: UInt64::U64, b: UInt64::U64) -> UInt64::U64 {
@@ -494,7 +514,7 @@ module SystemDeserializeV7 {
     }
 
   inline fn read_sys_circuit(base: Bytes::Stream, max_h: Field)
-        -> (SysCircuitV7, [UInt64::U64; 7], Bytes::Stream, Field, UInt64::U64, Field, Field) {
+        -> (SysCircuitV7, [UInt64::U64; 7], Bytes::Stream, Field, Field, UInt64::U64, Field, Field) {
       let (mw, mwl, c1) = read_vk_u16_limb(base);
       assert_eq!(Fields::is_zero(mw), 0, "vk v7: main_width must be positive");
       let (pw, pwl, c2) = read_vk_u16_limb(c1);
@@ -524,7 +544,7 @@ module SystemDeserializeV7 {
       let gslots = groups + Fields::is_zero(groups);
       -- `stage_2_width = gslots * 5` for `Goldilocks^5`.
       let s2w = gslots + gslots + gslots + gslots + gslots;
-      let (max_d, max_t) = validate_sys_circuit(nodes, ncount, zeros, lks, k, md, s2w);
+      let (max_d, max_t, user_md) = validate_sys_circuit(nodes, ncount, lplen, zeros, lks, k, md, s2w);
       let qd = BatchVerifierV7::quotient_degree_of(md);
       let (zdeg, ok_z) = circuit_zeta_ub(max_d, max_t, k, qd, max_h);
       assert_eq!(ok_z, 1, "vk v7: circuit zeta degree overflow");
@@ -534,7 +554,7 @@ module SystemDeserializeV7 {
       let s2wl = Goldilocks::gl_to_bytes(s2w);
       let kl = Goldilocks::gl_to_bytes(k);
       (SysCircuitV7::Mk(nodes, ncount, zeros, md, lks, k, mw, pw, ph, s2w),
-       [ccl, mdl, phl, pwl, mwl, s2wl, kl], c10, lplen, zdeg, cb, c_len)
+       [ccl, mdl, phl, pwl, mwl, s2wl, kl], c10, lplen, user_md, zdeg, cb, c_len)
     }
 
   inline fn cons_shape7(l: [UInt64::U64; 7], tail: Lists::List<UInt64::U64>) -> Lists::List<UInt64::U64> {
@@ -549,9 +569,9 @@ module SystemDeserializeV7 {
         0 => {
           ((&(Lists::Node::Nil)), (&(Lists::Node::Nil)), i, (&(Lists::Node::Nil)), UInt64::ZERO, 0, 3) } ,
         _ => {
-          let (x, xl, j, lp, zdeg, cb, c_len) = read_sys_circuit(i, max_h);
+          let (x, xl, j, lp, user_md, zdeg, cb, c_len) = read_sys_circuit(i, max_h);
           let (rest, lrest, j2, tail, zb_rest, cb_rest, len_rest) = read_sys_circuits_n(j, n - 1, max_h);
-          ((&(Lists::Node::Cons(x, rest))), cons_shape7(xl, lrest), j2, VkDigestV7::circuit_onto(x, lp, tail),
+          ((&(Lists::Node::Cons(x, rest))), cons_shape7(xl, lrest), j2, VkDigestV7::circuit_onto(x, lp, user_md, tail),
            u64_max(zdeg, zb_rest), BatchVerifierV7::field_max(cb, cb_rest), BatchVerifierV7::field_max(c_len, len_rest)) } ,
       }
     }
