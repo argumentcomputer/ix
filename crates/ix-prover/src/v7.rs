@@ -29,7 +29,7 @@ use stark_key::security::{EXTENSION_DEGREE_V7, check_v7_zk_seed};
 use stark_shrinker::v7::{
   V7_128_WIRE_HEADER, V7_128_ZK_WIRE_HEADER, V7_HEADER_LEN, V7EnvelopeHeader,
   check_cdhz25_params, decode_v7_envelope, decode_v7_zk_envelope,
-  encode_v7_envelope, encode_v7_zk_envelope, hash_publics_v7,
+  hash_publics_v7,
 };
 use stark_verifier::v7::{
   V7_AGGR_ENTRY, v7_aggr_args, v7_vk_to_bytes, v7_zk_vk_to_bytes,
@@ -82,18 +82,65 @@ pub struct V7StreamedProven {
 }
 
 /// Default per-shard row cap for streamed segmented Protocol `v7` proving
-/// (`2^22 = 4_194_304` rows, paired with [`DEFAULT_V7_SHARD_MAX_CELLS`] so
-/// tall narrow circuits pack cleanly into ~20 shards while wide circuits stay
-/// bounded within GPU VRAM).
+/// on smaller GPUs / CPU (`2^22 = 4_194_304` rows, paired with
+/// [`DEFAULT_V7_SHARD_MAX_CELLS`]).
 pub const DEFAULT_V7_SHARD_MAX_ROWS: usize = 1 << 22;
 
-/// Default committed base-cell cap per Protocol `v7` trace shard
-/// (`600_000_000` cells = `~38.4 GiB` LDEs at `lb = 3`, keeping every shard
-/// 100% GPU-resident with `> 50 GiB` headroom on 96 GiB Blackwell cards).
+/// Default per-shard row cap for streamed segmented Protocol `v7` proving on
+/// large-VRAM (`>= 80 GiB`, e.g. 96 GiB Blackwell / H200) CUDA GPUs
+/// (`2^23 = 8_388_608` rows, collapsing tall narrow circuits from 30 → 24
+/// shards while staying within 96 GiB VRAM at `lb = 3`).
+pub const LARGE_VRAM_V7_SHARD_MAX_ROWS: usize = 1 << 23;
+
+/// Default committed base-cell cap per Protocol `v7` trace shard on smaller
+/// GPUs / CPU (`600_000_000` cells = `~38.4 GiB` LDEs at `lb = 3`).
 pub const DEFAULT_V7_SHARD_MAX_CELLS: u64 = 600_000_000;
 
+/// Default committed base-cell cap per Protocol `v7` trace shard on large-VRAM
+/// (`>= 80 GiB`, e.g. 96 GiB Blackwell / H200) CUDA GPUs at `lb = 3`
+/// (`920_000_000` cells = `~58.9 GiB` LDEs at `lb = 3`, leaving `~22+ GiB`
+/// headroom for Merkle trees, FRI workspaces, and `15+ GiB` sharded
+/// `DeviceRecord` with zero CPU fallbacks across all `Init-64` shards).
+pub const LARGE_VRAM_V7_SHARD_MAX_CELLS: u64 = 920_000_000;
+
+/// Threshold of total CUDA VRAM (`80 GiB`) above which `v7` auto-scales its
+/// default per-shard cell and row caps to [`LARGE_VRAM_V7_SHARD_MAX_CELLS`] /
+/// [`LARGE_VRAM_V7_SHARD_MAX_ROWS`].
+#[cfg(feature = "cuda")]
+const LARGE_VRAM_V7_THRESHOLD_BYTES: u64 = 80 << 30;
+
+fn host_has_large_vram_v7_gpu() -> bool {
+  #[cfg(feature = "cuda")]
+  {
+    aiur::trace::stark::planning::gpu_count() > 0
+      && V7Backend::<aiur::field::PrimeField>::device_total_vram_bytes(0)
+        .is_some_and(|total| total >= LARGE_VRAM_V7_THRESHOLD_BYTES)
+  }
+  #[cfg(not(feature = "cuda"))]
+  {
+    false
+  }
+}
+
+fn default_v7_shard_max_cells_for_host() -> u64 {
+  if host_has_large_vram_v7_gpu() {
+    LARGE_VRAM_V7_SHARD_MAX_CELLS
+  } else {
+    DEFAULT_V7_SHARD_MAX_CELLS
+  }
+}
+
+fn default_v7_shard_max_rows_for_host() -> usize {
+  if host_has_large_vram_v7_gpu() {
+    LARGE_VRAM_V7_SHARD_MAX_ROWS
+  } else {
+    DEFAULT_V7_SHARD_MAX_ROWS
+  }
+}
+
 /// Read `IX_V7_SHARD_MAX_CELLS` if set (must be a positive integer), else
-/// [`DEFAULT_V7_SHARD_MAX_CELLS`].
+/// [`LARGE_VRAM_V7_SHARD_MAX_CELLS`] on `>= 80 GiB` CUDA GPUs or
+/// [`DEFAULT_V7_SHARD_MAX_CELLS`] otherwise.
 pub fn configured_v7_shard_max_cells() -> Result<u64, String> {
   match std::env::var("IX_V7_SHARD_MAX_CELLS") {
     Ok(raw) if !raw.trim().is_empty() => {
@@ -105,12 +152,13 @@ pub fn configured_v7_shard_max_cells() -> Result<u64, String> {
       }
       Ok(n)
     },
-    _ => Ok(DEFAULT_V7_SHARD_MAX_CELLS),
+    _ => Ok(default_v7_shard_max_cells_for_host()),
   }
 }
 
 /// Read `IX_V7_SHARD_MAX_ROWS` if set (must be a positive power of two), else
-/// [`DEFAULT_V7_SHARD_MAX_ROWS`].
+/// [`LARGE_VRAM_V7_SHARD_MAX_ROWS`] on `>= 80 GiB` CUDA GPUs or
+/// [`DEFAULT_V7_SHARD_MAX_ROWS`] otherwise.
 pub fn configured_v7_shard_max_rows() -> Result<usize, String> {
   match std::env::var("IX_V7_SHARD_MAX_ROWS") {
     Ok(raw) if !raw.trim().is_empty() => {
@@ -125,7 +173,7 @@ pub fn configured_v7_shard_max_rows() -> Result<usize, String> {
       Ok(n)
     },
     Ok(_) | Err(std::env::VarError::NotPresent) => {
-      Ok(DEFAULT_V7_SHARD_MAX_ROWS)
+      Ok(default_v7_shard_max_rows_for_host())
     },
     Err(e) => Err(format!("IX_V7_SHARD_MAX_ROWS: {e}")),
   }
@@ -396,16 +444,21 @@ impl V7System {
       shrinker_vk_digest_64: vk_digest_64,
       claim_digest_64,
     };
-    let proof_bytes =
-      proof.to_bytes().map_err(|e| format!("v7 proof encode: {e}"))?;
-    let envelope_bytes = if check_cdhz25_params(&self.0.parameters).is_ok() {
-      let env = encode_v7_envelope(&header, &proof)?;
-      debug_assert!(env.starts_with(&V7_128_WIRE_HEADER));
-      debug_assert_eq!(env.len(), V7_HEADER_LEN + proof_bytes.len());
-      Some(env)
-    } else {
-      None
-    };
+    let (proof_bytes, envelope_bytes) =
+      if check_cdhz25_params(&self.0.parameters).is_ok() {
+        let header_bytes = header.to_bytes()?;
+        let env = proof
+          .to_bytes_with_prefix(&header_bytes)
+          .map_err(|e| format!("v7 proof encode: {e}"))?;
+        debug_assert!(env.starts_with(&V7_128_WIRE_HEADER));
+        debug_assert!(env.len() >= V7_HEADER_LEN);
+        let body = env[V7_HEADER_LEN..].to_vec();
+        (body, Some(env))
+      } else {
+        let body =
+          proof.to_bytes().map_err(|e| format!("v7 proof encode: {e}"))?;
+        (body, None)
+      };
     Ok(V7Proven {
       mode: ProtocolMode::V7,
       header,
@@ -476,17 +529,40 @@ impl V7System {
     feed: Option<&ShardFeed>,
     verify: bool,
   ) -> Result<V7StreamedProven, String> {
-    let max_cells = configured_v7_shard_max_cells()?;
+    let mut max_cells = configured_v7_shard_max_cells()?;
+    if std::env::var("IX_V7_SHARD_MAX_CELLS")
+      .ok()
+      .is_none_or(|raw| raw.trim().is_empty())
+      && self.0.parameters.log_blowup > 3
+    {
+      // Keep peak LDE VRAM constant when blowup doubles (`lb = 4` -> 16x vs `lb = 3` -> 8x).
+      let shift = self.0.parameters.log_blowup - 3;
+      max_cells = (max_cells >> shift).max(1);
+    }
+    let t_layout = Instant::now();
     let layout =
       self.0.backend.cell_budget_layout(record, max_cells, max_rows)?;
+    let layout_s = t_layout.elapsed().as_secs_f64();
+    let t_fed = Instant::now();
     let run = self.0.backend.prove_incremental_fed(
       record, entry, args, output, &layout, retention, verify, feed,
     )?;
+    let fed_s = t_fed.elapsed().as_secs_f64();
     let witness_ms = run.trace_seconds * 1_000.0;
     let prove_ms = run.proving_seconds * 1_000.0;
+    let t_clone = Instant::now();
     let proof = run.proof.clone();
+    let clone_s = t_clone.elapsed().as_secs_f64();
+    let t_fin = Instant::now();
     let proven = self
       .finish_v7_proven(entry, args, output, proof, witness_ms, prove_ms)?;
+    let fin_s = t_fin.elapsed().as_secs_f64();
+    if std::env::var_os("MULTI_STARK_PHASE_TIMERS").is_some() {
+      eprintln!(
+        "[v7/wrap] layout={:.3}s fed={:.3}s clone={:.3}s finish={:.3}s",
+        layout_s, fed_s, clone_s, fin_s,
+      );
+    }
     Ok(V7StreamedProven { proven, run })
   }
 
@@ -768,7 +844,10 @@ impl V7ZkSystem {
     let proof_bytes =
       proof.to_bytes().map_err(|e| format!("v7-zk proof encode: {e}"))?;
     let envelope_bytes = if check_cdhz25_params(&self.0.parameters).is_ok() {
-      let env = encode_v7_zk_envelope(&header, &proof)?;
+      let header_bytes = header.to_bytes()?;
+      let mut env = Vec::with_capacity(V7_HEADER_LEN + proof_bytes.len());
+      env.extend_from_slice(&header_bytes);
+      env.extend_from_slice(&proof_bytes);
       debug_assert!(env.starts_with(&V7_128_ZK_WIRE_HEADER));
       debug_assert_eq!(env.len(), V7_HEADER_LEN + proof_bytes.len());
       Some(env)
@@ -879,9 +958,16 @@ fn execute_aggr_v7_on_program(
   let hints = stark_verifier::prepare_advice(checked, &advice)?;
   let arg_words = v7_aggr_args(allowed_blob, out_claim_bytes);
   let args = checked.field().decode(&arg_words)?;
-  let record = hints
-    .execute(V7_AGGR_ENTRY, args.clone())
-    .map_err(|e| format!("ix_aggr_v7 execute failed: {e}"))?;
+  let record = match crate::executor::Executor::try_execute_native(
+    checked,
+    &hints,
+    V7_AGGR_ENTRY,
+    args.clone(),
+  ) {
+    Some(result) => result,
+    None => hints.execute(V7_AGGR_ENTRY, args.clone()),
+  }
+  .map_err(|e| format!("ix_aggr_v7 execute failed: {e}"))?;
   Ok((args, record))
 }
 
