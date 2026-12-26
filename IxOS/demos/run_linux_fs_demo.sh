@@ -26,9 +26,17 @@ set -euo pipefail
 #      Overlay/Mock FS SIP (ZERO `IoCap`!) reads virtual `"from-overlay-mock-fs!"`.
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+REPO_ROOT="$(cd "$ROOT/.." && pwd)"
+IX="$REPO_ROOT/.lake/build/bin/ix"
+IXCC="$REPO_ROOT/IxCC/.lake/build/bin/ixcc"
 PACK="$ROOT/.lake/build/bin/ixos-compile"
 DAEMON="${IXOSD_BIN:-$ROOT/.lake/build/bin/ixosd}"
 CTL="$ROOT/.lake/build/bin/ixosctl"
+
+if [[ ! -x "$IX" || ! -x "$IXCC" ]]; then
+    echo "error: build ix and ixcc first (IX_NATIVE_EXECUTORS=0 lake build ix && lake -d IxCC build ixcc)" >&2
+    exit 1
+fi
 
 TMP="$(mktemp -d /tmp/ixos-linux-fs.XXXXXX)"
 DAEMON_PID=""
@@ -46,9 +54,15 @@ CFLAGS="-O2 -ffreestanding -fno-builtin -fno-stack-protector -mno-red-zone \
   -fno-asynchronous-unwind-tables -fno-optimize-sibling-calls -fno-jump-tables -fPIE \
   -Wall -Wextra -I$ROOT/tender"
 
-echo "=== 1. Compile Linux FS Driver SIP & Client/Adversarial/Mock SIPs -> .ixsip ==="
-cc -c $CFLAGS "$ROOT/demos/linux_fs_sip.c"       -o "$TMP/linux_fs.o"
-cc -c $CFLAGS "$ROOT/demos/linux_fs_demo_sips.c" -o "$TMP/fs_clients.o"
+echo "=== 1. Compile 100% Pure-Ix Linux FS & Overlay MockFS SIPs + Demo Client SIPs -> .ixsip ==="
+lake -d "$ROOT" env "$IX" compile --no-build \
+    --consts IxFsSrvMod.linuxFsStep,IxFsSrvMod.mockFsStep \
+    --equations --out "$TMP/ix_fs_srv.ixe" "$ROOT/demos/IxFsServerApps.lean" >/dev/null
+PIDS=()
+( "$IXCC" compile --ixos --replay-only "$TMP/ix_fs_srv.ixe" --root IxFsSrvMod.linuxFsStep -o "$TMP/ix_linux_fs.o" >/dev/null ) & PIDS+=($!)
+( "$IXCC" compile --ixos --replay-only "$TMP/ix_fs_srv.ixe" --root IxFsSrvMod.mockFsStep  -o "$TMP/ix_mock_fs.o"  >/dev/null ) & PIDS+=($!)
+( cc -c $CFLAGS "$ROOT/demos/linux_fs_demo_sips.c" -o "$TMP/fs_clients.o" ) & PIDS+=($!)
+for p in "${PIDS[@]}"; do wait "$p"; done
 
 # Real α-invariant 256-bit Ixon v5 hashes matching `IxFsMod.FsReq` / `IxFsMod.FsResp`
 FS_REQ_T="0f22d48242134e756cd13da950e3dd121464c03bff1d9573bf884d990321a644"
@@ -63,15 +77,17 @@ FS_SHELL_ADDR="000000000000f500000000000000000000000000000000000000000000000005"
 FS_WORKER_MOCK_ADDR="000000000000f500000000000000000000000000000000000000000000000006"
 HOLD_FS_ADDR="000000000000f500000000000000000000000000000000000000000000000007"
 
-"$PACK" pack "$TMP/linux_fs.o" -o "$TMP/linux_fs.ixsip" \
-    --entry "linux_fs_main=${FS_SERVER_ADDR}:monadic"
+"$PACK" pack "$TMP/ix_linux_fs.o" -o "$TMP/linux_fs.ixsip" --init cx_init \
+    --entry "cx_IxFsSrvMod_linuxFsStep.placed=${FS_SERVER_ADDR}:actor"
+
+"$PACK" pack "$TMP/ix_mock_fs.o" -o "$TMP/mock_fs.ixsip" --init cx_init \
+    --entry "cx_IxFsSrvMod_mockFsStep.placed=${MOCK_FS_ADDR}:actor"
 
 "$PACK" pack "$TMP/fs_clients.o" -o "$TMP/fs_clients.ixsip" \
     --entry "fs_worker_main=${FS_WORKER_ADDR}:monadic" \
     --param "chan-send:${FS_REQ_T}" --param "chan-recv:${FS_RESP_T}" \
     --param "word:${NAT_WORD_T}" --param "chan-send:${NAT_WORD_T}" \
     --entry "fs_worker_main=${FS_WORKER_MOCK_ADDR}:monadic" \
-    --entry "mock_fs_main=${MOCK_FS_ADDR}:monadic" \
     --entry "rogue_fs_main=${ROGUE_FS_ADDR}:monadic" \
     --entry "fs_shell_root_main=${FS_SHELL_ADDR}:monadic" \
     --entry "hold_fs_main=${HOLD_FS_ADDR}:monadic"
@@ -91,6 +107,7 @@ for _ in $(seq 1 50); do [[ -S "$SOCK" ]] && break; sleep 0.1; done
 
 "$CTL" --socket "$SOCK" account 1000 48 100 >/dev/null
 "$CTL" --socket "$SOCK" load "$TMP/linux_fs.ixsip"   >/dev/null
+"$CTL" --socket "$SOCK" load "$TMP/mock_fs.ixsip"    >/dev/null
 "$CTL" --socket "$SOCK" load "$TMP/fs_clients.ixsip" >/dev/null
 
 echo ""

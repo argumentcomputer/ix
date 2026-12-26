@@ -1869,7 +1869,11 @@ private def handleCtlSpawnFs (ds : DaemonState) (reqId : Word64)
       match ds.st.lookupEntry? fsTa with
       | none => stepCtlReply ds reqId (pb! "ERR fs entrypoint not loaded")
       | some (mod, entry) =>
-        let (st1, resp1) := ds.st.step (.spawnEntry none acc fsTa [] 10000 0 131072)
+        let isStep := entry.kind == .monadicStep
+        let isActor := entry.kind == .actor
+        let isBlob := isStep || isActor
+        let stackSz : Nat := if isBlob then 262144 else 131072
+        let (st1, resp1) := ds.st.step (.spawnEntry none acc fsTa [] 10000 0 stackSz)
         match resp1 with
         | .sipSpawned fsSid =>
           let (st2, rGrant) := st1.step (.grantFsMount fsSid)
@@ -1880,7 +1884,10 @@ private def handleCtlSpawnFs (ds : DaemonState) (reqId : Word64)
             | .slabAllocated fsCtx =>
               let fsBase := slabAddrOfId ds.poolBase fsCtx
               let entryAddr := mod.codeBase + UInt64.ofNat entry.textOffset.toNat
-              let initAddr := computeInitAddr ds.initOffsets mod entry false
+              let initAddr := computeInitAddr ds.initOffsets mod entry isBlob
+              let kindTag : Nat := if isActor then 3 else if isStep then 2 else 0
+              let a0 := if isBlob then Word64.zero else Word64.ofNat acc
+              let a2 := if isBlob then Word64.ofNat acc else Word64.zero
               let okMsg :=
                 pb! "OK SPAWNFS sip=" ++ natToBytes fsSid ++
                 pb! " account=" ++ natToBytes acc ++
@@ -1893,8 +1900,8 @@ private def handleCtlSpawnFs (ds : DaemonState) (reqId : Word64)
                 effects := [.slabProtect fsCtx protRW 1, syncFsHolderEffect st3]
                 action := .prepareSip fsSid
                   (Word64.ofUInt64 entryAddr) (Word64.ofUInt64 initAddr)
-                  (Word64.ofUInt64 fsBase) 131072
-                  (Word64.ofNat acc) Word64.zero Word64.zero Word64.zero Word64.zero 0 [] }
+                  (Word64.ofUInt64 fsBase) stackSz
+                  a0 Word64.zero a2 Word64.zero Word64.zero kindTag [] }
             | _ =>
               let (stRoll, _) := st2.step (.killSip fsSid .oom)
               stepCtlReply { ds with st := stRoll } reqId
@@ -1924,13 +1931,17 @@ private def handleCtlSpawnFsBidir (ds : DaemonState) (reqId : Word64)
       match ds.st.lookupEntry? aTa, ds.st.lookupEntry? bTa with
       | some (aMod, aEntry), some (bMod, bEntry) =>
         let aStep := aEntry.kind == .monadicStep
+        let bStep := bEntry.kind == .monadicStep
         let aActor := aEntry.kind == .actor
+        let bActor := bEntry.kind == .actor
         let aBlob := aStep || aActor
+        let bBlob := bStep || bActor
         let aStackSz : Nat := if aBlob then 262144 else 65536
+        let bStackSz : Nat := if bBlob then 262144 else 131072
         let (st1, resp1) := ds.st.step (.spawnEntry none acc aTa [] 10000 0 aStackSz)
         match resp1 with
         | .sipSpawned aSid =>
-          let (st2, resp2) := st1.step (.spawnEntry none acc bTa [] 10000 0 131072)
+          let (st2, resp2) := st1.step (.spawnEntry none acc bTa [] 10000 0 bStackSz)
           match resp2 with
           | .sipSpawned bSid =>
             let (st2g, rGrant) := st2.step (.grantFsMount bSid)
@@ -1949,12 +1960,13 @@ private def handleCtlSpawnFsBidir (ds : DaemonState) (reqId : Word64)
                   let aEntryAddr := aMod.codeBase + UInt64.ofNat aEntry.textOffset.toNat
                   let bEntryAddr := bMod.codeBase + UInt64.ofNat bEntry.textOffset.toNat
                   let aInit := computeInitAddr ds.initOffsets aMod aEntry aBlob
-                  let bInit := computeInitAddr ds.initOffsets bMod bEntry false
+                  let bInit := computeInitAddr ds.initOffsets bMod bEntry bBlob
                   let extraLines :=
                     if extraArgs.isEmpty then [] else (0x0A :: joinBytes 0x0A extraArgs)
                   let bidirBlob :=
                     digestToHexBytes reqTa ++ [0x0A] ++ digestToHexBytes respTa ++ extraLines
                   let aKind : Nat := if aActor then 3 else if aStep then 2 else 0
+                  let bKind : Nat := if bActor then 3 else if bStep then 2 else 0
                   let prep1 : NativeAction := .prepareSip aSid
                     (Word64.ofUInt64 aEntryAddr) (Word64.ofUInt64 aInit)
                     (Word64.ofUInt64 aBase) aStackSz
@@ -1962,9 +1974,9 @@ private def handleCtlSpawnFsBidir (ds : DaemonState) (reqId : Word64)
                     Word64.zero Word64.zero aKind (if aBlob then bidirBlob else [])
                   let prep2 : NativeAction := .prepareSip bSid
                     (Word64.ofUInt64 bEntryAddr) (Word64.ofUInt64 bInit)
-                    (Word64.ofUInt64 bBase) 131072
+                    (Word64.ofUInt64 bBase) bStackSz
                     (Word64.ofNat reqCid) (Word64.ofNat respCid) (Word64.ofNat acc)
-                    Word64.zero Word64.zero 0 []
+                    Word64.zero Word64.zero bKind (if bBlob then bidirBlob else [])
                   let okMsg :=
                     pb! "OK SPAWNFSBIDIR client=" ++ natToBytes aSid ++
                     pb! " fsSip=" ++ natToBytes bSid ++

@@ -81,6 +81,20 @@ static const uint64_t IXOS_CATALOG_RESP_TYPE[4] = {
     0x00283816636ae686ULL, 0x896b0fc64a9cc5c6ULL
 };
 
+/* Real α-invariant 256-bit Ixon v5 hash of `IxOS.Abi.StoreReq`:
+ *   90b1453fc9306841a8dff6d2b809df62a55c335518526abca6e51a3b5bf43792 */
+static const uint64_t IXOS_STORE_REQ_TYPE[4] = {
+    0x90b1453fc9306841ULL, 0xa8dff6d2b809df62ULL,
+    0xa55c335518526abcULL, 0xa6e51a3b5bf43792ULL
+};
+
+/* Real α-invariant 256-bit Ixon v5 hash of `IxOS.Abi.StoreResp`:
+ *   63410b790ba4630106285dbb63f637d19d7d504d62d92ad4ab88466cb08a85b8 */
+static const uint64_t IXOS_STORE_RESP_TYPE[4] = {
+    0x63410b790ba46301ULL, 0x06285dbb63f637d1ULL,
+    0x9d7d504d62d92ad4ULL, 0xab88466cb08a85b8ULL
+};
+
 #define IXOS_IXCC_ROOT_OFFSET  640ULL
 #define IXOS_IXCC_SLAB_BYTES   65536ULL
 #define IXOS_IXCC_TAG_BOXED    0x7F01ULL

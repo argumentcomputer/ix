@@ -165,6 +165,39 @@ inductive StewardResp where
   | outcome (status value : UInt64) (note : String)
   | bye     (code : UInt64)
 
+/-! ## 4c. §2.7 BLAKE3 Content-Addressed `StoreCap` & Typed-Object Wire Protocol -/
+
+/-- Positive error numbers specific to content-addressed `StoreCap` verification. -/
+def errCorrupt      : UInt64 := 74 -- EBADMSG: BLAKE3 digest mismatch (disk bit-flip / tampering)
+def errTypeMismatch : UInt64 := 71 -- EPROTO:  envelope `typeAddr` ≠ caller's `expectedType`
+
+/-- Typed request sent by an unprivileged client SIP to the pure-Ix `StoreCap` / Typed-Object
+Persistence SIP (`tags 0..4`; zero nullary constructors so every message is a uniform `IxCC`
+heap cell at slab offset `640`). -/
+inductive StoreReq where
+  /-- Wrap `(typeAddr, payload)` in a pointer-free canonical `IXOB` envelope, hash via pure-Ix
+      BLAKE3-256, persist atomically (CoW) via `DirCap`, and warm-cache a `PF_R` `FrozenArena`. -/
+  | putBlob    (typeAddr : Hash256) (payload : ByteArray)
+  /-- Fetch a content-addressed typed blob by `(blobHash, expectedType)`. Serves warm `PF_R`
+      cache hits zero-copy; on cold read from `DirCap`, verifies BLAKE3 digest (`errCorrupt`)
+      and schema `typeAddr` (`errTypeMismatch`) before materializing & freezing into `PF_R`. -/
+  | getBlob    (blobHash expectedType : Hash256)
+  /-- Query whether `blobHash` is currently warm-cached in RAM (`cached = 1`) or cold (`0`). -/
+  | statBlob   (blobHash : Hash256)
+  /-- Drop all warm `PF_R` cached arenas (reclaiming slabs; forces cold disk read + re-hash). -/
+  | evictCache (dummy : UInt64)
+  /-- Cleanly shut down the ObjectStore SIP. -/
+  | quit       (code : UInt64)
+
+/-- Typed response from the pure-Ix `StoreCap` / Typed-Object Persistence SIP (`tags 0..4`;
+zero nullary constructors so every response is a uniform `PF_R` `IxCC` cell at offset `640`). -/
+inductive StoreResp where
+  | okPut  (blobHash : Hash256) (size : UInt64)
+  | okBlob (blobHash typeAddr : Hash256) (payload : ByteArray)
+  | okStat (cached size : UInt64)
+  | okUnit (code : UInt64)
+  | err    (errno : UInt64)
+
 /-! ## 5. Pinned Protocol & Well-Known Address Hashes (`Hash256`) -/
 
 def fsReqHash : Hash256 :=
@@ -277,5 +310,35 @@ def ixStewardClientAddr : Hash256 :=
 
 def ixRogueCapAddr : Hash256 :=
   Hash256.mk8 0x44444444 0x44444444 0x44444444 0x44444444 0x44444444 0x44444444 0x44444444 0x44440012
+
+/-- Real α-invariant 256-bit Ixon v5 hash of `IxOS.Abi.StoreReq`:
+`90b1453fc9306841a8dff6d2b809df62a55c335518526abca6e51a3b5bf43792`. -/
+def storeReqHash : Hash256 :=
+  Hash256.mk8 0x90b1453f 0xc9306841 0xa8dff6d2 0xb809df62 0xa55c3355 0x18526abc 0xa6e51a3b 0x5bf43792
+
+/-- Real α-invariant 256-bit Ixon v5 hash of `IxOS.Abi.StoreResp`:
+`63410b790ba4630106285dbb63f637d19d7d504d62d92ad4ab88466cb08a85b8`. -/
+def storeRespHash : Hash256 :=
+  Hash256.mk8 0x63410b79 0x0ba46301 0x06285dbb 0x63f637d1 0x9d7d504d 0x62d92ad4 0xab88466c 0xb08a85b8
+
+/-- Well-known entrypoint address for the 100% pure-Ix Host-Mount Linux FS Driver SIP. -/
+def linuxFsAddr : Hash256 :=
+  Hash256.mk8 0x00000000 0x0000f500 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x00000001
+
+/-- Well-known entrypoint address for the 100% pure-Ix Writable In-Memory VFS SIP (zero IoCap). -/
+def memFsAddr : Hash256 :=
+  Hash256.mk8 0x00000000 0x0000f500 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x00000008
+
+/-- Well-known entrypoint address for the 100% pure-Ix §2.7 BLAKE3 `StoreCap` & Typed-Object SIP. -/
+def objectStoreAddr : Hash256 :=
+  Hash256.mk8 0x00000000 0x0000f500 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x00000009
+
+/-- Well-known entrypoint address for the pure-Ix `StoreCap` E2E test client actor. -/
+def storeDemoClientAddr : Hash256 :=
+  Hash256.mk8 0x00000000 0x0000f500 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x0000000a
+
+/-- Well-known entrypoint address for the pure-Ix `MemFs` E2E test client actor. -/
+def memFsDemoClientAddr : Hash256 :=
+  Hash256.mk8 0x00000000 0x0000f500 0x00000000 0x00000000 0x00000000 0x00000000 0x00000000 0x0000000b
 
 end IxOS.Abi

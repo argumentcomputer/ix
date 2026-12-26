@@ -103,7 +103,7 @@ wait_all() {
     return "$rc"
 }
 
-echo "=== 1. Parallel Compile: 100% Pure-Ix Shell, Catalog, FS, Streams (10 stages) & Fib ==="
+echo "=== 1. Parallel Compile: 100% Pure-Ix Shell, Catalog, LinuxFS, MockFS, FS, Streams (10 stages) & Fib ==="
 PIDS=()
 ( lake -d "$ROOT" env "$IX" compile --no-build \
     --consts IxFsMod.analyzeResp,IxFsMod.ixReaderStep,IxFsMod.ixWriterStep,IxFsMod.ixPipelineStep,IxFsMod.ixBigFileStep \
@@ -114,10 +114,11 @@ PIDS=()
 ( lake -d "$ROOT" env "$IX" compile --no-build \
     --consts IxShellMod.ixCatalogStep,IxShellMod.ixShellStep \
     --equations --out "$TMP/ix_shell.ixe" "$ROOT/demos/IxShellApps.lean" >/dev/null ) & PIDS+=($!)
+( lake -d "$ROOT" env "$IX" compile --no-build \
+    --consts IxFsSrvMod.linuxFsStep,IxFsSrvMod.mockFsStep \
+    --equations --out "$TMP/ix_fs_srv.ixe" "$ROOT/demos/IxFsServerApps.lean" >/dev/null ) & PIDS+=($!)
 ( "$IX" compile --no-build --consts LeanStepApps.fibStep --equations \
     --out "$TMP/ix_fib.ixe" "$ROOT/demos/LeanStepApps.lean" >/dev/null ) & PIDS+=($!)
-( cc -c $CFLAGS "$ROOT/demos/linux_fs_sip.c"       -o "$TMP/linux_fs.o" ) & PIDS+=($!)
-( cc -c $CFLAGS "$ROOT/demos/linux_fs_demo_sips.c" -o "$TMP/mock_fs.o" ) & PIDS+=($!)
 ( cc -c $CFLAGS "$ROOT/demos/apps_sip.c"           -o "$TMP/apps.o" ) & PIDS+=($!)
 wait_all "${PIDS[@]}"
 
@@ -136,6 +137,8 @@ PIDS=()
     -o "$TMP/ix_streams.o" >/dev/null ) & PIDS+=($!)
 ( "$IXCC" compile --ixos --replay-only "$TMP/ix_shell.ixe" --root IxShellMod.ixCatalogStep -o "$TMP/ix_catalog.o" >/dev/null ) & PIDS+=($!)
 ( "$IXCC" compile --ixos --replay-only "$TMP/ix_shell.ixe" --root IxShellMod.ixShellStep   -o "$TMP/ix_shell.o"   >/dev/null ) & PIDS+=($!)
+( "$IXCC" compile --ixos --replay-only "$TMP/ix_fs_srv.ixe" --root IxFsSrvMod.linuxFsStep  -o "$TMP/ix_linux_fs.o" >/dev/null ) & PIDS+=($!)
+( "$IXCC" compile --ixos --replay-only "$TMP/ix_fs_srv.ixe" --root IxFsSrvMod.mockFsStep   -o "$TMP/ix_mock_fs.o"  >/dev/null ) & PIDS+=($!)
 ( "$IXCC" compile --ixos "$TMP/ix_fib.ixe" --root LeanStepApps.fibStep -o "$TMP/ix_fib.o" >/dev/null ) & PIDS+=($!)
 wait_all "${PIDS[@]}"
 
@@ -189,11 +192,12 @@ fi
 echo "Packed 100% pure-Ix Shell & Catalog: ix_shell.ixsip ($(stat -c%s "$TMP/ix_shell.ixsip")B), ix_catalog.ixsip ($(stat -c%s "$TMP/ix_catalog.ixsip")B)"
 "$PACK" pack "$TMP/ix_fib.o" -o "$STORE/ix_fib.ixsip" \
     --entry "cx_LeanStepApps_fibStep=$IX_FIB_ADDR:step" --init cx_init >/dev/null
-"$PACK" pack "$TMP/linux_fs.o" -o "$TMP/linux_fs.ixsip" \
-    --entry "linux_fs_main=$FS_SRV_ADDR:monadic" >/dev/null
-"$PACK" pack "$TMP/mock_fs.o" -o "$TMP/mock_fs.ixsip" \
-    --entry "mock_fs_main=$MOCK_FS_ADDR:monadic" \
+"$PACK" pack "$TMP/ix_linux_fs.o" -o "$TMP/linux_fs.ixsip" --init cx_init \
+    --entry "cx_IxFsSrvMod_linuxFsStep.placed=$FS_SRV_ADDR:actor" >/dev/null
+"$PACK" pack "$TMP/ix_mock_fs.o" -o "$TMP/mock_fs.ixsip" --init cx_init \
+    --entry "cx_IxFsSrvMod_mockFsStep.placed=$MOCK_FS_ADDR:actor" \
     --param "chan-recv:$FS_REQ_T" --param "chan-send:$FS_RESP_T" >/dev/null
+echo "Packed 100% pure-Ix LinuxFS & MockFS: linux_fs.ixsip ($(stat -c%s "$TMP/linux_fs.ixsip")B), mock_fs.ixsip ($(stat -c%s "$TMP/mock_fs.ixsip")B)"
 "$PACK" pack "$TMP/apps.o" -o "$TMP/apps.ixsip" \
     --entry "fib=$FIB_ADDR:monadic" \
     --entry "primes=$PRIMES_ADDR:monadic" \

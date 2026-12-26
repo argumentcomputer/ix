@@ -160,6 +160,9 @@ NOLIBC_CFLAGS=(
     -DIXOS_NOLIBC -DIXOS_TENDER_NO_LEAN
     -O2 -Wall -Wextra -Werror
 )
+if cc --version 2>&1 | grep -qi clang; then
+    NOLIBC_CFLAGS+=(-Wno-unused-command-line-argument)
+fi
 
 cc -x assembler-with-cpp -DIXOS_NOLIBC \
     -c "$IXOS_DIR/tender/nolibc/start_x86_64.S" -o "$BUILD/start_x86_64.o"

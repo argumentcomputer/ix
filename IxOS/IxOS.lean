@@ -3,6 +3,14 @@ import IxOS.Format
 import IxOS.HeapAbi
 import IxOS.Fs
 import IxOS.Abi
+import IxOS.FsAbi
+import IxOS.Blake3
+import IxOS.FsCore
+import IxOS.FsServer
+import IxOS.ObjectStoreCodec
+import IxOS.ObjectStore
+import IxOS.FsProof
+import IxOS.ObjectStoreProof
 import IxOS.Stream
 import IxOS.Shell
 import IxOS.Steward

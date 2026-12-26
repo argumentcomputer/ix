@@ -438,7 +438,11 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
       match ctx.st.lookupEntry? fsTa with
       | none => return (ctx, "ERR fs entrypoint not loaded", false, false)
       | some (mod, entry) =>
-        let (st1, resp1) := ctx.st.step (.spawnEntry none acc fsTa [] 10000 0 131072)
+        let isStep := entry.kind == .monadicStep
+        let isActor := entry.kind == .actor
+        let isBlob := isStep || isActor
+        let stackSz : Nat := if isBlob then 262144 else 131072
+        let (st1, resp1) := ctx.st.step (.spawnEntry none acc fsTa [] 10000 0 stackSz)
         match resp1 with
         | .sipSpawned fsSid =>
           let (st2, rGrant) := st1.step (.grantFsMount fsSid)
@@ -451,10 +455,16 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
               let fsBase := slabAddrOfId ctx.poolBase fsCtx
               let entryAddr := mod.codeBase + UInt64.ofNat entry.textOffset.toNat
               let initOff := (ctx.initOffsets.find? (fun p => p.1 == mod.id)).map (·.2) |>.getD 0
-              let initAddr := if initOff != entry.textOffset && initOff != 0 then mod.codeBase + UInt64.ofNat initOff.toNat else 0
+              let initAddr :=
+                if initOff != entry.textOffset && (isBlob || initOff != 0) then
+                  mod.codeBase + UInt64.ofNat initOff.toNat
+                else 0
+              let kindTag : UInt64 := if isActor then 3 else if isStep then 2 else 0
               syncFsHolder st3
               let stBase ← tenderPrepareSip (UInt64.ofNat fsSid) entryAddr initAddr fsBase
-                131072 (UInt64.ofNat acc) 0 0 0 0 0 ""
+                (UInt64.ofNat stackSz)
+                (if isBlob then 0 else UInt64.ofNat acc) 0
+                (if isBlob then UInt64.ofNat acc else 0) 0 0 kindTag ""
               if stBase == 0 then
                 let (stRoll, _) := st3.step (.killSip fsSid .oom)
                 syncFreedSlabs st3 stRoll
@@ -483,13 +493,17 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
       match ctx.st.lookupEntry? aTa, ctx.st.lookupEntry? bTa with
       | some (aMod, aEntry), some (bMod, bEntry) =>
         let aStep := aEntry.kind == .monadicStep
+        let bStep := bEntry.kind == .monadicStep
         let aActor := aEntry.kind == .actor
+        let bActor := bEntry.kind == .actor
         let aBlob := aStep || aActor
+        let bBlob := bStep || bActor
         let aStackSz : Nat := if aBlob then 262144 else 65536
+        let bStackSz : Nat := if bBlob then 262144 else 131072
         let (st1, resp1) := ctx.st.step (.spawnEntry none acc aTa [] 10000 0 aStackSz)
         match resp1 with
         | .sipSpawned aSid =>
-          let (st2, resp2) := st1.step (.spawnEntry none acc bTa [] 10000 0 131072)
+          let (st2, resp2) := st1.step (.spawnEntry none acc bTa [] 10000 0 bStackSz)
           match resp2 with
           | .sipSpawned bSid =>
             let (st2g, rGrant) := st2.step (.grantFsMount bSid)
@@ -512,16 +526,18 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
                   let aInitOff := (ctx.initOffsets.find? (fun p => p.1 == aMod.id)).map (·.2) |>.getD 0
                   let bInitOff := (ctx.initOffsets.find? (fun p => p.1 == bMod.id)).map (·.2) |>.getD 0
                   let aInit := if aInitOff != aEntry.textOffset && (aBlob || aInitOff != 0) then aMod.codeBase + UInt64.ofNat aInitOff.toNat else 0
-                  let bInit := if bInitOff != bEntry.textOffset && bInitOff != 0 then bMod.codeBase + UInt64.ofNat bInitOff.toNat else 0
+                  let bInit := if bInitOff != bEntry.textOffset && (bBlob || bInitOff != 0) then bMod.codeBase + UInt64.ofNat bInitOff.toNat else 0
                   let extraLines := if extraArgs.isEmpty then "" else "\n" ++ String.intercalate "\n" extraArgs
                   let bidirBlob := digestToHex reqTa ++ "\n" ++ digestToHex respTa ++ extraLines
                   let aKind : UInt64 := if aActor then 3 else if aStep then 2 else 0
+                  let bKind : UInt64 := if bActor then 3 else if bStep then 2 else 0
                   syncFsHolder st6
                   let sb1 ← tenderPrepareSip (UInt64.ofNat aSid) aEntryAddr aInit aBase
                     (UInt64.ofNat aStackSz) (UInt64.ofNat reqCid) (UInt64.ofNat respCid) (UInt64.ofNat acc) 0 0
                     aKind (if aBlob then bidirBlob else "")
                   let sb2 ← tenderPrepareSip (UInt64.ofNat bSid) bEntryAddr bInit bBase
-                    131072 (UInt64.ofNat reqCid) (UInt64.ofNat respCid) (UInt64.ofNat acc) 0 0 0 ""
+                    (UInt64.ofNat bStackSz) (UInt64.ofNat reqCid) (UInt64.ofNat respCid) (UInt64.ofNat acc) 0 0
+                    bKind (if bBlob then bidirBlob else "")
                   if sb1 == 0 || sb2 == 0 then
                     let (stK1, _) := st6.step (.killSip aSid .oom)
                     let (stK2, _) := stK1.step (.killSip bSid .oom)

@@ -245,6 +245,91 @@ open IxOS
 /-- info: 'IxOS.Steward.runStewardClientActor' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.Steward.runStewardClientActor
 
+/-- info: 'IxOS.Blake3.blake3_empty' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Blake3.blake3_empty
+
+/-- info: 'IxOS.Blake3.blake3_2049B' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Blake3.blake3_2049B
+
+/-- info: 'IxOS.Blake3.blake3Bytes_lanes_lt_2p32' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Blake3.blake3Bytes_lanes_lt_2p32
+
+/-- info: 'IxOS.FsProof.isValidRelBytes_no_dotdot' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.FsProof.isValidRelBytes_no_dotdot
+
+/-- info: 'IxOS.FsProof.resolveUnderPrefixBytes_prefix_confined' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.FsProof.resolveUnderPrefixBytes_prefix_confined
+
+/-- info: 'IxOS.FsProof.resolveUnderPrefix_rejects_traversal' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.FsProof.resolveUnderPrefix_rejects_traversal
+
+/-- info: 'IxOS.FsProof.mintAttenuatedCap_monotonic_ro' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.FsProof.mintAttenuatedCap_monotonic_ro
+
+/-- info: 'IxOS.FsProof.mintAttenuatedCap_never_root' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.FsProof.mintAttenuatedCap_never_root
+
+/-- info: 'IxOS.FsProof.invalidatePath_clears_all' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.FsProof.invalidatePath_clears_all
+
+/-- info: 'IxOS.FsProof.insertCache_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.FsProof.insertCache_bounded
+
+/-- info: 'IxOS.FsProof.lookupCache_after_insert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.FsProof.lookupCache_after_insert
+
+/-- info: 'IxOS.FsProof.memFsDispatch_ro_preserves_tree' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.FsProof.memFsDispatch_ro_preserves_tree
+
+/-- info: 'IxOS.FsProof.memFs_write_atomic_read_roundtrip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.FsProof.memFs_write_atomic_read_roundtrip
+
+/-- info: 'IxOS.FsProof.sortDirEntries_sorted' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.FsProof.sortDirEntries_sorted
+
+/-- info: 'IxOS.FsServer.runLinuxFsActor' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.FsServer.runLinuxFsActor
+
+/-- info: 'IxOS.FsServer.runMockFsActor' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.FsServer.runMockFsActor
+
+/-- info: 'IxOS.FsServer.runMemFsActor' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.FsServer.runMemFsActor
+
+/-- info: 'IxOS.ObjectStoreCodec.decodeEnvelopeBytes_encodeEnvelopeBytes' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxOS.ObjectStoreCodec.decodeEnvelopeBytes_encodeEnvelopeBytes
+
+/-- info: 'IxOS.ObjectStoreProof.verifyEnvelope_blake3_accepts_honest' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.ObjectStoreProof.verifyEnvelope_blake3_accepts_honest
+
+/-- info: 'IxOS.ObjectStoreProof.verifyEnvelope_blake3_rejects_bitflip' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.ObjectStoreProof.verifyEnvelope_blake3_rejects_bitflip
+
+/-- info: 'IxOS.ObjectStoreProof.verifyEnvelope_blake3_rejects_type_mismatch' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.ObjectStoreProof.verifyEnvelope_blake3_rejects_type_mismatch
+
+/-- info: 'IxOS.ObjectStoreProof.verifyEnvelope_blake3_ok_implies_authentic' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxOS.ObjectStoreProof.verifyEnvelope_blake3_ok_implies_authentic
+
+/-- info: 'IxOS.ObjectStoreProof.blobFileNameBytes_isValidRel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.ObjectStoreProof.blobFileNameBytes_isValidRel
+
+/-- info: 'IxOS.ObjectStoreProof.witness_bitflip_rejected' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.ObjectStoreProof.witness_bitflip_rejected
+
+/-- info: 'IxOS.ObjectStore.runObjectStoreActor' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.ObjectStore.runObjectStoreActor
+
+/-- info: 'IxOS.ObjectStore.runStoreDemoClientActor' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.ObjectStore.runStoreDemoClientActor
+
+/-- info: 'IxOS.ObjectStore.runMemFsDemoClientActor' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.ObjectStore.runMemFsDemoClientActor
+
 /-! ## 2. Concrete Non-Vacuity Witness -/
 
 /-- Concrete upper-half Ring-0 pool: 4 slabs of 64 KiB starting at `0xFFFF888000000000`. -/
@@ -896,6 +981,53 @@ def runFsTests : IO Unit := do
   check "IxOS.Stream grepStepChunk/grepAll matches across mid-token chunk boundary + EOF carry"
     (gStreamed == gDirect && gDirect == gExpected &&
      Stream.grepAll "NO_MATCH".toByteArray.data.toList mixed == [])
+
+  -- Pure-Ix BLAKE3-256 + FsCore (confinement, attenuation, page cache, MemFsTree) + ObjectStore
+  let b3Empty := FsAbi.hash256ToHexStr (Blake3.blake3Bytes [])
+  let b3Abc   := FsAbi.hash256ToHexStr (Blake3.blake3Bytes (FsAbi.bytesOfStr "abc"))
+  check "IxOS.Blake3 matches official BLAKE3-256 vectors for '' and 'abc'"
+    (b3Empty == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262" &&
+     b3Abc == "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85")
+
+  -- FsCore path confinement, monotonic DirCap attenuation, and MemFsTree CRUD
+  let rootCap := FsCore.rootMountCap 0 1 true
+  let roChild? := FsCore.mintAttenuatedCap [rootCap] rootCap "alice/src" false 2 3
+  let roOk := match roChild? with
+    | .ok c =>
+      c.prefix == "alice/src" && !c.writable && !c.isRoot &&
+      (match FsCore.mintAttenuatedCap [rootCap, c] c "." true 4 5 with
+       | .error e => e == Fs.errAcces
+       | .ok _ => false)
+    | .error _ => false
+  let (t1, _) := FsCore.memMkdir FsCore.emptyMemTree "alice"
+  let (t2, _) := FsCore.memMkdir t1 "alice/src"
+  let (t3, _) := FsCore.memWrite t2 "alice/src/b.txt" 0 Fs.openAtomic "two".toByteArray
+  let (t4, _) := FsCore.memWrite t3 "alice/src/a.txt" 0 Fs.openAtomic "one".toByteArray
+  let readdirOk := match FsCore.memReaddir t4 "alice/src" with
+    | Fs.FsResp.okBytes _ _ bs => String.fromUTF8! bs == "F 3 a.txt\nF 3 b.txt\n"
+    | _ => false
+  check "IxOS.FsCore path confinement, monotonic attenuation, and sorted MemFsTree CRUD"
+    (roOk && readdirOk &&
+     FsCore.resolveUnderPrefix "alice/src" "../secret.txt" == none &&
+     FsCore.resolveUnderPrefix "alice/src" "/etc/passwd" == none)
+
+  -- §2.7 BLAKE3 ObjectStore envelope roundtrip, schema-mismatch refusal & 1-bit disk flip refusal
+  let envRaw := ObjectStoreCodec.encodeEnvelopeBytes ObjectStore.demoTypeA
+    (FsAbi.bytesOfStr ObjectStore.demoPayloadStr)
+  let envHash := Blake3.blake3Bytes envRaw
+  let envGood := match ObjectStore.verifyEnvelope envHash ObjectStore.demoTypeA envRaw with
+    | .ok ps => FsAbi.bytesEq ps (FsAbi.bytesOfStr ObjectStore.demoPayloadStr)
+    | .error _ => false
+  let envBadType := match ObjectStore.verifyEnvelope envHash ObjectStore.demoTypeB envRaw with
+    | .error e => e == Abi.errTypeMismatch
+    | .ok _ => false
+  let envCorrupt := match ObjectStore.verifyEnvelope envHash ObjectStore.demoTypeA
+      (ObjectStore.flipLastByte envRaw) with
+    | .error e => e == Abi.errCorrupt
+    | .ok _ => false
+  check "IxOS.ObjectStore verifyEnvelope accepts honest, rejects schema mismatch (71) & bitflip (74)"
+    (envGood && envBadType && envCorrupt &&
+     FsCore.isValidRelBytes (ObjectStoreCodec.blobFileNameBytes envHash))
 
 end IxOSTests
 

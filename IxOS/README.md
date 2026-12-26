@@ -262,40 +262,58 @@ never an unverified shadow copy of the OS logic:
   - *Stage 3 (bare metal):* swap **only** Part B for a KVM / x86-64 Ring-0 tender
     (4-level page tables, APIC SMP, VirtIO rings) over `IxCC.Ring0.UpperHalf`.
 
-### 2.7 Filesystem & Persistent Storage Architecture (Stage 1 Linux FS Implemented)
+### 2.7 Pure-Ix Filesystem & Persistent Storage Architecture (100% Pure-Ix SIP FS + §2.7 BLAKE3 `StoreCap` Implemented)
 
 To preserve zero ambient authority, single-address-space memory safety, and backend
 flexibility, IxOS deliberately avoids both a POSIX ambient `/` tree in the Monitor Core
 and raw persistent-memory (`mmap`-of-live-pointers) storage:
 
-- **Filesystem as an unprivileged SIP (FS-agnostic Monitor, native `IxCC` ABI):** Normal SIPs have no kernel
-  filesystem syscalls; they talk over zero-copy typed IPC channels (`IXOS_FS_REQ_TYPE` /
-  `IXOS_FS_RESP_TYPE`, pinned by the real α-invariant 256-bit Ixon v5 hashes of `IxFsMod.FsReq`
-  and `IxFsMod.FsResp` in `IxOS/tender/ixos_fs_abi.h`) using the native `IxCC` heap cell layout
-  directly (root cell at slab offset `640`, native `String`/`ByteArray` cells, `rc = INT32_MIN`
-  on `PF_R` frozen slabs), so **100% pure Ix SIPs** (`ixcc --ixos`) and C SIPs speak the exact
-  same FS wire ABI with zero serialization. Only **one** isolated driver SIP holds the Monitor's
-  unique `fsMountHolder` `IoCap` (Stage 1: explicit host `--mount` subtrees via Linux
-  `openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS)` in
-  `IxOS/tender/tender.c` + `linux_fs_sip.c`; Stage 3: VirtIO-blk / NVMe DMA directly into slabs).
-  All other SIPs calling host-FS `ixos_io` ops receive `-EPERM`, and duplicate `grantFsMount`
-  attempts fail closed (`grantFsMount_unique`, `fsMount_revoked_on_exit`, `fsMount_revoked_on_kill`).
+- **100% Pure-Ix Filesystem SIPs (FS-agnostic Monitor, native `IxCC` ABI, zero C):** Normal SIPs
+  have no kernel filesystem syscalls; they talk over zero-copy typed IPC channels (`FsReq` /
+  `FsResp`, pinned by their real α-invariant 256-bit Ixon v5 hashes in `IxOS.Fs`, `IxOS.Abi`,
+  and `IxOS/tender/ixos_fs_abi.h`) using the native `IxCC` heap cell layout directly (root cell
+  at slab offset `640`, `rc = INT32_MIN` on `PF_R` frozen slabs), so **100% pure-Ix SIPs**
+  (`ixcc --ixos --replay-only`) and C SIPs speak the exact same wire ABI with zero serialization.
+  Three formally verified pure-Ix FS server actors (`IxOS.FsServer`, sharing `IxOS.FsCore` +
+  `IxOS.FsProof`) run live:
+  1. **`runLinuxFsActor` (`linuxFsAddr`)**: 100% pure-Ix Stage 1 host-mount Linux FS driver SIP
+     holding the Monitor's unique `fsMountHolder` `IoCap` (`--mount <host_dir>` via Linux
+     `openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS)` in `tender.c`;
+     Stage 3 swaps only the tender hook for VirtIO-blk / NVMe DMA). All other SIPs calling
+     host-FS `ixos_io` ops receive `-EPERM`, and duplicate `grantFsMount` attempts fail closed
+     (`grantFsMount_unique`, `fsMount_revoked_on_exit`, `fsMount_revoked_on_kill`).
+  2. **`runMemFsActor` (`memFsAddr`)**: 100% pure-Ix full writable in-memory capability VFS SIP
+     with **zero `IoCap` and zero Linux syscalls** (CRUD, sorted `readdir`, nested RO/RW
+     `DirCap` attenuation, and hardware zero-copy `PF_R` page caching).
+  3. **`runMockFsActor` (`mockFsAddr`)**: 100% pure-Ix read-only overlay MockFS SIP for
+     per-process FS virtualization (`run ix-read --mock`).
 - **Hard RAM ↔ Disk safety boundary (bytes on disk, zero-copy `PF_R` page cache in RAM):**
   - *Storage layer (bytes + attenuated `DirCap`s):* Disk stores **pointer-free, copy-on-write
     atomic byte files** (`IXOS_FS_O_ATOMIC` temp-file + `renameat` replacement) beneath
-    **capability-scoped directories** (`DirCap` with monotonic RO/RW attenuation and zero
-    `..`/symlink escape).
-  - *Zero-copy `PF_R` Page Cache:* `linux_fs_sip.c` caches immutable `FrozenArena` (`PF_R`)
-    native-`IxCC` `FsResp.okBytes` slabs keyed by `(host_path, offset, length, size, mtime_ns)`
-    and shares the exact same physical `PF_R` pointer across multiple concurrent Ix or C client
-    SIPs—and directly into `EntryKind.pure` Ix functions (`IxFsMod.analyzeResp`)—with zero disk
-    reads and zero copies (invalidated automatically on write/unlink/rename).
+    **capability-scoped directories** (`DirCap` with proved path confinement, monotonic RO/RW
+    attenuation, and zero `..`/symlink escape in `IxOS.FsProof`).
+  - *Zero-copy `PF_R` Page Cache:* Both `runLinuxFsActor` and `runMemFsActor` seal read
+    responses via `freezeVal` into immutable `FrozenArena` (`PF_R`) native-`IxCC` `FsResp.okBytes`
+    slabs keyed by `(hostPath, offset, reqLen, fileSize, mtime)` and forward the exact same
+    physical `PF_R` pointer across concurrent Ix or C client SIPs—and directly into
+    `EntryKind.pure` Ix functions (`IxFsMod.analyzeResp`)—with zero disk reads and zero copies
+    (invalidated automatically on write/unlink/rename, with proved coherency & bounds in
+    `IxOS.FsProof`).
+  - *§2.7 BLAKE3 Content-Addressed `StoreCap` & Typed-Object `PF_R` Persistence (`IxOS.Blake3`,
+    `IxOS.ObjectStoreCodec`, `IxOS.ObjectStore`, `IxOS.ObjectStoreProof`):* Layered cleanly over
+    any `DirCap` over pinned α-invariant `StoreReq` / `StoreResp` IPC, `runObjectStoreActor`
+    wraps `(typeAddr, payload)` in a pointer-free canonical `IXOB` v1 wire envelope, hashes it
+    with 100% pure-Ix single- & multi-chunk **BLAKE3-256** (`IxOS.Blake3`), persists atomically
+    (CoW) as `<hex64>.ixob` (proved traversal-free via `blobFileNameBytes_isValidRel`), and
+    materializes verified blobs into a warm zero-copy `PF_R` cache. On cold reads, disk
+    bit-flips/tampering fail closed with `errCorrupt (74)` and schema `typeAddr` mismatches fail
+    closed with `errTypeMismatch (71)` (proved unconditionally in `IxOS.ObjectStoreProof`).
 - **Zero-`SipId` delegation & multi-client multiplexing:** `MonitorState.step (.openChanToPeer ...)`
-  (`ixos_open_chan_peer`) lets an FS SIP mint attenuated `(subReq, subResp)` channel pairs
-  to its caller without ever exposing either SIP's `SipId`; `MonitorState.step (.recvAny ...)`
+  (`ixos_open_chan_peer`) lets pure-Ix FS SIPs mint attenuated `(subReq, subResp)` channel pairs
+  to callers without ever exposing either SIP's `SipId`; `MonitorState.step (.recvAny ...)`
   (`ixos_ipc_recv_any`) multiplexes N client channels with zero busy-wait; and transferable
-  channel endpoints (`.chanSend` / `.chanRecv`) let a Shell SIP hand attenuated `DirCap`s—or
-  swap in an alternative in-memory/encrypted/overlay FS SIP—to any child SIP at `spawnEntry`.
+  channel endpoints (`.chanSend` / `.chanRecv`) let a Shell or client SIP hand attenuated
+  `DirCap`s—or swap in `memFsStep`/`mockFsStep`/`objectStoreStep`—to any child SIP at `spawnEntry`.
 
 ---
 
@@ -318,7 +336,15 @@ and raw persistent-memory (`mmap`-of-live-pointers) storage:
 | `IxOS.Format` | Multi-entrypoint `.ixsip` binary codec (`encodeImage`/`decodeImage`), structural validator (`validateImage` with pure-module stub restriction), load-time `call rel32` patcher (`patchImageText`), tagged `AdmissionProof`, and `AdmissionCache` (`admitImage`) |
 | `IxOS.HeapAbi` | Verified `IxCC` cross-SIP heap boundary ABI (`objectsStartOffset = 640`, `immortalRc = 0x80000000`, `sealImmortalHeader_*` proofs, fail-closed `validateSlabGraph` / `sealSlabGraph` ensuring slab-containment and zero-write `PF_R` frozen sharing) |
 | `IxOS.Fs` | Reusable pure-Ix capability filesystem client library (`FsReq`/`FsResp` pinned to real α-invariant 256-bit Ixon v5 hashes `fsReqTypeHash`/`fsRespTypeHash`, explicit `DirCap` handle, `TextStats` with proved chunk-boundary invariance `updateList_append` and lossless bit-packing `unpack_pack`, multi-chunk `splitChunks`/`repeatBytes`, and reusable `runFsActor` driver supporting single-RPC, atomic/multi-chunk `writeAll`, multi-chunk `PF_R` streaming `readStatsAll`, and zero-copy `callPure`) |
-| `IxOS.Abi` | Shared cross-SIP pure-Ix wire types & pinned real α-invariant 256-bit Ixon v5 hashes: immediate-safe `Hash256` (`8 × 32-bit` lanes, zero big-Nat in `IxCC`), `StreamConfig` (`file \| pattern \| pair`), `DynSpawnArg`, native `CatalogReq`/`CatalogResp`/`CatalogEntry`, and capability masks + `StewardReq`/`StewardResp` |
+| `IxOS.Abi` | Shared cross-SIP pure-Ix wire types & pinned real α-invariant 256-bit Ixon v5 hashes: immediate-safe `Hash256` (`8 × 32-bit` lanes, zero big-Nat in `IxCC`), `StreamConfig` (`file \| pattern \| pair`), `DynSpawnArg`, native `CatalogReq`/`CatalogResp`/`CatalogEntry`, capability masks + `StewardReq`/`StewardResp`, and §2.7 `StoreReq`/`StoreResp` (`errCorrupt`, `errTypeMismatch`) |
+| `IxOS.FsAbi` | Extended `ixos_actor_entry` event (`evTag 0..7`) & step (`tag 0..38`, adding `recvAnyChan`, `openChanPeer`, `freezeVal`, host-FS `fsMountHolder` I/O ops, and `getChanId`) ABI plus shared zero-`NatLib` byte/string/hex utilities |
+| `IxOS.Blake3` | 100% pure-Ix, `Init`-only, zero-`NatLib` single- & multi-chunk BLAKE3-256 (`blake3Bytes`, `blake3ByteArray`, `blake3Digest`) using 32-bit masked `UInt64` lanes with kernel-proved official vectors (`""`, `"abc"`, 64B, 65B, 1024B, 1025B, 2049B) and 32-bit lane bounds (`blake3Bytes_lanes_lt_2p32`) |
+| `IxOS.FsCore` | Verified zero-`NatLib` pure-Ix filesystem core shared by all pure-Ix FS SIPs: strict path validation & prefix confinement (`isValidRelBytes`, `resolveUnderPrefix`), 32-slot `MountCap` table with monotonic RO/RW attenuation (`mintAttenuatedCap`), bounded 16-entry `PF_R` `PageCacheEntry` cache (`lookupCache`, `insertCache`, `invalidatePath`), and full writable in-memory capability VFS (`MemFsTree`, sorted `memReaddir`, `memFsDispatch`) |
+| `IxOS.FsServer` | 100% pure-Ix FS server actors compiled via `ixcc --ixos --replay-only` (ZERO C, ZERO `NatLib`): `runLinuxFsActor` (drop-in host-mount `--mount` driver SIP replacing `linux_fs_sip.c` with hardware `PF_R` page cache), `runMockFsActor` (replacing `mock_fs_main`), and `runMemFsActor` (full writable zero-syscall VFS SIP with `DirCap` attenuation and `PF_R` page cache) |
+| `IxOS.FsProof` | 36 machine-checked theorems directly on executed `IxOS.FsCore` functions (standard axioms only): `isValidRelBytes_no_dotdot`, `resolveUnderPrefixBytes_prefix_confined`, `resolveUnderPrefix_rejects_traversal`, `mintAttenuatedCap_monotonic_ro`, `mintAttenuatedCap_never_root`, `invalidatePath_clears_all`, `insertCache_bounded`, `lookupCache_after_insert`, `memFsDispatch_ro_preserves_tree`, `memFs_write_atomic_read_roundtrip`, `sortDirEntries_sorted` |
+| `IxOS.ObjectStoreCodec` | Zero-`NatLib` pointer-free canonical `IXOB` v1 wire codec (`encodeEnvelopeBytes`, non-wrapping `listHasLenU64`-guarded `decodeEnvelopeBytes`), `blobFileName`, `verifyEnvelopeWith`, bounded warm `PF_R` `StoreCacheEntry` cache, and 26 machine-checked codec/cache theorems (`decodeEnvelopeBytes_encodeEnvelopeBytes`, `decodeEnvelopeBytes_payload_le`) |
+| `IxOS.ObjectStore` | 100% pure-Ix §2.7 BLAKE3 `StoreCap` & typed-object `PF_R` persistence SIP (`verifyEnvelope`, `runObjectStoreActor`) plus pure-Ix zero-C E2E clients (`runStoreDemoClientActor`, `runMemFsDemoClientActor`) |
+| `IxOS.ObjectStoreProof` | Machine-checked §2.7 BLAKE3 `StoreCap` & confinement theorems (standard axioms only): `verifyEnvelope_blake3_accepts_honest`, `verifyEnvelope_blake3_rejects_bitflip`, `verifyEnvelope_blake3_rejects_type_mismatch`, unconditional `verifyEnvelope_blake3_ok_implies_authentic`, `blobFileNameBytes_isValidRel`, and kernel-checked bit-flip & schema-mismatch non-vacuity witnesses (`witness_bitflip_rejected`) |
 | `IxOS.Steward` | 100% pure-Ix zero-ambient-authority **Steward SIP** (`runStewardActor`), confined client (`runStewardClientActor`), and adversarial rogue-capability actor (`runRogueCapActor`) compiled via `ixcc --ixos --replay-only` with zero C and zero `NatLib` |
 | `IxOS.Stream` | Monitor-typed zero-copy streams & concurrent multi-core pipelines (`StreamMsg` pinned to real α-invariant 256-bit Ixon v5 hash `streamMsgTypeHash`, `StreamIn`/`StreamOut`, tail-recursive O(1)-stack `asciiUpperBytes` and streaming line-grep `grepStepChunk`/`grepAll` with proved `u64Lt_eq_decide`, `u8Eq_eq_decide`, `asciiUpperByte_idem`, `asciiUpperList_{eq_map,length,append,idem}`, `listHasPrefix_iff`, `listContains_iff`, `grepStepChunk_append`, `grepAll_append`, and reusable pure-Ix drivers `runStreamMap`, zero-copy `PF_R` `runStreamPass`, `runStreamStatsSink`, `runFsSource`/`runFsSourceDyn`, `runFsSink`/`runFsSinkDyn`, `runStreamGrepDyn`, and zero-copy `PF_R` 1→2 fan-out `runStreamTee`) |
 | `IxOS.Shell` | 100% pure-Ix capability-native Shell (`runShellActor`) and Catalog/Store (`runCatalogActor`) actors compiled natively via `ixcc --ixos` with zero C: supports interactive & scripted sessions, `caps`/`where`/`lock`, FS verbs, zero-copy `PF_R` `analyze`, streamed > 64 KiB Store loading (`readStoreChunk` + `loadCodeChunks` up to 2 MiB), `run [--ro\|--rw\|--mock]`, and concurrent `pipe` pipelines including dynamic `PF_R` `StreamConfig` stages and zero-copy `tee` fan-out |
@@ -405,16 +431,26 @@ nix develop --command bash IxOS/demos/run_lean_preempt_demo.sh
 #     contrast without `--ixos-slab`
 nix develop --command bash IxOS/demos/run_lean_multislab_demo.sh
 
-# Run the Stage 1 Linux host-mount FS SIP, attenuated DirCap, PF_R page cache & overlay-FS demo:
+# Run the 100% Pure-Ix Host-Mount Linux FS SIP, attenuated DirCap, PF_R page cache & Pure-Ix Overlay-FS demo:
 #   - starts 4-core `ixosd --mount <host_dir>` with unique `fsMountHolder` `IoCap` granted to
-#     `linux_fs_sip.c` (`openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS)`)
+#     100% pure-Ix `IxFsSrvMod.linuxFsStep` (`ixcc --ixos --replay-only`, ZERO C FS driver!)
 #   - exercises mkdir, atomic CoW write, stat, deterministic sorted readdir, read, rename, unlink,
 #     nested attenuated `DirCap` minting (`/` -> `alice` RW -> `alice/src` RO via `ixos_open_chan_peer`
 #     + `ixos_ipc_recv_any`), and hardware zero-copy `PF_R` page-cache sharing (`worker_ptr == alice_ptr`)
 #   - verifies all adversarial controls fail closed (path traversal, symlink escape, RO write/unlink/
 #     escalation, rogue direct `ixos_io(IXOS_IO_FS_*)` -> `-EPERM`, duplicate `spawn-fs` -> rejected),
-#     and swaps the exact same worker binary onto an unprivileged in-memory Overlay/Mock FS SIP!
+#     and swaps the exact same worker binary onto the 100% pure-Ix `IxFsSrvMod.mockFsStep` SIP!
 nix develop --command bash IxOS/demos/run_linux_fs_demo.sh
+
+# Run the 100% Pure-Ix SIP FS Suite (Zero-Syscall Writable MemFS + Pure-Ix LinuxFS + §2.7 BLAKE3 StoreCap):
+#   - ZERO C in any FS, ObjectStore, or client SIP (`IxFsServerApps.lean` -> `ixcc --ixos --replay-only`)
+#   - Test A: zero-`IoCap` writable `memFsStep` CRUD, sorted `readdir`, shared `PF_R` page-cache pointer
+#     across parent & attenuated RO child `DirCap` (`tag=701/702`), and 6/6 adversarial blocks (`tag=703`)
+#   - Test B: dynamic `mintSubdir` + `spawnTyped` of `objectStoreStep` over `linuxFsStep` (`--mount`),
+#     pure-Ix BLAKE3-256 `IXOB` persistence (`tag=801`), warm `PF_R` pointer match (`tag=802`), schema
+#     mismatch refusal `EPROTO=71` (`tag=803`), `evictCache` cold disk re-hash (`tag=804`), LIVE 1-bit
+#     disk corruption refusal `EBADMSG=74` (`tag=805`), and 64/64 slabs reclaimed!
+nix develop --command bash IxOS/demos/run_pure_sip_fs_demo.sh
 
 # Run the 100% Static Zero-Libc Self-Hosted Native IxCC Monitor (`ixosd-native`) E2E suite:
 #   - compiles `IxOS.NativeMonitor` (wrapping the exact verified `IxOS.Monitor` + `IxOS.Format`
@@ -426,9 +462,9 @@ nix develop --command bash IxOS/demos/run_linux_fs_demo.sh
 #     `trampoline.S` (`%fs:16` direct TCB TLS)
 #   - asserts `ixosd-native` has zero `INTERP`/`DYNAMIC` segments (`ldd`: `not a dynamic executable`
 #     — ZERO `libc.so.6`, `libpthread`, `ld.so`, `libleanshared`, `mimalloc`, or `libgmp`) and runs
-#     all 7 live E2E demo suites (`run_demos`, `run_linux_fs_demo`, `run_lean_actors_demo`,
-#     `run_lean_multislab_demo`, `run_lean_preempt_demo`, `run_ixos_shell_demo`, and the
-#     zero-ambient-authority `run_cap_steward_demo`) directly on `ixosd-native` with 64/64 slabs free!
+#     all 9 live E2E demo suites (`run_demos`, `run_linux_fs_demo`, `run_lean_actors_demo`,
+#     `run_lean_multislab_demo`, `run_lean_preempt_demo`, `run_ixos_shell_demo`,
+#     `run_cap_steward_demo`, and `run_pure_sip_fs_demo`) directly on `ixosd-native` with 64/64 slabs free!
 nix develop --command bash IxOS/scripts/build_native_ixosd.sh
 nix develop --command bash IxOS/demos/run_native_monitor_demo.sh
 
