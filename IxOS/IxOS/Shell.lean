@@ -1205,21 +1205,32 @@ private def buildCatalogRows (acc : List CatalogEntry) :
     | _ => buildCatalogRows acc rows specs
   | _, _ => listRev acc
 
-/-- Seeded catalog of all 18 IxOS demo & system apps (decoded from ONE compact `PackStr`). -/
+/-- Seeded catalog of all 49 IxOS demo, system & `ix-coreutils` apps (decoded from ONE compact `PackStr`). -/
 def seedCatalog : List CatalogEntry :=
   buildCatalogRows [] (splitBytesBy 10 [] [] (unpackBytes catalogTablePack)) catalogSpecs
+
+/-- Maximum `CatalogEntry` items emitted per `CatalogResp.entries` IPC message so both the
+64 KiB IPC slab and the Shell's 4,093-byte `consoleWrite` chunk budget stay bounded for
+arbitrarily large catalogs. -/
+private def catalogPageSize : UInt64 := 16
+
+/-- Continuation status code in `CatalogResp.entries` indicating more pages follow on `ch1`. -/
+private def catStatusMore : UInt64 := 100
 
 /-- State machine for `runCatalogActor` (constructor 0 `init` is nullary). -/
 inductive CatalogState where
   | init
-  | waitReq   (table : List CatalogEntry)
-  | refresh   (table : List CatalogEntry) (status : UInt64) (note : String)
-              (todo : List CatalogEntry) (doneRev : List CatalogEntry) (quitAfter : Bool)
-  | waitSend  (table : List CatalogEntry) (quitAfter : Bool)
-  | fetchRead (table : List CatalogEntry) (storeFile : String) (offset seq : UInt64)
-  | fetchSend (table : List CatalogEntry) (storeFile : String) (nextOff nextSeq : UInt64)
-              (isLast : Bool)
-  | done      (code : UInt64)
+  | waitReq      (table : List CatalogEntry)
+  | refresh      (table : List CatalogEntry) (status : UInt64) (note : String)
+                 (todo : List CatalogEntry) (doneRev : List CatalogEntry)
+                 (pageCount : UInt64) (quitAfter : Bool)
+  | waitSend     (table : List CatalogEntry) (quitAfter : Bool)
+  | waitSendPage (table : List CatalogEntry) (status : UInt64) (note : String)
+                 (remTodo : List CatalogEntry) (quitAfter : Bool)
+  | fetchRead    (table : List CatalogEntry) (storeFile : String) (offset seq : UInt64)
+  | fetchSend    (table : List CatalogEntry) (storeFile : String) (nextOff nextSeq : UInt64)
+                 (isLast : Bool)
+  | done         (code : UInt64)
 
 private def catFindExact (name : String) : List CatalogEntry → Option CatalogEntry
   | [] => none
@@ -1249,7 +1260,7 @@ private def catStartRefresh (table : List CatalogEntry) (status : UInt64) (note 
       (CatalogState.waitSend table quitAfter)
   | e :: rest =>
     ExtendedActorStep.lookupEntry e.target
-      (CatalogState.refresh table status note (e :: rest) [] quitAfter)
+      (CatalogState.refresh table status note (e :: rest) [] 0 quitAfter)
 
 private def catHandleReq (table : List CatalogEntry) (req : CatalogReq) :
     CatalogStep CatalogState :=
@@ -1298,7 +1309,7 @@ def runCatalogActor (st : CatalogState) (ev : CatalogEvent) : CatalogStep Catalo
     match ev with
     | ExtendedActorEvent.okObj req _ => catHandleReq table req
     | _ => ExtendedActorStep.exit 0
-  | CatalogState.refresh table status note todo doneRev quitAfter =>
+  | CatalogState.refresh table status note todo doneRev pageCount quitAfter =>
     let cid : UInt64 :=
       match ev with
       | ExtendedActorEvent.okWord w => w
@@ -1309,19 +1320,33 @@ def runCatalogActor (st : CatalogState) (ev : CatalogEvent) : CatalogStep Catalo
         (CatalogState.waitSend table quitAfter)
     | e :: rest =>
       let doneRev' := { e with codeId := cid } :: doneRev
+      let pageCount' := pageCount + 1
       match rest with
       | [] =>
         ExtendedActorStep.sendFrozen 1 (CatalogResp.entries status note (listRev doneRev'))
           (CatalogState.waitSend table quitAfter)
       | nextE :: more =>
-        ExtendedActorStep.lookupEntry nextE.target
-          (CatalogState.refresh table status note (nextE :: more) doneRev' quitAfter)
+        if u64Eq pageCount' catalogPageSize then
+          ExtendedActorStep.sendFrozen 1 (CatalogResp.entries catStatusMore note (listRev doneRev'))
+            (CatalogState.waitSendPage table status note (nextE :: more) quitAfter)
+        else
+          ExtendedActorStep.lookupEntry nextE.target
+            (CatalogState.refresh table status note (nextE :: more) doneRev' pageCount' quitAfter)
   | CatalogState.waitSend table quitAfter =>
     if quitAfter then ExtendedActorStep.exit 0
     else
       match ev with
       | ExtendedActorEvent.okWord _ => ExtendedActorStep.recv 0 (CatalogState.waitReq table)
       | _ => ExtendedActorStep.exit 0
+  | CatalogState.waitSendPage table status note remTodo quitAfter =>
+    match ev with
+    | ExtendedActorEvent.okWord _ =>
+      match remTodo with
+      | [] => ExtendedActorStep.recv 0 (CatalogState.waitReq table)
+      | nextE :: more =>
+        ExtendedActorStep.lookupEntry nextE.target
+          (CatalogState.refresh table status note (nextE :: more) [] 0 quitAfter)
+    | _ => ExtendedActorStep.exit 0
   | CatalogState.fetchRead table storeFile offset seq =>
     match ev with
     | ExtendedActorEvent.okBytes data _ =>
@@ -1438,6 +1463,7 @@ inductive LoadCont where
 inductive WriteNext where
   | toPrompt
   | yieldThenPrompt
+  | recvMoreApps
   | readNextChunk        (path : String) (off chunks firstSlab totalSz : UInt64) (lastByte : UInt8)
   | loadLookupAfterAdmit (target : Hash256) (k : LoadCont)
   | waitRunDone          (name : String) (doneCid : UInt64)
@@ -2163,7 +2189,11 @@ private def handleCatRespGo (f : Step2) (ctx : ShellCtx) (k : CatCont) (resp : C
     | CatCont.shutdown => actFsRpc ctx DirCap.quitReq FsCont.shutdown
     | CatCont.listApps =>
       match resp with
-      | CatalogResp.entries _ _ items => actSay ctx (formatCatalogEntries items)
+      | CatalogResp.entries st _ items =>
+        if u64Eq st catStatusMore then
+          actSayThen ctx (formatCatalogEntries items) WriteNext.recvMoreApps
+        else
+          actSay ctx (formatCatalogEntries items)
       | _ => actSayM ctx mErrCatUnexp
     | CatCont.inspectApp query =>
       match resp with
@@ -2742,6 +2772,8 @@ private def stepWriteNextGo (f : Step2) (ctx : ShellCtx) (next : WriteNext) :
     match next with
     | WriteNext.toPrompt => actPrompt ctx
     | WriteNext.yieldThenPrompt => ExtendedActorStep.yield (ShellState.prompt ctx)
+    | WriteNext.recvMoreApps =>
+      actRecvChan ctx.catRespCid hCatResp 7 (ShellState.catRpc ctx true CatCont.listApps)
     | WriteNext.readNextChunk path off chunks firstSlab totalSz lastByte =>
       actFsRpc ctx (DirCap.readReq path off maxChunkBytes)
         (FsCont.readChunk path off chunks firstSlab totalSz lastByte)
