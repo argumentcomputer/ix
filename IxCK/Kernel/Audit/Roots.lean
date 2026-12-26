@@ -10,6 +10,7 @@ import IxCK.Kernel.Verify.Cached.PerBlock
 import IxCK.Kernel.Audit.Axioms
 import IxCK.Kernel.Audit.Imports
 import IxCK.Kernel.Audit.Runtime
+import IxCK.Kernel.Audit.Policy
 
 /-! # The required roots and their frozen boundaries
 
@@ -324,20 +325,6 @@ def fidelityRoots : Array Lean.Name :=
     ``Ix.Kernel.Cached.checkDecls_consts, ``Ix.Kernel.Admission.Installed.consts,
     ``Ix.Kernel.Admission.checkBytesWith_consts, ``Ix.Kernel.Admission.checkBytes_consts]
 
-/-- The executable entry whose runtime closure is audited: the certified entry
-`Ix.Kernel.Admission.checkBytes`, which runs the verified fold behind the Ixon
-reader, and that entry over explicit tables and over decoded records. -/
-def publicOperations : Array Lean.Name :=
-  #[``Ix.Kernel.Admission.checkBytes, ``Ix.Kernel.Admission.checkBytesWith,
-    ``Ix.Kernel.Admission.checkConstantsWith, ``Ix.Kernel.Admission.checkConstants]
-
-/-- The verified fold, the kernel of the entry. -/
-def kernelOperations : Array Lean.Name := #[``Ix.Kernel.Cached.checkDecls]
-
-/-- The Ixon reader of the entry. -/
-def readerOperations : Array Lean.Name :=
-  #[``Ix.Kernel.Reader.readRecords, ``Ix.Kernel.Admission.readStream]
-
 /-- The tiered entries (the typing tier, `IxCK/Kernel/Admission/Tier.lean`): the
 logical check, then the tier fold. Their closure is frozen apart, so the
 logical entry's is unchanged. -/
@@ -388,111 +375,6 @@ def userAxiomRoots : Array Lean.Name :=
     ``Ix.Kernel.Admission.checkBytesTieredUsingUnder_strict,
     ``Ix.Kernel.Admission.checkBytesTieredUsingUnder_strict_of_nil,
     ``Ix.Kernel.Admission.checkBytesTieredUsingWithUserAxioms_ok_iff]
-
-/-- The certified entry's module, whose import closure is audited. -/
-def publicModules : Array Lean.Name := #[`IxCK.Kernel.Admission]
-
-/-- Module prefixes the kernel-side modules may use: Lean core (`Init` and
-`Std`, which ships with the toolchain), the kernel `Ix.Kernel` (the checker
-and Ix's Ixon boundary beside it), the pure address key and the pure Ixon
-types. It fences the Ixon reader, the record store, the projection writer
-and the pure Ixon types (below), and is the base of `importAllowlist`. `Std`
-is admitted for its maps and their lemmas, which the kernel uses;
-`Classical.choice` reaching kernel definitions through it is accepted, and
-the axiom guards below record where. No `Lean` or `Batteries` module,
-nothing else under `Ix`, and no `Blake3`, `LSpec`, `Cli`, or `lean4lean`
-module may enter; `Lean` enters `Ix.Kernel` only at elaboration time
-(`elaborationImports`). -/
-def kernelImportAllowlist : Array Lean.Name :=
-  #[`Init, `Std, `IxCK.Kernel, `IxCK.Address.Core, `IxCK.Ixon.Types]
-
-/-- The modules under `Ix.Kernel` that the kernel-side modules may not use:
-the certified entry, which runs the kernel and the byte stage beside it, and
-the audits. -/
-def kernelImportDenylist : Array Lean.Name := #[`IxCK.Kernel.Admission, `IxCK.Kernel.Audit]
-
-/-- Module prefixes the certified import closure may use: the kernel-side
-list (`kernelImportAllowlist`), plus exactly the modules of the entry's byte
-stage, as the import closure of `Ix.Kernel.Admission` has them.
-Each is pure Lean core and is audited on its own terms elsewhere:
-* `Ix.Ixon.Codec`, `Ix.Ixon.Wire`, `Ix.Ixon.WireCheck`,
-  `Ix.Ixon.Bounded.Constant`, `Ix.Ixon.Bounded.Universe`, `Ix.Ixon.Canonical`:
-  the canonical per-record decoder and its readers (`Ixon.Audit`, whose
-  `dataImports` is `Init` and these);
-* `Ix.Kernel.Admission`: the certified entry, and `Ix.Kernel.Admission.Bytes`,
-  the batch limits (`preflight`) and the decoding loop (`decodeRecords`)
-  (`Ix.Kernel.Admission.Audit`).
-Nothing else under `Ix.Ixon` (in particular no projection hashing,
-`Ix.Address.Pure`, block order or proof module: `importDenylist` carves the
-entry's theorem and audit modules out of `Ix.Kernel.Admission`) and still no
-`Lean` outside the ruled elaboration-time edges. -/
-def importAllowlist : Array Lean.Name :=
-  kernelImportAllowlist ++ #[`IxCK.Ixon.Codec, `IxCK.Ixon.Wire, `IxCK.Ixon.WireCheck,
-    `IxCK.Ixon.Bounded.Constant, `IxCK.Ixon.Bounded.Universe, `IxCK.Ixon.Canonical, `IxCK.Kernel.Admission]
-
-/-- The modules under `importAllowlist`'s prefixes that the certified import
-closure may not use: the entry's theorems and audit. -/
-def importDenylist : Array Lean.Name :=
-  #[`IxCK.Kernel.Admission.Theorems, `IxCK.Kernel.Admission.Bytes.Theorems, `IxCK.Kernel.Admission.Audit,
-    `IxCK.Kernel.Admission.UserAxioms, `IxCK.Kernel.Audit]
-
-/-- The proofs of the public theorems may additionally use the Ixon codec's
-proof modules (`Ix.Ixon.Verify`, `Ix.Ixon.Bounded.Size`, with their Lean
-proof tooling) and the theorem module itself. -/
-def proofImportAllowlist : Array Lean.Name :=
-  importAllowlist ++ #[`IxCK.Ixon.Bounded.Size, `IxCK.Ixon.Verify, `IxCK.Kernel.Admission.Theorems, `Lean]
-
-/-- The kernel's elaboration-time imports:
-`IxCK/Kernel/BasisGen.lean` (`public meta import Lean`) splices the
-annotated basis and pins. Below these edges only Lean core, `Lean`, and
-`Ix.Kernel` may appear. Upstream's pin generators and JSON pin dumps
-(`PinGen*.lean`, `NatOpPins.lean`) are not carried here: the operations'
-evidence comes with the role table, and the default table's from Ixon
-(`IxCK/Kernel/Ixon/RoleData.lean`). -/
-def elaborationImports : ElaborationImports where
-  importers := #[`IxCK.Kernel.BasisGen]
-  allowed := #[`Init, `Std, `Lean, `IxCK.Kernel]
-
-/-- Modules whose execution replacements are inherited Lean runtime. -/
-def runtimeAllowlist : Array Lean.Name := #[`Init, `Std]
-
-/-- The ruled exceptions to the runtime audit (`docs/kernel.md`, "Trust
-surface"). Each names exactly what it admits:
-* the `@[computed_field]` overrides of the kernel's `Level` (`hashData`),
-  `Expr` (`data`), `Name` (`hashData`) and `Key` (`hashData`);
-* project `@[csimp]` replacements in `Ix.Kernel`, each only with a theorem
-  on the standard axioms;
-* the Ixon codec's two `@[csimp]` replacements (`IxCK/Ixon/Codec.lean`):
-  `getTagN_eq_fast` and `putTagN_eq_fast`, the TagN reader and writer at a
-  fixed flag width with their powers folded, again each only with a
-  theorem on the standard axioms;
-* `withPtrEq`, `withPtrAddr`, their `unsafe` implementations, and
-  the pointer reads under them; and `isExclusiveUnsafe`, the reference-count
-  read behind `withExclusive` (all `Init`, so already inherited);
-* `Ix.Kernel.withExclusive`, `implemented_by` `Ix.Kernel.withExclusiveUnsafe`,
-  whose type carries the obligation `k true = k false`;
-* elaboration-time `meta` code in `BasisGen`
-  (`unsafe evalTerm` wrappers paired by `implemented_by`), which compiled
-  non-`meta` code cannot call.
-
-No `partial` definition is admitted (the in-model generator's were, until
-its walks became total).
-
-No substitution is admitted on an assumption (`assumed` is empty): the
-kernel's closures take their content hash as a parameter. -/
-def runtimeRulings : RuntimeRulings where
-  computedFieldTypes := #[`Ix.Kernel.Level, `Ix.Kernel.Expr, `Ix.Kernel.Name, `Ix.Kernel.Key]
-  csimpModules := #[`IxCK.Kernel, `IxCK.Ixon.Codec]
-  primitives := #[``withPtrEq, ``withPtrEqUnsafe, ``withPtrEqDecEq, ``withPtrAddr,
-    ``withPtrAddrUnsafe, ``ptrEq, ``ptrAddrUnsafe, ``isExclusiveUnsafe]
-  implementations := #[(`Ix.Kernel.withExclusive, `Ix.Kernel.withExclusiveUnsafe)]
-  elaborationModules := #[`IxCK.Kernel.BasisGen]
-
-/-- Assumed execution substitutions for authenticated root entries: **empty**
-(`#[]`). With the `Ix 0.6` `64 B` `B2M16` cutover, `Address.admissionHash`
-(`Ix/Address/Admission.lean`) executes pure Lean `Address.b2m16Pure` directly
-with zero `@[implemented_by]` substitutions and zero foreign code. -/
-def assumedSubstitutions : Array AssumedSubstitution := #[]
 
 end Ix.Kernel.Audit
 

@@ -3,6 +3,7 @@ module
 public import IxCK.Kernel.Model.Inductives.StructFrame
 public import IxCK.Kernel.Model.Capstone
 import IxCK.Kernel.Model.Tiers
+import IxCK.Kernel.Verify.BridgeWfImp
 public section
 
 /-!

@@ -1,6 +1,7 @@
 module
 
-public import IxCK.Kernel.Model.IndPoint
+public import IxCK.Kernel.Model.IndTele
+public import IxCK.Kernel.Verify.Denote.IndFrame
 import IxCK.Kernel.Model.Annot.BitRename
 public section
 

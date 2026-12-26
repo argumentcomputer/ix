@@ -1,6 +1,6 @@
 module
 
-public import IxCK.Kernel.Verify.Cached.Reference
+public import IxCK.Kernel.Verify.Cached.ReferenceCore
 public import IxCK.Kernel.Cached.Policy
 
 @[expose] public section

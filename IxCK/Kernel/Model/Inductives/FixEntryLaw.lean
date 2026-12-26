@@ -2,6 +2,8 @@ module
 
 import IxCK.Kernel.Model.Inductives.StructBodyFrames
 public import IxCK.Kernel.Model.Inductives.FixRealChains
+import IxCK.Kernel.Model.IndPinGrade
+import IxCK.Kernel.Model.IndDomGrade
 public section
 
 /-!

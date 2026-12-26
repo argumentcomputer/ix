@@ -5,6 +5,7 @@ public import IxCK.Kernel.Model.IndRuns
 import IxCK.Kernel.Verify.BridgeWfImp
 import IxCK.Kernel.Model.Annot.BitInst
 import IxCK.Kernel.Verify.Denote.OpenRevDenote
+import IxCK.Kernel.Model.IndSubst
 public section
 
 /-!

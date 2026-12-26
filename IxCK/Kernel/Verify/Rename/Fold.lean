@@ -1,7 +1,7 @@
 module
 
 public import IxCK.Kernel.Verify.Rename.Decl5
-public import IxCK.Kernel.Verify.Cached.Reference
+public import IxCK.Kernel.Verify.Cached.ReferenceCore
 
 @[expose] public section
 

@@ -7,6 +7,8 @@ public import IxCK.Kernel.Model.IndAnnotMem
 `import all` restores that view HERE only. -/
 import all IxCK.Kernel.PropWhen
 import IxCK.Kernel.Model.Annot.BitLevels
+import IxCK.Kernel.Model.IndPointKit
+import IxCK.Kernel.Model.IndSubst
 
 public section
 

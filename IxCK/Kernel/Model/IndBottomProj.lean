@@ -4,6 +4,9 @@ import IxCK.Kernel.Model.IndProjKit
 public import IxCK.Kernel.Model.IndBottomPlain
 import IxCK.Kernel.Model.Annot.BitLevels
 import IxCK.Kernel.Model.Annot.BitRename
+import IxCK.Kernel.Verify.BridgeWfImp
+import IxCK.Kernel.Model.IndStageKit
+import IxCK.Kernel.Model.IndPoint
 public section
 
 /-!

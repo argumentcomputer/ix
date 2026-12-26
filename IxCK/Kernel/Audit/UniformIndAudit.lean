@@ -88,6 +88,17 @@ private def uniformModules : Array Lean.Name :=
     `IxCK.Kernel.Model.Inductives.Uniform.BlockRunAdapter,
     `IxCK.Kernel.Model.Inductives.Uniform.BlockFormerSound,
     `IxCK.Kernel.Model.Inductives.Uniform.BlockTableSound,
+    `IxCK.Kernel.Model.Inductives.Uniform.BlockRecBase,
+    `IxCK.Kernel.Model.Inductives.Uniform.BlockRecClassGen,
+    `IxCK.Kernel.Model.Inductives.Uniform.BlockRecKit,
+    `IxCK.Kernel.Model.Inductives.Uniform.BlockRecDefs,
+    `IxCK.Kernel.Model.Inductives.Uniform.BlockRecClassData,
+    `IxCK.Kernel.Model.Inductives.Uniform.BlockRecShiftRec,
+    `IxCK.Kernel.Model.Inductives.Uniform.BlockRecPrefix,
+    `IxCK.Kernel.Model.Inductives.Uniform.BlockRecIndFlat,
+    `IxCK.Kernel.Model.Inductives.Uniform.BlockRecIndNested,
+    `IxCK.Kernel.Model.Inductives.Uniform.BlockRecAlgebraLeaf,
+    `IxCK.Kernel.Model.Inductives.Uniform.BlockRecPinAgree,
     `IxCK.Kernel.Model.Inductives.Uniform.BlockRecSound,
     `IxCK.Kernel.Model.Inductives.Uniform.BlockSound,
     `IxCK.Kernel.Model.Inductives.Uniform.NativeBridge]
@@ -149,6 +160,17 @@ run_cmd Ix.Kernel.Audit.checkImportsWith uniformModules uniformImportAllowlist u
   IxCK.Kernel.Model.Inductives.Uniform.BlockRunAdapter
   IxCK.Kernel.Model.Inductives.Uniform.BlockFormerSound
   IxCK.Kernel.Model.Inductives.Uniform.BlockTableSound
+  IxCK.Kernel.Model.Inductives.Uniform.BlockRecBase
+  IxCK.Kernel.Model.Inductives.Uniform.BlockRecClassGen
+  IxCK.Kernel.Model.Inductives.Uniform.BlockRecKit
+  IxCK.Kernel.Model.Inductives.Uniform.BlockRecDefs
+  IxCK.Kernel.Model.Inductives.Uniform.BlockRecClassData
+  IxCK.Kernel.Model.Inductives.Uniform.BlockRecShiftRec
+  IxCK.Kernel.Model.Inductives.Uniform.BlockRecPrefix
+  IxCK.Kernel.Model.Inductives.Uniform.BlockRecIndFlat
+  IxCK.Kernel.Model.Inductives.Uniform.BlockRecIndNested
+  IxCK.Kernel.Model.Inductives.Uniform.BlockRecAlgebraLeaf
+  IxCK.Kernel.Model.Inductives.Uniform.BlockRecPinAgree
   IxCK.Kernel.Model.Inductives.Uniform.BlockRecSound
   IxCK.Kernel.Model.Inductives.Uniform.BlockSound
   IxCK.Kernel.Model.Inductives.Uniform.NativeBridge

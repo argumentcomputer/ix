@@ -27,15 +27,25 @@ Verifies that:
   IxCK.Kernel.Binding.BitVecEqns
   IxCK.Kernel.Binding.Witness.Defs
   IxCK.Kernel.Binding.Witness.Chunks1a
-  IxCK.Kernel.Binding.Witness.Chunks1b
+  IxCK.Kernel.Binding.Witness.Chunks1b1
+  IxCK.Kernel.Binding.Witness.Chunks1b2
   IxCK.Kernel.Binding.Witness.Chunks2a
   IxCK.Kernel.Binding.Witness.Chunks2b
   IxCK.Kernel.Binding.Witness.Chunks2c
   IxCK.Kernel.Binding.Witness.Chunks2d
+  IxCK.Kernel.Binding.Witness.Chunks3a
+  IxCK.Kernel.Binding.Witness.Chunks3b
+  IxCK.Kernel.Binding.Witness.Chunks3c
   IxCK.Kernel.Binding.Witness.Chunks3
+  IxCK.Kernel.Binding.Witness.Chunks4a1
+  IxCK.Kernel.Binding.Witness.Chunks4a2
   IxCK.Kernel.Binding.Witness.Chunks4a
+  IxCK.Kernel.Binding.Witness.Chunks4b1
+  IxCK.Kernel.Binding.Witness.Chunks4b2
   IxCK.Kernel.Binding.Witness.Chunks4b
   IxCK.Kernel.Binding.Witness.Chunks5
+  IxCK.Kernel.Binding.Witness.Chunks6a
+  IxCK.Kernel.Binding.Witness.Chunks6b
   IxCK.Kernel.Binding.Witness.Chunks6
   IxCK.Kernel.Binding.Witness.PostChecks
   IxCK.Kernel.Binding.Witness.Eqns1

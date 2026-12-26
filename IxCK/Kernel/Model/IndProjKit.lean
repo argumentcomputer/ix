@@ -1,8 +1,10 @@
 module
 
-public import IxCK.Kernel.Model.IndPinGrade
+public import IxCK.Kernel.Model.IndTowerRead
+public import IxCK.Kernel.Model.IndFrame
 import IxCK.Kernel.Model.Annot.BitInst
 import IxCK.Kernel.Model.Annot.BitRename
+import IxCK.Kernel.Verify.BridgeWfImp
 public section
 
 /-!

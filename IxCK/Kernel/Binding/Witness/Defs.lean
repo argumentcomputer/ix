@@ -4,7 +4,7 @@ import IxCK.Kernel.Ingress.Records
 import IxCK.Kernel.Denotes
 import IxCK.Kernel.Verify.IndexedEnv
 import IxCK.Kernel.Verify.SubstFast
-import IxCK.Kernel.Verify.Cached.SilentRef
+import IxCK.Kernel.Verify.Silent
 import IxCK.Kernel.Verify.BlockRel.Nat
 import IxCK.Kernel.Verify.BlockRel.PureEval
 
@@ -2221,11 +2221,16 @@ def intPowOddCertDecl : Declaration .anon :=
               (kOfNat (kPow (kSucc (x d)) (y d))) (b d))
             (ap (kR .intNeg) (kOfNat (kPow (kSucc (x d)) (y d))))))
 
-def chunk7 : List (Declaration .anon) :=
+def chunk7a : List (Declaration .anon) :=
   [intLeBoolDefn, intLeDefn, intNegOfNatDefn, intSubNatNatDefn,
    intSubNatNatGeCertDecl, intSubNatNatLtCertDecl,
-   intNegDefn, intAddDefn, intSubDefn, intMulDefn, intNatAbsDefn,
+   intNegDefn, intAddDefn]
+
+def chunk7b : List (Declaration .anon) :=
+  [intSubDefn, intMulDefn, intNatAbsDefn,
    intEdivDefn, intEmodDefn, intPowDefn, intPowEvenCertDecl, intPowOddCertDecl]
+
+def chunk7 : List (Declaration .anon) := chunk7a ++ chunk7b
 
 /-! ## Chunk 8: `Int` decision procedures, `Int.bmod`/`Int.bdiv`, `BitVec.toNat`/`BitVec.ult` -/
 
@@ -2370,11 +2375,16 @@ def bitVecUltDefn : Declaration .anon :=
     (bLmT 0 kNat fun w d => bLmT d (ap (kR .bitVec) (w d)) fun x d =>
       bLmT d (ap (kR .bitVec) (w d)) fun y d => kBle (kSucc (x d)) (y d)) .abbrev
 
-def chunk8 : List (Declaration .anon) :=
+def chunk8a : List (Declaration .anon) :=
   [intEqBoolDefn, intEqReflDecl, intEqSoundDecl,
    intDecEqDefn, intDecEqOOCertDecl, intDecEqNNCertDecl,
-   intDecLeDefn, intDecLeOOCertDecl, intDecLeNNCertDecl,
+   intDecLeDefn]
+
+def chunk8b : List (Declaration .anon) :=
+  [intDecLeOOCertDecl, intDecLeNNCertDecl,
    intDecLtDefn, intBmodDefn, intBdivDefn, bitVecToNatDefn, bitVecUltDefn]
+
+def chunk8 : List (Declaration .anon) := chunk8a ++ chunk8b
 
 /-! ## Chunk 9: `List.append`, `Char.utf8Size`, and `String` operations & certificates -/
 
@@ -2688,18 +2698,27 @@ def stringBackDefn : Declaration .anon :=
               (cs d))
         (s d)) .abbrev
 
-def chunk9a : List (Declaration .anon) :=
+def chunk9a1 : List (Declaration .anon) :=
   [listNatBeqDefn, listNatBeqReflDecl, listNatBeqSoundDecl,
-   stringDecEqDefn, stringDecEqCertDecl, stringToByteArrayDefn,
+   stringDecEqDefn]
+
+def chunk9a2 : List (Declaration .anon) :=
+  [stringDecEqCertDecl, stringToByteArrayDefn,
    listAppendDefn, stringAppendDefn]
+
+def chunk9a : List (Declaration .anon) := chunk9a1 ++ chunk9a2
 
 def chunk9b1 : List (Declaration .anon) :=
   [bleTransThmDecl, bleSuccFalseThmDecl,
    charUtf8SizeDefn, charUtf8Size1CertDecl, charUtf8Size2CertDecl]
 
-def chunk9b2 : List (Declaration .anon) :=
-  [charUtf8Size3CertDecl, charUtf8Size4CertDecl, charUtf8Size5CertDecl,
-   stringUtf8ByteSizeDefn, stringBackDefn]
+def chunk9b2a : List (Declaration .anon) :=
+  [charUtf8Size3CertDecl, charUtf8Size4CertDecl]
+
+def chunk9b2b : List (Declaration .anon) :=
+  [charUtf8Size5CertDecl, stringUtf8ByteSizeDefn, stringBackDefn]
+
+def chunk9b2 : List (Declaration .anon) := chunk9b2a ++ chunk9b2b
 
 /-- The complete synthetic 108-role declaration stream (left-associated concatenation of 17 chunks). -/
 def synthDecls : List (Declaration .anon) :=
@@ -2752,13 +2771,17 @@ def env5b : Env .anon := chunk5b.foldl pushDeclEnv env5a
 def env5c : Env .anon := chunk5c.foldl pushDeclEnv env5b
 def env6a : Env .anon := chunk6a.foldl pushDeclEnv env5c
 def env6b : Env .anon := chunk6b.foldl pushDeclEnv env6a
-def env7 : Env .anon := chunk7.foldl pushDeclEnv env6b
-def env8 : Env .anon := chunk8.foldl pushDeclEnv env7
-def env9a : Env .anon := chunk9a.foldl pushDeclEnv env8
+def env7a : Env .anon := chunk7a.foldl pushDeclEnv env6b
+def env7 : Env .anon := chunk7b.foldl pushDeclEnv env7a
+def env8a : Env .anon := chunk8a.foldl pushDeclEnv env7
+def env8 : Env .anon := chunk8b.foldl pushDeclEnv env8a
+def env9a1 : Env .anon := chunk9a1.foldl pushDeclEnv env8
+def env9a : Env .anon := chunk9a2.foldl pushDeclEnv env9a1
 def env9b1 : Env .anon := chunk9b1.foldl pushDeclEnv env9a
+def env9b2a : Env .anon := chunk9b2a.foldl pushDeclEnv env9b1
 
 /-- The kernel-checked synthetic 108-role environment. -/
-def synthEnv : Env .anon := chunk9b2.foldl pushDeclEnv env9b1
+def synthEnv : Env .anon := chunk9b2b.foldl pushDeclEnv env9b2a
 
 /-- Persistent `KeyTrie` index of `synthEnv` (`EnvAgree synthTrie 0 synthEnv`). -/
 def synthTrie : Ix.Kernel.FinalTrie .anon := Ix.Kernel.mkTrieOfEnv synthEnv

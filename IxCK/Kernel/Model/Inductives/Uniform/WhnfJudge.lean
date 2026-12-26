@@ -1,10 +1,10 @@
 module
 
 public import IxCK.Kernel.Semantics.DeclJ
-public import IxCK.Kernel.Model.JudgeRules
+public import IxCK.Kernel.Model.JudgeRulesCore
 public import IxCK.Kernel.Model.JudgeSound
 public import IxCK.Kernel.Model.DeclWeakenRules
-public import IxCK.Kernel.Verify.CoreFastThmBlind
+public import IxCK.Kernel.Semantics.RulesJND
 public import IxCK.Kernel.Verify.Rules.Bridge
 public import IxCK.Kernel.Verify.Silent
 import IxCK.Kernel.Rules.Inversion

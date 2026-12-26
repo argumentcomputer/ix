@@ -1,7 +1,7 @@
 module
 
 public import IxCK.Kernel.Model.FoldJ
-public import IxCK.Kernel.Model.JudgeRules
+public import IxCK.Kernel.Model.JudgeRulesCore
 public import IxCK.Kernel.Model.Inductives.Uniform.LfpClause
 public import IxCK.Kernel.Model.Inductives.Uniform.BasisLfp
 

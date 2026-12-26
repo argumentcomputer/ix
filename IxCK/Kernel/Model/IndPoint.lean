@@ -4,6 +4,7 @@ public import IxCK.Kernel.Model.IndPointKit
 public import IxCK.Kernel.Model.IndProjEta
 import IxCK.Kernel.Model.Annot.BitRename
 import IxCK.Kernel.Verify.Denote.OpenRevDenote
+import IxCK.Kernel.Model.IndCross
 public section
 
 /-!

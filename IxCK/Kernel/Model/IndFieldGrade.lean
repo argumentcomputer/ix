@@ -3,6 +3,7 @@ module
 public import IxCK.Kernel.Model.IndParamGrade
 import IxCK.Kernel.Model.Annot.BitInst
 import IxCK.Kernel.Verify.Denote.OpenRevDenote
+import IxCK.Kernel.Model.IndSubst
 public section
 
 /-!

@@ -3,6 +3,7 @@ module
 public import IxCK.Kernel.Rules.ThmBlind
 public import IxCK.Kernel.Verify.FinalCheck
 public import IxCK.Kernel.Semantics.DeclWeaken
+public import IxCK.Kernel.Semantics.RulesJND
 
 set_option maxHeartbeats 2400000
 
@@ -1383,25 +1384,6 @@ theorem ensureSortFast_mkTrie_soundND {env : Env md} (hSC : StoreClosed env)
     (h : ensureSortFast fuel (mkTrieOfEnv env) 0 d e = .ok u) :
     Rules.RedND env d e (.sort u) :=
   ensureSortFastNat_mkTrie_soundND (natOps := true) hSC h
-
-/-- **`Red.deltaThm`-free judgement package** (`rulesJND`): identical to `Model.rulesJ`
-except every environment-dependent rules judgement runs over `env.eraseThmVals`
-(where `Red.deltaThm` is vacuously uninhabited), while `thmValue` still stores
-the real annotated proof term `v'`. -/
-def Semantics.rulesJND : Semantics.Judgements md where
-  annot _env d e e' := Rules.Annot d e e'
-  infer env d e t := Rules.InferND env .full d e t
-  defeq env d a b := Rules.DefEqND env d a b
-  sort env d t u := Rules.RedND env d t (.sort u)
-  isZero u := ∀ φ : LevelParam → Nat, Level.eval φ u = 0
-  thmValue _ v' := v'
-
-theorem Semantics.judgementsWeaken_rulesJND :
-    Semantics.JudgementsWeaken (Semantics.rulesJND (md := md)) where
-  annot := fun _ h => h
-  infer := fun hx h => Rules.InferND.weaken_thmBlind (EnvExtThmBlind.of_envExt hx) h
-  defeq := fun hx h => Rules.DefEqND.weaken_thmBlind (EnvExtThmBlind.of_envExt hx) h
-  sort := fun hx h => Rules.RedND.weaken_thmBlind (EnvExtThmBlind.of_envExt hx) h
 
 private theorem liftOptSilent_ok' {α : Type} {o : Option α} {a : α}
     (h : liftOptSilent (md := md) o = .ok a) : o = some a := by

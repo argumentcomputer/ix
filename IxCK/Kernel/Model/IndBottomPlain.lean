@@ -1,8 +1,14 @@
 module
 
 public import IxCK.Kernel.Model.IndPinGrade
+public import IxCK.Kernel.Model.IndTransport
 import IxCK.Kernel.Model.Annot.BitLevels
 import IxCK.Kernel.Verify.Denote.OpenRevDenote
+import IxCK.Kernel.Verify.BridgeWfImp
+import IxCK.Kernel.Model.IndPlainParam
+import IxCK.Kernel.Model.IndPoint
+import IxCK.Kernel.Model.IndCross
+import IxCK.Kernel.Model.IndZipField
 public section
 
 /-!

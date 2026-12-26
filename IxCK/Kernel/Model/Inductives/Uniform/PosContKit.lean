@@ -5,12 +5,12 @@ public import IxCK.Kernel.Model.Inductives.Uniform.SetModel
 public import IxCK.Kernel.Model.Levels
 public import IxCK.Kernel.Model.Annot.BitClosed
 public import IxCK.Kernel.Model.Rules.InferSoundKit
-public import IxCK.Kernel.Model.Inductives.StructEntryKit
+public import IxCK.Kernel.Model.Inductives.SpineKit
 public import IxCK.Kernel.Model.IndPinGrade
 import IxCK.Kernel.Model.CtxOkKit
 import IxCK.Kernel.Model.IndSubst
 import IxCK.Kernel.Model.Annot.BitInst
-import IxCK.Kernel.Model.Inductives.FixRecRead
+import IxCK.Kernel.Model.Inductives.StructRecKit2
 
 @[expose] public section
 

@@ -2,7 +2,7 @@ module
 
 public import IxCK.Kernel.Model.LevelRen
 public import IxCK.Kernel.Model.ThmLevels
-public import IxCK.Kernel.Model.JudgeRules
+public import IxCK.Kernel.Model.JudgeRulesCore
 public import IxCK.Kernel.Verify.Shift
 
 @[expose] public section

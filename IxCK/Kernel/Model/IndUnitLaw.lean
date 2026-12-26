@@ -2,6 +2,7 @@ module
 
 import IxCK.Kernel.Semantics.IndBlockRun
 public import IxCK.Kernel.Model.IndTele
+public import IxCK.Kernel.Model.IndMembers
 public import IxCK.Kernel.Model.BasisEq
 import IxCK.Kernel.Model.Annot.BitRename
 import IxCK.Kernel.Model.Annot.BitLevels

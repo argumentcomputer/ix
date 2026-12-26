@@ -3,7 +3,7 @@ module
 public import IxCK.Kernel.Verify.Indexed
 public import IxCK.Kernel.Verify.Cached.SilentRef
 public import IxCK.Kernel.Verify.Cached.ReferenceUnder
-public import IxCK.Kernel.Model.JudgeRules
+public import IxCK.Kernel.Model.JudgeRulesCore
 public import IxCK.Kernel.Model.Fold
 public import IxCK.Kernel.Model.FoldU
 public import IxCK.Kernel.MainTheorem

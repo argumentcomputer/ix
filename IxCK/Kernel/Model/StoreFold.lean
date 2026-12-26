@@ -2,7 +2,8 @@ module
 
 public import IxCK.Kernel.Model.Open.StoredFacts
 public import IxCK.Kernel.Model.ClaimsJ
-public import IxCK.Kernel.Model.JudgeRules
+public import IxCK.Kernel.Model.JudgeRulesCore
+import IxCK.Kernel.Model.Inductives.DeclRecTwin
 public import IxCK.Kernel.Model.Inductives.NativeJudge
 public import IxCK.Kernel.Semantics.DeclJ
 public import IxCK.Kernel.Semantics.Decl

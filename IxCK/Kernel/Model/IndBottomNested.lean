@@ -7,6 +7,10 @@ import IxCK.Kernel.Model.Annot.BitInst
 import IxCK.Kernel.Model.Annot.BitLevels
 import IxCK.Kernel.Model.Annot.BitRename
 import IxCK.Kernel.Verify.Denote.OpenRevDenote
+import IxCK.Kernel.Verify.BridgeWfImp
+import IxCK.Kernel.Model.IndPoint
+import IxCK.Kernel.Model.IndCross
+import IxCK.Kernel.Model.IndZipField
 public section
 
 /-!
@@ -696,7 +700,7 @@ theorem indBottomNested {μ : CheckMode} {env : Env md}
         (Γs.getD (rP + cnF - 1 - i) default) := by
     intro i hi σ hσ
     refine hokA_padded htowerS hokTst (Nat.le_refl _) i hi σ ?_
-    rw [show rP + cnF - (rP + cnF) = 0 from by omega,
+    rw [Nat.sub_self (rP + cnF),
       List.replicate_zero, List.nil_append, List.drop_zero]
     exact hσ
   have hctxOf : ∀ e : Expr md,
@@ -760,7 +764,7 @@ theorem indBottomNested {μ : CheckMode} {env : Env md}
       = some (lhsS.getAppArgs.getLastD (.bvar 0)) := by
     rcases hx : lhsS.getAppArgs[mI]? with _ | y
     · rw [List.getElem?_eq_none_iff, hlarity] at hx
-      omega
+      exact absurd (Nat.lt_succ_self mI) (Nat.not_lt.mpr hx)
     · rw [List.getLastD_eq_getLast?, List.getLast?_eq_getElem?, hlarity,
         Nat.add_sub_cancel, hx, Option.getD_some]
   obtain ⟨vmaj, -, hvmaj⟩ := denoteMetaSpine_getElem?' hcspL mI _ hmajIdx
@@ -777,7 +781,8 @@ theorem indBottomNested {μ : CheckMode} {env : Env md}
     intro q hq
     rw [htkSlen] at hq
     rcases hx : fvs[q]? with _ | x
-    · rw [List.getElem?_eq_none_iff, hfvslen] at hx; omega
+    · rw [List.getElem?_eq_none_iff, hfvslen] at hx
+      exact absurd (Nat.lt_of_lt_of_le hq (Nat.le_add_right rP cnF)) (Nat.not_lt.mpr hx)
     obtain ⟨ty, rfl⟩ := hshapeS q x hx
     rw [show (fvs.take rP).getD q default = Expr.fvar q ty from by
         rw [List.getD, List.getElem?_take_of_lt hq, hx]; rfl,
@@ -860,8 +865,8 @@ theorem indBottomNested {μ : CheckMode} {env : Env md}
       (fun a ha => hbFvs a (List.mem_of_mem_take ha))
       (hpwdR q hq).1 (hpwdR q hq).2 hvpa' hxtlen
       (vals := xs.take rP ++ ys.drop cnP) (n := rP + cnF)
-      hzslen (by omega) (Nat.le_refl _) hzstake
-    rw [show rP + cnF - (rP + cnF) = 0 from by omega, List.replicate_zero,
+      hzslen (Nat.le_add_right rP cnF) (Nat.le_refl _) hzstake
+    rw [Nat.sub_self (rP + cnF), List.replicate_zero,
       List.append_nil] at hcross
     exact ⟨vpa, w0, hvpa, hw0, hcross⟩
   -- ===== the mixed value spine =====
@@ -869,11 +874,11 @@ theorem indBottomNested {μ : CheckMode} {env : Env md}
       (xs.take rP ++ ys.drop cnP) (rP + cnF - 1))
       ++ ys.drop cnP).length = cnP + cnF := by
     rw [List.length_append, List.length_map, List.length_take,
-      List.length_drop, hmargsLen, hlenY]
-    omega
+      List.length_drop, hmargsLen, hlenY,
+      Nat.min_eq_left (Nat.le_add_right cnP cnF), Nat.add_sub_cancel_left]
   have hmixTakeLen : (vmargs.take cnP).length = cnP := by
     rw [List.length_take, hmargsLen]
-    omega
+    exact Nat.min_eq_left (Nat.le_add_right cnP cnF)
   have hmixsp : ∀ (q : Nat) (x : Expr md),
       (psR ++ fvs.drop rP)[q]? = some x →
       ∃ w0, denoteMeta mp.base2.acval env (Level.substFn φ lps us)
@@ -888,28 +893,28 @@ theorem indBottomNested {μ : CheckMode} {env : Env md}
     · obtain ⟨w, hwq, hdw⟩ := denoteMetaSpine_getElem?' hcspSp q x hx
       refine ⟨w, hdw, ?_⟩
       rw [List.getElem?_append_left
-          (by rw [List.length_map, hmixTakeLen]; omega),
+          (by rw [List.length_map, hmixTakeLen]; exact hqc),
         List.getElem?_map, List.getElem?_take_of_lt hqc, hwq]
       rfl
-    · rw [List.getElem?_append_right (by rw [hpinsRlen]; omega),
+    · rw [List.getElem?_append_right (by rw [hpinsRlen]; exact hqc),
         hpinsRlen, List.getElem?_drop] at hx
       have hqf : q < cnP + cnF := by
         have hlt := (List.getElem?_eq_some_iff.mp hx).1
         rw [hfvslen] at hlt
-        omega
+        exact Nat.add_sub_cancel' hqc ▸ Nat.add_lt_add_left (Nat.lt_of_add_lt_add_left hlt) cnP
       obtain ⟨ty, rfl⟩ := hshapeS (rP + (q - cnP)) x hx
       refine ⟨.bvar (rP + cnF - 1 - (rP + (q - cnP))),
         denoteMeta_fvar mp.base2.acval (rP + cnF) _ ty, ?_⟩
-      rw [instSeqAV_bvar_full (by omega) hzslen,
+      rw [instSeqAV_bvar_full (Nat.add_lt_add_left (Nat.sub_lt_left_of_lt_add hqc hqf) rP) hzslen,
         List.getElem?_append_right
-          (by rw [List.length_map, hmixTakeLen]; omega),
+          (by rw [List.length_map, hmixTakeLen]; exact hqc),
         List.length_map, hmixTakeLen, List.getElem?_drop,
-        show cnP + (q - cnP) = q from by omega,
-        hzsFld (q - cnP) (by omega),
-        show cnP + (q - cnP) = q from by omega, List.getD]
+        Nat.add_sub_cancel' hqc,
+        hzsFld (q - cnP) (Nat.sub_lt_left_of_lt_add hqc hqf),
+        Nat.add_sub_cancel' hqc, List.getD]
       rcases hy : ys[q]? with _ | v
       · rw [List.getElem?_eq_none_iff, hlenY] at hy
-        omega
+        exact absurd hqf (Nat.not_lt.mpr hy)
       · rfl
   have hmixFldEq : ∀ j, j < cnF →
       ((vmargs.take cnP).map (AnnotTerm.instSeq
@@ -918,9 +923,9 @@ theorem indBottomNested {μ : CheckMode} {env : Env md}
         = ys.getD (cnP + j) default := by
     intro j hj
     rw [List.getD, List.getElem?_append_right
-      (by rw [List.length_map, hmixTakeLen]; omega),
+      (by rw [List.length_map, hmixTakeLen]; exact Nat.le_add_right cnP j),
       List.length_map, hmixTakeLen, List.getElem?_drop,
-      show cnP + j - cnP = j from by omega]
+      Nat.add_sub_cancel_left cnP j]
     rfl
   have hmixPar : ∀ q, q < cnP →
       interp V ρ (((vmargs.take cnP).map (AnnotTerm.instSeq
@@ -937,7 +942,7 @@ theorem indBottomNested {μ : CheckMode} {env : Env md}
         ++ ys.drop cnP).getD q default
         = AnnotTerm.instSeq (xs.take rP ++ ys.drop cnP) (rP + cnF - 1) w := by
       rw [List.getD, List.getElem?_append_left
-        (by rw [List.length_map, hmixTakeLen]; omega),
+        (by rw [List.length_map, hmixTakeLen]; exact hq),
         List.getElem?_map, List.getElem?_take_of_lt hq, hwq]
       rfl
     rw [hget, hcross]
@@ -950,8 +955,8 @@ theorem indBottomNested {μ : CheckMode} {env : Env md}
     intro q hq
     rcases Nat.lt_or_ge q cnP with hqc | hqc
     · exact hmixPar q hqc
-    · rw [show q = cnP + (q - cnP) from by omega]
-      exact congrArg _ (hmixFldEq (q - cnP) (by omega))
+    · rw [← Nat.add_sub_cancel' hqc]
+      exact congrArg _ (hmixFldEq (q - cnP) (Nat.sub_lt_left_of_lt_add hqc hq))
   -- ===== the ladders, and the zipper =====
   have hparZ : ∀ N, rP ≤ N → N ≤ rP + cnF → ∀ q, q < cnP →
       ∀ ρ' : Nat → V,
@@ -1141,7 +1146,7 @@ theorem indBottomNested {μ : CheckMode} {env : Env md}
       rw [← RenEqT.denoteMeta (φ := Level.substFn φ lps us) hroT
         (hpsRen j _ _ (hpsPget j hj) (hpinsRget j hj)) (rP + cnF)]
       exact hw
-    rw [denoteMeta_lift mp.base2.acval_closed hwsx (rP + cnF) (by omega)] at hsame
+    rw [denoteMeta_lift mp.base2.acval_closed hwsx (rP + cnF) (Nat.le_add_right rP cnF)] at hsame
     rcases hd : denoteMeta mp.base2.acval env (Level.substFn φ lps us) rP
         (Expr.instSpine (fvsP.take rP) (rP - 1) (pins.getD j default))
       with _ | v
@@ -1179,7 +1184,7 @@ theorem indBottomNested {μ : CheckMode} {env : Env md}
       Sat V (List.replicate (rP + cnF - (rP + cnF)) (AnnotTerm.sort 0)
         ++ Γs.drop (rP + cnF - (rP + cnF))) ρ' := by
     intro ρ' h
-    rw [show rP + cnF - (rP + cnF) = 0 from by omega,
+    rw [Nat.sub_self (rP + cnF),
       List.replicate_zero, List.nil_append, List.drop_zero]
     exact h
   have hpreK := prefixGradeFire (hdeq (Level.substFn φ lps us)) hfvslen
@@ -1194,15 +1199,15 @@ theorem indBottomNested {μ : CheckMode} {env : Env md}
     hTVjK hokTVj hsplen hspScope hspFld hcinst
     (fun j hj => (hzipAll j hj).1) (fun j hj => (hzipAll j hj).2.1)
     hdeFld (Nat.le_refl (rP + cnF))
-    (hparZ (rP + cnF) (by omega) (Nat.le_refl _))
+    (hparZ (rP + cnF) (Nat.le_add_right rP cnF) (Nat.le_refl _))
   have hIdent := annotPFrameEq (m := mp.base2) hroT hopenP hdomsP0
     (show RenEqT f ctyL
         (ctyL.renameConsts f) from Expr.ErasedEq.rfl _)
     hpsPlen hpinsRlen hpsRen hcinstP hopenXP hwsX hwsFvsP hdomsX0A
     hfvslen hcinst hshapeS
-    (fun n hn ρ' hρ' => hpreK n (by omega) hn ρ' (hsatId ρ' hρ'))
+    (fun n hn ρ' hρ' => hpreK n (Nat.le_trans (Nat.le_of_lt hn) (Nat.le_add_right rP cnF)) hn ρ' (hsatId ρ' hρ'))
     (fun n hn1 hn2 ρ' hρ' dw hdw =>
-      hfldK n (by omega) hn1 hn2 ρ' (hsatId ρ' hρ') dw hdw)
+      hfldK n (Nat.le_of_lt hn2) hn1 hn2 ρ' (hsatId ρ' hρ') dw hdw)
   -- ===== the public λ-frame's own facts =====
   have hxlen : xFvsP.length = cnF := openPisAtFvars_length _ hopenXP
   have hPlen : (fvsP ++ xFvsP).length = rP + cnF := by
@@ -1222,7 +1227,7 @@ theorem indBottomNested {μ : CheckMode} {env : Env md}
   have hPws : ∀ x ∈ fvsP ++ xFvsP, Expr.WScoped (rP + cnF) x := by
     intro x hx
     rcases List.mem_append.mp hx with hx' | hx'
-    · exact (hwsFvsP x hx').mono (by omega)
+    · exact (hwsFvsP x hx').mono (Nat.le_add_right rP cnF)
     · exact hwsX x hx'
   have hbCrestP : crestP.looseBVarsBounded 0 = true :=
     (instPisAt_bounded psP
@@ -1314,17 +1319,17 @@ theorem indBottomNested {μ : CheckMode} {env : Env md}
       rw [List.getD, hx]
       rfl
     rcases Nat.lt_or_ge q cnP with hqc | hqc
-    · have h := hparZ (rP + cnF) (by omega) (Nat.le_refl _) q hqc σ
+    · have h := hparZ (rP + cnF) (Nat.le_add_right rP cnF) (Nat.le_refl _) q hqc σ
         (hsatId σ hσ)
       rw [hgq] at h
       exact h
     · have hq : q < cnP + cnF := by
         rcases Nat.lt_or_ge q (cnP + cnF) with h' | h'
         · exact h'
-        · rw [List.getElem?_eq_none (by rw [hsplen]; omega)] at hx
+        · rw [List.getElem?_eq_none (by rw [hsplen]; exact h')] at hx
           exact nomatch hx
       have hx' := hx
-      rw [List.getElem?_append_right (by rw [hpinsRlen]; omega),
+      rw [List.getElem?_append_right (by rw [hpinsRlen]; exact hqc),
         hpinsRlen, List.getElem?_drop] at hx'
       obtain ⟨ty, rfl⟩ := hshapeS (rP + (q - cnP)) x hx'
       refine ⟨.bvar (rP + cnF - 1 - (rP + (q - cnP))),
@@ -1332,22 +1337,20 @@ theorem indBottomNested {μ : CheckMode} {env : Env md}
           (φ := Level.substFn φ lps us) (rP + cnF) (rP + (q - cnP)) ty,
         ⟨by simp, by simp⟩, ?_⟩
       intro dw hdw
-      -- task #77: `grind`, not `omega`, on the three position side
-      -- conditions — 5.2 s of `omega` in this ~100-hypothesis context.
-      have hfld := hfldK (rP + (q - cnP)) (by grind) (by grind)
-        (by grind) σ (hsatId σ hσ) dw (by
-          -- task #77: the two cancellations by name (4.0 s as one `omega`).
+      have hidxLt : rP + (q - cnP) < rP + cnF :=
+        Nat.add_lt_add_left (Nat.sub_lt_left_of_lt_add hqc hq) rP
+      have hfld := hfldK (rP + (q - cnP)) (Nat.le_of_lt hidxLt) (Nat.le_add_right rP (q - cnP))
+        hidxLt σ (hsatId σ hσ) dw (by
           rw [Nat.add_sub_cancel_left, Nat.add_sub_cancel' hqc]
           exact hdw)
       have hslot := hσ (rP + cnF - 1 - (rP + (q - cnP)))
         (Γs.getD (rP + cnF - 1 - (rP + (q - cnP))) default)
-        (hΔaent (rP + (q - cnP)) (by omega))
-      -- task #77: `grind`, not `omega`.  Under this proof's ~100-hypothesis
-      -- context the nested truncated subtractions made `omega`'s case
-      -- split exponential in the AMBIENT facts: this one step cost 39 s.
+        (hΔaent (rP + (q - cnP)) hidxLt)
       rw [show (fun j => σ (j + (rP + cnF - 1 - (rP + (q - cnP))) + 1))
           = (fun j => σ (j + (rP + cnF - (rP + (q - cnP))))) from by
-        funext j; congr 1; grind] at hslot
+        funext j
+        have hpos : 1 ≤ rP + cnF - (rP + (q - cnP)) := Nat.sub_pos_of_lt hidxLt
+        rw [Nat.sub_right_comm, Nat.add_assoc, Nat.sub_add_cancel hpos]] at hslot
       rw [hfld.2] at hslot
       rw [interp_bvar]
       exact hslot

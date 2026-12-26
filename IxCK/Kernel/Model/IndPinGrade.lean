@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Model.IndOpenRev
+import IxCK.Kernel.Model.IndStageKit
 public section
 
 /-!

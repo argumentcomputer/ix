@@ -31,6 +31,7 @@ private theorem silent_whnf_forallE {env : Env .anon} {F depth : Nat}
     (Ix.Kernel.whnfCoreBody .verified (coreKnotSilent .verified env false F) env false depth
       (.forallE ty body mb)) _ = _
   unfold Ix.Kernel.whnfCoreBody
+  dsimp only
   rw [SilentM.pure_eq]
   change (match Ix.Kernel.reduceNat (coreKnotSilent .verified env false (F + 1)) env depth
       (.forallE ty body mb) with
@@ -57,6 +58,7 @@ private theorem silent_whnf_sort {env : Env .anon} {F depth : Nat} {u : Level} :
     (Ix.Kernel.whnfCoreBody .verified (coreKnotSilent .verified env false F) env false depth
       (.sort u)) _ = _
   unfold Ix.Kernel.whnfCoreBody
+  dsimp only
   rw [SilentM.pure_eq]
   change (match Ix.Kernel.reduceNat (coreKnotSilent .verified env false (F + 1)) env depth
       (.sort u) with

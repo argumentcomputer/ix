@@ -18,10 +18,12 @@ import IxCK.Kernel.Verify.Inductives.StructBody
 import IxCK.Kernel.Verify.Inductives.StructPartsInv
 import IxCK.Kernel.Verify.ProjSlots
 import IxCK.Kernel.Semantics.Inductives.WrapRelFacts
-import IxCK.Kernel.Model.JudgeRules
+import IxCK.Kernel.Model.JudgeRulesCore
 import IxCK.Kernel.Model.Annot.BitInst
 import IxCK.Kernel.Model.Annot.BitLevels
 import IxCK.Kernel.Model.Inductives.NativeJudge
+import IxCK.Kernel.Model.Inductives.SumStageCtor
+import IxCK.Kernel.Model.IndDomGrade
 import IxCK.Kernel.Model.DeclWeakenRules
 
 @[expose] public section

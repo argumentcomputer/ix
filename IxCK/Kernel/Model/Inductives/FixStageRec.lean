@@ -7,6 +7,9 @@ import IxCK.Kernel.Model.Inductives.FixLeafOk
 import IxCK.Kernel.Model.Inductives.FixRuleKit
 import IxCK.Kernel.Model.Inductives.FixRecLeaf
 import IxCK.Kernel.Semantics.Tower.FixWire
+import IxCK.Kernel.Model.Levels
+import IxCK.Kernel.Model.IndStageKit
+import IxCK.Kernel.Model.IndPointKit
 public section
 
 /-!

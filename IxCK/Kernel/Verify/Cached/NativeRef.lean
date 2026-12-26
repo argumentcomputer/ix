@@ -2,7 +2,7 @@ module
 
 public import IxCK.Kernel.Verify.Native
 public import IxCK.Kernel.Verify.Cached.IndexedRef
-public import IxCK.Kernel.Model.JudgeRules
+public import IxCK.Kernel.Model.JudgeRulesCore
 public import IxCK.Kernel.Model.Fold
 public import IxCK.Kernel.MainTheorem
 import IxCK.Kernel.Model.Capstone

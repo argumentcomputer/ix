@@ -2,7 +2,7 @@ module
 
 public import IxCK.Kernel.Semantics.Inductives.DeclNativeRecLateExtJ
 public import IxCK.Kernel.Model.StoreRecShape
-public import IxCK.Kernel.Model.JudgeRules
+public import IxCK.Kernel.Model.JudgeRulesCore
 
 public section
 
