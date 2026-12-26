@@ -21,8 +21,10 @@ import IxOS
      frozen-arena references without disturbing peer SIPs;
    - Unique network driver (`netHolder`), zero-race NIC DMA slab pinning (`pinSlabForNet` /
      `unpinSlabFromNet`), wire packet codecs & RFC 1071 checksums (`IxOS.NetPacket`),
-     capability policy attenuation (`NetPolicy`), RFC 9293 TCP FSM, and HTTP/1.1 framing
-     (`IxOS.Net`).
+     capability policy attenuation (`NetPolicy`), RFC 9293 TCP FSM, HTTP/1.1 framing
+     (`IxOS.Net`), RFC 1035 DNS wire codec & compression-loop safety (`IxOS.NetDns`), and
+     Stage-3 virtual NIC, ARP, CIDR router, wire TCP handshake & L2 switch isolation
+     (`IxOS.NetStack`).
 -/
 
 set_option autoImplicit false
@@ -434,6 +436,145 @@ open IxOS
 
 /-- info: 'IxOS.Net.runNetActor' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxOS.Net.runNetActor
+
+/-- info: 'IxOS.NetDns.DnsFlags.ofUInt16_toUInt16' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetDns.DnsFlags.ofUInt16_toUInt16
+
+/-- info: 'IxOS.NetDns.encodeDnsHeader_length' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.NetDns.encodeDnsHeader_length
+
+/-- info: 'IxOS.NetDns.decodeDnsHeader_encodeDnsHeader' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetDns.decodeDnsHeader_encodeDnsHeader
+
+/-- info: 'IxOS.NetDns.decodeDnsHeader_rejects_short' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetDns.decodeDnsHeader_rejects_short
+
+/-- info: 'IxOS.NetDns.decodeDnsNameAt_encodeDnsName' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetDns.decodeDnsNameAt_encodeDnsName
+
+/-- info: 'IxOS.NetDns.decodeDnsNameAt_valid' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetDns.decodeDnsNameAt_valid
+
+/-- info: 'IxOS.NetDns.decodeDnsNameAt_rejects_overlong' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetDns.decodeDnsNameAt_rejects_overlong
+
+/--
+info: 'IxOS.NetDns.decodeDnsNameAt_rejects_nonbackward_or_oob_pointer' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms IxOS.NetDns.decodeDnsNameAt_rejects_nonbackward_or_oob_pointer
+
+/-- info: 'IxOS.NetDns.decodeDnsNameAt_rejects_any_two_cycle' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetDns.decodeDnsNameAt_rejects_any_two_cycle
+
+/-- info: 'IxOS.NetDns.decodeDnsNameAt_rejects_self_pointer' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetDns.decodeDnsNameAt_rejects_self_pointer
+
+/-- info: 'IxOS.NetDns.decodeDnsNameAt_rejects_mutual_loop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetDns.decodeDnsNameAt_rejects_mutual_loop
+
+/-- info: 'IxOS.NetDns.decodeDnsNameAt_rejects_label_self_cycle' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.NetDns.decodeDnsNameAt_rejects_label_self_cycle
+
+/-- info: 'IxOS.NetDns.decodeDnsNameAt_rejects_oob_pointer' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetDns.decodeDnsNameAt_rejects_oob_pointer
+
+/-- info: 'IxOS.NetDns.decodeDnsNameAt_rejects_reserved_tag' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetDns.decodeDnsNameAt_rejects_reserved_tag
+
+/-- info: 'IxOS.NetDns.DnsQType.ofUInt16_toUInt16' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.NetDns.DnsQType.ofUInt16_toUInt16
+
+/-- info: 'IxOS.NetDns.decodeDnsMessage_encodeDnsMessage' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetDns.decodeDnsMessage_encodeDnsMessage
+
+/-- info: 'IxOS.NetDns.decodeDnsMessage_mkStandardQuery' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetDns.decodeDnsMessage_mkStandardQuery
+
+/-- info: 'IxOS.NetDns.decodeDnsMessage_mkAResponse' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetDns.decodeDnsMessage_mkAResponse
+
+/-- info: 'IxOS.NetDns.decodeDnsMessage_rejects_short' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetDns.decodeDnsMessage_rejects_short
+
+/-- info: 'IxOS.NetDns.decodeDnsMessage_rejects_compression_loop' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.NetDns.decodeDnsMessage_rejects_compression_loop
+
+/-- info: 'IxOS.NetDns.decodeDnsMessage_rejects_bad_a_rdlen' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.NetDns.decodeDnsMessage_rejects_bad_a_rdlen
+
+/-- info: 'IxOS.NetDns.decodeDnsMessage_compressed_response_example' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.NetDns.decodeDnsMessage_compressed_response_example
+
+/-- info: 'IxOS.NetDns.decodeDnsMessage_compressed_cname_example' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.NetDns.decodeDnsMessage_compressed_cname_example
+
+/-- info: 'IxOS.NetStack.ArpTable.lookup_upsert_same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetStack.ArpTable.lookup_upsert_same
+
+/-- info: 'IxOS.NetStack.ArpTable.lookup_upsert_other' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetStack.ArpTable.lookup_upsert_other
+
+/-- info: 'IxOS.NetStack.handleArp_request_produces_reply' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetStack.handleArp_request_produces_reply
+
+/-- info: 'IxOS.NetStack.handleArp_reply_resolves_requester' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetStack.handleArp_reply_resolves_requester
+
+/-- info: 'IxOS.NetStack.RouteTable.lookup_mem' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetStack.RouteTable.lookup_mem
+
+/-- info: 'IxOS.NetStack.RouteTable.lookup_longest_prefix' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetStack.RouteTable.lookup_longest_prefix
+
+/-- info: 'IxOS.NetStack.RouteTable.lookup_none_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetStack.RouteTable.lookup_none_iff
+
+/-- info: 'IxOS.NetStack.tcpPseudoChecksum_signTcpHeader' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetStack.tcpPseudoChecksum_signTcpHeader
+
+/-- info: 'IxOS.NetStack.NetNode.txUdp_policy_enforced' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetStack.NetNode.txUdp_policy_enforced
+
+/-- info: 'IxOS.NetStack.NetNode.tcpActiveOpen_policy_enforced' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetStack.NetNode.tcpActiveOpen_policy_enforced
+
+/-- info: 'IxOS.NetStack.NetNode.rxEthFrame_drops_wrong_mac' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetStack.NetNode.rxEthFrame_drops_wrong_mac
+
+/-- info: 'IxOS.NetStack.NetNode.rxEthFrame_drops_bad_ipv4_checksum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetStack.NetNode.rxEthFrame_drops_bad_ipv4_checksum
+
+/-- info: 'IxOS.NetStack.NetNode.udp_end_to_end_delivery' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetStack.NetNode.udp_end_to_end_delivery
+
+/-- info: 'IxOS.NetStack.NetNode.rxEthFrame_drops_unbound_udp' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetStack.NetNode.rxEthFrame_drops_unbound_udp
+
+/-- info: 'IxOS.NetStack.NetNode.arp_eth_roundtrip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetStack.NetNode.arp_eth_roundtrip
+
+/-- info: 'IxOS.NetStack.NetNode.rxEthFrame_drops_bad_tcp_checksum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetStack.NetNode.rxEthFrame_drops_bad_tcp_checksum
+
+/-- info: 'IxOS.NetStack.NetNode.tcp_rst_closes_connection' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetStack.NetNode.tcp_rst_closes_connection
+
+/-- info: 'IxOS.NetStack.NetNode.tcp_wire_handshake_parametric' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetStack.NetNode.tcp_wire_handshake_parametric
+
+/-- info: 'IxOS.NetStack.NetNode.tcp_wire_handshake_end_to_end' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetStack.NetNode.tcp_wire_handshake_end_to_end
+
+/-- info: 'IxOS.NetStack.VirtualSwitch.unicast_isolation' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetStack.VirtualSwitch.unicast_isolation
+
+/-- info: 'IxOS.NetStack.VirtualSwitch.unicast_replies_only_from_dst' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetStack.VirtualSwitch.unicast_replies_only_from_dst
+
+/-- info: 'IxOS.NetStack.VirtualSwitch.broadcast_excludes_source' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetStack.VirtualSwitch.broadcast_excludes_source
 
 /-! ## 2. Concrete Non-Vacuity Witness -/
 
@@ -1274,6 +1415,226 @@ def runNetTests : IO Unit := do
      Net.parseHttpRequest "HACK /status HTTP/1.1\r\n\r\n" == none &&
      Net.parseHttpRequest "GET /status HTTP/1.0\r\n\r\n" == none &&
      Net.parseHttpResponse "HTTP/1.1 99 OK\r\n\r\n" == none)
+
+  -- 4. RFC 1035 DNS Codec & Compression-Loop Security Scenario (`IxOS.NetDns`)
+  let dnsName : NetDns.DnsName :=
+    ["example".toByteArray.data.toList, "com".toByteArray.data.toList]
+  let dnsQuery := NetDns.mkStandardQuery 0x1234 dnsName .a
+  let dnsQueryBytes := NetDns.encodeDnsMessage dnsQuery
+  let dnsResp := NetDns.mkAResponse 0x1234 dnsName ⟨93, 184, 216, 34⟩ 60
+  let dnsRespBytes := NetDns.encodeDnsMessage dnsResp
+  check "RFC 1035 DNS mkStandardQuery & mkAResponse roundtrip + short/trailing rejection"
+    (NetDns.DnsFlags.ofUInt16 dnsResp.flags.toUInt16 == dnsResp.flags &&
+     NetDns.DnsQType.ofUInt16 (NetDns.DnsQType.cname.toUInt16) == .cname &&
+     NetDns.decodeDnsMessage dnsQueryBytes == some dnsQuery &&
+     NetDns.decodeDnsMessage dnsRespBytes == some dnsResp &&
+     NetDns.decodeDnsMessage (dnsQueryBytes.take 11) == none &&
+     NetDns.decodeDnsMessage (dnsQueryBytes ++ [0x00]) == none)
+
+  let dnsCompA : List UInt8 :=
+    [0x12, 0x34, 0x81, 0x80, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+     0x03, 0x63, 0x6F, 0x6D, 0x00, 0x00, 0x01, 0x00, 0x01,
+     0xC0, 0x0C, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3C, 0x00, 0x04,
+     93, 184, 216, 34]
+  let dnsCompCname : List UInt8 :=
+    [0x12, 0x34, 0x81, 0x80, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+     0x03, 0x63, 0x6F, 0x6D, 0x00, 0x00, 0x05, 0x00, 0x01,
+     0xC0, 0x0C, 0x00, 0x05, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3C, 0x00, 0x06,
+     0x03, 0x77, 0x77, 0x77, 0xC0, 0x0C]
+  let dnsExpectedCname : NetDns.DnsMessage :=
+    { id        := 0x1234
+      flags     := { qr := true, opcode := 0, aa := false, tc := false,
+                     rd := true, ra := true, rcode := 0 }
+      questions := [{ qname := [[0x63, 0x6F, 0x6D]], qtype := .cname,
+                      qclass := NetDns.dnsClassIn }]
+      answers   := [{ name   := [[0x63, 0x6F, 0x6D]]
+                      rtype  := .cname
+                      rclass := NetDns.dnsClassIn
+                      ttl    := 60
+                      rdata  := .cname [[0x77, 0x77, 0x77], [0x63, 0x6F, 0x6D]] }] }
+  check "RFC 1035 compressed DNS A and CNAME packet decode"
+    (NetDns.decodeDnsMessage dnsCompA ==
+       some (NetDns.mkAResponse 0x1234 [[0x63, 0x6F, 0x6D]] ⟨93, 184, 216, 34⟩ 60) &&
+     NetDns.decodeDnsMessage dnsCompCname == some dnsExpectedCname)
+
+  let dnsLoopMsg : List UInt8 :=
+    [0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+     0xC0, 0x0C, 0x00, 0x01, 0x00, 0x01]
+  let dnsBadARdlen : List UInt8 :=
+    [0x12, 0x34, 0x81, 0x80, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+     0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3C, 0x00, 0x03,
+     0x01, 0x02, 0x03]
+  check "RFC 1035 DNS fails closed on self/mutual loops, OOB pointer, reserved 0x40 tag & bad A rdlength"
+    (NetDns.decodeDnsNameAt [0xC0, 0x00] 0 256 == none &&
+     NetDns.decodeDnsNameAt [0xC0, 0x02, 0xC0, 0x00] 0 256 == none &&
+     NetDns.decodeDnsNameAt [0xC0, 0x02, 0xC0, 0x00] 2 256 == none &&
+     NetDns.decodeDnsNameAt [0x01, 0x61, 0xC0, 0x00] 0 256 == none &&
+     NetDns.decodeDnsNameAt [0xC0, 0xFF] 0 256 == none &&
+     NetDns.decodeDnsNameAt [0x40, 0x00] 0 256 == none &&
+     NetDns.decodeDnsNameAt [0x80, 0x00] 0 256 == none &&
+     NetDns.decodeDnsMessage dnsLoopMsg == none &&
+     NetDns.decodeDnsMessage dnsBadARdlen == none)
+
+  -- 5. Stage-3 Virtual NIC, ARP, CIDR Router, Wire TCP Handshake & L2 Switch (`IxOS.NetStack`)
+  let arpMacA : NetPacket.MacAddr := ⟨0x02, 0x00, 0x00, 0x00, 0x00, 0x11⟩
+  let arpMacB : NetPacket.MacAddr := ⟨0x02, 0x00, 0x00, 0x00, 0x00, 0x22⟩
+  let arpIpA : NetPacket.Ipv4Addr := ⟨10, 0, 1, 1⟩
+  let arpIpB : NetPacket.Ipv4Addr := ⟨10, 0, 1, 2⟩
+  let arpReqPkt : NetPacket.ArpPacket :=
+    { op := .request, sha := arpMacA, spa := arpIpA, tha := NetPacket.MacAddr.zero, tpa := arpIpB }
+  let (arpSrvTbl, arpReply?) := NetStack.handleArp arpMacB arpIpB [] arpReqPkt
+  let arpResolvedOk :=
+    match arpReply? with
+    | none => false
+    | some rep =>
+      let (arpReqTbl, arpRep2?) := NetStack.handleArp arpMacA arpIpA [] rep
+      arpSrvTbl.lookup arpIpA == some arpMacA &&
+      arpReqTbl.lookup arpIpB == some arpMacB &&
+      arpRep2? == none
+  check "ARP request -> reply -> requester ArpTable.lookup resolution" arpResolvedOk
+
+  let rt8 : NetStack.RouteEntry :=
+    { dest := { network := ⟨10, 0, 0, 0⟩, prefixLen := 8 },
+      nextHop := some ⟨10, 0, 0, 1⟩, outPort := 1 }
+  let rt24a : NetStack.RouteEntry :=
+    { dest := { network := ⟨10, 0, 2, 0⟩, prefixLen := 24 },
+      nextHop := some ⟨10, 0, 2, 1⟩, outPort := 2 }
+  let rt24b : NetStack.RouteEntry :=
+    { dest := { network := ⟨10, 0, 2, 0⟩, prefixLen := 24 },
+      nextHop := some ⟨10, 0, 2, 254⟩, outPort := 9 }
+  let rt32 : NetStack.RouteEntry :=
+    { dest := { network := ⟨10, 0, 2, 42⟩, prefixLen := 32 },
+      nextHop := none, outPort := 3 }
+  let routeTbl : NetStack.RouteTable := [rt8, rt24a, rt24b, rt32]
+  check "Longest-prefix-match CIDR router (/8 vs /24 tie-break vs /32 & no-match)"
+    (routeTbl.lookup ⟨10, 9, 9, 9⟩ == some rt8 &&
+     routeTbl.lookup ⟨10, 0, 2, 10⟩ == some rt24a &&
+     routeTbl.lookup ⟨10, 0, 2, 42⟩ == some rt32 &&
+     routeTbl.lookup ⟨192, 168, 1, 1⟩ == none)
+
+  let loUdpPolicy : Net.NetPolicy :=
+    { allowTcpConnect := false, allowTcpListen := false, allowUdp := true, allowExternal := false,
+      portMin := 5000, portMax := 5999, maxSockets := 4 }
+  let udpNodeA : NetStack.NetNode :=
+    { mac := ⟨0x02, 0x00, 0x00, 0x00, 0x01, 0x01⟩
+      ip := ⟨127, 0, 0, 1⟩
+      policy := loUdpPolicy }
+  let udpNodeB : NetStack.NetNode :=
+    { mac := ⟨0x02, 0x00, 0x00, 0x00, 0x01, 0x02⟩
+      ip := ⟨127, 0, 0, 2⟩
+      policy := loUdpPolicy
+      boundUdpPorts := [5353] }
+  let udpMsgBytes : List UInt8 := "IxOS-Stage3-UDP".toByteArray.data.toList
+  let udpExtDenied := udpNodeA.txUdp udpNodeB.mac ⟨8, 8, 8, 8⟩ 5000 5353 udpMsgBytes
+  let udpPortDenied := udpNodeA.txUdp udpNodeB.mac udpNodeB.ip 5000 8080 udpMsgBytes
+  let udpTxOk? := udpNodeA.txUdp udpNodeB.mac udpNodeB.ip 5000 5353 udpMsgBytes
+  let udpTxUnbound? := udpNodeA.txUdp udpNodeB.mac udpNodeB.ip 5000 5354 udpMsgBytes
+  let udpNodeOk :=
+    match udpTxOk?, udpTxUnbound? with
+    | some frameOk, some frameUnbound =>
+      let (nodeBRx, repOk) := udpNodeB.rxEthFrame frameOk
+      let frameWrongMac := frameOk.set 5 (frameOk[5]! ^^^ 0xFF)
+      let frameBadIpCsum := frameOk.set 22 (frameOk[22]! ^^^ 0x01)
+      let frameBadUdpCsum := frameOk.set (frameOk.length - 1) (frameOk[frameOk.length - 1]! ^^^ 0xFF)
+      udpExtDenied == none &&
+      udpPortDenied == none &&
+      repOk == none &&
+      nodeBRx.udpInbox ==
+        [{ srcIp := udpNodeA.ip, srcPort := 5000, dstPort := 5353, payload := udpMsgBytes }] &&
+      udpNodeB.rxEthFrame frameWrongMac == (udpNodeB, none) &&
+      udpNodeB.rxEthFrame frameBadIpCsum == (udpNodeB, none) &&
+      udpNodeB.rxEthFrame frameBadUdpCsum == (udpNodeB, none) &&
+      udpNodeB.rxEthFrame frameUnbound == (udpNodeB, none)
+    | _, _ => false
+  check "NetNode.txUdp loopback policy + UDP delivery + wrong-MAC/bad-checksum/unbound-port drops"
+    udpNodeOk
+
+  let tcpDenyClient : NetStack.NetNode :=
+    { NetStack.handshakeClientNode with
+        policy := { NetStack.handshakeClientNode.policy with allowTcpConnect := false } }
+  let tcpClientKey : NetStack.TcpConnKey :=
+    { localPort := 40000, peerIp := NetStack.handshakeServerNode.ip, peerPort := 8080 }
+  let tcpServerKey : NetStack.TcpConnKey :=
+    { localPort := 8080, peerIp := NetStack.handshakeClientNode.ip, peerPort := 40000 }
+  let tcpHandshakeAndRstOk :=
+    tcpDenyClient.tcpActiveOpen NetStack.handshakeServerNode.mac NetStack.handshakeServerNode.ip
+      40000 8080 500 == none &&
+    match NetStack.handshakeClientNode.tcpActiveOpen
+        NetStack.handshakeServerNode.mac NetStack.handshakeServerNode.ip 40000 8080 500 with
+    | none => false
+    | some (cli1, synFrame) =>
+      let badSynFrame := synFrame.set (synFrame.length - 1) (synFrame[synFrame.length - 1]! ^^^ 0x01)
+      let badSynDropped := NetStack.handshakeServerNode.rxEthFrame badSynFrame ==
+        (NetStack.handshakeServerNode, none)
+      let (srv1, synAck?) := NetStack.handshakeServerNode.rxEthFrame synFrame
+      match synAck? with
+      | none => false
+      | some synAckFrame =>
+        let (cli2, ack?) := cli1.rxEthFrame synAckFrame
+        match ack? with
+        | none => false
+        | some ackFrame =>
+          let (srv2, done?) := srv1.rxEthFrame ackFrame
+          let rstHdr : NetPacket.TcpHeader :=
+            { srcPort := 40000, dstPort := 8080, seqNum := 501, ackNum := 1001,
+              flags := { rst := true }, window := 0 }
+          let rstFrame := cli2.txTcpSegment srv2.mac srv2.ip rstHdr
+          let (srv3, rstRep?) := srv2.rxEthFrame rstFrame
+          synFrame.length == 54 &&
+          badSynDropped &&
+          done? == none &&
+          (NetStack.lookupTcpConn cli2.tcpConns tcpClientKey).map (·.state) == some .established &&
+          (NetStack.lookupTcpConn srv2.tcpConns tcpServerKey).map (·.state) == some .established &&
+          rstRep? == none &&
+          (NetStack.lookupTcpConn srv3.tcpConns tcpServerKey).map (·.state) == some .closed
+  check "End-to-end 3-packet wire TCP handshake (SYN -> SYN-ACK -> ACK), bad-csum drop & RST close"
+    tcpHandshakeAndRstOk
+
+  let eveNode : NetStack.NetNode :=
+    { mac := ⟨0x02, 0x00, 0x00, 0x00, 0x01, 0x03⟩
+      ip := udpNodeB.ip
+      policy := loUdpPolicy
+      boundUdpPorts := [5353] }
+  let sw0 : NetStack.VirtualSwitch :=
+    { ports := [{ portId := 0, node := udpNodeA },
+                { portId := 1, node := udpNodeB },
+                { portId := 2, node := eveNode }] }
+  let swIsolationOk :=
+    match udpTxOk? with
+    | none => false
+    | some frameOk =>
+      let (sw1, swReps) := sw0.deliverFrame 0 frameOk
+      let uniArpEth : NetPacket.EthHeader :=
+        { dst := udpNodeB.mac, src := udpNodeA.mac, etherType := NetPacket.etherTypeArp }
+      let arpProbePkt : NetPacket.ArpPacket :=
+        { op := .request, sha := udpNodeA.mac, spa := udpNodeA.ip,
+          tha := NetPacket.MacAddr.zero, tpa := udpNodeB.ip }
+      let (swUniArp, uniArpReps) := sw0.deliverFrame 0
+        (NetPacket.encodeEthHeader uniArpEth ++ NetPacket.encodeArp arpProbePkt)
+      let uniArpRoundtripOk :=
+        match uniArpReps with
+        | [(1, repFrame)] =>
+          let (swAfterRep, repReps) := swUniArp.deliverFrame 1 repFrame
+          repReps == [] &&
+          (swAfterRep.ports[0]?.bind (fun sp => sp.node.arp.lookup udpNodeB.ip)) ==
+            some udpNodeB.mac &&
+          swAfterRep.ports[2]? == some { portId := 2, node := eveNode }
+        | _ => false
+      let bcastArpEth : NetPacket.EthHeader :=
+        { dst := NetStack.broadcastMac, src := udpNodeA.mac, etherType := NetPacket.etherTypeArp }
+      let (swBcast, bcastReps) := sw0.deliverFrame 0
+        (NetPacket.encodeEthHeader bcastArpEth ++ NetPacket.encodeArp arpProbePkt)
+      swReps == [] &&
+      sw1.ports[0]? == some { portId := 0, node := udpNodeA } &&
+      (sw1.ports[1]?.map (·.node.udpInbox)) ==
+        some [{ srcIp := udpNodeA.ip, srcPort := 5000, dstPort := 5353, payload := udpMsgBytes }] &&
+      sw1.ports[2]? == some { portId := 2, node := eveNode } &&
+      swUniArp.ports[2]? == some { portId := 2, node := eveNode } &&
+      uniArpRoundtripOk &&
+      swBcast.ports[0]? == some { portId := 0, node := udpNodeA } &&
+      bcastReps.length >= 1
+  check "3-port VirtualSwitch unicast isolates eavesdropper port 2, reply-only-from-dst & broadcast excludes src"
+    swIsolationOk
 
   IO.println "ALL IXOS NETWORKING TESTS PASSED!"
 

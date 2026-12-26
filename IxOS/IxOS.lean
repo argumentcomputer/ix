@@ -4,6 +4,8 @@ import IxOS.HeapAbi
 import IxOS.Fs
 import IxOS.NetPacket
 import IxOS.Net
+import IxOS.NetDns
+import IxOS.NetStack
 import IxOS.Abi
 import IxOS.Stream
 import IxOS.Shell
