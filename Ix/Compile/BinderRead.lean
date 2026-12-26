@@ -1,8 +1,9 @@
 module
 
-public import Ix.Compile.BinderData
+public import Ix.Compile.BinderData.Section
 public import Ix.LeanIngress.Expr
 public import Ix.IndFlags
+public import IxCK.Kernel.Level
 
 public section
 

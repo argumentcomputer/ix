@@ -296,7 +296,7 @@ def allowedCoreExternalBoundaryEdges : Array (String × String) := #[
   ("Ix.Cert.MultiStarkSource.Blake3", "IxVM_A_Refinement.Ingress.Blake3"),
   ("Ix.Cert.MultiStarkSource.RowsModel", "IxVM_A_Refinement.Ingress.Compress"),
   ("Ix.Cert.MultiStarkSource.Source", "IxVM_A.Static"),
-  ("Ix.IxVM_A.Refinement.Deserialize", "IxVM_A.Mirrors.Deserialize"),
+  ("Ix.IxVM_A.Refinement.Deserialize.Base", "IxVM_A.Mirrors.Deserialize"),
   ("Ix.IxVM_A.Refinement.KernelLevels", "IxVM_A.Mirrors.KernelLevels"),
   ("Ix.IxVM_A.Refinement.Statement", "IxVM_A"),
   ("Ix.IxVM_A.Refinement.TagN", "IxVM_A.Mirrors.TagN")

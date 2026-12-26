@@ -3,14 +3,13 @@ public import Lean.ToExpr
 public import Ix.Common
 public import IxCK.Address.Core
 public import Ix.Address.Pure
-public import Blake3.Rust
 
 public section
 
 /-! The host-facing address module: the pure 64-byte `B2M16` key from
-`IxCK.Address.Core`, `Lean.ToExpr` instances, `Address.b2m16` (pure 64-byte
-`B2M16`, strictly outside kernel admission), and legacy `AddressV05.blake3`
-over the Rust BLAKE3 backend strictly for `v0.5` archive migration and `b3sum`.
+`IxCK.Address.Core`, `Lean.ToExpr` instances, and `Address.b2m16` (pure 64-byte
+`B2M16`, strictly outside kernel admission). Legacy 32-byte `AddressV05.blake3`
+over `Blake3.Rust` lives in `Ix.Address.LegacyBlake3`.
 
 Certified code imports `IxCK.Address.Core` (no hashing), `Ix.Address.Pure`
 (`Address.b2m16Pure`), or `Ix.Address.Admission` (`Address.admissionHash`,
@@ -36,13 +35,5 @@ theorem AddressV05.digestLen_lt_wordBound : 32 < 2 ^ System.Platform.numBits := 
 
 /-- Legacy alias for `AddressV05.digestLen_lt_wordBound`. -/
 abbrev Address.digestLen_lt_wordBound := AddressV05.digestLen_lt_wordBound
-
-/-- Finalize a Rust BLAKE3 hasher to a legacy 32-byte `AddressV05`. -/
-def AddressV05.ofHasher (h : Blake3.Rust.Hasher) : AddressV05 :=
-  ⟨(Blake3.Rust.Hasher.finalizeWithLength h 32 AddressV05.digestLen_lt_wordBound).val⟩
-
-/-- Compute the legacy `v0.5` 32-byte BLAKE3 hash of a `ByteArray`. -/
-def AddressV05.blake3 (x : ByteArray) : AddressV05 :=
-  AddressV05.ofHasher ((Blake3.Rust.Hasher.init ()).update x)
 
 end

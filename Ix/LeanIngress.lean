@@ -8,6 +8,7 @@ public import Ix.LeanIngress.Order
 public import Ix.LeanIngress.Collapse
 public import IxCK.Kernel.Ixon.Prelude
 public import IxCK.Kernel.Cached.Installed
+public import Ix.KernelCheck.CachedEntrySource
 public import Ix.RoleEvidence
 public import IxCK.Kernel.Tier.Check
 
@@ -1013,7 +1014,7 @@ def sourceEvidence (decls : Array (CDecl .source)) : Ix.Kernel.Evidences .source
 def checkSourceWith (pre : Ix.Kernel.Reader.Prelude .source) (ev : Ix.Kernel.Evidences .source)
     (env : Ix.Environment) (blocks : Ix.CondensedBlocks) : Except SourceError (Ix.Kernel.Env .source) := do
   let decls ← prepareSource pre env blocks
-  (Ix.Kernel.Cached.checkDecls .verified ev decls).mapError fun (e, i) => .kernel e i
+  (Ix.KernelCheck.CachedEntrySource.checkDeclsVerifiedSource ev decls).mapError fun (e, i) => .kernel e i
 
 /-- **The Source-mode check**: `leanIngress` behind the committed prelude
 (the Ixon reader's, whose constants carry Lean's names), then the verified
@@ -1023,7 +1024,7 @@ def checkSourceUsing (prelude : Except String (Ix.Kernel.Reader.Prelude .source)
     (blocks : Ix.CondensedBlocks) : Except SourceError (Ix.Kernel.Env .source) := do
   let pre ← prelude.mapError .prelude
   let decls ← prepareSource pre env blocks
-  (Ix.Kernel.Cached.checkDecls .verified (sourceEvidence decls) decls).mapError
+  (Ix.KernelCheck.CachedEntrySource.checkDeclsVerifiedSource (sourceEvidence decls) decls).mapError
     fun (e, i) => .kernel e i
 
 def checkSource (env : Ix.Environment) (blocks : Ix.CondensedBlocks) :
@@ -1103,7 +1104,7 @@ def checkSourceHintedUsing (prelude : Except String (Ix.Kernel.Reader.Prelude .s
     (blocks : Ix.CondensedBlocks) : Except SourceError (Ix.Kernel.Env .source) := do
   let pre ← prelude.mapError .prelude
   let decls ← prepareSourceHinted hints pre env blocks
-  (Ix.Kernel.Cached.checkDecls .verified (sourceEvidence decls) decls).mapError
+  (Ix.KernelCheck.CachedEntrySource.checkDeclsVerifiedSource (sourceEvidence decls) decls).mapError
     fun (e, i) => .kernel e i
 
 /-- **The Source-mode check at hint overrides**: `checkSource`, every
@@ -1572,7 +1573,7 @@ def checkSourceCollapsedUsing (prelude : Except String (Ix.Kernel.Reader.Prelude
     Except SourceError (Ix.Kernel.Env .source) := do
   let pre ← prelude.mapError .prelude
   let decls ← prepareSourceCollapsed ρ hints pre env blocks
-  (Ix.Kernel.Cached.checkDecls .verified (sourceEvidence decls) decls).mapError
+  (Ix.KernelCheck.CachedEntrySource.checkDeclsVerifiedSource (sourceEvidence decls) decls).mapError
     fun (e, i) => .kernel e i
 
 /-- **Quotient Source at a compiled artifact**: the committed prelude, the
@@ -1599,7 +1600,7 @@ def checkSourceCollapsedBundledUsing (prelude : Except String (Ix.Kernel.Reader.
     Except SourceError (Ix.Kernel.Env .source) := do
   let pre ← prelude.mapError .prelude
   let decls ← prepareSourceCollapsed ρ hints pre env blocks
-  (Ix.Kernel.Cached.checkDecls .verified (evidenceSubst ρ (Ix.RoleEvidence.quotientEvidence ())) decls).mapError
+  (Ix.KernelCheck.CachedEntrySource.checkDeclsVerifiedSource (evidenceSubst ρ (Ix.RoleEvidence.quotientEvidence ())) decls).mapError
     fun (e, i) => .kernel e i
 
 /-- **Quotient Source at a compiled artifact, at the pinned bundle evidence**
@@ -2033,7 +2034,7 @@ def checkSourceCollapsedBundledAtUsing (prelude : Except String (Ix.Kernel.Reade
     match prepareSourceCollapsedAtUsing bundle ev ixe t (hints[·]?) pre env blocks with
     | .error e => .error e
     | .ok decls =>
-      match Ix.Kernel.Cached.checkDecls .verified
+      match Ix.KernelCheck.CachedEntrySource.checkDeclsVerifiedSource
           (evidenceSubst (fiberAliasAt ixe (roleAtMap t)) ev) decls with
       | .error (e, i) => .error (.kernel e i)
       | .ok kenv => .ok kenv
@@ -2063,7 +2064,7 @@ def checkSourceCollapsedBundledAtUsingFast (prelude : Except String (Ix.Kernel.R
           match collapsedChecksWithPre ixe ρ b ev decls with
           | some e => .error (.collapse e)
           | none => .ok ()
-      let checkRes := Ix.Kernel.Cached.checkDecls .verified (evidenceSubst ρ ev) decls
+      let checkRes := Ix.KernelCheck.CachedEntrySource.checkDeclsVerifiedSource (evidenceSubst ρ ev) decls
       match checksTask.get with
       | .error e => .error e
       | .ok () =>
@@ -2244,7 +2245,7 @@ def checkSourceTieredUsing (prelude : Except String (Ix.Kernel.Reader.Prelude .s
   if let some (a, t) := sourceFenceOf g then throw (.fence a t)
   let (decls, tier) ← (leanIngressTieredOf g pre.state).mapError (.source ∘ .ingress)
   let prepared := Ix.Kernel.Frontend.preparePrelude pre.ix decls
-  let kenv ← (Ix.Kernel.Cached.checkDecls .verified (sourceEvidence prepared) prepared).mapError
+  let kenv ← (Ix.KernelCheck.CachedEntrySource.checkDeclsVerifiedSource (sourceEvidence prepared) prepared).mapError
     fun (e, i) => .source (.kernel e i)
   match Ix.Kernel.Tier.checkTierC (Ix.Kernel.mkFEnv kenv) tier.toList with
   | .ok (_, ts) => pure (kenv, ts)

@@ -6,6 +6,7 @@ public import Ix.RoleBinding.Artifact
 public import IxCK.Kernel.Admission.Tier
 public import IxCK.Kernel.Tier.Ind
 public import IxCK.Kernel.Tier.Answer
+public import Ix.KernelCheck.CachedEntryAnon
 
 /-! # The typing of a compiled artifact
 
@@ -469,10 +470,10 @@ def checkUncertified (ev : Ix.Kernel.Evidences .anon) (env : Ix.Kernel.Env .anon
         | .ok (fe', _) => fe := fe'
         | .error e => throw (i, e)
       | _ =>
-        match Ix.Kernel.Cached.annotDeclStep .verified ev (pos, fe, #[]) d cs with
+        match Ix.KernelCheck.CachedEntryAnon.annotDeclStepVerifiedAnon ev (pos, fe, #[]) d cs with
         | .error (e, _) => throw (i, e)
         | .ok ((pos', fe', pend), cs') =>
-          match Ix.Kernel.Cached.checkPendingList .verified fe' pend.toList cs'.core with
+          match Ix.KernelCheck.CachedEntryAnon.checkPendingListVerifiedAnon fe' pend.toList cs'.core with
           | .ok () =>
             fe := fe'
             cs := cs'

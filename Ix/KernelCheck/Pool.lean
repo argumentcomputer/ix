@@ -82,9 +82,9 @@ specialization eliminates `md` across `FEnv`/`CState`/`CoreC`. -/
       ((Nat × Ix.Kernel.FEnv .anon × Array (Ix.Kernel.Cached.PendingCheck .anon)) ×
         Ix.Kernel.Cached.CState .anon) :=
   if allowUserAxioms then
-    Ix.Kernel.Cached.annotDeclStepWithUserAxioms .verified (md := .anon) ev p d cs
+    Ix.KernelCheck.CachedEntryAnon.annotDeclStepWithUserAxiomsVerifiedAnon ev p d cs
   else
-    Ix.Kernel.Cached.annotDeclStep .verified (md := .anon) ev p d cs
+    Ix.KernelCheck.CachedEntryAnon.annotDeclStepVerifiedAnon ev p d cs
 
 @[noinline] def runAnnotStepMeta (allowUserAxioms : Bool) (ev : Ix.Kernel.Evidences .meta)
     (p : Nat × Ix.Kernel.FEnv .meta × Array (Ix.Kernel.Cached.PendingCheck .meta))
@@ -93,9 +93,9 @@ specialization eliminates `md` across `FEnv`/`CState`/`CoreC`. -/
       ((Nat × Ix.Kernel.FEnv .meta × Array (Ix.Kernel.Cached.PendingCheck .meta)) ×
         Ix.Kernel.Cached.CState .meta) :=
   if allowUserAxioms then
-    Ix.Kernel.Cached.annotDeclStepWithUserAxioms .verified (md := .meta) ev p d cs
+    Ix.KernelCheck.CachedEntryMeta.annotDeclStepWithUserAxiomsVerifiedMeta ev p d cs
   else
-    Ix.Kernel.Cached.annotDeclStep .verified (md := .meta) ev p d cs
+    Ix.KernelCheck.CachedEntryMeta.annotDeclStepVerifiedMeta ev p d cs
 
 @[noinline] def runAnnotStepSource (allowUserAxioms : Bool) (ev : Ix.Kernel.Evidences .source)
     (p : Nat × Ix.Kernel.FEnv .source × Array (Ix.Kernel.Cached.PendingCheck .source))
@@ -104,9 +104,9 @@ specialization eliminates `md` across `FEnv`/`CState`/`CoreC`. -/
       ((Nat × Ix.Kernel.FEnv .source × Array (Ix.Kernel.Cached.PendingCheck .source)) ×
         Ix.Kernel.Cached.CState .source) :=
   if allowUserAxioms then
-    Ix.Kernel.Cached.annotDeclStepWithUserAxioms .verified (md := .source) ev p d cs
+    Ix.KernelCheck.CachedEntrySource.annotDeclStepWithUserAxiomsVerifiedSource ev p d cs
   else
-    Ix.Kernel.Cached.annotDeclStep .verified (md := .source) ev p d cs
+    Ix.KernelCheck.CachedEntrySource.annotDeclStepVerifiedSource ev p d cs
 
 @[inline] def runAnnotStep : {md : Ix.Kernel.Mode} → Bool → Ix.Kernel.Evidences md →
     (Nat × Ix.Kernel.FEnv md × Array (Ix.Kernel.Cached.PendingCheck md)) →
@@ -211,21 +211,21 @@ specialization eliminates `md` across `FEnv`/`CState`/`CoreC`. -/
 @[noinline] def checkPendingAnon (fe : Ix.Kernel.FEnv .anon)
     (pc : Ix.Kernel.Cached.PendingCheck .anon) (core : Ix.Kernel.Cached.CoreConfig) :
     Option (Ix.Kernel.CheckError .anon) :=
-  match Ix.Kernel.Cached.checkPending .verified (md := .anon) fe pc { core } with
+  match Ix.KernelCheck.CachedEntryAnon.checkPendingVerifiedAnon fe pc { core } with
   | .ok _ => none
   | .error e => some e
 
 @[noinline] def checkPendingMeta (fe : Ix.Kernel.FEnv .meta)
     (pc : Ix.Kernel.Cached.PendingCheck .meta) (core : Ix.Kernel.Cached.CoreConfig) :
     Option (Ix.Kernel.CheckError .meta) :=
-  match Ix.Kernel.Cached.checkPending .verified (md := .meta) fe pc { core } with
+  match Ix.KernelCheck.CachedEntryMeta.checkPendingVerifiedMeta fe pc { core } with
   | .ok _ => none
   | .error e => some e
 
 @[noinline] def checkPendingSource (fe : Ix.Kernel.FEnv .source)
     (pc : Ix.Kernel.Cached.PendingCheck .source) (core : Ix.Kernel.Cached.CoreConfig) :
     Option (Ix.Kernel.CheckError .source) :=
-  match Ix.Kernel.Cached.checkPending .verified (md := .source) fe pc { core } with
+  match Ix.KernelCheck.CachedEntrySource.checkPendingVerifiedSource fe pc { core } with
   | .ok _ => none
   | .error e => some e
 

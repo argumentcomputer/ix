@@ -1,4 +1,6 @@
-import Ix.Cert.IxVMBridge.LinkFormalKey
+import Ix.Cert.IxVMBridge.KeyGraph
+import Ix.Cert.MultiStark.KeyGraphLink
+import Ix.Cert.MultiStark.KeyOfPlanSpec
 import Ix.Cert.ProgramBridge.CircuitSound
 
 set_option autoImplicit false

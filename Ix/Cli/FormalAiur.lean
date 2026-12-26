@@ -19,6 +19,7 @@ public import Ix.Prover.FormalProver
 public import Ix.Cli.FormalKeys
 meta import Ix.Cli.FormalKeys
 meta import Ix.Address
+public import Ix.Address.LegacyBlake3
 public import Ix.Cli.BatchVerifier
 public import Ix.MultiStark.Wire
 public import Ix.Cli.PureStarkVerifier

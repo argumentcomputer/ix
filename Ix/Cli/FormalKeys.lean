@@ -2,6 +2,7 @@ module
 public import FormalAiurKeys
 public import Ix.Prover.FormalProver
 public import Ix.Aggr.Protocol
+public import Ix.Address.LegacyBlake3
 
 /-! The pinned identities and verifying keys of the certified formal Aiur
 programs (`tools/formal-aiur.keys`, embedded as `Ix.FormalAiurKeys.text`) and

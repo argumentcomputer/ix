@@ -1,6 +1,7 @@
 import Ix.Cert.ProgramBridge.MultiStarkPrograms
 import Ix.Cert.ProgramBridge.Claimed
 import Ix.Cert.ProgramBridge.CompiledPackage
+import Ix.Cert.ProgramBridge.IxVMSound
 
 set_option autoImplicit false
 

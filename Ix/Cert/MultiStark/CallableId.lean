@@ -12,4 +12,11 @@ def buildIdOf (bc : Bytecode Fp) (name : String) : Except String Nat :=
   if (callableNamesOf bc).contains name then pure ((callableNamesOf bc).idxOf name)
   else throw s!"unknown grouped callable {name}"
 
+theorem buildIdOf_ok {bc : Bytecode Fp} {x : String} {n : Nat}
+    (h : buildIdOf bc x = .ok n) : n = callableIndexOf bc x := by
+  unfold buildIdOf at h
+  split at h
+  · cases h; rfl
+  · cases h
+
 end Ix.Cert.MultiStark.FormalKey

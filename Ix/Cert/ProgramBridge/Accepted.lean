@@ -1,4 +1,4 @@
-import Ix.Cert.IxVMBridge.Final
+import Ix.Cert.IxVMBridge.KeyGraph
 import Ix.Cert.ProgramBridge.Link
 
 set_option autoImplicit false

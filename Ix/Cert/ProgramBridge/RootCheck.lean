@@ -1,5 +1,5 @@
 import Ix.Cert.ProgramBridge.Cert
-import Ix.Cert.IxVMBridge.RootCheck
+import Ix.Cert.IxVMBridge.RootCheckCommon
 
 set_option autoImplicit false
 

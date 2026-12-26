@@ -7,6 +7,7 @@ public import Ix.Aggr.Verification
 public import Ix.Cli.VerifyCmd
 public import Ix.Cli.ClaimPolicy
 public import Ix.DynamicLink.Codec
+public import Ix.Address.LegacyBlake3
 
 /-!
 # Aggregate statements, manifests, and verification

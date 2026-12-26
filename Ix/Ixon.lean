@@ -198,7 +198,7 @@ powers of two to constants at every host call site. -/
     ((), s)
 
 /-- Fast unboxed `TagN (f = 0)` value reader (identical to `(·.value) <$> getTagN 0`). -/
-@[inline] def getTag0Val : GetM UInt64 := fun st =>
+def getTag0Val : GetM UInt64 := fun st =>
   let idx := st.idx
   let bytes := st.bytes
   let sz := bytes.size
@@ -968,7 +968,7 @@ def resolveExprMetaSlots (slots : Array UInt64) (mask : UInt8) (i : Nat)
   else
     throw s!"invalid name index {i}, max {rev.size}"
 
-@[inline] private def getIdxVecFast (rev : @& NameReverseIndex) : GetM (Array Address) := do
+private def getIdxVecFast (rev : @& NameReverseIndex) : GetM (Array Address) := do
   let len := (← getTag0Val).toNat
   let st ← get
   let cap := Nat.min len (st.bytes.size - st.idx)
@@ -977,7 +977,7 @@ def resolveExprMetaSlots (slots : Array UInt64) (mask : UInt8) (i : Nat)
     v := v.push (← getIdxFast rev)
   pure v
 
-@[inline] private def getDataValueFast (rev : @& NameReverseIndex) : GetM DataValue := do
+private def getDataValueFast (rev : @& NameReverseIndex) : GetM DataValue := do
   match ← getU8I with
   | 0 => .ofString <$> Serialize.get
   | 1 => .ofBool <$> Serialize.get
@@ -2600,12 +2600,12 @@ private def topologicalSortNamesFlat (names : Std.HashMap Address Ix.Name) :
     let i := tbl.getIdxOrMax addr
     putTag0 (if i == FlatPairTable.NOT_FOUND then 0 else i)
 
-@[inline] private def putIdxVecFlat (addrs : @& Array Address)
+private def putIdxVecFlat (addrs : @& Array Address)
     (tbl : @& FlatPairTable Ix.Name) (anonAddr : @& Address) : PutM Unit := do
   putTag0 addrs.size.toUInt64
   for a in addrs do putIdxFlat a tbl anonAddr
 
-@[inline] private def putDataValueFlat (dv : DataValue)
+private def putDataValueFlat (dv : DataValue)
     (tbl : @& FlatPairTable Ix.Name) (anonAddr : @& Address) : PutM Unit := do
   match dv with
   | .ofString a => putU8I 0; putBytes a.hash
@@ -2627,7 +2627,7 @@ private def putMdataStackFlat (mdata : @& Array KVMap)
   putTag0 mdata.size.toUInt64
   for kv in mdata do putKVMapFlat kv tbl anonAddr
 
-@[inline] private def putExprMetaNodeFlat (em : ExprMetaData) (i : Nat) (mask : UInt8)
+private def putExprMetaNodeFlat (em : ExprMetaData) (i : Nat) (mask : UInt8)
     (tbl : @& FlatPairTable Ix.Name) (anonAddr : @& Address) : PutM Unit := do
   let slot (s : UInt8) (c : UInt64) : PutM Unit :=
     if mask &&& ((1 : UInt8) <<< s) == 0 then putTag0 (i.toUInt64 - 1 - c) else pure ()
@@ -3179,7 +3179,7 @@ def deConstantLoaded (bytes : ByteArray) : Except String Constant :=
   else
     throw s!"invalid name index {i}, max {rev.size}"
 
-@[inline] private def getIdxVecFastAnon (rev : @& NameReverseIndex) (anon0 : Address) : GetM (Array Address) := do
+private def getIdxVecFastAnon (rev : @& NameReverseIndex) (anon0 : Address) : GetM (Array Address) := do
   let len := (← getTag0Val).toNat
   let st ← get
   let cap := Nat.min len (st.bytes.size - st.idx)
@@ -3188,7 +3188,7 @@ def deConstantLoaded (bytes : ByteArray) : Except String Constant :=
     v := v.push (← getIdxFastAnon rev anon0)
   pure v
 
-@[inline] private def getDataValueFastAnon (rev : @& NameReverseIndex) (anon0 : Address) : GetM DataValue := do
+private def getDataValueFastAnon (rev : @& NameReverseIndex) (anon0 : Address) : GetM DataValue := do
   match ← getU8I with
   | 0 => .ofString <$> Serialize.get
   | 1 => .ofBool <$> Serialize.get
