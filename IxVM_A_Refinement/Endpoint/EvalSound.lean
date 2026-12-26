@@ -1273,9 +1273,9 @@ private theorem check_block_member_kinds_load {blk : _root_.Address}
     ∃ (rawBytes : ByteArray) (cb : Ixon.Constant),
       rawBytes.size < 4294967296 ∧
       Hashed cs rawBytes ∧
-      Address.blake3Pure rawBytes = blk ∧
-      Ixon.deConstant rawBytes = .ok cb ∧
-      Ixon.deConstantExact rawBytes = .ok cb := by
+      IxVM.V05.blake3 rawBytes = blk ∧
+      IxVM.V05.Ixon.deConstant rawBytes = .ok cb ∧
+      IxVM.V05.Ixon.deConstantExact rawBytes = .ok cb := by
   cases Obs.«KernelCheck::check_block_member_kinds».obs ev with
   | other m2 cs12 _ _ _ _ _ ev14 _ _ _ hc =>
     obtain ⟨_, raw, cb, hsz, hh, hba, hde, hex, _, _⟩ := Claim.load_verified_constant_de ha ev14
@@ -1298,9 +1298,9 @@ private theorem get_ci_evalBody_record_shape
     ∃ (rawBytes : ByteArray) (c : Ixon.Constant),
       rawBytes.size < 4294967296 ∧
       Hashed cs rawBytes ∧
-      Address.blake3Pure rawBytes = ixAddr a ∧
-      Ixon.deConstant rawBytes = .ok c ∧
-      Ixon.deConstantExact rawBytes = .ok c ∧
+      IxVM.V05.blake3 rawBytes = ixAddr a ∧
+      IxVM.V05.Ixon.deConstant rawBytes = .ok c ∧
+      IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
       ((∃ d : Ixon.Definition, c.info = .defn d) ∨
        (∃ (p : Ixon.DefinitionProj) (x_blk r_mk : SourceValue F) (h₁ h₂ : Heap F)
           (cs_mk : List (Call F)),
@@ -1424,18 +1424,18 @@ theorem eval_body_seed_facts {calls cs_body : List (Call F)} {E₀ : Ixon.Env}
       ∃ (rawBytes : ByteArray) (c_in : Ixon.Constant),
         rawBytes.size < 4294967296 ∧
         Hashed cs_body rawBytes ∧
-        Address.blake3Pure rawBytes = input ∧
-        Ixon.deConstant rawBytes = .ok c_in ∧
-        Ixon.deConstantExact rawBytes = .ok c_in ∧
+        IxVM.V05.blake3 rawBytes = input ∧
+        IxVM.V05.Ixon.deConstant rawBytes = .ok c_in ∧
+        IxVM.V05.Ixon.deConstantExact rawBytes = .ok c_in ∧
         (∀ ax, c_in.info ≠ .axio ax) ∧
         InLogic c_in ∧
         (Ix.Cert.ownerOf input c_in = input ∨
           ∃ (rawB : ByteArray) (cb : Ixon.Constant),
             rawB.size < 4294967296 ∧
             Hashed cs_body rawB ∧
-            Address.blake3Pure rawB = Ix.Cert.ownerOf input c_in ∧
-            Ixon.deConstant rawB = .ok cb ∧
-            Ixon.deConstantExact rawB = .ok cb ∧
+            IxVM.V05.blake3 rawB = Ix.Cert.ownerOf input c_in ∧
+            IxVM.V05.Ixon.deConstant rawB = .ok cb ∧
+            IxVM.V05.Ixon.deConstantExact rawB = .ok cb ∧
             InLogic cb) := by
   obtain ⟨a_in, ha_in, rfl⟩ := ha
   have handle : ∀ (m2 : Heap F) (p9 : SourceValue F) (cs15 : List (Call F))
@@ -1468,18 +1468,18 @@ theorem eval_body_seed_facts {calls cs_body : List (Call F)} {E₀ : Ixon.Env}
         ∃ (rawBytes : ByteArray) (c_in : Ixon.Constant),
           rawBytes.size < 4294967296 ∧
           Hashed cs_body rawBytes ∧
-          Address.blake3Pure rawBytes = ixAddr a_in ∧
-          Ixon.deConstant rawBytes = .ok c_in ∧
-          Ixon.deConstantExact rawBytes = .ok c_in ∧
+          IxVM.V05.blake3 rawBytes = ixAddr a_in ∧
+          IxVM.V05.Ixon.deConstant rawBytes = .ok c_in ∧
+          IxVM.V05.Ixon.deConstantExact rawBytes = .ok c_in ∧
           (∀ ax, c_in.info ≠ .axio ax) ∧
           InLogic c_in ∧
           (Ix.Cert.ownerOf (ixAddr a_in) c_in = ixAddr a_in ∨
             ∃ (rawB : ByteArray) (cb : Ixon.Constant),
               rawB.size < 4294967296 ∧
               Hashed cs_body rawB ∧
-              Address.blake3Pure rawB = Ix.Cert.ownerOf (ixAddr a_in) c_in ∧
-              Ixon.deConstant rawB = .ok cb ∧
-              Ixon.deConstantExact rawB = .ok cb ∧
+              IxVM.V05.blake3 rawB = Ix.Cert.ownerOf (ixAddr a_in) c_in ∧
+              IxVM.V05.Ixon.deConstant rawB = .ok cb ∧
+              IxVM.V05.Ixon.deConstantExact rawB = .ok cb ∧
               InLogic cb) := by
     intro m2 p9 cs15 v37 m40 cs48 tag vs x_n x_ty x_val ev15 hld ev48 hv37 hr hh' hcs htag hshape
     subst hv37 hh'
@@ -1569,9 +1569,9 @@ theorem eval_output_seed_facts {output : _root_.Address}
     ∃ (rawBytes : ByteArray) (c_out : Ixon.Constant) (d_out : Ixon.Definition),
       rawBytes.size < 4294967296 ∧
       Hashed cs_out rawBytes ∧
-      Address.blake3Pure rawBytes = output ∧
-      Ixon.deConstant rawBytes = .ok c_out ∧
-      Ixon.deConstantExact rawBytes = .ok c_out ∧
+      IxVM.V05.blake3 rawBytes = output ∧
+      IxVM.V05.Ixon.deConstant rawBytes = .ok c_out ∧
+      IxVM.V05.Ixon.deConstantExact rawBytes = .ok c_out ∧
       c_out.info = .defn d_out ∧
       d_out.kind = .defn ∧
       d_out.safety = .safe ∧
@@ -1820,8 +1820,8 @@ theorem run_eval_sound
             ObsFn Obs.W "KernelCheck::check_block_member_kinds" [x_blk] h₁ r_mk h₂ cs_mk ∧
             (∀ cl ∈ cs_mk, cl ∈ cs_get)) := by
       have hraw_shape : ∃ (raw' : ByteArray) (c' : Ixon.Constant),
-          raw'.size < 4294967296 ∧ Hashed cs_get raw' ∧ Address.blake3Pure raw' = ixAddr a_in ∧
-          Ixon.deConstant raw' = .ok c' ∧ Ixon.deConstantExact raw' = .ok c' ∧
+          raw'.size < 4294967296 ∧ Hashed cs_get raw' ∧ IxVM.V05.blake3 raw' = ixAddr a_in ∧
+          IxVM.V05.Ixon.deConstant raw' = .ok c' ∧ IxVM.V05.Ixon.deConstantExact raw' = .ok c' ∧
           ((∃ d : Ixon.Definition, c'.info = .defn d) ∨
            (∃ (p : Ixon.DefinitionProj) (x_blk r_mk : SourceValue F) (h₁ h₂ : Heap F)
               (cs_mk : List (Call F)),
@@ -2473,7 +2473,7 @@ def InScopeEval : Ix.Claim → Prop
   | _ => False
 
 private theorem es_blake3Pure_hash_size (b : ByteArray) :
-    (Address.blake3Pure b).hash.size = 32 := by
+    (IxVM.V05.blake3 b).hash.size = 32 := by
   cases b with
   | mk arr =>
     have h := Ingress.blake3Pure_eq arr.toList
@@ -2533,9 +2533,9 @@ private theorem es_getScope_ok_inv {variant : UInt64} {bs : List UInt8} {i : Nat
 private theorem es_getPayload_eval_variant {variant : UInt64} {valByte : UInt8}
     {s : Ixon.GetState} {ctx : Ix.ClaimContext} {input output : _root_.Address}
     {asm : Option _root_.Address} {st : Ixon.GetState}
-    (hok : Ix.Claim.getPayload variant valByte s = .ok (.eval ctx input output asm) st) :
+    (hok : IxVM.V05.Claim.getPayload variant valByte s = .ok (.eval ctx input output asm) st) :
     variant = 3 := by
-  unfold Ix.Claim.getPayload at hok
+  unfold IxVM.V05.Claim.getPayload at hok
   by_cases hv3 : (variant == Ix.Claim.VARIANT_EVAL_CLAIM) = true
   · exact beq_iff_eq.mp hv3
   simp only [hv3, Bool.false_eq_true, ↓reduceIte] at hok
@@ -2605,11 +2605,11 @@ theorem verify_claim_decode_eval_spec
     {d : Digest} {value : SourceValue F} {heap : Heap F} {calls : List (Call F)}
     (ev : ObsFn Obs.W verifyClaim [digestValue d] [] value heap calls)
     {bytes : ByteArray} {ctx : Ix.ClaimContext} {input output : _root_.Address}
-    (hde : Ix.Claim.de bytes = .ok (.eval ctx input output none))
-    (hpack : packDigest (Address.blake3Pure bytes) = d)
+    (hde : IxVM.V05.Claim.de bytes = .ok (.eval ctx input output none))
+    (hpack : packDigest (IxVM.V05.blake3 bytes) = d)
     (hax : ctx.axioms = none)
     {V : View} {tb : ByteArray} {t : Ix.Kernel.RoleTable}
-    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨ctx.binding, tb⟩ = .ok t) :
+    (hadm : IxVM.V05.admitBinding ⟨ctx.binding, tb⟩ = .ok t) :
     V.HashedCollision (bytes :: tb :: committedFootprint) calls ∨
     ∃ (h₁ h₂ : Heap F) (x_rc x_in x_out v_re : SourceValue F) (cs_re : List (Call F)),
       Claim.RCLimRep t ctx.binding (some 77) h₁ x_rc ∧
@@ -2675,7 +2675,7 @@ theorem verify_claim_decode_eval_spec
   obtain rfl := matchPattern_wildcard_inv mt_eq1
   obtain ⟨hv_pd, rfl⟩ := Claim.pack_digest_spec ev_pd
   rw [hv_pd, hcv_raw] at heq_pd
-  have hblk_eq : Address.blake3Pure ⟨rawBytes.toArray⟩ = Address.blake3Pure bytes := by
+  have hblk_eq : IxVM.V05.blake3 ⟨rawBytes.toArray⟩ = IxVM.V05.blake3 bytes := by
     apply Claim.packDigest_inj (es_blake3Pure_hash_size _) (es_blake3Pure_hash_size _)
     have hp := Claim.digestValue_inj heq_pd
     rw [← hpack] at hp
@@ -2683,13 +2683,13 @@ theorem verify_claim_decode_eval_spec
     exact hp
   by_cases heq_bytes : (⟨rawBytes.toArray⟩ : ByteArray) = bytes
   case neg =>
-    exact .inl (.inl ⟨Address.blake3Pure bytes, bytes, ⟨rawBytes.toArray⟩,
+    exact .inl (.inl ⟨IxVM.V05.blake3 bytes, bytes, ⟨rawBytes.toArray⟩,
       .inr (.inl ⟨by simp, rfl⟩), hhashed_raw, heq_bytes, hblk_eq⟩)
   rw [← heq_bytes] at hde
   have hget_top : ∃ st_end,
-      Ix.Claim.get { idx := 0, bytes := ⟨rawBytes.toArray⟩ } = .ok (.eval ctx input output none) st_end := by
-    unfold Ix.Claim.de Ixon.runGetExact EStateM.run at hde
-    cases hres : Ix.Claim.get { idx := 0, bytes := ⟨rawBytes.toArray⟩ } with
+      IxVM.V05.Claim.get { idx := 0, bytes := ⟨rawBytes.toArray⟩ } = .ok (.eval ctx input output none) st_end := by
+    unfold IxVM.V05.Claim.de Ixon.runGetExact EStateM.run at hde
+    cases hres : IxVM.V05.Claim.get { idx := 0, bytes := ⟨rawBytes.toArray⟩ } with
     | error e s => simp [hres] at hde
     | ok c' s =>
       simp only [hres] at hde
@@ -2816,7 +2816,7 @@ theorem verify_claim_decode_eval_spec
   rw [← hdrop_val] at hs_val
   rw [Nat.add_assoc] at hu8_val hs_val
   -- Align `Claim.get` through `getTagN 4` and `getScope`
-  unfold Ix.Claim.get at hget_claim
+  unfold IxVM.V05.Claim.get at hget_claim
   simp only [bind, EStateM.bind, pure, EStateM.pure, hok_tag] at hget_claim
   by_cases hflag_ne : (tag.flag != Ix.Claim.FLAG_CLAIM) = true
   · simp [hflag_ne, bind, EStateM.bind, throw, throwThe, MonadExceptOf.throw, EStateM.throw] at hget_claim
@@ -2966,7 +2966,7 @@ theorem verify_claim_decode_eval_spec
     Claim.get_opt_addr_spec hs_out ev_asm
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup_asm
   obtain ⟨rfl, rfl⟩ := htup_asm
-  unfold Ix.Claim.getPayload at hok_payload
+  unfold IxVM.V05.Claim.getPayload at hok_payload
   have hv3_t : (3 == Ix.Claim.VARIANT_EVAL_CLAIM) = true := rfl
   simp only [hv3_t, ↓reduceIte, bind, EStateM.bind, pure, EStateM.pure,
     hget_ctx, hget_in, hget_out, hget_asm] at hok_payload
@@ -3033,10 +3033,10 @@ private theorem not_inert_of_validateBinding_nonAxio
     (hnc : ¬ V.HashedCollision extra (callsA ++ callsB))
     (hvalB : RoleVal.ValidateBindingIn callsB a)
     (htb : Hashed callsB tb)
-    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨a, tb⟩ = .ok t)
+    (hadm : IxVM.V05.admitBinding ⟨a, tb⟩ = .ok t)
     (hhA : Hashed callsA raw)
-    (hba : Address.blake3Pure raw = x)
-    (hde : Ixon.deConstant raw = .ok c)
+    (hba : IxVM.V05.blake3 raw = x)
+    (hde : IxVM.V05.Ixon.deConstant raw = .ok c)
     (hnax : ∀ ax, c.info ≠ .axio ax) :
     ¬ InertAt t x := by
   have hcA : ∀ cl ∈ callsA, cl ∈ callsA ++ callsB := fun cl h => List.mem_append.mpr (Or.inl h)
@@ -3044,10 +3044,10 @@ private theorem not_inert_of_validateBinding_nonAxio
   rintro ⟨ro, hinert, hof⟩
   obtain ⟨tb', t', _, _, _, _, _, htb', hadm', _, _, _, hroles'⟩ :=
     Binding.validated_of_validateBinding Binding.loadedTableAdmits hvalB
-  have htb_hash : Address.blake3Pure tb = a :=
-    ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ t).mp hadm).authentic
-  have htb'_hash : Address.blake3Pure tb' = a :=
-    ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ t').mp hadm').authentic
+  have htb_hash : IxVM.V05.blake3 tb = a :=
+    ((IxVM.V05.admitBinding_ok_iff _ t).mp hadm).authentic
+  have htb'_hash : IxVM.V05.blake3 tb' = a :=
+    ((IxVM.V05.admitBinding_ok_iff _ t').mp hadm').authentic
   have htb_eq : tb' = tb := by
     by_contra hne
     exact hnc (Or.inl ⟨a, tb, tb', Or.inr (Or.inr ⟨Claim.hashed_mono hcB htb, htb_hash⟩),
@@ -3080,8 +3080,8 @@ private theorem eval_topWalkCore_of_run_eval
     {tb : ByteArray} {t : Ix.Kernel.RoleTable}
     {x_rc x_in x_out v_re : SourceValue F} {h₁ h₂ : Heap F}
     (hnoColl : ∀ b₁ b₂ : ByteArray, Hashed callsA b₁ → Hashed callsA b₂ →
-      Address.blake3Pure b₁ = Address.blake3Pure b₂ → b₁ = b₂)
-    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨bAddr, tb⟩ = .ok t)
+      IxVM.V05.blake3 b₁ = IxVM.V05.blake3 b₂ → b₁ = b₂)
+    (hadm : IxVM.V05.admitBinding ⟨bAddr, tb⟩ = .ok t)
     (hsub_re : ∀ cl ∈ cs_re, cl ∈ callsA)
     (hrc : Claim.RCLimRep t bAddr (some 77) h₁ x_rc)
     (hin : BaseSeams.addr h₁ x_in input)
@@ -3089,10 +3089,10 @@ private theorem eval_topWalkCore_of_run_eval
     (ev_re : ObsFn Obs.W "KernelEval::run_eval"
       [x_rc, x_in, x_out, .construct Obs.Names.«Options::Option<&[Field; 32]>» "None" []]
       h₁ v_re h₂ cs_re)
-    (hni_in : ∀ raw c, Hashed callsA raw → Address.blake3Pure raw = input →
-      Ixon.deConstant raw = .ok c → (∀ ax, c.info ≠ .axio ax) → ¬ InertAt t input)
-    (hni_out : ∀ raw c, Hashed callsA raw → Address.blake3Pure raw = output →
-      Ixon.deConstant raw = .ok c → (∀ ax, c.info ≠ .axio ax) → ¬ InertAt t output) :
+    (hni_in : ∀ raw c, Hashed callsA raw → IxVM.V05.blake3 raw = input →
+      IxVM.V05.Ixon.deConstant raw = .ok c → (∀ ax, c.info ≠ .axio ax) → ¬ InertAt t input)
+    (hni_out : ∀ raw c, Hashed callsA raw → IxVM.V05.blake3 raw = output →
+      IxVM.V05.Ixon.deConstant raw = .ok c → (∀ ax, c.info ≠ .axio ax) → ¬ InertAt t output) :
     ∃ (Top : _root_.Address → Prop) (rank : _root_.Address → Nat),
       Claim.TopWalkCore callsA bAddr t [input, output]
         (Claim.runEnv ⟨bAddr, tb⟩ (t := t) callsA) (some 77) Top rank := by
@@ -3239,10 +3239,10 @@ private theorem not_pinnedBasis_of_eval_input
     rw [StoreInhabit.committedRows_eq]
     exact List.mem_map.mpr ⟨e, he_mem, rfl⟩
   have hfp : Ixon.serConstant e.2 ∈ extra := hextra _ (Typing.committedRows_footprint hp_comm)
-  have hcomm_hash : Address.blake3Pure (Ixon.serConstant e.2) = input := by
+  have hcomm_hash : IxVM.V05.blake3 (Ixon.serConstant e.2) = input := by
     rw [← he1]
     exact ClosedFacts.committedRows_hashed (e.1, Ixon.serConstant e.2) hp_comm
-  have hcomm_dec : Ixon.deConstantExact (Ixon.serConstant e.2) = .ok e.2 :=
+  have hcomm_dec : IxVM.V05.Ixon.deConstantExact (Ixon.serConstant e.2) = .ok e.2 :=
     (ClosedFacts.committedPrelude_rows e he_mem).2
   obtain ⟨lc, hget_lc, hdec_lc⟩ := Typing.recordOf_some hrec
   obtain ⟨hh_lc, hba_lc⟩ := hS.loaded.1 input lc hget_lc
@@ -3464,11 +3464,11 @@ footprint, or the reader's view `V`), or the binding table is valid across all 7
 exact level-parameter & erased-type agreement, kernel `DefEq env 0 vIn vOut`, monomorphic
 `Ix.DynamicLink.GroundedEval`, and semantic value equality in every `Ix.Kernel.Model W`. -/
 def ComposedEvalSpec (callsA callsB : List (Call F)) (dA dB : Digest) : Prop :=
-  ∀ (bytesB : ByteArray) (spec a : _root_.Address), Ix.Claim.de bytesB = .ok (.binding spec a) →
-    packDigest (Address.blake3Pure bytesB) = dB →
+  ∀ (bytesB : ByteArray) (spec a : _root_.Address), IxVM.V05.Claim.de bytesB = .ok (.binding spec a) →
+    packDigest (IxVM.V05.blake3 bytesB) = dB →
     ∀ (bytesA : ByteArray) (ctx : Ix.ClaimContext) (input output : _root_.Address),
-      Ix.Claim.de bytesA = .ok (.eval ctx input output none) →
-      packDigest (Address.blake3Pure bytesA) = dA →
+      IxVM.V05.Claim.de bytesA = .ok (.eval ctx input output none) →
+      packDigest (IxVM.V05.blake3 bytesA) = dA →
       InScopeEval (.eval ctx input output none) →
       ctx.binding = a →
       ∀ (V : View),
@@ -3513,14 +3513,14 @@ theorem verify_claim_eval_sound :
     rcases hcolA with hcol1 | hcol2 | hcol3
     · exact hashedCollision_mono heA hcA hcol1
     · obtain ⟨x, held, bytes, hR, hh, hne, hx⟩ := hcol2
-      have hheldB : Hashed callsB held ∧ Address.blake3Pure held = x := by
+      have hheldB : Hashed callsB held ∧ IxVM.V05.blake3 held = x := by
         rcases hR with ⟨lc, hl, rfl⟩ | hbl
         · exact hloadB.1 x lc hl
         · exact hloadB.2 x held hbl
       exact Or.inl ⟨x, held, bytes, Or.inr (Or.inr ⟨Claim.hashed_mono hcB hheldB.1, hheldB.2⟩),
         Claim.hashed_mono hcA hh, hne, hx⟩
     · obtain ⟨x, held, image, hR, ⟨blk, cb, ms, hblk, hdec, hms, himg⟩, hne, hx⟩ := hcol3
-      have hheldB : Hashed callsB held ∧ Address.blake3Pure held = x := by
+      have hheldB : Hashed callsB held ∧ IxVM.V05.blake3 held = x := by
         rcases hR with ⟨lc, hl, rfl⟩ | hbl
         · exact hloadB.1 x lc hl
         · exact hloadB.2 x held hbl
@@ -3528,12 +3528,12 @@ theorem verify_claim_eval_sound :
         Or.inr (Or.inr ⟨Claim.hashed_mono hcB hheldB.1, hheldB.2⟩),
         Claim.hashed_mono hcA hblk, hdec, hms, himg, hne, hx⟩)
   have hnoCollA : ∀ b₁ b₂ : ByteArray, Hashed callsA b₁ → Hashed callsA b₂ →
-      Address.blake3Pure b₁ = Address.blake3Pure b₂ → b₁ = b₂ := by
+      IxVM.V05.blake3 b₁ = IxVM.V05.blake3 b₂ → b₁ = b₂ := by
     intro b₁ b₂ h₁ h₂ heq
     by_contra hne
     exact hncA (Typing.collision_of_run h₁ h₂ hne heq)
   -- 2. Decode the `eval` claim and extract `KernelEval::run_eval(rc, input, output, None)`
-  have hadm' : Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨ctx.binding, tb⟩ = .ok t := by
+  have hadm' : IxVM.V05.admitBinding ⟨ctx.binding, tb⟩ = .ok t := by
     rw [hba]; exact hadm
   rcases verify_claim_decode_eval_spec evA deA dgA hax_none (V := V) hadm' with
     hcolDec | ⟨h₁, h₂, x_rc, x_in, x_out, v_re, cs_re, hrc, hin, hout, ev_re, hsub_re⟩
@@ -3557,7 +3557,7 @@ theorem verify_claim_eval_sound :
   have hH : LoadedReads.HashedRecordsStored callsA E₀ := hW_reach.hashedStored
   -- 4. Run `plainFold_with_prefixInv` with the checked-route unit steps of `ComposedResidual`
   have ht : t.check = .ok () :=
-    ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ t).mp hadm).wellFormed
+    ((IxVM.V05.admitBinding_ok_iff _ t).mp hadm).wellFormed
   have hextra : ∀ x ∈ committedFootprint, x ∈ bytesA :: tb :: committedFootprint :=
     fun x hx => List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hx)
   have hF_bd : Binding.BoundaryFacts t (fun _ => True) R envT := hW_tbl.facts.1.1
@@ -3688,8 +3688,8 @@ theorem verify_claim_eval_sound :
       obtain ⟨a_in, ha_in, hix_in⟩ := BaseSeams.addr_mono ext_0_225 hin
       have hshape_in : (∃ d, c_in.info = .defn d) ∨ ∃ p, c_in.info = .dPrj p := by
         let ShapeP : Prop := ∃ (raw' : ByteArray) (c' : Ixon.Constant),
-          raw'.size < 4294967296 ∧ Hashed cs_get raw' ∧ Address.blake3Pure raw' = ixAddr a_in ∧
-          Ixon.deConstant raw' = .ok c' ∧ Ixon.deConstantExact raw' = .ok c' ∧
+          raw'.size < 4294967296 ∧ Hashed cs_get raw' ∧ IxVM.V05.blake3 raw' = ixAddr a_in ∧
+          IxVM.V05.Ixon.deConstant raw' = .ok c' ∧ IxVM.V05.Ixon.deConstantExact raw' = .ok c' ∧
           ((∃ d, c'.info = .defn d) ∨ ∃ p, c'.info = .dPrj p)
         have hraw_sh : ShapeP := by
           have hsub_sh : ∀ {tag vs}, loadValue m2_b p9 = .ok (.construct kciEnum tag vs) →
@@ -3733,11 +3733,11 @@ theorem circuitComposed_eval_sound_selfHashed :
     CircuitSound fun callsB dB =>
       CircuitSound fun callsA dA =>
         ∀ (bytesB : ByteArray) (spec a : _root_.Address),
-          Ix.Claim.de bytesB = .ok (.binding spec a) →
-          packDigest (Address.blake3Pure bytesB) = dB →
+          IxVM.V05.Claim.de bytesB = .ok (.binding spec a) →
+          packDigest (IxVM.V05.blake3 bytesB) = dB →
           ∀ (bytesA : ByteArray) (ctx : Ix.ClaimContext) (input output : _root_.Address),
-            Ix.Claim.de bytesA = .ok (.eval ctx input output none) →
-            packDigest (Address.blake3Pure bytesA) = dA →
+            IxVM.V05.Claim.de bytesA = .ok (.eval ctx input output none) →
+            packDigest (IxVM.V05.blake3 bytesA) = dA →
             InScopeEval (.eval ctx input output none) →
             ctx.binding = a →
             ∀ (V : View), SelfHashed V →

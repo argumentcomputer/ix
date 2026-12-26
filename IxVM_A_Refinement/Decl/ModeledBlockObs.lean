@@ -3459,8 +3459,8 @@ theorem modeled_block_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.TableKeyed]
     (hscope_calls : RawRecordCoverage cR calls)
     (hcall : Typing.ModeledBlockCallAtLim calls bAddr cS₀.t B cS₀.lim cs)
     (hblock_len : ∀ bytes cb ms,
-      Hashed cs bytes → Address.blake3Pure bytes = B →
-      Ixon.deConstantExact bytes = .ok cb → cb.info = .muts ms → ms.size = members.length) :
+      Hashed cs bytes → IxVM.V05.blake3 bytes = B →
+      IxVM.V05.Ixon.deConstantExact bytes = .ok cb → cb.info = .muts ms → ms.size = members.length) :
     ∃ (h h' : Heap F) (xrc xb : SourceValue F)
         (cb : Ixon.Constant) (msB : Array Ixon.MutConst) (ind₀ : Ixon.Inductive)
         (as_t : List Bytes.Address) (resSort : KLevel) (off : Nat)

@@ -62,7 +62,7 @@ private theorem lvc_tag {a : Bytes.Address} {x_addr : SourceValue F} {tag : Stri
         [.construct "Ixon::ConstantInfo" tag args, x_sh, x_rf, x_un, x_bd]) m cs)
     (hsub : ∀ cl ∈ cs, cl ∈ calls) :
     ∃ (rawBytes : ByteArray) (c : Ixon.Constant), Hashed calls rawBytes ∧
-      Address.blake3Pure rawBytes = Core.ixAddr a ∧ Ixon.deConstantExact rawBytes = .ok c ∧
+      IxVM.V05.blake3 rawBytes = Core.ixAddr a ∧ IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
       ∀ rc : Ixon.Recursor, c.info = .recr rc → tag = "Recr" := by
   obtain ⟨-, bytes, c, -, hh, haddr, hexact, -, -, -, -, -, -, cRep⟩ :=
     Ingress.load_verified_constant_decode_bounded ha ev
@@ -80,7 +80,7 @@ that decode exactly to a record the returned value represents. -/
 private theorem lvc_decode_any {a r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (ev : ObsFn Obs.W "Ingress::load_verified_constant" [a] h r h' cs) :
     ∃ (raw : ByteArray) (c : Ixon.Constant), raw.size < 4294967296 ∧ Hashed cs raw ∧
-      Ixon.deConstantExact raw = .ok c ∧ Ingress.RepConstant h' c r := by
+      IxVM.V05.Ixon.deConstantExact raw = .ok c ∧ Ingress.RepConstant h' c r := by
   obtain ⟨v1, m14, cs24, x_idx, x_len, v55, m56, cs66, v92, m93, cs103, m123, cs133, x_constant,
     x_rest, ld11, -⟩ := Obs.«Ingress::load_verified_constant».obs ev
   obtain ⟨bytes, inp, rest, m, cs', length, -, hst, hashed, -, hget, hrest, -⟩ :=
@@ -96,15 +96,15 @@ private theorem lvc_decode_any {a r : SourceValue F} {h h' : Heap F} {cs : List 
   subst cVal restPtr
   have hdrop_nil : bytes.drop n = [] := Ingress.repList_nil_of_load hdropRep hrest
   have hlen_le : bytes.length ≤ n := List.drop_eq_nil_iff.mp hdrop_nil
-  have hspan := Ixon.Verify.ConstantBounds.getConstant_bound
+  have hspan := IxVM.V05.Ixon.getConstant_bound
     { idx := 0, bytes := ⟨bytes.toArray⟩ } { idx := n, bytes := ⟨bytes.toArray⟩ } c
     (Nat.zero_le _) hok
   have hn_le : n ≤ bytes.length := by simpa [ByteArray.size] using hspan.within
   have hn_eq : n = (⟨bytes.toArray⟩ : ByteArray).size := by
     simp only [ByteArray.size, List.size_toArray]
     omega
-  have hexact : Ixon.deConstantExact ⟨bytes.toArray⟩ = .ok c := by
-    unfold Ixon.deConstantExact Ixon.runGetExact EStateM.run
+  have hexact : IxVM.V05.Ixon.deConstantExact ⟨bytes.toArray⟩ = .ok c := by
+    unfold IxVM.V05.Ixon.deConstantExact Ixon.runGetExact EStateM.run
     rw [hok]
     simp [hn_eq]
   exact ⟨⟨bytes.toArray⟩, c, by simpa only [ByteArray.size, List.size_toArray] using length,
@@ -119,7 +119,7 @@ theorem get_ci_recr_value {a : Bytes.Address} {x_addr r : SourceValue F} {h h' :
     {calls : List (Call F)} (ha : Bytes.RepAddressRef Core.addrTy h a x_addr)
     (ev : ObsFn Obs.W "Ingress::get_ci" [x_addr] h r h' calls) :
     ∃ (rawBytes : ByteArray) (c : Ixon.Constant), Hashed calls rawBytes ∧
-      Address.blake3Pure rawBytes = Core.ixAddr a ∧ Ixon.deConstantExact rawBytes = .ok c ∧
+      IxVM.V05.blake3 rawBytes = Core.ixAddr a ∧ IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
       ∀ rc : Ixon.Recursor, c.info = .recr rc →
         ∃ (levels type parameters indices motives minors rules k unsafeFlag block position :
           SourceValue F),
@@ -231,7 +231,7 @@ theorem get_ci_induct_head {x_addr r : SourceValue F} {h h' : Heap F} {calls : L
     ∃ (b : Bytes.Address) (raw : ByteArray) (c : Ixon.Constant) (ip : Ixon.InductiveProj)
       (cb : Ixon.Constant) (ms : Array Ixon.MutConst) (ind : Ixon.Inductive),
       Bytes.RepAddressRef Core.addrTy h' b x_blk ∧
-      raw.size < 4294967296 ∧ Hashed calls raw ∧ Ixon.deConstantExact raw = .ok c ∧
+      raw.size < 4294967296 ∧ Hashed calls raw ∧ IxVM.V05.Ixon.deConstantExact raw = .ok c ∧
       c.info = .iPrj ip ∧ ip.block = Core.ixAddr b ∧
       BlockLoad calls (Core.ixAddr b) cb ms ∧ ms.toList[ip.idx.toNat]? = some (.indc ind) := by
   match Obs.«Ingress::get_ci».obs ev with
@@ -359,7 +359,7 @@ theorem block_is_modeled_zero_count {fb : SourceValue F} {h h' : Heap F}
     subst hl1
     exact membersRep_of_repMutConstList_rec hms
   -- the count is small and positive
-  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound bytes₀ cb hx₀
+  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound bytes₀ cb hx₀
   have hsize := muts_size_le hinfo₀
   have hfle := List.length_filter_le Specs.Callees.isIndc ms.toList
   have hlen : ms.toList.length = ms.size := Array.length_toList
@@ -581,7 +581,7 @@ theorem TopWalkCore.recFamilyNative {lim : Option Nat}
       exact ⟨Core.ixAddr b, cb, ms,
         ⟨_, _, ap, _, famCalls, b, BaseSeams.addr_mono hext ha_m, familyRun, hsubF, hbrep, rfl,
           _, modCalls, modeledRun, hsubM⟩,
-        hrecB, hcbi, hcount, Address.blake3Pure raw, c₀, ip,
+        hrecB, hcbi, hcount, IxVM.V05.blake3 raw, c₀, ip,
         recordOf_of_hashed hW.hashedStored (Core.hashed_mono hsubH hh) hsz hx, hci, hblk,
         ind, hmem⟩
 

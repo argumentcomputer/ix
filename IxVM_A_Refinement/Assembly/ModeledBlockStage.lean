@@ -455,7 +455,7 @@ theorem blockPeerReads_of_muts {cR : Core.ScopedCtx} [cR.TableKeyed]
     have hrecA : Ix.Cert.recordAt cR.E (Core.ixAddr a) = some (memberProjection B mIdx (.indc ind)) := by
       rw [hxa]; exact recordAt_of_recordOf hdec hproj
     have hdecA : ∀ lc, cR.E.consts.get? (Core.ixAddr a) = some lc →
-        Ixon.deConstantExact lc.rawBytes = .ok (memberProjection B mIdx (.indc ind)) := by
+        IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok (memberProjection B mIdx (.indc ind)) := by
       rw [hxa]; exact decoded_at_of_recordOf hproj
     have hmIdx_u64 : mIdx < UInt64.size :=
       Nat.lt_trans (Nat.lt_trans hm_lt hms_lt) (by decide)
@@ -2491,7 +2491,7 @@ theorem modeledBlockStage_of_call {L : Env .anon → NativeFam .anon → Prop}
         have hrecA : Ix.Cert.recordAt E (Core.ixAddr a) = some (memberProjection B i (.indc pm.ind)) := by
           rw [hxa]; exact recordAt_of_recordOf hdec (hrec.members i (.indc pm.ind) pm.get)
         have hdecA : ∀ lc, E.consts.get? (Core.ixAddr a) = some lc →
-            Ixon.deConstantExact lc.rawBytes = .ok (memberProjection B i (.indc pm.ind)) := by
+            IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok (memberProjection B i (.indc pm.ind)) := by
           rw [hxa]; exact decoded_at_of_recordOf (hrec.members i (.indc pm.ind) pm.get)
         have hi_nat : i.toUInt64.toNat = i :=
           toUInt64_toNat_ms (Nat.lt_trans (Nat.lt_trans hi hms_lt) (by decide))

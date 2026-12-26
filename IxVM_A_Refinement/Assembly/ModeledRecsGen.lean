@@ -5806,7 +5806,7 @@ structure ModeledRecsGenBundle (calls : List (Call F)) (t : Ix.Kernel.RoleTable)
     let lpsR := recLevelParams B.obs.bnl B.obs.off
     ∃ r,
       spec.recs[k]? = some r ∧
-      r.cv = ⟨Core.keyOf t (memberAddr rb k (.recr rc)), lpsR, invPosOf lpsR T.e.ty⟩ ∧
+      r.cv = ⟨Core.keyOf t (IxVM.V05.memberAddr rb k (.recr rc)), lpsR, invPosOf lpsR T.e.ty⟩ ∧
       r.rawType = invPosOf lpsR T.e.ty ∧
       r.numRecParams = B.obs.np + rs.size + B.obs.tot ∧
       r.majorIdx = B.obs.np + rs.size + B.obs.tot + T.e.pInfo.ni ∧
@@ -5955,7 +5955,7 @@ theorem build_uniform_recs_proof {L : Env .anon → NativeFam .anon → Prop}
     let rc := Classical.choose (hrc_of_lt c.1 c.2)
     let hrc := Classical.choose_spec (hrc_of_lt c.1 c.2)
     let T := B.entries c.1 rc hrc
-    let rKey := Core.keyOf t (memberAddr rb c.1 (.recr rc))
+    let rKey := Core.keyOf t (IxVM.V05.memberAddr rb c.1 (.recr rc))
     let rTy := invPosOf lpsR T.e.ty
     let rP := B.obs.np + rs.size + B.obs.tot
     let mI := rP + T.e.pInfo.ni
@@ -6015,7 +6015,7 @@ theorem build_uniform_recs_proof {L : Env .anon → NativeFam .anon → Prop}
   have hrec_spec_at : ∀ (c : Nat) (rc : Ixon.Recursor) (hrc : rs[c]? = some (.recr rc)),
       let T := B.entries c rc hrc
       ∃ r, spec.recs[c]? = some r ∧
-        r.cv = ⟨Core.keyOf t (memberAddr rb c (.recr rc)), lpsR, invPosOf lpsR T.e.ty⟩ ∧
+        r.cv = ⟨Core.keyOf t (IxVM.V05.memberAddr rb c (.recr rc)), lpsR, invPosOf lpsR T.e.ty⟩ ∧
         r.rawType = invPosOf lpsR T.e.ty ∧
         r.numRecParams = B.obs.np + rs.size + B.obs.tot ∧
         r.majorIdx = B.obs.np + rs.size + B.obs.tot + T.e.pInfo.ni ∧
@@ -6032,7 +6032,7 @@ theorem build_uniform_recs_proof {L : Env .anon → NativeFam .anon → Prop}
     have hc : c < rs.size := (Array.getElem?_eq_some_iff.mp hrc).1
     have haux : ∀ (rc₁ : Ixon.Recursor) (h₁ : rs[c]? = some (.recr rc₁)),
         let T₁ := B.entries c rc₁ h₁
-        let rKey := Core.keyOf t (memberAddr rb c (.recr rc₁))
+        let rKey := Core.keyOf t (IxVM.V05.memberAddr rb c (.recr rc₁))
         let fire_c : RecRuleFire .anon :=
           if c < B.msB.size then .plain
           else .nested (T₁.e.maj_lvls.map (invPosLevel lpsR))
@@ -6047,7 +6047,7 @@ theorem build_uniform_recs_proof {L : Env .anon → NativeFam .anon → Prop}
             { ctor := R.cvC.name, nfields := R.nFj, ctorParams := R.nPc, fire := fire_c,
               rhs := invPosOf lpsR R.rhs, k := false, eta := Ix.Kernel.recRuleEtaOf env.find? rKey R.cvC.name } }
         let T := B.entries c rc hrc
-        r.cv = ⟨Core.keyOf t (memberAddr rb c (.recr rc)), lpsR, invPosOf lpsR T.e.ty⟩ ∧
+        r.cv = ⟨Core.keyOf t (IxVM.V05.memberAddr rb c (.recr rc)), lpsR, invPosOf lpsR T.e.ty⟩ ∧
         r.rawType = invPosOf lpsR T.e.ty ∧
         r.numRecParams = B.obs.np + rs.size + B.obs.tot ∧
         r.majorIdx = B.obs.np + rs.size + B.obs.tot + T.e.pInfo.ni ∧
@@ -6076,7 +6076,7 @@ theorem build_uniform_recs_proof {L : Env .anon → NativeFam .anon → Prop}
                      (Expr.lowerBVars (B.entries c rc hrc).e.pInfo.ni 0)).map (invPosOf lpsR)),
                rhs := invPosOf lpsR ((B.entries c rc hrc).hrule_typed j (rc.rules[j]'hj) hru).rhs,
                k := false,
-               eta := Ix.Kernel.recRuleEtaOf env.find? (Core.keyOf t (memberAddr rb c (.recr rc)))
+               eta := Ix.Kernel.recRuleEtaOf env.find? (Core.keyOf t (IxVM.V05.memberAddr rb c (.recr rc)))
                  ((B.entries c rc hrc).hrule_typed j (rc.rules[j]'hj) hru).cvC.name },
         by dsimp only; simp only [List.getElem?_ofFn, hj, ↓reduceDIte],
         rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -7359,10 +7359,10 @@ theorem build_uniform_recs_proof {L : Env .anon → NativeFam .anon → Prop}
     obtain ⟨rc_j, hrc_j⟩ := hrc_of_lt j.1 hj
     obtain ⟨r_i, hr_i, hcv_i, -⟩ := hrec_spec_at i.1 rc_i hrc_i
     obtain ⟨r_j, hr_j, hcv_j, -⟩ := hrec_spec_at j.1 rc_j hrc_j
-    have hgi : (spec.recs.map (·.cv.name))[i.1]'i.2 = Core.keyOf t (memberAddr rb i.1 (.recr rc_i)) := by
+    have hgi : (spec.recs.map (·.cv.name))[i.1]'i.2 = Core.keyOf t (IxVM.V05.memberAddr rb i.1 (.recr rc_i)) := by
       have h1 : spec.recs[i.1]'(hspec_recs_len.symm ▸ hi) = r_i := Option.some.inj ((List.getElem?_eq_getElem _).symm.trans hr_i)
       simp only [List.getElem_map, h1, hcv_i]
-    have hgj : (spec.recs.map (·.cv.name))[j.1]'j.2 = Core.keyOf t (memberAddr rb j.1 (.recr rc_j)) := by
+    have hgj : (spec.recs.map (·.cv.name))[j.1]'j.2 = Core.keyOf t (IxVM.V05.memberAddr rb j.1 (.recr rc_j)) := by
       have h1 : spec.recs[j.1]'(hspec_recs_len.symm ▸ hj) = r_j := Option.some.inj ((List.getElem?_eq_getElem _).symm.trans hr_j)
       simp only [List.getElem_map, h1, hcv_j]
     dsimp only at hij
@@ -7380,7 +7380,7 @@ theorem build_uniform_recs_proof {L : Env .anon → NativeFam .anon → Prop}
     obtain ⟨r', hr', hcv', -⟩ := hrec_spec_at c rc hrc
     have heq : spec.recs[c]'hc_lt = r' := Option.some.inj ((List.getElem?_eq_getElem hc_lt).symm.trans hr')
     rw [heq, hcv']
-    exact hfresh (memberAddr rb c (.recr rc)) (Or.inr ⟨rs, c, .recr rc, hfr.muts, hrc, Or.inl rfl⟩)
+    exact hfresh (IxVM.V05.memberAddr rb c (.recr rc)) (Or.inr ⟨rs, c, .recr rc, hfr.muts, hrc, Or.inl rfl⟩)
   have hctors_nodup : ∀ c < G2.g_env.cls.length, ((G2.g_env.ctors.getD c []).map (·.cv.name)).Nodup := by
     intro c hc_cls
     have hc : c < rs.size := G2.hg_env_cls_len ▸ hc_cls
@@ -7604,7 +7604,7 @@ theorem build_uniform_recs_proof {L : Env .anon → NativeFam .anon → Prop}
         obtain ⟨i', m_i, hm_i, heF_mi⟩ := Binding.FamilyFlat.mem_indcAddrs arr'.toList 0 heF_in
         rw [Array.getElem?_toList] at hm_i; rw [Nat.zero_add] at heF_mi
         have hcb'_R' : recordOf B.obs.R' blk' = some cb' := Typing.held_of_agree B.obs.R'_agree hSblk' hcb'_E₀
-        have hm_i_R' : recordOf B.obs.R' (memberAddr blk' i' m_i) = some (memberProjection blk' i' m_i) :=
+        have hm_i_R' : recordOf B.obs.R' (IxVM.V05.memberAddr blk' i' m_i) = some (memberProjection blk' i' m_i) :=
           (B.obs.R'_usedClosed.2 blk' cb' arr' hcb'_R' hcb'_muts i' m_i hm_i).1
         have heF_addr : eF.addr = T.e.paddr := (congrArg FlatEntry.addr M.heF_at).trans T.e.ek_addr
         have hm_i_R'_eF : recordOf B.obs.R' eF.addr = some (memberProjection blk' i' m_i) := by
@@ -8385,13 +8385,13 @@ theorem build_uniform_recs_proof {L : Env .anon → NativeFam .anon → Prop}
       have ht'_rs : t' < rs.size := B.obs.flat_len ▸ ht'
       obtain ⟨rc', hrc'⟩ := hrc_of_lt t' ht'_rs
       obtain ⟨r', hr', hcv', -⟩ := hrec_spec_at t' rc' hrc'
-      have hpeer_at : (recAddrs rb rs)[t']? = some (memberAddr rb t' (.recr rc')) := by
+      have hpeer_at : (recAddrs rb rs)[t']? = some (IxVM.V05.memberAddr rb t' (.recr rc')) := by
         have ht'_l : t' < rs.toList.length := by simpa using ht'_rs
         have hget : rs.toList[t']'ht'_l = .recr rc' :=
           Option.some.inj ((List.getElem?_eq_getElem ht'_l).symm.trans (by rwa [Array.getElem?_toList]))
         simp only [recAddrs, List.getElem?_map, List.getElem?_zipIdx, List.getElem?_eq_getElem ht'_l,
           Option.map_some, Nat.zero_add, hget]
-      exact ⟨memberAddr rb t' (.recr rc'), hpeer_at, by simp [recOf, hr', hcv', ReconView.ofStore]; rfl⟩
+      exact ⟨IxVM.V05.memberAddr rb t' (.recr rc'), hpeer_at, by simp [recOf, hr', hcv', ReconView.ofStore]; rfl⟩
     obtain ⟨gen, hgen, hgen_lv⟩ := G2.hLvEq.classGenRule_eq G2.hpre_lvEq
       ⟨hx12_lv.1, hx12_lv.2.1, hx12_lv.2.2.1, hx12_lv.2.2.2.1, hx12_lv.2.2.2.2⟩ hgen_recon_all.1
     have hgen_fv : gen.hasFvar = false := by rw [← hasFvar_of_exprLvEq_mrg hgen_lv]; exact hgen_recon_all.2.1
@@ -8427,10 +8427,10 @@ theorem build_uniform_recs_proof {L : Env .anon → NativeFam .anon → Prop}
             obtain ⟨r'', hr'', hcv'', -⟩ := hrec_spec_at t' rc' hrc'
             have heq : spec.recs[t']'ht'_lt = r'' := Option.some.inj ((List.getElem?_eq_getElem ht'_lt).symm.trans hr'')
             rw [heq, hcv''] at hunf
-            change unfoldAt t E₀ (keyOf t (memberAddr rb t' (.recr rc'))) us = some (some v) at hunf
+            change unfoldAt t E₀ (keyOf t (IxVM.V05.memberAddr rb t' (.recr rc'))) us = some (some v) at hunf
             unfold unfoldAt at hunf
             rw [Binding.FamilyFlat.keyAddr_keyOf htwf] at hunf; dsimp only at hunf
-            have hrec_E₀ : recordOf E₀ (memberAddr rb t' (.recr rc')) = some (memberProjection rb t' (.recr rc')) :=
+            have hrec_E₀ : recordOf E₀ (IxVM.V05.memberAddr rb t' (.recr rc')) = some (memberProjection rb t' (.recr rc')) :=
               hfr.members t' (.recr rc') hrc'
             unfold defnAt at hunf; rw [hrec_E₀] at hunf; simp [memberProjection] at hunf
           · exact Expr.constsResolve_of_find (fun n hn => consRecsBare_find?_of_old hrecs_fresh hn)
@@ -8440,14 +8440,14 @@ theorem build_uniform_recs_proof {L : Env .anon → NativeFam .anon → Prop}
           have ht'_rs : t' < rs.size := by simpa [recAddrs] using ht'
           obtain ⟨rc', hrc'⟩ := hrc_of_lt t' ht'_rs
           obtain ⟨r', hr', hcv', -⟩ := hrec_spec_at t' rc' hrc'
-          have hp_eq : p = memberAddr rb t' (.recr rc') := by
+          have hp_eq : p = IxVM.V05.memberAddr rb t' (.recr rc') := by
             have ht'_l : t' < rs.toList.length := by simpa using ht'_rs
             have hget : rs.toList[t']'ht'_l = .recr rc' :=
               Option.some.inj ((List.getElem?_eq_getElem ht'_l).symm.trans (by rwa [Array.getElem?_toList]))
             rw [← ht'_eq]; simp only [recAddrs, List.getElem_map, List.getElem_zipIdx, Nat.zero_add, hget]
           rw [hp_eq]
-          change (envBare.find? (Core.keyOf t (memberAddr rb t' (.recr rc')))).isSome = true
-          have hnm' : r'.cv.name = Core.keyOf t (memberAddr rb t' (.recr rc')) := congrArg ConstantVal.name hcv'
+          change (envBare.find? (Core.keyOf t (IxVM.V05.memberAddr rb t' (.recr rc')))).isSome = true
+          have hnm' : r'.cv.name = Core.keyOf t (IxVM.V05.memberAddr rb t' (.recr rc')) := congrArg ConstantVal.name hcv'
           rw [← hnm']; exact consRecsBare_find?_mem (List.mem_of_getElem? hr')
         · -- `s ∈ T.e.ek.params` -> `s.constsResolve env = true` -> `s.constsResolve envBare = true`
           have hs_cr : s.constsResolve env = true := by

@@ -1,6 +1,6 @@
 import IxVM_A_Refinement.Assembly.CoherentStore
 import IxVM_A_Refinement.Assembly.ReaderDecode
-import Ix.IxVM.Consistency.ReaderAdmission
+import Ix.IxVM_A.V05
 
 /-! # Executable construction of coherent reader admission
 
@@ -15,7 +15,7 @@ universe u
 
 open Ix.Kernel
 open Ix.Kernel.Admission (Binding)
-open IxVM.Consistency (ReaderAdmissionWitness ReaderCacheCoherent)
+open IxVM.V05 (ReaderAdmissionWitness ReaderCacheCoherent)
 
 namespace ReaderAdmission
 
@@ -92,10 +92,10 @@ def read (t : RoleTable) (E : Ixon.Env) (order : List _root_.Address)
   let blobs := Ix.Cert.blobsOf E order
   (Admission.preflight limits records blobs).mapError Admission.Error.ofBytes
   (Admission.uniqueKeys records blobs).mapError Admission.Error.ofBytes
-  (Admission.authenticate _root_.Address.admissionHash records blobs).mapError Admission.Error.ofBytes
-  let constants ← (Admission.decodeWithin limits records).mapError Admission.Error.ofBytes
+  (Admission.authenticate IxVM.V05.blake3 records blobs).mapError Admission.Error.ofBytes
+  let constants ← (IxVM.V05.decodeWithin limits records).mapError Admission.Error.ofBytes
   let hints := Ix.Cert.TableAdmission.hintsAt (Ix.Cert.TableAdmission.hintsProjAt E) E
-  let cx := Admission.streamContext _root_.Address.admissionHash t pre constants blobs hints
+  let cx := Admission.streamContext IxVM.V05.blake3 t pre constants blobs hints
   match Reader.readRecords cx pre.state constants.toArray with
   | .error (e, i) => throw (.read i e)
   | .ok (st, ds) =>
@@ -104,17 +104,17 @@ def read (t : RoleTable) (E : Ixon.Env) (order : List _root_.Address)
 private theorem read_spec {b : Binding} {t : RoleTable} {E : Ixon.Env}
     {order : List _root_.Address} {pre : Reader.Prelude .anon}
     {st : Reader.State .anon} {ds : Array (Reader.CDecl .anon)}
-    (hadm : Admission.admitBinding _root_.Address.admissionHash b = .ok t)
+    (hadm : IxVM.V05.admitBinding b = .ok t)
     (hcoherent : ReaderCacheCoherent E) (h : read t E order pre = .ok (st, ds)) :
     Reader.readRecords
-      (Admission.streamContext _root_.Address.admissionHash t pre
+      (Admission.streamContext IxVM.V05.blake3 t pre
         (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E))
       pre.state (Ix.Cert.Stream.decodedOf E order).toArray = .ok (st, ds) ∧
-    Admission.prepareWith _root_.Address.admissionHash b pre
+    IxVM.V05.prepareWith b pre
       Ix.Cert.TableAdmission.admissionLimits (Ix.Cert.recordsOf E order)
       (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E) =
       .ok (Reader.evidenceOf
-        (Admission.streamContext _root_.Address.admissionHash t pre
+        (Admission.streamContext IxVM.V05.blake3 t pre
           (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E)) st t,
         Frontend.preparePrelude pre.ix ds) := by
   unfold read at h
@@ -126,20 +126,20 @@ private theorem read_spec {b : Binding} {t : RoleTable} {E : Ixon.Env}
     cases huq : Admission.uniqueKeys (Ix.Cert.recordsOf E order) (Ix.Cert.blobsOf E order) with
     | error e => simp [hpf, huq, Except.mapError, bind, Except.bind] at h
     | ok _ =>
-      cases hau : Admission.authenticate _root_.Address.admissionHash
+      cases hau : Admission.authenticate IxVM.V05.blake3
           (Ix.Cert.recordsOf E order) (Ix.Cert.blobsOf E order) with
       | error e => simp [hpf, huq, hau, Except.mapError, bind, Except.bind] at h
       | ok _ =>
-        cases hdec : Admission.decodeWithin Ix.Cert.TableAdmission.admissionLimits
+        cases hdec : IxVM.V05.decodeWithin Ix.Cert.TableAdmission.admissionLimits
             (Ix.Cert.recordsOf E order) with
         | error e => simp [hpf, huq, hau, hdec, Except.mapError, bind, Except.bind] at h
         | ok constants =>
           have heq := recordsRead_decodedOf_coherent E order
             (fun a _ lc hget c hd => by rw [hcoherent a lc hget, hd]; rfl)
-            ((Admission.decodeRecords_ok_iff _ _ _).mp (Admission.decodeWithin_decodeRecords hdec))
+            ((IxVM.V05.decodeRecords_ok_iff _ _ _).mp (IxVM.V05.decodeWithin_decodeRecords hdec))
           subst constants
           cases hr : Reader.readRecords
-              (Admission.streamContext _root_.Address.admissionHash t pre
+              (Admission.streamContext IxVM.V05.blake3 t pre
                 (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E))
               pre.state (Ix.Cert.Stream.decodedOf E order).toArray with
           | error e =>
@@ -155,7 +155,7 @@ private theorem read_spec {b : Binding} {t : RoleTable} {E : Ixon.Env}
                 bind, Except.bind, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
               obtain ⟨rfl, rfl⟩ := h
               refine ⟨rfl, ?_⟩
-              unfold Admission.prepareWith Admission.readStream
+              unfold IxVM.V05.prepareWith Admission.readStream
               simp only [hpf, huq, hau, hadm, hdec, hr, hk, ↓reduceIte,
                 Except.mapError, bind, Except.bind, pure, Except.pure]
 
@@ -165,13 +165,13 @@ def preparedCheck (t : RoleTable) (E : Ixon.Env) (order : List _root_.Address)
   Ix.Cert.TableAdmission.preparedOkWith (.ok () : Except Unit Unit)
     (fun _ => read t E order pre)
     (fun st ds =>
-      let cx := Admission.streamContext _root_.Address.admissionHash t pre
+      let cx := Admission.streamContext IxVM.V05.blake3 t pre
         (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order)
         (Ix.Cert.TableAdmission.hintsAt (Ix.Cert.TableAdmission.hintsProjAt E) E)
       Cached.checkDecls .verified (Reader.evidenceOf cx st t)
         ((Frontend.preparePrelude pre.ix ds).map IxVM.Refinement.thmToOpaqueDefn))
     (fun envA st ds =>
-      let cx := Admission.streamContext _root_.Address.admissionHash t pre
+      let cx := Admission.streamContext IxVM.V05.blake3 t pre
         (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order)
         (Ix.Cert.TableAdmission.hintsAt (Ix.Cert.TableAdmission.hintsProjAt E) E)
       Ix.Cert.TableAdmission.declsOk t envA (Reader.evidenceOf cx st t)
@@ -188,14 +188,14 @@ def checkAt (t : RoleTable) (E : Ixon.Env)
     Ix.Cert.TableAdmission.orderedCheck E order &&
     Ix.Cert.TableAdmission.closedCheck t E idx seeds order &&
     Ix.Cert.TableAdmission.reachCheck t E idx seeds wit order &&
-    match Reader.preludeFor t with
+    match IxVM.V05.preludeFor t with
     | .error _ => false
     | .ok pre => preparedCheck t E order pre
 
 /-- Rebuild a coherent cache from bounded canonical decoding before discovering or checking. -/
 def check (b : Binding) (source : Ixon.Env) : Bool :=
   let E := decodeReaderEnv source
-  match Admission.admitBinding _root_.Address.admissionHash b with
+  match IxVM.V05.admitBinding b with
   | .error _ => false
   | .ok t =>
     let (wit, order) := Ix.Cert.TableAdmission.candidate t E (Ix.Cert.artifactRecIndex E)
@@ -212,7 +212,7 @@ private theorem decoded_recordsInView (E : Ixon.Env) {owner : _root_.Address}
 theorem checkAt_sound (W : Type u) [SetTheory W]
     {V : IxVM.Refinement.View} {b : Binding} {t : RoleTable} {E : Ixon.Env}
     {wit : List (_root_.Address × Option _root_.Address)} {order : List _root_.Address}
-    (hadm : Admission.admitBinding _root_.Address.admissionHash b = .ok t)
+    (hadm : IxVM.V05.admitBinding b = .ok t)
     (hdraws : IxVM.Refinement.Draws E V.env) (hcoherent : ReaderCacheCoherent E)
     (hrecordsInView : ∀ a ∈ order, ∀ lc, E.consts.get? a = some lc →
       ∃ lcV, V.env.consts.get? a = some lcV ∧ lcV.rawBytes = lc.rawBytes)
@@ -220,7 +220,7 @@ theorem checkAt_sound (W : Type u) [SetTheory W]
   unfold checkAt at h
   simp only [Bool.and_eq_true] at h
   obtain ⟨⟨⟨⟨⟨hlit, hseeds⟩, hord⟩, hclosed⟩, hreach⟩, hprepared⟩ := h
-  cases hpre : Reader.preludeFor (md := .anon) t with
+  cases hpre : IxVM.V05.preludeFor (md := .anon) t with
   | error e => simp [hpre] at hprepared
   | ok pre =>
     simp only [hpre] at hprepared
@@ -272,7 +272,7 @@ theorem checkAt_sound (W : Type u) [SetTheory W]
 theorem check_sound (W : Type u) [SetTheory W] {V : IxVM.Refinement.View} {b : Binding}
     (h : check b V.env = true) : Nonempty (ReaderAdmissionWitness V b) := by
   unfold check at h
-  cases hadm : Admission.admitBinding _root_.Address.admissionHash b with
+  cases hadm : IxVM.V05.admitBinding b with
   | error e => simp [hadm] at h
   | ok t =>
     simp only [hadm] at h

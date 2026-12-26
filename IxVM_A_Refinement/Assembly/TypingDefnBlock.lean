@@ -55,11 +55,11 @@ theorem memberIdx_eq {B : _root_.Address} {i j : Nat} {di dj : Ixon.Definition}
 addresses**: the store holds each member's projection record at its address. -/
 theorem memberAddr_inj {E₀ : Ixon.Env} {B : _root_.Address} {i j : Nat}
     {di dj : Ixon.Definition} (hi : i < UInt64.size) (hj : j < UInt64.size)
-    (hri : Ix.Cert.recordAt E₀ (memberAddr B i (.defn di)) =
+    (hri : Ix.Cert.recordAt E₀ (IxVM.V05.memberAddr B i (.defn di)) =
       some (memberProjection B i (.defn di)))
-    (hrj : Ix.Cert.recordAt E₀ (memberAddr B j (.defn dj)) =
+    (hrj : Ix.Cert.recordAt E₀ (IxVM.V05.memberAddr B j (.defn dj)) =
       some (memberProjection B j (.defn dj)))
-    (h : memberAddr B i (.defn di) = memberAddr B j (.defn dj)) : i = j := by
+    (h : IxVM.V05.memberAddr B i (.defn di) = IxVM.V05.memberAddr B j (.defn dj)) : i = j := by
   rw [h, hrj] at hri
   exact memberIdx_eq hi hj (Option.some.inj hri).symm
 
@@ -85,8 +85,8 @@ structure MembersDone (X : Ix.Kernel.Env .anon → Prop) (t : Ix.Kernel.RoleTabl
   inv : Decl.PrefixInv.{u} E t lim ⟨acc ++ env.consts⟩
   extra : X ⟨acc ++ env.consts⟩
   done : ∀ i mi, i < m → ms[i]? = some mi → ∃ ci ∈ acc, ∃ ci₀,
-    ci.name = keyOf t (memberAddr B i mi) ∧ Reads t E₀ (memberAddr B i mi) ci₀ ∧
+    ci.name = keyOf t (IxVM.V05.memberAddr B i mi) ∧ Reads t E₀ (IxVM.V05.memberAddr B i mi) ci₀ ∧
       StoredAs ci ci₀
-  named : ∀ ci ∈ acc, ∃ i mi, i < m ∧ ms[i]? = some mi ∧ ci.name = keyOf t (memberAddr B i mi)
+  named : ∀ ci ∈ acc, ∃ i mi, i < m ∧ ms[i]? = some mi ∧ ci.name = keyOf t (IxVM.V05.memberAddr B i mi)
 
 end IxVM.Refinement.Typing

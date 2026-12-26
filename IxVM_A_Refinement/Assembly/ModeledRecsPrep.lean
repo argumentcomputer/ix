@@ -191,7 +191,7 @@ theorem unfoldAt_shift_exprEqPW_of_held {t : Ix.Kernel.RoleTable} {R_use R' Ec :
     (hrecrs : ∀ m ∈ rs.toList, ∃ rc, m = .recr rc)
     (hR'_cases : ∀ y c, recordOf R' y = some c →
       recordOf R_use y = some c ∨ (y = rb ∧ c = crb) ∨
-      ∃ i m, rs[i]? = some m ∧ y = memberAddr rb i m ∧ c = memberProjection rb i m)
+      ∃ i m, rs[i]? = some m ∧ y = IxVM.V05.memberAddr rb i m ∧ c = memberProjection rb i m)
     (hR_cl : UsedClosed R_use)
     (hR_Ec : ∀ y c, recordOf R_use y = some c → recordOf Ec y = some c)
     (hR_lv_Ec : StoreLevelsOk t Ec (Held R_use))
@@ -1240,9 +1240,9 @@ structure ModeledRecsEntryTyped (calls : List (Call F)) (t : Ix.Kernel.RoleTable
   hselfOff_Ec : ctorsBefore (ReconView.ofStore t Ec) obs.flat k = some e.selfOff
   hpInfo_Ec : indDataAt t Ec e.paddr = some (some e.pInfo)
   hcv_check : ConstantValCheckJ rulesJ env
-    ⟨Core.keyOf t (memberAddr rb k (.recr rc)), recLevelParams obs.bnl obs.off,
+    ⟨Core.keyOf t (IxVM.V05.memberAddr rb k (.recr rc)), recLevelParams obs.bnl obs.off,
       invPosOf (recLevelParams obs.bnl obs.off) e.ty⟩
-    ⟨Core.keyOf t (memberAddr rb k (.recr rc)), recLevelParams obs.bnl obs.off,
+    ⟨Core.keyOf t (IxVM.V05.memberAddr rb k (.recr rc)), recLevelParams obs.bnl obs.off,
       invPosOf (recLevelParams obs.bnl obs.off) e.ty⟩
   hty_ar : e.ty.arOk env = true
   hty_cr : e.ty.constsResolve env = true
@@ -1328,11 +1328,11 @@ theorem extract_obs_and_typed {L : Env .anon → NativeFam .anon → Prop}
     rw [Nat.cast_zero, ZMod.val_zero, Array.getElem?_toList] at hmc0
     exact Option.some.inj (hmc0.symm.trans hrc0)
   subst hmc0_eq
-  have hx_addr : Core.BaseSeams.addr h_pre ap (memberAddr rb 0 (.recr rc0)) := by
+  have hx_addr : Core.BaseSeams.addr h_pre ap (IxVM.V05.memberAddr rb 0 (.recr rc0)) := by
     refine ⟨a_m0, ha_m0, ?_⟩
     rw [hixa_m0, Nat.cast_zero, ZMod.val_zero, hblk_ix]
     exact (LoadedReads.memberAddr_eq_projAddr rb 0 (.recr rc0)).symm
-  have hm0_rec : recordOf E₀ (memberAddr rb 0 (.recr rc0)) = some (memberProjection rb 0 (.recr rc0)) :=
+  have hm0_rec : recordOf E₀ (IxVM.V05.memberAddr rb 0 (.recr rc0)) = some (memberProjection rb 0 (.recr rc0)) :=
     hfr.members 0 (.recr rc0) hrc0
   have hRefsHeld : ∀ y, Typing.UsedRef E₀ rb y → Held R_use y := by
     intro y hy
@@ -1465,13 +1465,13 @@ theorem extract_obs_and_typed {L : Env .anon → NativeFam .anon → Prop}
     Decl.FoldStoreInv.toCoreEnvFacts (c := ⟨Ec, env, t, lim⟩) hC.foldStore hC.tableWf hC.companions
   have hcv_all : ∀ k (hk : k < rs.size),
       ConstantValCheckJ rulesJ env
-        ⟨Core.keyOf t (memberAddr rb k (.recr (rcOf k hk))), recLevelParams obs.bnl obs.off,
+        ⟨Core.keyOf t (IxVM.V05.memberAddr rb k (.recr (rcOf k hk))), recLevelParams obs.bnl obs.off,
           invPosOf (recLevelParams obs.bnl obs.off) (eOf k hk).ty⟩
-        ⟨Core.keyOf t (memberAddr rb k (.recr (rcOf k hk))), recLevelParams obs.bnl obs.off,
+        ⟨Core.keyOf t (IxVM.V05.memberAddr rb k (.recr (rcOf k hk))), recLevelParams obs.bnl obs.off,
           invPosOf (recLevelParams obs.bnl obs.off) (eOf k hk).ty⟩ := by
     intro k hk
-    have hfr_k : env.find? (Core.keyOf t (memberAddr rb k (.recr (rcOf k hk)))) = none :=
-      hfresh (memberAddr rb k (.recr (rcOf k hk)))
+    have hfr_k : env.find? (Core.keyOf t (IxVM.V05.memberAddr rb k (.recr (rcOf k hk)))) = none :=
+      hfresh (IxVM.V05.memberAddr rb k (.recr (rcOf k hk)))
         (Or.inr ⟨rs, k, .recr (rcOf k hk), hfr.muts, hrcOf k hk, Or.inl rfl⟩)
     exact Decl.check_family_rec_cvCheck obs (hrcOf k hk) (eOf k hk) (c := cS) rfl rfl
       hagree_used hfr_k hC.store hC.thmLevels hC.storeArR.toStoreAr hef hC.loads
@@ -1696,8 +1696,8 @@ theorem extract_obs_and_typed {L : Env .anon → NativeFam .anon → Prop}
       recTypeAt_constsResolve hUnf_cr hflat_cr_E₀ (hf0 f0 (Nat.le_refl f0))
     have hwrap_raw : WrapRel env.find? e.Rty e.ty :=
       Decl.wrapConsObs_toWrapRel_resolved hC.loads hgood hRty_cr e.Rty_wrap.toWrapConsObs
-    have hfr_k : env.find? (Core.keyOf t (memberAddr rb k (.recr (rcOf k hk)))) = none :=
-      hfresh (memberAddr rb k (.recr (rcOf k hk)))
+    have hfr_k : env.find? (Core.keyOf t (IxVM.V05.memberAddr rb k (.recr (rcOf k hk)))) = none :=
+      hfresh (IxVM.V05.memberAddr rb k (.recr (rcOf k hk)))
         (Or.inr ⟨rs, k, .recr (rcOf k hk), hfr.muts, hrcOf k hk, Or.inl rfl⟩)
     obtain ⟨hcv_check, hwrap_ty, hlet_ty, hrules_chk⟩ :=
       Decl.check_family_rec_typed obs (hrcOf k hk) e (c := cS) rfl rfl
@@ -2285,7 +2285,7 @@ theorem recover_cert_and_shift {L : Env .anon → NativeFam .anon → Prop}
         rw [Array.getElem?_toList] at hm'
         rw [Nat.zero_add] at heF_m
         have hcb'_R' : recordOf B.obs.R' blk' = some cb' := held_of_agree B.obs.R'_agree hSblk' hcb'_E₀
-        have hm'_R' : recordOf B.obs.R' (memberAddr blk' i' m') = some (memberProjection blk' i' m') :=
+        have hm'_R' : recordOf B.obs.R' (IxVM.V05.memberAddr blk' i' m') = some (memberProjection blk' i' m') :=
           (B.obs.R'_usedClosed.2 blk' cb' arr' hcb'_R' hcb'_muts i' m' hm').1
         have hcm_m : T.cm = memberProjection blk' i' m' :=
           (B.obs.R'_agree eF.addr _ _ (heF_m ▸ hm'_R') (haddr_eq ▸ T.hcm₀)).symm
@@ -2534,7 +2534,7 @@ theorem recover_cert_and_shift {L : Env .anon → NativeFam .anon → Prop}
     rw [Array.getElem?_toList] at hm'
     rw [Nat.zero_add] at heF_m
     have hcb'_R' : recordOf B.obs.R' blk' = some cb' := held_of_agree B.obs.R'_agree hSblk' hcb'_E₀
-    have hm'_R' : recordOf B.obs.R' (memberAddr blk' i' m') = some (memberProjection blk' i' m') :=
+    have hm'_R' : recordOf B.obs.R' (IxVM.V05.memberAddr blk' i' m') = some (memberProjection blk' i' m') :=
       (B.obs.R'_usedClosed.2 blk' cb' arr' hcb'_R' hcb'_muts i' m' hm').1
     have hcm_m : T.cm = memberProjection blk' i' m' :=
       (B.obs.R'_agree eF.addr _ _ (heF_m ▸ hm'_R') (haddr_T ▸ T.hcm₀)).symm

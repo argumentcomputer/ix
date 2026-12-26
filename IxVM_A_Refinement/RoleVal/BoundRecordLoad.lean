@@ -43,7 +43,7 @@ private theorem bound_loaded_of_get_ci {t : Ix.Kernel.RoleTable} {bAddr : _root_
     (hsub : ∀ cl ∈ cs45, cl ∈ calls) :
     ∃ (a : _root_.Address) (rawBytes : ByteArray) (c : Ixon.Constant),
       t.addressOf? ro = some a ∧ rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧
-      Address.blake3Pure rawBytes = a ∧ Ixon.deConstantExact rawBytes = .ok c ∧
+      IxVM.V05.blake3 rawBytes = a ∧ IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
       ∀ blk, projBlockOf? c = some blk → ∃ cb ms, Claim.BlockLoad calls blk cb ms := by
   obtain ⟨-, a, ha_m2, had⟩ := role_bound_addr_uncond htbl.toTableRep ev14
   obtain ⟨ab, hab, rfl⟩ := ha_m2
@@ -87,7 +87,7 @@ theorem validate_role_bound_loaded {t : Ix.Kernel.RoleTable} {bAddr : _root_.Add
     (ev : ObsFn W "KernelRoles::validate_role" [x_rc, x_tbl, .field (roleNum ro)] h r h' calls) :
     ∃ (a : _root_.Address) (rawBytes : ByteArray) (c : Ixon.Constant),
       t.addressOf? ro = some a ∧ rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧
-      Address.blake3Pure rawBytes = a ∧ Ixon.deConstantExact rawBytes = .ok c ∧
+      IxVM.V05.blake3 rawBytes = a ∧ IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
       ∀ blk, projBlockOf? c = some blk → ∃ cb ms, Claim.BlockLoad calls blk cb ms := by
   match Obs.«KernelRoles::validate_role».obs ev with
   | .n0 (cs45 := cs45) (ev14 := ev14) (ev47 := ev47) (hc183 := hc) .. =>
@@ -109,7 +109,7 @@ theorem ValidateRoleIn.bound_loaded {calls : List (Call F)} {bAddr : _root_.Addr
     (hv : ValidateRoleIn calls bAddr t g ro) :
     ∃ (a : _root_.Address) (rawBytes : ByteArray) (c : Ixon.Constant),
       t.addressOf? ro = some a ∧ rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧
-      Address.blake3Pure rawBytes = a ∧ Ixon.deConstantExact rawBytes = .ok c ∧
+      IxVM.V05.blake3 rawBytes = a ∧ IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
       ∀ blk, projBlockOf? c = some blk → ∃ cb ms, Claim.BlockLoad calls blk cb ms := by
   obtain ⟨h, h', x_rc, x_tbl, res, cs, hrc, htbl, ev, hsub⟩ := hv
   obtain ⟨a, rawBytes, c, had, hsz, hh, hblk, hx, hproj⟩ := validate_role_bound_loaded htbl ev

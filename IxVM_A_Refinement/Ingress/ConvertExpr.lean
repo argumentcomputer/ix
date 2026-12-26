@@ -1748,7 +1748,7 @@ end AnnotObsMacros
 
 /-- Every `(addr, bytes)` pair in `pairs` was hashed in `cs` and hashes to `addr`. -/
 def HashedPairs (cs : List (Call F)) (pairs : List (_root_.Address × ByteArray)) : Prop :=
-  ∀ p ∈ pairs, Hashed cs p.2 ∧ Address.blake3Pure p.2 = p.1
+  ∀ p ∈ pairs, Hashed cs p.2 ∧ IxVM.V05.blake3 p.2 = p.1
 
 theorem HashedPairs.nil {cs : List (Call F)} : HashedPairs cs [] :=
   fun _ hp => nomatch hp

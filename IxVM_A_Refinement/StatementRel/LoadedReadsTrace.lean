@@ -338,8 +338,8 @@ theorem get_ci_dprj_trace_spec {b : Bytes.Address} {idx : Nat}
         (d : Ixon.Definition) (blobs : List (_root_.Address × ByteArray))
         (tree : BinderTreeData) (v : SourceValue F),
         Hashed calls blkBytes ∧
-        Address.blake3Pure blkBytes = Core.ixAddr b ∧
-        Ixon.deConstantExact blkBytes = .ok cb ∧
+        IxVM.V05.blake3 blkBytes = Core.ixAddr b ∧
+        IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
         cb.info = .muts ms ∧
         ms.toList[idx]? = some (.defn d) ∧
         HashedPairs calls blobs ∧
@@ -443,8 +443,8 @@ def GetCITraceResult (calls : List (Call F)) (h : Heap F) (a : _root_.Address)
       (d : Ixon.Definition) (blobs : List (_root_.Address × ByteArray))
       (tree : BinderTreeData) (v : SourceValue F),
       Hashed calls blkBytes ∧
-      Address.blake3Pure blkBytes = p.block ∧
-      Ixon.deConstantExact blkBytes = .ok cb ∧
+      IxVM.V05.blake3 blkBytes = p.block ∧
+      IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
       cb.info = .muts ms ∧
       ms.toList[p.idx.toNat]? = some (.defn d) ∧
       HashedPairs calls blobs ∧
@@ -475,8 +475,8 @@ theorem get_ci_trace_spec {a : Bytes.Address} {x_addr r : SourceValue F}
     (ev : ObsFn W "Ingress::get_ci" [x_addr] h r h' calls) :
     ∃ (rawBytes : ByteArray) (c : Ixon.Constant),
       Hashed calls rawBytes ∧
-      Address.blake3Pure rawBytes = Core.ixAddr a ∧
-      Ixon.deConstantExact rawBytes = .ok c ∧
+      IxVM.V05.blake3 rawBytes = Core.ixAddr a ∧
+      IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
       GetCITraceResult calls h' (Core.ixAddr a) c r := by
   rcases «Ingress::get_ci».obs ev with
     ⟨m2, cs12, x_sharing, x_refs, x_univs, x_binders, v85, m86, cs96, m116,

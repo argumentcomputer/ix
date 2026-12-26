@@ -112,12 +112,12 @@ theorem UnitCheckedAt.mono {cs₁ cs₂ : List (Call F)} {bAddr : _root_.Address
 `BindingClaimExport`, with the run view the observed one at the claim's binding address. -/
 def BindingClaimExportObs (Run : Ix.Kernel.RoleTable → BRun → (Nat → Ixon.Env) → Prop)
     (calls : List (Call F)) (d : Digest) : Prop :=
-  ∀ (bytes : ByteArray) (spec a : _root_.Address), Ix.Claim.de bytes = .ok (.binding spec a) →
-    packDigest (Address.blake3Pure bytes) = d → ∀ V : View,
+  ∀ (bytes : ByteArray) (spec a : _root_.Address), IxVM.V05.Claim.de bytes = .ok (.binding spec a) →
+    packDigest (IxVM.V05.blake3 bytes) = d → ∀ V : View,
       V.HashedCollision (bytes :: committedFootprint) calls ∨
         ∃ (tb : ByteArray) (t : Ix.Kernel.RoleTable),
           Hashed calls tb ∧
-          Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨a, tb⟩ = .ok t ∧
+          IxVM.V05.admitBinding ⟨a, tb⟩ = .ok t ∧
           AllBound t ∧
           ∃ (E₀ : Ixon.Env) (rank : Nat → _root_.Address → Nat) (Rs : Nat → Ixon.Env),
             LoadedBy calls E₀ ∧ Run t (observedRun calls a t E₀ rank) Rs

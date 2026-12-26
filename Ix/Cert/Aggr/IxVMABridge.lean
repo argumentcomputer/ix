@@ -43,11 +43,11 @@ theorem aggregated_root_checkEnv_no_axioms_model (W : Type u) [Ix.Kernel.SetTheo
     {dA dB : IxVM.Refinement.Digest}
     (hComp : ComposedSpec.{u} callsA callsB dA dB)
     {bytesB : ByteArray} {spec : Address}
-    (hdeB : Ix.Claim.de bytesB = .ok (.binding spec b))
-    (hdB : packDigest (Address.blake3Pure bytesB) = dB)
+    (hdeB : IxVM.V05.Claim.de bytesB = .ok (.binding spec b))
+    (hdB : packDigest (IxVM.V05.blake3 bytesB) = dB)
     {bytesA : ByteArray} {cA : Ix.Claim}
-    (hdeA : Ix.Claim.de bytesA = .ok cA)
-    (hdA : packDigest (Address.blake3Pure bytesA) = dA)
+    (hdeA : IxVM.V05.Claim.de bytesA = .ok cA)
+    (hdA : packDigest (IxVM.V05.blake3 bytesA) = dA)
     (hsc : InScopeTyping cA)
     {ctx : Ix.ClaimContext} (hctx : cA.context? = some ctx) (hba : ctx.binding = b)
     {V : View} {seeds : List Address} (hseeds : ClaimSeeds cA V seeds)
@@ -91,8 +91,8 @@ theorem aggregated_root_sharded_checkEnv_no_axioms_model (W : Type u) [Ix.Kernel
     {ds : List IxVM.Refinement.Digest} {dB : IxVM.Refinement.Digest}
     (hComp : ShardedComposedSpec.{u} shardCalls callsB ds dB)
     {bytesB : ByteArray} {spec : Address}
-    (hdeB : Ix.Claim.de bytesB = .ok (.binding spec b))
-    (hdB : packDigest (Address.blake3Pure bytesB) = dB)
+    (hdeB : IxVM.V05.Claim.de bytesB = .ok (.binding spec b))
+    (hdB : packDigest (IxVM.V05.blake3 bytesB) = dB)
     {assumed : Bool} {V : View} {entries : List ShardClaimEntry}
     (hPart : ClosedShardPartition ds b assumed V entries)
     (hS : ∀ x, S x ↔ x ∈ ShardClaimEntry.allSeeds entries)
@@ -135,8 +135,8 @@ theorem aggregated_root_sharded_checkEnv_seeds_inhabited
     {ds : List IxVM.Refinement.Digest} {dB : IxVM.Refinement.Digest}
     (hComp : ShardedComposedSpec.{u} shardCalls callsB ds dB)
     {bytesB : ByteArray} {spec : Address}
-    (hdeB : Ix.Claim.de bytesB = .ok (.binding spec b))
-    (hdB : packDigest (Address.blake3Pure bytesB) = dB)
+    (hdeB : IxVM.V05.Claim.de bytesB = .ok (.binding spec b))
+    (hdB : packDigest (IxVM.V05.blake3 bytesB) = dB)
     {assumed : Bool} {V : View} {entries : List ShardClaimEntry}
     (hPart : ClosedShardPartition ds b assumed V entries)
     (hS : ∀ x, S x ↔ x ∈ ShardClaimEntry.allSeeds entries)

@@ -97,8 +97,8 @@ reference is `Ok` (the scan stopped there) or entered. -/
 def ScanEntry (calls : List (Call F)) (Ok : _root_.Address → Prop)
     (within : List _root_.Address) (x : _root_.Address) : Prop :=
   ∃ (rawBytes : ByteArray) (c : Ixon.Constant),
-    rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧ Address.blake3Pure rawBytes = x ∧
-    Ixon.deConstant rawBytes = .ok c ∧ Ixon.deConstantExact rawBytes = .ok c ∧
+    rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧ IxVM.V05.blake3 rawBytes = x ∧
+    IxVM.V05.Ixon.deConstant rawBytes = .ok c ∧ IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
     (Ok (Ix.Cert.ownerOf x c) ∨ Ix.Cert.ownerOf x c ∈ within) ∧
     ∀ j : Nat, (hj : j < c.refs.toList.length) → j ∈ BaseSeams.usedRefIdxs c →
       Ok c.refs.toList[j] ∨ c.refs.toList[j] ∈ within
@@ -159,9 +159,9 @@ def ScanSeam (x_tbl x_lim x_needs : SourceValue F) (h₀ : Heap F)
 
 private theorem refs_size_lt_bound_scan {rawBytes : ByteArray} {c : Ixon.Constant}
     (hsz : rawBytes.size < 4294967296)
-    (hdeExact : Ixon.deConstantExact rawBytes = .ok c) :
+    (hdeExact : IxVM.V05.Ixon.deConstantExact rawBytes = .ok c) :
     c.refs.size < 8589934592 := by
-  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound rawBytes c hdeExact
+  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound rawBytes c hdeExact
   have hrefs : c.refs.size ≤ c.resourceSize := by
     dsimp [Ixon.Constant.resourceSize]
     omega

@@ -547,7 +547,7 @@ records the run hashed. -/
 theorem walkedClaim_tableCheck {E₀ : Ixon.Env} {seeds : List _root_.Address}
     (hw : Claim.WalkedClaim calls t E₀ seeds) : t.check = .ok () := by
   obtain ⟨bAddr, ⟨rb, -, -, hadm⟩, -⟩ := hw
-  exact ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ t).mp hadm).wellFormed
+  exact ((IxVM.V05.admitBinding_ok_iff _ t).mp hadm).wellFormed
 
 /-- **Every walked standalone definition, theorem or opaque record has its check evidence
 and its reading over the run's store.** `E₀` is the claim phase's store (`LoadedBy calls E₀`,

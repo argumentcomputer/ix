@@ -216,8 +216,8 @@ theorem preludeRoles_length : preludeRoles.length = 26 := rfl
 table, as it admits, binds it: at the committed prelude records. A property of the table
 and committed data alone. -/
 def PreludePinned (t : Ix.Kernel.RoleTable) : Prop :=
-  ∃ (b₀ : Binding) (t₀ : Ix.Kernel.RoleTable), Ix.Kernel.Admission.defaultBinding = .ok b₀ ∧
-    Ix.Kernel.Admission.admitBinding Address.admissionHash b₀ = .ok t₀ ∧
+  ∃ (b₀ : Binding) (t₀ : Ix.Kernel.RoleTable), IxVM.V05.defaultBinding = .ok b₀ ∧
+    IxVM.V05.admitBinding b₀ = .ok t₀ ∧
     ∀ r ∈ preludeRoles, t.addressOf? r = t₀.addressOf? r
 
 /-- A role of the quotient package. -/
@@ -259,8 +259,8 @@ def axiomRoles : List Ix.Kernel.Role := [.propext, .choice, .quotSound]
 
 /-- Every record and blob of `R` is stored under the pure BLAKE3 hash of its bytes. -/
 def EnvSelfHashed (R : Ixon.Env) : Prop :=
-  (∀ a lc, R.consts.get? a = some lc → Address.blake3Pure lc.rawBytes = a) ∧
-  (∀ a bytes, R.blobs.get? a = some bytes → Address.blake3Pure bytes = a)
+  (∀ a lc, R.consts.get? a = some lc → IxVM.V05.blake3 lc.rawBytes = a) ∧
+  (∀ a bytes, R.blobs.get? a = some bytes → IxVM.V05.blake3 bytes = a)
 
 /-- **`R` is closed under what its records use**: the block of a projection record, and the
 record at every constant reference a record uses (`usedRefIdxs`), are records of `R`; and
@@ -273,14 +273,14 @@ def UsedClosed (R : Ixon.Env) : Prop :=
     ∀ i ∈ usedRefIdxs c, ∀ x, c.refs[i]? = some x → (recordOf R x).isSome = true) ∧
   ∀ (B : Address) (c : Ixon.Constant) (ms : Array Ixon.MutConst), recordOf R B = some c →
     c.info = .muts ms → ∀ (i : Nat) (m : Ixon.MutConst), ms[i]? = some m →
-      recordOf R (memberAddr B i m) = some (memberProjection B i m) ∧
+      recordOf R (IxVM.V05.memberAddr B i m) = some (memberProjection B i m) ∧
       ∀ (ind : Ixon.Inductive), m = .indc ind → ∀ (j : Nat), j < ind.ctors.size →
-        recordOf R (ctorAddr B i j) = some (constructorProjection B i j)
+        recordOf R (IxVM.V05.ctorAddr B i j) = some (constructorProjection B i j)
 
 /-- The committed prelude records, by address: the rows of the committed file whose address
 and bytes parse. -/
 def committedRows : List (Address × ByteArray) :=
-  Ix.Kernel.Reader.RoleData.prelude.toList.filterMap fun row =>
+  IxVM.V05.RoleData.prelude.toList.filterMap fun row =>
     (Ix.Kernel.Reader.addressOfHex row.1).bind fun a =>
       (bytesOfHex row.2).map fun bytes => (a, bytes)
 
@@ -401,8 +401,8 @@ structure TableShape (t : Ix.Kernel.RoleTable) (G : Nat → Prop) (R : Ixon.Env)
   hashed : EnvSelfHashed R
   usedClosed : UsedClosed R
   committed : AgreesCommitted R
-  zeroFree : R.consts.get? Ix.HostAdmission.Merkle.padding = none ∧
-    R.blobs.get? Ix.HostAdmission.Merkle.padding = none
+  zeroFree : R.consts.get? IxVM.V05.Merkle.padding = none ∧
+    R.blobs.get? IxVM.V05.Merkle.padding = none
   kept : ∀ g r a, G g → r ∈ roleGroup g → keptRole r → t.addressOf? r = some a →
     ∃ ci, env.find? (Ix.Kernel.Key.role r) = some ci ∧
       (PinnedBasis ci ∨ KeptIn t (recordOf R) (fun x => R.blobs.get? x) a ci)
@@ -520,7 +520,7 @@ blobs, and the projection records reconstructed from the committed records. The 
 is by address, so a byte string a run hashes at a pinned address that differs from the
 committed one is a collision with these. -/
 def committedFootprint : List ByteArray :=
-  committedImages ++ committedProjImages
+  committedImages ++ IxVM.V05.committedProjImages
 
 /-- **A collision the run hashed or computed one side of**, with the view's data or `extra`
 (`View.HashedCollision`), or with a record or blob of the store `R`: a byte string the run
@@ -531,10 +531,10 @@ def CollisionWith (V : View) (extra : List ByteArray) (R : Ixon.Env)
   V.HashedCollision extra calls ∨
   (∃ (x : Address) (held bytes : ByteArray),
     ((∃ lc, R.consts.get? x = some lc ∧ lc.rawBytes = held) ∨ R.blobs.get? x = some held) ∧
-    Hashed calls bytes ∧ bytes ≠ held ∧ Address.blake3Pure bytes = x) ∨
+    Hashed calls bytes ∧ bytes ≠ held ∧ IxVM.V05.blake3 bytes = x) ∨
   ∃ (x : Address) (held image : ByteArray),
     ((∃ lc, R.consts.get? x = some lc ∧ lc.rawBytes = held) ∨ R.blobs.get? x = some held) ∧
-    HashedBlockProjImage calls image ∧ image ≠ held ∧ Address.blake3Pure image = x
+    HashedBlockProjImage calls image ∧ image ≠ held ∧ IxVM.V05.blake3 image = x
 
 /-! ## The statements -/
 
@@ -555,11 +555,11 @@ claim's bytes, the table's, the committed images, the view's data or the witness
 def TypingSpecOn
     (Facts : Ix.Kernel.RoleTable → (Nat → Prop) → Ixon.Env → Ix.Kernel.Env .anon → Prop)
     (calls : List (Call IxVM_A.F)) (d : Digest) : Prop :=
-  ∀ (bytes : ByteArray) (c : Claim), Claim.de bytes = .ok c →
-    packDigest (Address.blake3Pure bytes) = d → InScopeTyping c →
+  ∀ (bytes : ByteArray) (c : Claim), IxVM.V05.Claim.de bytes = .ok c →
+    packDigest (IxVM.V05.blake3 bytes) = d → InScopeTyping c →
       ∀ (V : View) (seeds : List Address), ClaimSeeds c V seeds →
         ∀ ctx, c.context? = some ctx → ∀ (tb : ByteArray) (t : Ix.Kernel.RoleTable),
-          Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨ctx.binding, tb⟩ = .ok t →
+          IxVM.V05.admitBinding ⟨ctx.binding, tb⟩ = .ok t →
           ∀ (R : Ixon.Env) (envT : Ix.Kernel.Env .anon),
             TableWitness.{u} Facts t (fun _ => True) R envT →
               CollisionWith V (bytes :: tb :: committedFootprint) R calls ∨
@@ -574,13 +574,13 @@ every group, witnessed over records the run loaded. -/
 def BindingSpecOn
     (Facts : Ix.Kernel.RoleTable → (Nat → Prop) → Ixon.Env → Ix.Kernel.Env .anon → Prop)
     (calls : List (Call IxVM_A.F)) (d : Digest) : Prop :=
-  ∀ (bytes : ByteArray) (spec a : Address), Claim.de bytes = .ok (.binding spec a) →
-    packDigest (Address.blake3Pure bytes) = d → ∀ V : View,
+  ∀ (bytes : ByteArray) (spec a : Address), IxVM.V05.Claim.de bytes = .ok (.binding spec a) →
+    packDigest (IxVM.V05.blake3 bytes) = d → ∀ V : View,
       V.HashedCollision (bytes :: committedFootprint) calls ∨
         ∃ (tb : ByteArray) (t : Ix.Kernel.RoleTable) (R : Ixon.Env)
           (env : Ix.Kernel.Env .anon),
           Hashed calls tb ∧
-          Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨a, tb⟩ = .ok t ∧
+          IxVM.V05.admitBinding ⟨a, tb⟩ = .ok t ∧
           AllBound t ∧ LoadedBy calls R ∧ TableWitness.{u} Facts t (fun _ => True) R env
 
 /-- The two halves hold of the deployed circuit, for some `Facts`. Internal: the statement
@@ -599,17 +599,17 @@ validity on every group is witnessed by an environment `envT` over records the b
 loaded (`TableShape`: prelude pinned, pinned basis blocks whole, a model), and the typing run's
 environment extends `envT`, covers the seeds and has a model (`ConsistentReadOver`). -/
 def ComposedSpec (callsA callsB : List (Call IxVM_A.F)) (dA dB : Digest) : Prop :=
-  ∀ (bytesB : ByteArray) (spec a : Address), Claim.de bytesB = .ok (.binding spec a) →
-    packDigest (Address.blake3Pure bytesB) = dB →
-    ∀ (bytesA : ByteArray) (cA : Claim), Claim.de bytesA = .ok cA →
-      packDigest (Address.blake3Pure bytesA) = dA → InScopeTyping cA →
+  ∀ (bytesB : ByteArray) (spec a : Address), IxVM.V05.Claim.de bytesB = .ok (.binding spec a) →
+    packDigest (IxVM.V05.blake3 bytesB) = dB →
+    ∀ (bytesA : ByteArray) (cA : Claim), IxVM.V05.Claim.de bytesA = .ok cA →
+      packDigest (IxVM.V05.blake3 bytesA) = dA → InScopeTyping cA →
       ∀ ctx, cA.context? = some ctx → ctx.binding = a →
         ∀ (V : View) (seeds : List Address), ClaimSeeds cA V seeds →
           V.HashedCollision (bytesA :: bytesB :: committedFootprint) (callsA ++ callsB) ∨
             ∃ (tb : ByteArray) (t : Ix.Kernel.RoleTable) (R : Ixon.Env)
               (envT : Ix.Kernel.Env .anon),
               Hashed callsB tb ∧
-              Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨a, tb⟩ = .ok t ∧
+              IxVM.V05.admitBinding ⟨a, tb⟩ = .ok t ∧
               AllBound t ∧ LoadedBy callsB R ∧ TableShape.{u} t (fun _ => True) R envT ∧
               ConsistentReadOver.{u} callsA t R envT seeds
 
@@ -630,10 +630,10 @@ theorem hashedCollision_mono {V : View} {extra extra' : List ByteArray}
     V.HashedCollision extra' calls' := by
   unfold View.HashedCollision at h ⊢
   have hanchor : ∀ {x : Address} {held : ByteArray},
-      (V.Preimage x held ∨ (held ∈ extra ∧ Address.blake3Pure held = x) ∨
-        (Hashed calls held ∧ Address.blake3Pure held = x)) →
-      (V.Preimage x held ∨ (held ∈ extra' ∧ Address.blake3Pure held = x) ∨
-        (Hashed calls' held ∧ Address.blake3Pure held = x)) := by
+      (IxVM.V05.View.Preimage V x held ∨ (held ∈ extra ∧ IxVM.V05.blake3 held = x) ∨
+        (Hashed calls held ∧ IxVM.V05.blake3 held = x)) →
+      (IxVM.V05.View.Preimage V x held ∨ (held ∈ extra' ∧ IxVM.V05.blake3 held = x) ∨
+        (Hashed calls' held ∧ IxVM.V05.blake3 held = x)) := by
     intro x held hheld
     rcases hheld with hpre | ⟨hmem, hx'⟩ | ⟨hh', hx'⟩
     · exact Or.inl hpre
@@ -665,8 +665,7 @@ theorem binding_discharge
   rcases hB bytesB spec a deB dgB V with hcol | ⟨tb, t, R, envT, htb, ht, hall, hload, hw⟩
   · refine Or.inl (hashedCollision_mono (fun x h => ?_) hcB hcol)
     exact Or.inl (List.mem_cons_of_mem _ h)
-  · have ht' : Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨ctx.binding, tb⟩ =
-        .ok t := by
+  · have ht' : IxVM.V05.admitBinding ⟨ctx.binding, tb⟩ = .ok t := by
       rw [hba]
       exact ht
     have heA : ∀ x ∈ bytesA :: tb :: committedFootprint,
@@ -683,7 +682,7 @@ theorem binding_discharge
     · have hR : ∀ {x : Address} {held : ByteArray},
           ((∃ lc, R.consts.get? x = some lc ∧ lc.rawBytes = held) ∨
             R.blobs.get? x = some held) →
-          Hashed callsB held ∧ Address.blake3Pure held = x := by
+          Hashed callsB held ∧ IxVM.V05.blake3 held = x := by
         intro x held hheld
         obtain ⟨hrec, hblob⟩ := hload
         rcases hheld with ⟨lc, hl, hlc⟩ | hbl
@@ -723,13 +722,13 @@ theorem circuitSound_mono {P Q : List (Call IxVM_A.F) → Digest → Prop}
 public part of the witness (`TableShape`) in place of the witness. What an accepted `binding`
 claim gives with no typing claim beside it. -/
 def BindingShapeSpec (calls : List (Call IxVM_A.F)) (d : Digest) : Prop :=
-  ∀ (bytes : ByteArray) (spec a : Address), Claim.de bytes = .ok (.binding spec a) →
-    packDigest (Address.blake3Pure bytes) = d → ∀ V : View,
+  ∀ (bytes : ByteArray) (spec a : Address), IxVM.V05.Claim.de bytes = .ok (.binding spec a) →
+    packDigest (IxVM.V05.blake3 bytes) = d → ∀ V : View,
       V.HashedCollision (bytes :: committedFootprint) calls ∨
         ∃ (tb : ByteArray) (t : Ix.Kernel.RoleTable) (R : Ixon.Env)
           (env : Ix.Kernel.Env .anon),
           Hashed calls tb ∧
-          Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨a, tb⟩ = .ok t ∧
+          IxVM.V05.admitBinding ⟨a, tb⟩ = .ok t ∧
           AllBound t ∧ LoadedBy calls R ∧ TableShape.{u} t (fun _ => True) R env
 
 /-- The binding half gives its public form, for any `Facts`. -/
@@ -853,7 +852,7 @@ def ComposedWith (P : Ix.Kernel.RoleTable → Ixon.Env → Ix.Kernel.Env .anon �
     (callsB : List (Call IxVM_A.F)) (a : Address) : Prop :=
   ∃ (tb : ByteArray) (t : Ix.Kernel.RoleTable) (R : Ixon.Env) (envT : Ix.Kernel.Env .anon),
     Hashed callsB tb ∧
-    Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨a, tb⟩ = .ok t ∧
+    IxVM.V05.admitBinding ⟨a, tb⟩ = .ok t ∧
     AllBound t ∧ LoadedBy callsB R ∧ TableShape.{u} t (fun _ => True) R envT ∧ P t R envT
 
 theorem ComposedWith.imp {P Q : Ix.Kernel.RoleTable → Ixon.Env → Ix.Kernel.Env .anon → Prop}
@@ -871,9 +870,9 @@ variable {callsA callsB : List (Call IxVM_A.F)} {dA dB : Digest} {bytesB : ByteA
 
 /-- `ComposedSpec` at a `binding` claim, a typing claim under its table and a view. -/
 theorem ComposedSpec.apply (h : ComposedSpec.{u} callsA callsB dA dB)
-    (deB : Claim.de bytesB = .ok (.binding spec a))
-    (dgB : packDigest (Address.blake3Pure bytesB) = dB) (deA : Claim.de bytesA = .ok cA)
-    (dgA : packDigest (Address.blake3Pure bytesA) = dA) (hsc : InScopeTyping cA)
+    (deB : IxVM.V05.Claim.de bytesB = .ok (.binding spec a))
+    (dgB : packDigest (IxVM.V05.blake3 bytesB) = dB) (deA : IxVM.V05.Claim.de bytesA = .ok cA)
+    (dgA : packDigest (IxVM.V05.blake3 bytesA) = dA) (hsc : InScopeTyping cA)
     (hctx : cA.context? = some ctx) (hba : ctx.binding = a) (hs : ClaimSeeds cA V seeds) :
     V.HashedCollision (bytesA :: bytesB :: committedFootprint) (callsA ++ callsB) ∨
       ComposedWith.{u} (fun t R envT => ConsistentReadOver.{u} callsA t R envT seeds)
@@ -885,9 +884,9 @@ between a byte string a run hashed and one held by the view under its hash, one 
 claims' byte strings or the committed images, or hashed by a run (or a preimage of the zero
 address a run hashed or the view holds), or the composed conclusion. -/
 theorem ComposedSpec.selfHashed (h : ComposedSpec.{u} callsA callsB dA dB)
-    (deB : Claim.de bytesB = .ok (.binding spec a))
-    (dgB : packDigest (Address.blake3Pure bytesB) = dB) (deA : Claim.de bytesA = .ok cA)
-    (dgA : packDigest (Address.blake3Pure bytesA) = dA) (hsc : InScopeTyping cA)
+    (deB : IxVM.V05.Claim.de bytesB = .ok (.binding spec a))
+    (dgB : packDigest (IxVM.V05.blake3 bytesB) = dB) (deA : IxVM.V05.Claim.de bytesA = .ok cA)
+    (dgA : packDigest (IxVM.V05.blake3 bytesA) = dA) (hsc : InScopeTyping cA)
     (hctx : cA.context? = some ctx) (hba : ctx.binding = a) (hs : ClaimSeeds cA V seeds)
     (hV : SelfHashed V) :
     GenuineCollision V (bytesA :: bytesB :: committedFootprint) (callsA ++ callsB) ∨
@@ -900,9 +899,9 @@ theorem ComposedSpec.selfHashed (h : ComposedSpec.{u} callsA callsB dA dB)
 the existence of a set theory `W`. -/
 theorem ComposedSpec.seeds_not_false (W : Type u) [Ix.Kernel.SetTheory W]
     (h : ComposedSpec.{u} callsA callsB dA dB)
-    (deB : Claim.de bytesB = .ok (.binding spec a))
-    (dgB : packDigest (Address.blake3Pure bytesB) = dB) (deA : Claim.de bytesA = .ok cA)
-    (dgA : packDigest (Address.blake3Pure bytesA) = dA) (hsc : InScopeTyping cA)
+    (deB : IxVM.V05.Claim.de bytesB = .ok (.binding spec a))
+    (dgB : packDigest (IxVM.V05.blake3 bytesB) = dB) (deA : IxVM.V05.Claim.de bytesA = .ok cA)
+    (dgA : packDigest (IxVM.V05.blake3 bytesA) = dA) (hsc : InScopeTyping cA)
     (hctx : cA.context? = some ctx) (hba : ctx.binding = a) (hs : ClaimSeeds cA V seeds) :
     V.HashedCollision (bytesA :: bytesB :: committedFootprint) (callsA ++ callsB) ∨
       ComposedWith.{u} (fun t R _ => SeedsNotFalse callsA t R seeds) callsB a :=
@@ -915,9 +914,9 @@ theorem ComposedSpec.seeds_not_false (W : Type u) [Ix.Kernel.SetTheory W]
 /-- **Every covered seed's stored type is inhabited in every model of the claimed
 environment**, of the composed statement. -/
 theorem ComposedSpec.seeds_inhabited (h : ComposedSpec.{u} callsA callsB dA dB)
-    (deB : Claim.de bytesB = .ok (.binding spec a))
-    (dgB : packDigest (Address.blake3Pure bytesB) = dB) (deA : Claim.de bytesA = .ok cA)
-    (dgA : packDigest (Address.blake3Pure bytesA) = dA) (hsc : InScopeTyping cA)
+    (deB : IxVM.V05.Claim.de bytesB = .ok (.binding spec a))
+    (dgB : packDigest (IxVM.V05.blake3 bytesB) = dB) (deA : IxVM.V05.Claim.de bytesA = .ok cA)
+    (dgA : packDigest (IxVM.V05.blake3 bytesA) = dA) (hsc : InScopeTyping cA)
     (hctx : cA.context? = some ctx) (hba : ctx.binding = a) (hs : ClaimSeeds cA V seeds) :
     V.HashedCollision (bytesA :: bytesB :: committedFootprint) (callsA ++ callsB) ∨
       ComposedWith.{u} (fun t R _ => SeedsInhabited.{u} callsA t R seeds) callsB a :=

@@ -30,7 +30,7 @@ private theorem record_eq_of_good {c : Core.Ctx} {cblk : _root_.Address} {cb₀ 
     {bytes : ByteArray} {cs : List (Call F)}
     (hdec : Ingress.EnvDecoded c.E) (hrec : Ix.Cert.recordAt c.E cblk = some cb₀)
     (hgood : Core.Good c cs) (hhash : Hashed cs bytes)
-    (haddr : Address.blake3Pure bytes = cblk) (hde : Ixon.deConstantExact bytes = .ok cb) :
+    (haddr : IxVM.V05.blake3 bytes = cblk) (hde : IxVM.V05.Ixon.deConstantExact bytes = .ok cb) :
     cb = cb₀ := by
   obtain ⟨lc₀, hlc₀, -, hex₀, -⟩ := hdec.recordAt_deConstantExact hrec
   have hbytes : bytes = lc₀.rawBytes := by

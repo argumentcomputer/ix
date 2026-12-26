@@ -1,4 +1,5 @@
 import IxVM_A_Refinement.Core.Rep
+import Ix.IxVM_A.V05
 import IxCK.Ixon.Codec
 
 /-! # Loaded constants: IxVM's `KConstantInfo` and the kernel's `ConstantInfo`
@@ -35,7 +36,7 @@ open Aiur.Library Aiur.Library.List
 these (`Ingress::projection_addr`, `KernelDefEq::compute_iprj_addr`,
 `KernelCheck::projection_addr_ctor`) by serializing and hashing the record. -/
 def projAddr (info : Ixon.ConstantInfo) : _root_.Address :=
-  Address.blake3Pure (Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩)
+  IxVM.V05.blake3 (Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩)
 
 /-- The inductive-projection record of member `i` of the block `b`. -/
 def iprjAddr (b : _root_.Address) (i : Nat) : _root_.Address :=
@@ -55,7 +56,7 @@ def dprjAddr (b : _root_.Address) (i : Nat) : _root_.Address :=
 
 /-- The address of a projection record has 32 bytes: it is a hash. -/
 theorem projAddr_size (info : Ixon.ConstantInfo) : (projAddr info).hash.size = 32 :=
-  (Blake3.Pure.hash _).property
+  IxVM.V05.blake3_size _
 
 /-- The address of a projection record is no marker. -/
 theorem projAddr_not_marker (info : Ixon.ConstantInfo) : ¬ IsProjMarker (projAddr info) :=

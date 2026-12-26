@@ -60,7 +60,7 @@ theorem CtorScopeRead.type_scope {base : Core.Ctx} {block : Bytes.Address} {i j 
     (selfKeyed : ∀ index address reading key,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[index]? = some address →
       self index = some reading → reading = .ok key → key = base.κ address)
-    (blobReads : ∀ address bytes, Hashed calls bytes → Address.blake3Pure bytes = address →
+    (blobReads : ∀ address bytes, Hashed calls bytes → IxVM.V05.blake3 bytes = address →
       cx.blob address = some bytes) :
     row.1.type.looseBVarsBounded 0 = true ∧
       row.1.type.allLevelParamsDefined row.1.levelParams = true ∧ row.1.type.hasFvar = false := by
@@ -143,7 +143,7 @@ theorem native_ctor_reader_scope {base : Core.Ctx} {block : Bytes.Address} {i : 
     (selfKeyed : ∀ index address reading key,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[index]? = some address →
       self index = some reading → reading = .ok key → key = base.κ address)
-    (blobReads : ∀ address bytes, Hashed rootCalls bytes → Address.blake3Pure bytes = address →
+    (blobReads : ∀ address bytes, Hashed rootCalls bytes → IxVM.V05.blake3 bytes = address →
       cx.blob address = some bytes) :
     ∀ row ∈ rows, row.1.type.looseBVarsBounded 0 = true ∧
       row.1.type.allLevelParamsDefined row.1.levelParams = true ∧ row.1.type.hasFvar = false := by

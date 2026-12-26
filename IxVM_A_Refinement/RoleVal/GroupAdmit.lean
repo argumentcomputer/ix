@@ -1074,7 +1074,7 @@ theorem record itself is not walked (`KernelRoles::walk_refs_except`). -/
 def RefsWalkedExceptIn (calls : List (Call F)) (t : Ix.Kernel.RoleTable)
     (thm a : _root_.Address) : Prop :=
   ∃ (rawBytes : ByteArray) (c : Ixon.Constant),
-    Address.blake3Pure rawBytes = thm ∧ Ixon.deConstantExact rawBytes = .ok c ∧
+    IxVM.V05.blake3 rawBytes = thm ∧ IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
     ∀ j : Nat, (hj : j < c.refs.size) → j ∈ BaseSeams.usedRefIdxs c → c.refs[j] ≠ a →
       ∃ lim' : Option Nat, RunCheckIn calls t lim' c.refs[j]
 
@@ -1088,7 +1088,7 @@ theorem RefsWalkedExceptIn.mono {cs₁ cs₂ : List (Call F)} {t : Ix.Kernel.Rol
 /-- The same, the walked records' addresses being `walked`. -/
 def RefsWalkedExcept (thm a : _root_.Address) (walked : List _root_.Address) : Prop :=
   ∃ (rawBytes : ByteArray) (c : Ixon.Constant),
-    Address.blake3Pure rawBytes = thm ∧ Ixon.deConstantExact rawBytes = .ok c ∧
+    IxVM.V05.blake3 rawBytes = thm ∧ IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
     ∀ j : Nat, (hj : j < c.refs.size) → j ∈ BaseSeams.usedRefIdxs c → c.refs[j] ≠ a → c.refs[j] ∈ walked
 
 theorem RefsWalkedExcept.mono {thm a : _root_.Address} {w₁ w₂ : List _root_.Address}
@@ -1143,9 +1143,9 @@ theorem RoleValidatedAt.mono {t : Ix.Kernel.RoleTable} {cs₁ cs₂ : List (Call
 
 private theorem refs_size_lt_bound' {rawBytes : ByteArray} {c : Ixon.Constant}
     (hsz : rawBytes.size < 4294967296)
-    (hdeExact : Ixon.deConstantExact rawBytes = .ok c) :
+    (hdeExact : IxVM.V05.Ixon.deConstantExact rawBytes = .ok c) :
     c.refs.size < 8589934592 := by
-  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound rawBytes c hdeExact
+  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound rawBytes c hdeExact
   have hrefs : c.refs.size ≤ c.resourceSize := by
     dsimp [Ixon.Constant.resourceSize]
     omega
@@ -3420,8 +3420,8 @@ record is not walked. -/
 def CertRefsWalkedIn (calls : List (Call F)) (bAddr : _root_.Address)
     (t : Ix.Kernel.RoleTable) (n : Nat) (thm a : _root_.Address) : Prop :=
   ∃ (rawBytes : ByteArray) (c : Ixon.Constant),
-    rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧ Address.blake3Pure rawBytes = thm ∧
-    Ixon.deConstantExact rawBytes = .ok c ∧
+    rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧ IxVM.V05.blake3 rawBytes = thm ∧
+    IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
     CertRefsGuardedIn calls bAddr t n a c ∧
     ∀ j : Nat, (hj : j < c.refs.toList.length) → j ∈ BaseSeams.usedRefIdxs c →
       c.refs.toList[j] ≠ a → RefWalkedUnderCtxIn calls bAddr t n c.refs.toList[j]

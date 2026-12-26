@@ -12,7 +12,7 @@ the collision alternative. Missing role-order owners may remain supplied by the 
 namespace IxVM.Refinement.Assembly
 
 open Ix.Kernel Ix.Kernel.Reader
-open IxVM.Consistency (ReaderAdmissionWitness)
+open IxVM.V05 (ReaderAdmissionWitness)
 open Aiur.Generic.SourceSemantics (Call)
 open IxVM_A (F)
 
@@ -33,13 +33,12 @@ noncomputable def admittedCore {V : IxVM.Refinement.View} {b : Admission.Binding
 theorem admitted_role_entry {V : IxVM.Refinement.View} {b : Admission.Binding}
     (w : ReaderAdmissionWitness V b) {a : _root_.Address} {raw : ByteArray} {c : Ixon.Constant}
     (h : (a, raw, c) ∈ roleSuppOf w.env w.order) :
-    _root_.Address.blake3Pure raw = a ∧ Ixon.deConstantExact raw = .ok c ∧ V.Preimage a raw := by
+    IxVM.V05.blake3 raw = a ∧ IxVM.V05.Ixon.deConstantExact raw = .ok c ∧ IxVM.V05.View.Preimage V a raw := by
   obtain ⟨ha, lc, hget, hrecord, rfl⟩ := mem_roleSuppOf_iff.mp h
   obtain ⟨_, _, hauth, _⟩ := admitted_bare_byteFacts w
   have hmem : (a, lc.rawBytes) ∈ Ix.Cert.recordsOf w.env w.order :=
     List.mem_filterMap.mpr ⟨a, ha, by rw [hget]; rfl⟩
   have hhash := hauth.1 (a, lc.rawBytes) hmem
-  rw [_root_.Address.admissionHash_eq] at hhash
   obtain ⟨lc', hget', hdecode⟩ := ReaderFootprint.coherent_recordAt_exact w.coherent hrecord
   have hlc := Option.some.inj (hget'.symm.trans hget)
   subst lc'
@@ -49,10 +48,9 @@ theorem admitted_role_entry {V : IxVM.Refinement.View} {b : Admission.Binding}
 theorem admitted_role_blob {V : IxVM.Refinement.View} {b : Admission.Binding}
     (w : ReaderAdmissionWitness V b) {a : _root_.Address} {bytes : ByteArray}
     (h : (a, bytes) ∈ Ix.Cert.blobsOf w.env w.order) :
-    _root_.Address.blake3Pure bytes = a ∧ V.Preimage a bytes := by
+    IxVM.V05.blake3 bytes = a ∧ IxVM.V05.View.Preimage V a bytes := by
   obtain ⟨_, _, hauth, _⟩ := admitted_bare_byteFacts w
   have hhash := hauth.2 (a, bytes) h
-  rw [_root_.Address.admissionHash_eq] at hhash
   exact ⟨hhash.symm, .inr (.inl (w.draws.2 a bytes (Ix.Cert.Stream.mem_blobsOf h)))⟩
 
 theorem admittedOverlay_draws {V : IxVM.Refinement.View} {b : Admission.Binding}
@@ -71,10 +69,10 @@ theorem admittedOverlay_authentic_exact {V : IxVM.Refinement.View} {b : Admissio
     (keepTrace : _root_.Address → Prop) (hload : IxVM.Consistency.LoadedBy calls trace)
     (hdecoded : Ingress.EnvDecoded trace) :
     (∀ a lc, (admittedOverlay w trace keepTrace).consts.get? a = some lc →
-      _root_.Address.blake3Pure lc.rawBytes = a ∧
-      ∃ c, lc.get? = some c ∧ Ixon.deConstantExact lc.rawBytes = .ok c) ∧
+      IxVM.V05.blake3 lc.rawBytes = a ∧
+      ∃ c, lc.get? = some c ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c) ∧
     (∀ a bytes, (admittedOverlay w trace keepTrace).blobs.get? a = some bytes →
-      _root_.Address.blake3Pure bytes = a) :=
+      IxVM.V05.blake3 bytes = a) :=
   subEnvRole_authentic_exact hload hdecoded
     (fun _ _ _ hm => ⟨(admitted_role_entry w hm).1, (admitted_role_entry w hm).2.1⟩)
     (fun _ _ hm => (admitted_role_blob w hm).1)
@@ -216,7 +214,7 @@ theorem admittedCore_decoded {V : IxVM.Refinement.View} {b : Admission.Binding}
     subst a'; subst raw; subst c'
     have hwire := (rolePreludeInputs.serConstant_mem_committedImages w.preludeRead
       (Array.mem_toList_iff.mp hfb)).2.2.1
-    exact Ixon.Verify.deConstantExact_serConstant c hwire
+    exact IxVM.V05.Ixon.deConstantExact_serConstant c hwire
 
 /-- Record/blob overlaps in the concrete union are controlled by actual trace hashes and
 the admission witness's local selected and fallback agreements. -/

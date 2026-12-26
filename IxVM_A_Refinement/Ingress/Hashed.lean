@@ -102,13 +102,13 @@ theorem load_verified_blob_spec {a raw r : SourceValue F} {h h' : Heap F} {cs : 
   subst he123 he124
   exact ⟨ext1.trans ext2, bytes, hlen, hst.mono ext2, hashed, hproj⟩
 
-/-- **`load_verified_blob` on a represented address**: the address is `Address.blake3Pure` of
+/-- **`load_verified_blob` on a represented address**: the address is `IxVM.V05.blake3` of
 bytes the derivation hashed, and the result is a stream of them. -/
 theorem load_verified_blob_addr {ty : Aiur.Ty} {addr : Vector UInt8 32} {a r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)} (ha : Aiur.Library.Bytes.RepAddressRef ty h addr a)
     (ev : ObsFn W "Ingress::load_verified_blob" [a] h r h' cs) :
     Heap.Extends h h' ∧ ∃ bytes : List UInt8, Stream h' bytes r ∧ Hashed cs ⟨bytes.toArray⟩ ∧
-      Address.blake3Pure ⟨bytes.toArray⟩ = ixAddr addr := by
+      IxVM.V05.blake3 ⟨bytes.toArray⟩ = ixAddr addr := by
   obtain ⟨n, v, rfl, cell, hv⟩ := ha
   have ld : loadValue h (.ptr ty n) = .ok v := by
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, ld11, -⟩ := «Ingress::load_verified_blob».obs ev
@@ -147,7 +147,7 @@ theorem load_verified_constant_spec {a raw r : SourceValue F} {h h' : Heap F}
   exact ⟨bytes, v55, x_rest, m93, cs133, hlen, ext1.trans ext2, hst.mono ext2, hashed, hproj,
     ev135, ld167, hget⟩
 
-/-- **`load_verified_constant` on a represented address**: the address is `Address.blake3Pure`
+/-- **`load_verified_constant` on a represented address**: the address is `IxVM.V05.blake3`
 of bytes the derivation hashed, and the result is what `get_constant` read from them. -/
 theorem load_verified_constant_addr_bounded {ty : Aiur.Ty} {addr : Vector UInt8 32}
     {a r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
@@ -155,7 +155,7 @@ theorem load_verified_constant_addr_bounded {ty : Aiur.Ty} {addr : Vector UInt8 
     (ev : ObsFn W "Ingress::load_verified_constant" [a] h r h' cs) :
     ∃ (bytes : List UInt8) (inp rest : SourceValue F) (m : Heap F) (cs' : List (Call F)),
       bytes.length < 4294967296 ∧ Heap.Extends h m ∧ Stream m bytes inp ∧ Hashed cs ⟨bytes.toArray⟩ ∧
-      Address.blake3Pure ⟨bytes.toArray⟩ = ixAddr addr ∧
+      IxVM.V05.blake3 ⟨bytes.toArray⟩ = ixAddr addr ∧
       ObsFn W "IxonDeserialize::get_constant" [inp] m (.tuple [r, rest]) h' cs' ∧
       loadValue h' rest = .ok (.construct Names.«Lists::Node<Field>» "Nil" []) ∧
       (⟨"IxonDeserialize::get_constant", [inp], m⟩ : Call F) ∈ cs := by
@@ -178,7 +178,7 @@ theorem load_verified_constant_addr {ty : Aiur.Ty} {addr : Vector UInt8 32}
     (ev : ObsFn W "Ingress::load_verified_constant" [a] h r h' cs) :
     ∃ (bytes : List UInt8) (inp rest : SourceValue F) (m : Heap F) (cs' : List (Call F)),
       Heap.Extends h m ∧ Stream m bytes inp ∧ Hashed cs ⟨bytes.toArray⟩ ∧
-      Address.blake3Pure ⟨bytes.toArray⟩ = ixAddr addr ∧
+      IxVM.V05.blake3 ⟨bytes.toArray⟩ = ixAddr addr ∧
       ObsFn W "IxonDeserialize::get_constant" [inp] m (.tuple [r, rest]) h' cs' ∧
       loadValue h' rest = .ok (.construct Names.«Lists::Node<Field>» "Nil" []) ∧
       (⟨"IxonDeserialize::get_constant", [inp], m⟩ : Call F) ∈ cs := by

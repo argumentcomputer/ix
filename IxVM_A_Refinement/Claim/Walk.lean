@@ -148,9 +148,9 @@ structure WalkedRec (calls : List (Call F)) (bAddr : _root_.Address)
   depth : Nat
   hsz : rawBytes.size < 4294967296
   hhashed : Hashed calls rawBytes
-  hblake : Address.blake3Pure rawBytes = addr
-  hde : Ixon.deConstant rawBytes = .ok c
-  hdeExact : Ixon.deConstantExact rawBytes = .ok c
+  hblake : IxVM.V05.blake3 rawBytes = addr
+  hde : IxVM.V05.Ixon.deConstant rawBytes = .ok c
+  hdeExact : IxVM.V05.Ixon.deConstantExact rawBytes = .ok c
   hchecked :
     (∃ ms, c.info = .muts ms ∧
       ∀ (k : Nat), k < ms.size → MutsMemberCheckedAtFull calls bAddr t addr ms k) ∨
@@ -271,15 +271,15 @@ structure ClaimableSeed (calls : List (Call F)) (t : Ix.Kernel.RoleTable)
     (a : _root_.Address) : Prop where
   notInert : ¬ IxVM.Consistency.InertAt t a
   selfSafe : ∃ raw₁ c₁,
-    Hashed calls raw₁ ∧ Address.blake3Pure raw₁ = a ∧
-    Ixon.deConstant raw₁ = .ok c₁ ∧ IxVM.Consistency.InLogic c₁
+    Hashed calls raw₁ ∧ IxVM.V05.blake3 raw₁ = a ∧
+    IxVM.V05.Ixon.deConstant raw₁ = .ok c₁ ∧ IxVM.Consistency.InLogic c₁
   ownerCase : ∃ raw₀ c₀,
-    Hashed calls raw₀ ∧ Address.blake3Pure raw₀ = a ∧
-    Ixon.deConstant raw₀ = .ok c₀ ∧
+    Hashed calls raw₀ ∧ IxVM.V05.blake3 raw₀ = a ∧
+    IxVM.V05.Ixon.deConstant raw₀ = .ok c₀ ∧
     (Ix.Cert.ownerOf a c₀ = a ∨
       ∃ rawB cb, Hashed calls rawB ∧
-        Address.blake3Pure rawB = Ix.Cert.ownerOf a c₀ ∧
-        Ixon.deConstant rawB = .ok cb ∧ IxVM.Consistency.InLogic cb)
+        IxVM.V05.blake3 rawB = Ix.Cert.ownerOf a c₀ ∧
+        IxVM.V05.Ixon.deConstant rawB = .ok cb ∧ IxVM.Consistency.InLogic cb)
 
 theorem ClaimableSeed.mono {cs₁ cs₂ : List (Call F)} {t : Ix.Kernel.RoleTable} {a : _root_.Address}
     (hsub : ∀ cl ∈ cs₁, cl ∈ cs₂) (hs : ClaimableSeed cs₁ t a) :
@@ -1367,8 +1367,8 @@ theorem record_unsafe_zero_spec {x_addr : SourceValue F} {addr : _root_.Address}
     Heap.Extends h h' ∧
     ∃ rawBytes c,
       Hashed calls rawBytes ∧
-      Address.blake3Pure rawBytes = addr ∧
-      Ixon.deConstant rawBytes = .ok c ∧
+      IxVM.V05.blake3 rawBytes = addr ∧
+      IxVM.V05.Ixon.deConstant rawBytes = .ok c ∧
       IxVM.Consistency.InLogic c := by
   rcases Obs.«KernelClaim::record_unsafe».obs ev with
     ⟨m2, cs12, _, _, _, _, x_kind, x_safety, _, _, _, _, cs142, ev14, ev144, hc161⟩ |
@@ -1756,10 +1756,10 @@ private theorem list_length_le_mutConst_resourceSum :
 
 theorem muts_size_lt_bound {rawBytes : ByteArray} {c : Ixon.Constant} {ms : Array Ixon.MutConst}
     (hsz : rawBytes.size < 4294967296)
-    (hdeExact : Ixon.deConstantExact rawBytes = .ok c)
+    (hdeExact : IxVM.V05.Ixon.deConstantExact rawBytes = .ok c)
     (hms : c.info = .muts ms) :
     ms.size < 8589934592 := by
-  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound rawBytes c hdeExact
+  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound rawBytes c hdeExact
   have hlen := list_length_le_mutConst_resourceSum ms.toList
   rw [Array.length_toList] at hlen
   have hinfo : ms.size ≤ c.resourceSize := by
@@ -1771,9 +1771,9 @@ theorem muts_size_lt_bound {rawBytes : ByteArray} {c : Ixon.Constant} {ms : Arra
 
 private theorem refs_size_lt_bound {rawBytes : ByteArray} {c : Ixon.Constant}
     (hsz : rawBytes.size < 4294967296)
-    (hdeExact : Ixon.deConstantExact rawBytes = .ok c) :
+    (hdeExact : IxVM.V05.Ixon.deConstantExact rawBytes = .ok c) :
     c.refs.size < 8589934592 := by
-  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound rawBytes c hdeExact
+  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound rawBytes c hdeExact
   have hrefs : c.refs.size ≤ c.resourceSize := by
     dsimp [Ixon.Constant.resourceSize]
     omega
@@ -2157,7 +2157,7 @@ private theorem addr_of_snoc {h : Heap F} {d : Bytes.Address} {a : _root_.Addres
 
 private theorem env_walk_fuel_aux {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
+    (hadm : IxVM.V05.admitBinding b = .ok t)
     (hb_extra : b.bytes ∈ extra) :
     ∀ (fuel : Nat),
       (∀ {d_b d_a : Bytes.Address} {addr : _root_.Address}
@@ -2618,7 +2618,7 @@ private theorem env_walk_fuel_aux {V : View} {extra : List ByteArray}
 
 theorem check_owned_spec {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
+    (hadm : IxVM.V05.admitBinding b = .ok t)
     (hb_extra : b.bytes ∈ extra)
     {d_b d_a : Bytes.Address} {addr : _root_.Address}
     {r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
@@ -2637,7 +2637,7 @@ theorem check_owned_spec {V : View} {extra : List ByteArray}
 
 theorem walk_leaves_owned_spec {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
+    (hadm : IxVM.V05.admitBinding b = .ok t)
     (hb_extra : b.bytes ∈ extra)
     (as : List Bytes.Address) :
     ∀ {lim : Nat} {x_rc x_leaves r : SourceValue F}

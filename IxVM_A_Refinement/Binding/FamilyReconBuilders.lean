@@ -645,7 +645,7 @@ theorem build_ctor_app_params_spec {κ : _root_.Address → KKey}
       (RomBound.bounded_mono hbnd (fun c hc' => by rw [hc]; simp [hc'])) hH hsp
 
 /-- **`KernelCheck::projection_addr_ctor`** hashes the constructor projection record `(i, j, blk)`
-to `IxVM.Consistency.ctorAddr (ixAddr ba) i j`, needing only `Bounded cs`. -/
+to `IxVM.V05.ctorAddr (ixAddr ba) i j`, needing only `Bounded cs`. -/
 theorem projection_addr_ctor_exact {i j : Nat} {ba : Bytes.Address}
     {xblk r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hi : i < 18446744069414584321) (hj : j < 18446744069414584321)
@@ -653,7 +653,7 @@ theorem projection_addr_ctor_exact {i j : Nat} {ba : Bytes.Address}
     (ev : ObsFn W "KernelCheck::projection_addr_ctor" [.field (i : F), .field (j : F), xblk]
       h r h' cs) :
     ∃ a : Bytes.Address, Bytes.RepAddressRef addrTy h' a r ∧
-      ixAddr a = IxVM.Consistency.ctorAddr (ixAddr ba) i j := by
+      ixAddr a = IxVM.V05.ctorAddr (ixAddr ba) i j := by
   obtain ⟨v1, m2, cs12, v23, m24, cs34, m114, m127, m140, m153, v165, m166, cs176, m189, cs204,
     ev14, ev36, hm122, hm135, hm148, hm161, hm197, ev178, ev206, hc215⟩ :=
     Obs.«KernelCheck::projection_addr_ctor».obs ev
@@ -978,7 +978,7 @@ def FlatPeerDistinct (es : List FlatEntry) : Prop :=
 private theorem indcAddrs_mem_spec (prim : _root_.Address) :
     ∀ (cur : List Ixon.MutConst) (pos : Nat) (a : _root_.Address),
       a ∈ indcAddrs prim pos cur →
-      ∃ off ind, cur[off]? = some (.indc ind) ∧ a = memberAddr prim (pos + off) (.indc ind) := by
+      ∃ off ind, cur[off]? = some (.indc ind) ∧ a = IxVM.V05.memberAddr prim (pos + off) (.indc ind) := by
   intro cur
   induction cur with
   | nil => intro _ _ ha; simp [indcAddrs] at ha
@@ -1183,10 +1183,10 @@ theorem flatPeerDistinct_of_buildFlatAuxStep {t : Ix.Kernel.RoleTable} {E₀ R :
     (hSp : Held R prim) (hcprimE : recordOf E₀ prim = some cprim)
     (hmsp : cprim.info = .muts msp) (hsz : msp.size < 18446744069414584321)
     (hmemE₀ : ∀ idx ind, msp[idx]? = some (.indc ind) →
-      recordOf E₀ (memberAddr prim idx (.indc ind)) = some (memberProjection prim idx (.indc ind)))
+      recordOf E₀ (IxVM.V05.memberAddr prim idx (.indc ind)) = some (memberProjection prim idx (.indc ind)))
     (horig : originals (FlatView.ofStore t E₀) off (indcAddrs prim 0 msp.toList) = some os)
     (hos_props : ∀ e ∈ os, e.aux = false ∧
-      ∃ idx ind, msp[idx]? = some (.indc ind) ∧ e.addr = memberAddr prim idx (.indc ind))
+      ∃ idx ind, msp[idx]? = some (.indc ind) ∧ e.addr = IxVM.V05.memberAddr prim idx (.indc ind))
     (haux : buildFlatAuxStep t E₀ rb crb rs prim 0 rs.toList os = some flat) :
     FlatPeerDistinct flat := by
   have hnodup_addrs : (os.map (·.addr)).Nodup := by
@@ -1258,7 +1258,7 @@ theorem find_peer_rec_spec_walk_spec {rootCalls : List (Call F)} {t : Ix.Kernel.
       ∃ (rc_t : Ixon.Recursor) (ma : Bytes.Address),
         rs[targetIdx]? = some (.recr rc_t) ∧
         Bytes.RepAddressRef addrTy h' ma r ∧
-        ixAddr ma = memberAddr (ixAddr rba) targetIdx (.recr rc_t) := by
+        ixAddr ma = IxVM.V05.memberAddr (ixAddr rba) targetIdx (.recr rc_t) := by
   have hinj : Function.Injective (Core.keyOf t) := fun _ _ he => Core.keyOf_inj hwf he
   intro cur
   induction cur with
@@ -1315,7 +1315,7 @@ theorem find_peer_rec_spec_walk_spec {rootCalls : List (Call F)} {t : Ix.Kernel.
       have hmc' : rs[pos]? = some mc := by rw [← Array.getElem?_toList]; exact hmc
       have hmc_eq : mc = .recr rc := Option.some.inj (hmc'.symm.trans hrc_at)
       subst hmc_eq
-      have hma_eq : ixAddr ma = memberAddr (ixAddr rba) pos (.recr rc) := hma
+      have hma_eq : ixAddr ma = IxVM.V05.memberAddr (ixAddr rba) pos (.recr rc) := hma
       obtain ⟨ty, tyPtr, rulesPtr, blkPtr, ba', hshape, -, hnp, hni, hnm, hnmi, -,
         hloaded, htm, htyIn, -, -, -⟩ :=
         recrLoad_ofStore ht hwf hS hH hbd hRagree hcl hlv
@@ -1491,7 +1491,7 @@ theorem find_peer_rec_spec_walk_spec {rootCalls : List (Call F)} {t : Ix.Kernel.
       have hmc' : rs[pos]? = some mc := by rw [← Array.getElem?_toList]; exact hmc
       have hmc_eq : mc = .recr rc := Option.some.inj (hmc'.symm.trans hrc_at)
       subst hmc_eq
-      have hma_eq : ixAddr ma = memberAddr (ixAddr rba) pos (.recr rc) := hma
+      have hma_eq : ixAddr ma = IxVM.V05.memberAddr (ixAddr rba) pos (.recr rc) := hma
       obtain ⟨ty, tyPtr, rulesPtr, blkPtr, ba', hshape, -, hnp, hni, hnm, hnmi, -,
         hloaded, htm, htyIn, -, -, -⟩ :=
         recrLoad_ofStore ht hwf hS hH hbd hRagree hcl hlv
@@ -1667,7 +1667,7 @@ theorem find_peer_recursor_with_spec_spec {rootCalls : List (Call F)} {t : Ix.Ke
     ∃ (rc_t : Ixon.Recursor) (ma : Bytes.Address),
       rs[targetIdx]? = some (.recr rc_t) ∧
       Bytes.RepAddressRef addrTy h' ma r ∧
-      ixAddr ma = memberAddr (ixAddr rba) targetIdx (.recr rc_t) := by
+      ixAddr ma = IxVM.V05.memberAddr (ixAddr rba) targetIdx (.recr rc_t) := by
   match Obs.«KernelCheck::find_peer_recursor_with_spec».obs ev with
   | .Muts (m2 := m1) (cs12 := cs1) (x_members := xmem) (cs92 := cs2)
       (ev14 := evld) (ev94 := evwalk) (hc158 := hc) .. =>
@@ -2424,7 +2424,7 @@ theorem build_minor_doms_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTab
     (hidx : idx < 72057594037927936) (hnc : numCtors < 72057594037927936)
     (hfop_len : fop.length = es.length) (hfop56 : ∀ n ∈ fop, n < 72057594037927936)
     (hSblk : Held R (ixAddr ba))
-    (hctorsHeld : ∀ c, c < numCtors → Held R (IxVM.Consistency.ctorAddr (ixAddr ba) idx c))
+    (hctorsHeld : ∀ c, c < numCtors → Held R (IxVM.V05.ctorAddr (ixAddr ba) idx c))
     (hcnp_ok : ∀ c cty cnp, (ReconView.ofStore t E₀).ctor (ixAddr ba) idx c = some (cty, cnp) →
       ∀ i, i < cnp → ¬ (aux = true ∧ i < sp.length) → i < nrp) :
     ∀ (rem prev c : Nat), c + rem = numCtors → prev + rem < 2 ^ 39 →
@@ -2523,7 +2523,7 @@ private theorem ctors_held_of_indDataAt {t : Ix.Kernel.RoleTable} {E₀ R : Ixon
     (hcl : UsedClosed R)
     {a : _root_.Address} {info : IndData} (hSa : Held R a)
     (hia : indDataAt t E₀ a = some (some info)) :
-    Held R info.blk ∧ ∀ c, c < info.nctors → Held R (IxVM.Consistency.ctorAddr info.blk info.idx c) := by
+    Held R info.blk ∧ ∀ c, c < info.nctors → Held R (IxVM.V05.ctorAddr info.blk info.idx c) := by
   unfold indDataAt at hia
   cases hca : recordOf E₀ a with
   | none => simp [hca] at hia

@@ -629,9 +629,9 @@ structure PayloadFacts (t : Ix.Kernel.RoleTable) (E₀ : Ixon.Env) (Pay : Payloa
   record : ∀ g a, PayReach t E₀ Pay g a → ∃ c, recordOf E₀ a = some c
   blockMembers : ∀ g B c ms, PayReach t E₀ Pay g B → recordOf E₀ B = some c → c.info = .muts ms →
     ∀ i m, ms[i]? = some m →
-      recordOf E₀ (memberAddr B i m) = some (memberProjection B i m) ∧
+      recordOf E₀ (IxVM.V05.memberAddr B i m) = some (memberProjection B i m) ∧
       ∀ ind j, m = .indc ind → j < ind.ctors.size →
-        recordOf E₀ (ctorAddr B i j) = some (constructorProjection B i j)
+        recordOf E₀ (IxVM.V05.ctorAddr B i j) = some (constructorProjection B i j)
   projMember : ∀ g a c, PayReach t E₀ Pay g a → recordOf E₀ a = some c → IsProj c →
     ∃ cb, recordOf E₀ (Ix.Cert.ownerOf a c) = some cb ∧ ConstAddrOf (Ix.Cert.ownerOf a c) cb a
   logic : ∀ g a c, PayReach t E₀ Pay g a → recordOf E₀ a = some c → InLogic c
@@ -1124,11 +1124,11 @@ theorem groupStore_usedClosed (hC : CollisionFreeRun calls E₀) (hb : BasisRows
       rotate_right
       · rcases payAdds_cases hP hpay with ⟨hrB, -⟩ | ⟨-, -, -, -, -, p, hp, hproj, -⟩
         · obtain ⟨h1, h2⟩ := hP.blockMembers g B c ms hrB hE hms i m hm
-          have hca1 : GroupAdds t E₀ Pay g (memberAddr B i m) :=
+          have hca1 : GroupAdds t E₀ Pay g (IxVM.V05.memberAddr B i m) :=
             Or.inr (Or.inr ⟨B, c, hrB, hE, ⟨ms, hms⟩, Or.inr ⟨ms, i, m, hms, hm, Or.inl rfl⟩⟩)
           refine ⟨(groupStore_recordOf hb h6).mpr ⟨storedBelow_of_adds hg hca1, h1⟩,
             fun ind hind j hj => ?_⟩
-          have hca2 : GroupAdds t E₀ Pay g (ctorAddr B i j) :=
+          have hca2 : GroupAdds t E₀ Pay g (IxVM.V05.ctorAddr B i j) :=
             Or.inr (Or.inr ⟨B, c, hrB, hE, ⟨ms, hms⟩,
               Or.inr ⟨ms, i, m, hms, hm, Or.inr ⟨ind, j, hind, hj, rfl⟩⟩⟩)
           exact (groupStore_recordOf hb h6).mpr ⟨storedBelow_of_adds hg hca2, h2 ind j hind hj⟩
@@ -1144,12 +1144,12 @@ theorem groupStore_usedClosed (hC : CollisionFreeRun calls E₀) (hb : BasisRows
           exact hms
         obtain ⟨h1, h2⟩ := topRec_block_members hC.runStore hC.hashedStored r hms' hm
         rw [hrB'] at h1 h2
-        have hca1 : GroupAdds t E₀ Pay g (memberAddr B i m) :=
+        have hca1 : GroupAdds t E₀ Pay g (IxVM.V05.memberAddr B i m) :=
           Or.inl (Or.inr (Or.inl ⟨B, c, hrB, hE, ⟨ms, hms⟩,
             Or.inr ⟨ms, i, m, hms, hm, Or.inl rfl⟩⟩))
         refine ⟨(groupStore_recordOf hb h6).mpr ⟨storedBelow_of_adds hg hca1, h1⟩,
           fun ind hind j hj => ?_⟩
-        have hca2 : GroupAdds t E₀ Pay g (ctorAddr B i j) :=
+        have hca2 : GroupAdds t E₀ Pay g (IxVM.V05.ctorAddr B i j) :=
           Or.inl (Or.inr (Or.inl ⟨B, c, hrB, hE, ⟨ms, hms⟩,
             Or.inr ⟨ms, i, m, hms, hm, Or.inr ⟨ind, j, hind, hj, rfl⟩⟩⟩))
         exact (groupStore_recordOf hb h6).mpr ⟨storedBelow_of_adds hg hca2, h2 ind j hind hj⟩

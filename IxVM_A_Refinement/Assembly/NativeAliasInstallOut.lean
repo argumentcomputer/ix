@@ -90,10 +90,10 @@ theorem aliasInstallOut_of_member {calls : List (Call F)} {t : Ix.Kernel.RoleTab
     (hrec : BlockUnitRecord E₀ B cb ind)
     (hchk : Claim.MemberCheckedLimAt calls bAddr t B #[.indc ind] 0 lim)
     (hnat : NativeRouteAt calls B) (halias : FormerAtAlias t E₀ B cb ind)
-    (hliterals : Core.keyOf t (memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.stringOfListName ∧
-      Core.keyOf t (memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.listNilName ∧
-      Core.keyOf t (memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.listConsName ∧
-      Core.keyOf t (memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.charOfNatName)
+    (hliterals : Core.keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.stringOfListName ∧
+      Core.keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.listNilName ∧
+      Core.keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.listConsName ∧
+      Core.keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.charOfNatName)
     (hndE : (env.consts.map (·.name)).Nodup)
     (hinv : Decl.PrefixInv.{u} E t lim env) (hstored : Decl.UsedRefsStored t env cb)
     (hkeys : HashKeyed t env)
@@ -144,12 +144,12 @@ theorem aliasInstallOut_of_member {calls : List (Call F)} {t : Ix.Kernel.RoleTab
   have hlenA' : ctorsA.length = ind.ctors.size := hlenA.trans hlenP
   have hfreshT : env.find? (Core.keyOf t (Core.iprjAddr B 0)) = none :=
     hfresh _ (Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inl rfl⟩)
-  have hfreshC : ∀ j < ind.ctors.size, env.find? (keyOf t (ctorAddr B 0 j)) = none :=
+  have hfreshC : ∀ j < ind.ctors.size, env.find? (keyOf t (IxVM.V05.ctorAddr B 0 j)) = none :=
     fun j hj => hfresh _ (Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inr ⟨ind, j, rfl, hj, rfl⟩⟩)
   have hTC : ∀ j < ind.ctors.size,
-      keyOf t (ctorAddr B 0 j) ≠ Core.keyOf t (Core.iprjAddr B 0) := by
+      keyOf t (IxVM.V05.ctorAddr B 0 j) ≠ Core.keyOf t (Core.iprjAddr B 0) := by
     intro j hj e
-    have ha : ctorAddr B 0 j = memberAddr B 0 (.indc ind) := Core.keyOf_inj htwf e
+    have ha : IxVM.V05.ctorAddr B 0 j = IxVM.V05.memberAddr B 0 (.indc ind) := Core.keyOf_inj htwf e
     have h1 := hrec.ctors j hj
     rw [ha, hrec.former] at h1
     have hinfo := congrArg Ixon.Constant.info (Option.some.inj h1)
@@ -207,7 +207,7 @@ theorem aliasInstallOut_of_member {calls : List (Call F)} {t : Ix.Kernel.RoleTab
     subst hA'
     exact ⟨j, c, cty', hj, hc, hA, rfl⟩
   have hrevName : ∀ ci ∈ (ctorsA.map (fun c => ConstantInfo.ctorInfo c.1 p.nP c.2)).reverse,
-      ∃ j < ind.ctors.size, ci.name = keyOf t (ctorAddr B 0 j) := by
+      ∃ j < ind.ctors.size, ci.name = keyOf t (IxVM.V05.ctorAddr B 0 j) := by
     intro ci hci
     obtain ⟨j, c, cty', hj, hc, -, rfl⟩ := hrevMem ci hci
     obtain ⟨ct, cty'', -, -, -, -, hcn, -⟩ := hper j c hc
@@ -418,11 +418,11 @@ theorem aliasInstallOut_of_member {calls : List (Call F)} {t : Ix.Kernel.RoleTab
     intro ci hci
     rcases List.mem_append.mp hci with hci | hci
     · obtain ⟨j, hj, hn⟩ := hrevName ci hci
-      exact ⟨ctorAddr B 0 j,
+      exact ⟨IxVM.V05.ctorAddr B 0 j,
         Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inr ⟨ind, j, rfl, hj, rfl⟩⟩, hn,
         address_size_of_record hS (hrec.ctors j hj)⟩
     · rw [List.mem_singleton.mp hci]
-      exact ⟨memberAddr B 0 (.indc ind),
+      exact ⟨IxVM.V05.memberAddr B 0 (.indc ind),
         Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inl rfl⟩, rfl,
         address_size_of_record hS hrec.former⟩
   · -- the new constants as a store that holds the block's records reads them
@@ -477,10 +477,10 @@ theorem aliasUnitStep_of_member {calls : List (Call F)} {t : Ix.Kernel.RoleTable
     (hrec : BlockUnitRecord E₀ B cb ind)
     (hchk : Claim.MemberCheckedLimAt calls bAddr t B #[.indc ind] 0 lim)
     (hnat : NativeRouteAt calls B) (halias : FormerAtAlias t E₀ B cb ind)
-    (hliterals : Core.keyOf t (memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.stringOfListName ∧
-      Core.keyOf t (memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.listNilName ∧
-      Core.keyOf t (memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.listConsName ∧
-      Core.keyOf t (memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.charOfNatName)
+    (hliterals : Core.keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.stringOfListName ∧
+      Core.keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.listNilName ∧
+      Core.keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.listConsName ∧
+      Core.keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)) ≠ Ix.Kernel.charOfNatName)
     (hfree : ∀ x, ConstAddrOf B cb x → Decl.KeyFree (keyOf t x))
     (hinert : InertClause t cb)
     (hcover : ∀ env, HandedRefs t envT E₀ B cb env → CoverAt t env cb)
@@ -513,7 +513,7 @@ theorem unitStep_nativeBlockAlias {calls : List (Call F)} {t : Ix.Kernel.RoleTab
     rw [ht]
     rfl
   intro env hext hnd hinv hX href hfresh
-  have hliterals := alias_literal_keys_distinct (address := memberAddr B 0 (.indc ind)) htwf
+  have hliterals := alias_literal_keys_distinct (address := IxVM.V05.memberAddr B 0 (.indc ind)) htwf
     hctx.shape hext hnd (hfresh _ (Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inl rfl⟩))
   exact AliasUnitStep.unitStep (HoldsBlock.of_stepStore hst hrec)
     (aliasUnitStep_of_member ht hS hst hrec hchk hnat halias hliterals hfree hinert hcover hcov)

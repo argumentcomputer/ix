@@ -261,7 +261,7 @@ theorem ctorOuts_of_member_named_checked {calls : List (Call F)} {t : Ix.Kernel.
       (∀ j c, p₀.ctors[j]? = some c → ∃ (ct : Ixon.Constructor) (cty' : Ix.Kernel.Expr .anon),
         ind.ctors[j]? = some ct ∧ ct.cidx.toNat = j ∧ ct.params.toNat = ind.params.toNat ∧
         ct.lvls.toNat = ind.lvls.toNat ∧
-        c.1.name = keyOf t (ctorAddr B 0 j) ∧ c.1.levelParams = List.range ct.lvls.toNat ∧
+        c.1.name = keyOf t (IxVM.V05.ctorAddr B 0 j) ∧ c.1.levelParams = List.range ct.lvls.toNat ∧
         c.2 = ct.fields.toNat ∧
         (exprReader t (fun x => E.blobs.get? x) cb id
           (blockSelf t B #[.indc ind])).read ct.typ = .ok c.1.type ∧
@@ -324,7 +324,7 @@ theorem ctorOuts_of_member_named_checked {calls : List (Call F)} {t : Ix.Kernel.
   have hctor : ∀ j c, p₀.ctors[j]? = some c → ∃ ct : Ixon.Constructor,
       ind.ctors[j]? = some ct ∧ ct.cidx.toNat = j ∧ ct.lvls.toNat = ind.lvls.toNat ∧
       ct.params.toNat = ind.params.toNat ∧
-      c.1 = ⟨keyOf t (ctorAddr B 0 j), List.range ct.lvls.toNat, c.1.type⟩ ∧
+      c.1 = ⟨keyOf t (IxVM.V05.ctorAddr B 0 j), List.range ct.lvls.toNat, c.1.type⟩ ∧
       c.2 = ct.fields.toNat ∧
       (exprReader t (fun x => E₀.blobs.get? x) cb id
         (blockSelf t B #[.indc ind])).read ct.typ = .ok c.1.type := by
@@ -546,9 +546,9 @@ theorem ctorOuts_of_member_named_checked {calls : List (Call F)} {t : Ix.Kernel.
       exact hfreshT)
   -- the constructors' keys
   have hT_ctor : ∀ j, j < ind.ctors.size →
-      Core.keyOf t (Core.iprjAddr B 0) ≠ keyOf t (ctorAddr B 0 j) := by
+      Core.keyOf t (Core.iprjAddr B 0) ≠ keyOf t (IxVM.V05.ctorAddr B 0 j) := by
     intro j hj e
-    have ha' : ctorAddr B 0 j = memberAddr B 0 (.indc ind) := (Core.keyOf_inj htwf e).symm
+    have ha' : IxVM.V05.ctorAddr B 0 j = IxVM.V05.memberAddr B 0 (.indc ind) := (Core.keyOf_inj htwf e).symm
     have h1 := hrec.ctors j hj
     rw [ha', hrec.former] at h1
     have hinfo' := congrArg Ixon.Constant.info (Option.some.inj h1)
@@ -754,7 +754,7 @@ theorem ctorOuts_of_member_named_checked {calls : List (Call F)} {t : Ix.Kernel.
       ∃ (ct : Ixon.Constructor) (cty' : Ix.Kernel.Expr .anon),
         ind.ctors[j]? = some ct ∧ ct.cidx.toNat = j ∧ ct.params.toNat = ind.params.toNat ∧
         ct.lvls.toNat = ind.lvls.toNat ∧
-        c.1.name = keyOf t (ctorAddr B 0 j) ∧ c.1.levelParams = List.range ct.lvls.toNat ∧
+        c.1.name = keyOf t (IxVM.V05.ctorAddr B 0 j) ∧ c.1.levelParams = List.range ct.lvls.toNat ∧
         c.2 = ct.fields.toNat ∧
         (exprReader t (fun x => E.blobs.get? x) cb id
           (blockSelf t B #[.indc ind])).read ct.typ = .ok c.1.type ∧
@@ -872,7 +872,7 @@ theorem ctorOuts_of_member_named {calls : List (Call F)} {t : Ix.Kernel.RoleTabl
       (∀ j c, p₀.ctors[j]? = some c → ∃ (ct : Ixon.Constructor) (cty' : Ix.Kernel.Expr .anon),
         ind.ctors[j]? = some ct ∧ ct.cidx.toNat = j ∧ ct.params.toNat = ind.params.toNat ∧
         ct.lvls.toNat = ind.lvls.toNat ∧
-        c.1.name = keyOf t (ctorAddr B 0 j) ∧ c.1.levelParams = List.range ct.lvls.toNat ∧
+        c.1.name = keyOf t (IxVM.V05.ctorAddr B 0 j) ∧ c.1.levelParams = List.range ct.lvls.toNat ∧
         c.2 = ct.fields.toNat ∧
         (exprReader t (fun x => E.blobs.get? x) cb id
           (blockSelf t B #[.indc ind])).read ct.typ = .ok c.1.type ∧

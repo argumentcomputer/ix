@@ -54,9 +54,9 @@ private theorem membersRep_of_repMutConstList_top {h : Heap F}
 
 private theorem refs_size_lt_bound_top {rawBytes : ByteArray} {c : Ixon.Constant}
     (hsz : rawBytes.size < 4294967296)
-    (hdeExact : Ixon.deConstantExact rawBytes = .ok c) :
+    (hdeExact : IxVM.V05.Ixon.deConstantExact rawBytes = .ok c) :
     c.refs.size < 8589934592 := by
-  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound rawBytes c hdeExact
+  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound rawBytes c hdeExact
   have hrefs : c.refs.size ≤ c.resourceSize := by
     dsimp [Ixon.Constant.resourceSize]
     omega

@@ -92,7 +92,7 @@ theorem recordAt_E_of_basisStore {R E : Ixon.Env} (hRF : RecordsFor R E)
     rw [StoreInhabit.committedRows_eq]
     exact List.mem_map.mpr ⟨(a, c), hsub, rfl⟩
   obtain ⟨lc, hget, hraw⟩ := hRF.2.2.2 (a, Ixon.serConstant c) hcm
-  have hdec : Ixon.deConstantExact lc.rawBytes = .ok c := by
+  have hdec : IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c := by
     rw [hraw]
     exact (ClosedFacts.committedPrelude_rows (a, c) hsub).2
   have hrecE : recordOf E a = some c := by
@@ -160,7 +160,7 @@ private theorem muts_size_lt_u64 {calls : List (Call F)} {E₀ : Ixon.Env}
     have hlen : lc.rawBytes.data.toList.length < 2 ^ 39 :=
       RomBound.bounded_length_lt hbd hcl (by rw [hargs]; exact List.mem_cons_self ..) hrep
     have hres : c'.resourceSize ≤ 2 * lc.rawBytes.size :=
-      Ixon.Verify.ConstantBounds.deConstantExact_resource_bound lc.rawBytes c' hde
+      IxVM.V05.Ixon.deConstantExact_resource_bound lc.rawBytes c' hde
     have hsz : lc.rawBytes.size = lc.rawBytes.data.toList.length := by
       rw [Array.length_toList]; rfl
     have hms_le : ms.size ≤ c'.resourceSize := Claim.muts_size_le hms
@@ -196,9 +196,9 @@ private theorem unitLevelsAndParamsOk_of_held_R {calls : List (Call F)} {t : Ix.
       rw [UInt64.toNat_ofNat']; exact Nat.mod_eq_of_lt (Nat.lt_trans hi_lt hsz64)
     have hmemR := (hclR.2 a c ms hcR hms i (.defn d) hi).1
     have hmemE := hR_E _ _ hmemR
-    have hmemHeld : Held R (memberAddr a i (.defn d)) :=
+    have hmemHeld : Held R (IxVM.V05.memberAddr a i (.defn d)) :=
       Option.isSome_iff_exists.mpr ⟨_, hmemR⟩
-    obtain ⟨hnl, hdef⟩ := hlv_E.dPrjVal (memberAddr a i (.defn d))
+    obtain ⟨hnl, hdef⟩ := hlv_E.dPrjVal (IxVM.V05.memberAddr a i (.defn d))
       (memberProjection a i (.defn d)) ⟨i.toUInt64, a⟩ c ms d hmemHeld hmemE rfl hcE hms
       (by rwa [hi64]) hdk
     exact ⟨hnl, fun E_rd hr => hdef E_rd (ReaderReads.exprReader_mono hE₀_blob hr)⟩
@@ -210,9 +210,9 @@ private theorem unitLevelsAndParamsOk_of_held_R {calls : List (Call F)} {t : Ix.
       rw [UInt64.toNat_ofNat']; exact Nat.mod_eq_of_lt (Nat.lt_trans hi_lt hsz64)
     have hmemR := (hclR.2 a c ms hcR hms i (.indc ind) hi).1
     have hmemE := hR_E _ _ hmemR
-    have hmemHeld : Held R (memberAddr a i (.indc ind)) :=
+    have hmemHeld : Held R (IxVM.V05.memberAddr a i (.indc ind)) :=
       Option.isSome_iff_exists.mpr ⟨_, hmemR⟩
-    obtain ⟨hnl_i, hdef_i⟩ := hlv_E.indTy (memberAddr a i (.indc ind))
+    obtain ⟨hnl_i, hdef_i⟩ := hlv_E.indTy (IxVM.V05.memberAddr a i (.indc ind))
       (memberProjection a i (.indc ind)) ⟨i.toUInt64, a⟩ c ms ind hmemHeld hmemE rfl hcE hms
       (by rwa [hi64])
     refine ⟨⟨hnl_i, fun E_rd hr => hdef_i E_rd (ReaderReads.exprReader_mono hE₀_blob hr)⟩, ?_, ?_⟩
@@ -238,9 +238,9 @@ private theorem unitLevelsAndParamsOk_of_held_R {calls : List (Call F)} {t : Ix.
       rw [UInt64.toNat_ofNat']; exact Nat.mod_eq_of_lt (Nat.lt_trans hi_lt hsz64)
     have hmemR := (hclR.2 a c ms hcR hms i (.defn d) hi).1
     have hmemE := hR_E _ _ hmemR
-    have hmemHeld : Held R (memberAddr a i (.defn d)) :=
+    have hmemHeld : Held R (IxVM.V05.memberAddr a i (.defn d)) :=
       Option.isSome_iff_exists.mpr ⟨_, hmemR⟩
-    exact hlv_E.dPrjValLoaded (memberAddr a i (.defn d))
+    exact hlv_E.dPrjValLoaded (IxVM.V05.memberAddr a i (.defn d))
       (memberProjection a i (.defn d)) ⟨i.toUInt64, a⟩ c ms d w hmemHeld hmemE rfl hcE hms
       (by rwa [hi64]) hdk (by
         rw [hi64]
@@ -299,7 +299,7 @@ def PlainTypingUseSet (R E₀ : Ixon.Env) (Top : _root_.Address → Prop)
   (Top a ∧ Claim.SourceSafe E₀ a) ∨
   (∃ D cD ms, Top D ∧ Claim.SourceSafe E₀ D ∧ recordOf E₀ D = some cD ∧ cD.info = .muts ms ∧
     ∃ i m, ms[i]? = some m ∧
-      (a = memberAddr D i m ∨ ∃ ind j, m = .indc ind ∧ j < ind.ctors.size ∧ a = ctorAddr D i j))
+      (a = IxVM.V05.memberAddr D i m ∨ ∃ ind j, m = .indc ind ∧ j < ind.ctors.size ∧ a = IxVM.V05.ctorAddr D i j))
 
 /-- The plain typing-side `UsedClosed` store `Binding.recordsAt E (PlainTypingUseSet R E₀ Top)`. -/
 noncomputable def plainTypingUseStore (R E₀ E : Ixon.Env) (Top : _root_.Address → Prop) :
@@ -643,7 +643,7 @@ theorem typing_skeleton_overLP
   · exact Or.inl hnc
   · refine Or.inr ?_
     have ht : t.check = .ok () :=
-      ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ t).mp hadm).wellFormed
+      ((IxVM.V05.admitBinding_ok_iff _ t).mp hadm).wellFormed
     have htwf : t.wf = true := by unfold Ix.Kernel.RoleTable.wf; rw [ht]; rfl
     have hextra : ∀ x ∈ committedFootprint, x ∈ bytes :: tb :: committedFootprint :=
       fun x hx => List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hx)

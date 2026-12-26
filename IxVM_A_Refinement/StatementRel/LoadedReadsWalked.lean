@@ -43,8 +43,8 @@ below `2^32` bytes, that decodes exactly is stored under its address. The claim 
 store is one (`hashedRecordsStored_of_walkedClaim`). -/
 def HashedRecordsStored (calls : List (Call F)) (E : Ixon.Env) : Prop :=
   ∀ (bytes : ByteArray) (c : Ixon.Constant), Hashed calls bytes → bytes.size < 4294967296 →
-    Ixon.deConstant bytes = .ok c → Ixon.deConstantExact bytes = .ok c →
-    ∃ lc, E.consts.get? (Address.blake3Pure bytes) = some lc ∧ lc.rawBytes = bytes ∧
+    IxVM.V05.Ixon.deConstant bytes = .ok c → IxVM.V05.Ixon.deConstantExact bytes = .ok c →
+    ∃ lc, E.consts.get? (IxVM.V05.blake3 bytes) = some lc ∧ lc.rawBytes = bytes ∧
       lc.get? = some c
 
 theorem hashedRecordsStored_of_walkedClaim {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
@@ -69,7 +69,7 @@ theorem recordAt_of_get_ci (hcov : HashedRecordsStored calls E) {a : _root_.Addr
   obtain ⟨lc, hget, -, hc⟩ := hcov ⟨bytes.toArray⟩ c
     (Core.hashed_mono (fun cl hm => hsub cl (vsub cl hm)) hh)
     (by simpa only [ByteArray.size, List.size_toArray] using hsz) hde hex
-  have haddr' : Address.blake3Pure ⟨bytes.toArray⟩ = Core.ixAddr a' := haddr
+  have haddr' : IxVM.V05.blake3 ⟨bytes.toArray⟩ = Core.ixAddr a' := haddr
   refine ⟨c, ?_⟩
   unfold Ix.Cert.recordAt
   rw [← haddr', hget]
@@ -81,8 +81,8 @@ theorem mutsMember_record (hbound : Bounded calls) (hS : RunStore calls E)
     (hcov : HashedRecordsStored calls E) {bAddr B : _root_.Address}
     {ms : Array Ixon.MutConst} {k : Nat} {mc : Ixon.MutConst}
     (hm : Claim.MutsMemberCheckedAtFull calls bAddr t B ms k) (hk : ms[k]? = some mc) :
-    k < UInt64.size ∧ Claim.CheckedAtFull calls bAddr t (memberAddr B k mc) ∧
-      Ix.Cert.recordAt E (memberAddr B k mc) = some (memberProjection B k mc) := by
+    k < UInt64.size ∧ Claim.CheckedAtFull calls bAddr t (IxVM.V05.memberAddr B k mc) ∧
+      Ix.Cert.recordAt E (IxVM.V05.memberAddr B k mc) = some (memberProjection B k mc) := by
   obtain ⟨lim, h_pa, h_pre, m_chk, h'_chk, rc, x_members, x_block, ap, ptr, v, r_chk,
     cs_pa, cs_load, cs_chk, hmem, hblk, ev_pa, hcl_pa, hsub_pa,
     hrc_pre, hrc_m, ev_ld, hcl_ld, hsub_ld, hld, ev_chk, hcl_chk, hsub_chk⟩ := hm
@@ -100,19 +100,19 @@ theorem mutsMember_record (hbound : Bounded calls) (hS : RunStore calls E)
   have hget_list : ms.toList[k]? = some mc := by simpa using hk
   rw [hget_list] at hget'
   cases hget'
-  have haddr : Core.BaseSeams.addr h_pre ap (memberAddr (Core.ixAddr b') k mc) :=
+  have haddr : Core.BaseSeams.addr h_pre ap (IxVM.V05.memberAddr (Core.ixAddr b') k mc) :=
     ⟨a', ha', hproj.trans (memberAddr_eq_projAddr _ k mc).symm⟩
-  have hchk : Claim.CheckedAtFull calls bAddr t (memberAddr (Core.ixAddr b') k mc) :=
+  have hchk : Claim.CheckedAtFull calls bAddr t (IxVM.V05.memberAddr (Core.ixAddr b') k mc) :=
     ⟨lim, h_pre, m_chk, h'_chk, rc, ap, ptr, v, r_chk, cs_load, cs_chk,
       hrc_pre, hrc_m, haddr, Core.BaseSeams.addr_mono ev_ld.heap_extends haddr,
       ev_ld, hcl_ld, hsub_ld, hld, ev_chk, hcl_chk, hsub_chk⟩
   obtain ⟨c, hrec⟩ := recordAt_of_get_ci hcov haddr ev_ld hsub_ld
-  have hwf : (memberProjection (Core.ixAddr b') k mc).wireWF := by
+  have hwf : IxVM.V05.Ixon.Constant.wireWF (memberProjection (Core.ixAddr b') k mc) := by
     cases mc with
     | defn d => exact Ingress.projConstant_wireWF_dPrj k.toUInt64 b'
     | indc ind => exact Ingress.projConstant_wireWF_iPrj k.toUInt64 b'
     | recr rc => exact Ingress.projConstant_wireWF_rPrj k.toUInt64 b'
-  have hdx := Ixon.Verify.deConstantExact_serConstant _ hwf
+  have hdx := IxVM.V05.Ixon.deConstantExact_serConstant _ hwf
   have hhashed' : Hashed calls (Ixon.serConstant (memberProjection (Core.ixAddr b') k mc)) := by
     have hrun := Core.hashed_mono hsub_pa hhashed
     cases mc <;> exact hrun
@@ -133,8 +133,8 @@ theorem mutsMember_ind_reads (ht : t.check = .ok ()) (hbound : Bounded calls)
     (hm : Claim.MutsMemberCheckedAtFull calls bAddr t B ms k) :
     ∃ ty₀ : Ix.Kernel.Expr .anon,
       (exprReader t (fun x => E.blobs.get? x) cb id (blockSelf t B ms)).read ind.typ = .ok ty₀ ∧
-      ∀ caps, Reads t E (memberAddr B k (.indc ind))
-        (.indInfo ⟨keyOf t (memberAddr B k (.indc ind)), List.range ind.lvls.toNat, ty₀⟩
+      ∀ caps, Reads t E (IxVM.V05.memberAddr B k (.indc ind))
+        (.indInfo ⟨keyOf t (IxVM.V05.memberAddr B k (.indc ind)), List.range ind.lvls.toNat, ty₀⟩
           caps) := by
   obtain ⟨hk64, hchk, hrec⟩ := mutsMember_record hbound hS hcov hm hk
   obtain ⟨lim, h_pre, m_chk, h'_chk, rc, ap, ptr, v, r_chk, cs_load, cs_chk,
@@ -160,17 +160,17 @@ theorem mutsMember_defn (ht : t.check = .ok ()) (hbound : Bounded calls)
     {order_role : List _root_.Address} {cb : Ixon.Constant} {ms : Array Ixon.MutConst}
     {k : Nat} {d : Ixon.Definition} (hrecB : Ix.Cert.recordAt E B = some cb)
     (hmuts : cb.info = .muts ms) (hk : ms[k]? = some (.defn d)) (hlogic : InLogic cb)
-    (hnot_role : memberAddr B k (.defn d) ∉ order_role)
+    (hnot_role : IxVM.V05.memberAddr B k (.defn d) ∉ order_role)
     (hm : Claim.MutsMemberCheckedAtFull calls bAddr t B ms k) :
     ∃ ty₀ val₀ : Ix.Kernel.Expr .anon, ∀ hn : Ix.Kernel.ReducibilityHint,
       ∃ decl : Ix.Kernel.Declaration .anon,
         Assembly.CheckedConstOrigin calls t bAddr E order_role decl ∧
         IxVM.Consistency.installs decl =
           [defnConst d.kind
-            ⟨keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn] ∧
-        Reads t E (memberAddr B k (.defn d))
+            ⟨keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn] ∧
+        Reads t E (IxVM.V05.memberAddr B k (.defn d))
           (defnConst d.kind
-            ⟨keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn) := by
+            ⟨keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ hn) := by
   obtain ⟨hk64, hchk, hrec⟩ := mutsMember_record hbound hS hcov hm hk
   have hsafe : Ix.Kernel.Reader.safetyDecline d = none := by
     have hl := hlogic
@@ -207,7 +207,7 @@ theorem mutsMember_defn (ht : t.check = .ok ()) (hbound : Bounded calls)
       (hS.recordOf_of_recordAt hrecB) hmuts hk hlogic (hS.recordOf_of_recordAt hrec) hblob raw
   obtain ⟨-, -, -, -, hdecl⟩ :=
     checkedDefn_core (E := E) (order_role := order_role)
-      (decl_addr := memberAddr B k (.defn d')) ht hbound hnot_role hsafe hrc_m hblob raw' hty hval
+      (decl_addr := IxVM.V05.memberAddr B k (.defn d')) ht hbound hnot_role hsafe hrc_m hblob raw' hty hval
       ev_chk hsub_chk
   refine ⟨ty₀, val₀, fun hn => ?_⟩
   obtain ⟨decl, hcco, hinst⟩ := hdecl hn
@@ -227,20 +227,20 @@ theorem get_ci_iprj_reads (ht : t.check = .ok ()) (hS : RunStore calls E)
     (hrecB : Ix.Cert.recordAt E (Core.ixAddr b) = some cb) (hlogic : InLogic cb)
     (hproj : ∀ (ms : Array Ixon.MutConst) (ind : Ixon.Inductive), cb.info = .muts ms →
       ms[ZMod.val i]? = some (.indc ind) →
-      recordOf E (memberAddr (Core.ixAddr b) (ZMod.val i) (.indc ind)) =
+      recordOf E (IxVM.V05.memberAddr (Core.ixAddr b) (ZMod.val i) (.indc ind)) =
         some (memberProjection (Core.ixAddr b) (ZMod.val i) (.indc ind))) :
     ∃ (ms : Array Ixon.MutConst) (ind : Ixon.Inductive) (ty₀ : Ix.Kernel.Expr .anon)
       (v : SourceValue F),
       cb.info = .muts ms ∧ ms[ZMod.val i]? = some (.indc ind) ∧ loadValue h' ptr = .ok v ∧
       (exprReader t (fun x => E.blobs.get? x) cb id (blockSelf t (Core.ixAddr b) ms)).read
         ind.typ = .ok ty₀ ∧
-      (∀ caps, Reads t E (memberAddr (Core.ixAddr b) (ZMod.val i) (.indc ind))
-        (.indInfo ⟨keyOf t (memberAddr (Core.ixAddr b) (ZMod.val i) (.indc ind)),
+      (∀ caps, Reads t E (IxVM.V05.memberAddr (Core.ixAddr b) (ZMod.val i) (.indc ind))
+        (.indInfo ⟨keyOf t (IxVM.V05.memberAddr (Core.ixAddr b) (ZMod.val i) (.indc ind)),
           List.range ind.lvls.toNat, ty₀⟩ caps)) ∧
       (ty₀.looseBVarsBounded 0 = true →
         ty₀.allLevelParamsDefined (List.range ind.lvls.toNat) = true →
         ∀ caps, ∃ ci,
-          StoredAs ci (.indInfo ⟨keyOf t (memberAddr (Core.ixAddr b) (ZMod.val i) (.indc ind)),
+          StoredAs ci (.indInfo ⟨keyOf t (IxVM.V05.memberAddr (Core.ixAddr b) (ZMod.val i) (.indc ind)),
             List.range ind.lvls.toNat, ty₀⟩ caps) ∧
           Decl.CIRepExact (Core.keyOf t) h' v ci) := by
   obtain ⟨-, hidx, blkBytes, cb', ms, ind, blobs, v, hhB, haB, hexB, -, hcb, hms, hhp, hld,
@@ -250,7 +250,7 @@ theorem get_ci_iprj_reads (ht : t.check = .ok ()) (hS : RunStore calls E)
   have hblob : ∀ x bs, (x, bs) ∈ blobs → E.blobs.get? x = some bs := by
     intro x bs hmem
     obtain ⟨hh, hx⟩ := hhp (x, bs) hmem
-    have hx' : Address.blake3Pure bs = x := hx
+    have hx' : IxVM.V05.blake3 bs = x := hx
     have hrun := hS.blobs bs (Core.hashed_mono hsub hh)
     rw [hx'] at hrun
     exact hrun
@@ -280,7 +280,7 @@ theorem get_ci_cprj_reads (ht : t.check = .ok ()) (hS : RunStore calls E)
     (hcidx : ∀ (ms : Array Ixon.MutConst) (ind : Ixon.Inductive) (ct : Ixon.Constructor),
       cb.info = .muts ms → ms[ZMod.val i]? = some (.indc ind) →
       ind.ctors[ZMod.val j]? = some ct → ct.cidx.toNat = ZMod.val j)
-    (hproj : recordOf E (ctorAddr (Core.ixAddr b) (ZMod.val i) (ZMod.val j)) =
+    (hproj : recordOf E (IxVM.V05.ctorAddr (Core.ixAddr b) (ZMod.val i) (ZMod.val j)) =
       some (constructorProjection (Core.ixAddr b) (ZMod.val i) (ZMod.val j))) :
     ∃ (ms : Array Ixon.MutConst) (ind : Ixon.Inductive) (ct : Ixon.Constructor)
       (ty₀ : Ix.Kernel.Expr .anon) (v : SourceValue F),
@@ -288,13 +288,13 @@ theorem get_ci_cprj_reads (ht : t.check = .ok ()) (hS : RunStore calls E)
       ind.ctors[ZMod.val j]? = some ct ∧ loadValue h' ptr = .ok v ∧
       (exprReader t (fun x => E.blobs.get? x) cb id (blockSelf t (Core.ixAddr b) ms)).read
         ct.typ = .ok ty₀ ∧
-      Reads t E (ctorAddr (Core.ixAddr b) (ZMod.val i) (ZMod.val j))
-        (.ctorInfo ⟨keyOf t (ctorAddr (Core.ixAddr b) (ZMod.val i) (ZMod.val j)),
+      Reads t E (IxVM.V05.ctorAddr (Core.ixAddr b) (ZMod.val i) (ZMod.val j))
+        (.ctorInfo ⟨keyOf t (IxVM.V05.ctorAddr (Core.ixAddr b) (ZMod.val i) (ZMod.val j)),
           List.range ct.lvls.toNat, ty₀⟩ ct.params.toNat ct.fields.toNat) ∧
       (ty₀.looseBVarsBounded 0 = true →
         ty₀.allLevelParamsDefined (List.range ct.lvls.toNat) = true →
         ∃ ci,
-          StoredAs ci (.ctorInfo ⟨keyOf t (ctorAddr (Core.ixAddr b) (ZMod.val i) (ZMod.val j)),
+          StoredAs ci (.ctorInfo ⟨keyOf t (IxVM.V05.ctorAddr (Core.ixAddr b) (ZMod.val i) (ZMod.val j)),
             List.range ct.lvls.toNat, ty₀⟩ ct.params.toNat ct.fields.toNat) ∧
           Decl.CIRepExact (Core.keyOf t) h' v ci) := by
   obtain ⟨-, hidx, hcidx56, blkBytes, cb', ms, ind, ct, blobs, v, hhB, haB, hexB, -, hcb, hms,
@@ -304,7 +304,7 @@ theorem get_ci_cprj_reads (ht : t.check = .ok ()) (hS : RunStore calls E)
   have hblob : ∀ x bs, (x, bs) ∈ blobs → E.blobs.get? x = some bs := by
     intro x bs hmem
     obtain ⟨hh, hx⟩ := hhp (x, bs) hmem
-    have hx' : Address.blake3Pure bs = x := hx
+    have hx' : IxVM.V05.blake3 bs = x := hx
     have hrun := hS.blobs bs (Core.hashed_mono hsub hh)
     rw [hx'] at hrun
     exact hrun
@@ -339,8 +339,8 @@ theorem walkedClaim_ind_reads (hbound : Bounded calls) {E₀ : Ixon.Env}
         Wk B → Ix.Cert.recordAt E₀ B = some cb → cb.info = .muts ms →
         ms[k]? = some (.indc ind) → InLogic cb →
         ∃ ty₀ : Ix.Kernel.Expr .anon, ∀ caps,
-          Reads t E₀ (memberAddr B k (.indc ind))
-            (.indInfo ⟨keyOf t (memberAddr B k (.indc ind)), List.range ind.lvls.toNat, ty₀⟩
+          Reads t E₀ (IxVM.V05.memberAddr B k (.indc ind))
+            (.indInfo ⟨keyOf t (IxVM.V05.memberAddr B k (.indc ind)), List.range ind.lvls.toNat, ty₀⟩
               caps) := by
   have ht := walkedClaim_tableCheck hw
   have hS := RunStore.of_walkedClaim hload hw

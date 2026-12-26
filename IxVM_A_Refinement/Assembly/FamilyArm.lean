@@ -44,9 +44,9 @@ structure FamBlockRecord (E₀ : Ixon.Env) (B : _root_.Address) (cb : Ixon.Const
   indcs : ∀ m ∈ ms.toList, ∃ ind, m = .indc ind
   logic : InLogic cb
   members : ∀ i m, ms[i]? = some m →
-    recordOf E₀ (memberAddr B i m) = some (memberProjection B i m)
+    recordOf E₀ (IxVM.V05.memberAddr B i m) = some (memberProjection B i m)
   ctors : ∀ i ind j, ms[i]? = some (.indc ind) → j < ind.ctors.size →
-    recordOf E₀ (ctorAddr B i j) = some (constructorProjection B i j)
+    recordOf E₀ (IxVM.V05.ctorAddr B i j) = some (constructorProjection B i j)
 
 /-- **A family record**: a block of recursors at `rb`, in Lean's logic, whose member projection
 records the run's store holds. -/
@@ -57,7 +57,7 @@ structure FamRecRecord (E₀ : Ixon.Env) (rb : _root_.Address) (crb : Ixon.Const
   recrs : ∀ m ∈ rs.toList, ∃ r, m = .recr r
   logic : InLogic crb
   members : ∀ i m, rs[i]? = some m →
-    recordOf E₀ (memberAddr rb i m) = some (memberProjection rb i m)
+    recordOf E₀ (IxVM.V05.memberAddr rb i m) = some (memberProjection rb i m)
 
 /-- **A constant address of the family record holds a projection record of it.** -/
 theorem FamRecRecord.constAddr {E₀ : Ixon.Env} {rb : _root_.Address} {crb : Ixon.Constant}
@@ -151,7 +151,7 @@ role context at `lim`, with its calls in the run. -/
 theorem modeledBlockCall_of_member (hbound : Bounded calls) (hS : LoadedReads.RunStore calls E₀)
     (hrecB : recordOf E₀ B = some cb) (hmuts : cb.info = .muts ms) (hlogic : InLogic cb)
     (hk : ms[k]? = some (.indc ind))
-    (hrecP : recordOf E₀ (memberAddr B k (.indc ind)) = some (memberProjection B k (.indc ind)))
+    (hrecP : recordOf E₀ (IxVM.V05.memberAddr B k (.indc ind)) = some (memberProjection B k (.indc ind)))
     (hchk : Claim.MemberCheckedLimAt calls bAddr t B ms k lim)
     (hmod : ModeledRouteAt calls B) :
     ∃ cs, ModeledBlockCallAtLim calls bAddr t B lim cs := by
@@ -163,7 +163,7 @@ theorem modeledBlockCall_of_member (hbound : Bounded calls) (hS : LoadedReads.Ru
   obtain ⟨-, bytes, E_ld, hhash, hblake, hload_ld, hL1⟩ :=
     Ingress.get_ci_loadedRecords_spec hbound_ld ha'_ref ev_ld
   rw [ha'_eq] at hblake
-  have hrecP' : Ix.Cert.recordAt E₀ (memberAddr B k (.indc ind)) =
+  have hrecP' : Ix.Cert.recordAt E₀ (IxVM.V05.memberAddr B k (.indc ind)) =
       some (memberProjection B k (.indc ind)) :=
     (hS.recordOf_eq_recordAt _).symm.trans hrecP
   have hrecB' : Ix.Cert.recordAt E₀ B = some cb :=

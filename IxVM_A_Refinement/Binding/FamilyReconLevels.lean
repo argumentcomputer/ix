@@ -51,7 +51,7 @@ private theorem record_eq_of_hashed_l {calls cs : List (Call F)} {E₀ : Ixon.En
     (hS : LoadedReads.RunStore calls E₀) (hsub : ∀ cl ∈ cs, cl ∈ calls)
     {a : _root_.Address} {c c' : Ixon.Constant} {bytes : ByteArray}
     (hrec : recordOf E₀ a = some c) (hh : Hashed cs bytes)
-    (ha : Address.blake3Pure bytes = a) (hde : Ixon.deConstantExact bytes = .ok c') :
+    (ha : IxVM.V05.blake3 bytes = a) (hde : IxVM.V05.Ixon.deConstantExact bytes = .ok c') :
     c' = c := by
   rw [hS.recordOf_eq_recordAt] at hrec
   exact hS.record_eq hrec (Core.hashed_mono hsub hh) ha hde
@@ -158,20 +158,20 @@ private theorem memberChecked_unpack {calls : List (Call F)} {bAddr : _root_.Add
   obtain ⟨iv, hiv⟩ : ∃ iv, ((k : F)).val = iv := ⟨_, rfl⟩
   rw [hiv] at hget' hba_eq hh_proj
   obtain ⟨raw, cp, hsz, hh_h, hba_h, hx_h, -, hhead⟩ := Claim.get_ci_head rba ev_ld
-  have hX : Address.blake3Pure (Ixon.serConstant
+  have hX : IxVM.V05.blake3 (Ixon.serConstant
       ⟨Core.Specs.Callees.memberProjInfo (ixAddr bb) iv mc', #[], #[], #[], #[]⟩) =
       ixAddr ba := hba_eq.symm
   have hraw : raw = Ixon.serConstant
       ⟨Core.Specs.Callees.memberProjInfo (ixAddr bb) iv mc', #[], #[], #[], #[]⟩ :=
     hS.hashed_inj (Core.hashed_mono hsub_ld hh_h) (Core.hashed_mono hsub_pa hh_proj)
       (hba_h.trans hX.symm)
-  have hwf : (⟨Core.Specs.Callees.memberProjInfo (ixAddr bb) iv mc', #[], #[], #[], #[]⟩ :
-      Ixon.Constant).wireWF := by
+  have hwf : IxVM.V05.Ixon.Constant.wireWF (⟨Core.Specs.Callees.memberProjInfo (ixAddr bb) iv mc', #[], #[], #[], #[]⟩ :
+      Ixon.Constant) := by
     cases mc' with
     | defn _ => exact Ingress.projConstant_wireWF_dPrj iv.toUInt64 bb
     | indc _ => exact Ingress.projConstant_wireWF_iPrj iv.toUInt64 bb
     | recr _ => exact Ingress.projConstant_wireWF_rPrj iv.toUInt64 bb
-  rw [hraw, Ixon.Verify.deConstantExact_serConstant _ hwf] at hx_h
+  rw [hraw, IxVM.V05.Ixon.deConstantExact_serConstant _ hwf] at hx_h
   injection hx_h with hcp; subst hcp
   have hblock : ∃ cb' ms', Claim.BlockLoad cs_load (ixAddr bb) cb' ms' := by
     cases mc' with
@@ -194,7 +194,7 @@ private theorem memberChecked_unpack {calls : List (Call F)} {bAddr : _root_.Add
   have hbytes_eq : rawBytes = raw :=
     hS.hashed_inj (Core.hashed_mono hsub_ld hh_ld) (Core.hashed_mono hsub_ld hh_h)
       (ha_ld.trans hba_h.symm)
-  rw [hbytes_eq, hraw, Ixon.Verify.deConstantExact_serConstant _ hwf] at hde_ld
+  rw [hbytes_eq, hraw, IxVM.V05.Ixon.deConstantExact_serConstant _ hwf] at hde_ld
   injection hde_ld with hc_ld; subst hc_ld
   exact ⟨hk56, m_chk, h'_chk, rc, ap, ptr, v, r_chk, cs_load, cs_chk, ba, blobs,
     hba_eq, Core.hashed_mono hsub_pa hh_proj,
@@ -672,20 +672,20 @@ theorem memberCheckedLimAt_ind_levelsOk_blob {calls : List (Call F)} {bAddr : _r
   rw [hsafe] at ev_chk
   have hne_bp : ba_b ≠ ba_p := by
     intro heq
-    have hha : Address.blake3Pure blkBytes =
-        Address.blake3Pure (Ixon.serConstant
+    have hha : IxVM.V05.blake3 blkBytes =
+        IxVM.V05.blake3 (Ixon.serConstant
           ⟨Core.Specs.Callees.memberProjInfo b k (.indc ind), #[], #[], #[], #[]⟩) := by
-      calc Address.blake3Pure blkBytes = b := haB
+      calc IxVM.V05.blake3 blkBytes = b := haB
         _ = ixAddr ba_b := hba_b_eq.symm
         _ = ixAddr ba_p := congrArg ixAddr heq
         _ = Core.projAddr (Core.Specs.Callees.memberProjInfo b k (.indc ind)) := hba_p_eq
         _ = _ := rfl
     have hraw := hS.hashed_inj (Core.hashed_mono hsub_ld hhB) hh_proj hha
-    have hwf : (⟨Core.Specs.Callees.memberProjInfo b k (.indc ind), #[], #[], #[], #[]⟩ :
-        Ixon.Constant).wireWF := by
+    have hwf : IxVM.V05.Ixon.Constant.wireWF (⟨Core.Specs.Callees.memberProjInfo b k (.indc ind), #[], #[], #[], #[]⟩ :
+        Ixon.Constant) := by
       rw [← hba_b_eq]
       exact Ingress.projConstant_wireWF_iPrj k.toUInt64 ba_b
-    rw [hraw, Ixon.Verify.deConstantExact_serConstant _ hwf] at hdeB
+    rw [hraw, IxVM.V05.Ixon.deConstantExact_serConstant _ hwf] at hdeB
     injection hdeB with hce; rw [← hce] at hms; cases hms
   match Obs.«KernelCheck::check_const».obs ev_chk with
   | .Axiom_n1 (hv37 := hv) .. | .Axiom_other_n0 (hv37 := hv) .. | .Axiom_other_other (hv37 := hv) .. =>
@@ -1218,7 +1218,7 @@ private theorem check_recs_levelsOk {calls : List (Call F)} {t : Ix.Kernel.RoleT
         have hraw_eq : rawBytes = Ixon.serConstant
             ⟨.rPrj ⟨pos.toUInt64, ixAddr rb_b⟩, #[], #[], #[], #[]⟩ :=
           hS.hashed_inj (Core.hashed_mono sub1 hh_p) hh0 (ha_p.trans ha0)
-        rw [hraw_eq, Ixon.Verify.deConstantExact_serConstant _
+        rw [hraw_eq, IxVM.V05.Ixon.deConstantExact_serConstant _
           (Ingress.projConstant_wireWF_rPrj pos.toUInt64 rb_b)] at hde_p
         injection hde_p with hcp_eq; subst hcp_eq
         simp only [Ingress.GetCIRawResult] at hrawRes
@@ -1790,16 +1790,16 @@ theorem memberCheckedLimAt_defnVal_loaded_levelsOk_blob {calls : List (Call F)} 
     exact Option.some.inj (hget'.symm.trans hk)
   subst hmc_eq
   obtain ⟨rawBytes, c_ld, hh_ld, ha_ld, hde_ld, htrRes⟩ := Ingress.get_ci_trace_spec rba ev_ld
-  have hX : Address.blake3Pure (Ixon.serConstant
+  have hX : IxVM.V05.blake3 (Ixon.serConstant
       ⟨Core.Specs.Callees.memberProjInfo (ixAddr bb) k (.defn d), #[], #[], #[], #[]⟩) =
       ixAddr ba := hba_eq.symm
   have hbytes_eq : rawBytes = Ixon.serConstant
       ⟨Core.Specs.Callees.memberProjInfo (ixAddr bb) k (.defn d), #[], #[], #[], #[]⟩ :=
     hS.hashed_inj (Core.hashed_mono hsub_ld hh_ld) (Core.hashed_mono hsub_pa hh_proj)
       (ha_ld.trans hX.symm)
-  have hwf : (⟨Core.Specs.Callees.memberProjInfo (ixAddr bb) k (.defn d), #[], #[], #[], #[]⟩ :
-      Ixon.Constant).wireWF := Ingress.projConstant_wireWF_dPrj k.toUInt64 bb
-  rw [hbytes_eq, Ixon.Verify.deConstantExact_serConstant _ hwf] at hde_ld
+  have hwf : IxVM.V05.Ixon.Constant.wireWF (⟨Core.Specs.Callees.memberProjInfo (ixAddr bb) k (.defn d), #[], #[], #[], #[]⟩ :
+      Ixon.Constant) := Ingress.projConstant_wireWF_dPrj k.toUInt64 bb
+  rw [hbytes_eq, IxVM.V05.Ixon.deConstantExact_serConstant _ hwf] at hde_ld
   injection hde_ld with hc_ld; subst hc_ld
   simp only [Ingress.GetCITraceResult, Core.Specs.Callees.memberProjInfo] at htrRes
   obtain ⟨-, blkBytes, cb', ms', d', blobs, tree, v', hhB, haB, hdeB, hms', hd', -, hbuilt,

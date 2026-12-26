@@ -171,16 +171,16 @@ theorem memberInstall {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀ Ec
     (hrecB : Ix.Cert.recordAt E₀ B = some cb) (hmuts : cb.info = .muts ms)
     (hlogic : InLogic cb) {k : Nat} {d : Ixon.Definition} (hk : ms[k]? = some (.defn d))
     (hm : Claim.MemberCheckedLimAt calls bAddr t B ms k lc)
-    (hkey : Decl.KeyFree (keyOf t (memberAddr B k (.defn d))))
+    (hkey : Decl.KeyFree (keyOf t (IxVM.V05.memberAddr B k (.defn d))))
     {env : Ix.Kernel.Env .anon} (hinv : Decl.PrefixInv.{u} Ec t lc env)
     (hstored : Decl.UsedRefsStored t env cb)
-    (hfresh : env.find? (keyOf t (memberAddr B k (.defn d))) = none) :
+    (hfresh : env.find? (keyOf t (IxVM.V05.memberAddr B k (.defn d))) = none) :
     ∃ (cn ci₀ : ConstantInfo .anon) (d₀ : Ix.Kernel.Declaration .anon),
-      cn.name = keyOf t (memberAddr B k (.defn d)) ∧
-      Reads t E₀ (memberAddr B k (.defn d)) ci₀ ∧ StoredAs cn ci₀ ∧ IsValueConst cn ∧
+      cn.name = keyOf t (IxVM.V05.memberAddr B k (.defn d)) ∧
+      Reads t E₀ (IxVM.V05.memberAddr B k (.defn d)) ci₀ ∧ StoredAs cn ci₀ ∧ IsValueConst cn ∧
       DeclRunJ rulesJ (IndRoutesJ rulesJ env) env d₀ ⟨cn :: env.consts⟩ ∧
       ∀ (E' : Ixon.Env) (lim' : Option Nat),
-        recordOf E' (memberAddr B k (.defn d)) = some (memberProjection B k (.defn d)) →
+        recordOf E' (IxVM.V05.memberAddr B k (.defn d)) = some (memberProjection B k (.defn d)) →
         recordOf E' B = some cb →
         (∀ x b, E₀.blobs.get? x = some b → E'.blobs.get? x = some b) →
         Decl.PrefixInv.{u} E' t lim' env → Decl.PrefixInv.{u} E' t lim' ⟨cn :: env.consts⟩ := by
@@ -190,14 +190,14 @@ theorem memberInstall {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀ Ec
       List.not_mem_nil hm Ec hstored
   obtain ⟨hev, hreads, hreload⟩ := hall (.regular 0)
   have hfreshD : ∀ ci₀ ∈ IxVM.Consistency.installs (LoadedReads.defnDecl d.kind
-      ⟨Core.keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀
+      ⟨Core.keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀
       (.regular 0)), env.find? ci₀.name = none := by
     intro ci₀ hci
     rw [LoadedReads.installs_defnDecl] at hci
     rw [List.mem_singleton.mp hci, LoadedReads.defnConst_name]
     exact hfresh
   have hkeyD : ∀ ci₀ ∈ IxVM.Consistency.installs (LoadedReads.defnDecl d.kind
-      ⟨Core.keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀
+      ⟨Core.keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀
       (.regular 0)), Decl.KeyFree ci₀.name := by
     intro ci₀ hci
     rw [LoadedReads.installs_defnDecl] at hci
@@ -207,13 +207,13 @@ theorem memberInstall {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀ Ec
     Decl.walkedValue_step_lim_run hinv hev (hst.good env none) hfreshD hkeyD
   rw [LoadedReads.installs_defnDecl] at hrun
   have hname : (LoadedReads.defnConst d.kind
-      ⟨keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val'
-      (.regular 0)).name = keyOf t (memberAddr B k (.defn d)) :=
+      ⟨keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val'
+      (.regular 0)).name = keyOf t (IxVM.V05.memberAddr B k (.defn d)) :=
     LoadedReads.defnConst_name _ _ _ _
   refine ⟨LoadedReads.defnConst d.kind
-      ⟨keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val' (.regular 0),
+      ⟨keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty'⟩ val' (.regular 0),
     LoadedReads.defnConst d.kind
-      ⟨keyOf t (memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ (.regular 0),
+      ⟨keyOf t (IxVM.V05.memberAddr B k (.defn d)), List.range d.lvls.toNat, ty₀⟩ val₀ (.regular 0),
     d₀, hname, hreads, storedAs_defnConst _ _ _ _ hannT hannV, isValueConst_defnConst _ _ _ _,
     hrun, ?_⟩
   intro E' lim' hprojE hblockE hblobE hinv'
@@ -358,9 +358,9 @@ structure ValueMembersDone (L : Ix.Kernel.Env .anon → NativeFam .anon → Prop
     FoldClauseWith.{u} L t E lim env Reg' →
     FoldClauseWith.{u} L t E lim ⟨acc ++ env.consts⟩ Reg'
   done : ∀ i mi, i < m → ms[i]? = some mi → ∃ ci ∈ acc, ∃ ci₀,
-    ci.name = keyOf t (memberAddr B i mi) ∧ Reads t E₀ (memberAddr B i mi) ci₀ ∧
+    ci.name = keyOf t (IxVM.V05.memberAddr B i mi) ∧ Reads t E₀ (IxVM.V05.memberAddr B i mi) ci₀ ∧
       StoredAs ci ci₀
-  named : ∀ ci ∈ acc, ∃ i mi, i < m ∧ ms[i]? = some mi ∧ ci.name = keyOf t (memberAddr B i mi)
+  named : ∀ ci ∈ acc, ∃ i mi, i < m ∧ ms[i]? = some mi ∧ ci.name = keyOf t (IxVM.V05.memberAddr B i mi)
 
 /-- **The step of a block of definitions, stated once.** The run's store `E₀` is a run store
 that holds every record the run hashed, and holds the block `cb` at `B`, in Lean's logic, every
@@ -383,7 +383,7 @@ theorem valueUnitStep_defnBlock {L : Ix.Kernel.Env .anon → NativeFam .anon →
     (hchk : ∀ k, k < ms.size → Claim.MemberCheckedLimAt calls bAddr t B ms k lc)
     (hStores : ∀ E, Stores E → recordOf E B = some cb ∧
       (∀ i mi, ms[i]? = some mi →
-        recordOf E (memberAddr B i mi) = some (memberProjection B i mi)) ∧
+        recordOf E (IxVM.V05.memberAddr B i mi) = some (memberProjection B i mi)) ∧
       ∀ x b, E₀.blobs.get? x = some b → E.blobs.get? x = some b)
     (hkeys : ∀ x, ConstAddrOf B cb x → Decl.KeyFree (keyOf t x))
     (hinert : InertClause t cb)
@@ -396,15 +396,15 @@ theorem valueUnitStep_defnBlock {L : Ix.Kernel.Env .anon → NativeFam .anon →
   have hstored : Decl.UsedRefsStored t env cb :=
     usedRefsStored_of_cover (hcover env ⟨hext, href, hfresh⟩) hinert
   have hmem : ∀ i mi, ms[i]? = some mi → i < UInt64.size ∧
-      Ix.Cert.recordAt E₀ (memberAddr B i mi) = some (memberProjection B i mi) :=
+      Ix.Cert.recordAt E₀ (IxVM.V05.memberAddr B i mi) = some (memberProjection B i mi) :=
     fun i mi h => LoadedReads.memberCheckedLimAt_record hbound hS hcov
       (hchk i (Array.getElem?_eq_some_iff.mp h).1) h
-  have hkeyM : ∀ i mi, ms[i]? = some mi → Decl.KeyFree (keyOf t (memberAddr B i mi)) :=
+  have hkeyM : ∀ i mi, ms[i]? = some mi → Decl.KeyFree (keyOf t (IxVM.V05.memberAddr B i mi)) :=
     fun i mi h => hkeys _ (Or.inr ⟨ms, i, mi, hmuts, h, Or.inl rfl⟩)
-  have hfreshM : ∀ i mi, ms[i]? = some mi → env.find? (keyOf t (memberAddr B i mi)) = none :=
+  have hfreshM : ∀ i mi, ms[i]? = some mi → env.find? (keyOf t (IxVM.V05.memberAddr B i mi)) = none :=
     fun i mi h => hfresh _ (Or.inr ⟨ms, i, mi, hmuts, h, Or.inl rfl⟩)
   have hdistinct : ∀ i j mi mj, ms[i]? = some mi → ms[j]? = some mj →
-      keyOf t (memberAddr B i mi) = keyOf t (memberAddr B j mj) → i = j := by
+      keyOf t (IxVM.V05.memberAddr B i mi) = keyOf t (IxVM.V05.memberAddr B j mj) → i = j := by
     intro i j mi mj hi hj hk
     obtain ⟨di, rfl⟩ := hdefs i mi hi
     obtain ⟨dj, rfl⟩ := hdefs j mj hj
@@ -425,20 +425,20 @@ theorem valueUnitStep_defnBlock {L : Ix.Kernel.Env .anon → NativeFam .anon →
       have hlt : m < ms.size := by omega
       obtain ⟨mi, hmi⟩ : ∃ mi, ms[m]? = some mi := ⟨ms[m], Array.getElem?_eq_getElem hlt⟩
       obtain ⟨d, rfl⟩ := hdefs m mi hmi
-      have hnotacc : ∀ ci ∈ acc, ci.name ≠ keyOf t (memberAddr B m (.defn d)) := by
+      have hnotacc : ∀ ci ∈ acc, ci.name ≠ keyOf t (IxVM.V05.memberAddr B m (.defn d)) := by
         intro ci hci he
         obtain ⟨i, mj, hi, hmj, hn⟩ := hacc.named ci hci
         have hieq := hdistinct i m mj (.defn d) hmj hmi (hn.symm.trans he)
         omega
       have hfreshCur : (⟨acc ++ env.consts⟩ : Ix.Kernel.Env .anon).find?
-          (keyOf t (memberAddr B m (.defn d))) = none := by
+          (keyOf t (IxVM.V05.memberAddr B m (.defn d))) = none := by
         apply find_none_of_not_storedAt
         rintro ⟨ci, hci, hn⟩
         have hci' : ci ∈ acc ++ env.consts := hci
         rcases List.mem_append.mp hci' with hca | hce
         · exact hnotacc ci hca hn
         · have hs := find_isSome_of_storedAt (t := t) (env := env)
-            (x := memberAddr B m (.defn d)) ⟨ci, hce, hn⟩
+            (x := IxVM.V05.memberAddr B m (.defn d)) ⟨ci, hce, hn⟩
           rw [hfreshM m _ hmi] at hs
           simp at hs
       have hCacc : FoldClauseWith.{u} L t Ec lc ⟨acc ++ env.consts⟩ Reg :=
@@ -453,9 +453,9 @@ theorem valueUnitStep_defnBlock {L : Ix.Kernel.Env .anon → NativeFam .anon →
         intro T
         rw [hname]
         exact Decl.ne_projTableName_of_isBaseKey
-          (Decl.isBaseKey_keyOf t (memberAddr B m (.defn d)))
+          (Decl.isBaseKey_keyOf t (IxVM.V05.memberAddr B m (.defn d)))
       have hkeyx : ∃ x : _root_.Address, cn.name = keyOf t x ∧ x.hash.size = 32 :=
-        ⟨memberAddr B m (.defn d), hname,
+        ⟨IxVM.V05.memberAddr B m (.defn d), hname,
           address_size_of_record hS (hS.recordOf_of_recordAt (hmem m _ hmi).2)⟩
       refine ⟨cn :: acc, ?_, ?_, ?_, ?_, ?_⟩
       · rw [List.map_cons, List.nodup_cons]
@@ -491,7 +491,7 @@ theorem valueUnitStep_defnBlock {L : Ix.Kernel.Env .anon → NativeFam .anon →
   refine ⟨acc, hacc.nodup, hacc.fresh, hacc.keep, ?_, ?_⟩
   · intro ci hci
     obtain ⟨i, mi, -, hmi, hn⟩ := hacc.named ci hci
-    exact ⟨memberAddr B i mi, Or.inr ⟨ms, i, mi, hmuts, hmi, Or.inl rfl⟩, hn⟩
+    exact ⟨IxVM.V05.memberAddr B i mi, Or.inr ⟨ms, i, mi, hmuts, hmi, Or.inl rfl⟩, hn⟩
   · intro x hx
     rcases hx with ⟨-, hs⟩ | ⟨ms', i, mi, hms', hmi, hx⟩
     · exact (standalone_not_block hs ⟨ms, hmuts⟩).elim
@@ -523,7 +523,7 @@ theorem unitStep_defnBlock_foldExtra {L : Ix.Kernel.Env .anon → NativeFam .ano
   have hbound : Bounded calls := (hst.good envT none).2
   have hheld : ∀ E', E' = E → recordOf E' B = some cb ∧
       (∀ i mi, ms[i]? = some mi →
-        recordOf E' (memberAddr B i mi) = some (memberProjection B i mi)) ∧
+        recordOf E' (IxVM.V05.memberAddr B i mi) = some (memberProjection B i mi)) ∧
       ∀ x b, E₀.blobs.get? x = some b → E'.blobs.get? x = some b := by
     intro E' hE'
     rw [hE']

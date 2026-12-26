@@ -668,8 +668,8 @@ theorem compute_iprj_addr_step (c : ScopedCtx) (hc : ScopedCoreBase c) {args : L
     have hraw := load_escape hlc good.1 _
       (hashed_of_bytes_to_addr ev176 (fun x hx => by simp [hx]) hbytes) haddr.symm
     rw [bytes_mk_toList] at hraw
-    have hwf : (⟨.iPrj ⟨(ZMod.val i).toUInt64, ixAddr b⟩, #[], #[], #[], #[]⟩ :
-        Ixon.Constant).wireWF :=
+    have hwf : IxVM.V05.Ixon.Constant.wireWF (⟨.iPrj ⟨(ZMod.val i).toUInt64, ixAddr b⟩, #[], #[], #[], #[]⟩ :
+        Ixon.Constant) :=
       ⟨by show b.toArray.size = 32; exact b.size_toArray,
         by change 0 < UInt64.size; decide, by simp,
         by change 0 < UInt64.size; decide, by simp,

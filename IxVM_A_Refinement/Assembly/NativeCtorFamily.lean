@@ -143,7 +143,7 @@ theorem native_ctor_load_family {base : Core.Ctx} {block : Bytes.Address} {i : F
     (selfKeyed : ∀ k a m name,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[k]? = some a →
       self k = some m → m = .ok name → name = base.κ a)
-    (blobReads : ∀ a bytes, Hashed rootCalls bytes → Address.blake3Pure bytes = a →
+    (blobReads : ∀ a bytes, Hashed rootCalls bytes → IxVM.V05.blake3 bytes = a →
       cx.blob a = some bytes) :
     ∃ (annotated : List (Ix.Kernel.ConstantVal .anon × Nat)) (rawTypes : List Core.KExpr),
       Decl.CtorLoadAtIndex base.t block params i rootCalls

@@ -1371,24 +1371,24 @@ private theorem put_binders_nil_spec {rest : List UInt8}
 
 private theorem projInfoRep_wireWF {h : Heap F} {info : Ixon.ConstantInfo} {iv : SourceValue F}
     (hinfo : Core.Specs.Callees.ProjInfoRep h info iv) :
-    NonrecursiveInfoWireWF info := by
+    IxVM.V05.Ixon.NonrecursiveInfoWireWF info := by
   cases info with
   | cPrj p =>
     obtain ⟨_, _, _, b, _, _, _, _, hblk⟩ := hinfo
     refine .cPrj ?_
-    rw [← hblk]; simp [AddressWireWF, Core.ixAddr, ByteArray.size, Vector.size_toArray]
+    rw [← hblk]; simp [IxVM.V05.Ixon.AddressWireWF, Core.ixAddr, ByteArray.size, Vector.size_toArray]
   | rPrj p =>
     obtain ⟨_, _, b, _, _, _, hblk⟩ := hinfo
     refine .rPrj ?_
-    rw [← hblk]; simp [AddressWireWF, Core.ixAddr, ByteArray.size, Vector.size_toArray]
+    rw [← hblk]; simp [IxVM.V05.Ixon.AddressWireWF, Core.ixAddr, ByteArray.size, Vector.size_toArray]
   | iPrj p =>
     obtain ⟨_, _, b, _, _, _, hblk⟩ := hinfo
     refine .iPrj ?_
-    rw [← hblk]; simp [AddressWireWF, Core.ixAddr, ByteArray.size, Vector.size_toArray]
+    rw [← hblk]; simp [IxVM.V05.Ixon.AddressWireWF, Core.ixAddr, ByteArray.size, Vector.size_toArray]
   | dPrj p =>
     obtain ⟨_, _, b, _, _, _, hblk⟩ := hinfo
     refine .dPrj ?_
-    rw [← hblk]; simp [AddressWireWF, Core.ixAddr, ByteArray.size, Vector.size_toArray]
+    rw [← hblk]; simp [IxVM.V05.Ixon.AddressWireWF, Core.ixAddr, ByteArray.size, Vector.size_toArray]
   | defn _ | recr _ | axio _ | quot _ | muts _ => cases hinfo
 
 private theorem projInfoRep_mono {h₁ h₂ : Heap F} {info : Ixon.ConstantInfo} {iv : SourceValue F}
@@ -1409,12 +1409,12 @@ private theorem projInfoRep_mono {h₁ h₂ : Heap F} {info : Ixon.ConstantInfo}
     exact ⟨vi, bp, b, rfl, hvi, Bytes.repAddressRef_heapMono₂ Core.addrTy ext hbp, hblk⟩
   | defn _ | recr _ | axio _ | quot _ | muts _ => cases hinfo
 
-private theorem serConstant_proj_eq {info : Ixon.ConstantInfo} (hwf : NonrecursiveInfoWireWF info) :
+private theorem serConstant_proj_eq {info : Ixon.ConstantInfo} (hwf : IxVM.V05.Ixon.NonrecursiveInfoWireWF info) :
     (Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩).data.toList =
       (nonrecursiveInfoBytes info).data.toList ++
         (tag0Bytes 0).data.toList ++ (tag0Bytes 0).data.toList ++
         (tag0Bytes 0).data.toList ++ (bindersBytes #[]).data.toList := by
-  have hcwf : NonrecursiveConstantWireWF ⟨info, #[], #[], #[], #[]⟩ :=
+  have hcwf : IxVM.V05.Ixon.NonrecursiveConstantWireWF ⟨info, #[], #[], #[], #[]⟩ :=
     { info := hwf
       sharingCount := by show (#[] : Array Ixon.Expr).size < UInt64.size; decide
       sharingEntries := by simp
@@ -1426,7 +1426,7 @@ private theorem serConstant_proj_eq {info : Ixon.ConstantInfo} (hwf : Nonrecursi
   have hser : Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩ =
       nonrecursiveConstantBytes ⟨info, #[], #[], #[], #[]⟩ := by
     unfold Ixon.serConstant
-    exact (putConstant_writes_nonrecursive ⟨info, #[], #[], #[], #[]⟩ hcwf).runPut
+    exact (IxVM.V05.Ixon.putConstant_writes_nonrecursive ⟨info, #[], #[], #[], #[]⟩ hcwf).runPut
   rw [hser]
   simp [nonrecursiveConstantBytes, listBytes, ByteArray.data_append, Array.toList_append,
     List.append_assoc]
@@ -1763,7 +1763,7 @@ theorem core_to_repIxonAddressRef {h : Heap F} {b : Bytes.Address} {ptr : Source
   ⟨b, rfl, hb⟩
 
 /-- `Blake3::bytes_to_addr` on a stream of `< 2^32` bytes stores the BLAKE3 digest as a
-`RepAddressRef` whose `ixAddr` is `Address.blake3Pure`. -/
+`RepAddressRef` whose `ixAddr` is `IxVM.V05.blake3`. -/
 theorem bytes_to_addr_native_spec {bytes : List UInt8} {inp r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
     (hlen : bytes.length < 4294967296)
@@ -1771,7 +1771,7 @@ theorem bytes_to_addr_native_spec {bytes : List UInt8} {inp r : SourceValue F}
     (ev : ObsFn W "Blake3::bytes_to_addr" [inp] h r h' cs) :
     Heap.Extends h h' ∧
       ∃ a : Bytes.Address, Bytes.RepAddressRef Core.addrTy h' a r ∧
-        Core.ixAddr a = Address.blake3Pure ⟨bytes.toArray⟩ := by
+        Core.ixAddr a = IxVM.V05.blake3 ⟨bytes.toArray⟩ := by
   have hs' : Stream h bytes inp := hs
   obtain ⟨ext, ld, _⟩ := bytes_to_addr_spec hs' ev
   rw [Aiur.Library.Blake3.hash_model_spec bytes (native_of_lt hlen)] at ld
@@ -1786,7 +1786,7 @@ theorem bytes_to_addr_bounded_spec {bytes : List UInt8} {inp r : SourceValue F}
     (ev : ObsFn W "Blake3::bytes_to_addr" [inp] h r h' cs) :
     Heap.Extends h h' ∧
       ∃ a : Bytes.Address, Bytes.RepAddressRef Core.addrTy h' a r ∧
-        Core.ixAddr a = Address.blake3Pure ⟨bytes.toArray⟩ := by
+        Core.ixAddr a = IxVM.V05.blake3 ⟨bytes.toArray⟩ := by
   have hs' : Stream h bytes inp := hs
   obtain ⟨_, _, hcall⟩ := bytes_to_addr_spec hs' ev
   have hlen39 : bytes.length < 2 ^ 39 :=
@@ -2399,9 +2399,9 @@ theorem get_ci_dprj_spec {b : Bytes.Address} {idx : Nat}
       ∃ (blkBytes : ByteArray) (cb : Ixon.Constant) (ms : Array Ixon.MutConst)
         (d : Ixon.Definition) (blobs : List (_root_.Address × ByteArray)) (v : SourceValue F),
         Hashed calls blkBytes ∧
-        Address.blake3Pure blkBytes = Core.ixAddr b ∧
-        Ixon.deConstantExact blkBytes = .ok cb ∧
-        Ixon.deConstant blkBytes = .ok cb ∧
+        IxVM.V05.blake3 blkBytes = Core.ixAddr b ∧
+        IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
+        IxVM.V05.Ixon.deConstant blkBytes = .ok cb ∧
         cb.info = .muts ms ∧
         ms.toList[idx]? = some (.defn d) ∧
         HashedPairs calls blobs ∧
@@ -2483,9 +2483,9 @@ theorem get_ci_iprj_origin_spec {b : Bytes.Address} {idx : F}
       ∃ (blkBytes : ByteArray) (cb : Ixon.Constant) (ms : Array Ixon.MutConst)
         (ind : Ixon.Inductive) (blobs : List (_root_.Address × ByteArray)) (v : SourceValue F),
         Hashed calls blkBytes ∧
-        Address.blake3Pure blkBytes = Core.ixAddr b ∧
-        Ixon.deConstantExact blkBytes = .ok cb ∧
-        Ixon.deConstant blkBytes = .ok cb ∧
+        IxVM.V05.blake3 blkBytes = Core.ixAddr b ∧
+        IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
+        IxVM.V05.Ixon.deConstant blkBytes = .ok cb ∧
         cb.info = .muts ms ∧
         ms.toList[idx.val]? = some (.indc ind) ∧
         HashedPairs calls blobs ∧
@@ -2569,9 +2569,9 @@ theorem get_ci_iprj_spec {b : Bytes.Address} {idx : F}
       ∃ (blkBytes : ByteArray) (cb : Ixon.Constant) (ms : Array Ixon.MutConst)
         (ind : Ixon.Inductive) (blobs : List (_root_.Address × ByteArray)) (v : SourceValue F),
         Hashed calls blkBytes ∧
-        Address.blake3Pure blkBytes = Core.ixAddr b ∧
-        Ixon.deConstantExact blkBytes = .ok cb ∧
-        Ixon.deConstant blkBytes = .ok cb ∧
+        IxVM.V05.blake3 blkBytes = Core.ixAddr b ∧
+        IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
+        IxVM.V05.Ixon.deConstant blkBytes = .ok cb ∧
         cb.info = .muts ms ∧
         ms.toList[idx.val]? = some (.indc ind) ∧
         HashedPairs calls blobs ∧
@@ -2596,9 +2596,9 @@ theorem get_ci_cprj_origin_spec {b : Bytes.Address} {idx cidx : F}
         (ind : Ixon.Inductive) (ct : Ixon.Constructor)
         (blobs : List (_root_.Address × ByteArray)) (v : SourceValue F),
         Hashed calls blkBytes ∧
-        Address.blake3Pure blkBytes = Core.ixAddr b ∧
-        Ixon.deConstantExact blkBytes = .ok cb ∧
-        Ixon.deConstant blkBytes = .ok cb ∧
+        IxVM.V05.blake3 blkBytes = Core.ixAddr b ∧
+        IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
+        IxVM.V05.Ixon.deConstant blkBytes = .ok cb ∧
         cb.info = .muts ms ∧
         ms.toList[idx.val]? = some (.indc ind) ∧
         ind.ctors.toList[cidx.val]? = some ct ∧
@@ -2701,9 +2701,9 @@ theorem get_ci_cprj_spec {b : Bytes.Address} {idx cidx : F}
         (ind : Ixon.Inductive) (ct : Ixon.Constructor)
         (blobs : List (_root_.Address × ByteArray)) (v : SourceValue F),
         Hashed calls blkBytes ∧
-        Address.blake3Pure blkBytes = Core.ixAddr b ∧
-        Ixon.deConstantExact blkBytes = .ok cb ∧
-        Ixon.deConstant blkBytes = .ok cb ∧
+        IxVM.V05.blake3 blkBytes = Core.ixAddr b ∧
+        IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
+        IxVM.V05.Ixon.deConstant blkBytes = .ok cb ∧
         cb.info = .muts ms ∧
         ms.toList[idx.val]? = some (.indc ind) ∧
         ind.ctors.toList[cidx.val]? = some ct ∧
@@ -2727,9 +2727,9 @@ theorem get_ci_rprj_spec {b : Bytes.Address} {idx : F}
       ∃ (blkBytes : ByteArray) (cb : Ixon.Constant) (ms : Array Ixon.MutConst)
         (rc : Ixon.Recursor) (blobs : List (_root_.Address × ByteArray)) (v : SourceValue F),
         Hashed calls blkBytes ∧
-        Address.blake3Pure blkBytes = Core.ixAddr b ∧
-        Ixon.deConstantExact blkBytes = .ok cb ∧
-        Ixon.deConstant blkBytes = .ok cb ∧
+        IxVM.V05.blake3 blkBytes = Core.ixAddr b ∧
+        IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
+        IxVM.V05.Ixon.deConstant blkBytes = .ok cb ∧
         cb.info = .muts ms ∧
         ms.toList[idx.val]? = some (.recr rc) ∧
         HashedPairs calls blobs ∧
@@ -2819,9 +2819,9 @@ def GetCIRawResult (calls : List (Call F)) (blobs : List (_root_.Address × Byte
     ∃ (blkBytes : ByteArray) (cb : Ixon.Constant) (ms : Array Ixon.MutConst)
       (d : Ixon.Definition) (v : SourceValue F),
       Hashed calls blkBytes ∧
-      Address.blake3Pure blkBytes = p.block ∧
-      Ixon.deConstantExact blkBytes = .ok cb ∧
-      Ixon.deConstant blkBytes = .ok cb ∧
+      IxVM.V05.blake3 blkBytes = p.block ∧
+      IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
+      IxVM.V05.Ixon.deConstant blkBytes = .ok cb ∧
       cb.info = .muts ms ∧
       ms.toList[p.idx.toNat]? = some (.defn d) ∧
       loadValue h r = .ok v ∧
@@ -2832,9 +2832,9 @@ def GetCIRawResult (calls : List (Call F)) (blobs : List (_root_.Address × Byte
     ∃ (blkBytes : ByteArray) (cb : Ixon.Constant) (ms : Array Ixon.MutConst)
       (ind : Ixon.Inductive) (v : SourceValue F),
       Hashed calls blkBytes ∧
-      Address.blake3Pure blkBytes = p.block ∧
-      Ixon.deConstantExact blkBytes = .ok cb ∧
-      Ixon.deConstant blkBytes = .ok cb ∧
+      IxVM.V05.blake3 blkBytes = p.block ∧
+      IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
+      IxVM.V05.Ixon.deConstant blkBytes = .ok cb ∧
       cb.info = .muts ms ∧
       ms.toList[p.idx.toNat]? = some (.indc ind) ∧
       loadValue h r = .ok v ∧
@@ -2845,9 +2845,9 @@ def GetCIRawResult (calls : List (Call F)) (blobs : List (_root_.Address × Byte
     ∃ (blkBytes : ByteArray) (cb : Ixon.Constant) (ms : Array Ixon.MutConst)
       (ind : Ixon.Inductive) (ct : Ixon.Constructor) (v : SourceValue F),
       Hashed calls blkBytes ∧
-      Address.blake3Pure blkBytes = p.block ∧
-      Ixon.deConstantExact blkBytes = .ok cb ∧
-      Ixon.deConstant blkBytes = .ok cb ∧
+      IxVM.V05.blake3 blkBytes = p.block ∧
+      IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
+      IxVM.V05.Ixon.deConstant blkBytes = .ok cb ∧
       cb.info = .muts ms ∧
       ms.toList[p.idx.toNat]? = some (.indc ind) ∧
       ind.ctors.toList[p.cidx.toNat]? = some ct ∧
@@ -2859,9 +2859,9 @@ def GetCIRawResult (calls : List (Call F)) (blobs : List (_root_.Address × Byte
     ∃ (blkBytes : ByteArray) (cb : Ixon.Constant) (ms : Array Ixon.MutConst)
       (rc : Ixon.Recursor) (v : SourceValue F),
       Hashed calls blkBytes ∧
-      Address.blake3Pure blkBytes = p.block ∧
-      Ixon.deConstantExact blkBytes = .ok cb ∧
-      Ixon.deConstant blkBytes = .ok cb ∧
+      IxVM.V05.blake3 blkBytes = p.block ∧
+      IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
+      IxVM.V05.Ixon.deConstant blkBytes = .ok cb ∧
       cb.info = .muts ms ∧
       ms.toList[p.idx.toNat]? = some (.recr rc) ∧
       loadValue h r = .ok v ∧
@@ -2880,9 +2880,9 @@ theorem get_ci_spec {a : Bytes.Address} {x_addr r : SourceValue F}
     Heap.Extends h h' ∧
       ∃ (rawBytes : ByteArray) (c : Ixon.Constant) (blobs : List (_root_.Address × ByteArray)),
         Hashed calls rawBytes ∧
-        Address.blake3Pure rawBytes = Core.ixAddr a ∧
-        Ixon.deConstantExact rawBytes = .ok c ∧
-        Ixon.deConstant rawBytes = .ok c ∧
+        IxVM.V05.blake3 rawBytes = Core.ixAddr a ∧
+        IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
+        IxVM.V05.Ixon.deConstant rawBytes = .ok c ∧
         ConstantTablesValid c ∧
         HashedPairs calls blobs ∧
         GetCIRawResult calls blobs h' (Core.ixAddr a) c r := by

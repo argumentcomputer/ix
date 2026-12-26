@@ -53,7 +53,7 @@ theorem checkedLimAt_loadedRecords
       Core.BaseSeams.addr h_pre ap a ∧
       Core.BaseSeams.addr m_chk ap a ∧
       Hashed cs_load bytes ∧
-      Address.blake3Pure bytes = a ∧
+      IxVM.V05.blake3 bytes = a ∧
       IxVM.Consistency.LoadedBy cs_load E_ld ∧
       Ingress.LoadedRecords E_ld m_chk ptr bytes ∧
       (∀ cl ∈ cs_load, cl ∈ calls) ∧
@@ -104,7 +104,7 @@ theorem ctorSlots_of_member_lim (hbound : Bounded calls) (hS : LoadedReads.RunSt
   obtain ⟨_, _, m_chk, _, rc, ap, ptr, v, r_chk, cs_ld, cs_chk, bytes, E_ld,
     _, _, _, _, hhash, hblake, hload_ld, hL1, hsub_ld, hld, ev_chk, _, hsub_chk⟩ :=
     Assembly.checkedLimAt_loadedRecords hbound hchkA
-  have hrecP : Ix.Cert.recordAt E₀ (memberAddr B 0 (.indc ind)) =
+  have hrecP : Ix.Cert.recordAt E₀ (IxVM.V05.memberAddr B 0 (.indc ind)) =
       some (memberProjection B 0 (.indc ind)) :=
     (hS.recordOf_eq_recordAt _).symm.trans hrec.former
   have hrecB : Ix.Cert.recordAt E₀ B = some cb :=
@@ -231,14 +231,14 @@ theorem former_reads_lim (ht : t.check = .ok ()) (hbound : Bounded calls)
     ∃ ty₀ : Ix.Kernel.Expr .anon,
       (exprReader t (fun x => E₀.blobs.get? x) cb id (blockSelf t B #[.indc ind])).read
         ind.typ = .ok ty₀ ∧
-      ∀ caps, Reads t E₀ (memberAddr B 0 (.indc ind))
-        (.indInfo ⟨keyOf t (memberAddr B 0 (.indc ind)), List.range ind.lvls.toNat, ty₀⟩
+      ∀ caps, Reads t E₀ (IxVM.V05.memberAddr B 0 (.indc ind))
+        (.indInfo ⟨keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)), List.range ind.lvls.toNat, ty₀⟩
           caps) := by
   have hchkA := memberCheckedLimAt_checkedLimAt (mc := .indc ind) hbound hchk rfl
   obtain ⟨_, _, m_chk, _, rc, ap, ptr, v, r_chk, cs_ld, cs_chk, bytes, E_ld,
     _, _, _, _, hhash, hblake, hload_ld, hL1, hsub_ld, hld, ev_chk, _, hsub_chk⟩ :=
     Assembly.checkedLimAt_loadedRecords hbound hchkA
-  have hrecP : Ix.Cert.recordAt E₀ (memberAddr B 0 (.indc ind)) =
+  have hrecP : Ix.Cert.recordAt E₀ (IxVM.V05.memberAddr B 0 (.indc ind)) =
       some (memberProjection B 0 (.indc ind)) :=
     (hS.recordOf_eq_recordAt _).symm.trans hrec.former
   have hrecB : Ix.Cert.recordAt E₀ B = some cb :=
@@ -271,15 +271,15 @@ theorem blockReads_of_member_lim (ht : t.check = .ok ()) (hbound : Bounded calls
         ct.params.toNat = ind.params.toNat ∧
         (exprReader t (fun x => E₀.blobs.get? x) cb id (blockSelf t B #[.indc ind])).read
           ct.typ = .ok tyj ∧
-        c = .ctorInfo ⟨keyOf t (ctorAddr B 0 j), List.range ct.lvls.toNat, tyj⟩
+        c = .ctorInfo ⟨keyOf t (IxVM.V05.ctorAddr B 0 j), List.range ct.lvls.toNat, tyj⟩
           ct.params.toNat ct.fields.toNat ∧
-        Reads t E₀ (ctorAddr B 0 j) c) ∧
+        Reads t E₀ (IxVM.V05.ctorAddr B 0 j) c) ∧
       ∀ caps : Ix.Kernel.IndCaps .anon,
-        BlockReadings t E₀ B ind (.indInfo ⟨keyOf t (memberAddr B 0 (.indc ind)),
+        BlockReadings t E₀ B ind (.indInfo ⟨keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)),
           List.range ind.lvls.toNat, ty₀⟩ caps :: cs) ∧
-        Ix.Kernel.basisPinHit (.indInfo ⟨keyOf t (memberAddr B 0 (.indc ind)),
+        Ix.Kernel.basisPinHit (.indInfo ⟨keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)),
           List.range ind.lvls.toNat, ty₀⟩ caps :: cs) = none ∧
-        Decl.DeclNonAux (.indDecl (.indInfo ⟨keyOf t (memberAddr B 0 (.indc ind)),
+        Decl.DeclNonAux (.indDecl (.indInfo ⟨keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)),
           List.range ind.lvls.toNat, ty₀⟩ caps :: cs) ind.params.toNat) := by
   have htwf : t.wf = true := by
     unfold Ix.Kernel.RoleTable.wf
@@ -293,9 +293,9 @@ theorem blockReads_of_member_lim (ht : t.check = .ok ()) (hbound : Bounded calls
       ct.params.toNat = ind.params.toNat ∧
       (exprReader t (fun x => E₀.blobs.get? x) cb id (blockSelf t B #[.indc ind])).read
         ct.typ = .ok tyj ∧
-      c = .ctorInfo ⟨keyOf t (ctorAddr B 0 j), List.range ct.lvls.toNat, tyj⟩
+      c = .ctorInfo ⟨keyOf t (IxVM.V05.ctorAddr B 0 j), List.range ct.lvls.toNat, tyj⟩
         ct.params.toNat ct.fields.toNat ∧
-      Reads t E₀ (ctorAddr B 0 j) c) ind.ctors.size (by
+      Reads t E₀ (IxVM.V05.ctorAddr B 0 j) c) ind.ctors.size (by
     intro j hj
     obtain ⟨ct, tyj, h1, h2, h3, h4, h5, h6⟩ :=
       ctorSlot_reads ht hbound hS hrec hb hlv hnp hj (by omega) (hslots j hj)
@@ -303,7 +303,7 @@ theorem blockReads_of_member_lim (ht : t.check = .ok ()) (hbound : Bounded calls
   refine ⟨ty₀, cs, hty, hlen, hcs, fun caps => ?_⟩
   -- the constructors are no recursors
   have hnorec : (ConstantInfo.indInfo
-      ⟨keyOf t (memberAddr B 0 (.indc ind)), List.range ind.lvls.toNat, ty₀⟩ caps :: cs).any
+      ⟨keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)), List.range ind.lvls.toNat, ty₀⟩ caps :: cs).any
       isRecInfo = false := by
     simp only [List.any_cons, isRecInfo, Bool.false_or, List.any_eq_false]
     intro c hc
@@ -315,7 +315,7 @@ theorem blockReads_of_member_lim (ht : t.check = .ok ()) (hbound : Bounded calls
   have hjb : ∀ {j}, j < ind.ctors.size → j < UInt64.size := fun hj => by
     show _ < 18446744073709551616
     omega
-  have hctor_ne : ∀ j, j < ind.ctors.size → ctorAddr B 0 j ≠ memberAddr B 0 (.indc ind) := by
+  have hctor_ne : ∀ j, j < ind.ctors.size → IxVM.V05.ctorAddr B 0 j ≠ IxVM.V05.memberAddr B 0 (.indc ind) := by
     intro j hj he
     have h1 := hrec.ctors j hj
     rw [he, hrec.former] at h1
@@ -324,9 +324,9 @@ theorem blockReads_of_member_lim (ht : t.check = .ok ()) (hbound : Bounded calls
       congrArg Ixon.Constant.info (Option.some.inj h1)
     cases h2
   have hctor_inj : ∀ j j', j < ind.ctors.size → j' < ind.ctors.size →
-      ctorAddr B 0 j = ctorAddr B 0 j' → j = j' :=
+      IxVM.V05.ctorAddr B 0 j = IxVM.V05.ctorAddr B 0 j' → j = j' :=
     ctorAddr_inj hrec (fun hj => hjb hj)
-  have hname : ∀ j c, cs[j]? = some c → c.name = keyOf t (ctorAddr B 0 j) := by
+  have hname : ∀ j c, cs[j]? = some c → c.name = keyOf t (IxVM.V05.ctorAddr B 0 j) := by
     intro j c hc
     obtain ⟨ct, tyj, -, -, -, -, -, rfl, -⟩ := hcs j c hc
     rfl
@@ -336,18 +336,18 @@ theorem blockReads_of_member_lim (ht : t.check = .ok ()) (hbound : Bounded calls
     exact (List.getElem?_eq_some_iff.mp hc).1
   have hndcs : (cs.map (·.name)).Nodup :=
     nodup_names_of_index hname (fun j j' hj hj' e => hctor_inj j j' (by omega) (by omega)
-      (Core.keyOf_inj (a₁ := ctorAddr B 0 j) (a₂ := ctorAddr B 0 j') htwf e))
+      (Core.keyOf_inj (a₁ := IxVM.V05.ctorAddr B 0 j) (a₂ := IxVM.V05.ctorAddr B 0 j') htwf e))
   have hnd : ((ConstantInfo.indInfo
-      ⟨keyOf t (memberAddr B 0 (.indc ind)), List.range ind.lvls.toNat, ty₀⟩ caps :: cs).map
+      ⟨keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)), List.range ind.lvls.toNat, ty₀⟩ caps :: cs).map
       (·.name)).Nodup := by
     rw [List.map_cons, List.nodup_cons]
     refine ⟨fun hm => ?_, hndcs⟩
     obtain ⟨c, hc, hcn⟩ := List.mem_map.mp hm
     obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hc
-    have e : keyOf t (ctorAddr B 0 j) = keyOf t (memberAddr B 0 (.indc ind)) :=
+    have e : keyOf t (IxVM.V05.ctorAddr B 0 j) = keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)) :=
       (hname j c hj).symm.trans hcn
     exact hctor_ne j (hlt j c hj)
-      (Core.keyOf_inj (a₁ := ctorAddr B 0 j) (a₂ := memberAddr B 0 (.indc ind)) htwf e)
+      (Core.keyOf_inj (a₁ := IxVM.V05.ctorAddr B 0 j) (a₂ := IxVM.V05.memberAddr B 0 (.indc ind)) htwf e)
   refine ⟨⟨_, cs, rfl, hfr caps, hlen, fun j c hc => ?_⟩, hpin,
     declNonAux_indDecl_of hpin ?_ hnd⟩
   · obtain ⟨ct, tyj, -, -, -, -, -, -, hr⟩ := hcs j c hc
@@ -367,7 +367,7 @@ theorem blockReads_shape_lim (ht : t.check = .ok ()) (hbound : Bounded calls)
     {blk : List (ConstantInfo .anon)} (hblk : BlockReadings t E₀ B ind blk) :
     ∃ (ty₀ : Ix.Kernel.Expr .anon) (caps : Ix.Kernel.IndCaps .anon)
       (cs : List (ConstantInfo .anon)),
-      blk = .indInfo ⟨keyOf t (memberAddr B 0 (.indc ind)), List.range ind.lvls.toNat, ty₀⟩ caps
+      blk = .indInfo ⟨keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)), List.range ind.lvls.toNat, ty₀⟩ caps
         :: cs ∧
       (exprReader t (fun x => E₀.blobs.get? x) cb id (blockSelf t B #[.indc ind])).read
         ind.typ = .ok ty₀ ∧
@@ -377,16 +377,16 @@ theorem blockReads_shape_lim (ht : t.check = .ok ()) (hbound : Bounded calls)
         ct.params.toNat = ind.params.toNat ∧
         (exprReader t (fun x => E₀.blobs.get? x) cb id (blockSelf t B #[.indc ind])).read
           ct.typ = .ok tyj ∧
-        c = .ctorInfo ⟨keyOf t (ctorAddr B 0 j), List.range ct.lvls.toNat, tyj⟩
+        c = .ctorInfo ⟨keyOf t (IxVM.V05.ctorAddr B 0 j), List.range ct.lvls.toNat, tyj⟩
           ct.params.toNat ct.fields.toNat ∧
-        Reads t E₀ (ctorAddr B 0 j) c := by
+        Reads t E₀ (IxVM.V05.ctorAddr B 0 j) c := by
   have hroles : (t.bound.toList.map (·.1)).Nodup := (Ix.Kernel.RoleTable.check_nodup ht).1
   obtain ⟨fr, cs, rfl, hfr, hlen, hcs⟩ := hblk
   obtain ⟨ty₀, hty, hfr₀⟩ := former_reads_lim ht hbound hS hrec hchk
   obtain ⟨b, hb, hlv, hnp, hnc, hslots⟩ := ctorSlots_of_member_lim hbound hS hrec hchk
   have hsame := Reads.functional hroles hfr (hfr₀ {})
   obtain ⟨caps, hcaps⟩ : ∃ caps, fr = .indInfo
-      ⟨keyOf t (memberAddr B 0 (.indc ind)), List.range ind.lvls.toNat, ty₀⟩ caps := by
+      ⟨keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)), List.range ind.lvls.toNat, ty₀⟩ caps := by
     rcases hsame with e | ⟨cv, v, h₁, h₂, -, e⟩ | ⟨cv, c₁, c₂, e₁, e₂⟩
     · exact ⟨{}, e⟩
     · cases e
@@ -399,7 +399,7 @@ theorem blockReads_shape_lim (ht : t.check = .ok ()) (hbound : Bounded calls)
   obtain ⟨ct, tyj, h1, h2, h3, h4, h5, h6⟩ :=
     ctorSlot_reads ht hbound hS hrec hb hlv hnp hj (by omega) (hslots j hj)
   have hsame' := Reads.functional hroles (hcs j c hc) h6
-  have hceq : c = .ctorInfo ⟨keyOf t (ctorAddr B 0 j), List.range ct.lvls.toNat, tyj⟩
+  have hceq : c = .ctorInfo ⟨keyOf t (IxVM.V05.ctorAddr B 0 j), List.range ct.lvls.toNat, tyj⟩
       ct.params.toNat ct.fields.toNat := by
     rcases hsame' with e | ⟨cv, v, h₁, h₂, -, e⟩ | ⟨cv, c₁, c₂, -, e⟩
     · exact e
@@ -427,16 +427,16 @@ theorem nativeParts_of_member_lim (ht : t.check = .ok ()) (hbound : Bounded call
     rfl
   obtain ⟨ty₀, caps, cs, rfl, hty, hlen, hcs⟩ := blockReads_shape_lim ht hbound hS hrec hchk hblk
   obtain ⟨bs, s, hts⟩ := htele ty₀ hty
-  have hfreeF : Decl.KeyFree (keyOf t (memberAddr B 0 (.indc ind))) :=
+  have hfreeF : Decl.KeyFree (keyOf t (IxVM.V05.memberAddr B 0 (.indc ind))) :=
     hfree _ (Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inl rfl⟩)
-  have hfreeC : ∀ j, j < ind.ctors.size → Decl.KeyFree (keyOf t (ctorAddr B 0 j)) :=
+  have hfreeC : ∀ j, j < ind.ctors.size → Decl.KeyFree (keyOf t (IxVM.V05.ctorAddr B 0 j)) :=
     fun j hj => hfree _ (Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inr ⟨ind, j, rfl, hj, rfl⟩⟩)
   have hlt : ∀ j c, cs[j]? = some c → j < ind.ctors.size := by
     intro j c hc
     rw [← hlen]
     exact (List.getElem?_eq_some_iff.mp hc).1
   obtain ⟨p₀, hp₀⟩ := nativePartsNoRec?_isSome (caps := caps) (cs := cs)
-    (cvT := ⟨keyOf t (memberAddr B 0 (.indc ind)), List.range ind.lvls.toNat, ty₀⟩) hts
+    (cvT := ⟨keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)), List.range ind.lvls.toNat, ty₀⟩) hts
     (Nat.le_add_right _ _) hfreeF.1 (by
       intro c hc
       obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hc
@@ -453,9 +453,9 @@ theorem nativeParts_of_member_lim (ht : t.check = .ok ()) (hbound : Bounded call
   have hjb : ∀ {j}, j < ind.ctors.size → j < UInt64.size := fun hj => by
     show _ < 18446744073709551616
     omega
-  refine nodup_names_of_index (f := fun j => keyOf t (ctorAddr B 0 j)) (fun j c hc => ?_)
+  refine nodup_names_of_index (f := fun j => keyOf t (IxVM.V05.ctorAddr B 0 j)) (fun j c hc => ?_)
     (fun j j' hj hj' e => ctorAddr_inj hrec hjb j j' (by omega) (by omega)
-      (Core.keyOf_inj (a₁ := ctorAddr B 0 j) (a₂ := ctorAddr B 0 j') htwf e))
+      (Core.keyOf_inj (a₁ := IxVM.V05.ctorAddr B 0 j) (a₂ := IxVM.V05.ctorAddr B 0 j') htwf e))
   obtain ⟨ct, tyj, -, -, -, -, -, rfl, -⟩ := hcs j c hc
   rfl
 
@@ -474,7 +474,7 @@ theorem former_scope_lim (hbound : Bounded calls) (hS : LoadedReads.RunStore cal
   obtain ⟨_, _, m_chk, _, rc, ap, ptr, v, r_chk, cs_ld, cs_chk, bytes, E_ld,
     _, _, _, _, hhash, hblake, hload_ld, hL1, hsub_ld, hld, ev_chk, _, hsub_chk⟩ :=
     Assembly.checkedLimAt_loadedRecords hbound hchkA
-  have hrecP : Ix.Cert.recordAt E₀ (memberAddr B 0 (.indc ind)) =
+  have hrecP : Ix.Cert.recordAt E₀ (IxVM.V05.memberAddr B 0 (.indc ind)) =
       some (memberProjection B 0 (.indc ind)) :=
     (hS.recordOf_eq_recordAt _).symm.trans hrec.former
   have hrecB : Ix.Cert.recordAt E₀ B = some cb :=
@@ -516,7 +516,7 @@ theorem member_bounds_lim {t : Ix.Kernel.RoleTable} {calls : List (Call F)} {E�
   obtain ⟨_, _, m_chk, _, rc, ap, ptr, v, r_chk, cs_ld, cs_chk, bytes, E_ld,
     _, _, _, _, hhash, hblake, hload_ld, hL1, hsub_ld, hld, ev_chk, _, hsub_chk⟩ :=
     Assembly.checkedLimAt_loadedRecords hbound hchkA
-  have hrecP : Ix.Cert.recordAt E₀ (memberAddr B 0 (.indc ind)) =
+  have hrecP : Ix.Cert.recordAt E₀ (IxVM.V05.memberAddr B 0 (.indc ind)) =
       some (memberProjection B 0 (.indc ind)) :=
     (hS.recordOf_eq_recordAt _).symm.trans hrec.former
   have hrecB : Ix.Cert.recordAt E₀ B = some cb :=

@@ -14,10 +14,10 @@ open Ix.Kernel Ix.Kernel.Reader
 open Ix.CompileCert.Loop (except_bind_ok)
 
 theorem admitted_keepsPrelude {V : IxVM.Refinement.View} {b : Ix.Kernel.Admission.Binding}
-    (w : IxVM.Consistency.ReaderAdmissionWitness V b) :
+    (w : IxVM.V05.ReaderAdmissionWitness V b) :
     State.keepsPrelude w.prelude.state w.state = true := by
   have h := w.prepared
-  unfold Admission.prepareWith at h
+  unfold IxVM.V05.prepareWith at h
   obtain ⟨_, _, h⟩ := except_bind_ok.mp h
   obtain ⟨_, _, h⟩ := except_bind_ok.mp h
   obtain ⟨_, _, h⟩ := except_bind_ok.mp h
@@ -25,8 +25,8 @@ theorem admitted_keepsPrelude {V : IxVM.Refinement.View} {b : Ix.Kernel.Admissio
   simp only [w.admitted, Except.mapError, Except.ok.injEq] at htable
   subst table
   obtain ⟨constants, hdecode, h⟩ := except_bind_ok.mp h
-  have hdecode' : Admission.decodeWithin w.limits (Ix.Cert.recordsOf w.env w.order) = .ok constants := by
-    cases hd : Admission.decodeWithin w.limits (Ix.Cert.recordsOf w.env w.order) with
+  have hdecode' : IxVM.V05.decodeWithin w.limits (Ix.Cert.recordsOf w.env w.order) = .ok constants := by
+    cases hd : IxVM.V05.decodeWithin w.limits (Ix.Cert.recordsOf w.env w.order) with
     | error e => simp [hd, Except.mapError] at hdecode
     | ok values =>
       simp only [hd, Except.mapError, Except.ok.injEq] at hdecode
@@ -36,7 +36,7 @@ theorem admitted_keepsPrelude {V : IxVM.Refinement.View} {b : Ix.Kernel.Admissio
     (fun a _ lc hget c hdec => by
       rw [w.coherent a lc hget, hdec]
       rfl)
-    ((Admission.decodeRecords_ok_iff _ _ _).mp (Admission.decodeWithin_decodeRecords hdecode'))
+    ((IxVM.V05.decodeRecords_ok_iff _ _ _).mp (IxVM.V05.decodeWithin_decodeRecords hdecode'))
   subst constants
   obtain ⟨⟨ev, decls⟩, hstream, _⟩ := except_bind_ok.mp h
   unfold Admission.readStream at hstream
@@ -52,14 +52,14 @@ theorem admitted_keepsPrelude {V : IxVM.Refinement.View} {b : Ix.Kernel.Admissio
 with its own final state and its own declaration array. -/
 theorem admitted_streamReadBare_keepsPrelude
     {V : IxVM.Refinement.View} {b : Ix.Kernel.Admission.Binding}
-    (w : IxVM.Consistency.ReaderAdmissionWitness V b) :
-    let cx := Admission.streamContext _root_.Address.admissionHash w.table w.prelude
+    (w : IxVM.V05.ReaderAdmissionWitness V b) :
+    let cx := Admission.streamContext IxVM.V05.blake3 w.table w.prelude
       (Ix.Cert.Stream.decodedOf w.env w.order) (Ix.Cert.blobsOf w.env w.order) (Ix.Cert.hintsOf w.env)
     ∃ final decls, StreamReadBare cx w.prelude.state (Ix.Cert.Stream.decodedOf w.env w.order)
       final decls ∧ w.fullDecls.toList.filter (fun d => !d.isGenerated) = decls.toList ∧
       State.keepsPrelude w.prelude.state final = true := by
   dsimp only
-  have hrk := streamContext_rolesKeyed _root_.Address.admissionHash w.table w.prelude
+  have hrk := streamContext_rolesKeyed IxVM.V05.blake3 w.table w.prelude
     (Ix.Cert.Stream.decodedOf w.env w.order) (Ix.Cert.blobsOf w.env w.order) (Ix.Cert.hintsOf w.env)
   have hstream := readRecords_spec w.read
   have hstate : ∀ k : CName .anon, NonAuxKey k → w.prelude.state.SameAt w.prelude.state k :=
@@ -87,23 +87,23 @@ private theorem mapError_ok {ε δ α : Type} {f : ε → δ} {result : Except �
 
 theorem recordsReadBare_of_recordsRead {limits : Admission.Limits}
     {records : Admission.Records} {constants : Ingress.Constants}
-    (h : Admission.RecordsRead limits records constants) : RecordsReadBare limits records constants := by
+    (h : IxVM.V05.RecordsRead limits records constants) : RecordsReadBare limits records constants := by
   induction h with
   | nil => exact .nil
   | cons reads _ ih =>
     refine .cons ⟨rfl, reads.bytesFit, reads.nodesFit, ?_⟩ ih
     rw [← reads.encoded]
-    exact Ixon.Verify.deConstantExact_serConstant _ reads.wire
+    exact IxVM.V05.Ixon.deConstantExact_serConstant _ reads.wire
 
 theorem admitted_bare_byteFacts {V : IxVM.Refinement.View} {b : Admission.Binding}
-    (w : IxVM.Consistency.ReaderAdmissionWitness V b) :
+    (w : IxVM.V05.ReaderAdmissionWitness V b) :
     Admission.WithinBatch w.limits (Ix.Cert.recordsOf w.env w.order) (Ix.Cert.blobsOf w.env w.order) ∧
       Admission.UniqueKeys (Ix.Cert.recordsOf w.env w.order) (Ix.Cert.blobsOf w.env w.order) ∧
-      Admission.Authentic _root_.Address.admissionHash
+      Admission.Authentic IxVM.V05.blake3
         (Ix.Cert.recordsOf w.env w.order) (Ix.Cert.blobsOf w.env w.order) ∧
       RecordsReadBare w.limits (Ix.Cert.recordsOf w.env w.order) (Ix.Cert.Stream.decodedOf w.env w.order) := by
   have h := w.prepared
-  unfold Admission.prepareWith at h
+  unfold IxVM.V05.prepareWith at h
   obtain ⟨batchResult, hbatch, h⟩ := except_bind_ok.mp h
   cases batchResult
   obtain ⟨uniqueResult, hunique, h⟩ := except_bind_ok.mp h
@@ -112,8 +112,8 @@ theorem admitted_bare_byteFacts {V : IxVM.Refinement.View} {b : Admission.Bindin
   cases authResult
   obtain ⟨_, _, h⟩ := except_bind_ok.mp h
   obtain ⟨constants, hdecode, _⟩ := except_bind_ok.mp h
-  have hreading := (Admission.decodeRecords_ok_iff _ _ _).mp
-    (Admission.decodeWithin_decodeRecords (mapError_ok hdecode))
+  have hreading := (IxVM.V05.decodeRecords_ok_iff _ _ _).mp
+    (IxVM.V05.decodeWithin_decodeRecords (mapError_ok hdecode))
   have hconstants := recordsRead_decodedOf_coherent w.env w.order
     (fun a _ lc hget c hdec => by rw [w.coherent a lc hget, hdec]; rfl) hreading
   refine ⟨(Admission.preflight_ok_iff _ _ _).mp (mapError_ok hbatch),
@@ -125,12 +125,12 @@ theorem admitted_bare_byteFacts {V : IxVM.Refinement.View} {b : Admission.Bindin
 /-- The approved witness admits the concrete bare role preparation at the same bytes,
 order, and limits. Its output array is separate from the accepted full array. -/
 theorem admitted_prepareBare {V : IxVM.Refinement.View} {b : Admission.Binding}
-    (w : IxVM.Consistency.ReaderAdmissionWitness V b) :
-    let cx := Admission.streamContext _root_.Address.admissionHash w.table w.prelude
+    (w : IxVM.V05.ReaderAdmissionWitness V b) :
+    let cx := Admission.streamContext IxVM.V05.blake3 w.table w.prelude
       (Ix.Cert.Stream.decodedOf w.env w.order) (Ix.Cert.blobsOf w.env w.order) (Ix.Cert.hintsOf w.env)
     ∃ final decls,
       w.fullDecls.toList.filter (fun d => !d.isGenerated) = decls.toList ∧
-      Admission.prepareBare _root_.Address.admissionHash b w.prelude w.limits
+      IxVM.V05.prepareBare b w.prelude w.limits
         (Ix.Cert.recordsOf w.env w.order) (Ix.Cert.blobsOf w.env w.order) (Ix.Cert.hintsOf w.env) =
         .ok (evidenceOf cx final w.table, Frontend.preparePrelude w.prelude.ix decls) := by
   dsimp only

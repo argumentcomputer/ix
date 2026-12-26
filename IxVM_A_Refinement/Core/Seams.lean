@@ -52,7 +52,7 @@ def addr (h : Heap F) (v : SourceValue F) (a : _root_.Address) : Prop :=
   ∃ a' : Bytes.Address, Bytes.RepAddressRef addrTy h a' v ∧ ixAddr a' = a
 
 /-- (Ingress → Core, Decls) **The loaded-constant seam, first definition**: `ptr` points to a converted
-constant of a record that `bytes` decode to (`Ixon.deConstant`), which represents (`CIRep`,
+constant of a record that `bytes` decode to (`IxVM.V05.Ixon.deConstant`), which represents (`CIRep`,
 under `E₀`'s role table's keying) a constant the kernel's reading of the record stores.
 
 *Provisional.* What "the reading stores" is (the reader's reading of the one record in the
@@ -60,8 +60,8 @@ records `E₀`, up to binder data) is fixed with the record-conversion and assem
 nothing in the core reads `loaded` (the core reads `LoadFacts`). -/
 def loaded (E₀ : Ixon.Env) (h : Heap F) (ptr : SourceValue F) (bytes : ByteArray) : Prop :=
   ∃ (c : Ixon.Constant) (t : Ix.Kernel.RoleTable) (ci : Ix.Kernel.ConstantInfo .anon),
-    Ixon.deConstant bytes = .ok c ∧
-    (∀ rb, E₀.roleBinding = some rb → Ix.Kernel.RoleTable.ofBytes rb.bytes = some t) ∧
+    IxVM.V05.Ixon.deConstant bytes = .ok c ∧
+    (∀ rb, E₀.roleBinding = some rb → IxVM.V05.RoleTable.ofBytes rb.bytes = some t) ∧
     CIPtrRep (keyOf t) h ptr ci
 
 /-- **The derivation contains an accepting check of the constant at `a`** under a role context

@@ -233,7 +233,7 @@ theorem get_ci_iprj_at (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Call F
     rw [hb, hdec] at hex
     exact Except.ok.inj hex
   subst hc
-  have haddr' : Core.ixAddr a = memberAddr p.block p.idx.toNat (.indc ind) :=
+  have haddr' : Core.ixAddr a = IxVM.V05.memberAddr p.block p.idx.toNat (.indc ind) :=
     haddr.symm.trans (iprj_canonical ind hex htv hinfo).2
   have hkey : keyOf t (Core.ixAddr a) = Core.keyOf t (Core.iprjAddr p.block p.idx.toNat) := by
     rw [haddr', memberAddr_indc, keyOf_eq]
@@ -414,7 +414,7 @@ theorem recordAt_of_recordOf {E : Ixon.Env} (hdec : Ingress.EnvDecoded E) {a : _
 /-- The exact decoding at an address of the store, in the form the ingress record lemmas take. -/
 theorem decoded_at_of_recordOf {E : Ixon.Env} {a : _root_.Address} {c : Ixon.Constant}
     (h : recordOf E a = some c) :
-    ∀ lc, E.consts.get? a = some lc → Ixon.deConstantExact lc.rawBytes = .ok c := by
+    ∀ lc, E.consts.get? a = some lc → IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c := by
   intro lc hlc
   obtain ⟨lc₀, hlc₀, hex⟩ := LoadedReads.recordOf_inv h
   rw [hlc₀] at hlc
@@ -685,7 +685,7 @@ theorem formerLoads_of_block {t : Ix.Kernel.RoleTable} (ht : t.check = .ok ()) {
       rw [hx]
       exact recordAt_of_recordOf hdec hproj
     have hdecA : ∀ lc, E.consts.get? (Core.ixAddr a) = some lc →
-        Ixon.deConstantExact lc.rawBytes = .ok (memberProjection B 0 (.indc ind)) := by
+        IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok (memberProjection B 0 (.indc ind)) := by
       rw [hx]
       exact decoded_at_of_recordOf hproj
     obtain ⟨nl', ty'', u', blk', b', hld', hb', hbB', -, -⟩ :=

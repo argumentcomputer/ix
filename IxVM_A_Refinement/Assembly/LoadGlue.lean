@@ -14,7 +14,7 @@ interface `DeclStoreFacts`:
 1. **`sentinelEnv E InstalledAddr`**:
    keeps `E.consts[a]` at every `a` with `InstalledAddr a` and replaces every uninstalled entry
    `a ∈ E.consts` (`¬ InstalledAddr a`) with `sentinelLazy := Ingress.mkLazyConst ByteArray.empty dummyConst`.
-   Because `Ixon.deConstant ByteArray.empty` and `Ixon.deConstantExact ByteArray.empty` fail and
+   Because `IxVM.V05.Ixon.deConstant ByteArray.empty` and `IxVM.V05.Ixon.deConstantExact ByteArray.empty` fail and
    `Ixon.serConstant` on any wire-valid constant is non-empty, `Core.Good` (`Core.load_escape`)
    immediately rules out any `Ingress::get_ci` or `Ingress::load_verified_constant` call on an
    uninstalled address in `E.consts`.
@@ -53,25 +53,25 @@ def sentinelLazy : Ixon.LazyConstant :=
 @[simp] theorem sentinelLazy_rawBytes : sentinelLazy.rawBytes = ByteArray.empty :=
   Ingress.mkLazyConst_rawBytes ByteArray.empty dummyConst
 
-/-- `Ixon.deConstant` never succeeds on `ByteArray.empty`. -/
+/-- `IxVM.V05.Ixon.deConstant` never succeeds on `ByteArray.empty`. -/
 theorem deConstant_empty_ne_ok (c : Ixon.Constant) :
-    Ixon.deConstant ByteArray.empty ≠ .ok c := by
+    IxVM.V05.Ixon.deConstant ByteArray.empty ≠ .ok c := by
   intro h
   change Except.error "EOF" = Except.ok c at h
   cases h
 
-/-- `Ixon.deConstantExact` never succeeds on `ByteArray.empty`. -/
+/-- `IxVM.V05.Ixon.deConstantExact` never succeeds on `ByteArray.empty`. -/
 theorem deConstantExact_empty_ne_ok (c : Ixon.Constant) :
-    Ixon.deConstantExact ByteArray.empty ≠ .ok c := by
+    IxVM.V05.Ixon.deConstantExact ByteArray.empty ≠ .ok c := by
   intro h
   change Except.error "EOF" = Except.ok c at h
   cases h
 
 /-- Any wire-valid `Ixon.Constant` serializes to a non-empty `ByteArray`. -/
-theorem serConstant_ne_empty {c : Ixon.Constant} (hwf : c.wireWF) :
+theorem serConstant_ne_empty {c : Ixon.Constant} (hwf : IxVM.V05.Ixon.Constant.wireWF c) :
     Ixon.serConstant c ≠ ByteArray.empty := by
   intro hemp
-  have hdec := Ixon.Verify.deConstantExact_serConstant c hwf
+  have hdec := IxVM.V05.Ixon.deConstantExact_serConstant c hwf
   rw [hemp] at hdec
   exact deConstantExact_empty_ne_ok c hdec
 
@@ -260,7 +260,7 @@ theorem recordAt_sentinelEnv_of_installed (E : Ixon.Env) (InstalledAddr : _root_
 /-! ## Section 2: Sentinel contradiction / `InstalledAddr` forcing under `Core.Good` -/
 
 /-- Under `Core.Good` on `sentinelEnv E InstalledAddr`, any address `x` present in `E.consts`
-whose hashed bytes decode via `Ixon.deConstant` MUST satisfy `InstalledAddr x`: otherwise
+whose hashed bytes decode via `IxVM.V05.Ixon.deConstant` MUST satisfy `InstalledAddr x`: otherwise
 `sentinelEnv` holds `ByteArray.empty` at `x`, `Core.load_escape` forces `bytes = ByteArray.empty`,
 and `deConstant_empty_ne_ok` contradicts decoding. -/
 theorem sentinelEnv_installed_of_good_deConstant {E : Ixon.Env}
@@ -270,8 +270,8 @@ theorem sentinelEnv_installed_of_good_deConstant {E : Ixon.Env}
     (hmem : (E.consts.get? x).isSome = true)
     (hg : Core.Good c cs)
     (hh : Hashed cs bytes)
-    (haddr : _root_.Address.blake3Pure bytes = x)
-    (hdec : Ixon.deConstant bytes = .ok cm) :
+    (haddr : IxVM.V05.blake3 bytes = x)
+    (hdec : IxVM.V05.Ixon.deConstant bytes = .ok cm) :
     InstalledAddr x := by
   by_contra hni
   obtain ⟨lc₀, hlc₀⟩ := Option.isSome_iff_exists.mp hmem
@@ -291,8 +291,8 @@ theorem sentinelEnv_installed_of_good_deConstantExact {E : Ixon.Env}
     (hmem : (E.consts.get? x).isSome = true)
     (hg : Core.Good c cs)
     (hh : Hashed cs bytes)
-    (haddr : _root_.Address.blake3Pure bytes = x)
-    (hex : Ixon.deConstantExact bytes = .ok cm) :
+    (haddr : IxVM.V05.blake3 bytes = x)
+    (hex : IxVM.V05.Ixon.deConstantExact bytes = .ok cm) :
     InstalledAddr x :=
   sentinelEnv_installed_of_good_deConstant hE hmem hg hh haddr
     (Ingress.deConstant_of_deConstantExact hex)
@@ -316,7 +316,7 @@ wire-valid constant `cst` is necessarily an `InstalledAddr` entry inherited from
 theorem sentinelEnv_installed_of_serConstant {E : Ixon.Env}
     {InstalledAddr : _root_.Address → Prop} {x : _root_.Address}
     {lc : Ixon.LazyConstant} {cst : Ixon.Constant}
-    (hwf : cst.wireWF)
+    (hwf : IxVM.V05.Ixon.Constant.wireWF cst)
     (hlc : (sentinelEnv E InstalledAddr).consts.get? x = some lc)
     (hraw : lc.rawBytes = Ixon.serConstant cst) :
     InstalledAddr x ∧ E.consts.get? x = some lc := by
@@ -328,25 +328,25 @@ theorem sentinelEnv_installed_of_serConstant {E : Ixon.Env}
 /-! ## Section 3: `DeclStoreFacts` and `loadFacts_of_declStoreFacts` -/
 
 /-- Store-decoded witness on hashed constant preimages: whenever a good derivation hashes `bytes`
-at address `x` with `Ixon.deConstantExact bytes = .ok cm`, `c.E.consts` holds an entry at `x`
+at address `x` with `IxVM.V05.Ixon.deConstantExact bytes = .ok cm`, `c.E.consts` holds an entry at `x`
 whose cached value and `rawBytes` decode to `cm`. -/
 def DecodedOnHashed (c : Core.Ctx) : Prop :=
   ∀ (cs : List (Call F)) (x : _root_.Address) (bytes : ByteArray) (cm : Ixon.Constant),
     Core.Good c cs →
     Hashed cs bytes →
-    _root_.Address.blake3Pure bytes = x →
-    Ixon.deConstantExact bytes = .ok cm →
+    IxVM.V05.blake3 bytes = x →
+    IxVM.V05.Ixon.deConstantExact bytes = .ok cm →
     ∃ lc : Ixon.LazyConstant,
       c.E.consts.get? x = some lc ∧
       lc.get? = some cm ∧
-      Ixon.deConstantExact lc.rawBytes = .ok cm ∧
-      Ixon.deConstant lc.rawBytes = .ok cm
+      IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok cm ∧
+      IxVM.V05.Ixon.deConstant lc.rawBytes = .ok cm
 
 /-- `CanonicalAt c.E`: any `LazyConstant` in `c.E.consts` whose `rawBytes` serialize a wire-valid
 empty-tables `Ixon.Constant` materializes to that constant's `info`. -/
 def CanonicalAt (E : Ixon.Env) : Prop :=
   ∀ (x : _root_.Address) (lc : Ixon.LazyConstant) (info : Ixon.ConstantInfo),
-    (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF →
+    IxVM.V05.Ixon.Constant.wireWF (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant) →
     E.consts.get? x = some lc →
     lc.rawBytes = Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩ →
     ∀ cm, lc.get? = some cm → cm.info = info
@@ -596,7 +596,7 @@ theorem loadFacts_of_declStoreFacts {c : Core.Ctx} (hd : DeclStoreFacts c) :
     intro ap r h h' cs a cst ev hg ha hrec
     obtain ⟨_, bytes, c', hh, haddr, hex, _, _, _, _, _, _, cRep⟩ :=
       Ingress.load_verified_constant_decode ha ev
-    have haddr' : _root_.Address.blake3Pure ⟨bytes.toArray⟩ = Core.ixAddr a := haddr
+    have haddr' : IxVM.V05.blake3 ⟨bytes.toArray⟩ = Core.ixAddr a := haddr
     obtain ⟨lc, hlc, hget, _, _⟩ :=
       hd.decodedOnHashed cs (Core.ixAddr a) ⟨bytes.toArray⟩ c' hg hh haddr' hex
     have hc_eq : c' = cst := by
@@ -628,8 +628,8 @@ theorem loadFacts_of_declStoreFacts {c : Core.Ctx} (hd : DeclStoreFacts c) :
 theorem decodedOnHashed_of_envDecoded {c : Core.Ctx}
     (hdec : Ingress.EnvDecoded c.E)
     (hmem : ∀ cs x bytes cm,
-      Core.Good c cs → Hashed cs bytes → _root_.Address.blake3Pure bytes = x →
-      Ixon.deConstantExact bytes = .ok cm → (c.E.consts.get? x).isSome = true) :
+      Core.Good c cs → Hashed cs bytes → IxVM.V05.blake3 bytes = x →
+      IxVM.V05.Ixon.deConstantExact bytes = .ok cm → (c.E.consts.get? x).isSome = true) :
     DecodedOnHashed c := by
   intro cs x bytes cm hg hh haddr hex
   obtain ⟨lc, hlc⟩ := Option.isSome_iff_exists.mp (hmem cs x bytes cm hg hh haddr hex)
@@ -647,8 +647,8 @@ theorem decodedOnHashed_sentinelEnv {E : Ixon.Env} {InstalledAddr : _root_.Addre
     (hE : c.E = sentinelEnv E InstalledAddr)
     (hdec : Ingress.EnvDecoded E)
     (hmem : ∀ cs x bytes cm,
-      Core.Good c cs → Hashed cs bytes → _root_.Address.blake3Pure bytes = x →
-      Ixon.deConstantExact bytes = .ok cm → (E.consts.get? x).isSome = true) :
+      Core.Good c cs → Hashed cs bytes → IxVM.V05.blake3 bytes = x →
+      IxVM.V05.Ixon.deConstantExact bytes = .ok cm → (E.consts.get? x).isSome = true) :
     DecodedOnHashed c := by
   intro cs x bytes cm hg hh haddr hex
   have his := hmem cs x bytes cm hg hh haddr hex

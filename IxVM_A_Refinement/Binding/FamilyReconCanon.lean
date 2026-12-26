@@ -280,7 +280,7 @@ private theorem record_eq_of_hashed {rootCalls cs : List (Call F)} {E₀ : Ixon.
     (hS : LoadedReads.RunStore rootCalls E₀) (hsub : ∀ c ∈ cs, c ∈ rootCalls)
     {a : _root_.Address} {c c' : Ixon.Constant} {bytes : ByteArray}
     (hrec : recordOf E₀ a = some c) (hh : Hashed cs bytes)
-    (ha : Address.blake3Pure bytes = a) (hde : Ixon.deConstantExact bytes = .ok c') :
+    (ha : IxVM.V05.blake3 bytes = a) (hde : IxVM.V05.Ixon.deConstantExact bytes = .ok c') :
     c' = c := by
   rw [hS.recordOf_eq_recordAt] at hrec
   exact hS.record_eq hrec (Core.hashed_mono hsub hh) ha hde
@@ -291,8 +291,8 @@ private theorem get_ci_record_eq {rootCalls cs : List (Call F)} {E₀ : Ixon.Env
     {a : Bytes.Address} {xa p : SourceValue F} {h m : Heap F}
     (ra : Bytes.RepAddressRef addrTy h a xa) (ev : ObsFn W "Ingress::get_ci" [xa] h p m cs)
     {rawBytes : ByteArray} {c : Ixon.Constant}
-    (hh : Hashed cs rawBytes) (ha : Address.blake3Pure rawBytes = ixAddr a)
-    (hde : Ixon.deConstantExact rawBytes = .ok c) :
+    (hh : Hashed cs rawBytes) (ha : IxVM.V05.blake3 rawBytes = ixAddr a)
+    (hde : IxVM.V05.Ixon.deConstantExact rawBytes = .ok c) :
     recordOf E₀ (ixAddr a) = some c := by
   obtain ⟨c', hrec⟩ := LoadedReads.recordAt_of_get_ci hH ⟨a, ra, rfl⟩ ev hsub
   have hc := hS.record_eq hrec (Core.hashed_mono hsub hh) ha hde
@@ -363,8 +363,8 @@ private theorem get_ci_dprj_block_stored {rootCalls cs : List (Call F)} {E₀ : 
     {c cb : Ixon.Constant} {prj : Ixon.DefinitionProj} {blkBytes : ByteArray}
     (ra : Bytes.RepAddressRef addrTy h a xa) (ev : ObsFn W "Ingress::get_ci" [xa] h p m cs)
     (hcE : recordOf E₀ (ixAddr a) = some c) (hci : c.info = .dPrj prj)
-    (hhB : Hashed cs blkBytes) (haB : Address.blake3Pure blkBytes = prj.block)
-    (hexB : Ixon.deConstantExact blkBytes = .ok cb) :
+    (hhB : Hashed cs blkBytes) (haB : IxVM.V05.blake3 blkBytes = prj.block)
+    (hexB : IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb) :
     recordOf E₀ prj.block = some cb := by
   obtain ⟨_, c0, _, hh0, ha0, hex0, -, hhead⟩ := Claim.get_ci_head ra ev
   have hc0 : c0 = c := record_eq_of_hashed hS hsub hcE hh0 ha0 hex0
@@ -381,8 +381,8 @@ private theorem get_ci_iprj_block_stored {rootCalls cs : List (Call F)} {E₀ : 
     {c cb : Ixon.Constant} {prj : Ixon.InductiveProj} {blkBytes : ByteArray}
     (ra : Bytes.RepAddressRef addrTy h a xa) (ev : ObsFn W "Ingress::get_ci" [xa] h p m cs)
     (hcE : recordOf E₀ (ixAddr a) = some c) (hci : c.info = .iPrj prj)
-    (hhB : Hashed cs blkBytes) (haB : Address.blake3Pure blkBytes = prj.block)
-    (hexB : Ixon.deConstantExact blkBytes = .ok cb) :
+    (hhB : Hashed cs blkBytes) (haB : IxVM.V05.blake3 blkBytes = prj.block)
+    (hexB : IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb) :
     recordOf E₀ prj.block = some cb := by
   obtain ⟨_, c0, _, hh0, ha0, hex0, -, hhead⟩ := Claim.get_ci_head ra ev
   have hc0 : c0 = c := record_eq_of_hashed hS hsub hcE hh0 ha0 hex0
@@ -399,8 +399,8 @@ private theorem get_ci_cprj_block_stored {rootCalls cs : List (Call F)} {E₀ : 
     {c cb : Ixon.Constant} {prj : Ixon.ConstructorProj} {blkBytes : ByteArray}
     (ra : Bytes.RepAddressRef addrTy h a xa) (ev : ObsFn W "Ingress::get_ci" [xa] h p m cs)
     (hcE : recordOf E₀ (ixAddr a) = some c) (hci : c.info = .cPrj prj)
-    (hhB : Hashed cs blkBytes) (haB : Address.blake3Pure blkBytes = prj.block)
-    (hexB : Ixon.deConstantExact blkBytes = .ok cb) :
+    (hhB : Hashed cs blkBytes) (haB : IxVM.V05.blake3 blkBytes = prj.block)
+    (hexB : IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb) :
     recordOf E₀ prj.block = some cb := by
   obtain ⟨_, c0, _, hh0, ha0, hex0, -, hhead⟩ := Claim.get_ci_head ra ev
   have hc0 : c0 = c := record_eq_of_hashed hS hsub hcE hh0 ha0 hex0
@@ -886,7 +886,7 @@ theorem modeledAnswers_ofStore {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTa
         | none => rfl
         | some lc =>
           obtain ⟨c', hc', hce⟩ := hRec.1 y lc hget
-          show (Ixon.deConstantExact lc.rawBytes).toOption = lc.get?
+          show (IxVM.V05.Ixon.deConstantExact lc.rawBytes).toOption = lc.get?
           rw [hce, hc']; rfl
       exact heq.trans (hRec.2.1 y c hy))
       hcl hSba b hbEc
@@ -908,8 +908,8 @@ theorem modeledAnswers_stepStore {rootCalls : List (Call F)} {t : Ix.Kernel.Role
     (hst : StepStore rootCalls t E₀ Ec) :
     ModeledAnswers rootCalls (fun _ => True) (ReconView.ofStore t E₀) := by
   let E₀' : Ixon.Env := { E₀ with roleBinding := none }
-  have hpre : ∀ x bs, View.Preimage { env := E₀' } x bs →
-      Hashed rootCalls bs ∧ Address.blake3Pure bs = x := by
+  have hpre : ∀ x bs, IxVM.V05.View.Preimage { env := E₀' } x bs →
+      Hashed rootCalls bs ∧ IxVM.V05.blake3 bs = x := by
     intro x bs hp
     rcases hp with ⟨lc, hget, rfl⟩ | hbl | ⟨_, hrb, -⟩ | ⟨_, ht, -⟩
     · exact hS.loaded.1 x lc hget
@@ -1214,7 +1214,7 @@ theorem recrLoad_ofStore {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
     {r : Ixon.Recursor}
     (hsub : ∀ c ∈ cs, c ∈ rootCalls) (hSrb : Held R rb) (hcrbE : recordOf E₀ rb = some crb)
     (hmuts : crb.info = .muts rs) (hk : rs[k]? = some (.recr r))
-    (ha_addr : ixAddr a = memberAddr rb k (.recr r))
+    (ha_addr : ixAddr a = IxVM.V05.memberAddr rb k (.recr r))
     (ra : Bytes.RepAddressRef addrTy h a xa)
     (ev : ObsFn W "Ingress::get_ci" [xa] h p m cs) (ldci : loadValue m p = .ok ci) :
     ∃ (ty : KExpr) (tyPtr rulesPtr blkPtr : SourceValue F) (ba : Bytes.Address),
@@ -1237,7 +1237,7 @@ theorem recrLoad_ofStore {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
   obtain ⟨rawBytes, c, hh, ha, hex, -, hblk⟩ := Ingress.get_ci_block_trace_spec hbd_cs ra ev
   have hcE : recordOf E₀ (ixAddr a) = some c := get_ci_record_eq hS hH hsub ra ev hh ha hex
   have hcrbR : recordOf R rb = some crb := held_of_agree hRagree hSrb hcrbE
-  have hprojR : recordOf R (memberAddr rb k (.recr r)) = some (memberProjection rb k (.recr r)) :=
+  have hprojR : recordOf R (IxVM.V05.memberAddr rb k (.recr r)) = some (memberProjection rb k (.recr r)) :=
     (hcl.2 rb crb rs hcrbR hmuts k (.recr r) hk).1
   rw [← ha_addr] at hprojR
   have hcEq : c = memberProjection rb k (.recr r) := (hRagree _ _ _ hprojR hcE).symm
@@ -1259,7 +1259,7 @@ theorem recrLoad_ofStore {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTable}
       have hbl : blkBytes.size = blkBytes.data.toList.length := by
         simp only [ByteArray.size, Array.length_toList]
       omega
-    have := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound blkBytes cb hexB
+    have := IxVM.V05.Ixon.deConstantExact_resource_bound blkBytes cb hexB
     have := Claim.muts_size_le hmuts
     have h64 : UInt64.size = 18446744073709551616 := rfl
     omega
@@ -1304,7 +1304,7 @@ theorem recrLoad_rawConvExpr {rootCalls : List (Call F)} {E₀ R : Ixon.Env}
     {r : Ixon.Recursor}
     (hsub : ∀ c ∈ cs, c ∈ rootCalls) (hSrb : Held R rb) (hcrbE : recordOf E₀ rb = some crb)
     (hmuts : crb.info = .muts rs) (hk : rs[k]? = some (.recr r))
-    (ha_addr : ixAddr a = memberAddr rb k (.recr r))
+    (ha_addr : ixAddr a = IxVM.V05.memberAddr rb k (.recr r))
     (ra : Bytes.RepAddressRef addrTy h a xa)
     (ev : ObsFn W "Ingress::get_ci" [xa] h p m cs) (ldci : loadValue m p = .ok ci)
     (hci : ci = .construct kciEnum "Rec"
@@ -1315,7 +1315,7 @@ theorem recrLoad_rawConvExpr {rootCalls : List (Call F)} {E₀ R : Ixon.Env}
   obtain ⟨rawBytes, c, hh, ha, hex, -, hblk⟩ := Ingress.get_ci_block_trace_spec hbd_cs ra ev
   have hcE : recordOf E₀ (ixAddr a) = some c := get_ci_record_eq hS hH hsub ra ev hh ha hex
   have hcrbR : recordOf R rb = some crb := held_of_agree hRagree hSrb hcrbE
-  have hprojR : recordOf R (memberAddr rb k (.recr r)) = some (memberProjection rb k (.recr r)) :=
+  have hprojR : recordOf R (IxVM.V05.memberAddr rb k (.recr r)) = some (memberProjection rb k (.recr r)) :=
     (hcl.2 rb crb rs hcrbR hmuts k (.recr r) hk).1
   rw [← ha_addr] at hprojR
   have hcEq : c = memberProjection rb k (.recr r) := (hRagree _ _ _ hprojR hcE).symm
@@ -1337,7 +1337,7 @@ theorem recrLoad_rawConvExpr {rootCalls : List (Call F)} {E₀ R : Ixon.Env}
       have hbl : blkBytes.size = blkBytes.data.toList.length := by
         simp only [ByteArray.size, Array.length_toList]
       omega
-    have := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound blkBytes cb hexB
+    have := IxVM.V05.Ixon.deConstantExact_resource_bound blkBytes cb hexB
     have := Claim.muts_size_le hmuts
     have h64 : UInt64.size = 18446744073709551616 := rfl
     omega

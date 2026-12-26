@@ -271,7 +271,7 @@ theorem observed_native_former_input {base : Core.Ctx}
     (selfKeyed : ∀ k a m name,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[k]? = some a →
       self k = some m → m = .ok name → name = base.κ a)
-    (blobReads : ∀ a bytes, Hashed loadCalls bytes → Address.blake3Pure bytes = a →
+    (blobReads : ∀ a bytes, Hashed loadCalls bytes → IxVM.V05.blake3 bytes = a →
       cx.blob a = some bytes) :
     ∃ (cv : Ix.Kernel.ConstantVal .anon) (tree : Ingress.BinderTreeData) (plan : List Core.KLevel),
       IxVM.Consistency.ValStored cv
@@ -386,7 +386,7 @@ theorem native_former_reload {base : Core.Ctx} {block : Bytes.Address} {i : F}
     (selfKeyed : ∀ k a m name,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[k]? = some a →
       self k = some m → m = .ok name → name = base.κ a)
-    (blobReads : ∀ a bytes, Hashed calls bytes → Address.blake3Pure bytes = a →
+    (blobReads : ∀ a bytes, Hashed calls bytes → IxVM.V05.blake3 bytes = a →
       cx.blob a = some bytes) :
     Decl.CIPtrRepExact base.κ h' ptr (.indInfo cv caps) := by
   exact native_former_reload_of_blobAgreement source blockShape memberAt stored built planned image read varsBounded levelsDefined caps loaded goodLoad blockRep keyed selfKeyed (Ingress.HashedBlobReadAgreement.of_stored blobReads)
@@ -468,7 +468,7 @@ theorem native_former_getCI_reload {base : Core.Ctx} {block address : Bytes.Addr
     (selfKeyed : ∀ k a m name,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[k]? = some a →
       self k = some m → m = .ok name → name = base.κ a)
-    (blobReads : ∀ a bytes, Hashed calls bytes → Address.blake3Pure bytes = a →
+    (blobReads : ∀ a bytes, Hashed calls bytes → IxVM.V05.blake3 bytes = a →
       cx.blob a = some bytes) :
     Decl.CIPtrRepExact base.κ h' ptr (.indInfo cv caps) := by
   exact native_former_getCI_reload_of_blobAgreement source projectionSource projectionShape blockShape memberAt stored built planned image read varsBounded levelsDefined caps loaded goodLoad addressRep keyed selfKeyed (Ingress.HashedBlobReadAgreement.of_stored blobReads)

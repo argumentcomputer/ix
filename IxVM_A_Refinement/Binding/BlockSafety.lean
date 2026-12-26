@@ -184,10 +184,10 @@ private theorem sum_mutConstCount_le_resourceSum :
 private theorem sum_mutConstCount_lt_bound {rawBytes : ByteArray} {cb : Ixon.Constant}
     {ms : Array Ixon.MutConst}
     (hsz : rawBytes.size < 4294967296)
-    (hdeExact : Ixon.deConstantExact rawBytes = .ok cb)
+    (hdeExact : IxVM.V05.Ixon.deConstantExact rawBytes = .ok cb)
     (hms : cb.info = .muts ms) :
     (ms.toList.map mutConstCount).sum < 8589934592 := by
-  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound rawBytes cb hdeExact
+  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound rawBytes cb hdeExact
   have hsum := sum_mutConstCount_le_resourceSum ms.toList
   have hinfo : (ms.toList.map Ixon.MutConst.resourceSize).sum ≤ cb.resourceSize := by
     dsimp [Ixon.Constant.resourceSize]

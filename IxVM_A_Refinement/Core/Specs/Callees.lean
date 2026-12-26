@@ -134,7 +134,7 @@ address), and the result is the record of `c.E` at the address, decoded, shallow
 def load_verified_constant : SpecFn := fun c args h r h' calls =>
   ∀ ap (a : Bytes.Address), args = [ap] → CoreGood c calls → RepAddr h a ap →
     (∃ bytes : List UInt8, Hashed calls ⟨bytes.toArray⟩ ∧
-      Address.blake3Pure ⟨bytes.toArray⟩ = ixAddr a) ∧
+      IxVM.V05.blake3 ⟨bytes.toArray⟩ = ixAddr a) ∧
     ∀ cst, Ix.Cert.recordAt c.E (ixAddr a) = some cst → ConstShapeRep h' cst r
 
 /-- `Ingress::build_recur_addrs(members, block)`: the projection-record addresses of the block's
@@ -173,10 +173,10 @@ def put_constant : SpecFn := fun c args h r h' calls =>
     ProjConstRep h info cv → RepBytes h rest tl →
       RepBytes h' ((Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩).data.toList ++ rest) r
 
-/-- `Blake3::bytes_to_addr(bytes)`: the BLAKE3 address of the bytes (`Address.blake3Pure`). -/
+/-- `Blake3::bytes_to_addr(bytes)`: the BLAKE3 address of the bytes (`IxVM.V05.blake3`). -/
 def bytes_to_addr : SpecFn := fun c args h r h' calls =>
   ∀ bp (bytes : List UInt8), args = [bp] → CoreGood c calls → RepBytes h bytes bp →
-    ∃ a : Bytes.Address, RepAddr h' a r ∧ ixAddr a = Address.blake3Pure ⟨bytes.toArray⟩
+    ∃ a : Bytes.Address, RepAddr h' a r ∧ ixAddr a = IxVM.V05.blake3 ⟨bytes.toArray⟩
 
 /-! ## The modeled route's gates -/
 

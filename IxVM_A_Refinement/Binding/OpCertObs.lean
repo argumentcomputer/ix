@@ -335,9 +335,9 @@ private theorem claimInfo_defn' {h : Heap F} {info : Ixon.ConstantInfo} {dv : So
 
 private theorem refs_size_lt_bound_cert {rawBytes : ByteArray} {c : Ixon.Constant}
     (hsz : rawBytes.size < 4294967296)
-    (hdeExact : Ixon.deConstantExact rawBytes = .ok c) :
+    (hdeExact : IxVM.V05.Ixon.deConstantExact rawBytes = .ok c) :
     c.refs.size < 8589934592 := by
-  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound rawBytes c hdeExact
+  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound rawBytes c hdeExact
   have hrefs : c.refs.size ≤ c.resourceSize := by
     dsimp [Ixon.Constant.resourceSize]
     omega
@@ -348,8 +348,8 @@ once the walk found their records to be no block. -/
 def CertRefsStoredAt (calls : List (Call F)) (t : Ix.Kernel.RoleTable)
     (env : Ix.Kernel.Env .anon) (b : Bytes.Address) (thm : _root_.Address) : Prop :=
   ∀ (rawBytes : ByteArray) (c : Ixon.Constant), Hashed calls rawBytes →
-    rawBytes.size < 4294967296 → Address.blake3Pure rawBytes = thm →
-    Ixon.deConstantExact rawBytes = .ok c →
+    rawBytes.size < 4294967296 → IxVM.V05.blake3 rawBytes = thm →
+    IxVM.V05.Ixon.deConstantExact rawBytes = .ok c →
     ∀ i ∈ IxVM.Consistency.usedRefIdxs c, ∀ x : Bytes.Address,
       c.refs.toList[i]? = some (ixAddr x) → x ≠ b → Claim.NotBlockIn calls (ixAddr x) →
       ∃ ci, env.find? (keyOf t (ixAddr x)) = some ci
@@ -360,8 +360,8 @@ certificate's value with the operation's address as its second argument, reaches
 the call's output heap) no projection whose structure is at `b`. -/
 def CertProjFreeAt (calls : List (Call F)) (b : Bytes.Address) (thm : _root_.Address) : Prop :=
   ∀ (rawBytes : ByteArray) (c : Ixon.Constant), Hashed calls rawBytes →
-    rawBytes.size < 4294967296 → Address.blake3Pure rawBytes = thm →
-    Ixon.deConstantExact rawBytes = .ok c →
+    rawBytes.size < 4294967296 → IxVM.V05.blake3 rawBytes = thm →
+    IxVM.V05.Ixon.deConstantExact rawBytes = .ok c →
     ∀ d : Ixon.Definition, c.info = .defn d →
     ∀ (recurAddrs : List _root_.Address) (univs : List Ixon.Univ)
       (blobs : List (_root_.Address × ByteArray)) (bound : Nat) (h : Heap F) (p : SourceValue F),

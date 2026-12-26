@@ -289,9 +289,9 @@ structure ModeledBlockLoadCtx (C : Core.Ctx) (new : List (ConstantInfo .anon))
   ms_u64 : ms.size < UInt64.size
   indcs : ∀ m ∈ ms.toList, ∃ ind, m = .indc ind
   members : ∀ i m, ms[i]? = some m →
-    recordOf C.E (memberAddr A i m) = some (memberProjection A i m)
+    recordOf C.E (IxVM.V05.memberAddr A i m) = some (memberProjection A i m)
   ctors : ∀ i ind j, ms[i]? = some (.indc ind) → j < ind.ctors.size →
-    recordOf C.E (ctorAddr A i j) = some (constructorProjection A i j)
+    recordOf C.E (IxVM.V05.ctorAddr A i j) = some (constructorProjection A i j)
   record : recordOf C.E A = some cb
   route : ModeledAt C.E A
   routeTrue : Route.blockRoute C.E A = some true
@@ -440,8 +440,8 @@ private theorem ModeledBlockLoadCtx.famNew_block (hL : ModeledBlockLoadCtx C new
 
 private theorem ModeledBlockLoadCtx.block_eq (hL : ModeledBlockLoadCtx C new A cb ms)
     {cs : List (Call F)} (hnc : ¬ View.HashedCollision { env := C.E } [] cs)
-    {blkBytes : ByteArray} (hh : Hashed cs blkBytes) (ha : Address.blake3Pure blkBytes = A)
-    {cb' : Ixon.Constant} (hex : Ixon.deConstantExact blkBytes = .ok cb') : cb' = cb := by
+    {blkBytes : ByteArray} (hh : Hashed cs blkBytes) (ha : IxVM.V05.blake3 blkBytes = A)
+    {cb' : Ixon.Constant} (hex : IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb') : cb' = cb := by
   obtain ⟨lcB, hgetB, hdecB⟩ := LoadedReads.recordOf_inv hL.record
   have hbB : blkBytes = lcB.rawBytes := Core.load_escape hgetB hnc blkBytes hh ha
   rw [hbB, hdecB] at hex
@@ -636,7 +636,7 @@ private theorem ModeledBlockLoadCtx.getCI_iprj (hL : ModeledBlockLoadCtx C new A
     {addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Bytes.Address}
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) (good : Core.Good (appCtx C new) cs)
     (ha : Bytes.RepAddressRef Core.addrTy h a addr) {i : Nat} {ind : Ixon.Inductive}
-    (hget : ms[i]? = some (.indc ind)) (hx : Core.ixAddr a = memberAddr A i (.indc ind)) :
+    (hget : ms[i]? = some (.indc ind)) (hx : Core.ixAddr a = IxVM.V05.memberAddr A i (.indc ind)) :
     ∃ ci, (appCtx C new).env.find? ((appCtx C new).stored.κ (Core.ixAddr a)) = some ci ∧
       Core.CIPtrRep (appCtx C new).stored.κ h' ptr ci := by
   have hrec : recordOf C.E (Core.ixAddr a) = some (memberProjection A i (.indc ind)) := by
@@ -672,7 +672,7 @@ private theorem ModeledBlockLoadCtx.getCI_cprj (hL : ModeledBlockLoadCtx C new A
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) (good : Core.Good (appCtx C new) cs)
     (ha : Bytes.RepAddressRef Core.addrTy h a addr) {i j : Nat} {ind : Ixon.Inductive}
     (hget : ms[i]? = some (.indc ind)) (hj : j < ind.ctors.size)
-    (hx : Core.ixAddr a = ctorAddr A i j) :
+    (hx : Core.ixAddr a = IxVM.V05.ctorAddr A i j) :
     ∃ ci, (appCtx C new).env.find? ((appCtx C new).stored.κ (Core.ixAddr a)) = some ci ∧
       Core.CIPtrRep (appCtx C new).stored.κ h' ptr ci := by
   have hrec : recordOf C.E (Core.ixAddr a) = some (constructorProjection A i j) := by
@@ -1226,7 +1226,7 @@ structure ModeledRecsLoadCtx (C : Core.Ctx) (new : List (ConstantInfo .anon))
   rmuts : crb.info = .muts rs
   recrs : ∀ m ∈ rs.toList, ∃ r, m = .recr r
   rmembers : ∀ i m, rs[i]? = some m →
-    recordOf C.E (memberAddr rb i m) = some (memberProjection rb i m)
+    recordOf C.E (IxVM.V05.memberAddr rb i m) = some (memberProjection rb i m)
   rrecord : recordOf C.E rb = some crb
   newRec : ∀ cn ∈ new,
     (∃ cv mI rP rls, cn = .recInfo cv mI rP rls) ∧
@@ -1291,7 +1291,7 @@ private theorem ModeledRecsLoadCtx.getCI_rprj (hL : ModeledRecsLoadCtx C new rb 
     {addr ptr : SourceValue F} {h h' : Heap F} {cs : List (Call F)} {a : Bytes.Address}
     (ev : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs) (good : Core.Good (appCtx C new) cs)
     (ha : Bytes.RepAddressRef Core.addrTy h a addr) {i : Nat} {r : Ixon.Recursor}
-    (hget : rs[i]? = some (.recr r)) (hx : Core.ixAddr a = memberAddr rb i (.recr r)) :
+    (hget : rs[i]? = some (.recr r)) (hx : Core.ixAddr a = IxVM.V05.memberAddr rb i (.recr r)) :
     ∃ ci, (appCtx C new).env.find? ((appCtx C new).stored.κ (Core.ixAddr a)) = some ci ∧
       Core.CIPtrRep (appCtx C new).stored.κ h' ptr ci := by
   have hrec : recordOf C.E (Core.ixAddr a) = some (memberProjection rb i (.recr r)) := by

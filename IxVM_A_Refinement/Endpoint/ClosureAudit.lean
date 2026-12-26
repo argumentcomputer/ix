@@ -63,8 +63,8 @@ def proofClosure (env : Environment) (root : Name) : Except String (Array Consta
 def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 
 def escapes : List Name :=
-  [``sorryAx, ``Lean.ofReduceBool, ``Lean.ofReduceNat, ``Lean.trustCompiler, ``Lean.reduceBool,
-   ``Lean.reduceNat]
+  [``sorryAx, `Lean.ofReduceBool, `Lean.ofReduceNat, `Lean.trustCompiler, `Lean.reduceBool,
+   `Lean.reduceNat]
 
 def isUnsafeConst : ConstantInfo → Bool
   | .axiomInfo v => v.isUnsafe
@@ -143,7 +143,7 @@ example {bytes : List UInt8} {i : Nat}
       "IxonDeserialize::get_constant" [stream] h r h' cs) :
     Aiur.Heap.Extends h h' ∧
     ∃ (c : Ixon.Constant) (n : Nat) (cVal restPtr : Aiur.SourceValue IxVM_A.F),
-      Ixon.getConstant { idx := i, bytes := ⟨bytes.toArray⟩ } =
+      IxVM.V05.Ixon.getConstant { idx := i, bytes := ⟨bytes.toArray⟩ } =
         .ok c { idx := i + n, bytes := ⟨bytes.toArray⟩ } ∧
       r = .tuple [cVal, restPtr] ∧
       c.info.maxLvls < Ixon.maxLevelCount ∧

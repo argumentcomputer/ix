@@ -116,9 +116,9 @@ theorem modeledBlock_step_core {L : Env .anon → NativeFam .anon → Prop}
     (hrec : recordOf E B = some cb) (hmuts : cb.info = .muts ms)
     (hinds : ∀ m ∈ ms.toList, ∃ ind, m = .indc ind)
     (hmems : ∀ i m, ms[i]? = some m →
-      recordOf E (memberAddr B i m) = some (memberProjection B i m))
+      recordOf E (IxVM.V05.memberAddr B i m) = some (memberProjection B i m))
     (hctors : ∀ i ind j, ms[i]? = some (.indc ind) → j < ind.ctors.size →
-      recordOf E (ctorAddr B i j) = some (constructorProjection B i j))
+      recordOf E (IxVM.V05.ctorAddr B i j) = some (constructorProjection B i j))
     (hfresh_mems : ∀ i < ms.size, env.find? (Core.keyOf t (Core.iprjAddr B i)) = none)
     (hused₀ : Decl.UsedRefsStored t env cb)
     (hC : FoldClauseWith.{u} L t E lim env Reg) :
@@ -251,10 +251,10 @@ theorem modeledBlockOverStep_of_run :
     fun y b hb => hE.2.2.1 y b (hblobs y b hb)
   have hrecE : recordOf E A = some c := hR₁_E A c hc₁
   have hmemsE : ∀ i m, ms[i]? = some m →
-      recordOf E (memberAddr A i m) = some (memberProjection A i m) :=
+      recordOf E (IxVM.V05.memberAddr A i m) = some (memberProjection A i m) :=
     fun i m hm => hR₁_E _ _ (hC.closed.2 A c ms hc₁ hfbr.muts i m hm).1
   have hctorsE : ∀ i ind j, ms[i]? = some (.indc ind) → j < ind.ctors.size →
-      recordOf E (ctorAddr A i j) = some (constructorProjection A i j) :=
+      recordOf E (IxVM.V05.ctorAddr A i j) = some (constructorProjection A i j) :=
     fun i ind j hm hj => hR₁_E _ _ ((hC.closed.2 A c ms hc₁ hfbr.muts i (.indc ind) hm).2 ind rfl j hj)
   exact modeledBlock_step_core linkLaws_formerOpenTrace P ht htwf hE.1 hU_E hU_E_blob hE₀_E_blob
     hrecE hfbr.muts hfbr.indcs hmemsE hctorsE hfresh_mems hused₀ (hcl E hE lim hcl' hll')

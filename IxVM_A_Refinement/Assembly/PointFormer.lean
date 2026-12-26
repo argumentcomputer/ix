@@ -85,7 +85,7 @@ theorem peer_zero_not_member {ms : Array Ixon.MutConst} {k : Nat} {ind : Ixon.In
     rw [hx]
     exact recordAt_of_recordOf hdec hproj
   have hdecA : ∀ lc, c.E.consts.get? (Core.ixAddr a) = some lc →
-      Ixon.deConstantExact lc.rawBytes = .ok (memberProjection B k (.indc ind)) := by
+      IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok (memberProjection B k (.indc ind)) := by
     rw [hx]
     exact decoded_at_of_recordOf hproj
   have hk' : (⟨k.toUInt64, B⟩ : Ixon.InductiveProj).idx.toNat = k := toUInt64_toNat_pf hk

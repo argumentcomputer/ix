@@ -52,8 +52,8 @@ that hash no collision with the store. -/
 theorem record_escape {E : Ixon.Env} (hdec : Ingress.EnvDecoded E) {cs : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] cs) {x : _root_.Address}
     {cm₀ cm : Ixon.Constant} (hrec : Ix.Cert.recordAt E x = some cm₀) {raw : ByteArray}
-    (hh : Hashed cs raw) (ha : Address.blake3Pure raw = x)
-    (hex : Ixon.deConstantExact raw = .ok cm) : cm = cm₀ := by
+    (hh : Hashed cs raw) (ha : IxVM.V05.blake3 raw = x)
+    (hex : IxVM.V05.Ixon.deConstantExact raw = .ok cm) : cm = cm₀ := by
   have hrec' : (E.consts.get? x).bind (·.get?) = some cm₀ := hrec
   cases hg : E.consts.get? x with
   | none =>
@@ -162,7 +162,7 @@ theorem basis_recordShape {E : Ixon.Env} (hdec : Ingress.EnvDecoded E) (lim : Op
 
 theorem basis_canonical {E : Ixon.Env} (hdec : Ingress.EnvDecoded E) (lim : Option Nat) :
     ∀ (x : _root_.Address) (lc : Ixon.LazyConstant) (info : Ixon.ConstantInfo),
-    (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF →
+    IxVM.V05.Ixon.Constant.wireWF (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant) →
     (bctx E lim).stored.E.consts.get? x = some lc →
     lc.rawBytes = Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩ →
       ∀ cm, lc.get? = some cm → cm.info = info :=
@@ -268,7 +268,7 @@ its canonical bytes. -/
 theorem proj_stored {p : Ixon.Constant}
     (hp : p ∈ RowReader.expectedProjsOf StoreInhabit.basisRows)
     (hnm : StoreInhabit.isMutsInfo p.info = false) {x : _root_.Address}
-    (hx : x = Address.blake3Pure (Ixon.serConstant p)) :
+    (hx : x = IxVM.V05.blake3 (Ixon.serConstant p)) :
     (basisEnv.find? (IxVM.Consistency.keyOf ctab x)).isSome = true := by
   subst hx
   rw [← LoadedReads.keyOf_eq]

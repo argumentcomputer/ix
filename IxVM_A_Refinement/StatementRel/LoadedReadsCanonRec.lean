@@ -491,7 +491,7 @@ theorem get_ci_rprj_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Cal
       rl₀.rhs.looseBVarsBounded 0 = true ∧ rl₀.rhs.allLevelParamsDefined ps = true)
       rc.rules.toList rules₀)
     (hk : rc.k = true → rc.rules.size = 1) :
-    Core.ixAddr a = memberAddr p.block p.idx.toNat (.recr rc) ∧
+    Core.ixAddr a = IxVM.V05.memberAddr p.block p.idx.toNat (.recr rc) ∧
     ∃ (ty' : Ix.Kernel.Expr .anon) (rls : List (Ix.Kernel.RecRule .anon)),
       canonAnn cb ps ((Ingress.mutsRootOffset ms.toList p.idx.toNat : Nat) : F) rc.typ ty₀ =
         some ty' ∧
@@ -515,7 +515,7 @@ theorem get_ci_rprj_canon (ht : t.check = .ok ()) {E : Ixon.Env} {cs : List (Cal
     rw [hb, hdec] at hex
     exact Except.ok.inj hex
   subst hc
-  have haddr' : Core.ixAddr a = memberAddr p.block p.idx.toNat (.recr rc) :=
+  have haddr' : Core.ixAddr a = IxVM.V05.memberAddr p.block p.idx.toNat (.recr rc) :=
     haddr.symm.trans (rprj_canonical rc hex htv hinfo).2
   have hkey : keyOf t (Core.ixAddr a) = Core.keyOf t (Core.rprjAddr p.block p.idx.toNat) := by
     rw [haddr', memberAddr_recr, keyOf_eq]
@@ -613,7 +613,7 @@ at `B`, and at least the blobs of a store `E` over which the member's type and r
 theorem reloadsAs_rprj_cons (ht : t.check = .ok ()) {E E' : Ixon.Env}
     {env : Ix.Kernel.Env .anon} {B : _root_.Address} {k : Nat} {cb : Ixon.Constant}
     {ms : Array Ixon.MutConst} {rc : Ixon.Recursor} (hk64 : k < UInt64.size)
-    (hproj : recordOf E' (memberAddr B k (.recr rc)) = some (memberProjection B k (.recr rc)))
+    (hproj : recordOf E' (IxVM.V05.memberAddr B k (.recr rc)) = some (memberProjection B k (.recr rc)))
     (hblock : recordOf E' B = some cb) (hmuts : cb.info = .muts ms)
     (hmem : ms[k]? = some (.recr rc))
     (hblobs : ∀ x b, E.blobs.get? x = some b → E'.blobs.get? x = some b)
@@ -632,7 +632,7 @@ theorem reloadsAs_rprj_cons (ht : t.check = .ok ()) {E E' : Ixon.Env}
     (hstored : Decl.UsedRefsStored t env cb)
     {cn : Ix.Kernel.ConstantInfo .anon}
     (hblk : BlockStored t ⟨cn :: env.consts⟩ B ms)
-    (hcn : canonRec (keyOf t (memberAddr B k (.recr rc))) cb
+    (hcn : canonRec (keyOf t (IxVM.V05.memberAddr B k (.recr rc))) cb
       ((Ingress.mutsRootOffset ms.toList k : Nat) : F) rc ps ty₀ rules₀ = some cn) :
     Decl.ReloadsAs E' t ⟨cn :: env.consts⟩ cn := by
   have hkk : k.toUInt64.toNat = k := toUInt64_toNat_r hk64
@@ -641,10 +641,10 @@ theorem reloadsAs_rprj_cons (ht : t.check = .ok ()) {E E' : Ixon.Env}
     show ms[k.toUInt64.toNat]? = some (.recr rc)
     rw [hkk]
     exact hmem
-  have hcn' : canonRec (keyOf t (memberAddr B k (.recr rc))) cb
+  have hcn' : canonRec (keyOf t (IxVM.V05.memberAddr B k (.recr rc))) cb
       ((Ingress.mutsRootOffset ms.toList (⟨k.toUInt64, B⟩ : Ixon.RecursorProj).idx.toNat : Nat) : F)
       rc ps ty₀ rules₀ = some cn := by
-    show canonRec (keyOf t (memberAddr B k (.recr rc))) cb
+    show canonRec (keyOf t (IxVM.V05.memberAddr B k (.recr rc))) cb
       ((Ingress.mutsRootOffset ms.toList k.toUInt64.toNat : Nat) : F) rc ps ty₀ rules₀ = some cn
     rw [hkk]
     exact hcn

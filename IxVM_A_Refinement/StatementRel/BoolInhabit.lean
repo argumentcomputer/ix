@@ -191,7 +191,7 @@ theorem bool_refs :
   decide +kernel
 
 /-- The zero address is not the address of a row (decided). -/
-theorem bool_zero : hasKeyIn boolRows Ix.HostAdmission.Merkle.padding = false := by
+theorem bool_zero : hasKeyIn boolRows IxVM.V05.Merkle.padding = false := by
   decide +kernel
 
 /-- An axiom row sits at the address of a standard axiom's role. -/

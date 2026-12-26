@@ -320,8 +320,8 @@ theorem get_ci_rprj_trace_spec {b : Bytes.Address} {idx : F}
         (rc : Ixon.Recursor) (blobs : List (_root_.Address × ByteArray)) (tree : BinderTreeData)
         (v : SourceValue F),
         Hashed calls blkBytes ∧
-        Address.blake3Pure blkBytes = Core.ixAddr b ∧
-        Ixon.deConstantExact blkBytes = .ok cb ∧
+        IxVM.V05.blake3 blkBytes = Core.ixAddr b ∧
+        IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
         cb.info = .muts ms ∧
         ms.toList[idx.val]? = some (.recr rc) ∧
         HashedPairs calls blobs ∧

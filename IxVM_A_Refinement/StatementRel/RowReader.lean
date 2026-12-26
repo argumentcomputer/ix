@@ -51,7 +51,7 @@ structure RowStore (t : RoleTable) where
   checked : t.check = .ok ()
   holds : ∀ e ∈ rows, store e.1 = some e.2
   only : ∀ a c, store a = some c → (a, c) ∈ rows
-  hashed : ∀ e ∈ rows, Address.blake3Pure (Ixon.serConstant e.2) = e.1
+  hashed : ∀ e ∈ rows, IxVM.V05.blake3 (Ixon.serConstant e.2) = e.1
   projs : ∀ p ∈ expectedProjsOf rows, (findProjOf rows p).map (·.2) = some p
 
 variable {t : RoleTable}
@@ -110,7 +110,7 @@ theorem ctor_in_projs {B : _root_.Address} {i j : Nat} {ind : Ixon.Inductive}
 /-- The row found for an expected projection record is that record, at its address. -/
 theorem found_spec (S : RowStore t) {p : Ixon.Constant} {e' : Row}
     (hp : p ∈ expectedProjsOf S.rows) (hf : findProjOf S.rows p = some e') :
-    e' ∈ S.rows ∧ e'.2 = p ∧ e'.1 = Address.blake3Pure (Ixon.serConstant p) := by
+    e' ∈ S.rows ∧ e'.2 = p ∧ e'.1 = IxVM.V05.blake3 (Ixon.serConstant p) := by
   have h1 := S.projs p hp
   rw [hf] at h1
   have h2 : some e'.2 = some p := h1
@@ -125,7 +125,7 @@ projection record. -/
 theorem row_is_proj (S : RowStore t) {a : _root_.Address} {c p : Ixon.Constant}
     (hrow : (a, c) ∈ S.rows) (hp : p ∈ expectedProjsOf S.rows)
     (hfound : (findProjOf S.rows p).map (·.1) = some a) :
-    c = p ∧ a = Address.blake3Pure (Ixon.serConstant p) := by
+    c = p ∧ a = IxVM.V05.blake3 (Ixon.serConstant p) := by
   cases hf : findProjOf S.rows p with
   | none =>
     rw [hf] at hfound

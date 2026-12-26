@@ -244,8 +244,8 @@ private theorem notModeledRouteAt_mono {cs₁ cs₂ : List (Call F)} {x : _root_
 def ScanEntryExt (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (Ok : _root_.Address → Prop)
     (within : List _root_.Address) (x : _root_.Address) : Prop :=
   ∃ (rawBytes : ByteArray) (c : Ixon.Constant),
-    rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧ Address.blake3Pure rawBytes = x ∧
-    Ixon.deConstant rawBytes = .ok c ∧ Ixon.deConstantExact rawBytes = .ok c ∧
+    rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧ IxVM.V05.blake3 rawBytes = x ∧
+    IxVM.V05.Ixon.deConstant rawBytes = .ok c ∧ IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
     (∀ ms, c.info = .muts ms → ¬ ModeledRouteAt calls x) ∧
     (Ok (Ix.Cert.ownerOf x c) ∨ (Ix.Cert.ownerOf x c ∈ within ∧ NotOp t (Ix.Cert.ownerOf x c)) ∨
       (¬ IsProj c ∧ Ix.Cert.ownerOf x c = x)) ∧
@@ -294,9 +294,9 @@ theorem ScanClosedExt.append {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
 
 private theorem refs_size_lt_bound_ext {rawBytes : ByteArray} {c : Ixon.Constant}
     (hsz : rawBytes.size < 4294967296)
-    (hdeExact : Ixon.deConstantExact rawBytes = .ok c) :
+    (hdeExact : IxVM.V05.Ixon.deConstantExact rawBytes = .ok c) :
     c.refs.size < 8589934592 := by
-  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound rawBytes c hdeExact
+  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound rawBytes c hdeExact
   have hrefs : c.refs.size ≤ c.resourceSize := by
     dsimp [Ixon.Constant.resourceSize]; omega
   omega
@@ -994,8 +994,8 @@ private theorem validate_op_equations_scan {t : Ix.Kernel.RoleTable} {bAddr : _r
       Heap.Extends h h' ∧
       ∀ thm : _root_.Address, .proof thm ∈ es →
         ∃ (rawBytes : ByteArray) (c : Ixon.Constant) (entered : List _root_.Address),
-          rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧ Address.blake3Pure rawBytes = thm ∧
-          Ixon.deConstantExact rawBytes = .ok c ∧
+          rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧ IxVM.V05.blake3 rawBytes = thm ∧
+          IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
           ScanClosedExt calls t
             (RoleVal.ScanStopsAt t n (RoleVal.groupNeededRoles (Ix.SpecDigest.groupOf ro)))
             entered ∧
@@ -1022,7 +1022,7 @@ private theorem validate_op_equations_scan {t : Ix.Kernel.RoleTable} {bAddr : _r
           ∀ thm : _root_.Address, e = .proof thm →
             ∃ (rawBytes : ByteArray) (c : Ixon.Constant) (entered : List _root_.Address),
               rawBytes.size < 4294967296 ∧ Hashed cs1051 rawBytes ∧
-              Address.blake3Pure rawBytes = thm ∧ Ixon.deConstantExact rawBytes = .ok c ∧
+              IxVM.V05.blake3 rawBytes = thm ∧ IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
               ScanClosedExt cs1051 t
                 (RoleVal.ScanStopsAt t n (RoleVal.groupNeededRoles (Ix.SpecDigest.groupOf ro)))
                 entered ∧
@@ -1124,8 +1124,8 @@ theorem validate_role_wf_op_scans {calls : List (Call F)} {bAddr : _root_.Addres
       t.addressOf? ro = some a → (ro, arr) ∈ t.evidence.toList →
       Ix.Kernel.Evidence.proof thm ∈ arr.toList →
       ∃ (rawBytes : ByteArray) (c : Ixon.Constant) (entered : List _root_.Address),
-        rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧ Address.blake3Pure rawBytes = thm ∧
-        Ixon.deConstantExact rawBytes = .ok c ∧
+        rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧ IxVM.V05.blake3 rawBytes = thm ∧
+        IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
         ScanClosedExt calls t (RoleVal.ScanStopsAt t 33 (RoleVal.groupNeededRoles g)) entered ∧
         ∀ j : Nat, (hj : j < c.refs.toList.length) → j ∈ BaseSeams.usedRefIdxs c →
           c.refs.toList[j] ≠ a →

@@ -437,9 +437,9 @@ theorem reads_of_readInductiveBare {t : RoleTable} (checked : t.check = .ok ())
     {members : Array Ixon.MutConst} {result : Read .anon}
     (hkeys : ∀ x k, cx.keyAt x = .ok k → k = keyOf t x)
     (hmember : ∀ (i : Nat) (m : Ixon.MutConst) (k : CName .anon), members[i]? = some m →
-      cx.memberKey (.member owner i) = .ok k → k = keyOf t (memberAddr owner i m))
+      cx.memberKey (.member owner i) = .ok k → k = keyOf t (IxVM.V05.memberAddr owner i m))
     (hctor : ∀ (i j : Nat) (k : CName .anon), cx.memberKey (.ctor owner i j) = .ok k →
-      k = keyOf t (ctorAddr owner i j))
+      k = keyOf t (IxVM.V05.ctorAddr owner i j))
     (hstore : cx.store owner = some source) (hinfo : source.info = .muts members)
     (hlogic : InLogic source)
     (hboundI : ∀ (i : Nat) (m : Ixon.MutConst), members[i]? = some m → i < UInt64.size)
@@ -451,12 +451,12 @@ theorem reads_of_readInductiveBare {t : RoleTable} (checked : t.check = .ok ())
       result.decls = #[.indDecl ((types.map fun x => .indInfo x.1 {}) ++
         (ctors.map fun x => .ctorInfo x.1 x.2.1 x.2.2) ++ recs) nP] ∧
       (∀ row ∈ types, ∃ i ind, members[i]? = some (.indc ind) ∧
-        (cx.store (memberAddr owner i (.indc ind)) =
+        (cx.store (IxVM.V05.memberAddr owner i (.indc ind)) =
             some (memberProjection owner i (.indc ind)) →
-          ReadsIn t cx.store cx.blob (memberAddr owner i (.indc ind)) (.indInfo row.1 {}))) ∧
+          ReadsIn t cx.store cx.blob (IxVM.V05.memberAddr owner i (.indc ind)) (.indInfo row.1 {}))) ∧
       (∀ row ∈ ctors, ∃ i j,
-        (cx.store (ctorAddr owner i j) = some (constructorProjection owner i j) →
-          ReadsIn t cx.store cx.blob (ctorAddr owner i j)
+        (cx.store (IxVM.V05.ctorAddr owner i j) = some (constructorProjection owner i j) →
+          ReadsIn t cx.store cx.blob (IxVM.V05.ctorAddr owner i j)
             (.ctorInfo row.1 row.2.1 row.2.2))) := by
   obtain ⟨shape, block, -, lowered, formers, ctorFrames⟩ := readInductiveBare_native_frames read
   obtain ⟨-, hdecls, -⟩ := lowerInductiveBare_spec lowered
@@ -500,15 +500,15 @@ theorem reads_of_readInductiveBare {t : RoleTable} (checked : t.check = .ok ())
     have hm := hentry entry hmem
     refine ⟨entry.1, entry.2, hm, fun hproj => ?_⟩
     obtain ⟨⟨name, lps, ty⟩, nP, nI⟩ := row
-    have hk : name = keyOf t (memberAddr owner entry.1 (.indc entry.2)) :=
+    have hk : name = keyOf t (IxVM.V05.memberAddr owner entry.1 (.indc entry.2)) :=
       hmember _ _ _ hm hname
     have hl : lps = List.range entry.2.lvls.toNat := hlps
     subst hk
     subst hl
     have hty := read_reads checked hkeys hself htype
     have hr : IndReads (exprReader t cx.blob source id (blockSelf t owner members))
-        (keyOf t (memberAddr owner entry.1 (.indc entry.2))) entry.2
-        (.indInfo ⟨keyOf t (memberAddr owner entry.1 (.indc entry.2)),
+        (keyOf t (IxVM.V05.memberAddr owner entry.1 (.indc entry.2))) entry.2
+        (.indInfo ⟨keyOf t (IxVM.V05.memberAddr owner entry.1 (.indc entry.2)),
           List.range entry.2.lvls.toNat, ty⟩ {}) := by
       unfold IndReads
       exact ⟨ty, {}, hty, rfl⟩
@@ -526,7 +526,7 @@ theorem reads_of_readInductiveBare {t : RoleTable} (checked : t.check = .ok ())
     have hm := hentry entry hmem
     refine ⟨entry.1, j, fun hproj => ?_⟩
     obtain ⟨⟨name, lps, ty⟩, nP, nF⟩ := row
-    have hk : name = keyOf t (ctorAddr owner entry.1 j) := hctor _ _ _ hname
+    have hk : name = keyOf t (IxVM.V05.ctorAddr owner entry.1 j) := hctor _ _ _ hname
     have hl : lps = List.range ct.lvls.toNat := hlps
     have hp : nP = ct.params.toNat := hP
     have hf : nF = ct.fields.toNat := hF
@@ -536,8 +536,8 @@ theorem reads_of_readInductiveBare {t : RoleTable} (checked : t.check = .ok ())
     subst hf
     have hty := read_reads checked hkeys hself htype
     have hr : CtorReads (exprReader t cx.blob source id (blockSelf t owner members))
-        (keyOf t (ctorAddr owner entry.1 j)) ct
-        (.ctorInfo ⟨keyOf t (ctorAddr owner entry.1 j), List.range ct.lvls.toNat, ty⟩
+        (keyOf t (IxVM.V05.ctorAddr owner entry.1 j)) ct
+        (.ctorInfo ⟨keyOf t (IxVM.V05.ctorAddr owner entry.1 j), List.range ct.lvls.toNat, ty⟩
           ct.params.toNat ct.fields.toNat) := by
       unfold CtorReads
       exact ⟨ty, hty, rfl⟩
@@ -579,7 +579,7 @@ theorem recReads_of_inputs {t : RoleTable} (checked : t.check = .ok ()) {cx : Ct
         self' i = some (Except.ok k))
     (hctor : ∀ (j : Nat) (k : CName .anon),
       cx.memberKey (.ctor inputs.majorOwner inputs.majorSlot j) = .ok k →
-        k = keyOf t (ctorAddr inputs.majorOwner inputs.majorSlot j))
+        k = keyOf t (IxVM.V05.ctorAddr inputs.majorOwner inputs.majorSlot j))
     (hsyn : EntrySyntax t cx blockLps entry inputs.record inputs.recursor self'
       inputs.majorOwner inputs.majorSlot inputs.major) :
     RecReads t cx.store cx.blob inputs.record self' row.1.name inputs.recursor

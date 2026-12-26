@@ -150,7 +150,7 @@ theorem rec_canon_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E₀
     intro x bs hm
     obtain ⟨hhx, hxa⟩ := hhp (x, bs) hm
     have hhx' : Hashed cs_load bs := hhx
-    have hxa' : Address.blake3Pure bs = x := hxa
+    have hxa' : IxVM.V05.blake3 bs = x := hxa
     have hrun := hS.blobs bs (Core.hashed_mono hsub_ld hhx')
     rw [hxa'] at hrun
     exact hrun
@@ -570,7 +570,7 @@ theorem ruleReads_at {t : Ix.Kernel.RoleTable} {mr : Ix.Kernel.Reader.MemberRead
       List.Forall₂ (RuleReads t mr B i) (rus.zipIdx k) rules →
       rules.length = rus.length ∧
       ∀ (j : Nat) (r : Ix.Kernel.RecRule .anon), rules[j]? = some r →
-        ∃ ru, rus[j]? = some ru ∧ r.ctor = keyOf t (ctorAddr B i (k + j)) ∧
+        ∃ ru, rus[j]? = some ru ∧ r.ctor = keyOf t (IxVM.V05.ctorAddr B i (k + j)) ∧
           r.nfields = ru.fields.toNat
   | [], k, rules, h => by
     have h' : List.Forall₂ (RuleReads t mr B i) [] rules := h

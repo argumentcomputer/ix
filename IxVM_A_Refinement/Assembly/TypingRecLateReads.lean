@@ -108,7 +108,7 @@ theorem rec_major_indKeyAt {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E�
     intro x bs hm
     obtain ⟨hhx, hxa⟩ := hhp (x, bs) hm
     have hhx' : Hashed cs_load bs := hhx
-    have hxa' : Address.blake3Pure bs = x := hxa
+    have hxa' : IxVM.V05.blake3 bs = x := hxa
     have hrun := hS.blobs bs (Core.hashed_mono hsub_ld hhx')
     rw [hxa'] at hrun
     exact hrun
@@ -216,7 +216,7 @@ theorem rec_major_indKeyAt {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E�
     fun cl hm => hsub_chk cl (hsubM cl (hsRoute cl (hsubB cl hm)))
   obtain ⟨lcB2, hgetB2, -, hcB2⟩ := hcov ⟨bytesB.toArray⟩ c2 (Core.hashed_mono hsubB' hhB2)
     (by simpa only [ByteArray.size, List.size_toArray] using hszB2) hdeB2 hexB2
-  have haddrB2' : Address.blake3Pure ⟨bytesB.toArray⟩ = Core.ixAddr bP := haddrB2
+  have haddrB2' : IxVM.V05.blake3 ⟨bytesB.toArray⟩ = Core.ixAddr bP := haddrB2
   have hrecB₀' : Ix.Cert.recordAt E₀ (Core.ixAddr bP) = some c2 := by
     unfold Ix.Cert.recordAt
     rw [← haddrB2', hgetB2]
@@ -228,7 +228,7 @@ theorem rec_major_indKeyAt {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E�
   have hrecB₀ : recordOf E₀ ip.block = some cb' := hS.recordOf_of_recordAt hrecB₀'
   -- the parent's record is the member's projection record, at the member's address
   obtain ⟨hcmP, haP⟩ := LoadedReads.iprj_canonical ind hexP htvP hcmi
-  have haddrP : Core.ixAddr a = memberAddr ip.block ip.idx.toNat (.indc ind) :=
+  have haddrP : Core.ixAddr a = IxVM.V05.memberAddr ip.block ip.idx.toNat (.indc ind) :=
     hbaP.symm.trans haP
   refine ⟨hrecP₀, hrecB₀, ?_⟩
   unfold IndKeyAt MemberAt

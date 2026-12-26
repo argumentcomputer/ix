@@ -3,8 +3,6 @@ import IxVM_A_Refinement.StatementRel.ReadsMono
 import IxCK.Kernel.SetTheory.FiniteChain
 import Ix.IxVM_A.Consistency.ReadsKeys
 import Ix.IxVM_A.Consistency.Restrict
-import Ix.Cert.CompileCorrectProof
-import Ix.Cert.ReadingKeys
 import IxCK.Kernel.Audit.Axioms
 import Tests.Ix.Kernel.ModelLaws
 
@@ -50,9 +48,10 @@ into consumer-facing corollaries and verification checks:
      exercising `Model.iota_rule` in addition to `Model.defn_value` and
      `Model.false_empty`.
 
-3. **Thin `compileCorrect` ↔ `ReadsIn` composition adapter**:
-   * `selfHashed_of_compileReport` combines `Ix.Cert.compileAuthentic` with an
-     admitted binding to produce a `SelfHashed` reader view for `CircuitComposed`.
+3. **Thin v0.5 artifact ↔ `ReadsIn` / `CircuitComposed` composition adapter**:
+   * `selfHashed_of_envSelfHashed` combines a v0.5 32-byte BLAKE3 `EnvSelfHashed`
+     environment with an admitted v0.5 binding to produce a `SelfHashed` reader
+     view for `CircuitComposed`.
    * `readsIn_agree_of_compat` shows that any two agreeing `(store, blob)` pairs
      determine the same reading up to `SameReading` (`ReadsIn.mono` +
      `ReadsIn.functional`).
@@ -62,22 +61,21 @@ into consumer-facing corollaries and verification checks:
      by either run agrees byte-for-byte with the view on their overlap, and
      `ReadsIn` over `(storeOver E₀ R, blobOver E₀ R)` agrees with `Reads` over
      `V.env` up to `SameReading`.
-   * `compileCorrect_circuitComposed_bridge` composes
-     `Ix.Cert.ReaderStreamsTrace.compileCorrect` with
-     `IxVM.Refinement.Endpoint.circuitComposed` over the compiled artifact's
-     view.
+   * `v05View_circuitComposed_bridge` composes `IxVM.Refinement.Endpoint.circuitComposed`
+     with `noCollision_agrees_with_view` over any v0.5 `EnvSelfHashed` artifact and
+     admitted v0.5 role binding.
 
 ## Remaining non-certified boundaries (TCB)
 
 The formal theorems here cover the Lean-level Aiur circuit semantics
-(`CircuitSound`), the IxVM program (`IxVM_A.source`), the Ixon reading (`ReadsIn`),
-the kernel model (`Ix.Kernel.Model`), and the pure certified compiler
-(`Ix.Cert.compileReport`).  The following remain outside the formal theorem:
+(`CircuitSound`), the legacy v0.5 32-byte BLAKE3 IxVM program (`IxVM_A.source`),
+the Ixon reading (`ReadsIn`), and the kernel model (`Ix.Kernel.Model`).
+The following remain outside the formal theorem:
 * Rust lowering to Multi-STARK, STARK/FRI/LogUp cryptographic soundness,
   proof-compression circuits/keys, and the `aiur⟦⟧` DSL elaborators;
 * exporter runtime obligations (`Physical.Prepared.DepthCertified`,
   `WellFormedActivation`, `cfg.bits ≤ 24`) and host `Claim.de`/Ixon codec parity with Rust;
-* Rust BLAKE3 vs pure Lean `Address.blake3Pure` (`@[implemented_by]`);
+* Rust BLAKE3 vs pure Lean `IxVM.V05.blake3` (`@[implemented_by]`);
 * post-compile binder-data section attachment (`Ix.CompileM.compileCertified` /
   `RecordSections`), which produces sectioned records whose content addresses
   differ from bare `compileReport` records (when verified by `CircuitComposed`,
@@ -134,10 +132,10 @@ all 77 groups and `ConsistentReadOver` holds for the typing run's seeds. -/
 theorem circuitComposed_selfHashed :
     CircuitSound fun callsB dB =>
       CircuitSound fun callsA dA =>
-        ∀ (bytesB : ByteArray) (spec a : Address), Claim.de bytesB = .ok (.binding spec a) →
-          packDigest (Address.blake3Pure bytesB) = dB →
-          ∀ (bytesA : ByteArray) (cA : Claim), Claim.de bytesA = .ok cA →
-            packDigest (Address.blake3Pure bytesA) = dA → InScopeTyping cA →
+        ∀ (bytesB : ByteArray) (spec a : Address), IxVM.V05.Claim.de bytesB = .ok (.binding spec a) →
+          packDigest (IxVM.V05.blake3 bytesB) = dB →
+          ∀ (bytesA : ByteArray) (cA : Claim), IxVM.V05.Claim.de bytesA = .ok cA →
+            packDigest (IxVM.V05.blake3 bytesA) = dA → InScopeTyping cA →
             ∀ ctx, cA.context? = some ctx → ctx.binding = a →
               ∀ (V : View) (seeds : List Address), ClaimSeeds cA V seeds → SelfHashed V →
                 GenuineCollision V (bytesA :: bytesB :: committedFootprint) (callsA ++ callsB) ∨
@@ -157,10 +155,10 @@ type `False` (`SeedsNotFalse`). -/
 theorem circuitComposed_no_False (W : Type u) [SetTheory W] :
     CircuitSound fun callsB dB =>
       CircuitSound fun callsA dA =>
-        ∀ (bytesB : ByteArray) (spec a : Address), Claim.de bytesB = .ok (.binding spec a) →
-          packDigest (Address.blake3Pure bytesB) = dB →
-          ∀ (bytesA : ByteArray) (cA : Claim), Claim.de bytesA = .ok cA →
-            packDigest (Address.blake3Pure bytesA) = dA → InScopeTyping cA →
+        ∀ (bytesB : ByteArray) (spec a : Address), IxVM.V05.Claim.de bytesB = .ok (.binding spec a) →
+          packDigest (IxVM.V05.blake3 bytesB) = dB →
+          ∀ (bytesA : ByteArray) (cA : Claim), IxVM.V05.Claim.de bytesA = .ok cA →
+            packDigest (IxVM.V05.blake3 bytesA) = dA → InScopeTyping cA →
             ∀ ctx, cA.context? = some ctx → ctx.binding = a →
               ∀ (V : View) (seeds : List Address), ClaimSeeds cA V seeds → SelfHashed V →
                 GenuineCollision V (bytesA :: bytesB :: committedFootprint) (callsA ++ callsB) ∨
@@ -178,10 +176,10 @@ binding and typing claims over a `SelfHashed` view, either the runs exhibited a
 theorem circuitComposed_seeds_inhabited :
     CircuitSound fun callsB dB =>
       CircuitSound fun callsA dA =>
-        ∀ (bytesB : ByteArray) (spec a : Address), Claim.de bytesB = .ok (.binding spec a) →
-          packDigest (Address.blake3Pure bytesB) = dB →
-          ∀ (bytesA : ByteArray) (cA : Claim), Claim.de bytesA = .ok cA →
-            packDigest (Address.blake3Pure bytesA) = dA → InScopeTyping cA →
+        ∀ (bytesB : ByteArray) (spec a : Address), IxVM.V05.Claim.de bytesB = .ok (.binding spec a) →
+          packDigest (IxVM.V05.blake3 bytesB) = dB →
+          ∀ (bytesA : ByteArray) (cA : Claim), IxVM.V05.Claim.de bytesA = .ok cA →
+            packDigest (IxVM.V05.blake3 bytesA) = dA → InScopeTyping cA →
             ∀ ctx, cA.context? = some ctx → ctx.binding = a →
               ∀ (V : View) (seeds : List Address), ClaimSeeds cA V seeds → SelfHashed V →
                 GenuineCollision V (bytesA :: bytesB :: committedFootprint) (callsA ++ callsB) ∨
@@ -199,10 +197,10 @@ exhibit a `GenuineCollision` or establish `SeedsNotFalse`. -/
 theorem circuitComposed_no_False_VSet (hΩ : VSet.OmegaUniverses.{u}) :
     CircuitSound fun callsB dB =>
       CircuitSound fun callsA dA =>
-        ∀ (bytesB : ByteArray) (spec a : Address), Claim.de bytesB = .ok (.binding spec a) →
-          packDigest (Address.blake3Pure bytesB) = dB →
-          ∀ (bytesA : ByteArray) (cA : Claim), Claim.de bytesA = .ok cA →
-            packDigest (Address.blake3Pure bytesA) = dA → InScopeTyping cA →
+        ∀ (bytesB : ByteArray) (spec a : Address), IxVM.V05.Claim.de bytesB = .ok (.binding spec a) →
+          packDigest (IxVM.V05.blake3 bytesB) = dB →
+          ∀ (bytesA : ByteArray) (cA : Claim), IxVM.V05.Claim.de bytesA = .ok cA →
+            packDigest (IxVM.V05.blake3 bytesA) = dA → InScopeTyping cA →
             ∀ ctx, cA.context? = some ctx → ctx.binding = a →
               ∀ (V : View) (seeds : List Address), ClaimSeeds cA V seeds → SelfHashed V →
                 GenuineCollision V (bytesA :: bytesB :: committedFootprint) (callsA ++ callsB) ∨
@@ -215,10 +213,10 @@ every `VSet.{u}` model of the claimed environment, and one exists. -/
 theorem circuitComposed_seeds_inhabited_VSet (hΩ : VSet.OmegaUniverses.{u}) :
     CircuitSound fun callsB dB =>
       CircuitSound fun callsA dA =>
-        ∀ (bytesB : ByteArray) (spec a : Address), Claim.de bytesB = .ok (.binding spec a) →
-          packDigest (Address.blake3Pure bytesB) = dB →
-          ∀ (bytesA : ByteArray) (cA : Claim), Claim.de bytesA = .ok cA →
-            packDigest (Address.blake3Pure bytesA) = dA → InScopeTyping cA →
+        ∀ (bytesB : ByteArray) (spec a : Address), IxVM.V05.Claim.de bytesB = .ok (.binding spec a) →
+          packDigest (IxVM.V05.blake3 bytesB) = dB →
+          ∀ (bytesA : ByteArray) (cA : Claim), IxVM.V05.Claim.de bytesA = .ok cA →
+            packDigest (IxVM.V05.blake3 bytesA) = dA → InScopeTyping cA →
             ∀ ctx, cA.context? = some ctx → ctx.binding = a →
               ∀ (V : View) (seeds : List Address), ClaimSeeds cA V seeds → SelfHashed V →
                 GenuineCollision V (bytesA :: bytesB :: committedFootprint) (callsA ++ callsB) ∨
@@ -570,10 +568,10 @@ at a non-auxiliary key, and any claimed constant of type `P`. -/
 theorem circuitComposed_no_natRec_false (W : Type u) [SetTheory W] :
     CircuitSound fun callsB dB =>
       CircuitSound fun callsA dA =>
-        ∀ (bytesB : ByteArray) (spec a : Address), Claim.de bytesB = .ok (.binding spec a) →
-          packDigest (Address.blake3Pure bytesB) = dB →
-          ∀ (bytesA : ByteArray) (cA : Claim), Claim.de bytesA = .ok cA →
-            packDigest (Address.blake3Pure bytesA) = dA → InScopeTyping cA →
+        ∀ (bytesB : ByteArray) (spec a : Address), IxVM.V05.Claim.de bytesB = .ok (.binding spec a) →
+          packDigest (IxVM.V05.blake3 bytesB) = dB →
+          ∀ (bytesA : ByteArray) (cA : Claim), IxVM.V05.Claim.de bytesA = .ok cA →
+            packDigest (IxVM.V05.blake3 bytesA) = dA → InScopeTyping cA →
             ∀ ctx, cA.context? = some ctx → ctx.binding = a →
               ∀ (V : View) (seeds : List Address), ClaimSeeds cA V seeds → SelfHashed V →
                 GenuineCollision V (bytesA :: bytesB :: committedFootprint) (callsA ++ callsB) ∨
@@ -600,23 +598,19 @@ theorem circuitComposed_no_natRec_false (W : Type u) [SetTheory W] :
   · exact Or.inr ⟨tb, t, R, envT, htb, hadm, hall, hloadB, hshape,
       consistentReadOver_no_natRec_false W hshape hcons⟩
 
-/-! ## 3. Thin `compileCorrect` ↔ `ReadsIn` / `CircuitComposed` composition adapter -/
+/-! ## 3. Thin v0.5 artifact ↔ `ReadsIn` / `CircuitComposed` composition adapter -/
 
-/-- **A compiled artifact paired with an admitted role binding yields a `SelfHashed`
-view**, bridging `Ix.Cert.compileAuthentic` to `ComposedSpec.selfHashed`. -/
-theorem selfHashed_of_compileReport {env : Ix.Environment} {ixe : Ixon.Env}
-    {failures : Ix.Cert.Failures} {binding : Ix.Kernel.Admission.Binding}
-    {t : Ix.Kernel.RoleTable} (trees : List Ix.AssumptionTree)
-    (hcomp : Ix.Cert.compileReport env = .ok (ixe, failures))
-    (hadmit : Ix.Kernel.Admission.admitBinding Address.admissionHash binding = .ok t) :
+/-- **A v0.5 32-byte BLAKE3 self-hashed environment paired with an admitted v0.5
+role binding yields a `SelfHashed` view** for `CircuitComposed`. -/
+theorem selfHashed_of_envSelfHashed {ixe : Ixon.Env}
+    {binding : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
+    (trees : List Ix.AssumptionTree)
+    (hauth : EnvSelfHashed ixe)
+    (hadmit : IxVM.V05.admitBinding binding = .ok t) :
     SelfHashed ⟨{ ixe with roleBinding := some ⟨binding.address, binding.bytes⟩ }, trees⟩ := by
-  have hauth := Ix.Cert.compileAuthentic env ixe (Ix.Cert.compile_eq_ok.mpr ⟨failures, hcomp⟩)
-  have hbind : Address.blake3Pure binding.bytes = binding.address := by
-    have ha := ((Ix.Kernel.Admission.admitBinding_ok_iff Address.admissionHash binding t).mp hadmit).authentic
-    simpa [Address.admissionHash_eq] using ha
-  refine ⟨fun a lc hlc => (hauth.1 a lc hlc).symm,
-    fun a bytes hbl => (hauth.2 a bytes hbl).symm,
-    fun rb hrb => ?_⟩
+  have hbind : IxVM.V05.blake3 binding.bytes = binding.address :=
+    ((IxVM.V05.admitBinding_ok_iff binding t).mp hadmit).authentic
+  refine ⟨hauth.1, hauth.2, fun rb hrb => ?_⟩
   cases hrb
   exact hbind
 
@@ -671,10 +665,10 @@ theorem noCollision_agrees_with_view {V : View} {extra : List ByteArray}
     (hNoCol : ¬ GenuineCollision V extra (callsA ++ callsB))
     (hLoadA : LoadedBy callsA E₀) (hLoadB : LoadedBy callsB R)
     (hHashedTb : Hashed callsB tb)
-    (hAdmitTb : Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨a, tb⟩ = .ok t')
+    (hAdmitTb : IxVM.V05.admitBinding ⟨a, tb⟩ = .ok t')
     (hViewBind : V.env.roleBinding = some ⟨binding.address, binding.bytes⟩)
     (hBindAddr : binding.address = a)
-    (hAdmitBind : Ix.Kernel.Admission.admitBinding Address.admissionHash binding = .ok t) :
+    (hAdmitBind : IxVM.V05.admitBinding binding = .ok t) :
     tb = binding.bytes ∧ t' = t ∧
       (∀ x c₁ c₂, storeOver E₀ R x = some c₁ → recordOf V.env x = some c₂ → c₁ = c₂) ∧
       (∀ x b₁ b₂, blobOver E₀ R x = some b₁ → V.env.blobs.get? x = some b₂ → b₁ = b₂) ∧
@@ -683,20 +677,20 @@ theorem noCollision_agrees_with_view {V : View} {extra : List ByteArray}
   have hcA : ∀ c ∈ callsA, c ∈ callsA ++ callsB := fun c h => List.mem_append.mpr (Or.inl h)
   have hcB : ∀ c ∈ callsB, c ∈ callsA ++ callsB := fun c h => List.mem_append.mpr (Or.inr h)
   have hBytesEq : ∀ {held bytes : ByteArray},
-      V.Preimage (Address.blake3Pure held) held →
+      IxVM.V05.View.Preimage V (IxVM.V05.blake3 held) held →
       Hashed (callsA ++ callsB) bytes →
-      Address.blake3Pure bytes = Address.blake3Pure held →
+      IxVM.V05.blake3 bytes = IxVM.V05.blake3 held →
       bytes = held := by
     intro held bytes hpre hh heq
     exact Classical.byContradiction fun hne =>
       hNoCol (Or.inl ⟨held, bytes, Or.inl hpre, hh, hne, heq⟩)
   -- 1. Role binding bytes and table identity
-  have hHashBind : Address.blake3Pure binding.bytes = a :=
+  have hHashBind : IxVM.V05.blake3 binding.bytes = a :=
     (hV.2.2 ⟨binding.address, binding.bytes⟩ hViewBind).trans hBindAddr
-  have hHashTb : Address.blake3Pure tb = a := by
-    have ha := ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ _).mp hAdmitTb).authentic
-    simpa [Address.admissionHash_eq] using ha
-  have hPreBind : V.Preimage (Address.blake3Pure binding.bytes) binding.bytes :=
+  have hHashTb : IxVM.V05.blake3 tb = a := by
+    have ha := ((IxVM.V05.admitBinding_ok_iff _ _).mp hAdmitTb).authentic
+    exact ha
+  have hPreBind : IxVM.V05.View.Preimage V (IxVM.V05.blake3 binding.bytes) binding.bytes :=
     Or.inr (Or.inr (Or.inl ⟨⟨binding.address, binding.bytes⟩, hViewBind,
       (hV.2.2 ⟨binding.address, binding.bytes⟩ hViewBind).symm, rfl⟩))
   have hTbEq : tb = binding.bytes :=
@@ -725,7 +719,7 @@ theorem noCollision_agrees_with_view {V : View} {extra : List ByteArray}
         simp only [hVe, Option.bind_some] at h2
         have hHash1 := hLoad.1 x lc₁ hE
         have hHash2 := hV.1 x lc₂ hVe
-        have hPre : V.Preimage (Address.blake3Pure lc₂.rawBytes) lc₂.rawBytes :=
+        have hPre : IxVM.V05.View.Preimage V (IxVM.V05.blake3 lc₂.rawBytes) lc₂.rawBytes :=
           Or.inl ⟨lc₂, hHash2.symm ▸ hVe, rfl⟩
         have hRawEq : lc₁.rawBytes = lc₂.rawBytes :=
           hBytesEq hPre hHash1.1 (hHash1.2.trans hHash2.symm)
@@ -736,7 +730,7 @@ theorem noCollision_agrees_with_view {V : View} {extra : List ByteArray}
     intro E hLoad x b₁ b₂ h1 h2
     have hHash1 := hLoad.2 x b₁ h1
     have hHash2 := hV.2.1 x b₂ h2
-    have hPre : V.Preimage (Address.blake3Pure b₂) b₂ :=
+    have hPre : IxVM.V05.View.Preimage V (IxVM.V05.blake3 b₂) b₂ :=
       Or.inr (Or.inl (hHash2.symm ▸ h2))
     exact hBytesEq hPre hHash1.1 (hHash1.2.trans hHash2.symm)
   have hLoadA' : LoadedBy (callsA ++ callsB) E₀ :=
@@ -768,82 +762,55 @@ theorem noCollision_agrees_with_view {V : View} {extra : List ByteArray}
       simp only [hE, Option.orElse_none] at h1
       exact hBlobAgreeEnv hLoadB' x b₁ b₂ h1 h2
   refine ⟨hTbEq, hTableEq, hStoreAgree, hBlobAgree, fun x ci₁ ci₂ hr₁ hr₂ => ?_⟩
-  exact readsIn_agree_of_compat (roles_nodup_of_admitBinding hAdmitBind) hStoreAgree hBlobAgree hr₁ hr₂
+  exact readsIn_agree_of_compat (IxVM.V05.roles_nodup_of_admitBinding hAdmitBind) hStoreAgree hBlobAgree hr₁ hr₂
 
-/-- **End-to-end `compileCorrect` ↔ `CircuitComposed` composition bridge**:
-given a Lean closure `sub` of `roots` in `env` compiled by `Ix.Cert.compileReport`
-satisfying the `CompileCorrect` hypotheses (producing `Published ixe sub` and
-`IxonCommutesCovering ixe sub t envQ` for `defaultBinding = .ok binding` and
-`defaultTable = .ok t`), and given two accepted IxVM circuit proofs (one for
-`binding` at `binding.address` and one for an in-scope typing claim `cA` whose
-context binds `binding.address`, over the compiled artifact's view
-`V = ⟨{ ixe with roleBinding := some binding }, trees⟩`):
+/-- **End-to-end v0.5 artifact ↔ `CircuitComposed` composition bridge**:
+given a v0.5 32-byte BLAKE3 self-hashed environment `ixe` (`EnvSelfHashed ixe`)
+paired with an admitted v0.5 role binding `binding` (`IxVM.V05.admitBinding binding = .ok t`),
+and given two accepted legacy v0.5 `IxVM_A` circuit proofs (one for `binding` at
+`binding.address` and one for an in-scope typing claim `cA` whose context binds
+`binding.address`, over the view
+`V = ⟨{ ixe with roleBinding := some ⟨binding.address, binding.bytes⟩ }, trees⟩`):
 
 Either the combined IxVM runs exhibited a `GenuineCollision` against `V`, the
 claim bytes, and the committed images; **or**:
-1. `Published ixe sub` and `IxonCommutesCovering ixe sub t envQ` hold from
-   `Ix.Cert.ReaderStreamsTrace.compileCorrect`;
-2. the IxVM binding run hashed the exact default binding bytes `binding.bytes`
-   and admitted the exact same role table `t` (`defaultTable`), with a valid
-   `TableShape` on all 77 groups;
-3. `ConsistentReadOver callsA t R envT seeds` holds (so under any `SetTheory W`,
+1. the IxVM binding run hashed the exact binding bytes `binding.bytes` and
+   admitted the exact same role table `t`, with a valid `TableShape` on all 77 groups;
+2. `ConsistentReadOver callsA t R envT seeds` holds (so under any `SetTheory W`,
    `claimedEnv env` is consistent and `SeedsNotFalse` holds);
-4. every `ReadsIn` witness over `(storeOver E₀ R, blobOver E₀ R)` agrees up to
+3. every `ReadsIn` witness over `(storeOver E₀ R, blobOver E₀ R)` agrees up to
    `SameReading` with `Reads t ixe` whenever `ixe` holds that record and its
    supporting block/blobs. -/
-theorem compileCorrect_circuitComposed_bridge
-    {env : Ix.Environment} {roots : List Ix.Name} {sub : Ix.Environment}
-    {ixe : Ixon.Env} {failures : Ix.Cert.Failures} {t : Ix.Kernel.RoleTable}
-    {envQ : Ix.Kernel.Env .source} {binding : Ix.Kernel.Admission.Binding}
-    (htable : Ix.Kernel.Reader.defaultTable = .ok t)
-    (hbind : Ix.Kernel.Admission.defaultBinding = .ok binding)
-    (hsource : Ix.Cert.SourceAcceptsQ Ix.Cert.blocksOf env roots sub ixe t envQ)
-    (hcomp : Ix.Cert.compileReport env = .ok (ixe, failures))
-    (hnofail : Ix.Cert.NoFailure failures sub)
-    (hpubRoles : Ix.Cert.PublishedRolesBound t ixe)
-    (hpubAgree : Ix.Cert.PublishedAgree ixe)
-    (hevAgrees : Ix.Cert.EvidenceCheck.EvidenceAgrees t ixe)
-    (hroleEv : Ix.Cert.RoleClosure.RoleEvidenceChecks) :
+theorem v05View_circuitComposed_bridge
+    {ixe : Ixon.Env} {t : Ix.Kernel.RoleTable} {binding : Ix.Kernel.Admission.Binding}
+    (hauth : EnvSelfHashed ixe)
+    (hAdmitBind : IxVM.V05.admitBinding binding = .ok t) :
     CircuitSound fun callsB dB =>
       CircuitSound fun callsA dA =>
         ∀ (bytesB : ByteArray) (spec : Address),
-          Claim.de bytesB = .ok (.binding spec binding.address) →
-          packDigest (Address.blake3Pure bytesB) = dB →
-          ∀ (bytesA : ByteArray) (cA : Claim), Claim.de bytesA = .ok cA →
-            packDigest (Address.blake3Pure bytesA) = dA → InScopeTyping cA →
+          IxVM.V05.Claim.de bytesB = .ok (.binding spec binding.address) →
+          packDigest (IxVM.V05.blake3 bytesB) = dB →
+          ∀ (bytesA : ByteArray) (cA : Claim), IxVM.V05.Claim.de bytesA = .ok cA →
+            packDigest (IxVM.V05.blake3 bytesA) = dA → InScopeTyping cA →
             ∀ ctx, cA.context? = some ctx → ctx.binding = binding.address →
               ∀ (trees : List Ix.AssumptionTree) (seeds : List Address),
                 let V : View := ⟨{ ixe with roleBinding := some ⟨binding.address, binding.bytes⟩ }, trees⟩
                 ClaimSeeds cA V seeds →
                   GenuineCollision V (bytesA :: bytesB :: committedFootprint) (callsA ++ callsB) ∨
-                    (Ix.Cert.Published ixe sub ∧
-                      Ix.Cert.IxonCommutesCovering.{u} ixe sub t envQ ∧
-                      ∃ (R : Ixon.Env) (envT : Ix.Kernel.Env .anon),
-                        Hashed callsB binding.bytes ∧
-                        Ix.Kernel.Admission.admitBinding Address.admissionHash binding = .ok t ∧
-                        AllBound t ∧ LoadedBy callsB R ∧
-                        TableShape.{u} t (fun _ => True) R envT ∧
-                        ConsistentReadOver.{u} callsA t R envT seeds ∧
-                        (∀ E₀, LoadedBy callsA E₀ →
-                          ∀ x ci₁ ci₂,
-                            ReadsIn t (storeOver E₀ R) (blobOver E₀ R) x ci₁ →
-                            Reads t ixe x ci₂ → SameReading ci₁ ci₂)) := by
-  obtain ⟨hPub, hComm⟩ := Ix.Cert.ReaderStreamsTrace.compileCorrect.{u}
-    env roots sub ixe failures t envQ htable hsource hcomp hnofail
-    hpubRoles hpubAgree hevAgrees hroleEv
-  have hAdmitBind : Ix.Kernel.Admission.admitBinding Address.admissionHash binding = .ok t := by
-    obtain ⟨b', hb', _, _, _, _, hacc, -⟩ := hComm
-    rw [hbind] at hb'
-    have hbEq : b' = binding := (Except.ok.inj hb').symm
-    subst hbEq
-    obtain ⟨-, tA, _, _, _, hadm, -⟩ := hacc
-    have hteq : tA = t := Ix.Cert.ReadingKeys.admitBinding_default htable hbind hadm
-    exact hteq ▸ hadm
-  clear htable hbind
+                    ∃ (R : Ixon.Env) (envT : Ix.Kernel.Env .anon),
+                      Hashed callsB binding.bytes ∧
+                      IxVM.V05.admitBinding binding = .ok t ∧
+                      AllBound t ∧ LoadedBy callsB R ∧
+                      TableShape.{u} t (fun _ => True) R envT ∧
+                      ConsistentReadOver.{u} callsA t R envT seeds ∧
+                      (∀ E₀, LoadedBy callsA E₀ →
+                        ∀ x ci₁ ci₂,
+                          ReadsIn t (storeOver E₀ R) (blobOver E₀ R) x ci₁ →
+                          Reads t ixe x ci₂ → SameReading ci₁ ci₂) := by
   refine @circuitSound_mono _ _ (fun callsB dB hA => ?_) (@circuitComposed_selfHashed.{u})
   refine @circuitSound_mono _ _ (fun callsA dA hSpec => ?_) hA
   intro bytesB spec deB dgB bytesA cA deA dgA hsc ctx hctx hba trees seeds V hseeds
-  have hV : SelfHashed V := selfHashed_of_compileReport trees hcomp hAdmitBind
+  have hV : SelfHashed V := selfHashed_of_envSelfHashed trees hauth hAdmitBind
   by_cases hCol : GenuineCollision V (bytesA :: bytesB :: committedFootprint) (callsA ++ callsB)
   · exact Or.inl hCol
   · rcases hSpec bytesB spec binding.address deB dgB bytesA cA deA dgA hsc ctx hctx hba V seeds
@@ -856,7 +823,7 @@ theorem compileCorrect_circuitComposed_bridge
         noCollision_agrees_with_view hV hCol hLoadA_wit hloadB htb hadm' rfl rfl hAdmitBind
       subst htbEq
       subst htEq
-      refine ⟨hPub, hComm, R, envT, htb, hAdmitBind, hall, hloadB, hshape, hcons,
+      refine ⟨R, envT, htb, hAdmitBind, hall, hloadB, hshape, hcons,
         fun E₀ hLoadA x ci₁ ci₂ hr₁ hr₂ => ?_⟩
       obtain ⟨-, -, -, -, hAgree⟩ :=
         noCollision_agrees_with_view hV hCol hLoadA hloadB htb hadm' rfl rfl hAdmitBind
@@ -892,7 +859,7 @@ end IxVM.Refinement.Endpoint
 #guard_kernel_axioms IxVM.Refinement.Endpoint.no_model_of_natRec_false_env [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM.Refinement.Endpoint.consistentReadOver_no_natRec_false [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM.Refinement.Endpoint.circuitComposed_no_natRec_false [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms IxVM.Refinement.Endpoint.selfHashed_of_compileReport [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxVM.Refinement.Endpoint.selfHashed_of_envSelfHashed [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM.Refinement.Endpoint.readsIn_agree_of_compat [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM.Refinement.Endpoint.noCollision_agrees_with_view [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms IxVM.Refinement.Endpoint.compileCorrect_circuitComposed_bridge [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms IxVM.Refinement.Endpoint.v05View_circuitComposed_bridge [propext, Classical.choice, Quot.sound]

@@ -527,7 +527,7 @@ theorem recordOf_unionBasis_of_basis (R₁ : Ixon.Env) {a : _root_.Address} {c :
     (h : recordOf StoreInhabit.basisStore a = some c) :
     recordOf (unionBasis R₁) a = some c := by
   have hrow := StoreInhabit.store_record_inv h
-  have hdec : Ixon.deConstantExact (Ixon.serConstant c) = .ok c :=
+  have hdec : IxVM.V05.Ixon.deConstantExact (Ixon.serConstant c) = .ok c :=
     (ClosedFacts.committedPrelude_rows (a, c) (StoreInhabit.basisRows_sub (a, c) hrow)).2
   unfold recordOf
   rw [unionBasis_get?_of_basis R₁ h, Option.bind_some, Claim.mkLazy_rawBytes, hdec]
@@ -1865,9 +1865,9 @@ theorem ModeledBlockPrepared.loadCtx {t : Ix.Kernel.RoleTable} {E₀ R_use E : I
     (hrec : recordOf E B = some cb) (hmuts : cb.info = .muts ms)
     (hinds : ∀ m ∈ ms.toList, ∃ ind, m = .indc ind)
     (hmems : ∀ i m, ms[i]? = some m →
-      recordOf E (memberAddr B i m) = some (memberProjection B i m))
+      recordOf E (IxVM.V05.memberAddr B i m) = some (memberProjection B i m))
     (hctors : ∀ i ind j, ms[i]? = some (.indc ind) → j < ind.ctors.size →
-      recordOf E (ctorAddr B i j) = some (constructorProjection B i j))
+      recordOf E (IxVM.V05.ctorAddr B i j) = some (constructorProjection B i j))
     (hcore : Core.ScopedCoreFacts (Core.Ctx.stored ⟨E, env, t, lim⟩))
     (hloads : Core.ScopedLoadFacts (Core.Ctx.stored ⟨E, env, t, lim⟩))
     (hunres : env.find? Core.unresolvedKey = none)
@@ -2314,7 +2314,7 @@ private theorem getElem?_map_attach_range_mh {α : Type*} (n : Nat)
 
 private theorem block_addrs_inj_iprj {E : Ixon.Env} {B : _root_.Address} {ms : Array Ixon.MutConst}
     (hms_u64 : ms.size < UInt64.size)
-    (hmem : ∀ i m, ms[i]? = some m → recordOf E (memberAddr B i m) = some (memberProjection B i m))
+    (hmem : ∀ i m, ms[i]? = some m → recordOf E (IxVM.V05.memberAddr B i m) = some (memberProjection B i m))
     (hinds : ∀ m ∈ ms.toList, ∃ ind, m = .indc ind)
     {i j : Nat} (hi : i < ms.size) (hj : j < ms.size)
     (heq : Core.iprjAddr B i = Core.iprjAddr B j) : i = j := by
@@ -2337,7 +2337,7 @@ private theorem block_addrs_inj_iprj {E : Ixon.Env} {B : _root_.Address} {ms : A
 private theorem block_addrs_inj_cprj {E : Ixon.Env} {B : _root_.Address} {ms : Array Ixon.MutConst}
     (hms_u64 : ms.size < UInt64.size)
     (hctors : ∀ i ind j, ms[i]? = some (.indc ind) → j < ind.ctors.size →
-      recordOf E (ctorAddr B i j) = some (constructorProjection B i j))
+      recordOf E (IxVM.V05.ctorAddr B i j) = some (constructorProjection B i j))
     {i₁ i₂ j₁ j₂ : Nat} {ind₁ ind₂ : Ixon.Inductive}
     (hi₁ : ms[i₁]? = some (.indc ind₁)) (hi₂ : ms[i₂]? = some (.indc ind₂))
     (hj₁ : j₁ < ind₁.ctors.size) (hj₂ : j₂ < ind₂.ctors.size)
@@ -2347,8 +2347,8 @@ private theorem block_addrs_inj_cprj {E : Ixon.Env} {B : _root_.Address} {ms : A
   have hi₂_lt : i₂ < ms.size := (Array.getElem?_eq_some_iff.mp hi₂).1
   have hr₁ := hctors i₁ ind₁ j₁ hi₁ hj₁
   have hr₂ := hctors i₂ ind₂ j₂ hi₂ hj₂
-  have hca₁ : ctorAddr B i₁ j₁ = Core.cprjAddr B i₁ j₁ := rfl
-  have hca₂ : ctorAddr B i₂ j₂ = Core.cprjAddr B i₂ j₂ := rfl
+  have hca₁ : IxVM.V05.ctorAddr B i₁ j₁ = Core.cprjAddr B i₁ j₁ := rfl
+  have hca₂ : IxVM.V05.ctorAddr B i₂ j₂ = Core.cprjAddr B i₂ j₂ := rfl
   rw [hca₁, heq, ← hca₂] at hr₁
   have hproj := Option.some.inj (hr₁.symm.trans hr₂)
   have hinfo : (constructorProjection B i₁ j₁).info = (constructorProjection B i₂ j₂).info :=
@@ -2362,9 +2362,9 @@ private theorem block_addrs_inj_cprj {E : Ixon.Env} {B : _root_.Address} {ms : A
     by rw [← hn j₁ hj₁_u64, ← hn j₂ hj₂_u64, huj]⟩
 
 private theorem block_addrs_iprj_ne_cprj {E : Ixon.Env} {B : _root_.Address} {ms : Array Ixon.MutConst}
-    (hmem : ∀ i m, ms[i]? = some m → recordOf E (memberAddr B i m) = some (memberProjection B i m))
+    (hmem : ∀ i m, ms[i]? = some m → recordOf E (IxVM.V05.memberAddr B i m) = some (memberProjection B i m))
     (hctors : ∀ i ind j, ms[i]? = some (.indc ind) → j < ind.ctors.size →
-      recordOf E (ctorAddr B i j) = some (constructorProjection B i j))
+      recordOf E (IxVM.V05.ctorAddr B i j) = some (constructorProjection B i j))
     {i₁ i₂ j₂ : Nat} {ind₁ ind₂ : Ixon.Inductive}
     (hi₁ : ms[i₁]? = some (.indc ind₁)) (hi₂ : ms[i₂]? = some (.indc ind₂))
     (hj₂ : j₂ < ind₂.ctors.size) :
@@ -2834,7 +2834,7 @@ private theorem committedDefaultRoleTable_wf_mh : RoleVal.committedDefaultRoleTa
   have ht₀ : t₀ = RoleVal.committedDefaultRoleTable :=
     RoleVal.admitBinding_committedDefault hdef hadm
   have hchk : t₀.check = .ok () :=
-    ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ t₀).mp hadm).wellFormed
+    ((IxVM.V05.admitBinding_ok_iff _ t₀).mp hadm).wellFormed
   rw [← ht₀]; unfold Ix.Kernel.RoleTable.wf; rw [hchk]; rfl
 
 private theorem basisRole_in_basisStore_mh {t : Ix.Kernel.RoleTable} (htwf : t.wf = true)
@@ -3119,7 +3119,7 @@ private theorem before_aux_ctor_one_mh {t : Ix.Kernel.RoleTable} {Ec R_use : Ixo
       · intro m_i k' hself
         simp only [blockSelf, Option.map_eq_some_iff] at hself
         obtain ⟨mc, hmc, hpure⟩ := hself
-        have hk'_eq : keyOf t (memberAddr ipE'.block m_i mc) = k' := Except.ok.inj hpure
+        have hk'_eq : keyOf t (IxVM.V05.memberAddr ipE'.block m_i mc) = k' := Except.ok.inj hpure
         have hm_st := (StoreInhabit.store_usedClosed.2 ipE'.block cbR msE' hcb_b hcbE'_i m_i mc hmc).1
         have hm_row := StoreInhabit.store_record_inv hm_st
         have hkp := List.all_eq_true.mp StoreInhabit.keys_pinned _ hm_row
@@ -3128,7 +3128,7 @@ private theorem before_aux_ctor_one_mh {t : Ix.Kernel.RoleTable} {Ec R_use : Ixo
         simp only [hnot_muts, Bool.false_or] at hkp
         obtain ⟨r', hr'_ord, hr'_eq⟩ := StoreInhabit.isBasisKey_role hkp
         obtain ⟨a_r', _, _, hk_r', _, _⟩ := basisRole_in_basisStore_mh htwf hpin hr'_ord
-        have ha_r'_eq : memberAddr ipE'.block m_i mc = a_r' := by
+        have ha_r'_eq : IxVM.V05.memberAddr ipE'.block m_i mc = a_r' := by
           obtain ⟨b₀, t₀, hdef, hadm, hpre⟩ := hpin
           have ht₀ := RoleVal.admitBinding_committedDefault hdef hadm
           have hpre_r' : r' ∈ preludeRoles :=

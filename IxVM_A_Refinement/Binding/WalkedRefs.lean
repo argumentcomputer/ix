@@ -54,8 +54,8 @@ theorem validate_role_inert_record {t : Ix.Kernel.RoleTable} {bAddr : _root_.Add
     (hk : roleSpecKindNat ro = 4) :
     ∃ (a : _root_.Address) (rawBytes : ByteArray) (c : Ixon.Constant) (ax : Ixon.Axiom),
       t.addressOf? ro = some a ∧ rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧
-      Address.blake3Pure rawBytes = a ∧ Ixon.deConstant rawBytes = .ok c ∧
-      Ixon.deConstantExact rawBytes = .ok c ∧ c.info = .axio ax ∧ ax.isUnsafe = false := by
+      IxVM.V05.blake3 rawBytes = a ∧ IxVM.V05.Ixon.deConstant rawBytes = .ok c ∧
+      IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧ c.info = .axio ax ∧ ax.isUnsafe = false := by
   cases Obs.«KernelRoles::validate_role».obs ev with
   | n0 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev124 _ _ =>
     obtain ⟨hsk_f, _⟩ := role_spec_kind_spec ev124
@@ -103,8 +103,8 @@ theorem ValidateRoleIn.inert_record {calls : List (Call F)} {bAddr : _root_.Addr
     (hv : ValidateRoleIn calls bAddr t g ro) (hk : roleSpecKindNat ro = 4) :
     ∃ (a : _root_.Address) (rawBytes : ByteArray) (c : Ixon.Constant) (ax : Ixon.Axiom),
       t.addressOf? ro = some a ∧ rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧
-      Address.blake3Pure rawBytes = a ∧ Ixon.deConstant rawBytes = .ok c ∧
-      Ixon.deConstantExact rawBytes = .ok c ∧ c.info = .axio ax ∧ ax.isUnsafe = false := by
+      IxVM.V05.blake3 rawBytes = a ∧ IxVM.V05.Ixon.deConstant rawBytes = .ok c ∧
+      IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧ c.info = .axio ax ∧ ax.isUnsafe = false := by
   obtain ⟨h, h', x_rc, x_tbl, res, cs, hrc, htbl, ev, hsub⟩ := hv
   obtain ⟨a, rawBytes, c, ax, had, hsz, hh, hblk, hde, hdeE, hinfo, hsafe⟩ :=
     validate_role_inert_record htbl ev hk

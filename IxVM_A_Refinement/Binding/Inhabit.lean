@@ -210,7 +210,7 @@ theorem boolNew_row {e : Row} (h : e ∈ boolNew) :
 theorem recordOf_none_of_not_hasKey {rows : List Row} {a : _root_.Address}
     (h : hasKeyIn rows a = false) : recordOf (rowsEnv rows) a = none :=
   (congrArg (fun (o : Option Ixon.LazyConstant) =>
-    o.bind fun lc => (Ixon.deConstantExact lc.rawBytes).toOption)
+    o.bind fun lc => (IxVM.V05.Ixon.deConstantExact lc.rawBytes).toOption)
     (RowsStore.get?_of_not_hasKey h)).trans rfl
 
 /-- **A record new in the `Bool` store is a row of the block.** -/
@@ -310,13 +310,13 @@ theorem bool_projMember {a : _root_.Address} {c : Ixon.Constant}
       exact ownerOf_memberProjection a B i m
     rw [howner]
     refine ⟨cb, hcb, Or.inr ⟨ms, i, m, hms, hm, Or.inl ?_⟩⟩
-    exact hap.trans (congrArg (fun q => _root_.Address.blake3Pure (Ixon.serConstant q)) hpe)
+    exact hap.trans (congrArg (fun q => IxVM.V05.blake3 (Ixon.serConstant q)) hpe)
   · have howner : Ix.Cert.ownerOf a c₀ = B := by
       rw [hcp, hpe]
       exact ownerOf_constructorProjection a B i j
     rw [howner]
     refine ⟨cb, hcb, Or.inr ⟨ms, i, m, hms, hm, Or.inr ⟨ind, j, hind, hj, ?_⟩⟩⟩
-    exact hap.trans (congrArg (fun q => _root_.Address.blake3Pure (Ixon.serConstant q)) hpe)
+    exact hap.trans (congrArg (fun q => IxVM.V05.blake3 (Ixon.serConstant q)) hpe)
 
 /-- The rank of the `Bool` admission: the kind rank of the record at the address. -/
 def boolRank (a : _root_.Address) : Nat :=

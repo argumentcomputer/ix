@@ -3030,7 +3030,7 @@ private theorem committedDefaultRoleTable_wf_mb :
   have ht₀ : t₀ = RoleVal.committedDefaultRoleTable :=
     RoleVal.admitBinding_committedDefault hdef hadm
   have hchk : t₀.check = .ok () :=
-    ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ t₀).mp hadm).wellFormed
+    ((IxVM.V05.admitBinding_ok_iff _ t₀).mp hadm).wellFormed
   rw [← ht₀]; unfold Ix.Kernel.RoleTable.wf; rw [hchk]; rfl
 
 private def basisRowAt (a : _root_.Address) : Option Ixon.Constant :=

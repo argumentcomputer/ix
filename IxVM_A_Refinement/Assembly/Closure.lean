@@ -11,7 +11,7 @@ Constructs the walked sub-environment `E` (`Draws E E₀`) and the topological r
 * `subEnv`: restricts `E₀.consts` to a chosen checked predicate `Keep : Address → Prop` (preventing
   unwalked records in `E₀.consts` from being pulled in by unused role-table evidence entries) and
   optionally supplements recursor records at addresses absent from `E₀.consts`, preserving
-  `IxVM.Refinement.Draws E E₀`, pure-BLAKE3 byte authentication, and `Ixon.deConstantExact`;
+  `IxVM.Refinement.Draws E E₀`, pure-BLAKE3 byte authentication, and `IxVM.V05.Ixon.deConstantExact`;
 * `closureOrderByRank` and `usedClosureOrderAt_closureOrderByRank`: sorts the reachable keys of an
   owner-closed `Ixon.Env` by any `Nat`-valued rank strictly decreasing along `UsedRecordRef`;
 * `twoTierRank` (`2 * rank a` on walked records, `2 * rank (iblock a) + 1` on extra recursor
@@ -376,19 +376,19 @@ theorem subEnv_draws (E₀ : Ixon.Env) (Keep : _root_.Address → Prop) (supp : 
   · exact Or.inr ⟨hnc, c, Claim.mkLazy_get? raw c, hsupp (a, raw, c) hm⟩
 
 /-- Every constant stored in `subEnv E₀ Keep supp` has pure-BLAKE3 authenticated `rawBytes` and
-decodes via `Ixon.deConstantExact` whenever `E₀` is `LoadedBy` with exact-decoded constants and
+decodes via `IxVM.V05.Ixon.deConstantExact` whenever `E₀` is `LoadedBy` with exact-decoded constants and
 each supplement entry is authenticated and exact-decoded. -/
 theorem subEnv_consts_authentic_exact {calls : List (Call F)} {E₀ : Ixon.Env}
     {Keep : _root_.Address → Prop} {supp : List SuppEntry}
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hexact₀ : ∀ a lc, E₀.consts.get? a = some lc →
-      ∃ c, lc.get? = some c ∧ Ixon.deConstantExact lc.rawBytes = .ok c)
+      ∃ c, lc.get? = some c ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c)
     (hsupp : ∀ a raw c, (a, raw, c) ∈ supp →
-      Address.blake3Pure raw = a ∧ Ixon.deConstantExact raw = .ok c)
+      IxVM.V05.blake3 raw = a ∧ IxVM.V05.Ixon.deConstantExact raw = .ok c)
     {a : _root_.Address} {lc : Ixon.LazyConstant}
     (hget : (subEnv E₀ Keep supp).consts.get? a = some lc) :
-    Address.blake3Pure lc.rawBytes = a ∧
-      ∃ c, lc.get? = some c ∧ Ixon.deConstantExact lc.rawBytes = .ok c := by
+    IxVM.V05.blake3 lc.rawBytes = a ∧
+      ∃ c, lc.get? = some c ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c := by
   rcases subEnv_get?_some_inv E₀ Keep supp hget with ⟨_, hget₀⟩ | ⟨_, raw, c, hm, rfl⟩
   · exact ⟨(hload.1 a lc hget₀).2, hexact₀ a lc hget₀⟩
   · obtain ⟨hblk, hex⟩ := hsupp a raw c hm

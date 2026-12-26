@@ -146,17 +146,17 @@ theorem MemberCheckedLimAt.dispatch {calls : List (Call F)} {E₀ : Ixon.Env}
   obtain ⟨ind, rfl⟩ := hall mc (List.mem_of_getElem? hget')
   -- the projection record the walk loaded is the one `projection_addr` hashed
   obtain ⟨raw, cp, hsz, hh, hba, hx, -, hhead⟩ := get_ci_head ha' ev_ld
-  have hX : Address.blake3Pure (Ixon.serConstant
+  have hX : IxVM.V05.blake3 (Ixon.serConstant
       ⟨Core.Specs.Callees.memberProjInfo (Core.ixAddr b') iv (.indc ind), #[], #[], #[], #[]⟩) =
       Core.ixAddr a' := hproj.symm
   have hraw : raw = Ixon.serConstant
       ⟨Core.Specs.Callees.memberProjInfo (Core.ixAddr b') iv (.indc ind), #[], #[], #[], #[]⟩ :=
     hS.hashed_inj (Core.hashed_mono hsub_ld hh) (Core.hashed_mono hsub_pa hhashed)
       (hba.trans hX.symm)
-  have hwf : (⟨Core.Specs.Callees.memberProjInfo (Core.ixAddr b') iv (.indc ind),
-      #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF :=
+  have hwf : IxVM.V05.Ixon.Constant.wireWF (⟨Core.Specs.Callees.memberProjInfo (Core.ixAddr b') iv (.indc ind),
+      #[], #[], #[], #[]⟩ : Ixon.Constant) :=
     Ingress.projConstant_wireWF_iPrj iv.toUInt64 b'
-  rw [hraw, Ixon.Verify.deConstantExact_serConstant _ hwf] at hx
+  rw [hraw, IxVM.V05.Ixon.deConstantExact_serConstant _ hwf] at hx
   injection hx with hcp
   subst hcp
   obtain ⟨cb, ms', ind', -, -, -, nl, ty, np, ni, x_blk, b, hldI, hbrep, hbeq⟩ :=

@@ -238,7 +238,7 @@ inductive CheckedIndOrigin (calls : List (Call F)) (b : Ix.Kernel.Admission.Bind
       (sameAt : ∀ k ∈ pre.state.keys, st₀.SameAt pre.state k)
       (read_ok :
         Ix.Kernel.Reader.readRecordBare
-          (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+          (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
             (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E))
           st₀ addr const = .ok rd)
       (mem_decls : d ∈ rd.decls.toList)
@@ -264,11 +264,11 @@ private theorem prelude_role_not_compilerTrust :
 are roles in `Ix.Kernel.preludeShape.flatten`. -/
 theorem preludeFor_decls_roles {md : Ix.Kernel.Mode} {t : Ix.Kernel.RoleTable}
     {pre : Ix.Kernel.Reader.Prelude md}
-    (hpre : Ix.Kernel.Reader.preludeFor t = .ok pre) :
+    (hpre : IxVM.V05.preludeFor t = .ok pre) :
     (∀ d ∈ pre.ix.decls.toList, ∀ k, d ≠ .basisDecl k) ∧
     (∀ d ∈ pre.ix.decls.toList, ∀ n ∈ d.names,
       ∃ s ∈ Ix.Kernel.preludeShape.flatten, n = .role s) := by
-  have hshape := Ix.Kernel.Reader.preludeFor_shape hpre
+  have hshape := IxVM.V05.preludeFor_shape hpre
   refine ⟨fun d hd k hdk => ?_, fun d hd n hn => ?_⟩
   · subst hdk
     have hm : ([] : List (Ix.Kernel.Key md)) ∈ pre.ix.decls.toList.map (·.names) :=
@@ -669,11 +669,11 @@ private theorem streamRead_sameAt_other {md : Ix.Kernel.Mode} {cx : Ix.Kernel.Re
 `s ∈ Ix.Kernel.preludeShape.flatten`. -/
 theorem prelude_state_keys_roles {md : Ix.Kernel.Mode} {t : Ix.Kernel.RoleTable}
     {pre : Ix.Kernel.Reader.Prelude md}
-    (hpre : Ix.Kernel.Reader.preludeFor t = .ok pre) :
+    (hpre : IxVM.V05.preludeFor t = .ok pre) :
     ∀ k ∈ pre.state.keys, ∃ s ∈ Ix.Kernel.preludeShape.flatten, k = .role s := by
   obtain ⟨hnb, hroles⟩ := preludeFor_decls_roles hpre
   obtain ⟨rs, extra, extraBlobs, hrr⟩ :=
-    preludeRead_unpack (Ix.Kernel.Reader.preludeFor_checks hpre).1
+    preludeRead_unpack (IxVM.V05.preludeFor_checks hpre).1
   have hsr := Ix.Kernel.Reader.readRecords_spec hrr
   intro k hk
   by_contra hnot
@@ -709,7 +709,7 @@ theorem keyOf_nonRole_disjoint_prelude
     {pre : Ix.Kernel.Reader.Prelude .anon} {st_role : Ix.Kernel.Reader.State .anon}
     {decls_role : Array (Ix.Kernel.Reader.CDecl .anon)}
     (hadm : TableAdmittedAt V b t E_role limits order_role envA pre st_role decls_role)
-    (hba : Ix.Kernel.Admission.BindingAdmitted _root_.Address.admissionHash b t)
+    (hba : IxVM.V05.BindingAdmitted b t)
     {x : _root_.Address} (hx : x ∉ order_role) :
     Core.keyOf t x ∉ pre.state.keys ∧ Core.keyOf t x ≠ Ix.Kernel.quotSoundName := by
   have hrole_in : ∀ s : Ix.Kernel.Role,
@@ -746,7 +746,7 @@ theorem commit_sameAt_of_nonRole
     {decls_role : Array (Ix.Kernel.Reader.CDecl .anon)}
     {r : Ix.Kernel.Reader.Read .anon}
     (hadm : TableAdmittedAt V b t E_role limits order_role envA pre st_role decls_role)
-    (hba : Ix.Kernel.Admission.BindingAdmitted _root_.Address.admissionHash b t)
+    (hba : IxVM.V05.BindingAdmitted b t)
     (hsame : ∀ k ∈ pre.state.keys, st.SameAt pre.state k)
     (hown : r.owners = [])
     (hblk : r.blocks = [])
@@ -795,12 +795,12 @@ authenticated exact-decoded constants and `preludeFor t = .ok pre`. -/
 theorem streamContext_authenticExactStore (hRP : RolePreludeInputs)
     {t : Ix.Kernel.RoleTable} {pre : Ix.Kernel.Reader.Prelude .anon}
     {E : Ixon.Env} {order : List _root_.Address}
-    (hpre : Ix.Kernel.Reader.preludeFor t = .ok pre)
-    (hauth_rec : ∀ a lc, E.consts.get? a = some lc → _root_.Address.blake3Pure lc.rawBytes = a)
+    (hpre : IxVM.V05.preludeFor t = .ok pre)
+    (hauth_rec : ∀ a lc, E.consts.get? a = some lc → IxVM.V05.blake3 lc.rawBytes = a)
     (hdec : ∀ a ∈ order, ∀ lc, E.consts.get? a = some lc →
-      ∃ c, lc.get? = some c ∧ Ixon.deConstantExact lc.rawBytes = .ok c) :
+      ∃ c, lc.get? = some c ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c) :
     AuthenticExactStore
-      (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+      (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
         (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E)).store := by
   intro a c hst
   rcases Ix.Cert.ReadingKeys.context_store hst with hmem_dec | hmem_fb
@@ -816,7 +816,7 @@ theorem streamContext_authenticExactStore (hRP : RolePreludeInputs)
       exact ⟨lc.rawBytes, hauth_rec a lc hget, hex⟩
   · obtain ⟨_, hbl, hwf, _⟩ :=
       hRP.serConstant_mem_committedImages hpre hmem_fb
-    exact ⟨Ixon.serConstant c, hbl, Ixon.Verify.deConstantExact_serConstant c hwf⟩
+    exact ⟨Ixon.serConstant c, hbl, IxVM.V05.Ixon.deConstantExact_serConstant c hwf⟩
 
 private theorem blobFold_get_of_mem {a : _root_.Address} {bs : ByteArray} :
     ∀ (xs : List (_root_.Address × ByteArray)) (m : Std.HashMap _root_.Address ByteArray),
@@ -876,7 +876,7 @@ theorem streamContext_blob_of_mem_blobsOf
     {E : Ixon.Env} {order : List _root_.Address}
     {x : _root_.Address} {bs : ByteArray}
     (hm : (x, bs) ∈ Ix.Cert.blobsOf E order) :
-    (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+    (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
       (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E)).blob x =
       some bs := by
   have hnd := Ix.Cert.Stream.blobsOf_keys E order
@@ -1199,25 +1199,25 @@ theorem streamContext_memberKey_dprj_at {t : Ix.Kernel.RoleTable}
     {blobs : Ix.Kernel.Ingress.Blobs}
     {hint : Ix.Kernel.ConstRef _root_.Address → Option Ix.Kernel.ReducibilityHint}
     (hauth : AuthenticExactStore
-      (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint).store)
+      (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint).store)
     (hchk : t.check = .ok ())
     {owner : _root_.Address} {cb : Ixon.Constant} {ms : Array Ixon.MutConst}
     {i : Nat} {d : Ixon.Definition}
-    (hcb : (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint).store
+    (hcb : (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint).store
       owner = some cb)
     (hinfo : cb.info = .muts ms)
     (hms : ms[i]? = some (.defn d))
     (hi : i < UInt64.size)
     (hbound_at : ∀ r, (r, Core.dprjAddr owner i) ∈ t.bound.toList →
-      ∃ c_b, (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint).store
+      ∃ c_b, (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint).store
         (Core.dprjAddr owner i) = some c_b)
     (hdprj_eq : ∀ c',
-      (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint).store
+      (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint).store
         (Core.dprjAddr owner i) = some c' →
       c' = ⟨.dPrj ⟨i.toUInt64, owner⟩, #[], #[], #[], #[]⟩) :
-    (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint).memberKey
+    (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint).memberKey
       (.member owner i) = .ok (Core.keyOf t (Core.dprjAddr owner i)) := by
-  let cx := Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint
+  let cx := Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint
   change cx.store owner = some cb at hcb
   change cx.memberKey (.member owner i) = .ok (Core.keyOf t (Core.dprjAddr owner i))
   let c_proj : Ixon.Constant := ⟨.dPrj ⟨i.toUInt64, owner⟩, #[], #[], #[], #[]⟩
@@ -1341,7 +1341,7 @@ theorem not_quot_of_nonRole_checked
     (hadm : TableAdmittedAt V b t E_role limits order_role envA pre st_role decls_role)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hexact₀ : ∀ x lc, E₀.consts.get? x = some lc →
-      ∃ c', lc.get? = some c' ∧ Ixon.deConstantExact lc.rawBytes = .ok c')
+      ∃ c', lc.get? = some c' ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c')
     (hnoCol : ¬ V.HashedCollision extra calls)
     (hrec₀ : Ix.Cert.recordAt E₀ a = some c)
     (hq : c.info = .quot q)
@@ -1450,19 +1450,19 @@ private theorem safe_rawConvExpr_ctx_ready
     {h₀ h_sr h'_sr : Heap F} {e : Ixon.Expr} {kp : SourceValue F}
     (hbound : IxVM.Consistency.Bounded calls)
     (_hadm : TableAdmittedAt V b t E_role limits order_role envA pre st_role decls_role)
-    (hba : Ix.Kernel.Admission.BindingAdmitted _root_.Address.admissionHash b t)
+    (hba : IxVM.V05.BindingAdmitted b t)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hexact₀ : ∀ x lc, E₀.consts.get? x = some lc →
-      ∃ c', lc.get? = some c' ∧ Ixon.deConstantExact lc.rawBytes = .ok c')
+      ∃ c', lc.get? = some c' ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c')
     (hblobs₀ : ∀ bytes, Hashed calls bytes →
-      E₀.blobs.get? (_root_.Address.blake3Pure bytes) = some bytes)
+      E₀.blobs.get? (IxVM.V05.blake3 bytes) = some bytes)
     (hnoCol : ¬ V.HashedCollision extra calls)
     (hord : IxVM.Consistency.UsedClosureOrderAt t
       (subEnvRole E₀ (fun x => x ∈ order_role ∨ WkSafe calls b.address t E₀ x)
         (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role))
       (fun x => x ∈ seeds ∨ IxVM.Refinement.BindingSeeds t x) order)
     (hauth : AuthenticExactStore
-      (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+      (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
         (Ix.Cert.Stream.decodedOf
           (subEnvRole E₀ (fun x => x ∈ order_role ∨ WkSafe calls b.address t E₀ x)
             (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role)) order)
@@ -1491,7 +1491,7 @@ private theorem safe_rawConvExpr_ctx_ready
     let E := subEnvRole E₀ Keep (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role)
     let E_core := coreEnvRole E₀ Keep (roleSuppOf E_role order_role)
       (Ix.Cert.blobsOf E_role order_role) pre
-    let cx := Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+    let cx := Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
       (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E)
     let blobs' := blobs.filter (fun p => src.refs.toList.contains p.1)
     Ingress.RawConvExpr src.refs.toList recurAddrs src.univs.toList src.sharing.toList blobs'
@@ -1745,12 +1745,12 @@ private theorem checkedAxiom_of_checkedAtFull
     {a : _root_.Address} {c : Ixon.Constant} {ax : Ixon.Axiom}
     (hbound : IxVM.Consistency.Bounded calls)
     (hadm : TableAdmittedAt V b t E_role limits order_role envA pre st_role decls_role)
-    (hba : Ix.Kernel.Admission.BindingAdmitted _root_.Address.admissionHash b t)
+    (hba : IxVM.V05.BindingAdmitted b t)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hexact₀ : ∀ x lc, E₀.consts.get? x = some lc →
-      ∃ c', lc.get? = some c' ∧ Ixon.deConstantExact lc.rawBytes = .ok c')
+      ∃ c', lc.get? = some c' ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c')
     (hblobs₀ : ∀ bytes, Hashed calls bytes →
-      E₀.blobs.get? (_root_.Address.blake3Pure bytes) = some bytes)
+      E₀.blobs.get? (IxVM.V05.blake3 bytes) = some bytes)
     (hnoCol : ¬ V.HashedCollision extra calls)
     (hnoInt_core : ¬ Ingress.EnvInternalCollision
       (coreEnvRole E₀ (fun x => x ∈ order_role ∨ WkSafe calls b.address t E₀ x)
@@ -1765,7 +1765,7 @@ private theorem checkedAxiom_of_checkedAtFull
         (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role))
       (fun x => x ∈ seeds ∨ IxVM.Refinement.BindingSeeds t x) order)
     (hauth : AuthenticExactStore
-      (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+      (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
         (Ix.Cert.Stream.decodedOf
           (subEnvRole E₀ (fun x => x ∈ order_role ∨ WkSafe calls b.address t E₀ x)
             (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role)) order)
@@ -1789,7 +1789,7 @@ private theorem checkedAxiom_of_checkedAtFull
     let E := subEnvRole E₀ Keep (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role)
     let E_core := coreEnvRole E₀ Keep (roleSuppOf E_role order_role)
       (Ix.Cert.blobsOf E_role order_role) pre
-    let cx := Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+    let cx := Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
       (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E)
     ∃ ty₀ : Core.KExpr,
       let cv : Ix.Kernel.ConstantVal .anon := ⟨Core.keyOf t a, List.range ax.lvls.toNat, ty₀⟩
@@ -1972,19 +1972,19 @@ private theorem checkedDefnCore
     {self : Nat → Option (Ix.Kernel.Reader.ReadM Core.KKey)}
     (hbound : IxVM.Consistency.Bounded calls)
     (hadm : TableAdmittedAt V b t E_role limits order_role envA pre st_role decls_role)
-    (hba : Ix.Kernel.Admission.BindingAdmitted _root_.Address.admissionHash b t)
+    (hba : IxVM.V05.BindingAdmitted b t)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hexact₀ : ∀ x lc, E₀.consts.get? x = some lc →
-      ∃ c', lc.get? = some c' ∧ Ixon.deConstantExact lc.rawBytes = .ok c')
+      ∃ c', lc.get? = some c' ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c')
     (hblobs₀ : ∀ bytes, Hashed calls bytes →
-      E₀.blobs.get? (_root_.Address.blake3Pure bytes) = some bytes)
+      E₀.blobs.get? (IxVM.V05.blake3 bytes) = some bytes)
     (hnoCol : ¬ V.HashedCollision extra calls)
     (hord : IxVM.Consistency.UsedClosureOrderAt t
       (subEnvRole E₀ (fun x => x ∈ order_role ∨ WkSafe calls b.address t E₀ x)
         (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role))
       (fun x => x ∈ seeds ∨ IxVM.Refinement.BindingSeeds t x) order)
     (hauth : AuthenticExactStore
-      (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+      (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
         (Ix.Cert.Stream.decodedOf
           (subEnvRole E₀ (fun x => x ∈ order_role ∨ WkSafe calls b.address t E₀ x)
             (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role)) order)
@@ -2005,7 +2005,7 @@ private theorem checkedDefnCore
     (hsafe_decl : Ix.Kernel.Reader.safetyDecline d = none)
     (hdir_ty : ∀ x ∈ IxVM.Consistency.exprRefIdxs d.typ, x ∈ IxVM.Consistency.usedRefIdxs src)
     (hdir_val : ∀ x ∈ IxVM.Consistency.exprRefIdxs d.value, x ∈ IxVM.Consistency.usedRefIdxs src)
-    (hmkey : (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+    (hmkey : (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
       (Ix.Cert.Stream.decodedOf
         (subEnvRole E₀ (fun x => x ∈ order_role ∨ WkSafe calls b.address t E₀ x)
           (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role)) order)
@@ -2031,7 +2031,7 @@ private theorem checkedDefnCore
     let E := subEnvRole E₀ Keep (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role)
     let E_core := coreEnvRole E₀ Keep (roleSuppOf E_role order_role)
       (Ix.Cert.blobsOf E_role order_role) pre
-    let cx := Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+    let cx := Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
       (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E)
     let cx' : Ix.Kernel.Reader.Ctx .anon := { cx with blob := E_core.blobs.get? }
     (Ix.Kernel.Reader.recurDeps src d).toList = [] ∧
@@ -2490,7 +2490,7 @@ theorem keyOf_nonRole_ne_role
     {pre : Ix.Kernel.Reader.Prelude .anon} {st_role : Ix.Kernel.Reader.State .anon}
     {decls_role : Array (Ix.Kernel.Reader.CDecl .anon)}
     (hadm : TableAdmittedAt V b t E_role limits order_role envA pre st_role decls_role)
-    (hba : Ix.Kernel.Admission.BindingAdmitted _root_.Address.admissionHash b t)
+    (hba : IxVM.V05.BindingAdmitted b t)
     {x : _root_.Address} (hx : x ∉ order_role)
     {s : Ix.Kernel.Role} (hct : IxVM.Refinement.compilerTrust s = false) :
     Core.keyOf t x ≠ .role s := by
@@ -2522,7 +2522,7 @@ theorem basisPinHit_eq_none_of_nonRole
     {pre : Ix.Kernel.Reader.Prelude .anon} {st_role : Ix.Kernel.Reader.State .anon}
     {decls_role : Array (Ix.Kernel.Reader.CDecl .anon)}
     (hadm : TableAdmittedAt V b t E_role limits order_role envA pre st_role decls_role)
-    (hba : Ix.Kernel.Admission.BindingAdmitted _root_.Address.admissionHash b t)
+    (hba : IxVM.V05.BindingAdmitted b t)
     {block : List (Ix.Kernel.ConstantInfo .anon)} {nP : Nat}
     (hnames : ∀ n ∈ (Ix.Kernel.Declaration.indDecl block nP).names,
       ∃ x, n = Core.keyOf t x ∧ x ∉ order_role) :
@@ -2570,9 +2570,9 @@ private theorem streamContext_store_raw_source (hRP : RolePreludeInputs)
     (hcomm_extra : ∀ img ∈ IxVM.Consistency.committedImages, img ∈ extra)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hexact₀ : ∀ x lc, E₀.consts.get? x = some lc →
-      ∃ c', lc.get? = some c' ∧ Ixon.deConstantExact lc.rawBytes = .ok c')
+      ∃ c', lc.get? = some c' ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c')
     {x : _root_.Address} {c' : Ixon.Constant}
-    (hst : (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+    (hst : (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
       (Ix.Cert.Stream.decodedOf
         (subEnvRole E₀ Keep (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role)) order)
       (Ix.Cert.blobsOf
@@ -2580,9 +2580,9 @@ private theorem streamContext_store_raw_source (hRP : RolePreludeInputs)
       (Ix.Cert.hintsOf
         (subEnvRole E₀ Keep (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role)))).store x =
       some c') :
-    ∃ raw', _root_.Address.blake3Pure raw' = x ∧
-      Ixon.deConstantExact raw' = .ok c' ∧
-      (V.Preimage x raw' ∨ raw' ∈ extra ∨ Hashed calls raw') := by
+    ∃ raw', IxVM.V05.blake3 raw' = x ∧
+      IxVM.V05.Ixon.deConstantExact raw' = .ok c' ∧
+      (IxVM.V05.View.Preimage V x raw' ∨ raw' ∈ extra ∨ Hashed calls raw') := by
   let E := subEnvRole E₀ Keep (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role)
   rcases Ix.Cert.ReadingKeys.context_store hst with hmem_dec | hmem_fb
   · obtain ⟨_, hrecE⟩ := mem_decodedOf hmem_dec
@@ -2606,7 +2606,7 @@ private theorem streamContext_store_raw_source (hRP : RolePreludeInputs)
       subst c_r'
       exact ⟨lc_r.rawBytes, hbl_r, hex_r, Or.inl hpreV⟩
   · obtain ⟨himg, hbl, hwf, _⟩ := hRP.serConstant_mem_committedImages hadm.preludeFor hmem_fb
-    exact ⟨Ixon.serConstant c', hbl, Ixon.Verify.deConstantExact_serConstant c' hwf,
+    exact ⟨Ixon.serConstant c', hbl, IxVM.V05.Ixon.deConstantExact_serConstant c' hwf,
       Or.inr (Or.inl (hcomm_extra _ himg))⟩
 
 /-- Injectivity of `Core.dprjAddr` across checked `.muts` definition members: if
@@ -2660,18 +2660,18 @@ private theorem dprj_nonRole_and_memberKey (hRP : RolePreludeInputs)
     {i : Nat} {d : Ixon.Definition}
     (hbound : IxVM.Consistency.Bounded calls)
     (hadm : TableAdmittedAt V b t E_role limits order_role envA pre st_role decls_role)
-    (hba : Ix.Kernel.Admission.BindingAdmitted _root_.Address.admissionHash b t)
+    (hba : IxVM.V05.BindingAdmitted b t)
     (hcomm_extra : ∀ img ∈ IxVM.Consistency.committedImages, img ∈ extra)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hexact₀ : ∀ x lc, E₀.consts.get? x = some lc →
-      ∃ c', lc.get? = some c' ∧ Ixon.deConstantExact lc.rawBytes = .ok c')
+      ∃ c', lc.get? = some c' ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c')
     (hnoCol : ¬ V.HashedCollision extra calls)
     (hord : IxVM.Consistency.UsedClosureOrderAt t
       (subEnvRole E₀ (fun x => x ∈ order_role ∨ WkSafe calls b.address t E₀ x)
         (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role))
       (fun x => x ∈ seeds ∨ IxVM.Refinement.BindingSeeds t x) order)
     (hauth : AuthenticExactStore
-      (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+      (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
         (Ix.Cert.Stream.decodedOf
           (subEnvRole E₀ (fun x => x ∈ order_role ∨ WkSafe calls b.address t E₀ x)
             (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role)) order)
@@ -2691,7 +2691,7 @@ private theorem dprj_nonRole_and_memberKey (hRP : RolePreludeInputs)
     (hm : Claim.MutsMemberCheckedAtFull calls b.address t owner ms i) :
     let Keep := fun x => x ∈ order_role ∨ WkSafe calls b.address t E₀ x
     let E := subEnvRole E₀ Keep (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role)
-    let cx := Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+    let cx := Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
       (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E)
     i < UInt64.size ∧
       Core.dprjAddr owner i ∉ order_role ∧
@@ -2762,12 +2762,12 @@ private theorem checkedDefn_standalone
     {a : _root_.Address} {c : Ixon.Constant} {d : Ixon.Definition}
     (hbound : IxVM.Consistency.Bounded calls)
     (hadm : TableAdmittedAt V b t E_role limits order_role envA pre st_role decls_role)
-    (hba : Ix.Kernel.Admission.BindingAdmitted _root_.Address.admissionHash b t)
+    (hba : IxVM.V05.BindingAdmitted b t)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hexact₀ : ∀ x lc, E₀.consts.get? x = some lc →
-      ∃ c', lc.get? = some c' ∧ Ixon.deConstantExact lc.rawBytes = .ok c')
+      ∃ c', lc.get? = some c' ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c')
     (hblobs₀ : ∀ bytes, Hashed calls bytes →
-      E₀.blobs.get? (_root_.Address.blake3Pure bytes) = some bytes)
+      E₀.blobs.get? (IxVM.V05.blake3 bytes) = some bytes)
     (hnoCol : ¬ V.HashedCollision extra calls)
     (hnoInt_core : ¬ Ingress.EnvInternalCollision
       (coreEnvRole E₀ (fun x => x ∈ order_role ∨ WkSafe calls b.address t E₀ x)
@@ -2777,7 +2777,7 @@ private theorem checkedDefn_standalone
         (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role))
       (fun x => x ∈ seeds ∨ IxVM.Refinement.BindingSeeds t x) order)
     (hauth : AuthenticExactStore
-      (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+      (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
         (Ix.Cert.Stream.decodedOf
           (subEnvRole E₀ (fun x => x ∈ order_role ∨ WkSafe calls b.address t E₀ x)
             (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role)) order)
@@ -2802,7 +2802,7 @@ private theorem checkedDefn_standalone
     let E := subEnvRole E₀ Keep (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role)
     let E_core := coreEnvRole E₀ Keep (roleSuppOf E_role order_role)
       (Ix.Cert.blobsOf E_role order_role) pre
-    let cx := Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+    let cx := Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
       (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E)
     ∃ (decl : Ix.Kernel.Declaration .anon) (ci₀ : Ix.Kernel.ConstantInfo .anon),
       Ix.Kernel.Reader.readRecordBare cx st a c = .ok { decls := #[decl] } ∧
@@ -2914,13 +2914,13 @@ private theorem checkedMutsDefn_member
     {i : Nat} {d : Ixon.Definition}
     (hbound : IxVM.Consistency.Bounded calls)
     (hadm : TableAdmittedAt V b t E_role limits order_role envA pre st_role decls_role)
-    (hba : Ix.Kernel.Admission.BindingAdmitted _root_.Address.admissionHash b t)
+    (hba : IxVM.V05.BindingAdmitted b t)
     (hcomm_extra : ∀ img ∈ IxVM.Consistency.committedImages, img ∈ extra)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hexact₀ : ∀ x lc, E₀.consts.get? x = some lc →
-      ∃ c', lc.get? = some c' ∧ Ixon.deConstantExact lc.rawBytes = .ok c')
+      ∃ c', lc.get? = some c' ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c')
     (hblobs₀ : ∀ bytes, Hashed calls bytes →
-      E₀.blobs.get? (_root_.Address.blake3Pure bytes) = some bytes)
+      E₀.blobs.get? (IxVM.V05.blake3 bytes) = some bytes)
     (hnoCol : ¬ V.HashedCollision extra calls)
     (hnoInt_core : ¬ Ingress.EnvInternalCollision
       (coreEnvRole E₀ (fun x => x ∈ order_role ∨ WkSafe calls b.address t E₀ x)
@@ -2935,7 +2935,7 @@ private theorem checkedMutsDefn_member
         (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role))
       (fun x => x ∈ seeds ∨ IxVM.Refinement.BindingSeeds t x) order)
     (hauth : AuthenticExactStore
-      (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+      (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
         (Ix.Cert.Stream.decodedOf
           (subEnvRole E₀ (fun x => x ∈ order_role ∨ WkSafe calls b.address t E₀ x)
             (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role)) order)
@@ -2961,7 +2961,7 @@ private theorem checkedMutsDefn_member
     let E := subEnvRole E₀ Keep (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role)
     let E_core := coreEnvRole E₀ Keep (roleSuppOf E_role order_role)
       (Ix.Cert.blobsOf E_role order_role) pre
-    let cx := Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+    let cx := Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
       (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E)
     let self : Nat → Option (Ix.Kernel.Reader.ReadM Core.KKey) :=
       fun j => if j < ms.size then some (cx.memberKey (.member a j)) else none
@@ -3200,7 +3200,7 @@ private theorem proj_ownerOf_ne_self
     (hbound : IxVM.Consistency.Bounded calls)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hexact₀ : ∀ x lc, E₀.consts.get? x = some lc →
-      ∃ c', lc.get? = some c' ∧ Ixon.deConstantExact lc.rawBytes = .ok c')
+      ∃ c', lc.get? = some c' ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c')
     (hnoCol : ¬ V.HashedCollision extra calls)
     (hrec₀ : Ix.Cert.recordAt E₀ a = some c)
     (hprojInfo : IsProjInfo c.info)
@@ -3231,7 +3231,7 @@ private theorem proj_ownerOf_ne_self
     rw [hblake_ld] at hraw
     have hblk_false : ∀ (lcB : Ixon.LazyConstant) (cb : Ixon.Constant) (ms : Array Ixon.MutConst),
         E_ld.consts.get? a = some lcB →
-        Ixon.deConstantExact lcB.rawBytes = .ok cb →
+        IxVM.V05.Ixon.deConstantExact lcB.rawBytes = .ok cb →
         cb.info = .muts ms → False := by
       intro lcB cb ms hgetB hexB hcb_info
       obtain ⟨hhB, hblB⟩ := hload_ld.1 a lcB hgetB
@@ -3278,7 +3278,7 @@ private theorem wkSafe_owner_of_proj
     (hbound : IxVM.Consistency.Bounded calls)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hexact₀ : ∀ x lc, E₀.consts.get? x = some lc →
-      ∃ c', lc.get? = some c' ∧ Ixon.deConstantExact lc.rawBytes = .ok c')
+      ∃ c', lc.get? = some c' ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c')
     (hnoCol : ¬ V.HashedCollision extra calls)
     (hwkSafe : WkSafe calls bAddr t E₀ a)
     (hrec₀ : Ix.Cert.recordAt E₀ a = some c)
@@ -3369,7 +3369,7 @@ private theorem walkedProjResolveOk
     (_hadm : TableAdmittedAt V b t E_role limits order_role envA pre st_role decls_role)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hexact₀ : ∀ x lc, E₀.consts.get? x = some lc →
-      ∃ c', lc.get? = some c' ∧ Ixon.deConstantExact lc.rawBytes = .ok c')
+      ∃ c', lc.get? = some c' ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c')
     (hnoCol : ¬ V.HashedCollision extra calls)
     (hord : IxVM.Consistency.UsedClosureOrderAt t
       (subEnvRole E₀ (fun x => x ∈ order_role ∨ WkSafe calls b.address t E₀ x)
@@ -3383,7 +3383,7 @@ private theorem walkedProjResolveOk
     (hchk : Claim.CheckedAtFull calls b.address t a) :
     let Keep := fun x => x ∈ order_role ∨ WkSafe calls b.address t E₀ x
     let E := subEnvRole E₀ Keep (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role)
-    let cx := Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+    let cx := Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
       (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E)
     (Ix.Kernel.Reader.resolveSource cx.store a c).isNone = false ∧
     ∃ cb ms,
@@ -3432,7 +3432,7 @@ private theorem walkedProjResolveOk
     streamContext_store_of_mem hnd_dec (mem_decodedOf_of_mem hown_ord hrecE_own)
   have hcb_from_ld : ∀ (lcB' : Ixon.LazyConstant) (cb' : Ixon.Constant),
       E_ld.consts.get? (Ix.Cert.ownerOf a c) = some lcB' →
-      Ixon.deConstantExact lcB'.rawBytes = .ok cb' →
+      IxVM.V05.Ixon.deConstantExact lcB'.rawBytes = .ok cb' →
       cb' = cb := by
     intro lcB' cb' hgetB' hexB'
     unfold Ix.Cert.recordAt at hrec₀_own
@@ -3493,8 +3493,8 @@ private theorem walkedProjResolveOk
       refine ⟨by simp [hres], fun _ => ⟨p.idx.toNat, d_m, ?_, p.idx.toNat_lt, hms_arr, ?_, hc_form⟩⟩
       · exact (Array.getElem?_eq_some_iff.mp hms_arr).1
       · have hser := (deConstantExact_proj_eq_serConstant hdec_ld hemp (by simp [IsProjInfo, hc])).1
-        exact hblake_ld.symm.trans ((congrArg _root_.Address.blake3Pure hser).trans
-          (congrArg (fun x => _root_.Address.blake3Pure (Ixon.serConstant x)) hc_form))
+        exact hblake_ld.symm.trans ((congrArg IxVM.V05.blake3 hser).trans
+          (congrArg (fun x => IxVM.V05.blake3 (Ixon.serConstant x)) hc_form))
     | iPrj p =>
       rw [hc] at htv hraw
       obtain ⟨hsh, hrefs, hunivs, hbind⟩ := htv
@@ -3583,7 +3583,7 @@ private theorem ownedOrProjOf_inv
     (hadm : TableAdmittedAt V b t E_role limits order_role envA pre st_role decls_role)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hexact₀ : ∀ z lc, E₀.consts.get? z = some lc →
-      ∃ c', lc.get? = some c' ∧ Ixon.deConstantExact lc.rawBytes = .ok c')
+      ∃ c', lc.get? = some c' ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c')
     (hnoCol : ¬ V.HashedCollision extra calls)
     (hord : IxVM.Consistency.UsedClosureOrderAt t
       (subEnvRole E₀ (fun z => z ∈ order_role ∨ WkSafe calls b.address t E₀ z)
@@ -3751,13 +3751,13 @@ private theorem checkedMutsDefn_block
     {a : _root_.Address} {c : Ixon.Constant} {ms : Array Ixon.MutConst}
     (hbound : IxVM.Consistency.Bounded calls)
     (hadm : TableAdmittedAt V b t E_role limits order_role envA pre st_role decls_role)
-    (hba : Ix.Kernel.Admission.BindingAdmitted _root_.Address.admissionHash b t)
+    (hba : IxVM.V05.BindingAdmitted b t)
     (hcomm_extra : ∀ img ∈ IxVM.Consistency.committedImages, img ∈ extra)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hexact₀ : ∀ x lc, E₀.consts.get? x = some lc →
-      ∃ c', lc.get? = some c' ∧ Ixon.deConstantExact lc.rawBytes = .ok c')
+      ∃ c', lc.get? = some c' ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c')
     (hblobs₀ : ∀ bytes, Hashed calls bytes →
-      E₀.blobs.get? (_root_.Address.blake3Pure bytes) = some bytes)
+      E₀.blobs.get? (IxVM.V05.blake3 bytes) = some bytes)
     (hnoCol : ¬ V.HashedCollision extra calls)
     (hnoInt_core : ¬ Ingress.EnvInternalCollision
       (coreEnvRole E₀ (fun x => x ∈ order_role ∨ WkSafe calls b.address t E₀ x)
@@ -3772,7 +3772,7 @@ private theorem checkedMutsDefn_block
         (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role))
       (fun x => x ∈ seeds ∨ IxVM.Refinement.BindingSeeds t x) order)
     (hauth : AuthenticExactStore
-      (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+      (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
         (Ix.Cert.Stream.decodedOf
           (subEnvRole E₀ (fun x => x ∈ order_role ∨ WkSafe calls b.address t E₀ x)
             (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role)) order)
@@ -3798,7 +3798,7 @@ private theorem checkedMutsDefn_block
     let E := subEnvRole E₀ Keep (roleSuppOf E_role order_role) (Ix.Cert.blobsOf E_role order_role)
     let E_core := coreEnvRole E₀ Keep (roleSuppOf E_role order_role)
       (Ix.Cert.blobsOf E_role order_role) pre
-    let cx := Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+    let cx := Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
       (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E)
     ∃ r : Ix.Kernel.Reader.Read .anon,
       Ix.Kernel.Reader.readRecordBare cx st a c = .ok r ∧
@@ -4070,13 +4070,13 @@ inductive WalkedStepOrigin (calls : List (Call F)) (b : Ix.Kernel.Admission.Bind
       (wkSafe : WkSafe calls b.address t E₀ addr)
       (stream_pre :
         StreamReadBare
-          (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+          (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
             (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E))
           pre.state (Ix.Cert.Stream.decodedOf E (order_role ++ pre_w)) st₀ prev_cDecls)
       (sameAt_pre : ∀ k ∈ pre.state.keys, st₀.SameAt pre.state k)
       (read_ok :
         Ix.Kernel.Reader.readRecordBare
-          (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+          (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
             (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E))
           st₀ addr const = .ok rd)
       (decls_split : rd.decls.toList = r_before ++ d :: r_after)
@@ -4203,7 +4203,7 @@ private theorem usedRef_mem_prev_of_nonRole
     (hadm : TableAdmittedAt V b t E_role limits order_role envA pre st_role decls_role)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hexact₀ : ∀ x lc, E₀.consts.get? x = some lc →
-      ∃ c', lc.get? = some c' ∧ Ixon.deConstantExact lc.rawBytes = .ok c')
+      ∃ c', lc.get? = some c' ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c')
     (hnoCol : ¬ V.HashedCollision extra calls)
     (hord : IxVM.Consistency.UsedClosureOrderAt t
       (subEnvRole E₀ (fun x => x ∈ order_role ∨ WkSafe calls b.address t E₀ x)
@@ -4285,7 +4285,7 @@ theorem walkedStreamReadBare
     {V : IxVM.Refinement.View} {extra : List ByteArray}
     (hbound : IxVM.Consistency.Bounded calls)
     (hadmV : TableAdmittedComplete V b)
-    (hadm_b : Ix.Kernel.Admission.admitBinding _root_.Address.admissionHash b = .ok t)
+    (hadm_b : IxVM.V05.admitBinding b = .ok t)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hseedOk : ∀ a ∈ seeds, ¬ IxVM.Consistency.OutsideLogicAt E₀ a ∧ ¬ IxVM.Consistency.InertAt t a)
     (hwalk : Claim.WalkedClaim calls t E₀ seeds)
@@ -4300,11 +4300,11 @@ theorem walkedStreamReadBare
       DrawsRoleLocal E E₀ V.env ∧
       IxVM.Consistency.UsedClosureOrderAt t E
         (fun a => a ∈ seeds ∨ IxVM.Refinement.BindingSeeds t a) order ∧
-      Ix.Kernel.Reader.preludeFor t = .ok pre ∧
-      (∀ a lc, E.consts.get? a = some lc → _root_.Address.blake3Pure lc.rawBytes = a) ∧
-      (∀ a bytes, E.blobs.get? a = some bytes → _root_.Address.blake3Pure bytes = a) ∧
+      IxVM.V05.preludeFor t = .ok pre ∧
+      (∀ a lc, E.consts.get? a = some lc → IxVM.V05.blake3 lc.rawBytes = a) ∧
+      (∀ a bytes, E.blobs.get? a = some bytes → IxVM.V05.blake3 bytes = a) ∧
       (∀ a ∈ order, ∀ lc, E.consts.get? a = some lc →
-        ∃ c, lc.get? = some c ∧ Ixon.deConstantExact lc.rawBytes = .ok c) ∧
+        ∃ c, lc.get? = some c ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c) ∧
       Ingress.EnvDecoded E_core ∧
       ¬ Ingress.EnvInternalCollision E_core ∧
       (∀ env_pre : Ix.Kernel.Env .anon, Core.Good ⟨E_core, env_pre, t, none⟩ calls) ∧
@@ -4312,7 +4312,7 @@ theorem walkedStreamReadBare
       (∀ a c_f, (a, c_f) ∈ pre.records ++ pre.evidence → Ix.Cert.recordAt E_core a = some c_f) ∧
       E_core.blobs = E.blobs ∧
       StreamReadBare
-        (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+        (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
           (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E))
         pre.state (Ix.Cert.Stream.decodedOf E order) st' decls ∧
       Ix.Kernel.Reader.State.keepsPrelude pre.state st' = true ∧
@@ -4329,20 +4329,20 @@ theorem walkedStreamReadBare
         IxVM.Consistency.IsBlockAt E₀ a ∨
         ∃ (k : Ix.Kernel.Key .anon) (d : Ix.Kernel.Declaration .anon)
           (ci₀ : Ix.Kernel.ConstantInfo .anon),
-          IxVM.Refinement.AddressKey b a k ∧ ci₀.name = k ∧
+          IxVM.V05.AddressKey b a k ∧ ci₀.name = k ∧
           d ∈ (Ix.Kernel.Frontend.preparePrelude pre.ix decls).toList ∧
           ci₀ ∈ IxVM.Consistency.installs d) := by
   obtain ⟨t', E_role, limits, order_role, envA, pre, st_role, decls_role, hadm⟩ := hadmV
   have ht_eq : t' = t := Except.ok.inj (hadm.admitBinding.symm.trans hadm_b)
   subst t'
-  have hba := (Ix.Kernel.Admission.admitBinding_ok_iff _root_.Address.admissionHash b t).mp hadm_b
+  have hba := (IxVM.V05.admitBinding_ok_iff b t).mp hadm_b
   have hwalk_orig := hwalk
   obtain ⟨bAddr, ⟨rb, _, rfl, hadm_rb⟩, _, hexact₀_full, hblobs₀, _, Wk, rank,
     hwk_seeds, hwk_step, hwk_chk⟩ := hwalk
   have hexact₀ : ∀ x lc, E₀.consts.get? x = some lc →
-      ∃ c', lc.get? = some c' ∧ Ixon.deConstantExact lc.rawBytes = .ok c' :=
+      ∃ c', lc.get? = some c' ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c' :=
     fun x lc h => let ⟨_, c', h1, _, h3⟩ := hexact₀_full x lc h; ⟨c', h1, h3⟩
-  have hba_rb := (Ix.Kernel.Admission.admitBinding_ok_iff _root_.Address.admissionHash _ t).mp hadm_rb
+  have hba_rb := (IxVM.V05.admitBinding_ok_iff _ t).mp hadm_rb
   have hbAddr_eq : rb.address = b.address :=
     hba_rb.authentic.symm.trans (by rw [hba_rb.canonical.2.symm.trans hba.canonical.2]; exact hba.authentic)
   rw [hbAddr_eq] at hwk_chk
@@ -4359,11 +4359,11 @@ theorem walkedStreamReadBare
   let rk : _root_.Address → Nat :=
     roleTwoTierRank order_role (WkSafe calls b.address t E₀) (rankAll calls b.address t E₀) id
   let order : List _root_.Address := closureOrderByRank t E S rk
-  let cx := Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+  let cx := Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
     (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E)
   have hsupp_spec : ∀ a raw c, (a, raw, c) ∈ supp →
-      a ∈ order_role ∧ _root_.Address.blake3Pure raw = a ∧
-      Ixon.deConstantExact raw = .ok c ∧ V.Preimage a raw ∧
+      a ∈ order_role ∧ IxVM.V05.blake3 raw = a ∧
+      IxVM.V05.Ixon.deConstantExact raw = .ok c ∧ IxVM.V05.View.Preimage V a raw ∧
       ∃ lcV, V.env.consts.get? a = some lcV ∧ lcV.rawBytes = raw := by
     intro a raw c hm
     obtain ⟨ha, lc_r, hget_r, hrec_r, rfl⟩ := mem_roleSuppOf_iff.mp hm

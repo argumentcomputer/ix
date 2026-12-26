@@ -47,11 +47,11 @@ info: def IxVM.Consistency.ComposedSpec.{u} : List (Aiur.Generic.SourceSemantics
   List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → IxVM.Refinement.Digest → IxVM.Refinement.Digest → Prop :=
 fun callsA callsB dA dB =>
   ∀ (bytesB : ByteArray) (spec a : Address),
-    Ix.Claim.de bytesB = Except.ok (Ix.Claim.binding spec a) →
-      IxVM.Refinement.packDigest (Address.blake3Pure bytesB) = dB →
+    IxVM.V05.Claim.de bytesB = Except.ok (Ix.Claim.binding spec a) →
+      IxVM.Refinement.packDigest (IxVM.V05.blake3 bytesB) = dB →
         ∀ (bytesA : ByteArray) (cA : Ix.Claim),
-          Ix.Claim.de bytesA = Except.ok cA →
-            IxVM.Refinement.packDigest (Address.blake3Pure bytesA) = dA →
+          IxVM.V05.Claim.de bytesA = Except.ok cA →
+            IxVM.Refinement.packDigest (IxVM.V05.blake3 bytesA) = dA →
               IxVM.Consistency.InScopeTyping cA →
                 ∀ (ctx : Ix.ClaimContext),
                   cA.context? = some ctx →
@@ -62,8 +62,7 @@ fun callsA callsB dA dB =>
                               (callsA ++ callsB) ∨
                             ∃ tb t R envT,
                               IxVM.Refinement.Hashed callsB tb ∧
-                                Ix.Kernel.Admission.admitBinding Address.admissionHash { address := a, bytes := tb } =
-                                    Except.ok t ∧
+                                IxVM.V05.admitBinding { address := a, bytes := tb } = Except.ok t ∧
                                   IxVM.Consistency.AllBound t ∧
                                     IxVM.Consistency.LoadedBy callsB R ∧
                                       IxVM.Consistency.TableShape t (fun x => True) R envT ∧
@@ -87,13 +86,13 @@ info: def IxVM.Consistency.BindingSpecOn.{u} : (Ix.Kernel.RoleTable →
   List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → IxVM.Refinement.Digest → Prop :=
 fun Facts calls d =>
   ∀ (bytes : ByteArray) (spec a : Address),
-    Ix.Claim.de bytes = Except.ok (Ix.Claim.binding spec a) →
-      IxVM.Refinement.packDigest (Address.blake3Pure bytes) = d →
+    IxVM.V05.Claim.de bytes = Except.ok (Ix.Claim.binding spec a) →
+      IxVM.Refinement.packDigest (IxVM.V05.blake3 bytes) = d →
         ∀ (V : IxVM.Refinement.View),
           V.HashedCollision (bytes :: IxVM.Consistency.committedFootprint) calls ∨
             ∃ tb t R env,
               IxVM.Refinement.Hashed calls tb ∧
-                Ix.Kernel.Admission.admitBinding Address.admissionHash { address := a, bytes := tb } = Except.ok t ∧
+                IxVM.V05.admitBinding { address := a, bytes := tb } = Except.ok t ∧
                   IxVM.Consistency.AllBound t ∧
                     IxVM.Consistency.LoadedBy calls R ∧ IxVM.Consistency.TableWitness Facts t (fun x => True) R env
 -/
@@ -106,16 +105,15 @@ info: def IxVM.Consistency.TypingSpecOn.{u} : (Ix.Kernel.RoleTable →
   List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → IxVM.Refinement.Digest → Prop :=
 fun Facts calls d =>
   ∀ (bytes : ByteArray) (c : Ix.Claim),
-    Ix.Claim.de bytes = Except.ok c →
-      IxVM.Refinement.packDigest (Address.blake3Pure bytes) = d →
+    IxVM.V05.Claim.de bytes = Except.ok c →
+      IxVM.Refinement.packDigest (IxVM.V05.blake3 bytes) = d →
         IxVM.Consistency.InScopeTyping c →
           ∀ (V : IxVM.Refinement.View) (seeds : List Address),
             IxVM.Consistency.ClaimSeeds c V seeds →
               ∀ (ctx : Ix.ClaimContext),
                 c.context? = some ctx →
                   ∀ (tb : ByteArray) (t : Ix.Kernel.RoleTable),
-                    Ix.Kernel.Admission.admitBinding Address.admissionHash { address := ctx.binding, bytes := tb } =
-                        Except.ok t →
+                    IxVM.V05.admitBinding { address := ctx.binding, bytes := tb } = Except.ok t →
                       ∀ (R : Ixon.Env) (envT : Ix.Kernel.Env Ix.Kernel.Mode.anon),
                         IxVM.Consistency.TableWitness Facts t (fun x => True) R envT →
                           IxVM.Consistency.CollisionWith V (bytes :: tb :: IxVM.Consistency.committedFootprint) R
@@ -166,9 +164,8 @@ List.flatMap id Ix.Kernel.preludeShape
 info: def IxVM.Consistency.PreludePinned : Ix.Kernel.RoleTable → Prop :=
 fun t =>
   ∃ b₀ t₀,
-    Ix.Kernel.Admission.defaultBinding = Except.ok b₀ ∧
-      Ix.Kernel.Admission.admitBinding Address.admissionHash b₀ = Except.ok t₀ ∧
-        ∀ r ∈ IxVM.Consistency.preludeRoles, t.addressOf? r = t₀.addressOf? r
+    IxVM.V05.defaultBinding = Except.ok b₀ ∧
+      IxVM.V05.admitBinding b₀ = Except.ok t₀ ∧ ∀ r ∈ IxVM.Consistency.preludeRoles, t.addressOf? r = t₀.addressOf? r
 -/
 #guard_msgs in
 #print IxVM.Consistency.PreludePinned
@@ -246,8 +243,8 @@ info: def IxVM.Consistency.axiomRoles : List Ix.Kernel.Role :=
 /--
 info: def IxVM.Consistency.EnvSelfHashed : Ixon.Env → Prop :=
 fun R =>
-  (∀ (a : Address) (lc : Ixon.LazyConstant), R.consts.get? a = some lc → Address.blake3Pure lc.rawBytes = a) ∧
-    ∀ (a : Address) (bytes : ByteArray), R.blobs.get? a = some bytes → Address.blake3Pure bytes = a
+  (∀ (a : Address) (lc : Ixon.LazyConstant), R.consts.get? a = some lc → IxVM.V05.blake3 lc.rawBytes = a) ∧
+    ∀ (a : Address) (bytes : ByteArray), R.blobs.get? a = some bytes → IxVM.V05.blake3 bytes = a
 -/
 #guard_msgs in
 #print IxVM.Consistency.EnvSelfHashed
@@ -265,12 +262,11 @@ fun R =>
         c.info = Ixon.ConstantInfo.muts ms →
           ∀ (i : ℕ) (m : Ixon.MutConst),
             ms[i]? = some m →
-              IxVM.Consistency.recordOf R (IxVM.Consistency.memberAddr B i m) =
-                  some (IxVM.Consistency.memberProjection B i m) ∧
+              IxVM.Consistency.recordOf R (IxVM.V05.memberAddr B i m) = some (IxVM.Consistency.memberProjection B i m) ∧
                 ∀ (ind : Ixon.Inductive),
                   m = Ixon.MutConst.indc ind →
                     ∀ j < ind.ctors.size,
-                      IxVM.Consistency.recordOf R (IxVM.Consistency.ctorAddr B i j) =
+                      IxVM.Consistency.recordOf R (IxVM.V05.ctorAddr B i j) =
                         some (IxVM.Consistency.constructorProjection B i j)
 -/
 #guard_msgs in
@@ -281,7 +277,7 @@ info: def IxVM.Consistency.committedRows : List (Address × ByteArray) :=
 List.filterMap
   (fun row =>
     (Ix.Kernel.Reader.addressOfHex row.1).bind fun a => Option.map (fun bytes => (a, bytes)) (bytesOfHex row.2))
-  Ix.Kernel.Reader.RoleData.prelude.toList
+  IxVM.V05.RoleData.prelude.toList
 -/
 #guard_msgs in
 #print IxVM.Consistency.committedRows
@@ -364,8 +360,8 @@ fields:
   IxVM.Consistency.TableShape.hashed : IxVM.Consistency.EnvSelfHashed R
   IxVM.Consistency.TableShape.usedClosed : IxVM.Consistency.UsedClosed R
   IxVM.Consistency.TableShape.committed : IxVM.Consistency.AgreesCommitted R
-  IxVM.Consistency.TableShape.zeroFree : R.consts.get? Ix.HostAdmission.Merkle.padding = none ∧
-      R.blobs.get? Ix.HostAdmission.Merkle.padding = none
+  IxVM.Consistency.TableShape.zeroFree : R.consts.get? IxVM.V05.Merkle.padding = none ∧
+      R.blobs.get? IxVM.V05.Merkle.padding = none
   IxVM.Consistency.TableShape.kept : ∀ (g : ℕ) (r : Ix.Kernel.Role) (a : Address),
       G g →
         r ∈ IxVM.Consistency.roleGroup g →
@@ -396,8 +392,7 @@ constructor:
     (prelude : IxVM.Consistency.PreludePinned t) (literals : IxVM.Refinement.LiteralSupportBound t)
     (hashed : IxVM.Consistency.EnvSelfHashed R) (usedClosed : IxVM.Consistency.UsedClosed R)
     (committed : IxVM.Consistency.AgreesCommitted R)
-    (zeroFree :
-      R.consts.get? Ix.HostAdmission.Merkle.padding = none ∧ R.blobs.get? Ix.HostAdmission.Merkle.padding = none)
+    (zeroFree : R.consts.get? IxVM.V05.Merkle.padding = none ∧ R.blobs.get? IxVM.V05.Merkle.padding = none)
     (kept :
       ∀ (g : ℕ) (r : Ix.Kernel.Role) (a : Address),
         G g →
@@ -488,7 +483,7 @@ fun calls t R envT seeds =>
 
 /--
 info: def IxVM.Consistency.committedFootprint : List ByteArray :=
-IxVM.Consistency.committedImages ++ IxVM.Consistency.committedProjImages
+IxVM.Consistency.committedImages ++ IxVM.V05.committedProjImages
 -/
 #guard_msgs in
 #print IxVM.Consistency.committedFootprint
@@ -500,10 +495,10 @@ fun V extra R calls =>
   V.HashedCollision extra calls ∨
     (∃ x held bytes,
         ((∃ lc, R.consts.get? x = some lc ∧ lc.rawBytes = held) ∨ R.blobs.get? x = some held) ∧
-          IxVM.Refinement.Hashed calls bytes ∧ bytes ≠ held ∧ Address.blake3Pure bytes = x) ∨
+          IxVM.Refinement.Hashed calls bytes ∧ bytes ≠ held ∧ IxVM.V05.blake3 bytes = x) ∨
       ∃ x held image,
         ((∃ lc, R.consts.get? x = some lc ∧ lc.rawBytes = held) ∨ R.blobs.get? x = some held) ∧
-          IxVM.Consistency.HashedBlockProjImage calls image ∧ image ≠ held ∧ Address.blake3Pure image = x
+          IxVM.Consistency.HashedBlockProjImage calls image ∧ image ≠ held ∧ IxVM.V05.blake3 image = x
 -/
 #guard_msgs in
 #print IxVM.Consistency.CollisionWith
@@ -533,7 +528,7 @@ fun t a =>
 
 /--
 info: def IxVM.Consistency.recordOf : Ixon.Env → Address → Option Ixon.Constant :=
-fun E a => (E.consts.get? a).bind fun lc => (Ixon.deConstantExact lc.rawBytes).toOption
+fun E a => (E.consts.get? a).bind fun lc => (IxVM.V05.Ixon.deConstantExact lc.rawBytes).toOption
 -/
 #guard_msgs in
 #print IxVM.Consistency.recordOf
@@ -593,7 +588,7 @@ fun t a k => if (k == 0) = true then some (pure (IxVM.Consistency.keyOf t a)) el
 /--
 info: def IxVM.Consistency.blockSelf : Ix.Kernel.RoleTable →
   Address → Array Ixon.MutConst → ℕ → Option (Ix.Kernel.Reader.ReadM (Ix.Kernel.Key Ix.Kernel.Mode.anon)) :=
-fun t B ms k => Option.map (fun m => pure (IxVM.Consistency.keyOf t (IxVM.Consistency.memberAddr B k m))) ms[k]?
+fun t B ms k => Option.map (fun m => pure (IxVM.Consistency.keyOf t (IxVM.V05.memberAddr B k m))) ms[k]?
 -/
 #guard_msgs in
 #print IxVM.Consistency.blockSelf
@@ -692,8 +687,7 @@ fun store a c B cb ms i m =>
   store B = some cb ∧
     cb.info = Ixon.ConstantInfo.muts ms ∧
       ms[i]? = some m ∧
-        c = IxVM.Consistency.memberProjection B i m ∧
-          a = IxVM.Consistency.memberAddr B i m ∧ IxVM.Consistency.InLogic cb
+        c = IxVM.Consistency.memberProjection B i m ∧ a = IxVM.V05.memberAddr B i m ∧ IxVM.Consistency.InLogic cb
 -/
 #guard_msgs in
 #print IxVM.Consistency.MemberAt
@@ -772,7 +766,7 @@ fun t mr Bm im ru rl =>
   ∃ rhs,
     mr.read ru.1.rhs = Except.ok rhs ∧
       rl =
-        { ctor := IxVM.Consistency.keyOf t (IxVM.Consistency.ctorAddr Bm im ru.2), nfields := ru.1.fields.toNat,
+        { ctor := IxVM.Consistency.keyOf t (IxVM.V05.ctorAddr Bm im ru.2), nfields := ru.1.fields.toNat,
           ctorParams := 0, fire := Ix.Kernel.RecRuleFire.inert, rhs := rhs }
 -/
 #guard_msgs in
@@ -847,7 +841,7 @@ fun t store blob a c ci₀ x =>
             ind.ctors[p.cidx.toNat]? = some ct ∧
               ct.cidx.toNat = p.cidx.toNat ∧
                 c = IxVM.Consistency.constructorProjection p.block p.idx.toNat p.cidx.toNat ∧
-                  a = IxVM.Consistency.ctorAddr p.block p.idx.toNat p.cidx.toNat ∧
+                  a = IxVM.V05.ctorAddr p.block p.idx.toNat p.cidx.toNat ∧
                     IxVM.Consistency.InLogic cb ∧
                       IxVM.Consistency.CtorReads
                         (IxVM.Consistency.exprReader t blob cb id (IxVM.Consistency.blockSelf t p.block ms))
@@ -888,8 +882,8 @@ fun E₀ a a' =>
       IxVM.Consistency.recordOf E₀ a = some c ∧
         c.info = Ixon.ConstantInfo.muts ms ∧
           ms[i]? = some m ∧
-            (a' = IxVM.Consistency.memberAddr a i m ∨
-              ∃ ind j, m = Ixon.MutConst.indc ind ∧ j < ind.ctors.size ∧ a' = IxVM.Consistency.ctorAddr a i j)
+            (a' = IxVM.V05.memberAddr a i m ∨
+              ∃ ind j, m = Ixon.MutConst.indc ind ∧ j < ind.ctors.size ∧ a' = IxVM.V05.ctorAddr a i j)
 -/
 #guard_msgs in
 #print IxVM.Consistency.SeedConstant
@@ -899,17 +893,17 @@ info: def IxVM.Consistency.HashedBlockProjImage : List (Aiur.Generic.SourceSeman
 fun calls image =>
   ∃ blk cb ms,
     IxVM.Refinement.Hashed calls blk ∧
-      Ixon.deConstantExact blk = Except.ok cb ∧
+      IxVM.V05.Ixon.deConstantExact blk = Except.ok cb ∧
         cb.info = Ixon.ConstantInfo.muts ms ∧
           ((∃ i,
               image =
                 Ixon.serConstant
-                  { info := Ixon.ConstantInfo.iPrj { idx := i, block := Address.blake3Pure blk }, sharing := #[],
+                  { info := Ixon.ConstantInfo.iPrj { idx := i, block := IxVM.V05.blake3 blk }, sharing := #[],
                     refs := #[], univs := #[] }) ∨
             ∃ i j,
               image =
                 Ixon.serConstant
-                  { info := Ixon.ConstantInfo.cPrj { idx := i, cidx := j, block := Address.blake3Pure blk },
+                  { info := Ixon.ConstantInfo.cPrj { idx := i, cidx := j, block := IxVM.V05.blake3 blk },
                     sharing := #[], refs := #[], univs := #[] })
 -/
 #guard_msgs in
@@ -939,7 +933,7 @@ fun x x_1 x_2 =>
   match x, x_1, x_2 with
   | Ix.Claim.check ctx a assumptions, V, seeds => V.trees = [] ∧ seeds = [a]
   | Ix.Claim.checkEnv ctx root assumptions, V, seeds =>
-    ∃ t, V.trees = [t] ∧ IxVM.Refinement.treeRoot t = root ∧ seeds = IxVM.Refinement.treeLeaves t
+    ∃ t, V.trees = [t] ∧ IxVM.V05.treeRoot t = root ∧ seeds = IxVM.Refinement.treeLeaves t
   | x, x_3, x_4 => False
 -/
 #guard_msgs in
@@ -949,9 +943,9 @@ fun x x_1 x_2 =>
 info: def IxVM.Consistency.LoadedBy : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → Ixon.Env → Prop :=
 fun calls E =>
   (∀ (a : Address) (lc : Ixon.LazyConstant),
-      E.consts.get? a = some lc → IxVM.Refinement.Hashed calls lc.rawBytes ∧ Address.blake3Pure lc.rawBytes = a) ∧
+      E.consts.get? a = some lc → IxVM.Refinement.Hashed calls lc.rawBytes ∧ IxVM.V05.blake3 lc.rawBytes = a) ∧
     ∀ (a : Address) (bytes : ByteArray),
-      E.blobs.get? a = some bytes → IxVM.Refinement.Hashed calls bytes ∧ Address.blake3Pure bytes = a
+      E.blobs.get? a = some bytes → IxVM.Refinement.Hashed calls bytes ∧ IxVM.V05.blake3 bytes = a
 -/
 #guard_msgs in
 #print IxVM.Consistency.LoadedBy
@@ -1121,8 +1115,7 @@ fun env => { consts := List.filter (fun ci => !IxVM.Consistency.isModelAux ci) e
 /--
 info: def IxVM.Consistency.committedImages : List ByteArray :=
 List.filterMap bytesOfHex
-  (List.map (fun x => x.2)
-    (Ix.Kernel.Reader.RoleData.prelude ++ Ix.Kernel.Reader.RoleData.evidence ++ Ix.Kernel.Reader.RoleData.blobs).toList)
+  (List.map (fun x => x.2) (IxVM.V05.RoleData.prelude ++ IxVM.V05.RoleData.evidence ++ IxVM.V05.RoleData.blobs).toList)
 -/
 #guard_msgs in
 #print IxVM.Consistency.committedImages

@@ -14,9 +14,9 @@ Proves completeness and structural properties of `Ix.Kernel.Admission.prepareBar
 `Ix.Kernel.Reader.readRecordsBare` over the sub-store closure `(E, order)`:
 
 * `decodeLoopBare_complete`, `decodeRecordsBare_complete`, `closure_readsBare`, and
-  `closure_decodesBare`: bounded exact decoding (`Ixon.Bounded.deConstant`) succeeds on
+  `closure_decodesBare`: bounded exact decoding (`IxVM.V05.Ixon.Bounded.deConstant`) succeeds on
   `Ix.Cert.recordsOf E order` under chosen batch/record limits whenever every stored record in `E`
-  decodes via `Ixon.deConstantExact` — with zero canonical-re-encoding requirement;
+  decodes via `IxVM.V05.Ixon.deConstantExact` — with zero canonical-re-encoding requirement;
 * `StreamReadBare`, `readRecordsBare_complete`, `readStreamBare_complete`, `prepareBare_ok`, and
   `readIn_of_streamReadBare`: record-by-record bare reading discharges `IxVM.Consistency.ReadIn`;
 * `preludeFor_projLevels_empty`, `streamReadBare_projLevels_empty`, and `projRewrite_eq_none`:
@@ -39,13 +39,13 @@ open Ix.Cert.ReaderUnits (ite_ok fail_bind throw_ok forIn_pushes RolesKeyed)
 
 /-! ## Bounded exact record decoding (`decodeRecordsBare`) and byte-stage completeness -/
 
-/-- One record `(addr, bytes)` decodes under `limits` to `(addr, c)` via `Ixon.Bounded.deConstant`. -/
+/-- One record `(addr, bytes)` decodes under `limits` to `(addr, c)` via `IxVM.V05.Ixon.Bounded.deConstant`. -/
 def RecordReadBare (limits : Limits)
     (record : _root_.Address × ByteArray) (constant : _root_.Address × Ixon.Constant) : Prop :=
   record.1 = constant.1 ∧
   record.2.size ≤ limits.maxRecordBytes ∧
   Ixon.Bounded.univNodes constant.2.univs ≤ limits.maxRecordUnivNodes ∧
-  Ixon.deConstantExact record.2 = .ok constant.2
+  IxVM.V05.Ixon.deConstantExact record.2 = .ok constant.2
 
 /-- Stream-level relation for `decodeRecordsBare`. -/
 abbrev RecordsReadBare (limits : Limits)
@@ -64,24 +64,24 @@ theorem decodeLoopBare_complete (limits : Limits) :
     ∀ {records : Records} {constants : Ix.Kernel.Ingress.Constants},
       RecordsReadBare limits records constants →
       ∀ (pos : Nat) (rev : Ix.Kernel.Ingress.Constants),
-        Ix.Kernel.Admission.decodeLoopBare limits pos records rev =
+        IxVM.V05.decodeLoopBare limits pos records rev =
           .ok (rev.reverse ++ constants)
   | _, _, .nil, _, rev => by
-    simp [Ix.Kernel.Admission.decodeLoopBare]
+    simp [IxVM.V05.decodeLoopBare]
   | (addr, bytes) :: _, (addr', c) :: cs, .cons ⟨hkey, hbytes, hnodes, hexact⟩ htail, pos, rev => by
     subst hkey
     have hdec :
-        Ixon.Bounded.deConstant limits.maxRecordBytes limits.maxRecordUnivNodes bytes = .ok c :=
-      Ixon.Verify.BoundedConstant.deConstant_complete _ _ bytes c hexact hbytes hnodes
-    simp only [Ix.Kernel.Admission.decodeLoopBare, hdec, Except.mapError, bind, Except.bind]
+        IxVM.V05.Ixon.Bounded.deConstant limits.maxRecordBytes limits.maxRecordUnivNodes bytes = .ok c :=
+      IxVM.V05.Ixon.Bounded.deConstant_complete _ _ bytes c hexact hbytes hnodes
+    simp only [IxVM.V05.decodeLoopBare, hdec, Except.mapError, bind, Except.bind]
     rw [decodeLoopBare_complete limits htail (pos + 1) ((addr, c) :: rev)]
     simp [List.reverse_cons, List.append_assoc]
 
 theorem decodeRecordsBare_complete {limits : Limits}
     {records : Records} {constants : Ix.Kernel.Ingress.Constants}
     (h : RecordsReadBare limits records constants) :
-    Ix.Kernel.Admission.decodeRecordsBare limits records = .ok constants := by
-  unfold Ix.Kernel.Admission.decodeRecordsBare
+    IxVM.V05.decodeRecordsBare limits records = .ok constants := by
+  unfold IxVM.V05.decodeRecordsBare
   simpa using decodeLoopBare_complete limits h 0 []
 
 /-- Every stored record of `order` in `E` decodes via `RecordsReadBare` whenever `limits` bounds
@@ -89,7 +89,7 @@ each record's byte size and universe-node count and `E.consts` decodes via `deCo
 theorem closure_readsBare (E : Ixon.Env) (limits : Limits) :
     ∀ (order : List _root_.Address),
       (∀ a ∈ order, ∀ lc, E.consts.get? a = some lc →
-        ∃ c, lc.get? = some c ∧ Ixon.deConstantExact lc.rawBytes = .ok c) →
+        ∃ c, lc.get? = some c ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c) →
       (∀ entry ∈ Ix.Cert.recordsOf E order, entry.2.size ≤ limits.maxRecordBytes) →
       (∀ entry ∈ Ix.Cert.Stream.decodedOf E order,
         Ixon.Bounded.univNodes entry.2.univs ≤ limits.maxRecordUnivNodes) →
@@ -119,7 +119,7 @@ theorem closure_readsBare (E : Ixon.Env) (limits : Limits) :
 /-- Existential `Limits` witness for `WithinBatch` and `RecordsReadBare` on `(E, order)`. -/
 theorem closure_decodesBare (E : Ixon.Env) {order : List _root_.Address}
     (hdec : ∀ a ∈ order, ∀ lc, E.consts.get? a = some lc →
-      ∃ c, lc.get? = some c ∧ Ixon.deConstantExact lc.rawBytes = .ok c) :
+      ∃ c, lc.get? = some c ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c) :
     ∃ limits : Limits,
       Ix.Kernel.Admission.WithinBatch limits (Ix.Cert.recordsOf E order) (Ix.Cert.blobsOf E order) ∧
       RecordsReadBare limits (Ix.Cert.recordsOf E order) (Ix.Cert.Stream.decodedOf E order) := by
@@ -138,11 +138,10 @@ theorem closure_decodesBare (E : Ixon.Env) {order : List _root_.Address}
 
 /-- Pure-BLAKE3 authentication of `recordsOf E order` and `blobsOf E order` from `E`'s invariants. -/
 theorem closure_authentic_of_env (E : Ixon.Env) (order : List _root_.Address)
-    (hrec : ∀ a lc, E.consts.get? a = some lc → _root_.Address.blake3Pure lc.rawBytes = a)
-    (hblob : ∀ a bytes, E.blobs.get? a = some bytes → _root_.Address.blake3Pure bytes = a) :
-    Ix.Kernel.Admission.Authentic _root_.Address.admissionHash
+    (hrec : ∀ a lc, E.consts.get? a = some lc → IxVM.V05.blake3 lc.rawBytes = a)
+    (hblob : ∀ a bytes, E.blobs.get? a = some bytes → IxVM.V05.blake3 bytes = a) :
+    Ix.Kernel.Admission.Authentic IxVM.V05.blake3
       (Ix.Cert.recordsOf E order) (Ix.Cert.blobsOf E order) := by
-  rw [_root_.Address.admissionHash_eq]
   refine ⟨fun entry hm => ?_, fun entry hm => ?_⟩
   · obtain ⟨-, lc, hl, he⟩ := Ix.Cert.Stream.mem_recordsOf hm
     rw [he]
@@ -290,31 +289,31 @@ theorem readStreamBare_complete {hash : ByteArray → _root_.Address}
   rw [readRecordsBare_complete reads keys]
   simp [keeps, pure, Except.pure]
 
-theorem prepareBare_ok {hash : ByteArray → _root_.Address} {binding : Binding}
+theorem prepareBare_ok {binding : Binding}
     {pre : Prelude .anon} {limits : Limits} {records : Records} {blobs : Ix.Kernel.Ingress.Blobs}
     {hint : ConstRef _root_.Address → Option Ix.Kernel.ReducibilityHint}
     {t : Ix.Kernel.RoleTable} {constants : List (_root_.Address × Ixon.Constant)}
     {st' : State .anon} {decls : Array (CDecl .anon)}
     (batch : Ix.Kernel.Admission.WithinBatch limits records blobs)
     (unique : Ix.Kernel.Admission.UniqueKeys records blobs)
-    (authentic : Ix.Kernel.Admission.Authentic hash records blobs)
-    (admitted : Ix.Kernel.Admission.admitBinding hash binding = .ok t)
+    (authentic : Ix.Kernel.Admission.Authentic IxVM.V05.blake3 records blobs)
+    (admitted : IxVM.V05.admitBinding binding = .ok t)
     (decoded : RecordsReadBare limits records constants)
-    (reads : StreamReadBare (Ix.Kernel.Admission.streamContext hash t pre constants blobs hint)
+    (reads : StreamReadBare (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint)
       pre.state constants st' decls)
     (keeps : State.keepsPrelude pre.state st' = true) :
-    Ix.Kernel.Admission.prepareBare hash binding pre limits records blobs hint =
-      .ok (evidenceOf (Ix.Kernel.Admission.streamContext hash t pre constants blobs hint) st' t,
+    IxVM.V05.prepareBare binding pre limits records blobs hint =
+      .ok (evidenceOf (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint) st' t,
         Ix.Kernel.Frontend.preparePrelude pre.ix decls) := by
   have hp := (Ix.Kernel.Admission.preflight_ok_iff limits records blobs).mpr batch
   have hu := (Ix.Kernel.Admission.uniqueKeys_ok_iff records blobs).mpr unique
-  have ha := (Ix.Kernel.Admission.authenticate_ok_iff hash records blobs).mpr authentic
+  have ha := (Ix.Kernel.Admission.authenticate_ok_iff IxVM.V05.blake3 records blobs).mpr authentic
   have hd := decodeRecordsBare_complete decoded
   have keys : (constants.map Prod.fst).Nodup := by
     rw [decoded.keys]
     exact unique.1
   have hs := readStreamBare_complete reads keys keeps
-  unfold Ix.Kernel.Admission.prepareBare
+  unfold IxVM.V05.prepareBare
   simp only [hp, hu, ha, admitted, hd, hs, Except.mapError, bind, Except.bind, pure, Except.pure]
 
 /-- **`ReadIn` from `StreamReadBare`**: given an admitted binding `b → t`, a `UsedClosureOrderAt`
@@ -323,22 +322,22 @@ order `order`, `preludeFor t = .ok pre`, pure-BLAKE3 authenticated and exact-dec
 theorem readIn_of_streamReadBare {b : Binding} {E : Ixon.Env} {seeds : _root_.Address → Prop}
     {t : Ix.Kernel.RoleTable} {order : List _root_.Address} {pre : Prelude .anon}
     {st' : State .anon} {decls : Array (CDecl .anon)}
-    (hadm : Ix.Kernel.Admission.admitBinding _root_.Address.admissionHash b = .ok t)
+    (hadm : IxVM.V05.admitBinding b = .ok t)
     (hord : IxVM.Consistency.UsedClosureOrderAt t E
       (fun a => seeds a ∨ ∃ e ∈ t.evidence.toList, Ix.Kernel.Evidence.proof a ∈ e.2.toList) order)
-    (hpre : preludeFor t = .ok pre)
-    (hauth_rec : ∀ a lc, E.consts.get? a = some lc → _root_.Address.blake3Pure lc.rawBytes = a)
-    (hauth_blob : ∀ a bytes, E.blobs.get? a = some bytes → _root_.Address.blake3Pure bytes = a)
+    (hpre : IxVM.V05.preludeFor t = .ok pre)
+    (hauth_rec : ∀ a lc, E.consts.get? a = some lc → IxVM.V05.blake3 lc.rawBytes = a)
+    (hauth_blob : ∀ a bytes, E.blobs.get? a = some bytes → IxVM.V05.blake3 bytes = a)
     (hdec : ∀ a ∈ order, ∀ lc, E.consts.get? a = some lc →
-      ∃ c, lc.get? = some c ∧ Ixon.deConstantExact lc.rawBytes = .ok c)
+      ∃ c, lc.get? = some c ∧ IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c)
     (hreads : StreamReadBare
-      (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+      (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
         (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E))
       pre.state (Ix.Cert.Stream.decodedOf E order) st' decls)
     (hkeeps : State.keepsPrelude pre.state st' = true) :
     IxVM.Consistency.ReadIn b E seeds
       (evidenceOf
-        (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+        (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
           (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E))
         st' t)
       (Ix.Kernel.Frontend.preparePrelude pre.ix decls) := by
@@ -524,9 +523,9 @@ theorem readRecordBare_generated_zero {md : Mode} {cx : Ctx md} {st : State md}
     simp only [pure, Except.pure, Except.ok.injEq] at h; subst h; rfl
 
 theorem preludeFor_decls_not_generated {md : Mode} {t : Ix.Kernel.RoleTable} {pre : Prelude md}
-    (hpre : preludeFor t = .ok pre) :
+    (hpre : IxVM.V05.preludeFor t = .ok pre) :
     ∀ d ∈ pre.ix.decls.toList, d.isGenerated = false := by
-  have hshape := preludeFor_shape hpre
+  have hshape := IxVM.V05.preludeFor_shape hpre
   intro d hd
   have hnames_mem : d.names ∈ pre.ix.decls.toList.map (·.names) :=
     List.mem_map.mpr ⟨d, hd, rfl⟩
@@ -561,13 +560,13 @@ theorem streamRead_projLevels_empty_of_no_generated {md : Mode} {cx : Ctx md}
 
 /-- Unpack `preludeRead t = .ok pre` without unfolding `RoleData`. -/
 theorem preludeRead_unpack {md : Mode} {t : Ix.Kernel.RoleTable} {pre : Prelude md}
-    (h : preludeRead t = .ok pre) :
+    (h : IxVM.V05.preludeRead t = .ok pre) :
     ∃ rs extra extraBlobs,
       readRecords (contextOf t rs [] extra extraBlobs) {} rs = .ok (pre.state, pre.ix.decls) := by
-  unfold preludeRead at h
-  generalize preludeRecords = pr at h
-  generalize evidenceRecords = er at h
-  generalize evidenceBlobs = eb at h
+  unfold IxVM.V05.preludeRead at h
+  generalize IxVM.V05.preludeRecords = pr at h
+  generalize IxVM.V05.evidenceRecords = er at h
+  generalize IxVM.V05.evidenceBlobs = eb at h
   cases pr with
   | error e => simp [bind, Except.bind] at h
   | ok rs =>
@@ -589,9 +588,9 @@ theorem preludeRead_unpack {md : Mode} {t : Ix.Kernel.RoleTable} {pre : Prelude 
 
 /-- `pre.state.projLevels` is empty for every `preludeFor t = .ok pre`. -/
 theorem preludeFor_projLevels_empty {md : Mode} {t : Ix.Kernel.RoleTable} {pre : Prelude md}
-    (hpre : preludeFor t = .ok pre) :
+    (hpre : IxVM.V05.preludeFor t = .ok pre) :
     ∀ k : CName md, pre.state.projLevels[k]? = none := by
-  obtain ⟨rs, extra, extraBlobs, hrr⟩ := preludeRead_unpack (preludeFor_checks hpre).1
+  obtain ⟨rs, extra, extraBlobs, hrr⟩ := preludeRead_unpack (IxVM.V05.preludeFor_checks hpre).1
   exact streamRead_projLevels_empty_of_no_generated (readRecords_spec hrr)
     (fun _ => by simp) (preludeFor_decls_not_generated hpre)
 
@@ -1544,9 +1543,9 @@ theorem readRecordBare_declNonAux {cx : Ctx .anon} (hrk : RolesKeyed cx) {st : S
     exact readRecord_noGen_declNonAux hrk hemp h hg
 
 theorem preludeFor_decls_nonAux {t : Ix.Kernel.RoleTable} {pre : Prelude .anon}
-    (hpre : preludeFor t = .ok pre) :
+    (hpre : IxVM.V05.preludeFor t = .ok pre) :
     ∀ d ∈ pre.ix.decls.toList, DeclNonAux d := by
-  obtain ⟨rs, extra, extraBlobs, hrr⟩ := preludeRead_unpack (preludeFor_checks hpre).1
+  obtain ⟨rs, extra, extraBlobs, hrr⟩ := preludeRead_unpack (IxVM.V05.preludeFor_checks hpre).1
   have hrk : RolesKeyed (contextOf (md := .anon) t rs [] extra extraBlobs) :=
     contextOf_rolesKeyed (md := .anon) t rs [] extra extraBlobs _ _
   have hno := preludeFor_decls_not_generated hpre
@@ -1598,7 +1597,7 @@ theorem preparePrelude_declNonAux {hash : ByteArray → _root_.Address}
     {constants : List (_root_.Address × Ixon.Constant)} {blobs : Ix.Kernel.Ingress.Blobs}
     {hint : ConstRef _root_.Address → Option Ix.Kernel.ReducibilityHint}
     {st' : State .anon} {decls : Array (CDecl .anon)}
-    (hpre : preludeFor t = .ok pre)
+    (hpre : IxVM.V05.preludeFor t = .ok pre)
     (hreads : StreamReadBare
       (Ix.Kernel.Admission.streamContext hash t pre constants blobs hint)
       pre.state constants st' decls) :
@@ -1645,8 +1644,8 @@ theorem resolve_inj_of_proj_authentic {store : Store} {a a' : _root_.Address}
     {q : ConstRef _root_.Address}
     (h : resolve store a = some q) (h' : resolve store a' = some q)
     (hproj : ∀ c, Ix.Cert.ReadingKeys.projectionAt store q = some c →
-      (store a = some c → a = _root_.Address.admissionHash (Ixon.serConstant c)) ∧
-      (store a' = some c → a' = _root_.Address.admissionHash (Ixon.serConstant c))) :
+      (store a = some c → a = IxVM.V05.blake3 (Ixon.serConstant c)) ∧
+      (store a' = some c → a' = IxVM.V05.blake3 (Ixon.serConstant c))) :
     a' = a := by
   unfold resolve at h h'
   obtain ⟨c, hc, h⟩ := Option.bind_eq_some_iff.mp h
@@ -1739,22 +1738,22 @@ theorem streamContext_memberKey_addressKey {b : Binding} {t : Ix.Kernel.RoleTabl
     {hint : ConstRef _root_.Address → Option Ix.Kernel.ReducibilityHint}
     {a : _root_.Address} {c : Ixon.Constant} {q : ConstRef _root_.Address}
     {k : Ix.Kernel.Key .anon}
-    (hadm : Ix.Kernel.Admission.admitBinding _root_.Address.admissionHash b = .ok t)
+    (hadm : IxVM.V05.admitBinding b = .ok t)
     (hmem : (a, c) ∈ constants)
     (hres : resolve
-      (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint).store
+      (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint).store
       a = some q)
     (hinj : ∀ a', resolve
-      (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint).store
+      (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint).store
       a' = some q → a' = a)
     (hmk :
-      (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint).memberKey
+      (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint).memberKey
         q = .ok k) :
-    IxVM.Refinement.AddressKey b a k := by
-  let cx := Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint
-  have hba := (Ix.Kernel.Admission.admitBinding_ok_iff _root_.Address.admissionHash b t).mp hadm
-  have hofBytes : Ix.Kernel.RoleTable.ofBytes b.bytes = some t :=
-    (Ix.Kernel.RoleTable.ofBytes_eq_some_iff b.bytes t).mpr hba.canonical
+    IxVM.V05.AddressKey b a k := by
+  let cx := Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint
+  have hba := (IxVM.V05.admitBinding_ok_iff b t).mp hadm
+  have hofBytes : IxVM.V05.RoleTable.ofBytes b.bytes = some t :=
+    (IxVM.V05.RoleTable.ofBytes_eq_some_iff b.bytes t).mpr hba.canonical
   cases hrole : cx.roles.names[q]? with
   | some k' =>
     have hk_eq : k' = k := by
@@ -1820,13 +1819,13 @@ theorem streamContext_store_of_mem {hash : ByteArray → _root_.Address} {t : Ix
 /-- `AddressKey b a k` together with `¬ InertAt t a` rules out `inertKey k = true`. -/
 theorem inertKey_false_of_addressKey_not_inert {b : Binding} {t : Ix.Kernel.RoleTable}
     {a : _root_.Address} {k : Ix.Kernel.Key .anon}
-    (hadm : Ix.Kernel.Admission.admitBinding _root_.Address.admissionHash b = .ok t)
-    (hak : IxVM.Refinement.AddressKey b a k)
+    (hadm : IxVM.V05.admitBinding b = .ok t)
+    (hak : IxVM.V05.AddressKey b a k)
     (hninert : ¬ IxVM.Consistency.InertAt t a) :
     IxVM.Consistency.inertKey k = false := by
-  have hba := (Ix.Kernel.Admission.admitBinding_ok_iff _root_.Address.admissionHash b t).mp hadm
-  have hofBytes : Ix.Kernel.RoleTable.ofBytes b.bytes = some t :=
-    (Ix.Kernel.RoleTable.ofBytes_eq_some_iff b.bytes t).mpr hba.canonical
+  have hba := (IxVM.V05.admitBinding_ok_iff b t).mp hadm
+  have hofBytes : IxVM.V05.RoleTable.ofBytes b.bytes = some t :=
+    (IxVM.V05.RoleTable.ofBytes_eq_some_iff b.bytes t).mpr hba.canonical
   rcases hak with rfl | ⟨t', r, hof', haddr, rfl⟩
   · rfl
   · rw [hofBytes] at hof'

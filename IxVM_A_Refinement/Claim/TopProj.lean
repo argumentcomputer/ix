@@ -138,10 +138,10 @@ bytes.** -/
 theorem serConstant_cprj_size_lt (i j : UInt64) (b : Bytes.Address) :
     (Ixon.serConstant ⟨.cPrj ⟨i, j, Core.ixAddr b⟩, #[], #[], #[], #[]⟩).size <
       4294967296 := by
-  have hb : AddressWireWF (Core.ixAddr b) := by
+  have hb : IxVM.V05.Ixon.AddressWireWF (Core.ixAddr b) := by
     show (Core.ixAddr b).hash.size = 32
     exact b.size_toArray
-  have hcwf : NonrecursiveConstantWireWF ⟨.cPrj ⟨i, j, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ :=
+  have hcwf : IxVM.V05.Ixon.NonrecursiveConstantWireWF ⟨.cPrj ⟨i, j, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ :=
     { info := .cPrj hb
       sharingCount := by show (#[] : Array Ixon.Expr).size < UInt64.size; decide
       sharingEntries := by simp
@@ -153,7 +153,7 @@ theorem serConstant_cprj_size_lt (i j : UInt64) (b : Bytes.Address) :
   have hser : Ixon.serConstant ⟨.cPrj ⟨i, j, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ =
       nonrecursiveConstantBytes ⟨.cPrj ⟨i, j, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ := by
     unfold Ixon.serConstant
-    exact (putConstant_writes_nonrecursive _ hcwf).runPut
+    exact (IxVM.V05.Ixon.putConstant_writes_nonrecursive _ hcwf).runPut
   have hbytes : nonrecursiveConstantBytes ⟨.cPrj ⟨i, j, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ =
       tag4Bytes Ixon.Constant.FLAG Ixon.ConstantInfo.CONST_CPRJ ++
         (tag0Bytes i ++ tag0Bytes j ++ (Core.ixAddr b).hash) ++
@@ -182,7 +182,7 @@ the address, decoding exactly to a block record. -/
 def BlockLoad (calls : List (Call F)) (B : _root_.Address) (cb : Ixon.Constant)
     (ms : Array Ixon.MutConst) : Prop :=
   ∃ bytes : ByteArray, bytes.size < 4294967296 ∧ Hashed calls bytes ∧
-    Address.blake3Pure bytes = B ∧ Ixon.deConstantExact bytes = .ok cb ∧ cb.info = .muts ms
+    IxVM.V05.blake3 bytes = B ∧ IxVM.V05.Ixon.deConstantExact bytes = .ok cb ∧ cb.info = .muts ms
 
 theorem BlockLoad.mono {cs₁ cs₂ : List (Call F)} {B : _root_.Address} {cb : Ixon.Constant}
     {ms : Array Ixon.MutConst} (hsub : ∀ cl ∈ cs₁, cl ∈ cs₂) (h : BlockLoad cs₁ B cb ms) :
@@ -199,8 +199,8 @@ theorem BlockLoad.info {calls : List (Call F)} {B : _root_.Address} {cb : Ixon.C
 theorem recordOf_of_hashed {calls : List (Call F)} {E : Ixon.Env}
     (hcov : LoadedReads.HashedRecordsStored calls E) {bytes : ByteArray} {c : Ixon.Constant}
     (hh : Hashed calls bytes) (hsz : bytes.size < 4294967296)
-    (hx : Ixon.deConstantExact bytes = .ok c) :
-    recordOf E (Address.blake3Pure bytes) = some c := by
+    (hx : IxVM.V05.Ixon.deConstantExact bytes = .ok c) :
+    recordOf E (IxVM.V05.blake3 bytes) = some c := by
   obtain ⟨lc, hget, hraw, -⟩ := hcov bytes c hh hsz (Ingress.deConstant_of_deConstantExact hx) hx
   unfold recordOf
   rw [hget]
@@ -224,7 +224,7 @@ theorem BlockLoad.record {calls : List (Call F)} {E : Ixon.Env}
     (hc : recordOf E B = some c) : cb = c ∧ c.resourceSize < 8589934592 := by
   obtain ⟨bytes, hsz, hh, hb, hx, -⟩ := hbl
   have hcb : cb = c := hS.record_eq ((hS.recordOf_eq_recordAt B).symm.trans hc) hh hb hx
-  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound bytes cb hx
+  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound bytes cb hx
   refine ⟨hcb, ?_⟩
   rw [← hcb]
   omega
@@ -462,8 +462,8 @@ theorem get_ci_head {a : Bytes.Address} {x_addr r : SourceValue F} {h h' : Heap 
     {calls : List (Call F)} (ha : Bytes.RepAddressRef Core.addrTy h a x_addr)
     (ev : ObsFn Obs.W "Ingress::get_ci" [x_addr] h r h' calls) :
     ∃ (rawBytes : ByteArray) (c : Ixon.Constant), rawBytes.size < 4294967296 ∧
-      Hashed calls rawBytes ∧ Address.blake3Pure rawBytes = Core.ixAddr a ∧
-      Ixon.deConstantExact rawBytes = .ok c ∧ Ingress.ConstantTablesValid c ∧
+      Hashed calls rawBytes ∧ IxVM.V05.blake3 rawBytes = Core.ixAddr a ∧
+      IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧ Ingress.ConstantTablesValid c ∧
       GetCIHead calls h' c.info r := by
   match Obs.«Ingress::get_ci».obs ev with
   | .Defn_n0 (ev14 := ev14) (hc302 := hc) .. =>
@@ -850,9 +850,9 @@ theorem member_records (hS : LoadedReads.RunStore calls E₀)
     {ms : Array Ixon.MutConst} {i : Nat} {m : Ixon.MutConst}
     (hc : recordOf E₀ B = some c) (hms : c.info = .muts ms) (hm : ms[i]? = some m)
     (hchk : MemberCheckedLimAt calls bAddr t B ms i lim) :
-    recordOf E₀ (memberAddr B i m) = some (memberProjection B i m) ∧
+    recordOf E₀ (IxVM.V05.memberAddr B i m) = some (memberProjection B i m) ∧
       ∀ ind j, m = .indc ind → j < ind.ctors.size →
-        recordOf E₀ (ctorAddr B i j) = some (constructorProjection B i j) := by
+        recordOf E₀ (IxVM.V05.ctorAddr B i j) = some (constructorProjection B i j) := by
   obtain ⟨h_pa, h_pre, m_chk, h'_chk, rc, x_members, x_block, ap, ptr, v, r_chk,
     cs_pa, cs_load, cs_chk, hmem, hblk, ev_pa, -, hsub_pa,
     -, -, ev_ld, -, hsub_ld, hld, ev_chk, -, hsub_chk⟩ := hchk
@@ -864,20 +864,20 @@ theorem member_records (hS : LoadedReads.RunStore calls E₀)
   -- the projection record the walk loaded is the one `projection_addr` hashed
   obtain ⟨raw, cp, hsz, hh, hba, hx, -, hhead⟩ := get_ci_head ha' ev_ld
   have hrec := recordOf_of_hashed hcov (Core.hashed_mono hsub_ld hh) hsz hx
-  have hX : Address.blake3Pure (Ixon.serConstant
+  have hX : IxVM.V05.blake3 (Ixon.serConstant
       ⟨Core.Specs.Callees.memberProjInfo (Core.ixAddr b') iv mc, #[], #[], #[], #[]⟩) =
       Core.ixAddr a' := hproj.symm
   have hraw : raw = Ixon.serConstant
       ⟨Core.Specs.Callees.memberProjInfo (Core.ixAddr b') iv mc, #[], #[], #[], #[]⟩ :=
     hS.hashed_inj (Core.hashed_mono hsub_ld hh) (Core.hashed_mono hsub_pa hhashed)
       (hba.trans hX.symm)
-  have hwf : (⟨Core.Specs.Callees.memberProjInfo (Core.ixAddr b') iv mc, #[], #[], #[], #[]⟩ :
-      Ixon.Constant).wireWF := by
+  have hwf : IxVM.V05.Ixon.Constant.wireWF (⟨Core.Specs.Callees.memberProjInfo (Core.ixAddr b') iv mc, #[], #[], #[], #[]⟩ :
+      Ixon.Constant) := by
     cases mc with
     | defn d => exact Ingress.projConstant_wireWF_dPrj iv.toUInt64 b'
     | indc ind => exact Ingress.projConstant_wireWF_iPrj iv.toUInt64 b'
     | recr rc => exact Ingress.projConstant_wireWF_rPrj iv.toUInt64 b'
-  rw [hraw, Ixon.Verify.deConstantExact_serConstant _ hwf] at hx
+  rw [hraw, IxVM.V05.Ixon.deConstantExact_serConstant _ hwf] at hx
   injection hx with hcp
   subst hcp
   -- the block the record names was loaded: the member's index is small
@@ -934,7 +934,7 @@ theorem member_records (hS : LoadedReads.RunStore calls E₀)
     rw [hb''eq] at hhash
     exact recordOf_of_hashed hcov (Core.hashed_mono hsub_chk hhash)
       (serConstant_cprj_size_lt i.toUInt64 j.toUInt64 b')
-      (Ixon.Verify.deConstantExact_serConstant _ (Ingress.projConstant_wireWF_cPrj i.toUInt64
+      (IxVM.V05.Ixon.deConstantExact_serConstant _ (Ingress.projConstant_wireWF_cPrj i.toUInt64
         j.toUInt64 b'))
 
 /-! ## A5: a top-walked projection record is a constant address of its block -/
@@ -959,9 +959,9 @@ private theorem tables_of_proj {c : Ixon.Constant} (htv : Ingress.ConstantTables
 /-- **A loaded projection record is its canonical serialization**: with empty tables, at the
 hash of its bytes. -/
 theorem proj_canon {raw : ByteArray} {c : Ixon.Constant} {a : _root_.Address}
-    (hba : Address.blake3Pure raw = a) (hx : Ixon.deConstantExact raw = .ok c)
+    (hba : IxVM.V05.blake3 raw = a) (hx : IxVM.V05.Ixon.deConstantExact raw = .ok c)
     (htv : Ingress.ConstantTablesValid c) (hproj : Assembly.IsProjInfo c.info) :
-    c = ⟨c.info, #[], #[], #[], #[]⟩ ∧ a = Address.blake3Pure (Ixon.serConstant c) := by
+    c = ⟨c.info, #[], #[], #[], #[]⟩ ∧ a = IxVM.V05.blake3 (Ixon.serConstant c) := by
   have hemp := tables_of_proj htv hproj
   obtain ⟨hraw, -⟩ := Assembly.deConstantExact_proj_eq_serConstant hx hemp hproj
   refine ⟨Ix.Cert.ReadingKeys.empty_constant hemp, ?_⟩
@@ -1047,9 +1047,9 @@ theorem TopWalkCore.members {calls : List (Call F)} {bAddr : _root_.Address}
     (hW : TopWalkCore calls bAddr t seeds E₀ lim Top rank) :
     ∀ B c ms, Top B → recordOf E₀ B = some c → c.info = .muts ms →
       ∀ i m, ms[i]? = some m →
-        recordOf E₀ (memberAddr B i m) = some (memberProjection B i m) ∧
+        recordOf E₀ (IxVM.V05.memberAddr B i m) = some (memberProjection B i m) ∧
         ∀ ind j, m = .indc ind → j < ind.ctors.size →
-          recordOf E₀ (ctorAddr B i j) = some (constructorProjection B i j) := by
+          recordOf E₀ (IxVM.V05.ctorAddr B i j) = some (constructorProjection B i j) := by
   intro B c ms hTB hc hms i m hm
   obtain ⟨c', hc', hchk⟩ := hW.checked B hTB
   have hcc : c' = c := Option.some.inj (hc'.symm.trans hc)

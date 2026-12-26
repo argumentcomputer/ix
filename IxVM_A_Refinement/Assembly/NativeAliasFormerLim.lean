@@ -44,16 +44,16 @@ theorem nativePartsAt_of_member_lim (ht : t.check = .ok ()) (hbound : Bounded ca
     rfl
   obtain ⟨ty₀, caps, cs, rfl, hty, hlen, hcs⟩ := blockReads_shape_lim ht hbound hS hrec hchk hblk
   have hal := halias ty₀ hty
-  have hfreeF : Decl.KeyFree (keyOf t (memberAddr B 0 (.indc ind))) :=
+  have hfreeF : Decl.KeyFree (keyOf t (IxVM.V05.memberAddr B 0 (.indc ind))) :=
     hfree _ (Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inl rfl⟩)
-  have hfreeC : ∀ j, j < ind.ctors.size → Decl.KeyFree (keyOf t (ctorAddr B 0 j)) :=
+  have hfreeC : ∀ j, j < ind.ctors.size → Decl.KeyFree (keyOf t (IxVM.V05.ctorAddr B 0 j)) :=
     fun j hj => hfree _ (Or.inr ⟨_, 0, .indc ind, hrec.muts, rfl, Or.inr ⟨ind, j, rfl, hj, rfl⟩⟩)
   have hlt : ∀ j c, cs[j]? = some c → j < ind.ctors.size := by
     intro j c hc
     rw [← hlen]
     exact (List.getElem?_eq_some_iff.mp hc).1
   obtain ⟨p₀, hp₀⟩ := nativePartsAt?_isSome (nIdx := ind.indices.toNat) (caps := caps) (cs := cs)
-    (cvT := ⟨keyOf t (memberAddr B 0 (.indc ind)), List.range ind.lvls.toNat, ty₀⟩) hal
+    (cvT := ⟨keyOf t (IxVM.V05.memberAddr B 0 (.indc ind)), List.range ind.lvls.toNat, ty₀⟩) hal
     hfreeF.1 (by
       intro c hc
       obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hc
@@ -71,9 +71,9 @@ theorem nativePartsAt_of_member_lim (ht : t.check = .ok ()) (hbound : Bounded ca
   have hjb : ∀ {j}, j < ind.ctors.size → j < UInt64.size := fun hj => by
     show _ < 18446744073709551616
     omega
-  refine nodup_names_of_index (f := fun j => keyOf t (ctorAddr B 0 j)) (fun j c hc => ?_)
+  refine nodup_names_of_index (f := fun j => keyOf t (IxVM.V05.ctorAddr B 0 j)) (fun j c hc => ?_)
     (fun j j' hj hj' e => ctorAddr_inj hrec hjb j j' (by omega) (by omega)
-      (Core.keyOf_inj (a₁ := ctorAddr B 0 j) (a₂ := ctorAddr B 0 j') htwf e))
+      (Core.keyOf_inj (a₁ := IxVM.V05.ctorAddr B 0 j) (a₂ := IxVM.V05.ctorAddr B 0 j') htwf e))
   obtain ⟨ct, tyj, -, -, -, -, -, rfl, -⟩ := hcs j c hc
   rfl
 

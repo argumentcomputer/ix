@@ -40,9 +40,9 @@ structure StoreCovered (E₀ R' : Ixon.Env) : Prop where
   members : ∀ (B : _root_.Address) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
     recordOf R' B = some c → c.info = .muts ms → ∀ (i : Nat) (m : Ixon.MutConst),
       ms[i]? = some m →
-      recordOf R' (memberAddr B i m) = some (memberProjection B i m) ∧
+      recordOf R' (IxVM.V05.memberAddr B i m) = some (memberProjection B i m) ∧
       ∀ (ind : Ixon.Inductive), m = .indc ind → ∀ (j : Nat), j < ind.ctors.size →
-        recordOf R' (ctorAddr B i j) = some (constructorProjection B i j)
+        recordOf R' (IxVM.V05.ctorAddr B i j) = some (constructorProjection B i j)
 
 /-- **The store after a group's admission is covered**, from the admission and its reading
 clause. -/

@@ -257,8 +257,8 @@ theorem ctor_scan_agrees {E : Ixon.Env} {b : Bytes.Address} {raw : ByteArray}
     {c : Ixon.Constant} {ms : Array Ixon.MutConst} {p : Nat} {ind : Ixon.Inductive}
     {mems : List Bytes.Address} {calls : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] calls) (hbd : Bounded calls)
-    (hraw : Hashed calls raw) (hx : Ixon.deConstantExact raw = .ok c)
-    (haddr : Address.blake3Pure raw = ixAddr b) (hinfo : c.info = .muts ms)
+    (hraw : Hashed calls raw) (hx : IxVM.V05.Ixon.deConstantExact raw = .ok c)
+    (haddr : IxVM.V05.blake3 raw = ixAddr b) (hinfo : c.info = .muts ms)
     (hp : ms.toList[p]? = some (.indc ind)) (hplt : p < 549755813888)
     (hmems : mems.map ixAddr = Ingress.blockRecurAddrs (ixAddr b) ms.toList)
     {cidx : Nat} (hcidx : cidx < 549755813888)
@@ -348,8 +348,8 @@ theorem ctors_nested_agrees {E : Ixon.Env} {b : Bytes.Address} {raw : ByteArray}
     {c : Ixon.Constant} {ms : Array Ixon.MutConst} {p : Nat} {ind : Ixon.Inductive}
     {mems : List Bytes.Address} {calls : List (Call F)}
     (hnc : ¬ View.HashedCollision { env := E } [] calls) (hbd : Bounded calls)
-    (hraw : Hashed calls raw) (hx : Ixon.deConstantExact raw = .ok c)
-    (haddr : Address.blake3Pure raw = ixAddr b) (hinfo : c.info = .muts ms)
+    (hraw : Hashed calls raw) (hx : IxVM.V05.Ixon.deConstantExact raw = .ok c)
+    (haddr : IxVM.V05.blake3 raw = ixAddr b) (hinfo : c.info = .muts ms)
     (hp : ms.toList[p]? = some (.indc ind)) (hplt : p < 549755813888)
     (hn : ind.ctors.toList.length < 549755813888)
     (hmems : mems.map ixAddr = Ingress.blockRecurAddrs (ixAddr b) ms.toList) :
@@ -613,7 +613,7 @@ theorem record_route_agrees {E : Ixon.Env} {b : Bytes.Address} {bp r : SourceVal
     (hb : Bytes.RepAddressRef addrTy h b bp)
     (ev : ObsFn Obs.W "KernelModeled::block_is_modeled" [bp] h r h' cs) :
     ∃ (raw : ByteArray) (c : Ixon.Constant), raw.size < 4294967296 ∧ Hashed cs raw ∧
-      Address.blake3Pure raw = ixAddr b ∧ Ixon.deConstantExact raw = .ok c ∧
+      IxVM.V05.blake3 raw = ixAddr b ∧ IxVM.V05.Ixon.deConstantExact raw = .ok c ∧
       Agrees (Ingress.CanonicalHashCoverage E cs) (recordRoute E (ixAddr b) c) r := by
   -- the dispatch's load of the record
   have hload : ∀ {x_info w39 w40 w41 w42 : SourceValue F} {m2 : Heap F} {cs12 : List (Call F)},
@@ -621,7 +621,7 @@ theorem record_route_agrees {E : Ixon.Env} {b : Bytes.Address} {bp r : SourceVal
         (.construct "Ixon::Constant" "Mk" [x_info, w39, w40, w41, w42]) m2 cs12 →
       (∀ z ∈ cs12, z ∈ cs) →
       ∃ (raw : ByteArray) (c : Ixon.Constant), raw.size < 4294967296 ∧ Hashed cs raw ∧
-        Address.blake3Pure raw = ixAddr b ∧ Ixon.deConstantExact raw = .ok c ∧
+        IxVM.V05.blake3 raw = ixAddr b ∧ IxVM.V05.Ixon.deConstantExact raw = .ok c ∧
         Ingress.RepConstantInfo m2 c.info x_info := by
     intro x_info w39 w40 w41 w42 m2 cs12 ev14 hs12
     obtain ⟨-, bytes, c, hlen, hh, haddr, hexact, -, -, -, -, -, -, cRep⟩ :=
@@ -641,13 +641,13 @@ theorem record_route_agrees {E : Ixon.Env} {b : Bytes.Address} {bp r : SourceVal
       (∀ z ∈ cs12, z ∈ cs) →
       ∃ (raw : ByteArray) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
         raw.size < 4294967296 ∧ Hashed cs raw ∧
-        Address.blake3Pure raw = ixAddr b ∧ Ixon.deConstantExact raw = .ok c ∧
+        IxVM.V05.blake3 raw = ixAddr b ∧ IxVM.V05.Ixon.deConstantExact raw = .ok c ∧
         c.info = .muts ms ∧ RepList Ingress.mutConstListEnum Ingress.RepMutConst m2 ms.toList x_members ∧
         ms.size < 549755813888 := by
     intro x_members w39 w40 w41 w42 m2 cs12 ev14 hs12
     obtain ⟨raw, c, hsz, hh, haddr, hx, hrep⟩ := hload ev14 hs12
     obtain ⟨ms, hinfo, hmsRep⟩ := Ingress.repConstantInfo_muts_inv hrep
-    have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound raw c hx
+    have hres := IxVM.V05.Ixon.deConstantExact_resource_bound raw c hx
     have hsize := Claim.muts_size_le hinfo
     exact ⟨raw, c, ms, hsz, hh, haddr, hx, hinfo, hmsRep, by omega⟩
   rcases Obs.«KernelModeled::block_is_modeled».obs ev with

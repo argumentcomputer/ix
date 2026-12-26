@@ -63,7 +63,7 @@ theorem recordsFor_exists {R : Ixon.Env} (hcomm : AgreesCommitted R) : ∃ E, Re
   have hnh : ∀ b, ¬ Hashed ([] : List (Call F)) b := by
     rintro b ⟨c, hc, -⟩
     cases hc
-  have hnp : ∀ x b, ¬ IxVM.Refinement.View.Preimage ⟨{}, []⟩ x b := by
+  have hnp : ∀ x b, ¬ IxVM.V05.View.Preimage ⟨{}, []⟩ x b := by
     rintro x b (⟨lc, hlc, -⟩ | hb | ⟨rb, hrb, -⟩ | ⟨tr, htr, -⟩)
     · have h' : ({} : Ixon.Env).consts.get? x = some lc := hlc
       rw [TableInhabit.emptyStore_consts] at h'

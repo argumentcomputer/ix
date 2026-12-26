@@ -34,7 +34,7 @@ theorem checkedAtFull_not_muts {base : Core.Ctx} {bindingAddr address : _root_.A
 
 /-- A walked mutual-block owner supplies the actual check of each present inductive member. -/
 theorem admitted_native_member_check {V : IxVM.Refinement.View} {binding : Ix.Kernel.Admission.Binding}
-    (witness : IxVM.Consistency.ReaderAdmissionWitness V binding)
+    (witness : IxVM.V05.ReaderAdmissionWitness V binding)
     {trace : Ixon.Env} {calls : List (Call F)} {bindingAddr : _root_.Address}
     (env : Ix.Kernel.Env .anon) (lim : Option Nat)
     {block : Bytes.Address} {members : Array Ixon.MutConst} {slot : Nat} {ind : Ixon.Inductive}
@@ -59,7 +59,7 @@ theorem admitted_native_member_check {V : IxVM.Refinement.View} {binding : Ix.Ke
 projection, prelude and memory-bound witnesses are produced by the observed run. Reader key,
 self-reference and blob interpretation framing remain explicit. -/
 theorem admitted_native_former_input_of_blobAgreement {V : IxVM.Refinement.View} {binding : Ix.Kernel.Admission.Binding}
-    (witness : IxVM.Consistency.ReaderAdmissionWitness V binding)
+    (witness : IxVM.V05.ReaderAdmissionWitness V binding)
     {trace : Ixon.Env} {calls : List (Call F)} {seeds : List _root_.Address}
     (phase : Claim.WalkedClaim calls witness.table trace seeds)
     (loaded : IxVM.Consistency.LoadedBy calls trace) (bounded : IxVM.Consistency.Bounded calls)
@@ -91,7 +91,7 @@ theorem admitted_native_former_input_of_blobAgreement {V : IxVM.Refinement.View}
 
 /-- Compatibility with full observed-blob membership. -/
 theorem admitted_native_former_input {V : IxVM.Refinement.View} {binding : Ix.Kernel.Admission.Binding}
-    (witness : IxVM.Consistency.ReaderAdmissionWitness V binding)
+    (witness : IxVM.V05.ReaderAdmissionWitness V binding)
     {trace : Ixon.Env} {calls : List (Call F)} {seeds : List _root_.Address}
     (phase : Claim.WalkedClaim calls witness.table trace seeds)
     (loaded : IxVM.Consistency.LoadedBy calls trace) (bounded : IxVM.Consistency.Bounded calls)
@@ -111,7 +111,7 @@ theorem admitted_native_former_input {V : IxVM.Refinement.View} {binding : Ix.Ke
     (selfKeyed : ∀ index address reading key,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[index]? = some address →
       self index = some reading → reading = .ok key → key = (nativeOriginCtx witness trace env lim).κ address)
-    (blobReads : ∀ address bytes, Hashed calls bytes → Address.blake3Pure bytes = address →
+    (blobReads : ∀ address bytes, Hashed calls bytes → IxVM.V05.blake3 bytes = address →
       cx.blob address = some bytes) :
     Nonempty (NativeFormerRunInput (nativeOriginCtx witness trace env lim) block (slot : F)
       source members ind rawType calls) := by
@@ -121,7 +121,7 @@ theorem admitted_native_former_input {V : IxVM.Refinement.View} {binding : Ix.Ke
 
 /-- A retained canonical source at a walked owner is the same literal record as in the trace. -/
 theorem admitted_walked_source_record {V : IxVM.Refinement.View} {binding : Ix.Kernel.Admission.Binding}
-    (witness : IxVM.Consistency.ReaderAdmissionWitness V binding)
+    (witness : IxVM.V05.ReaderAdmissionWitness V binding)
     {trace : Ixon.Env} {calls : List (Call F)} {bindingAddr : _root_.Address}
     (env : Ix.Kernel.Env .anon) (lim : Option Nat) {address : _root_.Address}
     (source : Ingress.CanonicalRecordAt (nativeOriginCtx witness trace env lim).E address)
@@ -135,7 +135,7 @@ theorem admitted_walked_source_record {V : IxVM.Refinement.View} {binding : Ix.K
 /-- Safety of a walked owner supplies the actual inductive safety bit used by the native
 constructor loop. No additional reader or source rejection is introduced. -/
 theorem admitted_native_ind_safe {V : IxVM.Refinement.View} {binding : Ix.Kernel.Admission.Binding}
-    (witness : IxVM.Consistency.ReaderAdmissionWitness V binding)
+    (witness : IxVM.V05.ReaderAdmissionWitness V binding)
     {trace : Ixon.Env} {calls : List (Call F)} {bindingAddr : _root_.Address}
     (env : Ix.Kernel.Env .anon) (lim : Option Nat)
     {block : Bytes.Address} {members : Array Ixon.MutConst} {slot : Nat} {ind : Ixon.Inductive}

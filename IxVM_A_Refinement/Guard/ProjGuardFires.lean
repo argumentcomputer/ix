@@ -88,7 +88,7 @@ private theorem recordOf_eq_recordAt_decoded {E : Ixon.Env} (hd : Ingress.EnvDec
   | none => rfl
   | some lc =>
     obtain ⟨c, hc, hdec⟩ := hd a lc hget
-    change (Ixon.deConstantExact lc.rawBytes).toOption = lc.get?
+    change (IxVM.V05.Ixon.deConstantExact lc.rawBytes).toOption = lc.get?
     rw [hdec, hc]
     rfl
 

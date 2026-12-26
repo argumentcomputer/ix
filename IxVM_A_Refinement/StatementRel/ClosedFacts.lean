@@ -31,7 +31,7 @@ open IxVM.Refinement.RoleVal
 
 /-- A row of the committed file whose address and bytes parse is a row of `committedRows`. -/
 theorem mem_committedRows {row : String × String}
-    (hrow : row ∈ Ix.Kernel.Reader.RoleData.prelude.toList) {a : _root_.Address}
+    (hrow : row ∈ IxVM.V05.RoleData.prelude.toList) {a : _root_.Address}
     {bytes : ByteArray} (ha : Ix.Kernel.Reader.addressOfHex row.1 = some a)
     (hb : bytesOfHex row.2 = some bytes) : (a, bytes) ∈ committedRows := by
   unfold committedRows
@@ -42,7 +42,7 @@ theorem mem_committedRows {row : String × String}
 
 /-- A row of `committedRows` is a row of the committed file, parsed. -/
 theorem committedRows_inv {p : _root_.Address × ByteArray} (hp : p ∈ committedRows) :
-    ∃ row ∈ Ix.Kernel.Reader.RoleData.prelude.toList,
+    ∃ row ∈ IxVM.V05.RoleData.prelude.toList,
       Ix.Kernel.Reader.addressOfHex row.1 = some p.1 ∧ bytesOfHex row.2 = some p.2 := by
   unfold committedRows at hp
   obtain ⟨row, hrow, hdec⟩ := List.mem_filterMap.mp hp
@@ -68,13 +68,12 @@ theorem committedRows_inv {p : _root_.Address × ByteArray} (hp : p ∈ committe
       exact ⟨rfl, rfl⟩
 
 /-- **Every committed prelude row is stored under the BLAKE3 hash of its bytes.** -/
-theorem committedRows_hashed : ∀ p ∈ committedRows, Address.blake3Pure p.2 = p.1 := by
+theorem committedRows_hashed : ∀ p ∈ committedRows, IxVM.V05.blake3 p.2 = p.1 := by
   intro p hp
   obtain ⟨row, hrow, ha, hb⟩ := committedRows_inv hp
   have hh := preludeRowsHashed row hrow
   rw [ha, hb] at hh
-  have e : some (Address.admissionHash p.2) = some p.1 := hh
-  rw [← Address.admissionHash_eq]
+  have e : some (IxVM.V05.blake3 p.2) = some p.1 := hh
   exact Option.some.inj e
 
 /-- There are 33 decoded committed prelude records. -/
@@ -84,13 +83,13 @@ theorem committedPrelude_length : committedPreludeList.length = 33 := rfl
 canonical bytes, and those bytes decode exactly to it. -/
 theorem committedPrelude_rows : ∀ e ∈ committedPreludeList,
     (e.1, Ixon.serConstant e.2) ∈ committedRows ∧
-      Ixon.deConstantExact (Ixon.serConstant e.2) = .ok e.2 := by
+      IxVM.V05.Ixon.deConstantExact (Ixon.serConstant e.2) = .ok e.2 := by
   intro e he
   obtain ⟨row, hrow, ha, b, hb, hd⟩ :=
-    Ix.Cert.FallbackStore.decoded_rows "prelude" Ix.Kernel.Reader.RoleData.prelude
+    IxVM.V05.decoded_rows "prelude" IxVM.V05.RoleData.prelude
       preludeRecords_eq e (show e ∈ committedPrelude.toList from he)
-  obtain ⟨-, wire, encoded⟩ := Ixon.Verify.Canonical.deConstant_spec _ _ _ _ hd
-  refine ⟨?_, Ixon.Verify.deConstantExact_serConstant e.2 wire⟩
+  obtain ⟨-, wire, encoded⟩ := IxVM.V05.Ixon.Canonical.deConstant_spec _ _ _ _ hd
+  refine ⟨?_, IxVM.V05.Ixon.deConstantExact_serConstant e.2 wire⟩
   rw [encoded]
   exact mem_committedRows hrow ha hb
 

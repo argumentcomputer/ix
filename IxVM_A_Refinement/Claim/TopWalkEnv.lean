@@ -70,9 +70,9 @@ private theorem membersRep_of_repMutConstList_env {h : Heap F}
 
 private theorem refs_size_lt_bound_env {rawBytes : ByteArray} {c : Ixon.Constant}
     (hsz : rawBytes.size < 4294967296)
-    (hdeExact : Ixon.deConstantExact rawBytes = .ok c) :
+    (hdeExact : IxVM.V05.Ixon.deConstantExact rawBytes = .ok c) :
     c.refs.size < 8589934592 := by
-  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound rawBytes c hdeExact
+  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound rawBytes c hdeExact
   have hrefs : c.refs.size ≤ c.resourceSize := by
     dsimp [Ixon.Constant.resourceSize]
     omega
@@ -163,7 +163,7 @@ private theorem rcLim_of_validator {t : Ix.Kernel.RoleTable} {bAddr : _root_.Add
 
 private theorem env_walk_lim_fuel_aux {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
+    (hadm : IxVM.V05.admitBinding b = .ok t)
     (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none) :
     ∀ (fuel : Nat),
       (∀ {d_b d_a : Bytes.Address} {x_v r : SourceValue F} {addr : _root_.Address}
@@ -705,7 +705,7 @@ hashed a collision with `extra`, `a` is claimable and is a record of a closed li
 walked at the limit. The validator is the one `role_ctx_validator` gives a context at `lim`. -/
 theorem check_owned_lim_spec {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
+    (hadm : IxVM.V05.admitBinding b = .ok t)
     (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none)
     {d_b d_a : Bytes.Address} {x_v r : SourceValue F} {addr : _root_.Address}
     {h h' : Heap F} {calls : List (Call F)}
@@ -723,7 +723,7 @@ theorem check_owned_lim_spec {V : View} {extra : List ByteArray}
 collision with `extra`, `a` is a record of a closed list of records walked at the limit. -/
 theorem env_walk_all_lim_spec {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
+    (hadm : IxVM.V05.admitBinding b = .ok t)
     (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none)
     {x_rc x_addr r : SourceValue F} {addr : _root_.Address}
     {h h' : Heap F} {calls : List (Call F)}
@@ -742,7 +742,7 @@ and is a walked record that is no block record or is covered at the limit; the w
 are closed. -/
 theorem env_walk_refs_all_lim_spec {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
+    (hadm : IxVM.V05.admitBinding b = .ok t)
     (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none)
     {i : Nat} {refs : List _root_.Address} {idxs : List Nat}
     {x_rc x_refs x_consts r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
@@ -768,7 +768,7 @@ theorem env_walk_refs_all_lim_spec {V : View} {extra : List ByteArray}
 
 private theorem walk_leaves_owned_lim_aux {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
+    (hadm : IxVM.V05.admitBinding b = .ok t)
     (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none)
     (as : List Bytes.Address) :
     ∀ {x_rc x_leaves r : SourceValue F} {h h' : Heap F} {calls : List (Call F)},
@@ -839,7 +839,7 @@ walk): unless the run hashed a collision with `extra`, every leaf is claimable a
 of a closed list of records walked at the limit. -/
 theorem walk_leaves_owned_lim_spec {V : View} {extra : List ByteArray}
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
+    (hadm : IxVM.V05.admitBinding b = .ok t)
     (hb_extra : b.bytes ∈ extra) {lim : Option Nat} (hlim : lim = some 77 ∨ lim = none)
     (as : List Bytes.Address) {x_rc x_leaves r : SourceValue F} {h h' : Heap F}
     {calls : List (Call F)}

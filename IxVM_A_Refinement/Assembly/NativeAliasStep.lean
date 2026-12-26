@@ -115,7 +115,7 @@ structure HoldsBlock (E₀ E : Ixon.Env) (B : _root_.Address) (cb : Ixon.Constan
   block : recordOf E B = some cb
   former : recordOf E (Core.iprjAddr B 0) = some (memberProjection B 0 (.indc ind))
   ctors : ∀ j < ind.ctors.size,
-    recordOf E (ctorAddr B 0 j) = some (constructorProjection B 0 j)
+    recordOf E (IxVM.V05.ctorAddr B 0 j) = some (constructorProjection B 0 j)
   blobs : ∀ a b, E₀.blobs.get? a = some b → E.blobs.get? a = some b
 
 /-- The store a step runs against holds the block of its unit. -/

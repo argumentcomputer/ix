@@ -549,7 +549,7 @@ theorem observed_native_ctor_input_raw_origin {base : Core.Ctx}
     (selfKeyed : ∀ k a m name,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[k]? = some a →
       self k = some m → m = .ok name → name = base.κ a)
-    (blobReads : ∀ a bytes, Hashed loadCalls bytes → Address.blake3Pure bytes = a →
+    (blobReads : ∀ a bytes, Hashed loadCalls bytes → IxVM.V05.blake3 bytes = a →
       cx.blob a = some bytes) :
     ∃ (annotated : Ix.Kernel.ConstantVal .anon) (rawSyntax : Core.KExpr),
       IxVM.Consistency.ValStored annotated
@@ -656,7 +656,7 @@ theorem observed_native_ctor_input_origin {base : Core.Ctx}
     (selfKeyed : ∀ k a m name,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[k]? = some a →
       self k = some m → m = .ok name → name = base.κ a)
-    (blobReads : ∀ a bytes, Hashed loadCalls bytes → Address.blake3Pure bytes = a →
+    (blobReads : ∀ a bytes, Hashed loadCalls bytes → IxVM.V05.blake3 bytes = a →
       cx.blob a = some bytes) :
     ∃ (annotated : Ix.Kernel.ConstantVal .anon) (rawSyntax : Core.KExpr),
       IxVM.Consistency.ValStored annotated
@@ -752,7 +752,7 @@ theorem observed_native_ctor_input {base : Core.Ctx}
     (selfKeyed : ∀ k a m name,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[k]? = some a →
       self k = some m → m = .ok name → name = base.κ a)
-    (blobReads : ∀ a bytes, Hashed loadCalls bytes → Address.blake3Pure bytes = a →
+    (blobReads : ∀ a bytes, Hashed loadCalls bytes → IxVM.V05.blake3 bytes = a →
       cx.blob a = some bytes) :
     ∃ (annotated : Ix.Kernel.ConstantVal .anon) (rawSyntax : Core.KExpr),
       IxVM.Consistency.ValStored annotated
@@ -872,7 +872,7 @@ theorem native_ctor_reload {base : Core.Ctx} {block : Bytes.Address} {i j : F}
     (selfKeyed : ∀ k a m name,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[k]? = some a →
       self k = some m → m = .ok name → name = base.κ a)
-    (blobReads : ∀ a bytes, Hashed calls bytes → Address.blake3Pure bytes = a →
+    (blobReads : ∀ a bytes, Hashed calls bytes → IxVM.V05.blake3 bytes = a →
       cx.blob a = some bytes) :
     Decl.CIPtrRepExact base.κ h' ptr (.ctorInfo cv ctor.params.toNat ctor.fields.toNat) := by
   exact native_ctor_reload_of_blobAgreement source blockShape memberAt ctorAt ctorIndex stored built planned image read varsBounded levelsDefined loaded goodLoad blockRep keyed selfKeyed (Ingress.HashedBlobReadAgreement.of_stored blobReads)
@@ -1013,7 +1013,7 @@ theorem native_ctor_raw_reload_with_shape {base : Core.Ctx} {block : Bytes.Addre
     (selfKeyed : ∀ k a m name,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[k]? = some a →
       self k = some m → m = .ok name → name = base.κ a)
-    (blobReads : ∀ a bytes, Hashed calls bytes → Address.blake3Pure bytes = a →
+    (blobReads : ∀ a bytes, Hashed calls bytes → IxVM.V05.blake3 bytes = a →
       cx.blob a = some bytes) :
     ∃ value, loadValue h' ptr = .ok value ∧
       Decl.CIRepExact base.κ h' value (.ctorInfo cv ctor.params.toNat ctor.fields.toNat) ∧
@@ -1107,7 +1107,7 @@ theorem native_ctor_raw_reload {base : Core.Ctx} {block : Bytes.Address} {i j : 
     (selfKeyed : ∀ k a m name,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[k]? = some a →
       self k = some m → m = .ok name → name = base.κ a)
-    (blobReads : ∀ a bytes, Hashed calls bytes → Address.blake3Pure bytes = a →
+    (blobReads : ∀ a bytes, Hashed calls bytes → IxVM.V05.blake3 bytes = a →
       cx.blob a = some bytes) :
     ∃ value, loadValue h' ptr = .ok value ∧
       Decl.CIRepExact base.κ h' value (.ctorInfo cv ctor.params.toNat ctor.fields.toNat) ∧

@@ -247,9 +247,9 @@ theorem record_unsafe_safe_spec {x_addr : SourceValue F} {addr : _root_.Address}
     Heap.Extends h h' ∧
     ∃ (rawBytes : ByteArray) (c : Ixon.Constant),
       rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧
-      Address.blake3Pure rawBytes = addr ∧
-      Ixon.deConstant rawBytes = .ok c ∧
-      Ixon.deConstantExact rawBytes = .ok c ∧ (InLogic c → r = .field 0) := by
+      IxVM.V05.blake3 rawBytes = addr ∧
+      IxVM.V05.Ixon.deConstant rawBytes = .ok c ∧
+      IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧ (InLogic c → r = .field 0) := by
   rcases Obs.«KernelClaim::record_unsafe».obs ev with
     ⟨m2, cs12, _, _, _, _, x_kind, x_safety, _, _, _, _, cs142, ev14, ev144, hc161⟩ |
     ⟨m2, cs12, _, _, _, _, _, x_is_unsafe, _, _, _, _, _, _, _, ev14, he245, rfl, hc247⟩ |

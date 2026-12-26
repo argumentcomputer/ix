@@ -118,8 +118,8 @@ theorem induct_counts {cs : List (Call F)} (hbound : IxVM.Consistency.Bounded cs
     (hb : Bytes.RepAddressRef Core.addrTy h' b blk) :
     ∃ (blkBytes : ByteArray) (cb : Ixon.Constant) (ms : Array Ixon.MutConst)
       (ind : Ixon.Inductive) (i : F),
-      Hashed cs blkBytes ∧ Address.blake3Pure blkBytes = Core.ixAddr b ∧
-      Ixon.deConstantExact blkBytes = .ok cb ∧ cb.info = .muts ms ∧ idx = .field i ∧
+      Hashed cs blkBytes ∧ IxVM.V05.blake3 blkBytes = Core.ixAddr b ∧
+      IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧ cb.info = .muts ms ∧ idx = .field i ∧
       ms[ZMod.val i]? = some (.indc ind) ∧ ni = .field (ind.indices.toNat : F) ∧
       nc = .field (ind.ctors.size : F) ∧ ind.indices.toNat < 72057594037927936 ∧
       ind.ctors.size < 72057594037927936 := by
@@ -201,8 +201,8 @@ theorem iprj_counts {cs : List (Call F)} (hbound : IxVM.Consistency.Bounded cs)
       .ok (.construct Core.kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx])) :
     ∃ (blkBytes : ByteArray) (cb : Ixon.Constant) (ms : Array Ixon.MutConst)
       (ind : Ixon.Inductive),
-      Hashed cs blkBytes ∧ Address.blake3Pure blkBytes = Core.ixAddr b ∧
-      Ixon.deConstantExact blkBytes = .ok cb ∧ cb.info = .muts ms ∧
+      Hashed cs blkBytes ∧ IxVM.V05.blake3 blkBytes = Core.ixAddr b ∧
+      IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧ cb.info = .muts ms ∧
       ms[ZMod.val i]? = some (.indc ind) ∧ ni = .field (ind.indices.toNat : F) ∧
       nc = .field (ind.ctors.size : F) ∧ ind.indices.toNat < 72057594037927936 ∧
       ind.ctors.size < 72057594037927936 := by
@@ -474,7 +474,7 @@ theorem cprj_row {a : _root_.Address} {c : Ixon.Constant}
 /-- The row of an expected projection record is at its hash. -/
 theorem row_of_expected {p : Ixon.Constant}
     (hp : p ∈ RowReader.expectedProjsOf StoreInhabit.basisRows) {x : _root_.Address}
-    (hx : x = Address.blake3Pure (Ixon.serConstant p)) : (x, p) ∈ StoreInhabit.basisRows := by
+    (hx : x = IxVM.V05.blake3 (Ixon.serConstant p)) : (x, p) ∈ StoreInhabit.basisRows := by
   subst hx
   have h1 : (RowReader.findProjOf StoreInhabit.basisRows p).map (·.2) = some p :=
     BasisReads.basisRowStore.projs p hp
@@ -484,7 +484,7 @@ theorem row_of_expected {p : Ixon.Constant}
     cases h1
   | some e' =>
     obtain ⟨hmem, he2, he1⟩ := RowReader.found_spec BasisReads.basisRowStore hp hf
-    have e : e' = (Address.blake3Pure (Ixon.serConstant p), p) := Prod.ext he1 he2
+    have e : e' = (IxVM.V05.blake3 (Ixon.serConstant p), p) := Prod.ext he1 he2
     rw [← e]
     exact hmem
 
@@ -493,7 +493,7 @@ run hashed there**, in calls that hash no collision with the store. -/
 theorem hashed_block_eq {E : Ixon.Env} (hE : RecordsFor StoreInhabit.basisStore E)
     {cs : List (Call F)} (hnc : ¬ View.HashedCollision { env := E } [] cs) {blk : ByteArray}
     {cb : Ixon.Constant} {B : _root_.Address} {eb : RowReader.Row} (hh : Hashed cs blk)
-    (ha : Address.blake3Pure blk = B) (hex : Ixon.deConstantExact blk = .ok cb)
+    (ha : IxVM.V05.blake3 blk = B) (hex : IxVM.V05.Ixon.deConstantExact blk = .ok cb)
     (hb : RowReader.blockOf StoreInhabit.basisRows B = some eb) : cb = eb.2 :=
   record_escape hE.1 hnc
     (hE.2.1 B eb.2 (StoreInhabit.store_record_of_mem (RowReader.blockOf_mem hb))) hh ha hex
@@ -540,8 +540,8 @@ constructor and no index has no field and a type that is not a `∀`.** -/
 theorem unit_ctor {cs : List (Call F)} (hnc : ¬ View.HashedCollision { env := E } [] cs)
     (hbd : IxVM.Consistency.Bounded cs) {blkBytes : ByteArray} {cb : Ixon.Constant}
     {ms : Array Ixon.MutConst} {ind : Ixon.Inductive} {b : Bytes.Address} {i : F}
-    (hh : Hashed cs blkBytes) (ha : Address.blake3Pure blkBytes = ixAddr b)
-    (hex : Ixon.deConstantExact blkBytes = .ok cb) (hms : cb.info = .muts ms)
+    (hh : Hashed cs blkBytes) (ha : IxVM.V05.blake3 blkBytes = ixAddr b)
+    (hex : IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb) (hms : cb.info = .muts ms)
     (hmem : ms[ZMod.val i]? = some (.indc ind)) (hsz : ind.ctors.size = 1)
     (hix : ind.indices.toNat = 0) {j : Nat} {cv : ConstantVal .anon} {nP nF : Nat}
     (hf : (bctx E lim).stored.env.find? ((bctx E lim).stored.κ
@@ -657,7 +657,7 @@ theorem basis_ctorIndRes : ∀ (b : _root_.Address) (i j : Nat) (cv : ConstantVa
   have hp := RowReader.mem_expected (RowReader.blockOf_mem heb) hms hmem _ List.mem_cons_self
   have hu : (i.toUInt64.toNat).toUInt64 = i.toUInt64 := UInt64.ofNat_toNat
   have hs := proj_stored hp rfl (x := iprjAddr b i) (by
-    show iprjAddr b i = Address.blake3Pure
+    show iprjAddr b i = IxVM.V05.blake3
       (Ixon.serConstant ⟨.iPrj ⟨(i.toUInt64.toNat).toUInt64, b⟩, #[], #[], #[], #[]⟩)
     rw [hu]
     rfl)
@@ -749,7 +749,7 @@ end
 /-! ## The predicate from a collision clause -/
 
 private theorem blake3Pure_hash_size' (b : ByteArray) :
-    (Address.blake3Pure b).hash.size = 32 := by
+    (IxVM.V05.blake3 b).hash.size = 32 := by
   cases b with
   | mk arr =>
     have h := Ingress.blake3Pure_eq arr.toList
@@ -764,11 +764,11 @@ exactly to a `muts` record). -/
 def ProjectionCollision (V : View) (calls : List (Call F)) : Prop :=
   ∃ (blk : ByteArray) (cb : Ixon.Constant) (ms : Array Ixon.MutConst)
     (info : Ixon.ConstantInfo) (x : _root_.Address) (held : ByteArray),
-    Hashed calls blk ∧ Ixon.deConstantExact blk = .ok cb ∧ cb.info = .muts ms ∧
-    ((∃ i : UInt64, info = .iPrj ⟨i, Address.blake3Pure blk⟩) ∨
-      ∃ i j : UInt64, info = .cPrj ⟨i, j, Address.blake3Pure blk⟩) ∧
+    Hashed calls blk ∧ IxVM.V05.Ixon.deConstantExact blk = .ok cb ∧ cb.info = .muts ms ∧
+    ((∃ i : UInt64, info = .iPrj ⟨i, IxVM.V05.blake3 blk⟩) ∨
+      ∃ i j : UInt64, info = .cPrj ⟨i, j, IxVM.V05.blake3 blk⟩) ∧
     (∃ lc, V.env.consts.get? x = some lc ∧ lc.rawBytes = held) ∧
-    Address.blake3Pure (Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩) = x ∧
+    IxVM.V05.blake3 (Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩) = x ∧
     held ≠ Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩
 
 /-- **Without the collision, the store holds the projections of a hashed block**, for a store
@@ -776,13 +776,13 @@ whose records decode. -/
 theorem projectionsHeldAt_of_noProjectionCollision {E : Ixon.Env} (hdec : Ingress.EnvDecoded E)
     {cs : List (Call F)} (hnp : ¬ ProjectionCollision { env := E } cs) {blk : ByteArray}
     {cb : Ixon.Constant} {ms : Array Ixon.MutConst} (hh : Hashed cs blk)
-    (hex : Ixon.deConstantExact blk = .ok cb) (hms : cb.info = .muts ms) :
-    ProjectionsHeldAt E (Address.blake3Pure blk) := by
+    (hex : IxVM.V05.Ixon.deConstantExact blk = .ok cb) (hms : cb.info = .muts ms) :
+    ProjectionsHeldAt E (IxVM.V05.blake3 blk) := by
   have hsz := blake3Pure_hash_size' blk
   refine ⟨fun i cm hrec => ?_, fun i j cm hrec => ?_⟩
-  · have hrec' : (E.consts.get? (Core.iprjAddr (Address.blake3Pure blk) i)).bind (·.get?) =
+  · have hrec' : (E.consts.get? (Core.iprjAddr (IxVM.V05.blake3 blk) i)).bind (·.get?) =
         some cm := hrec
-    cases hg : E.consts.get? (Core.iprjAddr (Address.blake3Pure blk) i) with
+    cases hg : E.consts.get? (Core.iprjAddr (IxVM.V05.blake3 blk) i) with
     | none =>
       rw [hg] at hrec'
       cases hrec'
@@ -790,20 +790,20 @@ theorem projectionsHeldAt_of_noProjectionCollision {E : Ixon.Env} (hdec : Ingres
       rw [hg] at hrec'
       have hlc : lc.get? = some cm := hrec'
       have hraw : lc.rawBytes =
-          Ixon.serConstant ⟨.iPrj ⟨i.toUInt64, Address.blake3Pure blk⟩, #[], #[], #[], #[]⟩ := by
+          Ixon.serConstant ⟨.iPrj ⟨i.toUInt64, IxVM.V05.blake3 blk⟩, #[], #[], #[], #[]⟩ := by
         by_contra hne
-        exact hnp ⟨blk, cb, ms, .iPrj ⟨i.toUInt64, Address.blake3Pure blk⟩,
-          Core.iprjAddr (Address.blake3Pure blk) i, lc.rawBytes, hh, hex, hms,
+        exact hnp ⟨blk, cb, ms, .iPrj ⟨i.toUInt64, IxVM.V05.blake3 blk⟩,
+          Core.iprjAddr (IxVM.V05.blake3 blk) i, lc.rawBytes, hh, hex, hms,
           Or.inl ⟨i.toUInt64, rfl⟩, ⟨lc, hg, rfl⟩, rfl, hne⟩
-      have hwf : (⟨.iPrj ⟨i.toUInt64, Address.blake3Pure blk⟩, #[], #[], #[], #[]⟩ :
-          Ixon.Constant).wireWF := by
+      have hwf : IxVM.V05.Ixon.Constant.wireWF (⟨.iPrj ⟨i.toUInt64, IxVM.V05.blake3 blk⟩, #[], #[], #[], #[]⟩ :
+          Ixon.Constant) := by
         rw [Ingress.emptyTablesConstant_wireWF]
-        show (Address.blake3Pure blk).hash.size = 32
+        show (IxVM.V05.blake3 blk).hash.size = 32
         exact hsz
       exact Ingress.canonical_of_wireWF hdec hwf hg hraw hlc
-  · have hrec' : (E.consts.get? (Core.cprjAddr (Address.blake3Pure blk) i j)).bind (·.get?) =
+  · have hrec' : (E.consts.get? (Core.cprjAddr (IxVM.V05.blake3 blk) i j)).bind (·.get?) =
         some cm := hrec
-    cases hg : E.consts.get? (Core.cprjAddr (Address.blake3Pure blk) i j) with
+    cases hg : E.consts.get? (Core.cprjAddr (IxVM.V05.blake3 blk) i j) with
     | none =>
       rw [hg] at hrec'
       cases hrec'
@@ -811,15 +811,15 @@ theorem projectionsHeldAt_of_noProjectionCollision {E : Ixon.Env} (hdec : Ingres
       rw [hg] at hrec'
       have hlc : lc.get? = some cm := hrec'
       have hraw : lc.rawBytes = Ixon.serConstant
-          ⟨.cPrj ⟨i.toUInt64, j.toUInt64, Address.blake3Pure blk⟩, #[], #[], #[], #[]⟩ := by
+          ⟨.cPrj ⟨i.toUInt64, j.toUInt64, IxVM.V05.blake3 blk⟩, #[], #[], #[], #[]⟩ := by
         by_contra hne
-        exact hnp ⟨blk, cb, ms, .cPrj ⟨i.toUInt64, j.toUInt64, Address.blake3Pure blk⟩,
-          Core.cprjAddr (Address.blake3Pure blk) i j, lc.rawBytes, hh, hex, hms,
+        exact hnp ⟨blk, cb, ms, .cPrj ⟨i.toUInt64, j.toUInt64, IxVM.V05.blake3 blk⟩,
+          Core.cprjAddr (IxVM.V05.blake3 blk) i j, lc.rawBytes, hh, hex, hms,
           Or.inr ⟨i.toUInt64, j.toUInt64, rfl⟩, ⟨lc, hg, rfl⟩, rfl, hne⟩
-      have hwf : (⟨.cPrj ⟨i.toUInt64, j.toUInt64, Address.blake3Pure blk⟩, #[], #[], #[], #[]⟩ :
-          Ixon.Constant).wireWF := by
+      have hwf : IxVM.V05.Ixon.Constant.wireWF (⟨.cPrj ⟨i.toUInt64, j.toUInt64, IxVM.V05.blake3 blk⟩, #[], #[], #[], #[]⟩ :
+          Ixon.Constant) := by
         rw [Ingress.emptyTablesConstant_wireWF]
-        show (Address.blake3Pure blk).hash.size = 32
+        show (IxVM.V05.blake3 blk).hash.size = 32
         exact hsz
       exact Ingress.canonical_of_wireWF hdec hwf hg hraw hlc
 

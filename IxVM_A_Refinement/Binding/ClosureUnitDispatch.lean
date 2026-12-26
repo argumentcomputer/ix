@@ -459,15 +459,15 @@ theorem plainClosureUnitSteps_of_run {calls : List (Call F)} {t : Ix.Kernel.Role
   have hnA' : New R R' A := ⟨by rw [hc']; rfl, hnA.2⟩
   have hlogic : InLogic c := hC.admits.logic A c hnA' hc'
   have hnotUnit : ¬ RoleUnitAt t g A := not_roleUnit_of_held hC (by rw [hc]; rfl) hnA'
-  have hzc : R₁.consts.get? Ix.HostAdmission.Merkle.padding = none := by
-    cases h : R₁.consts.get? Ix.HostAdmission.Merkle.padding with
+  have hzc : R₁.consts.get? IxVM.V05.Merkle.padding = none := by
+    cases h : R₁.consts.get? IxVM.V05.Merkle.padding with
     | none => rfl
     | some lc =>
       have h' := hC.store.le₂.1 _ lc h
       rw [hC.admits.zeroFree.1] at h'
       cases h'
-  have hzb : R₁.blobs.get? Ix.HostAdmission.Merkle.padding = none := by
-    cases h : R₁.blobs.get? Ix.HostAdmission.Merkle.padding with
+  have hzb : R₁.blobs.get? IxVM.V05.Merkle.padding = none := by
+    cases h : R₁.blobs.get? IxVM.V05.Merkle.padding with
     | none => rfl
     | some b =>
       have h' := hC.store.le₂.2 _ b h
@@ -592,7 +592,7 @@ theorem plainClosureUnitSteps_of_run {calls : List (Call F)} {t : Ix.Kernel.Role
           have hRformer : recordOf R₁ (Core.iprjAddr A 0) =
               some (memberProjection A 0 (.indc ind)) := hmp.1
           have hRctors : ∀ j < ind.ctors.size,
-              recordOf R₁ (ctorAddr A 0 j) = some (constructorProjection A 0 j) :=
+              recordOf R₁ (IxVM.V05.ctorAddr A 0 j) = some (constructorProjection A 0 j) :=
             fun j hj => hmp.2 ind rfl j hj
           have hrecB : BlockUnitRecord ρ.E₀ A c ind :=
             ⟨hc₀, hms, hlogic, recordOf_of_loaded hloaded hmp.1,

@@ -449,8 +449,8 @@ def RecNotKAt (E : Ixon.Env) (k : KKey) : Prop :=
   ∃ (a : _root_.Address) (lc0 lcb : Ixon.LazyConstant) (c0 cb : Ixon.Constant)
       (p : Ixon.RecursorProj) (rs : Array Ixon.MutConst) (rc : Ixon.Recursor),
     k = .id a ∧
-    E.consts.get? a = some lc0 ∧ Ixon.deConstantExact lc0.rawBytes = .ok c0 ∧ c0.info = .rPrj p ∧
-    E.consts.get? p.block = some lcb ∧ Ixon.deConstantExact lcb.rawBytes = .ok cb ∧
+    E.consts.get? a = some lc0 ∧ IxVM.V05.Ixon.deConstantExact lc0.rawBytes = .ok c0 ∧ c0.info = .rPrj p ∧
+    E.consts.get? p.block = some lcb ∧ IxVM.V05.Ixon.deConstantExact lcb.rawBytes = .ok cb ∧
       cb.info = .muts rs ∧ rs[p.idx.toNat]? = some (.recr rc) ∧ rc.k = false
 
 /-- **Either a recursor's rules' constructors build its major inductive, or the recursor is

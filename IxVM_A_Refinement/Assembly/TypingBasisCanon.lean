@@ -640,7 +640,7 @@ theorem recordOf_of_row {E : Ixon.Env} (hE : RecordsFor StoreInhabit.basisStore 
     obtain ⟨c', hget, hex⟩ := hE.1 a lc hg
     rw [hlc] at hget
     have e : c = c' := Option.some.inj hget
-    show (Ixon.deConstantExact lc.rawBytes).toOption = some c
+    show (IxVM.V05.Ixon.deConstantExact lc.rawBytes).toOption = some c
     rw [hex, e]
     rfl
 
@@ -667,7 +667,7 @@ theorem row_blockStored {B : _root_.Address} {cb : Ixon.Constant} {ms : Array Ix
   have hp := RowReader.mem_expected hB hms hm _ List.mem_cons_self
   have hnm : StoreInhabit.isMutsInfo (IxVM.Consistency.memberProjection B k m).info = false := by
     cases m <;> rfl
-  have h := proj_stored (x := IxVM.Consistency.memberAddr B k m) hp hnm rfl
+  have h := proj_stored (x := IxVM.V05.memberAddr B k m) hp hnm rfl
   rw [← LoadedReads.keyOf_eq] at h
   exact Option.isSome_iff_exists.mp h
 

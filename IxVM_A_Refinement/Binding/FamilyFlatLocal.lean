@@ -1298,7 +1298,7 @@ theorem membersAt_of {E : Ixon.Env} {b : _root_.Address} {cb : Ixon.Constant}
 /-- An address `indcAddrs` lists is the constant address of a member. -/
 theorem mem_indcAddrs {b a : _root_.Address} :
     ∀ (l : List Ixon.MutConst) (j : Nat), a ∈ indcAddrs b j l →
-      ∃ i m, l[i]? = some m ∧ a = memberAddr b (j + i) m
+      ∃ i m, l[i]? = some m ∧ a = IxVM.V05.memberAddr b (j + i) m
   | [], _, h => by simp [indcAddrs] at h
   | m :: ms, j, h => by
     cases m with

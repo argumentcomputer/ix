@@ -1,6 +1,6 @@
 import IxVM_A_Refinement.RoleVal.CommittedCodec
 
-/-! # Kernel-verified `RoleData.evidence` shard 3 (entries 12..25) -/
+/-! # Kernel-verified `IxVM.V05.RoleData.evidence` shard 3 (entries 12..25) -/
 
 set_option maxHeartbeats 8000000
 set_option maxRecDepth 100000

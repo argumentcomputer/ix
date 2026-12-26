@@ -8,7 +8,7 @@ import Ix.Cert.EvidenceTransfer
 Discharges the committed-fallback and role-table obligations of `RolePreludeInputs`:
 
 * `fallback_not_padding`: every address in `pre.records ++ pre.evidence` is distinct from
-  `Ix.HostAdmission.Merkle.padding`;
+  `IxVM.V05.Merkle.padding`;
 * `prelude_in_bound_of_preludeFor`: for any `t` with `preludeFor t = .ok pre`, every record in
   `pre.records` is either directly bound in `t.bound` to a non-`compilerTrust` prelude role, or is
   an inductive `.muts` block owned by one of its projection records in `pre.records` that is;
@@ -27,17 +27,17 @@ open Ix.Kernel.Reader
 private theorem not_contains_padding :
     IxVM.Refinement.RoleVal.containsAddrFast
       (IxVM.Refinement.RoleVal.committedPreAddrs ++ IxVM.Refinement.RoleVal.committedEvAddrs)
-      Ix.HostAdmission.Merkle.padding = false := by
+      IxVM.V05.Merkle.padding = false := by
   decide +kernel
 
 /-- Every record `(a, c)` in `pre.records ++ pre.evidence` has non-padding address. -/
 theorem fallback_not_padding {md : Mode}
     {t : Ix.Kernel.RoleTable} {pre : Prelude md}
-    (hpre : preludeFor t = .ok pre)
+    (hpre : IxVM.V05.preludeFor t = .ok pre)
     {a : _root_.Address} {c : Ixon.Constant}
     (hmem : (a, c) ∈ pre.records ++ pre.evidence) :
-    a ≠ Ix.HostAdmission.Merkle.padding := by
-  obtain ⟨hr, he⟩ := Ix.Cert.ReaderFallback.preludeFor_records hpre
+    a ≠ IxVM.V05.Merkle.padding := by
+  obtain ⟨hr, he⟩ := IxVM.V05.preludeFor_records hpre
   have hrec_eq : pre.records = IxVM.Refinement.RoleVal.committedPrelude := by
     rw [IxVM.Refinement.RoleVal.preludeRecords_eq] at hr
     injection hr with h
@@ -62,7 +62,7 @@ theorem fallback_not_padding {md : Mode}
   have hcont :
       IxVM.Refinement.RoleVal.containsAddrFast
         (IxVM.Refinement.RoleVal.committedPreAddrs ++ IxVM.Refinement.RoleVal.committedEvAddrs)
-        Ix.HostAdmission.Merkle.padding = true := by
+        IxVM.V05.Merkle.padding = true := by
     rw [IxVM.Refinement.RoleVal.containsAddrFast_eq, List.contains_iff_mem]
     exact ha_mem
   rw [not_contains_padding] at hcont
@@ -697,12 +697,32 @@ private theorem emitted_role_in_validPreRefs {t : Ix.Kernel.RoleTable}
 
 /-! ## Unconditional `t.bound` coverage and `t.check = .ok ()` upgrade to `BindingSeeds` -/
 
+private theorem resolve_inj_v05 {store : Store}
+    (authentic : ∀ a c, store a = some c → a = IxVM.V05.blake3 (Ixon.serConstant c))
+    {a a' : _root_.Address} {q : ConstRef _root_.Address}
+    (h : resolve store a = some q) (h' : resolve store a' = some q) :
+    a = a' := by
+  unfold resolve at h h'
+  obtain ⟨c, hc, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨c', hc', h'⟩ := Option.bind_eq_some_iff.mp h'
+  rcases Ix.Cert.ReadingKeys.resolveSource_cases h with ⟨rfl, ns⟩ | proj <;>
+    rcases Ix.Cert.ReadingKeys.resolveSource_cases h' with ⟨e, ns'⟩ | proj'
+  · simpa using e
+  · obtain ⟨m, hm⟩ := Ix.Cert.ReadingKeys.projectionAt_member proj'
+    exact absurd hm (Ix.Cert.ReadingKeys.memberAt_block hc ns)
+  · subst e
+    obtain ⟨m, hm⟩ := Ix.Cert.ReadingKeys.projectionAt_member proj
+    exact absurd hm (Ix.Cert.ReadingKeys.memberAt_block hc' ns')
+  · rw [proj] at proj'
+    cases Option.some.inj proj'
+    exact (authentic a c hc).trans (authentic a' c hc').symm
+
 /-- For **any** role table `t` (even unchecked) with `preludeFor t = .ok pre`, every record `(a, c)`
 in `pre.records` either has `(r, a) ∈ t.bound.toList` for a non-`compilerTrust` prelude role `r`,
 or is a `.muts` block owned by a projection record `(a', c') ∈ pre.records` with that property. -/
 theorem prelude_in_bound_or_mutual
     {t : Ix.Kernel.RoleTable} {pre : Prelude .anon}
-    (hpre : preludeFor t = .ok pre)
+    (hpre : IxVM.V05.preludeFor t = .ok pre)
     {a : _root_.Address} {c : Ixon.Constant}
     (hmem : (a, c) ∈ pre.records) :
     (∃ r ∈ Ix.Kernel.preludeShape.flatten,
@@ -711,15 +731,15 @@ theorem prelude_in_bound_or_mutual
       (∃ r ∈ Ix.Kernel.preludeShape.flatten,
         IxVM.Refinement.compilerTrust r = false ∧ (r, a') ∈ t.bound.toList) ∧
       Ix.Cert.ownerOf a' c' = a ∧ a ≠ a' := by
-  have hshape := Ix.Kernel.Reader.preludeFor_shape hpre
+  have hshape := IxVM.V05.preludeFor_shape hpre
   have hpre_copy := hpre
-  unfold preludeFor at hpre_copy
+  unfold IxVM.V05.preludeFor at hpre_copy
   obtain ⟨pre₀, hread, hrest⟩ := Ix.CompileCert.Loop.except_bind_ok.mp hpre_copy
   obtain ⟨_, _, hrest'⟩ := Ix.CompileCert.Loop.except_bind_ok.mp hrest
   obtain ⟨_, _, hpure⟩ := Ix.CompileCert.Loop.except_bind_ok.mp hrest'
   simp only [pure, Except.pure, Except.ok.injEq] at hpure
   subst hpure
-  unfold preludeRead at hread
+  unfold IxVM.V05.preludeRead at hread
   obtain ⟨recs, hrecs, hr1⟩ := Ix.CompileCert.Loop.except_bind_ok.mp hread
   obtain ⟨evs, hevs, hr2⟩ := Ix.CompileCert.Loop.except_bind_ok.mp hr1
   obtain ⟨blobs, _, hr3⟩ := Ix.CompileCert.Loop.except_bind_ok.mp hr2
@@ -769,9 +789,9 @@ theorem prelude_in_bound_or_mutual
     have hall_refs := pigeonhole_filterMap (Nat.le_of_eq validPreRefs_len) preludeRoles_nodup hsurj
     -- Authentic store for `resolve_inj`
     have hauth : ∀ x cx', cx.store x = some cx' →
-        x = _root_.Address.admissionHash (Ixon.serConstant cx') := by
+        x = IxVM.V05.blake3 (Ixon.serConstant cx') := by
       intro x cx' hsx
-      exact (Ix.Cert.FallbackStore.fallback_authentic IxVM.Refinement.RoleVal.fallbackHashed
+      exact (IxVM.V05.fallback_authentic IxVM.Refinement.RoleVal.fallbackHashed
         hpre (prelude_context_store_mem hsx)).1
     -- Helper: any non-`.muts` record `(x, cx_rec) ∈ committedPreludeList` is directly in `t.bound`
     have hnon_muts : ∀ {x : _root_.Address} {cx_rec : Ixon.Constant},
@@ -807,7 +827,7 @@ theorem prelude_in_bound_or_mutual
           change resolve (contextOf (md := .anon) t recs [] evs blobs).store x = some ref'
           rw [resolve_preStorePure_eq_context hrecs_list hx_mem]
           exact hres_pure
-        have hab_eq : a_b = x := Ix.Cert.ReadingKeys.resolve_inj hauth hres_b hres_x
+        have hab_eq : a_b = x := resolve_inj_v05 hauth hres_b hres_x
         subst hab_eq
         exact ⟨s, hs_flat, prelude_role_not_compilerTrust s hs_flat, hab_mem⟩
     have hc_list : (a, c) ∈ IxVM.Refinement.RoleVal.committedPreludeList := by
@@ -841,7 +861,7 @@ theorem prelude_in_bound_or_mutual
 /-- Forget the mutual-block evidence while retaining the original prelude coverage API. -/
 theorem prelude_in_bound_of_preludeFor
     {t : Ix.Kernel.RoleTable} {pre : Prelude .anon}
-    (hpre : preludeFor t = .ok pre)
+    (hpre : IxVM.V05.preludeFor t = .ok pre)
     {a : _root_.Address} {c : Ixon.Constant}
     (hmem : (a, c) ∈ pre.records) :
     (∃ r ∈ Ix.Kernel.preludeShape.flatten,
@@ -857,7 +877,7 @@ theorem prelude_in_bound_of_preludeFor
 /-- Every prelude record outside a mutual block is bound directly, including projections. -/
 theorem prelude_nonmutual_bound
     {t : Ix.Kernel.RoleTable} {pre : Prelude .anon}
-    (hpre : preludeFor t = .ok pre)
+    (hpre : IxVM.V05.preludeFor t = .ok pre)
     {a : _root_.Address} {c : Ixon.Constant}
     (hmem : (a, c) ∈ pre.records) (nonmutual : ∀ ms, c.info ≠ .muts ms) :
     ∃ r ∈ Ix.Kernel.preludeShape.flatten,
@@ -870,7 +890,7 @@ theorem prelude_nonmutual_bound
 theorem prelude_in_bindingSeeds_of_check
     {t : Ix.Kernel.RoleTable} {pre : Prelude .anon}
     (hchk : t.check = .ok ())
-    (hpre : preludeFor t = .ok pre)
+    (hpre : IxVM.V05.preludeFor t = .ok pre)
     {a : _root_.Address} {c : Ixon.Constant}
     (hmem : (a, c) ∈ pre.records) :
     IxVM.Refinement.BindingSeeds t a ∨
@@ -883,19 +903,19 @@ theorem prelude_in_bindingSeeds_of_check
   · exact .inr ⟨a', c', hm', .inl ⟨r, hnt, Ix.Cert.ReadingKeys.addressOf_of_bound hchk hbound'⟩,
       hown, hne⟩
 
-/-- Extract `t.check = .ok ()` from `Ix.Kernel.Admission.admitBinding hash b = .ok t`. -/
-theorem check_of_admitBinding {hash : ByteArray → _root_.Address}
+/-- Extract `t.check = .ok ()` from `IxVM.V05.admitBinding b = .ok t`. -/
+theorem check_of_admitBinding
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : Ix.Kernel.Admission.admitBinding hash b = .ok t) :
+    (hadm : IxVM.V05.admitBinding b = .ok t) :
     t.check = .ok () :=
-  ((Ix.Kernel.Admission.admitBinding_ok_iff hash b t).mp hadm).wellFormed
+  ((IxVM.V05.admitBinding_ok_iff b t).mp hadm).wellFormed
 
 /-- Upgrade `prelude_in_bound_of_preludeFor` to `BindingSeeds t` under `admitBinding`. -/
 theorem prelude_in_bindingSeeds_of_admitBinding
-    {hash : ByteArray → _root_.Address} {b : Ix.Kernel.Admission.Binding}
+    {b : Ix.Kernel.Admission.Binding}
     {t : Ix.Kernel.RoleTable} {pre : Prelude .anon}
-    (hadm : Ix.Kernel.Admission.admitBinding hash b = .ok t)
-    (hpre : preludeFor t = .ok pre)
+    (hadm : IxVM.V05.admitBinding b = .ok t)
+    (hpre : IxVM.V05.preludeFor t = .ok pre)
     {a : _root_.Address} {c : Ixon.Constant}
     (hmem : (a, c) ∈ pre.records) :
     IxVM.Refinement.BindingSeeds t a ∨

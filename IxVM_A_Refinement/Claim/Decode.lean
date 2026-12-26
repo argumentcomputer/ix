@@ -64,7 +64,7 @@ private theorem byteArray_eq_of_toList {x y : ByteArray} (h : x.data.toList = y.
   ByteArray.ext (Array.toList_inj.mp h)
 
 private theorem blake3Pure_hash_size (b : ByteArray) :
-    (Address.blake3Pure b).hash.size = 32 := by
+    (IxVM.V05.blake3 b).hash.size = 32 := by
   cases b with
   | mk arr =>
     have h := Ingress.blake3Pure_eq arr.toList
@@ -72,16 +72,10 @@ private theorem blake3Pure_hash_size (b : ByteArray) :
     rw [h]
     exact (Blake3.Pure.digest arr.toList).size_toArray
 
-private theorem treeRoot_hash_size : ∀ t : AssumptionTree, (treeRoot t).hash.size = 32
-  | .leaf a => by
-    unfold treeRoot Ix.HostAdmission.Merkle.leaf
-    rw [Address.admissionHash_eq]
-    exact blake3Pure_hash_size _
-  | .padding => by decide
-  | .node l r => by
-    unfold treeRoot Ix.HostAdmission.Merkle.node
-    rw [Address.admissionHash_eq]
-    exact blake3Pure_hash_size _
+private theorem treeRoot_hash_size : ∀ t : AssumptionTree, (IxVM.V05.treeRoot t).hash.size = 32
+  | .leaf a => IxVM.V05.Merkle.leaf_size a
+  | .padding => IxVM.V05.Merkle.padding_size
+  | .node l r => IxVM.V05.Merkle.node_size _ _
 
 /-! ## `IxonSerialize::put_address`, `leaf_hash`, and `node_hash` -/
 
@@ -180,7 +174,7 @@ theorem leaf_hash_spec {a : Bytes.Address}
     Heap.Extends h h' ∧
     Hashed calls (ByteArray.mk #[0] ++ (ixAddr a).hash) ∧
     ∃ d : Bytes.Address, Bytes.RepAddressRef addrTy h' d r ∧
-      ixAddr d = Ix.HostAdmission.Merkle.leaf (ixAddr a) := by
+      ixAddr d = IxVM.V05.Merkle.leaf (ixAddr a) := by
   obtain ⟨v1, m2, cs12, m25, m38, cs70, hm33, ev14, hm48, ev72, hc81⟩ :=
     Obs.«KernelClaim::leaf_hash».obs ev
   have ext25 : Heap.Extends h m25 := by rw [hm33]; exact Heap.Extends.snoc h _
@@ -208,7 +202,7 @@ theorem leaf_hash_spec {a : Bytes.Address}
   refine ⟨ext25.trans (ext1.trans (ext38.trans ext2)), hhashed,
     Blake3.Pure.digest (0 :: a.toList), repAddressRef_of_load_digestV hld, ?_⟩
   change Ingress.ixAddr (Blake3.Pure.digest (0 :: a.toList)) = _
-  rw [← Ingress.blake3Pure_eq, hba, Ix.HostAdmission.Merkle.leaf, Address.admissionHash_eq]
+  rw [← Ingress.blake3Pure_eq, hba, IxVM.V05.Merkle.leaf]
 
 theorem node_hash_spec {al ar : Bytes.Address}
     {x_l x_r r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
@@ -218,7 +212,7 @@ theorem node_hash_spec {al ar : Bytes.Address}
     Heap.Extends h h' ∧
     Hashed calls (ByteArray.mk #[1] ++ (ixAddr al).hash ++ (ixAddr ar).hash) ∧
     ∃ d : Bytes.Address, Bytes.RepAddressRef addrTy h' d r ∧
-      ixAddr d = Ix.HostAdmission.Merkle.node (ixAddr al) (ixAddr ar) := by
+      ixAddr d = IxVM.V05.Merkle.node (ixAddr al) (ixAddr ar) := by
   obtain ⟨v1, m2, cs12, v16, m25, cs33, m46, m59, cs91, hm54, ev35, ev14, hm69, ev93, hc102⟩ :=
     Obs.«KernelClaim::node_hash».obs ev
   have ext46 : Heap.Extends h m46 := by rw [hm54]; exact Heap.Extends.snoc h _
@@ -249,7 +243,7 @@ theorem node_hash_spec {al ar : Bytes.Address}
   refine ⟨ext46.trans (extR.trans (extL.trans (ext59.trans ext2))), hhashed,
     Blake3.Pure.digest (1 :: (al.toList ++ ar.toList)), repAddressRef_of_load_digestV hld, ?_⟩
   change Ingress.ixAddr (Blake3.Pure.digest (1 :: (al.toList ++ ar.toList))) = _
-  rw [← Ingress.blake3Pure_eq, hba, Ix.HostAdmission.Merkle.node, Address.admissionHash_eq]
+  rw [← Ingress.blake3Pure_eq, hba, IxVM.V05.Merkle.node]
 
 /-! ## `parse_atree_body`, `load_assumption_tree`, and `addr_set_build` -/
 
@@ -263,10 +257,10 @@ theorem parse_atree_body_spec {bytes : List UInt8}
       1 ≤ k ∧ k ≤ bytes.length ∧
       r = .tuple [rootPtr, leavesPtr, restPtr] ∧
       Bytes.RepAddressRef addrTy h' rootB rootPtr ∧
-      ixAddr rootB = treeRoot t' ∧
+      ixAddr rootB = IxVM.V05.treeRoot t' ∧
       RepList addrListEnum (Bytes.RepAddressRef addrTy) h' as leavesPtr ∧
       as.map ixAddr = treeLeaves t' ∧
-      (∀ img ∈ treeImages t', Hashed calls img) ∧
+      (∀ img ∈ IxVM.V05.treeImages t', Hashed calls img) ∧
       Ingress.Stream h' (bytes.drop k) restPtr := by
   suffices H : ∀ n, ∀ {bytes : List UInt8} {x_stream r : SourceValue F} {h h' : Heap F}
       {calls : List (Call F)}, bytes.length = n →
@@ -278,10 +272,10 @@ theorem parse_atree_body_spec {bytes : List UInt8}
         1 ≤ k ∧ k ≤ bytes.length ∧
         r = .tuple [rootPtr, leavesPtr, restPtr] ∧
         Bytes.RepAddressRef addrTy h' rootB rootPtr ∧
-        ixAddr rootB = treeRoot t' ∧
+        ixAddr rootB = IxVM.V05.treeRoot t' ∧
         RepList addrListEnum (Bytes.RepAddressRef addrTy) h' as leavesPtr ∧
         as.map ixAddr = treeLeaves t' ∧
-        (∀ img ∈ treeImages t', Hashed calls img) ∧
+        (∀ img ∈ IxVM.V05.treeImages t', Hashed calls img) ∧
         Ingress.Stream h' (bytes.drop k) restPtr from
     H bytes.length rfl hs ev
   intro n
@@ -324,7 +318,7 @@ theorem parse_atree_body_spec {bytes : List UInt8}
         Bytes.repAddressRef_heapMono₂ addrTy extPost hroot, hix_root,
         hcons_l, rfl, ?_, ?_⟩
       · intro img himg
-        simp only [treeImages, List.mem_singleton] at himg
+        simp only [IxVM.V05.treeImages, List.mem_singleton] at himg
         subst himg
         exact hashed_mono (by intro c hc; rw [hc176]; simp [hc]) hhashed
       · rw [hb]
@@ -351,11 +345,11 @@ theorem parse_atree_body_spec {bytes : List UInt8}
       have hnil_l : RepList addrListEnum (Bytes.RepAddressRef addrTy) h' []
           (.ptr (.enum addrListEnum) m189.length) := by
         rw [hm209]; exact Lib.rep_store_nil m189
-      have hix_zero : ixAddr zeroB = Ix.HostAdmission.Merkle.padding := by
-        unfold ixAddr zeroB Ix.HostAdmission.Merkle.padding
+      have hix_zero : ixAddr zeroB = IxVM.V05.Merkle.padding := by
+        unfold ixAddr zeroB IxVM.V05.Merkle.padding
         congr 1
       refine ⟨extPost, .padding, 1, zeroB, [], _, _, x_s, by omega, by rw [hb]; simp, rfl,
-        hroot, hix_zero, hnil_l, rfl, by simp [treeImages], ?_⟩
+        hroot, hix_zero, hnil_l, rfl, by simp [IxVM.V05.treeImages], ?_⟩
       rw [hb]
       simpa using Ingress.Stream.mono extPost hs1
     · -- Node (`tag = 2`)
@@ -404,7 +398,7 @@ theorem parse_atree_body_spec {bytes : List UInt8}
         by rw [List.map_append, hmapL, hmapR]; rfl,
         ?_, ?_⟩
       · intro img himg
-        simp only [treeImages, List.mem_cons, List.mem_append] at himg
+        simp only [IxVM.V05.treeImages, List.mem_cons, List.mem_append] at himg
         rcases himg with rfl | himgL | himgR
         · rw [← hixL, ← hixR]
           exact hashed_mono (by intro c hc; rw [hc386]; simp [hc]) hhashN
@@ -422,26 +416,26 @@ private theorem byte0_ne_byte1 {b₀ b₁ : ByteArray} :
 theorem treeRoot_collision_or_eq {V : View} {extra : List ByteArray} {calls : List (Call F)}
     {t₀ : AssumptionTree} (ht₀ : t₀ ∈ V.trees) :
     ∀ {t t' : AssumptionTree},
-      (∀ img ∈ treeImages t, img ∈ treeImages t₀) →
-      (∀ img ∈ treeImages t', Hashed calls img) →
-      treeRoot t = treeRoot t' →
+      (∀ img ∈ IxVM.V05.treeImages t, img ∈ IxVM.V05.treeImages t₀) →
+      (∀ img ∈ IxVM.V05.treeImages t', Hashed calls img) →
+      IxVM.V05.treeRoot t = IxVM.V05.treeRoot t' →
       V.HashedCollision extra calls ∨ t = t' := by
   intro t
   induction t with
   | leaf a =>
     intro t' hsub hhashed hroot
-    have hheld_mem : ByteArray.mk #[0] ++ a.hash ∈ treeImages t₀ :=
-      hsub _ (by simp [treeImages])
-    have hheld_hash : Address.blake3Pure (ByteArray.mk #[0] ++ a.hash) = treeRoot (.leaf a) := by
-      simp [treeRoot, Ix.HostAdmission.Merkle.leaf, Address.admissionHash_eq]
-    have hpre : V.Preimage (treeRoot (.leaf a)) (ByteArray.mk #[0] ++ a.hash) :=
+    have hheld_mem : ByteArray.mk #[0] ++ a.hash ∈ IxVM.V05.treeImages t₀ :=
+      hsub _ (by simp [IxVM.V05.treeImages])
+    have hheld_hash : IxVM.V05.blake3 (ByteArray.mk #[0] ++ a.hash) = IxVM.V05.treeRoot (.leaf a) := by
+      simp [IxVM.V05.treeRoot, IxVM.V05.Merkle.leaf]
+    have hpre : IxVM.V05.View.Preimage V (IxVM.V05.treeRoot (.leaf a)) (ByteArray.mk #[0] ++ a.hash) :=
       .inr (.inr (.inr ⟨t₀, ht₀, hheld_mem, hheld_hash⟩))
     cases t' with
     | leaf a' =>
       have himg_hash : Hashed calls (ByteArray.mk #[0] ++ a'.hash) :=
-        hhashed _ (by simp [treeImages])
-      have himg_blk : Address.blake3Pure (ByteArray.mk #[0] ++ a'.hash) = treeRoot (.leaf a) := by
-        rw [hroot]; simp [treeRoot, Ix.HostAdmission.Merkle.leaf, Address.admissionHash_eq]
+        hhashed _ (by simp [IxVM.V05.treeImages])
+      have himg_blk : IxVM.V05.blake3 (ByteArray.mk #[0] ++ a'.hash) = IxVM.V05.treeRoot (.leaf a) := by
+        rw [hroot]; simp [IxVM.V05.treeRoot, IxVM.V05.Merkle.leaf]
       by_cases heq : ByteArray.mk #[0] ++ a'.hash = ByteArray.mk #[0] ++ a.hash
       · right
         have hl := congrArg (fun x : ByteArray => x.data.toList) heq
@@ -452,100 +446,100 @@ theorem treeRoot_collision_or_eq {V : View} {extra : List ByteArray} {calls : Li
           congr 1
           exact byteArray_eq_of_toList hl
         rw [ha_eq]
-      · exact .inl (.inl ⟨treeRoot (.leaf a), _, _, .inl hpre, himg_hash, heq, himg_blk⟩)
+      · exact .inl (.inl ⟨IxVM.V05.treeRoot (.leaf a), _, _, .inl hpre, himg_hash, heq, himg_blk⟩)
     | padding =>
-      have hpad : treeRoot (.leaf a) = Ix.HostAdmission.Merkle.padding := hroot
+      have hpad : IxVM.V05.treeRoot (.leaf a) = IxVM.V05.Merkle.padding := hroot
       rw [hpad] at hpre hheld_hash
       exact .inl (.inr (.inr ⟨_, .inl hpre, hheld_hash⟩))
     | node l' r' =>
-      let img := ByteArray.mk #[1] ++ (treeRoot l').hash ++ (treeRoot r').hash
-      have himg_hash : Hashed calls img := hhashed _ (by simp [treeImages, img])
-      have himg_blk : Address.blake3Pure img = treeRoot (.leaf a) := by
-        rw [hroot]; simp [treeRoot, Ix.HostAdmission.Merkle.node, Address.admissionHash_eq, img]
+      let img := ByteArray.mk #[1] ++ (IxVM.V05.treeRoot l').hash ++ (IxVM.V05.treeRoot r').hash
+      have himg_hash : Hashed calls img := hhashed _ (by simp [IxVM.V05.treeImages, img])
+      have himg_blk : IxVM.V05.blake3 img = IxVM.V05.treeRoot (.leaf a) := by
+        rw [hroot]; simp [IxVM.V05.treeRoot, IxVM.V05.Merkle.node, img]
       have hne : img ≠ ByteArray.mk #[0] ++ a.hash := by
         dsimp [img]; rw [ByteArray.append_assoc]; exact byte0_ne_byte1
-      exact .inl (.inl ⟨treeRoot (.leaf a), _, _, .inl hpre, himg_hash, hne, himg_blk⟩)
+      exact .inl (.inl ⟨IxVM.V05.treeRoot (.leaf a), _, _, .inl hpre, himg_hash, hne, himg_blk⟩)
   | padding =>
     intro t' _ hhashed hroot
     cases t' with
     | padding => exact .inr rfl
     | leaf a' =>
       have himg_hash : Hashed calls (ByteArray.mk #[0] ++ a'.hash) :=
-        hhashed _ (by simp [treeImages])
-      have himg_blk : Address.blake3Pure (ByteArray.mk #[0] ++ a'.hash) =
-          Ix.HostAdmission.Merkle.padding := by
-        simpa [treeRoot, Ix.HostAdmission.Merkle.leaf, Address.admissionHash_eq] using hroot.symm
+        hhashed _ (by simp [IxVM.V05.treeImages])
+      have himg_blk : IxVM.V05.blake3 (ByteArray.mk #[0] ++ a'.hash) =
+          IxVM.V05.Merkle.padding := by
+        simpa [IxVM.V05.treeRoot, IxVM.V05.Merkle.leaf] using hroot.symm
       exact .inl (.inr (.inr ⟨_, .inr himg_hash, himg_blk⟩))
     | node l' r' =>
-      let img := ByteArray.mk #[1] ++ (treeRoot l').hash ++ (treeRoot r').hash
-      have himg_hash : Hashed calls img := hhashed _ (by simp [treeImages, img])
-      have himg_blk : Address.blake3Pure img = Ix.HostAdmission.Merkle.padding := by
-        simpa [treeRoot, Ix.HostAdmission.Merkle.node, Address.admissionHash_eq, img] using
+      let img := ByteArray.mk #[1] ++ (IxVM.V05.treeRoot l').hash ++ (IxVM.V05.treeRoot r').hash
+      have himg_hash : Hashed calls img := hhashed _ (by simp [IxVM.V05.treeImages, img])
+      have himg_blk : IxVM.V05.blake3 img = IxVM.V05.Merkle.padding := by
+        simpa [IxVM.V05.treeRoot, IxVM.V05.Merkle.node, img] using
           hroot.symm
       exact .inl (.inr (.inr ⟨_, .inr himg_hash, himg_blk⟩))
   | node l r ihl ihr =>
     intro t' hsub hhashed hroot
-    let held := ByteArray.mk #[1] ++ (treeRoot l).hash ++ (treeRoot r).hash
-    have hheld_mem : held ∈ treeImages t₀ := hsub _ (by simp [treeImages, held])
-    have hheld_hash : Address.blake3Pure held = treeRoot (.node l r) := by
-      simp [treeRoot, Ix.HostAdmission.Merkle.node, Address.admissionHash_eq, held]
-    have hpre : V.Preimage (treeRoot (.node l r)) held :=
+    let held := ByteArray.mk #[1] ++ (IxVM.V05.treeRoot l).hash ++ (IxVM.V05.treeRoot r).hash
+    have hheld_mem : held ∈ IxVM.V05.treeImages t₀ := hsub _ (by simp [IxVM.V05.treeImages, held])
+    have hheld_hash : IxVM.V05.blake3 held = IxVM.V05.treeRoot (.node l r) := by
+      simp [IxVM.V05.treeRoot, IxVM.V05.Merkle.node, held]
+    have hpre : IxVM.V05.View.Preimage V (IxVM.V05.treeRoot (.node l r)) held :=
       .inr (.inr (.inr ⟨t₀, ht₀, hheld_mem, hheld_hash⟩))
     cases t' with
     | padding =>
-      have hpad : treeRoot (.node l r) = Ix.HostAdmission.Merkle.padding := hroot
+      have hpad : IxVM.V05.treeRoot (.node l r) = IxVM.V05.Merkle.padding := hroot
       rw [hpad] at hpre hheld_hash
       exact .inl (.inr (.inr ⟨_, .inl hpre, hheld_hash⟩))
     | leaf a' =>
       let img := ByteArray.mk #[0] ++ a'.hash
-      have himg_hash : Hashed calls img := hhashed _ (by simp [treeImages, img])
-      have himg_blk : Address.blake3Pure img = treeRoot (.node l r) := by
-        rw [hroot]; simp [treeRoot, Ix.HostAdmission.Merkle.leaf, Address.admissionHash_eq, img]
+      have himg_hash : Hashed calls img := hhashed _ (by simp [IxVM.V05.treeImages, img])
+      have himg_blk : IxVM.V05.blake3 img = IxVM.V05.treeRoot (.node l r) := by
+        rw [hroot]; simp [IxVM.V05.treeRoot, IxVM.V05.Merkle.leaf, img]
       have hne : img ≠ held := by
         intro heq
         dsimp [img, held] at heq
         rw [ByteArray.append_assoc] at heq
         exact byte0_ne_byte1 heq.symm
-      exact .inl (.inl ⟨treeRoot (.node l r), _, _, .inl hpre, himg_hash, hne, himg_blk⟩)
+      exact .inl (.inl ⟨IxVM.V05.treeRoot (.node l r), _, _, .inl hpre, himg_hash, hne, himg_blk⟩)
     | node l' r' =>
-      let img := ByteArray.mk #[1] ++ (treeRoot l').hash ++ (treeRoot r').hash
-      have himg_hash : Hashed calls img := hhashed _ (by simp [treeImages, img])
-      have himg_blk : Address.blake3Pure img = treeRoot (.node l r) := by
-        rw [hroot]; simp [treeRoot, Ix.HostAdmission.Merkle.node, Address.admissionHash_eq, img]
+      let img := ByteArray.mk #[1] ++ (IxVM.V05.treeRoot l').hash ++ (IxVM.V05.treeRoot r').hash
+      have himg_hash : Hashed calls img := hhashed _ (by simp [IxVM.V05.treeImages, img])
+      have himg_blk : IxVM.V05.blake3 img = IxVM.V05.treeRoot (.node l r) := by
+        rw [hroot]; simp [IxVM.V05.treeRoot, IxVM.V05.Merkle.node, img]
       by_cases heq : img = held
       case neg =>
-        exact .inl (.inl ⟨treeRoot (.node l r), _, _, .inl hpre, himg_hash, heq, himg_blk⟩)
+        exact .inl (.inl ⟨IxVM.V05.treeRoot (.node l r), _, _, .inl hpre, himg_hash, heq, himg_blk⟩)
       have hl_list := congrArg (fun x : ByteArray => x.data.toList) heq
       dsimp [img, held] at hl_list
       simp only [ByteArray.data_append, Array.toList_append, List.cons_append, List.nil_append,
         List.cons.injEq, true_and] at hl_list
-      have hsz_l' : (treeRoot l').hash.data.toList.length = 32 :=
+      have hsz_l' : (IxVM.V05.treeRoot l').hash.data.toList.length = 32 :=
         Array.length_toList.trans (treeRoot_hash_size l')
-      have hsz_l : (treeRoot l).hash.data.toList.length = 32 :=
+      have hsz_l : (IxVM.V05.treeRoot l).hash.data.toList.length = 32 :=
         Array.length_toList.trans (treeRoot_hash_size l)
       obtain ⟨hl_eq, hr_eq⟩ := List.append_inj hl_list (hsz_l'.trans hsz_l.symm)
-      have hroot_l : treeRoot l = treeRoot l' := by
-        cases h1 : treeRoot l with | mk b1 =>
-        cases h2 : treeRoot l' with | mk b2 =>
+      have hroot_l : IxVM.V05.treeRoot l = IxVM.V05.treeRoot l' := by
+        cases h1 : IxVM.V05.treeRoot l with | mk b1 =>
+        cases h2 : IxVM.V05.treeRoot l' with | mk b2 =>
         rw [h1, h2] at hl_eq
         exact congrArg Address.mk (byteArray_eq_of_toList hl_eq.symm)
-      have hroot_r : treeRoot r = treeRoot r' := by
-        cases h1 : treeRoot r with | mk b1 =>
-        cases h2 : treeRoot r' with | mk b2 =>
+      have hroot_r : IxVM.V05.treeRoot r = IxVM.V05.treeRoot r' := by
+        cases h1 : IxVM.V05.treeRoot r with | mk b1 =>
+        cases h2 : IxVM.V05.treeRoot r' with | mk b2 =>
         rw [h1, h2] at hr_eq
         exact congrArg Address.mk (byteArray_eq_of_toList hr_eq.symm)
-      rcases ihl (fun x hx => hsub x (by simp [treeImages, hx]))
-        (fun x hx => hhashed x (by simp [treeImages, hx])) hroot_l with hcoll | rfl
+      rcases ihl (fun x hx => hsub x (by simp [IxVM.V05.treeImages, hx]))
+        (fun x hx => hhashed x (by simp [IxVM.V05.treeImages, hx])) hroot_l with hcoll | rfl
       · exact .inl hcoll
-      rcases ihr (fun x hx => hsub x (by simp [treeImages, hx]))
-        (fun x hx => hhashed x (by simp [treeImages, hx])) hroot_r with hcoll | rfl
+      rcases ihr (fun x hx => hsub x (by simp [IxVM.V05.treeImages, hx]))
+        (fun x hx => hhashed x (by simp [IxVM.V05.treeImages, hx])) hroot_r with hcoll | rfl
       · exact .inl hcoll
       exact .inr rfl
 
 theorem load_assumption_tree_spec {V : View} {extra : List ByteArray}
     {tTree : AssumptionTree} (htTree : tTree ∈ V.trees)
     {x_root r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
-    (hroot : BaseSeams.addr h x_root (treeRoot tTree))
+    (hroot : BaseSeams.addr h x_root (IxVM.V05.treeRoot tTree))
     (ev : ObsFn W "KernelClaim::load_assumption_tree" [x_root] h r h' calls) :
     V.HashedCollision extra calls ∨
     (Heap.Extends h h' ∧
@@ -580,8 +574,8 @@ theorem load_assumption_tree_spec {V : View} {extra : List ByteArray}
     intro i hi
     rw [hl2 i hi, ← hl1 i hi, hv222, Ingress.proj_digestV _ i hi]
   subst hcomp_eq
-  have hroot_eq : treeRoot tTree = treeRoot t' := hix_root.symm.trans hixComp
-  have hhash_calls : ∀ img ∈ treeImages t', Hashed calls img := fun img himg =>
+  have hroot_eq : IxVM.V05.treeRoot tTree = IxVM.V05.treeRoot t' := hix_root.symm.trans hixComp
+  have hhash_calls : ∀ img ∈ IxVM.V05.treeImages t', Hashed calls img := fun img himg =>
     hashed_mono (by intro c hc; rw [hc291]; simp [hc]) (hhashP img himg)
   rcases treeRoot_collision_or_eq (extra := extra) htTree (fun _ hx => hx) hhash_calls hroot_eq with
     hcoll | rfl
@@ -767,7 +761,7 @@ theorem packDigest_inj {a₁ a₂ : _root_.Address}
 /-! ## `Ixon` `GetM` alignment for `get_address`, `get_opt_addr`, `get_claim_context` -/
 
 theorem getAddress_of_drop {bytes : List UInt8} {i : Nat} (hlen : 32 ≤ (bytes.drop i).length) :
-    (Ixon.Serialize.get : Ixon.GetM _root_.Address) { idx := i, bytes := ⟨bytes.toArray⟩ } =
+    IxVM.V05.Ixon.getAddress { idx := i, bytes := ⟨bytes.toArray⟩ } =
       .ok (ixAddr (Deserialize.takeAddress (bytes.drop i) hlen))
         { idx := i + 32, bytes := ⟨bytes.toArray⟩ } := by
   have hlen' : 32 ≤ bytes.length - i := by rw [List.length_drop] at hlen; exact hlen
@@ -804,7 +798,7 @@ theorem get_opt_addr_spec {bytes : List UInt8} {i : Nat}
     (ev : ObsFn W "KernelClaim::get_opt_addr" [x_stream] h r h' calls) :
     Heap.Extends h h' ∧
     ∃ (opt : Option _root_.Address) (k : Nat) (optVal restPtr : SourceValue F),
-      Claim.getOptAddr { idx := i, bytes := ⟨bytes.toArray⟩ } =
+      IxVM.V05.Claim.getOptAddr { idx := i, bytes := ⟨bytes.toArray⟩ } =
         .ok opt { idx := i + k, bytes := ⟨bytes.toArray⟩ } ∧
       r = .tuple [optVal, restPtr] ∧
       (match opt with
@@ -826,7 +820,7 @@ theorem get_opt_addr_spec {bytes : List UInt8} {i : Nat}
     subst hb0
     obtain ⟨hu8, hdrop1, -⟩ := Deserialize.getU8_of_drop_cons hb
     refine ⟨Heap.Extends.refl _, none, 1, _, x_s, ?_, rfl, rfl, by rwa [hdrop1]⟩
-    simp [Claim.getOptAddr, bind, EStateM.bind, pure, EStateM.pure, hu8]
+    simp [IxVM.V05.Claim.getOptAddr, bind, EStateM.bind, pure, EStateM.pure, hu8]
   · obtain ⟨rfl, b, rest1, _, hb, hs1, htag⟩ := Deserialize.readByte_refines hs ev14.erase
     injection htag with htag'; simp only [List.cons.injEq, and_true] at htag'
     obtain ⟨rfl, rfl⟩ := htag'
@@ -846,7 +840,7 @@ theorem get_opt_addr_spec {bytes : List UInt8} {i : Nat}
     rw [Nat.add_assoc] at hgetA
     refine ⟨extA, some (ixAddr (Deserialize.takeAddress _ hlenA)), 33, _, x_s2, ?_, rfl,
       ⟨x_addr, rfl, _, haddr, rfl⟩, hs2⟩
-    simp [Claim.getOptAddr, bind, EStateM.bind, pure, EStateM.pure, hu8, hgetA]
+    simp [IxVM.V05.Claim.getOptAddr, bind, EStateM.bind, pure, EStateM.pure, hu8, hgetA]
 
 theorem get_claim_context_spec {bytes : List UInt8} {i : Nat}
     {x_stream r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
@@ -854,7 +848,7 @@ theorem get_claim_context_spec {bytes : List UInt8} {i : Nat}
     (ev : ObsFn W "KernelClaim::get_claim_context" [x_stream] h r h' calls) :
     Heap.Extends h h' ∧
     ∃ (ctx : ClaimContext) (k : Nat) (x_binding x_axioms x_s3 : SourceValue F),
-      Claim.getContext { idx := i, bytes := ⟨bytes.toArray⟩ } =
+      IxVM.V05.Claim.getContext { idx := i, bytes := ⟨bytes.toArray⟩ } =
         .ok ctx { idx := i + k, bytes := ⟨bytes.toArray⟩ } ∧
       r = .tuple [x_binding, x_axioms, x_s3] ∧
       BaseSeams.addr h' x_binding ctx.binding ∧
@@ -886,7 +880,7 @@ theorem get_claim_context_spec {bytes : List UInt8} {i : Nat}
       axioms := optAx },
     32 + 32 + kOpt, x_binding, x_axioms, x_s3, ?_, rfl,
     ⟨_, Bytes.repAddressRef_heapMono₂ addrTy ext3 hbind, rfl⟩, ?_, ?_⟩
-  · simp only [Claim.getContext, bind, EStateM.bind, pure, EStateM.pure,
+  · simp only [IxVM.V05.Claim.getContext, bind, EStateM.bind, pure, EStateM.pure,
       hget1, hget2, hgetOpt, Nat.add_assoc]
   · intro hnone
     dsimp only at hnone
@@ -901,7 +895,7 @@ theorem run_check_env_none_spec {V : View} {extra : List ByteArray}
     {tTree : AssumptionTree} (htTree : tTree ∈ V.trees)
     {x_rc x_env_root r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
     (hrc : RCFullRep t bAddr lim h x_rc)
-    (hroot : BaseSeams.addr h x_env_root (treeRoot tTree))
+    (hroot : BaseSeams.addr h x_env_root (IxVM.V05.treeRoot tTree))
     (ev : ObsFn W "KernelClaim::run_check_env"
       [x_rc, x_env_root, .construct Obs.Names.«Options::Option<&[Field; 32]>» "None" []]
       h r h' calls) :
@@ -1000,10 +994,10 @@ private theorem getScope_ok_inv {variant : UInt64} {bs : List UInt8} {i : Nat}
 
 private theorem getPayload_inScope_variant {variant : UInt64} {valByte : UInt8}
     {s : Ixon.GetState} {c : Claim} {st : Ixon.GetState}
-    (hok : Claim.getPayload variant valByte s = .ok c st)
+    (hok : IxVM.V05.Claim.getPayload variant valByte s = .ok c st)
     (hscope : IxVM.Consistency.InScope c) :
     variant = 4 ∨ variant = 5 := by
-  unfold Claim.getPayload at hok
+  unfold IxVM.V05.Claim.getPayload at hok
   by_cases hv3 : (variant == Claim.VARIANT_EVAL_CLAIM) = true
   · simp only [hv3, ↓reduceIte, bind, EStateM.bind, pure, EStateM.pure] at hok
     rcases Ixon.Verify.TagN.bind_ok_inv hok with ⟨_, _, _, hok⟩
@@ -1078,19 +1072,19 @@ private theorem load_role_ctx_validator_3_or_4
   · simp at heq246
 
 theorem verify_claim_decode_spec
-    (hDef : Ix.Cert.RoleClosure.DefaultAdmits)
+    (hDef : IxVM.V05.DefaultAdmits)
     {d : Digest} {value : SourceValue F} {heap : Heap F} {calls : List (Call F)}
     (ev : ObsFn W verifyClaim [digestValue d] [] value heap calls)
     {bytes : ByteArray} {c : Claim}
-    (hde : Claim.de bytes = .ok c)
-    (hpack : packDigest (Address.blake3Pure bytes) = d)
+    (hde : IxVM.V05.Claim.de bytes = .ok c)
+    (hpack : packDigest (IxVM.V05.blake3 bytes) = d)
     (hscope : IxVM.Consistency.InScope c)
     {V : View} {seeds : List _root_.Address} {b : Ix.Kernel.Admission.Binding}
     (hseeds : IxVM.Consistency.ClaimSeeds c V seeds)
     (hRT : IxVM.Consistency.ReaderTable c V b) :
     V.HashedCollision (bytes :: b.bytes :: IxVM.Consistency.committedImages) calls ∨
     ∃ t : Ix.Kernel.RoleTable,
-      Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t ∧
+      IxVM.V05.admitBinding b = .ok t ∧
       ((∃ (a : _root_.Address) (h₁ h₂ h₃ : Heap F) (x_rc x_a v₁ v₂ : SourceValue F)
           (cs₁ cs₂ : List (Call F)),
           seeds = [a] ∧
@@ -1168,7 +1162,7 @@ theorem verify_claim_decode_spec
   obtain rfl := matchPattern_wildcard_inv mt_eq1
   obtain ⟨hv_pd, rfl⟩ := pack_digest_spec ev_pd
   rw [hv_pd, hcv_raw] at heq_pd
-  have hblk_eq : Address.blake3Pure ⟨rawBytes.toArray⟩ = Address.blake3Pure bytes := by
+  have hblk_eq : IxVM.V05.blake3 ⟨rawBytes.toArray⟩ = IxVM.V05.blake3 bytes := by
     apply packDigest_inj (blake3Pure_hash_size _) (blake3Pure_hash_size _)
     have hp := digestValue_inj heq_pd
     rw [← hpack] at hp
@@ -1176,14 +1170,14 @@ theorem verify_claim_decode_spec
     exact hp
   by_cases heq_bytes : (⟨rawBytes.toArray⟩ : ByteArray) = bytes
   case neg =>
-    exact .inl (.inl ⟨Address.blake3Pure bytes, bytes, ⟨rawBytes.toArray⟩,
+    exact .inl (.inl ⟨IxVM.V05.blake3 bytes, bytes, ⟨rawBytes.toArray⟩,
       .inr (.inl ⟨by simp, rfl⟩), hhashed_raw, heq_bytes, hblk_eq⟩)
   -- No collision on the claim's bytes: `⟨rawBytes.toArray⟩ = bytes`
   rw [← heq_bytes] at hde
   -- Unpack `Claim.de ⟨rawBytes.toArray⟩ = .ok c`
-  have hget_top : ∃ st_end, Claim.get { idx := 0, bytes := ⟨rawBytes.toArray⟩ } = .ok c st_end := by
-    unfold Claim.de Ixon.runGetExact EStateM.run at hde
-    cases hres : Claim.get { idx := 0, bytes := ⟨rawBytes.toArray⟩ } with
+  have hget_top : ∃ st_end, IxVM.V05.Claim.get { idx := 0, bytes := ⟨rawBytes.toArray⟩ } = .ok c st_end := by
+    unfold IxVM.V05.Claim.de Ixon.runGetExact EStateM.run at hde
+    cases hres : IxVM.V05.Claim.get { idx := 0, bytes := ⟨rawBytes.toArray⟩ } with
     | error e s => simp [hres] at hde
     | ok c' s =>
       simp only [hres] at hde
@@ -1310,7 +1304,7 @@ theorem verify_claim_decode_spec
   rw [← hdrop_val] at hs_val
   rw [Nat.add_assoc] at hu8_val hs_val
   -- Align `Claim.get` through `getTagN 4` and `getScope`
-  unfold Claim.get at hget_claim
+  unfold IxVM.V05.Claim.get at hget_claim
   simp only [bind, EStateM.bind, pure, EStateM.pure, hok_tag] at hget_claim
   by_cases hflag_ne : (tag.flag != Claim.FLAG_CLAIM) = true
   · simp [hflag_ne, bind, EStateM.bind, throw, throwThe, MonadExceptOf.throw, EStateM.throw] at hget_claim
@@ -1472,7 +1466,7 @@ theorem verify_claim_decode_spec
       get_opt_addr_spec hs_tgt ev_asm
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup_asm
     obtain ⟨rfl, rfl⟩ := htup_asm
-    unfold Claim.getPayload at hok_payload
+    unfold IxVM.V05.Claim.getPayload at hok_payload
     have hv3_f : (4 == Claim.VARIANT_EVAL_CLAIM) = false := rfl
     have hv4_t : (4 == Claim.VARIANT_CHECK_CLAIM) = true := rfl
     simp only [hv3_f, hv4_t, Bool.false_eq_true, ↓reduceIte, bind, EStateM.bind, pure,
@@ -1659,7 +1653,7 @@ theorem verify_claim_decode_spec
       get_opt_addr_spec hs_rt ev_asm
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup_asm
     obtain ⟨rfl, rfl⟩ := htup_asm
-    unfold Claim.getPayload at hok_payload
+    unfold IxVM.V05.Claim.getPayload at hok_payload
     have hv3_f : (5 == Claim.VARIANT_EVAL_CLAIM) = false := rfl
     have hv4_f : (5 == Claim.VARIANT_CHECK_CLAIM) = false := rfl
     have hv5_t : (5 == Claim.VARIANT_CHECK_ENV_CLAIM) = true := rfl
@@ -1689,7 +1683,7 @@ theorem verify_claim_decode_spec
     subst hopt_asm
     obtain ⟨tTree, hv_trees, htree_root, hseeds_eq⟩ := hseeds
     have htTree_mem : tTree ∈ V.trees := by rw [hv_trees]; simp
-    have hroot_addr : BaseSeams.addr _ x_root (treeRoot tTree) :=
+    have hroot_addr : BaseSeams.addr _ x_root (IxVM.V05.treeRoot tTree) :=
       ⟨_, Bytes.repAddressRef_heapMono₂ addrTy ext_asm haddr_rt, htree_root.symm⟩
     rcases run_check_env_none_spec (V := V)
         (extra := bytes :: b.bytes :: IxVM.Consistency.committedImages)

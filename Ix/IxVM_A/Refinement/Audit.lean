@@ -61,8 +61,8 @@ run_meta do
       ``IxVM.Refinement.AnchorsTyped, ``Ix.Kernel.eqnsCheck]),
     (``IxVM.Refinement.TypingIn, [``IxVM.Refinement.AxiomScopeIn, ``IxVM.Refinement.LeavesInstalled,
       ``IxVM.Refinement.AssumedIn]),
-    (``IxVM.Refinement.IxVMClaimSpecIn, [``IxVM.Refinement.packDigest, ``Address.blake3Pure,
-      ``Ix.Claim.de, ``Ix.Claim.HoldsIn, ``IxVM.Refinement.View.HashedCollision]),
+    (``IxVM.Refinement.IxVMClaimSpecIn, [``IxVM.Refinement.packDigest, ``IxVM.V05.blake3,
+      ``IxVM.V05.Claim.de, ``Ix.Claim.HoldsIn, ``IxVM.Refinement.View.HashedCollision]),
     (``IxVM.Refinement.Hashed, [``IxVM.Refinement.blake3Hash, ``IxVM.Refinement.byteStreamEnum]),
     (``IxVM.Refinement.EvalValues, [``Ix.Kernel.annotateCore, ``Ix.Kernel.isDefEqCore,
       ``Ix.Kernel.Expr.eraseMeta])]
@@ -259,8 +259,8 @@ info: def IxVM.Refinement.IxVMClaimSpecIn : List (Aiur.Generic.SourceSemantics.C
   IxVM.Refinement.Digest → Prop :=
 fun calls d =>
   ∀ (bytes : ByteArray) (c : Ix.Claim) (V : IxVM.Refinement.View),
-    Ix.Claim.de bytes = Except.ok c →
-      IxVM.Refinement.packDigest (Address.blake3Pure bytes) = d →
+    IxVM.V05.Claim.de bytes = Except.ok c →
+      IxVM.Refinement.packDigest (IxVM.V05.blake3 bytes) = d →
         V.Authentic → Ix.Claim.Covers V c → Ix.Claim.HoldsIn V c ∨ V.HashedCollision [bytes] calls
 -/
 #guard_msgs in
@@ -271,31 +271,29 @@ info: def IxVM.Refinement.View.HashedCollision : IxVM.Refinement.View →
   List ByteArray → List (Aiur.Generic.SourceSemantics.Call IxVM_A.F) → Prop :=
 fun V extra calls =>
   (∃ x held bytes,
-      (V.Preimage x held ∨
-          held ∈ extra ∧ Address.blake3Pure held = x ∨
-            IxVM.Refinement.Hashed calls held ∧ Address.blake3Pure held = x) ∧
-        IxVM.Refinement.Hashed calls bytes ∧ bytes ≠ held ∧ Address.blake3Pure bytes = x) ∨
+      (IxVM.V05.View.Preimage V x held ∨
+          held ∈ extra ∧ IxVM.V05.blake3 held = x ∨ IxVM.Refinement.Hashed calls held ∧ IxVM.V05.blake3 held = x) ∧
+        IxVM.Refinement.Hashed calls bytes ∧ bytes ≠ held ∧ IxVM.V05.blake3 bytes = x) ∨
     (∃ x held image blk cb ms,
-        (V.Preimage x held ∨
-            held ∈ extra ∧ Address.blake3Pure held = x ∨
-              IxVM.Refinement.Hashed calls held ∧ Address.blake3Pure held = x) ∧
+        (IxVM.V05.View.Preimage V x held ∨
+            held ∈ extra ∧ IxVM.V05.blake3 held = x ∨ IxVM.Refinement.Hashed calls held ∧ IxVM.V05.blake3 held = x) ∧
           IxVM.Refinement.Hashed calls blk ∧
-            Ixon.deConstantExact blk = Except.ok cb ∧
+            IxVM.V05.Ixon.deConstantExact blk = Except.ok cb ∧
               cb.info = Ixon.ConstantInfo.muts ms ∧
                 ((∃ i,
                       image =
                         Ixon.serConstant
-                          { info := Ixon.ConstantInfo.iPrj { idx := i, block := Address.blake3Pure blk },
-                            sharing := #[], refs := #[], univs := #[] }) ∨
+                          { info := Ixon.ConstantInfo.iPrj { idx := i, block := IxVM.V05.blake3 blk }, sharing := #[],
+                            refs := #[], univs := #[] }) ∨
                     ∃ i j,
                       image =
                         Ixon.serConstant
-                          { info := Ixon.ConstantInfo.cPrj { idx := i, cidx := j, block := Address.blake3Pure blk },
+                          { info := Ixon.ConstantInfo.cPrj { idx := i, cidx := j, block := IxVM.V05.blake3 blk },
                             sharing := #[], refs := #[], univs := #[] }) ∧
-                  image ≠ held ∧ Address.blake3Pure image = x) ∨
+                  image ≠ held ∧ IxVM.V05.blake3 image = x) ∨
       ∃ bytes,
-        (V.Preimage Ix.HostAdmission.Merkle.padding bytes ∨ IxVM.Refinement.Hashed calls bytes) ∧
-          Address.blake3Pure bytes = Ix.HostAdmission.Merkle.padding
+        (IxVM.V05.View.Preimage V IxVM.V05.Merkle.padding bytes ∨ IxVM.Refinement.Hashed calls bytes) ∧
+          IxVM.V05.blake3 bytes = IxVM.V05.Merkle.padding
 -/
 #guard_msgs in
 #print IxVM.Refinement.View.HashedCollision
@@ -1839,7 +1837,7 @@ info: @Ix.Kernel.nfGo_of_whnf_sort : ∀ {md : Ix.Kernel.Mode} {mode : Ix.Kernel
 #guard_kernel_axioms Ix.Kernel.Cached.AcceptsRefUnder.unique [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.checkDeclsFromUnder_append [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.Kernel.nfRef_deterministic [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ix.Kernel.Expr.eraseMeta_idem [propext]
+#guard_kernel_axioms Ix.Kernel.Expr.eraseMeta_idem [propext, Classical.choice]
 #guard_kernel_axioms Ix.Cert.ixonAcceptsRef_of_under_nil [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM_A.functionNames_nodup [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM_A.IxonDeserialize.get_tagn0.lookup [propext, Classical.choice, Quot.sound]
@@ -1853,14 +1851,14 @@ info: @Ix.Kernel.nfGo_of_whnf_sort : ∀ {md : Ix.Kernel.Mode} {mode : Ix.Kernel
 #guard_kernel_axioms IxVM.Refinement.Deserialize.u64WrappingSucc_run [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM.Refinement.Deserialize.getQuotKind_run [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM.Refinement.Deserialize.unpackDefKindSafety_run [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms IxVM.Refinement.Deserialize.letMode_ofHeader?_of_lt16 [propext, Quot.sound]
+#guard_kernel_axioms IxVM.Refinement.Deserialize.letMode_ofHeader?_of_lt16 [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM.Refinement.Deserialize.buildSuccChain_run [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM.Refinement.Deserialize.readByte_refines [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM.Refinement.Deserialize.assertWireBool_refines [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM.Refinement.Deserialize.getQuotKind_refines [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM.Refinement.Deserialize.unpackDefKindSafety_refines [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM.Refinement.Deserialize.buildSuccChain_refines [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms IxVM.Refinement.Deserialize.getBinderNode_binder [propext, Quot.sound]
+#guard_kernel_axioms IxVM.Refinement.Deserialize.getBinderNode_binder [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM.Refinement.Deserialize.getModedBinderNode_refines_at [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM.Refinement.Deserialize.getBinderNode_refines_at [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms IxVM.Refinement.Deserialize.getBinderNodeList_refines_at [propext, Classical.choice, Quot.sound]

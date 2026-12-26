@@ -230,8 +230,8 @@ theorem get_ci_rprj_raw_uncond {b : Bytes.Address} {idx : F}
       ∃ (blkBytes : ByteArray) (cb : Ixon.Constant) (ms : Array Ixon.MutConst)
         (rc : Ixon.Recursor) (blobs : List (_root_.Address × ByteArray)) (v : SourceValue F),
         Hashed calls blkBytes ∧
-        _root_.Address.blake3Pure blkBytes = Core.ixAddr b ∧
-        Ixon.deConstantExact blkBytes = .ok cb ∧
+        IxVM.V05.blake3 blkBytes = Core.ixAddr b ∧
+        IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
         cb.info = .muts ms ∧
         ms.toList[idx.val]? = some (.recr rc) ∧
         loadValue h' r = .ok v ∧
@@ -252,7 +252,7 @@ theorem get_ci_rprj_raw_uncond {b : Bytes.Address} {idx : F}
   obtain ⟨ms, hcb_info, hms⟩ := Ingress.repConstantInfo_muts_inv hinfo
   obtain ⟨hm86, hidx_lt_ms, mc, hmc_get, hmc_rep⟩ := Ingress.muts_member_at_spec hms ev98
   subst m86
-  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound ⟨blkList.toArray⟩ cb hexact_blk
+  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound ⟨blkList.toArray⟩ cb hexact_blk
   have hms_le := Claim.muts_size_le hcb_info
   have hidx56 : idx.val < 72057594037927936 := by
     simp only [ByteArray.size, List.size_toArray] at hres

@@ -33,8 +33,8 @@ set_option linter.unnecessarySimpa false
 /-! ## Walked-closure seam for the claim phase -/
 
 /-- Enriched walked-closure predicate established by `IxVM::verify_claim`:
-* exposes the admitted role-binding `bAddr` (`admitBinding Address.admissionHash` and
-  `RoleTable.ofBytes`);
+* exposes the admitted role-binding `bAddr` (`admitBinding IxVM.V05.blake3` and
+  `IxVM.V05.RoleTable.ofBytes`);
 * records `E₀.consts` size and exact-decode invariants (`deConstant` and `deConstantExact`);
 * records completeness of `E₀.blobs` on all byte strings hashed in `calls` and completeness of
   `E₀.consts` on all canonical constants hashed in `calls`;
@@ -45,18 +45,18 @@ def WalkedClaim (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (E₀ : Ixon.E
     (seeds : List _root_.Address) : Prop :=
   ∃ bAddr : _root_.Address,
     (∃ rb, E₀.roleBinding = some rb ∧ rb.address = bAddr ∧
-      Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨rb.address, rb.bytes⟩ = .ok t) ∧
-    (∀ rb, E₀.roleBinding = some rb → Ix.Kernel.RoleTable.ofBytes rb.bytes = some t) ∧
+      IxVM.V05.admitBinding ⟨rb.address, rb.bytes⟩ = .ok t) ∧
+    (∀ rb, E₀.roleBinding = some rb → IxVM.V05.RoleTable.ofBytes rb.bytes = some t) ∧
     (∀ a lc, E₀.consts.get? a = some lc →
       lc.rawBytes.size < 4294967296 ∧
       ∃ c, lc.get? = some c ∧
-        Ixon.deConstant lc.rawBytes = .ok c ∧
-        Ixon.deConstantExact lc.rawBytes = .ok c) ∧
+        IxVM.V05.Ixon.deConstant lc.rawBytes = .ok c ∧
+        IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c) ∧
     (∀ bytes, Hashed calls bytes →
-      E₀.blobs.get? (Address.blake3Pure bytes) = some bytes) ∧
+      E₀.blobs.get? (IxVM.V05.blake3 bytes) = some bytes) ∧
     (∀ bytes c, Hashed calls bytes → bytes.size < 4294967296 →
-      Ixon.deConstant bytes = .ok c → Ixon.deConstantExact bytes = .ok c →
-      ∃ lc, E₀.consts.get? (Address.blake3Pure bytes) = some lc ∧
+      IxVM.V05.Ixon.deConstant bytes = .ok c → IxVM.V05.Ixon.deConstantExact bytes = .ok c →
+      ∃ lc, E₀.consts.get? (IxVM.V05.blake3 bytes) = some lc ∧
         lc.rawBytes = bytes ∧ lc.get? = some c) ∧
     ∃ (Wk : _root_.Address → Prop) (rank : _root_.Address → Nat),
       (∀ a ∈ seeds, Wk a) ∧
@@ -130,13 +130,13 @@ noncomputable def buildBlobs : List (Call F) → Std.HashMap _root_.Address Byte
     haveI := Classical.propDecidable (∃ bytes, CallHashes cl bytes)
     if hex : ∃ bytes, CallHashes cl bytes then
       let b0 := Classical.choose hex
-      (buildBlobs cls).insert (Address.blake3Pure b0) b0
+      (buildBlobs cls).insert (IxVM.V05.blake3 b0) b0
     else
       buildBlobs cls
 
 theorem buildBlobs_get?_some_inv (calls : List (Call F)) {a : _root_.Address} {bytes : ByteArray}
     (h : (buildBlobs calls).get? a = some bytes) :
-    Hashed calls bytes ∧ Address.blake3Pure bytes = a := by
+    Hashed calls bytes ∧ IxVM.V05.blake3 bytes = a := by
   induction calls with
   | nil =>
     simp only [buildBlobs, Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_empty] at h
@@ -159,7 +159,7 @@ theorem buildBlobs_get?_some_inv (calls : List (Call F)) {a : _root_.Address} {b
 
 theorem buildBlobs_contains_of_hashed (calls : List (Call F)) {bytes : ByteArray}
     (hh : Hashed calls bytes) :
-    (buildBlobs calls).contains (Address.blake3Pure bytes) = true := by
+    (buildBlobs calls).contains (IxVM.V05.blake3 bytes) = true := by
   induction calls with
   | nil =>
     obtain ⟨_, hmem, _⟩ := hh
@@ -176,7 +176,7 @@ theorem buildBlobs_contains_of_hashed (calls : List (Call F)) {bytes : ByteArray
         exact contains_insert_self _ _ _
       · rename_i hnex
         exact absurd ⟨bytes, hch⟩ hnex
-    · have hcont : (buildBlobs cls).contains (Address.blake3Pure bytes) = true :=
+    · have hcont : (buildBlobs cls).contains (IxVM.V05.blake3 bytes) = true :=
         ih ⟨cl', htl, hch⟩
       simp only [buildBlobs]
       split
@@ -185,9 +185,9 @@ theorem buildBlobs_contains_of_hashed (calls : List (Call F)) {bytes : ByteArray
 
 theorem buildBlobs_get?_of_hashed {calls : List (Call F)}
     (hnoColl : ∀ b₁ b₂ : ByteArray, Hashed calls b₁ → Hashed calls b₂ →
-      Address.blake3Pure b₁ = Address.blake3Pure b₂ → b₁ = b₂)
+      IxVM.V05.blake3 b₁ = IxVM.V05.blake3 b₂ → b₁ = b₂)
     {bytes : ByteArray} (hh : Hashed calls bytes) :
-    (buildBlobs calls).get? (Address.blake3Pure bytes) = some bytes := by
+    (buildBlobs calls).get? (IxVM.V05.blake3 bytes) = some bytes := by
   have hcont := buildBlobs_contains_of_hashed calls hh
   rw [Std.HashMap.contains_eq_isSome_getElem?] at hcont
   obtain ⟨b', hb'⟩ := Option.isSome_iff_exists.mp hcont
@@ -199,8 +199,8 @@ theorem buildBlobs_get?_of_hashed {calls : List (Call F)}
 /-- Canonical constant byte-image predicate matching `load_verified_constant`. -/
 def IsCanonicalConst (bytes : ByteArray) (c : Ixon.Constant) : Prop :=
   bytes.size < 4294967296 ∧
-  Ixon.deConstant bytes = .ok c ∧
-  Ixon.deConstantExact bytes = .ok c
+  IxVM.V05.Ixon.deConstant bytes = .ok c ∧
+  IxVM.V05.Ixon.deConstantExact bytes = .ok c
 
 /-- Populate `E₀.consts` with all canonical constants hashed by `Blake3::hash` calls in `calls`. -/
 noncomputable def buildAllConsts : List (Call F) → Std.HashMap _root_.Address Ixon.LazyConstant
@@ -210,7 +210,7 @@ noncomputable def buildAllConsts : List (Call F) → Std.HashMap _root_.Address 
     if hex : ∃ bytes c, CallHashes cl bytes ∧ IsCanonicalConst bytes c then
       let b0 := Classical.choose hex
       let c0 := Classical.choose (Classical.choose_spec hex)
-      (buildAllConsts cls).insert (Address.blake3Pure b0) (mkLazy b0 c0)
+      (buildAllConsts cls).insert (IxVM.V05.blake3 b0) (mkLazy b0 c0)
     else
       buildAllConsts cls
 
@@ -218,11 +218,11 @@ theorem buildAllConsts_get?_some_inv (calls : List (Call F))
     {a : _root_.Address} {lc : Ixon.LazyConstant}
     (h : (buildAllConsts calls).get? a = some lc) :
     Hashed calls lc.rawBytes ∧
-    Address.blake3Pure lc.rawBytes = a ∧
+    IxVM.V05.blake3 lc.rawBytes = a ∧
     lc.rawBytes.size < 4294967296 ∧
     ∃ c, lc.get? = some c ∧
-      Ixon.deConstant lc.rawBytes = .ok c ∧
-      Ixon.deConstantExact lc.rawBytes = .ok c := by
+      IxVM.V05.Ixon.deConstant lc.rawBytes = .ok c ∧
+      IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c := by
   induction calls with
   | nil =>
     simp only [buildAllConsts, Std.HashMap.get?_eq_getElem?, Std.HashMap.getElem?_empty] at h
@@ -250,7 +250,7 @@ theorem buildAllConsts_get?_some_inv (calls : List (Call F))
 theorem buildAllConsts_contains_of_hashed (calls : List (Call F))
     {bytes : ByteArray} {c : Ixon.Constant}
     (hh : Hashed calls bytes) (hcan : IsCanonicalConst bytes c) :
-    (buildAllConsts calls).contains (Address.blake3Pure bytes) = true := by
+    (buildAllConsts calls).contains (IxVM.V05.blake3 bytes) = true := by
   induction calls with
   | nil =>
     obtain ⟨_, hmem, _⟩ := hh
@@ -263,7 +263,7 @@ theorem buildAllConsts_contains_of_hashed (calls : List (Call F))
       · rename_i hex
         have hb0 : Classical.choose hex = bytes :=
           callHashes_det (Classical.choose_spec (Classical.choose_spec hex)).1 hch
-        exact contains_insert_of_eq _ _ (congrArg Address.blake3Pure hb0)
+        exact contains_insert_of_eq _ _ (congrArg IxVM.V05.blake3 hb0)
       · rename_i hnex
         exact absurd ⟨bytes, c, hch, hcan⟩ hnex
     · have hcont := ih ⟨cl', htl, hch⟩
@@ -284,11 +284,11 @@ theorem buildConstsOn_get?_some_inv {calls : List (Call F)} {bAddr : _root_.Addr
     (recs : List (WalkedRec calls bAddr t)) {a : _root_.Address} {lc : Ixon.LazyConstant}
     (h : (buildConstsOn (buildAllConsts calls) recs).get? a = some lc) :
     Hashed calls lc.rawBytes ∧
-    Address.blake3Pure lc.rawBytes = a ∧
+    IxVM.V05.blake3 lc.rawBytes = a ∧
     lc.rawBytes.size < 4294967296 ∧
     ∃ c, lc.get? = some c ∧
-      Ixon.deConstant lc.rawBytes = .ok c ∧
-      Ixon.deConstantExact lc.rawBytes = .ok c := by
+      IxVM.V05.Ixon.deConstant lc.rawBytes = .ok c ∧
+      IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c := by
   induction recs with
   | nil => exact buildAllConsts_get?_some_inv calls h
   | cons r rs ih =>
@@ -346,9 +346,9 @@ theorem recordAt_envOfRecs_inv {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     (hrec : Ix.Cert.recordAt (envOfRecs b calls recs) a = some c) :
     ∃ rawBytes : ByteArray,
       Hashed calls rawBytes ∧
-      Address.blake3Pure rawBytes = a ∧
-      Ixon.deConstant rawBytes = .ok c ∧
-      Ixon.deConstantExact rawBytes = .ok c := by
+      IxVM.V05.blake3 rawBytes = a ∧
+      IxVM.V05.Ixon.deConstant rawBytes = .ok c ∧
+      IxVM.V05.Ixon.deConstantExact rawBytes = .ok c := by
   unfold Ix.Cert.recordAt envOfRecs at hrec
   dsimp only at hrec
   cases hget : (buildConstsOn (buildAllConsts calls) recs).get? a with
@@ -365,13 +365,13 @@ theorem recordAt_envOfRecs_inv {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
 private theorem envOfRecs_consts_get?_of_contains {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     {b : Ix.Kernel.Admission.Binding}
     (hnoColl : ∀ b₁ b₂ : ByteArray, Hashed calls b₁ → Hashed calls b₂ →
-      Address.blake3Pure b₁ = Address.blake3Pure b₂ → b₁ = b₂)
+      IxVM.V05.blake3 b₁ = IxVM.V05.blake3 b₂ → b₁ = b₂)
     (recs : List (WalkedRec calls b.address t))
     {a : _root_.Address} {bytes : ByteArray} {c : Ixon.Constant}
     (hcont : (buildConstsOn (buildAllConsts calls) recs).contains a = true)
     (hh : Hashed calls bytes)
-    (hblk : Address.blake3Pure bytes = a)
-    (hde : Ixon.deConstant bytes = .ok c) :
+    (hblk : IxVM.V05.blake3 bytes = a)
+    (hde : IxVM.V05.Ixon.deConstant bytes = .ok c) :
     ∃ lc, (envOfRecs b calls recs).consts.get? a = some lc ∧
       lc.rawBytes = bytes ∧ lc.get? = some c := by
   rw [Std.HashMap.contains_eq_isSome_getElem?] at hcont
@@ -387,7 +387,7 @@ private theorem envOfRecs_consts_get?_of_contains {calls : List (Call F)} {t : I
 theorem recordAt_envOfRecs_of_mem {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     {b : Ix.Kernel.Admission.Binding}
     (hnoColl : ∀ b₁ b₂ : ByteArray, Hashed calls b₁ → Hashed calls b₂ →
-      Address.blake3Pure b₁ = Address.blake3Pure b₂ → b₁ = b₂)
+      IxVM.V05.blake3 b₁ = IxVM.V05.blake3 b₂ → b₁ = b₂)
     (recs : List (WalkedRec calls b.address t)) {r : WalkedRec calls b.address t}
     (hr : r ∈ recs) :
     Ix.Cert.recordAt (envOfRecs b calls recs) r.addr = some r.c := by
@@ -401,16 +401,16 @@ theorem recordAt_envOfRecs_of_mem {calls : List (Call F)} {t : Ix.Kernel.RoleTab
 /-! ## Non-collision dichotomy, seed safety, rank acyclicity, and walked closure -/
 
 /-- Either `calls` hashed two distinct byte strings with the same pure BLAKE3 digest
-(`V.HashedCollision`), or `Address.blake3Pure` is injective on `Hashed calls`. -/
+(`V.HashedCollision`), or `IxVM.V05.blake3` is injective on `Hashed calls`. -/
 theorem noColl_or_hashedCollision (V : View) (extra : List ByteArray) (calls : List (Call F)) :
     V.HashedCollision extra calls ∨
     (∀ b₁ b₂ : ByteArray, Hashed calls b₁ → Hashed calls b₂ →
-      Address.blake3Pure b₁ = Address.blake3Pure b₂ → b₁ = b₂) := by
+      IxVM.V05.blake3 b₁ = IxVM.V05.blake3 b₂ → b₁ = b₂) := by
   by_cases hcoll : ∃ b₁ b₂ : ByteArray,
       Hashed calls b₁ ∧ Hashed calls b₂ ∧
-      Address.blake3Pure b₁ = Address.blake3Pure b₂ ∧ b₁ ≠ b₂
+      IxVM.V05.blake3 b₁ = IxVM.V05.blake3 b₂ ∧ b₁ ≠ b₂
   · obtain ⟨b₁, b₂, hh₁, hh₂, hblk, hne⟩ := hcoll
-    exact .inl (.inl ⟨Address.blake3Pure b₁, b₁, b₂,
+    exact .inl (.inl ⟨IxVM.V05.blake3 b₁, b₁, b₂,
       .inr (.inr ⟨hh₁, rfl⟩), hh₂, hne.symm, hblk.symm⟩)
   · right
     intro b₁ b₂ hh₁ hh₂ hblk
@@ -420,7 +420,7 @@ theorem noColl_or_hashedCollision (V : View) (extra : List ByteArray) (calls : L
 theorem claimableSeed_not_outsideLogicAt {calls : List (Call F)} {t : Ix.Kernel.RoleTable}
     {b : Ix.Kernel.Admission.Binding}
     (hnoColl : ∀ b₁ b₂ : ByteArray, Hashed calls b₁ → Hashed calls b₂ →
-      Address.blake3Pure b₁ = Address.blake3Pure b₂ → b₁ = b₂)
+      IxVM.V05.blake3 b₁ = IxVM.V05.blake3 b₂ → b₁ = b₂)
     (recs : List (WalkedRec calls b.address t)) {a : _root_.Address}
     (hs : ClaimableSeed calls t a) :
     ¬ IxVM.Consistency.OutsideLogicAt (envOfRecs b calls recs) a := by
@@ -524,15 +524,15 @@ private theorem exists_rec_eq_rankOfRecs {calls : List (Call F)} {bAddr : _root_
 theorem walkedClaim_envOfRecs {calls : List (Call F)} {b : Ix.Kernel.Admission.Binding}
     {t : Ix.Kernel.RoleTable} {seeds : List _root_.Address}
     (hnoColl : ∀ b₁ b₂ : ByteArray, Hashed calls b₁ → Hashed calls b₂ →
-      Address.blake3Pure b₁ = Address.blake3Pure b₂ → b₁ = b₂)
+      IxVM.V05.blake3 b₁ = IxVM.V05.blake3 b₂ → b₁ = b₂)
     (recs : List (WalkedRec calls b.address t))
-    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
+    (hadm : IxVM.V05.admitBinding b = .ok t)
     (hseeds : ∀ a ∈ seeds, a ∈ recs.map (·.addr))
     (hcl : RecsClosed recs) :
     WalkedClaim calls t (envOfRecs b calls recs) seeds := by
   obtain ⟨_, hwf_wire, hto, _, _, _⟩ := admitBinding_inv hadm
-  have hof : Ix.Kernel.RoleTable.ofBytes b.bytes = some t :=
-    (Ix.Kernel.RoleTable.ofBytes_eq_some_iff b.bytes t).mpr ⟨hwf_wire, hto.symm⟩
+  have hof : IxVM.V05.RoleTable.ofBytes b.bytes = some t :=
+    (IxVM.V05.RoleTable.ofBytes_eq_some_iff b.bytes t).mpr ⟨hwf_wire, hto.symm⟩
   refine ⟨b.address,
     ⟨{ address := b.address, bytes := b.bytes }, rfl, rfl, by cases b; exact hadm⟩,
     ?_, ?_, ?_, ?_,
@@ -574,7 +574,7 @@ theorem walkedClaim_envOfRecs {calls : List (Call F)} {b : Ix.Kernel.Admission.B
 /-! ## Headline theorems: `ClaimPhase` and `ClaimObligation` -/
 
 /-- **Claim-phase soundness at `claimSeams`** (`{ baseSeams with Walked := WalkedClaim }`). -/
-theorem claimPhase_claimSeams (hDef : Ix.Cert.RoleClosure.DefaultAdmits) :
+theorem claimPhase_claimSeams (hDef : IxVM.V05.DefaultAdmits) :
     IxVM.Consistency.ClaimPhase claimSeams := by
   intro d value heap calls ev _hbound bytes c hde hpack hscope V seeds b hseeds hRT
   rcases verify_claim_decode_spec hDef ev hde hpack hscope hseeds hRT with
@@ -627,12 +627,12 @@ theorem claimPhase_claimSeams (hDef : Ix.Cert.RoleClosure.DefaultAdmits) :
         walkedClaim_envOfRecs hnoColl recs hadm hseeds_mem (hcl_cs1.mono hsub₁)⟩
 
 /-- **`ClaimObligation` at `claimSeams`**. -/
-theorem claimObligation_claimSeams (hDef : Ix.Cert.RoleClosure.DefaultAdmits) :
+theorem claimObligation_claimSeams (hDef : IxVM.V05.DefaultAdmits) :
     IxVM.Consistency.ClaimObligation claimSeams :=
   fun _ => claimPhase_claimSeams hDef
 
 /-- **Claim-phase soundness at `claimSeams`** from `DefaultTableBytesUnfolds` (which holds by `rfl`
-once `Ix.Kernel.Reader.defaultTableBytes` delegates to `defaultTableBytesOf`). -/
+once `IxVM.V05.defaultTableBytes` delegates to `defaultTableBytesOf`). -/
 theorem claimPhase_claimSeams_of_unfolds (hUnf : DefaultTableBytesUnfolds) :
     IxVM.Consistency.ClaimPhase claimSeams :=
   claimPhase_claimSeams (defaultAdmits_of_unfolds hUnf)
@@ -650,7 +650,7 @@ structure ClaimExtraFacts : Prop where
   walkedBridge :
     ∀ (calls : List (Call F)) (b : Ix.Kernel.Admission.Binding) (t : Ix.Kernel.RoleTable)
       (E₀ : Ixon.Env) (seeds : List _root_.Address),
-      Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t →
+      IxVM.V05.admitBinding b = .ok t →
       IxVM.Consistency.LoadedBy calls E₀ →
       (∀ a ∈ seeds, ¬ IxVM.Consistency.OutsideLogicAt E₀ a ∧ ¬ IxVM.Consistency.InertAt t a) →
       WalkedClaim calls t E₀ seeds →
@@ -660,7 +660,7 @@ theorem walked_baseSeams_of_walkedClaim
     (hExtra : ClaimExtraFacts)
     {calls : List (Call F)} {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
     {E₀ : Ixon.Env} {seeds : List _root_.Address}
-    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
+    (hadm : IxVM.V05.admitBinding b = .ok t)
     (hload : IxVM.Consistency.LoadedBy calls E₀)
     (hseedOk : ∀ a ∈ seeds,
       ¬ IxVM.Consistency.OutsideLogicAt E₀ a ∧ ¬ IxVM.Consistency.InertAt t a)
@@ -670,7 +670,7 @@ theorem walked_baseSeams_of_walkedClaim
 
 /-- **Claim-phase soundness at provisional `baseSeams`**, given `ClaimExtraFacts`. -/
 theorem claimPhase_baseSeams
-    (hDef : Ix.Cert.RoleClosure.DefaultAdmits)
+    (hDef : IxVM.V05.DefaultAdmits)
     (hExtra : ClaimExtraFacts) :
     IxVM.Consistency.ClaimPhase baseSeams := by
   intro d value heap calls ev hbound bytes c hde hpack hscope V seeds b hseeds hRT
@@ -682,7 +682,7 @@ theorem claimPhase_baseSeams
 
 /-- **`ClaimObligation` at provisional `baseSeams`**, given `ClaimExtraFacts`. -/
 theorem claimObligation_baseSeams
-    (hDef : Ix.Cert.RoleClosure.DefaultAdmits)
+    (hDef : IxVM.V05.DefaultAdmits)
     (hExtra : ClaimExtraFacts) :
     IxVM.Consistency.ClaimObligation baseSeams :=
   fun _ => claimPhase_baseSeams hDef hExtra

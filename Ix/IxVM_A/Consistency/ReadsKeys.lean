@@ -52,6 +52,12 @@ theorem roles_nodup_of_admitBinding {hash : ByteArray → _root_.Address}
     (t.bound.toList.map (·.1)).Nodup :=
   (RoleTable.check_nodup ((Admission.admitBinding_ok_iff hash b t).mp h).wellFormed).1
 
+/-- A legacy v0.5 admitted table binds no role twice, so `Reads` is a function under it. -/
+theorem roles_nodup_of_admitBindingV05 {b : Admission.Binding} {t : RoleTable}
+    (h : IxVM.V05.admitBinding b = .ok t) :
+    (t.bound.toList.map (·.1)).Nodup :=
+  IxVM.V05.roles_nodup_of_admitBinding h
+
 /-! ## Building a reading
 
 `ReadsIn` at each kind of constant address, from its parts. A member index or constructor
@@ -92,17 +98,17 @@ theorem ReadsIn.of_ind {t : RoleTable} {store : Store}
     {ms : Array Ixon.MutConst} {i : Nat} {ind : Ixon.Inductive} {ci₀ : ConstantInfo .anon}
     (hi : i < UInt64.size) (hs : store B = some cb) (hinfo : cb.info = .muts ms)
     (hm : ms[i]? = some (.indc ind)) (hl : InLogic cb)
-    (hp : store (memberAddr B i (.indc ind)) = some (memberProjection B i (.indc ind)))
+    (hp : store (IxVM.V05.memberAddr B i (.indc ind)) = some (memberProjection B i (.indc ind)))
     (hr : IndReads (exprReader t blob cb id (blockSelf t B ms))
-      (keyOf t (memberAddr B i (.indc ind))) ind ci₀) :
-    ReadsIn t store blob (memberAddr B i (.indc ind)) ci₀ := by
+      (keyOf t (IxVM.V05.memberAddr B i (.indc ind))) ind ci₀) :
+    ReadsIn t store blob (IxVM.V05.memberAddr B i (.indc ind)) ci₀ := by
   unfold ReadsIn
   refine ⟨memberProjection B i (.indc ind), hp, ?_⟩
   show ∃ cb' ms' ind',
-    MemberAt store (memberAddr B i (.indc ind)) (memberProjection B i (.indc ind)) B cb' ms'
+    MemberAt store (IxVM.V05.memberAddr B i (.indc ind)) (memberProjection B i (.indc ind)) B cb' ms'
       i.toUInt64.toNat (.indc ind') ∧
     IndReads (exprReader t blob cb' id (blockSelf t B ms'))
-      (keyOf t (memberAddr B i (.indc ind))) ind' ci₀
+      (keyOf t (IxVM.V05.memberAddr B i (.indc ind))) ind' ci₀
   rw [toUInt64_toNat hi]
   exact ⟨cb, ms, ind,
     And.intro hs (And.intro hinfo (And.intro hm (And.intro rfl (And.intro rfl hl)))), hr⟩
@@ -114,18 +120,18 @@ theorem ReadsIn.of_ctor {t : RoleTable} {store : Store}
     {ci₀ : ConstantInfo .anon} (hi : i < UInt64.size) (hj : j < UInt64.size)
     (hs : store B = some cb) (hinfo : cb.info = .muts ms) (hm : ms[i]? = some (.indc ind))
     (hct : ind.ctors[j]? = some ct) (hcidx : ct.cidx.toNat = j) (hl : InLogic cb)
-    (hp : store (ctorAddr B i j) = some (constructorProjection B i j))
-    (hr : CtorReads (exprReader t blob cb id (blockSelf t B ms)) (keyOf t (ctorAddr B i j))
+    (hp : store (IxVM.V05.ctorAddr B i j) = some (constructorProjection B i j))
+    (hr : CtorReads (exprReader t blob cb id (blockSelf t B ms)) (keyOf t (IxVM.V05.ctorAddr B i j))
       ct ci₀) :
-    ReadsIn t store blob (ctorAddr B i j) ci₀ := by
+    ReadsIn t store blob (IxVM.V05.ctorAddr B i j) ci₀ := by
   unfold ReadsIn
   refine ⟨constructorProjection B i j, hp, ?_⟩
   show ∃ cb' ms' ind' ct', store B = some cb' ∧ cb'.info = .muts ms' ∧
     ms'[i.toUInt64.toNat]? = some (.indc ind') ∧ ind'.ctors[j.toUInt64.toNat]? = some ct' ∧
     ct'.cidx.toNat = j.toUInt64.toNat ∧
     constructorProjection B i j = constructorProjection B i.toUInt64.toNat j.toUInt64.toNat ∧
-    ctorAddr B i j = ctorAddr B i.toUInt64.toNat j.toUInt64.toNat ∧ InLogic cb' ∧
-    CtorReads (exprReader t blob cb' id (blockSelf t B ms')) (keyOf t (ctorAddr B i j)) ct' ci₀
+    IxVM.V05.ctorAddr B i j = IxVM.V05.ctorAddr B i.toUInt64.toNat j.toUInt64.toNat ∧ InLogic cb' ∧
+    CtorReads (exprReader t blob cb' id (blockSelf t B ms')) (keyOf t (IxVM.V05.ctorAddr B i j)) ct' ci₀
   rw [toUInt64_toNat hi, toUInt64_toNat hj]
   exact ⟨cb, ms, ind, ct, hs, hinfo, hm, hct, hcidx, rfl, rfl, hl, hr⟩
 

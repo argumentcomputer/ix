@@ -76,7 +76,7 @@ theorem native_member_checked_source {base : Core.Ctx} {bindingAddr : _root_.Add
     (Ixon.serConstant ⟨.iPrj ⟨slot.toUInt64, Core.ixAddr block⟩, #[], #[], #[], #[]⟩) hashed rfl
   have decoded := projection.decoded
   rw [← bytesEq] at decoded
-  have canonical := Ixon.Verify.deConstantExact_serConstant
+  have canonical := IxVM.V05.Ixon.deConstantExact_serConstant
     (⟨.iPrj ⟨slot.toUInt64, Core.ixAddr block⟩, #[], #[], #[], #[]⟩ : Ixon.Constant)
     (Ingress.projConstant_wireWF_iPrj slot.toUInt64 block)
   exact ⟨projection, Except.ok.inj (decoded.symm.trans canonical), fullProof⟩
@@ -247,7 +247,7 @@ theorem native_former_input_of_checked_at {base : Core.Ctx} {bindingAddr : _root
     (selfKeyed : ∀ slot address reading key,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[slot]? = some address →
       self slot = some reading → reading = .ok key → key = base.κ address)
-    (blobReads : ∀ address bytes, Hashed calls bytes → Address.blake3Pure bytes = address →
+    (blobReads : ∀ address bytes, Hashed calls bytes → IxVM.V05.blake3 bytes = address →
       cx.blob address = some bytes) :
     Nonempty (NativeFormerRunInput base block (slot : F) source members ind rawType calls) := by
   exact native_former_input_of_checked_at_of_blobAgreement source projection projectionShape indexToSlot
@@ -299,7 +299,7 @@ theorem native_former_input_of_checked {base : Core.Ctx} {bindingAddr : _root_.A
     (selfKeyed : ∀ slot address reading key,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[slot]? = some address →
       self slot = some reading → reading = .ok key → key = base.κ address)
-    (blobReads : ∀ address bytes, Hashed calls bytes → Address.blake3Pure bytes = address →
+    (blobReads : ∀ address bytes, Hashed calls bytes → IxVM.V05.blake3 bytes = address →
       cx.blob address = some bytes) :
     Nonempty (NativeFormerRunInput base block (index.toNat : F) source members ind rawType calls) := by
   exact native_former_input_of_checked_of_blobAgreement source projection projectionShape blockShape
@@ -366,7 +366,7 @@ theorem native_former_input_of_member {base : Core.Ctx} {bindingAddr : _root_.Ad
     (selfKeyed : ∀ index address reading key,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[index]? = some address →
       self index = some reading → reading = .ok key → key = base.κ address)
-    (blobReads : ∀ address bytes, Hashed calls bytes → Address.blake3Pure bytes = address →
+    (blobReads : ∀ address bytes, Hashed calls bytes → IxVM.V05.blake3 bytes = address →
       cx.blob address = some bytes) :
     Nonempty (NativeFormerRunInput base block (slot : F) source members ind rawType calls) := by
   exact native_former_input_of_member_of_blobAgreement source blockShape memberAt checked good coverage

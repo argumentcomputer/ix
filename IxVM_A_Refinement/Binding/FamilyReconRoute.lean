@@ -282,7 +282,7 @@ answers, at the block's used references and members.** -/
 theorem blockRoute_mono_on {E E' : Ixon.Env} {B : _root_.Address} {cb : Ixon.Constant}
     (hB : recordOf E B = some cb) (hB' : recordOf E' B = some cb)
     (hiso : ∀ a, ((∃ i ∈ usedRefIdxs cb, cb.refs[i]? = some a) ∨
-        (∃ ms i m, cb.info = .muts ms ∧ ms[i]? = some m ∧ a = memberAddr B i m)) →
+        (∃ ms i m, cb.info = .muts ms ∧ ms[i]? = some m ∧ a = IxVM.V05.memberAddr B i m)) →
       ∀ b, isIndAt E a = some b → isIndAt E' a = some b) :
     ∀ x, blockRoute E B = some x → blockRoute E' B = some x := by
   intro x hx

@@ -51,16 +51,16 @@ here for the roots of a binding run. -/
 
 /-- The record a load reads at a projection record's address is the projection record. -/
 private theorem rs_loaded_proj_eq {E₀ : Ixon.Env} (hS : LoadedReads.RunStore calls E₀)
-    {info : Ixon.ConstantInfo} (hwf : info.wireWF)
+    {info : Ixon.ConstantInfo} (hwf : IxVM.V05.Ixon.ConstantInfo.wireWF info)
     (hhp : Hashed calls (Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩))
     {raw : ByteArray} {c : Ixon.Constant} (hh : Hashed calls raw)
-    (hb : Address.blake3Pure raw = Core.projAddr info)
-    (hde : Ixon.deConstantExact raw = .ok c) :
+    (hb : IxVM.V05.blake3 raw = Core.projAddr info)
+    (hde : IxVM.V05.Ixon.deConstantExact raw = .ok c) :
     c = ⟨info, #[], #[], #[], #[]⟩ := by
   have hraw : raw = Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩ :=
     hS.hashed_inj hh hhp (hb.trans rfl)
   subst hraw
-  have hrt := Ixon.Verify.deConstantExact_serConstant _ (Ingress.emptyTablesConstant_wireWF.mpr hwf)
+  have hrt := IxVM.V05.Ixon.deConstantExact_serConstant _ (Ingress.emptyTablesConstant_wireWF.mpr hwf)
   exact Except.ok.inj (hde.symm.trans hrt)
 
 /-- **`get_ci` at a definition member's projection record** runs the member-kind check of the
@@ -75,10 +75,10 @@ private theorem get_ci_dprj_block_kinds {E₀ : Ixon.Env} (hS : LoadedReads.RunS
       BaseSeams.addr h₁ x B ∧ ObsFn Obs.W "KernelCheck::check_block_member_kinds" [x] h₁ r h₂ cs₁ ∧
       (∀ cl ∈ cs₁, cl ∈ calls) := by
   have hid : ∀ (raw : ByteArray) (c' : Ixon.Constant), Hashed calls raw →
-      Address.blake3Pure raw = Core.projAddr (.dPrj ⟨i, B⟩) →
-      Ixon.deConstantExact raw = .ok c' → c' = ⟨.dPrj ⟨i, B⟩, #[], #[], #[], #[]⟩ :=
+      IxVM.V05.blake3 raw = Core.projAddr (.dPrj ⟨i, B⟩) →
+      IxVM.V05.Ixon.deConstantExact raw = .ok c' → c' = ⟨.dPrj ⟨i, B⟩, #[], #[], #[], #[]⟩ :=
     fun raw c' hh hb hd =>
-      rs_loaded_proj_eq hS (info := .dPrj ⟨i, B⟩) (show (Ixon.ConstantInfo.dPrj ⟨i, B⟩).wireWF from hB)
+      rs_loaded_proj_eq hS (info := .dPrj ⟨i, B⟩) (show IxVM.V05.Ixon.ConstantInfo.wireWF (.dPrj ⟨i, B⟩) from hB)
         hhp hh hb hd
   match Obs.«Ingress::get_ci».obs ev with
   | .Defn_n0 (cs12 := cs12) (ev14 := ev14) (hc302 := hc) ..
@@ -140,10 +140,10 @@ private theorem get_ci_iprj_block_kinds {E₀ : Ixon.Env} (hS : LoadedReads.RunS
       BaseSeams.addr h₁ x B ∧ ObsFn Obs.W "KernelCheck::check_block_member_kinds" [x] h₁ r h₂ cs₁ ∧
       (∀ cl ∈ cs₁, cl ∈ calls) := by
   have hid : ∀ (raw : ByteArray) (c' : Ixon.Constant), Hashed calls raw →
-      Address.blake3Pure raw = Core.projAddr (.iPrj ⟨i, B⟩) →
-      Ixon.deConstantExact raw = .ok c' → c' = ⟨.iPrj ⟨i, B⟩, #[], #[], #[], #[]⟩ :=
+      IxVM.V05.blake3 raw = Core.projAddr (.iPrj ⟨i, B⟩) →
+      IxVM.V05.Ixon.deConstantExact raw = .ok c' → c' = ⟨.iPrj ⟨i, B⟩, #[], #[], #[], #[]⟩ :=
     fun raw c' hh hb hd =>
-      rs_loaded_proj_eq hS (info := .iPrj ⟨i, B⟩) (show (Ixon.ConstantInfo.iPrj ⟨i, B⟩).wireWF from hB)
+      rs_loaded_proj_eq hS (info := .iPrj ⟨i, B⟩) (show IxVM.V05.Ixon.ConstantInfo.wireWF (.iPrj ⟨i, B⟩) from hB)
         hhp hh hb hd
   match Obs.«Ingress::get_ci».obs ev with
   | .Defn_n0 (cs12 := cs12) (ev14 := ev14) (hc302 := hc) ..
@@ -256,10 +256,10 @@ private theorem get_ci_rprj_block_kinds {E₀ : Ixon.Env} (hS : LoadedReads.RunS
       BaseSeams.addr h₁ x B ∧ ObsFn Obs.W "KernelCheck::check_block_member_kinds" [x] h₁ r h₂ cs₁ ∧
       (∀ cl ∈ cs₁, cl ∈ calls) := by
   have hid : ∀ (raw : ByteArray) (c' : Ixon.Constant), Hashed calls raw →
-      Address.blake3Pure raw = Core.projAddr (.rPrj ⟨i, B⟩) →
-      Ixon.deConstantExact raw = .ok c' → c' = ⟨.rPrj ⟨i, B⟩, #[], #[], #[], #[]⟩ :=
+      IxVM.V05.blake3 raw = Core.projAddr (.rPrj ⟨i, B⟩) →
+      IxVM.V05.Ixon.deConstantExact raw = .ok c' → c' = ⟨.rPrj ⟨i, B⟩, #[], #[], #[], #[]⟩ :=
     fun raw c' hh hb hd =>
-      rs_loaded_proj_eq hS (info := .rPrj ⟨i, B⟩) (show (Ixon.ConstantInfo.rPrj ⟨i, B⟩).wireWF from hB)
+      rs_loaded_proj_eq hS (info := .rPrj ⟨i, B⟩) (show IxVM.V05.Ixon.ConstantInfo.wireWF (.rPrj ⟨i, B⟩) from hB)
         hhp hh hb hd
   match Obs.«Ingress::get_ci».obs ev with
   | .Defn_n0 (cs12 := cs12) (ev14 := ev14) (hc302 := hc) ..
@@ -382,8 +382,8 @@ def BlockKindsChecked (calls : List (Call F)) (B : _root_.Address) : Prop :=
 /-- A projection record the run loaded at `A` is its canonical serialization, which the run
 hashed, and `A` is its projection address. -/
 private theorem loaded_proj_canonical {raw : ByteArray} {c : Ixon.Constant} {A : _root_.Address}
-    (hh : Hashed calls raw) (hba : Address.blake3Pure raw = A)
-    (hx : Ixon.deConstantExact raw = .ok c) (htv : Ingress.ConstantTablesValid c)
+    (hh : Hashed calls raw) (hba : IxVM.V05.blake3 raw = A)
+    (hx : IxVM.V05.Ixon.deConstantExact raw = .ok c) (htv : Ingress.ConstantTablesValid c)
     (hproj : Assembly.IsProjInfo c.info) :
     Hashed calls (Ixon.serConstant ⟨c.info, #[], #[], #[], #[]⟩) ∧ A = Core.projAddr c.info := by
   obtain ⟨hcanon, hA⟩ := proj_canon hba hx htv hproj
@@ -396,7 +396,7 @@ private theorem loaded_proj_canonical {raw : ByteArray} {c : Ixon.Constant} {A :
     exact congrArg Ixon.serConstant hcanon.symm
   refine ⟨by rw [hser]; exact hh, ?_⟩
   rw [hA]
-  exact congrArg (fun x => Address.blake3Pure (Ixon.serConstant x)) hcanon
+  exact congrArg (fun x => IxVM.V05.blake3 (Ixon.serConstant x)) hcanon
 
 /-- **A load of a definition projection record runs its block's member-kind check**
 (`Ingress::get_ci_dprj`). -/

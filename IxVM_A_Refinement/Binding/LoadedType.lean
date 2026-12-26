@@ -77,7 +77,7 @@ variable {t : Ix.Kernel.RoleTable} {calls : List (Call F)} {E : Ixon.Env}
 private theorem block_eq (hS : RunStore calls E) {cs_ld : List (Call F)} {E_ld : Ixon.Env}
     (hload : LoadedBy cs_ld E_ld) (hsub : ∀ cl ∈ cs_ld, cl ∈ calls) {B : _root_.Address}
     {lcB : Ixon.LazyConstant} {cb' cb : Ixon.Constant}
-    (hgetB : E_ld.consts.get? B = some lcB) (hexB : Ixon.deConstantExact lcB.rawBytes = .ok cb')
+    (hgetB : E_ld.consts.get? B = some lcB) (hexB : IxVM.V05.Ixon.deConstantExact lcB.rawBytes = .ok cb')
     (hB : recordOf E B = some cb) : cb' = cb := by
   obtain ⟨hhB, haB⟩ := hload.1 B lcB hgetB
   have hrecB : Ix.Cert.recordAt E B = some cb := by

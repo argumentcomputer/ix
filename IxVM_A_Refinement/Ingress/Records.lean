@@ -190,7 +190,7 @@ theorem EnvInternalCollision.hashedCollision {E₀ : Ixon.Env} {cs : List (Call 
 /-- Every literal blob hashed during expression conversion is stored literally in `E₀.blobs` at its
 BLAKE3 address, unless `E₀` already witnesses an explicit hash collision (`EnvInternalCollision`). -/
 def BlobTableLoaded (E₀ : Ixon.Env) (blobs : List (_root_.Address × ByteArray)) : Prop :=
-  (∀ ba bs, (ba, bs) ∈ blobs → E₀.blobs.get? ba = some bs ∧ Address.blake3Pure bs = ba) ∨
+  (∀ ba bs, (ba, bs) ∈ blobs → E₀.blobs.get? ba = some bs ∧ IxVM.V05.blake3 bs = ba) ∨
   EnvInternalCollision E₀
 
 /-- Under `LoadedBy cs E₀` and `¬ V.HashedCollision committed cs`, every `(ba, bs) ∈ blobs` is
@@ -200,7 +200,7 @@ theorem BlobTableLoaded.get_of_no_collision {E₀ : Ixon.Env} {cs : List (Call F
     (hl : IxVM.Consistency.LoadedBy cs E₀)
     (nc : ¬ V.HashedCollision committed cs)
     (hb : BlobTableLoaded E₀ blobs) :
-    ∀ ba bs, (ba, bs) ∈ blobs → E₀.blobs.get? ba = some bs ∧ Address.blake3Pure bs = ba := by
+    ∀ ba bs, (ba, bs) ∈ blobs → E₀.blobs.get? ba = some bs ∧ IxVM.V05.blake3 bs = ba := by
   rcases hb with hok | hcoll
   · exact hok
   · exact absurd (hcoll.hashedCollision hl V committed) nc
@@ -226,7 +226,7 @@ theorem BlobTableLoaded.env_mono {E₀ E₁ : Ixon.Env}
 in `M` while satisfying both `LoadedBy cs E₀` and `BlobTableLoaded E₀ blobs`. -/
 private theorem build_env_with_blobs {cs : List (Call F)}
     (M : Std.HashMap _root_.Address Ixon.LazyConstant)
-    (hM : ∀ k lc, M.get? k = some lc → Hashed cs lc.rawBytes ∧ Address.blake3Pure lc.rawBytes = k)
+    (hM : ∀ k lc, M.get? k = some lc → Hashed cs lc.rawBytes ∧ IxVM.V05.blake3 lc.rawBytes = k)
     {blobs : List (_root_.Address × ByteArray)}
     (hhp : HashedPairs cs blobs) :
     ∃ E₀ : Ixon.Env,
@@ -322,8 +322,8 @@ def RawCIRep (E₀ : Ixon.Env) (h : Heap F) (a : _root_.Address) (c : Ixon.Const
       E₀.consts.get? p.block = some lcB ∧
       lcB.get? = some cb ∧
       Ix.Cert.recordAt E₀ p.block = some cb ∧
-      Ixon.deConstantExact lcB.rawBytes = .ok cb ∧
-      Ixon.deConstant lcB.rawBytes = .ok cb ∧
+      IxVM.V05.Ixon.deConstantExact lcB.rawBytes = .ok cb ∧
+      IxVM.V05.Ixon.deConstant lcB.rawBytes = .ok cb ∧
       cb.info = .muts ms ∧
       ms.toList[p.idx.toNat]? = some (.defn d) ∧
       BlobTableLoaded E₀ blobs ∧
@@ -336,8 +336,8 @@ def RawCIRep (E₀ : Ixon.Env) (h : Heap F) (a : _root_.Address) (c : Ixon.Const
       E₀.consts.get? p.block = some lcB ∧
       lcB.get? = some cb ∧
       Ix.Cert.recordAt E₀ p.block = some cb ∧
-      Ixon.deConstantExact lcB.rawBytes = .ok cb ∧
-      Ixon.deConstant lcB.rawBytes = .ok cb ∧
+      IxVM.V05.Ixon.deConstantExact lcB.rawBytes = .ok cb ∧
+      IxVM.V05.Ixon.deConstant lcB.rawBytes = .ok cb ∧
       cb.info = .muts ms ∧
       ms.toList[p.idx.toNat]? = some (.indc ind) ∧
       BlobTableLoaded E₀ blobs ∧
@@ -350,8 +350,8 @@ def RawCIRep (E₀ : Ixon.Env) (h : Heap F) (a : _root_.Address) (c : Ixon.Const
       E₀.consts.get? p.block = some lcB ∧
       lcB.get? = some cb ∧
       Ix.Cert.recordAt E₀ p.block = some cb ∧
-      Ixon.deConstantExact lcB.rawBytes = .ok cb ∧
-      Ixon.deConstant lcB.rawBytes = .ok cb ∧
+      IxVM.V05.Ixon.deConstantExact lcB.rawBytes = .ok cb ∧
+      IxVM.V05.Ixon.deConstant lcB.rawBytes = .ok cb ∧
       cb.info = .muts ms ∧
       ms.toList[p.idx.toNat]? = some (.indc ind) ∧
       ind.ctors.toList[p.cidx.toNat]? = some ct ∧
@@ -365,8 +365,8 @@ def RawCIRep (E₀ : Ixon.Env) (h : Heap F) (a : _root_.Address) (c : Ixon.Const
       E₀.consts.get? p.block = some lcB ∧
       lcB.get? = some cb ∧
       Ix.Cert.recordAt E₀ p.block = some cb ∧
-      Ixon.deConstantExact lcB.rawBytes = .ok cb ∧
-      Ixon.deConstant lcB.rawBytes = .ok cb ∧
+      IxVM.V05.Ixon.deConstantExact lcB.rawBytes = .ok cb ∧
+      IxVM.V05.Ixon.deConstant lcB.rawBytes = .ok cb ∧
       cb.info = .muts ms ∧
       ms.toList[p.idx.toNat]? = some (.recr rc) ∧
       BlobTableLoaded E₀ blobs ∧
@@ -382,10 +382,10 @@ def RawCIPtrRep (E₀ : Ixon.Env) (h : Heap F) (ptr : SourceValue F)
 /-- **`LoadedRecords`**: exact unconditional postcondition of `Ingress::get_ci` for `Seams.loaded`. -/
 def LoadedRecords (E₀ : Ixon.Env) (h : Heap F) (ptr : SourceValue F) (bytes : ByteArray) : Prop :=
   ∃ c : Ixon.Constant,
-    Ixon.deConstantExact bytes = .ok c ∧
-    Ixon.deConstant bytes = .ok c ∧
+    IxVM.V05.Ixon.deConstantExact bytes = .ok c ∧
+    IxVM.V05.Ixon.deConstant bytes = .ok c ∧
     ConstantTablesValid c ∧
-    RawCIPtrRep E₀ h ptr (Address.blake3Pure bytes) c
+    RawCIPtrRep E₀ h ptr (IxVM.V05.blake3 bytes) c
 
 theorem RawCIRep.mono {E₀ : Ixon.Env} {h₁ h₂ : Heap F} {a : _root_.Address}
     {c : Ixon.Constant} {v : SourceValue F}
@@ -539,9 +539,9 @@ theorem LoadedRecords.env_mono {E₀ E₁ : Ixon.Env} {h : Heap F} {ptr : Source
 
 private theorem singleton_consts_hashed {cs : List (Call F)} {a : _root_.Address}
     {bytes : ByteArray} (c : Ixon.Constant)
-    (hh : Hashed cs bytes) (ha : Address.blake3Pure bytes = a) :
+    (hh : Hashed cs bytes) (ha : IxVM.V05.blake3 bytes = a) :
     ∀ k lc, (({} : Std.HashMap _root_.Address Ixon.LazyConstant).insert a (mkLazyConst bytes c)).get? k =
-      some lc → Hashed cs lc.rawBytes ∧ Address.blake3Pure lc.rawBytes = k := by
+      some lc → Hashed cs lc.rawBytes ∧ IxVM.V05.blake3 lc.rawBytes = k := by
   intro k lc hget
   rcases hashmap_get?_insert_inv hget with ⟨hk, hlc⟩ | hemp
   · subst hk hlc
@@ -552,12 +552,12 @@ private theorem singleton_consts_hashed {cs : List (Call F)} {a : _root_.Address
 
 private theorem pair_consts_hashed {cs : List (Call F)} {a b : _root_.Address}
     {bytes blkBytes : ByteArray} (c cb : Ixon.Constant)
-    (hh : Hashed cs bytes) (ha : Address.blake3Pure bytes = a)
-    (hhB : Hashed cs blkBytes) (haB : Address.blake3Pure blkBytes = b) :
+    (hh : Hashed cs bytes) (ha : IxVM.V05.blake3 bytes = a)
+    (hhB : Hashed cs blkBytes) (haB : IxVM.V05.blake3 blkBytes = b) :
     ∀ k lc,
       ((({} : Std.HashMap _root_.Address Ixon.LazyConstant).insert a (mkLazyConst bytes c)).insert b
         (mkLazyConst blkBytes cb)).get? k = some lc →
-      Hashed cs lc.rawBytes ∧ Address.blake3Pure lc.rawBytes = k := by
+      Hashed cs lc.rawBytes ∧ IxVM.V05.blake3 lc.rawBytes = k := by
   intro k lc hget
   rcases hashmap_get?_insert_inv hget with ⟨hk, hlc⟩ | hinner
   · subst hk hlc
@@ -575,7 +575,7 @@ theorem get_ci_loadedRecords_spec {a : Bytes.Address} {x_addr ptr : SourceValue 
     Heap.Extends heap after ∧
       ∃ (bytes : ByteArray) (E₀ : Ixon.Env),
         Hashed cs bytes ∧
-        Address.blake3Pure bytes = Core.ixAddr a ∧
+        IxVM.V05.blake3 bytes = Core.ixAddr a ∧
         IxVM.Consistency.LoadedBy cs E₀ ∧
         LoadedRecords E₀ after ptr bytes := by
   obtain ⟨ext, bytes, c, blobs, hhash, haddr, hexact, hde, htv, hhp, hres⟩ :=
@@ -739,8 +739,8 @@ theorem RawCIRep.owner_recordAt {E₀ : Ixon.Env} {h : Heap F} {a : _root_.Addre
       E₀.consts.get? (Ix.Cert.ownerOf a c) = some lcB ∧
       lcB.get? = some cb ∧
       Ix.Cert.recordAt E₀ (Ix.Cert.ownerOf a c) = some cb ∧
-      Ixon.deConstantExact lcB.rawBytes = .ok cb ∧
-      Ixon.deConstant lcB.rawBytes = .ok cb ∧
+      IxVM.V05.Ixon.deConstantExact lcB.rawBytes = .ok cb ∧
+      IxVM.V05.Ixon.deConstant lcB.rawBytes = .ok cb ∧
       cb.info = .muts ms := by
   unfold RawCIRep at hraw
   unfold Ix.Cert.ownerOf at hproj ⊢
@@ -1344,9 +1344,9 @@ theorem LoadedRecords.toCIPtrRep (t : Ix.Kernel.RoleTable) {E₀ : Ixon.Env} {h 
     {ptr : SourceValue F} {bytes : ByteArray}
     {ci₀ : Ix.Kernel.ConstantInfo .anon}
     (hl : LoadedRecords E₀ h ptr bytes)
-    (hrd : ∀ c, Ixon.deConstant bytes = .ok c →
-      RecordReadsAs t E₀ (Address.blake3Pure bytes) c ci₀) :
-    ∃ c ci, Ixon.deConstant bytes = .ok c ∧
+    (hrd : ∀ c, IxVM.V05.Ixon.deConstant bytes = .ok c →
+      RecordReadsAs t E₀ (IxVM.V05.blake3 bytes) c ci₀) :
+    ∃ c ci, IxVM.V05.Ixon.deConstant bytes = .ok c ∧
       IxVM.Consistency.StoredAs ci ci₀ ∧ Core.CIPtrRep (Core.keyOf t) h ptr ci := by
   obtain ⟨c, _, hde, _, hptr⟩ := hl
   obtain ⟨ci, hst, hrep⟩ := hptr.toCIPtrRep t (hrd c hde)
@@ -1360,7 +1360,7 @@ theorem get_ci_iprj_toCIPtrRep {c : Core.Ctx} {bp ptr : SourceValue F} {i : F}
     {self : Nat → Option (Ix.Kernel.Reader.ReadM Core.KKey)}
     {ps : List Ix.Kernel.LevelParam} {ty₀ : Core.KExpr} {caps : Ix.Kernel.IndCaps .anon}
     (hdecB : ∀ lc, c.E.consts.get? (Core.ixAddr b) = some lc →
-      Ixon.deConstantExact lc.rawBytes = .ok cb)
+      IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok cb)
     (ev : ObsFn W "Ingress::get_ci_iprj" [bp, .field i] h ptr h' cs)
     (hg : Core.Good c cs)
     (hb : Bytes.RepAddressRef Core.addrTy h b bp)
@@ -1371,7 +1371,7 @@ theorem get_ci_iprj_toCIPtrRep {c : Core.Ctx} {bp ptr : SourceValue F} {i : F}
     (hkey : ∀ x k, cx.keyAt x = .ok k → k = c.κ x)
     (hself : ∀ idx x m k, (blockRecurAddrs (Core.ixAddr b) ms.toList)[idx]? = some x →
       self idx = some m → m = .ok k → k = c.κ x)
-    (hblob : ∀ x bs, Hashed cs bs → Address.blake3Pure bs = x → cx.blob x = some bs)
+    (hblob : ∀ x bs, Hashed cs bs → IxVM.V05.blake3 bs = x → cx.blob x = some bs)
     (hty_rd : (Ix.Kernel.Reader.MemberReader.mk' cx cb (Ix.Kernel.Reader.recParam ps) self).read
       ind.typ = .ok ty₀)
     (hty_lbb : ty₀.looseBVarsBounded 0 = true)
@@ -1406,7 +1406,7 @@ theorem get_ci_cprj_toCIPtrRepExact {c : Core.Ctx} {bp ptr : SourceValue F} {i j
     {self : Nat → Option (Ix.Kernel.Reader.ReadM Core.KKey)}
     {ps : List Ix.Kernel.LevelParam} {ty₀ : Core.KExpr}
     (hdecB : ∀ lc, c.E.consts.get? (Core.ixAddr b) = some lc →
-      Ixon.deConstantExact lc.rawBytes = .ok cb)
+      IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok cb)
     (ev : ObsFn W "Ingress::get_ci_cprj" [bp, .field i, .field j] h ptr h' cs)
     (hg : Core.Good c cs)
     (hb : Bytes.RepAddressRef Core.addrTy h b bp)
@@ -1419,7 +1419,7 @@ theorem get_ci_cprj_toCIPtrRepExact {c : Core.Ctx} {bp ptr : SourceValue F} {i j
     (hkey : ∀ x k, cx.keyAt x = .ok k → k = c.κ x)
     (hself : ∀ idx x m k, (blockRecurAddrs (Core.ixAddr b) ms.toList)[idx]? = some x →
       self idx = some m → m = .ok k → k = c.κ x)
-    (hblob : ∀ x bs, Hashed cs bs → Address.blake3Pure bs = x → cx.blob x = some bs)
+    (hblob : ∀ x bs, Hashed cs bs → IxVM.V05.blake3 bs = x → cx.blob x = some bs)
     (hty_rd : (Ix.Kernel.Reader.MemberReader.mk' cx cb (Ix.Kernel.Reader.recParam ps) self).read
       ct.typ = .ok ty₀)
     (hty_lbb : ty₀.looseBVarsBounded 0 = true)
@@ -1458,7 +1458,7 @@ theorem get_ci_cprj_toCIPtrRep {c : Core.Ctx} {bp ptr : SourceValue F} {i j : F}
     {self : Nat → Option (Ix.Kernel.Reader.ReadM Core.KKey)}
     {ps : List Ix.Kernel.LevelParam} {ty₀ : Core.KExpr}
     (hdecB : ∀ lc, c.E.consts.get? (Core.ixAddr b) = some lc →
-      Ixon.deConstantExact lc.rawBytes = .ok cb)
+      IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok cb)
     (ev : ObsFn W "Ingress::get_ci_cprj" [bp, .field i, .field j] h ptr h' cs)
     (hg : Core.Good c cs)
     (hb : Bytes.RepAddressRef Core.addrTy h b bp)
@@ -1471,7 +1471,7 @@ theorem get_ci_cprj_toCIPtrRep {c : Core.Ctx} {bp ptr : SourceValue F} {i j : F}
     (hkey : ∀ x k, cx.keyAt x = .ok k → k = c.κ x)
     (hself : ∀ idx x m k, (blockRecurAddrs (Core.ixAddr b) ms.toList)[idx]? = some x →
       self idx = some m → m = .ok k → k = c.κ x)
-    (hblob : ∀ x bs, Hashed cs bs → Address.blake3Pure bs = x → cx.blob x = some bs)
+    (hblob : ∀ x bs, Hashed cs bs → IxVM.V05.blake3 bs = x → cx.blob x = some bs)
     (hty_rd : (Ix.Kernel.Reader.MemberReader.mk' cx cb (Ix.Kernel.Reader.recParam ps) self).read
       ct.typ = .ok ty₀)
     (hty_lbb : ty₀.looseBVarsBounded 0 = true)
@@ -1488,33 +1488,32 @@ theorem get_ci_cprj_toCIPtrRep {c : Core.Ctx} {bp ptr : SourceValue F} {i j : F}
 /-! ## Section 5: `LoadFacts` Companions (`indRecord`, `inductRecord`, `canonical`) -/
 
 /-- Decode bridge for `Ix.Cert.Stream.StoredCanonical`: any stored entry at `x ∈ order` with
-`lc.get? = some cst` satisfies `Ixon.deConstantExact lc.rawBytes = .ok cst`. -/
+`lc.get? = some cst` satisfies `IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok cst`. -/
 theorem deConstantExact_of_storedCanonical {E : Ixon.Env} {order : List _root_.Address}
     {x : _root_.Address} {lc : Ixon.LazyConstant} {cst : Ixon.Constant}
-    (hcan : Ix.Cert.Stream.StoredCanonical E order) (hx : x ∈ order)
+    (hcan : IxVM.V05.StoredCanonical E order) (hx : x ∈ order)
     (hlc : E.consts.get? x = some lc) (hget : lc.get? = some cst) :
-    Ixon.deConstantExact lc.rawBytes = .ok cst := by
+    IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok cst := by
   obtain ⟨c', hc'_get, hwf, hser, _⟩ := hcan x hx lc hlc
   rw [hget] at hc'_get
   injection hc'_get with hc_eq
   subst hc_eq
   rw [← hser]
-  exact Ixon.Verify.deConstantExact_serConstant cst hwf
+  exact IxVM.V05.Ixon.deConstantExact_serConstant cst hwf
 
-/-- Decode bridge for uncached standalone `LazyConstant` entries (`lc.cache = none`, `lc.off = 0`,
-`lc.len = lc.buf.size`). -/
+/-- Decode bridge for uncached standalone `LazyConstant` entries (`lc.off = 0`,
+`lc.len = lc.buf.size`, and v0.5 `deConstantAt` succeeds with `cst`). -/
 theorem deConstantExact_of_uncached {lc : Ixon.LazyConstant} {cst : Ixon.Constant}
-    (hnone : lc.cache = none) (hoff : lc.off = 0) (hlen : lc.len = lc.buf.size)
-    (hget : lc.get? = some cst) :
-    Ixon.deConstantExact lc.rawBytes = .ok cst := by
-  simp only [Ixon.LazyConstant.get?, hnone] at hget
+    (hoff : lc.off = 0) (hlen : lc.len = lc.buf.size)
+    (hget : (IxVM.V05.Ixon.deConstantAt Ixon.loadMaxUnivNodes lc.buf lc.off lc.len).toOption = some cst) :
+    IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok cst := by
   have hraw : lc.rawBytes = lc.buf := by
     simp [Ixon.LazyConstant.rawBytes, hoff, hlen]
   rw [hraw]
   rw [hoff, hlen] at hget
-  unfold Ixon.deConstantAt at hget
-  simp only [Nat.zero_add, Nat.le_refl, ↓reduceIte] at hget
-  cases hrun : (Ixon.Bounded.getConstant Ixon.loadMaxUnivNodes).run { idx := 0, bytes := lc.buf } with
+  unfold IxVM.V05.Ixon.deConstantAt at hget
+  simp only [Nat.zero_add, Nat.le_refl, ↓reduceIte, beq_self_eq_true, Bool.and_self] at hget
+  cases hrun : (IxVM.V05.Ixon.Bounded.getConstant Ixon.loadMaxUnivNodes).run { idx := 0, bytes := lc.buf } with
   | error _ _ => simp [hrun, Except.toOption] at hget
   | ok val st =>
     simp only [hrun] at hget
@@ -1523,9 +1522,9 @@ theorem deConstantExact_of_uncached {lc : Ixon.LazyConstant} {cst : Ixon.Constan
       simp only [Except.toOption, Option.some.injEq] at hget
       subst hget
       have hprod := getConstant_of_bounded hrun
-      unfold Ixon.deConstantExact Ixon.runGetExact EStateM.run
+      unfold IxVM.V05.Ixon.deConstantExact Ixon.runGetExact EStateM.run
       rw [hprod]
-      simp [hidx]
+      simp [beq_iff_eq.mp hidx]
     · simp [Except.toOption] at hget
 
 /-- Core `LoadFacts.indRecord` proof parameterized by per-entry `deConstantExact` agreement at
@@ -1535,9 +1534,9 @@ theorem indRecord_of_deConstantExact {c : Core.Ctx}
     {a : Bytes.Address} {cm cb : Ixon.Constant} {p : Ixon.InductiveProj}
     {xs : Array Ixon.MutConst} {ind : Ixon.Inductive}
     (hdecA : ∀ lc, c.E.consts.get? (Core.ixAddr a) = some lc →
-      Ixon.deConstantExact lc.rawBytes = .ok cm)
+      IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok cm)
     (hdecB : ∀ lc, c.E.consts.get? p.block = some lc →
-      Ixon.deConstantExact lc.rawBytes = .ok cb)
+      IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok cb)
     (ev : ObsFn W "Ingress::get_ci" [addr] h ptr h' cs)
     (hg : Core.Good c cs)
     (ha : Bytes.RepAddressRef Core.addrTy h a addr)
@@ -1640,13 +1639,13 @@ theorem inductRecord_raw_tables_of_get_ci {addr ptr : SourceValue F} {h h' : Hea
       (xs : Array Ixon.MutConst) (ind : Ixon.Inductive)
       (b : Bytes.Address) (i : F),
       Hashed cs rawBytes ∧
-      Address.blake3Pure rawBytes = Core.ixAddr a ∧
-      Ixon.deConstantExact rawBytes = .ok cm ∧
-      Ixon.deConstant rawBytes = .ok cm ∧
+      IxVM.V05.blake3 rawBytes = Core.ixAddr a ∧
+      IxVM.V05.Ixon.deConstantExact rawBytes = .ok cm ∧
+      IxVM.V05.Ixon.deConstant rawBytes = .ok cm ∧
       Hashed cs blkBytes ∧
-      Address.blake3Pure blkBytes = Core.ixAddr b ∧
-      Ixon.deConstantExact blkBytes = .ok cb ∧
-      Ixon.deConstant blkBytes = .ok cb ∧
+      IxVM.V05.blake3 blkBytes = Core.ixAddr b ∧
+      IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
+      IxVM.V05.Ixon.deConstant blkBytes = .ok cb ∧
       Bytes.RepAddressRef Core.addrTy h' b blk ∧
       idx = .field i ∧
       ZMod.val i < 2 ^ 56 ∧
@@ -1735,13 +1734,13 @@ theorem inductRecord_raw_of_get_ci {addr ptr : SourceValue F} {h h' : Heap F}
       (xs : Array Ixon.MutConst) (ind : Ixon.Inductive)
       (b : Bytes.Address) (i : F),
       Hashed cs rawBytes ∧
-      Address.blake3Pure rawBytes = Core.ixAddr a ∧
-      Ixon.deConstantExact rawBytes = .ok cm ∧
-      Ixon.deConstant rawBytes = .ok cm ∧
+      IxVM.V05.blake3 rawBytes = Core.ixAddr a ∧
+      IxVM.V05.Ixon.deConstantExact rawBytes = .ok cm ∧
+      IxVM.V05.Ixon.deConstant rawBytes = .ok cm ∧
       Hashed cs blkBytes ∧
-      Address.blake3Pure blkBytes = Core.ixAddr b ∧
-      Ixon.deConstantExact blkBytes = .ok cb ∧
-      Ixon.deConstant blkBytes = .ok cb ∧
+      IxVM.V05.blake3 blkBytes = Core.ixAddr b ∧
+      IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
+      IxVM.V05.Ixon.deConstant blkBytes = .ok cb ∧
       Bytes.RepAddressRef Core.addrTy h' b blk ∧
       idx = .field i ∧
       ZMod.val i < 2 ^ 56 ∧
@@ -1769,10 +1768,10 @@ theorem inductRecord_of_get_ci_strong {c : Core.Ctx}
     (ha : Bytes.RepAddressRef Core.addrTy h a addr)
     (hld_ind : loadValue h' ptr =
       .ok (.construct Core.kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx]))
-    (hmemA : ∀ rawBytes, Hashed cs rawBytes → Address.blake3Pure rawBytes = Core.ixAddr a →
+    (hmemA : ∀ rawBytes, Hashed cs rawBytes → IxVM.V05.blake3 rawBytes = Core.ixAddr a →
       ∃ lcA, c.E.consts.get? (Core.ixAddr a) = some lcA)
     (hmemB : ∀ (b : Bytes.Address) blkBytes, Hashed cs blkBytes →
-      Address.blake3Pure blkBytes = Core.ixAddr b →
+      IxVM.V05.blake3 blkBytes = Core.ixAddr b →
       ∃ lcB, c.E.consts.get? (Core.ixAddr b) = some lcB) :
     ∃ (cm cb : Ixon.Constant) (xs : Array Ixon.MutConst) (ind : Ixon.Inductive)
       (b : Bytes.Address) (i : F),
@@ -1812,7 +1811,7 @@ theorem inductRecord_of_get_ci {c : Core.Ctx}
     (ha : Bytes.RepAddressRef Core.addrTy h a addr)
     (hld_ind : loadValue h' ptr =
       .ok (.construct Core.kciEnum "Induct" [nl, ty, np, ni, nc, u, blk, idx]))
-    (hmemA : ∀ rawBytes, Hashed cs rawBytes → Address.blake3Pure rawBytes = Core.ixAddr a →
+    (hmemA : ∀ rawBytes, Hashed cs rawBytes → IxVM.V05.blake3 rawBytes = Core.ixAddr a →
       ∃ lcA, c.E.consts.get? (Core.ixAddr a) = some lcA) :
     ∃ (cm : Ixon.Constant) (b : Bytes.Address) (i : F),
       Ix.Cert.recordAt c.E (Core.ixAddr a) = some cm ∧
@@ -1832,7 +1831,8 @@ theorem inductRecord_of_get_ci {c : Core.Ctx}
 
 /-- An empty-tables `Ixon.Constant` is wire-well-formed iff its `ConstantInfo` payload is. -/
 theorem emptyTablesConstant_wireWF {info : Ixon.ConstantInfo} :
-    (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF ↔ info.wireWF := by
+    IxVM.V05.Ixon.Constant.wireWF (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant) ↔
+      IxVM.V05.Ixon.ConstantInfo.wireWF info := by
   have h0 : (#[] : Array Ixon.Expr).size < UInt64.size := by change 0 < UInt64.size; decide
   have h1 : (#[] : Array _root_.Address).size < UInt64.size := by change 0 < UInt64.size; decide
   have h2 : (#[] : Array Ixon.Univ).size < UInt64.size := by change 0 < UInt64.size; decide
@@ -1842,50 +1842,50 @@ theorem emptyTablesConstant_wireWF {info : Ixon.ConstantInfo} :
     exact ⟨hi, h0, by simp, h1, by simp, h2, by simp, Ixon.bindersWireWF_empty⟩
 
 /-- Every projection `ConstantInfo` (`iPrj`, `cPrj`, `rPrj`, `dPrj`) over a 32-byte `Core.ixAddr b`
-trivially satisfies `(⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF` (covering the sole caller
+trivially satisfies `IxVM.V05.Ixon.Constant.wireWF (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant)` (covering the sole caller
 `DefEq/Rescue.lean:657` of `LoadFacts.canonical` unconditionally). -/
 theorem projConstant_wireWF_iPrj (idx : UInt64) (b : Bytes.Address) :
-    (⟨.iPrj ⟨idx, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF := by
+    IxVM.V05.Ixon.Constant.wireWF (⟨.iPrj ⟨idx, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ : Ixon.Constant) := by
   rw [emptyTablesConstant_wireWF]
   show (Core.ixAddr b).hash.size = 32
   exact b.size_toArray
 
 theorem projConstant_wireWF_cPrj (idx cidx : UInt64) (b : Bytes.Address) :
-    (⟨.cPrj ⟨idx, cidx, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF := by
+    IxVM.V05.Ixon.Constant.wireWF (⟨.cPrj ⟨idx, cidx, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ : Ixon.Constant) := by
   rw [emptyTablesConstant_wireWF]
   show (Core.ixAddr b).hash.size = 32
   exact b.size_toArray
 
 theorem projConstant_wireWF_rPrj (idx : UInt64) (b : Bytes.Address) :
-    (⟨.rPrj ⟨idx, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF := by
+    IxVM.V05.Ixon.Constant.wireWF (⟨.rPrj ⟨idx, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ : Ixon.Constant) := by
   rw [emptyTablesConstant_wireWF]
   show (Core.ixAddr b).hash.size = 32
   exact b.size_toArray
 
 theorem projConstant_wireWF_dPrj (idx : UInt64) (b : Bytes.Address) :
-    (⟨.dPrj ⟨idx, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF := by
+    IxVM.V05.Ixon.Constant.wireWF (⟨.dPrj ⟨idx, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ : Ixon.Constant) := by
   rw [emptyTablesConstant_wireWF]
   show (Core.ixAddr b).hash.size = 32
   exact b.size_toArray
 
-/-- Core `LoadFacts.canonical` round-trip from `Ixon.Verify.deConstantExact_serConstant`. -/
+/-- Core `LoadFacts.canonical` round-trip from `IxVM.V05.Ixon.deConstantExact_serConstant`. -/
 theorem canonical_of_deConstantExact {lc : Ixon.LazyConstant}
     {info : Ixon.ConstantInfo} {cm : Ixon.Constant}
-    (hwf : (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF)
+    (hwf : IxVM.V05.Ixon.Constant.wireWF (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant))
     (hraw : lc.rawBytes = Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩)
-    (hdec : Ixon.deConstantExact lc.rawBytes = .ok cm) :
+    (hdec : IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok cm) :
     cm.info = info := by
-  have hrt := Ixon.Verify.deConstantExact_serConstant ⟨info, #[], #[], #[], #[]⟩ hwf
+  have hrt := IxVM.V05.Ixon.deConstantExact_serConstant ⟨info, #[], #[], #[], #[]⟩ hwf
   rw [← hraw, hdec] at hrt
   injection hrt with hcm_eq
   rw [hcm_eq]
 
 /-- `LoadFacts.canonical` companion (`Core/Good.lean:302-304`) under `EnvDecoded E` and
-`(⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF`. -/
+`IxVM.V05.Ixon.Constant.wireWF (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant)`. -/
 theorem canonical_of_wireWF {E : Ixon.Env} {x : _root_.Address}
     {lc : Ixon.LazyConstant} {info : Ixon.ConstantInfo} {cm : Ixon.Constant}
     (hdec : EnvDecoded E)
-    (hwf : (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF)
+    (hwf : IxVM.V05.Ixon.Constant.wireWF (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant))
     (hlc : E.consts.get? x = some lc)
     (hraw : lc.rawBytes = Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩)
     (hget : lc.get? = some cm) :
@@ -1896,11 +1896,11 @@ theorem canonical_of_wireWF {E : Ixon.Env} {x : _root_.Address}
   subst heq
   exact canonical_of_deConstantExact hwf hraw hex'
 
-/-- `LoadFacts.canonical` companion under `Ix.Cert.Stream.StoredCanonical E order` (`x ∈ order`). -/
+/-- `LoadFacts.canonical` companion under `IxVM.V05.StoredCanonical E order` (`x ∈ order`). -/
 theorem canonical_of_wireWF_storedCanonical {E : Ixon.Env} {order : List _root_.Address}
     {x : _root_.Address} {lc : Ixon.LazyConstant} {info : Ixon.ConstantInfo} {cm : Ixon.Constant}
-    (hcan : Ix.Cert.Stream.StoredCanonical E order) (hx : x ∈ order)
-    (hwf : (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF)
+    (hcan : IxVM.V05.StoredCanonical E order) (hx : x ∈ order)
+    (hwf : IxVM.V05.Ixon.Constant.wireWF (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant))
     (hlc : E.consts.get? x = some lc)
     (hraw : lc.rawBytes = Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩)
     (hget : lc.get? = some cm) :
@@ -1910,11 +1910,11 @@ theorem canonical_of_wireWF_storedCanonical {E : Ixon.Env} {order : List _root_.
 /-- `LoadFacts.canonical` companion for uncached standalone `LazyConstant` entries. -/
 theorem canonical_of_wireWF_uncached {lc : Ixon.LazyConstant}
     {info : Ixon.ConstantInfo} {cm : Ixon.Constant}
-    (hnone : lc.cache = none) (hoff : lc.off = 0) (hlen : lc.len = lc.buf.size)
-    (hwf : (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF)
+    (hoff : lc.off = 0) (hlen : lc.len = lc.buf.size)
+    (hwf : IxVM.V05.Ixon.Constant.wireWF (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant))
     (hraw : lc.rawBytes = Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩)
-    (hget : lc.get? = some cm) :
+    (hget : (IxVM.V05.Ixon.deConstantAt Ixon.loadMaxUnivNodes lc.buf lc.off lc.len).toOption = some cm) :
     cm.info = info :=
-  canonical_of_deConstantExact hwf hraw (deConstantExact_of_uncached hnone hoff hlen hget)
+  canonical_of_deConstantExact hwf hraw (deConstantExact_of_uncached hoff hlen hget)
 
 end IxVM.Refinement.Ingress

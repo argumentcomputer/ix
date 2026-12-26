@@ -70,7 +70,7 @@ is that constructor's**: the twin of `iprj_key_block` (the store holds the const
 projection at its address; the projections a hashed block's addresses hold are its own). -/
 theorem cprj_key_block {t : Ix.Kernel.RoleTable} (htwf : t.wf = true) {E : Ixon.Env}
     (hdec : Ingress.EnvDecoded E) (hP : HashedBlockProjectionsHeld E) {B b : _root_.Address}
-    {j' : Nat} (hproj : recordOf E (ctorAddr B 0 j') = some (constructorProjection B 0 j'))
+    {j' : Nat} (hproj : recordOf E (IxVM.V05.ctorAddr B 0 j') = some (constructorProjection B 0 j'))
     (hbh : Core.HashedBlockAt E b) {i j : Nat}
     (hkey : Core.keyOf t (Core.cprjAddr b i j) = Core.keyOf t (Core.cprjAddr B 0 j')) :
     b = B ∧ i.toUInt64 = (0 : Nat).toUInt64 ∧ j.toUInt64 = j'.toUInt64 := by
@@ -124,7 +124,7 @@ structure BlockInstall (c : Core.Ctx) (new : List (ConstantInfo .anon)) (B : _ro
   muts : cb.info = .muts #[.indc ind]
   formerRec : recordOf c.E (Core.iprjAddr B 0) = some (memberProjection B 0 (.indc ind))
   ctorRec : ∀ j < ind.ctors.size,
-    recordOf c.E (ctorAddr B 0 j) = some (constructorProjection B 0 j)
+    recordOf c.E (IxVM.V05.ctorAddr B 0 j) = some (constructorProjection B 0 j)
   bounds : ind.params.toNat < 2 ^ 56 ∧ ind.indices.toNat < 2 ^ 56 ∧ ind.ctors.size < 2 ^ 56
   used : Decl.UsedRefsStored c.t (appCtx c new).env cb
   former : ∃ ty₀ ty' : Ix.Kernel.Expr .anon,

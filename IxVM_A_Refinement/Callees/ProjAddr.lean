@@ -7,7 +7,7 @@ import IxVM_A.Obs.KernelCheck
 
 Step lemmas for:
 * `Blake3::bytes_to_addr`: hashes a represented byte stream (`RepBytes`) under `CoreGood` and stores
-  its 32-byte BLAKE3 digest (`Address.blake3Pure`);
+  its 32-byte BLAKE3 digest (`IxVM.V05.blake3`);
 * `KernelCheck::projection_addr_ctor`: builds, serializes, and hashes the constructor-projection
   record `(i, j, block)` (`cprjAddr`);
 * `Ingress::build_recur_addrs`: builds, serializes, and hashes the member-projection records of a
@@ -28,11 +28,11 @@ set_option linter.unreachableTactic false
 namespace ProjAddrAux
 
 theorem blake3Pure_eq_ixAddr (bytes : List UInt8) :
-    Address.blake3Pure ⟨bytes.toArray⟩ = ixAddr (Blake3.Pure.digest bytes) := by
+    IxVM.V05.blake3 ⟨bytes.toArray⟩ = ixAddr (Blake3.Pure.digest bytes) := by
   first
   | rfl
-  | (simp [Address.blake3Pure, Blake3.Pure.hash, ixAddr]; done)
-  | (unfold Address.blake3Pure Blake3.Pure.hash ixAddr; simp)
+  | (simp [IxVM.V05.blake3, Blake3.Pure.hash, ixAddr]; done)
+  | (unfold IxVM.V05.blake3 Blake3.Pure.hash ixAddr; simp)
 
 end ProjAddrAux
 
@@ -42,7 +42,7 @@ theorem bytes_to_addr_step (c : ScopedCtx) {args : List (SourceValue F)} {h h' :
     {r : SourceValue F} {calls : List (Call F)}
     (ev : ObsFn W "Blake3::bytes_to_addr" args h r h' calls) :
     ∀ bp (bytes : List UInt8), args = [bp] → CoreGood c calls → RepBytes h bytes bp →
-      ∃ a : Bytes.Address, RepAddr h' a r ∧ ixAddr a = Address.blake3Pure ⟨bytes.toArray⟩ := by
+      ∃ a : Bytes.Address, RepAddr h' a r ∧ ixAddr a = IxVM.V05.blake3 ⟨bytes.toArray⟩ := by
   intro bp bytes hargs good hbytes
   subst hargs
   have hstream : Ingress.Stream h bytes bp := by

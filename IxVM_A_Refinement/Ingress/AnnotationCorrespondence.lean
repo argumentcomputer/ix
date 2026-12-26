@@ -214,8 +214,8 @@ theorem observed_roots_same_annotation {κ : _root_.Address → Core.KKey} [∀ 
       [ep₂, sh₂, refs₂, rec₂, univs₂, tbl₂, .field root] h₂ kp₂ after₂ calls₂)
     (keyed : ∀ a k, cx.keyAt a = .ok k → k = κ a)
     (selfKeyed : ∀ i a m k, recurAddrs[i]? = some a → self i = some m → m = .ok k → k = κ a)
-    (blobs₁ : ∀ a bytes, Hashed calls₁ bytes → Address.blake3Pure bytes = a → cx.blob a = some bytes)
-    (blobs₂ : ∀ a bytes, Hashed calls₂ bytes → Address.blake3Pure bytes = a → cx.blob a = some bytes)
+    (blobs₁ : ∀ a bytes, Hashed calls₁ bytes → IxVM.V05.blake3 bytes = a → cx.blob a = some bytes)
+    (blobs₂ : ∀ a bytes, Hashed calls₂ bytes → IxVM.V05.blake3 bytes = a → cx.blob a = some bytes)
     {readerType : Core.KExpr}
     (read : (Ix.Kernel.Reader.MemberReader.mk' cx src (Ix.Kernel.Reader.recParam ps) self).read e =
       .ok readerType)

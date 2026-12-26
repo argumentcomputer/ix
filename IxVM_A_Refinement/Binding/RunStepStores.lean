@@ -45,8 +45,8 @@ def RunStepStores (calls : List (Call F)) (t : Ix.Kernel.RoleTable) (E₀ : Ixon
     (∀ a lr, R.consts.get? a = some lr → E₀.consts.get? a = some lr) →
     (∀ a b, R.blobs.get? a = some b → E₀.blobs.get? a = some b) →
     AgreesCommitted R →
-    (R.consts.get? Ix.HostAdmission.Merkle.padding = none ∧
-      R.blobs.get? Ix.HostAdmission.Merkle.padding = none) →
+    (R.consts.get? IxVM.V05.Merkle.padding = none ∧
+      R.blobs.get? IxVM.V05.Merkle.padding = none) →
     ∃ Ec : Ixon.Env, RecordsFor R Ec ∧ StepStore calls t E₀ Ec
 
 /-- **The record stores exist under the no-collision alternative.** -/
@@ -60,7 +60,7 @@ theorem runStepStores_of_noCollision {V : View} {extra : List ByteArray}
   -- what the store holds, the run hashed
   have hheld : ∀ (x : _root_.Address) (held : ByteArray),
       ((∃ lc, R.consts.get? x = some lc ∧ lc.rawBytes = held) ∨ R.blobs.get? x = some held) →
-        Hashed calls held ∧ Address.blake3Pure held = x := by
+        Hashed calls held ∧ IxVM.V05.blake3 held = x := by
     intro x held h
     rcases h with ⟨lc, hl, hraw⟩ | hbl
     · have h1 := hS.loaded.1 x lc (hcon x lc hl)

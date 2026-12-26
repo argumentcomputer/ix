@@ -202,7 +202,7 @@ theorem typing_skeleton_carried
   · exact Or.inl hnc
   · refine Or.inr ?_
     have ht : t.check = .ok () :=
-      ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ t).mp hadm).wellFormed
+      ((IxVM.V05.admitBinding_ok_iff _ t).mp hadm).wellFormed
     have hextra : ∀ x ∈ committedFootprint, x ∈ bytes :: tb :: committedFootprint :=
       fun x hx => List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hx)
     rcases hclaim bytes c hde hdig hscope V seeds hseeds ctx hctx tb t hadm with

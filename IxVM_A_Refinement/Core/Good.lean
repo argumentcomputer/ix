@@ -70,7 +70,7 @@ stored address is the records' data at that address. -/
 theorem load_escape {E : Ixon.Env} {calls : List (Call F)} {x : _root_.Address}
     {lc : Ixon.LazyConstant} (hst : E.consts.get? x = some lc)
     (nc : ¬ View.HashedCollision { env := E } [] calls) :
-    ∀ bytes, Hashed calls bytes → Address.blake3Pure bytes = x → bytes = lc.rawBytes := by
+    ∀ bytes, Hashed calls bytes → IxVM.V05.blake3 bytes = x → bytes = lc.rawBytes := by
   intro bytes hh hx
   by_cases heq : bytes = lc.rawBytes
   · exact heq
@@ -403,7 +403,7 @@ structure LoadFacts (c : Ctx) : Prop where
   byte window, which the loader layer builds by decoding those bytes: the claim's canonical store
   (`Ix.Cert.Stream.StoredCanonical`) and `serConstant`'s injectivity on wire-valid constants. -/
   canonical : ∀ (x : _root_.Address) (lc : Ixon.LazyConstant) (info : Ixon.ConstantInfo),
-    (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF →
+    IxVM.V05.Ixon.Constant.wireWF (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant) →
     c.E.consts.get? x = some lc → lc.rawBytes = Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩ →
       ∀ cm, lc.get? = some cm → cm.info = info
 

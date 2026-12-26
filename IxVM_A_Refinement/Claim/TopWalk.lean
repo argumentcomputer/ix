@@ -50,7 +50,7 @@ structure TopWalkCore (calls : List (Call F)) (bAddr : _root_.Address)
     (t : Ix.Kernel.RoleTable) (seeds : List _root_.Address) (E₀ : Ixon.Env)
     (lim : Option Nat) (Top : _root_.Address → Prop) (rank : _root_.Address → Nat) : Prop where
   topLim : lim = some 77 ∨ lim = none
-  table : ∃ tb, Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨bAddr, tb⟩ = .ok t
+  table : ∃ tb, IxVM.V05.admitBinding ⟨bAddr, tb⟩ = .ok t
   runStore : LoadedReads.RunStore calls E₀
   hashedStored : LoadedReads.HashedRecordsStored calls E₀
   seedsTop : ∀ a ∈ seeds, Top a
@@ -336,8 +336,8 @@ theorem exists_min_rec {recs : List (TopRec calls b.address t lim)} {a : _root_.
 among them and refused by `assert_claimable`, when the run hashed no collision. -/
 theorem topWalkCore_of_recs
     (hnoColl : ∀ b₁ b₂ : ByteArray, Hashed calls b₁ → Hashed calls b₂ →
-      Address.blake3Pure b₁ = Address.blake3Pure b₂ → b₁ = b₂)
-    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash b = .ok t)
+      IxVM.V05.blake3 b₁ = IxVM.V05.blake3 b₂ → b₁ = b₂)
+    (hadm : IxVM.V05.admitBinding b = .ok t)
     (hlim : lim = some 77 ∨ lim = none)
     (recs : List (TopRec calls b.address t lim)) (hcl : TopRecsClosed recs)
     {seeds : List _root_.Address} (hseeds : ∀ a ∈ seeds, a ∈ recs.map (·.addr))
@@ -440,7 +440,7 @@ theorem topWalkCore_of_recs
   · intro x ro c hTx hqr hof hc
     obtain ⟨r, hr, rfl, -, rfl⟩ := hmin x c hTx hc
     have hrefs : r.c.refs.size < 8589934592 := by
-      have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound r.rawBytes r.c r.hdeExact
+      have hres := IxVM.V05.Ixon.deConstantExact_resource_bound r.rawBytes r.c r.hdeExact
       have hsz := r.hsz
       have : r.c.refs.size ≤ r.c.resourceSize := by dsimp [Ixon.Constant.resourceSize]; omega
       omega
@@ -497,7 +497,7 @@ theorem TopWalkCore.check_ok {calls : List (Call F)} {bAddr : _root_.Address}
     {lim : Option Nat} {Top : _root_.Address → Prop} {rank : _root_.Address → Nat}
     (hW : TopWalkCore calls bAddr t seeds E₀ lim Top rank) : t.check = .ok () := by
   obtain ⟨tb, hadm⟩ := hW.table
-  exact ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ t).mp hadm).wellFormed
+  exact ((IxVM.V05.admitBinding_ok_iff _ t).mp hadm).wellFormed
 
 /-- **`InertClause` of every step** (`hinert`), from A2. -/
 theorem TopWalkCore.inertClause {calls : List (Call F)} {bAddr : _root_.Address}
@@ -527,13 +527,13 @@ top-level limit (`some 77` validating, `none` assumed) its walk exports `TopWalk
 theorem claimPhase_typing_check
     {d : Digest} {value : SourceValue F} {heap : Heap F} {calls : List (Call F)}
     (ev : ObsFn W verifyClaim [digestValue d] [] value heap calls)
-    {bytes : ByteArray} {c : Ix.Claim} (hde : Ix.Claim.de bytes = .ok c)
-    (hpack : packDigest (Address.blake3Pure bytes) = d)
+    {bytes : ByteArray} {c : Ix.Claim} (hde : IxVM.V05.Claim.de bytes = .ok c)
+    (hpack : packDigest (IxVM.V05.blake3 bytes) = d)
     (hscope : InScopeTyping c)
     {V : View} {seeds : List _root_.Address} (hseeds : ClaimSeeds c V seeds)
     {ctx : Ix.ClaimContext} (hctx : c.context? = some ctx) {tb : ByteArray}
     {t : Ix.Kernel.RoleTable}
-    (hadm : Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨ctx.binding, tb⟩ = .ok t) :
+    (hadm : IxVM.V05.admitBinding ⟨ctx.binding, tb⟩ = .ok t) :
     V.HashedCollision (bytes :: tb :: committedFootprint) calls ∨
     ∃ lim : Option Nat, (lim = some 77 ∨ lim = none) ∧
       ((∃ (E₀ : Ixon.Env) (Top : _root_.Address → Prop) (rank : _root_.Address → Nat),

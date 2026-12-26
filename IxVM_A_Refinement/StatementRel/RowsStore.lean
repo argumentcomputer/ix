@@ -111,15 +111,15 @@ theorem get?_inv (h : Committed rows) {a : _root_.Address} {lc : Ixon.LazyConsta
 
 theorem record_of_mem (h : Committed rows) {a : _root_.Address} {c : Ixon.Constant}
     (hm : (a, c) ∈ rows) : recordOf (rowsEnv rows) a = some c := by
-  have hdec : Ixon.deConstantExact (Ixon.serConstant c) = .ok c :=
+  have hdec : IxVM.V05.Ixon.deConstantExact (Ixon.serConstant c) = .ok c :=
     (committedPrelude_rows (a, c) (h.sub (a, c) hm)).2
   have h1 : recordOf (rowsEnv rows) a =
-      (Ixon.deConstantExact (mkLazy (Ixon.serConstant c) c).rawBytes).toOption :=
+      (IxVM.V05.Ixon.deConstantExact (mkLazy (Ixon.serConstant c) c).rawBytes).toOption :=
     (congrArg (fun (o : Option Ixon.LazyConstant) =>
-      o.bind fun lc => (Ixon.deConstantExact lc.rawBytes).toOption) (get?_of_mem h hm)).trans
+      o.bind fun lc => (IxVM.V05.Ixon.deConstantExact lc.rawBytes).toOption) (get?_of_mem h hm)).trans
       rfl
-  have h2 : Ixon.deConstantExact (mkLazy (Ixon.serConstant c) c).rawBytes = .ok c :=
-    (congrArg Ixon.deConstantExact (mkLazy_rawBytes _ _)).trans hdec
+  have h2 : IxVM.V05.Ixon.deConstantExact (mkLazy (Ixon.serConstant c) c).rawBytes = .ok c :=
+    (congrArg IxVM.V05.Ixon.deConstantExact (mkLazy_rawBytes _ _)).trans hdec
   exact h1.trans ((congrArg Except.toOption h2).trans rfl)
 
 theorem record_inv (h : Committed rows) {a : _root_.Address} {c : Ixon.Constant}
@@ -128,7 +128,7 @@ theorem record_inv (h : Committed rows) {a : _root_.Address} {c : Ixon.Constant}
   | none =>
     have hn : recordOf (rowsEnv rows) a = none :=
       (congrArg (fun (o : Option Ixon.LazyConstant) =>
-        o.bind fun lc => (Ixon.deConstantExact lc.rawBytes).toOption) hg).trans rfl
+        o.bind fun lc => (IxVM.V05.Ixon.deConstantExact lc.rawBytes).toOption) hg).trans rfl
     rw [hn] at hr
     cases hr
   | some lc =>
@@ -183,9 +183,9 @@ theorem hashed (h : Committed rows) : EnvSelfHashed (rowsEnv rows) := by
     rw [blobs_none a] at hg
     cases hg
 
-theorem zeroFree (hz : hasKeyIn rows Ix.HostAdmission.Merkle.padding = false) :
-    (rowsEnv rows).consts.get? Ix.HostAdmission.Merkle.padding = none ∧
-      (rowsEnv rows).blobs.get? Ix.HostAdmission.Merkle.padding = none :=
+theorem zeroFree (hz : hasKeyIn rows IxVM.V05.Merkle.padding = false) :
+    (rowsEnv rows).consts.get? IxVM.V05.Merkle.padding = none ∧
+      (rowsEnv rows).blobs.get? IxVM.V05.Merkle.padding = none :=
   ⟨get?_of_not_hasKey hz, blobs_none _⟩
 
 theorem committed (h : Committed rows) : AgreesCommitted (rowsEnv rows) := by
@@ -206,7 +206,7 @@ theorem record_of_proj (h : Committed rows)
     (hp : (expectedProjsOf rows).map (fun p => (findProjOf rows p).map (·.2)) =
       (expectedProjsOf rows).map some)
     {p : Ixon.Constant} (hmem : p ∈ expectedProjsOf rows) :
-    recordOf (rowsEnv rows) (Address.blake3Pure (Ixon.serConstant p)) = some p := by
+    recordOf (rowsEnv rows) (IxVM.V05.blake3 (Ixon.serConstant p)) = some p := by
   have hfound : (findProjOf rows p).map (·.2) = some p := map_eq_pointwise hp p hmem
   cases hf : findProjOf rows p with
   | none =>

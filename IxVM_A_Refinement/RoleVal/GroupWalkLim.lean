@@ -403,8 +403,8 @@ theorem ValidateRoleIn.op_certificate_walks {calls : List (Call F)} {bAddr : _ro
     (ha : t.addressOf? ro = some a) (hm : (ro, arr) ∈ t.evidence.toList)
     (hthm : Ix.Kernel.Evidence.proof thm ∈ arr.toList) :
     ∃ (rawBytes : ByteArray) (c : Ixon.Constant),
-      rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧ Address.blake3Pure rawBytes = thm ∧
-      Ixon.deConstantExact rawBytes = .ok c ∧
+      rawBytes.size < 4294967296 ∧ Hashed calls rawBytes ∧ IxVM.V05.blake3 rawBytes = thm ∧
+      IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
       CertRefsGuardedIn calls bAddr t (groupValLimit g) a c ∧
       ∀ j : Nat, (hj : j < c.refs.toList.length) → j ∈ BaseSeams.usedRefIdxs c →
         c.refs.toList[j] ≠ a →

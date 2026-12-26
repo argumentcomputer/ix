@@ -3738,7 +3738,7 @@ theorem rec_raw_scoped_and_keys_of_header_lets {calls : List (Call F)} {t : Ix.K
     (ht : t.check = .ok ())
     (hS : LoadedReads.RunStore calls E₀) (hbd : Bounded calls)
     (hcrb : recordOf E₀ rb = some crb) (hrs_muts : crb.info = .muts rs)
-    (hr_mem : recordOf E₀ (memberAddr rb k (.recr rc)) = some (memberProjection rb k (.recr rc)))
+    (hr_mem : recordOf E₀ (IxVM.V05.memberAddr rb k (.recr rc)) = some (memberProjection rb k (.recr rc)))
     (hrk : rs[k]? = some (.recr rc))
     (hgt1 : 1 < rs.size) (hnp_lt : np < 72057594037927936)
     (hrs_lt : rs.size < 2 ^ 39) (htot_lt : tot < 2 ^ 39)

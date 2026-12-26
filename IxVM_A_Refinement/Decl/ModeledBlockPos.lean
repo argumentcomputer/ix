@@ -922,8 +922,8 @@ structure InstalledContFacts (c : ScopedCtx) : Prop where
       c.env.find? (c.κ (iprjAddr cblk i)) = some (.indInfo cv caps) ∧
       Ix.Cert.recordAt c.E (iprjAddr cblk i) = some cm ∧
       cm.info = .iPrj ip ∧ ip.block = cblk) →
-    Good c.toCtx cs → Hashed cs bytes → Address.blake3Pure bytes = cblk →
-    Ixon.deConstantExact bytes = .ok cb →
+    Good c.toCtx cs → Hashed cs bytes → IxVM.V05.blake3 bytes = cblk →
+    IxVM.V05.Ixon.deConstantExact bytes = .ok cb →
     ∃ (ms : Array Ixon.MutConst) (ak : Nat),
       Ix.Cert.recordAt c.E cblk = some cb ∧
       cb.info = .muts ms ∧
@@ -3930,8 +3930,8 @@ theorem build_flat_originals_muts_spec {c : ScopedCtx} {bBlk : Bytes.Address}
     ∃ (ak : Nat) (cb : Ixon.Constant) (ms : Array Ixon.MutConst) (addrs : List Bytes.Address)
       (blkBytes : ByteArray) (hlen : addrs.length = ak),
       Hashed cs_root blkBytes ∧
-      Address.blake3Pure blkBytes = ixAddr bBlk ∧
-      Ixon.deConstantExact blkBytes = .ok cb ∧
+      IxVM.V05.blake3 blkBytes = ixAddr bBlk ∧
+      IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
       Ix.Cert.recordAt c.E (ixAddr bBlk) = some cb ∧
       cb.info = .muts ms ∧
       0 < ak ∧ ak ≤ ms.size ∧ ak < 72057594037927936 ∧
@@ -4025,8 +4025,8 @@ theorem build_flat_originals_muts_spec {c : ScopedCtx} {bBlk : Bytes.Address}
           Ixon.serConstant ⟨.iPrj ⟨j.toUInt64, ixAddr bBlk⟩, #[], #[], #[], #[]⟩ := by
         by_contra hne
         exact hgood_root.1 (.inl ⟨iprjAddr (ixAddr bBlk) i, _, _, .inr (.inr ⟨hhi, rfl⟩), hhj, Ne.symm hne, hip_eq.symm⟩)
-      have hci := Ixon.Verify.deConstantExact_serConstant _ (Ingress.projConstant_wireWF_iPrj i.toUInt64 bBlk)
-      have hcj := Ixon.Verify.deConstantExact_serConstant _ (Ingress.projConstant_wireWF_iPrj j.toUInt64 bBlk)
+      have hci := IxVM.V05.Ixon.deConstantExact_serConstant _ (Ingress.projConstant_wireWF_iPrj i.toUInt64 bBlk)
+      have hcj := IxVM.V05.Ixon.deConstantExact_serConstant _ (Ingress.projConstant_wireWF_iPrj j.toUInt64 bBlk)
       rw [hbytes_eq, hcj] at hci
       injection hci with hc_eq
       have hinfo_eq : Ixon.ConstantInfo.iPrj ⟨j.toUInt64, ixAddr bBlk⟩ =
@@ -5641,8 +5641,8 @@ private theorem container_hget_ind {c : ScopedCtx} {bCblk : Bytes.Address}
     (hef : CoreEnvFacts c.toCtx) (hlf : ScopedLoadFacts c)
     (hgood_root : CoreGood c cs_root)
     (hhash_blk : Hashed cs_root blkBytes)
-    (haddr_blk : Address.blake3Pure blkBytes = ixAddr bCblk)
-    (hde_blk : Ixon.deConstantExact blkBytes = .ok cb)
+    (haddr_blk : IxVM.V05.blake3 blkBytes = ixAddr bCblk)
+    (hde_blk : IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb)
     (hcb_info : cb.info = .muts ms)
     (hak_lt : ak < 72057594037927936)
     (hprefix : ∀ i < ms.size, (∃ ind, ms[i]? = some (.indc ind)) ↔ i < ak) :
@@ -5748,7 +5748,7 @@ private theorem container_hconst_transfer_aux {c : ScopedCtx} {bCblk : Bytes.Add
           by_contra hne
           exact hgood_root.noCollision (.inl ⟨iprjAddr (ixAddr bCblk) m, _, _,
             .inr (.inr ⟨hhash_m, rfl⟩), hhash_raw_root, hne, haddr_raw.trans ha_eq⟩)
-        have hde_m := Ixon.Verify.deConstantExact_serConstant _ (Ingress.projConstant_wireWF_iPrj m.toUInt64 bCblk)
+        have hde_m := IxVM.V05.Ixon.deConstantExact_serConstant _ (Ingress.projConstant_wireWF_iPrj m.toUInt64 bCblk)
         rw [hbytes_eq, hde_m] at hde_raw
         injection hde_raw with hcm_eq
         have hinfo_eq := congrArg Ixon.Constant.info hcm_eq
@@ -5777,7 +5777,7 @@ private theorem container_hconst_transfer_aux {c : ScopedCtx} {bCblk : Bytes.Add
         by_contra hne
         exact hgood_root.noCollision (.inl ⟨iprjAddr (ixAddr bCblk) m, _, _,
           .inr (.inr ⟨hhash_m, rfl⟩), hhash_raw_root, hne, haddr_raw.trans ha_eq⟩)
-      have hde_m := Ixon.Verify.deConstantExact_serConstant _ (Ingress.projConstant_wireWF_iPrj m.toUInt64 bCblk)
+      have hde_m := IxVM.V05.Ixon.deConstantExact_serConstant _ (Ingress.projConstant_wireWF_iPrj m.toUInt64 bCblk)
       rw [hbytes_eq, hde_m] at hde_raw
       injection hde_raw with hcm_eq; subst hcm_eq
       rcases hraw_res with ⟨_, _, _, _, _, v_ind, _, _, _, _, _, _, hld_ind,
@@ -6327,8 +6327,8 @@ private def P_group (S : PosShared) (n : Nat) : Prop :=
       let grpNames := (List.range ak).map fun m => S.cS₀.κ (iprjAddr (ixAddr bCblk) m)
       0 < ak ∧ ak ≤ ms.size ∧ ak < 72057594037927936 ∧
       Hashed S.cs_root blkBytes ∧
-      Address.blake3Pure blkBytes = ixAddr bCblk ∧
-      Ixon.deConstantExact blkBytes = .ok cb ∧
+      IxVM.V05.blake3 blkBytes = ixAddr bCblk ∧
+      IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
       Ix.Cert.recordAt S.cS₀.E (ixAddr bCblk) = some cb ∧
       cb.info = .muts ms ∧
       (∀ i < ms.size, (∃ ind, ms[i]? = some (.indc ind)) ↔ i < ak) ∧
@@ -6368,8 +6368,8 @@ private def P_group_go (S : PosShared) (n : Nat) : Prop :=
     pos + addrs_suf.length = ak →
     0 < ak → ak ≤ ms.size → ak < 72057594037927936 →
     Hashed S.cs_root blkBytes →
-    Address.blake3Pure blkBytes = ixAddr bCblk →
-    Ixon.deConstantExact blkBytes = .ok cb →
+    IxVM.V05.blake3 blkBytes = ixAddr bCblk →
+    IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb →
     Ix.Cert.recordAt S.cS₀.E (ixAddr bCblk) = some cb →
     cb.info = .muts ms →
     (∀ i < ms.size, (∃ ind, ms[i]? = some (.indc ind)) ↔ i < ak) →
@@ -6442,8 +6442,8 @@ private def P_aux_ctors (S : PosShared) (n : Nat) : Prop :=
     aidx < ak → 0 < ak → ak ≤ ms.size → ak < 72057594037927936 →
     c_idx ≤ ind.ctors.size → ind.ctors.size < 72057594037927936 →
     Hashed S.cs_root blkBytes →
-    Address.blake3Pure blkBytes = ixAddr bCblk →
-    Ixon.deConstantExact blkBytes = .ok cb →
+    IxVM.V05.blake3 blkBytes = ixAddr bCblk →
+    IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb →
     Ix.Cert.recordAt S.cS₀.E (ixAddr bCblk) = some cb →
     cb.info = .muts ms →
     ms[aidx]? = some (.indc ind) →
@@ -7012,7 +7012,7 @@ private theorem pos_group_go_step (S : PosShared) (n : Nat)
         by_contra hne
         exact S.hgood_root.noCollision (.inl ⟨iprjAddr (ixAddr bCblk) pos, _, _,
           .inr (.inr ⟨hhash_pos, rfl⟩), hhash_raw_root, hne, haddr_raw.trans ha_ix⟩)
-      have hde_pos := Ixon.Verify.deConstantExact_serConstant _ (Ingress.projConstant_wireWF_iPrj pos.toUInt64 bCblk)
+      have hde_pos := IxVM.V05.Ixon.deConstantExact_serConstant _ (Ingress.projConstant_wireWF_iPrj pos.toUInt64 bCblk)
       rw [hraw_eq, hde_pos] at hde_raw
       injection hde_raw with hcm_eq
       have hinfo_eq := congrArg Ixon.Constant.info hcm_eq

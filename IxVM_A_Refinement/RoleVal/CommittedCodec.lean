@@ -710,10 +710,10 @@ private theorem ixAddr_eq_mkAddr_toList (d : Vector UInt8 32) :
 
 theorem admissionHash_of_checkHashChunks {chunks : List (List UInt8)} {addrBytes : List UInt8}
     (h : checkHashChunks chunks addrBytes = true) :
-    Address.admissionHash ⟨chunks.flatten.toArray⟩ = mkAddr addrBytes := by
+    IxVM.V05.blake3 ⟨chunks.flatten.toArray⟩ = mkAddr addrBytes := by
   simp only [checkHashChunks, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
   obtain ⟨⟨hv, hctr⟩, hbytes⟩ := h
-  rw [Address.admissionHash_eq, Ingress.blake3Pure_eq, ← digestCV8_spec chunks hv hctr,
+  rw [Ingress.blake3Pure_eq, ← digestCV8_spec chunks hv hctr,
       ixAddr_eq_mkAddr_toList, hbytes]
 
 /-! ## Proof-free structural `wireWF` checker (`validConstantFast`) -/
@@ -993,7 +993,8 @@ private theorem validMutFast_ok : ∀ {m : Ixon.MutConst}, validMutFast m = true
     obtain ⟨hsz, hrl⟩ := validArrayFast_ok (fun rl hr => validExprFast_ok hr) h.2
     exact ⟨validExprFast_ok h.1, hsz, hrl⟩
 
-private theorem validInfoFast_ok : ∀ {ci : Ixon.ConstantInfo}, validInfoFast ci = true → ci.wireWF
+private theorem validInfoFast_ok :
+    ∀ {ci : Ixon.ConstantInfo}, validInfoFast ci = true → IxVM.V05.Ixon.ConstantInfo.wireWF ci
   | .defn d, h => validMutFast_ok (m := .defn d) h
   | .recr r, h => validMutFast_ok (m := .recr r) h
   | .axio a, h => validExprFast_ok h
@@ -1005,7 +1006,7 @@ private theorem validInfoFast_ok : ∀ {ci : Ixon.ConstantInfo}, validInfoFast c
   | .muts ms, h => validArrayFast_ok (fun _ hm => validMutFast_ok hm) h
 
 private theorem validConstantFast_ok {c : Ixon.Constant} (h : validConstantFast c = true) :
-    c.wireWF := by
+    IxVM.V05.Ixon.Constant.wireWF c := by
   simp only [validConstantFast, Bool.and_eq_true] at h
   obtain ⟨⟨⟨⟨hinfo, hsh⟩, hrefs⟩, hunivs⟩, hbind⟩ := h
   obtain ⟨hsh_sz, hsh_wf⟩ := validArrayFast_ok (fun _ he => validExprFast_ok he) hsh
@@ -2168,18 +2169,18 @@ def checkConstBytesFast (c : Ixon.Constant) (bs : List UInt8) : Bool :=
 
 theorem deConstant_of_checkConstBytesFast {c : Ixon.Constant} {bs : List UInt8}
     (h : checkConstBytesFast c bs = true) :
-    Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
+    IxVM.V05.Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
       Ix.Kernel.Reader.preludeMaxUnivNodes ⟨bs.toArray⟩ = .ok c := by
   simp only [checkConstBytesFast, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨hval, henc⟩, hbytes⟩, huniv⟩, hbind⟩, hmodes⟩ := h
   rw [univNodesFast_eq] at huniv
   rw [bindersCanonicalFast_eq] at hbind
   rw [modesCanonicalFast_eq] at hmodes
-  rw [Ixon.Verify.Canonical.deConstant_ok_iff]
+  rw [IxVM.V05.Ixon.Canonical.deConstant_ok_iff]
   refine ⟨validConstantFast_ok hval, serConstant_of_encConstantFuel henc, ?_, huniv, hbind, hmodes⟩
   simpa [ByteArray.size] using hbytes
 
-/-! ## Pure `defn`-only witness decoder for `RoleData.evidence` -/
+/-! ## Pure `defn`-only witness decoder for `IxVM.V05.RoleData.evidence` -/
 
 private def deU8 : List UInt8 → Option (UInt8 × List UInt8)
   | b :: bs => some (b, bs)
@@ -2372,7 +2373,7 @@ def hexRowOfChunks (addrBytes : List UInt8) (chunks : List (List UInt8)) :
 
 theorem row_hashed_of_checkHashChunks {addrBytes : List UInt8} {chunks : List (List UInt8)}
     (h : checkHashChunks chunks addrBytes = true) :
-    (bytesOfHex (hexRowOfChunks addrBytes chunks).2).map Address.admissionHash =
+    (bytesOfHex (hexRowOfChunks addrBytes chunks).2).map IxVM.V05.blake3 =
       Ix.Kernel.Reader.addressOfHex (hexRowOfChunks addrBytes chunks).1 := by
   unfold hexRowOfChunks Ix.Kernel.Reader.addressOfHex
   rw [Claim.bytesOfHex_ofList_hexChars, Claim.bytesOfHex_ofList_hexChars]
@@ -2397,11 +2398,11 @@ def checkEvRow (ab : List UInt8) (chunks : List (List UInt8)) : Bool :=
 theorem preRow_spec {ab : List UInt8} {chunks : List (List UInt8)}
     {a : _root_.Address} {c : Ixon.Constant}
     (h : checkPreRow ab chunks a c = true) :
-    (bytesOfHex (hexRowOfChunks ab chunks).2).map Address.admissionHash =
+    (bytesOfHex (hexRowOfChunks ab chunks).2).map IxVM.V05.blake3 =
       Ix.Kernel.Reader.addressOfHex (hexRowOfChunks ab chunks).1 ∧
     Ix.Kernel.Reader.addressOfHex (hexRowOfChunks ab chunks).1 = some a ∧
     ∃ b, bytesOfHex (hexRowOfChunks ab chunks).2 = some b ∧
-      Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
+      IxVM.V05.Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
         Ix.Kernel.Reader.preludeMaxUnivNodes b = .ok c := by
   simp only [checkPreRow, Bool.and_eq_true, beq_iff_eq] at h
   obtain ⟨⟨hhash, rfl⟩, hconst⟩ := h
@@ -2413,12 +2414,12 @@ theorem preRow_spec {ab : List UInt8} {chunks : List (List UInt8)}
     exact Claim.bytesOfHex_ofList_hexChars chunks.flatten
 
 def EvRowSpec (raw : List UInt8 × List (List UInt8)) : Prop :=
-  (bytesOfHex (hexRowOfChunks raw.1 raw.2).2).map Address.admissionHash =
+  (bytesOfHex (hexRowOfChunks raw.1 raw.2).2).map IxVM.V05.blake3 =
     Ix.Kernel.Reader.addressOfHex (hexRowOfChunks raw.1 raw.2).1 ∧
   ∃ c, (∃ d, c.info = .defn d) ∧
     Ix.Kernel.Reader.addressOfHex (hexRowOfChunks raw.1 raw.2).1 = some (mkAddr raw.1) ∧
     ∃ b, bytesOfHex (hexRowOfChunks raw.1 raw.2).2 = some b ∧
-      Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
+      IxVM.V05.Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
         Ix.Kernel.Reader.preludeMaxUnivNodes b = .ok c
 
 theorem evRow_spec {ab : List UInt8} {chunks : List (List UInt8)}
@@ -2477,11 +2478,11 @@ theorem decodeCommitted_of_forall₂ (what : String) :
       List.Forall₂ (fun row p =>
         Ix.Kernel.Reader.addressOfHex row.1 = some p.1 ∧
         ∃ b, bytesOfHex row.2 = some b ∧
-          Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
+          IxVM.V05.Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
             Ix.Kernel.Reader.preludeMaxUnivNodes b = Except.ok p.2) rows out →
-      Ix.Kernel.Reader.decodeCommitted what rows.toArray = Except.ok out.toArray := by
+      IxVM.V05.decodeCommitted what rows.toArray = Except.ok out.toArray := by
   intro rows out hf
-  unfold Ix.Kernel.Reader.decodeCommitted
+  unfold IxVM.V05.decodeCommitted
   rw [Array.mapM_eq_mapM_toList, List.toList_toArray]
   rw [except_mapM_forall₂ (fun row p ⟨ha, b, hb, hc⟩ => by
     simp [ha, hb, hc, Except.mapError, bind, Except.bind, pure, Except.pure]) hf]
@@ -2490,12 +2491,12 @@ theorem decodeCommitted_of_forall₂ (what : String) :
 theorem evRows_spec_of_forall {rows : List (List UInt8 × List (List UInt8))}
     (hall : ∀ r ∈ rows, EvRowSpec r) :
     (∀ row ∈ rows.map (fun p => hexRowOfChunks p.1 p.2),
-      (bytesOfHex row.2).map Address.admissionHash = Ix.Kernel.Reader.addressOfHex row.1) ∧
+      (bytesOfHex row.2).map IxVM.V05.blake3 = Ix.Kernel.Reader.addressOfHex row.1) ∧
     ∃ out : List (_root_.Address × Ixon.Constant),
       List.Forall₂ (fun row p =>
         Ix.Kernel.Reader.addressOfHex row.1 = some p.1 ∧
         ∃ b, bytesOfHex row.2 = some b ∧
-          Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
+          IxVM.V05.Ixon.Canonical.deConstant Ix.Kernel.Reader.preludeMaxBytes
             Ix.Kernel.Reader.preludeMaxUnivNodes b = Except.ok p.2)
         (rows.map fun p => hexRowOfChunks p.1 p.2) out ∧
       out.map Prod.fst = rows.map (fun p => mkAddr p.1) ∧

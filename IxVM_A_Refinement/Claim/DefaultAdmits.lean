@@ -3,23 +3,23 @@ import IxCK.Kernel.Ixon.RoleTableInj
 import IxVM_A_Refinement.Claim.HexDecode
 import IxVM_A_Refinement.Ingress.Hashed
 
-/-! # Kernel proof of `Ix.Cert.RoleClosure.DefaultAdmits`
+/-! # Kernel proof of `IxVM.V05.DefaultAdmits`
 
-Proves every computational step of `Ix.Cert.RoleClosure.DefaultAdmits` unconditionally in Lean's
+Proves every computational step of `IxVM.V05.DefaultAdmits` unconditionally in Lean's
 kernel in `< 30s` and `< 6 GiB` RSS (no extra axioms):
-* relates `RoleData.table` (10,138 hex chars / 5,069 bytes) to `String.ofList (hexCharsOfBytes ...)`
-  by `Eq.refl` and proves `bytesOfHex RoleData.table = some defaultRoleTable.toBytes` and
-  `defaultTableBytesOf RoleData.table = .ok defaultRoleTable.toBytes` unconditionally via
+* relates `IxVM.V05.RoleData.table` (10,138 hex chars / 5,069 bytes) to `String.ofList (hexCharsOfBytes ...)`
+  by `Eq.refl` and proves `bytesOfHex IxVM.V05.RoleData.table = some defaultRoleTable.toBytes` and
+  `defaultTableBytesOf IxVM.V05.RoleData.table = .ok defaultRoleTable.toBytes` unconditionally via
   `bytesOfHex_ofList_hexChars`, avoiding quadratic `String.toByteArray` / `utf8GetAux` expansion;
-* obtains `RoleTable.ofBytes` by canonical round-trip (`RoleTable.ofBytes_toBytes`) and discharges
+* obtains `IxVM.V05.RoleTable.ofBytes` by canonical round-trip (`IxVM.V05.RoleTable.ofBytes_toBytes`) and discharges
   `RoleTable.check` via `firstRepeat_eq_none_of_nodup` so no `Std.HashSet` / `USize` evaluation is
   needed in the kernel;
-* evaluates `Address.admissionHash` (`Blake3.Pure.digest`) through a strict `Nat`-word compression
+* evaluates `IxVM.V05.blake3` (`Blake3.Pure.digest`) through a strict `Nat`-word compression
   model (`compressN`, `chunkLoopCVN`, `treeRootCV5`) proved equivalent to `Blake3.Pure.compress`,
   proving `admitBinding_default` unconditionally;
 * isolates the single 0-argument unfolding identity `DefaultTableBytesUnfolds`
-  (`defaultTableBytes = defaultTableBytesOf RoleData.table`), which holds by `rfl` once
-  `defaultTableBytes` delegates to `defaultTableBytesOf` instead of wrapping `RoleData.table`
+  (`defaultTableBytes = defaultTableBytesOf IxVM.V05.RoleData.table`), which holds by `rfl` once
+  `defaultTableBytes` delegates to `defaultTableBytesOf` instead of wrapping `IxVM.V05.RoleData.table`
   directly under `defaultTableBytes.match_1` (`ReducibilityHints.abbrev`). -/
 
 set_option maxHeartbeats 8000000
@@ -669,11 +669,11 @@ private theorem defaultRoleTable_encode_eq :
   decide +kernel
 
 private theorem roleData_table_eq :
-    Ix.Kernel.Reader.RoleData.table = String.ofList (hexCharsOfBytes tableBytesList) :=
-  Eq.refl Ix.Kernel.Reader.RoleData.table
+    IxVM.V05.RoleData.table = String.ofList (hexCharsOfBytes tableBytesList) :=
+  Eq.refl IxVM.V05.RoleData.table
 
 private theorem bytesOfHex_roleData_table :
-    bytesOfHex Ix.Kernel.Reader.RoleData.table = some defaultRoleTable.toBytes :=
+    bytesOfHex IxVM.V05.RoleData.table = some defaultRoleTable.toBytes :=
   Eq.trans
     (congrArg bytesOfHex roleData_table_eq)
     (Eq.trans
@@ -681,29 +681,29 @@ private theorem bytesOfHex_roleData_table :
       (congrArg (fun bs : List UInt8 => some (⟨bs.toArray⟩ : ByteArray))
         defaultRoleTable_encode_eq.symm))
 
-/-- Parameterized counterpart of `Ix.Kernel.Reader.defaultTableBytes`: keeps `s : String` outside
-the `abbrev` match head so `RoleData.table` rewrites via `String.ofList` before `bytesOfHex`
+/-- Parameterized counterpart of `IxVM.V05.defaultTableBytes`: keeps `s : String` outside
+the `abbrev` match head so `IxVM.V05.RoleData.table` rewrites via `String.ofList` before `bytesOfHex`
 reduces. -/
 def defaultTableBytesOf (s : String) : Except String ByteArray :=
   match bytesOfHex s with
   | some b => pure b
   | none => throw "role table: bad bytes"
 
-/-- Single 0-argument unfolding bridge for `Ix.Kernel.Reader.defaultTableBytes` (discharged in
+/-- Single 0-argument unfolding bridge for `IxVM.V05.defaultTableBytes` (discharged in
 `0ms` via `defaultTableBytesUnfolds_of_fn Ix.Kernel.Reader.defaultTableBytesOf (fun _ => rfl) rfl`
-once `Ix.Kernel.Reader.defaultTableBytes` delegates to `Ix.Kernel.Reader.defaultTableBytesOf`). -/
+once `IxVM.V05.defaultTableBytes` delegates to `Ix.Kernel.Reader.defaultTableBytesOf`). -/
 def DefaultTableBytesUnfolds : Prop :=
-  Ix.Kernel.Reader.defaultTableBytes = defaultTableBytesOf Ix.Kernel.Reader.RoleData.table
+  IxVM.V05.defaultTableBytes = defaultTableBytesOf IxVM.V05.RoleData.table
 
 /-- Discharges `DefaultTableBytesUnfolds` from any upstream `f : String → Except String ByteArray`
-without ever calling `whnf(bytesOfHex RoleData.table)`: `hf` is checked by `fun _ => rfl` on a free
+without ever calling `whnf(bytesOfHex IxVM.V05.RoleData.table)`: `hf` is checked by `fun _ => rfl` on a free
 variable `s : String` (where `bytesOfHex s` is stuck), and `heq` is checked by `rfl` on the shared
 head `f`. -/
 theorem defaultTableBytesUnfolds_of_fn (f : String → Except String ByteArray)
     (hf : ∀ s, f s = defaultTableBytesOf s)
-    (heq : Ix.Kernel.Reader.defaultTableBytes = f Ix.Kernel.Reader.RoleData.table) :
+    (heq : IxVM.V05.defaultTableBytes = f IxVM.V05.RoleData.table) :
     DefaultTableBytesUnfolds :=
-  heq.trans (hf Ix.Kernel.Reader.RoleData.table)
+  heq.trans (hf IxVM.V05.RoleData.table)
 
 private theorem defaultTableBytesOf_of_bytesOfHex {s : String} {b : ByteArray}
     (h : bytesOfHex s = some b) :
@@ -713,15 +713,15 @@ private theorem defaultTableBytesOf_of_bytesOfHex {s : String} {b : ByteArray}
   rfl
 
 theorem bytesOfHex_roleData_table_eq :
-    bytesOfHex Ix.Kernel.Reader.RoleData.table = some defaultRoleTable.toBytes :=
+    bytesOfHex IxVM.V05.RoleData.table = some defaultRoleTable.toBytes :=
   bytesOfHex_roleData_table
 
 theorem defaultTableBytesOf_roleData_table :
-    defaultTableBytesOf Ix.Kernel.Reader.RoleData.table = .ok defaultRoleTable.toBytes :=
+    defaultTableBytesOf IxVM.V05.RoleData.table = .ok defaultRoleTable.toBytes :=
   defaultTableBytesOf_of_bytesOfHex bytesOfHex_roleData_table
 
 private theorem defaultTableBytes_eq (hUnf : DefaultTableBytesUnfolds) :
-    Ix.Kernel.Reader.defaultTableBytes = .ok defaultRoleTable.toBytes :=
+    IxVM.V05.defaultTableBytes = .ok defaultRoleTable.toBytes :=
   hUnf.trans defaultTableBytesOf_roleData_table
 
 private def isExpectedTableAddr : Except String _root_.Address → Bool
@@ -745,7 +745,7 @@ private theorem eq_ok_of_isExpectedTableAddr {e : Except String _root_.Address}
           rfl
 
 private theorem defaultTableAddress_eq :
-    Ix.Kernel.Reader.defaultTableAddress = .ok defaultAddr :=
+    IxVM.V05.defaultTableAddress = .ok defaultAddr :=
   eq_ok_of_isExpectedTableAddr (by decide +kernel)
 
 private theorem mkDefaultBinding {ea : Except String _root_.Address} {eb : Except String ByteArray}
@@ -755,7 +755,7 @@ private theorem mkDefaultBinding {ea : Except String _root_.Address} {eb : Excep
   rw [ha, hb]; rfl
 
 private theorem defaultBinding_eq (hUnf : DefaultTableBytesUnfolds) :
-    Ix.Kernel.Admission.defaultBinding = .ok ⟨defaultAddr, defaultRoleTable.toBytes⟩ :=
+    IxVM.V05.defaultBinding = .ok ⟨defaultAddr, defaultRoleTable.toBytes⟩ :=
   mkDefaultBinding defaultTableAddress_eq (defaultTableBytes_eq hUnf)
 
 /-! ## Strict `Nat`-word BLAKE3 compression and chunk reduction -/
@@ -1384,8 +1384,8 @@ private theorem admissionHash_of_five_chunks
     (hc4 : CV8.ofCV cv4 = cv4N)
     (htree : treeRootCV5 cv0N cv1N cv2N cv3N cv4N = rootN)
     (hbytes : Blake3.Pure.cvBytes rootN.toCV = addrVec) :
-    Address.admissionHash t.toBytes = Ingress.ixAddr addrVec := by
-  rw [Address.admissionHash_eq, Ix.Kernel.RoleTable.toBytes, Ingress.blake3Pure_eq,
+    IxVM.V05.blake3 t.toBytes = Ingress.ixAddr addrVec := by
+  rw [Ix.Kernel.RoleTable.toBytes, Ingress.blake3Pure_eq,
       henc, Blake3.Pure.digest_eq_mergeLevels, hchunks, mergeLevels_five,
       hcv0, hcv1, hcv2, hcv3, hcv4]
   have hroot :
@@ -1398,7 +1398,7 @@ private theorem admissionHash_of_five_chunks
   exact congrArg Ingress.ixAddr hroot
 
 private theorem defaultRoleTable_hash :
-    Address.admissionHash defaultRoleTable.toBytes = defaultAddr :=
+    IxVM.V05.blake3 defaultRoleTable.toBytes = defaultAddr :=
   admissionHash_of_five_chunks
     tableCV0N tableCV1N tableCV2N tableCV3N tableCV4N tableRootCVN
     defaultRoleTable_encode_eq
@@ -1409,7 +1409,7 @@ private theorem defaultRoleTable_hash :
 
 /-! ## Canonical wire format and `RoleTable.check` -/
 
-private theorem defaultRoleTable_wireWF : defaultRoleTable.wireWF = true := by
+private theorem defaultRoleTable_wireWF : IxVM.V05.RoleTable.wireWF defaultRoleTable = true := by
   decide +kernel
 
 private theorem foldl_firstRepeatStep_eq_none :
@@ -1531,22 +1531,22 @@ private theorem defaultRoleTable_check : defaultRoleTable.check = .ok () :=
   check_of_nodupNat (by decide +kernel) (by decide +kernel)
 
 private theorem admitBinding_of_parts {a : _root_.Address} {t : Ix.Kernel.RoleTable}
-    (hhash : Address.admissionHash t.toBytes = a)
-    (hwf : t.wireWF = true)
+    (hhash : IxVM.V05.blake3 t.toBytes = a)
+    (hwf : IxVM.V05.RoleTable.wireWF t = true)
     (hchk : t.check = .ok ()) :
-    Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨a, t.toBytes⟩ = .ok t := by
-  have hof := Ix.Kernel.RoleTable.ofBytes_toBytes t hwf
-  simp [Ix.Kernel.Admission.admitBinding, hhash, hof, hchk, Except.mapError]
+    IxVM.V05.admitBinding ⟨a, t.toBytes⟩ = .ok t := by
+  have hof := IxVM.V05.RoleTable.ofBytes_toBytes t hwf
+  simp [IxVM.V05.admitBinding, hhash, hof, hchk, Except.mapError]
 
 private theorem admitBinding_default :
-    Ix.Kernel.Admission.admitBinding Address.admissionHash
+    IxVM.V05.admitBinding
       ⟨defaultAddr, defaultRoleTable.toBytes⟩ = .ok defaultRoleTable :=
   admitBinding_of_parts defaultRoleTable_hash defaultRoleTable_wireWF defaultRoleTable_check
 
-/-- **The default role table's binding admits under `Address.admissionHash`**, proved in Lean's
+/-- **The default role table's binding admits under `IxVM.V05.blake3`**, proved in Lean's
 kernel from the 0-argument unfolding identity `DefaultTableBytesUnfolds`. -/
 theorem defaultAdmits_of_unfolds (hUnf : DefaultTableBytesUnfolds) :
-    Ix.Cert.RoleClosure.DefaultAdmits :=
+    IxVM.V05.DefaultAdmits :=
   ⟨⟨defaultAddr, defaultRoleTable.toBytes⟩, defaultRoleTable,
    defaultBinding_eq hUnf, admitBinding_default⟩
 
@@ -1558,26 +1558,26 @@ def defaultTableBytesOf' (s : String) : Except String ByteArray :=
   | none => throw "role table: bad bytes"
 
 /-- 0-argument `defaultTableBytes` delegating to `defaultTableBytesOf'` (matching the 4-line
-split of `Ix.Kernel.Reader.defaultTableBytes` in `IxCK/Kernel/Ixon/Prelude.lean`). -/
+split of `IxVM.V05.defaultTableBytes` in `IxCK/Kernel/Ixon/Prelude.lean`). -/
 def defaultTableBytes' : Except String ByteArray :=
-  defaultTableBytesOf' Ix.Kernel.Reader.RoleData.table
+  defaultTableBytesOf' IxVM.V05.RoleData.table
 
 /-- 0-argument `defaultBinding` over `defaultTableBytes'`. -/
 def defaultBinding' : Except String Ix.Kernel.Admission.Binding := do
-  pure (Ix.Kernel.Admission.Binding.mk (← Ix.Kernel.Reader.defaultTableAddress) (← defaultTableBytes'))
+  pure (Ix.Kernel.Admission.Binding.mk (← IxVM.V05.defaultTableAddress) (← defaultTableBytes'))
 
 /-- **Unconditional kernel admission of `defaultBinding'`**, confirming in Lean's C++ kernel that
 delegating `defaultTableBytes` to `Ix.Kernel.Reader.defaultTableBytesOf` makes `DefaultAdmits` hold
-with zero hypotheses in `0ms` without triggering `whnf(bytesOfHex RoleData.table)`. -/
+with zero hypotheses in `0ms` without triggering `whnf(bytesOfHex IxVM.V05.RoleData.table)`. -/
 theorem defaultAdmits_parameterized :
     ∃ binding t,
       defaultBinding' = .ok binding ∧
-      Ix.Kernel.Admission.admitBinding Address.admissionHash binding = .ok t :=
+      IxVM.V05.admitBinding binding = .ok t :=
   ⟨⟨defaultAddr, defaultRoleTable.toBytes⟩, defaultRoleTable,
    mkDefaultBinding defaultTableAddress_eq
-     (((rfl : defaultTableBytes' = defaultTableBytesOf' Ix.Kernel.Reader.RoleData.table).trans
+     (((rfl : defaultTableBytes' = defaultTableBytesOf' IxVM.V05.RoleData.table).trans
        ((fun s => (rfl : defaultTableBytesOf' s = defaultTableBytesOf s))
-         Ix.Kernel.Reader.RoleData.table)).trans
+         IxVM.V05.RoleData.table)).trans
        defaultTableBytesOf_roleData_table),
    admitBinding_default⟩
 

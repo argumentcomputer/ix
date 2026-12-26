@@ -22,7 +22,7 @@ structure CanonicalRecordAt (E : Ixon.Env) (a : _root_.Address) where
   value : Ixon.Constant
   stored : E.consts.get? a = some entry
   cached : entry.get? = some value
-  decoded : Ixon.deConstantExact entry.rawBytes = .ok value
+  decoded : IxVM.V05.Ixon.deConstantExact entry.rawBytes = .ok value
 
 theorem CanonicalRecordAt.recordAt {E : Ixon.Env} {a : _root_.Address}
     (r : CanonicalRecordAt E a) : Ix.Cert.recordAt E a = some r.value := by
@@ -41,7 +41,7 @@ def CanonicalRecordAt.reindex {E : Ixon.Env} {a b : _root_.Address}
 
 theorem CanonicalRecordAt.ofStoredCanonical {E : Ixon.Env} {order : List _root_.Address}
     {a : _root_.Address} {value : Ixon.Constant}
-    (canonical : Ix.Cert.Stream.StoredCanonical E order) (member : a ∈ order)
+    (canonical : IxVM.V05.StoredCanonical E order) (member : a ∈ order)
     (record : Ix.Cert.recordAt E a = some value) : Nonempty (CanonicalRecordAt E a) := by
   unfold Ix.Cert.recordAt at record
   cases stored : E.consts.get? a with
@@ -218,7 +218,7 @@ theorem rawRecordFacts_singleton {base : Ctx} {order : List _root_.Address}
     {cm cb : Ixon.Constant} {p : Ixon.InductiveProj}
     (observed : ObsFn Core.W "Ingress::get_ci" [addr] h ptr h' cs)
     (addressRep : Bytes.RepAddressRef Core.addrTy h a addr)
-    (canonical : Ix.Cert.Stream.StoredCanonical base.E order)
+    (canonical : IxVM.V05.StoredCanonical base.E order)
     (member : Core.ixAddr a ∈ order) (parentMember : p.block ∈ order)
     (record : Ix.Cert.recordAt base.E (Core.ixAddr a) = some cm)
     (projection : cm.info = .iPrj p) (parent : Ix.Cert.recordAt base.E p.block = some cb) :

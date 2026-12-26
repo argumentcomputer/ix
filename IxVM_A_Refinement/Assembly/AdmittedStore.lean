@@ -52,9 +52,9 @@ theorem streamContext_store_mem {hash : ByteArray → _root_.Address} {table : R
       exact .inr (Array.mem_toList_iff.mp (lookup_mem hfallback))
 
 theorem admitted_streamStore_authentic {V : IxVM.Refinement.View} {b : Admission.Binding}
-    (w : IxVM.Consistency.ReaderAdmissionWitness V b) :
+    (w : IxVM.V05.ReaderAdmissionWitness V b) :
     AuthenticExactStore
-      (Admission.streamContext _root_.Address.admissionHash w.table w.prelude
+      (Admission.streamContext IxVM.V05.blake3 w.table w.prelude
         (Ix.Cert.Stream.decodedOf w.env w.order) (Ix.Cert.blobsOf w.env w.order)
         (Ix.Cert.hintsOf w.env)).store := by
   obtain ⟨_, _, hauth, hdecoded⟩ := admitted_bare_byteFacts w
@@ -62,11 +62,9 @@ theorem admitted_streamStore_authentic {V : IxVM.Refinement.View} {b : Admission
   rcases streamContext_store_mem hstore with hinput | hfallback
   · obtain ⟨record, hrecord, hread⟩ := Ix.Cert.FallbackStore.forall₂_mem_right hdecoded (a, c) hinput
     have hhash := hauth.1 record hrecord
-    rw [_root_.Address.admissionHash_eq] at hhash
     exact ⟨record.2, hhash.symm.trans hread.1, hread.2.2.2⟩
-  · obtain ⟨hhash, hwire⟩ := Ix.Cert.FallbackStore.fallback_authentic
+  · obtain ⟨hhash, hwire⟩ := IxVM.V05.fallback_authentic
       IxVM.Refinement.RoleVal.fallbackHashed w.preludeRead hfallback
-    rw [_root_.Address.admissionHash_eq] at hhash
-    exact ⟨Ixon.serConstant c, hhash.symm, Ixon.Verify.deConstantExact_serConstant c hwire⟩
+    exact ⟨Ixon.serConstant c, hhash.symm, IxVM.V05.Ixon.deConstantExact_serConstant c hwire⟩
 
 end IxVM.Refinement.Assembly

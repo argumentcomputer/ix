@@ -809,7 +809,7 @@ private theorem record_eq_of_hashed_flat {rootCalls cs : List (Call F)} {E₀ : 
     (hS : LoadedReads.RunStore rootCalls E₀) (hsub : ∀ c ∈ cs, c ∈ rootCalls)
     {a : _root_.Address} {c c' : Ixon.Constant} {raw : ByteArray}
     (hrec : recordOf E₀ a = some c) (hh : Hashed cs raw)
-    (ha : Address.blake3Pure raw = a) (hde : Ixon.deConstantExact raw = .ok c') :
+    (ha : IxVM.V05.blake3 raw = a) (hde : IxVM.V05.Ixon.deConstantExact raw = .ok c') :
     c' = c := by
   rw [hS.recordOf_eq_recordAt] at hrec
   exact hS.record_eq hrec (Core.hashed_mono hsub hh) ha hde
@@ -832,10 +832,8 @@ theorem tag0Bytes_size_le9 (v : UInt64) :
 
 theorem serConstant_iprj_size_lt (i : UInt64) (b : Bytes.Address) :
     (Ixon.serConstant ⟨.iPrj ⟨i, Core.ixAddr b⟩, #[], #[], #[], #[]⟩).size < 4294967296 := by
-  open Ixon.Verify.Codec Ixon.Verify.Codec.ConstantTables Ixon.Verify.Codec.NonrecursiveConstant in
-  have hb : AddressWireWF (Core.ixAddr b) := b.size_toArray
-  open Ixon.Verify.Codec Ixon.Verify.Codec.ConstantTables Ixon.Verify.Codec.NonrecursiveConstant in
-  have hcwf : NonrecursiveConstantWireWF ⟨.iPrj ⟨i, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ :=
+  have hb : IxVM.V05.Ixon.AddressWireWF (Core.ixAddr b) := b.size_toArray
+  have hcwf : IxVM.V05.Ixon.NonrecursiveConstantWireWF ⟨.iPrj ⟨i, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ :=
     { info := .iPrj hb
       sharingCount := by show (#[] : Array Ixon.Expr).size < UInt64.size; decide
       sharingEntries := by simp
@@ -848,7 +846,7 @@ theorem serConstant_iprj_size_lt (i : UInt64) (b : Bytes.Address) :
   have hser : Ixon.serConstant ⟨.iPrj ⟨i, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ =
       nonrecursiveConstantBytes ⟨.iPrj ⟨i, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ := by
     unfold Ixon.serConstant
-    exact (putConstant_writes_nonrecursive _ hcwf).runPut
+    exact (IxVM.V05.Ixon.putConstant_writes_nonrecursive _ hcwf).runPut
   open Ixon.Verify.Codec Ixon.Verify.Codec.ConstantTables Ixon.Verify.Codec.NonrecursiveConstant in
   have hbytes : nonrecursiveConstantBytes ⟨.iPrj ⟨i, Core.ixAddr b⟩, #[], #[], #[], #[]⟩ =
       tag4Bytes Ixon.Constant.FLAG Ixon.ConstantInfo.CONST_IPRJ ++
@@ -1260,7 +1258,7 @@ private theorem flat_originals_walk_spec {rootCalls : List (Call F)} {t : Ix.Ker
         os.map (·.addr) = indcAddrs (ixAddr ba) pos cur ∧
         (∀ e ∈ os, e.aux = false ∧ e.params = [] ∧ Held R e.addr ∧
           ∃ idx ind, ms[idx]? = some (.indc ind) ∧
-            e.addr = memberAddr (ixAddr ba) idx (.indc ind)) := by
+            e.addr = IxVM.V05.memberAddr (ixAddr ba) idx (.indc ind)) := by
   intro cur
   induction cur with
   | nil =>
@@ -1312,7 +1310,7 @@ private theorem flat_originals_walk_spec {rootCalls : List (Call F)} {t : Ix.Ker
             have hsz' : blkBytes.size = blkBytes.data.toList.length := by
               simp only [ByteArray.size, Array.length_toList]
             omega
-          have := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound blkBytes cb hexB
+          have := IxVM.V05.Ixon.deConstantExact_resource_bound blkBytes cb hexB
           have := Claim.muts_size_le hmuts
           exact fval_natCast (by omega)
         rw [hpos_val] at hmc hpos56 hma hh_proj
@@ -1362,10 +1360,10 @@ private theorem flat_originals_walk_spec {rootCalls : List (Call F)} {t : Ix.Ker
           (Bytes.repAddressRef_heapMono₂ addrTy ext15 rba) evrec
         have hcbR : recordOf R (ixAddr ba) = some cb := held_of_agree_flat hRagree hSb hcbE
         have hprojR := (hcl.2 (ixAddr ba) cb ms hcbR hmuts pos (.indc ind) hm_at).1
-        have hprojE : recordOf E₀ (memberAddr (ixAddr ba) pos (.indc ind)) =
+        have hprojE : recordOf E₀ (IxVM.V05.memberAddr (ixAddr ba) pos (.indc ind)) =
             some (memberProjection (ixAddr ba) pos (.indc ind)) := by
           have hwf_p := Ingress.projConstant_wireWF_iPrj pos.toUInt64 ba
-          have hex_p := Ixon.Verify.deConstantExact_serConstant _ hwf_p
+          have hex_p := IxVM.V05.Ixon.deConstantExact_serConstant _ hwf_p
           have hsz_p := serConstant_iprj_size_lt pos.toUInt64 ba
           have hh_p : Hashed rootCalls (Ixon.serConstant (memberProjection (ixAddr ba) pos (.indc ind))) :=
             Core.hashed_mono (fun c hc' => hsub c (by rw [hc]; simp [hc'])) hh_proj
@@ -1375,27 +1373,27 @@ private theorem flat_originals_walk_spec {rootCalls : List (Call F)} {t : Ix.Ker
           rw [UInt64.toNat_ofNat']
           have h64 : UInt64.size = 18446744073709551616 := rfl
           exact Nat.mod_eq_of_lt (by omega)
-        have hinfo_at : indInfoAt E₀ (memberAddr (ixAddr ba) pos (.indc ind)) =
+        have hinfo_at : indInfoAt E₀ (IxVM.V05.memberAddr (ixAddr ba) pos (.indc ind)) =
             some (some ⟨ind.lvls.toNat, ind.params.toNat, ind.ctors.size, ixAddr ba, pos⟩) := by
           unfold indInfoAt
           simp only [hprojE, memberProjection, hcbE, hmuts, hpos64, hm_at]
-        have hma_eq : ixAddr ma = memberAddr (ixAddr ba) pos (.indc ind) := hma
+        have hma_eq : ixAddr ma = IxVM.V05.memberAddr (ixAddr ba) pos (.indc ind) := hma
         have hnil_e : RepList kexprListEnum (TmOExact (Core.keyOf t))
             (m4 ++ [.construct kexprListEnum "Nil" []]) [] (.ptr (.enum kexprListEnum) m4.length) :=
           Lib.rep_store_nil m4
         have ext_m4_m6 := ext45.trans evrec.heap_extends
         have hentry : FlatEntryRepExact (Core.keyOf t) m6
-            ⟨memberAddr (ixAddr ba) pos (.indc ind), false, [],
+            ⟨IxVM.V05.memberAddr (ixAddr ba) pos (.indc ind), false, [],
               (List.range ind.lvls.toNat).map fun j => .param (off + j)⟩
             (.tuple [xpaddr, .field 0, .ptr (.enum kexprListEnum) m4.length, vlvls]) :=
           ⟨xpaddr, .ptr (.enum kexprListEnum) m4.length, vlvls, ma, rfl,
             Bytes.repAddressRef_heapMono₂ addrTy
               (ext2.trans (evlvls.heap_extends.trans ext_m4_m6)) rma,
             hma_eq, tmOExactList_mono evrec.heap_extends hnil_e, hlvls.mono ext_m4_m6⟩
-        refine ⟨⟨memberAddr (ixAddr ba) pos (.indc ind), false, [],
+        refine ⟨⟨IxVM.V05.memberAddr (ixAddr ba) pos (.indc ind), false, [],
             (List.range ind.lvls.toNat).map fun j => .param (off + j)⟩ :: os, ?_, ?_, ?_, ?_⟩
         · simp only [indcAddrs, originals]
-          rw [show (FlatView.ofStore t E₀).ci (memberAddr (ixAddr ba) pos (.indc ind)) =
+          rw [show (FlatView.ofStore t E₀).ci (IxVM.V05.memberAddr (ixAddr ba) pos (.indc ind)) =
             some (some ⟨ind.lvls.toNat, ind.params.toNat, ind.ctors.size, ixAddr ba, pos⟩) from hinfo_at,
             hos]
         · exact Lib.rep_store_cons flatEntryRepExact_heapMono₂ hentry hrep_os
@@ -1439,7 +1437,7 @@ theorem build_flat_originals_muts_spec {rootCalls : List (Call F)} {t : Ix.Kerne
       os.map (·.addr) = indcAddrs (ixAddr ba) 0 ms.toList ∧
       (∀ e ∈ os, e.aux = false ∧ e.params = [] ∧ Held R e.addr ∧
         ∃ idx ind, ms[idx]? = some (.indc ind) ∧
-          e.addr = memberAddr (ixAddr ba) idx (.indc ind)) := by
+          e.addr = IxVM.V05.memberAddr (ixAddr ba) idx (.indc ind)) := by
   match Obs.«KernelCheck::build_flat_originals».obs ev with
   | .Muts (m2 := m2) (cs12 := cs1) (x_members := xmem) (cs92 := cs2) (ev14 := evld)
       (ev94 := evwalk) (hc134 := hc) .. =>
@@ -3565,7 +3563,7 @@ private theorem first_recr_parent_block_spec {rootCalls : List (Call F)} {t : Ix
         have hmc' : rs[pos]? = some mc := by rw [← Array.getElem?_toList]; exact hmc
         have hmc_eq : mc = .recr rc := Option.some.inj (hmc'.symm.trans hm_at)
         subst hmc_eq
-        have hma_eq : ixAddr ma = memberAddr (ixAddr rba) pos (.recr rc) := hma
+        have hma_eq : ixAddr ma = IxVM.V05.memberAddr (ixAddr rba) pos (.recr rc) := hma
         obtain ⟨ty, tyPtr, rulesPtr, blkPtr, ba', hshape, -, hnp, hni, hnm, hnmi, -,
           hloaded, htm, htyIn, -, -, -⟩ :=
           recrLoad_ofStore ht hwf hS hH hbd hRagree hcl hlv
@@ -3639,7 +3637,7 @@ private theorem first_recr_parent_block_spec {rootCalls : List (Call F)} {t : Ix
         have hmc' : rs[pos]? = some mc := by rw [← Array.getElem?_toList]; exact hmc
         have hmc_eq : mc = .recr rc := Option.some.inj (hmc'.symm.trans hm_at)
         subst hmc_eq
-        have hma_eq : ixAddr ma = memberAddr (ixAddr rba) pos (.recr rc) := hma
+        have hma_eq : ixAddr ma = IxVM.V05.memberAddr (ixAddr rba) pos (.recr rc) := hma
         obtain ⟨ty, tyPtr, rulesPtr, blkPtr, ba', hshape, -, hnp, hni, hnm, hnmi, -,
           hloaded, htm, htyIn, -, -, -⟩ :=
           recrLoad_ofStore ht hwf hS hH hbd hRagree hcl hlv
@@ -3681,7 +3679,7 @@ private theorem first_recr_parent_block_spec {rootCalls : List (Call F)} {t : Ix
         have hmc' : rs[pos]? = some mc := by rw [← Array.getElem?_toList]; exact hmc
         have hmc_eq : mc = .recr rc := Option.some.inj (hmc'.symm.trans hm_at)
         subst hmc_eq
-        have hma_eq : ixAddr ma = memberAddr (ixAddr rba) pos (.recr rc) := hma
+        have hma_eq : ixAddr ma = IxVM.V05.memberAddr (ixAddr rba) pos (.recr rc) := hma
         obtain ⟨_, _, _, _, _, hshape, -⟩ := recrLoad_ofStore ht hwf hS hH hbd hRagree hcl hlv
           (hsub' fun c hc' => by rw [hc]; simp [hc']) hSrb hcrbE hmuts hm_at hma_eq rma
           evci1 ldci1
@@ -3816,7 +3814,7 @@ private theorem aux_from_recrs_walk_ex_spec {rootCalls : List (Call F)}
         have hmc' : rs[pos]? = some mc := by rw [← Array.getElem?_toList]; exact hmc
         have hmc_eq : mc = .recr rc := Option.some.inj (hmc'.symm.trans hm_at)
         subst hmc_eq
-        have hma_eq : ixAddr ma = memberAddr (ixAddr rba) pos (.recr rc) := hma
+        have hma_eq : ixAddr ma = IxVM.V05.memberAddr (ixAddr rba) pos (.recr rc) := hma
         obtain ⟨ty, tyPtr, rulesPtr, blkPtr, ba', hshape, -, hnp, hni, hnm, hnmi, -,
           hloaded, htm, htyIn, -, -, -⟩ :=
           recrLoad_ofStore ht hwf hS hH hbd hRagree hcl hlv
@@ -3910,7 +3908,7 @@ private theorem aux_from_recrs_walk_ex_spec {rootCalls : List (Call F)}
         have hmc' : rs[pos]? = some mc := by rw [← Array.getElem?_toList]; exact hmc
         have hmc_eq : mc = .recr rc := Option.some.inj (hmc'.symm.trans hm_at)
         subst hmc_eq
-        have hma_eq : ixAddr ma = memberAddr (ixAddr rba) pos (.recr rc) := hma
+        have hma_eq : ixAddr ma = IxVM.V05.memberAddr (ixAddr rba) pos (.recr rc) := hma
         obtain ⟨ty, tyPtr, rulesPtr, blkPtr, ba', hshape, -, hnp, hni, hnm, hnmi, -,
           hloaded, htm, htyIn, -, -, -⟩ :=
           recrLoad_ofStore ht hwf hS hH hbd hRagree hcl hlv
@@ -4030,7 +4028,7 @@ private theorem aux_from_recrs_walk_ex_spec {rootCalls : List (Call F)}
         have hmc' : rs[pos]? = some mc := by rw [← Array.getElem?_toList]; exact hmc
         have hmc_eq : mc = .recr rc := Option.some.inj (hmc'.symm.trans hm_at)
         subst hmc_eq
-        have hma_eq : ixAddr ma = memberAddr (ixAddr rba) pos (.recr rc) := hma
+        have hma_eq : ixAddr ma = IxVM.V05.memberAddr (ixAddr rba) pos (.recr rc) := hma
         obtain ⟨ty, tyPtr, rulesPtr, blkPtr, ba', hshape, -, hnp, hni, hnm, hnmi, -,
           hloaded, htm, htyIn, -, -, -⟩ :=
           recrLoad_ofStore ht hwf hS hH hbd hRagree hcl hlv
@@ -4228,7 +4226,7 @@ theorem build_flat_block_spec {rootCalls : List (Call F)} {t : Ix.Kernel.RoleTab
       buildFlatAuxStep t E₀ (ixAddr rba) crb rs prim 0 rs.toList os = some flat ∧
       flat.filter (fun e => !e.aux) = os ∧
       (∀ e ∈ os, e.aux = false ∧ e.params = [] ∧ Held R e.addr ∧
-        ∃ idx ind, msp[idx]? = some (.indc ind) ∧ e.addr = memberAddr prim idx (.indc ind)) ∧
+        ∃ idx ind, msp[idx]? = some (.indc ind) ∧ e.addr = IxVM.V05.memberAddr prim idx (.indc ind)) ∧
       RepList flatListEnum (FlatEntryRepExact (Core.keyOf t)) h' flat r ∧
       (∀ e ∈ flat, Held R e.addr ∧ ∀ p ∈ e.params, AddrIn (Held R) (Core.keyOf t) p) := by
   have sub : ∀ {cs' : List (Call F)}, (∀ c ∈ cs', c ∈ cs) → ∀ c ∈ cs', c ∈ rootCalls :=

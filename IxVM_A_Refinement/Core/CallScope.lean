@@ -219,13 +219,13 @@ with the store `E` hash bytes that decode exactly to a `muts` record, and `b` is
 def HashedBlockAt (E : Ixon.Env) (b : _root_.Address) : Prop :=
   ∃ (cs : List (Call F)) (blk : ByteArray) (cb : Ixon.Constant) (ms : Array Ixon.MutConst),
     ¬ View.HashedCollision { env := E } [] cs ∧ IxVM.Consistency.Bounded cs ∧
-    Hashed cs blk ∧ Ixon.deConstantExact blk = .ok cb ∧ cb.info = .muts ms ∧
-    Address.blake3Pure blk = b
+    Hashed cs blk ∧ IxVM.V05.Ixon.deConstantExact blk = .ok cb ∧ cb.info = .muts ms ∧
+    IxVM.V05.blake3 blk = b
 
 theorem HashedBlockAt.of_good {c : Ctx} {cs : List (Call F)} (hg : Good c cs) {blk : ByteArray}
     {cb : Ixon.Constant} {ms : Array Ixon.MutConst} (hh : Hashed cs blk)
-    (hex : Ixon.deConstantExact blk = .ok cb) (hms : cb.info = .muts ms) {b : _root_.Address}
-    (hb : Address.blake3Pure blk = b) : HashedBlockAt c.E b :=
+    (hex : IxVM.V05.Ixon.deConstantExact blk = .ok cb) (hms : cb.info = .muts ms) {b : _root_.Address}
+    (hb : IxVM.V05.blake3 blk = b) : HashedBlockAt c.E b :=
   ⟨cs, blk, cb, ms, hg.1, hg.2, hh, hex, hms, hb⟩
 
 /-- Installed reads require allowed top invocations and coverage of their children. Raw record facts stay
@@ -443,7 +443,7 @@ structure ScopedLoadBase (c : ScopedCtx) : Prop where
         some (.projInfo tbl) →
       Ix.Kernel.Expr.ctorTeleOk cvC.type (nP + nF) = true
   canonical : ∀ (x : _root_.Address) (lc : Ixon.LazyConstant) (info : Ixon.ConstantInfo),
-    (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF →
+    IxVM.V05.Ixon.Constant.wireWF (⟨info, #[], #[], #[], #[]⟩ : Ixon.Constant) →
     c.E.consts.get? x = some lc → lc.rawBytes = Ixon.serConstant ⟨info, #[], #[], #[], #[]⟩ →
       ∀ cm, lc.get? = some cm → cm.info = info
   /-- A key the environment stores resolves. -/

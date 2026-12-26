@@ -330,7 +330,7 @@ theorem binding_skeleton_over {L : Ix.Kernel.Env .anon → NativeFam .anon → P
     hcol | ⟨tb, t, htb, hadmt, hall, E₀, rank, Rs, hload, hrun⟩
   · exact Or.inl hcol
   · have ht : t.check = .ok () :=
-      ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ t).mp hadmt).wellFormed
+      ((IxVM.V05.admitBinding_ok_iff _ t).mp hadmt).wellFormed
     have htwf : t.wf = true := wf_of_check ht
     obtain ⟨env₆, hb6⟩ := basisGroups t _ Rs hrun hall ht
     obtain ⟨env, -, hb⟩ := fold_groups_over hb6 (groupAdmissions t _ Rs hrun)
@@ -366,7 +366,7 @@ theorem typing_skeleton_over {L : Ix.Kernel.Env .anon → NativeFam .anon → Pr
   · exact Or.inl hnc
   · refine Or.inr ?_
     have ht : t.check = .ok () :=
-      ((Ix.Kernel.Admission.admitBinding_ok_iff _ _ t).mp hadm).wellFormed
+      ((IxVM.V05.admitBinding_ok_iff _ t).mp hadm).wellFormed
     have hextra : ∀ x ∈ committedFootprint, x ∈ bytes :: tb :: committedFootprint :=
       fun x hx => List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hx)
     rcases hclaim bytes c hde hdig hscope V seeds hseeds ctx hctx tb t hadm with

@@ -256,7 +256,7 @@ theorem emptyStore_blobs (a : _root_.Address) : ({} : Ixon.Env).blobs.get? a = n
 theorem emptyStore_record (a : _root_.Address) : recordOf ({} : Ixon.Env) a = none :=
   (congrArg
     (fun (o : Option Ixon.LazyConstant) =>
-      o.bind fun lc => (Ixon.deConstantExact lc.rawBytes).toOption)
+      o.bind fun lc => (IxVM.V05.Ixon.deConstantExact lc.rawBytes).toOption)
     (emptyStore_consts a)).trans rfl
 
 /-! ## The inhabitant -/

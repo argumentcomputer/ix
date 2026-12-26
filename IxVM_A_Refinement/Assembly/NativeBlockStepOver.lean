@@ -179,7 +179,7 @@ theorem overUnitStep_nativeBlockTele {L : Ix.Kernel.Env .anon → NativeFam .ano
     (hRblock : recordOf R B = some cb)
     (hRformer : recordOf R (Core.iprjAddr B 0) = some (memberProjection B 0 (.indc ind)))
     (hRctors : ∀ j < ind.ctors.size,
-      recordOf R (ctorAddr B 0 j) = some (constructorProjection B 0 j))
+      recordOf R (IxVM.V05.ctorAddr B 0 j) = some (constructorProjection B 0 j))
     (hblobs : ∀ x b, E₀.blobs.get? x = some b → R.blobs.get? x = some b)
     (hchk : Claim.MemberCheckedLimAt calls bAddr t B #[.indc ind] 0 lim)
     (hcn : Carried lim) (hln : LimWithin G t lim)
@@ -214,7 +214,7 @@ theorem overUnitStep_nativeBlockTele_closed {L : Ix.Kernel.Env .anon → NativeF
     (hRblock : recordOf R B = some cb)
     (hRformer : recordOf R (Core.iprjAddr B 0) = some (memberProjection B 0 (.indc ind)))
     (hRctors : ∀ j < ind.ctors.size,
-      recordOf R (ctorAddr B 0 j) = some (constructorProjection B 0 j))
+      recordOf R (IxVM.V05.ctorAddr B 0 j) = some (constructorProjection B 0 j))
     (hblobs : ∀ x b, E₀.blobs.get? x = some b → R.blobs.get? x = some b)
     (hchk : Claim.MemberCheckedLimAt calls bAddr t B #[.indc ind] 0 lim)
     (hcn : Carried lim) (hln : LimWithin G t lim)

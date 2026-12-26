@@ -1251,8 +1251,8 @@ private theorem get_ci_ind_nctors {addr ptr : SourceValue F} {h h' : Heap F}
     ∃ (blkBytes : ByteArray) (cb : Ixon.Constant) (xs : Array Ixon.MutConst)
       (ind : Ixon.Inductive) (b : Bytes.Address) (i : F),
       Hashed cs blkBytes ∧
-      Address.blake3Pure blkBytes = ixAddr b ∧
-      Ixon.deConstantExact blkBytes = .ok cb ∧
+      IxVM.V05.blake3 blkBytes = ixAddr b ∧
+      IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
       Bytes.RepAddressRef addrTy h' b blk ∧
       idx = .field i ∧
       ZMod.val i < 2 ^ 56 ∧
@@ -1340,8 +1340,8 @@ private theorem flat_originals_walk_bridge {cS₁ : ScopedCtx} {nP : Nat}
       Bounded cs →
       (∀ {bytes : ByteArray} {cb' : Ixon.Constant} {cs' : List (Call F)},
         (∀ cl ∈ cs', cl ∈ cs) →
-        Hashed cs' bytes → Address.blake3Pure bytes = ixAddr ba →
-        Ixon.deConstantExact bytes = .ok cb' → cb' = cb) →
+        Hashed cs' bytes → IxVM.V05.blake3 bytes = ixAddr ba →
+        IxVM.V05.Ixon.deConstantExact bytes = .ok cb' → cb' = cb) →
       pos + cur.length = ms.size →
       (∀ i m, cur[i]? = some m → ms[pos + i]? = some m) →
       Specs.Callees.MembersRep h ms.toList xall →
@@ -1407,7 +1407,7 @@ private theorem flat_originals_walk_bridge {cS₁ : ScopedCtx} {nP : Nat}
             have hsz' : blkBytes.size = blkBytes.data.toList.length := by
               simp only [ByteArray.size, Array.length_toList]
             omega
-          have := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound blkBytes cb hexB
+          have := IxVM.V05.Ixon.deConstantExact_resource_bound blkBytes cb hexB
           have := Claim.muts_size_le hcbMuts
           have hmod : Aiur.Library.U32.Goldilocks.modulus = 18446744069414584321 := rfl
           exact ZMod.val_natCast_of_lt (by omega)
@@ -1492,8 +1492,8 @@ private theorem build_flat_originals_bridge {cS₁ : ScopedCtx} {nP : Nat}
     (hcbMuts : cb.info = .muts ms)
     (hdec_eq : ∀ {bytes : ByteArray} {cb' : Ixon.Constant} {cs' : List (Call F)},
       (∀ cl ∈ cs', cl ∈ cs) →
-      Hashed cs' bytes → Address.blake3Pure bytes = ixAddr ba →
-      Ixon.deConstantExact bytes = .ok cb' → cb' = cb)
+      Hashed cs' bytes → IxVM.V05.blake3 bytes = ixAddr ba →
+      IxVM.V05.Ixon.deConstantExact bytes = .ok cb' → cb' = cb)
     (rba : Bytes.RepAddressRef addrTy h ba xba)
     (ev : ObsFn W "KernelCheck::build_flat_originals" [xba, .field 0] h r h' cs) :
     ∃ os : List AuxDerivedEntry,
@@ -1776,8 +1776,8 @@ private theorem occ_scan_bridge {cS₀ cS₁ : ScopedCtx} {rom : ROM F}
       obtain ⟨cbC, msC, ak, hrecC, hcbC_muts, hak_pos, hak_le, hak_lt, hpref, hmems_res⟩ := hblk_muts
       have hdec_eq : ∀ {bytes : ByteArray} {cb' : Ixon.Constant} {cs' : List (Call F)},
           (∀ cl ∈ cs', cl ∈ cs5) →
-          Hashed cs' bytes → Address.blake3Pure bytes = ixAddr bCblk →
-          Ixon.deConstantExact bytes = .ok cb' → cb' = cbC := by
+          Hashed cs' bytes → IxVM.V05.blake3 bytes = ixAddr bCblk →
+          IxVM.V05.Ixon.deConstantExact bytes = .ok cb' → cb' = cbC := by
         intro bytes cb' cs' hsub' hh' ha' hex'
         have hcg' : CoreGood cS₀ cs' :=
           hgood_root.sub (fun cl hcl => sub (fun cl' hcl' => by rw [hc]; simp [hcl']) cl (hsub' cl hcl))
@@ -2561,8 +2561,8 @@ theorem modeled_block_pos_full_of_info_obs {cS₀ cS₁ cR : ScopedCtx} [cR.Tabl
     (hcb_muts : cb.info = .muts msB)
     (hcb_dec_eq : ∀ {bytes : ByteArray} {cb' : Ixon.Constant} {cs' : List (Call F)},
       (∀ cl ∈ cs', cl ∈ cs) →
-      Hashed cs' bytes → Address.blake3Pure bytes = B →
-      Ixon.deConstantExact bytes = .ok cb' → cb' = cb)
+      Hashed cs' bytes → IxVM.V05.blake3 bytes = B →
+      IxVM.V05.Ixon.deConstantExact bytes = .ok cb' → cb' = cb)
     (hroot_nl : ∀ idx ind, idx < msB.size → msB[idx]? = some (.indc ind) → ind.lvls.toNat = lps.length)
     (hfresh_mems : ∀ T ∈ memberNames, cS₀.env.find? T = none)
     (hfresh_κ₀ : ∀ a : Bytes.Address, cS₀.κ (ixAddr a) ≠ unresolvedKey →

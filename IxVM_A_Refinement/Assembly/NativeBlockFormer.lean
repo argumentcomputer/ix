@@ -172,7 +172,7 @@ theorem peer_zero_not_former (hdec : Ingress.EnvDecoded c.E)
     rw [hx]
     exact recordAt_of_recordOf hdec hproj
   have hdecA : ∀ lc, c.E.consts.get? (Core.ixAddr a) = some lc →
-      Ixon.deConstantExact lc.rawBytes = .ok (memberProjection B 0 (.indc ind)) := by
+      IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok (memberProjection B 0 (.indc ind)) := by
     rw [hx]
     exact decoded_at_of_recordOf hproj
   have h0 : (⟨(0 : Nat).toUInt64, B⟩ : Ixon.InductiveProj).idx.toNat = 0 := by

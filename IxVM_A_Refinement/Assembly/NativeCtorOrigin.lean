@@ -19,7 +19,7 @@ open IxVM.Refinement.KernelLevels (RepKLevel)
 
 /-- Complete actual metadata at a particular semantic declaration prefix. -/
 noncomputable def nativeOriginCtx {V : IxVM.Refinement.View} {binding : Ix.Kernel.Admission.Binding}
-    (witness : IxVM.Consistency.ReaderAdmissionWitness V binding)
+    (witness : IxVM.V05.ReaderAdmissionWitness V binding)
     (trace : Ixon.Env) (env : Ix.Kernel.Env .anon) (lim : Option Nat) : Core.Ctx :=
   ⟨admittedCore witness trace (fun _ => True), env, witness.table, lim⟩
 
@@ -28,7 +28,7 @@ native constructors. The remaining semantic load premise is restricted to the pr
 finite typing scope; external reader/store correspondence is not assumed here. -/
 theorem admitted_native_ctor_scoped (hLevels : IxVM.Consistency.Levels)
     {V : IxVM.Refinement.View} {binding : Ix.Kernel.Admission.Binding}
-    (witness : IxVM.Consistency.ReaderAdmissionWitness V binding)
+    (witness : IxVM.V05.ReaderAdmissionWitness V binding)
     {rootCalls : List (Call F)} {trace : Ixon.Env} {seeds : List _root_.Address}
     (walked : Claim.WalkedClaim rootCalls witness.table trace seeds)
     (loaded : IxVM.Consistency.LoadedBy rootCalls trace)

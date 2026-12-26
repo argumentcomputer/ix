@@ -790,9 +790,9 @@ theorem sub_good {E : Ixon.Env} {cs cs' : List (Call F)} (hsub : ∀ z ∈ cs', 
 theorem hashed_inj_of_noCollision {V : View} {calls : List (Call F)}
     (hnc : ¬ V.HashedCollision [] calls) {b₁ b₂ : ByteArray}
     (h₁ : Hashed calls b₁) (h₂ : Hashed calls b₂)
-    (he : Address.blake3Pure b₁ = Address.blake3Pure b₂) : b₁ = b₂ := by
+    (he : IxVM.V05.blake3 b₁ = IxVM.V05.blake3 b₂) : b₁ = b₂ := by
   by_contra hne
-  exact hnc (.inl ⟨Address.blake3Pure b₂, b₂, b₁, .inr (.inr ⟨h₂, rfl⟩), h₁, hne, he⟩)
+  exact hnc (.inl ⟨IxVM.V05.blake3 b₂, b₂, b₁, .inr (.inr ⟨h₂, rfl⟩), h₁, hne, he⟩)
 
 /-! ## The head test -/
 
@@ -914,7 +914,7 @@ theorem addr_is_inductive_agrees {E : Ixon.Env} {a : Bytes.Address} {ap r : Sour
     Agrees (Ingress.CanonicalHashCoverage E cs) (isIndAt E (ixAddr a)) r := by
   -- the record the run loaded at the address, and the answer on it
   have key : ∃ (raw : ByteArray) (c : Ixon.Constant), raw.size < 4294967296 ∧ Hashed cs raw ∧
-      Address.blake3Pure raw = ixAddr a ∧ Ixon.deConstantExact raw = .ok c ∧
+      IxVM.V05.blake3 raw = ixAddr a ∧ IxVM.V05.Ixon.deConstantExact raw = .ok c ∧
       r = bit (isIPrj c) := by
     rcases Obs.«KernelModeled::addr_is_inductive».obs ev with
       ⟨m2, p10, cs16, w33, w34, w35, w36, w37, w38, w39, w40, ev18, ld12, he81, he82, hc83⟩ |
@@ -969,7 +969,7 @@ theorem addr_is_inductive_agrees {E : Ixon.Env} {a : Bytes.Address} {ap r : Sour
       exact hr
   · intro hcov
     obtain ⟨⟨lc, c', hlc, hcached, hce⟩, hval⟩ := hcov raw c hh hsz hx
-    have hrec : recordOf E (Address.blake3Pure raw) = some c' := by
+    have hrec : recordOf E (IxVM.V05.blake3 raw) = some c' := by
       unfold recordOf
       rw [hlc]
       simp [hce, Except.toOption]

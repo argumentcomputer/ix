@@ -724,7 +724,7 @@ theorem assert_eval_type_sound {x_rc x_addr r : SourceValue F} {h h' : Heap F}
 /-- **Wire-format, BLAKE3, and endpoint-validation soundness of
 `KernelRoles::load_eval_assumption`:**
 every accepted execution on `(x_rc, leafAddr)` hashes a byte array `bytes` with
-`Address.blake3Pure ⟨bytes.toArray⟩ = ixAddr leafAddr`, checks header `[0xE8, 0x0E]`
+`IxVM.V05.blake3 ⟨bytes.toArray⟩ = ixAddr leafAddr`, checks header `[0xE8, 0x0E]`
 (`Ix.DynamicLink.VARIANT_EVAL_ASSUMPTION = 22`), decodes `(lhs, rhs, typ)` + optional
 `CircuitRef` (`0x00` or `0x01 || vk || entry_u64_le`) with exact EOF, validates `lhs` and `rhs`
 via `KernelRoles::assert_eval_endpoint` and `typ` via `KernelRoles::assert_eval_type`, and
@@ -740,7 +740,7 @@ theorem load_eval_assumption_spec {leafAddr : Bytes.Address}
         (m_ep0 m_ep1 m_ep2 : Heap F) (v_ep1 v_ep2 v_tp : SourceValue F)
         (cs_ep1 cs_ep2 cs_tp : List (Call F)),
         Hashed cs ⟨bytes.toArray⟩ ∧
-        Address.blake3Pure ⟨bytes.toArray⟩ = ixAddr leafAddr ∧
+        IxVM.V05.blake3 ⟨bytes.toArray⟩ = ixAddr leafAddr ∧
         bytes = (0xE8 : UInt8) :: (0x0E : UInt8) :: (lhs.toList ++ rhs.toList ++ typ.toList ++ trailer) ∧
         (trailer = [0] ∨ ∃ (vk : Bytes.Address) (entryBytes : List UInt8),
           entryBytes.length = 8 ∧ trailer = 1 :: (vk.toList ++ entryBytes)) ∧
@@ -763,7 +763,7 @@ theorem load_eval_assumption_spec {leafAddr : Bytes.Address}
     obtain ⟨bytes, hlen, ext1, ext2, hst, hcall, hproj⟩ := Ingress.checked_read ev_info ev_read ev_b3
     have hhashed : Hashed cs ⟨bytes.toArray⟩ :=
       Ingress.hashed_of_call (by rw [hcs]; simp [hcall]) hst
-    have hdig : Address.blake3Pure ⟨bytes.toArray⟩ = ixAddr leafAddr := by
+    have hdig : IxVM.V05.blake3 ⟨bytes.toArray⟩ = ixAddr leafAddr := by
       rw [Ingress.blake3Pure_eq, Ingress.digest_eq_of_proj rfl hproj]
     have hst3 := hst.mono ext2
     obtain ⟨b0, rem0, hbytes, hb0, hrem0, hm_rb0⟩ := read_byte_exact hst3 ev_rb0
@@ -916,7 +916,7 @@ theorem load_eval_assumptions_sound :
           (∀ e ∈ newEntries, ∃ (leafAddr : Bytes.Address) (bytes trailer : List UInt8),
             leafAddr ∈ leafAddrs ∧
             Hashed cs ⟨bytes.toArray⟩ ∧
-            Address.blake3Pure ⟨bytes.toArray⟩ = ixAddr leafAddr ∧
+            IxVM.V05.blake3 ⟨bytes.toArray⟩ = ixAddr leafAddr ∧
             bytes = (0xE8 : UInt8) :: (0x0E : UInt8) ::
               (e.1.toList ++ e.2.1.toList ++ e.2.2.toList ++ trailer) ∧
             (trailer = [0] ∨ ∃ (vk : Bytes.Address) (entryBytes : List UInt8),
@@ -1214,10 +1214,10 @@ This is an abstract weakening wrapper — it does not prove circuit-level soundn
 def CircuitComposedLiftToConditionalAxioms : Prop :=
   CircuitSound fun callsB dB =>
     CircuitSound fun callsA dA =>
-      ∀ (bytesB : ByteArray) (spec a : Address), Claim.de bytesB = .ok (.binding spec a) →
-        packDigest (Address.blake3Pure bytesB) = dB →
-        ∀ (bytesA : ByteArray) (cA : Claim), Claim.de bytesA = .ok cA →
-          packDigest (Address.blake3Pure bytesA) = dA → InScopeTyping cA →
+      ∀ (bytesB : ByteArray) (spec a : Address), IxVM.V05.Claim.de bytesB = .ok (.binding spec a) →
+        packDigest (IxVM.V05.blake3 bytesB) = dB →
+        ∀ (bytesA : ByteArray) (cA : Claim), IxVM.V05.Claim.de bytesA = .ok cA →
+          packDigest (IxVM.V05.blake3 bytesA) = dA → InScopeTyping cA →
           ∀ ctx, cA.context? = some ctx → ctx.binding = a →
             ∀ (V : View) (seeds : List Address), ClaimSeeds cA V seeds →
               ∀ (AxHolds : Address → Address → Prop)
@@ -1245,10 +1245,10 @@ via `conditionalChecked_unconditional` and `composedModelConclusion_no_false`. -
 theorem circuitComposedLiftToConditionalAxioms_no_False (W : Type u) [SetTheory W] :
     CircuitSound fun callsB dB =>
       CircuitSound fun callsA dA =>
-        ∀ (bytesB : ByteArray) (spec a : Address), Claim.de bytesB = .ok (.binding spec a) →
-          packDigest (Address.blake3Pure bytesB) = dB →
-          ∀ (bytesA : ByteArray) (cA : Claim), Claim.de bytesA = .ok cA →
-            packDigest (Address.blake3Pure bytesA) = dA → InScopeTyping cA →
+        ∀ (bytesB : ByteArray) (spec a : Address), IxVM.V05.Claim.de bytesB = .ok (.binding spec a) →
+          packDigest (IxVM.V05.blake3 bytesB) = dB →
+          ∀ (bytesA : ByteArray) (cA : Claim), IxVM.V05.Claim.de bytesA = .ok cA →
+            packDigest (IxVM.V05.blake3 bytesA) = dA → InScopeTyping cA →
             ∀ ctx, cA.context? = some ctx → ctx.binding = a →
               ∀ (V : View) (seeds : List Address), ClaimSeeds cA V seeds →
                 V.HashedCollision (bytesA :: bytesB :: committedFootprint) (callsA ++ callsB) ∨
@@ -1265,10 +1265,10 @@ via `conditionalChecked_unconditional` and `composedModelConclusion_seeds_inhabi
 theorem circuitComposedLiftToConditionalAxioms_seeds_inhabited :
     CircuitSound fun callsB dB =>
       CircuitSound fun callsA dA =>
-        ∀ (bytesB : ByteArray) (spec a : Address), Claim.de bytesB = .ok (.binding spec a) →
-          packDigest (Address.blake3Pure bytesB) = dB →
-          ∀ (bytesA : ByteArray) (cA : Claim), Claim.de bytesA = .ok cA →
-            packDigest (Address.blake3Pure bytesA) = dA → InScopeTyping cA →
+        ∀ (bytesB : ByteArray) (spec a : Address), IxVM.V05.Claim.de bytesB = .ok (.binding spec a) →
+          packDigest (IxVM.V05.blake3 bytesB) = dB →
+          ∀ (bytesA : ByteArray) (cA : Claim), IxVM.V05.Claim.de bytesA = .ok cA →
+            packDigest (IxVM.V05.blake3 bytesA) = dA → InScopeTyping cA →
             ∀ ctx, cA.context? = some ctx → ctx.binding = a →
               ∀ (V : View) (seeds : List Address), ClaimSeeds cA V seeds →
                 V.HashedCollision (bytesA :: bytesB :: committedFootprint) (callsA ++ callsB) ∨
@@ -1288,10 +1288,10 @@ circuit-level soundness of `verify_claim` for validators `10`/`11` with non-empt
 def CircuitComposedLiftToConditionalEvals : Prop :=
   CircuitSound fun callsB dB =>
     CircuitSound fun callsA dA =>
-      ∀ (bytesB : ByteArray) (spec a : Address), Claim.de bytesB = .ok (.binding spec a) →
-        packDigest (Address.blake3Pure bytesB) = dB →
-        ∀ (bytesA : ByteArray) (cA : Claim), Claim.de bytesA = .ok cA →
-          packDigest (Address.blake3Pure bytesA) = dA → InScopeTyping cA →
+      ∀ (bytesB : ByteArray) (spec a : Address), IxVM.V05.Claim.de bytesB = .ok (.binding spec a) →
+        packDigest (IxVM.V05.blake3 bytesB) = dB →
+        ∀ (bytesA : ByteArray) (cA : Claim), IxVM.V05.Claim.de bytesA = .ok cA →
+          packDigest (IxVM.V05.blake3 bytesA) = dA → InScopeTyping cA →
           ∀ ctx, cA.context? = some ctx → ctx.binding = a →
             ∀ (V : View) (seeds : List Address), ClaimSeeds cA V seeds →
               ∀ (Valid : EvalAssumption → Prop) (evalAsms : List EvalAssumption),

@@ -1,6 +1,6 @@
 import IxVM_A_Refinement.RoleVal.CommittedCodec
 
-/-! # Kernel-verified `RoleData.prelude` and `RoleData.blobs` -/
+/-! # Kernel-verified `IxVM.V05.RoleData.prelude` and `IxVM.V05.RoleData.blobs` -/
 
 set_option maxHeartbeats 8000000
 set_option maxRecDepth 100000
@@ -643,8 +643,8 @@ private def rawPreRows : List (List UInt8 × List (List UInt8)) := [
 ]
 
 private theorem roleData_prelude_eq :
-    Ix.Kernel.Reader.RoleData.prelude = (rawPreRows.map fun p => hexRowOfChunks p.1 p.2).toArray :=
-  Eq.refl Ix.Kernel.Reader.RoleData.prelude
+    IxVM.V05.RoleData.prelude = (rawPreRows.map fun p => hexRowOfChunks p.1 p.2).toArray :=
+  Eq.refl IxVM.V05.RoleData.prelude
 
 private theorem preRow_ok_0 : checkPreRow preAddrBytes_0 preChunks_0 (mkAddr preAddrBytes_0) preConst_0 = true := by decide +kernel
 private theorem preRow_ok_1 : checkPreRow preAddrBytes_1 preChunks_1 (mkAddr preAddrBytes_1) preConst_1 = true := by decide +kernel
@@ -799,8 +799,8 @@ private def rawBlobRows : List (List UInt8 × List (List UInt8)) := [
 ]
 
 private theorem roleData_blobs_eq :
-    Ix.Kernel.Reader.RoleData.blobs = (rawBlobRows.map fun p => hexRowOfChunks p.1 p.2).toArray :=
-  Eq.refl Ix.Kernel.Reader.RoleData.blobs
+    IxVM.V05.RoleData.blobs = (rawBlobRows.map fun p => hexRowOfChunks p.1 p.2).toArray :=
+  Eq.refl IxVM.V05.RoleData.blobs
 
 private theorem blobRow_ok_0 : checkHashChunks blobChunks_0 blobAddrBytes_0 = true := by decide +kernel
 private theorem blobRow_ok_1 : checkHashChunks blobChunks_1 blobAddrBytes_1 = true := by decide +kernel
@@ -819,10 +819,10 @@ private theorem blobRow_ok_13 : checkHashChunks blobChunks_13 blobAddrBytes_13 =
 private theorem blobRow_ok_14 : checkHashChunks blobChunks_14 blobAddrBytes_14 = true := by decide +kernel
 private theorem blobRow_ok_15 : checkHashChunks blobChunks_15 blobAddrBytes_15 = true := by decide +kernel
 
-theorem preludeRecords_eq : Ix.Kernel.Reader.preludeRecords = .ok committedPrelude :=
+theorem preludeRecords_eq : IxVM.V05.preludeRecords = .ok committedPrelude :=
   Eq.trans rfl
     (Eq.trans
-      (congrArg (Ix.Kernel.Reader.decodeCommitted "prelude") roleData_prelude_eq)
+      (congrArg (IxVM.V05.decodeCommitted "prelude") roleData_prelude_eq)
       (decodeCommitted_of_forall₂ "prelude" (by
         unfold rawPreRows committedPreludeList List.map
         refine .cons (let h := preRow_spec preRow_ok_0; ⟨h.2.1, h.2.2⟩) ?_
@@ -861,8 +861,8 @@ theorem preludeRecords_eq : Ix.Kernel.Reader.preludeRecords = .ok committedPrelu
         exact .nil)))
 
 theorem preludeRowsHashed :
-    ∀ row ∈ Ix.Kernel.Reader.RoleData.prelude.toList,
-      (bytesOfHex row.2).map Address.admissionHash = Ix.Kernel.Reader.addressOfHex row.1 := by
+    ∀ row ∈ IxVM.V05.RoleData.prelude.toList,
+      (bytesOfHex row.2).map IxVM.V05.blake3 = Ix.Kernel.Reader.addressOfHex row.1 := by
   intro row hmem
   have hmem := mem_of_array_eq roleData_prelude_eq hmem
   unfold rawPreRows List.map at hmem
@@ -934,8 +934,8 @@ theorem preludeRowsHashed :
   · exact (preRow_spec preRow_ok_32).1
   cases hmem
 
-theorem evidenceBlobs_eq : Ix.Kernel.Reader.evidenceBlobs = .ok committedBlobs := by
-  unfold Ix.Kernel.Reader.evidenceBlobs committedBlobs
+theorem evidenceBlobs_eq : IxVM.V05.evidenceBlobs = .ok committedBlobs := by
+  unfold IxVM.V05.evidenceBlobs committedBlobs
   rw [roleData_blobs_eq, List.toList_toArray]
   refine except_mapM_forall₂
     (R := fun row p =>
@@ -960,10 +960,10 @@ theorem evidenceBlobs_eq : Ix.Kernel.Reader.evidenceBlobs = .ok committedBlobs :
   refine .cons ⟨by unfold hexRowOfChunks Ix.Kernel.Reader.addressOfHex; rw [Claim.bytesOfHex_ofList_hexChars]; rfl, by unfold hexRowOfChunks; exact Claim.bytesOfHex_ofList_hexChars _⟩ ?_
   exact .nil
 
-/-- Every `RoleData.blobs` row sits at the admission hash of its bytes. -/
+/-- Every `IxVM.V05.RoleData.blobs` row sits at the admission hash of its bytes. -/
 theorem blobsHashed :
-    ∀ row ∈ Ix.Kernel.Reader.RoleData.blobs.toList,
-      (bytesOfHex row.2).map Address.admissionHash = Ix.Kernel.Reader.addressOfHex row.1 := by
+    ∀ row ∈ IxVM.V05.RoleData.blobs.toList,
+      (bytesOfHex row.2).map IxVM.V05.blake3 = Ix.Kernel.Reader.addressOfHex row.1 := by
   intro row hmem
   have hmem := mem_of_array_eq roleData_blobs_eq hmem
   unfold rawBlobRows List.map at hmem

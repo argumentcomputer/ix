@@ -165,7 +165,7 @@ theorem loadParentsHeld_of_runStore {calls : List (Call F)} {E₀ : Ixon.Env}
     obtain ⟨lc, storedBlock, -, -⟩ := hcov ⟨bytes'.toArray⟩ cb
       (Core.hashed_mono (fun cl member => hsub cl (childSub cl member)) hashed')
       (by simpa only [ByteArray.size, List.size_toArray] using size) decoded' exact'
-    have sameAddress : Address.blake3Pure ⟨bytes'.toArray⟩ = B := by
+    have sameAddress : IxVM.V05.blake3 ⟨bytes'.toArray⟩ = B := by
       rw [parentAddress]; exact address'
     rw [← sameAddress, storedBlock]
     rfl

@@ -237,7 +237,7 @@ inductive BlockReach (E : Ixon.Env) (B : _root_.Address) : _root_.Address → Pr
       recordOf E a = some c → BlockReach E B (Ix.Cert.ownerOf a c)
   | member {a : _root_.Address} {c : Ixon.Constant} {ms : Array Ixon.MutConst} {i : Nat}
       {m : Ixon.MutConst} : BlockReach E B a → recordOf E a = some c → c.info = .muts ms →
-      ms[i]? = some m → BlockReach E B (memberAddr a i m)
+      ms[i]? = some m → BlockReach E B (IxVM.V05.memberAddr a i m)
 
 /-- A member selector whose expression's constant references are the member's. -/
 def SelectsUsed (sel : Ixon.MutConst → Option (Nat × Nat × Ixon.Expr)) : Prop :=
@@ -328,8 +328,8 @@ theorem memberRoot_keysIn {E : Ixon.Env} {B Bk : _root_.Address} (hreach : Block
           intro j mm key hj hkey
           simp only [blockSelf] at hj
           obtain ⟨m', hm', rfl⟩ := Option.map_eq_some_iff.mp hj
-          have hk' : keyOf GuardRaw.addressTable (memberAddr Bk j m') = key := Except.ok.inj hkey
-          exact ⟨memberAddr Bk j m', hk'.symm.trans (GuardRaw.addressTable_key _),
+          have hk' : keyOf GuardRaw.addressTable (IxVM.V05.memberAddr Bk j m') = key := Except.ok.inj hkey
+          exact ⟨IxVM.V05.memberAddr Bk j m', hk'.symm.trans (GuardRaw.addressTable_key _),
             BlockReach.member hreach hcb hinfo hm'⟩
     all_goals simp [GuardRaw.memberRoot, hcb, hinfo] at hroot
 

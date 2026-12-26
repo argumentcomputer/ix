@@ -578,11 +578,11 @@ private theorem committedDefaultRoleTable_encode_eq :
   decide +kernel
 
 private theorem roleData_table_eq :
-    Ix.Kernel.Reader.RoleData.table = String.ofList (Claim.hexCharsOfBytes tableBytesList) :=
-  Eq.refl Ix.Kernel.Reader.RoleData.table
+    IxVM.V05.RoleData.table = String.ofList (Claim.hexCharsOfBytes tableBytesList) :=
+  Eq.refl IxVM.V05.RoleData.table
 
 private theorem bytesOfHex_roleData_table :
-    bytesOfHex Ix.Kernel.Reader.RoleData.table = some committedDefaultRoleTable.toBytes :=
+    bytesOfHex IxVM.V05.RoleData.table = some committedDefaultRoleTable.toBytes :=
   Eq.trans
     (congrArg bytesOfHex roleData_table_eq)
     (Eq.trans
@@ -598,10 +598,11 @@ private theorem defaultTableBytesOf_of_bytesOfHex {s : String} {b : ByteArray}
   rfl
 
 private theorem defaultTableBytes_eq :
-    Ix.Kernel.Reader.defaultTableBytes = .ok committedDefaultRoleTable.toBytes :=
+    IxVM.V05.defaultTableBytes = .ok committedDefaultRoleTable.toBytes :=
   Eq.trans rfl (defaultTableBytesOf_of_bytesOfHex bytesOfHex_roleData_table)
 
-private theorem committedDefaultRoleTable_wireWF : committedDefaultRoleTable.wireWF = true := by
+private theorem committedDefaultRoleTable_wireWF :
+    IxVM.V05.RoleTable.wireWF committedDefaultRoleTable = true := by
   decide +kernel
 
 private theorem foldl_firstRepeatStep_eq_none :
@@ -736,20 +737,20 @@ private def defaultTableAddrBytes : List UInt8 :=
    0xc4, 0xa8, 0xd7, 0x97, 0x74, 0xc5, 0xd5, 0xeb, 0x75, 0xcd, 0x7d, 0x37, 0x29, 0x42, 0x2b, 0x74]
 
 private theorem roleData_tableAddress_eq :
-    Ix.Kernel.Reader.RoleData.tableAddress =
+    IxVM.V05.RoleData.tableAddress =
       String.ofList (Claim.hexCharsOfBytes defaultTableAddrBytes) :=
-  Eq.refl Ix.Kernel.Reader.RoleData.tableAddress
+  Eq.refl IxVM.V05.RoleData.tableAddress
 
 private theorem bytesOfHex_roleData_tableAddress :
-    bytesOfHex Ix.Kernel.Reader.RoleData.tableAddress =
+    bytesOfHex IxVM.V05.RoleData.tableAddress =
       some ⟨defaultTableAddrBytes.toArray⟩ :=
   Eq.trans
     (congrArg bytesOfHex roleData_tableAddress_eq)
     (Claim.bytesOfHex_ofList_hexChars defaultTableAddrBytes)
 
 private theorem defaultTableAddress_eq :
-    Ix.Kernel.Reader.defaultTableAddress = .ok (mkAddr defaultTableAddrBytes) := by
-  unfold Ix.Kernel.Reader.defaultTableAddress Ix.Kernel.Reader.addressOfHex
+    IxVM.V05.defaultTableAddress = .ok (mkAddr defaultTableAddrBytes) := by
+  unfold IxVM.V05.defaultTableAddress Ix.Kernel.Reader.addressOfHex
   rw [bytesOfHex_roleData_tableAddress]
   rfl
 
@@ -759,25 +760,25 @@ private theorem mkDefaultBinding {ea : Except String _root_.Address} {eb : Excep
     (do pure (Ix.Kernel.Admission.Binding.mk (← ea) (← eb))) = .ok ⟨a, b⟩ := by
   rw [ha, hb]; rfl
 
-/-- `Ix.Kernel.Admission.defaultBinding` evaluates to the committed default table binding. -/
+/-- `IxVM.V05.defaultBinding` evaluates to the committed default table binding. -/
 theorem defaultBinding_eq :
-    Ix.Kernel.Admission.defaultBinding =
+    IxVM.V05.defaultBinding =
       .ok ⟨mkAddr defaultTableAddrBytes, committedDefaultRoleTable.toBytes⟩ :=
   mkDefaultBinding defaultTableAddress_eq defaultTableBytes_eq
 
-/-- Any table admitted from `defaultBinding` equals `committedDefaultRoleTable`. -/
-theorem admitBinding_committedDefault {hash : ByteArray → _root_.Address}
+/-- Any table admitted from `IxVM.V05.defaultBinding` equals `committedDefaultRoleTable`. -/
+theorem admitBinding_committedDefault
     {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hdef : Ix.Kernel.Admission.defaultBinding = .ok b)
-    (hadm : Ix.Kernel.Admission.admitBinding hash b = .ok t) :
+    (hdef : IxVM.V05.defaultBinding = .ok b)
+    (hadm : IxVM.V05.admitBinding b = .ok t) :
     t = committedDefaultRoleTable := by
   have hb : b = ⟨mkAddr defaultTableAddrBytes, committedDefaultRoleTable.toBytes⟩ :=
     Except.ok.inj (hdef.symm.trans defaultBinding_eq)
   subst hb
-  unfold Ix.Kernel.Admission.admitBinding at hadm
+  unfold IxVM.V05.admitBinding at hadm
   dsimp only at hadm
   split at hadm
-  · simp [Ix.Kernel.RoleTable.ofBytes_toBytes committedDefaultRoleTable committedDefaultRoleTable_wireWF,
+  · simp [IxVM.V05.RoleTable.ofBytes_toBytes committedDefaultRoleTable committedDefaultRoleTable_wireWF,
       committedDefaultRoleTable_check, Except.mapError, bind, Except.bind, pure, Except.pure] at hadm
     exact hadm.symm
   · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hadm

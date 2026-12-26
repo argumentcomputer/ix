@@ -66,11 +66,11 @@ private theorem parent_entry {calls cs : List (Call F)} {E E_ld : Ixon.Env}
     (hsub : ∀ cl ∈ cs, cl ∈ calls) {k : _root_.Address} {lcB : Ixon.LazyConstant}
     {cb : Ixon.Constant} (hheld : (E.consts.get? k).isSome)
     (hget : E_ld.consts.get? k = some lcB)
-    (hex : Ixon.deConstantExact lcB.rawBytes = .ok cb)
-    (hde : Ixon.deConstant lcB.rawBytes = .ok cb) :
+    (hex : IxVM.V05.Ixon.deConstantExact lcB.rawBytes = .ok cb)
+    (hde : IxVM.V05.Ixon.deConstant lcB.rawBytes = .ok cb) :
     ∃ lc', E.consts.get? k = some lc' ∧ lc'.get? = some cb ∧
-      Ix.Cert.recordAt E k = some cb ∧ Ixon.deConstantExact lc'.rawBytes = .ok cb ∧
-      Ixon.deConstant lc'.rawBytes = .ok cb := by
+      Ix.Cert.recordAt E k = some cb ∧ IxVM.V05.Ixon.deConstantExact lc'.rawBytes = .ok cb ∧
+      IxVM.V05.Ixon.deConstant lc'.rawBytes = .ok cb := by
   obtain ⟨lc', hget'⟩ := Option.isSome_iff_exists.mp hheld
   obtain ⟨hhB, haB⟩ := hload.1 k lcB hget
   obtain ⟨hh', ha'⟩ := hS.loaded.1 k lc' hget'
@@ -266,7 +266,7 @@ theorem ctorRaw_runStore {calls cs₀ : List (Call F)} {E₀ : Ixon.Env}
     hS.hashed_inj (Core.hashed_mono hsub hashedBlock) hashedRun'
       (blockAddress.trans address'.symm)
   have record : recordOf E₀ (ixAddr b) = some cb := by
-    have sameAddress : Address.blake3Pure ⟨bytes.toArray⟩ = ixAddr b := address'
+    have sameAddress : IxVM.V05.blake3 ⟨bytes.toArray⟩ = ixAddr b := address'
     have held : E₀.consts.get? (ixAddr b) = some lc := by rw [← sameAddress]; exact stored
     apply Typing.recordOf_of_get held
     rw [bytesEq, ← sameBytes]

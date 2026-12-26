@@ -158,7 +158,7 @@ def indcAddrs (b : _root_.Address) : Nat → List Ixon.MutConst → List _root_.
   | _, [] => []
   | i, m :: ms =>
     match m with
-    | .indc _ => memberAddr b i m :: indcAddrs b (i + 1) ms
+    | .indc _ => IxVM.V05.memberAddr b i m :: indcAddrs b (i + 1) ms
     | _ => indcAddrs b (i + 1) ms
 
 /-- `build_flat_originals blk 0`'s addresses. -/

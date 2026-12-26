@@ -14,11 +14,11 @@ Establishes the reader-side and expression-validation lemmas needed to run `read
 construct `Ingress.RecordReadsAs` over the sub-store `(E, order)`:
 
 1. **Exact-codec projection canonicality (`deConstantExact_proj_eq_serConstant`)**:
-   Whenever `Ixon.deConstantExact bytes = .ok c`, `emptyTables c = true`, and `c.info` is a
+   Whenever `IxVM.V05.Ixon.deConstantExact bytes = .ok c`, `emptyTables c = true`, and `c.info` is a
    projection variant (`.iPrj`, `.rPrj`, `.cPrj`, `.dPrj`), `bytes = Ixon.serConstant c` and
    `c.wireWF` holds — with zero canonicality hypothesis on `bytes`.
 2. **Authentic exact-store keying & reconstruction (`AuthenticExactStore`)**:
-   On any store where stored records sit at `Address.blake3Pure` of `deConstantExact`-decoded
+   On any store where stored records sit at `IxVM.V05.blake3` of `deConstantExact`-decoded
    bytes, `resolve` is injective (`AuthenticExactStore.resolve_inj`), `cx.keyAt` agrees with
    `Core.keyOf t`, `cx.memberKey (.member a 0)` yields `Core.keyOf t a` on singletons, and
    `cx.memberKey (.member owner i)` yields `Core.keyOf t (Core.dprjAddr owner i)` on walked
@@ -101,17 +101,17 @@ private theorem uint8_eq_zero_of_lt_one {x : UInt8} (h : x.toNat < 2 ^ 0) : x = 
   UInt8.ext (by simpa using h)
 
 private theorem getAddress_consumed {s s' : Ixon.GetState} {a : _root_.Address}
-    (h : (Ixon.Serialize.get : Ixon.GetM _root_.Address) s = .ok a s') :
-    AddressWireWF a ∧ Consumed s s' a.hash := by
-  have hdef : (Ixon.Serialize.get : Ixon.GetM _root_.Address) = Address.mk <$> Ixon.getBytes 32 := rfl
+    (h : IxVM.V05.Ixon.getAddress s = .ok a s') :
+    IxVM.V05.Ixon.AddressWireWF a ∧ Consumed s s' a.hash := by
+  have hdef : IxVM.V05.Ixon.getAddress = Address.mk <$> Ixon.getBytes 32 := rfl
   rw [hdef] at h
   obtain ⟨chunk, hbytes, rfl⟩ := map_ok_inv h
   exact getBytes_consumed hbytes
 
 private theorem getInductiveProj_consumed {s s' : Ixon.GetState} {p : Ixon.InductiveProj}
-    (h : Ixon.getInductiveProj s = .ok p s') :
-    AddressWireWF p.block ∧ Consumed s s' (inductiveProjBytes p) := by
-  unfold Ixon.getInductiveProj at h
+    (h : IxVM.V05.Ixon.getInductiveProj s = .ok p s') :
+    IxVM.V05.Ixon.AddressWireWF p.block ∧ Consumed s s' (inductiveProjBytes p) := by
+  unfold IxVM.V05.Ixon.getInductiveProj at h
   obtain ⟨t, s1, ht, h⟩ := bind_ok_inv h
   obtain ⟨blk, s2, hblk, h⟩ := bind_ok_inv h
   obtain ⟨rfl, rfl⟩ := pure_ok_inv h
@@ -122,9 +122,9 @@ private theorem getInductiveProj_consumed {s s' : Ixon.GetState} {p : Ixon.Induc
   exact ⟨hwf, hc1.trans hc2⟩
 
 private theorem getRecursorProj_consumed {s s' : Ixon.GetState} {p : Ixon.RecursorProj}
-    (h : Ixon.getRecursorProj s = .ok p s') :
-    AddressWireWF p.block ∧ Consumed s s' (recursorProjBytes p) := by
-  unfold Ixon.getRecursorProj at h
+    (h : IxVM.V05.Ixon.getRecursorProj s = .ok p s') :
+    IxVM.V05.Ixon.AddressWireWF p.block ∧ Consumed s s' (recursorProjBytes p) := by
+  unfold IxVM.V05.Ixon.getRecursorProj at h
   obtain ⟨t, s1, ht, h⟩ := bind_ok_inv h
   obtain ⟨blk, s2, hblk, h⟩ := bind_ok_inv h
   obtain ⟨rfl, rfl⟩ := pure_ok_inv h
@@ -135,9 +135,9 @@ private theorem getRecursorProj_consumed {s s' : Ixon.GetState} {p : Ixon.Recurs
   exact ⟨hwf, hc1.trans hc2⟩
 
 private theorem getDefinitionProj_consumed {s s' : Ixon.GetState} {p : Ixon.DefinitionProj}
-    (h : Ixon.getDefinitionProj s = .ok p s') :
-    AddressWireWF p.block ∧ Consumed s s' (definitionProjBytes p) := by
-  unfold Ixon.getDefinitionProj at h
+    (h : IxVM.V05.Ixon.getDefinitionProj s = .ok p s') :
+    IxVM.V05.Ixon.AddressWireWF p.block ∧ Consumed s s' (definitionProjBytes p) := by
+  unfold IxVM.V05.Ixon.getDefinitionProj at h
   obtain ⟨t, s1, ht, h⟩ := bind_ok_inv h
   obtain ⟨blk, s2, hblk, h⟩ := bind_ok_inv h
   obtain ⟨rfl, rfl⟩ := pure_ok_inv h
@@ -148,9 +148,9 @@ private theorem getDefinitionProj_consumed {s s' : Ixon.GetState} {p : Ixon.Defi
   exact ⟨hwf, hc1.trans hc2⟩
 
 private theorem getConstructorProj_consumed {s s' : Ixon.GetState} {p : Ixon.ConstructorProj}
-    (h : Ixon.getConstructorProj s = .ok p s') :
-    AddressWireWF p.block ∧ Consumed s s' (constructorProjBytes p) := by
-  unfold Ixon.getConstructorProj at h
+    (h : IxVM.V05.Ixon.getConstructorProj s = .ok p s') :
+    IxVM.V05.Ixon.AddressWireWF p.block ∧ Consumed s s' (constructorProjBytes p) := by
+  unfold IxVM.V05.Ixon.getConstructorProj at h
   obtain ⟨t1, s1, ht1, h⟩ := bind_ok_inv h
   obtain ⟨t2, s2, ht2, h⟩ := bind_ok_inv h
   obtain ⟨blk, s3, hblk, h⟩ := bind_ok_inv h
@@ -192,12 +192,12 @@ private theorem getTag0_zero_consumed {s s' : Ixon.GetState} {t : Ixon.TagN}
   exact hc
 
 private theorem getConstantInfo_proj_consumed {s s' : Ixon.GetState} {info : Ixon.ConstantInfo}
-    (h : Ixon.getConstantInfo s = .ok info s') (hproj : IsProjInfo info) :
-    NonrecursiveInfoWireWF info ∧ Consumed s s' (nonrecursiveInfoBytes info) := by
-  rw [getConstantInfo_eq] at h
+    (h : IxVM.V05.Ixon.getConstantInfo s = .ok info s') (hproj : IsProjInfo info) :
+    IxVM.V05.Ixon.NonrecursiveInfoWireWF info ∧ Consumed s s' (nonrecursiveInfoBytes info) := by
+  rw [IxVM.V05.Ixon.getConstantInfo_eq] at h
   obtain ⟨tag, s1, htag, hinfo⟩ := bind_ok_inv h
   obtain ⟨hc_tag, _⟩ := getTagN_consumed 4 (.inr (.inr rfl)) htag
-  unfold getInfoFromTag at hinfo
+  unfold IxVM.V05.Ixon.getInfoFromTag at hinfo
   by_cases hmuts : tag.flag == Ixon.Constant.FLAG_MUTS
   · simp only [hmuts, ↓reduceIte] at hinfo
     obtain ⟨ms, s2, _, hpure⟩ := bind_ok_inv hinfo
@@ -259,10 +259,10 @@ private theorem getConstantInfo_proj_consumed {s s' : Ixon.GetState} {info : Ixo
             | 1 => Ixon.ConstantInfo.recr <$> Ixon.getRecursor
             | 2 => Ixon.ConstantInfo.axio <$> Ixon.getAxiom
             | 3 => Ixon.ConstantInfo.quot <$> Ixon.getQuotient
-            | 4 => Ixon.ConstantInfo.cPrj <$> Ixon.getConstructorProj
-            | 5 => Ixon.ConstantInfo.rPrj <$> Ixon.getRecursorProj
-            | 6 => Ixon.ConstantInfo.iPrj <$> Ixon.getInductiveProj
-            | 7 => Ixon.ConstantInfo.dPrj <$> Ixon.getDefinitionProj
+            | 4 => Ixon.ConstantInfo.cPrj <$> IxVM.V05.Ixon.getConstructorProj
+            | 5 => Ixon.ConstantInfo.rPrj <$> IxVM.V05.Ixon.getRecursorProj
+            | 6 => Ixon.ConstantInfo.iPrj <$> IxVM.V05.Ixon.getInductiveProj
+            | 7 => Ixon.ConstantInfo.dPrj <$> IxVM.V05.Ixon.getDefinitionProj
             | v => throw s!"getConstantInfo: invalid variant {v}" : Ixon.GetM Ixon.ConstantInfo) =
             throw s!"getConstantInfo: invalid variant {tag.value}" := by
           have hne0 : tag.value ≠ 0 := by intro he; rw [he] at hv; simp at hv
@@ -290,77 +290,64 @@ private theorem getBinders_empty_consumed {s s' : Ixon.GetState}
   have hc := getTag0_zero_consumed ht hz
   simpa [bindersBytes, listBytes, ByteArray.append_empty] using hc
 
-private theorem getConstantAfterInfo_empty_consumed {info : Ixon.ConstantInfo}
+private theorem getConstant_proj_tail_consumed {info : Ixon.ConstantInfo}
     {s s' : Ixon.GetState}
-    (h : getConstantAfterInfo info s = .ok ⟨info, #[], #[], #[], #[]⟩ s') :
+    (h : (do
+        let sharingTag ← Ixon.getTagN 0
+        let sharing ← Ixon.getArray Ixon.getExpr sharingTag.value.toNat
+        let refsTag ← Ixon.getTagN 0
+        let refs ← Ixon.getArray IxVM.V05.Ixon.getAddress refsTag.value.toNat
+        let univsTag ← Ixon.getTagN 0
+        let univs ← Ixon.getArray Ixon.getUniv univsTag.value.toNat
+        let binders ← Ixon.getBinders
+        return ({ info, sharing, refs, univs, binders } : Ixon.Constant)) s =
+        .ok ⟨info, #[], #[], #[], #[]⟩ s') :
     Consumed s s'
       (tag0Bytes 0 ++ tag0Bytes 0 ++ tag0Bytes 0 ++ bindersBytes #[]) := by
-  have heq1 : getConstantAfterInfo info = (do
-      let t ← Ixon.getTagN 0
-      let sh ← getMany Ixon.getExpr t.value.toNat
-      getConstantRefs info sh) := by
-    simp [getConstantAfterInfo, getMany]
-  rw [heq1] at h
   obtain ⟨tSh, s1, htSh, h⟩ := bind_ok_inv h
   obtain ⟨sh, s2, hforSh, h⟩ := bind_ok_inv h
-  have heq2 : getConstantRefs info sh = (do
-      let t ← Ixon.getTagN 0
-      let rf ← getMany Ixon.Serialize.get t.value.toNat
-      getConstantUnivs info sh rf) := by
-    simp [getConstantRefs, getMany]
-  rw [heq2] at h
   obtain ⟨tRf, s3, htRf, h⟩ := bind_ok_inv h
   obtain ⟨rf, s4, hforRf, h⟩ := bind_ok_inv h
-  have heq3 : getConstantUnivs info sh rf = (do
-      let t ← Ixon.getTagN 0
-      let un ← getMany Ixon.getUniv t.value.toNat
-      let bnd ← Ixon.getBinders
-      return ⟨info, sh, rf, un, bnd⟩) := by
-    simp [getConstantUnivs, getMany]
-  rw [heq3] at h
   obtain ⟨tUn, s5, htUn, h⟩ := bind_ok_inv h
   obtain ⟨un, s6, hforUn, h⟩ := bind_ok_inv h
   obtain ⟨bnd, s7, hbnd, hpure⟩ := bind_ok_inv h
   obtain ⟨heq, rfl⟩ := pure_ok_inv hpure
   cases heq
-  obtain ⟨hzSh, rfl⟩ := getMany_empty_inv hforSh
-  obtain ⟨hzRf, rfl⟩ := getMany_empty_inv hforRf
-  obtain ⟨hzUn, rfl⟩ := getMany_empty_inv hforUn
+  obtain ⟨hzSh, rfl⟩ := getMany_empty_inv (by exact hforSh)
+  obtain ⟨hzRf, rfl⟩ := getMany_empty_inv (by exact hforRf)
+  obtain ⟨hzUn, rfl⟩ := getMany_empty_inv (by exact hforUn)
   have hc1 := getTag0_zero_consumed htSh hzSh
   have hc2 := getTag0_zero_consumed htRf hzRf
   have hc3 := getTag0_zero_consumed htUn hzUn
   have hc4 := getBinders_empty_consumed hbnd
   exact ((hc1.trans hc2).trans hc3).trans hc4
 
-/-- **Exact-codec projection canonicality**: any byte array `bytes` that `Ixon.deConstantExact`
+/-- **Exact-codec projection canonicality**: any byte array `bytes` that `IxVM.V05.Ixon.deConstantExact`
 decodes to a projection record `c` with `emptyTables c = true` is byte-for-byte equal to
-`Ixon.serConstant c` and satisfies `c.wireWF`. -/
+`Ixon.serConstant c` and satisfies `IxVM.V05.Ixon.Constant.wireWF c`. -/
 theorem deConstantExact_proj_eq_serConstant {bytes : ByteArray} {c : Ixon.Constant}
-    (hdec : Ixon.deConstantExact bytes = .ok c)
+    (hdec : IxVM.V05.Ixon.deConstantExact bytes = .ok c)
     (hemp : Ix.Kernel.Reader.emptyTables c = true)
     (hproj : IsProjInfo c.info) :
-    bytes = Ixon.serConstant c ∧ c.wireWF := by
+    bytes = Ixon.serConstant c ∧ IxVM.V05.Ixon.Constant.wireWF c := by
   have hc_eq := Ix.Cert.ReadingKeys.empty_constant hemp
   rcases c with ⟨info₀, _, _, _, _⟩
   dsimp only at hc_eq hproj
   rw [hc_eq] at hdec ⊢
-  unfold Ixon.deConstantExact Ixon.runGetExact at hdec
+  unfold IxVM.V05.Ixon.deConstantExact Ixon.runGetExact at hdec
   split at hdec
   · rename_i val st hrun
     split at hdec
     · rename_i hidx
       cases hdec
-      change Ixon.getConstant { bytes := bytes, idx := 0 } = .ok ⟨info₀, #[], #[], #[], #[]⟩ st at hrun
-      rw [getConstant_eq] at hrun
+      change IxVM.V05.Ixon.getConstant { bytes := bytes, idx := 0 } = .ok ⟨info₀, #[], #[], #[], #[]⟩ st at hrun
+      unfold IxVM.V05.Ixon.getConstant IxVM.V05.Ixon.getConstantWithUnivs at hrun
       obtain ⟨info', s1, hinfo, htail⟩ := bind_ok_inv hrun
       have hinfo_eq : info' = info₀ := by
-        unfold getConstantAfterInfo at htail
         obtain ⟨_, _, _, h1⟩ := bind_ok_inv htail
         obtain ⟨_, _, _, h2⟩ := bind_ok_inv h1
-        unfold getConstantRefs at h2
         obtain ⟨_, _, _, h3⟩ := bind_ok_inv h2
         obtain ⟨_, _, _, h4⟩ := bind_ok_inv h3
-        unfold getConstantUnivs at h4
         obtain ⟨_, _, _, h5⟩ := bind_ok_inv h4
         obtain ⟨_, _, _, h6⟩ := bind_ok_inv h5
         obtain ⟨_, _, _, hp⟩ := bind_ok_inv h6
@@ -369,9 +356,9 @@ theorem deConstantExact_proj_eq_serConstant {bytes : ByteArray} {c : Ixon.Consta
         rfl
       subst info'
       obtain ⟨hwf_info, hc_info⟩ := getConstantInfo_proj_consumed hinfo hproj
-      have hc_tail := getConstantAfterInfo_empty_consumed htail
+      have hc_tail := getConstant_proj_tail_consumed htail
       have hc_all := hc_info.trans hc_tail
-      have hwf_nonrec : NonrecursiveConstantWireWF ⟨info₀, #[], #[], #[], #[]⟩ :=
+      have hwf_nonrec : IxVM.V05.Ixon.NonrecursiveConstantWireWF ⟨info₀, #[], #[], #[], #[]⟩ :=
         { info := hwf_info
           sharingCount := by dsimp only [ArrayCountWF]; decide
           sharingEntries := fun _ hm => nomatch hm
@@ -383,7 +370,7 @@ theorem deConstantExact_proj_eq_serConstant {bytes : ByteArray} {c : Ixon.Consta
       have hser : Ixon.serConstant ⟨info₀, #[], #[], #[], #[]⟩ =
           nonrecursiveConstantBytes ⟨info₀, #[], #[], #[], #[]⟩ := by
         unfold Ixon.serConstant
-        exact (putConstant_writes_nonrecursive _ hwf_nonrec).runPut
+        exact (IxVM.V05.Ixon.putConstant_writes_nonrecursive _ hwf_nonrec).runPut
       have hbytes_eq :
           nonrecursiveConstantBytes ⟨info₀, #[], #[], #[], #[]⟩ =
             nonrecursiveInfoBytes info₀ ++
@@ -396,7 +383,7 @@ theorem deConstantExact_proj_eq_serConstant {bytes : ByteArray} {c : Ixon.Consta
           nonrecursiveInfoBytes info₀ ++
             (tag0Bytes 0 ++ tag0Bytes 0 ++ tag0Bytes 0 ++ bindersBytes #[]) := by
         rw [← hextr, hidx, ByteArray.extract_zero_size]
-      have hwf_c : (⟨info₀, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF := by
+      have hwf_c : IxVM.V05.Ixon.Constant.wireWF (⟨info₀, #[], #[], #[], #[]⟩ : Ixon.Constant) := by
         rw [Ingress.emptyTablesConstant_wireWF]
         cases hwf_info with
         | defn _ _ => exact False.elim hproj
@@ -412,11 +399,11 @@ theorem deConstantExact_proj_eq_serConstant {bytes : ByteArray} {c : Ixon.Consta
 
 /-! ## Section 2: `AuthenticExactStore` keying & reconstruction (`streamContext`) -/
 
-/-- Store invariant requiring only `Address.blake3Pure` + `Ixon.deConstantExact` (never
+/-- Store invariant requiring only `IxVM.V05.blake3` + `IxVM.V05.Ixon.deConstantExact` (never
 `Canonical.deConstant` or `serConstant` round-tripping on arbitrary records). -/
 def AuthenticExactStore (store : Ix.Kernel.Reader.Store) : Prop :=
   ∀ a c, store a = some c →
-    ∃ bytes, _root_.Address.blake3Pure bytes = a ∧ Ixon.deConstantExact bytes = .ok c
+    ∃ bytes, IxVM.V05.blake3 bytes = a ∧ IxVM.V05.Ixon.deConstantExact bytes = .ok c
 
 /-- **Unconditional resolution injectivity on any `AuthenticExactStore`**: singletons resolve only
 to themselves, and projections decode uniquely to their canonical bytes via
@@ -429,7 +416,6 @@ theorem AuthenticExactStore.resolve_inj {store : Ix.Kernel.Reader.Store}
     a' = a := by
   refine resolve_inj_of_proj_authentic h h' (fun c hproj => ?_)
   obtain ⟨hemp, hp⟩ := projectionAt_empty_and_proj hproj
-  rw [_root_.Address.admissionHash_eq]
   refine ⟨fun ha => ?_, fun ha' => ?_⟩
   · obtain ⟨bytes, hbl, hdec⟩ := hauth a c ha
     obtain ⟨hbs, _⟩ := deConstantExact_proj_eq_serConstant hdec hemp hp
@@ -492,12 +478,12 @@ theorem keyOf_eq_of_unbound {t : Ix.Kernel.RoleTable} {a : _root_.Address}
 
 /-- Every address `a` satisfies `AddressKey b a (Core.keyOf t a)` under an admitted binding `b`. -/
 theorem addressKey_keyOf {b : Ix.Kernel.Admission.Binding} {t : Ix.Kernel.RoleTable}
-    (hadm : Ix.Kernel.Admission.admitBinding _root_.Address.admissionHash b = .ok t)
+    (hadm : IxVM.V05.admitBinding b = .ok t)
     (a : _root_.Address) :
-    IxVM.Refinement.AddressKey b a (Core.keyOf t a) := by
-  have hba := (Ix.Kernel.Admission.admitBinding_ok_iff _root_.Address.admissionHash b t).mp hadm
-  have hofBytes : Ix.Kernel.RoleTable.ofBytes b.bytes = some t :=
-    (Ix.Kernel.RoleTable.ofBytes_eq_some_iff b.bytes t).mpr hba.canonical
+    IxVM.V05.AddressKey b a (Core.keyOf t a) := by
+  have hba := (IxVM.V05.admitBinding_ok_iff b t).mp hadm
+  have hofBytes : IxVM.V05.RoleTable.ofBytes b.bytes = some t :=
+    (IxVM.V05.RoleTable.ofBytes_eq_some_iff b.bytes t).mpr hba.canonical
   unfold Core.keyOf
   cases hfind : t.bound.find? (·.2 == a) with
   | none => exact Or.inl rfl
@@ -539,15 +525,15 @@ theorem streamContext_keyAt_eq_keyOf {t : Ix.Kernel.RoleTable}
     {blobs : Ix.Kernel.Ingress.Blobs}
     {hint : Ix.Kernel.ConstRef _root_.Address → Option Ix.Kernel.ReducibilityHint}
     (hauth : AuthenticExactStore
-      (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint).store)
+      (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint).store)
     (hchk : t.check = .ok ())
     {a : _root_.Address} {q : Ix.Kernel.ConstRef _root_.Address}
     (hres : Ix.Kernel.Reader.resolve
-      (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint).store
+      (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint).store
       a = some q) :
-    (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint).keyAt a =
+    (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint).keyAt a =
       .ok (Core.keyOf t a) := by
-  let cx := Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint
+  let cx := Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint
   have hkoa := keyOfAddress_eq_keyOf hauth hchk hres
   have hroles : cx.roles = Ix.Kernel.Reader.bindingsOf cx.store t := rfl
   rw [← hroles] at hkoa
@@ -561,13 +547,13 @@ theorem streamContext_keyAt_ok_inv {t : Ix.Kernel.RoleTable}
     {blobs : Ix.Kernel.Ingress.Blobs}
     {hint : Ix.Kernel.ConstRef _root_.Address → Option Ix.Kernel.ReducibilityHint}
     (hauth : AuthenticExactStore
-      (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint).store)
+      (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint).store)
     (hchk : t.check = .ok ())
     {a : _root_.Address} {k : Core.KKey}
-    (hk : (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint).keyAt a =
+    (hk : (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint).keyAt a =
       .ok k) :
     k = Core.keyOf t a := by
-  let cx := Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint
+  let cx := Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint
   change cx.keyAt a = .ok k at hk
   have hroles : cx.roles = Ix.Kernel.Reader.bindingsOf cx.store t := rfl
   unfold Ix.Kernel.Reader.Ctx.keyAt at hk
@@ -604,15 +590,15 @@ theorem streamContext_memberKey_singleton {t : Ix.Kernel.RoleTable}
     {blobs : Ix.Kernel.Ingress.Blobs}
     {hint : Ix.Kernel.ConstRef _root_.Address → Option Ix.Kernel.ReducibilityHint}
     (hauth : AuthenticExactStore
-      (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint).store)
+      (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint).store)
     (hchk : t.check = .ok ())
     {a : _root_.Address} {c : Ixon.Constant}
-    (hc : (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint).store a =
+    (hc : (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint).store a =
       some c)
     (hsing : match c.info with | .defn _ | .recr _ | .axio _ | .quot _ => True | _ => False) :
-    (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint).memberKey
+    (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint).memberKey
       (.member a 0) = .ok (Core.keyOf t a) := by
-  let cx := Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint
+  let cx := Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint
   change cx.store a = some c at hc
   change cx.memberKey (.member a 0) = .ok (Core.keyOf t a)
   have hres : Ix.Kernel.Reader.resolve cx.store a = some (.member a 0) :=
@@ -664,7 +650,7 @@ theorem projectionAddress_dprj {store : Ix.Kernel.Reader.Store}
     {i : Nat} {d : Ixon.Definition}
     (hcb : store owner = some cb) (hinfo : cb.info = .muts ms)
     (hms : ms[i]? = some (.defn d)) (hi : i < UInt64.size) :
-    Ix.Kernel.Admission.projectionAddress _root_.Address.admissionHash store (.member owner i) =
+    Ix.Kernel.Admission.projectionAddress IxVM.V05.blake3 store (.member owner i) =
       some (Core.dprjAddr owner i) := by
   have hi_toNat : i.toUInt64.toNat = i := UInt64.toNat_ofNat_of_lt hi
   have hpr₀ := Ix.Kernel.Egress.ProjectionReads.definition ⟨i.toUInt64, owner⟩
@@ -673,7 +659,7 @@ theorem projectionAddress_dprj {store : Ix.Kernel.Reader.Store}
     simpa only [hi_toNat] using hpr₀
   have hwp := Ix.Kernel.Egress.writeProjection_of_reading hpr
   unfold Ix.Kernel.Admission.projectionAddress
-  simp [hcb, hinfo, hms, hwp, Except.toOption, _root_.Address.admissionHash_eq,
+  simp [hcb, hinfo, hms, hwp, Except.toOption,
     Core.dprjAddr, Core.projAddr]
 
 /-- On `streamContext` with an `AuthenticExactStore`, a definition member `.member owner i` of a
@@ -686,25 +672,25 @@ theorem streamContext_memberKey_dprj {t : Ix.Kernel.RoleTable}
     {blobs : Ix.Kernel.Ingress.Blobs}
     {hint : Ix.Kernel.ConstRef _root_.Address → Option Ix.Kernel.ReducibilityHint}
     (hauth : AuthenticExactStore
-      (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint).store)
+      (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint).store)
     (hchk : t.check = .ok ())
     {owner : _root_.Address} {cb : Ixon.Constant} {ms : Array Ixon.MutConst}
     {i : Nat} {d : Ixon.Definition}
-    (hcb : (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint).store
+    (hcb : (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint).store
       owner = some cb)
     (hinfo : cb.info = .muts ms)
     (hms : ms[i]? = some (.defn d))
     (hi : i < UInt64.size)
     (hbound_stored : ∀ r a_b, (r, a_b) ∈ t.bound.toList →
-      ∃ c_b, (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint).store
+      ∃ c_b, (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint).store
         a_b = some c_b)
     (hdprj_eq : ∀ c',
-      (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint).store
+      (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint).store
         (Core.dprjAddr owner i) = some c' →
       c' = ⟨.dPrj ⟨i.toUInt64, owner⟩, #[], #[], #[], #[]⟩) :
-    (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint).memberKey
+    (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint).memberKey
       (.member owner i) = .ok (Core.keyOf t (Core.dprjAddr owner i)) := by
-  let cx := Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre constants blobs hint
+  let cx := Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre constants blobs hint
   change cx.store owner = some cb at hcb
   change cx.memberKey (.member owner i) = .ok (Core.keyOf t (Core.dprjAddr owner i))
   let c_proj : Ixon.Constant := ⟨.dPrj ⟨i.toUInt64, owner⟩, #[], #[], #[], #[]⟩
@@ -817,9 +803,9 @@ theorem dprj_store_eq_of_mutsMemberChecked
     (hms : ms[i]? = some (.defn d)) :
     i < UInt64.size ∧
       ∀ (raw' : ByteArray) (c' : Ixon.Constant),
-        _root_.Address.blake3Pure raw' = Core.dprjAddr owner i →
-        Ixon.deConstantExact raw' = .ok c' →
-        (V.Preimage (Core.dprjAddr owner i) raw' ∨ raw' ∈ extra ∨ Hashed calls raw') →
+        IxVM.V05.blake3 raw' = Core.dprjAddr owner i →
+        IxVM.V05.Ixon.deConstantExact raw' = .ok c' →
+        (IxVM.V05.View.Preimage V (Core.dprjAddr owner i) raw' ∨ raw' ∈ extra ∨ Hashed calls raw') →
         c' = ⟨.dPrj ⟨i.toUInt64, owner⟩, #[], #[], #[], #[]⟩ := by
   have hchk : Claim.CheckedAtFull calls bAddr t (Core.dprjAddr owner i) := by
     have h0 := mutsMemberCheckedAtFull_to_checkedAtFull hbound hm hms
@@ -840,7 +826,7 @@ theorem dprj_store_eq_of_mutsMemberChecked
     have : (2 ^ 39 : Nat) < UInt64.size := by decide
     omega
   have hwf_dprj :
-      (⟨.dPrj ⟨i.toUInt64, Core.ixAddr b_arr⟩, #[], #[], #[], #[]⟩ : Ixon.Constant).wireWF := by
+      IxVM.V05.Ixon.Constant.wireWF (⟨.dPrj ⟨i.toUInt64, Core.ixAddr b_arr⟩, #[], #[], #[], #[]⟩ : Ixon.Constant) := by
     rw [Ingress.emptyTablesConstant_wireWF]
     show (Core.ixAddr b_arr).hash.size = 32
     exact b_arr.size_toArray
@@ -931,9 +917,9 @@ theorem dprj_store_eq_of_mutsMemberChecked
     by_cases heq : raw' = bytes
     · exact heq
     · have hsrc_wit :
-          (V.Preimage (Core.dprjAddr (Core.ixAddr b_arr) i) raw' ∨
-            (raw' ∈ extra ∧ _root_.Address.blake3Pure raw' = Core.dprjAddr (Core.ixAddr b_arr) i) ∨
-            (Hashed calls raw' ∧ _root_.Address.blake3Pure raw' = Core.dprjAddr (Core.ixAddr b_arr) i)) := by
+          (IxVM.V05.View.Preimage V (Core.dprjAddr (Core.ixAddr b_arr) i) raw' ∨
+            (raw' ∈ extra ∧ IxVM.V05.blake3 raw' = Core.dprjAddr (Core.ixAddr b_arr) i) ∨
+            (Hashed calls raw' ∧ IxVM.V05.blake3 raw' = Core.dprjAddr (Core.ixAddr b_arr) i)) := by
         rcases hsrc' with hp | he | hh
         · exact .inl hp
         · exact .inr (.inl ⟨he, hbl'⟩)
@@ -942,7 +928,7 @@ theorem dprj_store_eq_of_mutsMemberChecked
         hsrc_wit, hhashed_calls, Ne.symm heq, hblake_ld⟩) hnoCol
   subst hraw_eq
   rw [hser_dprj] at hdec'
-  have hrt := Ixon.Verify.deConstantExact_serConstant _ hwf_dprj
+  have hrt := IxVM.V05.Ixon.deConstantExact_serConstant _ hwf_dprj
   exact Except.ok.inj (hdec'.symm.trans hrt)
 
 /-! ## Section 3: `SafeRefsInputs`, `recurDeps`, `defOrder`, `MemberReader.read`, and `validate_expr_well_scoped` -/
@@ -1046,7 +1032,7 @@ structure SafeRefsInputs : Prop where
       (∀ a b', a ∈ order.filter (· ∈ order_role) → b' ∈ order.filter (· ∈ order_role) →
         order.idxOf a < order.idxOf b' → order_role.idxOf a < order_role.idxOf b') →
       AuthenticExactStore
-        (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+        (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
           (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E)).store →
       order.filter (· ∈ order_role) = order_role ∧
         (∀ (decls_w : Array (Ix.Kernel.Declaration .anon)),
@@ -1069,7 +1055,7 @@ structure SafeRefsInputs : Prop where
               Ix.Cert.ownerOf x c_x ∈ order_role) ∧
         ∃ st_r,
           StreamReadBare
-            (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+            (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
               (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E))
             pre.state (Ix.Cert.Stream.decodedOf E order_role) st_r decls_role ∧
           (∀ k ∈ pre.state.keys, st_r.SameAt pre.state k) ∧
@@ -1109,13 +1095,13 @@ structure SafeRefsInputs : Prop where
       (∀ x c_x, Ix.Cert.recordAt E x = some c_x → Ix.Cert.recordAt E_core x = some c_x) →
       (∀ x bs, E.blobs.get? x = some bs → E_core.blobs.get? x = some bs) →
       AuthenticExactStore
-        (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+        (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
           (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E)).store →
       IxVM.Consistency.UsedClosureOrderAt t E
         (fun x => x ∈ seeds ∨ IxVM.Refinement.BindingSeeds t x) order →
       Ix.Cert.Stream.decodedOf E order = prev_recs ++ (a, c) :: suf_recs →
       StreamReadBare
-        (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+        (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
           (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E))
         pre.state prev_recs st prev_cDecls →
       a ∉ order_role →
@@ -1131,7 +1117,7 @@ structure SafeRefsInputs : Prop where
         (∃ ms, c.info = .muts ms ∧ ¬ ms.all (fun | .defn _ => true | _ => false))) →
       ∃ r,
         Ix.Kernel.Reader.readRecordBare
-          (Ix.Kernel.Admission.streamContext _root_.Address.admissionHash t pre
+          (Ix.Kernel.Admission.streamContext IxVM.V05.blake3 t pre
             (Ix.Cert.Stream.decodedOf E order) (Ix.Cert.blobsOf E order) (Ix.Cert.hintsOf E))
           st a c = .ok r ∧
         (∀ k ∈ pre.state.keys, (st.commit r).SameAt pre.state k) ∧

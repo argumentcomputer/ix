@@ -17,8 +17,8 @@ open IxVM.Refinement.Core (Ctx ScopedCtx RawRecordFacts)
 /-- Every bounded canonical record hashed by this trace has its exact decoded source. -/
 def CanonicalHashCoverage (env : Ixon.Env) (calls : List (Call F)) : Prop :=
   ∀ (bytes : ByteArray) (value : Ixon.Constant), Hashed calls bytes →
-    bytes.size < 4294967296 → Ixon.deConstantExact bytes = .ok value →
-    ∃ source : CanonicalRecordAt env (Address.blake3Pure bytes), source.value = value
+    bytes.size < 4294967296 → IxVM.V05.Ixon.deConstantExact bytes = .ok value →
+    ∃ source : CanonicalRecordAt env (IxVM.V05.blake3 bytes), source.value = value
 
 /-- The constant loader's actual first verified read, preserving its exact input heap. -/
 theorem get_ci_verified_subcall {addr ptr : SourceValue F} {h h' : Heap F}

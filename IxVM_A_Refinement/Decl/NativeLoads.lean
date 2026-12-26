@@ -31,7 +31,7 @@ def nullaryVal (t : Ix.Kernel.RoleTable) (b : Bytes.Address) : KConstantVal :=
 collision freedom for the actual enclosing trace is used; no constructor lookup is assumed. -/
 theorem nullary_of_record {c : Ctx} {b₀ : Bytes.Address} {cb : Ixon.Constant}
     {ind : Ixon.Inductive} {order : List _root_.Address} {cs_root : List (Call F)}
-    (hcan : Ix.Cert.Stream.StoredCanonical c.E order)
+    (hcan : IxVM.V05.StoredCanonical c.E order)
     (horder : ixAddr b₀ ∈ order)
     (hrec : Ix.Cert.recordAt c.E (ixAddr b₀) = some cb)
     (hblock : cb.info = .muts #[.indc ind])
@@ -99,7 +99,7 @@ canonical nullary family. Installed agreement is vacuous exactly because the key
 theorem nullary_fresh {c : ScopedCtx} [c.TableKeyed] {b₀ : Bytes.Address} {cb : Ixon.Constant}
     {ind : Ixon.Inductive} {order : List _root_.Address} {cs_root cs : List (Call F)}
     {bp ptr : SourceValue F} {h h' : Heap F}
-    (hcan : Ix.Cert.Stream.StoredCanonical c.E order)
+    (hcan : IxVM.V05.StoredCanonical c.E order)
     (horder : ixAddr b₀ ∈ order)
     (hrec : Ix.Cert.recordAt c.E (ixAddr b₀) = some cb)
     (hblock : cb.info = .muts #[.indc ind])

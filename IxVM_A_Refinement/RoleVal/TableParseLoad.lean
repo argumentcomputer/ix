@@ -76,8 +76,8 @@ theorem load_role_table_parse {x_a x_tbl : SourceValue F} {h h₁ : Heap F}
       (le : List (Ix.Kernel.Role × List (Ix.Kernel.Evidence _root_.Address)))
       (hE : Heap F) (evMap v : SourceValue F) (hE' : Heap F) (csE : List (Call F))
       (evEnts : List (Nat × SourceValue F)),
-      Hashed cs ⟨bytes.toArray⟩ ∧ Address.blake3Pure ⟨bytes.toArray⟩ = a ∧
-      (parsedTable Ix.Kernel.specVersion lb le).wireWF = true ∧
+      Hashed cs ⟨bytes.toArray⟩ ∧ IxVM.V05.blake3 ⟨bytes.toArray⟩ = a ∧
+      IxVM.V05.RoleTable.wireWF (parsedTable Ix.Kernel.specVersion lb le) = true ∧
       (parsedTable Ix.Kernel.specVersion lb le).encode = bytes ∧
       lb.Pairwise (fun p q => p.1.idx < q.1.idx) ∧ le.Pairwise (fun p q => p.1.idx < q.1.idx) ∧
       LoadedNode h₁ x_tbl a lb le ∧
@@ -101,7 +101,7 @@ theorem load_role_table_parse {x_a x_tbl : SourceValue F} {h h₁ : Heap F}
   obtain ⟨bytes, _, ext1, ext2, hst, hcall, hproj⟩ := Ingress.checked_read ev26 ev68 ev105
   have hhashed : Hashed cs ⟨bytes.toArray⟩ :=
     Ingress.hashed_of_call (by rw [hc636]; simp [hcall]) hst
-  have hblk : Address.blake3Pure ⟨bytes.toArray⟩ = a := by
+  have hblk : IxVM.V05.blake3 ⟨bytes.toArray⟩ = a := by
     rw [Ingress.blake3Pure_eq, Ingress.digest_eq_of_proj hv1 hproj]
     exact hix_b
   have hst0 : Ingress.Stream m93 bytes v55 := hst.mono ext2
@@ -178,7 +178,7 @@ theorem load_role_table_parse {x_a x_tbl : SourceValue F} {h h₁ : Heap F}
         [x_a, x_by_role, x_by_addr, x_evidence]),
       ha₁, hent.mono extBn, hbnd.mono extBn, hbst.mono extBn, hidx, hentE.mono extEv,
       hevE.mono extEv⟩, extEv, hentE, hevE, ev594⟩
-  · rw [Ix.Kernel.RoleTable.wireWF_iff]
+  · rw [IxVM.V05.RoleTable.wireWF_iff]
     refine ⟨show Ix.Kernel.specVersion < 256 by decide, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · simp only [parsedTable, List.size_toArray, List.length_map, hlenB]
       exact UInt8.toNat_lt b3

@@ -168,14 +168,14 @@ theorem get_ci_bytes_bound {A : _root_.Address} {x_addr r : SourceValue F} {h h'
     {calls : List (Call F)} (ha : Core.BaseSeams.addr h x_addr A)
     (ev : ObsFn Obs.W "Ingress::get_ci" [x_addr] h r h' calls) :
     ∃ (rawBytes : ByteArray) (c : Ixon.Constant), rawBytes.size < 4294967296 ∧
-      Hashed calls rawBytes ∧ Address.blake3Pure rawBytes = A ∧
-      Ixon.deConstantExact rawBytes = .ok c := by
+      Hashed calls rawBytes ∧ IxVM.V05.blake3 rawBytes = A ∧
+      IxVM.V05.Ixon.deConstantExact rawBytes = .ok c := by
   have key : ∀ {v : SourceValue F} {m : Heap F} {cs : List (Call F)},
       ObsFn Obs.W "Ingress::load_verified_constant" [x_addr] h v m cs →
       (∀ cl ∈ cs, cl ∈ calls) →
       ∃ (rawBytes : ByteArray) (c : Ixon.Constant), rawBytes.size < 4294967296 ∧
-        Hashed calls rawBytes ∧ Address.blake3Pure rawBytes = A ∧
-        Ixon.deConstantExact rawBytes = .ok c := by
+        Hashed calls rawBytes ∧ IxVM.V05.blake3 rawBytes = A ∧
+        IxVM.V05.Ixon.deConstantExact rawBytes = .ok c := by
     intro v m cs e hsub
     obtain ⟨-, rawBytes, c, hsz, hh, hb, -, hex, -, -⟩ := Claim.load_verified_constant_de ha e
     exact ⟨rawBytes, c, hsz, Core.hashed_mono hsub hh, hb, hex⟩
@@ -211,9 +211,9 @@ theorem rules_length_le_resourceSum :
 
 /-- **A decoded recursor record of fewer than `2^32` bytes has fewer than `2^33` rules.** -/
 theorem recr_rules_size_lt {rawBytes : ByteArray} {c : Ixon.Constant} {rc : Ixon.Recursor}
-    (hsz : rawBytes.size < 4294967296) (hde : Ixon.deConstantExact rawBytes = .ok c)
+    (hsz : rawBytes.size < 4294967296) (hde : IxVM.V05.Ixon.deConstantExact rawBytes = .ok c)
     (hinfo : c.info = .recr rc) : rc.rules.size < 8589934592 := by
-  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound rawBytes c hde
+  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound rawBytes c hde
   have hlen := rules_length_le_resourceSum rc.rules.toList
   rw [Array.length_toList] at hlen
   have hrc : rc.rules.size ≤ c.resourceSize := by
@@ -361,7 +361,7 @@ theorem rec_counts_of_arm {calls : List (Call F)} {t : Ix.Kernel.RoleTable} {E�
     intro x bs hm
     obtain ⟨hhx, hxa⟩ := hhp (x, bs) hm
     have hhx' : Hashed cs_load bs := hhx
-    have hxa' : Address.blake3Pure bs = x := hxa
+    have hxa' : IxVM.V05.blake3 bs = x := hxa
     have hrun := hS.blobs bs (Core.hashed_mono hsub_ld hhx')
     rw [hxa'] at hrun
     exact hrun

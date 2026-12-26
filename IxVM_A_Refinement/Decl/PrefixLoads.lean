@@ -112,7 +112,7 @@ private theorem noFind {c : Ctx} (henv : ∀ k, c.env.find? k = none) {k : KKey}
 
 private theorem decoded_of_recordAt {E : Ixon.Env} (hdec : Ingress.EnvDecoded E)
     {x : _root_.Address} {cm : Ixon.Constant} (hrec : Ix.Cert.recordAt E x = some cm) :
-    ∀ lc, E.consts.get? x = some lc → Ixon.deConstantExact lc.rawBytes = .ok cm := by
+    ∀ lc, E.consts.get? x = some lc → IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok cm := by
   intro lc hlc
   obtain ⟨lc₀, hlc₀, _, hex, _⟩ := hdec.recordAt_deConstantExact hrec
   rw [hlc₀] at hlc

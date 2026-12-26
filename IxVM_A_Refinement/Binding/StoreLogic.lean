@@ -274,7 +274,7 @@ theorem certRefs_of_run (hC : CollisionFreeRun calls E₀)
   have hxl : c.refs.toList[i]'hlt' = x := by simpa using hxe
   obtain ⟨h₁, h₁', x_rc, x_refs, x_used, x_a, r₁, cs₁, hrc, hrefs, hidx, ha, ev, hs⟩ := hg
   have hbnd : c.refs.toList.length < 8589934592 := by
-    have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound rawBytes c hde
+    have hres := IxVM.V05.Ixon.deConstantExact_resource_bound rawBytes c hde
     have hrs : c.refs.size ≤ c.resourceSize := by
       dsimp [Ixon.Constant.resourceSize]
       omega

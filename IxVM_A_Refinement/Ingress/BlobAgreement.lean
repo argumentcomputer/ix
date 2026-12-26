@@ -16,7 +16,7 @@ open IxVM_A (F)
 /-- Hashed bytes agree at every successful reader blob lookup of the same address. -/
 def HashedBlobReadAgreement (blob : _root_.Address → Option ByteArray)
     (calls : List (Call F)) : Prop :=
-  ∀ address observed, Hashed calls observed → Address.blake3Pure observed = address →
+  ∀ address observed, Hashed calls observed → IxVM.V05.blake3 observed = address →
     ∀ declared, blob address = some declared → observed = declared
 
 /-- A concrete raw blob list inherits agreement from the enclosing actual trace. -/
@@ -38,7 +38,7 @@ theorem HashedBlobReadAgreement.sub {blob : _root_.Address → Option ByteArray}
 /-- Compatibility with the stronger assumption that all hashed payloads are stored as blobs. -/
 theorem HashedBlobReadAgreement.of_stored {blob : _root_.Address → Option ByteArray}
     {calls : List (Call F)}
-    (stored : ∀ address bytes, Hashed calls bytes → Address.blake3Pure bytes = address →
+    (stored : ∀ address bytes, Hashed calls bytes → IxVM.V05.blake3 bytes = address →
       blob address = some bytes) : HashedBlobReadAgreement blob calls := by
   intro address observed hashed hashEq declared found
   exact Option.some.inj ((stored address observed hashed hashEq).symm.trans found)

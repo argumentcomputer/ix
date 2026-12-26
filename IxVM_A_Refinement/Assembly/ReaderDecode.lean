@@ -1,4 +1,5 @@
 import Ix.Cert.Stream
+import Ix.IxVM_A.V05
 
 /-! # Agreement of canonical decoding with coherent reader caches -/
 
@@ -10,11 +11,11 @@ theorem recordsRead_decodedOf_coherent
     (E : Ixon.Env) {limits : Ix.Kernel.Admission.Limits} :
     ∀ (order : List _root_.Address) {constants : List (_root_.Address × Ixon.Constant)},
       (∀ a ∈ order, ∀ lc, E.consts.get? a = some lc →
-        ∀ c, Ixon.deConstantExact lc.rawBytes = .ok c → lc.get? = some c) →
-      Ix.Kernel.Admission.RecordsRead limits (Ix.Cert.recordsOf E order) constants →
+        ∀ c, IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c → lc.get? = some c) →
+      IxVM.V05.RecordsRead limits (Ix.Cert.recordsOf E order) constants →
       constants = Ix.Cert.Stream.decodedOf E order
   | [], _, _, hread => by
-    change Ix.Kernel.Admission.RecordsRead limits [] _ at hread
+    change IxVM.V05.RecordsRead limits [] _ at hread
     cases hread
     rfl
   | a :: rest, _, hcoherent, hread => by
@@ -35,9 +36,9 @@ theorem recordsRead_decodedOf_coherent
       cases hread with
       | cons reads tail =>
         rename_i c tail_constants
-        have hdec : Ixon.deConstantExact lc.rawBytes = .ok c := by
+        have hdec : IxVM.V05.Ixon.deConstantExact lc.rawBytes = .ok c := by
           rw [← reads.encoded]
-          exact Ixon.Verify.deConstantExact_serConstant c reads.wire
+          exact IxVM.V05.Ixon.deConstantExact_serConstant c reads.wire
         have hrec : Ix.Cert.recordAt E a = some c := by
           simp only [Ix.Cert.recordAt, hget, Option.bind_some]
           exact hcoherent a List.mem_cons_self lc hget c hdec

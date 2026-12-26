@@ -319,7 +319,7 @@ theorem CtorScopeRead.load_contract {base : Core.Ctx} {block : Bytes.Address} {i
     (selfKeyed : ∀ k a m name,
       (Ingress.blockRecurAddrs (Core.ixAddr block) members.toList)[k]? = some a →
       self k = some m → m = .ok name → name = base.κ a)
-    (blobReads : ∀ a bytes, Hashed calls bytes → Address.blake3Pure bytes = a → cx.blob a = some bytes) :
+    (blobReads : ∀ a bytes, Hashed calls bytes → IxVM.V05.blake3 bytes = a → cx.blob a = some bytes) :
     ∃ (annotated : Ix.Kernel.ConstantVal .anon) (rawSyntax : Core.KExpr),
       IxVM.Consistency.ValStored annotated row.1 ∧
       row.2.1 = params ∧ row.1.levelParams = List.range levels ∧

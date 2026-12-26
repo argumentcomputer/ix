@@ -32,7 +32,7 @@ def ComposedModelConclusion (callsA callsB : List (Aiur.Generic.SourceSemantics.
     ∃ (tb : ByteArray) (t : Ix.Kernel.RoleTable) (R : Ixon.Env)
       (envT : Ix.Kernel.Env .anon),
       Hashed callsB tb ∧
-      Ix.Kernel.Admission.admitBinding Address.admissionHash ⟨a, tb⟩ = .ok t ∧
+      IxVM.V05.admitBinding ⟨a, tb⟩ = .ok t ∧
       AllBound t ∧ LoadedBy callsB R ∧ TableShape.{u} t (fun _ => True) R envT ∧
       ConsistentReadOver.{u} callsA t R envT seeds
 
@@ -45,11 +45,11 @@ theorem composedModelConclusion_of_composedSpec
     {callsA callsB : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F)} {dA dB : Digest}
     (hComp : ComposedSpec.{u} callsA callsB dA dB)
     {bytesB : ByteArray} {spec a : Address}
-    (hdeB : Ix.Claim.de bytesB = .ok (.binding spec a))
-    (hdB : packDigest (Address.blake3Pure bytesB) = dB)
+    (hdeB : IxVM.V05.Claim.de bytesB = .ok (.binding spec a))
+    (hdB : packDigest (IxVM.V05.blake3 bytesB) = dB)
     {bytesA : ByteArray} {cA : Ix.Claim}
-    (hdeA : Ix.Claim.de bytesA = .ok cA)
-    (hdA : packDigest (Address.blake3Pure bytesA) = dA)
+    (hdeA : IxVM.V05.Claim.de bytesA = .ok cA)
+    (hdA : packDigest (IxVM.V05.blake3 bytesA) = dA)
     (hsc : InScopeTyping cA)
     {ctx : Ix.ClaimContext} (hctx : cA.context? = some ctx) (hba : ctx.binding = a)
     {V : View} {seeds : List Address} (hseeds : ClaimSeeds cA V seeds) :
@@ -101,9 +101,9 @@ theorem inScopeConditionalTyping_of_inScopeTyping {c : Ix.Claim} {ctx : Ix.Claim
     exact ⟨hsc.1, hsc.2.2, rfl⟩
   | _ => cases hsc
 
-/-- Single-tree `ClaimSeeds` implies multi-tree `ShardClaimSeeds`. -/
+/-- Single-tree `ClaimSeeds` implies multi-tree `IxVM.V05.ShardClaimSeeds`. -/
 theorem shardClaimSeeds_of_claimSeeds {c : Ix.Claim} {V : View} {seeds : List Address}
-    (h : ClaimSeeds c V seeds) : ShardClaimSeeds c V seeds := by
+    (h : ClaimSeeds c V seeds) : IxVM.V05.ShardClaimSeeds c V seeds := by
   cases c with
   | check _ _ _ => exact h.2
   | checkEnv _ _ _ =>
@@ -135,13 +135,13 @@ def ShardClaimEntry.allBytes (entries : List ShardClaimEntry) : List ByteArray :
 validation mode `assumed`, and shared view `V`. -/
 def ShardEntryValid (d : Digest) (a : Address) (assumed : Bool) (V : View)
     (e : ShardClaimEntry) : Prop :=
-  Ix.Claim.de e.bytes = .ok e.claim ∧
-  packDigest (Address.blake3Pure e.bytes) = d ∧
+  IxVM.V05.Claim.de e.bytes = .ok e.claim ∧
+  packDigest (IxVM.V05.blake3 e.bytes) = d ∧
   InScopeConditionalTyping assumed e.claim ∧
   e.claim.context? = some e.ctx ∧
   e.ctx.binding = a ∧
-  ShardClaimSeeds e.claim V e.seeds ∧
-  ShardClaimAssumptions e.claim V e.asms
+  IxVM.V05.ShardClaimSeeds e.claim V e.seeds ∧
+  IxVM.V05.ShardClaimAssumptions e.claim V e.asms
 
 /-- **A closed, topologically ordered partition (DAG) of conditional shards** under table
 address `a`, uniform validation mode `assumed`, and shared view `V`, aligned 1-to-1 with shard
@@ -178,8 +178,8 @@ def ShardedComposedSpec
     (callsB : List (Aiur.Generic.SourceSemantics.Call IxVM_A.F))
     (ds : List Digest) (dB : Digest) : Prop :=
   ∀ (bytesB : ByteArray) (spec a : Address),
-    Ix.Claim.de bytesB = .ok (.binding spec a) →
-    packDigest (Address.blake3Pure bytesB) = dB →
+    IxVM.V05.Claim.de bytesB = .ok (.binding spec a) →
+    packDigest (IxVM.V05.blake3 bytesB) = dB →
     ∀ (assumed : Bool) (V : View) (entries : List ShardClaimEntry),
       ClosedShardPartition ds a assumed V entries →
       ShardedModelConclusion.{u} shardCalls.flatten callsB
@@ -245,8 +245,8 @@ theorem shardedModelConclusion_of_shardedComposedSpec
     {ds : List Digest} {dB : Digest}
     (hComp : ShardedComposedSpec.{u} shardCalls callsB ds dB)
     {bytesB : ByteArray} {spec a : Address}
-    (hdeB : Ix.Claim.de bytesB = .ok (.binding spec a))
-    (hdB : packDigest (Address.blake3Pure bytesB) = dB)
+    (hdeB : IxVM.V05.Claim.de bytesB = .ok (.binding spec a))
+    (hdB : packDigest (IxVM.V05.blake3 bytesB) = dB)
     {assumed : Bool} {V : View} {entries : List ShardClaimEntry}
     (hPart : ClosedShardPartition ds a assumed V entries) :
     ShardedModelConclusion.{u} shardCalls.flatten callsB

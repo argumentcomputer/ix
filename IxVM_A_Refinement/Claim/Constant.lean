@@ -7,8 +7,8 @@ import IxCK.Ixon.Verify.ConstantTables
 
 /-! # Claim-phase constant deserialization refinement (`IxonDeserialize::get_constant`)
 
-Connects `IxonDeserialize::get_constant` and `Ingress::load_verified_constant` to `Ixon.getConstant`
-and `Ixon.deConstant`, tracking the exact heap representation (`RepConstant`) consumed by
+Connects `IxonDeserialize::get_constant` and `Ingress::load_verified_constant` to `IxVM.V05.Ixon.getConstant`
+and `IxVM.V05.Ixon.deConstant`, tracking the exact heap representation (`RepConstant`) consumed by
 `KernelClaim::const_idxs_of`, `KernelClaim::record_unsafe`, and `KernelClaim::env_walk` /
 `run_check_transitive`. -/
 
@@ -403,7 +403,7 @@ private theorem byteArray_eq_of_toList {x y : ByteArray} (h : x.data.toList = y.
 
 private theorem getAddress_of_drop {bytes : List UInt8} {i : Nat}
     (hlen : 32 ≤ (bytes.drop i).length) :
-    (Ixon.Serialize.get : Ixon.GetM _root_.Address) { idx := i, bytes := ⟨bytes.toArray⟩ } =
+    IxVM.V05.Ixon.getAddress { idx := i, bytes := ⟨bytes.toArray⟩ } =
       .ok (ixAddr (Deserialize.takeAddress (bytes.drop i) hlen))
         { idx := i + 32, bytes := ⟨bytes.toArray⟩ } := by
   have hlen' : 32 ≤ bytes.length - i := by rw [List.length_drop] at hlen; exact hlen
@@ -1595,7 +1595,7 @@ theorem get_inductive_proj_spec {bytes : List UInt8} {i : Nat}
     (ev : ObsFn Obs.W "IxonDeserialize::get_inductive_proj" [x_stream] h r h' calls) :
     Heap.Extends h h' ∧
     ∃ (p : Ixon.InductiveProj) (n : Nat) (pVal restPtr : SourceValue F),
-      Ixon.getInductiveProj { idx := i, bytes := ⟨bytes.toArray⟩ } =
+      IxVM.V05.Ixon.getInductiveProj { idx := i, bytes := ⟨bytes.toArray⟩ } =
         .ok p { idx := i + n, bytes := ⟨bytes.toArray⟩ } ∧
       r = .tuple [pVal, restPtr] ∧
       RepInductiveProj h' p pVal ∧
@@ -1617,7 +1617,7 @@ theorem get_inductive_proj_spec {bytes : List UInt8} {i : Nat}
   refine ⟨ext_addr, ⟨idxT.value, ixAddr (Deserialize.takeAddress (bytes.drop (i + n1)) hlen)⟩,
     n1 + 32, _, x_s2, ?_, he75,
     ⟨x_block, rfl, ⟨Deserialize.takeAddress (bytes.drop (i + n1)) hlen, haddrRep, rfl⟩⟩, hs2⟩
-  unfold Ixon.getInductiveProj
+  unfold IxVM.V05.Ixon.getInductiveProj
   simp only [bind, EStateM.bind, pure, EStateM.pure, hidx_ok, haddr_ok]
 
 theorem get_constructor_proj_spec {bytes : List UInt8} {i : Nat}
@@ -1626,7 +1626,7 @@ theorem get_constructor_proj_spec {bytes : List UInt8} {i : Nat}
     (ev : ObsFn Obs.W "IxonDeserialize::get_constructor_proj" [x_stream] h r h' calls) :
     Heap.Extends h h' ∧
     ∃ (p : Ixon.ConstructorProj) (n : Nat) (pVal restPtr : SourceValue F),
-      Ixon.getConstructorProj { idx := i, bytes := ⟨bytes.toArray⟩ } =
+      IxVM.V05.Ixon.getConstructorProj { idx := i, bytes := ⟨bytes.toArray⟩ } =
         .ok p { idx := i + n, bytes := ⟨bytes.toArray⟩ } ∧
       r = .tuple [pVal, restPtr] ∧
       RepConstructorProj h' p pVal ∧
@@ -1656,7 +1656,7 @@ theorem get_constructor_proj_spec {bytes : List UInt8} {i : Nat}
     n1 + n2 + 32, _, x_s3, ?_, he110,
     ⟨x_block, rfl, ⟨Deserialize.takeAddress (bytes.drop (i + (n1 + n2))) hlen, haddrRep, rfl⟩⟩,
     hs3⟩
-  unfold Ixon.getConstructorProj
+  unfold IxVM.V05.Ixon.getConstructorProj
   simp only [bind, EStateM.bind, pure, EStateM.pure, hidx_ok, hcidx_ok, haddr_ok]
 
 theorem get_recursor_proj_spec {bytes : List UInt8} {i : Nat}
@@ -1665,7 +1665,7 @@ theorem get_recursor_proj_spec {bytes : List UInt8} {i : Nat}
     (ev : ObsFn Obs.W "IxonDeserialize::get_recursor_proj" [x_stream] h r h' calls) :
     Heap.Extends h h' ∧
     ∃ (p : Ixon.RecursorProj) (n : Nat) (pVal restPtr : SourceValue F),
-      Ixon.getRecursorProj { idx := i, bytes := ⟨bytes.toArray⟩ } =
+      IxVM.V05.Ixon.getRecursorProj { idx := i, bytes := ⟨bytes.toArray⟩ } =
         .ok p { idx := i + n, bytes := ⟨bytes.toArray⟩ } ∧
       r = .tuple [pVal, restPtr] ∧
       RepRecursorProj h' p pVal ∧
@@ -1687,7 +1687,7 @@ theorem get_recursor_proj_spec {bytes : List UInt8} {i : Nat}
   refine ⟨ext_addr, ⟨idxT.value, ixAddr (Deserialize.takeAddress (bytes.drop (i + n1)) hlen)⟩,
     n1 + 32, _, x_s2, ?_, he75,
     ⟨x_block, rfl, ⟨Deserialize.takeAddress (bytes.drop (i + n1)) hlen, haddrRep, rfl⟩⟩, hs2⟩
-  unfold Ixon.getRecursorProj
+  unfold IxVM.V05.Ixon.getRecursorProj
   simp only [bind, EStateM.bind, pure, EStateM.pure, hidx_ok, haddr_ok]
 
 theorem get_definition_proj_spec {bytes : List UInt8} {i : Nat}
@@ -1696,7 +1696,7 @@ theorem get_definition_proj_spec {bytes : List UInt8} {i : Nat}
     (ev : ObsFn Obs.W "IxonDeserialize::get_definition_proj" [x_stream] h r h' calls) :
     Heap.Extends h h' ∧
     ∃ (p : Ixon.DefinitionProj) (n : Nat) (pVal restPtr : SourceValue F),
-      Ixon.getDefinitionProj { idx := i, bytes := ⟨bytes.toArray⟩ } =
+      IxVM.V05.Ixon.getDefinitionProj { idx := i, bytes := ⟨bytes.toArray⟩ } =
         .ok p { idx := i + n, bytes := ⟨bytes.toArray⟩ } ∧
       r = .tuple [pVal, restPtr] ∧
       RepDefinitionProj h' p pVal ∧
@@ -1718,7 +1718,7 @@ theorem get_definition_proj_spec {bytes : List UInt8} {i : Nat}
   refine ⟨ext_addr, ⟨idxT.value, ixAddr (Deserialize.takeAddress (bytes.drop (i + n1)) hlen)⟩,
     n1 + 32, _, x_s2, ?_, he75,
     ⟨x_block, rfl, ⟨Deserialize.takeAddress (bytes.drop (i + n1)) hlen, haddrRep, rfl⟩⟩, hs2⟩
-  unfold Ixon.getDefinitionProj
+  unfold IxVM.V05.Ixon.getDefinitionProj
   simp only [bind, EStateM.bind, pure, EStateM.pure, hidx_ok, haddr_ok]
 
 theorem get_mut_const_spec {bytes : List UInt8} {i : Nat}
@@ -1858,7 +1858,7 @@ theorem get_constant_info_by_variant_spec {v : UInt64} (hv_lt : v.toNat < 256)
       [.field ((v.toNat : Nat) : F), x_stream] h r h' calls) :
     Heap.Extends h h' ∧
     ∃ (ci : Ixon.ConstantInfo) (n : Nat) (ciVal restPtr : SourceValue F),
-      Ixon.Verify.Codec.Constant.getInfoFromTag ⟨Ixon.Constant.FLAG, v⟩
+      IxVM.V05.Ixon.getInfoFromTag ⟨Ixon.Constant.FLAG, v⟩
         { idx := i, bytes := ⟨bytes.toArray⟩ } =
         .ok ci { idx := i + n, bytes := ⟨bytes.toArray⟩ } ∧
       r = .tuple [ciVal, restPtr] ∧
@@ -1880,7 +1880,7 @@ theorem get_constant_info_by_variant_spec {v : UInt64} (hv_lt : v.toNat < 256)
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup
     rcases htup with ⟨rfl, rfl⟩; subst he79
     refine ⟨ext1, .defn d, n, _, x_s, ?_, he54, ⟨x_defn, rfl, hrep⟩, hs1⟩
-    simp [Ixon.Verify.Codec.Constant.getInfoFromTag, Ixon.Constant.FLAG, Ixon.Constant.FLAG_MUTS,
+    simp [IxVM.V05.Ixon.getInfoFromTag, Ixon.Constant.FLAG, Ixon.Constant.FLAG_MUTS,
       Functor.map, EStateM.map, hok]
   · injection hv85 with hf
     have hveq : v = 1 := UInt64.ext ((Deserialize.natCast_eq_one_iff hv_lt).mp hf)
@@ -1889,7 +1889,7 @@ theorem get_constant_info_by_variant_spec {v : UInt64} (hv_lt : v.toNat < 256)
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup
     rcases htup with ⟨rfl, rfl⟩; subst he150
     refine ⟨ext1, .recr rc, n, _, x_s, ?_, he125, ⟨x_recr, rfl, hrep⟩, hs1⟩
-    simp [Ixon.Verify.Codec.Constant.getInfoFromTag, Ixon.Constant.FLAG, Ixon.Constant.FLAG_MUTS,
+    simp [IxVM.V05.Ixon.getInfoFromTag, Ixon.Constant.FLAG, Ixon.Constant.FLAG_MUTS,
       Functor.map, EStateM.map, hok]
   · injection hv156 with hf
     have hveq : v = 2 :=
@@ -1899,7 +1899,7 @@ theorem get_constant_info_by_variant_spec {v : UInt64} (hv_lt : v.toNat < 256)
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup
     rcases htup with ⟨rfl, rfl⟩; subst he221
     refine ⟨ext1, .axio a, n, _, x_s, ?_, he196, ⟨x_axim, rfl, hrep⟩, hs1⟩
-    simp [Ixon.Verify.Codec.Constant.getInfoFromTag, Ixon.Constant.FLAG, Ixon.Constant.FLAG_MUTS,
+    simp [IxVM.V05.Ixon.getInfoFromTag, Ixon.Constant.FLAG, Ixon.Constant.FLAG_MUTS,
       Functor.map, EStateM.map, hok]
   · injection hv227 with hf
     have hveq : v = 3 :=
@@ -1909,7 +1909,7 @@ theorem get_constant_info_by_variant_spec {v : UInt64} (hv_lt : v.toNat < 256)
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup
     rcases htup with ⟨rfl, rfl⟩; subst he292
     refine ⟨ext1, .quot q, n, _, x_s, ?_, he267, ⟨x_quot, rfl, hrep⟩, hs1⟩
-    simp [Ixon.Verify.Codec.Constant.getInfoFromTag, Ixon.Constant.FLAG, Ixon.Constant.FLAG_MUTS,
+    simp [IxVM.V05.Ixon.getInfoFromTag, Ixon.Constant.FLAG, Ixon.Constant.FLAG_MUTS,
       Functor.map, EStateM.map, hok]
   · injection hv298 with hf
     have hveq : v = 4 :=
@@ -1919,7 +1919,7 @@ theorem get_constant_info_by_variant_spec {v : UInt64} (hv_lt : v.toNat < 256)
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup
     rcases htup with ⟨rfl, rfl⟩; subst he363
     refine ⟨ext1, .cPrj p, n, _, x_s, ?_, he338, ⟨x_prj, rfl, hrep⟩, hs1⟩
-    simp [Ixon.Verify.Codec.Constant.getInfoFromTag, Ixon.Constant.FLAG, Ixon.Constant.FLAG_MUTS,
+    simp [IxVM.V05.Ixon.getInfoFromTag, Ixon.Constant.FLAG, Ixon.Constant.FLAG_MUTS,
       Functor.map, EStateM.map, hok]
   · injection hv369 with hf
     have hveq : v = 5 :=
@@ -1929,7 +1929,7 @@ theorem get_constant_info_by_variant_spec {v : UInt64} (hv_lt : v.toNat < 256)
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup
     rcases htup with ⟨rfl, rfl⟩; subst he434
     refine ⟨ext1, .rPrj p, n, _, x_s, ?_, he409, ⟨x_prj, rfl, hrep⟩, hs1⟩
-    simp [Ixon.Verify.Codec.Constant.getInfoFromTag, Ixon.Constant.FLAG, Ixon.Constant.FLAG_MUTS,
+    simp [IxVM.V05.Ixon.getInfoFromTag, Ixon.Constant.FLAG, Ixon.Constant.FLAG_MUTS,
       Functor.map, EStateM.map, hok]
   · injection hv440 with hf
     have hveq : v = 6 :=
@@ -1939,7 +1939,7 @@ theorem get_constant_info_by_variant_spec {v : UInt64} (hv_lt : v.toNat < 256)
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup
     rcases htup with ⟨rfl, rfl⟩; subst he505
     refine ⟨ext1, .iPrj p, n, _, x_s, ?_, he480, ⟨x_prj, rfl, hrep⟩, hs1⟩
-    simp [Ixon.Verify.Codec.Constant.getInfoFromTag, Ixon.Constant.FLAG, Ixon.Constant.FLAG_MUTS,
+    simp [IxVM.V05.Ixon.getInfoFromTag, Ixon.Constant.FLAG, Ixon.Constant.FLAG_MUTS,
       Functor.map, EStateM.map, hok]
   · injection hv511 with hf
     have hveq : v = 7 :=
@@ -1949,7 +1949,7 @@ theorem get_constant_info_by_variant_spec {v : UInt64} (hv_lt : v.toNat < 256)
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at htup
     rcases htup with ⟨rfl, rfl⟩; subst he576
     refine ⟨ext1, .dPrj p, n, _, x_s, ?_, he551, ⟨x_prj, rfl, hrep⟩, hs1⟩
-    simp [Ixon.Verify.Codec.Constant.getInfoFromTag, Ixon.Constant.FLAG, Ixon.Constant.FLAG_MUTS,
+    simp [IxVM.V05.Ixon.getInfoFromTag, Ixon.Constant.FLAG, Ixon.Constant.FLAG_MUTS,
       Functor.map, EStateM.map, hok]
 
 theorem get_constant_info_spec {t : Ixon.TagN} {bytes : List UInt8} {i : Nat}
@@ -1959,7 +1959,7 @@ theorem get_constant_info_spec {t : Ixon.TagN} {bytes : List UInt8} {i : Nat}
       [.field ((t.flag.toNat : Nat) : F), TagN.u64Value t.value.toNat, x_stream] h r h' calls) :
     Heap.Extends h h' ∧
     ∃ (ci : Ixon.ConstantInfo) (n : Nat) (ciVal restPtr : SourceValue F),
-      Ixon.Verify.Codec.Constant.getInfoFromTag t { idx := i, bytes := ⟨bytes.toArray⟩ } =
+      IxVM.V05.Ixon.getInfoFromTag t { idx := i, bytes := ⟨bytes.toArray⟩ } =
         .ok ci { idx := i + n, bytes := ⟨bytes.toArray⟩ } ∧
       r = .tuple [ciVal, restPtr] ∧
       RepConstantInfo h' ci ciVal ∧
@@ -1982,7 +1982,7 @@ theorem get_constant_info_spec {t : Ixon.TagN} {bytes : List UInt8} {i : Nat}
     refine ⟨ext1, .muts ms, n, _, x_s, ?_, he62, ⟨x_mutuals, rfl, hrep⟩, hs1⟩
     have hmut : (t.flag == Ixon.Constant.FLAG_MUTS) = true := by
       rw [hfl]; decide
-    unfold Ixon.Verify.Codec.Constant.getInfoFromTag
+    unfold IxVM.V05.Ixon.getInfoFromTag
     rw [ite_eq_left hmut]
     simp only [do_for_push_eq_getArray_bind]
     simp only [bind, EStateM.bind, hok, pure, EStateM.pure]
@@ -2052,7 +2052,7 @@ theorem get_address_list_spec (count : Nat) (hcount : count < 184467440737095516
     Heap.Extends h h' ∧
     ∃ (addrs : Array _root_.Address) (n : Nat) (listPtr restPtr : SourceValue F),
       addrs.size = count ∧
-      Ixon.getArray (Ixon.Serialize.get : Ixon.GetM _root_.Address) count
+      Ixon.getArray IxVM.V05.Ixon.getAddress count
         { idx := i, bytes := ⟨bytes.toArray⟩ } =
         .ok addrs { idx := i + n, bytes := ⟨bytes.toArray⟩ } ∧
       r = .tuple [listPtr, restPtr] ∧
@@ -2126,7 +2126,7 @@ theorem get_refs_spec {bytes : List UInt8} {i : Nat}
       addrs.size = t.value.toNat ∧
       Ixon.getTagN 0 { idx := i, bytes := ⟨bytes.toArray⟩ } =
         .ok t { idx := i + n1, bytes := ⟨bytes.toArray⟩ } ∧
-      Ixon.getArray (Ixon.Serialize.get : Ixon.GetM _root_.Address) t.value.toNat
+      Ixon.getArray IxVM.V05.Ixon.getAddress t.value.toNat
         { idx := i + n1, bytes := ⟨bytes.toArray⟩ } =
         .ok addrs { idx := i + n1 + n2, bytes := ⟨bytes.toArray⟩ } ∧
       r = .tuple [listPtr, restPtr] ∧
@@ -2277,14 +2277,14 @@ theorem assert_prj_empty_tables_spec {ci : Ixon.ConstantInfo}
     | _ => trivial
 
 /-- **Every observed derivation of `IxonDeserialize::get_constant` at reader offset `i`** refines
-`Ixon.getConstant` at `i`, producing a `RepConstant` value with `ConstantWireFacts`. -/
+`IxVM.V05.Ixon.getConstant` at `i`, producing a `RepConstant` value with `ConstantWireFacts`. -/
 theorem get_constant_spec {bytes : List UInt8} {i : Nat}
     {x_stream r : SourceValue F} {h h' : Heap F} {calls : List (Call F)}
     (hs : Ingress.Stream h (bytes.drop i) x_stream)
     (ev : ObsFn Obs.W "IxonDeserialize::get_constant" [x_stream] h r h' calls) :
     Heap.Extends h h' ∧
     ∃ (c : Ixon.Constant) (n : Nat) (cVal restPtr : SourceValue F),
-      Ixon.getConstant { idx := i, bytes := ⟨bytes.toArray⟩ } =
+      IxVM.V05.Ixon.getConstant { idx := i, bytes := ⟨bytes.toArray⟩ } =
         .ok c { idx := i + n, bytes := ⟨bytes.toArray⟩ } ∧
       r = .tuple [cVal, restPtr] ∧
       RepConstant h' c cVal ∧
@@ -2303,9 +2303,9 @@ theorem get_constant_spec {bytes : List UInt8} {i : Nat}
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hci_tup
   rcases hci_tup with ⟨rfl, rfl⟩
   rw [show i + n0 + n1 = i + (n0 + n1) by omega] at hci_ok hs2
-  have hinfo_ok : Ixon.getConstantInfo { idx := i, bytes := ⟨bytes.toArray⟩ } =
+  have hinfo_ok : IxVM.V05.Ixon.getConstantInfo { idx := i, bytes := ⟨bytes.toArray⟩ } =
       .ok ci { idx := i + (n0 + n1), bytes := ⟨bytes.toArray⟩ } := by
-    rw [Ixon.Verify.Codec.Constant.getConstantInfo_eq]
+    rw [IxVM.V05.Ixon.getConstantInfo_eq]
     simp only [bind, EStateM.bind, htag4_ok, hci_ok]
   obtain ⟨ext_sh, shTag, n2a, n2b, shList, shPtr, s3Ptr, hshTag_ok, _, hshList_ok, hshLen,
     hsh_tup, hshRep, hs3⟩ := Deserialize.getSharing_refines_at hs2 ev122.erase
@@ -2354,15 +2354,15 @@ theorem get_constant_spec {bytes : List UInt8} {i : Nat}
      by rw [hrefsSz]; exact refsTag.value.toNat_lt,
      by rw [hunivsSz]; exact univsTag.value.toNat_lt,
      by dsimp only; cases ci <;> exact hprj⟩, hs6⟩
-  unfold Ixon.getConstant Ixon.getConstantWithUnivs
+  unfold IxVM.V05.Ixon.getConstant IxVM.V05.Ixon.getConstantWithUnivs
   simp only [bind, EStateM.bind, hinfo_ok, hshTag_ok, hshArr_ok, hrefsTag_ok, hrefsArr_ok,
     hunivsTag_ok, hunivsArr_ok, hbinders_ok, pure, EStateM.pure]
 
 /-! ## Top-level `Ingress::load_verified_constant` refinement -/
 
 /-- **`Ingress::load_verified_constant` on a represented address (`BaseSeams.addr`)** hashes raw bytes
-whose BLAKE3 digest is `addr`, decodes them to `c : Ixon.Constant` (`Ixon.deConstant = .ok c` and
-`Ixon.deConstantExact = .ok c`), and returns a `RepConstant` value with `ConstantWireFacts c`. -/
+whose BLAKE3 digest is `addr`, decodes them to `c : Ixon.Constant` (`IxVM.V05.Ixon.deConstant = .ok c` and
+`IxVM.V05.Ixon.deConstantExact = .ok c`), and returns a `RepConstant` value with `ConstantWireFacts c`. -/
 theorem load_verified_constant_de {addr : _root_.Address} {ap r : SourceValue F}
     {h h' : Heap F} {calls : List (Call F)}
     (ha : BaseSeams.addr h ap addr)
@@ -2371,9 +2371,9 @@ theorem load_verified_constant_de {addr : _root_.Address} {ap r : SourceValue F}
     ∃ (rawBytes : ByteArray) (c : Ixon.Constant),
       rawBytes.size < 4294967296 ∧
       Hashed calls rawBytes ∧
-      Address.blake3Pure rawBytes = addr ∧
-      Ixon.deConstant rawBytes = .ok c ∧
-      Ixon.deConstantExact rawBytes = .ok c ∧
+      IxVM.V05.blake3 rawBytes = addr ∧
+      IxVM.V05.Ixon.deConstant rawBytes = .ok c ∧
+      IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
       RepConstant h' c r ∧
       ConstantWireFacts c := by
   obtain ⟨aVec, haRep, rfl⟩ := ha
@@ -2386,7 +2386,7 @@ theorem load_verified_constant_de {addr : _root_.Address} {ap r : SourceValue F}
   obtain ⟨raw, hld_ap, hraw_eq⟩ := ld_ap
   obtain ⟨bytes, inp, rest, m, cs', hlen_lt, ext1, hst, hashed, hproj, hget, hrest, -⟩ :=
     Ingress.load_verified_constant_spec hld_ap ev
-  have hdigest : Address.blake3Pure ⟨bytes.toArray⟩ = Ingress.ixAddr aVec := by
+  have hdigest : IxVM.V05.blake3 ⟨bytes.toArray⟩ = Ingress.ixAddr aVec := by
     rw [Ingress.blake3Pure_eq, Ingress.digest_eq_of_proj hraw_eq hproj]
   obtain ⟨ext2, c, n, cVal, restPtr, hok, htup, hcRep, hwf, hs_rest⟩ :=
     get_constant_spec (i := 0) (by simpa using hst) hget
@@ -2395,7 +2395,7 @@ theorem load_verified_constant_de {addr : _root_.Address} {ap r : SourceValue F}
   simp only [Nat.zero_add] at hok hs_rest
   obtain ⟨hnil, -⟩ | ⟨_, _, _, _, hbad, -⟩ := Ingress.stream_inv hs_rest hrest
   · have hlen_le : bytes.length ≤ n := List.drop_eq_nil_iff.mp hnil
-    have hsp := Ixon.Verify.ConstantBounds.getConstant_bound
+    have hsp := IxVM.V05.Ixon.getConstant_bound
       { idx := 0, bytes := ⟨bytes.toArray⟩ } { idx := n, bytes := ⟨bytes.toArray⟩ } c
       (Nat.zero_le _) hok
     have hn_le : n ≤ bytes.length := by
@@ -2411,11 +2411,11 @@ theorem load_verified_constant_de {addr : _root_.Address} {ap r : SourceValue F}
       change bytes.toArray.size < 4294967296
       rw [List.size_toArray]
       exact hlen_lt
-    have hde : Ixon.deConstant ⟨bytes.toArray⟩ = .ok c := by
-      unfold Ixon.deConstant Ixon.runGet EStateM.run
+    have hde : IxVM.V05.Ixon.deConstant ⟨bytes.toArray⟩ = .ok c := by
+      unfold IxVM.V05.Ixon.deConstant Ixon.runGet EStateM.run
       rw [hok]
-    have hdeExact : Ixon.deConstantExact ⟨bytes.toArray⟩ = .ok c := by
-      unfold Ixon.deConstantExact Ixon.runGetExact EStateM.run
+    have hdeExact : IxVM.V05.Ixon.deConstantExact ⟨bytes.toArray⟩ = .ok c := by
+      unfold IxVM.V05.Ixon.deConstantExact Ixon.runGetExact EStateM.run
       rw [hok]
       dsimp only
       rw [ite_eq_left hn_eq]

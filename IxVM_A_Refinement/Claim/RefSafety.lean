@@ -27,8 +27,8 @@ variable {calls : List (Call F)} {E₀ : Ixon.Env}
 theorem recordOf_hashed (hS : LoadedReads.RunStore calls E₀)
     (hH : LoadedReads.HashedRecordsStored calls E₀) {bytes : ByteArray} {c : Ixon.Constant}
     (hh : Hashed calls bytes) (hsz : bytes.size < 4294967296)
-    (hd : Ixon.deConstant bytes = .ok c) (he : Ixon.deConstantExact bytes = .ok c) :
-    recordOf E₀ (Address.blake3Pure bytes) = some c := by
+    (hd : IxVM.V05.Ixon.deConstant bytes = .ok c) (he : IxVM.V05.Ixon.deConstantExact bytes = .ok c) :
+    recordOf E₀ (IxVM.V05.blake3 bytes) = some c := by
   obtain ⟨lc, hget, _, hcache⟩ := hH bytes c hh hsz hd he
   apply hS.recordOf_of_recordAt
   unfold Ix.Cert.recordAt
@@ -81,9 +81,9 @@ private theorem addr_set_member_nil {ap r : SourceValue F} {h h' : Heap F}
   | .Node_other (hv_yxogouup := hv) .. => simp [addrMapEnum] at hv
 
 private theorem refs_small_of_decoded {bytes : ByteArray} {c : Ixon.Constant}
-    (hsz : bytes.size < 4294967296) (he : Ixon.deConstantExact bytes = .ok c) :
+    (hsz : bytes.size < 4294967296) (he : IxVM.V05.Ixon.deConstantExact bytes = .ok c) :
     c.refs.size < 8589934592 := by
-  have hres := Ixon.Verify.ConstantBounds.deConstantExact_resource_bound bytes c he
+  have hres := IxVM.V05.Ixon.deConstantExact_resource_bound bytes c he
   have hrefs : c.refs.size ≤ c.resourceSize := by
     dsimp [Ixon.Constant.resourceSize]
     omega

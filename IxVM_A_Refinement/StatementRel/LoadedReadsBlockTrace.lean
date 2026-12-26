@@ -57,8 +57,8 @@ def GetCIBlockTraceResult (calls : List (Call F)) (h : Heap F) (a : _root_.Addre
       (ind : Ixon.Inductive) (blobs : List (_root_.Address × ByteArray))
       (tree : BinderTreeData) (plan : List Core.KLevel) (v : SourceValue F),
       Hashed calls blkBytes ∧
-      Address.blake3Pure blkBytes = p.block ∧
-      Ixon.deConstantExact blkBytes = .ok cb ∧
+      IxVM.V05.blake3 blkBytes = p.block ∧
+      IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
       cb.info = .muts ms ∧
       ms.toList[p.idx.toNat]? = some (.indc ind) ∧
       HashedPairs calls blobs ∧
@@ -75,8 +75,8 @@ def GetCIBlockTraceResult (calls : List (Call F)) (h : Heap F) (a : _root_.Addre
       (ind : Ixon.Inductive) (ct : Ixon.Constructor) (blobs : List (_root_.Address × ByteArray))
       (tree : BinderTreeData) (plan : List Core.KLevel) (v : SourceValue F),
       Hashed calls blkBytes ∧
-      Address.blake3Pure blkBytes = p.block ∧
-      Ixon.deConstantExact blkBytes = .ok cb ∧
+      IxVM.V05.blake3 blkBytes = p.block ∧
+      IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
       cb.info = .muts ms ∧
       ms.toList[p.idx.toNat]? = some (.indc ind) ∧
       ind.ctors.toList[p.cidx.toNat]? = some ct ∧
@@ -105,8 +105,8 @@ def GetCIBlockTraceResult (calls : List (Call F)) (h : Heap F) (a : _root_.Addre
       (rc : Ixon.Recursor) (blobs : List (_root_.Address × ByteArray)) (tree : BinderTreeData)
       (v : SourceValue F),
       Hashed calls blkBytes ∧
-      Address.blake3Pure blkBytes = p.block ∧
-      Ixon.deConstantExact blkBytes = .ok cb ∧
+      IxVM.V05.blake3 blkBytes = p.block ∧
+      IxVM.V05.Ixon.deConstantExact blkBytes = .ok cb ∧
       cb.info = .muts ms ∧
       ms.toList[p.idx.toNat]? = some (.recr rc) ∧
       HashedPairs calls blobs ∧
@@ -128,8 +128,8 @@ theorem get_ci_block_trace_spec {a : Bytes.Address} {x_addr r : SourceValue F}
     (ev : ObsFn W "Ingress::get_ci" [x_addr] h r h' calls) :
     ∃ (rawBytes : ByteArray) (c : Ixon.Constant),
       Hashed calls rawBytes ∧
-      Address.blake3Pure rawBytes = Core.ixAddr a ∧
-      Ixon.deConstantExact rawBytes = .ok c ∧
+      IxVM.V05.blake3 rawBytes = Core.ixAddr a ∧
+      IxVM.V05.Ixon.deConstantExact rawBytes = .ok c ∧
       ConstantTablesValid c ∧
       GetCIBlockTraceResult calls h' (Core.ixAddr a) c r := by
   rcases «Ingress::get_ci».obs ev with
