@@ -23,7 +23,7 @@ open Cryptix.CertiFRI.P3.TranscriptSim Cryptix.CertiFRI.P3.TightBound
 open Cryptix.CertiFRI.P3.Wire (Key decodeKey encodeKey compactSingleOf)
 open Ix.Cert.MultiStark Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
-open Ix.Cert.MultiStarkRefinement (packDigest8)
+open Ix.Cert.MultiStarkRefinement (packDigest8V05)
 open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (batchClaimsFp callableIndexFast)
 open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionIx
@@ -323,15 +323,15 @@ theorem Result.known_target {hΩ : Ix.Kernel.VSet.OmegaUniverses.{u}}
     {cb : ByteArray} (hlen : cb.size < 2 ^ 35)
     (hcl : batchClaimsFp (pre cp) =
       [(1 : Fp) :: (recursionEntryIndex : Fp) ::
-        (List.ofFn (packDigest8 (_root_.Address.blake3Pure (encodeKey kA))) ++
-         List.ofFn (packDigest8 (_root_.Address.blake3Pure cb)))]) :
+        (List.ofFn (packDigest8V05 (_root_.AddressV05.blake3Pure (encodeKey kA))) ++
+         List.ofFn (packDigest8V05 (_root_.AddressV05.blake3Pure cb)))]) :
     (∃ m, ch l (.outer ko cp) = [.inner m] ∧ m.1 = encodeKey kA ∧ m.2.1 = cb ∧
       IsAggrNode kA kV m ∧ (∃ ad od, BoundClaim idxA m ad od) ∧
       (Complete kA kV (projectInnerCh ch) l m d →
         Extracted hΩ kA kV idxA idxV (projectInnerCh ch) l m d)) ∨
     (∃ x, x ≠ encodeKey kA ∧
-      _root_.Address.blake3Pure x = _root_.Address.blake3Pure (encodeKey kA)) ∨
-    (∃ x, x ≠ cb ∧ _root_.Address.blake3Pure x = _root_.Address.blake3Pure cb) := by
+      _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure (encodeKey kA)) ∨
+    (∃ x, x ≠ cb ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure cb) := by
   obtain ⟨m, hm, _, hstep, htree⟩ := h
   rcases outerCompactStepWitnessed_knownTarget hstep hlen hcl with ⟨hk, hc, _⟩ | hcol
   · have ha := (isAggrNode_of_eq_encodeKey (kV := kV) (n := m) hkey hk).1

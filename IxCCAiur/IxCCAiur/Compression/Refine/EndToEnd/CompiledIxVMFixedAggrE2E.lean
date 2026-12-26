@@ -49,7 +49,8 @@ open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
 open IxCC.AiurBackend.CompiledVerifierIngress (DigestLink)
 open IxCCAiur.IxVM.CompiledChain (VerifiedIxVMProgramFields8BoundedWithCap rootChecksFields8B)
 open StarkWire CompressWrapPure CompressWrapSpec AggregatePure WireBridge Refine.Lenient
-open Refine.Range (Collision)
+open Refine.Range (Collision Collision64)
+open Refine.Aggr.B2M16 (b2m16Prefix32Bytes)
 open Refine.EndToEnd.CompiledIxVMAggrE2E
 open Refine.EndToEnd.CompiledIxVMAggrExtract (BoundClaim)
 open Refine.EndToEnd.CompiledIxVMAggrExecution (VerifiedNode)
@@ -65,11 +66,11 @@ def digestOfDigest32 (d : Digest32) : Digest :=
   ⟨d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w6, d.w7⟩
 
 /-- Explicit log coverage for hashed byte strings: each `x ∈ xs` is a valid
-byte list whose concrete BLAKE3 digest is recorded in `l` at `tInput .v6Batch`. -/
+byte list whose concrete 32-byte `B2M16` prefix digest is recorded in `l` at `tInput .v6Batch`. -/
 def HashCovered (l : Log ByteAns) (xs : List ByteList) : Prop :=
   ∀ x ∈ xs, CompressWrapSpec.ValidBytes x ∧
     l.dlookup (tInput .v6Batch (byteListToByteArray x)) =
-      some (digestOfDigest32 (blake3HashBytes x))
+      some (digestOfDigest32 (b2m16Prefix32Bytes x))
 
 private theorem byteList_eq_of_byteArray_eq {a b : ByteList}
     (ha : CompressWrapSpec.ValidBytes a) (hb : CompressWrapSpec.ValidBytes b)
@@ -79,10 +80,10 @@ private theorem byteList_eq_of_byteArray_eq {a b : ByteList}
     CompressWrapSpec.ofUInt8List_byteListToUInt8List ha,
     CompressWrapSpec.ofUInt8List_byteListToUInt8List hb] using h
 
-/-- A concrete BLAKE3 collision among covered byte strings implies a
+/-- A concrete `B2M16` 32-byte prefix collision among covered byte strings implies a
 `DigestCollision` in the byte-oracle log `l`. -/
 theorem digestCollision_of_hashCovered_collision {l : Log ByteAns} {xs : List ByteList}
-    (hcov : HashCovered l xs) (hcol : Collision xs) : DigestCollision l := by
+    (hcov : HashCovered l xs) (hcol : Collision64 xs) : DigestCollision l := by
   obtain ⟨a, ha, b, hb, hne, hhash⟩ := hcol
   obtain ⟨va, hla⟩ := hcov a ha
   obtain ⟨vb, hlb⟩ := hcov b hb
@@ -90,17 +91,17 @@ theorem digestCollision_of_hashCovered_collision {l : Log ByteAns} {xs : List By
   have hmemA := List.of_mem_dlookup hla
   have hmemB := List.of_mem_dlookup hlb
   have hq := Cryptix.CertiFRI.Oracle.eq_of_not_logCollision hnc hmemA hmemB
-    (z := digestOfDigest32 (blake3HashBytes a)) rfl (by rw [hhash])
+    (z := digestOfDigest32 (b2m16Prefix32Bytes a)) rfl (by rw [hhash])
   exact hne (byteList_eq_of_byteArray_eq va vb (tInput_inj hq))
 
 /-- **Adaptive covered collision bound.** For any `Q`-query computation, the
 probability that there exists *any* covered list of hashed byte strings (such as
 an adaptively selected fixed aggregation tree's `sum.hashed`) containing a
-BLAKE3 collision is at most `1 / 2^256 * Q * (Q - 1) / 2`. No independence
+`B2M16` 32-byte prefix collision is at most `1 / 2^256 * Q * (Q - 1) / 2`. No independence
 assumption is made. -/
 theorem adaptive_tree_collision_le {α : Type} {c : OracleComp ByteAns α} {Q : Nat}
     (hc : c.QueryBound Q) :
-    prob (fun _ l => ∃ xs : List ByteList, HashCovered l xs ∧ Collision xs) c [] ≤
+    prob (fun _ l => ∃ xs : List ByteList, HashCovered l xs ∧ Collision64 xs) c [] ≤
       1 / 2 ^ 256 * (Q : ℝ) * ((Q : ℝ) - 1) / 2 := by
   refine le_trans (prob_mono_of_outcome ?_) (prob_digestCollision_le hc)
   rintro _ _ _ ⟨xs, hcov, hcol⟩
@@ -123,13 +124,13 @@ theorem adaptive_tree_sampling_miss_le {α : Type} {c : OracleComp ByteAns α} {
 
 /-- **Combined adaptive fixed-extraction failure bound.** Bounds the joint
 probability that a `Q`-query adaptive adversary triggers *either* a covered
-sampling failure on any selected node *or* a covered BLAKE3 collision on any
+sampling failure on any selected node *or* a covered `B2M16` prefix collision on any
 list of hashed byte strings. -/
 theorem adaptive_fixed_extraction_risk_le {α : Type} {c : OracleComp ByteAns α} {Q : Nat}
     (hc : c.QueryBound Q) :
     prob (fun _ l =>
       (∃ cs : List (Call F), Refine.Aggr.FixedSamples.Covered l cs ∧ ¬ SampleBound 64 cs) ∨
-      (∃ xs : List ByteList, HashCovered l xs ∧ Collision xs)) c [] ≤
+      (∃ xs : List ByteList, HashCovered l xs ∧ Collision64 xs)) c [] ≤
       (Q : ℝ) ^ 2 / 2 ^ 257 + 1 / 2 ^ 256 * (Q : ℝ) * ((Q : ℝ) - 1) / 2 :=
   (prob_le_add_of_outcome fun _ _ _ h => h).trans
     (add_le_add (Refine.Aggr.FixedSamples.covered_failure_le hc) (adaptive_tree_collision_le hc))
@@ -143,7 +144,7 @@ theorem adaptive_experiment_fixed_risk_le
     (root : K × A → Node) :
     prob (fun _ l =>
       (∃ cs : List (Call F), Refine.Aggr.FixedSamples.Covered l cs ∧ ¬ SampleBound 64 cs) ∨
-      (∃ xs : List ByteList, HashCovered l xs ∧ Collision xs))
+      (∃ xs : List ByteList, HashCovered l xs ∧ Collision64 xs))
       (Ix.Cert.Aggr.Recursion.experiment V
         (Ix.Cert.Aggr.Recursion.afterSetup setup adv) root) [] ≤
       ((NS + Q + V.queries : Nat) : ℝ) ^ 2 / 2 ^ 257 +
@@ -196,7 +197,7 @@ theorem observations_of_deployed_fixed
         TreeClosed (kb := kb) read vkA blob d n od →
         ∃ sum : TreeSummary s,
           (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
-          (Collision sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum)) := by
+          (Collision64 sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum)) := by
   classical
   have pick (m : ByteNode) :
       ∃ p : Option (NodeStep s kb tbl idxA m) × Option (List (Call F)),
@@ -305,7 +306,7 @@ theorem observations_of_deployed_fixed_of_checks
         TreeClosed (kb := kb) read vkA blob d n od →
         ∃ sum : TreeSummary s,
           (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
-          (Collision sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum)) := by
+          (Collision64 sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum)) := by
   obtain ⟨_, linkA, _, hcertEq⟩ :=
     aggregationC_digestLink_of_checks hbA hexA hkA hsA hrootA
   have hobs := observations_of_deployed_fixed hvA hvV P hchkA hsA linkA l
@@ -362,7 +363,7 @@ theorem observations_of_deployed_fixed_fromExport_of_checks
         TreeClosed (kb := kb) read vkA blob d n od →
         ∃ sum : TreeSummary s,
           (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
-          (Collision sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum)) := by
+          (Collision64 sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum)) := by
   obtain ⟨_, linkA, _, hcertEq⟩ :=
     aggregationC_digestLink_fromExport_of_checks hbA hkA hsA hrootA
   have hobs := observations_of_deployed_fixed hvA hvV P hchkA hsA linkA l
@@ -452,7 +453,7 @@ theorem fixed_aggr_vset_of_treeClosed
     (hclosed : TreeClosed (kb := kb) read vkA blob d n od) :
     ∃ sum : TreeSummary s,
       (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
-      (Collision sum.hashed ∨
+      (Collision64 sum.hashed ∨
         (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
          ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
            CompiledIxVMAggrE2E.VmChildStatementWithCap rowCap kA kV sysV
@@ -495,14 +496,14 @@ theorem fixed_outer_aggr_of_known_target
     (hlen : cb.size < 2 ^ 35)
     (hcl : Ix.Cert.IxVMBridge.batchClaimsFp (pre cp) =
       [(1 : Fp) :: (recursionEntryIndex : Fp) ::
-        (List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8 (_root_.Address.blake3Pure vkA)) ++
-         List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8 (_root_.Address.blake3Pure cb)))])
+        (List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8V05 (_root_.AddressV05.blake3Pure vkA)) ++
+         List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8V05 (_root_.AddressV05.blake3Pure cb)))])
     {read : StepMap s kb tbl idxA} {d : Nat} {od : Digest32Words}
     (hclosed : TreeClosed (kb := kb) read vkA blob d m od) :
     (m.1 = vkA ∧ m.2.1 = cb ∧
       ∃ sum : TreeSummary s,
         (∀ cs ∈ sum.traces, ∃ m' step, read m' = some step ∧ step.cs = cs) ∧
-        (Collision sum.hashed ∨
+        (Collision64 sum.hashed ∨
           (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
            ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
              CompiledIxVMAggrE2E.VmChildStatementWithCap rowCap kA kV sysV
@@ -510,8 +511,8 @@ theorem fixed_outer_aggr_of_known_target
                  (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables)
                idxV lf.2 →
              ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ IxVMVSetFullLeafConclusion hΩ dd))) ∨
-    (∃ x, x ≠ vkA ∧ _root_.Address.blake3Pure x = _root_.Address.blake3Pure vkA) ∨
-    (∃ x, x ≠ cb ∧ _root_.Address.blake3Pure x = _root_.Address.blake3Pure cb) := by
+    (∃ x, x ≠ vkA ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure vkA) ∨
+    (∃ x, x ≠ cb ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure cb) := by
   rcases Refine.EndToEnd.CompiledIxVMOuterExtract.outerCompactStepWitnessed_knownTarget
       hstep hlen hcl with ⟨hk, hc, _⟩ | hcol
   · exact .inl ⟨hk, hc, fixed_aggr_vset_of_treeClosed hΩ P hProg hbV hkV hsV hfixedV hrootV

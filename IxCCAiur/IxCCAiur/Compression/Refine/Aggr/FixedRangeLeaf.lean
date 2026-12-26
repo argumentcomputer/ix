@@ -3,14 +3,14 @@ import IxCCAiur.Compression.Refine.Aggr.FixedInterval
 import IxCCAiur.Compression.Refine.Aggr.FixedLeafSlice
 import IxCCAiur.Compression.Refine.Aggr.FixedPreamble
 import IxCCAiur.Compression.Refine.Aggr.FixedRangeChallenge
+import IxCCAiur.Compression.Refine.Range.Assembly64
 import IxCCAiur.Compression.Refine.ProofDes.RoundTrip
 
-/-! # The verified leaf of a fixed aggregation range
+/-! # The verified leaf of a fixed 64-byte `B2M16` aggregation range
 
 Recover the public statement and preamble before using any checks
 inherited from the root. Those checks and the upper endpoint bound
-then suffice to recover the shard proofs accepted by this leaf.
--/
+then suffice to recover the shard proofs accepted by this leaf. -/
 
 set_option autoImplicit false
 set_option maxRecDepth 8192
@@ -23,10 +23,11 @@ open MultiStark (F)
 open MultiStark.FixedIxvmKey (FlatIxvmTables)
 open StarkWire CompressWrapPure AggregatePure WireBridge
 open Refine.Lenient (SampleBound)
-open Refine.Range (Preamble LeafOk stmtDigest readPreambleLax rangeLo rangeHi)
+open Refine.Range (Preamble LeafOk64 readPreambleLax rangeLo64 rangeHi64)
+open Refine.Aggr.B2M16 (Addr64 b2m16Addr b2m16BytesToAddr b2m16BytesToAddr_ofBytes
+  b2m16KeyDigest_canon b2m16KeyDigest_ofBytes b2m16StmtDigest parseRange64 parseRange64_valid)
 open Refine.ProofDes (proofsL szProofs countBound)
 open FixedRangeEntry (Within)
-open private aggrParseRange_valid from IxCCAiur.Compression.AggregateSpec
 open private sizeShardProofsBody from IxCCAiur.Compression.Refine.Aggr.FixedBatchSize
 
 def check (s : Source F) : Bool :=
@@ -55,16 +56,16 @@ def Cursor (s : Source F) (cs : List (Call F)) (start : Nat) (P : ShardProofList
         .tuple [.field 0, .field 0, .field 0]]
       h (.tuple [total, .field (idx + len)]) t
 
-def Evidence (kb : ByteArray) (tbl : FlatIxvmTables) (vk od : Digest32Words)
+def Evidence (kb : ByteArray) (tbl : FlatIxvmTables) (vk : Addr64) (od : Digest32Words)
     (out pb : ByteList) (pre : Preamble) : Prop :=
-  od = stmtDigest out ∧ (aggrParseRange out).ok = 1 ∧
-  bytesToAddr pb = (aggrParseRange out).batchDigest ∧ readPreambleLax 1 pb = some pre ∧
-  rangeLo (aggrParseRange out) ≤ rangeHi (aggrParseRange out) ∧
-  (FixedRangeChallenge.Inputs tbl pre → rangeHi (aggrParseRange out) ≤ 65536 →
-    ∃ P, LeafOk vk ⟨ofBytes kb.data.toList, pb, out, pre, P⟩)
+  od = b2m16StmtDigest out ∧ (parseRange64 out).ok = 1 ∧
+  b2m16BytesToAddr pb = (parseRange64 out).batchDigest ∧ readPreambleLax 1 pb = some pre ∧
+  rangeLo64 (parseRange64 out) ≤ rangeHi64 (parseRange64 out) ∧
+  (FixedRangeChallenge.Inputs tbl pre → rangeHi64 (parseRange64 out) ≤ 65536 →
+    ∃ P, LeafOk64 vk ⟨ofBytes kb.data.toList, pb, out, pre, P⟩)
 
-def Result (kb : ByteArray) (tbl : FlatIxvmTables) (vk od : Digest32Words) : Prop :=
-  vk = keyDigest kb.data.toList ∧
+def Result (kb : ByteArray) (tbl : FlatIxvmTables) (vk : Addr64) (od : Digest32Words) : Prop :=
+  vk = b2m16Addr kb.data.toList ∧
     ∃ out pb pre, Evidence kb tbl vk od out pb pre
 
 variable {s : Source F} {kb : ByteArray} {tbl : FlatIxvmTables}
@@ -77,31 +78,31 @@ theorem verify {out pb : ByteList} {pre : Preamble} {b c : Heap F}
     {hv mv pv z l f input : SourceValue F}
     (code : check s = true) (program : FixedVerifier.programChecks s kb tbl = true)
     (valid : FixedChild.checkKey kb = true) (table : FixedChild.tableFor kb = some tbl)
-    (stmt : (aggrParseRange out).ok = 1)
-    (addr : bytesToAddr pb = (aggrParseRange out).batchDigest)
+    (stmt : (parseRange64 out).ok = 1)
+    (addr : b2m16BytesToAddr pb = (parseRange64 out).batchDigest)
     (parsed : readPreambleLax 1 pb = some pre)
     (hh : Refine.RepShardHeaderList b pre.headers hv)
     (hm : Refine.RepBatchMessageList b pre.messages mv)
     (hp : Refine.RepOpenedRound b pre.pinned pv)
     (challenge : Within s cs "FixedIxvmKey::batch_challenges_fixed" [hv, mv, pv] b
       (.tuple [z, l, f, input]) c)
-    (slice : FixedLeafSlice.Calls s cs (u64V (aggrParseRange out).lo)
-      (u64V (aggrParseRange out).hi) (extV (aggrParseRange out).residual)
+    (slice : FixedLeafSlice.Calls s cs (u64V (parseRange64 out).lo)
+      (u64V (parseRange64 out).hi) (extV (parseRange64 out).residual)
       hv pv z l f input c t)
     (bound : FieldArgsBounded cs callBound) (samples : SampleBound 64 cs) :
-    rangeLo (aggrParseRange out) ≤ rangeHi (aggrParseRange out) ∧
-    (FixedRangeChallenge.Inputs tbl pre → rangeHi (aggrParseRange out) ≤ 65536 →
-      ∃ P, LeafOk (keyDigest kb.data.toList) ⟨ofBytes kb.data.toList, pb, out, pre, P⟩ ∧
-        Cursor s cs (rangeLo (aggrParseRange out)) P) := by
+    rangeLo64 (parseRange64 out) ≤ rangeHi64 (parseRange64 out) ∧
+    (FixedRangeChallenge.Inputs tbl pre → rangeHi64 (parseRange64 out) ≤ 65536 →
+      ∃ P, LeafOk64 (b2m16Addr kb.data.toList) ⟨ofBytes kb.data.toList, pb, out, pre, P⟩ ∧
+        Cursor s cs (rangeLo64 (parseRange64 out)) P) := by
   simp only [check, Bool.and_eq_true] at code
   obtain ⟨_, chSub, ch⟩ := challenge
-  obtain ⟨lo, hi, _, _⟩ := aggrParseRange_valid (bs := out) (by simp [stmt])
+  obtain ⟨lo, hi, _, _⟩ := parseRange64_valid stmt
   obtain ⟨_, ordered, _, _, _, idx, len, hs, ps, total, m, headers, pins, read, interval, eq⟩ :=
     FixedLeafSlice.result code.1.2 lo hi (repShardHeaderList_mono ch.heap_extends hh)
       (repOpenedRound_mono ch.heap_extends hp) slice
   refine ⟨ordered, ?_⟩
   intro data cap
-  unfold rangeHi at cap
+  unfold rangeHi64 at cap
   obtain ⟨bch, size, hz, hl, hf, inputRep, small⟩ :=
     FixedRangeChallenge.result program valid table data hh hm hp ch
       (bound.mono chSub) (samples.mono fun _ hx => chSub hx)
@@ -125,8 +126,8 @@ theorem verify {out pb : ByteList} {pre : Preamble} {b c : Heap F}
     have budget := checks.1.1.2
     simp only [FixedBudget.check, Bool.and_eq_true, beq_iff_eq] at budget
     exact budget.1.1.2
-  refine ⟨P, ⟨rfl, checks.1.1.1, stmt, addr, ?_, bch, ordered, accepted, eq _ residual,
-    ⟨?_, wf⟩⟩, ?_⟩
+  refine ⟨P, ⟨b2m16BytesToAddr_ofBytes kb.data.toList, checks.1.1.1, stmt, addr, ?_, bch, ordered,
+    accepted, eq _ residual, ⟨?_, wf⟩⟩, ?_⟩
   · change readPreambleLax (FixedChild.sys kb).params.pinning pb = some pre
     rw [pin, parsed]
   · rw [plen]
@@ -148,11 +149,11 @@ theorem verify {out pb : ByteList} {pre : Preamble} {b c : Heap F}
     · rw [plen]
       exact ⟨ds, sub, ob⟩
 
-theorem result {vk od : Digest32Words} {r : SourceValue F}
+theorem result {vk : Addr64} {od : Digest32Words} {r : SourceValue F}
     (code : check s = true) (program : FixedVerifier.programChecks s kb tbl = true)
     (valid : FixedChild.checkKey kb = true) (table : FixedChild.tableFor kb = some tbl)
     (canon : WordsCanon od)
-    (run : FixedRangeEntry.Leaf s vk (keyDigest kb.data.toList) (wordsV od) r t cs)
+    (run : FixedRangeEntry.Leaf s vk (b2m16Addr kb.data.toList) (wordsV od) r t cs)
     (bound : FieldArgsBounded cs callBound) (samples : SampleBound 64 cs) :
     Result kb tbl vk od := by
   obtain ⟨key, _, a, b, c, d, lo, hi, res, hv, mv, pv, z, l, f, input, statement,
@@ -166,7 +167,8 @@ theorem result {vk od : Digest32Words} {r : SourceValue F}
     FixedPreamble.result preamble address load (bound.mono sub)
   obtain ⟨ordered, finish⟩ := verify code program valid table parsed addr read hh hm hp
     challenge slice bound samples
-  refine ⟨key, ofBytes bs, ofBytes bytes, pre, wordsV_inj canon (keyDigest_canon bs) digest,
+  refine ⟨key, ofBytes bs, ofBytes bytes, pre,
+    by simpa only [b2m16KeyDigest_ofBytes] using wordsV_inj canon (b2m16KeyDigest_canon bs) digest,
     parsed, addr, read, ordered, ?_⟩
   intro data cap
   obtain ⟨P, ok, _⟩ := finish data cap

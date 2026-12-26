@@ -19,7 +19,7 @@ open Aiur.Generic.Derive MultiStarkSource.Derive in
 run_cmd do
   let names := ["FixedIxvmKey::ood_loop_fixed"]
   let .ok (src, _) := MultiStarkSource.Elab.prepareProgram
-      (MultiStark.withLibraries MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate)
+      (MultiStark.withAggregateLibraries MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate)
       "MultiStark::ix_aggr" | throwError "could not prepare fixed program"
   let selected := src.program.functions.filter fun f => names.contains f.name
   unless selected.length == names.length do throwError "missing fixed out-of-domain loop function"

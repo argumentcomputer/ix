@@ -1,9 +1,9 @@
 import IxCCAiur.Compression.Refine.Aggr.FixedChildBridge
 import IxCCAiur.Compression.Refine.Aggr.FixedRangeTree
 
-/-! # Well-founded 19-shape fixed aggregation traversal with range composition
+/-! # Well-founded 19-shape fixed 64-byte `B2M16` aggregation traversal with range composition
 
-Relates selected byte nodes, one pinned 80-byte allowed blob, pinned key bytes,
+Relates selected byte nodes, one pinned 144-byte allowed blob, pinned key bytes,
 entry indices, and child digests across all 19 aggregation shapes (`0..18`).
 
 * Shapes `0–9`, `13–16`, and `18` descend into their recovered recursive child
@@ -12,7 +12,7 @@ entry indices, and child digests across all 19 aggregation shapes (`0..18`).
   bottom-up with `FixedRangeTree.leaf` and `FixedRangeTree.join` via
   `BoundClaim.unique`.
 * Shape `12` descends into its range subtree and collapses it via
-  `FixedRangeTree.result` into either an explicit BLAKE3 `Collision` among the
+  `FixedRangeTree.result` into either an explicit `B2M16` `Collision64` among the
   exact hashed byte strings or a whole-batch IxVM leaf (`LeafChildGates`).
 * Shape `17` records the observed external verifier call and dynamic-link parse,
   and descends into slot 1 when a bridge is requested.
@@ -20,8 +20,7 @@ entry indices, and child digests across all 19 aggregation shapes (`0..18`).
 No finite graph is declared complete arbitrarily: hitting depth `0`, a missing
 observation, a digest mismatch, a bare interior range node (`10` or `11`) at a
 whole-batch position, or a non-range node inside a range subtree is explicitly
-refuted.
--/
+refuted. -/
 
 set_option autoImplicit false
 set_option maxRecDepth 8192
@@ -37,7 +36,9 @@ open Ix.Cert.MultiStark.Pinned Ix.Cert.MultiStark.BatchLogDeg23
 open Ix.Cert.Aggr.Recursion (ByteNode)
 open StarkWire CompressWrapPure AggregatePure WireBridge
 open FixedAllowed (params)
-open Refine.Range (Collision packDigest_inj stmtDigest)
+open Refine.Aggr.B2M16 (Addr64 RepAddr64 AllowedParams64 allowedV64 allowedA64
+  b2m16Addr b2m16KeyDigest b2m16StmtDigest assertSameContextBase64)
+open Refine.Range (Collision64 b2m16StmtDigest_hash)
 open Refine.EndToEnd.CompiledIxVMAggrExtract (BoundClaim)
 open Refine.EndToEnd.CompiledIxVMAggrChecks (checkKeys)
 open Refine.EndToEnd.CompiledIxVMAggrExecution (checkChildKey)
@@ -46,7 +47,7 @@ open Refine.Aggr.FixedChildBridge
 /-! ## Static policy and executable release-key checker -/
 
 /-- Proof-independent checks on the fixed aggregation program, the pinned IxVM
-and aggregation keys, and the 80-byte allowed-program blob. -/
+and aggregation keys, and the 144-byte `B2M16` allowed-program blob. -/
 structure StaticPolicy (s : Source F) (kb vkA : ByteArray) (tbl : FlatIxvmTables)
     (kA kV : Key) (rootA rootV : Digest) (idxA idxV : Nat) (blob : List UInt8) : Prop where
   pins : checkKeys kA kV = true
@@ -62,14 +63,11 @@ structure StaticPolicy (s : Source F) (kb vkA : ByteArray) (tbl : FlatIxvmTables
   kbSize : kb.size < 2 ^ 40
   vkASize : vkA.size < 2 ^ 40
   chkA : checkChildKey vkA 18 = true
-  blobLen : blob.length = 80
+  blobLen : blob.length = 144
   idxA_eq : (params blob).aggrIdx = idxA
   idxV_eq : (params blob).verifyIdx = idxV
-  pinA : (params blob).selfVkDigest = keyDigest vkA.data.toList
-  pinV : (params blob).ixvmVkDigest = keyDigest kb.data.toList
-
-private def digestWordsEqB (a b : Digest32Words) : Bool :=
-  digest32WordsEq a b == 1
+  pinA : (params blob).selfVkAddr = b2m16Addr vkA.data.toList
+  pinV : (params blob).ixvmVkAddr = b2m16Addr kb.data.toList
 
 private def oneCommitB (k : Key) : Bool :=
   match k.preprocessedCommit with
@@ -83,59 +81,12 @@ private theorem oneCommitB_spec {k : Key} (h : oneCommitB k = true) :
   · exact ⟨_, by assumption⟩
   · contradiction
 
-private theorem digestWordsEqB_spec {a b : Digest32Words} (h : digestWordsEqB a b = true) :
-    a = b := by
-  unfold digestWordsEqB at h
-  have h1 := beq_iff_eq.mp h
-  rcases a with ⟨a0, a1, a2, a3, a4, a5, a6, a7⟩
-  rcases b with ⟨b0, b1, b2, b3, b4, b5, b6, b7⟩
-  unfold digest32WordsEq at h1
-  split at h1
-  · rename_i hc
-    simp only [Bool.and_eq_true, beq_iff_eq] at hc
-    simp only [Digest32Words.mk.injEq]
-    omega
-  · cases h1
-
-/-- Fast 8-word digest of a `ByteArray` via `Address.blake3Pure`, provably equal
-to `WireBridge.keyDigest b.data.toList` for every `ByteArray` below `2^64` bytes. -/
-def blake3Words (b : ByteArray) : Digest32Words :=
-  let ws := MultiStark.FixedIxvmKey.digestWords (_root_.Address.blake3Pure b).hash
-  ⟨ws.getD 0 0, ws.getD 1 0, ws.getD 2 0, ws.getD 3 0,
-   ws.getD 4 0, ws.getD 5 0, ws.getD 6 0, ws.getD 7 0⟩
-
-theorem blake3Words_eq {b : ByteArray} (bound : b.size < 2 ^ 64) :
-    blake3Words b = keyDigest b.data.toList := by
-  have small (i : Fin 8) :
-      Refine.Canon ((MultiStark.FixedIxvmKey.digestWords (_root_.Address.blake3Pure b).hash).getD i.val 0) :=
-    (Ix.Cert.Aggr.digestWords_size_and_bound _).2 i
-  have kcanon := keyDigest_canon b.data.toList
-  have eqAt (i : Fin 8) (v : Nat) (hv : Refine.Canon v)
-      (hval : (v : Ix.Cert.MultiStark.Fp) = digest8OfWords (keyDigest b.data.toList) i) :
-      (MultiStark.FixedIxvmKey.digestWords (_root_.Address.blake3Pure b).hash).getD i.val 0 = v := by
-    have same :
-        (((MultiStark.FixedIxvmKey.digestWords (_root_.Address.blake3Pure b).hash).getD i.val 0 :
-            Nat) : Ix.Cert.MultiStark.Fp) = (v : Ix.Cert.MultiStark.Fp) := by
-      rw [Ix.Cert.Aggr.digestWords_eq_packDigest8, WireBridge.packDigest8_blake3Pure_eq b bound]
-      exact hval.symm
-    have h1 := congrArg ZMod.val same
-    rwa [ZMod.val_natCast_of_lt (small i), ZMod.val_natCast_of_lt hv] at h1
-  rcases hkd : keyDigest b.data.toList with ⟨k0, k1, k2, k3, k4, k5, k6, k7⟩
-  rw [hkd] at kcanon
-  obtain ⟨c0, c1, c2, c3, c4, c5, c6, c7⟩ := kcanon
-  unfold blake3Words
-  simp only [Digest32Words.mk.injEq]
-  exact ⟨eqAt 0 k0 c0 (by simp [hkd, digest8OfWords, CompressWrapSpec.digest32WordsToList]),
-    eqAt 1 k1 c1 (by simp [hkd, digest8OfWords, CompressWrapSpec.digest32WordsToList]),
-    eqAt 2 k2 c2 (by simp [hkd, digest8OfWords, CompressWrapSpec.digest32WordsToList]),
-    eqAt 3 k3 c3 (by simp [hkd, digest8OfWords, CompressWrapSpec.digest32WordsToList]),
-    eqAt 4 k4 c4 (by simp [hkd, digest8OfWords, CompressWrapSpec.digest32WordsToList]),
-    eqAt 5 k5 c5 (by simp [hkd, digest8OfWords, CompressWrapSpec.digest32WordsToList]),
-    eqAt 6 k6 c6 (by simp [hkd, digest8OfWords, CompressWrapSpec.digest32WordsToList]),
-    eqAt 7 k7 c7 (by simp [hkd, digest8OfWords, CompressWrapSpec.digest32WordsToList])⟩
+/-- Packed first-32-byte `B2M16` digest words of a `ByteArray`. -/
+def b2m16Words (b : ByteArray) : Digest32Words :=
+  b2m16KeyDigest b.data.toList
 
 /-- Executable checker for `StaticPolicy` on concrete key bytes, prepared
-program source, entry indices, and 80-byte allowed-program blob. -/
+program source, entry indices, and 144-byte allowed-program blob. -/
 def checkStaticPolicy (s : Source F) (kb vkA : ByteArray) (tbl : FlatIxvmTables)
     (idxA idxV : Nat) (blob : List UInt8) : Bool :=
   match decodeKey vkA, decodeKey kb with
@@ -151,11 +102,11 @@ def checkStaticPolicy (s : Source F) (kb vkA : ByteArray) (tbl : FlatIxvmTables)
       decide (kb.size < 2 ^ 40) &&
       decide (vkA.size < 2 ^ 40) &&
       checkChildKey vkA 18 &&
-      (blob.length == 80) &&
+      (blob.length == 144) &&
       ((params blob).aggrIdx == idxA) &&
       ((params blob).verifyIdx == idxV) &&
-      digestWordsEqB (params blob).selfVkDigest (blake3Words vkA) &&
-      digestWordsEqB (params blob).ixvmVkDigest (blake3Words kb)
+      ((params blob).selfVkAddr == b2m16Addr vkA.data.toList) &&
+      ((params blob).ixvmVkAddr == b2m16Addr kb.data.toList)
   | _, _ => false
 
 theorem checkStaticPolicy_spec {s : Source F} {kb vkA : ByteArray} {tbl : FlatIxvmTables}
@@ -179,10 +130,8 @@ theorem checkStaticPolicy_spec {s : Source F} {kb vkA : ByteArray} {tbl : FlatIx
       | some t =>
         simp only [ht, beq_iff_eq] at htbl
         subst t
-        have hpinA := (digestWordsEqB_spec pA).trans (blake3Words_eq (by omega))
-        have hpinV := (digestWordsEqB_spec pV).trans (blake3Words_eq (by omega))
         exact ⟨kA, kV, rA, rV, pins, hA, hV, hrA, hrV, code, checks, valid, ht, rsys,
-          kbS, vkS, chkA, blen, iA, iV, hpinA, hpinV⟩
+          kbS, vkS, chkA, blen, iA, iV, pA, pV⟩
 
 /-! ## Per-node observed execution and allowed-blob alignment -/
 
@@ -206,7 +155,7 @@ abbrev StepMap (s : Source F) (kb : ByteArray) (tbl : FlatIxvmTables) (idxA : Na
 /-- External verifier call and dynamic-link parse recorded by a Shape-17 node. -/
 def ExternalCall (s : Source F) (od : Digest32Words) : Prop :=
   ∃ (o : List UInt8) (sys claim : SourceValue F) (m n : Heap F) (external : List (Call F)),
-    od = keyDigest o ∧
+    od = b2m16KeyDigest o ∧
     ObsFn s.world "Aggregation::aggr_verify_child" [sys, .field 0] m claim n external ∧
     ∃ u v b vk entry ins outs opt calls,
       MultiStarkSource.Aggregate.Leaf.Stream u o b ∧
@@ -222,18 +171,21 @@ private theorem list_eq_of_ofBytes_eq : ∀ {xs ys : List UInt8},
     simp only [ofBytes, ByteList.cons.injEq] at h
     exact congrArg₂ List.cons (UInt8.ext h.1) (list_eq_of_ofBytes_eq h.2)
 
-/-- Two byte lists with the same packed BLAKE3 digest are either equal or form
-a concrete two-element collision. -/
-theorem align_bytes {xs ys : List UInt8} (heq : keyDigest xs = keyDigest ys) :
-    Collision [ofBytes xs, ofBytes ys] ∨ xs = ys := by
+/-- Two byte lists with the same packed `B2M16` digest are either equal or form
+a concrete two-element 32-byte-prefix collision (`Collision64`). -/
+theorem align_bytes {xs ys : List UInt8} (heq : b2m16KeyDigest xs = b2m16KeyDigest ys) :
+    Collision64 [ofBytes xs, ofBytes ys] ∨ xs = ys := by
   by_cases h : xs = ys
   · exact .inr h
-  · refine .inl ⟨ofBytes xs, by simp, ofBytes ys, by simp, ?_, packDigest_inj heq⟩
+  · refine .inl ⟨ofBytes xs, by simp, ofBytes ys, by simp, ?_,
+      b2m16StmtDigest_hash (by
+        rw [Refine.Aggr.B2M16.b2m16KeyDigest_ofBytes, Refine.Aggr.B2M16.b2m16KeyDigest_ofBytes]
+        exact heq)⟩
     intro he
     exact h (list_eq_of_ofBytes_eq he)
 
 private theorem collision_mono {xs ys : List ByteList} (hsub : xs ⊆ ys)
-    (hc : Collision xs) : Collision ys := by
+    (hc : Collision64 xs) : Collision64 ys := by
   obtain ⟨a, ha, b, hb, hne, hhash⟩ := hc
   exact ⟨a, hsub ha, b, hsub hb, hne, hhash⟩
 
@@ -254,27 +206,29 @@ def RangeClosed (read : StepMap s kb tbl idxA) (blob : List UInt8) :
     Nat → ByteNode → Digest32Words → Prop
   | 0, _, _ => False
   | d + 1, n, od =>
-    ∃ step, read n = some step ∧ step.ad = keyDigest blob ∧ step.od = od ∧
-    ∃ (blob' : List UInt8) (shape : Nat) (m : Heap F) (calls : List (Call F)),
-      blob'.length = 80 ∧ keyDigest blob = keyDigest blob' ∧
+    ∃ step, read n = some step ∧ step.ad = b2m16KeyDigest blob ∧ step.od = od ∧
+    ∃ (blob' : List UInt8) (shape : Nat) (vAddr aAddr : SourceValue F)
+      (m : Heap F) (calls : List (Call F)),
+      blob'.length = 144 ∧ b2m16KeyDigest blob = b2m16KeyDigest blob' ∧
       shape < 19 ∧ calls ⊆ step.cs ∧
-      ObsFn s.world (FixedEntry.name shape) (FixedEntry.args shape blob' (wordsV od))
+      RepAddr64 m (allowedV64 blob') vAddr ∧ RepAddr64 m (allowedA64 blob') aAddr ∧
+      ObsFn s.world (FixedEntry.name shape) (FixedEntry.args shape vAddr aAddr blob' (wordsV od))
         m step.r step.t calls ∧
       (blob' = blob →
-        (shape = 10 ∧ FixedRangeExecution.Result kb tbl (params blob) (keyDigest blob) od 10) ∨
-        (shape = 11 ∧ ∃ j : Refine.Range.JoinNode, od = stmtDigest j.outBytes ∧
-          FixedParent.Child kb (params blob) (keyDigest blob) true (stmtDigest j.leftBytes) ∧
-          FixedParent.Child kb (params blob) (keyDigest blob) true (stmtDigest j.rightBytes) ∧
-          Refine.Range.JoinOk j j.leftBytes j.rightBytes ∧
+        (shape = 10 ∧ FixedRangeExecution.Result kb tbl (params blob) (b2m16KeyDigest blob) od 10) ∨
+        (shape = 11 ∧ ∃ j : Refine.Range.JoinNode, od = b2m16StmtDigest j.outBytes ∧
+          FixedParent.Child kb (params blob) (b2m16KeyDigest blob) true (b2m16StmtDigest j.leftBytes) ∧
+          FixedParent.Child kb (params blob) (b2m16KeyDigest blob) true (b2m16StmtDigest j.rightBytes) ∧
+          Refine.Range.JoinOk64 j j.leftBytes j.rightBytes ∧
           (∀ nL : ByteNode,
-            BoundClaim idxA nL (keyDigest blob) (stmtDigest j.leftBytes) →
-            nL.1 = vkA → RangeClosed read blob d nL (stmtDigest j.leftBytes)) ∧
+            BoundClaim idxA nL (b2m16KeyDigest blob) (b2m16StmtDigest j.leftBytes) →
+            nL.1 = vkA → RangeClosed read blob d nL (b2m16StmtDigest j.leftBytes)) ∧
           (∀ nR : ByteNode,
-            BoundClaim idxA nR (keyDigest blob) (stmtDigest j.rightBytes) →
-            nR.1 = vkA → RangeClosed read blob d nR (stmtDigest j.rightBytes))))
+            BoundClaim idxA nR (b2m16KeyDigest blob) (b2m16StmtDigest j.rightBytes) →
+            nR.1 = vkA → RangeClosed read blob d nR (b2m16StmtDigest j.rightBytes))))
 
 /-- Compose a well-founded range subtree (shapes `10–11`) into either a
-concrete BLAKE3 collision among the actual hashed byte strings or a
+concrete `B2M16` collision among the actual hashed byte strings or a
 `FixedRangeTree.Linked` witness matching `od`, along with every visited
 recursive child node and execution trace. -/
 theorem extract_range
@@ -283,14 +237,15 @@ theorem extract_range
     (hclosed : RangeClosed (vkA := vkA) read blob d n od) :
     ∃ (hashed : List ByteList) (recNodes : List ByteNode) (traces : List (List (Call F))),
       (∀ cs ∈ traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
-      (Collision hashed ∨
-        ((∃ out bytes, od = stmtDigest out ∧ bytes ⊆ hashed ∧
-          FixedRangeTree.Linked kb tbl (params blob) (keyDigest blob) out bytes) ∧
-         (∀ rn ∈ recNodes, ∃ od', RecursiveChildGates kA kV idxA vkA (keyDigest blob) od' rn))) := by
+      (Collision64 hashed ∨
+        ((∃ out bytes, od = b2m16StmtDigest out ∧ bytes ⊆ hashed ∧
+          FixedRangeTree.Linked kb tbl (params blob) (b2m16KeyDigest blob) out bytes) ∧
+         (∀ rn ∈ recNodes, ∃ od', RecursiveChildGates kA kV idxA vkA (b2m16KeyDigest blob) od' rn))) := by
   induction d generalizing n od with
   | zero => exact False.elim hclosed
   | succ d ih =>
-    obtain ⟨step, hread, -, -, blob', shape, m, calls, -, hdig, -, -, -, hbranch⟩ := hclosed
+    obtain ⟨step, hread, -, -, blob', shape, vAddr, aAddr, m, calls, -, hdig, -, -, -, -, -,
+      hbranch⟩ := hclosed
     rcases align_bytes hdig.symm with hcol | rfl
     · exact ⟨[ofBytes blob', ofBytes blob], [], [step.cs],
         fun cs hcs => by cases List.mem_singleton.mp hcs; exact ⟨n, step, hread, rfl⟩,
@@ -342,30 +297,30 @@ theorem extract_range
         · exact .join hL hR { hjok with llink := hl, rlink := hr } hlinkL hlinkR
         · intro rn hrn
           rcases List.mem_cons.mp hrn with rfl | hrn
-          · exact ⟨stmtDigest j.leftBytes, hgatesL⟩
+          · exact ⟨b2m16StmtDigest j.leftBytes, hgatesL⟩
           rcases List.mem_cons.mp hrn with rfl | hrn
-          · exact ⟨stmtDigest j.rightBytes, hgatesR⟩
+          · exact ⟨b2m16StmtDigest j.rightBytes, hgatesR⟩
           rcases List.mem_append.mp hrn with h1 | h2
           · exact hgateRecsL rn h1
           · exact hgateRecsR rn h2
 
 /-- Collapse a Shape-12 range root together with a `RangeClosed` proof of its
-recursive child into either a concrete BLAKE3 collision or a whole-batch IxVM
+recursive child into either a concrete `B2M16` collision or a whole-batch IxVM
 leaf (`LeafChildGates`). -/
 theorem rangeRoot_collapse
     (P : StaticPolicy s kb vkA tbl kA kV rootA rootV idxA idxV blob)
     {read : StepMap s kb tbl idxA} {d : Nat} {od : Digest32Words}
-    (hroot : FixedRangeExecution.Result kb tbl (params blob) (keyDigest blob) od 12)
+    (hroot : FixedRangeExecution.Result kb tbl (params blob) (b2m16KeyDigest blob) od 12)
     (hsub : ∀ (bs : ByteList),
-      FixedParent.Child kb (params blob) (keyDigest blob) true (stmtDigest bs) →
+      FixedParent.Child kb (params blob) (b2m16KeyDigest blob) true (b2m16StmtDigest bs) →
       ∀ nSub : ByteNode,
-        BoundClaim idxA nSub (keyDigest blob) (stmtDigest bs) →
-        nSub.1 = vkA → RangeClosed (vkA := vkA) read blob d nSub (stmtDigest bs)) :
+        BoundClaim idxA nSub (b2m16KeyDigest blob) (b2m16StmtDigest bs) →
+        nSub.1 = vkA → RangeClosed (vkA := vkA) read blob d nSub (b2m16StmtDigest bs)) :
     ∃ (hashed : List ByteList) (recNodes : List ByteNode) (traces : List (List (Call F))),
       (∀ cs ∈ traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
-      (Collision hashed ∨
+      (Collision64 hashed ∨
         ((∃ leafNode : ByteNode, LeafChildGates kA kV idxV kb od leafNode) ∧
-         (∀ rn ∈ recNodes, ∃ od', RecursiveChildGates kA kV idxA vkA (keyDigest blob) od' rn))) := by
+         (∀ rn ∈ recNodes, ∃ od', RecursiveChildGates kA kV idxA vkA (b2m16KeyDigest blob) od' rn))) := by
   obtain ⟨bs, p, pre, hchild, _, _, _, hcont⟩ :=
     FixedRangeTree.result P.valid P.table P.readSys P.kbSize hroot
   obtain ⟨nSub, _, hclaimSub, hrecSub⟩ :=
@@ -390,7 +345,7 @@ theorem rangeRoot_collapse
   · obtain ⟨_, leafNode, hleafGates⟩ := of_leaf P.pins P.decV P.rootV_eq P.idxV_eq hleafChild
     refine .inr ⟨⟨leafNode, hleafGates⟩, fun rn hrn => ?_⟩
     rcases List.mem_cons.mp hrn with rfl | hrn
-    · exact ⟨stmtDigest bs, hgatesSub⟩
+    · exact ⟨b2m16StmtDigest bs, hgatesSub⟩
     · exact hgateRecs rn hrn
 
 /-! ## Unified 19-shape fixed traversal (`TreeClosed` and `extract_tree`) -/
@@ -401,9 +356,9 @@ slot must satisfy `RecTarget` for any recovered `vkA`-keyed child node matching 
 def SlotClosed (kb : ByteArray) (idxA : Nat) (vkA : ByteArray) (blob : List UInt8)
     (RecTarget : ByteNode → Digest32Words → Prop)
     (recursive : Bool) (cd : Digest32Words) : Prop :=
-  FixedParent.Child kb (params blob) (keyDigest blob) recursive cd ∧
+  FixedParent.Child kb (params blob) (b2m16KeyDigest blob) recursive cd ∧
   (recursive = true →
-    ∀ c : ByteNode, BoundClaim idxA c (keyDigest blob) cd → c.1 = vkA → RecTarget c cd)
+    ∀ c : ByteNode, BoundClaim idxA c (b2m16KeyDigest blob) cd → c.1 = vkA → RecTarget c cd)
 
 /-- Well-founded 19-shape traversal closure at depth `d` for root `(n, od)`.
 Covers:
@@ -419,70 +374,72 @@ def TreeClosed (read : StepMap s kb tbl idxA) (vkA : ByteArray) (blob : List UIn
   | 0, _, _ => False
   | d + 1, n, od =>
     let next := TreeClosed read vkA blob d
-    ∃ step, read n = some step ∧ step.ad = keyDigest blob ∧ step.od = od ∧
-    ∃ (blob' : List UInt8) (shape : Nat) (m : Heap F) (calls : List (Call F)),
-      blob'.length = 80 ∧ keyDigest blob = keyDigest blob' ∧
+    ∃ step, read n = some step ∧ step.ad = b2m16KeyDigest blob ∧ step.od = od ∧
+    ∃ (blob' : List UInt8) (shape : Nat) (vAddr aAddr : SourceValue F)
+      (m : Heap F) (calls : List (Call F)),
+      blob'.length = 144 ∧ b2m16KeyDigest blob = b2m16KeyDigest blob' ∧
       shape < 19 ∧ calls ⊆ step.cs ∧
-      ObsFn s.world (FixedEntry.name shape) (FixedEntry.args shape blob' (wordsV od))
+      RepAddr64 m (allowedV64 blob') vAddr ∧ RepAddr64 m (allowedA64 blob') aAddr ∧
+      ObsFn s.world (FixedEntry.name shape) (FixedEntry.args shape vAddr aAddr blob' (wordsV od))
         m step.r step.t calls ∧
       (blob' = blob →
         match shape with
         | 0 => SlotClosed kb idxA vkA blob next false od
         | 1 => SlotClosed kb idxA vkA blob next true od
         | 2 | 6 =>
-          ∃ l r o : List UInt8, od = keyDigest o ∧
-            SlotClosed kb idxA vkA blob next false (keyDigest l) ∧
-            SlotClosed kb idxA vkA blob next false (keyDigest r) ∧
+          ∃ l r o : List UInt8, od = b2m16KeyDigest o ∧
+            SlotClosed kb idxA vkA blob next false (b2m16KeyDigest l) ∧
+            SlotClosed kb idxA vkA blob next false (b2m16KeyDigest r) ∧
             (FixedPair.context l).ok = 1 ∧ (FixedPair.context r).ok = 1 ∧
             (FixedPair.context o).ok = 1 ∧
-            aggrAssertSameContextBase (FixedPair.context l).ctx (FixedPair.context r).ctx = 1 ∧
-            aggrAssertSameContextBase (FixedPair.context l).ctx (FixedPair.context o).ctx = 1
+            assertSameContextBase64 (FixedPair.context l).ctx (FixedPair.context r).ctx = 1 ∧
+            assertSameContextBase64 (FixedPair.context l).ctx (FixedPair.context o).ctx = 1
         | 3 | 7 =>
-          ∃ l r o : List UInt8, od = keyDigest o ∧
-            SlotClosed kb idxA vkA blob next false (keyDigest l) ∧
-            SlotClosed kb idxA vkA blob next true (keyDigest r) ∧
+          ∃ l r o : List UInt8, od = b2m16KeyDigest o ∧
+            SlotClosed kb idxA vkA blob next false (b2m16KeyDigest l) ∧
+            SlotClosed kb idxA vkA blob next true (b2m16KeyDigest r) ∧
             (FixedPair.context l).ok = 1 ∧ (FixedPair.context r).ok = 1 ∧
             (FixedPair.context o).ok = 1 ∧
-            aggrAssertSameContextBase (FixedPair.context l).ctx (FixedPair.context r).ctx = 1 ∧
-            aggrAssertSameContextBase (FixedPair.context l).ctx (FixedPair.context o).ctx = 1
+            assertSameContextBase64 (FixedPair.context l).ctx (FixedPair.context r).ctx = 1 ∧
+            assertSameContextBase64 (FixedPair.context l).ctx (FixedPair.context o).ctx = 1
         | 4 | 8 =>
-          ∃ l r o : List UInt8, od = keyDigest o ∧
-            SlotClosed kb idxA vkA blob next true (keyDigest l) ∧
-            SlotClosed kb idxA vkA blob next false (keyDigest r) ∧
+          ∃ l r o : List UInt8, od = b2m16KeyDigest o ∧
+            SlotClosed kb idxA vkA blob next true (b2m16KeyDigest l) ∧
+            SlotClosed kb idxA vkA blob next false (b2m16KeyDigest r) ∧
             (FixedPair.context l).ok = 1 ∧ (FixedPair.context r).ok = 1 ∧
             (FixedPair.context o).ok = 1 ∧
-            aggrAssertSameContextBase (FixedPair.context l).ctx (FixedPair.context r).ctx = 1 ∧
-            aggrAssertSameContextBase (FixedPair.context l).ctx (FixedPair.context o).ctx = 1
+            assertSameContextBase64 (FixedPair.context l).ctx (FixedPair.context r).ctx = 1 ∧
+            assertSameContextBase64 (FixedPair.context l).ctx (FixedPair.context o).ctx = 1
         | 5 | 9 =>
-          ∃ l r o : List UInt8, od = keyDigest o ∧
-            SlotClosed kb idxA vkA blob next true (keyDigest l) ∧
-            SlotClosed kb idxA vkA blob next true (keyDigest r) ∧
+          ∃ l r o : List UInt8, od = b2m16KeyDigest o ∧
+            SlotClosed kb idxA vkA blob next true (b2m16KeyDigest l) ∧
+            SlotClosed kb idxA vkA blob next true (b2m16KeyDigest r) ∧
             (FixedPair.context l).ok = 1 ∧ (FixedPair.context r).ok = 1 ∧
             (FixedPair.context o).ok = 1 ∧
-            aggrAssertSameContextBase (FixedPair.context l).ctx (FixedPair.context r).ctx = 1 ∧
-            aggrAssertSameContextBase (FixedPair.context l).ctx (FixedPair.context o).ctx = 1
+            assertSameContextBase64 (FixedPair.context l).ctx (FixedPair.context r).ctx = 1 ∧
+            assertSameContextBase64 (FixedPair.context l).ctx (FixedPair.context o).ctx = 1
         | 12 =>
-          FixedRangeExecution.Result kb tbl (params blob) (keyDigest blob) od 12 ∧
+          FixedRangeExecution.Result kb tbl (params blob) (b2m16KeyDigest blob) od 12 ∧
           (∀ bs : ByteList,
-            FixedParent.Child kb (params blob) (keyDigest blob) true (stmtDigest bs) →
+            FixedParent.Child kb (params blob) (b2m16KeyDigest blob) true (b2m16StmtDigest bs) →
             ∀ nSub : ByteNode,
-              BoundClaim idxA nSub (keyDigest blob) (stmtDigest bs) →
-              nSub.1 = vkA → RangeClosed (vkA := vkA) read blob d nSub (stmtDigest bs))
+              BoundClaim idxA nSub (b2m16KeyDigest blob) (b2m16StmtDigest bs) →
+              nSub.1 = vkA → RangeClosed (vkA := vkA) read blob d nSub (b2m16StmtDigest bs))
         | 13 =>
-          ∃ l r o : List UInt8, od = keyDigest o ∧
-            SlotClosed kb idxA vkA blob next false (keyDigest l) ∧
-            SlotClosed kb idxA vkA blob next false (keyDigest r)
+          ∃ l r o : List UInt8, od = b2m16KeyDigest o ∧
+            SlotClosed kb idxA vkA blob next false (b2m16KeyDigest l) ∧
+            SlotClosed kb idxA vkA blob next false (b2m16KeyDigest r)
         | 14 =>
-          ∃ l r o : List UInt8, od = keyDigest o ∧
-            SlotClosed kb idxA vkA blob next true (keyDigest l) ∧
-            SlotClosed kb idxA vkA blob next false (keyDigest r)
+          ∃ l r o : List UInt8, od = b2m16KeyDigest o ∧
+            SlotClosed kb idxA vkA blob next true (b2m16KeyDigest l) ∧
+            SlotClosed kb idxA vkA blob next false (b2m16KeyDigest r)
         | 15 | 16 =>
-          ∃ l r o : List UInt8, od = keyDigest o ∧
-            SlotClosed kb idxA vkA blob next true (keyDigest l) ∧
-            SlotClosed kb idxA vkA blob next true (keyDigest r)
+          ∃ l r o : List UInt8, od = b2m16KeyDigest o ∧
+            SlotClosed kb idxA vkA blob next true (b2m16KeyDigest l) ∧
+            SlotClosed kb idxA vkA blob next true (b2m16KeyDigest r)
         | 17 =>
           ∃ (o : List UInt8) (sys claim : SourceValue F) (m' n' : Heap F) (ext : List (Call F)),
-            od = keyDigest o ∧
+            od = b2m16KeyDigest o ∧
             ObsFn s.world "Aggregation::aggr_verify_child" [sys, .field 0] m' claim n' ext ∧
             ∃ (u v : Heap F) (b vk entry ins outs opt : SourceValue F) (cs' : List (Call F)),
               MultiStarkSource.Aggregate.Leaf.Stream u o b ∧
@@ -493,11 +450,11 @@ def TreeClosed (read : StepMap s kb tbl idxA) (vkA : ByteArray) (blob : List UIn
                   opt = .construct "Aggregation::AggrOptBridge" "SomeBridge"
                     [spec, binding, target, codec, cert]) ∧
                   ∃ (kind : Bool) (bytes : List UInt8),
-                    SlotClosed kb idxA vkA blob next kind (keyDigest bytes)))
+                    SlotClosed kb idxA vkA blob next kind (b2m16KeyDigest bytes)))
         | 18 =>
-          ∃ (lb rb : Bool) (l r o : List UInt8), od = keyDigest o ∧
-            SlotClosed kb idxA vkA blob next lb (keyDigest l) ∧
-            SlotClosed kb idxA vkA blob next rb (keyDigest r)
+          ∃ (lb rb : Bool) (l r o : List UInt8), od = b2m16KeyDigest o ∧
+            SlotClosed kb idxA vkA blob next lb (b2m16KeyDigest l) ∧
+            SlotClosed kb idxA vkA blob next rb (b2m16KeyDigest r)
         | _ => False)
 
 /-- Collected outputs of a completed 19-shape fixed traversal: every concrete
@@ -517,7 +474,7 @@ every recorded Shape-17 external digest has an `ExternalCall` witness. -/
 def TreeSummaryValid (s : Source F) (kb vkA : ByteArray) (kA kV : Key)
     (idxA idxV : Nat) (blob : List UInt8) (sum : TreeSummary s) : Prop :=
   (∀ lf ∈ sum.leaves, LeafChildGates kA kV idxV kb lf.1 lf.2) ∧
-  (∀ rn ∈ sum.recNodes, ∃ od', RecursiveChildGates kA kV idxA vkA (keyDigest blob) od' rn) ∧
+  (∀ rn ∈ sum.recNodes, ∃ od', RecursiveChildGates kA kV idxA vkA (b2m16KeyDigest blob) od' rn) ∧
   (∀ ex ∈ sum.externals, ExternalCall s ex)
 
 private theorem combine_summaries
@@ -525,12 +482,12 @@ private theorem combine_summaries
     {read : StepMap s kb tbl idxA}
     (htr1 : ∀ cs ∈ sum1.traces, ∃ m st, read m = some st ∧ st.cs = cs)
     (htr2 : ∀ cs ∈ sum2.traces, ∃ m st, read m = some st ∧ st.cs = cs)
-    (hres1 : Collision sum1.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum1)
-    (hres2 : Collision sum2.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum2)
+    (hres1 : Collision64 sum1.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum1)
+    (hres2 : Collision64 sum2.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum2)
     (extraTrace : List (Call F)) (hExtra : ∃ m st, read m = some st ∧ st.cs = extraTrace) :
     ∃ sum : TreeSummary s,
       (∀ cs ∈ sum.traces, ∃ m st, read m = some st ∧ st.cs = cs) ∧
-      (Collision sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum) := by
+      (Collision64 sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum) := by
   let sum : TreeSummary s := {
     hashed := sum1.hashed ++ sum2.hashed
     leaves := sum1.leaves ++ sum2.leaves
@@ -566,11 +523,11 @@ private theorem extract_slot
     (ih : ∀ {n' od'}, TreeClosed (kb := kb) read vkA blob d n' od' →
       ∃ sum : TreeSummary s,
         (∀ cs ∈ sum.traces, ∃ m st, read m = some st ∧ st.cs = cs) ∧
-        (Collision sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum))
+        (Collision64 sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum))
     (hslot : SlotClosed kb idxA vkA blob (TreeClosed read vkA blob d) recB cd) :
     ∃ sum : TreeSummary s,
       (∀ cs ∈ sum.traces, ∃ m st, read m = some st ∧ st.cs = cs) ∧
-      (Collision sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum) := by
+      (Collision64 sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum) := by
   obtain ⟨hchild, hrec⟩ := hslot
   cases recB with
   | false =>
@@ -596,7 +553,7 @@ private theorem extract_slot
 /-- **Main 19-shape well-founded fixed extraction.**
 From `StaticPolicy` and a depth-bounded `TreeClosed` witness on `read`, recover
 a concrete `TreeSummary` whose call traces all come from `read`, such that
-either there is an explicit BLAKE3 `Collision` among the exact hashed bytes
+either there is an explicit `B2M16` `Collision64` among the exact hashed bytes
 (`sum.hashed`) or every reached IxVM leaf (including Shape-12 assembled range
 roots), recursive child, and Shape-17 external link satisfies its deterministic
 verifier gate. -/
@@ -606,11 +563,12 @@ theorem extract_tree
     (hclosed : TreeClosed (kb := kb) read vkA blob d n od) :
     ∃ sum : TreeSummary s,
       (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
-      (Collision sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum) := by
+      (Collision64 sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum) := by
   induction d generalizing n od with
   | zero => exact False.elim hclosed
   | succ d ih =>
-    obtain ⟨step, hread, -, -, blob', shape, m, calls, -, hdig, hlt, -, -, hbranch⟩ := hclosed
+    obtain ⟨step, hread, -, -, blob', shape, vAddr, aAddr, m, calls, -, hdig, hlt, -, -, -, -,
+      hbranch⟩ := hclosed
     have hSelf : ∃ m st, read m = some st ∧ st.cs = step.cs := ⟨n, step, hread, rfl⟩
     rcases align_bytes hdig with hcol | hEq
     · exact ⟨⟨[ofBytes blob, ofBytes blob'], [], [], [], [step.cs]⟩,
@@ -619,54 +577,39 @@ theorem extract_tree
       have hb := hbranch rfl
       have addSelf : ∀ {sum : TreeSummary s},
           (∀ cs ∈ sum.traces, ∃ m st, read m = some st ∧ st.cs = cs) →
-          (Collision sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum) →
+          (Collision64 sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum) →
           ∃ sum' : TreeSummary s,
             (∀ cs ∈ sum'.traces, ∃ m st, read m = some st ∧ st.cs = cs) ∧
-            (Collision sum'.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum') := by
+            (Collision64 sum'.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum') := by
         intro sum htr hres
         refine ⟨{ sum with traces := step.cs :: sum.traces }, fun cs hcs => ?_, hres⟩
         rcases List.mem_cons.mp hcs with rfl | hrest
         · exact hSelf
         · exact htr cs hrest
       have handlePair : ∀ {lb rb : Bool} {l r : List UInt8},
-          SlotClosed kb idxA vkA blob (TreeClosed read vkA blob d) lb (keyDigest l) →
-          SlotClosed kb idxA vkA blob (TreeClosed read vkA blob d) rb (keyDigest r) →
+          SlotClosed kb idxA vkA blob (TreeClosed read vkA blob d) lb (b2m16KeyDigest l) →
+          SlotClosed kb idxA vkA blob (TreeClosed read vkA blob d) rb (b2m16KeyDigest r) →
           ∃ sum : TreeSummary s,
             (∀ cs ∈ sum.traces, ∃ m st, read m = some st ∧ st.cs = cs) ∧
-            (Collision sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum) := by
+            (Collision64 sum.hashed ∨ TreeSummaryValid s kb vkA kA kV idxA idxV blob sum) := by
         intro lb rb l r hl hr
         obtain ⟨s1, htr1, hres1⟩ := extract_slot P ih hl
         obtain ⟨s2, htr2, hres2⟩ := extract_slot P ih hr
         exact combine_summaries htr1 htr2 hres1 hres2 step.cs hSelf
       interval_cases shape
-      · -- Shape 0: wrap leaf
-        obtain ⟨sum, htr, hres⟩ := extract_slot P ih hb
-        exact addSelf htr hres
-      · -- Shape 1: wrap recursive
-        obtain ⟨sum, htr, hres⟩ := extract_slot P ih hb
-        exact addSelf htr hres
-      · -- Shape 2: pair (leaf, leaf)
-        obtain ⟨l, r, _, _, hl, hr, _⟩ := hb; exact handlePair hl hr
-      · -- Shape 3: pair (leaf, rec)
-        obtain ⟨l, r, _, _, hl, hr, _⟩ := hb; exact handlePair hl hr
-      · -- Shape 4: pair (rec, leaf)
-        obtain ⟨l, r, _, _, hl, hr, _⟩ := hb; exact handlePair hl hr
-      · -- Shape 5: pair (rec, rec)
-        obtain ⟨l, r, _, _, hl, hr, _⟩ := hb; exact handlePair hl hr
-      · -- Shape 6: structural pair (leaf, leaf)
-        obtain ⟨l, r, _, _, hl, hr, _⟩ := hb; exact handlePair hl hr
-      · -- Shape 7: structural pair (leaf, rec)
-        obtain ⟨l, r, _, _, hl, hr, _⟩ := hb; exact handlePair hl hr
-      · -- Shape 8: structural pair (rec, leaf)
-        obtain ⟨l, r, _, _, hl, hr, _⟩ := hb; exact handlePair hl hr
-      · -- Shape 9: structural pair (rec, rec)
-        obtain ⟨l, r, _, _, hl, hr, _⟩ := hb; exact handlePair hl hr
-      · -- Shape 10: bare range leaf rejected at top level
-        exact False.elim hb
-      · -- Shape 11: bare range join rejected at top level
-        exact False.elim hb
-      · -- Shape 12: range root collapsed via FixedRangeTree.result
-        obtain ⟨hroot, hsub⟩ := hb
+      · obtain ⟨sum, htr, hres⟩ := extract_slot P ih hb; exact addSelf htr hres
+      · obtain ⟨sum, htr, hres⟩ := extract_slot P ih hb; exact addSelf htr hres
+      · obtain ⟨l, r, _, _, hl, hr, _⟩ := hb; exact handlePair hl hr
+      · obtain ⟨l, r, _, _, hl, hr, _⟩ := hb; exact handlePair hl hr
+      · obtain ⟨l, r, _, _, hl, hr, _⟩ := hb; exact handlePair hl hr
+      · obtain ⟨l, r, _, _, hl, hr, _⟩ := hb; exact handlePair hl hr
+      · obtain ⟨l, r, _, _, hl, hr, _⟩ := hb; exact handlePair hl hr
+      · obtain ⟨l, r, _, _, hl, hr, _⟩ := hb; exact handlePair hl hr
+      · obtain ⟨l, r, _, _, hl, hr, _⟩ := hb; exact handlePair hl hr
+      · obtain ⟨l, r, _, _, hl, hr, _⟩ := hb; exact handlePair hl hr
+      · exact False.elim hb
+      · exact False.elim hb
+      · obtain ⟨hroot, hsub⟩ := hb
         obtain ⟨hashed, recs, trs, htr, hres⟩ := rangeRoot_collapse P hroot hsub
         rcases hres with hcol | ⟨⟨leafNode, hleaf⟩, hrecs⟩
         · refine ⟨⟨hashed, [], recs, [], step.cs :: trs⟩, ?_, .inl hcol⟩
@@ -681,16 +624,11 @@ theorem extract_tree
           rcases List.mem_cons.mp hcs with rfl | hrest
           · exact hSelf
           · exact htr cs hrest
-      · -- Shape 13: discharge (leaf, leaf)
-        obtain ⟨l, r, _, _, hl, hr⟩ := hb; exact handlePair hl hr
-      · -- Shape 14: discharge (rec, leaf)
-        obtain ⟨l, r, _, _, hl, hr⟩ := hb; exact handlePair hl hr
-      · -- Shape 15: cross binding (rec, rec)
-        obtain ⟨l, r, _, _, hl, hr⟩ := hb; exact handlePair hl hr
-      · -- Shape 16: catalog join (rec, rec)
-        obtain ⟨l, r, _, _, hl, hr⟩ := hb; exact handlePair hl hr
-      · -- Shape 17: dynamic link (external verifier + optional bridge)
-        obtain ⟨o, sys, claim, m', n', ext, ho, hver, u, v, b, vk, entry, ins, outs, opt, cs',
+      · obtain ⟨l, r, _, _, hl, hr⟩ := hb; exact handlePair hl hr
+      · obtain ⟨l, r, _, _, hl, hr⟩ := hb; exact handlePair hl hr
+      · obtain ⟨l, r, _, _, hl, hr⟩ := hb; exact handlePair hl hr
+      · obtain ⟨l, r, _, _, hl, hr⟩ := hb; exact handlePair hl hr
+      · obtain ⟨o, sys, claim, m', n', ext, ho, hver, u, v, b, vk, entry, ins, outs, opt, cs',
           hstr, hparse, hbridge⟩ := hb
         have hext : ExternalCall s od :=
           ⟨o, sys, claim, m', n', ext, ho, hver, u, v, b, vk, entry, ins, outs, opt, cs',
@@ -712,18 +650,15 @@ theorem extract_tree
               rcases List.mem_cons.mp hex with rfl | hex
               · exact hext
               · exact hv.2.2 ex hex
-      · -- Shape 18: eval discharge (arbitrary left/right kinds)
-        obtain ⟨lb, rb, l, r, _, _, hl, hr⟩ := hb; exact handlePair hl hr
+      · obtain ⟨lb, rb, l, r, _, _, hl, hr⟩ := hb; exact handlePair hl hr
 
 /-! ## Negative controls on the traversal -/
 
-/-- Depth zero cannot close an aggregate node (rejects truncated traces). -/
 theorem not_treeClosed_zero (read : StepMap s kb tbl idxA) (vkA : ByteArray)
     (blob : List UInt8) (n : ByteNode) (od : Digest32Words) :
     ¬ TreeClosed (kb := kb) read vkA blob 0 n od :=
   fun h => h
 
-/-- A missing observation in `read` cannot close at any depth. -/
 theorem not_treeClosed_missing {read : StepMap s kb tbl idxA} {d : Nat}
     {n : ByteNode} {od : Digest32Words} (hnone : read n = none) :
     ¬ TreeClosed (kb := kb) read vkA blob d n od := by
@@ -734,7 +669,6 @@ theorem not_treeClosed_missing {read : StepMap s kb tbl idxA} {d : Nat}
     rw [hnone] at hsome
     cases hsome
 
-/-- A digest mismatch between `read n` and the requested output digest is rejected. -/
 theorem not_treeClosed_digest_mismatch {read : StepMap s kb tbl idxA} {d : Nat}
     {n : ByteNode} {od : Digest32Words} {step : NodeStep s kb tbl idxA n}
     (hsome : read n = some step) (hne : step.od ≠ od) :
@@ -746,13 +680,11 @@ theorem not_treeClosed_digest_mismatch {read : StepMap s kb tbl idxA} {d : Nat}
     cases Option.some.inj (hsome.symm.trans hsome')
     exact hne hod
 
-/-- Depth zero cannot close a range subtree. -/
 theorem not_rangeClosed_zero (read : StepMap s kb tbl idxA) (blob : List UInt8)
     (n : ByteNode) (od : Digest32Words) :
     ¬ RangeClosed (vkA := vkA) read blob 0 n od :=
   fun h => h
 
-/-- A missing range node cannot close at any depth. -/
 theorem not_rangeClosed_missing {read : StepMap s kb tbl idxA} {d : Nat}
     {n : ByteNode} {od : Digest32Words} (hnone : read n = none) :
     ¬ RangeClosed (vkA := vkA) read blob d n od := by
@@ -763,7 +695,6 @@ theorem not_rangeClosed_missing {read : StepMap s kb tbl idxA} {d : Nat}
     rw [hnone] at hsome
     cases hsome
 
-/-- A range digest mismatch is rejected. -/
 theorem not_rangeClosed_digest_mismatch {read : StepMap s kb tbl idxA} {d : Nat}
     {n : ByteNode} {od : Digest32Words} {step : NodeStep s kb tbl idxA n}
     (hsome : read n = some step) (hne : step.od ≠ od) :
@@ -780,32 +711,36 @@ theorem not_rangeClosed_digest_mismatch {read : StepMap s kb tbl idxA} {d : Nat}
 both recovered recursive children range-closed at depth `d`). -/
 theorem rangeClosed_of_obs {read : StepMap s kb tbl idxA} {d : Nat}
     {n : ByteNode} {od : Digest32Words} {step : NodeStep s kb tbl idxA n}
-    (hread : read n = some step) (had : step.ad = keyDigest blob) (hod : step.od = od)
-    (hchildren : ∀ {blob' : List UInt8} {shape : Nat} {m : Heap F} {calls : List (Call F)},
-      blob'.length = 80 → keyDigest blob = keyDigest blob' →
+    (hread : read n = some step) (had : step.ad = b2m16KeyDigest blob) (hod : step.od = od)
+    (hchildren : ∀ {blob' : List UInt8} {shape : Nat} {vAddr aAddr : SourceValue F}
+      {m : Heap F} {calls : List (Call F)},
+      blob'.length = 144 → b2m16KeyDigest blob = b2m16KeyDigest blob' →
       shape < 19 → calls ⊆ step.cs →
-      ObsFn s.world (FixedEntry.name shape) (FixedEntry.args shape blob' (wordsV od))
+      RepAddr64 m (allowedV64 blob') vAddr → RepAddr64 m (allowedA64 blob') aAddr →
+      ObsFn s.world (FixedEntry.name shape) (FixedEntry.args shape vAddr aAddr blob' (wordsV od))
         m step.r step.t calls →
       blob' = blob →
       (shape = 10 ∨ shape = 11) ∧
       (shape = 11 → ∀ j : Refine.Range.JoinNode,
-        od = stmtDigest j.outBytes →
-        FixedParent.Child kb (params blob) (keyDigest blob) true (stmtDigest j.leftBytes) →
-        FixedParent.Child kb (params blob) (keyDigest blob) true (stmtDigest j.rightBytes) →
+        od = b2m16StmtDigest j.outBytes →
+        FixedParent.Child kb (params blob) (b2m16KeyDigest blob) true (b2m16StmtDigest j.leftBytes) →
+        FixedParent.Child kb (params blob) (b2m16KeyDigest blob) true (b2m16StmtDigest j.rightBytes) →
         (∀ nL : ByteNode,
-          BoundClaim idxA nL (keyDigest blob) (stmtDigest j.leftBytes) →
-          nL.1 = vkA → RangeClosed (vkA := vkA) read blob d nL (stmtDigest j.leftBytes)) ∧
+          BoundClaim idxA nL (b2m16KeyDigest blob) (b2m16StmtDigest j.leftBytes) →
+          nL.1 = vkA → RangeClosed (vkA := vkA) read blob d nL (b2m16StmtDigest j.leftBytes)) ∧
         (∀ nR : ByteNode,
-          BoundClaim idxA nR (keyDigest blob) (stmtDigest j.rightBytes) →
-          nR.1 = vkA → RangeClosed (vkA := vkA) read blob d nR (stmtDigest j.rightBytes)))) :
+          BoundClaim idxA nR (b2m16KeyDigest blob) (b2m16StmtDigest j.rightBytes) →
+          nR.1 = vkA → RangeClosed (vkA := vkA) read blob d nR (b2m16StmtDigest j.rightBytes)))) :
     RangeClosed (vkA := vkA) read blob (d + 1) n od := by
   have hobs := step.obs
   rw [had, hod] at hobs
-  obtain ⟨blob', hlen, hdig, -, -, shape, m, calls, hlt, hsub, -, hfn, -, hranges, -⟩ := hobs
-  refine ⟨step, hread, had, hod, blob', shape, m, calls, hlen, hdig, hlt, hsub, hfn, ?_⟩
+  obtain ⟨blob', hlen, hdig, -, -, shape, vAddr, aAddr, m, calls, hlt, hsub, hv, ha, -, hfn, -,
+    hranges, -⟩ := hobs
+  refine ⟨step, hread, had, hod, blob', shape, vAddr, aAddr, m, calls, hlen, hdig, hlt, hsub,
+    hv, ha, hfn, ?_⟩
   intro hEq
   subst blob'
-  obtain ⟨hshape, hjoin⟩ := hchildren hlen hdig hlt hsub hfn rfl
+  obtain ⟨hshape, hjoin⟩ := hchildren hlen hdig hlt hsub hv ha hfn rfl
   rcases hshape with rfl | rfl
   · exact .inl ⟨rfl, hranges (by omega) (by omega)⟩
   · obtain ⟨j, hjo, hL, hR, hjok⟩ := hranges (by omega) (by omega)
@@ -818,48 +753,56 @@ theorem rangeClosed_of_obs {read : StepMap s kb tbl idxA} {d : Nat}
 depth `d` (with `RangeClosed` for a Shape-12 child and `TreeClosed` otherwise). -/
 theorem treeClosed_of_obs {read : StepMap s kb tbl idxA} {d : Nat}
     {n : ByteNode} {od : Digest32Words} {step : NodeStep s kb tbl idxA n}
-    (hread : read n = some step) (had : step.ad = keyDigest blob) (hod : step.od = od)
-    (hnotRange : ∀ {blob' : List UInt8} {shape : Nat} {m : Heap F} {calls : List (Call F)},
-      blob'.length = 80 → keyDigest blob = keyDigest blob' →
+    (hread : read n = some step) (had : step.ad = b2m16KeyDigest blob) (hod : step.od = od)
+    (hnotRange : ∀ {blob' : List UInt8} {shape : Nat} {vAddr aAddr : SourceValue F}
+      {m : Heap F} {calls : List (Call F)},
+      blob'.length = 144 → b2m16KeyDigest blob = b2m16KeyDigest blob' →
       shape < 19 → calls ⊆ step.cs →
-      ObsFn s.world (FixedEntry.name shape) (FixedEntry.args shape blob' (wordsV od))
+      RepAddr64 m (allowedV64 blob') vAddr → RepAddr64 m (allowedA64 blob') aAddr →
+      ObsFn s.world (FixedEntry.name shape) (FixedEntry.args shape vAddr aAddr blob' (wordsV od))
         m step.r step.t calls →
       blob' = blob → shape ≠ 10 ∧ shape ≠ 11)
-    (hrecWhole : ∀ {blob' : List UInt8} {shape : Nat} {m : Heap F} {calls : List (Call F)},
-      blob'.length = 80 → keyDigest blob = keyDigest blob' →
+    (hrecWhole : ∀ {blob' : List UInt8} {shape : Nat} {vAddr aAddr : SourceValue F}
+      {m : Heap F} {calls : List (Call F)},
+      blob'.length = 144 → b2m16KeyDigest blob = b2m16KeyDigest blob' →
       shape < 19 → calls ⊆ step.cs →
-      ObsFn s.world (FixedEntry.name shape) (FixedEntry.args shape blob' (wordsV od))
+      RepAddr64 m (allowedV64 blob') vAddr → RepAddr64 m (allowedA64 blob') aAddr →
+      ObsFn s.world (FixedEntry.name shape) (FixedEntry.args shape vAddr aAddr blob' (wordsV od))
         m step.r step.t calls →
       blob' = blob → shape ≠ 12 →
       ∀ {cd : Digest32Words} {c : ByteNode},
-        FixedParent.Child kb (params blob) (keyDigest blob) true cd →
-        BoundClaim idxA c (keyDigest blob) cd → c.1 = vkA →
+        FixedParent.Child kb (params blob) (b2m16KeyDigest blob) true cd →
+        BoundClaim idxA c (b2m16KeyDigest blob) cd → c.1 = vkA →
         TreeClosed (kb := kb) read vkA blob d c cd)
-    (hrecRange : ∀ {blob' : List UInt8} {m : Heap F} {calls : List (Call F)},
-      blob'.length = 80 → keyDigest blob = keyDigest blob' →
+    (hrecRange : ∀ {blob' : List UInt8} {vAddr aAddr : SourceValue F}
+      {m : Heap F} {calls : List (Call F)},
+      blob'.length = 144 → b2m16KeyDigest blob = b2m16KeyDigest blob' →
       calls ⊆ step.cs →
-      ObsFn s.world (FixedEntry.name 12) (FixedEntry.args 12 blob' (wordsV od))
+      RepAddr64 m (allowedV64 blob') vAddr → RepAddr64 m (allowedA64 blob') aAddr →
+      ObsFn s.world (FixedEntry.name 12) (FixedEntry.args 12 vAddr aAddr blob' (wordsV od))
         m step.r step.t calls →
       blob' = blob →
       ∀ {bs : ByteList} {nSub : ByteNode},
-        FixedParent.Child kb (params blob) (keyDigest blob) true (stmtDigest bs) →
-        BoundClaim idxA nSub (keyDigest blob) (stmtDigest bs) → nSub.1 = vkA →
-        RangeClosed (vkA := vkA) read blob d nSub (stmtDigest bs)) :
+        FixedParent.Child kb (params blob) (b2m16KeyDigest blob) true (b2m16StmtDigest bs) →
+        BoundClaim idxA nSub (b2m16KeyDigest blob) (b2m16StmtDigest bs) → nSub.1 = vkA →
+        RangeClosed (vkA := vkA) read blob d nSub (b2m16StmtDigest bs)) :
     TreeClosed (kb := kb) read vkA blob (d + 1) n od := by
   have hobs := step.obs
   rw [had, hod] at hobs
-  obtain ⟨blob', hlen, hdig, -, -, shape, m, calls, hlt, hsub, -, hfn, hwhole, hranges, hbind⟩ := hobs
-  refine ⟨step, hread, had, hod, blob', shape, m, calls, hlen, hdig, hlt, hsub, hfn, ?_⟩
+  obtain ⟨blob', hlen, hdig, -, -, shape, vAddr, aAddr, m, calls, hlt, hsub, hv, ha, -, hfn,
+    hwhole, hranges, hbind⟩ := hobs
+  refine ⟨step, hread, had, hod, blob', shape, vAddr, aAddr, m, calls, hlen, hdig, hlt, hsub,
+    hv, ha, hfn, ?_⟩
   intro hEq
   subst blob'
-  have hnr := hnotRange hlen hdig hlt hsub hfn rfl
+  have hnr := hnotRange hlen hdig hlt hsub hv ha hfn rfl
   have mkSlot : ∀ (hne12 : shape ≠ 12) (recB : Bool) (cd : Digest32Words),
-      FixedParent.Child kb (params blob) (keyDigest blob) recB cd →
+      FixedParent.Child kb (params blob) (b2m16KeyDigest blob) recB cd →
       SlotClosed kb idxA vkA blob (TreeClosed read vkA blob d) recB cd := by
     intro hne12 recB cd hc
     refine ⟨hc, fun hr c hcl hk => ?_⟩
     subst hr
-    exact hrecWhole hlen hdig hlt hsub hfn rfl hne12 hc hcl hk
+    exact hrecWhole hlen hdig hlt hsub hv ha hfn rfl hne12 hc hcl hk
   interval_cases shape
   · exact mkSlot (by decide) false od (hwhole (by omega))
   · exact mkSlot (by decide) true od (hwhole (by omega))
@@ -882,7 +825,7 @@ theorem treeClosed_of_obs {read : StepMap s kb tbl idxA} {d : Nat}
   · exact (hnr.1 rfl).elim
   · exact (hnr.2 rfl).elim
   · exact ⟨hranges (by omega) (by omega),
-      fun bs hc nSub hcl hk => hrecRange hlen hdig hsub hfn rfl hc hcl hk⟩
+      fun bs hc nSub hcl hk => hrecRange hlen hdig hsub hv ha hfn rfl hc hcl hk⟩
   · obtain ⟨l, r, o, ho, hl, hr⟩ := hbind (by omega)
     exact ⟨l, r, o, ho, mkSlot (by decide) false _ hl, mkSlot (by decide) false _ hr⟩
   · obtain ⟨l, r, o, ho, hl, hr⟩ := hbind (by omega)

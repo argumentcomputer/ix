@@ -42,7 +42,7 @@ run_cmd do
   let fields := params.map (fun p => "S.params." ++ p) ++ ["(StarkWire.sysCircuitListLen S.circuits)"]
   let tags := (List.range 7).map (fun i => ("PARAMS_" ++ toString i, 88001 + i)) ++ [("CIRCUITS", 88008)]
   let .ok (src, _) := MultiStarkSource.Elab.prepareProgram
-      (MultiStark.withLibraries (patchFixedIxvmModule [] tags aggregateSourceFixedTemplate))
+      (MultiStark.withAggregateLibraries (patchFixedIxvmModule [] tags aggregateSourceFixedTemplate))
       "MultiStark::ix_aggr" | throwError "could not prepare fixed program"
   let selected := src.program.functions.filter (·.name == name)
   unless selected.length == 1 do throwError "missing fixed shard function"

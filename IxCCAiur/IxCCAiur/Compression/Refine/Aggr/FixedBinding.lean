@@ -17,7 +17,7 @@ run_cmd do
     "Aggregation::aggr_catalog_join", "Aggregation::aggr_verify_bridge_cert",
     "Aggregation::aggr_dynamic_link", "Aggregation::aggr_discharge_eval"]
   let .ok (src, _) := MultiStarkSource.Elab.prepareProgram
-      (MultiStark.withLibraries MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate)
+      (MultiStark.withAggregateLibraries MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate)
       "MultiStark::ix_aggr" | throwError "could not prepare fixed program"
   let selected := src.program.functions.filter fun f => names.contains f.name
   unless selected.length == names.length do throwError "missing fixed aggregation shape function"
@@ -52,11 +52,12 @@ open FixedDispatch (matchesFunction lookup_of_match)
 open MultiStarkSource.Aggregate (W)
 open MultiStarkSource.Aggregate.Leaf (Stream)
 open MultiStarkSource.Aggregate.Sample (stream_mono)
+open Refine.Aggr.B2M16 (b2m16KeyDigest pack_hash_b2m16_spec)
 open private reachable from IxCCAiur.Compression.Refine.StarkVerifier.FixedSource
 
 private def helpers : List String :=
   ["Aggregation::aggr_load_preimage", "Aggregation::aggr_catalog_part",
-   "StarkIO::read_byte_stream", "Blake3::hash", "Blake3::pack_digest"]
+   "StarkIO::read_byte_stream", "B2M16::hash", "B2M16::pack_digest"]
 
 def check (s : Source F) : Bool :=
   matchesFunction s "Aggregation::aggr_discharge_binding" Code.Aggregation.aggr_discharge_binding &&
@@ -80,13 +81,13 @@ private theorem move {name : String} {args : List (SourceValue F)}
 private theorem output {idx len b d packed : SourceValue F} {m n : Heap F} {ch cp : List (Call F)}
     (ok : check s = true)
     (read : ObsFn s.world "StarkIO::read_byte_stream" [.field 2, idx, len] h b m cs)
-    (hash : ObsFn s.world "Blake3::hash" [b] m d n ch)
-    (pack : ObsFn s.world "Blake3::pack_digest" [d] n packed t cp)
+    (hash : ObsFn s.world "B2M16::hash" [b] m d n ch)
+    (pack : ObsFn s.world "B2M16::pack_digest" [d] n packed t cp)
     (eq : packed = od) (bound : FieldArgsBounded cs callBound) :
-    ∃ o : List UInt8, od = wordsV (keyDigest o) ∧ Stream t o b := by
+    ∃ o : List UInt8, od = wordsV (b2m16KeyDigest o) ∧ Stream t o b := by
   obtain ⟨_, o, len, st⟩ := Refine.Outer.read_byte_stream_bounded (move ok read (by decide +kernel)) bound
-  obtain ⟨ext, digest⟩ := Refine.Aggregation.pack_hash_spec st (lt_of_le_of_lt len (by decide))
-    (move ok hash (by decide +kernel)).erase (move ok pack (by decide +kernel)).erase
+  obtain ⟨ext, digest⟩ := pack_hash_b2m16_spec (lt_of_le_of_lt len (by decide)) st
+    (move ok hash (by decide +kernel)) (move ok pack (by decide +kernel))
   exact ⟨o, eq.symm.trans digest, stream_mono ext st⟩
 
 private theorem bit {k x y : SourceValue F}
@@ -106,10 +107,10 @@ def Two (s : Source F) (lk rk dv da vi ai ad od : SourceValue F) (h : Heap F)
     (cs : List (Call F)) : Prop :=
   ∃ l r o : List UInt8, ∃ m n cl cr,
     ObsFn s.world "Aggregation::aggr_child_check_env_digest"
-      [lk, .field 0, dv, da, vi, ai, ad] h (wordsV (keyDigest l)) m cl ∧
+      [lk, .field 0, dv, da, vi, ai, ad] h (wordsV (b2m16KeyDigest l)) m cl ∧
     ObsFn s.world "Aggregation::aggr_child_check_env_digest"
-      [rk, .field 1, dv, da, vi, ai, ad] m (wordsV (keyDigest r)) n cr ∧
-    cl ⊆ cs ∧ cr ⊆ cs ∧ od = wordsV (keyDigest o)
+      [rk, .field 1, dv, da, vi, ai, ad] m (wordsV (b2m16KeyDigest r)) n cr ∧
+    cl ⊆ cs ∧ cr ⊆ cs ∧ od = wordsV (b2m16KeyDigest o)
 
 set_option hygiene false in
 local macro "trace_part" : tactic => `(tactic| (
@@ -123,7 +124,7 @@ local macro "trace_part" : tactic => `(tactic| (
 
 private theorem memberBytes {d : SourceValue F}
     (ob : ObsFn W "Aggregation::aggr_catalog_part" [d] h r t cs)
-    (bound : FieldArgsBounded cs callBound) : ∃ l : List UInt8, d = wordsV (keyDigest l) := by
+    (bound : FieldArgsBounded cs callBound) : ∃ l : List UInt8, d = wordsV (b2m16KeyDigest l) := by
   cases MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_catalog_part».obs ob with
   | n229 =>
     rename_i load _ _ _ _ _ _ _ _ _ _ _ _ _ trace
@@ -189,62 +190,74 @@ theorem catalog (ok : check s = true)
 theorem eval (ok : check s = true)
     (ob : ObsFn s.world "Aggregation::aggr_discharge_eval" [dv, da, vi, ai, ad, od] h r t cs)
     (bound : FieldArgsBounded cs callBound) :
-    ∃ l r : Bool, ∃ m, Two s (.field (if l then 1 else 0)) (.field (if r then 1 else 0))
-      dv da vi ai ad od m cs := by
+    ∃ l r : Bool, ∃ u, Heap.Extends h u ∧ Two s (.field (if l then 1 else 0)) (.field (if r then 1 else 0))
+      dv da vi ai ad od u cs := by
   have code := ok
   simp only [check, Bool.and_eq_true, and_assoc, decide_eq_true_eq] at code
   obtain ⟨_, _, _, _, _, functionOk, oneOk, _⟩ := code
   cases Paths.«Aggregation::aggr_discharge_eval».obs oneOk (lookup_of_match functionOk) ob with
   | n228 =>
-    rename_i subL mulL eqL subR mulR eqR left right loadL _ _ _ readO hash pack eqO _ _ _ _ _ _ _ _ _
-      _ _ _ _ _ _ loadR _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ trace
+    rename_i rkb rb0 rb1 _ tf0 tf1 subL mulL eqL subR mulR eqR left right loadL _ _ _
+      readO hash pack eqO _ _ _ _ _ _ _ _ _ _ _ _ _ _ loadR
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ trace
     obtain ⟨b, rfl⟩ := bit subL mulL eqL
     obtain ⟨c, rfl⟩ := bit subR mulR eqR
-    refine ⟨b, c, ?_⟩
+    refine ⟨b, c, _,
+      rkb.heap_extends.trans (rb0.heap_extends.trans (rb1.heap_extends.trans
+        (tf0.heap_extends.trans tf1.heap_extends))), ?_⟩
     two_parts
   | n232 =>
-    rename_i subL mulL eqL subR mulR eqR left right loadL _ _ _ readO hash pack eqO _ _ _ _ _ _ _ _ _
-      _ _ _ _ _ _ loadR _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ trace
+    rename_i rkb rb0 rb1 _ tf0 tf1 subL mulL eqL subR mulR eqR left right loadL _ _ _
+      readO hash pack eqO _ _ _ _ _ _ _ _ _ _ _ _ _ _ loadR
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ trace
     obtain ⟨b, rfl⟩ := bit subL mulL eqL
     obtain ⟨c, rfl⟩ := bit subR mulR eqR
-    refine ⟨b, c, ?_⟩
+    refine ⟨b, c, _,
+      rkb.heap_extends.trans (rb0.heap_extends.trans (rb1.heap_extends.trans
+        (tf0.heap_extends.trans tf1.heap_extends))), ?_⟩
     two_parts
 
 /-- A bridge certificate is proved in slot one, with kind selected by a
 checked bit from the witness. -/
-def Bridge (s : Source F) (dv da vi ai ad : SourceValue F) (cs : List (Call F)) : Prop :=
+def Bridge (s : Source F) (dv da vi ai ad : SourceValue F) (h : Heap F) (cs : List (Call F)) : Prop :=
   ∃ (b : Bool) (l : List UInt8) (m n : Heap F) (calls : List (Call F)),
+    Heap.Extends h m ∧
     ObsFn s.world "Aggregation::aggr_child_check_env_digest"
-      [.field (if b then 1 else 0), .field 1, dv, da, vi, ai, ad] m (wordsV (keyDigest l)) n calls ∧
+      [.field (if b then 1 else 0), .field 1, dv, da, vi, ai, ad] m (wordsV (b2m16KeyDigest l)) n calls ∧
     calls ⊆ cs
 
 theorem bridge {spec binding cert : SourceValue F} (ok : check s = true)
     (ob : ObsFn s.world "Aggregation::aggr_verify_bridge_cert"
       [spec, binding, cert, dv, da, vi, ai, ad] h r t cs)
-    (bound : FieldArgsBounded cs callBound) : Bridge s dv da vi ai ad cs := by
+    (bound : FieldArgsBounded cs callBound) : Bridge s dv da vi ai ad h cs := by
   have code := ok
   simp only [check, Bool.and_eq_true, and_assoc] at code
   cases Paths.«Aggregation::aggr_verify_bridge_cert».obs (lookup_of_match code.2.2.2.2.1) ob with
   | n228 =>
-    rename_i sub mul eq child load _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ trace
+    rename_i rkb rb0 _ tf0 sub mul eq child load
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ trace
     obtain ⟨b, rfl⟩ := bit sub mul eq
     obtain ⟨l, _, digest⟩ := FixedPair.preimage (move ok load (by decide +kernel))
       (bound.mono (by trace_part))
     rw [digest] at child
-    exact ⟨b, l, _, _, _, child, by trace_part⟩
+    exact ⟨b, l, _, _, _,
+      rkb.heap_extends.trans (rb0.heap_extends.trans tf0.heap_extends), child, by trace_part⟩
   | n229 =>
-    rename_i sub mul eq child load _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ trace
+    rename_i rkb rb0 _ tf0 sub mul eq child load
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ trace
     obtain ⟨b, rfl⟩ := bit sub mul eq
     obtain ⟨l, _, digest⟩ := FixedPair.preimage (move ok load (by decide +kernel))
       (bound.mono (by trace_part))
     rw [digest] at child
-    exact ⟨b, l, _, _, _, child, by trace_part⟩
+    exact ⟨b, l, _, _, _,
+      rkb.heap_extends.trans (rb0.heap_extends.trans tf0.heap_extends), child, by trace_part⟩
 
 /-- Dynamic links verify the external proof in slot zero. The output
 determines whether slot one must provide a bridge certificate. -/
-def Dynamic (s : Source F) (dv da vi ai ad od : SourceValue F) (cs : List (Call F)) : Prop :=
+def Dynamic (s : Source F) (dv da vi ai ad od : SourceValue F) (h : Heap F)
+    (cs : List (Call F)) : Prop :=
   ∃ (o : List UInt8) (sys claim : SourceValue F) (m n : Heap F) (external : List (Call F)),
-    od = wordsV (keyDigest o) ∧ ObsFn s.world "Aggregation::aggr_verify_child"
+    od = wordsV (b2m16KeyDigest o) ∧ ObsFn s.world "Aggregation::aggr_verify_child"
       [sys, .field 0] m claim n external ∧ external ⊆ cs ∧
     ∃ u v b vk entry ins outs opt calls, Stream u o b ∧
       ObsFn s.world "Aggregation::aggr_parse_dynamic_link" [b] u
@@ -252,11 +265,11 @@ def Dynamic (s : Source F) (dv da vi ai ad od : SourceValue F) (cs : List (Call 
       (opt = .construct "Aggregation::AggrOptBridge" "NoBridge" [] ∨
         ((∃ spec binding target codec cert,
           opt = .construct "Aggregation::AggrOptBridge" "SomeBridge"
-            [spec, binding, target, codec, cert]) ∧ Bridge s dv da vi ai ad cs))
+            [spec, binding, target, codec, cert]) ∧ Bridge s dv da vi ai ad h cs))
 
 theorem dynamic (ok : check s = true)
     (ob : ObsFn s.world "Aggregation::aggr_dynamic_link" [dv, da, vi, ai, ad, od] h r t cs)
-    (bound : FieldArgsBounded cs callBound) : Dynamic s dv da vi ai ad od cs := by
+    (bound : FieldArgsBounded cs callBound) : Dynamic s dv da vi ai ad od h cs := by
   have code := ok
   simp only [check, Bool.and_eq_true, and_assoc, decide_eq_true_eq] at code
   obtain ⟨_, _, _, functionOk, _, _, oneOk, _⟩ := code
@@ -268,13 +281,22 @@ theorem dynamic (ok : check s = true)
       st, parse, by trace_part, ?_⟩
     exact Or.inl rfl
   | SomeBridge =>
-    rename_i external _ _ _ readO hash pack eqO parse _ _ _ _ _ _ _ _ cert trace
+    rename_i e1 e2 e3 _ e4 external e5 _ _ readO hash pack eqO parse
+      e6 _ hm1 hm2 e7 e8 _ e9 cert trace
     obtain ⟨o, dout, st⟩ := output ok readO hash pack eqO (bound.mono (by trace_part))
     refine ⟨o, _, _, _, _, _, dout, external, by trace_part, _, _, _, _, _, _, _, _, _,
       st, parse, by trace_part, ?_⟩
     refine Or.inr ⟨⟨_, _, _, _, _, rfl⟩, ?_⟩
-    obtain ⟨b, l, m, n, calls, child, part⟩ := bridge ok cert (bound.mono (by trace_part))
-    exact ⟨b, l, m, n, calls, child, List.Subset.trans part (by trace_part)⟩
+    obtain ⟨b, l, m, n, calls, extC, child, part⟩ := bridge ok cert (bound.mono (by trace_part))
+    subst hm1 hm2
+    have extToCert : Heap.Extends h _ :=
+      e1.heap_extends.trans <| e2.heap_extends.trans <| e3.heap_extends.trans <|
+      e4.heap_extends.trans <| external.heap_extends.trans <| e5.heap_extends.trans <|
+      readO.heap_extends.trans <| hash.heap_extends.trans <| pack.heap_extends.trans <|
+      parse.heap_extends.trans <| e6.heap_extends.trans <| e7.heap_extends.trans <|
+      (Heap.Extends.snoc _ _).trans <| (Heap.Extends.snoc _ _).trans <|
+      e8.heap_extends.trans e9.heap_extends
+    exact ⟨b, l, m, n, calls, extToCert.trans extC, child, List.Subset.trans part (by trace_part)⟩
 
 /-- info: 'Refine.Aggr.FixedBinding.discharge' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

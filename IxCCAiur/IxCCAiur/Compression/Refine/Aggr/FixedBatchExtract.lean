@@ -16,23 +16,25 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark (F)
 open StarkWire CompressWrapPure WireBridge Refine.Lenient Refine.StarkVerifier
 open AggregatePure
+open Refine.Aggr.B2M16 (Addr64 RepAddr64 b2m16Addr addr64Word addr64Word_eq addr64Word_lt
+  addr64Words16 addr64_eq_of_words16 addr64Word_b2m16Addr_eq_digestWords)
 open Refine.EndToEnd.CompiledIxVMFixedGate (checkClaim)
 open Ix.Cert.MultiStark.Pinned (verifyBatchBytesPinnedWeak)
 
 section
 open MultiStark.FixedIxvmKey
 
-/-- Read the eight packed digest words from the populated table. -/
-def tableDigest (tbl : FlatIxvmTables) : Digest32Words :=
-  let w := fun n => tbl.digestWords.getD n 0
-  ⟨w 0, w 1, w 2, w 3, w 4, w 5, w 6, w 7⟩
+/-- Unpack the sixteen little-endian `u32` words from the populated table into a 64-byte `Addr64`. -/
+def tableDigest (tbl : FlatIxvmTables) : Addr64 :=
+  Vector.ofFn fun i : Fin 64 =>
+    UInt8.ofNat ((tbl.digestWords.getD (i.val / 4) 0 / 2 ^ (8 * (i.val % 4))) % 256)
 
-/-- The fast digest used in the source comparison is the exact digest
+/-- The fast 16-word `B2M16` digest used in the source comparison is the exact 64-byte address
 required by the fixed batch extraction theorem. -/
 theorem tableDigest_eq {kb : ByteArray} {tbl : FlatIxvmTables}
-    (ht : FixedChild.tableFor kb = some tbl) (bound : kb.size < 2 ^ 64) :
-    tableDigest tbl = keyDigest kb.data.toList := by
-  have hwords : tbl.digestWords = digestWords (Address.blake3Pure kb).hash := by
+    (ht : FixedChild.tableFor kb = some tbl) :
+    tableDigest tbl = b2m16Addr kb.data.toList := by
+  have hwords : tbl.digestWords = digestWords (_root_.Address.b2m16Pure kb).hash := by
     unfold FixedChild.tableFor at ht
     cases h : (parseIxvmKey kb).toOption with
     | none => simp [h] at ht
@@ -40,19 +42,21 @@ theorem tableDigest_eq {kb : ByteArray} {tbl : FlatIxvmTables}
       simp [h] at ht
       subst tbl
       rfl
-  have small (i : Fin 8) : Refine.Canon (tbl.digestWords.getD i.val 0) := by
+  apply addr64_eq_of_words16
+  intro k
+  rw [addr64Word_b2m16Addr_eq_digestWords kb k, ← hwords]
+  have hlt : tbl.digestWords.getD k.val 0 < 2 ^ 32 := by
     rw [hwords]
-    exact (Ix.Cert.Aggr.digestWords_size_and_bound _).2 i
-  have same (i : Fin 8) :
-      (tbl.digestWords.getD i.val 0 : Ix.Cert.MultiStark.Fp) =
-        digest8OfWords (keyDigest kb.data.toList) i := by
-    rw [hwords, Ix.Cert.Aggr.digestWords_eq_packDigest8, packDigest8_blake3Pure_eq kb bound]
-    rfl
-  refine wordsV_inj ?_ (keyDigest_canon _) ?_
-  · exact ⟨small 0, small 1, small 2, small 3, small 4, small 5, small 6, small 7⟩
-  · simp only [wordsV, Refine.natV, Value.tuple.injEq, List.cons.injEq,
-      Value.field.injEq, and_true]
-    exact ⟨same 0, same 1, same 2, same 3, same 4, same 5, same 6, same 7⟩
+    have h0 := addr64Word_lt (b2m16Addr kb.data.toList) k.val
+    rwa [addr64Word_b2m16Addr_eq_digestWords kb k] at h0
+  rw [addr64Word_eq]
+  simp only [addr64Words16, tableDigest, Vector.getElem_ofFn,
+    show (4 * k.val) / 4 = k.val by omega, show (4 * k.val) % 4 = 0 by omega,
+    show (4 * k.val + 1) / 4 = k.val by omega, show (4 * k.val + 1) % 4 = 1 by omega,
+    show (4 * k.val + 2) / 4 = k.val by omega, show (4 * k.val + 2) % 4 = 2 by omega,
+    show (4 * k.val + 3) / 4 = k.val by omega, show (4 * k.val + 3) % 4 = 3 by omega,
+    UInt8.toNat_ofNat', Nat.mod_mod]
+  omega
 
 /-- info: 'Refine.Aggr.FixedBatch.tableDigest_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -61,8 +65,8 @@ theorem tableDigest_eq {kb : ByteArray} {tbl : FlatIxvmTables}
 end
 
 /-- Check the controller, batch functions and shared helpers against
-the same prepared source, including the populated key digest words. -/
-def sourceChecks (s : Source F) (expected : Digest32Words) : Bool :=
+the same prepared source, including the populated 64-byte `B2M16` key digest words. -/
+def sourceChecks (s : Source F) (expected : Addr64) : Bool :=
   FixedDispatch.check s && FixedDispatch.checkLeaf s && FixedClaims.check s &&
     FixedSource.check s && check s && lengthCheck s && FixedKeyDigest.check s expected
 
@@ -70,14 +74,14 @@ def sourceChecks (s : Source F) (expected : Digest32Words) : Bool :=
 The parsed batch determines the canonical encoding. The proof still needs
 the fixed-table and shard calculations on this batch and the buffer limits
 to conclude weak pinned acceptance. -/
-theorem extract {s : Source F} {kb : ByteArray} {d : Digest32Words} {idx : Nat}
-    {key da ai ad out : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
-    (checks : sourceChecks s (keyDigest kb.data.toList) = true)
-    (canon : WordsCanon d) (index : Canon idx)
+theorem extract {s : Source F} {kb : ByteArray} {d : Addr64} {idx : Nat}
+    {key dv da ai ad out : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (checks : sourceChecks s (b2m16Addr kb.data.toList) = true)
+    (hdv : RepAddr64 h d dv) (index : Canon idx)
     (ob : ObsFn s.world "Aggregation::aggr_child_check_env_digest"
-      [.field 0, key, wordsV d, da, natV idx, ai, ad] h out h' cs)
+      [.field 0, key, dv, da, natV idx, ai, ad] h out h' cs)
     (bound : FieldArgsBounded cs callBound) :
-    d = keyDigest kb.data.toList ∧
+    d = b2m16Addr kb.data.toList ∧
     ∃ (cb : ByteArray) (B : BatchProof) (c : U64List) (m t : Heap F) (vc : List (Call F)),
       ReadFacts cb B ∧ checkClaim idx cb = true ∧
       CompressWrapPure.batchClaims B.headers = .cons c .nil ∧
@@ -96,9 +100,9 @@ theorem extract {s : Source F} {kb : ByteArray} {d : Digest32Words} {idx : Nat}
   obtain ⟨⟨⟨⟨⟨⟨code, readers⟩, claims⟩, shared⟩, checked⟩, lengths⟩, dig⟩ := checks
   obtain ⟨cb, c, r, z, child, size, ok, one, width, digest, can, read, row, _, sub, batch⟩ :=
     FixedDispatch.leaf code readers claims index ob bound
-  have pin : d = keyDigest kb.data.toList := by
+  have pin : d = b2m16Addr kb.data.toList := by
     obtain ⟨_, _, _, _, _, _, _, _, assertion, _⟩ := batch
-    exact FixedKeyDigest.eq_of_obs dig canon assertion
+    exact FixedKeyDigest.eq_of_obs dig hdv assertion
   obtain ⟨B, bv, found, m, t, vc, sc, wf, rep, verify, fields, incl, cmp, _, _, rows, _, loc⟩ :=
     entry checked shared batch
   obtain ⟨_, headers, pos, cap, count, pairs, steps⟩ := body checked shared lengths rep wf verify

@@ -57,7 +57,7 @@ run_cmd do
   let names := ["Aggregation::aggr_child_check_env_digest", "Aggregation::aggr_verify_child_fixed",
     "FixedIxvmKey::verify_batch_at_fixed", "FixedIxvmKey::verify_batch_fixed"]
   let .ok (src, _) := MultiStarkSource.Elab.prepareProgram
-      (MultiStark.withLibraries MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate)
+      (MultiStark.withAggregateLibraries MultiStark.FixedIxvmKey.aggregateSourceFixedTemplate)
       "MultiStark::ix_aggr" | throwError "could not prepare fixed program"
   let selected := src.program.functions.filter fun f => names.contains f.name
   unless selected.length == names.length do throwError "missing fixed functions"
@@ -127,27 +127,27 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark (F)
 open StarkWire CompressWrapPure WireBridge Refine.Lenient Refine.StarkVerifier
 open AggregatePure CompressWrapSpec RecursionEntryPure
+open Ix.Cert.MultiStark.Pinned (verifyBatchBytesPinnedWeak)
+open Refine.Aggr.B2M16 (RepAddr64 AllowedParams64 b2m16Addr)
 open Refine.EndToEnd.CompiledIxVMAggrExtract
-open Refine.EndToEnd.CompiledIxVMAggrExecution (ChildResult)
+open Refine.EndToEnd.CompiledIxVMAggrExecution (checkChildKey)
 open Refine.EndToEnd.CompiledIxVMOuterAggrExtract
 
 /-- A recursive dispatch supplies its own loader, verifier and claim projections.
 Restrict both trace bounds to the calls actually made by this dispatch. -/
-theorem recursive {s : Source F} {ap : AllowedParams} {ad : Digest32Words}
-    {key out : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+theorem recursive {s : Source F} {ap : AllowedParams64} {ad : Digest32Words}
+    {dv da key out : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (code : check s = true)
     (shared : FixedSource.check s = true) (claims : FixedClaims.check s = true)
-    (canon : WordsCanon ap.selfVkDigest) (idx : Canon ap.aggrIdx) (adOk : WordsCanon ad)
+    (hda : RepAddr64 h ap.selfVkAddr da) (idx : Canon ap.aggrIdx) (adOk : WordsCanon ad)
     (obs : ObsFn s.world "Aggregation::aggr_child_check_env_digest"
-      [.field 1, key, wordsV ap.ixvmVkDigest, wordsV ap.selfVkDigest,
-        natV ap.verifyIdx, natV ap.aggrIdx, wordsV ad] h out h' cs)
+      [.field 1, key, dv, da, natV ap.verifyIdx, natV ap.aggrIdx, wordsV ad] h out h' cs)
     (args : FieldArgsBounded cs callBound) (sample : SampleBound 64 cs) :
     ∃ digest, out = wordsV digest ∧ WordsCanon digest ∧
-      ∃ kb cb pb : ByteArray, keyDigest kb.data.toList = ap.selfVkDigest ∧ cb.size = 160 ∧
+      ∃ kb cb pb : ByteArray, b2m16Addr kb.data.toList = ap.selfVkAddr ∧ cb.size = 160 ∧
       BoundClaim ap.aggrIdx (kb, cb, pb) ad digest ∧
-      aggrVerifyChildBytes 1 ap.ixvmVkDigest ap.selfVkDigest
-        (ofUInt8List kb.data.toList) (ofUInt8List cb.data.toList) (ofUInt8List pb.data.toList) = 1 ∧
-      (kb.size < 2 ^ 40 → pb.size < 2 ^ 40 → ChildResult ap ad (kb, cb, pb)) := by
+      (kb.size < 2 ^ 40 → pb.size < 2 ^ 40 → checkChildKey kb 18 = true →
+        verifyBatchBytesPinnedWeak kb cb pb = true) := by
   have nonzero : (Value.field 1 : SourceValue F) ≠ .field 0 :=
     fun eq => one_ne_zero (Value.field.inj eq)
   cases Paths.«Aggregation::aggr_child_check_env_digest».obs (lookups code).1 obs with
@@ -166,7 +166,7 @@ theorem recursive {s : Source F} {ap : AllowedParams} {ad : Digest32Words}
         intro x hx
         rw [trace, segTrace]
         simp [hx]
-      exact FixedClaims.recursive shared claims canon idx adOk load verify one channel
+      exact FixedClaims.recursive shared claims hda idx adOk load verify one channel
         len entry read compare output (args.mono loads) (args.mono calls)
         (sample.mono fun _ hx => calls hx)
 

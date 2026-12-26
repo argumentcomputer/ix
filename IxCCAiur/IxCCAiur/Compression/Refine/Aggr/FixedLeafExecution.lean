@@ -20,6 +20,7 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark (F)
 open MultiStark.FixedIxvmKey (FlatIxvmTables)
 open StarkWire CompressWrapPure AggregatePure WireBridge Refine.Lenient
+open Refine.Aggr.B2M16 (Addr64 RepAddr64 b2m16Addr)
 open Refine.EndToEnd.CompiledIxVMFixedGate (checkClaim)
 open Ix.Cert.MultiStark.Pinned (verifyBatchBytesPinnedWeak)
 
@@ -55,15 +56,15 @@ theorem ood {s : Source F} {tbl : FlatIxvmTables} {S : SysKey}
 leaf. Under the sampler and serialization bounds the same batch passes
 the weak pinned verifier. -/
 theorem extract {s : Source F} {kb : ByteArray} {tbl : FlatIxvmTables}
-    {d : Digest32Words} {idx : Nat} {key da ai ad out : SourceValue F}
+    {d : Addr64} {idx : Nat} {key dv da ai ad out : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
     (checks : programChecks s kb tbl = true) (valid : FixedChild.checkKey kb = true)
     (table : FixedChild.tableFor kb = some tbl) (klen : kb.size < 2 ^ 40)
-    (canon : WordsCanon d) (index : Canon idx)
+    (hdv : RepAddr64 h d dv) (index : Canon idx)
     (ob : ObsFn s.world "Aggregation::aggr_child_check_env_digest"
-      [.field 0, key, wordsV d, da, natV idx, ai, ad] h out h' cs)
+      [.field 0, key, dv, da, natV idx, ai, ad] h out h' cs)
     (bound : FieldArgsBounded cs callBound) :
-    d = keyDigest kb.data.toList ∧
+    d = b2m16Addr kb.data.toList ∧
     ∃ (cb : ByteArray) (B : BatchProof) (c : U64List) (m t : Heap F) (vc : List (Call F)),
       FixedBatch.ReadFacts cb B ∧ checkClaim idx cb = true ∧
       CompressWrapPure.batchClaims B.headers = .cons c .nil ∧
@@ -82,7 +83,7 @@ theorem extract {s : Source F} {kb : ByteArray} {tbl : FlatIxvmTables}
   simp only [Bool.and_eq_true] at checks
   obtain ⟨⟨batch, shard⟩, evaluations⟩ := checks
   obtain ⟨pin, cb, B, c, m, t, vc, read, claim, same, eq, words, steps, sub, fields, facts, row, -⟩ :=
-    FixedExecution.extract batch valid table klen canon index ob bound
+    FixedExecution.extract batch valid table klen hdv index ob bound
   refine ⟨pin, cb, B, c, m, t, vc, read, claim, same, eq, words, steps, sub, fields, facts, row, ?_⟩
   intro samples
   have leaf : FixedShardLoop.Leaf s kb B vc :=
@@ -108,18 +109,18 @@ open Refine.EndToEnd.CompiledIxVMFixedGate (LeafClaim gates_of_imported)
 The strong gate uses the quotient-domain check on this proof or its
 sufficient degree bound. The parent still has to supply the dispatch. -/
 theorem gates {s : Source F} {kb : ByteArray} {tbl : FlatIxvmTables}
-    {d : Digest32Words} {idx : Nat} {key da ai ad out : SourceValue F}
+    {d : Addr64} {idx : Nat} {key dv da ai ad out : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
     (checks : programChecks s kb tbl = true) (valid : FixedChild.checkKey kb = true)
     (table : FixedChild.tableFor kb = some tbl) (klen : kb.size < 2 ^ 40)
-    (canon : WordsCanon d) (index : Canon idx)
+    (hdv : RepAddr64 h d dv) (index : Canon idx)
     (ob : ObsFn s.world "Aggregation::aggr_child_check_env_digest"
-      [.field 0, key, wordsV d, da, natV idx, ai, ad] h out h' cs)
+      [.field 0, key, dv, da, natV idx, ai, ad] h out h' cs)
     (bound : FieldArgsBounded cs callBound)
     (sample : SampleBound 64 cs)
     {P : Profile} {T : FixedTrace Goldilocks} {balance plain : Bool}
     (checked : P.keyChecksPinnedImported .binary kb T balance plain = true) :
-    d = keyDigest kb.data.toList ∧
+    d = b2m16Addr kb.data.toList ∧
     ∃ (cb : ByteArray) (B : BatchProof),
       FixedBatch.ReadFacts cb B ∧ (FixedBatch.encoded B).size = ProofDes.szBatch 1 B ∧
       (ProofDes.szBatch 1 B < 2 ^ 40 →
@@ -132,7 +133,7 @@ theorem gates {s : Source F} {kb : ByteArray} {tbl : FlatIxvmTables}
           (WireBridge.batchQuotientDomainOk k pb = true ∨ batchLogDegLeB 23 pb = true →
             familyGate (aiurProfile k) k proofMessagesBytes (kb, cb, pb) = true)) := by
   obtain ⟨pin, cb, B, _, _, _, _, read, claim, _, _, _, _, sub, _, _, _, finish⟩ :=
-    extract checks valid table klen canon index ob bound
+    extract checks valid table klen hdv index ob bound
   obtain ⟨size, accepted⟩ := finish (sample.mono fun _ h => sub h)
   refine ⟨pin, cb, B, read, size, fun small => ?_⟩
   obtain ⟨acc, _, returned⟩ := accepted small

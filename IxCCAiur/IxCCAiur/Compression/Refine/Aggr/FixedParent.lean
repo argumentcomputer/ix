@@ -1,11 +1,10 @@
 import IxCCAiur.Compression.Refine.Aggr.FixedLeafExecution
 
-/-! # The two kinds of child checked by a fixed aggregation parent
+/-! # The two kinds of child checked by a fixed 64-byte `B2M16` aggregation parent
 
 The IxVM child uses its embedded program tables. The recursive child
 uses the aggregation verifier. Both branches bind the returned digest
-to the claim consumed by the weak pinned verifier.
--/
+to the claim consumed by the weak pinned verifier. -/
 
 set_option autoImplicit false
 set_option maxRecDepth 8192
@@ -17,8 +16,9 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark (F)
 open MultiStark.FixedIxvmKey (FlatIxvmTables)
 open StarkWire CompressWrapPure AggregatePure WireBridge Refine.Lenient
+open Refine.Aggr.B2M16 (Addr64 RepAddr64 AllowedParams64 b2m16Addr)
 open Refine.EndToEnd.CompiledIxVMAggrExtract
-open Refine.EndToEnd.CompiledIxVMAggrExecution (ChildResult checkChildKey)
+open Refine.EndToEnd.CompiledIxVMAggrExecution (checkChildKey)
 open Ix.Cert.MultiStark.Pinned (verifyBatchBytesPinnedWeak)
 open Ix.Cert.IxVMBridge (Digest8 ClaimsFor claimFp batchClaimsFp)
 open Ix.Cert.ProgramBridge
@@ -26,33 +26,19 @@ open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
 open Cryptix.CertiFRI.P3.ByteLinkPinned (pinnedBatchOf)
 
 variable {s : Source F} {kb : ByteArray} {tbl : FlatIxvmTables}
-  {ap : AllowedParams} {ad od : Digest32Words}
-
-private theorem pinned {k c p : ByteArray}
-    (claim : BoundClaim ap.aggrIdx (k, c, p) ad od)
-    (res : ChildResult ap ad (k, c, p)) (key : checkChildKey k 18 = true) :
-    verifyBatchBytesPinnedWeak k c p = true := by
-  obtain ⟨kind, _, tag, _, weak⟩ := res
-  rcases tag with ⟨_, d, ⟨u, hu, eu⟩, _⟩ | ⟨rfl, _⟩
-  · obtain ⟨a, b, ⟨v, hv, ev⟩, _, _⟩ := claim
-    cases hu.symm.trans hv
-    have bad := congrArg List.length (eu.symm.trans ev)
-    simp only [claimFp, claimFpOf_digestPair, List.length_cons, List.length_ofFn,
-      List.length_append] at bad
-    omega
-  · exact weak key
+  {ap : AllowedParams64} {ad od : Digest32Words}
 
 /-- A child's returned digest is public. The remaining resource and key
-conditions refer to the bytes recovered from this execution. -/
-def Child (kb : ByteArray) (ap : AllowedParams) (ad : Digest32Words)
+conditions refer to the bytes recovered from this execution, pinned by 64-byte `B2M16`. -/
+def Child (kb : ByteArray) (ap : AllowedParams64) (ad : Digest32Words)
     (recursive : Bool) (od : Digest32Words) : Prop :=
   if recursive then
-    ∃ k c p : ByteArray, keyDigest k.data.toList = ap.selfVkDigest ∧ c.size = 160 ∧
+    ∃ k c p : ByteArray, b2m16Addr k.data.toList = ap.selfVkAddr ∧ c.size = 160 ∧
       BoundClaim ap.aggrIdx (k, c, p) ad od ∧
       (k.size < 2 ^ 40 → p.size < 2 ^ 40 → checkChildKey k 18 = true →
         verifyBatchBytesPinnedWeak k c p = true)
   else
-    ap.ixvmVkDigest = keyDigest kb.data.toList ∧
+    ap.ixvmVkAddr = b2m16Addr kb.data.toList ∧
     ∃ (c : ByteArray) (B : BatchProof), FixedBatch.ReadFacts c B ∧
       (FixedBatch.encoded B).size = ProofDes.szBatch 1 B ∧
       (ProofDes.szBatch 1 B < 2 ^ 40 →
@@ -63,22 +49,21 @@ def Child (kb : ByteArray) (ap : AllowedParams) (ad : Digest32Words)
 
 def tag (recursive : Bool) : SourceValue F := .field (if recursive then 1 else 0)
 
-theorem child {key out : SourceValue F} {h t : Heap F} {cs : List (Call F)}
+theorem child {dv da key out : SourceValue F} {h t : Heap F} {cs : List (Call F)}
     (checks : FixedVerifier.programChecks s kb tbl = true)
     (valid : FixedChild.checkKey kb = true)
     (table : FixedChild.tableFor kb = some tbl) (klen : kb.size < 2 ^ 40)
-    (dv : WordsCanon ap.ixvmVkDigest) (da : WordsCanon ap.selfVkDigest)
+    (hdv : RepAddr64 h ap.ixvmVkAddr dv) (hda : RepAddr64 h ap.selfVkAddr da)
     (vi : Canon ap.verifyIdx) (ai : Canon ap.aggrIdx) (auth : WordsCanon ad)
     (recursive : Bool)
     (ob : ObsFn s.world "Aggregation::aggr_child_check_env_digest"
-      [tag recursive, key, wordsV ap.ixvmVkDigest, wordsV ap.selfVkDigest,
-       natV ap.verifyIdx, natV ap.aggrIdx, wordsV ad] h out t cs)
+      [tag recursive, key, dv, da, natV ap.verifyIdx, natV ap.aggrIdx, wordsV ad] h out t cs)
     (bound : FieldArgsBounded cs callBound) (samples : SampleBound 64 cs) :
     ∃ od, out = wordsV od ∧ WordsCanon od ∧ Child kb ap ad recursive od := by
   cases recursive with
   | false =>
     obtain ⟨pin, c, B, _, _, _, _, read, _, _, eq, canon, _, sub, _, _, _, finish⟩ :=
-      FixedVerifier.extract checks valid table klen dv vi ob bound
+      FixedVerifier.extract checks valid table klen hdv vi ob bound
     obtain ⟨size, small⟩ := finish (samples.mono fun _ h => sub h)
     refine ⟨_, eq, canon, pin, c, B, read, size, fun fit => ?_⟩
     obtain ⟨_, weak, d, claim, deq, preamble⟩ := small fit
@@ -90,10 +75,9 @@ theorem child {key out : SourceValue F} {h t : Heap F} {cs : List (Call F)}
     simp only [FixedVerifier.programChecks, FixedExecution.programChecks,
       FixedPolicy.programChecks, FixedBatch.sourceChecks, Bool.and_eq_true] at checks
     obtain ⟨⟨⟨⟨_, ⟨⟨⟨⟨⟨⟨⟨code, _⟩, claims⟩, shared⟩, _⟩, _⟩, _⟩, _⟩⟩, _⟩, _⟩, _⟩ := checks
-    obtain ⟨od, eq, canon, k, c, p, pin, size, claim, _, result⟩ :=
-      FixedDispatch.recursive (ap := ap) code shared claims da ai auth ob bound samples
-    exact ⟨od, eq, canon, k, c, p, pin, size, claim,
-      fun kfit pfit => pinned claim (result kfit pfit)⟩
+    obtain ⟨od, eq, canon, k, c, p, pin, size, claim, weak⟩ :=
+      FixedDispatch.recursive (ap := ap) code shared claims hda ai auth ob bound samples
+    exact ⟨od, eq, canon, k, c, p, pin, size, claim, weak⟩
 
 /-- info: 'Refine.Aggr.FixedParent.child' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

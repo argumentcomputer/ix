@@ -5,13 +5,13 @@ import IxCCAiur.Compression.Refine.Aggr.FixedRangePolicy
 import IxCCAiur.Compression.Refine.Aggr.FixedRootBalance
 import IxCCAiur.Compression.Refine.Aggr.FixedRootClaim
 
-/-! # Extracting a fixed range root
+/-! # Extracting a fixed 64-byte `B2M16` range root
 
-The single recursive child binds a range statement. Its batch address
-selects the preamble used by the root. The policy checks, challenges,
-balance and unique public claim all refer to those same headers and
-messages. The range extends from zero through the full header count.
--/
+The single recursive child binds a range statement. Its 64-byte batch
+address selects the preamble used by the root. The policy checks,
+challenges, balance and unique public claim all refer to those same
+headers and messages. The range extends from zero through the full header
+count. -/
 
 set_option autoImplicit false
 set_option maxRecDepth 8192
@@ -23,18 +23,19 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark (F)
 open MultiStark.FixedIxvmKey (FlatIxvmTables)
 open StarkWire CompressWrapPure AggregatePure WireBridge Refine.Lenient
-open Refine.Range (Preamble bchOf rangeLo rangeHi stmtDigest readPreambleLax readPreambleLax_wf)
+open Refine.Range (Preamble bchOf rangeLo64 rangeHi64 readPreambleLax readPreambleLax_wf)
+open Refine.Aggr.B2M16 (AllowedParams64 ParseRangeOut64 parseRange64 parseRange64_valid
+  b2m16Addr b2m16BytesToAddr b2m16StmtDigest)
 open FixedRangeEntry (Within)
 open CompressWrapSpec (ValidU64Bytes glValBytes_of_ltP)
-open private aggrParseRange_valid from IxCCAiur.Compression.AggregateSpec
 open private move from IxCCAiur.Compression.Refine.Aggr.FixedJoin
 
-structure Verified (kb : ByteArray) (tbl : FlatIxvmTables) (ap : AllowedParams)
-    (od : Digest32Words) (st : ParseRangeOut) (pre : Preamble) : Prop where
+structure Verified (kb : ByteArray) (tbl : FlatIxvmTables) (ap : AllowedParams64)
+    (od : Digest32Words) (st : ParseRangeOut64) (pre : Preamble) : Prop where
   policy : FixedRangePolicy.Policy kb tbl pre
   inputs : FixedRangeChallenge.Inputs tbl pre
-  lo : rangeLo st = 0
-  hi : rangeHi st = shardHeaderListLen pre.headers
+  lo : rangeLo64 st = 0
+  hi : rangeHi64 st = shardHeaderListLen pre.headers
   challenges : (bchOf (FixedChild.sys kb) pre).ok = 1
   messages : (messagesAcc st.residual pre.messages (bchOf (FixedChild.sys kb) pre).lch
     (bchOf (FixedChild.sys kb) pre).fch).ok = 1
@@ -43,15 +44,15 @@ structure Verified (kb : ByteArray) (tbl : FlatIxvmTables) (ap : AllowedParams)
   claim : ∃ c, batchClaims pre.headers = .cons c .nil ∧ u64ListLen c = 10 ∧
     aggrClaimField c 0 = 1 ∧ aggrClaimField c 1 = ap.verifyIdx ∧ aggrClaimDigest c 2 = od
 
-def Result (kb : ByteArray) (tbl : FlatIxvmTables) (ap : AllowedParams)
+def Result (kb : ByteArray) (tbl : FlatIxvmTables) (ap : AllowedParams64)
     (ad od : Digest32Words) : Prop :=
   ∃ (bs : ByteList) (preambleBytes : List UInt8) (pre : Preamble),
-    ap.ixvmVkDigest = keyDigest kb.data.toList ∧
-    (aggrParseRange bs).ok = 1 ∧ FixedParent.Child kb ap ad true (stmtDigest bs) ∧
+    ap.ixvmVkAddr = b2m16Addr kb.data.toList ∧
+    (parseRange64 bs).ok = 1 ∧ FixedParent.Child kb ap ad true (b2m16StmtDigest bs) ∧
     preambleBytes.length ≤ 8 * callBound + 7 ∧
-    bytesToAddr (ofBytes preambleBytes) = (aggrParseRange bs).batchDigest ∧
+    b2m16BytesToAddr (ofBytes preambleBytes) = (parseRange64 bs).batchDigest ∧
     readPreambleLax 1 (ofBytes preambleBytes) = some pre ∧
-    Verified kb tbl ap od (aggrParseRange bs) pre
+    Verified kb tbl ap od (parseRange64 bs) pre
 
 private theorem extendsHeap {s : Source F} {cs : List (Call F)} {name : String}
     {args : List (SourceValue F)} {h t : Heap F} {r : SourceValue F}
@@ -66,21 +67,21 @@ private theorem endpoint {s : Source F} {cs : List (Call F)} {h t : Heap F}
     glValBytes x = n := by
   obtain ⟨_, ev⟩ := move ok obs (by decide +kernel)
   obtain ⟨eq, bound⟩ := glValBytes_of_ltP hx cx
-  apply Refine.Aggregation.natV_inj bound hn
-  rw [eq]
-  exact (ProofDes.to_field_spec hx ev.erase).2.1.symm
+  have heq := (ProofDes.to_field_spec hx ev.erase).2.1.symm
+  rw [← eq] at heq
+  exact natCast_inj bound hn (Value.field.inj heq)
 
 theorem result {s : Source F} {kb : ByteArray} {tbl : FlatIxvmTables}
-    {ap : AllowedParams} {ad od : Digest32Words}
+    {ap : AllowedParams64} {ad od : Digest32Words}
     {h t : Heap F} {r : SourceValue F} {cs : List (Call F)}
     (code : FixedRangeEntry.check s = true) (helpers : FixedJoin.check s = true)
     (loader : FixedPreamble.check s = true) (program : FixedVerifier.programChecks s kb tbl = true)
     (valid : FixedChild.checkKey kb = true) (table : FixedChild.tableFor kb = some tbl)
     (idx : Canon ap.verifyIdx) (canon : WordsCanon od)
-    (run : FixedRangeEntry.Root s ap ad (keyDigest kb.data.toList) (wordsV od) h r t cs)
+    (run : FixedRangeEntry.Root s ap ad (b2m16Addr kb.data.toList) (wordsV od) h r t cs)
     (bound : FieldArgsBounded cs callBound) (samples : SampleBound 64 cs) :
     Result kb tbl ap ad od := by
-  obtain ⟨vk, a, b, c, lc, d, lo, hi, residual, headers, messages, pinned, keyResult,
+  obtain ⟨vk, a, b, c, lc, _, d, lo, hi, residual, headers, messages, pinned, keyResult,
     _, child, key, ⟨_, part, load⟩, m1, m2, m3, m4, m5, m6, m7, m8, m9, n,
     len, cnt, bounds, budget, low, high, pairs, widths, unseg,
     m10, m11, m12, m13, m14, m15, m16, m17, m18, z0, lv, fv, input, acc, claims, claim, digest,
@@ -90,7 +91,7 @@ theorem result {s : Source F} {kb : ByteArray} {tbl : FlatIxvmTables}
     FixedPreamble.result loader (addr.mono (extendsHeap key)) load (bound.mono part)
   obtain ⟨rfl, policy⟩ := FixedRangePolicy.result program valid table read hh hm
     len cnt bounds budget low high pairs widths unseg
-  obtain ⟨vl, vh, cl, ch⟩ := aggrParseRange_valid (bs := bs) (by simp [parsed])
+  obtain ⟨vl, vh, cl, ch⟩ := parseRange64_valid parsed
   have start := endpoint (n := 0) helpers vl cl (by unfold Canon; decide) low
   have finish := endpoint helpers vh ch (lt_of_le_of_lt policy.count (by decide)) high
   have x4 := ((extendsHeap len).trans (extendsHeap cnt)).trans

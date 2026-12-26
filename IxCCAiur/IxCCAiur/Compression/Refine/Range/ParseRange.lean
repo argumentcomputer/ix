@@ -1,4 +1,4 @@
-import IxCCAiur.Compression.Refine.Aggr.ShapesRead
+import IxCCAiur.Compression.Refine.Aggr.B2M16Refines
 import IxCCAiur.Compression.Refine.SysDes.Claims
 import IxCCAiur.Compression.Refine.ProofDes.Leaves
 import Ix.Cert.MultiStarkSource.Obs.MAggregation1
@@ -6,16 +6,13 @@ import Ix.Cert.MultiStarkSource.Obs.MAggregation2
 import Ix.Cert.MultiStarkSource.Obs.MAggregation3
 import Ix.Cert.MultiStarkSource.Obs.MAggrHint1
 
-/-! # The range statement parser (`Refine.Range.ParseRange`)
+/-! # The 64-byte range statement parser (`Refine.Range.ParseRange`)
 
-`Aggregation::aggr_parse_range(bytes)` reads a range statement: the tag `82`, a batch digest (an
-address), canonical words `lo` and `hi`, the three canonical coordinates of the residual, and
-nothing else. `aggr_parse_range_refines`: on the bytes of a stream, a run makes the mirror
-`aggrParseRange` accept, and the result is the mirror's batch digest (a stored address), `lo`,
-`hi` and residual.
-
-The address reader `Aggregation::aggr_read_address` is a leaf (`ReadAddressLeaf`): 32 bytes of the
-stream, stored as an address that `readDigest` reads from the same bytes. -/
+`Aggregation::aggr_parse_range(bytes)` reads a 64-byte `B2M16` range statement: the tag `82`,
+a 64-byte batch digest (`B2M16::Address64Ref`), canonical words `lo` and `hi`, the three
+canonical coordinates of the residual, and nothing else. `aggr_parse_range_refines`: on the bytes
+of a stream, a run makes `parseRange64` accept, and the result is the batch digest (a stored
+64-byte address `RepAddr64`), `lo`, `hi`, and residual. -/
 
 set_option autoImplicit false
 
@@ -27,20 +24,26 @@ open MultiStark (F)
 open MultiStarkSource.Aggregate.Sample (stream_nil_inv)
 open MultiStarkSource.Aggregate.Leaf (Stream byteV)
 open WireBridge (ofBytes)
-open Refine.Aggregation (RepAddr read_byte_refines to_field_refines)
+open Refine.Aggr.B2M16 (Addr64 RepAddr64 readAddr64 parseRange64
+  read_byte_refines64 to_field_refines64 read_address64_refines readAddr64_ofBytes)
 
 /-- The world of the aggregator. -/
 abbrev W : World F := MultiStarkSource.Aggregate.W
 
-/-- **`Aggregation::aggr_read_address`** on a stream takes 32 bytes `a`, stores them as an
-address in an extension of the heap, and `readDigest` reads that address from the same bytes,
-leaving the same rest. -/
+/-- **`Aggregation::aggr_read_address`** on a stream takes 64 bytes `a`, stores them as a
+`B2M16::Address64Ref` in an extension of the heap, and `readAddr64` reads that address from
+the same bytes, leaving the same rest. -/
 def ReadAddressLeaf : Prop :=
   ∀ {l : List UInt8} {s r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
     Stream h l s → ObsFn W "Aggregation::aggr_read_address" [s] h r h' cs →
-    Heap.Extends h h' ∧ ∃ (d : DigestBytes) (l' : List UInt8) (addr rest : SourceValue F),
-      readDigest (ofBytes l) = { ok := 1, val := d, rest := ofBytes l' } ∧
-      r = .tuple [addr, rest] ∧ RepAddr h' d addr ∧ Stream h' l' rest
+    Heap.Extends h h' ∧ ∃ (d : Addr64) (l' : List UInt8) (addr rest : SourceValue F),
+      readAddr64 (ofBytes l) = some (d, ofBytes l') ∧
+      r = .tuple [addr, rest] ∧ RepAddr64 h' d addr ∧ Stream h' l' rest
+
+theorem readAddressLeaf64 : ReadAddressLeaf := by
+  intro l s r h h' cs hs ob
+  obtain ⟨ext, h64, av, rest, hr, hrep, hs'⟩ := read_address64_refines hs ob
+  exact ⟨ext, _, l.drop 64, av, rest, readAddr64_ofBytes l h64, hr, hrep, hs'⟩
 
 theorem byte_eq_82 {b : UInt8} (e : byteV b = (.field 82 : SourceValue F)) : b.toNat = 82 :=
   natCast_inj (lt_of_lt_of_le b.toNat_lt (by decide)) (by simp [Canon, p]; decide)
@@ -53,15 +56,15 @@ theorem glLtP_of_word {x : U64Bytes} (hx : U64Ok x) {r : SourceValue F} {h h' : 
   obtain ⟨-, hlt⟩ := f h1
   exact ⟨rfl, hlt, (CompressWrapSpec.glValBytes_of_ltP hx hlt).1⟩
 
-/-- **`Aggregation::aggr_parse_range(bytes)`** on the bytes of a stream: the mirror's
-`aggrParseRange` accepts, and the result is its batch digest (a stored address), `lo`, `hi` and
+/-- **`Aggregation::aggr_parse_range(bytes)`** on the bytes of a stream: `parseRange64` accepts,
+and the result is its 64-byte batch digest (a stored `B2M16::Address64Ref`), `lo`, `hi` and
 residual, in an extension of the heap. -/
 theorem aggr_parse_range_refines (La : ReadAddressLeaf) {s : ByteList} {sp r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)} (hs : RepBytes h s sp)
     (ob : ObsFn W "Aggregation::aggr_parse_range" [sp] h r h' cs) :
-    Heap.Extends h h' ∧ (aggrParseRange s).ok = 1 ∧ ∃ dv : SourceValue F,
-      r = .tuple [dv, u64V (aggrParseRange s).lo, u64V (aggrParseRange s).hi,
-        extV (aggrParseRange s).residual] ∧ RepAddr h' (aggrParseRange s).batchDigest dv := by
+    Heap.Extends h h' ∧ (parseRange64 s).ok = 1 ∧ ∃ dv : SourceValue F,
+      r = .tuple [dv, u64V (parseRange64 s).lo, u64V (parseRange64 s).hi,
+        extV (parseRange64 s).residual] ∧ RepAddr64 h' (parseRange64 s).batchDigest dv := by
   obtain ⟨l, rfl, hs⟩ := hs
   obtain ⟨m1, cs1, xtag, xs, vt, m2, cs2, m3, cs3, xd, xs2, m4, cs4, xlo, xs3, m5, cs5, xhi, xs4,
     m6, cs6, xr0, xs5, m7, cs7, xr1, xs6, m8, cs8, xr2, xstop, g1, m9, cs9, g2, m10, cs10, g3, m11,
@@ -70,12 +73,12 @@ theorem aggr_parse_range_refines (La : ReadAddressLeaf) {s : ByteList} {sp r : S
     hg5, hr, ev0, ev1, ev2, hh, -⟩ :=
     MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_parse_range».obs ob
   -- the tag
-  obtain ⟨rfl, -, b, l1, rest1, rfl, hrb, hs1⟩ := read_byte_refines hs erb
+  obtain ⟨rfl, -, b, l1, rest1, rfl, hrb, hs1⟩ := read_byte_refines64 hs erb
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hrb
   obtain ⟨rfl, rfl⟩ := hrb
-  obtain ⟨rfl, rfl, -⟩ := to_field_refines etf
+  obtain ⟨rfl, rfl, -⟩ := to_field_refines64 etf
   have hb := byte_eq_82 h82
-  -- the batch digest
+  -- the 64-byte batch digest
   obtain ⟨x3, d, l2, addr, rest2, hrd, hra, haddr, hs2⟩ := La hs1 era
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hra
   obtain ⟨rfl, rfl⟩ := hra
@@ -110,8 +113,8 @@ theorem aggr_parse_range_refines (La : ReadAddressLeaf) {s : ByteList} {sp r : S
   obtain ⟨rfl, rfl⟩ := ProofDes.gl_val_spec ev1
   obtain ⟨rfl, rfl⟩ := ProofDes.gl_val_spec ev2
   subst hh
-  -- the mirror
-  have hm : aggrParseRange (ofBytes (b :: l1)) =
+  -- the 64-byte mirror
+  have hm : parseRange64 (ofBytes (b :: l1)) =
       { ok := 1, batchDigest := d, lo := (readU64LE (ofBytes l2)).val,
         hi := (readU64LE (readU64LE (ofBytes l2)).rest).val,
         residual := { c0 := glValBytes (readU64LE (readU64LE (readU64LE (ofBytes l2)).rest).rest).val
@@ -119,7 +122,7 @@ theorem aggr_parse_range_refines (La : ReadAddressLeaf) {s : ByteList} {sp r : S
                         (ofBytes l2)).rest).rest).rest).val
                       c2 := glValBytes (readU64LE (readU64LE (readU64LE (readU64LE (readU64LE
                         (ofBytes l2)).rest).rest).rest).rest).val } } := by
-    unfold aggrParseRange
+    unfold parseRange64
     rw [SysDes.readU8_cons]
     simp [hb, hrd, o1, o2, o3, o4, o5, c1, c2, c3, c4, c5, e7, ofBytes]
   rw [hm]

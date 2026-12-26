@@ -27,7 +27,7 @@ private theorem byte (hs : RepBytes h s sp)
     (ob : ObsFn W "Aggregation::aggr_read_byte" [sp] h (.tuple [v, rest]) t cs) :
     (readU8 s).ok = 1 ∧ RepNat t (readU8 s).val v ∧ RepBytes t (readU8 s).rest rest := by
   obtain ⟨l, rfl, stream⟩ := hs
-  obtain ⟨rfl, _, b, l', q, rfl, eq, next⟩ := Aggregation.read_byte_refines stream ob
+  obtain ⟨rfl, _, b, l', q, rfl, eq, next⟩ := Refine.Aggr.B2M16.read_byte_refines64 stream ob
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at eq
   obtain ⟨rfl, rfl⟩ := eq
   rw [SysDes.readU8_cons]
@@ -79,7 +79,7 @@ private theorem vector (active : Bool) {n : Nat} (hs : RepBytes h s sp) (hn : Ca
         | other _ _ _ _ _ _ _ _ _ _ _ _ _ _ rb sub loop eq alloc cast heap _ =>
           cases eq
           obtain rfl := natV_sub_one sub
-          obtain ⟨rfl, rfl, _⟩ := Aggregation.to_field_refines cast
+          obtain ⟨rfl, rfl, _⟩ := Refine.Aggr.B2M16.to_field_refines64 cast
           exact ⟨_, _, _, _, _, _, _, rb, loop, rfl, heap.trans alloc⟩
     obtain ⟨_, _, _, _, _, _, _, rb, loop, rfl, rfl⟩ := step
     obtain ⟨ok, head, next⟩ := byte hs rb

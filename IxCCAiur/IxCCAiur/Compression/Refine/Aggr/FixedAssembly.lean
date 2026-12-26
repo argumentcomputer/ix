@@ -1,13 +1,12 @@
 import IxCCAiur.Compression.Refine.Aggr.FixedRangeRoot
-import IxCCAiur.Compression.Refine.Range.MirrorAssembly
+import IxCCAiur.Compression.Refine.Range.Assembly64
 
-/-! # Reconstructing the pinned IxVM child from a fixed range tree
+/-! # Reconstructing the pinned IxVM child from a fixed 64-byte `B2M16` range tree
 
 An accepted tree iterates the shard verifier over exactly the headers in
 the root preamble. The root checks use row weights and closure widths from
 the populated fixed tables. The byte verifier below consumes those same
-charges, along with the unique claim and the proofs in leaf order.
--/
+charges, along with the unique claim and the proofs in leaf order. -/
 
 set_option autoImplicit false
 set_option maxRecDepth 8192
@@ -17,6 +16,8 @@ namespace Refine.Aggr.FixedAssembly
 
 open MultiStark.FixedIxvmKey (FlatIxvmTables)
 open StarkWire CompressWrapPure AggregatePure WireBridge Refine.Range
+open Refine.Aggr.B2M16 (Addr64 AllowedParams64 parseRange64 b2m16Addr b2m16BytesToAddr
+  b2m16BytesToAddr_ofBytes b2m16StmtDigest)
 open Refine.ProofDes (headersL proofsL countBound)
 open Refine.EndToEnd.CompiledIxVMFixedLeaf (public_claim preamble)
 open Ix.Cert.MultiStark.Pinned (verifyBatchBytesPinnedWeak)
@@ -27,7 +28,7 @@ open FixedRangePolicy (batch)
 open private validBytes_encodeU64ListListOnto ofBytes_byteListToUInt8List from
   IxCCAiur.Compression.Refine.StarkVerifier.BatchBoundsProof
 
-variable {kb : ByteArray} {tbl : FlatIxvmTables} {ap : AllowedParams}
+variable {kb : ByteArray} {tbl : FlatIxvmTables} {ap : AllowedParams64}
   {ad od : Digest32Words} {pre : Preamble} {bs pb : ByteList} {T : RangeTree}
 
 /-- The root's one public claim, encoded in the fixed verifier's wire format. -/
@@ -67,14 +68,20 @@ private theorem claimRead {c : U64List}
       ⟨by rw [← ProofDes.u64ListLen_eq, width]; decide, words⟩
     simpa [U64ListList.toL] using And.intro short canonical
 
-private theorem proofWf {dv : Digest32Words} (ok : T.Accepted dv) :
+private theorem proofsL_app (a b : ShardProofList) :
+    proofsL (proofsApp a b) = proofsL a ++ proofsL b := by
+  induction a with
+  | nil => rfl
+  | cons x xs ih => simp [proofsApp, proofsL, ih]
+
+private theorem proofWf {dv : Addr64} (ok : T.Accepted64 dv) :
     ∀ q ∈ proofsL T.proofs, ProofDes.ShardProofWf countBound q := by
   induction T with
   | leaf n =>
-    change LeafOk dv n at ok
+    change LeafOk64 dv n at ok
     exact ok.wf.2
   | join j l r ihl ihr =>
-    rw [RangeTree.Accepted] at ok
+    rw [RangeTree.Accepted64] at ok
     rw [RangeTree.proofs, proofsL_app]
     intro q mem
     rcases List.mem_append.mp mem with m | m
@@ -87,13 +94,13 @@ def hashed (kb : ByteArray) (bs pb : ByteList) (T : RangeTree) : List ByteList :
 
 private theorem calculations (valid : FixedChild.checkKey kb = true)
     (hk : (readSystem (ofBytes kb.data.toList)).ok = 1)
-    (key : ap.ixvmVkDigest = keyDigest kb.data.toList)
+    (key : ap.ixvmVkAddr = b2m16Addr kb.data.toList)
     (read : readPreambleLax 1 pb = some pre)
-    (addr : bytesToAddr pb = (aggrParseRange bs).batchDigest)
-    (root : FixedRangeRoot.Verified kb tbl ap od (aggrParseRange bs) pre)
-    (link : stmtDigest bs = stmtDigest T.outBytes)
-    (ok : T.Accepted ap.ixvmVkDigest)
-    (nc : ¬ Collision (hashed kb bs pb T)) :
+    (addr : b2m16BytesToAddr pb = (parseRange64 bs).batchDigest)
+    (root : FixedRangeRoot.Verified kb tbl ap od (parseRange64 bs) pre)
+    (link : b2m16StmtDigest bs = b2m16StmtDigest T.outBytes)
+    (ok : T.Accepted64 ap.ixvmVkAddr)
+    (nc : ¬ Collision64 (hashed kb bs pb T)) :
     shardProofListLen T.proofs = shardHeaderListLen pre.headers ∧
     FixedBatch.Calculations kb (batch pre T.proofs) := by
   obtain ⟨_, k, _, dec, checks⟩ := FixedChild.checkKey_spec.mp valid
@@ -110,17 +117,18 @@ private theorem calculations (valid : FixedChild.checkKey kb = true)
   have mem : T.outBytes ∈ T.hashed := by
     cases T <;> simp [RangeTree.outBytes, RangeTree.hashed]
   have eq : bs = T.outBytes :=
-    eq_of_noCollision nc (by simp [hashed]) (sub _ mem) (stmtDigest_hash link)
+    eq_of_noCollision64 nc (by simp [hashed]) (sub _ mem) (b2m16StmtDigest_hash link)
   subst bs
   have preRead : readPreambleLax (FixedChild.sys kb).params.pinning pb = some pre := by
     rwa [pinned]
-  obtain ⟨_, covers⟩ := tree_covers (kb := ofBytes kb.data.toList) (pb := pb)
-    (dV := ap.ixvmVkDigest) nc (by simp [hashed]) (by simp [hashed]) key.symm preRead T ok sub addr
+  obtain ⟨_, covers⟩ := tree_covers64 (kb := ofBytes kb.data.toList) (pb := pb)
+    (dV := ap.ixvmVkAddr) nc (by simp [hashed]) (by simp [hashed])
+    ((b2m16BytesToAddr_ofBytes kb.data.toList).trans key.symm) preRead T ok sub addr
   have cov : ∀ acc : ExtGl, OutCong (verifyShardsWithFloor 1 (FixedChild.sys kb)
       pre.headers T.proofs pre.pinned 0 (bchOf (FixedChild.sys kb) pre).input
       (bchOf (FixedChild.sys kb) pre).lch (bchOf (FixedChild.sys kb) pre).fch
       (bchOf (FixedChild.sys kb) pre).z0 acc)
-      { ok := 1, lastAcc := extAdd acc (aggrParseRange T.outBytes).residual } := by
+      { ok := 1, lastAcc := extAdd acc (parseRange64 T.outBytes).residual } := by
     intro acc
     have c := covers .nil acc
     rw [root.lo, root.hi, proofsApp_nil] at c
@@ -130,7 +138,7 @@ private theorem calculations (valid : FixedChild.checkKey kb = true)
   obtain ⟨len, msgs, accepted, zero⟩ := root_balance
     (S := FixedChild.sys kb) (H := pre.headers) (P := T.proofs) (pin := pre.pinned)
     (M := pre.messages) (b := bchOf (FixedChild.sys kb) pre)
-    (r := (aggrParseRange T.outBytes).residual) cov root.messages root.zero
+    (r := (parseRange64 T.outBytes).residual) cov root.messages root.zero
   exact ⟨len, root.policy.budget, root.challenges, msgs, accepted, zero⟩
 
 /-- Preserve the concrete assembled batch and its encoded size so the stream
@@ -138,13 +146,13 @@ limit refers to the proofs actually recovered from the recursive leaves. -/
 theorem assemble (valid : FixedChild.checkKey kb = true)
     (table : FixedChild.tableFor kb = some tbl)
     (hk : (readSystem (ofBytes kb.data.toList)).ok = 1) (klen : kb.size < 2 ^ 40)
-    (key : ap.ixvmVkDigest = keyDigest kb.data.toList)
+    (key : ap.ixvmVkAddr = b2m16Addr kb.data.toList)
     (read : readPreambleLax 1 pb = some pre)
-    (addr : bytesToAddr pb = (aggrParseRange bs).batchDigest)
-    (root : FixedRangeRoot.Verified kb tbl ap od (aggrParseRange bs) pre)
-    (link : stmtDigest bs = stmtDigest T.outBytes)
-    (ok : T.Accepted ap.ixvmVkDigest)
-    (nc : ¬ Collision (hashed kb bs pb T)) :
+    (addr : b2m16BytesToAddr pb = (parseRange64 bs).batchDigest)
+    (root : FixedRangeRoot.Verified kb tbl ap od (parseRange64 bs) pre)
+    (link : b2m16StmtDigest bs = b2m16StmtDigest T.outBytes)
+    (ok : T.Accepted64 ap.ixvmVkAddr)
+    (nc : ¬ Collision64 (hashed kb bs pb T)) :
     let B := batch pre T.proofs
     let c := claimBytes pre
     FixedBatch.ReadFacts c B ∧
@@ -187,14 +195,14 @@ the root's output digest, or a collision among the hashed inputs. -/
 theorem result (valid : FixedChild.checkKey kb = true)
     (table : FixedChild.tableFor kb = some tbl)
     (hk : (readSystem (ofBytes kb.data.toList)).ok = 1) (klen : kb.size < 2 ^ 40)
-    (key : ap.ixvmVkDigest = keyDigest kb.data.toList)
+    (key : ap.ixvmVkAddr = b2m16Addr kb.data.toList)
     (read : readPreambleLax 1 pb = some pre)
-    (addr : bytesToAddr pb = (aggrParseRange bs).batchDigest)
-    (root : FixedRangeRoot.Verified kb tbl ap od (aggrParseRange bs) pre)
-    (link : stmtDigest bs = stmtDigest T.outBytes)
-    (ok : T.Accepted ap.ixvmVkDigest) :
-    Collision (hashed kb bs pb T) ∨ FixedParent.Child kb ap ad false od := by
-  by_cases nc : Collision (hashed kb bs pb T)
+    (addr : b2m16BytesToAddr pb = (parseRange64 bs).batchDigest)
+    (root : FixedRangeRoot.Verified kb tbl ap od (parseRange64 bs) pre)
+    (link : b2m16StmtDigest bs = b2m16StmtDigest T.outBytes)
+    (ok : T.Accepted64 ap.ixvmVkAddr) :
+    Collision64 (hashed kb bs pb T) ∨ FixedParent.Child kb ap ad false od := by
+  by_cases nc : Collision64 (hashed kb bs pb T)
   · exact Or.inl nc
   exact Or.inr ⟨key, claimBytes pre, batch pre T.proofs,
     assemble valid table hk klen key read addr root link ok nc⟩

@@ -182,6 +182,7 @@ private def inventory (names : NameSet) (full : Bool) : MetaM String := do
     "\n\n## Binder key\n\n```text\n" ++ String.intercalate "\n" key.toList ++ "\n```\n"
 
 set_option maxHeartbeats 0 in
+set_option maxRecDepth 4096 in
 run_cmd do
   let env ← getEnv
   let mut checked : NameSet := {}

@@ -97,7 +97,7 @@ open IxCCAiur.IxVM.CompiledChain
 open MultiStark.FixedIxvmKey (FlatIxvmTables)
 open StarkWire
 open Refine.Lenient
-open Refine.Range (Collision)
+open Refine.Range (Collision64)
 open Refine.Aggr.FixedChildBridge Refine.Aggr.FixedTraversal
 open Refine.EndToEnd.CompiledIxVM128
   (verifiedFields8_of_checkLinked
@@ -334,7 +334,7 @@ theorem fixed_aggr_vset_of_treeClosed_of_checkLinked
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     ∃ sum : TreeSummary s,
       (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
-      (Collision sum.hashed ∨
+      (Collision64 sum.hashed ∨
         (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
          ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
            VmChildStatementWithCap rowCap kA kV sysV
@@ -400,7 +400,7 @@ theorem fixed_aggr_vset_of_treeClosed_pinned_of_checkLinked
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     ∃ sum : TreeSummary s,
       (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
-      (Collision sum.hashed ∨
+      (Collision64 sum.hashed ∨
         (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
          ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
            VmChildStatementWithCap (2 ^ 39) kA kV sysV
@@ -499,7 +499,7 @@ theorem fixed_aggr_vset_of_deployed_of_checkLinked
         TreeClosed (kb := kb) read vkA blob d n od →
         ∃ sum : TreeSummary s,
           (∀ cs ∈ sum.traces, ∃ m step, read m = some step ∧ step.cs = cs) ∧
-          (Collision sum.hashed ∨
+          (Collision64 sum.hashed ∨
             (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
              ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
                VmChildStatementWithCap rowCap kA kV sysV
@@ -580,15 +580,15 @@ theorem fixed_outer_aggr_of_known_target_of_checkLinked
     (hlen : cb.size < 2 ^ 35)
     (hcl : Ix.Cert.IxVMBridge.batchClaimsFp (pre cp) =
       [(1 : Fp) :: (recursionEntryIndex : Fp) ::
-        (List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8 (_root_.Address.blake3Pure vkA)) ++
-         List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8 (_root_.Address.blake3Pure cb)))])
+        (List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8V05 (_root_.AddressV05.blake3Pure vkA)) ++
+         List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8V05 (_root_.AddressV05.blake3Pure cb)))])
     {read : StepMap s kb tbl idxA} {d : Nat} {od : Digest32Words}
     (hclosed : TreeClosed (kb := kb) read vkA blob d m od) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     ((m.1 = vkA ∧ m.2.1 = cb ∧
       ∃ sum : TreeSummary s,
         (∀ cs ∈ sum.traces, ∃ m' step, read m' = some step ∧ step.cs = cs) ∧
-        (Collision sum.hashed ∨
+        (Collision64 sum.hashed ∨
           (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
            ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
              VmChildStatementWithCap rowCap kA kV sysV
@@ -596,8 +596,8 @@ theorem fixed_outer_aggr_of_known_target_of_checkLinked
                  (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables)
                idxV lf.2 →
              ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ IxVMVSetFullLeafConclusion hΩ dd))) ∨
-     (∃ x, x ≠ vkA ∧ _root_.Address.blake3Pure x = _root_.Address.blake3Pure vkA) ∨
-     (∃ x, x ≠ cb ∧ _root_.Address.blake3Pure x = _root_.Address.blake3Pure cb)) := by
+     (∃ x, x ≠ vkA ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure vkA) ∨
+     (∃ x, x ≠ cb ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure cb)) := by
   obtain ⟨hentries, hProg⟩ := verifiedFields8_of_checkLinked
     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked hClock pcV hDepthCap hHfuel
   exact ⟨⟨pcV.cert.toModulesArtifact l.prepared hentries⟩,
@@ -657,15 +657,15 @@ theorem fixed_outer_aggr_of_known_target_pinned_of_checkLinked
     (hlen : cb.size < 2 ^ 35)
     (hcl : Ix.Cert.IxVMBridge.batchClaimsFp (pre cp) =
       [(1 : Fp) :: (recursionEntryIndex : Fp) ::
-        (List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8 (_root_.Address.blake3Pure vkA)) ++
-         List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8 (_root_.Address.blake3Pure cb)))])
+        (List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8V05 (_root_.AddressV05.blake3Pure vkA)) ++
+         List.ofFn (Ix.Cert.MultiStarkRefinement.packDigest8V05 (_root_.AddressV05.blake3Pure cb)))])
     {read : StepMap s kb tbl idxA} {d : Nat} {od : Digest32Words}
     (hclosed : TreeClosed (kb := kb) read vkA blob d m od) :
     Nonempty (Aiur.Optimized.ModulesArtifact l.prepared) ∧
     ((m.1 = vkA ∧ m.2.1 = cb ∧
       ∃ sum : TreeSummary s,
         (∀ cs ∈ sum.traces, ∃ m' step, read m' = some step ∧ step.cs = cs) ∧
-        (Collision sum.hashed ∨
+        (Collision64 sum.hashed ∨
           (TreeSummaryValid s kb vkA kA kV idxA idxV blob sum ∧
            ∀ lf ∈ sum.leaves, lf.2.2.2.size < 2 ^ 40 →
              VmChildStatementWithCap (2 ^ 39) kA kV sysV
@@ -673,8 +673,8 @@ theorem fixed_outer_aggr_of_known_target_pinned_of_checkLinked
                  (fixedSourceOf ZMod.val (certBytecodeOf pcV.cert exV)).fixedTables)
                idxV lf.2 →
              ∃ dd : Digest8, lf.1 = digest32OfDigest8 dd ∧ IxVMVSetFullLeafConclusion hΩ dd))) ∨
-     (∃ x, x ≠ vkA ∧ _root_.Address.blake3Pure x = _root_.Address.blake3Pure vkA) ∨
-     (∃ x, x ≠ cb ∧ _root_.Address.blake3Pure x = _root_.Address.blake3Pure cb)) := by
+     (∃ x, x ≠ vkA ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure vkA) ∨
+     (∃ x, x ≠ cb ∧ _root_.AddressV05.blake3Pure x = _root_.AddressV05.blake3Pure cb)) := by
   obtain ⟨hMod, hProg⟩ := verifiedFields8_of_checkLinked_pinned
     hFrontDrv hLinkDrv hStrict hBind hRunTrans hLinked pcV
     hCount hExpand hFuel hFold hPtrSlope hPtrSlack hRom

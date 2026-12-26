@@ -1,6 +1,6 @@
 import IxCCAiur.Compression.Refine.Aggr.FixedVerifiedNode
 import IxCCAiur.Compression.Refine.EndToEnd.CompiledIxVMAggrChecks
-import IxCCAiur.Compression.Refine.Range.Assembly
+import IxCCAiur.Compression.Refine.Range.Assembly64
 import IxCCAiur.Compression.WireBridge.FixedChildDomain
 import Ix.Cert.Aggr.KeyCanonical
 
@@ -38,7 +38,8 @@ open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionPinned Ix.Cert.Aggr.RecursionI
 open Ix.Cert.Aggr.RecursionDeployed Ix.Cert.Aggr.MultiStarkAggrPcd
 open IxCC.AiurBackend.CompiledSourceLink (digest32OfDigest8)
 open StarkWire CompressWrapPure AggregatePure WireBridge
-open Refine.Range (Collision packDigest_inj)
+open Refine.Range (Collision64 b2m16BytesToAddr_hash)
+open Refine.Aggr.B2M16 (AllowedParams64 b2m16Addr)
 open Refine.EndToEnd.CompiledIxVMAggrExtract (BoundClaim)
 open Refine.EndToEnd.CompiledIxVMAggrChecks (checkKeys aggr_of_key vm_of_key)
 open Refine.EndToEnd.CompiledIxVMAggrExecution (VerifiedNode checkEntry checkChildKey)
@@ -210,13 +211,15 @@ private theorem byteArray_eq_of_ofBytes_eq {a b : ByteArray}
     exact this a.data.toList b.data.toList h
   exact ByteArray.ext (Array.ext' hl)
 
-private theorem keyDigest_eq_of_ne_gives_collision {a b : ByteArray}
-    (heq : keyDigest a.data.toList = keyDigest b.data.toList) (hne : a ≠ b) :
-    Collision [ofBytes a.data.toList, ofBytes b.data.toList] := by
+private theorem b2m16Addr_eq_of_ne_gives_collision {a b : ByteArray}
+    (heq : b2m16Addr a.data.toList = b2m16Addr b.data.toList) (hne : a ≠ b) :
+    Collision64 [ofBytes a.data.toList, ofBytes b.data.toList] := by
   refine ⟨ofBytes a.data.toList, by simp, ofBytes b.data.toList, by simp, ?_, ?_⟩
   · intro h
     exact hne (byteArray_eq_of_ofBytes_eq h)
-  · exact packDigest_inj heq
+  · exact b2m16BytesToAddr_hash (by
+      rw [Refine.Aggr.B2M16.b2m16BytesToAddr_ofBytes, Refine.Aggr.B2M16.b2m16BytesToAddr_ofBytes]
+      exact heq)
 
 /-- Deterministic verifier-gate conclusion for a recursive aggregation child
 whose key bytes match `vkA`. -/
@@ -256,20 +259,20 @@ def LeafChildGates (kA kV : Key) (idxV : Nat) (kb : ByteArray)
 
 /-- Extract a concrete recursive child `ByteNode` and all deterministic gate
 checks from `FixedParent.Child kb ap ad true od`. Either the recovered key
-collides under BLAKE3 with the pinned aggregation key `vkA`, or it equals
+collides under `B2M16` with the pinned aggregation key `vkA`, or it equals
 `vkA` and satisfies `RecursiveChildGates`. -/
-theorem of_recursive {kb vkA : ByteArray} {ap : AllowedParams} {ad od : Digest32Words}
+theorem of_recursive {kb vkA : ByteArray} {ap : AllowedParams64} {ad od : Digest32Words}
     {kA kV : Key} {rootA : Digest} {idxA : Nat}
     (pins : checkKeys kA kV = true)
     (hdecA : decodeKey vkA = some kA) (hrA : kA.preprocessedCommit = some #[rootA])
-    (hpinA : ap.selfVkDigest = keyDigest vkA.data.toList)
+    (hpinA : ap.selfVkAddr = b2m16Addr vkA.data.toList)
     (hidxA : ap.aggrIdx = idxA)
     (hkSize : vkA.size < 2 ^ 40) (hchkA : checkChildKey vkA 18 = true)
     (hchild : FixedParent.Child kb ap ad true od) :
     ∃ node : ByteNode,
-      keyDigest node.1.data.toList = keyDigest vkA.data.toList ∧
+      b2m16Addr node.1.data.toList = b2m16Addr vkA.data.toList ∧
       BoundClaim idxA node ad od ∧
-      (Collision [ofBytes node.1.data.toList, ofBytes vkA.data.toList] ∨
+      (Collision64 [ofBytes node.1.data.toList, ofBytes vkA.data.toList] ∨
         RecursiveChildGates kA kV idxA vkA ad od node) := by
   obtain ⟨k, c, p, hdig, hcsize, hclaim, hweak⟩ := hchild
   rw [hpinA] at hdig
@@ -289,17 +292,17 @@ theorem of_recursive {kb vkA : ByteArray} {ap : AllowedParams} {ad od : Digest32
       exact ⟨hs, familyGate_of_pinned hdecA hrA hs⟩
     · have hs := verifyBatchBytesPinned_of_weak_log23 hdecA hw hdeg
       exact ⟨hs, familyGate_of_pinned hdecA hrA hs⟩
-  · exact .inl (keyDigest_eq_of_ne_gives_collision hdig hk)
+  · exact .inl (b2m16Addr_eq_of_ne_gives_collision hdig hk)
 
 /-- Extract a concrete IxVM leaf `ByteNode` and all deterministic gate checks
 from `FixedParent.Child kb ap ad false od`. -/
-theorem of_leaf {kb : ByteArray} {ap : AllowedParams} {ad od : Digest32Words}
+theorem of_leaf {kb : ByteArray} {ap : AllowedParams64} {ad od : Digest32Words}
     {kA kV : Key} {rootV : Digest} {idxV : Nat}
     (pins : checkKeys kA kV = true)
     (hdecV : decodeKey kb = some kV) (hrV : kV.preprocessedCommit = some #[rootV])
     (hidxV : ap.verifyIdx = idxV)
     (hchild : FixedParent.Child kb ap ad false od) :
-    ap.ixvmVkDigest = keyDigest kb.data.toList ∧
+    ap.ixvmVkAddr = b2m16Addr kb.data.toList ∧
     ∃ node : ByteNode, LeafChildGates kA kV idxV kb od node := by
   obtain ⟨hdig, c, B, hread, hsize, hweak⟩ := hchild
   refine ⟨hdig, (kb, c, FixedBatch.encoded B), rfl,

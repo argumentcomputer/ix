@@ -195,6 +195,7 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open MultiStark (F)
 open MultiStark.FixedIxvmKey (FlatIxvmTables)
 open StarkWire CompressWrapPure AggregatePure WireBridge
+open Refine.Aggr.B2M16 (Addr64 RepAddr64 b2m16Addr)
 open Refine.EndToEnd.CompiledIxVMFixedGate (checkClaim)
 open Ix.Cert.MultiStark.Pinned (verifyBatchBytesPinnedWeak)
 
@@ -207,15 +208,15 @@ Its charges and closure widths follow from the checked populated tables.
 Weak pinned verification still needs the three fixed call refinements,
 system reader and aggregate proof buffer limit. -/
 theorem extract {s : Source F} {kb : ByteArray} {tbl : FlatIxvmTables}
-    {d : Digest32Words} {idx : Nat} {key da ai ad out : SourceValue F}
+    {d : Addr64} {idx : Nat} {key dv da ai ad out : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
     (checks : programChecks s tbl = true) (valid : FixedChild.checkKey kb = true)
     (table : FixedChild.tableFor kb = some tbl) (klen : kb.size < 2 ^ 40)
-    (canon : WordsCanon d) (index : Canon idx)
+    (hdv : RepAddr64 h d dv) (index : Canon idx)
     (ob : ObsFn s.world "Aggregation::aggr_child_check_env_digest"
-      [.field 0, key, wordsV d, da, natV idx, ai, ad] h out h' cs)
+      [.field 0, key, dv, da, natV idx, ai, ad] h out h' cs)
     (bound : FieldArgsBounded cs callBound) :
-    d = keyDigest kb.data.toList ∧
+    d = b2m16Addr kb.data.toList ∧
     ∃ (cb : ByteArray) (B : BatchProof) (c : U64List) (m t : Heap F) (vc : List (Call F)),
       FixedBatch.ReadFacts cb B ∧ checkClaim idx cb = true ∧
       CompressWrapPure.batchClaims B.headers = .cons c .nil ∧
@@ -227,9 +228,9 @@ theorem extract {s : Source F} {kb : ByteArray} {tbl : FlatIxvmTables}
        (FixedBatch.encoded B).size = ProofDes.szBatch 1 B ∧
        verifyBatchBytesPinnedWeak kb cb (FixedBatch.encoded B) = true) := by
   obtain ⟨src, tables⟩ := Bool.and_eq_true_iff.mp checks
-  rw [FixedBatch.tableDigest_eq table (by omega)] at src
+  rw [FixedBatch.tableDigest_eq table] at src
   obtain ⟨pin, cb, B, c, m, t, vc, read, claim, same, eq, words, steps, sub, fields, finish⟩ :=
-    FixedBatch.extract src canon index ob bound
+    FixedBatch.extract src hdv index ob bound
   simp only [FixedBatch.sourceChecks, Bool.and_eq_true] at src
   have facts := tableFacts tables src.1.1.1.2 valid table read.batch steps
   refine ⟨pin, cb, B, c, m, t, vc, read, claim, same, eq, words, steps, sub, fields, facts, ?_⟩
