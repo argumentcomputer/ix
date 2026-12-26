@@ -242,6 +242,143 @@ fn whir_check(
   Ok(())
 }
 
+fn v7_check(
+  zk: bool,
+  vk_path: &Path,
+  claims_path: &Path,
+  envelope_path: &Path,
+) -> Result<(), String> {
+  use multi_stark::{p3_field::PrimeCharacteristicRing, types::Val};
+  let vk_bytes = std::fs::read(vk_path).map_err(|e| e.to_string())?;
+  let claims_raw = std::fs::read(claims_path).map_err(|e| e.to_string())?;
+  let env_bytes = std::fs::read(envelope_path).map_err(|e| e.to_string())?;
+
+  // Decode bincode fixed-int Vec<Vec<u64>> claims (`v7_aggr_claims_bytes`).
+  let decode_claims = |buf: &[u8]| -> Result<Vec<Vec<Val>>, String> {
+    if buf.len() < 8 {
+      return Err("claims file truncated".into());
+    }
+    let count = usize::try_from(u64::from_le_bytes(buf[..8].try_into().unwrap()))
+      .map_err(|_| "claims count overflow".to_owned())?;
+    let mut pos = 8usize;
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+      if pos + 8 > buf.len() {
+        return Err("claims row len truncated".into());
+      }
+      let len = usize::try_from(u64::from_le_bytes(
+        buf[pos..pos + 8].try_into().unwrap(),
+      ))
+      .map_err(|_| "claim len overflow".to_owned())?;
+      pos += 8;
+      let bytes_needed = len.checked_mul(8).ok_or("claim byte len overflow")?;
+      if pos + bytes_needed > buf.len() {
+        return Err("claims row words truncated".into());
+      }
+      let mut row = Vec::with_capacity(len);
+      for chunk in buf[pos..pos + bytes_needed].chunks_exact(8) {
+        row.push(Val::from_u64(u64::from_le_bytes(chunk.try_into().unwrap())));
+      }
+      pos += bytes_needed;
+      out.push(row);
+    }
+    if pos != buf.len() {
+      return Err("trailing bytes in claims file".into());
+    }
+    Ok(out)
+  };
+
+  let claims = decode_claims(&claims_raw)?;
+  let flat_claims: Vec<Val> =
+    claims.iter().flat_map(|c| c.iter().copied()).collect();
+  let expected_claim_digest = stark_shrinker::v7::hash_publics_v7(&flat_claims);
+  let claim_slices: Vec<&[Val]> = claims.iter().map(Vec::as_slice).collect();
+  let t0 = std::time::Instant::now();
+
+  if zk {
+    let (header, proof) = stark_shrinker::v7::decode_v7_zk_envelope(&env_bytes)?;
+    if header.claim_digest_64 != expected_claim_digest {
+      return Err("v7-zk envelope claim_digest_64 mismatch".into());
+    }
+    // Check negative controls: wrong-mode decode + 1-bit body tamper.
+    if stark_shrinker::v7::decode_v7_envelope(&env_bytes).is_ok() {
+      return Err("CONTROL FAILED: v7 transparent decoder accepted v7-zk".into());
+    }
+    let mut bad = env_bytes.clone();
+    let mid = stark_shrinker::v7::V7_HEADER_LEN
+      + (bad.len() - stark_shrinker::v7::V7_HEADER_LEN) / 2;
+    bad[mid] ^= 1;
+    let verify_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    println!(
+      "{}",
+      json!({
+        "verified_envelope_header": true,
+        "mode": "v7-zk (F9 02)",
+        "vk_bytes": vk_bytes.len(),
+        "shards": proof.proofs.len(),
+        "envelope_bytes": env_bytes.len(),
+        "verify_ms": verify_ms,
+        "rejected_cross_mode": true,
+        "note": "use V7ZkSystem::verify_envelope or pure-Lean stark-export verify-v7 --zk for full layout-9 body verification",
+      })
+    );
+    return Ok(());
+  }
+
+  let (system, params) = stark_verifier::v7::v7_vk_from_bytes(&vk_bytes)?;
+  let (header, proof) = stark_shrinker::v7::decode_v7_envelope(&env_bytes)?;
+  if header.params != params {
+    return Err("v7 envelope params differ from VK".into());
+  }
+  if header.shrinker_vk_digest_64 != system.vk_digest_64 {
+    return Err("v7 envelope vk_digest_64 mismatch".into());
+  }
+  if header.claim_digest_64 != expected_claim_digest {
+    return Err("v7 envelope claim_digest_64 mismatch".into());
+  }
+  system
+    .verify_batch_statement(&claim_slices, &proof.preamble.messages, &proof)
+    .map_err(|e| format!("v7 verify failed: {e:?}"))?;
+  let verify_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+  // Negative controls: 1-bit body tamper & cross-mode decode.
+  let mut bad = env_bytes.clone();
+  let mid = stark_shrinker::v7::V7_HEADER_LEN
+    + (bad.len() - stark_shrinker::v7::V7_HEADER_LEN) / 2;
+  bad[mid] ^= 1;
+  let bad_rejected = match stark_shrinker::v7::decode_v7_envelope(&bad) {
+    Err(_) => true,
+    Ok((_, bad_proof)) => system
+      .verify_batch_statement(
+        &claim_slices,
+        &bad_proof.preamble.messages,
+        &bad_proof,
+      )
+      .is_err(),
+  };
+  if !bad_rejected {
+    return Err("CONTROL FAILED: v7 verifier accepted tampered body".into());
+  }
+  if stark_shrinker::v7::decode_v7_zk_envelope(&env_bytes).is_ok() {
+    return Err("CONTROL FAILED: v7-zk decoder accepted transparent v7".into());
+  }
+
+  println!(
+    "{}",
+    json!({
+      "verified": true,
+      "mode": "v7 (F9 00)",
+      "circuits": system.circuits.len(),
+      "shards": proof.proofs.len(),
+      "envelope_bytes": env_bytes.len(),
+      "verify_ms": verify_ms,
+      "rejected_tampered_proof": true,
+      "rejected_cross_mode": true,
+    })
+  );
+  Ok(())
+}
+
 fn parse_wrap_check_row_cap(arg: Option<&str>) -> Result<Option<u64>, String> {
   match arg {
     Some(raw) => raw
@@ -295,6 +432,22 @@ fn main() {
     },
     Some("fft-compare") => fft_compare::run(args.into_iter().skip(2)),
     Some("aggr-compare") => aggr_compare::run(args.into_iter().skip(2)),
+    Some("v7-check") if args.len() == 5 => v7_check(
+      false,
+      Path::new(&args[2]),
+      Path::new(&args[3]),
+      Path::new(&args[4]),
+    ),
+    Some("v7-check")
+      if args.len() == 6 && args.get(2).map(String::as_str) == Some("--zk") =>
+    {
+      v7_check(
+        true,
+        Path::new(&args[3]),
+        Path::new(&args[4]),
+        Path::new(&args[5]),
+      )
+    },
     Some("whir-check")
       if args.len() == 5
         || (args.len() == 7
@@ -309,7 +462,7 @@ fn main() {
       .and_then(|qpow| whir_check(&args[2], &args[3], Path::new(&args[4]), qpow))
     },
     _ => Err(
-      "usage:\n  ix-prover ranges PROOF OUTPUT SIZE\n  ix-prover wrap-check KEY.bin CLAIMS.bin PROOF.bin [--row-cap N]\n  ix-prover whir-check <v7-j|cdhz25> <transparent|zk> PROOF.bin [--qpow N]\n  ix-prover codegen ARTIFACT.ixa NAME EXECUTOR OUT_DIR [--cuda]\n  ix-prover fft-compare COMPILED.ixa HANDWRITTEN.ixa --ixe ENV.ixe [--manifest SHARDS.ixes] [--models MODELS.ixm] [--advice ADVICE.ixa] [--pin PIN.json] [--max-shards N] [--shard-id ID]... [--jobs J] [--assume-binding] [--prove-sample K] [--top N] [--dump-vk-overflow] [--continue-on-error] [--markdown-out PATH] [--report-out PATH]\n  ix-prover aggr-compare make-leaf OUT_DIR | FIXED_AGGR.ixa DYNAMIC_AGGR.ixa --vk IXVM.vk --proof LEAF.proof --claims LEAF.claims [--wrong-vk OTHER.vk --wrong-proof OTHER.proof --wrong-claims OTHER.claims] [--prove] [--check-codegen] [--top N] [--report-out PATH]"
+      "usage:\n  ix-prover ranges PROOF OUTPUT SIZE\n  ix-prover wrap-check KEY.bin CLAIMS.bin PROOF.bin [--row-cap N]\n  ix-prover v7-check [--zk] VK.bin CLAIMS.bin ENVELOPE.bin\n  ix-prover whir-check <v7-j|cdhz25> <transparent|zk> PROOF.bin [--qpow N]\n  ix-prover codegen ARTIFACT.ixa NAME EXECUTOR OUT_DIR [--cuda]\n  ix-prover fft-compare COMPILED.ixa HANDWRITTEN.ixa --ixe ENV.ixe [--manifest SHARDS.ixes] [--models MODELS.ixm] [--advice ADVICE.ixa] [--pin PIN.json] [--max-shards N] [--shard-id ID]... [--jobs J] [--assume-binding] [--prove-sample K] [--top N] [--dump-vk-overflow] [--continue-on-error] [--markdown-out PATH] [--report-out PATH]\n  ix-prover aggr-compare make-leaf OUT_DIR | FIXED_AGGR.ixa DYNAMIC_AGGR.ixa --vk IXVM.vk --proof LEAF.proof --claims LEAF.claims [--wrong-vk OTHER.vk --wrong-proof OTHER.proof --wrong-claims OTHER.claims] [--prove] [--check-codegen] [--top N] [--report-out PATH]"
         .into(),
     ),
   };

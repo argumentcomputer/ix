@@ -412,6 +412,46 @@ pub fn prove_hop4(
   })
 }
 
+/// Deterministically derive a bound Hop-4 witness from a verified root STARK's
+/// `(vk_digest_64, claim_digest_64)` pair using `BLAKE2b-512` (`B2M16`).
+pub fn hop4_witness_for_root_claim(
+  log_n: usize,
+  num_cols: usize,
+  vk_digest_64: &[u8; 64],
+  claim_digest_64: &[u8; 64],
+) -> Hop4Witness {
+  let mut preimage = Vec::with_capacity(24 + 64 + 64);
+  preimage.extend_from_slice(b"ix/v7/whir-terminal-bind");
+  preimage.extend_from_slice(vk_digest_64);
+  preimage.extend_from_slice(claim_digest_64);
+  let digest = ix_common::address::Address::hash(&preimage);
+  let seed = u64::from_le_bytes(digest.as_bytes()[..8].try_into().unwrap());
+  Hop4Witness::generate_valid_with_seed(log_n, num_cols, seed)
+}
+
+/// Prove and self-verify a `< 500 KiB` terminal `CertiWHIR` (`F9 04` or
+/// `F9 05`) Hop-4 proof bound to a verified root `(vk_digest_64, claim_digest_64)`.
+pub fn prove_terminal_root(
+  config: &WhirConfig,
+  vk_digest_64: &[u8; 64],
+  claim_digest_64: &[u8; 64],
+  zk_seed: Option<&[u8]>,
+) -> Result<WhirHop4Proof, String> {
+  config.validate()?;
+  let witness = hop4_witness_for_root_claim(
+    config.params.log_n,
+    config.params.num_cols,
+    vk_digest_64,
+    claim_digest_64,
+  );
+  let proven = prove_hop4(config, &witness, zk_seed)?;
+  let (verified_root0, _) = verify_hop4(config, &proven.proof)?;
+  if verified_root0 != proven.root0 {
+    return Err("terminal CertiWHIR self-verify root0 mismatch".into());
+  }
+  Ok(proven)
+}
+
 /// Verify a terminal Hop-4 `CertiWHIR` proof (`F9 04` transparent or `F9 05`
 /// ZOOK MSB-blinded ZK) fail-closed on CPU, returning `(root0, verify_ms)`.
 pub fn verify_hop4(

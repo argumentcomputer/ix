@@ -89,7 +89,7 @@ impl ShardFeed {
     Self::new(threads)
   }
 
-  fn install<R: Send>(&self, work: impl FnOnce() -> R + Send) -> R {
+  pub(super) fn install<R: Send>(&self, work: impl FnOnce() -> R + Send) -> R {
     #[cfg(feature = "parallel")]
     {
       self.pool.install(work)

@@ -3793,6 +3793,7 @@ version = "0.6.0"
 dependencies = [
  "aiur",
  "blake3",
+ "ix-common",
  "ixon",
  "ixvm",
  "libc",
@@ -4561,6 +4562,7 @@ dependencies = [
  "p3-field",
  "p3-goldilocks",
  "p3-matrix",
+ "p3-maybe-rayon",
  "p3-util",
  "rayon",
  "serde",

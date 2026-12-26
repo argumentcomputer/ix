@@ -16,8 +16,9 @@ use aiur::{
   field::FieldBackend,
   library::advice::AdviceBuilder,
   trace::stark::{
-    V7Backend, V7BatchProof, V7Parameters, V7ZkBackend, V7ZkBatchProof,
-    decode_v7_batch_proof, decode_v7_zk_batch_proof,
+    ShardFeed, V7Backend, V7BatchProof, V7IncrementalRun, V7Parameters,
+    V7Retention, V7ZkBackend, V7ZkBatchProof, decode_v7_batch_proof,
+    decode_v7_zk_batch_proof,
   },
 };
 use multi_stark::{
@@ -73,6 +74,82 @@ pub struct V7ZkProven {
   pub prove_ms: f64,
 }
 
+/// Result of proving an execution under Protocol `v7` (`F9 00`) using
+/// streamed multi-shard `ShardFeed` + `V7Retention::Drop` proving.
+pub struct V7StreamedProven {
+  pub proven: V7Proven,
+  pub run: V7IncrementalRun,
+}
+
+/// Default per-shard row cap for streamed segmented Protocol `v7` proving
+/// (`2^22 = 4_194_304` rows, paired with [`DEFAULT_V7_SHARD_MAX_CELLS`] so
+/// tall narrow circuits pack cleanly into ~20 shards while wide circuits stay
+/// bounded within GPU VRAM).
+pub const DEFAULT_V7_SHARD_MAX_ROWS: usize = 1 << 22;
+
+/// Default committed base-cell cap per Protocol `v7` trace shard
+/// (`600_000_000` cells = `~38.4 GiB` LDEs at `lb = 3`, keeping every shard
+/// 100% GPU-resident with `> 50 GiB` headroom on 96 GiB Blackwell cards).
+pub const DEFAULT_V7_SHARD_MAX_CELLS: u64 = 600_000_000;
+
+/// Read `IX_V7_SHARD_MAX_CELLS` if set (must be a positive integer), else
+/// [`DEFAULT_V7_SHARD_MAX_CELLS`].
+pub fn configured_v7_shard_max_cells() -> Result<u64, String> {
+  match std::env::var("IX_V7_SHARD_MAX_CELLS") {
+    Ok(raw) if !raw.trim().is_empty() => {
+      let n = raw.trim().parse::<u64>().map_err(|e| {
+        format!("invalid IX_V7_SHARD_MAX_CELLS {raw:?}: {e}")
+      })?;
+      if n == 0 {
+        return Err("IX_V7_SHARD_MAX_CELLS must be positive".into());
+      }
+      Ok(n)
+    },
+    _ => Ok(DEFAULT_V7_SHARD_MAX_CELLS),
+  }
+}
+
+/// Read `IX_V7_SHARD_MAX_ROWS` if set (must be a positive power of two), else
+/// [`DEFAULT_V7_SHARD_MAX_ROWS`].
+pub fn configured_v7_shard_max_rows() -> Result<usize, String> {
+  match std::env::var("IX_V7_SHARD_MAX_ROWS") {
+    Ok(raw) if !raw.trim().is_empty() => {
+      let n = raw.trim().parse::<usize>().map_err(|e| {
+        format!("invalid IX_V7_SHARD_MAX_ROWS {raw:?}: {e}")
+      })?;
+      if n == 0 || !n.is_power_of_two() {
+        return Err(format!(
+          "IX_V7_SHARD_MAX_ROWS must be a positive power of two, got {n}"
+        ));
+      }
+      Ok(n)
+    },
+    Ok(_) | Err(std::env::VarError::NotPresent) => {
+      Ok(DEFAULT_V7_SHARD_MAX_ROWS)
+    },
+    Err(e) => Err(format!("IX_V7_SHARD_MAX_ROWS: {e}")),
+  }
+}
+
+/// Read `IX_V7_RETENTION` (`retain` | `drop` | `drop-all`), defaulting to
+/// [`V7Retention::Drop`].
+pub fn configured_v7_retention() -> Result<V7Retention, String> {
+  match std::env::var("IX_V7_RETENTION") {
+    Ok(raw) if !raw.trim().is_empty() => {
+      match raw.trim().to_ascii_lowercase().as_str() {
+        "retain" => Ok(V7Retention::Retain),
+        "drop" | "regenerate" => Ok(V7Retention::Drop),
+        "drop-all" | "drop_all" | "dropall" => Ok(V7Retention::DropAll),
+        other => Err(format!(
+          "invalid IX_V7_RETENTION {other:?} (expected retain, drop, or drop-all)"
+        )),
+      }
+    },
+    Ok(_) | Err(std::env::VarError::NotPresent) => Ok(V7Retention::Drop),
+    Err(e) => Err(format!("IX_V7_RETENTION: {e}")),
+  }
+}
+
 struct V7SystemInner {
   program: Program,
   parameters: V7Parameters,
@@ -86,7 +163,8 @@ struct V7SystemInner {
 pub struct V7System(Arc<V7SystemInner>);
 
 impl V7System {
-  /// Prepare a CPU Protocol `v7` system enforcing the 128-bit PQ `CDHZ25` floor.
+  /// Prepare a standalone (non-segmented ROM) CPU Protocol `v7` system
+  /// enforcing the 128-bit PQ `CDHZ25` floor.
   pub fn prepare(
     program: &Program,
     parameters: V7Parameters,
@@ -94,8 +172,9 @@ impl V7System {
     Self::prepare_on_device(program, parameters, None)
   }
 
-  /// Prepare a Protocol `v7` system targeting an optional CUDA device (rejects
-  /// GPU requests in CPU-only builds and negative device indices).
+  /// Prepare a standalone (non-segmented ROM) Protocol `v7` system targeting
+  /// an optional CUDA device (rejects GPU requests in CPU-only builds and
+  /// negative device indices).
   pub fn prepare_on_device(
     program: &Program,
     parameters: V7Parameters,
@@ -111,20 +190,79 @@ impl V7System {
     })))
   }
 
-  /// Prepare a CPU Protocol `v7` system without enforcing the 128-bit PQ floor
-  /// (for fast unit tests and diagnostics only; never use in production).
+  /// Prepare a batch-capable (segmented `<ROM:w>` with `MEMSEG = 16` boundary
+  /// closures) CPU Protocol `v7` system supporting multi-shard `ShardFeed` /
+  /// `V7Retention::Drop` streaming while enforcing the 128-bit PQ floor.
+  pub fn prepare_batch(
+    program: &Program,
+    parameters: V7Parameters,
+  ) -> Result<Self, String> {
+    Self::prepare_batch_on_device(program, parameters, None)
+  }
+
+  /// Prepare a batch-capable (segmented `<ROM:w>`) Protocol `v7` system
+  /// targeting an optional CUDA device (Blackwell GPU-resident `ShardFeed` /
+  /// `V7Retention::Drop` streamed proving).
+  pub fn prepare_batch_on_device(
+    program: &Program,
+    parameters: V7Parameters,
+    device: Option<i32>,
+  ) -> Result<Self, String> {
+    let plan = program.plan()?;
+    let backend = V7Backend::for_batch_on_device(plan, parameters, device)?;
+    Ok(Self(Arc::new(V7SystemInner {
+      program: program.clone(),
+      parameters,
+      backend,
+      device,
+    })))
+  }
+
+  /// Prepare a CPU standalone Protocol `v7` system without enforcing the
+  /// 128-bit PQ floor (for fast unit tests and diagnostics only).
   #[doc(hidden)]
   pub fn prepare_below_floor(
     program: &Program,
     parameters: V7Parameters,
   ) -> Result<Self, String> {
+    Self::prepare_on_device_below_floor(program, parameters, None)
+  }
+
+  /// Prepare a standalone Protocol `v7` system on an optional CUDA device
+  /// without enforcing the 128-bit PQ floor (tests/diagnostics only).
+  #[doc(hidden)]
+  pub fn prepare_on_device_below_floor(
+    program: &Program,
+    parameters: V7Parameters,
+    device: Option<i32>,
+  ) -> Result<Self, String> {
     let plan = program.plan()?;
-    let backend = V7Backend::new_below_floor(plan, parameters)?;
+    let backend =
+      V7Backend::new_on_device_below_floor(plan, parameters, device)?;
     Ok(Self(Arc::new(V7SystemInner {
       program: program.clone(),
       parameters,
       backend,
-      device: None,
+      device,
+    })))
+  }
+
+  /// Prepare a batch-capable (segmented `<ROM:w>`) Protocol `v7` system on an
+  /// optional CUDA device without enforcing the 128-bit PQ floor (tests only).
+  #[doc(hidden)]
+  pub fn prepare_batch_on_device_below_floor(
+    program: &Program,
+    parameters: V7Parameters,
+    device: Option<i32>,
+  ) -> Result<Self, String> {
+    let plan = program.plan()?;
+    let backend =
+      V7Backend::for_batch_on_device_below_floor(plan, parameters, device)?;
+    Ok(Self(Arc::new(V7SystemInner {
+      program: program.clone(),
+      parameters,
+      backend,
+      device,
     })))
   }
 
@@ -138,6 +276,14 @@ impl V7System {
 
   pub fn device(&self) -> Option<i32> {
     self.0.device
+  }
+
+  pub fn is_segmented(&self) -> bool {
+    self.0.backend.is_segmented()
+  }
+
+  pub fn release_device_memory(&self) {
+    self.0.backend.release_device_memory();
   }
 
   pub fn vk_digest_64(&self) -> [u8; 64] {
@@ -201,24 +347,43 @@ impl V7System {
     Ok(proven)
   }
 
-  /// Prove an executed [`Execution`] under Protocol `v7` (`F9 00`), returning
-  /// the canonical proof bytes and (for `CDHZ25`-admitted parameters) the
-  /// 141-byte `F9 00 00 06` framed wire envelope.
-  pub fn prove_record(
+  /// Execute, prove with streamed multi-shard `ShardFeed` + `V7Retention::Drop`
+  /// on CPU or Blackwell CUDA, and self-verify one `MultiStark::ix_aggr_v7`
+  /// step (handling huge `1.5M+`-row self-recursive traces with bounded VRAM
+  /// and host RSS).
+  #[allow(clippy::too_many_arguments)]
+  pub fn prove_aggr_v7_streamed(
     &self,
-    record: &Execution<Field>,
+    streams: &AggrStreams<'_>,
+    allowed_blob: &[u8],
+    out_claim_bytes: &[u8],
+    max_rows: usize,
+    retention: V7Retention,
+    feed: Option<&ShardFeed>,
+  ) -> Result<V7StreamedProven, String> {
+    let (args, record) =
+      self.execute_aggr_v7(streams, allowed_blob, out_claim_bytes)?;
+    self.prove_record_streamed(
+      &record,
+      V7_AGGR_ENTRY,
+      &args,
+      &record.output,
+      max_rows,
+      retention,
+      feed,
+      true,
+    )
+  }
+
+  fn finish_v7_proven(
+    &self,
     entry: &str,
     args: &[Val],
     output: &[Val],
+    proof: V7BatchProof,
+    witness_ms: f64,
+    prove_ms: f64,
   ) -> Result<V7Proven, String> {
-    let t_wit = Instant::now();
-    let witness = self.0.backend.generate(record, entry, args)?;
-    let witness_ms = t_wit.elapsed().as_secs_f64() * 1_000.0;
-
-    let t_prove = Instant::now();
-    let proof = self.0.backend.prove(entry, args, output, witness)?;
-    let prove_ms = t_prove.elapsed().as_secs_f64() * 1_000.0;
-
     let claim_vals = self.0.backend.claim(entry, args, output)?;
     let vk_digest_64 = self.0.backend.vk_digest_64();
     let claim_digest_64 = hash_publics_v7(&claim_vals);
@@ -254,6 +419,77 @@ impl V7System {
     })
   }
 
+  /// Prove an executed [`Execution`] under Protocol `v7` (`F9 00`), returning
+  /// the canonical proof bytes and (for `CDHZ25`-admitted parameters) the
+  /// 141-byte `F9 00 00 06` framed wire envelope.
+  ///
+  /// Uses zero-host-lookup lazy Stage-1 streaming on standalone systems, and
+  /// `ShardFeed` + `V7Retention::Drop` incremental sharding on segmented batch
+  /// systems.
+  pub fn prove_record(
+    &self,
+    record: &Execution<Field>,
+    entry: &str,
+    args: &[Val],
+    output: &[Val],
+  ) -> Result<V7Proven, String> {
+    if self.is_segmented() {
+      let max_rows = configured_v7_shard_max_rows()?;
+      let retention = configured_v7_retention()?;
+      let feed = ShardFeed::matching_current()?;
+      return self
+        .prove_record_streamed(
+          record,
+          entry,
+          args,
+          output,
+          max_rows,
+          retention,
+          Some(&feed),
+          false,
+        )
+        .map(|s| s.proven);
+    }
+    let t_wit = Instant::now();
+    let traces = self.0.backend.generate_stage_1(record, entry, args)?;
+    let witness_ms = t_wit.elapsed().as_secs_f64() * 1_000.0;
+
+    let t_prove = Instant::now();
+    let proof = self.0.backend.prove_streaming(entry, args, output, traces)?;
+    let prove_ms = t_prove.elapsed().as_secs_f64() * 1_000.0;
+    self.finish_v7_proven(entry, args, output, proof, witness_ms, prove_ms)
+  }
+
+  /// Prove an executed [`Execution`] incrementally using cell-bounded trace
+  /// shards (at most [`configured_v7_shard_max_cells`] committed cells and
+  /// `max_rows` rows per circuit), [`V7Retention`] (`Retain` / `Drop` /
+  /// `DropAll`), and optional [`ShardFeed`] producer pipelining.
+  #[allow(clippy::too_many_arguments)]
+  pub fn prove_record_streamed(
+    &self,
+    record: &Execution<Field>,
+    entry: &str,
+    args: &[Val],
+    output: &[Val],
+    max_rows: usize,
+    retention: V7Retention,
+    feed: Option<&ShardFeed>,
+    verify: bool,
+  ) -> Result<V7StreamedProven, String> {
+    let max_cells = configured_v7_shard_max_cells()?;
+    let layout =
+      self.0.backend.cell_budget_layout(record, max_cells, max_rows)?;
+    let run = self.0.backend.prove_incremental_fed(
+      record, entry, args, output, &layout, retention, verify, feed,
+    )?;
+    let witness_ms = run.trace_seconds * 1_000.0;
+    let prove_ms = run.proving_seconds * 1_000.0;
+    let proof = run.proof.clone();
+    let proven = self
+      .finish_v7_proven(entry, args, output, proof, witness_ms, prove_ms)?;
+    Ok(V7StreamedProven { proven, run })
+  }
+
   /// Bind, execute, prove, and self-verify a [`Request`] under Protocol `v7`
   /// (`F9 00`).
   pub fn prove_request(
@@ -268,7 +504,8 @@ impl V7System {
     Ok(proven)
   }
 
-  /// Verify a decoded [`V7BatchProof`] against this system.
+  /// Verify a decoded [`V7BatchProof`] against this system (supports both
+  /// standalone single-shard and segmented multi-shard `MEMSEG` proofs).
   pub fn verify_proof(
     &self,
     entry: &str,
@@ -276,7 +513,12 @@ impl V7System {
     output: &[Val],
     proof: &V7BatchProof,
   ) -> Result<(), String> {
-    self.0.backend.verify(entry, args, output, proof)
+    if self.is_segmented() {
+      let claim = self.0.backend.claim(entry, args, output)?;
+      self.0.backend.verify_batch(&[claim], proof)
+    } else {
+      self.0.backend.verify(entry, args, output, proof)
+    }
   }
 
   /// Decode and verify raw canonical `V7BatchProof` bytes (without the 141-byte
@@ -293,7 +535,7 @@ impl V7System {
     if proof.to_bytes().map_err(|e| e.to_string())? != bytes {
       return Err("noncanonical or trailing v7 proof bytes".into());
     }
-    self.0.backend.verify(entry, args, output, &proof)?;
+    self.verify_proof(entry, args, output, &proof)?;
     Ok(proof.proofs.len())
   }
 
@@ -320,7 +562,7 @@ impl V7System {
     if header.claim_digest_64 != hash_publics_v7(&claim_vals) {
       return Err("v7 envelope claim_digest_64 mismatch".into());
     }
-    self.0.backend.verify(entry, args, output, &proof)?;
+    self.verify_proof(entry, args, output, &proof)?;
     Ok(header)
   }
 }
@@ -372,13 +614,25 @@ impl V7ZkSystem {
     program: &Program,
     parameters: V7Parameters,
   ) -> Result<Self, String> {
+    Self::prepare_on_device_below_floor(program, parameters, None)
+  }
+
+  /// Prepare a Protocol `v7-zk` system targeting an optional CUDA device
+  /// without enforcing the 128-bit PQ floor (tests/diagnostics only).
+  #[doc(hidden)]
+  pub fn prepare_on_device_below_floor(
+    program: &Program,
+    parameters: V7Parameters,
+    device: Option<i32>,
+  ) -> Result<Self, String> {
     let plan = program.plan()?;
-    let backend = V7ZkBackend::new_below_floor(plan, parameters)?;
+    let backend =
+      V7ZkBackend::new_on_device_below_floor(plan, parameters, device)?;
     Ok(Self(Arc::new(V7ZkSystemInner {
       program: program.clone(),
       parameters,
       backend,
-      device: None,
+      device,
     })))
   }
 
@@ -392,6 +646,10 @@ impl V7ZkSystem {
 
   pub fn device(&self) -> Option<i32> {
     self.0.device
+  }
+
+  pub fn release_device_memory(&self) {
+    self.0.backend.release_device_memory();
   }
 
   pub fn vk_digest_64(&self) -> [u8; 64] {
@@ -482,15 +740,16 @@ impl V7ZkSystem {
       check_v7_zk_seed(seed)?;
     }
     let t_wit = Instant::now();
-    let witness = self.0.backend.generate(record, entry, args)?;
+    let traces = self.0.backend.generate_stage_1(record, entry, args)?;
     let witness_ms = t_wit.elapsed().as_secs_f64() * 1_000.0;
 
     let t_prove = Instant::now();
     let proof = match zk_seed {
-      Some(seed) => {
-        self.0.backend.prove_with_seed(entry, args, output, witness, seed)?
-      },
-      None => self.0.backend.prove(entry, args, output, witness)?,
+      Some(seed) => self
+        .0
+        .backend
+        .prove_streaming_with_seed(entry, args, output, traces, seed)?,
+      None => self.0.backend.prove_streaming(entry, args, output, traces)?,
     };
     let prove_ms = t_prove.elapsed().as_secs_f64() * 1_000.0;
 
@@ -1151,11 +1410,35 @@ mod tests {
     let aggr_prog =
       Program::new(pkg.program, trace, Digest::of(&pkg_bytes)).expect("aggr prog");
 
+    let device: Option<i32> = if std::env::var("IX_V7_FORCE_CPU").as_deref() == Ok("1") {
+      None
+    } else if let Ok(raw) = std::env::var("IX_V7_CUDA_DEVICE") {
+      if raw.trim().is_empty() || raw.trim().eq_ignore_ascii_case("cpu") {
+        None
+      } else {
+        Some(raw.trim().parse::<i32>().expect("IX_V7_CUDA_DEVICE i32"))
+      }
+    } else {
+      #[cfg(feature = "cuda")]
+      {
+        Some(0)
+      }
+      #[cfg(not(feature = "cuda"))]
+      {
+        None
+      }
+    };
     let params = V7Parameters::INNER_DEFAULT;
     let leaf_prog = synthetic_ixvm_leaf_program();
-    let leaf_v7 = V7System::prepare(&leaf_prog, params).expect("leaf v7");
-    let aggr_v7 = V7System::prepare(&aggr_prog, params).expect("aggr v7");
-    let aggr_v7zk = V7ZkSystem::prepare(&aggr_prog, params).expect("aggr v7zk");
+    let leaf_v7 =
+      V7System::prepare_on_device(&leaf_prog, params, device).expect("leaf v7");
+    // Use segmented batch-capable `V7System::prepare_batch_on_device` so BOTH
+    // Hop 1a and TRUE SELF-RECURSIVE Hop 2a share the exact same `aggr_vk` and
+    // run multi-shard `ShardFeed` + `V7Retention::Drop` streaming on GPU/CPU!
+    let aggr_v7 = V7System::prepare_batch_on_device(&aggr_prog, params, device)
+      .expect("aggr v7 batch");
+    let aggr_v7zk = V7ZkSystem::prepare_on_device(&aggr_prog, params, device)
+      .expect("aggr v7zk");
 
     let leaf_vk = leaf_v7.vk_bytes().expect("leaf v7 vk");
     let aggr_vk = aggr_v7.vk_bytes().expect("aggr v7 vk");
@@ -1165,8 +1448,54 @@ mod tests {
     let allowed = v7_allowed_blob(&leaf_vk, leaf_entry, &aggr_vk, aggr_entry);
     assert_eq!(allowed.len(), 144);
 
+    let rss_mib = || -> f64 {
+      #[cfg(target_os = "linux")]
+      {
+        std::fs::read_to_string("/proc/self/status")
+          .ok()
+          .and_then(|s| {
+            s.lines()
+              .find(|l| l.starts_with("VmHWM:"))
+              .and_then(|l| l.split_whitespace().nth(1))
+              .and_then(|v| v.parse::<f64>().ok())
+          })
+          .map_or(0.0, |kb| kb / 1024.0)
+      }
+      #[cfg(not(target_os = "linux"))]
+      {
+        0.0
+      }
+    };
+    let vram_note = || -> String {
+      #[cfg(feature = "cuda")]
+      if let Some(dev) = device {
+        if let Ok(out) = std::process::Command::new("nvidia-smi")
+          .args([
+            "--query-gpu=memory.used,memory.free",
+            "--format=csv,noheader,nounits",
+            "-i",
+            &dev.to_string(),
+          ])
+          .output()
+          && out.status.success()
+        {
+          let text = String::from_utf8_lossy(&out.stdout);
+          let parts: Vec<&str> = text.trim().split(',').map(str::trim).collect();
+          if parts.len() == 2 {
+            return format!(
+              "vram_used={}MiB vram_free={}MiB",
+              parts[0], parts[1]
+            );
+          }
+        }
+        return format!("cuda:{dev}");
+      }
+      "cpu".to_owned()
+    };
+
     eprintln!(
-      "[v7-e2e] prepared: aggr_v7 circuits={}, aggr_v7zk circuits={}, aggr_entry={}, leaf_vk={}B, aggr_vk={}B, aggr_v7_vk_digest64={}, aggr_v7_vk_b2m16={}, aggr_v7zk_vk_digest64={}",
+      "[v7-e2e] prepared (device={device:?}, segmented={}): aggr_v7 circuits={}, aggr_v7zk circuits={}, aggr_entry={}, leaf_vk={}B, aggr_vk={}B, aggr_v7_vk_digest64={}, aggr_v7_vk_b2m16={}, aggr_v7zk_vk_digest64={}, rss_hwm={:.1}MiB {}",
+      aggr_v7.is_segmented(),
       aggr_v7.circuits(),
       aggr_v7zk.circuits(),
       aggr_entry,
@@ -1175,6 +1504,8 @@ mod tests {
       hex_bytes(&aggr_v7.vk_digest_64()),
       hex_bytes(&v7_vk_b2m16_digest(&aggr_vk)),
       hex_bytes(&aggr_v7zk.vk_digest_64()),
+      rss_mib(),
+      vram_note(),
     );
 
     // Two sorted 64-byte B2M16 addresses A < B.
@@ -1226,11 +1557,13 @@ mod tests {
     let (leaf0, leaf0_claims) = prove_leaf(&left_stmt);
     let (leaf1, leaf1_claims) = prove_leaf(&right_stmt);
     eprintln!(
-      "[v7-e2e] leaves proved (F9 00 CDHZ25 lb=3 q=187 qpow=28): leaf0={}B ({:.1}ms), leaf1={}B ({:.1}ms)",
+      "[v7-e2e] leaves proved (F9 00 CDHZ25 lb=3 q=187 qpow=28): leaf0={}B ({:.1}ms), leaf1={}B ({:.1}ms), rss_hwm={:.1}MiB {}",
       leaf0.proof_bytes.len(),
       leaf0.prove_ms,
       leaf1.proof_bytes.len(),
       leaf1.prove_ms,
+      rss_mib(),
+      vram_note(),
     );
 
     let keys = Keys { allowed: &allowed, ixvm: &leaf_vk, aggr: &aggr_vk };
@@ -1260,11 +1593,14 @@ mod tests {
       v7_outer_claim_aggr(aggr_entry, &allowed, &left_stmt.claim_bytes);
     let hop0_claims_bytes = v7_aggr_claims_bytes(&[&hop0_claim]);
     eprintln!(
-      "[v7-e2e] Shape 0 (wrap leaf -> F9 00): proof={}B, env={}B, witness={:.1}ms, prove={:.1}ms",
+      "[v7-e2e] Shape 0 (wrap leaf -> F9 00): proof={}B, env={}B, shards={}, witness={:.1}ms, prove={:.1}ms, rss_hwm={:.1}MiB {}",
       hop0.proof_bytes.len(),
       hop0_env.len(),
+      hop0.proof.proofs.len(),
       hop0.witness_ms,
       hop0.prove_ms,
+      rss_mib(),
+      vram_note(),
     );
 
     // 3. Hop 1a (Shape 2: flat pair leaf+leaf) -> transparent v7 (F9 00) outer proof.
@@ -1341,12 +1677,14 @@ mod tests {
       "tampered hop1 v7 proof must be rejected"
     );
     eprintln!(
-      "[v7-e2e] Hop 1a (Shape 2 pair leaf+leaf -> F9 00): proof={}B, env={}B, shards={}, witness={:.1}ms, prove={:.1}ms",
+      "[v7-e2e] Hop 1a (Shape 2 pair leaf+leaf -> F9 00): proof={}B, env={}B, shards={}, witness={:.1}ms, prove={:.1}ms, rss_hwm={:.1}MiB {}",
       hop1.proof_bytes.len(),
       hop1_env.len(),
       hop1.proof.proofs.len(),
       hop1.witness_ms,
       hop1.prove_ms,
+      rss_mib(),
+      vram_note(),
     );
 
     // 4. Hop 1b (Shape 2: flat pair leaf+leaf -> hiding F9 02 v7-zk outer proof).
@@ -1374,23 +1712,29 @@ mod tests {
       "tampered hop1b v7-zk proof must be rejected"
     );
     eprintln!(
-      "[v7-e2e] Hop 1b (Shape 2 pair leaf+leaf -> F9 02 v7-zk): proof={}B, env={}B, shards={}, witness={:.1}ms, prove={:.1}ms",
+      "[v7-e2e] Hop 1b (Shape 2 pair leaf+leaf -> F9 02 v7-zk): proof={}B, env={}B, shards={}, witness={:.1}ms, prove={:.1}ms, rss_hwm={:.1}MiB {}",
       hop1_zk.proof_bytes.len(),
       hop1_zk_env.len(),
       hop1_zk.proof.proofs.len(),
       hop1_zk.witness_ms,
       hop1_zk.prove_ms,
+      rss_mib(),
+      vram_note(),
     );
 
-    // 5. Hop 2a (Shape 1: wrap aggr — TRUE recursive self-verification of Hop 1a's
-    //    real 37-circuit F9 00 MultiStark::ix_aggr_v7 proof in-circuit!).
-    //    Note: unsharded V7Backend/V7ZkBackend lacks ShardFeed streaming for ~1.5M
-    //    blake2b_round rows, so we verify full in-circuit self-recursion + tamper
-    //    rejection here and prove Shape 1 -> F9 02 in Hop 2b below (< 4 GiB RSS).
+    // 5. Hop 2a (Shape 1: wrap aggr — TRUE SELF-RECURSIVE verification & live
+    //    streamed proving of Hop 1a's real 37-circuit ~15.9 MB F9 00 proof on
+    //    Blackwell GPU with ShardFeed + V7Retention::Drop!!).
     let hop1_claim =
       v7_outer_claim_aggr(aggr_entry, &allowed, &out_stmt.claim_bytes);
     let hop1_claims_bytes = v7_aggr_claims_bytes(&[&hop1_claim]);
-    if std::env::var("IX_V7_SELF_EXEC").is_ok() {
+    let do_self_prove = cfg!(feature = "cuda")
+      || std::env::var("IX_V7_SELF_PROVE").as_deref() == Ok("1");
+    let do_self_exec =
+      do_self_prove || std::env::var("IX_V7_SELF_EXEC").is_ok();
+    let mut hop2a_self_env_opt: Option<Vec<u8>> = None;
+    let mut hop2a_self_proof_opt: Option<Vec<u8>> = None;
+    if do_self_exec {
       let hop2_self_streams = wrap(
         keys,
         1,
@@ -1401,13 +1745,13 @@ mod tests {
         },
       );
       let t_self = Instant::now();
-      let self_rec = aggr_v7
+      let (self_args, self_rec) = aggr_v7
         .execute_aggr_v7(&hop2_self_streams, &allowed, &out_stmt.claim_bytes)
         .expect(
           "hop2a self-recursive MultiStark::ix_aggr_v7 verification must pass",
         );
-      let self_ms = t_self.elapsed().as_secs_f64() * 1000.0;
-      let self_instrs = self_rec.1.instructions;
+      let self_exec_ms = t_self.elapsed().as_secs_f64() * 1000.0;
+      let self_instrs = self_rec.instructions;
       let bad_hop2_self_streams = wrap(
         keys,
         1,
@@ -1427,19 +1771,137 @@ mod tests {
           .is_err(),
         "tampered self-recursive MultiStark::ix_aggr_v7 F9 00 proof must fail in-circuit"
       );
-      drop(self_rec);
+      let row_counts = aggr_v7
+        .backend()
+        .record_rows(&self_rec)
+        .expect("self-rec row counts");
+      let max_circ_rows = row_counts.iter().copied().max().unwrap_or(0);
+      let mut ranked: Vec<(usize, usize, &str, usize)> = row_counts
+        .iter()
+        .enumerate()
+        .map(|(ci, &r)| {
+          (
+            r,
+            ci,
+            aggr_v7.backend().circuit_names()[ci].as_str(),
+            aggr_v7.backend().system().circuits[ci].main_width,
+          )
+        })
+        .collect();
+      ranked.sort_by(|a, b| b.0.cmp(&a.0));
+      let top_summary: String = ranked
+        .iter()
+        .take(6)
+        .map(|(r, ci, name, w)| format!("#{ci}:{name}(rows={r},w={w})"))
+        .collect::<Vec<_>>()
+        .join(", ");
       eprintln!(
-        "[v7-e2e] Hop 2a (Shape 1 TRUE self-recursive execute on real 37-circuit F9 00 proof): ACCEPT in {:.1}ms (instructions={}) + 1-bit tamper REJECT",
-        self_ms, self_instrs,
+        "[v7-e2e] Hop 2a exec (Shape 1 TRUE self-recursive on real 37-circuit {}B F9 00 proof): ACCEPT in {:.1}ms (instructions={}, max_circuit_rows={}) + 1-bit tamper REJECT, top_circuits=[{}], rss_hwm={:.1}MiB {}",
+        hop1.proof_bytes.len(),
+        self_exec_ms,
+        self_instrs,
+        max_circ_rows,
+        top_summary,
+        rss_mib(),
+        vram_note(),
       );
+      if do_self_prove {
+        aggr_v7zk.release_device_memory();
+        let max_rows = std::env::var("IX_V7_SELF_MAX_ROWS")
+          .ok()
+          .and_then(|s| s.parse::<usize>().ok())
+          .unwrap_or(DEFAULT_V7_SHARD_MAX_ROWS);
+        let max_cells =
+          configured_v7_shard_max_cells().expect("IX_V7_SHARD_MAX_CELLS");
+        let retention =
+          configured_v7_retention().expect("IX_V7_RETENTION");
+        let preview_layout = aggr_v7
+          .backend()
+          .cell_budget_layout(&self_rec, max_cells, max_rows)
+          .expect("hop2a cell_budget_layout");
+        let s0_active = preview_layout.shards[0]
+          .circuits
+          .iter()
+          .filter(|c| c.height > 0)
+          .count();
+        let s0_max_h = preview_layout.shards[0]
+          .circuits
+          .iter()
+          .map(|c| c.height)
+          .max()
+          .unwrap_or(0);
+        let tail_max_h = preview_layout
+          .shards
+          .last()
+          .map(|s| s.circuits.iter().map(|c| c.height).max().unwrap_or(0))
+          .unwrap_or(0);
+        eprintln!(
+          "[v7-e2e] Hop 2a cell_budget_layout: shards={}, max_cells={max_cells}, max_rows={max_rows}, retention={retention:?}, shard0(active={s0_active}, max_h={s0_max_h}), last_shard(max_h={tail_max_h})",
+          preview_layout.shards.len(),
+        );
+        let feed = ShardFeed::matching_current().expect("shard feed");
+        let t_self_prove = Instant::now();
+        let streamed = aggr_v7
+          .prove_record_streamed(
+            &self_rec,
+            V7_AGGR_ENTRY,
+            &self_args,
+            &self_rec.output,
+            max_rows,
+            retention,
+            Some(&feed),
+            true,
+          )
+          .expect("hop2a TRUE self-recursive streamed v7 prove");
+        let self_wall_s = t_self_prove.elapsed().as_secs_f64();
+        let hop2a_env = streamed
+          .proven
+          .envelope_bytes
+          .as_ref()
+          .expect("hop2a F9 00 envelope");
+        aggr_v7
+          .verify_envelope(V7_AGGR_ENTRY, &self_args, &[], hop2a_env)
+          .expect("verify hop2a self-recursive F9 00 envelope");
+        let mut bad_hop2a = streamed.proven.proof_bytes.clone();
+        let mid2a = bad_hop2a.len() / 2;
+        bad_hop2a[mid2a] ^= 1;
+        assert!(
+          aggr_v7
+            .verify_proof_bytes(V7_AGGR_ENTRY, &self_args, &[], &bad_hop2a)
+            .is_err(),
+          "tampered hop2a self-recursive v7 proof must be rejected"
+        );
+        eprintln!(
+          "[v7-e2e] Hop 2a PROVED (TRUE SELF-RECURSIVE Shape 1 -> F9 00, ShardFeed pipelined={}, retention={retention:?}, max_rows={max_rows}): shards={} (ret={}, regen={}), proof={}B, env={}B, wall={:.2}s, trace={:.2}s, prove={:.2}s (r1={:.2}s, pin={:.2}s, r2={:.2}s, shard_prove={:.2}s, stall={:.2}s), verify={:.2}s, rss_hwm={:.1}MiB {}",
+          streamed.run.pipelined,
+          streamed.run.phases.shards_total,
+          streamed.run.phases.shards_retained,
+          streamed.run.phases.shards_regenerated,
+          streamed.proven.proof_bytes.len(),
+          hop2a_env.len(),
+          self_wall_s,
+          streamed.run.trace_seconds,
+          streamed.run.proving_seconds,
+          streamed.run.phases.round1_seconds,
+          streamed.run.pinning_seconds,
+          streamed.run.phases.round2_seconds,
+          streamed.run.phases.shard_prove_seconds,
+          streamed.run.stall_seconds,
+          streamed.run.verify_seconds,
+          rss_mib(),
+          vram_note(),
+        );
+        hop2a_self_env_opt = Some(hop2a_env.clone());
+        hop2a_self_proof_opt = Some(streamed.proven.proof_bytes);
+      }
+      drop(self_rec);
     }
 
-    // 6. Hop 2b (Shape 1: wrap aggr -> live hiding F9 02 v7-zk outer proof under < 4 GiB RSS!).
-    //    Verifies a real F9 00 ChildKind::Aggr (16-arg) proof inside MultiStark::ix_aggr_v7
-    //    and proves the outer F9 02 v7-zk envelope end-to-end.
+    // 6. Hop 2b (Shape 1: wrap aggr -> live hiding F9 02 v7-zk outer proof).
     let stub_aggr_prog = synthetic_aggr_child_program();
     let stub_aggr_v7 =
-      V7System::prepare(&stub_aggr_prog, params).expect("stub aggr v7");
+      V7System::prepare_on_device(&stub_aggr_prog, params, device)
+        .expect("stub aggr v7");
     let stub_aggr_vk = stub_aggr_v7.vk_bytes().expect("stub aggr vk");
     let stub_aggr_entry =
       stub_aggr_v7.entry_index("ix_aggr_stub", 16).expect("stub aggr entry");
@@ -1495,12 +1957,86 @@ mod tests {
       v7_outer_claim_aggr(aggr_entry, &allowed_s1, &out_stmt.claim_bytes);
     let hop2b_claims_bytes = v7_aggr_claims_bytes(&[&hop2b_claim]);
     eprintln!(
-      "[v7-e2e] Hop 2b (Shape 1 wrap aggr -> F9 02 v7-zk): proof={}B, env={}B, witness={:.1}ms, prove={:.1}ms, total={:.2}s",
+      "[v7-e2e] Hop 2b (Shape 1 wrap aggr -> F9 02 v7-zk): proof={}B, env={}B, witness={:.1}ms, prove={:.1}ms, rss_hwm={:.1}MiB {}",
       hop2b.proof_bytes.len(),
       hop2b_env.len(),
       hop2b.witness_ms,
       hop2b.prove_ms,
+      rss_mib(),
+      vram_note(),
+    );
+
+    // 7. Terminal `< 500 KiB` CertiWHIR ZK (`F9 05`, N=2^20, qpow=28) bound to
+    //    the verified root claim digest + `aggr_v7.vk_digest_64()`!
+    let do_whir = cfg!(feature = "cuda")
+      || std::env::var("IX_V7_WHIR_TERMINAL").as_deref() == Ok("1");
+    let mut whir_cdhz25_bytes: Option<Vec<u8>> = None;
+    let mut whir_v7j_bytes: Option<Vec<u8>> = None;
+    if do_whir {
+      use crate::whir::{
+        WHIR_MAX_PROOF_BYTES, WhirConfig, WhirDevice, WhirMode,
+        detect_whir_mode, prove_terminal_root, verify_hop4,
+      };
+      aggr_v7.release_device_memory();
+      aggr_v7zk.release_device_memory();
+      let whir_dev = WhirDevice::from_option(device);
+      for (label, cfg, slot) in [
+        (
+          "CDHZ25",
+          WhirConfig::cdhz25_zk().with_device(whir_dev),
+          &mut whir_cdhz25_bytes,
+        ),
+        (
+          "v7-J",
+          WhirConfig::v7_j_zk().with_device(whir_dev),
+          &mut whir_v7j_bytes,
+        ),
+      ] {
+        let t_w = Instant::now();
+        let w = prove_terminal_root(
+          &cfg,
+          &aggr_v7.vk_digest_64(),
+          &hop1.claim_digest_64,
+          Some(&zk_seed),
+        )
+        .expect("terminal CertiWHIR ZK prove");
+        let w_wall_ms = t_w.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(detect_whir_mode(&w.proof), Some(WhirMode::Zk));
+        assert!(
+          w.proof.len() < WHIR_MAX_PROOF_BYTES,
+          "terminal CertiWHIR {label} proof {} B must be < 500 KiB",
+          w.proof.len()
+        );
+        let (vroot, vms) = verify_hop4(&cfg, &w.proof).expect("verify whir");
+        assert_eq!(vroot, w.root0);
+        let mut bad_w = w.proof.clone();
+        *bad_w.last_mut().unwrap() ^= 1;
+        assert!(verify_hop4(&cfg, &bad_w).is_err(), "tampered whir rejected");
+        let trans_cfg = WhirConfig { mode: WhirMode::Transparent, ..cfg.clone() };
+        assert!(
+          verify_hop4(&trans_cfg, &w.proof).is_err(),
+          "cross-mode whir rejected"
+        );
+        eprintln!(
+          "[v7-e2e] Terminal CertiWHIR {label} ZK (F9 05, N=2^20, qpow=28, dev={}): proof={}B ({:.2} KiB < 500 KiB), prove={:.1}ms, wall={:.1}ms, verify={:.2}ms, rss_hwm={:.1}MiB {}",
+          whir_dev.label(),
+          w.proof.len(),
+          w.proof.len() as f64 / 1024.0,
+          w.stats.prove_ms,
+          w_wall_ms,
+          vms,
+          rss_mib(),
+          vram_note(),
+        );
+        *slot = Some(w.proof);
+      }
+    }
+
+    eprintln!(
+      "[v7-e2e] COMPLETE: total={:.2}s, peak_rss_hwm={:.1}MiB {}",
       t0.elapsed().as_secs_f64(),
+      rss_mib(),
+      vram_note(),
     );
 
     if let Ok(dump_dir) = std::env::var("IX_V7_E2E_DUMP_DIR") {
@@ -1516,9 +2052,21 @@ mod tests {
       std::fs::write(dir.join("hop1_v7zk_proof.bin"), &hop1_zk.proof_bytes)
         .unwrap();
       std::fs::write(dir.join("hop1_v7zk_envelope.bin"), hop1_zk_env).unwrap();
+      if let Some(env) = hop2a_self_env_opt {
+        std::fs::write(dir.join("hop2a_self_v7_envelope.bin"), env).unwrap();
+      }
+      if let Some(raw) = hop2a_self_proof_opt {
+        std::fs::write(dir.join("hop2a_self_v7_proof.bin"), raw).unwrap();
+      }
       std::fs::write(dir.join("hop2b_claims.bin"), &hop2b_claims_bytes)
         .unwrap();
       std::fs::write(dir.join("hop2b_v7zk_envelope.bin"), hop2b_env).unwrap();
+      if let Some(w) = whir_cdhz25_bytes {
+        std::fs::write(dir.join("hop4_whir_cdhz25_zk.bin"), w).unwrap();
+      }
+      if let Some(w) = whir_v7j_bytes {
+        std::fs::write(dir.join("hop4_whir_v7j_zk.bin"), w).unwrap();
+      }
       eprintln!("[v7-e2e] dumped live artifacts to {dump_dir}");
     }
   }
