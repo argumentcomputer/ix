@@ -6,6 +6,7 @@ import IxOS.Util.Lines
 import IxOS.Util.Grepn
 import IxOS.Util.Grepv
 import IxOS.Util.Lower
+import IxOS.Util.Replace
 import IxOS.Util.Uniq
 
 /-!
@@ -30,6 +31,7 @@ open IxOS.Util.Lines
 open IxOS.Util.Grepn
 open IxOS.Util.Grepv
 open IxOS.Util.Lower
+open IxOS.Util.Replace
 open IxOS.Util.Uniq
 
 /-- `ix-print`: zero-FS streaming console stdout sink (`capStreamWc`). -/
@@ -63,6 +65,10 @@ def grepvStep (st : GrepvState) (ev : StreamActorEvent) : StreamActorStep GrepvS
 /-- `ix-lower`: lossless streaming ASCII lowercase transform (`capStreamXform`). -/
 def lowerStep (st : LowerState) (ev : StreamActorEvent) : StreamActorStep LowerState :=
   runStreamLower st ev
+
+/-- `ix-replace`: streaming literal substring find-and-replace (`capStreamXformPair`). -/
+def replaceStep (st : ReplaceState) (ev : StreamActorEvent) : StreamActorStep ReplaceState :=
+  runStreamReplacePair st ev
 
 /-- `ix-uniq`: streaming consecutive duplicate-line deduplicator (`capStreamXform`). -/
 def uniqStep (st : UniqState) (ev : StreamActorEvent) : StreamActorStep UniqState :=

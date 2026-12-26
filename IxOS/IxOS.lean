@@ -13,6 +13,7 @@ import IxOS.Util.Lines
 import IxOS.Util.Grepn
 import IxOS.Util.Grepv
 import IxOS.Util.Lower
+import IxOS.Util.Replace
 import IxOS.Util.Uniq
 import IxOS.Shell
 import IxOS.Steward

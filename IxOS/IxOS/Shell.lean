@@ -1103,6 +1103,7 @@ ix-lines|ix stream pipe xform lines slice range pair|100% Ix filter: emits 1-ind
 ix-grepn|ix stream pipe xform grep search match line number dyn|100% Ix filter: keeps matching lines prefixed with line number|ix_grepn.ixsip
 ix-grepv|ix stream pipe xform grep invert exclude filter dyn|100% Ix filter: keeps lines NOT matching <pattern>|ix_grepv.ixsip
 ix-lower|ix stream pipe xform lower ascii lowercase|100% Ix transform: Stream -> ASCII lowercase -> Stream|ix_lower.ixsip
+ix-replace|ix stream pipe xform replace sed edit substitute pair|100% Ix transform: literal substring find-and-replace <old> <new>|ix_replace.ixsip
 ix-uniq|ix stream pipe xform uniq dedup duplicate lines|100% Ix filter: collapses adjacent duplicate lines in Stream|ix_uniq.ixsip
 ix-fib|ix ixcc math compute store|100% Ix StepMachine fib(n) (no FS cap; on-demand Store load)|ix_fib.ixsip
 fib|math compute fibonacci|Compute Fibonacci(n) natively (arg: n; no FS cap)|
@@ -1126,6 +1127,7 @@ private def catalogSpecs : List (UInt64 × Hash256) :=
     (capStreamXformDyn, ixGrepnAddr),
     (capStreamXformDyn, ixGrepvAddr),
     (capStreamXform, ixLowerAddr),
+    (capStreamXformPair, ixReplaceAddr),
     (capStreamXform, ixUniqAddr),
     (capCompute, ixFibAddr), (capCompute, fibAddr),
     (capCompute, primesAddr), (capCompute, sleeperAddr) ]
