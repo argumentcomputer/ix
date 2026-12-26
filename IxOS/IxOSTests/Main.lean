@@ -18,7 +18,11 @@ import IxOS
      write access;
    - Cooperative M:N round-robin fuel-safepoint scheduling (`dispatch` / `yieldFuel`);
    - Forcible SIP kill reclaiming 100% of private slabs, in-flight channel exchange slabs, and
-     frozen-arena references without disturbing peer SIPs.
+     frozen-arena references without disturbing peer SIPs;
+   - Unique network driver (`netHolder`), zero-race NIC DMA slab pinning (`pinSlabForNet` /
+     `unpinSlabFromNet`), wire packet codecs & RFC 1071 checksums (`IxOS.NetPacket`),
+     capability policy attenuation (`NetPolicy`), RFC 9293 TCP FSM, and HTTP/1.1 framing
+     (`IxOS.Net`).
 -/
 
 set_option autoImplicit false
@@ -244,6 +248,192 @@ open IxOS
 
 /-- info: 'IxOS.Steward.runStewardClientActor' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.Steward.runStewardClientActor
+
+/-- info: 'IxOS.MemPool.Slab.netDma_not_writable' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.MemPool.Slab.netDma_not_writable
+
+/-- info: 'IxOS.pinSlabForNet_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.pinSlabForNet_wellFormed
+
+/-- info: 'IxOS.unpinSlabFromNet_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.unpinSlabFromNet_wellFormed
+
+/-- info: 'IxOS.reclaimNetDma_wellFormed' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.reclaimNetDma_wellFormed
+
+/-- info: 'IxOS.grantNetDriver_unique' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.grantNetDriver_unique
+
+/-- info: 'IxOS.netDriver_revoked_on_exit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.netDriver_revoked_on_exit
+
+/-- info: 'IxOS.netDriver_revoked_on_kill' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.netDriver_revoked_on_kill
+
+/-- info: 'IxOS.pinSlabForNet_non_holder_refused' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.pinSlabForNet_non_holder_refused
+
+/-- info: 'IxOS.unpinSlabFromNet_non_holder_refused' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.unpinSlabFromNet_non_holder_refused
+
+/-- info: 'IxOS.pinSlabForNet_revokes_cpu_write' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.pinSlabForNet_revokes_cpu_write
+
+/-- info: 'IxOS.unpinSlabFromNet_restores_owner' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.unpinSlabFromNet_restores_owner
+
+/-- info: 'IxOS.non_holder_no_net_dma_ops' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.non_holder_no_net_dma_ops
+
+/-- info: 'IxOS.NetPacket.Ipv4Addr.ofUInt32_toUInt32' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetPacket.Ipv4Addr.ofUInt32_toUInt32
+
+/-- info: 'IxOS.NetPacket.Ipv4Addr.ofBeBytes_toBeBytes' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.NetPacket.Ipv4Addr.ofBeBytes_toBeBytes
+
+/-- info: 'IxOS.NetPacket.Ipv4Addr.isLoopback_iff_u32' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetPacket.Ipv4Addr.isLoopback_iff_u32
+
+/-- info: 'IxOS.NetPacket.Cidr4.contains_self' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetPacket.Cidr4.contains_self
+
+/-- info: 'IxOS.NetPacket.Cidr4.loopback_contains_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetPacket.Cidr4.loopback_contains_iff
+
+/-- info: 'IxOS.NetPacket.decodeEthHeader_encodeEthHeader' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetPacket.decodeEthHeader_encodeEthHeader
+
+/-- info: 'IxOS.NetPacket.onesCompAdd_comm' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetPacket.onesCompAdd_comm
+
+/-- info: 'IxOS.NetPacket.onesCompAdd_assoc' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetPacket.onesCompAdd_assoc
+
+/-- info: 'IxOS.NetPacket.inetChecksum_insert_zero_slot' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetPacket.inetChecksum_insert_zero_slot
+
+/-- info: 'IxOS.NetPacket.inetChecksum_append_self' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetPacket.inetChecksum_append_self
+
+/-- info: 'IxOS.NetPacket.inetChecksum_rfc1071_vector' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetPacket.inetChecksum_rfc1071_vector
+
+/-- info: 'IxOS.NetPacket.encodeIpv4Header_checksum_valid' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetPacket.encodeIpv4Header_checksum_valid
+
+/-- info: 'IxOS.NetPacket.decodeIpv4Header_encodeIpv4Header' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetPacket.decodeIpv4Header_encodeIpv4Header
+
+/-- info: 'IxOS.NetPacket.decodeIpv4Header_rejects_bad_version' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetPacket.decodeIpv4Header_rejects_bad_version
+
+/-- info: 'IxOS.NetPacket.decodeIpv4Header_rejects_bad_checksum' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetPacket.decodeIpv4Header_rejects_bad_checksum
+
+/-- info: 'IxOS.NetPacket.decodeUdpHeader_encodeUdpHeader' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetPacket.decodeUdpHeader_encodeUdpHeader
+
+/-- info: 'IxOS.NetPacket.decodeUdpPacket_encodeUdpPacket' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetPacket.decodeUdpPacket_encodeUdpPacket
+
+/-- info: 'IxOS.NetPacket.udpTransmitChecksum_valid' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetPacket.udpTransmitChecksum_valid
+
+/-- info: 'IxOS.NetPacket.TcpFlags.ofUInt8_toUInt8' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetPacket.TcpFlags.ofUInt8_toUInt8
+
+/-- info: 'IxOS.NetPacket.decodeTcpHeader_encodeTcpHeader' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetPacket.decodeTcpHeader_encodeTcpHeader
+
+/-- info: 'IxOS.NetPacket.decodeArp_encodeArp' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetPacket.decodeArp_encodeArp
+
+/-- info: 'IxOS.NetPacket.decapsulateUdpIpv4_encapsulateUdpIpv4' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetPacket.decapsulateUdpIpv4_encapsulateUdpIpv4
+
+/-- info: 'IxOS.NetPacket.decapsulateUdpIpv4_rejects_non_udp' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.NetPacket.decapsulateUdpIpv4_rejects_non_udp
+
+/-- info: 'IxOS.Net.NetPolicy.toMask_ofMask' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Net.NetPolicy.toMask_ofMask
+
+/-- info: 'IxOS.Net.NetPolicy.canMint_refl' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Net.NetPolicy.canMint_refl
+
+/-- info: 'IxOS.Net.NetPolicy.canMint_trans' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Net.NetPolicy.canMint_trans
+
+/-- info: 'IxOS.Net.NetPolicy.canMint_non_amplification' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Net.NetPolicy.canMint_non_amplification
+
+/-- info: 'IxOS.Net.NetPolicy.loopbackOnly_confines_connect' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.Net.NetPolicy.loopbackOnly_confines_connect
+
+/-- info: 'IxOS.Net.NetPolicy.loopbackOnly_confines_udpSend' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.Net.NetPolicy.loopbackOnly_confines_udpSend
+
+/-- info: 'IxOS.Net.NetPolicy.portRange_confines_connect' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Net.NetPolicy.portRange_confines_connect
+
+/-- info: 'IxOS.Net.NetPolicy.empty_denies_all' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.Net.NetPolicy.empty_denies_all
+
+/-- info: 'IxOS.Net.NetPolicy.socketQuota_enforced' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Net.NetPolicy.socketQuota_enforced
+
+/-- info: 'IxOS.Net.tcpStep_closed_rejects_data' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.Net.tcpStep_closed_rejects_data
+
+/-- info: 'IxOS.Net.tcpStep_send_requires_canSend' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.Net.tcpStep_send_requires_canSend
+
+/-- info: 'IxOS.Net.tcpStep_recv_requires_canRecv' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.Net.tcpStep_recv_requires_canRecv
+
+/-- info: 'IxOS.Net.tcpStep_rst_always_closes' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.Net.tcpStep_rst_always_closes
+
+/-- info: 'IxOS.Net.tcp_client_handshake_established' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.Net.tcp_client_handshake_established
+
+/-- info: 'IxOS.Net.tcp_server_handshake_established' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.Net.tcp_server_handshake_established
+
+/-- info: 'IxOS.Net.tcp_active_close_reaches_closed' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.Net.tcp_active_close_reaches_closed
+
+/-- info: 'IxOS.Net.tcp_passive_close_reaches_closed' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.Net.tcp_passive_close_reaches_closed
+
+/-- info: 'IxOS.Net.HttpMethod.ofString_toString' does not depend on any axioms -/
+#guard_msgs in #print axioms IxOS.Net.HttpMethod.ofString_toString
+
+/-- info: 'IxOS.Net.parseHttpRequest_formatHttpRequest' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Net.parseHttpRequest_formatHttpRequest
+
+/-- info: 'IxOS.Net.parseHttpResponse_formatHttpResponse' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Net.parseHttpResponse_formatHttpResponse
+
+/-- info: 'IxOS.Net.parseHttpRequest_rejects_empty' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Net.parseHttpRequest_rejects_empty
+
+/-- info: 'IxOS.Net.parseHttpRequest_rejects_bad_method' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Net.parseHttpRequest_rejects_bad_method
+
+/-- info: 'IxOS.Net.parseHttpRequest_rejects_bare_lf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Net.parseHttpRequest_rejects_bare_lf
+
+/-- info: 'IxOS.Net.parseHttpRequest_rejects_crlf_in_path' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Net.parseHttpRequest_rejects_crlf_in_path
+
+/-- info: 'IxOS.Net.sampleHttpRequest_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Net.sampleHttpRequest_wellFormed
+
+/-- info: 'IxOS.Net.sampleHttpResponse_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Net.sampleHttpResponse_wellFormed
+
+/-- info: 'IxOS.Net.runNetActor' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxOS.Net.runNetActor
 
 /-! ## 2. Concrete Non-Vacuity Witness -/
 
@@ -897,8 +1087,199 @@ def runFsTests : IO Unit := do
     (gStreamed == gDirect && gDirect == gExpected &&
      Stream.grepAll "NO_MATCH".toByteArray.data.toList mixed == [])
 
+
+def runNetTests : IO Unit := do
+  -- 1. Monitor Networking & Zero-Race NIC DMA Slab Pinning Scenario
+  let netAddr := Digest.ofNats 0x4E 0x45 0x54 0x01
+  let netMod : CodeModule :=
+    { id := 0, elfHash := Digest.ofNats 0x4E 0x45 0x54 0xAA,
+      envRoot := Digest.ofNats 1 2 3 4, targetAddr := netAddr,
+      codeBase := 0xFFFFFFFFC0001000, textSize := 4096,
+      ring0Admitted := true,
+      entries := [{ targetAddr := netAddr, textOffset := 0, kind := .actor,
+                    params := [], retType := typePacket }] }
+  let nSt0 := MonitorState.init 2 (MemPool.mkUniform 0xFFFF880000000000 65536 4 4)
+  let (nSt1, rAdm) := nSt0.step (.admitCode netMod)
+  let (nSt2, rSp0) := nSt1.step (.spawnSip 0 1000 0xFFFF880000100000 4096) -- netSip = 0
+  let (nSt3, rSp1) := nSt2.step (.spawnSip 0 1000 0xFFFF880000200000 4096) -- otherSip = 1
+  let (nSt4, rGr0) := nSt3.step (.grantNetDriver 0)
+  let (nSt4Dup, rGr1Dup) := nSt4.step (.grantNetDriver 1) -- duplicate net driver MUST fail closed
+  check "grantNetDriver succeeds for netSip 0 and refuses duplicate grant to otherSip 1"
+    (rAdm == .codeAdmitted 0 false && rSp0 == .sipSpawned 0 && rSp1 == .sipSpawned 1 &&
+     rGr0 == .ok && nSt4.netHolder == some 0 &&
+     rGr1Dup == .rejected "net driver capability already held or sip not live" &&
+     nSt4Dup == nSt4)
+
+  let (nSt5, rAlloc) := nSt4.step (.allocSlab 0 4)
+  -- Adversarial: non-holder `otherSip = 1` attempting `pinSlabForNet` must fail closed
+  let (nSt5BadPin, rBadPin) := nSt5.step (.pinSlabForNet 1 0 7)
+  -- Positive: `netSip = 0` pins slab 0 onto NIC ring 7 -> owner = `.netDma 0 4 7`, CPU write revoked
+  let (nSt6, rPinOk) := nSt5.step (.pinSlabForNet 0 0 7)
+  let slab6 := nSt6.mem.findSlab? 0
+  check "pinSlabForNet refuses non-holder, pins slab to .netDma, and revokes CPU write access"
+    (rAlloc == .slabAllocated 0 &&
+     rBadPin == .rejected "missing net driver capability" && nSt5BadPin == nSt5 &&
+     rPinOk == .ok &&
+     slab6.map (·.owner) == some (.netDma 0 4 7) &&
+     slab6.map (·.writableBy 0) == some false &&
+     slab6.map (·.writableBy 1) == some false)
+
+  -- Adversarial: non-holder `unpinSlabFromNet` AND wrong ring ID from holder must fail closed
+  let (nSt6BadHolder, rUnpinBadHolder) := nSt6.step (.unpinSlabFromNet 1 0 7)
+  let (nSt6BadRing, rUnpinBadRing) := nSt6.step (.unpinSlabFromNet 0 0 99)
+  -- Positive: holder unpins with matching ring 7 -> restores `.sipPrivate 0 4` & CPU write access
+  let (nSt7, rUnpinOk) := nSt6.step (.unpinSlabFromNet 0 0 7)
+  let slab7 := nSt7.mem.findSlab? 0
+  check "unpinSlabFromNet refuses non-holder & ring mismatch, restores .sipPrivate on valid unpin"
+    (rUnpinBadHolder == .rejected "missing net driver capability" && nSt6BadHolder == nSt6 &&
+     rUnpinBadRing == .rejected "net dma ring mismatch" && nSt6BadRing == nSt6 &&
+     rUnpinOk == .ok &&
+     slab7.map (·.owner) == some (.sipPrivate 0 4) &&
+     slab7.map (·.writableBy 0) == some true)
+
+  -- Re-pin slab 0 and forcibly kill `netSip = 0` -> `netHolder` cleared, slab reclaimed to `.free`,
+  -- and `otherSip = 1` can now take over `grantNetDriver` (and clean exit revokes it again).
+  let (nSt8, rRepin) := nSt7.step (.pinSlabForNet 0 0 7)
+  let (nSt9, rKillNet) := nSt8.step (.killSip 0 .monitorKill)
+  let (nSt10, rGr1Now) := nSt9.step (.grantNetDriver 1)
+  let (nSt11, rExit1) := nSt10.step (.exitSip 1 0)
+  check "killSip revokes netHolder, reclaims .netDma slab to .free, and allows grantNetDriver takeover"
+    (rRepin == .ok && rKillNet == .ok &&
+     nSt9.netHolder == none &&
+     (nSt9.mem.findSlab? 0).map (·.owner) == some .free &&
+     rGr1Now == .ok && nSt10.netHolder == some 1 &&
+     rExit1 == .ok && nSt11.netHolder == none && nSt11.mem.freeSlabCount == 4)
+
+  -- 2. Wire Packet Codecs & RFC 1071 Checksum Scenario (`IxOS.NetPacket`)
+  let rfcVec : List UInt8 := [0x00, 0x01, 0xf2, 0x03, 0xf4, 0xf5, 0xf6, 0xf7]
+  let rfcCsum := NetPacket.inetChecksum rfcVec
+  let rfcChecked := rfcVec ++ NetPacket.u16ToBe rfcCsum
+  let rfcCorrupt := rfcChecked.set 3 (rfcChecked[3]! ^^^ 0x01)
+  check "RFC 1071 Section 3 checksum vector = 0x220D, self-verifies, and rejects corruption"
+    (rfcCsum == 0x220D &&
+     NetPacket.verifyInetChecksum rfcChecked == true &&
+     NetPacket.verifyInetChecksum rfcCorrupt == false)
+
+  let macDst : NetPacket.MacAddr := ⟨0x52, 0x54, 0x00, 0x12, 0x34, 0x56⟩
+  let macSrc : NetPacket.MacAddr := ⟨0x52, 0x54, 0x00, 0xAB, 0xCD, 0xEF⟩
+  let ethHdr : NetPacket.EthHeader :=
+    { dst := macDst, src := macSrc, etherType := NetPacket.etherTypeIpv4 }
+  let ethBytes := NetPacket.encodeEthHeader ethHdr
+  let ethTrail : List UInt8 := [0xDE, 0xAD]
+  check "Ethernet II header 14B roundtrip + short-frame rejection"
+    (ethBytes.length == 14 &&
+     NetPacket.decodeEthHeader (ethBytes ++ ethTrail) == some (ethHdr, ethTrail) &&
+     NetPacket.decodeEthHeader (ethBytes.take 13) == none)
+
+  let ipSrc : NetPacket.Ipv4Addr := ⟨10, 0, 2, 15⟩
+  let ipDst : NetPacket.Ipv4Addr := ⟨10, 0, 2, 2⟩
+  let ipHdr : NetPacket.Ipv4Header :=
+    { dscpEcn := 0, totalLen := 40, ident := 0x1234, flagsFrag := 0x4000,
+      ttl := 64, proto := NetPacket.protoTcp, src := ipSrc, dst := ipDst }
+  let ipBytes := NetPacket.encodeIpv4Header ipHdr
+  let ipCorrupt := ipBytes.set 8 (ipBytes[8]! ^^^ 0x01) -- flip TTL bit -> invalid checksum
+  let ipBadVer := ipBytes.set 0 0x65 -- IPv6 version nibble -> must fail closed
+  check "IPv4 header 20B roundtrip, valid RFC 1071 checksum, and corrupted/bad-version rejection"
+    (ipBytes.length == 20 &&
+     NetPacket.verifyInetChecksum ipBytes == true &&
+     NetPacket.decodeIpv4Header ipBytes == some (ipHdr, []) &&
+     NetPacket.verifyInetChecksum ipCorrupt == false &&
+     NetPacket.decodeIpv4Header ipCorrupt == none &&
+     NetPacket.decodeIpv4Header ipBadVer == none)
+
+  let udpPayload : List UInt8 := "IxOS-UDP-wire!".toByteArray.data.toList
+  let udpWire := NetPacket.encapsulateUdpIpv4 ipSrc ipDst 12345 8080 udpPayload 0x42 64
+  let udpWireCorrupt := udpWire.set (udpWire.length - 1) (udpWire[udpWire.length - 1]! ^^^ 0xFF)
+  check "UDP-over-IPv4 encapsulate/decapsulate roundtrip + corrupted UDP & non-UDP rejection"
+    (udpWire.length == 28 + udpPayload.length &&
+     NetPacket.decapsulateUdpIpv4 udpWire ==
+       some { src := ipSrc, dst := ipDst, srcPort := 12345, dstPort := 8080, payload := udpPayload } &&
+     NetPacket.decapsulateUdpIpv4 udpWireCorrupt == none &&
+     NetPacket.decapsulateUdpIpv4 (ipBytes ++ [1, 2, 3, 4]) == none)
+
+  let tcpFlags : NetPacket.TcpFlags := { syn := true, ack := true, psh := true }
+  let tcpHdr : NetPacket.TcpHeader :=
+    { srcPort := 443, dstPort := 54321, seqNum := 0x01020304, ackNum := 0x05060708,
+      flags := tcpFlags, window := 65535, checksum := 0xBEEF, urgentPtr := 0 }
+  let tcpBytes := NetPacket.encodeTcpHeader tcpHdr
+  let arpPkt : NetPacket.ArpPacket :=
+    { op := .request, sha := macSrc, spa := ipSrc, tha := NetPacket.MacAddr.zero, tpa := ipDst }
+  let arpBytes := NetPacket.encodeArp arpPkt
+  let arpBadOp := arpBytes.set 7 0x09 -- invalid ARP opcode 9
+  let cidrLo : NetPacket.Cidr4 := { network := ⟨127, 0, 0, 0⟩, prefixLen := 8 }
+  check "TCP header 20B, ARP 28B, IPv4/CIDR codecs roundtrip & fail closed on malformed inputs"
+    (NetPacket.TcpFlags.ofUInt8 tcpFlags.toUInt8 == tcpFlags &&
+     tcpBytes.length == 20 &&
+     NetPacket.decodeTcpHeader tcpBytes == some (tcpHdr, []) &&
+     NetPacket.decodeTcpHeader (tcpBytes.take 19) == none &&
+     arpBytes.length == 28 &&
+     NetPacket.decodeArp arpBytes == some (arpPkt, []) &&
+     NetPacket.decodeArp arpBadOp == none &&
+     NetPacket.Ipv4Addr.ofUInt32 ipSrc.toUInt32 == ipSrc &&
+     cidrLo.contains NetPacket.Ipv4Addr.localhost == true &&
+     cidrLo.contains ⟨8, 8, 8, 8⟩ == false &&
+     ({ network := ⟨127, 0, 0, 0⟩, prefixLen := 33 } : NetPacket.Cidr4).contains ⟨127, 0, 0, 1⟩ == false)
+
+  -- 3. Capability Policy Attenuation, RFC 9293 TCP FSM & HTTP/1.1 Codec Scenario (`IxOS.Net`)
+  let parentPol := Net.NetPolicy.ofMask Net.capMaskLoopbackAll.toNat 8000 8999 16
+  let childOk : Net.NetPolicy :=
+    { allowTcpConnect := true, allowTcpListen := false, allowUdp := false, allowExternal := false,
+      portMin := 8080, portMax := 8080, maxSockets := 4 }
+  let ipLo := (Net.mkIpv4 127 0 0 1).toUInt32
+  let ipExt := (Net.mkIpv4 8 8 8 8).toUInt32
+  check "NetPolicy.canMint allows strict attenuation and rejects every form of amplification"
+    (Net.NetPolicy.toMask parentPol == 7 &&
+     parentPol.canMint childOk == true &&
+     parentPol.canMint { childOk with allowExternal := true } == false &&
+     childOk.canMint { childOk with allowTcpListen := true } == false &&
+     parentPol.canMint { childOk with portMin := 7999 } == false &&
+     parentPol.canMint { childOk with portMax := 9000 } == false &&
+     parentPol.canMint { childOk with maxSockets := 17 } == false)
+
+  check "NetPolicy loopback, port-range, protocol-bit & socket-quota confinement"
+    (childOk.permits (.tcpConnect ipLo 8080) 0 == true &&
+     childOk.permits (.tcpConnect ipExt 8080) 0 == false &&
+     childOk.permits (.tcpConnect ipLo 8081) 0 == false &&
+     childOk.permits (.tcpConnect ipLo 8080) 4 == false &&
+     childOk.permits (.tcpListen ipLo 8080) 0 == false)
+
+  check "RFC 9293 TCP FSM handshakes, established data, close trajectories, RST abort & closed refusal"
+    (Net.tcpSteps .closed [.activeOpen, .recvSynAck] == some .established &&
+     Net.tcpSteps .closed [.passiveOpen, .recvSyn, .recvAck] == some .established &&
+     Net.tcpStep .established .appSend == some .established &&
+     Net.tcpStep .established .appRecv == some .established &&
+     Net.tcpStep .established .recvRst == some .closed &&
+     Net.tcpSteps .established [.appClose, .recvAck, .recvFin, .timeout2Msl] == some .closed &&
+     Net.tcpSteps .established [.recvFin, .appClose, .recvAck] == some .closed &&
+     Net.tcpStep .closed .appSend == none &&
+     Net.tcpStep .closed .appRecv == none &&
+     Net.tcpStep .synSent .appSend == none)
+
+  let httpReq : Net.HttpRequest :=
+    { method := .get
+      path := "/status"
+      headers := [{ name := "Host", value := "127.0.0.1:8080" },
+                  { name := "User-Agent", value := "IxOS-Net" }]
+      body := "" }
+  let httpResp : Net.HttpResponse :=
+    { statusCode := 200
+      reason := "OK"
+      headers := [{ name := "Content-Type", value := "application/json" }]
+      body := "{\"ok\":true}\r\n" }
+  check "HTTP/1.1 GET /status & 200 OK roundtrip + fail-closed CRLF-injection & bare-LF rejection"
+    (Net.parseHttpRequest (Net.formatHttpRequest httpReq) == some httpReq &&
+     Net.parseHttpResponse (Net.formatHttpResponse httpResp) == some httpResp &&
+     Net.parseHttpRequest "GET /status\r\nX-Injected: evil HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n" == none &&
+     Net.parseHttpRequest "GET /status HTTP/1.1\nHost: 127.0.0.1\n\n" == none &&
+     Net.parseHttpRequest "HACK /status HTTP/1.1\r\n\r\n" == none &&
+     Net.parseHttpRequest "GET /status HTTP/1.0\r\n\r\n" == none &&
+     Net.parseHttpResponse "HTTP/1.1 99 OK\r\n\r\n" == none)
+
+  IO.println "ALL IXOS NETWORKING TESTS PASSED!"
+
 end IxOSTests
 
 def main : IO Unit := do
   IxOSTests.runAll
   IxOSTests.runFsTests
+  IxOSTests.runNetTests

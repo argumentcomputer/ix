@@ -297,6 +297,31 @@ and raw persistent-memory (`mmap`-of-live-pointers) storage:
   channel endpoints (`.chanSend` / `.chanRecv`) let a Shell SIP hand attenuated `DirCap`s—or
   swap in an alternative in-memory/encrypted/overlay FS SIP—to any child SIP at `spawnEntry`.
 
+### 2.8 Networking Architecture (Stage 1 Linux Sockets + Stage 3 Verified Wire Stack)
+
+IxOS Networking follows the exact same zero-ambient-authority, Driver-as-SIP model as IxOS FS:
+
+- **Network Driver as an isolated SIP (`netHolder` + `SlabOwner.netDma`):** Normal SIPs have zero
+  socket syscalls and zero ambient network access. Only **one** isolated driver SIP holds the
+  Monitor's unique `netHolder` `IoCap` (`MonitorReq.grantNetDriver`, enforced unique and
+  auto-revoked on exit/kill with full `.netDma` reclamation in `IxOS.Proof`). All other SIPs
+  calling `IXOS_IO_NET_*` or `IXOS_IO_NET_PIN_SLAB`/`UNPIN_SLAB` fail closed with `-EPERM`.
+- **Zero-race NIC DMA slab pinning (`SlabOwner.netDma`):** `pinSlabForNet` transitions a
+  driver-owned private slab to `.netDma owner cls ring` (`PROT_READ` hardware protection blocking
+  CPU writes while allowing zero-copy TX reads), and `unpinSlabFromNet` (or `netHolder`
+  exit/kill via `reclaimNetDma`) restores live owners to `.sipPrivate` or reclaims dead owners
+  to `.free` (`pinSlabForNet_revokes_cpu_write`, `unpinSlabFromNet_restores_owner`).
+- **Attenuated `NetCap` delegation & native `IxCC` ABI (`IxOS.Net` / `ixos_net_abi.h`):**
+  Clients speak native `IxCC` `NetReq`/`NetResp` cells over typed IPC channels. Each client
+  channel pair is bound to a `NetPolicy` (`allowTcpConnect`, `allowTcpListen`, `allowUdp`,
+  `allowExternal`, `[portMin, portMax]`, `maxSockets`). Clients mint strictly narrower child
+  `NetCap`s via `NetReq.mintCap` + `ixos_open_chan_peer` with zero `SipId` disclosure; any
+  amplification attempt fails closed (`-EPERM`, proved in `NetPolicy.canMint_non_amplification`).
+- **Stage-3-ready verified wire codecs (`IxOS.NetPacket`, `IxOS.Net`):** Pure-Lean (`Init`-only)
+  IPv4/CIDR, Ethernet II, RFC 1071 Internet checksum (with self-verification), IPv4/UDP/TCP/ARP
+  wire codecs, UDP-over-IPv4 encapsulation/decapsulation, RFC 9293 TCP lifecycle FSM, and
+  HTTP/1.1 framing codecs proved lossless and fail-closed under standard Lean axioms only.
+
 ---
 
 ## 3. Staged Roadmap ("Eating Linux From the Inside Out")
@@ -318,6 +343,8 @@ and raw persistent-memory (`mmap`-of-live-pointers) storage:
 | `IxOS.Format` | Multi-entrypoint `.ixsip` binary codec (`encodeImage`/`decodeImage`), structural validator (`validateImage` with pure-module stub restriction), load-time `call rel32` patcher (`patchImageText`), tagged `AdmissionProof`, and `AdmissionCache` (`admitImage`) |
 | `IxOS.HeapAbi` | Verified `IxCC` cross-SIP heap boundary ABI (`objectsStartOffset = 640`, `immortalRc = 0x80000000`, `sealImmortalHeader_*` proofs, fail-closed `validateSlabGraph` / `sealSlabGraph` ensuring slab-containment and zero-write `PF_R` frozen sharing) |
 | `IxOS.Fs` | Reusable pure-Ix capability filesystem client library (`FsReq`/`FsResp` pinned to real α-invariant 256-bit Ixon v5 hashes `fsReqTypeHash`/`fsRespTypeHash`, explicit `DirCap` handle, `TextStats` with proved chunk-boundary invariance `updateList_append` and lossless bit-packing `unpack_pack`, multi-chunk `splitChunks`/`repeatBytes`, and reusable `runFsActor` driver supporting single-RPC, atomic/multi-chunk `writeAll`, multi-chunk `PF_R` streaming `readStatsAll`, and zero-copy `callPure`) |
+| `IxOS.NetPacket` | Stage-3-ready verified wire-format packet parser/encoder & RFC 1071 checksum library (72 standard-axiom theorems: IPv4/CIDR, Ethernet II, one's-complement checksum self-verification + RFC 1071 vector, IPv4/UDP/TCP/ARP headers, and end-to-end `decapsulateUdpIpv4_encapsulateUdpIpv4`) |
+| `IxOS.Net` | Native-`IxCC` capability networking protocol (`NetReq`/`NetResp`), explicit `NetCap`, `NetPolicy` non-amplification & loopback/port/quota confinement proofs (`canMint_non_amplification`, `loopbackOnly_confines_*`, `portRange_confines_connect`, `socketQuota_enforced`), verified RFC 9293 TCP lifecycle FSM, and verified HTTP/1.1 request/response framing codecs (34 standard-axiom theorems) |
 | `IxOS.Abi` | Shared cross-SIP pure-Ix wire types & pinned real α-invariant 256-bit Ixon v5 hashes: immediate-safe `Hash256` (`8 × 32-bit` lanes, zero big-Nat in `IxCC`), `StreamConfig` (`file \| pattern \| pair`), `DynSpawnArg`, native `CatalogReq`/`CatalogResp`/`CatalogEntry`, and capability masks + `StewardReq`/`StewardResp` |
 | `IxOS.Steward` | 100% pure-Ix zero-ambient-authority **Steward SIP** (`runStewardActor`), confined client (`runStewardClientActor`), and adversarial rogue-capability actor (`runRogueCapActor`) compiled via `ixcc --ixos --replay-only` with zero C and zero `NatLib` |
 | `IxOS.Stream` | Monitor-typed zero-copy streams & concurrent multi-core pipelines (`StreamMsg` pinned to real α-invariant 256-bit Ixon v5 hash `streamMsgTypeHash`, `StreamIn`/`StreamOut`, tail-recursive O(1)-stack `asciiUpperBytes` and streaming line-grep `grepStepChunk`/`grepAll` with proved `u64Lt_eq_decide`, `u8Eq_eq_decide`, `asciiUpperByte_idem`, `asciiUpperList_{eq_map,length,append,idem}`, `listHasPrefix_iff`, `listContains_iff`, `grepStepChunk_append`, `grepAll_append`, and reusable pure-Ix drivers `runStreamMap`, zero-copy `PF_R` `runStreamPass`, `runStreamStatsSink`, `runFsSource`/`runFsSourceDyn`, `runFsSink`/`runFsSinkDyn`, `runStreamGrepDyn`, and zero-copy `PF_R` 1→2 fan-out `runStreamTee`) |
@@ -327,15 +354,15 @@ and raw persistent-memory (`mmap`-of-live-pointers) storage:
 | `IxOS.Ipc` | Content-addressed typed channels (`Channel`, `ChannelTable`, `openChannel`, `enqueue`, `dequeue`, `transferSender`, `transferReceiver`, `closeChannel`, `closeSipChannels`, `halfCloseSipChannels`) |
 | `IxOS.Scheduler` | Cooperative M:N round-robin fuel scheduler (`SipState`, `SipRecord` with `account`/`entryAddr`, `spawnInAccount`, `CoreExclusive`) |
 | `IxOS.Monitor` | Complete pure-Ix monitor state machine `MonitorState.step` (including capability-enforced `admitCodeBy`, `lookupEntryBy`, `spawnEntryWithCaps`, `killSipBy`, `killAccountBy`, `dropCaps`, `queryMonitorStats`, Function Registry `lookupEntry`, typed `spawnEntry` with channel endpoint delegation, clean-exit half-close `exitAndReclaim`, `createAccount`, `killAccount`, `grantFsMount`, `openChanToPeer`, `recvAny`) + `MonitorState.WellFormed` |
-| `IxOS.Proof` | Machine-checked monitor theorems (standard axioms only): `step_preserves_wellFormed`, `steps_preserves_wellFormed`, `step_conserves_slabs`, `transferSender_wellTyped`, `transferReceiver_wellTyped`, `halfCloseSipChannels_wellTyped`, `sendOwned_transfers_exclusive_write`, `sendFrozen_preserves_readonly`, `ipc_type_soundness`, `cross_sip_slab_reuse`, `account_slab_quota_enforced`, `grantFsMount_unique`, `fsMount_revoked_on_exit`, `fsMount_revoked_on_kill`, `killSip_reclaims_all`, `unadmitted_code_refused`, `spawnEntry_unloaded_rejected`, `init_mkUniform_wellFormed` |
+| `IxOS.Proof` | Machine-checked monitor theorems (standard axioms only): `step_preserves_wellFormed`, `steps_preserves_wellFormed`, `step_conserves_slabs`, `transferSender_wellTyped`, `transferReceiver_wellTyped`, `halfCloseSipChannels_wellTyped`, `sendOwned_transfers_exclusive_write`, `sendFrozen_preserves_readonly`, `ipc_type_soundness`, `cross_sip_slab_reuse`, `account_slab_quota_enforced`, `grantFsMount_unique`, `fsMount_revoked_on_exit`, `fsMount_revoked_on_kill`, `grantNetDriver_unique`, `netDriver_revoked_on_exit`, `netDriver_revoked_on_kill`, `pinSlabForNet_non_holder_refused`, `unpinSlabFromNet_non_holder_refused`, `pinSlabForNet_revokes_cpu_write`, `unpinSlabFromNet_restores_owner`, `killSip_reclaims_all`, `unadmitted_code_refused`, `spawnEntry_unloaded_rejected`, `init_mkUniform_wellFormed` |
 | `IxOS.CapProof` | Machine-checked zero-ambient-authority capability & confinement theorems directly on `MonitorState.step` (standard axioms only): `no_cap_lookup_refused`, `no_cap_load_refused`, `no_cap_spawn_refused`, `no_cap_spawnEntry_refused`, `spawn_amplification_refused`, `spawn_non_amplification`, `spawnEntry_child_zero_caps`, `no_cap_kill_refused`, `no_cap_killAccount_refused`, `no_cap_monitorView_refused`, `dropCaps_revokes_and_monotonic`, `confined_sip_zero_control_plane`, `sipCap_toMask_ofMask`, `exitSip_revokes_caps`, `killSip_revokes_caps` |
 | `IxOS.FormatProof` | Machine-checked `.ixsip` loader theorems (standard Lean axioms only): `decodeImage_encodeImage`, `validateImage_pure_no_effect_stubs`, `patchImageText_preserves_length`, `patchImageText_only_writes_disp_slots`, `admitImage_prod_rejects_devUnsigned`, `admitImage_rejects_wrong_vkHash`, `admitImage_cache_hit_skips_verifier`, `admitImage_stark_caches_for_reuse` |
 | `IxOS.RtMBridge` | Direct `RtM` → `MonitorState.step` execution bridge (`stepRtM`) + `stepRtM_preserves_wellFormed_and_slabs` |
 | `IxOS.ElfPack` | Pure-Lean ELF64 `ET_REL` `.o` → `.ixsip` packager (`packElfObject`): canonicalizes `ixos_*` calls to `E8 00 00 00 00` + sorted `StubReloc`s, resolves internal `.text`/`.rodata` PC32 relocs with page-aligned `.rodata`, rejects forbidden symbols, validates via `validateImage` |
 | `IxOS.StandaloneElf` | Pure-Lean zero-libc static Linux x86-64 ELF64 writer (`emitStandaloneElf`) reusing verified `patchImageText` so any `.ixsip` can also run directly on Linux |
 | `ixos-compile` (`IxOSCompile.Main`) | Pure-Lean CLI: `pack <in.o> -o <out.ixsip> [--entry ...] [--param <word\|frozen\|owned\|chan-send\|chan-recv>:<hex64>] [--ret <hex64>] [--standalone-elf <out.elf>]`, `elf <in.ixsip> -o <out.elf>`, `inspect <in.ixsip>` |
-| `ixosd` (`IxOSDaemon.Main` + `IxOS/tender/`) | Multi-core living runtime daemon (`--cores N`, defaulting to host CPU count; `--slabs N`, `--fuel-quantum N`, `--socket PATH`, `--store-dir PATH`, `--mount PATH [--mount-ro]`, `--dev-allow-unsigned`), executing verified `MonitorState.step` on Lean's Monitor thread while $K$ CPU-pinned worker pthreads save/restore full GPR + XMM (`xmm0..xmm15`) context and run native `.pure`, `.monadic`, `.monadicStep`, and persistent-heap `.actor` `.ixsip` code |
-| `ixosctl` (`IxOSCtl.Main`) | Control-plane CLI over `ixosd`'s Unix socket: `ping`, `account`, `load`, `lookup`, `spawn`, `spawn-pair`, `spawn-bidir`, `spawn-fs`, `spawn-fs-bidir`, `open-chan`, `ps`, `memstat`, `kill`, `kill-account`, `shutdown` |
+| `ixosd` (`IxOSDaemon.Main` + `IxOS/tender/`) | Multi-core living runtime daemon (`--cores N`, defaulting to host CPU count; `--slabs N`, `--fuel-quantum N`, `--socket PATH`, `--store-dir PATH`, `--mount PATH [--mount-ro]`, `--net-loopback \| --net-allow-all`, `--net-port-range MIN:MAX`, `--dev-allow-unsigned`), executing verified `MonitorState.step` on Lean's Monitor thread while $K$ CPU-pinned worker pthreads save/restore full GPR + XMM (`xmm0..xmm15`) context and run native `.pure`, `.monadic`, `.monadicStep`, and persistent-heap `.actor` `.ixsip` code |
+| `ixosctl` (`IxOSCtl.Main`) | Control-plane CLI over `ixosd`'s Unix socket: `ping`, `account`, `load`, `lookup`, `spawn`, `spawn-pair`, `spawn-bidir`, `spawn-fs`, `spawn-fs-bidir`, `spawn-net`, `spawn-net-bidir`, `open-chan`, `ps`, `memstat`, `kill`, `kill-account`, `shutdown` |
 | `IxOS/demos/` | Live Stage 1/2 native x86-64 SIP demos: standalone ELF64 + zero-copy IPC + typed `ixos_spawn_typed` / dynamic `ixos_open_chan` (`run_demos.sh`), **zero-C Ix → `ix` → `ixcc` (grounded) → `.ixsip` → 4-core `ixosd`** (`LeanStepApps.lean`, `LeanIpcApps.lean`, `run_lean_ixcc_demo.sh`), **real zero-copy Ix-to-Ix typed heap object sharing + Perceus FBIP in-place mutation across separately compiled `EntryKind.pure` SIPs** via `ixos_call_typed` / `IXOS_SELF_SIP` (`ExprProducer.lean`, `ExprConsumer.lean`, `BadConsumer.lean`, `run_lean_typed_obj_demo.sh`), **100% zero-C persistent-heap pure-Ix typed actors + FBIP** (`AstCacheService.lean`, `TypedOrchestrator.lean`, `run_lean_actors_demo.sh`), **100% zero-C compiler-inserted op-weighted fuel/yield preemption & runaway kill** via `ixcc --ixos-fuel` (`PreemptDemo.lean`, `run_lean_preempt_demo.sh`), **100% zero-C multi-slab dynamic heap growth (> 288 KiB live), live actor boundary compaction & cross-SIP physical slab reuse** via `ixcc --ixos` (`MultiSlabDemo.lean`, `run_lean_multislab_demo.sh`), **Stage 1 Linux host-mount FS SIP (`openat2(RESOLVE_BENEATH)`), native `IxCC` `FsReq`/`FsResp` ABI, attenuated `DirCap` delegation, zero-copy `PF_R` page cache & per-process Overlay FS swap** (`linux_fs_sip.c`, `linux_fs_demo_sips.c`, `run_linux_fs_demo.sh`), **100% pure Ix Capability Shell, Catalog/Store, FS SIPs, & typed zero-copy stream pipelines (`IxOS.Shell`, `IxOS.Stream`, `pipe`, `tee`, dynamic `StreamConfig`, > 64 KiB streamed Store loading)** (`IxShellApps.lean`, `IxFsApps.lean`, `IxStreamApps.lean`, `run_ixos_shell_demo.sh [--interactive]`), and legacy catalog shell demo (`run_shell_demo.sh [--interactive]`) |
 | `IxOSTests.Main` | `#guard_msgs in #print axioms` fences, concrete upper-half non-vacuity witness (`demoInit_wellFormed`), multi-SIP `RtM` Shell+Worker scenario, and `.ixsip` positive/adversarial test suite |
 
@@ -415,6 +442,17 @@ nix develop --command bash IxOS/demos/run_lean_multislab_demo.sh
 #     escalation, rogue direct `ixos_io(IXOS_IO_FS_*)` -> `-EPERM`, duplicate `spawn-fs` -> rejected),
 #     and swaps the exact same worker binary onto an unprivileged in-memory Overlay/Mock FS SIP!
 nix develop --command bash IxOS/demos/run_linux_fs_demo.sh
+
+# Run the Stage 1 Linux host-network SIP, attenuated NetCap, DMA pin & adversarial demo:
+#   - starts 4-core `ixosd --net-loopback` with unique `netHolder` `IoCap` granted to
+#     `linux_net_sip.c` (zero libc, zero syscalls, round-robin `ixos_ipc_recv_any` multiplexing)
+#   - exercises loopback TCP Echo, HTTP/1.1 (`GET /status` -> `200 OK`), UDP ping/pong,
+#     Monitor-enforced TX DMA slab pinning (`IXOS_IO_NET_PIN_SLAB`/`UNPIN_SLAB` -> `SlabOwner.netDma`),
+#     and attenuated connect-only single-port `NetCap` delegation (`NetReq.mintCap` via `ixos_open_chan_peer`)
+#   - verifies all adversarial controls fail closed (listen/UDP refusal, wrong-port & 8.8.8.8 escape,
+#     `mintCap` amplification, cross-client socket hijack, non-root quit, rogue direct `ixos_io` -> `-EPERM`,
+#     duplicate `spawn-net` -> rejected) plus clean-exit & `kill` `netHolder` revocation with 64/64 slabs free
+nix develop --command bash IxOS/demos/run_linux_net_demo.sh
 
 # Run the 100% Static Zero-Libc Self-Hosted Native IxCC Monitor (`ixosd-native`) E2E suite:
 #   - compiles `IxOS.NativeMonitor` (wrapping the exact verified `IxOS.Monitor` + `IxOS.Format`
