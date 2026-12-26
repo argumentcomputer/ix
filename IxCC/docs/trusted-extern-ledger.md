@@ -16,11 +16,11 @@ The machine-readable ledger is [`trusted-externs.json`](trusted-externs.json) (s
 | Seed & build trust entries | **4** |
 | Specification assumptions | **7** |
 | Required checks (`nix/checks.nix`) | **4** (`cli`, `lib`, `proofs`, `trusted-extern-ledger`) |
-| Tracked integrity-pinned files | **3310** |
+| Tracked integrity-pinned files | **3357** |
 | Repository-pinned files | **1** |
 | Locked flake nodes | **16** |
 | Pinned CI actions | **3** |
-| Canonical pin-listing BLAKE3 (`E9 12 00 06`) | `9cb52ccb5ac1c3f1f20b935fb6f5d07a91ccc4202eedb2f5038d579390fa70d496f04a20a211a3e37fa5a7dec9337fd86f2576ae24ea1949643160805c6af1a8` |
+| Canonical pin-listing BLAKE3 (`E9 12 00 06`) | `9638ad210d0ef6224bd439b5b3dc72c320b940adbfda601b2dea44f0cd6e554e20f7ce6ab476c4309383134e4737e22ba7274520addf56710fae9dcbdc0cad45` |
 
 ## No native interface
 
@@ -47,7 +47,7 @@ No native interface is recorded (`native_interfaces` is empty). `check-trusted-e
 
 | ID | Package | Importers | Closure files | `closure_blake3` |
 | --- | --- | --- | ---: | --- |
-| `ix-kernel-proofs` | `«ix-ck»` | `IxCCCorrect`, `IxCCGrounding` | 558 | `6d8c126d36ff8127a6a6a2d674bcaaf0b1aacdafeda0f8e1f42d96e9df853acb822cb72dbfbe96030cfbf69f15453fd612109c897aceb205997e6b0e18a2caff` |
+| `ix-kernel-proofs` | `«ix-ck»` | `IxCCCorrect`, `IxCCGrounding` | 546 | `c41f4626c32d52499dd7641d0273ef7071c2e8bea95bd4336d4b968eb5fd6b66b74a092f4b1b6e5e36e4874d096b73822879a608e843ec38386e776ad05600d0` |
 
 ## Seed, runtime, and build trust
 
