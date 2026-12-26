@@ -74,12 +74,13 @@ elif [[ "$NATIVE_MON_OLEAN" -nt "$BUILD/monitor_core.o" || \
         "$IXCC_BIN" -nt "$BUILD/monitor_core.o" ]]; then
     NEED_IXCC=1
 else
-    while IFS= read -r -d '' olean; do
-        if [[ "$olean" -nt "$BUILD/monitor_core.o" ]]; then
+    for mod in Types Format Memory Ipc Scheduler Monitor NativeMonitor; do
+        olean="$IXOS_DIR/.lake/build/lib/lean/IxOS/${mod}.olean"
+        if [[ ! -f "$olean" || "$olean" -nt "$BUILD/monitor_core.o" ]]; then
             NEED_IXCC=1
             break
         fi
-    done < <(find "$IXOS_DIR/.lake/build/lib/lean/IxOS" -maxdepth 2 -name '*.olean' -print0)
+    done
 fi
 
 if [[ "$NEED_IXCC" -eq 1 ]]; then
