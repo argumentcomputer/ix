@@ -1,6 +1,7 @@
 module
 public import Ix.Ixon
 public import Ix.Address.Pure
+public import Blake3.Rust
 public import Tests.Gen.Ixon
 public import Tests.FFI.Ixon
 public import Tests.Ix.RoleBinding

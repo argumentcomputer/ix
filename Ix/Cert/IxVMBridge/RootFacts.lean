@@ -31,83 +31,6 @@ open Aiur.Tiling.Grouped (allChips)
 open Ix.Cert.MultiStark (Fp)
 open IxVM.Refinement (digestValue)
 
-/-! ## Field tuples -/
-
-
-theorem checkNames_fieldTuple (decls : Declarations) (n : ℕ) :
-    (fieldTupleTy n).checkNames decls = .ok () := by
-  have key : ∀ k, List.foldlM (fun _ a => Ty.checkNames decls a) PUnit.unit
-      (List.replicate k Ty.field) = .ok () := by
-    intro k
-    induction k with
-    | zero => rfl
-    | succ k ih =>
-      rw [List.replicate_succ, List.foldlM_cons, Ty.checkNames]
-      exact ih
-  unfold fieldTupleTy
-  rw [Ty.checkNames]
-  simpa using key n
-
-theorem layoutWith_fieldTuple (resolve : String → Except DeclError Layout) (n : ℕ) :
-    (fieldTupleTy n).layoutWith resolve = .ok (.tuple (List.replicate n .field)) := by
-  unfold fieldTupleTy
-  rw [Ty.layoutWith]
-  induction n with
-  | zero => rfl
-  | succ n ih =>
-    simp only [List.replicate_succ, List.mapM_cons] at ih ⊢
-    rw [Ty.layoutWith]
-    revert ih
-    cases h : List.mapM (Ty.layoutWith resolve) (List.replicate n Ty.field) <;>
-      simp [bind, Except.bind, pure, Except.pure]
-
-theorem layout_fieldTuple (decls : Declarations) (n : ℕ) :
-    decls.layout (fieldTupleTy n) = .ok (.tuple (List.replicate n .field)) := by
-  unfold Declarations.layout
-  rw [checkNames_fieldTuple]
-  show Declarations.expand decls (decls.length + 1) (fieldTupleTy n) = _
-  rw [Declarations.expand]
-  exact layoutWith_fieldTuple _ n
-
-theorem decodeList_fields (ws : List Fp) :
-    Layout.decodeList (List.replicate ws.length Layout.field) ws = some (ws.map Value.field) := by
-  induction ws with
-  | nil => rw [List.length_nil, List.replicate_zero, Aiur.Layout.decodeList]; rfl
-  | cons w ws ih =>
-    rw [List.length_cons, List.replicate_succ, Aiur.Layout.decodeList]
-    simp [Aiur.Layout.width, Aiur.Layout.decode, ih]
-
-theorem wellFormed_fields {A : Type} (decls : Declarations) (ws : List Fp) :
-    (Value.tuple (ws.map Value.field) : Value Fp A).wellFormed decls = true := by
-  rw [Value.wellFormed]
-  simp only [List.map_map, List.all_eq_true, List.mem_map, Function.comp_apply]
-  rintro _ ⟨w, -, rfl⟩
-  rw [Value.wellFormed]
-  rfl
-
-theorem type_fields {A : Type} (ws : List Fp) :
-    (Value.tuple (ws.map Value.field) : Value Fp A).type = fieldTupleTy ws.length := by
-  rw [Value.type, List.map_map]
-  unfold fieldTupleTy
-  congr 1
-  induction ws with
-  | nil => rfl
-  | cons w ws ih =>
-    simp only [List.map_cons, Function.comp_apply, List.length_cons, List.replicate_succ, ih]
-    rw [Value.type]
-
-/-- **A tuple of field words decodes**, whatever its words are. -/
-theorem decode_fieldTuple (decls : Declarations) (ws : List Fp) :
-    WireValue.decode decls ⟨fieldTupleTy ws.length, ws⟩ = some (.tuple (ws.map Value.field)) := by
-  unfold WireValue.decode
-  simp only [layout_fieldTuple, Except.toOption]
-  show (do
-    let decoded ← Layout.decode (Layout.tuple (List.replicate ws.length Layout.field)) ws
-    if decoded.hasType decls (fieldTupleTy ws.length) then some decoded else none) = _
-  rw [Layout.decode, decodeList_fields]
-  simp [Value.hasType, wellFormed_fields, bind, pure]
-  exact type_fields ws
-
 /-! ## The root message -/
 
 theorem rootMessage_channel {id : String → Except String Nat} (cert : IxVM_A.CompiledCert id)
@@ -136,13 +59,6 @@ theorem encode_rootMessage {id : String → Except String Nat} (cert : IxVM_A.Co
   split <;>
     simp [encode, Erasure.flatten, entryMessage, digestWire, unitWireFp, Aiur.Tiling.Bridge.CALL]
 
-theorem shaped_congr {source : Circuit.System Fp} {chips : List (Chip Fp)}
-    {idOf : String → Nat} {r r' : Message Fp} {bound : ℕ} (hc : r.channel = r'.channel)
-    (hs : Erasure.messageShape r = Erasure.messageShape r') :
-    Shaped.check source chips idOf r bound = Shaped.check source chips idOf r' bound := by
-  unfold Shaped.check Aiur.Tiling.Bridge.channels
-  rw [hc, hs]
-
 theorem wellFormed_rootMessage {id : String → Except String Nat} (cert : IxVM_A.CompiledCert id)
     (decls : Declarations) (d : Digest8) : (rootMessage cert d).WellFormed decls := by
   unfold rootMessage Erasure.message
@@ -157,17 +73,6 @@ theorem wellFormed_rootMessage {id : String → Except String Nat} (cert : IxVM_
       subst ha
       exact ⟨_, by simpa [digestWire] using decode_fieldTuple decls (List.ofFn d)⟩
     · exact ⟨_, by simpa [entryMessage, unitWireFp] using decode_fieldTuple decls []⟩
-
-theorem pointerFree_fieldTuple (decls : Declarations) (n : ℕ) :
-    (fieldTupleTy n).pointerFree decls = true := by
-  unfold Ty.pointerFree
-  rw [layout_fieldTuple]
-  simp only
-  rw [Layout.pointerFree]
-  simp only [List.map_replicate, List.all_eq_true, List.mem_replicate]
-  rintro _ ⟨-, rfl⟩
-  rw [Layout.pointerFree]
-  rfl
 
 theorem publicArguments_rootMessage {id : String → Except String Nat}
     (cert : IxVM_A.CompiledCert id) (decls : Declarations) (d : Digest8) :

@@ -53,7 +53,7 @@ theorem checkSourceWith_reading {pre : Ix.Kernel.Reader.Prelude .source}
     ∃ decls, leanIngress env blocks pre.state = .ok decls ∧
       Ix.Kernel.Cached.checkDecls .verified ev
         (Ix.Kernel.Frontend.preparePrelude pre.ix decls) = .ok kenv := by
-  unfold checkSourceWith prepareSource at h
+  unfold checkSourceWith prepareSource Ix.KernelCheck.CachedEntrySource.checkDeclsVerifiedSource at h
   cases hi : leanIngress env blocks pre.state with
   | error e => simp [hi, bind, Except.bind, Except.mapError] at h
   | ok decls =>
@@ -75,7 +75,7 @@ theorem checkSourceUsing_reading {prelude : Except String (Ix.Kernel.Reader.Prel
       Ix.Kernel.Cached.checkDecls .verified
         (sourceEvidence (Ix.Kernel.Frontend.preparePrelude pre.ix decls))
         (Ix.Kernel.Frontend.preparePrelude pre.ix decls) = .ok kenv := by
-  unfold checkSourceUsing prepareSource at h
+  unfold checkSourceUsing prepareSource Ix.KernelCheck.CachedEntrySource.checkDeclsVerifiedSource at h
   cases hp : prelude with
   | error e => simp [hp, bind, Except.bind, Except.mapError] at h
   | ok pre =>
@@ -160,7 +160,7 @@ theorem checkSourceHintedUsing_reading {prelude : Except String (Ix.Kernel.Reade
       Ix.Kernel.Cached.checkDecls .verified
         (sourceEvidence (Ix.Kernel.Frontend.preparePrelude pre.ix decls))
         (Ix.Kernel.Frontend.preparePrelude pre.ix decls) = .ok kenv := by
-  unfold checkSourceHintedUsing prepareSourceHinted at h
+  unfold checkSourceHintedUsing prepareSourceHinted Ix.KernelCheck.CachedEntrySource.checkDeclsVerifiedSource at h
   cases hp : prelude with
   | error e => simp [hp, bind, Except.bind, Except.mapError] at h
   | ok pre =>
@@ -273,7 +273,7 @@ theorem checkSourceTieredUsing_ok (V : Type u) [Ix.Kernel.SetTheory V]
         (Ix.Kernel.Frontend.preparePrelude pre.ix decls) = .ok kenv ∧
       Ix.Kernel.EnvWF kenv ∧ (∀ c ∈ ts, kenv.find? c.cv.name = none) ∧
       ∀ c ∈ ts, Ix.Kernel.Tier.TypedIn kenv tier.toList ts c := by
-  unfold checkSourceTieredUsing at h
+  unfold checkSourceTieredUsing Ix.KernelCheck.CachedEntrySource.checkDeclsVerifiedSource at h
   cases hp : prelude with
   | error e => simp [hp, bind, Except.bind, Except.mapError] at h
   | ok pre =>

@@ -1807,7 +1807,8 @@ private theorem revealFieldModes_roundTrips (ms : Array FieldMode) (hsize : ms.s
         | some m => pure (ForInStep.yield (acc.push m))
         | none => (fun (_ : PUnit) => ForInStep.yield acc) <$> throw s!"getRevealFieldModes: invalid field mode {b}")
       (by simp only [FieldMode.ofCode?_toCode]; exact Reads.pure (ForInStep.yield (acc.push m)))
-    simpa using h1
+    rw [ByteArray.append_empty] at h1
+    exact h1
   have hrLoop : Reads (forIn (List.range' 0 ms.toList.length) #[] body) bs ms := by
     simpa [bs, Array.toArray_toList] using
       rangeForIn_reads (fun m => [m.toCode].toByteArray) (fun _ => True) body hBody 0 #[] ms.toList (fun _ _ => trivial)

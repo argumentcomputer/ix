@@ -2,8 +2,9 @@ module
 
 public import Ix.Aiur.Protocol
 public import Ix.Ixon
-public import Ix.Claim
+public import Ix.IxVM.PwHintsCore
 public import Ix.KernelCheck.Step
+public import Ix.KernelCheck.CachedEntryAnon
 
 public section
 
@@ -81,31 +82,6 @@ abbrev KExpr := Ix.Kernel.Expr .anon
 /-- The IO channel of the binder data. -/
 def channel : Nat := 8
 
-/-- The datum of one numbered node. -/
-inductive Node where
-  /-- a `Lam` or `All` node: `none` is `never`, `some ps` is `ifAllZero ps` -/
-  | binder (params : Option (Array Nat))
-  /-- a `Share` node: the variant its entry is converted with -/
-  | share (variant : Nat)
-  /-- a `Lam` or `All` node whose datum is not decided: the kernel's datum
-  function could not run there, or something under the binder is undecided.
-  Written only in tainting mode (`RecCx.taint`, the compiler's). -/
-  | undecided
-  deriving BEq, Hashable, Repr, Inhabited
-
-/-- One conversion of one entry: the entry, its variant, and the data of its
-numbered nodes by ordinal. -/
-structure Block where
-  ekind : Nat
-  eidx : Nat
-  variant : Nat
-  nodes : Array Node
-  deriving BEq, Repr, Inhabited
-
-/-- The datum of a binder from the kernel's `PropWhen`. -/
-def Node.ofPw (pw : Ix.Kernel.PropWhen) : Node :=
-  .binder (pw.toList?.map List.toArray)
-
 /-- Counts for one annotation run. -/
 structure Stats where
   /-- records annotated -/
@@ -149,90 +125,6 @@ def Stats.render (s : Stats) : String :=
   s!"records={s.records} blocks={s.blocks} binders={s.binders} params={s.params} \
     shares={s.shares} free-shares={s.freeShares} variants>0={s.extraVariants} fallbacks={s.fallbacks} inherited={s.inherited} \
     installed={s.installed} refused={s.refused} lenient-left-out={s.lenientLeftOut} values={s.values}"
-
-/-! ## Records and their entries -/
-
-/-- A record's root expressions, in the order IxVM numbers them: a
-definition's type and value; an axiom's or quotient's type; a recursor's type
-and its rules' right-hand sides; an inductive's type and its constructors'
-types; a block's members in order, each contributing its roots, numbered
-consecutively. Projection records have none (their block is the record). -/
-def roots (c : Ixon.Constant) : Array Ixon.Expr :=
-  let ofDefn (d : Ixon.Definition) : Array Ixon.Expr := #[d.typ, d.value]
-  let ofRecr (r : Ixon.Recursor) : Array Ixon.Expr := #[r.typ] ++ r.rules.map (·.rhs)
-  let ofIndc (i : Ixon.Inductive) : Array Ixon.Expr := #[i.typ] ++ i.ctors.map (·.typ)
-  let ofMember : Ixon.MutConst → Array Ixon.Expr
-    | .defn d => ofDefn d
-    | .indc i => ofIndc i
-    | .recr r => ofRecr r
-  match c.info with
-  | .defn d => ofDefn d
-  | .axio a => #[a.typ]
-  | .quot q => #[q.typ]
-  | .recr r => ofRecr r
-  | .muts ms => ms.foldl (init := #[]) fun acc m => acc ++ ofMember m
-  | _ => #[]
-
-/-- For each root, the root that is its declared type when it is a definition's
-value. -/
-def valueTypes (c : Ixon.Constant) : Array (Option Nat) :=
-  let none' (n : Nat) : Array (Option Nat) := (List.replicate n none).toArray
-  let ofMember (base : Nat) : Ixon.MutConst → Array (Option Nat)
-    | .defn _ => #[none, some base]
-    | .indc i => none' (1 + i.ctors.size)
-    | .recr r => none' (1 + r.rules.size)
-  match c.info with
-  | .defn _ => #[none, some 0]
-  | .axio _ | .quot _ => #[none]
-  | .recr r => none' (1 + r.rules.size)
-  | .muts ms => ms.foldl (init := #[]) fun acc m => acc ++ ofMember acc.size m
-  | _ => #[]
-
-/-- The number of members `Rec` may name. -/
-def memberCount (c : Ixon.Constant) : Nat :=
-  match c.info with
-  | .muts ms => ms.size
-  | _ => 1
-
-/-- One more than the largest loose variable of `e`, under the bounds
-`shared` of the sharing entries before it. -/
-def looseBound (shared : Array Nat) : Ixon.Expr → Nat
-  | .var i => i.toNat + 1
-  | .app f a => max (looseBound shared f) (looseBound shared a)
-  | .lam t b => max (looseBound shared t) (looseBound shared b - 1)
-  | .all t b => max (looseBound shared t) (looseBound shared b - 1)
-  | .letE _ _ t v b =>
-    max (max (looseBound shared t) (looseBound shared v)) (looseBound shared b - 1)
-  | .prj _ _ v => looseBound shared v
-  | .share n => shared[n.toNat]?.getD 0
-  | _ => 0
-
-/-- Each sharing entry's loose bound, entry by entry. -/
-def bounds (sharing : Array Ixon.Expr) : Array Nat :=
-  sharing.foldl (fun out e => out.push (looseBound out e)) #[]
-
-/-- Whether `e` has a binder, through the sharing entries before it (`shared`). -/
-def hasBinder (shared : Array Bool) : Ixon.Expr → Bool
-  | .lam .. | .all .. => true
-  | .app f a => hasBinder shared f || hasBinder shared a
-  | .letE _ _ t v b => hasBinder shared t || hasBinder shared v || hasBinder shared b
-  | .prj _ _ v => hasBinder shared v
-  | .share n => shared[n.toNat]?.getD false
-  | _ => false
-
-/-- Whether each sharing entry has a binder. -/
-def binderful (sharing : Array Ixon.Expr) : Array Bool :=
-  sharing.foldl (fun out e => out.push (hasBinder out e)) #[]
-
-/-- The share sites of a tree (its own numbered nodes) whose entry has no binder. -/
-def freeSites (full : Array Bool) : Ixon.Expr → Nat
-  | .lam t b => freeSites full t + freeSites full b
-  | .all t b => freeSites full t + freeSites full b
-  | .app f a => freeSites full f + freeSites full a
-  | .letE _ _ t v b => freeSites full t + freeSites full v + freeSites full b
-  | .prj _ _ v => freeSites full v
-  | .share n => if full[n.toNat]?.getD false then 0 else 1
-  | _ => 0
 
 /-! ## The kernel's environment -/
 
@@ -340,7 +232,7 @@ def installDecl (ev : Ix.Kernel.Evidences .anon) (fe : Ix.Kernel.FEnv .anon) (po
     (d : Ix.Kernel.Declaration .anon) :
     Ix.Kernel.FEnv .anon × Nat × Option (Ix.Kernel.CheckError .anon) :=
   let before := fe.env
-  match Ix.Kernel.Cached.annotDeclStepWithUserAxioms .verified ev (pos, fe, #[]) d {} with
+  match Ix.KernelCheck.CachedEntryAnon.annotDeclStepWithUserAxiomsVerifiedAnon ev (pos, fe, #[]) d {} with
   | .ok ((pos', fe', _), _) => (fe', pos', none)
   | .error (e, _) => (reindex before, pos + 1, some e)
 
@@ -421,8 +313,8 @@ whether it is decided. Where the kernel's pass fails, the declared type's datum
 def datum (rc : RecCx) (pi : Bool) (depth : Nat) (body : KExpr)
     (typed : Option Ix.Kernel.PropWhen := none) : WM (Ix.Kernel.PropWhen × Bool) := do
   let act : CM Ix.Kernel.PropWhen :=
-    if pi then Ix.Kernel.Cached.annotPwPiI rc.core rc.fe depth body
-    else Ix.Kernel.Cached.annotPwLamI rc.core rc.fe depth body
+    if pi then Ix.KernelCheck.CachedEntryAnon.annotPwPiIAnon rc.core rc.fe depth body
+    else Ix.KernelCheck.CachedEntryAnon.annotPwLamIAnon rc.core rc.fe depth body
   let res : Option Ix.Kernel.PropWhen ←
     (tryCatch (some <$> act) (fun _ => pure none) : CM (Option Ix.Kernel.PropWhen))
   match res, typed with
@@ -578,7 +470,7 @@ def annotatedRoots (cx : Ctx .anon) (fe : Ix.Kernel.FEnv .anon) (addr : Address)
   let self : Nat → Option (Ix.Kernel.Reader.ReadM (Ix.Kernel.Key .anon)) := fun i =>
     if i < n then some (cx.memberKey (.member addr i)) else none
   let ecx : ECx .anon := ⟨cx, c, c.univs.map (Ix.Kernel.Reader.convUniv id), self⟩
-  let core := Ix.Kernel.Cached.coreKnotI .verified fe Ix.Kernel.checkFuel
+  let core := Ix.KernelCheck.CachedEntryAnon.coreKnotIVerifiedAnon fe Ix.Kernel.checkFuel
   let rc : RecCx := { fe, core, ecx, sharing := c.sharing, bounds := bounds c.sharing }
   let act : WM (Array (KExpr × Bool)) := do
     let mut out : Array (KExpr × Bool) := #[]
@@ -766,7 +658,7 @@ def KernelEnv.ofView (v : View) (lenient : Bool := true)
 /-- Every owner record's blocks. -/
 def annotateKernel (k : KernelEnv) (taint : Bool := false) :
     Array (Address × Array Block) × Stats := Id.run do
-  let core := Ix.Kernel.Cached.coreKnotI .verified k.fe Ix.Kernel.checkFuel
+  let core := Ix.KernelCheck.CachedEntryAnon.coreKnotIVerifiedAnon k.fe Ix.Kernel.checkFuel
   let mut out := #[]
   let mut stats : Stats := { installed := k.installed, refused := k.refused,
                              lenientLeftOut := k.lenientLeftOut }
@@ -877,24 +769,6 @@ def annotate (io : Aiur.IOBuffer) (env : Ixon.Env := {}) : Except String (Aiur.I
   let (tables, stats) := annotateKernel k
   let (io, values) := seed io tables
   return (io, { stats with values })
-
-/-- The claim kinds whose checks convert expressions (`check`, `eval`,
-`checkEnv`, `binding`); the others read records without converting them. -/
-def converts : Ix.Claim → Bool
-  | .check .. | .eval .. | .checkEnv .. | .binding .. => true
-  | _ => false
-
-/-- `io` with binder data for every record that lacks it, when `claim`
-converts expressions (the claim harness's builders call this last; calling it
-again after adding records annotates those). -/
-def withHints (claim : Ix.Claim) (io : Aiur.IOBuffer) (env : Ixon.Env := {}) :
-    Except String Aiur.IOBuffer :=
-  if converts claim then (·.1) <$> annotate io env else pure io
-
-/-- The claim a witness's IO carries under its public digest, if it decodes. -/
-def claimOf (io : Aiur.IOBuffer) (digest : Array Aiur.G) : Option Ix.Claim := do
-  let info ← io.map[((0 : Aiur.G), digest)]?
-  (Ix.Claim.de (bytesOf io 0 info)).toOption
 
 end IxVM.PwHints
 

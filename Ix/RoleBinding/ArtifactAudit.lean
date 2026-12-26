@@ -3,24 +3,43 @@ import Ix.RoleBinding.ArtifactTieredTheorems
 import Ix.RoleBinding.ArtifactOrderTheorems
 import Ix.Ixon.Authenticated.Audit
 
-/-! The Env-based entry imports the host's existing proved TagN inlining
-rewrite. Its separate audit pins that exact rewrite; the old authenticated
-entry audit and the inherited assumed substitutions are unchanged. -/
+/-! The Env-based entry imports the host's proved `Ix.Ixon` codec inlining and
+native `ByteArray` `BEq` rewrites (`putTagN_eq_I`, `putU8_eq_I`, `getU8_eq_I`,
+`getTagN_eq_I`, `tagNByteWidth_eq_I`, `instBEqByteArray_ix_beq_eq_fast`,
+`instBEqByteArray_ix_eq_fast`). Its separate audit pins that exact 7-entry set;
+the authenticated entry audit (`Ixon.Authenticated.Audit`) has zero assumed
+substitutions under pure 64-byte `B2M16`. -/
 namespace Ix.RoleBinding.Artifact.Audit
 
 def rulings : Ix.Kernel.Audit.RuntimeRulings :=
   { Ixon.Authenticated.Audit.rulings with
     csimpModules := Ixon.Authenticated.Audit.rulings.csimpModules.push `Ix.Ixon }
 
+private def allowedIxonCSimps : Array (Lean.Name × Lean.Name × Lean.Name) := #[
+  (``Ixon.putTagN, ``Ixon.putTagNI, ``Ixon.putTagN_eq_I),
+  (``Ixon.putU8, ``Ixon.putU8I, ``Ixon.putU8_eq_I),
+  (``Ixon.getU8, ``Ixon.getU8I, ``Ixon.getU8_eq_I),
+  (``Ixon.getTagN, ``Ixon.getTagNI, ``Ixon.getTagN_eq_I),
+  (``Ixon.tagNByteWidth, ``Ixon.tagNByteWidthI, ``Ixon.tagNByteWidth_eq_I),
+  (``instBEqByteArray_ix.beq, ``Ixon.byteArrayBeqFast, ``Ixon.instBEqByteArray_ix_beq_eq_fast),
+  (``instBEqByteArray_ix, ``Ixon.instBEqByteArrayFast, ``Ixon.instBEqByteArray_ix_eq_fast)
+]
+
 open Lean in
 run_cmd do
   let env ← getEnv
   let entries := (Ix.Kernel.Audit.allCSimpEntries env).filter fun entry =>
     (Ix.Kernel.Audit.moduleOf env entry.thmName).any (fun name => (`Ix.Ixon).isPrefixOf name)
-  unless entries.size == 1 && entries.all (fun entry =>
-      entry.fromDeclName == ``Ixon.putTagN && entry.toDeclName == ``Ixon.putTagNI &&
-        entry.thmName == ``Ixon.putTagN_eq_I) do
-    throwError "artifact audit: the host csimp allowance is not exactly putTagN_eq_I"
+  let okSize := entries.size == allowedIxonCSimps.size
+  let okAll := entries.all fun entry =>
+    allowedIxonCSimps.any fun (f, t, thm) =>
+      entry.fromDeclName == f && entry.toDeclName == t && entry.thmName == thm
+  let okCovered := allowedIxonCSimps.all fun (f, t, thm) =>
+    entries.any fun entry =>
+      entry.fromDeclName == f && entry.toDeclName == t && entry.thmName == thm
+  unless okSize && okAll && okCovered do
+    let got := entries.map fun e => (e.fromDeclName, e.toDeclName, e.thmName)
+    throwError "artifact audit: host Ix.Ixon csimp set drifted: {got}"
 
 /- The optional order selector and extracted materialization loop add six
 compiled functions to each default closure; all changed symbols belong to
@@ -90,7 +109,10 @@ replace only their entry/preparation wrappers. No runtime ruling changes. -/
 -- Host cutover to the uniform checked inductive installer (`2c1553883b`/`8ce76e358f`) updates
 -- counts (`10365 -> 11448` compiled functions, inherited csimp `15 -> 16`, ruled csimp `54 -> 53`);
 -- externs, `implemented_by`, `unsafe`, `assumed`, and `computed_field` counts are unchanged.
-/-- info: runtime closure of [Ix.RoleBinding.Artifact.check]: 11448 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 16; ruled assumed 6, computed_field 31, implemented_by 1, csimp 53 -/
+-- Pure 64-byte `B2M16`, Lean 4.37.1 (`ctorIdx` rulings), `b9867ac1e2` (`Ix.Ixon` codec/`ByteArray`
+-- `@[csimp]`s), `e6e8efd271`, and `3737fb3230` (`CachedEntryAnon` wrapper) eliminate `Blake3.Rust`
+-- (`ruled assumed 6 -> 0`) and update counts with zero unruled findings.
+/-- info: runtime closure of [Ix.RoleBinding.Artifact.check]: 12866 compiled functions; inherited externs 124, implemented_by 0, unsafe 82, csimp 16; ruled computed_field 31, ctorIdx 38, implemented_by 1, csimp 56 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.check] #[`Init, `Std] rulings
 
@@ -119,7 +141,9 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.check] #[`I
 -- Host cutover to the uniform checked inductive installer (`2c1553883b`/`8ce76e358f`) updates
 -- counts (`10840 -> 11923` compiled functions, inherited csimp `15 -> 16`, ruled csimp `54 -> 53`);
 -- externs, `implemented_by`, `unsafe`, `assumed`, and `computed_field` counts are unchanged.
-/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkTiered]: 11923 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 16; ruled assumed 6, computed_field 31, implemented_by 1, csimp 53 -/
+-- Pure 64-byte `B2M16`, Lean 4.37.1, `b9867ac1e2`, `e6e8efd271`, and `3737fb3230` update counts
+-- with `ruled assumed 6 -> 0` and zero unruled findings.
+/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkTiered]: 13339 compiled functions; inherited externs 124, implemented_by 0, unsafe 83, csimp 16; ruled computed_field 31, ctorIdx 39, implemented_by 1, csimp 58 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkTiered] #[`Init, `Std] rulings
 
@@ -148,7 +172,9 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkTiered
 -- Host cutover to the uniform checked inductive installer (`2c1553883b`/`8ce76e358f`) updates
 -- counts (`10364 -> 11447` compiled functions, inherited csimp `15 -> 16`, ruled csimp `54 -> 53`);
 -- externs, `implemented_by`, `unsafe`, `assumed`, and `computed_field` counts are unchanged.
-/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkAt]: 11447 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 16; ruled assumed 6, computed_field 31, implemented_by 1, csimp 53 -/
+-- Pure 64-byte `B2M16`, Lean 4.37.1, `b9867ac1e2`, `e6e8efd271`, and `3737fb3230` update counts
+-- with `ruled assumed 6 -> 0` and zero unruled findings.
+/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkAt]: 12865 compiled functions; inherited externs 124, implemented_by 0, unsafe 82, csimp 16; ruled computed_field 31, ctorIdx 38, implemented_by 1, csimp 56 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkAt] #[`Init, `Std] rulings
 
@@ -177,7 +203,9 @@ run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkAt] #[
 -- Host cutover to the uniform checked inductive installer (`2c1553883b`/`8ce76e358f`) updates
 -- counts (`10837 -> 11920` compiled functions, inherited csimp `15 -> 16`, ruled csimp `54 -> 53`);
 -- externs, `implemented_by`, `unsafe`, `assumed`, and `computed_field` counts are unchanged.
-/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkTieredAt]: 11920 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 16; ruled assumed 6, computed_field 31, implemented_by 1, csimp 53 -/
+-- Pure 64-byte `B2M16`, Lean 4.37.1, `b9867ac1e2`, `e6e8efd271`, and `3737fb3230` update counts
+-- with `ruled assumed 6 -> 0` and zero unruled findings.
+/-- info: runtime closure of [Ix.RoleBinding.Artifact.checkTieredAt]: 13336 compiled functions; inherited externs 124, implemented_by 0, unsafe 83, csimp 16; ruled computed_field 31, ctorIdx 39, implemented_by 1, csimp 58 -/
 #guard_msgs (whitespace := lax) in
 run_cmd Ix.Kernel.Audit.checkRuntimeWith #[``Ix.RoleBinding.Artifact.checkTieredAt] #[`Init, `Std] rulings
 
@@ -216,8 +244,10 @@ ruling are those of `check` and `checkTiered`. Their kernel entries (`Admission.
 -- Host cutover to the uniform checked inductive installer (`2c1553883b`/`8ce76e358f`) updates
 -- counts (`10198 -> 11281` compiled functions, inherited csimp `13 -> 14`, ruled csimp `54 -> 53`);
 -- externs, `implemented_by`, `unsafe`, `assumed`, and `computed_field` counts are unchanged.
+-- Pure 64-byte `B2M16`, Lean 4.37.1, `b9867ac1e2`, `e6e8efd271`, and `3737fb3230` update counts
+-- with `ruled assumed 6 -> 0` and zero unruled findings.
 /-- info: runtime closure of [Ix.RoleBinding.Artifact.checkConditional,
- Ix.RoleBinding.Artifact.checkTieredConditional]: 11281 compiled functions; inherited externs 122, implemented_by 0, unsafe 43, csimp 14; ruled assumed 6, computed_field 31, implemented_by 1, csimp 53 -/
+ Ix.RoleBinding.Artifact.checkTieredConditional]: 11892 compiled functions; inherited externs 124, implemented_by 0, unsafe 83, csimp 14; ruled computed_field 31, ctorIdx 39, implemented_by 1, csimp 58 -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
   Ix.Kernel.Audit.checkRuntimeWith
@@ -225,6 +255,12 @@ run_cmd do
     #[`Init, `Std] rulings
 
 #guard_kernel_axioms Ixon.putTagN_eq_I [propext, Quot.sound]
+#guard_kernel_axioms Ixon.putU8_eq_I [Quot.sound]
+#guard_kernel_axioms Ixon.getU8_eq_I [Quot.sound]
+#guard_kernel_axioms Ixon.getTagN_eq_I [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ixon.tagNByteWidth_eq_I [Quot.sound]
+#guard_kernel_axioms Ixon.instBEqByteArray_ix_beq_eq_fast [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ixon.instBEqByteArray_ix_eq_fast [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.RoleBinding.Artifact.Receipt.strongModel [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.RoleBinding.Artifact.Receipt.authentic [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.RoleBinding.Artifact.TierReceipt.strongModel [propext, Classical.choice, Quot.sound]
@@ -235,7 +271,7 @@ run_cmd do
 #guard_kernel_axioms Ix.RoleBinding.Artifact.Materialized.complete [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.RoleBinding.Artifact.prepareRecordsAt_reading [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.RoleBinding.Artifact.prepareRecordsAt_complete [propext, Classical.choice, Quot.sound]
-#guard_kernel_axioms Ix.RoleBinding.Artifact.decodeRecordsPar_eq [propext, Quot.sound]
+#guard_kernel_axioms Ix.RoleBinding.Artifact.decodeRecordsPar_eq [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.RoleBinding.Artifact.prepareRecordsForPar_eq [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.RoleBinding.Artifact.prepareRecordsPar_eq [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.RoleBinding.Artifact.prepareAt_obligations [propext, Classical.choice, Quot.sound]

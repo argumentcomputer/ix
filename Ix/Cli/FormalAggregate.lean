@@ -1,5 +1,6 @@
 module
 public import Ix.Cli.FormalAiur
+public import Ix.Address.LegacyBlake3
 public import Ix.Cli.PureStarkVerifier
 public import Ix.Cli.Compression
 public import Ix.Cli.StarkShrinker

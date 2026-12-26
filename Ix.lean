@@ -25,6 +25,7 @@ public import Ix.Commit
 public import Ix.Benchmark.Bench
 public import Ix.Aiur.Protocol
 public import Ix.IxVM.ClaimHarness
+public import Ix.IxVM.PwHintsClaim
 public import Ix.IxVM.RoleSpecGen
 public import Ix.MultiStark.Wire
 public import Ix.TracingTexray

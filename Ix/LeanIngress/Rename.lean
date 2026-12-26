@@ -1,5 +1,6 @@
 import Ix.LeanIngress
 import IxCK.Kernel.Verify.Rename.Fold
+import IxCK.Kernel.Verify.Cached.Reference
 import IxCK.Kernel.Verify.Frontend.Prepare
 import IxCK.Kernel.Ixon.RoleTableInj
 
@@ -1206,7 +1207,7 @@ theorem checkSourceCollapsedBundledAtUsing_ref (V : Type w) [SetTheory V]
       prepareSourceCollapsedAtUsing bundle ev ixe t ((fiberHintsMap ixe)[·]?) pre env blocks = .ok ds ∧
       Ix.Kernel.Cached.AcceptsRef .verified (evidenceSubst (fiberAliasAt ixe (roleAtMap t)) ev)
         ds.toList envS := by
-  unfold checkSourceCollapsedBundledAtUsing at h
+  unfold checkSourceCollapsedBundledAtUsing Ix.KernelCheck.CachedEntrySource.checkDeclsVerifiedSource at h
   cases prelude with
   | error e => cases h
   | ok pre =>

@@ -37,7 +37,7 @@ def lightFunctions : List String :=
 in one pass, as its report states them. -/
 def mirrored : List String :=
   letI := Derive.aggregateTarget
-  let (_, report) := Aiur.Generic.Derive.mirrors Aggregate.source [] lightFunctions
+  let report := Aiur.Generic.Derive.canMirror Aggregate.source [] lightFunctions
   report.filterMap fun line =>
     match line.splitOn ": " with
     | [name, status] => if status.startsWith "mirror" then some name else none

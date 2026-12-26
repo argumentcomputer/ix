@@ -1,6 +1,6 @@
 import Ix.Cert.MultiStark.KeyGraphLink
 import Ix.Cert.MultiStark.FormalKeySem
-import Ix.Cert.IxVMBridge.LinkFormalKey
+import Ix.Cert.IxVMBridge.KeyGraph
 import Ix.Cert.ProgramBridge.Link
 
 set_option autoImplicit false
@@ -75,7 +75,6 @@ private theorem nodeVal_congr_gen {F R : Type} [CommRing R] (ι : F → R) (v : 
     nodeVal ι v b₁ n = nodeVal ι v b₂ n := by
   cases n <;> simp only [ChildrenLt] at hn <;> simp only [nodeVal]
   all_goals first
-    | rfl
     | rw [hb _ hn.1, hb _ hn.2]
     | rw [hb _ hn]
 
@@ -1933,7 +1932,7 @@ private theorem checkExprFast_eq (nodes : Array (Node Goldilocks))
   | main col | mainNext col | preprocessed col | isFirstRow | isLastRow | isTransition =>
     intro z h; unfold checkExprFast checkExpr
     cases h <;> try rfl
-    all_goals rw [BinTrie.get_ofList _ hnodes, Array.getElem?_toList]
+    rw [BinTrie.get_ofList _ hnodes, Array.getElem?_toList]
   | add a b iha ihb =>
     intro z h; unfold checkExprFast checkExpr
     cases h with

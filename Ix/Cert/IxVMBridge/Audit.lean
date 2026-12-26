@@ -56,7 +56,8 @@ build. -/
 /--
 info: @Ix.Cert.IxVMBridge.ixvm_two_run_soundness_end_to_end : ∀ {vkBytes : ByteArray} {key : Cryptix.CertiFRI.P3.Wire.Key}
   {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest}
-  {T : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {idx : ℕ} (L : Ix.Cert.IxVMBridge.IxVMLink key sys T idx),
+  {T : Cryptix.CertiFRI.Exec.Stark.FixedTrace Cryptix.CertiFRI.P3.Goldilocks} {idx : ℕ}
+  (L : Ix.Cert.IxVMBridge.IxVMLink key sys T idx),
   Cryptix.CertiFRI.P3.Wire.decodeKey vkBytes = some key →
     Ix.Cert.MultiStark.Pinned.keyOk key = true →
       Ix.Cert.MultiStark.Pinned.keyedBaseOk key = true →
@@ -84,26 +85,32 @@ info: @Ix.Cert.IxVMBridge.ixvm_two_run_soundness_end_to_end : ∀ {vkBytes : Byt
                                     messagesBytes proofBytes =
                                   (Ix.Cert.MultiStark.Pinned.aiurProfile key).verifyBytesPinnedOf G
                                     (Cryptix.CertiFRI.P3.Wire.encodeKey key) claimsBytes messagesBytes proofBytes) ∧
-                              Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith key (Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T) =
+                              Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.keyWith key
+                                    (Cryptix.CertiFRI.P3.FixedKeygen.fixedRoot sys T) =
                                   key ∧
                                 have P := Ix.Cert.MultiStark.Pinned.aiurProfile key;
-                                have N := Cryptix.CertiFRI.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards;
+                                have N :=
+                                  Cryptix.CertiFRI.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards;
                                 have NT :=
-                                  Cryptix.CertiFRI.Exec.Stark.fixedRootQueries Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys T;
+                                  Cryptix.CertiFRI.Exec.Stark.fixedRootQueries
+                                    Cryptix.CertiFRI.P3.GoldilocksExt3.starkModel sys T;
                                 have SQ :=
                                   P.bounds.shards *
                                     Cryptix.CertiFRI.Exec.Stark.shardQueriesPinnedSponge sys P.bounds.toBounds 32;
                                 ∃ verifyM,
                                   Cryptix.CertiFRI.P3.ByteLink.ComputesByteVerifier
-                                      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.fixedCheckOf P key sys T) (NT + N) verifyM ∧
+                                      (Cryptix.CertiFRI.P3.ByteLinkPinnedFixed.fixedCheckOf P key sys T) (NT + N)
+                                      verifyM ∧
                                     ∀ (A : Type)
-                                      (adv : ByteArray → Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.P3.ByteOracle.ByteAns A)
+                                      (adv :
+                                        ByteArray →
+                                          Cryptix.CertiFRI.Oracle.OracleComp Cryptix.CertiFRI.P3.ByteOracle.ByteAns A)
                                       (Q W : ℕ),
                                       (∀ (vk : ByteArray), (adv vk).QueryBound Q) →
                                         (∀ (vk : ByteArray),
                                             Cryptix.CertiFRI.Oracle.OracleComp.QueryCost
-                                              (Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad Cryptix.CertiFRI.P3.DomainSep.v6Batch
-                                                (P.bounds.shards + 1))
+                                              (Cryptix.CertiFRI.P3.TranscriptSim.transcriptLoad
+                                                Cryptix.CertiFRI.P3.DomainSep.v6Batch (P.bounds.shards + 1))
                                               (adv vk) W) →
                                           ∀ (outB outA : A → ByteArray × ByteArray × ByteArray),
                                             Cryptix.CertiFRI.Oracle.OracleComp.prob
@@ -117,8 +124,8 @@ info: @Ix.Cert.IxVMBridge.ixvm_two_run_soundness_end_to_end : ∀ {vkBytes : Byt
                                                 (Ix.Cert.IxVMBridge.twoBatchExperiment verifyM key sys T adv outB outA)
                                                 [] ≤
                                               Cryptix.CertiFRI.P3.TightBound.tightBound P.bounds.shards NT N SQ Q W +
-                                                Cryptix.CertiFRI.P3.TightBound.tightBound P.bounds.shards NT N SQ (Q + (NT + N))
-                                                  (W + (NT + N) * (P.bounds.shards + 1))
+                                                Cryptix.CertiFRI.P3.TightBound.tightBound P.bounds.shards NT N SQ
+                                                  (Q + (NT + N)) (W + (NT + N) * (P.bounds.shards + 1))
 -/
 #guard_msgs in
 #check @Ix.Cert.IxVMBridge.ixvm_two_run_soundness_end_to_end
@@ -149,7 +156,8 @@ info: @Ix.Cert.IxVMBridge.ixvmLink_formalKey : ∀ {groups : List (String × Lis
 /--
 info: @Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks : ∀ {groups : List (String × List String)}
   {id : String → Except String ℕ} {cert : IxVM_A.CompiledCert id} {ex : Aiur.Execution.Export IxVM_A.F}
-  {key : Cryptix.CertiFRI.P3.Wire.Key} {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest},
+  {key : Cryptix.CertiFRI.P3.Wire.Key}
+  {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest},
   Ix.Cert.MultiStark.FormalKey.buildExported groups = Except.ok ⟨id, cert⟩ →
     IxVM_A.source.exportExecution [IxVM_A.entry] = Except.ok ex →
       Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = Except.ok key →
@@ -171,7 +179,8 @@ info: @Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks : ∀ {groups : List (Str
 /--
 info: @Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_fastChecks : ∀ {groups : List (String × List String)}
   {id : String → Except String ℕ} {cert : IxVM_A.CompiledCert id} {ex : Aiur.Execution.Export IxVM_A.F}
-  {key : Cryptix.CertiFRI.P3.Wire.Key} {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest},
+  {key : Cryptix.CertiFRI.P3.Wire.Key}
+  {sys : Cryptix.CertiFRI.Stark.System Cryptix.CertiFRI.P3.Goldilocks Cryptix.CertiFRI.P3.Digest},
   Ix.Cert.MultiStark.FormalKey.buildExported groups = Except.ok ⟨id, cert⟩ →
     IxVM_A.source.exportExecution [IxVM_A.entry] = Except.ok ex →
       Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = Except.ok key →

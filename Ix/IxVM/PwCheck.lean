@@ -232,7 +232,7 @@ def check (io : Aiur.IOBuffer) (env : Ixon.Env := {}) : Except String Report := 
   -- the reference is the strict kernel: what IxCK installs itself, no record put in by the
   -- annotator's lenient path (whose data are the annotator's own)
   let k ← KernelEnv.ofView v (lenient := false)
-  let core := Ix.Kernel.Cached.coreKnotI .verified k.fe Ix.Kernel.checkFuel
+  let core := Ix.KernelCheck.CachedEntryAnon.coreKnotIVerifiedAnon k.fe Ix.Kernel.checkFuel
   let mut report : Report := {}
   for a in k.owners do
     let some c := k.setup.store[a]? | continue

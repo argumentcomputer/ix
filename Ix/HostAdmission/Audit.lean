@@ -92,27 +92,34 @@ helpers or their specializations; every execution allowance is unchanged. -/
 -- Host cutover to the uniform checked inductive installer (`2c1553883b`/`8ce76e358f`) updates
 -- counts (`12189 -> 13272` in v1, `13578 -> 14661` in v2; inherited csimp `+1`, ruled csimp `-1`);
 -- externs, `implemented_by`, `unsafe`, `assumed`, and `computed_field` counts are unchanged.
+-- Pure 64-byte `B2M16`, Lean 4.37.1 (`ctorIdx` rulings), `b9867ac1e2`, `e6e8efd271`,
+-- K16 retirement (`40b14a21cc`), canonical V2 DAG sharing (`a842404d78`, +1 ruled csimp
+-- `Ix.CompileM.dagShareRoots_eq_memo`), and `3737fb3230` eliminate `Blake3.Rust`
+-- (`ruled assumed 6 -> 0`, V2 `ruled implemented_by 2 -> 1`, V2 `ruled csimp 77 -> 59`)
+-- with zero unruled findings.
 /-- info: runtime closure of [Ix.HostAdmission.certify,
- Ix.HostAdmission.verifyAddressed]: 13272 compiled functions; inherited externs 132, implemented_by 0, unsafe 43, csimp 16; ruled assumed 6, computed_field 31, implemented_by 1, csimp 53 -/
+ Ix.HostAdmission.verifyAddressed]: 15417 compiled functions; inherited externs 125, implemented_by 0, unsafe 83, csimp 16; ruled computed_field 31, ctorIdx 39, implemented_by 1, csimp 58 -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
   Ix.Kernel.Audit.checkRuntimeWith #[``Ix.HostAdmission.certify, ``Ix.HostAdmission.verifyAddressed]
     #[`Init, `Std] Ix.RoleBinding.Artifact.Audit.rulings
 
--- Retired K16 pointer-hint exception removed: V2 now normalizes constants
--- by pure backward-share expansion with zero `implemented_by` or sharing
--- `csimp` overrides.
+-- V2 normalizes constants via backward-share expansion followed by
+-- `Ix.CompileM.dagShareRoots`, whose proved `@[csimp]` replacement
+-- `Ix.CompileM.dagShareRoots_eq_memo` is audited in `Ix.CompileCert.ReadingAudit`.
 open Lean in
 /-- info: runtime closure of [Ix.HostAdmission.V2.issue,
- Ix.HostAdmission.V2.verifyAddressed]: 14661 compiled functions; inherited externs 136, implemented_by 0, unsafe 44, csimp 23; ruled assumed 6, computed_field 31, implemented_by 2, csimp 77 -/
+ Ix.HostAdmission.V2.verifyAddressed]: 15744 compiled functions; inherited externs 125, implemented_by 0, unsafe 83, csimp 16; ruled computed_field 31, ctorIdx 39, implemented_by 1, csimp 59 -/
 #guard_msgs (whitespace := lax) in
 run_cmd do
   let r := Ix.RoleBinding.Artifact.Audit.rulings
+  let r := { r with csimpModules := r.csimpModules.push `Ix.CompileM }
   Ix.Kernel.Audit.checkRuntimeWith
     #[``Ix.HostAdmission.V2.issue, ``Ix.HostAdmission.V2.verifyAddressed] #[`Init, `Std] r
 
-#guard_kernel_axioms Ix.HostAdmission.Merkle.next_length_lt [propext, Quot.sound]
-#guard_kernel_axioms Ix.HostAdmission.Merkle.tree_some_of_nonempty [propext, Quot.sound]
+#guard_kernel_axioms Ix.CompileM.dagShareRoots_eq_memo [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.HostAdmission.Merkle.next_length_lt [propext, Classical.choice, Quot.sound]
+#guard_kernel_axioms Ix.HostAdmission.Merkle.tree_some_of_nonempty [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.HostAdmission.Checked.bindingAndMain [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.HostAdmission.Checked.logicalModel [propext, Classical.choice, Quot.sound]
 #guard_kernel_axioms Ix.HostAdmission.Checked.authentic [propext, Classical.choice, Quot.sound]

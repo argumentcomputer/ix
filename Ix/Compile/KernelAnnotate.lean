@@ -2,7 +2,8 @@ module
 
 public import Ix.LeanIngress
 public import Ix.KernelCheck.Step
-public import Ix.Compile.BinderData
+public import Ix.KernelCheck.CachedEntrySource
+public import Ix.Compile.BinderData.Section
 public import Ix.Compile.BinderRead
 public import Ix.Compile.Parallel
 public import Ix.Compile.FrontEnd
@@ -177,7 +178,7 @@ def step (mode : Ix.Kernel.CheckMode) (ev : Ix.Kernel.Evidences .source) (fe : F
     (d : Ix.Kernel.Declaration .source) :
     FEnv .source × Nat × Option (Ix.Kernel.CheckError .source) :=
   let before := fe.env
-  match Ix.Kernel.Cached.annotDeclStepWithUserAxioms mode ev (pos, fe, #[]) d {} with
+  match Ix.KernelCheck.CachedEntrySource.annotDeclStepWithUserAxiomsModeSource mode ev (pos, fe, #[]) d {} with
   | .ok ((pos', fe', _), _) => (fe', pos', none)
   | .error (e, _) => (reindex before, pos + 1, some e)
 
@@ -194,13 +195,13 @@ def lenient (mode : Ix.Kernel.CheckMode) (fe : FEnv .source)
     | .error _ => none
   match d with
   | .axiomDecl cv =>
-    (run (Ix.Kernel.Cached.annotConstantValC mode fe cv)).map fun r => fe.push (.axiomInfo r.1)
+    (run (Ix.KernelCheck.CachedEntrySource.annotConstantValCModeSource mode fe cv)).map fun r => fe.push (.axiomInfo r.1)
   | .opaqueDecl cv _ =>
-    (run (Ix.Kernel.Cached.annotConstantValC mode fe cv)).map fun r => fe.push (.axiomInfo r.1)
+    (run (Ix.KernelCheck.CachedEntrySource.annotConstantValCModeSource mode fe cv)).map fun r => fe.push (.axiomInfo r.1)
   | .thmDecl cv v =>
-    (run (Ix.Kernel.Cached.annotConstantValC mode fe cv)).map fun r => fe.push (.thmInfo r.1 v)
+    (run (Ix.KernelCheck.CachedEntrySource.annotConstantValCModeSource mode fe cv)).map fun r => fe.push (.thmInfo r.1 v)
   | .defnDecl cv v h =>
-    (run (Ix.Kernel.Cached.annotValueC mode fe cv v)).map fun r =>
+    (run (Ix.KernelCheck.CachedEntrySource.annotValueCModeSource mode fe cv v)).map fun r =>
       fe.push (.defnInfo r.1 r.2.2 h)
   | .indDecl block _ => lenientBlock mode fe block
   | _ => none
@@ -213,7 +214,7 @@ where
       (block : List (Ix.Kernel.ConstantInfo .source)) : Option (FEnv .source) := Id.run do
     let mut fe := fe
     for ci in block do
-      let core := Ix.Kernel.Cached.coreKnotI mode fe Ix.Kernel.checkFuel
+      let core := Ix.KernelCheck.CachedEntrySource.coreKnotIModeSource mode fe Ix.Kernel.checkFuel
       let ann (e : KExpr) : Option KExpr := match (core.annotate 0 e).run {} with
         | .ok (a, _) => some a
         | .error _ => none
@@ -280,13 +281,13 @@ def separable (mode : Ix.Kernel.CheckMode) (fe : FEnv .source) (d : CDecl .sourc
   | .defnDecl cv v h =>
     if Ix.Kernel.natOpNames.contains cv.name || Ix.Kernel.natDivModNames.contains cv.name ||
         cv.name.isCompilerTrust then none
-    else (run (Ix.Kernel.Cached.annotValueC mode fe cv v)).map fun r => .defnInfo r.1 r.2.2 h
+    else (run (Ix.KernelCheck.CachedEntrySource.annotValueCModeSource mode fe cv v)).map fun r => .defnInfo r.1 r.2.2 h
   | .thmDecl cv v =>
     if cv.name.isCompilerTrust then none
-    else (run (Ix.Kernel.Cached.annotConstantValC mode fe cv)).map fun r => .thmInfo r.1 v
+    else (run (Ix.KernelCheck.CachedEntrySource.annotConstantValCModeSource mode fe cv)).map fun r => .thmInfo r.1 v
   | .opaqueDecl cv v =>
     if cv.name.isCompilerTrust then none
-    else (run (Ix.Kernel.Cached.annotValueC mode fe cv v)).map fun r => .axiomInfo r.1
+    else (run (Ix.KernelCheck.CachedEntrySource.annotValueCModeSource mode fe cv v)).map fun r => .axiomInfo r.1
   | _ => none
 
 /-- Whether every constant a definition, theorem, opaque or axiom names is
@@ -465,7 +466,7 @@ def declName (d : Ix.Kernel.Declaration .source) : String :=
 private instance : Nonempty (FEnv .source) := ⟨Ix.Kernel.mkFEnv Ix.Kernel.Env.empty⟩
 
 private instance : Nonempty (Ix.Kernel.Cached.CoreFnsI .source) :=
-  ⟨Ix.Kernel.Cached.coreKnotI .verified (Ix.Kernel.mkFEnv Ix.Kernel.Env.empty) 0⟩
+  ⟨Ix.KernelCheck.CachedEntrySource.coreKnotIVerifiedSource (Ix.Kernel.mkFEnv Ix.Kernel.Env.empty) 0⟩
 
 /-- `Ix.LeanIngress.graphOf`, with each group's literal kinds (`literalKinds`,
 a walk of all its terms, `none` for a group that does not convert) computed
@@ -692,7 +693,7 @@ def install (env : Ix.Environment) (blocks : Ix.CondensedBlocks)
   -- marked persistent: every worker reads them, none writes them, and their reference
   -- counts are never touched
   let shared ← (unsafe Runtime.markPersistent fe : BaseIO (FEnv .source))
-  let core ← (unsafe Runtime.markPersistent (Ix.Kernel.Cached.coreKnotI mode shared Ix.Kernel.checkFuel) :
+  let core ← (unsafe Runtime.markPersistent (Ix.KernelCheck.CachedEntrySource.coreKnotIModeSource mode shared Ix.Kernel.checkFuel) :
     BaseIO (Ix.Kernel.Cached.CoreFnsI .source))
   let t6 ← IO.monoMsNow
   return .ok { fe := shared, core, env, installed := ok, failures, lenient := lenientCount,
@@ -938,8 +939,8 @@ private def variantOf (n : Nat) (nodes : Array Node) : WM Nat :=
 function fails. -/
 def datum (cx : Cx) (pi : Bool) (depth : Nat) (leaf : KExpr) : EM (Option PropWhen) := do
   let act : CM PropWhen :=
-    if pi then Ix.Kernel.Cached.annotPwPiI cx.core cx.fe depth leaf
-    else Ix.Kernel.Cached.annotPwLamI cx.core cx.fe depth leaf
+    if pi then Ix.KernelCheck.CachedEntrySource.annotPwPiISource cx.core cx.fe depth leaf
+    else Ix.KernelCheck.CachedEntrySource.annotPwLamISource cx.core cx.fe depth leaf
   let res ← (tryCatch (some <$> act) (fun _ => pure none) : CM (Option PropWhen))
   pure res
 
@@ -968,7 +969,7 @@ structure Expect where
 /-- The zero-ness of the sort of `t`, an annotated type at `depth` (IxCK's
 `annotPwPiI`); `none` where IxCK's function fails. -/
 def sortPwC (cx : Cx) (depth : Nat) (t : KExpr) : CM (Option PropWhen) :=
-  tryCatch (some <$> Ix.Kernel.Cached.annotPwPiI cx.core cx.fe depth t) (fun _ => pure none)
+  tryCatch (some <$> Ix.KernelCheck.CachedEntrySource.annotPwPiISource cx.core cx.fe depth t) (fun _ => pure none)
 
 /-- The walk of one entry's tree `e` beside its source `x`, under `ctx`
 (innermost first) at binder depth `depth`, knowing `ex` of its type: the

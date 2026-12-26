@@ -2,6 +2,7 @@ import LSpec
 import Ix.Address
 import Ix.Address.Pure
 import Ix.Address.Admission
+import Ix.Address.LegacyBlake3
 import Lean.Compiler.ImplementedByAttr
 
 /-! # Pure `B2M16` `Address` & zero-`@[implemented_by]` admission hash

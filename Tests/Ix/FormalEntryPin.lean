@@ -385,11 +385,11 @@ def run : IO UInt32 := do
         throw (IO.userError s!"formal-entry-pin: {label} under allowUncertified unexpectedly threw: {e}")
 
     for (label, pinStr, needle) in #[
-        ("malformed root_address short hex", mkPinJson [("root_address", Lean.toJson "deadbeef")], "invalid 64-hex digest in 'root_address'"),
+        ("malformed root_address short hex", mkPinJson [("root_address", Lean.toJson "deadbeef")], "invalid 64/128-hex digest in 'root_address'"),
         ("malformed root_address wrong type", mkPinJson [("root_address", Lean.toJson (42 : Nat))], "invalid digest field 'root_address'"),
         ("malformed allowlist_count string", mkPinJson [("certified_bindings_allowlist_count", Lean.toJson "22")], "invalid natural number field 'certified_bindings_allowlist_count'"),
         ("malformed allowlist_count bool", mkPinJson [("certified_bindings_allowlist_count", Lean.toJson true)], "invalid natural number field 'certified_bindings_allowlist_count'"),
-        ("malformed allowlist_blake3 short hex", mkPinJson [("certified_bindings_allowlist_blake3", Lean.toJson "not-hex")], "invalid 64-hex digest in 'certified_bindings_allowlist_blake3'"),
+        ("malformed allowlist_blake3 short hex", mkPinJson [("certified_bindings_allowlist_blake3", Lean.toJson "not-hex")], "invalid 64/128-hex digest in 'certified_bindings_allowlist_blake3'"),
         ("malformed allowlist_blake3 wrong type", mkPinJson [("certified_bindings_allowlist_blake3", Lean.toJson (7 : Nat))], "invalid digest field 'certified_bindings_allowlist_blake3'")
       ] do
       expectPinErr label needle pinStr

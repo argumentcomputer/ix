@@ -19,6 +19,7 @@ public import Ix.Prover.FormalProver
 public import Ix.Cli.FormalKeys
 meta import Ix.Cli.FormalKeys
 meta import Ix.Address
+public import Ix.Address.LegacyBlake3
 public import Ix.Cli.BatchVerifier
 public import Ix.MultiStark.Wire
 public import Ix.Cli.PureStarkVerifier
@@ -210,8 +211,9 @@ def constFoldFuelSlack : Nat := 1024
 def compiledIxvmU32SpecDepth : Nat := 16
 
 /-- Canonical count of audited certified bindings pinned in
-`tools/ixvm-c.certified-bindings.json` (v0.6 native 64 B `B2M16`, 27 non-BLAKE3 bindings). -/
-def compiledIxvmCanonicalAllowlistCount : Nat := 27
+`tools/ixvm-c.certified-bindings.json` (v0.6 native 64 B `B2M16`, 29 bindings including
+`b2m16.compress64` and `ixvm.bytes.pack16_mod`). -/
+def compiledIxvmCanonicalAllowlistCount : Nat := 29
 
 /-- Strictly extract a validated 128-hex (64-byte `B2M16`) digest from embedded
 `tools/ixvm-c.pin.json` (`FormalKeys.compiledIxvmPinText`) with NO fallback constant. -/
