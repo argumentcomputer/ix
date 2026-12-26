@@ -24,6 +24,7 @@ import IxOS.Util.Rmr
 import IxOS.Util.Cmp
 import IxOS.Util.Diff
 import IxOS.Util.Find
+import IxOS.Util.Rg
 
 /-!
 # 100% Pure-Ix Shell Utility SIP Entrypoints (`IxUtilApps.lean`)
@@ -65,6 +66,7 @@ open IxOS.Util.Rmr
 open IxOS.Util.Cmp
 open IxOS.Util.Diff
 open IxOS.Util.Find
+open IxOS.Util.Rg
 
 /-- `ix-print`: zero-FS streaming console stdout sink (`capStreamWc`). -/
 def printStep (st : PrintState) (ev : StreamActorEvent) : ConsoleStreamStep PrintState :=
@@ -169,5 +171,9 @@ def diffStep (st : DiffState) (ev : ConsoleFsEvent) : ConsoleFsStep DiffState :=
 /-- `ix-find`: capability-scoped recursive filename search actor (`capFsActorDyn`). -/
 def findStep (st : FindState) (ev : ConsoleFsEvent) : ConsoleFsStep FindState :=
   runFsFindDyn st ev
+
+/-- `ix-rg`: capability-scoped bounded recursive multi-file grep actor (`capFsActorDyn`). -/
+def rgStep (st : RgState) (ev : ConsoleFsEvent) : ConsoleFsStep RgState :=
+  runFsRgDyn st ev
 
 end IxUtilMod

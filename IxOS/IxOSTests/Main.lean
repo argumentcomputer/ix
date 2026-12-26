@@ -25,6 +25,7 @@ import IxOSTests.Util.RmrTest
 import IxOSTests.Util.CmpTest
 import IxOSTests.Util.DiffTest
 import IxOSTests.Util.FindTest
+import IxOSTests.Util.RgTest
 
 /-!
 # IxOS Axiom Fences, Non-Vacuity & Multi-SIP Execution Suite (`IxOSTests.Main`)
@@ -1013,3 +1014,4 @@ def main : IO Unit := do
   IxOSTests.Util.CmpTest.runTests
   IxOSTests.Util.DiffTest.runTests
   IxOSTests.Util.FindTest.runTests
+  IxOSTests.Util.RgTest.runTests
