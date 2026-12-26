@@ -54,9 +54,10 @@
 #define MON_EV_PREPARE_SCAN 1u
 
 /* `HwEffect` constructor tags & field counts (all >= 1 field -> all boxed). */
-#define MON_EFF_SLAB_PROTECT  0u /* scan=3: slabIdx(imm), protMode(imm), scrub(imm) */
-#define MON_EFF_SET_FS_HOLDER 1u /* scan=2: hasHolder(imm), sipId(imm) */
-#define MON_EFF_DESTROY_SIP   2u /* scan=1: sipId(imm) */
+#define MON_EFF_SLAB_PROTECT   0u /* scan=3: slabIdx(imm), protMode(imm), scrub(imm) */
+#define MON_EFF_SET_FS_HOLDER  1u /* scan=2: hasHolder(imm), sipId(imm) */
+#define MON_EFF_DESTROY_SIP    2u /* scan=1: sipId(imm) */
+#define MON_EFF_SET_NET_HOLDER 3u /* scan=2: hasHolder(imm), sipId(imm) */
 
 /* `NativeAction` constructor tags & field counts (all >= 1 field -> all boxed). */
 #define MON_ACT_REPLY         0u /* scan=9:  reqId,errNeg,statusMag,r0,r1,r2,text,wake,stop */

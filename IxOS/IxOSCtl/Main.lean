@@ -10,6 +10,12 @@ Usage:
   ixosctl [--socket ...] lookup <targetAddrHex64>
   ixosctl [--socket ...] open-chan <senderSip> <recvSip> <typeAddrHex64> <cap>
   ixosctl [--socket ...] spawn <account> <targetAddrHex64> [u64_args...]
+  ixosctl [--socket ...] spawn-pair <account> <senderHex64> <recvHex64> <typeHex64> <cap>
+  ixosctl [--socket ...] spawn-bidir <account> <clientHex64> <serverHex64> <reqTypeHex64> <respTypeHex64> <cap> [args...]
+  ixosctl [--socket ...] spawn-fs <account> <fsHex64>
+  ixosctl [--socket ...] spawn-fs-bidir <account> <clientHex64> <fsHex64> <reqTypeHex64> <respTypeHex64> <cap> [args...]
+  ixosctl [--socket ...] spawn-net <account> <netHex64>
+  ixosctl [--socket ...] spawn-net-bidir <account> <clientHex64> <netHex64> <reqTypeHex64> <respTypeHex64> <cap> [args...]
   ixosctl [--socket ...] ps
   ixosctl [--socket ...] memstat
   ixosctl [--socket ...] kill <sipId>
@@ -43,6 +49,11 @@ def main (args : List String) : IO UInt32 := do
     | "spawn-fs-bidir" :: acc :: clientHex :: fsHex :: reqHex :: respHex :: cap :: rest =>
       some (s!"SPAWNFSBIDIR {acc} {clientHex} {fsHex} {reqHex} {respHex} {cap}" ++
         (if rest.isEmpty then "" else " " ++ String.intercalate " " rest))
+    | ["spawn-net", acc, netHex] =>
+      some s!"SPAWNNET {acc} {netHex}"
+    | "spawn-net-bidir" :: acc :: clientHex :: netHex :: reqHex :: respHex :: cap :: rest =>
+      some (s!"SPAWNNETBIDIR {acc} {clientHex} {netHex} {reqHex} {respHex} {cap}" ++
+        (if rest.isEmpty then "" else " " ++ String.intercalate " " rest))
     | ["ps"] => some "PS"
     | ["memstat"] => some "MEMSTAT"
     | ["kill", sid] => some s!"KILL {sid}"
@@ -51,7 +62,7 @@ def main (args : List String) : IO UInt32 := do
     | _ => none
   match cmdLine? with
   | none =>
-    IO.eprintln "usage: ixosctl [--socket PATH] <ping|load|account|lookup|open-chan|spawn|ps|memstat|kill|kill-account|shutdown> ..."
+    IO.eprintln "usage: ixosctl [--socket PATH] <ping|load|account|lookup|open-chan|spawn|spawn-pair|spawn-bidir|spawn-fs|spawn-fs-bidir|spawn-net|spawn-net-bidir|ps|memstat|kill|kill-account|shutdown> ..."
     return 2
   | some line =>
     let reply ← IxOSDaemon.ctlSend socketPath line

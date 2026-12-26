@@ -25,6 +25,8 @@
 #define REQ_OPEN_CHAN_PEER 17u
 #define REQ_DROP_CAPS      18u
 #define REQ_MONITOR_STATS  19u
+#define REQ_NET_PIN_SLAB   22u
+#define REQ_NET_UNPIN_SLAB 23u
 #define REQ_CTL_LINE       100u
 #define REQ_SHUTDOWN       255u
 
@@ -50,6 +52,9 @@ bool     ixos_tender_start_c(uint64_t num_cores, uint64_t num_slabs,
 void     ixos_tender_set_fuel_quantum_c(uint64_t quantum);
 bool     ixos_tender_set_mount_c(const char *mount_dir, bool read_only);
 void     ixos_tender_set_fs_holder_c(bool has_holder, uint64_t sip_id);
+bool     ixos_tender_set_net_config_c(bool enabled, bool allow_external,
+                                      uint64_t port_min, uint64_t port_max);
+void     ixos_tender_set_net_holder_c(bool has_holder, uint64_t sip_id);
 void     ixos_tender_next_req_c(IxosTenderReq *out);
 void     ixos_tender_reply_c(uint64_t req_id, int64_t status,
                              uint64_t r0, uint64_t r1, uint64_t r2,

@@ -810,6 +810,14 @@ static bool mon_exec_effects(uint64_t list_word) {
             uint64_t sip_id = 0;
             if (escan != 1ULL || !mon_read_imm(ec[1], &sip_id)) return false;
             ixos_tender_destroy_sip_c(sip_id);
+        } else if (etag == (uint64_t)MON_EFF_SET_NET_HOLDER) {
+            uint64_t has_holder = 0, sip_id = 0;
+            if (escan != 2ULL ||
+                !mon_read_imm(ec[1], &has_holder) ||
+                !mon_read_imm(ec[2], &sip_id)) {
+                return false;
+            }
+            ixos_tender_set_net_holder_c(has_holder != 0ULL, sip_id);
         } else {
             return false;
         }
@@ -1252,6 +1260,10 @@ int main(int argc, char **argv) {
     const char *store_dir    = "";
     const char *mount_dir    = "";
     bool        mount_ro     = false;
+    bool        net_enabled  = false;
+    bool        net_allow_external = false;
+    uint64_t    net_port_min = 1ULL;
+    uint64_t    net_port_max = 65535ULL;
     bool        dev_unsigned = false;
 
     for (int i = 1; i < argc; i++) {
@@ -1309,6 +1321,42 @@ int main(int argc, char **argv) {
             mount_dir = argv[++i];
         } else if (strcmp(flag, "--mount-ro") == 0) {
             mount_ro = true;
+        } else if (strcmp(flag, "--net-loopback") == 0) {
+            net_enabled        = true;
+            net_allow_external = false;
+        } else if (strcmp(flag, "--net-allow-all") == 0) {
+            net_enabled        = true;
+            net_allow_external = true;
+        } else if (strcmp(flag, "--net-port-range") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "missing argument for --net-port-range\n");
+                return 2;
+            }
+            const char *spec  = argv[++i];
+            const char *colon = strchr(spec, ':');
+            if (!colon || colon == spec || colon[1] == '\0') {
+                fprintf(stderr, "invalid --net-port-range '%s' (expected MIN:MAX)\n", spec);
+                return 2;
+            }
+            size_t min_len = (size_t)(colon - spec);
+            char min_buf[32];
+            if (min_len >= sizeof(min_buf)) {
+                fprintf(stderr, "invalid --net-port-range '%s'\n", spec);
+                return 2;
+            }
+            memcpy(min_buf, spec, min_len);
+            min_buf[min_len] = '\0';
+            uint64_t pmin = 0, pmax = 0;
+            if (!parse_u64_strict(min_buf, &pmin) ||
+                !parse_u64_strict(colon + 1, &pmax) ||
+                pmin > pmax || pmax > 65535ULL) {
+                fprintf(stderr,
+                        "invalid --net-port-range '%s' (must satisfy 0 <= MIN <= MAX <= 65535)\n",
+                        spec);
+                return 2;
+            }
+            net_port_min = pmin;
+            net_port_max = pmax;
         } else if (strcmp(flag, "--dev-allow-unsigned") == 0) {
             dev_unsigned = true;
         } else {
@@ -1337,6 +1385,16 @@ int main(int argc, char **argv) {
         if (!ixos_tender_set_mount_c(mount_dir, mount_ro)) {
             fprintf(stderr, "[ixosd-native] FATAL: failed to open --mount directory '%s'\n",
                     mount_dir);
+            ixos_tender_stop_c();
+            return 1;
+        }
+    }
+    if (net_enabled) {
+        if (!ixos_tender_set_net_config_c(true, net_allow_external,
+                                          net_port_min, net_port_max)) {
+            fprintf(stderr,
+                    "[ixosd-native] FATAL: failed to configure networking (ports %" PRIu64 ":%" PRIu64 ")\n",
+                    net_port_min, net_port_max);
             ixos_tender_stop_c();
             return 1;
         }

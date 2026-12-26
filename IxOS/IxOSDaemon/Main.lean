@@ -10,7 +10,7 @@ and `IxOS.Format` state machine** on the main Monitor thread while `K` OS worker
 concurrently inside a shared 2 GiB W^X code window and shared `mmap`/`mprotect` slab pool.
 
 Usage:
-  ixosd [--cores N] [--slabs N] [--sip-quota N] [--fuel-quantum N] [--socket PATH] [--store-dir PATH] [--dev-allow-unsigned]
+  ixosd [--cores N] [--slabs N] [--sip-quota N] [--fuel-quantum N] [--socket PATH] [--store-dir PATH] [--mount PATH] [--mount-ro] [--net-loopback|--net-allow-all] [--net-port-range MIN:MAX] [--dev-allow-unsigned]
 -/
 
 set_option autoImplicit false
@@ -94,15 +94,22 @@ private def arenaBaseAddr (st : MonitorState) (poolBase : UInt64) (aid : ArenaId
   | none => 0
 
 /-- Synchronize hardware `mprotect` permissions after a Monitor transition that may have
-freed slabs (restoring `PROT_READ | PROT_WRITE` + scrubbing every newly `.free` slab). -/
+freed or unpinned slabs (restoring `PROT_READ | PROT_WRITE` + scrubbing every newly `.free`
+slab, and restoring `PROT_READ | PROT_WRITE` without scrubbing when a `.netDma` slab is
+returned to `.sipPrivate`). -/
 private def syncFreedSlabs (oldSt newSt : MonitorState) : IO Unit := do
   for sNew in newSt.mem.slabs do
-    if sNew.owner == .free then
-      match oldSt.mem.findSlab? sNew.id with
-      | some sOld =>
+    match oldSt.mem.findSlab? sNew.id with
+    | some sOld =>
+      if sNew.owner == .free then
         if sOld.owner != .free then
           tenderSlabProtect (UInt64.ofNat sNew.id) protRW 1
-      | none => pure ()
+      else
+        match sOld.owner, sNew.owner with
+        | .netDma _ _ _, .sipPrivate _ _ =>
+          tenderSlabProtect (UInt64.ofNat sNew.id) protRW 0
+        | _, _ => pure ()
+    | none => pure ()
 
 /-- Synchronize `MonitorState.fsMountHolder` into the tender so only that exact SIP
 may invoke Linux `--mount` `IXOS_IO_FS_*` operations (all other SIPs get `-EPERM`). -/
@@ -110,6 +117,14 @@ private def syncFsHolder (st : MonitorState) : IO Unit :=
   match st.fsMountHolder with
   | some sid => tenderSetFsHolder 1 (UInt64.ofNat sid)
   | none     => tenderSetFsHolder 0 0
+
+/-- Synchronize `MonitorState.netHolder` into the tender so only that exact SIP
+may invoke Linux host-network `IXOS_IO_NET_*` operations (all other SIPs get `-EPERM`,
+and revoking or changing the holder immediately closes all host sockets). -/
+private def syncNetHolder (st : MonitorState) : IO Unit :=
+  match st.netHolder with
+  | some sid => tenderSetNetHolder 1 (UInt64.ofNat sid)
+  | none     => tenderSetNetHolder 0 0
 
 /-- Per-daemon mutable state owned strictly by the single Lean Monitor thread. -/
 structure DaemonCtx where
@@ -561,12 +576,144 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
       | _, _ => return (ctx, "ERR client or fs server entrypoint not loaded", false, false)
     | _, _, _, _, _, _ => return (ctx, "ERR usage: SPAWNFSBIDIR <acc> <clientHex64> <fsHex64> <reqTypeHex64> <respTypeHex64> <cap>", false, false)
 
+  | ["SPAWNNET", accStr, netHex] =>
+    match accStr.toNat?, parseDigestHex? netHex with
+    | some acc, some netTa =>
+      match ctx.st.lookupEntry? netTa with
+      | none => return (ctx, "ERR net entrypoint not loaded", false, false)
+      | some (mod, entry) =>
+        let (st1, resp1) := ctx.st.step (.spawnEntry none acc netTa [] 10000 0 131072)
+        match resp1 with
+        | .sipSpawned netSid =>
+          let (st2, rGrant) := st1.step (.grantNetDriver netSid)
+          match rGrant with
+          | .ok =>
+            let (st3, rAlloc) := st2.step (.allocSlab netSid 1)
+            match rAlloc with
+            | .slabAllocated netCtx =>
+              tenderSlabProtect (UInt64.ofNat netCtx) protRW 1
+              let netBase := slabAddrOfId ctx.poolBase netCtx
+              let entryAddr := mod.codeBase + UInt64.ofNat entry.textOffset.toNat
+              let initOff := (ctx.initOffsets.find? (fun p => p.1 == mod.id)).map (·.2) |>.getD 0
+              let initAddr := if initOff != entry.textOffset && initOff != 0 then mod.codeBase + UInt64.ofNat initOff.toNat else 0
+              syncNetHolder st3
+              let stBase ← tenderPrepareSip (UInt64.ofNat netSid) entryAddr initAddr netBase
+                131072 (UInt64.ofNat acc) 0 0 0 0 0 ""
+              if stBase == 0 then
+                let (stRoll, _) := st3.step (.killSip netSid .oom)
+                syncFreedSlabs st3 stRoll
+                syncNetHolder stRoll
+                return ({ ctx with st := stRoll }, "ERR failed to allocate net coroutine stack", false, false)
+              let ctx' := { ctx with st := st3, ctxSlabs := (netSid, netCtx) :: ctx.ctxSlabs }
+              return (ctx', s!"OK SPAWNNET sip={netSid} account={acc} codeId={mod.id}", true, false)
+            | _ =>
+              let (stRoll, _) := st2.step (.killSip netSid .oom)
+              syncNetHolder stRoll
+              return ({ ctx with st := stRoll }, "ERR net ctx slab failed", false, false)
+          | .rejected reason =>
+            let (stRoll, _) := st1.step (.killSip netSid .oom)
+            return ({ ctx with st := stRoll }, s!"ERR grantNetDriver rejected: {reason}", false, false)
+          | _ =>
+            let (stRoll, _) := st1.step (.killSip netSid .oom)
+            return ({ ctx with st := stRoll }, "ERR unexpected grantNetDriver response", false, false)
+        | .rejected reason => return (ctx, s!"ERR spawn net rejected: {reason}", false, false)
+        | _ => return (ctx, "ERR unexpected spawn net response", false, false)
+    | _, _ => return (ctx, "ERR usage: SPAWNNET <acc> <netHex64>", false, false)
+
+  | "SPAWNNETBIDIR" :: accStr :: aTargetHex :: bTargetHex :: reqTaHex :: respTaHex :: capStr :: extraArgs =>
+    match accStr.toNat?, parseDigestHex? aTargetHex, parseDigestHex? bTargetHex,
+          parseDigestHex? reqTaHex, parseDigestHex? respTaHex, capStr.toNat? with
+    | some acc, some aTa, some bTa, some reqTa, some respTa, some cap =>
+      match ctx.st.lookupEntry? aTa, ctx.st.lookupEntry? bTa with
+      | some (aMod, aEntry), some (bMod, bEntry) =>
+        let aStep := aEntry.kind == .monadicStep
+        let aActor := aEntry.kind == .actor
+        let aBlob := aStep || aActor
+        let aStackSz : Nat := if aBlob then 262144 else 65536
+        let (st1, resp1) := ctx.st.step (.spawnEntry none acc aTa [] 10000 0 aStackSz)
+        match resp1 with
+        | .sipSpawned aSid =>
+          let (st2, resp2) := st1.step (.spawnEntry none acc bTa [] 10000 0 131072)
+          match resp2 with
+          | .sipSpawned bSid =>
+            let (st2g, rGrant) := st2.step (.grantNetDriver bSid)
+            match rGrant with
+            | .ok =>
+              let (st3, resp3) := st2g.step (.openChannel aSid bSid reqTa cap)
+              let (st4, resp4) := st3.step (.openChannel bSid aSid respTa cap)
+              match resp3, resp4 with
+              | .chanOpened reqCid, .chanOpened respCid =>
+                let (st5, rAllocA) := st4.step (.allocSlab aSid 1)
+                let (st6, rAllocB) := st5.step (.allocSlab bSid 1)
+                match rAllocA, rAllocB with
+                | .slabAllocated aCtx, .slabAllocated bCtx =>
+                  tenderSlabProtect (UInt64.ofNat aCtx) protRW 1
+                  tenderSlabProtect (UInt64.ofNat bCtx) protRW 1
+                  let aBase := slabAddrOfId ctx.poolBase aCtx
+                  let bBase := slabAddrOfId ctx.poolBase bCtx
+                  let aEntryAddr := aMod.codeBase + UInt64.ofNat aEntry.textOffset.toNat
+                  let bEntryAddr := bMod.codeBase + UInt64.ofNat bEntry.textOffset.toNat
+                  let aInitOff := (ctx.initOffsets.find? (fun p => p.1 == aMod.id)).map (·.2) |>.getD 0
+                  let bInitOff := (ctx.initOffsets.find? (fun p => p.1 == bMod.id)).map (·.2) |>.getD 0
+                  let aInit := if aInitOff != aEntry.textOffset && (aBlob || aInitOff != 0) then aMod.codeBase + UInt64.ofNat aInitOff.toNat else 0
+                  let bInit := if bInitOff != bEntry.textOffset && bInitOff != 0 then bMod.codeBase + UInt64.ofNat bInitOff.toNat else 0
+                  let extraLines := if extraArgs.isEmpty then "" else "\n" ++ String.intercalate "\n" extraArgs
+                  let bidirBlob := digestToHex reqTa ++ "\n" ++ digestToHex respTa ++ extraLines
+                  let aKind : UInt64 := if aActor then 3 else if aStep then 2 else 0
+                  syncNetHolder st6
+                  let sb1 ← tenderPrepareSip (UInt64.ofNat aSid) aEntryAddr aInit aBase
+                    (UInt64.ofNat aStackSz) (UInt64.ofNat reqCid) (UInt64.ofNat respCid) (UInt64.ofNat acc) 0 0
+                    aKind (if aBlob then bidirBlob else "")
+                  let sb2 ← tenderPrepareSip (UInt64.ofNat bSid) bEntryAddr bInit bBase
+                    131072 (UInt64.ofNat reqCid) (UInt64.ofNat respCid) (UInt64.ofNat acc) 0 0 0 ""
+                  if sb1 == 0 || sb2 == 0 then
+                    let (stK1, _) := st6.step (.killSip aSid .oom)
+                    let (stK2, _) := stK1.step (.killSip bSid .oom)
+                    syncFreedSlabs st6 stK2
+                    syncNetHolder stK2
+                    if sb1 != 0 then tenderDestroySip (UInt64.ofNat aSid)
+                    if sb2 != 0 then tenderDestroySip (UInt64.ofNat bSid)
+                    return ({ ctx with st := stK2 }, "ERR failed to allocate net-bidir coroutine stacks", false, false)
+                  let ctx' :=
+                    { ctx with
+                      st := st6
+                      ctxSlabs := (aSid, aCtx) :: (bSid, bCtx) :: ctx.ctxSlabs }
+                  return (ctx', s!"OK SPAWNNETBIDIR client={aSid} netSip={bSid} reqChan={reqCid} respChan={respCid}", true, false)
+                | _, _ =>
+                  let (stK1, _) := st6.step (.killSip aSid .oom)
+                  let (stK2, _) := stK1.step (.killSip bSid .oom)
+                  syncFreedSlabs st6 stK2
+                  syncNetHolder stK2
+                  return ({ ctx with st := stK2 }, "ERR net-bidir ctx slab allocation failed", false, false)
+              | _, _ =>
+                let (stK1, _) := st4.step (.killSip aSid .oom)
+                let (stK2, _) := stK1.step (.killSip bSid .oom)
+                syncNetHolder stK2
+                return ({ ctx with st := stK2 }, "ERR net-bidir openChannel failed", false, false)
+            | .rejected reason =>
+              let (stK1, _) := st2.step (.killSip aSid .oom)
+              let (stK2, _) := stK1.step (.killSip bSid .oom)
+              return ({ ctx with st := stK2 }, s!"ERR grantNetDriver rejected: {reason}", false, false)
+            | _ =>
+              let (stK1, _) := st2.step (.killSip aSid .oom)
+              let (stK2, _) := stK1.step (.killSip bSid .oom)
+              return ({ ctx with st := stK2 }, "ERR unexpected grantNetDriver response", false, false)
+          | .rejected r =>
+            let (stK, _) := st1.step (.killSip aSid .oom)
+            return ({ ctx with st := stK }, s!"ERR net server spawn failed: {r}", false, false)
+          | _ => return (ctx, "ERR unexpected net server spawn response", false, false)
+        | .rejected r => return (ctx, s!"ERR client spawn failed: {r}", false, false)
+        | _ => return (ctx, "ERR unexpected client spawn response", false, false)
+      | _, _ => return (ctx, "ERR client or net server entrypoint not loaded", false, false)
+    | _, _, _, _, _, _ => return (ctx, "ERR usage: SPAWNNETBIDIR <acc> <clientHex64> <netHex64> <reqTypeHex64> <respTypeHex64> <cap>", false, false)
+
   | ["KILL", sidStr] =>
     match sidStr.toNat? with
     | some sid =>
       let (st', resp) := ctx.st.step (.killSip sid .monitorKill)
       syncFreedSlabs ctx.st st'
       syncFsHolder st'
+      syncNetHolder st'
       tenderDestroySip (UInt64.ofNat sid)
       match resp with
       | .ok => return ({ ctx with st := st' }, s!"OK KILLED sip={sid}", true, false)
@@ -581,6 +728,7 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
       let (st', _) := ctx.st.step (.killAccount acc .monitorKill)
       syncFreedSlabs ctx.st st'
       syncFsHolder st'
+      syncNetHolder st'
       for v in victims do
         tenderDestroySip (UInt64.ofNat v)
       return ({ ctx with st := st' }, s!"OK KILLED_ACCOUNT acc={acc} count={victims.length}", true, false)
@@ -598,8 +746,9 @@ private def handleCtl (ctx : DaemonCtx) (line : String) : IO (DaemonCtx × Strin
     let free := ctx.st.mem.freeSlabCount
     let frozen := (ctx.st.mem.slabs.filter fun s => match s.owner with | .frozenArena _ => true | _ => false).length
     let transit := (ctx.st.mem.slabs.filter fun s => match s.owner with | .inTransit _ => true | _ => false).length
-    let priv := total - free - frozen - transit
-    let s := s!"OK MEMSTAT totalSlabs={total} free={free} private={priv} frozen={frozen} inTransit={transit} arenas={ctx.st.mem.arenas.length} channels={ctx.st.ipc.channels.length} modules={ctx.st.codeModules.length}"
+    let netDma := (ctx.st.mem.slabs.filter fun s => match s.owner with | .netDma _ _ _ => true | _ => false).length
+    let priv := total - free - frozen - transit - netDma
+    let s := s!"OK MEMSTAT totalSlabs={total} free={free} private={priv} frozen={frozen} inTransit={transit} arenas={ctx.st.mem.arenas.length} channels={ctx.st.ipc.channels.length} modules={ctx.st.codeModules.length} netDma={netDma}"
     return (ctx, s, false, false)
 
   | _ => return (ctx, s!"ERR unknown command: {line}", false, false)
@@ -749,6 +898,7 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
       let (st', _) := ctx.st.step (.exitSip req.sipId.toNat (UInt8.ofNat req.a0.toNat))
       syncFreedSlabs ctx.st st'
       syncFsHolder st'
+      syncNetHolder st'
       tenderDestroySip req.sipId
       ctx := { ctx with st := st' }
       tenderReply req.reqId 0 0 0 0 "" 1
@@ -823,6 +973,7 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
       | .ok =>
         syncFreedSlabs ctx.st st'
         syncFsHolder st'
+        syncNetHolder st'
         tenderDestroySip req.a0
         ctx := { ctx with st := st' }
         tenderReply req.reqId 0 0 0 0 "" 1
@@ -1069,6 +1220,45 @@ private def reactorLoop (ctx0 : DaemonCtx) : IO Unit := do
         tenderReply req.reqId 0 (UInt64.ofNat packed) 0 0 "" 0
       | _ =>
         tenderReply req.reqId (-1) 0 0 0 "" 0 -- EPERM
+    else if req.kind == reqNetPinSlab then
+      let ringId := req.a0.toNat
+      let slabAddr := req.a1
+      match slabIdOfAddr ctx.poolBase ctx.numSlabs slabAddr with
+      | none => tenderReply req.reqId (-22) 0 0 0 "" 0 -- EINVAL
+      | some sid =>
+        let (st', resp) := ctx.st.step (.pinSlabForNet req.sipId.toNat sid ringId)
+        match resp with
+        | .ok =>
+          -- Hardware PROT_READ blocks CPU writes while allowing zero-copy kernel sendto() reads!
+          tenderSlabProtect (UInt64.ofNat sid) protRead 0
+          ctx := { ctx with st := st' }
+          tenderReply req.reqId 0 0 0 0 "" 0
+        | .rejected reason =>
+          let errCode : Int64 := if reason == "missing net driver capability" then -1 else -22
+          tenderReply req.reqId errCode 0 0 0 "" 0
+        | _ =>
+          tenderReply req.reqId (-22) 0 0 0 "" 0
+    else if req.kind == reqNetUnpinSlab then
+      let ringId := req.a0.toNat
+      let slabAddr := req.a1
+      match slabIdOfAddr ctx.poolBase ctx.numSlabs slabAddr with
+      | none => tenderReply req.reqId (-22) 0 0 0 "" 0 -- EINVAL
+      | some sid =>
+        let (st', resp) := ctx.st.step (.unpinSlabFromNet req.sipId.toNat sid ringId)
+        match resp with
+        | .ok =>
+          let scrub : UInt8 :=
+            match st'.mem.findSlab? sid with
+            | some s => if s.owner == .free then 1 else 0
+            | none => 0
+          tenderSlabProtect (UInt64.ofNat sid) protRW scrub
+          ctx := { ctx with st := st' }
+          tenderReply req.reqId 0 0 0 0 "" 0
+        | .rejected reason =>
+          let errCode : Int64 := if reason == "missing net driver capability" then -1 else -22
+          tenderReply req.reqId errCode 0 0 0 "" 0
+        | _ =>
+          tenderReply req.reqId (-22) 0 0 0 "" 0
     else
       tenderReply req.reqId (-38) 0 0 0 "" 0
 
@@ -1084,6 +1274,10 @@ def main (args : List String) : IO UInt32 := do
   let mut storeDir : String := ""
   let mut mountDir : String := ""
   let mut mountRo : Bool := false
+  let mut netEnabled : Bool := false
+  let mut netAllowExternal : Bool := false
+  let mut netPortMin : Nat := 1
+  let mut netPortMax : Nat := 65535
   let mut devUnsigned : Bool := false
 
   let mut rem := args
@@ -1113,6 +1307,28 @@ def main (args : List String) : IO UInt32 := do
       mountDir := p; rem := tl
     | "--mount-ro" :: tl =>
       mountRo := true; rem := tl
+    | "--net-loopback" :: tl =>
+      netEnabled := true; netAllowExternal := false; rem := tl
+    | "--net-allow-all" :: tl =>
+      netEnabled := true; netAllowExternal := true; rem := tl
+    | "--net-port-range" :: spec :: tl =>
+      match spec.splitOn ":" with
+      | [minStr, maxStr] =>
+        match minStr.toNat?, maxStr.toNat? with
+        | some pmin, some pmax =>
+          if pmin ≤ pmax && pmax ≤ 65535 then
+            netPortMin := pmin; netPortMax := pmax; rem := tl
+          else
+            IO.eprintln s!"invalid --net-port-range '{spec}' (must satisfy 0 <= MIN <= MAX <= 65535)"
+            return 2
+        | _, _ =>
+          IO.eprintln s!"invalid --net-port-range '{spec}' (expected MIN:MAX)"
+          return 2
+      | _ =>
+        IO.eprintln s!"invalid --net-port-range '{spec}' (expected MIN:MAX)"
+        return 2
+    | "--net-port-range" :: [] =>
+      IO.eprintln "missing argument for --net-port-range"; return 2
     | "--dev-allow-unsigned" :: tl =>
       devUnsigned := true; rem := tl
     | flag :: _ =>
@@ -1131,6 +1347,13 @@ def main (args : List String) : IO UInt32 := do
     let okM ← IxOSDaemon.tenderSetMount mountDir (if mountRo then 1 else 0)
     if okM == 0 then
       IO.eprintln s!"[ixosd] FATAL: failed to open --mount directory '{mountDir}'"
+      IxOSDaemon.tenderStop ()
+      return 1
+  if netEnabled then
+    let okN ← IxOSDaemon.tenderSetNetConfig 1 (if netAllowExternal then 1 else 0)
+      (UInt64.ofNat netPortMin) (UInt64.ofNat netPortMax)
+    if okN == 0 then
+      IO.eprintln s!"[ixosd] FATAL: failed to configure networking (ports {netPortMin}:{netPortMax})"
       IxOSDaemon.tenderStop ()
       return 1
 
