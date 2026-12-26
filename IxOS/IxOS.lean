@@ -6,6 +6,7 @@ import IxOS.Abi
 import IxOS.Stream
 import IxOS.Util.Common
 import IxOS.Util.Head
+import IxOS.Util.Tail
 import IxOS.Shell
 import IxOS.Steward
 import IxOS.RtM

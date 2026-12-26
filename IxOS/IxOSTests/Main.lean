@@ -1,5 +1,6 @@
 import IxOS
 import IxOSTests.Util.HeadTest
+import IxOSTests.Util.TailTest
 
 /-!
 # IxOS Axiom Fences, Non-Vacuity & Multi-SIP Execution Suite (`IxOSTests.Main`)
@@ -933,3 +934,4 @@ def main : IO Unit := do
   IxOSTests.runAll
   IxOSTests.runFsTests
   IxOSTests.Util.HeadTest.runTests
+  IxOSTests.Util.TailTest.runTests

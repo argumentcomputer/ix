@@ -1,4 +1,5 @@
 import IxOS.Util.Head
+import IxOS.Util.Tail
 
 /-!
 # 100% Pure-Ix Shell Utility SIP Entrypoints (`IxUtilApps.lean`)
@@ -15,9 +16,14 @@ namespace IxUtilMod
 open IxOS.Stream
 open IxOS.Util
 open IxOS.Util.Head
+open IxOS.Util.Tail
 
 /-- `ix-head`: parameterized first-`<N>`-lines streaming filter (`capStreamXformDyn`). -/
 def headStep (st : HeadState) (ev : StreamActorEvent) : StreamActorStep HeadState :=
   runStreamHeadDyn st ev
+
+/-- `ix-tail`: parameterized last-`<N>`-lines streaming filter (`capStreamXformDyn`). -/
+def tailStep (st : TailState) (ev : StreamActorEvent) : StreamActorStep TailState :=
+  runStreamTailDyn st ev
 
 end IxUtilMod
