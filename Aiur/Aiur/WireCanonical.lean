@@ -1,4 +1,4 @@
-import Aiur.WireRoundtrip
+import Aiur.WireCodec
 
 namespace Aiur
 
@@ -98,11 +98,9 @@ mutual
         encodeConstructor constructors ctor args start = some (index, words) ∧
         tag = (index : F) ∧
         payload = words ++ List.replicate (payload.length - words.length) 0 := by
-    cases constructors with
-    | nil => simp [decodeConstructor] at decoded
-    | cons pair rest =>
-        rcases hpair : pair with ⟨name, layout⟩
-        rw [hpair] at decoded names unique
+    match constructors with
+    | [] => simp [decodeConstructor] at decoded
+    | (name, layout) :: rest =>
         simp only [List.map_cons, List.nodup_cons] at names
         simp only [decodeConstructor] at decoded
         split at decoded
@@ -131,9 +129,7 @@ mutual
           refine ⟨by simp [member], index, words, ?_, tagEq, paddingEq⟩
           simpa only [encodeConstructor, different, ↓reduceIte] using encoded
   termination_by sizeOf constructors
-  decreasing_by
-    all_goals simp_all only [List.cons.sizeOf_spec, Prod.mk.sizeOf_spec]
-    all_goals omega
+  decreasing_by all_goals (simp_wf; omega)
 end
 
 theorem decode_length [NatCast F] [Zero F] [DecidableEq F] {layout : Layout}

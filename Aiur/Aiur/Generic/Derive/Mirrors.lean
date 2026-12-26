@@ -1,5 +1,7 @@
 import Aiur.Generic.Derive.Basic
 import Aiur.Generic.LookupFacts
+import Std.Data.HashMap
+import Std.Data.HashSet
 
 /-! # Deriving mirrors
 
@@ -30,10 +32,32 @@ structure Ctx (F : Type) [DecidableEq F] where
   needs : String → List String
   /-- Functions whose mirror definition has already been emitted. -/
   defined : List String := []
+  /-- Precomputed set of function names (`O(1)` lookup). -/
+  fnSet : Option (Std.HashSet String) := none
+  /-- Precomputed set of defined mirror names (`O(1)` lookup). -/
+  definedSet : Option (Std.HashSet String) := none
+  /-- Precomputed index map for `given` (`O(1)` lookup). -/
+  givenIdx : Option (Std.HashMap String Nat) := none
   /-- The function currently being rendered. -/
   self : String := ""
   /-- The single type parameter of the function currently being rendered, if generic. -/
   typeParam : Option String := none
+
+/-- Whether `n` has a mirror already defined. -/
+def Ctx.isDefined (ctx : Ctx F) (n : String) : Bool :=
+  match ctx.definedSet with
+  | some s => s.contains n
+  | none => ctx.defined.contains n
+
+/-- Index of `n` in `ctx.given`, if present. -/
+def Ctx.givenIdxOf? (ctx : Ctx F) (n : String) : Option Nat :=
+  match ctx.givenIdx with
+  | some m => m.get? n
+  | none => ctx.given.idxOf? n
+
+/-- Index of `n` in `ctx.given` (or `ctx.given.length` if absent). -/
+def Ctx.givenIdxOf (ctx : Ctx F) (n : String) : Nat :=
+  (ctx.givenIdxOf? n).getD ctx.given.length
 
 /-- Whether the function being rendered sequences with `bindPair` (`Target.mirrorPairBind`). -/
 def Ctx.pairBind (ctx : Ctx F) : Bool := (Target.mirrorPairBind F).contains ctx.self
@@ -59,7 +83,10 @@ def plainCallee : String → Option (List Ty) → Option String
   | n, some [] => some n
   | _, _ => none
 
-def isFunction (ctx : Ctx F) (n : String) : Bool := ctx.prog.functions.any (·.name == n)
+def isFunction (ctx : Ctx F) (n : String) : Bool :=
+  match ctx.fnSet with
+  | some s => s.contains n
+  | none => ctx.prog.functions.any (·.name == n)
 
 def constField (ctx : Ctx F) (n : String) (t : Ty) : M String :=
   match ctx.src.world.constant n (t.subst []) with
@@ -148,7 +175,7 @@ mutual
       match plainCallee name targs with
       | some g =>
         if isFunction ctx g then
-          if g != ctx.self && !ctx.defined.contains g then
+          if g != ctx.self && !ctx.isDefined g then
             throw s!"missing callee mirror {g}"
           return wrap ls s!"«{g}» k {h'}{argsStr}"
         else
@@ -157,7 +184,7 @@ mutual
         match targs with
         | some [tArg] =>
           if !isFunction ctx name then throw s!"generic map call {name}"
-          if name != ctx.self && !ctx.defined.contains name then
+          if name != ctx.self && !ctx.isDefined name then
             throw s!"missing callee mirror {name}"
           let tTerm := match ctx.typeParam with
             | none => ty tArg
@@ -310,9 +337,9 @@ mutual
               | _ => s!"rw [instanceName_plain_some] at {c}"]
             if isFunction ctx g then
               let kk ← fresh "k"; let hk ← fresh "hk"
-              let lem := match ctx.given.idxOf? g with
+              let lem := match ctx.givenIdxOf? g with
                 | some i => s!"ih{i}"
-                | none => s!"«{g}».of_eval" ++ String.join ((ctx.needs g).map fun n => s!" ih{ctx.given.idxOf n}")
+                | none => s!"«{g}».of_eval" ++ String.join ((ctx.needs g).map fun n => s!" ih{ctx.givenIdxOf n}")
               let post := if ctx.self.startsWith "KernelKlimbs::" then
                 [s!"try simp only [List.append_assoc, List.cons_append, List.nil_append] at {hk}"]
               else []
@@ -332,9 +359,9 @@ mutual
                   if tArg == Ty.param tp then [s!"rw [instanceName_some_one, subst_param_singleton] at {c}"]
                   else [s!"rw [instanceName_some_one] at {c}"]
               let kk ← fresh "k"; let hk ← fresh "hk"
-              let lem := match ctx.given.idxOf? name with
+              let lem := match ctx.givenIdxOf? name with
                 | some i => s!"ih{i}"
-                | none => s!"«{name}».of_eval" ++ String.join ((ctx.needs name).map fun n => s!" ih{ctx.given.idxOf n}")
+                | none => s!"«{name}».of_eval" ++ String.join ((ctx.needs name).map fun n => s!" ih{ctx.givenIdxOf n}")
               return pre ++ [s!"obtain ⟨{kk}, {hk}⟩ := {lem} {c}"] ++
                 (← k { fs with fuel := fs.fuel ++ [kk], rw := fs.rw ++ [s!"{hk} k' (by omega)"] })
             | _ => throw s!"generic call {name}")
@@ -574,7 +601,7 @@ def completeDef (f : Function F) : String :=
 def mirrorLemma (ctx : Ctx F) (f : Function F) : M String := do
   let ps := f.params.map (var ·.1)
   let script ← prove ctx f.body "body" {} fun fs => pure (finalStep F f.name fs)
-  let ihs := String.join ((ctx.needs f.name).map fun g => s!" (ih{ctx.given.idxOf g} : «{g}».Complete)")
+  let ihs := String.join ((ctx.needs f.name).map fun g => s!" (ih{ctx.givenIdxOf g} : «{g}».Complete)")
   let leanName := functionConst F f.name
   let fnDefs := leanName
   let (intros, lookupThm) := match f.typeParams with
@@ -598,31 +625,390 @@ partial def calls : Expr F → List String
   | .hint _ x _ | .neg x | .control _ x => calls x
   | _ => []
 
+/-- Allocation-free dry-run check matching `constField`. -/
+def checkConstField (ctx : Ctx F) (n : String) (t : Ty) : Except String Unit :=
+  match ctx.src.world.constant n (t.subst []) with
+  | .ok (.literal _) => .ok ()
+  | _ => .error s!"const {n} is not a literal"
+
+/-- Allocation-free dry-run check matching `flatNames`. -/
+def checkFlatNames (ps : List (Pattern F)) : Except String Unit :=
+  ps.forM fun p => match flatName p with
+    | some _ => .ok ()
+    | none => .error "nested pattern"
+
+/-- Allocation-free dry-run check matching `constPat`. -/
+partial def checkConstPat (ctx : Ctx F) : Pattern F → Except String Unit
+  | .literal _ => .ok ()
+  | .global n (some t) => checkConstField ctx n t
+  | .tuple ps | .array ps => ps.forM (checkConstPat ctx)
+  | _ => .error "match arm pattern"
+
+/-- Allocation-free dry-run check matching `block` (same checks and order). -/
+partial def checkBlock (ctx : Ctx F) : Expr F → Except String Unit
+  | .var _ | .literal _ => .ok ()
+  | .global n (some t) => checkConstField ctx n t
+  | .tuple es | .array es | .construct _ _ _ es | .constructAs _ _ _ es
+  | .record _ es | .update _ es | .builtin _ es => es.forM (checkBlock ctx)
+  | .repeat x _ | .load x | .index x _ | .project x _ | .slice x _ _
+  | .member x _ | .neg x | .store x => checkBlock ctx x
+  | .binary _ l r => do checkBlock ctx l; checkBlock ctx r
+  | .call name targs es => do
+    es.forM (checkBlock ctx)
+    match plainCallee name targs with
+    | some g =>
+      if isFunction ctx g && g != ctx.self && !ctx.isDefined g then
+        throw s!"missing callee mirror {g}"
+    | none =>
+      match targs with
+      | some [_] =>
+        if !isFunction ctx name then throw s!"generic map call {name}"
+        if name != ctx.self && !ctx.isDefined name then
+          throw s!"missing callee mirror {name}"
+      | _ => throw s!"generic call {name}"
+  | .letValue p x b => do
+    checkBlock ctx x
+    checkBlock ctx b
+    match p with
+    | .bind _ | .wildcard => .ok ()
+    | .tuple ps | .array ps | .construct _ _ ps => checkFlatNames ps
+    | _ => throw "let pattern"
+  | .matchValue x arms => do
+    checkBlock ctx x
+    for (p, b) in arms.reverse do
+      checkBlock ctx b
+      match p with
+      | .literal _ | .wildcard | .bind _ => pure ()
+      | .construct _ _ ps => checkFlatNames ps
+      | .tuple ps =>
+        if (checkFlatNames ps).isOk then pure ()
+        else match ps with
+          | .literal _ :: ps' =>
+            if (checkFlatNames ps').isOk then pure ()
+            else checkConstPat ctx (.tuple ps)
+          | _ => checkConstPat ctx (.tuple ps)
+      | p => checkConstPat ctx p
+  | _ => throw "expression form"
+
+/-- Allocation-free dry-run check matching `mirrorDef`. -/
+def checkMirrorDef (ctx : Ctx F) (f : Function F) : Except String Unit := do
+  if ((Target.mirrorOverrides F).lookup f.name).isSome then return ()
+  if f.typeParams.length > 1 then throw "multiple type parameters"
+  checkBlock ctx f.body
+
+/-- Allocation-free dry-run check matching `bindPattern`. -/
+def checkBindPattern : Pattern F → Except String Unit
+  | .bind _ | .wildcard => .ok ()
+  | .tuple ps | .array ps | .construct _ _ ps => checkFlatNames ps
+  | _ => .error "let pattern"
+
+mutual
+  /-- Allocation-free dry-run check matching `prove`. -/
+  partial def checkProve (ctx : Ctx F) : Expr F → Except String Unit
+    | .var _ | .literal _ => .ok ()
+    | .global n (some t) => checkConstField ctx n t
+    | .tuple es | .array es | .construct _ _ _ es | .constructAs _ _ _ es
+    | .record _ es | .update _ es | .builtin _ es => es.forM (checkProve ctx)
+    | .repeat x _ | .load x | .index x _ | .project x _ | .slice x _ _
+    | .member x _ | .neg x | .store x => checkProve ctx x
+    | .binary _ l r => do checkProve ctx l; checkProve ctx r
+    | .call name targs es => do
+      es.forM (checkProve ctx)
+      match plainCallee name targs with
+      | some _ => pure ()
+      | none =>
+        match targs with
+        | some [_] => if !isFunction ctx name then throw s!"generic map call {name}"
+        | _ => throw s!"generic call {name}"
+    | .letValue p x b => do
+      checkProve ctx x
+      checkBindPattern p
+      checkProve ctx b
+    | .matchValue x arms => do
+      checkProve ctx x
+      checkProveArms ctx arms
+    | _ => throw "expression form"
+
+  partial def checkProveArms (ctx : Ctx F) : List (Pattern F × Expr F) → Except String Unit
+    | [] => .ok ()
+    | (.wildcard, b) :: _ | (.bind _, b) :: _ => checkProve ctx b
+    | (.literal _, b) :: rest => do checkProve ctx b; checkProveArms ctx rest
+    | (.construct _ _ ps, b) :: rest => do
+      checkFlatNames ps; checkProve ctx b; checkProveArms ctx rest
+    | (.tuple ps, b) :: rest => do
+      if (checkFlatNames ps).isOk then
+        checkProve ctx b; checkProveArms ctx rest
+      else match ps with
+        | .literal _ :: ps' =>
+          if (checkFlatNames ps').isOk then
+            checkProve ctx b; checkProveArms ctx rest
+          else do
+            checkConstPat ctx (.tuple ps); checkProve ctx b; checkProveArms ctx rest
+        | _ => do
+          checkConstPat ctx (.tuple ps); checkProve ctx b; checkProveArms ctx rest
+    | (p, b) :: rest => do
+      checkConstPat ctx p; checkProve ctx b; checkProveArms ctx rest
+end
+
+/-- Allocation-free dry-run check matching `mirrorLemma`. -/
+def checkMirrorLemma (ctx : Ctx F) (f : Function F) : Except String Unit :=
+  checkProve ctx f.body
+
 end Mirror
 
-/-- The functions and maps reachable from `roots`, callees first. -/
-def closure (prog : Program F) (roots : List String) : List String × List String := Id.run do
-  let fnOf (n : String) := prog.functions.find? (·.name == n)
-  let mut order : List String := []
-  let mut maps : List String := []
+private def dedupStrings (xs : List String) : List String := Id.run do
+  let mut seen : Std.HashSet String := ∅
+  let mut out : Array String := #[]
+  for x in xs do
+    if !seen.contains x then
+      seen := seen.insert x
+      out := out.push x
+  return out.toList
+
+private def buildFnMap (prog : Program F) : Std.HashMap String (Function F) := Id.run do
+  let mut m : Std.HashMap String (Function F) := ∅
+  for f in prog.functions do
+    if !m.contains f.name then m := m.insert f.name f
+  return m
+
+private def closureWith (fnMap : Std.HashMap String (Function F))
+    (callsCache : Std.HashMap String (List String)) (roots : List String) :
+    List String × List String × Std.HashMap String (List String) := Id.run do
+  let mut cache := callsCache
+  let mut orderArr : Array String := #[]
+  let mut orderSet : Std.HashSet String := ∅
+  let mut mapsArr : Array String := #[]
+  let mut mapsSet : Std.HashSet String := ∅
   let mut stack : List (String × Bool) := roots.reverse.map (·, false)
-  let mut seen : List String := []
+  let mut seen : Std.HashSet String := ∅
   while !stack.isEmpty do
     match stack with
     | [] => break
     | (n, done) :: rest =>
       stack := rest
       if done then
-        if !order.contains n then order := order ++ [n]
+        if !orderSet.contains n then
+          orderSet := orderSet.insert n
+          orderArr := orderArr.push n
       else if !seen.contains n then
-        seen := seen ++ [n]
-        match fnOf n with
-        | none => if !maps.contains n then maps := maps ++ [n]
+        seen := seen.insert n
+        match fnMap.get? n with
+        | none =>
+          if !mapsSet.contains n then
+            mapsSet := mapsSet.insert n
+            mapsArr := mapsArr.push n
         | some f =>
           stack := (n, true) :: stack
-          for c in (Mirror.calls f.body).eraseDups do
+          let cs ← match cache.get? n with
+            | some cs => pure cs
+            | none =>
+              let cs := dedupStrings (Mirror.calls f.body)
+              cache := cache.insert n cs
+              pure cs
+          for c in cs do
             if c != n && !seen.contains c then stack := (c, false) :: stack
-  return (order, maps)
+  return (orderArr.toList, mapsArr.toList, cache)
+
+/-- The functions and maps reachable from `roots`, callees first. -/
+def closure (prog : Program F) (roots : List String) : List String × List String :=
+  let (order, maps, _) := closureWith (buildFnMap prog) ∅ roots
+  (order, maps)
+
+private structure MirrorAnalysis (F : Type) where
+  fnMap : Std.HashMap String (Function F)
+  fnSet : Std.HashSet String
+  priorOrder : List String
+  priorOrderSet : Std.HashSet String
+  thisOrder : List String
+  order : List String
+  maps : List String
+  recursive : List String
+  recSet : Std.HashSet String
+  recIdx : Std.HashMap String Nat
+  sccId : Std.HashMap String Nat
+  sccInOrder : Std.HashMap Nat (Array String)
+  needs : String → List String
+
+/-- Single-pass $O(V + E)$ call-graph, SCC, and recursive-dependency analysis for `mirrors`
+and `canMirror`, preserving the exact topological order and semantics of the original closure. -/
+private def analyzeMirrors (prog : Program F) (priorRoots roots : List String) :
+    MirrorAnalysis F := Id.run do
+  let fnMap := buildFnMap prog
+  let mut fnSet : Std.HashSet String := ∅
+  for f in prog.functions do
+    fnSet := fnSet.insert f.name
+  let (priorOrder, priorMaps, cache1) := closureWith fnMap ∅ priorRoots
+  let (thisOrder, thisMaps, callsMap) := closureWith fnMap cache1 roots
+  let priorOrderSet : Std.HashSet String := priorOrder.foldl (·.insert ·) ∅
+  let priorMapsSet : Std.HashSet String := priorMaps.foldl (·.insert ·) ∅
+  let order := priorOrder ++ thisOrder.filter (!priorOrderSet.contains ·)
+  let maps := thisMaps.filter (!priorMapsSet.contains ·)
+  let orderSet : Std.HashSet String := order.foldl (·.insert ·) ∅
+  -- Build reverse adjacency list on the function subgraph `order`
+  let mut radj : Std.HashMap String (Array String) := ∅
+  for u in order do
+    for v in callsMap.getD u [] do
+      if orderSet.contains v then
+        radj := radj.insert v ((radj.getD v #[]).push u)
+  -- Kosaraju pass 1: iterative forward DFS to compute finish order
+  let mut visited1 : Std.HashSet String := ∅
+  let mut finishOrder : Array String := #[]
+  for start in order do
+    if !visited1.contains start then
+      let mut st : List (String × Bool) := [(start, false)]
+      while !st.isEmpty do
+        match st with
+        | [] => break
+        | (u, done) :: rest =>
+          st := rest
+          if done then
+            finishOrder := finishOrder.push u
+          else if !visited1.contains u then
+            visited1 := visited1.insert u
+            st := (u, true) :: st
+            for v in callsMap.getD u [] do
+              if orderSet.contains v && !visited1.contains v then
+                st := (v, false) :: st
+  -- Kosaraju pass 2: iterative reverse DFS in decreasing finish-time order.
+  -- Whenever `u -> v` across distinct SCCs, `sccId[u] < sccId[v]`, so reverse SCC index order
+  -- visits callees before callers.
+  let mut visited2 : Std.HashSet String := ∅
+  let mut sccs : Array (Array String) := #[]
+  let mut sccId : Std.HashMap String Nat := ∅
+  for idx in [0:finishOrder.size] do
+    let start := finishOrder[finishOrder.size - 1 - idx]!
+    if !visited2.contains start then
+      let cid := sccs.size
+      let mut comp : Array String := #[]
+      let mut st : List String := [start]
+      visited2 := visited2.insert start
+      while !st.isEmpty do
+        match st with
+        | [] => break
+        | u :: rest =>
+          st := rest
+          comp := comp.push u
+          sccId := sccId.insert u cid
+          for v in radj.getD u #[] do
+            if !visited2.contains v then
+              visited2 := visited2.insert v
+              st := v :: st
+      sccs := sccs.push comp
+  -- Non-prior members of each SCC, preserved in `order`'s exact order
+  let mut sccInOrder : Std.HashMap Nat (Array String) := ∅
+  for m in order do
+    if !priorOrderSet.contains m then
+      let cid := sccId.getD m 0
+      sccInOrder := sccInOrder.insert cid ((sccInOrder.getD cid #[]).push m)
+  -- Recursive, mutually recursive, and hint functions (in `order`'s exact order)
+  let mut recArr : Array String := #[]
+  let mut recSet : Std.HashSet String := ∅
+  let mut recIdx : Std.HashMap String Nat := ∅
+  for n in order do
+    if let some f := fnMap.get? n then
+      let cid := sccId.getD n 0
+      let inCycle := (sccs[cid]!.size > 1) || (callsMap.getD n []).contains n
+      if Mirror.hasHint f.body || inCycle then
+        recIdx := recIdx.insert n recArr.size
+        recSet := recSet.insert n
+        recArr := recArr.push n
+  -- Propagate recursive reachability bitsets bottom-up over the SCC DAG (callees first)
+  let numWords := (recArr.size + 63) / 64
+  let mut sccBits : Array (Array UInt64) := Array.replicate sccs.size (Array.replicate numWords 0)
+  if numWords > 0 then
+    for step in [0:sccs.size] do
+      let cid := sccs.size - 1 - step
+      let mut bits := Array.replicate numWords (0 : UInt64)
+      for u in sccs[cid]! do
+        if let some ri := recIdx.get? u then
+          let w := ri / 64
+          bits := bits.set! w (bits[w]! ||| ((1 : UInt64) <<< (ri % 64).toUInt64))
+        for v in callsMap.getD u [] do
+          if let some vcid := sccId.get? v then
+            if vcid != cid then
+              let vbits := sccBits[vcid]!
+              for w in [0:numWords] do
+                bits := bits.set! w (bits[w]! ||| vbits[w]!)
+      sccBits := sccBits.set! cid bits
+  let needs (n : String) : List String :=
+    if numWords == 0 then []
+    else match sccId.get? n with
+      | none => []
+      | some cid => Id.run do
+        let bits := sccBits[cid]!
+        let mut out : Array String := #[]
+        for w in [0:numWords] do
+          let word := bits[w]!
+          if word != 0 then
+            let base := w * 64
+            let limit := min 64 (recArr.size - base)
+            for b in [0:limit] do
+              if (word &&& ((1 : UInt64) <<< b.toUInt64)) != 0 then
+                let g := recArr[base + b]!
+                if g != n then out := out.push g
+        return out.toList
+  return {
+    fnMap, fnSet, priorOrder, priorOrderSet, thisOrder, order, maps,
+    recursive := recArr.toList, recSet, recIdx, sccId, sccInOrder, needs
+  }
+
+private partial def joinRange (chunks : Array String) (lo hi : Nat) : String :=
+  if hi ≤ lo then ""
+  else if lo + 1 == hi then chunks[lo]!
+  else
+    let mid := lo + (hi - lo) / 2
+    joinRange chunks lo mid ++ joinRange chunks mid hi
+
+private def concatChunks (chunks : Array String) : String :=
+  joinRange chunks 0 chunks.size
+
+/-- Lightweight dry-run of `mirrors`: returns the exact same per-function report as
+`(mirrors src priorRoots roots).2` without rendering mirror definitions or proof scripts. -/
+def canMirror (src : Aiur.Generic.Source F) (priorRoots roots : List String) : List String := Id.run do
+  let prog := src.program
+  let a := analyzeMirrors prog priorRoots roots
+  let mut report : Array String := #[]
+  let mut definedSet : Std.HashSet String := a.priorOrderSet
+  for n in a.order do
+    if a.priorOrderSet.contains n then continue
+    let scc := a.sccInOrder.getD (a.sccId.getD n 0) #[]
+    if scc.size > 1 then
+      if scc.back? != some n then continue
+      let definedSet' := scc.foldl (·.insert ·) definedSet
+      let mut ok := true
+      for m in scc do
+        let some fm := a.fnMap.get? m | continue
+        let ctx : Mirror.Ctx F := {
+          prog, src, given := a.recursive, needs := a.needs,
+          fnSet := some a.fnSet, definedSet := some definedSet', givenIdx := some a.recIdx,
+          self := m,
+          typeParam := if fm.typeParams.length == 1 then fm.typeParams.head? else none
+        }
+        match Mirror.checkMirrorDef ctx fm with
+        | .error e =>
+          report := report.push s!"{m}: no mirror ({e})"
+          ok := false
+        | .ok () =>
+          report := report.push s!"{m}: mirror only (mutual recursive)"
+      if ok then definedSet := definedSet'
+      continue
+    let some f := a.fnMap.get? n | continue
+    let ctx : Mirror.Ctx F := {
+      prog, src, given := a.recursive, needs := a.needs,
+      fnSet := some a.fnSet, definedSet := some definedSet, givenIdx := some a.recIdx,
+      self := n,
+      typeParam := if f.typeParams.length == 1 then f.typeParams.head? else none
+    }
+    match Mirror.checkMirrorDef ctx f with
+    | .error e => report := report.push s!"{n}: no mirror ({e})"
+    | .ok () =>
+      definedSet := definedSet.insert n
+      if a.recSet.contains n then
+        report := report.push s!"{n}: mirror only (recursive)"
+      else match Mirror.checkMirrorLemma ctx f with
+        | .error e => report := report.push s!"{n}: mirror only ({e})"
+        | .ok () => report := report.push s!"{n}: mirror and lemma"
+  return report.toList
 
 /-- **The mirrors of a closure**: the functions reachable from `roots` (excluding
 those already derived from `priorRoots`), callees first, each with its mirror, and
@@ -637,31 +1023,13 @@ def mirrors (src : Aiur.Generic.Source F) (priorRoots roots : List String) :
   let prog := src.program
   let source := Target.source F
   let program := Target.program F
-  let fnOf (n : String) := prog.functions.find? (·.name == n)
-  let (priorOrder, priorMaps) := closure prog priorRoots
-  let (thisOrder, thisMaps) := closure prog roots
-  let order := priorOrder ++ thisOrder.filter (!priorOrder.contains ·)
-  let maps := thisMaps.filter (!priorMaps.contains ·)
-  let reach (n : String) : List String := Id.run do
-    let mut acc : List String := []
-    let mut todo := [n]
-    for _ in [0:100000] do
-      match todo with
-      | [] => break
-      | m :: rest =>
-        todo := rest
-        if !acc.contains m then
-          acc := acc ++ [m]
-          if let some f := fnOf m then todo := todo ++ (Mirror.calls f.body)
-    return acc
-  -- recursive, mutually recursive, and hint functions are not proved by the generator; callers assume them
-  let recursive := order.filter fun n => match fnOf n with
-    | some f =>
-      Mirror.hasHint f.body ||
-      (Mirror.calls f.body).any fun c => (fnOf c).isSome && (reach c).contains n
-    | none => false
-  let needs (n : String) : List String :=
-    recursive.filter fun g => g != n && (reach n).contains g
+  let a := analyzeMirrors prog priorRoots roots
+  let mut fnIdxMap : Std.HashMap String Nat := ∅
+  for (f, idx) in prog.functions.zipIdx do
+    if !fnIdxMap.contains f.name then fnIdxMap := fnIdxMap.insert f.name idx
+  let mut mapIdxMap : Std.HashMap String Nat := ∅
+  for (m, idx) in prog.maps.zipIdx do
+    if !mapIdxMap.contains m.name then mapIdxMap := mapIdxMap.insert m.name idx
   let worldDecl := if priorRoots.isEmpty then
       s!"/-- The prepared source's world. -/\nabbrev W : World F := {source}.world\n\n" ++
       "attribute [mirror_eval]\n" ++
@@ -675,7 +1043,7 @@ def mirrors (src : Aiur.Generic.Source F) (priorRoots roots : List String) :
     else ""
   -- `bindPair` is declared with the first mirror that sequences with it
   let pairBind (ns : List String) : Bool := ns.any (Target.mirrorPairBind F).contains
-  let pairDecl := if pairBind thisOrder && !pairBind priorOrder then
+  let pairDecl := if pairBind a.thisOrder && !pairBind a.priorOrder then
       "def bindPair {α β γ : Type} (x : Option (α × β)) (f : α → β → Option γ) : Option γ :=\n" ++
       "  match x with\n  | some (a, b) => f a b\n  | none => none\n\n" ++
       "@[simp, mirror_eval] theorem bindPair_some {α β γ : Type} (a : α) (b : β) (f : α → β → Option γ) :\n" ++
@@ -686,69 +1054,76 @@ def mirrors (src : Aiur.Generic.Source F) (priorRoots roots : List String) :
       "    (f : α → β → Option γ) (hx : x = x') :\n" ++
       "    bindPair x f = bindPair x' f := by\n  rw [hx]\n\n"
     else ""
-  let mut out := s!"namespace {Target.mirrors F}\n\nset_option maxRecDepth 100000\nset_option linter.unusedVariables false\nset_option linter.unusedSimpArgs false\nset_option maxHeartbeats 4000000\n\n" ++
+  let mut outChunks : Array String := #[
+    s!"namespace {Target.mirrors F}\n\nset_option maxRecDepth 100000\nset_option linter.unusedVariables false\nset_option linter.unusedSimpArgs false\nset_option maxHeartbeats 4000000\n\n" ++
     s!"open Aiur Aiur.Generic Aiur.Generic.SourceSemantics\nopen {Target.fieldNamespace F} (F)\n\n" ++ worldDecl ++ pairDecl
-  let mut report : List String := []
-  for m in maps do
-    let idx := (prog.maps.map (·.name)).idxOf m
-    out := out ++ s!"theorem «{m}».none : {source}.program.sourceFunction? {q m} = none :=\n" ++
+  ]
+  let mut report : Array String := #[]
+  for m in a.maps do
+    let idx := mapIdxMap.getD m prog.maps.length
+    outChunks := outChunks.push (s!"theorem «{m}».none : {source}.program.sourceFunction? {q m} = none :=\n" ++
       s!"  Program.sourceFunction?_of_key\n    ({program}.mapKeys_fresh _ (List.getElem_mem (l := {program}.maps) (n := {idx}) (by decide)))\n" ++
-      "    (head_ne_of_bytes (by decide +kernel))\n\n"
-  let mut defined : List String := priorOrder
-  for n in order do
-    if priorOrder.contains n then continue
-    let scc := order.filter fun m => !priorOrder.contains m && (reach n).contains m && (reach m).contains n
-    if scc.length > 1 then
-      if scc.getLast? != some n then continue
-      let defined' := defined ++ scc
-      let mut defs : List String := []
-      let mut completes : List String := []
+      "    (head_ne_of_bytes (by decide +kernel))\n\n")
+  let mut definedSet : Std.HashSet String := a.priorOrderSet
+  for n in a.order do
+    if a.priorOrderSet.contains n then continue
+    let scc := a.sccInOrder.getD (a.sccId.getD n 0) #[]
+    if scc.size > 1 then
+      if scc.back? != some n then continue
+      let definedSet' := scc.foldl (·.insert ·) definedSet
+      let mut defs : Array String := #[]
+      let mut completes : Array String := #[]
       let mut ok := true
       for m in scc do
-        let some fm := fnOf m | continue
+        let some fm := a.fnMap.get? m | continue
         let ctx : Mirror.Ctx F := {
-          prog, src, given := recursive, needs, defined := defined', self := m,
+          prog, src, given := a.recursive, needs := a.needs,
+          fnSet := some a.fnSet, definedSet := some definedSet', givenIdx := some a.recIdx,
+          self := m,
           typeParam := if fm.typeParams.length == 1 then fm.typeParams.head? else none
         }
         match (Mirror.mirrorDef ctx fm).run' 0 with
         | .error e =>
-          report := report ++ [s!"{m}: no mirror ({e})"]
+          report := report.push s!"{m}: no mirror ({e})"
           ok := false
         | .ok d =>
-          defs := defs ++ [d ++ "termination_by structural k => k\n"]
-          completes := completes ++ [Mirror.completeDef fm]
-          report := report ++ [s!"{m}: mirror only (mutual recursive)"]
+          defs := defs.push (d ++ "termination_by structural k => k\n")
+          completes := completes.push (Mirror.completeDef fm)
+          report := report.push s!"{m}: mirror only (mutual recursive)"
       if ok then
-        defined := defined'
-        out := out ++ "mutual\n\n" ++ "\n".intercalate defs ++ "\nend\n\n" ++
-          "\n".intercalate completes ++ "\n"
+        definedSet := definedSet'
+        outChunks := outChunks.push ("mutual\n\n" ++ "\n".intercalate defs.toList ++ "\nend\n\n" ++
+          "\n".intercalate completes.toList ++ "\n")
       continue
-    let some f := fnOf n | continue
+    let some f := a.fnMap.get? n | continue
     let ctx : Mirror.Ctx F := {
-      prog, src, given := recursive, needs, defined, self := n,
+      prog, src, given := a.recursive, needs := a.needs,
+      fnSet := some a.fnSet, definedSet := some definedSet, givenIdx := some a.recIdx,
+      self := n,
       typeParam := if f.typeParams.length == 1 then f.typeParams.head? else none
     }
     match (Mirror.mirrorDef ctx f).run' 0 with
-    | .error e => report := report ++ [s!"{n}: no mirror ({e})"]
+    | .error e => report := report.push s!"{n}: no mirror ({e})"
     | .ok d =>
-      defined := defined ++ [n]
+      definedSet := definedSet.insert n
       if let [tp] := f.typeParams then
-        let idx := (prog.functions.map (·.name)).idxOf n
-        out := out ++ s!"theorem «{n}».lookup (t_{tp} : Generic.Ty) :\n" ++
+        let idx := fnIdxMap.getD n prog.functions.length
+        outChunks := outChunks.push (s!"theorem «{n}».lookup (t_{tp} : Generic.Ty) :\n" ++
           s!"    {source}.program.sourceFunction? (Instance.mk {q n} [t_{tp}]).symbol =\n" ++
           s!"      some \{ types := [({q tp}, t_{tp})],\n" ++
           s!"             params := {functionConst F n}.params.map fun (p, pt) => (p, (pt.subst [({q tp}, t_{tp})]).toCore),\n" ++
           s!"             body := {functionConst F n}.body } :=\n" ++
           s!"  Program.sourceFunction?_of_mem_one (f := {functionConst F n}) {program}.functionNames_nodup\n" ++
-          s!"    (List.getElem_mem (l := {program}.functions) (n := {idx}) (by decide +kernel)) rfl t_{tp}\n\n"
-      out := out ++ d ++ "\n" ++ Mirror.completeDef f ++ "\n"
-      if recursive.contains n then
-        report := report ++ [s!"{n}: mirror only (recursive)"]
+          s!"    (List.getElem_mem (l := {program}.functions) (n := {idx}) (by decide +kernel)) rfl t_{tp}\n\n")
+      outChunks := outChunks.push (d ++ "\n" ++ Mirror.completeDef f ++ "\n")
+      if a.recSet.contains n then
+        report := report.push s!"{n}: mirror only (recursive)"
       else match (Mirror.mirrorLemma ctx f).run' 0 with
-        | .error e => report := report ++ [s!"{n}: mirror only ({e})"]
+        | .error e => report := report.push s!"{n}: mirror only ({e})"
         | .ok l =>
-          out := out ++ l ++ "\n"
-          report := report ++ [s!"{n}: mirror and lemma"]
-  return (out ++ s!"end {Target.mirrors F}\n", report)
+          outChunks := outChunks.push (l ++ "\n")
+          report := report.push s!"{n}: mirror and lemma"
+  outChunks := outChunks.push s!"end {Target.mirrors F}\n"
+  return (concatChunks outChunks, report.toList)
 
 end Aiur.Generic.Derive

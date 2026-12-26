@@ -1,4 +1,5 @@
 import Aiur.Tiling.Enables
+import Aiur.Optimized.Grouping.Memo
 
 /-!
 # From logical chips to lookup circuits

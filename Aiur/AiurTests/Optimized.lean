@@ -1,4 +1,5 @@
 import Aiur.Modules
+import Aiur.Optimized.CompileFast
 import Aiur.Optimized.NativeCorrectness
 import AiurTests.Arrays
 import AiurTests.Structs

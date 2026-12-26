@@ -1556,23 +1556,10 @@ def Run.part (run : Run) (i n : Nat) : Run :=
     (if partOf n before total == i then kept.push d else kept, before + d.text.length)
   { run with derived := kept }
 
-/-- **The shared declarations**: the world `W`, and the instance names the path lemmas of
-the derived functions normalize, each once. They are derived from the whole program, and
-elaborated before any function's path lemmas.
-
-With `part := some (i, n)`, the `i`-th (from 1) of `n` parts of them: the first declares `W`
-and the instances, and the others, which import it, the lemmas about them, which do not
-depend on each other. -/
-def Run.sharedText (F : Type) [Target F] (run : Run) (part : Option (Nat × Nat) := none) :
-    String := Id.run do
-  let mut names : Array (String × String × String) := #[]
-  let mut abbrevs : Array (String × String × String) := #[]
-  for d in run.derived do
-    for x in d.names do
-      unless names.any (·.1 == x.1) do names := names.push x
-    -- an identifier names one literal (a second literal would redeclare it)
-    for x in d.abbrevs do
-      unless abbrevs.any (· == x) do abbrevs := abbrevs.push x
+private def sharedTextOf (F : Type) [Target F]
+    (names : Array (String × String × String))
+    (abbrevs : Array (String × String × String))
+    (part : Option (Nat × Nat) := none) : String :=
   let instances : List String := abbrevs.toList.map fun (n, lit, inst) =>
     s!"/-- The instance `{n}`. -/\nabbrev «{n}» : String := {q lit}\n\n" ++
     (if inst.isEmpty then "" else
@@ -1583,11 +1570,178 @@ def Run.sharedText (F : Type) [Target F] (run : Run) (part : Option (Nat × Nat)
       if i == 1 then (true, instances)
       else (false, (lemmas.zipIdx.filter fun p => partOf (n + 1) p.2 lemmas.length + 1 == i).map (·.1))
     | _ => (true, instances ++ lemmas)
-  return openText F ++
+  openText F ++
     (if first then
       s!"/-- The prepared source's world. -/\nabbrev W : World F := {Target.source F}.world\n\n"
     else "") ++
     "namespace Names\n\n" ++ String.join kept ++ "end Names\n\n" ++ closeText F
+
+/-- **The shared declarations**: the world `W`, and the instance names the path lemmas of
+the derived functions normalize, each once. They are derived from the whole program, and
+elaborated before any function's path lemmas.
+
+With `part := some (i, n)`, the `i`-th (from 1) of `n` parts of them: the first declares `W`
+and the instances, and the others, which import it, the lemmas about them, which do not
+depend on each other. -/
+def Run.sharedText (F : Type) [Target F] (run : Run) (part : Option (Nat × Nat) := none) :
+    String := Id.run do
+  let mut names : Array (String × String × String) := #[]
+  let mut seenNames : Std.HashSet String := ∅
+  let mut abbrevs : Array (String × String × String) := #[]
+  let mut seenAbbrevs : Std.HashSet (String × String × String) := ∅
+  for d in run.derived do
+    for x in d.names do
+      if !seenNames.contains x.1 then
+        seenNames := seenNames.insert x.1
+        names := names.push x
+    -- an identifier names one literal (a second literal would redeclare it)
+    for x in d.abbrevs do
+      if !seenAbbrevs.contains x then
+        seenAbbrevs := seenAbbrevs.insert x
+        abbrevs := abbrevs.push x
+  return sharedTextOf F names abbrevs part
+
+private structure SharedAcc where
+  lookups : Nat := 0
+  maxLookups : Nat := 3000
+  names : Array (String × String × String) := #[]
+  abbrevs : Array (String × String × String) := #[]
+
+private abbrev SharedM := StateT SharedAcc (Except Unit)
+
+private def sharedAddTerm (lit pretty inst : String) : SharedM String := do
+  if lit.length ≤ 48 && !lit.startsWith "$" then return q lit
+  modify fun s =>
+    if s.abbrevs.any (·.1 == pretty) then s
+    else { s with abbrevs := s.abbrevs.push (pretty, lit, inst) }
+  return s!"Names.«{pretty}»"
+
+private def sharedAddLemma (lhs lit pretty inst : String) : SharedM Unit := do
+  let term ← sharedAddTerm lit pretty inst
+  let n := s!"n{(hash lhs).toNat}"
+  modify fun s =>
+    if s.names.any (·.1 == n) then s
+    else { s with names := s.names.push (n, s!"{lhs} = {term}", "by decide +kernel") }
+
+private def sharedInstName (name : String) (args : Option (List Ty)) : SharedM Unit := do
+  match args with
+  | none | some [] => pure ()
+  | some ts =>
+    unless ts.all closed do throw ()
+    let lit := instanceName [] name (some ts)
+    sharedAddLemma s!"instanceName [] {q name} (some {list (ts.map ty)})" lit
+      (name ++ "<" ++ ", ".intercalate (ts.map tyStr) ++ ">")
+      s!"Instance.mk {q name} {list (ts.map ty)}"
+
+private def sharedCtorName (t : Ty) : SharedM Unit := do
+  unless closed t do throw ()
+  let lit := constructorName [] t
+  let inst := match t with
+    | .named n args => s!"Instance.mk {q n} {list (args.map ty)}"
+    | _ => ""
+  sharedAddLemma s!"constructorName [] {ty t}" lit (tyStr t) inst
+
+private def sharedConstField
+    (src : Aiur.Generic.Source F) (n : String) (t : Ty) : SharedM Unit := do
+  match src.world.constant n (t.subst []) with
+  | .ok (.literal c) =>
+    let stmt := s!"W.constant {q n} (Generic.Ty.subst [] {ty t}) = .ok (.literal ({field c} : F))"
+    let l := s!"c{(hash stmt).toNat}"
+    modify fun s =>
+      if s.names.any (·.1 == l) then s
+      else { s with names := s.names.push (l, stmt, "eq_of_isLiteral (by decide +kernel)") }
+  | _ => throw ()
+
+private partial def sharedWalkPat
+    (src : Aiur.Generic.Source F) : Pattern F → SharedM Nat
+  | .literal _ | .wildcard => pure 0
+  | .bind _ => pure 1
+  | .global n (some t) => do sharedConstField src n t; pure 0
+  | .global _ none => throw ()
+  | .load p => sharedWalkPat src p
+  | .construct t _ ps => do
+    sharedCtorName t
+    ps.foldlM (fun acc p => return acc + (← sharedWalkPat src p)) 0
+  | .tuple ps | .array ps =>
+    ps.foldlM (fun acc p => return acc + (← sharedWalkPat src p)) 0
+  | .orElse _ _ _ | .repeat _ _ | .record _ _ | .constructAs _ _ _ _ => throw ()
+
+private partial def sharedWalkExpr
+    (src : Aiur.Generic.Source F) (envLen : Nat) : Expr F → SharedM Unit
+  | .var _ => do
+    let s ← get
+    if s.lookups + envLen > s.maxLookups then throw ()
+    set { s with lookups := s.lookups + envLen }
+  | .literal _ => pure ()
+  | .global n (some t) => sharedConstField src n t
+  | .global _ none => throw ()
+  | .tuple es | .array es | .update _ es => es.forM (sharedWalkExpr src envLen)
+  | .builtin op es => do
+    es.forM (sharedWalkExpr src envLen)
+    match op, es with
+    | .ascribe _, [_] | .debug _, _ | .assertEq _, [_, _] => pure ()
+    | _, _ => throw ()
+  | .construct name targs _ es => do
+    sharedInstName name targs
+    es.forM (sharedWalkExpr src envLen)
+  | .constructAs _ t _ es => do
+    sharedCtorName t
+    es.forM (sharedWalkExpr src envLen)
+  | .call name targs es => do
+    sharedInstName name targs
+    es.forM (sharedWalkExpr src envLen)
+  | .store x | .load x | .index x _ | .project x _ | .slice x _ _
+  | .member x _ | .neg x | .repeat x _ => sharedWalkExpr src envLen x
+  | .binary _ l r => do
+    sharedWalkExpr src envLen l
+    sharedWalkExpr src envLen r
+  | .hint t key _ => do
+    unless closed t do throw ()
+    sharedWalkExpr src envLen key
+  | .letValue pat x b => do
+    sharedWalkExpr src envLen x
+    let nb ← sharedWalkPat src pat
+    sharedWalkExpr src (envLen + nb) b
+  | .matchValue x arms => do
+    sharedWalkExpr src envLen x
+    for (p, b) in arms do
+      let nb ← sharedWalkPat src p
+      sharedWalkExpr src (envLen + nb) b
+      if isFlat p then break
+  | .record _ _ | .control _ _ => throw ()
+
+/-- Collect all shared instance-name abbreviations and normalization/constant lemmas via a
+single linear AST walk over `src.program.functions`, avoiding symbolic path expansion. -/
+def collectShared (src : Aiur.Generic.Source F) :
+    Array (String × String × String) × Array (String × String × String) := Id.run do
+  let mut names : Array (String × String × String) := #[]
+  let mut seenNames : Std.HashSet String := ∅
+  let mut abbrevs : Array (String × String × String) := #[]
+  let mut seenAbbrevs : Std.HashSet String := ∅
+  for f in src.program.functions do
+    -- Generic functions normalize via `Instance.mk` without shared name lemmas.
+    if !f.typeParams.isEmpty then continue
+    if f.name.startsWith "$" then continue
+    if ControlLower.hasControl f.body then continue
+    let maxLookups := if generous F f.name then 40000 else 3000
+    match (sharedWalkExpr src f.params.length f.body).run { maxLookups } with
+    | .error () => continue
+    | .ok ((), st) =>
+      for x in st.names do
+        if !seenNames.contains x.1 then
+          seenNames := seenNames.insert x.1
+          names := names.push x
+      for x in st.abbrevs do
+        if !seenAbbrevs.contains x.1 then
+          seenAbbrevs := seenAbbrevs.insert x.1
+          abbrevs := abbrevs.push x
+  return (names, abbrevs)
+
+/-- Render the shared declarations (`W`, instance abbreviations, and normalization/constant
+lemmas) directly from a linear AST walk over `src.program.functions`. -/
+def sharedText (src : Aiur.Generic.Source F) (part : Option (Nat × Nat) := none) : String :=
+  let (names, abbrevs) := collectShared src
+  sharedTextOf F names abbrevs part
 
 /-- **The path lemmas** of the derived functions, in the program's order. -/
 def Run.text (F : Type) [Target F] (run : Run) : String :=
