@@ -68,7 +68,7 @@ cleanup() {
 trap cleanup EXIT
 
 # Real α-invariant 256-bit Ixon v5 type hashes (matching `IxOS.Gpu`, `IxOS.Abi`, `ixos_gpu_abi.h`)
-GPU_REQ_T="4b35b31178411f5b33cfdb517d36dd35419bb34fe23574e265767d0228fcc3b9"
+GPU_REQ_T="04ded9ffc813ee464d445598f23e6dd40c7358285958691fbc919d9c4a03faa1"
 GPU_RESP_T="af47ec16685126ac8fa58f5d6a46afe708cdf663a4d2ff3cb117bc54f2194f5e"
 
 # Well-known GPU demo entrypoint addresses (64-hex digests)

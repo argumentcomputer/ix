@@ -7,40 +7,45 @@ import IxOS.GpuIR
 
 Provides the canonical native-`IxCC` GPU compute wire protocol (`GpuReq` / `GpuResp`),
 explicit zero-ambient-authority GPU capability handles (`GpuCap`), tail-recursive zero-`NatLib`
-little-endian `UInt32` vector codecs (`encodeU32LeList` / `decodeU32LeList`), prebuilt
-zero-`NatLib` `"IXGP"` v1 kernel bytecode builders (`vecAddBytecode`, `saxpyBytecode`,
-`babyBearAddBytecode`, `badRoWriteBytecode`), and a reusable pure-Ix GPU actor driver
-(`runGpuActor`) supporting both primary boot-wired channels `(0, 1)` and dynamically minted
-sub-context channels via `sendChan` (tag 19) / `recvChan` (tag 20).
+little-endian `UInt32` vector codecs and multi-chunk slab helpers (`encodeU32LeList`,
+`decodeU32LeList`, `splitU32Chunks`, `takeU32Chunk`, `dropU32Chunk`, `decodeU32Chunks`,
+`GpuReadAccum`), zero-`NatLib` BabyBear prime-field constants, prebuilt zero-`NatLib` `"IXGP"`
+v1 kernel bytecode builders (`vecAddBytecode`, `saxpyBytecode`, `babyBearAddBytecode`,
+`babyBearMontMulBytecode`, `babyBearNttButterflyBytecode`, `badRoWriteBytecode`), and a
+reusable pure-Ix GPU actor driver (`runGpuActor`) supporting primary boot-wired channels
+`(0, 1)`, dynamically minted sub-context channels via `sendChan` (tag 19) / `recvChan` (tag 20),
+and multi-chunk uploads (`GpuAction.writeBufAll`).
 
 ## Design Properties
 - **Zero ambient authority:** Every GPU RPC targets an explicit `GpuCap` naming a `(reqChan,
   respChan)` channel pair. Root handles use actor slots `(0, 1)`; attenuated sub-contexts
   returned by `GpuResp.okSubCtx` communicate over their Monitor channel IDs via `sendChan` /
   `recvChan` with pinned `Hash256` type hashes.
-- **Native `IxCC` ABI (zero nullary wire constructors):** `GpuReq` (`tags 0..10`) and
+- **Native `IxCC` ABI (zero nullary wire constructors):** `GpuReq` (`tags 0..12`) and
   `GpuResp` (`tags 0..5`) match `IxOS/tender/ixos_gpu_abi.h` bit-for-bit, with every message
   allocated as a uniform `IxCC` heap cell at slab offset `640`.
-- **Pure-`Init`, zero-`NatLib` runtime surface:** All runtime codecs, bytecode builders, and
-  driver functions rely exclusively on `UInt8`/`UInt64` bitwise arithmetic, branchless
-  `IxOS.Fs.u64Eq`, and tail-recursive list accumulators so `ix` -> `ixcc --ixos` compiles GPU
-  client SIPs with zero `NatLib` primitives and O(1) stack depth.
+- **Pure-`Init`, zero-`NatLib` runtime surface:** All runtime codecs, chunkers, bytecode
+  builders, and driver functions rely exclusively on `UInt8`/`UInt64` bitwise arithmetic,
+  branchless `IxOS.Fs.u64Eq`/`IxOS.Fs.u64Lt`, and tail-recursive list accumulators so
+  `ix` -> `ixcc --ixos` compiles GPU client SIPs with zero `NatLib` primitives and O(1) stack.
 - **Machine-checked invariants (standard axioms only):**
-  - `decodeU32LeList_encodeU32LeList`: lossless little-endian `UInt32` vector roundtrip;
-  - `vecAddBytecode_eq`, `saxpyBytecode_eq`, `babyBearAddBytecode_eq`, `badRoWriteBytecode_eq`:
-    exact bit-for-bit parity with `IxOS.GpuIR.encodeKernel`.
+  - `decodeU32LeList_encodeU32LeList`, `decodeU32Chunks_splitU32Chunks`: lossless
+    little-endian `UInt32` single-slab and multi-chunk roundtrips;
+  - `vecAddBytecode_eq`, `saxpyBytecode_eq`, `babyBearAddBytecode_eq`,
+    `babyBearMontMulBytecode_eq`, `babyBearNttButterflyBytecode_eq`, `badRoWriteBytecode_eq`:
+    exact bit-for-bit parity with `IxOS.GpuIR.encodeKernel` (`by rfl`, zero axioms).
 -/
 
 set_option autoImplicit false
 
 namespace IxOS.Gpu
 
-open IxOS.Fs (u64Eq)
+open IxOS.Fs (u64Eq u64Lt byteArrayLenU64)
 open IxOS.Abi (Hash256 DynSpawnArg)
 
 /-! ## 1. Canonical Wire Protocol (`GpuReq` / `GpuResp`) & Protocol Constants -/
 
-/-- Canonical IxOS GPU compute request ADT (`tags 0..10`; zero nullary constructors so every
+/-- Canonical IxOS GPU compute request ADT (`tags 0..12`; zero nullary constructors so every
 request is a uniform `IxCC` heap cell at slab offset `640`, matching `IxOS/tender/ixos_gpu_abi.h`
 1:1). -/
 inductive GpuReq where
@@ -57,6 +62,9 @@ inductive GpuReq where
   | waitFence      (fenceId : UInt64)
   | mintSubCtx     (quotaBytes : UInt64) (flags : UInt64)
   | quit           (code : UInt64)
+  | copyBuf        (srcBuf : UInt64) (srcOff : UInt64)
+                   (dstBuf : UInt64) (dstOff : UInt64) (len : UInt64)
+  | fillBuf        (bufId : UInt64) (offset : UInt64) (len : UInt64) (word32 : UInt64)
 
 /-- Canonical IxOS GPU compute response ADT (`tags 0..5`; zero nullary constructors so every
 response is a uniform `PF_R` `IxCC` heap cell at slab offset `640`, matching
@@ -106,14 +114,29 @@ def capDrmTimeline : UInt64 := 16
 /-- Maximum single-slab `ByteArray` payload (4,093 bytes, matching `IXOS_GPU_MAX_DATA`). -/
 def maxDataBytes : UInt64 := 4093
 
+/-- Maximum aligned `UInt32` words fitting in a single `IxCC` slab (`1023 * 4 = 4092 <= 4093`). -/
+def maxChunkU32Words : UInt64 := 1023
+
+/-- Maximum aligned `UInt32` chunk size in bytes (`1023 * 4 = 4092`). -/
+def maxChunkU32Bytes : UInt64 := 4092
+
+/-- Zero-`NatLib` BabyBear prime-field & 16-point NTT constants (`UInt64`, all `< 2^32 < 2^63`). -/
+def babyBearPrime      : UInt64 := 0x78000001
+def babyBearMu         : UInt64 := 0x77FFFFFF
+def babyBearR          : UInt64 := 0x0FFFFFFE
+def babyBearR2         : UInt64 := 0x45DDDDE3
+def babyBearOmega16    : UInt64 := 0x0BB4C4E4
+def babyBearOmega16Inv : UInt64 := 0x21CEED5A
+def babyBearInv16      : UInt64 := 0x70800001
+
 /-- Real α-invariant 256-bit Ixon v5 hash of `IxOS.Gpu.GpuReq`:
-`4b35b31178411f5b33cfdb517d36dd35419bb34fe23574e265767d0228fcc3b9`,
+`04ded9ffc813ee464d445598f23e6dd40c7358285958691fbc919d9c4a03faa1`,
 matching `IXOS_GPU_REQ_TYPE` in `IxOS/tender/ixos_gpu_abi.h`. -/
 def gpuReqTypeHash : Digest :=
-  { w0 := 0x4b35b31178411f5b
-    w1 := 0x33cfdb517d36dd35
-    w2 := 0x419bb34fe23574e2
-    w3 := 0x65767d0228fcc3b9 }
+  { w0 := 0x04ded9ffc813ee46
+    w1 := 0x4d445598f23e6dd4
+    w2 := 0x0c7358285958691f
+    w3 := 0xbc919d9c4a03faa1 }
 
 /-- Real α-invariant 256-bit Ixon v5 hash of `IxOS.Gpu.GpuResp`:
 `af47ec16685126ac8fa58f5d6a46afe708cdf663a4d2ff3cb117bc54f2194f5e`,
@@ -128,8 +151,8 @@ def gpuRespTypeHash : Digest :=
 `sendChan` / `recvChan`. -/
 def gpuReqHash : Hash256 :=
   Hash256.mk8
-    0x4b35b311 0x78411f5b 0x33cfdb51 0x7d36dd35
-    0x419bb34f 0xe23574e2 0x65767d02 0x28fcc3b9
+    0x04ded9ff 0xc813ee46 0x4d445598 0xf23e6dd4
+    0x0c735828 0x5958691f 0xbc919d9c 0x4a03faa1
 
 /-- Pinned immediate-safe `IxOS.Abi.Hash256` form of `gpuRespTypeHash` for `IxCC`
 `sendChan` / `recvChan`. -/
@@ -203,9 +226,19 @@ def mintSubCtxReq (quotaBytes flags : UInt64) : GpuReq :=
 /-- Request clean GPU driver shutdown (honored only on the root context). -/
 def quitReq (code : UInt64 := 0) : GpuReq := GpuReq.quit code
 
+/-- Request device-side overlap-safe byte copy of `len` bytes from `(srcBuf, srcOff)`
+to `(dstBuf, dstOff)`. -/
+def copyBufReq (srcBuf srcOff dstBuf dstOff len : UInt64) : GpuReq :=
+  GpuReq.copyBuf srcBuf srcOff dstBuf dstOff len
+
+/-- Request device-side 32-bit little-endian fill of `[offset, offset + len)` in `bufId`
+with `word32`. -/
+def fillBufReq (bufId offset len word32 : UInt64) : GpuReq :=
+  GpuReq.fillBuf bufId offset len word32
+
 end GpuCap
 
-/-! ## 3. Zero-`NatLib` Little-Endian `UInt32` Vector Codecs -/
+/-! ## 3. Zero-`NatLib` Little-Endian `UInt32` Vector Codecs & Multi-Chunk Helpers -/
 
 private def reverseAcc {α : Type} (acc : List α) : List α → List α
   | [] => acc
@@ -250,6 +283,116 @@ bytes are ignored. -/
 def decodeU32LeList (bs : ByteArray) : List UInt64 :=
   reverseAcc [] (decodeU32LeStep 0 0 [] bs.data.toList)
 
+/-- Decode packed 4-byte little-endian words from `bs` and prepend them onto the reversed
+word accumulator `accRev` (tail-recursive, O(1) stack, zero `NatLib`). Pair with
+`finishU32Chunks` after streaming multi-slab `readBuf` replies. -/
+def decodeU32LeAppend (accRev : List UInt64) (bs : ByteArray) : List UInt64 :=
+  decodeU32LeStep 0 0 accRev bs.data.toList
+
+/-- Reverse a streamed `decodeU32LeAppend` accumulator into final forward word order
+(tail-recursive, O(1) stack, zero `NatLib`). -/
+def finishU32Chunks (accRev : List UInt64) : List UInt64 :=
+  reverseAcc [] accRev
+
+private def decodeU32ChunksRev (accRev : List UInt64) : List ByteArray → List UInt64
+  | [] => accRev
+  | c :: cs => decodeU32ChunksRev (decodeU32LeAppend accRev c) cs
+
+/-- Decode a list of packed 4-byte little-endian `ByteArray` chunks into one flat `List UInt64`
+(tail-recursive, O(1) stack, zero `NatLib`). -/
+def decodeU32Chunks (chunks : List ByteArray) : List UInt64 :=
+  reverseAcc [] (decodeU32ChunksRev [] chunks)
+
+private def splitU32ChunksGo (maxWords count : UInt64) (curRev : List UInt8)
+    (acc : List ByteArray) : List UInt64 → List ByteArray
+  | [] =>
+    let acc' := match curRev with
+      | [] => acc
+      | _ => ByteArray.mk (reverseAcc [] curRev).toArray :: acc
+    reverseAcc [] acc'
+  | v :: rest =>
+    let b0 : UInt8 := (v &&& (0xFF : UInt64)).toUInt8
+    let b1 : UInt8 := ((v >>> (8 : UInt64)) &&& (0xFF : UInt64)).toUInt8
+    let b2 : UInt8 := ((v >>> (16 : UInt64)) &&& (0xFF : UInt64)).toUInt8
+    let b3 : UInt8 := ((v >>> (24 : UInt64)) &&& (0xFF : UInt64)).toUInt8
+    let curRev' := b3 :: b2 :: b1 :: b0 :: curRev
+    let count' := count + 1
+    if u64Eq count' maxWords then
+      let chunk := ByteArray.mk (reverseAcc [] curRev').toArray
+      splitU32ChunksGo maxWords 0 [] (chunk :: acc) rest
+    else
+      splitU32ChunksGo maxWords count' curRev' acc rest
+
+/-- Split a `List UInt64` of `UInt32`-range words into packed 4-byte little-endian `ByteArray`
+chunks of at most `maxWords` words (default `maxChunkU32Words = 1023` words = `4092` bytes,
+fitting inside one 4,093-byte `IxCC` slab). Single-pass tail-recursive, O(1) stack, zero
+`NatLib`. -/
+def splitU32Chunks (vals : List UInt64) (maxWords : UInt64 := maxChunkU32Words) :
+    List ByteArray :=
+  let cap := if u64Eq maxWords 0 then maxChunkU32Words else maxWords
+  splitU32ChunksGo cap 0 [] [] vals
+
+private def takeU32ChunkGo (rem : UInt64) (acc : List UInt64) : List UInt64 → List UInt64
+  | [] => reverseAcc [] acc
+  | x :: xs =>
+    if u64Eq rem 0 then reverseAcc [] acc
+    else takeU32ChunkGo (rem - 1) (x :: acc) xs
+
+/-- Take at most `n` words from a `List UInt64` (tail-recursive, O(1) stack, zero `NatLib`). -/
+def takeU32Chunk (n : UInt64) (vals : List UInt64) : List UInt64 :=
+  takeU32ChunkGo n [] vals
+
+/-- Drop at most `n` words from a `List UInt64` (tail-recursive, O(1) stack, zero `NatLib`). -/
+def dropU32Chunk (n : UInt64) : List UInt64 → List UInt64
+  | [] => []
+  | x :: xs =>
+    if u64Eq n 0 then x :: xs
+    else dropU32Chunk (n - 1) xs
+
+/-- First-order streaming accumulator for multi-chunk GPU `readBuf` transfers (`> 4093` bytes).
+Collects decoded 32-bit little-endian words into a `List UInt64` across 4,092-byte slabs
+without ever allocating a `ByteArray` larger than one `IxCC` slab (zero `NatLib`). -/
+structure GpuReadAccum where
+  offset    : UInt64
+  remaining : UInt64
+  accRev    : List UInt64
+
+namespace GpuReadAccum
+
+/-- Initialize a multi-chunk `readBuf` stream covering `lenBytes` starting at `startOffset`. -/
+def init (startOffset lenBytes : UInt64) : GpuReadAccum :=
+  { offset := startOffset, remaining := lenBytes, accRev := [] }
+
+/-- Returns `true` when all requested bytes have been read. -/
+def isDone (r : GpuReadAccum) : Bool :=
+  u64Eq r.remaining 0
+
+/-- Next chunk byte length (`min chunkCap remaining`, default `maxChunkU32Bytes = 4092`). -/
+def nextLen (r : GpuReadAccum) (chunkCap : UInt64 := maxChunkU32Bytes) : UInt64 :=
+  if u64Lt chunkCap r.remaining then chunkCap else r.remaining
+
+/-- Build the next `GpuReq.readBuf` chunk request for `bufId`. -/
+def nextReq (r : GpuReadAccum) (bufId : UInt64)
+    (chunkCap : UInt64 := maxChunkU32Bytes) : GpuReq :=
+  GpuReq.readBuf bufId r.offset (r.nextLen chunkCap)
+
+/-- Advance the accumulator with a received `GpuResp.okBytes` slab. -/
+def pushChunk (r : GpuReadAccum) (bs : ByteArray) : GpuReadAccum :=
+  let got := byteArrayLenU64 bs
+  let rem' :=
+    if u64Eq got 0 then 0
+    else if u64Lt got r.remaining then r.remaining - got
+    else 0
+  { offset    := r.offset + got
+    remaining := rem'
+    accRev    := decodeU32LeAppend r.accRev bs }
+
+/-- Materialize all decoded `UInt32` words in forward order. -/
+def finish (r : GpuReadAccum) : List UInt64 :=
+  finishU32Chunks r.accRev
+
+end GpuReadAccum
+
 /-- Tail-recursive branchless equality on `List UInt64` using `IxOS.Fs.u64Eq` (zero `NatLib`). -/
 def u32ListEq : List UInt64 → List UInt64 → Bool
   | [], [] => true
@@ -265,7 +408,7 @@ private def sumU32ListGo (acc : UInt64) : List UInt64 → UInt64
 def sumU32List (xs : List UInt64) : UInt64 :=
   sumU32ListGo 0 xs
 
-/-! ### Little-Endian Codec Roundtrip Proof -/
+/-! ### Little-Endian Codec & Multi-Chunk Roundtrip Proofs -/
 
 private theorem reverseAcc_eq {α : Type} (acc xs : List α) :
     reverseAcc acc xs = xs.reverse ++ acc := by
@@ -378,6 +521,93 @@ theorem decodeU32LeList_encodeU32LeList (vals : List UInt64)
   rw [hdata, decodeU32LeStep_encode [] vals hvals, reverseAcc_eq]
   simp
 
+private theorem decodeU32ChunksRev_append (accRev : List UInt64) (cs₁ cs₂ : List ByteArray) :
+    decodeU32ChunksRev accRev (cs₁ ++ cs₂) =
+      decodeU32ChunksRev (decodeU32ChunksRev accRev cs₁) cs₂ := by
+  induction cs₁ generalizing accRev with
+  | nil => rfl
+  | cons c cs ih => exact ih (decodeU32LeAppend accRev c)
+
+private theorem decodeU32ChunksRev_splitU32ChunksGo (cap count : UInt64)
+    (initAcc : List UInt64) (curVals : List UInt64) (acc : List ByteArray)
+    (vals : List UInt64)
+    (hcur : ∀ v ∈ curVals, v.toNat < 2 ^ 32)
+    (hvals : ∀ v ∈ vals, v.toNat < 2 ^ 32) :
+    decodeU32ChunksRev initAcc
+      (splitU32ChunksGo cap count (curVals.flatMap encodeU32LeBytes).reverse acc vals) =
+      vals.reverse ++ curVals.reverse ++ decodeU32ChunksRev initAcc acc.reverse := by
+  induction vals generalizing count curVals acc with
+  | nil =>
+    unfold splitU32ChunksGo
+    cases hcurEq : curVals with
+    | nil =>
+      simp [reverseAcc_eq]
+    | cons x xs =>
+      have hne : (curVals.flatMap encodeU32LeBytes).reverse ≠ [] := by
+        rw [hcurEq]
+        simp [encodeU32LeBytes]
+      cases hrev : (curVals.flatMap encodeU32LeBytes).reverse with
+      | nil => exact False.elim (hne hrev)
+      | cons b bs =>
+        have hrev' : (List.flatMap encodeU32LeBytes (x :: xs)).reverse = b :: bs := by
+          rw [← hcurEq]; exact hrev
+        rw [hrev']
+        dsimp only
+        rw [reverseAcc_eq, List.reverse_cons, List.append_nil, decodeU32ChunksRev_append]
+        simp only [decodeU32ChunksRev, decodeU32LeAppend, reverseAcc_eq,
+          List.append_nil, ← hrev, List.reverse_reverse]
+        rw [decodeU32LeStep_encode _ curVals hcur]
+        simp [hcurEq]
+  | cons v rest ih =>
+    have hv : v.toNat < 2 ^ 32 := hvals v (List.mem_cons_self ..)
+    have hrest : ∀ x ∈ rest, x.toNat < 2 ^ 32 :=
+      fun x hx => hvals x (List.mem_cons_of_mem v hx)
+    have hcur' : ∀ x ∈ curVals ++ [v], x.toNat < 2 ^ 32 := by
+      intro x hx
+      rcases List.mem_append.mp hx with h1 | h2
+      · exact hcur x h1
+      · simp only [List.mem_singleton] at h2
+        subst h2; exact hv
+    have hbytesEq :
+        (((v >>> (24 : UInt64)) &&& (0xFF : UInt64)).toUInt8 ::
+         ((v >>> (16 : UInt64)) &&& (0xFF : UInt64)).toUInt8 ::
+         ((v >>> (8 : UInt64)) &&& (0xFF : UInt64)).toUInt8 ::
+         (v &&& (0xFF : UInt64)).toUInt8 ::
+         (curVals.flatMap encodeU32LeBytes).reverse) =
+        ((curVals ++ [v]).flatMap encodeU32LeBytes).reverse := by
+      simp [encodeU32LeBytes, List.flatMap_append]
+    unfold splitU32ChunksGo
+    dsimp only
+    rw [hbytesEq]
+    by_cases heq : u64Eq (count + 1) cap = true
+    · simp only [heq, ↓reduceIte]
+      have hih := ih 0 [] (ByteArray.mk (reverseAcc [] ((curVals ++ [v]).flatMap encodeU32LeBytes).reverse).toArray :: acc)
+        (by intro _ hx; cases hx) hrest
+      simp only [List.flatMap_nil, List.reverse_nil] at hih
+      rw [hih, List.reverse_cons, decodeU32ChunksRev_append]
+      simp only [decodeU32ChunksRev, decodeU32LeAppend, reverseAcc_eq,
+        List.append_nil, List.reverse_reverse]
+      rw [decodeU32LeStep_encode _ (curVals ++ [v]) hcur']
+      simp [List.reverse_append, List.reverse_cons, List.append_assoc]
+    · simp only [heq, Bool.false_eq_true, ↓reduceIte]
+      have hih := ih (count + 1) (curVals ++ [v]) acc hcur' hrest
+      rw [hih]
+      simp [List.reverse_append, List.reverse_cons, List.append_assoc]
+
+/-- **Multi-chunk `UInt32` roundtrip theorem:** splitting any `UInt32`-range word list with
+`splitU32Chunks` at any chunk cap and decoding with `decodeU32Chunks` recovers the exact list. -/
+theorem decodeU32Chunks_splitU32Chunks (vals : List UInt64) (maxWords : UInt64)
+    (hvals : ∀ v ∈ vals, v.toNat < 2 ^ 32) :
+    decodeU32Chunks (splitU32Chunks vals maxWords) = vals := by
+  unfold decodeU32Chunks splitU32Chunks
+  dsimp only
+  have h := decodeU32ChunksRev_splitU32ChunksGo
+    (if u64Eq maxWords 0 then maxChunkU32Words else maxWords) 0 [] [] [] vals
+    (by intro _ hx; cases hx) hvals
+  simp only [List.flatMap_nil, List.reverse_nil, List.append_nil, decodeU32ChunksRev] at h
+  rw [h, reverseAcc_eq]
+  simp
+
 /-! ## 4. Zero-`NatLib` `"IXGP"` v1 Bytecode Builders & Bit-Parity Proofs -/
 
 /-- Canonical 16-byte `"IXGP"` v1 kernel header as a pure `List UInt8` literal (zero `NatLib`). -/
@@ -455,6 +685,80 @@ def babyBearAddBytecode : ByteArray :=
     , ixgpInstr 0x1B 8 4 6 0x07 0x00 0x00 0x00
     , ixgpInstr 0x21 2 0 8 0 0 0 0 ])
 
+/-- Prebuilt zero-`NatLib` `"IXGP"` v1 bytecode (184 bytes) for
+`IxOS.GpuIR.babyBearMontMulKernel`: `out[i] = bbMontMul(a[i], b[i])`
+(bindings: 0=RO `a`, 1=RO `b`, 2=RW `out`; push0=`N`; `wgSizeX = 64`). -/
+def babyBearMontMulBytecode : ByteArray :=
+  mkBytecode (concatByteLists
+    [ ixgpHeader 19 3 1 0x40 0x00 0x15 0x00 0x04 0x00 0x00 0x00
+    , ixgpInstr 0x02  0  0  0 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x06  1  0  0 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x30  0  0  1 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x20  2  0  0 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x20  3  1  0 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x12  4  2  3 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x13  5  2  3 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x01  6  0  0 0xFF 0xFF 0xFF 0x77
+    , ixgpInstr 0x12  7  4  6 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x01  8  0  0 0x01 0x00 0x00 0x78
+    , ixgpInstr 0x13  9  7  8 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x01 10  0  0 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x01 11  0  0 0x01 0x00 0x00 0x00
+    , ixgpInstr 0x1A 12  4 10 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x1B 13 10 11 0x0C 0x00 0x00 0x00
+    , ixgpInstr 0x10 14  5  9 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x10 15 14 13 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x11 16 15  8 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x19 17 15  8 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x1B 18 15 16 0x11 0x00 0x00 0x00
+    , ixgpInstr 0x21  2  0 18 0x00 0x00 0x00 0x00 ])
+
+/-- Prebuilt zero-`NatLib` `"IXGP"` v1 bytecode (320 bytes) for
+`IxOS.GpuIR.babyBearNttButterflyKernel`: radix-2 Cooley-Tukey DIT BabyBear NTT butterfly
+(bindings: 0=RO `in[]`, 1=RO `twiddles[]`, 2=RW `out[]`; push0=`logHalf`, push1=`halfMask`;
+`wgSizeX = 64`). -/
+def babyBearNttButterflyBytecode : ByteArray :=
+  mkBytecode (concatByteLists
+    [ ixgpHeader 28 3 2 0x40 0x00 0x26 0x00 0x04 0x00 0x00 0x00
+    , ixgpInstr 0x02  0  0  0 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x06  1  0  0 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x06  2  1  0 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x01  3  0  0 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x01  4  0  0 0x01 0x00 0x00 0x00
+    , ixgpInstr 0x01  5  0  0 0x01 0x00 0x00 0x78
+    , ixgpInstr 0x01  6  0  0 0xFF 0xFF 0xFF 0x77
+    , ixgpInstr 0x14  7  0  2 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x18  8  0  1 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x10  9  2  4 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x10 10  1  4 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x17 11  8 10 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x15 12 11  7 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x15 13 12  9 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x20 14  0 12 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x20 15  0 13 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x20 16  1  7 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x12 17 15 16 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x13 18 15 16 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x12 19 17  6 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x13 20 19  5 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x1A 21 17  3 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x1B 22  3  4 0x15 0x00 0x00 0x00
+    , ixgpInstr 0x10 23 18 20 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x10 24 23 22 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x11 25 24  5 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x19 26 24  5 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x1B 27 24 25 0x1A 0x00 0x00 0x00
+    , ixgpInstr 0x10 17 14 27 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x11 18 17  5 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x19 19 17  5 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x1B 20 17 18 0x13 0x00 0x00 0x00
+    , ixgpInstr 0x21  2 12 20 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x11 21 14 27 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x10 22 21  5 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x19 23 14 27 0x00 0x00 0x00 0x00
+    , ixgpInstr 0x1B 24 22 21 0x17 0x00 0x00 0x00
+    , ixgpInstr 0x21  2 13 24 0x00 0x00 0x00 0x00 ])
+
 /-- Prebuilt zero-`NatLib` adversarial `"IXGP"` v1 bytecode for `IxOS.GpuIR.badRoWriteKernel`:
 attempts to store to read-only binding `0` (`bindingRwMask = 0x2`). -/
 def badRoWriteBytecode : ByteArray :=
@@ -474,6 +778,17 @@ theorem saxpyBytecode_eq :
 
 theorem babyBearAddBytecode_eq :
     babyBearAddBytecode = IxOS.GpuIR.encodeKernel IxOS.GpuIR.babyBearAddKernel := by
+  rfl
+
+set_option maxRecDepth 4096 in
+theorem babyBearMontMulBytecode_eq :
+    babyBearMontMulBytecode = IxOS.GpuIR.encodeKernel IxOS.GpuIR.babyBearMontMulKernel := by
+  rfl
+
+set_option maxRecDepth 4096 in
+theorem babyBearNttButterflyBytecode_eq :
+    babyBearNttButterflyBytecode =
+      IxOS.GpuIR.encodeKernel IxOS.GpuIR.babyBearNttButterflyKernel := by
   rfl
 
 theorem badRoWriteBytecode_eq :
@@ -526,12 +841,16 @@ inductive GpuClientEvent where
   | reply (resp : GpuResp) (info : UInt64)
   | err   (code : UInt64)
 
-/-- High-level action returned by a user GPU actor step function. -/
+/-- High-level action returned by a user GPU actor step function.
+`writeBufAll` streams a list of `<= 4093`-byte slabs sequentially via `writeBuf` and delivers
+`GpuClientEvent.reply (GpuResp.okUnit totalWritten) info` (or the first error reply), keeping
+`GpuClientEvent` 100% backwards-compatible. -/
 inductive GpuAction (U : Type) where
-  | rpc   (cap : GpuCap) (req : GpuReq) (next : U)
-  | log   (tag v0 v1 : UInt64) (next : U)
-  | yield (next : U)
-  | exit  (code : UInt64)
+  | rpc         (cap : GpuCap) (req : GpuReq) (next : U)
+  | log         (tag v0 v1 : UInt64) (next : U)
+  | yield       (next : U)
+  | exit        (code : UInt64)
+  | writeBufAll (cap : GpuCap) (bufId offset : UInt64) (chunks : List ByteArray) (next : U)
 
 /-- Driver state wrapping user state `U`. Constructor 0 (`init`) is nullary (`ctor0Word 0 = 1`),
 matching `ixos_actor_entry`'s startup state word! -/
@@ -541,6 +860,10 @@ inductive GpuDriverState (U : Type) where
   | waitSendRoot (respChan : UInt64) (user : U)
   | waitSendChan (respCid : UInt64) (user : U)
   | waitResp     (user : U)
+  | writeBufSend (cap : GpuCap) (bufId offset written : UInt64)
+                 (rest : List ByteArray) (user : U)
+  | writeBufResp (cap : GpuCap) (bufId offset written : UInt64)
+                 (rest : List ByteArray) (user : U)
 
 /-- Dispatch one high-level `GpuAction U` into the low-level `GpuActorStep (GpuDriverState U)`.
 Uses `sendFrozen 0` / `recv 1` for `GpuCap.root`, and `sendChan` (19) / `recvChan` (20) with
@@ -558,6 +881,15 @@ def dispatchAction {U : Type} : GpuAction U → GpuActorStep (GpuDriverState U)
     GpuActorStep.yield (GpuDriverState.ready next)
   | GpuAction.exit code =>
     GpuActorStep.exit code
+  | GpuAction.writeBufAll cap bufId offset chunks next =>
+    let (first, rest) := match chunks with
+      | [] => (ByteArray.empty, [])
+      | c :: cs => (c, cs)
+    let st' := GpuDriverState.writeBufSend cap bufId offset 0 rest next
+    if cap.isRoot then
+      GpuActorStep.sendFrozen 0 (GpuCap.writeBufReq bufId offset first) st'
+    else
+      GpuActorStep.sendChan cap.reqChan gpuReqHash (GpuCap.writeBufReq bufId offset first) st'
 
 /-- Internal result of one first-order driver transition: either an immediate low-level
 `GpuActorStep` (such as `recv` or `recvChan`) or a high-level `(user, GpuClientEvent)` ready
@@ -601,12 +933,51 @@ private def stepDriver {U : Type} (initUser : U)
       DriverRes.deliver user (GpuClientEvent.err code)
     | GpuActorEvent.okReply resp info =>
       DriverRes.deliver user (GpuClientEvent.reply resp info)
+  | GpuDriverState.writeBufSend cap bufId off written rest user =>
+    match ev with
+    | GpuActorEvent.init => DriverRes.step (GpuActorStep.exit 93)
+    | GpuActorEvent.okWord _ =>
+      let st' := GpuDriverState.writeBufResp cap bufId off written rest user
+      if cap.isRoot then
+        DriverRes.step (GpuActorStep.recv 1 st')
+      else
+        DriverRes.step (GpuActorStep.recvChan cap.respChan gpuRespHash 4 st')
+    | GpuActorEvent.okObj _ _ => DriverRes.step (GpuActorStep.exit 93)
+    | GpuActorEvent.err code =>
+      DriverRes.deliver user (GpuClientEvent.err code)
+    | GpuActorEvent.okReply _ _ => DriverRes.step (GpuActorStep.exit 93)
+  | GpuDriverState.writeBufResp cap bufId off written rest user =>
+    match ev with
+    | GpuActorEvent.init => DriverRes.step (GpuActorStep.exit 94)
+    | GpuActorEvent.okWord _ => DriverRes.step (GpuActorStep.exit 94)
+    | GpuActorEvent.okObj _ _ => DriverRes.step (GpuActorStep.exit 94)
+    | GpuActorEvent.err code =>
+      DriverRes.deliver user (GpuClientEvent.err code)
+    | GpuActorEvent.okReply resp info =>
+      match resp with
+      | GpuResp.okUnit n =>
+        let written' := written + n
+        let off'     := off + n
+        match rest with
+        | [] =>
+          DriverRes.deliver user (GpuClientEvent.reply (GpuResp.okUnit written') info)
+        | nextChunk :: more =>
+          let st' := GpuDriverState.writeBufSend cap bufId off' written' more user
+          if cap.isRoot then
+            DriverRes.step
+              (GpuActorStep.sendFrozen 0 (GpuCap.writeBufReq bufId off' nextChunk) st')
+          else
+            DriverRes.step
+              (GpuActorStep.sendChan cap.reqChan gpuReqHash
+                (GpuCap.writeBufReq bufId off' nextChunk) st')
+      | _ =>
+        DriverRes.deliver user (GpuClientEvent.reply resp info)
 
 /-- Reusable driver turning a clean high-level `(U → GpuClientEvent → GpuAction U)` program into
 a native `EntryKind.actor` entrypoint runnable directly by `ixosd`. Handles single-RPC send/recv
-plumbing transparently for both primary root channels `(0, 1)` and dynamically minted sub-context
-handles via `sendChan` / `recvChan`, with a single `handler` call site to prevent `IxCC` code
-duplication. -/
+and multi-chunk `writeBufAll` plumbing transparently for both primary root channels `(0, 1)` and
+dynamically minted sub-context handles via `sendChan` / `recvChan`, with a single `handler` call
+site to prevent `IxCC` code duplication. -/
 def runGpuActor {U : Type} (initUser : U) (handler : U → GpuClientEvent → GpuAction U)
     (st : GpuDriverState U) (ev : GpuActorEvent) : GpuActorStep (GpuDriverState U) :=
   match stepDriver initUser st ev with

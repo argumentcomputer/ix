@@ -30,6 +30,8 @@
  *     | waitFence      (fenceId : UInt64)                                                  -- tag 8
  *     | mintSubCtx     (quotaBytes flags : UInt64)                                         -- tag 9
  *     | quit           (code : UInt64)                                                     -- tag 10
+ *     | copyBuf        (srcBuf srcOff dstBuf dstOff len : UInt64)                          -- tag 11
+ *     | fillBuf        (bufId offset len word32 : UInt64)                                  -- tag 12
  *
  *   inductive GpuResp where
  *     | okInfo   (backendKind maxMem usedMem caps : UInt64) (driverName : String)          -- tag 0
@@ -160,12 +162,12 @@ _Static_assert(sizeof(struct ixos_drm_get_cap) == 16,
 /* ===================== 4. Native `IxCC` `GpuReq` / `GpuResp` Wire ABI ===================== */
 
 /* Real α-invariant 256-bit Ixon v5 type hashes of `IxOS.Gpu.GpuReq` and `IxOS.Gpu.GpuResp`:
- *   GpuReq  = 4b35b31178411f5b33cfdb517d36dd35419bb34fe23574e265767d0228fcc3b9
+ *   GpuReq  = 04ded9ffc813ee464d445598f23e6dd40c7358285958691fbc919d9c4a03faa1
  *   GpuResp = af47ec16685126ac8fa58f5d6a46afe708cdf663a4d2ff3cb117bc54f2194f5e
  */
 static const uint64_t IXOS_GPU_REQ_TYPE[4] = {
-    0x4b35b31178411f5bULL, 0x33cfdb517d36dd35ULL,
-    0x419bb34fe23574e2ULL, 0x65767d0228fcc3b9ULL
+    0x04ded9ffc813ee46ULL, 0x4d445598f23e6dd4ULL,
+    0x0c7358285958691fULL, 0xbc919d9c4a03faa1ULL
 };
 
 static const uint64_t IXOS_GPU_RESP_TYPE[4] = {
@@ -185,14 +187,14 @@ static const uint64_t IXOS_GPU_RESP_TYPE[4] = {
 
 /* Sub-context capability attenuation flags (`GpuReq.mintSubCtx`). */
 #define IXOS_GPU_CTX_COMPUTE 1ULL /* bit 0: allow createProgram / destroyProgram / dispatch / waitFence */
-#define IXOS_GPU_CTX_ALLOC   2ULL /* bit 1: allow allocBuf / freeBuf / writeBuf / readBuf */
+#define IXOS_GPU_CTX_ALLOC   2ULL /* bit 1: allow allocBuf / freeBuf / writeBuf / readBuf / copyBuf / fillBuf */
 #define IXOS_GPU_CTX_MINT    4ULL /* bit 2: allow mintSubCtx */
 
 /* Buffer access flags (`GpuReq.allocBuf`). */
 #define IXOS_GPU_BUF_RW 0ULL
 #define IXOS_GPU_BUF_RO 1ULL
 
-/* Native `GpuReq` constructor tags (0..10; zero nullary constructors). */
+/* Native `GpuReq` constructor tags (0..12; zero nullary constructors). */
 #define IXOS_GPU_REQ_GET_INFO        0ULL
 #define IXOS_GPU_REQ_ALLOC_BUF       1ULL
 #define IXOS_GPU_REQ_FREE_BUF        2ULL
@@ -204,6 +206,8 @@ static const uint64_t IXOS_GPU_RESP_TYPE[4] = {
 #define IXOS_GPU_REQ_WAIT_FENCE      8ULL
 #define IXOS_GPU_REQ_MINT_SUBCTX     9ULL
 #define IXOS_GPU_REQ_QUIT            10ULL
+#define IXOS_GPU_REQ_COPY_BUF        11ULL
+#define IXOS_GPU_REQ_FILL_BUF        12ULL
 
 /* Native `GpuResp` constructor tags (0..5; zero nullary constructors). */
 #define IXOS_GPU_RESP_OK_INFO   0ULL
@@ -272,15 +276,18 @@ static inline int ixos_gpu_read_cstr_checked(uint64_t base, uint64_t word,
 }
 
 struct ixos_gpu_req_view {
-    uint64_t                   tag;        /* IXOS_GPU_REQ_* (0..10) */
-    uint64_t                   handle;     /* bufId / progId / fenceId */
-    uint64_t                   size_bytes; /* allocBuf.sizeBytes / readBuf.len / mintSubCtx.quotaBytes */
-    uint64_t                   offset;     /* writeBuf.offset / readBuf.offset */
-    uint64_t                   flags;      /* allocBuf.flags / mintSubCtx.flags / getInfo.dummy / quit.code */
-    uint64_t                   grid_x;     /* dispatch.gridX */
-    uint64_t                   bufs[4];    /* dispatch.buf0..buf3 */
-    uint64_t                   push[2];    /* dispatch.push0..push1 */
-    struct ixos_ixcc_bytes_ref data;       /* writeBuf.data / createProgram.bytecode */
+    uint64_t                   tag;         /* IXOS_GPU_REQ_* (0..12) */
+    uint64_t                   handle;      /* bufId / srcBuf / progId / fenceId */
+    uint64_t                   size_bytes;  /* allocBuf.sizeBytes / readBuf.len / mintSubCtx.quotaBytes / copyBuf.len / fillBuf.len */
+    uint64_t                   offset;      /* writeBuf.offset / readBuf.offset / copyBuf.srcOff / fillBuf.offset */
+    uint64_t                   flags;       /* allocBuf.flags / mintSubCtx.flags / getInfo.dummy / quit.code */
+    uint64_t                   dst_buf_id;  /* copyBuf.dstBuf */
+    uint64_t                   dst_offset;  /* copyBuf.dstOff */
+    uint64_t                   fill_word32; /* fillBuf.word32 */
+    uint64_t                   grid_x;      /* dispatch.gridX */
+    uint64_t                   bufs[4];     /* dispatch.buf0..buf3 */
+    uint64_t                   push[2];     /* dispatch.push0..push1 */
+    struct ixos_ixcc_bytes_ref data;        /* writeBuf.data / createProgram.bytecode */
 };
 
 /*
@@ -294,18 +301,21 @@ struct ixos_gpu_req_view {
 static inline int ixos_gpu_decode_req(const void *slab_base, uint64_t root_addr,
                                       struct ixos_gpu_req_view *out) {
     if (!out) return -1;
-    out->tag        = 999ULL;
-    out->handle     = 0ULL;
-    out->size_bytes = 0ULL;
-    out->offset     = 0ULL;
-    out->flags      = 0ULL;
-    out->grid_x     = 0ULL;
-    out->bufs[0]    = 0ULL;
-    out->bufs[1]    = 0ULL;
-    out->bufs[2]    = 0ULL;
-    out->bufs[3]    = 0ULL;
-    out->push[0]    = 0ULL;
-    out->push[1]    = 0ULL;
+    out->tag         = 999ULL;
+    out->handle      = 0ULL;
+    out->size_bytes  = 0ULL;
+    out->offset      = 0ULL;
+    out->flags       = 0ULL;
+    out->dst_buf_id  = 0ULL;
+    out->dst_offset  = 0ULL;
+    out->fill_word32 = 0ULL;
+    out->grid_x      = 0ULL;
+    out->bufs[0]     = 0ULL;
+    out->bufs[1]     = 0ULL;
+    out->bufs[2]     = 0ULL;
+    out->bufs[3]     = 0ULL;
+    out->push[0]     = 0ULL;
+    out->push[1]     = 0ULL;
     out->data.len         = 0ULL;
     out->data.is_boxed    = 0;
     out->data.boxed_words = 0;
@@ -374,6 +384,21 @@ static inline int ixos_gpu_decode_req(const void *slab_base, uint64_t root_addr,
     } else if (tag == IXOS_GPU_REQ_QUIT) {
         if (scan != 1ULL || (c[1] & 1ULL) == 0ULL) return -1;
         out->flags = ixos_ixcc_untag_u64(c[1]);
+    } else if (tag == IXOS_GPU_REQ_COPY_BUF) {
+        if (scan != 5ULL || (c[1] & 1ULL) == 0ULL || (c[2] & 1ULL) == 0ULL ||
+            (c[3] & 1ULL) == 0ULL || (c[4] & 1ULL) == 0ULL || (c[5] & 1ULL) == 0ULL) return -1;
+        out->handle     = ixos_ixcc_untag_u64(c[1]);
+        out->offset     = ixos_ixcc_untag_u64(c[2]);
+        out->dst_buf_id = ixos_ixcc_untag_u64(c[3]);
+        out->dst_offset = ixos_ixcc_untag_u64(c[4]);
+        out->size_bytes = ixos_ixcc_untag_u64(c[5]);
+    } else if (tag == IXOS_GPU_REQ_FILL_BUF) {
+        if (scan != 4ULL || (c[1] & 1ULL) == 0ULL || (c[2] & 1ULL) == 0ULL ||
+            (c[3] & 1ULL) == 0ULL || (c[4] & 1ULL) == 0ULL) return -1;
+        out->handle      = ixos_ixcc_untag_u64(c[1]);
+        out->offset      = ixos_ixcc_untag_u64(c[2]);
+        out->size_bytes  = ixos_ixcc_untag_u64(c[3]);
+        out->fill_word32 = ixos_ixcc_untag_u64(c[4]);
     } else {
         return -1;
     }

@@ -14,8 +14,9 @@
  *      `ixos_open_chan_peer`, zero `SipId` disclosure) and automatic resource scrubbing +
  *      reclamation on peer EOF (`-104`);
  *   3. Per-buffer 64 KiB private slabs with strict per-context ownership, quota accounting,
- *      buffer-level read-only (`IXOS_GPU_BUF_RO`) enforcement, and mandatory zero-scrubbing
- *      prior to `ixos_slab_free`;
+ *      buffer-level read-only (`IXOS_GPU_BUF_RO`) enforcement, overlap-safe device copy
+ *      (`copyBuf`) & 32-bit LE fill (`fillBuf`), and mandatory zero-scrubbing prior to
+ *      `ixos_slab_free`;
  *   4. Canonical `"IXGP"` v1 kernel bytecode validator & deterministic SIMT executor
  *      matching `IxOS.GpuIR.validateKernel` and `IxOS.GpuIR.execLane` bit-for-bit.
  */
@@ -972,6 +973,80 @@ void gpu_driver_main(void *region_base, uint64_t root_req_cid,
                         st->ctxs[slot].used_bytes  = 0ULL;
                         st->ctxs[slot].flags       = req.flags;
                         gpu_send_subctx(ctx->resp_cid, (uint64_t)sub_req, (uint64_t)sub_resp);
+                    }
+                }
+            }
+        } else if (req.tag == IXOS_GPU_REQ_COPY_BUF) {
+            if ((ctx->flags & IXOS_GPU_CTX_ALLOC) == 0ULL) {
+                gpu_send_err(ctx->resp_cid, IXOS_GPU_EACCES);
+            } else {
+                int src_bi = gpu_find_buf_by_id(st, req.handle);
+                int dst_bi = gpu_find_buf_by_id(st, req.dst_buf_id);
+                if (src_bi < 0 || dst_bi < 0) {
+                    gpu_send_err(ctx->resp_cid, IXOS_GPU_ENOENT);
+                } else if (st->bufs[src_bi].owner_ctx != (uint32_t)ctx_idx ||
+                           st->bufs[dst_bi].owner_ctx != (uint32_t)ctx_idx) {
+                    gpu_send_err(ctx->resp_cid, IXOS_GPU_EACCES);
+                } else if ((st->bufs[dst_bi].flags & IXOS_GPU_BUF_RO) != 0ULL) {
+                    gpu_send_err(ctx->resp_cid, IXOS_GPU_EACCES);
+                } else {
+                    struct gpu_buf *src = &st->bufs[src_bi];
+                    struct gpu_buf *dst = &st->bufs[dst_bi];
+                    uint64_t len = req.size_bytes;
+                    if (req.offset > src->size_bytes ||
+                        len > (src->size_bytes - req.offset) ||
+                        req.dst_offset > dst->size_bytes ||
+                        len > (dst->size_bytes - req.dst_offset)) {
+                        gpu_send_err(ctx->resp_cid, IXOS_GPU_EINVAL);
+                    } else {
+                        const volatile uint8_t *sptr =
+                            (const volatile uint8_t *)((const uint8_t *)src->slab_ptr + req.offset);
+                        volatile uint8_t *dptr =
+                            (volatile uint8_t *)((uint8_t *)dst->slab_ptr + req.dst_offset);
+                        if (len > 0ULL && sptr != dptr) {
+                            if (src_bi == dst_bi && req.dst_offset > req.offset &&
+                                (req.dst_offset - req.offset) < len) {
+                                /* Overlap-safe backward copy when dst > src within same buffer. */
+                                for (uint64_t i = len; i > 0ULL; i--) {
+                                    dptr[i - 1ULL] = sptr[i - 1ULL];
+                                }
+                            } else {
+                                for (uint64_t i = 0ULL; i < len; i++) {
+                                    dptr[i] = sptr[i];
+                                }
+                            }
+                        }
+                        gpu_send_unit(ctx->resp_cid, len);
+                    }
+                }
+            }
+        } else if (req.tag == IXOS_GPU_REQ_FILL_BUF) {
+            if ((ctx->flags & IXOS_GPU_CTX_ALLOC) == 0ULL) {
+                gpu_send_err(ctx->resp_cid, IXOS_GPU_EACCES);
+            } else {
+                int bi = gpu_find_buf_by_id(st, req.handle);
+                if (bi < 0) {
+                    gpu_send_err(ctx->resp_cid, IXOS_GPU_ENOENT);
+                } else if (st->bufs[bi].owner_ctx != (uint32_t)ctx_idx) {
+                    gpu_send_err(ctx->resp_cid, IXOS_GPU_EACCES);
+                } else if ((st->bufs[bi].flags & IXOS_GPU_BUF_RO) != 0ULL) {
+                    gpu_send_err(ctx->resp_cid, IXOS_GPU_EACCES);
+                } else {
+                    struct gpu_buf *buf = &st->bufs[bi];
+                    uint64_t off = req.offset;
+                    uint64_t len = req.size_bytes;
+                    if ((off & 3ULL) != 0ULL || (len & 3ULL) != 0ULL ||
+                        off > buf->size_bytes || len > (buf->size_bytes - off)) {
+                        gpu_send_err(ctx->resp_cid, IXOS_GPU_EINVAL);
+                    } else {
+                        uint32_t word32 = (uint32_t)(req.fill_word32 & 0xFFFFFFFFULL);
+                        uint64_t nwords = len / 4ULL;
+                        volatile uint32_t *d32 =
+                            (volatile uint32_t *)((uint8_t *)buf->slab_ptr + off);
+                        for (uint64_t i = 0ULL; i < nwords; i++) {
+                            d32[i] = word32;
+                        }
+                        gpu_send_unit(ctx->resp_cid, len);
                     }
                 }
             }

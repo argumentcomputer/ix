@@ -323,11 +323,104 @@ open IxOS
 /-- info: 'IxOS.Gpu.badRoWriteBytecode_eq' does not depend on any axioms -/
 #guard_msgs in #print axioms IxOS.Gpu.badRoWriteBytecode_eq
 
+/-- info: 'IxOS.Gpu.babyBearMontMulBytecode_eq' does not depend on any axioms -/
+#guard_msgs in #print axioms IxOS.Gpu.babyBearMontMulBytecode_eq
+
+/-- info: 'IxOS.Gpu.babyBearNttButterflyBytecode_eq' does not depend on any axioms -/
+#guard_msgs in #print axioms IxOS.Gpu.babyBearNttButterflyBytecode_eq
+
 /-- info: 'IxOS.Gpu.decodeU32LeList_encodeU32LeList' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.Gpu.decodeU32LeList_encodeU32LeList
 
+/-- info: 'IxOS.Gpu.decodeU32Chunks_splitU32Chunks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Gpu.decodeU32Chunks_splitU32Chunks
+
 /-- info: 'IxOS.Gpu.runGpuActor' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.Gpu.runGpuActor
+
+/-- info: 'IxOS.GpuQueue.init_wellFormed' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuQueue.init_wellFormed
+
+/-- info: 'IxOS.GpuQueue.step_preserves_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuQueue.step_preserves_wellFormed
+
+/-- info: 'IxOS.GpuQueue.cross_ctx_buf_isolation' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuQueue.cross_ctx_buf_isolation
+
+/-- info: 'IxOS.GpuQueue.inflight_buf_free_rejected' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuQueue.inflight_buf_free_rejected
+
+/-- info: 'IxOS.GpuQueue.subctx_monotonic_attenuation' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuQueue.subctx_monotonic_attenuation
+
+/-- info: 'IxOS.GpuQueue.timeline_fence_monotonic' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuQueue.timeline_fence_monotonic
+
+/-- info: 'IxOS.GpuQueue.revokeCtx_reclaims_unpinned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuQueue.revokeCtx_reclaims_unpinned
+
+/-- info: 'IxOS.GpuQueue.retireFence_reclaims_revoked_unpinned' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuQueue.retireFence_reclaims_revoked_unpinned
+
+/-- info: 'IxOS.GpuQueue.concrete_lifecycle_witness' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuQueue.concrete_lifecycle_witness
+
+/-- info: 'IxOS.GpuHw.unpackPm4Header_packPm4Header' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuHw.unpackPm4Header_packPm4Header
+
+/-- info: 'IxOS.GpuHw.emitPm4DispatchDirect_length' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuHw.emitPm4DispatchDirect_length
+
+/-- info: 'IxOS.GpuHw.emitPm4ReleaseMem_length' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuHw.emitPm4ReleaseMem_length
+
+/-- info: 'IxOS.GpuHw.unpackNvMethodHdr_packNvMethodHdr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuHw.unpackNvMethodHdr_packNvMethodHdr
+
+/-- info: 'IxOS.GpuHw.unpackNvGpfifoEntry_packNvGpfifoEntry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuHw.unpackNvGpfifoEntry_packNvGpfifoEntry
+
+/-- info: 'IxOS.GpuHw.emitNvComputeQmdLaunch_length' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuHw.emitNvComputeQmdLaunch_length
+
+/-- info: 'IxOS.GpuHw.encodeVirtioCtrlHdr_size' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuHw.encodeVirtioCtrlHdr_size
+
+/-- info: 'IxOS.GpuHw.decodeVirtioCtrlHdr_encodeVirtioCtrlHdr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuHw.decodeVirtioCtrlHdr_encodeVirtioCtrlHdr
+
+/-- info: 'IxOS.GpuHw.encodeVirtioSubmit3dHdr_size' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuHw.encodeVirtioSubmit3dHdr_size
+
+/-- info: 'IxOS.GpuHw.decodeVirtioSubmit3dHdr_encodeVirtioSubmit3dHdr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuHw.decodeVirtioSubmit3dHdr_encodeVirtioSubmit3dHdr
+
+/-- info: 'IxOS.GpuIR.babyBear_mont_params_ok' does not depend on any axioms -/
+#guard_msgs in #print axioms IxOS.GpuIR.babyBear_mont_params_ok
+
+/-- info: 'IxOS.GpuIR.bbMontMul_lt_prime' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuIR.bbMontMul_lt_prime
+
+/-- info: 'IxOS.GpuIR.bbMontMul_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuIR.bbMontMul_correct
+
+/-- info: 'IxOS.GpuIR.babyBearMontMulKernel_valid' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuIR.babyBearMontMulKernel_valid
+
+/-- info: 'IxOS.GpuIR.babyBearMontMulKernel_lane_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuIR.babyBearMontMulKernel_lane_eq
+
+/-- info: 'IxOS.GpuIR.babyBearNttButterflyKernel_valid' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuIR.babyBearNttButterflyKernel_valid
+
+/-- info: 'IxOS.GpuIR.babyBearNttButterflyKernel_lane_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuIR.babyBearNttButterflyKernel_lane_eq
+
+/-- info: 'IxOS.GpuIR.babyBearOmega16_spec' does not depend on any axioms -/
+#guard_msgs in #print axioms IxOS.GpuIR.babyBearOmega16_spec
+
+/-- info: 'IxOS.GpuIR.babyBearNtt16_roundtrip_witness' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.GpuIR.babyBearNtt16_roundtrip_witness
 
 /-! ## 2. Concrete Non-Vacuity Witness -/
 
@@ -1225,9 +1318,239 @@ def runGpuTests : IO Unit := do
 
   IO.println "ALL IXOS GPU TESTS PASSED!"
 
+def runGpuStage2Tests : IO Unit := do
+  -- 1. `IxOS.GpuQueue` lifecycle, pinning, monotonic fences, sub-context attenuation & revocation.
+  let q0 := GpuQueue.GpuQueueState.init 4096
+  let (q1, qrB0) := q0.step (.allocBuf 0 256 true)   -- buf 0: RO 256B
+  let (q2, qrB1) := q1.step (.allocBuf 0 256 false)  -- buf 1: RW 256B
+  let (q3, qrB2) := q2.step (.allocBuf 0 256 false)  -- buf 2: RW 256B
+  let (q3BadProg, qrBadProg) := q3.step (.createProg 0 GpuIR.badRoWriteKernel)
+  let (q4, qrProg0) := q3.step (.createProg 0 GpuIR.vecAddKernel)
+  check "GpuQueue allocates RO/RW buffers, rejects badRoWriteKernel, and admits vecAddKernel"
+    (qrB0 == .okBuf 0 && qrB1 == .okBuf 1 && qrB2 == .okBuf 2 &&
+     (q3.findCtx? 0).map (·.usedBytes) == some 768 &&
+     qrBadProg == .rejected "invalid GPU kernel" && q3BadProg == q3 &&
+     qrProg0 == .okProg 0)
+
+  -- Adversarial RO writes fail closed with zero state change.
+  let (q4RoFill, qrRoFill) := q4.step (.submitBatch 0 [.fillBuf 0 0 64 0xDEADBEEF])
+  let (q4RoCopy, qrRoCopy) := q4.step (.submitBatch 0 [.copyBuf 1 0 0 0 64])
+  let (q4RoDisp, qrRoDisp) := q4.step (.submitBatch 0 [.dispatch 0 64 [1, 2, 0]])
+  check "GpuQueue rejects RO writes via fillBuf, copyBuf, and RW kernel binding"
+    (qrRoFill == .rejected "invalid command in batch" && q4RoFill == q4 &&
+     qrRoCopy == .rejected "invalid command in batch" && q4RoCopy == q4 &&
+     qrRoDisp == .rejected "invalid command in batch" && q4RoDisp == q4)
+
+  -- Multi-command batch (`fillBuf` + `copyBuf` + `dispatch` + `barrier`) -> monotonic fence seqVal = 1.
+  let multiBatch : List GpuQueue.GpuCmd :=
+    [ .fillBuf 1 0 256 0x11223344
+    , .copyBuf 0 2 0 0 256
+    , .dispatch 0 64 [0, 1, 2]
+    , .barrier ]
+  let (q5, qrF0) := q4.step (.submitBatch 0 multiBatch)
+  check "GpuQueue multi-command batch (fillBuf+copyBuf+dispatch+barrier) returns monotonic seqVal = 1"
+    (qrF0 == .okFence 0 1 && q5.timelineSeq == 1 &&
+     (q5.findFence? 0).map (·.state) == some .pending &&
+     (q5.findBuf? 0).map (·.pinnedCount) == some 2 &&
+     (q5.findBuf? 1).map (·.pinnedCount) == some 2 &&
+     (q5.findBuf? 2).map (·.pinnedCount) == some 2)
+
+  -- In-flight `freeBuf` fails closed while fence 0 is pending (zero GPU VRAM UAF).
+  let (q5Free0, qrFree0) := q5.step (.freeBuf 0 0)
+  let (q5Free1, qrFree1) := q5.step (.freeBuf 0 1)
+  let (q5Free2, qrFree2) := q5.step (.freeBuf 0 2)
+  check "GpuQueue rejects in-flight freeBuf on all pinned buffers while fence 0 is pending"
+    (qrFree0 == .rejected "buffer pinned by in-flight batch" && q5Free0 == q5 &&
+     qrFree1 == .rejected "buffer pinned by in-flight batch" && q5Free1 == q5 &&
+     qrFree2 == .rejected "buffer pinned by in-flight batch" && q5Free2 == q5)
+
+  -- Mint attenuated sub-contexts, verify escalation refusal (quota overflow & flag superset),
+  -- and verify cross-context `freeBuf` & `submitBatch` refusal.
+  let (q5QuotaOvf, qrQuotaOvf) := q5.step (.mintSubCtx 0 4000 3)
+  let (q5FlagSup, qrFlagSup) := q5.step (.mintSubCtx 0 1024 15)
+  let (q6, qrSub1) := q5.step (.mintSubCtx 0 1024 (GpuQueue.ctxFlagCompute + GpuQueue.ctxFlagAlloc))
+  let (q7, qrSub2) := q6.step (.mintSubCtx 0 512 (GpuQueue.ctxFlagAlloc + GpuQueue.ctxFlagMint))
+  let (q7Sub1Mint, qrSub1Mint) := q7.step (.mintSubCtx 1 256 3)
+  let (q7Sub2Esc, qrSub2Esc) := q7.step (.mintSubCtx 2 256 GpuQueue.ctxFlagsAll)
+  let (q7XFree, qrXFree) := q7.step (.freeBuf 1 0)
+  let (q7XSub, qrXSub) := q7.step (.submitBatch 1 [.fillBuf 1 0 64 0x42])
+  check "GpuQueue sub-context attenuation, escalation refusal (quota/flags), and cross-context isolation"
+    (qrQuotaOvf == .rejected "sub-context quota exceeds parent remaining quota" && q5QuotaOvf == q5 &&
+     qrFlagSup == .rejected "sub-context flag amplification refused" && q5FlagSup == q5 &&
+     qrSub1 == .okCtx 1 &&
+     (q6.findCtx? 1).map (fun c =>
+       c.quotaBytes == 1024 && c.flags == 3 && GpuQueue.flagsSubset c.flags 7) == some true &&
+     qrSub2 == .okCtx 2 &&
+     qrSub1Mint == .rejected "missing mint flag" && q7Sub1Mint == q7 &&
+     qrSub2Esc == .rejected "sub-context flag amplification refused" && q7Sub2Esc == q7 &&
+     qrXFree == .rejected "buffer not owned by context" && q7XFree == q7 &&
+     qrXSub == .rejected "invalid command in batch" && q7XSub == q7)
+
+  -- Sub-context 1 executes its own batch -> strictly monotonic timeline seqVal = 2.
+  let (q8, qrSubBuf) := q7.step (.allocBuf 1 128 false)
+  let (q9, qrF1) := q8.step (.submitBatch 1 [.fillBuf 3 0 128 0x55AA55AA])
+  let (q10, qrRetF1) := q9.step (.retireFence 1 true)
+  let (q11, qrFreeSub) := q10.step (.freeBuf 1 3)
+  check "GpuQueue sub-context batch yields strictly monotonic seqVal = 2 and unpins on retireFence"
+    (qrSubBuf == .okBuf 3 && qrF1 == .okFence 1 2 && q9.timelineSeq == 2 &&
+     qrRetF1 == .ok && (q10.findFence? 1).map (·.state) == some .signaled &&
+     qrFreeSub == .ok && (q11.findCtx? 1).map (·.usedBytes) == some 0)
+
+  -- Allocate unpinned buf 4 on ctx 0, revoke ctx 0 while fence 0 is pending -> pinned bufs 0..2
+  -- stay allocated (unpinned buf 4 freed immediately); retiring fence 0 frees revoked ctx 0's
+  -- buffers via deferred reclamation back to usedBytes = 0.
+  let (q12, qrB4) := q11.step (.allocBuf 0 128 false)
+  let (q13, qrRev0) := q12.step (.revokeCtx 0)
+  let (q14, qrRetF0) := q13.step (.retireFence 0 true)
+  let (q14DupRet, qrDupRet) := q14.step (.retireFence 0 true)
+  check "GpuQueue revokeCtx keeps pinned bufs until retireFence, then deferred reclamation restores usedBytes = 0"
+    (qrB4 == .okBuf 4 && (q12.findCtx? 0).map (·.usedBytes) == some 896 &&
+     qrRev0 == .ok &&
+     (q13.findCtx? 0).map (fun c => !c.active && c.usedBytes == 768) == some true &&
+     (q13.findBuf? 4).isNone &&
+     (q13.findBuf? 0).isSome && (q13.findBuf? 1).isSome && (q13.findBuf? 2).isSome &&
+     qrRetF0 == .ok &&
+     (q14.findFence? 0).map (·.state) == some .signaled &&
+     q14.bufs.isEmpty &&
+     (q14.findCtx? 0).map (·.usedBytes) == some 0 &&
+     qrDupRet == .rejected "fence not pending" && q14DupRet == q14)
+
+  -- 2. `IxOS.GpuHw` multi-vendor hardware submission packet tests (AMD PM4, NVIDIA, VirtIO-GPU).
+  let pm4Disp := GpuHw.emitPm4DispatchDirect 16 1 1 0x00000001
+  let pm4Rel  := GpuHw.emitPm4ReleaseMem 0x00000014 0x00007F0012345678 0x0102030405060708
+  let pm4Hdrs : List (UInt8 × Nat × Bool) :=
+    [ (GpuHw.pm4OpDispatchDirect, 4, true)
+    , (GpuHw.pm4OpReleaseMem, 6, true)
+    , (GpuHw.pm4OpNop, 1, false)
+    , (GpuHw.pm4OpAcquireMem, 16384, true) ]
+  check "GpuHw AMD PM4 dispatch (5 words, 0xC0031502), releaseMem (7 words, 0xC0054902), roundtrip & non-Type-3 reject"
+    (pm4Disp.length == 5 &&
+     pm4Disp == [0xC0031502, 16, 1, 1, 1] &&
+     pm4Rel.length == 7 &&
+     pm4Rel == [0xC0054902, 0x40000014, 0x12345678, 0x00007F00, 0x05060708, 0x01020304, 0] &&
+     (GpuHw.emitPm4SetShReg 0x200 [0x11, 0x22, 0x33]).length == 5 &&
+     pm4Hdrs.all (fun (op, n, cs) =>
+       GpuHw.unpackPm4Header (GpuHw.packPm4Header op n cs) ==
+         some { opcode := op, bodyWords := n, computeShader := cs }) &&
+     GpuHw.unpackPm4Header 0x00031502 == none &&
+     GpuHw.unpackPm4Header 0x40031502 == none &&
+     GpuHw.unpackPm4Header 0x80031502 == none)
+
+  let nvHdrs : List GpuHw.NvMethodHdr :=
+    [ { mode := 1, subch := 1, methodWord := 0x00AD, count := 1 }
+    , { mode := 3, subch := 0, methodWord := 0x0000, count := 4 }
+    , { mode := 7, subch := 7, methodWord := 0x1FFF, count := 0x1FFF } ]
+  let nvGps : List GpuHw.NvGpfifoEntry :=
+    [ { gpuVaAligned := 0x000000AB1234567C, lengthWords := 64, sync := true, noPrefetch := false }
+    , { gpuVaAligned := 0x0000000000000000, lengthWords := 0, sync := false, noPrefetch := true }
+    , { gpuVaAligned := 0x000000FFFFFFFFFC, lengthWords := 0x1FFFFF, sync := true, noPrefetch := true } ]
+  let nvLaunch := GpuHw.emitNvComputeQmdLaunch 0x0000001234567800 0x00000009
+  check "GpuHw NVIDIA NvMethodHdr & 64-bit NvGpfifoEntry roundtrips and 4-word QMD launch headers"
+    (nvHdrs.all (fun h => GpuHw.unpackNvMethodHdr (GpuHw.packNvMethodHdr h) == h) &&
+     nvGps.all (fun e =>
+       let packed := GpuHw.packNvGpfifoEntry e
+       GpuHw.unpackNvGpfifoEntry packed == e && packed.toNat < 2 ^ 63) &&
+     nvLaunch.length == 4 &&
+     nvLaunch == [0x200120AD, 0x12345678, 0x200120B0, 0x00000009] &&
+     GpuHw.unpackNvMethodHdr 0x200120AD ==
+       { mode := 1, subch := 1, methodWord := (GpuHw.nvMethodSendPcasA >>> 2).toUInt16, count := 1 } &&
+     GpuHw.unpackNvMethodHdr 0x200120B0 ==
+       { mode := 1, subch := 1, methodWord := (GpuHw.nvMethodSendSignalingPcas2B >>> 2).toUInt16, count := 1 })
+
+  let vioHdr : GpuHw.VirtioGpuCtrlHdr :=
+    { cmdType := GpuHw.virtioGpuCmdSubmit3d
+    , flags   := GpuHw.virtioGpuFlagFence ||| GpuHw.virtioGpuFlagInfoRingIdx
+    , fenceId := 0x0102030405060708
+    , ctxId   := 0x11223344
+    , ringIdx := 3
+    , pad0    := 0
+    , pad1    := 0
+    , pad2    := 0 }
+  let vioCtrlBytes := GpuHw.encodeVirtioCtrlHdr vioHdr
+  let vioSubBytes  := GpuHw.encodeVirtioSubmit3dHdr vioHdr 0x00000400
+  check "GpuHw VirtIO-GPU 24-byte ctrl_hdr & 28-byte submit3d LE roundtrip + wrong-size rejection"
+    (vioCtrlBytes.size == 24 &&
+     vioCtrlBytes.get! 0 == 0x07 && vioCtrlBytes.get! 1 == 0x02 &&
+     vioCtrlBytes.get! 8 == 0x08 && vioCtrlBytes.get! 15 == 0x01 &&
+     vioCtrlBytes.get! 20 == 3 &&
+     GpuHw.decodeVirtioCtrlHdr vioCtrlBytes == some vioHdr &&
+     GpuHw.decodeVirtioCtrlHdr (vioCtrlBytes.extract 0 23) == none &&
+     GpuHw.decodeVirtioCtrlHdr (vioCtrlBytes ++ ByteArray.mk #[0]) == none &&
+     vioSubBytes.size == 28 &&
+     vioSubBytes.get! 24 == 0x00 && vioSubBytes.get! 25 == 0x04 &&
+     vioSubBytes.get! 26 == 0x00 && vioSubBytes.get! 27 == 0x00 &&
+     GpuHw.decodeVirtioSubmit3dHdr vioSubBytes == some (vioHdr, 0x00000400) &&
+     GpuHw.decodeVirtioSubmit3dHdr (vioSubBytes.extract 0 27) == none &&
+     GpuHw.decodeVirtioSubmit3dHdr (vioSubBytes ++ ByteArray.mk #[0]) == none)
+
+  -- 3. `IxOS.GpuIR` BabyBear Montgomery multiply, 16-point Radix-2 NTT/INTT & multi-vendor lowering.
+  let bbEdges : List UInt32 := [0, 1, GpuIR.babyBearPrime - 1, 0x12345678, 0x70000000]
+  let bbPairs : List (UInt32 × UInt32) :=
+    bbEdges.flatMap (fun a => bbEdges.map (fun b => (a, b)))
+  let bbAsMont : List UInt32 := bbPairs.map (fun p => GpuIR.bbToMont p.1)
+  let bbBsMont : List UInt32 := bbPairs.map (fun p => GpuIR.bbToMont p.2)
+  let bbZeros  : List UInt32 := List.replicate bbPairs.length 0
+  let bbMontMem := GpuIR.execGrid GpuIR.babyBearMontMulKernel 64
+    [UInt32.ofNat bbPairs.length] [bbAsMont, bbBsMont, bbZeros]
+  let bbMontRawOut := (bbMontMem[2]?).getD []
+  let bbMontStdOut := bbMontRawOut.map GpuIR.bbFromMont
+  let bbMontExpected := bbPairs.map (fun (a, b) =>
+    UInt32.ofNat ((a.toNat * b.toNat) % GpuIR.babyBearPrime.toNat))
+  check "GpuIR execGrid babyBearMontMulKernel matches (a*b) mod 0x78000001 on all 25 edge pairs"
+    (GpuIR.validateKernel GpuIR.babyBearMontMulKernel &&
+     GpuIR.decodeKernel (GpuIR.encodeKernel GpuIR.babyBearMontMulKernel) ==
+       some GpuIR.babyBearMontMulKernel &&
+     bbEdges.all (fun x => GpuIR.bbFromMont (GpuIR.bbToMont x) == x) &&
+     bbMontMem[0]? == some bbAsMont &&
+     bbMontMem[1]? == some bbBsMont &&
+     bbMontRawOut.all (fun x => x < GpuIR.babyBearPrime) &&
+     bbMontStdOut == bbMontExpected)
+
+  let nttPoly1 : List UInt32 := GpuIR.babyBearNtt16WitnessPoly
+  let nttPoly2 : List UInt32 :=
+    [ GpuIR.babyBearPrime - 1, 0, 1, GpuIR.babyBearPrime - 1
+    , 0x12345678, 0x70000000, 42, 0x77FFFFFF
+    , 0x3C000000, 0x55555555, 0x2AAAAAAA, GpuIR.babyBearPrime - 1
+    , 0, GpuIR.babyBearR, GpuIR.babyBearR2, GpuIR.babyBearPrime - 1 ]
+  let nttFwd1 := GpuIR.runBabyBearNtt16 nttPoly1
+  let nttFwd2 := GpuIR.runBabyBearNtt16 nttPoly2
+  let nttInv1 := GpuIR.runBabyBearIntt16 nttFwd1
+  let nttInv2 := GpuIR.runBabyBearIntt16 nttFwd2
+  check "GpuIR 16-point Radix-2 BabyBear NTT/INTT roundtrips two distinct polynomials (with p-1) and is non-trivial"
+    (GpuIR.validateKernel GpuIR.babyBearNttButterflyKernel &&
+     GpuIR.decodeKernel (GpuIR.encodeKernel GpuIR.babyBearNttButterflyKernel) ==
+       some GpuIR.babyBearNttButterflyKernel &&
+     nttPoly1 != nttPoly2 &&
+     nttFwd1 != nttPoly1 && nttFwd1.all (fun x => x < GpuIR.babyBearPrime) &&
+     nttInv1 == nttPoly1 &&
+     nttFwd2 != nttPoly2 && nttFwd2.all (fun x => x < GpuIR.babyBearPrime) &&
+     nttInv2 == nttPoly2)
+
+  let s2Kernels : List GpuIR.GpuKernel :=
+    [GpuIR.babyBearMontMulKernel, GpuIR.babyBearNttButterflyKernel]
+  check "GpuSpirv, GpuPtx, and GpuAmd lower babyBearMontMulKernel & babyBearNttButterflyKernel cleanly"
+    (s2Kernels.all fun k =>
+      let ws := GpuSpirv.emitSpirvWords k
+      let bs := GpuSpirv.emitSpirvBytes k
+      let ptx := GpuPtx.emitPtx k
+      let ir := GpuAmd.emitAmdgcnIr k
+      ws.take 3 == [0x07230203, 0x00010300, 0x49584750] &&
+      ws.length > 5 &&
+      bs.size == 4 * ws.length &&
+      ptx.startsWith ".version 8.0\n" &&
+      strContains ptx ".visible .entry ix_kernel" &&
+      strContains ptx "mul.hi.u32" &&
+      strContains ptx "ld.global.u32" &&
+      strContains ptx "st.global.u32" &&
+      ir.startsWith "target triple = \"amdgcn-amd-amdhsa\"\n" &&
+      strContains ir "define amdgpu_kernel void @ix_kernel")
+
+  IO.println "ALL IXOS GPU STAGE 2 TESTS PASSED!"
+
 end IxOSTests
 
 def main : IO Unit := do
   IxOSTests.runAll
   IxOSTests.runFsTests
   IxOSTests.runGpuTests
+  IxOSTests.runGpuStage2Tests
