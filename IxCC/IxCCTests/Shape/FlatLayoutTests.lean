@@ -1,5 +1,6 @@
 import IxCC.Shape.FlatLayout
 import IxCC.Shape.Proof.FlatLayout
+import IxCCTests.GuardRunner
 
 /-!
 # Flat Value Layout Tests & Live `clang` C-ABI Differential Suite
@@ -18,6 +19,8 @@ Covers:
 -/
 
 set_option autoImplicit false
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Shape.FlatLayoutTests
 
@@ -64,35 +67,49 @@ private def tU32 : FlatFieldTy := .atom (.word .w32)
 private def tU64 : FlatFieldTy := .atom (.word .w64)
 
 -- Bounded enum sizing boundaries: 1..256 → 1B, 257..65536 → 2B, 65537..2^32 → 4B.
-#guard FlatAtom.bytes (.enum 1 1) == 1
-#guard FlatAtom.bytes (.enum 1 256) == 1
-#guard FlatAtom.bytes (.enum 1 257) == 2
-#guard FlatAtom.bytes (.enum 1 65536) == 2
-#guard FlatAtom.bytes (.enum 1 65537) == 4
-#guard FlatAtom.bytes (.enum 1 (2 ^ 32)) == 4
-#guard FlatAtom.valid (.enum 1 1) == true
-#guard FlatAtom.valid (.enum 1 (2 ^ 32)) == true
-#guard FlatAtom.valid (.enum 1 0) == false
-#guard FlatAtom.valid (.enum 1 (2 ^ 32 + 1)) == false
+private def _guard_1 (_ : Unit) : Bool :=
+  FlatAtom.bytes (.enum 1 1) == 1
+private def _guard_2 (_ : Unit) : Bool :=
+  FlatAtom.bytes (.enum 1 256) == 1
+private def _guard_3 (_ : Unit) : Bool :=
+  FlatAtom.bytes (.enum 1 257) == 2
+private def _guard_4 (_ : Unit) : Bool :=
+  FlatAtom.bytes (.enum 1 65536) == 2
+private def _guard_5 (_ : Unit) : Bool :=
+  FlatAtom.bytes (.enum 1 65537) == 4
+private def _guard_6 (_ : Unit) : Bool :=
+  FlatAtom.bytes (.enum 1 (2 ^ 32)) == 4
+private def _guard_7 (_ : Unit) : Bool :=
+  FlatAtom.valid (.enum 1 1) == true
+private def _guard_8 (_ : Unit) : Bool :=
+  FlatAtom.valid (.enum 1 (2 ^ 32)) == true
+private def _guard_9 (_ : Unit) : Bool :=
+  FlatAtom.valid (.enum 1 0) == false
+private def _guard_10 (_ : Unit) : Bool :=
+  FlatAtom.valid (.enum 1 (2 ^ 32 + 1)) == false
 
 -- Tail padding checks.
 private def flU64U8 : Option FlatLayout := computeFlatLayout [] [tU64, tU8]
-#guard (flU64U8.map fun fl => (fl.size, fl.align, fl.stride, fl.fields.map (·.offset))) ==
-  some (9, 8, 16, [0, 8])
+private def _guard_11 (_ : Unit) : Bool :=
+  (flU64U8.map fun fl => (fl.size, fl.align, fl.stride, fl.fields.map (·.offset))) ==
+    some (9, 8, 16, [0, 8])
 
 private def flU32U8 : Option FlatLayout := computeFlatLayout [] [tU32, tU8]
-#guard (flU32U8.map fun fl => (fl.size, fl.align, fl.stride, fl.fields.map (·.offset))) ==
-  some (5, 4, 8, [0, 4])
+private def _guard_12 (_ : Unit) : Bool :=
+  (flU32U8.map fun fl => (fl.size, fl.align, fl.stride, fl.fields.map (·.offset))) ==
+    some (5, 4, 8, [0, 4])
 
 private def flU16U8 : Option FlatLayout := computeFlatLayout [] [tU16, tU8]
-#guard (flU16U8.map fun fl => (fl.size, fl.align, fl.stride, fl.fields.map (·.offset))) ==
-  some (3, 2, 4, [0, 2])
+private def _guard_13 (_ : Unit) : Bool :=
+  (flU16U8.map fun fl => (fl.size, fl.align, fl.stride, fl.fields.map (·.offset))) ==
+    some (3, 2, 4, [0, 2])
 
 -- Interior + tail padding checks.
 private def flMixed : Option FlatLayout :=
   computeFlatLayout [] [tU8, tU16, tU8, tU32, tU8, tU64, tU8]
-#guard (flMixed.map fun fl => (fl.size, fl.align, fl.stride, fl.fields.map (·.offset))) ==
-  some (25, 8, 32, [0, 2, 4, 8, 12, 16, 24])
+private def _guard_14 (_ : Unit) : Bool :=
+  (flMixed.map fun fl => (fl.size, fl.align, fl.stride, fl.fields.map (·.offset))) ==
+    some (25, 8, 32, [0, 2, 4, 8, 12, 16, 24])
 
 -- Out-of-order 3-level DAG + inline fixed arrays of scalars and nested structs:
 --   decl 0 (Outer):  [u8, fixedArr (nested 2) 2, nested 1]
@@ -111,15 +128,21 @@ private def dagDecls : List FlatStructDecl :=
 
 private def dagEnv : List (Option FlatLayout) := computeFlatEnv dagDecls
 
-#guard (dagEnv[1]?.join.map fun fl => (fl.size, fl.align, fl.stride, fl.fields.map (·.offset))) ==
-  some (5, 4, 8, [0, 4])
-#guard (dagEnv[2]?.join.map fun fl => (fl.size, fl.align, fl.stride, fl.fields.map (·.offset))) ==
-  some (15, 4, 16, [0, 4, 12])
-#guard (dagEnv[0]?.join.map fun fl => (fl.size, fl.align, fl.stride, fl.fields.map (·.offset))) ==
-  some (44, 4, 44, [0, 4, 36])
-#guard (dagEnv[0]?.join.map fun fl => validateFlatLayoutAcyclic dagEnv fl) == some true
-#guard (dagEnv[1]?.join.map fun fl => validateFlatLayoutAcyclic dagEnv fl) == some true
-#guard (dagEnv[2]?.join.map fun fl => validateFlatLayoutAcyclic dagEnv fl) == some true
+private def _guard_15 (_ : Unit) : Bool :=
+  (dagEnv[1]?.join.map fun fl => (fl.size, fl.align, fl.stride, fl.fields.map (·.offset))) ==
+    some (5, 4, 8, [0, 4])
+private def _guard_16 (_ : Unit) : Bool :=
+  (dagEnv[2]?.join.map fun fl => (fl.size, fl.align, fl.stride, fl.fields.map (·.offset))) ==
+    some (15, 4, 16, [0, 4, 12])
+private def _guard_17 (_ : Unit) : Bool :=
+  (dagEnv[0]?.join.map fun fl => (fl.size, fl.align, fl.stride, fl.fields.map (·.offset))) ==
+    some (44, 4, 44, [0, 4, 36])
+private def _guard_18 (_ : Unit) : Bool :=
+  (dagEnv[0]?.join.map fun fl => validateFlatLayoutAcyclic dagEnv fl) == some true
+private def _guard_19 (_ : Unit) : Bool :=
+  (dagEnv[1]?.join.map fun fl => validateFlatLayoutAcyclic dagEnv fl) == some true
+private def _guard_20 (_ : Unit) : Bool :=
+  (dagEnv[2]?.join.map fun fl => validateFlatLayoutAcyclic dagEnv fl) == some true
 
 -- Inline fixed-size arrays: `Vector UInt8 32` + `Vector Inner 4` + 2D `fixedArr`.
 private def arrDecls : List FlatStructDecl :=
@@ -132,8 +155,9 @@ private def arrEnv : List (Option FlatLayout) := computeFlatEnv arrDecls
 -- f2 Inner[4]: off=40, sz=32, al=4
 -- f3 u16[2][3]: off=72, sz=12, al=2
 -- size=84, align=8, stride=88
-#guard (arrEnv[1]?.join.map fun fl => (fl.size, fl.align, fl.stride, fl.fields.map (·.offset))) ==
-  some (84, 8, 88, [0, 8, 40, 72])
+private def _guard_21 (_ : Unit) : Bool :=
+  (arrEnv[1]?.join.map fun fl => (fl.size, fl.align, fl.stride, fl.fields.map (·.offset))) ==
+    some (84, 8, 88, [0, 8, 40, 72])
 
 -- `flattenLeaves` exact byte-offset & atom verification on Outer (dagEnv[0]) at baseOff=0 and 64.
 private def expectedOuterLeaves (base : Nat) : List (Nat × FlatAtom) :=
@@ -157,32 +181,41 @@ private def expectedOuterLeaves (base : Nat) : List (Nat × FlatAtom) :=
   , (base + 40, .word .w8)
   ]
 
-#guard (dagEnv[0]?.join.map fun fl => flattenLeaves dagEnv fl 0) == some (expectedOuterLeaves 0)
-#guard (dagEnv[0]?.join.map fun fl => flattenLeaves dagEnv fl 64) == some (expectedOuterLeaves 64)
+private def _guard_22 (_ : Unit) : Bool :=
+  (dagEnv[0]?.join.map fun fl => flattenLeaves dagEnv fl 0) == some (expectedOuterLeaves 0)
+private def _guard_23 (_ : Unit) : Bool :=
+  (dagEnv[0]?.join.map fun fl => flattenLeaves dagEnv fl 64) == some (expectedOuterLeaves 64)
 
 -- Flat AoS array geometry (`tagFlatArray`, `flatCellWords`, `flatCapOfClass`) across classes 3..71.
-#guard tagFlatArray == 0x7F06
-#guard (List.range 69).all fun k =>
-  let cls := k + 3
-  [1, 2, 3, 4, 8, 12, 16, 24, 32, 48, 64, 88].all fun stride =>
-    let cap := flatCapOfClass stride cls
-    stride * cap ≤ 8 * (IxCC.Rt.Rc.classWords cls - 3) &&
-    flatCellWords stride cap ≤ IxCC.Rt.Rc.classWords cls
+private def _guard_24 (_ : Unit) : Bool :=
+  tagFlatArray == 0x7F06
+private def _guard_25 (_ : Unit) : Bool :=
+  (List.range 69).all fun k =>
+    let cls := k + 3
+    [1, 2, 3, 4, 8, 12, 16, 24, 32, 48, 64, 88].all fun stride =>
+      let cap := flatCapOfClass stride cls
+      stride * cap ≤ 8 * (IxCC.Rt.Rc.classWords cls - 3) &&
+      flatCellWords stride cap ≤ IxCC.Rt.Rc.classWords cls
 
 /-! ## 3. Negative Controls (Fail-Closed Rejection) -/
 
 -- Empty struct rejected.
-#guard computeFlatLayout [] [] == none
+private def _guard_26 (_ : Unit) : Bool :=
+  computeFlatLayout [] [] == none
 
 -- Zero-length fixedArr rejected.
-#guard computeFlatLayout [] [.fixedArr tU8 0] == none
+private def _guard_27 (_ : Unit) : Bool :=
+  computeFlatLayout [] [.fixedArr tU8 0] == none
 
 -- Invalid enum cardinality rejected.
-#guard computeFlatLayout [] [.atom (.enum 7 0)] == none
-#guard computeFlatLayout [] [.atom (.enum 7 (2 ^ 32 + 1))] == none
+private def _guard_28 (_ : Unit) : Bool :=
+  computeFlatLayout [] [.atom (.enum 7 0)] == none
+private def _guard_29 (_ : Unit) : Bool :=
+  computeFlatLayout [] [.atom (.enum 7 (2 ^ 32 + 1))] == none
 
 -- Self-cycle fails closed in `computeFlatEnv`.
-#guard computeFlatEnv [{ fieldTys := [.nested 0] }] == [none]
+private def _guard_30 (_ : Unit) : Bool :=
+  computeFlatEnv [{ fieldTys := [.nested 0] }] == [none]
 
 -- Mutual 2-cycle fails closed in `computeFlatEnv`, while independent acyclic sibling still resolves.
 private def cyclicMixDecls : List FlatStructDecl :=
@@ -190,58 +223,71 @@ private def cyclicMixDecls : List FlatStructDecl :=
   , { fieldTys := [tU16, .nested 0] }
   , { fieldTys := [tU32, tU8] }
   ]
-#guard (computeFlatEnv cyclicMixDecls)[0]? == some none
-#guard (computeFlatEnv cyclicMixDecls)[1]? == some none
-#guard ((computeFlatEnv cyclicMixDecls)[2]?.join.map (·.stride)) == some 8
+private def _guard_31 (_ : Unit) : Bool :=
+  (computeFlatEnv cyclicMixDecls)[0]? == some none
+private def _guard_32 (_ : Unit) : Bool :=
+  (computeFlatEnv cyclicMixDecls)[1]? == some none
+private def _guard_33 (_ : Unit) : Bool :=
+  ((computeFlatEnv cyclicMixDecls)[2]?.join.map (·.stride)) == some 8
 
 -- Crafted cyclic env fails `validateFlatLayoutAcyclic`.
 private def craftedCyclicLayout : FlatLayout :=
   { fields := [{ idx := 0, offset := 0, size := 8, align := 8, ty := .nested 0 }]
   , size := 8, align := 8, stride := 8 }
-#guard validateFlatLayoutAcyclic [some craftedCyclicLayout] craftedCyclicLayout == false
+private def _guard_34 (_ : Unit) : Bool :=
+  validateFlatLayoutAcyclic [some craftedCyclicLayout] craftedCyclicLayout == false
 
 -- Over-sized layout exceeding `Rt.Rc.maxCellWords` fails closed in both calculator & validator.
 private def oversizedTy : FlatFieldTy := .fixedArr tU64 IxCC.Rt.Rc.maxCellWords
-#guard computeFlatLayout [] [oversizedTy] == none
+private def _guard_35 (_ : Unit) : Bool :=
+  computeFlatLayout [] [oversizedTy] == none
 private def craftedOversized : FlatLayout :=
   { fields := [{ idx := 0, offset := 0, size := 8 * IxCC.Rt.Rc.maxCellWords, align := 8, ty := oversizedTy }]
   , size := 8 * IxCC.Rt.Rc.maxCellWords
   , align := 8
   , stride := 8 * IxCC.Rt.Rc.maxCellWords }
-#guard validateFlatLayout [] craftedOversized == false
+private def _guard_36 (_ : Unit) : Bool :=
+  validateFlatLayout [] craftedOversized == false
 
 -- Tampered `FlatLayout` records fail `validateFlatLayout`:
 -- (a) zero size / empty fields
-#guard validateFlatLayout [] { fields := [], size := 0, align := 1, stride := 0 } == false
+private def _guard_37 (_ : Unit) : Bool :=
+  validateFlatLayout [] { fields := [], size := 0, align := 1, stride := 0 } == false
 -- (b) misaligned field offset (`u32` at offset 2)
-#guard validateFlatLayout []
-  { fields :=
-      [ { idx := 0, offset := 0, size := 1, align := 1, ty := tU8 }
-      , { idx := 1, offset := 2, size := 4, align := 4, ty := tU32 } ]
-  , size := 6, align := 4, stride := 8 } == false
+private def _guard_38 (_ : Unit) : Bool :=
+  validateFlatLayout []
+    { fields :=
+        [ { idx := 0, offset := 0, size := 1, align := 1, ty := tU8 }
+        , { idx := 1, offset := 2, size := 4, align := 4, ty := tU32 } ]
+    , size := 6, align := 4, stride := 8 } == false
 -- (c) overlapping fields (field 1 at offset 0 overlaps field 0 `[0, 4)`)
-#guard validateFlatLayout []
-  { fields :=
-      [ { idx := 0, offset := 0, size := 4, align := 4, ty := tU32 }
-      , { idx := 1, offset := 0, size := 4, align := 4, ty := tU32 } ]
-  , size := 4, align := 4, stride := 4 } == false
+private def _guard_39 (_ : Unit) : Bool :=
+  validateFlatLayout []
+    { fields :=
+        [ { idx := 0, offset := 0, size := 4, align := 4, ty := tU32 }
+        , { idx := 1, offset := 0, size := 4, align := 4, ty := tU32 } ]
+    , size := 4, align := 4, stride := 4 } == false
 -- (d) tampered stride (missing tail padding: `size=9, align=8, stride=9`)
-#guard validateFlatLayout []
-  { fields :=
-      [ { idx := 0, offset := 0, size := 8, align := 8, ty := tU64 }
-      , { idx := 1, offset := 8, size := 1, align := 1, ty := tU8 } ]
-  , size := 9, align := 8, stride := 9 } == false
+private def _guard_40 (_ : Unit) : Bool :=
+  validateFlatLayout []
+    { fields :=
+        [ { idx := 0, offset := 0, size := 8, align := 8, ty := tU64 }
+        , { idx := 1, offset := 8, size := 1, align := 1, ty := tU8 } ]
+    , size := 9, align := 8, stride := 9 } == false
 -- (e) invalid alignment (`align = 3` or `align = 16`)
-#guard validateFlatLayout []
-  { fields := [{ idx := 0, offset := 0, size := 1, align := 1, ty := tU8 }]
-  , size := 1, align := 3, stride := 3 } == false
-#guard validateFlatLayout []
-  { fields := [{ idx := 0, offset := 0, size := 8, align := 8, ty := tU64 }]
-  , size := 8, align := 16, stride := 16 } == false
+private def _guard_41 (_ : Unit) : Bool :=
+  validateFlatLayout []
+    { fields := [{ idx := 0, offset := 0, size := 1, align := 1, ty := tU8 }]
+    , size := 1, align := 3, stride := 3 } == false
+private def _guard_42 (_ : Unit) : Bool :=
+  validateFlatLayout []
+    { fields := [{ idx := 0, offset := 0, size := 8, align := 8, ty := tU64 }]
+    , size := 8, align := 16, stride := 16 } == false
 -- (f) non-sequential field index
-#guard validateFlatLayout []
-  { fields := [{ idx := 1, offset := 0, size := 4, align := 4, ty := tU32 }]
-  , size := 4, align := 4, stride := 4 } == false
+private def _guard_43 (_ : Unit) : Bool :=
+  validateFlatLayout []
+    { fields := [{ idx := 1, offset := 0, size := 4, align := 4, ty := tU32 }]
+    , size := 4, align := 4, stride := 4 } == false
 
 /-! ## 4. Live `clang` SysV x86-64 C-ABI Differential Harness (18 Structs) -/
 
@@ -403,5 +449,54 @@ def runClangDifferential : IO Unit := do
     totalLeaves := totalLeaves + leaves.length
     passed := passed + 1
   IO.println s!"PASS: {passed}/{diffSuite.length} SysV x86-64 structs matched clang sizeof/_Alignof/offsetof bit-for-bit ({totalLeaves} flattened scalar leaves verified)."
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Shape.FlatLayoutTests"
+  r.check "L67" (_guard_1 ())
+  r.check "L68" (_guard_2 ())
+  r.check "L69" (_guard_3 ())
+  r.check "L70" (_guard_4 ())
+  r.check "L71" (_guard_5 ())
+  r.check "L72" (_guard_6 ())
+  r.check "L73" (_guard_7 ())
+  r.check "L74" (_guard_8 ())
+  r.check "L75" (_guard_9 ())
+  r.check "L76" (_guard_10 ())
+  r.check "L80" (_guard_11 ())
+  r.check "L84" (_guard_12 ())
+  r.check "L88" (_guard_13 ())
+  r.check "L94" (_guard_14 ())
+  r.check "L114" (_guard_15 ())
+  r.check "L116" (_guard_16 ())
+  r.check "L118" (_guard_17 ())
+  r.check "L120" (_guard_18 ())
+  r.check "L121" (_guard_19 ())
+  r.check "L122" (_guard_20 ())
+  r.check "L135" (_guard_21 ())
+  r.check "L160" (_guard_22 ())
+  r.check "L161" (_guard_23 ())
+  r.check "L164" (_guard_24 ())
+  r.check "L165" (_guard_25 ())
+  r.check "L175" (_guard_26 ())
+  r.check "L178" (_guard_27 ())
+  r.check "L181" (_guard_28 ())
+  r.check "L182" (_guard_29 ())
+  r.check "L185" (_guard_30 ())
+  r.check "L193" (_guard_31 ())
+  r.check "L194" (_guard_32 ())
+  r.check "L195" (_guard_33 ())
+  r.check "L201" (_guard_34 ())
+  r.check "L205" (_guard_35 ())
+  r.check "L211" (_guard_36 ())
+  r.check "L215" (_guard_37 ())
+  r.check "L217" (_guard_38 ())
+  r.check "L223" (_guard_39 ())
+  r.check "L229" (_guard_40 ())
+  r.check "L235" (_guard_41 ())
+  r.check "L238" (_guard_42 ())
+  r.check "L242" (_guard_43 ())
+  r.finish
 
 end IxCCTests.Shape.FlatLayoutTests

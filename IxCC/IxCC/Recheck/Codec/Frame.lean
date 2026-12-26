@@ -124,16 +124,6 @@ theorem getBytes_putBytes (b : ByteArray) (h : b.size < natBound) (r : List UInt
 
 /-! ## Hostile headers -/
 
-private def unitFile (bs : List UInt8) : Option Unit :=
-  readFrame .plain (fun () => []) (fun r => some ((), r)) ⟨bs.toArray⟩
-
-#guard unitFile (certMagic ++ [certVersion, 0]) == some ()
-#guard unitFile (([0x49, 0x58, 0x43, 0x44] : List UInt8) ++ [certVersion, 0]) == none
-#guard unitFile (certMagic ++ [certVersion + 1, 0]) == none
-#guard unitFile (certMagic ++ [certVersion, 1]) == none
-#guard unitFile (certMagic ++ [certVersion, 0, 0]) == none
-#guard unitFile (certMagic ++ [certVersion]) == none
-#guard routeOf? (frame .rcOpt []) == some .rcOpt
-#guard routeOf? ⟨(certMagic ++ [certVersion, 4]).toArray⟩ == none
+-- Frame codec smoke guards live in `IxCCTests.ProdGuards` (`tests-guards`).
 
 end IxCC.Recheck.Codec

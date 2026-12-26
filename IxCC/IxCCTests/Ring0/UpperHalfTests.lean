@@ -1,4 +1,5 @@
 import IxCC.Ring0.Proof.UpperHalf
+import IxCCTests.GuardRunner
 
 /-!
 # Ring-0 Upper-Half Canonical Layout, Fuel Metering & Strict RW Confinement Tests
@@ -21,6 +22,8 @@ Exercises:
 
 set_option autoImplicit false
 
+set_option compiler.extract_closed false
+
 namespace IxCCTests.Ring0.UpperHalf
 
 open IxCC.Ring0
@@ -31,77 +34,100 @@ open IxCC.X86 (Word Memory Core)
 def testRegion (textSize rodataSize : Nat := 0x1000) : SipRegion :=
   upperHalfRegion_default (fun _ => 0) textSize rodataSize
 
-#guard checkUpperCanonical (testRegion 0x1000 0x1000) == true
-#guard isUpperCanonical (testRegion).driver.base == true
-#guard isUpperCanonical (testRegion).rodataBase == true
-#guard isUpperCanonical (testRegion).driver.region == true
-#guard isUpperCanonical (testRegion).driver.sp == true
-#guard isUpperCanonical (testRegion).driver.ret == true
-#guard ((testRegion).driver.base >>> 48) == 0xFFFF
-#guard ((testRegion).driver.base >>> 47) == 0x1FFFF
-#guard ((testRegion).driver.region >>> 48) == 0xFFFF
-#guard ((testRegion).driver.region >>> 47) == 0x1FFFF
+private def _guard_1 (_ : Unit) : Bool :=
+  checkUpperCanonical (testRegion 0x1000 0x1000) == true
+private def _guard_2 (_ : Unit) : Bool :=
+  isUpperCanonical (testRegion).driver.base == true
+private def _guard_3 (_ : Unit) : Bool :=
+  isUpperCanonical (testRegion).rodataBase == true
+private def _guard_4 (_ : Unit) : Bool :=
+  isUpperCanonical (testRegion).driver.region == true
+private def _guard_5 (_ : Unit) : Bool :=
+  isUpperCanonical (testRegion).driver.sp == true
+private def _guard_6 (_ : Unit) : Bool :=
+  isUpperCanonical (testRegion).driver.ret == true
+private def _guard_7 (_ : Unit) : Bool :=
+  ((testRegion).driver.base >>> 48) == 0xFFFF
+private def _guard_8 (_ : Unit) : Bool :=
+  ((testRegion).driver.base >>> 47) == 0x1FFFF
+private def _guard_9 (_ : Unit) : Bool :=
+  ((testRegion).driver.region >>> 48) == 0xFFFF
+private def _guard_10 (_ : Unit) : Bool :=
+  ((testRegion).driver.region >>> 47) == 0x1FFFF
 
 -- Negative control: lower-half `.text` base rejected
-#guard checkUpperCanonical
-  { testRegion with driver := { (testRegion).driver with base := 0x00100000 } } == false
+private def _guard_11 (_ : Unit) : Bool :=
+  checkUpperCanonical
+    { testRegion with driver := { (testRegion).driver with base := 0x00100000 } } == false
 
 -- Negative control: non-canonical address hole rejected
-#guard checkUpperCanonical
-  { testRegion with driver := { (testRegion).driver with region := 0x0001000000000000 } } == false
+private def _guard_12 (_ : Unit) : Bool :=
+  checkUpperCanonical
+    { testRegion with driver := { (testRegion).driver with region := 0x0001000000000000 } } == false
 
 -- Negative control: `2^64` wraparound on `.text` rejected
-#guard checkUpperCanonical
-  { testRegion with
-    driver := { (testRegion).driver with base := 0xFFFFFFFFFFFFFFF0 }
-    textSize := 32 } == false
+private def _guard_13 (_ : Unit) : Bool :=
+  checkUpperCanonical
+    { testRegion with
+      driver := { (testRegion).driver with base := 0xFFFFFFFFFFFFFFF0 }
+      textSize := 32 } == false
 
 -- Negative control: `2^64` wraparound on `.rodata` rejected
-#guard checkUpperCanonical
-  { testRegion with rodataBase := 0xFFFFFFFFFFFFFFF0, rodataSize := 32 } == false
+private def _guard_14 (_ : Unit) : Bool :=
+  checkUpperCanonical
+    { testRegion with rodataBase := 0xFFFFFFFFFFFFFFF0, rodataSize := 32 } == false
 
 -- Negative control: `2^64` wraparound on heap `region` rejected
-#guard checkUpperCanonical
-  { testRegion with
-    driver := { (testRegion).driver with region := 0xFFFFFFFFFFFFF000, size := 0x2000 } } == false
+private def _guard_15 (_ : Unit) : Bool :=
+  checkUpperCanonical
+    { testRegion with
+      driver := { (testRegion).driver with region := 0xFFFFFFFFFFFFF000, size := 0x2000 } } == false
 
 -- Negative control: `2^64` wraparound on stack return slot rejected
-#guard checkUpperCanonical
-  { testRegion with
-    driver := { (testRegion).driver with sp := 0xFFFFFFFFFFFFFFF9 } } == false
+private def _guard_16 (_ : Unit) : Bool :=
+  checkUpperCanonical
+    { testRegion with
+      driver := { (testRegion).driver with sp := 0xFFFFFFFFFFFFFFF9 } } == false
 
 -- Negative control: W^X overlap (`.text` overlapping heap `region`) rejected
-#guard checkUpperCanonical
-  { testRegion with
-    driver := { (testRegion).driver with base := (testRegion).driver.region } } == false
+private def _guard_17 (_ : Unit) : Bool :=
+  checkUpperCanonical
+    { testRegion with
+      driver := { (testRegion).driver with base := (testRegion).driver.region } } == false
 
 -- Negative control: W^X overlap (`.rodata` overlapping heap `region`) rejected
-#guard checkUpperCanonical
-  { testRegion with rodataBase := (testRegion).driver.region } == false
+private def _guard_18 (_ : Unit) : Bool :=
+  checkUpperCanonical
+    { testRegion with rodataBase := (testRegion).driver.region } == false
 
 -- Negative control: W^X overlap (`.text` overlapping stack) rejected
-#guard checkUpperCanonical
-  { testRegion with
-    driver := { (testRegion).driver with base := (testRegion).driver.sp - 0x100 } } == false
+private def _guard_19 (_ : Unit) : Bool :=
+  checkUpperCanonical
+    { testRegion with
+      driver := { (testRegion).driver with base := (testRegion).driver.sp - 0x100 } } == false
 
 -- Negative control: `.text` overlapping `.rodata` rejected
-#guard checkUpperCanonical
-  { testRegion with rodataBase := (testRegion).driver.base } == false
+private def _guard_20 (_ : Unit) : Bool :=
+  checkUpperCanonical
+    { testRegion with rodataBase := (testRegion).driver.base } == false
 
 -- Negative control: return address `ret` inside `.text` rejected
-#guard checkUpperCanonical
-  { testRegion with
-    driver := { (testRegion).driver with ret := (testRegion).driver.base + 4 } } == false
+private def _guard_21 (_ : Unit) : Bool :=
+  checkUpperCanonical
+    { testRegion with
+      driver := { (testRegion).driver with ret := (testRegion).driver.base + 4 } } == false
 
 -- Negative control: misaligned heap `region` rejected
-#guard checkUpperCanonical
-  { testRegion with
-    driver := { (testRegion).driver with region := 0xFFFF888000000004 } } == false
+private def _guard_22 (_ : Unit) : Bool :=
+  checkUpperCanonical
+    { testRegion with
+      driver := { (testRegion).driver with region := 0xFFFF888000000004 } } == false
 
 -- Negative control: misaligned `sp` (`sp % 16 ≠ 8`) rejected
-#guard checkUpperCanonical
-  { testRegion with
-    driver := { (testRegion).driver with sp := 0xFFFF888010000000 } } == false
+private def _guard_23 (_ : Unit) : Bool :=
+  checkUpperCanonical
+    { testRegion with
+      driver := { (testRegion).driver with sp := 0xFFFF888010000000 } } == false
 
 /-! ## 2. Live `ByteEval` Upper-Half Infinite Loop & Deterministic `.fuel` Termination -/
 
@@ -121,13 +147,13 @@ def seededBytes (peerSecret kernelByte rodataByte : UInt8) : Word → UInt8 := f
   else 0
 
 -- Tight `jmp self` terminates deterministically with `.fuel` in exact fuel budget (0, 5, 7)
-#guard
+private def _guard_24 (_ : Unit) : Bool :=
   let R := testRegion jmpSelfBytes.size 0x1000
   let s0 := R.initState R.driver.base [] (seededBytes 0xAA 0x55 0x2A)
   let res := runFuelMetered jmpSelfBytes R R.driver.ret (fun _ => false) 0 s0
   res.outcome == .fuel && res.fuelRemaining == 0 && res.meteredEdges == 0 && res.stepsExecuted == 0
 
-#guard
+private def _guard_25 (_ : Unit) : Bool :=
   let R := testRegion jmpSelfBytes.size 0x1000
   let s0 := R.initState R.driver.base [] (seededBytes 0xAA 0x55 0x2A)
   let res := runFuelMetered jmpSelfBytes R R.driver.ret (fun _ => false) 7 s0
@@ -137,7 +163,7 @@ def seededBytes (peerSecret kernelByte rodataByte : UInt8) : Word → UInt8 := f
   res.final.core.memory.bytes kernelTableAddr == 0x55
 
 -- Counting loop `add rax, 1; jmp -6` spends exact fuel budget `7` back-edges (`rax == 8`, 15 steps)
-#guard
+private def _guard_26 (_ : Unit) : Bool :=
   let R := testRegion countLoopBytes.size 0x1000
   let s0 := R.initState R.driver.base [] (seededBytes 0xAA 0x55 0x2A)
   let res := runFuelMetered countLoopBytes R R.driver.ret (fun _ => false) 7 s0
@@ -147,7 +173,7 @@ def seededBytes (peerSecret kernelByte rodataByte : UInt8) : Word → UInt8 := f
   res.final.core.memory.bytes kernelTableAddr == 0x55
 
 -- Cooperative cancellation (`.cancelled`) stops loop deterministically at step 4
-#guard
+private def _guard_27 (_ : Unit) : Bool :=
   let R := testRegion countLoopBytes.size 0x1000
   let s0 := R.initState R.driver.base [] (seededBytes 0xAA 0x55 0x2A)
   let res := runFuelMetered countLoopBytes R R.driver.ret (fun idx => idx == 4) 100 s0
@@ -166,7 +192,7 @@ def pushRetBytes : ByteArray := ByteArray.mk #[0x50, 0xC3]
 
 -- Positive `.ok` run: reads `.rodata` (0x2A), writes heap `region`, returns to upper-half `ret`,
 -- AND satisfies live read non-interference when peer SIP secret + kernel table bytes change!
-#guard
+private def _guard_28 (_ : Unit) : Bool :=
   let R := testRegion loadStoreRetBytes.size 0x1000
   let b1 := seededBytes 0xAA 0x55 0x2A
   let b2 := seededBytes 0xDE 0xAD 0x2A
@@ -187,7 +213,7 @@ def pushRetBytes : ByteArray := ByteArray.mk #[0x50, 0xC3]
   r2.final.core.memory.bytes kernelTableAddr == 0xAD
 
 -- Negative control: out-of-region READ of peer SIP secret traps with `.heap` (zero leakage)
-#guard
+private def _guard_29 (_ : Unit) : Bool :=
   let R := testRegion loadStoreRetBytes.size 0x1000
   let s0 := R.initState R.driver.base [peerSecretAddr] (seededBytes 0xAA 0x55 0x2A)
   let res := runFuelMetered loadStoreRetBytes R R.driver.ret (fun _ => false) 10 s0
@@ -197,7 +223,7 @@ def pushRetBytes : ByteArray := ByteArray.mk #[0x50, 0xC3]
   res.final.core.readReg .rax == 0
 
 -- Negative control: W^X out-of-region WRITE to `.rodata` traps with `.heap`, `.rodata` preserved
-#guard
+private def _guard_30 (_ : Unit) : Bool :=
   let R := testRegion storeOnlyRetBytes.size 0x1000
   let s0 := R.initState R.driver.base [R.rodataBase] (seededBytes 0xAA 0x55 0x2A)
   let res := runFuelMetered storeOnlyRetBytes R R.driver.ret (fun _ => false) 10 s0
@@ -207,7 +233,7 @@ def pushRetBytes : ByteArray := ByteArray.mk #[0x50, 0xC3]
   res.final.core.memory.bytes R.rodataBase == 0x2A
 
 -- Negative control: W^X out-of-region WRITE to `.text` traps with `.heap`
-#guard
+private def _guard_31 (_ : Unit) : Bool :=
   let R := testRegion storeOnlyRetBytes.size 0x1000
   let s0 := R.initState R.driver.base [R.driver.base] (seededBytes 0xAA 0x55 0x2A)
   let res := runFuelMetered storeOnlyRetBytes R R.driver.ret (fun _ => false) 10 s0
@@ -216,7 +242,7 @@ def pushRetBytes : ByteArray := ByteArray.mk #[0x50, 0xC3]
   res.trace.isEmpty
 
 -- Negative control: out-of-region WRITE to kernel table traps with `.heap`, kernel byte preserved
-#guard
+private def _guard_32 (_ : Unit) : Bool :=
   let R := testRegion storeOnlyRetBytes.size 0x1000
   let s0 := R.initState R.driver.base [kernelTableAddr] (seededBytes 0xAA 0x55 0x2A)
   let res := runFuelMetered storeOnlyRetBytes R R.driver.ret (fun _ => false) 10 s0
@@ -226,7 +252,7 @@ def pushRetBytes : ByteArray := ByteArray.mk #[0x50, 0xC3]
   res.final.core.memory.bytes kernelTableAddr == 0x55
 
 -- Negative control: stack guard overflow (`push rax` at `stackLow`) traps with `.stack`
-#guard
+private def _guard_33 (_ : Unit) : Bool :=
   let R := testRegion pushRetBytes.size 0x1000
   let s0 := R.initState R.driver.base [] (seededBytes 0xAA 0x55 0x2A)
   let guardSp : Word := UInt64.ofNat R.stackLowNat
@@ -262,5 +288,44 @@ def pushRetBytes : ByteArray := ByteArray.mk #[0x50, 0xC3]
 /-- info: 'IxCC.Ring0.op_rows_direct_control_and_unprivileged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms IxCC.Ring0.op_rows_direct_control_and_unprivileged
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Ring0.UpperHalfTests"
+  r.check "L34" (_guard_1 ())
+  r.check "L35" (_guard_2 ())
+  r.check "L36" (_guard_3 ())
+  r.check "L37" (_guard_4 ())
+  r.check "L38" (_guard_5 ())
+  r.check "L39" (_guard_6 ())
+  r.check "L40" (_guard_7 ())
+  r.check "L41" (_guard_8 ())
+  r.check "L42" (_guard_9 ())
+  r.check "L43" (_guard_10 ())
+  r.check "L46" (_guard_11 ())
+  r.check "L50" (_guard_12 ())
+  r.check "L54" (_guard_13 ())
+  r.check "L60" (_guard_14 ())
+  r.check "L64" (_guard_15 ())
+  r.check "L69" (_guard_16 ())
+  r.check "L74" (_guard_17 ())
+  r.check "L79" (_guard_18 ())
+  r.check "L83" (_guard_19 ())
+  r.check "L88" (_guard_20 ())
+  r.check "L92" (_guard_21 ())
+  r.check "L97" (_guard_22 ())
+  r.check "L102" (_guard_23 ())
+  r.check "L124" (_guard_24 ())
+  r.check "L130" (_guard_25 ())
+  r.check "L140" (_guard_26 ())
+  r.check "L150" (_guard_27 ())
+  r.check "L169" (_guard_28 ())
+  r.check "L190" (_guard_29 ())
+  r.check "L200" (_guard_30 ())
+  r.check "L210" (_guard_31 ())
+  r.check "L219" (_guard_32 ())
+  r.check "L229" (_guard_33 ())
+  r.finish
 
 end IxCCTests.Ring0.UpperHalf

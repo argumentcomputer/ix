@@ -63,12 +63,6 @@ def Cert.readBack (c : Cert) : Except Err Cert.Read :=
   | .ok d => .ok ⟨bytes, d, h⟩
   | .error e => .error e
 
-private def ownSample : IxCC.Own.Plain.Certificate.Proposal :=
-  { format := .v3, bodies := .node (some (.seq [.bind] .ret)) .leaf .leaf
-    borrows := .node (some [true]) .leaf .leaf }
-
-#guard (Cert.ofBytes (Cert.toBytes { base := {}, own := ownSample })).isOk
-#guard (Cert.ofBytes (Recheck.Cert.toBytes {})).isOk == false
-#guard (Cert.ofBytes (frame .rc (putCert {}))).isOk == false
+-- Codec smoke guards live in `IxCCTests.ProdGuards` (`tests-guards`).
 
 end IxCC.Recheck.RcReplay

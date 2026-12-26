@@ -5,6 +5,7 @@ import IxCC.Xv.Validate.Check
 import IxCC.Xv.Stacking.Run
 import IxCC.X86.Encode
 import IxCCTests.Lir.Region
+import IxCCTests.GuardRunner
 
 /-!
 # Certified Multi-Base & Indexed 128-bit SSE2 SLP Tests (`IxCCTests.Xv.RegSimdMultiTests`)
@@ -19,6 +20,8 @@ overlapping (guarded scalar fallback) memory layouts:
 4. Single-base indexed in-place map (`a[i+k] = (a[i+k] <<< 3) ^^^ a[i+k]`) — zero-guard fast path.
 5. Multi-iteration guarded indexed loop with backward edge & shifted exit block.
 -/
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Xv.RegSimdMultiTests
 
@@ -108,19 +111,22 @@ private def sampleU32Mem : X86.Memory :=
                100, 200, 300, 400, 500, 600, 700, 800]
 
 -- Disjoint dst and src (fast SSE2 path): 4 blocks (guard/fast/slow/join), 7 vec ops
-#guard checkMultiEval stencil3Prog [Region.heap + 64, Region.heap, 1] sampleU32Mem
-  (Region.heap + 64) 8 fun vp =>
-  totalBlocks vp == 4 && countVecInsts vp == 7
+private def _guard_1 (_ : Unit) : Bool :=
+  checkMultiEval stencil3Prog [Region.heap + 64, Region.heap, 1] sampleU32Mem
+    (Region.heap + 64) 8 fun vp =>
+    totalBlocks vp == 4 && countVecInsts vp == 7
 
 -- Overlapping dst == src (guarded scalar fallback): exact sequential semantics!
-#guard checkMultiEval stencil3Prog [Region.heap, Region.heap, 1] sampleU32Mem
-  Region.heap 12 fun vp =>
-  totalBlocks vp == 4 && countVecInsts vp == 7
+private def _guard_2 (_ : Unit) : Bool :=
+  checkMultiEval stencil3Prog [Region.heap, Region.heap, 1] sampleU32Mem
+    Region.heap 12 fun vp =>
+    totalBlocks vp == 4 && countVecInsts vp == 7
 
 -- Partial overlap dst == src + 4 (guarded scalar fallback): exact sequential semantics!
-#guard checkMultiEval stencil3Prog [Region.heap + 4, Region.heap, 1] sampleU32Mem
-  Region.heap 12 fun vp =>
-  totalBlocks vp == 4 && countVecInsts vp == 7
+private def _guard_3 (_ : Unit) : Bool :=
+  checkMultiEval stencil3Prog [Region.heap + 4, Region.heap, 1] sampleU32Mem
+    Region.heap 12 fun vp =>
+    totalBlocks vp == 4 && countVecInsts vp == 7
 
 /-! ## 2. 2-array indexed elementwise add (`dst[i+k] += src[i+k]`, guarded) -/
 
@@ -140,14 +146,16 @@ private def addInitProg : Lir.Program :=
   { funcs := #[{ name := "add_init", conv := .sysvExport "add_init", params := [0, 1, 2], results := 1, blocks := #[b0] }], main := 0 }
 
 -- Disjoint
-#guard checkMultiEval addInitProg [Region.heap + 64, Region.heap, 0] sampleU32Mem
-  (Region.heap + 64) 12 fun vp =>
-  totalBlocks vp == 4 && countVecInsts vp == 4
+private def _guard_4 (_ : Unit) : Bool :=
+  checkMultiEval addInitProg [Region.heap + 64, Region.heap, 0] sampleU32Mem
+    (Region.heap + 64) 12 fun vp =>
+    totalBlocks vp == 4 && countVecInsts vp == 4
 
 -- Overlapping (dst = src + 4)
-#guard checkMultiEval addInitProg [Region.heap + 4, Region.heap, 0] sampleU32Mem
-  Region.heap 16 fun vp =>
-  totalBlocks vp == 4 && countVecInsts vp == 4
+private def _guard_5 (_ : Unit) : Bool :=
+  checkMultiEval addInitProg [Region.heap + 4, Region.heap, 0] sampleU32Mem
+    Region.heap 16 fun vp =>
+    totalBlocks vp == 4 && countVecInsts vp == 4
 
 /-! ## 3. 2-array read-then-write XOR (zero-guard fast path!) -/
 
@@ -171,13 +179,15 @@ private def xorReadThenWriteProg : Lir.Program :=
   { funcs := #[{ name := "xor_rtw", conv := .sysvExport "xor_rtw", params := [0, 1], results := 1, blocks := #[b0] }], main := 0 }
 
 -- Zero guard (still 1 block!) even when dst overlaps src!
-#guard checkMultiEval xorReadThenWriteProg [Region.heap + 64, Region.heap] sampleU32Mem
-  (Region.heap + 64) 8 fun vp =>
-  totalBlocks vp == 1 && countVecInsts vp == 4
+private def _guard_6 (_ : Unit) : Bool :=
+  checkMultiEval xorReadThenWriteProg [Region.heap + 64, Region.heap] sampleU32Mem
+    (Region.heap + 64) 8 fun vp =>
+    totalBlocks vp == 1 && countVecInsts vp == 4
 
-#guard checkMultiEval xorReadThenWriteProg [Region.heap + 4, Region.heap] sampleU32Mem
-  Region.heap 10 fun vp =>
-  totalBlocks vp == 1 && countVecInsts vp == 4
+private def _guard_7 (_ : Unit) : Bool :=
+  checkMultiEval xorReadThenWriteProg [Region.heap + 4, Region.heap] sampleU32Mem
+    Region.heap 10 fun vp =>
+    totalBlocks vp == 1 && countVecInsts vp == 4
 
 /-! ## 4. Single-base indexed in-place map (zero-guard fast path!) -/
 
@@ -196,9 +206,10 @@ private def indexedInplaceProg : Lir.Program :=
   }
   { funcs := #[{ name := "idx_inplace", conv := .sysvExport "idx_inplace", params := [0, 1], results := 1, blocks := #[b0] }], main := 0 }
 
-#guard checkMultiEval indexedInplaceProg [Region.heap, 2] sampleU32Mem
-  Region.heap 10 fun vp =>
-  totalBlocks vp == 1 && countVecInsts vp == 5
+private def _guard_8 (_ : Unit) : Bool :=
+  checkMultiEval indexedInplaceProg [Region.heap, 2] sampleU32Mem
+    Region.heap 10 fun vp =>
+    totalBlocks vp == 1 && countVecInsts vp == 5
 
 /-! ## 5. Multi-iteration guarded indexed loop (backward edge + shifted exit) -/
 
@@ -243,13 +254,31 @@ private def stencilLoopProg : Lir.Program :=
   { funcs := #[{ name := "stencil_loop", conv := .sysvExport "stencil_loop", params := [0, 1, 2], results := 1, blocks := #[b0, b1, b2, b3] }], main := 0 }
 
 -- 3 iterations (n = 12), disjoint
-#guard checkMultiEval stencilLoopProg [Region.heap + 64, Region.heap, 12] sampleU32Mem
-  (Region.heap + 64) 14 fun vp =>
-  totalBlocks vp == 7 && countVecInsts vp == 7
+private def _guard_9 (_ : Unit) : Bool :=
+  checkMultiEval stencilLoopProg [Region.heap + 64, Region.heap, 12] sampleU32Mem
+    (Region.heap + 64) 14 fun vp =>
+    totalBlocks vp == 7 && countVecInsts vp == 7
 
 -- 3 iterations (n = 12), overlapping (dst == src)
-#guard checkMultiEval stencilLoopProg [Region.heap, Region.heap, 12] sampleU32Mem
-  Region.heap 14 fun vp =>
-  totalBlocks vp == 7 && countVecInsts vp == 7
+private def _guard_10 (_ : Unit) : Bool :=
+  checkMultiEval stencilLoopProg [Region.heap, Region.heap, 12] sampleU32Mem
+    Region.heap 14 fun vp =>
+    totalBlocks vp == 7 && countVecInsts vp == 7
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Xv.RegSimdMultiTests"
+  r.check "L111" (_guard_1 ())
+  r.check "L116" (_guard_2 ())
+  r.check "L121" (_guard_3 ())
+  r.check "L143" (_guard_4 ())
+  r.check "L148" (_guard_5 ())
+  r.check "L174" (_guard_6 ())
+  r.check "L178" (_guard_7 ())
+  r.check "L199" (_guard_8 ())
+  r.check "L246" (_guard_9 ())
+  r.check "L251" (_guard_10 ())
+  r.finish
 
 end IxCCTests.Xv.RegSimdMultiTests

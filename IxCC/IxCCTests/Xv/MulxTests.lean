@@ -4,6 +4,7 @@ import IxCC.Xv.Validate.Check
 import IxCC.Xv.Stacking.Run
 import IxCC.X86.Encode
 import IxCCTests.Lir.Region
+import IxCCTests.GuardRunner
 
 /-!
 # BMI2 `mulx` Selection Tests (`IxCCTests.Xv.MulxTests`)
@@ -16,6 +17,8 @@ End-to-end `#guard` controls verifying that `selectMulWide` emits BMI2
 4. Full backend pipeline `Select → Alloc → Validate → Stacking → checkK → X86.Encode`
    and bit-exact `Xv.eval == Lir.eval` parity on boundary 64-bit inputs.
 -/
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Xv.MulxTests
 
@@ -90,9 +93,10 @@ private def mulxSharedProg : Lir.Program :=
   }
   { funcs := #[{ name := "mulx_shared", conv := .sysvExport "mulx_shared", params := [0, 1, 2], results := 1, blocks := #[b0] }], main := 0 }
 
-#guard checkSelectEval mulxSharedProg [0xFFFFFFFFFFFFFFFB, 0x123456789ABCDEF1, 0xFEDCBA9876543217] (Region.initial 0) fun vp =>
-  countOp vp (fun o _ => o == X86.Op.mulxVRM .w64) == 2 &&
-  countOp vp (fun o _ => o == X86.Op.mulM .w64) == 0
+private def _guard_1 (_ : Unit) : Bool :=
+  checkSelectEval mulxSharedProg [0xFFFFFFFFFFFFFFFB, 0x123456789ABCDEF1, 0xFEDCBA9876543217] (Region.initial 0) fun vp =>
+    countOp vp (fun o _ => o == X86.Op.mulxVRM .w64) == 2 &&
+    countOp vp (fun o _ => o == X86.Op.mulM .w64) == 0
 
 /-! ## 2. Load-sunk `mulWide64` (`a[0] * m` with `m` in `rdx` and `a[0]` in `rm`) -/
 
@@ -112,10 +116,11 @@ private def mulxLoadSinkProg : Lir.Program :=
   }
   { funcs := #[{ name := "mulx_load", conv := .sysvExport "mulx_load", params := [0, 1], results := 1, blocks := #[b0] }], main := 0 }
 
-#guard checkSelectEval mulxLoadSinkProg [Region.heap, 0xFFFFFFFFFFFFFFFD]
-  (memFromWords [0xFFFFFFFFFFFFFFFE, 0xABCDEF0123456789]) fun vp =>
-  countOp vp (fun o args => o == X86.Op.mulxVRM .w64 && args.any isMemArg) == 2 &&
-  countOp vp (fun o _ => o == X86.Op.mulM .w64) == 0
+private def _guard_2 (_ : Unit) : Bool :=
+  checkSelectEval mulxLoadSinkProg [Region.heap, 0xFFFFFFFFFFFFFFFD]
+    (memFromWords [0xFFFFFFFFFFFFFFFE, 0xABCDEF0123456789]) fun vp =>
+    countOp vp (fun o args => o == X86.Op.mulxVRM .w64 && args.any isMemArg) == 2 &&
+    countOp vp (fun o _ => o == X86.Op.mulM .w64) == 0
 
 /-! ## 3. `mulAddCarry64` (0-addend, 1-addend, 2-addend) with load-sunk `mulxVRM` -/
 
@@ -139,9 +144,19 @@ private def mulAddCarryMulxProg : Lir.Program :=
   }
   { funcs := #[{ name := "mac_mulx", conv := .sysvExport "mac_mulx", params := [0, 1], results := 1, blocks := #[b0] }], main := 0 }
 
-#guard checkSelectEval mulAddCarryMulxProg [Region.heap, 0xFFFFFFFFFFFFFFFF]
-  (memFromWords [0xFFFFFFFFFFFFFFFE, 0xFFFFFFFFFFFFFFFF, 0xFEDCBA9876543210, 0xABCDEF0123456789]) fun vp =>
-  countOp vp (fun o args => o == X86.Op.mulxVRM .w64 && args.any isMemArg) == 3 &&
-  countOp vp (fun o _ => o == X86.Op.mulM .w64) == 0
+private def _guard_3 (_ : Unit) : Bool :=
+  checkSelectEval mulAddCarryMulxProg [Region.heap, 0xFFFFFFFFFFFFFFFF]
+    (memFromWords [0xFFFFFFFFFFFFFFFE, 0xFFFFFFFFFFFFFFFF, 0xFEDCBA9876543210, 0xABCDEF0123456789]) fun vp =>
+    countOp vp (fun o args => o == X86.Op.mulxVRM .w64 && args.any isMemArg) == 3 &&
+    countOp vp (fun o _ => o == X86.Op.mulM .w64) == 0
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Xv.MulxTests"
+  r.check "L93" (_guard_1 ())
+  r.check "L115" (_guard_2 ())
+  r.check "L142" (_guard_3 ())
+  r.finish
 
 end IxCCTests.Xv.MulxTests

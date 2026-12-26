@@ -320,6 +320,12 @@ lean_exe «tests-kernel-front» where
 lean_exe «tests-soundness» where
   root := `IxCCTests.Soundness.Main
 
+/- Compiled native runner for `#guard` and `#eval` suites migrated out of production `IxCC`,
+`IxCCTests.Checks`, and `IxCCTests.Own.Plain.Suite`. -/
+lean_exe «tests-guards» where
+  root := `IxCCTests.GuardsMain
+  moreLinkArgs := if System.Platform.isLinux then #["-Wl,--gc-sections"] else #[]
+
 /- The IxMP harness: certified-route build with `verify-exe`, the differential test against the
 `Nat` and GMP twins, timing against GMP, and IR dumps, for `benchmarks/fixtures/ixmp-*`. -/
 lean_exe «tests-ixmp» where

@@ -977,45 +977,6 @@ def groundCheckArrL (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId 
     (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) (arrAux : ArrayAuxKeys) : Bool :=
   (checkPartsArrL p env κ lpsOf ann Sl arrAux).all (·.2) && Sl.all (punitSortB p env κ)
 
-section NatRepGuards
-
-private def nrTk : TowKeys :=
-  { ty := charName, ofNat := stringName, u := boolTrueName, b := boolFalseName,
-    f := eqReflName, le := eqName }
-
-private def nrAk : ArrayKeys :=
-  { array := listName, arrayMk := listNilName, toList := listConsName, lvlParam := 0 }
-
-private def nrAx (k : KKey) (T : KExpr) : ConstantInfo .anon :=
-  .axiomInfo { name := k, levelParams := [], type := T }
-
-private def nrThm (k : KKey) (T : KExpr) : ConstantInfo .anon :=
-  .thmInfo { name := k, levelParams := [], type := T } (.sort .zero)
-
-private def nrToOnlyEnv : KEnv :=
-  { consts := [
-      nrAx natSubName (toTyK nrTk nrAk []),
-      nrThm natPowName (toZeroK nrTk nrAk natSubName),
-      nrThm natGcdName (toSuccK nrTk nrAk natSubName []),
-      nrAx (primKey .mod) natK,
-      nrAx (primKey .div) natK] }
-
-private def nrOfOnlyEnv : KEnv :=
-  { consts := [
-      nrAx natBeqName (ofTyK nrTk nrAk []),
-      nrThm natBleName (ofNilK nrTk nrAk natBeqName),
-      nrThm natLandName (ofConsK nrTk nrAk natBeqName []),
-      nrAx (primKey .add) natK,
-      nrAx (primKey .mul) natK,
-      nrAx (primKey .mod) natK] }
-
-#guard natRepOpB nrToOnlyEnv nrTk nrAk natSubName .toLimbs natGcdName
-#guard !natRepOpB nrToOnlyEnv nrTk nrAk natBeqName .ofLimbs natLandName
-#guard !natRepOpB nrToOnlyEnv nrTk nrAk natSubName .toLimbs natPowName
-#guard natRepOpB nrOfOnlyEnv nrTk nrAk natBeqName .ofLimbs natLandName
-#guard !natRepOpB nrOfOnlyEnv nrTk nrAk natSubName .toLimbs natGcdName
-#guard !natRepOpB nrOfOnlyEnv nrTk nrAk natBeqName .ofLimbs natBleName
-
-end NatRepGuards
+-- `NatRepGuards` smoke checks live in `IxCCTests.ProdGuards` (`tests-guards`).
 
 end IxCC.Grounding

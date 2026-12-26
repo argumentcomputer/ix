@@ -6,7 +6,7 @@ import IxCC.Recheck.Codec.Hints
 import IxCC.Recheck.Rc.CellsAsserts
 import IxCC.Recheck.Rc.CellsBytesReplay
 import IxCC.Shape.Codec
-import IxCC.Shape.Src.CheckT
+import IxCC.Shape.Src.CheckTCore
 import IxCC.Ground.Pipeline
 import IxCC.Recheck.Rc.View
 
@@ -2152,67 +2152,8 @@ theorem verifyCellsExeBytesGroundedBytesV4_parts {exeBytes : ByteArray}
         notLib0 := hnl0
       } }⟩
 
-/-! ## Section 8: Mode-Byte Disjointness & Codec Smoke Guards -/
+/-! ## Section 8: Mode-Byte Disjointness & Codec Smoke Guards
 
-#guard modeCellsGrounded != 0x01
-#guard modeCellsGrounded != 0x02
-#guard modeCellsGroundedV4 != 0x01
-#guard modeCellsGroundedV4 != 0x02
-#guard modeCellsGroundedV4 != modeCellsGrounded
-#guard
-  let sample : CellsGroundedPayload := {
-    isOpt := true
-    isaV3 := false
-    isStdin := false
-    stack := 1048576
-    region := 4194304
-    rootNames := ["Main.entry"]
-    claimBytes := ByteArray.mk #[1, 2, 3]
-    certBytes := ByteArray.mk #[4, 5]
-    envBytes := ByteArray.mk #[6]
-    eqBytes := ByteArray.empty
-    shapeBytes := ByteArray.mk #[7, 8, 9]
-  }
-  match CellsGroundedPayload.decode (CellsGroundedPayload.encode sample) with
-  | .ok p => p == sample
-  | .error _ => false
-#guard
-  let sample : CellsGroundedPayload := {
-    isOpt := true
-    isaV3 := true
-    isStdin := true
-    stack := 1048576
-    region := 4194304
-    rootNames := ["Main.verify"]
-    claimBytes := ByteArray.mk #[1, 2, 3]
-    certBytes := ByteArray.mk #[4, 5]
-    envBytes := ByteArray.mk #[6]
-    eqBytes := ByteArray.mk #[10]
-    shapeBytes := ByteArray.mk #[7, 8, 9]
-  }
-  match CellsGroundedPayload.decode (CellsGroundedPayload.encode sample) with
-  | .ok p => p == sample
-  | .error _ => false
-#guard
-  let sample4 : CellsGroundedPayloadV4 := {
-    isOpt := true
-    isaTarget := .avx512
-    requiredFeatures := 0x00FFFFFF
-    isStdin := true
-    stack := 1048576
-    region := 4194304
-    rootNames := ["Main.verifyAvx512"]
-    claimBytes := ByteArray.mk #[1, 2, 3]
-    certBytes := ByteArray.mk #[4, 5]
-    envBytes := ByteArray.mk #[6]
-    eqBytes := ByteArray.mk #[10]
-    shapeBytes := ByteArray.mk #[7, 8, 9]
-  }
-  match CellsGroundedPayloadV4.decode (CellsGroundedPayloadV4.encode sample4) with
-  | .ok p => p == sample4
-  | .error _ => false
-#guard (CellsGroundedPayload.decode (X86.Exe.Cert.certMagic ++ ByteArray.mk #[0x01])).isOk == false
-#guard (CellsGroundedPayload.decode (X86.Exe.Cert.certMagic ++ ByteArray.mk #[0x02])).isOk == false
-#guard (CellsGroundedPayloadV4.decode (X86.Exe.Cert.certMagic ++ ByteArray.mk #[0x03])).isOk == false
+Moved to `IxCCTests.ProdGuards` (`tests-guards`). -/
 
 end IxCC.Exe.Cert

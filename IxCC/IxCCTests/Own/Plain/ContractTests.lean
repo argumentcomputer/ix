@@ -8,6 +8,7 @@ import IxCC.Recheck.Rc.Proof.UnifiedSound
 import IxCC.Recheck.Rc.RawReplay
 import IxCC.Recheck.OptReplayCore
 import IxCC.Recheck.Proof.DefAssertsNoRc
+import IxCCTests.GuardRunner
 
 /-! # Ownership Contracts (O1), Deep Uniqueness & Semantic `@[no_rc]` Tests (O2, A1–A4)
 
@@ -28,6 +29,8 @@ Verifies:
    double-free, use-after-free, and forged static `reset uniq=true`. -/
 
 set_option autoImplicit false
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Own.Plain.ContractTests
 
@@ -225,22 +228,33 @@ private def a1Deep := Live.liveMapDeep a1Prog
 private def a1NoRcSet : Src.NatSet := (Src.NatSet.insert .leaf 0).insert 1
 
 -- A1.1: Written `@unique` contracts on `step` are honoured (`borrows = [false, false]`, `uniqs = ([true, true], true)`).
-#guard writtenHonoured a1Prog a1Deep.2.1 a1Deep.2.2.1 == true
-#guard a1Deep.2.1.getD 1 [] == [false, false]
-#guard a1Deep.2.2.1.getD 1 ([], false) == ([true, true], true)
-#guard a1Deep.2.2.2.1.getD 1 ([], false) == ([true, true], true)
+private def _guard_1 (_ : Unit) : Bool :=
+  writtenHonoured a1Prog a1Deep.2.1 a1Deep.2.2.1 == true
+private def _guard_2 (_ : Unit) : Bool :=
+  a1Deep.2.1.getD 1 [] == [false, false]
+private def _guard_3 (_ : Unit) : Bool :=
+  a1Deep.2.2.1.getD 1 ([], false) == ([true, true], true)
+private def _guard_4 (_ : Unit) : Bool :=
+  a1Deep.2.2.2.1.getD 1 ([], false) == ([true, true], true)
 
 -- A1.2: Deep-uniqueness + semantic `@[no_rc]` both ACCEPT the entire loop + step!
-#guard checkDeepOwnedHonoured a1Prog a1Deep.1 a1Deep.2.1 a1Deep.2.2.1 a1Deep.2.2.2.1 a1Deep.2.2.2.2.1 a1Deep.2.2.2.2.2 == true
-#guard checkSemanticNoRc a1Prog a1Deep.1 a1NoRcSet a1Deep.2.1 a1Deep.2.2.1 a1Deep.2.2.2.1 a1Deep.2.2.2.2.1 a1Deep.2.2.2.2.2 == true
+private def _guard_5 (_ : Unit) : Bool :=
+  checkDeepOwnedHonoured a1Prog a1Deep.1 a1Deep.2.1 a1Deep.2.2.1 a1Deep.2.2.2.1 a1Deep.2.2.2.2.1 a1Deep.2.2.2.2.2 == true
+private def _guard_6 (_ : Unit) : Bool :=
+  checkSemanticNoRc a1Prog a1Deep.1 a1NoRcSet a1Deep.2.1 a1Deep.2.2.1 a1Deep.2.2.2.1 a1Deep.2.2.2.2.1 a1Deep.2.2.2.2.2 == true
 
 -- A1.3: Zero `.inc`, zero dynamic `reset`/`reuse`, and static-unique `reset`/`reuse` fired on `step`!
 private def a1Stats := mapResetStats a1Deep.1
-#guard a1Stats.1 == 0           -- 0 inc
-#guard a1Stats.2.1 == 0         -- 0 dynamic reset
-#guard a1Stats.2.2.1 ≥ 1        -- ≥ 1 static-unique reset
-#guard a1Stats.2.2.2.1 == 0     -- 0 dynamic reuse
-#guard a1Stats.2.2.2.2 ≥ 1      -- ≥ 1 static-unique reuse
+private def _guard_7 (_ : Unit) : Bool :=
+  a1Stats.1 == 0           -- 0 inc
+private def _guard_8 (_ : Unit) : Bool :=
+  a1Stats.2.1 == 0         -- 0 dynamic reset
+private def _guard_9 (_ : Unit) : Bool :=
+  a1Stats.2.2.1 ≥ 1        -- ≥ 1 static-unique reset
+private def _guard_10 (_ : Unit) : Bool :=
+  a1Stats.2.2.2.1 == 0     -- 0 dynamic reuse
+private def _guard_11 (_ : Unit) : Bool :=
+  a1Stats.2.2.2.2 ≥ 1      -- ≥ 1 static-unique reuse
 
 -- A1.4: Operational execution on n = 10 returns 10 and reclaims 100% of cells!
 private def a1EvalOk : Bool :=
@@ -249,7 +263,8 @@ private def a1EvalOk : Bool :=
   match evalCall P 200 0 [.lit (.nat 10)] {} with
   | .ok (.lit (.nat 10), H') => allDead H'
   | _ => false
-#guard a1EvalOk == true
+private def _guard_12 (_ : Unit) : Bool :=
+  a1EvalOk == true
 
 /-! ## A2: Written `@borrowed` and `@unique` Contracts Honoured & Admitted (`admitContractHonoured`) -/
 
@@ -304,12 +319,18 @@ private def a2Full := Live.liveMapFull a2Prog
 private def a2Proposal := Certificate.proposalFull a2Prog a2Full.1 a2Full.2.1 a2Full.2.2
 
 -- Plain `admit` refuses annotated program, while `admitContractHonoured` ADMITS it!
-#guard (Certificate.admit a2Prog a2Proposal).isOk == false
-#guard (Certificate.admitContractHonoured a2Prog a2Proposal).isOk == true
-#guard writtenHonoured a2Prog a2Full.2.1 a2Full.2.2 == true
-#guard a2Full.2.1.getD 1 [] == [true]
-#guard a2Full.2.1.getD 2 [] == [false]
-#guard a2Full.2.2.getD 2 ([], false) == ([true], true)
+private def _guard_13 (_ : Unit) : Bool :=
+  (Certificate.admit a2Prog a2Proposal).isOk == false
+private def _guard_14 (_ : Unit) : Bool :=
+  (Certificate.admitContractHonoured a2Prog a2Proposal).isOk == true
+private def _guard_15 (_ : Unit) : Bool :=
+  writtenHonoured a2Prog a2Full.2.1 a2Full.2.2 == true
+private def _guard_16 (_ : Unit) : Bool :=
+  a2Full.2.1.getD 1 [] == [true]
+private def _guard_17 (_ : Unit) : Bool :=
+  a2Full.2.1.getD 2 [] == [false]
+private def _guard_18 (_ : Unit) : Bool :=
+  a2Full.2.2.getD 2 ([], false) == ([true], true)
 
 /-! ## A3: Recursive List Reversal & Recursive Binary Tree — Static-Unique Promotion via `dun` -/
 
@@ -364,19 +385,28 @@ private def listRevDeep := Live.liveMapDeep listRevProg
 private def listRevNoRc : Src.NatSet := ((Src.NatSet.insert .leaf 0).insert 1).insert 2
 
 -- Shallow `liveMapFull` loses uniqueness at `reset` -> 0 static-unique resets in `revAcc`!
-#guard (mapResetStats listRevShallow.1).2.1 ≥ 1
-#guard (mapResetStats listRevShallow.1).2.2.1 == 0
+private def _guard_19 (_ : Unit) : Bool :=
+  (mapResetStats listRevShallow.1).2.1 ≥ 1
+private def _guard_20 (_ : Unit) : Bool :=
+  (mapResetStats listRevShallow.1).2.2.1 == 0
 
 -- Deep `liveMapDeep` promotes `tl` (`v3`) as `dun` -> 100% static-unique `reset`/`reuse` + `@[no_rc]`!
-#guard (mapResetStats listRevDeep.1).1 == 0
-#guard (mapResetStats listRevDeep.1).2.1 == 0
-#guard (mapResetStats listRevDeep.1).2.2.1 ≥ 1
-#guard (mapResetStats listRevDeep.1).2.2.2.1 == 0
-#guard (mapResetStats listRevDeep.1).2.2.2.2 ≥ 1
-#guard checkDeepOwnedHonoured listRevProg listRevDeep.1 listRevDeep.2.1 listRevDeep.2.2.1
-    listRevDeep.2.2.2.1 listRevDeep.2.2.2.2.1 listRevDeep.2.2.2.2.2 == true
-#guard checkSemanticNoRc listRevProg listRevDeep.1 listRevNoRc listRevDeep.2.1 listRevDeep.2.2.1
-    listRevDeep.2.2.2.1 listRevDeep.2.2.2.2.1 listRevDeep.2.2.2.2.2 == true
+private def _guard_21 (_ : Unit) : Bool :=
+  (mapResetStats listRevDeep.1).1 == 0
+private def _guard_22 (_ : Unit) : Bool :=
+  (mapResetStats listRevDeep.1).2.1 == 0
+private def _guard_23 (_ : Unit) : Bool :=
+  (mapResetStats listRevDeep.1).2.2.1 ≥ 1
+private def _guard_24 (_ : Unit) : Bool :=
+  (mapResetStats listRevDeep.1).2.2.2.1 == 0
+private def _guard_25 (_ : Unit) : Bool :=
+  (mapResetStats listRevDeep.1).2.2.2.2 ≥ 1
+private def _guard_26 (_ : Unit) : Bool :=
+  checkDeepOwnedHonoured listRevProg listRevDeep.1 listRevDeep.2.1 listRevDeep.2.2.1
+      listRevDeep.2.2.2.1 listRevDeep.2.2.2.2.1 listRevDeep.2.2.2.2.2 == true
+private def _guard_27 (_ : Unit) : Bool :=
+  checkSemanticNoRc listRevProg listRevDeep.1 listRevNoRc listRevDeep.2.1 listRevDeep.2.2.1
+      listRevDeep.2.2.2.1 listRevDeep.2.2.2.2.1 listRevDeep.2.2.2.2.2 == true
 
 -- Operational check: build, reverse, inspect head, and drop 10-node list -> returns 1 and 100% dead!
 private def listRevEvalOk : Bool :=
@@ -385,7 +415,8 @@ private def listRevEvalOk : Bool :=
   match evalCall P 200 0 [.lit (.nat 10)] {} with
   | .ok (.lit (.nat 1), H') => allDead H'
   | _ => false
-#guard listRevEvalOk == true
+private def _guard_28 (_ : Unit) : Bool :=
+  listRevEvalOk == true
 
 -- Recursive binary tree in-place increment (models recursive tree FBIP update)
 private def mkTreeFun : Fir.Fun :=
@@ -442,34 +473,45 @@ private def treeDeep := Live.liveMapDeep treeProg
 private def treeNoRc : Src.NatSet := ((Src.NatSet.insert .leaf 0).insert 1).insert 2
 
 -- Shallow `liveMapFull` gets 0 static-unique resets on `incTree`, while `liveMapDeep` gets 100%!
-#guard (mapResetStats treeShallow.1).2.2.1 == 0
-#guard (mapResetStats treeDeep.1).1 == 0
-#guard (mapResetStats treeDeep.1).2.1 == 0
-#guard (mapResetStats treeDeep.1).2.2.1 ≥ 1
-#guard (mapResetStats treeDeep.1).2.2.2.1 == 0
-#guard (mapResetStats treeDeep.1).2.2.2.2 ≥ 1
-#guard checkDeepOwnedHonoured treeProg treeDeep.1 treeDeep.2.1 treeDeep.2.2.1
-    treeDeep.2.2.2.1 treeDeep.2.2.2.2.1 treeDeep.2.2.2.2.2 == true
-#guard checkSemanticNoRc treeProg treeDeep.1 treeNoRc treeDeep.2.1 treeDeep.2.2.1
-    treeDeep.2.2.2.1 treeDeep.2.2.2.2.1 treeDeep.2.2.2.2.2 == true
+private def _guard_29 (_ : Unit) : Bool :=
+  (mapResetStats treeShallow.1).2.2.1 == 0
+private def _guard_30 (_ : Unit) : Bool :=
+  (mapResetStats treeDeep.1).1 == 0
+private def _guard_31 (_ : Unit) : Bool :=
+  (mapResetStats treeDeep.1).2.1 == 0
+private def _guard_32 (_ : Unit) : Bool :=
+  (mapResetStats treeDeep.1).2.2.1 ≥ 1
+private def _guard_33 (_ : Unit) : Bool :=
+  (mapResetStats treeDeep.1).2.2.2.1 == 0
+private def _guard_34 (_ : Unit) : Bool :=
+  (mapResetStats treeDeep.1).2.2.2.2 ≥ 1
+private def _guard_35 (_ : Unit) : Bool :=
+  checkDeepOwnedHonoured treeProg treeDeep.1 treeDeep.2.1 treeDeep.2.2.1
+      treeDeep.2.2.2.1 treeDeep.2.2.2.2.1 treeDeep.2.2.2.2.2 == true
+private def _guard_36 (_ : Unit) : Bool :=
+  checkSemanticNoRc treeProg treeDeep.1 treeNoRc treeDeep.2.1 treeDeep.2.2.1
+      treeDeep.2.2.2.1 treeDeep.2.2.2.2.1 treeDeep.2.2.2.2.2 == true
 
 /-! ## A4: Mutation Controls (all negative cases MUST be rejected!) -/
 
 -- M1: Unhonoured written `@borrowed` contract rejected with DO-25 named diagnostic.
-#guard match writtenHonouredE a2Prog .leaf a2Full.2.2 with
-  | .error msg => (msg.splitOn "@[borrowed] not honoured").length > 1
-  | .ok () => false
+private def _guard_37 (_ : Unit) : Bool :=
+  match writtenHonouredE a2Prog .leaf a2Full.2.2 with
+    | .error msg => (msg.splitOn "@[borrowed] not honoured").length > 1
+    | .ok () => false
 
 -- M2: Unhonoured written `@unique` parameter contract rejected with DO-25 named diagnostic.
-#guard match writtenHonouredE a2Prog a2Full.2.1 .leaf with
-  | .error msg => (msg.splitOn "@[unique] not honoured").length > 1
-  | .ok () => false
+private def _guard_38 (_ : Unit) : Bool :=
+  match writtenHonouredE a2Prog a2Full.2.1 .leaf with
+    | .error msg => (msg.splitOn "@[unique] not honoured").length > 1
+    | .ok () => false
 
 -- M3: Unhonoured written `@unique` result contract rejected with DO-25 named diagnostic.
 private def badRetUniqSigs : UniqSigs := Src.NatMap.insert .leaf 2 ([true], false)
-#guard match writtenHonouredE a2Prog a2Full.2.1 badRetUniqSigs with
-  | .error msg => (msg.splitOn "result: @[unique] not honoured").length > 1
-  | .ok () => false
+private def _guard_39 (_ : Unit) : Bool :=
+  match writtenHonouredE a2Prog a2Full.2.1 badRetUniqSigs with
+    | .error msg => (msg.splitOn "result: @[unique] not honoured").length > 1
+    | .ok () => false
 
 -- M4: `dec` of a shared (non-`dun`) value rejected by `checkNoRcCode`!
 private def sharedDropBody : Code :=
@@ -478,14 +520,16 @@ private def sharedDropBody : Code :=
   .act (.dec 1) <|
   .act (.dec 1) <|
   .ret (.lit (.nat 0))
-#guard (checkNoRcCode (Src.NatSet.insert .leaf 0) .leaf (DeepCtx.entryWith [0] [] [] [])
-  sharedDropBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
+private def _guard_40 (_ : Unit) : Bool :=
+  (checkNoRcCode (Src.NatSet.insert .leaf 0) .leaf (DeepCtx.entryWith [0] [] [] [])
+    sharedDropBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
 
 -- M5: `dec` of an un-annotated exported (non-`dun`) parameter rejected by `checkNoRcCode`!
 private def dropNonDunBody : Code :=
   .act (.dec 0) (.ret (.lit (.nat 0)))
-#guard (checkNoRcCode (Src.NatSet.insert .leaf 0) .leaf (DeepCtx.entryWith [0] [false] [false] [false])
-  dropNonDunBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
+private def _guard_41 (_ : Unit) : Bool :=
+  (checkNoRcCode (Src.NatSet.insert .leaf 0) .leaf (DeepCtx.entryWith [0] [false] [false] [false])
+    dropNonDunBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
 
 -- M6: Dynamic `reset` (`uniq = false`) rejected by `checkNoRcCode`!
 private def dynResetBody : Code :=
@@ -496,20 +540,23 @@ private def dynResetBody : Code :=
          .dropSlot 0 <|
          .ret (.var 1)) ]
     none
-#guard (checkNoRcCode (Src.NatSet.insert .leaf 0) .leaf (DeepCtx.entryWith [0] [false] [true] [true])
-  dynResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
+private def _guard_42 (_ : Unit) : Bool :=
+  (checkNoRcCode (Src.NatSet.insert .leaf 0) .leaf (DeepCtx.entryWith [0] [false] [true] [true])
+    dynResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
 
 -- M7: Double-free (`dec 0; dec 0`) rejected by `checkDeepCode`!
 private def doubleFreeBody : Code :=
   .act (.dec 0) (.act (.dec 0) (.ret (.lit (.nat 0))))
-#guard (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [true] [true])
-  doubleFreeBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
+private def _guard_43 (_ : Unit) : Bool :=
+  (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [true] [true])
+    doubleFreeBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
 
 -- M8: Use-after-free (`dec 0; proj 0`) rejected by `checkDeepCode`!
 private def useAfterFreeBody : Code :=
   .act (.dec 0) (.bind 1 (.proj 0 stateKey 0) (.ret (.var 1)))
-#guard (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [true] [true])
-  useAfterFreeBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
+private def _guard_44 (_ : Unit) : Bool :=
+  (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [true] [true])
+    useAfterFreeBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
 
 -- M9: Forged static `reset uniq=true` on a non-`uniq` variable rejected by `checkDeepCode`!
 private def forgedResetBody : Code :=
@@ -520,8 +567,9 @@ private def forgedResetBody : Code :=
          .dropSlot 0 <|
          .ret (.var 1)) ]
     none
-#guard (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [false] [false])
-  forgedResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
+private def _guard_45 (_ : Unit) : Bool :=
+  (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [false] [false])
+    forgedResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
 
 -- M10: Aliased `ctor [x, x]` cannot claim deep uniqueness on its return (`retDun = true`)!
 private def aliasedCtorBody : Code :=
@@ -529,8 +577,9 @@ private def aliasedCtorBody : Code :=
   .act (.inc 1 1) <|
   .bind 2 (.ctor stateInfo [.var 1, .var 1]) <|
   .ret (.var 2)
-#guard (checkDeepCode .leaf (DeepCtx.entryWith [] [] [] [])
-  aliasedCtorBody .leaf .leaf .leaf true true commonCtors commonKnown .leaf .leaf).isOk == false
+private def _guard_46 (_ : Unit) : Bool :=
+  (checkDeepCode .leaf (DeepCtx.entryWith [] [] [] [])
+    aliasedCtorBody .leaf .leaf .leaf true true commonCtors commonKnown .leaf .leaf).isOk == false
 
 -- M11: `proj v1; proj v2; inc v2 1; reset x [some v1, none] true; reset v1 ... true` MUST be rejected!
 -- (`inc v2 1` increments child `h` to `rc=2` and clears `x` from `dun`, preventing `v1` from being promoted as `uniq`/`dun`!)
@@ -550,8 +599,9 @@ private def projIncResetUafBody : Code :=
                 .ret (.lit (.nat 0))) ]
            none) ]
     none
-#guard (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [true] [true])
-  projIncResetUafBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
+private def _guard_47 (_ : Unit) : Bool :=
+  (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [true] [true])
+    projIncResetUafBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
 
 -- M12: `arr.get` on a `dun` array followed by `inc elem 1` clears `a` from `dun` (`retDun = true` rejected)!
 private def arrGetIncDunBody : Code :=
@@ -559,8 +609,9 @@ private def arrGetIncDunBody : Code :=
   .act (.inc 1 1) <|
   .act (.dec 1) <|
   .ret (.var 0)
-#guard (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [true] [true])
-  arrGetIncDunBody .leaf .leaf .leaf true true commonCtors commonKnown .leaf .leaf).isOk == false
+private def _guard_48 (_ : Unit) : Bool :=
+  (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [true] [true])
+    arrGetIncDunBody .leaf .leaf .leaf true true commonCtors commonKnown .leaf .leaf).isOk == false
 
 -- M13: Passing a projected child `v1` of `x ∈ dun` to a `@borrowed` callee clears `x` from `dun`!
 private def projCallBrwDunBody : Code :=
@@ -572,16 +623,18 @@ private def projCallBrwDunBody : Code :=
          .ret (.var 0)) ]
     none
 private def m13Borrows : BorrowSigs := Src.NatMap.insert .leaf 1 [true]
-#guard (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [true] [true])
-  projCallBrwDunBody m13Borrows .leaf .leaf true true commonCtors commonKnown .leaf .leaf).isOk == false
+private def _guard_49 (_ : Unit) : Bool :=
+  (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [true] [true])
+    projCallBrwDunBody m13Borrows .leaf .leaf true true commonCtors commonKnown .leaf .leaf).isOk == false
 
 -- M14: Read-sharing array op (`arr.extract`) on a `dun` array clears `a` from `dun`!
 private def arrExtractDunBody : Code :=
   .bind 1 (.prim (.arr .extract) [.var 0, .lit (.nat 0), .lit (.nat 1)]) <|
   .act (.dec 1) <|
   .ret (.var 0)
-#guard (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [true] [true])
-  arrExtractDunBody .leaf .leaf .leaf true true commonCtors commonKnown .leaf .leaf).isOk == false
+private def _guard_50 (_ : Unit) : Bool :=
+  (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [true] [true])
+    arrExtractDunBody .leaf .leaf .leaf true true commonCtors commonKnown .leaf .leaf).isOk == false
 
 /-! ## Phase 1B: End-to-End Live Wiring (`checkOwnedAuto`, `Certificate.admit`,
 `Cfg.Rc.checkScopedProgramAuto`, `Cfg.Rc.Public.lowerUnifiedAuto`, `RcReplay.admitRaw`) -/
@@ -632,8 +685,10 @@ private def deepPipelineOk (F : Fir.Program) : Bool :=
         !checkOwned F P.bodies P.borrows P.uniqs &&
         scopedOk && loweredOk
 
-#guard deepPipelineOk listRevPlainProg == true
-#guard deepPipelineOk treePlainProg == true
+private def _guard_51 (_ : Unit) : Bool :=
+  deepPipelineOk listRevPlainProg == true
+private def _guard_52 (_ : Unit) : Bool :=
+  deepPipelineOk treePlainProg == true
 
 -- Negative control M15: Forged static `resetU` on a non-`dun` (shared/exported) parameter is
 -- rejected by `checkOwnedAuto`, `Certificate.admit`, and `Cfg.Rc.checkScopedProgramAuto`!
@@ -653,8 +708,10 @@ private def forgedPlainProg : Fir.Program :=
 private def forgedPlainBodies : Src.NatMap Code :=
   Src.NatMap.insert .leaf 0 forgedResetBody
 
-#guard checkOwnedAuto forgedPlainProg forgedPlainBodies .leaf .leaf == false
-#guard (Certificate.admit forgedPlainProg (Certificate.proposalFull forgedPlainProg forgedPlainBodies .leaf .leaf)).isOk == false
+private def _guard_53 (_ : Unit) : Bool :=
+  checkOwnedAuto forgedPlainProg forgedPlainBodies .leaf .leaf == false
+private def _guard_54 (_ : Unit) : Bool :=
+  (Certificate.admit forgedPlainProg (Certificate.proposalFull forgedPlainProg forgedPlainBodies .leaf .leaf)).isOk == false
 
 -- Negative control M16: On array-using programs (`hasArrPrim = true`), `checkOwnedAuto` never
 -- falls back to `checkDeepOwned` (`checkOwnedAuto_arr_iff`).
@@ -668,10 +725,12 @@ private def arrPlainProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [forgedPlainFun, arrStubFun]
     size := 2, exports := [0], ctors := commonCtors, known := commonKnown }
 
-#guard arrPlainProg.hasArrPrim == true
-#guard checkOwnedAuto arrPlainProg forgedPlainBodies .leaf .leaf ==
-  checkOwnedJ arrPlainProg forgedPlainBodies .leaf .leaf false
-    (ownSigs arrPlainProg forgedPlainBodies .leaf .leaf false)
+private def _guard_55 (_ : Unit) : Bool :=
+  arrPlainProg.hasArrPrim == true
+private def _guard_56 (_ : Unit) : Bool :=
+  checkOwnedAuto arrPlainProg forgedPlainBodies .leaf .leaf ==
+    checkOwnedJ arrPlainProg forgedPlainBodies .leaf .leaf false
+      (ownSigs arrPlainProg forgedPlainBodies .leaf .leaf false)
 
 -- Negative control M17: Semantic `@[no_rc]` rejects `.reset` on a shallow-unique (`uniq = true`,
 -- `dun = false`) constructor holding a shared field (preventing dynamic shared-RC decrements on
@@ -701,13 +760,16 @@ private def sharedPairResetBodies : Src.NatMap Code :=
   Src.NatMap.insert .leaf 0 sharedPairResetBody
 
 -- Shallow-unique `reset` is legal in general `checkDeepCode` (non-`@[no_rc]`)...
-#guard (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [false] [false])
-  sharedPairResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == true
+private def _guard_57 (_ : Unit) : Bool :=
+  (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [false] [false])
+    sharedPairResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == true
 -- ...but REJECTED under `@[no_rc]` (`checkNoRcCode` and `checkSemanticNoRc`)!
-#guard (checkNoRcCode (Src.NatSet.insert .leaf 0) .leaf (DeepCtx.entryWith [0] [false] [false] [false])
-  sharedPairResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
-#guard checkSemanticNoRc sharedPairResetProg sharedPairResetBodies (Src.NatSet.insert .leaf 0)
-  .leaf .leaf .leaf .leaf .leaf == false
+private def _guard_58 (_ : Unit) : Bool :=
+  (checkNoRcCode (Src.NatSet.insert .leaf 0) .leaf (DeepCtx.entryWith [0] [false] [false] [false])
+    sharedPairResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
+private def _guard_59 (_ : Unit) : Bool :=
+  checkSemanticNoRc sharedPairResetProg sharedPairResetBodies (Src.NatSet.insert .leaf 0)
+    .leaf .leaf .leaf .leaf .leaf == false
 
 -- M17b: Mismatched-arity `.ctor` (`nobj = 3` holding a shared 3rd field under `stateKey`, whose
 -- table arity is 2) with an all-`some` 2-field `.reset` mask `[some 2, some 3]` is ALSO rejected
@@ -726,15 +788,18 @@ private def mismatchedArityResetBody : Code :=
          .ret (.var 4)) ]
     none
 
-#guard (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [false] [false])
-  mismatchedArityResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == true
-#guard (checkNoRcCode (Src.NatSet.insert .leaf 0) .leaf (DeepCtx.entryWith [0] [false] [false] [false])
-  mismatchedArityResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
+private def _guard_60 (_ : Unit) : Bool :=
+  (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [false] [false])
+    mismatchedArityResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == true
+private def _guard_61 (_ : Unit) : Bool :=
+  (checkNoRcCode (Src.NatSet.insert .leaf 0) .leaf (DeepCtx.entryWith [0] [false] [false] [false])
+    mismatchedArityResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
 
 -- Positive control M17c: When `v0` IS deeply unique (`dun = true`), `Pair(v0, 0)` is deeply unique
 -- and `.reset` with dead fields `[none, none]` IS accepted by `checkNoRcCode` (`PureFreeDrop`).
-#guard (checkNoRcCode (Src.NatSet.insert .leaf 0) .leaf (DeepCtx.entryWith [0] [false] [true] [true])
-  sharedPairResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == true
+private def _guard_62 (_ : Unit) : Bool :=
+  (checkNoRcCode (Src.NatSet.insert .leaf 0) .leaf (DeepCtx.entryWith [0] [false] [true] [true])
+    sharedPairResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == true
 
 /-! ## Live CLI / `DefAsserts` / `--rc on --opt` Acceptance Gates (O1, O2, A1, A2, A4, `checkProposalFits`) -/
 
@@ -852,7 +917,8 @@ private def a1LiveCheck : Bool :=
     let postOk := (Recheck.DefAsserts.check postCtx a1AssertsAll none).isOk
     !synPre && preOk && postOk
 
-#guard a1LiveCheck == true
+private def _guard_63 (_ : Unit) : Bool :=
+  a1LiveCheck == true
 
 -- A2 Live Gate (`--rc on` AND `--rc on --opt`):
 -- Annotated `@unique` / `@borrowed` state updater (`a2Prog`), list reversal (`listRevProg`),
@@ -865,10 +931,14 @@ private def a2LiveCheck (F : Fir.Program) (useDeep : Bool) : Bool :=
     (Recheck.DefAsserts.check preCtx .leaf none).isOk &&
     (Recheck.DefAsserts.check postCtx .leaf none).isOk
 
-#guard a2LiveCheck a2Prog false == true
-#guard a2LiveCheck a2Prog true == true
-#guard a2LiveCheck listRevProg true == true
-#guard a2LiveCheck treeProg true == true
+private def _guard_64 (_ : Unit) : Bool :=
+  a2LiveCheck a2Prog false == true
+private def _guard_65 (_ : Unit) : Bool :=
+  a2LiveCheck a2Prog true == true
+private def _guard_66 (_ : Unit) : Bool :=
+  a2LiveCheck listRevProg true == true
+private def _guard_67 (_ : Unit) : Bool :=
+  a2LiveCheck treeProg true == true
 
 /-- The raw-gate census of fixture `F`: for every source function, each runtime procedure its
 raw call graph reaches, with its role in the layout and whether `@[no_rc]` admits it directly
@@ -907,17 +977,19 @@ private def listRevNoRcAsserts : Src.NatMap _root_.Ixon.DefAsserts :=
 private def treeNoRcAsserts : Src.NatMap _root_.Ixon.DefAsserts :=
   ((Src.NatMap.insert .leaf 950 noRcAssert).insert 951 noRcAssert).insert 952 noRcAssert
 
-#guard match buildLiveRcCtxs listRevProg true with
-  | some (preCtx, postCtx) =>
-    (Recheck.DefAsserts.check preCtx listRevNoRcAsserts none).isOk &&
-    (Recheck.DefAsserts.check postCtx listRevNoRcAsserts none).isOk
-  | none => false
+private def _guard_68 (_ : Unit) : Bool :=
+  match buildLiveRcCtxs listRevProg true with
+    | some (preCtx, postCtx) =>
+      (Recheck.DefAsserts.check preCtx listRevNoRcAsserts none).isOk &&
+      (Recheck.DefAsserts.check postCtx listRevNoRcAsserts none).isOk
+    | none => false
 
-#guard match buildLiveRcCtxs treeProg true with
-  | some (preCtx, postCtx) =>
-    (Recheck.DefAsserts.check preCtx treeNoRcAsserts none).isOk &&
-    (Recheck.DefAsserts.check postCtx treeNoRcAsserts none).isOk
-  | none => false
+private def _guard_69 (_ : Unit) : Bool :=
+  match buildLiveRcCtxs treeProg true with
+    | some (preCtx, postCtx) =>
+      (Recheck.DefAsserts.check preCtx treeNoRcAsserts none).isOk &&
+      (Recheck.DefAsserts.check postCtx treeNoRcAsserts none).isOk
+    | none => false
 
 -- A4 Live Hostile Mutation Controls (ALL MUST BE REFUSED FAIL-CLOSED!):
 
@@ -926,79 +998,84 @@ private def treeNoRcAsserts : Src.NatMap _root_.Ixon.DefAsserts :=
 private def a1AssertsCallerOnly : Src.NatMap _root_.Ixon.DefAsserts :=
   Src.NatMap.insert .leaf 920 noRcAssert
 
-#guard match buildLiveRcCtxs a1Prog true with
-  | some (preCtx, postCtx) =>
-    match Recheck.DefAsserts.check preCtx a1AssertsCallerOnly none,
-          Recheck.DefAsserts.check postCtx a1AssertsCallerOnly none with
-    | .error e1, .error e2 => e1.code == "assert.no_rc" && e2.code == "assert.no_rc"
-    | _, _ => false
-  | none => false
+private def _guard_70 (_ : Unit) : Bool :=
+  match buildLiveRcCtxs a1Prog true with
+    | some (preCtx, postCtx) =>
+      match Recheck.DefAsserts.check preCtx a1AssertsCallerOnly none,
+            Recheck.DefAsserts.check postCtx a1AssertsCallerOnly none with
+      | .error e1, .error e2 => e1.code == "assert.no_rc" && e2.code == "assert.no_rc"
+      | _, _ => false
+    | none => false
 
 -- A4.2: `@[no_alloc]` on `a1Prog` (which allocates AND frees `dun` values) MUST be refused
 -- with `assert.no_alloc` (D-P1c: `@[no_alloc]` never takes the semantic `@[no_rc]` bypass)!
 private def a1AssertsNoAlloc : Src.NatMap _root_.Ixon.DefAsserts :=
   (Src.NatMap.insert .leaf 920 noAllocAssert).insert 921 noAllocAssert
 
-#guard match buildLiveRcCtxs a1Prog true with
-  | some (preCtx, postCtx) =>
-    match Recheck.DefAsserts.check preCtx a1AssertsNoAlloc none,
-          Recheck.DefAsserts.check postCtx a1AssertsNoAlloc none with
-    | .error e1, .error e2 => e1.code == "assert.no_alloc" && e2.code == "assert.no_alloc"
-    | _, _ => false
-  | none => false
+private def _guard_71 (_ : Unit) : Bool :=
+  match buildLiveRcCtxs a1Prog true with
+    | some (preCtx, postCtx) =>
+      match Recheck.DefAsserts.check preCtx a1AssertsNoAlloc none,
+            Recheck.DefAsserts.check postCtx a1AssertsNoAlloc none with
+      | .error e1, .error e2 => e1.code == "assert.no_alloc" && e2.code == "assert.no_alloc"
+      | _, _ => false
+    | none => false
 
 -- A4.3: DO-25 Unhonoured written `@borrowed` or `@unique` contract MUST be refused fail-closed
 -- with `code == "assert.contract.written"` (preventing silent immortal fallback in `--rc auto`)!
-#guard match buildLiveRcCtxs a2Prog true with
-  | some (preCtx, _) =>
-    match preCtx.rcOwn with
-    | some rcOwn =>
-      let badBrwCtx := { preCtx with rcOwn := some { rcOwn with own := { rcOwn.own with borrows := .leaf } } }
-      let badUniqCtx := { preCtx with rcOwn := some { rcOwn with own := { rcOwn.own with uniqs := .leaf } } }
-      match Recheck.DefAsserts.check badBrwCtx .leaf none,
-            Recheck.DefAsserts.check badUniqCtx .leaf none with
-      | .error e1, .error e2 =>
-        e1.code == "assert.contract.written" && (e1.message.splitOn "@[borrowed]").length > 1 &&
-        e2.code == "assert.contract.written" && (e2.message.splitOn "@[unique]").length > 1
-      | _, _ => false
+private def _guard_72 (_ : Unit) : Bool :=
+  match buildLiveRcCtxs a2Prog true with
+    | some (preCtx, _) =>
+      match preCtx.rcOwn with
+      | some rcOwn =>
+        let badBrwCtx := { preCtx with rcOwn := some { rcOwn with own := { rcOwn.own with borrows := .leaf } } }
+        let badUniqCtx := { preCtx with rcOwn := some { rcOwn with own := { rcOwn.own with uniqs := .leaf } } }
+        match Recheck.DefAsserts.check badBrwCtx .leaf none,
+              Recheck.DefAsserts.check badUniqCtx .leaf none with
+        | .error e1, .error e2 =>
+          e1.code == "assert.contract.written" && (e1.message.splitOn "@[borrowed]").length > 1 &&
+          e2.code == "assert.contract.written" && (e2.message.splitOn "@[unique]").length > 1
+        | _, _ => false
+      | none => false
     | none => false
-  | none => false
 
 -- A4.4: `@[no_rc]` function with `@shared` child drop (`sharedPairResetProg`, CId 962)
 -- MUST be refused fail-closed by `DefAsserts.check` with `assert.no_rc`!
 private def sharedPairResetAsserts : Src.NatMap _root_.Ixon.DefAsserts :=
   Src.NatMap.insert .leaf 962 noRcAssert
 
-#guard match buildLiveRcCtxs sharedPairResetProg true with
-  | some (preCtx, postCtx) =>
-    match Recheck.DefAsserts.check preCtx sharedPairResetAsserts none,
-          Recheck.DefAsserts.check postCtx sharedPairResetAsserts none with
-    | .error e1, .error e2 => e1.code == "assert.no_rc" && e2.code == "assert.no_rc"
-    | _, _ => false
-  | none => false
+private def _guard_73 (_ : Unit) : Bool :=
+  match buildLiveRcCtxs sharedPairResetProg true with
+    | some (preCtx, postCtx) =>
+      match Recheck.DefAsserts.check preCtx sharedPairResetAsserts none,
+            Recheck.DefAsserts.check postCtx sharedPairResetAsserts none with
+      | .error e1, .error e2 => e1.code == "assert.no_rc" && e2.code == "assert.no_rc"
+      | _, _ => false
+    | none => false
 
 -- A4.5: Hostile mutation in `rcOwn.own.bodies` (`free`↔`dec` of non-`dun` value, double-free,
 -- or dynamic `inc`) MUST be refused fail-closed by `DefAsserts.check` with `assert.no_rc`!
-#guard match buildLiveRcCtxs a1Prog true with
-  | some (preCtx, _) =>
-    match preCtx.rcOwn with
-    | some rcOwn =>
-      let dblFreeBodies := rcOwn.own.bodies.insert 0 doubleFreeBody
-      let nonDunBodies := rcOwn.own.bodies.insert 0 dropNonDunBody
-      let incBodies := rcOwn.own.bodies.insert 0 sharedDropBody
-      let dynResetBodies := rcOwn.own.bodies.insert 0 dynResetBody
-      let mkMut (bs : Src.NatMap Code) :=
-        { preCtx with rcOwn := some { rcOwn with own := { rcOwn.own with bodies := bs } } }
-      match Recheck.DefAsserts.check (mkMut dblFreeBodies) a1AssertsAll none,
-            Recheck.DefAsserts.check (mkMut nonDunBodies) a1AssertsAll none,
-            Recheck.DefAsserts.check (mkMut incBodies) a1AssertsAll none,
-            Recheck.DefAsserts.check (mkMut dynResetBodies) a1AssertsAll none with
-      | .error e1, .error e2, .error e3, .error e4 =>
-        e1.code == "assert.no_rc" && e2.code == "assert.no_rc" &&
-        e3.code == "assert.no_rc" && e4.code == "assert.no_rc"
-      | _, _, _, _ => false
+private def _guard_74 (_ : Unit) : Bool :=
+  match buildLiveRcCtxs a1Prog true with
+    | some (preCtx, _) =>
+      match preCtx.rcOwn with
+      | some rcOwn =>
+        let dblFreeBodies := rcOwn.own.bodies.insert 0 doubleFreeBody
+        let nonDunBodies := rcOwn.own.bodies.insert 0 dropNonDunBody
+        let incBodies := rcOwn.own.bodies.insert 0 sharedDropBody
+        let dynResetBodies := rcOwn.own.bodies.insert 0 dynResetBody
+        let mkMut (bs : Src.NatMap Code) :=
+          { preCtx with rcOwn := some { rcOwn with own := { rcOwn.own with bodies := bs } } }
+        match Recheck.DefAsserts.check (mkMut dblFreeBodies) a1AssertsAll none,
+              Recheck.DefAsserts.check (mkMut nonDunBodies) a1AssertsAll none,
+              Recheck.DefAsserts.check (mkMut incBodies) a1AssertsAll none,
+              Recheck.DefAsserts.check (mkMut dynResetBodies) a1AssertsAll none with
+        | .error e1, .error e2, .error e3, .error e4 =>
+          e1.code == "assert.no_rc" && e2.code == "assert.no_rc" &&
+          e3.code == "assert.no_rc" && e4.code == "assert.no_rc"
+        | _, _, _, _ => false
+      | none => false
     | none => false
-  | none => false
 
 -- A4.6: Pure-free function (allocates nothing in its body, only frees a parameter) marked
 -- `@[no_alloc]` MUST be refused by `DefAsserts.check` with `assert.no_alloc` (D-P1c)!
@@ -1012,14 +1089,15 @@ private def dropOnlyProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [dropOnlyFun]
     size := 1, exports := [0], ctors := commonCtors, known := commonKnown }
 
-#guard match buildLiveRcCtxs dropOnlyProg true with
-  | some (preCtx, postCtx) =>
-    let a := Src.NatMap.insert .leaf 963 noAllocAssert
-    match Recheck.DefAsserts.check preCtx a none,
-          Recheck.DefAsserts.check postCtx a none with
-    | .error e1, .error e2 => e1.code == "assert.no_alloc" && e2.code == "assert.no_alloc"
-    | _, _ => false
-  | none => false
+private def _guard_75 (_ : Unit) : Bool :=
+  match buildLiveRcCtxs dropOnlyProg true with
+    | some (preCtx, postCtx) =>
+      let a := Src.NatMap.insert .leaf 963 noAllocAssert
+      match Recheck.DefAsserts.check preCtx a none,
+            Recheck.DefAsserts.check postCtx a none with
+      | .error e1, .error e2 => e1.code == "assert.no_alloc" && e2.code == "assert.no_alloc"
+      | _, _ => false
+    | none => false
 
 -- `RcReplay.checkProposalFits` refuses a proposal nested past the codec's `maxDepth` at
 -- `cert.parse`, before the backend runs, and passes one within it.
@@ -1030,11 +1108,14 @@ private def nestSkel : Nat → Certificate.Skel
 private def nestProposal (n : Nat) : Certificate.Proposal :=
   { format := .v1, bodies := .node (some (nestSkel n)) .leaf .leaf }
 
-#guard (Recheck.RcReplay.checkProposalFits (nestProposal 10)).isOk == true
-#guard (Recheck.RcReplay.checkProposalFits (nestProposal (Certificate.maxDepth - 2))).isOk == true
-#guard match Recheck.RcReplay.checkProposalFits (nestProposal (Certificate.maxDepth + 1)) with
-  | .error e => e.stage == .cert && e.code == "cert.parse"
-  | .ok () => false
+private def _guard_76 (_ : Unit) : Bool :=
+  (Recheck.RcReplay.checkProposalFits (nestProposal 10)).isOk == true
+private def _guard_77 (_ : Unit) : Bool :=
+  (Recheck.RcReplay.checkProposalFits (nestProposal (Certificate.maxDepth - 2))).isOk == true
+private def _guard_78 (_ : Unit) : Bool :=
+  match Recheck.RcReplay.checkProposalFits (nestProposal (Certificate.maxDepth + 1)) with
+    | .error e => e.stage == .cert && e.code == "cert.parse"
+    | .ok () => false
 
 /-! ## Wave B: Single-Ctor `.proj` `resetU`/`reuseU`, Scalar-Proj Zero-`inc`, and `UnboxProd` Contract Guard -/
 
@@ -1078,7 +1159,7 @@ private def structUpdProg : Fir.Program :=
   { funs := Src.NatMap.ofDense [structEntryFun, structUpdFun]
     size := 2, exports := [0], ctors := ringCtors, known := commonKnown }
 
-#guard
+private def _guard_79 (_ : Unit) : Bool :=
   let (bodies, borrows, uniqs, duns, jU, jD) := Live.liveMapDeep structUpdProg
   let f0Ok := match bodies.get? 0 with
     | some c0 => (countResetStats c0).1 == 0
@@ -1094,7 +1175,7 @@ private def structUpdProg : Fir.Program :=
     checkDeepOwned structUpdProg bodies borrows uniqs duns jU jD &&
     checkSemanticNoRc structUpdProg bodies allNoRc borrows uniqs duns jU jD
 
-#guard
+private def _guard_80 (_ : Unit) : Bool :=
   let asserts := (Src.NatMap.insert .leaf 970 noRcAssert).insert 971 noRcAssert
   match buildLiveRcCtxs structUpdProg true with
   | some (preCtx, postCtx) =>
@@ -1117,7 +1198,7 @@ private def deadParentScalarProg : Fir.Program :=
            .ret (.var 3) }]
     size := 1, exports := [0], ctors := commonCtors, known := commonKnown }
 
-#guard
+private def _guard_81 (_ : Unit) : Bool :=
   let (bodies, borrows, uniqs, duns, jU, jD) := Live.liveMapDeep deadParentScalarProg
   match bodies.get? 0 with
   | some c =>
@@ -1143,7 +1224,7 @@ private def projJmpNatProg : Fir.Program :=
                 none) }]
     size := 1, exports := [0], ctors := commonCtors, known := commonKnown }
 
-#guard
+private def _guard_82 (_ : Unit) : Bool :=
   let P' := NatDemand.run projJmpNatProg
   let (bodies, borrows, uniqs, duns, jU, jD) := Live.liveMapDeep P'
   match bodies.get? 0 with
@@ -1188,13 +1269,17 @@ private def mkUnboxLoopProg (contracts : List Ixon.V3.BinderMode)
     size := 2, exports := [0], ctors := commonCtors, known := commonKnown }
 
 -- Control: unannotated program IS unboxed (`size` grows from 2 to 3 with worker `f2`).
-#guard (UnboxProd.run (mkUnboxLoopProg [.many, .many, .many] .shared)).size > 2
+private def _guard_83 (_ : Unit) : Bool :=
+  (UnboxProd.run (mkUnboxLoopProg [.many, .many, .many] .shared)).size > 2
 -- Guarded: written `@unique` on param 2 (after the unboxed pair!) skips `UnboxProd`, keeping arity 3!
-#guard (UnboxProd.run (mkUnboxLoopProg [.many, .many, .unique] .shared)).size == 2
+private def _guard_84 (_ : Unit) : Bool :=
+  (UnboxProd.run (mkUnboxLoopProg [.many, .many, .unique] .shared)).size == 2
 -- Guarded: written `@borrowed` on param 2 skips `UnboxProd`!
-#guard (UnboxProd.run (mkUnboxLoopProg [.many, .many, .borrowed] .shared)).size == 2
+private def _guard_85 (_ : Unit) : Bool :=
+  (UnboxProd.run (mkUnboxLoopProg [.many, .many, .borrowed] .shared)).size == 2
 -- Guarded: written `@unique` result skips `UnboxProd`!
-#guard (UnboxProd.run (mkUnboxLoopProg [.many, .many, .many] .unique)).size == 2
+private def _guard_86 (_ : Unit) : Bool :=
+  (UnboxProd.run (mkUnboxLoopProg [.many, .many, .many] .unique)).size == 2
 
 -- WB5: `UnboxProd` `retStep` guard: a helper returning a pair whose caller only projects field 0
 -- is return-unboxed when unannotated, but skipped when `fd.result = .unique`!
@@ -1220,8 +1305,10 @@ private def mkRetUnboxProg (result : Ixon.V3.ResultMode) : Fir.Program :=
   { funs := Src.NatMap.ofDense [entry, helper]
     size := 2, exports := [0], ctors := commonCtors, known := commonKnown }
 
-#guard (UnboxProd.retStep (mkRetUnboxProg .shared)).size > 2
-#guard (UnboxProd.retStep (mkRetUnboxProg .unique)).size == 2
+private def _guard_87 (_ : Unit) : Bool :=
+  (UnboxProd.retStep (mkRetUnboxProg .shared)).size > 2
+private def _guard_88 (_ : Unit) : Bool :=
+  (UnboxProd.retStep (mkRetUnboxProg .unique)).size == 2
 
 /-! ## Overnight Soundness Regression Controls (P1 #1, P1 #2, P2 #1, P2 #2) -/
 
@@ -1274,13 +1361,16 @@ private def badUniqZeroRcProg : Fir.Program :=
 private def badUniqZeroRcFront : Recheck.RcReplay.ProducedFir :=
   mkTestProducedFir default badUniqZeroRcProg
 
-#guard selectRcPolicyForSrc badUniqZeroRcFront.src badUniqZeroRcFront.fir == .zeroRc
-#guard match Recheck.RcReplay.verifyWrittenContractsForZeroRc badUniqZeroRcFront with
-  | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[unique]").length > 1
-  | .ok () => false
-#guard match Recheck.RcReplay.finishZeroRcCert {} badUniqZeroRcFront with
-  | .error e => e.code == "assert.contract.written"
-  | .ok _ => false
+private def _guard_89 (_ : Unit) : Bool :=
+  selectRcPolicyForSrc badUniqZeroRcFront.src badUniqZeroRcFront.fir == .zeroRc
+private def _guard_90 (_ : Unit) : Bool :=
+  match Recheck.RcReplay.verifyWrittenContractsForZeroRc badUniqZeroRcFront with
+    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[unique]").length > 1
+    | .ok () => false
+private def _guard_91 (_ : Unit) : Bool :=
+  match Recheck.RcReplay.finishZeroRcCert {} badUniqZeroRcFront with
+    | .error e => e.code == "assert.contract.written"
+    | .ok _ => false
 
 -- Checkpoint 2 P1 #1 + P2 #2 controls:
 -- Any program carrying enforced written `@borrowed`/`@unique` contracts is REFUSED on
@@ -1291,17 +1381,22 @@ private def badUniqZeroRcFront : Recheck.RcReplay.ProducedFir :=
 private def goodBorrowZeroRcFront : Recheck.RcReplay.ProducedFir :=
   mkTestProducedFir default a2Prog
 
-#guard Recheck.RcReplay.autoPolicy badUniqZeroRcFront == .plainRc
-#guard Recheck.RcReplay.autoPolicy goodBorrowZeroRcFront == .plainRc
-#guard match Recheck.RcReplay.verifyWrittenContractsForZeroRc goodBorrowZeroRcFront with
-  | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[borrowed]").length > 1
-  | .ok () => false
-#guard match Recheck.OptReplay.finishZeroRcOptCert {} badUniqZeroRcFront with
-  | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[unique]").length > 1
-  | .ok _ => false
-#guard match Recheck.OptReplay.finishZeroRcOptCert {} goodBorrowZeroRcFront with
-  | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[borrowed]").length > 1
-  | .ok _ => false
+private def _guard_92 (_ : Unit) : Bool :=
+  Recheck.RcReplay.autoPolicy badUniqZeroRcFront == .plainRc
+private def _guard_93 (_ : Unit) : Bool :=
+  Recheck.RcReplay.autoPolicy goodBorrowZeroRcFront == .plainRc
+private def _guard_94 (_ : Unit) : Bool :=
+  match Recheck.RcReplay.verifyWrittenContractsForZeroRc goodBorrowZeroRcFront with
+    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[borrowed]").length > 1
+    | .ok () => false
+private def _guard_95 (_ : Unit) : Bool :=
+  match Recheck.OptReplay.finishZeroRcOptCert {} badUniqZeroRcFront with
+    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[unique]").length > 1
+    | .ok _ => false
+private def _guard_96 (_ : Unit) : Bool :=
+  match Recheck.OptReplay.finishZeroRcOptCert {} goodBorrowZeroRcFront with
+    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[borrowed]").length > 1
+    | .ok _ => false
 
 -- Positive control: unannotated scalar zero-RC program (no written `@borrowed`/`@unique` contracts)
 -- selects `.zeroRc` under `autoPolicy` and passes `verifyWrittenContractsForZeroRc`!
@@ -1319,8 +1414,10 @@ private def unannotatedZeroRcProg : Fir.Program :=
 private def unannotatedZeroRcFront : Recheck.RcReplay.ProducedFir :=
   mkTestProducedFir default unannotatedZeroRcProg
 
-#guard Recheck.RcReplay.autoPolicy unannotatedZeroRcFront == .zeroRc
-#guard (Recheck.RcReplay.verifyWrittenContractsForZeroRc unannotatedZeroRcFront).isOk == true
+private def _guard_97 (_ : Unit) : Bool :=
+  Recheck.RcReplay.autoPolicy unannotatedZeroRcFront == .zeroRc
+private def _guard_98 (_ : Unit) : Bool :=
+  (Recheck.RcReplay.verifyWrittenContractsForZeroRc unannotatedZeroRcFront).isOk == true
 
 -- Hostile forged-cert verifier controls (Checkpoint 2 P1 #1):
 -- Violated written `@unique` contract `f (@unique x : Pair) := Pair.mk x x` (aliased duplication),
@@ -1388,73 +1485,82 @@ private def emptyReading : Src.KernelFront.Reading := default
 
 -- Forged `ixcc/cert/1` (`DefAsserts.checkArtifact` + `DefAsserts.checkWithReading`) rejects
 -- `f (@unique x : Pair) := Pair.mk x x`, `badUniqZeroRcProg`, AND `a2Prog` (`@borrowed`)!
-#guard match mkForgedZeroRcArtifact? forgedDupUniquePairProg with
-  | some art =>
-    match Recheck.DefAsserts.checkArtifact .leaf art (some []),
-          Recheck.DefAsserts.checkWithReading emptyReading art default with
-    | .error e1, .error e2 =>
-      e1.code == "assert.contract.written" && (e1.message.splitOn "@[unique]").length > 1 &&
-      e2.code == "assert.contract.written" && (e2.message.splitOn "@[unique]").length > 1
-    | _, _ => false
-  | none => false
-#guard match mkForgedZeroRcArtifact? badUniqZeroRcProg with
-  | some art =>
-    match Recheck.DefAsserts.checkWithReading emptyReading art default with
-    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[unique]").length > 1
-    | .ok () => false
-  | none => false
-#guard match mkForgedZeroRcArtifact? a2Prog with
-  | some art =>
-    match Recheck.DefAsserts.checkWithReading emptyReading art default with
-    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[borrowed]").length > 1
-    | .ok () => false
-  | none => false
+private def _guard_99 (_ : Unit) : Bool :=
+  match mkForgedZeroRcArtifact? forgedDupUniquePairProg with
+    | some art =>
+      match Recheck.DefAsserts.checkArtifact .leaf art (some []),
+            Recheck.DefAsserts.checkWithReading emptyReading art default with
+      | .error e1, .error e2 =>
+        e1.code == "assert.contract.written" && (e1.message.splitOn "@[unique]").length > 1 &&
+        e2.code == "assert.contract.written" && (e2.message.splitOn "@[unique]").length > 1
+      | _, _ => false
+    | none => false
+private def _guard_100 (_ : Unit) : Bool :=
+  match mkForgedZeroRcArtifact? badUniqZeroRcProg with
+    | some art =>
+      match Recheck.DefAsserts.checkWithReading emptyReading art default with
+      | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[unique]").length > 1
+      | .ok () => false
+    | none => false
+private def _guard_101 (_ : Unit) : Bool :=
+  match mkForgedZeroRcArtifact? a2Prog with
+    | some art =>
+      match Recheck.DefAsserts.checkWithReading emptyReading art default with
+      | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[borrowed]").length > 1
+      | .ok () => false
+    | none => false
 
 -- Forged `ixcc/opt-cert/1` (`OptReplay.checkOptWithReading`) rejects ALL THREE fail-closed!
-#guard match mkForgedZeroRcOptArtifact? forgedDupUniquePairProg with
-  | some art =>
-    match Recheck.OptReplay.checkOptWithReading emptyReading art
-        { base := default, trace := default } with
-    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[unique]").length > 1
-    | .ok () => false
-  | none => false
-#guard match mkForgedZeroRcOptArtifact? badUniqZeroRcProg with
-  | some art =>
-    match Recheck.OptReplay.checkOptWithReading emptyReading art
-        { base := default, trace := default } with
-    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[unique]").length > 1
-    | .ok () => false
-  | none => false
-#guard match mkForgedZeroRcOptArtifact? a2Prog with
-  | some art =>
-    match Recheck.OptReplay.checkOptWithReading emptyReading art
-        { base := default, trace := default } with
-    | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[borrowed]").length > 1
-    | .ok () => false
-  | none => false
+private def _guard_102 (_ : Unit) : Bool :=
+  match mkForgedZeroRcOptArtifact? forgedDupUniquePairProg with
+    | some art =>
+      match Recheck.OptReplay.checkOptWithReading emptyReading art
+          { base := default, trace := default } with
+      | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[unique]").length > 1
+      | .ok () => false
+    | none => false
+private def _guard_103 (_ : Unit) : Bool :=
+  match mkForgedZeroRcOptArtifact? badUniqZeroRcProg with
+    | some art =>
+      match Recheck.OptReplay.checkOptWithReading emptyReading art
+          { base := default, trace := default } with
+      | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[unique]").length > 1
+      | .ok () => false
+    | none => false
+private def _guard_104 (_ : Unit) : Bool :=
+  match mkForgedZeroRcOptArtifact? a2Prog with
+    | some art =>
+      match Recheck.OptReplay.checkOptWithReading emptyReading art
+          { base := default, trace := default } with
+      | .error e => e.code == "assert.contract.written" && (e.message.splitOn "@[borrowed]").length > 1
+      | .ok () => false
+    | none => false
 
 -- Even on plain-RC (`ixcc/rc-cert/2`), `f (@unique x : Pair) := Pair.mk x x` fails `DefAsserts.check`
 -- with `code == "assert.contract.written"` (violated `@unique` is NEVER accepted on ANY route)!
-#guard match buildLiveRcCtxs forgedDupUniquePairProg true with
-  | some (preCtx, postCtx) =>
-    match Recheck.DefAsserts.check preCtx .leaf none,
-          Recheck.DefAsserts.check postCtx .leaf none with
-    | .error e1, .error e2 =>
-      e1.code == "assert.contract.written" && (e1.message.splitOn "@[unique]").length > 1 &&
-      e2.code == "assert.contract.written" && (e2.message.splitOn "@[unique]").length > 1
-    | _, _ => false
-  | none => false
+private def _guard_105 (_ : Unit) : Bool :=
+  match buildLiveRcCtxs forgedDupUniquePairProg true with
+    | some (preCtx, postCtx) =>
+      match Recheck.DefAsserts.check preCtx .leaf none,
+            Recheck.DefAsserts.check postCtx .leaf none with
+      | .error e1, .error e2 =>
+        e1.code == "assert.contract.written" && (e1.message.splitOn "@[unique]").length > 1 &&
+        e2.code == "assert.contract.written" && (e2.message.splitOn "@[unique]").length > 1
+      | _, _ => false
+    | none => false
 
 -- Positive verifier controls: unannotated zero-RC `ixcc/cert/1` and `ixcc/opt-cert/1` PASS
 -- `DefAsserts.checkWithReading` and `OptReplay.checkOptWithReading`!
-#guard match mkForgedZeroRcArtifact? unannotatedZeroRcProg with
-  | some art => (Recheck.DefAsserts.checkWithReading emptyReading art default).isOk
-  | none => false
-#guard match mkForgedZeroRcOptArtifact? unannotatedZeroRcProg with
-  | some art =>
-    (Recheck.OptReplay.checkOptWithReading emptyReading art
-      { base := default, trace := default }).isOk
-  | none => false
+private def _guard_106 (_ : Unit) : Bool :=
+  match mkForgedZeroRcArtifact? unannotatedZeroRcProg with
+    | some art => (Recheck.DefAsserts.checkWithReading emptyReading art default).isOk
+    | none => false
+private def _guard_107 (_ : Unit) : Bool :=
+  match mkForgedZeroRcOptArtifact? unannotatedZeroRcProg with
+    | some art =>
+      (Recheck.OptReplay.checkOptWithReading emptyReading art
+        { base := default, trace := default }).isOk
+    | none => false
 
 -- (a2) P1 #1 (`withPlainRcProposal` pre-check immortal fallback):
 -- A program outside `contractProgramDomain` (ctor with `nscalar := 1`) carrying a written
@@ -1482,14 +1588,16 @@ private def mkBadDomainProg (contracts : List Ixon.V3.BinderMode) : Fir.Program 
   { funs := Src.NatMap.ofDense [f0, f1]
     size := 2, exports := [0], ctors := commonCtors, known := commonKnown }
 
-#guard match Recheck.RcReplay.withPlainRcProposal
-    (mkTestProducedFir default (mkBadDomainProg [.unique])) (fun _ _ => .ok ()) with
-  | .error e => e.code == "assert.contract.written" && e.code.startsWith "assert."
-  | .ok _ => false
-#guard match Recheck.RcReplay.withPlainRcProposal
-    (mkTestProducedFir default (mkBadDomainProg [.many])) (fun _ _ => .ok ()) with
-  | .error e => e.code == "own.plain" && !e.code.startsWith "assert."
-  | .ok _ => false
+private def _guard_108 (_ : Unit) : Bool :=
+  match Recheck.RcReplay.withPlainRcProposal
+      (mkTestProducedFir default (mkBadDomainProg [.unique])) (fun _ _ => .ok ()) with
+    | .error e => e.code == "assert.contract.written" && e.code.startsWith "assert."
+    | .ok _ => false
+private def _guard_109 (_ : Unit) : Bool :=
+  match Recheck.RcReplay.withPlainRcProposal
+      (mkTestProducedFir default (mkBadDomainProg [.many])) (fun _ _ => .ok ()) with
+    | .error e => e.code == "own.plain" && !e.code.startsWith "assert."
+    | .ok _ => false
 
 -- (b) P1 #2: Written `@borrowed`/`@unique` parameter contracts on lifted `.lam` functions
 -- survive `FirOpt.run` (`plainLowerFir`) via `enrichWrittenContractsFrom` using `front.anf`,
@@ -1522,20 +1630,25 @@ private def liftedLamFirStripped : Fir.Program :=
 private def liftedLamEnriched : Fir.Program :=
   enrichWrittenContractsFrom default liftedLamAnf liftedLamFirStripped
 
-#guard (liftedLamEnriched.fun? 1).map (·.contracts) == some [.many, .borrowed]
-#guard (liftedLamEnriched.fun? 2).map (·.contracts) == some [.unique]
+private def _guard_110 (_ : Unit) : Bool :=
+  (liftedLamEnriched.fun? 1).map (·.contracts) == some [.many, .borrowed]
+private def _guard_111 (_ : Unit) : Bool :=
+  (liftedLamEnriched.fun? 2).map (·.contracts) == some [.unique]
 -- Forged cert omitting lifted `.lam` `@borrowed` is rejected fail-closed!
-#guard match writtenHonouredE liftedLamEnriched .leaf (Src.NatMap.insert .leaf 2 ([true], false)) with
-  | .error msg => (msg.splitOn "function f1 (constant 984) parameter 1").length > 1 && (msg.splitOn "@[borrowed]").length > 1
-  | .ok () => false
+private def _guard_112 (_ : Unit) : Bool :=
+  match writtenHonouredE liftedLamEnriched .leaf (Src.NatMap.insert .leaf 2 ([true], false)) with
+    | .error msg => (msg.splitOn "function f1 (constant 984) parameter 1").length > 1 && (msg.splitOn "@[borrowed]").length > 1
+    | .ok () => false
 -- Forged cert omitting lifted `.lam` `@unique` is rejected fail-closed!
-#guard match writtenHonouredE liftedLamEnriched (Src.NatMap.insert .leaf 1 [false, true]) .leaf with
-  | .error msg => (msg.splitOn "function f2 (constant 984) parameter 0").length > 1 && (msg.splitOn "@[unique]").length > 1
-  | .ok () => false
+private def _guard_113 (_ : Unit) : Bool :=
+  match writtenHonouredE liftedLamEnriched (Src.NatMap.insert .leaf 1 [false, true]) .leaf with
+    | .error msg => (msg.splitOn "function f2 (constant 984) parameter 0").length > 1 && (msg.splitOn "@[unique]").length > 1
+    | .ok () => false
 -- Honoured lifted `.lam` contracts ARE accepted!
-#guard (writtenHonouredE liftedLamEnriched
-    (Src.NatMap.insert .leaf 1 [false, true])
-    (Src.NatMap.insert .leaf 2 ([true], false))).isOk == true
+private def _guard_114 (_ : Unit) : Bool :=
+  (writtenHonouredE liftedLamEnriched
+      (Src.NatMap.insert .leaf 1 [false, true])
+      (Src.NatMap.insert .leaf 2 ([true], false))).isOk == true
 
 -- (c) P2 #1: Inner `.lam` nested inside a parent constant with `@unique` return mode does NOT
 -- blindly inherit the parent's `@unique` return (avoiding false rejection of non-unique helpers).
@@ -1558,12 +1671,16 @@ private def innerLamInUniqParentFir : Fir.Program :=
   { funs := Src.NatMap.ofDense [parent, innerLam], size := 2, exports := [0],
     ctors := commonCtors, known := commonKnown }
 
-#guard srcKeyResult uniqParentSrc (.const 985 []) == .unique
-#guard srcKeyResult uniqParentSrc (.lam (.const 985 []) [0]) == .shared
-#guard progKeyResult uniqParentSrc innerLamInUniqParentFir (.lam (.const 985 []) [0]) == .shared
+private def _guard_115 (_ : Unit) : Bool :=
+  srcKeyResult uniqParentSrc (.const 985 []) == .unique
+private def _guard_116 (_ : Unit) : Bool :=
+  srcKeyResult uniqParentSrc (.lam (.const 985 []) [0]) == .shared
+private def _guard_117 (_ : Unit) : Bool :=
+  progKeyResult uniqParentSrc innerLamInUniqParentFir (.lam (.const 985 []) [0]) == .shared
 -- Parent has `retU = true`, inner `.lam` has `retU = false` -> MUST be accepted (no false reject)!
-#guard (writtenHonouredE (enrichWrittenContractsFrom uniqParentSrc default innerLamInUniqParentFir)
-    .leaf (Src.NatMap.insert .leaf 0 ([], true))).isOk == true
+private def _guard_118 (_ : Unit) : Bool :=
+  (writtenHonouredE (enrichWrittenContractsFrom uniqParentSrc default innerLamInUniqParentFir)
+      .leaf (Src.NatMap.insert .leaf 0 ([], true))).isOk == true
 
 -- (d) P2 #2: `UnboxProd.makeWorker` assigns `.spec fd.key (unboxSpecArgs ...)` so Pi-type-only
 -- written contracts on shifted parameters remain index-aligned on the worker AND `gkeyOrigin?`
@@ -1582,12 +1699,13 @@ private def piOnlyContractSrc : Src.Program :=
 private def unboxedPiProg : Fir.Program :=
   UnboxProd.run (mkUnboxLoopProg [] .shared)
 
-#guard match unboxedPiProg.fun? 2 with
-  | some worker =>
-    worker.params.length == 4 &&
-    srcKeyContracts piOnlyContractSrc worker.key == [.many, .many, .many, .unique] &&
-    Recheck.DefAsserts.gkeyOrigin? worker.key == some 975
-  | none => false
+private def _guard_119 (_ : Unit) : Bool :=
+  match unboxedPiProg.fun? 2 with
+    | some worker =>
+      worker.params.length == 4 &&
+      srcKeyContracts piOnlyContractSrc worker.key == [.many, .many, .many, .unique] &&
+      Recheck.DefAsserts.gkeyOrigin? worker.key == some 975
+    | none => false
 
 /-! ## Checkpoint 3 P1: ANF `cert.mid` Inline/Prune Protection for Written Contracts -/
 
@@ -1643,15 +1761,16 @@ private def forgedInlineMid : Anf.Pipeline.Cert :=
 private def forgedInlinedAnf? : Option Anf.Program :=
   (Anf.Pipeline.run forgedInlineMid midBypassLam).toOption
 
-#guard match forgedInlinedAnf? with
-  | some anf =>
-    anf.size == 1 &&
-    match Fir.lower anf with
-    | .ok fir =>
-      fir.size == 1 &&
-      (writtenHonouredE (enrichWrittenContractsFrom midBypassSrc anf fir) .leaf .leaf).isOk
-    | .error _ => false
-  | none => false
+private def _guard_120 (_ : Unit) : Bool :=
+  match forgedInlinedAnf? with
+    | some anf =>
+      anf.size == 1 &&
+      match Fir.lower anf with
+      | .ok fir =>
+        fir.size == 1 &&
+        (writtenHonouredE (enrichWrittenContractsFrom midBypassSrc anf fir) .leaf .leaf).isOk
+      | .error _ => false
+    | none => false
 
 -- Build forged artifacts (zero-RC `ixcc/cert/1`, opt `ixcc/opt-cert/1`, and plain-RC
 -- `ixcc/rc-cert/2`) from the inlined/pruned `forgedInlinedAnf?`:
@@ -1695,63 +1814,69 @@ private def mkMidForgedOptArtifact? : Option Recheck.OptReplay.OptArtifact :=
         backend, roots := [] }
 
 -- (1) Direct `checkMidNoUnsafeInline` rejects the forged inline step with empty `asserts`!
-#guard match Recheck.DefAsserts.checkMidNoUnsafeInline .leaf midBypassSrc midBypassLam forgedInlineMid with
-  | .error e => e.code == "assert.contract.written"
-  | .ok () => false
+private def _guard_121 (_ : Unit) : Bool :=
+  match Recheck.DefAsserts.checkMidNoUnsafeInline .leaf midBypassSrc midBypassLam forgedInlineMid with
+    | .error e => e.code == "assert.contract.written"
+    | .ok () => false
 
 -- (2) `checkArtifact` (via `checkPreAnfAsserts`, even WITHOUT `cert.mid`) AND `checkWithReading`
 -- (`ixcc/cert/1`) both reject fail-closed with `code == "assert.contract.written"`!
-#guard match mkMidForgedZeroArtifact? with
-  | some art =>
-    let cert : Recheck.Cert := { mid := forgedInlineMid }
-    match Recheck.DefAsserts.checkArtifact .leaf art (some []),
-          Recheck.DefAsserts.checkWithReading emptyReading art cert with
-    | .error e1, .error e2 =>
-      e1.code == "assert.contract.written" && e2.code == "assert.contract.written"
-    | _, _ => false
-  | none => false
+private def _guard_122 (_ : Unit) : Bool :=
+  match mkMidForgedZeroArtifact? with
+    | some art =>
+      let cert : Recheck.Cert := { mid := forgedInlineMid }
+      match Recheck.DefAsserts.checkArtifact .leaf art (some []),
+            Recheck.DefAsserts.checkWithReading emptyReading art cert with
+      | .error e1, .error e2 =>
+        e1.code == "assert.contract.written" && e2.code == "assert.contract.written"
+      | _, _ => false
+    | none => false
 
 -- (3) `OptReplay.checkOptWithReading` (`ixcc/opt-cert/1`) rejects BOTH with `forgedInlineMid`
 -- AND even if `cert.mid` were empty (via `checkPreAnfAsserts`)!
-#guard match mkMidForgedOptArtifact? with
-  | some art =>
-    match Recheck.OptReplay.checkOptWithReading emptyReading art
-            { base := { mid := forgedInlineMid }, trace := default },
-          Recheck.OptReplay.checkOptWithReading emptyReading art
-            { base := default, trace := default } with
-    | .error e1, .error e2 =>
-      e1.code == "assert.contract.written" && e2.code == "assert.contract.written"
-    | _, _ => false
-  | none => false
+private def _guard_123 (_ : Unit) : Bool :=
+  match mkMidForgedOptArtifact? with
+    | some art =>
+      match Recheck.OptReplay.checkOptWithReading emptyReading art
+              { base := { mid := forgedInlineMid }, trace := default },
+            Recheck.OptReplay.checkOptWithReading emptyReading art
+              { base := default, trace := default } with
+      | .error e1, .error e2 =>
+        e1.code == "assert.contract.written" && e2.code == "assert.contract.written"
+      | _, _ => false
+    | none => false
 
 -- (4) Plain-RC route (`DefAsserts.check` with `lam := some midBypassLam` on the inlined/pruned FIR)
 -- rejects fail-closed via `checkPreAnfAsserts` with `code == "assert.contract.written"`!
-#guard match forgedInlinedAnf? with
-  | some anf =>
-    match Fir.lower anf with
-    | .ok fir =>
-      match buildLiveRcCtxs fir false with
-      | some (preCtx, _) =>
-        let ctx : Recheck.DefAsserts.CheckCtx :=
-          { preCtx with
-            lam := some midBypassLam
-            writtenOrigins := Recheck.DefAsserts.writtenContractOrigins midBypassSrc }
-        match Recheck.DefAsserts.check ctx .leaf none with
-        | .error e => e.code == "assert.contract.written"
-        | .ok () => false
-      | none => false
-    | .error _ => false
-  | none => false
+private def _guard_124 (_ : Unit) : Bool :=
+  match forgedInlinedAnf? with
+    | some anf =>
+      match Fir.lower anf with
+      | .ok fir =>
+        match buildLiveRcCtxs fir false with
+        | some (preCtx, _) =>
+          let ctx : Recheck.DefAsserts.CheckCtx :=
+            { preCtx with
+              lam := some midBypassLam
+              writtenOrigins := Recheck.DefAsserts.writtenContractOrigins midBypassSrc }
+          match Recheck.DefAsserts.check ctx .leaf none with
+          | .error e => e.code == "assert.contract.written"
+          | .ok () => false
+        | none => false
+      | .error _ => false
+    | none => false
 
 -- (5) Producer guard (`Recheck.withAssertedNoInline`) puts `991` into `noInlineOrigins` even when
 -- `asserts` is empty, so honest `Anf.Pipeline.produce` NEVER inlines/prunes `f`!
-#guard (Recheck.withAssertedNoInline emptyReading midBypassSrc {}).inline.noInlineOrigins.contains 991 == true
-#guard match Anf.Pipeline.produce (Recheck.withAssertedNoInline emptyReading midBypassSrc {}) midBypassLam with
-  | .ok tr =>
-    match Anf.Pipeline.run tr.cert midBypassLam with
-    | .ok anf => anf.size == 2
+private def _guard_125 (_ : Unit) : Bool :=
+  (Recheck.withAssertedNoInline emptyReading midBypassSrc {}).inline.noInlineOrigins.contains 991 == true
+private def _guard_126 (_ : Unit) : Bool :=
+  match Anf.Pipeline.produce (Recheck.withAssertedNoInline emptyReading midBypassSrc {}) midBypassLam with
+    | .ok tr =>
+      match Anf.Pipeline.run tr.cert midBypassLam with
+      | .ok anf => anf.size == 2
+      | .error _ => false
     | .error _ => false
-  | .error _ => false
 
 -- Positive control: valid helper `bump (@unique s : Pair) : @unique Pair := state(s.0 + 1, s.1)`
 -- with empty `asserts` (`emptyReading`) survives `Anf.Pipeline.produce (withAssertedNoInline ...)`,
@@ -1819,7 +1944,8 @@ private def validMidPositiveOk : Bool :=
               (Recheck.DefAsserts.check preCtx' .leaf none).isOk &&
               (Recheck.DefAsserts.check postCtx' .leaf none).isOk
 
-#guard validMidPositiveOk == true
+private def _guard_127 (_ : Unit) : Bool :=
+  validMidPositiveOk == true
 
 /-! ## `DefAsserts` gate outcomes on array-free programs
 
@@ -1847,15 +1973,162 @@ private def gateCodes (F : Fir.Program) (useDeep : Bool) (a : _root_.Ixon.DefAss
 
 -- Accepted: the struct update reuses its argument's cell statically; `@[no_rc]` on every function
 -- holds on `--rc on` and `--rc on --opt`.
-#guard arrayFree structUpdProg == true
-#guard gateCodes structUpdProg true noRcAssert == some ("ok", "ok")
+private def _guard_128 (_ : Unit) : Bool :=
+  arrayFree structUpdProg == true
+private def _guard_129 (_ : Unit) : Bool :=
+  gateCodes structUpdProg true noRcAssert == some ("ok", "ok")
 
 -- Refused: without contracts the list reversal counts and allocates; `@[no_rc]` and `@[no_alloc]`
 -- on every function are refused on both routes.
-#guard arrayFree listRevPlainProg == true
-#guard gateCodes listRevPlainProg false noRcAssert == some ("assert.no_rc", "assert.no_rc")
-#guard gateCodes listRevPlainProg false noAllocAssert == some ("assert.no_alloc", "assert.no_alloc")
-#guard arrayFree treePlainProg == true
-#guard gateCodes treePlainProg false noRcAssert == some ("assert.no_rc", "assert.no_rc")
+private def _guard_130 (_ : Unit) : Bool :=
+  arrayFree listRevPlainProg == true
+private def _guard_131 (_ : Unit) : Bool :=
+  gateCodes listRevPlainProg false noRcAssert == some ("assert.no_rc", "assert.no_rc")
+private def _guard_132 (_ : Unit) : Bool :=
+  gateCodes listRevPlainProg false noAllocAssert == some ("assert.no_alloc", "assert.no_alloc")
+private def _guard_133 (_ : Unit) : Bool :=
+  arrayFree treePlainProg == true
+private def _guard_134 (_ : Unit) : Bool :=
+  gateCodes treePlainProg false noRcAssert == some ("assert.no_rc", "assert.no_rc")
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Own.Plain.ContractTests"
+  r.check "L228" (_guard_1 ())
+  r.check "L229" (_guard_2 ())
+  r.check "L230" (_guard_3 ())
+  r.check "L231" (_guard_4 ())
+  r.check "L234" (_guard_5 ())
+  r.check "L235" (_guard_6 ())
+  r.check "L239" (_guard_7 ())
+  r.check "L240" (_guard_8 ())
+  r.check "L241" (_guard_9 ())
+  r.check "L242" (_guard_10 ())
+  r.check "L243" (_guard_11 ())
+  r.check "L252" (_guard_12 ())
+  r.check "L307" (_guard_13 ())
+  r.check "L308" (_guard_14 ())
+  r.check "L309" (_guard_15 ())
+  r.check "L310" (_guard_16 ())
+  r.check "L311" (_guard_17 ())
+  r.check "L312" (_guard_18 ())
+  r.check "L367" (_guard_19 ())
+  r.check "L368" (_guard_20 ())
+  r.check "L371" (_guard_21 ())
+  r.check "L372" (_guard_22 ())
+  r.check "L373" (_guard_23 ())
+  r.check "L374" (_guard_24 ())
+  r.check "L375" (_guard_25 ())
+  r.check "L376" (_guard_26 ())
+  r.check "L378" (_guard_27 ())
+  r.check "L388" (_guard_28 ())
+  r.check "L445" (_guard_29 ())
+  r.check "L446" (_guard_30 ())
+  r.check "L447" (_guard_31 ())
+  r.check "L448" (_guard_32 ())
+  r.check "L449" (_guard_33 ())
+  r.check "L450" (_guard_34 ())
+  r.check "L451" (_guard_35 ())
+  r.check "L453" (_guard_36 ())
+  r.check "L459" (_guard_37 ())
+  r.check "L464" (_guard_38 ())
+  r.check "L470" (_guard_39 ())
+  r.check "L481" (_guard_40 ())
+  r.check "L487" (_guard_41 ())
+  r.check "L499" (_guard_42 ())
+  r.check "L505" (_guard_43 ())
+  r.check "L511" (_guard_44 ())
+  r.check "L523" (_guard_45 ())
+  r.check "L532" (_guard_46 ())
+  r.check "L553" (_guard_47 ())
+  r.check "L562" (_guard_48 ())
+  r.check "L575" (_guard_49 ())
+  r.check "L583" (_guard_50 ())
+  r.check "L635" (_guard_51 ())
+  r.check "L636" (_guard_52 ())
+  r.check "L656" (_guard_53 ())
+  r.check "L657" (_guard_54 ())
+  r.check "L671" (_guard_55 ())
+  r.check "L672" (_guard_56 ())
+  r.check "L704" (_guard_57 ())
+  r.check "L707" (_guard_58 ())
+  r.check "L709" (_guard_59 ())
+  r.check "L729" (_guard_60 ())
+  r.check "L731" (_guard_61 ())
+  r.check "L736" (_guard_62 ())
+  r.check "L855" (_guard_63 ())
+  r.check "L868" (_guard_64 ())
+  r.check "L869" (_guard_65 ())
+  r.check "L870" (_guard_66 ())
+  r.check "L871" (_guard_67 ())
+  r.check "L910" (_guard_68 ())
+  r.check "L916" (_guard_69 ())
+  r.check "L929" (_guard_70 ())
+  r.check "L942" (_guard_71 ())
+  r.check "L952" (_guard_72 ())
+  r.check "L972" (_guard_73 ())
+  r.check "L982" (_guard_74 ())
+  r.check "L1015" (_guard_75 ())
+  r.check "L1033" (_guard_76 ())
+  r.check "L1034" (_guard_77 ())
+  r.check "L1035" (_guard_78 ())
+  r.check "L1081" (_guard_79 ())
+  r.check "L1097" (_guard_80 ())
+  r.check "L1120" (_guard_81 ())
+  r.check "L1146" (_guard_82 ())
+  r.check "L1191" (_guard_83 ())
+  r.check "L1193" (_guard_84 ())
+  r.check "L1195" (_guard_85 ())
+  r.check "L1197" (_guard_86 ())
+  r.check "L1223" (_guard_87 ())
+  r.check "L1224" (_guard_88 ())
+  r.check "L1277" (_guard_89 ())
+  r.check "L1278" (_guard_90 ())
+  r.check "L1281" (_guard_91 ())
+  r.check "L1294" (_guard_92 ())
+  r.check "L1295" (_guard_93 ())
+  r.check "L1296" (_guard_94 ())
+  r.check "L1299" (_guard_95 ())
+  r.check "L1302" (_guard_96 ())
+  r.check "L1322" (_guard_97 ())
+  r.check "L1323" (_guard_98 ())
+  r.check "L1391" (_guard_99 ())
+  r.check "L1400" (_guard_100 ())
+  r.check "L1406" (_guard_101 ())
+  r.check "L1414" (_guard_102 ())
+  r.check "L1421" (_guard_103 ())
+  r.check "L1428" (_guard_104 ())
+  r.check "L1438" (_guard_105 ())
+  r.check "L1450" (_guard_106 ())
+  r.check "L1453" (_guard_107 ())
+  r.check "L1485" (_guard_108 ())
+  r.check "L1489" (_guard_109 ())
+  r.check "L1525" (_guard_110 ())
+  r.check "L1526" (_guard_111 ())
+  r.check "L1528" (_guard_112 ())
+  r.check "L1532" (_guard_113 ())
+  r.check "L1536" (_guard_114 ())
+  r.check "L1561" (_guard_115 ())
+  r.check "L1562" (_guard_116 ())
+  r.check "L1563" (_guard_117 ())
+  r.check "L1565" (_guard_118 ())
+  r.check "L1585" (_guard_119 ())
+  r.check "L1646" (_guard_120 ())
+  r.check "L1698" (_guard_121 ())
+  r.check "L1704" (_guard_122 ())
+  r.check "L1716" (_guard_123 ())
+  r.check "L1729" (_guard_124 ())
+  r.check "L1748" (_guard_125 ())
+  r.check "L1749" (_guard_126 ())
+  r.check "L1822" (_guard_127 ())
+  r.check "L1850" (_guard_128 ())
+  r.check "L1851" (_guard_129 ())
+  r.check "L1855" (_guard_130 ())
+  r.check "L1856" (_guard_131 ())
+  r.check "L1857" (_guard_132 ())
+  r.check "L1858" (_guard_133 ())
+  r.check "L1859" (_guard_134 ())
+  r.finish
 
 end IxCCTests.Own.Plain.ContractTests

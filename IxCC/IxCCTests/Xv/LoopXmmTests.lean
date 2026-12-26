@@ -7,6 +7,7 @@ import IxCC.Xv.Validate.Check
 import IxCC.Xv.Stacking.Run
 import IxCC.X86.Encode
 import IxCCTests.Lir.Region
+import IxCCTests.GuardRunner
 
 /-!
 # Certified Cross-Block `XMM` Loop Promotion Tests (`IxCCTests.Xv.LoopXmmTests`)
@@ -23,6 +24,8 @@ End-to-end `#guard` suites exercising `Xv.Select.LoopXmm` across:
 4. Negative rejection controls: `.call` in loop, aliasing store to unknown base, overlapping
    same-base store (`[base + 8]`), `.vec16` in loop, and loop-mutated `base` register.
 -/
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Xv.LoopXmmTests
 
@@ -226,7 +229,7 @@ private def selectPreLoopXmm (p : Lir.Program) : Except Select.Error VProgram :=
 -- Test 2a: Pre-`LoopXmm` → `LoopXmm.optProgram` on 4-row 10-iteration loop, plus live `Select.select`:
 -- verifies `80 → 8` dynamic vload128+vstore128 ops, `validateLoopXmm`, full backend lowering + encode,
 -- and bit-exact `Xv.eval == Lir.eval` across all 16 `u32` state words.
-#guard
+private def _guard_1 (_ : Unit) : Bool :=
   match selectPreLoopXmm chacha4RowLir, Select.select chacha4RowLir with
   | .ok vp0, .ok vpLive =>
       let vpOpt := LoopXmm.optProgram vp0
@@ -257,7 +260,7 @@ private def selectPreLoopXmm (p : Lir.Program) : Except Select.Error VProgram :=
 -- Test 2b: Same 4-row 10-iteration loop with body scratch shifted off `xmm0..xmm3`:
 -- verifies `findPlan?` assigns dedicated physical registers `[xmm0, xmm1, xmm2, xmm3]`,
 -- `80 → 8` dynamic memory ops, full backend lowering + encode, and bit-exact `Xv.eval == Lir.eval`.
-#guard
+private def _guard_2 (_ : Unit) : Bool :=
   match selectPreLoopXmm chacha4RowLir with
   | .error _ => false
   | .ok vpRaw =>
@@ -331,7 +334,7 @@ private def aes1RowWhileLir : Lir.Program :=
 -- Test 3a: Guarded 1-row 9-iteration loop with `xmm0` promoted (`18 → 2`), full lowering + encode,
 -- bit-exact `Xv.eval == Lir.eval` at `N = 9`, AND zero-trip `N = 0` on unmapped pointer `0xdead0000`
 -- (both standalone pre-`LoopXmm` and live `Select.select`).
-#guard
+private def _guard_3 (_ : Unit) : Bool :=
   match selectPreLoopXmm aes1RowWhileLir, Select.select aes1RowWhileLir with
   | .ok vpRaw, .ok vpLive =>
       let vp0 := shiftProgXmms 1 vpRaw
@@ -396,19 +399,38 @@ private def checkRejectedWithInst (extra : Inst VReg) : Bool :=
               LoopXmm.optFunc fBad == fBad
 
 -- Negative 1: `.call` inside the loop must be rejected.
-#guard checkRejectedWithInst (.call 0 [] [])
+private def _guard_4 (_ : Unit) : Bool :=
+  checkRejectedWithInst (.call 0 [] [])
 
 -- Negative 2: Aliasing store through an unknown pointer (`base := some (.r 1)` ≠ `r 0`) must be rejected.
-#guard checkRejectedWithInst (.vec (.vstore128 { base := some (.r 1), disp := 0 } .xmm2))
+private def _guard_5 (_ : Unit) : Bool :=
+  checkRejectedWithInst (.vec (.vstore128 { base := some (.r 1), disp := 0 } .xmm2))
 
 -- Negative 3: Overlapping same-base store `[base + 8]` (overlaps `[base + 0, +16)`) must be rejected.
-#guard checkRejectedWithInst (.vec (.vstore128 { base := some (.r 0), disp := 8 } .xmm2))
+private def _guard_6 (_ : Unit) : Bool :=
+  checkRejectedWithInst (.vec (.vstore128 { base := some (.r 0), disp := 8 } .xmm2))
 
 -- Negative 4: `.vec16` inside the loop must be rejected.
-#guard checkRejectedWithInst (.vec16 .xor16 { base := some (.r 0), disp := 32 }
-  (some { base := some (.r 0), disp := 32 }) (some { base := some (.r 0), disp := 48 }))
+private def _guard_7 (_ : Unit) : Bool :=
+  checkRejectedWithInst (.vec16 .xor16 { base := some (.r 0), disp := 32 }
+    (some { base := some (.r 0), disp := 32 }) (some { base := some (.r 0), disp := 48 }))
 
 -- Negative 5: Loop mutating `base` register (`v0` redefined inside the loop body) must be rejected.
-#guard checkRejectedWithInst (.move 0 1)
+private def _guard_8 (_ : Unit) : Bool :=
+  checkRejectedWithInst (.move 0 1)
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Xv.LoopXmmTests"
+  r.check "L229" (_guard_1 ())
+  r.check "L260" (_guard_2 ())
+  r.check "L334" (_guard_3 ())
+  r.check "L399" (_guard_4 ())
+  r.check "L402" (_guard_5 ())
+  r.check "L405" (_guard_6 ())
+  r.check "L408" (_guard_7 ())
+  r.check "L412" (_guard_8 ())
+  r.finish
 
 end IxCCTests.Xv.LoopXmmTests

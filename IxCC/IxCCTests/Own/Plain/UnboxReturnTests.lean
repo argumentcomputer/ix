@@ -1,6 +1,7 @@
 import IxCC.Own.Plain.UnboxReturn
 import IxCC.Own.Plain.Proof.UnboxReturn
 import IxCC.Fir.WellFormed
+import IxCCTests.GuardRunner
 
 /-! # Certified Multi-Value Return Unboxing Tests (`IxCCTests.Own.Plain.UnboxReturnTests`)
 
@@ -19,6 +20,8 @@ Verifies `IxCC.Own.Plain.UnboxReturn` and its soundness theorems:
    non-tail self-calls, and out-of-range arities (`0` and `5`). -/
 
 set_option autoImplicit false
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Own.Plain.UnboxReturnTests
 
@@ -199,20 +202,31 @@ private def f0ArrPairCaller : Fun :=
 private def progArrPair : Program := mkProg [f0ArrPairCaller, f1ArrPair] [0, 1]
 private def progArrPairOpt : Program := UnboxReturn.run .leaf progArrPair
 
-#guard Fir.wellFormed progArrPair == true
-#guard Fir.wellFormed progArrPairOpt == true
-#guard funProjCount progArrPair 0 kProd2 == 2
-#guard funCtorCount progArrPairOpt 0 kProd2 == 0
-#guard funProjCount progArrPairOpt 0 kProd2 == 0
-#guard funHasCallTo progArrPairOpt 0 1 == false
+private def _guard_1 (_ : Unit) : Bool :=
+  Fir.wellFormed progArrPair == true
+private def _guard_2 (_ : Unit) : Bool :=
+  Fir.wellFormed progArrPairOpt == true
+private def _guard_3 (_ : Unit) : Bool :=
+  funProjCount progArrPair 0 kProd2 == 2
+private def _guard_4 (_ : Unit) : Bool :=
+  funCtorCount progArrPairOpt 0 kProd2 == 0
+private def _guard_5 (_ : Unit) : Bool :=
+  funProjCount progArrPairOpt 0 kProd2 == 0
+private def _guard_6 (_ : Unit) : Bool :=
+  funHasCallTo progArrPairOpt 0 1 == false
 -- Original callee preserved for export 1
-#guard funCtorCount progArrPairOpt 1 kProd2 == 1
-#guard checkParity progArrPair 0 [[0, 7], [3, 10], [5, 42]]
-#guard checkParity progArrPair 1 [[2, 9], [4, 1]]
+private def _guard_7 (_ : Unit) : Bool :=
+  funCtorCount progArrPairOpt 1 kProd2 == 1
+private def _guard_8 (_ : Unit) : Bool :=
+  checkParity progArrPair 0 [[0, 7], [3, 10], [5, 42]]
+private def _guard_9 (_ : Unit) : Bool :=
+  checkParity progArrPair 1 [[2, 9], [4, 1]]
 -- Exact numerical value: arr[n] = v + 1, sz = n + 1 => (v + 1) + (n + 1)
-#guard isOkNat (firRun progArrPairOpt (0, [3, 10]) 80) 15
-#guard resEq (Fir.run progArrPair 80 0 [.lit (.nat 3), .lit (.nat 10)])
-             (Fir.run progArrPairOpt 80 0 [.lit (.nat 3), .lit (.nat 10)])
+private def _guard_10 (_ : Unit) : Bool :=
+  isOkNat (firRun progArrPairOpt (0, [3, 10]) 80) 15
+private def _guard_11 (_ : Unit) : Bool :=
+  resEq (Fir.run progArrPair 80 0 [.lit (.nat 3), .lit (.nat 10)])
+               (Fir.run progArrPairOpt 80 0 [.lit (.nat 3), .lit (.nat 10)])
 
 /-! ## 3. Fixture 2: 3-tuple (`Array × Array × Nat`) and 4-tuple return unboxing -/
 
@@ -240,19 +254,28 @@ private def f0TripleCaller : Fun :=
 private def progTriple : Program := mkProg [f0TripleCaller, f1Triple] [0]
 private def progTripleOpt : Program := UnboxReturn.run .leaf progTriple
 
-#guard Fir.wellFormed progTriple == true
-#guard Fir.wellFormed progTripleOpt == true
-#guard funCtorCount progTripleOpt 0 kProd3 == 0
-#guard funProjCount progTripleOpt 0 kProd3 == 0
+private def _guard_12 (_ : Unit) : Bool :=
+  Fir.wellFormed progTriple == true
+private def _guard_13 (_ : Unit) : Bool :=
+  Fir.wellFormed progTripleOpt == true
+private def _guard_14 (_ : Unit) : Bool :=
+  funCtorCount progTripleOpt 0 kProd3 == 0
+private def _guard_15 (_ : Unit) : Bool :=
+  funProjCount progTripleOpt 0 kProd3 == 0
 -- Copy gate: with the callee (constant 1001) `@[no_rc]` and the caller (constant 1000)
 -- unasserted, the callee's body is not spliced into the caller; a `@[no_alloc]` caller takes it.
-#guard funHasCallTo (UnboxReturn.run ((Src.NatMap.leaf : CopyGate.Gate).insert 1001
-  { alloc := .noRc }) progTriple) 0 1 == true
-#guard funHasCallTo (UnboxReturn.run (((Src.NatMap.leaf : CopyGate.Gate).insert 1001
-  { alloc := .noRc }).insert 1000 { alloc := .noAlloc }) progTriple) 0 1 == false
-#guard funHasCallTo progTripleOpt 0 1 == false
-#guard checkParity progTriple 0 [[1, 5], [4, 20]]
-#guard isOkNat (firRun progTripleOpt (0, [4, 20]) 80) 74
+private def _guard_16 (_ : Unit) : Bool :=
+  funHasCallTo (UnboxReturn.run ((Src.NatMap.leaf : CopyGate.Gate).insert 1001
+    { alloc := .noRc }) progTriple) 0 1 == true
+private def _guard_17 (_ : Unit) : Bool :=
+  funHasCallTo (UnboxReturn.run (((Src.NatMap.leaf : CopyGate.Gate).insert 1001
+    { alloc := .noRc }).insert 1000 { alloc := .noAlloc }) progTriple) 0 1 == false
+private def _guard_18 (_ : Unit) : Bool :=
+  funHasCallTo progTripleOpt 0 1 == false
+private def _guard_19 (_ : Unit) : Bool :=
+  checkParity progTriple 0 [[1, 5], [4, 20]]
+private def _guard_20 (_ : Unit) : Bool :=
+  isOkNat (firRun progTripleOpt (0, [4, 20]) 80) 74
 
 private def f1Quad : Fun :=
   mkFun 1 [0, 1] <|
@@ -278,13 +301,20 @@ private def f0QuadCaller : Fun :=
 private def progQuad : Program := mkProg [f0QuadCaller, f1Quad] [0]
 private def progQuadOpt : Program := UnboxReturn.run .leaf progQuad
 
-#guard Fir.wellFormed progQuad == true
-#guard Fir.wellFormed progQuadOpt == true
-#guard funCtorCount progQuadOpt 0 kProd4 == 0
-#guard funProjCount progQuadOpt 0 kProd4 == 0
-#guard funHasCallTo progQuadOpt 0 1 == false
-#guard checkParity progQuad 0 [[2, 3], [5, 7]]
-#guard isOkNat (firRun progQuadOpt (0, [2, 3]) 80) 22
+private def _guard_21 (_ : Unit) : Bool :=
+  Fir.wellFormed progQuad == true
+private def _guard_22 (_ : Unit) : Bool :=
+  Fir.wellFormed progQuadOpt == true
+private def _guard_23 (_ : Unit) : Bool :=
+  funCtorCount progQuadOpt 0 kProd4 == 0
+private def _guard_24 (_ : Unit) : Bool :=
+  funProjCount progQuadOpt 0 kProd4 == 0
+private def _guard_25 (_ : Unit) : Bool :=
+  funHasCallTo progQuadOpt 0 1 == false
+private def _guard_26 (_ : Unit) : Bool :=
+  checkParity progQuad 0 [[2, 3], [5, 7]]
+private def _guard_27 (_ : Unit) : Bool :=
+  isOkNat (firRun progQuadOpt (0, [2, 3]) 80) 22
 
 /-! ## 4. Fixture 3: Self-tail-recursive (`tcall`) loop returning a 2-tuple -/
 
@@ -319,14 +349,21 @@ private def f0SelfRecCaller : Fun :=
 private def progSelfRec : Program := mkProg [f0SelfRecCaller, f1SelfRec] [0]
 private def progSelfRecOpt : Program := UnboxReturn.run .leaf progSelfRec
 
-#guard Fir.wellFormed progSelfRec == true
-#guard Fir.wellFormed progSelfRecOpt == true
-#guard funCtorCount progSelfRecOpt 0 kProd2 == 0
-#guard funProjCount progSelfRecOpt 0 kProd2 == 0
-#guard funHasCallTo progSelfRecOpt 0 1 == false
-#guard checkParity progSelfRec 0 [[1], [3], [5]] 200
+private def _guard_28 (_ : Unit) : Bool :=
+  Fir.wellFormed progSelfRec == true
+private def _guard_29 (_ : Unit) : Bool :=
+  Fir.wellFormed progSelfRecOpt == true
+private def _guard_30 (_ : Unit) : Bool :=
+  funCtorCount progSelfRecOpt 0 kProd2 == 0
+private def _guard_31 (_ : Unit) : Bool :=
+  funProjCount progSelfRecOpt 0 kProd2 == 0
+private def _guard_32 (_ : Unit) : Bool :=
+  funHasCallTo progSelfRecOpt 0 1 == false
+private def _guard_33 (_ : Unit) : Bool :=
+  checkParity progSelfRec 0 [[1], [3], [5]] 200
 -- For n = 4: arr[3]=1, arr[2]=2, arr[1]=3, arr[0]=4, acc=5 => 4 + 5 = 9
-#guard isOkNat (firRun progSelfRecOpt (0, [4]) 200) 9
+private def _guard_34 (_ : Unit) : Bool :=
+  isOkNat (firRun progSelfRecOpt (0, [4]) 200) 9
 
 /-! ## 5. Fixture 4: Internal recursive `jp` loop returning a 2-tuple -/
 
@@ -361,14 +398,21 @@ private def f0InternalJpCaller : Fun :=
 private def progInternalJp : Program := mkProg [f0InternalJpCaller, f1InternalJp] [0]
 private def progInternalJpOpt : Program := UnboxReturn.run .leaf progInternalJp
 
-#guard Fir.wellFormed progInternalJp == true
-#guard Fir.wellFormed progInternalJpOpt == true
-#guard funCtorCount progInternalJpOpt 0 kProd2 == 0
-#guard funProjCount progInternalJpOpt 0 kProd2 == 0
-#guard funHasCallTo progInternalJpOpt 0 1 == false
-#guard checkParity progInternalJp 0 [[1], [3], [5]] 200
+private def _guard_35 (_ : Unit) : Bool :=
+  Fir.wellFormed progInternalJp == true
+private def _guard_36 (_ : Unit) : Bool :=
+  Fir.wellFormed progInternalJpOpt == true
+private def _guard_37 (_ : Unit) : Bool :=
+  funCtorCount progInternalJpOpt 0 kProd2 == 0
+private def _guard_38 (_ : Unit) : Bool :=
+  funProjCount progInternalJpOpt 0 kProd2 == 0
+private def _guard_39 (_ : Unit) : Bool :=
+  funHasCallTo progInternalJpOpt 0 1 == false
+private def _guard_40 (_ : Unit) : Bool :=
+  checkParity progInternalJp 0 [[1], [3], [5]] 200
 -- For n = 3: i=3->s=3, i=2->s=5, i=1->s=6, arr[0]=6, final s=6 => 6 + 6 = 12
-#guard isOkNat (firRun progInternalJpOpt (0, [3]) 200) 12
+private def _guard_41 (_ : Unit) : Bool :=
+  isOkNat (firRun progInternalJpOpt (0, [3]) 200) 12
 
 /-! ## 6. Fixture 5: Mixed callers (non-escaping, pure escaping, partially escaping, exported) -/
 
@@ -429,31 +473,50 @@ private def progMixed : Program :=
   mkProg [f0NonEsc, f1PureEsc, f2MixedEsc, f3MkPair, f4TwoArmEsc] [0, 1, 2, 3, 4]
 private def progMixedOpt : Program := UnboxReturn.run .leaf progMixed
 
-#guard Fir.wellFormed progMixed == true
-#guard Fir.wellFormed progMixedOpt == true
+private def _guard_42 (_ : Unit) : Bool :=
+  Fir.wellFormed progMixed == true
+private def _guard_43 (_ : Unit) : Bool :=
+  Fir.wellFormed progMixedOpt == true
 -- Non-escaping caller: 0 ctor, 0 proj, no call to f3
-#guard funCtorCount progMixedOpt 0 kProd2 == 0
-#guard funProjCount progMixedOpt 0 kProd2 == 0
-#guard funHasCallTo progMixedOpt 0 3 == false
+private def _guard_44 (_ : Unit) : Bool :=
+  funCtorCount progMixedOpt 0 kProd2 == 0
+private def _guard_45 (_ : Unit) : Bool :=
+  funProjCount progMixedOpt 0 kProd2 == 0
+private def _guard_46 (_ : Unit) : Bool :=
+  funHasCallTo progMixedOpt 0 3 == false
 -- Pure escaping caller: left untouched, still calls f3
-#guard funHasCallTo progMixedOpt 1 3 == true
-#guard funCtorCount progMixedOpt 1 kProd2 == 0
+private def _guard_47 (_ : Unit) : Bool :=
+  funHasCallTo progMixedOpt 1 3 == true
+private def _guard_48 (_ : Unit) : Bool :=
+  funCtorCount progMixedOpt 1 kProd2 == 0
 -- Mixed caller: unboxed into jCont, 0 proj, lazy materialization on cold arm only (1 ctor)
-#guard funHasCallTo progMixedOpt 2 3 == false
-#guard funProjCount progMixedOpt 2 kProd2 == 0
-#guard funCtorCount progMixedOpt 2 kProd2 == 1
+private def _guard_49 (_ : Unit) : Bool :=
+  funHasCallTo progMixedOpt 2 3 == false
+private def _guard_50 (_ : Unit) : Bool :=
+  funProjCount progMixedOpt 2 kProd2 == 0
+private def _guard_51 (_ : Unit) : Bool :=
+  funCtorCount progMixedOpt 2 kProd2 == 1
 -- Exported callee f3 preserved
-#guard funCtorCount progMixedOpt 3 kProd2 == 1
+private def _guard_52 (_ : Unit) : Bool :=
+  funCtorCount progMixedOpt 3 kProd2 == 1
 -- Two-arm escaping caller: SSA-valid, 0 proj, 1 hoisted materialization + 1 outer ctor = 2
-#guard funHasCallTo progMixedOpt 4 3 == false
-#guard funProjCount progMixedOpt 4 kProd2 == 0
-#guard funCtorCount progMixedOpt 4 kProd2 == 2
+private def _guard_53 (_ : Unit) : Bool :=
+  funHasCallTo progMixedOpt 4 3 == false
+private def _guard_54 (_ : Unit) : Bool :=
+  funProjCount progMixedOpt 4 kProd2 == 0
+private def _guard_55 (_ : Unit) : Bool :=
+  funCtorCount progMixedOpt 4 kProd2 == 2
 -- Exact parity across all 5 exports (including both hot & cold arms of f2 and f4)
-#guard checkParity progMixed 0 [[3, 4], [10, 20]]
-#guard checkParity progMixed 1 [[3, 4], [10, 20]]
-#guard checkParity progMixed 2 [[3, 4, 0], [3, 4, 1], [10, 20, 0], [10, 20, 1]]
-#guard checkParity progMixed 3 [[3, 4], [10, 20]]
-#guard checkParity progMixed 4 [[3, 4, 0], [3, 4, 1], [10, 20, 0], [10, 20, 1]]
+private def _guard_56 (_ : Unit) : Bool :=
+  checkParity progMixed 0 [[3, 4], [10, 20]]
+private def _guard_57 (_ : Unit) : Bool :=
+  checkParity progMixed 1 [[3, 4], [10, 20]]
+private def _guard_58 (_ : Unit) : Bool :=
+  checkParity progMixed 2 [[3, 4, 0], [3, 4, 1], [10, 20, 0], [10, 20, 1]]
+private def _guard_59 (_ : Unit) : Bool :=
+  checkParity progMixed 3 [[3, 4], [10, 20]]
+private def _guard_60 (_ : Unit) : Bool :=
+  checkParity progMixed 4 [[3, 4, 0], [3, 4, 1], [10, 20, 0], [10, 20, 1]]
 
 /-! ## 7. Fixture 6: Direct `case` scrutiny elimination on returned product -/
 
@@ -471,13 +534,20 @@ private def f0CaseCaller : Fun :=
 private def progCase : Program := mkProg [f0CaseCaller, mkFun 1 [0, 1] f3MkPair.body] [0]
 private def progCaseOpt : Program := UnboxReturn.run .leaf progCase
 
-#guard Fir.wellFormed progCase == true
-#guard Fir.wellFormed progCaseOpt == true
-#guard funCtorCount progCaseOpt 0 kProd2 == 0
-#guard funProjCount progCaseOpt 0 kProd2 == 0
-#guard funHasCallTo progCaseOpt 0 1 == false
-#guard checkParity progCase 0 [[2, 8], [11, 19]]
-#guard isOkNat (firRun progCaseOpt (0, [2, 8]) 80) 13
+private def _guard_61 (_ : Unit) : Bool :=
+  Fir.wellFormed progCase == true
+private def _guard_62 (_ : Unit) : Bool :=
+  Fir.wellFormed progCaseOpt == true
+private def _guard_63 (_ : Unit) : Bool :=
+  funCtorCount progCaseOpt 0 kProd2 == 0
+private def _guard_64 (_ : Unit) : Bool :=
+  funProjCount progCaseOpt 0 kProd2 == 0
+private def _guard_65 (_ : Unit) : Bool :=
+  funHasCallTo progCaseOpt 0 1 == false
+private def _guard_66 (_ : Unit) : Bool :=
+  checkParity progCase 0 [[2, 8], [11, 19]]
+private def _guard_67 (_ : Unit) : Bool :=
+  isOkNat (firRun progCaseOpt (0, [2, 8]) 80) 13
 
 /-! ## 8. Fixture 7: Negative & safety controls (must NOT unbox) -/
 
@@ -486,14 +556,16 @@ private def f1UniqueContract : Fun :=
   mkFun 1 [0, 1] f3MkPair.body (result := .unique)
 
 private def progUniqueContract : Program := mkProg [f0CaseCaller, f1UniqueContract] [0]
-#guard funHasCallTo (UnboxReturn.run .leaf progUniqueContract) 0 1 == true
+private def _guard_68 (_ : Unit) : Bool :=
+  funHasCallTo (UnboxReturn.run .leaf progUniqueContract) 0 1 == true
 
 -- 8b. Callee with written param contract (`contracts := [.borrowed, .once]`)
 private def f1ParamContract : Fun :=
   mkFun 1 [0, 1] f3MkPair.body (contracts := [.borrowed, .once])
 
 private def progParamContract : Program := mkProg [f0CaseCaller, f1ParamContract] [0]
-#guard funHasCallTo (UnboxReturn.run .leaf progParamContract) 0 1 == true
+private def _guard_69 (_ : Unit) : Bool :=
+  funHasCallTo (UnboxReturn.run .leaf progParamContract) 0 1 == true
 
 -- 8c. Callee returning mixed constructors (`kLeft` vs `kRight`)
 private def f1MixedCtor : Fun :=
@@ -513,7 +585,8 @@ private def f0MixedCtorCaller : Fun :=
       none
 
 private def progMixedCtor : Program := mkProg [f0MixedCtorCaller, f1MixedCtor] [0]
-#guard funHasCallTo (UnboxReturn.run .leaf progMixedCtor) 0 1 == true
+private def _guard_70 (_ : Unit) : Bool :=
+  funHasCallTo (UnboxReturn.run .leaf progMixedCtor) 0 1 == true
 
 -- 8d. Callee returning a `Nat` constructor (`known.natSucc`)
 private def f1NatCtor : Fun :=
@@ -528,7 +601,8 @@ private def f0NatCtorCaller : Fun :=
     .ret (.var 2)
 
 private def progNatCtor : Program := mkProg [f0NatCtorCaller, f1NatCtor] [0]
-#guard funHasCallTo (UnboxReturn.run .leaf progNatCtor) 0 1 == true
+private def _guard_71 (_ : Unit) : Bool :=
+  funHasCallTo (UnboxReturn.run .leaf progNatCtor) 0 1 == true
 
 -- 8e. Callee with non-tail self-call (not tail-recursive)
 private def f1NonTailRec : Fun :=
@@ -551,7 +625,8 @@ private def f0NonTailCaller : Fun :=
     .ret (.var 2)
 
 private def progNonTail : Program := mkProg [f0NonTailCaller, f1NonTailRec] [0]
-#guard funHasCallTo (UnboxReturn.run .leaf progNonTail) 0 1 == true
+private def _guard_72 (_ : Unit) : Bool :=
+  funHasCallTo (UnboxReturn.run .leaf progNonTail) 0 1 == true
 
 -- 8f. Out-of-range arity: arity 0 (`ciUnit0`) and arity 17 (`> maxFields = 16`),
 -- while arity 5 (`ciProd5`) unboxes cleanly.
@@ -562,7 +637,8 @@ private def f0Unit0Caller : Fun :=
     .bind 1 (.call 1 [.var 0]) <|
     .case 1 [.mk kUnit0 (.ret (.var 0))] none
 private def progUnit0 : Program := mkProg [f0Unit0Caller, f1Unit0] [0]
-#guard funHasCallTo (UnboxReturn.run .leaf progUnit0) 0 1 == true
+private def _guard_73 (_ : Unit) : Bool :=
+  funHasCallTo (UnboxReturn.run .leaf progUnit0) 0 1 == true
 
 private def f1Prod5 : Fun :=
   mkFun 1 [0] <|
@@ -574,8 +650,10 @@ private def f0Prod5Caller : Fun :=
     .bind 2 (.proj 1 kProd5 0) <|
     .ret (.var 2)
 private def progProd5 : Program := mkProg [f0Prod5Caller, f1Prod5] [0]
-#guard funHasCallTo (UnboxReturn.run .leaf progProd5) 0 1 == false
-#guard checkParity progProd5 0 [[0], [7], [42]]
+private def _guard_74 (_ : Unit) : Bool :=
+  funHasCallTo (UnboxReturn.run .leaf progProd5) 0 1 == false
+private def _guard_75 (_ : Unit) : Bool :=
+  checkParity progProd5 0 [[0], [7], [42]]
 
 private def kProd17 : Key.CtorKey := .src 27
 private def ciProd17 : CtorInfo := mkCtor kProd17 0 17
@@ -590,6 +668,89 @@ private def f0Prod17Caller : Fun :=
     .ret (.var 2)
 private def progProd17 : Program :=
   { mkProg [f0Prod17Caller, f1Prod17] [0] with ctors := toLamCtor ciProd17 :: stdCtors }
-#guard funHasCallTo (UnboxReturn.run .leaf progProd17) 0 1 == true
+private def _guard_76 (_ : Unit) : Bool :=
+  funHasCallTo (UnboxReturn.run .leaf progProd17) 0 1 == true
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Own.Plain.UnboxReturnTests"
+  r.check "L202" (_guard_1 ())
+  r.check "L203" (_guard_2 ())
+  r.check "L204" (_guard_3 ())
+  r.check "L205" (_guard_4 ())
+  r.check "L206" (_guard_5 ())
+  r.check "L207" (_guard_6 ())
+  r.check "L209" (_guard_7 ())
+  r.check "L210" (_guard_8 ())
+  r.check "L211" (_guard_9 ())
+  r.check "L213" (_guard_10 ())
+  r.check "L214" (_guard_11 ())
+  r.check "L243" (_guard_12 ())
+  r.check "L244" (_guard_13 ())
+  r.check "L245" (_guard_14 ())
+  r.check "L246" (_guard_15 ())
+  r.check "L249" (_guard_16 ())
+  r.check "L251" (_guard_17 ())
+  r.check "L253" (_guard_18 ())
+  r.check "L254" (_guard_19 ())
+  r.check "L255" (_guard_20 ())
+  r.check "L281" (_guard_21 ())
+  r.check "L282" (_guard_22 ())
+  r.check "L283" (_guard_23 ())
+  r.check "L284" (_guard_24 ())
+  r.check "L285" (_guard_25 ())
+  r.check "L286" (_guard_26 ())
+  r.check "L287" (_guard_27 ())
+  r.check "L322" (_guard_28 ())
+  r.check "L323" (_guard_29 ())
+  r.check "L324" (_guard_30 ())
+  r.check "L325" (_guard_31 ())
+  r.check "L326" (_guard_32 ())
+  r.check "L327" (_guard_33 ())
+  r.check "L329" (_guard_34 ())
+  r.check "L364" (_guard_35 ())
+  r.check "L365" (_guard_36 ())
+  r.check "L366" (_guard_37 ())
+  r.check "L367" (_guard_38 ())
+  r.check "L368" (_guard_39 ())
+  r.check "L369" (_guard_40 ())
+  r.check "L371" (_guard_41 ())
+  r.check "L432" (_guard_42 ())
+  r.check "L433" (_guard_43 ())
+  r.check "L435" (_guard_44 ())
+  r.check "L436" (_guard_45 ())
+  r.check "L437" (_guard_46 ())
+  r.check "L439" (_guard_47 ())
+  r.check "L440" (_guard_48 ())
+  r.check "L442" (_guard_49 ())
+  r.check "L443" (_guard_50 ())
+  r.check "L444" (_guard_51 ())
+  r.check "L446" (_guard_52 ())
+  r.check "L448" (_guard_53 ())
+  r.check "L449" (_guard_54 ())
+  r.check "L450" (_guard_55 ())
+  r.check "L452" (_guard_56 ())
+  r.check "L453" (_guard_57 ())
+  r.check "L454" (_guard_58 ())
+  r.check "L455" (_guard_59 ())
+  r.check "L456" (_guard_60 ())
+  r.check "L474" (_guard_61 ())
+  r.check "L475" (_guard_62 ())
+  r.check "L476" (_guard_63 ())
+  r.check "L477" (_guard_64 ())
+  r.check "L478" (_guard_65 ())
+  r.check "L479" (_guard_66 ())
+  r.check "L480" (_guard_67 ())
+  r.check "L489" (_guard_68 ())
+  r.check "L496" (_guard_69 ())
+  r.check "L516" (_guard_70 ())
+  r.check "L531" (_guard_71 ())
+  r.check "L554" (_guard_72 ())
+  r.check "L564" (_guard_73 ())
+  r.check "L576" (_guard_74 ())
+  r.check "L577" (_guard_75 ())
+  r.check "L593" (_guard_76 ())
+  r.finish
 
 end IxCCTests.Own.Plain.UnboxReturnTests

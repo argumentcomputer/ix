@@ -5,6 +5,7 @@ import IxCC.Lir.Gc
 import IxCC.Lir.Proof.Gc
 import IxCC.Xv.Select.Basic
 import IxCCTests.Backend.Support
+import IxCCTests.GuardRunner
 
 /-!
 # Global `.text.cold` Suffix Splitting & Certified `Lir.Gc.compact` Tests
@@ -28,6 +29,8 @@ Verifies:
 -/
 
 set_option autoImplicit false
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.X86.ColdSplitTests
 
@@ -116,20 +119,21 @@ private def legacyOrder (p : X86.Program) (s : Layout.Shape) : Layout.Order :=
 
 -- 1a. `Order.produce` passes `Order.check`, emits a trailing `.text.cold` bucket, and
 -- strictly separates all hot blocks before all cold blocks across all functions.
-#guard stackedHotCold.any fun (p, s) =>
-  let o := Order.produce p s
-  let hotFlat := (o.take s.groups.length).flatten
-  let coldFlat := (o.drop s.groups.length).flatten
-  let flat := o.flatten
-  Order.check p s o &&
-  Order.check p s (legacyOrder p s) &&
-  o.length == s.groups.length + 1 &&
-  coldFlat.length ≥ 7 &&
-  hotFlat.all (fun b => !isColdInShape s b) &&
-  coldFlat.all (isColdInShape s) &&
-  -- Every hot block has a strictly smaller position in `flat` than every cold block
-  (flat.zipIdx.all fun (b, i) =>
-    if isColdInShape s b then i ≥ hotFlat.length else i < hotFlat.length)
+private def _guard_1 (_ : Unit) : Bool :=
+  stackedHotCold.any fun (p, s) =>
+    let o := Order.produce p s
+    let hotFlat := (o.take s.groups.length).flatten
+    let coldFlat := (o.drop s.groups.length).flatten
+    let flat := o.flatten
+    Order.check p s o &&
+    Order.check p s (legacyOrder p s) &&
+    o.length == s.groups.length + 1 &&
+    coldFlat.length ≥ 7 &&
+    hotFlat.all (fun b => !isColdInShape s b) &&
+    coldFlat.all (isColdInShape s) &&
+    -- Every hot block has a strictly smaller position in `flat` than every cold block
+    (flat.zipIdx.all fun (b, i) =>
+      if isColdInShape s b then i ≥ hotFlat.length else i < hotFlat.length)
 
 -- 1b. Strictly tighter hot block span AND strictly shorter hot `.text` byte span vs legacy interleaved layout
 private def hotSpanMetrics (p : X86.Program) (s : Layout.Shape) (o : Layout.Order) : Option (Nat × Nat) :=
@@ -149,33 +153,36 @@ private def hotSpanMetrics (p : X86.Program) (s : Layout.Shape) (o : Layout.Orde
               let maxByte := hotPos.foldl (fun acc idx => max acc (enc.output.blockOffsets[idx]?.getD 0)) 0
               some (maxIdx, maxByte)
 
-#guard stackedHotCold.any fun (p, s) =>
-  match hotSpanMetrics p s (Order.produce p s), hotSpanMetrics p s (legacyOrder p s) with
-  | some (idxNew, byteNew), some (idxOld, byteOld) =>
-      idxNew < idxOld && byteNew < byteOld
-  | _, _ => false
+private def _guard_2 (_ : Unit) : Bool :=
+  stackedHotCold.any fun (p, s) =>
+    match hotSpanMetrics p s (Order.produce p s), hotSpanMetrics p s (legacyOrder p s) with
+    | some (idxNew, byteNew), some (idxOld, byteOld) =>
+        idxNew < idxOld && byteNew < byteOld
+    | _, _ => false
 
 -- 1c. Negative controls on `Order.check`: hot block in coldTail, extra bucket, duplicate across hot/cold
-#guard stackedHotCold.any fun (p, s) =>
-  let o := Order.produce p s
-  let hotFlat := (o.take s.groups.length).flatten
-  let coldFlat := (o.drop s.groups.length).flatten
-  let hotSample := hotFlat.headD 0
-  -- Moving a hot block into `coldTail` fails `Order.check`
-  !Order.check p s ((o.take s.groups.length).map (fun g => g.filter (· != hotSample)) ++ [hotSample :: coldFlat]) &&
-  -- An extra trailing bucket (`length = groups.length + 2`) fails `Order.check`
-  !Order.check p s (o ++ [[]]) &&
-  -- Duplicating a hot block into `coldTail` fails `Order.check`
-  !Order.check p s (o.take s.groups.length ++ [hotSample :: coldFlat])
+private def _guard_3 (_ : Unit) : Bool :=
+  stackedHotCold.any fun (p, s) =>
+    let o := Order.produce p s
+    let hotFlat := (o.take s.groups.length).flatten
+    let coldFlat := (o.drop s.groups.length).flatten
+    let hotSample := hotFlat.headD 0
+    -- Moving a hot block into `coldTail` fails `Order.check`
+    !Order.check p s ((o.take s.groups.length).map (fun g => g.filter (· != hotSample)) ++ [hotSample :: coldFlat]) &&
+    -- An extra trailing bucket (`length = groups.length + 2`) fails `Order.check`
+    !Order.check p s (o ++ [[]]) &&
+    -- Duplicating a hot block into `coldTail` fails `Order.check`
+    !Order.check p s (o.take s.groups.length ++ [hotSample :: coldFlat])
 
 -- 1d. Full `Backend.emit` + 3-level parity (`Xl` == typed `X86` == ELF `ByteEval`) on both hot & cold paths!
-#guard match Backend.emit multiHotColdProg { provenance := testProv, reps := word1Reps, env := envRbp } with
-  | .error _ => false
-  | .ok art =>
-      ([[0], [1], [2], [3], [10], [99]] : List (List X86.Word)).all fun args =>
-        match runOne multiHotColdProg art [.word] envRbp 400 0 defaultBudget args (fuel := 20000) with
-        | .ok res => res.exit.isSome
-        | .error _ => false
+private def _guard_4 (_ : Unit) : Bool :=
+  match Backend.emit multiHotColdProg { provenance := testProv, reps := word1Reps, env := envRbp } with
+    | .error _ => false
+    | .ok art =>
+        ([[0], [1], [2], [3], [10], [99]] : List (List X86.Word)).all fun args =>
+          match runOne multiHotColdProg art [.word] envRbp 400 0 defaultBudget args (fuel := 20000) with
+          | .ok res => res.exit.isSome
+          | .error _ => false
 
 /-! ## 2. Certified Physical `Lir.Gc.compact` (120 → 20 Functions + Bit-Exact `Lir.eval` Parity) -/
 
@@ -237,45 +244,55 @@ private def big120Prog : Lir.Program :=
     if i % 6 == 0 then makeReachableFunc i else makeDeadFunc i
   { funcs := funcs.toArray, main := 0 }
 
-#guard big120Prog.funcs.size == 120
+private def _guard_5 (_ : Unit) : Bool :=
+  big120Prog.funcs.size == 120
 
 private def big120Compacted : Lir.Program × Array (Option FunId) :=
   Lir.Gc.compact [0] big120Prog
 
 -- Exact physical compaction: 120 functions → 20 functions (100 unreachable procs physically removed!)
-#guard big120Compacted.1.funcs.size == 20
-#guard big120Compacted.2.size == 120
-#guard (big120Compacted.2.toList.filter Option.isSome).length == 20
-#guard (big120Compacted.2.toList.filter Option.isNone).length == 100
+private def _guard_6 (_ : Unit) : Bool :=
+  big120Compacted.1.funcs.size == 20
+private def _guard_7 (_ : Unit) : Bool :=
+  big120Compacted.2.size == 120
+private def _guard_8 (_ : Unit) : Bool :=
+  (big120Compacted.2.toList.filter Option.isSome).length == 20
+private def _guard_9 (_ : Unit) : Bool :=
+  (big120Compacted.2.toList.filter Option.isNone).length == 100
 
 -- Every `i % 6 == 0` maps to `some (i / 6)` and every `i % 6 != 0` maps to `none`
-#guard (List.range 120).all fun i =>
-  if i % 6 == 0 then big120Compacted.2[i]? == some (some (i / 6))
-  else big120Compacted.2[i]? == some none
+private def _guard_10 (_ : Unit) : Bool :=
+  (List.range 120).all fun i =>
+    if i % 6 == 0 then big120Compacted.2[i]? == some (some (i / 6))
+    else big120Compacted.2[i]? == some none
 
 -- Idempotence: compacting an already-compacted program retains all 20 functions
-#guard (Lir.Gc.compact [big120Compacted.1.main] big120Compacted.1).1.funcs.size == 20
+private def _guard_11 (_ : Unit) : Bool :=
+  (Lir.Gc.compact [big120Compacted.1.main] big120Compacted.1).1.funcs.size == 20
 
 -- Bit-exact `Lir.eval` parity across diverse inputs (including recursion in fn 114 and tail-call in fn 108)
 private def emptyMem : X86.Memory :=
   { bytes := fun _ => 0, readable := fun _ => false, writable := fun _ => false }
 
-#guard ([0, 1, 3, 5, 8, 12] : List X86.Word).all fun x =>
-  let rOrig := Lir.eval big120Prog 500 [x] emptyMem 0
-  let rComp := Lir.eval big120Compacted.1 500 [x] emptyMem 0
-  match rOrig, rComp with
-  | .ok (v1, _), .ok (v2, _) => v1 == v2 && v1.length == 1
-  | _, _ => false
+private def _guard_12 (_ : Unit) : Bool :=
+  ([0, 1, 3, 5, 8, 12] : List X86.Word).all fun x =>
+    let rOrig := Lir.eval big120Prog 500 [x] emptyMem 0
+    let rComp := Lir.eval big120Compacted.1 500 [x] emptyMem 0
+    match rOrig, rComp with
+    | .ok (v1, _), .ok (v2, _) => v1 == v2 && v1.length == 1
+    | _, _ => false
 
 -- Exact value sanity check: for x = 0, tail-call adds 2 → fn 114 gets 2 ≤ 5 → returns 4; 18 calls add 18 → 22!
-#guard match Lir.eval big120Compacted.1 500 [0] emptyMem 0 with
-  | .ok ([v], _) => v == 22
-  | _ => false
+private def _guard_13 (_ : Unit) : Bool :=
+  match Lir.eval big120Compacted.1 500 [0] emptyMem 0 with
+    | .ok ([v], _) => v == 22
+    | _ => false
 
 -- For x = 6, tail-call adds 2 → fn 114 gets 8 → recurses 3 times to 5 (5*2 + 3*3 = 19) + 18 = 37!
-#guard match Lir.eval big120Compacted.1 500 [6] emptyMem 0 with
-  | .ok ([v], _) => v == 37
-  | _ => false
+private def _guard_14 (_ : Unit) : Bool :=
+  match Lir.eval big120Compacted.1 500 [6] emptyMem 0 with
+    | .ok ([v], _) => v == 37
+    | _ => false
 
 -- Multi-export compaction (`compactExports`): 2 `.sysvExport` roots + 50 dead procs → keeps both exports & callees
 private def multiExportLir : Lir.Program :=
@@ -296,20 +313,21 @@ private def multiExportLir : Lir.Program :=
       makeDeadFunc i
   { funcs := funcs.toArray, main := 0 }
 
-#guard match Lir.Gc.compactExports multiExportLir with
-  | (q, map) =>
-      q.funcs.size == 4 &&
-      match map[25]? with
-      | some (some b') =>
-          let okA := match Lir.eval multiExportLir 100 [7] emptyMem 0, Lir.eval q 100 [7] emptyMem 0 with
-            | .ok ([v1], _), .ok ([v2], _) => v1 == 17 && v2 == 17
-            | _, _ => false
-          let okB := match Lir.eval { multiExportLir with main := 25 } 100 [7] emptyMem 0,
-                           Lir.eval { q with main := b' } 100 [7] emptyMem 0 with
-            | .ok ([v1], _), .ok ([v2], _) => v1 == 24 && v2 == 24
-            | _, _ => false
-          okA && okB
-      | _ => false
+private def _guard_15 (_ : Unit) : Bool :=
+  match Lir.Gc.compactExports multiExportLir with
+    | (q, map) =>
+        q.funcs.size == 4 &&
+        match map[25]? with
+        | some (some b') =>
+            let okA := match Lir.eval multiExportLir 100 [7] emptyMem 0, Lir.eval q 100 [7] emptyMem 0 with
+              | .ok ([v1], _), .ok ([v2], _) => v1 == 17 && v2 == 17
+              | _, _ => false
+            let okB := match Lir.eval { multiExportLir with main := 25 } 100 [7] emptyMem 0,
+                             Lir.eval { q with main := b' } 100 [7] emptyMem 0 with
+              | .ok ([v1], _), .ok ([v2], _) => v1 == 24 && v2 == 24
+              | _, _ => false
+            okA && okB
+        | _ => false
 
 -- Out-of-bounds call target stays out-of-bounds (`stuck`) after compaction (never aliases fn 0)
 private def oobCallProg : Lir.Program :=
@@ -318,8 +336,31 @@ private def oobCallProg : Lir.Program :=
         blocks := #[{ body := #[.call [1] 99 [.v 0]], term := .ret [.v 1] }] }]
     main := 0 }
 
-#guard match Lir.eval oobCallProg 10 [1] emptyMem 0, Lir.eval (Lir.Gc.compact [0] oobCallProg).1 10 [1] emptyMem 0 with
-  | .stuck, .stuck => true
-  | _, _ => false
+private def _guard_16 (_ : Unit) : Bool :=
+  match Lir.eval oobCallProg 10 [1] emptyMem 0, Lir.eval (Lir.Gc.compact [0] oobCallProg).1 10 [1] emptyMem 0 with
+    | .stuck, .stuck => true
+    | _, _ => false
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "X86.ColdSplitTests"
+  r.check "L119" (_guard_1 ())
+  r.check "L152" (_guard_2 ())
+  r.check "L159" (_guard_3 ())
+  r.check "L172" (_guard_4 ())
+  r.check "L240" (_guard_5 ())
+  r.check "L246" (_guard_6 ())
+  r.check "L247" (_guard_7 ())
+  r.check "L248" (_guard_8 ())
+  r.check "L249" (_guard_9 ())
+  r.check "L252" (_guard_10 ())
+  r.check "L257" (_guard_11 ())
+  r.check "L263" (_guard_12 ())
+  r.check "L271" (_guard_13 ())
+  r.check "L276" (_guard_14 ())
+  r.check "L299" (_guard_15 ())
+  r.check "L321" (_guard_16 ())
+  r.finish
 
 end IxCCTests.X86.ColdSplitTests

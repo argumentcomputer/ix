@@ -4,6 +4,7 @@ import IxCC.Own.Plain.PreLoopAlias
 import IxCC.Own.Plain.Proof.PreLoopAlias
 import IxCC.Own.Plain.Proof.Owned.Program
 import IxCC.Own.Plain.Proof.Owned.EnsureUnique
+import IxCCTests.GuardRunner
 
 /-! # Join-Point `@unique` Propagation & Certification Tests (Pillar 3A-Own)
 
@@ -17,6 +18,8 @@ Verifies that:
 -/
 
 set_option autoImplicit false
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Own.Plain.UniqTests
 
@@ -64,7 +67,8 @@ private def arrLoopBody : Fir.Code :=
 private def arrLoopProg : Fir.Program := mkProg arrLoopBody
 
 -- 1. `liveMapArrJ` infers `retUnique = true` for `arrLoopProg` (impossible without join `@unique`!)
-#guard ((Live.liveMapArrJ arrLoopProg).2.2.getD 0 ([], false)).2 == true
+private def _guard_1 (_ : Unit) : Bool :=
+  ((Live.liveMapArrJ arrLoopProg).2.2.getD 0 ([], false)).2 == true
 
 -- 2. `inferJUniq` certifies both params `(v2, v3)` of `j0` as `@unique`!
 private def arrLoopRes := Live.liveMapArrJ arrLoopProg
@@ -73,15 +77,18 @@ private def arrLoopJUniq : JUniq :=
   inferJUniq (Ctx.entryWith [0] (arrLoopRes.2.1.getD 0 []) (arrLoopRes.2.2.getD 0 ([], false)).1)
     arrLoopCode arrLoopRes.2.1 arrLoopRes.2.2 arrLoopProg.ctors arrLoopProg.known
 
-#guard arrLoopJUniq.getD 0 [] == [true, true]
+private def _guard_2 (_ : Unit) : Bool :=
+  arrLoopJUniq.getD 0 [] == [true, true]
 
 -- 3. `checkOwnedJ` accepts `liveMapArrJ arrLoopProg` with `retUnique = true`!
-#guard checkOwnedJ arrLoopProg arrLoopRes.1 arrLoopRes.2.1 arrLoopRes.2.2 false
-  (ownSigs arrLoopProg arrLoopRes.1 arrLoopRes.2.1 arrLoopRes.2.2) == true
+private def _guard_3 (_ : Unit) : Bool :=
+  checkOwnedJ arrLoopProg arrLoopRes.1 arrLoopRes.2.1 arrLoopRes.2.2 false
+    (ownSigs arrLoopProg arrLoopRes.1 arrLoopRes.2.1 arrLoopRes.2.2) == true
 
 -- The checker infers no join masks: at the empty triple `j0`'s parameters are not `@unique`, so the
 -- `@unique` return of `v3` is refused.
-#guard checkOwnedJ arrLoopProg arrLoopRes.1 arrLoopRes.2.1 arrLoopRes.2.2 false {} == false
+private def _guard_4 (_ : Unit) : Bool :=
+  checkOwnedJ arrLoopProg arrLoopRes.1 arrLoopRes.2.1 arrLoopRes.2.2 false {} == false
 
 -- 4. Negative control: exported parameter `v0` (not `@unique`) passed into `j0` must clear `@unique`!
 private def aliasedLoopBody : Fir.Code :=
@@ -104,23 +111,28 @@ private def aliasedLoopJUniq : JUniq :=
     aliasedLoopCode aliasedLoopRes.2.1 aliasedLoopRes.2.2 aliasedLoopProg.ctors aliasedLoopProg.known
 
 -- `v0` is an exported (non-`@unique`) parameter, so param 1 (`v2`) of `j0` MUST be cleared to `false`!
-#guard aliasedLoopJUniq.getD 0 [] == [true, false]
-#guard ((aliasedLoopRes.2.2.getD 0 ([], false)).2) == false
-#guard checkOwnedJ aliasedLoopProg aliasedLoopRes.1 aliasedLoopRes.2.1 aliasedLoopRes.2.2 false
-  (ownSigs aliasedLoopProg aliasedLoopRes.1 aliasedLoopRes.2.1 aliasedLoopRes.2.2) == true
+private def _guard_5 (_ : Unit) : Bool :=
+  aliasedLoopJUniq.getD 0 [] == [true, false]
+private def _guard_6 (_ : Unit) : Bool :=
+  ((aliasedLoopRes.2.2.getD 0 ([], false)).2) == false
+private def _guard_7 (_ : Unit) : Bool :=
+  checkOwnedJ aliasedLoopProg aliasedLoopRes.1 aliasedLoopRes.2.1 aliasedLoopRes.2.2 false
+    (ownSigs aliasedLoopProg aliasedLoopRes.1 aliasedLoopRes.2.1 aliasedLoopRes.2.2) == true
 
 -- 5. Negative control: forging `j0 ↦ [true, true]` on `aliasedLoopCode` is REJECTED by `checkCode`!
 private def forgedJUniq : JUniq := Src.NatMap.insert .leaf 0 [true, true]
-#guard (checkCode .leaf (Ctx.entryWith [0] [] []) aliasedLoopCode .leaf .leaf false
-  aliasedLoopProg.ctors aliasedLoopProg.known forgedJUniq).isOk == false
+private def _guard_8 (_ : Unit) : Bool :=
+  (checkCode .leaf (Ctx.entryWith [0] [] []) aliasedLoopCode .leaf .leaf false
+    aliasedLoopProg.ctors aliasedLoopProg.known forgedJUniq).isOk == false
 
 -- 6. `PreLoopAlias`: inserts a fresh SSA alias before non-recursive jump into mutating `jp`!
 private def aliasedLoopPre := PreLoopAlias.run aliasedLoopProg
 private def aliasedLoopPreBody : Fir.Code :=
   match aliasedLoopPre.fun? 0 with | some fd => fd.body | none => .trap
-#guard match aliasedLoopPreBody with
-  | .jp 0 [1, 2] true _ (.bind v (.arg (.var 0)) (.jmp 0 [.lit (.nat 0), .var v'])) => v == v' && v ≥ 6
-  | _ => false
+private def _guard_9 (_ : Unit) : Bool :=
+  match aliasedLoopPreBody with
+    | .jp 0 [1, 2] true _ (.bind v (.arg (.var 0)) (.jmp 0 [.lit (.nat 0), .var v'])) => v == v' && v ≥ 6
+    | _ => false
 
 -- 7. `evalEnsureUnique`: pure no-op on unique (`live 1 .dyn`) & immediate, clones shared (`rc=2`) & static (`.rodata`)!
 private def testBody : Own.Body := { ctor := Fir.arrInfo 2, fields := [.lit (.nat 10), .lit (.nat 20)] }
@@ -129,33 +141,39 @@ private def mkTestHeap (rc : Nat) (m : Own.OMode) : Own.Heap :=
 private def env0 : Own.Env := Src.NatMap.insert .leaf 0 (.loc 0)
 
 -- Unique cell (`rc = 1, .dyn`): no-op (same location `0`, same heap size `1`)!
-#guard match evalEnsureUnique env0 (mkTestHeap 1 .dyn) 0 with
-  | .ok (.loc 0, H') => H'.size == 1 && H'.cell? 0 == some (.live 1 .dyn testBody)
-  | _ => false
+private def _guard_10 (_ : Unit) : Bool :=
+  match evalEnsureUnique env0 (mkTestHeap 1 .dyn) 0 with
+    | .ok (.loc 0, H') => H'.size == 1 && H'.cell? 0 == some (.live 1 .dyn testBody)
+    | _ => false
 
 -- Shared cell (`rc = 2, .dyn`): clones to fresh unique cell `1` (`rc = 1, .dyn`) and decrements cell `0` to `rc = 1`!
-#guard match evalEnsureUnique env0 (mkTestHeap 2 .dyn) 0 with
-  | .ok (.loc 1, H') =>
-    H'.size == 2 && H'.cell? 0 == some (.live 1 .dyn testBody) && H'.cell? 1 == some (.live 1 .dyn testBody)
-  | _ => false
+private def _guard_11 (_ : Unit) : Bool :=
+  match evalEnsureUnique env0 (mkTestHeap 2 .dyn) 0 with
+    | .ok (.loc 1, H') =>
+      H'.size == 2 && H'.cell? 0 == some (.live 1 .dyn testBody) && H'.cell? 1 == some (.live 1 .dyn testBody)
+    | _ => false
 
 -- Static `.rodata` cell (`rc = 0, .static`): clones to fresh unique cell `1` (`rc = 1, .dyn`), leaves static cell `0` intact!
-#guard match evalEnsureUnique env0 (mkTestHeap 0 .static) 0 with
-  | .ok (.loc 1, H') =>
-    H'.size == 2 && H'.cell? 0 == some (.live 0 .static testBody) && H'.cell? 1 == some (.live 1 .dyn testBody)
-  | _ => false
+private def _guard_12 (_ : Unit) : Bool :=
+  match evalEnsureUnique env0 (mkTestHeap 0 .static) 0 with
+    | .ok (.loc 1, H') =>
+      H'.size == 2 && H'.cell? 0 == some (.live 0 .static testBody) && H'.cell? 1 == some (.live 1 .dyn testBody)
+    | _ => false
 
 -- Empty array immediate `.ctor0 (Fir.arrInfo 0)`: pure no-op!
 private def envEmpty : Own.Env := Src.NatMap.insert .leaf 0 (.ctor0 (Fir.arrInfo 0))
-#guard match evalEnsureUnique envEmpty ({} : Own.Heap) 0 with
-  | .ok (.ctor0 c, H') => c == Fir.arrInfo 0 && H'.size == 0
-  | _ => false
+private def _guard_13 (_ : Unit) : Bool :=
+  match evalEnsureUnique envEmpty ({} : Own.Heap) 0 with
+    | .ok (.ctor0 c, H') => c == Fir.arrInfo 0 && H'.size == 0
+    | _ => false
 
 -- 8. `Ctx.ensureUnique`: consumes owned non-unique `v0` and certifies `v1` as `@unique` (and rejects unknown/double-bind)!
-#guard match (Ctx.entryWith [0] [] []).ensureUnique 1 0 with
-  | .ok Γ' => Γ'.isUniq 1 == true && Γ'.tokens 1 == 1 && Γ'.tokens 0 == 0
-  | .error _ => false
-#guard ((Ctx.entryWith [0] [] []).ensureUnique 0 0).isOk == false
+private def _guard_14 (_ : Unit) : Bool :=
+  match (Ctx.entryWith [0] [] []).ensureUnique 1 0 with
+    | .ok Γ' => Γ'.isUniq 1 == true && Γ'.tokens 1 == 1 && Γ'.tokens 0 == 0
+    | .error _ => false
+private def _guard_15 (_ : Unit) : Bool :=
+  ((Ctx.entryWith [0] [] []).ensureUnique 0 0).isOk == false
 
 -- 9. End-to-end pre-loop `ensureUnique` pipeline: `PreLoopAlias.run` -> `Live.liveMapArr` ->
 --    `checkOwned` -> `Certificate.proposalFull` -> `Certificate.admit`!
@@ -178,13 +196,17 @@ private def sharedArrPre := PreLoopAlias.run sharedArrProg
 private def sharedArrPreRes := Live.liveMapArr sharedArrPre
 -- `Live.liveMapArr` emits `.ensureUnique` for the pre-loop alias in `f1` and infers `retUnique = true`
 -- for `f1` even though `f1`'s parameter `v0` is shared (not `@unique`)!
-#guard mapHasEnsureUnique sharedArrPreRes.1 == true
-#guard ((sharedArrPreRes.2.2.getD 1 ([], false)).2) == true
-#guard checkOwned sharedArrPre sharedArrPreRes.1 sharedArrPreRes.2.1 sharedArrPreRes.2.2 == true
+private def _guard_16 (_ : Unit) : Bool :=
+  mapHasEnsureUnique sharedArrPreRes.1 == true
+private def _guard_17 (_ : Unit) : Bool :=
+  ((sharedArrPreRes.2.2.getD 1 ([], false)).2) == true
+private def _guard_18 (_ : Unit) : Bool :=
+  checkOwned sharedArrPre sharedArrPreRes.1 sharedArrPreRes.2.1 sharedArrPreRes.2.2 == true
 -- Certificate proposal (`proposalFull` -> `admit`) is admitted!
 private def sharedArrProposal :=
   Certificate.proposalFull sharedArrPre sharedArrPreRes.1 sharedArrPreRes.2.1 sharedArrPreRes.2.2
-#guard (Certificate.admit sharedArrPre sharedArrProposal).isOk == true
+private def _guard_19 (_ : Unit) : Bool :=
+  (Certificate.admit sharedArrPre sharedArrProposal).isOk == true
 
 -- 10. Negative control: mixing `.ensureUnique` with `.reset ... uniq := true` is REJECTED by `checkOwned`!
 private def boxKey : Key.CtorKey := .src 812
@@ -201,7 +223,8 @@ private def mixedBadCode : Code :=
   .ensureUnique 1 0
     (.reset 0 1 boxFirCtor [none] true
       (.reuse 2 0 boxFirCtor [.lit (.nat 0)] true (.ret (.var 2))))
-#guard checkOwned mixedSource (Src.NatMap.insert .leaf 0 mixedBadCode) .leaf .leaf == false
+private def _guard_20 (_ : Unit) : Bool :=
+  checkOwned mixedSource (Src.NatMap.insert .leaf 0 mixedBadCode) .leaf .leaf == false
 
 -- 11. Interprocedural `@unique` across non-recursive bounds-check `jp`s (captured-array promotion +
 --     redundant `ensureUnique` pruning): `f0` creates a fresh array and calls non-recursive helper `f1`
@@ -233,10 +256,14 @@ private def capJpProg : Fir.Program :=
 private def capJpPre := PreLoopAlias.run capJpProg
 private def capJpRes := Live.liveMapArr capJpPre
 -- `f1` gets `@unique` param 0 AND `@unique` return, with 0 runtime `ensureUnique` calls (pruned)!
-#guard capJpRes.2.2.getD 1 ([], false) == ([true], true)
-#guard mapHasEnsureUnique capJpRes.1 == false
-#guard checkOwned capJpPre capJpRes.1 capJpRes.2.1 capJpRes.2.2 == true
-#guard (Certificate.admit capJpPre (Certificate.proposalFull capJpPre capJpRes.1 capJpRes.2.1 capJpRes.2.2)).isOk == true
+private def _guard_21 (_ : Unit) : Bool :=
+  capJpRes.2.2.getD 1 ([], false) == ([true], true)
+private def _guard_22 (_ : Unit) : Bool :=
+  mapHasEnsureUnique capJpRes.1 == false
+private def _guard_23 (_ : Unit) : Bool :=
+  checkOwned capJpPre capJpRes.1 capJpRes.2.1 capJpRes.2.2 == true
+private def _guard_24 (_ : Unit) : Bool :=
+  (Certificate.admit capJpPre (Certificate.proposalFull capJpPre capJpRes.1 capJpRes.2.1 capJpRes.2.2)).isOk == true
 
 -- 12. Self-recursive mutator with `.proj`-derived self-call argument (e.g. divide-and-conquer
 --     recursion unpacking `(arr, pivot)` from a pair): `PreLoopAlias` wraps the `.proj` self-call
@@ -272,10 +299,14 @@ private def projSelfProg : Fir.Program :=
     known := { boolFalse := some boolFalseKey, boolTrue := some boolTrueKey } }
 private def projSelfPre := PreLoopAlias.run projSelfProg
 private def projSelfRes := Live.liveMapArr projSelfPre
-#guard ((projSelfRes.2.2.getD 1 ([], false)).1).getD 0 false == true
-#guard ((projSelfRes.2.2.getD 1 ([], false)).2) == true
-#guard checkOwned projSelfPre projSelfRes.1 projSelfRes.2.1 projSelfRes.2.2 == true
-#guard (Certificate.admit projSelfPre (Certificate.proposalFull projSelfPre projSelfRes.1 projSelfRes.2.1 projSelfRes.2.2)).isOk == true
+private def _guard_25 (_ : Unit) : Bool :=
+  ((projSelfRes.2.2.getD 1 ([], false)).1).getD 0 false == true
+private def _guard_26 (_ : Unit) : Bool :=
+  ((projSelfRes.2.2.getD 1 ([], false)).2) == true
+private def _guard_27 (_ : Unit) : Bool :=
+  checkOwned projSelfPre projSelfRes.1 projSelfRes.2.1 projSelfRes.2.2 == true
+private def _guard_28 (_ : Unit) : Bool :=
+  (Certificate.admit projSelfPre (Certificate.proposalFull projSelfPre projSelfRes.1 projSelfRes.2.1 projSelfRes.2.2)).isOk == true
 
 -- 13. Axiom hygiene fences: zero `sorryAx`, zero custom axioms!
 /-- info: 'IxCC.Own.Plain.PreLoopAlias.promoteJoinCaps_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -298,5 +329,39 @@ private def projSelfRes := Live.liveMapArr projSelfPre
 
 /-- info: 'IxCC.Own.Plain.checkOwnedFull_export_reclaims' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.checkOwnedFull_export_reclaims
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Own.Plain.UniqTests"
+  r.check "L67" (_guard_1 ())
+  r.check "L76" (_guard_2 ())
+  r.check "L79" (_guard_3 ())
+  r.check "L84" (_guard_4 ())
+  r.check "L107" (_guard_5 ())
+  r.check "L108" (_guard_6 ())
+  r.check "L109" (_guard_7 ())
+  r.check "L114" (_guard_8 ())
+  r.check "L121" (_guard_9 ())
+  r.check "L132" (_guard_10 ())
+  r.check "L137" (_guard_11 ())
+  r.check "L143" (_guard_12 ())
+  r.check "L150" (_guard_13 ())
+  r.check "L155" (_guard_14 ())
+  r.check "L158" (_guard_15 ())
+  r.check "L181" (_guard_16 ())
+  r.check "L182" (_guard_17 ())
+  r.check "L183" (_guard_18 ())
+  r.check "L187" (_guard_19 ())
+  r.check "L204" (_guard_20 ())
+  r.check "L236" (_guard_21 ())
+  r.check "L237" (_guard_22 ())
+  r.check "L238" (_guard_23 ())
+  r.check "L239" (_guard_24 ())
+  r.check "L275" (_guard_25 ())
+  r.check "L276" (_guard_26 ())
+  r.check "L277" (_guard_27 ())
+  r.check "L278" (_guard_28 ())
+  r.finish
 
 end IxCCTests.Own.Plain.UniqTests

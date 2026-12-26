@@ -1,6 +1,7 @@
 import IxCC.Secret
 import IxCC.X86.Ct.Zeroize
 import IxCC.X86.Ct.HwControl
+import IxCCTests.GuardRunner
 
 /-!
 # Tests & Axiom Fences for `Secret α`, Exit-Path Zeroization, & Hardware `DOIT` (`U1.10`–`U1.12`)
@@ -26,36 +27,50 @@ Covers:
    - `#guard_msgs in #print axioms` verifying standard axioms only across all key theorems.
 -/
 
+set_option compiler.extract_closed false
+
 namespace IxCCTests.X86.CtDoitTests
 
 open IxCC IxCC.X86 IxCC.X86.Ct
 
 /-! ## Section 1: `Secret α`, `ctSelect`, `ctSwap`, `SecretBuf n`, `ctZeroize` (`U1.10`) -/
 
-#guard (Secret.mk (42 : UInt64)).declassify == 42
-#guard (Secret.mk (0xdeadbeef : UInt64)).declassifyWith "test-audit" == 0xdeadbeef
-#guard ((Secret.mk (10 : UInt64)).map (· + 5)).declassify == 15
-#guard (Secret.zipWith (· ^^^ ·) (Secret.mk (0xf0 : UInt8)) (Secret.mk (0x0f : UInt8))).declassify == 0xff
+private def _guard_1 (_ : Unit) : Bool :=
+  (Secret.mk (42 : UInt64)).declassify == 42
+private def _guard_2 (_ : Unit) : Bool :=
+  (Secret.mk (0xdeadbeef : UInt64)).declassifyWith "test-audit" == 0xdeadbeef
+private def _guard_3 (_ : Unit) : Bool :=
+  ((Secret.mk (10 : UInt64)).map (· + 5)).declassify == 15
+private def _guard_4 (_ : Unit) : Bool :=
+  (Secret.zipWith (· ^^^ ·) (Secret.mk (0xf0 : UInt8)) (Secret.mk (0x0f : UInt8))).declassify == 0xff
 
-#guard (ctSelect (Secret.mk true) (Secret.mk (0xaaaa : UInt64)) (Secret.mk (0xbbbb : UInt64))).declassify == 0xaaaa
-#guard (ctSelect (Secret.mk false) (Secret.mk (0xaaaa : UInt64)) (Secret.mk (0xbbbb : UInt64))).declassify == 0xbbbb
+private def _guard_5 (_ : Unit) : Bool :=
+  (ctSelect (Secret.mk true) (Secret.mk (0xaaaa : UInt64)) (Secret.mk (0xbbbb : UInt64))).declassify == 0xaaaa
+private def _guard_6 (_ : Unit) : Bool :=
+  (ctSelect (Secret.mk false) (Secret.mk (0xaaaa : UInt64)) (Secret.mk (0xbbbb : UInt64))).declassify == 0xbbbb
 
-#guard (ctSelect64 (Secret.mk true) (Secret.mk 0x1122334455667788) (Secret.mk 0x99aabbccddeeff00)).declassify == 0x1122334455667788
-#guard (ctSelect64 (Secret.mk false) (Secret.mk 0x1122334455667788) (Secret.mk 0x99aabbccddeeff00)).declassify == 0x99aabbccddeeff00
-#guard (ctSelect32 (Secret.mk true) (Secret.mk 0x12345678) (Secret.mk 0x87654321)).declassify == 0x12345678
-#guard (ctSelect32 (Secret.mk false) (Secret.mk 0x12345678) (Secret.mk 0x87654321)).declassify == 0x87654321
-#guard (ctSelect8 (Secret.mk true) (Secret.mk 0xaa) (Secret.mk 0x55)).declassify == 0xaa
-#guard (ctSelect8 (Secret.mk false) (Secret.mk 0xaa) (Secret.mk 0x55)).declassify == 0x55
+private def _guard_7 (_ : Unit) : Bool :=
+  (ctSelect64 (Secret.mk true) (Secret.mk 0x1122334455667788) (Secret.mk 0x99aabbccddeeff00)).declassify == 0x1122334455667788
+private def _guard_8 (_ : Unit) : Bool :=
+  (ctSelect64 (Secret.mk false) (Secret.mk 0x1122334455667788) (Secret.mk 0x99aabbccddeeff00)).declassify == 0x99aabbccddeeff00
+private def _guard_9 (_ : Unit) : Bool :=
+  (ctSelect32 (Secret.mk true) (Secret.mk 0x12345678) (Secret.mk 0x87654321)).declassify == 0x12345678
+private def _guard_10 (_ : Unit) : Bool :=
+  (ctSelect32 (Secret.mk false) (Secret.mk 0x12345678) (Secret.mk 0x87654321)).declassify == 0x87654321
+private def _guard_11 (_ : Unit) : Bool :=
+  (ctSelect8 (Secret.mk true) (Secret.mk 0xaa) (Secret.mk 0x55)).declassify == 0xaa
+private def _guard_12 (_ : Unit) : Bool :=
+  (ctSelect8 (Secret.mk false) (Secret.mk 0xaa) (Secret.mk 0x55)).declassify == 0x55
 
-#guard
+private def _guard_13 (_ : Unit) : Bool :=
   let (x, y) := ctSwap (Secret.mk true) (Secret.mk (1 : UInt64)) (Secret.mk (2 : UInt64))
   x.declassify == 2 && y.declassify == 1
 
-#guard
+private def _guard_14 (_ : Unit) : Bool :=
   let (x, y) := ctSwap (Secret.mk false) (Secret.mk (1 : UInt64)) (Secret.mk (2 : UInt64))
   x.declassify == 1 && y.declassify == 2
 
-#guard
+private def _guard_15 (_ : Unit) : Bool :=
   let (x, y) := ctSwap64 (Secret.mk true) (Secret.mk 0x1111) (Secret.mk 0x2222)
   let (x', y') := ctSwap64 (Secret.mk true) x y
   x.declassify == 0x2222 && y.declassify == 0x1111 && x'.declassify == 0x1111 && y'.declassify == 0x2222
@@ -66,25 +81,34 @@ private def keyA : SecretBuf 32 :=
 private def keyB : SecretBuf 32 :=
   SecretBuf.ofFn fun i => Secret.mk (UInt8.ofNat (i.val * 13 + 9))
 
-#guard keyA.size == 32
-#guard (SecretBuf.ctEq keyA keyA).declassify == true
-#guard (SecretBuf.ctEq keyA keyB).declassify == false
-#guard (SecretBuf.ctEq keyA (keyA.set ⟨31, by decide⟩ (Secret.mk 0xff))).declassify == false
-#guard (SecretBuf.ctEq (SecretBuf.ctSelectBuf (Secret.mk true) keyA keyB) keyA).declassify == true
-#guard (SecretBuf.ctEq (SecretBuf.ctSelectBuf (Secret.mk false) keyA keyB) keyB).declassify == true
+private def _guard_16 (_ : Unit) : Bool :=
+  keyA.size == 32
+private def _guard_17 (_ : Unit) : Bool :=
+  (SecretBuf.ctEq keyA keyA).declassify == true
+private def _guard_18 (_ : Unit) : Bool :=
+  (SecretBuf.ctEq keyA keyB).declassify == false
+private def _guard_19 (_ : Unit) : Bool :=
+  (SecretBuf.ctEq keyA (keyA.set ⟨31, by decide⟩ (Secret.mk 0xff))).declassify == false
+private def _guard_20 (_ : Unit) : Bool :=
+  (SecretBuf.ctEq (SecretBuf.ctSelectBuf (Secret.mk true) keyA keyB) keyA).declassify == true
+private def _guard_21 (_ : Unit) : Bool :=
+  (SecretBuf.ctEq (SecretBuf.ctSelectBuf (Secret.mk false) keyA keyB) keyB).declassify == true
 
-#guard
+private def _guard_22 (_ : Unit) : Bool :=
   let clearedA := ctZeroize keyA
   let clearedB := ctZeroize keyB
   (SecretBuf.ctEq clearedA (SecretBuf.zero 32)).declassify &&
   (SecretBuf.ctEq clearedA clearedB).declassify &&
   clearedA.declassifyBytes.all (· == 0)
 
-#guard (Secret.ctZeroizeWord (Secret.mk 0xdeadbeefcafebabe)).declassify == 0
+private def _guard_23 (_ : Unit) : Bool :=
+  (Secret.ctZeroizeWord (Secret.mk 0xdeadbeefcafebabe)).declassify == 0
 
 -- Redacting `Repr` prevents secret values from leaking through formatting
-#guard reprStr (Secret.mk (0xdeadbeef : UInt64)) == "Secret.<redacted>"
-#guard reprStr keyA == "SecretBuf(32).<redacted>"
+private def _guard_24 (_ : Unit) : Bool :=
+  reprStr (Secret.mk (0xdeadbeef : UInt64)) == "Secret.<redacted>"
+private def _guard_25 (_ : Unit) : Bool :=
+  reprStr keyA == "SecretBuf(32).<redacted>"
 
 /-! ## Section 2: Exit-Path Zeroization Verifier (`U1.11` `Zeroize.lean`) -/
 
@@ -196,7 +220,8 @@ private def testPosZeroizedArx : Bool :=
             fin.core.readReg .rax == 0
       okCt && okZero && okConcrete
 
-#guard testPosZeroizedArx == true
+private def _guard_26 (_ : Unit) : Bool :=
+  testPosZeroizedArx == true
 
 /-! ### Positive 2: Zeroized Frame + Stack Spill (GPR & XMM) + AES-NI -/
 
@@ -254,7 +279,8 @@ private def testPosZeroizedSpillXmm : Bool :=
             fin.core.memory.read128 (stackTop - 32) == 0
       okCt && okZero && okConcrete
 
-#guard testPosZeroizedSpillXmm == true
+private def _guard_27 (_ : Unit) : Bool :=
+  testPosZeroizedSpillXmm == true
 
 /-! ### Positive 3: Two-Branch CFG Where Both Exit Paths Zeroize -/
 
@@ -298,7 +324,8 @@ private def testPosTwoBranchZeroized : Bool :=
       let pol := mkZeroPolicy [.rdi]
       checkExitZeroizeProgram checked textBase pol
 
-#guard testPosTwoBranchZeroized == true
+private def _guard_28 (_ : Unit) : Bool :=
+  testPosTwoBranchZeroized == true
 
 /-! ### Positive 4: Exempted Secret Return Register (`allowedSecretOutGprs := [.rax]`) -/
 
@@ -321,7 +348,8 @@ private def testPosAllowedSecretReturn : Bool :=
       let pol := mkZeroPolicy [.rdi, .rsi] (allowedOutGprs := [.rax])
       checkExitZeroizeProgram checked textBase pol
 
-#guard testPosAllowedSecretReturn == true
+private def _guard_29 (_ : Unit) : Bool :=
+  testPosAllowedSecretReturn == true
 
 /-! ### Negative 1: Skipped Scratch GPR Zeroization (`r8` left dirty) -/
 
@@ -346,7 +374,8 @@ private def testNegSkippedGprZero : Bool :=
       | .error v => v.kind == .unzeroedGpr .r8
       | .ok _ => false
 
-#guard testNegSkippedGprZero == true
+private def _guard_30 (_ : Unit) : Bool :=
+  testNegSkippedGprZero == true
 
 /-! ### Negative 2: Skipped XMM Zeroization (`xmm0` left dirty) -/
 
@@ -370,7 +399,8 @@ private def testNegSkippedXmmZero : Bool :=
       | .error v => v.kind == .unzeroedXmm .xmm0
       | .ok _ => false
 
-#guard testNegSkippedXmmZero == true
+private def _guard_31 (_ : Unit) : Bool :=
+  testNegSkippedXmmZero == true
 
 /-! ### Negative 3: Skipped Stack Spill-Slot Zeroization (`[rbp - 8]` left dirty) -/
 
@@ -403,7 +433,8 @@ private def testNegSkippedSpillZero : Bool :=
           | _ => false
       | .ok _ => false
 
-#guard testNegSkippedSpillZero == true
+private def _guard_32 (_ : Unit) : Bool :=
+  testNegSkippedSpillZero == true
 
 /-! ### Negative 4: Partial Stack Spill-Slot Zeroization (4 of 8 bytes cleared) -/
 
@@ -437,7 +468,8 @@ private def testNegPartialSpillZero : Bool :=
           | _ => false
       | .ok _ => false
 
-#guard testNegPartialSpillZero == true
+private def _guard_33 (_ : Unit) : Bool :=
+  testNegPartialSpillZero == true
 
 /-! ### Negative 5: Partial-Register Zeroization (`mov r8b, 0` leaves upper 56 bits secret) -/
 
@@ -462,7 +494,8 @@ private def testNegPartialRegZero : Bool :=
       | .error v => v.kind == .unzeroedGpr .r8
       | .ok _ => false
 
-#guard testNegPartialRegZero == true
+private def _guard_34 (_ : Unit) : Bool :=
+  testNegPartialRegZero == true
 
 /-! ### Negative 6: Pushed Secret Left in Stack Red Zone After `pop` -/
 
@@ -491,7 +524,8 @@ private def testNegPushedSecretRemanence : Bool :=
           | _ => false
       | .ok _ => false
 
-#guard testNegPushedSecretRemanence == true
+private def _guard_35 (_ : Unit) : Bool :=
+  testNegPushedSecretRemanence == true
 
 /-! ### Negative 7: One Exit Branch Zeroes `r8`, Second Exit Branch Forgets `r8` -/
 
@@ -518,7 +552,8 @@ private def testNegOneBranchUnzeroed : Bool :=
       | .error v => v.kind == .unzeroedGpr .r8
       | .ok _ => false
 
-#guard testNegOneBranchUnzeroed == true
+private def _guard_36 (_ : Unit) : Bool :=
+  testNegOneBranchUnzeroed == true
 
 /-! ### Negative 8: Secret Stack Slot Under `memDefault := .pub` Read Into Unzeroed GPR -/
 
@@ -552,7 +587,8 @@ private def testNegSecretStackSlotUnderPubDefault : Bool :=
       | .error v => v.kind == .unzeroedGpr .r8
       | .ok _ => false
 
-#guard testNegSecretStackSlotUnderPubDefault == true
+private def _guard_37 (_ : Unit) : Bool :=
+  testNegSecretStackSlotUnderPubDefault == true
 
 /-! ### Negative 9: Secret-Indexed Memory Address Bypass (`mov r8, [rdi]`) -/
 
@@ -585,7 +621,8 @@ private def testNegSecretMemAddrBypass : Bool :=
           | _ => false
       | .ok _ => false
 
-#guard testNegSecretMemAddrBypass == true
+private def _guard_38 (_ : Unit) : Bool :=
+  testNegSecretMemAddrBypass == true
 
 /-! ### Negative 10: Secret-Branch Implicit-Flow Bypass (`test rdi, 1; jz ...`) -/
 
@@ -612,7 +649,8 @@ private def testNegSecretBranchBypass : Bool :=
           | _ => false
       | .ok _ => false
 
-#guard testNegSecretBranchBypass == true
+private def _guard_39 (_ : Unit) : Bool :=
+  testNegSecretBranchBypass == true
 
 /-! ### Negative 11: Non-Zero Overwrite (`mov r8, 1`) Does Not Satisfy Zeroization -/
 
@@ -636,7 +674,8 @@ private def testNegNonZeroOverwrite : Bool :=
       | .error v => v.kind == .unzeroedGpr .r8
       | .ok _ => false
 
-#guard testNegNonZeroOverwrite == true
+private def _guard_40 (_ : Unit) : Bool :=
+  testNegNonZeroOverwrite == true
 
 /-! ### Negative 12: Indexed Stack Spill (`mov [rsp + rcx*8 - 16], rdi`) Refused -/
 
@@ -664,7 +703,8 @@ private def testNegIndexedStackSpill : Bool :=
       | .error v => v.kind == .untrackableStackSpill
       | .ok _ => false
 
-#guard testNegIndexedStackSpill == true
+private def _guard_41 (_ : Unit) : Bool :=
+  testNegIndexedStackSpill == true
 
 /-! ### Negative 13: Derived-Pointer Stack Spill (`lea rax, [rsp - 16]; mov [rax], rdi`
 and `lea rax, [rsp + rcx*8 - 16]; mov [rax], rdi`) Refused -/
@@ -721,50 +761,84 @@ private def testNegDerivedPtrStackSpill : Bool :=
         | .ok _ => false
   ok1 && ok2
 
-#guard testNegDerivedPtrStackSpill == true
+private def _guard_42 (_ : Unit) : Bool :=
+  testNegDerivedPtrStackSpill == true
 
 /-! ## Section 3: Hardware `DOIT` Whitelist & Startup Probe (`U1.12` `HwControl.lean`) -/
 
 -- Positive DOIT whitelist checks
-#guard isDataIndependentTiming .add == true
-#guard isDataIndependentTiming .sub == true
-#guard isDataIndependentTiming .xor == true
-#guard isDataIndependentTiming .and == true
-#guard isDataIndependentTiming .or == true
-#guard isDataIndependentTiming .imul == true
-#guard isDataIndependentTiming .mul == true
-#guard isDataIndependentTiming .mulx == true
-#guard isDataIndependentTiming (.cmovcc .eq) == true
-#guard isDataIndependentTiming (.setcc .ne) == true
-#guard isDataIndependentTiming .mov == true
-#guard isDataIndependentTiming .lea == true
-#guard isDataIndependentTiming .bswap == true
-#guard isDataIndependentTiming .popcnt == true
-#guard isDataIndependentTiming .adcx == true
-#guard isDataIndependentTiming .adox == true
-#guard isDataIndependentTiming .rorx == true
-#guard isDataIndependentTiming .pxor == true
-#guard isDataIndependentTiming .paddd == true
-#guard isDataIndependentTiming .pshufb == true
-#guard isDataIndependentTiming .aesenc == true
-#guard isDataIndependentTiming .aesenclast == true
+private def _guard_43 (_ : Unit) : Bool :=
+  isDataIndependentTiming .add == true
+private def _guard_44 (_ : Unit) : Bool :=
+  isDataIndependentTiming .sub == true
+private def _guard_45 (_ : Unit) : Bool :=
+  isDataIndependentTiming .xor == true
+private def _guard_46 (_ : Unit) : Bool :=
+  isDataIndependentTiming .and == true
+private def _guard_47 (_ : Unit) : Bool :=
+  isDataIndependentTiming .or == true
+private def _guard_48 (_ : Unit) : Bool :=
+  isDataIndependentTiming .imul == true
+private def _guard_49 (_ : Unit) : Bool :=
+  isDataIndependentTiming .mul == true
+private def _guard_50 (_ : Unit) : Bool :=
+  isDataIndependentTiming .mulx == true
+private def _guard_51 (_ : Unit) : Bool :=
+  isDataIndependentTiming (.cmovcc .eq) == true
+private def _guard_52 (_ : Unit) : Bool :=
+  isDataIndependentTiming (.setcc .ne) == true
+private def _guard_53 (_ : Unit) : Bool :=
+  isDataIndependentTiming .mov == true
+private def _guard_54 (_ : Unit) : Bool :=
+  isDataIndependentTiming .lea == true
+private def _guard_55 (_ : Unit) : Bool :=
+  isDataIndependentTiming .bswap == true
+private def _guard_56 (_ : Unit) : Bool :=
+  isDataIndependentTiming .popcnt == true
+private def _guard_57 (_ : Unit) : Bool :=
+  isDataIndependentTiming .adcx == true
+private def _guard_58 (_ : Unit) : Bool :=
+  isDataIndependentTiming .adox == true
+private def _guard_59 (_ : Unit) : Bool :=
+  isDataIndependentTiming .rorx == true
+private def _guard_60 (_ : Unit) : Bool :=
+  isDataIndependentTiming .pxor == true
+private def _guard_61 (_ : Unit) : Bool :=
+  isDataIndependentTiming .paddd == true
+private def _guard_62 (_ : Unit) : Bool :=
+  isDataIndependentTiming .pshufb == true
+private def _guard_63 (_ : Unit) : Bool :=
+  isDataIndependentTiming .aesenc == true
+private def _guard_64 (_ : Unit) : Bool :=
+  isDataIndependentTiming .aesenclast == true
 
 -- Negative DOIT whitelist checks (variable-time ops excluded!)
-#guard isDataIndependentTiming .div == false
-#guard isDataIndependentTiming .bsr == false
+private def _guard_65 (_ : Unit) : Bool :=
+  isDataIndependentTiming .div == false
+private def _guard_66 (_ : Unit) : Bool :=
+  isDataIndependentTiming .bsr == false
 
 -- Operation-level shift-count secrecy checks
-#guard isDataIndependentTimingOp { mn := .rol, w := .w32, form := .MI } true == true
-#guard isDataIndependentTimingOp { mn := .shl, w := .w64, form := .MC } false == true
-#guard isDataIndependentTimingOp { mn := .shl, w := .w64, form := .MC } true == false
-#guard isDataIndependentTimingOp { mn := .shlx, w := .w64, form := .RMV } false == true
-#guard isDataIndependentTimingOp { mn := .shlx, w := .w64, form := .RMV } true == false
-#guard isDataIndependentTimingOp { mn := .div, w := .w64, form := .M } false == false
-#guard isDataIndependentTimingOp { mn := .bsr, w := .w64, form := .RM } false == false
+private def _guard_67 (_ : Unit) : Bool :=
+  isDataIndependentTimingOp { mn := .rol, w := .w32, form := .MI } true == true
+private def _guard_68 (_ : Unit) : Bool :=
+  isDataIndependentTimingOp { mn := .shl, w := .w64, form := .MC } false == true
+private def _guard_69 (_ : Unit) : Bool :=
+  isDataIndependentTimingOp { mn := .shl, w := .w64, form := .MC } true == false
+private def _guard_70 (_ : Unit) : Bool :=
+  isDataIndependentTimingOp { mn := .shlx, w := .w64, form := .RMV } false == true
+private def _guard_71 (_ : Unit) : Bool :=
+  isDataIndependentTimingOp { mn := .shlx, w := .w64, form := .RMV } true == false
+private def _guard_72 (_ : Unit) : Bool :=
+  isDataIndependentTimingOp { mn := .div, w := .w64, form := .M } false == false
+private def _guard_73 (_ : Unit) : Bool :=
+  isDataIndependentTimingOp { mn := .bsr, w := .w64, form := .RM } false == false
 
 -- Program-level DOIT check (positive vs negative containing div/bsr)
-#guard programAllDit posZeroizedArx == true
-#guard programAllDit posZeroizedSpillXmm == true
+private def _guard_74 (_ : Unit) : Bool :=
+  programAllDit posZeroizedArx == true
+private def _guard_75 (_ : Unit) : Bool :=
+  programAllDit posZeroizedSpillXmm == true
 
 private def progWithDiv : Program :=
   { entry := 0
@@ -780,8 +854,10 @@ private def progWithBsr : Program :=
       terminator := .ret
     }] }
 
-#guard programAllDit progWithDiv == false
-#guard programAllDit progWithBsr == false
+private def _guard_76 (_ : Unit) : Bool :=
+  programAllDit progWithDiv == false
+private def _guard_77 (_ : Unit) : Bool :=
+  programAllDit progWithBsr == false
 
 -- Startup probe checks: x86-64 DOIT, AArch64 PSTATE.DIT, RISC-V Zkt
 private def defaultHwCtl : HwTimingControl := {}
@@ -791,31 +867,44 @@ private def x86DoitReady : X86DoitState :=
     archCapabilitiesMsr := some X86DoitConstants.archCapsDoitmMask
     uarchMiscCtlMsr := some X86DoitConstants.uarchMiscCtlDoitmEnableMask }
 
-#guard defaultHwCtl.runStartupProbe (.x86_64 x86DoitReady) == .proceed .x86_64
-#guard defaultHwCtl.runStartupProbe (.x86_64 { x86DoitReady with cpuidLeaf7Edx := 0 }) ==
-    .failClosed 126 .x86MissingArchCapabilities
-#guard defaultHwCtl.runStartupProbe (.x86_64 { x86DoitReady with archCapabilitiesMsr := some 0 }) ==
-    .failClosed 126 .x86MissingDoitmCapability
-#guard defaultHwCtl.runStartupProbe (.x86_64 { x86DoitReady with archCapabilitiesMsr := none }) ==
-    .failClosed 126 .x86MissingDoitmCapability
-#guard defaultHwCtl.runStartupProbe (.x86_64 { x86DoitReady with uarchMiscCtlMsr := some 0 }) ==
-    .failClosed 126 .x86DoitmNotEnabled
+private def _guard_78 (_ : Unit) : Bool :=
+  defaultHwCtl.runStartupProbe (.x86_64 x86DoitReady) == .proceed .x86_64
+private def _guard_79 (_ : Unit) : Bool :=
+  defaultHwCtl.runStartupProbe (.x86_64 { x86DoitReady with cpuidLeaf7Edx := 0 }) ==
+      .failClosed 126 .x86MissingArchCapabilities
+private def _guard_80 (_ : Unit) : Bool :=
+  defaultHwCtl.runStartupProbe (.x86_64 { x86DoitReady with archCapabilitiesMsr := some 0 }) ==
+      .failClosed 126 .x86MissingDoitmCapability
+private def _guard_81 (_ : Unit) : Bool :=
+  defaultHwCtl.runStartupProbe (.x86_64 { x86DoitReady with archCapabilitiesMsr := none }) ==
+      .failClosed 126 .x86MissingDoitmCapability
+private def _guard_82 (_ : Unit) : Bool :=
+  defaultHwCtl.runStartupProbe (.x86_64 { x86DoitReady with uarchMiscCtlMsr := some 0 }) ==
+      .failClosed 126 .x86DoitmNotEnabled
 
 -- Gate 2 target-neutral hooks: AArch64 & RISC-V 64
-#guard defaultHwCtl.runStartupProbe (.aarch64 { idAa64Pfr0El1 := (1 : UInt64) <<< 48, pstateDit := true }) ==
-    .proceed .aarch64
-#guard defaultHwCtl.runStartupProbe (.aarch64 { idAa64Pfr0El1 := 0, pstateDit := true }) ==
-    .failClosed 126 .aarch64MissingDitFeature
-#guard defaultHwCtl.runStartupProbe (.aarch64 { idAa64Pfr0El1 := (1 : UInt64) <<< 48, pstateDit := false }) ==
-    .failClosed 126 .aarch64PstateDitNotSet
+private def _guard_83 (_ : Unit) : Bool :=
+  defaultHwCtl.runStartupProbe (.aarch64 { idAa64Pfr0El1 := (1 : UInt64) <<< 48, pstateDit := true }) ==
+      .proceed .aarch64
+private def _guard_84 (_ : Unit) : Bool :=
+  defaultHwCtl.runStartupProbe (.aarch64 { idAa64Pfr0El1 := 0, pstateDit := true }) ==
+      .failClosed 126 .aarch64MissingDitFeature
+private def _guard_85 (_ : Unit) : Bool :=
+  defaultHwCtl.runStartupProbe (.aarch64 { idAa64Pfr0El1 := (1 : UInt64) <<< 48, pstateDit := false }) ==
+      .failClosed 126 .aarch64PstateDitNotSet
 
-#guard defaultHwCtl.runStartupProbe (.riscv64 { hasZkt := true }) == .proceed .riscv64
-#guard defaultHwCtl.runStartupProbe (.riscv64 { hasZkt := false }) ==
-    .failClosed 126 .riscv64MissingZkt
+private def _guard_86 (_ : Unit) : Bool :=
+  defaultHwCtl.runStartupProbe (.riscv64 { hasZkt := true }) == .proceed .riscv64
+private def _guard_87 (_ : Unit) : Bool :=
+  defaultHwCtl.runStartupProbe (.riscv64 { hasZkt := false }) ==
+      .failClosed 126 .riscv64MissingZkt
 
-#guard (defaultHwCtl.startupProbeSpec .x86_64).length == 4
-#guard (defaultHwCtl.startupProbeSpec .aarch64).length == 3
-#guard (defaultHwCtl.startupProbeSpec .riscv64).length == 2
+private def _guard_88 (_ : Unit) : Bool :=
+  (defaultHwCtl.startupProbeSpec .x86_64).length == 4
+private def _guard_89 (_ : Unit) : Bool :=
+  (defaultHwCtl.startupProbeSpec .aarch64).length == 3
+private def _guard_90 (_ : Unit) : Bool :=
+  (defaultHwCtl.startupProbeSpec .riscv64).length == 2
 
 /-! ## Section 4: Axiom Fences (`#print axioms`) -/
 
@@ -857,20 +946,33 @@ private def x86DoitReady : X86DoitState :=
 
 /-! ## Section 5: AVX2 (`Ymm`) & AVX-512 (`Zmm`) `DOIT` & Soundness Axiom Fences -/
 
-#guard isAvx2DoitOk (.vpxor .ymm0 .ymm0 .ymm0) == true
-#guard isAvx2DoitOk (.vpsrlqImm .ymm1 .ymm2 32) == true
-#guard isAvx2DoitOk (.vzeroupper) == true
-#guard isAvx512DoitOk (.vprorqImm .zmm29 .zmm18 32) == true
-#guard isAvx512DoitOk (.vprorqImm .zmm30 .zmm19 24) == true
-#guard isAvx512DoitOk (.vprorqImm .zmm31 .zmm20 16) == true
-#guard isAvx512DoitOk (.vprorqImm .zmm0  .zmm31 63) == true
-#guard isAvx512DoitOk (.vpshufb .zmm16 .zmm17 .zmm18) == true
-#guard isAvx512DoitOk (.vpbroadcastqRR .zmm19 .zmm20) == true
-#guard isAvx512DoitOk .vzeroupper == true
+private def _guard_91 (_ : Unit) : Bool :=
+  isAvx2DoitOk (.vpxor .ymm0 .ymm0 .ymm0) == true
+private def _guard_92 (_ : Unit) : Bool :=
+  isAvx2DoitOk (.vpsrlqImm .ymm1 .ymm2 32) == true
+private def _guard_93 (_ : Unit) : Bool :=
+  isAvx2DoitOk (.vzeroupper) == true
+private def _guard_94 (_ : Unit) : Bool :=
+  isAvx512DoitOk (.vprorqImm .zmm29 .zmm18 32) == true
+private def _guard_95 (_ : Unit) : Bool :=
+  isAvx512DoitOk (.vprorqImm .zmm30 .zmm19 24) == true
+private def _guard_96 (_ : Unit) : Bool :=
+  isAvx512DoitOk (.vprorqImm .zmm31 .zmm20 16) == true
+private def _guard_97 (_ : Unit) : Bool :=
+  isAvx512DoitOk (.vprorqImm .zmm0  .zmm31 63) == true
+private def _guard_98 (_ : Unit) : Bool :=
+  isAvx512DoitOk (.vpshufb .zmm16 .zmm17 .zmm18) == true
+private def _guard_99 (_ : Unit) : Bool :=
+  isAvx512DoitOk (.vpbroadcastqRR .zmm19 .zmm20) == true
+private def _guard_100 (_ : Unit) : Bool :=
+  isAvx512DoitOk .vzeroupper == true
 -- Verify secret variable shift count fails DOIT check on scalar x86-64.
-#guard isDataIndependentTimingOp { mn := .shlx, w := .w64, form := .RMV } true == false
-#guard isDataIndependentTimingOp { mn := .shl, w := .w64, form := .MC } true == false
-#guard isDataIndependentTimingOp { mn := .shl, w := .w64, form := .MI } true == true
+private def _guard_101 (_ : Unit) : Bool :=
+  isDataIndependentTimingOp { mn := .shlx, w := .w64, form := .RMV } true == false
+private def _guard_102 (_ : Unit) : Bool :=
+  isDataIndependentTimingOp { mn := .shl, w := .w64, form := .MC } true == false
+private def _guard_103 (_ : Unit) : Bool :=
+  isDataIndependentTimingOp { mn := .shl, w := .w64, form := .MI } true == true
 
 /-- info: 'IxCC.X86.Ct.checkAvx2Ct_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Ct.checkAvx2Ct_sound
@@ -883,5 +985,114 @@ private def x86DoitReady : X86DoitState :=
 
 /-- info: 'IxCC.X86.Ct.checkAvx512Instr_vpxorq_self_zero' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Ct.checkAvx512Instr_vpxorq_self_zero
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "X86.CtDoitTests"
+  r.check "L35" (_guard_1 ())
+  r.check "L36" (_guard_2 ())
+  r.check "L37" (_guard_3 ())
+  r.check "L38" (_guard_4 ())
+  r.check "L40" (_guard_5 ())
+  r.check "L41" (_guard_6 ())
+  r.check "L43" (_guard_7 ())
+  r.check "L44" (_guard_8 ())
+  r.check "L45" (_guard_9 ())
+  r.check "L46" (_guard_10 ())
+  r.check "L47" (_guard_11 ())
+  r.check "L48" (_guard_12 ())
+  r.check "L50" (_guard_13 ())
+  r.check "L54" (_guard_14 ())
+  r.check "L58" (_guard_15 ())
+  r.check "L69" (_guard_16 ())
+  r.check "L70" (_guard_17 ())
+  r.check "L71" (_guard_18 ())
+  r.check "L72" (_guard_19 ())
+  r.check "L73" (_guard_20 ())
+  r.check "L74" (_guard_21 ())
+  r.check "L76" (_guard_22 ())
+  r.check "L83" (_guard_23 ())
+  r.check "L86" (_guard_24 ())
+  r.check "L87" (_guard_25 ())
+  r.check "L199" (_guard_26 ())
+  r.check "L257" (_guard_27 ())
+  r.check "L301" (_guard_28 ())
+  r.check "L324" (_guard_29 ())
+  r.check "L349" (_guard_30 ())
+  r.check "L373" (_guard_31 ())
+  r.check "L406" (_guard_32 ())
+  r.check "L440" (_guard_33 ())
+  r.check "L465" (_guard_34 ())
+  r.check "L494" (_guard_35 ())
+  r.check "L521" (_guard_36 ())
+  r.check "L555" (_guard_37 ())
+  r.check "L588" (_guard_38 ())
+  r.check "L615" (_guard_39 ())
+  r.check "L639" (_guard_40 ())
+  r.check "L667" (_guard_41 ())
+  r.check "L724" (_guard_42 ())
+  r.check "L729" (_guard_43 ())
+  r.check "L730" (_guard_44 ())
+  r.check "L731" (_guard_45 ())
+  r.check "L732" (_guard_46 ())
+  r.check "L733" (_guard_47 ())
+  r.check "L734" (_guard_48 ())
+  r.check "L735" (_guard_49 ())
+  r.check "L736" (_guard_50 ())
+  r.check "L737" (_guard_51 ())
+  r.check "L738" (_guard_52 ())
+  r.check "L739" (_guard_53 ())
+  r.check "L740" (_guard_54 ())
+  r.check "L741" (_guard_55 ())
+  r.check "L742" (_guard_56 ())
+  r.check "L743" (_guard_57 ())
+  r.check "L744" (_guard_58 ())
+  r.check "L745" (_guard_59 ())
+  r.check "L746" (_guard_60 ())
+  r.check "L747" (_guard_61 ())
+  r.check "L748" (_guard_62 ())
+  r.check "L749" (_guard_63 ())
+  r.check "L750" (_guard_64 ())
+  r.check "L753" (_guard_65 ())
+  r.check "L754" (_guard_66 ())
+  r.check "L757" (_guard_67 ())
+  r.check "L758" (_guard_68 ())
+  r.check "L759" (_guard_69 ())
+  r.check "L760" (_guard_70 ())
+  r.check "L761" (_guard_71 ())
+  r.check "L762" (_guard_72 ())
+  r.check "L763" (_guard_73 ())
+  r.check "L766" (_guard_74 ())
+  r.check "L767" (_guard_75 ())
+  r.check "L783" (_guard_76 ())
+  r.check "L784" (_guard_77 ())
+  r.check "L794" (_guard_78 ())
+  r.check "L795" (_guard_79 ())
+  r.check "L797" (_guard_80 ())
+  r.check "L799" (_guard_81 ())
+  r.check "L801" (_guard_82 ())
+  r.check "L805" (_guard_83 ())
+  r.check "L807" (_guard_84 ())
+  r.check "L809" (_guard_85 ())
+  r.check "L812" (_guard_86 ())
+  r.check "L813" (_guard_87 ())
+  r.check "L816" (_guard_88 ())
+  r.check "L817" (_guard_89 ())
+  r.check "L818" (_guard_90 ())
+  r.check "L860" (_guard_91 ())
+  r.check "L861" (_guard_92 ())
+  r.check "L862" (_guard_93 ())
+  r.check "L863" (_guard_94 ())
+  r.check "L864" (_guard_95 ())
+  r.check "L865" (_guard_96 ())
+  r.check "L866" (_guard_97 ())
+  r.check "L867" (_guard_98 ())
+  r.check "L868" (_guard_99 ())
+  r.check "L869" (_guard_100 ())
+  r.check "L871" (_guard_101 ())
+  r.check "L872" (_guard_102 ())
+  r.check "L873" (_guard_103 ())
+  r.finish
 
 end IxCCTests.X86.CtDoitTests

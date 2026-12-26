@@ -5,6 +5,7 @@ import IxCC.Xv.Stacking.Run
 import IxCC.X86.Encode
 import IxCC.X86.ByteEval
 import IxCCTests.Lir.Region
+import IxCCTests.GuardRunner
 
 /-!
 # Certified Post-Selection Carry-Chain Fusion Tests (`IxCCTests.Xv.CarryChainTests`)
@@ -17,6 +18,8 @@ End-to-end `#guard` controls verifying `CarryChain.optProgram` (wired into
 4. Negative control: when an intermediate carry is live/returned, fusion does NOT drop it and `Xv.eval == Lir.eval`.
 5. Every test passes `Select → Alloc → Validate → Stacking → checkK → X86.Encode` and bit-exact `Xv.eval == Lir.eval`.
 -/
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Xv.CarryChainTests
 
@@ -99,10 +102,11 @@ private def add4ZeroStartProg : Lir.Program :=
   }
   { funcs := #[{ name := "add4_zero", conv := .sysvExport "add4_zero", params := [0], results := 1, blocks := #[b0] }], main := 0 }
 
-#guard checkSelectEval add4ZeroStartProg [Region.heap]
-  (memFromWords [0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF,
-                 1, 0, 0, 0]) fun vp =>
-  chainLengths vp == [5]
+private def _guard_1 (_ : Unit) : Bool :=
+  checkSelectEval add4ZeroStartProg [Region.heap]
+    (memFromWords [0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF,
+                   1, 0, 0, 0]) fun vp =>
+    chainLengths vp == [5]
 
 /-! ## 2. 4-limb `addCarry64` (variable carry, store-separated) → ONE 6-row `.chain` -/
 
@@ -135,10 +139,11 @@ private def add4StoreSepProg : Lir.Program :=
   }
   { funcs := #[{ name := "add4_stores", conv := .sysvExport "add4_stores", params := [0, 1], results := 1, blocks := #[b0] }], main := 0 }
 
-#guard checkSelectEval add4StoreSepProg [Region.heap, 1]
-  (memFromWords [0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF,
-                 0, 0, 0, 0]) fun vp =>
-  chainLengths vp == [6]
+private def _guard_2 (_ : Unit) : Bool :=
+  checkSelectEval add4StoreSepProg [Region.heap, 1]
+    (memFromWords [0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF,
+                   0, 0, 0, 0]) fun vp =>
+    chainLengths vp == [6]
 
 /-! ## 3. 4-limb `subBorrow64` (variable borrow, load-separated) → ONE 6-row `.chain` -/
 
@@ -167,9 +172,10 @@ private def sub4LoadSepProg : Lir.Program :=
   }
   { funcs := #[{ name := "sub4_loads", conv := .sysvExport "sub4_loads", params := [0, 1], results := 1, blocks := #[b0] }], main := 0 }
 
-#guard checkSelectEval sub4LoadSepProg [Region.heap, 1]
-  (memFromWords [0, 0, 0, 0, 0, 0, 0, 0]) fun vp =>
-  chainLengths vp == [6]
+private def _guard_3 (_ : Unit) : Bool :=
+  checkSelectEval sub4LoadSepProg [Region.heap, 1]
+    (memFromWords [0, 0, 0, 0, 0, 0, 0, 0]) fun vp =>
+    chainLengths vp == [6]
 
 /-! ## 4. Negative control: live intermediate carry is NOT eliminated -/
 
@@ -187,13 +193,16 @@ private def liveCarryNegProg : Lir.Program :=
   }
   { funcs := #[{ name := "live_carry_neg", conv := .sysvExport "live_carry_neg", params := [0, 1, 2, 3], results := 1, blocks := #[b0] }], main := 0 }
 
-#guard checkSelectEval liveCarryNegProg [0xFFFFFFFFFFFFFFFF, 1, 0xFFFFFFFFFFFFFFFF, 0] (Region.initial 0) fun vp =>
-  chainLengths vp == [2, 3]
+private def _guard_4 (_ : Unit) : Bool :=
+  checkSelectEval liveCarryNegProg [0xFFFFFFFFFFFFFFFF, 1, 0xFFFFFFFFFFFFFFFF, 0] (Region.initial 0) fun vp =>
+    chainLengths vp == [2, 3]
 
 /-! ## 5. `X86.maxChain = 64`: 32-row & 64-row physical `X86.Instr.chain` + 65-row rejection -/
 
-#guard X86.maxChain == 64
-#guard CarryChain.scanWindowLimit == 64
+private def _guard_5 (_ : Unit) : Bool :=
+  X86.maxChain == 64
+private def _guard_6 (_ : Unit) : Bool :=
+  CarryChain.scanWindowLimit == 64
 
 private def mkLongX86Chain (nRows : Nat) : X86.Op × List X86.Arg × List (X86.Op × List X86.Arg) :=
   let first : X86.Op × List X86.Arg := ({ mn := .add, w := .w64, form := .MR }, [.reg .rax, .reg .rcx])
@@ -221,14 +230,17 @@ private def checkLongX86Chain (nRows : Nat) (expectedRax : Word) : Bool :=
       st.core.readReg .rsi == 1 &&
       st.rip == 0x1000 + UInt64.ofNat bytes.size
 
-#guard checkLongX86Chain 32 60 == true
-#guard checkLongX86Chain 64 28 == true
+private def _guard_7 (_ : Unit) : Bool :=
+  checkLongX86Chain 32 60 == true
+private def _guard_8 (_ : Unit) : Bool :=
+  checkLongX86Chain 64 28 == true
 
 private def check65ChainRejected : Bool :=
   let (o0, a0, rest) := mkLongX86Chain 65
   !X86.chainOk ((o0, a0) :: rest) && !(X86.Instr.chain (o0, a0) rest).wellFormed
 
-#guard check65ChainRejected == true
+private def _guard_9 (_ : Unit) : Bool :=
+  check65ChainRejected == true
 
 /-! ## 6. Wide-window (`> 12` instructions) `CarryChain.optProgram` fusion -/
 
@@ -258,10 +270,11 @@ private def wideWindowAddProg : Lir.Program :=
   }
   { funcs := #[{ name := "wide_win_add", conv := .sysvExport "wide_win_add", params := [0], results := 1, blocks := #[b0] }], main := 0 }
 
-#guard checkSelectEval wideWindowAddProg [Region.heap]
-  (memFromWords [0xFFFFFFFFFFFFFFFF, 1, 5, 6, 7, 8, 9, 10,
-                 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]) fun vp =>
-  chainLengths vp == [3]
+private def _guard_10 (_ : Unit) : Bool :=
+  checkSelectEval wideWindowAddProg [Region.heap]
+    (memFromWords [0xFFFFFFFFFFFFFFFF, 1, 5, 6, 7, 8, 9, 10,
+                   11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]) fun vp =>
+    chainLengths vp == [3]
 
 /-! ## 7. ADX dual-carry fusion: `> 12`-instruction window with load-form `mulx`,
 hoisted memory loads, sunk pure stores, and reg-only `mulx` hoisted past a store -/
@@ -342,7 +355,8 @@ private def checkWideAdxMulx : Bool :=
   lowerAndCheck opt 1 &&
   memOk
 
-#guard checkWideAdxMulx == true
+private def _guard_11 (_ : Unit) : Bool :=
+  checkWideAdxMulx == true
 
 -- `.zero`-seeded dual carry where a load and `mulx` sit between `.zero z` and `.chain p1`
 private def zeroPrefixAdxProg : VProgram :=
@@ -393,7 +407,8 @@ private def checkZeroPrefixAdx : Bool :=
   lowerAndCheck opt 1 &&
   memOk
 
-#guard checkZeroPrefixAdx == true
+private def _guard_12 (_ : Unit) : Bool :=
+  checkZeroPrefixAdx == true
 
 -- Negative control: a memory load AFTER a pure store must NOT hoist past the store
 private def loadAfterStoreNegProg : VProgram :=
@@ -422,6 +437,26 @@ private def loadAfterStoreNegProg : VProgram :=
   { funcs := #[{ name := "load_after_store_neg", conv := .sysvExport "load_after_store_neg",
                  params := [0], results := 1, blocks := #[b0] }], main := 0 }
 
-#guard countOp (CarryChain.optAdxProgram loadAfterStoreNegProg) (fun o => o.mn == .adcx || o.mn == .adox) == 0
+private def _guard_13 (_ : Unit) : Bool :=
+  countOp (CarryChain.optAdxProgram loadAfterStoreNegProg) (fun o => o.mn == .adcx || o.mn == .adox) == 0
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Xv.CarryChainTests"
+  r.check "L102" (_guard_1 ())
+  r.check "L138" (_guard_2 ())
+  r.check "L170" (_guard_3 ())
+  r.check "L190" (_guard_4 ())
+  r.check "L195" (_guard_5 ())
+  r.check "L196" (_guard_6 ())
+  r.check "L224" (_guard_7 ())
+  r.check "L225" (_guard_8 ())
+  r.check "L231" (_guard_9 ())
+  r.check "L261" (_guard_10 ())
+  r.check "L345" (_guard_11 ())
+  r.check "L396" (_guard_12 ())
+  r.check "L425" (_guard_13 ())
+  r.finish
 
 end IxCCTests.Xv.CarryChainTests

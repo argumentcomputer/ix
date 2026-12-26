@@ -74,6 +74,7 @@
     "tests-recheck-readback"
     "tests-kernel-front"
     "tests-soundness"
+    "tests-guards"
     "tests-ixmp"
     "ixmp-shape"
     "tests-array"

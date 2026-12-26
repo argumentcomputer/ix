@@ -1337,45 +1337,6 @@ def normalizeEquationsJson (env : V3.Env) (j : Lean.Json) (roots : List String :
   else
     return (j, false)
 
-section ExtractNamedMapTests
-
-private def testAddr0 : Ixon.Address := Ixon.Address.replicate 1
-
-private def testEnv (metaBytes : ByteArray) : V3.Env :=
-  { consts := (Src.AddrMap.empty : Src.AddrMap ByteArray).insert testAddr0 ByteArray.empty
-    metadata := metaBytes }
-
-private def mkTestMeta (nameIdx constRank : UInt8) (tail : ByteArray := .empty) : ByteArray :=
-  -- §4: 1 string name "f"
-  ByteArray.mk #[1] ++ (Ixon.Address.replicate 0).hash ++
-  ByteArray.mk #[1] ++ (Ixon.Address.replicate 0).hash ++
-  ByteArray.mk #[1, 0x66] ++
-  -- §5: 1 named entry (nameIdx, constRank, hint=0, metaLen=0)
-  ByteArray.mk #[1, nameIdx, constRank, 0, 0] ++
-  tail
-
--- Empty metadata returns empty map cleanly.
-#guard match extractNamedMap (testEnv .empty) with | .ok m => m.isEmpty | .error _ => false
--- Valid §4/§5 metadata extracts ("f" → testAddr0).
-#guard match extractNamedMap (testEnv (mkTestMeta 0 0)) with
-  | .ok m => m["f"]? == some testAddr0 | .error _ => false
--- Valid §4/§5 + §6 (empty comms) passes.
-#guard match extractNamedMap (testEnv (mkTestMeta 0 0 (ByteArray.mk #[0]))) with
-  | .ok m => m["f"]? == some testAddr0 | .error _ => false
--- Valid §4/§5 + §6 (empty comms) + framed §7 section passes.
-#guard match extractNamedMap (testEnv (mkTestMeta 0 0 (ByteArray.mk #[0, 0xE8, 0x10, 2, 0xAA, 0xBB]))) with
-  | .ok m => m["f"]? == some testAddr0 | .error _ => false
--- Out-of-bounds nameIdx fails closed.
-#guard !(extractNamedMap (testEnv (mkTestMeta 1 0))).isOk
--- Out-of-bounds constRank fails closed.
-#guard !(extractNamedMap (testEnv (mkTestMeta 0 1))).isOk
--- Unexpected trailing bytes after §5 (truncated §6) fail closed.
-#guard !(extractNamedMap (testEnv (mkTestMeta 0 0 (ByteArray.mk #[1, 0xFF])))).isOk
--- Unexpected trailing bytes after §6 (non-§7) fail closed.
-#guard !(extractNamedMap (testEnv (mkTestMeta 0 0 (ByteArray.mk #[0, 0xFF])))).isOk
--- Unexpected trailing bytes after §7 fail closed.
-#guard !(extractNamedMap (testEnv (mkTestMeta 0 0 (ByteArray.mk #[0, 0xE8, 0x10, 1, 0xAA, 0xBB])))).isOk
-
-end ExtractNamedMapTests
+-- `ExtractNamedMapTests` live in `IxCCTests.ProdGuards` (`tests-guards`).
 
 end IxCC.Src.AutoHints

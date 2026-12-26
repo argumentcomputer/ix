@@ -2,6 +2,7 @@ import IxCC.Own.Plain.Live
 import IxCC.Cfg.Rc.ArrayPublic
 import IxCC.Cfg.Rc.Proof.Array.Sound
 import IxCC.Lir.Semantics
+import IxCCTests.GuardRunner
 
 /-! # Constructor `reset`/`reuse` in Array-Using Programs (`IxCCTests.Own.Plain.ArrayReuseTests`)
 
@@ -28,6 +29,8 @@ End-to-end verification of constructor `reset`/`reuse` (and `resetU`/`reuseU`) a
    - Fixture 6: `cx_drop` cleanly releases returned heap graphs. -/
 
 set_option autoImplicit false
+
+set_option compiler.extract_closed false
 
 namespace IxCCTests.Own.Plain.ArrayReuseTests
 
@@ -279,18 +282,19 @@ private def prog1 : Fir.Program :=
   { funs := Src.NatMap.ofDense [f1Step, f1Loop, f1Main]
     size := 3, exports := [2], ctors := baseCtors, known := baseKnown }
 
-#guard match compileArrReuse prog1 with
-  | some c =>
-      c.resets ≥ 1 && c.reuses ≥ 1 && c.resetUs ≥ 1 && c.reuseUs ≥ 1 &&
-      c.hotReuseWrapCalls == 0 &&
-      match evalNatParity prog1 c 2 [1], evalNatParity prog1 c 2 [20] with
-      | some r1, some r20 =>
-          r1.firNat == 2 && r1.lirWord == tagNat 2 && r1.dropOk &&
-          r20.firNat == 230 && r20.lirWord == tagNat 230 && r20.dropOk &&
-          -- O(1) flat heap allocation: 19 extra iterations allocate 0 additional bytes!
-          r1.bumpDelta > 0 && r20.bumpDelta == r1.bumpDelta
-      | _, _ => false
-  | none => false
+private def _guard_1 (_ : Unit) : Bool :=
+  match compileArrReuse prog1 with
+    | some c =>
+        c.resets ≥ 1 && c.reuses ≥ 1 && c.resetUs ≥ 1 && c.reuseUs ≥ 1 &&
+        c.hotReuseWrapCalls == 0 &&
+        match evalNatParity prog1 c 2 [1], evalNatParity prog1 c 2 [20] with
+        | some r1, some r20 =>
+            r1.firNat == 2 && r1.lirWord == tagNat 2 && r1.dropOk &&
+            r20.firNat == 230 && r20.lirWord == tagNat 230 && r20.dropOk &&
+            -- O(1) flat heap allocation: 19 extra iterations allocate 0 additional bytes!
+            r1.bumpDelta > 0 && r20.bumpDelta == r1.bumpDelta
+        | _, _ => false
+    | none => false
 
 /-! ## 5. Fixture 2: `Array UInt32` + `List Nat` In-Place `cons` Map -/
 
@@ -380,18 +384,19 @@ private def prog2 : Fir.Program :=
   { funs := Src.NatMap.ofDense [f2MapAdd, f2SumList, f2BuildList, f2RepeatMap, f2Main]
     size := 5, exports := [4], ctors := baseCtors, known := baseKnown }
 
-#guard match compileArrReuse prog2 with
-  | some c =>
-      c.resets ≥ 1 && c.reuses ≥ 1 &&
-      c.hotReuseWrapCalls == 0 &&
-      match evalNatParity prog2 c 4 [1], evalNatParity prog2 c 4 [10] with
-      | some r1, some r10 =>
-          r1.firNat == 30 && r1.lirWord == tagNat 30 && r1.dropOk &&
-          r10.firNat == 210 && r10.lirWord == tagNat 210 && r10.dropOk &&
-          -- 9 extra full-list map passes (36 cons cells) reuse in place with 0 extra bytes!
-          r1.bumpDelta > 0 && r10.bumpDelta == r1.bumpDelta
-      | _, _ => false
-  | none => false
+private def _guard_2 (_ : Unit) : Bool :=
+  match compileArrReuse prog2 with
+    | some c =>
+        c.resets ≥ 1 && c.reuses ≥ 1 &&
+        c.hotReuseWrapCalls == 0 &&
+        match evalNatParity prog2 c 4 [1], evalNatParity prog2 c 4 [10] with
+        | some r1, some r10 =>
+            r1.firNat == 30 && r1.lirWord == tagNat 30 && r1.dropOk &&
+            r10.firNat == 210 && r10.lirWord == tagNat 210 && r10.dropOk &&
+            -- 9 extra full-list map passes (36 cons cells) reuse in place with 0 extra bytes!
+            r1.bumpDelta > 0 && r10.bumpDelta == r1.bumpDelta
+        | _, _ => false
+    | none => false
 
 /-! ## 6. Fixture 3: Boxed `Array (Pair Nat Nat)` + `Pair` State In-Place Reuse -/
 
@@ -463,19 +468,20 @@ private def prog3 : Fir.Program :=
   { funs := Src.NatMap.ofDense [f3Step, f3Loop, f3Main]
     size := 3, exports := [2], ctors := baseCtors, known := baseKnown }
 
-#guard match compileArrReuse prog3 with
-  | some c =>
-      c.resets ≥ 1 && c.reuses ≥ 1 &&
-      c.hotReuseWrapCalls == 0 &&
-      match evalNatParity prog3 c 2 [1], evalNatParity prog3 c 2 [10] with
-      | some r1, some r10 =>
-          r1.firNat == 2 && r1.lirWord == tagNat 2 && r1.dropOk &&
-          r10.firNat == 110 && r10.lirWord == tagNat 110 && r10.dropOk &&
-          -- Note: inner `Pair` retrieved from boxed array is copied once on `arrSet`, while outer
-          -- `Pair` reuses in place (`bumpDelta` stays strictly bounded via free-list recycling!).
-          r1.bumpDelta > 0 && r10.bumpDelta == r1.bumpDelta
-      | _, _ => false
-  | none => false
+private def _guard_3 (_ : Unit) : Bool :=
+  match compileArrReuse prog3 with
+    | some c =>
+        c.resets ≥ 1 && c.reuses ≥ 1 &&
+        c.hotReuseWrapCalls == 0 &&
+        match evalNatParity prog3 c 2 [1], evalNatParity prog3 c 2 [10] with
+        | some r1, some r10 =>
+            r1.firNat == 2 && r1.lirWord == tagNat 2 && r1.dropOk &&
+            r10.firNat == 110 && r10.lirWord == tagNat 110 && r10.dropOk &&
+            -- Note: inner `Pair` retrieved from boxed array is copied once on `arrSet`, while outer
+            -- `Pair` reuses in place (`bumpDelta` stays strictly bounded via free-list recycling!).
+            r1.bumpDelta > 0 && r10.bumpDelta == r1.bumpDelta
+        | _, _ => false
+    | none => false
 
 /-! ## 7. Fixture 4: `Array UInt64` + 3-Field `State3` with Raw `.w64` Scalar Fields -/
 
@@ -540,19 +546,20 @@ private def prog4 : Fir.Program :=
   { funs := Src.NatMap.ofDense [f4Step, f4Loop, f4Main]
     size := 3, exports := [2], ctors := baseCtors, known := baseKnown }
 
-#guard match compileArrReuse prog4 with
-  | some c =>
-      c.resets ≥ 1 && c.reuses ≥ 1 && c.resetUs ≥ 1 && c.reuseUs ≥ 1 &&
-      c.hotReuseWrapCalls == 0 &&
-      match evalNatParity prog4 c 2 [1], evalNatParity prog4 c 2 [10] with
-      | some r1, some r10 =>
-          -- n=1: idx=1, acc=10 => 11; n=10: idx=10, acc=10+11+..+19=145 => 155
-          r1.firNat == 11 && r1.lirWord == tagNat 11 && r1.dropOk &&
-          r10.firNat == 155 && r10.lirWord == tagNat 155 && r10.dropOk &&
-          -- O(1) flat heap allocation across 10 iterations of 3-field struct + packed Array UInt64!
-          r1.bumpDelta > 0 && r10.bumpDelta == r1.bumpDelta
-      | _, _ => false
-  | none => false
+private def _guard_4 (_ : Unit) : Bool :=
+  match compileArrReuse prog4 with
+    | some c =>
+        c.resets ≥ 1 && c.reuses ≥ 1 && c.resetUs ≥ 1 && c.reuseUs ≥ 1 &&
+        c.hotReuseWrapCalls == 0 &&
+        match evalNatParity prog4 c 2 [1], evalNatParity prog4 c 2 [10] with
+        | some r1, some r10 =>
+            -- n=1: idx=1, acc=10 => 11; n=10: idx=10, acc=10+11+..+19=145 => 155
+            r1.firNat == 11 && r1.lirWord == tagNat 11 && r1.dropOk &&
+            r10.firNat == 155 && r10.lirWord == tagNat 155 && r10.dropOk &&
+            -- O(1) flat heap allocation across 10 iterations of 3-field struct + packed Array UInt64!
+            r1.bumpDelta > 0 && r10.bumpDelta == r1.bumpDelta
+        | _, _ => false
+    | none => false
 
 /-! ## 8. Fixture 5: Shared-Input (`rc = 2`) Fallback Path & Alias Preservation -/
 
@@ -637,18 +644,30 @@ private def prog5 : Fir.Program :=
   { funs := Src.NatMap.ofDense [f5BumpPair, f5MainShared, f5MainUnique]
     size := 3, exports := [1, 2], ctors := baseCtors, known := baseKnown }
 
-#guard match compileArrReuse prog5 with
-  | some c =>
-      c.resets ≥ 1 && c.reuses ≥ 1 &&
-      c.hotReuseWrapCalls == 0 &&
-      match evalNatParity prog5 c 1 [10], evalNatParity prog5 c 2 [10] with
-      | some rShared, some rUniq =>
-          -- Shared: updated (17+17)=34, original untouched (10+10)=20 => 3420!
-          rShared.firNat == 3420 && rShared.lirWord == tagNat 3420 && rShared.dropOk &&
-          -- Unique: updated (17+17)=34, strictly smaller heap bump than shared fallback!
-          rUniq.firNat == 34 && rUniq.lirWord == tagNat 34 && rUniq.dropOk &&
-          rUniq.bumpDelta > 0 && rUniq.bumpDelta < rShared.bumpDelta
-      | _, _ => false
-  | none => false
+private def _guard_5 (_ : Unit) : Bool :=
+  match compileArrReuse prog5 with
+    | some c =>
+        c.resets ≥ 1 && c.reuses ≥ 1 &&
+        c.hotReuseWrapCalls == 0 &&
+        match evalNatParity prog5 c 1 [10], evalNatParity prog5 c 2 [10] with
+        | some rShared, some rUniq =>
+            -- Shared: updated (17+17)=34, original untouched (10+10)=20 => 3420!
+            rShared.firNat == 3420 && rShared.lirWord == tagNat 3420 && rShared.dropOk &&
+            -- Unique: updated (17+17)=34, strictly smaller heap bump than shared fallback!
+            rUniq.firNat == 34 && rUniq.lirWord == tagNat 34 && rUniq.dropOk &&
+            rUniq.bumpDelta > 0 && rUniq.bumpDelta < rShared.bumpDelta
+        | _, _ => false
+    | none => false
+
+
+/-- Compiled entry point for `tests-guards` (replaces elaboration-time `#guard`s). -/
+def runChecks : IO (Nat × Nat) := do
+  let r ← IxCCTests.GuardRunner.Runner.new "Own.Plain.ArrayReuseTests"
+  r.check "L282" (_guard_1 ())
+  r.check "L383" (_guard_2 ())
+  r.check "L466" (_guard_3 ())
+  r.check "L543" (_guard_4 ())
+  r.check "L640" (_guard_5 ())
+  r.finish
 
 end IxCCTests.Own.Plain.ArrayReuseTests
