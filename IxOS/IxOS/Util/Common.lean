@@ -112,12 +112,12 @@ private def u64ToDecGo (rem n : UInt64) (acc : List UInt8) : List UInt8 :=
   | _ + 1 =>
     let q := n / 10
     let d := n - q * 10
-    let acc' := UInt8.ofNat (48 + d.toNat) :: acc
+    let acc' := ((48 : UInt8) + d.toUInt8) :: acc
     if u64Eq q 0 then acc' else u64ToDecGo (rem - 1) q acc'
 termination_by rem.toNat
 decreasing_by exact u64_sub_one_lt (by omega)
 
-/-- Render a `UInt64` as ASCII decimal bytes (up to 20 digits, zero `NatLib`). -/
+/-- Render a `UInt64` as ASCII decimal bytes (up to 20 digits, pure `UInt64`/`UInt8`, zero `NatLib`). -/
 def u64ToDecBytes (n : UInt64) : List UInt8 :=
   u64ToDecGo 20 n []
 
@@ -139,8 +139,8 @@ def parseU64Str (s : String) : Option UInt64 :=
   parseU64Bytes s.toByteArray.data.toList
 
 private def hexDigitByte (nib : UInt64) : UInt8 :=
-  if u64Lt nib 10 then UInt8.ofNat (48 + nib.toNat)
-  else UInt8.ofNat (87 + nib.toNat)
+  if u64Lt nib 10 then (48 : UInt8) + nib.toUInt8
+  else (87 : UInt8) + nib.toUInt8
 
 private def u64ToHexNGo (rem x : UInt64) (acc : List UInt8) : List UInt8 :=
   match _h : rem.toNat with
@@ -160,8 +160,70 @@ def u32ToHex8Bytes (v : UInt64) : List UInt8 :=
 theorem hexDigitByte_lt_128 (nib : UInt64) :
     nib.toNat < 16 → (hexDigitByte nib).toNat < 128 := by
   intro hlt
+  have h8 : nib.toUInt8.toNat = nib.toNat := by
+    rw [UInt64.toNat_toUInt8, Nat.mod_eq_of_lt (by omega)]
   unfold hexDigitByte
-  split <;> (simp; omega)
+  split
+  · rw [UInt8.toNat_add, h8]
+    have h48 : (48 : UInt8).toNat = 48 := rfl
+    rw [h48, Nat.mod_eq_of_lt (by omega)]; omega
+  · rw [UInt8.toNat_add, h8]
+    have h87 : (87 : UInt8).toNat = 87 := rfl
+    rw [h87, Nat.mod_eq_of_lt (by omega)]; omega
+
+private theorem u64ToDec_digit_toNat (n : UInt64) :
+    let q := n / 10
+    let d := n - q * 10
+    q.toNat = n.toNat / 10 ∧ ((48 : UInt8) + d.toUInt8).toNat = 48 + n.toNat % 10 := by
+  have hn : n.toNat < 2 ^ 64 := n.toBitVec.isLt
+  have hq : (n / 10).toNat = n.toNat / 10 := by
+    rw [UInt64.toNat_div]; rfl
+  have hmul : ((n / 10) * 10).toNat = (n.toNat / 10) * 10 := by
+    rw [UInt64.toNat_mul, hq]
+    have h10 : (10 : UInt64).toNat = 10 := rfl
+    rw [h10, Nat.mod_eq_of_lt (by omega)]
+  have hle : (n / 10) * 10 ≤ n := UInt64.le_iff_toNat_le.mpr (by rw [hmul]; omega)
+  have hd : (n - (n / 10) * 10).toNat = n.toNat % 10 := by
+    rw [UInt64.toNat_sub_of_le n ((n / 10) * 10) hle, hmul]; omega
+  have hdu8 : (n - (n / 10) * 10).toUInt8.toNat = n.toNat % 10 := by
+    rw [UInt64.toNat_toUInt8, hd, Nat.mod_eq_of_lt (by omega)]
+  refine ⟨hq, ?_⟩
+  rw [UInt8.toNat_add, hdu8]
+  have h48 : (48 : UInt8).toNat = 48 := rfl
+  rw [h48, Nat.mod_eq_of_lt (by omega)]
+
+private theorem u64ToDecGo_digits (rem n : UInt64) (acc : List UInt8)
+    (hacc : ∀ b ∈ acc, 48 ≤ b.toNat ∧ b.toNat ≤ 57) :
+    ∀ b ∈ u64ToDecGo rem n acc, 48 ≤ b.toNat ∧ b.toNat ≤ 57 := by
+  induction h : rem.toNat generalizing rem n acc with
+  | zero =>
+    unfold u64ToDecGo
+    split
+    · exact hacc
+    · omega
+  | succ k ih =>
+    unfold u64ToDecGo
+    split
+    · omega
+    · have hdig := (u64ToDec_digit_toNat n).2
+      have hacc' : ∀ b ∈ (((48 : UInt8) + (n - (n / 10) * 10).toUInt8) :: acc),
+          48 ≤ b.toNat ∧ b.toNat ≤ 57 := by
+        intro b hb
+        cases hb with
+        | head => omega
+        | tail _ hm => exact hacc b hm
+      by_cases hq : u64Eq (n / 10) 0 = true
+      · simp only [hq, ↓reduceIte]; exact hacc'
+      · simp only [hq, Bool.false_eq_true, ↓reduceIte]
+        have hpos : 0 < rem.toNat := by omega
+        have hsub : (rem - 1).toNat = k := by
+          have hle : (1 : UInt64) ≤ rem := UInt64.le_iff_toNat_le.mpr hpos
+          rw [UInt64.toNat_sub_of_le rem 1 hle]; simp; omega
+        exact ih (rem - 1) (n / 10) _ hacc' hsub
+
+theorem u64ToDecBytes_digits (n : UInt64) :
+    ∀ b ∈ u64ToDecBytes n, 48 ≤ b.toNat ∧ b.toNat ≤ 57 :=
+  u64ToDecGo_digits 20 n [] (fun _ h => nomatch h)
 
 private theorem u64ToHexNGo_length (rem x : UInt64) (acc : List UInt8) :
     (u64ToHexNGo rem x acc).length = rem.toNat + acc.length := by

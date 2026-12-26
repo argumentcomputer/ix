@@ -179,6 +179,9 @@ open IxOS
 /-- info: 'IxOS.Util.u64ToHex16Bytes_length' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.Util.u64ToHex16Bytes_length
 
+/-- info: 'IxOS.Util.u64ToDecBytes_digits' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxOS.Util.u64ToDecBytes_digits
+
 /-- info: 'IxOS.Util.sanitizeAscii_idem' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxOS.Util.sanitizeAscii_idem
 
