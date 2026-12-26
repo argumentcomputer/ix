@@ -261,9 +261,9 @@ compiled LSpec / zero-dep native test binaries). Ratchet these DOWN after each
 optimization batch; never raise them without justification. -/
 structure Ratchet where
   maxHbZeroFiles : Nat := 5
-  maxHbExtreme : Nat := 137
-  maxProdGuards : Nat := 696
-  maxTotalGuards : Nat := 2199
+  maxHbExtreme : Nat := 129
+  maxProdGuards : Nat := 654
+  maxTotalGuards : Nat := 2157
   maxBareEvals : Nat := 92
   maxGiantLists : Nat := 158
 
