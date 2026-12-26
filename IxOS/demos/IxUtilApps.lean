@@ -22,6 +22,7 @@ import IxOS.Util.Du
 import IxOS.Util.Count
 import IxOS.Util.Rmr
 import IxOS.Util.Cmp
+import IxOS.Util.Diff
 
 /-!
 # 100% Pure-Ix Shell Utility SIP Entrypoints (`IxUtilApps.lean`)
@@ -61,6 +62,7 @@ open IxOS.Util.Du
 open IxOS.Util.Count
 open IxOS.Util.Rmr
 open IxOS.Util.Cmp
+open IxOS.Util.Diff
 
 /-- `ix-print`: zero-FS streaming console stdout sink (`capStreamWc`). -/
 def printStep (st : PrintState) (ev : StreamActorEvent) : ConsoleStreamStep PrintState :=
@@ -157,5 +159,9 @@ def rmrStep (st : RmrState) (ev : ConsoleFsEvent) : ConsoleFsStep RmrState :=
 /-- `ix-cmp`: capability-scoped streaming byte-by-byte comparison actor (`capFsActorPair`). -/
 def cmpStep (st : CmpState) (ev : ConsoleFsEvent) : ConsoleFsStep CmpState :=
   runFsCmpPair st ev
+
+/-- `ix-diff`: capability-scoped bounded line-by-line diff actor (`capFsActorPair`). -/
+def diffStep (st : DiffState) (ev : ConsoleFsEvent) : ConsoleFsStep DiffState :=
+  runFsDiffPair st ev
 
 end IxUtilMod

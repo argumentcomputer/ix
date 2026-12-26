@@ -29,6 +29,7 @@ import IxOS.Util.Du
 import IxOS.Util.Count
 import IxOS.Util.Rmr
 import IxOS.Util.Cmp
+import IxOS.Util.Diff
 import IxOS.Shell
 import IxOS.Steward
 import IxOS.RtM
