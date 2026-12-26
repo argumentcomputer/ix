@@ -2,6 +2,7 @@ import IxOS.Util.Print
 import IxOS.Util.Nl
 import IxOS.Util.Head
 import IxOS.Util.Tail
+import IxOS.Util.Grepn
 
 /-!
 # 100% Pure-Ix Shell Utility SIP Entrypoints (`IxUtilApps.lean`)
@@ -21,6 +22,7 @@ open IxOS.Util.Print
 open IxOS.Util.Nl
 open IxOS.Util.Head
 open IxOS.Util.Tail
+open IxOS.Util.Grepn
 
 /-- `ix-print`: zero-FS streaming console stdout sink (`capStreamWc`). -/
 def printStep (st : PrintState) (ev : StreamActorEvent) : ConsoleStreamStep PrintState :=
@@ -37,5 +39,9 @@ def headStep (st : HeadState) (ev : StreamActorEvent) : StreamActorStep HeadStat
 /-- `ix-tail`: parameterized last-`<N>`-lines streaming filter (`capStreamXformDyn`). -/
 def tailStep (st : TailState) (ev : StreamActorEvent) : StreamActorStep TailState :=
   runStreamTailDyn st ev
+
+/-- `ix-grepn`: parameterized line-numbered pattern filter (`capStreamXformDyn`). -/
+def grepnStep (st : GrepnState) (ev : StreamActorEvent) : StreamActorStep GrepnState :=
+  runStreamGrepnDyn st ev
 
 end IxUtilMod
