@@ -1132,6 +1132,7 @@ ix-count|ix coreutils stream pipe sink count wc lines words bytes|100% Ix sink: 
 ix-rmr|ix coreutils fs actor rmr rm delete recursive dir dyn|100% Ix actor: bounded post-order recursive delete of <path> (--rw)|ix_rmr.ixsip
 ix-cmp|ix coreutils fs actor cmp compare diff bytes pair|100% Ix actor: streaming byte-by-byte compare of <fileA> vs <fileB>|ix_cmp.ixsip
 ix-diff|ix coreutils fs actor diff compare lines patch pair|100% Ix actor: bounded line-by-line diff of <fileA> vs <fileB>|ix_diff.ixsip
+ix-find|ix coreutils fs actor find search files dir recursive dyn|100% Ix actor: bounded deterministic filename search via DirCap or MockFS|ix_find.ixsip
 ix-fib|ix ixcc math compute store|100% Ix StepMachine fib(n) (no FS cap; on-demand Store load)|ix_fib.ixsip
 fib|math compute fibonacci|Compute Fibonacci(n) natively (arg: n; no FS cap)|
 primes|math compute sieve|Count primes <= limit cooperatively (arg: limit; no FS cap)|
@@ -1171,6 +1172,7 @@ private def catalogSpecs : List (UInt64 × Hash256) :=
     (capFsActorDyn, ixRmrAddr),
     (capFsActorPair, ixCmpAddr),
     (capFsActorPair, ixDiffAddr),
+    (capFsActorDyn, ixFindAddr),
     (capCompute, ixFibAddr), (capCompute, fibAddr),
     (capCompute, primesAddr), (capCompute, sleeperAddr) ]
 
