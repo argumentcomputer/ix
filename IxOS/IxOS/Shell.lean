@@ -1124,6 +1124,7 @@ ix-append|ix coreutils stream pipe sink fs append write dyn|100% Ix dynamic sink
 ix-concat|ix coreutils stream pipe src fs concat cat pair|100% Ix source: concatenates <fileA> then <fileB> into one Stream|ix_concat.ixsip
 ix-echo|ix coreutils stream pipe src echo literal text|100% Ix zero-FS source: emits unescaped <text> literal into Stream|ix_echo.ixsip
 ix-touch|ix coreutils fs actor touch create file dyn|100% Ix actor: creates empty <path> if missing without truncating existing (--rw)|ix_touch.ixsip
+ix-cp|ix coreutils fs actor cp copy file pair|100% Ix actor: multi-chunk file copy <src> <dst> via DirCap (--rw)|ix_cp.ixsip
 ix-fib|ix ixcc math compute store|100% Ix StepMachine fib(n) (no FS cap; on-demand Store load)|ix_fib.ixsip
 fib|math compute fibonacci|Compute Fibonacci(n) natively (arg: n; no FS cap)|
 primes|math compute sieve|Count primes <= limit cooperatively (arg: limit; no FS cap)|
@@ -1155,6 +1156,7 @@ private def catalogSpecs : List (UInt64 × Hash256) :=
     (capStreamSrcPair, ixConcatAddr),
     (capStreamSrcLit, ixEchoAddr),
     (capFsActorDyn, ixTouchAddr),
+    (capFsActorPair, ixCpAddr),
     (capCompute, ixFibAddr), (capCompute, fibAddr),
     (capCompute, primesAddr), (capCompute, sleeperAddr) ]
 

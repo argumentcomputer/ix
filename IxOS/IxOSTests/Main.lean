@@ -16,6 +16,7 @@ import IxOSTests.Util.AppendTest
 import IxOSTests.Util.ConcatTest
 import IxOSTests.Util.EchoTest
 import IxOSTests.Util.TouchTest
+import IxOSTests.Util.CpTest
 
 /-!
 # IxOS Axiom Fences, Non-Vacuity & Multi-SIP Execution Suite (`IxOSTests.Main`)
@@ -995,3 +996,4 @@ def main : IO Unit := do
   IxOSTests.Util.ConcatTest.runTests
   IxOSTests.Util.EchoTest.runTests
   IxOSTests.Util.TouchTest.runTests
+  IxOSTests.Util.CpTest.runTests

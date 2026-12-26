@@ -15,6 +15,7 @@ import IxOS.Util.Append
 import IxOS.Util.Concat
 import IxOS.Util.Echo
 import IxOS.Util.Touch
+import IxOS.Util.Cp
 
 /-!
 # 100% Pure-Ix Shell Utility SIP Entrypoints (`IxUtilApps.lean`)
@@ -47,6 +48,7 @@ open IxOS.Util.Append
 open IxOS.Util.Concat
 open IxOS.Util.Echo
 open IxOS.Util.Touch
+open IxOS.Util.Cp
 
 /-- `ix-print`: zero-FS streaming console stdout sink (`capStreamWc`). -/
 def printStep (st : PrintState) (ev : StreamActorEvent) : ConsoleStreamStep PrintState :=
@@ -115,5 +117,9 @@ def echoStep (st : EchoState) (ev : StreamActorEvent) : StreamActorStep EchoStat
 /-- `ix-touch`: capability-scoped non-destructive file creation actor (`capFsActorDyn`). -/
 def touchStep (st : TouchState) (ev : ConsoleFsEvent) : ConsoleFsStep TouchState :=
   runFsTouchDyn st ev
+
+/-- `ix-cp`: capability-scoped multi-chunk file copy actor (`capFsActorPair`). -/
+def cpStep (st : CpState) (ev : ConsoleFsEvent) : ConsoleFsStep CpState :=
+  runFsCpPair st ev
 
 end IxUtilMod
