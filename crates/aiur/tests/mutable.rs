@@ -11,6 +11,7 @@ use aiur::{
     Binary, Entry, Function, Instruction as Op, Map, Program, Table, Type,
     VERSION,
   },
+  hints::HintChannels,
   ram::RamOpKind,
   value::IoType,
 };
@@ -1678,4 +1679,131 @@ fn stark_lean_exported_mutable_and_no_memoize_proves_and_verifies() {
       .verify("cross_demo", &[11, 29], &[39, 22], rec.final_clock, &proof)
       .is_err()
   );
+}
+
+// ---------------------------------------------------------------------------
+// Test 10: IxCC.Fir -> Aiur.Mutable Perceus/FBIP compiler cross-language STARK
+
+fn ixcc_mutable_prim_hints() -> HintChannels<u64> {
+  let mut channels = HintChannels::new();
+  let pair = Type::Tuple { items: vec![Type::Field, Type::Field] };
+  let quad = Type::Tuple {
+    items: vec![Type::Field, Type::Field, Type::Field, Type::Field],
+  };
+  channels
+    .insert_fixed::<1, 4>("prim.range31", Type::Field, quad, |[x]| {
+      Ok([
+        x & 0xffu64,
+        (x >> 8) & 0xffu64,
+        (x >> 16) & 0xffu64,
+        (x >> 24) & 0x7fu64,
+      ])
+    })
+    .unwrap();
+  channels
+    .insert_fixed::<2, 2>("prim.sub", pair.clone(), pair.clone(), |[a, b]| {
+      if a < b { Ok([1, b - a - 1]) } else { Ok([0, a - b]) }
+    })
+    .unwrap();
+  channels
+    .insert_fixed::<2, 2>("prim.blt", pair.clone(), pair.clone(), |[a, b]| {
+      if a < b { Ok([1, b - a - 1]) } else { Ok([0, a - b]) }
+    })
+    .unwrap();
+  channels
+    .insert_fixed::<2, 2>("prim.ble", pair.clone(), pair.clone(), |[a, b]| {
+      if a <= b { Ok([1, b - a]) } else { Ok([0, a - b - 1]) }
+    })
+    .unwrap();
+  channels
+    .insert_fixed::<2, 2>("prim.divmod", pair.clone(), pair, |[a, b]| {
+      if b == 0 { Ok([0, a]) } else { Ok([a / b, a % b]) }
+    })
+    .unwrap();
+  channels
+}
+
+#[test]
+fn ixcc_mutable_fbip_list_executes_with_zero_hashmaps_and_reduced_allocs() {
+  let ixa_bytes = include_bytes!("fixtures/ixcc_fbip_list.ixa");
+  let json_str = include_str!("fixtures/ixcc_fbip_list.json");
+
+  let pkg = Package::decode(ixa_bytes)
+    .expect("decode Lean-exported IxCC Perceus/FBIP v3 .ixa");
+  let from_json: Program = serde_json::from_str(json_str)
+    .expect("decode Lean-exported IxCC Perceus/FBIP JSON");
+  assert_eq!(pkg.program, from_json);
+  assert_eq!(pkg.program.version, 3);
+  assert!(
+    pkg.program.functions.iter().all(|f| f.is_mutable || f.no_memoize),
+    "every compiled IxCC.Fir -> Aiur.Mutable function must use the push log"
+  );
+
+  let checked = pkg.program.check().expect("check IxCC Perceus/FBIP program");
+  let hints = checked
+    .prepare_hint_channels(&[], &ixcc_mutable_prim_hints())
+    .expect("bind PrimSpec hint channels");
+  let num_fns = checked.program().functions.len();
+
+  for (entry, n, expected_out, expected_cells) in [
+    ("main0", 5u64, 20u64, 6usize),
+    ("main0", 8u64, 44u64, 9usize),
+    ("main1", 5u64, 35u64, 6usize),
+    ("main1", 8u64, 80u64, 9usize),
+  ] {
+    let rec = hints.execute(entry, vec![n]).unwrap();
+    assert_eq!(rec.output, vec![expected_out], "{entry}({n}) output");
+    // ZERO immutable ROM allocations (100% MutPtr heap).
+    assert_eq!(rec.memory.len(), 0, "{entry}({n}) must allocate 0 ROM cells");
+    // ZERO memoized function QueryMap entries (every function uses push log).
+    for fn_id in 0..num_fns {
+      assert_eq!(
+        rec.queries.callable_rows(fn_id),
+        Some(0),
+        "{entry}({n}) function {fn_id} ({}) must have 0 QueryMap rows",
+        checked.program().functions[fn_id].name
+      );
+    }
+    // Perceus FBIP + intrusive free-list recycling: only `n + 1` physical RAM
+    // cells total (1 root free-list cell + `n` recycled `Cell` nodes).
+    assert_eq!(
+      rec.ram.total_cells(),
+      expected_cells,
+      "{entry}({n}) physical RAM cells (FBIP + free-list reuse)"
+    );
+  }
+}
+
+#[cfg(feature = "stark")]
+#[test]
+fn stark_ixcc_mutable_fbip_list_proves_and_verifies() {
+  let ixa_bytes = include_bytes!("fixtures/ixcc_fbip_list.ixa");
+  let pkg = Package::decode(ixa_bytes)
+    .expect("decode Lean-exported IxCC Perceus/FBIP v3 .ixa");
+  let checked = pkg.program.check().expect("check IxCC Perceus/FBIP program");
+  let hints = checked
+    .prepare_hint_channels(&[], &ixcc_mutable_prim_hints())
+    .expect("bind PrimSpec hint channels");
+  let backend =
+    MutableStarkBackend::new_below_floor(&checked, fast_stark_params())
+      .expect("build MutableStarkBackend for IxCC Perceus/FBIP program");
+
+  for (entry, n, expected_out, expected_cells) in
+    [("main0", 5u64, 20u64, 6usize), ("main1", 5u64, 35u64, 6usize)]
+  {
+    let rec = hints.execute(entry, vec![n]).unwrap();
+    assert_eq!(rec.output, vec![expected_out]);
+    assert_eq!(rec.ram.total_cells(), expected_cells);
+
+    let proof = backend.prove(entry, &[n], &rec).unwrap();
+    backend
+      .verify(entry, &[n], &[expected_out], rec.final_clock, &proof)
+      .expect("honest Goldilocks STARK proof of IxCC Perceus/FBIP program must verify");
+    assert!(
+      backend
+        .verify(entry, &[n], &[expected_out + 1], rec.final_clock, &proof)
+        .is_err(),
+      "tampered output must be rejected by multi-stark"
+    );
+  }
 }
