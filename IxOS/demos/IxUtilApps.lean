@@ -1,4 +1,5 @@
 import IxOS.Util.Print
+import IxOS.Util.Nl
 import IxOS.Util.Head
 import IxOS.Util.Tail
 
@@ -17,12 +18,17 @@ namespace IxUtilMod
 open IxOS.Stream
 open IxOS.Util
 open IxOS.Util.Print
+open IxOS.Util.Nl
 open IxOS.Util.Head
 open IxOS.Util.Tail
 
 /-- `ix-print`: zero-FS streaming console stdout sink (`capStreamWc`). -/
 def printStep (st : PrintState) (ev : StreamActorEvent) : ConsoleStreamStep PrintState :=
   runStreamPrint st ev
+
+/-- `ix-nl`: O(1)-state 1-indexed streaming line-numbering transform (`capStreamXform`). -/
+def nlStep (st : NlState) (ev : StreamActorEvent) : StreamActorStep NlState :=
+  runStreamNl st ev
 
 /-- `ix-head`: parameterized first-`<N>`-lines streaming filter (`capStreamXformDyn`). -/
 def headStep (st : HeadState) (ev : StreamActorEvent) : StreamActorStep HeadState :=
